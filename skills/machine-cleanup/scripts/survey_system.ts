@@ -14,7 +14,7 @@ import { lstatSync, readdirSync } from 'node:fs'
 import { readArgs, type Entry } from './cli.ts'
 import { isMain, rjust, runText, which, write } from './io.ts'
 import { PY_SPACE, pySplitLines, pyStrCompare, pyStrip } from './kit/py.ts'
-import { basename, exists, expanduser, isDir, isSymlink, mtimeSeconds, osJoin, parsePyInt, pyFixed, pyFloorDiv, pyResolve, pyTime, splitWhitespace, walk } from './pylike.ts'
+import { basename, exists, expanduser, formatLocal, isDir, isSymlink, mtimeSeconds, osJoin, parsePyInt, pyFixed, pyFloorDiv, pyResolve, pyTime, splitWhitespace, walk } from './pylike.ts'
 
 const USAGE = `usage: survey_system.ts [-h]
 `
@@ -409,10 +409,44 @@ function surveyDotCache(): void {
   if (big.length === 0) write(1, `${humanKb(CACHE_MIN_KB)} 이상인 하위 디렉터리 없음\n`)
 }
 
+// orch 가 되살리기용으로 휴지통에 두는 사본 폴더 이름. 경로는 skills/orch 의 cleanup, feedback, study 스크립트가 정한다
+export function isOrchCopy(name: string): boolean {
+  return name === 'orch-feedback' || name.startsWith('orch-cleanup-') || name.startsWith('orch-study-')
+}
+
+// 휴지통 크기 아래에 맨 위 항목 수와 orch 사본 폴더마다 크기, 마지막 수정 시각을 보인다
+function surveyTrash(): void {
+  const trash = osJoin(HOME, '.Trash')
+  if (!isDir(trash)) {
+    write(1, '~/.Trash 없음\n')
+    return
+  }
+  sizeOf(trash)
+  let names: string[]
+  try {
+    names = readdirSync(trash).sort(pyStrCompare)
+  } catch {
+    write(1, '~/.Trash 항목을 읽지 못했다. 터미널에 전체 디스크 접근 권한이 없을 수 있다\n')
+    return
+  }
+  write(1, `맨 위 항목 ${names.length}개\n`)
+  const copies = names.filter(isOrchCopy)
+  if (copies.length === 0) return
+  write(1, 'orch 사본 폴더. 지우면 정리한 지시서와 개선 후보 원본을 되살릴 수 없다\n')
+  for (const name of copies) {
+    const path = osJoin(trash, name)
+    const rows = duKb(['-s', path])
+    const size = rows.length ? humanKb(rows[0][0]) : '?'
+    const newest = newestMtime(path)
+    const when = newest === null ? '?' : formatLocal(newest)
+    write(1, `${rjust(size, 6)}  마지막 수정 ${when}  ${path}\n`)
+  }
+}
+
 function surveySnapshots(): void {
   section('로컬 스냅샷과 휴지통')
   write(1, run(['tmutil', 'listlocalsnapshots', '/']) || '')
-  sizeOf(osJoin(HOME, '.Trash'))
+  surveyTrash()
 }
 
 export function main(argv: string[]): number {

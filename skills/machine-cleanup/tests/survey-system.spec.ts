@@ -371,7 +371,44 @@ describe('mise 와 스냅샷', () => {
         b.fake('du', [duSize(join(b.home, '.Trash'), 5)])
       },
     })
-    assert.equal(section(run().stdout, '로컬 스냅샷과 휴지통'), `Snapshots for disk /:\ncom.apple.TimeMachine.2026-11-08-094100.local\n    5K\t${join(home, '.Trash')}\n`)
+    assert.equal(section(run().stdout, '로컬 스냅샷과 휴지통'), `Snapshots for disk /:\ncom.apple.TimeMachine.2026-11-08-094100.local\n    5K\t${join(home, '.Trash')}\n맨 위 항목 0개\n`)
+  })
+
+  test('휴지통의 맨 위 항목 수와 orch 사본 폴더마다 크기, 마지막 수정 시각을 보인다', () => {
+    const { run, home } = setup({
+      extra: (b) => {
+        const trash = join(b.home, '.Trash')
+        const stamp = Date.UTC(2026, 10, 8, 9, 41) / 1000
+        for (const name of ['orch-study-2026-11-08', 'orch-feedback', 'orch-cleanup-2026-11-07', 'orch-cleanupx', 'photo.png']) {
+          const path = join(trash, name)
+          if (name.endsWith('.png')) {
+            mkdirSync(trash, { recursive: true })
+            write(path, 'x')
+          } else {
+            mkdirSync(path, { recursive: true })
+            write(join(path, 'a.md'), 'x')
+            utimesSync(join(path, 'a.md'), stamp, stamp)
+            utimesSync(path, stamp - 86400, stamp - 86400)
+          }
+        }
+        b.fake('du', [duSize(trash, 2048), duSize(join(trash, 'orch-cleanup-2026-11-07'), 1024), duSize(join(trash, 'orch-feedback'), 4), duSize(join(trash, 'orch-study-2026-11-08'), 8)])
+      },
+    })
+    const trash = join(home, '.Trash')
+    const lines = section(run().stdout, '로컬 스냅샷과 휴지통').split('\n').slice(2)
+    assert.deepEqual(lines, [
+      `  2.0M\t${trash}`,
+      '맨 위 항목 5개',
+      'orch 사본 폴더. 지우면 정리한 지시서와 개선 후보 원본을 되살릴 수 없다',
+      `  1.0M  마지막 수정 2026-11-08 09:41  ${join(trash, 'orch-cleanup-2026-11-07')}`,
+      `    4K  마지막 수정 2026-11-08 09:41  ${join(trash, 'orch-feedback')}`,
+      `    8K  마지막 수정 2026-11-08 09:41  ${join(trash, 'orch-study-2026-11-08')}`,
+      '',
+    ])
+  })
+
+  test('휴지통이 없으면 없다고만 낸다', () => {
+    assert.equal(section(setup().run().stdout, '로컬 스냅샷과 휴지통'), 'Snapshots for disk /:\ncom.apple.TimeMachine.2026-11-08-094100.local\n~/.Trash 없음\n')
   })
 
   test('인자를 받지 않는다', () => {
