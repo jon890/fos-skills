@@ -7,7 +7,7 @@ import { basename, join, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { ensure, pathOf } from '../lib/paths.ts'
-import { isOpen, parseLegacy, render, scan, targetOf, TARGETS, validStatus, type Field } from '../lib/feedback.ts'
+import { isOpen, parse, parseLegacy, render, scan, targetOf, TARGETS, validStatus, type Field } from '../lib/feedback.ts'
 import { collectFeedback, notifyFeedback } from '../lib/feedback-loop.ts'
 import { oneLine, validSlug } from '../lib/study.ts'
 
@@ -114,13 +114,20 @@ function main(): number {
     } else {
       const trash = resolve(typeof values.trash === 'string' ? values.trash : join(homedir(), '.Trash', 'orch-feedback'))
       if (trash === resolve(dir) || trash.startsWith(`${resolve(dir)}${sep}`)) throw new Usage('--trash 는 후보 폴더 밖에 둔다')
-      const plans = found.legacy.map((file) => ({
+      const parsed = found.legacy.map((file) => ({
         file, dest: join(trash, basename(file)),
         candidates: parseLegacy(readFileSync(file, 'utf8'), join(trash, basename(file))).map((candidate, i) => ({
           file: join(dir, `${migratedSlug(file, i)}.md`),
           text: render(candidate.title, candidate.values),
         })),
       }))
+      // 옮긴 후보를 같은 파서로 다시 읽지 못하면 그 원본은 옮기지 않고 다른 원본은 계속 옮긴다.
+      const refused = parsed.filter(plan => plan.candidates.some(candidate => !parse(candidate.text)))
+      for (const plan of refused) {
+        const bad = plan.candidates.filter(candidate => !parse(candidate.text)).map(candidate => candidate.file)
+        process.stderr.write(`REFUSED ${plan.file} 옮긴 후보를 다시 읽지 못해 원본을 남긴다: ${bad.join(', ')}\n`)
+      }
+      const plans = parsed.filter(plan => !refused.includes(plan))
       // 쓰기 전에 모두 확인하고 기존 후보와 휴지통 파일을 덮어쓰지 않는다.
       for (const plan of plans) {
         if (existsSync(plan.dest)) throw new Refused(`휴지통에 같은 이름이 있다: ${plan.dest}`)
@@ -153,6 +160,7 @@ function main(): number {
         if (values.apply) process.stdout.write(`TRASHED ${plan.file} ${plan.dest}\n`)
       }
       process.stdout.write(`${values.apply ? 'APPLIED' : 'DRY-RUN'} ${plans.length} files ${plans.reduce((n, p) => n + p.candidates.length, 0)} candidates\n`)
+      if (refused.length) return 1
     }
     return 0
   } catch (error) {

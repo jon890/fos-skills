@@ -7,6 +7,7 @@ export const FIELDS = ['스킬', '대상', '상황', '문제', '바라는 기능
 export type Field = typeof FIELDS[number]
 export type Candidate = { title: string; values: Record<Field, string>; text: string; file: string; slug: string }
 export const TARGETS = ['core 스킬', '이 저장소'] as const
+function isTarget(value: string): boolean { return [...TARGETS, '확인 필요'].includes(value as typeof TARGETS[number]) }
 export function targetOf(candidate: Candidate): string { return candidate.values.대상 || '확인 필요' }
 export function isCore(candidate: Candidate): boolean { return targetOf(candidate) !== '이 저장소' }
 export function acceptedPr(candidate: Candidate): number | null {
@@ -48,7 +49,7 @@ export function parse(text: string, file = '', slug = ''): Candidate | null {
     Object.assign(values, ordered)
     // 기존 파일의 값 순서는 호출자가 아닌 출력 함수가 FIELDS를 따른다.
   }
-  if (![...TARGETS, '확인 필요'].includes(values.대상 as typeof TARGETS[number])) return null
+  if (!isTarget(values.대상)) return null
   if (!validStatus(values.상태)) return null
   return { title: lines[0].slice(3), values, text, file, slug }
 }
@@ -103,6 +104,11 @@ export function parseLegacy(text: string, source: string): Legacy[] {
     for (const field of FIELDS) {
       const found = section.find(line => line.startsWith(`- ${field}: `))
       values[field] = found?.slice(`- ${field}: `.length).trim() || '확인 필요'
+    }
+    // 옛 메모의 대상 줄은 고칠 파일이나 절차를 뜻하기도 했다. 새 대상 값이 아니면 상황 앞에 남긴다.
+    if (!isTarget(values.대상)) {
+      values.상황 = `옛 대상: ${values.대상}; ${values.상황}`
+      values.대상 = '확인 필요'
     }
     const judgments = [
       ['유의미한가', '유의미', '유의미성', '유의미함'],
