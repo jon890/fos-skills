@@ -322,6 +322,33 @@ test('같은 브랜치 이름의 옛 PR 이 띄우기 전에 머지됐으면 새
   rules([done('reused')]); await watchCompletions(repo, 'R', 'main')
   assert.deepEqual(state().suspects, ['reused'])
 })
+// 2026-11-29 #687, #689: 머지 직전 worker_done 을 되돌리는 사이에 PR 이 머지돼 mergedAt 이 되돌린 dispatch 의 띄운 시각보다 앞섰다
+function returnedSetup(name: string, origin: 'returned' | null, mergedAt: string, open: unknown[] = []) {
+  const base = { terminal: 'worker', worktree: join(repo, 'gone'), run: 'R', spec: join(repo, 'removed.md'), branch: `fix/${name}`, title: null, row: null }
+  recordHistory(repo, { ...base, dispatch: `${name}-orig`, at: '2026-11-10T00:00:10Z', retry_of: null })
+  recordHistory(repo, { ...base, dispatch: name, at: '2026-11-10T00:00:40Z', retry_of: `${name}-orig`, ...(origin ? { origin } : {}) })
+  const file = join(repo, '.orch', 'state', 'done-seen', 'R.json')
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), returned: [`${name}-orig`, 'pr:5'] }))
+  const gh = fakeBin(repo, 'gh', [{ args: ['list', 'open'], stdout: JSON.stringify(open) }, { args: ['list', 'merged'], stdout: JSON.stringify([{ number: 5, state: 'MERGED', mergedAt }]) }])
+  process.env.GH = gh.path
+}
+test('되돌리는 사이에 머지된 PR 은 되돌린 dispatch 의 근거 없는 완료를 알리지 않는다', async () => {
+  returnedSetup('back', 'returned', '2026-11-10T00:00:30Z')
+  rules([done('back')]); await watchCompletions(repo, 'R', 'main')
+  assert.equal(notices().length, 0)
+  assert.deepEqual(state().suspects, [])
+  assert.ok(state().ids.includes('back'))
+})
+test('되돌린 dispatch 라도 PR 이 아직 열려 있으면 근거 없는 완료를 알린다', async () => {
+  returnedSetup('still', 'returned', '2026-11-10T00:00:30Z', [{ number: 5, title: 't', url: 'u', headRefName: 'fix/still' }])
+  rules([done('still')]); await watchCompletions(repo, 'R', 'main')
+  assert.deepEqual(state().suspects, ['still'])
+})
+test('이어 맡기기가 아닌 다시 띄우기는 처음 dispatch 의 시각을 쓰지 않는다', async () => {
+  returnedSetup('retry', null, '2026-11-10T00:00:30Z')
+  rules([done('retry')]); await watchCompletions(repo, 'R', 'main')
+  assert.deepEqual(state().suspects, ['retry'])
+})
 test('띄운 시각을 모르면 같은 브랜치의 MERGED PR 이 있어도 근거 없는 완료를 알린다', async () => {
   recordLaunch(repo, { dispatch: 'no-time', terminal: 'worker', worktree: join(repo, 'gone'), run: 'R', spec: join(repo, 'removed.md'), branch: 'fix/no-time' })
   const gh = fakeBin(repo, 'gh', [{ args: ['list', 'open'], stdout: '[]' }, { args: ['list', 'merged'], stdout: JSON.stringify([{ number: 9, state: 'MERGED', mergedAt: '2026-11-10T00:00:50Z' }]) }])
