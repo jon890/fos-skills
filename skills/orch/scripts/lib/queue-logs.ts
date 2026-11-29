@@ -7,7 +7,7 @@ import { run } from './proc.ts'
 import { moveToTrash } from './spec.ts'
 
 export const RETENTION_DAY_MS = 86_400_000
-export const QUEUE_DAYS = 3
+export const QUEUE_DAYS = 1
 export const FAIL_HOLD_MS = 60 * 60 * 1000
 
 const FINISH_PID = /^finish-(\d+)\.pid$/

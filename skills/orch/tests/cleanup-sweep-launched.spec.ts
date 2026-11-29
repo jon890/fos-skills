@@ -381,19 +381,25 @@ describe('PR 없이 끝난 워크트리', () => {
 })
 
 describe('머지 큐 로그 폴더', () => {
-  test('끝난 마무리 로그는 --trash 로 옮기고 모르는 파일은 남긴다', () => {
+  test('하루 지난 마무리 로그는 옮기고 하루 안 된 로그와 모르는 파일은 남긴다', () => {
     const queue = join(fx.repo, '.orch/queue')
     mkdirSync(queue, { recursive: true })
     writeFileSync(join(queue, 'finish-41.out'), 'FINISH-DONE\n')
-    const old = new Date(Date.now() - 4 * 86_400_000)
+    const old = new Date(Date.now() - 25 * 3_600_000)
     utimesSync(join(queue, 'finish-41.out'), old, old)
     fx.prViews['41'] = { state: 'MERGED' }
+    const freshLog = join(queue, 'finish-42.out')
+    writeFileSync(freshLog, 'FINISH-DONE\n')
+    const recent = new Date(Date.now() - 23 * 3_600_000)
+    utimesSync(freshLog, recent, recent)
+    fx.prViews['42'] = { state: 'MERGED' }
     writeFileSync(join(queue, 'memo.txt'), 'x')
     const trash = join(fx.tmp, 'trash-q')
     const out = runSweep(['--trash', trash, '--apply'])
     has(out, '머지 큐 로그 옮김')
     assert.ok(!existsSync(join(queue, 'finish-41.out')))
     assert.ok(existsSync(join(trash, 'queue', 'finish-41.out')))
+    exists(freshLog, out)
     assert.ok(existsSync(join(queue, 'memo.txt')))
   })
 })

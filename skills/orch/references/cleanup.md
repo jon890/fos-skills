@@ -349,7 +349,7 @@ orch followup done "$PR" --note "$NOTE"
 
 | 대상 | 기본 보존 기한 | 바꿀 설정 |
 | --- | --- | --- |
-| `.orch/queue` 의 끝난 머지 큐 로그와 마무리 로그·pid 파일 | 3일 | `cleanup.queue_days` |
+| `.orch/queue` 의 끝난 머지 큐 로그와 마무리 로그·pid 파일 | 1일 | `cleanup.queue_days` |
 | `.orch/state/launched-workers` 의 끝났거나 Orca 가 잊은 dispatch 기록(브랜치 칸 없는 옛 기록 포함), `finish-started` 의 마무리 표시, `auto-merge` 의 자동 머지 로그 | 3일 | `cleanup.state_days` |
 | `.orch/state/gh/logs` 의 날짜별 GitHub 조회 로그 | 1일 | `cleanup.gh_log_days` |
 | `.orch/handoff`, `.orch/data`, `.orch/specs` | [`overlay.md`](overlay.md) 의 「작업 산출물의 자리와 지우는 때」 | `cleanup.handoff_days`, `cleanup.specs_days` |
