@@ -395,10 +395,40 @@ describe("ADR_DUPLICATE 와 ADR_PLACEMENT", () => {
     });
     const r = run(root, "check");
     assert.deepEqual(r.out, [
-      "docs/adr/001-a.md:3: ADR_PLACEMENT 대체된 ADR 은 docs/adr/superseded/ 로 옮긴다",
-      "docs/adr/superseded/002-b.md:3: ADR_PLACEMENT superseded/ 아래 ADR 의 status 는 superseded 여야 한다 (현재: accepted)",
+      "docs/adr/001-a.md:3: ADR_PLACEMENT 보관 상태인 ADR 은 docs/adr/superseded/ 로 옮긴다",
+      "docs/adr/superseded/002-b.md:3: ADR_PLACEMENT superseded/ 아래 ADR 의 status 는 superseded 또는 retired 여야 한다 (현재: accepted)",
     ]);
     assert.equal(run(root, "check", "--flat").code, 0);
+  });
+
+  test("지정한 폴더에 대체·퇴역한 ADR 을 보관한다", () => {
+    const root = repo({
+      "docs/adr/archive/001-a.md": adr("ADR-001", "대체된 결정", "", "superseded"),
+      "docs/adr/archive/002-b.md": adr("ADR-002", "퇴역한 결정", "", "retired"),
+      "docs/adr/003-c.md": adr("ADR-003", "현행 결정"),
+    });
+    const args = ["--archive-dir-name", "archive"];
+    assert.equal(run(root, "check", ...args).code, 0);
+    assert.equal(run(root, "check").code, 1);
+
+    write(root, {
+      "docs/adr/archive-old/004-d.md": adr("ADR-004", "폴더 밖 퇴역", "", "retired"),
+      "docs/adr/archive/005-e.md": adr("ADR-005", "폴더 안 현행"),
+    });
+    const r = run(root, "check", ...args);
+    assert.equal(r.code, 1);
+    assert.deepEqual(r.out, [
+      "docs/adr/archive-old/004-d.md:3: ADR_PLACEMENT 보관 상태인 ADR 은 docs/adr/archive/ 로 옮긴다",
+      "docs/adr/archive/005-e.md:3: ADR_PLACEMENT archive/ 아래 ADR 의 status 는 superseded 또는 retired 여야 한다 (현재: accepted)",
+    ]);
+    assert.equal(run(root, "check", ...args, "--flat").code, 0);
+  });
+
+  test("보관 폴더는 이름 한 층만 받는다", () => {
+    const root = repo({});
+    for (const name of ["", ".", "..", "docs/archive", "docs\\archive"]) {
+      assert.equal(run(root, "check", "--archive-dir-name", name).code, 2, name);
+    }
   });
 });
 
@@ -442,6 +472,33 @@ describe("색인 생성", () => {
     chmodSync(index, 0o444);
     assert.equal(run(root, "write-index").code, 0);
     chmodSync(index, 0o644);
+  });
+
+  test("색인 생성과 검사가 같은 보관 이름과 상태를 쓴다", () => {
+    const root = repo({
+      "docs/adr/archive/001-a.md": adr("ADR-001", "퇴역", "", "retired"),
+      "docs/adr/archive/002-b.md": adr("ADR-002", "대체", "", "superseded"),
+      "docs/adr/archive/003-c.md": adr("ADR-003", "위치 검사에서 걸리는 결정"),
+      "docs/adr/004-d.md": adr("ADR-004", "현행"),
+    });
+    const args = ["--archive-dir-name", "archive", "--index", "generated"];
+    assert.equal(run(root, "write-index", ...args).code, 0);
+    const text = readFileSync(join(root, "docs/adr/INDEX.md"), "utf8");
+    const [current, archived] = text.split("## 대체됨\n");
+    assert.match(current, /\[ADR-004\]/);
+    for (const id of ["ADR-001", "ADR-002", "ADR-003"]) {
+      assert.ok(archived.includes(`[${id}]`));
+      assert.ok(!current.includes(`[${id}]`));
+    }
+    const r = run(root, "check", ...args);
+    assert.deepEqual(r.out, [
+      "docs/adr/archive/003-c.md:3: ADR_PLACEMENT archive/ 아래 ADR 의 status 는 superseded 또는 retired 여야 한다 (현재: accepted)",
+    ]);
+    assert.ok(run(root, "check", "--index", "generated").out.some((line) => line.includes("INDEX_STALE")));
+    assert.equal(run(root, "write-index", ...args, "--flat").code, 0);
+    assert.equal(run(root, "check", ...args, "--flat").code, 0);
+    const flat = readFileSync(join(root, "docs/adr/INDEX.md"), "utf8");
+    assert.ok(flat.split("## 대체됨\n")[0].includes("[ADR-003]"));
   });
 
   test("다른 ADR 폴더의 대체 관계는 접두와 함께 적고, 같은 폴더는 번호만 적는다", () => {
