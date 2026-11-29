@@ -25,6 +25,7 @@ PR 없는 완료 보고는 허락 줄에 PR 을 열지 않는다는 문장(`PR �
 - 사람에게 머지를 맡겼으면 worker 에게 되돌리지 않는다. 완료 기준이 요구한 준비 보고가 없으면 DONE-SUSPECT 만 보낸다
 - dispatch 가 살아 있지 않다
 - 같은 PR 은 한 번만 되돌린다. 이어 맡은 worker 가 또 일찍 끝내면 그때는 DONE-SUSPECT 로 알린다
+- 이어 맡은 worker 의 근거 없는 완료 보고라도 그 브랜치에 열린 PR 이 없고, 처음 띄운 dispatch 뒤에 머지된 PR 이 있으면 알리지 않는다. 처음 띄운 dispatch 는 영구 이력의 `retry_of` 로 찾는다. 되돌리는 사이에 머지되면 머지 시각이 새 dispatch 보다 앞서기 때문이다
 - 이어 맡기지 못하면 이유와 `orch worker continue --dispatch <id>` 를 DONE-SUSPECT 에 적는다. 같은 명령을 코디네이터가 직접 불러도 된다
 
 DONE-SUSPECT 는 `state/done-seen/<Run>.json` 의 `suspects`(dispatch 목록), 되돌린 기록은 같은 파일의 `returned`(dispatch 와 `pr:<번호>`), WORKER-LOST 는 `state/wait-important-lost.json` 의 `<Run>.<dispatch>` 가 보낸 기록이다. 루프를 다시 띄워도 이 파일이 남아 같은 dispatch 의 알림을 한 번만 보낸다.
