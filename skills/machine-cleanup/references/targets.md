@@ -44,6 +44,12 @@ rm -rf "${HOME:?}/Library/Application Support/Cursor/snapshots"
 rm -rf "${DIR:?}"
 ```
 
+## 휴지통
+
+| 경로 | 등급 | 정리 |
+| --- | --- | --- |
+| `~/.Trash` | 확인 필요 | 승인 질문에 「로컬 스냅샷과 휴지통」 절의 크기와 맨 위 항목 수를 적고, 승인 뒤 `find ~/.Trash -mindepth 1 -maxdepth 1 -exec rm -rf {} +` 로 비운다. 되돌릴 수 없고 사용자가 안의 내용을 모를 수 있다. 절이 orch 사본 폴더(`orch-cleanup-*`, `orch-feedback`, `orch-study-*`)를 보이면 폴더마다 크기와 마지막 수정 시각을 함께 적고, 지우면 정리한 지시서와 개선 후보 원본을 되살릴 수 없다고 알린다 |
+
 ## 도구 캐시 명령
 
 | 대상 | 등급 | 명령 |
