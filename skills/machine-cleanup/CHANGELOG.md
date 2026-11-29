@@ -2,6 +2,12 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.4.1 (2026-11-29)
+
+- 맥 정리 후보에 `~/.Trash` 를 확인 필요 등급으로 더했다. 승인 질문에 크기와 맨 위 항목 수를 적고 승인 뒤 `find` 로 맨 위 항목을 지운다.
+- `survey_system.ts` 의 휴지통 조사가 맨 위 항목 수를 보인다. 휴지통이 없으면 `~/.Trash 없음` 을 낸다.
+- orch 가 되살리기용으로 둔 사본 폴더(`orch-cleanup-*`, `orch-feedback`, `orch-study-*`)는 폴더마다 크기와 마지막 수정 시각을 따로 보인다.
+
 ## 0.4.0 (2026-11-27)
 
 - 외부 공개 전 버전 체계에 맞춰 번호를 0.x로 바꿨어요.
