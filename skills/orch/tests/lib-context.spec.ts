@@ -156,6 +156,7 @@ describe('채우기', () => {
 
   test('loop stop --all 은 run 을, worker launch --worktree 는 repo 를 채우지 않는다', () => {
     assert.deepEqual(filled(['loop', 'stop', '--all'], worktree).args, ['--stop', '--repo', main, '--all'])
+    assert.deepEqual(filled(['loop', 'stop', '--all', '--force'], worktree).args, ['--stop', '--repo', main, '--all', '--force'])
     assert.deepEqual(filled(['worker', 'launch', '--worktree', worktree, '--spec', 's'], worktree).args, ['--run', 'run_ctx', '--worktree', worktree, '--spec', 's'])
   })
 

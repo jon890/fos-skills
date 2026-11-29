@@ -96,8 +96,9 @@ import { sendNotice } from '../lib/run-notice.ts'
 import { waiterPids } from '../lib/waiters.ts'
 import { orchWord } from '../lib/commands.ts'
 import { findMain } from '../lib/main-coordinator.ts'
+import { callerRun } from '../lib/main-guard.ts'
 import { shQuote } from '../lib/py.ts'
-import { createSteps } from '../lib/run-guidance.ts'
+import { createSteps, ownerNotice } from '../lib/run-guidance.ts'
 import { announce, moveWorkers, pendingRuns, settlePending, writePending } from './takeover.ts'
 import { busyReason, decide, HANDOVER_ENV, handOver, heirEntry, newSelfUpdate, observe, pendingHeir } from './self-update.ts'
 import { watchModels } from './model-watch.ts'
@@ -596,7 +597,7 @@ async function launch(ctx: Context, entrypoint: string, renew = true, rejoin = f
 }
 
 // orch-loop.ts 머리 주석의 --stop. run 을 주면 그 Run 만 빼고, 남은 Run 이 없을 때만 루프를 멈춘다
-export async function stop(repo: string, run: string | null, all: boolean): Promise<number> {
+export async function stop(repo: string, run: string | null, all: boolean, force = false): Promise<number> {
   const state = readLoop(repo)
   if (run !== null) {
     if (legacyLoop(state) && state?.run && state.run !== run && isLoopProcess(Number(state.pid)) !== false) {
@@ -604,6 +605,11 @@ export async function stop(repo: string, run: string | null, all: boolean): Prom
       log(`LOOP-NOT-REGISTERED run=${run}`)
       legacyHint(state.pid, state.run)
       return 0
+    }
+    const owned = isRegistered(repo, run) || (legacyLoop(state) && state?.run === run)
+    if (owned && !force) {
+      const refused = foreignStop(repo, state, [run])
+      if (refused !== null) return refused
     }
     const removed = unregisterRun(repo, run)
     const left = registeredRuns(repo)
@@ -625,11 +631,36 @@ export async function stop(repo: string, run: string | null, all: boolean): Prom
       log('Run 이 등록된 루프는 --run 없이 멈추지 않는다. 자기 Run 만 빼려면 --stop --run, 모두 멈추려면 --stop --all 이다')
       return 1
     }
+  } else if (!force) {
+    // --all 도 다른 Run 의 등록은 지우지 않는다. 등록이 모두 부른 세션의 Run 일 때만 지우고 멈춘다
+    const runs = registeredRuns(repo).map((e) => e.run)
+    if (runs.length === 0 && legacyLoop(state) && typeof state?.run === 'string' && state.run) runs.push(state.run)
+    if (runs.length > 0) {
+      const refused = foreignStop(repo, state, runs)
+      if (refused !== null) return refused
+    }
   }
   for (const entry of registeredRuns(repo)) {
     unregisterRun(repo, entry.run)
   }
   return stopProcess(repo, null)
+}
+
+// 멈출 루프의 Run(runs)이 모두 부른 세션의 Run 이면 null 이다. 아니면 멈추지 않고 그 Run 의 코디네이터에게 알리는 명령을 내고 5 다.
+// 다른 세션이 doctor 안내를 복사해 남의 루프를 멈추고 등록까지 지운 일이 있었다(orch-loop.ts 머리 주석의 --stop)
+function foreignStop(repo: string, state: LoopState | null, runs: string[]): number | null {
+  const caller = callerRun()
+  if (caller.kind === 'caller' && caller.run !== null && runs.every((r) => r === caller.run)) return null
+  const who = caller.kind === 'unknown' ? 'unknown' : (caller.run ?? '-')
+  const others = runs.filter((r) => caller.kind !== 'caller' || r !== caller.run)
+  log(`LOOP-STOP-FOREIGN ${state?.pid ?? '-'} runs=${runs.join(',')} caller=${who}`)
+  log(`LOOP-STOP-NOTIFY ${ownerNotice(repo, others[0] ?? runs[0], '상주 루프를 멈춰 주세요', `${repo} 의 루프(pid ${state?.pid ?? '-'})를 멈추거나 다시 띄워 달라. <이유>`, caller.kind === 'caller' && caller.run !== null)}`)
+  const self = caller.kind === 'unknown' ? '이 세션의 Run 을 읽지 못했다' : caller.run ? `이 세션은 Run ${caller.run} 에 묶였다` : '이 세션은 어떤 Run 에도 묶이지 않았다'
+  log(
+    `안내: 이 루프는 Run ${others.join(', ')} 의 것이고 ${self}. 멈추지도 등록을 지우지도 않았다. ` +
+      '그 Run 의 코디네이터에게 LOOP-STOP-NOTIFY 줄의 명령으로 알린다. 사람이 일부러 멈출 때만 --force 를 붙인다',
+  )
+  return 5
 }
 
 // left 는 방금 등록을 뺀 Run 이다. 있으면 신호를 보내기 직전에 등록을 다시 본다. 마지막 Run 을 뺀 사이 다른 세션이 합류했으면 멈추지 않는다

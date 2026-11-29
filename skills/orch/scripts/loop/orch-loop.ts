@@ -4,7 +4,7 @@
 // 상태 파일의 읽기, 생존 판정과 Run 등록은 lib/loop.ts 가 소유한다. 형식은 docs/data-schema.md 「orch 루트에 더하는 파일」 이다.
 //
 // 사용법:
-//     orch-loop.ts --repo DIR [--run ID] [--specs-dir DIR] (--start [--take-over [--confirmed TEXT]] | --stop [--all] | --status | --foreground) [--once]
+//     orch-loop.ts --repo DIR [--run ID] [--specs-dir DIR] (--start [--take-over [--confirmed TEXT]] | --stop [--all] [--force] | --status | --foreground) [--once]
 //     orch-loop.ts --repo DIR [--run ID] [--specs-dir DIR] --tick --tick-number N [--fast | --slow]      (내부용. 부모가 띄운다)
 //
 //     --repo         대상 저장소. 주 checkout 으로 바꿔 쓴다
@@ -46,6 +46,12 @@
 //                    옛 알림 파일은 --stop 에서 건드리지 않고 cleanup/legacy-notices.ts 가 전달한 뒤 휴지통으로 옮긴다.
 //                    --run 이 없고 finish.run 도 없으면 등록된 Run 이 하나라도 있을 때 멈추지 않고 LOOP-STOP-SHARED <pid> runs=<목록> 와 1 이다.
 //                    등록이 하나여도 다른 세션의 Run 일 수 있어, 다른 세션의 루프를 끊지 않으려는 것이다. --all 을 주면 모두 지우고 멈춘다.
+//                    Run 대조: --run 의 Run 이 등록돼 있거나(옛 루프면 loop.json 의 run 이 그 Run 이다) --all 의 등록이 하나라도 있으면,
+//                    부른 세션의 Run(lib/main-guard.ts 의 callerRun, run-current)이 그 Run 들과 모두 같을 때만 멈춘다.
+//                    다르거나 세션이 Run 에 묶이지 않았거나 읽지 못하면 등록도 지우지 않고 LOOP-STOP-FOREIGN <pid> runs=<목록> caller=<Run, - 또는 unknown>,
+//                    LOOP-STOP-NOTIFY <그 Run 의 코디네이터에게 알리는 명령(lib/run-guidance.ts 의 ownerNotice)> 과 `안내: …` 한 줄, 5 다.
+//                    다른 세션이 doctor 안내를 복사해 --all 로 남의 루프를 멈추고 등록까지 지운 일이 있었다(2026-11-27).
+//                    --force 를 주면 대조하지 않는다. 사람이 일부러 멈출 때만 쓴다. Run 기록이 없는 루프는 대조하지 않고 지금처럼 멈춘다.
 //                    등록을 뺀 뒤 신호를 보내기 직전에 다른 세션이 합류했으면 멈추지 않고 LOOP-LEFT <pid> run=<Run id> runs=<목록> 와 0 이다.
 //                    남은 Run 이 없으면 아래처럼 루프 프로세스를 멈춘다.
 //                    loop.json 의 pid 에 TERM 을 보내고 20초까지 끝나기를 기다린다. LOOP-STOPPED <pid> 와 0,
@@ -57,7 +63,8 @@
 //     --foreground   지금 프로세스에서 틱을 돈다. --start 의 자식과 테스트가 쓴다. 신호를 받으면 진행 중인 틱 자식을 끝내고(lifecycle.ts 머리 주석의 「틱 자식」)
 //                    128 + 신호 번호
 //     --once         --foreground 와 함께 틱 한 번만 돌고 0 으로 끝난다
-//     --all          --stop 과 함께, --run 없이 준다. 등록된 Run 을 모두 지우고 루프를 멈춘다
+//     --all          --stop 과 함께, --run 없이 준다. 등록된 Run 을 모두 지우고 루프를 멈춘다. 등록이 모두 부른 세션의 Run 이어야 한다(위 「Run 대조」)
+//     --force        --stop 과 함께. 「Run 대조」 를 하지 않는다. 사람이 일부러 남의 루프를 멈출 때만 준다
 //     --take-over    --start 와 함께. 메인이 살아 있어도 넘겨받는다. --confirmed 가 없으면 넘겨받지 않는다
 //     --confirmed    --take-over 와 함께. 사용자가 넘겨받기를 확인한 답. 앞 메인에게 가는 MAIN-TAKEN 알림에 그대로 담는다
 //     --tick, --tick-number N
@@ -126,7 +133,7 @@
 //     1  --start 실패, --stop 시간 초과나 루프 프로세스인지 판정하지 못함, --status 가 죽었다, 잡지 않은 예외
 //     2  사용법 오류와 설정 오류(ConfigError, ORCH_LOOP_ALIVE_SEC 가 양수가 아님)
 //     4  살아 있는 루프가 있다(LOOP-RUNNING)
-//     5  --start 가 명의 때문에 띄우지도 합류하지도 않았다(LOOP-START-FENCED, LOOP-START-UNBOUND)
+//     5  --start 가 명의 때문에 띄우지도 합류하지도 않았다(LOOP-START-FENCED, LOOP-START-UNBOUND), --stop 이 다른 Run 의 루프라 멈추지 않았다(LOOP-STOP-FOREIGN)
 //     6  --start 가 메인이 있어 등록하지 않았다(MAIN-EXISTS, TAKEOVER-CONFIRM)
 //     128 + 신호 번호  --foreground 나 --tick 이 신호를 받았다. --tick 의 부모가 사라지면 129(SIGHUP)
 
@@ -172,7 +179,7 @@ import { notifyOldWorkers } from './takeover.ts'
 import { notifyFollowups } from './steps/followups.ts'
 
 const USAGE = [
-  '사용법: orch-loop.ts --repo DIR [--run ID] [--specs-dir DIR] (--start [--take-over [--confirmed TEXT]] | --stop [--all] | --status | --foreground) [--once]',
+  '사용법: orch-loop.ts --repo DIR [--run ID] [--specs-dir DIR] (--start [--take-over [--confirmed TEXT]] | --stop [--all] [--force] | --status | --foreground) [--once]',
   '        orch-loop.ts --repo DIR [--run ID] [--specs-dir DIR] --tick --tick-number N [--fast | --slow]',
 ].join('\n')
 
@@ -267,6 +274,7 @@ async function executeMain(argv: string[], entrypoint: string): Promise<number> 
       start: { type: 'boolean', default: false },
       stop: { type: 'boolean', default: false },
       all: { type: 'boolean', default: false },
+      force: { type: 'boolean', default: false },
       'take-over': { type: 'boolean', default: false },
       confirmed: { type: 'string' },
       status: { type: 'boolean', default: false },
@@ -289,6 +297,7 @@ async function executeMain(argv: string[], entrypoint: string): Promise<number> 
     if (!values.repo) throw new Usage('--repo 가 필요하다')
     if (values.once && mode !== 'foreground') throw new Usage('--once 는 --foreground 와 함께 준다')
     if (values.all && (mode !== 'stop' || values.run)) throw new Usage('--all 은 --run 없이 --stop 과 함께 준다')
+    if (values.force && mode !== 'stop') throw new Usage('--force 는 --stop 과 함께 준다')
     if (values['take-over'] && mode !== 'start') throw new Usage('--take-over 는 --start 와 함께 준다')
     if (values.confirmed !== undefined && !values['take-over']) throw new Usage('--confirmed 는 --take-over 와 함께 준다')
     if (values.confirmed !== undefined && !values.confirmed.trim()) throw new Usage('--confirmed 에 사용자 답을 준다')
@@ -317,7 +326,7 @@ async function executeMain(argv: string[], entrypoint: string): Promise<number> 
         return 2
       }
     }
-    return stop(repo, run, values.all as boolean)
+    return stop(repo, run, values.all as boolean, values.force as boolean)
   }
   if (mode === 'status') return status(repo)
 
