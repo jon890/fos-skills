@@ -7,13 +7,14 @@
 //   (docs/features/docs-check-ownership/spec.md DECISION1, DECISION5).
 //
 // 사용법 (cwd: 대상 저장소 안. 루트는 git rev-parse --show-toplevel 로 찾는다)
-//   node adr-docs.ts check [--adr-dir GLOB]... [--flat] [--index generated|ids] [--changed-since REF] [--scope PATH] [--docs-audit]
-//   node adr-docs.ts write-index [--adr-dir GLOB]...
+//   node adr-docs.ts check [--adr-dir GLOB]... [--archive-dir-name NAME] [--flat] [--index generated|ids] [--changed-since REF] [--scope PATH] [--docs-audit]
+//   node adr-docs.ts write-index [--adr-dir GLOB]... [--archive-dir-name NAME] [--flat]
 //
 // 옵션
 //   --adr-dir GLOB      ADR 폴더. 저장소 루트 기준이고 `*` 는 경로 한 층만 맞춘다. 여러 번 준다 (기본 docs/adr).
 //                       맞는 폴더가 없으면 ADR 검사를 건너뛰고 링크 검사만 한다
-//   --flat              대체된 ADR 을 superseded/ 로 옮기지 않는 저장소. ADR_PLACEMENT 를 하지 않는다
+//   --archive-dir-name NAME  각 ADR 폴더 바로 아래의 보관 폴더 이름 (기본 superseded)
+//   --flat              위치 검사를 건너뛰고 색인에서는 상태만으로 구분한다
 //   --index MODE        generated: INDEX.md 가 write-index 결과와 글자까지 같아야 한다.
 //                       ids (기본): 파일 이름의 식별자 집합과 INDEX.md 가 링크로 가리키는 ADR 집합만 맞춘다.
 //                       INDEX.md 가 없는 폴더는 ids 에서 건너뛰고, generated 에서 INDEX_STALE 이다.
@@ -24,7 +25,7 @@
 //                       지워졌거나 옮겨졌거나 바뀌었으면 바뀐 쪽으로 센다
 //   --scope PATH        결과를 그 경로 아래 문서로 좁힌다. 링크 대상은 범위 밖이어도 찾는다
 //   --docs-audit       docs-audit 오버레이에서 고아 문서와 README 누락 검사를 켰는지 읽는다
-//   write-index 는 --flat, --index 를 받기만 하고 쓰지 않는다. 부르는 쪽이 같은 인자 묶음을 넘길 수 있게 한다.
+//   write-index 는 --index 를 받아도 항상 색인을 생성한다. 부르는 쪽이 같은 인자 묶음을 넘길 수 있게 한다.
 //
 // 검사 대상: git 이 추적하거나, 추적하지 않았어도 무시하지 않는 .md 파일. 코드 블록(들여 쓴 펜스 포함)과 코드 스팬 안은 보지 않는다.
 //   각주 정의(`[^1]:`)는 링크가 아니다. 저장소 안 링크 대상은 대소문자까지 맞아야 한다.
@@ -44,7 +45,7 @@
 //   <폴더>/INDEX.md:1: INDEX_STALE ...            generated 모드에서 색인이 write-index 결과와 다르다
 //   <폴더>/INDEX.md:1: INDEX_DESYNC ...           ids 모드에서 식별자 집합이 다르다
 //   <경로>:1: ADR_DUPLICATE ...                   한 ADR 폴더 안에서 같은 식별자가 두 파일에 있다
-//   <경로>:<줄>: ADR_PLACEMENT ...                superseded 인 ADR 이 superseded/ 밖에 있거나 그 반대다
+//   <경로>:<줄>: ADR_PLACEMENT ...                보관 상태와 보관 폴더 위치가 맞지 않는다
 //   <경로>:1: ORPHAN_DOC                        다른 Markdown 문서가 이 문서를 링크하지 않는다
 //   <폴더>/README.md:1: README_MISSING <파일>     README 가 같은 폴더의 이 문서를 링크하지 않는다
 //   stderr `경고: <경로>:<줄>: AMBIGUOUS_ANCHOR <대상> ...`   같은 이름 제목이 둘 이상인 문서의 `#제목`, `#제목-1` 링크. 종료 코드에 세지 않는다
@@ -54,7 +55,7 @@
 //   \p{L}\p{N}\p{M}, 공백, _, - 밖의 문자를 지우고 공백을 - 로 바꾼다. 같은 슬러그가 다시 나오면 -1, -2 를 붙인다.
 //
 // 색인 (write-index): ADR 폴더마다 INDEX.md 를 「현행」·「대체됨」 두 표로 쓴다. 열은 번호, 결정, 상태, 대체 관계다.
-//   status 가 superseded 면 「대체됨」, 그 밖은 「현행」 이다. 대체 관계는 `- **대체된 부분**:` 항목 안의 링크 가운데
+//   status 가 superseded 또는 retired 이거나 보관 폴더에 있으면 「대체됨」이다. 대체 관계는 `- **대체된 부분**:` 항목 안의 링크 가운데
 //   링크 글에 ADR 식별자가 들어 있고 대상이 ADR 파일인 것이며, 같은 ADR 폴더의 대상은 링크 글이 아니라 대상 파일의 식별자를 적는다.
 //   다른 ADR 폴더의 대상은 링크 글에 식별자와 접두가 같이 있으면 그 글을, 아니면 폴더 이름(끝의 adr, docs 를 뗀 마지막 층, 루트면 root)을 식별자 앞에 붙인다.
 //   결정 칸은 ADR 제목이고 제목 안 링크는 링크 글만 옮긴다(링크 기준 폴더가 달라 깨진다).
@@ -76,6 +77,7 @@ export type IndexMode = "generated" | "ids";
 export type Options = {
   command: "check" | "write-index";
   adrDirs: string[];
+  archiveDirName?: string;
   flat: boolean;
   index: IndexMode;
   changedSince?: string;
@@ -97,6 +99,8 @@ export type Violation = {
 
 export class UsageError extends Error {}
 
+const DEFAULT_ARCHIVE_DIR_NAME = "superseded";
+
 export function parseArgs(argv: string[]): Options {
   const [command, ...rest] = argv;
   if (command !== "check" && command !== "write-index") throw new UsageError(`하위 명령은 check 나 write-index 다: ${command ?? "(없음)"}`);
@@ -109,7 +113,12 @@ export function parseArgs(argv: string[]): Options {
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
     if (arg === "--adr-dir") opts.adrDirs.push(value(++i, arg));
-    else if (arg === "--flat") opts.flat = true;
+    else if (arg === "--archive-dir-name") {
+      const name = value(++i, arg);
+      if (!name.trim() || name === "." || name === ".." || /[/\\]/.test(name))
+        throw new UsageError(`--archive-dir-name 에는 폴더 이름 한 층을 적는다: ${name}`);
+      opts.archiveDirName = name;
+    } else if (arg === "--flat") opts.flat = true;
     else if (arg === "--index") {
       const mode = value(++i, arg);
       if (mode !== "generated" && mode !== "ids") throw new UsageError(`--index 는 generated 나 ids 다: ${mode}`);
@@ -544,7 +553,15 @@ function cell(text: string) {
 }
 
 // label 이 있으면 번호 대신 그 글을 적는다(다른 ADR 폴더의 ADR 이라 접두가 필요한 경우)
-export type IndexRow = { id: string; link: string; title: string; status: string; replacedBy: { id: string; link: string; label?: string }[] };
+export type IndexRow = { id: string; link: string; title: string; status: string; inArchive?: boolean; replacedBy: { id: string; link: string; label?: string }[] };
+
+function isArchiveStatus(status: string) {
+  return status === "superseded" || status === "retired";
+}
+
+function archivePrefix(dir: string, opts: Options) {
+  return `${dir}/${opts.archiveDirName ?? DEFAULT_ARCHIVE_DIR_NAME}/`;
+}
 
 export function renderIndex(rows: IndexRow[]): string {
   const table = (items: IndexRow[]) => {
@@ -555,8 +572,9 @@ export function renderIndex(rows: IndexRow[]): string {
     });
     return `| 번호 | 결정 | 상태 | 대체 관계 |\n| --- | --- | --- | --- |\n${body.join("")}`;
   };
-  const current = rows.filter((r) => r.status !== "superseded");
-  const superseded = rows.filter((r) => r.status === "superseded");
+  const archived = (row: IndexRow) => isArchiveStatus(row.status) || row.inArchive;
+  const current = rows.filter((r) => !archived(r));
+  const superseded = rows.filter(archived);
   return `${INDEX_HEAD}\n## 현행\n\n${table(current)}\n## 대체됨\n\n${table(superseded)}`;
 }
 
@@ -589,7 +607,8 @@ function relationLabel(dir: string, target: AdrFile, text: string) {
   return `${folderName(target.dir)} ${target.id}`;
 }
 
-function indexFor(repo: Repo, dir: string, metas: Map<string, AdrMeta>) {
+function indexFor(repo: Repo, dir: string, metas: Map<string, AdrMeta>, opts: Options) {
+  const prefix = archivePrefix(dir, opts);
   const rows = repo.adrs
     .filter((a) => a.dir === dir)
     .sort(byName)
@@ -600,6 +619,7 @@ function indexFor(repo: Repo, dir: string, metas: Map<string, AdrMeta>) {
         link: linkFrom(dir, adr.path),
         title: meta.title,
         status: meta.status,
+        inArchive: !opts.flat && adr.path.startsWith(prefix),
         replacedBy: meta.replacedBy.map((t) => ({ id: t.adr.id, link: linkFrom(dir, t.adr.path), label: relationLabel(dir, t.adr, t.text) })),
       };
     });
@@ -718,7 +738,7 @@ function checkAdrDirs(repo: Repo, opts: Options): Violation[] {
     const indexAbs = join(repo.root, index);
 
     if (opts.index === "generated") {
-      const want = indexFor(repo, dir, metas);
+      const want = indexFor(repo, dir, metas, opts);
       const have = isFile(indexAbs) ? readFileSync(indexAbs, "utf8") : null;
       if (have !== want)
         out.push({ path: index, line: 1, code: "INDEX_STALE", message: have === null ? "INDEX.md 가 없다. write-index 를 돌린다" : "write-index 결과와 다르다. write-index 를 돌린다", adrDir: dir });
@@ -747,13 +767,14 @@ function checkAdrDirs(repo: Repo, opts: Options): Violation[] {
     }
 
     if (opts.flat) continue;
+    const prefix = archivePrefix(dir, opts);
     for (const adr of files) {
       const meta = metas.get(adr.path)!;
-      const archived = adr.path.startsWith(`${dir}/superseded/`);
-      if (meta.status === "superseded" && !archived)
-        out.push({ path: adr.path, line: meta.statusLine, code: "ADR_PLACEMENT", message: `대체된 ADR 은 ${dir}/superseded/ 로 옮긴다` });
-      else if (archived && meta.status !== "superseded")
-        out.push({ path: adr.path, line: meta.statusLine, code: "ADR_PLACEMENT", message: `superseded/ 아래 ADR 의 status 는 superseded 여야 한다 (현재: ${meta.status})` });
+      const archived = adr.path.startsWith(prefix);
+      if (isArchiveStatus(meta.status) && !archived)
+        out.push({ path: adr.path, line: meta.statusLine, code: "ADR_PLACEMENT", message: `보관 상태인 ADR 은 ${prefix} 로 옮긴다` });
+      else if (archived && !isArchiveStatus(meta.status))
+        out.push({ path: adr.path, line: meta.statusLine, code: "ADR_PLACEMENT", message: `${opts.archiveDirName ?? DEFAULT_ARCHIVE_DIR_NAME}/ 아래 ADR 의 status 는 superseded 또는 retired 여야 한다 (현재: ${meta.status})` });
     }
   }
   return out;
@@ -936,7 +957,7 @@ export function runWriteIndex(root: string, opts: Options): string[] {
   for (const adr of repo.adrs) metas.set(adr.path, metaOf(repo, adr, byPath));
   const written: string[] = [];
   for (const dir of repo.adrDirs) {
-    const content = indexFor(repo, dir, metas);
+    const content = indexFor(repo, dir, metas, opts);
     const abs = join(root, dir, "INDEX.md");
     const have = isFile(abs) ? readFileSync(abs, "utf8") : null;
     if (have === content) continue;
