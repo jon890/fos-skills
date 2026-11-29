@@ -1,4 +1,5 @@
-// 루트 AGENTS.md 의 표지 사이만 orch 번들의 원본과 비교한다.
+// 동기화와 doctor 가 같은 검사기로 루트 AGENTS.md 의 표지와 번들의 원본을 읽는다.
+// 공통 worker 지시서는 항목별 예외를 해석하고, 여기서는 표지로 정한 문서 범위를 통째로 비교한다.
 import { constants, lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { bundleRoot } from './bundle.ts'

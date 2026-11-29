@@ -1,4 +1,5 @@
-// 기본은 조각별 변경 미리보기다. --apply 만 현재 워크트리의 AGENTS.md 를 쓴다.
+// 기본은 대상 워크트리 루트의 AGENTS.md 미리보기다. --apply 는 워크트리별 잠금 안에서
+// 파일을 다시 읽고 모든 조각을 검증한 뒤, 차이가 있을 때만 원자적으로 교체한다.
 import { realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'

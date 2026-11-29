@@ -24,10 +24,12 @@
 | ID | 결정 | 답 | 누가 | 근거 |
 | --- | --- | --- | --- | --- |
 | DECISION1 | 첫 조각과 제목 | 코드 리뷰 지침을 「Code Review Rules」로 적용한다 | 사용자 2026-11-29 | 요청 14·15 를 한 기능으로 진행한다 |
-| DECISION2 | 보고 등급과 형식 | Codex 의 P0~P3 을 모두 보고한다. P0·P1·P2 는 머지를 막고 P3 은 권장이다. 등급별 건수 표, 판정 문구와 이를 읽는다는 설명, 시간 기준 재호출 지침은 제거한다 | 사용자 2026-11-29 | Codex 배지와 머지 관문의 실제 동작에 맞춘다 |
-| DECISION3 | 적용 저장소 | fos-skills 에 먼저 넣고 코디네이터가 fos-home-infra, fos-assistant, fos-accountbook, gersang-lab, fos-agents, fos-blog 에 도입을 요청한다 | 사용자 2026-11-29 | 원본이 있는 저장소에서 먼저 동작을 확인한다 |
+| DECISION2 | 보고 등급과 형식 | Codex 배지와 [코드 리뷰 조각 원본](../../../skills/orch/fragments/code-review.md)의 보고 형식을 따른다 | 사용자 2026-11-29 | Codex 배지와 머지 관문의 실제 동작에 맞춘다 |
+| DECISION3 | 도입 순서 | fos-skills 에서 먼저 확인한 뒤 코디네이터가 각 저장소에 도입을 요청한다 | 사용자 2026-11-29 | [구현 PR](https://github.com/jon890/fos-skills/pull/694)에 초기 도입 순서를 남겼다 |
 | DECISION4 | 갱신 권한과 저장소별 지침 | doctor 가 알려 주면 해당 저장소 메인 세션이 PR 을 연다. 저장소별 확인 항목은 표지 밖에 둔다 | 사용자 2026-11-29 | 저장소가 자신의 변경과 예외를 관리한다 |
 
 ## 도메인 규칙 변경
 
-도메인 규칙 변경 없음: [머지 관문의 봇 리뷰 검사](../../../skills/orch/scripts/lib/review-bot.ts)의 등급 판정을 따른다.
+도메인 규칙 변경 없음: 차단 등급은 [머지 관문의 봇 리뷰 검사](../../../skills/orch/scripts/lib/review-bot.ts)를 따른다.
+
+첫 도입에서 확인한 운영 서비스 중단을 P1 에 명시했고, 기존에 P3 으로 보던 일부 사례를 P2 로 분류하는 공통 기준은 유지했다. [P1 문구 수정 PR](https://github.com/jon890/fos-skills/pull/696)
