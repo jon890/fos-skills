@@ -1143,6 +1143,8 @@ describe('--start, --status, --stop', () => {
     // 짧은 출력에도 알리는 명령이 판정 줄로 남는다
     const brief = loop(['--stop', '--all'], { FAKE_ORCA_CALLER: '', ORCH_OUTPUT: 'short' })
     assert.deepEqual(brief.stdout.trim().split('\n').map((line) => line.split(' ')[0]), ['LOOP-STOP-FOREIGN', 'LOOP-STOP-NOTIFY'], brief.stdout)
+    // Run 없는 세션은 request send 를 부르지 못하므로 그 Run 에 바로 보내는 명령이다
+    assert.match(brief.stdout, /^LOOP-STOP-NOTIFY orca orchestration send --to '?run:r1'? --type status /m, brief.stdout)
     // 그 Run 에 묶인 세션은 멈춘다
     const own = loop(['--stop', '--all'], { FAKE_ORCA_CALLER: 'r1' })
     assert.equal(own.stdout.trim(), `LOOP-STOPPED ${pid}`, own.stdout + own.stderr)

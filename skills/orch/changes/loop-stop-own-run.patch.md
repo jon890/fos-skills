@@ -1,4 +1,4 @@
 - `orch loop stop` 은 부른 세션의 Run 이 그 루프의 Run 과 다르면 멈추지도 등록을 지우지도 않고 `LOOP-STOP-FOREIGN` 과 5 로 끝낸다.
-- 거부할 때 그 Run 의 코디네이터에게 알리는 명령을 `LOOP-STOP-NOTIFY` 줄로 보여 준다. 등록이 없는 옛 루프는 그 Run 에 바로 보낸다.
+- 거부할 때 그 Run 의 코디네이터에게 알리는 명령을 `LOOP-STOP-NOTIFY` 줄로 보여 준다. 등록이 없는 옛 루프와 Run 없는 세션은 그 Run 에 바로 보낸다.
 - `--all` 도 다른 Run 의 등록이 있으면 지우지 않는다. 사람이 일부러 멈출 때는 `--force` 를 준다.
 - doctor 의 `LOOP-STALE` 은 그 Run 에 묶인 세션에만 stop·start 명령을 보여 주고, 다른 세션에는 알리는 명령 한 줄을 보여 준다.

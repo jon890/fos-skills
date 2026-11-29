@@ -677,7 +677,7 @@ function staleLoops(configDir: string): string[] {
       lines.push(
         `  안내: 이 루프는 설치되지 않은 번들(${sha})로 돈다. 이 루프는 Run ${owners.join(', ')} 의 것이라 이 세션에서 멈추거나 띄우지 않는다. ` +
           '아래 명령으로 그 Run 의 코디네이터에게 다시 띄워 달라고 알린다',
-        `  ${ownerNotice(repo, owners[0], '상주 루프를 새 번들로 다시 띄워 주세요', `doctor 가 루프(pid ${pid})를 LOOP-STALE ${sha} 로 봤다. orch loop stop 뒤 orch loop start 로 다시 띄운다`)}`,
+        `  ${ownerNotice(repo, owners[0], '상주 루프를 새 번들로 다시 띄워 주세요', `doctor 가 루프(pid ${pid})를 LOOP-STALE ${sha} 로 봤다. orch loop stop 뒤 orch loop start 로 다시 띄운다`, mine !== null)}`,
       )
       continue
     }

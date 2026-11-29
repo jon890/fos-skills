@@ -1278,7 +1278,9 @@ describe('루프 번들 판정', () => {
       assert.equal(other.code, 0, other.stdout + other.stderr)
       const got = other.stdout.split('\n').filter(Boolean)
       const from = got.indexOf(`LOOP-STALE ${repo} 111 aaaaaaa1`)
-      assert.match(got[from + 1], new RegExp(`^ {2}${WORD} request send --to '${repo}' --title `), other.stdout)
+      // Run 없는 세션은 request send 를 부르지 못하므로 그 Run 에 바로 보낸다
+      if (current === '-') assert.match(got[from + 1], /^ {2}orca orchestration send --to '?run:r1'? --type status /, other.stdout)
+      else assert.match(got[from + 1], new RegExp(`^ {2}${WORD} request send --to '${repo}' --title `), other.stdout)
       assert.doesNotMatch(other.stdout, /loop stop --repo '.*my repo' --all/, other.stdout)
     }
   })
