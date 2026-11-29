@@ -175,6 +175,45 @@ function blockingBadge(body: string): boolean {
   return Array.from(body.matchAll(BADGES)).some((match) => Number(match[1]) <= 2)
 }
 
+const sameCommit = (a: string, b: string) => a.startsWith(b) || b.startsWith(a)
+
+// PR 커밋 목록에서 그 커밋의 자리. 목록에 없거나 목록을 모르면 -1 이다
+function commitOrder(data: BotReviewData, commit: string): number {
+  return data.commits?.findIndex((one) => sameCommit(one, commit)) ?? -1
+}
+
+// 봇의 막는 지적이 묶인 커밋 목록(아래 judgeTrustedBotReviews 의 표). 커밋을 모르는 지적은 undefined 다
+function blockingCommits(data: BotReviewData, bot: TrustedReviewBot): (string | undefined)[] {
+  const blocking: (string | undefined)[] = []
+  for (const thread of data.reviewThreads) {
+    const first = thread.comments.nodes[0]
+    if (first && fromBot(first.author, bot) && blockingThread(first.body)) blocking.push(first.originalCommit?.oid.toLowerCase())
+  }
+  for (const review of data.reviews) {
+    if (!fromBot(review.author, bot) || review.state === 'PENDING' || review.state === 'DISMISSED') continue
+    const commit = receiptCommit(review.body, bot)
+    const reviewOid = review.commit?.oid.toLowerCase()
+    const matchesReview = commit && reviewOid?.startsWith(commit)
+    if (review.state === 'CHANGES_REQUESTED' || (review.state === 'COMMENTED' && !matchesReview) || blockingBadge(review.body)) blocking.push(reviewOid)
+  }
+  for (const comment of data.comments) {
+    if (fromBot(comment.author, bot) && blockingBadge(comment.body)) blocking.push(receiptCommit(comment.body, bot) ?? undefined)
+  }
+  return blocking
+}
+
+// 관문 --wait 가 고친 커밋의 재리뷰를 기다릴지 본다. 막는 지적을 남긴 봇이 있고, 모든 봇의 막는 지적이 PR 커밋 순서로
+// 지금 HEAD 보다 앞 커밋에 묶였으며, 지적을 남긴 봇 가운데 HEAD 영수증이 아직 없는 봇이 있으면 참이다. 판단은 커밋 순서로만 한다.
+// HEAD 에 묶이거나 커밋·순서를 모르는 막는 지적이 하나라도 있으면 거짓이다(기다리지 않고 지금처럼 GATE-FAIL)
+export function botRereviewAwaited(head: string, data: BotReviewData, bots: readonly TrustedReviewBot[]): boolean {
+  const headAt = commitOrder(data, head.toLowerCase())
+  if (headAt < 0) return false
+  const before = (commit: string | undefined) => commit !== undefined && commitOrder(data, commit) >= 0 && commitOrder(data, commit) < headAt
+  const flagged = bots.map((bot) => ({ bot, blocking: blockingCommits(data, bot) })).filter((one) => one.blocking.length > 0)
+  if (flagged.length === 0 || !flagged.every((one) => one.blocking.every(before))) return false
+  return flagged.some((one) => !hasCurrentBotReceipt(head, data, one.bot))
+}
+
 // 봇마다 영수증(리뷰한 커밋)을 하나 골라 인정할지 본다(스펙 docs/features/merge-readiness/spec.md 의 DECISION15, PR 651 리뷰).
 // 시각은 판단에 쓰지 않는다. 막는 지적은 모두 그 지적이 본 커밋에 묶어 커밋 순서로만 본다.
 //
@@ -196,12 +235,9 @@ function blockingBadge(body: string): boolean {
 export function judgeTrustedBotReviews(head: string, data: BotReviewData, bots: readonly TrustedReviewBot[]): TrustedReview {
   const receipts: ReviewNote[] = []
   const headOid = head.toLowerCase()
-  const sameCommit = (a: string, b: string) => a.startsWith(b) || b.startsWith(a)
-  const order = (commit: string) => data.commits?.findIndex((one) => sameCommit(one, commit)) ?? -1
+  const order = (commit: string) => commitOrder(data, commit)
   type Candidate = ReviewNote & { reviewed: string; onHead: boolean }
   for (const bot of bots) {
-    // 막는 지적이 본 커밋. 모르면 undefined 다
-    const blocking: (string | undefined)[] = []
     const candidate: Candidate[] = []
     // reviewed 는 GitHub 가 기록한 리뷰의 커밋이다. 리뷰 영수증은 그 커밋이 지금 HEAD 와 같을 때만 지금 HEAD 의 것이다
     const addReceipt = (commit: string | null, at: string | null, reviewed?: string) => {
@@ -213,25 +249,18 @@ export function judgeTrustedBotReviews(head: string, data: BotReviewData, bots: 
         })
       }
     }
-    for (const thread of data.reviewThreads) {
-      const first = thread.comments.nodes[0]
-      if (!first || !fromBot(first.author, bot)) continue
-      if (!thread.isResolved) return { ok: false, wait: `${bot.login} 봇의 미해결 줄 댓글 스레드가 있다` }
-      if (blockingThread(first.body)) blocking.push(first.originalCommit?.oid.toLowerCase())
+    if (data.reviewThreads.some((thread) => !thread.isResolved && fromBot(thread.comments.nodes[0]?.author ?? null, bot))) {
+      return { ok: false, wait: `${bot.login} 봇의 미해결 줄 댓글 스레드가 있다` }
     }
+    const blocking = blockingCommits(data, bot)
     for (const review of data.reviews) {
       if (!fromBot(review.author, bot) || review.state === 'PENDING' || review.state === 'DISMISSED') continue
       const commit = receiptCommit(review.body, bot)
       const reviewOid = review.commit?.oid.toLowerCase()
-      const matchesReview = commit && reviewOid?.startsWith(commit)
-      if (review.state === 'CHANGES_REQUESTED' || (review.state === 'COMMENTED' && !matchesReview) || blockingBadge(review.body)) blocking.push(reviewOid)
-      if (review.state !== 'CHANGES_REQUESTED' && matchesReview) addReceipt(commit, review.submittedAt, reviewOid)
+      if (review.state !== 'CHANGES_REQUESTED' && commit && reviewOid?.startsWith(commit)) addReceipt(commit, review.submittedAt, reviewOid)
     }
     for (const comment of data.comments) {
-      if (!fromBot(comment.author, bot)) continue
-      const commit = receiptCommit(comment.body, bot)
-      if (blockingBadge(comment.body)) blocking.push(commit ?? undefined)
-      addReceipt(commit, comment.createdAt)
+      if (fromBot(comment.author, bot)) addReceipt(receiptCommit(comment.body, bot), comment.createdAt)
     }
     // 지금 HEAD 의 영수증이 먼저, 그다음 PR 커밋 순서로 뒤 커밋의 영수증이다
     candidate.sort((a, b) => Number(a.onHead) - Number(b.onHead) || order(a.reviewed) - order(b.reviewed))

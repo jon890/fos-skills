@@ -25,7 +25,10 @@
 //     - 지금 HEAD 의 봇 영수증도 리뷰 체크 success 도 없다(봇이 아직 리뷰를 시작하지 않았을 수 있다)
 //     - 믿는 봇이 지금 HEAD 를 리뷰하는 중이다. 요약 댓글의 codex-review-state 가 그 HEAD 를 진행 중으로 적었거나, 대기 중인 리뷰가 있거나,
 //       봇이 PR 본문에 👀 를 달았고 그 HEAD 의 영수증도 끝난 리뷰 상태도 없다(lib/review-bot.ts 의 botReviewInProgress)
-//   영수증 인정과 P1·P2 판정은 바꾸지 않는다. 리뷰가 끝나 P1·P2 지적이 남았으면 GATE-FAIL 이다.
+//     - 막는 지적이 모두 PR 커밋 순서로 지금 HEAD 보다 앞 커밋에 묶였고, 지적을 남긴 봇의 HEAD 영수증이 아직 없다.
+//       지적을 고친 커밋을 push 한 직후라 봇이 재리뷰를 시작하지 않았을 수 있다(lib/review-bot.ts 의 botRereviewAwaited).
+//       커밋 순서로만 보고, HEAD 에 묶이거나 커밋·순서를 모르는 막는 지적이 있으면 기다리지 않는다
+//   영수증 인정과 P1·P2 판정은 바꾸지 않는다. 리뷰가 끝나 지금 HEAD 에 P1·P2 지적이 남았으면 GATE-FAIL 이다.
 //   기다리는 동안 1분마다 `REVIEW-WAIT <PR> <분>분째 봇 리뷰를 기다린다(<이유>)` 를 낸다
 // 머지 큐 전용 옵션을 주어도 받지만 쓰지 않는다. PR 은 하나만 받고 `PR:명령` 꼴은 받지 않는다.
 //
@@ -60,7 +63,7 @@ import type { run } from '../lib/proc.ts'
 import { withRun } from '../lib/proc.ts'
 import { queuePollSeconds } from '../lib/gh-budget.ts'
 import { queueDefaults } from '../lib/queue-defaults.ts'
-import { botReviewInProgress, loadBotReviewSnapshot } from '../lib/review-bot.ts'
+import { botRereviewAwaited, botReviewInProgress, loadBotReviewSnapshot } from '../lib/review-bot.ts'
 import { WAIT_NOTE_SEC, waitChecks } from './steps/checks.ts'
 import { gateReasons, loadPr } from './steps/gate.ts'
 import type { GateReason, StepContext } from './steps/model.ts'
@@ -96,7 +99,7 @@ function reviewPending(state: StepState, reasons: readonly Reason[], bots: reado
   if (ready.some((r) => r.code === 'review-missing')) return true
   const p = state.p
   const snapshot = loadBotReviewSnapshot(state.repoDir, { host: p.apiHost, slug: `${p.owner}/${p.repo}`, number: p.n }, p.ph)
-  return snapshot.ok && bots.some((bot) => botReviewInProgress(p.ph, snapshot.data, bot))
+  return snapshot.ok && (bots.some((bot) => botReviewInProgress(p.ph, snapshot.data, bot)) || botRereviewAwaited(p.ph, snapshot.data, bots))
 }
 
 // 머리 주석의 「봇 리뷰 대기」. 한도 안에 풀리지 않으면 pending 이유를 붙여 돌려준다
