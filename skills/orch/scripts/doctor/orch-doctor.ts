@@ -117,7 +117,7 @@
 //     다시 띄우는 명령은 그 루프의 Run 코디네이터 세션에서 돌리라는 안내와 함께 낸다. 루프는 띄운 터미널의 Run 명의를 물려받는다
 //     (loop/lifecycle.ts 머리 주석의 「명의」). Run 은 그 저장소 loop.json 의 bound_run, 없으면 run 이다. 경고라 종료 코드를 바꾸지 않는다.
 //     stop 과 start 두 줄은 지금 세션의 Run(lib/main-guard.ts 의 callerRun)이 그 루프의 Run(등록된 Run, 없으면 위 Run)과 모두 같을 때만 낸다.
-//     다르거나 세션이 Run 에 묶이지 않았으면 그 Run 의 코디네이터에게 알리는 `orch request send --to <repo>` 한 줄을 낸다.
+//     다르거나 세션이 Run 에 묶이지 않았으면 그 Run 의 코디네이터에게 알리는 명령 한 줄(lib/run-guidance.ts 의 ownerNotice)을 낸다.
 //     다른 세션이 두 줄을 복사해 남의 루프를 멈추고 등록까지 지운 일이 있었다(2026-11-27). loop stop 도 같은 대조로 거부한다(orch-loop.ts 머리 주석의 --stop).
 //
 // Orca 형식 판정(늘 본다):
@@ -237,6 +237,7 @@ import { isOpen, scan as scanStudy } from '../lib/study.ts'
 import { run, withRun } from '../lib/proc.ts'
 import type { Runner } from '../lib/proc.ts'
 import { shQuote } from '../lib/py.ts'
+import { ownerNotice } from '../lib/run-guidance.ts'
 import { checkWorkerOrch } from '../lib/worker-path.ts'
 import { ageSeconds, closedReason, snapshot } from '../lib/questions.ts'
 import { waiterPids as findWaiters } from '../lib/waiters.ts'
@@ -676,7 +677,7 @@ function staleLoops(configDir: string): string[] {
       lines.push(
         `  안내: 이 루프는 설치되지 않은 번들(${sha})로 돈다. 이 루프는 Run ${owners.join(', ')} 의 것이라 이 세션에서 멈추거나 띄우지 않는다. ` +
           '아래 명령으로 그 Run 의 코디네이터에게 다시 띄워 달라고 알린다',
-        `  ${orchWord()} request send --to ${shQuote(repo)} --title ${shQuote('상주 루프를 새 번들로 다시 띄워 주세요')} --body ${shQuote(`doctor 가 루프(pid ${pid})를 LOOP-STALE ${sha} 로 봤다. orch loop stop 뒤 orch loop start 로 다시 띄운다`)}`,
+        `  ${ownerNotice(repo, owners[0], '상주 루프를 새 번들로 다시 띄워 주세요', `doctor 가 루프(pid ${pid})를 LOOP-STALE ${sha} 로 봤다. orch loop stop 뒤 orch loop start 로 다시 띄운다`)}`,
       )
       continue
     }

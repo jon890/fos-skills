@@ -49,7 +49,7 @@
 //                    Run 대조: --run 의 Run 이 등록돼 있거나(옛 루프면 loop.json 의 run 이 그 Run 이다) --all 의 등록이 하나라도 있으면,
 //                    부른 세션의 Run(lib/main-guard.ts 의 callerRun, run-current)이 그 Run 들과 모두 같을 때만 멈춘다.
 //                    다르거나 세션이 Run 에 묶이지 않았거나 읽지 못하면 등록도 지우지 않고 LOOP-STOP-FOREIGN <pid> runs=<목록> caller=<Run, - 또는 unknown>,
-//                    LOOP-STOP-NOTIFY <그 Run 의 코디네이터에게 알리는 request send 명령> 과 `안내: …` 한 줄, 5 다.
+//                    LOOP-STOP-NOTIFY <그 Run 의 코디네이터에게 알리는 명령(lib/run-guidance.ts 의 ownerNotice)> 과 `안내: …` 한 줄, 5 다.
 //                    다른 세션이 doctor 안내를 복사해 --all 로 남의 루프를 멈추고 등록까지 지운 일이 있었다(2026-11-27).
 //                    --force 를 주면 대조하지 않는다. 사람이 일부러 멈출 때만 쓴다. Run 기록이 없는 루프는 대조하지 않고 지금처럼 멈춘다.
 //                    등록을 뺀 뒤 신호를 보내기 직전에 다른 세션이 합류했으면 멈추지 않고 LOOP-LEFT <pid> run=<Run id> runs=<목록> 와 0 이다.

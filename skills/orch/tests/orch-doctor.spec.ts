@@ -1267,7 +1267,11 @@ describe('루프 번들 판정', () => {
     const head = lines.indexOf(`LOOP-STALE ${repo} 111 aaaaaaa1`)
     assert.deepEqual(lines.slice(head, head + 3), [`LOOP-STALE ${repo} 111 aaaaaaa1`, `  ${WORD} loop stop --repo '${repo}' --all`, `  ${WORD} loop start --repo '${repo}' --run r1`])
     assert.ok(lines.every((l) => /^[A-Z]/.test(l) || (/^ {2}\S/.test(l) && !l.startsWith('  안내:'))), brief.stdout)
-      // 등록된 Run 이 있으면 그 Run 들과 대조한다. 다른 Run 에 묶인 세션과 묶이지 않은 세션에는 명령 대신 알리는 한 줄을 낸다
+      // 등록이 없는 옛 루프는 request send 가 메인을 찾지 못하므로 loop.json 의 Run 에 바로 보내는 명령을 낸다
+    const legacy = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_PS: psFile, CLAUDE_CONFIG_DIR: dirname(plugins), ORCH_OUTPUT: 'short', FAKE_RUN_CURRENT: 'r9' } })
+    const legacyLines = legacy.stdout.split('\n').filter(Boolean)
+    assert.match(legacyLines[legacyLines.indexOf(`LOOP-STALE ${repo} 111 aaaaaaa1`) + 1], /^ {2}orca orchestration send --to '?run:r1'? --type status /, legacy.stdout)
+    // 등록된 Run 이 있으면 그 Run 들과 대조한다. 다른 Run 에 묶인 세션과 묶이지 않은 세션에는 명령 대신 알리는 한 줄을 낸다
     write(join(repo, '.orch', 'state', 'loop-runs', 'r1.json'), JSON.stringify({ run: 'r1', registered_at: '2026-11-27T00:00:00Z' }))
     for (const current of ['r9', '-']) {
       const other = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_PS: psFile, CLAUDE_CONFIG_DIR: dirname(plugins), ORCH_OUTPUT: 'short', FAKE_RUN_CURRENT: current } })

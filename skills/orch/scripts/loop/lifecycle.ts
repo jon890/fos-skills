@@ -98,7 +98,7 @@ import { orchWord } from '../lib/commands.ts'
 import { findMain } from '../lib/main-coordinator.ts'
 import { callerRun } from '../lib/main-guard.ts'
 import { shQuote } from '../lib/py.ts'
-import { createSteps } from '../lib/run-guidance.ts'
+import { createSteps, ownerNotice } from '../lib/run-guidance.ts'
 import { announce, moveWorkers, pendingRuns, settlePending, writePending } from './takeover.ts'
 import { busyReason, decide, HANDOVER_ENV, handOver, heirEntry, newSelfUpdate, observe, pendingHeir } from './self-update.ts'
 import { watchModels } from './model-watch.ts'
@@ -654,7 +654,7 @@ function foreignStop(repo: string, state: LoopState | null, runs: string[]): num
   const who = caller.kind === 'unknown' ? 'unknown' : (caller.run ?? '-')
   const others = runs.filter((r) => caller.kind !== 'caller' || r !== caller.run)
   log(`LOOP-STOP-FOREIGN ${state?.pid ?? '-'} runs=${runs.join(',')} caller=${who}`)
-  log(`LOOP-STOP-NOTIFY ${orchWord()} request send --to ${shQuote(repo)} --title <제목> --body <글>`)
+  log(`LOOP-STOP-NOTIFY ${ownerNotice(repo, others[0] ?? runs[0], '상주 루프를 멈춰 주세요', `${repo} 의 루프(pid ${state?.pid ?? '-'})를 멈추거나 다시 띄워 달라. <이유>`)}`)
   const self = caller.kind === 'unknown' ? '이 세션의 Run 을 읽지 못했다' : caller.run ? `이 세션은 Run ${caller.run} 에 묶였다` : '이 세션은 어떤 Run 에도 묶이지 않았다'
   log(
     `안내: 이 루프는 Run ${others.join(', ')} 의 것이고 ${self}. 멈추지도 등록을 지우지도 않았다. ` +
