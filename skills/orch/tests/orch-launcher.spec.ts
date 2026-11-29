@@ -131,6 +131,83 @@ describe('넘기기', () => {
   })
 })
 
+describe('checkout 실행기의 다른 번들 알림', () => {
+  // fos-skills checkout 처럼 플러그인 루트에 plugin.json 과 .git(워크트리는 파일)을 두고 실행기를 복사한다
+  function checkout(name: string): { root: string; launcher: string } {
+    const root = join(tmp, name)
+    entry(root, name)
+    mkdirSync(join(root, '.claude-plugin'), { recursive: true })
+    writeFileSync(join(root, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'fos-skills', version: '0.0.1' }))
+    writeFileSync(join(root, '.git'), 'gitdir: /elsewhere\n')
+    const launcher = join(root, 'bin', 'orch')
+    mkdirSync(dirname(launcher), { recursive: true })
+    copyFileSync(LAUNCHER, launcher)
+    return { root, launcher }
+  }
+
+  function installed(config: string): string {
+    const bundle = join(tmp, 'cache', 'installed')
+    entry(bundle, 'installed')
+    mkdirSync(join(bundle, '.claude-plugin'), { recursive: true })
+    writeFileSync(join(bundle, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'fos-skills', version: '9.9.9' }))
+    installRecord(config, [{ scope: 'user', installPath: bundle }])
+    return bundle
+  }
+
+  test('설치된 다른 번들을 고르면 stderr 에 한 줄 알리고 stdout 과 종료 코드는 그대로다', () => {
+    const config = join(tmp, 'profile')
+    const bundle = installed(config)
+    const { root, launcher } = checkout('worktree')
+    const r = launch(launcher, ['x'], { CLAUDE_CONFIG_DIR: config, HELLO_EXIT: '5' })
+    assert.equal(r.code, 5)
+    assert.equal(r.stdout.trim(), 'installed x')
+    assert.equal(
+      r.stderr,
+      `orch: 설치된 번들 ${bundle}(version 9.9.9)를 쓴다. 이 checkout 의 코드로 부르려면 ORCH_SCRIPTS_DIR=${join(root, 'skills', 'orch', 'scripts')} 를 준다\n`,
+    )
+  })
+
+  test('고른 번들이 이 checkout 이면 알리지 않는다', () => {
+    const config = join(tmp, 'profile')
+    const { root, launcher } = checkout('main')
+    installRecord(config, [{ scope: 'user', installPath: root }])
+    const r = launch(launcher, ['x'], { CLAUDE_CONFIG_DIR: config })
+    assert.equal(r.code, 0, r.stderr)
+    assert.equal(r.stdout.trim(), 'main x')
+    assert.equal(r.stderr, '')
+  })
+
+  test('ORCH_SCRIPTS_DIR 이 있으면 그 번들을 쓰고 알리지 않는다', () => {
+    const config = join(tmp, 'profile')
+    installed(config)
+    const { root, launcher } = checkout('worktree')
+    const r = launch(launcher, ['x'], { CLAUDE_CONFIG_DIR: config, ORCH_SCRIPTS_DIR: join(root, 'skills', 'orch', 'scripts') })
+    assert.equal(r.code, 0, r.stderr)
+    assert.equal(r.stdout.trim(), 'worktree x')
+    assert.equal(r.stderr, '')
+  })
+
+  test('~/.local/bin 사본과 .git 없는 설치 캐시의 실행기는 알리지 않는다', () => {
+    const home = join(tmp, 'home')
+    const bundle = installed(join(home, '.claude'))
+    const copy = join(home, '.local', 'bin', 'orch')
+    mkdirSync(dirname(copy), { recursive: true })
+    copyFileSync(LAUNCHER, copy)
+    const other = join(tmp, 'cache', 'older')
+    entry(other, 'older')
+    mkdirSync(join(other, '.claude-plugin'), { recursive: true })
+    writeFileSync(join(other, '.claude-plugin', 'plugin.json'), '{}')
+    mkdirSync(join(other, 'bin'), { recursive: true })
+    copyFileSync(LAUNCHER, join(other, 'bin', 'orch'))
+    for (const launcher of [copy, join(other, 'bin', 'orch')]) {
+      const r = launch(launcher, ['x'], { HOME: home })
+      assert.equal(r.code, 0, r.stderr)
+      assert.equal(r.stdout.trim(), 'installed x')
+      assert.equal(r.stderr, '', `${launcher} 가 알렸다 (${bundle})`)
+    }
+  })
+})
+
 describe('실행기 파일', () => {
   test('표지 주석이 둘째 줄에 있고 실행 비트가 있다', () => {
     const lines = readFileSync(LAUNCHER, 'utf8').split('\n')
