@@ -16,6 +16,10 @@
 //     4. 그래도 없으면 이 실행기가 든 번들(플러그인 루트의 bin/orch 일 때)
 // 고른 번들에 진입점이나 명령 표(skills/orch/scripts/lib/commands.ts)가 없으면(이 기능 이전 번들) 넘기지 않고 3 이다.
 //
+// 이 실행기가 fos-skills checkout(플러그인 루트에 .claude-plugin/plugin.json 과 .git 이 있다)의 bin/orch 인데 2~3 이 다른 번들을 고르면
+// stderr 에 고른 번들과 ORCH_SCRIPTS_DIR 로 이 checkout 을 부르는 법을 한 줄 알린다. 고친 코드를 돌린 줄 알고 옛 번들 결과를 믿지 않게 하려는 것이다.
+// stdout 과 종료 코드는 그대로다. ~/.local/bin 사본과 설치 캐시 안의 실행기(.git 이 없다)는 알리지 않는다.
+//
 // 자식은 표준 입출력을 상속한다. SIGINT, SIGTERM, SIGHUP 을 받으면 자식에게 전하고 자식이 끝나기를 기다린다.
 //
 // 종료 코드:
@@ -86,6 +90,33 @@ function selectBundle(configDir, own) {
   return { error: `${PLUGIN} 의 skills/orch/scripts 를 찾지 못했다. ${record} 를 확인하거나 claude plugin install ${PLUGIN} 을 한다` }
 }
 
+function realOf(p) {
+  try {
+    return fs.realpathSync(p)
+  } catch (e) {
+    return path.resolve(p)
+  }
+}
+
+function versionOf(bundle) {
+  try {
+    const v = JSON.parse(fs.readFileSync(path.join(bundle, '.claude-plugin', 'plugin.json'), 'utf8')).version
+    return typeof v === 'string' && v !== '' ? v : '?'
+  } catch (e) {
+    return '?'
+  }
+}
+
+// own 이 fos-skills checkout 이고 고른 번들과 다르면 알린다
+function noticeOtherBundle(own, bundle) {
+  if (!fs.existsSync(path.join(own, '.claude-plugin', 'plugin.json')) || !fs.existsSync(path.join(own, '.git'))) return
+  if (realOf(own) === realOf(bundle)) return
+  process.stderr.write(
+    `orch: 설치된 번들 ${bundle}(version ${versionOf(bundle)})를 쓴다. ` +
+      `이 checkout 의 코드로 부르려면 ORCH_SCRIPTS_DIR=${scriptsDirOf(own)} 를 준다\n`,
+  )
+}
+
 function main(argv) {
   const m = /^v(\d+)\.(\d+)/.exec(process.version)
   const now = m ? [Number(m[1]), Number(m[2])] : [0, 0]
@@ -102,12 +133,14 @@ function main(argv) {
   } else {
     const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')
     // 이 실행기가 플러그인 루트의 bin/orch 면 그 루트가 번들이다. ~/.local/bin 사본이면 그 자리에 번들이 없다
-    const chosen = selectBundle(configDir, path.resolve(__dirname, '..'))
+    const own = path.resolve(__dirname, '..')
+    const chosen = selectBundle(configDir, own)
     if (chosen.error) return fail(chosen.error)
     entry = entryOf(chosen.bundle)
     if (!fs.existsSync(entry) || !fs.existsSync(path.join(scriptsDirOf(chosen.bundle), 'lib', 'commands.ts'))) {
       return fail(`설치본 ${chosen.bundle} 에 새 진입점이 없다(이 기능 이전 번들이다). claude plugin update ${PLUGIN} 으로 갱신한다`)
     }
+    noticeOtherBundle(own, chosen.bundle)
   }
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', entry, ...argv], { stdio: 'inherit' })
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal))
