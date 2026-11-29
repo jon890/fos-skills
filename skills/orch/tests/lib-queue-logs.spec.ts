@@ -189,8 +189,8 @@ describe('lsofOpenedBy', { skip: run(['lsof', '-v']).code === 127 ? 'lsof 가 �
 
 test('기한보다 최근 파일과 열린 PR 의 끝난 로그와 pid 는 남긴다', () => {
   states[6] = 'OPEN'
-  const recent = put('finish-7.out', 'FINISH-DONE\n', 2 * DAY)
-  const edge = put('finish-5.out', 'FINISH-DONE\n', 3 * DAY)
+  const recent = put('finish-7.out', 'FINISH-DONE\n', 23 * HOUR)
+  const edge = put('finish-5.out', 'FINISH-DONE\n', DAY)
   const openOut = put('finish-6.out', 'FINISH-FAIL\n')
   const openPid = put('finish-6.pid', '999999999')
   const held = put('queue-held.log', 'MERGED 7\nQUEUE-HELD 6\n')
