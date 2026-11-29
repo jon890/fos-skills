@@ -211,12 +211,12 @@ describe('handoff-cleanup', () => {
     for (const name of ['recent.out', 'running.out', 'mid-word.out', 'far.out', 'finish-done.out', 'finish-8.out']) assert.equal(existsSync(join(orch, 'queue', name)), true, name)
   })
 
-  test('수정 시각이 기준일과 정확히 같으면 옮기지 않고 넘으면 옮긴다', () => {
+  test('기본 기한인 하루보다 최근이면 남기고 하루가 지났으면 옮긴다', () => {
     const edge = make('.orch/queue/edge.out', 'QUEUE-DONE\n', 0)
     const now = Date.now() / 1000
-    utimesSync(edge, now - 3 * DAY + 30, now - 3 * DAY + 30)
+    utimesSync(edge, now - DAY + 30, now - DAY + 30)
     assert.equal(ok().stdout, '')
-    utimesSync(edge, now - 3 * DAY - 30, now - 3 * DAY - 30)
+    utimesSync(edge, now - DAY - 30, now - DAY - 30)
     assert.match(ok().stdout, /후보 \.orch\/queue\/edge\.out/)
   })
 

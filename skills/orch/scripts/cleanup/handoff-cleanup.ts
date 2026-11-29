@@ -57,7 +57,7 @@
 //     --previews DIR     미리보기 폴더. 주지 않으면 보지 않는다. 상대경로면 주 checkout 기준
 //     --board FILE       보드 파일. 기본은 work-board 의 board.ts 가 정한 위치. 상대경로면 주 checkout 기준
 //     --trash DIR        휴지통 폴더. 기본 ~/.Trash/orch-cleanup-<날짜>
-//     --queue-days N     기본 3
+//     --queue-days N     기본 1
 //     --folder-days N    기본 3
 //     --data-days N      기본 1
 //     --data-ext LIST    쉼표로 이은 확장자. 기본 csv,tsv
