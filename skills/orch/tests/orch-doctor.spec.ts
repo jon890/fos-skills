@@ -32,7 +32,7 @@ const GIT_ENV = {
 
 // 질문 조회에 답하는 가짜 orca. 질문 하나를 FAKE_AGE 초 전에 만든 것으로 낸다. 시각은 불린 때 정한다.
 // doctor 가 조회를 마친 뒤에 시각을 재므로 테스트가 느려도 나이가 경계를 넘지 않는다.
-// FAKE_FAIL 이 있으면 실패로 끝난다. FAKE_SLEEP 이 있으면 그 초만큼 잔다. 확장자가 없어 타입 문법 없이 쓴다.
+// FAKE_FAIL 이 있으면 실패로 끝난다. run-current 는 FAKE_RUN_CURRENT 를 따른다. FAKE_SLEEP 이 있으면 그 초만큼 잔다. 확장자가 없어 타입 문법 없이 쓴다.
 const FAKE_ORCA = `#!/usr/bin/env node
 const fs = require('node:fs')
 const argv = process.argv.slice(2)
@@ -55,7 +55,9 @@ if (argv[0] === 'repo' && argv[1] === 'list') {
   if (!lines) process.exit(1)
   print({ ok: true, result: { terminal: { tail: lines } } })
 } else if (argv.includes('run-current')) {
-  print({ ok: true, result: { run: { id: 'r' } } })
+  // FAKE_RUN_CURRENT 가 있으면 그 Run 에 묶인 세션이고, - 면 어떤 Run 에도 묶이지 않은 세션이다
+  const current = process.env.FAKE_RUN_CURRENT ?? 'r'
+  print({ ok: true, result: { run: current === '-' ? null : { id: current } } })
 } else if (argv.includes('check')) {
   const created = new Date(Date.now() - Number(process.env.FAKE_AGE || '0') * 1000).toISOString()
   const question = { id: 'q1', type: 'question', run_id: 'r', to_handle: 'run:r', from_handle: 'dispatch:d', thread_id: 'q1', body: '질문', created_at: created }
@@ -1215,7 +1217,7 @@ describe('Orca 형식 판정', () => {
 })
 
 describe('루프 번들 판정', () => {
-  test('설치되지 않은 번들로 도는 루프만 LOOP-STALE 로 알리고, 다시 띄울 명령을 그 Run 의 세션에서 돌리라고 안내한다', () => {
+  test('설치되지 않은 번들로 도는 루프만 LOOP-STALE 로 알리고, 그 Run 에 묶인 세션에는 다시 띄울 명령을 낸다', () => {
     const skill = join(tmp, 'skill')
     write(join(skill, 'SKILL.md'), '# 스킬\n')
     // 프로필 경로에 빈칸이 있다(macOS 의 Application Support)
@@ -1246,7 +1248,7 @@ describe('루프 번들 판정', () => {
         '',
       ].join('\n'),
     )
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_PS: psFile, CLAUDE_CONFIG_DIR: dirname(plugins) } })
+    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_PS: psFile, CLAUDE_CONFIG_DIR: dirname(plugins), FAKE_RUN_CURRENT: 'r1' } })
     // 경고라 종료 코드는 바꾸지 않는다
     assert.equal(r.code, 0, r.stdout + r.stderr)
     const out = r.stdout.split('\n')
@@ -1259,12 +1261,22 @@ describe('루프 번들 판정', () => {
     assert.equal(out[at + 2], `  ${WORD} loop stop --repo '${repo}' --all`)
     assert.equal(out[at + 3], `  ${WORD} loop start --repo '${repo}' --run r1`)
     // 짧은 출력은 판정 줄과 고칠 명령 줄만 남기고 안내 줄을 뺀다
-    const brief = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_PS: psFile, CLAUDE_CONFIG_DIR: dirname(plugins), ORCH_OUTPUT: 'short' } })
+    const brief = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_PS: psFile, CLAUDE_CONFIG_DIR: dirname(plugins), ORCH_OUTPUT: 'short', FAKE_RUN_CURRENT: 'r1' } })
     assert.equal(brief.code, 0, brief.stdout + brief.stderr)
     const lines = brief.stdout.split('\n').filter(Boolean)
     const head = lines.indexOf(`LOOP-STALE ${repo} 111 aaaaaaa1`)
     assert.deepEqual(lines.slice(head, head + 3), [`LOOP-STALE ${repo} 111 aaaaaaa1`, `  ${WORD} loop stop --repo '${repo}' --all`, `  ${WORD} loop start --repo '${repo}' --run r1`])
     assert.ok(lines.every((l) => /^[A-Z]/.test(l) || (/^ {2}\S/.test(l) && !l.startsWith('  안내:'))), brief.stdout)
+      // 등록된 Run 이 있으면 그 Run 들과 대조한다. 다른 Run 에 묶인 세션과 묶이지 않은 세션에는 명령 대신 알리는 한 줄을 낸다
+    write(join(repo, '.orch', 'state', 'loop-runs', 'r1.json'), JSON.stringify({ run: 'r1', registered_at: '2026-11-27T00:00:00Z' }))
+    for (const current of ['r9', '-']) {
+      const other = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_PS: psFile, CLAUDE_CONFIG_DIR: dirname(plugins), ORCH_OUTPUT: 'short', FAKE_RUN_CURRENT: current } })
+      assert.equal(other.code, 0, other.stdout + other.stderr)
+      const got = other.stdout.split('\n').filter(Boolean)
+      const from = got.indexOf(`LOOP-STALE ${repo} 111 aaaaaaa1`)
+      assert.match(got[from + 1], new RegExp(`^ {2}${WORD} request send --to '${repo}' --title `), other.stdout)
+      assert.doesNotMatch(other.stdout, /loop stop --repo '.*my repo' --all/, other.stdout)
+    }
   })
 
   test('묶음 폴더 배치(scripts/loop/, scripts/wait/)로 도는 옛 번들의 루프와 대기도 같은 규칙으로 본다', () => {

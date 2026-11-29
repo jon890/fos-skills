@@ -22,6 +22,7 @@ const FUNCTION_SCRIPT = fileURLToPath(new URL('./fixtures/orch-loop-run.ts', imp
 // 질문 조회에 답하는 가짜 orca. state.json 을 읽는다. by_run 이 있으면 --run 의 Run 에 그 목록으로 답한다.
 // statuses 는 status 조회에, workers 는 worker-list 에 답한다. fail 이면 실패로, sleep 이 있으면 그 초만큼 잔 뒤 답한다.
 // slow_run_current 는 run-current 만 그 초만큼 늦게 답한다. bound 가 있으면 그 Run 에 묶인 호출자처럼 run-current 에 그 Run 을 내고, 다른 Run 의 check 를 consumer_fenced 로 거부한다.
+// 환경 변수 FAKE_ORCA_CALLER 가 있으면 그 프로세스의 run-current 는 그 Run(빈 값이면 묶이지 않음)이다. --stop 의 Run 대조를 본다.
 // 환경 변수 FAKE_ORCA_HOLD(파일 경로)가 있으면 그 프로세스의 명의 확인(check --peek)에서 <경로>.entered 를 만들고 <경로>.release 가 생길 때까지 기다린다.
 // 받은 인자는 calls.jsonl 에 한 줄씩 적는다. 확장자 없는 실행 파일이라 타입 문법을 쓰지 않는다.
 const FAKE_ORCA = `#!/usr/bin/env node
@@ -56,7 +57,8 @@ if (st.unbound_fenced && sub === 'check' && run) {
 if (sub === 'run-current') {
   if (st.fail_run_current) { process.stderr.write('caller offline\\n'); process.exit(1) }
   if (st.slow_run_current) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, st.slow_run_current * 1000)
-  reply({ run: st.bound ? { id: st.bound } : null })
+  const caller = process.env.FAKE_ORCA_CALLER
+  reply({ run: caller !== undefined ? (caller ? { id: caller } : null) : st.bound ? { id: st.bound } : null })
   process.exit(0)
 }
 if (sub === 'check' && st.question_fail && !argv.includes('--all')) { process.stderr.write('questions offline\\n'); process.exit(1) }
@@ -937,11 +939,11 @@ describe('--start, --status, --stop', () => {
     assert.equal(shared.code, 1, shared.stdout + shared.stderr)
     assert.match(shared.stdout, new RegExp(`^LOOP-STOP-SHARED ${pid} runs=r1,r2$`, 'm'))
     assert.equal(pidAlive(pid), true)
-    const left = loop(['--run', 'r1', '--stop'])
+    const left = loop(['--run', 'r1', '--stop'], { FAKE_ORCA_CALLER: 'r1' })
     assert.equal(left.code, 0, left.stdout + left.stderr)
     assert.equal(left.stdout.trim(), `LOOP-LEFT ${pid} run=r1 runs=r2`)
     assert.equal(pidAlive(pid), true)
-    const stopped = loop(['--run', 'r2', '--stop'])
+    const stopped = loop(['--run', 'r2', '--stop'], { FAKE_ORCA_CALLER: 'r2' })
     assert.equal(stopped.code, 0, stopped.stdout + stopped.stderr)
     assert.equal(stopped.stdout.trim(), `LOOP-STOPPED ${pid}`)
     assert.equal(pidAlive(pid), false)
@@ -990,7 +992,7 @@ describe('--start, --status, --stop', () => {
     assert.match(joined.stdout, /^MAIN-EXISTS r1 /m)
     assert.equal(pidAlive(pid), true)
     assert.equal(existsSync(orchFile('state', 'loop-runs', 'r2.json')), false)
-    assert.equal(loop(['--run', 'r1', '--stop']).code, 0)
+    assert.equal(loop(['--run', 'r1', '--stop'], { FAKE_ORCA_CALLER: 'r1' }).code, 0)
   })
 
   test('명의 조회가 주입한 시작 대기보다 느려도 띄운 루프는 다시 조회하지 않고 시작한다', { timeout: 60_000 }, () => {
@@ -1002,7 +1004,7 @@ describe('--start, --status, --stop', () => {
     assert.equal(loopState()?.bound_run, 'r1')
     // run-current 는 --start 가 한 번만 불렀다
     assert.equal(jsonl(join(tmp, 'orca-calls.jsonl')).filter((argv) => (argv as unknown as string[])[1] === 'run-current').length, 1)
-    assert.equal(loop(['--run', 'r1', '--stop']).code, 0)
+    assert.equal(loop(['--run', 'r1', '--stop'], { FAKE_ORCA_CALLER: 'r1' }).code, 0)
   })
 
   test('묶이지 않은 루프는 bound_run 이 null 이고, 등록이 없으면 다른 Run 의 합류를 받는다', async () => {
@@ -1016,7 +1018,7 @@ describe('--start, --status, --stop', () => {
     assert.equal(joined.code, 0, joined.stdout + joined.stderr)
     assert.match(joined.stdout, /^LOOP-JOINED \d+ run=r2$/m)
     assert.doesNotMatch(joined.stdout, /LOOP-NO-RUN/)
-    assert.equal(loop(['--stop', '--all']).code, 0)
+    assert.equal(loop(['--stop', '--all', '--force']).code, 0)
   })
 
   test('bound_run 이 없는 루프(명의를 모른다)에는 합류하지 않고 unknown 으로 알린다', async (t) => {
@@ -1054,7 +1056,7 @@ describe('--start, --status, --stop', () => {
     assert.equal(existsSync(orchFile('state', 'takeover.lock')), false)
     // worker 를 옮기려고 앞 Run 의 worker 목록을 읽었다
     assert.ok(jsonl(join(tmp, 'orca-calls.jsonl')).some((argv) => (argv as unknown as string[]).includes('worker-list') && (argv as unknown as string[]).includes('r1')))
-    assert.equal(loop(['--run', 'r2', '--stop']).code, 0)
+    assert.equal(loop(['--run', 'r2', '--stop'], { FAKE_ORCA_CALLER: 'r2' }).code, 0)
   })
 
   test('살아 있는 메인은 사용자 답을 준 명시적 넘겨받기로만 넘기고 앞 메인에게 알린다', async () => {
@@ -1070,7 +1072,7 @@ describe('--start, --status, --stop', () => {
     const notice = jsonl(join(tmp, 'orca-calls.jsonl')).map((argv) => argv as unknown as string[]).find((argv) => argv[1] === 'send' && argv.includes('run:r1'))
     assert.ok(notice, '앞 메인에게 알리지 않았다')
     assert.match(notice[notice.indexOf('--body') + 1], /사용자가 넘기라고 했다/)
-    assert.equal(loop(['--run', 'r2', '--stop']).code, 0)
+    assert.equal(loop(['--run', 'r2', '--stop'], { FAKE_ORCA_CALLER: 'r2' }).code, 0)
   })
 
   test('명시적 넘겨받기는 살아 있는 배포 전 등록 Run 을 남기고 새 Run 이 메인이 된다', async () => {
@@ -1089,7 +1091,7 @@ describe('--start, --status, --stop', () => {
     // r2 가 r3 보다 앞에 등록돼 메인이다
     const order = ['r2', 'r3'].map((r) => Date.parse(String((JSON.parse(readFileSync(orchFile('state', 'loop-runs', `${r}.json`), 'utf8')) as Json).registered_at)))
     assert.ok(order[0] < order[1], JSON.stringify(order))
-    assert.equal(loop(['--stop', '--all']).code, 0)
+    assert.equal(loop(['--stop', '--all', '--force']).code, 0)
   })
 
   test('메인을 판정하지 못하면 넘겨받지 않고 MAIN-UNKNOWN 과 1 이다', () => {
@@ -1103,17 +1105,48 @@ describe('--start, --status, --stop', () => {
     assert.ok(existsSync(orchFile('state', 'loop-runs', 'r1.json')))
   })
 
-  test('--stop --all 은 등록된 Run 을 모두 빼고 멈춘다. --all 과 --run 을 함께 주면 2 다', async () => {
+  test('--stop --all 은 다른 Run 의 등록이 있으면 멈추지 않고, --force 면 모두 빼고 멈춘다. --all 과 --run 을 함께 주면 2 다', async () => {
     config({ pipeline: { tick_sec: 3600 } })
     const started = loop(['--run', 'r1', '--start'])
     const pid = Number(/^LOOP-STARTED (\d+)/m.exec(started.stdout)?.[1])
     legacyRun('r2')
-    assert.equal(loop(['--run', 'r1', '--stop', '--all']).code, 2)
-    const stopped = loop(['--stop', '--all'])
+    assert.equal(loop(['--run', 'r1', '--stop', '--all'], { FAKE_ORCA_CALLER: 'r1' }).code, 2)
+    // r1 에 묶인 세션이어도 r2 의 등록은 지우지 않는다
+    const refused = loop(['--stop', '--all'], { FAKE_ORCA_CALLER: 'r1' })
+    assert.equal(refused.code, 5, refused.stdout + refused.stderr)
+    assert.match(refused.stdout, new RegExp(`^LOOP-STOP-FOREIGN ${pid} runs=r1,r2 caller=r1$`, 'm'))
+    assert.match(refused.stdout, /^LOOP-STOP-NOTIFY .* request send --to /m)
+    assert.equal(pidAlive(pid), true)
+    assert.ok(existsSync(orchFile('state', 'loop-runs', 'r2.json')))
+    assert.equal(loop(['--force', '--status']).code, 2)
+    const stopped = loop(['--stop', '--all', '--force'])
     assert.equal(stopped.code, 0, stopped.stdout + stopped.stderr)
     assert.equal(stopped.stdout.trim(), `LOOP-STOPPED ${pid}`)
     assert.equal(pidAlive(pid), false)
     assert.equal(existsSync(orchFile('state', 'loop-runs', 'r1.json')), false)
+    assert.equal(existsSync(orchFile('state', 'loop-runs', 'r2.json')), false)
+  })
+
+  test('그 루프의 Run 에 묶이지 않은 세션의 --stop 은 멈추지도 등록을 지우지도 않고 LOOP-STOP-FOREIGN 과 5 다', async () => {
+    config({ pipeline: { tick_sec: 3600 } })
+    const started = loop(['--run', 'r1', '--start'])
+    const pid = Number(/^LOOP-STARTED (\d+)/m.exec(started.stdout)?.[1])
+    // 다른 저장소의 코디네이터가 doctor 안내를 복사해 돌린 경우(2026-11-27): 묶이지 않은 세션과 다른 Run 의 세션
+    for (const [args, caller, shown] of [[['--stop', '--all'], '', '-'], [['--stop', '--all'], 'other', 'other'], [['--run', 'r1', '--stop'], 'other', 'other']] as const) {
+      const r = loop([...args], { FAKE_ORCA_CALLER: caller })
+      assert.equal(r.code, 5, r.stdout + r.stderr)
+      assert.match(r.stdout, new RegExp(`^LOOP-STOP-FOREIGN ${pid} runs=r1 caller=${shown}$`, 'm'))
+      assert.match(r.stdout, /^안내: 이 루프는 Run r1 의 것이고 .*--force/m)
+      assert.equal(pidAlive(pid), true)
+      assert.ok(existsSync(orchFile('state', 'loop-runs', 'r1.json')))
+    }
+    // 짧은 출력에도 알리는 명령이 판정 줄로 남는다
+    const brief = loop(['--stop', '--all'], { FAKE_ORCA_CALLER: '', ORCH_OUTPUT: 'short' })
+    assert.deepEqual(brief.stdout.trim().split('\n').map((line) => line.split(' ')[0]), ['LOOP-STOP-FOREIGN', 'LOOP-STOP-NOTIFY'], brief.stdout)
+    // 그 Run 에 묶인 세션은 멈춘다
+    const own = loop(['--stop', '--all'], { FAKE_ORCA_CALLER: 'r1' })
+    assert.equal(own.stdout.trim(), `LOOP-STOPPED ${pid}`, own.stdout + own.stderr)
+    assert.equal(pidAlive(pid), false)
   })
 
   test('막 뜨는 루프에 이미 등록된 Run 이 합류하면 registered_at 을 새로 쓰고, 다 뜬 루프면 그대로 둔다', async (t) => {
@@ -1142,12 +1175,12 @@ describe('--start, --status, --stop', () => {
     write(orchFile('state', 'loop-events', 'r1.jsonl'), row)
     write(orchFile('state', 'loop-events', 'r1.cursor'), '1\n')
     write(orchFile('state', 'loop-events', 'r2.jsonl'), row)
-    const left = loop(['--run', 'r1', '--stop'])
+    const left = loop(['--run', 'r1', '--stop'], { FAKE_ORCA_CALLER: 'r1' })
     assert.equal(left.code, 0, left.stdout + left.stderr)
     assert.equal(left.stdout.trim(), 'LOOP-LEFT - run=r1 runs=r2')
     assert.equal(existsSync(orchFile('state', 'loop-events', 'r1.jsonl')), true)
     assert.equal(existsSync(orchFile('state', 'loop-events', 'r1.cursor')), true)
-    const stopped = loop(['--run', 'r2', '--stop'])
+    const stopped = loop(['--run', 'r2', '--stop'], { FAKE_ORCA_CALLER: 'r2' })
     assert.equal(stopped.code, 0, stopped.stdout + stopped.stderr)
     assert.equal(stopped.stdout.trim(), 'LOOP-NOT-RUNNING')
     assert.equal(readFileSync(orchFile('state', 'loop-events', 'r2.jsonl'), 'utf8'), row)
@@ -1162,7 +1195,7 @@ describe('--start, --status, --stop', () => {
     assert.match(again.stdout, new RegExp(`^LOOP-RUNNING ${pid} run=r1$`, 'm'))
     assert.match(again.stdout, /^안내: 이 루프는 Run 등록을 모르는 옛 orch 로 띄운 루프다/m)
     assert.equal(existsSync(orchFile('state', 'loop-runs', 'r2.json')), false)
-    const stop = loop(['--run', 'r2', '--stop'])
+    const stop = loop(['--run', 'r2', '--stop'], { FAKE_ORCA_CALLER: 'r2' })
     assert.equal(stop.code, 0, stop.stdout + stop.stderr)
     assert.match(stop.stdout, /^LOOP-NOT-REGISTERED run=r2$/m)
     assert.equal(pidAlive(pid), true)
@@ -1385,7 +1418,7 @@ describe('여러 Run', () => {
       assert.match(lines.join('\n'), new RegExp(`^LOOP-(STARTED|JOINED) ${pid} run=[AB]\n(LOOP-JOINED|LOOP-STARTED) ${pid} run=[AB]$`), `delay ${delay}`)
       assert.ok(existsSync(orchFile('state', 'loop-runs', 'A.json')), `delay ${delay}: A 의 등록이 지워졌다`)
       assert.ok(existsSync(orchFile('state', 'loop-runs', 'B.json')), `delay ${delay}: B 의 등록이 지워졌다`)
-      assert.equal(loop(['--stop', '--all']).code, 0)
+      assert.equal(loop(['--stop', '--all', '--force']).code, 0)
       await waitDead([pid], 20_000)
       register('A', '2026-01-01T00:00:00Z')
       register('B', '2026-01-02T00:00:00Z')
@@ -1411,7 +1444,7 @@ describe('여러 Run', () => {
     assert.equal(started.code, 0, started.stdout + started.stderr)
     const pid = Number(/^LOOP-STARTED (\d+)/m.exec(started.stdout)?.[1])
     assert.ok(pid > 0, started.stdout)
-    assert.equal(loop(['--stop', '--all']).code, 0)
+    assert.equal(loop(['--stop', '--all', '--force']).code, 0)
     await waitDead([pid], 20_000)
   })
 
@@ -1424,22 +1457,26 @@ describe('여러 Run', () => {
     assert.match(r.stdout, new RegExp(`^LOOP-STOP-SHARED ${pid} runs=B$`, 'm'))
     assert.equal(pidAlive(pid), true)
     assert.ok(existsSync(orchFile('state', 'loop-runs', 'B.json')))
-    assert.equal(loop(['--run', 'B', '--stop']).stdout.trim(), `LOOP-STOPPED ${pid}`)
+    assert.equal(loop(['--run', 'B', '--stop'], { FAKE_ORCA_CALLER: 'B' }).stdout.trim(), `LOOP-STOPPED ${pid}`)
   })
 
-  test('--stop 은 --run 이 없으면 finish.run 의 Run 만 빼고, 등록되지 않은 Run 의 --stop --run 은 루프를 멈추지 않는다', async () => {
+  test('--stop 은 --run 이 없으면 finish.run 의 Run 만 빼되 그 Run 에 묶인 세션이어야 하고, 등록되지 않은 Run 의 --stop --run 은 루프를 멈추지 않는다', async () => {
     config({ pipeline: { tick_sec: 3600 } })
     const started = loop(['--run', 'r1', '--start'])
     const pid = Number(/^LOOP-STARTED (\d+)/m.exec(started.stdout)?.[1])
     legacyRun('r2')
     config({ pipeline: { tick_sec: 3600 }, finish: { run: 'r2' } })
-    const left = loop(['--stop'])
+    // run-current 가 비어 finish.run 을 쓴 세션은 그 Run 에 묶이지 않았다
+    const unbound = loop(['--stop'])
+    assert.equal(unbound.code, 5, unbound.stdout + unbound.stderr)
+    assert.match(unbound.stdout, new RegExp(`^LOOP-STOP-FOREIGN ${pid} runs=r2 caller=-$`, 'm'))
+    const left = loop(['--stop'], { FAKE_ORCA_CALLER: 'r2' })
     assert.equal(left.code, 0, left.stdout + left.stderr)
     assert.equal(left.stdout.trim(), `LOOP-LEFT ${pid} run=r2 runs=r1`)
     const stranger = loop(['--run', 'zz', '--stop'])
     assert.equal(stranger.stdout.trim(), 'LOOP-NOT-REGISTERED run=zz')
     assert.equal(pidAlive(pid), true)
-    assert.equal(loop(['--run', 'r1', '--stop']).stdout.trim(), `LOOP-STOPPED ${pid}`)
+    assert.equal(loop(['--run', 'r1', '--stop'], { FAKE_ORCA_CALLER: 'r1' }).stdout.trim(), `LOOP-STOPPED ${pid}`)
   })
 })
 

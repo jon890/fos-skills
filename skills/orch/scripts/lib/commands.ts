@@ -81,7 +81,7 @@ const ROWS: Row[] = [
   },
   {
     group: 'loop', verb: 'stop', script: 'loop/orch-loop.ts', prepend: ['--stop'], context: ['repo', 'run'], forbid: LOOP_FORBID,
-    skip: (a) => (hasFlag(a, 'all') ? ['run'] : []), legacy: { name: 'orch-loop', flags: ['--stop'] }, usage: 'orch loop stop [--all]',
+    skip: (a) => (hasFlag(a, 'all') ? ['run'] : []), legacy: { name: 'orch-loop', flags: ['--stop'] }, usage: 'orch loop stop [--all] [--force]',
   },
   {
     group: 'loop', verb: 'status', script: 'loop/orch-loop.ts', prepend: ['--status'], context: ['repo'], forbid: LOOP_FORBID,

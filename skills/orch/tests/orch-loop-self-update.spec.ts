@@ -42,6 +42,8 @@ async function scene(t: TestContext) {
     { args: ['send'], stdout: reply({ message: { id: 'n' } }) },
     { args: ['worker-list'], stdout: reply({ workers: [], page: {} }) },
     { args: ['task-list'], stdout: reply({ tasks: [] }) },
+    // --stop 의 Run 대조(orch-loop.ts 머리 주석의 --stop)에서 부른 세션은 r1 에 묶였다
+    { args: ['run-current'], stdout: reply({ run: { id: 'r1' } }) },
     { stdout: reply({ messages: [] }) },
   ])
   const gh = fakeBin(root, 'gh', [{ args: ['api', 'user'], stdout: 'me' }, { stdout: '[]' }])
@@ -211,7 +213,7 @@ test('넘기는 사이 stop 은 옛 루프와 새 루프를 모두 끝낸다', {
   const old = await s.start()
   s.install(s.bundles[1])
   await s.wait(() => s.lock() > 0 && s.lock() !== old.pid)
-  const stopped = await s.cliAsync(['--stop', '--all'])
+  const stopped = await s.cliAsync(['--stop', '--all', '--force'])
   assert.equal(stopped.status, 0, stopped.stdout + stopped.stderr)
   assert.match(stopped.stdout, /LOOP-STOPPED/)
   await s.wait(() => s.foregrounds().length === 0, '넘겨받는 루프가 남았다')

@@ -116,6 +116,9 @@
 //     캐시 꼴이 아니면(저장소 체크아웃에서 띄운 개발 중인 루프) 보지 않는다. installed_plugins.json 을 읽지 못하면 판정하지 않는다.
 //     다시 띄우는 명령은 그 루프의 Run 코디네이터 세션에서 돌리라는 안내와 함께 낸다. 루프는 띄운 터미널의 Run 명의를 물려받는다
 //     (loop/lifecycle.ts 머리 주석의 「명의」). Run 은 그 저장소 loop.json 의 bound_run, 없으면 run 이다. 경고라 종료 코드를 바꾸지 않는다.
+//     stop 과 start 두 줄은 지금 세션의 Run(lib/main-guard.ts 의 callerRun)이 그 루프의 Run(등록된 Run, 없으면 위 Run)과 모두 같을 때만 낸다.
+//     다르거나 세션이 Run 에 묶이지 않았으면 그 Run 의 코디네이터에게 알리는 `orch request send --to <repo>` 한 줄을 낸다.
+//     다른 세션이 두 줄을 복사해 남의 루프를 멈추고 등록까지 지운 일이 있었다(2026-11-27). loop stop 도 같은 대조로 거부한다(orch-loop.ts 머리 주석의 --stop).
 //
 // Orca 형식 판정(늘 본다):
 //     `orca orchestration worker-list --limit 1 --full --json` 의 첫 행에 lib/workers.ts 의 ROW_KEYS 가 모두 있는지 본다.
@@ -175,7 +178,7 @@
 //     PLUGIN-PATH-MISSING <플러그인> <scope> <경로>   설치 기록의 installPath 가 없다. 이어서 현재 설정 폴더에 같은 상대 경로가 있으면 그 경로,
 //                                                고치는 방법과 `/reload-plugins` 안내가 온다
 //     LOOP-DEAD <repo> <이유>                    --run 을 줬는데 상주 루프가 죽었다. 다음 줄에 다시 띄울 명령이 온다
-//     LOOP-STALE <repo> <pid> <번들 sha 나 버전>  지금 세션의 설치본이 아닌 번들로 도는 상주 루프. 다음 줄에 안내와 다시 띄울 명령이 온다
+//     LOOP-STALE <repo> <pid> <번들 sha 나 버전>  지금 세션의 설치본이 아닌 번들로 도는 상주 루프. 다음 줄에 안내와 다시 띄울 명령(다른 Run 의 루프면 알리는 명령)이 온다
 //     WORKER-STATE <dispatch> <상태> <근거>       --run 의 살아 있는 dispatch 가운데 user_owned 로 표시된 것의 판정(위 「worker 판정」)
 //     SKIP-WORKERS <이유>                         worker 판정을 하지 못했다
 //     KEPT-LOST <경로> <dispatch> <끊긴 시각>      끊긴 worker 로 남긴 워크트리가 하루 넘게 있다(위 「남긴 끊긴 worker 판정」). 다음 줄에 직접 정리 명령이 온다
@@ -204,7 +207,7 @@
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
 import { shellSshAgentLines } from '../lib/ssh-agent.ts'
-import { mainDoctorLines } from '../lib/main-guard.ts'
+import { callerRun, mainDoctorLines } from '../lib/main-guard.ts'
 import { defaultBoardPath } from '../../../../modules/work-board/path.ts'
 import { legacyBoardRoot, resolveBoardSetting } from '../lib/board-file.ts'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync } from 'node:fs'
@@ -225,7 +228,7 @@ import type { Config } from '../lib/config.ts'
 import { fire, unknownHandlers } from '../lib/events.ts'
 import { isFile, real, realPath } from '../lib/fs.ts'
 import { defaultBase, mainCheckout } from '../lib/git.ts'
-import { isRegistered, loopStatus, readLoop, recheckMs } from '../lib/loop.ts'
+import { isRegistered, loopStatus, readLoop, recheckMs, registeredRuns } from '../lib/loop.ts'
 import { orchDir, pathOf } from '../lib/paths.ts'
 import { acceptedPr, isCore, isOpen as feedbackOpen, scan as scanFeedback } from '../lib/feedback.ts'
 import { feedbackRepos, prResult, sentMarker } from '../lib/feedback-loop.ts'
@@ -658,12 +661,26 @@ function waiterPids(runId: string): number[] {
 
 function staleLoops(configDir: string): string[] {
   const lines: string[] = []
+  let caller: ReturnType<typeof callerRun> | undefined
   for (const { pid, repo, sha } of staleLoopBundles(configDir)) {
     const state = repo === '<repo>' ? null : readLoop(repo)
     const named = typeof state?.bound_run === 'string' && state.bound_run ? state.bound_run : state?.run
     const runId = typeof named === 'string' && named ? named : '<Run>'
+    lines.push(`LOOP-STALE ${repo} ${pid} ${sha}`)
+    const registered = repo === '<repo>' ? [] : registeredRuns(repo).map((e) => e.run)
+    const owners = registered.length > 0 ? registered : runId === '<Run>' ? [] : [runId]
+    caller ??= owners.length > 0 ? callerRun() : undefined
+    const mine = caller?.kind === 'caller' ? caller.run : null
+    const own = owners.length === 0 || (mine !== null && owners.every((r) => r === mine))
+    if (!own) {
+      lines.push(
+        `  안내: 이 루프는 설치되지 않은 번들(${sha})로 돈다. 이 루프는 Run ${owners.join(', ')} 의 것이라 이 세션에서 멈추거나 띄우지 않는다. ` +
+          '아래 명령으로 그 Run 의 코디네이터에게 다시 띄워 달라고 알린다',
+        `  ${orchWord()} request send --to ${shQuote(repo)} --title ${shQuote('상주 루프를 새 번들로 다시 띄워 주세요')} --body ${shQuote(`doctor 가 루프(pid ${pid})를 LOOP-STALE ${sha} 로 봤다. orch loop stop 뒤 orch loop start 로 다시 띄운다`)}`,
+      )
+      continue
+    }
     lines.push(
-      `LOOP-STALE ${repo} ${pid} ${sha}`,
       `  안내: 이 루프는 설치되지 않은 번들(${sha})로 돈다. 아래 두 명령은 그 루프의 Run(${runId}) 코디네이터 세션에서 돌린다. ` +
         '다른 세션에서 띄우면 새 루프가 그 세션의 Run 명의를 물려받아 원래 Run 의 질문을 읽지 못한다',
       `  ${orchWord()} loop stop --repo ${shQuote(repo)} --all`,

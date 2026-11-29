@@ -384,6 +384,7 @@ flowchart TD
 | `notify-conflicts` 와 상주 루프의 충돌 처리가 겹쳐 돈다 | 같은 (PR, PR HEAD, 충돌 파일) 을 두 번 보낼 수 있다. `state/notify-conflicts.json` 에 잠금이 없다. 차례로 돌면 한 번이다 |
 | 같은 저장소에 루프를 둘 띄운다 | 둘째 프로세스는 `state/loop.lock` 이나 `state/loop.json` 의 살아 있는 루프 프로세스(명령줄에 `orch-loop` 가 든 pid)를 보고 띄우지 않는다. `--run` 을 줬고 그 Run 이 아직 등록되지 않았으면 등록하고 `LOOP-JOINED` 와 0 으로 끝난다. 이미 등록됐거나 `--run` 이 없으면 `LOOP-RUNNING` 과 4 다. 등록을 모르는 옛 루프면 등록하지 못하고 4 와 안내 줄을 낸다. 부른 터미널이나 도는 루프가 다른 Run 에 묶였거나 루프의 명의를 모르면(`loop.json` 에 `bound_run` 이 없다) 그 Run 의 질문을 읽지 못하므로 띄우지도 합류하지도 않고 `LOOP-START-FENCED <Run> <묶인 Run>` 과 5 다. 부른 터미널이 어떤 Run 에도 묶이지 않았으면 `LOOP-START-UNBOUND <Run>` 과 `orca orchestration run-use --id <Run>` 안내 한 줄, 5 다. 두 세션이 거의 동시에 `--start` 해 둘 다 루프를 띄우면 잠금을 먼저 쥔 쪽이 돌고, 진 쪽은 그 루프에 합류해 `LOOP-JOINED` 와 0 으로 끝난다. 새로 뜬 루프는 앞 루프의 `alive_at` 뒤에 쓴 등록을 지우지 않으므로 두 Run 이 함께 등록된다 |
 | Run 이 등록된 루프를 `--run` 없이 멈춘다 | 등록이 하나여도 다른 세션의 Run 일 수 있다. `finish.run` 도 없으면 다른 세션의 루프를 끊지 않게 신호를 보내지 않고 `LOOP-STOP-SHARED` 와 1 이다. 자기 Run 만 빼려면 `--stop --run`, 모두 멈추려면 `--stop --all` 이다. 마지막 Run 이 빠지면 루프가 끝난다 |
+| 다른 Run 의 세션이 루프를 멈춘다 | `--run` 의 Run 이나 `--all` 의 등록이 부른 세션의 Run(run-current)과 다르거나 세션이 Run 에 묶이지 않았으면 멈추지도 등록을 지우지도 않고 `LOOP-STOP-FOREIGN` 과 5 다. `LOOP-STOP-NOTIFY` 줄의 `request send` 로 그 Run 에 알린다. 사람이 일부러 멈출 때만 `--force` 다. Run 기록이 없는 루프는 대조하지 않는다 |
 | Run 이 살아 있는 루프에 등록되지 않았다 | doctor 와 status 의 미등록 안내를 따라 `orch loop start` 로 등록한다 |
 
 ### 머지 뒤 마지막 PR 판정
