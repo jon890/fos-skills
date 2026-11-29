@@ -27,7 +27,6 @@
 | `skills/<이름>/` | 설치 스킬과 그 스킬의 references·templates·scripts·hooks·tests |
 | `export-only-skills/<이름>/` | 팀 내보내기 원본. 플러그인 스킬로도 등록한다 |
 | `extensions/work-board/` | 보드 확장 기능과 그 전용 훅·명령·테스트 |
-| `extensions/study-feedback-panel/` | 공부 후보와 스킬 개선 후보를 보는 패널 |
 | `types/` | 확장 기능이 타입 검사에 쓰는 선언 |
 | `modules/` | 여러 영역의 테스트와 코드가 함께 쓰는 공용 모듈. 스킬이 아니다. 팀 저장소로 내보내지 않는다 |
 | `modules/kit/` | 옛 Python 명령과 같은 글자를 내는 실행용 helper(argparse 꼴 옵션 펼치기, `str.splitlines` 같은 Python 꼴). `scripts/` 와 `githooks/` 는 import 하고, 스킬과 도구는 복사본을 둔다(설계 [`features/node-runtime/design.md`](features/node-runtime/design.md) 「공통 꼴 모듈 kit」) |
