@@ -216,3 +216,37 @@ test('같은 이름을 동시에 적으면 하나만 저장하고 다른 실행�
   assert.ok(results.every(r => !r.stderr.includes('Error:') && !r.stderr.includes(' at ')))
   assert.ok(parse(readFileSync(join(dir, 'a.md'), 'utf8')))
 })
+
+
+test('옛 메모의 대상 줄이 코드 파일을 가리켜도 옮긴 후보를 다시 읽고 원래 값을 상황 앞에 남긴다', () => {
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'old.md'), '## 문제\n- 대상: `tools/probe.ts` 와 조사 절차\n- 상황: 측정하다가\n')
+  const applied = run('migrate', '--apply', '--trash', join(repo, 'trash'))
+  assert.equal(applied.status, 0, applied.stderr)
+  const [name] = readdirSync(dir)
+  const candidate = parse(readFileSync(join(dir, name), 'utf8'))!
+  assert.equal(candidate.values.대상, '확인 필요')
+  assert.equal(candidate.values.상황, '옛 대상: `tools/probe.ts` 와 조사 절차; 측정하다가')
+  const [kept] = parseLegacy('## 문제\n- 대상: 이 저장소\n', 'old.md')
+  assert.equal(kept.values.대상, '이 저장소')
+  assert.equal(kept.values.상황, '확인 필요')
+})
+
+
+test('옮긴 후보를 다시 읽지 못하는 원본은 남기고 다른 원본은 계속 옮긴다', () => {
+  mkdirSync(dir, { recursive: true })
+  // 공백뿐인 제목은 저장할 때 빈 제목이 되어 다시 읽지 못한다.
+  writeFileSync(join(dir, 'bad.md'), '##  \n- 상황: 실행하다가\n')
+  writeFileSync(join(dir, 'good.md'), '## 문제\n- 상황: 실행하다가\n')
+  const preview = run('migrate')
+  assert.equal(preview.status, 1)
+  assert.match(preview.stderr, /^REFUSED .*bad\.md /m)
+  assert.match(preview.stdout, /DRY-RUN 1 files 1 candidates/)
+  const applied = run('migrate', '--apply', '--trash', join(repo, 'trash'))
+  assert.equal(applied.status, 1)
+  assert.match(applied.stderr, /^REFUSED .*bad\.md /m)
+  assert.ok(existsSync(join(dir, 'bad.md')))
+  assert.equal(existsSync(join(dir, 'good.md')), false)
+  assert.deepEqual(readdirSync(join(repo, 'trash')), ['good.md'])
+  assert.ok(readdirSync(dir).filter(name => name !== 'bad.md').every(name => parse(readFileSync(join(dir, name), 'utf8'))))
+})
