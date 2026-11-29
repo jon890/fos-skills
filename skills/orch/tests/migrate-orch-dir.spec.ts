@@ -528,6 +528,31 @@ describe('migrate-orch-dir 폴더 옮기기', { concurrency: 4 }, () => {
     assert.ok(existsSync(join(c.repo, '.orch/specs/spec-a.md')))
   })
 
+  test('마무리는 --repo 가 같은 저장소일 때만 막고, --repo 가 없는 옛 큐는 막는다', async (t) => {
+    const c = setup(t)
+    const spec = c.write('.omc/handoffs/specs/spec-a.md', 'x\n')
+    const wt = join(c.tmp, 'linked')
+    c.sh('git', '-C', c.repo, 'worktree', 'add', '-q', '-b', 'linked', wt)
+    const ts = 'node --disable-warning=ExperimentalWarning /skill/scripts/finish-pr.ts'
+    const busy = [
+      `31 ${ts} 683 --repo ${c.repo}`,
+      `32 ${ts} 683 --repo=${c.repo}/`,
+      `33 ${ts} 683 --repo ${wt}`,
+      `34 ${ts} 683 --repo repo`,
+      '35 bash /skill/scripts/merge-queue.sh 101',
+    ]
+    for (const line of busy) {
+      const { stderr } = await c.migrate(['--apply'], { code: 3, env: { FAKE_PS: line } })
+      assert.ok(stderr.includes(`머지 큐나 마무리가 돌고 있다: ${line}`), `${line} 을 막지 않았다\n${stderr}`)
+    }
+    assert.ok(existsSync(spec))
+    const other = `36 ${ts} 683 --repo ${join(c.tmp, 'other')}`
+    const { stderr } = await c.migrate(['--apply'], { env: { FAKE_PS: other } })
+    assert.ok(!stderr.includes('막음'), stderr)
+    assert.ok(stderr.includes(`다른 저장소의 머지 큐나 마무리는 막지 않는다: ${other}`), stderr)
+    assert.ok(existsSync(join(c.repo, '.orch/specs/spec-a.md')))
+  })
+
   test('추적 문서의 옛 경로는 알리기만 하고 바꾸지 않는다', async (t) => {
     const c = setup(t)
     const doc = c.write('docs/plan.md', 'bash .omc/orch/scripts/gate.sh\n')

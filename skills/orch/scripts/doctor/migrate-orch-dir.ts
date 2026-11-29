@@ -42,8 +42,10 @@
 // 폴더 옮기기의 막는 조건 (옮길 것이 있을 때 --apply 를 거부하고 종료 코드 3):
 //     - 살아 있는 dispatch 가 있다. worker_done 뒤에도 이 저장소 워크트리의 터미널을 쥔(owned, active) worker 가 있다
 //     - orca 로 그 목록을 읽지 못했다
-//     - 머지 큐나 마무리(merge-queue, merge_queue, merge-with-finish, finish-pr 의 .sh, .py, .ts)가 돌고 있다.
+//     - 이 저장소의 머지 큐나 마무리(merge-queue, merge_queue, merge-with-finish, finish-pr 의 .sh, .py, .ts)가 돌고 있다.
 //       옮긴 명령은 옛 .py 경로로 띄워도 ps 의 명령줄이 `node … <이름>.ts` 라 확장자를 가리지 않고 찾는다.
+//       명령줄의 `--repo <경로>`(`--repo=<경로>`)가 절대경로이고 주 checkout 이 대상 저장소와 다르면 막지 않고 stderr 에 한 줄 알린다.
+//       `--repo` 가 없거나 상대경로면 어느 저장소인지 알 수 없어 막는다(옛 sh, py 큐는 작업 폴더로 저장소를 정한다).
 //       pgrep 을 돌리지 못해도 막는다
 //     worker 는 지시서를 절대경로로 읽고, 머지 큐는 옛 폴더에 로그를 쓰므로 그 사이에 옮기면 끊긴다.
 //
@@ -492,15 +494,38 @@ function blockers(root: string, runId: string | null): string[] {
     }
     if (held.length > 0) found.push(`이 저장소 워크트리의 터미널을 쥔 worker 가 있다: ${held.join(', ')}`)
   }
-  return [...found, ...processBlockers()]
+  return [...found, ...processBlockers(root)]
 }
 
-function processBlockers(): string[] {
+// 명령줄의 마지막 --repo 값. 없으면 null 이다(parseArgs 처럼 뒤의 값이 이긴다)
+function repoArg(command: string): string | null {
+  const words = shSplit(command)
+  let found: string | null = null
+  for (let i = 0; i < words.length; i++) {
+    if (words[i] === '--repo' && i + 1 < words.length) found = words[++i]
+    else if (words[i].startsWith('--repo=')) found = words[i].slice('--repo='.length)
+  }
+  return found
+}
+
+// --repo 가 root 와 다른 저장소를 가리키는 프로세스는 막지 않는다.
+// --repo 가 없거나 상대경로면(옛 sh, py 큐는 작업 폴더로 저장소를 정한다) 어느 저장소인지 알 수 없어 막는다
+function processBlockers(root: string): string[] {
   const found: string[] = []
   const done = run([process.env.PGREP || 'pgrep', '-fl', BUSY])
   if (done.code === 0 && done.stdout.trim()) {
-    const lines = done.stdout.split('\n').filter((l) => l.trim()).slice(0, 5)
-    found.push(`머지 큐나 마무리가 돌고 있다: ${lines.map((l) => l.trim()).join('; ')}`)
+    const self = mainCheckout(root)
+    const lines: string[] = []
+    const skipped: string[] = []
+    for (const raw of done.stdout.split('\n')) {
+      const line = raw.trim()
+      if (!line) continue
+      const target = repoArg(line.replace(/^\d+\s+/, ''))
+      if (target !== null && isAbsolute(target) && mainCheckout(realPath(target)) !== self) skipped.push(line)
+      else lines.push(line)
+    }
+    if (lines.length > 0) found.push(`머지 큐나 마무리가 돌고 있다: ${lines.slice(0, 5).join('; ')}`)
+    if (skipped.length > 0) err(`다른 저장소의 머지 큐나 마무리는 막지 않는다: ${skipped.slice(0, 5).join('; ')}`)
   } else if (done.code !== 0 && done.code !== 1) {
     found.push(`pgrep 으로 머지 큐와 마무리 프로세스를 확인하지 못했다(종료 코드 ${done.code})`)
   }
@@ -1116,7 +1141,7 @@ function migrateHooks(repo: string, apply: boolean): number {
     return problems.length > 0 ? 1 : 0
   }
   if (writes.length > 0) {
-    const found = processBlockers()
+    const found = processBlockers(root)
     if (found.length > 0) {
       for (const reason of found) err(`막음 ${reason}`)
       err('머지 큐와 마무리 프로세스가 끝나고 pgrep 으로 확인할 수 있을 때 다시 돌린다')
