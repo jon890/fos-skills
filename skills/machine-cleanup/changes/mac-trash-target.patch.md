@@ -1,0 +1,2 @@
+- 맥 정리 후보에 `~/.Trash` 를 확인 필요 등급으로 더했다. 승인 질문에 크기와 맨 위 항목 수를 적고 승인 뒤 `find ~/.Trash -mindepth 1 -maxdepth 1 -exec rm -rf {} +` 로 비운다.
+- `survey_system.ts` 의 「로컬 스냅샷과 휴지통」 절이 휴지통의 맨 위 항목 수를 보이고, orch 가 되살리기용으로 둔 사본 폴더(`orch-cleanup-*`, `orch-feedback`, `orch-study-*`)는 폴더마다 크기와 마지막 수정 시각을 따로 보인다. 휴지통이 없으면 `~/.Trash 없음` 을 낸다.
