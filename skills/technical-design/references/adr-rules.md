@@ -121,7 +121,7 @@ ADR 을 만들거나 대체하거나 이름을 바꾼 뒤 색인을 다시 만�
 
 ```bash
 # cwd: 타깃 레포 root
-node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" write-index $ADR_ARGS     # 색인 생성을 켠 저장소만
+node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" write-index $ADR_DIRS     # 색인 생성을 켠 저장소만
 node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE" $ADR_ARGS
 ```
 

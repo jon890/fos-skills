@@ -109,15 +109,15 @@ spec, technical-design, review-fix, docs-audit 는 `$PLAN_SKILL_DIR/scripts/adr-
 판정, 출력 줄, 종료 코드는 그 파일 머리 주석이 소유한다.
 
 - ADR 세 값은 **루트** `.claude/plan-overlay.md` 에서만 읽는다. 검사기가 저장소 전체를 보므로 하위 프로젝트 오버레이에 나눠 적지 않는다.
-- `$ADR_DIRS` 는 「ADR 폴더」 의 인라인 코드마다 `--adr-dir <값>` 이다. 값이 없으면 비운다(기본 `docs/adr`).
-- `$ADR_ARGS` 는 `$ADR_DIRS` 에 「ADR 색인 생성」 이 「한다」 면 `--index generated` 를 더한 것이다.
-- 「ADR 대체 배치」 가 `archive/` 폴더라면 `$ADR_ARGS` 에 끝의 `/` 를 뺀 이름을 `--archive-dir-name archive` 로 더한다. 「폴더 없음」 이면 `--flat` 을 더한다.
+- `$ADR_DIRS` 는 검사와 색인 생성에 공통으로 쓰는 폴더 인자다. 「ADR 폴더」 의 인라인 코드마다 `--adr-dir <값>` 을 넣는다. 이 값이 없으면 `--adr-dir` 을 생략한다(기본 `docs/adr`).
+- 「ADR 대체 배치」 가 `archive/` 폴더라면 `$ADR_DIRS` 에 끝의 `/` 를 뺀 이름을 `--archive-dir-name archive` 로 더한다. 「폴더 없음」 이면 `--flat` 을 더한다.
+- `$ADR_ARGS` 는 보관 폴더 인자를 포함한 `$ADR_DIRS` 에서 시작한다. 「ADR 색인 생성」 이 「한다」 면 `--index generated` 를 더한다.
 - `$BASE` 는 orch 지시서의 base 브랜치(`origin/<base>`)다. review-fix 는 그 PR 의 base 브랜치다. 둘 다 없으면 `git symbolic-ref --short refs/remotes/origin/HEAD` 다.
 - `$ADR_DIRS`, `$ADR_ARGS` 는 인자 목록을 가리키는 표기다. 문자열 변수 하나에 담아 펼치지 않고 인자를 하나씩 적는다. zsh 는 변수를 낱말로 나누지 않아 인자 하나로 넘어간다. `*` 가 든 값은 셸이 먼저 풀지 않게 따옴표로 감싼다(`--adr-dir 'modules/*/docs/adr'`).
 
 ```bash
 # cwd: 대상 저장소 루트
-node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" write-index $ADR_ARGS          # 색인 생성을 켠 저장소에서 ADR 을 바꿨을 때
+node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" write-index $ADR_DIRS          # 색인 생성을 켠 저장소에서 ADR 을 바꿨을 때
 node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE" $ADR_ARGS
 ```
 
