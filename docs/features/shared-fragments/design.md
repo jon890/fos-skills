@@ -17,7 +17,7 @@
 
 ## 인터페이스와 데이터
 
-표지는 한 줄씩 적는다. 이름은 영문 소문자로 시작하며 소문자, 숫자, 하이픈을 쓴다.
+표지는 들여쓰기 없이 한 줄씩 적는다. 이름은 영문 소문자로 시작하며 소문자, 숫자, 하이픈을 쓴다.
 
 ```markdown
 ## Code Review Rules
@@ -30,7 +30,7 @@
 저장소가 확인할 내용을 적는다.
 ```
 
-`orch fragments sync` 는 낡은 조각별 차이를 보여 준다. `orch fragments sync --apply` 는 그 교체 내용만 현재 워크트리에 저장한다. 출력은 `FRAGMENT-PREVIEW`, `FRAGMENT-APPLIED`, `FRAGMENT-OK`, `FRAGMENT-SKIP` 중 상태를 표시한다. 적용 후 일치 상태에서 다시 실행하면 파일을 쓰지 않는다.
+`orch fragments sync` 는 낡은 조각별 차이를 보여 준다. `orch fragments sync --apply` 는 그 교체 내용만 대상 워크트리에 저장한다. 기본 대상은 현재 워크트리이고 `--repo DIR` 로 명시할 수 있다. 출력은 `FRAGMENT-PREVIEW`, `FRAGMENT-APPLIED`, `FRAGMENT-OK`, `FRAGMENT-SKIP` 중 상태를 표시한다. 적용 후 일치 상태에서 다시 실행하면 파일을 쓰지 않는다.
 
 doctor 는 조각별로 `FRAGMENT-OK` 또는 `FRAGMENT-STALE` 과 `AGENTS.md` 의 줄 번호를 출력한다. 낡은 조각이 있으면 `orch fragments sync` 로 차이를 확인하라고 알린다. 표지를 도입하지 않은 저장소에는 조각 판정 줄이 나오지 않는다.
 
@@ -62,7 +62,7 @@ fos-skills 에서 반영과 doctor 를 먼저 확인한다. 머지 뒤 새 orch 
 | --- | --- |
 | fos-home-infra | 현재 절의 비밀값, 운영 쓰기, 되돌리기 항목을 유지한다. |
 | fos-assistant | 홈서버 운영 정보는 위치와 정보 종류만 보고한다. 리뷰 프롬프트에 있는 저장소 확인 항목과 등급 텍스트를 대조한다. |
-| fos-accountbook | 현재 절의 가족 권한, 토큰, 금액 계산, Server Action 경계, 테스트, 의존성 항목을 유지한다. |
+| fos-accountbook | 현재 절의 가족 권한, 토큰, 금액 계산, Server Action 경계, 테스트, 의존성 항목을 유지한다. 비밀값은 위치와 종류만 보고한다. |
 | gersang-lab | 원작 게임 파일과 계정 보호, 원작 일치 검증 근거, 저장소 코드 규칙을 유지한다. |
 | fos-agents | 개인 값, 환경 식별자, 환경 변수 파일의 공개 여부와 리뷰 프롬프트의 저장소별 확인 항목을 살핀다. |
 | fos-blog | GitHub 문서 동기화, DB 캐시 갱신, Markdown 렌더링의 회귀를 살핀다. |

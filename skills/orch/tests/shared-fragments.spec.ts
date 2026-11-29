@@ -35,7 +35,10 @@ test('여러 조각을 비교하고 코드 예시와 표지 밖 바이트를 보
   const root = tempDir('fragments-', t)
   const file = join(root, 'AGENTS.md')
   const local = '### 특히 볼 것\r\n저장소 규칙  \r\n'
-  const example = `\`\`\`\`md\n\`\`\`\n${block('example', '')}\`\`\`\`\n`
+  const fenced = `\uFEFF\`\`\`\`md\n\`\`\`\n${block('example', '')}\`\`\`\`\n`
+  const nested = `- 예시\n    \`\`\`md\n    ${begin('example')}\n    ${end('example')}\n    \`\`\`\n`
+  const list = `- \`\`\`md\n  ${begin('example')}\n  ${end('example')}\n  \`\`\`\n`
+  const example = fenced + nested + list
   const before = example + block('alpha', '옛 내용\n').replaceAll('\n', '\r\n') + local + block('beta', '') + '끝'
   writeFileSync(file, before)
   writeFileSync(join(root, 'alpha.md'), '새 문단\n\n- 목록\n')
