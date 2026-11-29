@@ -52,6 +52,7 @@ describe('표의 행', () => {
       'orch worker continue run': '띄우기 기록의 Run 을 쓴다. 문맥의 지금 Run 으로 채우면 다른 Run 의 worker 에 후속 Task 를 잘못 붙인다',
       'orch worker resume run': '옛 dispatch 의 runId 를 쓴다. 문맥의 지금 Run 으로 채우면 다른 Run 의 worker 를 잘못 잇는다',
       'orch doctor run': '스펙 DECISION23. 스킬 첫 점검이 Run 별 점검을 하지 않는다',
+      'orch fragments sync repo': '공통 조각은 주 checkout 대신 현재 워크트리의 파일을 비교하고 반영한다',
       'orch status run': '스펙 DECISION22. 주지 않으면 루프에 등록된 Run 을 모두 요약한다',
     }
     const missing: string[] = []

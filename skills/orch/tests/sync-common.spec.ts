@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { atomicWrite, syncCommon } from '../scripts/spec/sync-common.ts'
+import { syncCommon } from '../scripts/spec/sync-common.ts'
+import { atomicWrite } from '../scripts/lib/fs.ts'
 
 const TEMPLATE = fileURLToPath(new URL('../templates/spec-common.md', import.meta.url))
 

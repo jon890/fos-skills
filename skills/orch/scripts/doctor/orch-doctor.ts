@@ -228,6 +228,8 @@ import type { Config } from '../lib/config.ts'
 import { fire, unknownHandlers } from '../lib/events.ts'
 import { isFile, real, realPath } from '../lib/fs.ts'
 import { defaultBase, mainCheckout } from '../lib/git.ts'
+import { orchContext } from '../lib/bundle.ts'
+import { fragmentDoctorLines } from '../lib/shared-fragments.ts'
 import { isRegistered, loopStatus, readLoop, recheckMs, registeredRuns } from '../lib/loop.ts'
 import { orchDir, pathOf } from '../lib/paths.ts'
 import { acceptedPr, isCore, isOpen as feedbackOpen, scan as scanFeedback } from '../lib/feedback.ts'
@@ -966,6 +968,7 @@ async function executeMain(argv: string[]): Promise<number> {
     return 2
   }
   const repo = mainCheckout(values.repo ?? process.cwd())
+  const fragmentDir = orchContext().repo === 'cwd' ? process.cwd() : values.repo ?? process.cwd()
   const runId = values.run ?? null
 
   const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
@@ -974,7 +977,7 @@ async function executeMain(argv: string[]): Promise<number> {
   const installLines = checkInstallPaths(configDir)
   const { schema, problem: schemaProblem } = await loadSchema()
   const config = readConfigFile(repo)
-  const repoLines = [...(schemaProblem ? [`CLI-DEPS-MISSING ${schemaProblem}`] : []), ...checkRepo(repo, schema, config), ...shellSshAgentLines(), ...mainDoctorLines(repo), ...privateWordsLines(repo), ...checkFeedback(repo, config.value), ...checkStudy(repo), ...checkCalls(repo)]
+  const repoLines = [...(schemaProblem ? [`CLI-DEPS-MISSING ${schemaProblem}`] : []), ...checkRepo(repo, schema, config), ...shellSshAgentLines(), ...mainDoctorLines(repo), ...privateWordsLines(repo), ...checkFeedback(repo, config.value), ...checkStudy(repo), ...checkCalls(repo), ...fragmentDoctorLines(fragmentDir)]
   const hookDir = join(pathOf('hooks', repo))
   if (existsSync(hookDir)) {
     for (const name of readdirSync(hookDir)) {

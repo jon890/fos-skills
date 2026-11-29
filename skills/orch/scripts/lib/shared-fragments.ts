@@ -1,0 +1,124 @@
+// 루트 AGENTS.md 의 표지 사이만 orch 번들의 원본과 비교한다.
+import { constants, lstatSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { bundleRoot } from './bundle.ts'
+import { orchWord } from './commands.ts'
+import { git } from './git.ts'
+import { shQuote } from './py.ts'
+
+const MARKER = /^<!-- orch-fragment: ([a-z][a-z0-9-]*) (begin|end) -->$/
+const MARKER_PREFIX = /^<!--\s*orch-fragment\b/
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/
+const LIST_PREFIX = /^ {0,3}(?:[-+*]|\d{1,9}[.)]) {1,4}(?=`{3,}|~{3,})/
+const EOL = /\r\n|\r|\n/
+
+type Fragment = { name: string; line: number; start: number; end: number; eol: string }
+type Edit = Fragment & { before: string; after: string }
+
+function fragments(text: string): Fragment[] {
+  const result: Fragment[] = []
+  const seen = new Set<string>()
+  let open: Omit<Fragment, 'end'> | undefined
+  let fence: { token: string; listIndent: number } | undefined
+  let line = 0
+  for (const row of text.matchAll(/[^\r\n]*(?:\r\n|\r|\n|$)/g)) {
+    const [raw] = row
+    line++
+    const eol = EOL.exec(raw)?.[0] ?? ''
+    let body = raw.slice(0, raw.length - eol.length)
+    if (line === 1) body = body.replace(/^\uFEFF/, '')
+    if (fence?.listIndent && body.trim() && !body.startsWith(' '.repeat(fence.listIndent))) fence = undefined
+    if (fence) {
+      const close = FENCE.exec(body.slice(fence.listIndent))
+      if (close?.[1][0] === fence.token[0] && close[1].length >= fence.token.length && !close[2].trim()) fence = undefined
+      continue
+    }
+    const listIndent = LIST_PREFIX.exec(body)?.[0].length ?? 0
+    const delimiter = FENCE.exec(body.slice(listIndent))
+    if (delimiter && (delimiter[1][0] === '~' || !delimiter[2].includes('`'))) {
+      fence = { token: delimiter[1], listIndent }
+      continue
+    }
+    if (!MARKER_PREFIX.test(body)) continue
+    const marker = MARKER.exec(body)
+    if (!marker) throw new Error(`${line}줄 표지 형식이 잘못됐다`)
+    const [, name, kind] = marker
+    if (kind === 'begin') {
+      if (open || seen.has(name)) throw new Error(`${line}줄 ${name} 시작 표지가 중첩되거나 중복됐다`)
+      open = { name, start: row.index + raw.length, line, eol }
+    } else {
+      if (open?.name !== name) throw new Error(`${line}줄 ${name} 끝 표지와 짝인 시작 표지가 없다`)
+      result.push({ ...open, end: row.index })
+      seen.add(name)
+      open = undefined
+    }
+  }
+  if (open) throw new Error(`${open.line}줄 ${open.name} 시작 표지와 짝인 끝 표지가 없다`)
+  return result
+}
+
+type Inspection = { text: string | null; edits: Edit[] }
+
+export function inspectFragments(file: string, sources = join(bundleRoot(), 'fragments')): Inspection {
+  let stat
+  try {
+    stat = lstatSync(file)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { text: null, edits: [] }
+    throw err
+  }
+  if (!stat.isFile()) throw new Error('AGENTS.md 는 일반 파일이어야 한다')
+  const bytes = readFileSync(file, { flag: constants.O_RDONLY | constants.O_NOFOLLOW })
+  const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+  const edits = fragments(text).map((fragment) => {
+    const { name, line, start, end, eol } = fragment
+    const before = text.slice(start, end)
+    let source: string
+    try {
+      source = readFileSync(join(sources, `${name}.md`), 'utf8')
+    } catch (err) {
+      throw new Error(`${line}줄 ${name} 원본을 읽을 수 없다 (${(err as NodeJS.ErrnoException).code ?? '읽기 오류'})`)
+    }
+    const after = source ? source.split(EOL).join('\n').replace(/\n?$/, '\n').replaceAll('\n', eol) : ''
+    return { ...fragment, before, after }
+  })
+  return { text, edits }
+}
+
+export function updatedText(text: string, edits: Edit[]): string {
+  const changed = edits.filter(({ before, after }) => before !== after)
+  let updated = text
+  for (const { start, end, after } of changed.toReversed()) {
+    updated = updated.slice(0, start) + after + updated.slice(end)
+  }
+  if (updated !== text) fragments(updated)
+  return updated
+}
+
+export function worktreeRoot(dir: string): string | null {
+  const result = git(dir, ['rev-parse', '--show-toplevel'])
+  return result.code === 0 ? result.stdout.replace(/\r?\n$/, '') : null
+}
+
+export function fragmentLocation(file: string, fragment: Fragment): string {
+  return `${fragment.name} ${file}:${fragment.line}`
+}
+
+export function fragmentError(file: string, error: unknown): string {
+  return `FRAGMENT-INVALID ${file} ${(error as Error).message}`
+}
+
+export function fragmentDoctorLines(dir: string): string[] {
+  const root = worktreeRoot(dir)
+  if (!root) return []
+  const file = join(root, 'AGENTS.md')
+  try {
+    const { text, edits } = inspectFragments(file)
+    if (text !== null) updatedText(text, edits)
+    return edits.flatMap((edit) => edit.before === edit.after
+      ? [`FRAGMENT-OK ${fragmentLocation(file, edit)}`]
+      : [`FRAGMENT-STALE ${fragmentLocation(file, edit)}`, `  ${orchWord()} fragments sync --repo ${shQuote(root)}`])
+  } catch (error) {
+    return [fragmentError(file, error)]
+  }
+}
