@@ -1,5 +1,11 @@
 # CHANGELOG: orch
 
+## 0.19.4 (2026-11-29)
+
+- fos-skills checkout 의 `bin/orch` 가 `ORCH_SCRIPTS_DIR` 없이 설치된 다른 번들을 고르면 stderr 에 고른 번들과 version 을 한 줄 알린다.
+- 그 줄에 이 checkout 의 코드로 부르는 `ORCH_SCRIPTS_DIR` 값을 함께 보여 준다. stdout 과 종료 코드는 그대로다.
+- 지시서 작성 안내(`spec-writing.md`)에 고친 orch 명령을 실제 데이터에 돌리게 할 때 `ORCH_SCRIPTS_DIR` 를 함께 적는다는 줄을 더했다.
+
 ## 0.19.3 (2026-11-29)
 
 - `orch loop stop` 은 부른 세션의 Run 이 그 루프의 Run 과 다르면 멈추지도 등록을 지우지도 않고 `LOOP-STOP-FOREIGN` 과 5 로 끝낸다.
