@@ -1,5 +1,10 @@
 # CHANGELOG: orch
 
+## 0.19.5 (2026-11-29)
+
+- 머지 직전 완료 보고를 worker 에게 되돌리는 사이에 PR 이 머지되면, 그 worker 가 머지를 확인해 다시 보낸 완료 보고를 DONE-SUSPECT 로 잘못 알리던 문제를 고쳤다.
+- 머지 여부는 되돌린 dispatch 가 아니라 처음 띄운 dispatch 의 시각 뒤로 본다.
+
 ## 0.19.4 (2026-11-29)
 
 - fos-skills checkout 의 `bin/orch` 가 `ORCH_SCRIPTS_DIR` 없이 설치된 다른 번들을 고르면 stderr 에 고른 번들과 version 을 한 줄 알린다.
