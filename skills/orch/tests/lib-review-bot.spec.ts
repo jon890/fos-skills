@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { autoMergeConfig } from '../scripts/core/auto-merge.ts'
-import { judgeTrustedBotReviews } from '../scripts/lib/review-bot.ts'
+import { botRereviewAwaited, judgeTrustedBotReviews } from '../scripts/lib/review-bot.ts'
 import type { BotReviewData } from '../scripts/lib/review-bot.ts'
 import { BOT, BOT_SETTING, REVIEWED_AT, receipt } from './fixtures/codex-review.ts'
 
@@ -244,4 +244,16 @@ test('막는 지적이 오는 곳마다 같은 커밋의 뒤 영수증으로는 
   }
   // P3 이하 배지는 막지 않는다
   assert.ok(judge({ comments: [{ author: BOT, createdAt: REVIEWED_AT, body: `${receipt(OLD).body}\n![P3 Badge] 제목` }] }).ok)
+})
+
+// 관문 --wait 의 재리뷰 대기. 막는 지적이 모두 HEAD 앞 커밋에 묶이고 HEAD 영수증이 없을 때만 기다린다
+test('막는 지적을 고친 새 커밋은 HEAD 영수증이 없을 때만 재리뷰를 기다리고, 커밋 순서를 모르면 기다리지 않는다', () => {
+  const thread = (commit: string | null) => ({ isResolved: true, comments: { nodes: [{ author: BOT, createdAt: FOUND_AT, body: '![P1 Badge] 제목', originalCommit: commit ? { oid: commit } : null }] } })
+  const awaited = (rows: Partial<BotReviewData>) => botRereviewAwaited(HEAD, { reviews: [], comments: [], reviewThreads: [], commits: [OLD, HEAD], ...rows }, trustedBots!)
+  assert.equal(awaited({ comments: [receipt(OLD)], reviewThreads: [thread(OLD)] }), true)
+  assert.equal(awaited({ comments: [receipt(OLD), receipt(HEAD, REREVIEWED_AT)], reviewThreads: [thread(OLD)] }), false, 'HEAD 영수증이 있다')
+  assert.equal(awaited({ reviewThreads: [thread(OLD), thread(HEAD)] }), false, 'HEAD 에 묶인 지적')
+  assert.equal(awaited({ reviewThreads: [thread(null)] }), false, '커밋을 모르는 지적')
+  assert.equal(awaited({ reviewThreads: [thread(OLD)], commits: undefined }), false, '커밋 순서를 모른다')
+  assert.equal(awaited({ comments: [receipt(OLD)] }), false, '막는 지적이 없다')
 })

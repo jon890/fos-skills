@@ -433,6 +433,44 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
       assert.doesNotMatch(threads.stdout, /REVIEW-WAIT|GATE-PENDING/)
     })
 
+    // fos-assistant PR 921: P1 을 고친 커밋을 push 한 직후 봇이 재리뷰를 시작하기 전이라 --wait 가 곧바로 GATE-FAIL 로 끝났다
+    describe('막는 지적을 고친 새 커밋의 재리뷰', () => {
+      const before = 'b'.repeat(40)
+      const fixed = { comments: [receipt(before)], reviewThreads: [finding(1, before)], commits: [before, HEAD] }
+
+      test('지적 뒤 새 커밋이면 그 HEAD 의 영수증이 생길 때까지 기다린 뒤 통과한다', async (t) => {
+        const c = setup(t)
+        trusted(c)
+        c.env.ORCH_OUTPUT = 'short'
+        const r = await gate(c, { '1': pr({ reviews: [], comments: [], bot_review: { ...fixed,
+          appear: { left: 6, set: { comments: [receipt(before), receipt(HEAD)] } } } }) }, 0, ['--wait'])
+        assert.equal(r.code, 0, both(r))
+        assert.match(r.stdout, /^REVIEW-WAIT 1 \d+분째 봇 리뷰를 기다린다\(.*P1·P2 지적을 남겼다.*\)$/m)
+        assert.match(r.stdout, /^GATE-OK 1$/m)
+      })
+
+      test('기다리는 사이 지금 HEAD 에 새 막는 지적이 오면 GATE-FAIL 이다', async (t) => {
+        const c = setup(t)
+        trusted(c)
+        c.env.ORCH_OUTPUT = 'short'
+        const r = await gate(c, { '1': pr({ reviews: [], comments: [], bot_review: { ...fixed,
+          appear: { left: 6, set: { comments: [receipt(before), receipt(HEAD)], reviewThreads: [finding(1, before), finding(2, HEAD)] } } } }) }, 0, ['--wait'])
+        assert.equal(r.code, 1, both(r))
+        assert.match(r.stdout, /^REVIEW-WAIT 1 /m)
+        assert.match(r.stdout, /^GATE-FAIL 1$/m)
+        assert.match(gateReason(r), /P1·P2 지적을 남겼다/)
+      })
+
+      test('지적 뒤 새 커밋이 없으면 기다리지 않고 곧바로 GATE-FAIL 이다', async (t) => {
+        const c = setup(t)
+        trusted(c)
+        const r = await gate(c, { '1': pr({ reviews: [], comments: [], bot_review: { comments: [], reviewThreads: [finding(1, HEAD)], commits: [before, HEAD] } }) }, 0, ['--wait'])
+        assert.equal(r.code, 1, both(r))
+        assert.match(gateReason(r), /지적을 남겼다/)
+        assert.doesNotMatch(r.stdout, /REVIEW-WAIT|GATE-PENDING/)
+      })
+    })
+
     test('--wait 없이와 --review-timeout 0 은 지금처럼 바로 GATE-FAIL 이다', async (t) => {
       const c = setup(t)
       trusted(c)

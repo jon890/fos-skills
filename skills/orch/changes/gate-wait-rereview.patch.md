@@ -1,0 +1,1 @@
+- `orch queue gate --wait` 가 P1·P2 지적을 고친 새 커밋을 push 한 직후 곧바로 GATE-FAIL 로 끝나던 문제를 고쳐, 그 커밋의 봇 재리뷰를 기다린다.
