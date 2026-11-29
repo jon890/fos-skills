@@ -697,6 +697,18 @@ describe('시간 제한이 있는 값(--expires-at)', () => {
     }
   })
 
+  test('바쁨 재시도를 기다리는 동안 만료되면 다시 보내지 않고 2 다', () => {
+    fake(OK, 0)
+    writeFileSync(join(tmp, 'ask1.out'), '{"ok":false,"error":{"code":"runtime_busy"}}')
+    writeFileSync(join(tmp, 'ask1.rc'), '1')
+    env.ORCH_ASK_BUSY_MS = '3000'
+    const r = ask('--from', 'term_w', '--question', '코드 입력', '--expires-at', new Date(Date.now() + 1500).toISOString())
+    assert.equal(r.code, 2, r.stderr)
+    assert.match(r.stderr, /보내기 전에 지나/)
+    assert.equal(r.calls.filter((c) => c.includes('[ask]')).length, 1)
+    assert.ok(!r.calls.some((c) => c.includes('[send]')))
+  })
+
   test('사용법이 준비 신호를 먼저 묻는 꼴을 알린다', () => {
     fake(OK, 0)
     const r = ask('--help')

@@ -23,7 +23,7 @@
 // 세션 임시 폴더에 두므로, 그 경로를 알리기만 하는 질문까지 막지 않으려는 것이다(R17, 2026-11-24).
 // --expires-at: 질문에 담은 값(기기 코드처럼 사용자가 시간 안에 써야 하는 것)이 쓸 수 없게 되는 시각이다. ISO 8601 로 받는다.
 // 질문 본문 끝에 `만료: <UTC ISO 시각>` 줄을 붙여 보낸다. 코디네이터의 질문 알림은 이 줄의 시각이 지나면 「만료됨」 을 붙인다(core/questions.ts 의 expiresAt).
-// 시각을 읽지 못하거나 이미 지났으면 보내지 않고 2 다. ask 는 비동기라 코디네이터를 거치는 동안 값이 만료된다(2026-11-28 기기 코드 다섯 개가 모두 만료).
+// 시각을 읽지 못하거나 이미 지났으면 보내지 않고 2 다. 바쁨 재시도와 Run 메일함으로 대신 보내기 앞에서도 다시 보고, 그사이 지났으면 2 다. ask 는 비동기라 코디네이터를 거치는 동안 값이 만료된다(2026-11-28 기기 코드 다섯 개가 모두 만료).
 // 그래서 시간 제한이 있는 값은 먼저 「준비되면 답해 달라」 는 준비 신호를 묻고, 답을 받은 뒤 새 값을 내 이 옵션과 함께 보낸다.
 // 종료: 0 보냈다(`ASKED <질문 id>`) 또는 바로 답을 받았다(`answer: `), 2 사용법·실행 오류(--decision 형식 위반, --resume, 다시 불러도 바쁜 Orca,
 // 끝난 dispatch 가 아닌 ask 실패 포함), 3 Run 메일함으로 대신 보냄, 5 읽지 않은 코디네이터 메시지가 있어 묻지 않음.
@@ -366,6 +366,13 @@ async function main(argv: string[]): Promise<number> {
     }
   }
   const expires = values['expires-at']
+  let deadline: number | null = null
+  // 바쁨 재시도와 대신 보내기 앞에서도 다시 본다. 기다리는 동안 만료된 값을 보내고 ASKED 로 끝나지 않게 한다
+  const expiredBeforeSend = (): boolean => {
+    if (deadline === null || deadline > Date.now()) return false
+    err(`worker-ask: --expires-at ${expires} 이 보내기 전에 지나 보내지 않았다. 새 값을 내기 전에 「준비되면 답해 달라」 는 준비 신호를 먼저 묻는다`)
+    return true
+  }
   if (expires !== undefined) {
     const at = expiryTime(expires)
     if (at === null) {
@@ -376,6 +383,7 @@ async function main(argv: string[]): Promise<number> {
       err(`worker-ask: --expires-at ${expires} 이 이미 지나 보내지 않았다. 새 값을 내기 전에 「준비되면 답해 달라」 는 준비 신호를 먼저 묻는다`)
       return 2
     }
+    deadline = at
     question = `${question}\n${EXPIRY_PREFIX} ${new Date(at).toISOString()}`
   }
   const orca = orcaBin()
@@ -392,6 +400,7 @@ async function main(argv: string[]): Promise<number> {
   }
   let busy = 0
   while (true) {
+    if (expiredBeforeSend()) return 2
     const askArgs = ['orchestration', 'ask', '--from', sender, '--question', question, '--timeout-ms', String(ASK_RETURN_MS), '--json']
     if (options) askArgs.push('--options', options)
     const limitMs = ASK_RETURN_MS + ASK_SLACK_MS
@@ -453,6 +462,7 @@ async function main(argv: string[]): Promise<number> {
       err('worker-ask: Run 을 찾지 못했다. --run 으로 준다')
       return 2
     }
+    if (expiredBeforeSend()) return 2
     const body = question + (options ? `\n선택지: ${options}` : '')
     const sent = run([orca, ...withFull(['orchestration', 'send', '--from', sender, '--to', `run:${runId}`, '--type', 'question', '--subject', '질문 (ask 대신 보냄)', '--body', body, '--json'])])
     if (!short()) process.stdout.write(sent.stdout)
