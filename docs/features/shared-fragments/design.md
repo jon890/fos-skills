@@ -57,12 +57,3 @@ doctor 는 조각별로 `FRAGMENT-OK` 또는 `FRAGMENT-STALE` 과 `AGENTS.md` �
 fos-skills 에서 반영과 doctor 를 먼저 확인한다. 머지 뒤 새 orch 번들을 설치하고 코디네이터가 요청이 시작된 fos-home-infra 메인 세션에 도입을 맡긴다. 그 PR 에서 공통 문구와 운영 확인 항목을 대조한 뒤 나머지 저장소 메인 세션에 같은 방식으로 맡긴다.
 
 요청에는 「Code Review Rules」 절의 기존 공통 문구를 표지로 교체하고, 저장소별 항목은 표지 아래에 옮기거나 보존하라고 적는다. 각 세션은 작업 브랜치에서 `orch fragments sync` 와 `orch fragments sync --apply` 를 차례대로 실행한다. diff 와 `orch doctor` 의 일치 결과를 자기 저장소 PR 에 남긴다.
-
-| 저장소 | 「특히 볼 것」에 둘 내용 |
-| --- | --- |
-| fos-home-infra | 현재 절의 비밀값, 운영 쓰기, 되돌리기 항목을 유지한다. |
-| fos-assistant | 홈서버 운영 정보는 위치와 정보 종류만 보고한다. 리뷰 프롬프트에 있는 저장소 확인 항목과 등급 텍스트를 대조한다. |
-| fos-accountbook | 현재 절의 가족 권한, 토큰, 금액 계산, Server Action 경계, 테스트, 의존성 항목을 유지한다. 비밀값은 위치와 종류만 보고한다. |
-| gersang-lab | 원작 게임 파일과 계정 보호, 원작 일치 검증 근거, 저장소 코드 규칙을 유지한다. |
-| fos-agents | 개인 값, 환경 식별자, 환경 변수 파일의 공개 여부와 리뷰 프롬프트의 저장소별 확인 항목을 살핀다. |
-| fos-blog | GitHub 문서 동기화, DB 캐시 갱신, Markdown 렌더링의 회귀를 살핀다. |
