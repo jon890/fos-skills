@@ -76,8 +76,10 @@
 //
 //     업무 완료는 hooks/after-deploy.ts 가 이벤트의 last_of_task 와 deploy 를 보고 처리한다.
 //
-// 요청 완료(ADR-035): 찾은 보드 항목이 받은 요청의 항목(lib/requests.ts 의 requestOfItem)이고 마지막 PR 이면, FINISH-DONE 직전에
-//     이번 마무리가 그 항목을 done 으로 닫았을 때만(같은 요청의 다른 PR 이나 끝나지 않은 단계가 남으면 REQUEST-OPEN <번호> 줄만 낸다) 그 요청을 done 으로 바꾸고 답 대상에 REQUEST-DONE 을 보낸다(lib/requests.ts 의 answerRequest). REQUEST-DONE <번호> to=<Run> 을 낸다.
+// 요청 완료(ADR-035): 마지막 PR 이거나 기능 단계 진행으로 항목을 닫았거나 마지막 PR 을 판정하지 못했어도 이번 마무리가 항목을 닫으면,
+//     FINISH-DONE 직전에 받은 요청의 항목인지 확인한다(lib/requests.ts 의 requestOfItem). 항목을 닫았으면 요청을 done 으로 바꾸고
+//     답 대상에 완료를 보낸다(lib/requests.ts 의 answerRequest). REQUEST-DONE <번호> to=<Run> 을 낸다.
+//     마지막 PR 이어도 항목이 열려 있으면 REQUEST-OPEN <번호> 줄만 낸다.
 //     이미 끝난 요청은 건드리지 않는다. 보내지 못하면 REQUEST-DONE-FAIL <번호> <이유> 를 내고 기록에 pending_done 을 남긴다.
 //     루프의 steps/requests.ts 가 다음 틱에 다시 보낸다. 마무리는 그대로 FINISH-DONE 이다
 //
@@ -928,7 +930,11 @@ async function finish(args: Args, repo: string): Promise<number> {
     else problems.push(`보드 ${item.id} 에 PR ${args.pr} 를 반영하지 못했다`)
   }
   if (problems.length > 0) return fail(problems.join('; '))
-  if (item && (last || closed && advance)) completeRequest(repo, item.id, args.pr, args.run ?? null, closed)
+  const closedByFeatureAdvance = closed && advance !== null
+  const closedWithoutVerdict = closed && !verdict.known && !advance && !alreadyReflected
+  if (item && (last || closedByFeatureAdvance || closedWithoutVerdict)) {
+    completeRequest(repo, item.id, args.pr, args.run ?? null, closed)
+  }
   out('FINISH-DONE')
   return 0
 }
