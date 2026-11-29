@@ -34,6 +34,7 @@ metadata:
 `NODE-TOO-OLD` 면 이 스킬의 명령이 돌지 않는다. node 24 이상을 PATH 에 둔 뒤 다시 점검한다.
 `UNKNOWN-HOOK` 은 작업 디렉터리 저장소의 핸들러 경고라 진행을 막지 않는다. `INVALID-CONFIG <경로> <이유>` 는 `config.json` 의 그 경로에 고칠 곳이 있다는 뜻이다. 이유별 조치는 [`references/hooks.md`](references/hooks.md) 의 줄 표가 소유한다.
 `ADR-RESERVE-MISSING` 은 ADR 색인을 만들거나 번호 붙은 `docs/adr` 파일이 있는데 번호 예약 폴더 설정이 없다는 알림이다. 다음 줄의 `orch config set adr.dirs '{"docs":"docs/adr"}' --json` 을 코디네이터가 저장소에 맞게 실행한다. doctor 의 진행을 막지는 않는다.
+`FRAGMENT-STALE` 또는 `FRAGMENT-INVALID` 가 나오거나 새 조각을 도입할 때는 [저장소 공통 지침 조각](references/shared-fragments.md)을 따른다.
 `FEEDBACK-OPEN <개수> <폴더>` 는 다시 보지 않은 스킬 개선 후보가 있다는 뜻이다. 그날 안에 [`references/feedback-review.md`](references/feedback-review.md) 대로 판정한다.
 `FEEDBACK-OPEN-DELEGATED <개수> reviewer=<담당>` 이면 지정한 담당이 판정한다. 코디네이터는 [`references/feedback-review.md`](references/feedback-review.md#주기) 에 따라 `orch request send` 로 들어온 반영 요청을 PR 로 처리한다. core 스킬에 반영한 뒤에는 `orch feedback notify` 로 알린다.
 `FEEDBACK-NOTICE` 는 이 저장소에 온 반영·기각 결과다. doctor 가 이 줄을 보인 뒤 후보 파일을 휴지통으로 옮긴다.

@@ -1,0 +1,1 @@
+- 저장소 지침의 공통 조각을 `orch fragments sync` 로 반영하고 `orch doctor` 로 원본과의 차이를 확인한다.
