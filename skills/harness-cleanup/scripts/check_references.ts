@@ -304,6 +304,7 @@ function run(argv: string[]): number {
     return [...named].some((name) => (siblings.get(name) ?? []).some((d) => exists(pjoin(d, bare))))
   }
 
+  const tracked = trackedTextFiles()
   const installedDirs = new Map<string, string[]>()
   const skills = installedSkills()
   const plugins = pluginNames()
@@ -388,7 +389,7 @@ function run(argv: string[]): number {
   }
 
   // 지침이 아닌 추적 파일(코드 주석, 프롬프트)이 지침의 절을 가리키는 참조
-  for (const [f, text] of trackedTextFiles()) {
+  for (const [f, text] of tracked) {
     if (scanned.has(pyResolve(f))) continue
     for (const [i, line] of outsideFences(pySplitLines(text))) {
       for (const [name, title] of brokenGuideRefs(f, line, instructions)) broken.push([relativeTo(f, root), i, '절 제목', `${name} → 「${title}」`])

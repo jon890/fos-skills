@@ -1,9 +1,10 @@
 // 하네스 감사 대상 파일 선택을 한곳에서 관리한다.
 // 감사 대상 확장자 목록(SCRIPT_SUFFIXES)과 판정은 옛 Python 구현 그대로다. 다른 저장소의 .py, .sh 를 감사하는 판정을 바꾸지 않는다.
 
+import { spawnSync } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { readTextReplace } from './io.ts'
+import { readTextReplace, write } from './io.ts'
 import { exists, isDir, isFile, isRelativeTo, pathName, pathParents, pathParent, pathParts, pathSuffix, pjoin, pyPath, pyResolve, relativeTo, walk } from './pylike.ts'
 import { pyStrCompare } from './kit/py.ts'
 
@@ -35,6 +36,7 @@ const GUIDE_PREFIXES: string[][] = [
 ]
 
 const ORCH_COMMON_SPEC = '.orch/specs/spec-common.md'
+const LOCAL_ORCH_GUIDES = new Set([ORCH_COMMON_SPEC, '.orch/overlay.md'])
 
 function isInstruction(path: string): boolean {
   const name = pathName(path)
@@ -50,7 +52,6 @@ export function isTarget(path: string, root: string, includeReadme = false): boo
   if (name.endsWith('-overlay.md') && parts.includes('.claude')) return true
   if (name === 'overlay.md' && parts.includes('.orch')) return true
   // 모든 worker 가 읽는 orch 공통 지시서다. 개별 지시서(spec-<이름>.md)는 일회성이라 뺀다.
-  // .orch/ 는 git 밖(.git/info/exclude)에 두는 폴더라 git 추적 여부로 판정하지 않는다.
   if (relativeTo(path, root) === ORCH_COMMON_SPEC) return true
   if (name === 'SKILL.md') return true
   const suffix = pathSuffix(path)
@@ -150,17 +151,30 @@ export function countScripts(start: string): number {
   return total
 }
 
+function ignoredTargets(root: string, candidates: Iterable<string>): Set<string> {
+  // 공통 지시서와 오버레이는 .git/info/exclude 에 두어도 사용한다.
+  const relative = [...candidates].map((path) => relativeTo(path, root))
+    .filter((path) => !LOCAL_ORCH_GUIDES.has(path))
+  // ./ 를 붙여 콜론으로 시작하는 파일 이름도 Git 경로 패턴으로 해석되지 않게 한다.
+  const done = spawnSync('git', ['-C', root, 'check-ignore', '-z', '--stdin'], {
+    encoding: 'utf8',
+    input: relative.map((path) => `./${path}\0`).join(''),
+  })
+  if (done.error || (done.status !== 0 && done.status !== 1)) {
+    write(2, '경고: Git 무시 규칙을 확인할 수 없어 기존 방식으로 감사 대상을 고릅니다.\n')
+    return new Set()
+  }
+  return new Set(done.stdout.split('\0').filter(Boolean).map((path) => pjoin(root, path)))
+}
+
 // 감사 대상 파일을 낸다. scope 를 주면 그 디렉터리 아래나 그 파일 하나만 본다.
 // 대상 판정은 언제나 root 기준이므로, 범위를 좁혀도 같은 파일이 같은 판정을 받는다
 export function iterTargets(root: string, includeReadme = false, scope: string | null = null): string[] {
-  const out: string[] = []
-  const seen = new Set<string>()
+  const candidates = new Map<string, string>()
   const guides = new Set<string>()
   const inScope = (path: string) => scope === null || isRelativeTo(path, scope)
   function addTarget(path: string, resolved: string): void {
-    if (!inScope(path) || seen.has(resolved)) return
-    if (isRelativeTo(resolved, root)) seen.add(resolved)
-    out.push(path)
+    if (inScope(path)) candidates.set(path, resolved)
   }
 
   // 범위 밖 지침이 범위 안 파일을 불러올 수 있어 지침은 루트부터 찾는다.
@@ -184,6 +198,14 @@ export function iterTargets(root: string, includeReadme = false, scope: string |
       guides.add(imported)
       addTarget(imported, imported)
     }
+  }
+  const ignored = ignoredTargets(root, candidates.keys())
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const [path, resolved] of candidates) {
+    if (ignored.has(path) || seen.has(resolved)) continue
+    if (isRelativeTo(resolved, root)) seen.add(resolved)
+    out.push(path)
   }
   return out
 }
