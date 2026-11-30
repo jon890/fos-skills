@@ -1,0 +1,1 @@
+- `orch spec sync-common` 이 표지 없는 항목을 첫 줄로 비교해, 틀에만 있는 항목은 `SYNC-UNTAGGED-MISSING`, 사본에만 있는 줄은 `SYNC-COPY-ONLY` 정보 줄로 알린다. 반영과 종료 코드는 그대로다.

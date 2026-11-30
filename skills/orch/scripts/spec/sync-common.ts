@@ -1,7 +1,7 @@
 // 공통 지시서의 표지 항목을 설치된 틀에 맞춘다. 기본은 항목별 diff, --apply 만 파일을 쓴다.
 // 사용법: orch spec sync-common [--repo DIR] [--specs-dir DIR] [--apply]
 // 틀과 첫 줄이 같은 표지 없는 항목은 갱신하고, 나머지 항목과 keep 표지는 보존한다. 자리표시자 값이 있는 낡은 항목은 추측하지 않고 수동 확인으로 남긴다.
-// 출력: SYNC-ADD/UPDATE 뒤 항목 diff, SYNC-KEEP, SYNC-MANUAL, SYNC-PREVIEW/APPLIED/UNCHANGED.
+// 출력: SYNC-ADD/UPDATE 뒤 항목 diff, SYNC-KEEP, SYNC-MANUAL, 정보 줄 SYNC-UNTAGGED-MISSING 과 SYNC-COPY-ONLY, SYNC-PREVIEW/APPLIED/UNCHANGED.
 // 종료 코드: 0 성공(미리보기 포함), 1 수동 확인 필요(안전한 항목은 적용), 2 인자 또는 파일 오류.
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -52,6 +52,42 @@ function legacyItem(lines: string[], head: number, name: string, templateRaw = '
   // 표지 없는 옛 항목의 하위 목록은 틀의 일부인지 알 수 없어 저장소 규칙으로 지킨다.
   mine.unsafe ||= lines.slice(mine.head + 1, mine.end).some((line) => /^\s+(?:[-*+]|\d+[.)])\s+/.test(line))
   return mine
+}
+
+// 표지 밖 최상위 목록 줄의 머리와 줄 번호. 표지 항목의 본문과 하위 목록, 코드 예시는 제외한다.
+function untaggedHeads(text: string): { no: number; head: string }[] {
+  const lines = text.split(/\r\n|[\n\r\u2028\u2029]/)
+  const spans = [...ruleBodies(text).values()]
+  return outsideFences(lines).flatMap((line, index) => /^(?:[-*]|\d+\.)\s+/.test(line) && !/<!--\s*orch-rule:/.test(line)
+    && !spans.some((span) => index >= span.head && index < span.end) ? [{ no: index + 1, head: ruleHead(line) }] : [])
+}
+
+// 틀의 {{...}} 는 저장소가 채운 값이라 아무 글자에나 맞춘다.
+function headPattern(head: string): RegExp {
+  const parts = head.split(/\{\{[^}]*\}\}/).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  return new RegExp(`^${parts.join('.+?')}$`)
+}
+
+// 표지 없는 항목은 고치지 않고 첫 줄만 비교해 알린다. 종료 코드에는 반영하지 않는다.
+export function untaggedDrift(copy: string, template: string): string[] {
+  const rows = (text: string) => outsideFences(text.split(/\r\n|[\n\r\u2028\u2029]/))
+    .flatMap((line, index) => /^(?:[-*]|\d+\.)\s+/.test(line) ? [{ no: index + 1, head: ruleHead(line) }] : [])
+  const copyRows = rows(copy)
+  const templateRows = rows(template)
+  const placeholderOnly = (head: string) => !head.replace(/\{\{[^}]*\}\}/g, '').trim()
+  // `- {{RULE}}` 처럼 자리표시자만 있는 줄은 모든 줄과 맞으므로, 바로 앞 틀 항목에 맞는 사본 줄의 다음 줄만 채운 값으로 본다.
+  const filled = new Set(templateRows.flatMap((row, i) => {
+    if (!placeholderOnly(row.head) || i === 0) return []
+    const before = headPattern(templateRows[i - 1].head)
+    return copyRows.flatMap((mine, j) => before.test(mine.head) && copyRows[j + 1] ? [copyRows[j + 1].no] : [])
+  }))
+  const templatePatterns = templateRows.filter(({ head }) => !placeholderOnly(head)).map(({ head }) => headPattern(head))
+  return [
+    ...untaggedHeads(template).filter(({ head }) => !copyRows.some((mine) => headPattern(head).test(mine.head)))
+      .map(({ no, head }) => `SYNC-UNTAGGED-MISSING 틀 ${no}줄: ${head}`),
+    ...untaggedHeads(copy).filter(({ no, head }) => !filled.has(no) && !templatePatterns.some((pattern) => pattern.test(head)))
+      .map(({ no, head }) => `SYNC-COPY-ONLY 사본 ${no}줄: ${head}`),
+  ]
 }
 
 export function syncCommon(copy: string, template: string, repo: string): { text: string; output: string[]; manual: boolean } {
@@ -226,7 +262,7 @@ export function main(argv: string[]): number {
     const original = readFileSync(file, 'utf8')
     const template = readFileSync(process.env.SPEC_TEMPLATE || join(bundleRoot(), 'templates', 'spec-common.md'), 'utf8')
     const result = syncCommon(original, template, repo)
-    for (const line of result.output) console.log(line)
+    for (const line of [...result.output, ...untaggedDrift(result.text, template)]) console.log(line)
     const changed = result.text !== original
     if (values.apply && changed) atomicWrite(realpathSync(file), result.text)
     console.log(`SYNC-${changed ? values.apply ? 'APPLIED' : 'PREVIEW' : 'UNCHANGED'} ${file}`)
