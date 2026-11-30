@@ -23,15 +23,17 @@ test('tick 은 머리 주석 「틱」 에 적은 순서대로 단계 파일을 
     if (!/^\/\/ {5}\d/.test(row)) break
     for (const m of row.matchAll(/steps\/([\w-]+\.ts)/g)) documented.push(m[1])
   }
+  // 바로 부르는 단계와 gh 실패 표시를 자식에게 넘기는 단계를 같은 순서로 읽는다
+  const calls = [...entry.matchAll(/collect\(state, await (?:withGhTickChild\(\(\) => )?(\w+)\(ctx, state\)\)/g)].map((m) => m[1])
   // 단계 함수가 어느 파일의 것인지
   const owner = new Map<string, string>()
   for (const file of stepFiles) {
     const module = await import(new URL(`../scripts/loop/steps/${file}`, import.meta.url).href)
-    const steps = Object.keys(module).filter((name) => typeof module[name] === 'function' && new RegExp(`await ${name}\\(ctx, state\\)`).test(entry))
+    const steps = Object.keys(module).filter((name) => typeof module[name] === 'function' && calls.includes(name))
     assert.equal(steps.length, 1, `${file} 의 단계 함수는 하나여야 한다: ${steps.join(', ')}`)
     owner.set(steps[0], file)
   }
-  const called = [...entry.matchAll(/collect\(state, await (\w+)\(ctx, state\)\)/g)].map((m) => owner.get(m[1]) ?? m[1])
+  const called = calls.map((name) => owner.get(name) ?? name)
   assert.deepEqual(called, documented)
   assert.deepEqual([...called].sort(), stepFiles)
 })
