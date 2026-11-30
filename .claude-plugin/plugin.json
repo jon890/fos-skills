@@ -22,6 +22,7 @@
     "./skills/plan",
     "./skills/pr-review",
     "./skills/presentation",
+    "./skills/refactor",
     "./skills/report",
     "./skills/review-fix",
     "./skills/spec",
