@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { syncCommon } from '../scripts/spec/sync-common.ts'
+import { syncCommon, untaggedDrift } from '../scripts/spec/sync-common.ts'
 import { atomicWrite } from '../scripts/lib/fs.ts'
 
 const TEMPLATE = fileURLToPath(new URL('../templates/spec-common.md', import.meta.url))
@@ -106,6 +106,29 @@ test('실제 진입점은 기본 diff 만 내고 --apply 일 때만 쓰며 오�
   assert.equal(run('--unknown').status, 2)
 })
 
+test('표지 없는 항목은 틀에만 있는 것과 사본에만 있는 것을 정보 줄로 알리고 채운 자리표시자 줄은 같은 줄로 본다', () => {
+  const template = '- 대상 저장소는 {{REPO}} 이다.\n  - 하위 설명\n- 새로 생긴 공통 규칙\n- {{EXTRA_RULE}}\n' + rule('ready', '준비 알림') + '  - 표지 규칙의 하위 줄\n'
+  const copy = '- 대상 저장소는 example/app 이다.\n- 저장소에서 더한 규칙\n' + rule('ready', '준비 알림') + '  - 표지 규칙의 하위 줄\n'
+  assert.deepEqual(untaggedDrift(copy, template), [
+    'SYNC-UNTAGGED-MISSING 틀 3줄: 새로 생긴 공통 규칙',
+    'SYNC-COPY-ONLY 사본 2줄: 저장소에서 더한 규칙',
+  ])
+  assert.deepEqual(untaggedDrift(template.replace('{{REPO}}', 'example/app').replace('{{EXTRA_RULE}}', '저장소 규칙'), template), [])
+
+  const file = join(repo, '.orch', 'specs', 'spec-common.md')
+  const templateFile = join(repo, 'template.md')
+  writeFileSync(file, copy)
+  writeFileSync(templateFile, template)
+  const entry = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
+  for (const args of [[], ['--apply']]) {
+    const run = spawnSync(process.execPath, [entry, 'spec', 'sync-common', '--repo', repo, ...args], {
+      encoding: 'utf8', env: { ...process.env, ORCH_DIR: join(repo, '.orch'), CLAUDE_CONFIG_DIR: join(repo, 'empty-profile'), ORCA: join(repo, 'no-orca'), SPEC_TEMPLATE: templateFile },
+    })
+    assert.equal(run.status, 0, run.stderr)
+    assert.match(run.stdout, /SYNC-UNTAGGED-MISSING 틀 3줄: 새로 생긴 공통 규칙\nSYNC-COPY-ONLY 사본 2줄: 저장소에서 더한 규칙\nSYNC-UNCHANGED/)
+    assert.equal(readFileSync(file, 'utf8'), copy)
+  }
+})
 
 test('중복 표지는 수동 확인으로 남기고 겹친 항목은 원문을 잘못 덮지 않도록 거부한다', () => {
   const duplicate = syncCommon(rule('a', '하나') + rule('a', '둘'), rule('a', '새것'), repo)
