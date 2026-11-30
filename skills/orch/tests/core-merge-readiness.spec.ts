@@ -16,6 +16,7 @@ const clean: FactValues = {
   checks: { ok: true, value: [pass], head: HEAD },
   threads: { ok: true, value: '0' },
   mergeable: { ok: true, value: 'MERGEABLE' },
+  newPlanDirs: { ok: true, value: [] },
   body: { ok: true, value: '', head: HEAD },
   holdBody: { ok: true, value: null },
   specHold: { ok: true, value: null },
@@ -38,7 +39,7 @@ test('모든 값이 통과면 이유가 없고 summary 는 관문 로그 꼴이�
 
 test('값이 없으면 범위 안의 조건이 달라는 값을 need 로 돌려준다', () => {
   const judged = judgeReadiness({ pr: snap().pr, facts: {} }, policy, full)
-  assert.deepEqual(new Set(judged.need), new Set(['checks', 'specHold', 'boardItems', 'threads', 'holdBody', 'mergeable', 'body']))
+  assert.deepEqual(new Set(judged.need), new Set(['checks', 'specHold', 'boardItems', 'threads', 'holdBody', 'mergeable', 'body', 'newPlanDirs']))
   const first = judgeReadiness({ pr: snap().pr, facts: {} }, policy, { scope: 'light', stopAtFirst: true })
   assert.deepEqual(first.need, ['checks'])
 })

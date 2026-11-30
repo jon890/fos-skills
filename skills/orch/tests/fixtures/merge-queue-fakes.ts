@@ -86,7 +86,7 @@ if (args[0] === 'api' && args[1] === 'graphql' && args.some((a) => a.startsWith(
     }
     save()
   }
-  const result = { headRefOid: pr.bot_review.headRefOid ?? pr.headRefOid, ...(pr.bot_review.commits ? { commits: { nodes: pr.bot_review.commits.map((oid) => ({ commit: { oid } })) } } : {}),
+  const result = { state: pr.state, isDraft: pr.isDraft ?? false, headRefOid: pr.bot_review.headRefOid ?? pr.headRefOid, ...(pr.bot_review.commits ? { commits: { nodes: pr.bot_review.commits.map((oid) => ({ commit: { oid } })) } } : {}),
     ...(pr.bot_review.reactionGroups ? { reactionGroups: pr.bot_review.reactionGroups } : {}) }
   for (const [key, flag, after] of [['comments', 'readComments', 'commentsAfter'], ['reviews', 'readReviews', 'reviewsAfter'], ['reviewThreads', 'readThreads', 'threadsAfter']]) {
     const nodes = pr.bot_review[key] ?? []
@@ -127,6 +127,12 @@ if (args[0] === 'api') {
   if (talk) {
     const pr = state[talk[2]] ?? {}
     if (pr.comments_fail) process.exit(1)
+    if (args.includes('POST')) {
+      const body = args.find((arg) => arg.startsWith('body=')).slice(5)
+      pr.bot_review.comments = [...(pr.bot_review.comments ?? []), { author: null, body }]
+      save()
+      process.exit(0)
+    }
     const key = talk[1] === 'issues' ? 'issue_comments' : talk[3] === 'reviews' ? 'reviews_rest' : 'review_comments'
     const at = args.indexOf('--jq')
     jq(at >= 0 ? args[at + 1] : '.', pr[key] ?? [])
@@ -137,7 +143,7 @@ if (args[0] === 'api') {
     const pr = state[files[1]]
     if (pr.files_fail) process.exit(1)
     const at = args.indexOf('--jq')
-    jq(at >= 0 ? args[at + 1] : '.', (pr.files ?? []).map((f) => ({ filename: f.path, ...(f.previous ? { previous_filename: f.previous } : {}) })))
+    jq(at >= 0 ? args[at + 1] : '.', (pr.files ?? []).map((f) => ({ filename: f.path, status: f.status, ...(f.previous ? { previous_filename: f.previous } : {}) })))
   }
   const rules = path.includes('/rules/branches/')
   if (rules && state._rules_error) {
@@ -202,6 +208,12 @@ if (args[0] === 'ls-tree') {
   const state = JSON.parse(fs.readFileSync(process.env.FAKE_STATE, 'utf8'))
   if (state._tree_fails) process.exit(1)
   if (state._tree_paths?.length) fs.writeSync(1, state._tree_paths.join('\\n') + '\\n')
+  process.exit(0)
+}
+if (args[0] === '-C' && args[2] === '--literal-pathspecs' && args[3] === 'ls-tree') {
+  const state = JSON.parse(fs.readFileSync(process.env.FAKE_STATE, 'utf8'))
+  if (state._tree_fails) process.exit(1)
+  for (const dir of state._plan_base_dirs ?? []) fs.writeSync(1, dir + '\\0')
   process.exit(0)
 }
 // 리뷰 범위 체인(git log --first-parent). state._log_rows 의 줄을 그대로 낸다

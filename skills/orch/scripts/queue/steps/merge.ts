@@ -122,7 +122,7 @@ export async function readyToMerge(stepContext: StepContext, state: StepState, p
 
     // 같은 HEAD 에 재실행만 생겨도 캐시의 완료 결과로 머지하지 않는다. 머지 전 명령 뒤에 체크를 캐시 없이 다시 읽는다(fresh).
     // 읽은 체크에 HEAD 가 붙어 있어, 검사한 뒤 HEAD 가 바뀌었으면 이 물음이 HeadChanged 를 던진다
-    const latest = await askReadiness(stepContext, state, { only: ['ci', 'migration'], fresh: true })
+    const latest = await askReadiness(stepContext, state, { only: ['ci', 'migration', 'plan'], fresh: true })
     if (latest.reasons.length) holdWith(state, latest.reasons)
     if (!p.cross) {
       if (git('fetch', '-q', 'origin', p.branch).code !== 0) stop(`${n} 원격 브랜치 fetch 실패`)

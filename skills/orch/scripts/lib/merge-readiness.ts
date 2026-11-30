@@ -6,6 +6,9 @@
 // gh 와 git 의 인자, cwd, 캐시 옵션은 옮기기 전 호출과 같다. 테스트의 가짜 실행기가 인자로 응답을 고른다.
 // 보류 이유는 읽을 때 비공개 낱말을 위치로 바꾸고(redactLine), 나머지 이유와 알림 줄은 돌려주기 직전에 가린다(mask).
 
+import { posix } from 'node:path'
+import { codes, lookup } from '../../../plan/scripts/overlay_values.ts'
+import { subprojects } from '../../../plan/scripts/overlay_paths.ts'
 import { autoMergeConfig, prHold, watchedDirs } from '../core/auto-merge.ts'
 import { currentChecks } from '../core/checks.ts'
 import { integrationRules } from '../core/integration-evidence.ts'
@@ -17,6 +20,7 @@ import { boardPath } from './board-file.ts'
 import { loadConfig } from './config.ts'
 import { acceptsVerifiedCommit } from './feature-evidence.ts'
 import { checkSnapshot, gh, ghJson, ghRepoVisibility } from './gh.ts'
+import { git as repoGit, mainCheckout } from './git.ts'
 import { oneLine } from './output.ts'
 import { commentRows, findingsText, mask, readPrivateWords, redactLine, repoVisibility, textFindings } from './private-words.ts'
 import { NO_LIMIT_MS, run, runAsync } from './proc.ts'
@@ -59,11 +63,12 @@ export type Readiness = { reasons: Reason[]; notes: string[]; summary: string; b
 
 // 값을 읽는 순서. core 가 여럿을 달라고 하면 이 순서로 앞의 것부터 하나씩 읽는다
 export const READ_ORDER: readonly FactName[] = [
-  'checks', 'threads', 'mergeable', 'reviewRollup', 'receipts', 'body', 'integrationFiles', 'acceptedCommits',
+  'checks', 'threads', 'mergeable', 'reviewRollup', 'receipts', 'body', 'integrationFiles', 'acceptedCommits', 'newPlanDirs',
   'files', 'baseMigrations', 'privateWords', 'holdBody', 'specHold', 'boardItems',
 ]
 
-type ReadContext = { target: PrTarget; ask: ReadinessAsk; read: ReadOptions; policy: ReadinessPolicy; snapshot: ReadinessSnapshot }
+type PrFile = { filename: string; previous_filename?: string; status?: string }
+type ReadContext = { target: PrTarget; ask: ReadinessAsk; read: ReadOptions; policy: ReadinessPolicy; snapshot: ReadinessSnapshot; files?: PrFile[] | null }
 
 const fail = (error: string, wait?: string): { ok: false; error: string; wait?: string } => (wait === undefined ? { ok: false, error } : { ok: false, error, wait })
 const nap = (read: ReadOptions, seconds: number): Promise<void> => (read.nap ?? ((s: number) => new Promise((resolve) => setTimeout(resolve, s * 1000))))(seconds)
@@ -99,6 +104,53 @@ async function field(c: ReadContext, jsonField: string, jq: string): Promise<str
 
 function api(c: ReadContext, ...args: string[]): RunResult {
   return gh(['api', '--hostname', c.target.host, ...args], { cache: false })
+}
+
+function changedFiles(c: ReadContext): PrFile[] | null {
+  if (c.files !== undefined) return c.files
+  const [o, r] = owner(c.target)
+  const done = api(c, `repos/${o}/${r}/pulls/${c.target.number}/files?per_page=100`, '--paginate', '--jq', '.[] | @json')
+  if (done.code !== 0) return c.files = null
+  try {
+    const files: unknown[] = done.stdout.split('\n').filter(Boolean).map((line) => JSON.parse(line))
+    if (!files.every((file) => isObject(file) && typeof file.filename === 'string' &&
+      (file.previous_filename === undefined || typeof file.previous_filename === 'string') &&
+      (file.status === undefined || typeof file.status === 'string'))) return c.files = null
+    return c.files = files as PrFile[]
+  } catch {
+    return c.files = null
+  }
+}
+
+function planCandidates(repo: string, files: PrFile[]): string[] {
+  const root = mainCheckout(repo)
+  const subs = new Set(subprojects(root))
+  const layouts = new Map<string | null, { tasks: string[]; features: string[] }>()
+  const paths = (name: string, sub: string | null, fallback: string): string[] => {
+    const [value] = lookup(root, ['plan'], name, sub)
+    const configured = value ? codes(value).filter((dir) => /^[\w./-]+$/.test(dir)) : []
+    return (configured.length > 0 ? configured : [fallback]).map((dir) => posix.normalize(dir).replace(/\/+$/, ''))
+  }
+  const found = new Set<string>()
+  for (const file of files) {
+    if (!['added', 'renamed', 'copied'].includes(file.status ?? '')) continue
+    const first = file.filename.split('/')[0]
+    const sub = subs.has(first) ? first : null
+    let layout = layouts.get(sub)
+    if (!layout) {
+      layout = { tasks: paths('tasks 경로', sub, 'tasks'), features: paths('docs 경로', sub, 'docs').map((dir) => `${dir}/features`) }
+      layouts.set(sub, layout)
+    }
+    const tasks = layout.tasks.find((dir) => file.filename.startsWith(`${dir}/`))
+    const features = layout.features.find((dir) => file.filename.startsWith(`${dir}/`))
+    const parts = tasks ? file.filename.slice(tasks.length + 1).split('/') : []
+    if (tasks && parts.length > 1) found.add(`${tasks}/${parts[0]}`)
+    if (features) {
+      const [feature, dir, plan, ...rest] = file.filename.slice(features.length + 1).split('/')
+      if (dir === 'tasks' && plan && rest.length > 0) found.add(`${features}/${feature}/tasks/${plan}`)
+    }
+  }
+  return [...found].sort()
 }
 
 // 단일 브랜치 clone 이어도 origin/BASE 가 갱신되도록 대상 ref 를 명시한다
@@ -167,9 +219,24 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
   },
   // 바뀐 파일은 REST 로 끝까지 읽는다(gh pr view 의 files 는 100개까지다). 이름을 바꾼 파일은 옛 경로도 본다
   integrationFiles(c) {
-    const [o, r] = owner(c.target)
-    const files = api(c, `repos/${o}/${r}/pulls/${c.target.number}/files?per_page=100`, '--paginate', '--jq', '.[] | .filename, (.previous_filename // empty)')
-    return files.code !== 0 ? fail('통합 테스트 대상 파일 조회 실패') : { ok: true, value: files.stdout.split('\n').filter(Boolean) }
+    const files = changedFiles(c)
+    return files === null ? fail('통합 테스트 대상 파일 조회 실패')
+      : { ok: true, value: files.flatMap((file) => file.previous_filename ? [file.filename, file.previous_filename] : [file.filename]) }
+  },
+  newPlanDirs(c) {
+    const files = changedFiles(c)
+    // 같은 파일 목록을 읽지 못한 이유를 통합 테스트 조건이 냈으면 한 번만 알린다.
+    if (files === null && c.snapshot.facts.integrationFiles?.ok === false) return { ok: true, value: [] }
+    if (files === null || files.length >= 3000) return fail('계획 폴더 검사에 필요한 전체 PR 파일 목록을 읽지 못했다')
+    const { repo, base } = c.target
+    const candidates = planCandidates(repo, files)
+    if (candidates.length === 0) return { ok: true, value: [] }
+    const ref = `refs/remotes/origin/${base}`
+    if (repoGit(repo, ['fetch', '-q', 'origin', `+refs/heads/${base}:${ref}`]).code !== 0) return fail('계획 폴더 검사에 필요한 base 를 받지 못했다')
+    const listed = repoGit(repo, ['--literal-pathspecs', 'ls-tree', '-z', '-d', '--full-tree', '--name-only', ref, '--', ...candidates])
+    if (listed.code !== 0) return fail('base 의 계획 폴더를 읽지 못했다')
+    const existing = new Set(listed.stdout.split('\0'))
+    return { ok: true, value: candidates.filter((dir) => !existing.has(dir)) }
   },
   // 통합 테스트 기록의 커밋은 그 뒤에 base 만 합친 merge 나 계획 폴더 삭제만 있으면 받는다
   acceptedCommits(c) {

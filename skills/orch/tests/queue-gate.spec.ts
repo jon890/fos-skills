@@ -380,7 +380,9 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
 
   // dooray-cli PR 278: --wait 가 Codex 리뷰 진행 중에 바로 「봇 영수증이 없다」 로 실패해 worker 가 폴링 스크립트를 따로 짰다
   describe('--wait 의 봇 리뷰 대기', () => {
-    const trusted = (c: Ctx) => writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: { trusted_bots: [BOT_SETTING] } } }))
+    const trusted = (c: Ctx, requested = false) => writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({
+      queue: { auto_review: { trusted_bots: [requested ? { ...BOT_SETTING, request_comment: '@example review' } : BOT_SETTING] } },
+    }))
     const codexState = (status: string, head = HEAD) => ({ author: BOT, createdAt: REVIEWED_AT,
       body: `요약\n<!-- codex-review-state:v1 ${JSON.stringify({ code_review: { commit_sha: head, status } })} -->` })
     const eyes = [{ content: 'EYES', reactors: { nodes: [{ __typename: 'Bot', login: BOT.login }] } }]
@@ -390,7 +392,7 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
       const c = setup(t)
       trusted(c)
       c.env.ORCH_OUTPUT = 'short'
-      const r = await gate(c, { '1': pr({ reviews: [], comments: [], bot_review: { comments: [], reactionGroups: eyes, appear: { left: 6, set: { comments: [receipt(HEAD)] } } } }) }, 0, ['--wait'])
+      const r = await gate(c, { '1': pr({ reviews: [], comments: [], bot_review: { comments: [], reactionGroups: eyes, appear: { left: 6, set: { comments: [receipt(HEAD)] } } } }) }, 0, ['--wait', '--poll-max-sec', '60'])
       assert.equal(r.code, 0, both(r))
       assert.match(r.stdout, /^REVIEW-WAIT 1 1분째 봇 리뷰를 기다린다\(HEAD aaaaaaaa 에 현재 HEAD 를 확인한 봇 영수증이 없다\)$/m)
       assert.match(r.stdout, /^GATE-OK 1$/m)
@@ -403,6 +405,34 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
       assert.equal(r.code, 3, both(r))
       assert.match(r.stdout, /^GATE-PENDING 1\n {2}봇 리뷰를 2분 기다렸지만 끝나지 않았다\n {2}HEAD aaaaaaaa 에 현재 HEAD 를 확인한 봇 영수증이 없다$/m)
       assert.doesNotMatch(r.stdout, /GATE-FAIL/)
+    })
+
+    test('전체 한도 뒤에 리뷰 대기를 이어 가고 시작 표시가 없으면 HEAD 당 한 번만 재요청한다', async (t) => {
+      const c = setup(t)
+      trusted(c, true)
+      const flags = ['--wait', '--max-wait', '420']
+      const stateFile = join(c.tmp, 'state.json')
+      const first = await gate(c, { '1': pr({ bot_review: { comments: [] } }) }, 0, flags)
+      assert.equal(first.code, 3, both(first))
+      assert.match(first.stdout, /전체 대기 한도\(420초\)/)
+      assert.match(first.stdout, /현재 HEAD 를 확인한 봇 영수증이 없다/)
+      assert.doesNotMatch(first.stdout, /BOT-REVIEW-REQUEST/)
+      const second = await gate(c, JSON.parse(readFileSync(stateFile, 'utf8')), 0, flags)
+      assert.equal(second.code, 3, both(second))
+      assert.match(second.stdout, /BOT-REVIEW-REQUEST/)
+      const saved = JSON.parse(readFileSync(stateFile, 'utf8'))
+      assert.equal(saved['1'].bot_review.comments[0].body, `@example review\n\n<!-- orch-bot-review-request:${HEAD} -->`)
+      const third = await gate(c, saved, 0, flags)
+      assert.equal(third.code, 3, both(third))
+      assert.equal(readFileSync(join(c.tmp, 'log.txt'), 'utf8').split('\n').filter((line) => line.includes(' -X POST ')).length, 1)
+    })
+
+    test('믿는 봇이 PR 에 눈 표시를 남기면 기다리기만 한다', async (t) => {
+      const c = setup(t)
+      trusted(c, true)
+      const r = await gate(c, { '1': pr({ bot_review: { reactionGroups: eyes } }) }, 0, ['--wait', '--max-wait', '700'])
+      assert.equal(r.code, 3, both(r))
+      assert.doesNotMatch(readFileSync(join(c.tmp, 'log.txt'), 'utf8'), / -X POST /)
     })
 
     test('앞 리뷰를 인정할 수 있어도 지금 HEAD 를 리뷰하는 중이면 끝날 때까지 기다린다', async (t) => {
@@ -589,6 +619,61 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     assert.equal(r.code, 1, both(r))
     assert.match(gateReason(r), /필수 체크가 1분째 나타나지 않는다.*Tests/)
     assert.match(gateReason(r), /미해결 리뷰 스레드 2 개/)
+  })
+
+  test('체크와 리뷰의 전체 한도에 도달하면 진행 상태를 내고 다음 실행에서 체크 한도까지 이어 간다', async (t) => {
+    const c = setup(t)
+    const pending = { '1': pr({ statusCheckRollup: [{ name: 'Tests', status: 'IN_PROGRESS' }] }) }
+    const flags = ['--wait', '--max-wait', '40', '--check-timeout', '1', '--required-check', 'Tests']
+    const first = await gate(c, pending, 0, flags)
+    assert.equal(first.code, 3, both(first))
+    assert.match(first.stdout, /^GATE-PENDING 1$/m)
+    assert.match(first.stdout, /전체 대기 한도\(40초\)/)
+    assert.match(first.stdout, /진행 중인 체크 1개/)
+    const second = await gate(c, pending, 0, flags)
+    assert.equal(second.code, 1, both(second))
+    assert.match(second.stdout, /체크 대기 1분 초과/)
+  })
+
+  test('전체 한도보다 먼저 실패한 체크는 GATE-FAIL 이다', async (t) => {
+    const c = setup(t)
+    const r = await gate(c, { '1': pr({ statusCheckRollup: FAILED }) }, 0, ['--wait', '--max-wait', '10'])
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stdout, /실패한 체크 1 개/)
+  })
+
+  test('관문과 머지 큐 모두 새 계획 폴더를 막는다', async (t) => {
+    const c = setup(t)
+    const state = { '1': pr({ files: [
+      { path: 'tasks/new-task/index.json', status: 'added' },
+      { path: 'docs/features/example/tasks/new-plan/phase-01.md', status: 'added' },
+      { path: 'src/tasks/work/job.ts', status: 'added' },
+    ] }) }
+    const r = await gate(c, state, 0)
+    const merged = await queue(c, state, 0)
+    assert.equal(r.code, 1, both(r))
+    for (const reason of ['tasks/new-task', 'docs/features/example/tasks/new-plan']) {
+      assert.ok(r.stdout.includes(`${reason}: 계획 폴더는 PR 에 넣지 않는다`), both(r))
+      assert.ok(queueReason(merged).includes(`${reason}: 계획 폴더는 PR 에 넣지 않는다`), both(merged))
+    }
+    assert.doesNotMatch(r.stdout, /src\/tasks\/work/)
+  })
+
+  test('오버레이 경로의 기존 계획 문서 수정과 기존 폴더 내 파일 추가는 통과한다', async (t) => {
+    const c = setup(t)
+    mkdirSync(join(c.tmp, '.claude'))
+    writeFileSync(join(c.tmp, '.claude', 'plan-overlay.md'), '| tasks 경로 | `work/plans/` |\n')
+    const files = [
+      { path: 'work/plans/existing/index.json', status: 'modified' },
+      { path: 'work/plans/existing/phase-02.md', status: 'added' },
+    ]
+    const r = await gate(c, { '1': pr({ files }), _plan_base_dirs: ['work/plans/existing'] }, 0)
+    assert.equal(r.code, 0, both(r))
+    const newPlan = await gate(c, { '1': pr({ files: [...files, { path: 'work/plans/new/index.json', status: 'added' }] }),
+      _plan_base_dirs: ['work/plans/existing'] }, 0)
+    assert.equal(newPlan.code, 1, both(newPlan))
+    assert.match(newPlan.stdout, /work\/plans\/new: 계획 폴더는 PR 에 넣지 않는다/)
+    assert.doesNotMatch(newPlan.stdout, /work\/plans\/existing/)
   })
 
   test('PR 을 읽지 못하거나 이미 MERGED 이면 통과로 보지 않는다', async (t) => {
