@@ -115,6 +115,7 @@ Orca 가 남기는 `.orca-worktree-trash` 는 Orca 가 관리하므로 지우지
 코디네이터는 읽기 전용으로 확인한 도구를 저장소에서 `orch config set worker.readonly_tools '["service-inspect","logs-read"]' --json` 으로 등록한다.
 worker 는 `orch config get worker.readonly_tools` 에서 결과를 읽고 이름이 정확히 일치하는 도구의 읽기 전용 호출만 직접 한다. 키가 없거나 목록을 확인할 수 없으면 원격 명령은 ask 로 맡긴다.
 목록 밖의 ssh 나 원격 명령, 쓰기, 삭제가 필요하면 명령과 대상, 예상 결과를 `orch worker ask` 로 보낸다. 지시서의 원격 작업 허락만으로 직접 실행하지 않는다.
+이 규칙은 서버 원격 명령에만 쓴다. GitHub 의 push, PR 생성, 리뷰 회신, 댓글은 지시서의 `허락:` 줄이 정한다.
 등록 목록은 worker 의 작업 지침이다. 실행 권한은 기존 터미널 설정을 따르며, 쓰기도 가능한 범용 도구를 읽기 전용 도구로 등록하지 않는다.
 
 ### worker 가 검토 결과를 기다릴 때
