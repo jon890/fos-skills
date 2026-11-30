@@ -40,6 +40,10 @@ for (const [name, command, helpText] of [
   })
 }
 
+test('공통 지시서는 관문 종료 코드 3 에 같은 전경 명령을 다시 실행하도록 안내한다', () => {
+  assert.match(ruleBodies(template).get('wait-in-turn')?.body ?? '', /종료 코드 3.*같은 명령을 전경으로 다시 실행/)
+})
+
 test('자동 리뷰 workflow 를 바꾼 경우 독립 리뷰를 요청한다', () => {
   const policy = ruleBodies(template).get('review-workflow')?.body ?? ''
   const replying = readFileSync(new URL('../references/replying.md', import.meta.url), 'utf8')
