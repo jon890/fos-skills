@@ -98,12 +98,12 @@ function gateReason(r: Done): string {
 }
 
 describe('통합 테스트 기록 관문', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
-  test('규칙이 없으면 바뀐 파일을 읽지 않고 지금처럼 GATE-OK 한 줄이다', async (t) => {
+  test('통합 테스트 규칙이 없으면 계획 폴더만 확인하고 GATE-OK 한 줄을 낸다', async (t) => {
     const c = setup(t, null)
     const r = await gate(c, { '1': pr({ body: '' }) })
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(verdict(r), ['GATE-OK 1'])
-    assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), /\/files/)
+    assert.match(readFileSync(c.env.FAKE_LOG!, 'utf8'), /\/files\?/)
   })
 
   test('바뀐 모듈마다 head 기록이 있으면 gate 가 통과하고 머지 큐가 머지한다', async (t) => {

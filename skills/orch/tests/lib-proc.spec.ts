@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { groupLive, killGroup, liveInGroup, run, runAsync, runGroup, runInherit, scriptCommand } from '../scripts/lib/proc.ts'
+import { groupLive, killGroup, liveInGroup, run, RunDeadline, runAsync, runGroup, runInherit, scriptCommand, withRunDeadline } from '../scripts/lib/proc.ts'
 import type { RunResult } from '../scripts/lib/proc.ts'
 import { alive } from '../scripts/lib/process.ts'
 
@@ -14,6 +14,13 @@ const NODE = process.execPath
 function node(code: string): string[] {
   return [NODE, '-e', code]
 }
+
+test('실행 여러 개가 공유하는 한도가 긴 단독 시간 제한보다 먼저 끝난다', async () => {
+  const slow = node('setTimeout(() => {}, 10000)')
+  assert.throws(() => withRunDeadline(performance.now() + 100, () => run(slow)), RunDeadline)
+  await assert.rejects(withRunDeadline(performance.now() + 100, () => runAsync(slow)), RunDeadline)
+  assert.equal(run(node('')).code, 0)
+})
 
 describe('run', () => {
   test('자식의 종료 코드와 stdout, stderr 를 낸다', () => {

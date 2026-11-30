@@ -136,7 +136,7 @@ export function holdWith(state: StepState, reasons: GateReason[]): never {
   for (const hold of holds) out(`GATE-HOLD ${hold.text}`)
   const joined = reasons.map((r) => (r === holds[0] ? `머지 보류: ${r.text}` : r.text)).join('; ')
   if (reasons.some((r) => r.kind === 'conflict')) throw new Conflict(`${n} ${joined}`)
-  if (reasons.some((r) => r.kind === 'threads' || r.kind === 'evidence' || r.kind === 'migration' || r.kind === 'private')) {
+  if (reasons.some((r) => r.kind === 'threads' || r.kind === 'evidence' || r.kind === 'migration' || r.kind === 'private' || r.kind === 'plan')) {
     // 스레드는 worker 가 고치는 동안 다른 PR 을 먼저 처리하고 정리 전에 한 번 다시 본다
     throw new WorkerFix(`${n} ${joined}`, joined, reasons.some((r) => r.kind === 'threads'))
   }

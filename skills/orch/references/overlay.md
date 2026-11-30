@@ -406,3 +406,5 @@ GitHub 는 스레드 해결 시각을 제공하지 않는다. 관문은 스레�
 
 `request_comment` 를 적으면 루프가 Ready PR 의 현재 HEAD 를 처음 발견한 뒤 `request_after_sec`(기본 180초) 이상 지난 틱에서 현재 상태를 다시 읽는다. 믿는 봇의 영수증이나 현재 HEAD 에 대한 진행 중 표시가 하나라도 있으면 요청을 미룬다. 진행 중 표시는 GitHub 리뷰 상태와 Codex 요약 댓글에서 읽는다. 요청이 필요하면 첫 번째로 `request_comment` 를 적은 봇에 현재 HEAD 당 한 번 댓글을 단다. 이전 HEAD 에 대한 봇 결과는 새 요청을 막지 않는다. 댓글을 달면 `BOT-REVIEW-REQUEST` 를 루프 로그에 남긴다.
 
+`orch queue gate --wait` 는 봇 리뷰를 기다린 시간이 `queue.auto_review.gate_request_after_sec`(초 단위 양수, 기본 600)에 이르면 요청 여부를 확인한다. 믿는 봇의 영수증, 리뷰 상태, Codex 요약 댓글, 👀 반응에서 리뷰 시작 표시를 읽는다. 표시가 없으면 `request_comment` 를 적은 첫 봇에 댓글을 단다. 관문과 루프는 댓글 표지를 공유해 같은 HEAD 의 재요청을 한 번으로 제한한다.
+

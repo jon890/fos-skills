@@ -35,7 +35,7 @@
 - PR 리뷰는 `review-fix` 로 반영하고, P1·P2 를 고쳐 push 했을 때만 새 커밋에서 다시 리뷰받는다. <!-- orch-rule: review-once -->
   - P3~P5 만 반영한 push 는 다시 리뷰받지 않는다.
   - 재리뷰는 믿는 봇이면 3분 뒤 다시 요청하고, 리뷰 체크가 자동으로 다시 돌지 않으면 그 저장소의 재리뷰 방법(예: `/review` 댓글)을 부른다.
-  - `orch queue gate` 가 리뷰 대기를 내면 그 출력대로 재리뷰를 부른다.
+  - `request_comment` 를 설정한 봇은 관문이 리뷰 시작 표시를 기다린 뒤 같은 HEAD 에 한 번 요청한다.
   - 새 비차단 제안은 ask 없이 다음에 다룬다고 회신하고 resolve 한다.
   - 회신 기준은 `references/replying.md` 를 따른다.
 - 지시서에서 사람에게 머지를 맡긴 경우를 빼고, 코디네이터가 PR 을 머지할 때까지 이 worker 가 맡는다.
@@ -121,6 +121,7 @@
    - 완료 기준은 지시서에서 다시 읽고, 지시서가 요구한 다른 PR 머지와 머지 뒤 확인도 포함한다.
 - 계획을 나눈 뒤 다음 PR 이 남으면 `worker_done` 에 PR 별 이름과 계획 경로를 한 줄씩 적는다. <!-- orch-rule: remaining-prs -->
 - 5단계에서 준비 보고가 필요한 PR 을 열거나 고쳐 push 한 턴에서 `orch queue gate --wait` 로 CI 를 기다리고, 통과 뒤 「준비됨」을 한 번 보낸다. <!-- orch-rule: wait-in-turn -->
+  - 종료 코드 3(`GATE-PENDING`)이면 같은 명령을 전경으로 다시 실행한다.
 
 ## 설계와 구현을 맡길 때
 

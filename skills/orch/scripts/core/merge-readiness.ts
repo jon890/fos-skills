@@ -19,7 +19,7 @@ import type { IntegrationRule } from './integration-evidence.ts'
 import { reviewCheckPassed } from './review-checks.ts'
 
 // 조건의 종류. 호출부는 이 값으로 only, skip 을 고르고 머지 큐는 이유의 종류로 보류 방식을 고른다
-export type ConditionKind = 'draft' | 'ci' | 'attempted' | 'threads' | 'conflict' | 'review' | 'evidence' | 'migration' | 'private' | 'hold'
+export type ConditionKind = 'draft' | 'ci' | 'attempted' | 'threads' | 'conflict' | 'review' | 'evidence' | 'migration' | 'private' | 'hold' | 'plan'
 // 이유의 종류. 조건의 종류에 mergeable(충돌 판정 불가), lookup(조회 실패), head(판단 중 HEAD 변경)를 더한다
 export type ReasonKind = ConditionKind | 'mergeable' | 'lookup' | 'head'
 // ready 는 「준비됨을 알려도 되나」, merge 는 「지금 머지해도 되나」 단계다. merge 단계에서 막는 조건은 ready 단계 조건을 모두 포함한다
@@ -52,6 +52,8 @@ export type Facts = {
   baseMigrations: string[]
   // 본문, 댓글, 리뷰에서 찾은 비공개 낱말의 위치 글과 읽지 못한 곳
   privateWords: { findings: string | null; failed: string[] }
+  // PR 이 base 에 새로 더하는 계획 폴더
+  newPlanDirs: string[]
   // PR 본문의 머지 보류 이유(비공개 낱말은 위치로 바꾼 것)
   holdBody: string | null
   // 지시서의 머지 보류 이유(비공개 낱말은 위치로 바꾼 것)
@@ -287,6 +289,14 @@ export const CONDITIONS: readonly Condition[] = [
       const needs = integrationNeeds(value(ctx, 'integrationFiles') ?? [], rules)
       const judged = integrationProblems(value(ctx, 'body') ?? '', ctx.pr.head, needs, (commit) => accepted.has(commit))
       return { reasons: judged.reasons.map((text) => reason(this, 'evidence', text)), notes: judged.notes }
+    },
+  },
+  {
+    id: 'plan', kind: 'plan', stage: 'ready', scope: 'full', evaluate: 14, output: 14,
+    needs: () => ['newPlanDirs'],
+    judge(ctx) {
+      const dirs = value(ctx, 'newPlanDirs') ?? []
+      return { reasons: dirs.map((dir) => reason(this, 'new-plan-dir', `${dir}: 계획 폴더는 PR 에 넣지 않는다`)) }
     },
   },
   {

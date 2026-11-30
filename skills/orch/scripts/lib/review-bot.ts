@@ -160,6 +160,11 @@ export function botReviewInProgress(head: string, data: BotReviewData, bot: Trus
   return eyes && codexReviewState(head, data, bot) === null && !hasCurrentBotReceipt(head, data, bot)
 }
 
+export function botReviewStarted(head: string, data: BotReviewData, bot: TrustedReviewBot): boolean {
+  return botReviewInProgress(head, data, bot) || codexReviewState(head, data, bot) !== null ||
+    data.reviews.some((review) => fromBot(review.author, bot) && review.commit?.oid === head)
+}
+
 // 줄 댓글 첫 줄의 등급 배지(![P1 Badge]). 읽지 못하면 null 이다
 const BADGE = /!\[P(\d) Badge\]/
 const BADGES = /!\[P(\d) Badge\]/g

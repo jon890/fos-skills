@@ -172,6 +172,26 @@ function overflow(stdout: string, stderr: string, maxBuffer: number): RunResult 
 
 export type Runner = (argv: string[], opts?: RunOptions) => RunResult
 const runners = new AsyncLocalStorage<Runner>()
+const deadlines = new AsyncLocalStorage<number>()
+
+export class RunDeadline extends Error {}
+
+// 여러 읽기 명령이 한 대기 한도를 함께 쓴다. 이미 끝난 한도로 새 자식을 띄우지 않는다.
+export function withRunDeadline<T>(deadline: number, action: () => T): T {
+  return deadlines.run(deadline, action)
+}
+
+export function runDeadlineLeft(): number | undefined {
+  const deadline = deadlines.getStore()
+  return deadline === undefined ? undefined : Math.max(0, Math.ceil(deadline - performance.now()))
+}
+
+function deadlineTimeout(opts: RunOptions): number | undefined {
+  const left = runDeadlineLeft()
+  if (left === undefined) return undefined
+  if (left <= 0) throw new RunDeadline()
+  return left <= (opts.timeoutMs ?? DEFAULT_TIMEOUT_MS) ? left : undefined
+}
 
 // 주입한 실행 함수는 이 호출에서 시작한 비동기 흐름에만 적용한다.
 export function withRun<T>(runner: Runner, action: () => T): T {
@@ -179,9 +199,11 @@ export function withRun<T>(runner: Runner, action: () => T): T {
 }
 
 export function run(argv: string[], opts: RunOptions = {}): RunResult {
-  const runner = runners.getStore()
-  if (runner) return runner(argv, opts)
-  return runProcess(argv, opts)
+  const timeoutMs = deadlineTimeout(opts)
+  const runner = runners.getStore() ?? runProcess
+  const result = runner(argv, timeoutMs === undefined ? opts : { ...opts, timeoutMs, killSignal: 'SIGKILL' })
+  if (timeoutMs !== undefined && result.timedOut) throw new RunDeadline()
+  return result
 }
 
 // 주입한 함수가 실제 명령으로 넘길 때 다시 자기 자신을 부르지 않는 실행 경계다.
@@ -211,7 +233,14 @@ export function runProcess(argv: string[], opts: RunOptions = {}): RunResult {
   return { code: done.status ?? 1, stdout, stderr, timedOut: false }
 }
 
-export function runAsync(argv: string[], opts: RunOptions = {}): Promise<RunResult> {
+export async function runAsync(argv: string[], opts: RunOptions = {}): Promise<RunResult> {
+  const timeoutMs = deadlineTimeout(opts)
+  const result = await runAsyncProcess(argv, timeoutMs === undefined ? opts : { ...opts, timeoutMs, group: true }, timeoutMs !== undefined)
+  if (timeoutMs !== undefined && result.timedOut) throw new RunDeadline()
+  return result
+}
+
+function runAsyncProcess(argv: string[], opts: RunOptions, stopAtDeadline: boolean): Promise<RunResult> {
   const maxBuffer = opts.maxBuffer ?? DEFAULT_MAX_BUFFER
   if (stopSignal) return Promise.resolve({ code: signalCode(stopSignal), stdout: '', stderr: stoppedReason(argv, stopSignal), timedOut: false })
   return new Promise((resolve) => {
@@ -300,7 +329,8 @@ export function runAsync(argv: string[], opts: RunOptions = {}): Promise<RunResu
 
     timer = setTimeout(() => {
       timedOut = true
-      terminate()
+      if (stopAtDeadline) signalTracked(entry, 'SIGKILL')
+      else terminate()
     }, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS)
     if (opts.signal?.aborted) terminate()
     else opts.signal?.addEventListener('abort', terminate, { once: true })

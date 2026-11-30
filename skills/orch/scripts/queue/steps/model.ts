@@ -42,6 +42,9 @@ export class CheckStop extends Stop {
   }
 }
 
+export class CheckPending extends Error {}
+export type GateWait = { ci: number; idle: number; settle: number; review: number }
+
 // PR 하나가 base 와 충돌한다. 머리 주석의 「충돌」 대로 큐에서 빼고 다음 PR 로 간다
 export class Conflict extends Stop {}
 
@@ -80,6 +83,7 @@ export type Attempt =
 
 export type Options = {
   wait?: boolean
+  maxWait?: number
   notMain?: string
   repo: string
   method: string
@@ -181,6 +185,7 @@ export class StepState {
   rechecking = false
   recheckWaited = 0
   retryItems = new Set<string>()
+  gateWait: GateWait = { ci: 0, idle: 0, settle: 0, review: 0 }
 
   constructor(opts: Options) {
     this.o = opts
@@ -194,7 +199,14 @@ export class StepState {
 
 }
 
-export type StepContext = { script: string; here: string; sleepScale: number }
+export type StepContext = {
+  script: string
+  here: string
+  sleepScale: number
+  waitLeft?: () => number
+  slept?: (seconds: number) => void
+  checkProgress?: string
+}
 // 단계는 최종 상태 조각과 결과를 함께 돌려준다. 신호 정리가 읽는 진행 상태는 같은 객체에 즉시 반영한다.
 export type StepResult<T extends object = {}> = T & { changes: Partial<StepState> }
 

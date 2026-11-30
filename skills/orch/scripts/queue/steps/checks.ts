@@ -5,7 +5,7 @@ import { queuePollSeconds } from '../../lib/gh-budget.ts'
 import { ruleChecks } from '../../lib/gh.ts'
 import { run } from '../../lib/proc.ts'
 import type { StepContext } from './model.ts'
-import { CheckStop, NotReady, RUNNING_SINCE_JQ, SETTLED_JQ, SETTLED_SEC } from './model.ts'
+import { CheckPending, CheckStop, NotReady, RUNNING_SINCE_JQ, SETTLED_JQ, SETTLED_SEC } from './model.ts'
 import type { StepState } from './model.ts'
 import { checkRows } from './pr.ts'
 import { chomp, log, nap, stop } from './runtime.ts'
@@ -108,20 +108,24 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
   const timeout = state.rechecking ? Math.min(5, Number(state.o.checkTimeout)) : Number(state.o.checkTimeout)
   const limit = Math.max(0, timeout * 60 - (state.rechecking ? state.recheckWaited : 0))
   const missingLimit = Number(state.o.missingTimeout) * 60
-  let waited = 0
+  const checkpoint = state.o.wait ? state.gateWait : undefined
+  let waited = checkpoint?.ci ?? 0
   // 진행 중인 체크가 없는데 첫 체크나 필수 체크가 나타나기를 기다린 초
-  let idle = 0
+  let idle = checkpoint?.idle ?? 0
   let attempt = 0
-  let notes = 0
+  let notes = Math.floor(waited / WAIT_NOTE_SEC)
   for (;;) {
-    let f = (await queueChecks(stepContext, state, waited >= limit || (missingLimit > 0 && idle >= missingLimit)))?.failed.length
+    let f = (await queueChecks(stepContext, state, stepContext.waitLeft?.() === 0 || waited >= limit || (missingLimit > 0 && idle >= missingLimit)))?.failed.length
     if (f !== 0) f = (await queueChecks(stepContext, state, true))?.failed.length
     if ((f ?? 0) !== 0) throw new CheckStop(n, `실패한 체크 ${f} 개`)
     const pending = (await queueChecks(stepContext, state))?.pending
     const checks = await queueChecks(stepContext, state)
     if (pending === undefined || checks === null) stop(`${n} 체크 조회 실패`)
     if (pending === 0 && checks.state === 'passed') break
+    if (checkpoint) checkpoint.settle = 0
     const waitingForFirst = checks.none && checks.missing.length === 0
+    const progress = waitNote(n, waited, pending, checks.missing, waitingForFirst)
+    if (state.o.wait) stepContext.checkProgress = progress
     if (opts.noChecksStop && attempt === 0 && pending === 0 && waitingForFirst && !state.allowNoChecks) throw new CheckStop(n, NO_CHECKS_STOP)
     if (pending === 0 && missingLimit > 0 && idle >= missingLimit && waitingForFirst) {
       throw new CheckStop(n, `진행 중인 체크가 없는데 CI 체크가 ${state.o.missingTimeout}분째 하나도 나타나지 않는다. CI 가 없는 저장소면 queue.allow_no_checks 를 켠다`)
@@ -142,18 +146,23 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
           `PR 에 붙은 체크: ${seen}. 필수 체크 이름이 틀렸을 수 있다(쉼표가 든 이름은 --required-check 로 준다)`,
       )
     }
+    if (stepContext.waitLeft?.() === 0) throw new CheckPending(progress)
     if (Math.floor(waited / WAIT_NOTE_SEC) > notes) {
       notes = Math.floor(waited / WAIT_NOTE_SEC)
-      log(waitNote(n, waited, pending, checks.missing, checks.none))
+      log(progress)
     }
     const expectedLeft = pending !== 0 ? await expectedCiLeft(stepContext, state) : null
     const seconds = Math.min(queuePollSeconds(attempt++, Number(state.o.pollMinSec), Number(state.o.pollMaxSec), expectedLeft), Math.max(0, limit - waited),
-      pending === 0 && missingLimit > 0 ? Math.max(0, missingLimit - idle) : Infinity)
+      pending === 0 && missingLimit > 0 ? Math.max(0, missingLimit - idle) : Infinity, stepContext.waitLeft?.() ?? Infinity)
     await nap(stepContext, seconds)
     if (state.rechecking) state.recheckWaited += seconds
     waited += seconds
     if (pending === 0) idle += seconds
     else idle = 0
+    if (checkpoint) {
+      checkpoint.ci = waited
+      checkpoint.idle = idle
+    }
   }
   // 체크가 끝난 직후에 새 체크가 붙는 경우가 있어 잠시 뒤 다시 본다.
   // 차례가 왔을 때 이미 모두 끝나 있었고 마지막 체크가 끝난 지 SETTLED_SEC 초가 지났으면 그 기다림은 이미 지난 것이라 건너뛴다.
@@ -164,11 +173,19 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
   }
   const settle = state.rechecking ? Math.min(60, Math.max(0, timeout * 60 - state.recheckWaited)) : 60
   if (state.rechecking && settle < 60) throw new CheckStop(n, `체크 대기 ${timeout}분 초과(체크 안정화 대기 포함)`)
-  await nap(stepContext, settle)
+  const seconds = Math.min(settle - (checkpoint?.settle ?? 0), stepContext.waitLeft?.() ?? Infinity)
+  if (state.o.wait) stepContext.checkProgress = '체크가 통과했다. 새 체크가 붙는지 다시 확인한다'
+  await nap(stepContext, seconds)
+  if (checkpoint) checkpoint.settle += seconds
   if (state.rechecking) state.recheckWaited += settle
   const pending = (await queueChecks(stepContext, state, true))?.pending
   const checks = await queueChecks(stepContext, state)
   const missing = checks?.missing.length
+  if (checkpoint && checks?.failed.length) throw new CheckStop(n, `실패한 체크 ${checks.failed.length} 개`)
+  if (checkpoint && checkpoint.settle < settle && checks) {
+    throw new CheckPending(pending === 0 && checks.state === 'passed' ? '체크가 통과했다. 새 체크가 붙는지 다시 확인한다'
+      : waitNote(n, waited, pending ?? 0, checks.missing, checks.none))
+  }
   if (checks?.none && missing === 0 && checks.state === 'pending') {
     throw new CheckStop(n, 'PR 에 CI 체크가 하나도 없다')
   }
