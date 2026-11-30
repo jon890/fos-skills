@@ -52,6 +52,15 @@ export function parseArgs(argv: string[], command: 'merge' | 'gate' = 'merge'): 
   while (i < argv.length) {
     const arg = argv[i]
     if (arg === '-h' || arg === '--help') throw new Usage('')
+    if (arg === '--max-wait' && command === 'gate') {
+      const value = Number(argv[++i])
+      if (!isDigits(argv[i] ?? '') || !Number.isSafeInteger(value) || value < 1) {
+        throw new Usage('--max-wait 는 1 이상의 정수(초)다')
+      }
+      o.maxWait = value
+      i++
+      continue
+    }
     if (arg === '--not-main' || arg.startsWith('--not-main=')) {
       const value = arg.startsWith('--not-main=') ? arg.slice('--not-main='.length) : argv[++i]
       if (value === undefined) throw new Usage('--not-main 에 이유가 없다')

@@ -43,7 +43,7 @@ import type { BoardDetail, BoardItem } from './board.ts'
 
 export type TrustedReviewBot = { login: string; receiptMarker: string; reviewedCommit: RegExp; requestComment?: string }
 // trustedBots 와 checks 가운데 하나 이상이 있다. 둘 다 없으면 autoMergeConfig 의 review 는 null 이다
-export type ReviewConfig = { checks: string[]; trustedBots?: TrustedReviewBot[]; requestAfterSec?: number }
+export type ReviewConfig = { checks: string[]; trustedBots?: TrustedReviewBot[]; requestAfterSec?: number; gateRequestAfterSec?: number }
 export type AutoMergeConfig = {
   enabled: boolean
   review: ReviewConfig | null
@@ -58,10 +58,11 @@ export type AutoMergeConfig = {
 }
 
 const BLOCKED_AFTER_SEC = 3600
-export const REVIEW_CONFIG_KEYS: readonly string[] = ['trusted_bots', 'request_after_sec', 'review_checks']
+export const REVIEW_CONFIG_KEYS: readonly string[] = ['trusted_bots', 'request_after_sec', 'gate_request_after_sec', 'review_checks']
 // 리뷰 댓글 문구로 판정하던 옛 키. 있어도 읽지 않고 orch-doctor 가 알린다(머리 주석의 「judgeReview」)
 export const LEGACY_REVIEW_KEYS: readonly string[] = ['pass', 'block', 'require', 'feature_head', 'fixed_after_block', 'fallback']
 export const DEFAULT_REVIEW_REQUEST_AFTER_SEC = 180
+export const DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC = 600
 
 // 값이 모두 비지 않은 문자열인 객체. 아니면 ConfigError
 function stringMap(value: unknown, name: string): Record<string, string> {
@@ -146,15 +147,21 @@ function reviewRule(value: unknown): { review: ReviewConfig | null; ignored: str
     .sort()
   if (unknown.length > 0) throw new ConfigError(`설정 파일의 ${name} 에 모르는 키가 있다: ${unknown.join(', ')}`)
   const ignored = Object.keys(value).filter((key) => LEGACY_REVIEW_KEYS.includes(key)).sort()
-  const requestAfterSec = value.request_after_sec
-  if (requestAfterSec !== undefined && (typeof requestAfterSec !== 'number' || !Number.isFinite(requestAfterSec) || requestAfterSec <= 0)) {
-    throw new ConfigError(`설정 파일의 ${name}.request_after_sec 는 양수여야 한다`)
+  const requestDelay = (key: string, fallback: number): number => {
+    const seconds = value[key]
+    if (seconds === undefined) return fallback
+    if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) {
+      throw new ConfigError(`설정 파일의 ${name}.${key} 는 양수여야 한다`)
+    }
+    return seconds
   }
+  const requestAfterSec = requestDelay('request_after_sec', DEFAULT_REVIEW_REQUEST_AFTER_SEC)
+  const gateRequestAfterSec = requestDelay('gate_request_after_sec', DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC)
   const trustedBots = value.trusted_bots === undefined ? undefined : trustedReviewBots(value.trusted_bots)
   const checks = reviewChecks(value.review_checks)
   if (!trustedBots && checks.length === 0) return { review: null, ignored }
   return {
-    review: { checks, ...(trustedBots ? { trustedBots, requestAfterSec: requestAfterSec ?? DEFAULT_REVIEW_REQUEST_AFTER_SEC } : {}) },
+    review: { checks, ...(trustedBots ? { trustedBots, requestAfterSec, gateRequestAfterSec } : {}) },
     ignored,
   }
 }

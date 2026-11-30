@@ -39,10 +39,12 @@ const valueProblems = (section: string, key: string, value: unknown) =>
 
 test('봇 리뷰 요청 문구는 한 줄이고 기다리는 시간은 양수다', () => {
   const review = { pass: 'PASS', block: 'BLOCK', trusted_bots: [{ ...BOT_SETTING, request_comment: '@codex review' }] }
-  assert.equal(knownPath(['queue', 'auto_review', 'request_after_sec']), 'known')
-  assert.deepEqual(valueProblems('queue', 'auto_review', { ...review, request_after_sec: 180 }), [])
-  for (const request_after_sec of [0, -1, '180', null]) {
-    assert.match(valueProblems('queue', 'auto_review', { ...review, request_after_sec })[0]?.reason ?? '', /request_after_sec/)
+  for (const key of ['request_after_sec', 'gate_request_after_sec']) {
+    assert.equal(knownPath(['queue', 'auto_review', key]), 'known')
+    assert.deepEqual(valueProblems('queue', 'auto_review', { ...review, [key]: 180 }), [])
+    for (const value of [0, -1, '180', null]) {
+      assert.ok(valueProblems('queue', 'auto_review', { ...review, [key]: value })[0]?.reason.includes(key))
+    }
   }
   for (const request_comment of ['', 'a\nb', null]) {
     const invalid = { ...review, trusted_bots: [{ ...BOT_SETTING, request_comment }] }

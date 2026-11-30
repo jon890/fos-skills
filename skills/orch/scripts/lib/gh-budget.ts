@@ -6,6 +6,7 @@ import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileS
 import { join } from 'node:path'
 import { orchDir } from './paths.ts'
 import type { RunResult } from './proc.ts'
+import { runDeadlineLeft } from './proc.ts'
 
 function digest(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -121,7 +122,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
   let epoch = ''
   try {
     mkdirSync(join(root, 'cache'), { recursive: true, mode: 0o700 })
-    const deadline = Date.now() + (options.lockWaitMs ?? 65_000)
+    const deadline = Date.now() + Math.min(options.lockWaitMs ?? 65_000, runDeadlineLeft() ?? Infinity)
     while (ttl > 0) {
       try {
         mkdirSync(lock)
