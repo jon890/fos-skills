@@ -83,14 +83,16 @@ import { boardWorkerRows, rowsReviewPr } from '../core/board-workers.ts'
 // GH 환경 변수로 gh 실행 파일을 바꾼다.
 //
 // 짧은 출력(진입점의 orch board sync, lib/output.ts): 바꾼 항목마다 `BOARD <id> done|updated`(dry-run 은 would-done, would-update), 끝 줄 `BOARD-SYNC <바뀐 항목 수>` 다.
-// 종료 코드: 0 반영했다(또는 --dry-run), 1 보드를 읽지 못했거나 보드 명령이 실패했다, 2 사용법 오류
+// 기능 단계(feature-advance)를 확인하지 못한 항목은 그 항목만 건너뛰고 `BOARD-SYNC-SKIP <id> <꼬리표>: <설명>` 을 낸다.
+//     꼬리표는 core/feature-stages.ts 의 featurePlanProblem 이 정한다(worker-row-missing, stage-count 따위). 다른 항목은 계속 반영한다
+// 종료 코드: 0 반영했다(또는 --dry-run, 건너뛴 항목이 있어도), 1 보드를 읽지 못했거나 보드 명령이 실패했다, 2 사용법 오류
 
 import { reviewPrOfItem, reviewPrsByItem, reviewOriginsByItem, isReviewItem } from '../lib/review.ts'
 import { loadNotified, saveNotified, staleKey, textRev } from '../lib/board-stale.ts'
 import { prTaskRef } from '../lib/board.ts'
 import { recordUnmatched, unmatchedRecords, pruneUnmatched } from '../lib/board-unmatched.ts'
 import { boardOwnership, readBoard } from '../lib/board.ts'
-import type { BoardStep } from '../core/board.ts'
+import type { BoardItem, BoardStep } from '../core/board.ts'
 import { isWorkerReportStep } from '../core/board.ts'
 import { readFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -112,7 +114,7 @@ import type { LastPrRules, LastPrVerdict } from '../lib/last-pr.ts'
 import { worktreePaths } from '../lib/workers.ts'
 import type { WorkerRow } from '../core/board-workers.ts'
 import { featureAdvance, hasFeaturePr } from '../lib/feature-advance.ts'
-import { finalFeatureStageFinished, isFeatureItem } from '../core/feature-stages.ts'
+import { featurePlanProblem, finalFeatureStageFinished, isFeatureItem } from '../core/feature-stages.ts'
 import { gh, ghJson } from '../lib/gh.ts'
 import { boardPath } from '../lib/board-file.ts'
 import { pathOf } from '../lib/paths.ts'
@@ -154,6 +156,12 @@ function brief(line: string): void {
 
 function err(line: string): void {
   process.stderr.write(`${line}\n`)
+}
+
+// 기능 단계를 확인하지 못한 항목은 이번 틱에 고치지 않고 건너뛴다. 다른 항목은 계속 반영한다.
+// 경고 줄은 루프 로그에만 남는다(loop/steps/board.ts 의 relay). 원인은 고치지 않고 featurePlanProblem 의 꼬리표로 알린다
+function skipItem(id: string, item: BoardItem, steps: BoardStep[], source: string | { report: string }): void {
+  out(`BOARD-SYNC-SKIP ${id} ${featurePlanProblem(item, steps, source) ?? 'unknown: 기능 단계를 확인하지 못했다'}`)
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -470,8 +478,10 @@ function main(argv: string[]): number {
       // 리뷰 브랜치에는 구현 PR 을 연결하지 않는다. 리뷰 완료 보고나 대상 PR 머지로만 끝낸다.
     } else if (featureReporter && !SKIP_STATUS.has(String(item.status))) {
       const steps = boardSteps(boardBin, id, board)
-      const plan = steps && featureAdvance(repo, { ...item, id }, steps, { report: featureReporter.dispatch! })
-      if (!plan) { err(`board-sync: ${id} 의 보고 대상 기능 단계를 확인하지 못했다`); return 1 }
+      if (steps === null) { err(`board-sync: 단계 목록을 읽지 못했다: ${id}`); return 1 }
+      const source = { report: featureReporter.dispatch! }
+      const plan = featureAdvance(repo, { ...item, id }, steps, source)
+      if (!plan) { skipItem(id, { ...item, id }, steps, source); continue itemsLoop }
       cmds.push(plan.args)
       finish = plan.status === 'done'
       hold = true
@@ -638,8 +648,9 @@ function main(argv: string[]): number {
         hold = true
       } else if (merged && !hold && hasFeaturePr(item, num)) {
         const steps = boardSteps(boardBin, id, board)
-        const plan = steps && featureAdvance(repo, { ...item, id }, steps, num)
-        if (!plan) { err(`board-sync: ${id} 의 기능 단계를 확인하지 못했다`); return 1 }
+        if (steps === null) { err(`board-sync: 단계 목록을 읽지 못했다: ${id}`); return 1 }
+        const plan = featureAdvance(repo, { ...item, id }, steps, num)
+        if (!plan) { skipItem(id, { ...item, id }, steps, num); continue itemsLoop }
         if (plan.featureUnknown) {
           const notice = `BOARD ${id} feature-unknown`
           if (short()) brief(notice)

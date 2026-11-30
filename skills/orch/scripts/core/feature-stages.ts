@@ -61,7 +61,8 @@ export function finalFeatureStageFinished(item: Record<string, unknown>, steps: 
       row['feature-steps']?.split(',').includes(String(step.number))))
 }
 
-export function featureMergePlan(item: BoardItem, steps: BoardStep[], source: string | { report: string }, files: string[]) {
+// 머지한 PR(source 가 PR 번호) 또는 PR 없는 보고(source.report 가 dispatch)를 맡은 기능 단계 worker 줄과 그 줄이 맡은 단계
+function featureOwner(item: BoardItem, steps: BoardStep[], source: string | { report: string }) {
   const row = boardWorkerRows(item).find((worker) => worker['feature-steps'] &&
     (typeof source === 'string' ? !worker['feature-report'] && String(worker.pr) === source :
       worker.dispatch === source.report && worker['feature-report'] === 'pending'))
@@ -72,7 +73,28 @@ export function featureMergePlan(item: BoardItem, steps: BoardStep[], source: st
     const stage = featureStageOfLine(step.text)
     return stage ? [stage] : []
   })
-  if (stages.length !== owned.size) return null
+  return { owned, covered, stages }
+}
+
+// featureMergePlan 이 null 인 이유. `<꼬리표>: <설명>` 한 줄이고 null 이 아니면 null 이다.
+// 꼬리표는 not-feature(기능 항목이 아님), already-reflected(이미 반영한 PR), worker-row-missing(맡은 worker 줄 없음),
+// stage-count(줄이 맡은 단계 번호와 기능 단계 줄의 수가 다름)다
+export function featurePlanProblem(item: BoardItem, steps: BoardStep[], source: string | { report: string }): string | null {
+  const what = typeof source === 'string' ? `PR #${source}` : `보고 ${source.report}`
+  if (!isFeatureItem(item)) return 'not-feature: 기능 항목이 아니다'
+  if (typeof source === 'string' && prNumbers(item['merged-pr']).has(source)) return `already-reflected: ${what} 는 이미 반영했다`
+  const owner = featureOwner(item, steps, source)
+  if (!owner) return `worker-row-missing: ${what} 를 맡은 기능 단계 worker 줄이 없다`
+  if (owner.stages.length !== owner.owned.size) {
+    return `stage-count: ${what} 의 worker 줄이 맡은 단계 ${[...owner.owned].join(',')} 중 기능 단계 줄은 ${owner.stages.length} 개다`
+  }
+  return null
+}
+
+export function featureMergePlan(item: BoardItem, steps: BoardStep[], source: string | { report: string }, files: string[]) {
+  const owner = featureOwner(item, steps, source)
+  if (!owner || owner.stages.length !== owner.owned.size) return null
+  const { owned, covered, stages } = owner
   const next = nextFeatureStage(stages)
   const add = next ? `[ask] 기능 ${featureStageText(next)}` : null
   const done = covered.filter((step) => !step.done).map((step) => step.number)

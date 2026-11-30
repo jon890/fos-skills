@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { featureMergePlan, featureStageText, isFeatureItem, nextFeatureStage, parseFeatureStages } from '../scripts/core/feature-stages.ts'
+import { featureMergePlan, featurePlanProblem, featureStageText, isFeatureItem, nextFeatureStage, parseFeatureStages } from '../scripts/core/feature-stages.ts'
 import { featureFolderOf, featureStageLine } from '../scripts/lib/spec.ts'
 
 test('지시서의 기능 단계는 순서와 구현 차수를 검사한다', () => {
@@ -29,4 +29,16 @@ test('스펙 PR 에서 기능 폴더 하나를 찾고 다른 단계는 그대로
     feature: 'docs/features/a', featureUnknown: false,
   })
   assert.equal(featureMergePlan(item, steps, '77', ['docs/features/a/spec.md', 'docs/features/b/spec.md'])?.featureUnknown, true)
+})
+
+test('기능 단계를 확인하지 못한 이유를 꼬리표로 구분한다', () => {
+  const steps = [{ number: 1, text: '1. 기능 spec', done: false }, { number: 2, text: '2. 수동 확인', done: false }]
+  const item = (feature: string) => ({ id: 'a', feature: 'docs/features/a', 'merged-pr': 70,
+    workers: [{ worktree: 'w', role: 'impl', pr: 77, 'feature-steps': feature, status: 'done' }] })
+  assert.equal(featurePlanProblem(item('1'), steps, '77'), null)
+  assert.match(featurePlanProblem(item('1,2'), steps, '77')!, /^stage-count: /)
+  assert.match(featurePlanProblem(item('1'), steps, '78')!, /^worker-row-missing: /)
+  assert.match(featurePlanProblem(item('1'), steps, { report: 'd9' })!, /^worker-row-missing: /)
+  assert.match(featurePlanProblem(item('1'), steps, '70')!, /^already-reflected: /)
+  assert.match(featurePlanProblem({ id: 'b', details: [] }, steps, '77')!, /^not-feature: /)
 })

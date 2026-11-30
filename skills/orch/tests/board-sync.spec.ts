@@ -1462,6 +1462,24 @@ test('설계 PR 머지를 반영하고 같은 틱을 다시 돌려도 다음 단
   assert.deepEqual(load().a.details, expected)
 })
 
+test('기능 단계를 확인하지 못한 항목만 건너뛰고 경고를 낸 뒤 다른 항목은 반영한다', () => {
+  states['77'] = 'MERGED'
+  states['78'] = 'MERGED'
+  const good = { id: 'a', status: 'doing', feature: 'docs/features/a', pr: 77,
+    workers: [{ worktree: 'old-a', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
+    details: [step('1. 기능 technical-design', false)] }
+  // 줄이 맡은 단계 2 는 기능 단계 줄이 아니다
+  const broken = { id: 'b', status: 'doing', feature: 'docs/features/b', pr: 78,
+    workers: [{ worktree: 'old-b', role: 'impl', pr: 78, 'feature-steps': '1,2', status: 'done' }],
+    details: [step('1. 기능 implementation 1/1', false), step('2. 수동 확인', false)] }
+  const got = sync([broken, good])
+  assert.equal(got.code, 0, got.result.stderr)
+  assert.match(got.result.stdout, /^BOARD-SYNC-SKIP b stage-count: PR #78 /m)
+  assert.equal(got.board.a['merged-pr'], 77)
+  assert.deepEqual(got.board.a.details, [step('1. 기능 technical-design', true), step('2. [ask] 기능 implementation 1/1', false)])
+  assert.deepEqual(got.board.b, broken)
+})
+
 test('중간 구현 PR 은 검증까지 끝내고 다음 구현 차수를 준비한다', () => {
   states['77'] = 'MERGED'
   const wait = step('1. [wait: 보류] 수동 확인', false)
