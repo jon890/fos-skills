@@ -342,6 +342,18 @@ describe('대상 고르기', () => {
     assert.deepEqual(queueCalls(), [])
   })
 
+  test('스레드 조회에서 연결이 끊기면 뒤 PR 의 스레드와 리뷰를 조회하지 않는다', () => {
+    spec('specs', 'spec-a.md', ['feat-1', 'feat-2'])
+    github([pr(1), pr(2)])
+    const output = once({
+      THREADS_CMD: 'echo "$PR" >> "$FAKE_DIR/thread-calls"; echo "Post https://api.github.com/graphql: dial tcp: connect: network is unreachable" >&2; exit 1',
+    })
+    assert.equal(readFileSync(join(tmp, 'thread-calls'), 'utf8'), '1\n')
+    assert.match(output, /^LOOP-GH-OFFLINE all \d+$/m)
+    assert.equal(gh.calls().some(({ argv }) => argv[0] === 'pr' && argv[1] === 'view'), false)
+    assert.deepEqual(queueCalls(), [])
+  })
+
   test('PR 조회가 실패하면 그 문구를 WATCH-ERROR auto-merge 로 알리고 걸지 않는다', () => {
     github([pr(1)], { failView: 1 })
     once()
