@@ -14,6 +14,8 @@ const names = (stdout: string) =>
     .filter((line) => line.startsWith('  '))
     .map((line) => line.trim().split(/\s+/)[0])
 
+const ignoreWarning = '경고: Git 무시 규칙을 확인할 수 없어 기존 방식으로 감사 대상을 고릅니다.\n'
+
 describe('대상 선택', () => {
   test('@ 참조를 따라가고 가져온 파일이나 오버레이로 범위를 좁힐 수 있다', () => {
     const r = new Repo()
@@ -69,17 +71,42 @@ describe('대상 선택', () => {
     assert.deepEqual(names(done.stdout).sort(), ['CLAUDE.md', 'skills/a/SKILL.md'])
   })
 
-  test('git 이 무시하는 .orch 의 공통 지시서도 범위로 고를 수 있고 개별 지시서는 고르지 않는다', () => {
+  test('git 이 무시하는 지침은 제외하고 Orch 공통 지시서와 오버레이는 남긴다', () => {
     const r = new Repo('hc-', true)
     r.file('.git/info/exclude', '.orch/\n')
+    r.file('.gitignore', 'scratch*/\ntracked/\n:temp/\n')
     r.file('CLAUDE.md', 'x\n')
     r.file('.orch/specs/spec-common.md', 'x\n')
+    r.file('.orch/overlay.md', 'x\n')
     r.file('.orch/specs/spec-foo.md', 'x\n')
-    assert.deepEqual(names(r.run('collect_targets', [r.root]).stdout).sort(), ['.orch/specs/spec-common.md', 'CLAUDE.md'])
+    r.file('.orch/AGENTS.md', 'x\n')
+    r.file('scratch dir/AGENTS.md', 'x\n')
+    r.file('scratch\nline/AGENTS.md', 'x\n')
+    r.file(':temp/AGENTS.md', 'x\n')
+    r.link('scratch dir/CLAUDE.md', '../z/CLAUDE.md')
+    r.file('z/CLAUDE.md', 'x\n')
+    r.file('tracked/AGENTS.md', 'x\n')
+    r.git('add', '-f', 'tracked/AGENTS.md')
+    const all = r.run('collect_targets', [r.root])
+    assert.equal(all.code, 0, all.stderr)
+    assert.equal(all.stderr, '')
+    assert.deepEqual(names(all.stdout).sort(), ['.orch/overlay.md', '.orch/specs/spec-common.md', 'CLAUDE.md', 'tracked/AGENTS.md', 'z/CLAUDE.md'])
     const done = r.run('collect_targets', [r.root, '--scope', '.orch/specs/spec-common.md'])
     assert.equal(done.code, 0, done.stderr)
     assert.deepEqual(names(done.stdout), ['.orch/specs/spec-common.md'])
     assert.equal(r.run('collect_targets', [r.root, '--scope', '.orch/specs/spec-foo.md']).code, 2)
+    assert.equal(r.run('collect_targets', [r.root, '--scope', 'scratch dir/AGENTS.md']).code, 2)
+  })
+
+  test('git 저장소가 아니면 경고하고 기존 방식으로 대상을 고른다', () => {
+    const r = new Repo()
+    r.file('.gitignore', 'scratch/\n')
+    r.file('scratch/AGENTS.md', 'x\n')
+    r.file('CLAUDE.md', 'x\n')
+    const done = r.run('collect_targets', [r.root])
+    assert.equal(done.code, 0, done.stderr)
+    assert.equal(done.stderr, ignoreWarning)
+    assert.deepEqual(names(done.stdout), ['CLAUDE.md', 'scratch/AGENTS.md'])
   })
 
   test('건너뛰는 폴더 아래는 보지 않는다', () => {
@@ -287,13 +314,14 @@ describe('git 추적 없는 스킬 폴더 경고', () => {
     assert.equal(r.run('collect_targets', [r.root]).stderr, '')
   })
 
-  test('git 이 없으면 경고를 건너뛴다', () => {
+  test('git 이 없으면 대상 선택 경고만 출력한다', () => {
     const r = stray()
     r.file('plugins/p/skills/old/x', '')
     const empty = tempDir('hc-nopath-')
     const done = r.run('collect_targets', [r.root], { env: { ...gitEnv(), PATH: empty } })
     assert.equal(done.code, 0, done.stderr)
-    assert.equal(done.stderr, '')
+    assert.equal(done.stderr, ignoreWarning)
+    assert.deepEqual(names(done.stdout), ['plugins/p/skills/live/SKILL.md'])
   })
 
   test('범위가 스킬 하나이면 형제 폴더를 경고하지 않는다', () => {
@@ -305,13 +333,13 @@ describe('git 추적 없는 스킬 폴더 경고', () => {
     assert.ok(r.run('collect_targets', [r.root, '--scope', 'plugins/p/skills']).stderr.includes('plugins/p/skills/old'))
   })
 
-  test('git 저장소가 아니면 경고하지 않는다', () => {
+  test('git 저장소가 아니면 추적 없는 스킬 폴더 경고는 생략한다', () => {
     const plain = new Repo('hc-plain-')
     plain.file('skills/old/x', '')
     plain.file('CLAUDE.md', '# 지침\n')
     const done = plain.run('collect_targets', [plain.root])
     assert.equal(done.code, 0, done.stderr)
-    assert.ok(!done.stderr.includes('경고'))
+    assert.equal(done.stderr, ignoreWarning)
   })
 
   test('최상위 skills 폴더도 본다', () => {

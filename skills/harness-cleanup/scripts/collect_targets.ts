@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 // 하네스 감사 대상과 줄 수를 출력한다.
+// Git 이 무시하는 경로는 제외한다. Orch 공통 지시서와 오버레이는 감사에 포함한다.
+// Git 무시 규칙을 확인할 수 없으면 경고하고 기존 방식으로 대상을 고른다.
 //
 // 사용법: node collect_targets.ts [repo-root] [--scope <저장소 안 경로>]
 //

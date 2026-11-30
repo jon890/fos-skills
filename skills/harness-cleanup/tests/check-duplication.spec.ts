@@ -87,7 +87,7 @@ describe('중복 구간', () => {
   })
 
   test('대상 파일이 없으면 2', () => {
-    const r = new Repo()
+    const r = new Repo('hc-', true)
     r.file('data.txt', 'x\n')
     const done = r.run('check_duplication', [r.root])
     assert.equal(done.code, 2)
