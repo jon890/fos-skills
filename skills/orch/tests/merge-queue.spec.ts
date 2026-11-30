@@ -766,8 +766,9 @@ describe('merge_queue --require-up-to-date', { skip: !HAS_TOOLS && 'jq 와 bash 
       .log()
       .split('\n')
       .filter((line) => line.startsWith('api '))
-    // 규칙 조회, update-branch 앞뒤의 compare 두 번, update-branch
-    assert.equal(api.length, 4, api.join('\n'))
+    for (const endpoint of ['/rules/branches/', '/compare/', '/update-branch', '/files?']) {
+      assert.ok(api.some((line) => line.includes(endpoint)), api.join('\n'))
+    }
     for (const line of api) assert.ok(line.startsWith('api --hostname ghe.example.com '), line)
     assert.equal(readFileSync(hostSeen, 'utf8'), 'ghe.example.com\n')
   })

@@ -7,8 +7,6 @@
 // 보류 이유는 읽을 때 비공개 낱말을 위치로 바꾸고(redactLine), 나머지 이유와 알림 줄은 돌려주기 직전에 가린다(mask).
 
 import { posix } from 'node:path'
-import { codes, lookup } from '../../../plan/scripts/overlay_values.ts'
-import { subprojects } from '../../../plan/scripts/overlay_paths.ts'
 import { autoMergeConfig, prHold, watchedDirs } from '../core/auto-merge.ts'
 import { currentChecks } from '../core/checks.ts'
 import { integrationRules } from '../core/integration-evidence.ts'
@@ -123,7 +121,12 @@ function changedFiles(c: ReadContext): PrFile[] | null {
   }
 }
 
-function planCandidates(repo: string, files: PrFile[]): string[] {
+async function planCandidates(repo: string, files: PrFile[]): Promise<string[]> {
+  const added = files.filter((file) => ['added', 'renamed', 'copied'].includes(file.status ?? ''))
+  if (added.length === 0) return []
+  // 루프와 config 같은 진입점은 계획 경로를 읽지 않으므로 plan 번들을 시작할 때 불러오지 않는다.
+  const { codes, lookup } = await import('../../../plan/scripts/overlay_values.ts')
+  const { subprojects } = await import('../../../plan/scripts/overlay_paths.ts')
   const root = mainCheckout(repo)
   const subs = new Set(subprojects(root))
   const layouts = new Map<string | null, { tasks: string[]; features: string[] }>()
@@ -133,8 +136,7 @@ function planCandidates(repo: string, files: PrFile[]): string[] {
     return (configured.length > 0 ? configured : [fallback]).map((dir) => posix.normalize(dir).replace(/\/+$/, ''))
   }
   const found = new Set<string>()
-  for (const file of files) {
-    if (!['added', 'renamed', 'copied'].includes(file.status ?? '')) continue
+  for (const file of added) {
     const first = file.filename.split('/')[0]
     const sub = subs.has(first) ? first : null
     let layout = layouts.get(sub)
@@ -224,13 +226,13 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     return files === null ? fail('통합 테스트 대상 파일 조회 실패')
       : { ok: true, value: files.flatMap((file) => file.previous_filename ? [file.filename, file.previous_filename] : [file.filename]) }
   },
-  newPlanDirs(c) {
+  async newPlanDirs(c) {
     const files = changedFiles(c)
     // 같은 파일 목록을 읽지 못한 이유를 통합 테스트 조건이 냈으면 한 번만 알린다.
     if (files === null && c.snapshot.facts.integrationFiles?.ok === false) return { ok: true, value: [] }
     if (files === null || files.length >= 3000) return fail('계획 폴더 검사에 필요한 전체 PR 파일 목록을 읽지 못했다')
     const { repo, base } = c.target
-    const candidates = planCandidates(repo, files)
+    const candidates = await planCandidates(repo, files)
     if (candidates.length === 0) return { ok: true, value: [] }
     const ref = `refs/remotes/origin/${base}`
     if (repoGit(repo, ['fetch', '-q', 'origin', `+refs/heads/${base}:${ref}`]).code !== 0) return fail('계획 폴더 검사에 필요한 base 를 받지 못했다')
