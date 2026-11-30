@@ -17,6 +17,7 @@ import { NO_LIMIT_MS, run } from './proc.ts'
 import type { RunResult } from './proc.ts'
 import { budgetGh } from './gh-budget.ts'
 import type { BudgetOptions } from './gh-budget.ts'
+import { ghTickOffline, rememberGhNetworkFailure } from './gh-tick.ts'
 import { git, mainCheckout } from './git.ts'
 import type { Visibility } from './private-words.ts'
 import { parseVisibility } from './private-words.ts'
@@ -32,6 +33,7 @@ export function ghBin(): string {
 }
 
 export function gh(args: string[], opts: GhOptions = {}): RunResult {
+  if (ghTickOffline()) return { code: 1, stdout: '', stderr: '이번 틱에 GitHub 에 연결하지 못해 gh 호출을 건너뛰었다', timedOut: false }
   const repo = opts.cwd ?? process.cwd()
   let context = contexts.get(repo)
   if (!context || context.expires <= Date.now()) {
@@ -43,7 +45,11 @@ export function gh(args: string[], opts: GhOptions = {}): RunResult {
     // 브랜치에서 PR 을 추론하는 호출은 다른 워크트리와 섞지 않는다.
     args[0] === 'pr' && ['view', 'checks'].includes(args[1]) && (!args[2] || args[2].startsWith('-')) ? repo : null]
   const env = { ...(opts.host ? { GH_HOST: opts.host } : {}), ...(opts.repoFromCwd ? { GH_REPO: undefined } : {}), ORCH_GH_BUDGET_PARENT: String(process.pid) }
-  return budgetGh(args, repo, identity, () => run([ghBin(), ...args], { cwd: opts.cwd, env, timeoutMs: opts.timeoutMs, killSignal: opts.killSignal }), { passthrough: opts.cache === false, cacheKey: opts.cacheKey, ttlSeconds: opts.ttlSeconds, refresh: opts.refresh })
+  return budgetGh(args, repo, identity, () => {
+    const result = run([ghBin(), ...args], { cwd: opts.cwd, env, timeoutMs: opts.timeoutMs, killSignal: opts.killSignal })
+    rememberGhNetworkFailure(result)
+    return result
+  }, { passthrough: opts.cache === false, cacheKey: opts.cacheKey, ttlSeconds: opts.ttlSeconds, refresh: opts.refresh })
 }
 
 export function ghJson<T>(args: string[], opts?: GhOptions): { ok: true; data: T } | { ok: false; error: string } {

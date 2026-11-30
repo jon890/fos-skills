@@ -82,7 +82,9 @@
 //     steps/shared.ts    로그와 worker 찾기. 「로그」, 「알림의 Run」, 「worker 찾기」
 //     steps/<단계>.ts    아래 「틱」 의 단계 하나씩
 //
-// 틱: --tick 은 아래 단계를 순서대로 부른다. 하나가 실패해도 다음을 한다. 단계마다의 일과 알림은 그 단계 파일 머리 주석이 소유한다.
+// 틱: --tick 은 아래 단계를 순서대로 부른다. gh 전송 실패나 실행 시간 초과 뒤에는 같은 틱의 gh 호출을 건너뛴다.
+//     보드·정리의 로컬 작업과 질문 확인은 계속한다. LOOP-GH-OFFLINE 을 한 줄 남기고 다음 틱에서 다시 시도한다.
+//     단계마다의 일과 알림은 그 단계 파일 머리 주석이 소유한다.
 //     1. 질문 확인. steps/questions.ts
 //     2. 열린 PR 조회. steps/prs.ts
 //     3. 보드 동기화(워크트리 정리 전). steps/board.ts. 이어서 사용자 결정 알림. steps/decisions.ts
@@ -143,6 +145,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { ConfigError } from '../lib/config.ts'
+import { ghTickOffline, withGhTick, withGhTickChild } from '../lib/gh-tick.ts'
 import { withLoopCaller } from '../lib/main-guard-context.ts'
 import { mainCheckout } from '../lib/git.ts'
 import { DEFAULT_ALIVE_SEC } from '../lib/loop.ts'
@@ -195,7 +198,7 @@ export type TickKind = 'all' | 'fast' | 'slow'
 // 틱 하나. 머리 주석의 「틱」 순서대로 단계를 부르고 결과를 합쳐 결과 줄을 낸다. kind 가 fast 나 slow 면 「느린 단계」 대로 일부만 돈다
 async function tick(config: Context, n: number, kind: TickKind): Promise<number> {
   const ctx = stepContext(config, n, kind)
-  return withLoopCaller(ctx.repo, ctx.primary ?? ctx.run, async () => {
+  return withGhTick(() => withLoopCaller(ctx.repo, ctx.primary ?? ctx.run, async () => {
     const state = initialState()
     const fast = kind !== 'slow'
     if (fast) {
@@ -213,30 +216,31 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
     } else loadCompletions(ctx)
     collect(state, await readOpenPrs(ctx, state))
     const slow = kind !== 'fast'
-    if (slow) collect(state, await syncBoard(ctx, state))
+    if (slow) collect(state, await withGhTickChild(() => syncBoard(ctx, state)))
     // 결정 알림은 질문 확인이 읽은 미답변 질문(state.pending)을 쓰므로 질문 확인이 도는 틱에 함께 돈다
     if (fast) collect(state, await notifyPendingDecisions(ctx, state))
     if (slow) {
       collect(state, await checkWaitEventLines(ctx, state))
       collect(state, await fillTaskLinks(ctx, state))
-      collect(state, await sweepRuns(ctx, state))
+      collect(state, await withGhTickChild(() => sweepRuns(ctx, state)))
     }
     if (!fast) {
       const partial: TickResult = { tick_at: iso(), errors: state.errors, open_prs: openNumbers(state.prs) }
+      if (ghTickOffline()) log(`LOOP-GH-OFFLINE ${kind} ${n}`)
       process.stdout.write(`${JSON.stringify(partial)}\n`)
       return 0
     }
-    collect(state, await checkCi(ctx, state))
-    collect(state, await notifyMerged(ctx, state))
-    collect(state, await requestMissingBotReviews(ctx, state))
+    if (!ghTickOffline()) collect(state, await checkCi(ctx, state))
+    if (!ghTickOffline()) collect(state, await notifyMerged(ctx, state))
+    if (!ghTickOffline()) collect(state, await requestMissingBotReviews(ctx, state))
     collect(state, await checkStalls(ctx, state))
     collect(state, await checkMovement(ctx, state))
     collect(state, await notifyStepReady(ctx, state))
     collect(state, await fireTick(ctx, state))
-    collect(state, await runAutoMerge(ctx, state))
+    if (!ghTickOffline()) collect(state, await runAutoMerge(ctx, state))
     collect(state, await relayQueueTurns(ctx, state))
-    collect(state, await settleConflicts(ctx, state))
-    collect(state, await refreshPrs(ctx, state))
+    if (!ghTickOffline()) collect(state, await settleConflicts(ctx, state))
+    if (!ghTickOffline()) collect(state, await refreshPrs(ctx, state))
     collect(state, await checkHeavySlot(ctx, state))
     collect(state, await checkUnanswered(ctx, state))
     collect(state, await checkReports(ctx, state))
@@ -244,9 +248,10 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
     collect(state, await notifyFollowups(ctx, state))
     const { errors, ci, stalls } = state
     const result: TickResult = { tick_at: iso(), errors, open_prs: openNumbers(state.prs), ...(ci ? { ci } : {}), ...(stalls ? { stalls } : {}) }
+    if (ghTickOffline()) log(`LOOP-GH-OFFLINE ${kind} ${n}`)
     process.stdout.write(`${JSON.stringify(result)}\n`)
     return 0
-  })
+  }))
 }
 
 // 단계 결과를 합친다. 오류 이유는 출처마다 덧쓰고 나머지 칸은 통째로 바꾼다
