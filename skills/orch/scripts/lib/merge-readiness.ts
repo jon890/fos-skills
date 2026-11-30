@@ -67,7 +67,7 @@ export const READ_ORDER: readonly FactName[] = [
   'files', 'baseMigrations', 'privateWords', 'holdBody', 'specHold', 'boardItems',
 ]
 
-type PrFile = { filename: string; previous_filename?: string; status?: string }
+type PrFile = { filename: string; previous_filename: string | null; status: string | null }
 type ReadContext = { target: PrTarget; ask: ReadinessAsk; read: ReadOptions; policy: ReadinessPolicy; snapshot: ReadinessSnapshot; files?: PrFile[] | null }
 
 const fail = (error: string, wait?: string): { ok: false; error: string; wait?: string } => (wait === undefined ? { ok: false, error } : { ok: false, error, wait })
@@ -109,13 +109,14 @@ function api(c: ReadContext, ...args: string[]): RunResult {
 function changedFiles(c: ReadContext): PrFile[] | null {
   if (c.files !== undefined) return c.files
   const [o, r] = owner(c.target)
-  const done = api(c, `repos/${o}/${r}/pulls/${c.target.number}/files?per_page=100`, '--paginate', '--jq', '.[] | @json')
+  const done = api(c, `repos/${o}/${r}/pulls/${c.target.number}/files?per_page=100`, '--paginate', '--jq',
+    '.[] | {filename, previous_filename, status} | @json')
   if (done.code !== 0) return c.files = null
   try {
     const files: unknown[] = done.stdout.split('\n').filter(Boolean).map((line) => JSON.parse(line))
     if (!files.every((file) => isObject(file) && typeof file.filename === 'string' &&
-      (file.previous_filename === undefined || typeof file.previous_filename === 'string') &&
-      (file.status === undefined || typeof file.status === 'string'))) return c.files = null
+      (file.previous_filename === null || typeof file.previous_filename === 'string') &&
+      (file.status === null || typeof file.status === 'string'))) return c.files = null
     return c.files = files as PrFile[]
   } catch {
     return c.files = null
