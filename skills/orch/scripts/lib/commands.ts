@@ -148,6 +148,7 @@ const ROWS: Row[] = [
     retired: { since: 'draft-ci', doc: 'skills/orch/references/cleanup.md', guidance: 'PR 은 처음부터 ready 상태로 연다.' },
   },
   { group: 'queue', verb: 'gate', script: 'queue/gate.ts', context: ['repo'], legacy: null, usage: 'orch queue gate <PR>' },
+  { group: 'queue', verb: 'stop', script: 'queue/queue-stop.ts', context: ['repo'], legacy: null, usage: 'orch queue stop [--pid <pid>]' },
   { group: 'queue', verb: 'conflicts', script: 'queue/notify-conflicts.ts', context: ['repo', 'run'], legacy: { name: 'notify-conflicts', flags: [] }, usage: 'orch queue conflicts' },
   { group: 'queue', verb: 'overlap', script: 'queue/overlap_units.ts', context: ['repo'], legacy: { name: 'overlap_units', flags: [] }, usage: 'orch queue overlap --base <ref> --head <ref>' },
   {

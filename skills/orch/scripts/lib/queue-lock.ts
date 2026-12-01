@@ -58,3 +58,16 @@ export function releaseQueueLock(file: string, token: string): void {
   try { if (ownsQueueLock(file, token)) unlinkSync(file) }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
 }
+
+// 잠금을 쥔 프로세스. 잠금이 없거나 pid 를 읽지 못하면 null 이다. PID 만 든 옛 잠금은 identity 가 null 이다.
+// `orch queue stop`(queue/queue-stop.ts)이 끌 프로세스를 정하는 데 쓴다. 쥔 쪽이 살아 있는지는 부르는 쪽이 대조한다
+export function queueLockOwner(file: string): { pid: number; identity: string | null } | null {
+  const seen = content(file)?.trim()
+  if (!seen) return null
+  if (/^\d+$/.test(seen)) return Number(seen) >= 1 ? { pid: Number(seen), identity: null } : null
+  let saved: { pid?: unknown; identity?: unknown }
+  try { saved = JSON.parse(seen) }
+  catch { return null }
+  if (!saved || !Number.isInteger(saved.pid) || Number(saved.pid) < 1) return null
+  return { pid: Number(saved.pid), identity: typeof saved.identity === 'string' ? saved.identity : null }
+}
