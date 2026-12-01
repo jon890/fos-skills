@@ -2,6 +2,7 @@
 
 import { ConfigError } from '../../lib/config.ts'
 import { fire } from '../../lib/events.ts'
+import { clearHookUpdateLimit } from '../../lib/hook-update-limit.ts'
 import { apiTarget, gh, ghJson, isOwnPr, ownAuthors } from '../../lib/gh.ts'
 import { oneLine, short } from '../../lib/output.ts'
 import { NO_LIMIT_MS, runInherit, stopping } from '../../lib/proc.ts'
@@ -15,7 +16,7 @@ import { ownsQueueLock } from '../../lib/queue-lock.ts'
 import { docsOnly, overlapFiles, overlapsDeferred } from './overlap.ts'
 import { eventContext, field, prEnv, prInput, turn } from './pr.ts'
 import { chomp, failed, git, log, nap, out, refuseWhenStopping, stop } from './runtime.ts'
-import { bringUpToDate, remoteBase } from './update.ts'
+import { bringUpToDate, mergeForHook, remoteBase } from './update.ts'
 import { verifyMerged } from './verify.ts'
 
 export async function processPr(stepContext: StepContext, state: StepState, item: string): Promise<void> {
@@ -59,6 +60,11 @@ export async function processPr(stepContext: StepContext, state: StepState, item
   if (!merged) stop(short() && last ? `${n} 머지 실패: ${oneLine(last)}` : `${n} 머지 실패`)
   log(`${n} MERGED`)
   state.merged.push([n, kind])
+  try {
+    clearHookUpdateLimit(state.repoDir, Number(n))
+  } catch (e) {
+    out(`경고: ${n} 합치기 요청 한도 기록을 지우지 못했다: ${(e as Error)?.message ?? String(e)}`)
+  }
   // 머지 뒤 원격 추적 브랜치를 갱신해야 remove-worktree.ts 가 워크트리 커밋을 원격에 있다고 본다
   git('fetch', '-q', 'origin')
   const branch = !o.keepBranch && !p.cross ? deleteBranch(stepContext, state) : { retargeted: [], deleted: false }
@@ -117,7 +123,12 @@ export async function readyToMerge(stepContext: StepContext, state: StepState, p
     if (p.beforeHead !== p.ph) {
       p.beforeHead = p.ph
       if (prCommand !== null || state.hooks.has('before-merge')) turn(stepContext, state, TURN_PHASES.before)
-      await beforeMerge(stepContext, state, prCommand)
+      const before = await beforeMerge(stepContext, state, prCommand)
+      // 핸들러가 base 합치기를 요청했다. 합친 뒤 HEAD 가 바뀌어 체크 대기부터 다시 돌고 새 HEAD 에서 before-merge 를 다시 낸다
+      if (before.update !== null) {
+        await mergeForHook(stepContext, state, before.update)
+        continue
+      }
     }
 
     // 같은 HEAD 에 재실행만 생겨도 캐시의 완료 결과로 머지하지 않는다. 머지 전 명령 뒤에 체크를 캐시 없이 다시 읽는다(fresh).
@@ -135,8 +146,8 @@ export async function readyToMerge(stepContext: StepContext, state: StepState, p
   }
 }
 
-// before-merge 를 내고 `PR:명령` 을 돌린다.
-export async function beforeMerge(stepContext: StepContext, state: StepState, prCommand: string | null): Promise<void> {
+// before-merge 를 내고 `PR:명령` 을 돌린다. 핸들러가 base 합치기를 요청하면(update) `PR:명령` 을 돌리지 않고 그 이유를 update 로 돌려준다
+export async function beforeMerge(stepContext: StepContext, state: StepState, prCommand: string | null): Promise<{ update: string | null }> {
   const o = state.o
   const p = state.p
   const n = p.n
@@ -147,11 +158,13 @@ export async function beforeMerge(stepContext: StepContext, state: StepState, pr
     const done = await fire('before-merge', input, ctx)
     if (done.result === 'reject') stop(`${n} HOOK-REJECT`)
     if (failed(done)) stop(`${n} HOOK-FAIL`)
+    if (done.result === 'update') return { update: done.reason }
   }
-  if (!prCommand) return
+  if (!prCommand) return { update: null }
   log(`${n} 머지 전 명령: ${prCommand}`)
   const done = await runInherit(['bash', '-c', prCommand], { env, timeoutMs: NO_LIMIT_MS })
   if (done.code !== 0) stop(`${n} 머지 전 명령 실패`)
+  return { update: null }
 }
 
 // after-merge 를 낸다. PR 은 이미 머지됐으므로 실패해도 멈추지 않고 HOOK-FAIL 줄만 남긴다(종료 코드 3)

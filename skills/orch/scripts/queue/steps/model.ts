@@ -6,6 +6,8 @@ import type { ConfigError } from '../../lib/config.ts'
 
 // 첫 판정 뒤에 base 가 움직여 다시 판정하는 횟수의 상한. 넘으면 멈춘다
 export const REJUDGE_LIMIT = 5
+// before-merge 의 base 합치기 요청(종료 코드 11)을 큐 실행 하나에서 PR 마다 따르는 횟수. 넘는 요청이면 보류한다
+export const HOOK_UPDATE_LIMIT = 3
 export const DOCS_ONLY_NOTE = '--docs-glob 은 hooks/after-queue.ts 나 hooks/verify-merged.ts 와 함께 쓴다(--up-to-date-when overlap 과도 쓴다)'
 // 사본 이름(merge-queue-pr<PR>-<pid>)을 찾는 glob `merge-queue-pr[0-9]*-[0-9]*` 와 같다
 export const COPY_NAME = /^merge-queue-pr[0-9].*-[0-9].*$/s
@@ -131,6 +133,8 @@ export type Pr = {
   beforeHead: string | null
   judgments: number
   judgedBase: string | null
+  // before-merge 의 합치기 요청으로 큐가 합친 HEAD. 이 HEAD 의 체크 대기는 체크가 없어도 멈추지 않고 붙기를 기다린다
+  hookMergedHead: string | null
   ov: string[]
   title: string | null
   author: string | null
@@ -185,6 +189,8 @@ export class StepState {
   rechecking = false
   recheckWaited = 0
   retryItems = new Set<string>()
+  // PR 번호에서 before-merge 의 합치기 요청을 따른 횟수. Pr 은 미룸과 재판정에서 새로 만들어지므로 큐 실행 하나에 둔다
+  hookUpdates = new Map<string, number>()
   gateWait: GateWait = { ci: 0, idle: 0, settle: 0, review: 0 }
 
   constructor(opts: Options) {

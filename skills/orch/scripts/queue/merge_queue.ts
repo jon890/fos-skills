@@ -29,7 +29,8 @@
 //      상태는 아무도 검사하지 않았기 때문이다. 겹치지 않으면 그대로 이어 간다.
 //      --verify-merged-when 으로 겹치지 않아도 검사하게 하고, --docs-glob 에 맞는 문서 PR 은 검사 없이 머지한다
 //   4. before-merge 이벤트를 내고, 그 PR 에 붙인 `PR:명령` 이 있으면 그 뒤에 돌린다. 거부나 실패면 멈춘다(DB 백업 같은 것).
-//      같은 HEAD 에는 한 번만 돈다. base 가 움직여 다시 판정해도 HEAD 가 같으면 다시 내지 않는다
+//      같은 HEAD 에는 한 번만 돈다. base 가 움직여 다시 판정해도 HEAD 가 같으면 다시 내지 않는다.
+//      핸들러가 base 합치기를 요청하면(종료 코드 11) `PR:명령` 을 돌리지 않고 base 를 합친 뒤 2 부터 다시 한다(아래 「이벤트」 의 before-merge)
 //   5. 체크를 보기 전에 읽어 둔 HEAD 와 지금 PR HEAD, 원격 브랜치 HEAD 가 모두 같은지 본다.
 //      검사나 머지 전 명령이 도는 사이에 push 된 커밋이 검사 없이 머지되는 것을 막는다
 //   6. 처음 읽은 HEAD 로 --match-head-commit 머지하고 MERGED 를 확인한 뒤 원격을 fetch 하고 원격 브랜치를 지운다.
@@ -39,7 +40,15 @@
 //   7. after-merge 이벤트를 낸다. 실패하면 HOOK-FAIL 줄만 남기고 다음 PR 로 간다
 //
 // 이벤트: <orch 루트>/hooks/<이벤트>.ts 핸들러를 lib/events.ts 의 fire 로 부른다. 입력 필드는 lib/events.ts 머리 주석의 「이벤트별 필드」 다.
-//   before-merge   4 의 자리. 거부면 `STOP <PR> HOOK-REJECT`, 실패와 시간 초과면 `STOP <PR> HOOK-FAIL`
+//   before-merge   4 의 자리. 거부면 `STOP <PR> HOOK-REJECT`, 실패와 시간 초과면 `STOP <PR> HOOK-FAIL`.
+//                  base 합치기 요청(11, `HOOK-UPDATE before-merge <이유>`)이면 큐 설정(--require-up-to-date, --stop-on-hold)과 관계없이
+//                  `<PR> before-merge 가 base 합치기를 요청했다(<횟수>/3)` 를 찍고 base 를 한 번 합쳐(update-branch. 계약 머리 자동 합치기와 충돌 처리는
+//                  최신화와 같다) 새 HEAD 의 체크를 기다린다. 체크가 아직 없어도 붙기를 기다리고, 앞지르기를 허용한 큐에서도 대기를 미루지 않는다.
+//                  새 HEAD 에서 before-merge 가 다시 난다. 큐 실행 하나에서 PR 마다 3번까지 따르고, 넷째 요청이면 `HOOK-UPDATE-LIMIT <PR> <HEAD>` 를 찍고
+//                  state/hook-update-limit.json(lib/hook-update-limit.ts)에 그 HEAD 를 남긴 뒤 `STOP <PR> HOOK-UPDATE 한도(3번)를 넘었다: <이유>` 다.
+//                  상주 루프는 그 HEAD 를 다시 자동 머지하지 않는다. 그 PR 을 머지하면 기록에서 지운다.
+//                  base 보다 뒤처지지 않았으면 합치지 않고 `STOP <PR> 합치기 요청을 받았지만 base(<브랜치>) 보다 뒤처지지 않았다: <이유>` 다.
+//                  앞지르기 시도에서 요청을 받으면 앞지르지 않고(`<PR> 앞지르지 않는다: 훅이 base 합치기를 요청했다`) 제 차례에 다시 본다
 //   verify-merged  합친 사본 검사의 자리. 작업 디렉터리는 사본이다. 거부, 실패, 시간 초과는 검사 실패와 같은 STOP 이다.
 //                  hooks/verify-merged.ts 가 있으면 겹침 판정을 켠다
 //   after-merge    7 의 자리
@@ -52,7 +61,7 @@
 //
 // 보류: 조건에 못 미친 PR 은 `STOP <PR> <이유>` 를 찍고 큐에서 뺀다. 기본은 다음 PR 로 가고(`<PR> 보류. 다음 PR 로 간다`),
 //   --stop-on-hold 면 그 자리에서 앞서 머지한 PR 의 after-queue 만 돌리고 1 로 끝난다. 뺀 PR 과 이유는 차례 기록의 held 에 남는다.
-//   기본 모드에서는 미해결 스레드와 검사 중 HEAD 변경으로 뺀 PR 만 정리 전에 한 번 다시 판정한다.
+//   기본 모드에서는 미해결 스레드와 검사 중 HEAD 변경으로 뺀 PR 만 정리 전에 한 번 다시 판정한다. before-merge 의 합치기 요청 한도 보류는 다시 판정하지 않는다.
 //   재판정의 CI 대기 합계는 PR 마다 최대 5분(--check-timeout 이 더 짧으면 그 값)이고, 실패한 체크 등 다른 보류는 다시 보지 않는다.
 //   worker 가 고쳐야 하는 보류(통합 테스트 기록 누락, 미해결 리뷰 스레드, 합친 사본 검사 실패. 이유가 여럿이면 모두 한 번에)는 그 PR 브랜치의 살아 있는 worker 에게
 //   `PR #<PR> 을 머지 큐에서 뺐다: <이유>. 고쳐 push 한 뒤 status 로 알린다.` 를 보낸다(lib/tell-worker.ts). Run 은 --sweep-arg 로 준 --run 이고,
