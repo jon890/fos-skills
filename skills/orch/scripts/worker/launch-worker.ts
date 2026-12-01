@@ -39,7 +39,8 @@
 //        직접 고른 모델(후보 밖:)에도 한도 검사를 한다. 세대 고정 규칙은 원래 모델에만 적용한다.
 //     0-1. 최종 모델과 effort 를 검사한다. relaunch-worker 는 abandon 전에 launch-worker --preflight 를 불러 같은 검사를 한다.
 //     0-2. --agent claude 면 지금 선택된 Orca 의 Claude 프로필에 plugins 링크와 settings.json 이 있는지 본다(lib/claude-profile.ts).
-//        없으면 link-claude-profile.ts 로 맞추는 명령 한 줄을 내고 1 이다. 고치지는 않는다. 프로필 폴더나 selected-host 가 없으면 건너뛴다
+//        선택된 프로필에 빠진 것이 있으면 link-claude-profile.ts 로 맞추는 명령을 내고 1 로 멈춘다.
+//        로컬에서 띄울 때 설치 기록도 확인한다. 대체 경로가 있는 항목은 경고하고, 찾을 수 없는 항목이 있으면 1 로 멈춘다.
 //     0-3. 새 터미널이고(--terminal 이 없고) claude 가 아닌 에이전트면 worker 의 셸이 PATH 로 orch 실행기를 찾는지 본다(lib/worker-path.ts). 못 찾으면 고칠 명령을 내고 1 이다.
 //        공통 지시서가 `orch …` 로만 부르고 Orca 의 worker-start 가 터미널 환경을 받지 않아서, 띄우는 쪽이 PATH 를 넣을 수 없다. 워크트리를 만들기 전에 멈춘다.
 //        원격 환경 옵션(--on, --environment, --pairing-code)이 있으면 이 머신의 PATH 를 보지 않는다. 워크트리가 정해진 뒤 before-launch 이전에 같은 워크트리의 원격 터미널을
@@ -148,7 +149,8 @@
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
-import { basename, dirname, resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -158,7 +160,8 @@ import { ConfigError, loadConfig, REVIEW_KEYS, section, WORKER_KEYS } from '../l
 import { fire } from '../lib/events.ts'
 import type { FireContext } from '../lib/events.ts'
 import { isFile, realPath } from '../lib/fs.ts'
-import { profilesRoot, selectedReadiness } from '../lib/claude-profile.ts'
+import { homeOf, profilesRoot, selectedReadiness } from '../lib/claude-profile.ts'
+import { checkInstallPaths } from '../doctor/install-paths.ts'
 import { checkLaunchSettings } from '../lib/model-check.ts'
 import { claudeGeneration, codexGeneration, parseModel, pinnedCheck, readCodexModels, sameFamily, type Generation, type WorkerHome } from '../lib/model-generation.ts'
 import { claudeModelOf } from '../lib/session-tokens.ts'
@@ -341,11 +344,21 @@ function startError(text: string): string {
 function launchEnvironmentReady(passthru: string[], remote: ReturnType<typeof remoteSelectorOf>): boolean {
   if (passthru.includes('--terminal')) return true
   if (passValue(passthru, '--agent') === 'claude') {
-    const profile = selectedReadiness(profilesRoot())
-    if (!profile || !profile.missing.length) return true
-    err(`거부: 선택된 Orca 의 Claude 프로필 ${profile.id} 에 ${profile.missing.join(', ')} 가 없어 worker 에게 플러그인과 지침이 보이지 않는다. 아래 명령으로 맞춘 뒤 다시 띄운다(--apply 를 빼면 목록만 본다)`)
-    err(`${orchWord()} worker link-profile ${profile.id} --apply`)
-    return false
+    const root = profilesRoot()
+    const profile = selectedReadiness(root)
+    if (profile?.missing.length) {
+      err(`거부: 선택된 Orca 의 Claude 프로필 ${profile.id} 에 ${profile.missing.join(', ')} 가 없어 worker 에게 플러그인과 지침이 보이지 않는다. 아래 명령으로 맞춘 뒤 다시 띄운다(--apply 를 빼면 목록만 본다)`)
+      err(`${orchWord()} worker link-profile ${profile.id} --apply`)
+      return false
+    }
+    if (remote && !(remote.option === '--environment' && remote.args[1] === 'local')) return true
+    const configDir = profile ? homeOf(root, profile.id) : process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
+    const install = checkInstallPaths(configDir)
+    if (install.lines.length > 0) {
+      err(install.blocked ? '거부: Claude 플러그인 설치 경로를 찾지 못했다. 아래 안내에 따라 고친 뒤 다시 띄운다' : '경고: Claude 플러그인의 기록이 옛 경로를 가리킨다')
+      for (const line of install.lines) err(line)
+    }
+    return !install.blocked
   }
   if (remote) return true
   const orchOnPath = checkWorkerOrch()

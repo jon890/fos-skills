@@ -80,7 +80,7 @@
 //     Orca 가 세션을 새 설정 폴더로 열면 기록의 installPath 가 옛 설정 폴더를 가리킨 채 남을 수 있다. 그 경로에 복사본이 없으면
 //     Claude Code 는 그 플러그인을 싣지 않는다(디버그 로그의 `Plugin "<이름>" not cached at <경로>`). 스킬과 슬래시 명령이 통째로 빠지는데
 //     위의 설치본 판정은 실린 스킬의 버전만 보므로 알아채지 못한다. 없는 것만 낸다. fos-skills 도 같은 규칙이다.
-//     installPath 에서 `/plugins/` 뒤를 현재 설정 폴더의 plugins 아래에 붙인 경로가 있으면 그 경로를 함께 낸다(복사본이 옮겨 간 경우).
+//     installPath 에서 `/plugins/` 뒤를 현재 설정 폴더와 ~/.claude 의 plugins 아래에서 차례로 찾아, 있으면 그 경로를 함께 낸다.
 //     기록 파일이 없거나 읽지 못하면 판정하지 않는다. 파일은 고치지 않는다. 경고라 종료 코드를 바꾸지 않는다.
 //
 // orch 명령 판정(늘 본다):
@@ -175,7 +175,7 @@
 //     끝난 dispatch 의 질문은 lib/questions.ts 와 같은 PR 종료 근거로 제외한다.
 //     UNANSWERED <id> <설명>                     10분 이상 답이 없는 질문이 있다
 //     SKIP-QUESTIONS <이유>                      질문 상태를 조회하지 못했다. orca 가 조회마다 30초(ORCH_QUESTIONS_TIMEOUT_SEC) 안에 답하지 않은 경우도 여기다
-//     PLUGIN-PATH-MISSING <플러그인> <scope> <경로>   설치 기록의 installPath 가 없다. 이어서 현재 설정 폴더에 같은 상대 경로가 있으면 그 경로,
+//     PLUGIN-PATH-MISSING <플러그인> <scope> <경로>   설치 기록의 installPath 가 없다. 이어서 대체 경로가 있으면 그 경로,
 //                                                고치는 방법과 `/reload-plugins` 안내가 온다
 //     LOOP-DEAD <repo> <이유>                    --run 을 줬는데 상주 루프가 죽었다. 다음 줄에 다시 띄울 명령이 온다
 //     LOOP-STALE <repo> <pid> <번들 sha 나 버전>  지금 세션의 설치본이 아닌 번들로 도는 상주 루프. 다음 줄에 안내와 다시 띄울 명령(다른 Run 의 루프면 알리는 명령)이 온다
@@ -248,6 +248,7 @@ import { orcaJson } from '../lib/orca.ts'
 import { adoptHint } from '../lib/sessions.ts'
 import { heldDispatch, heldSince, isLive, judge, readScreens, screenHandles } from '../lib/worker-state.ts'
 import { emit } from '../lib/output.ts'
+import { checkInstallPaths } from './install-paths.ts'
 import { codexOutdatedLines } from './codex-version.ts'
 import type { Visibility } from '../lib/private-words.ts'
 import { privateWordsPath, readPrivateWords, repoVisibility } from '../lib/private-words.ts'
@@ -435,37 +436,6 @@ export function checkScripts(skillDir: string): Checked {
   }
   if (lines.length === 0) lines.push(`OK-SCRIPTS ${seen.size}`)
   return { lines, code: lines.some((line) => line.startsWith('MISSING')) ? 1 : 0 }
-}
-
-// 머리 주석의 「설치 기록 판정」. 없는 installPath 마다 줄을 내고, 하나라도 있으면 고치는 방법을 한 번 안내한다.
-function checkInstallPaths(configDir: string): string[] {
-  let plugins: unknown
-  try {
-    plugins = (JSON.parse(readFileSync(join(configDir, 'plugins', 'installed_plugins.json'), 'utf8')) as { plugins?: unknown }).plugins
-  } catch {
-    return []
-  }
-  if (typeof plugins !== 'object' || plugins === null) return []
-  const lines: string[] = []
-  for (const [name, entries] of Object.entries(plugins)) {
-    if (!Array.isArray(entries)) continue
-    for (const entry of entries as { installPath?: unknown; scope?: unknown }[]) {
-      const path = entry?.installPath
-      if (typeof path !== 'string' || !path || exists(path)) continue
-      lines.push(`PLUGIN-PATH-MISSING ${name} ${typeof entry.scope === 'string' ? entry.scope : '-'} ${path}`)
-      const tail = path.split(`${sep}plugins${sep}`).slice(1).join(`${sep}plugins${sep}`)
-      const moved = tail ? join(configDir, 'plugins', tail) : ''
-      if (moved && exists(moved)) lines.push(`  현재 설정 폴더에 같은 경로가 있다: ${moved}`)
-    }
-  }
-  if (lines.length > 0) {
-    lines.push(
-      '  이 플러그인들은 실리지 않아 스킬과 슬래시 명령이 빠진다. 아래는 사용자가 한다(doctor 는 설치 기록을 고치지 않는다)',
-      `  고치기: ${join(configDir, 'plugins', 'installed_plugins.json')} 을 백업한 뒤 installPath 를 위의 현재 설정 폴더 경로로 고치거나, 플러그인을 다시 설치한다(claude plugin install <플러그인>@<마켓플레이스>)`,
-      '  반영: /reload-plugins',
-    )
-  }
-  return lines
 }
 
 // 설정 검사표(core/config-schema.ts)를 불러온다. zod 를 쓰는 유일한 모듈이라 의존 설치가 실패한 머신에서는 못 불러온다.
@@ -974,7 +944,7 @@ async function executeMain(argv: string[]): Promise<number> {
   const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
   const version = values['skip-version'] ? { lines: [], code: 0 } : checkVersion(skillDir, values.remote, values.branch as string, configDir)
   const scripts = checkScripts(skillDir)
-  const installLines = checkInstallPaths(configDir)
+  const { lines: installLines } = checkInstallPaths(configDir)
   const { schema, problem: schemaProblem } = await loadSchema()
   const config = readConfigFile(repo)
   const repoLines = [...(schemaProblem ? [`CLI-DEPS-MISSING ${schemaProblem}`] : []), ...checkRepo(repo, schema, config), ...shellSshAgentLines(), ...mainDoctorLines(repo), ...privateWordsLines(repo), ...checkFeedback(repo, config.value), ...checkStudy(repo), ...checkCalls(repo), ...fragmentDoctorLines(fragmentDir)]

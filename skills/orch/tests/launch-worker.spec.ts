@@ -2597,6 +2597,45 @@ describe('claude 프로필 준비 판정', () => {
     assert.match(r.stdout, /LAUNCHED ctx_1/)
   })
 
+  test('선택된 프로필에서 다른 플러그인의 설치 경로도 확인하고, 못 찾으면 띄우기 전에 멈춘다', () => {
+    const home = profiles(true)
+    env.CLAUDE_CONFIG_DIR = join(tmp, 'coordinator')
+    const file = join(home, 'plugins', 'installed_plugins.json')
+    const missing = join(tmp, 'old profile', 'home', 'plugins', 'cache', 'omc', 'oh-my-claudecode', '1')
+    const name = 'oh-my-claudecode@omc'
+    const record = JSON.stringify({ plugins: { [name]: [{ scope: 'user', installPath: missing }] } })
+    writeFileSync(file, record)
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--repo', tmp, '--name', 'x', '--', ...CLAUDE])
+    assert.equal(r.code, 1, both(r))
+    assert.ok(r.stderr.includes(`PLUGIN-PATH-MISSING ${name} user ${missing}`), r.stderr)
+    assert.ok(r.stderr.includes(`CLAUDE_CONFIG_DIR=${home} claude plugin install --scope user -- ${name}`), r.stderr)
+    assert.deepEqual(lines('make '), [])
+    assert.deepEqual(lines('orca orchestration worker-start'), [])
+    assert.equal(readFileSync(file, 'utf8'), record)
+  })
+
+  for (const location of ['현재', '기본']) {
+    test(`${location} 설정 폴더에서 대체 경로를 찾으면 경고하고 띄운다`, () => {
+      const home = profiles(true)
+      const tail = join('cache', 'omc', 'oh-my-claudecode', '1')
+      const missing = join(tmp, 'old', 'home', 'plugins', tail)
+      const config = location === '현재' ? home : join(env.HOME!, '.claude')
+      const moved = join(config, 'plugins', tail)
+      mkdirSync(moved, { recursive: true })
+      const record = JSON.stringify({ plugins: { 'oh-my-claudecode@omc': [{ scope: 'user', installPath: missing }] } })
+      const file = join(home, 'plugins', 'installed_plugins.json')
+      writeFileSync(file, record)
+      state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+      const r = launch(['--worktree', worktree, '--', ...CLAUDE])
+      assert.equal(r.code, 0, both(r))
+      assert.match(r.stderr, /^경고: .*옛 경로/m)
+      assert.ok(r.stderr.includes(`${location} 설정 폴더에 같은 경로가 있다: ${moved}`), r.stderr)
+      assert.match(r.stdout, /LAUNCHED ctx_1/)
+      assert.equal(readFileSync(file, 'utf8'), record)
+    })
+  }
+
   test('codex 는 Claude 프로필을 보지 않는다', () => {
     profiles(false)
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
