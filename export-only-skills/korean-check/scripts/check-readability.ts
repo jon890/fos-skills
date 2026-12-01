@@ -113,12 +113,16 @@ const BACKTICKS = /(?<!`)`+(?!`)/
 // 링크가 아닌 대괄호라도 주석으로 보지 않으면 그 글자를 더 검사하는 쪽으로 틀린다
 const BRACKET = /(?<!(?<!\\)\\(?:\\\\)*)\[(?:\\.|[^\[\]\\])*\]/
 // HTML 여는 태그. 따옴표로 감싼 속성 값 안의 `<!--` 는 주석이 아니다(CommonMark raw HTML). 이스케이프한 `\<` 는 태그가 아니다
+// 이스케이프하지 않은 태그 시작. 한 줄에서 끝나지 않은 태그를 찾는 데 쓴다. 이어 붙여 볼 줄 수는 MULTILINE_TAG_LINES 까지다
+const TAG_OPEN = /(?<!(?<!\\)\\(?:\\\\)*)<[A-Za-z]/
+const MULTILINE_TAG_LINES = 20
 const HTML_TAG = /(?<!(?<!\\)\\(?:\\\\)*)<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/
 // 코드 스팬이 넘지 못하는 줄. 빈 줄, 제목, Setext 제목 밑줄과 구분선, 목록 항목, 표 행, 인용, 펜스, HTML 블록 시작은 새 블록이다
 const BLOCK_START = /^\s*(?:$|<\/?[A-Za-z]|(?:=+|-{2,}|\*{3,}|_{3,})\s*$|#{1,6}(?:\s|$)|[-*+]\s|\d+[.)]\s|\||>|```)/
 const HEADING = /^\s*#{1,6}(?:\s|$)/
 
-export type ScanState = { inComment: boolean; span: string }
+// tagLeft 는 여러 줄에 걸친 HTML 태그에서 다음 줄부터 더 건너뛸 글자 수다(줄바꿈 포함)
+export type ScanState = { inComment: boolean; span: string; tagLeft: number }
 
 // 참조형 링크. 정의 줄(`[이름]: 주소`)이 있는 이름만 링크다. 이름은 대소문자를 가리지 않는다
 // 정의 줄은 이름, 주소, 선택한 제목만으로 끝나야 한다. 주소 뒤에 다른 글자가 이어지면 정의가 아니라 본문이다
@@ -128,7 +132,7 @@ const REF_LINK = /(?<!(?<!\\)\\(?:\\\\)*)\[((?:\\.|[^\[\]\\])*)\](?:\[((?:\\.|[^
 const refLabel = (label: string) => label.trim().replace(/\s+/g, ' ').toLowerCase()
 
 // 본문의 정의 줄인지 본다. 주석이나 줄을 넘는 코드 스팬 안이면 정의가 아니다
-const isRefDef = (raw: string, state: ScanState) => !state.inComment && !state.span && REF_DEF.test(raw)
+const isRefDef = (raw: string, state: ScanState) => !state.inComment && !state.span && !state.tagLeft && REF_DEF.test(raw)
 
 // 정의 줄의 이름과 줄 번호를 모은다. 본문 검사와 같게 frontmatter, 코드 블록, HTML 주석 안은 건너뛴다.
 // 정의 줄은 주소와 제목을 훑지 않는다. 제목 안의 `<!--` 가 주석을 열지 않게 한다.
@@ -143,7 +147,7 @@ function linkRefs(lines: string[]): { refs: Set<string>; defs: Set<number>; raws
   const refs = new Set<string>()
   const defs = new Set<number>()
   const raws = new Set<number>()
-  const state: ScanState = { inComment: false, span: '' }
+  const state: ScanState = { inComment: false, span: '', tagLeft: 0 }
   let inFront = false
   let inFence = false
   let rawEnd = '' // 닫는 태그를 기다리는 HTML 블록
@@ -218,6 +222,15 @@ function closesLater(lines: string[], index: number, run: string): boolean {
 function outsideComments(lines: string[], index: number, state: ScanState): string {
   let out = ''
   let rest = lines[index]
+  if (state.tagLeft) {
+    if (rest.length < state.tagLeft) {
+      state.tagLeft -= rest.length + 1
+      return out
+    }
+    rest = rest.slice(state.tagLeft)
+    state.tagLeft = 0
+    out = CODE_MARK
+  }
   while (rest) {
     if (state.inComment) {
       const end = rest.indexOf('-->')
@@ -243,6 +256,19 @@ function outsideComments(lines: string[], index: number, state: ScanState): stri
     const bracket = plain(BRACKET.exec(rest))
     const tick = BACKTICKS.exec(rest)
     const first = Math.min(comment < 0 ? Infinity : comment, link?.index ?? Infinity, tag?.index ?? Infinity, bracket?.index ?? Infinity, tick?.index ?? Infinity)
+    // 따옴표 속성 값이 다음 줄로 이어지는 태그. 같은 단락의 다음 줄들과 이어 붙여 태그가 끝나는 곳까지 건너뛴다
+    const open = TAG_OPEN.exec(rest)
+    if (open && open.index < first) {
+      const tail = lines.slice(index + 1, index + 1 + MULTILINE_TAG_LINES)
+      const blank = tail.findIndex((l) => !pyStrip(l))
+      const joined = [rest.slice(open.index), ...(blank < 0 ? tail : tail.slice(0, blank))].join('\n')
+      const whole = HTML_TAG.exec(joined)
+      const here = rest.length - open.index
+      if (whole && whole.index === 0 && whole[0].length > here) {
+        state.tagLeft = whole[0].length - here - 1
+        return `${out}${rest.slice(0, open.index)}${CODE_MARK}`
+      }
+    }
     if (first === Infinity) return out + rest
     // HTML 태그는 본문 글자가 아니다. 속성 안의 백틱이 본문의 백틱과 짝지어지지 않게 자리 표시로 바꾼다
     if (tag && tag.index === first) {
@@ -353,7 +379,7 @@ function stripNoise(line: string, mark = ' '): string {
 export function checkLines(path: string, lines: string[], agentDoc = false): Finding[] {
   const found: Finding[] = []
   let inFence = false
-  const comment: ScanState = { inComment: false, span: '' }
+  const comment: ScanState = { inComment: false, span: '', tagLeft: 0 }
   const { refs, defs, raws } = linkRefs(lines)
   let inFront = false
   let para: [number, string][] = [] // 물결표는 단락 단위로 세야 한다. 취소선이 단락 안에서 짝지어지기 때문이다.

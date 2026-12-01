@@ -396,6 +396,13 @@ describe('QUOTE, DOT', () => {
     assert.equal(done.code, 1)
     assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
   })
+  test('여러 줄 HTML 속성 안의 <!-- 는 주석을 열지 않는다', () => {
+    const done = read(['--text', '<span title="\n<!--\n">설명</span>\n\n본문 「설정」 설계·구현'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+    const after = read(['--text', '<span title="a\nb"> 「설정」'])
+    assert.equal(after.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n`)
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')
