@@ -247,8 +247,9 @@ function outsideComments(lines: string[], index: number, state: ScanState): stri
       rest = rest.slice(first + tag[0].length)
       continue
     }
+    // 인라인 링크는 통째로 자리 표시로 바꾼다. 링크 글은 원래 검사에서 빼고, 제목 안의 백틱이 본문의 백틱과 짝지어지지 않게 한다
     if (link && link.index === first) {
-      out += rest.slice(0, first + link[0].length)
+      out += `${rest.slice(0, first)}${CODE_MARK}`
       rest = rest.slice(first + link[0].length)
       continue
     }
