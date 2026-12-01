@@ -381,6 +381,16 @@ describe('QUOTE, DOT', () => {
     assert.equal(done.code, 1)
     assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
   })
+  test('엠대시와 물결표 검사도 링크 제목의 백틱을 본문의 백틱과 짝짓지 않는다', () => {
+    assert.ok(read(['--text', '[안내](https://example.com "메모 `") 본문 — 문제 `']).stdout.includes('실패 [DASH]'))
+    assert.ok(read(['--text', '[안내](https://example.com "메모 `") 범위 3~5 와 7~9 `']).stdout.includes('실패 [TILDE]'))
+  })
+  test('자리 표시가 원문의 꺾쇠와 붙어 링크 주소를 만들지 않는다', () => {
+    for (const text of ['[「설정」 설계·구현](`참고 자료`>)', '[「설정」 설계·구현](<!-- c -->>)']) {
+      const done = read(['--text', text])
+      assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`, text)
+    }
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')

@@ -73,8 +73,9 @@ function tildeMessage(text: string): string {
 const CODE_SPAN = /(?<!`)(?<!(?<!\\)\\(?:\\\\)*)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g
 // 마크다운 링크. 홀수 개의 역슬래시 뒤 대괄호는 이스케이프라 링크가 아니다. 글 안의 `\]` 도 닫는 대괄호가 아니다.
 // 글 안의 이스케이프하지 않은 `[` 는 받지 않는다. 앞의 본문까지 링크로 묶지 않고, 대괄호가 겹친 링크는 더 검사하는 쪽으로 틀린다.
-// 괄호 안은 주소와 선택한 제목(따옴표나 괄호)만 받는다. 공백으로 이어진 일반 문장이면 링크가 아니다
-const MD_LINK = /(?<!(?<!\\)\\(?:\\\\)*)\[(?:\\.|[^\[\]\\])*\]\(\s*(?:<[^>\n]*>|(?:[^\s()<>\\]|\\.|\([^\s()]*\))+)?(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/g
+// 괄호 안은 주소와 선택한 제목(따옴표나 괄호)만 받는다. 공백으로 이어진 일반 문장이면 링크가 아니다.
+// 자리 표시 NUL(CODE_MARK)은 주소와 제목 어디에도 받지 않는다
+const MD_LINK = /(?<!(?<!\\)\\(?:\\\\)*)\[(?:\\.|[^\[\]\\])*\]\(\s*(?:<[^>\n\0]*>|(?:[^\s()<>\\\0]|\\.|\([^\s()\0]*\))+)?(?:\s+(?:"[^"\0]*"|'[^'\0]*'|\([^)\0]*\)))?\s*\)/g
 
 // 기호 검사(QUOTE, DOT) 전에 더 지울 것. 주소와 경로는 본문 글자가 아니다. HTML 주석은 여러 줄에 걸치므로 checkLines 가 상태로 지운다
 const AUTOLINK = /<[a-z][a-z0-9+.-]*:[^>\s]*>/gi
@@ -98,9 +99,9 @@ function checkSymbols(path: string, n: number, line: string, found: Finding[], w
   for (const { code, pattern, message } of SYMBOLS) if (pattern.test(text)) found.push({ path, line: n, code, message, ...(warnOnly ? { warn: true } : {}) })
 }
 
-// 기호 검사에서 코드, 주석, HTML 태그를 뺀 자리 표시. 링크 주소에 올 수 없는 `<` 라 뺀 자리에서 링크가 새로 생기지 않고,
+// 기호 검사에서 코드, 주석, HTML 태그, 링크를 뺀 자리 표시. 링크 주소와 제목에 올 수 없는 NUL 이라 뺀 자리에서 링크가 새로 생기지 않고,
 // 백틱이 아니라서 뺀 자리 양옆의 백틱이 짝지어지지 않는다
-export const CODE_MARK = ' < '
+export const CODE_MARK = ' \0 '
 
 // 코드 스팬과 마크다운 링크 하나를 찾는다. 모양은 CODE_SPAN, MD_LINK 와 같다
 const SPAN_RUN = new RegExp(CODE_SPAN.source)
@@ -325,14 +326,25 @@ export type Finding = { path: string; line: number; code: string; message: strin
 
 // 코드 스팬과 마크다운 링크를 지운다.
 //
-// 코드 스팬을 먼저 지운다. CommonMark 에서 코드 스팬이 링크보다 먼저 묶이므로,
-// 링크를 먼저 지우면 코드 안의 `[` 부터 코드 밖의 주소까지 지워 닫는 백틱이 사라진다.
-// 링크도 남김없이 지운다. `[텍스트](경로)` 는 괄호를 품고 있어 남기면 중첩 괄호로 오인된다.
-// 코드와 링크 자리에는 공백을 남긴다. `]` 와 `(` 사이의 코드를 빈 글자로 지우면 원문에 없던 링크가 생긴다.
-// 코드를 품은 링크(`[` 백틱 글 백틱 `](경로)`)는 코드를 지운 뒤 남는 `[ ](경로)` 를 지운다
-// 기호 검사는 코드 자리에 CODE_MARK 를 남기고, 다른 규칙은 공백을 남겨 코드만 있는 줄을 빈 줄처럼 읽는다
+// 원문을 왼쪽부터 한 번 훑어 먼저 시작한 것을 지운다. 정규식으로 하나씩 차례로 지우면
+// 앞에서 지운 자리 때문에 원문에 없던 링크나 코드 스팬이 생긴다(제목 안의 백틱과 본문의 백틱이 짝지어지는 것 같은 경우).
+// 링크는 글에 백틱이 없을 때만 통째로 지운다. 글에 백틱이 있으면 코드 스팬이 먼저 묶일 수 있어 백틱부터 판정한다.
+// `[텍스트](경로)` 는 괄호를 품고 있어 남기면 중첩 괄호로 오인되므로 링크 전체를 지운다.
+// 기호 검사는 지운 자리에 CODE_MARK 를 남기고, 다른 규칙은 공백을 남겨 코드만 있는 줄을 빈 줄처럼 읽는다
 function stripNoise(line: string, mark = ' '): string {
-  return line.replace(CODE_SPAN, mark).replace(MD_LINK, ' ')
+  let out = ''
+  let rest = line
+  while (rest) {
+    const span = SPAN_RUN.exec(rest)
+    const found = LINK_ONE.exec(rest)
+    const link = found && !found[0].slice(0, found[0].indexOf('](')).includes('`') ? found : null
+    const first = [span, link].filter((m) => m !== null).sort((a, b) => a!.index - b!.index)[0]
+    if (!first) break
+    out += rest.slice(0, first.index) + mark
+    rest = rest.slice(first.index + first[0].length)
+  }
+  // 글이 코드뿐인 링크(`[` 백틱 글 백틱 `](경로)`)는 코드를 지운 뒤 남은 `[ ](경로)` 를 지운다. 글에 남은 본문이 없어 놓칠 글자가 없다
+  return (out + rest).replace(MD_LINK, (m) => (/^\[[\s\0]*\]\(/.test(m) ? mark : m))
 }
 
 // 줄 목록을 검사해 발견 목록을 반환한다. 순서는 만난 차례다. TILDE 는 단락이 끝날 때 더한다.
