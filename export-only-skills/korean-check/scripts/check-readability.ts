@@ -68,8 +68,8 @@ function tildeMessage(text: string): string {
 }
 
 // 검사 전에 줄에서 지울 것. 남기면 이들 안의 문자가 위반으로 잡힌다.
-// 코드 스팬. 여는 백틱 묶음과 같은 길이의 묶음으로 닫힌다(CommonMark)
-const CODE_SPAN = /(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g
+// 코드 스팬. 여는 백틱 묶음과 같은 길이의 묶음으로 닫힌다(CommonMark). 역슬래시 뒤의 백틱은 스팬을 열지 않는다
+const CODE_SPAN = /(?<![`\\])(`+)(?!`)[^]*?(?<!`)\1(?!`)/g
 const MD_LINK = /\[[^\]]*\]\([^)]*\)/g
 
 // 기호 검사(QUOTE, DOT) 전에 더 지울 것. 주소와 경로는 본문 글자가 아니다. HTML 주석은 여러 줄에 걸치므로 checkLines 가 상태로 지운다
@@ -148,6 +148,12 @@ function outsideComments(lines: string[], index: number, state: ScanState): stri
       continue
     }
     if (tick && tick.index === first) {
+      // `\`` 는 이스케이프한 백틱이라 본문 글자다. 남은 묶음도 스팬을 열지 않는 쪽으로 본다
+      if ((/\\*$/.exec(rest.slice(0, first))?.[0].length ?? 0) % 2 === 1) {
+        out += rest.slice(0, first + tick[0].length)
+        rest = rest.slice(first + tick[0].length)
+        continue
+      }
       const span = SPAN_RUN.exec(rest.slice(first))
       if (span && span.index === 0) {
         out += rest.slice(0, first + span[0].length)

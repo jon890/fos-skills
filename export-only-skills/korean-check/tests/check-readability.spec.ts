@@ -222,6 +222,12 @@ describe('QUOTE, DOT', () => {
     const list = on('- 항목 `코드\n- 본문 「설정」\n- 끝 `\n')
     assert.equal(list.stdout, `${list.path}:2  실패 [QUOTE] ${MSG.QUOTE}\n`)
   })
+  test('이스케이프한 여는 백틱은 코드 스팬을 열지 않는다', () => {
+    const done = read(['--text', '예제는 \\`코드\n본문 「설정」 설계·구현\n` 이다.'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+    assertCaught('예제는 \\`「설정」` 이다.\n', 'QUOTE')
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')
