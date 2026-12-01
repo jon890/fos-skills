@@ -93,7 +93,9 @@ function checkSymbols(path: string, n: number, line: string, found: Finding[], w
   for (const { code, pattern, message } of SYMBOLS) if (pattern.test(text)) found.push({ path, line: n, code, message, ...(warnOnly ? { warn: true } : {}) })
 }
 
-// HTML 주석 밖의 글자만 남긴다. 주석이 줄을 넘어가면 상태를 다음 줄로 넘긴다
+// HTML 주석 밖의 글자만 남긴다. 주석이 줄을 넘어가면 상태를 다음 줄로 넘긴다.
+// 주석 밖의 코드 스팬은 그대로 두고 그 안의 `<!--` 는 주석 시작으로 보지 않는다.
+// 주석 안의 백틱은 코드 스팬이 아니라서 그 안의 `-->` 도 주석 끝이다
 function outsideComments(line: string, state: { inComment: boolean }): string {
   let out = ''
   let rest = line
@@ -103,9 +105,16 @@ function outsideComments(line: string, state: { inComment: boolean }): string {
       if (end < 0) return out
       rest = rest.slice(end + 3)
       state.inComment = false
+      continue
     }
     const start = rest.indexOf('<!--')
     if (start < 0) return out + rest
+    const span = /`[^`]*`/.exec(rest)
+    if (span && span.index < start) {
+      out += rest.slice(0, span.index + span[0].length)
+      rest = rest.slice(span.index + span[0].length)
+      continue
+    }
     out += rest.slice(0, start)
     rest = rest.slice(start + 4)
     state.inComment = true
@@ -183,9 +192,12 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
     }
     if (inFence) return
 
+    // 주석 밖 글자를 원문에서 먼저 고른다. 코드 스팬을 먼저 지우면 주석 안의 백틱으로 감싼 주석 끝 표시까지 사라진다
+    const visible = stripNoise(outsideComments(raw, comment))
+
     // 표 행은 기호만 본다. 나머지 규칙은 이미 구조화된 표에 과적용된다.
     if (stripped.startsWith('|')) {
-      checkSymbols(path, n, outsideComments(stripNoise(raw), comment), found, agentDoc)
+      checkSymbols(path, n, visible, found, agentDoc)
       return
     }
 
@@ -209,7 +221,7 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
       else found.push({ path, line: n, code: 'DASH', message: '평문의 엠대시: 콜론이나 접속사로 바꾼다' })
     }
 
-    checkSymbols(path, n, outsideComments(line, comment), found, agentDoc)
+    checkSymbols(path, n, visible, found, agentDoc)
   })
 
   flush()

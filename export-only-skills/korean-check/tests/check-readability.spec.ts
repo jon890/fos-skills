@@ -166,6 +166,14 @@ describe('QUOTE, DOT', () => {
     const done = on('<!-- 메모\n안쪽 「x」\n끝 --> 바깥 「y」\n')
     assert.equal(done.stdout, `${done.path}:3  실패 [QUOTE] ${MSG.QUOTE}\n`)
   })
+  test('주석 안에 백틱으로 감싼 --> 가 있어도 주석 끝을 놓치지 않는다', () => {
+    const done = on('<!--\n`-->`\n본문 「설정」 설계·구현\n')
+    assert.equal(done.stdout, `${done.path}:3  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:3  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('코드 스팬 안의 <!-- 는 주석 시작이 아니다', () => {
+    const done = on('`<!--` 를 쓴다.\n본문 「설정」 이다.\n')
+    assert.equal(done.stdout, `${done.path}:2  실패 [QUOTE] ${MSG.QUOTE}\n`)
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')
