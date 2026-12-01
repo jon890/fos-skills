@@ -92,8 +92,8 @@ PR2(메인이 아닌 세션의 쓰기 명령 거절과 우회 옵션)는 아래 
 
 확인을 마치면 `worker-abandon --dispatch <앞 dispatch>` 뒤 `worker-start --terminal <터미널> --worktree path:<워크트리> --run <새 Run> --spec "지시서 <이어받기 파일> 를 …"` 를 부른다.
 이어받기 파일은 `lib/sessions.ts` 의 `handover` 를 쓴다. 새 dispatch 는 앞 기록을 복사해 `recordLaunch` 로 남기고 앞 기록은 지운다.
-보드의 worker 줄은 `board.ts worker-add <항목> <역할> --dispatch <새 dispatch>` 로 다시 잇는다. 앞 dispatch 는 abandoned 라, 줄을 그대로 두면 끊긴 worker 로 보인다.
-`worker-start` 가 실패하면 다시 시도하지 않고 `WORKER-MOVE-FAIL <터미널> <이어받기 파일>` 을 낸다. 그 터미널은 dispatch 가 없어 `orch worker adopt` 로 잇는다. 성공하면 `WORKER-MOVED <터미널> <앞 dispatch> <새 dispatch>` 다.
+보드의 worker 줄은 `board.ts worker-add <항목> <역할> --dispatch <새 dispatch>` 로 다시 연결한다. 앞 dispatch 는 abandoned 라, 줄을 그대로 두면 끊긴 worker 로 보인다.
+`worker-start` 가 실패하면 다시 시도하지 않고 `WORKER-MOVE-FAIL <터미널> <이어받기 파일>` 을 낸다. 그 터미널은 dispatch 가 없어 `orch worker adopt` 로 연결한다. 성공하면 `WORKER-MOVED <터미널> <앞 dispatch> <새 dispatch>` 다.
 현재 dispatch 의 지시서 파일이 없으면 같은 브랜치와 워크트리의 이전 띄우기 기록 중 가장 최근에 쓴 지시서 파일을 고른다.
 옮기지 못한 worker 와 Run 은 `state/takeover.json` 에 남는다. 작업 중이던 worker 가 쉬면 메인이 `orch loop start --take-over` 로 다시 옮긴다. 살아 있는 dispatch 에 묶인 터미널은 이 경로로만 옮긴다.
 
@@ -182,7 +182,7 @@ PR2(메인이 아닌 세션의 쓰기 명령 거절과 우회 옵션)는 아래 
 - 자동 완료를 보내지 못하면 기록에 `pending_done` 을 남기고, 마무리는 그대로 `FINISH-DONE` 이다. 보드는 이미 바뀌어 같은 마무리를 다시 돌려도 보내지 않기 때문이다. 루프의 같은 단계가 다음 틱에 다시 보낸다.
 - 넘겨받기는 넘겨받기 잠금 안에서 루프를 멈춘 뒤 띄운다. 등록이 없는 저장소의 `loop start` 는 이 잠금을 쓰지 않으므로, 그 사이 띄워진 루프가 있으면 새 `loop.json` 의 `bound_run` 이 달라 `TAKEOVER-RACE` 로 worker 를 옮기지 않는다.
 - 메인 판정이 Orca 조회 실패로 `unknown` 이면 넘겨받지 않는다. 살아 있는 메인의 루프를 잘못 멈추는 쪽이 더 나쁘다.
-- worker 옮기기는 모두 확인한 뒤에만 abandon 한다. `worker-start` 가 실패하면 그 worker 는 dispatch 가 없는 터미널로 남으므로 이어받기 파일 경로를 출력해 `orch worker adopt` 로 잇게 한다.
+- worker 옮기기는 모두 확인한 뒤에만 abandon 한다. `worker-start` 가 실패하면 그 worker 는 dispatch 가 없는 터미널로 남으므로 이어받기 파일 경로를 출력해 `orch worker adopt` 로 연결하게 한다.
 - `orch status` 의 `MAIN-UNKNOWN` 은 종료 코드를 바꾸지 않는다. 기존 계약(worker 목록과 보드를 읽지 못할 때만 1)을 지킨다. `request send` 는 `MAIN-UNKNOWN` 이면 보내지 않고 1 이다.
 - 호환: 이미 등록된 Run 이 여럿인 루프는 그대로 돈다. 새 등록만 막는다(DECISION24). 옛 orch 로 띄운 루프(`runs` 없음)는 넘겨받기에서도 `stopProcess` 로 멈출 수 있다.
 

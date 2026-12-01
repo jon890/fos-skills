@@ -13,7 +13,7 @@ PR 은 하나다(스펙 DECISION9). 구현은 PR #486 이고 검증 기록은 [v
 | REQ3 | 설정 `board.task` 객체에 어댑터를 둔다. 값 판정은 새 core 모듈 `skills/orch/scripts/core/task-adapters.ts` 의 `taskAdapterOf` 하나가 소유하고, 설정 검사표(`core/config-schema.ts`)가 같은 함수를 부른다 |
 | REQ4 | `skills/orch/scripts/lib/board.ts` 의 `taskOf` 가 업무 연결 줄 전체(`line`)도 돌려준다. `registerBoard` 가 그 줄에서 번호와, 어댑터 주소 호스트와 같은 첫 주소를 골라 네 길 모두의 `board.ts set` 에 `--fill` 로 붙인다. 업무 도구는 부르지 않는다 |
 | REQ5 | `lib/board.ts` 의 새 `prTaskRef(repo, title)` 가 `finish.task_pattern` 으로 PR 제목에서 번호를 뽑고 맞춘다. 보드 맞추기(`board/board-sync.ts`)가 PR 을 찾아 `--pr` 을 쓰는 명령과 `linkBoardPr`(worker 완료 확인)가 그 번호를 `--fill --task-ref` 로 함께 쓴다 |
-| REQ6 | 새 루프 단계 `loop/steps/task-links.ts` 가 보드 맞추기와 결정 알림 뒤(틱 3-1)에 `lib/task-links.ts` 의 `fillTaskUrls` 를 부른다. 실패 기록은 `<orch 루트>/state/task-links.json` 에 남겨 30분 간격과 한 번만 남기는 로그를 루프가 다시 떠도 잇는다 |
+| REQ6 | 새 루프 단계 `loop/steps/task-links.ts` 가 보드 맞추기와 결정 알림 뒤(틱 3-1)에 `lib/task-links.ts` 의 `fillTaskUrls` 를 부른다. 실패 기록은 `<orch 루트>/state/task-links.json` 에 남겨 30분 간격과 한 번만 남기는 로그를 루프가 다시 떠도 이어서 쓴다 |
 | REQ7 | 자동 경로의 쓰기는 모두 `board.ts set --fill` 이다. 루프의 주소 쓰기는 `--if-task-ref <읽은 번호>` 도 붙인다. 판정은 보드 잠금([ADR-029](../../adr/029-board-write-lock.md)) 안에서 `board.ts` 가 한다 |
 | REQ8 | `docs/data-schema.md`(`board.task` 행, `state/task-links.json` 행, `board.task_line` 행 고침), `skills/orch/references/overlay.md`, `skills/orch/references/board.md`, `extensions/work-board/references/behavior.md`, `board.ts` 머리 주석과 도움말을 고친다 |
 | REQ9 | `registerBoard` 의 같은 업무 찾기가 번호 칸(`task-ref`)이 같은 항목을 먼저 보고, 없으면 번호 칸이 빈 항목만 지금처럼 제목(`hasTask`)으로 본다. `specTitle` 은 번호를 제목 앞에 붙이지 않는다 |
@@ -233,7 +233,7 @@ orch board set <항목> [<상태>] [--task <주소>] [--task-ref <번호>]
 | DECISION4 | 창이 도구 이름을 얻는 길 | 새 명령 `bin/task-tool.ts` 를 저장소가 바뀔 때 한 번 부른다 | 작성자 | 창은 설정 파일 위치(orch 루트) 규칙을 계산하지 않는다. 항목마다 이름을 저장하면 설정을 바꿔도 옛 이름이 남는다 |
 | DECISION5 | PR 제목에서 읽은 번호의 허용 글자 | 문자·숫자와 `._/-`(유니코드). `extractTaskNumber` 는 쓰지 않는다 | 작성자 | 그 함수는 영문만 받아 한글 프로젝트 코드를 버린다. 마지막 PR 판정의 동작은 이 기능 범위 밖이라 바꾸지 않는다 |
 | DECISION6 | 자동 경로의 틀린 설정 | 어댑터 없음으로 보고 한 줄 알린다. `orch board set --task-ref` 만 설정 오류로 끝난다 | 작성자 | 업무 링크 설정 하나가 띄우기와 보드 맞추기를 멈추면 피해가 더 크다. 사람이 직접 넣을 때는 저장할 꼴을 정할 수 없어 멈춘다 |
-| DECISION7 | 루프 단계의 자리와 상한 | 틱 3(보드 맞추기와 결정 알림) 바로 뒤. 틱마다 업무 도구 호출 시간 60초, 호출마다 15초 | 작성자 | 같은 틱에 PR 연결로 들어간 번호를 바로 잇는다. 건수 상한은 기존 항목에 번호를 한꺼번에 넣을 때 여러 틱이 걸려 스펙 REQ6 「다음 틱 뒤」 와 어긋난다. 시간 예산은 `dooray` 가 멈출 때만 걸린다 |
+| DECISION7 | 루프 단계의 자리와 상한 | 틱 3(보드 맞추기와 결정 알림) 바로 뒤. 틱마다 업무 도구 호출 시간 60초, 호출마다 15초 | 작성자 | 같은 틱에 PR 연결로 들어간 번호를 바로 연결한다. 건수 상한은 기존 항목에 번호를 한꺼번에 넣을 때 여러 틱이 걸려 스펙 REQ6 「다음 틱 뒤」 와 어긋난다. 시간 예산은 `dooray` 가 멈출 때만 걸린다 |
 | DECISION8 | 머리 줄의 누르는 자리 | 표시를 버튼 밖으로 꺼내고 버튼에는 제목만 둔다. 칩이 없는 항목도 같다 | 작성자 | 칩을 제목 앞, 버튼 밖에 두라는 스펙 DECISION23 을 지키려면 표시와 제목 사이에 칩이 와야 한다. 표시를 눌러 요청문을 채우던 동작만 없어지고 제목 누르기는 그대로다 |
 | DECISION9 | `dooray` 의 기본 프로젝트와 `url-template` 의 이름 | `project` 는 필수, `name` 은 선택(기본 「업무」) | 작성자 | `/` 없는 번호를 맞출 기준이 늘 있어야 한다. 이름이 없으면 설정 없는 저장소와 같은 「업무」 로 보인다(스펙 DECISION15) |
 | DECISION10 | ADR | [ADR-031](../../adr/031-board-task-adapter.md) 을 남긴다 | 작성자 | 다른 도구(Jira, Notion) 어댑터가 따를 경계이고, 보드 명령에 도구 지식을 넣는 대안을 기각한 이유가 코드에 남지 않는다 |

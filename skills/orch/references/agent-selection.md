@@ -50,7 +50,7 @@ plan 의 critic 과 verify 의 하위 검토자는 worker 와 같은 제공자�
 먼저 같은 worker 를 이어 갈 수 있는지 본다. 차례는 아래와 같다.
 
 1. 사용자에게 한도에 걸린 계정을 다른 계정으로 바꿔 달라고 요청한다.
-2. 바꾼 뒤 `orch worker resume --dispatch <id>` 를 부른다. 같은 워크트리에서 앞 세션을 `claude --resume` / `codex resume` 으로 열어 같은 Task 에 잇는다. 단계와 실패 대응은 [`launch.md`](launch.md) 의 「한도나 재부팅으로 멈춘 worker 이어 가기」 를 따른다.
+2. 바꾼 뒤 `orch worker resume --dispatch <id>` 를 부른다. 같은 워크트리에서 앞 세션을 `claude --resume` / `codex resume` 으로 열어 같은 Task 에 연결한다. 단계와 실패 대응은 [`launch.md`](launch.md) 의 「한도나 재부팅으로 멈춘 worker 이어 가기」 를 따른다.
 3. `RESUME-FAIL` 이 나면 먼저 출력의 `NEXT` 를 따른다. 바꿀 계정이 없거나 `NEXT` 로도 이어 가지 못하면 아래 표대로 제공자나 모델을 바꾼다. 지시서에 재개 절을 쓴 뒤 `orch worker relaunch` 로 같은 워크트리에서 다시 띄운다([`launch.md`](launch.md) 「다른 모델로 다시 띄우기」).
 
 Claude 는 `projects` 를 공유하는 프로필끼리면 계정을 바꿔도 앞 세션이 이어진다. Codex 는 계정마다 세션 기록이 따로라 같은 계정(재부팅, 한도가 풀린 뒤)에서만 이어진다. 계정을 바꾼 Codex worker 의 resume 은 `RESUME-FAIL find` 로 끝난다.
@@ -77,7 +77,7 @@ Claude 는 `projects` 를 공유하는 프로필끼리면 계정을 바꿔도 �
 
 - Claude 는 선택 프로필의 상태 줄 사용량 캐시를, Codex 는 선택 계정의 세션 기록을 읽는다. 자료의 계정을 확인할 수 없거나 모델에 적용할 값이 없으면 `USAGE-UNKNOWN <제공자> <이유>` 한 줄을 내고 그 후보를 이용한다.
 - 바꿔 띄울 때는 `LAUNCH-EFFECTIVE` 와 실행 이력의 `candidateOverride` 에 처음 선택, 실제 실행 설정, 한도 사유를 남긴다. 한도로 바뀐 리뷰 제공자가 구현 제공자와 같으면 리뷰 요약에 `같은 제공자 리뷰(한도)` 를 붙인다.
-- 직접 고른 모델과 새로 띄우는 `--task` 재시도, `orch worker relaunch` 도 확인한다. `--terminal` 이어 쓰기와 `orch worker resume` 은 같은 세션을 잇는다.
+- 직접 고른 모델과 새로 띄우는 `--task` 재시도, `orch worker relaunch` 도 확인한다. `--terminal` 이어 쓰기와 `orch worker resume` 은 같은 세션을 이어 쓴다.
 - `routing.usage_boost` 가 설정에 남아 있으면 지우라고 한 줄 안내한다.
 
 같은 등급 표는 시작 전 모델 검사와 시작 뒤 한도 알림에서도 쓴다. 같은 계열이면 세대가 달라도 그 줄을 쓴다. 출처와 계정 확인은 [모델 사용 한도 회피 설계](../../../docs/features/exhausted-model-avoid/design.md)가 설명한다.

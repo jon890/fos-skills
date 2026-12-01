@@ -67,7 +67,7 @@ worker 줄의 열쇠, 대표 칸, 역할, 끝남과 새 항목 요청을 스펙�
 | --- | --- |
 | REQ4 | `core/milestones.ts` 의 `prStages`, `eventKinds`, `advanceCommands`·`mergedCommands` 의 `kinds`·`remaining` 으로 PR 마다 묶음을 고른다. `lib/milestones` 순수 함수 테스트에서 묶음 고르기, 다른 묶음의 앞 단계 닫기, 배포 단계 보존, `done_after` 별 done 시점을 확인했다 |
 | REQ4 | `registerBoard` 가 앞 PR 이 열린 마일스톤 항목에 새 브랜치 후속을 붙이면 두 단계를 더하고 줄에 `stages` 를 적는다. `board-attach.spec.ts` 에서 더하는 경우와 더하지 않는 경우(같은 워크트리·브랜치, 리뷰, 앞 PR 없음·머지됨, 옛 단계 항목, 단계 더하기 실패)를 확인했다 |
-| REQ4 | 보드 맞추기·머지 마무리·릴리스 확인이 PR 마다 자기 묶음을 끝낸다. `board-sync.spec.ts`, `finish-pr.spec.ts`, `board-release.spec.ts`, `lib-board.spec.ts` 에서 뒤 PR 만 머지, 앞 PR 이 나중에 머지돼 done, 같은 틱 두 머지의 한 건 반영, 상태를 읽지 못한 PR, 배포 단계, 줄로 PR 잇기를 확인했다 |
+| REQ4 | 보드 맞추기·머지 마무리·릴리스 확인이 PR 마다 자기 묶음을 끝낸다. `board-sync.spec.ts`, `finish-pr.spec.ts`, `board-release.spec.ts`, `lib-board.spec.ts` 에서 뒤 PR 만 머지, 앞 PR 이 나중에 머지돼 done, 같은 틱 두 머지의 한 건 반영, 상태를 읽지 못한 PR, 배포 단계, 줄로 PR 연결을 확인했다 |
 | REQ6, REQ7 | 창이 작업 중·끝남·끊김 줄을 그린다. `live.test.ts`, `pane.test.ts` 에서 줄 만들기, 줄 글, 접힌·펼친 보기, 완료 항목, 「worker 없음」 감추기, 옛 항목 보존을 확인했다 |
 | REQ8 | 창 동작 문서, orch 보드 문서, 데이터 스키마와 변경 이력 조각을 설계와 대조했다 |
 
@@ -76,7 +76,7 @@ worker 줄의 열쇠, 대표 칸, 역할, 끝남과 새 항목 요청을 스펙�
 2026-11-14 에 저장소의 실제 보드를 세션 임시 폴더로 복사하고, 임시 git 저장소와 별도 `ORCH_DIR`, 가짜 gh 로 실행했다. 원본 보드는 읽기만 했다.
 
 - 구현 PR(7)이 열린 항목에 같은 업무 번호의 후속 지시서를 새 브랜치로 `registerBoard` 에 넘기자 단계가 둘 늘고(`3. PR (wb)`, `4. 머지 (wb)`) 후속 줄에 `stages` 가 적혔다
-- 후속 PR(9)이 열리자 보드 맞추기가 그 PR 을 줄과 항목의 `pr`(`7, 9`)에 잇고 3번 단계만 끝냈다
+- 후속 PR(9)이 열리자 보드 맞추기가 그 PR 을 줄과 항목의 `pr`(`7, 9`)에 연결하고 3번 단계만 끝냈다
 - 후속 PR 만 머지되자 3·4번만 끝나고 항목은 doing, `pr` 은 7, `merged-pr` 은 9 였다
 - 구현 PR 도 머지되자 1·2번이 끝나고 항목이 done 이 됐다
 - 실제 Orca dispatch 수명과 창의 실제 모양은 코디네이터의 인수 검증에 남긴다
@@ -103,12 +103,12 @@ phase 마다 계획의 검증 명령을 돌려 통과했다. `claude plugin test
 [코드 리뷰 5894110727](https://github.com/jon890/fos-skills/pull/491#pullrequestreview-5894110727)의 차단 2건을 고쳤다.
 
 - 릴리스 확인(`board-release`)이 `pr` 에 반영하지 않은 다른 PR(열린 후속 PR 등)이 남은 항목은, 남은 PR 이 모두 이번 릴리스에 들기 전에는 끝내지 않는다. `--release` 와 `--pr` 두 경로의 회귀 테스트를 더했다
-- 머지 마무리(`finish-pr`)가 줄의 브랜치로 찾은 항목은 먼저 그 PR 을 줄과 `pr` 에 잇고 그 줄의 묶음 단계로 끝낸다. 실제 보드 명령으로 후속 줄과 구현 줄 두 경우를 확인했다
+- 머지 마무리(`finish-pr`)가 줄의 브랜치로 찾은 항목은 먼저 그 PR 을 줄과 `pr` 에 연결하고 그 줄의 묶음 단계로 끝낸다. 실제 보드 명령으로 후속 줄과 구현 줄 두 경우를 확인했다
 
 [재확인 리뷰 5894432804](https://github.com/jon890/fos-skills/pull/491#pullrequestreview-5894432804)의 차단 2건도 고쳤다.
 
-- 대표 브랜치로 찾은 항목도 같은 브랜치의 후속 줄이 있으면 그 줄을 `findBoardItems` 결과의 `rows` 에 담아, 머지 마무리가 PR 을 줄에 잇고 그 줄의 묶음으로 끝낸다
-- 줄에 PR 을 잇지 못하면 항목의 단계와 `merged-pr` 을 건드리지 않고 실패로 끝낸다. 줄을 먼저 채우고 그다음 항목의 pr 에 더한다. 명령 실패를 주입한 테스트로 확인했다
+- 대표 브랜치로 찾은 항목도 같은 브랜치의 후속 줄이 있으면 그 줄을 `findBoardItems` 결과의 `rows` 에 담아, 머지 마무리가 PR 을 줄에 연결하고 그 줄의 묶음으로 끝낸다
+- 줄에 PR 을 연결하지 못하면 항목의 단계와 `merged-pr` 을 건드리지 않고 실패로 끝낸다. 줄을 먼저 채우고 그다음 항목의 pr 에 더한다. 명령 실패를 주입한 테스트로 확인했다
 
 [두 번째 반영 확인 리뷰 5894674972](https://github.com/jon890/fos-skills/pull/491#pullrequestreview-5894674972)의 차단 1건을 사용자 결정(2026-11-13)대로 고쳤다.
 

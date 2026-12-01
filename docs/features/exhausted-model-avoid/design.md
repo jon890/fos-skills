@@ -17,7 +17,7 @@
 | REQ7 | Orca 에서 새 worker 가 쓸 계정을 읽는다. 경로가 공유돼 있으면 사용량을 남긴 계정도 확인한다 |
 | REQ8 | `후보 밖:` 선택도 실행 인자와 대조한 뒤 같은 한도 규칙을 적용한다 |
 | REQ9 | `routing.usage_boost` 가 남아 있으면 값에 상관없이 삭제 안내를 한 줄 낸다 |
-| REQ10 | 새 launch 와 `--task` 재시도, relaunch 의 시작 전 검사에서 호출한다. 같은 세션을 잇는 resume 과 `--terminal` 은 건너뛴다 |
+| REQ10 | 새 launch 와 `--task` 재시도, relaunch 의 시작 전 검사에서 호출한다. 같은 세션을 이어 쓰는 resume 과 `--terminal` 은 건너뛴다 |
 
 ## 책임과 경계
 

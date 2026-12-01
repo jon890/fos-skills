@@ -39,7 +39,7 @@ metadata:
 `FEEDBACK-OPEN-DELEGATED <개수> reviewer=<담당>` 이면 지정한 담당이 판정한다. 코디네이터는 [`references/feedback-review.md`](references/feedback-review.md#주기) 에 따라 `orch request send` 로 들어온 반영 요청을 PR 로 처리한다. core 스킬에 반영한 뒤에는 `orch feedback notify` 로 알린다.
 `FEEDBACK-NOTICE` 는 이 저장소에 온 반영·기각 결과다. doctor 가 이 줄을 보인 뒤 후보 파일을 휴지통으로 옮긴다.
 `STUDY-OPEN <개수> <폴더>` 는 글로 쓰지도 빼지도 않은 공부 후보가 있다는 뜻이다. 「고를 공부 후보 <개수>개가 <폴더> 에 있다」 로 알리기만 하고 고르라고 재촉하지 않는다.
-사용자 질문이나 결정에서 일반 기술 개념이 판단을 바꿨으면(뜻을 물은 경우 포함) 그 자리에서 공부 후보로 적는다. 아무 주제나 적지 않고 네 기준을 모두 채운 것만 적는다. 기준, 적는 법, 사용자가 고른 후보를 글로 잇는 법은 [`references/study-candidates.md`](references/study-candidates.md) 를 따른다.
+사용자 질문이나 결정에서 일반 기술 개념이 판단을 바꿨으면(뜻을 물은 경우 포함) 그 자리에서 공부 후보로 적는다. 아무 주제나 적지 않고 네 기준을 모두 채운 것만 적는다. 기준, 적는 법, 사용자가 고른 후보를 글 쓰기로 넘기는 법은 [`references/study-candidates.md`](references/study-candidates.md) 를 따른다.
 `PLUGIN-PATH-MISSING <플러그인> <scope> <경로>` 는 설치 기록이 가리키는 폴더가 없어 그 플러그인이 로드되지 않았다는 뜻이다. 이 스킬이 로드됐어도 다른 플러그인의 스킬과 명령이 빠져 있을 수 있으니 다음 줄들의 안내를 사용자에게 보인다. doctor 는 설치 기록을 고치지 않는다.
 `ORCA-SHAPE worker-list <키>` 는 Orca 출력 형식이 바뀌어 orch 가 읽는 키가 없다는 뜻이다. worker 판정과 정리가 빈 값으로 엇나가므로 orch 를 갱신하고, 최신에도 나오면 사용자에게 알린다.
 

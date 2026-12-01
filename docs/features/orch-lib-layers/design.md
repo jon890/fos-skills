@@ -76,7 +76,7 @@
 | 끝난 dispatch 코드(`dispatch_inactive`, `dispatch_not_found`)나 코드 없음 | Run 메일함으로 대신 보내고 `SENT-RUN <id>` | 3 |
 | 그 밖의 코드 | 대신 보내지 않는다 | 2 |
 
-- 긴 출력(`--full`)은 첫 줄이 같은 판정 줄이고 그 뒤에 ask JSON 을 잇는다. 지금 `answer:` 의 꼴과 같다.
+- 긴 출력(`--full`)은 첫 줄이 같은 판정 줄이고 그 뒤에 ask JSON 을 붙인다. 지금 `answer:` 의 꼴과 같다.
 - stderr 마지막 줄은 다음에 할 일이다. 0 이면 「턴을 끝낸다. 답이 오면 Orca 가 깨운다. 깬 뒤 `orca orchestration check` 로 읽는다」 다.
 - 지우는 것: status 답 기다리기(`ORCH_ASK_POLL_MS`), `--max-wait` 의 다시 기다리기, 시간 초과 4 와 `TIMEOUT` 줄, `--resume`.
 - `--timeout-ms`, `--max-wait` 는 받되 쓰지 않고 stderr 에 「없어진 옵션이라 무시했다」 한 줄을 낸다(스펙 DECISION14). 값 형식 검사도 하지 않는다. 이미 도는 worker 를 사용법 오류로 멈추지 않으려는 것이다.

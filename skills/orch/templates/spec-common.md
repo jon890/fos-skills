@@ -178,5 +178,5 @@
 
 ## 공부 후보 보고
 
-<!-- 이 절은 지우지 않는다. 빠지면 spec-lint 가 공통 경고를 낸다. 기준과 글로 잇는 법은 skills/orch/references/study-candidates.md 가 소유한다. -->
+<!-- 이 절은 지우지 않는다. 빠지면 spec-lint 가 공통 경고를 낸다. 기준과 글 쓰기로 넘기는 법은 skills/orch/references/study-candidates.md 가 소유한다. -->
 - 판단을 바꾼 일반 기술 개념은 `orch study add` 로 기록하고, `worker_done` 에 후보 수와 slug 또는 「공부 후보 없음」을 적는다. <!-- orch-rule: study-candidates -->

@@ -10,7 +10,7 @@ Claude worker 는 시작과 후속 지시를 보낼 때 지시서와 지시서�
 
 **묶인 run 이 없으면(`run-current` 가 비었으면) 먼저 만든다.** 문법은 `orca orchestration run-create --help` 가 소유한다.
 `worker-start --spec` 도 묶인 run 이 없으면 하나 만들지만, Task 그래프를 쓰거나 새 목표로 시작하려면 `run-create` 로 직접 만든다. 만들면 코디네이터가 그 run 에 묶인다.
-`run-create` 는 만든 run 에 바로 묶으므로 `run-use` 를 잇지 않는다. 출력의 run id 로 상주 루프를 그 run 의 코디네이터 세션에서 띄운다.
+`run-create` 는 만든 run 에 바로 묶으므로 `run-use` 를 이어서 부르지 않는다. 출력의 run id 로 상주 루프를 그 run 의 코디네이터 세션에서 띄운다.
 
 ```bash
 orca orchestration run-create --objective "<이번 목표 한 문장>"
@@ -233,7 +233,7 @@ orch worker adopt --apply "$TERMINAL"
 ## 한도나 재부팅으로 멈춘 worker 이어 가기
 
 사용 한도나 재부팅으로 멈춘 worker 는 새 worker 를 띄우기 전에 같은 세션을 이어 간다.
-`orch worker resume` 은 같은 워크트리에 새 터미널을 열고 앞 세션을 `claude --resume` / `codex resume` 으로 다시 열어 같은 Task 에 잇는다.
+`orch worker resume` 은 같은 워크트리에 새 터미널을 열고 앞 세션을 `claude --resume` / `codex resume` 으로 다시 열어 같은 Task 에 연결한다.
 새 worker 는 앞 대화를 그대로 이어 가므로 재개 절을 쓰지 않는다. 지시서의 `worker 선택:` 도 바꾸지 않는다.
 
 ```bash
@@ -243,7 +243,7 @@ orch worker resume --dispatch "$DISPATCH_ID"
 - 대상은 `orch worker adopt` 의 `LIMITED`, `RESTART` 줄과, 앞 실행이 정리한 뒤 실패해 `abandoned` 로 남은 그 Task 의 마지막 dispatch 다. 터미널이 열린 `failed`, `abandoned` dispatch 와 정상 작업 중인 worker 는 거부한다.
 - 한도라면 먼저 사용자에게 계정 전환을 요청하고, 바꾼 뒤 부른다. Claude 는 `projects` 를 공유하는 프로필끼리면 계정을 바꿔도 이어지고, Codex 는 같은 계정에서만 이어진다([`agent-selection.md`](agent-selection.md) 「사용 한도에 걸렸을 때」).
 - 명령은 세션을 찾은 뒤에야 옛 dispatch 를 abandon 하고 옛 터미널을 닫는다. 기록을 찾지 못하면 옛 worker 를 건드리지 않고 끝난다.
-- 찾기와 에이전트 준비의 시한이 기본 100초이고, 그 뒤 같은 Task 에 잇는 호출이 붙는다. 대개 2분 안에 끝나지만 넘길 수 있으니 Bash 도구의 `timeout` 을 300000 으로 주고 전경으로 부른다. 중간에 끊겨도 잠금이 같은 세션의 두 번째 실행을 막는다.
+- 찾기와 에이전트 준비의 시한이 기본 100초이고, 그 뒤 같은 Task 에 연결하는 호출이 붙는다. 대개 2분 안에 끝나지만 넘길 수 있으니 Bash 도구의 `timeout` 을 300000 으로 주고 전경으로 부른다. 중간에 끊겨도 잠금이 같은 세션의 두 번째 실행을 막는다.
 - 출력 줄과 단계별 종료 코드, `NEXT` 의 원본은 `scripts/worker/resume-worker.ts` 머리 주석이다. `RESUME-FAIL` 이 나면 같은 출력의 `NEXT` 를 따른다.
 - `RESUME-FAIL link` 뒤에는 `NEXT` 의 `orch worker launch ... -- --terminal` 한 줄만 부르고 같은 명령을 다시 부르지 않는다. 남은 터미널에 이미 resume 한 에이전트가 붙어 있어, 같은 명령은 한 세션에 두 번째 프로세스를 띄우려다 잠금으로 거부된다.
 - link 실패의 `NEXT` 는 선택 검사와 이력 기록을 받는 launch 명령이다. resume 내부의 연결 호출은 그대로다. 지시서 기록이 없어 `<지시서 경로>` 가 나오면 실제 경로로 채운다.
