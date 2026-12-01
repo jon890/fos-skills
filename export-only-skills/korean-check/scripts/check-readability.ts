@@ -130,12 +130,19 @@ const isRefDef = (raw: string, state: ScanState) => !state.inComment && !state.s
 // 정의 줄의 이름과 줄 번호를 모은다. 본문 검사와 같게 frontmatter, 코드 블록, HTML 주석 안은 건너뛴다.
 // 정의 줄은 주소와 제목을 훑지 않는다. 제목 안의 `<!--` 가 주석을 열지 않게 한다.
 // 정의는 진행 중인 문단을 끊지 못한다(CommonMark). 문서 처음, 빈 줄, 앞 정의 줄 뒤에서만 정의로 본다
+// HTML 블록. pre, script, style, textarea 는 닫는 태그까지, 나머지 태그로 시작한 블록은 빈 줄까지 이어진다(CommonMark).
+// 블록 안의 줄은 HTML 원문이라 정의가 아니다. 넓게 잡으면 정의를 덜 모아 더 검사하는 쪽으로 틀린다
+const RAW_BLOCK = /^ {0,3}<(pre|script|style|textarea)(?:\s|>|$)/i
+const HTML_BLOCK = /^ {0,3}<\/?[A-Za-z]/
+
 function linkRefs(lines: string[]): { refs: Set<string>; defs: Set<number> } {
   const refs = new Set<string>()
   const defs = new Set<number>()
   const state: ScanState = { inComment: false, span: '' }
   let inFront = false
   let inFence = false
+  let rawEnd = '' // 닫는 태그를 기다리는 HTML 블록
+  let inHtml = false // 빈 줄에서 끝나는 HTML 블록
   lines.forEach((raw, index) => {
     const stripped = pyStrip(raw)
     if (stripped === '---' && (index === 0 || inFront)) {
@@ -143,11 +150,32 @@ function linkRefs(lines: string[]): { refs: Set<string>; defs: Set<number> } {
       return
     }
     if (inFront) return
-    if (stripped.startsWith('```') && !state.inComment) {
+    if (stripped.startsWith('```') && !state.inComment && !rawEnd && !inHtml) {
       inFence = !inFence
       return
     }
     if (inFence) return
+    // HTML 블록 줄도 주석 상태는 본문 검사와 같게 따라간다
+    const skip = () => void outsideComments(lines, index, state)
+    if (rawEnd) {
+      if (raw.toLowerCase().includes(rawEnd)) rawEnd = ''
+      return skip()
+    }
+    if (inHtml) {
+      if (!stripped) inHtml = false
+      return skip()
+    }
+    if (!state.inComment && !state.span) {
+      const block = RAW_BLOCK.exec(raw)
+      if (block) {
+        if (!raw.toLowerCase().includes(`</${block[1].toLowerCase()}>`)) rawEnd = `</${block[1].toLowerCase()}>`
+        return skip()
+      }
+      if (HTML_BLOCK.test(raw)) {
+        inHtml = true
+        return skip()
+      }
+    }
     const opens = index === 0 || !pyStrip(lines[index - 1]) || defs.has(index - 1)
     if (opens && isRefDef(raw, state)) {
       refs.add(refLabel(REF_DEF.exec(raw)![1]))
