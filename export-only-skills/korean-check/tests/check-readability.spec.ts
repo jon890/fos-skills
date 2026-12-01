@@ -259,6 +259,10 @@ describe('QUOTE, DOT', () => {
     assert.equal(read(['--text', '\\[「설정」] 를 본다.\n\n[「설정」]: https://example.com']).code, 1)
     assertCaught('\\[「설정」](https://example.com) 를 본다.\n', 'QUOTE')
   })
+  test('문단에 이어진 정의 줄은 참조 정의가 아니다', () => {
+    assert.equal(read(['--text', '[「설정」] 를 본다.\n\n일반 본문이다.\n[「설정」]: https://example.com']).code, 1)
+    assert.equal(read(['--text', '[「설정」] 를 본다.\n\n[a]: https://a.example\n[「설정」]: https://example.com']).code, 0)
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')

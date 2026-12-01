@@ -115,10 +115,12 @@ const refLabel = (label: string) => label.trim().replace(/\s+/g, ' ').toLowerCas
 // 본문의 정의 줄인지 본다. 주석이나 줄을 넘는 코드 스팬 안이면 정의가 아니다
 const isRefDef = (raw: string, state: ScanState) => !state.inComment && !state.span && REF_DEF.test(raw)
 
-// 정의 줄의 이름을 모은다. 본문 검사와 같게 frontmatter, 코드 블록, HTML 주석 안은 건너뛴다.
-// 정의 줄은 주소와 제목을 훑지 않는다. 제목 안의 `<!--` 가 주석을 열지 않게 한다
-function linkRefs(lines: string[]): Set<string> {
+// 정의 줄의 이름과 줄 번호를 모은다. 본문 검사와 같게 frontmatter, 코드 블록, HTML 주석 안은 건너뛴다.
+// 정의 줄은 주소와 제목을 훑지 않는다. 제목 안의 `<!--` 가 주석을 열지 않게 한다.
+// 정의는 진행 중인 문단을 끊지 못한다(CommonMark). 문서 처음, 빈 줄, 앞 정의 줄 뒤에서만 정의로 본다
+function linkRefs(lines: string[]): { refs: Set<string>; defs: Set<number> } {
   const refs = new Set<string>()
+  const defs = new Set<number>()
   const state: ScanState = { inComment: false, span: '' }
   let inFront = false
   let inFence = false
@@ -134,10 +136,13 @@ function linkRefs(lines: string[]): Set<string> {
       return
     }
     if (inFence) return
-    if (isRefDef(raw, state)) refs.add(refLabel(REF_DEF.exec(raw)![1]))
-    else outsideComments(lines, index, state)
+    const opens = index === 0 || !pyStrip(lines[index - 1]) || defs.has(index - 1)
+    if (opens && isRefDef(raw, state)) {
+      refs.add(refLabel(REF_DEF.exec(raw)![1]))
+      defs.add(index)
+    } else outsideComments(lines, index, state)
   })
-  return refs
+  return { refs, defs }
 }
 
 // 정의가 있는 참조형 링크(`[글][이름]`, `[글][]`, `[이름]`)를 지운다. 정의가 없으면 링크가 아닌 글자라 남긴다
@@ -266,7 +271,7 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
   const found: Finding[] = []
   let inFence = false
   const comment: ScanState = { inComment: false, span: '' }
-  const refs = linkRefs(lines)
+  const { refs, defs } = linkRefs(lines)
   let inFront = false
   let para: [number, string][] = [] // 물결표는 단락 단위로 세야 한다. 취소선이 단락 안에서 짝지어지기 때문이다.
 
@@ -302,7 +307,7 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
 
     // 주석 밖 글자를 원문에서 먼저 고른다. 코드 스팬을 먼저 지우면 주석 안의 백틱으로 감싼 주석 끝 표시까지 사라진다
     // 참조형 링크와 그 정의 줄은 인라인 링크처럼 기호 검사에서 뺀다
-    const visible = isRefDef(raw, comment) ? '' : stripRefLinks(stripNoise(outsideComments(lines, index, comment)), refs)
+    const visible = defs.has(index) ? '' : stripRefLinks(stripNoise(outsideComments(lines, index, comment)), refs)
 
     // 표 행은 기호만 본다. 나머지 규칙은 이미 구조화된 표에 과적용된다.
     if (stripped.startsWith('|')) {
