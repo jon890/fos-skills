@@ -27,6 +27,7 @@ export async function loadPr(stepContext: StepContext, state: StepState, n: stri
     beforeHead: null,
     judgments: 0,
     judgedBase: null,
+    hookMergedHead: null,
     ov: [],
     title: null,
     author: null,

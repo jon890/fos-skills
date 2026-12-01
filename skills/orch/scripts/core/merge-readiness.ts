@@ -80,8 +80,9 @@ export type ReadinessPolicy = {
 
 export type ReadinessAsk = {
   scope: 'light' | 'full'
-  // 루프가 사람 지시 없이 머지를 걸 때만 준다. attempted 는 이 HEAD 로 이미 걸었는지다
-  auto?: { attempted: boolean }
+  // 루프가 사람 지시 없이 머지를 걸 때만 준다. attempted 는 이 HEAD 로 이미 걸었는지다.
+  // updateLimited 는 머지 큐가 before-merge 의 base 합치기 요청 한도로 이 HEAD 를 보류했는지다(lib/hook-update-limit.ts)
+  auto?: { attempted: boolean; updateLimited?: boolean }
   only?: ConditionKind[]
   skip?: ConditionKind[]
   stopAtFirst?: boolean
@@ -179,6 +180,11 @@ export const CONDITIONS: readonly Condition[] = [
     active: (ctx) => ctx.ask.auto !== undefined,
     needs: () => [],
     judge(ctx) {
+      // 둘 다 「이 HEAD 는 다시 걸지 않는다」 다. 한도 보류는 사람이 봐야 해 그 이유를 먼저 낸다
+      if (ctx.ask.auto?.updateLimited) {
+        const text = 'base 합치기 요청 한도로 보류한 HEAD'
+        return { reasons: [reason(this, 'update-limited', text, 'attempted', text)] }
+      }
       return ctx.ask.auto?.attempted ? { reasons: [reason(this, 'attempted', '이미 건 HEAD', 'attempted', '이미 건 HEAD')] } : {}
     },
   },

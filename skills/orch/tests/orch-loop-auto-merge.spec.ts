@@ -982,3 +982,18 @@ test('지시서 없는 PR 은 본문에 근거 블록 표시가 있어도 기능
   assert.doesNotMatch(output, /trusted_bots 나 review_checks 가 필요하다/)
   await queued(1)
 })
+
+describe('before-merge 합치기 요청 한도', () => {
+  test('머지 큐가 한도로 보류한 HEAD 는 걸지 않고, 그 브랜치에 새 커밋이 push 되어 HEAD 가 다르면 다시 판정해 건다', async () => {
+    spec('specs', 'spec-a.md', ['feat-1'])
+    write(orchFile('state', 'hook-update-limit.json'), JSON.stringify({ '1': { head: HEAD_A, at: '2026-11-30T00:00:00.000Z', reason: '이유' } }))
+    github([pr(1)])
+    const output = once()
+    assert.match(output, /AUTO-MERGE-WAIT #1 base 합치기 요청 한도로 보류한 HEAD/)
+    assert.deepEqual(queueCalls(), [])
+    assert.deepEqual(events('AUTO-MERGE'), [])
+    github([pr(1, { headRefOid: HEAD_B })])
+    once()
+    assert.deepEqual(await queued(), queueArgs('1'))
+  })
+})

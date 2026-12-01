@@ -28,6 +28,9 @@
 //        보드 파일이 있으면 한 번 읽는다. 읽지 못하면 `보드를 읽지 못했다: <이유>` 로 걸지 않는다. 보류 표시를 놓친 채 걸지 않으려는 것이다.
 //        판정은 lib/merge-readiness.ts 의 checkReadiness(light, auto, stopAtFirst, skip: migration)다. 조건, 순서, 대기 문구는
 //        core/merge-readiness.ts 의 조건 표가 소유한다(ADR-037). 처음 걸린 이유의 wait 로 `AUTO-MERGE-WAIT #<PR> <wait>` 를 로그에만 쓰고 넘어간다.
+//        머지 큐가 before-merge 의 base 합치기 요청 한도로 보류한 PR(state/hook-update-limit.json, lib/hook-update-limit.ts)은 기록의 HEAD 가
+//        이번 틱의 HEAD 와 같으면 걸지 않고 `AUTO-MERGE-WAIT #<PR> base 합치기 요청 한도로 보류한 HEAD` 를 쓴다(조건 표의 attempted).
+//        큐가 합칠 때마다 HEAD 가 바뀌어 tried 만으로는 막지 못한다. 그 브랜치에 새 커밋이 push 되어 HEAD 가 다르면 다시 판정한다.
 //        이 단계가 넘기는 값(known)은 아래다. 그 밖의 값(봇 영수증)은 checkReadiness 가 읽는다.
 //        - 체크: 이번 틱의 롤업(OwnPr.rollup)을 CI 감시가 읽은 필수 체크 이름(ciNames)으로 판단한다(core/checks.ts 의 currentChecks).
 //          CI 감시의 기록(ci)은 보지 않는다. 그 PR 의 base 규칙을 읽지 못했으면 `CI 규칙을 읽지 못했다`, 이번 틱에 이름이 없으면 `CI 없음` 이다.
@@ -92,6 +95,8 @@ import type { BoardItem } from '../../lib/board.ts'
 import { orchWord, scriptPath } from '../../lib/commands.ts'
 import { ghJson } from '../../lib/gh.ts'
 import { ghTickOffline, recordGhNetworkResult } from '../../lib/gh-tick.ts'
+import { readHookUpdateLimits, updateLimited } from '../../lib/hook-update-limit.ts'
+import type { HookUpdateLimits } from '../../lib/hook-update-limit.ts'
 import { git } from '../../lib/git.ts'
 import { checkReadiness, defaultThreadsCmd, readReadinessBoard } from '../../lib/merge-readiness.ts'
 import type { PrTarget } from '../../lib/merge-readiness.ts'
@@ -273,6 +278,7 @@ async function judgeTarget(
   state: AutoMergeState,
   items: BoardItem[],
   words: PrivateWord[] = [],
+  limits: HookUpdateLimits,
 ): Promise<{ wait: string; missing?: boolean } | { error: string } | { migrations: Migration[]; basis: string }> {
   // 루프의 읽기 함수가 만든 실패 문구. checkReadiness 는 이유 문구를 비공개 낱말로 가리므로 오류 줄에는 이 원문을 쓴다
   let failure: string | null = null
@@ -320,7 +326,12 @@ async function judgeTarget(
   const target: PrTarget = { repo: ctx.repo, number: pr.number, head: pr.head, base: pr.base, branch: pr.branch, host: pr.host, slug: pr.slug, draft: pr.draft }
   const readiness = await checkReadiness(
     target,
-    { scope: 'light', auto: { attempted: Object.hasOwn(state.tried, `${pr.number}@${pr.head}`) }, stopAtFirst: true, skip: ['migration'] },
+    {
+      scope: 'light',
+      auto: { attempted: Object.hasOwn(state.tried, `${pr.number}@${pr.head}`), updateLimited: updateLimited(limits, pr.number, pr.head) },
+      stopAtFirst: true,
+      skip: ['migration'],
+    },
     {
       known: { checks, specHold: { ok: true, value: hold }, boardItems: { ok: true, value: items }, threads, holdBody, reviewRollup },
       required: names ?? [],
@@ -492,11 +503,13 @@ async function autoMergeStep(
   }
   const ready: Candidate[] = []
   const words = readPrivateWords()
+  // 머지 큐가 base 합치기 요청 한도로 보류한 HEAD(lib/hook-update-limit.ts). 루프는 읽기만 한다
+  const limits = readHookUpdateLimits(ctx.repo)
   for (const pr of mine) {
     const target = targets.get(pr.branch)
     if (!target) continue
     const hold = target.hold === null ? null : redactLine(target.hold, words, '지시서', target.text)
-    const judged = await judgeTarget(ctx, pr, hold, names?.get(pr.number), stale, state, board.value, words)
+    const judged = await judgeTarget(ctx, pr, hold, names?.get(pr.number), stale, state, board.value, words, limits)
     if ('error' in judged) {
       errors.add(judged.error)
       if (ghTickOffline()) return

@@ -1721,3 +1721,179 @@ describe('짧은 출력', () => {
     assert.equal(readFileSync(c.sweepLog, 'utf8'), 'out=')
   })
 })
+
+// before-merge 핸들러가 종료 코드 11 로 base 합치기를 요청한다(docs/features/hook-update-branch/spec.md).
+// codes 는 그 PR 의 호출마다 낼 종료 코드이고 다 쓰면 마지막 것을 되풀이한다. 11 을 낼 때는 base 가 움직인 것으로 _behind 를 1 로 둔다.
+// only 를 주면 그 PR 에만 codes 를 쓰고 다른 PR 은 0 이다. 호출마다 PR 번호를 calls 파일에 한 줄씩 적는다
+function updateHook(c: Ctx, codes: number[], opts: { only?: number; behind?: boolean } = {}): string {
+  const calls = join(c.tmp, 'before-calls.txt')
+  hook(
+    c,
+    'before-merge',
+    [
+      "import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'",
+      "const n = JSON.parse(readFileSync(0, 'utf8')).pr.number",
+      `const calls = ${JSON.stringify(calls)}`,
+      "const seen = existsSync(calls) ? readFileSync(calls, 'utf8').split('\\n').filter((x) => x === String(n)).length : 0",
+      "appendFileSync(calls, n + '\\n')",
+      `const codes = ${JSON.stringify(codes)}`,
+      `const code = ${opts.only ?? 'n'} === n ? codes[Math.min(seen, codes.length - 1)] : 0`,
+      'if (code === 11) {',
+      opts.behind === false ? '' : `  const file = ${JSON.stringify(c.stateFile)}; const state = JSON.parse(readFileSync(file, 'utf8')); state._behind = 1; writeFileSync(file, JSON.stringify(state))`,
+      "  console.log('docs 도 겹쳐 base 를 다시 합쳐야 한다')",
+      '}',
+      'process.exit(code)',
+    ].join('\n'),
+  )
+  return calls
+}
+
+function hookCalls(file: string): number {
+  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter((x) => x).length : 0
+}
+
+describe('merge_queue before-merge 의 base 합치기 요청', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
+  test('요청을 받으면 보류 없이 update-branch 하고 체크를 다시 기다린 뒤 새 HEAD 에서 다시 판정해 머지한다. 큐를 건 경로와 최신화 설정과 관계없이 같다', async (t) => {
+    const variants: string[][] = [[], ['--continue-on-hold'], ['--stop-on-hold'], ['--required', 'backend', '--require-up-to-date'], [...UP_TO_DATE_OVERLAP]]
+    for (const extra of variants) {
+      const c = setup(t)
+      if (extra.includes('overlap')) fakeOverlapUnits(c, '바로 머지', 0)
+      const calls = updateHook(c, [11, 0])
+      const r = await c.runQueue({ '1': pr({ statusCheckRollup: [check('backend')], after_update: [check('backend')] }), _behind: 0 }, [...extra, '1'])
+      const detail = `${extra.join(' ')}\n${both(r)}\n${c.log()}`
+      assert.equal(r.code, 0, detail)
+      assert.equal(c.state()['1'].state, 'MERGED', detail)
+      assert.equal(count(c.log(), 'update-branch'), 1, detail)
+      assert.equal(hookCalls(calls), 2, detail)
+      has(r.stdout, 'HOOK-UPDATE before-merge docs 도 겹쳐 base 를 다시 합쳐야 한다', detail)
+      has(r.stdout, '1 before-merge 가 base 합치기를 요청했다(1/3)', detail)
+      has(c.log(), 'pr merge 1 --merge --match-head-commit new', detail)
+      lacks(r.stdout, 'STOP 1', detail)
+    }
+  })
+
+  test('요청에 따라 합칠 때는 PR:명령 을 돌리지 않고 새 HEAD 의 before-merge 다음에 한 번 돌린다', async (t) => {
+    const c = setup(t)
+    updateHook(c, [11, 0])
+    const marker = join(c.tmp, 'pr-command.txt')
+    const r = await c.runQueue({ '1': pr({ after_update: [check('backend')] }), _behind: 0 }, [`1:echo x >> ${marker}`])
+    assert.equal(r.code, 0, both(r))
+    assert.equal(readFileSync(marker, 'utf8'), 'x\n')
+  })
+
+  test('합친 직후 새 HEAD 에 체크가 아직 없어도 멈추지 않고 붙기를 기다린다', async (t) => {
+    const c = setup(t)
+    updateHook(c, [11, 0])
+    // 필수 체크 이름이 없는 큐다. 차례 첫 확인이면 `PR 에 CI 체크가 하나도 없다` 로 멈추는 자리다
+    const r = await c.runQueue({ '1': pr({ after_update: [check('lint')], after_update_left: 10 }), _behind: 0 }, ['--stop-on-hold', '1'])
+    assert.equal(r.code, 0, `${both(r)}\n${c.log()}`)
+    lacks(r.stdout, 'CI 체크가 하나도 없다')
+    has(c.log(), 'pr merge 1 --merge --match-head-commit new')
+  })
+
+  test('합칠 때 충돌하면 지금의 충돌 처리처럼 빼고 뒤 PR 을 머지한다', async (t) => {
+    const c = setup(t)
+    updateHook(c, [11], { only: 1 })
+    const state = {
+      '1': pr({ update_fails: 'gh: merge conflict between base and head (HTTP 422)' }),
+      '2': pr({ headRefName: 'b' }),
+      _behind: 0,
+    }
+    const r = await c.runQueue(state, ['--stop-on-hold', '--sweep-arg', '--run', '--sweep-arg', 'run_q', '1', '2'])
+    assert.equal(r.code, 1, both(r))
+    has(r.stdout, 'CONFLICT 1 update-branch 가 충돌로 실패했다')
+    has(r.stdout, '1 충돌. 큐에서 빼고 다음 PR 로 간다')
+    has(r.stdout, 'QUEUE-CONFLICT 1\nQUEUE-HELD 1\n')
+    has(c.log(), 'pr merge 2 --merge')
+    lacks(c.log(), 'pr merge 1 ')
+  })
+
+  test('요청이 되풀이되면 update-branch 를 3번 한 뒤 보류하고 한도 보류 기록을 남긴다', async (t) => {
+    const c = setup(t)
+    const calls = updateHook(c, [11])
+    const p = pr({ after_update: [check('backend')], after_update_heads: ['h1', 'h2', 'h3'] })
+    const r = await c.runQueue({ '1': p, _behind: 0, _behind_after_update: 1 }, ['--stop-on-hold', '1'])
+    assert.equal(r.code, 1, `${both(r)}\n${c.log()}`)
+    assert.equal(count(c.log(), 'update-branch'), 3, c.log())
+    assert.equal(hookCalls(calls), 4)
+    assert.equal(count(r.stdout, 'HOOK-UPDATE before-merge '), 4, r.stdout)
+    has(r.stdout, 'HOOK-UPDATE-LIMIT 1 h3\n')
+    has(r.stdout, 'STOP 1 HOOK-UPDATE 한도(3번)를 넘었다: docs 도 겹쳐 base 를 다시 합쳐야 한다\n')
+    lacks(c.log(), 'pr merge')
+    const record = JSON.parse(readFileSync(join(c.tmp, '.orch', 'state', 'hook-update-limit.json'), 'utf8')) as Record<string, Json>
+    assert.equal(record['1'].head, 'h3')
+    assert.equal(record['1'].reason, 'docs 도 겹쳐 base 를 다시 합쳐야 한다')
+    // 짧은 출력에도 보류 줄과 한도 줄이 남는다
+    const d = setup(t)
+    updateHook(d, [11])
+    d.env.ORCH_OUTPUT = 'short'
+    const short = await d.runQueue({ '1': pr({ after_update: [check('backend')], after_update_heads: ['h1', 'h2', 'h3'] }), _behind: 0, _behind_after_update: 1 }, ['--stop-on-hold', '1'])
+    has(short.stdout, 'HOOK-UPDATE-LIMIT 1 h3\n')
+    has(short.stdout, 'STOP 1 HOOK-UPDATE 한도(3번)를 넘었다: docs 도 겹쳐 base 를 다시 합쳐야 한다')
+  })
+
+  test('한도 보류 기록을 쓰지 못해도 경고 한 줄만 내고 보류는 그대로 한다', async (t) => {
+    const c = setup(t)
+    updateHook(c, [11])
+    // 기록 파일 자리에 폴더를 두어 rename 이 실패하게 한다. 권한을 빼는 방식은 root 로 돌면 막히지 않는다
+    mkdirSync(join(c.tmp, '.orch', 'state', 'hook-update-limit.json'), { recursive: true })
+    const p = pr({ after_update: [check('backend')], after_update_heads: ['h1', 'h2', 'h3'] })
+    const r = await c.runQueue({ '1': p, _behind: 0, _behind_after_update: 1 }, ['--stop-on-hold', '1'])
+    assert.equal(r.code, 1, both(r))
+    assert.equal(count(r.stdout, '경고: 1 합치기 요청 한도 기록을 쓰지 못했다'), 1, r.stdout)
+    has(r.stdout, 'STOP 1 HOOK-UPDATE 한도(3번)를 넘었다')
+  })
+
+  test('base 보다 뒤처지지 않은 PR 에 요청이 오면 합치지 않고 보류한다', async (t) => {
+    const c = setup(t)
+    updateHook(c, [11], { behind: false })
+    const r = await c.runQueue({ '1': pr(), _behind: 0 }, ['1'])
+    assert.equal(r.code, 1, both(r))
+    has(r.stdout, 'STOP 1 합치기 요청을 받았지만 base(main) 보다 뒤처지지 않았다: docs 도 겹쳐 base 를 다시 합쳐야 한다')
+    lacks(c.log(), 'update-branch')
+    lacks(c.log(), 'pr merge')
+  })
+
+  test('앞지르기 시도에서 요청을 받은 PR 은 앞지르지 않고 제 차례에 다시 본다', async (t) => {
+    const c = setup(t)
+    fakeOverlapUnits(c, '갱신 필요(단위 겹침: api)', 1)
+    const calls = updateHook(c, [11, 0], { only: 2, behind: false })
+    const settled = [{ ...check('backend'), completedAt: new Date(Date.now() - 5 * 60_000).toISOString() }]
+    const first = pr({ statusCheckRollup: [check('backend')], after_update: [check('backend')] })
+    const second = pr({ headRefName: 'b', headRefOid: 'new', statusCheckRollup: settled })
+    const r = await c.runQueue({ '1': first, '2': second, _behind: 2 }, [...UP_TO_DATE_OVERLAP, '1', '2'])
+    assert.equal(r.code, 0, `${both(r)}\n${c.log()}`)
+    has(r.stdout, '2 앞지르지 않는다: 훅이 base 합치기를 요청했다')
+    const log = c.log()
+    assert.ok(log.indexOf('pr merge 1') >= 0 && log.indexOf('pr merge 1') < log.indexOf('pr merge 2'), log)
+    // 앞지르기 시도의 요청은 합치지도 세지도 않는다. 차례 PR 1 의 최신화 한 번뿐이다
+    assert.equal(count(log, 'update-branch'), 1, log)
+    assert.ok(hookCalls(calls) >= 3)
+  })
+
+  test('앞지르기를 허용한 차례에서 요청으로 합치면 미루지 않고 그 자리에서 체크를 기다린다', async (t) => {
+    const c = setup(t)
+    fakeOverlapUnits(c, '바로 머지', 0)
+    updateHook(c, [11, 0], { only: 1 })
+    const settled = [{ ...check('backend'), completedAt: new Date(Date.now() - 5 * 60_000).toISOString() }]
+    const first = pr({ statusCheckRollup: [check('backend')], after_update: [check('backend')] })
+    const second = pr({ headRefName: 'b', headRefOid: 'new', statusCheckRollup: settled })
+    const r = await c.runQueue({ '1': first, '2': second, _behind: 0 }, [...UP_TO_DATE_OVERLAP, '1', '2'])
+    assert.equal(r.code, 0, `${both(r)}\n${c.log()}`)
+    lacks(r.stdout, '먼저 머지한다')
+    const log = c.log()
+    assert.ok(log.indexOf('pr merge 1') >= 0 && log.indexOf('pr merge 1') < log.indexOf('pr merge 2'), log)
+  })
+
+  test('PR 을 머지하면 그 PR 의 한도 보류 기록을 지우고 다른 PR 의 기록은 둔다', async (t) => {
+    const c = setup(t)
+    const dir = join(c.tmp, '.orch', 'state')
+    mkdirSync(dir, { recursive: true })
+    const file = join(dir, 'hook-update-limit.json')
+    const entry = { head: 'abc', at: '2026-11-30T00:00:00.000Z', reason: '이유' }
+    writeFileSync(file, JSON.stringify({ '1': entry, '9': entry }))
+    const r = await c.runQueue({ '1': pr() }, ['1'])
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { '9': entry })
+  })
+})

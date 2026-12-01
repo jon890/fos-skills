@@ -2,19 +2,21 @@
 // update-branch 앞에서 계약 머리 자동 합치기(lib/contract-merge.ts)를 본다. config.json 의 contracts 절이 있고 같은 저장소 PR 이며
 // origin/<base> 와 합친 충돌 파일이 모두 contracts.paths 에 맞으면 로컬에서 합쳐 push 하고 update-branch 를 부르지 않는다.
 // 합치지 못하면 `CONTRACT-MERGE-FAIL` 을 로그에 쓰고 지금처럼 update-branch 를 부른다(충돌이면 Conflict 로 worker 에게 간다).
+// before-merge 핸들러의 합치기 요청(종료 코드 11)도 같은 합치기(mergeBaseOnce)를 쓴다. 횟수 한도와 보류는 mergeForHook 이 정한다.
 
 import { loadConfig } from '../../lib/config.ts'
 import { contractSettings, mergeContracts, onlyContracts } from '../../lib/contract-merge.ts'
 import { updateBranch } from '../../lib/gh.ts'
+import { recordHookUpdateLimit } from '../../lib/hook-update-limit.ts'
 import { conflicts, git as gitIn } from '../../lib/git.ts'
 import { TURN_PHASES } from '../../lib/queue-turn.ts'
 import { waitChecks } from './checks.ts'
 import type { StepContext } from './model.ts'
-import { Conflict, Deferred, NotReady, REJUDGE_LIMIT } from './model.ts'
+import { Conflict, Deferred, HOOK_UPDATE_LIMIT, NotReady, REJUDGE_LIMIT } from './model.ts'
 import type { StepState } from './model.ts'
 import { docsOnly, fetchPrRefs, needsUpdate, overlapFiles, prFiles } from './overlap.ts'
 import { api, field, turn } from './pr.ts'
-import { chomp, git, isDigits, log, nap, refuseWhenStopping, stop } from './runtime.ts'
+import { chomp, git, isDigits, log, nap, out, refuseWhenStopping, stop } from './runtime.ts'
 
 // 원격 base 의 지금 SHA. 조회하지 못하면 base 가 움직인 것으로 읽지 않고 멈춘다
 export function remoteBase(stepContext: StepContext, state: StepState): string {
@@ -62,8 +64,9 @@ export async function bringUpToDate(stepContext: StepContext, state: StepState):
   for (;;) {
     p.judgedBase = null
     turn(stepContext, state, rounds > 0 ? TURN_PHASES.updated : TURN_PHASES.checks)
-    // 차례를 처음 볼 때 체크가 하나도 없으면 기다리지 않고 멈춘다. 마지막 재판정은 HEAD 가 바뀐 PR 도 다시 보므로 새 CI 가 붙기를 기다린다
-    await waitChecks(stepContext, state, { noChecksStop: rounds === 0 && !state.rechecking })
+    // 차례를 처음 볼 때 체크가 하나도 없으면 기다리지 않고 멈춘다. 마지막 재판정은 HEAD 가 바뀐 PR 도 다시 보므로 새 CI 가 붙기를 기다린다.
+    // before-merge 의 요청으로 방금 합친 HEAD 도 새 CI 가 아직 붙지 않았을 수 있어 기다린다
+    await waitChecks(stepContext, state, { noChecksStop: rounds === 0 && !state.rechecking && p.hookMergedHead !== p.ph })
     let updateDocs = false
     if (o.updateDocs) {
       const ov = overlapFiles(stepContext, state)
@@ -100,32 +103,70 @@ export async function bringUpToDate(stepContext: StepContext, state: StepState):
       stop(`${n} base 를 ${rounds - 1}번 merge 해도 최신이 아니다. base 가 계속 움직인다`)
     }
     log(`${n} base(${p.base}) 보다 ${behind} 커밋 뒤처졌다. update-branch 후 체크를 다시 기다린다`)
-    // 차례가 온 이 PR 에만 base 를 합친다. 검사한 HEAD 를 넘겨, 그 뒤에 push 된 커밋이 있으면 GitHub 가 거부하게 한다.
-    // merge-turn 은 draft 여부를 보지 않는다
-    refuseWhenStopping(n)
-    if (!contractMerged(stepContext, state)) {
-      const updated = updateBranch(`${p.owner}/${p.repo}`, { number: Number(n), isDraft: false }, 'merge-turn', {
-        host: p.apiHost,
-        expectedHead: p.ph,
-      })
-      if (updated.code !== 0) {
-        if (/conflict/i.test(updated.stderr + updated.stdout)) throw new Conflict(`${n} update-branch 가 충돌로 실패했다`)
-        stop(`${n} update-branch 실패`)
-      }
-    }
-    // update-branch 는 비동기라 PR HEAD 가 바뀔 때까지 기다린다. 계약 합치기의 push 도 GitHub 에 보이기까지 같은 방법으로 기다린다
-    let next = ''
-    for (let i = 0; i < 12; i++) {
-      await nap(stepContext, 5)
-      next = await field(stepContext, state, n, 'headRefOid', '.headRefOid')
-      if (next && next !== p.ph) break
-    }
-    if (!next || next === p.ph) stop(`${n} update-branch 뒤 HEAD 가 바뀌지 않았다`)
-    p.ph = next
+    await mergeBaseOnce(stepContext, state)
     // 체크를 기다리는 동안 뒤 PR 을 먼저 머지할 수 있게 대기를 미룬다(머리 주석의 「앞지르기」). 바꾼 파일을 읽지 못하면 미루지 않는다
     if (state.mode === 'defer') {
       const files = prFiles(stepContext, state)
       if (files !== null) throw new Deferred(n, files)
     }
   }
+}
+
+// 차례가 온 이 PR 에 base 를 한 번 합치고 새 HEAD 를 p.ph 에 둔다. 검사한 HEAD 를 넘겨, 그 뒤에 push 된 커밋이 있으면 GitHub 가 거부하게 한다.
+// 계약 머리 자동 합치기를 먼저 보고, 아니면 update-branch 를 부른다. 충돌은 Conflict 다. merge-turn 은 draft 여부를 보지 않는다
+export async function mergeBaseOnce(stepContext: StepContext, state: StepState): Promise<void> {
+  const p = state.p
+  const n = p.n
+  refuseWhenStopping(n)
+  if (!contractMerged(stepContext, state)) {
+    const updated = updateBranch(`${p.owner}/${p.repo}`, { number: Number(n), isDraft: false }, 'merge-turn', {
+      host: p.apiHost,
+      expectedHead: p.ph,
+    })
+    if (updated.code !== 0) {
+      if (/conflict/i.test(updated.stderr + updated.stdout)) throw new Conflict(`${n} update-branch 가 충돌로 실패했다`)
+      stop(`${n} update-branch 실패`)
+    }
+  }
+  // update-branch 는 비동기라 PR HEAD 가 바뀔 때까지 기다린다. 계약 합치기의 push 도 GitHub 에 보이기까지 같은 방법으로 기다린다
+  let next = ''
+  for (let i = 0; i < 12; i++) {
+    await nap(stepContext, 5)
+    next = await field(stepContext, state, n, 'headRefOid', '.headRefOid')
+    if (next && next !== p.ph) break
+  }
+  if (!next || next === p.ph) stop(`${n} update-branch 뒤 HEAD 가 바뀌지 않았다`)
+  p.ph = next
+}
+
+// before-merge 핸들러의 base 합치기 요청(종료 코드 11)을 따른다. reason 은 핸들러의 이유다.
+// 큐 설정(--require-up-to-date, --up-to-date-when, --stop-on-hold)과 관계없이 같게 동작하고, 합친 뒤 대기를 미루지 않는다.
+//   앞지르기 시도(quick)   아직 준비되지 않은 것으로 보고 제 차례에 다시 본다(NotReady)
+//   큐 실행 하나에서 그 PR 의 요청을 HOOK_UPDATE_LIMIT 번 따랐다
+//                          한도 보류 기록(lib/hook-update-limit.ts)에 지금 HEAD 를 쓰고 `HOOK-UPDATE-LIMIT <PR> <HEAD>` 를 낸 뒤 보류한다
+//   base 보다 뒤처지지 않았다  합칠 커밋이 없어 HEAD 가 바뀌지 않으므로 보류한다
+// 그 밖에는 base 를 한 번 합친다. 부르는 쪽(merge.ts 의 readyToMerge)이 체크 대기부터 다시 돌아 새 HEAD 에서 before-merge 를 다시 낸다
+export async function mergeForHook(stepContext: StepContext, state: StepState, reason: string): Promise<void> {
+  const p = state.p
+  const n = p.n
+  if (state.mode === 'quick') throw new NotReady('훅이 base 합치기를 요청했다')
+  const count = state.hookUpdates.get(n) ?? 0
+  if (count >= HOOK_UPDATE_LIMIT) {
+    try {
+      recordHookUpdateLimit(state.repoDir, Number(n), { head: p.ph, at: new Date().toISOString(), reason })
+    } catch (e) {
+      // 쓰지 못해도 보류는 그대로 한다. 루프는 지금 규칙(HEAD 가 바뀌면 다시 건다)으로 돌아간다
+      out(`경고: ${n} 합치기 요청 한도 기록을 쓰지 못했다: ${(e as Error)?.message ?? String(e)}`)
+    }
+    out(`HOOK-UPDATE-LIMIT ${n} ${p.ph}`)
+    stop(`${n} HOOK-UPDATE 한도(${HOOK_UPDATE_LIMIT}번)를 넘었다: ${reason}`)
+  }
+  const compared = api(stepContext, state, `repos/${p.owner}/${p.repo}/compare/${p.base}...${p.ph}`, '--jq', '.behind_by')
+  const behind = compared.code === 0 ? chomp(compared.stdout) : ''
+  if (!isDigits(behind)) stop(`${n} base 와 비교 실패`)
+  if (behind === '0') stop(`${n} 합치기 요청을 받았지만 base(${p.base}) 보다 뒤처지지 않았다: ${reason}`)
+  state.hookUpdates.set(n, count + 1)
+  log(`${n} before-merge 가 base 합치기를 요청했다(${count + 1}/${HOOK_UPDATE_LIMIT}). base(${p.base}) 보다 ${behind} 커밋 뒤처졌다. update-branch 후 체크를 다시 기다린다`)
+  await mergeBaseOnce(stepContext, state)
+  p.hookMergedHead = p.ph
 }
