@@ -52,8 +52,8 @@ const MARKDOWN_LINK = /!?\[([^\]\n]*)\]\([^\s)]+(?:\([^\s()]*\)[^\s)]*)*(?:\s+"[
 const URL = /\bhttps?:\/\/[^\s`<>]+/g
 const FILE_LINE = /(?<![\p{L}\p{N}_.-])[\p{L}\p{N}_.\/-]*[\p{L}\p{N}_-]\.[A-Za-z]+:[0-9]+(?![\p{N}_])/u
 const DOC_LINK = /!?\[[^\]\n]*\]\([^\s)#]+\.md(?:#[^\s)]*)?(?:\s+"[^"\n]*")?\)/g
-// 표 칸을 따로 보는 절과 작은 변경의 기술 설계 절은 절 단위 경로 검사에서 뺀다
-const TABLE_CHECKED = new Set(['요구사항과 인수 조건', '결정', '기술 설계', '설계'])
+const TABLE_CHECKED = new Set(['요구사항과 인수 조건', '결정'])
+const EMBEDDED_DESIGN_SECTIONS = new Set(['기술 설계', '설계'])
 const OUT_OF_SPEC = [
   { heading: /^지금 동작/u, hint: '결정 배경에 필요한 사실만 사용자가 보는 동작으로 결정 근거에 한 줄 쓴다' },
   { heading: /^다른 스펙의 결정 변경/u, hint: '바뀌는 다른 기능의 규칙은 결정 표나 범위에 적고, 고칠 문서는 technical-design 이 정한다' },
@@ -186,7 +186,7 @@ function checkStaleSpecDetails(found: Map<string, string>): string[] {
     const datedMeasurement = reason && [...prose.matchAll(/\b([0-9]{4}-[0-9]{2}-[0-9]{2})\s+실측/gu)]
       .some((match) => validDate(match[1]))
     const details: string[] = []
-    if (SOURCE_PATH.test(prose)) details.push('소스 경로')
+    if (SOURCE_PATH.test(prose) || FILE_LINE.test(prose)) details.push('소스 경로')
     if (SOURCE_LINE.test(prose)) details.push('줄 번호')
     if (!datedMeasurement && [...prose.matchAll(CODE_COUNT)].some((match) =>
       !QUOTA_PREFIX.test(prose.slice(0, match.index)) &&
@@ -228,8 +228,10 @@ function checkSpecBoundary(found: Map<string, string>): string[] {
       warnings.push(`경고: 「${name}」 절은 스펙에 두지 않는다. ${misplaced.hint}`)
       continue
     }
-    if (TABLE_CHECKED.has(name)) continue
-    const prose = body.replace(/<!--[\s\S]*?-->/g, '').replace(DOC_LINK, '').replace(MARKDOWN_LINK, '$1 ').replace(URL, '')
+    if (EMBEDDED_DESIGN_SECTIONS.has(name)) continue
+    const visible = body.replace(/<!--[\s\S]*?-->/g, '')
+    const content = TABLE_CHECKED.has(name) ? visible.replace(/^[ \t]*\|.*$/gm, '') : visible
+    const prose = content.replace(DOC_LINK, '').replace(MARKDOWN_LINK, '$1 ').replace(URL, '')
     const hit = FILE_LINE.exec(prose) ?? SOURCE_PATH.exec(prose)
     if (hit) warnings.push(`경고: 「${name || '머리'}」 절의 코드 경로(${pathToken(prose, hit.index)})는 코드가 바뀌면 낡는다. 사용자가 보는 동작을 적고 코드 대조는 technical-design 에 맡긴다`)
   }

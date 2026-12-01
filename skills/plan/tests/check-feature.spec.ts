@@ -69,12 +69,14 @@ test('스펙의 지금 동작 절, 고칠 문서 목록 절과 절 본문의 코
   const spec = VALID_REQ
     .replace('소유자의 작업\n', '소유자의 작업. `web/src/run/cancel.ts` 화면을 고친다\n')
     .replace('## 목표\n작업 취소\n', '## 목표\n작업 취소. `CancelService.java:42` 를 따른다\n')
+    .replace('## 요구사항과 인수 조건\n', '## 요구사항과 인수 조건\n참조는 `src/cancel` 에 있다.\n')
     .replace('## 결정\n', '## 지금 동작(2026-12-01 main)\n화면은 `web/src/run/cancel.ts` 다\n## 다른 스펙의 결정 변경\n| 문서 | 바꿀 내용 |\n| --- | --- |\n| [ADR-3](../../adr/003-cancel.md) | 지금 규칙 추가 |\n## 결정\n')
   for (const flags of [[], ['--draft']]) {
     const result = check(feature(spec), SPEC, ...flags)
     assert.equal(result.code, 0, result.stdout)
     assert.match(result.stderr, /경고: 「범위」 절의 코드 경로\(web\/src\/run\/cancel\.ts\)/)
     assert.match(result.stderr, /경고: 「목표」 절의 코드 경로\(CancelService\.java:42\)/)
+    assert.match(result.stderr, /경고: 「요구사항과 인수 조건」 절의 코드 경로\(src\/cancel\)/)
     assert.match(result.stderr, /경고: 「지금 동작\(2026-12-01 main\)」 절은 스펙에 두지 않는다/)
     assert.match(result.stderr, /경고: 「다른 스펙의 결정 변경」 절은 스펙에 두지 않는다/)
     assert.doesNotMatch(result.stderr, /「지금 동작\(2026-12-01 main\)」 절의 코드 경로/)
