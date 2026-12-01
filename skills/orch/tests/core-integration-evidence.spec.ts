@@ -129,6 +129,17 @@ describe('integrationProblems', () => {
     assert.deepEqual(integrationProblems(body(record('core', 'a'.repeat(7))), HEAD, [need('core')]).reasons, ['통합 테스트 기록의 커밋이 40자리가 아니다: core'])
   })
 
+  test('통과 접두만 맞고 꼴이 틀린 검증 절 줄은 형식 오류로 함께 알린다', () => {
+    const trailing = `- 통합 테스트 통과: core | ./gradlew :core:integrationTest | ${HEAD} (476건, 실패 0)`
+    assert.deepEqual(integrationProblems(body(trailing), HEAD, [need('core')]).reasons, [
+      '통합 테스트 기록 없음: core (./gradlew :core:integrationTest)',
+      `통합 테스트 기록 형식이 틀렸다: ${trailing}`,
+    ])
+    // 맞는 기록이 따로 있으면 막지 않고, 검증 절 밖의 틀린 줄은 보지 않는다
+    assert.deepEqual(integrationProblems(body(record('core'), trailing), HEAD, [need('core')]).reasons, [])
+    assert.deepEqual(integrationProblems(`${trailing}\n${body()}`, HEAD, [need('core')]).reasons, ['통합 테스트 기록 없음: core (./gradlew :core:integrationTest)'])
+  })
+
   test('한 모듈에 규칙이 둘이면 명령마다 기록이 필요하다', () => {
     const two = integrationRules({ queue: { integration_tests: [RULE, { paths: 'modules/<모듈>/src/main/**', command: 'make it-<모듈>' }] } })
     const needs = integrationNeeds(['modules/core/src/main/A.kt'], two)

@@ -19,9 +19,11 @@
 //   모듈과 명령이 같은 기록 중 커밋이 head 이거나 accept 가 받아들이면 통과
 //   기록의 커밋이 모두 40자리가 아니면 `통합 테스트 기록의 커밋이 40자리가 아니다: <모듈>`
 //   기록은 있는데 그 커밋이 아니면 `통합 테스트 기록이 head 가 아니다: <모듈>`
-//   기록이 없으면 `통합 테스트 기록 없음: <모듈> (<명령>)`
+//   기록이 없으면 `통합 테스트 기록 없음: <모듈> (<명령>)`. 검증 절에 `통합 테스트 통과:` 로 시작하지만 꼴이 틀린 줄이 있으면
+//     그 줄마다 `통합 테스트 기록 형식이 틀렸다: <줄>` 을 함께 낸다(줄 끝에 설명을 붙인 경우가 흔하다)
 //   맞는 기록이 「검증」 절 밖에만 있으면 `통합 테스트 기록이 검증 절 밖에 있다: <모듈> (<명령>)`
-// accept 는 기록 커밋 뒤의 예외(base 만 합친 merge, 계획 폴더 삭제. lib/feature-evidence.ts 의 acceptsVerifiedCommit)를 받는다.
+// accept 는 기록 커밋 뒤의 예외(base 만 합친 merge, 계획 폴더 삭제, 규칙의 paths 밖만 바꾼 커밋.
+//   lib/feature-evidence.ts 의 acceptsVerifiedCommit)를 받는다.
 
 import { ConfigError, QUEUE_KEYS, section } from './config.ts'
 import type { Config } from './config.ts'
@@ -127,8 +129,12 @@ const LIST = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\[[ xX]\]\s+)?/
 // 칸 양끝의 백틱을 벗긴다
 const cell = (text: string): string => text.trim().replace(/^`+|`+$/g, '').trim()
 
-// 본문의 생략 줄과 검증 절의 통과 기록
-function evidenceLines(body: string): { skips: Map<string, string>; records: { module: string; command: string; commit: string; inside: boolean }[] } {
+// 본문의 생략 줄, 검증 절의 통과 기록, 검증 절에서 통과 접두만 맞고 꼴이 틀린 줄
+function evidenceLines(body: string): {
+  skips: Map<string, string>
+  records: { module: string; command: string; commit: string; inside: boolean }[]
+  malformed: string[]
+} {
   const lines = plainLines(body)
   const skips = new Map<string, string>()
   for (const line of lines) {
@@ -136,11 +142,15 @@ function evidenceLines(body: string): { skips: Map<string, string>; records: { m
     const reason = m?.[2]?.trim()
     if (m && reason && !skips.has(cell(m[1]))) skips.set(cell(m[1]), reason)
   }
+  const malformed: string[] = []
   const records = verificationLines(lines).flatMap(({ line, inside }) => {
     const m = new RegExp(`${LIST.source}통합 테스트 통과:\\s*(\\S+)\\s*\\|\\s*(.+?)\\s*\\|\\s*(\\S+)\\s*$`).exec(line)
-    return m ? [{ module: cell(m[1]), command: cell(m[2]), commit: cell(m[3]).toLowerCase(), inside }] : []
+    if (m) return [{ module: cell(m[1]), command: cell(m[2]), commit: cell(m[3]).toLowerCase(), inside }]
+    // 줄 끝에 설명을 붙이는 식으로 꼴만 틀린 기록을 「기록 없음」 과 따로 알린다
+    if (inside && new RegExp(`${LIST.source}통합 테스트 통과:`).test(line)) malformed.push(line.trim())
+    return []
   })
-  return { skips, records }
+  return { skips, records, malformed }
 }
 
 const FULL_COMMIT = /^[0-9a-f]{40}$/
@@ -165,7 +175,7 @@ export function integrationProblems(
   needs: readonly IntegrationNeed[],
   accept: (commit: string) => boolean = () => false,
 ): { reasons: string[]; notes: string[] } {
-  const { skips, records } = evidenceLines(body)
+  const { skips, records, malformed } = evidenceLines(body)
   const reasons: string[] = []
   const notes: string[] = []
   const noted = new Set<string>()
@@ -187,7 +197,10 @@ export function integrationProblems(
     const mine = matching.filter((r) => r.inside)
     if (mine.some((r) => passes(r.commit))) continue
     if (mine.length === 0 && matching.length > 0) reasons.push(`통합 테스트 기록이 검증 절 밖에 있다: ${need.module} (${need.command})`)
-    else if (mine.length === 0) reasons.push(`통합 테스트 기록 없음: ${need.module} (${need.command})`)
+    else if (mine.length === 0) {
+      reasons.push(`통합 테스트 기록 없음: ${need.module} (${need.command})`)
+      for (const line of malformed) reasons.push(`통합 테스트 기록 형식이 틀렸다: ${line}`)
+    }
     else if (mine.every((r) => !/^[0-9a-f]{40}$/.test(r.commit))) reasons.push(`통합 테스트 기록의 커밋이 40자리가 아니다: ${need.module}`)
     else reasons.push(`통합 테스트 기록이 head 가 아니다: ${need.module}`)
   }
