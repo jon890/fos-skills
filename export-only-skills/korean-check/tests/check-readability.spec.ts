@@ -199,6 +199,11 @@ describe('QUOTE, DOT', () => {
     assertPassed('예제는 `` 「설정」 설계·구현 ` `` 이다.\n')
     assert.equal(read(['--text', '예제는 `` 「설정」 설계·구현 ` `` 이다.']).code, 0)
   })
+  test('링크 제목 안의 <!-- 는 주석 시작이 아니다', () => {
+    const done = on('[안내](https://example.com "메모 <!--")\n\n본문 「설정」 설계·구현\n')
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `${done.path}:3  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:3  실패 [DOT] ${MSG.DOT}\n`)
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')

@@ -94,11 +94,12 @@ function checkSymbols(path: string, n: number, line: string, found: Finding[], w
   for (const { code, pattern, message } of SYMBOLS) if (pattern.test(text)) found.push({ path, line: n, code, message, ...(warnOnly ? { warn: true } : {}) })
 }
 
-// 코드 스팬 하나를 찾는다. 모양은 CODE_SPAN 과 같다
+// 코드 스팬과 마크다운 링크 하나를 찾는다. 모양은 CODE_SPAN, MD_LINK 와 같다
 const SPAN_RUN = new RegExp(CODE_SPAN.source)
+const LINK_ONE = new RegExp(MD_LINK.source)
 
 // HTML 주석 밖의 글자만 남긴다. 주석이 줄을 넘어가면 상태를 다음 줄로 넘긴다.
-// 주석 밖의 코드 스팬은 그대로 두고 그 안의 `<!--` 와 이스케이프한 `\<!--` 는 주석 시작으로 보지 않는다.
+// 주석 밖의 코드 스팬과 링크는 그대로 두고 그 안의 `<!--` 와 이스케이프한 `\<!--` 는 주석 시작으로 보지 않는다.
 // 주석 안의 백틱은 코드 스팬이 아니라서 그 안의 `-->` 도 주석 끝이다
 function outsideComments(line: string, state: { inComment: boolean }): string {
   let out = ''
@@ -113,10 +114,10 @@ function outsideComments(line: string, state: { inComment: boolean }): string {
     }
     const start = rest.indexOf('<!--')
     if (start < 0) return out + rest
-    const span = SPAN_RUN.exec(rest)
-    if (span && span.index < start) {
-      out += rest.slice(0, span.index + span[0].length)
-      rest = rest.slice(span.index + span[0].length)
+    const skip = [SPAN_RUN.exec(rest), LINK_ONE.exec(rest)].filter((m) => m !== null && m.index < start).sort((a, b) => a!.index - b!.index)[0]
+    if (skip) {
+      out += rest.slice(0, skip.index + skip[0].length)
+      rest = rest.slice(skip.index + skip[0].length)
       continue
     }
     // `\<!--` 는 이스케이프한 글자라 화면에 보이는 본문이다. 앞의 역슬래시가 홀수 개일 때만 이스케이프다
