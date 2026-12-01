@@ -391,6 +391,11 @@ describe('QUOTE, DOT', () => {
       assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`, text)
     }
   })
+  test('코드 스팬을 품은 링크도 제목의 백틱을 본문과 짝짓지 않는다', () => {
+    const done = read(['--text', '[안내 `코드`](https://example.com "메모 `") 본문 「설정」 설계·구현 `'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')

@@ -106,6 +106,8 @@ export const CODE_MARK = ' \0 '
 // 코드 스팬과 마크다운 링크 하나를 찾는다. 모양은 CODE_SPAN, MD_LINK 와 같다
 const SPAN_RUN = new RegExp(CODE_SPAN.source)
 const LINK_ONE = new RegExp(MD_LINK.source)
+// 링크 글의 백틱이 모두 글 안에서 닫히는 코드 스팬이면 링크로 인정한다. 글 밖으로 이어지는 백틱이 있으면 코드 스팬이 먼저 묶일 수 있다
+const linkTextClosed = (m: RegExpExecArray) => !m[0].slice(0, m[0].indexOf('](')).replace(CODE_SPAN, ' ').includes('`')
 const BACKTICKS = /(?<!`)`+(?!`)/
 // 한 줄 안에서 닫힌 대괄호 묶음. 참조형 링크의 글과 식별자 안의 `<!--` 는 주석이 아니다.
 // 링크가 아닌 대괄호라도 주석으로 보지 않으면 그 글자를 더 검사하는 쪽으로 틀린다
@@ -234,9 +236,9 @@ function outsideComments(lines: string[], index: number, state: ScanState): stri
     const comment = rest.indexOf('<!--')
     // 백틱을 품은 링크와 대괄호는 건너뛰지 않는다. 그 안에서 시작한 코드 스팬이 묶음 밖까지 이어질 수 있어 백틱 판정을 먼저 한다
     // 링크는 글 부분만 본다. 제목 안의 백틱은 코드 스팬이 아니다
-    const plain = (m: RegExpExecArray | null, end = m?.[0].length) => (m && !m[0].slice(0, end).includes('`') ? m : null)
+    const plain = (m: RegExpExecArray | null) => (m && !m[0].includes('`') ? m : null)
     const linkMatch = LINK_ONE.exec(rest)
-    const link = plain(linkMatch, linkMatch?.[0].indexOf(']('))
+    const link = linkMatch && linkTextClosed(linkMatch) ? linkMatch : null
     const tag = HTML_TAG.exec(rest)
     const bracket = plain(BRACKET.exec(rest))
     const tick = BACKTICKS.exec(rest)
@@ -337,7 +339,7 @@ function stripNoise(line: string, mark = ' '): string {
   while (rest) {
     const span = SPAN_RUN.exec(rest)
     const found = LINK_ONE.exec(rest)
-    const link = found && !found[0].slice(0, found[0].indexOf('](')).includes('`') ? found : null
+    const link = found && linkTextClosed(found) ? found : null
     const first = [span, link].filter((m) => m !== null).sort((a, b) => a!.index - b!.index)[0]
     if (!first) break
     out += rest.slice(0, first.index) + mark
