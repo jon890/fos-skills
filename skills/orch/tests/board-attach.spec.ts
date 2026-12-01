@@ -365,3 +365,24 @@ test('id 없는 기능 지시서는 같은 기능 폴더의 항목에 붙고, �
   assert.equal(a.workers[0].worktree, 'design-a')
   assert.deepEqual(a.details[0], { text: '1. 기능 technical-design', done: false })
 })
+
+test('요청 항목에는 첫 작업 지시서에 맞는 단계만 추가하고 재시도할 때 중복하지 않는다', () => {
+  const request = { id: 'req-repo-1', status: 'wait', 'request-from': 'sender', details: ['요청 기록'] }
+  const head = '보드 항목 id: req-repo-1'
+  board(request)
+  const prSpec = head + '\n## 보드 단계\n1. [pr] PR 열기\n2. [merge] 머지 확인'
+  launch(prSpec)
+  launch(prSpec)
+  const pr = items()[0]
+  assert.equal(pr.status, 'doing')
+  assert.equal(pr.stages, 'pr=1,merge=2')
+  assert.deepEqual(pr.details.map((line: { text: string }) => line.text), ['요청 기록', '1. PR 열기', '2. 머지 확인'])
+
+  board(request)
+  launch(head + '\n허락: PR 은 열지 않는다.\n## 할 일\n1. 요청 확인')
+  const report = items()[0]
+  assert.equal(report.status, 'doing')
+  assert.equal(report.stages, undefined)
+  assert.deepEqual(report.details.map((line: { text: string }) => line.text), ['요청 기록', '1. 요청 확인'])
+  assert.equal(report.workers[0]['todo-steps'], '1=1')
+})
