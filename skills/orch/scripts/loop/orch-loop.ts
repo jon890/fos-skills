@@ -231,7 +231,8 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
       process.stdout.write(`${JSON.stringify(partial)}\n`)
       return 0
     }
-    if (!ghTickOffline()) collect(state, await checkCi(ctx, state))
+    // 이미 읽은 PR 과 설정으로 CI 를 판정할 수 있다. 필요한 gh 조회만 실행기에서 막는다.
+    collect(state, await checkCi(ctx, state))
     if (!ghTickOffline()) collect(state, await notifyMerged(ctx, state))
     if (!ghTickOffline()) collect(state, await requestMissingBotReviews(ctx, state))
     collect(state, await checkStalls(ctx, state))
