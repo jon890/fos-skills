@@ -100,6 +100,7 @@ describe('adrSlug', () => {
 
   test('ADR 경로는 label 의 번호 뒤에 설명을 붙인 .md 다', () => {
     assert.equal(migrationPath('docs/adr', 'ADR-084', 'keep-one', 'adr'), 'docs/adr/084-keep-one.md')
+    assert.equal(migrationPath('docs/adr', 'ADR-B30', 'keep-one', 'adr'), 'docs/adr/ADR-B30-keep-one.md')
   })
 })
 
@@ -296,6 +297,23 @@ describe('choose 의 ADR', () => {
   test('센 번호가 없으면 001 이고, 네 자리 번호가 있으면 네 자리로 낸다', () => {
     assert.equal(choose(adrInput({ baseMax: null, open: [], reservations: [] })).reservation.label, 'ADR-001')
     assert.equal(choose(adrInput({ baseMax: adr('ADR-0042'), open: [], reservations: [] })).reservation.path, 'docs/adr/0043-reserve-adr-number.md')
+  })
+
+  test('기준 브랜치 형식으로 쓰고 번호는 모든 형식의 열린 PR 과 예약을 센다', () => {
+    const baseMax = adrOf('docs/adr/ADR-Ab029-x.md', { root: 'docs/adr' })
+    const got = choose(adrInput({ baseMax, open: [{ branch: 'feat-b', migrations: [adr('ADR-000031')] }], reservations: [] }))
+    assert.deepEqual(baseMax, { module: 'root', version: [29], label: 'ADR-Ab029', path: 'docs/adr/ADR-Ab029-x.md' })
+    assert.equal(got.reservation.label, 'ADR-Ab032')
+    assert.equal(got.reservation.path, 'docs/adr/ADR-Ab032-reserve-adr-number.md')
+  })
+
+  test('영역 문자가 없는 ADR- 접두사도 파일에 남기고 같은 예약을 다시 준다', () => {
+    const baseMax = adrOf('docs/adr/ADR-07-x.md', { root: 'docs/adr' })
+    const args = adrInput({ baseMax, open: [], reservations: [] })
+    const { reservation } = choose(args)
+    assert.equal(reservation.label, 'ADR-08')
+    assert.equal(reservation.path, 'docs/adr/ADR-08-reserve-adr-number.md')
+    assert.equal(choose({ ...args, reservations: [reservation] }).reused, true)
   })
 
   test('세 자리를 넘으면 그 길이를 쓴다', () => {

@@ -547,7 +547,7 @@ describe('ADR 예약', () => {
     git(['push', '-q', 'origin', 'main'])
     write(join(repo, '.orch', 'config.json'), JSON.stringify({
       migrations: { dirs: { api: 'db/api' } },
-      adr: { dirs: { root: 'docs/adr', api: 'modules/api/docs/adr/' } },
+      adr: { dirs: { root: 'docs/adr', api: 'modules/api/docs/adr/', empty: 'empty/docs/adr' } },
     }))
     github({ open: [openPr(7, 'feat-b', 'docs/adr/018-x.md', 'db/api/V3__b.sql')] })
   })
@@ -564,6 +564,32 @@ describe('ADR 예약', () => {
   test('폴더마다 번호가 따로다', () => {
     ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'a', '--branch', 'feat-a']))
     assert.equal(ok(reserve(['--kind', 'adr', '--module', 'api', '--name', 'b', '--branch', 'feat-a'])), 'RESERVED api ADR-004 modules/api/docs/adr/004-b.md\n')
+  })
+
+  test('기준 브랜치와 열린 PR 에서 접두사를 읽고 재예약 시 파일과 본문 번호를 바꾼다', () => {
+    write(join(repo, 'docs/adr/ADR-B29-base.md'), '# ADR-B29\n')
+    git(['add', 'docs/adr'])
+    git(['commit', '-q', '-m', 'prefixed adr'])
+    git(['push', '-q', 'origin', 'main'])
+    git(['checkout', '-q', '-B', 'feat-a'])
+    github({ open: [openPr(7, 'feat-b', 'docs/adr/ADR-B30-other.md')] })
+
+    const args = ['--kind', 'adr', '--module', 'root', '--name', 'a', '--branch', 'feat-a']
+    const oldPath = 'docs/adr/ADR-B31-a.md'
+    const newPath = 'docs/adr/ADR-B33-a.md'
+    assert.equal(ok(reserve(args, { cwd: repo })), `RESERVED root ADR-B31 ${oldPath}\n`)
+    assert.equal(ok(reserve(args, { cwd: repo })), `RESERVED root ADR-B31 ${oldPath} reused\n`)
+    write(join(repo, oldPath), '# ADR-B31\n\nADR-B31-a.md, ADR-B310, ADR-B29, ADR\n')
+    github({ open: [openPr(7, 'feat-b', 'docs/adr/ADR-B32-other.md'), openPr(8, 'feat-a', oldPath)] })
+
+    assert.equal(ok(reserve([...args, '--again', '--rename'], { cwd: repo })), `RESERVED root ADR-B33 ${newPath}\nRENAMED ${oldPath} ${newPath}\n`)
+    assert.equal(existsSync(join(repo, oldPath)), false)
+    assert.equal(readFileSync(join(repo, newPath), 'utf8'), '# ADR-B33\n\nADR-B33-a.md, ADR-B310, ADR-B29, ADR\n')
+    assert.deepEqual(adrReservations().map(({ version, label, path }) => [version, label, path]), [[[33], 'ADR-B33', newPath]])
+  })
+
+  test('빈 ADR 폴더는 001 부터 예약한다', () => {
+    assert.equal(ok(reserve(['--kind', 'adr', '--module', 'empty', '--name', 'a', '--branch', 'feat-a'])), 'RESERVED empty ADR-001 empty/docs/adr/001-a.md\n')
   })
 
   test('마이그레이션 예약과 ADR 예약은 서로의 번호를 세지 않는다', () => {
@@ -600,7 +626,7 @@ describe('ADR 예약', () => {
   test('adr.dirs 에 없는 모듈, --dir, adr 절이 없는 설정은 사용법 오류 2 다', () => {
     const missing = reserve(['--kind', 'adr', '--module', 'web', '--name', 'a', '--branch', 'feat-a'])
     assert.equal(missing.status, 2, missing.stdout + missing.stderr)
-    assert.match(missing.stderr, /adr\.dirs 의 폴더에 만든다. 모듈 web 이 없다. 있는 모듈: api, root/)
+    assert.match(missing.stderr, /adr\.dirs 의 폴더에 만든다. 모듈 web 이 없다. 있는 모듈: api, empty, root/)
     const dir = reserve(['--kind', 'adr', '--module', 'root', '--name', 'a', '--branch', 'feat-a', '--dir', 'docs/adr'])
     assert.equal(dir.status, 2, dir.stdout + dir.stderr)
     write(join(repo, '.orch', 'config.json'), JSON.stringify({ migrations: { dirs: { api: 'db/api' } } }))
