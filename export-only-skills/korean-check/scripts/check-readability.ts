@@ -195,8 +195,10 @@ function outsideComments(lines: string[], index: number, state: ScanState): stri
     }
     const comment = rest.indexOf('<!--')
     // 백틱을 품은 링크와 대괄호는 건너뛰지 않는다. 그 안에서 시작한 코드 스팬이 묶음 밖까지 이어질 수 있어 백틱 판정을 먼저 한다
-    const plain = (m: RegExpExecArray | null) => (m && !m[0].includes('`') ? m : null)
-    const link = plain(LINK_ONE.exec(rest))
+    // 링크는 글 부분만 본다. 제목 안의 백틱은 코드 스팬이 아니다
+    const plain = (m: RegExpExecArray | null, end = m?.[0].length) => (m && !m[0].slice(0, end).includes('`') ? m : null)
+    const linkMatch = LINK_ONE.exec(rest)
+    const link = plain(linkMatch, linkMatch?.[0].indexOf(']('))
     const tag = HTML_TAG.exec(rest)
     const bracket = plain(BRACKET.exec(rest))
     const tick = BACKTICKS.exec(rest)
