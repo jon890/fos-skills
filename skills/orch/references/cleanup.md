@@ -61,6 +61,7 @@ PR 번호는 머지할 순서대로 인자 하나씩 준다. `migrations` 설정
 orch queue stop --pid <pid>
 ```
 
+`orch queue stop` 은 다른 Run 의 PR 까지 든 큐를 끄므로 메인 Run 만 부른다. 메인이 아닌 Run 은 `NOT-MAIN` 으로 거절된다.
 `orch queue stop` 은 잠금 파일의 pid 가 지금 이 저장소의 머지 큐일 때만 SIGTERM 을 보낸다. 잠금의 시작 시각과 명령줄이 달라졌거나, `--pid` 가 잠금과 다르거나, 다른 저장소의 큐면 거절한다.
 머지 큐는 신호를 받으면 잠금, 차례 기록, 실행권을 정리하고 끝난다. 기다리던 큐(`QUEUE-WAIT`)는 그 뒤 차례를 잡는다. 확인 규칙과 출력은 `queue/queue-stop.ts` 파일 맨 위에 설명한다.
 루프에 걸지 말아야 할 PR 은 지시서나 PR 본문에 `- 머지 보류: <이유>` 줄을 두거나 보드 항목에 끝나지 않은 `머지 보류: <이유>` 줄을 둔다. 풀 때 그 줄을 지우거나 끝낸다. PR 본문의 줄은 `orch queue gate` 와 `queue merge` 도 지킨다.

@@ -1,8 +1,11 @@
-// 사용법: orch queue stop [--pid PID] [--wait SEC] [--repo DIR]
+// 사용법: orch queue stop [--pid PID] [--wait SEC] [--repo DIR] [--not-main REASON]
 //
 // 저장소 큐 잠금(<orch 루트>/state/merge-queue.lock)을 쥔 머지 큐 프로세스에 SIGTERM 을 보내 멈춘다.
 // 머지 뒤 단계에서 걸려 잠금을 쥔 채 끝나지 않는 큐(상주 루프와 doctor 의 QUEUE-STUCK, lib/queue-turn.ts 머리 주석의 「멈춘 큐 판정」)를 풀려는 것이다.
 // 머지 큐는 SIGTERM 을 받으면 진행 중인 자식을 끊고 합친 사본, 차례 기록, 잠금, 실행권을 정리한 뒤 끝난다(merge_queue.ts 머리 주석의 「신호」).
+//
+// 쓰기 경계: 다른 Run 의 PR 까지 든 저장소 큐를 끄므로 lib/main-guard.ts 의 guardWrite('queue stop') 를 먼저 부른다(ADR-035).
+//   메인이 아닌 Run 은 NOT-MAIN 으로 거절한다. 꼭 꺼야 하면 --not-main <이유> 로 우회 기록을 남기고 메인에게 알린다.
 //
 // 끄기 전 확인(하나라도 어긋나면 신호를 보내지 않는다):
 //   1. 잠금 파일에서 pid 를 읽는다. 잠금이 없거나 읽지 못하면 QUEUE-STOP-NONE 이다
@@ -29,6 +32,7 @@ import { parseArgs } from 'node:util'
 import { join } from 'node:path'
 import { expandArgs } from '../lib/args.ts'
 import { mainCheckout, repoArgProblem } from '../lib/git.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { pathOf } from '../lib/paths.ts'
 import { alive, identity } from '../lib/process.ts'
 import { queueLockOwner } from '../lib/queue-lock.ts'
@@ -36,7 +40,7 @@ import { isQueueCommand, processes, repoQueues } from '../lib/queue-process.ts'
 import { readTurns } from '../lib/queue-turn.ts'
 import { run } from '../lib/proc.ts'
 
-const USAGE = 'usage: orch queue stop [--pid PID] [--wait SEC] [--repo DIR]'
+const USAGE = 'usage: orch queue stop [--pid PID] [--wait SEC] [--repo DIR] [--not-main REASON]'
 
 function say(line: string): void {
   process.stdout.write(`${line}\n`)
@@ -76,6 +80,7 @@ export async function main(argv: string[]): Promise<number> {
     wait: { type: 'string', default: '30' },
     repo: { type: 'string' },
     help: { type: 'boolean', short: 'h' },
+    ...MAIN_GUARD_OPTIONS,
   } as const
   let values
   try {
@@ -103,6 +108,9 @@ export async function main(argv: string[]): Promise<number> {
     return 2
   }
   const repo = mainCheckout(given)
+  // 머리 주석의 「쓰기 경계」
+  const guard = guardWrite(repo, 'queue stop', values['not-main'])
+  if (guard.code !== 0) return guard.code
   const lock = join(pathOf('state', repo), 'merge-queue.lock')
 
   // 1~7. 머리 주석의 「끄기 전 확인」

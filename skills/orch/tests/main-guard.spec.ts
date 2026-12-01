@@ -223,6 +223,7 @@ test('worker·큐·정리·보드 쓰기의 실제 진입점은 부수 효과 �
     ['worker/adopt-sessions.ts', ['--repo', repo, '--apply', 'tw', '--run', 'other']],
     ['queue/merge-with-finish.ts', ['--repo', repo, '123']],
     ['queue/merge_queue.ts', ['--repo', repo, '123']],
+    ['queue/queue-stop.ts', ['--repo', repo]],
     ['queue/finish-pr.ts', ['--repo', repo, '123']],
     ['queue/notify-conflicts.ts', ['--repo', repo]],
     ['queue/reserve-migration.ts', ['--repo', repo, '--prune']],
