@@ -97,13 +97,31 @@ function checkSymbols(path: string, n: number, line: string, found: Finding[], w
 // 코드 스팬과 마크다운 링크 하나를 찾는다. 모양은 CODE_SPAN, MD_LINK 와 같다
 const SPAN_RUN = new RegExp(CODE_SPAN.source)
 const LINK_ONE = new RegExp(MD_LINK.source)
+const BACKTICKS = /(?<!`)`+(?!`)/
+// 코드 스팬이 넘지 못하는 줄. 빈 줄, 제목, 목록 항목, 표 행, 인용, 펜스는 새 블록이다
+const BLOCK_START = /^\s*(?:$|#{1,6}(?:\s|$)|[-*+]\s|\d+[.)]\s|\||>|```)/
+const HEADING = /^\s*#{1,6}(?:\s|$)/
 
-// HTML 주석 밖의 글자만 남긴다. 주석이 줄을 넘어가면 상태를 다음 줄로 넘긴다.
-// 주석 밖의 코드 스팬과 링크는 그대로 두고 그 안의 `<!--` 와 이스케이프한 `\<!--` 는 주석 시작으로 보지 않는다.
-// 주석 안의 백틱은 코드 스팬이 아니라서 그 안의 `-->` 도 주석 끝이다
-function outsideComments(line: string, state: { inComment: boolean }): string {
+export type ScanState = { inComment: boolean; span: string }
+
+// 여는 백틱 묶음이 같은 블록의 다음 줄들에서 같은 길이로 닫히는지 본다. 제목과 표 행은 한 줄짜리 블록이다
+function closesLater(lines: string[], index: number, run: string): boolean {
+  if (HEADING.test(lines[index]) || pyStrip(lines[index]).startsWith('|')) return false
+  const close = new RegExp(`(?<!\`)${run}(?!\`)`)
+  for (let j = index + 1; j < lines.length; j++) {
+    if (BLOCK_START.test(lines[j])) return false
+    if (close.test(lines[j])) return true
+  }
+  return false
+}
+
+// 기호 검사에 쓸 글자를 고른다. HTML 주석 안과 줄을 넘는 코드 스팬 안은 빼고, 상태를 다음 줄로 넘긴다.
+// 왼쪽부터 먼저 시작한 것이 이긴다. 주석 안의 백틱은 코드 스팬이 아니고, 코드 스팬과 링크 안의 `<!--` 는 주석이 아니다.
+// 한 줄 안의 코드 스팬과 링크는 그대로 두고 stripNoise 가 지운다.
+// 블록 경계가 애매하면 스팬으로 보지 않는다. 그 편이 기호를 놓치지 않고 더 잡는 쪽으로 틀린다
+function outsideComments(lines: string[], index: number, state: ScanState): string {
   let out = ''
-  let rest = line
+  let rest = lines[index]
   while (rest) {
     if (state.inComment) {
       const end = rest.indexOf('-->')
@@ -112,23 +130,46 @@ function outsideComments(line: string, state: { inComment: boolean }): string {
       state.inComment = false
       continue
     }
-    const start = rest.indexOf('<!--')
-    if (start < 0) return out + rest
-    const skip = [SPAN_RUN.exec(rest), LINK_ONE.exec(rest)].filter((m) => m !== null && m.index < start).sort((a, b) => a!.index - b!.index)[0]
-    if (skip) {
-      out += rest.slice(0, skip.index + skip[0].length)
-      rest = rest.slice(skip.index + skip[0].length)
+    if (state.span) {
+      const end = new RegExp(`(?<!\`)${state.span}(?!\`)`).exec(rest)
+      if (!end) return out
+      rest = rest.slice(end.index + end[0].length)
+      state.span = ''
+      continue
+    }
+    const comment = rest.indexOf('<!--')
+    const link = LINK_ONE.exec(rest)
+    const tick = BACKTICKS.exec(rest)
+    const first = Math.min(comment < 0 ? Infinity : comment, link?.index ?? Infinity, tick?.index ?? Infinity)
+    if (first === Infinity) return out + rest
+    if (link && link.index === first) {
+      out += rest.slice(0, first + link[0].length)
+      rest = rest.slice(first + link[0].length)
+      continue
+    }
+    if (tick && tick.index === first) {
+      const span = SPAN_RUN.exec(rest.slice(first))
+      if (span && span.index === 0) {
+        out += rest.slice(0, first + span[0].length)
+        rest = rest.slice(first + span[0].length)
+      } else if (closesLater(lines, index, tick[0])) {
+        state.span = tick[0]
+        return out + rest.slice(0, first)
+      } else {
+        out += rest.slice(0, first + tick[0].length)
+        rest = rest.slice(first + tick[0].length)
+      }
       continue
     }
     // `\<!--` 는 이스케이프한 글자라 화면에 보이는 본문이다. 앞의 역슬래시가 홀수 개일 때만 이스케이프다
-    const slashes = /\\*$/.exec(rest.slice(0, start))?.[0].length ?? 0
+    const slashes = /\\*$/.exec(rest.slice(0, first))?.[0].length ?? 0
     if (slashes % 2 === 1) {
-      out += rest.slice(0, start + 4)
-      rest = rest.slice(start + 4)
+      out += rest.slice(0, first + 4)
+      rest = rest.slice(first + 4)
       continue
     }
-    out += rest.slice(0, start)
-    rest = rest.slice(start + 4)
+    out += rest.slice(0, first)
+    rest = rest.slice(first + 4)
     // `<!-->` 와 `<!--->` 는 그 자리에서 끝나는 빈 주석이다(CommonMark)
     const empty = /^-?>/.exec(rest)
     if (empty) {
@@ -137,41 +178,6 @@ function outsideComments(line: string, state: { inComment: boolean }): string {
     }
     state.inComment = true
   }
-  return out
-}
-
-// 줄을 넘는 코드 스팬을 기호 검사용 글자에서 공백으로 가린다. 한 줄 안의 코드 스팬은 stripNoise 가 지운다.
-// 코드 스팬은 단락 안에서만 줄을 넘으므로 빈 줄, 코드 블록, frontmatter 에서 끊는다
-function maskMultilineSpans(lines: string[]): string[] {
-  const out = [...lines]
-  let inFront = false
-  let inFence = false
-  let para: number[] = []
-  const flush = () => {
-    if (para.length > 1) {
-      const joined = para.map((i) => lines[i]).join('\n')
-      const masked = joined.replace(CODE_SPAN, (m) => (m.includes('\n') ? m.replace(/[^\n]/g, ' ') : m))
-      masked.split('\n').forEach((text, k) => (out[para[k]] = text))
-    }
-    para = []
-  }
-  lines.forEach((raw, i) => {
-    const stripped = pyStrip(raw)
-    if (stripped === '---' && (i === 0 || inFront)) {
-      inFront = i === 0
-      return
-    }
-    if (inFront) return
-    if (stripped.startsWith('```')) {
-      flush()
-      inFence = !inFence
-      return
-    }
-    if (inFence) return
-    if (!stripped) flush()
-    else para.push(i)
-  })
-  flush()
   return out
 }
 
@@ -211,8 +217,7 @@ function stripNoise(line: string): string {
 export function checkLines(path: string, lines: string[], agentDoc = false): Finding[] {
   const found: Finding[] = []
   let inFence = false
-  const comment = { inComment: false }
-  const symbolLines = maskMultilineSpans(lines)
+  const comment: ScanState = { inComment: false, span: '' }
   let inFront = false
   let para: [number, string][] = [] // 물결표는 단락 단위로 세야 한다. 취소선이 단락 안에서 짝지어지기 때문이다.
 
@@ -247,7 +252,7 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
     if (inFence) return
 
     // 주석 밖 글자를 원문에서 먼저 고른다. 코드 스팬을 먼저 지우면 주석 안의 백틱으로 감싼 주석 끝 표시까지 사라진다
-    const visible = stripNoise(outsideComments(symbolLines[index], comment))
+    const visible = stripNoise(outsideComments(lines, index, comment))
 
     // 표 행은 기호만 본다. 나머지 규칙은 이미 구조화된 표에 과적용된다.
     if (stripped.startsWith('|')) {

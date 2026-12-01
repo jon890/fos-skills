@@ -211,6 +211,17 @@ describe('QUOTE, DOT', () => {
     const done = on('예제는 `코드\n\n「설정」 이다. `\n')
     assert.equal(done.stdout, `${done.path}:3  실패 [QUOTE] ${MSG.QUOTE}\n`)
   })
+  test('주석 안의 백틱과 주석 밖의 백틱을 코드 스팬으로 잇지 않는다', () => {
+    const done = on('<!--\n`메모\n-->\n본문 「설정」 설계·구현\n`\n\n추가 본문 「문서」 개발·배포\n')
+    assert.equal(done.code, 1)
+    assert.deepEqual(findingsByLine(done.stdout), findingsByLine(`${done.path}:4  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:4  실패 [DOT] ${MSG.DOT}\n${done.path}:7  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:7  실패 [DOT] ${MSG.DOT}\n`))
+  })
+  test('코드 스팬은 제목, 목록 항목 같은 블록 경계를 넘지 않는다', () => {
+    const heading = on('# 예제 `코드\n본문 「설정」 설계·구현\n` 이다.\n')
+    assert.equal(heading.stdout, `${heading.path}:2  실패 [QUOTE] ${MSG.QUOTE}\n${heading.path}:2  실패 [DOT] ${MSG.DOT}\n`)
+    const list = on('- 항목 `코드\n- 본문 「설정」\n- 끝 `\n')
+    assert.equal(list.stdout, `${list.path}:2  실패 [QUOTE] ${MSG.QUOTE}\n`)
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')
