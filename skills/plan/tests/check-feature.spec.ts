@@ -65,6 +65,29 @@ test('동작 한도와 결정 근거의 날짜가 붙은 실측 및 링크는 �
   assert.match(result.stderr, /경고: DECISION2 결정 칸의 코드 개수/)
 })
 
+test('스펙의 지금 동작 절, 고칠 문서 목록 절과 절 본문의 코드 경로는 경고만 낸다', () => {
+  const spec = VALID_REQ
+    .replace('소유자의 작업\n', '소유자의 작업. `web/src/run/cancel.ts` 화면을 고친다\n')
+    .replace('## 목표\n작업 취소\n', '## 목표\n작업 취소. `CancelService.java:42` 를 따른다\n')
+    .replace('## 결정\n', '## 지금 동작(2026-12-01 main)\n화면은 `web/src/run/cancel.ts` 다\n## 다른 스펙의 결정 변경\n| 문서 | 바꿀 내용 |\n| --- | --- |\n| [ADR-3](../../adr/003-cancel.md) | 지금 규칙 추가 |\n## 결정\n')
+  for (const flags of [[], ['--draft']]) {
+    const result = check(feature(spec), SPEC, ...flags)
+    assert.equal(result.code, 0, result.stdout)
+    assert.match(result.stderr, /경고: 「범위」 절의 코드 경로\(web\/src\/run\/cancel\.ts\)/)
+    assert.match(result.stderr, /경고: 「목표」 절의 코드 경로\(CancelService\.java:42\)/)
+    assert.match(result.stderr, /경고: 「지금 동작\(2026-12-01 main\)」 절은 스펙에 두지 않는다/)
+    assert.match(result.stderr, /경고: 「다른 스펙의 결정 변경」 절은 스펙에 두지 않는다/)
+    assert.doesNotMatch(result.stderr, /「지금 동작\(2026-12-01 main\)」 절의 코드 경로/)
+  }
+})
+
+test('다른 문서로 가는 링크, 문서 경로, 기술 설계 절의 코드 경로는 경고하지 않는다', () => {
+  const spec = VALID_REQ
+    .replace('소유자의 작업\n', '소유자의 작업. 다른 기능의 [취소 스펙](../retry/spec.md#결정)의 DECISION2 가 바뀐다. `docs/domain/job.md` 의 RULE1 을 따른다\n<!-- 예: src/run/cancel.ts -->\n')
+    .replace('## 설계\n', '## 기술 설계\n`src/cancel.ts` 의 12번째 줄과 `cancel.ts:12` 를 고친다.\n## 설계\n`src/cancel.ts` 를 고친다.\n')
+  assert.equal(check(feature(spec), SPEC).stderr, '')
+})
+
 test('도메인 규칙 변경은 확정돼야 하고 draft 는 기다릴 수 있다', () => {
   const table =
     '\n## 도메인 규칙 변경\n| 규칙 | 바꿀 내용 | 결정 상태 | 제안자 | 확정 근거 | 외부 검토 |\n| --- | --- | --- | --- | --- | --- |\n| docs/domain/jobs.md RULE1 | 분류 변경 | 확인 대기 | 기획 | 사용자 확인 예정 | 기획 확인 대기 |\n'
