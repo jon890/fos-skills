@@ -25,7 +25,7 @@ describe('help', () => {
     ['help-none', {}, {}],
     ['help-ego', { 'ego-browser': [] }, {}],
     ['help-orca', { orca: [] }, {}],
-    ['help-cmux', { cmux: [] }, { BROWSER_DRIVER: 'cmux' }],
+    ['help-cmux', { cmux: [{ args: ['browser', '--help'], stdout: '  set-input-files --selector <css>\n' }] }, { BROWSER_DRIVER: 'cmux' }],
     ['help-agent-browser', { 'agent-browser': [] }, { BROWSER_DRIVER: 'agent-browser' }],
     ['help-unknown', { orca: [] }, { BROWSER_DRIVER: 'nope' }],
   ]

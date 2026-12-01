@@ -88,7 +88,7 @@ function run(argv: string[]): number {
       const backend = backendByName(name)
       if (backend) {
         backendName = backend.name
-        const effective = effectiveCommands(backend.supported)
+        const effective = effectiveCommands(backend.commandsForHelp())
         unsupported = new Set(COMMANDS.map((c) => c.name).filter((n) => !effective.has(n)))
       }
     } catch (error) {

@@ -86,6 +86,33 @@ test('상위 폴더의 링크 뒤에 .. 가 있어도 실제 파일을 가리킨
   assert.equal(backend.calls()[0].argv.at(-1), file)
 })
 
+test('cmux 는 선택자와 파일 목록을 지정한 화면에 전달한다', (t) => {
+  const box = new Box(t)
+  const files = [write(join(box.root, 'first.txt')), write(join(box.root, '파일, 2.txt'))]
+  const backend = box.fake('cmux', [{ stdout: 'OK\n' }])
+  const args = ['upload', 'surface:2', '#pick', ...files]
+
+  assert.deepEqual(box.run(args), { code: 0, stdout: '', stderr: '' })
+  assert.deepEqual(backend.calls().map((call) => call.argv), [
+    ['browser', 'surface:2', 'set-input-files', '--selector', '#pick', '--file', files[0], '--file', files[1]],
+  ])
+
+  const uploadHelp = () => box.run(['help']).stdout.split('\n').find((line) => line.startsWith('  upload ')) ?? ''
+  backend.setRules([{ args: ['browser', '--help'], stdout: '  set-input-files --selector <css>\n' }])
+  const supportedHelp = uploadHelp()
+  assert.match(supportedHelp, /CSS 선택자/)
+  assert.doesNotMatch(supportedHelp, /이 백엔드는 못 씀/)
+
+  backend.setRules([{ code: 1, stderr: 'Error: Unsupported browser subcommand: set-input-files\n' }])
+  const unsupported = box.run(args)
+  assert.equal(unsupported.code, 2)
+  assert.match(unsupported.stderr, /cmux.*upload.*지원하지 않는다/)
+  assert.match(uploadHelp(), /이 백엔드는 못 씀/)
+
+  backend.setRules([{ code: 1, stderr: 'file input not found\n' }])
+  assert.deepEqual(box.run(args), { code: 1, stdout: '', stderr: 'file input not found\n' })
+})
+
 test('잘못된 인자는 파일을 보내기 전에 거절한다', (t) => {
   const box = new Box(t)
   const file = write(join(box.root, 'upload.txt'))
@@ -112,11 +139,12 @@ test('지원하지 않는 조합을 도움말에 표시하고 종료 코드 2로
   for (const [name, unsupported] of [
     ['orca', ['drop-file']],
     ['agent-browser', ['drop-file']],
-    ['cmux', ['upload', 'drop-file']],
+    ['cmux', ['drop-file']],
   ] as const) {
     const box = new Box(t)
     const backend = box.fake(name)
     const lines = box.run(['help']).stdout.split('\n')
+    const helpCalls = backend.calls()
 
     for (const command of unsupported) {
       const args = command === 'upload' ? ['#pick'] : ['20', '40']
@@ -125,6 +153,6 @@ test('지원하지 않는 조합을 도움말에 표시하고 종료 코드 2로
       assert.ok(done.stderr.includes(name) && done.stderr.includes(command), done.stderr)
       assert.match(lines.find((line) => line.startsWith(`  ${command} `)) ?? '', /이 백엔드는 못 씀/)
     }
-    assert.deepEqual(backend.calls(), [])
+    assert.deepEqual(backend.calls(), helpCalls)
   }
 })

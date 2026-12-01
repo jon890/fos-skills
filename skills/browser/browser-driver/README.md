@@ -135,7 +135,7 @@ ln -s "$BROWSER_CONFIG" ~/.claude/browser.config.json
 | ego | 지원 | 지원 |
 | orca | 지원 | 미지원 |
 | agent-browser | 지원 | 미지원 |
-| cmux | 미지원 | 미지원 |
+| cmux | 지원 (`set-input-files` 를 제공하는 버전) | 미지원 |
 
 **ego 의 업데이트 알림(`[ego-browser:notice]`)은 반환값에서 떼어 stderr 로 보낸다.**
 ego 는 그 줄을 반환값 뒤에 줄바꿈 없이 붙이므로 그대로 두면 `grep -v` 로 알림을 빼려다 결과까지 잃는다.

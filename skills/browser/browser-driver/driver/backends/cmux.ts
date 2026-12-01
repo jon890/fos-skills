@@ -3,7 +3,7 @@
 import { READY_TIMEOUT_DEFAULT, WAIT_TIMEOUT_DEFAULT } from '../config.ts'
 import { DriverError, UsageError } from '../errors.ts'
 import { JsonDecodeError, loadJson, normalizeNewlines, parsePyInt, pyDecode, pySplitLines, pyStrip } from '../pylike.ts'
-import { jsValue } from '../shell.ts'
+import { jsValue, run } from '../shell.ts'
 import { Backend } from './base.ts'
 import { runtimeEnv } from '../runtime.ts'
 import { runtimeSpawnSync } from '../runtime.ts'
@@ -23,7 +23,22 @@ const rstripNewlines = (text: string) => text.replace(/\n+$/, '')
 export class CmuxBackend extends Backend {
   readonly name = 'cmux'
   readonly binary = 'cmux'
-  readonly supported = new Set(['open', 'nav', 'js', 'waitjs', 'ready', 'url', 'snap', 'shot', 'console', 'errors', 'close'])
+  readonly supported = new Set(['open', 'nav', 'js', 'waitjs', 'ready', 'url', 'snap', 'shot', 'console', 'errors', 'close', 'upload'])
+
+  override commandsForHelp(): ReadonlySet<string> {
+    if (this.available()) {
+      try {
+        // 브라우저 도움말은 소켓에 연결하지 않고 설치된 CLI 의 명령을 보여 준다.
+        const help = run([this.binary, 'browser', '--help'], { checkExit: true, timeoutMs: 2000 })
+        if (/^[ \t]*set-input-files[ \t]/m.test(help)) return this.supported
+      } catch {
+        // CLI 도움말을 읽지 못해도 드라이버 도움말은 표시한다.
+      }
+    }
+    const commands = new Set(this.supported)
+    commands.delete('upload')
+    return commands
+  }
 
   private cmux(...args: string[]): string {
     const done = runtimeSpawnSync(this.binary, args, { stdio: ['inherit', 'pipe', 'pipe'], maxBuffer: 1 << 30, env: runtimeEnv() })
@@ -71,6 +86,21 @@ export class CmuxBackend extends Backend {
     }
 
     const surface = CmuxBackend.surface(args[0])
+
+    if (cmd === 'upload') {
+      const selector: string = args[1]
+      const files: string[] = args[2]
+      const fileArgs = files.flatMap((file) => ['--file', file])
+      try {
+        this.cmux('browser', surface, 'set-input-files', '--selector', selector, ...fileArgs)
+      } catch (error) {
+        if (error instanceof DriverError && error.message.includes('Unsupported browser subcommand: set-input-files')) {
+          throw new UsageError('이 cmux 버전은 upload 에 필요한 set-input-files 를 지원하지 않는다.')
+        }
+        throw error
+      }
+      return null
+    }
 
     if (cmd === 'nav') {
       const timeout = args.length > 2 ? parsePyInt(args[2]) : READY_TIMEOUT_DEFAULT
