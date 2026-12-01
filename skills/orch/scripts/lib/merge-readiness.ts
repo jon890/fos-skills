@@ -241,10 +241,11 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     const existing = new Set(listed.stdout.split('\0'))
     return { ok: true, value: candidates.filter((dir) => !existing.has(dir)) }
   },
-  // 통합 테스트 기록의 커밋은 그 뒤에 base 만 합친 merge 나 계획 폴더 삭제만 있으면 받는다
+  // 통합 테스트 기록의 커밋은 그 뒤에 base 만 합친 merge, 계획 폴더 삭제, 규칙의 paths 밖 변경만 있으면 받는다
   acceptedCommits(c) {
+    const rules = c.policy.integrationRules
     const accepted = acceptedCandidates(c.snapshot, c.policy).filter((commit) =>
-      fetchPrRefs(c.target) && acceptsVerifiedCommit(c.target.repo, c.target.head, commit, c.target.base))
+      fetchPrRefs(c.target) && acceptsVerifiedCommit(c.target.repo, c.target.head, commit, c.target.base, { rules }))
     return { ok: true, value: accepted }
   },
   files(c) {

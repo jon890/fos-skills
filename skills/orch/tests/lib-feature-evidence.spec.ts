@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { baseMergesOnly, featureBranch, featureLoopRequested, planDeletionOnly } from '../scripts/lib/feature-evidence.ts'
+import { integrationRules } from '../scripts/core/integration-evidence.ts'
+import { acceptsVerifiedCommit, baseMergesOnly, featureBranch, featureLoopRequested, planDeletionOnly } from '../scripts/lib/feature-evidence.ts'
 import { recordLaunch } from '../scripts/lib/launched.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
@@ -239,6 +240,43 @@ describe('baseMergesOnly', () => {
     assert.equal(baseMergesOnly(tmp, edited, featHead, 'main', contracts), false)
     // 충돌 파일이 resolved 밖이면 받아들이지 않는다
     assert.equal(baseMergesOnly(tmp, merged, featHead, 'main', /^other\.yaml$/), false)
+  })
+
+  // 통합 테스트 규칙의 paths 밖만 바꾼 커밋(사용자 결정 2026-12-01). unwatched 를 줄 때만 받는다
+  test('감시 경로 밖만 바꾼 커밋은 unwatched 를 줄 때 base merge 와 섞여도 받고, 감시 경로를 바꾸면 거부한다', () => {
+    const unwatched = (file: string): boolean => !file.startsWith('modules/')
+    mkdirSync(join(tmp, 'docs'), { recursive: true })
+    commit('docs/a.md', 'doc\n')
+    advanceMain('b.txt')
+    mergeMain()
+    const docsHead = commit('docs/b.md', 'doc2\n')
+    assert.equal(baseMergesOnly(tmp, docsHead, verified, 'main'), false)
+    assert.equal(baseMergesOnly(tmp, docsHead, verified, 'main', null, unwatched), true)
+
+    mkdirSync(join(tmp, 'modules/core'), { recursive: true })
+    const code = commit('modules/core/A.kt', 'code\n')
+    assert.equal(baseMergesOnly(tmp, code, verified, 'main', null, unwatched), false)
+    const docsAfterCode = commit('docs/c.md', 'doc3\n')
+    assert.equal(baseMergesOnly(tmp, docsAfterCode, verified, 'main', null, unwatched), false)
+
+    // 감시 경로의 파일을 지우거나 감시 경로 밖으로 옮겨도 감시 경로 변경이다
+    git('reset', '-q', '--hard', verified)
+    mkdirSync(join(tmp, 'modules/core'), { recursive: true })
+    const withCode = commit('modules/core/B.kt', 'code\n')
+    git('mv', 'modules/core/B.kt', 'docs-B.kt')
+    git('commit', '-q', '-m', 'move out')
+    assert.equal(baseMergesOnly(tmp, git('rev-parse', 'HEAD'), withCode, 'main', null, unwatched), false)
+  })
+
+  test('acceptsVerifiedCommit 은 통합 테스트 규칙의 paths 로 감시 경로를 정한다', () => {
+    const rules = integrationRules({ queue: { integration_tests: [{ paths: 'modules/<모듈>/**', command: 'make it-<모듈>' }] } })
+    mkdirSync(join(tmp, 'docs'), { recursive: true })
+    const docs = commit('docs/a.md', 'doc\n')
+    assert.equal(acceptsVerifiedCommit(tmp, docs, verified, 'main'), false)
+    assert.equal(acceptsVerifiedCommit(tmp, docs, verified, 'main', { rules }), true)
+    mkdirSync(join(tmp, 'modules/core'), { recursive: true })
+    const code = commit('modules/core/A.kt', 'code\n')
+    assert.equal(acceptsVerifiedCommit(tmp, code, verified, 'main', { rules }), false)
   })
 
   test('HEAD 가 검증 커밋 자신이거나 모르는 커밋이면 false 다', () => {
