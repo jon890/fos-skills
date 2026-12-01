@@ -127,6 +127,12 @@ function outsideComments(line: string, state: { inComment: boolean }): string {
     }
     out += rest.slice(0, start)
     rest = rest.slice(start + 4)
+    // `<!-->` 와 `<!--->` 는 그 자리에서 끝나는 빈 주석이다(CommonMark)
+    const empty = /^-?>/.exec(rest)
+    if (empty) {
+      rest = rest.slice(empty[0].length)
+      continue
+    }
     state.inComment = true
   }
   return out
