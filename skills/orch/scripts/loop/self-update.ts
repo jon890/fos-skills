@@ -7,9 +7,9 @@ import { existsSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { bundleVersion } from '../lib/bundle.ts'
-import { mainCheckout } from '../lib/git.ts'
 import { pathOf } from '../lib/paths.ts'
-import { run, signalCode, stopping } from '../lib/proc.ts'
+import { signalCode, stopping } from '../lib/proc.ts'
+import { processes, repoQueues } from '../lib/queue-process.ts'
 import { alive, pidFileAlive } from '../lib/process.ts'
 import { isLoopProcess, readLoop, registeredRuns, writeLoop } from '../lib/loop.ts'
 import type { LoopState } from '../lib/loop.ts'
@@ -50,15 +50,11 @@ export function busyReason(repo: string): string | null {
     const pr = /^finish-(\d+)\.pid$/.exec(file)?.[1]
     if (pr && pidFileAlive(join(queue, file))) return `마무리 PR ${pr}`
   }
-  const ps = run([process.env.PS || 'ps', '-Ao', 'pid=,command='])
-  if (ps.code !== 0) return '프로세스 목록을 읽지 못했다'
-  for (const line of ps.stdout.split('\n')) {
-    const found = /^\s*(\d+)\s+(.+)$/.exec(line)
-    if (!found || !/merge_queue\.|merge-queue\.sh|merge-with-finish\./.test(found[2])) continue
-    const target = /\s--repo\s+(\S+)/.exec(found[2])?.[1]
-    if (target && mainCheckout(target) === mainCheckout(repo)) return `머지 큐 pid ${found[1]}`
-  }
-  return null
+  // 이 저장소의 큐만 본다. 다른 저장소의 큐와 테스트 프로세스는 기다리지 않는다(lib/queue-process.ts 의 repoQueues)
+  const list = processes()
+  if (list === null) return '프로세스 목록을 읽지 못했다'
+  const running = repoQueues(list, repo)[0]
+  return running ? `머지 큐 pid ${running.pid}` : null
 }
 
 export function updatedText(repoName: string, oldVersion: string, newVersion: string, oldBundle: string, newBundle: string): string {
