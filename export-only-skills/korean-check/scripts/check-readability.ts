@@ -190,8 +190,12 @@ function linkRefs(lines: string[]): { refs: Set<string>; defs: Set<number>; raws
     }
     const opens = index === 0 || !pyStrip(lines[index - 1]) || defs.has(index - 1)
     if (opens && isRefDef(raw, state)) {
-      refs.add(refLabel(REF_DEF.exec(raw)![1]))
-      defs.add(index)
+      // 공백뿐인 이름은 정의가 아니다
+      const label = refLabel(REF_DEF.exec(raw)![1])
+      if (label) {
+        refs.add(label)
+        defs.add(index)
+      } else outsideComments(lines, index, state)
     } else outsideComments(lines, index, state)
   })
   return { refs, defs, raws }
