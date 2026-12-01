@@ -150,6 +150,7 @@ describe('QUOTE, DOT', () => {
           '주소는 https://example.com/a·b?x=1->2 이다.',
           '주소는 <https://example.com/「a」> 이다.',
           '파일은 docs/설계·구현.md 와 ./a·b/c 다.',
+          '파일은 docs/「설정」.md 와 ./『문서』/a 다.',
           '| `a -> b` | [「x」](y) |',
         ],
         code,

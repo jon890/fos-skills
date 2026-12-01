@@ -74,8 +74,8 @@ const MD_LINK = /\[[^\]]*\]\([^)]*\)/g
 // 기호 검사(QUOTE, DOT) 전에 더 지울 것. 주소와 경로는 본문 글자가 아니다. HTML 주석은 여러 줄에 걸치므로 checkLines 가 상태로 지운다
 const AUTOLINK = /<[a-z][a-z0-9+.-]*:[^>\s]*>/gi
 const BARE_URL = /\b[a-z][a-z0-9+.-]*:\/\/\S+/gi
-// 경로는 슬래시로 이은 두 조각 이상이다. 조각에는 가운뎃점도 든다
-const FILE_PATH = /(?:~|\.{1,2})?\/?[\p{L}\p{N}_.·‧∙-]+(?:\/[\p{L}\p{N}_.·‧∙-]*)+/gu
+// 경로는 슬래시로 이은 두 조각 이상이다. 조각에는 가운뎃점과 낫표도 든다. 파일 이름은 문체에 맞춰 바꿀 수 없다
+const FILE_PATH = /(?:~|\.{1,2})?\/?[\p{L}\p{N}_.·‧∙「」『』-]+(?:\/[\p{L}\p{N}_.·‧∙「」『』-]*)+/gu
 
 // 본문에서 막는 기호
 const SYMBOLS: { code: string; pattern: RegExp; message: string }[] = [
