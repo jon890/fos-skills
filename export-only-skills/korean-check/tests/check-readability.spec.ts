@@ -328,6 +328,11 @@ describe('QUOTE, DOT', () => {
     assert.equal(done.code, 1)
     assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
   })
+  test('링크 앞의 여는 대괄호부터 링크로 묶지 않는다', () => {
+    const done = read(['--text', '[「설정」 설계·구현 [안내](https://example.com)'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')
