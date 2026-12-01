@@ -68,7 +68,8 @@ function tildeMessage(text: string): string {
 }
 
 // 검사 전에 줄에서 지울 것. 남기면 이들 안의 문자가 위반으로 잡힌다.
-const CODE_SPAN = /`[^`]*`/g
+// 코드 스팬. 여는 백틱 묶음과 같은 길이의 묶음으로 닫힌다(CommonMark)
+const CODE_SPAN = /(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g
 const MD_LINK = /\[[^\]]*\]\([^)]*\)/g
 
 // 기호 검사(QUOTE, DOT) 전에 더 지울 것. 주소와 경로는 본문 글자가 아니다. HTML 주석은 여러 줄에 걸치므로 checkLines 가 상태로 지운다
@@ -93,8 +94,8 @@ function checkSymbols(path: string, n: number, line: string, found: Finding[], w
   for (const { code, pattern, message } of SYMBOLS) if (pattern.test(text)) found.push({ path, line: n, code, message, ...(warnOnly ? { warn: true } : {}) })
 }
 
-// 코드 스팬 하나. 여는 백틱 묶음과 같은 길이의 묶음으로 닫힌다(CommonMark)
-const SPAN_RUN = /(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/
+// 코드 스팬 하나를 찾는다. 모양은 CODE_SPAN 과 같다
+const SPAN_RUN = new RegExp(CODE_SPAN.source)
 
 // HTML 주석 밖의 글자만 남긴다. 주석이 줄을 넘어가면 상태를 다음 줄로 넘긴다.
 // 주석 밖의 코드 스팬은 그대로 두고 그 안의 `<!--` 와 이스케이프한 `\<!--` 는 주석 시작으로 보지 않는다.
