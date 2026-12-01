@@ -259,6 +259,12 @@ describe('지시서의 브랜치 줄', () => {
     assert.equal(existsSync(join(repo, 'worktrees')), false)
   })
 
+  test('백틱 없이 브랜치 이름을 쓰면 백틱을 안내한다', () => {
+    writeFileSync(spec, '# 지시서\n\n브랜치: feature/x\n')
+    assert.match(make([], 2), /브랜치.*백틱/)
+    assert.equal(existsSync(join(repo, 'worktrees')), false)
+  })
+
   test('문장 안의 언급은 브랜치 줄이 아니다', () => {
     writeFileSync(spec, '# 지시서\n\n배경: 앞 작업은 브랜치: `feature/old` 에서 했다.\n\n- **브랜치**: `feature/x`\n')
     make()

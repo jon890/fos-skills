@@ -145,7 +145,10 @@ export function branchesOf(text: string): string[] {
 
 export function launchBranch(text: string): { branch: string } | { no: number; error: string } {
   const found = branchLines(text)
-  if (found.length > 1) return { no: found[1].no, error: '지시서에 줄 머리 `브랜치:` 줄이 둘 이상이다. 한 줄만 남긴다' }
+  if (found.length > 1) {
+    const labels = found.map(({ no, branch }) => branch ?? `${no}줄(백틱 필요)`)
+    return { no: found[1].no, error: `지시서에 줄 머리 \`브랜치:\` 줄이 둘 이상이다: ${labels.join(', ')}` }
+  }
   const row = found[0]
   if (!row) return { no: 1, error: '지시서에 줄 머리 `브랜치:` 줄이 없다. 브랜치 이름을 백틱으로 감싼다' }
   if (!row.branch) return { no: row.no, error: '지시서의 `브랜치:` 줄에서 브랜치 이름을 백틱으로 감싼다' }
