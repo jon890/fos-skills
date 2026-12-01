@@ -20,7 +20,7 @@
 
 import { readFileSync } from 'node:fs'
 import { cmdDoctor, cmdInstall } from './driver/admin.ts'
-import { parseJsArgs, parsePointerArgs, parseResetArgs, parseShotArgs } from './driver/args.ts'
+import { parseDropFileArgs, parseJsArgs, parsePointerArgs, parseResetArgs, parseShotArgs, parseUploadArgs } from './driver/args.ts'
 import type { Backend } from './driver/backends/base.ts'
 import { backendByName, loadBackend, resolveBackendName, unknownBackendMessage } from './driver/backends/index.ts'
 import { COMMAND_MAP, COMMANDS, META_COMMANDS, renderHelp, required, usage } from './driver/commands.ts'
@@ -50,6 +50,8 @@ function normalizeArgs(cmd: string, args: string[], backend: Backend): any[] {
     return parsed
   }
   if (cmd === 'reset') return parseResetArgs(args)
+  if (cmd === 'upload') return parseUploadArgs(args)
+  if (cmd === 'drop-file') return parseDropFileArgs(args)
   if (cmd === 'shot') {
     const parsed = parseShotArgs(args)
     if (parsed[2] !== undefined && !backend.shotSize) throw new UsageError(`${backend.name} 백엔드는 shot 의 --size 를 지원하지 않는다.`)

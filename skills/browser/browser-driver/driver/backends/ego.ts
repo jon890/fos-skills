@@ -107,7 +107,7 @@ export function resolveProfile(): [unknown, string | null] {
 export class EgoBackend extends Backend {
   readonly name = 'ego'
   readonly binary = 'ego-browser'
-  readonly supported = new Set(['open', 'nav', 'js', 'waitjs', 'ready', 'url', 'snap', 'shot', 'close', 'pages', 'spaces', 'reset', 'click', 'drag', 'hover'])
+  readonly supported = new Set(['open', 'nav', 'js', 'waitjs', 'ready', 'url', 'snap', 'shot', 'close', 'pages', 'spaces', 'reset', 'click', 'drag', 'hover', 'upload', 'drop-file'])
   override readonly jsTimeout = true
   override readonly shotSize = true
 
@@ -494,6 +494,25 @@ export class EgoBackend extends Backend {
           `await page.mouse.up({ button: ${b} });\n`
       }
       this.run(this.page(args[0]) + action + "__out('');\n")
+      return null
+    }
+
+    if (cmd === 'upload') {
+      const [handle, selector, files] = args
+      this.run(this.page(handle) + `await page.setInputFiles(${jd(selector)}, ${jd(files)});\n` + "__out('');\n")
+      return null
+    }
+
+    if (cmd === 'drop-file') {
+      const [handle, x, y, files] = args
+      this.run(
+        this.page(handle) +
+        `const params = { x: ${x}, y: ${y}, data: { items: [], files: ${jd(files)}, dragOperationsMask: 1 } };\n` +
+        'for (const type of ["dragEnter", "dragOver", "drop"]) {\n' +
+        '  await page.cdp("Input.dispatchDragEvent", { ...params, type });\n' +
+        '}\n' +
+        "__out('');\n",
+      )
       return null
     }
 

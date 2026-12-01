@@ -97,8 +97,8 @@ describe('doctor', () => {
     const box = setup(t, { 'ego-browser': [], orca: [], cmux: [], 'agent-browser': [] })
     const out = run(box, ['doctor']).stdout
     assert.ok(out.includes('      못 쓰는 명령: console, errors, jsfile, worktree\n'))
-    assert.ok(out.includes('      못 쓰는 명령: click, drag, hover, jsfile, pages, reset, spaces\n'))
-    assert.ok(out.includes('      못 쓰는 명령: click, drag, hover, jsfile, pages, reset, spaces, worktree\n'))
+    assert.ok(out.includes('      못 쓰는 명령: click, drag, drop-file, hover, jsfile, pages, reset, spaces\n'))
+    assert.ok(out.includes('      못 쓰는 명령: click, drag, drop-file, hover, jsfile, pages, reset, spaces, worktree\n'))
   })
 })
 
