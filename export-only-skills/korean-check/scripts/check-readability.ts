@@ -190,9 +190,11 @@ function outsideComments(lines: string[], index: number, state: ScanState): stri
       continue
     }
     const comment = rest.indexOf('<!--')
-    const link = LINK_ONE.exec(rest)
+    // 백틱을 품은 링크와 대괄호는 건너뛰지 않는다. 그 안에서 시작한 코드 스팬이 묶음 밖까지 이어질 수 있어 백틱 판정을 먼저 한다
+    const plain = (m: RegExpExecArray | null) => (m && !m[0].includes('`') ? m : null)
+    const link = plain(LINK_ONE.exec(rest))
     const tag = HTML_TAG.exec(rest)
-    const bracket = BRACKET.exec(rest)
+    const bracket = plain(BRACKET.exec(rest))
     const tick = BACKTICKS.exec(rest)
     const first = Math.min(comment < 0 ? Infinity : comment, link?.index ?? Infinity, tag?.index ?? Infinity, bracket?.index ?? Infinity, tick?.index ?? Infinity)
     if (first === Infinity) return out + rest
