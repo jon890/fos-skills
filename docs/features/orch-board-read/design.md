@@ -191,7 +191,7 @@ orch board del --done
 - `board-edit.ts` 가 막는 사용법 오류(종료 코드 2, 사용법 출력): 위치 인자가 모자라거나 남는다, `get … step` 뒤의 번호가 숫자가 아니다, `--json` 을 `get`, `list`, `show` 밖에 준다, `--status` 를 `list` 밖에 준다, `--force` 나 `--done` 을 `del` 밖에 준다, `--done` 을 항목 id 나 `--force` 와 함께 준다, `--on` 을 새 동작에 준다, `get` 의 칸 이름이 `GET_FIELDS` 에 없다. 상태 값은 검사하지 않는다.
 - `board-edit.ts` 의 사용법 글은 받는 칸을 `GET_FIELDS` 에서 읽어 보이고, 칸 이름도 같은 상수에 드는지만 본다. 목록을 글로 한 번 더 적지 않아 원본은 하나다. 감싸기가 먼저 막는 까닭은 `board.ts` 의 사용법 오류가 `board.ts` 의 긴 사용법 줄을 내 `orch board` 사용자에게 맞지 않기 때문이다. `board.ts get` 도 직접 호출을 위해 같은 검사를 한다.
 - `list` 한 줄의 진행률은 `show` 머리와 같은 식이다(없으면 `진행률 없음`). 상태는 글일 때만 그 값이고 아니면(칸이 없거나 글이 아니면) `show` 머리처럼 `null` 이다. 제목 자리는 `get title` 과 같은 값(`itemTitle`)이다. `title` 키가 없으면 id 이고(스펙 DECISION16), 키가 있는데 값이 없으면(빈 문자열) 제목 없이 `BOARD <항목> <상태> <끝낸>/<전체>` 까지만 내고 줄 끝에 공백을 두지 않는다. 스펙 REQ5 는 빈 제목의 꼴을 정하지 않았고, 없는 값을 id 로 채우지 않는 것이 REQ4 와 같다.
-- `list --full` 은 항목마다 머리 줄, 그 항목의 안 풀린 `BOARD-UNMATCHED` 줄, 모든 줄(끝난 줄 앞에 `✓ `)을 `show --full` 과 같은 순서로 잇는다. 못 맞춘 머지 기록은 한 번만 읽는다. `--full` 이 없는 `list` 와 `get` 은 그 기록을 읽지 않는다.
+- `list --full` 은 항목마다 머리 줄, 그 항목의 안 풀린 `BOARD-UNMATCHED` 줄, 모든 줄(끝난 줄 앞에 `✓ `)을 `show --full` 과 같은 순서로 붙인다. 못 맞춘 머지 기록은 한 번만 읽는다. `--full` 이 없는 `list` 와 `get` 은 그 기록을 읽지 않는다.
 - `unmatched` 는 `show` 가 지금 `BOARD-UNMATCHED` 줄을 고르는 판정(`unmatchedRecords`, `unmatchedResolved`)을 그대로 쓰고, 남은 PR 번호를 숫자로 바꿔 넣는다. 판정에 넘기는 단계 줄은 항목 객체의 `lines` 다.
 - `--json` 과 `--full` 을 함께 주면 JSON 만 낸다. JSON 은 늘 온전한 내용이라 더 낼 것이 없다. `del` 은 `--full` 이어도 출력이 같다.
 - 출력은 지금 `show` 처럼 `lib/output.ts` 의 `emit` 을 거치지 않고 직접 쓴다. `get` 의 값과 JSON 은 대문자 낱말로 시작하지 않아 `emit` 이 버린다.

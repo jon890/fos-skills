@@ -118,13 +118,13 @@ board.ts worker-link <id> --worktree W --pr N         # PR2
 1. 같은 워크트리의 줄이 있는 항목(같은 줄로 다시 띄움)
 2. `보드 항목 id:` 가 가리키는 항목(done 포함). 리뷰 줄로 붙고 항목을 닫지 않는다(스펙 DECISION15)
 3. `리뷰 PR: #N` 이 있으면 `pr` 필드에 N 이 든 항목, 없으면 `merged-pr` 필드에 N 이 든 항목(done 포함, 스펙 DECISION10)
-4. `리뷰 PR: #N` 이 있고 3 에서 못 찾았으면 PR N 의 head 브랜치(`gh pr view N --json headRefName` 한 번. 실패하면 건너뛴다)가 대표 칸이나 줄의 브랜치와 같은 열린 항목. 루프가 PR 을 항목에 잇기 전에 리뷰를 띄운 경우다
+4. `리뷰 PR: #N` 이 있고 3 에서 못 찾았으면 PR N 의 head 브랜치(`gh pr view N --json headRefName` 한 번. 실패하면 건너뛴다)가 대표 칸이나 줄의 브랜치와 같은 열린 항목. 루프가 PR 을 항목에 연결하기 전에 리뷰를 띄운 경우다
 5. 검증이고 `리뷰 PR:` 이 없으면 같은 브랜치(대표 칸이나 줄), 그다음 같은 업무 번호의 열린 항목
 
 후보가 둘 이상이면 `stepAt` 이 가장 늦은 항목을 고른다. 값이 같거나 없으면 파일에서 뒤에 있는 항목이다(스펙 DECISION10, 스펙 DECISION19). `stepAt` 은 상태와 단계가 바뀐 시각이라 「가장 최근에 바뀐」 은 이 뜻이다. `pr` 필드나 worker 줄 쓰기는 반영하지 않는다.
 못 찾으면 지금처럼 새 항목을 만들고(대표 칸은 리뷰 worker) 그 항목에 `review`·`verify` 줄 하나를 둔다. 이 항목은 리뷰만 하는 항목이다(스펙 DECISION21).
 
-`보드 항목: 새로` 줄(`boardNewOf`)이 있으면 2-5 와, 구현·후속 갈래의 같은 브랜치·같은 업무 번호 찾기를 하지 않는다. 같은 워크트리로 다시 띄운 경우만 지금처럼 그 항목을 잇는다. 스펙 DECISION6 의 「다시 띄워도 같은 결과」 를 지키려면 같은 지시서로 다시 띄울 때 항목이 또 생기면 안 되기 때문이다. id 는 `--name`, 워크트리 이름 순이다.
+`보드 항목: 새로` 줄(`boardNewOf`)이 있으면 2-5 와, 구현·후속 갈래의 같은 브랜치·같은 업무 번호 찾기를 하지 않는다. 같은 워크트리로 다시 띄운 경우만 지금처럼 그 항목에 연결한다. 스펙 DECISION6 의 「다시 띄워도 같은 결과」 를 지키려면 같은 지시서로 다시 띄울 때 항목이 또 생기면 안 되기 때문이다. id 는 `--name`, 워크트리 이름 순이다.
 
 ### 띄우기 출력
 
@@ -179,7 +179,7 @@ core 의 `hasWorkRows`는 구현·후속 줄의 존재만 알려 준다. 항목�
 | 사라진 워크트리 비우기(`board-sync.ts` 325행) | 대표 칸이 목록에 없으면 비운다 | 그 워크트리의 작업 중 줄이 있으면 `worker-end --clear` 가 맡고 이 비우기는 내지 않는다. 없으면 그대로 비운다 | PR1 |
 | 멈춘 단계 알림(`core/movement.ts` 의 `stalledStages`) | 자동 진행 갈래는 `itemBusy`, 그 밖은 대표 칸의 worker 가 살아 있는지 | 두 갈래보다 먼저, 역할과 상관없이 `working` 줄 하나라도 살아 있는 worker 위에 있으면(`liveWorkerOn`) 알리지 않는다(REQ7) | PR1 |
 | 자동 진행의 바쁨 판정(`core/auto-advance.ts` 의 `itemBusy`) | 대표 칸, 띄운 기록, `pr` 필드 | 그대로 둔다. 리뷰·검증은 대표가 되지 않아 자동 진행을 붙잡지 않는다(스펙 DECISION15). 예외로, 자동 진행이 띄운 단계의 dispatch(`state/step-launches.jsonl`)는 역할과 상관없이 붙잡는다. 같은 단계를 두 번 띄우지 않으려는 지금 동작이다 | 바꾸지 않음 |
-| PR 잇기(`board-sync.ts` 378-397행, `lib/board.ts` 의 `linkBoardPr`·`findBoardItems`, 이를 부르는 `loop/completion-watch.ts`, `queue/finish-pr.ts`, `loop/steps/auto-merge.ts`) | `pr` 필드가 비었을 때 대표 브랜치(또는 워크트리)로 하나 | PR1 은 그대로다. PR2 는 「PR 여럿이 열린 항목」 의 「PR 잇기」 | PR2 |
+| PR 연결(`board-sync.ts` 378-397행, `lib/board.ts` 의 `linkBoardPr`·`findBoardItems`, 이를 부르는 `loop/completion-watch.ts`, `queue/finish-pr.ts`, `loop/steps/auto-merge.ts`) | `pr` 필드가 비었을 때 대표 브랜치(또는 워크트리)로 하나 | PR1 은 그대로다. PR2 는 「PR 여럿이 열린 항목」 의 「PR 연결」 | PR2 |
 | 사건 단계인지(`core/milestones.ts` 의 `stagesOf` 를 쓰는 `lib/auto-advance.ts` 의 `firstPendingStep`, `board-sync.ts` 의 `staleSteps`·시각 대기 갈래, `extensions/work-board/bin/board.ts` 의 `stageNumbers`) | 항목 `stages` 번호만 사건 단계 | 항목 `stages` 와 줄 `stages` 를 합친 번호(`eventNumbers(item)`, bin 은 같은 규칙을 자기 안에 둔다) | PR2 |
 | 사건 단계가 끝났는지(`core/auto-advance.ts` 의 `eventDone`) | PR 이 하나인 항목만 `stages` 번호로 본다 | `prStages` 로 그 PR 의 묶음 번호를 본다 | PR2 |
 | 마지막 PR 판정과 단계 끝내기(`board-sync.ts` 의 마일스톤 갈래, `queue/finish-pr.ts`, `board/board-release.ts`) | `pr` 필드의 첫 PR 하나 | 「PR 여럿이 열린 항목」 | PR2 |
@@ -191,14 +191,14 @@ PR2 의 규칙이다. 원본은 `core/milestones.ts` 머리 주석이 갖는다.
 
 - **단계 더하기(REQ4, 스펙 DECISION7, 스펙 DECISION16).** 마일스톤 항목(`stages` 가 있는 항목)에 후속 줄이 새 브랜치(대표 브랜치와 어느 구현·후속 줄의 브랜치와도 다름, 같은 워크트리의 재시도가 아님)로 붙고 항목 `pr` 필드에 열린 PR 이 있으면, 마일스톤 정의의 `[pr]`·`[merge]` 줄 글로 두 단계를 다음 번호로 더한다. 글은 정의 글 뒤에 `(<워크트리>)` 를 붙인다(스펙 DECISION25). 그 번호를 줄의 `stages`(`pr=N,merge=N+1`)로 적는다. 마일스톤 정의에 `[pr]`·`[merge]` 가 없으면 기본값의 글을 쓴다. 스펙 DECISION22 가 이 규칙을 「앞 PR 이 아직 열려 있을 때만」 쓰라고 정했다. 그 밖의 경우는 지금 동작 그대로다. 다시 열기 조건(done 을 id 로 정함, 또는 merged-pr 이 있고 단계를 모두 끝낸 doing)이면 마일스톤 전체를 붙인다. 앞 PR 이 아직 없거나 머지됐는데 단계가 남았으면 단계를 더하지 않는다. 리뷰·검증은 단계를 더하지 않는다.
 - **PR 의 묶음(`prStages(item, pr)`).** `pr` 이 그 PR 이고 `stages` 가 있는 줄이 있으면 그 줄의 `pr`·`merge` 번호에 항목 `stages` 의 `deploy`·`release` 번호를 더한 값이다. 없으면 항목 `stages` 다. 배포와 릴리스 단계는 항목에 하나씩이다.
-- **PR 잇기.** `stages` 가 있는 후속 줄은 줄의 브랜치로 PR 을 찾아 줄의 `pr` 과 항목 `pr` 필드 목록에 `worker-link` 하나로 함께 더한다. 항목 `stages` 묶음의 PR 은 지금 규칙으로 잇되, 조건을 「`pr` 필드가 비었을 때」 에서 「`pr` 필드에 묶음 없는 PR 이 없을 때」 로, 브랜치를 「대표 브랜치」 에서 「`stages` 가 없는 가장 최근 구현·후속 줄의 브랜치(줄이 없으면 대표 브랜치)」 로 바꾼다. `findBoardItems` 가 브랜치·워크트리로 찾을 때도 같은 두 갈래로 본다. 그래서 대표가 후속 줄로 바뀐 뒤에도 앞 줄의 PR 을 머지 마무리와 완료 확인이 찾는다.
+- **PR 연결.** `stages` 가 있는 후속 줄은 줄의 브랜치로 PR 을 찾아 줄의 `pr` 과 항목 `pr` 필드 목록에 `worker-link` 하나로 함께 더한다. 항목 `stages` 묶음의 PR 은 지금 규칙으로 연결하되, 조건을 「`pr` 필드가 비었을 때」 에서 「`pr` 필드에 묶음 없는 PR 이 없을 때」 로, 브랜치를 「대표 브랜치」 에서 「`stages` 가 없는 가장 최근 구현·후속 줄의 브랜치(줄이 없으면 대표 브랜치)」 로 바꾼다. `findBoardItems` 가 브랜치·워크트리로 찾을 때도 같은 두 갈래로 본다. 그래서 대표가 후속 줄로 바뀐 뒤에도 앞 줄의 PR 을 머지 마무리와 완료 확인이 찾는다.
 - **PR 필드.** 열린 PR 이 여럿이면 `pr` 필드는 `"492, 495"` 다. 보드 맞추기는 그 PR 을 번호 순으로 하나씩 본다. 열린 PR 은 그 묶음의 `[pr]` 단계를 끝낸다.
 - **머지 반영.** 한 틱에 항목마다 머지된 PR 하나만 반영한다(번호가 작은 것). `guardedCommands` 는 한 항목의 명령에서 마지막 `set --detail` 하나만 남기므로 둘을 한 번에 쓰면 앞 PR 의 남은 일 줄 갱신이 사라진다.
   - 필드에 다른 열린 PR(머지됐지만 아직 반영하지 않은 PR 과 상태를 읽지 못한 PR 도 센다)이 남았으면 「마지막 PR」 판정은 거짓이다. 판정 함수(`judgeLastPr`)를 부르지 않고 그 묶음의 `[pr]`·`[merge]` 단계만 끝낸다. 배포 성공을 보지 않는다. `pr` 필드에서 그 PR 만 빼고 `merged-pr` 에 더한다.
   - 남은 열린 PR 이 없으면 지금처럼 판정한다. 배포 단계는 이 마지막 PR 의 배포로 끝낸다(스펙 DECISION22).
   - 남은 PR 의 상태를 읽지 못했으면 그 항목은 이번 틱에 고치지 않는다(지금의 「다시 판정」 과 같다).
 - **done 지점.** 마지막 PR 의 묶음에서 done 지점(`board.done_after`)을 정한다. 닫을 때 끝내는 것은 끝나지 않은 수동 단계 가운데 그 번호까지의 것과, 모든 묶음의 사건 단계 가운데 종류가 done 지점의 종류 이하인 것이다. done 지점보다 늦은 종류(배포, 릴리스)의 사건 단계는 번호가 앞서도 남긴다. 그래서 `advanceCommands` 에 항목의 모든 사건 번호와 종류(`eventKinds`)를 넘긴다. 남은 수동 단계가 있으면 done 으로 가지 않는 지금 규칙은 그대로다.
-- **`queue/finish-pr.ts`** 와 **`board/board-release.ts`** 도 같은 `prStages`, `eventKinds`, 「남은 열린 PR」 규칙을 쓴다. `finish-pr` 는 줄의 브랜치로 항목을 찾았으면 보드 맞추기가 잇기 전이라도 먼저 그 PR 을 줄과 `pr` 에 잇고 그 줄의 묶음으로 끝낸다. `board-release` 는 `pr` 에 반영하지 않은 다른 PR 이 남았고 그 PR 이 이번 릴리스에 들지 않았으면 그 항목을 끝내지 않는다. 둘 다 `mergedCommands` 를 부른다. `mergedCommands` 의 중간 PR 명령은 `--pr ''` 대신 남은 PR 목록을 쓴다.
+- **`queue/finish-pr.ts`** 와 **`board/board-release.ts`** 도 같은 `prStages`, `eventKinds`, 「남은 열린 PR」 규칙을 쓴다. `finish-pr` 는 줄의 브랜치로 항목을 찾았으면 보드 맞추기가 연결하기 전이라도 먼저 그 PR 을 줄과 `pr` 에 연결하고 그 줄의 묶음으로 끝낸다. `board-release` 는 `pr` 에 반영하지 않은 다른 PR 이 남았고 그 PR 이 이번 릴리스에 들지 않았으면 그 항목을 끝내지 않는다. 둘 다 `mergedCommands` 를 부른다. `mergedCommands` 의 중간 PR 명령은 `--pr ''` 대신 남은 PR 목록을 쓴다.
 
 ### 창
 
@@ -217,7 +217,7 @@ PR2 의 그리기다. 원본은 `extensions/work-board/references/behavior.md` �
 - **끝남을 놓친 틱.** 루프가 꺼진 동안 worker_done 이 지나가도 Orca 행의 outcome 이 succeeded 로 남아 다음 틱에 `done` 이 된다. 행이 사라졌으면 워크트리 정리 뒤 `lost` 가 된다. 이 경우 worker_done 을 보냈어도 끊김으로 보일 수 있다. 오래 움직이지 않는 worker 는 끝내지 않는다(스펙 DECISION14).
 - **옛 번들과 섞임.** 옛 창과 다른 저장소의 옛 루프는 `workers` 필드를 모른다. 대표 칸이 스펙 DECISION8 대로 남으므로 지금처럼 대표 worker 하나를 본다. 옛 `board.ts` 는 항목 객체를 통째로 읽고 쓰고 `FIELDS` 의 칸만 고치므로 `workers` 필드를 남긴다(PR1 테스트가 확인한다). PR2 뒤 옛 번들은 후속 묶음 단계를 수동 단계로 본다. 그 번들의 보드 맞추기는 그 단계를 끝내지 못하고, 그 항목을 done 으로 바꾸지 않는다. 같은 저장소의 루프와 창은 같은 플러그인 번들에서 함께 갱신되므로 이 섞임은 갱신 사이의 짧은 동안이다.
 - **배포 순서.** PR1 이 데이터와 판정을, PR2 가 동시 PR 단계와 창을 낸다(스펙 DECISION20). PR1 만 머지된 동안 새 브랜치 후속 worker 는 지금처럼 대표 칸만 바꾸고 단계를 더하지 않는다. 창은 지금처럼 대표 worker 하나와 「안 붙은 worker」 칸을 보인다(스펙 DECISION23).
-- **앞 PR 이 아직 이어지지 않은 후속.** 루프가 앞 PR 을 `pr` 필드에 잇기 전에 후속을 띄우면 단계를 더하지 않는다(앞 PR 이 열렸는지 띄울 때 gh 를 부르지 않는다). 그 항목은 지금 동작과 같다. 퇴행은 아니지만 스펙 REQ4 를 덮지 못하는 틈이다. 실제 빈도는 아직 재지 못했다([verification.md](verification.md) 「확인하지 못한 것」).
+- **앞 PR 이 아직 이어지지 않은 후속.** 루프가 앞 PR 을 `pr` 필드에 연결하기 전에 후속을 띄우면 단계를 더하지 않는다(앞 PR 이 열렸는지 띄울 때 gh 를 부르지 않는다). 그 항목은 지금 동작과 같다. 퇴행은 아니지만 스펙 REQ4 를 덮지 못하는 틈이다. 실제 빈도는 아직 재지 못했다([verification.md](verification.md) 「확인하지 못한 것」).
 - **띄우기 이력의 순서.** `launch-worker` 는 이력을 `registerBoard` 보다 먼저 쓴다. 옛 항목의 리뷰 판정(`--keep-current` 의 역할)은 지금 띄우는 dispatch 의 이력 줄을 빼고 한다.
 - **리뷰 항목 판정의 이행.** PR1 뒤 새로 띄운 구현 worker 는 언제나 `impl` 줄을 갖는다. PR1 전에 만든 구현 항목에 `보드 항목 id:` 리뷰 지시서가 붙으면 `--keep-current impl` 로 옮겨 적은 줄 때문에 리뷰 항목으로 읽히지 않는다. PR1 전에 만든 리뷰 항목은 `--keep-current review` 로 옮겨 리뷰 항목으로 남는다.
 

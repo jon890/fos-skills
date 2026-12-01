@@ -6,7 +6,7 @@
 
 | ID | 해결 방법 |
 | --- | --- |
-| REQ1 | 새 명령 `orch worker resume --dispatch <id>` 가 같은 워크트리에 Orca 터미널을 연다. 그 셸에서 도는 실행기가 터미널 자신의 계정 환경에서 세션을 찾고, 출발 신호 뒤 셸이 `exec` 로 `claude --resume` / `codex resume` 을 띄운다. 코디네이터 쪽은 에이전트가 입력을 받을 수 있게 되면 `worker-start --task --terminal` 로 같은 Task 에 잇는다 |
+| REQ1 | 새 명령 `orch worker resume --dispatch <id>` 가 같은 워크트리에 Orca 터미널을 연다. 그 셸에서 도는 실행기가 터미널 자신의 계정 환경에서 세션을 찾고, 출발 신호 뒤 셸이 `exec` 로 `claude --resume` / `codex resume` 을 띄운다. 코디네이터 쪽은 에이전트가 입력을 받을 수 있게 되면 `worker-start --task --terminal` 로 같은 Task 에 연결한다 |
 | REQ2 | 대상 판정의 `restart`(터미널이 닫힌 failed dispatch)는 화면 읽기, abandon, 닫기를 건너뛴다. 나머지 단계는 REQ1 과 같다 |
 | REQ3 | 「찾기 → 옛 dispatch 정리 → 에이전트 띄우기」 순서. 새 터미널에는 세션을 찾는 동안 에이전트가 없다. 코디네이터가 옛 dispatch abandon 과 옛 터미널 닫기를 마친 뒤 출발 신호를 써야 에이전트가 세션에 붙는다 |
 | REQ4 | 단계마다 `RESUME-FAIL <단계> <이유>` 와 `NEXT <명령>` 을 내고 0 이 아닌 종료 코드로 끝난다(아래 「명령」). 재시도와 자동 대체는 없다 |
@@ -168,5 +168,5 @@ sequenceDiagram
 | DECISION5 | 새 명령 이름 | `orch worker resume` | 작성자 | 같은 묶음의 `worker adopt` 옆이다. 짧은 명령 체계(`docs/features/orch-cli/design.md`)를 따른다 |
 | DECISION6 | 에이전트를 띄우는 주체 | 실행기는 `launch.sh` 를 쓰고 끝나며, 셸이 `exec` 로 에이전트가 된다 | 작성자 | node 래퍼 아래 자식으로 두면 래퍼가 worker 수명 내내 남고 Ctrl-C 가 래퍼를 먼저 끝낼 수 있다. 실측한 인식 경로(셸에 입력한 `claude`)와 같다 |
 | DECISION7 | `--plugin-dir` 값 | 새 터미널의 `ORCA_CLAUDE_AGENT_VIEW_PLUGIN_DIR`, 없으면 옛 에이전트의 실행 줄. 둘 다 없으면 `find` 에서 실패 | 작성자 | Orca 가 터미널마다 넣는 값이라 짐작이 없다(실측). 해시 폴더가 여럿이라 폴더 고르기는 쓸 수 없다. 정리 전에 실패해야 옛 worker 가 남는다 |
-| DECISION9 | 명령의 Run | 옛 dispatch 의 `runId`. 명령 표 문맥에서 `run` 을 뺀다 | 작성자 | 다른 Run 의 worker 를 지금 Run 으로 잇지 않게 한다 |
+| DECISION9 | 명령의 Run | 옛 dispatch 의 `runId`. 명령 표 문맥에서 `run` 을 뺀다 | 작성자 | 다른 Run 의 worker 를 지금 Run 에 연결하지 않게 한다 |
 | DECISION8 | 실행기의 출발 신호 대기 | `goDeadline` 까지만 기다린다 | 작성자 | 코디네이터가 중간에 끝나면 실행기가 영원히 기다려 터미널이 남는다 |

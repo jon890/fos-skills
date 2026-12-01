@@ -42,7 +42,7 @@
 
 ### 3. 스레드 기본 명령
 
-`lib/merge-readiness.ts` 에 `defaultThreadsCmd(dir)` 를 두고 `queue/steps/setup.ts` 와 루프가 쓴다. 옛 명령과 같은 글자로 잇는다.
+`lib/merge-readiness.ts` 에 `defaultThreadsCmd(dir)` 를 두고 `queue/steps/setup.ts` 와 루프가 쓴다. 옛 명령과 같은 글자로 붙인다.
 
 ### 4. 테스트
 

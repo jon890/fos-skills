@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
+import { loadAdvice } from '../scripts/korean-style-check.ts'
 import { RULES, SCRIPTS_DIR, STYLE, cleanEnv, findingsByLine, git, initRepo, lineOf, run, sampleFile, tempDir, write } from './helpers.ts'
 
 const style = (args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; input?: string } = {}) => run(STYLE, { ...opts, args })
@@ -146,6 +147,15 @@ describe('원천', () => {
 describe('싣다', () => {
   test('싣다 활용형은 막는다', () => {
     caught(['응답에 보호자 문장을 싣는다.', '센서 요약에 공백을 싣고 보낸다.', '값을 싣지 않는다.', '싣기 전에 확인한다.', '응답에 실어 보낸다.', '두 칸을 실었다.', '이 항목을 실을 수 있다.', '보호자 문장이 실린 응답이다.', '응답에 실리는 문장이다.', '문장이 실려 있다.', '문장이 실렸다.', '응답에 실은 문장이다.', '응답을 실은 요청이다.'], '금지어')
+  })
+  test('잇다 활용형은 막고 권장어를 보인다', () => {
+    caught(['상품 탐색을 재구매로 잇다', '상품 탐색을 재구매로 잇던 경로를 정리한다.'], (i) => ['잇다', '잇던'][i])
+    caught(['네이버 쇼핑이 결제 내역에서 전에 산 상품을 찾아 재구매로 잇는다.', '두 단계를 잇고 끝낸다.', '세션을 잇지 않는다.', 'PR 잇기를 한다.', '항목을 잇게 한다.', '항목을 잇도록 한다.', '둘을 잇자.', '두 점을 이었다.', '보드를 PR 로 이었다.'], (i) => ['잇는', '잇고', '잇지', '잇기', '잇게', '잇도록', '잇자', '을 이었', '로 이었'][i])
+    // 커밋을 거절할 때(check-diff --staged) 금지어 옆에 보이는 권장 글이다
+    assert.match(loadAdvice(RULES).get('잇는') ?? '', /연결한다/)
+  })
+  test('이어서, 잇따라 같은 말과 이다의 과거형은 막지 않는다', () => {
+    passed(['이어서 다음 단계를 한다.', '오류가 잇따라 난다.', '요청이 잇달아 들어온다.', '대화가 이어진다.', '작업을 이어 간다.', '뒤잇는 단계를 본다.', '원인은 설정이었다.', '그 값이었다.', '잇몸이 아프다.', '진료 기록에 잇자국 사진을 첨부했다.'])
   })
   test('실제, 실행, 실패, 실린더 같은 낱말은 막지 않는다', () => {
     passed(['실제 응답을 본다.', '실행 결과를 적는다.', '실패한 요청을 다시 보낸다.', '실시간 응답을 본다.', '실험 결과를 남긴다.', '실린더 모양 차트를 쓴다.', '실리콘 칩을 쓴다.', '실어증 사례를 읽는다.', '사실을 확인한다.', '결실을 맺는다.', '실은 이 값이 맞다.', '응답에 보호자 문장을 추가한다.'])

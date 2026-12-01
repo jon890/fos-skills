@@ -191,7 +191,7 @@ runner 5대 저장소는 2~3 을 권한다. PR CI 한 벌이 job 여럿을 함�
 다른 파일도 충돌하거나, 명령이 0 이 아닌 코드로 끝나거나, 풀리지 않은 파일이나 충돌 표시가 남으면 `CONTRACT-MERGE-FAIL` 을 남기고 지금처럼 worker 에게 넘긴다. 절이 없으면 지금 동작 그대로다.
 
 - `merge_command`: bash 명령 문자열. `git merge` 가 충돌로 멈춘 임시 워크트리(MERGE_HEAD 가 base)에서 돈다. 푼 파일은 `git add` 하고, 풀지 못한 파일이 있으면 0 이 아닌 코드로 끝낸다. 환경에 `ORCH_BASE`, `ORCH_BASE_SHA`, `ORCH_PR`, `ORCH_PR_BRANCH` 가 있다
-- `paths`: 계약 파일 정규식 문자열이나 그 목록(Python 정규식, 목록은 `|` 로 잇는다). 충돌 파일이 하나라도 여기 맞지 않으면 합치지 않는다
+- `paths`: 계약 파일 정규식 문자열이나 그 목록(Python 정규식, 목록은 `|` 로 연결한다). 충돌 파일이 하나라도 여기 맞지 않으면 합치지 않는다
 - 합친 merge 커밋은 저장소 훅 없이(`--no-verify`) 만들고 강제 push 없이 올린다. 합친 결과는 PR CI 가 검증한다. 통합 테스트 기록은 이 커밋을 base 합치기로 받아들인다
 
 절차와 출력 줄은 `lib/contract-merge.ts` 머리 주석이 소유한다.
@@ -221,7 +221,7 @@ orch 의 파일은 주 checkout 의 `.orch/` 아래에 둔다. 워크트리에�
 | `hooks/` | 이벤트 핸들러 `<이벤트>.ts`. 쓰는 법은 [`hooks.md`](hooks.md) |
 | `bin/` | 저장소 포장 스크립트 |
 | `feedback/` | worker 가 쌓은 스킬 개선 후보. 다시 보는 법은 [`feedback-review.md`](feedback-review.md) |
-| `study/` | 일하다 생긴 공부 후보. 후보마다 `<slug>.md` 하나다. 모으고 글로 잇는 법은 [`study-candidates.md`](study-candidates.md) |
+| `study/` | 일하다 생긴 공부 후보. 후보마다 `<slug>.md` 하나다. 모으고 글 쓰기로 넘기는 법은 [`study-candidates.md`](study-candidates.md) |
 
 ### 작업 산출물의 자리와 지우는 때
 

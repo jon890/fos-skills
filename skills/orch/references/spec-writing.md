@@ -192,4 +192,4 @@ worker 가 스킬을 쓰다 막힌 곳을 모으게 하려면 공통 지시서 �
 후보는 worker 가 아니라 코디네이터가 사용자와 정한 뒤 반영한다. worker 가 스킬 파일을 직접 고치면 같은 스킬을 쓰는 다른 worker 의 절차가 도중에 바뀐다.
 쌓인 후보를 다시 보는 주기와 판정 기준은 [`feedback-review.md`](feedback-review.md) 가 소유한다.
 
-worker 가 판단을 정한 일반 기술 개념을 공부 후보로 적게 하려면 「공부 후보 보고」 절을 남긴다. 표지가 빠지면 같은 `공통` 경고가 난다. 후보 기준과 글로 잇는 법은 [`study-candidates.md`](study-candidates.md) 가 소유한다.
+worker 가 판단을 정한 일반 기술 개념을 공부 후보로 적게 하려면 「공부 후보 보고」 절을 남긴다. 표지가 빠지면 같은 `공통` 경고가 난다. 후보 기준과 글 쓰기로 넘기는 법은 [`study-candidates.md`](study-candidates.md) 가 소유한다.

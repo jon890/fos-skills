@@ -45,7 +45,7 @@ usage-routing 은 Claude 사용량만 보고, Claude 의 남은 양이 남은 �
 | REQ7 | 지금 고른 계정을 본다 | 한도는 새 worker 가 쓸 계정의 값만 본다. Codex 는 Orca 에서 지금 고른 Codex 계정, Claude 는 Orca 에서 지금 고른 Claude 프로필이다. 다른 계정의 값은 보지 않는다 |
 | REQ8 | 지시서의 직접 선택도 같다 | 지시서에 `후보 밖:` 으로 고른 모델이 바닥났어도 REQ2, REQ3, REQ5 를 따른다 |
 | REQ9 | 옛 설정은 알려 준다 | 설정에 `routing.usage_boost` 가 남아 있으면 띄우기를 막지 않고, 그 키가 없어졌으니 지우라는 경고 한 줄을 낸다 |
-| REQ10 | 새로 띄울 때마다 본다 | 새 띄우기, `--task` 재시도, `orch worker relaunch` 가 이 규칙을 따른다. 같은 세션을 잇는 `orch worker resume` 과 `--terminal` 이어 쓰기는 모델을 바꿀 수 없어 보지 않는다 |
+| REQ10 | 새로 띄울 때마다 본다 | 새 띄우기, `--task` 재시도, `orch worker relaunch` 가 이 규칙을 따른다. 같은 세션을 이어 쓰는 `orch worker resume` 과 `--terminal` 이어 쓰기는 모델을 바꿀 수 없어 보지 않는다 |
 
 ## 결정
 
@@ -68,7 +68,7 @@ usage-routing 은 Claude 사용량만 보고, Claude 의 남은 양이 남은 �
 | DECISION15 | 대체 칸의 effort | 칸에 없으면 원래 행의 effort | 작성자 | 지금 한도 표와 usage-routing 이 쓰던 규칙이다 |
 | DECISION16 | 표에 줄이 없는 모델이 바닥났을 때 | 띄우지 않고 알린다(REQ5) | 작성자 | DECISION2 의 「바닥난 모델로 보내지 않는다」 와 DECISION4 의 「내리지 않는다」 를 함께 지키는 답이 이것뿐이다 |
 | DECISION17 | Fable 의 대체에 있는 astra | 표 순서대로 쓴다(Opus 가 먼저) | 작성자 | 사용자 결정 2026-11-20(model-table-6-2 DECISION2)이 astra 를 Fable 한도 대응에만 넣었다 |
-| DECISION18 | 적용하는 띄우기 | REQ10 | 작성자 | 같은 세션을 잇는 경로는 모델을 바꾸면 세션이 이어지지 않는다 |
+| DECISION18 | 적용하는 띄우기 | REQ10 | 작성자 | 같은 세션을 이어 쓰는 경로는 모델을 바꾸면 세션이 이어지지 않는다 |
 
 ## 도메인 규칙 변경
 

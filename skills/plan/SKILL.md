@@ -27,7 +27,7 @@ metadata:
 | 5 | 검사와 critic | 새 기능은 `--require-verification` 검사와 critic 의 인수 검증 계획 검토를 통과했다 | [critic 계약](../implementation/references/role-critic.md) |
 | 6 | 인계 | 스펙 경로, plan 경로, 요구사항 ID 와 검사 결과를 넘겼다 | |
 
-어느 단계에서든 새 사용자 결정이 나오면 spec, 주요 구조 결정이 비었으면 technical-design 으로 돌려보내고 멈춘다. 영향받는 결정이 해결되면 1부터 잇는다.
+어느 단계에서든 새 사용자 결정이 나오면 spec, 주요 구조 결정이 비었으면 technical-design 으로 돌려보내고 멈춘다. 영향받는 결정이 해결되면 1부터 이어서 한다.
 
 ## 1. 입력과 설정
 

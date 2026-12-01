@@ -39,7 +39,7 @@ ai-analysis 의 16:06(07:06 UTC) 재부팅 표본은 `terminal_missing` 19건으
 
 ## 가장 최근 dispatch
 
-worker-list 는 최신 dispatch 를 먼저 낸다(같은 Task 를 다시 띄운 실측: 성공한 새 dispatch 가 버린 옛 dispatch 앞에 왔다). resume 도 같은 Run 에 잇는다.
+worker-list 는 최신 dispatch 를 먼저 낸다(같은 Task 를 다시 띄운 실측: 성공한 새 dispatch 가 버린 옛 dispatch 앞에 왔다). resume 도 같은 Run 에 연결한다.
 Run 사이의 순서는 확인하지 못했다. 그래서 Run 마다 첫 행을 보고 하나라도 끊겼으면 남긴다. 잘못 고르면 지우는 쪽이 아니라 남기는 쪽으로 틀린다.
 살아 있지도 끝나지도 않은 마지막 행(dispatched 인데 workerState 가 abandoned 같은 것)도 끊김인지 몰라 남긴다(REQ7).
 
