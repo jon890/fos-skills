@@ -7,7 +7,7 @@
 //     base 조회가 실패하거나 예외가 나면 기존 worker 전달로 돌아간다.
 //     같은 워크플로의 base 최신 실행도 실패하면 worker 에게 보내지 않고 CI-FAILED 에 `<base> 도 실패` 를 쓴다. 조회는 공유 캐시를 쓴다.
 //     항목의 required 는 필수 체크만으로 정한 상태(lib/gh.ts 의 requiredCiState)이고 state 와 다를 때만 둔다. 최신화가 쓰고 알림은 보지 않는다.
-//     loop.json 의 ci[<PR>] 와 HEAD 와 상태가 같으면 넘어간다. 다르면 새 값을 결과의 ci 에 담고, passed 로 바뀌었으면 ci-passed 를,
+//     loop.json 의 ci[<PR>] 와 HEAD 와 상태가 같으면 머지 보류에 따른 알림 변화만 본다. 다르면 새 값을 결과의 ci 에 담고, passed 로 바뀌었으면 ci-passed 를,
 //     failed 로 바뀌었으면 그 PR 의 worker 에게 보내고 Run 에 Orca 메시지로 CI-FAILED 를 쓴 뒤 ci-failed 를 낸다(입력은 lib/events.ts 머리 주석의
 //     「이벤트별 필드」). 같은 HEAD 에서 다시 돌린 체크가 통과로 바뀌면 ci-passed 를 낸다. 새 HEAD 는 새로 판정한다.
 //     처음 본 PR(이전 값이 없는 PR)은 지금 상태를 한 번 알린다. 루프를 처음 띄운 때 이미 실패해 있던 PR 도 알리려는 의도다.
@@ -23,12 +23,15 @@
 //     실패한 체크가 모두 CANCELLED 면 코디네이터가 일부러 취소한 CI 일 수 있어 worker 에게 보내지 않는다. worker 결과는 `취소만 있음` 이고
 //     CI-FAILED 는 그 PR 의 worker 를 띄운 Run 에 쓴다. 리뷰 체크(queue.auto_review.review_checks)의 실패도 다른 체크처럼 worker 에게 보낸다.
 //     리뷰가 반영할 곳을 찾아 체크를 실패시킨 것이라 worker 가 고칠 일이다.
+//     queue.hold_check 와 이름이 같은 실패가 있으면 PR 본문을 한 번 읽는다. 같은 HEAD 의 본문에 머지 보류 줄이 있으면 그 검사만 알림에서 뺀다.
+//     남은 실패가 없으면 holdOnly 를 기록한다. 같은 HEAD 에서 보류 줄이 사라지거나 다른 검사가 실패하면 알린다.
 //     같은 체크 이름과 워크플로에 더 늦게 시작한 실행이 있으면 옛 취소는 애초에 실패로 세지 않는다(lib/gh.ts 의 currentChecks).
 
+import { prHold } from '../../core/auto-merge.ts'
 import { scriptPath } from '../../lib/commands.ts'
 import { SEND_MS } from '../../lib/conflicts.ts'
 import { fire } from '../../lib/events.ts'
-import { baseWorkflowFailed, cancelledOnly, ciState, failedCheck, requiredCiState, requiredNames } from '../../lib/gh.ts'
+import { baseWorkflowFailed, cancelledOnly, ciState, failedCheck, ghJson, requiredCiState, requiredNames } from '../../lib/gh.ts'
 import type { CiCheck, Names } from '../../lib/gh.ts'
 import { runAsync, scriptCommand } from '../../lib/proc.ts'
 import { sendNotice } from '../../lib/run-notice.ts'
@@ -44,7 +47,22 @@ function prInput(pr: OwnPr): Record<string, unknown> {
 
 // 실패한 체크가 모두 CANCELLED 일 때 CI-FAILED 의 worker 결과(머리 주석의 「CI 감시」)
 const CANCELLED_ONLY = '취소만 있음'
-// 실패한 체크가 모두 대체 리뷰가 설정된 리뷰 봇 체크일 때의 worker 결과(머리 주석의 「CI 감시」)
+
+function failuresForNotice(ctx: Context, pr: OwnPr, failed: CiCheck[]): CiCheck[] {
+  const name = ctx.holdCheck
+  if (name === null || !failed.some((check) => check.name === name)) return failed
+  const viewed = ghJson<{ body?: unknown; headRefOid?: unknown }>(
+    ['pr', 'view', String(pr.number), '--repo', `${pr.host}/${pr.slug}`, '--json', 'body,headRefOid'],
+    { cwd: ctx.repo, cache: false },
+  )
+  if (!viewed.ok) {
+    log(`orch-loop: #${pr.number} 의 머지 보류 줄을 확인하지 못했다`)
+    return failed
+  }
+  const body = viewed.data?.body
+  if (viewed.data?.headRefOid !== pr.head || typeof body !== 'string' || prHold(body) === null) return failed
+  return failed.filter((check) => check.name !== name)
+}
 
 // 체크가 실패한 PR 의 살아 있는 dispatch 에 보낸다. text 는 CI-FAILED 의 text 에 붙일 말, run 은 그 worker 를 띄운 Run 이다
 // (모르면 null. 알림은 주 Run 에 간다. 머리 주석의 「CI 감시」)
@@ -130,12 +148,21 @@ async function watchCi(
     const required = requiredCiState(pr.rollup, names.names, pr.head, ctx.allowNoChecks)
     const entry: CiEntry = { head: pr.head, state: judged.state, ...(required === judged.state ? {} : { required }) }
     ci[key] = entry
-    if (before && before.head === entry.head && before.state === entry.state) continue
+    const sameState = before?.head === entry.head && before.state === entry.state
+    if (sameState && (entry.state !== 'failed' || (ctx.holdCheck === null && !before.holdOnly))) continue
     if (entry.state === 'passed') {
       log(`CI-PASSED #${pr.number} ${pr.head.slice(0, 8)}`)
       await fireCi('ci-passed', ctx, pr, judged.checks, names.names, runOfPr(ctx, pr, lookup))
     } else if (entry.state === 'failed') {
-      const failed = judged.checks.filter(failedCheck)
+      const failedChecks = judged.checks.filter(failedCheck)
+      const failed = failuresForNotice(ctx, pr, failedChecks)
+      if (failedChecks.length > 0 && failed.length === 0) {
+        entry.holdOnly = true
+        if (!sameState || !before.holdOnly) log(`CI-HOLD #${pr.number} ${ctx.holdCheck}: 머지 보류`)
+        if (!sameState) await fireCi('ci-failed', ctx, pr, judged.checks, names.names, runOfPr(ctx, pr, lookup))
+        continue
+      }
+      if (sameState && !before.holdOnly) continue
       let told: { text: string; run: string | null }
       try {
         // 취소만 있으면 코드 실패가 아니다. worker 에게 고치라고 보내지 않고 코디네이터에게만 알린다
@@ -164,7 +191,7 @@ async function watchCi(
         else delete ci[key]
         log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
       }
-      await fireCi('ci-failed', ctx, pr, judged.checks, names.names, run)
+      if (!sameState) await fireCi('ci-failed', ctx, pr, judged.checks, names.names, run)
     }
   }
   return { ci, error: errors.length > 0 ? errors.join('; ') : null, stale, names: judgedNames }

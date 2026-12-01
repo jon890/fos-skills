@@ -31,6 +31,7 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
     update_docs_on_overlap: flag,
     require_up_to_date: flag,
     auto_merge: flag,
+    hold_check: { good: ['merge-hold', 'CI / merge hold'], bad: ['', ' ', 'a\nb', 'a\rb', null, 1, ['merge-hold']] },
     sweep_args: { good: [[], ['--a', 'b']], bad: [[''], 'x', [1]] },
     unit_groups: { good: [[['a', 'b']], [['a', 'b'], ['c', 'd', 'e']]], bad: [[], [['a']], [['a,b', 'c']], [['a', 'b'], ['b', 'c']], 'x'] },
     poll_min_sec: wholeSec,

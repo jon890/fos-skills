@@ -472,6 +472,72 @@ describe('worker 에게 보내기', () => {
     assert.deepEqual(events().map((line) => line.text), ['claude-review: 보냈다 d1'])
   })
 
+  describe('머지 보류 검사', () => {
+    const BODY_ARGS = ['pr', 'view', '1', '--repo', 'github.com/o/r', '--json', 'body,headRefOid']
+    const holdBody = '## 확인\n- **머지 보류:** 독립 검증 대기'
+    const rollup = [check('test', 'SUCCESS'), check('merge-hold', 'FAILURE')]
+    const bodyView = (body: string, headRefOid = HEAD_A): FakeRule => ({ args: BODY_ARGS, stdout: JSON.stringify({ body, headRefOid }) })
+    const bodyCalls = () => gh.calls().filter((call) => call.argv.includes('body,headRefOid')).length
+
+    beforeEach(() => {
+      config({ queue: { hold_check: 'merge-hold' } })
+      worker(1, 'running')
+    })
+
+    test('본문에 보류 줄이 있고 보류 검사만 실패하면 CI 상태와 훅은 실패를 기록하고 알림은 보내지 않는다', () => {
+      github([pr(1, rollup)], undefined, 0, [bodyView(holdBody)])
+      once()
+      assert.equal(bodyCalls(), 1)
+      assert.deepEqual(loopCi()['1'], { head: HEAD_A, state: 'failed', required: 'passed', holdOnly: true })
+      assert.equal(received('ci-failed').length, 1)
+      assert.deepEqual(sends(), [])
+      assert.deepEqual(events(), [])
+    })
+
+    test('같은 HEAD 에서 보류 줄이 없어지면 검사 실패를 한 번 보낸다', () => {
+      github([pr(1, rollup)], undefined, 0, [bodyView(holdBody)])
+      once()
+      github([pr(1, rollup)], undefined, 0, [bodyView('## 확인\n독립 검증 완료')])
+      once()
+      once()
+      assert.equal(sends().length, 1)
+      assert.match(sends()[0][3], /merge-hold/)
+      assert.deepEqual(events().map((line) => line.text), ['merge-hold: 보냈다 d1'])
+      assert.equal(received('ci-failed').length, 1)
+    })
+
+    test('같은 HEAD 에서 다른 검사도 실패하면 그 실패만 보낸다', () => {
+      github([pr(1, rollup)], undefined, 0, [bodyView(holdBody)])
+      once()
+      github([pr(1, [check('test', 'FAILURE'), rollup[1]])], undefined, 0, [bodyView(holdBody)])
+      once()
+      assert.equal(sends().length, 1)
+      assert.match(sends()[0][3], /test https:\/\/ci\.example\.com\/test/)
+      assert.doesNotMatch(sends()[0][3], /merge-hold/)
+      assert.deepEqual(events().map((line) => line.text), ['test: 보냈다 d1'])
+    })
+
+    test('본문 조회가 실패하거나 조회한 HEAD 가 다르면 기존대로 실패를 보낸다', () => {
+      github([pr(1, rollup)], undefined, 0, [{ args: BODY_ARGS, code: 1 }])
+      once()
+      github([pr(1, rollup, { headRefOid: HEAD_B })], undefined, 0, [bodyView(holdBody)])
+      once()
+      assert.equal(sends().length, 2)
+      for (const argv of sends()) assert.match(argv[3], /merge-hold/)
+    })
+
+    test('키가 없거나 설정한 이름의 검사가 실패하지 않으면 본문을 읽지 않는다', () => {
+      config({})
+      github([pr(1, rollup)], undefined, 0, [bodyView(holdBody)])
+      once()
+      config({ queue: { hold_check: 'merge-hold' } })
+      github([pr(1, [check('test', 'FAILURE'), check('merge-hold', 'SUCCESS')], { headRefOid: HEAD_B })])
+      once()
+      assert.equal(bodyCalls(), 0)
+      assert.deepEqual(sends().map((argv) => argv[3].match(/실패했다: (\S+)/)?.[1]), ['merge-hold', 'test'])
+    })
+  })
+
   describe('취소된 체크', () => {
     // 같은 워크플로의 실행. startedAt 이 늦을수록 새 실행이다
     const attempt = (conclusion: string | null, startedAt: string, status = 'COMPLETED'): Json => ({

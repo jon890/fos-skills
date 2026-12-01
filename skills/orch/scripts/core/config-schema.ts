@@ -31,6 +31,7 @@ import {
   DOCKER_KEYS,
   HEAVY_KEYS,
   HOOK_EVENT_NAMES,
+  holdCheckOf,
   isFeedbackReviewer,
   MIGRATIONS_KEYS,
   REMOVED_CONFIG_KEYS,
@@ -232,6 +233,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     allow_no_checks: zodCheck(bool),
     auto_merge: zodCheck(bool),
     auto_review: REVIEW_ENTRY,
+    hold_check: viaConfig('queue', 'hold_check', holdCheckOf),
     integration_tests: viaConfig('queue', 'integration_tests', integrationRules),
   },
   pipeline: {
