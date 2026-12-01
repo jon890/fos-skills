@@ -255,6 +255,10 @@ describe('QUOTE, DOT', () => {
     assert.equal(done.code, 1)
     assert.equal(read(['--text', '[「설정」] 를 본다.\n\n[「설정」]: https://example.com "제목"']).code, 0)
   })
+  test('이스케이프한 대괄호는 링크가 아니다', () => {
+    assert.equal(read(['--text', '\\[「설정」] 를 본다.\n\n[「설정」]: https://example.com']).code, 1)
+    assertCaught('\\[「설정」](https://example.com) 를 본다.\n', 'QUOTE')
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')
