@@ -19,6 +19,7 @@
 // - 제목과 첫 `##` 절 사이에 `확인: YYYY-MM-DD` 줄(사용자 확인 날짜)이 있다. `--draft` 면 이 줄을 요구하지 않는다.
 //   `--plan` 과 함께 쓰면 계획이 가리킨 스펙에도 확인 줄을 요구한다. 확인 전에는 계획을 만들지 않는다.
 // - 옛 `## 미결정` 절은 결정 표로 바꾸라고 알린다.
+// - 요구사항 표와 결정 표에서 코드가 바뀌면 낡는 서술은 stderr 로 경고한다. 종료 코드에는 영향을 주지 않는다.
 // 의미 완전성, 실제 실행 결과, 사용자 합의의 내용은 판정하지 않는다.
 //
 // 옵션은 argparse 처럼 긴 옵션의 고유한 접두(--dra)와 `--옵션=값` 을 받는다. 모르는 옵션은 사용법 오류(2)다.
@@ -40,6 +41,13 @@ const OPEN_ANSWERS = new Set(['', '미정', 'tbd', '?', '-'])
 const CONFIRMED = pyre(/^확인:\s*(\p{Nd}{4}-\p{Nd}{2}-\p{Nd}{2})\s*$/u)
 const NO_DECISION = pyre(/^-?\s*없음:\s*\S[^\n]*$/)
 const SPLIT_CELLS = /(?<!\\)\|/
+const SOURCE_PATH = /(?<![\p{L}\p{N}_/])src\/|(?<![\p{L}\p{N}_.-])[\p{L}\p{N}_.-]+\.(?:[cm]?[jt]sx?|java|kt|kts|py|go|rs|rb|cs|cpp|c|h|css|scss|vue|svelte|sql)(?![\p{L}\p{N}_.-])/u
+const SOURCE_LINE = /(?<![\p{L}\p{N}_])(?:[0-9]+(?:\s*[-~–]\s*[0-9]+)?\s*(?:번째\s*)?(?:번\s*)?줄|[Ll]ines?\s+[0-9]+|#L[0-9]+)(?![\p{N}_])/u
+const CODE_COUNT = /(?<![\p{L}\p{N}_,.])[0-9]+(?:,[0-9]{3})*\s*(?:곳|개\s*(?:의\s*)?(?:소스\s*)?파일|파일)/gu
+const QUOTA_PREFIX = /(?:최대|최소|한도|상한|하한|적어도|최소한)\s*$/u
+const QUOTA_SUFFIX = /^\s*(?:까지만|까지|이하|이상|미만|초과)/u
+const MARKDOWN_LINK = /!?\[([^\]\n]*)\]\([^\s)]+(?:\([^\s()]*\)[^\s)]*)*(?:\s+"[^"\n]*")?\)/g
+const URL = /\bhttps?:\/\/[^\s`<>]+/g
 
 const USAGE = `usage: check_feature.ts [-h] [--plan PLAN] [--require-verification] [--design DESIGN] [--draft] spec
 
@@ -161,6 +169,36 @@ function checkConfirmed(head: string): string[] {
   return ['사용자 확인 줄(제목 아래 「확인: YYYY-MM-DD」)이 없다. 사용자가 스펙을 확인하기 전에는 계획을 만들지 않는다']
 }
 
+function checkStaleSpecDetails(found: Map<string, string>): string[] {
+  const warnings: string[] = []
+  function checkCell(id: string, label: string, cell = '', reason = false): void {
+    const prose = cell.replace(MARKDOWN_LINK, reason ? '' : '$1').replace(URL, '')
+    const datedMeasurement = reason && [...prose.matchAll(/\b([0-9]{4}-[0-9]{2}-[0-9]{2})\s+실측/gu)]
+      .some((match) => validDate(match[1]))
+    const details: string[] = []
+    if (SOURCE_PATH.test(prose)) details.push('소스 경로')
+    if (SOURCE_LINE.test(prose)) details.push('줄 번호')
+    if (!datedMeasurement && [...prose.matchAll(CODE_COUNT)].some((match) =>
+      !QUOTA_PREFIX.test(prose.slice(0, match.index)) &&
+      !QUOTA_SUFFIX.test(prose.slice(match.index + match[0].length)),
+    )) details.push('코드 개수')
+    if (details.length) warnings.push(`경고: ${id} ${label} 칸의 ${details.join('·')}는 코드가 바뀌면 낡는다. 동작을 적거나 원본을 링크한다`)
+  }
+
+  for (const [id, requirement, acceptance] of tableRows(found.get('요구사항과 인수 조건') ?? '')) {
+    if (!ID.test(id)) continue
+    checkCell(id, '요구사항', requirement)
+    checkCell(id, '인수 조건', acceptance)
+  }
+  for (const [id, decision, answer, , reason] of tableRows(found.get('결정') ?? '')) {
+    if (!DECISION_ID.test(id)) continue
+    checkCell(id, '결정', decision)
+    checkCell(id, '답', answer)
+    checkCell(id, '근거', reason, true)
+  }
+  return warnings
+}
+
 function checkDomainChanges(rawBody: string, draft = false): string[] {
   const body = pyStrip(rawBody.replace(pyre(/<!--[\s\S]*?-->/g), ''))
   if (!body || body.startsWith('도메인 규칙 변경 없음:')) return []
@@ -179,8 +217,9 @@ function checkDomainChanges(rawBody: string, draft = false): string[] {
   return problems
 }
 
-export function checkSpec(text: string, draft = false): [Set<string>, string[]] {
+export function checkSpec(text: string, draft = false, warnings?: string[]): [Set<string>, string[]] {
   const found = sections(text)
+  if (warnings) warnings.push(...checkStaleSpecDetails(found))
   const problems: string[] = []
   const ids: string[] = []
   if (found.has('미결정') && !found.has('결정')) problems.push('옛 「미결정」 절을 「결정」 표로 바꾼다(spec 의 references/interview.md)')
@@ -395,10 +434,11 @@ export function run(argv: string[], cwd: string): Run {
     return { code: 2, stdout: '', stderr: `${USAGE.split('\n')[0]}\ncheck_feature.ts: error: --require-verification 은 --plan 과 함께 쓴다\n` }
   }
   let problems: string[]
+  const warnings: string[] = []
   try {
     const spec = inside(cwd, pyPath(specArg))
     let ids: Set<string>
-    ;[ids, problems] = checkSpec(readText(spec), draft && planArg === undefined && designArg === undefined)
+    ;[ids, problems] = checkSpec(readText(spec), draft && planArg === undefined && designArg === undefined, warnings)
     if (designArg !== undefined) {
       const design = inside(cwd, pyPath(designArg))
       problems.push(...checkDesign(readText(design), ids, design === spec))
@@ -412,7 +452,8 @@ export function run(argv: string[], cwd: string): Run {
     return { code: 2, stdout: '', stderr: `${errorText(error)}\n` }
   }
   const out = [...new Set(problems)].map((problem) => `${problem}\n`).join('')
-  return { code: problems.length ? 1 : 0, stdout: out, stderr: '' }
+  const stderr = [...new Set(warnings)].map((warning) => `${warning}\n`).join('')
+  return { code: problems.length ? 1 : 0, stdout: out, stderr }
 }
 
 export function main(argv: string[]): number {

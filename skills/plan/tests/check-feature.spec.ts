@@ -32,6 +32,39 @@ function checkPlan(repo: Repo, data: Plan, ...flags: string[]): Result {
 
 const lines = (r: Result) => r.stdout.split('\n').filter(Boolean)
 
+test('스펙 표의 소스 경로, 줄 번호와 코드 개수는 경고만 낸다', () => {
+  const spec = VALID_REQ
+    .replace('| 권한 | 타 사용자는 거부 |', '| `src/jobs/` 아래에서 확인 | 123번째 줄을 읽는다 |')
+    .replace('| 반복 응답 | 200 | 작성자 | 기존 멱등 관례 |', '| 1,336곳 변경 | `Job.java` 와 12개 파일을 고친다 | 작성자 | 기존 `cancel.ts` 의 동작을 따른다 |')
+  for (const flags of [[], ['--draft']]) {
+    const result = check(feature(spec), SPEC, ...flags)
+    assert.equal(result.code, 0)
+    assert.equal(result.stdout, '')
+    assert.match(result.stderr, /경고: REQ1 요구사항 칸의 소스 경로/)
+    assert.match(result.stderr, /경고: REQ1 인수 조건 칸의 줄 번호/)
+    assert.match(result.stderr, /경고: DECISION2 결정 칸의 코드 개수/)
+    assert.match(result.stderr, /경고: DECISION2 답 칸의 .*코드 개수/)
+    assert.match(result.stderr, /경고: DECISION2 근거 칸의 소스 경로/)
+  }
+  const invalid = check(feature(spec.replace('| REQ2 |', '| REQ1 |')), SPEC)
+  assert.equal(invalid.code, 1)
+  assert.match(invalid.stdout, /요구사항 ID 중복/)
+})
+
+test('동작 한도와 결정 근거의 날짜가 붙은 실측 및 링크는 경고하지 않는다', () => {
+  const spec = VALID_REQ
+    .replace('| 권한 | 타 사용자는 거부 |', '| 최대 1000개 파일을 받는다 | 1000개 파일까지 저장하고 넘으면 거부한다 |')
+    .replace('기존 멱등 관례', '2026-12-01 실측 1,336곳. [`src/cancel.ts` 12번째 줄](https://example.org/blob/abc/src/cancel.ts#L12)을 참고한다')
+    .replace('## 설계\n', '## 설계\n`src/cancel.ts` 의 12번째 줄을 고친다.\n')
+  assert.equal(check(feature(spec), SPEC).stderr, '')
+  for (const date of ['2026-12-01 기준', '실측', '2026-02-30 실측']) {
+    const result = check(feature(spec.replace('2026-12-01 실측', date)), SPEC)
+    assert.match(result.stderr, /경고: DECISION2 근거 칸의 코드 개수/)
+  }
+  const result = check(feature(spec.replace('반복 응답', '2026-12-01 실측 1,336곳')), SPEC)
+  assert.match(result.stderr, /경고: DECISION2 결정 칸의 코드 개수/)
+})
+
 test('도메인 규칙 변경은 확정돼야 하고 draft 는 기다릴 수 있다', () => {
   const table =
     '\n## 도메인 규칙 변경\n| 규칙 | 바꿀 내용 | 결정 상태 | 제안자 | 확정 근거 | 외부 검토 |\n| --- | --- | --- | --- | --- | --- |\n| docs/domain/jobs.md RULE1 | 분류 변경 | 확인 대기 | 기획 | 사용자 확인 예정 | 기획 확인 대기 |\n'
