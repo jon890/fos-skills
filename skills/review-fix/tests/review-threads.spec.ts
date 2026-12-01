@@ -238,7 +238,7 @@ describe('carried', () => {
 // ── 답글 묶음: 가짜 gh 가 GraphQL 문서의 이름으로 응답을 고른다 ──
 type Thread = { url?: string; pr?: number; resolved?: boolean; mine?: { body: string; state: string }[] }
 
-function replyRules(threads: Record<string, Thread>, opts: { pending?: { id: string; comments: number } | null; fail?: string[] } = {}): Rule[] {
+function replyRules(threads: Record<string, Thread>, opts: { pending?: { id: string; comments: number; body?: string } | null; fail?: string[] } = {}): Rule[] {
   const fail = new Set(opts.fail ?? [])
   const rules: Rule[] = []
   const failing = (key: string, match: string[]): Rule[] => (fail.has(key) ? [{ match, stderr: `${key} boom\n`, code: 1 }] : [])
@@ -251,7 +251,7 @@ function replyRules(threads: Record<string, Thread>, opts: { pending?: { id: str
     rules.push(...failing(`resolve:${id}`, ['resolveReviewThread', `threadId=${id}`]))
     rules.push({ match: ['resolveReviewThread', `threadId=${id}`], stdout: JSON.stringify({ data: { resolveReviewThread: { thread: { id, isResolved: true } } } }) })
   }
-  const pending = opts.pending ? [{ id: opts.pending.id, viewerDidAuthor: true, comments: { totalCount: opts.pending.comments } }] : []
+  const pending = opts.pending ? [{ id: opts.pending.id, body: opts.pending.body ?? '', viewerDidAuthor: true, comments: { totalCount: opts.pending.comments } }] : []
   rules.push({ match: ['states:[PENDING]'], stdout: JSON.stringify({ data: { node: { reviews: { nodes: pending } } } }) })
   rules.push(...failing('add', ['addPullRequestReview(']))
   rules.push({ match: ['addPullRequestReview('], stdout: JSON.stringify({ data: { addPullRequestReview: { pullRequestReview: { id: 'RV1' } } } }) })
@@ -327,9 +327,25 @@ describe('reply-batch', () => {
     for (const extra of [[], ['--dry-run']]) {
       const done = rt(s, ['reply-batch', '--repo', 'o/r', ...extra, map])
       assert.equal(done.code, 3)
-      assert.match(done.stderr, /초안 댓글 2건이 있다.*--with-pending/s)
+      assert.match(done.stderr, /초안 댓글 2건.*--with-pending/s)
     }
     assert.deepEqual(mutations(s), [])
+  })
+
+  test('pending 리뷰에 총평만 있어도 확인 전에는 게시하지 않는다', (t) => {
+    const s = setup(t)
+    s.gh.setRules(replyRules({ T1: {} }, { pending: { id: 'RV9', comments: 0, body: '미공개 총평' } }))
+    const args = ['reply-batch', '--repo', 'o/r', s.write('m.json', JSON.stringify({ T1: '본문' }))]
+    const blocked = rt(s, args)
+    assert.equal(blocked.code, 3)
+    assert.match(blocked.stderr, /총평 본문.*--with-pending/s)
+    assert.doesNotMatch(blocked.stderr, /미공개 총평/)
+    assert.deepEqual(mutations(s), [])
+
+    const allowed = rt(s, [...args, '--with-pending'])
+    assert.equal(allowed.code, 0, allowed.stderr)
+    assert.match(allowed.stderr, /함께 나간다.*총평 본문/)
+    assert.deepEqual(mutations(s), ['reply:T1', 'submit'])
   })
 
   test('--with-pending 이면 초안과 함께 내고 알린다', (t) => {
@@ -338,7 +354,7 @@ describe('reply-batch', () => {
     const done = rt(s, ['reply-batch', '--repo', 'o/r', '--with-pending', s.write('m.json', JSON.stringify({ T1: '본문' }))])
     assert.equal(done.code, 0, done.stderr)
     assert.deepEqual(mutations(s), ['reply:T1', 'submit'])
-    assert.match(done.stderr, /다른 초안 댓글 2건이 함께 나간다/)
+    assert.match(done.stderr, /함께 나간다.*다른 초안 댓글 2건/)
   })
 
   test('리뷰를 내지 않으면 다른 초안이 있어도 멈추지도 알리지도 않는다', (t) => {

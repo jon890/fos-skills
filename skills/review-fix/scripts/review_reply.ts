@@ -48,7 +48,7 @@ const PENDING_QUERY = `
     query($pr:ID!) {
       node(id:$pr) {
         ... on PullRequest {
-          reviews(first:20, states:[PENDING]) { nodes { id viewerDidAuthor comments { totalCount } } }
+          reviews(first:20, states:[PENDING]) { nodes { id body viewerDidAuthor comments { totalCount } } }
         }
       }
     }`
@@ -207,10 +207,10 @@ function plan(gh: Gh, entries: Entry[], opts: Options): Plan {
   return { prId, prNumber, todo, skipped, skippedPending, unresolved }
 }
 
-function findPending(gh: Gh, prId: string): { id: string; comments: number } | null {
+function findPending(gh: Gh, prId: string): { id: string; comments: number; hasBody: boolean } | null {
   const reviews = call(gh, PENDING_QUERY, { pr: prId }).node?.reviews?.nodes ?? []
   const mine = reviews.find((r: Json) => r.viewerDidAuthor)
-  return mine ? { id: mine.id, comments: mine.comments?.totalCount ?? 0 } : null
+  return mine ? { id: mine.id, comments: mine.comments?.totalCount ?? 0, hasBody: Boolean(pyStrip(mine.body ?? '')) } : null
 }
 
 // 답글을 리뷰 하나로 단다. 종료 코드: 0 성공, 1 GitHub 호출 실패, 2 스레드 입력 오류, 3 사용자 확인이 필요해 멈췄다
@@ -225,13 +225,17 @@ export function replyAsReview(gh: Gh, entries: Entry[], opts: Options): number {
     const resolveIds = opts.resolve ? p.unresolved : []
     const mark = opts.dryRun ? '할 일: ' : ''
 
-    if (submit && others > 0 && !opts.withPending) {
-      write(2, `멈춤: 내 pending 리뷰(${pending!.id})에 이번 답글이 아닌 초안 댓글 ${others}건이 있다. 리뷰를 내면 함께 공개된다.\n`)
+    const drafts = []
+    if (pending?.hasBody) drafts.push('총평 본문')
+    if (others > 0) drafts.push(`다른 초안 댓글 ${others}건`)
+    const draftSummary = drafts.join(', ')
+    if (pending && submit && drafts.length && !opts.withPending) {
+      write(2, `멈춤: 내 pending 리뷰(${pending.id})에 이번 답글과 함께 공개될 내용이 있다 (${draftSummary}). 리뷰를 내면 함께 공개된다.\n`)
       write(2, '사용자에게 확인받고, 함께 내도 되면 --with-pending 을 붙여 다시 돌린다. 아무것도 달지 않았다\n')
       return 3
     }
     if (submit) write(1, `${mark}PR #${p.prNumber} 리뷰: ${pending ? `내 pending 리뷰를 이어 쓴다(${pending.id})` : '새 pending 리뷰를 만든다'}\n`)
-    if (submit && others > 0) write(2, `알림: 내 pending 리뷰의 다른 초안 댓글 ${others}건이 함께 나간다\n`)
+    if (submit && drafts.length) write(2, `알림: 내 pending 리뷰에서 다음 내용이 함께 나간다 (${draftSummary})\n`)
     for (const tid of p.skipped) write(1, `[${tid}] 같은 답글이 이미 있어 건너뛴다\n`)
 
     if (opts.dryRun) {
