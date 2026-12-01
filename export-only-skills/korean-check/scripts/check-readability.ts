@@ -105,6 +105,26 @@ const HEADING = /^\s*#{1,6}(?:\s|$)/
 
 export type ScanState = { inComment: boolean; span: string }
 
+// 참조형 링크. 정의 줄(`[이름]: 주소`)이 있는 이름만 링크다. 이름은 대소문자를 가리지 않는다
+const REF_DEF = /^ {0,3}\[([^\]]+)\]:\s*\S/
+const REF_LINK = /\[([^\]]*)\](?:\[([^\]]*)\])?/g
+const refLabel = (label: string) => label.trim().replace(/\s+/g, ' ').toLowerCase()
+
+function linkRefs(lines: string[]): Set<string> {
+  const refs = new Set<string>()
+  for (const raw of lines) {
+    const def = REF_DEF.exec(raw)
+    if (def) refs.add(refLabel(def[1]))
+  }
+  return refs
+}
+
+// 정의가 있는 참조형 링크(`[글][이름]`, `[글][]`, `[이름]`)를 지운다. 정의가 없으면 링크가 아닌 글자라 남긴다
+function stripRefLinks(text: string, refs: Set<string>): string {
+  if (!refs.size) return text
+  return text.replace(REF_LINK, (m, label: string, ref: string | undefined) => (refs.has(refLabel(ref || label)) ? '' : m))
+}
+
 // 여는 백틱 묶음이 같은 블록의 다음 줄들에서 같은 길이로 닫히는지 본다. 제목과 표 행은 한 줄짜리 블록이다
 function closesLater(lines: string[], index: number, run: string): boolean {
   if (HEADING.test(lines[index]) || pyStrip(lines[index]).startsWith('|')) return false
@@ -225,6 +245,7 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
   const found: Finding[] = []
   let inFence = false
   const comment: ScanState = { inComment: false, span: '' }
+  const refs = linkRefs(lines)
   let inFront = false
   let para: [number, string][] = [] // 물결표는 단락 단위로 세야 한다. 취소선이 단락 안에서 짝지어지기 때문이다.
 
@@ -259,7 +280,9 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
     if (inFence) return
 
     // 주석 밖 글자를 원문에서 먼저 고른다. 코드 스팬을 먼저 지우면 주석 안의 백틱으로 감싼 주석 끝 표시까지 사라진다
-    const visible = stripNoise(outsideComments(lines, index, comment))
+    // 참조형 링크와 그 정의 줄은 인라인 링크처럼 기호 검사에서 뺀다
+    const scanned = outsideComments(lines, index, comment)
+    const visible = REF_DEF.test(raw) ? '' : stripRefLinks(stripNoise(scanned), refs)
 
     // 표 행은 기호만 본다. 나머지 규칙은 이미 구조화된 표에 과적용된다.
     if (stripped.startsWith('|')) {

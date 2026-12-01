@@ -231,6 +231,13 @@ describe('QUOTE, DOT', () => {
   test('짝수 개의 역슬래시 뒤 코드 스팬은 지운 뒤 본다', () => {
     assert.equal(read(['--text', '예제는 \\\\`a — b 「설정」 설계·구현` 이다.']).code, 0)
   })
+  test('정의가 있는 참조형 링크는 인라인 링크처럼 지운 뒤 본다', () => {
+    for (const link of ['[「설정」](https://example.com)', '[「설정」][guide]', '[「설정」][]', '[guide]']) {
+      const label = link === '[「설정」][]' ? '「설정」' : 'guide'
+      assert.equal(read(['--text', `${link} 를 본다.\n\n[${label}]: https://example.com`]).code, 0, link)
+    }
+    assertCaught('[「설정」][없음] 를 본다.\n', 'QUOTE')
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')
