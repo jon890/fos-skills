@@ -128,8 +128,8 @@ describe('section', () => {
     assert.throws(() => section(typo, 'pipeline', PIPELINE_KEYS), (e: unknown) => e instanceof ConfigError && /pipeline 절에 모르는 키가 있다: authorz$/.test(e.message))
   })
 
-  test('heavy 절은 HEAVY_KEYS 로 네 키가 함께 통과하고 모르는 키(exclusiv)는 ConfigError 다', () => {
-    const body = { exclusive: ['local-ci'], normal: ['scenario'], light: ['^git(\\s|$)'], wait_idle: ['image-build'] }
+  test('heavy 절은 HEAVY_KEYS 로 자리 수와 분류 키가 함께 통과하고 모르는 키(exclusiv)는 ConfigError 다', () => {
+    const body = { slots: 2, exclusive: ['local-ci'], normal: ['scenario'], light: ['^git(\\s|$)'], wait_idle: ['image-build'] }
     const config = loadConfig(repo, { file: file(JSON.stringify({ heavy: body })) })
     assert.deepEqual(section(config, 'heavy', HEAVY_KEYS), body)
     const typo = loadConfig(repo, { file: file(JSON.stringify({ heavy: { exclusiv: ['local-ci'] } })) })

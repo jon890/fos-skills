@@ -53,6 +53,14 @@ test('worker 는 조회 도구 이름 목록을 그대로 확인할 수 있다',
   refused(['set', 'worker.readonly_tools', '["ssh host"]', '--json'], /worker\.readonly_tools/)
 })
 
+test('heavy.slots 는 양의 안전한 정수만 저장한다', () => {
+  ok(['set', 'heavy.slots', '2', '--json'])
+  assert.deepEqual(get(), { heavy: { slots: 2 } })
+  for (const value of ['0', '-1', '1.5', '"2"', 'null', '9007199254740992']) {
+    refused(['set', 'heavy.slots', value, '--json'], /heavy\.slots/)
+  }
+})
+
 test('도움말과 사용법 오류, 옵션과 겹치는 경로', () => {
   assert.match(ok(['--help']).stdout, /show.*\n.*get.*\n.*set.*\n.*unset/s)
   for (const args of [['get'], ['set', 'pipeline.tick_sec'], ['unset'], ['show', 'queue', 'finish'], ['get', 'queue'], ['set', 'queue', '{}'], ['set', 'queue.required', '[]', '--typo'], ['get', 'queue.required', '--json'], ['get', '.queue.required'], ['unset', 'queue', 'queue.method'], ['set', 'queue.method', 'merge', 'queue.method', 'squash']]) refused(args, /사용법/, 2)
