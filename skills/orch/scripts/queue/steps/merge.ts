@@ -1,10 +1,14 @@
 // 머지 전 조건 확인, 머지와 원격 브랜치 정리.
 
+import { appendFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { ConfigError } from '../../lib/config.ts'
 import { fire } from '../../lib/events.ts'
 import { clearHookUpdateLimit } from '../../lib/hook-update-limit.ts'
 import { apiTarget, gh, ghJson, isOwnPr, ownAuthors } from '../../lib/gh.ts'
+import type { ConditionKind } from '../../lib/merge-readiness.ts'
 import { oneLine, short } from '../../lib/output.ts'
+import { makeParent, pathOf } from '../../lib/paths.ts'
 import { NO_LIMIT_MS, runInherit, stopping } from '../../lib/proc.ts'
 import { TURN_PHASES } from '../../lib/queue-turn.ts'
 import { queueChecks, sortedCheckNames } from './checks.ts'
@@ -36,7 +40,7 @@ export async function processPr(stepContext: StepContext, state: StepState, item
     const clash = overlapsDeferred(stepContext, state)
     if (clash) throw new NotReady(clash)
   }
-  await readyToMerge(stepContext, state, prCommand)
+  const declined = await readyToMerge(stepContext, state, prCommand)
 
   // 머지 뒤에는 merge-base 가 바뀌어 문서 PR 인지 다시 판정할 수 없다. 머지 전에 정한다
   const kind = o.docsGlob && docsOnly(stepContext, state) ? 'docs' : 'code'
@@ -60,6 +64,7 @@ export async function processPr(stepContext: StepContext, state: StepState, item
   if (!merged) stop(short() && last ? `${n} 머지 실패: ${oneLine(last)}` : `${n} 머지 실패`)
   log(`${n} MERGED`)
   state.merged.push([n, kind])
+  recordDeclined(state, declined)
   try {
     clearHookUpdateLimit(state.repoDir, Number(n))
   } catch (e) {
@@ -71,8 +76,22 @@ export async function processPr(stepContext: StepContext, state: StepState, item
   await afterMerge(stepContext, state, branch)
 }
 
+function recordDeclined(state: StepState, notes: string[]): void {
+  if (notes.length === 0) return
+  for (const note of notes) out(note)
+  const { n, ph } = state.p
+  const file = join(pathOf('queue', state.repoDir), `merge-${n}.log`)
+  try {
+    makeParent(file, state.repoDir)
+    appendFileSync(file, notes.map((note) => `${new Date().toISOString()} ${ph} ${note}\n`).join(''))
+  } catch (error) {
+    out(`경고: ${n} 반영하지 않기로 한 봇 지적을 머지 기록에 쓰지 못했다: ${oneLine(String(error))}`)
+    state.notifyFailed = true
+  }
+}
+
 // 머지 직전까지의 확인을 끝낸다. 바로 머지로 판정한 뒤 base 가 움직였으면 다시 판정한다
-export async function readyToMerge(stepContext: StepContext, state: StepState, prCommand: string | null): Promise<void> {
+export async function readyToMerge(stepContext: StepContext, state: StepState, prCommand: string | null): Promise<string[]> {
   const o = state.o
   const p = state.p
   const n = p.n
@@ -96,7 +115,9 @@ export async function readyToMerge(stepContext: StepContext, state: StepState, p
     log(`${n} ${gate.summary}`)
     if (gate.reasons.length > 0) holdWith(state, gate.reasons)
     // 통합 테스트를 생략한 모듈은 머지 출력에 경고로 남긴다. base 가 움직여 다시 판정해도 같은 HEAD 면 한 번만 낸다
-    if (p.beforeHead !== p.ph) for (const note of gate.notes) out(`경고: ${n} ${note}`)
+    if (p.beforeHead !== p.ph) for (const note of gate.notes) {
+      if (!note.startsWith('BOT-FINDING-DECLINED ')) out(`경고: ${n} ${note}`)
+    }
 
     p.ov = []
     if (o.overlap) {
@@ -133,15 +154,16 @@ export async function readyToMerge(stepContext: StepContext, state: StepState, p
 
     // 같은 HEAD 에 재실행만 생겨도 캐시의 완료 결과로 머지하지 않는다. 머지 전 명령 뒤에 체크를 캐시 없이 다시 읽는다(fresh).
     // 읽은 체크에 HEAD 가 붙어 있어, 검사한 뒤 HEAD 가 바뀌었으면 이 물음이 HeadChanged 를 던진다
-    const latest = await askReadiness(stepContext, state, { only: ['ci', 'migration', 'plan'], fresh: true })
+    const only: ConditionKind[] = ['ci', 'migration', 'plan']
+    if (o.declinedBot.some((decision) => decision.pr === n)) only.push('review')
+    const latest = await askReadiness(stepContext, state, { only, fresh: true })
     if (latest.reasons.length) holdWith(state, latest.reasons)
     if (!p.cross) {
       if (git('fetch', '-q', 'origin', p.branch).code !== 0) stop(`${n} 원격 브랜치 fetch 실패`)
       const rh = git('rev-parse', '-q', '--verify', `origin/${p.branch}`).stdout.trim()
       if (p.ph !== rh) stop(`${n} head 불일치 pr=${p.ph.slice(0, 8)} remote=${rh.slice(0, 8)}`)
     }
-    if (!p.judgedBase) return
-    if (remoteBase(stepContext, state) === p.judgedBase) return
+    if (!p.judgedBase || remoteBase(stepContext, state) === p.judgedBase) return latest.notes
     log(`${n} 판정한 뒤 base(${p.base}) 가 움직였다. 새로 들어온 변경으로 다시 판정한다`)
   }
 }

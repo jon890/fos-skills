@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { autoMergeConfig } from '../scripts/core/auto-merge.ts'
-import { botRereviewAwaited, judgeTrustedBotReviews } from '../scripts/lib/review-bot.ts'
+import { botRereviewAwaited, declinedFindingIds, judgeTrustedBotReviews } from '../scripts/lib/review-bot.ts'
 import type { BotReviewData } from '../scripts/lib/review-bot.ts'
 import { BOT, BOT_SETTING, REVIEWED_AT, receipt } from './fixtures/codex-review.ts'
 
@@ -13,6 +13,19 @@ const CONFIG = { pass: 'PASS', block: 'BLOCK', trusted_bots: [BOT_SETTING] }
 const { trustedBots } = autoMergeConfig({ queue: { auto_review: CONFIG } }).review!
 // PR 커밋은 OLD 다음 HEAD 순서다
 const judge = (rows: Partial<BotReviewData>) => judgeTrustedBotReviews(HEAD, { reviews: [], comments: [], reviewThreads: [], commits: [OLD, HEAD], ...rows }, trustedBots!)
+
+test('일반 댓글 ID 는 차단 배지 하나가 든 봇 댓글에만 적용한다', () => {
+  const first = { id: 'IC_first', author: BOT, body: '![P2 Badge] 지적', createdAt: REVIEWED_AT }
+  const multi = { ...first, id: 'IC_multi', body: '![P1 Badge] 첫 지적\n![P2 Badge] 둘째 지적' }
+  const data = { comments: [receipt(HEAD), first], reviews: [], reviewThreads: [], commits: [OLD, HEAD] }
+  assert.equal(judgeTrustedBotReviews(HEAD, data, trustedBots!).ok, false)
+  const { allowed, missing } = declinedFindingIds(data, trustedBots!, [first.id])
+  assert.deepEqual(missing, [])
+  assert.equal(judgeTrustedBotReviews(HEAD, data, trustedBots!, allowed).ok, true)
+  const extra = { ...data, comments: [...data.comments, multi] }
+  assert.deepEqual(declinedFindingIds(extra, trustedBots!, [multi.id]).missing, [multi.id])
+  assert.equal(judgeTrustedBotReviews(HEAD, extra, trustedBots!, allowed).ok, false)
+})
 
 test('믿는 봇 설정에서 잘못된 항목을 거절한다', () => {
   for (const trusted_bots of [[], [null], [{ ...BOT_SETTING, login: '' }], [{ ...BOT_SETTING, receipt_marker: '' }],

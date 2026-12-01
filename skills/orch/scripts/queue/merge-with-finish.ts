@@ -5,6 +5,7 @@
 //
 // 사용법:
 //     merge-with-finish.ts [래퍼 옵션] [merge_queue.ts 옵션] PR[!|~][:머지 전 명령] ...
+//     --declined-bot PR번호:지적ID:RunID:질문ID 는 머지 큐에 넘긴다. 여러 번 줄 수 있다.
 //
 //     0. PR 마다 머지 큐 실행권(lib/pr-claim.ts 의 queue)을 잡는다. 같은 PR 을 다른 머지 큐(상주 루프의 자동 머지, 다른 코디네이터 호출)가
 //        이미 맡았으면 `QUEUE-DUP <PR> 이미 진행 중이다: pid <pid> <시작 시각> <명령과 Run>` 을 내고 마무리도 머지 큐도 걸지 않고 4 로 끝난다.
@@ -109,6 +110,7 @@ import { QUEUE_VALUE_OPTIONS } from '../lib/queue-options.ts'
 import { emit, shortEnv } from '../lib/output.ts'
 import type { Rule } from '../lib/output.ts'
 import { scriptPath } from '../lib/commands.ts'
+import { DECLINED_BOT_OPTION } from './steps/options.ts'
 
 const SCRIPT = fileURLToPath(import.meta.url)
 const PR_SPEC = /^(\d+)([!~]?)(:.*)?$/s
@@ -246,7 +248,7 @@ function splitArgs(argv: string[]): { wrapper: Wrapper; queue: string[]; prs: Pr
       wrapper.boardItems.set(number, item)
     } else if (arg === '--no-finish') {
       wrapper.noFinish = true
-    } else if (QUEUE_VALUE_OPTIONS.includes(arg)) {
+    } else if (arg === DECLINED_BOT_OPTION || QUEUE_VALUE_OPTIONS.includes(arg)) {
       if (i + 1 >= argv.length) throw new Usage(`${arg} 에 값이 없다`)
       queue.push(arg, argv[i + 1])
       if (arg === '--repo') wrapper.repo = argv[i + 1]

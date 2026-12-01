@@ -39,7 +39,7 @@ export type Facts = {
   // 리뷰 체크를 볼 statusCheckRollup
   reviewRollup: unknown
   // 믿는 봇의 영수증 목록이나 봇이 거절한 이유
-  receipts: { receipts: ReviewNote[] } | { rejected: string }
+  receipts: ({ receipts: ReviewNote[] } | { rejected: string }) & { notes?: string[] }
   // PR 본문(통합 테스트 기록과 비공개 낱말 검사)
   body: string
   // 통합 테스트 규칙을 볼 바뀐 파일(옛 경로 포함)
@@ -78,6 +78,8 @@ export type ReadinessPolicy = {
   privateWords: boolean
 }
 
+export type DeclinedBotDecision = { finding: string; run: string; question: string }
+
 export type ReadinessAsk = {
   scope: 'light' | 'full'
   // 루프가 사람 지시 없이 머지를 걸 때만 준다. attempted 는 이 HEAD 로 이미 걸었는지다.
@@ -88,6 +90,7 @@ export type ReadinessAsk = {
   stopAtFirst?: boolean
   // 체크를 HEAD 별 공유 캐시 없이 읽는다. 판단에는 쓰지 않고 lib 가 읽을 때 본다
   fresh?: boolean
+  declinedBot?: readonly DeclinedBotDecision[]
 }
 
 export type Judged = { reasons: Reason[]; need: FactName[]; notes: string[]; summary: string; basis: string | null }
@@ -238,21 +241,23 @@ export const CONDITIONS: readonly Condition[] = [
   },
   {
     id: 'review', kind: 'review', stage: 'ready', scope: 'light', evaluate: 9, output: 5,
-    active: (ctx) => ctx.policy.review !== null,
-    needs: (ctx) => chain(ctx, ['reviewRollup'], () => (ctx.policy.review?.trustedBots && reviewPassed(ctx).length === 0 ? ['receipts'] : [])),
+    active: (ctx) => ctx.policy.review !== null || Boolean(ctx.ask.declinedBot?.length),
+    needs: (ctx) => ctx.ask.declinedBot?.length ? ['reviewRollup', 'receipts']
+      : chain(ctx, ['reviewRollup'], () => (ctx.policy.review?.trustedBots && reviewPassed(ctx).length === 0 ? ['receipts'] : [])),
     judge(ctx) {
       const review = ctx.policy.review as ReviewConfig
-      const passedChecks = reviewPassed(ctx)
       const got = value(ctx, 'receipts')
-      if (got && 'rejected' in got) return { reasons: [reason(this, 'review-wait', got.rejected, 'review', got.rejected)] }
+      const notes = got?.notes
+      if (got && 'rejected' in got) return { reasons: [reason(this, 'review-wait', got.rejected, 'review', got.rejected)], notes }
+      const passedChecks = reviewPassed(ctx)
       const judged = judgeReview({ receipts: got?.receipts ?? [], passedChecks }, review)
-      if (judged.ok) return { basis: judged.basis.join('; ') }
+      if (judged.ok) return { basis: judged.basis.join('; '), notes }
       const sources = [
         ...(review.trustedBots ? ['현재 HEAD 를 확인한 봇 영수증'] : []),
         ...(review.checks.length > 0 ? [`리뷰 체크(${review.checks.join(', ')}) 성공`] : []),
       ]
       const text = `HEAD ${short(ctx.pr.head)} 에 ${sources.join('이나 ')}이 없다`
-      return { reasons: [reason(this, 'review-missing', text, 'review', text)] }
+      return { reasons: [reason(this, 'review-missing', text, 'review', text)], notes }
     },
   },
   {

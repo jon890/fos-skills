@@ -1,6 +1,6 @@
 // 큐 실행 상태와 제어 오류. 단계 사이에서 같은 정의를 쓴다.
 
-import type { Reason } from '../../core/merge-readiness.ts'
+import type { DeclinedBotDecision, Reason } from '../../core/merge-readiness.ts'
 import { scriptPath } from '../../lib/commands.ts'
 import type { ConfigError } from '../../lib/config.ts'
 
@@ -84,6 +84,7 @@ export type Attempt =
   | { kind: 'not-ready'; reason: string }
 
 export type Options = {
+  declinedBot: (DeclinedBotDecision & { pr: string })[]
   wait?: boolean
   maxWait?: number
   notMain?: string
