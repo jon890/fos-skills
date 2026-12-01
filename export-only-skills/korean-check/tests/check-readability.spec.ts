@@ -420,6 +420,9 @@ describe('QUOTE, DOT', () => {
     assert.equal(read(['--text', '# 안내\n[guide]: https://example.com\n\n[「설정」 설계·구현][guide]']).code, 0)
     assert.equal(read(['--text', '[「설정」] 를 본다.\n\n일반 본문이다.\n[「설정」]: https://example.com']).code, 1)
   })
+  test('글 안에서 닫힌 코드 스팬을 품은 참조형 링크도 지운다', () => {
+    assert.equal(read(['--text', '[「설정」 `코드` 설계·구현][guide]\n\n[guide]: https://example.com']).code, 0)
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')

@@ -111,10 +111,13 @@ const AUTOLINK_ONE = new RegExp(AUTOLINK.source, 'i')
 // 글 밖의 같은 줄에서 같은 길이로 닫히면 코드 스팬이 먼저 묶이므로 링크가 아니다
 function linkTextClosed(m: RegExpExecArray, text: string): boolean {
   const end = m[0].indexOf('](')
-  const left = m[0].slice(0, end).replace(CODE_SPAN, ' ')
-  const after = text.slice(m.index + end)
-  for (const run of left.match(/`+/g) ?? []) if (new RegExp(`(?<!\`)${run}(?!\`)`).test(after)) return false
-  return true
+  return !spanCrosses(m[0].slice(0, end), text.slice(m.index + end))
+}
+
+// part 안에서 닫히지 않은 백틱 묶음이 뒤따르는 글자 after 에서 같은 길이로 닫히는지 본다
+function spanCrosses(part: string, after: string): boolean {
+  for (const run of part.replace(CODE_SPAN, ' ').match(/`+/g) ?? []) if (new RegExp(`(?<!\`)${run}(?!\`)`).test(after)) return true
+  return false
 }
 const BACKTICKS = /(?<!`)`+(?!`)/
 // 한 줄 안에서 닫힌 대괄호 묶음. 참조형 링크의 글과 식별자 안의 `<!--` 는 주석이 아니다.
@@ -214,8 +217,10 @@ function linkRefs(lines: string[]): { refs: Set<string>; defs: Set<number>; raws
 function stripRefLinks(text: string, refs: Set<string>): string {
   if (!refs.size) return text
   // 지운 자리에는 CODE_MARK 를 남겨 양옆의 백틱이 붙거나 새 인라인 링크 주소가 생기지 않게 한다.
-  // 백틱을 품은 후보는 코드 스팬 경계와 겹칠 수 있어 지우지 않는다. 그 판정은 stripNoise 의 코드 스팬 제거에 맡긴다
-  return text.replace(REF_LINK, (m, label: string, ref: string | undefined) => (!m.includes('`') && refs.has(refLabel(ref || label)) ? CODE_MARK : m))
+  // 후보 안에서 시작한 백틱이 후보 밖의 같은 줄에서 닫히면 코드 스팬이 먼저 묶이므로 지우지 않는다. 그 판정은 stripNoise 에 맡긴다
+  return text.replace(REF_LINK, (m: string, label: string, ref: string | undefined, offset: number) =>
+    !spanCrosses(m, text.slice(offset + m.length)) && refs.has(refLabel(ref || label)) ? CODE_MARK : m,
+  )
 }
 
 // 여는 백틱 묶음이 같은 블록의 다음 줄들에서 같은 길이로 닫히는지 본다. 제목과 표 행은 한 줄짜리 블록이다
