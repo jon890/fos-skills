@@ -209,8 +209,9 @@ function outsideComments(lines: string[], index: number, state: ScanState): stri
     const tick = BACKTICKS.exec(rest)
     const first = Math.min(comment < 0 ? Infinity : comment, link?.index ?? Infinity, tag?.index ?? Infinity, bracket?.index ?? Infinity, tick?.index ?? Infinity)
     if (first === Infinity) return out + rest
+    // HTML 태그는 본문 글자가 아니다. 속성 안의 백틱이 본문의 백틱과 짝지어지지 않게 자리 표시로 바꾼다
     if (tag && tag.index === first) {
-      out += rest.slice(0, first + tag[0].length)
+      out += `${rest.slice(0, first)}${CODE_MARK}`
       rest = rest.slice(first + tag[0].length)
       continue
     }
