@@ -107,8 +107,15 @@ export const CODE_MARK = ' \0 '
 const SPAN_RUN = new RegExp(CODE_SPAN.source)
 const LINK_ONE = new RegExp(MD_LINK.source)
 const AUTOLINK_ONE = new RegExp(AUTOLINK.source, 'i')
-// 링크 글의 백틱이 모두 글 안에서 닫히는 코드 스팬이면 링크로 인정한다. 글 밖으로 이어지는 백틱이 있으면 코드 스팬이 먼저 묶일 수 있다
-const linkTextClosed = (m: RegExpExecArray) => !m[0].slice(0, m[0].indexOf('](')).replace(CODE_SPAN, ' ').includes('`')
+// 링크 글 안에서 시작한 코드 스팬이 글 밖에서 닫히지 않으면 링크로 인정한다. 짝이 없는 백틱은 글의 일반 문자다.
+// 글 밖의 같은 줄에서 같은 길이로 닫히면 코드 스팬이 먼저 묶이므로 링크가 아니다
+function linkTextClosed(m: RegExpExecArray, text: string): boolean {
+  const end = m[0].indexOf('](')
+  const left = m[0].slice(0, end).replace(CODE_SPAN, ' ')
+  const after = text.slice(m.index + end)
+  for (const run of left.match(/`+/g) ?? []) if (new RegExp(`(?<!\`)${run}(?!\`)`).test(after)) return false
+  return true
+}
 const BACKTICKS = /(?<!`)`+(?!`)/
 // 한 줄 안에서 닫힌 대괄호 묶음. 참조형 링크의 글과 식별자 안의 `<!--` 는 주석이 아니다.
 // 링크가 아닌 대괄호라도 주석으로 보지 않으면 그 글자를 더 검사하는 쪽으로 틀린다
@@ -256,7 +263,7 @@ function outsideComments(lines: string[], index: number, state: ScanState): stri
     // 링크는 글 부분만 본다. 제목 안의 백틱은 코드 스팬이 아니다
     const plain = (m: RegExpExecArray | null) => (m && !m[0].includes('`') ? m : null)
     const linkMatch = LINK_ONE.exec(rest)
-    const link = linkMatch && linkTextClosed(linkMatch) ? linkMatch : null
+    const link = linkMatch && linkTextClosed(linkMatch, rest) ? linkMatch : null
     // 자동 링크(`<주소>`)도 태그처럼 통째로 자리 표시로 바꾼다. 주소 안의 백틱은 코드 구분자가 아니다
     const tag = [HTML_TAG.exec(rest), AUTOLINK_ONE.exec(rest)].filter((m) => m !== null).sort((a, b) => a!.index - b!.index)[0] ?? null
     const bracket = plain(BRACKET.exec(rest))
@@ -371,7 +378,7 @@ function stripNoise(line: string, mark = ' '): string {
   while (rest) {
     const span = SPAN_RUN.exec(rest)
     const found = LINK_ONE.exec(rest)
-    const link = found && linkTextClosed(found) ? found : null
+    const link = found && linkTextClosed(found, rest) ? found : null
     const first = [span, link, AUTOLINK_ONE.exec(rest)].filter((m) => m !== null).sort((a, b) => a!.index - b!.index)[0]
     if (!first) break
     out += rest.slice(0, first.index) + mark

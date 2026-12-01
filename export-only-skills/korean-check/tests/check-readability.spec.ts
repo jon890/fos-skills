@@ -413,6 +413,9 @@ describe('QUOTE, DOT', () => {
     assert.equal(done.code, 1)
     assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
   })
+  test('링크 글의 짝 없는 백틱은 일반 문자라 링크를 그대로 지운다', () => {
+    assert.equal(read(['--text', '[명령 ` 사용법 — 안내 「설정」](https://example.com)']).code, 0)
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')
