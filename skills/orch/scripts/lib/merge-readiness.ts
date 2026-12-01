@@ -15,7 +15,6 @@ import { acceptedCandidates, judgeReadiness } from '../core/merge-readiness.ts'
 import type { DeclinedBotDecision, Fact, FactName, Facts, Reason, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from '../core/merge-readiness.ts'
 import { payloadOf, recipientOf, senderOf, threadOf } from '../core/message-fields.ts'
 import { dispatchOf } from '../core/questions.ts'
-import { signalWorkers } from './approvals.ts'
 import { readBoard } from './board.ts'
 import { boardPath } from './board-file.ts'
 import { loadConfig } from './config.ts'
@@ -30,6 +29,7 @@ import type { RunResult } from './proc.ts'
 import { addedPaths } from './reservations.ts'
 import { declinedFindingIds, judgeTrustedBotReviews, loadBotReviewSnapshot } from './review-bot.ts'
 import { specReadError, specTargets } from './spec-targets.ts'
+import { APPROVAL_STATES, lookupWorkerTerminals } from './worker-terminal.ts'
 
 export type { ConditionKind, Reason, ReasonKind, ReadinessAsk, ReadinessSnapshot } from '../core/merge-readiness.ts'
 export { blocksMerge, blocksReady } from '../core/merge-readiness.ts'
@@ -101,15 +101,26 @@ export function declinedAnswer(records: Record<string, unknown>[], coordinator: 
     typeof answer.body === 'string' && answer.body.trim() === '반영하지 않음' ? answer.id : null
 }
 
-async function readDecisionRun(id: string): Promise<{ coordinator: string; messages: Record<string, unknown>[] } | null> {
+function readDecisionRun(id: string): { coordinator: string; messages: Record<string, unknown>[] } | null {
   const run = orcaJson<{ run?: { id?: unknown; coordinator_handle?: unknown } }>(['orchestration', 'run-show', '--id', id, '--full'])
   const coordinator = run.ok && run.data?.run?.id === id ? run.data.run.coordinator_handle : null
   if (typeof coordinator !== 'string' || !coordinator) return null
-  const workers = await signalWorkers([coordinator])
-  if (!workers.ok || workers.workerHandles.has(coordinator)) return null
   const inbox = orcaJson<{ messages?: unknown }>(['orchestration', 'inbox', '--run', id, '--limit', '200', '--full'])
   if (!inbox.ok || !Array.isArray(inbox.data?.messages) || !inbox.data.messages.every(isObject)) return null
   return { coordinator, messages: inbox.data.messages }
+}
+
+// 회신과 그 발신자 조합을 한 실행에서만 기억한다. 머지 직전에는 질문과 최신 회신을 다시 읽는다.
+const verifiedDecisionAnswers = new Set<string>()
+async function coordinatorProblem(run: string, coordinator: string, answer: string): Promise<string | null> {
+  const key = JSON.stringify([run, coordinator, answer])
+  if (verifiedDecisionAnswers.has(key)) return null
+  // 해제된 worker 의 기록까지 읽어서 일반 승인 조회보다 오래 걸릴 수 있다.
+  const workers = await lookupWorkerTerminals([coordinator], { states: APPROVAL_STATES, deadline: Date.now() + 90_000 })
+  if (!workers.ok) return '코디네이터의 worker 기록을 확인하지 못했다'
+  if (workers.found.has(coordinator)) return '회신을 보낸 Run 의 코디네이터가 worker 다'
+  verifiedDecisionAnswers.add(key)
+  return null
 }
 
 // 보드가 없으면 빈 목록이다. 그 밖의 읽기 실패는 보류가 없는 것으로 판단하지 않는다
@@ -230,14 +241,16 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     const notes: string[] = []
     const { allowed, missing } = declinedFindingIds(snapshot.data, bots, decisions.map((decision) => decision.finding))
     if (missing.length > 0) return fail(`이 PR 에서 반영하지 않기로 한 봇 지적을 확인할 수 없다: ${missing.join(', ')}`)
-    const runs = new Map<string, Awaited<ReturnType<typeof readDecisionRun>>>()
+    const runs = new Map<string, ReturnType<typeof readDecisionRun>>()
     for (const decision of decisions) {
-      if (!runs.has(decision.run)) runs.set(decision.run, await readDecisionRun(decision.run))
+      if (!runs.has(decision.run)) runs.set(decision.run, readDecisionRun(decision.run))
       const run = runs.get(decision.run)
       if (!run) return fail(`결정 ${decision.question} 의 Orca Run 기록이나 코디네이터를 확인하지 못했다`)
       const url = `https://${target.host}/${target.slug}/pull/${target.number}`
       const answer = declinedAnswer(run.messages, run.coordinator, url, decision)
       if (!answer) return fail(`결정 ${decision.question} 에서 지적 ${decision.finding} 을 반영하지 않는다는 코디네이터 회신을 확인하지 못했다`)
+      const problem = await coordinatorProblem(decision.run, run.coordinator, answer)
+      if (problem) return fail(`결정 ${decision.question}: ${problem}`)
       notes.push(`BOT-FINDING-DECLINED ${target.number} ${decision.finding} ${decision.run} ${decision.question} ${answer}`)
     }
     const judged = judgeTrustedBotReviews(c.target.head, snapshot.data, bots, allowed)

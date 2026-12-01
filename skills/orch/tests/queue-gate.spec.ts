@@ -417,7 +417,7 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     assert.ok(!missingReply.stdout.includes(audit))
     const workerRun = await gate(c, { ...state(valid), orcaWorkers: [{ agentTerminalHandle: 'term_coordinator', dispatchId: 'ctx_other' }] }, 0, args)
     assert.equal(workerRun.code, 1, both(workerRun))
-    assert.match(gateReason(workerRun), /코디네이터를 확인하지 못했다/)
+    assert.match(gateReason(workerRun), /코디네이터가 worker 다/)
 
     for (const row of [thread(finding, old, false), thread(finding, old, true, { __typename: 'User', login: BOT.login })]) {
       const bad = await gate(c, state(valid, [], row), 0, args)
