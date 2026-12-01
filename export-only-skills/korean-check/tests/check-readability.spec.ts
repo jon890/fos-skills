@@ -204,6 +204,13 @@ describe('QUOTE, DOT', () => {
     assert.equal(done.code, 1)
     assert.equal(done.stdout, `${done.path}:3  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:3  실패 [DOT] ${MSG.DOT}\n`)
   })
+  test('여러 줄에 걸친 코드 스팬 안의 기호는 지운 뒤 본다', () => {
+    const text = '예제는 `코드\n「설정」 설계·구현\n` 이다.'
+    assertPassed(`${text}\n`)
+    assert.equal(read(['--text', text]).code, 0)
+    const done = on('예제는 `코드\n\n「설정」 이다. `\n')
+    assert.equal(done.stdout, `${done.path}:3  실패 [QUOTE] ${MSG.QUOTE}\n`)
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')

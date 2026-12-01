@@ -140,6 +140,41 @@ function outsideComments(line: string, state: { inComment: boolean }): string {
   return out
 }
 
+// 줄을 넘는 코드 스팬을 기호 검사용 글자에서 공백으로 가린다. 한 줄 안의 코드 스팬은 stripNoise 가 지운다.
+// 코드 스팬은 단락 안에서만 줄을 넘으므로 빈 줄, 코드 블록, frontmatter 에서 끊는다
+function maskMultilineSpans(lines: string[]): string[] {
+  const out = [...lines]
+  let inFront = false
+  let inFence = false
+  let para: number[] = []
+  const flush = () => {
+    if (para.length > 1) {
+      const joined = para.map((i) => lines[i]).join('\n')
+      const masked = joined.replace(CODE_SPAN, (m) => (m.includes('\n') ? m.replace(/[^\n]/g, ' ') : m))
+      masked.split('\n').forEach((text, k) => (out[para[k]] = text))
+    }
+    para = []
+  }
+  lines.forEach((raw, i) => {
+    const stripped = pyStrip(raw)
+    if (stripped === '---' && (i === 0 || inFront)) {
+      inFront = i === 0
+      return
+    }
+    if (inFront) return
+    if (stripped.startsWith('```')) {
+      flush()
+      inFence = !inFence
+      return
+    }
+    if (inFence) return
+    if (!stripped) flush()
+    else para.push(i)
+  })
+  flush()
+  return out
+}
+
 // 에이전트가 읽는 지침 문서. 사람이 읽는 글이 아니라 QUOTE 와 DOT 을 경고로 낮춘다.
 // 편집 훅이 손대지 않은 줄까지 실패로 알려 에이전트가 범위 밖 문장을 고치지 않게 한다.
 // docs/ 는 사람이 읽는 설계 문서인 저장소가 많아 넣지 않는다.
@@ -177,6 +212,7 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
   const found: Finding[] = []
   let inFence = false
   const comment = { inComment: false }
+  const symbolLines = maskMultilineSpans(lines)
   let inFront = false
   let para: [number, string][] = [] // 물결표는 단락 단위로 세야 한다. 취소선이 단락 안에서 짝지어지기 때문이다.
 
@@ -211,7 +247,7 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
     if (inFence) return
 
     // 주석 밖 글자를 원문에서 먼저 고른다. 코드 스팬을 먼저 지우면 주석 안의 백틱으로 감싼 주석 끝 표시까지 사라진다
-    const visible = stripNoise(outsideComments(raw, comment))
+    const visible = stripNoise(outsideComments(symbolLines[index], comment))
 
     // 표 행은 기호만 본다. 나머지 규칙은 이미 구조화된 표에 과적용된다.
     if (stripped.startsWith('|')) {
