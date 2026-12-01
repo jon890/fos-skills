@@ -228,6 +228,9 @@ describe('QUOTE, DOT', () => {
     assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
     assertCaught('예제는 \\`「설정」` 이다.\n', 'QUOTE')
   })
+  test('짝수 개의 역슬래시 뒤 코드 스팬은 지운 뒤 본다', () => {
+    assert.equal(read(['--text', '예제는 \\\\`a — b 「설정」 설계·구현` 이다.']).code, 0)
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')
