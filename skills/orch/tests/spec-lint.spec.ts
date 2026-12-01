@@ -293,6 +293,7 @@ describe('지시서 검사', () => {
       agent === 'codex'
         ? 'worker 선택: `codex` `gpt-6.1-sol` effort `medium`. 행: impl-explore. 이유: 탐색.'
         : 'worker 선택: `claude` `claude-opus-5-5` effort `medium`. 행: impl-explore. 이유: 원격 조회. 후보 밖: ssh 가 필요하다.',
+      BRANCH,
       NO_LOOP,
       '',
     ].join('\n')
@@ -568,7 +569,7 @@ describe('지시서 검사', () => {
   })
 
   test('새 지시서의 행과 비교 칸, experiment 금지와 후보 밖 이유를 검사한다', () => {
-    const source = (selection: string, experiment = '') => `# 선택\n${selection}\n${experiment}\n${NO_LOOP}\n`
+    const source = (selection: string, experiment = '') => `# 선택\n${selection}\n${experiment}\n${BRANCH}\n${NO_LOOP}\n`
     const opus = 'worker 선택: `claude` `claude-opus-5-5` effort `high`. 행: hard-design. 이유: 설계.'
     const cases = [
       [SELECTED.replace('행: impl-planned.', ''), '', /행/],
@@ -651,7 +652,7 @@ describe('지시서 검사', () => {
 describe('할 일 첫 줄의 루프 선택', () => {
   // 루프 검사만 보게 제목 줄과 선택 줄을 둔다. body 는 그 뒤에 붙는다
   function task(name: string, body: string): string {
-    return write(join(specs, `${name}.md`), `# ${name}\n${SELECTED}\n${BRANCH}\n\n${body}\n`)
+    return write(join(specs, `${name}.md`), `# ${name}\n${SELECTED}\n${BRANCH}\n${body}\n`)
   }
 
   function confirmed(head = '확인: 2026-11-02'): string {
