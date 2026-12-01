@@ -100,6 +100,8 @@ function checkSymbols(path: string, n: number, line: string, found: Finding[], w
 const SPAN_RUN = new RegExp(CODE_SPAN.source)
 const LINK_ONE = new RegExp(MD_LINK.source)
 const BACKTICKS = /(?<!`)`+(?!`)/
+// HTML 여는 태그. 따옴표로 감싼 속성 값 안의 `<!--` 는 주석이 아니다(CommonMark raw HTML)
+const HTML_TAG = /<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/
 // 코드 스팬이 넘지 못하는 줄. 빈 줄, 제목, 목록 항목, 표 행, 인용, 펜스는 새 블록이다
 const BLOCK_START = /^\s*(?:$|#{1,6}(?:\s|$)|[-*+]\s|\d+[.)]\s|\||>|```)/
 const HEADING = /^\s*#{1,6}(?:\s|$)/
@@ -186,9 +188,15 @@ function outsideComments(lines: string[], index: number, state: ScanState): stri
     }
     const comment = rest.indexOf('<!--')
     const link = LINK_ONE.exec(rest)
+    const tag = HTML_TAG.exec(rest)
     const tick = BACKTICKS.exec(rest)
-    const first = Math.min(comment < 0 ? Infinity : comment, link?.index ?? Infinity, tick?.index ?? Infinity)
+    const first = Math.min(comment < 0 ? Infinity : comment, link?.index ?? Infinity, tag?.index ?? Infinity, tick?.index ?? Infinity)
     if (first === Infinity) return out + rest
+    if (tag && tag.index === first) {
+      out += rest.slice(0, first + tag[0].length)
+      rest = rest.slice(first + tag[0].length)
+      continue
+    }
     if (link && link.index === first) {
       out += rest.slice(0, first + link[0].length)
       rest = rest.slice(first + link[0].length)

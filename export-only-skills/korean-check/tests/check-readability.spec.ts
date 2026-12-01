@@ -263,6 +263,11 @@ describe('QUOTE, DOT', () => {
     assert.equal(read(['--text', '[「설정」] 를 본다.\n\n일반 본문이다.\n[「설정」]: https://example.com']).code, 1)
     assert.equal(read(['--text', '[「설정」] 를 본다.\n\n[a]: https://a.example\n[「설정」]: https://example.com']).code, 0)
   })
+  test('HTML 속성 값 안의 <!-- 는 주석을 열지 않는다', () => {
+    const done = on('<span title="<!--">설명</span>\n\n본문 「설정」 설계·구현\n')
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `${done.path}:3  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:3  실패 [DOT] ${MSG.DOT}\n`)
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')
