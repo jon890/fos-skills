@@ -254,7 +254,7 @@ export function replyAsReview(gh: Gh, entries: Entry[], opts: Options): number {
     const resolveIds = opts.resolve ? p.unresolved : []
     const mark = opts.dryRun ? '할 일: ' : ''
 
-    const drafts = []
+    const drafts: string[] = []
     if (pending?.hasBody) drafts.push('총평 본문')
     if (others > 0) drafts.push(`다른 초안 댓글 ${others}건`)
     const draftSummary = drafts.join(', ')
