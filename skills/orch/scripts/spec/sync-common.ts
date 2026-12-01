@@ -229,6 +229,17 @@ function syncUniqueCommon(copy: string, template: string, repo: string, blockedH
     if (mine) output.push(...lines.slice(head, end).map((line) => `-${line}`))
     output.push(...replacement.map((line) => `+${line}`))
   }
+  if (wanted.has('browser-space') && !existing.get('browser-space')?.keep && !blockedNames.has('browser-space')) {
+    // 옛 사본에서 프로세스 종료 규칙에 합쳐 둔 브라우저 금지만 걷어낸다.
+    const old = '`pkill`, `killall`, `browser-driver reset` 은 다른 worker 의 호스트와 탭까지 닫아 쓰지 않는다.'
+    const next = '`pkill`, `killall` 은 다른 worker 의 호스트까지 꺼서 쓰지 않는다.'
+    for (const [head, line] of visible.entries()) {
+      if (!/^[-*] 프로세스는 /.test(line) || !line.includes(old) || /<!--\s*orch-rule:/.test(line) || edits.some((edit) => edit.head <= head && head < edit.end)) continue
+      const replacement = line.replace(old, next)
+      edits.push({ head, end: head + 1, lines: [replacement] })
+      output.push('SYNC-UPDATE browser-space: 옛 브라우저 종료 금지 정리', `@@ -${head + 1},1 +${head + 1},1 @@`, `-${line}`, `+${replacement}`)
+    }
+  }
   // 원문의 문자 오프셋으로 잘라 붙여 교체 범위 밖의 줄바꿈은 그대로 둔다.
   let text = copy
   for (const edit of edits.toReversed().sort((a, b) => b.head - a.head)) {
