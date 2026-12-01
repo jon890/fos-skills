@@ -26,7 +26,7 @@ ego 는 동일한 파일 목록과 좌표로 `Input.dispatchDragEvent` 의 `drag
 | ego 0.6.4.23 | 지원 | 지원 | 로컬 HTTP 페이지에서 두 파일의 선택과 드롭을 확인했다. 파일명에 공백, 한글, 쉼표를 넣고 내용도 읽었다 |
 | Orca 1.4.282 | 지원 | 미지원 | 로컬 페이지에서 CSS 선택자와 여러 파일의 내용을 확인했다. 명령 목록의 `drag` 는 페이지 요소를 옮기는 기능이며 `exec` 는 `cdp` 를 거절했다 |
 | agent-browser 0.45.0 | 지원 | 미지원 | 로컬 페이지에서 파일명과 내용을 확인했다. CLI의 `drag` 는 페이지 요소를 옮기는 기능이며 `cdp` 호출은 거절됐다. [명령 문서](https://agent-browser.dev/commands) |
-| cmux | 지원 | 미지원 | cmux: 이 PC 에서 확인 안 함. 공식 도움말에 `set-input-files` 와 반복 가능한 `--file` 이 있다. [공식 CLI 도움말 원본](https://github.com/manaflow-ai/cmux/blob/12023d89feb5425c766ba05e8d8e4cfc176e3991/CLI/cmux.swift#L23382) |
+| cmux | 지원 | 미지원 | cmux: 이 PC 에서 확인 안 함. 공식 도움말에 `set-input-files` 와 반복 가능한 `--file` 이 있다. [공식 CLI 도움말 원본](https://raw.githubusercontent.com/manaflow-ai/cmux/12023d89feb5425c766ba05e8d8e4cfc176e3991/CLI/cmux.swift) |
 
 ## 실패와 일관성
 

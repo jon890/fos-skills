@@ -103,7 +103,10 @@ test('cmux 는 선택자와 파일 목록을 지정한 화면에 전달한다', 
   assert.match(supportedHelp, /CSS 선택자/)
   assert.doesNotMatch(supportedHelp, /이 백엔드는 못 씀/)
 
-  backend.setRules([{ code: 1, stderr: 'Error: Unsupported browser subcommand: set-input-files\n' }])
+  backend.setRules([
+    { args: ['browser', '--help'], stdout: '  open [url]\n' },
+    { code: 1, stderr: 'Error: Unsupported browser subcommand: set-input-files\n' },
+  ])
   const unsupported = box.run(args)
   assert.equal(unsupported.code, 2)
   assert.match(unsupported.stderr, /cmux.*upload.*지원하지 않는다/)
