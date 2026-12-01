@@ -59,7 +59,8 @@ const ALLOW_MIN_LENGTH = 2
 // 「평가를」 의 「가를」 처럼 조사 앞 글자가 한글인 오탐은 두세 글자 접두사(「가르」, 「가를」, 「가름」)로 막는다.
 // 「가」 한 글자는 「가 선다」 가 시작하는 글자라 쓰지 않는다.
 // 「실」 은 「사실을」, 「결실을」 처럼 「실을」 을 품은 낱말이 많아 더했다. 「실린더」 같은 낱말은 COMPOUND_ALLOW 에 둔다.
-export const WORD_START_PREFIXES = ['판', '날', '손', '거', '걸', '서', '갈', '실', '가르', '가를', '가름']
+// 「잇」 은 「뒤잇는」, 「줄잇는」 처럼 앞에 붙은 합성어가 비유가 아닌 낱말이라 더했다.
+export const WORD_START_PREFIXES = ['판', '날', '손', '거', '걸', '서', '갈', '실', '잇', '가르', '가를', '가름']
 
 const CODE_PLACEHOLDER = '\x00'
 
@@ -103,7 +104,7 @@ const TABLE_LINE = /^[ \t]*\|/
 const LINK_DEFINITION = /^[ \t]*\[[^\]]+\]:/
 
 const INLINE_PLUS = new RegExp(`([^${SPACE}]+) \\+ ([^${SPACE}]+)`, 'g')
-// 코드 스팬이나 대문자 상수를 잇는 `+` 는 항목 나열이 아니라 값의 조합이다.
+// 코드 스팬이나 대문자 상수를 연결하는 `+` 는 항목 나열이 아니라 값의 조합이다.
 const CONSTANT = /^[A-Z][A-Z0-9_]*[,.;:)]*$/
 
 const USAGE = `사용법:
@@ -171,7 +172,7 @@ function tableRows(rules: string): { terms: string[]; advice: string }[] {
   return rows
 }
 
-// 금지어마다 매핑 표의 권장 열 글을 잇는다. 권장 열이 빈 행의 금지어는 넣지 않는다.
+// 금지어마다 매핑 표의 권장 열 글을 붙인다. 권장 열이 빈 행의 금지어는 넣지 않는다.
 // check-diff 의 --staged 가 커밋을 거절할 때 금지어 옆에 보일 글이다. 발견 줄의 형식은 바꾸지 않는다.
 export function loadAdvice(rules: string): Map<string, string> {
   const advice = new Map<string, string>()
