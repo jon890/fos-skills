@@ -110,12 +110,31 @@ const REF_DEF = /^ {0,3}\[([^\]]+)\]:\s*\S/
 const REF_LINK = /\[([^\]]*)\](?:\[([^\]]*)\])?/g
 const refLabel = (label: string) => label.trim().replace(/\s+/g, ' ').toLowerCase()
 
+// 본문의 정의 줄인지 본다. 주석이나 줄을 넘는 코드 스팬 안이면 정의가 아니다
+const isRefDef = (raw: string, state: ScanState) => !state.inComment && !state.span && REF_DEF.test(raw)
+
+// 정의 줄의 이름을 모은다. 본문 검사와 같게 frontmatter, 코드 블록, HTML 주석 안은 건너뛴다.
+// 정의 줄은 주소와 제목을 훑지 않는다. 제목 안의 `<!--` 가 주석을 열지 않게 한다
 function linkRefs(lines: string[]): Set<string> {
   const refs = new Set<string>()
-  for (const raw of lines) {
-    const def = REF_DEF.exec(raw)
-    if (def) refs.add(refLabel(def[1]))
-  }
+  const state: ScanState = { inComment: false, span: '' }
+  let inFront = false
+  let inFence = false
+  lines.forEach((raw, index) => {
+    const stripped = pyStrip(raw)
+    if (stripped === '---' && (index === 0 || inFront)) {
+      inFront = index === 0
+      return
+    }
+    if (inFront) return
+    if (stripped.startsWith('```') && !state.inComment) {
+      inFence = !inFence
+      return
+    }
+    if (inFence) return
+    if (isRefDef(raw, state)) refs.add(refLabel(REF_DEF.exec(raw)![1]))
+    else outsideComments(lines, index, state)
+  })
   return refs
 }
 
@@ -281,8 +300,7 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
 
     // 주석 밖 글자를 원문에서 먼저 고른다. 코드 스팬을 먼저 지우면 주석 안의 백틱으로 감싼 주석 끝 표시까지 사라진다
     // 참조형 링크와 그 정의 줄은 인라인 링크처럼 기호 검사에서 뺀다
-    const scanned = outsideComments(lines, index, comment)
-    const visible = REF_DEF.test(raw) ? '' : stripRefLinks(stripNoise(scanned), refs)
+    const visible = isRefDef(raw, comment) ? '' : stripRefLinks(stripNoise(outsideComments(lines, index, comment)), refs)
 
     // 표 행은 기호만 본다. 나머지 규칙은 이미 구조화된 표에 과적용된다.
     if (stripped.startsWith('|')) {

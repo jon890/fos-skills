@@ -238,6 +238,18 @@ describe('QUOTE, DOT', () => {
     }
     assertCaught('[「설정」][없음] 를 본다.\n', 'QUOTE')
   })
+  test('코드 블록과 주석 안의 정의는 참조형 링크를 만들지 않는다', () => {
+    for (const tail of ['```\n[「설정」]: https://example.com\n```', '<!--\n[「설정」]: https://example.com\n-->']) {
+      const done = read(['--text', `[「설정」] 를 본다.\n\n${tail}`])
+      assert.equal(done.code, 1, tail)
+      assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n`, tail)
+    }
+  })
+  test('정의 줄 제목 안의 <!-- 는 주석을 열지 않는다', () => {
+    const done = on('[guide]: https://example.com "메모 <!--"\n\n본문 「설정」 설계·구현\n')
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `${done.path}:3  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:3  실패 [DOT] ${MSG.DOT}\n`)
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')
