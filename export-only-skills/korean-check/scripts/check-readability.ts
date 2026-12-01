@@ -226,7 +226,7 @@ function outsideComments(lines: string[], index: number, state: ScanState): stri
         rest = rest.slice(first + span[0].length)
       } else if (closesLater(lines, index, tick[0])) {
         state.span = tick[0]
-        return out + rest.slice(0, first)
+        return `${out}${rest.slice(0, first)} `
       } else {
         out += rest.slice(0, first + tick[0].length)
         rest = rest.slice(first + tick[0].length)
@@ -240,7 +240,8 @@ function outsideComments(lines: string[], index: number, state: ScanState): stri
       rest = rest.slice(first + 4)
       continue
     }
-    out += rest.slice(0, first)
+    // 뺀 자리에 공백을 남겨 양옆의 글자가 붙어 새 구문(참조형 링크 같은 것)을 만들지 않게 한다
+    out += `${rest.slice(0, first)} `
     rest = rest.slice(first + 4)
     // `<!-->` 와 `<!--->` 는 그 자리에서 끝나는 빈 주석이다(CommonMark)
     const empty = /^-?>/.exec(rest)
@@ -326,7 +327,7 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
 
     // 주석 밖 글자를 원문에서 먼저 고른다. 코드 스팬을 먼저 지우면 주석 안의 백틱으로 감싼 주석 끝 표시까지 사라진다
     // 참조형 링크와 그 정의 줄은 인라인 링크처럼 기호 검사에서 뺀다
-    const visible = defs.has(index) ? '' : stripRefLinks(stripNoise(outsideComments(lines, index, comment)), refs)
+    const visible = defs.has(index) ? '' : stripNoise(stripRefLinks(outsideComments(lines, index, comment), refs))
 
     // 표 행은 기호만 본다. 나머지 규칙은 이미 구조화된 표에 과적용된다.
     if (stripped.startsWith('|')) {
