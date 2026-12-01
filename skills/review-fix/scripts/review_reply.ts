@@ -34,12 +34,15 @@ export type Entry = { tid: string; body: string }
 export type Options = { pr?: number; host: string; repo?: string; resolve: boolean; dryRun: boolean; withPending?: boolean }
 
 const THREAD_QUERY = `
-    query($id:ID!) {
+    query($id:ID!, $before:String) {
       node(id:$id) {
         ... on PullRequestReviewThread {
           id isResolved
           pullRequest { id number url }
-          comments(last:100) { nodes { body state viewerDidAuthor } }
+          comments(last:100, before:$before) {
+            nodes { body state viewerDidAuthor }
+            pageInfo { hasPreviousPage startCursor }
+          }
         }
       }
     }`
@@ -171,6 +174,32 @@ function call(gh: Gh, query: string, vars: Record<string, string>): Json {
   }
 }
 
+function matchingReplies(gh: Gh, entry: Entry, firstPage: Json): { posted: boolean; pending: boolean } {
+  const body = pyStrip(entry.body)
+  let posted = false
+  let pending = false
+  let page = firstPage
+  const seen = new Set<string>()
+  while (true) {
+    if (!Array.isArray(page?.nodes) || typeof page.pageInfo?.hasPreviousPage !== 'boolean') {
+      throw new Failed(`스레드 ${entry.tid} 의 댓글 페이지를 읽지 못했다`)
+    }
+    for (const comment of page.nodes) {
+      if (!comment?.viewerDidAuthor || pyStrip(comment.body ?? '') !== body) continue
+      if (comment.state === 'PENDING') pending = true
+      else posted = true
+    }
+    if (!page.pageInfo.hasPreviousPage) return { posted, pending }
+
+    const before = page.pageInfo.startCursor
+    if (typeof before !== 'string' || !before || seen.has(before)) {
+      throw new Failed(`스레드 ${entry.tid} 의 이전 댓글 페이지를 찾지 못했다`)
+    }
+    seen.add(before)
+    page = call(gh, THREAD_QUERY, { id: entry.tid, before }).node?.comments
+  }
+}
+
 type Plan = { prId: string; prNumber: number; todo: Entry[]; skipped: string[]; skippedPending: number; unresolved: string[] }
 
 function plan(gh: Gh, entries: Entry[], opts: Options): Plan {
@@ -196,10 +225,10 @@ function plan(gh: Gh, entries: Entry[], opts: Options): Plan {
     }
     if (opts.pr !== undefined && node.pullRequest.number !== opts.pr) throw new BadInput(`스레드 ${entry.tid} 는 PR #${node.pullRequest.number} 의 것이다(--pr ${opts.pr})`)
     if (!node.isResolved) unresolved.push(entry.tid)
-    const mine = (node.comments?.nodes ?? []).filter((c: Json) => c.viewerDidAuthor && pyStrip(c.body ?? '') === pyStrip(entry.body))
-    if (mine.length) {
+    const matches = matchingReplies(gh, entry, node.comments)
+    if (matches.posted || matches.pending) {
       skipped.push(entry.tid)
-      if (mine.some((c: Json) => c.state === 'PENDING')) skippedPending += 1
+      if (matches.pending) skippedPending += 1
     } else {
       todo.push(entry)
     }

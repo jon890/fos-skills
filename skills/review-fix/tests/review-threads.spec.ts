@@ -245,7 +245,7 @@ function replyRules(threads: Record<string, Thread>, opts: { pending?: { id: str
   for (const [id, th] of Object.entries(threads)) {
     const pr = th.pr ?? 7
     const comments = [{ body: '지적', state: 'SUBMITTED', viewerDidAuthor: false }, ...(th.mine ?? []).map((c) => ({ ...c, viewerDidAuthor: true }))]
-    rules.push({ match: ['comments(last:100)', `id=${id}`], stdout: JSON.stringify({ data: { node: { id, isResolved: th.resolved ?? false, pullRequest: { id: `PR${pr}`, number: pr, url: th.url ?? `https://github.com/o/r/pull/${pr}` }, comments: { nodes: comments } } } }) })
+    rules.push({ match: ['comments(last:100,', `id=${id}`], stdout: JSON.stringify({ data: { node: { id, isResolved: th.resolved ?? false, pullRequest: { id: `PR${pr}`, number: pr, url: th.url ?? `https://github.com/o/r/pull/${pr}` }, comments: { nodes: comments, pageInfo: { hasPreviousPage: false } } } } }) })
     rules.push(...failing(`reply:${id}`, ['addPullRequestReviewThreadReply', `threadId=${id}`]))
     rules.push({ match: ['addPullRequestReviewThreadReply', `threadId=${id}`], stdout: JSON.stringify({ data: { addPullRequestReviewThreadReply: { comment: { url: `https://x/${id}` } } } }) })
     rules.push(...failing(`resolve:${id}`, ['resolveReviewThread', `threadId=${id}`]))
@@ -266,8 +266,8 @@ function replyRules(threads: Record<string, Thread>, opts: { pending?: { id: str
 function steps(s: S): string[] {
   return s.gh.calls().map(({ argv }) => {
     const query = variable(argv, 'query') ?? ''
-    const name = ['addPullRequestReviewThreadReply', 'addPullRequestReview(', 'submitPullRequestReview', 'deletePullRequestReview', 'resolveReviewThread', 'states:[PENDING]', 'comments(last:100)'].find((n) => query.includes(n)) ?? '?'
-    const short = { 'addPullRequestReviewThreadReply': 'reply', 'addPullRequestReview(': 'add', 'submitPullRequestReview': 'submit', 'deletePullRequestReview': 'delete', 'resolveReviewThread': 'resolve', 'states:[PENDING]': 'pending', 'comments(last:100)': 'thread' }[name] ?? name
+    const name = ['addPullRequestReviewThreadReply', 'addPullRequestReview(', 'submitPullRequestReview', 'deletePullRequestReview', 'resolveReviewThread', 'states:[PENDING]', 'comments(last:100,'].find((n) => query.includes(n)) ?? '?'
+    const short = { 'addPullRequestReviewThreadReply': 'reply', 'addPullRequestReview(': 'add', 'submitPullRequestReview': 'submit', 'deletePullRequestReview': 'delete', 'resolveReviewThread': 'resolve', 'states:[PENDING]': 'pending', 'comments(last:100,': 'thread' }[name] ?? name
     const id = variable(argv, 'threadId') ?? variable(argv, 'id')
     return short === 'reply' || short === 'resolve' || short === 'thread' ? `${short}:${id}` : short
   })
@@ -393,6 +393,28 @@ describe('reply-batch', () => {
     assert.match(done.stdout, /\[T1\] 같은 답글이 이미 있어 건너뛴다/)
   })
 
+  test('이전 페이지의 같은 답글을 찾아 중복 게시를 막는다', (t) => {
+    const s = setup(t)
+    const rules = replyRules({ T1: {} })
+    const first = JSON.parse(rules[0].stdout!).data.node
+    s.gh.setRules([
+      { match: ['comments(last:100,', 'id=T1', 'before=page1'], stdout: JSON.stringify({
+        data: { node: { comments: {
+          nodes: [{ body: '본문', state: 'SUBMITTED', viewerDidAuthor: true }],
+          pageInfo: { hasPreviousPage: false },
+        } } },
+      }) },
+      { ...rules[0], stdout: JSON.stringify({ data: { node: {
+        ...first,
+        comments: { ...first.comments, pageInfo: { hasPreviousPage: true, startCursor: 'page1' } },
+      } } }) },
+      ...rules.slice(1),
+    ])
+    const done = rt(s, ['reply-batch', '--repo', 'o/r', s.write('m.json', JSON.stringify({ T1: '본문' }))])
+    assert.equal(done.code, 0, done.stderr)
+    assert.deepEqual(steps(s), ['thread:T1', 'thread:T1', 'pending'])
+  })
+
   test('모두 이미 냈으면 리뷰를 만들지도 내지도 않는다', (t) => {
     const s = setup(t)
     s.gh.setRules(replyRules({ T1: { mine: [{ body: '본문', state: 'SUBMITTED' }] } }))
@@ -502,7 +524,7 @@ describe('reply-batch', () => {
 
   test('스레드를 찾지 못하면 아무것도 달지 않고 2', (t) => {
     const s = setup(t)
-    s.gh.setRules([{ match: ['comments(last:100)'], stdout: '{"data":{"node":null}}' }])
+    s.gh.setRules([{ match: ['comments(last:100,'], stdout: '{"data":{"node":null}}' }])
     const done = rt(s, ['reply-batch', '--repo', 'o/r', s.write('m.json', JSON.stringify({ TX: 'a' }))])
     assert.equal(done.code, 2)
     assert.match(done.stderr, /찾을 수 없다: TX\n아무것도 달지 않았다/)
@@ -631,7 +653,7 @@ describe('--repo 와 호스트', () => {
       assert.equal(done.code, 2, done.stderr)
       const calls = s.gh.calls().slice(before)
       assert.equal(calls.length, 2)
-      assert.ok(calls.every(({ argv }) => variable(argv, 'query')?.includes('comments(last:100)')))
+      assert.ok(calls.every(({ argv }) => variable(argv, 'query')?.includes('comments(last:100,')))
       assert.ok(calls.every(({ argv }) => argv[argv.indexOf('--hostname') + 1] === 'ghe.example.com'))
     }
   })
