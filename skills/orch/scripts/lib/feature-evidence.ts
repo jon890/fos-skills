@@ -174,8 +174,9 @@ export function baseMergesOnly(
     checked.set(commit, false)
     const parents = line(['rev-list', '--parents', '-n', '1', commit])?.split(/\s+/) ?? []
     if (parents.length === 2 && unwatched) {
-      const diff = git(repo, ['-c', 'core.quotepath=false', 'diff', '--name-only', '--no-renames', parents[1], commit])
-      const files = diff.stdout.split('\n').filter(Boolean)
+      // -z 로 받는다. 따옴표나 탭이 든 경로는 -z 없이 인용돼 나와 규칙에 맞지 않고 경로 밖으로 잘못 보인다
+      const diff = git(repo, ['diff', '--name-only', '--no-renames', '-z', parents[1], commit])
+      const files = diff.stdout.split('\0').filter(Boolean)
       const accepted = diff.code === 0 && files.every(unwatched) && check(parents[1])
       checked.set(commit, accepted)
       return accepted

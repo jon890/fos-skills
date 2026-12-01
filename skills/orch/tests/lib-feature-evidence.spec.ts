@@ -266,6 +266,12 @@ describe('baseMergesOnly', () => {
     git('mv', 'modules/core/B.kt', 'docs-B.kt')
     git('commit', '-q', '-m', 'move out')
     assert.equal(baseMergesOnly(tmp, git('rev-parse', 'HEAD'), withCode, 'main', null, unwatched), false)
+
+    // 따옴표가 든 경로도 인용되지 않은 원래 이름으로 본다
+    git('reset', '-q', '--hard', verified)
+    mkdirSync(join(tmp, 'modules/core'), { recursive: true })
+    const quoted = commit('modules/core/A".kt', 'code\n')
+    assert.equal(baseMergesOnly(tmp, quoted, verified, 'main', null, unwatched), false)
   })
 
   test('acceptsVerifiedCommit 은 통합 테스트 규칙의 paths 로 감시 경로를 정한다', () => {
