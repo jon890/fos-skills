@@ -16,6 +16,8 @@
 //             REQUEST-<상태> <번호> to=<답을 받은 Run> 과 0. 없는 번호는 REQUEST-UNKNOWN, 끝난 요청은 REQUEST-CLOSED <번호> <상태>,
 //             지금 상태가 받지 않는 동작(받은 뒤의 거절 같은 것)은 REQUEST-REFUSED <번호> <상태> <동작> 과 3.
 //             보내기가 실패하면 기록과 보드를 바꾸지 않고 REQUEST-SEND-FAIL 과 1.
+//             보낸 Run 이 끝났고 보낸 저장소에 메인도 없으면 보내지 않고 기록과 보드를 바꾼 뒤 REQUEST-NOTIFY-SKIP <번호> <이유> 경고를
+//             먼저 내고 REQUEST-<상태> 줄과 0. Orca 조회가 실패해 살아 있는지 모르면 이 예외를 쓰지 않는다.
 //     list    REQUEST <번호> <상태> from=<보낸 저장소 이름> <제목> 줄을 번호 순으로 낸다. --open 은 끝나지 않은 것만이다. 0.
 //     보드를 쓰지 못하면 BOARD-SKIP <저장소> <항목>(보드 파일 없음)이나 BOARD-FAIL <저장소> <항목> <이유> 를 더 낸다. 종료 코드는 바꾸지 않는다.
 //
@@ -132,6 +134,7 @@ function answer(action: RequestAction, values: Record<string, unknown>): number 
     out(result.line)
     return result.code
   }
+  if (result.skipped) out(`REQUEST-NOTIFY-SKIP ${result.record.id} ${result.skipped}`)
   out(`REQUEST-${result.record.state.toUpperCase()} ${result.record.id} to=${result.target}`)
   for (const line of boardLines(result.boards)) out(line)
   return 0

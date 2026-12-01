@@ -1,5 +1,6 @@
 // orch request(request/orch-request.ts)를 임시 저장소 둘, 가짜 orca, 실제 보드 명령으로 본다. Orca 에는 닿지 않는다.
 // 가짜 orca 는 FAKE_DIR/orca.json 의 runs(run-list), terminals(terminal list)로 답하고, send 는 sends.jsonl 에 적는다. send_fails 면 send 가 실패한다.
+// run_list_ok 가 있으면 run-list 는 그 횟수만 답하고 그 뒤로 실패한다(셈은 FAKE_DIR/run-list.count).
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -18,7 +19,13 @@ const argv = process.argv.slice(2)
 const st = JSON.parse(fs.readFileSync(process.env.FAKE_DIR + '/orca.json', 'utf8'))
 const say = (v) => process.stdout.write(JSON.stringify(v) + '\\n')
 if (argv[1] === 'run-current') say({ ok: true, result: { run: { id: 'rB' } } })
-else if (argv[1] === 'run-list') say({ ok: true, result: { runs: st.runs || [] } })
+else if (argv[1] === 'run-list') {
+  // run_list_ok 가 있으면 그 횟수만 답하고 그 뒤로는 실패한다. 쓰기 제한의 메인 조회는 통과시키고 답 대상 조회만 실패시킬 때 쓴다
+  const count = fs.existsSync(process.env.FAKE_DIR + '/run-list.count') ? Number(fs.readFileSync(process.env.FAKE_DIR + '/run-list.count', 'utf8')) : 0
+  fs.writeFileSync(process.env.FAKE_DIR + '/run-list.count', String(count + 1))
+  if (st.run_list_ok !== undefined && count >= st.run_list_ok) { say({ ok: false, error: { code: 'runtime_unavailable', message: 'offline' } }); process.exitCode = 1 }
+  else say({ ok: true, result: { runs: st.runs || [] } })
+}
 else if (argv[0] === 'terminal' && argv[1] === 'list') say({ ok: true, result: { terminals: st.terminals || [] } })
 else if (argv[1] === 'send') {
   if (st.send_fails) { say({ ok: false, error: { code: 'runtime_unavailable', message: 'offline' } }); process.exitCode = 1 }
@@ -275,6 +282,32 @@ test('보낸 Run 이 끝났으면 답은 보낸 저장소의 지금 메인에게
   orca({ runs: [{ id: 'rA', coordinator_handle: 'tA' }, { id: 'rA2', coordinator_handle: 'tA2' }, { id: 'rB', coordinator_handle: 'tB' }],
     terminals: [{ handle: 'tA', connected: true }, { handle: 'tA2', agentIdentity: 'claude' }, { handle: 'tB', agentIdentity: 'claude' }] })
   assert.deepEqual(request(['reject', '--id', 'R1', '--reason', '이미 하는 일', '--repo', receiver]).lines, ['REQUEST-REJECTED R1 to=rA2'])
+})
+
+// 2026-11-30 fos-home-infra R8: 보낸 Run 이 끝났고 보낸 저장소에 메인도 없어 done 이 REQUEST-SEND-FAIL 로 계속 실패했다
+test('보낸 Run 이 끝났고 보낸 저장소에 메인도 없으면 보내지 않고 상태를 바꾼 뒤 경고한다', () => {
+  send()
+  assert.equal(request(['accept', '--id', 'R1', '--repo', receiver]).code, 0)
+  const before = sends().length
+  orca({ runs: [{ id: 'rA', coordinator_handle: 'tA' }, { id: 'rB', coordinator_handle: 'tB' }],
+    terminals: [{ handle: 'tA', connected: false }, { handle: 'tB', agentIdentity: 'claude' }], send_fails: true })
+  const r = request(['done', '--id', 'R1', '--reason', '마침', '--repo', receiver])
+  assert.equal(r.code, 0, r.lines.join('\n') + r.stderr)
+  assert.deepEqual(r.lines, [`REQUEST-NOTIFY-SKIP R1 보낸 Run rA 이 끝났고 sender 에 메인이 없다`, 'REQUEST-DONE R1 to=rA'])
+  assert.equal(sends().length, before)
+  assert.equal(record(receiver, 'R1').state, 'done')
+  assert.equal(board(receiver)[0].status, 'done')
+  assert.equal(board(sender)[0].status, 'done')
+})
+
+test('보낸 Run 이 살아 있는지 모르면 보내기가 성공해야만 상태를 바꾼다', () => {
+  send()
+  rmSync(join(tmp, 'run-list.count'), { force: true })
+  orca({ runs: [{ id: 'rB', coordinator_handle: 'tB' }], terminals: [{ handle: 'tB', agentIdentity: 'claude' }], send_fails: true, run_list_ok: 1 })
+  const r = request(['reject', '--id', 'R1', '--reason', '안 함', '--repo', receiver])
+  assert.equal(r.code, 1)
+  assert.match(r.lines[0], /^REQUEST-SEND-FAIL R1 /)
+  assert.equal(record(receiver, 'R1').state, 'sent')
 })
 
 test('보내기가 실패한 답은 기록과 보드를 바꾸지 않는다', () => {

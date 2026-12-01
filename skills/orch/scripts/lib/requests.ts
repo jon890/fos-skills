@@ -221,10 +221,17 @@ function syncBoards(record: RequestRecord): BoardOutcome[] {
 
 // 답을 보낼 Run(스펙 REQ8). 보낸 Run 이 살아 있는지 읽지 못하면 살아 있는 것으로 본다. 메시지는 Run 메일함에 남는다
 export function replyRunOf(record: RequestRecord): string {
+  return replyPlan(record).target
+}
+
+// 답 대상과, 받을 곳이 확실히 없을 때의 이유. 보낸 Run 이 죽은 것이 확실하고(runAlive 가 false) 보낸 저장소에 메인도 없을 때만
+// unreachable 을 채운다. Orca 조회가 실패해 모르면 null 이다
+export function replyPlan(record: RequestRecord): { target: string; unreachable: string | null } {
   const alive = runAlive(record.from.run)
-  if (alive !== false) return record.from.run
+  if (alive !== false) return { target: record.from.run, unreachable: null }
   const main = findMain(record.from.repo)
-  return replyTarget(record.from.run, false, main.kind === 'main' ? main.run : null)
+  const target = replyTarget(record.from.run, false, main.kind === 'main' ? main.run : null)
+  return { target, unreachable: main.kind === 'none' ? `보낸 Run ${record.from.run} 이 끝났고 ${repoName(record.from.repo)} 에 메인이 없다` : null }
 }
 
 // 사람이 읽는 번호 「요청 46」 이다. 명령 인자와 기록 파일 이름은 R46 을 그대로 쓴다
@@ -266,10 +273,11 @@ export function requestNotice(target: string, kind: string, record: RequestRecor
 }
 
 export type AnswerResult =
-  | { ok: true; record: RequestRecord; target: string; boards: BoardOutcome[] }
+  | { ok: true; record: RequestRecord; target: string; boards: BoardOutcome[]; skipped?: string }
   | { ok: false; code: 1 | 3; line: string }
 
-// 받은 메인의 답(스펙 REQ6, REQ7). 메시지가 성공한 뒤에만 기록과 보드를 바꾼다(설계 「실패와 일관성」)
+// 받은 메인의 답(스펙 REQ6, REQ7). 메시지가 성공한 뒤에만 기록과 보드를 바꾼다(설계 「실패와 일관성」).
+// 예외: 받을 곳이 확실히 없으면(replyPlan 의 unreachable) 보내지 않고 기록과 보드를 쓴 뒤 skipped 에 이유를 남긴다
 // 같은 요청에 두 답이 겹치지 않게 요청마다 잠근다(R<n>.json.lock). 보내기가 길 수 있어 기다림을 넉넉히 둔다
 export function answerRequest(repo: string, number: number, action: RequestAction, reason: string | null, by: string | null, now: string): AnswerResult {
   makeParent(recordFile(repo, number), repo)
@@ -281,17 +289,19 @@ function answerLocked(repo: string, number: number, action: RequestAction, reaso
   if (!record) return { ok: false, code: 3, line: `REQUEST-UNKNOWN ${requestId(number)} ${repo}` }
   const next = nextRequestState(record.state, action)
   if (next === null) return { ok: false, code: 3, line: isClosed(record.state) ? `REQUEST-CLOSED ${record.id} ${record.state}` : `REQUEST-REFUSED ${record.id} ${record.state} ${action}` }
-  const target = replyRunOf(record)
+  const { target, unreachable } = replyPlan(record)
   const kind = replyKind(next)
   const text = [
     `${repoName(record.repo)} 에 보낸 ${requestLabel(record)}(「${record.title}」)이 ${stateWord(next)} 상태가 됐다.${reason ? ` 이유: ${reason}` : ''}`,
     `받은 저장소: ${record.repo}`,
   ].join('\n')
-  const sent = requestNotice(target, kind, record, text)
-  if (!sent.ok) return { ok: false, code: 1, line: `REQUEST-SEND-FAIL ${record.id} ${sent.error.replace(/\s+/g, ' ').slice(0, 200)}` }
+  if (unreachable === null) {
+    const sent = requestNotice(target, kind, record, text)
+    if (!sent.ok) return { ok: false, code: 1, line: `REQUEST-SEND-FAIL ${record.id} ${sent.error.replace(/\s+/g, ' ').slice(0, 200)}` }
+  }
   const updated: RequestRecord = { ...record, state: next, reason, updated_at: now, pending_done: null, history: [...record.history, { at: now, state: next, reason, run: by }] }
   writeRequest(updated)
-  return { ok: true, record: updated, target, boards: syncBoards(updated) }
+  return { ok: true, record: updated, target, boards: syncBoards(updated), ...(unreachable === null ? {} : { skipped: unreachable }) }
 }
 
 // 보드 항목 id 로 받은 요청을 찾는다. finish-pr 의 자동 완료가 쓴다
