@@ -42,6 +42,7 @@
 // 이 파일은 명령으로 실행될 때만 스스로 돈다.
 
 import { readFileSync, statSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { isMain, readStdin, write } from './io.ts'
 import { PY_SPACE, normalizeNewlines, pyDecode, pyJson, pySplitLines, pyStrip } from './kit/py.ts'
 
@@ -114,11 +115,12 @@ function outsideComments(line: string, state: { inComment: boolean }): string {
 
 // 에이전트가 읽는 지침 문서. 사람이 읽는 글이 아니라 QUOTE 와 DOT 을 경고로 낮춘다.
 // 편집 훅이 손대지 않은 줄까지 실패로 알려 에이전트가 범위 밖 문장을 고치지 않게 한다.
-// docs/ 는 사람이 읽는 설계 문서인 저장소가 많아 넣지 않는다
+// docs/ 는 사람이 읽는 설계 문서인 저장소가 많아 넣지 않는다.
+// 경로는 절대 경로로 바꿔 본다. 지침 폴더 안에서 상대 경로로 넘겨도 같은 판정이 나와야 한다
 const AGENT_FILES = new Set(['SKILL.md', 'CLAUDE.md', 'AGENTS.md'])
 const AGENT_DIRS = new Set(['references', 'prompts', '.claude'])
 export function isAgentDoc(path: string): boolean {
-  const parts = path.split(/[\\/]/)
+  const parts = resolve(path).split(/[\\/]/)
   return AGENT_FILES.has(parts.at(-1) ?? '') || parts.slice(0, -1).some((part) => AGENT_DIRS.has(part))
 }
 

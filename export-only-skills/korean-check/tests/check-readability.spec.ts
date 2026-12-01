@@ -180,6 +180,12 @@ describe('QUOTE, DOT', () => {
     }
     for (const name of ['README.md', 'docs/a.md', 'skill.md']) assert.equal(read([write(join(tempDir(), name), text)]).code, 1, name)
   })
+  test('지침 폴더 안에서 상대 경로로 넘겨도 같은 판정이다', () => {
+    const dir = join(tempDir(), 'references')
+    write(join(dir, 'a.md'), '본문 「설정」 과 설계·구현 이다.\n')
+    assert.equal(read(['a.md'], { cwd: dir }).code, 0)
+    assert.equal(read([join('references', 'a.md')], { cwd: join(dir, '..') }).code, 0)
+  })
   test('에이전트 문서에서도 엠대시와 물결표는 실패다', () => {
     const done = read([write(join(tempDir(), 'SKILL.md'), '고쳤다 — 빠졌다.\n')])
     assert.equal(done.code, 1)
