@@ -28,7 +28,8 @@ const LOG_LIMIT = 1_048_576
 export const SWEEP_TIMEOUT_MS = 600_000
 
 // required 는 필수 체크만으로 정한 상태다(lib/gh.ts 의 requiredCiState). state 와 다를 때만 있고 최신화가 쓴다
-export type CiEntry = { head: string; state: 'passed' | 'failed' | 'pending'; required?: 'passed' | 'failed' | 'pending' }
+// holdOnly 는 머지 보류 검사 실패만 있어 알림을 보류했을 때만 둔다
+export type CiEntry = { head: string; state: 'passed' | 'failed' | 'pending'; required?: 'passed' | 'failed' | 'pending'; holdOnly?: true }
 
 export type StallState = 'error' | 'idle'
 
@@ -90,7 +91,7 @@ export function ciEntries(value: unknown): Record<string, CiEntry> {
   for (const [number, entry] of Object.entries(value)) {
     if (isObject(entry) && typeof entry.head === 'string' && (entry.state === 'passed' || entry.state === 'failed' || entry.state === 'pending')) {
       const required = entry.required === 'passed' || entry.required === 'failed' || entry.required === 'pending' ? { required: entry.required as CiEntry['state'] } : {}
-      entries[number] = { head: entry.head, state: entry.state, ...required }
+      entries[number] = { head: entry.head, state: entry.state, ...required, ...(entry.state === 'failed' && entry.holdOnly === true ? { holdOnly: true } : {}) }
     }
   }
   return entries

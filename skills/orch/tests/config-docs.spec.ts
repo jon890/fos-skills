@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { FINISH_KEYS } from '../scripts/core/finish-options.ts'
-import { CLEANUP_KEYS } from '../scripts/core/config.ts'
+import { CLEANUP_KEYS, QUEUE_LOOP_KEYS } from '../scripts/core/config.ts'
 import { ruleBodies } from '../scripts/lib/common-rules.ts'
 
 const read = (relative: string) => readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8')
@@ -46,6 +46,11 @@ test('마무리와 정리의 키는 문서 표에 모두 있고 타입을 설명
 test('개발 의존 설치와 core 의 zod 예외를 안내한다', () => {
   assert.match(read('../../../README.md'), /npm ci --ignore-scripts/)
   assert.match(read('../../../docs/features/orch-lib-layers/design.md'), /core\/config-schema.ts.*zod/)
+})
+
+test('상주 루프가 읽는 큐 설정은 데이터 스키마 표에 있다', () => {
+  const schema = read('../../../docs/data-schema.md')
+  for (const key of QUEUE_LOOP_KEYS) assert.ok(schema.includes(`| \`queue\` | \`${key}\` |`), key)
 })
 
 test('업무 도구 설정은 두 문서 표에 있다', () => {

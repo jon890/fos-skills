@@ -113,8 +113,9 @@ describe('config 절', () => {
     assert.deepEqual(keys.get('queue'), [...config.QUEUE_LOOP_KEYS, ...config.QUEUE_GATE_KEYS, ...config.QUEUE_READINESS_KEYS])
     assert.ok(keys.get('queue')?.includes('integration_tests') && keys.get('queue')?.includes('allow_no_checks'))
     assert.equal(keys.has('finish') || keys.has('cleanup'), false)
-    const md = '## config.json 에 더하는 절\n\n| 절 | 키 |\n| --- | --- |\n| `queue` | `auto_merge`, `auto_review`, `integration_tests`, `allow_no_checks` |\n'
-    assert.deepEqual(checkConfig(md, new Map([['queue', keys.get('queue')!]])), [])
+    const queueKeys = keys.get('queue')!
+    const md = `## config.json 에 더하는 절\n\n| 절 | 키 |\n| --- | --- |\n| \`queue\` | ${queueKeys.map((key) => `\`${key}\``).join(', ')} |\n`
+    assert.deepEqual(checkConfig(md, new Map([['queue', queueKeys]])), [])
   })
 })
 

@@ -13,8 +13,8 @@ export class RemovedConfigError extends ConfigError {}
 // hooks 절의 아는 키. timeouts 는 이벤트 이름에서 초로 가는 객체이고 이벤트 실행기가 읽는다.
 export const HOOKS_KEYS: readonly string[] = ['timeouts']
 
-// queue 절에서 상주 루프만 읽는 키. 자동 머지(lib/auto-merge.ts)가 읽고, merge-with-finish 의 옵션 표(lib/queue-options.ts)에는 없다
-export const QUEUE_LOOP_KEYS: readonly string[] = ['auto_merge', 'auto_review']
+// queue 절에서 상주 루프만 읽는 키. merge-with-finish 의 옵션 표(lib/queue-options.ts)에는 없다
+export const QUEUE_LOOP_KEYS: readonly string[] = ['auto_merge', 'auto_review', 'hold_check']
 
 // queue 절에서 머지 관문(queue/steps/gate.ts)만 읽는 키. 머지 큐 옵션으로 바꾸지 않는다. 꼴은 core/integration-evidence.ts 가 판정한다
 export const QUEUE_GATE_KEYS: readonly string[] = ['integration_tests']
@@ -27,7 +27,7 @@ export const QUEUE_READINESS_KEYS: readonly string[] = ['allow_no_checks']
 export const QUEUE_SCHEMA_KEYS: readonly string[] = [...QUEUE_LOOP_KEYS, ...QUEUE_GATE_KEYS, ...QUEUE_READINESS_KEYS]
 
 // queue 절의 아는 키 전부. skills/orch/references/overlay.md 「마무리 설정 파일」 표의 queue 행이다.
-// merge-with-finish 가 머지 큐 옵션으로 바꾸고, orch-loop 가 필수 체크 판정에 required 를, 자동 머지에 QUEUE_LOOP_KEYS 를 읽는다
+// merge-with-finish 가 머지 큐 옵션으로 바꾸고, orch-loop 는 필수 체크 판정에 required 를 읽는다
 export const QUEUE_KEYS: readonly string[] = [
   'required',
   'verify_merged_when',
@@ -161,6 +161,15 @@ export function allowNoChecksOf(config: Config): boolean {
   if (allow_no_checks === undefined) return false
   if (typeof allow_no_checks !== 'boolean') throw new ConfigError('설정 파일의 queue.allow_no_checks 는 true 나 false 여야 한다')
   return allow_no_checks
+}
+
+export function holdCheckOf(config: Config): string | null {
+  const { hold_check } = section<{ hold_check?: unknown }>(config, 'queue', QUEUE_KEYS)
+  if (hold_check === undefined) return null
+  if (typeof hold_check !== 'string' || !hold_check.trim() || /[\r\n]/.test(hold_check)) {
+    throw new ConfigError('설정 파일의 queue.hold_check 는 비지 않은 한 줄의 체크 이름이어야 한다')
+  }
+  return hold_check
 }
 
 // 절 하나를 꺼낸다. 절이 없으면 빈 객체다. 값의 타입은 부르는 쪽이 검사한다.
