@@ -5,19 +5,26 @@
 //   node review_threads.ts list     <owner> <repo> <PR번호>   미해결 스레드만
 //   node review_threads.ts list-all <owner> <repo> <PR번호>   resolve 된 것까지
 //   node review_threads.ts list --count <owner> <repo> <PR번호>   미해결 스레드 수만 정수로 낸다
-//   node review_threads.ts reply    <THREAD_ID> <본문파일>
-//   node review_threads.ts reply-batch <map.tsv>   줄마다 `THREAD_ID<탭>본문파일`. 빈 줄과 # 줄은 건너뛴다
+//   node review_threads.ts reply-batch [--pr N] [--resolve] [--dry-run] [--with-pending] [--allow-refs] <map|->   답글을 리뷰 하나로 묶어 단다
+//   node review_threads.ts reply    [--pr N] [--resolve] [--dry-run] <THREAD_ID> <본문파일>   한 건짜리 reply-batch
 //   node review_threads.ts show     <THREAD_ID>   스레드의 전체 본문과 댓글. `list` 의 head 는 120자에서 잘린다
 //   node review_threads.ts carried  <owner> <repo> <PR번호> [--marker 문구]   회신에 문구가 든 스레드
 //   node review_threads.ts resolve  <THREAD_ID> [<THREAD_ID> ...]
 //   node review_threads.ts resolve  -              표준 입력에서 공백이나 줄로 나뉜 THREAD_ID 를 읽는다
 //
-//   --repo <owner>/<repo>    show, reply, resolve 에서 호스트를 정한다. 어느 자리에 와도 된다
+//   --repo <owner>/<repo>    show, reply, reply-batch, resolve 에서 호스트를 정한다. 어느 자리에 와도 된다
+//
+// reply-batch 의 map 은 JSON 객체 `{"THREAD_ID": "본문"}` 이거나, 줄마다 `THREAD_ID<탭>본문파일` 인 TSV 다.
+// TSV 의 빈 줄과 # 줄은 건너뛰고 상대 경로는 map 파일이 있는 폴더 기준이다. `-` 는 표준 입력에서 읽는다.
+// 답글은 내 pending 리뷰 하나에 붙여 한 번에 낸다. 흐름과 실패 처리는 `review_reply.ts` 가 소유한다.
 //
 // 종료 코드:
 //   0  성공
-//   1  GitHub 호출 실패. `reply-batch` 는 하나라도 실패하면 1 이다. `--count` 는 스레드가 한 번에 조회하는 수를 넘어도 1 이다
-//   2  사용법 오류
+//   1  GitHub 호출 실패. `--count` 는 스레드가 한 번에 조회하는 수를 넘어도 1 이다
+//   2  사용법 오류. map 이 틀리거나 스레드가 없거나 다른 PR 의 것이면 아무것도 달지 않고 2 다
+//   3  reply, reply-batch 가 사용자 확인이 필요해 아무것도 달지 않고 멈췄다.
+//      본문에 재트리거 토큰이나 auto-link 가 있거나(확인 뒤 --allow-refs),
+//      내 pending 리뷰에 이번 답글이 아닌 초안 댓글이 있다(확인 뒤 --with-pending)
 //
 // 머지 전 확인은 `list --count` 로 한다. 출력에서 `"resolved":false` 를 grep 해 세지 않는다.
 // 한 줄 JSON 은 여백이 없어 `"resolved": false` 패턴이 늘 0 으로 나온다 (실측).
@@ -31,6 +38,9 @@
 // 회신 본문은 파일로 받는다. 셸에서 본문을 직접 넘기면
 // 백틱과 달러가 명령 치환으로 사라진다 (실측).
 //
+// 스레드마다 따로 답글을 달면 GitHub 가 답글마다 리뷰를 만들어 두레이 연동 알림이 답글 수만큼 간다.
+// 그래서 `reply` 도 `reply-batch` 와 같은 길로 리뷰 하나에 붙여 낸다.
+//
 // 여러 ID 를 셸 변수 하나에 담아 `resolve $IDS` 로 넘기지 않는다.
 // bash 는 낱말로 나누지만 zsh 는 나누지 않아 ID 전체가 인자 하나로 가고 GraphQL 이 실패한다 (실측).
 // `resolve -` 로 표준 입력에서 읽거나, 인자 하나에 공백이 섞여 와도 이 스크립트가 나눈다.
@@ -40,16 +50,16 @@
 //
 // 호스트는 `gh_host.ts` 가 정한다.
 // `list` 와 `list-all` 은 받은 `<owner> <repo>` 를 그대로 넘기므로 현재 디렉터리를 보지 않는다.
-// `show`, `reply`, `resolve` 는 THREAD_ID 만 받아 저장소를 알 수 없으므로 `--repo` 로 준다.
+// `show`, `reply`, `reply-batch`, `resolve` 는 THREAD_ID 만 받아 저장소를 알 수 없으므로 `--repo` 로 준다.
 // 주지 않으면 현재 디렉터리의 origin 을 보므로, 대상 저장소 안에서 돌려야 한다.
 //
 // 출력은 옛 Python 명령과 글자 단위로 같다. 객체는 키를 정렬한 여백 없는 JSON 이다(`gh --jq` 가 그렇게 낸다).
 
-import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { HostError, resolveHost } from './gh_host.ts'
 import { capture, isMain, write } from './io.ts'
-import { normalizeNewlines, PY_SPACE, pyDecode, pyHead, pyInt, pySplitLines, pyStr, pyStrip } from './kit/py.ts'
+import { checkBodies, loadMap, MapError, parseMap, replyAsReview, type Entry } from './review_reply.ts'
+import { normalizeNewlines, PY_SPACE, pyDecode, pyHead, pyInt, pyStr, pyStrip } from './kit/py.ts'
 
 const HEAD_LEN = 120
 const PAGE_SIZE = 100
@@ -66,13 +76,6 @@ const LIST_QUERY = `
         }
       }
     }`
-
-const REPLY_MUTATION = `
-      mutation($threadId:ID!, $body:String!) {
-        addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$threadId, body:$body}) {
-          comment { url }
-        }
-      }`
 
 const CARRIED_QUERY = `
     query($owner:String!, $repo:String!, $num:Int!) {
@@ -112,16 +115,17 @@ const USAGE = `사용법:
     review_threads.ts list     <owner> <repo> <PR번호>   미해결 스레드만
     review_threads.ts list-all <owner> <repo> <PR번호>   resolve 된 것까지
     review_threads.ts list --count <owner> <repo> <PR번호>   미해결 스레드 수만 정수로 낸다
-    review_threads.ts reply    <THREAD_ID> <본문파일>
-    review_threads.ts reply-batch <map.tsv>   줄마다 \`THREAD_ID<탭>본문파일\`. 빈 줄과 # 줄은 건너뛴다
+    review_threads.ts reply-batch [--pr N] [--resolve] [--dry-run] [--with-pending] [--allow-refs] <map|->   답글을 리뷰 하나로 묶어 단다
+    review_threads.ts reply    [--pr N] [--resolve] [--dry-run] <THREAD_ID> <본문파일>
     review_threads.ts show     <THREAD_ID>   스레드의 전체 본문과 댓글
     review_threads.ts carried  <owner> <repo> <PR번호> [--marker 문구]   회신에 문구가 든 스레드
     review_threads.ts resolve  <THREAD_ID> [<THREAD_ID> ...]
     review_threads.ts resolve  -              표준 입력에서 공백이나 줄로 나뉜 THREAD_ID 를 읽는다
 
-    --repo <owner>/<repo>    show, reply, resolve 에서 호스트를 정한다. 어느 자리에 와도 된다
+    --repo <owner>/<repo>    show, reply, reply-batch, resolve 에서 호스트를 정한다. 어느 자리에 와도 된다
+    map 은 JSON 객체 {"THREAD_ID": "본문"} 이거나 줄마다 \`THREAD_ID<탭>본문파일\` 인 TSV 다
 
-종료 코드: 0 성공, 1 GitHub 호출 실패, 2 사용법 오류
+종료 코드: 0 성공, 1 GitHub 호출 실패, 2 사용법 오류, 3 사용자 확인이 필요해 멈췄다(reply, reply-batch)
 `
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -138,35 +142,8 @@ function usage(code = 2): number {
   return code
 }
 
-function lstrip(text: string): string {
-  return text.replace(new RegExp(`^${PY_SPACE}+`), '')
-}
-
 function rstrip(text: string): string {
   return text.replace(new RegExp(`${PY_SPACE}+$`), '')
-}
-
-// pathlib.Path(text) 의 문자열. 중복 슬래시와 `.` 조각을 접고 `..` 는 그대로 둔다
-function pyPath(text: string): string {
-  const parts = text.split('/').filter((part) => part !== '' && part !== '.')
-  return (text.startsWith('/') ? '/' : '') + parts.join('/') || '.'
-}
-
-function isFile(path: string): boolean {
-  try {
-    return statSync(path).isFile()
-  } catch {
-    return false
-  }
-}
-
-function readable(path: string): boolean {
-  try {
-    accessSync(path, constants.R_OK)
-    return true
-  } catch {
-    return false
-  }
 }
 
 // gh --jq 와 같은 형식으로 낸다.
@@ -259,76 +236,6 @@ function cmdShow(host: string, threadId: string): number {
     write(1, `${comment.body || ''}\n`)
   })
   if (comments.totalCount > SHOW_PAGE_SIZE) write(2, `\n경고: 댓글 ${comments.totalCount}건 중 ${SHOW_PAGE_SIZE}건만 조회했다\n`)
-  return 0
-}
-
-function cmdReply(host: string, threadId: string, bodyFile: string): number {
-  const path = pyPath(bodyFile)
-  if (!isFile(path) || !readable(path)) {
-    write(2, `본문 파일을 읽을 수 없다: ${bodyFile}\n`)
-    return 2
-  }
-  const [code, out, err] = gh(
-    ['api', 'graphql', '-f', `query=${REPLY_MUTATION}`, '-f', `threadId=${threadId}`, '-F', `body=@${path}`, '--jq', '.data.addPullRequestReviewThreadReply.comment.url'],
-    { GH_HOST: host },
-  )
-  if (code !== 0) {
-    failure(err, out)
-    return 1
-  }
-  write(1, `${pyStrip(out)}\n`)
-  return 0
-}
-
-type Row = [number, string | null, string]
-
-// `THREAD_ID<탭>본문파일` 줄을 [줄 번호, id, 파일] 로 푼다. 빈 줄과 `#` 줄은 건너뛴다.
-//
-// 탭이 없는 줄은 [줄 번호, null, 원문] 으로 내고 호출부가 실패로 센다.
-export function parseBatchMap(text: string): Row[] {
-  const rows: Row[] = []
-  pySplitLines(text).forEach((line, index) => {
-    const number = index + 1
-    if (!pyStrip(line) || lstrip(line).startsWith('#')) return
-    const parts = line.split('\t')
-    if (parts.length !== 2 || !pyStrip(parts[0]) || !pyStrip(parts[1])) rows.push([number, null, line])
-    else rows.push([number, pyStrip(parts[0]), pyStrip(parts[1])])
-  })
-  return rows
-}
-
-// map.tsv 의 모든 줄을 회신한다. 실패해도 나머지를 계속 돌리고 끝에 실패 목록을 낸다
-function cmdReplyBatch(host: string, mapFile: string): number {
-  let bytes: Uint8Array
-  try {
-    bytes = readFileSync(pyPath(mapFile))
-  } catch (error) {
-    write(2, `map 파일을 읽을 수 없다: ${mapFile} (${(error as Error).message})\n`)
-    return 2
-  }
-  // UTF-8 이 아닌 바이트는 읽기 실패가 아니다. 옛 Python 처럼 오류로 멈춘다(종료 코드 1)
-  const text = normalizeNewlines(pyDecode(bytes))
-  const rows = parseBatchMap(text)
-  if (rows.length === 0) {
-    write(2, `회신할 줄이 없다: ${mapFile}\n`)
-    return 2
-  }
-  const base = dirname(realpathSync(pyPath(mapFile)))
-  const failed: string[] = []
-  for (const [number, tid, body] of rows) {
-    if (tid === null) {
-      write(2, `줄 ${number}: \`THREAD_ID<탭>본문파일\` 꼴이 아니다: ${body}\n`)
-      failed.push(`줄 ${number}`)
-      continue
-    }
-    const bodyPath = pyPath(body).startsWith('/') ? pyPath(body) : pyPath(`${base}/${body}`)
-    write(1, `[${tid}] `)
-    if (cmdReply(host, tid, bodyPath) !== 0) failed.push(`줄 ${number} ${tid}`)
-  }
-  if (failed.length) {
-    write(2, `회신 실패 ${failed.length}/${rows.length}건: ${failed.join(', ')}\n`)
-    return 1
-  }
   return 0
 }
 
@@ -442,7 +349,12 @@ export function takeRepo(args: string[]): { rest: string[]; owner?: string; repo
 
 export function main(argv: string[]): number {
   const countOnly = argv.includes('--count')
-  let args = argv.filter((a) => a !== '--count')
+  const resolveAfter = argv.includes('--resolve')
+  const dryRun = argv.includes('--dry-run')
+  const withPending = argv.includes('--with-pending')
+  const allowRefs = argv.includes('--allow-refs')
+  const flags = new Set(['--count', '--resolve', '--dry-run', '--with-pending', '--allow-refs'])
+  let args = argv.filter((a) => !flags.has(a))
   let givenOwner: string | undefined
   let givenRepo: string | undefined
   try {
@@ -462,8 +374,43 @@ export function main(argv: string[]): number {
     marker = args[at + 1]
     args.splice(at, 2)
   }
+  let pr: number | undefined
+  const prAt = args.findIndex((a) => a === '--pr' || a.startsWith('--pr='))
+  if (prAt >= 0) {
+    const value = args[prAt] === '--pr' ? args[prAt + 1] : args[prAt].slice('--pr='.length)
+    if (!value || !/^[0-9]+$/.test(value)) {
+      write(2, `--pr 는 PR 번호여야 한다: ${value ?? ''}\n`)
+      return 2
+    }
+    pr = Number(value)
+    args.splice(prAt, args[prAt] === '--pr' ? 2 : 1)
+  }
   if (args.length < 1) return usage()
   const [cmd, ...rest] = args
+  // 답글 옵션을 다른 명령에서 조용히 버리면 `resolve --dry-run` 이 실제로 resolve 한다
+  const replyOnly = resolveAfter || dryRun || withPending || allowRefs || pr !== undefined
+  if (replyOnly && cmd !== 'reply' && cmd !== 'reply-batch') {
+    write(2, `--pr, --resolve, --dry-run, --with-pending, --allow-refs 는 reply 와 reply-batch 에만 쓴다: ${cmd}\n`)
+    return 2
+  }
+
+  // map 이 틀리면 호스트를 찾기 전에 멈춘다. 아무것도 달지 않는다
+  let entries: Entry[] = []
+  if (cmd === 'reply' || cmd === 'reply-batch') {
+    if (rest.length !== (cmd === 'reply' ? 2 : 1)) return usage()
+    try {
+      entries = cmd === 'reply' ? parseMap(`${rest[0]}\t${rest[1]}`, process.cwd()) : loadMap(rest[0], readStdin)
+    } catch (error) {
+      if (!(error instanceof MapError)) throw error
+      write(2, `${error.message}\n`)
+      return 2
+    }
+    const hits = allowRefs ? [] : checkBodies(entries)
+    if (hits.length) {
+      write(2, `${hits.join('\n')}\n\n의도한 참조면 백틱으로 감싸고, 아니면 평문으로 바꾼다. 의도한 것을 사용자가 확인했으면 --allow-refs 로 다시 돌린다. 아무것도 달지 않았다\n`)
+      return 3
+    }
+  }
 
   if ((cmd === 'list' || cmd === 'list-all' || cmd === 'carried') && rest.length === 3) {
     givenOwner = rest[0]
@@ -484,8 +431,14 @@ export function main(argv: string[]): number {
     return cmdList(host, rest[0], rest[1], rest[2], cmd === 'list', countOnly)
   }
   if (cmd === 'show') return rest.length === 1 ? cmdShow(host, rest[0]) : usage()
-  if (cmd === 'reply') return rest.length === 2 ? cmdReply(host, rest[0], rest[1]) : usage()
-  if (cmd === 'reply-batch') return rest.length === 1 ? cmdReplyBatch(host, rest[0]) : usage()
+  if (cmd === 'reply' || cmd === 'reply-batch') {
+    const repo = givenOwner && givenRepo ? `${givenOwner}/${givenRepo}` : undefined
+    return replyAsReview(
+      ([api, endpoint, ...args]) => gh([api, endpoint, '--hostname', host, ...args], { GH_HOST: host }),
+      entries,
+      { pr, host, repo, resolve: resolveAfter, dryRun, withPending },
+    )
+  }
   if (cmd === 'carried') return rest.length === 3 ? cmdCarried(host, rest[0], rest[1], rest[2], marker) : usage()
   if (cmd === 'resolve') {
     const ids = splitThreadIds(rest)

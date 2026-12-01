@@ -19,29 +19,24 @@ node "$SKILL_DIR/scripts/review_threads.ts" list "$OWNER" "$REPO" "$PR"
 
 | 상태 | 회신 경로 |
 |---|---|
-| 리뷰 스레드가 있다 | `reply-batch`(하나여도 같다). map 한 줄이 회신 하나다 |
-| 스레드가 없고 인라인 댓글만 있다 | REST `pulls/$PR/comments/$COMMENT_ID/replies` (아래) |
+| 리뷰 스레드가 있다 | `reply-batch`(하나여도 같다). map 의 항목 하나가 회신 하나이고, 전부 리뷰 하나로 나간다 |
+| 인라인 댓글만 보인다 | 인라인 댓글은 모두 리뷰 스레드에 속한다. `list-all` 의 `path`, `line` 으로 그 스레드를 찾아 `reply-batch` 로 단다 |
 | 둘 다 없다 | `gh pr comment "$PR" --body-file "$BODY"` 로 통합 회신 하나 |
-| 리뷰 본문에만 있는 지적과 스레드 지적이 섞여 있다 | 스레드 지적은 스레드로, 본문에만 있는 지적은 통합 댓글 하나로 단다. 스레드가 있는 지적에는 통합 댓글을 달지 않는다 |
+| 리뷰 본문에만 있는 지적과 스레드 지적이 섞여 있다 | 스레드 지적은 `reply-batch` 로, 본문에만 있는 지적은 통합 댓글 하나로 단다. 스레드가 있는 지적에는 통합 댓글을 달지 않는다 |
 
-`reply-batch` 는 하나가 실패해도 나머지를 계속 달아서, 이미 달린 회신을 다시 돌리면 같은 회신이 또 달린다. 실패한 줄만 남긴 map 으로 돌린다.
-`reply` 와 `resolve` 에는 `--repo "$OWNER/$REPO"` 를 붙인다. THREAD_ID 만으로는 저장소를 알 수 없다.
+**스레드 답글은 `reply-batch` 로 한 번에 단다. 개별 REST 답글(`pulls/$PR/comments/$COMMENT_ID/replies`)을 쓰지 않는다.**
+스레드별 개별 답글은 리뷰가 답글 수만큼 생겨 연동 알림도 그만큼 간다.
+
+`reply-batch` 가 실패하면 map 을 줄이지 않고 같은 명령을 다시 돌린다. 같은 본문의 내 답글이 이미 있는 스레드는 건너뛰므로 회신이 두 번 달리지 않는다.
+본문을 고쳐 다시 돌리면 다른 답글로 보고 또 단다. 고친 본문은 아래 "등록 전 검사" 절의 본문 교체로 바꾼다.
+`reply-batch`, `reply`, `resolve` 에는 `--repo "$OWNER/$REPO"` 를 붙인다. THREAD_ID 만으로는 저장소를 알 수 없다. 회신에는 `--pr "$PR"` 도 붙여 대상 PR 을 지정한다.
 
 `list` 는 이미 resolve 된 스레드를 빼고 낸다.
 목록이 비었는데 인라인 댓글이 있으면 앞선 실행이 resolve 한 것일 수 있으니 `list-all` 로 확인한다.
 
-인라인 댓글 경로는 아래와 같다. `COMMENT_ID` 는 수집 결과의 `comment_id` 다.
-
-```bash
-COMMENT_ID=""
-gh api --hostname "$(node "$SKILL_DIR/scripts/gh_host.ts" "$OWNER" "$REPO")" \
-  "repos/$OWNER/$REPO/pulls/$PR/comments/$COMMENT_ID/replies" \
-  -X POST -F body=@"$BODY"
-```
-
 ## 본문
 
-**세 경로 모두 본문을 파일로 넘긴다.** 셸에 직접 쓰면 백틱과 달러가 명령 치환으로 사라진다.
+**본문은 파일로 넘긴다.** JSON map 이면 JSON 파일에 담는다. 셸에 직접 쓰면 백틱과 달러가 명령 치환으로 사라진다.
 
 ```
 ✅ **반영 완료** (커밋: <커밋 해시>)
@@ -70,7 +65,7 @@ gh api --hostname "$(node "$SKILL_DIR/scripts/gh_host.ts" "$OWNER" "$REPO")" \
 
 ## 등록 전 검사
 
-`check_reply_body.ts` 를 본문 파일마다 돌린다. 명령과 종료 코드는 `SKILL.md` 의 「회신」 단계가 소유하고, 걸리는 것과 대응은 그 스크립트가 소유한다.
+`reply-batch` 가 게시 전에 본문마다 `check_reply_body.ts` 의 검사를 돌고, 걸리면 종료 코드 3 으로 멈춘다. 통합 댓글은 본문 파일에 `node "$SKILL_DIR/scripts/check_reply_body.ts" "$BODY"` 를 직접 돌린다(0 걸린 것 없음, 1 걸림, 2 파일 읽기 실패). 걸리는 것과 대응은 그 스크립트가 소유한다.
 
 의도한 참조인지 사고인지는 자동으로 가릴 수 없다.
 걸린 위치를 사용자에게 보여주고 구조화 질문 도구가 있으면 그것으로 확인받는다.
