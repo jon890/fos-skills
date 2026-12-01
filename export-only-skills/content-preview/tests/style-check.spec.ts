@@ -73,6 +73,19 @@ describe('style-check', () => {
     }
   })
 
+  test('실제 검사기를 통해 본문과 제목의 낫표와 가운뎃점을 막는다', (t) => {
+    const s = layout(t)
+    const checker = join(import.meta.dirname, '..', '..', 'korean-check')
+    const text = '「설정」 을 설계·구현 한다.'
+    const body = write(join(s.root, 'body.md'), `${text}\n`)
+    for (const args of [[body], ['--text', text]]) {
+      const done = s.exec(args, { KOREAN_CHECK: checker })
+      assert.equal(done.code, 1, done.stdout + done.stderr)
+      assert.ok(done.stdout.includes('실패 [QUOTE]'), done.stdout)
+      assert.ok(done.stdout.includes('실패 [DOT]'), done.stdout)
+    }
+  })
+
   test('인자가 없으면 2', (t) => {
     const s = layout(t)
     const done = s.exec([])

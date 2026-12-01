@@ -19,13 +19,15 @@ const on = (text: string, name = 'a.md') => {
 const MSG = {
   NEST: '괄호 2겹 중첩: 별도 문장으로 나눈다',
   SECT: '§ 대신 섹션이나 장, 또는 번호를 쓴다',
-  TILDE: '한 단락에 물결표가 2개 이상이다: 범위는 「부터 … 까지」나 - 로 풀어 쓰거나 \\~ 로 이스케이프한다',
+  TILDE: '한 단락에 물결표가 2개 이상이다: 범위는 "부터 … 까지"나 - 로 풀어 쓰거나 \\~ 로 이스케이프한다',
   TILDE_RANGES: (ranges: string) => `. 숫자 범위는 이렇게 쓴다: ${ranges}`,
   DASH_HEAD: '제목의 엠대시: 부제를 떼고 한 문장으로 쓴다',
   DASH: '평문의 엠대시: 콜론이나 접속사로 바꾼다',
+  QUOTE: '낫표: 따옴표("")나 백틱으로 바꾸거나 강조 없이 쓴다',
+  DOT: '가운뎃점: 쉼표나 "와/과"로 잇거나 목록으로 나눈다',
 }
 
-const isFailure = (code: string) => code === 'TILDE' || code === 'DASH'
+const isFailure = (code: string) => ['TILDE', 'DASH', 'QUOTE', 'DOT'].includes(code)
 
 // 표본마다 한 단락씩 담아 한 번에 검사한다. 표본 i 의 경고는 lineOf(i) 줄에 있다
 function batch(samples: string[], code: string, expectWarning: boolean) {
@@ -123,6 +125,79 @@ describe('DASH', () => {
   test('표 행의 엠대시는 허용한다', () => assertPassed('| `check.sh` — 묶음 | 둘을 돌린다 |\n| --- | --- |\n'))
   test('목록 표시의 숫자는 유니코드 십진수도 센다', () => quiet(['١. 항목 — 설명'], 'DASH'))
   test('코드 스팬 안의 엠대시는 지운 뒤 본다', () => quiet(['`a — b` 를 부른다.'], 'DASH'))
+})
+
+describe('QUOTE, DOT', () => {
+  const PLACES = (s: string) => [`# 제목 ${s}`, `평문 ${s} 이다.`, `- 목록 ${s}`, `1. 번호 목록 ${s}`, `> 인용 ${s}`]
+  test('낫표와 겹낫표를 제목, 평문, 목록, 인용에서 잡는다', () => {
+    warned([...PLACES('「설정」'), ...PLACES('『문서』'), '여는 낫표만 「 있다.'], 'QUOTE')
+  })
+  test('화살표는 막지 않는다', () => assertPassed('# 제목 A → B\n\n평문 A ⇒ B 와 A -> B 다.\n\n- 목록 A → B\n\n| 이전 → 이후 | 값 |\n'))
+  test('가운뎃점 셋을 잡는다', () => {
+    warned([...PLACES('설계·구현'), ...PLACES('설계‧구현'), ...PLACES('설계∙구현'), '날짜 11·30 이다.'], 'DOT')
+  })
+  test('표 행의 기호도 잡는다', () => {
+    const done = on('| 이전 | 이후 |\n| --- | --- |\n| 「값」 | 그대로 |\n| 설계·구현 | 그대로 |\n')
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `${done.path}:3  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:4  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('코드 블록, 코드 스팬, 링크, URL, 경로 안의 기호는 지운 뒤 본다', () => {
+    for (const code of ['QUOTE', 'DOT']) {
+      quiet(
+        [
+          '`a -> b` 와 `「x」` 와 `a·b` 를 부른다.',
+          '[「안내」 → 설계·구현](https://example.com/a·b) 를 본다.',
+          '주소는 https://example.com/a·b?x=1->2 이다.',
+          '주소는 <https://example.com/「a」> 이다.',
+          '파일은 docs/설계·구현.md 와 ./a·b/c 다.',
+          '| `a -> b` | [「x」](y) |',
+        ],
+        code,
+      )
+    }
+    assertPassed('```\nA → B, 「x」, a·b, a -> b\n```\n')
+  })
+  test('HTML 주석 안의 기호는 지운 뒤 본다', () => {
+    quiet(['<!-- 「안내」 설계·구현 -->', '본문이다. <!-- 「메모」 -->'], 'QUOTE')
+    quiet(['<!-- 「안내」 설계·구현 -->', '본문이다. <!-- 설계·구현 -->'], 'DOT')
+  })
+  test('여러 줄 HTML 주석의 가운데 줄도 건너뛰고, 주석이 끝난 뒤의 글자는 본다', () => {
+    assertPassed('<!--\n「안내」 설계·구현\n| 「표」 | a·b |\n-->\n본문이다.\n')
+    const done = on('<!-- 메모\n안쪽 「x」\n끝 --> 바깥 「y」\n')
+    assert.equal(done.stdout, `${done.path}:3  실패 [QUOTE] ${MSG.QUOTE}\n`)
+  })
+  test('주석이 아닌 --> 앞의 글자도 본다', () => {
+    warned(['A 「x」 --> B'], 'QUOTE')
+    warned(['A 설계·구현 --> B'], 'DOT')
+  })
+  test('에이전트가 읽는 지침 문서에서는 경고로 낮춘다', () => {
+    const text = '본문 「설정」 과 설계·구현 이다.\n'
+    for (const name of ['SKILL.md', 'CLAUDE.md', 'AGENTS.md', 'references/a.md', 'prompts/a.md', '.claude/a.md']) {
+      const path = write(join(tempDir(), name), text)
+      const done = read([path])
+      assert.equal(done.code, 0, name)
+      assert.equal(done.stdout, `${path}:1  경고 [QUOTE] ${MSG.QUOTE}\n${path}:1  경고 [DOT] ${MSG.DOT}\n`, name)
+    }
+    for (const name of ['README.md', 'docs/a.md', 'skill.md']) assert.equal(read([write(join(tempDir(), name), text)]).code, 1, name)
+  })
+  test('에이전트 문서에서도 엠대시와 물결표는 실패다', () => {
+    const done = read([write(join(tempDir(), 'SKILL.md'), '고쳤다 — 빠졌다.\n')])
+    assert.equal(done.code, 1)
+  })
+  test('frontmatter 의 기호는 건너뛴다', () => assertPassed('---\ndescription: 「설정」 → 설계·구현\n---\n\n본문이다.\n'))
+  test('한 줄의 발견은 DASH, QUOTE, DOT 순서다', () => {
+    const done = on('값 — 「c」 → 설계·구현.\n')
+    assert.deepEqual(done.stdout.split('\n').filter(Boolean).map((row) => /\[(\w+)\]/.exec(row)?.[1]), ['DASH', 'QUOTE', 'DOT'])
+  })
+  test('문자열 모드도 실패로 막는다', () => {
+    const done = read(['--text', 'feat: 「설정」 을 설계·구현 → 배포한다'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('엠대시 규칙은 그대로다: 목록과 표의 이름-설명 엠대시는 허용한다', () => {
+    assertPassed('- 항목 — 설명\n\n| 이름 — 설명 | 값 |\n')
+    assertCaught('검사기를 고쳤다 — 빠져 있었다.\n', 'DASH')
+  })
 })
 
 describe('제외 대상', () => {

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 마크다운 가독성 규칙 중 물결표 오류와 제목·평문의 엠대시는 실패로 막고, 나머지는 경고로 알린다.
+// 마크다운 가독성 규칙 중 물결표 오류, 제목과 평문의 엠대시, 본문의 낫표와 가운뎃점은 실패로 막고, 나머지는 경고로 알린다.
 //
 // **이 파일이 검사 축의 단일 소스다.** references 파일을 읽지 않고 축을 코드에 담는다.
 // 사람이 보는 몫은 `references/` 가 소유한다.
@@ -10,18 +10,24 @@
 //     node check-readability.ts --text "<제목이나 커밋 메시지>"   파일이 아닌 문자열
 //     node check-readability.ts --hook                           PostToolUse 훅 모드 (stdin 으로 JSON)
 //
-// 발견 줄을 stdout 으로 출력한다. TILDE 와 DASH 는 실패 줄을 출력하고 종료 코드 1 로 끝난다. 경고만 있으면 0 이다.
+// 발견 줄을 stdout 으로 출력한다. TILDE, DASH, QUOTE, DOT 은 실패 줄을 출력하고 종료 코드 1 로 끝난다. 경고만 있으면 0 이다.
 // 사용법 오류이거나 넘긴 경로에 파일이 없으면 2 로 끝난다.
 // --hook 은 편집 후 알림이므로 종료 코드 0 으로 발견과 고칠 방법을 전달한다.
 //
 // TILDE 는 취소선 오작동을 막는다. 경고 항목은 문맥을 보고 고칠지 판단한다.
 //
-// 검사하는 축은 넷이다.
+// 검사하는 축은 여섯이다.
 //
 //     NEST   괄호 2겹 중첩
 //     SECT   `§` 사용
 //     TILDE  한 단락에 이스케이프하지 않은 물결표 2개 이상 (취소선 오작동). 숫자 범위(50~100)도 세고 이스케이프한 형태를 보여 준다
 //     DASH   제목과 평문의 엠대시 (목록과 표의 이름-설명 구분은 허용)
+//     QUOTE  낫표와 겹낫표. 제목, 평문, 목록, 표 행 모두 본다
+//     DOT    가운뎃점(U+00B7, U+2027, U+2219). 제목, 평문, 목록, 표 행 모두 본다
+//
+// 에이전트가 읽는 지침 문서(SKILL.md, CLAUDE.md, AGENTS.md 와 references/, prompts/, .claude/ 아래)에서는 QUOTE 와 DOT 을 경고로 낮춘다.
+// QUOTE 와 DOT 은 사람이 읽는 글에서 AI 가 쓴 글로 보이게 하는 기호다.
+// 코드 스팬, 링크, URL, 파일 경로, HTML 주석 안의 기호는 지운 뒤 본다.
 //
 // 나머지 축은 다른 곳이 맡는다.
 //
@@ -29,7 +35,7 @@
 // - 렌더러 고유 동작과 게시 대상 고유 형식은 그 매체를 쓰는 저장소의 검사기가 강제한다
 // - 한 문장 한 줄, `=` 와 `→` 압축, bullet 다중 속성은 의미 판단이 필요해 사람이 본다
 //
-// **코드 블록과 표와 링크와 frontmatter 는 검사에서 제외한다.**
+// **코드 블록과 링크와 frontmatter 는 검사에서 제외하고, 표 행은 QUOTE 와 DOT 만 본다.**
 // 규칙이 이들을 미적용 대상으로 정했다. 맨 grep 은 그것을 거르지 않아
 // 규칙 자신을 적은 문서까지 잡는 오탐만 낸다.
 //
@@ -52,7 +58,7 @@ const HOME_PATH = /~\/[\p{L}\p{N}_./-]+/gu
 
 // 양쪽이 숫자인 범위(50~100). GitHub 는 이것도 취소선으로 짝지으므로 세되, 고쳐 쓸 형태를 그대로 보여 준다
 const NUMERIC_RANGE = /\p{Nd}[\p{Nd}.,]*~\p{Nd}[\p{Nd}.,]*/gu
-const TILDE_MESSAGE = '한 단락에 물결표가 2개 이상이다: 범위는 「부터 … 까지」나 - 로 풀어 쓰거나 \\~ 로 이스케이프한다'
+const TILDE_MESSAGE = '한 단락에 물결표가 2개 이상이다: 범위는 "부터 … 까지"나 - 로 풀어 쓰거나 \\~ 로 이스케이프한다'
 
 // 숫자 범위가 있으면 이스케이프한 형태를 덧붙인다. 같은 범위는 한 번만 보인다
 function tildeMessage(text: string): string {
@@ -64,17 +70,70 @@ function tildeMessage(text: string): string {
 const CODE_SPAN = /`[^`]*`/g
 const MD_LINK = /\[[^\]]*\]\([^)]*\)/g
 
+// 기호 검사(QUOTE, DOT) 전에 더 지울 것. 주소와 경로는 본문 글자가 아니다. HTML 주석은 여러 줄에 걸치므로 checkLines 가 상태로 지운다
+const AUTOLINK = /<[a-z][a-z0-9+.-]*:[^>\s]*>/gi
+const BARE_URL = /\b[a-z][a-z0-9+.-]*:\/\/\S+/gi
+// 경로는 슬래시로 이은 두 조각 이상이다. 조각에는 가운뎃점도 든다
+const FILE_PATH = /(?:~|\.{1,2})?\/?[\p{L}\p{N}_.·‧∙-]+(?:\/[\p{L}\p{N}_.·‧∙-]*)+/gu
+
+// 본문에서 막는 기호
+const SYMBOLS: { code: string; pattern: RegExp; message: string }[] = [
+  { code: 'QUOTE', pattern: /[「」『』]/, message: '낫표: 따옴표("")나 백틱으로 바꾸거나 강조 없이 쓴다' },
+  { code: 'DOT', pattern: /[·‧∙]/, message: '가운뎃점: 쉼표나 "와/과"로 잇거나 목록으로 나눈다' },
+]
+
+// 기호 검사 대상 글자. 코드 스팬과 링크를 지운 줄에서 주석과 주소와 경로를 더 지운다
+function symbolText(line: string): string {
+  return line.replace(AUTOLINK, '').replace(BARE_URL, '').replace(FILE_PATH, '')
+}
+
+function checkSymbols(path: string, n: number, line: string, found: Finding[], warnOnly: boolean) {
+  const text = symbolText(line)
+  for (const { code, pattern, message } of SYMBOLS) if (pattern.test(text)) found.push({ path, line: n, code, message, ...(warnOnly ? { warn: true } : {}) })
+}
+
+// HTML 주석 밖의 글자만 남긴다. 주석이 줄을 넘어가면 상태를 다음 줄로 넘긴다
+function outsideComments(line: string, state: { inComment: boolean }): string {
+  let out = ''
+  let rest = line
+  while (rest) {
+    if (state.inComment) {
+      const end = rest.indexOf('-->')
+      if (end < 0) return out
+      rest = rest.slice(end + 3)
+      state.inComment = false
+    }
+    const start = rest.indexOf('<!--')
+    if (start < 0) return out + rest
+    out += rest.slice(0, start)
+    rest = rest.slice(start + 4)
+    state.inComment = true
+  }
+  return out
+}
+
+// 에이전트가 읽는 지침 문서. 사람이 읽는 글이 아니라 QUOTE 와 DOT 을 경고로 낮춘다.
+// 편집 훅이 손대지 않은 줄까지 실패로 알려 에이전트가 범위 밖 문장을 고치지 않게 한다.
+// docs/ 는 사람이 읽는 설계 문서인 저장소가 많아 넣지 않는다
+const AGENT_FILES = new Set(['SKILL.md', 'CLAUDE.md', 'AGENTS.md'])
+const AGENT_DIRS = new Set(['references', 'prompts', '.claude'])
+export function isAgentDoc(path: string): boolean {
+  const parts = path.split(/[\\/]/)
+  return AGENT_FILES.has(parts.at(-1) ?? '') || parts.slice(0, -1).some((part) => AGENT_DIRS.has(part))
+}
+
 const USAGE = `사용법:
     node check-readability.ts <파일.md> [<파일.md>...]
     node check-readability.ts --text "<제목이나 커밋 메시지>"
     node check-readability.ts --hook          PostToolUse 훅 모드 (stdin 으로 JSON)
 `
 
-const isFailure = (f: Finding) => f.code === 'TILDE' || f.code === 'DASH'
+const FAILURES = new Set(['TILDE', 'DASH', 'QUOTE', 'DOT'])
+const isFailure = (f: Finding) => FAILURES.has(f.code) && !f.warn
 const level = (f: Finding) => (isFailure(f) ? '실패' : '경고')
 const status = (found: Finding[]) => (found.some(isFailure) ? 1 : 0)
 
-export type Finding = { path: string; line: number; code: string; message: string }
+export type Finding = { path: string; line: number; code: string; message: string; warn?: boolean }
 
 // 코드 스팬과 마크다운 링크를 지운다.
 //
@@ -85,9 +144,10 @@ function stripNoise(line: string): string {
 }
 
 // 줄 목록을 검사해 발견 목록을 반환한다. 순서는 만난 차례다. TILDE 는 단락이 끝날 때 더한다.
-export function checkLines(path: string, lines: string[]): Finding[] {
+export function checkLines(path: string, lines: string[], agentDoc = false): Finding[] {
   const found: Finding[] = []
   let inFence = false
+  const comment = { inComment: false }
   let inFront = false
   let para: [number, string][] = [] // 물결표는 단락 단위로 세야 한다. 취소선이 단락 안에서 짝지어지기 때문이다.
 
@@ -121,8 +181,11 @@ export function checkLines(path: string, lines: string[]): Finding[] {
     }
     if (inFence) return
 
-    // 표 행도 건너뛴다. 이미 구조화돼 있어 규칙이 과적용된다.
-    if (stripped.startsWith('|')) return
+    // 표 행은 기호만 본다. 나머지 규칙은 이미 구조화된 표에 과적용된다.
+    if (stripped.startsWith('|')) {
+      checkSymbols(path, n, outsideComments(stripNoise(raw), comment), found, agentDoc)
+      return
+    }
 
     const line = stripNoise(raw)
     const body = pyStrip(line.replace(/^[> ]+/, ''))
@@ -143,6 +206,8 @@ export function checkLines(path: string, lines: string[]): Finding[] {
       if (body.startsWith('#')) found.push({ path, line: n, code: 'DASH', message: '제목의 엠대시: 부제를 떼고 한 문장으로 쓴다' })
       else found.push({ path, line: n, code: 'DASH', message: '평문의 엠대시: 콜론이나 접속사로 바꾼다' })
     }
+
+    checkSymbols(path, n, outsideComments(line, comment), found, agentDoc)
   })
 
   flush()
@@ -158,7 +223,7 @@ export function check(path: string): Finding[] {
     write(2, `${path}: 읽기 실패, ${(error as Error).message}\n`)
     return []
   }
-  return checkLines(path, pySplitLines(normalizeNewlines(pyDecode(bytes))))
+  return checkLines(path, pySplitLines(normalizeNewlines(pyDecode(bytes))), isAgentDoc(path))
 }
 
 const record = (value: unknown): Record<string, unknown> | null => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null)
