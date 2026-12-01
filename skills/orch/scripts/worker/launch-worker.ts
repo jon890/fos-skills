@@ -519,7 +519,7 @@ function candidateOf(args: string[]): Candidate {
 }
 
 // 원래 지시서는 그대로 두고 시작 인자 사본에서 후보를 비교한다. 최종 후보가 정해지면 인자를 바꾼다.
-export function decideSettings(specPath: string, passthru: string[], repo: string, opts: { retry: boolean; continuation: boolean; turn?: ModelTurn | null }): Decided {
+export function decideSettings(specPath: string, passthru: string[], repo: string, opts: { retry: boolean; continuation: boolean; turn?: ModelTurn | null; providerChanged?: boolean }): Decided {
   const warnings: string[] = []
   const notices: string[] = []
   const remote = remoteSelectorOf(passthru) !== null
@@ -539,15 +539,20 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
   const policy = turnPolicy(selection, opts.continuation)
   let ordered: Candidate[] | null = null
   if (policy?.grade && reviewPrOfSpec(text) === null) {
-    try {
-      const turn = opts.turn?.grade === policy.grade ? opts.turn : takeModelTurn(policy.grade)
-      result.alternation = { ...turn, reason: `번갈아: ${turn.grade} 차례`, from: requested }
-      const requestedInGrade = acceptsTurnCandidate(policy, requested)
-      const [first, second] = policy.workers.map(worker => requestedInGrade && worker.agent === requested.agent
-        ? requested : { ...worker, effort: worker.effort === '기본' ? null : worker.effort })
-      ordered = first.agent === turn.agent ? [first, second] : [second, first]
-    } catch (e) {
-      return reject(`모델 차례를 저장하지 못했다: ${(e as Error).message}`, 1)
+    const requestedInGrade = acceptsTurnCandidate(policy, requested)
+    const workers = policy.workers.map(worker => requestedInGrade && worker.agent === requested.agent
+      ? requested : { ...worker, effort: worker.effort === '기본' ? null : worker.effort })
+    if (opts.providerChanged) {
+      ordered = [requested, ...workers.filter(worker => worker.agent !== requested.agent)]
+    } else {
+      try {
+        const turn = opts.turn?.grade === policy.grade ? opts.turn : takeModelTurn(policy.grade)
+        result.alternation = { ...turn, reason: `번갈아: ${turn.grade} 차례`, from: requested }
+        const [first, second] = workers
+        ordered = first.agent === turn.agent ? [first, second] : [second, first]
+      } catch (e) {
+        return reject(`모델 차례를 저장하지 못했다: ${(e as Error).message}`, 1)
+      }
     }
   }
   if (Object.hasOwn(loadConfig(repo).routing ?? {}, 'usage_boost')) {
@@ -602,6 +607,9 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
   const { chosen, reason } = choice
   const { agent, model, effort, generation } = chosen
   result.generation = generation
+  if (ordered && ordered[0].agent !== requested.agent && agent !== requested.agent) {
+    warnings.push(`교대 차례에 따라 요청한 제공자 ${requested.agent} 대신 ${agent} 로 띄운다`)
+  }
   if (reason) {
     result.limitOverride = {
       row: selection.row, agent, model, effort, reason, from: {
@@ -938,7 +946,7 @@ async function executeMain(argv: string[], execute: typeof runAsync): Promise<nu
   const originalArgs = [...passthru]
   const decide = (turn = parseModelTurn(process.env.ORCH_RELAUNCH_TURN ?? '')) => {
     passthru.splice(0, passthru.length, ...originalArgs)
-    return decideSettings(a.spec, passthru, retryRepo, { retry: !!a.task, continuation, turn })
+    return decideSettings(a.spec, passthru, retryRepo, { retry: !!a.task, continuation, turn, providerChanged: process.env.ORCH_RELAUNCH_PROVIDER_CHANGED === '1' })
   }
   const firstDecision = decide()
   let decided = firstDecision

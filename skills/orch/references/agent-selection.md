@@ -29,7 +29,7 @@
 - 행의 두 모델은 아래 한도 표에서 등급이 표시된 행의 모델과 첫 반대 제공자다. 그 칸에 effort가 있으면 그 값을 쓴다. 없으면 이 표의 두 모델 칸에 적힌 effort 를, 그것도 없으면 행의 값을 쓴다. 리뷰 행의 sol 이 `medium` 인 것은 두 모델 칸의 값이다.
 - 등급에 반대 제공자 대응이 없으면 한도 표에 적힌 모델로 띄운다.
 - `spec-lint`와 `launch-worker`는 두 조합을 모두 허용한다. 보안 리뷰의 시작 조합은 Claude다. 다른 모델이나 effort를 쓰려면 `후보 밖: <이유>`를 적는다. 이 경우 차례를 사용하지 않는다.
-- `LAUNCH-EFFECTIVE`와 띄우기 이력의 `effective.alternation`에 교대 이유가 남는다. 같은 등급이면 저장소나 작업 행이 달라도 차례가 이어진다.
+- `LAUNCH-EFFECTIVE`와 띄우기 이력의 `effective.alternation`에 교대 이유가 남는다. 교대 규칙에 따라 요청과 다른 제공자로 띄우면 stderr 에 경고를 한 줄 남긴다. 같은 등급이면 저장소나 작업 행이 달라도 차례가 이어진다.
 - Opus 의 high 이상에 별도 근거를 요구하지 않고 ultra 도 따로 금지하지 않는다. 행과 다르면 모두 후보 밖 이유 하나로 다룬다.
 - 기본 effort 는 `기본` 이라고 적고 실행 옵션 `--effort` 는 생략한다. 숫자 단계의 effort 와 같은 값으로 취급하지 않는다.
 - 이유가 있는 실제 예외는 `LAUNCH-EFFECTIVE` 와 띄우기 기록의 `effective.candidateOverride` 에 행·에이전트·모델·effort·이유를 남긴다. effort 가 다르면 기존 키 `effortLimit` 에 행의 값을 남긴다.
