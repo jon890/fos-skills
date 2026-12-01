@@ -242,10 +242,10 @@ orch 의 파일은 주 checkout 의 `.orch/` 아래에 둔다. 워크트리에�
 
 **저장소의 `.orch/bin/` 스크립트와 `.orch/queue-env.sh` 같은 파일은 번들 경로를 박지 않는다.** 플러그인 경로는 프로필과 버전마다 바뀌어(`<설정 폴더>/plugins/cache/<마켓플레이스>/<플러그인>/<해시>/`), 박아 둔 경로는 갱신 뒤 옛 스크립트를 조용히 부른다. 저장소 체크아웃 경로도 그 체크아웃이 다른 브랜치에 있으면 main 과 다른 스크립트가 돈다.
 아래 한 줄이 설치 기록에서 orch 실행기(플러그인 루트의 `bin/orch`)의 위치를 풀고, 스크립트는 `"$ORCH" <묶음> <동작> [인자]` 로 부른다. 저장소 스크립트는 PATH 의 `orch` 를 믿을 수 없어(Codex, 훅, cron) 경로를 푼다. 실행기가 그 호출의 설치 기록을 다시 읽어 현재 번들의 진입점에 넘긴다. 스크립트마다 새 셸이 뜨면 스크립트마다 이 줄을 둔다.
-고르는 규칙은 `scripts/lib/install-record.ts` 의 `selectBundle` 과 같다. user 범위 설치본이 있으면 그것만 보고, 스크립트 폴더가 없으면 다른 범위로 넘어가지 않고 3 으로 끝난다.
+고르는 규칙은 `scripts/lib/install-record.ts` 의 `selectBundle` 과 같다. user 범위 설치본의 기록 경로가 사라졌으면 현재 설정 폴더와 ~/.claude 의 plugins 아래에서 같은 상대 경로를 차례로 찾는다. user 범위 기록에서 쓸 번들을 찾지 못하면 3 으로 끝난다.
 
 ```bash
-ORCH=$(node -e 'const fs=require("fs"),os=require("os");const d=process.env.CLAUDE_CONFIG_DIR||os.homedir()+"/.claude";let l=[];try{l=JSON.parse(fs.readFileSync(d+"/plugins/installed_plugins.json","utf8")).plugins["fos-skills@fos-skills"]||[]}catch{}l=l.filter(e=>e&&e.installPath);const u=l.filter(e=>e.scope==="user");const e=(u.length?u:l).find(e=>fs.existsSync(e.installPath+"/skills/orch/scripts"));if(!e||!fs.existsSync(e.installPath+"/bin/orch")){console.error("orch: fos-skills 설치본이 없거나 실행기가 없는 옛 번들이다. claude plugin update fos-skills@fos-skills");process.exit(3)}console.log(e.installPath+"/bin/orch")') && "$ORCH" slot mem --help
+ORCH=$(node -e 'const fs=require("node:fs"),os=require("node:os"),p=require("node:path");const h=p.join(os.homedir(),".claude"),d=process.env.CLAUDE_CONFIG_DIR||h;let l;try{l=JSON.parse(fs.readFileSync(p.join(d,"plugins","installed_plugins.json"),"utf8")).plugins["fos-skills@fos-skills"]}catch{}l=Array.isArray(l)?l.filter(e=>typeof e?.installPath==="string"&&e.installPath):[];const u=l.filter(e=>e.scope==="user");const dir=x=>{try{return fs.statSync(p.join(x,"skills","orch","scripts")).isDirectory()}catch{return false}};const moved=x=>{if(fs.existsSync(x))return [];const m=p.sep+"plugins"+p.sep,i=x.indexOf(m),t=x.slice(i+m.length);return i<0||!t||t.split(p.sep).includes("..")?[]:[p.join(d,"plugins",t),p.join(h,"plugins",t)]};const b=(u.length?u:l).flatMap(e=>u.length?[e.installPath,...moved(e.installPath)]:[e.installPath]).find(dir);if(!b||!fs.existsSync(p.join(b,"bin","orch"))){console.error("orch: fos-skills 설치본이 없거나 실행기가 없는 옛 번들이다. claude plugin update fos-skills@fos-skills");process.exit(3)}console.log(p.join(b,"bin","orch"))') && "$ORCH" slot mem --help
 ```
 
 <!-- orch-compat -->

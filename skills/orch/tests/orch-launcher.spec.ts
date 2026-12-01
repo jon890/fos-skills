@@ -13,6 +13,7 @@ import { CASES, layout } from './fixtures/install-records.ts'
 const LAUNCHER = fileURLToPath(new URL('../../../bin/orch', import.meta.url))
 const INSTALL = fileURLToPath(new URL('../scripts/doctor/install-cli.ts', import.meta.url))
 const SHIM = fileURLToPath(new URL('../scripts/ts_shim.py', import.meta.url))
+const OVERLAY = fileURLToPath(new URL('../references/overlay.md', import.meta.url))
 
 type Result = { code: number | null; stdout: string; stderr: string }
 let tmp: string
@@ -50,6 +51,8 @@ function installRecord(config: string, entries: { scope: string; installPath: st
 }
 
 describe('번들 고르기 사례 표', () => {
+  const snippet = /ORCH=\$\((node -e '.*?')\) && "\$ORCH"/.exec(readFileSync(OVERLAY, 'utf8'))?.[1]
+  assert.ok(snippet, 'overlay.md 에서 실행기를 푸는 줄을 찾지 못했다')
   for (const c of CASES) {
     test(c.name, () => {
       const { config, path } = layout(tmp, c)
@@ -59,12 +62,20 @@ describe('번들 고르기 사례 표', () => {
       mkdirSync(dirname(own), { recursive: true })
       copyFileSync(LAUNCHER, own)
       const r = launch(own, ['x'], { CLAUDE_CONFIG_DIR: config })
+      const overlay = spawnSync('sh', ['-c', snippet], { env: env({ CLAUDE_CONFIG_DIR: config }), encoding: 'utf8', cwd: tmp })
       if ('error' in c.expect) {
         assert.equal(r.code, 3, r.stdout)
         assert.match(r.stderr, /claude plugin (update|install) fos-skills@fos-skills/)
+        assert.equal(overlay.status, 3, overlay.stderr)
       } else {
         assert.equal(r.code, 0, r.stderr)
         assert.equal(r.stdout.trim(), `${c.expect.bundle} x`)
+        if (c.expect.bundle === 'own') {
+          assert.equal(overlay.status, 3, overlay.stderr)
+        } else {
+          assert.equal(overlay.status, 0, overlay.stderr)
+          assert.equal(overlay.stdout.trim(), join(path(c.expect.bundle), 'bin', 'orch'))
+        }
       }
     })
   }
