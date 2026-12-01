@@ -342,6 +342,18 @@ describe('대상 고르기', () => {
     assert.deepEqual(queueCalls(), [])
   })
 
+  test('스레드 조회에서 연결이 끊기면 뒤 PR 의 스레드와 리뷰를 조회하지 않는다', () => {
+    spec('specs', 'spec-a.md', ['feat-1', 'feat-2'])
+    github([pr(1), pr(2)])
+    const output = once({
+      THREADS_CMD: 'echo "$PR" >> "$FAKE_DIR/thread-calls"; echo "Post https://api.github.com/graphql: dial tcp: connect: network is unreachable" >&2; exit 1',
+    })
+    assert.equal(readFileSync(join(tmp, 'thread-calls'), 'utf8'), '1\n')
+    assert.match(output, /^LOOP-GH-OFFLINE all \d+$/m)
+    assert.equal(gh.calls().some(({ argv }) => argv[0] === 'pr' && argv[1] === 'view'), false)
+    assert.deepEqual(queueCalls(), [])
+  })
+
   test('PR 조회가 실패하면 그 문구를 WATCH-ERROR auto-merge 로 알리고 걸지 않는다', () => {
     github([pr(1)], { failView: 1 })
     once()
@@ -602,24 +614,45 @@ describe('큐가 도는 동안', () => {
     assert.ok(alive(queueCalls()[0].pid), '가짜 큐가 두 번째 틱 전에 끝났다')
   })
 
-  test('명령줄에 merge_queue. 가 든 프로세스가 있으면 걸지 않는다', () => {
-    writeFileSync(join(tmp, 'ps-lines.txt'), '99999 node merge_queue.ts 9\n')
+  test('명령줄의 --repo 가 이 저장소인 머지 큐가 있으면 걸지 않는다', () => {
+    writeFileSync(join(tmp, 'ps-lines.txt'), `99999 node merge_queue.ts --repo ${repo} 9\n`)
     github([pr(1)])
     const output = once()
     assert.deepEqual(events('AUTO-MERGE'), [])
     assert.equal(autoMergeState().queue, null)
     assert.deepEqual(queueCalls(), [])
     // 차례 기록이 없는 큐는 명령줄을 옮겨 적는다
-    assert.match(output, /^AUTO-MERGE-HELD pid 99999 차례 기록 없음: node merge_queue\.ts 9$/m)
+    assert.match(output, new RegExp(`^AUTO-MERGE-HELD pid 99999 차례 기록 없음: node merge_queue\\.ts --repo ${repo} 9$`, 'm'))
   })
 
   test('묶음 폴더 경로(scripts/queue/merge_queue.ts)로 도는 큐도 merge_queue. 로 가려 걸지 않는다', () => {
-    writeFileSync(join(tmp, 'ps-lines.txt'), '99999 node --disable-warning=ExperimentalWarning /p/fos-skills/5.13.0/skills/orch/scripts/queue/merge_queue.ts 9\n')
+    writeFileSync(join(tmp, 'ps-lines.txt'), `99999 node --disable-warning=ExperimentalWarning /p/fos-skills/5.13.0/skills/orch/scripts/queue/merge_queue.ts --repo ${repo} 9\n`)
     github([pr(1)])
     const output = once()
     assert.deepEqual(events('AUTO-MERGE'), [])
     assert.deepEqual(queueCalls(), [])
-    assert.match(output, /^AUTO-MERGE-HELD pid 99999 차례 기록 없음: .*\/scripts\/queue\/merge_queue\.ts 9$/m)
+    assert.match(output, /^AUTO-MERGE-HELD pid 99999 차례 기록 없음: .*\/scripts\/queue\/merge_queue\.ts --repo /m)
+  })
+
+  test('다른 저장소의 머지 큐는 이 저장소의 자동 머지를 막지 않는다', async () => {
+    const other = join(tmp, 'other')
+    loopRepo(other, {})
+    writeFileSync(join(tmp, 'ps-lines.txt'), `99999 node merge-with-finish.ts --repo ${other} --run run_x 9\n99998 node merge_queue.ts 9\n`)
+    github([pr(1)])
+    const output = once()
+    assert.doesNotMatch(output, /AUTO-MERGE-HELD/)
+    assert.deepEqual(await queued(), queueArgs('1'))
+  })
+
+  test('명령줄에 큐 이름이 든 테스트 프로세스는 큐로 보지 않는다', async () => {
+    writeFileSync(
+      join(tmp, 'ps-lines.txt'),
+      `99999 node --test skills/orch/tests/merge-with-finish.spec.ts\n99998 node --disable-warning=ExperimentalWarning ${repo}/skills/orch/tests/merge_queue.spec.ts --repo ${repo}\n`,
+    )
+    github([pr(1)])
+    const output = once()
+    assert.doesNotMatch(output, /AUTO-MERGE-HELD/)
+    assert.deepEqual(await queued(), queueArgs('1'))
   })
 
   test('큐가 뺀 PR 의 이유를 QUEUE-DROPPED 로 한 번만 옮기고, 끝난 큐의 기록은 옮긴 뒤 지운다', () => {

@@ -16,10 +16,11 @@
 //        큐가 실행권을 잡지 못해 아무것도 걸지 않고 끝났으면(로그에 QUEUE-DUP 나 QUEUE-CLAIM-FAIL 줄이 있다. lib/pr-claim.ts) 끝 줄은 그 마지막 줄이고,
 //        그때 건 PR 의 tried 를 모두 지워 다음 틱이 다시 판정한다. QUEUE-DUP 줄에 나온 PR 도 지운다. 그 PR 을 쥔 큐도 다른 PR 에서 막혀
 //        물러났을 수 있어, 아무도 맡지 않은 PR 이 `이미 건 HEAD` 로 남는다(PR 558, PR 568 리뷰). 쥔 큐가 도는 동안에는 아래 큐 확인이 다시 걸기를 막는다
-//        아직 돌면 이 틱에는 걸지 않는다. 명령줄에 `merge_queue.`, `merge-queue.sh`, `merge-with-finish.` 가 든 줄이 있어도 걸지 않는다.
-//        머신 전체를 보므로 다른 저장소의 큐나 테스트 실행도 막는다. 거는 쪽으로는 틀리지 않아 그대로 둔다
+//        아직 돌면 이 틱에는 걸지 않는다. 이 저장소의 머지 큐가 돌아도 걸지 않는다. 이 저장소의 큐인지는 lib/queue-process.ts 의 repoQueues 가 정한다
+//        (명령줄의 --repo 가 같은 주 checkout 이거나 이 저장소에 그 pid 의 차례 기록이 있다). 다른 저장소의 큐와 테스트 프로세스(`node --test`,
+//        테스트 파일 경로가 든 명령줄)는 이 판정에 들지 않는다. 머신 전체를 보던 때 다른 저장소의 큐와 테스트 실행이 자동 머지를 몇십 분씩 막았다
 //        걸지 않은 틱에는 큐가 무엇을 기다리는지 로그에 한 줄씩 쓴다. 명령줄에 `merge_queue.` 가 든 프로세스의 차례 기록(lib/queue-turn.ts)마다
-//        `AUTO-MERGE-HELD pid <pid> #<차례 PR> <단계> <분>분 남은 #a #b` 이고, 차례 기록이 하나도 없으면 도는 큐 프로세스마다
+//        `AUTO-MERGE-HELD pid <pid> #<차례 PR> <단계> <분>분 남은 #a #b` 이고, 차례 기록이 하나도 없으면 이 저장소의 큐 프로세스마다
 //        `AUTO-MERGE-HELD pid <pid> 차례 기록 없음: <명령줄 앞 160자>` 다. 코디네이터가 따로 건 큐가 자동 머지를 막을 때 무엇을 기다리는지
 //        loop.log 로 알게 하려는 것이다. Run 메시지로는 보내지 않는다. 도는 큐에 PR 을 덧붙이지 않는 이유는 docs/adr/020-orch-loop-refresh.md 에 있다
 //     3. 대상: Run id 와 지시서 폴더가 둘 다 있는 Run 의 지시서(lib/last-pr.ts 의 specFiles)의 `브랜치:` 줄에 든 내 열린 PR 이다.
@@ -93,6 +94,7 @@ import type { Migration, MigrationJudgement, OpenMigrations, ReservedMigrations 
 import type { BoardItem } from '../../lib/board.ts'
 import { orchWord, scriptPath } from '../../lib/commands.ts'
 import { ghJson } from '../../lib/gh.ts'
+import { ghTickOffline, rememberGhNetworkFailure } from '../../lib/gh-tick.ts'
 import { readHookUpdateLimits, updateLimited } from '../../lib/hook-update-limit.ts'
 import type { HookUpdateLimits } from '../../lib/hook-update-limit.ts'
 import { git } from '../../lib/git.ts'
@@ -102,7 +104,7 @@ import { specReadError, specTargets } from '../../lib/spec-targets.ts'
 import { makeParent, pathOf } from '../../lib/paths.ts'
 import { run as runSync, scriptCommand } from '../../lib/proc.ts'
 import { turnLine } from '../../lib/queue-turn.ts'
-import { isQueueCommand } from '../../lib/queue-process.ts'
+import { repoQueues } from '../../lib/queue-process.ts'
 import type { PrivateWord } from '../../lib/private-words.ts'
 import { readPrivateWords, redactLine } from '../../lib/private-words.ts'
 import { addedPaths, readReservations } from '../../lib/reservations.ts'
@@ -200,8 +202,8 @@ function pruneAutoMerge(state: AutoMergeState, open: Set<string>): void {
   }
 }
 
-function queueRunning(list: Proc[]): boolean {
-  return list.some((p) => isQueueCommand(p.command))
+function queueRunning(repo: string, list: Proc[]): boolean {
+  return repoQueues(list, repo).length > 0
 }
 
 // 도는 큐 때문에 이 틱의 자동 머지를 미룬다. 큐가 무엇을 기다리는지 로그에 한 줄씩 남긴다(머리 주석의 「자동 머지」 2)
@@ -211,7 +213,7 @@ function logHeld(repo: string, list: Proc[]): void {
     for (const turn of turns) log(`AUTO-MERGE-HELD ${turnLine(turn, Date.now())}`)
     return
   }
-  for (const p of list.filter((row) => isQueueCommand(row.command))) {
+  for (const p of repoQueues(list, repo)) {
     log(`AUTO-MERGE-HELD pid ${p.pid} 차례 기록 없음: ${p.command.slice(0, HELD_COMMAND_CHARS)}`)
   }
 }
@@ -294,6 +296,7 @@ async function judgeTarget(
     const command = process.env.THREADS_CMD || defaultThreadsCmd(LOOP_DIR)
     // 방금 푼 스레드를 캐시의 옛 수로 읽지 않는다
     const got = runSync(['bash', '-c', command], { cwd: ctx.repo, env: { OWNER: owner, REPO: name, PR: String(pr.number), GH_HOST: pr.host, ORCH_GH_CACHE: '0' } })
+    rememberGhNetworkFailure(got)
     const count = got.stdout.trim()
     if (got.code !== 0 || !/^\d+$/.test(count)) {
       return failed(`#${pr.number} 의 미해결 스레드를 읽지 못했다(종료 코드 ${got.code}): ${oneLine((got.stderr || got.stdout).trim())}`)
@@ -481,7 +484,7 @@ async function autoMergeStep(
     forgetNotAdmitted(state, queue)
     state.queue = null
   }
-  if (queueRunning(listed)) {
+  if (queueRunning(ctx.repo, listed)) {
     logHeld(ctx.repo, listed)
     return
   }
@@ -509,6 +512,7 @@ async function autoMergeStep(
     const judged = await judgeTarget(ctx, pr, hold, names?.get(pr.number), stale, state, board.value, words, limits)
     if ('error' in judged) {
       errors.add(judged.error)
+      if (ghTickOffline()) return
       continue
     }
     if ('wait' in judged) {
@@ -630,7 +634,7 @@ async function autoMergeStep(
     errors.add('프로세스 목록을 읽지 못했다')
     return
   }
-  if (queueRunning(again)) {
+  if (queueRunning(ctx.repo, again)) {
     logHeld(ctx.repo, again)
     return
   }

@@ -20,6 +20,8 @@
 //   `--plan` 과 함께 쓰면 계획이 가리킨 스펙에도 확인 줄을 요구한다. 확인 전에는 계획을 만들지 않는다.
 // - 옛 `## 미결정` 절은 결정 표로 바꾸라고 알린다.
 // - 요구사항 표와 결정 표에서 코드가 바뀌면 낡는 서술은 stderr 로 경고한다. 종료 코드에는 영향을 주지 않는다.
+// - 그 밖의 절(기술 설계 절 제외)의 코드 경로와 `## 지금 동작`, `## 다른 스펙의 결정 변경` 절도 stderr 로 경고한다.
+//   기준은 spec 의 references/feature-docs.md 「스펙에 담지 않는 것」 이다. 다른 문서(.md)로 가는 링크는 경고하지 않는다.
 // 의미 완전성, 실제 실행 결과, 사용자 합의의 내용은 판정하지 않는다.
 //
 // 옵션은 argparse 처럼 긴 옵션의 고유한 접두(--dra)와 `--옵션=값` 을 받는다. 모르는 옵션은 사용법 오류(2)다.
@@ -48,6 +50,14 @@ const QUOTA_PREFIX = /(?:최대|최소|한도|상한|하한|적어도|최소한)
 const QUOTA_SUFFIX = /^\s*(?:까지만|까지|이하|이상|미만|초과)/u
 const MARKDOWN_LINK = /!?\[([^\]\n]*)\]\([^\s)]+(?:\([^\s()]*\)[^\s)]*)*(?:\s+"[^"\n]*")?\)/g
 const URL = /\bhttps?:\/\/[^\s`<>]+/g
+const FILE_LINE = /(?<![\p{L}\p{N}_.-])[\p{L}\p{N}_.\/-]*[\p{L}\p{N}_-]\.[A-Za-z]+:[0-9]+(?![\p{N}_])/u
+const DOC_LINK = /!?\[[^\]\n]*\]\([^\s)#]+\.md(?:#[^\s)]*)?(?:\s+"[^"\n]*")?\)/g
+const TABLE_CHECKED = new Set(['요구사항과 인수 조건', '결정'])
+const EMBEDDED_DESIGN_SECTIONS = new Set(['기술 설계', '설계'])
+const OUT_OF_SPEC = [
+  { heading: /^지금 동작/u, hint: '결정 배경에 필요한 사실만 사용자가 보는 동작으로 결정 근거에 한 줄 쓴다' },
+  { heading: /^다른 스펙의 결정 변경/u, hint: '바뀌는 다른 기능의 규칙은 결정 표나 범위에 적고, 고칠 문서는 technical-design 이 정한다' },
+]
 
 const USAGE = `usage: check_feature.ts [-h] [--plan PLAN] [--require-verification] [--design DESIGN] [--draft] spec
 
@@ -176,7 +186,7 @@ function checkStaleSpecDetails(found: Map<string, string>): string[] {
     const datedMeasurement = reason && [...prose.matchAll(/\b([0-9]{4}-[0-9]{2}-[0-9]{2})\s+실측/gu)]
       .some((match) => validDate(match[1]))
     const details: string[] = []
-    if (SOURCE_PATH.test(prose)) details.push('소스 경로')
+    if (SOURCE_PATH.test(prose) || FILE_LINE.test(prose)) details.push('소스 경로')
     if (SOURCE_LINE.test(prose)) details.push('줄 번호')
     if (!datedMeasurement && [...prose.matchAll(CODE_COUNT)].some((match) =>
       !QUOTA_PREFIX.test(prose.slice(0, match.index)) &&
@@ -195,6 +205,35 @@ function checkStaleSpecDetails(found: Map<string, string>): string[] {
     checkCell(id, '결정', decision)
     checkCell(id, '답', answer)
     checkCell(id, '근거', reason, true)
+  }
+  return warnings
+}
+
+// 찾은 자리를 감싼 경로 낱말 전체를 보인다. `cancel.ts` 대신 `web/src/run/cancel.ts` 를 낸다
+function pathToken(text: string, index: number): string {
+  const edge = /[\s`'"()<>「」,]/u
+  let start = index
+  let end = index
+  while (start > 0 && !edge.test(text[start - 1])) start--
+  while (end < text.length && !edge.test(text[end])) end++
+  return text.slice(start, end)
+}
+
+// 스펙은 무엇을 왜 하는지만 담는다. 지금 동작 절, 고칠 문서 목록 절, 코드 경로를 경고한다
+function checkSpecBoundary(found: Map<string, string>): string[] {
+  const warnings: string[] = []
+  for (const [name, body] of found) {
+    const misplaced = OUT_OF_SPEC.find((rule) => rule.heading.test(name))
+    if (misplaced) {
+      warnings.push(`경고: 「${name}」 절은 스펙에 두지 않는다. ${misplaced.hint}`)
+      continue
+    }
+    if (EMBEDDED_DESIGN_SECTIONS.has(name)) continue
+    const visible = body.replace(/<!--[\s\S]*?-->/g, '')
+    const content = TABLE_CHECKED.has(name) ? visible.replace(/^[ \t]*\|.*$/gm, '') : visible
+    const prose = content.replace(DOC_LINK, '').replace(MARKDOWN_LINK, '$1 ').replace(URL, '')
+    const hit = FILE_LINE.exec(prose) ?? SOURCE_PATH.exec(prose)
+    if (hit) warnings.push(`경고: 「${name || '머리'}」 절의 코드 경로(${pathToken(prose, hit.index)})는 코드가 바뀌면 낡는다. 사용자가 보는 동작을 적고 코드 대조는 technical-design 에 맡긴다`)
   }
   return warnings
 }
@@ -219,7 +258,7 @@ function checkDomainChanges(rawBody: string, draft = false): string[] {
 
 export function checkSpec(text: string, draft = false, warnings?: string[]): [Set<string>, string[]] {
   const found = sections(text)
-  if (warnings) warnings.push(...checkStaleSpecDetails(found))
+  if (warnings) warnings.push(...checkStaleSpecDetails(found), ...checkSpecBoundary(found))
   const problems: string[] = []
   const ids: string[] = []
   if (found.has('미결정') && !found.has('결정')) problems.push('옛 「미결정」 절을 「결정」 표로 바꾼다(spec 의 references/interview.md)')

@@ -258,6 +258,47 @@ test('질문·멈춤·끊김 확인과 정리는 한 틱의 worker 목록을 함
   assert.equal(existsSync(readFileSync(join(tmp, 'sweep-cache.txt'), 'utf8')), false, '틱이 끝나면 임시 목록을 치운다')
 })
 
+test('보드 자식에서 gh 전송이 실패하면 정리 자식의 gh 를 건너뛰고 다음 틱부터 다시 부른다', () => {
+  board()
+  config({ pipeline: { authors: ['me'] }, queue: { required: ['Tests'] } })
+  const head = 'a'.repeat(40)
+  const opened = { ...MINE, headRefName: 'feat/offline', headRefOid: head, baseRefName: 'main',
+    statusCheckRollup: [{ __typename: 'CheckRun', name: 'Tests', status: 'COMPLETED', conclusion: 'SUCCESS' }] }
+  const libGh = new URL('../scripts/lib/gh.ts', import.meta.url).href
+  const boardChild = join(tmp, 'board-gh.ts')
+  const sweepChild = join(tmp, 'sweep-gh.ts')
+  write(boardChild, `import { gh } from ${JSON.stringify(libGh)}
+gh(['pr', 'view', '1'], { cache: false })`)
+  write(sweepChild, `import { gh } from ${JSON.stringify(libGh)}
+gh(['pr', 'view', '2'], { cache: false })
+console.log('로컬 정리 완료')`)
+  const childEnv = { BOARD_SYNC: boardChild, CLEANUP_SWEEP: sweepChild }
+  const tick = (n: number) => loop(['--run', 'r', '--tick', '--tick-number', String(n)], childEnv)
+  const checked = (n: number, offline: boolean) => {
+    const result = tick(n)
+    assert.equal(result.code, 0, result.stdout + result.stderr)
+    assert.match(result.stdout, /로컬 정리 완료/)
+    assert.deepEqual(result.stdout.match(/^LOOP-GH-OFFLINE.*$/gm) ?? [], offline ? [`LOOP-GH-OFFLINE all ${n}`] : [])
+    return JSON.parse(result.stdout.trimEnd().split('\n').at(-1)!)
+  }
+  const views = () => gh.calls().filter(({ argv }) => argv[0] === 'pr' && argv[1] === 'view').map(({ argv }) => argv[2])
+  gh.setRules([
+    { args: ['pr', 'list'], stdout: JSON.stringify([opened]) },
+    { args: ['pr', 'view', '1'], code: 1, stderr: 'Post "https://api.github.com/graphql": dial tcp: lookup api.github.com: no such host' },
+    { stdout: '[]' },
+  ])
+  assert.deepEqual(checked(1, true).ci, { 1: { head, state: 'passed' } })
+  assert.deepEqual(views(), ['1'])
+  assert.ok(jsonl(join(tmp, 'orca-calls.jsonl')).some((args) => Array.isArray(args) && args.includes('check')))
+
+  gh.setRules([
+    { args: ['pr', 'view', '1'], code: 1, stderr: 'gh: Not Found (HTTP 404)' },
+    { stdout: '[]' },
+  ])
+  checked(2, false)
+  assert.deepEqual(views().slice(-2), ['1', '2'])
+})
+
 function jsonl(file: string): Json[] {
   return existsSync(file)
     ? readFileSync(file, 'utf8')
