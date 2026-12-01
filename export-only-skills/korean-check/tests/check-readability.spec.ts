@@ -250,6 +250,11 @@ describe('QUOTE, DOT', () => {
     assert.equal(done.code, 1)
     assert.equal(done.stdout, `${done.path}:3  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:3  실패 [DOT] ${MSG.DOT}\n`)
   })
+  test('주소 뒤에 글자가 이어진 줄은 참조 정의가 아니다', () => {
+    const done = read(['--text', '[「설정」] 를 본다.\n\n[「설정」]: https://example.com 설명이다.'])
+    assert.equal(done.code, 1)
+    assert.equal(read(['--text', '[「설정」] 를 본다.\n\n[「설정」]: https://example.com "제목"']).code, 0)
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')

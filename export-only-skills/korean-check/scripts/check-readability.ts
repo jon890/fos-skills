@@ -106,7 +106,8 @@ const HEADING = /^\s*#{1,6}(?:\s|$)/
 export type ScanState = { inComment: boolean; span: string }
 
 // 참조형 링크. 정의 줄(`[이름]: 주소`)이 있는 이름만 링크다. 이름은 대소문자를 가리지 않는다
-const REF_DEF = /^ {0,3}\[([^\]]+)\]:\s*\S/
+// 정의 줄은 이름, 주소, 선택한 제목만으로 끝나야 한다. 주소 뒤에 다른 글자가 이어지면 정의가 아니라 본문이다
+const REF_DEF = /^ {0,3}\[([^\]]+)\]:\s*(?:<[^>]*>|\S+)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*$/
 const REF_LINK = /\[([^\]]*)\](?:\[([^\]]*)\])?/g
 const refLabel = (label: string) => label.trim().replace(/\s+/g, ' ').toLowerCase()
 
