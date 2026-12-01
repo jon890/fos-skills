@@ -253,6 +253,8 @@ orch worker resume --dispatch "$DISPATCH_ID"
 
 사용 한도로 멈춘 worker 를 같은 워크트리와 지시서로 다른 제공자나 모델에 넘길 때는 `orch worker relaunch` 를 쓴다. 같은 제공자로 이어 갈 수 있으면 위 `orch worker resume` 이 먼저다.
 
+직전 worker 와 다른 제공자를 지정하면 교대 차례를 쓰지 않고 지정한 제공자의 사용 한도를 먼저 확인한다.
+
 1. 아래 「끊긴 worker 다시 띄우기」 의 2, 3 처럼 남은 커밋과 변경을 보고 지시서에 재개 절을 쓴다
 2. `orch worker relaunch --dispatch "$DISPATCH_ID" -- --agent "$AGENT" --model "$MODEL" --effort "$EFFORT"` 를 부른다. 커밋 안 된 변경을 새 worker 가 이어받으면 `--dirty-ack <이유>` 를 준다. 살아 있는 worker 의 화면이 사용 한도 안내가 아니면 멈추므로, 일부러 바꾸는 것이면 `--working-ack <이유>` 를 준다
 3. `RELAUNCH-FIX <지시서>:<줄 번호> <고칠 줄>` 이 나오면 지시서의 `worker 선택:` 줄을 그대로 고치고(행의 후보가 아니면 `후보 밖: <이유>` 도) 같은 명령을 다시 부른다

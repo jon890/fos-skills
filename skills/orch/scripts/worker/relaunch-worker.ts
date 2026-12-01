@@ -121,6 +121,7 @@ type Target = {
   repo: string
   spec: string
   shown: Json
+  previousAgent: string | null
   previous: { agent: string | null; model: string | null; effort: string | null; spec: string | null }
 }
 
@@ -158,6 +159,7 @@ function target(dispatch: string, run: string, repoArg: string | null): Target {
   const requested = recorded.effective?.alternation?.from ?? recorded.effective?.candidateOverride?.from ?? recorded
   return {
     dispatch, run, task, status, terminal, worktree, repo, spec, shown,
+    previousAgent: recorded.effective?.agent ?? recorded.agent ?? null,
     previous: { agent: requested.agent ?? null, model: requested.model ?? null, effort: requested.effort ?? null, spec: recorded.spec ?? null },
   }
 }
@@ -331,6 +333,11 @@ function relay(result: { stdout: string; stderr: string }): void {
 
 async function relaunch(a: Args, t: Target, execute: typeof runAsync): Promise<number> {
   const launcher = process.env.LAUNCH_WORKER || scriptPath('launch-worker')
+  const requestedAgent = passValue(a.passthru, '--agent')
+  const env = {
+    ...shortEnv(),
+    ORCH_RELAUNCH_PROVIDER_CHANGED: requestedAgent && t.previousAgent && requestedAgent !== t.previousAgent ? '1' : '',
+  }
   let reservedTurn = ''
   try {
     out(`RELAUNCH-TARGET ${t.dispatch} task=${t.task} status=${t.status} worktree=${t.worktree} spec=${t.spec}`)
@@ -356,7 +363,7 @@ async function relaunch(a: Args, t: Target, execute: typeof runAsync): Promise<n
     }
     // 6-1. 옛 dispatch 로 이력을 찾게 --retry-of 를 준다. 띄우지 않으므로 Task 상태와 상관없다
     const pre = await execute(scriptCommand(launcher, [...childArgs(a, t, true), '--preflight', '--', ...a.passthru]), {
-      timeoutMs: LAUNCH_MS, env: { ...shortEnv(), ORCH_RELAUNCH_TURN: '' },
+      timeoutMs: LAUNCH_MS, env: { ...env, ORCH_RELAUNCH_TURN: '' },
     })
     if (pre.code !== 0 || !/^PREFLIGHT-OK$/m.test(pre.stdout)) {
       relay(pre)
@@ -434,7 +441,7 @@ async function relaunch(a: Args, t: Target, execute: typeof runAsync): Promise<n
   if (a.dirtyAck) args.push('--dirty-ack', a.dirtyAck)
   const launched = await execute(scriptCommand(launcher, [...args, '--', ...a.passthru]), {
     timeoutMs: Number(a.watch ?? 90) * 1000 + LAUNCH_MS,
-    env: { ...shortEnv(), ORCH_RELAUNCH_TURN: reservedTurn },
+    env: { ...env, ORCH_RELAUNCH_TURN: reservedTurn },
   })
   relay(launched)
   const started = /^(?:LAUNCHED|STALLED-START) (\S+)/m.exec(launched.stdout)

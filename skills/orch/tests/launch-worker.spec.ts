@@ -545,10 +545,16 @@ describe('시작 전 모델 한도', () => {
     const selected = PLANNED.replace('`codex` `gpt-6.2-sol`', '`claude` `claude-opus-5-5`')
     const next_ids = ['ctx_1', 'ctx_2', 'ctx_3']
     state({ next_ids, dispatches: Object.fromEntries(next_ids.map(id => [id, shown('input_accepted')])) })
-    for (const [text, args] of [[selected, SOL], [selected + ' 후보 밖: 사용자 지정.', claude], [selected, claude]] as const) {
+    for (const [text, args, expectedWarnings] of [
+      [selected, SOL, []],
+      [selected + ' 후보 밖: 사용자 지정.', claude, []],
+      [selected, SOL, ['경고: 교대 차례에 따라 요청한 제공자 codex 대신 claude 로 띄운다']],
+    ] as const) {
       writeFileSync(spec, text)
       const r = launch(['--worktree', worktree, '--', ...args], 'bash', false)
       assert.equal(r.code, 0, both(r))
+      const warnings = r.stderr.match(/^경고: 교대 차례.*$/gm) ?? []
+      assert.deepEqual(warnings, expectedWarnings)
     }
     const history = launchHistory(worktree)
     assert.deepEqual(history.map(h => [h.agent, h.effective?.alternation?.reason]), [

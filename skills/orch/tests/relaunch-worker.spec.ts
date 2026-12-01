@@ -8,7 +8,7 @@ import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
-import { recordLaunch } from '../scripts/lib/launched.ts'
+import { readLaunch, recordLaunch } from '../scripts/lib/launched.ts'
 import { fixedSelectionLine } from '../scripts/worker/relaunch-worker.ts'
 import { claudeProfile, codexUsage, CREATOR } from './fixtures/usage-limits.ts'
 import { workerPathWithOrch } from './fixtures/worker-orch.ts'
@@ -324,6 +324,36 @@ describe('띄우기 전 확인', () => {
     assert.ok(orcaCalls().some(line => /worker-start .*--agent claude --model opus/.test(line)), r.out)
     assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { opus: 'codex' })
   })
+
+  for (const used of [0, 100]) {
+    test(`직전 실행과 제공자가 다르면 차례를 쓰지 않고 요청 모델의 한도를 먼저 본다: 사용률 ${used}`, () => {
+      writeSpec('codex', 'gpt-6.2-sol', 'medium')
+      recordLaunch(repo, {
+        dispatch: 'ctx_old', task: 'task_1', terminal: 'term_old', worktree: wt, run: 'run_1', spec,
+        agent: 'claude', model: 'opus', effort: 'medium',
+        effective: { alternation: { grade: 'opus', agent: 'claude', reason: '번갈아', from: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' } } },
+      })
+      mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
+      const file = join(env.ORCH_MACHINE_DIR!, 'model-turns.json')
+      writeFileSync(file, '{"opus":"claude"}')
+      env.ORCH_SYSTEM_CODEX_HOME = join(tmp, 'codex-home')
+      codexUsage(env.ORCH_SYSTEM_CODEX_HOME, used)
+      state({ accounts: {
+        codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } },
+        claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0),
+      } })
+
+      const r = relaunch([], ['--agent', 'codex', '--model', 'gpt-6.2-sol', '--effort', 'medium'])
+      assert.equal(r.code, 0, r.out)
+      const started = orcaCalls().find(line => line.includes('worker-start')) ?? ''
+      assert.match(started, used === 100 ? /--agent claude --model opus/ : /--agent codex --model gpt-6\.2-sol/)
+      assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { opus: 'claude' })
+      const effective = readLaunch(repo, 'ctx_new')?.effective
+      assert.equal(effective?.alternation, undefined)
+      if (used === 100) assert.match(effective?.candidateOverride?.reason ?? '', /^한도:/)
+      else assert.equal(effective?.candidateOverride, undefined)
+    })
+  }
 
   test('`후보 밖:` 으로 직접 고른 옛 세대는 abandon 전에 MODEL-OUTDATED 로 거부한다', () => {
     writeFileSync(spec, `# 일\n\n브랜치: \`feat/a\`\n허락: push 와 draft PR 생성은 사용자가 허락했다.\nworker 선택: \`codex\` \`gpt-6.1-sol\` effort \`medium\`. 행: impl-explore. 이유: 테스트. 후보 밖: 옛 세대.\n`)
