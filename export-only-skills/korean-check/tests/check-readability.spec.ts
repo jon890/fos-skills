@@ -361,6 +361,11 @@ describe('QUOTE, DOT', () => {
     for (const block of ['<pre>\n\n[「설정」]: https://example.com\n</pre>', '<div>\n[「설정」]: https://example.com\n</div>'])
       assert.equal(read(['--text', `[「설정」] 를 본다.\n\n${block}`]).code, 1, block)
   })
+  test('원시 HTML 블록 안의 <!-- 는 주석을 열지 않는다', () => {
+    const done = read(['--text', '<script>\nconst x = "<!--";\n</script>\n\n본문 「설정」 설계·구현'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')

@@ -135,9 +135,11 @@ const isRefDef = (raw: string, state: ScanState) => !state.inComment && !state.s
 const RAW_BLOCK = /^ {0,3}<(pre|script|style|textarea)(?:\s|>|$)/i
 const HTML_BLOCK = /^ {0,3}<\/?[A-Za-z]/
 
-function linkRefs(lines: string[]): { refs: Set<string>; defs: Set<number> } {
+// 원시 HTML 블록(raws)의 줄도 함께 돌려준다. 그 안의 `<!--` 는 주석을 열지 않는다
+function linkRefs(lines: string[]): { refs: Set<string>; defs: Set<number>; raws: Set<number> } {
   const refs = new Set<string>()
   const defs = new Set<number>()
+  const raws = new Set<number>()
   const state: ScanState = { inComment: false, span: '' }
   let inFront = false
   let inFence = false
@@ -158,8 +160,9 @@ function linkRefs(lines: string[]): { refs: Set<string>; defs: Set<number> } {
     // HTML 블록 줄도 주석 상태는 본문 검사와 같게 따라간다
     const skip = () => void outsideComments(lines, index, state)
     if (rawEnd) {
+      raws.add(index)
       if (raw.toLowerCase().includes(rawEnd)) rawEnd = ''
-      return skip()
+      return
     }
     if (inHtml) {
       if (!stripped) inHtml = false
@@ -168,8 +171,9 @@ function linkRefs(lines: string[]): { refs: Set<string>; defs: Set<number> } {
     if (!state.inComment && !state.span) {
       const block = RAW_BLOCK.exec(raw)
       if (block) {
+        raws.add(index)
         if (!raw.toLowerCase().includes(`</${block[1].toLowerCase()}>`)) rawEnd = `</${block[1].toLowerCase()}>`
-        return skip()
+        return
       }
       if (HTML_BLOCK.test(raw)) {
         inHtml = true
@@ -182,7 +186,7 @@ function linkRefs(lines: string[]): { refs: Set<string>; defs: Set<number> } {
       defs.add(index)
     } else outsideComments(lines, index, state)
   })
-  return { refs, defs }
+  return { refs, defs, raws }
 }
 
 // 정의가 있는 참조형 링크(`[글][이름]`, `[글][]`, `[이름]`)를 지운다. 정의가 없으면 링크가 아닌 글자라 남긴다
@@ -335,7 +339,7 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
   const found: Finding[] = []
   let inFence = false
   const comment: ScanState = { inComment: false, span: '' }
-  const { refs, defs } = linkRefs(lines)
+  const { refs, defs, raws } = linkRefs(lines)
   let inFront = false
   let para: [number, string][] = [] // 물결표는 단락 단위로 세야 한다. 취소선이 단락 안에서 짝지어지기 때문이다.
 
@@ -362,7 +366,7 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
     if (inFront) return
 
     // 코드 블록 안은 통째로 건너뛴다. HTML 주석 안의 펜스 줄은 코드 블록을 열지 않는다.
-    if (stripped.startsWith('```') && !comment.inComment) {
+    if (stripped.startsWith('```') && !comment.inComment && !raws.has(index)) {
       inFence = !inFence
       flush()
       return
@@ -371,7 +375,10 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
 
     // 주석 밖 글자를 원문에서 먼저 고른다. 코드 스팬을 먼저 지우면 주석 안의 백틱으로 감싼 주석 끝 표시까지 사라진다
     // 참조형 링크와 그 정의 줄은 인라인 링크처럼 기호 검사에서 뺀다
-    const visible = defs.has(index) ? '' : stripNoise(stripRefLinks(outsideComments(lines, index, comment), refs), CODE_MARK)
+    // 원시 HTML 블록 줄은 주석 상태를 바꾸지 않고 그대로 검사한다
+    // 정의 줄은 훑지 않는다. 제목 안의 `<!--` 가 주석을 열지 않게 한다
+    const scanned = defs.has(index) ? '' : raws.has(index) ? raw : outsideComments(lines, index, comment)
+    const visible = scanned && stripNoise(stripRefLinks(scanned, refs), CODE_MARK)
 
     // 표 행은 기호만 본다. 나머지 규칙은 이미 구조화된 표에 과적용된다.
     if (stripped.startsWith('|')) {
