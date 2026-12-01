@@ -284,6 +284,11 @@ describe('QUOTE, DOT', () => {
       assert.equal(done.code, 1, gap)
     }
   })
+  test('코드 스팬 안에서 시작한 대괄호는 참조형 링크로 지우지 않는다', () => {
+    const done = read(['--text', '`[예제`][guide] 「설정」 `\n\n[guide]: https://example.com'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n`)
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')

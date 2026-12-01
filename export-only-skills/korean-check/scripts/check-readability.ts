@@ -153,7 +153,8 @@ function linkRefs(lines: string[]): { refs: Set<string>; defs: Set<number> } {
 // 정의가 있는 참조형 링크(`[글][이름]`, `[글][]`, `[이름]`)를 지운다. 정의가 없으면 링크가 아닌 글자라 남긴다
 function stripRefLinks(text: string, refs: Set<string>): string {
   if (!refs.size) return text
-  return text.replace(REF_LINK, (m, label: string, ref: string | undefined) => (refs.has(refLabel(ref || label)) ? '' : m))
+  // 백틱을 품은 후보는 코드 스팬 경계와 겹칠 수 있어 지우지 않는다. 그 판정은 stripNoise 의 코드 스팬 제거에 맡긴다
+  return text.replace(REF_LINK, (m, label: string, ref: string | undefined) => (!m.includes('`') && refs.has(refLabel(ref || label)) ? '' : m))
 }
 
 // 여는 백틱 묶음이 같은 블록의 다음 줄들에서 같은 길이로 닫히는지 본다. 제목과 표 행은 한 줄짜리 블록이다
