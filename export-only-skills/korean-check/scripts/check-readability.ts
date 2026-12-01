@@ -93,6 +93,9 @@ function checkSymbols(path: string, n: number, line: string, found: Finding[], w
   for (const { code, pattern, message } of SYMBOLS) if (pattern.test(text)) found.push({ path, line: n, code, message, ...(warnOnly ? { warn: true } : {}) })
 }
 
+// 코드 스팬 하나. 여는 백틱 묶음과 같은 길이의 묶음으로 닫힌다(CommonMark)
+const SPAN_RUN = /(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/
+
 // HTML 주석 밖의 글자만 남긴다. 주석이 줄을 넘어가면 상태를 다음 줄로 넘긴다.
 // 주석 밖의 코드 스팬은 그대로 두고 그 안의 `<!--` 와 이스케이프한 `\<!--` 는 주석 시작으로 보지 않는다.
 // 주석 안의 백틱은 코드 스팬이 아니라서 그 안의 `-->` 도 주석 끝이다
@@ -109,7 +112,7 @@ function outsideComments(line: string, state: { inComment: boolean }): string {
     }
     const start = rest.indexOf('<!--')
     if (start < 0) return out + rest
-    const span = /`[^`]*`/.exec(rest)
+    const span = SPAN_RUN.exec(rest)
     if (span && span.index < start) {
       out += rest.slice(0, span.index + span[0].length)
       rest = rest.slice(span.index + span[0].length)

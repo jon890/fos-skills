@@ -186,6 +186,11 @@ describe('QUOTE, DOT', () => {
     assert.equal(done.code, 1)
     assert.equal(done.stdout, `${done.path}:4  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:4  실패 [DOT] ${MSG.DOT}\n`)
   })
+  test('백틱 두 개로 감싼 코드 스팬 안의 <!-- 도 주석 시작이 아니다', () => {
+    const done = on('`` <!-- ` `` 를 쓴다.\n\n본문 「설정」 설계·구현\n')
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `${done.path}:3  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:3  실패 [DOT] ${MSG.DOT}\n`)
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')
