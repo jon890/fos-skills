@@ -1,5 +1,5 @@
-// 설치 기록에서 지금 쓸 fos-skills 번들을 고르는 규칙의 원본이다. 내장 모듈만 쓰고 import 할 때 부수 효과가 없다.
-// 진입점(bin/orch.ts)과 직접 실행 경고(lib/bundle.ts)가 번들을 고른다. doctor 는 설치 기록 읽기와 대체 경로 계산을 함께 쓴다.
+// 설치 기록에서 지금 쓸 fos-skills 번들을 고르는 규칙의 원본이다. 외부 패키지를 쓰지 않고 import 할 때 부수 효과가 없다.
+// 진입점(bin/orch.ts)과 직접 실행 경고(lib/bundle.ts)가 번들을 고른다. doctor 와 worker 는 checkInstallPaths 로 설치 기록의 경로를 점검한다.
 // 플러그인 루트의 실행기(bin/orch, CommonJS)와 references/overlay.md 의 한 줄 풀이는 이것을 import 할 수 없어 같은 규칙을 다시 쓴다.
 // 세 구현은 tests/fixtures/install-records.json 의 같은 사례 표로 묶는다. 규칙을 바꾸면 세 곳과 그 표를 함께 고친다.
 //
@@ -15,6 +15,7 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
+import { shQuote } from './py.ts'
 
 export const PLUGIN = 'fos-skills@fos-skills'
 
@@ -49,7 +50,7 @@ export function recordFile(configDir: string): string {
   return join(configDir, 'plugins', 'installed_plugins.json')
 }
 
-export function installPathAlternatives(configDir: string, installPath: string): [] | [string, string] {
+function installPathAlternatives(configDir: string, installPath: string): [] | [string, string] {
   const marker = `${sep}plugins${sep}`
   const at = installPath.indexOf(marker)
   if (at < 0) return []
@@ -60,7 +61,7 @@ export function installPathAlternatives(configDir: string, installPath: string):
 
 type Row = { scope?: unknown; installPath: string }
 
-export function readInstallRecords(configDir: string): Record<string, unknown> {
+function readInstallRecords(configDir: string): Record<string, unknown> {
   try {
     const plugins: unknown = JSON.parse(readFileSync(recordFile(configDir), 'utf8'))?.plugins
     if (plugins && typeof plugins === 'object' && !Array.isArray(plugins)) return plugins as Record<string, unknown>
@@ -98,4 +99,46 @@ export function selectBundle(configDir: string, own: string): Selected | SelectE
   if (other) return { bundle: other.installPath, source: 'other' }
   if (isDir(scriptsDirOf(own))) return { bundle: own, source: 'own' }
   return { error: `${PLUGIN} 의 skills/orch/scripts 를 찾지 못했다. ${recordFile(configDir)} 를 확인하거나 claude plugin install ${PLUGIN} 을 한다` }
+}
+
+// doctor 와 worker 가 같은 기록을 확인해 끊긴 경로와 복구 방법을 안내한다.
+export function checkInstallPaths(configDir: string): { lines: string[]; blocked: boolean } {
+  const lines: string[] = []
+  let blocked = false
+  for (const [name, entries] of Object.entries(readInstallRecords(configDir))) {
+    if (!Array.isArray(entries)) continue
+    for (const entry of entries as { installPath?: unknown; scope?: unknown; projectPath?: unknown }[]) {
+      const target = entry?.installPath
+      if (typeof target !== 'string' || !target || existsSync(target)) continue
+      const scope = typeof entry.scope === 'string' ? entry.scope : '-'
+      lines.push(`PLUGIN-PATH-MISSING ${name} ${scope} ${target}`)
+      const [current, shared] = installPathAlternatives(configDir, target)
+      if (current && isDir(current)) {
+        lines.push(`  현재 설정 폴더에 같은 경로가 있다: ${current}`)
+      } else if (shared && isDir(shared)) {
+        lines.push(`  기본 설정 폴더에 같은 경로가 있다: ${shared}`)
+      } else {
+        blocked = true
+        if (scope === 'user' || scope === 'project' || scope === 'local') {
+          const claude = `CLAUDE_CONFIG_DIR=${shQuote(configDir)} claude plugin`
+          const args = `--scope ${scope} -- ${shQuote(name)}`
+          const reinstall = `${claude} uninstall --keep-data ${args} && ${claude} install ${args}`
+          if (scope !== 'user' && typeof entry.projectPath === 'string' && entry.projectPath) {
+            lines.push(`  다시 설치: (cd -- ${shQuote(entry.projectPath)} && ${reinstall})`)
+          } else {
+            const location = scope === 'user' ? '' : '해당 프로젝트 폴더에서 '
+            lines.push(`  다시 설치: ${location}${reinstall}`)
+          }
+        }
+      }
+    }
+  }
+  if (lines.length > 0) {
+    lines.push(
+      '  끊긴 경로의 플러그인은 Claude Code 에서 빠질 수 있다',
+      `  고치기: ${recordFile(configDir)} 을 백업한 뒤 찾은 경로로 installPath 를 고치거나 해당 범위에서 플러그인을 다시 설치한다`,
+      '  반영: /reload-plugins',
+    )
+  }
+  return { lines, blocked }
 }
