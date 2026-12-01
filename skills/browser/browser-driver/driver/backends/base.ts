@@ -18,6 +18,10 @@ export abstract class Backend {
     return which(this.binary) !== null
   }
 
+  commandsForHelp(): ReadonlySet<string> {
+    return this.supported
+  }
+
   // 쓰기 전에 사람이 해둬야 하는 것. 없으면 빈 문자열
   prepareNote(): string {
     return ''

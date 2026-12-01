@@ -1,5 +1,7 @@
 // 명령 인자 중 옵션을 떼어 내고 검증한다. 백엔드는 정규화된 위치 인자만 받는다.
 
+import { accessSync, constants, realpathSync, statSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import { UsageError } from './errors.ts'
 import { isDigit, parsePyFloat, PyFloat } from './pylike.ts'
 
@@ -59,6 +61,36 @@ export function parsePointerArgs(cmd: string, args: string[], points: number, al
   const chosen = button ?? 'left'
   if (!BUTTONS.includes(chosen)) throw new UsageError(`--button 은 ${BUTTONS.join(', ')} 중 하나여야 한다: ${chosen}`)
   return [rest[0], ...coords, chosen]
+}
+
+function localFiles(paths: string[]): string[] {
+  return paths.map((path) => {
+    if (!path) throw new UsageError('파일 경로가 비어 있다.')
+    try {
+      if (statSync(path).isFile()) {
+        accessSync(path, constants.R_OK)
+        // 상위 폴더의 링크를 먼저 따라가고 사용자가 지정한 파일 이름은 유지한다.
+        return join(realpathSync.native(dirname(path)), basename(path))
+      }
+    } catch {
+      // 경로가 없거나 읽을 수 없으면 아래와 같은 사용법 오류다.
+    }
+    throw new UsageError(`읽을 수 있는 일반 파일이 필요하다: ${path}`)
+  })
+}
+
+export function parseUploadArgs([handle, selector, ...paths]: string[]): [string, string, string[]] {
+  if (!selector.trim()) throw new UsageError('파일 선택 칸의 CSS 선택자가 필요하다.')
+  return [handle, selector, localFiles(paths)]
+}
+
+export function parseDropFileArgs([handle, rawX, rawY, ...paths]: string[]): [string, number, number, string[]] {
+  const x = number(rawX, 'x 좌표')
+  const y = number(rawY, 'y 좌표')
+  if (![x, y].every((value) => Number.isFinite(value) && value >= 0)) {
+    throw new UsageError('드롭 좌표는 0 이상의 유한한 CSS 픽셀이어야 한다.')
+  }
+  return [handle, x, y, localFiles(paths)]
 }
 
 // `reset [profile] [--space-id <id>]` → [profile 또는 "", space_id 또는 null]

@@ -11,6 +11,9 @@ import { runtimeEnv } from '../runtime.ts'
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 
+// Orca exec 는 인접한 인용 구간을 한 인자로 읽고 역슬래시는 그대로 보존한다.
+const quoteExecArg = (arg: string): string => "'" + arg.replaceAll("'", "'\"'\"'") + "'"
+
 // base64.b64decode(문자열). 알파벳 밖의 글자는 건너뛰고, 패딩을 채우면 거기서 멈추고, 모자라면 던진다
 function b64decode(value: unknown): Buffer {
   if (typeof value !== 'string') throw new TypeError(`argument should be a bytes-like object or ASCII string, not '${typeof value}'`)
@@ -52,7 +55,7 @@ export class OrcaBackend extends Backend {
   readonly name = 'orca'
   readonly binary = 'orca'
   override readonly shotSize = true
-  readonly supported = new Set(['open', 'nav', 'js', 'waitjs', 'ready', 'url', 'snap', 'shot', 'console', 'errors', 'worktree', 'close'])
+  readonly supported = new Set(['open', 'nav', 'js', 'waitjs', 'ready', 'url', 'snap', 'shot', 'console', 'errors', 'worktree', 'close', 'upload'])
 
   // orca 를 부르고 result 의 하위 경로를 뽑는다. path 가 빈 문자열이면 result 전체.
   //
@@ -136,6 +139,13 @@ export class OrcaBackend extends Backend {
     }
 
     if (cmd === 'js') return jsValue(this.call('result', 'eval', '--expression', args[1], '--page', args[0]))
+
+    if (cmd === 'upload') {
+      const [handle, selector, files] = args
+      const command = ['upload', ...[selector, ...files].map(quoteExecArg)].join(' ')
+      this.call('', 'exec', '--command', command, '--page', handle)
+      return null
+    }
 
     if (cmd === 'waitjs') {
       const timeout = args.length > 2 ? parsePyInt(args[2]) : WAIT_TIMEOUT_DEFAULT

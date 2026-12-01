@@ -25,7 +25,7 @@ describe('help', () => {
     ['help-none', {}, {}],
     ['help-ego', { 'ego-browser': [] }, {}],
     ['help-orca', { orca: [] }, {}],
-    ['help-cmux', { cmux: [] }, { BROWSER_DRIVER: 'cmux' }],
+    ['help-cmux', { cmux: [{ args: ['browser', '--help'], stdout: '  set-input-files --selector <css>\n' }] }, { BROWSER_DRIVER: 'cmux' }],
     ['help-agent-browser', { 'agent-browser': [] }, { BROWSER_DRIVER: 'agent-browser' }],
     ['help-unknown', { orca: [] }, { BROWSER_DRIVER: 'nope' }],
   ]
@@ -97,8 +97,8 @@ describe('doctor', () => {
     const box = setup(t, { 'ego-browser': [], orca: [], cmux: [], 'agent-browser': [] })
     const out = run(box, ['doctor']).stdout
     assert.ok(out.includes('      못 쓰는 명령: console, errors, jsfile, worktree\n'))
-    assert.ok(out.includes('      못 쓰는 명령: click, drag, hover, jsfile, pages, reset, spaces\n'))
-    assert.ok(out.includes('      못 쓰는 명령: click, drag, hover, jsfile, pages, reset, spaces, worktree\n'))
+    assert.ok(out.includes('      못 쓰는 명령: click, drag, drop-file, hover, jsfile, pages, reset, spaces\n'))
+    assert.ok(out.includes('      못 쓰는 명령: click, drag, drop-file, hover, jsfile, pages, reset, spaces, worktree\n'))
   })
 })
 

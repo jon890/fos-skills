@@ -16,6 +16,8 @@ export const COMMANDS: Command[] = [
   { name: "jsfile", args: ["<handle>", "<path>", "[--timeout <ms>]"], summary: "파일의 내용을 js 와 같은 방식으로 실행한다", returns: "js 와 같다", note: "셸 인용이 길어지는 여러 줄 스크립트에 쓴다" },
   { name: "click", args: ["<handle>", "<x>", "<y>", "[--button left|middle|right]"], summary: "CSS 픽셀 좌표를 실제 마우스 입력으로 누른다", note: "js 의 합성 이벤트로는 setPointerCapture 가 실패하고 자동 재생이 막힌다. 그때 쓴다.\n좌표는 뷰포트 기준이다. shot 으로 확인한 좌표를 넘긴다" },
   { name: "drag", args: ["<handle>", "<x1>", "<y1>", "<x2>", "<y2>", "[--button left|middle|right]"], summary: "한 좌표에서 눌러 다른 좌표까지 끌고 놓는다" },
+  { name: "upload", args: ["<handle>", "<selector>", "<file...>"], summary: "CSS 선택자로 지정한 파일 선택 칸에 로컬 파일을 넣는다", note: "파일 경로를 하나 이상 넘긴다. 상대 경로는 현재 디렉터리 기준이다.\n파일을 넣은 뒤 사이트의 업로드 결과는 화면에서 확인한다" },
+  { name: "drop-file", args: ["<handle>", "<x>", "<y>", "<file...>"], summary: "지정한 뷰포트 좌표에 로컬 파일을 끌어다 놓는다", note: "좌표는 CSS 픽셀이다. 파일 경로는 upload 와 같은 방식으로 넘긴다.\n사이트가 파일을 받았는지 화면에서 확인한다" },
   { name: "hover", args: ["<handle>", "<x>", "<y>"], summary: "마우스 포인터를 그 좌표로 옮긴다" },
   { name: "waitjs", args: ["<handle>", "<condition>", "[timeout_ms]"], summary: "JS 조건이 참이 될 때까지 기다린다", note: `고정 대기 대신 이것을 쓴다. 기본 제한 시간 ${WAIT_TIMEOUT_DEFAULT}ms` },
   { name: "ready", args: ["<handle>", "[timeout_ms]"], summary: "document.readyState 가 complete 가 될 때까지 기다린다" },

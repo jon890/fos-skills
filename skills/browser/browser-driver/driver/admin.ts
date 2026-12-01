@@ -37,8 +37,9 @@ export function cmdDoctor(): number {
       print(`      참고: ${head}`)
       for (const line of rest) print(`      ${line}`)
     }
+    const supported = backend.commandsForHelp()
     const missing = COMMANDS.map((c) => c.name)
-      .filter((commandName) => !backend.supported.has(commandName))
+      .filter((commandName) => !supported.has(commandName))
       .sort(pyStrCompare)
     if (missing.length) print(`      못 쓰는 명령: ${missing.join(', ')}`)
   }

@@ -17,7 +17,7 @@ const rstripNewlines = (text: string) => text.replace(/\n+$/, '')
 export class AgentBrowserBackend extends Backend {
   readonly name = 'agent-browser'
   readonly binary = 'agent-browser'
-  readonly supported = new Set(['open', 'nav', 'js', 'waitjs', 'ready', 'url', 'snap', 'shot', 'console', 'errors', 'close'])
+  readonly supported = new Set(['open', 'nav', 'js', 'waitjs', 'ready', 'url', 'snap', 'shot', 'console', 'errors', 'close', 'upload'])
 
   private ab(...args: string[]): string {
     return run([this.binary, ...args], { checkMarker: '✗' })
@@ -71,6 +71,12 @@ export class AgentBrowserBackend extends Backend {
         if (error instanceof JsonDecodeError) return raw
         throw error
       }
+    }
+
+    if (cmd === 'upload') {
+      const [session, selector, files] = args
+      run([this.binary, '--session', session, 'upload', '--', selector, ...files], { checkMarker: '✗', checkExit: true })
+      return null
     }
 
     if (cmd === 'waitjs') {
