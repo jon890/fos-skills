@@ -92,7 +92,8 @@ function waitNote(n: string, waited: number, pending: number, missing: readonly 
 
 // noChecksStop: 체크가 하나도 없고 필수 체크 이름도 없으며 queue.allow_no_checks 가 꺼져 있으면 첫 조회에서 바로 멈춘다(NO_CHECKS_STOP).
 // 머지 큐가 차례 PR 을 처음 볼 때만 켠다. 마지막 재판정(HEAD 가 바뀐 PR 을 다시 본다)과 관문 --wait 는 막 push 한 HEAD 일 수 있어 CI 가 붙기를 기다린다.
-// update-branch 뒤는 필수 체크 이름이 있어야 하는 옵션(--require-up-to-date, --update-docs-on-overlap)에서만 생겨 이 판정에 들지 않는다
+// 큐 설정의 update-branch 뒤는 필수 체크 이름이 있어야 하는 옵션(--require-up-to-date, --update-docs-on-overlap)에서만 생겨 이 판정에 들지 않는다.
+// before-merge 의 합치기 요청으로 합친 HEAD 는 필수 체크 이름이 없어도 생겨, 부르는 쪽(update.ts 의 bringUpToDate)이 끈다
 export async function waitChecks(stepContext: StepContext, state: StepState, opts: { noChecksStop?: boolean } = {}): Promise<void> {
   const n = state.p.n
   if (state.mode === 'quick') {

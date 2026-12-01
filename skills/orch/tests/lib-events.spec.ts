@@ -163,6 +163,51 @@ writeFileSync('received.json', JSON.stringify({ input: JSON.parse(readFileSync(0
     }
   })
 
+  test('before-merge 의 11 은 update 이고 이유는 거부와 같이 stdout 의 마지막 빈 줄 아닌 줄이다', async () => {
+    const repo = makeRepo()
+    handler(repo, 'before-merge', `console.log('판정 중')\nconsole.log('base 를 다시 합쳐야 한다')\nconsole.log('')\nprocess.exit(11)\n`)
+    const { ctx: c, lines } = ctx(repo)
+    const r = await fire('before-merge', {}, c)
+    assert.deepEqual([r.result, r.code, r.reason], ['update', 11, 'base 를 다시 합쳐야 한다'])
+    assert.equal(lines.at(-1), 'HOOK-UPDATE before-merge base 를 다시 합쳐야 한다')
+    const entry = log(repo)[0]
+    assert.deepEqual([entry.result, entry.exit, entry.reason], ['update', 11, 'base 를 다시 합쳐야 한다'])
+
+    const bare = makeRepo()
+    handler(bare, 'before-merge', `process.exit(11)\n`)
+    const got = ctx(bare)
+    assert.equal((await fire('before-merge', {}, got.ctx)).reason, '(이유 없음)')
+    assert.equal(got.lines.at(-1), 'HOOK-UPDATE before-merge (이유 없음)')
+  })
+
+  test('합치기를 받지 않는 이벤트의 11 은 거부할 수 있는 이벤트여도 fail 이다', async () => {
+    assert.deepEqual(Object.entries(EVENTS).filter(([, v]) => v.updatable).map(([k]) => k), ['before-merge'])
+    for (const event of ['before-cleanup', 'verify-merged', 'after-merge']) {
+      const repo = makeRepo()
+      handler(repo, event, `console.log('이유')\nprocess.exit(11)\n`)
+      const { ctx: c, lines } = ctx(repo)
+      const r = await fire(event, {}, c)
+      assert.deepEqual([r.result, r.code], ['fail', 11], event)
+      assert.equal(lines.at(-1), `HOOK-FAIL ${event} 11`)
+    }
+  })
+
+  test('before-merge 의 0, 10, 12 는 지금 판정 그대로다', async () => {
+    const want: [number, string, string][] = [
+      [0, 'pass', ''],
+      [10, 'reject', 'HOOK-REJECT before-merge 이유'],
+      [12, 'fail', 'HOOK-FAIL before-merge 12'],
+    ]
+    for (const [code, result, line] of want) {
+      const repo = makeRepo()
+      handler(repo, 'before-merge', `console.log('이유')\nprocess.exit(${code})\n`)
+      const { ctx: c, lines } = ctx(repo)
+      const r = await fire('before-merge', {}, c)
+      assert.equal(r.result, result, `종료 코드 ${code}`)
+      assert.equal(lines.filter((l) => l.startsWith('HOOK-')).at(-1) ?? '', line, `종료 코드 ${code}`)
+    }
+  })
+
   test('거부할 수 없는 이벤트의 10 은 fail 이다', async () => {
     const repo = makeRepo()
     handler(repo, 'after-merge', `console.log('이유')\nprocess.exit(10)\n`)

@@ -68,7 +68,10 @@
 //   0                              pass
 //   10, 거부할 수 있는 이벤트      reject. 이유는 stdout 의 마지막 빈 줄 아닌 줄. `HOOK-REJECT <이벤트> <이유>`
 //                                  그런 줄이 없으면 이유는 `(이유 없음)` 이다. 줄 끝이 비어 거부인지 알아보기 어렵지 않게 한다
-//   10, 나머지 이벤트, 그 밖        fail. `HOOK-FAIL <이벤트> <종료 코드>`. 시그널로 죽으면 128 + 신호 번호다
+//   11, 합치기를 받는 이벤트       update. base 를 다시 합쳐 달라는 요청이다. 이유는 거부와 같다. `HOOK-UPDATE <이벤트> <이유>`
+//                                  지금은 before-merge 만 받는다(EVENTS 의 updatable). 머지 큐가 base 를 합치고 CI 를 다시 기다린 뒤
+//                                  before-merge 부터 다시 판정한다. 큐 실행 하나에서 PR 마다 3번까지 따르고 넷째 요청이면 보류한다(queue/merge_queue.ts 의 「이벤트」 before-merge)
+//   10, 11, 나머지 이벤트, 그 밖    fail. `HOOK-FAIL <이벤트> <종료 코드>`. 시그널로 죽으면 128 + 신호 번호다
 //   시간 초과                       timeout, code null. `HOOK-FAIL <이벤트> timeout`
 //   잠금을 얻지 못함               fail, code null. `HOOK-FAIL <이벤트> lock`
 //   거부를 1 이 아니라 10 으로 둔 것은 node 가 잡지 않은 예외에 1 을 내기 때문이다. 1 을 거부로 읽으면 죽은 핸들러가 의도한 거부가 된다.
@@ -140,13 +143,14 @@ import { killGraceMs } from './env.ts'
 import { groupAlive, killGroup, signalCode, stoppedReason, stopping, trackChild } from './proc.ts'
 import { alive } from './process.ts'
 
-type EventSpec = { rejectable: boolean; timeoutSec: number }
+// updatable: 종료 코드 11 을 base 합치기 요청(update)으로 읽는지. 다른 이벤트로 넓힐 때 이 칸만 바꾼다
+type EventSpec = { rejectable: boolean; timeoutSec: number; updatable: boolean }
 
 const SHORT = 120
 const LONG = 1800
 
-function spec(rejectable: boolean, timeoutSec: number = SHORT): EventSpec {
-  return Object.freeze({ rejectable, timeoutSec })
+function spec(rejectable: boolean, timeoutSec: number = SHORT, updatable = false): EventSpec {
+  return Object.freeze({ rejectable, timeoutSec, updatable })
 }
 
 export const EVENTS: Readonly<Record<string, EventSpec>> = Object.freeze({
@@ -162,7 +166,7 @@ export const EVENTS: Readonly<Record<string, EventSpec>> = Object.freeze({
   'ci-failed': spec(false),
   'ci-missing': spec(false),
   'pr-conflict': spec(false),
-  'before-merge': spec(true, LONG),
+  'before-merge': spec(true, LONG, true),
   'verify-merged': spec(true, LONG),
   'after-merge': spec(false),
   'after-queue': spec(false, LONG),
@@ -173,7 +177,7 @@ export const EVENTS: Readonly<Record<string, EventSpec>> = Object.freeze({
   'session-resume': spec(false),
 })
 
-export type FireResult = { result: 'none' | 'pass' | 'reject' | 'fail' | 'timeout'; code: number | null; reason: string; durationMs: number }
+export type FireResult = { result: 'none' | 'pass' | 'reject' | 'update' | 'fail' | 'timeout'; code: number | null; reason: string; durationMs: number }
 export type FireContext = {
   repo: string
   base: string
@@ -184,6 +188,7 @@ export type FireContext = {
 
 const CONTRACT_VERSION = 1
 const REJECT_CODE = 10
+export const UPDATE_CODE = 11
 // 핸들러가 끝난 뒤 출력 파이프가 닫히기를 기다리는 시간. 넘으면 그룹에 TERM, 같은 시간을 더 기다려 KILL 이다.
 const PIPE_GRACE_MS = 2_000
 const NO_REASON = '(이유 없음)'
@@ -545,6 +550,7 @@ export async function fire(event: string, input: Record<string, unknown>, ctx: F
     const durationMs = Date.now() - started
     record(root, { event, handler, exit: code, result, durationMs, reason })
     if (result === 'reject') out(`HOOK-REJECT ${event} ${reason}`)
+    else if (result === 'update') out(`HOOK-UPDATE ${event} ${reason}`)
     else if (result === 'fail') out(`HOOK-FAIL ${event} ${code ?? 'lock'}`)
     else if (result === 'timeout') out(`HOOK-FAIL ${event} timeout`)
     return { result, code, reason, durationMs }
@@ -583,6 +589,7 @@ export async function fire(event: string, input: Record<string, unknown>, ctx: F
     if (outcome.error) return finish('fail', outcome.code, outcome.error)
     if (outcome.code === 0) return finish('pass', 0, '')
     if (outcome.code === REJECT_CODE && spec.rejectable) return finish('reject', REJECT_CODE, outcome.lastLine || NO_REASON)
+    if (outcome.code === UPDATE_CODE && spec.updatable) return finish('update', UPDATE_CODE, outcome.lastLine || NO_REASON)
     return finish('fail', outcome.code, `종료 코드 ${outcome.code}`)
   } finally {
     releaseLock(lock)

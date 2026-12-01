@@ -106,7 +106,9 @@ if (live.length >= LIMIT) {
 | 줄 | 뜻 | 할 일 |
 | --- | --- | --- |
 | `HOOK-REJECT <이벤트> <이유>` | 핸들러가 10 으로 거부했다 | 이유를 읽고 조건을 고친 뒤 같은 명령을 다시 부른다 |
-| `HOOK-FAIL <이벤트> <종료 코드>` | 핸들러가 10 이 아닌 값으로 끝났다. 시그널로 죽으면 128 더하기 신호 번호다 | 바로 위의 `[hook <이벤트>]` 줄에서 예외를 찾아 핸들러를 고친다 |
+| `HOOK-UPDATE before-merge <이유>` | before-merge 핸들러가 11 로 base 를 다시 합쳐 달라고 요청했다. 이유는 거부와 같이 stdout 의 마지막 줄이다 | 할 일이 없다. 머지 큐가 base 를 합치고 CI 를 다시 기다린 뒤 before-merge 부터 다시 판정한다 |
+| `STOP <PR> HOOK-UPDATE 한도(3번)를 넘었다: <이유>` | 큐 실행 하나에서 같은 PR 의 합치기 요청을 3번 따랐는데 또 요청했다. base 가 계속 움직인다는 신호다 | 상주 루프는 그 HEAD 를 다시 걸지 않는다. 사람이 상황을 본 뒤 큐를 직접 걸거나 새 커밋을 push 한다 |
+| `HOOK-FAIL <이벤트> <종료 코드>` | 핸들러가 0, 10 이 아닌 값으로 끝났다. before-merge 의 11 은 위의 합치기 요청이고, 다른 이벤트의 11 은 여기다. 시그널로 죽으면 128 더하기 신호 번호다 | 바로 위의 `[hook <이벤트>]` 줄에서 예외를 찾아 핸들러를 고친다 |
 | `HOOK-FAIL <이벤트> timeout` | 시간 제한을 넘겼다 | 핸들러를 줄이거나 `orch config set hooks.timeouts.before-merge 1800 --json` 으로 시간 제한(초)을 늘린다. 이벤트 이름과 초는 상황에 맞춘다 |
 | `HOOK-FAIL <이벤트> lock` | 같은 이벤트의 앞 실행이 잠금을 놓지 않았다 | 앞 실행이 끝난 뒤 다시 부른다 |
 | `INVALID-CONFIG ... doctor migrate-hooks ... --apply` | `orch doctor` 가 지운 설정 칸을 찾았다 | worker와 머지 큐가 끝난 뒤 아래 절차로 핸들러로 옮긴다 |

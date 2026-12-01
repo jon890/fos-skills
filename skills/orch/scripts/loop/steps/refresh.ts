@@ -8,7 +8,11 @@
 //     충돌 찾기가 읽은 HEAD 와 열린 PR 조회의 HEAD 가 다르면 이 틱에는 넘어간다. PR 마다 아래를 차례로 보고, 처음 걸린 곳에서 그 PR 을 넘긴다.
 //     1. 기록에 그 PR 의 같은 base SHA 가 있으면 넘어간다. 같은 (PR, base SHA) 에는 두 번 걸지 않는다
 //     2. lib/refresh.ts 의 forkFiles 와 verdict 로 판정한다. 최신이거나 머지 큐가 바로 머지할 PR 은 조용히 넘어간다
-//     3. 아래는 `REFRESH-WAIT #<PR> <이유>(<판정 이유>)` 를 로그에 쓰고 넘어간다. 도는 머지 큐(명령줄에 `merge_queue.` 가 든 프로세스의
+//     3. 아래는 `REFRESH-WAIT #<PR> <이유>(<판정 이유>)` 를 로그에 쓰고 넘어간다.
+//        머지 큐가 before-merge 의 base 합치기 요청 한도로 보류한 HEAD(state/hook-update-limit.json, lib/hook-update-limit.ts)면
+//        `base 합치기 요청 한도로 보류했다`. update-branch 도 worker 합치기 지시도 하지 않는다. 한도는 사람이 볼 신호라 루프가 합쳐
+//        CI 를 다시 돌리지 않는다. 그 브랜치에 새 커밋이 push 되어 HEAD 가 다르면 지금처럼 판정한다.
+//        도는 머지 큐(명령줄에 `merge_queue.` 가 든 프로세스의
 //        차례 기록)의 차례 PR 이면 `머지 큐의 차례다`. 큐 밖에서 HEAD 가 바뀌면 그 PR 이 STOP 으로 멈추기 때문이다.
 //        이번 틱의 CI 가 그 HEAD 에서 passed 가 아니면 `CI <상태 또는 없음>`. 도는 CI 를 끊거나 실패를 덮지 않으려는 것이다.
 //        상태는 필수 체크만으로 정한 것(CI 항목의 required, 없으면 state)이다. 필수가 아닌 리뷰 봇이 실패해도 최신화를 미루지 않는다.
@@ -33,6 +37,7 @@ import { SEND_MS } from '../../lib/conflicts.ts'
 import type { Found } from '../../lib/conflicts.ts'
 import { reviewRunning } from '../../core/review-checks.ts'
 import { updateBranch } from '../../lib/gh.ts'
+import { readHookUpdateLimits, updateLimited } from '../../lib/hook-update-limit.ts'
 import { runAsync, scriptCommand } from '../../lib/proc.ts'
 import { aheadInQueue, forkFiles, inFlight, readRefresh, refreshFile, verdict as refreshVerdict, writeRefresh } from '../../lib/refresh.ts'
 import type { ForkFiles } from '../../lib/refresh.ts'
@@ -85,6 +90,7 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
   }
   const errors = new Set<string>()
   const wait = (pr: OwnPr, why: string) => log(`REFRESH-WAIT #${pr.number} ${why}`)
+  const limits = readHookUpdateLimits(ctx.repo)
   for (const pr of [...mine].sort((a, b) => a.number - b.number)) {
     const seen = fresh.get(pr.number)
     // 충돌한 PR 과 다른 base 의 PR 은 충돌 찾기의 clean 에 없다. 충돌은 충돌 처리가 맡는다
@@ -100,6 +106,10 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
     const files: ForkFiles = got.files
     const judged = refreshVerdict(files, settings)
     if (judged.action === 'skip') continue
+    if (updateLimited(limits, pr.number, pr.head)) {
+      wait(pr, `base 합치기 요청 한도로 보류했다(${judged.reason})`)
+      continue
+    }
     if (turns.some((turn) => turn.pr === pr.number)) {
       wait(pr, `머지 큐의 차례다(${judged.reason})`)
       continue

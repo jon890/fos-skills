@@ -419,3 +419,27 @@ describe('설정', () => {
     assert.deepEqual(lines(output, 'REFRESH-WAIT'), [])
   })
 })
+
+describe('before-merge 합치기 요청 한도', () => {
+  test('머지 큐가 한도로 보류한 HEAD 는 update-branch 도 worker 지시도 하지 않고, 새 커밋이 push 되어 HEAD 가 다르면 다시 판정한다', () => {
+    config({ refresh_worker_paths: ['^contracts/version'] })
+    const a = branch('feat-7', { 'modules/api/A.java': 'api\n' })
+    const b = branch('feat-8', { 'contracts/version.txt': '1b\n2\n3\n' })
+    advanceMain({ 'contracts/a.yaml': 'b\n', 'contracts/version.txt': '1\n2\n3c\n' })
+    workers([{ id: 'd1', status: 'running', path: b.path }])
+    const entry = (head: string) => ({ head, at: '2026-11-30T00:00:00.000Z', reason: '이유' })
+    write(orchFile('state', 'hook-update-limit.json'), JSON.stringify({ '7': entry(a.head), '8': entry(b.head) }))
+    prs({ number: 7, name: 'feat-7', head: a.head }, { number: 8, name: 'feat-8', head: b.head })
+    const output = once()
+    assert.deepEqual(updates(), [])
+    assert.deepEqual(sends(), [])
+    const waits = lines(output, 'REFRESH-WAIT')
+    assert.equal(waits.length, 2, output)
+    for (const line of waits) assert.match(line, /^REFRESH-WAIT #[78] base 합치기 요청 한도로 보류했다\(/)
+    assert.deepEqual(records(), {})
+    // 기록의 HEAD 가 지금 HEAD 와 다르면 새 push 로 보고 지금처럼 판정한다
+    write(orchFile('state', 'hook-update-limit.json'), JSON.stringify({ '7': entry('c'.repeat(40)) }))
+    once()
+    assert.deepEqual(updates(), [[7, a.head]])
+  })
+})
