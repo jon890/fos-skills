@@ -1,0 +1,111 @@
+#!/usr/bin/env node
+// 이 브랜치가 기준 브랜치에 없는 계획 폴더를 더했는지 PR 을 만들기 전에 알린다.
+//
+// orch 의 머지 관문은 PR 이 더한 계획 폴더를 막는다(skills/orch/scripts/core/merge-readiness.ts 의 plan 조건).
+// 계획 폴더를 찾는 규칙은 이 파일의 planFolderCandidates 하나이고, 관문(skills/orch/scripts/lib/merge-readiness.ts)도 이 함수를 쓴다.
+// 그래서 이 검사가 0 으로 끝나면 관문도 같은 이유로 막지 않는다. 계획을 둘 자리와 지우는 때는 references/plan-lifecycle.md 가 소유한다.
+//
+// 사용법:
+//   node plan_folders.ts --base <기준 브랜치> [--repo <저장소>] [--no-fetch]
+//
+//   --base      기준 브랜치. 앞의 `origin/` 은 뗀다. origin/<기준 브랜치> 와 HEAD 의 merge-base 부터 HEAD 까지 더한 파일을 본다
+//   --repo      저장소 안의 경로. 기본은 현재 디렉터리
+//   --no-fetch  origin/<기준 브랜치> 를 받지 않고 로컬 ref 를 그대로 쓴다
+//
+// 계획 폴더: 레포 설정의 `tasks 경로`(없으면 `tasks`) 바로 아래 폴더와, `docs 경로`(없으면 `docs`)의 `features/<기능>/tasks/<계획>` 폴더다.
+//   그 폴더 안에 더한 파일이 있고, 기준 브랜치에 그 폴더가 없으면 알린다. 모노레포는 하위 프로젝트마다 그 레포 설정을 읽는다.
+//
+// 출력: 남은 계획 폴더마다 `<폴더>: 계획 폴더는 PR 에 넣지 않는다` 한 줄. 없으면 `계획 폴더 없음`
+//
+// 종료 코드:
+//   0  기준 브랜치에 없는 계획 폴더가 없다
+//   1  있다. 계획을 PR 본문으로 옮기고 그 폴더를 지운 뒤 다시 돌린다
+//   2  사용법 오류, 또는 git 이 실패했다
+
+import { posix } from 'node:path'
+import { parseArgs } from 'node:util'
+import { capture, isMain, write } from './io.ts'
+import { repoRoot, subprojects } from './overlay_paths.ts'
+import { codes, lookup } from './overlay_values.ts'
+
+// 더한 파일 경로(저장소 루트 기준)가 든 계획 폴더. 정렬하고 겹치지 않는다. 기준 브랜치에 있는지는 부르는 쪽이 본다
+export function planFolderCandidates(root: string, added: readonly string[]): string[] {
+  if (added.length === 0) return []
+  const subs = new Set(subprojects(root))
+  const layouts = new Map<string | null, { tasks: string[]; features: string[] }>()
+  const paths = (name: string, sub: string | null, fallback: string): string[] => {
+    const [value] = lookup(root, ['plan'], name, sub)
+    const configured = value ? codes(value).filter((dir) => /^[\w./-]+$/.test(dir)) : []
+    return (configured.length > 0 ? configured : [fallback]).map((dir) => posix.normalize(dir).replace(/\/+$/, ''))
+  }
+  const found = new Set<string>()
+  for (const file of added) {
+    const first = file.split('/')[0]
+    const sub = subs.has(first) ? first : null
+    let layout = layouts.get(sub)
+    if (!layout) {
+      layout = { tasks: paths('tasks 경로', sub, 'tasks'), features: paths('docs 경로', sub, 'docs').map((dir) => `${dir}/features`) }
+      layouts.set(sub, layout)
+    }
+    const tasks = layout.tasks.find((dir) => file.startsWith(`${dir}/`))
+    const features = layout.features.find((dir) => file.startsWith(`${dir}/`))
+    const parts = tasks ? file.slice(tasks.length + 1).split('/') : []
+    if (tasks && parts.length > 1) found.add(`${tasks}/${parts[0]}`)
+    if (features) {
+      const [feature, dir, plan, ...rest] = file.slice(features.length + 1).split('/')
+      if (dir === 'tasks' && plan && rest.length > 0) found.add(`${features}/${feature}/tasks/${plan}`)
+    }
+  }
+  return [...found].sort()
+}
+
+const USAGE = 'usage: plan_folders.ts --base <기준 브랜치> [--repo <저장소>] [--no-fetch]\n'
+
+export function main(argv: string[]): number {
+  let values: { base?: string; repo?: string; 'no-fetch'?: boolean }
+  try {
+    ;({ values } = parseArgs({ args: argv, options: { base: { type: 'string' }, repo: { type: 'string' }, 'no-fetch': { type: 'boolean' } }, strict: true }))
+  } catch (error) {
+    write(2, `${USAGE}plan_folders: ${(error as Error).message}\n`)
+    return 2
+  }
+  const base = (values.base ?? '').replace(/^origin\//, '')
+  if (!base) {
+    write(2, `${USAGE}plan_folders: --base 가 필요하다\n`)
+    return 2
+  }
+  let root: string
+  try {
+    root = repoRoot(values.repo ?? process.cwd())
+  } catch (error) {
+    write(2, `plan_folders: 저장소를 찾지 못했다: ${(error as Error).message}\n`)
+    return 2
+  }
+  const git = (args: string[]) => capture(['git', '-C', root, ...args])
+  const ref = `refs/remotes/origin/${base}`
+  if (!values['no-fetch'] && git(['fetch', '-q', 'origin', `+refs/heads/${base}:${ref}`]).code !== 0) {
+    write(2, `plan_folders: origin/${base} 를 받지 못했다\n`)
+    return 2
+  }
+  const diff = git(['-c', 'core.quotepath=false', 'diff', '--name-only', '--no-renames', '--diff-filter=A', '-z', `${ref}...HEAD`])
+  if (diff.code !== 0) {
+    write(2, `plan_folders: origin/${base} 와 HEAD 를 비교하지 못했다\n`)
+    return 2
+  }
+  const candidates = planFolderCandidates(root, diff.stdout.split('\0').filter(Boolean))
+  const listed = candidates.length === 0 ? null : git(['--literal-pathspecs', 'ls-tree', '-z', '-d', '--full-tree', '--name-only', ref, '--', ...candidates])
+  if (listed && listed.code !== 0) {
+    write(2, `plan_folders: origin/${base} 의 계획 폴더를 읽지 못했다\n`)
+    return 2
+  }
+  const existing = new Set(listed ? listed.stdout.split('\0') : [])
+  const left = candidates.filter((dir) => !existing.has(dir))
+  if (left.length === 0) {
+    write(1, '계획 폴더 없음\n')
+    return 0
+  }
+  for (const dir of left) write(1, `${dir}: 계획 폴더는 PR 에 넣지 않는다\n`)
+  return 1
+}
+
+if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))
