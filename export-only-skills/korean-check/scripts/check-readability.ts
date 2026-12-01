@@ -94,7 +94,7 @@ function checkSymbols(path: string, n: number, line: string, found: Finding[], w
 }
 
 // HTML 주석 밖의 글자만 남긴다. 주석이 줄을 넘어가면 상태를 다음 줄로 넘긴다.
-// 주석 밖의 코드 스팬은 그대로 두고 그 안의 `<!--` 는 주석 시작으로 보지 않는다.
+// 주석 밖의 코드 스팬은 그대로 두고 그 안의 `<!--` 와 이스케이프한 `\<!--` 는 주석 시작으로 보지 않는다.
 // 주석 안의 백틱은 코드 스팬이 아니라서 그 안의 `-->` 도 주석 끝이다
 function outsideComments(line: string, state: { inComment: boolean }): string {
   let out = ''
@@ -113,6 +113,13 @@ function outsideComments(line: string, state: { inComment: boolean }): string {
     if (span && span.index < start) {
       out += rest.slice(0, span.index + span[0].length)
       rest = rest.slice(span.index + span[0].length)
+      continue
+    }
+    // `\<!--` 는 이스케이프한 글자라 화면에 보이는 본문이다. 앞의 역슬래시가 홀수 개일 때만 이스케이프다
+    const slashes = /\\*$/.exec(rest.slice(0, start))?.[0].length ?? 0
+    if (slashes % 2 === 1) {
+      out += rest.slice(0, start + 4)
+      rest = rest.slice(start + 4)
       continue
     }
     out += rest.slice(0, start)

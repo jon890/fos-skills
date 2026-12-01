@@ -175,6 +175,12 @@ describe('QUOTE, DOT', () => {
     const done = on('`<!--` 를 쓴다.\n본문 「설정」 이다.\n')
     assert.equal(done.stdout, `${done.path}:2  실패 [QUOTE] ${MSG.QUOTE}\n`)
   })
+  test('이스케이프한 주석 시작 표시는 본문이다', () => {
+    const done = read(['--text', '\\<!--\n본문 「설정」 설계·구현'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+    assertPassed('\\\\<!--\n「안내」 설계·구현\n-->\n본문이다.\n')
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')
