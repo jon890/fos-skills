@@ -100,6 +100,9 @@ function checkSymbols(path: string, n: number, line: string, found: Finding[], w
 const SPAN_RUN = new RegExp(CODE_SPAN.source)
 const LINK_ONE = new RegExp(MD_LINK.source)
 const BACKTICKS = /(?<!`)`+(?!`)/
+// 한 줄 안에서 닫힌 대괄호 묶음. 참조형 링크의 글과 식별자 안의 `<!--` 는 주석이 아니다.
+// 링크가 아닌 대괄호라도 주석으로 보지 않으면 그 글자를 더 검사하는 쪽으로 틀린다
+const BRACKET = /(?<!(?<!\\)\\(?:\\\\)*)\[[^\]]*\]/
 // HTML 여는 태그. 따옴표로 감싼 속성 값 안의 `<!--` 는 주석이 아니다(CommonMark raw HTML)
 const HTML_TAG = /<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/
 // 코드 스팬이 넘지 못하는 줄. 빈 줄, 제목, 목록 항목, 표 행, 인용, 펜스는 새 블록이다
@@ -189,8 +192,9 @@ function outsideComments(lines: string[], index: number, state: ScanState): stri
     const comment = rest.indexOf('<!--')
     const link = LINK_ONE.exec(rest)
     const tag = HTML_TAG.exec(rest)
+    const bracket = BRACKET.exec(rest)
     const tick = BACKTICKS.exec(rest)
-    const first = Math.min(comment < 0 ? Infinity : comment, link?.index ?? Infinity, tag?.index ?? Infinity, tick?.index ?? Infinity)
+    const first = Math.min(comment < 0 ? Infinity : comment, link?.index ?? Infinity, tag?.index ?? Infinity, bracket?.index ?? Infinity, tick?.index ?? Infinity)
     if (first === Infinity) return out + rest
     if (tag && tag.index === first) {
       out += rest.slice(0, first + tag[0].length)
@@ -200,6 +204,11 @@ function outsideComments(lines: string[], index: number, state: ScanState): stri
     if (link && link.index === first) {
       out += rest.slice(0, first + link[0].length)
       rest = rest.slice(first + link[0].length)
+      continue
+    }
+    if (bracket && bracket.index === first) {
+      out += rest.slice(0, first + bracket[0].length)
+      rest = rest.slice(first + bracket[0].length)
       continue
     }
     if (tick && tick.index === first) {
