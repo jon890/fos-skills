@@ -226,6 +226,14 @@ test('이미 건 HEAD 와 리뷰 설정 없음은 auto 로 물을 때만 걸린�
   assert.deepEqual([attempted.kind, attempted.code, attempted.stage], ['attempted', 'attempted', 'merge'])
 })
 
+test('합치기 요청 한도로 보류한 HEAD 는 attempted 조건이 걸고 이미 건 HEAD 보다 먼저 낸다', () => {
+  const limited = judgeReadiness(snap(), loopPolicy, { ...loop, auto: { attempted: true, updateLimited: true } }).reasons[0]
+  assert.deepEqual([limited.kind, limited.code, limited.stage, limited.wait], ['attempted', 'update-limited', 'merge', 'base 합치기 요청 한도로 보류한 HEAD'])
+  assert.equal(firstWait(snap(), { ...loop, auto: { attempted: false, updateLimited: true } }), 'base 합치기 요청 한도로 보류한 HEAD')
+  assert.equal(firstWait(snap(), { ...loop, auto: { attempted: true, updateLimited: false } }), '이미 건 HEAD')
+  assert.deepEqual(texts(snap(), { scope: 'light' }, loopPolicy), [])
+})
+
 test('리뷰 설정 없음은 리뷰 설정이 있으면 걸리지 않고, 없으면 스레드와 PR 조회 앞에서 걸린다', () => {
   const review = { trustedBots: null, checks: ['Review'] } as unknown as ReadinessPolicy['review']
   const rollup = [{ name: 'Review', status: 'COMPLETED', conclusion: 'SUCCESS' }]
