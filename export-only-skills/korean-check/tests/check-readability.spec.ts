@@ -403,6 +403,11 @@ describe('QUOTE, DOT', () => {
     const after = read(['--text', '<span title="a\nb"> 「설정」'])
     assert.equal(after.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n`)
   })
+  test('자동 링크 안의 백틱은 본문의 백틱과 코드 스팬을 만들지 않는다', () => {
+    const done = read(['--text', '예시 <https://example.com/`> 본문 「설정」 설계·구현 `'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')

@@ -106,6 +106,7 @@ export const CODE_MARK = ' \0 '
 // 코드 스팬과 마크다운 링크 하나를 찾는다. 모양은 CODE_SPAN, MD_LINK 와 같다
 const SPAN_RUN = new RegExp(CODE_SPAN.source)
 const LINK_ONE = new RegExp(MD_LINK.source)
+const AUTOLINK_ONE = new RegExp(AUTOLINK.source, 'i')
 // 링크 글의 백틱이 모두 글 안에서 닫히는 코드 스팬이면 링크로 인정한다. 글 밖으로 이어지는 백틱이 있으면 코드 스팬이 먼저 묶일 수 있다
 const linkTextClosed = (m: RegExpExecArray) => !m[0].slice(0, m[0].indexOf('](')).replace(CODE_SPAN, ' ').includes('`')
 const BACKTICKS = /(?<!`)`+(?!`)/
@@ -252,7 +253,8 @@ function outsideComments(lines: string[], index: number, state: ScanState): stri
     const plain = (m: RegExpExecArray | null) => (m && !m[0].includes('`') ? m : null)
     const linkMatch = LINK_ONE.exec(rest)
     const link = linkMatch && linkTextClosed(linkMatch) ? linkMatch : null
-    const tag = HTML_TAG.exec(rest)
+    // 자동 링크(`<주소>`)도 태그처럼 통째로 자리 표시로 바꾼다. 주소 안의 백틱은 코드 구분자가 아니다
+    const tag = [HTML_TAG.exec(rest), AUTOLINK_ONE.exec(rest)].filter((m) => m !== null).sort((a, b) => a!.index - b!.index)[0] ?? null
     const bracket = plain(BRACKET.exec(rest))
     const tick = BACKTICKS.exec(rest)
     const first = Math.min(comment < 0 ? Infinity : comment, link?.index ?? Infinity, tag?.index ?? Infinity, bracket?.index ?? Infinity, tick?.index ?? Infinity)
@@ -366,7 +368,7 @@ function stripNoise(line: string, mark = ' '): string {
     const span = SPAN_RUN.exec(rest)
     const found = LINK_ONE.exec(rest)
     const link = found && linkTextClosed(found) ? found : null
-    const first = [span, link].filter((m) => m !== null).sort((a, b) => a!.index - b!.index)[0]
+    const first = [span, link, AUTOLINK_ONE.exec(rest)].filter((m) => m !== null).sort((a, b) => a!.index - b!.index)[0]
     if (!first) break
     out += rest.slice(0, first.index) + mark
     rest = rest.slice(first.index + first[0].length)
