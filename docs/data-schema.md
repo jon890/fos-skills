@@ -132,7 +132,7 @@ worker 가 `worker-ask` 로, 코디네이터가 사용자에게 묻는 결정 �
 | `migrations` | `watch` | 모듈 이름에서 저장소 루트 기준 추가 감시 폴더의 문자열 목록으로. 목록의 폴더는 비지 않은 문자열이다 | 빈 객체 | `dirs`에 자동으로 더해 자동 머지의 번호 충돌과 순서를 판정할 감시 전용 폴더다. 예를 들어 `src/main/java/db/migration`을 같은 모듈에 넣을 수 있다. `orch queue reserve --kind java` 는 이 폴더(여럿이면 `--dir` 로 고른 것)에 `V<버전>__<이름>.java` 경로를 예약한다. `watch`에만 있는 모듈은 `--kind java` 로만 번호를 받는다 |
 | `migrations` | `before` | 모듈 이름에서 셸 명령으로. `*` 는 나머지 모듈의 명령이고 `{module}` 을 모듈 이름으로 바꾼다 | 없음(머지 전 명령을 붙이지 않는다) | 마이그레이션이 든 PR 을 자동 머지할 때 붙일 머지 전 명령(DB 백업). 모듈이 여럿이면 ` && ` 로 잇는다. 이 키가 있는데 규칙이 없는 모듈의 PR 은 걸지 않는다. 명령은 `merge_queue.ts` 의 `PR:명령` 처럼 돈다 |
 | `migrations` | `blocked_after_sec` | 양수 | 3600 | 같은 모듈에 더 낮은 번호를 더한 열린 PR 이나 PR 이 없는 다른 브랜치의 예약(`state/migration-reservations.json`) 때문에 기다린 시간이 이 값을 넘으면 `MIGRATION-BLOCKED` 를 한 번 낸다 |
-| `adr` | `dirs` | 모듈 이름에서 저장소 루트 기준 ADR 폴더로. 폴더는 비지 않은 문자열이다 | 없음(ADR 번호를 예약하지 않는다) | `orch queue reserve --kind adr` 가 그 이름의 ADR 경로(`<번호>-<설명>.md`)를 만드는 폴더다. 폴더마다 번호가 따로다. 번호로 세는 파일 꼴과 자릿수는 `lib/reservations.ts` 머리 주석의 「ADR 번호」 가 소유한다. 자동 머지는 이 절을 읽지 않는다. 있으면 `spec-lint` 가 공통 지시서의 `adr` 표지를 요구한다 |
+| `adr` | `dirs` | 모듈 이름에서 저장소 루트 기준 ADR 폴더로. 폴더는 비지 않은 문자열이다 | 없음(ADR 번호를 예약하지 않는다) | `orch queue reserve --kind adr` 가 그 이름의 ADR 경로(예: `030-<설명>.md`, `ADR-B30-<설명>.md`)를 만드는 폴더다. 폴더마다 번호가 따로다. 번호로 세는 파일 꼴과 자릿수는 `lib/reservations.ts` 머리 주석의 「ADR 번호」 가 소유한다. 자동 머지는 이 절을 읽지 않는다. 있으면 `spec-lint` 가 공통 지시서의 `adr` 표지를 요구한다 |
 
 orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 `finish.complete_cmd`와 대응 명령줄 옵션 `--before`, `--verify-merged`,

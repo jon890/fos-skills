@@ -16,9 +16,10 @@
 //   lib/events.ts 의 acquireLock, ownsLock, releaseLock 으로 한다(wx 로 만들고 pid 를 적는다. 죽은 pid 는 reclaim 으로 회수한다).
 //   보장 범위도 그 파일의 「잠금」 과 같다.
 //
-// ADR 번호(adrOf): ADR 폴더 바로 아래의 `<숫자>-<설명>.md` 다. 하위 폴더의 파일과 INDEX.md 처럼 숫자로 시작하지 않는 파일은 세지 않는다.
-//   폴더마다 번호가 따로다. label 은 `ADR-` 뒤에 파일 이름의 숫자를 그대로 붙인다(`084-x.md` 는 `ADR-084`).
-//   새 번호의 자릿수는 그 폴더에서 센 번호 가운데 가장 긴 자릿수이고, 센 번호가 없으면 3 이다. 번호가 그보다 길면 그 길이를 쓴다.
+// ADR 번호(adrOf): ADR 폴더 바로 아래의 `084-x.md`, `ADR-084-x.md`, `ADR-B30-x.md` 같은 파일을 센다.
+//   폴더마다 번호가 따로다. label 은 파일의 번호(`084` 만 있으면 `ADR-084`)다.
+//   파일 이름의 접두사는 base 최고 ADR 을 따른다. base 에 ADR 이 없으면 열린 PR 과 다른 예약의 최고 번호를 따른다.
+//   새 번호는 접두사를 가리지 않고 모두 세며, 자릿수는 센 항목 중 같은 접두사의 가장 긴 자릿수를 따른다. 빈 폴더의 기본값은 001 이다.
 //
 // 판정:
 //   - nextVersion  그 모듈의 version[0] 최대값에 1 을 더한 [n] 과 V<n>. 없으면 [1], V1.
@@ -27,7 +28,7 @@
 //                  그 번호가 base 최고 이하가 됐거나 다른 브랜치의 열린 PR 이나 다른 예약과 같은 번호면 새로 정한다(renewed).
 //                  예약의 경로가 이번에 받은 폴더와 종류로 만든 경로와 다르면(SQL 로 받고 Java 로 다시 부름) 새로 정한다(renewed).
 //                  새로 정할 때는 base 최고, 열린 PR 이 더한 그 모듈 파일, 다시 정하는 예약을 뺀 남은 예약을 모두 센다.
-//                  같은 브랜치의 열린 PR 파일도 세되, 다시 정하는 예약과 같은 (모듈, 번호)인 파일 하나는 뺀다. 그 예약으로 만든 파일이다.
+//                  같은 브랜치의 열린 PR 파일도 세되, 다시 정하는 예약과 같은 (모듈, 번호)인 마이그레이션이나 같은 경로의 ADR 하나는 뺀다.
 //                  kind 가 adr 이면 label 과 경로를 위 「ADR 번호」 꼴로 만든다. 부르는 쪽은 ADR 예약 파일의 목록을 넘긴다
 //   - prune        gone 이 true 인 항목만 지운다. null(판정 못 함)과 false 는 남긴다. 지우면 그 번호가 다시 나가기 때문이다
 
@@ -36,7 +37,7 @@ import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { compareVersion } from './auto-merge.ts'
 import type { Migration } from './auto-merge.ts'
-import { adrDirs } from '../core/reservations.ts'
+import { adrDirs, adrFileNumber } from '../core/reservations.ts'
 import { makeParent, pathOf } from './paths.ts'
 
 export type Reservation = { module: string; version: number[]; label: string; branch: string; name: string; path: string; at: string }
@@ -122,7 +123,6 @@ export type MigrationKind = 'sql' | 'java'
 export type ReserveKind = MigrationKind | 'adr'
 
 const EXTENSIONS: Record<MigrationKind, string> = { sql: '.sql', java: '.java' }
-const ADR_FILE = /^(\d+)-[^/]+\.md$/
 const ADR_WIDTH = 3
 // Java 마이그레이션의 설명 조각. 파일 이름이 클래스 이름(V<버전>__<이름>)이라 ASCII Java 식별자만 받는다
 const JAVA_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -161,8 +161,8 @@ export function migrationName(name: string, kind: ReserveKind): string {
   return name
 }
 
-export function migrationPath(dir: string, label: string, name: string, kind: ReserveKind): string {
-  if (kind === 'adr') return `${dir}/${label.slice('ADR-'.length)}-${name}.md`
+export function migrationPath(dir: string, label: string, name: string, kind: ReserveKind, keepAdrPrefix = /^ADR-[A-Za-z]/.test(label)): string {
+  if (kind === 'adr') return `${dir}/${keepAdrPrefix ? label : label.slice('ADR-'.length)}-${name}.md`
   return `${dir}/${label}__${name}${EXTENSIONS[kind]}`
 }
 
@@ -172,17 +172,29 @@ export function adrOf(path: string, dirs: Record<string, string>): Migration | n
   const parent = slash < 0 ? '' : path.slice(0, slash)
   for (const [module, dir] of Object.entries(dirs)) {
     if (parent !== dir) continue
-    const m = ADR_FILE.exec(path.slice(slash + 1))
-    return m ? { module, version: [Number(m[1])], label: `ADR-${m[1]}`, path } : null
+    const number = adrFileNumber(path)
+    return number ? { module, version: [Number(number.digits)], label: `${number.prefix || 'ADR-'}${number.digits}`, path } : null
   }
   return null
 }
 
-// 센 ADR 가운데 가장 긴 번호 자릿수. 없으면 3 이다
-function adrWidth(module: string, taken: Migration[]): number {
-  let width = 0
-  for (const m of taken) if (m.module === module && m.label.startsWith('ADR-')) width = Math.max(width, m.label.length - 'ADR-'.length)
-  return width || ADR_WIDTH
+// 같은 번호의 이름이 여럿이면 경로 순서로 고른다. 열린 PR 조회 순서에 따라 접두사가 바뀌지 않는다
+function adrFormat(module: string, taken: Migration[], base: Migration | null, mine: Reservation | null): { prefix: string; width: number } {
+  const widths = new Map<string, number>()
+  let highest: Migration | null = null
+  for (const m of taken) {
+    if (m.module !== module) continue
+    const number = adrFileNumber(m.path)
+    if (!number) continue
+    widths.set(number.prefix, Math.max(widths.get(number.prefix) ?? 0, number.digits.length))
+    if (!highest || m.version[0] > highest.version[0] || (m.version[0] === highest.version[0] && m.path < highest.path)) highest = m
+  }
+  const source = base ?? highest
+  // 비어 있던 폴더에서도 접두사가 붙은 옛 예약을 다시 잡을 때는 그 형식을 이어 쓴다
+  const previous = mine ? adrFileNumber(mine.path) : null
+  const format = source ? adrFileNumber(source.path) : previous?.prefix ? previous : null
+  const prefix = format?.prefix ?? ''
+  return { prefix, width: widths.get(prefix) ?? format?.digits.length ?? ADR_WIDTH }
 }
 
 export { adrDirs }
@@ -203,7 +215,7 @@ export function choose(input: {
   branch: string
   again: boolean
   dir: string
-  // 기본 sql. java 면 name 을 대소문자 그대로 쓰고 .java 경로를, adr 이면 `<번호>-<adrSlug>.md` 경로를 낸다
+  // 기본 sql. java 면 name 을 대소문자 그대로 쓰고 .java 경로를, adr 이면 폴더의 ADR 형식에 맞춘 경로를 낸다
   kind?: ReserveKind
   at: string
   baseMax: Migration | null
@@ -219,7 +231,8 @@ export function choose(input: {
 
   if (mine && !input.again) {
     const stale = base !== null && compareVersion(mine.version, base.version) <= 0
-    const moved = mine.path !== migrationPath(input.dir, mine.label, name, kind)
+    const keepAdrPrefix = kind === 'adr' ? Boolean(adrFileNumber(mine.path)?.prefix) : undefined
+    const moved = mine.path !== migrationPath(input.dir, mine.label, name, kind, keepAdrPrefix)
     const clash =
       open.some((o) => o.branch !== branch && o.migrations.some((m) => same(m, mine))) || rest.some((r) => same(r, mine))
     if (!stale && !clash && !moved) return { reservation: mine, reused: true, renewed: false, list: reservations }
@@ -229,7 +242,7 @@ export function choose(input: {
   let skippedOwn = false
   for (const o of open) {
     for (const m of o.migrations) {
-      if (!skippedOwn && mine && o.branch === branch && same(m, mine)) {
+      if (!skippedOwn && mine && o.branch === branch && (kind === 'adr' ? m.path === mine.path : same(m, mine))) {
         skippedOwn = true
         continue
       }
@@ -238,14 +251,15 @@ export function choose(input: {
   }
   taken.push(...rest)
   const next = nextVersion(module, taken)
-  const label = kind === 'adr' ? `ADR-${String(next.version[0]).padStart(adrWidth(module, taken), '0')}` : next.label
+  const format = kind === 'adr' ? adrFormat(module, taken, base, mine) : null
+  const label = format ? `${format.prefix || 'ADR-'}${String(next.version[0]).padStart(format.width, '0')}` : next.label
   const reservation: Reservation = {
     module,
     version: next.version,
     label,
     branch,
     name,
-    path: migrationPath(input.dir, label, name, kind),
+    path: migrationPath(input.dir, label, name, kind, Boolean(format?.prefix)),
     at: input.at,
   }
   return { reservation, reused: false, renewed: mine !== null && !input.again, list: [...rest, reservation] }

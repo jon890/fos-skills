@@ -14,7 +14,7 @@
 //               ADR 은 하이픈으로 이은 조각(lib/reservations.ts 의 adrSlug)으로 바꿔 비면 사용법 오류다
 //     --kind    sql(기본), java, adr. sql 은 migrations.dirs 의 폴더에 `V<버전>__<slug>.sql` 을,
 //               java 는 그 모듈의 migrations.watch 폴더에 `V<버전>__<이름>.java` 를 낸다. Flyway Java 마이그레이션은 클래스 이름이 파일 이름이다.
-//               adr 은 adr.dirs 의 폴더에 `<번호>-<adrSlug>.md` 를 내고 label 은 `ADR-<번호>` 다. 번호 꼴은 lib/reservations.ts 의 「ADR 번호」 가 소유한다
+//               adr 은 adr.dirs 폴더의 파일 이름 형식을 따른다. 번호 꼴은 lib/reservations.ts 의 「ADR 번호」 가 소유한다
 //     --dir     --kind java 에서 그 모듈의 migrations.watch 폴더가 여럿일 때 고른다. 하나면 생략한다.
 //               목록에 없는 폴더, 여럿인데 생략, --kind sql 과 함께 주면 사용법 오류다
 //     --branch  예약할 브랜치. 기본은 작업 디렉터리의 `git branch --show-current` 다. worker 는 자기 worktree 에서 부른다. 비면 사용법 오류다
@@ -72,7 +72,7 @@
 // 출력(stdout):
 //     RENAMED <옛 경로> <새 경로>           --rename 이 파일 이름을 바꿨다. RESERVED 줄 바로 뒤에 낸다. 경로는 저장소 루트 기준이다
 //     RENAME-NONE <사유>                    --rename 이 바꿀 파일을 정하지 못했거나 바꾸면 안 된다(옛 예약이나 파일이 없음, 다른 저장소나 브랜치, 기준 브랜치에 이미 있음, 새 이름이 이미 있음). 아무것도 바꾸지 않았다. 종료 코드는 0 이다
-//     PRUNED <module> <label> <branch>      정리로 지운 항목마다. 아래 끝 줄보다 앞에 낸다. ADR 예약이면 label 이 `ADR-<번호>` 다
+//     PRUNED <module> <label> <branch>      정리로 지운 항목마다. 아래 끝 줄보다 앞에 낸다
 //     RESERVED <module> <label> <path>      예약했다. path 는 저장소 루트 기준이다. 다시 준 예약이면 끝에 ` reused`,
 //                                           번호가 무효가 되어 새로 정했으면 ` renewed` 를 붙인다. --again 은 붙이지 않는다
 //     PRUNED-INVALID <건너뛴 수>            --prune 이 형식이 틀린 예약을 파일에서 뺐다. 수는 두 파일의 합이다. PRUNE-DONE 바로 앞에 낸다.
@@ -261,8 +261,9 @@ function escapeRegExp(text: string): string {
 // --rename. 새 번호의 파일 이름이 되도록 이 브랜치가 만든 옛 번호 파일을 바꾼다. 예약 파일은 건드리지 않는다.
 // 바꿀 파일은 --again 이 버린 옛 예약의 경로 하나뿐이다. 설명이 같은 다른 파일을 찾아 바꾸지 않는다.
 // 부른 디렉터리가 --repo 와 같은 저장소의 예약 브랜치 워크트리가 아니거나, 그 파일이 기준 브랜치에 이미 있으면 바꾸지 않는다(이미 나간 마이그레이션이다)
-function renameForReservation(repo: string, target: Target, reservation: Reservation, oldPath: string | null): string[] {
-  if (!oldPath) return ['RENAME-NONE 이 브랜치의 옛 예약이 없어 바꿀 파일을 정하지 못했다']
+function renameForReservation(repo: string, target: Target, reservation: Reservation, previous: Reservation | null): string[] {
+  if (!previous) return ['RENAME-NONE 이 브랜치의 옛 예약이 없어 바꿀 파일을 정하지 못했다']
+  const oldPath = previous.path
   const top = git(process.cwd(), ['rev-parse', '--show-toplevel'])
   if (top.code !== 0) return ['RENAME-NONE 부른 디렉터리가 git 작업 트리가 아니다']
   const root = top.stdout.trim()
@@ -281,13 +282,14 @@ function renameForReservation(repo: string, target: Target, reservation: Reserva
   const base = (path: string) => path.slice(path.lastIndexOf('/') + 1)
   if (target.kind !== 'sql') {
     const adr = target.kind === 'adr'
-    const oldPart = adr ? `ADR-${base(oldPath).split('-')[0]}` : base(oldPath).split('__')[0]
-    const [pattern, text] = adr
-      ? [new RegExp(`\\b${escapeRegExp(oldPart)}\\b`, 'g'), reservation.label]
-      : [new RegExp(`\\b${escapeRegExp(oldPart)}__${escapeRegExp(reservation.name)}\\b`, 'g'), `${reservation.label}__${reservation.name}`]
-    const body = readFileSync(to, 'utf8')
-    const fixed = body.replace(pattern, text)
-    if (fixed !== body) writeFileSync(to, fixed, 'utf8')
+    const oldPart = adr ? previous.label : `${base(oldPath).split('__')[0]}__${reservation.name}`
+    const newPart = adr ? reservation.label : `${reservation.label}__${reservation.name}`
+    if (oldPart !== newPart) {
+      const pattern = new RegExp(`\\b${escapeRegExp(oldPart)}\\b`, 'g')
+      const body = readFileSync(to, 'utf8')
+      const fixed = body.replace(pattern, newPart)
+      if (fixed !== body) writeFileSync(to, fixed, 'utf8')
+    }
   }
   return [`RENAMED ${oldPath} ${reservation.path}`]
 }
@@ -448,7 +450,7 @@ async function main(argv: string[]): Promise<number> {
     const removedAll: Reservation[] = []
     let invalid = 0
     let chosen: ReturnType<typeof choose> | null = null
-    let oldPath: string | null = null
+    let previous: Reservation | null = null
     for (const store of stores) {
       let current
       try {
@@ -471,7 +473,7 @@ async function main(argv: string[]): Promise<number> {
       if (target && lookup?.ok) {
         // --rename 이 바꿀 파일. --again 이 버리는 이 브랜치의 옛 예약 경로다
         const own = migrationName(target.name, target.kind)
-        oldPath = current.list.find((r) => r.branch === target.branch && r.module === target.module && r.name === own)?.path ?? null
+        previous = current.list.find((r) => r.branch === target.branch && r.module === target.module && r.name === own) ?? null
         picked = choose({
           module: target.module,
           name: target.name,
@@ -514,7 +516,7 @@ async function main(argv: string[]): Promise<number> {
     const { reservation } = chosen
     const suffix = chosen.reused ? ' reused' : chosen.renewed ? ' renewed' : ''
     say(`RESERVED ${reservation.module} ${reservation.label} ${reservation.path}${suffix}`)
-    if (target?.rename) for (const line of renameForReservation(repo, target, reservation, oldPath)) say(line)
+    if (target?.rename) for (const line of renameForReservation(repo, target, reservation, previous)) say(line)
     return 0
   } finally {
     // 5. 예외가 나도 내 잠금은 푼다
