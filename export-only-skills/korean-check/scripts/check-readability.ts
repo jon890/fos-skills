@@ -195,7 +195,9 @@ function linkRefs(lines: string[]): { refs: Set<string>; defs: Set<number>; raws
         return skip()
       }
     }
-    const opens = index === 0 || !pyStrip(lines[index - 1]) || defs.has(index - 1)
+    // 앞 줄이 끝난 블록(ATX 제목, 펜스 닫기, Setext 밑줄과 구분선)이어도 정의를 열 수 있다. 진행 중인 문단 뒤는 열 수 없다
+    const prev = index > 0 ? lines[index - 1] : ''
+    const opens = index === 0 || !pyStrip(prev) || defs.has(index - 1) || HEADING.test(prev) || pyStrip(prev).startsWith('```') || /^\s*(?:=+|-{2,}|\*{3,}|_{3,})\s*$/.test(prev)
     if (opens && isRefDef(raw, state)) {
       // 공백뿐인 이름은 정의가 아니다
       const label = refLabel(REF_DEF.exec(raw)![1])

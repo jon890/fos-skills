@@ -416,6 +416,10 @@ describe('QUOTE, DOT', () => {
   test('링크 글의 짝 없는 백틱은 일반 문자라 링크를 그대로 지운다', () => {
     assert.equal(read(['--text', '[명령 ` 사용법 — 안내 「설정」](https://example.com)']).code, 0)
   })
+  test('제목 바로 뒤의 정의 줄은 참조 정의다', () => {
+    assert.equal(read(['--text', '# 안내\n[guide]: https://example.com\n\n[「설정」 설계·구현][guide]']).code, 0)
+    assert.equal(read(['--text', '[「설정」] 를 본다.\n\n일반 본문이다.\n[「설정」]: https://example.com']).code, 1)
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')
