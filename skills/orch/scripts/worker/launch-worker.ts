@@ -40,7 +40,7 @@
 //     0-1. 최종 모델과 effort 를 검사한다. relaunch-worker 는 abandon 전에 launch-worker --preflight 를 불러 같은 검사를 한다.
 //     0-2. --agent claude 면 지금 선택된 Orca 의 Claude 프로필에 plugins 링크와 settings.json 이 있는지 본다(lib/claude-profile.ts).
 //        선택된 프로필에 빠진 것이 있으면 link-claude-profile.ts 로 맞추는 명령을 내고 1 로 멈춘다.
-//        로컬에서 띄울 때 설치 기록도 확인한다. 대체 경로가 있는 항목은 경고하고, 찾을 수 없는 항목이 있으면 1 로 멈춘다.
+//        로컬에서 띄울 때 전역과 대상 저장소·워크트리의 설치 기록을 확인한다. 대체 경로가 있으면 경고하고, 없으면 1 로 멈춘다.
 //     0-3. 새 터미널이고(--terminal 이 없고) claude 가 아닌 에이전트면 worker 의 셸이 PATH 로 orch 실행기를 찾는지 본다(lib/worker-path.ts). 못 찾으면 고칠 명령을 내고 1 이다.
 //        공통 지시서가 `orch …` 로만 부르고 Orca 의 worker-start 가 터미널 환경을 받지 않아서, 띄우는 쪽이 PATH 를 넣을 수 없다. 워크트리를 만들기 전에 멈춘다.
 //        원격 환경 옵션(--on, --environment, --pairing-code)이 있으면 이 머신의 PATH 를 보지 않는다. 워크트리가 정해진 뒤 before-launch 이전에 같은 워크트리의 원격 터미널을
@@ -341,7 +341,7 @@ function startError(text: string): string {
 
 // WORKER_ARGS 에서 옵션의 값. 없거나 값이 빠졌으면 null.
 // 새 터미널의 실행 환경을 확인한다. 원격 PATH 는 워크트리를 고른 뒤 remoteOrchProbe 에서 본다.
-function launchEnvironmentReady(passthru: string[], remote: ReturnType<typeof remoteSelectorOf>): boolean {
+function launchEnvironmentReady(passthru: string[], remote: ReturnType<typeof remoteSelectorOf>, projectDirs: string[]): boolean {
   if (passthru.includes('--terminal')) return true
   if (passValue(passthru, '--agent') === 'claude') {
     const root = profilesRoot()
@@ -353,7 +353,7 @@ function launchEnvironmentReady(passthru: string[], remote: ReturnType<typeof re
     }
     if (remote && !(remote.option === '--environment' && remote.args[1] === 'local')) return true
     const configDir = profile ? homeOf(root, profile.id) : process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
-    const install = checkInstallPaths(configDir)
+    const install = checkInstallPaths(configDir, projectDirs)
     if (install.lines.length > 0) {
       err(install.blocked ? '거부: Claude 플러그인 설치 경로를 찾지 못했다. 아래 안내에 따라 고친 뒤 다시 띄운다' : '경고: Claude 플러그인의 기록이 옛 경로를 가리킨다')
       for (const line of install.lines) err(line)
@@ -954,7 +954,8 @@ async function executeMain(argv: string[], execute: typeof runAsync): Promise<nu
   // 이미 거부할 상황이면 계정 전환 때문에 이전 한도를 읽은 것인지 바로 확인한다.
   if (decided.reject && !decided.accountsChanged()) return reportDecision()!
   const remoteSelector = remoteSelectorOf(passthru)
-  if (!decided.reject && !launchEnvironmentReady(passthru, remoteSelector)) {
+  const projectDirs = a.worktree ? [retryRepo, a.worktree.replace(/^path:/, '')] : [retryRepo]
+  if (!decided.reject && !launchEnvironmentReady(passthru, remoteSelector, projectDirs)) {
     reportDecision()
     return 1
   }
@@ -992,7 +993,7 @@ async function executeMain(argv: string[], execute: typeof runAsync): Promise<nu
   const decisionStop = reportDecision()
   if (decisionStop !== null) return decisionStop
   const { limitOverride, alternation, generation } = decided
-  if (decided !== firstDecision && !launchEnvironmentReady(passthru, remoteSelector)) return 1
+  if (decided !== firstDecision && !launchEnvironmentReady(passthru, remoteSelector, projectDirs)) return 1
   const checkPath = !passthru.includes('--terminal') && passValue(passthru, '--agent') !== 'claude'
   // --preflight 는 0~1-1 의 거부만 보고 끝낸다. 지시서, 워크트리, Orca 를 바꾸지 않는다(relaunch-worker 가 옛 worker 를 abandon 하기 전에 부른다)
   if (a.preflight) {

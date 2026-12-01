@@ -102,7 +102,8 @@ export function selectBundle(configDir: string, own: string): Selected | SelectE
 }
 
 // doctor 와 worker 가 같은 기록을 확인해 끊긴 경로와 복구 방법을 안내한다.
-export function checkInstallPaths(configDir: string): { lines: string[]; blocked: boolean } {
+export function checkInstallPaths(configDir: string, projectDirs?: string[]): { lines: string[]; blocked: boolean } {
+  const projects = projectDirs && new Set(projectDirs.map(canonical))
   const lines: string[] = []
   let blocked = false
   for (const [name, entries] of Object.entries(readInstallRecords(configDir))) {
@@ -111,6 +112,9 @@ export function checkInstallPaths(configDir: string): { lines: string[]; blocked
       const target = entry?.installPath
       if (typeof target !== 'string' || !target || existsSync(target)) continue
       const scope = typeof entry.scope === 'string' ? entry.scope : '-'
+      const scoped = scope === 'project' || scope === 'local'
+      const project = typeof entry.projectPath === 'string' && entry.projectPath
+      if (projects && scoped && (!project || !projects.has(canonical(project)))) continue
       lines.push(`PLUGIN-PATH-MISSING ${name} ${scope} ${target}`)
       const [current, shared] = installPathAlternatives(configDir, target)
       if (current && isDir(current)) {
@@ -123,8 +127,8 @@ export function checkInstallPaths(configDir: string): { lines: string[]; blocked
           const claude = `CLAUDE_CONFIG_DIR=${shQuote(configDir)} claude plugin`
           const args = `--scope ${scope} -- ${shQuote(name)}`
           const reinstall = `${claude} uninstall --keep-data ${args} && ${claude} install ${args}`
-          if (scope !== 'user' && typeof entry.projectPath === 'string' && entry.projectPath) {
-            lines.push(`  다시 설치: (cd -- ${shQuote(entry.projectPath)} && ${reinstall})`)
+          if (scoped && project) {
+            lines.push(`  다시 설치: (cd -- ${shQuote(project)} && ${reinstall})`)
           } else {
             const location = scope === 'user' ? '' : '해당 프로젝트 폴더에서 '
             lines.push(`  다시 설치: ${location}${reinstall}`)

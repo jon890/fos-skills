@@ -2636,6 +2636,32 @@ describe('claude 프로필 준비 판정', () => {
     })
   }
 
+  test('다른 저장소의 project·local 설치 기록이 끊겨도 worker 를 띄운다', () => {
+    const home = profiles(true)
+    const projectPath = `${worktree}-other`
+    const installPath = join(tmp, 'old', 'plugins', 'cache', 'gone')
+    const plugins = { 'gone@test': ['project', 'local'].map((scope) => ({ scope, projectPath, installPath })) }
+    writeFileSync(join(home, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins }))
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--worktree', worktree, '--', ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stdout, /LAUNCHED ctx_1/)
+    assert.doesNotMatch(r.stderr, /PLUGIN-PATH-MISSING/)
+  })
+
+  test('대상 워크트리의 local 설치 기록이 끊기면 복구 명령을 내고 멈춘다', () => {
+    const home = profiles(true)
+    const installPath = join(tmp, 'old', 'plugins', 'cache', 'gone')
+    const plugins = { 'gone@test': [{ scope: 'local', projectPath: worktree, installPath }] }
+    writeFileSync(join(home, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins }))
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--worktree', `path:${worktree}`, '--', ...CLAUDE])
+    assert.equal(r.code, 1, both(r))
+    assert.ok(r.stderr.includes(`PLUGIN-PATH-MISSING gone@test local ${installPath}`), r.stderr)
+    assert.ok(r.stderr.includes(`(cd -- ${worktree} && CLAUDE_CONFIG_DIR=${home} claude plugin`), r.stderr)
+    assert.deepEqual(lines('orca orchestration worker-start'), [])
+  })
+
   test('codex 는 Claude 프로필을 보지 않는다', () => {
     profiles(false)
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
