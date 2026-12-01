@@ -311,6 +311,13 @@ describe('QUOTE, DOT', () => {
     assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
     assertPassed('[「설정」 \\] 설계·구현](https://example.com) 를 본다.\n')
   })
+  test('주소와 제목 문법이 아닌 괄호는 링크로 지우지 않는다', () => {
+    const done = read(['--text', '[「설정」 설계·구현](참고 자료)'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+    for (const link of ['[「설정」](https://example.com)', '[「설정」](<a b.md> "제목")', '[「설정」](docs/a.md (설명))', '[「설정」]()'])
+      assert.equal(read(['--text', `${link} 를 본다.`]).code, 0, link)
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')
