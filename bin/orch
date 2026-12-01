@@ -57,6 +57,15 @@ function entryOf(bundle) {
   return path.join(bundle, 'skills', 'orch', 'bin', 'orch.ts')
 }
 
+function installPathAlternatives(configDir, installPath) {
+  const marker = `${path.sep}plugins${path.sep}`
+  const at = installPath.indexOf(marker)
+  if (at < 0) return []
+  const tail = installPath.slice(at + marker.length)
+  if (!tail || tail.split(path.sep).includes('..')) return []
+  return [path.join(configDir, 'plugins', tail), path.join(os.homedir(), '.claude', 'plugins', tail)]
+}
+
 function rows(configDir) {
   let entries
   try {
@@ -74,8 +83,12 @@ function selectBundle(configDir, own) {
   const users = all.filter((e) => e.scope === 'user')
   const record = path.join(configDir, 'plugins', 'installed_plugins.json')
   if (users.length > 0) {
-    const found = users.find((e) => isDir(scriptsDirOf(e.installPath)))
-    if (found) return { bundle: found.installPath }
+    for (const { installPath } of users) {
+      if (isDir(scriptsDirOf(installPath))) return { bundle: installPath }
+      if (fs.existsSync(installPath)) continue
+      const moved = installPathAlternatives(configDir, installPath).find((candidate) => isDir(scriptsDirOf(candidate)))
+      if (moved) return { bundle: moved }
+    }
     const first = users[0].installPath
     const old = isDir(path.join(first, 'orch', 'scripts')) ? ' 옛 배치(orch/scripts)의 번들이다.' : ''
     return {

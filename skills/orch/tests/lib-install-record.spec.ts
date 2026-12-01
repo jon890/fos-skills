@@ -17,7 +17,13 @@ afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
 describe('selectBundle 사례 표', () => {
   for (const c of CASES) {
-    test(c.name, () => {
+    test(c.name, (t) => {
+      const home = process.env.HOME
+      process.env.HOME = join(tmp, 'nohome')
+      t.after(() => {
+        if (home === undefined) delete process.env.HOME
+        else process.env.HOME = home
+      })
       const { config, path } = layout(tmp, c)
       const got = selectBundle(config, path('own'))
       if ('error' in c.expect) {
