@@ -116,7 +116,8 @@ function linkTextClosed(m: RegExpExecArray, text: string): boolean {
 
 // part 안에서 닫히지 않은 백틱 묶음이 뒤따르는 글자 after 에서 같은 길이로 닫히는지 본다
 function spanCrosses(part: string, after: string): boolean {
-  for (const run of part.replace(CODE_SPAN, ' ').match(/`+/g) ?? []) if (new RegExp(`(?<!\`)${run}(?!\`)`).test(after)) return true
+  // 이스케이프한 백틱은 코드 스팬을 열지 못하므로 세지 않는다(CODE_SPAN 과 같은 역슬래시 홀짝 판정)
+  for (const run of part.replace(CODE_SPAN, ' ').match(/(?<!`)(?<!(?<!\\)\\(?:\\\\)*)`+/g) ?? []) if (new RegExp(`(?<!\`)${run}(?!\`)`).test(after)) return true
   return false
 }
 const BACKTICKS = /(?<!`)`+(?!`)/

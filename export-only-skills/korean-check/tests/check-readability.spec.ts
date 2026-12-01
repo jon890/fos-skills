@@ -423,6 +423,9 @@ describe('QUOTE, DOT', () => {
   test('글 안에서 닫힌 코드 스팬을 품은 참조형 링크도 지운다', () => {
     assert.equal(read(['--text', '[「설정」 `코드` 설계·구현][guide]\n\n[guide]: https://example.com']).code, 0)
   })
+  test('링크 글의 이스케이프한 백틱은 링크 경계 판정에서 세지 않는다', () => {
+    assert.equal(read(['--text', '[명령 \\` 사용법 — 안내](https://example.com) 본문 `']).code, 0)
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')
