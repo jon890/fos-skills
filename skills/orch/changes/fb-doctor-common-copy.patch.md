@@ -1,1 +1,2 @@
-- `orch doctor` 가 저장소 공통 지시서 사본(`specs/spec-common.md`)에 남은 `gh pr create --draft` 를 `DRAFT-CI-RETIRED` 로 알린다. 오버레이와 사본에 남은 옛 `orch() {` 함수 정의와 `$TMPDIR` 에 PR 본문을 두라는 줄은 `RETIRED-TEXT` 로 알린다. 두 경고 모두 줄 번호 다음 줄에 고칠 것을 붙이고 종료 코드를 바꾸지 않는다.
+- `orch doctor` 가 공통 지시서 사본(`specs/spec-common.md`)에 남은 `gh pr create --draft` 를 `DRAFT-CI-RETIRED` 로 알리고 다음 줄에 고칠 것을 붙인다.
+- 오버레이와 사본에 남은 옛 `orch() {` 함수 정의와 `$TMPDIR` 에 PR 본문을 두라는 줄은 `RETIRED-TEXT` 로 알린다. 종료 코드는 바꾸지 않는다.
