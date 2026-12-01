@@ -185,6 +185,28 @@ test('사용자 날짜 뒤 괄호 설명은 스펙과 설계에서 받고 미확
   assert.equal(check(feature(annotated.replace('| 소유자만 |', '| 미정 |')), SPEC).code, 1)
 })
 
+test('확인 뒤 결정을 고치며 날짜를 둘 이상 적은 누가 칸과 확인 줄은 고칠 꼴을 알려 준다', () => {
+  const decider = check(feature(VALID.replace('사용자 2026-11-02', '사용자 2026-11-29, 사용자가 뺌 2026-11-30')), SPEC)
+  assert.equal(decider.code, 1)
+  assert.ok(lines(decider).some((line) => line.includes('예: 사용자 2026-12-01') && line.includes('마지막 결정자 하나만 두고 이전 결정은 답이나 근거 칸으로 옮긴다')), decider.stdout)
+  // 날짜가 하나뿐인 틀린 꼴에는 예시만 붙인다
+  const single = check(feature(VALID.replace('사용자 2026-11-02', '사용자 2026-11-02 확정')), SPEC)
+  assert.ok(lines(single).some((line) => line.includes('예: 사용자 2026-12-01') && !line.includes('마지막 결정자')), single.stdout)
+
+  const confirmed = check(feature(VALID.replace('확인: 2026-11-02', '확인: 2026-11-30, 결정 고침 2026-12-01')), SPEC)
+  assert.equal(confirmed.code, 1)
+  const problem = lines(confirmed).filter((line) => line.includes('확인'))
+  assert.ok(problem.some((line) => line.includes('예: 확인: 2026-12-01') && line.includes('마지막으로 확인받은 날짜 하나만')), confirmed.stdout)
+  assert.ok(!problem.some((line) => line.includes('확인 줄(제목 아래')), confirmed.stdout)
+  // 고친 꼴은 통과한다
+  assert.equal(check(feature(VALID.replace('확인: 2026-11-02', '확인: 2026-12-01')), SPEC).code, 0)
+})
+
+test('잘못 적힌 확인 줄 뒤에 올바른 확인 줄이 있으면 통과한다', () => {
+  const repo = feature(VALID.replace('확인: 2026-11-02', '확인: 날짜 미정\n확인: 2026-11-02'))
+  assert.equal(check(repo, SPEC).code, 0)
+})
+
 test('계획 커밋 문서로 끝난 요구사항은 문서 경로로 연결하고 다른 요구사항은 phase 에 배정한다', () => {
   const repo = feature()
   repo.file('docs/adr/choice.md', '# 결정\n기존 구조를 유지한다.\n')

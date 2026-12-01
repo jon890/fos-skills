@@ -150,7 +150,7 @@ function checkDecisions(body: string): string[] {
     const [, title, answer, decider, reason] = cells
     if (!title) problems.push(`${did}: 무엇을 정했는지 결정 칸이 비었다`)
     if (OPEN_ANSWERS.has(answer.toLowerCase())) problems.push(`${did}: 답이 닫히지 않았다(${answer || '빈칸'}). 사용자에게 묻거나 근거를 남겨 정한다`)
-    if (!DECIDER.test(decider)) problems.push(`${did}: 누가 칸은 「사용자 YYYY-MM-DD」, 「작성자」, 「작성자(위임)」 중 하나다(지금 ${decider || '빈칸'})`)
+    if (!DECIDER.test(decider)) problems.push(`${did}: 누가 칸은 「사용자 YYYY-MM-DD」, 「작성자」, 「작성자(위임)」 중 하나다(지금 ${decider || '빈칸'}). 예: 사용자 2026-12-01${manyDates(decider) ? '. 날짜가 둘 이상이다. 마지막 결정자 하나만 두고 이전 결정은 답이나 근거 칸으로 옮긴다' : ''}`)
     const explanation = /\(([^()]*)\)$/.exec(decider)?.[1] ?? ''
     if (/대기|미정|tbd/i.test(explanation)) problems.push(`${did}: 누가 칸의 괄호 설명에 미확정 상태가 있다(${explanation}). 결정을 확정한 뒤 기록한다`)
     if (!reason) problems.push(`${did}: 근거 칸이 비었다`)
@@ -168,13 +168,25 @@ function validDate(text: string): boolean {
   return d <= days[m - 1]
 }
 
+// 확인 뒤 결정을 고치며 옛 날짜를 남긴 칸(「사용자 2026-11-29, 사용자가 뺌 2026-11-30」)을 알아본다
+function manyDates(text: string): boolean {
+  return (text.match(/\p{Nd}{4}-\p{Nd}{2}-\p{Nd}{2}/gu) ?? []).length > 1
+}
+
 function checkConfirmed(head: string): string[] {
+  let malformed = ''
   for (const line of splitLines(head)) {
-    const match = CONFIRMED.exec(pyStrip(line))
+    const text = pyStrip(line)
+    const match = CONFIRMED.exec(text)
     if (match) {
       if (!validDate(match[1])) return [`확인 줄의 날짜가 올바르지 않다: ${match[1]}`]
       return []
     }
+    if (!malformed && text.startsWith('확인:')) malformed = text
+  }
+  if (malformed) {
+    const revised = manyDates(malformed) ? '. 날짜가 둘 이상이다. 마지막으로 확인받은 날짜 하나만 두고, 고친 날짜와 내용은 바뀐 결정 행의 누가 칸과 근거 칸에 적는다' : ''
+    return [`확인 줄은 「확인: YYYY-MM-DD」 날짜 하나만 둔다(지금 ${malformed}). 예: 확인: 2026-12-01${revised}`]
   }
   return ['사용자 확인 줄(제목 아래 「확인: YYYY-MM-DD」)이 없다. 사용자가 스펙을 확인하기 전에는 계획을 만들지 않는다']
 }
