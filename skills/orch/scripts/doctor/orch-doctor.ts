@@ -61,6 +61,12 @@
 //     공개 여부는 머지 관문과 같은 조회와 기억(lib/gh.ts 의 ghRepoVisibility)을 쓴다. 목록이 있으면 조회하지 않는다.
 //     읽지 못했거나 비공개면 내지 않는다. 알림일 뿐이라 검사처럼 공개로 보지 않는다. 경고라 종료 코드를 바꾸지 않는다.
 //
+// 멈춘 큐 판정(늘 본다):
+//     --repo 의 도는 머지 큐(명령줄에 `merge_queue.` 가 든 프로세스)의 차례 기록마다 lib/queue-turn.ts 머리 주석의 「멈춘 큐 판정」 을 한다.
+//     상주 루프의 QUEUE-STUCK 알림과 같은 판정이다. MERGED 조회는 `gh pr view <PR> --json state` 이고, 읽지 못하면 머지되지 않은 것으로 본다.
+//     멈췄으면 QUEUE-STUCK 줄, 다음 줄에 멈추는 명령(`orch queue stop`), 그 뒤 `  안내:` 줄로 큐 프로세스와 자손의 ps 줄을 낸다.
+//     ps 를 읽지 못하면 판정하지 않는다. 경고라 종료 코드를 바꾸지 않는다.
+//
 // 개선 후보 판정(늘 본다):
 //     --repo 의 <orch 루트>/feedback/(lib/paths.ts 의 feedback) 바로 아래 저장소 몫 후보·보류를 센다.
 //     fos-skills 에서는 Orca 등록 저장소의 core 몫 후보·보류와 옛 메모도 센다.
@@ -186,6 +192,7 @@
 //     FEEDBACK-OPEN <개수> <폴더>                 이 저장소 몫 또는 fos-skills 의 core 몫 개선 후보가 있다
 //     FEEDBACK-OPEN-DELEGATED <개수> reviewer=<담당>  위임된 스킬 개선 후보가 있다
 //     FEEDBACK-NOTICE <제목>: <결과>             받은 반영·기각 결과. 출력 뒤 휴지통으로 옮긴다
+//     QUEUE-STUCK pid <pid> #<PR> <단계> <분>분째 그대로다  머지 큐가 멈춘 것 같다(위 「멈춘 큐 판정」). 다음 줄에 멈추는 명령이 온다
 //     STUDY-OPEN <개수> <폴더>                    글을 쓰지도 빼지도 않은 공부 후보가 있다(위 「공부 후보 판정」)
 //     ORCA-SHAPE worker-list <키,키>              worker-list 행에 orch 가 읽는 키가 없다(위 「Orca 형식 판정」). 다음 줄에 안내가 온다
 //     CLI-MISSING <경로>, CLI-STALE <경로>        ~/.local/bin/orch 가 없거나 낡았다(위 「orch 명령 판정」). 다음 줄에 고칠 명령이 온다
@@ -200,7 +207,7 @@
 // 짧은 출력(진입점의 orch doctor, lib/output.ts): 판정 줄과 그 뒤 들여 쓴 고칠 줄(고칠 명령, 새 꼴, 명령)만 낸다. `  안내:` 줄은 --full 이다.
 //
 // 종료 코드:
-//     0  STALE, MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, OLD-INBOX-FILTER, LEGACY-REVIEW-KEY, DRAFT-CI-RETIRED, PRIVATE-WORDS-MISSING, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, STUDY-OPEN, ORCA-SHAPE, CODEX-OUTDATED, CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER, HOOK-FAIL 줄은 있을 수 있다)
+//     0  STALE, MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, OLD-INBOX-FILTER, LEGACY-REVIEW-KEY, DRAFT-CI-RETIRED, PRIVATE-WORDS-MISSING, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, QUEUE-STUCK, STUDY-OPEN, ORCA-SHAPE, CODEX-OUTDATED, CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER, HOOK-FAIL 줄은 있을 수 있다)
 //     1  STALE, MISSING, UNANSWERED 나 INVALID-CONFIG 가 있다
 //     2  사용법 오류
 //
@@ -252,7 +259,10 @@ import { checkInstallPaths } from '../lib/install-record.ts'
 import { codexOutdatedLines } from './codex-version.ts'
 import type { Visibility } from '../lib/private-words.ts'
 import { privateWordsPath, readPrivateWords, repoVisibility } from '../lib/private-words.ts'
-import { ghRepoVisibility } from '../lib/gh.ts'
+import { ghJson, ghRepoVisibility } from '../lib/gh.ts'
+import { processes } from '../lib/queue-process.ts'
+import type { Proc } from '../lib/queue-process.ts'
+import { queueTree, readTurns, stuckLine, stuckTurn } from '../lib/queue-turn.ts'
 
 const USAGE =
   '사용법: orch-doctor.ts [--skill-dir DIR] [--remote URL] [--branch main] [--skip-version] [--run ID] [--skip-questions] [--repo DIR]'
@@ -593,6 +603,29 @@ function checkFeedback(repo: string, config: unknown): string[] {
     catch (error) { lines.push(`FEEDBACK-TRASH-FAIL ${candidate.file} ${(error as Error).message}`) }
   }
   return lines
+}
+
+// 머리 주석의 「멈춘 큐 판정」
+export function checkQueueStuck(
+  repo: string,
+  nowMs = Date.now(),
+  list: Proc[] | null = processes(),
+  isMerged = (pr: number) => {
+    const read = ghJson<{ state?: unknown }>(['pr', 'view', String(pr), '--json', 'state'], { cwd: repo })
+    return read.ok && read.data?.state === 'MERGED'
+  },
+): string[] {
+  if (!list) return []
+  const turns = readTurns(repo, (pid) => list.some((p) => p.pid === pid && p.command.includes('merge_queue.')))
+  return turns.flatMap((turn) => {
+    const stuck = stuckTurn(turn, nowMs, isMerged)
+    if (!stuck) return []
+    return [
+      `QUEUE-STUCK ${stuckLine(stuck)}`,
+      `  ${orchWord()} queue stop --repo ${shQuote(repo)} --pid ${turn.pid}`,
+      ...queueTree(turn.pid).map((row) => `  안내: ${row}`),
+    ]
+  })
 }
 
 function checkStudy(repo: string): string[] {
@@ -947,7 +980,7 @@ async function executeMain(argv: string[]): Promise<number> {
   const { lines: installLines } = checkInstallPaths(configDir)
   const { schema, problem: schemaProblem } = await loadSchema()
   const config = readConfigFile(repo)
-  const repoLines = [...(schemaProblem ? [`CLI-DEPS-MISSING ${schemaProblem}`] : []), ...checkRepo(repo, schema, config), ...shellSshAgentLines(), ...mainDoctorLines(repo), ...privateWordsLines(repo), ...checkFeedback(repo, config.value), ...checkStudy(repo), ...checkCalls(repo), ...fragmentDoctorLines(fragmentDir)]
+  const repoLines = [...(schemaProblem ? [`CLI-DEPS-MISSING ${schemaProblem}`] : []), ...checkRepo(repo, schema, config), ...shellSshAgentLines(), ...mainDoctorLines(repo), ...privateWordsLines(repo), ...checkFeedback(repo, config.value), ...checkQueueStuck(repo), ...checkStudy(repo), ...checkCalls(repo), ...fragmentDoctorLines(fragmentDir)]
   const hookDir = join(pathOf('hooks', repo))
   if (existsSync(hookDir)) {
     for (const name of readdirSync(hookDir)) {

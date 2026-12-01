@@ -628,6 +628,20 @@ describe('저장소 판정', () => {
     assert.match(r.stdout, /WAITER-LEFT 123/)
   })
 
+  test('한 단계에 오래 머문 머지 큐를 QUEUE-STUCK 과 멈추는 명령으로 알리고 종료 코드를 바꾸지 않는다', () => {
+    const since = new Date(Date.now() - 100 * 60_000).toISOString()
+    write(join(tmp, '.orch', 'state', 'queue-turn', '4242.json'), JSON.stringify({ pid: 4242, prs: [961], pr: 961, phase: '체크 대기', since, held: [] }))
+    // 도는 큐가 아닌 pid 의 기록은 보지 않는다
+    write(join(tmp, '.orch', 'state', 'queue-turn', '77.json'), JSON.stringify({ pid: 77, prs: [5], pr: 5, phase: '머지', since, held: [] }))
+    const ps = join(tmp, 'ps.txt')
+    write(ps, '4242 1 01:40:00 node /x/merge_queue.ts --repo /x\n4300 4242 01:30:00 git fetch origin\n77 1 01:00 node other.ts\n')
+    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_PS: ps } })
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.match(r.stdout, /^QUEUE-STUCK pid 4242 #961 체크 대기 100분째 그대로다$/m)
+    assert.match(r.stdout, /^  \S*orch\S* queue stop --repo \S+ --pid 4242$/m)
+    assert.doesNotMatch(r.stdout, /pid 77/)
+  })
+
   test('옛 문서의 다시 시도 핸들러는 코어 기본과 같다고 알린다', () => {
     write(join(tmp, '.orch', 'hooks', 'worker-stalled.ts'), "const file = join(process.env.ORCH_DIR, 'state', 'stall-retries.json')")
     const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
