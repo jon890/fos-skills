@@ -288,8 +288,11 @@ export type Finding = { path: string; line: number; code: string; message: strin
 // 링크도 남김없이 지운다. `[텍스트](경로)` 는 괄호를 품고 있어 남기면 중첩 괄호로 오인된다.
 // 코드와 링크 자리에는 공백을 남긴다. `]` 와 `(` 사이의 코드를 빈 글자로 지우면 원문에 없던 링크가 생긴다.
 // 코드를 품은 링크(`[` 백틱 글 백틱 `](경로)`)는 코드를 지운 뒤 남는 `[ ](경로)` 를 지운다
-function stripNoise(line: string): string {
-  return line.replace(CODE_SPAN, ' ').replace(MD_LINK, ' ')
+// 기호 검사는 코드 자리에 링크 주소에 올 수 없는 `<` 를 남긴다(CODE_MARK). 공백만 남기면 `](` 백틱 코드 `)` 가 빈 주소의 링크로 읽힌다.
+// 다른 규칙은 공백을 남겨 코드만 있는 줄을 빈 줄처럼 읽는다
+export const CODE_MARK = ' < '
+function stripNoise(line: string, mark = ' '): string {
+  return line.replace(CODE_SPAN, mark).replace(MD_LINK, ' ')
 }
 
 // 줄 목록을 검사해 발견 목록을 반환한다. 순서는 만난 차례다. TILDE 는 단락이 끝날 때 더한다.
@@ -333,7 +336,7 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
 
     // 주석 밖 글자를 원문에서 먼저 고른다. 코드 스팬을 먼저 지우면 주석 안의 백틱으로 감싼 주석 끝 표시까지 사라진다
     // 참조형 링크와 그 정의 줄은 인라인 링크처럼 기호 검사에서 뺀다
-    const visible = defs.has(index) ? '' : stripNoise(stripRefLinks(outsideComments(lines, index, comment), refs))
+    const visible = defs.has(index) ? '' : stripNoise(stripRefLinks(outsideComments(lines, index, comment), refs), CODE_MARK)
 
     // 표 행은 기호만 본다. 나머지 규칙은 이미 구조화된 표에 과적용된다.
     if (stripped.startsWith('|')) {
@@ -346,6 +349,8 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
 
     if (!body) {
       flush()
+      // 다른 규칙에는 빈 줄이어도 기호 검사용 글자는 남을 수 있다. 코드 자리 표시가 링크를 막은 경우다
+      checkSymbols(path, n, visible, found, agentDoc)
       return
     }
 

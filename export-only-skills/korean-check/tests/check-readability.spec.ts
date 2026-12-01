@@ -318,6 +318,11 @@ describe('QUOTE, DOT', () => {
     for (const link of ['[「설정」](https://example.com)', '[「설정」](<a b.md> "제목")', '[「설정」](docs/a.md (설명))', '[「설정」]()'])
       assert.equal(read(['--text', `${link} 를 본다.`]).code, 0, link)
   })
+  test('주소 자리의 코드 스팬을 지워 빈 주소의 링크를 만들지 않는다', () => {
+    const done = read(['--text', '[「설정」 설계·구현](`참고 자료`)'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')
