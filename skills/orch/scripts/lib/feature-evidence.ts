@@ -1,11 +1,14 @@
 // 기능 PR 판별과 기록 커밋의 예외 판정.
 //   featureBranch, featureLoopRequested  지시서로 기능 루프 PR 인지 본다. 머지 뒤 마무리와 자동 머지(기능 PR 은 리뷰 설정이 필요하다)가 쓴다
-//   acceptsVerifiedCommit  기록한 커밋 뒤에 base 만 합친 merge 나 계획 폴더 삭제만 있는지 본다. 통합 테스트 기록(core/integration-evidence.ts)이 쓴다
+//   acceptsVerifiedCommit  기록한 커밋 뒤에 base 만 합친 merge, 계획 폴더 삭제, 통합 테스트 감시 경로 밖 변경만 있는지 본다.
+//                          통합 테스트 기록(core/integration-evidence.ts)이 쓴다
 // PR 본문의 기능 완료 근거 블록은 관문, 마무리, 정리, 보드 어디서도 판정에 쓰지 않는다(사용자 결정 2026-11-24).
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { loadConfig } from './config.ts'
 import { contractSettings } from '../core/contracts.ts'
+import { integrationNeeds } from '../core/integration-evidence.ts'
+import type { IntegrationRule } from '../core/integration-evidence.ts'
 import { git } from './git.ts'
 import { pathOf } from './paths.ts'
 import { branchesOf, specsOnBranch, taskFirstLine } from './spec.ts'
@@ -148,7 +151,16 @@ function resolvedOnly(repo: string, merged: string, tree: string, conflicted: st
   return diff.stdout.split('\n').filter((x) => x).every((file) => resolved.test(file))
 }
 
-export function baseMergesOnly(repo: string, head: string, verified: string, base: string, resolved: RegExp | null = null): boolean {
+// unwatched 를 주면 부모가 하나인 커밋도 받는다. 그 커밋이 부모와 달라진 파일(옛 경로 포함)이 모두 unwatched 에 맞아야 한다.
+// 통합 테스트 규칙의 paths 밖(문서 같은 것)만 바꾼 커밋이다. 감시 경로를 하나라도 바꾸면 false 다
+export function baseMergesOnly(
+  repo: string,
+  head: string,
+  verified: string,
+  base: string,
+  resolved: RegExp | null = null,
+  unwatched: ((file: string) => boolean) | null = null,
+): boolean {
   const line = (args: string[]): string | null => {
     const done = git(repo, args)
     return done.code === 0 ? done.stdout.trim() : null
@@ -161,6 +173,14 @@ export function baseMergesOnly(repo: string, head: string, verified: string, bas
     if (checked.size >= BASE_MERGE_LIMIT) return false
     checked.set(commit, false)
     const parents = line(['rev-list', '--parents', '-n', '1', commit])?.split(/\s+/) ?? []
+    if (parents.length === 2 && unwatched) {
+      // -z 로 받는다. 따옴표나 탭이 든 경로는 -z 없이 인용돼 나와 규칙에 맞지 않고 경로 밖으로 잘못 보인다
+      const diff = git(repo, ['diff', '--name-only', '--no-renames', '-z', parents[1], commit])
+      const files = diff.stdout.split('\0').filter(Boolean)
+      const accepted = diff.code === 0 && files.every(unwatched) && check(parents[1])
+      checked.set(commit, accepted)
+      return accepted
+    }
     if (parents.length !== 3) return false
     const [, first, second] = parents
     if (!check(first)) return false
@@ -180,18 +200,22 @@ export function baseMergesOnly(repo: string, head: string, verified: string, bas
 }
 
 // 관문은 PR ref 를 먼저 받는다. 다른 경로는 필요할 때 여기서 받는다.
+// rules 는 통합 테스트 규칙(queue.integration_tests)이다. 비지 않았으면 그 paths 밖만 바꾼 커밋과 base merge 가 섞여도 받는다
+// (사용자 결정 2026-12-01, docs/features/gate-integration-evidence/spec.md DECISION2)
 export function acceptsVerifiedCommit(
   repo: string,
   head: string,
   verified: string,
   base: string,
-  options: { fetch?: boolean; mergedAt?: string } = {},
+  options: { fetch?: boolean; mergedAt?: string; rules?: readonly IntegrationRule[] } = {},
 ): boolean {
   if (!base) return false
   if (options.fetch) {
     git(repo, ['fetch', '-q', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`])
     if (git(repo, ['cat-file', '-e', `${head}^{commit}`]).code !== 0) git(repo, ['fetch', '-q', 'origin', head])
   }
-  return baseMergesOnly(repo, head, verified, base, contractSettings(loadConfig(repo))?.paths ?? null) ||
+  const rules = options.rules ?? []
+  const unwatched = rules.length > 0 ? (file: string) => integrationNeeds([file], rules).length === 0 : null
+  return baseMergesOnly(repo, head, verified, base, contractSettings(loadConfig(repo))?.paths ?? null, unwatched) ||
     planDeletionOnly(repo, head, verified, base, options.mergedAt)
 }

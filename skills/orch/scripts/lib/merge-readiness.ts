@@ -6,7 +6,6 @@
 // gh 와 git 의 인자, cwd, 캐시 옵션은 옮기기 전 호출과 같다. 테스트의 가짜 실행기가 인자로 응답을 고른다.
 // 보류 이유는 읽을 때 비공개 낱말을 위치로 바꾸고(redactLine), 나머지 이유와 알림 줄은 돌려주기 직전에 가린다(mask).
 
-import { posix } from 'node:path'
 import { autoMergeConfig, prHold, watchedDirs } from '../core/auto-merge.ts'
 import { currentChecks } from '../core/checks.ts'
 import { integrationRules } from '../core/integration-evidence.ts'
@@ -121,39 +120,13 @@ function changedFiles(c: ReadContext): PrFile[] | null {
   }
 }
 
+// 계획 폴더를 찾는 규칙은 plan 스킬의 planFolderCandidates 하나다. implementation 이 PR 전에 돌리는 plan_folders.ts 도 같은 함수를 쓴다.
 async function planCandidates(repo: string, files: PrFile[]): Promise<string[]> {
   const added = files.filter((file) => ['added', 'renamed', 'copied'].includes(file.status ?? ''))
   if (added.length === 0) return []
   // 루프와 config 같은 진입점은 계획 경로를 읽지 않으므로 plan 번들을 시작할 때 불러오지 않는다.
-  const { codes, lookup } = await import('../../../plan/scripts/overlay_values.ts')
-  const { subprojects } = await import('../../../plan/scripts/overlay_paths.ts')
-  const root = mainCheckout(repo)
-  const subs = new Set(subprojects(root))
-  const layouts = new Map<string | null, { tasks: string[]; features: string[] }>()
-  const paths = (name: string, sub: string | null, fallback: string): string[] => {
-    const [value] = lookup(root, ['plan'], name, sub)
-    const configured = value ? codes(value).filter((dir) => /^[\w./-]+$/.test(dir)) : []
-    return (configured.length > 0 ? configured : [fallback]).map((dir) => posix.normalize(dir).replace(/\/+$/, ''))
-  }
-  const found = new Set<string>()
-  for (const file of added) {
-    const first = file.filename.split('/')[0]
-    const sub = subs.has(first) ? first : null
-    let layout = layouts.get(sub)
-    if (!layout) {
-      layout = { tasks: paths('tasks 경로', sub, 'tasks'), features: paths('docs 경로', sub, 'docs').map((dir) => `${dir}/features`) }
-      layouts.set(sub, layout)
-    }
-    const tasks = layout.tasks.find((dir) => file.filename.startsWith(`${dir}/`))
-    const features = layout.features.find((dir) => file.filename.startsWith(`${dir}/`))
-    const parts = tasks ? file.filename.slice(tasks.length + 1).split('/') : []
-    if (tasks && parts.length > 1) found.add(`${tasks}/${parts[0]}`)
-    if (features) {
-      const [feature, dir, plan, ...rest] = file.filename.slice(features.length + 1).split('/')
-      if (dir === 'tasks' && plan && rest.length > 0) found.add(`${features}/${feature}/tasks/${plan}`)
-    }
-  }
-  return [...found].sort()
+  const { planFolderCandidates } = await import('../../../plan/scripts/plan_folders.ts')
+  return planFolderCandidates(mainCheckout(repo), added.map((file) => file.filename))
 }
 
 // 단일 브랜치 clone 이어도 origin/BASE 가 갱신되도록 대상 ref 를 명시한다
@@ -241,10 +214,11 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     const existing = new Set(listed.stdout.split('\0'))
     return { ok: true, value: candidates.filter((dir) => !existing.has(dir)) }
   },
-  // 통합 테스트 기록의 커밋은 그 뒤에 base 만 합친 merge 나 계획 폴더 삭제만 있으면 받는다
+  // 통합 테스트 기록의 커밋은 그 뒤에 base 만 합친 merge, 계획 폴더 삭제, 규칙의 paths 밖 변경만 있으면 받는다
   acceptedCommits(c) {
+    const rules = c.policy.integrationRules
     const accepted = acceptedCandidates(c.snapshot, c.policy).filter((commit) =>
-      fetchPrRefs(c.target) && acceptsVerifiedCommit(c.target.repo, c.target.head, commit, c.target.base))
+      fetchPrRefs(c.target) && acceptsVerifiedCommit(c.target.repo, c.target.head, commit, c.target.base, { rules }))
     return { ok: true, value: accepted }
   },
   files(c) {
