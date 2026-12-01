@@ -15,8 +15,6 @@ import { lineBody, lineProblem, MAX_BODY } from '../../../../extensions/work-boa
 import { boardIds, isClosed, nextRequestState, replyKind, replyTarget, REQUEST_STATES } from '../core/main-coordinator.ts'
 import type { RequestAction, RequestState } from '../core/main-coordinator.ts'
 import { BOARD_BIN } from './board.ts'
-import { boardSettings, DEFAULT_STEPS, milestoneLines, stagesText } from './milestones.ts'
-import type { MilestoneStep } from './milestones.ts'
 import { boardPath } from './board-file.ts'
 import { realPath } from './fs.ts'
 import { findMain, runAlive } from './main-coordinator.ts'
@@ -186,12 +184,7 @@ function writeItem(repo: string, file: string, item: string, title: string, tag:
     }
   }
   if (created) {
-    let steps: MilestoneStep[] = [...DEFAULT_STEPS]
-    try { steps = boardSettings(repo).steps ?? steps } catch { /* 설정을 읽지 못하면 기본 단계 */ }
-    const fresh = milestoneLines(steps)
-    const stages = stagesText(fresh.stages)
-    const done = boardRun(file, ['set', item, closed ? 'done' : 'wait', '--create-only', '--title', title, ...tag, ...(stages ? ['--stages', stages] : []),
-      ...fresh.details.flatMap((d) => ['--detail', d]), '--detail', head, '--detail', line])
+    const done = boardRun(file, ['set', item, closed ? 'done' : 'wait', '--create-only', '--title', title, ...tag, '--detail', head, '--detail', line])
     return done.code === 0 ? { repo, item, result: 'written' } : failure(repo, item, done)
   }
   const added = boardRun(file, ['detail-add', item, line])

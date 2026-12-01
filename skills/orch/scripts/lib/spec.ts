@@ -19,7 +19,8 @@ import { outsideFences } from './common-rules.ts'
 // 옛 make-worktree 는 `- ` 목록만 받았다. 이 한 벌로 모으며 `* ` 목록도 받게 넓어졌다(CHANGELOG 3.0.0).
 // g 플래그를 두지 않는다. g 가 있으면 lastIndex 가 남아 같은 줄을 두 번 검사할 때 결과가 달라진다.
 
-export const BRANCH_LINE: RegExp = /^\s*(?:[-*]\s+)?(?:\*\*)?브랜치(?:\*\*)?:(?:\*\*)?\s*`([^`]+)`/
+const BRANCH_FIELD = /^\s*(?:[-*]\s+)?(?:\*\*)?브랜치(?:\*\*)?:(?:\*\*)?\s*/
+export const BRANCH_LINE = new RegExp(BRANCH_FIELD.source + '`([^`]+)`')
 
 // 줄 머리의 `허락: ...`. 목록 기호와 굵은 글씨는 벗긴다. `- **허락:** ...` 도 같은 줄로 본다.
 const PERMISSION = /^\s*(?:[-*]\s+)?(?:\*\*)?허락\s*:\s*(?:\*\*)?\s*(.+?)\s*$/
@@ -132,13 +133,26 @@ function lines(text: string): string[] {
 
 // 브랜치 줄들이 가리키는 브랜치 이름. 지시서에 나온 순서이고 겹쳐도 그대로 낸다.
 // 브랜치 줄이 하나여야 하는 쪽(워크트리 만들기)이 같은 줄이 둘인 지시서도 둘로 세게 하려는 것이다.
+function branchLines(text: string): { no: number; branch: string | null }[] {
+  return outsideFences(lines(text)).flatMap((line, index) => BRANCH_FIELD.test(line)
+    ? [{ no: index + 1, branch: BRANCH_LINE.exec(line)?.[1] ?? null }]
+    : [])
+}
+
 export function branchesOf(text: string): string[] {
-  const found: string[] = []
-  for (const line of lines(text)) {
-    const m = BRANCH_LINE.exec(line)
-    if (m) found.push(m[1])
+  return branchLines(text).flatMap(({ branch }) => branch === null ? [] : [branch])
+}
+
+export function launchBranch(text: string): { branch: string } | { no: number; error: string } {
+  const found = branchLines(text)
+  if (found.length > 1) {
+    const labels = found.map(({ no, branch }) => branch ?? `${no}줄(백틱 필요)`)
+    return { no: found[1].no, error: `지시서에 줄 머리 \`브랜치:\` 줄이 둘 이상이다: ${labels.join(', ')}` }
   }
-  return found
+  const row = found[0]
+  if (!row) return { no: 1, error: '지시서에 줄 머리 `브랜치:` 줄이 없다. 브랜치 이름을 백틱으로 감싼다' }
+  if (!row.branch) return { no: row.no, error: '지시서의 `브랜치:` 줄에서 브랜치 이름을 백틱으로 감싼다' }
+  return { branch: row.branch }
 }
 
 // 줄 머리의 `보드 항목 id: x`. 목록 기호는 받고 굵은 글씨는 받지 않는다(보드 쓰기 쪽이 그렇게 읽어 왔다)

@@ -146,7 +146,8 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { ConfigError } from '../lib/config.ts'
-import { ghTickOffline, withGhTick, withGhTickChild } from '../lib/gh-tick.ts'
+import { ghNetworkObservations, ghTickOffline, withGhTick, withGhTickChild } from '../lib/gh-tick.ts'
+import { reportNetworkChanges } from '../lib/notice-digest.ts'
 import { withLoopCaller } from '../lib/main-guard-context.ts'
 import { mainCheckout } from '../lib/git.ts'
 import { DEFAULT_ALIVE_SEC } from '../lib/loop.ts'
@@ -173,7 +174,7 @@ import { relayQueueTurns } from './steps/queue-turns.ts'
 import { refreshPrs } from './steps/refresh.ts'
 import { requestMissingBotReviews } from './steps/review-request.ts'
 import { checkReports } from './steps/reports.ts'
-import { iso, log } from './steps/shared.ts'
+import { iso, log, oneLine } from './steps/shared.ts'
 import { notifyStepReady } from './steps/step-ready.ts'
 import { checkStalls } from './steps/stalls.ts'
 import { fireTick } from './steps/tick-event.ts'
@@ -225,9 +226,15 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
       collect(state, await fillTaskLinks(ctx, state))
       collect(state, await withGhTickChild(() => sweepRuns(ctx, state)))
     }
+    const reportNetwork = () => {
+      if (ghTickOffline()) log(`LOOP-GH-OFFLINE ${kind} ${n}`)
+      if (!ctx.primary) return
+      try { reportNetworkChanges(ctx.repo, ctx.primary, kind, ghNetworkObservations()) }
+      catch (e) { log(`orch-loop: 네트워크 알림 상태를 기록하지 못했다: ${oneLine(e)}`) }
+    }
     if (!fast) {
       const partial: TickResult = { tick_at: iso(), errors: state.errors, open_prs: openNumbers(state.prs) }
-      if (ghTickOffline()) log(`LOOP-GH-OFFLINE ${kind} ${n}`)
+      reportNetwork()
       process.stdout.write(`${JSON.stringify(partial)}\n`)
       return 0
     }
@@ -250,7 +257,7 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
     collect(state, await notifyFollowups(ctx, state))
     const { errors, ci, stalls } = state
     const result: TickResult = { tick_at: iso(), errors, open_prs: openNumbers(state.prs), ...(ci ? { ci } : {}), ...(stalls ? { stalls } : {}) }
-    if (ghTickOffline()) log(`LOOP-GH-OFFLINE ${kind} ${n}`)
+    reportNetwork()
     process.stdout.write(`${JSON.stringify(result)}\n`)
     return 0
   }))

@@ -361,3 +361,18 @@ test('표지 없는 옛 항목을 덮는 diff 에 keep 으로 보존하는 방�
   const kept = '- 같은 첫 줄 <!-- orch-rule: a keep -->\n  저장소 본문\n'
   assert.equal(syncCommon(kept, rule('a', '같은 첫 줄') + '  틀 본문\n', repo).text, kept)
 })
+
+test('브라우저 공간 규칙을 갱신하고 프로세스 규칙에 섞인 옛 금지 문구를 걷어낸다', () => {
+  const template = readFileSync(TEMPLATE, 'utf8')
+  const old = '- 프로세스는 자기가 띄운 PID 로만 끈다. `pkill`, `killall`, `browser-driver reset` 은 다른 worker 의 호스트와 탭까지 닫아 쓰지 않는다. 스폰 프롬프트에 이 줄을 넣는다.\n'
+  const copy = template.replace(/^- 브라우저는 .*\n(?:^  .*\n)*/m, old)
+    .replace(/^- 도구의 긴 출력은 .*\n(?:^  .*\n)*/m, '')
+  const result = syncCommon(copy, template, repo)
+  assert.equal(result.manual, false)
+  assert.match(result.text, /orch-rule: browser-space/)
+  assert.match(result.text, /orch-rule: tool-output/)
+  assert.match(result.text, /워크트리 밖 파일에 저장하면/)
+  assert.match(result.text, /`pkill`, `killall` 은 다른 worker 의 호스트까지 꺼서 쓰지 않는다/)
+  assert.doesNotMatch(result.text, /호스트와 탭까지 닫아 쓰지 않는다/)
+  assert.equal(syncCommon(result.text, template, repo).text, result.text)
+})

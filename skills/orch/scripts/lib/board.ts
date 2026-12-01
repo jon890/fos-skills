@@ -239,12 +239,14 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
     !!item && item.status !== 'done' && !!branch && item.branch !== branch &&
     prNumbers(item['merged-pr']).size > 0 && allStagesDone(item)
   const reopen = !!item && ((explicit && item.status === 'done') || nextPr)
+  const requestStart = item && !reviewRole && !reopen && item.status === 'wait' && item['request-from'] &&
+    !item.pr && !item.stages && !item.feature && ![...lines(item.details), ...lines(item.next)].some((line) => /^\d+[.)]?\s/.test(plain(line)))
   // 다시 열면 새 단계는 지난 단계 번호 다음부터다. next 에만 단계가 있던 항목도 그 번호 다음부터 잇는다
   const reopenStart = item && reopen ? Math.max(0, ...[...lines(item.details), ...lines(item.next)].map(plain).map((text) => Number(/^(\d+)[.)]?\s/.exec(text)?.[1] ?? 0))) + 1 : 1
   // PR 없는 일의 「할 일」 번호 → 보드 단계 번호(worker 줄의 todo-steps). worker_done 의 steps= 를 이 짝으로 옮긴다.
   // 새 단계를 만들지 않는 기존 항목에 붙으면 짝이 없다(빈 문자열)
   const todoMap = (start: number): string => reportOnly ? [...todoNumbered(text).keys()].map((n, i) => `${n}=${start + i}`).join(',') : ''
-  const added = item && !reviewRole ? add(item, id, r.role, !reopen && r.role === 'follow' ? followStages(item) : '', reopen ? todoMap(reopenStart) : '') : false
+  const added = item && !reviewRole ? add(item, id, r.role, !reopen && r.role === 'follow' ? followStages(item) : '', reopen || requestStart ? todoMap(reopenStart) : '') : false
   const representative = added ? [] : ['--worktree', wt, ...branchArgs]
   if (item && reopen) {
     const old = lines(item.details)
@@ -258,6 +260,13 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
     const merged = [...prNumbers(item.pr)]
     if (merged.length) args.push('--pr', '', '--merged-pr', [...new Set([...merged, ...prNumbers(item['merged-pr'])])].join(', '))
     write([...args, ...detailArgs([...old, ...added.details]), ...taskArgs, '--if-rev', linesRev(item)])
+    return r
+  }
+  if (item && requestStart) {
+    const fresh = milestoneLines(milestones())
+    const stages = stagesText(fresh.stages)
+    write(['set', id, 'doing', ...representative, ...(stages ? ['--stages', stages] : []),
+      ...detailArgs([...lines(item.details), ...fresh.details]), ...taskArgs, '--if-rev', linesRev(item)])
     return r
   }
   // 이미 있는 끝나지 않은 항목은 제목과 단계를 그대로 두고 worker 의 워크트리와 브랜치만 바꾼다.

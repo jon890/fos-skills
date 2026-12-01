@@ -94,7 +94,7 @@ import type { Migration, MigrationJudgement, OpenMigrations, ReservedMigrations 
 import type { BoardItem } from '../../lib/board.ts'
 import { orchWord, scriptPath } from '../../lib/commands.ts'
 import { ghJson } from '../../lib/gh.ts'
-import { ghTickOffline, rememberGhNetworkFailure } from '../../lib/gh-tick.ts'
+import { ghTickOffline, recordGhNetworkResult } from '../../lib/gh-tick.ts'
 import { readHookUpdateLimits, updateLimited } from '../../lib/hook-update-limit.ts'
 import type { HookUpdateLimits } from '../../lib/hook-update-limit.ts'
 import { git } from '../../lib/git.ts'
@@ -296,7 +296,7 @@ async function judgeTarget(
     const command = process.env.THREADS_CMD || defaultThreadsCmd(LOOP_DIR)
     // 방금 푼 스레드를 캐시의 옛 수로 읽지 않는다
     const got = runSync(['bash', '-c', command], { cwd: ctx.repo, env: { OWNER: owner, REPO: name, PR: String(pr.number), GH_HOST: pr.host, ORCH_GH_CACHE: '0' } })
-    rememberGhNetworkFailure(got)
+    recordGhNetworkResult(got, pr.host)
     const count = got.stdout.trim()
     if (got.code !== 0 || !/^\d+$/.test(count)) {
       return failed(`#${pr.number} 의 미해결 스레드를 읽지 못했다(종료 코드 ${got.code}): ${oneLine((got.stderr || got.stdout).trim())}`)

@@ -4,7 +4,7 @@
 //     make-worktree.ts --repo DIR --spec FILE --name NAME [--base BRANCH] [--resume-remote]
 //     make-worktree.ts --check DIR --spec FILE
 //
-//     지시서의 줄 머리 `브랜치:` 줄은 하나여야 한다. 판정은 lib/spec.ts 의 branchesOf 가 소유한다.
+//     지시서의 줄 머리 `브랜치:` 줄은 하나여야 한다. 판정은 lib/spec.ts 의 launchBranch 가 소유한다.
 //     만들기: <저장소 최상위>/worktrees/<저장소 이름>/<NAME> 에 만들고 그 경로 한 줄을 낸다.
 //       기본 동작은 기존 로컬, 원격 브랜치를 거부하고 origin/<기준 브랜치> 위에 upstream 없는 브랜치를 만든다.
 //       push 전에 upstream 이 있으면 원격 브랜치가 gone 으로 보여 정리가 머지된 것으로 읽는다.
@@ -30,7 +30,7 @@ import { isFile, real } from '../lib/fs.ts'
 import { defaultBase, git } from '../lib/git.ts'
 import { repoVisibility, repoVisibilityActions } from '../lib/orca.ts'
 import { run, scriptCommand } from '../lib/proc.ts'
-import { branchesOf } from '../lib/spec.ts'
+import { launchBranch } from '../lib/spec.ts'
 import { short } from '../lib/output.ts'
 import { scriptPath } from '../lib/commands.ts'
 
@@ -169,15 +169,9 @@ function main(argv: string[]): number {
     } catch {
       throw new UsageError(`지시서가 없다: ${values.spec}`)
     }
-    const branches = branchesOf(text)
-    if (branches.length !== 1) {
-      throw new UsageError(
-        branches.length > 0
-          ? `지시서에 줄 머리 \`브랜치:\` 줄이 둘 이상이다: ${branches.join(', ')}`
-          : '지시서에 줄 머리 `브랜치:` 줄이 없다',
-      )
-    }
-    const branch = branches[0]
+    const parsed = launchBranch(text)
+    if ('error' in parsed) throw new UsageError(parsed.error)
+    const { branch } = parsed
     if (run(['git', 'check-ref-format', '--branch', branch]).code !== 0) throw new UsageError(`브랜치 이름이 올바르지 않다: ${branch}`)
     if (values.check) return check(values.check, branch)
     if (!values.repo || !values.name) throw new UsageError('--repo 와 --name 이 필요하다')

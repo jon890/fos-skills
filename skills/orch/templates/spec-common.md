@@ -69,10 +69,13 @@
 - 프로세스는 자기가 띄운 PID 로만 끈다.
   - `pkill`, `killall` 은 다른 worker 의 호스트까지 꺼서 쓰지 않는다(워크트리 권한 설정이 막는다).
   - 스폰 프롬프트에 이 줄을 넣는다.
-- 브라우저는 `BROWSER_EGO_SPACE` 를 자기 워크트리 이름(`basename "$(git rev-parse --show-toplevel)"`)으로 주고 연다.
+- 브라우저는 `BROWSER_EGO_SPACE` 를 자기 워크트리 이름(`basename "$(git rev-parse --show-toplevel)"`)으로 주고 연다. <!-- orch-rule: browser-space -->
   - 다른 worker 와 같은 공간을 쓰면 탭이 섞이고 공간 한도가 찬다.
   - 끝나면 실패해도 같은 이름으로 `browser-driver reset` 을 불러 탭과 공간을 함께 닫는다.
   - `BROWSER_EGO_SPACE` 없이 부른 reset 은 browser-driver 가 거절한다.
+- 도구의 긴 출력은 필요한 줄만 골라 받는다. <!-- orch-rule: tool-output -->
+  - 하네스가 출력을 워크트리 밖 파일에 저장하면 같은 명령의 출력 범위를 줄여 다시 실행한다. 그 파일을 직접 읽지 않는다.
+  - 화면이나 출력을 파일로 남길 때는 워크트리 안에서 Git 이 무시하는 폴더(예: `.orch/scratch/`)에 둔다.
 
 ## 판단이 필요할 때
 - **기술 판단은 묻지 않고 권장안으로 진행한다.**

@@ -1,6 +1,6 @@
 // 틱과 그 틱이 기다리는 보드·정리 자식끼리 gh 전송 실패를 공유한다.
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { RunResult } from './proc.ts'
@@ -40,14 +40,32 @@ export function ghTickOffline(): boolean {
   return marker !== undefined && existsSync(marker)
 }
 
-export function rememberGhNetworkFailure(result: RunResult): void {
+const serverResponse = (text: string): boolean => /\bHTTP(?:\/\d(?:\.\d)?)?\s+[1-5]\d{2}\b|(?:^|:\s+)GraphQL:/im.test(text)
+
+export function ghTransportError(text: string): boolean {
+  return !serverResponse(text) && /(?:^|:\s+)(?:error connecting to\s+\S+|dial (?:tcp|udp)\b|proxyconnect tcp\b|lookup \S+.*(?:no such host|server misbehaving)|connect: (?:connection refused|no route to host|network is unreachable)|(?:i\/o|TLS handshake) timeout|context deadline exceeded\b|net\/http: request canceled.*Timeout|read tcp.*connection reset by peer)/im.test(text)
+}
+
+export type GhNetworkObservation = { host: string; failed: boolean }
+
+export function ghNetworkObservations(): GhNetworkObservation[] {
   const marker = failureMarker()
-  if (!marker || result.code === 0) return
+  if (!marker) return []
+  try {
+    return readFileSync(`${marker}.jsonl`, 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line))
+  } catch { return [] }
+}
+
+export function recordGhNetworkResult(result: RunResult, host: string): void {
+  const marker = failureMarker()
+  if (!marker) return
   const error = result.stderr || result.stdout
-  // gh api 의 HTTP 상태와 gh pr 의 GraphQL 오류는 서버 응답이다.
-  if (/\bHTTP(?:\/\d(?:\.\d)?)?\s+[1-5]\d{2}\b|^GraphQL:/im.test(error)) return
-  const transport = /^error connecting to\s+\S+|(?:^|:\s+)(?:dial (?:tcp|udp)\b|proxyconnect tcp\b|lookup \S+.*(?:no such host|server misbehaving)|connect: (?:connection refused|no route to host|network is unreachable)|(?:i\/o|TLS handshake) timeout|context deadline exceeded\b|net\/http: request canceled.*Timeout|read tcp.*connection reset by peer)/im
-  if (result.timedOut || transport.test(error)) {
+  const failed = result.code !== 0 && !serverResponse(error) && (result.timedOut || ghTransportError(error))
+  if (failed) {
     try { mkdirSync(marker) } catch { /* 이미 표시했거나 틱이 끝나 폴더가 사라졌다. */ }
+  }
+  if (failed || result.code === 0 || serverResponse(error)) {
+    const observation: GhNetworkObservation = { host: host.toLowerCase(), failed }
+    try { appendFileSync(`${marker}.jsonl`, JSON.stringify(observation) + '\n') } catch { /* 틱이 끝났다 */ }
   }
 }

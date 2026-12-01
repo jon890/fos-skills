@@ -120,7 +120,7 @@ export async function sweepRuns(ctx: StepContext, state: StepState): Promise<Ste
           continue
         }
         if (typeof ctx.previous[sleptKey] === 'string') errors[sleptKey] = null
-        report('cleanup', verdict.kind === 'ok' ? null : verdict.reason, { run })
+        report('cleanup', verdict.kind === 'ok' ? null : verdict.reason, { run, output: done.stderr || done.stdout })
       } catch (e) {
         report('cleanup', oneLine(e), { run })
       }

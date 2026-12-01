@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+import { branchesOf } from '../scripts/lib/spec.ts'
 import { ruleBodies } from '../scripts/lib/common-rules.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/spec/spec-lint.ts', import.meta.url))
@@ -69,9 +70,27 @@ test('자동 진행 단계에서 항목 id가 빠졌거나 번호가 틀리면 �
   assert.equal(lint([spec('valid-auto', '보드 항목 id: a\n자동 진행 단계: 2')]).code, 0)
 })
 
+const BRANCH = '브랜치: `feat/fake`'
+
 function spec(name: string, text: string): string {
-  return write(join(specs, `${name}.md`), `${text}\n# ${name}\n${SELECTED}\n${NO_LOOP}\n`)
+  return write(join(specs, `${name}.md`), `${text}\n# ${name}\n${SELECTED}\n${branchesOf(text).length ? '' : BRANCH}\n${NO_LOOP}\n`)
 }
+
+test('실행 지시서는 백틱으로 감싼 브랜치 줄이 하나 있어야 한다', () => {
+  for (const [head, problem] of [
+    ['', /브랜치:.*줄이 없다/],
+    ['브랜치: feat/plain', /브랜치:.*백틱/],
+    ['브랜치: `feat/one`\n브랜치: feat/two', /:2: 브랜치:.*둘 이상/],
+    ['브랜치: `feat/one`\n브랜치: `feat/two`', /:2: 브랜치:.*둘 이상/],
+    ['```md\n브랜치: `feat/example`\n```', /브랜치:.*줄이 없다/],
+  ] as const) {
+    const file = write(join(specs, 'branch.md'), head + '\n# 제목\n' + SELECTED + '\n' + NO_LOOP)
+    const result = lint([file])
+    assert.equal(result.code, 1)
+    assert.match(result.stdout, problem)
+  }
+  assert.equal(lint([spec('branch', '- **브랜치:** `feat/valid`')]).code, 0)
+})
 
 function overlay(text: string): string {
   return write(join(tmp, 'overlay.md'), `# orch 오버레이\n\n## spec-lint\n\n${text}`)
@@ -211,23 +230,23 @@ describe('지시서 검사', () => {
   })
 
   test('제목 줄도 보드 항목 id 도 없으면 고르는 순서와 첫 줄 예시를 경고한다', () => {
-    const bare = write(join(specs, 'spec-bare.md'), `공통 지시서를 먼저 읽는다.\n\n## 할 일\n루프 없이: 설정만 바꾼다\n- 고친다\n${SELECTED}\n`)
+    const bare = write(join(specs, 'spec-bare.md'), `공통 지시서를 먼저 읽는다.\n\n## 할 일\n루프 없이: 설정만 바꾼다\n- 고친다\n${SELECTED}\n${BRANCH}\n`)
     const r = run(['--repo', repo, bare])
     assert.equal(r.code, 0, r.stdout)
     assert.match(r.stdout, /^spec-bare\.md:1: 제목: .*업무 연결 줄의 제목, `## 목표` 첫 문장, id 순으로 고른다\. 첫 줄 예: `# .+`$/m)
     assert.match(r.stderr, /제목 경고 1건/)
-    const named = write(join(specs, 'spec-named.md'), `공통 지시서를 먼저 읽는다.\n보드 항목 id: \`chart\`\n${SELECTED}\n${NO_LOOP}\n`)
+    const named = write(join(specs, 'spec-named.md'), `공통 지시서를 먼저 읽는다.\n보드 항목 id: \`chart\`\n${SELECTED}\n${BRANCH}\n${NO_LOOP}\n`)
     assert.deepEqual(lint([named]), { code: 0, stdout: '' })
   })
 
   test('보드 항목 id 줄에 설명이 붙으면 보드 경고를 내고 종료 코드는 0 이다. id 만 있으면 조용하다', () => {
-    const noted = write(join(specs, 'spec-noted.md'), `# 제목\n보드 항목 id: 326-eval-resume (이 PR 은 5단계)\n${SELECTED}\n${NO_LOOP}\n`)
+    const noted = write(join(specs, 'spec-noted.md'), `# 제목\n보드 항목 id: 326-eval-resume (이 PR 은 5단계)\n${SELECTED}\n${BRANCH}\n${NO_LOOP}\n`)
     const r = run(['--repo', repo, noted])
     assert.equal(r.code, 0, r.stdout)
     assert.match(r.stdout, /^spec-noted\.md:2: 보드: .*설명은 다른 줄로 옮긴다.*\(326-eval-resume\)$/m)
     assert.match(r.stderr, /보드 경고 1건/)
     assert.match(r.stderr, /경로 경고 0건/)
-    const plain = write(join(specs, 'spec-plain.md'), `# 제목\n보드 항목 id: \`326-eval-resume\`\n${SELECTED}\n${NO_LOOP}\n`)
+    const plain = write(join(specs, 'spec-plain.md'), `# 제목\n보드 항목 id: \`326-eval-resume\`\n${SELECTED}\n${BRANCH}\n${NO_LOOP}\n`)
     assert.deepEqual(lint([plain]), { code: 0, stdout: '' })
   })
 
@@ -274,6 +293,7 @@ describe('지시서 검사', () => {
       agent === 'codex'
         ? 'worker 선택: `codex` `gpt-6.1-sol` effort `medium`. 행: impl-explore. 이유: 탐색.'
         : 'worker 선택: `claude` `claude-opus-5-5` effort `medium`. 행: impl-explore. 이유: 원격 조회. 후보 밖: ssh 가 필요하다.',
+      BRANCH,
       NO_LOOP,
       '',
     ].join('\n')
@@ -549,7 +569,7 @@ describe('지시서 검사', () => {
   })
 
   test('새 지시서의 행과 비교 칸, experiment 금지와 후보 밖 이유를 검사한다', () => {
-    const source = (selection: string, experiment = '') => `# 선택\n${selection}\n${experiment}\n${NO_LOOP}\n`
+    const source = (selection: string, experiment = '') => `# 선택\n${selection}\n${experiment}\n${BRANCH}\n${NO_LOOP}\n`
     const opus = 'worker 선택: `claude` `claude-opus-5-5` effort `high`. 행: hard-design. 이유: 설계.'
     const cases = [
       [SELECTED.replace('행: impl-planned.', ''), '', /행/],
@@ -632,7 +652,7 @@ describe('지시서 검사', () => {
 describe('할 일 첫 줄의 루프 선택', () => {
   // 루프 검사만 보게 제목 줄과 선택 줄을 둔다. body 는 그 뒤에 붙는다
   function task(name: string, body: string): string {
-    return write(join(specs, `${name}.md`), `# ${name}\n${SELECTED}\n\n${body}\n`)
+    return write(join(specs, `${name}.md`), `# ${name}\n${SELECTED}\n${BRANCH}\n${body}\n`)
   }
 
   function confirmed(head = '확인: 2026-11-02'): string {
@@ -991,4 +1011,15 @@ describe('붙일 보드 항목', () => {
     assert.deepEqual(findings(withDesign.stdout), [])
     assert.equal(withDesign.code, 0, withDesign.stdout)
   })
+})
+
+test('공통 지시서의 브라우저와 도구 출력 규칙이 낡았으면 sync-common 을 안내한다', () => {
+  const template = readFileSync(TEMPLATE, 'utf8')
+  write(join(specs, 'spec-common.md'), template
+    .replace(' <!-- orch-rule: browser-space -->', '')
+    .replace('같은 명령의 출력 범위를 줄여 다시 실행한다', '저장한 파일을 읽는다'))
+  const result = lint([spec('common', '')])
+  assert.equal(result.code, 0)
+  assert.match(result.stdout, /공통: 틀의 규칙 표지 .*browser-space/)
+  assert.match(result.stdout, /공통: 표지 `tool-output` 가 붙은 규칙이 틀과 다르다/)
 })

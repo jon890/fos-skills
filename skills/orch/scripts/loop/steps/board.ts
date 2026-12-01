@@ -76,7 +76,7 @@ export async function syncBoard(ctx: StepContext, state: StepState): Promise<Ste
       const done = await runAsync(scriptCommand(sync, args), { cwd: ctx.repo, timeoutMs: SWEEP_TIMEOUT_MS })
       relay(done)
       if (done.code === 0) notifyUnmatched(ctx.repo, ctx.primary)
-      report('board', done.code === 0 ? null : `종료 코드 ${done.code}`)
+      report('board', done.code === 0 ? null : `종료 코드 ${done.code}`, { output: done.stderr || done.stdout })
     } else {
       report('board', null)
     }

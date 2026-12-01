@@ -17,7 +17,7 @@ import { NO_LIMIT_MS, run } from './proc.ts'
 import type { RunResult } from './proc.ts'
 import { budgetGh } from './gh-budget.ts'
 import type { BudgetOptions } from './gh-budget.ts'
-import { ghTickOffline, rememberGhNetworkFailure } from './gh-tick.ts'
+import { ghTickOffline, recordGhNetworkResult } from './gh-tick.ts'
 import { git, mainCheckout } from './git.ts'
 import type { Visibility } from './private-words.ts'
 import { parseVisibility } from './private-words.ts'
@@ -30,6 +30,15 @@ const contexts = new Map<string, { root: string; origin: string; expires: number
 
 export function ghBin(): string {
   return process.env.GH || 'gh'
+}
+
+function networkHost(args: string[], opts: GhOptions, origin: string): string {
+  const option = (name: string) => args.find((arg) => arg.startsWith(name + '='))?.slice(name.length + 1)
+    ?? (args.includes(name) ? args[args.indexOf(name) + 1] : undefined)
+  if (args[0] === 'api') return option('--hostname') || opts.host || process.env.GH_HOST || 'github.com'
+  const selectedRepo = option('--repo') ?? option('-R') ?? (opts.repoFromCwd ? undefined : process.env.GH_REPO)
+  const remoteHost = origin.match(/^\w+:\/\/(?:[^@/]+@)?([^/:]+)/)?.[1] ?? origin.match(/^(?:[^@/:]+@)?([^/:]+):[^/]/)?.[1]
+  return selectedRepo?.match(/^([^/]+)\/[^/]+\/[^/]+$/)?.[1] || opts.host || process.env.GH_HOST || remoteHost || 'github.com'
 }
 
 export function gh(args: string[], opts: GhOptions = {}): RunResult {
@@ -47,7 +56,7 @@ export function gh(args: string[], opts: GhOptions = {}): RunResult {
   const env = { ...(opts.host ? { GH_HOST: opts.host } : {}), ...(opts.repoFromCwd ? { GH_REPO: undefined } : {}), ORCH_GH_BUDGET_PARENT: String(process.pid) }
   return budgetGh(args, repo, identity, () => {
     const result = run([ghBin(), ...args], { cwd: opts.cwd, env, timeoutMs: opts.timeoutMs, killSignal: opts.killSignal })
-    rememberGhNetworkFailure(result)
+    recordGhNetworkResult(result, networkHost(args, opts, context.origin))
     return result
   }, { passthrough: opts.cache === false, cacheKey: opts.cacheKey, ttlSeconds: opts.ttlSeconds, refresh: opts.refresh })
 }
