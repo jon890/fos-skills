@@ -289,25 +289,40 @@ push 직후 `mergeable` 을 다시 조회한다. fix push 와 base 갱신의 시
 
 ### 7. 회신
 
-**`gh api` 나 GraphQL 을 직접 부르지 않는다.** 회신은 아래 스크립트로 단다.
-경로 분기(스레드, 인라인 댓글, 통합 댓글)와 본문 양식은 `references/reply.md` 를 읽고 따른다.
+**`gh api` 나 GraphQL 을 직접 부르지 않는다.** 스레드 답글은 아래 `reply-batch` 로 한 번에 단다.
+스레드별 개별 답글은 리뷰가 답글 수만큼 생겨 연동 알림도 그만큼 간다. REST `replies` 와 스레드마다 `reply` 를 따로 부르는 것도 쓰지 않는다.
+`reply-batch` 는 내 pending 리뷰 하나에 답글을 모두 붙이고 COMMENT 로 한 번 낸다.
+등록 전에 모든 스레드가 지정한 호스트, 저장소, PR 에 속하는지 확인한다.
+경로 분기와 본문 양식은 `references/reply.md` 를 읽고 따른다.
 
 ```bash
 # cwd: 대상 저장소 루트. OWNER, REPO, PR 은 1단계 값이다
-MAP=""     # 줄마다 `THREAD_ID<탭>본문파일` 인 map 파일의 경로
-BODY=""    # 회신 본문 파일의 경로. 본문 파일마다 검사를 돌린다
-node "$SKILL_DIR/scripts/check_reply_body.ts" "$BODY"
-node "$SKILL_DIR/scripts/review_threads.ts" reply-batch --repo "$OWNER/$REPO" "$MAP"
+MAP=""     # JSON 객체 {"THREAD_ID": "본문"} 파일, 또는 줄마다 `THREAD_ID<탭>본문파일` 인 map 파일의 경로
+node "$SKILL_DIR/scripts/review_threads.ts" reply-batch --repo "$OWNER/$REPO" --pr "$PR" --dry-run "$MAP"
+node "$SKILL_DIR/scripts/review_threads.ts" reply-batch --repo "$OWNER/$REPO" --pr "$PR" "$MAP"
 ```
+
+`reply-batch` 는 GitHub 를 부르기 전에 본문마다 `check_reply_body.ts` 와 같은 검사를 돈다. JSON map 도 값마다 검사하므로 `check_reply_body.ts` 를 따로 돌리지 않는다.
+`--dry-run` 은 읽기만 하고 할 일을 낸다. 달 답글과 건너뛸 스레드, 새로 만들지 이어 쓸지를 보고 넘어간다.
+처리한 스레드를 같은 자리에서 resolve 하려면 `--resolve` 를 붙인다. resolve 는 리뷰를 만들지 않아 알림이 가지 않는다.
 
 | 명령 | 종료 코드 |
 | --- | --- |
-| `check_reply_body.ts` | 0 걸린 것 없음. 1 걸림(위치를 사용자에게 보이고 확인받는다). 2 파일 읽기 실패 |
-| `reply-batch` | 0 전부 등록. 1 일부 실패(끝에 실패한 줄이 나온다. 그 줄만 남긴 map 으로 다시 돌린다). 2 map 오류 |
+| `reply-batch` | 0 성공(같은 답글이 이미 있는 스레드는 건너뛴다). 1 GitHub 호출 실패(같은 명령을 다시 돌린다). 2 map 오류나 스레드 입력 오류(아무것도 달지 않았다. 다시 돌리지 않고 map 을 고친다). 3 멈추고 사용자에게 묻는다(아래) |
+
+종료 코드 3 은 아무것도 달지 않고 멈춘 것이다. 표준 오류의 이유를 사용자에게 보이고 구조화 질문 도구가 있으면 그것으로 확인받는다.
+
+| 이유 | 확인받은 뒤 |
+| --- | --- |
+| 본문에 재트리거 토큰이나 auto-link 가 있다(`[THREAD_ID]:줄` 로 위치를 낸다) | 사고면 본문을 고쳐 다시 돌린다. 의도한 참조면 `--allow-refs` 를 붙인다 |
+| 내 pending 리뷰에 이번 답글이 아닌 초안 댓글이 있다 | 함께 공개해도 되면 `--with-pending` 을 붙인다. 아니면 사용자가 그 초안을 먼저 정리한다 |
+
+종료 코드 1 이면 map 을 줄이지 않고 같은 명령을 그대로 다시 돌린다. 이미 달린 답글은 본문으로 알아보고 건너뛴다. 같은 오류가 다시 나면 멈추고 사용자에게 묻는다.
+이번에 만든 pending 리뷰는 실패할 때 스크립트가 지운다. 원래 있던 내 pending 리뷰는 지우지 않고 이어 쓴다.
 
 ### 8. 마무리
 
-**스레드를 직접 resolve 하지 않는다.** 아래 스크립트로 하고, 결과 보고 양식과 규칙 후보는 `references/finish.md` 를 읽고 따른다.
+**스레드를 직접 resolve 하지 않는다.** "회신" 단계에서 `--resolve` 를 붙이지 않았으면 아래 스크립트로 하고, 결과 보고 양식과 규칙 후보는 `references/finish.md` 를 읽고 따른다.
 
 ```bash
 # cwd: 대상 저장소 루트
