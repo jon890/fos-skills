@@ -827,6 +827,42 @@ describe('저장소 판정', () => {
     assert.doesNotMatch(r.stdout, /INVALID-CONFIG|UNKNOWN-HOOK/)
   })
 
+  test('공통 지시서 사본에 남은 은퇴 문구를 줄 번호와 고칠 것으로 알리고 성공한다', () => {
+    write(join(tmp, '.orch', 'specs', 'spec-common.md'), [
+      '## 공통 규칙',
+      '  command -v orch >/dev/null || orch() { _o="$(node -e \'...\')" || return 3; node "$_o" "$@"; }',
+      '- PR 은 `gh pr create --draft` 로 연다.',
+      '3. PR 본문은 `$TMPDIR/pr-body-<워크트리 이름>.md` 에 쓴다.',
+      '3. PR 본문은 `orch paths tmp` 로 만든 폴더에 쓴다. `$TMPDIR` 바로 아래에 두지 않는다.',
+      '- PR 은 처음부터 Ready 로 연다(`gh pr create`, `--draft` 를 쓰지 않는다).',
+      '- 리뷰 본문은 `$TMPDIR` 에 쓴다.',
+      '- PR 본문은 handoff 에 모은다. `orch worker ask` 는 세션 임시 폴더 경로(`$TMPDIR` 값)가 있으면 보내지 않는다.',
+      '- `orch worker ask` 로 묻는다. orch 루트() { 는 산문이다',
+    ].join('\n') + '\n')
+    write(join(tmp, '.orch', 'overlay.md'), '- PR 본문은 /tmp/pr-body.md 에 쓴다\n')
+    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { ORCH_OUTPUT: 'short' } })
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    const rows = r.stdout.split('\n')
+    const found = rows.flatMap((line, i) => /^(DRAFT-CI-RETIRED|RETIRED-TEXT) /.test(line) ? [line, rows[i + 1]] : [])
+    assert.deepEqual(found, [
+      'RETIRED-TEXT .orch/overlay.md:1 tmpdir-pr-body',
+      '  고칠 것: PR 본문은 `orch paths tmp` 로 만든 고유 임시 폴더에 쓴다. 틀의 handoff-path 와 「끝내기」 3 을 옮긴다',
+      'RETIRED-TEXT .orch/specs/spec-common.md:2 orch-function',
+      '  고칠 것: 이 줄을 지운다. orch 는 PATH 의 실행기로 부른다(orch doctor 의 CLI-* 줄을 본다)',
+      'DRAFT-CI-RETIRED .orch/specs/spec-common.md:3',
+      '  고칠 것: 이 줄을 지운다. PR 은 처음부터 Ready 로 열고 준비됨은 status 로 알린다',
+      'RETIRED-TEXT .orch/specs/spec-common.md:4 tmpdir-pr-body',
+      '  고칠 것: PR 본문은 `orch paths tmp` 로 만든 고유 임시 폴더에 쓴다. 틀의 handoff-path 와 「끝내기」 3 을 옮긴다',
+    ])
+  })
+
+  test('지금 틀의 공통 지시서 사본에는 은퇴 문구 경고를 내지 않는다', () => {
+    write(join(tmp, '.orch', 'specs', 'spec-common.md'), readFileSync(fileURLToPath(new URL('../templates/spec-common.md', import.meta.url)), 'utf8'))
+    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { ORCH_OUTPUT: 'short' } })
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.doesNotMatch(r.stdout, /^(?:DRAFT-CI-RETIRED|RETIRED-TEXT) /m)
+  })
+
   test('대상이 없는 옛 메모는 다른 저장소 doctor 가 할 일로 세지 않는다', () => {
     const dir = join(tmp, '.orch', 'feedback')
     write(join(dir, 'wt-a.md'), '후보\n')

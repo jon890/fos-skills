@@ -48,7 +48,10 @@
 //     JSON 이 깨졌으면 경로가 config.json 이다. 종류는 모르는 절·키·이름, 틀린 값, 짝 규칙 위반, 5.2.0 에서 지운 옛 칸이다.
 //     queue.auto_review 의 옛 문구 판정 키(pass, block, require, feature_head, fixed_after_block, fallback)는 INVALID-CONFIG 가 아니라 키마다
 //     LEGACY-REVIEW-KEY 경고다. 읽지 않으므로 지우라고 알린다. 종료 코드를 바꾸지 않는다.
-//     draft 로 CI 를 미루던 설정 키, 이벤트 핸들러, 오버레이 안내는 DRAFT-CI-RETIRED 로 알린다. 종료 코드를 바꾸지 않는다.
+//     draft 로 CI 를 미루던 설정 키, 이벤트 핸들러, 오버레이와 공통 지시서 사본(specs/spec-common.md)의 안내는 DRAFT-CI-RETIRED 로 알린다. 종료 코드를 바꾸지 않는다.
+//     같은 두 파일에서 틀이 은퇴시킨 다른 문구는 RETIRED-TEXT <파일>:<줄> <종류> 로 알린다. 종류는 옛 orch() 셸 함수 정의(orch-function)와
+//     같은 줄에 `orch paths tmp` 없이 PR 본문을 같은 문장의 $TMPDIR 이나 /tmp/ 에 두라는 줄(tmpdir-pr-body)이다. 두 판정 모두 다음 줄에 고칠 것이 오고 종료 코드를 바꾸지 않는다.
+//     사본의 표지 없는 줄은 spec-lint 와 sync-common 이 은퇴 문구로 알리지 않아 worker 가 그대로 따르기 때문이다.
 //     검사표는 zod 에 기대므로 불러오지 못하면(의존 설치 실패) CLI-DEPS-MISSING <이유> 한 줄을 내고 설정 검사만 건너뛴다. 종료 코드는 바꾸지 않는다.
 //     ORCH_CONFIG_SCHEMA 는 테스트 전용이다. 검사표 모듈 대신 그 경로의 파일을 불러와 불러오기 실패를 흉내 낸다.
 //     UNKNOWN-HOOK 은 종료 코드를 바꾸지 않는다. 오타 난 핸들러는 불리지 않아 조용히 빠지므로 알려야 한다.
@@ -176,7 +179,8 @@
 //     INTEGRATION-MODULE-NOT-FOUND <설정 경로> <모듈>  해당 규칙의 paths 에 맞는 추적 파일이 없는 모듈이다. 종료 코드에는 영향이 없다
 //     CLI-DEPS-MISSING <이유>                    설정 검사표가 쓰는 의존(zod)을 불러오지 못했다. 설정 검사만 건너뛴다. 플러그인을 다시 설치하거나 플러그인 폴더에서 npm ci 를 돈다. 종료 코드에는 영향이 없다
 //     LEGACY-REVIEW-KEY queue.auto_review.<키> ...  읽지 않는 옛 리뷰 문구 판정 키다. 지우는 명령을 붙인다. 종료 코드에는 영향이 없다
-//     DRAFT-CI-RETIRED <자리>                    읽지 않는 옛 draft CI 설정이다. 종료 코드에는 영향이 없다
+//     DRAFT-CI-RETIRED <자리>                    읽지 않는 옛 draft CI 설정이다. 파일 줄이면 다음 줄에 고칠 것이 온다. 종료 코드에는 영향이 없다
+//     RETIRED-TEXT <파일>:<줄> <종류>             오버레이나 공통 지시서 사본에 틀이 은퇴시킨 문구가 남았다(위 「저장소 판정」). 다음 줄에 고칠 것이 온다
 //     OLD-INBOX-FILTER <옛 파일> ...              옛 알림 필터(<orch 루트>/config/notification.json)가 있다. config.json 의 inbox 절로 옮기는 법을 알린다. 종료 코드에는 영향이 없다
 //     끝난 dispatch 의 질문은 lib/questions.ts 와 같은 PR 종료 근거로 제외한다.
 //     UNANSWERED <id> <설명>                     10분 이상 답이 없는 질문이 있다
@@ -207,7 +211,7 @@
 // 짧은 출력(진입점의 orch doctor, lib/output.ts): 판정 줄과 그 뒤 들여 쓴 고칠 줄(고칠 명령, 새 꼴, 명령)만 낸다. `  안내:` 줄은 --full 이다.
 //
 // 종료 코드:
-//     0  STALE, MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, OLD-INBOX-FILTER, LEGACY-REVIEW-KEY, DRAFT-CI-RETIRED, PRIVATE-WORDS-MISSING, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, QUEUE-STUCK, STUDY-OPEN, ORCA-SHAPE, CODEX-OUTDATED, CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER, HOOK-FAIL 줄은 있을 수 있다)
+//     0  STALE, MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, OLD-INBOX-FILTER, LEGACY-REVIEW-KEY, DRAFT-CI-RETIRED, RETIRED-TEXT, PRIVATE-WORDS-MISSING, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, QUEUE-STUCK, STUDY-OPEN, ORCA-SHAPE, CODEX-OUTDATED, CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER, HOOK-FAIL 줄은 있을 수 있다)
 //     1  STALE, MISSING, UNANSWERED 나 INVALID-CONFIG 가 있다
 //     2  사용법 오류
 //
@@ -858,9 +862,33 @@ function hintFor(name: string, rest: string): string {
 
 const WAIT_READER_FIX = '  고칠 것: orch wait 은 없어졌다. Orca 깨움으로 바꾸고 references/waiting.md 를 읽는다'
 
+// 틀에서 은퇴한 문구. 오버레이와 저장소 공통 지시서 사본(specs/spec-common.md)에 남으면 worker 가 그대로 따른다.
+// 사본의 표지 없는 줄은 spec-lint 와 sync-common 이 은퇴 문구로 알리지 않으므로 doctor 가 본다
+const DRAFT_CI_TEXT = /\b(?:orch\s+queue\s+ready|gh\s+pr\s+create\s+--draft)(?![\w-])/
+const DRAFT_CI_FIX = '  고칠 것: 이 줄을 지운다. PR 은 처음부터 Ready 로 열고 준비됨은 status 로 알린다'
+const RETIRED_TEXTS: { kind: string; test: (text: string) => boolean; fix: string }[] = [
+  {
+    // 옛 틀의 `command -v orch >/dev/null || orch() { ... }` 함수 정의. 셸 함수 정의 꼴(`orch() {`)만 본다
+    kind: 'orch-function',
+    test: (text) => /(?:^|[\s;|&`])orch\s*\(\)\s*\{/.test(text),
+    fix: '  고칠 것: 이 줄을 지운다. orch 는 PATH 의 실행기로 부른다(orch doctor 의 CLI-* 줄을 본다)',
+  },
+  {
+    // 공유 임시 폴더 바로 아래의 PR 본문. PR 본문 뒤 같은 문장의 80자 안에 임시 폴더가 오거나, 임시 폴더 경로에 pr-body 가 든 줄만 본다.
+    // 같은 줄에 `orch paths tmp` 가 있으면 새 규칙을 설명하는 줄로 본다
+    kind: 'tmpdir-pr-body',
+    test: (text) =>
+      (/(?:PR\s*본문|pr-body)(?:(?!\.\s).){0,80}?(?:\$\{?TMPDIR\b|(?<![\w/.-])\/tmp\/)/i.test(text) ||
+        /(?:\$\{?TMPDIR\}?|(?<![\w/.-])\/tmp)\/[^\s`'"]*pr-body/i.test(text)) &&
+      !/orch\s+paths\s+tmp/.test(text),
+    fix: '  고칠 것: PR 본문은 `orch paths tmp` 로 만든 고유 임시 폴더에 쓴다. 틀의 handoff-path 와 「끝내기」 3 을 옮긴다',
+  },
+]
+
 function checkCalls(repo: string): string[] {
   const root = mainCheckout(repo)
   const overlay = join(orchDir(root), 'overlay.md')
+  const common = join(orchDir(root), 'specs', 'spec-common.md')
   const lines: string[] = []
   for (const file of callFiles(root)) {
     const script = !/\.(?:md|json)$/i.test(file)
@@ -872,8 +900,11 @@ function checkCalls(repo: string): string[] {
     }
     rows.forEach((text, i) => {
       const where = `${relative(root, file)}:${i + 1}`
-      if (file === overlay && /\b(?:orch\s+queue\s+ready|gh\s+pr\s+create\s+--draft)(?![\w-])/.test(text)) {
-        lines.push(`DRAFT-CI-RETIRED ${where}`)
+      if (file === overlay || file === common) {
+        if (DRAFT_CI_TEXT.test(text)) lines.push(`DRAFT-CI-RETIRED ${where}`, DRAFT_CI_FIX)
+        for (const retired of RETIRED_TEXTS) {
+          if (retired.test(text)) lines.push(`RETIRED-TEXT ${where} ${retired.kind}`, retired.fix)
+        }
       }
       if (text.includes('orch-compat') || (i > 0 && rows[i - 1].includes('orch-compat'))) return
       const old = OLD_CALL.exec(text)
