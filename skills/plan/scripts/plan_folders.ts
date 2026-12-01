@@ -14,6 +14,7 @@
 //
 // 계획 폴더: 레포 설정의 `tasks 경로`(없으면 `tasks`) 바로 아래 폴더와, `docs 경로`(없으면 `docs`)의 `features/<기능>/tasks/<계획>` 폴더다.
 //   그 폴더 안에 더한 파일이 있고, 기준 브랜치에 그 폴더가 없으면 알린다. 모노레포는 하위 프로젝트마다 그 레포 설정을 읽는다.
+//   레포 설정은 관문처럼 주 체크아웃에서 읽는다. 워크트리에서 불러도 비교는 그 워크트리의 HEAD 로 한다.
 //
 // 출력: 남은 계획 폴더마다 `<폴더>: 계획 폴더는 PR 에 넣지 않는다` 한 줄. 없으면 `계획 폴더 없음`
 //
@@ -22,7 +23,7 @@
 //   1  있다. 계획을 PR 본문으로 옮기고 그 폴더를 지운 뒤 다시 돌린다
 //   2  사용법 오류, 또는 git 이 실패했다
 
-import { posix } from 'node:path'
+import { dirname, posix } from 'node:path'
 import { parseArgs } from 'node:util'
 import { capture, isMain, write } from './io.ts'
 import { repoRoot, subprojects } from './overlay_paths.ts'
@@ -92,7 +93,10 @@ export function main(argv: string[]): number {
     write(2, `plan_folders: origin/${base} 와 HEAD 를 비교하지 못했다\n`)
     return 2
   }
-  const candidates = planFolderCandidates(root, diff.stdout.split('\0').filter(Boolean))
+  // 레포 설정은 관문처럼 주 체크아웃에서 읽는다. 추적하지 않는 오버레이가 주 체크아웃에만 있을 수 있다
+  const common = git(['rev-parse', '--path-format=absolute', '--git-common-dir'])
+  const main = common.code === 0 && /\/\.git\n?$/.test(common.stdout) ? dirname(common.stdout.trim()) : root
+  const candidates = planFolderCandidates(main, diff.stdout.split('\0').filter(Boolean))
   const listed = candidates.length === 0 ? null : git(['--literal-pathspecs', 'ls-tree', '-z', '-d', '--full-tree', '--name-only', ref, '--', ...candidates])
   if (listed && listed.code !== 0) {
     write(2, `plan_folders: origin/${base} 의 계획 폴더를 읽지 못했다\n`)

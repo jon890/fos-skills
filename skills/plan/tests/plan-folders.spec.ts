@@ -51,6 +51,19 @@ test('계획 폴더를 지운 뒤에는 0 이다', () => {
   assert.deepEqual([c.check().code, c.check().stdout], [0, '계획 폴더 없음\n'])
 })
 
+test('워크트리에서 불러도 레포 설정은 관문처럼 주 체크아웃에서 읽는다', () => {
+  const c = setup()
+  // 추적하지 않는 오버레이가 주 체크아웃에만 있다
+  write(join(c.repo, '.claude/plan-overlay.md'), '| 항목 | 값 |\n| --- | --- |\n| tasks 경로 | `custom-plans` |\n')
+  const wt = join(c.repo, '..', 'wt')
+  git(c.repo, 'worktree', 'add', '--quiet', '-b', 'wt-feat', wt, 'main')
+  write(join(wt, 'custom-plans/p1/index.json'), '{}')
+  git(wt, 'add', 'custom-plans')
+  git(wt, 'commit', '--quiet', '-m', 'custom plan')
+  const done = run(PLAN_FOLDERS, { cwd: wt, args: ['--base', 'main', '--no-fetch'] })
+  assert.deepEqual([done.code, done.stdout], [1, 'custom-plans/p1: 계획 폴더는 PR 에 넣지 않는다\n'])
+})
+
 test('--base 가 없거나 기준 브랜치를 모르면 2 다', () => {
   const c = setup()
   assert.equal(c.check().code, 0)
