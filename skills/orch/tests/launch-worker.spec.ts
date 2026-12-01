@@ -2727,7 +2727,7 @@ describe('spec-lint 관문', () => {
     const first = join(tmp, 'spec-first.md')
     const second = join(tmp, 'spec-second.md')
     for (const file of [first, second]) writeFileSync(file, '# 앞\n담당: `shared.txt`\n')
-    writeFileSync(spec, '# 리뷰\n허락: push 는 허락했다.\n\n## 할 일\n루프 없이: 테스트 지시서다\n')
+    writeFileSync(spec, '# 리뷰\n허락: push 는 허락했다.\n브랜치: `feat/x`\n## 할 일\n루프 없이: 테스트 지시서다\n')
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') }, tasks: [
       { id: 't1', status: 'running', spec: first },
       { id: 't2', status: 'running', spec: second },
@@ -2821,7 +2821,7 @@ describe('spec-lint 관문', () => {
     })
 
     test('기준 브랜치의 확인받은 스펙을 가리키면 띄운다', () => {
-      writeFileSync(spec, '# 일\n허락: push 는 허락했다.\n기능 단계: implementation\n\n## 할 일\n루프를 쓴다(스펙: docs/features/a/spec.md). plan 부터 한다\n')
+      writeFileSync(spec, '# 일\n허락: push 는 허락했다.\n기능 단계: implementation\n브랜치: `feat/x`\n## 할 일\n루프를 쓴다(스펙: docs/features/a/spec.md). plan 부터 한다\n')
       const r = launch(['--repo', proj, '--name', 'x', '--base', 'main', '--', ...CLAUDE])
       assert.equal(r.code, 0, both(r))
       assert.match(r.stdout, /LAUNCHED ctx_1/)
@@ -2832,7 +2832,7 @@ describe('spec-lint 관문', () => {
       for (const first of ['루프 없이: 오타만 고친다', '루프를 쓴다(스펙: 새로 쓴다)']) {
         resetLog()
         state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-        writeFileSync(spec, `# 일\n허락: push 는 허락했다.\n\n기능 단계: spec\n## 할 일\n${first}\n`)
+        writeFileSync(spec, `# 일\n허락: push 는 허락했다.\n브랜치: \`feat/x\`\n기능 단계: spec\n## 할 일\n${first}\n`)
         const r = launch(['--repo', proj, '--name', 'x', '--', ...CLAUDE])
         assert.equal(r.code, 0, `${first}\n${both(r)}`)
         assert.match(r.stdout, /LAUNCHED ctx_1/)
@@ -3101,7 +3101,7 @@ describe('실제 spec-lint의 CLI와 함수 판정 대응', () => {
       assert.equal(spawnSync('git', ['init', '-q', '-b', 'main', worktree], { env }).status, 0)
       assert.equal(spawnSync('git', ['-C', worktree, 'commit', '-q', '--allow-empty', '-m', 'init'], { env }).status, 0)
       env.SPEC_LINT = fileURLToPath(new URL('../scripts/spec/spec-lint.ts', import.meta.url))
-      writeFileSync(spec, '# 일\n허락: push는 허락했다.\n\n## 할 일\n' +
+      writeFileSync(spec, '# 일\n허락: push는 허락했다.\n브랜치: `feat/x`\n## 할 일\n' +
         (example.code === 5 ? '화면에 취소 단추를 더한다\n' : '루프 없이: 테스트 지시서다\n`src/not-found.ts`를 만든다\n'))
       const args = ['--worktree', worktree, '--watch', '0', '--', ...CLAUDE]
       const values = { next_ids: ['ctx_spec'], dispatches: { ctx_spec: shown('input_accepted') } }
