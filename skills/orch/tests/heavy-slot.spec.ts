@@ -282,6 +282,36 @@ describe('설정', () => {
     return marker
   }
 
+  test('자리 수는 명령 옵션, 환경 변수, 저장소 설정, 기본값 순으로 적용한다', async () => {
+    const cases: { count: number; settings: Record<string, unknown>; env: Record<string, string>; args: string[]; warning: string }[] = [
+      { count: 3, settings: {}, env: {}, args: [], warning: '' },
+      { count: 2, settings: { slots: 2 }, env: {}, args: [], warning: '' },
+      { count: 4, settings: { slots: 2 }, env: { HEAVY_SLOTS: '4' }, args: [], warning: 'HEAVY_SLOTS 값 4' },
+      { count: 5, settings: { slots: 2 }, env: { HEAVY_SLOTS: '4' }, args: ['--slots', '5'], warning: '--slots 값 5' },
+    ]
+    for (const { count, settings, env, args, warning } of cases) {
+      config(tmp, settings)
+      const existing = new Queue(slots, count)
+      await existing.register(false)
+      try {
+        const result = await slot([...args, '--', 'true'], { env: slotEnv(env) })
+        assert.equal(result.code, 0, result.stderr)
+        if (warning) assert.ok(result.stderr.includes(warning), result.stderr)
+        else assert.equal(result.stderr, '')
+      } finally {
+        await existing.cleanup()
+      }
+    }
+  })
+
+  test('저장소의 자리 수가 잘못되면 등록하기 전에 2 로 끝난다', async () => {
+    config(tmp, { slots: 0 })
+    const result = await slot(['--', 'true'], { env: slotEnv() })
+    assert.equal(result.code, 2, result.stderr)
+    assert.match(result.stderr, /heavy\.slots/)
+    assert.deepEqual(entries(), [])
+  })
+
   test('heavy.light 에 맞는 명령은 대기열과 메모리 대기를 거치지 않는다', async () => {
     config(tmp, SAMPLE)
     const marker = markingGate()

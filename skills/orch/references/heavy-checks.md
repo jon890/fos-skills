@@ -16,6 +16,11 @@ orch slot heavy --exclusive -- ./bin/ci.sh
 orch config set heavy.exclusive '["local-ci", "playwright", "browser"]' heavy.light '["^(git|ls|cat|true|test)(\\s|$)"]' --json
 ```
 
+동시에 실행할 일반 검사 수는 `orch config set heavy.slots 2 --json` 처럼 저장소 설정에 둔다. 설정은 양의 정수를 받는다.
+자리 수는 `--slots`, `HEAVY_SLOTS`, `heavy.slots`, 기본값 3 순으로 적용한다.
+호출에 지정한 값이 저장소 설정과 다르면 실제로 쓴 값을 표준 오류에 알린다.
+같은 대기열의 호출은 자리 수를 맞춘다. 자리 수를 바꿀 때는 실행 중인 검사가 끝날 때까지 기다린다.
+
 `heavy.wait_idle` 은 이미지 빌드처럼 대기열 밖에서 도는 무거운 프로세스가 끝날 때까지 자리를 잡지 않고 기다리게 한다.
 분류 규칙의 차례, `wait_idle` 의 시간 초과, 자리 수, 대기열 폴더, 환경 변수, 메모리 대기와 종료 코드는 `heavy-slot.ts` 머리 주석이 소유한다.
 

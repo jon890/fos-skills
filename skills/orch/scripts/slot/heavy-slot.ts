@@ -5,7 +5,7 @@
 //
 // 환경 변수:
 //     HEAVY_SLOT_DIR    대기열 폴더. 기본은 주 checkout 의 .orch/state/heavy-slot(lib/paths.ts 의 heavy-slot)
-//     HEAVY_SLOTS       자리 수. 기본 3. 같은 slot 폴더는 같은 값을 써야 한다
+//     HEAVY_SLOTS       자리 수. --slots, HEAVY_SLOTS, heavy.slots, 기본 3 순으로 적용한다
 //     HEAVY_EXCLUSIVE   1 이면 혼자 실행한다(--exclusive 와 같다)
 //     HEAVY_POLL        자리와 wait_idle 을 다시 보는 간격(초). 기본 5
 //     HEAVY_IDLE_WAIT   wait_idle 로 기다리는 최대 시간(초). 기본 1800
@@ -14,7 +14,7 @@
 //                       수동으로 설정하지 않는다
 //
 // 분류: 현재 디렉터리 저장소의 .orch/config.json 의 heavy 절(lib/config.ts 의 HEAVY_KEYS)을 읽는다.
-// 값은 JS 정규식 문자열 목록이다(플래그 없음). 설정이 없으면 모든 명령이 normal 이다.
+// 분류 값은 JS 정규식 문자열 목록이다(플래그 없음). 설정이 없으면 모든 명령이 normal 이다.
 //     1. 명령줄이 `bash -c` 나 `sh -c` 면 그 본문을, 아니면 인자를 공백으로 이은 글자를 본다
 //     2. `&&`, `||`, `;`, `|` 로 조각을 나누고, 조각마다 앞의 `time`, `/usr/bin/time`, `/usr/bin/time -l` 과 앞뒤 괄호를 뗀다.
 //        공백뿐인 조각은 버린다. 괄호를 뗀 뒤에야 비는 조각(`()` 같은 것)은 남아 light 에 맞지 않는다(옛 heavy-slot.py 와 같다)
@@ -322,12 +322,13 @@ function seconds(name: string, fallback: string): number {
   return value
 }
 
-type Parsed = { exclusive: boolean; slotDir?: string; slots: number; command: string[] }
+type Parsed = { exclusive: boolean; slotDir?: string; slots?: number; slotSource: string; command: string[] }
 
 function parse(argv: string[]): Parsed | 'help' {
   let exclusive = false
   let slotDir = process.env.HEAVY_SLOT_DIR || undefined
-  let slotsText = process.env.HEAVY_SLOTS ?? '3'
+  let slotsText = process.env.HEAVY_SLOTS
+  let slotSource = 'HEAVY_SLOTS'
   let i = 0
   for (; i < argv.length; i++) {
     const token = argv[i]
@@ -355,13 +356,16 @@ function parse(argv: string[]): Parsed | 'help' {
     else if (i + 1 < argv.length) value = argv[++i]
     else throw new Usage(`--${name} 에 값이 필요하다`)
     if (name === 'slot-dir') slotDir = value
-    else slotsText = value
+    else {
+      slotsText = value
+      slotSource = '--slots'
+    }
   }
-  if (!/^\s*[+-]?\d+\s*$/.test(slotsText)) throw new Usage(`--slots 는 정수여야 한다: ${slotsText}`)
-  const slots = Number(slotsText)
+  if (slotsText !== undefined && !/^\s*[+-]?\d+\s*$/.test(slotsText)) throw new Usage(`--slots 는 정수여야 한다: ${slotsText}`)
+  const slots = slotsText === undefined ? undefined : Number(slotsText)
   const command = argv.slice(i)
-  if (command.length === 0 || slots < 1) throw new Usage('a command and positive slot count are required')
-  return { exclusive, slotDir, slots, command }
+  if (command.length === 0 || (slots !== undefined && (!Number.isSafeInteger(slots) || slots < 1))) throw new Usage('a command and positive slot count are required')
+  return { exclusive, slotDir, slots, slotSource, command }
 }
 
 // 신호 처리 ---------------------------------------------------------------
@@ -500,7 +504,11 @@ async function main(argv: string[]): Promise<number> {
   const exclusive = args.exclusive || process.env.HEAVY_EXCLUSIVE === '1' || kind === 'exclusive'
   if (!exclusive && kind === 'light') return execCommand(args.command, 'heavy-slot')
   if (!args.slotDir && !requireMigrated(process.cwd(), 'heavy-slot', '--slot-dir 로 공유할 대기열을 직접 준다')) return 2
-  const queue = new Queue(args.slotDir || ensure('heavy-slot', process.cwd()), args.slots, { command: args.command.join(' ') })
+  if (args.slots !== undefined && heavy.slots !== undefined && args.slots !== heavy.slots) {
+    process.stderr.write(`heavy-slot: 경고: heavy.slots=${heavy.slots} 대신 ${args.slotSource} 값 ${args.slots}을 적용한다. 같은 대기열에서는 자리 수를 맞춘다.\n`)
+  }
+  const slots = args.slots ?? heavy.slots ?? 3
+  const queue = new Queue(args.slotDir || ensure('heavy-slot', process.cwd()), slots, { command: args.command.join(' ') })
   process.on('SIGINT', onSignal)
   process.on('SIGTERM', onSignal)
   try {

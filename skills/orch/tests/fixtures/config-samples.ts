@@ -66,7 +66,7 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
     refresh_worker_paths: { good: ['^a/', ['^a/', '^b/']], bad: ['(', '', 5, []] },
   },
   plugin: { auto_update: flag },
-  heavy: { exclusive: regexList, normal: regexList, light: regexList, wait_idle: regexList },
+  heavy: { exclusive: regexList, normal: regexList, light: regexList, wait_idle: regexList, slots: { good: [1, 2, Number.MAX_SAFE_INTEGER], bad: [0, -1, 1.5, "2", null, Number.MAX_SAFE_INTEGER + 1] } },
   migrations: {
     dirs: { good: [{}, { core: 'src/main/resources/db' }], bad: ['x', { core: '' }, { core: 1 }] },
     watch: { good: [{}, { core: ['a', 'b'] }], bad: [{ core: 'a' }, { core: [''] }, 'x'] },
