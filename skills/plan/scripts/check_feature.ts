@@ -174,6 +174,7 @@ function manyDates(text: string): boolean {
 }
 
 function checkConfirmed(head: string): string[] {
+  let malformed = ''
   for (const line of splitLines(head)) {
     const text = pyStrip(line)
     const match = CONFIRMED.exec(text)
@@ -181,10 +182,11 @@ function checkConfirmed(head: string): string[] {
       if (!validDate(match[1])) return [`확인 줄의 날짜가 올바르지 않다: ${match[1]}`]
       return []
     }
-    if (text.startsWith('확인:')) {
-      const revised = manyDates(text) ? '. 날짜가 둘 이상이다. 마지막으로 확인받은 날짜 하나만 두고, 고친 날짜와 내용은 바뀐 결정 행의 누가 칸과 근거 칸에 적는다' : ''
-      return [`확인 줄은 「확인: YYYY-MM-DD」 날짜 하나만 둔다(지금 ${text}). 예: 확인: 2026-12-01${revised}`]
-    }
+    if (!malformed && text.startsWith('확인:')) malformed = text
+  }
+  if (malformed) {
+    const revised = manyDates(malformed) ? '. 날짜가 둘 이상이다. 마지막으로 확인받은 날짜 하나만 두고, 고친 날짜와 내용은 바뀐 결정 행의 누가 칸과 근거 칸에 적는다' : ''
+    return [`확인 줄은 「확인: YYYY-MM-DD」 날짜 하나만 둔다(지금 ${malformed}). 예: 확인: 2026-12-01${revised}`]
   }
   return ['사용자 확인 줄(제목 아래 「확인: YYYY-MM-DD」)이 없다. 사용자가 스펙을 확인하기 전에는 계획을 만들지 않는다']
 }
