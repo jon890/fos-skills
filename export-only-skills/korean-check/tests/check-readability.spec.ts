@@ -181,6 +181,11 @@ describe('QUOTE, DOT', () => {
     assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
     assertPassed('\\\\<!--\n「안내」 설계·구현\n-->\n본문이다.\n')
   })
+  test('주석 안의 펜스 줄은 코드 블록을 열지 않는다', () => {
+    const done = on('<!--\n```\n-->\n본문 「설정」 설계·구현\n')
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `${done.path}:4  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:4  실패 [DOT] ${MSG.DOT}\n`)
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')

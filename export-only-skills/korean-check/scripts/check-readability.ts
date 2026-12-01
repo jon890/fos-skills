@@ -191,8 +191,8 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
     }
     if (inFront) return
 
-    // 코드 블록 안은 통째로 건너뛴다.
-    if (stripped.startsWith('```')) {
+    // 코드 블록 안은 통째로 건너뛴다. HTML 주석 안의 펜스 줄은 코드 블록을 열지 않는다.
+    if (stripped.startsWith('```') && !comment.inComment) {
       inFence = !inFence
       flush()
       return
