@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { tempDir } from '../../../modules/testkit/temp.ts'
 import { fakeBin, type FakeBin } from './fixtures/fake-bin.ts'
 import { sendNotice, setNoticeOwner } from '../scripts/lib/run-notice.ts'
-import { flushDigest, markStreakSent, watchStreak } from '../scripts/lib/notice-digest.ts'
+import { flushDigest, markStreakSent, reportNetworkChanges, watchStreak } from '../scripts/lib/notice-digest.ts'
 let repo: string, bin: FakeBin
 const saved = { ...process.env }
 beforeEach(t => {
@@ -58,4 +58,22 @@ test('연속 오류의 바로 보내기가 실패하면 다음 틱도 다시 시
   assert.equal(fires(), true, '전송이 실패해 확정하지 않았으면 다시 낸다')
   markStreakSent(repo, 'q@R')
   assert.equal(fires(), false)
+})
+
+test('서로 다른 호스트나 틱 종류의 성공으로 진행 중인 연결 장애를 풀지 않는다', () => {
+  const report = (tick: 'fast' | 'slow', host: string, failed: boolean) =>
+    reportNetworkChanges(repo, 'R', tick, [{ host, failed }])
+  const host = 'github.example.com'
+  report('slow', host, true)
+  report('fast', host, false)
+  report('slow', 'github.com', false)
+  report('slow', host, true)
+  assert.deepEqual(kinds(), ['NETWORK-DOWN'])
+  bin.setRules([{ args: ['send'], code: 1, stderr: 'Orca 실패' }])
+  report('slow', host, false)
+  bin.setRules([{ args: ['send'], stdout: JSON.stringify({ ok: true, result: { message: { id: 'n' } } }) }])
+  report('slow', host, false)
+  report('slow', host, false)
+  assert.deepEqual(kinds(), ['NETWORK-DOWN', 'NETWORK-UP', 'NETWORK-UP'])
+  assert.ok(bin.calls().filter(({ argv }) => argv.includes('send')).every(({ argv }) => argv[argv.indexOf('--body') + 1] === host))
 })

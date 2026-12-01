@@ -12,10 +12,55 @@ import { join } from 'node:path'
 import { makeParent, pathOf } from './paths.ts'
 import { runKey } from './loop.ts'
 import { notifyRun } from './notice-transport.ts'
+import type { GhNetworkObservation } from './gh-tick.ts'
+import { withFileLock } from '../../../../modules/file-lock.ts'
 
 export const DEFAULT_DIGEST_SEC = 1800
 export const DIGEST_KINDS: ReadonlySet<string> = new Set(['WATCH-ERROR', 'LEGACY-NOTICE', 'STAGE-STALLED', 'LOOP-RESTARTED'])
 export const STREAK_LIMIT = 3
+
+type TickKind = 'fast' | 'slow' | 'all'
+type Outage = { host: string; ticks: TickKind[] }
+
+// 한 호스트의 장애를 어느 단계에서 겪었는지 기억한다. 느린 단계의 실패는 빠른 단계의 성공만으로 지우지 않는다.
+export function reportNetworkChanges(repo: string, run: string, tick: TickKind, observations: GhNetworkObservation[]): void {
+  if (!observations.length) return
+  const file = join(pathOf('state', repo), 'notice-digest', `${runKey(run)}.network.json`)
+  const failures = new Set(observations.filter(({ failed }) => failed).map(({ host }) => host))
+  if (!failures.size && !existsSync(file)) return
+  makeParent(file, repo)
+  withFileLock(file, (lock) => {
+    let active: Outage[] = []
+    try {
+      const data: unknown = JSON.parse(readFileSync(file, 'utf8'))
+      if (Array.isArray(data)) active = data.filter((entry) => entry && typeof entry.host === 'string' && Array.isArray(entry.ticks))
+    } catch { /* 처음 기록하거나 파일이 깨졌다 */ }
+    const hosts = new Set(observations.map(({ host }) => host))
+    for (const host of hosts) {
+      const entry = active.find((candidate) => candidate.host === host)
+      if (failures.has(host)) {
+        if (entry) {
+          if (!entry.ticks.includes(tick)) entry.ticks.push(tick)
+        } else {
+          const sent = notifyRun(run, 'NETWORK-DOWN', host)
+          if (sent.ok) active.push({ host, ticks: [tick] })
+          else console.log(`NOTICE-FAIL NETWORK-DOWN ${sent.error}`)
+        }
+      } else if (entry) {
+        const pending = entry.ticks.filter((kind) => tick !== 'all' && kind !== 'all' && kind !== tick)
+        if (pending.length) entry.ticks = pending
+        else {
+          const sent = notifyRun(run, 'NETWORK-UP', host)
+          if (sent.ok) active = active.filter((candidate) => candidate !== entry)
+          else console.log(`NOTICE-FAIL NETWORK-UP ${sent.error}`)
+        }
+      }
+    }
+    if (!lock.held()) return
+    writeFileSync(file + '.tmp', JSON.stringify(active))
+    renameSync(file + '.tmp', file)
+  })
+}
 
 type Item = { kind: string; text: string; at: string }
 type Streak = { reason: string; count: number; sent: boolean }

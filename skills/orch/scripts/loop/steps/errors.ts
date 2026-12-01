@@ -16,6 +16,7 @@
 //     Run 메시지의 HOOK-FAIL 은 tick 핸들러의 것만이다. worker-question 핸들러의 실패는 loop.log 의 HOOK-FAIL 줄로만 남는다.
 
 import { markStreakSent, watchStreak } from '../../lib/notice-digest.ts'
+import { ghTickOffline, ghTransportError } from '../../lib/gh-tick.ts'
 import { sendNotice } from '../../lib/run-notice.ts'
 import type { StepContext } from './context.ts'
 import { log, oneLine } from './shared.ts'
@@ -34,7 +35,8 @@ export function dropStaleErrors(errors: Record<string, string | null>, runs: str
   }
 }
 
-export type Report = (source: string, reason: string | null, opts?: { run?: string | null; kind?: string; text?: string; logged?: boolean }) => void
+type ReportOptions = { run?: string | null; kind?: string; text?: string; logged?: boolean; output?: string }
+export type Report = (source: string, reason: string | null, opts?: ReportOptions) => void
 
 // 단계 하나가 쓰는 기록기. report 는 그 자리에서 로그와 알림을 내고, errors 는 그 단계가 결과로 돌려줄 오류 이유다.
 // 출처 하나는 단계 하나만 쓴다. 그래서 단계 결과를 차례로 합친 errors 의 키 순서가 기록한 순서와 같다
@@ -45,16 +47,20 @@ export function reporter(ctx: StepContext): { report: Report; errors: Record<str
   const keyOf = (source: string, run: string | null) => (run ? `${source}@${run}` : source)
   // 출처의 실패를 기록한다. 이유가 이전과 다를 때만 그 Run 에 Orca 메시지로 쓴다(머리 주석의 「오류 줄 억제」).
   // 로그 줄은 `<kind> <text>` 이고 메시지 본문은 kind 를 뺀 나머지다. logged 면 그 줄은 이미 stdout 에 나갔다(fire 의 HOOK-FAIL 줄)
-  const report = (source: string, reason: string | null, opts: { run?: string | null; kind?: string; text?: string; logged?: boolean } = {}) => {
+  const report: Report = (source, reason, opts = {}) => {
     const run = opts.run === undefined ? primary : opts.run
     const key = keyOf(source, run)
     const kind = opts.kind ?? 'WATCH-ERROR'
     const text = opts.text ?? `${source}: ${reason}`
-    // 같은 WATCH-ERROR 가 연속 세 번째 틱에 모으지 않고 바로 보낸다(lib/notice-digest.ts)
-    const streak = kind === 'WATCH-ERROR' && run ? watchStreak(ctx.repo, key, reason) : false
+    const diagnostic = `${reason ?? ''}\n${opts.output ?? ''}`
+    const network = kind === 'WATCH-ERROR' && reason !== null && ghTickOffline() &&
+      (source === 'prs' || ghTransportError(diagnostic) || /이번 틱에 GitHub 에 연결하지 못해 gh 호출을 건너뛰었다|gh .+ 종료 코드 124/.test(diagnostic))
+    // 연결 장애의 전송은 틱 끝에서 호스트마다 한 번만 한다. 이 줄은 로그용이다.
+    const streak = kind === 'WATCH-ERROR' && run ? watchStreak(ctx.repo, key, network ? null : reason) : false
     if (reason === null) { errors[key] = null; return }
-    errors[key] = previous[key] === reason ? reason : null
     if (!opts.logged) log(`${kind} ${text}`)
+    if (network) { errors[key] = null; return }
+    errors[key] = previous[key] === reason ? reason : null
     if (previous[key] === reason && !streak) return
     try {
       sendNotice(kind, null, text, run, ctx.repo, streak)

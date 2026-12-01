@@ -299,6 +299,35 @@ console.log('로컬 정리 완료')`)
   assert.deepEqual(views().slice(-2), ['1', '2'])
 })
 
+test('같은 GitHub 호스트의 전송 실패가 번갈아도 장애와 회복을 한 번씩 알린다', () => {
+  config({ pipeline: { authors: ['me'] } })
+  const calls = () => jsonl(join(tmp, 'orca-calls.jsonl')).flatMap((args) => {
+    if (!Array.isArray(args) || !args.includes('send')) return []
+    const title = String(args[args.indexOf('--subject') + 1])
+    return /^(NETWORK-|WATCH-ERROR|DIGEST)/.test(title) ? [title.split(' ')[0]] : []
+  })
+  const tick = (n: number) => {
+    const result = loop(['--run', 'r', '--tick', '--tick-number', String(n)])
+    assert.equal(result.code, 0, result.stdout + result.stderr)
+    return result
+  }
+  for (const [i, [code, stderr]] of ([
+    [1, 'Post "https://api.github.com/graphql": dial tcp: lookup api.github.com: no such host'],
+    [124, 'Post "https://api.github.com/graphql": dial tcp: i/o timeout'],
+    [1, 'error connecting to github.com: connection reset'],
+  ] as const).entries()) {
+    gh.setRules([{ args: ['pr', 'list'], code, stderr }, { stdout: '[]' }])
+    const result = tick(i + 1)
+    assert.match(result.stdout, /WATCH-ERROR prs:/)
+    assert.match(result.stdout, /LOOP-GH-OFFLINE/)
+    assert.deepEqual(calls(), ['NETWORK-DOWN'])
+  }
+  gh.setRules([{ stdout: '[]' }])
+  tick(4)
+  tick(5)
+  assert.deepEqual(calls(), ['NETWORK-DOWN', 'NETWORK-UP'])
+})
+
 function jsonl(file: string): Json[] {
   return existsSync(file)
     ? readFileSync(file, 'utf8')
