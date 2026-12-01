@@ -342,6 +342,11 @@ describe('QUOTE, DOT', () => {
     assert.equal(read(['--text', '[「설정」] 를 본다.\n\n[「설정」]: https://example.com/(']).code, 1)
     assert.equal(read(['--text', '[「설정」] 를 본다.\n\n[「설정」]: https://example.com/(a)']).code, 0)
   })
+  test('주석을 뺀 자리에서 인라인 링크를 새로 만들지 않는다', () => {
+    const done = read(['--text', '[「설정」 설계·구현](주소 <!-- 메모 -->)'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')

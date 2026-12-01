@@ -98,6 +98,10 @@ function checkSymbols(path: string, n: number, line: string, found: Finding[], w
   for (const { code, pattern, message } of SYMBOLS) if (pattern.test(text)) found.push({ path, line: n, code, message, ...(warnOnly ? { warn: true } : {}) })
 }
 
+// 기호 검사에서 코드, 주석, HTML 태그를 뺀 자리 표시. 링크 주소에 올 수 없는 `<` 라 뺀 자리에서 링크가 새로 생기지 않고,
+// 백틱이 아니라서 뺀 자리 양옆의 백틱이 짝지어지지 않는다
+export const CODE_MARK = ' < '
+
 // 코드 스팬과 마크다운 링크 하나를 찾는다. 모양은 CODE_SPAN, MD_LINK 와 같다
 const SPAN_RUN = new RegExp(CODE_SPAN.source)
 const LINK_ONE = new RegExp(MD_LINK.source)
@@ -233,7 +237,7 @@ function outsideComments(lines: string[], index: number, state: ScanState): stri
         rest = rest.slice(first + span[0].length)
       } else if (closesLater(lines, index, tick[0])) {
         state.span = tick[0]
-        return `${out}${rest.slice(0, first)} `
+        return `${out}${rest.slice(0, first)}${CODE_MARK}`
       } else {
         out += rest.slice(0, first + tick[0].length)
         rest = rest.slice(first + tick[0].length)
@@ -248,7 +252,7 @@ function outsideComments(lines: string[], index: number, state: ScanState): stri
       continue
     }
     // 뺀 자리에 공백을 남겨 양옆의 글자가 붙어 새 구문(참조형 링크 같은 것)을 만들지 않게 한다
-    out += `${rest.slice(0, first)} `
+    out += `${rest.slice(0, first)}${CODE_MARK}`
     rest = rest.slice(first + 4)
     // `<!-->` 와 `<!--->` 는 그 자리에서 끝나는 빈 주석이다(CommonMark)
     const empty = /^-?>/.exec(rest)
@@ -292,9 +296,7 @@ export type Finding = { path: string; line: number; code: string; message: strin
 // 링크도 남김없이 지운다. `[텍스트](경로)` 는 괄호를 품고 있어 남기면 중첩 괄호로 오인된다.
 // 코드와 링크 자리에는 공백을 남긴다. `]` 와 `(` 사이의 코드를 빈 글자로 지우면 원문에 없던 링크가 생긴다.
 // 코드를 품은 링크(`[` 백틱 글 백틱 `](경로)`)는 코드를 지운 뒤 남는 `[ ](경로)` 를 지운다
-// 기호 검사는 코드 자리에 링크 주소에 올 수 없는 `<` 를 남긴다(CODE_MARK). 공백만 남기면 `](` 백틱 코드 `)` 가 빈 주소의 링크로 읽힌다.
-// 다른 규칙은 공백을 남겨 코드만 있는 줄을 빈 줄처럼 읽는다
-export const CODE_MARK = ' < '
+// 기호 검사는 코드 자리에 CODE_MARK 를 남기고, 다른 규칙은 공백을 남겨 코드만 있는 줄을 빈 줄처럼 읽는다
 function stripNoise(line: string, mark = ' '): string {
   return line.replace(CODE_SPAN, mark).replace(MD_LINK, ' ')
 }
