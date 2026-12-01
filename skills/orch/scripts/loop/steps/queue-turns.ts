@@ -4,6 +4,11 @@
 //     머지 큐가 뺀 PR 과 이유를, 누가 큐를 걸었든 loop.log 하나에서 보게 하려는 것이다. 코디네이터가 고쳐야 다시 큐에 오르므로 주 Run 에 QUEUE-DROPPED(pr 은 PR 번호, text 는 `#<PR> <이유>`)를
 //     바로 보낸다. 같은 PR 의 같은 이유는 `reason:<PR>:<이유>` 키로 기억해 큐를 다시 돌려도 한 번만 보낸다. 보내지 못하면 기록하지 않아 다음 틱이 다시 보낸다.
 //     PS 를 읽지 못하면 errors 의 queue-turn 에 `프로세스 목록을 읽지 못했다` 를 둔다
+// 멈춘 큐: 같은 틱에 도는 큐의 차례 기록마다 lib/queue-turn.ts 머리 주석의 「멈춘 큐 판정」 을 한다. MERGED 조회는 `gh pr view <PR> --json state` 다.
+//     멈췄으면 `QUEUE-STUCK <판정 줄>` 을 로그에 쓰고 주 Run 에 QUEUE-STUCK(pr 은 차례 PR, text 는 판정 줄, 멈추는 명령 `orch queue stop --repo <repo> --pid <pid>`,
+//     큐 프로세스와 자손의 ps 줄)을 보낸다. 기록 하나(pid, PR, 단계 시작 시각)마다 한 번만 보내고 state/queue-stuck.json 에 기억한다.
+//     보내지 못하면 기억하지 않아 다음 틱이 다시 보낸다. 도는 큐가 아닌 pid 의 열쇠는 지운다. 머지 큐는 멈추지 않고 알리기만 한다.
+//     오류는 errors 의 queue-stuck 에 둔다
 
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
@@ -11,7 +16,10 @@ import { isObject } from '../../core/json.ts'
 import { makeParent, pathOf } from '../../lib/paths.ts'
 import { processes } from '../../lib/queue-process.ts'
 import type { Proc } from '../../lib/queue-process.ts'
-import { finishedTurns, readTurns } from '../../lib/queue-turn.ts'
+import { finishedTurns, queueTree, readTurns, stuckKey, stuckLine, stuckText, stuckTurn } from '../../lib/queue-turn.ts'
+import { orchWord } from '../../lib/commands.ts'
+import { ghJson } from '../../lib/gh.ts'
+import { shQuote } from '../../lib/py.ts'
 import { sendNotice } from '../../lib/run-notice.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
@@ -72,6 +80,49 @@ function watchQueueTurns(repo: string, run: string | null): string | null {
   return null
 }
 
+// 차례 PR 이 MERGED 인지. 읽지 못하면 false 다(머리 주석의 「멈춘 큐」)
+function prMerged(repo: string, pr: number): boolean {
+  const read = ghJson<{ state?: unknown }>(['pr', 'view', String(pr), '--json', 'state'], { cwd: repo })
+  return read.ok && read.data?.state === 'MERGED'
+}
+
+// 머리 주석의 「멈춘 큐」
+export function watchQueueStuck(repo: string, run: string | null, nowMs = Date.now(), isMerged = (pr: number) => prMerged(repo, pr)): string | null {
+  const list = processes()
+  if (!list) return '프로세스 목록을 읽지 못했다'
+  const file = join(pathOf('state', repo), 'queue-stuck.json')
+  let seen: Record<string, string> = {}
+  try {
+    const raw = JSON.parse(readFileSync(file, 'utf8')) as unknown
+    if (isObject(raw)) seen = Object.fromEntries(Object.entries(raw).filter(([, v]) => typeof v === 'string')) as Record<string, string>
+  } catch {
+    // 없거나 깨졌으면 빈 기록이다. 다시 알려도 같은 알림이 한 번 더 갈 뿐이다
+  }
+  const before = JSON.stringify(seen)
+  const turns = queueTurns(repo, list)
+  const live = new Set(turns.map((turn) => `${turn.pid}:`))
+  for (const key of Object.keys(seen)) if (![...live].some((prefix) => key.startsWith(prefix))) delete seen[key]
+  const problems: string[] = []
+  for (const turn of turns) {
+    const stuck = stuckTurn(turn, nowMs, (pr) => !Object.hasOwn(seen, `${turn.pid}:${pr}:${turn.since}`) && isMerged(pr))
+    if (!stuck || Object.hasOwn(seen, stuckKey(stuck))) continue
+    log(`QUEUE-STUCK ${stuckLine(stuck)}`)
+    const stop = `${orchWord()} queue stop --repo ${shQuote(repo)} --pid ${turn.pid}`
+    try {
+      sendNotice('QUEUE-STUCK', stuck.turn.pr, stuckText(stuck, stop, queueTree(turn.pid)), run, repo)
+    } catch (e) {
+      problems.push(`Orca 알림을 보내지 못했다: ${oneLine(e)}`)
+      continue
+    }
+    seen[stuckKey(stuck)] = iso()
+  }
+  if (JSON.stringify(seen) !== before) {
+    makeParent(file, repo)
+    writeFileSync(file, `${JSON.stringify(seen, null, 2)}\n`, 'utf8')
+  }
+  return problems.length > 0 ? problems.join('; ') : null
+}
+
 export async function relayQueueTurns(ctx: StepContext, state: StepState): Promise<StepResult> {
   const { primary } = ctx
   const { report, errors } = reporter(ctx)
@@ -80,6 +131,12 @@ export async function relayQueueTurns(ctx: StepContext, state: StepState): Promi
     report('queue-turn', watchQueueTurns(ctx.repo, primary))
   } catch (e) {
     report('queue-turn', oneLine(e))
+  }
+  // 8-2. 멈춘 큐. 단계가 오래 그대로거나 차례 PR 이 이미 머지됐는데 단계가 그대로인 큐를 알린다
+  try {
+    report('queue-stuck', watchQueueStuck(ctx.repo, primary))
+  } catch (e) {
+    report('queue-stuck', oneLine(e))
   }
   return { errors }
 }
