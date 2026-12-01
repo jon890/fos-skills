@@ -284,9 +284,10 @@ export type Finding = { path: string; line: number; code: string; message: strin
 // 코드 스팬을 먼저 지운다. CommonMark 에서 코드 스팬이 링크보다 먼저 묶이므로,
 // 링크를 먼저 지우면 코드 안의 `[` 부터 코드 밖의 주소까지 지워 닫는 백틱이 사라진다.
 // 링크도 남김없이 지운다. `[텍스트](경로)` 는 괄호를 품고 있어 남기면 중첩 괄호로 오인된다.
-// 코드를 품은 링크(`[` 백틱 글 백틱 `](경로)`)는 코드를 지운 뒤 남는 `[](경로)` 를 지운다
+// 코드 자리에는 공백을 남긴다. `]` 와 `(` 사이의 코드를 빈 글자로 지우면 원문에 없던 링크가 생긴다.
+// 코드를 품은 링크(`[` 백틱 글 백틱 `](경로)`)는 코드를 지운 뒤 남는 `[ ](경로)` 를 지운다
 function stripNoise(line: string): string {
-  return line.replace(CODE_SPAN, '').replace(MD_LINK, '')
+  return line.replace(CODE_SPAN, ' ').replace(MD_LINK, '')
 }
 
 // 줄 목록을 검사해 발견 목록을 반환한다. 순서는 만난 차례다. TILDE 는 단락이 끝날 때 더한다.
