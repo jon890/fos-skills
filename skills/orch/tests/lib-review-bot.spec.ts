@@ -27,6 +27,25 @@ test('일반 댓글 ID 는 차단 배지 하나가 든 봇 댓글에만 적용�
   assert.equal(judgeTrustedBotReviews(HEAD, extra, trustedBots!, allowed).ok, false)
 })
 
+test('해결된 지적과 내용 없는 부모 리뷰를 두 번 세지 않는다', () => {
+  const parent = { id: 'PRR_parent', author: BOT, body: '', submittedAt: REVIEWED_AT,
+    state: 'COMMENTED', commit: { oid: HEAD }, comments: { totalCount: 1 } }
+  const finding = (id: string) => ({ id, isResolved: true, comments: { nodes: [{
+    author: BOT, createdAt: FOUND_AT, body: '![P2 Badge]', originalCommit: { oid: HEAD }, pullRequestReview: { id: parent.id },
+  }] } })
+  const data: BotReviewData = { comments: [receipt(HEAD)], reviews: [parent], reviewThreads: [finding('PRRT_first')], commits: [HEAD] }
+  const { allowed } = declinedFindingIds(data, trustedBots!, ['PRRT_first'])
+  const pass = (snapshot: BotReviewData) => judgeTrustedBotReviews(HEAD, snapshot, trustedBots!, allowed).ok
+  assert.equal(pass(data), true)
+  for (const review of [{ ...parent, body: '본문에 추가 지적이 있다' },
+    { ...parent, state: 'CHANGES_REQUESTED' }, { ...parent, body: '![P2 Badge] 별도 지적' },
+    { ...parent, comments: { totalCount: 2 } }, { ...parent, id: 'PRR_unrelated' }]) {
+    assert.equal(pass({ ...data, reviews: [review] }), false)
+  }
+  assert.equal(pass({ ...data, reviews: [{ ...parent, comments: { totalCount: 2 } }],
+    reviewThreads: [...data.reviewThreads, finding('PRRT_other')] }), false)
+})
+
 test('믿는 봇 설정에서 잘못된 항목을 거절한다', () => {
   for (const trusted_bots of [[], [null], [{ ...BOT_SETTING, login: '' }], [{ ...BOT_SETTING, receipt_marker: '' }],
     [{ ...BOT_SETTING, reviewed_commit: '(' }], [{ ...BOT_SETTING, reviewed_commit: 'no-group' }],

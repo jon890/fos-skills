@@ -390,11 +390,15 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     }
     const reply = { id: 'msg_answer', thread_id: question, run_id: run, sequence: 11, type: 'status', from_handle: `run:${run}`, to_handle: worker, body: '반영하지 않음' }
     const old = 'b'.repeat(40)
+    const parent = { id: 'PRR_empty', author: BOT, body: '', submittedAt: REVIEWED_AT,
+      state: 'COMMENTED', commit: { oid: old }, comments: { totalCount: 1 } }
     const thread = (id: string, commit: string, resolved = true, author = BOT) => ({
-      id, isResolved: resolved, comments: { nodes: [{ id: `PRRC_${id}`, author, createdAt: REVIEWED_AT, body: '![P2 Badge]', originalCommit: { oid: commit } }] },
+      id, isResolved: resolved, comments: { nodes: [{ id: `PRRC_${id}`, author, createdAt: REVIEWED_AT, body: '![P2 Badge]', originalCommit: { oid: commit },
+        ...(id === finding ? { pullRequestReview: { id: parent.id } } : {}),
+      }] },
     })
     const state = (orcaMessages: Json[], extraThreads: ReturnType<typeof thread>[] = [], declined = thread(finding, old)) => ({
-      '1': pr({ bot_review: { comments: [receipt(old)], reviewThreads: [declined, ...extraThreads], commits: [old, HEAD] } }),
+      '1': pr({ bot_review: { comments: [receipt(old)], reviews: [parent], reviewThreads: [declined, ...extraThreads], commits: [old, HEAD] } }),
       orcaMessages,
     })
     const args = ['--declined-bot', `1:${finding}:${run}:${question}`]

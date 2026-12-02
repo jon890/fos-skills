@@ -146,9 +146,9 @@ function reviewPending(state: StepState, reasons: readonly Reason[], bots: reado
   if (ready.length === 0 || !ready.every((r) => r.kind === 'review')) return false
   if (ready.some((r) => r.code === 'review-missing')) return true
   const p = state.p
-  const snapshot = loadBotReviewSnapshot(state.repoDir, { host: p.apiHost, slug: `${p.owner}/${p.repo}`, number: p.n }, p.ph)
-  if (!snapshot.ok) return false
   const ids = state.o.declinedBot.filter((decision) => decision.pr === p.n).map((decision) => decision.finding)
+  const snapshot = loadBotReviewSnapshot(state.repoDir, { host: p.apiHost, slug: `${p.owner}/${p.repo}`, number: p.n }, p.ph, ids.length > 0)
+  if (!snapshot.ok) return false
   const { allowed } = declinedFindingIds(snapshot.data, bots, ids)
   return bots.some((bot) => botReviewInProgress(p.ph, snapshot.data, bot)) || botRereviewAwaited(p.ph, snapshot.data, bots, allowed)
 }

@@ -236,7 +236,7 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     const decisions = c.ask.declinedBot ?? []
     if (decisions.length > 0 && bots.length === 0) return fail('반영하지 않은 봇 지적을 확인하려면 믿는 리뷰 봇 설정이 필요하다')
     const target = { host: c.target.host, slug: c.target.slug, number: String(c.target.number) }
-    const snapshot = loadBotReviewSnapshot(c.target.repo, target, c.target.head)
+    const snapshot = loadBotReviewSnapshot(c.target.repo, target, c.target.head, decisions.length > 0)
     if (!snapshot.ok) return fail(snapshot.wait, snapshot.wait)
     const notes: string[] = []
     const { allowed, missing } = declinedFindingIds(snapshot.data, bots, decisions.map((decision) => decision.finding))
