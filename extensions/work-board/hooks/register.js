@@ -1843,16 +1843,25 @@ export const START_PROMPT = [
   WORKER_REPLY_PROMPT,
 ].join('\n')
 
+// worker 막힘과 Orca 자동 알림을 다루는 규칙. 「정할 것 묻기」 와 「오늘 마무리」 가 같은 문장을 쓴다.
+// 「오늘 마무리」 만 보낸 대화에도 규칙이 빠지지 않도록 번호로 가리키지 않고 문장을 그대로 넣는다
+// askHuman 은 사람이 정할 막힘을 어떻게 다룰지, replyRule 은 답장 규칙이 있는 자리다
+function blockerRules(first, { askHuman, replyRule }) {
+  return [
+    'worker 가 직접 올린 막힘은 먼저 확인해서 네가 처리할 수 있으면 처리하고, ' + askHuman,
+    'Orca 자동 알림(「Worker stopped without reporting」 같은 멈춤, 「Agent hit an error」 같은 오류)은 나에게 묻지 말고 처리한 결과만 한 줄로 알려 줘.',
+    '자동 알림 가운데 계정 한도에 걸렸거나 터미널이 종료된 worker 는 묻지 말고 같은 워크트리에서 다시 띄우고, 멈춘 worker 는 상태를 확인해 필요하면 깨워 줘.',
+    '처리한 막힘은 이어갈 일이 있는 worker 면 ' + replyRule + ' 원래 질문의 스레드에 답해 깨우고, 일이 끝난 worker 는 답장 대신 orca orchestration worker-release 해제로 닫아 줘. 답장은 끝난 worker 를 다시 깨운다.',
+  ].map((rule, i) => (first + i) + '. ' + rule)
+}
+
 export const DECIDE_PROMPT = [
   '지금 정할 것을 모아 물어봐 줘.',
   '1. 보드의 결정 필요(decide) 항목과 그 줄, 답하지 않은 worker 질문, 이번 대화에서 미룬 결정을 모아 줘.',
   '2. 이미 정했거나 외부 답을 기다리는 것은 빼고, 뺀 이유를 한 줄씩 적어 줘.',
   '3. 항목마다 배경, 선택지, 권장안과 이유를 먼저 보여 준 뒤 AskUserQuestion 으로 4개씩 물어봐 줘. 권장안은 첫 선택지에 (Recommended) 를 붙여 줘.',
   '4. 답한 보드 줄은 fos-skills 플러그인의 extensions/work-board/bin/board.ts mark <id> <n> 으로 끝내고, 답을 기다리는 worker 에게 전해 줘. ' + WORKER_REPLY_PROMPT,
-  '5. worker 가 직접 올린 막힘은 먼저 확인해서 네가 처리할 수 있으면 처리하고, 사람이 정할 것만 결정으로 물어봐 줘.',
-  '6. Orca 자동 알림(「Worker stopped without reporting」 같은 멈춤, 「Agent hit an error」 같은 오류)은 나에게 묻지 말고 처리한 결과만 한 줄로 알려 줘.',
-  '7. 자동 알림 가운데 계정 한도에 걸렸거나 터미널이 종료된 worker 는 묻지 말고 같은 워크트리에서 다시 띄우고, 멈춘 worker 는 상태를 확인해 필요하면 깨워 줘.',
-  '8. 처리한 막힘은 이어갈 일이 있는 worker 면 4번 규칙대로 원래 질문의 스레드에 답해 깨우고, 일이 끝난 worker 는 답장 대신 orca orchestration worker-release 해제로 닫아 줘. 답장은 끝난 worker 를 다시 깨운다.',
+  ...blockerRules(5, { askHuman: '사람이 정할 것만 결정으로 물어봐 줘.', replyRule: '4번 규칙대로' }),
 ].join('\n')
 
 // 「오늘 마무리」 는 「오늘 시작」 의 짝이다. 밤에 미룬 결정을 아침의 START_PROMPT 1번이 모은다
@@ -1862,7 +1871,7 @@ export const NIGHT_PROMPT = [
   '2. 오늘 내가 정한 원칙과 결정을 따라 나 대신 결정해 줘. 대신 정한 결정은 근거와 함께 기록해서 아침에 보여 줘.',
   '3. 사람만 정할 수 있는 결정(되돌리기 어렵거나 돈, 권한, 공개 범위, 제품 방향을 바꾸는 것)은 진행을 막지 않는 선에서 미뤄 줘. 미룬 결정은 보드의 결정 필요(decide) 항목에 배경, 선택지, 권장안과 함께 모아서 아침의 오늘 시작이 바로 물을 수 있게 해 줘.',
   '4. 머지, 정리, 다음 PR 띄우기는 평소대로 해 줘. 운영 쓰기와 외부 게시처럼 사람 승인이 필요한 일은 하지 말고 아침 목록에 올려 줘.',
-  '5. Orca 자동 알림과 worker 막힘은 정할 것 묻기 요청문의 5~8번 규칙대로 처리해 줘. 사람이 정할 것은 묻지 말고 3번처럼 아침 목록에 모아 줘.',
+  ...blockerRules(5, { askHuman: '사람이 정할 것은 묻지 말고 3번처럼 아침 목록에 모아 줘.', replyRule: '아래 답장 규칙대로' }),
   WORKER_REPLY_PROMPT,
 ].join('\n')
 

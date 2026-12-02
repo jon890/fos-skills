@@ -61,12 +61,22 @@ test('정할 것 묻기 요청문은 직접 올린 막힘과 Orca 자동 알림�
 })
 
 test('오늘 마무리 요청문은 밤새 이어 가기, 대신 결정과 기록, 사람 결정 미루기, 승인 필요한 일 보류, 막힘 처리를 담는다', () => {
-  for (const text of ['자러 갈게', '병렬로', '오늘 내가 정한 원칙과 결정', '근거와 함께 기록', '사람만 정할 수 있는 결정', '결정 필요(decide)', '배경, 선택지, 권장안', '오늘 시작', '머지, 정리, 다음 PR 띄우기', '운영 쓰기와 외부 게시', '아침 목록', '5~8번']) {
+  for (const text of ['자러 갈게', '병렬로', '오늘 내가 정한 원칙과 결정', '근거와 함께 기록', '사람만 정할 수 있는 결정', '결정 필요(decide)', '배경, 선택지, 권장안', '오늘 시작', '머지, 정리, 다음 PR 띄우기', '운영 쓰기와 외부 게시', '아침 목록']) {
     assert.ok(NIGHT_PROMPT.includes(text), text)
   }
   assert.match(NIGHT_PROMPT, /orch worker send --dispatch <id> --reply-to <질문 id>/)
   const lines = NIGHT_PROMPT.split('\n')
-  assert.deepEqual(lines.slice(1, 6).map((line) => line.slice(0, 3)), ['1. ', '2. ', '3. ', '4. ', '5. '])
+  assert.deepEqual(lines.slice(1, 9).map((line) => line.slice(0, 3)), ['1. ', '2. ', '3. ', '4. ', '5. ', '6. ', '7. ', '8. '])
+})
+
+test('오늘 마무리 요청문은 정할 것 묻기를 보내지 않은 대화에서도 막힘과 자동 알림 규칙을 그대로 담는다', () => {
+  for (const text of ['직접 올린 막힘', '자동 알림', '한 줄로', '계정 한도', '터미널이 종료', '같은 워크트리', '깨워', '해제로 닫아']) {
+    assert.ok(NIGHT_PROMPT.includes(text), text)
+  }
+  assert.doesNotMatch(NIGHT_PROMPT, /정할 것 묻기 요청문|5~8번/)
+  assert.doesNotMatch(NIGHT_PROMPT, /결정으로 물어봐/)
+  const decide = DECIDE_PROMPT.split('\n').slice(6, 8)
+  for (const line of decide) assert.ok(NIGHT_PROMPT.includes(line), line)
 })
 
 test('오늘 마무리 버튼은 n 이 요청문을 채운다', () => {
