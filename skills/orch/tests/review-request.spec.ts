@@ -134,7 +134,7 @@ test('댓글 등록이 실패하면 다시 조회하고 GitHub 에 도착해 있
   assert.equal(posts().length, 1)
 })
 
-// PR 651 리뷰: 믿는 봇이 여럿이면 관문처럼 모든 봇을 함께 본다. 한 봇의 앞 리뷰 인정만으로 재요청을 멈추지 않는다
+// PR 651 리뷰: 믿는 봇이 여럿이면 머지 전 검사처럼 모든 봇을 함께 본다. 한 봇의 앞 리뷰 인정만으로 재요청을 멈추지 않는다
 test('다른 믿는 봇이 막는 지적을 남겼으면 한 봇의 앞 리뷰를 인정해도 다시 요청한다', (t) => {
   const second = { ...BOT, login: 'another-review-app' }
   const bots = [{ ...BOT_SETTING, request_comment: COMMAND }, { ...BOT_SETTING, login: second.login }]

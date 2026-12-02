@@ -69,7 +69,7 @@ function setup(t: TestContext): Ctx {
   return { tmp, env, writeState: (state) => writeFileSync(stateFile, JSON.stringify(state)) }
 }
 
-// PR 본문은 자유 형식이다. 관문은 이 글로 판정하지 않는다
+// PR 본문은 자유 형식이다. 머지 전 검사는 이 글로 판정하지 않는다
 const BODY = `## 검증
 - 인수 검증 통과: REQ1 실행 기록
 - 문서 대조: 설계 대조
@@ -195,7 +195,7 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), /pr merge/)
   })
 
-  test('세 보류 조회가 실패하면 관문은 모두 알리고 직접 머지는 멈춘다', async (t) => {
+  test('세 보류 조회가 실패하면 머지 전 검사는 모두 알리고 직접 머지는 멈춘다', async (t) => {
     const c = setup(t)
     const specs = join(c.tmp, 'unreadable-specs')
     const board = join(c.tmp, 'board.json')
@@ -212,7 +212,7 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), /pr merge/)
   })
 
-  test('draft 는 관문에서 실패하고 머지 큐가 체크를 읽기 전에 멈춘다', async (t) => {
+  test('draft 는 머지 전 검사에서 실패하고 머지 큐가 체크를 읽기 전에 멈춘다', async (t) => {
     const c = setup(t)
     const state = { '1': pr({ isDraft: true }) }
     const g = await gate(c, state, 0)
@@ -226,7 +226,7 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     assert.doesNotMatch(readFileSync(log, 'utf8'), /statusCheckRollup|pr update-branch|pr merge/)
   })
 
-  test('정수가 아닌 스레드 출력은 관문과 큐에서 조회 실패다', async (t) => {
+  test('정수가 아닌 스레드 출력은 머지 전 검사와 큐에서 조회 실패다', async (t) => {
     const c = setup(t)
     const state = { '1': pr() }
     const g = await gate(c, state, 'unknown')
@@ -653,8 +653,8 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     assert.equal(r.code, 0, both(r))
   })
 
-  // 사용자 결정 2026-11-24: worker 가 적은 본문 글로 관문을 막거나 통과시키지 않는다
-  test('기능 PR 의 본문에 완료 근거 블록이 없거나 대기, 옛 커밋이어도 관문은 막지 않는다', async (t) => {
+  // 사용자 결정 2026-11-24: worker 가 적은 본문 글로 머지 전 검사를 막거나 통과시키지 않는다
+  test('기능 PR 의 본문에 완료 근거 블록이 없거나 대기, 옛 커밋이어도 머지 전 검사는 막지 않는다', async (t) => {
     const block = (review: string, commit: string) => `<!-- fos-feature-evidence -->\n검증 커밋: ${commit}\n독립 리뷰: ${review}\n<!-- /fos-feature-evidence -->`
     for (const body of ['', '<!-- fos-feature-evidence -->', block('대기 | 리뷰 전', HEAD), block('통과 | 링크', 'b'.repeat(40))]) {
       const r = await gate(setup(t), { '1': pr({ body }) }, 0)
@@ -670,7 +670,7 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     assert.match(gateReason(r), /체크가 아직 끝나지 않았다\(진행 중 1/)
   })
 
-  test('--wait 는 필수 체크가 늦게 붙어도 기다린 뒤 관문을 확인한다', async (t) => {
+  test('--wait 는 필수 체크가 늦게 붙어도 기다린 뒤 머지 전 검사를 확인한다', async (t) => {
     const c = setup(t)
     const completed = (name: string) => ({ name, status: 'COMPLETED', conclusion: 'SUCCESS' })
     const state = { '1': pr({ statusCheckRollup: [completed('label')], appear: { left: 12, checks: [completed('Tests')] } }) }
@@ -729,7 +729,7 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     assert.match(r.stdout, /실패한 체크 1 개/)
   })
 
-  test('관문과 머지 큐 모두 새 계획 폴더를 막는다', async (t) => {
+  test('머지 전 검사와 머지 큐 모두 새 계획 폴더를 막는다', async (t) => {
     const c = setup(t)
     const state = { '1': pr({ files: [
       { path: 'tasks/new-task/index.json', status: 'added' },

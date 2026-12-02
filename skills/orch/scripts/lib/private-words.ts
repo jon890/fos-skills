@@ -1,5 +1,5 @@
 // 공개 저장소에 비공개 낱말(사용자가 목록에 적은 운영 정보)이 들어가지 않게 찾는다. 스펙은 docs/features/private-leak-guard/spec.md 다.
-// worker 훅(githooks/dispatch.mjs), 머지 관문(queue/steps/private-words.ts), doctor 가 이 파일 하나를 함께 쓴다.
+// worker 훅(githooks/dispatch.mjs), 머지 전 검사(queue/steps/private-words.ts), doctor 가 이 파일 하나를 함께 쓴다.
 // lib/commit-check.ts 가 이 파일을 worker 워크트리의 훅 폴더에 복사해 그대로 실행하므로 Node 내장 모듈만 import 한다.
 //
 // 목록: ~/.config/orch/private-words.txt(ORCH_PRIVATE_WORDS 가 있으면 그 경로. 테스트가 실제 목록과 떼어 놓는 자리다).
@@ -11,7 +11,7 @@
 //
 // 공개 여부(repoVisibility): 머신 폴더(ORCH_MACHINE_DIR, 없으면 ~/.cache/orch)의 repo-visibility.json 에 저장소(공통 git 폴더)마다 기억한다.
 //     읽은 값은 VISIBILITY_TTL_MS, 읽지 못한 결과는 FAILED_TTL_MS 동안 다시 묻지 않는다. 읽지 못하면 unknown 이고 부르는 쪽이 공개로 보고 검사한다.
-//     조회는 부르는 쪽이 넘긴다. 훅은 gh 를 직접 부르고(ghVisibility), 관문과 doctor 는 lib/gh.ts 를 거친다.
+//     조회는 부르는 쪽이 넘긴다. 훅은 gh 를 직접 부르고(ghVisibility), 머지 전 검사와 doctor 는 lib/gh.ts 를 거친다.
 //
 // 명령줄(훅 폴더의 사본으로 dispatch.mjs 가 부른다):
 //     node private-words.ts pre-commit          스테이징한 추가 줄과 생기거나 바뀌는 파일의 이름을 본다
@@ -74,7 +74,7 @@ export function textFindings(text: string, words: PrivateWord[], label: string):
   return found
 }
 
-// 낱말이 든 부분을 *** 로 바꾼다. 위치를 알릴 파일 이름과, 관문이 내보내는 줄을 마지막으로 가릴 때 쓴다.
+// 낱말이 든 부분을 *** 로 바꾼다. 위치를 알릴 파일 이름과, 머지 전 검사가 내보내는 줄을 마지막으로 가릴 때 쓴다.
 // 원문을 소문자로 바꾸지 않고 i 플래그로 찾는다. 소문자로 바꾸면 길이가 달라지는 문자 뒤에서 위치가 어긋난다
 export function mask(text: string, words: PrivateWord[]): string {
   let out = text

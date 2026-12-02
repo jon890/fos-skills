@@ -1,4 +1,4 @@
-// 루프와 관문이 같은 HEAD 를 동시에 보더라도 댓글 확인과 등록을 한 번씩 한다.
+// 루프와 머지 전 검사가 같은 HEAD 를 동시에 보더라도 댓글 확인과 등록을 한 번씩 한다.
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -40,7 +40,7 @@ export function requestBotReview(repo: string, target: ReviewTarget, head: strin
       const running = source === 'gate' ? botReviewStarted : botReviewRunning
       if (bots.some((bot) => hasCurrentBotReceipt(head, data, bot) || running(head, data, bot)) ||
         (judged.ok && judged.receipts.length > 0)) return { kind: 'skip' }
-      // 관문이 결과를 읽은 직후 지금 HEAD 의 지적이 달렸으면 재요청해도 풀리지 않는다
+      // 머지 전 검사가 결과를 읽은 직후 지금 HEAD 의 지적이 달렸으면 재요청해도 풀리지 않는다
       if (source === 'gate' && !judged.ok && !botRereviewAwaited(head, data, bots)) return { kind: 'skip' }
       const done = gh(['api', '--hostname', target.host, '-X', 'POST', `repos/${target.slug}/issues/${target.number}/comments`,
         '-f', `body=${command}\n\n${marker}`], { cwd: repo, cache: false })

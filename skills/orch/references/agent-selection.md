@@ -98,7 +98,7 @@ Claude 는 `projects` 를 공유하는 프로필끼리면 계정을 바꿔도 �
 ### 같은 일 두 모델 비교
 
 **같은 계열의 새 세대가 아닌 새 모델은 같은 지시서를 지금 모델과 함께 맡겨 비교한 뒤, 사용자가 승인해야 이 표에 넣는다.**
-코디네이터가 [`model-compare.md`](model-compare.md) 의 절차대로 행마다 5건을 맡기고, 숨긴 리뷰와 세 관문으로 판단한다. 기록은 [evidence](../../../docs/features/orch-routing/evidence.md) 의 「같은 일 두 모델 비교」 절에 쌓는다.
+코디네이터가 [`model-compare.md`](model-compare.md) 의 절차대로 행마다 5건을 맡기고, 숨긴 리뷰와 세 머지 전 검사로 판단한다. 기록은 [evidence](../../../docs/features/orch-routing/evidence.md) 의 「같은 일 두 모델 비교」 절에 쌓는다.
 
 ### 실측 기록
 

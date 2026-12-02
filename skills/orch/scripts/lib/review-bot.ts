@@ -158,9 +158,9 @@ export function botReviewRunning(head: string, data: BotReviewData, bot: Trusted
   return codexReviewState(head, data, bot) === 'running'
 }
 
-// 관문 --wait 가 봇 리뷰를 더 기다릴지 보는 진행 표시. botReviewRunning 에 더해, 봇이 PR 본문에 👀(EYES) 리액션을 달았고
+// 머지 전 검사 --wait 가 봇 리뷰를 더 기다릴지 보는 진행 표시. botReviewRunning 에 더해, 봇이 PR 본문에 👀(EYES) 리액션을 달았고
 // 지금 HEAD 의 영수증도 끝난 리뷰 상태도 없으면 리뷰 중으로 본다.
-// 👀 는 커밋에 묶이지 않아 리뷰가 끝난 뒤에도 남을 수 있다. 그래서 시간 상한이 있는 관문 대기만 쓰고, 루프의 리뷰 요청과 앞 리뷰 인정은 쓰지 않는다
+// 👀 는 커밋에 묶이지 않아 리뷰가 끝난 뒤에도 남을 수 있다. 그래서 시간 상한이 있는 머지 전 검사 대기만 쓰고, 루프의 리뷰 요청과 앞 리뷰 인정은 쓰지 않는다
 export function botReviewInProgress(head: string, data: BotReviewData, bot: TrustedReviewBot): boolean {
   if (botReviewRunning(head, data, bot)) return true
   const eyes = (data.reactions ?? []).some((reaction) => reaction.content === 'EYES' && fromBot(reaction.reactor, bot))
@@ -257,7 +257,7 @@ function blockingCommits(data: BotReviewData, bot: TrustedReviewBot, declined?: 
   return blocking
 }
 
-// 관문 --wait 가 고친 커밋의 재리뷰를 기다릴지 본다. 막는 지적을 남긴 봇이 있고, 모든 봇의 막는 지적이 PR 커밋 순서로
+// 머지 전 검사 --wait 가 고친 커밋의 재리뷰를 기다릴지 본다. 막는 지적을 남긴 봇이 있고, 모든 봇의 막는 지적이 PR 커밋 순서로
 // 지금 HEAD 보다 앞 커밋에 묶였으며, 지적을 남긴 봇 가운데 HEAD 영수증이 아직 없는 봇이 있으면 참이다. 판단은 커밋 순서로만 한다.
 // HEAD 에 묶이거나 커밋·순서를 모르는 막는 지적이 하나라도 있으면 거짓이다(기다리지 않고 지금처럼 GATE-FAIL)
 export function botRereviewAwaited(head: string, data: BotReviewData, bots: readonly TrustedReviewBot[], declined?: ReadonlySet<string>): boolean {

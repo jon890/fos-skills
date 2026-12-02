@@ -40,7 +40,7 @@ for (const [name, command, helpText] of [
   })
 }
 
-test('공통 지시서는 관문 종료 코드 3 에 같은 전경 명령을 다시 실행하도록 안내한다', () => {
+test('공통 지시서는 머지 전 검사 종료 코드 3 에 같은 전경 명령을 다시 실행하도록 안내한다', () => {
   assert.match(ruleBodies(template).get('wait-in-turn')?.body ?? '', /종료 코드 3.*같은 명령을 전경으로 다시 실행/)
 })
 

@@ -278,7 +278,7 @@ test('막는 지적이 오는 곳마다 같은 커밋의 뒤 영수증으로는 
   assert.ok(judge({ comments: [{ author: BOT, createdAt: REVIEWED_AT, body: `${receipt(OLD).body}\n![P3 Badge] 제목` }] }).ok)
 })
 
-// 관문 --wait 의 재리뷰 대기. 막는 지적이 모두 HEAD 앞 커밋에 묶이고 HEAD 영수증이 없을 때만 기다린다
+// 머지 전 검사 --wait 의 재리뷰 대기. 막는 지적이 모두 HEAD 앞 커밋에 묶이고 HEAD 영수증이 없을 때만 기다린다
 test('막는 지적을 고친 새 커밋은 HEAD 영수증이 없을 때만 재리뷰를 기다리고, 커밋 순서를 모르면 기다리지 않는다', () => {
   const thread = (commit: string | null) => ({ isResolved: true, comments: { nodes: [{ author: BOT, createdAt: FOUND_AT, body: '![P1 Badge] 제목', originalCommit: commit ? { oid: commit } : null }] } })
   const awaited = (rows: Partial<BotReviewData>) => botRereviewAwaited(HEAD, { reviews: [], comments: [], reviewThreads: [], commits: [OLD, HEAD], ...rows }, trustedBots!)

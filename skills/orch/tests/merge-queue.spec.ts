@@ -137,7 +137,7 @@ function editStateCmd(c: Ctx, fields: Record<string, unknown>, target = ''): str
 }
 
 describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
-  // 사용자 결정 2026-11-24: 머지 관문은 PR 본문의 완료 근거 블록을 보지 않는다
+  // 사용자 결정 2026-11-24: 머지 전 검사는 PR 본문의 완료 근거 블록을 보지 않는다
   test('기능 PR 은 본문에 완료 근거 블록이 없거나 대기, 옛 커밋이어도 다른 조건이 통과면 머지한다', async (t) => {
     const head = 'a'.repeat(40)
     const block = (review: string, commit: string) => `<!-- fos-feature-evidence -->\n검증 커밋: ${commit}\n독립 리뷰: ${review}\n<!-- /fos-feature-evidence -->`
@@ -176,7 +176,7 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     lacks(c.log(), 'pr merge')
   })
   // fos-study 2026-11-27: CI 가 없는 저장소에서 큐가 5분 동안 짧은 출력 없이 기다려 멈춘 것으로 보였다
-  test('체크가 하나도 없으면 기다리지 않고 관문과 같은 이유로 멈추고 설정을 켜면 머지한다', async (t) => {
+  test('체크가 하나도 없으면 기다리지 않고 머지 전 검사와 같은 이유로 멈추고 설정을 켜면 머지한다', async (t) => {
     const c = setup(t)
     // 실제 대기 5분(--missing-timeout 기본값)을 0.6초로 줄인다. 바로 멈추면 그보다 훨씬 짧다
     c.env.MERGE_QUEUE_SLEEP_SCALE = '0.002'
@@ -211,7 +211,7 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     const marker = join(c.tmp, 'before.txt')
     const state = { '1': pr({
       statusCheckRollup: [{ ...check('Tests'), completedAt: '2026-01-01T00:00:00Z' }],
-      // 체크 대기와 허용 실패 확인을 지난 뒤 관문에서 새 체크를 본다.
+      // 체크 대기와 허용 실패 확인을 지난 뒤 머지 전 검사에서 새 체크를 본다.
       appear: { left: 13, checks: [{ name: 'Lint', status: 'IN_PROGRESS' }] },
     }) }
     const held = await c.runQueue(state, ['--no-sweep', '--stop-on-hold', `1:touch ${marker}`])
@@ -340,7 +340,7 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     lacks(r.stdout, 'worker 에게')
   })
 
-  test('관문 조건에서 걸리면 합친 사본 검사와 머지 전 명령을 돌리지 않는다', async (t) => {
+  test('머지 전 검사 조건에서 걸리면 합친 사본 검사와 머지 전 명령을 돌리지 않는다', async (t) => {
     const c = setup(t)
     const marker = join(c.tmp, 'ran')
     const r = await c.runQueue({ '1': pr() }, ['--stop-on-hold', `1:touch ${marker}`], '1')

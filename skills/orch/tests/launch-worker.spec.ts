@@ -158,7 +158,7 @@ beforeEach(() => {
     FAKE_STATE: stateFile,
     FAKE_LOG: log,
     MAKE_WORKTREE: make,
-    // 기본 spec-lint 는 막을 발견이 없는 가짜다. 막는 경우는 「spec-lint 관문」 에서 따로 본다
+    // 기본 spec-lint 는 막을 발견이 없는 가짜다. 막는 경우는 「spec-lint 검사」 에서 따로 본다
     SPEC_LINT: join(binDir, 'spec-lint-ok.sh'),
     // 실제 Orca 프로필에 기대지 않게 없는 폴더로 고정한다(Orca 없음이라 프로필 판정을 건너뛴다). 판정은 「claude 프로필 준비 판정」 에서 본다
     ORCA_CLAUDE_PROFILES: join(tmp, 'no-profiles'),
@@ -2683,7 +2683,7 @@ describe('claude 프로필 준비 판정', () => {
   })
 })
 
-describe('spec-lint 관문', () => {
+describe('spec-lint 검사', () => {
   // 받은 인자를 기록하고 FAKE_LINT_CODE 로 끝나는 가짜 spec-lint. 1 이면 발견 줄을 낸다
   function fakeLint(code: number): string {
     const file = join(tmp, 'spec-lint-fake.sh')

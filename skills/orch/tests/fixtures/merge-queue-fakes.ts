@@ -1,6 +1,6 @@
 // 실제 시간 대신 틱마다 상태를 바꾸는 가짜 gh 는 응답 캐시를 쓰지 않는다.
 process.env.ORCH_GH_CACHE = '0'
-// 사용자의 실제 비공개 낱말 목록이 있어도 관문이 댓글 조회를 더하지 않게 빈 목록으로 떼어 놓는다(lib/private-words.ts 의 ORCH_PRIVATE_WORDS).
+// 사용자의 실제 비공개 낱말 목록이 있어도 머지 전 검사가 댓글 조회를 더하지 않게 빈 목록으로 떼어 놓는다(lib/private-words.ts 의 ORCH_PRIVATE_WORDS).
 // 목록을 쓰는 테스트는 자기 env 에 이 값을 목록 파일 경로로 바꿔 둔다. 이 모듈을 불러오는 실행기 자식이 그 값을 덮지 않게 비었을 때만 둔다
 process.env.ORCH_PRIVATE_WORDS ??= '/dev/null'
 
