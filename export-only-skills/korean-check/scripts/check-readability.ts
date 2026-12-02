@@ -110,7 +110,8 @@ const AUTOLINK_ONE = new RegExp(AUTOLINK.source, 'i')
 // 링크 글 안에서 시작한 코드 스팬이 글 밖에서 닫히지 않으면 링크로 인정한다. 짝이 없는 백틱은 글의 일반 문자다.
 // 글 밖의 같은 줄에서 같은 길이로 닫히면 코드 스팬이 먼저 묶이므로 링크가 아니다
 function linkTextClosed(m: RegExpExecArray, text: string): boolean {
-  const end = m[0].indexOf('](')
+  // 글의 끝은 MD_LINK 의 글 부분과 같은 규칙으로 찾는다. 글 안의 이스케이프한 `\](` 는 경계가 아니다
+  const end = /^\[(?:\\.|[^\[\]\\])*\]/.exec(m[0])![0].length - 1
   return !spanCrosses(m[0].slice(0, end), text.slice(m.index + end))
 }
 
