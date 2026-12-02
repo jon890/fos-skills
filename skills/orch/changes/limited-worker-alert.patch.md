@@ -1,2 +1,0 @@
-- 사용 한도에 걸린 dispatch 의 Orca 경보는 한도가 풀리는 `resetsAt` 이나 `orch worker limit-clear` 전까지 질문으로 세지 않는다.
-- 뺀 경보는 `loop.log` 에 `LIMIT-SKIP` 으로 한 번 남긴다.
