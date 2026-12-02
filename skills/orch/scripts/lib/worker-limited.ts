@@ -7,7 +7,8 @@ import { withFileLock } from '../../../../modules/file-lock.ts'
 import { machineDir } from './machine.ts'
 
 const fileOf = () => join(machineDir(), 'worker-limited.json')
-type Check = { run: string; provider: string; at: number; checkedAt?: number; claim?: { id: string; at: number } }
+// dispatches 는 그 제공자로 한도에 걸린 것을 orch 가 본 dispatch 다. 이 기록이 있는 동안 그 dispatch 의 Orca 멈춤 경보는 질문이 아니다(lib/questions.ts)
+type Check = { run: string; provider: string; at: number; checkedAt?: number; claim?: { id: string; at: number }; dispatches?: string[] }
 type Limited = { at: number; checks?: Record<string, Check> }
 export const LIMIT_CHECK_MS = 60 * 60_000
 export const LIMIT_CHECK_TTL_MS = 24 * LIMIT_CHECK_MS
@@ -24,14 +25,18 @@ function readLimited(): Limited | null {
 
 export function workerLimitedAt(): number | null { return readLimited()?.at ?? null }
 
-export function recordWorkerLimited(at: number, event?: { run: string; provider: string }): void {
+export function recordWorkerLimited(at: number, event?: { run: string; provider: string; dispatch?: string }): void {
   const file = fileOf()
   withFileLock(file, lock => {
     const previous = readLimited()
     const checks = { ...previous?.checks }
     if (event) {
       const key = JSON.stringify([event.run, event.provider])
-      if (!checks[key] || checks[key].at < at) checks[key] = { ...event, at }
+      const before = checks[key]
+      // 같은 제공자에 다른 dispatch 가 걸려도 앞서 걸린 dispatch 를 잃지 않는다
+      const dispatches = [...new Set([...(before?.dispatches ?? []), ...(event.dispatch ? [event.dispatch] : [])])]
+      if (!before || before.at < at) checks[key] = { run: event.run, provider: event.provider, at }
+      if (dispatches.length) checks[key] = { ...checks[key], dispatches }
     }
     if (!event && (previous?.at ?? -Infinity) >= at) return
     const tmp = `${file}.${process.pid}.tmp`
@@ -87,6 +92,16 @@ function saveLimited(value: Limited, lock: Lock): void {
   writeFileSync(tmp, JSON.stringify(value) + '\n')
   if (!lock.held()) throw new Error(`한도 알림 파일 잠금을 잃었다: ${file}`)
   renameSync(tmp, file)
+}
+
+// 이 Run 에서 한도 기록이 살아 있는 dispatch. limit-clear 로 지웠거나 24시간이 지난 기록은 뺀다.
+export function limitedDispatches(run: string, now: number): Set<string> {
+  const found = new Set<string>()
+  for (const check of Object.values(readLimited()?.checks ?? {})) {
+    if (check.run !== run || now - check.at >= LIMIT_CHECK_TTL_MS || !Array.isArray(check.dispatches)) continue
+    for (const dispatch of check.dispatches) if (typeof dispatch === 'string' && dispatch) found.add(dispatch)
+  }
+  return found
 }
 
 // 해제를 확인한 코디네이터가 자기 Run의 제공자 알림만 끝낸다. at는 기존 자동 진행 기준이라 보존한다.

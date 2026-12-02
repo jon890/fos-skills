@@ -18,7 +18,8 @@
 //     멈춤 항목(loop.json 의 stalls[<dispatch>]): run, terminal, state, hash(lib/screen.ts 의 stallHash), errors(그 멈춤에서 본 가장 많은
 //     오류 줄 수), since(그 상태를 처음 본 틱의 ISO 8601 UTC 시각), ticks(같은 상태와 같은 hash 를 본 틱 수. 핸들러가 처리한 뒤로 다시 센다),
 //     fired(코디네이터에게 알렸는지), limitedNotified(선택. 이 dispatch 의 사용 한도를 이미 알렸는지).
-//     한도 알림을 쓰지 못하면 다음 틱에 다시 시도한다.
+//     한도 알림을 쓰지 못하면 다음 틱에 다시 시도한다. 머신 한도 기록(lib/worker-limited.ts)에 dispatch 를 함께 적어,
+//     그 기록이 있는 동안 질문 확인이 이 dispatch 의 Orca 멈춤 경보를 질문에서 뺀다(lib/questions.ts 의 「한도에 걸린 dispatch」).
 //     사용 한도를 알린 뒤에는 회복한 화면에서도 limitedNotified 를 보존한다. 일반 멈춤이 없으면 state=limited 인 항목으로 기록만 둔다.
 //     입력란 아래 상태 줄(경과 시간, 컨텍스트 사용량)은 hash 에 들지 않아 그 줄만 바뀐 화면은 같은 멈춤이다.
 //     상태나 터미널이 바뀌면 새 항목이다. 같은 상태에서 hash 만 바뀌면 since 는 두고 ticks 1 로 다시 센다.
@@ -122,7 +123,7 @@ async function watchStalls(
           sendNotice('WORKER-LIMITED', null, text, run)
           limitedNotified = true
           if (provider) {
-            try { recordWorkerLimited(Date.now(), { run, provider }) }
+            try { recordWorkerLimited(Date.now(), { run, provider, dispatch }) }
             catch (error) { log(`orch-loop: 사용 한도 확인 기록을 쓰지 못했다: ${oneLine(error)}`) }
           }
           log(text)
