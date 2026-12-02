@@ -426,6 +426,9 @@ describe('QUOTE, DOT', () => {
   test('링크 글의 이스케이프한 백틱은 링크 경계 판정에서 세지 않는다', () => {
     assert.equal(read(['--text', '[명령 \\` 사용법 — 안내](https://example.com) 본문 `']).code, 0)
   })
+  test('링크 제목 안의 이스케이프한 따옴표를 받는다', () => {
+    assert.equal(read(['--text', '[설정 — 안내](https://example.com "메모 \\"인용\\" 설명")']).code, 0)
+  })
   test('주석이 아닌 --> 앞의 글자도 본다', () => {
     warned(['A 「x」 --> B'], 'QUOTE')
     warned(['A 설계·구현 --> B'], 'DOT')
