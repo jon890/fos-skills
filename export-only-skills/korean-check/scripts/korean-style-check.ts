@@ -372,7 +372,7 @@ export function scan(path: string, matchers: Matcher[]): [string[], string[]] {
       const match = pattern.exec(withSpans)
       if (match) found.push(describe(path, n, raw, term, match, 'DB 의 표는 테이블, 칸은 컬럼으로'))
     }
-    if ([...plusLine.matchAll(INLINE_PLUS)].some(joinsItems)) warnings.push(`${path}:${n}: 경고: 인라인 + 연결 — 쉼표·와/과 또는 목록으로`)
+    if ([...plusLine.matchAll(INLINE_PLUS)].some(joinsItems)) warnings.push(`${path}:${n}: 경고: 인라인 + 연결 — 쉼표나 와/과, 또는 목록으로`)
   })
 
   return [found, warnings]

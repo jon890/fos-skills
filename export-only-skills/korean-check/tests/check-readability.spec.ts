@@ -19,13 +19,15 @@ const on = (text: string, name = 'a.md') => {
 const MSG = {
   NEST: '괄호 2겹 중첩: 별도 문장으로 나눈다',
   SECT: '§ 대신 섹션이나 장, 또는 번호를 쓴다',
-  TILDE: '한 단락에 물결표가 2개 이상이다: 범위는 「부터 … 까지」나 - 로 풀어 쓰거나 \\~ 로 이스케이프한다',
+  TILDE: '한 단락에 물결표가 2개 이상이다: 범위는 "부터 … 까지"나 - 로 풀어 쓰거나 \\~ 로 이스케이프한다',
   TILDE_RANGES: (ranges: string) => `. 숫자 범위는 이렇게 쓴다: ${ranges}`,
   DASH_HEAD: '제목의 엠대시: 부제를 떼고 한 문장으로 쓴다',
   DASH: '평문의 엠대시: 콜론이나 접속사로 바꾼다',
+  QUOTE: '낫표: 따옴표("")나 백틱으로 바꾸거나 강조 없이 쓴다',
+  DOT: '가운뎃점: 쉼표나 "와/과"로 잇거나 목록으로 나눈다',
 }
 
-const isFailure = (code: string) => code === 'TILDE' || code === 'DASH'
+const isFailure = (code: string) => ['TILDE', 'DASH', 'QUOTE', 'DOT'].includes(code)
 
 // 표본마다 한 단락씩 담아 한 번에 검사한다. 표본 i 의 경고는 lineOf(i) 줄에 있다
 function batch(samples: string[], code: string, expectWarning: boolean) {
@@ -123,6 +125,351 @@ describe('DASH', () => {
   test('표 행의 엠대시는 허용한다', () => assertPassed('| `check.sh` — 묶음 | 둘을 돌린다 |\n| --- | --- |\n'))
   test('목록 표시의 숫자는 유니코드 십진수도 센다', () => quiet(['١. 항목 — 설명'], 'DASH'))
   test('코드 스팬 안의 엠대시는 지운 뒤 본다', () => quiet(['`a — b` 를 부른다.'], 'DASH'))
+})
+
+describe('QUOTE, DOT', () => {
+  const PLACES = (s: string) => [`# 제목 ${s}`, `평문 ${s} 이다.`, `- 목록 ${s}`, `1. 번호 목록 ${s}`, `> 인용 ${s}`]
+  test('낫표와 겹낫표를 제목, 평문, 목록, 인용에서 잡는다', () => {
+    warned([...PLACES('「설정」'), ...PLACES('『문서』'), '여는 낫표만 「 있다.'], 'QUOTE')
+  })
+  test('화살표는 막지 않는다', () => assertPassed('# 제목 A → B\n\n평문 A ⇒ B 와 A -> B 다.\n\n- 목록 A → B\n\n| 이전 → 이후 | 값 |\n'))
+  test('가운뎃점 셋을 잡는다', () => {
+    warned([...PLACES('설계·구현'), ...PLACES('설계‧구현'), ...PLACES('설계∙구현'), '날짜 11·30 이다.'], 'DOT')
+  })
+  test('표 행의 기호도 잡는다', () => {
+    const done = on('| 이전 | 이후 |\n| --- | --- |\n| 「값」 | 그대로 |\n| 설계·구현 | 그대로 |\n')
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `${done.path}:3  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:4  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('코드 블록, 코드 스팬, 링크, URL, 경로 안의 기호는 지운 뒤 본다', () => {
+    for (const code of ['QUOTE', 'DOT']) {
+      quiet(
+        [
+          '`a -> b` 와 `「x」` 와 `a·b` 를 부른다.',
+          '[「안내」 → 설계·구현](https://example.com/a·b) 를 본다.',
+          '주소는 https://example.com/a·b?x=1->2 이다.',
+          '주소는 <https://example.com/「a」> 이다.',
+          '파일은 docs/설계·구현.md 와 ./a·b/c 다.',
+          '파일은 docs/「설정」.md 와 ./『문서』/a 다.',
+          '| `a -> b` | [「x」](y) |',
+        ],
+        code,
+      )
+    }
+    assertPassed('```\nA → B, 「x」, a·b, a -> b\n```\n')
+  })
+  test('HTML 주석 안의 기호는 지운 뒤 본다', () => {
+    quiet(['<!-- 「안내」 설계·구현 -->', '본문이다. <!-- 「메모」 -->'], 'QUOTE')
+    quiet(['<!-- 「안내」 설계·구현 -->', '본문이다. <!-- 설계·구현 -->'], 'DOT')
+  })
+  test('여러 줄 HTML 주석의 가운데 줄도 건너뛰고, 주석이 끝난 뒤의 글자는 본다', () => {
+    assertPassed('<!--\n「안내」 설계·구현\n| 「표」 | a·b |\n-->\n본문이다.\n')
+    const done = on('<!-- 메모\n안쪽 「x」\n끝 --> 바깥 「y」\n')
+    assert.equal(done.stdout, `${done.path}:3  실패 [QUOTE] ${MSG.QUOTE}\n`)
+  })
+  test('주석 안에 백틱으로 감싼 --> 가 있어도 주석 끝을 놓치지 않는다', () => {
+    const done = on('<!--\n`-->`\n본문 「설정」 설계·구현\n')
+    assert.equal(done.stdout, `${done.path}:3  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:3  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('코드 스팬 안의 <!-- 는 주석 시작이 아니다', () => {
+    const done = on('`<!--` 를 쓴다.\n본문 「설정」 이다.\n')
+    assert.equal(done.stdout, `${done.path}:2  실패 [QUOTE] ${MSG.QUOTE}\n`)
+  })
+  test('이스케이프한 주석 시작 표시는 본문이다', () => {
+    const done = read(['--text', '\\<!--\n본문 「설정」 설계·구현'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+    assertPassed('\\\\<!--\n「안내」 설계·구현\n-->\n본문이다.\n')
+  })
+  test('주석 안의 펜스 줄은 코드 블록을 열지 않는다', () => {
+    const done = on('<!--\n```\n-->\n본문 「설정」 설계·구현\n')
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `${done.path}:4  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:4  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('백틱 두 개로 감싼 코드 스팬 안의 <!-- 도 주석 시작이 아니다', () => {
+    const done = on('`` <!-- ` `` 를 쓴다.\n\n본문 「설정」 설계·구현\n')
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `${done.path}:3  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:3  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('빈 주석 뒤의 글자는 본문이다', () => {
+    const done = on('<!--> 「설정」\n<!---> 설계·구현\n')
+    assert.equal(done.stdout, `${done.path}:1  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:2  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('백틱 두 개로 감싼 코드 스팬 안의 기호는 지운 뒤 본다', () => {
+    assertPassed('예제는 `` 「설정」 설계·구현 ` `` 이다.\n')
+    assert.equal(read(['--text', '예제는 `` 「설정」 설계·구현 ` `` 이다.']).code, 0)
+  })
+  test('링크 제목 안의 <!-- 는 주석 시작이 아니다', () => {
+    const done = on('[안내](https://example.com "메모 <!--")\n\n본문 「설정」 설계·구현\n')
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `${done.path}:3  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:3  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('여러 줄에 걸친 코드 스팬 안의 기호는 지운 뒤 본다', () => {
+    const text = '예제는 `코드\n「설정」 설계·구현\n` 이다.'
+    assertPassed(`${text}\n`)
+    assert.equal(read(['--text', text]).code, 0)
+    const done = on('예제는 `코드\n\n「설정」 이다. `\n')
+    assert.equal(done.stdout, `${done.path}:3  실패 [QUOTE] ${MSG.QUOTE}\n`)
+  })
+  test('주석 안의 백틱과 주석 밖의 백틱을 코드 스팬으로 잇지 않는다', () => {
+    const done = on('<!--\n`메모\n-->\n본문 「설정」 설계·구현\n`\n\n추가 본문 「문서」 개발·배포\n')
+    assert.equal(done.code, 1)
+    assert.deepEqual(findingsByLine(done.stdout), findingsByLine(`${done.path}:4  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:4  실패 [DOT] ${MSG.DOT}\n${done.path}:7  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:7  실패 [DOT] ${MSG.DOT}\n`))
+  })
+  test('코드 스팬은 제목, 목록 항목 같은 블록 경계를 넘지 않는다', () => {
+    const heading = on('# 예제 `코드\n본문 「설정」 설계·구현\n` 이다.\n')
+    assert.equal(heading.stdout, `${heading.path}:2  실패 [QUOTE] ${MSG.QUOTE}\n${heading.path}:2  실패 [DOT] ${MSG.DOT}\n`)
+    const list = on('- 항목 `코드\n- 본문 「설정」\n- 끝 `\n')
+    assert.equal(list.stdout, `${list.path}:2  실패 [QUOTE] ${MSG.QUOTE}\n`)
+  })
+  test('이스케이프한 여는 백틱은 코드 스팬을 열지 않는다', () => {
+    const done = read(['--text', '예제는 \\`코드\n본문 「설정」 설계·구현\n` 이다.'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+    assertCaught('예제는 \\`「설정」` 이다.\n', 'QUOTE')
+  })
+  test('짝수 개의 역슬래시 뒤 코드 스팬은 지운 뒤 본다', () => {
+    assert.equal(read(['--text', '예제는 \\\\`a — b 「설정」 설계·구현` 이다.']).code, 0)
+  })
+  test('정의가 있는 참조형 링크는 인라인 링크처럼 지운 뒤 본다', () => {
+    for (const link of ['[「설정」](https://example.com)', '[「설정」][guide]', '[「설정」][]', '[guide]']) {
+      const label = link === '[「설정」][]' ? '「설정」' : 'guide'
+      assert.equal(read(['--text', `${link} 를 본다.\n\n[${label}]: https://example.com`]).code, 0, link)
+    }
+    assertCaught('[「설정」][없음] 를 본다.\n', 'QUOTE')
+  })
+  test('코드 블록과 주석 안의 정의는 참조형 링크를 만들지 않는다', () => {
+    for (const tail of ['```\n[「설정」]: https://example.com\n```', '<!--\n[「설정」]: https://example.com\n-->']) {
+      const done = read(['--text', `[「설정」] 를 본다.\n\n${tail}`])
+      assert.equal(done.code, 1, tail)
+      assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n`, tail)
+    }
+  })
+  test('정의 줄 제목 안의 <!-- 는 주석을 열지 않는다', () => {
+    const done = on('[guide]: https://example.com "메모 <!--"\n\n본문 「설정」 설계·구현\n')
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `${done.path}:3  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:3  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('주소 뒤에 글자가 이어진 줄은 참조 정의가 아니다', () => {
+    const done = read(['--text', '[「설정」] 를 본다.\n\n[「설정」]: https://example.com 설명이다.'])
+    assert.equal(done.code, 1)
+    assert.equal(read(['--text', '[「설정」] 를 본다.\n\n[「설정」]: https://example.com "제목"']).code, 0)
+  })
+  test('이스케이프한 대괄호는 링크가 아니다', () => {
+    assert.equal(read(['--text', '\\[「설정」] 를 본다.\n\n[「설정」]: https://example.com']).code, 1)
+    assertCaught('\\[「설정」](https://example.com) 를 본다.\n', 'QUOTE')
+  })
+  test('문단에 이어진 정의 줄은 참조 정의가 아니다', () => {
+    assert.equal(read(['--text', '[「설정」] 를 본다.\n\n일반 본문이다.\n[「설정」]: https://example.com']).code, 1)
+    assert.equal(read(['--text', '[「설정」] 를 본다.\n\n[a]: https://a.example\n[「설정」]: https://example.com']).code, 0)
+  })
+  test('HTML 속성 값 안의 <!-- 는 주석을 열지 않는다', () => {
+    const done = on('<span title="<!--">설명</span>\n\n본문 「설정」 설계·구현\n')
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `${done.path}:3  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:3  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('참조형 링크 식별자 안의 <!-- 는 주석을 열지 않는다', () => {
+    const done = read(['--text', '[안내][<!--]\n\n본문 「설정」 설계·구현\n\n[<!--]: https://example.com'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('대괄호 안에서 시작한 코드 스팬 안의 <!-- 는 주석을 열지 않는다', () => {
+    const done = read(['--text', '[예제 `] <!--` 를 쓴다.\n\n본문 「설정」 설계·구현'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('코드 스팬과 주석을 뺀 자리에서 참조형 링크를 새로 만들지 않는다', () => {
+    for (const gap of ['`예시`', '<!-- 메모 -->']) {
+      const done = read(['--text', `[「설정」]${gap}[guide] 를 본다.\n\n[guide]: https://example.com`])
+      assert.equal(done.code, 1, gap)
+    }
+  })
+  test('코드 스팬 안에서 시작한 대괄호는 참조형 링크로 지우지 않는다', () => {
+    const done = read(['--text', '`[예제`][guide] 「설정」 `\n\n[guide]: https://example.com'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n`)
+  })
+  test('코드 스팬 안에서 시작한 인라인 링크 후보는 코드 경계를 넘어 지우지 않는다', () => {
+    const done = read(['--text', '`[예제`](https://example.com) 「설정」 설계·구현 `'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+    assertPassed('[`a(b)`](https://example.com/(x)) 를 본다.\n')
+  })
+  test('코드를 지운 자리에서 인라인 링크를 새로 만들지 않는다', () => {
+    const done = read(['--text', '[「설정」 설계·구현]`예시`(https://example.com)'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('코드 안의 참조형 링크 후보를 지워 백틱 묶음을 합치지 않는다', () => {
+    const done = read(['--text', '`[x][guide]` 「설정」 설계·구현 ``\n\n[guide]: https://example.com'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('이스케이프한 닫는 대괄호는 링크를 닫지 않는다', () => {
+    const done = read(['--text', '[「설정」 설계·구현\\](https://example.com)'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+    assertPassed('[「설정」 \\] 설계·구현](https://example.com) 를 본다.\n')
+  })
+  test('주소와 제목 문법이 아닌 괄호는 링크로 지우지 않는다', () => {
+    const done = read(['--text', '[「설정」 설계·구현](참고 자료)'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+    for (const link of ['[「설정」](https://example.com)', '[「설정」](<a b.md> "제목")', '[「설정」](docs/a.md (설명))', '[「설정」]()'])
+      assert.equal(read(['--text', `${link} 를 본다.`]).code, 0, link)
+  })
+  test('주소 자리의 코드 스팬을 지워 빈 주소의 링크를 만들지 않는다', () => {
+    const done = read(['--text', '[「설정」 설계·구현](`참고 자료`)'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('Setext 제목 밑줄에서 여러 줄 코드 스팬이 끊긴다', () => {
+    const done = read(['--text', '예제 `코드\n---\n본문 「설정」 설계·구현\n` 이다.'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('링크 앞의 여는 대괄호부터 링크로 묶지 않는다', () => {
+    const done = read(['--text', '[「설정」 설계·구현 [안내](https://example.com)'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('링크 제목 안의 백틱이 있어도 제목 안의 <!-- 는 주석을 열지 않는다', () => {
+    const done = read(['--text', '[안내](https://example.com "메모 ` <!--")\n\n본문 「설정」 설계·구현'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('괄호 짝이 맞지 않는 주소의 줄은 참조 정의가 아니다', () => {
+    assert.equal(read(['--text', '[「설정」] 를 본다.\n\n[「설정」]: https://example.com/(']).code, 1)
+    assert.equal(read(['--text', '[「설정」] 를 본다.\n\n[「설정」]: https://example.com/(a)']).code, 0)
+  })
+  test('주석을 뺀 자리에서 인라인 링크를 새로 만들지 않는다', () => {
+    const done = read(['--text', '[「설정」 설계·구현](주소 <!-- 메모 -->)'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('HTML 속성 안의 백틱은 본문의 백틱과 코드 스팬을 만들지 않는다', () => {
+    const done = read(['--text', '<span title="`">설명</span> 본문 「설정」 설계·구현 `'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('이스케이프한 HTML 태그는 본문으로 검사한다', () => {
+    const done = read(['--text', '\\<span title="「설정」 설계·구현">'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('HTML 블록 안의 정의 줄은 참조 정의가 아니다', () => {
+    for (const block of ['<pre>\n\n[「설정」]: https://example.com\n</pre>', '<div>\n[「설정」]: https://example.com\n</div>'])
+      assert.equal(read(['--text', `[「설정」] 를 본다.\n\n${block}`]).code, 1, block)
+  })
+  test('원시 HTML 블록 안의 <!-- 는 주석을 열지 않는다', () => {
+    const done = read(['--text', '<script>\nconst x = "<!--";\n</script>\n\n본문 「설정」 설계·구현'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('링크 제목 안의 백틱은 본문의 백틱과 코드 스팬을 만들지 않는다', () => {
+    const done = read(['--text', '[안내](https://example.com "메모 `") 본문 「설정」 설계·구현 `'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('참조형 링크를 지운 자리에서 인라인 링크를 새로 만들지 않는다', () => {
+    const done = read(['--text', '[「설정」 설계·구현](주소 [x])\n\n[x]: https://example.com'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('HTML 블록 시작 줄에서 여러 줄 코드 스팬이 끊긴다', () => {
+    const done = read(['--text', '예제 `코드\n<div>\n본문 「설정」 설계·구현\n` 이다.\n</div>'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('엠대시와 물결표 검사도 링크 제목의 백틱을 본문의 백틱과 짝짓지 않는다', () => {
+    assert.ok(read(['--text', '[안내](https://example.com "메모 `") 본문 — 문제 `']).stdout.includes('실패 [DASH]'))
+    assert.ok(read(['--text', '[안내](https://example.com "메모 `") 범위 3~5 와 7~9 `']).stdout.includes('실패 [TILDE]'))
+  })
+  test('자리 표시가 원문의 꺾쇠와 붙어 링크 주소를 만들지 않는다', () => {
+    for (const text of ['[「설정」 설계·구현](`참고 자료`>)', '[「설정」 설계·구현](<!-- c -->>)']) {
+      const done = read(['--text', text])
+      assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`, text)
+    }
+  })
+  test('코드 스팬을 품은 링크도 제목의 백틱을 본문과 짝짓지 않는다', () => {
+    const done = read(['--text', '[안내 `코드`](https://example.com "메모 `") 본문 「설정」 설계·구현 `'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('여러 줄 HTML 속성 안의 <!-- 는 주석을 열지 않는다', () => {
+    const done = read(['--text', '<span title="\n<!--\n">설명</span>\n\n본문 「설정」 설계·구현'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+    const after = read(['--text', '<span title="a\nb"> 「설정」'])
+    assert.equal(after.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n`)
+  })
+  test('자동 링크 안의 백틱은 본문의 백틱과 코드 스팬을 만들지 않는다', () => {
+    const done = read(['--text', '예시 <https://example.com/`> 본문 「설정」 설계·구현 `'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('공백뿐인 참조 이름은 정의가 아니다', () => {
+    const done = read(['--text', '[「설정」 설계·구현][ ]\n\n[ ]: https://example.com'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('링크 글의 짝 없는 백틱은 일반 문자라 링크를 그대로 지운다', () => {
+    assert.equal(read(['--text', '[명령 ` 사용법 — 안내 「설정」](https://example.com)']).code, 0)
+  })
+  test('제목 바로 뒤의 정의 줄은 참조 정의다', () => {
+    assert.equal(read(['--text', '# 안내\n[guide]: https://example.com\n\n[「설정」 설계·구현][guide]']).code, 0)
+    assert.equal(read(['--text', '[「설정」] 를 본다.\n\n일반 본문이다.\n[「설정」]: https://example.com']).code, 1)
+  })
+  test('글 안에서 닫힌 코드 스팬을 품은 참조형 링크도 지운다', () => {
+    assert.equal(read(['--text', '[「설정」 `코드` 설계·구현][guide]\n\n[guide]: https://example.com']).code, 0)
+  })
+  test('링크 글의 이스케이프한 백틱은 링크 경계 판정에서 세지 않는다', () => {
+    assert.equal(read(['--text', '[명령 \\` 사용법 — 안내](https://example.com) 본문 `']).code, 0)
+  })
+  test('링크 제목 안의 이스케이프한 따옴표를 받는다', () => {
+    assert.equal(read(['--text', '[설정 — 안내](https://example.com "메모 \\"인용\\" 설명")']).code, 0)
+  })
+  test('링크 글 안의 이스케이프한 ]( 는 링크 글의 끝이 아니다', () => {
+    assert.equal(read(['--text', '[명령 `a\\](b` — 안내](https://example.com)']).code, 0)
+  })
+  test('주석이 아닌 --> 앞의 글자도 본다', () => {
+    warned(['A 「x」 --> B'], 'QUOTE')
+    warned(['A 설계·구현 --> B'], 'DOT')
+  })
+  test('에이전트가 읽는 지침 문서에서는 경고로 낮춘다', () => {
+    const text = '본문 「설정」 과 설계·구현 이다.\n'
+    for (const name of ['SKILL.md', 'CLAUDE.md', 'AGENTS.md', 'references/a.md', 'prompts/a.md', '.claude/a.md']) {
+      const path = write(join(tempDir(), name), text)
+      const done = read([path])
+      assert.equal(done.code, 0, name)
+      assert.equal(done.stdout, `${path}:1  경고 [QUOTE] ${MSG.QUOTE}\n${path}:1  경고 [DOT] ${MSG.DOT}\n`, name)
+    }
+    for (const name of ['README.md', 'docs/a.md', 'skill.md']) assert.equal(read([write(join(tempDir(), name), text)]).code, 1, name)
+  })
+  test('지침 폴더 안에서 상대 경로로 넘겨도 같은 판정이다', () => {
+    const dir = join(tempDir(), 'references')
+    write(join(dir, 'a.md'), '본문 「설정」 과 설계·구현 이다.\n')
+    assert.equal(read(['a.md'], { cwd: dir }).code, 0)
+    assert.equal(read([join('references', 'a.md')], { cwd: join(dir, '..') }).code, 0)
+  })
+  test('에이전트 문서에서도 엠대시와 물결표는 실패다', () => {
+    const done = read([write(join(tempDir(), 'SKILL.md'), '고쳤다 — 빠졌다.\n')])
+    assert.equal(done.code, 1)
+  })
+  test('frontmatter 의 기호는 건너뛴다', () => assertPassed('---\ndescription: 「설정」 → 설계·구현\n---\n\n본문이다.\n'))
+  test('한 줄의 발견은 DASH, QUOTE, DOT 순서다', () => {
+    const done = on('값 — 「c」 → 설계·구현.\n')
+    assert.deepEqual(done.stdout.split('\n').filter(Boolean).map((row) => /\[(\w+)\]/.exec(row)?.[1]), ['DASH', 'QUOTE', 'DOT'])
+  })
+  test('문자열 모드도 실패로 막는다', () => {
+    const done = read(['--text', 'feat: 「설정」 을 설계·구현 → 배포한다'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  실패 [DOT] ${MSG.DOT}\n`)
+  })
+  test('엠대시 규칙은 그대로다: 목록과 표의 이름-설명 엠대시는 허용한다', () => {
+    assertPassed('- 항목 — 설명\n\n| 이름 — 설명 | 값 |\n')
+    assertCaught('검사기를 고쳤다 — 빠져 있었다.\n', 'DASH')
+  })
 })
 
 describe('제외 대상', () => {
