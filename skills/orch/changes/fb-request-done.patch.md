@@ -1,0 +1,1 @@
+- 요청을 보낸 Run 이 끝났고 보낸 저장소에 메인도 없으면 요청 답 명령(done, fail, reject, hold, accept)이 알림 없이 상태를 바꾸고 `REQUEST-NOTIFY-SKIP` 경고를 낸다. 전에는 알림 실패로 요청을 닫을 수 없었다.
