@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { tempDir } from '../../../modules/testkit/temp.ts'
 import { fakeBin } from './fixtures/fake-bin.ts'
+import { writeTurn } from '../scripts/lib/queue-turn.ts'
 import { busyReason, decide, heirEntry, newSelfUpdate, observe, STALE_WAIT_MAX_MS, updatedText, failedText } from '../scripts/loop/self-update.ts'
 
 test('다시 뜰 때의 판정은 실패 기억, 설정 오류, 기다림 상한, 바쁜 이유 순서다', () => {
@@ -57,6 +58,11 @@ test('이 저장소의 살아 있는 마무리와 큐만 기다리고 ps 오류�
   assert.equal(busyReason(root), null)
   ps.setRules([{ stdout: ' 123 node merge-queue.sh\n' }])
   assert.equal(busyReason(root), null, '저장소를 확인하지 못한 큐는 기다리지 않는다')
+  ps.setRules([{ stdout: ` 124 node --test skills/orch/tests/merge-with-finish.spec.ts --repo ${root}\n 125 node skills/orch/tests/merge_queue.spec.ts --repo ${root}\n` }])
+  assert.equal(busyReason(root), null, '이름에 큐가 든 테스트 프로세스는 기다리지 않는다')
+  writeTurn(root, { pid: 126, prs: [9], pr: 9, phase: '체크 대기', since: '2026-12-02T00:00:00Z', held: [] })
+  ps.setRules([{ stdout: ' 126 node merge_queue.ts\n' }])
+  assert.equal(busyReason(root), '머지 큐 pid 126', '--repo 없이 건 큐도 이 저장소의 차례 기록이 있으면 기다린다')
   ps.setRules([{ code: 1 }])
   assert.equal(busyReason(root), '프로세스 목록을 읽지 못했다')
 })
