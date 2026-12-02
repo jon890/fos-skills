@@ -23,7 +23,7 @@
 
 ### 1. 체크 판단을 순수 함수로 옮긴다
 
-`currentChecks`와 `judgeChecks`를 `core/checks.ts`에 둔다. `lib/gh.ts`는 기존 체크 관련 공개 함수와 타입을 다시 내보낸다. 큐의 체크 대기, 관문, 머지 직전 확인에서 jq로 계산하던 실패, 진행 중, 미등장을 공통 함수 결과로 읽는다. 시각 계산에 쓰는 jq는 유지한다.
+`currentChecks`와 `judgeChecks`를 `core/checks.ts`에 둔다. `lib/gh.ts`는 기존 체크 관련 공개 함수와 타입을 다시 내보낸다. 큐의 체크 대기, 머지 전 검사, 머지 직전 확인에서 jq로 계산하던 실패, 진행 중, 미등장을 공통 함수 결과로 읽는다. 시각 계산에 쓰는 jq는 유지한다.
 
 ### 2. 필수 체크 이름을 같은 함수로 읽는다
 
@@ -58,5 +58,5 @@ git diff --check
 
 | 요구사항 | 준비 조건 | 실행 절차 | 기대 결과 | 실행 환경 | 실행 담당 | 선행 조건 | 시점 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| REQ1 | 저장소 의존 설치 | `node scripts/run-tests.ts --concurrency 2 skills/orch/tests` | 체크 판단, 관문, 머지 큐, 루프 테스트와 고정 입력의 기존 기대값 통과 | 로컬 가짜 gh | worker | 없음 | PR 전 |
+| REQ1 | 저장소 의존 설치 | `node scripts/run-tests.ts --concurrency 2 skills/orch/tests` | 체크 판단, 머지 전 검사, 머지 큐, 루프 테스트와 고정 입력의 기존 기대값 통과 | 로컬 가짜 gh | worker | 없음 | PR 전 |
 | REQ1 | PR 생성 | GitHub Actions의 Tests 결과 확인 | 저장소 전체 테스트 통과 | GitHub Actions | 코디네이터 | push | PR 뒤 |
