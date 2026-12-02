@@ -1,5 +1,9 @@
 # CHANGELOG: orch
 
+## 0.27.0 (2026-12-02)
+
+- 사용자가 반영하지 않기로 한 봇 지적은 코디네이터의 회신을 확인해 머지 전 검사에서 해당 지적만 통과시킨다.
+
 ## 0.26.3 (2026-12-02)
 
 - `orch doctor` 가 공통 지시서 사본(`specs/spec-common.md`)에 남은 `gh pr create --draft` 를 `DRAFT-CI-RETIRED` 로 알리고 다음 줄에 고칠 것을 붙인다.
