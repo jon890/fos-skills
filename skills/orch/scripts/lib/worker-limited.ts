@@ -94,6 +94,19 @@ function saveLimited(value: Limited, lock: Lock): void {
   renameSync(tmp, file)
 }
 
+// 이미 한도를 알린 dispatch 를 기존 Run·제공자 항목에 보충한다. 항목이 없으면(limit-clear 나 만료) 새로 만들지 않는다.
+// 새로 만들면 해제를 확인한 제공자의 LIMIT-CHECK 가 다시 돈다.
+export function addLimitedDispatch(run: string, provider: string, dispatch: string): void {
+  const file = fileOf()
+  withFileLock(file, lock => {
+    const value = readLimited()
+    const check = value?.checks?.[JSON.stringify([run, provider])]
+    if (!value || !check || check.dispatches?.includes(dispatch)) return
+    check.dispatches = [...(check.dispatches ?? []), dispatch]
+    saveLimited(value, lock)
+  })
+}
+
 // 이 Run 에서 한도 기록이 살아 있는 dispatch. limit-clear 로 지웠거나 24시간이 지난 기록은 뺀다.
 export function limitedDispatches(run: string, now: number): Set<string> {
   const found = new Set<string>()

@@ -48,7 +48,7 @@ import { sendNotice } from '../../lib/run-notice.ts'
 import { retryStalled } from '../../lib/stall-retry.ts'
 import { backgroundWork, readScreen, screenLines, screenTail, stallHash } from '../../lib/screen.ts'
 import { isStructured, limitedScreen, structuredScreen } from '../../lib/sessions.ts'
-import { recordWorkerLimited } from '../../lib/worker-limited.ts'
+import { addLimitedDispatch, recordWorkerLimited } from '../../lib/worker-limited.ts'
 import { LIVE_DISPATCH } from '../../lib/workers.ts'
 import type { Context, StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
@@ -129,6 +129,14 @@ async function watchStalls(
           log(text)
         } catch (e) {
           log(`orch-loop: 사용 한도 알림을 쓰지 못했다: ${oneLine(e)}`)
+        }
+      } else if (limited) {
+        // dispatch 를 적지 않던 옛 버전에서 이미 알린 worker 도 한도 화면이면 기존 한도 기록에 보충한다
+        const projection = isObject(row.projection) ? row.projection : {}
+        const provider = isObject(projection.provider) && typeof projection.provider.id === 'string' ? projection.provider.id.trim() : ''
+        if (provider) {
+          try { addLimitedDispatch(run, provider, dispatch) }
+          catch (error) { log(`orch-loop: 사용 한도 기록에 dispatch 를 보충하지 못했다: ${oneLine(error)}`) }
         }
       }
       // 정상 화면으로 돌아와도 한도 알림 기록은 두되 일반 오류 감시는 계속한다.

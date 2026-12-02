@@ -233,6 +233,18 @@ test('한도 확인 전송이 실패해도 같은 틱의 다음 단계 알림을
   assert.equal(Object.values(JSON.parse(readFileSync(file, 'utf8')).checks).some((row: any) => row.checkedAt), true)
 })
 
+test('이미 한도를 알린 worker 도 한도 화면이면 dispatch 가 없는 옛 기록에 dispatch 를 보충한다', t => {
+  const c = setup(t)
+  c.fake({ workers: [worker({ projection: { provider: { id: 'claude' } } })], screen: "You've hit your usage limit" })
+  c.tick()
+  const file = join(c.root, 'machine/worker-limited.json')
+  const legacy = JSON.parse(readFileSync(file, 'utf8'))
+  for (const row of Object.values(legacy.checks) as any[]) delete row.dispatches
+  writeFileSync(file, JSON.stringify(legacy))
+  c.tick()
+  assert.deepEqual(Object.values(JSON.parse(readFileSync(file, 'utf8')).checks).map((row: any) => row.dispatches), [['d']])
+})
+
 test('머신 기록 쓰기가 실패해도 성공한 사용 한도 알림을 다음 틱에 중복 전송하지 않는다', t => {
   const c = setup(t)
   writeFileSync(join(c.root, 'machine'), 'not-a-directory')

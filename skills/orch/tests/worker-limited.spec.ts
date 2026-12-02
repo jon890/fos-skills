@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tempDir } from '../../../modules/testkit/temp.ts'
-import { LIMIT_CHECK_MS, LIMIT_CHECK_TTL_MS, clearLimitCheck, limitedDispatches, notifyLimitChecks, recordWorkerLimited, workerLimitedAt } from '../scripts/lib/worker-limited.ts'
+import { LIMIT_CHECK_MS, LIMIT_CHECK_TTL_MS, addLimitedDispatch, clearLimitCheck, limitedDispatches, notifyLimitChecks, recordWorkerLimited, workerLimitedAt } from '../scripts/lib/worker-limited.ts'
 
 test('머신 한도 시각은 더 늦은 값만 저장하고 여러 프로세스가 함께 써도 되돌아가지 않는다', async t => {
   const saved = process.env.ORCH_MACHINE_DIR
@@ -174,4 +174,22 @@ test('한도 dispatch 는 같은 제공자 기록에 모이고 확인 기록을 
   clearLimitCheck('A', 'claude')
   assert.deepEqual([...limitedDispatches('A', 200)], ['d3'])
   assert.deepEqual([...limitedDispatches('A', 100 + LIMIT_CHECK_TTL_MS)], [])
+})
+
+test('옛 기록에 dispatch 를 보충하되 지운 항목은 다시 만들지 않는다', t => {
+  const saved = process.env.ORCH_MACHINE_DIR
+  process.env.ORCH_MACHINE_DIR = join(tempDir('limit-dispatch-backfill-', t), 'machine')
+  t.after(() => { if (saved === undefined) delete process.env.ORCH_MACHINE_DIR; else process.env.ORCH_MACHINE_DIR = saved })
+  recordWorkerLimited(100, { run: 'A', provider: 'claude' })
+  addLimitedDispatch('A', 'claude', 'd1')
+  addLimitedDispatch('A', 'claude', 'd1')
+  assert.deepEqual([...limitedDispatches('A', 100)], ['d1'])
+  addLimitedDispatch('A', 'codex', 'd2')
+  assert.deepEqual([...limitedDispatches('A', 100)], ['d1'])
+  clearLimitCheck('A', 'claude')
+  addLimitedDispatch('A', 'claude', 'd1')
+  assert.deepEqual([...limitedDispatches('A', 100)], [])
+  const sent: string[] = []
+  notifyLimitChecks(['A'], 100 + LIMIT_CHECK_MS, check => sent.push(check.provider))
+  assert.deepEqual(sent, [])
 })
