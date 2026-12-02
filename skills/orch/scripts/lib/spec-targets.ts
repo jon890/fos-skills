@@ -1,4 +1,4 @@
-// 지시서의 브랜치마다 Run 과 머지 보류 줄. 루프, 관문, 머지 큐가 같은 지시서에서 보류를 읽는다. 같은 브랜치는 앞 Run 의 첫 지시서가 정한다.
+// 지시서의 브랜치마다 Run 과 머지 보류 줄. 루프, 머지 전 검사, 머지 큐가 같은 지시서에서 보류를 읽는다. 같은 브랜치는 앞 Run 의 첫 지시서가 정한다.
 import { isAbsolute, join } from 'node:path'
 import { specHold } from './auto-merge.ts'
 import { loadConfig } from './config.ts'

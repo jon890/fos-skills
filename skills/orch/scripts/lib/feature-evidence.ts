@@ -2,7 +2,7 @@
 //   featureBranch, featureLoopRequested  지시서로 기능 루프 PR 인지 본다. 머지 뒤 마무리와 자동 머지(기능 PR 은 리뷰 설정이 필요하다)가 쓴다
 //   acceptsVerifiedCommit  기록한 커밋 뒤에 base 만 합친 merge, 계획 폴더 삭제, 통합 테스트 감시 경로 밖 변경만 있는지 본다.
 //                          통합 테스트 기록(core/integration-evidence.ts)이 쓴다
-// PR 본문의 기능 완료 근거 블록은 관문, 마무리, 정리, 보드 어디서도 판정에 쓰지 않는다(사용자 결정 2026-11-24).
+// PR 본문의 기능 완료 근거 블록은 머지 전 검사, 마무리, 정리, 보드 어디서도 판정에 쓰지 않는다(사용자 결정 2026-11-24).
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { loadConfig } from './config.ts'
@@ -199,7 +199,7 @@ export function baseMergesOnly(
   return head !== verified && check(head)
 }
 
-// 관문은 PR ref 를 먼저 받는다. 다른 경로는 필요할 때 여기서 받는다.
+// 머지 전 검사는 PR ref 를 먼저 받는다. 다른 경로는 필요할 때 여기서 받는다.
 // rules 는 통합 테스트 규칙(queue.integration_tests)이다. 비지 않았으면 그 paths 밖만 바꾼 커밋과 base merge 가 섞여도 받는다
 // (사용자 결정 2026-12-01, docs/features/gate-integration-evidence/spec.md DECISION2)
 export function acceptsVerifiedCommit(

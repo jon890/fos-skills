@@ -1,6 +1,6 @@
 {
   "name": "merge-readiness-pr2",
-  "description": "관문과 머지 큐가 머지 조건 표 하나로 판단한다",
+  "description": "머지 전 검사와 머지 큐가 머지 조건 표 하나로 판단한다",
   "pr_scope": "core/merge-readiness.ts 의 조건 표와 lib/merge-readiness.ts 의 checkReadiness 를 만들고, orch queue gate 와 머지 큐가 이것으로 판단한다. 출력, 종료 코드, gh 호출 순서는 그대로다.",
   "deferred": [
     {"what": "PR3 에서 루프 자동 머지가 checkReadiness(light) 를 쓰고 루프만 보는 조건(이미 건 HEAD, 리뷰 설정 없음)을 조건 표에 더한다.", "why": "세 호출부가 같은 조건 표를 쓰게 한다.", "after": "PR2"},

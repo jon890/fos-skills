@@ -83,7 +83,7 @@ export async function loadPr(stepContext: StepContext, state: StepState, n: stri
   return 'open'
 }
 
-// 관문과 머지 큐의 판단 대상
+// 머지 전 검사와 머지 큐의 판단 대상
 export function readinessTarget(state: StepState): PrTarget {
   const p = state.p
   return { repo: state.repoDir, number: Number(p.n), head: p.ph, base: p.base, branch: p.branch, host: p.apiHost, slug: `${p.owner}/${p.repo}`, draft: p.draft, cross: p.cross }

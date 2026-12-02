@@ -60,8 +60,8 @@
 //
 // 비공개 낱말 목록 판정(늘 본다):
 //     비공개 낱말 목록(lib/private-words.ts 의 privateWordsPath)에 낱말이 없고 --repo 가 GitHub 공개 저장소면 PRIVATE-WORDS-MISSING 을 낸다.
-//     목록이 없으면 worker 커밋 검사와 머지 관문이 비공개 낱말을 보지 않는다(스펙 docs/features/private-leak-guard/spec.md 의 REQ2).
-//     공개 여부는 머지 관문과 같은 조회와 기억(lib/gh.ts 의 ghRepoVisibility)을 쓴다. 목록이 있으면 조회하지 않는다.
+//     목록이 없으면 worker 커밋 검사와 머지 전 검사가 비공개 낱말을 보지 않는다(스펙 docs/features/private-leak-guard/spec.md 의 REQ2).
+//     공개 여부는 머지 전 검사와 같은 조회와 기억(lib/gh.ts 의 ghRepoVisibility)을 쓴다. 목록이 있으면 조회하지 않는다.
 //     읽지 못했거나 비공개면 내지 않는다. 알림일 뿐이라 검사처럼 공개로 보지 않는다. 경고라 종료 코드를 바꾸지 않는다.
 //
 // 멈춘 큐 판정(늘 본다):
@@ -538,7 +538,7 @@ export function privateWordsLines(repo: string, lookup: (cwd: string) => Visibil
   if (repoVisibility(repo, lookup) !== 'public') return []
   return [
     `PRIVATE-WORDS-MISSING ${privateWordsPath()}`,
-    '  공개 저장소라 worker 커밋과 머지 관문이 비공개 낱말을 검사해야 하는데 목록이 없다. 한 줄에 낱말 하나씩 적으면 검사한다(# 줄과 빈 줄은 건너뛴다)',
+    '  공개 저장소라 worker 커밋과 머지 전 검사가 비공개 낱말을 검사해야 하는데 목록이 없다. 한 줄에 낱말 하나씩 적으면 검사한다(# 줄과 빈 줄은 건너뛴다)',
   ]
 }
 

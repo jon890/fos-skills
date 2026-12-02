@@ -4,7 +4,7 @@
   "pr_scope": "draft 로 CI 를 미루는 명령과 옵션을 제거하고 남은 옛 설정을 doctor 에서 알린다.",
   "deferred": [
     {
-      "what": "관문과 머지 큐의 draft 및 보류 판단을 바꾼다.",
+      "what": "머지 전 검사와 머지 큐의 draft 및 보류 판단을 바꾼다.",
       "why": "먼저 draft 로 CI 를 미루는 옵션을 걷어내야 한다.",
       "after": "PR4"
     },

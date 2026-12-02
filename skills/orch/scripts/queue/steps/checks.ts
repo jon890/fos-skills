@@ -79,7 +79,7 @@ export async function settledSec(stepContext: StepContext, state: StepState): Pr
 // 기다리는 동안 몇 분째 무엇을 기다리는지 알리는 `CHECK-WAIT` 줄의 간격(초). 짧은 출력에도 남는다(runtime.ts 의 SHORT_RULES)
 export const WAIT_NOTE_SEC = 60
 
-// 체크가 하나도 없을 때 머지 큐가 기다리지 않고 멈추는 이유. 관문(--wait 없이)의 `PR 에 CI 체크가 하나도 없다` 와 같은 판정이다
+// 체크가 하나도 없을 때 머지 큐가 기다리지 않고 멈추는 이유. 머지 전 검사(--wait 없이)의 `PR 에 CI 체크가 하나도 없다` 와 같은 판정이다
 export const NO_CHECKS_STOP = 'PR 에 CI 체크가 하나도 없다. CI 가 없는 저장소면 queue.allow_no_checks 를 켠다. 방금 push 해 CI 가 아직 붙지 않았으면 체크가 나타난 뒤 다시 건다'
 
 function waitNote(n: string, waited: number, pending: number, missing: readonly string[], none: boolean): string {
@@ -91,7 +91,7 @@ function waitNote(n: string, waited: number, pending: number, missing: readonly 
 }
 
 // noChecksStop: 체크가 하나도 없고 필수 체크 이름도 없으며 queue.allow_no_checks 가 꺼져 있으면 첫 조회에서 바로 멈춘다(NO_CHECKS_STOP).
-// 머지 큐가 차례 PR 을 처음 볼 때만 켠다. 마지막 재판정(HEAD 가 바뀐 PR 을 다시 본다)과 관문 --wait 는 막 push 한 HEAD 일 수 있어 CI 가 붙기를 기다린다.
+// 머지 큐가 차례 PR 을 처음 볼 때만 켠다. 마지막 재판정(HEAD 가 바뀐 PR 을 다시 본다)과 머지 전 검사 --wait 는 막 push 한 HEAD 일 수 있어 CI 가 붙기를 기다린다.
 // 큐 설정의 update-branch 뒤는 필수 체크 이름이 있어야 하는 옵션(--require-up-to-date, --update-docs-on-overlap)에서만 생겨 이 판정에 들지 않는다.
 // before-merge 의 합치기 요청으로 합친 HEAD 는 필수 체크 이름이 없어도 생겨, 부르는 쪽(update.ts 의 bringUpToDate)이 끈다
 export async function waitChecks(stepContext: StepContext, state: StepState, opts: { noChecksStop?: boolean } = {}): Promise<void> {

@@ -180,7 +180,7 @@ describe('QUEUE_KEYS', () => {
     assert.deepEqual(QUEUE_KEYS.filter((key) => key !== 'skipped_is_missing').sort(), [...documented].sort())
   })
 
-  test('merge-with-finish 가 머지 큐 옵션으로 바꾸는 표들의 키를 합치면 QUEUE_KEYS 에서 루프와 관문 전용 키, 공통 CI 설정과 옛 키를 뺀 집합과 같고 표끼리 겹치지 않는다', () => {
+  test('merge-with-finish 가 머지 큐 옵션으로 바꾸는 표들의 키를 합치면 QUEUE_KEYS 에서 루프와 머지 전 검사 전용 키, 공통 CI 설정과 옛 키를 뺀 집합과 같고 표끼리 겹치지 않는다', () => {
     const tables = [QUEUE_VALUES, QUEUE_FLAGS, QUEUE_REPEATED, QUEUE_GROUPS, QUEUE_NAMED].map((table) => Object.keys(table))
     const union = tables.flat()
     assert.equal(new Set(union).size, union.length, `두 표에 든 키가 있다: ${union.join(', ')}`)

@@ -7,7 +7,7 @@
 
 ![기능의 스펙·설계를 공유하며 PR 별 계획·구현·검증을 반복하는 개발 흐름](images/development-loop.svg)
 
-그림의 원본은 루트 README 「흐름」 의 Mermaid 이고, 다시 그리는 방법은 [contributing.md](contributing.md#흐름-그림-다시-그리기) 에 있다.
+그림의 원본은 루트 README "흐름" 의 Mermaid 이고, 다시 그리는 방법은 [contributing.md](contributing.md#흐름-그림-다시-그리기) 에 있다.
 색의 뜻은 이렇다.
 
 | 색 | 단계 |
@@ -23,11 +23,11 @@
 
 | 단계 | 해결하는 것 |
 | --- | --- |
-| `spec` | 목표·범위·사용자 동작·권한·REQ1 같은 요구사항과 인수 조건 |
-| `technical-design` | 모듈 책임·데이터 소유권·호출·상태 변경·검증 전략 |
-| `plan` | PR 하나의 작업·순서·변경 파일·검증 명령 |
+| `spec` | 목표, 범위, 사용자 동작, 권한, REQ1 같은 요구사항과 인수 조건 |
+| `technical-design` | 모듈 책임, 데이터 소유권, 호출, 상태 변경, 검증 전략 |
+| `plan` | PR 하나의 작업, 순서, 변경 파일, 검증 명령 |
 | `implementation` | 계획한 구현과 개발 테스트 |
-| `verify` | 독립 코드·문서 리뷰와 실제 경계의 인수 검증 |
+| `verify` | 독립 코드, 문서 리뷰와 실제 경계의 인수 검증 |
 | `docs-consolidate` | 기능 문서 정합성과 공통화 후보 |
 
 다음 단계로 넘어갈 조건은 [기능 문서 계약의 「인계」](../skills/spec/references/feature-docs.md#인계)를 따른다.
@@ -53,7 +53,7 @@ spec 은 묻기 전에 코드를 읽는다. 첫 라운드는 열린 질문으로
 
 - 새 기능은 `docs/features/<기능>/spec.md` 에 요구사항을, `design.md` 에 기술 설계를 둔다. 작은 변경은 스펙의 기술 설계 절로 충분하다.
 - 계획은 같은 기능의 `tasks/<계획>/index.json`, `phase-*.md` 에 나눠 두고 전역 번호나 기능 전체 진행표를 만들지 않는다.
-- 기능에 속하지 않는 정리·이전 작업과 기존 계획은 설정의 최상위 `tasks/` 도 사용할 수 있다.
+- 기능에 속하지 않는 정리, 이전 작업과 기존 계획은 설정의 최상위 `tasks/` 도 사용할 수 있다.
 - 현재 도메인 규칙은 `docs/domain/`, 출력 계약은 `docs/contracts/` 또는 기존 원본이 소유하고 기능 문서는 참조한다.
 - ADR 은 선택 이유를 남긴다. 규칙은 spec 에서 확정하고 구현 PR 에서 코드, 문서, 검증 사례에 함께 반영한다.
 - 전역 PRD, 흐름, 스키마를 기능마다 함께 고치거나 중앙 진행표에 기록하지 않는다.
@@ -63,7 +63,7 @@ spec 은 묻기 전에 코드를 읽는다. 첫 라운드는 열린 질문으로
 ### 결정 기록은 종류와 현재 원본을 구분한다
 
 - ADR 에는 장기 선택의 이유와 기각한 대안, 감당할 비용을 남긴다.
-- 새 ADR 은 `decision-type` 을 architecture, domain-policy, engineering-process 중 하나로 쓰고 보안·운영 같은 관심사는 선택 태그로 적는다.
+- 새 ADR 은 `decision-type` 을 architecture, domain-policy, engineering-process 중 하나로 쓰고 보안, 운영 같은 관심사는 선택 태그로 적는다.
 - 현재 규칙과 정확한 값은 spec, 도메인 문서, 계약, 설정, 절차 문서가 소유하고 ADR 에서 연결한다.
 - 정책은 spec, 구조는 technical-design 이 정한다. 장기 절차 결정은 사용자 또는 저장소 지침이 명시한 위임 결정자가 정한다.
 - 구현 PR 이 문서와 코드를 함께 고치고 verify 가 대조한다.
@@ -80,7 +80,7 @@ spec 은 묻기 전에 코드를 읽는다. 첫 라운드는 열린 질문으로
 
 - plan 은 개발 테스트와 별도로 인수 검증의 준비 조건, 실행 절차, 기대 결과, 환경, 실행 담당, 시점을 정한다.
 - 기본 자리는 계획 폴더의 `verification-plan.md` 이고, 작은 계획은 phase 의 인수 검증 계획 절이다.
-- verify 는 스펙·설계와 대조해 누락을 보완한 뒤 실행하고, 실제 결과와 커밋, 증거를 PR 에 남긴다.
+- verify 는 스펙, 설계와 대조해 누락을 보완한 뒤 실행하고, 실제 결과와 커밋, 증거를 PR 에 남긴다.
 - 계획을 지울 때도 검증 절차와 증거는 남긴다. 기준은 [계획 수명 규칙](../skills/plan/references/plan-lifecycle.md)이 소유한다.
 
 문서마다 소유하는 범위는 이렇다.
@@ -98,10 +98,10 @@ spec 은 묻기 전에 코드를 읽는다. 첫 라운드는 열린 질문으로
 /fos-skills:plan docs/features/run-cancel/design.md 를 PR 하나의 실행 계획으로 만들어 줘
 ```
 
-BMAD 의 요구사항 연결, Superpowers 의 스펙·실행 계획 분리와 설계 승인 관문, gstack 의 실제 동작 QA 원칙을 참고했다.
+BMAD 의 요구사항 연결, Superpowers 의 스펙, 실행 계획 분리와 설계 승인 머지 전 검사, gstack 의 실제 동작 QA 원칙을 참고했다.
 외부 프레임워크 전체를 설치하거나 중첩하지 않는다. [문서와 단계 인계](../skills/spec/references/feature-docs.md)에 상세 규칙이 있다.
 
-### PR 전 검증과 머지·완료
+### PR 전 검증과 머지, 완료
 
 - 기능 루프는 PR 하나라도 짧은 기술 설계와 계획을 남긴다. 인수 검증 계획은 phase 에 포함할 수 있다.
 - PR 전에는 실행 인수 검증과 문서 대조를 마친다.
@@ -117,10 +117,10 @@ PR 본문에 현재 HEAD, 인수 검증, 문서 대조, 독립 리뷰와 남은 
 | 단계 | 이 단계가 남기는 것 |
 | --- | --- |
 | spec | REQ1 소유자만 취소, REQ2 반복 취소 안전, REQ3 취소한 작업은 실행하지 않음 |
-| technical-design | 작업 모듈이 상태를 소유하고 취소·실행 시작은 조건부 갱신. 상태와 이력은 같은 트랜잭션 |
-| plan | `tasks/cancel-api/` 의 상태 전이·API·스케줄러 연결 작업과 검증 명령 |
-| implementation | 실제 코드·개발 테스트·검증 커밋 |
-| verify | 권한 거부·반복 취소·취소와 실행의 경쟁을 실제 API/DB/스케줄러 경계에서 확인한 증거 |
+| technical-design | 작업 모듈이 상태를 소유하고 취소, 실행 시작은 조건부 갱신. 상태와 이력은 같은 트랜잭션 |
+| plan | `tasks/cancel-api/` 의 상태 전이, API, 스케줄러 연결 작업과 검증 명령 |
+| implementation | 실제 코드, 개발 테스트, 검증 커밋 |
+| verify | 권한 거부, 반복 취소, 취소와 실행의 경쟁을 실제 API/DB/스케줄러 경계에서 확인한 증거 |
 | docs-consolidate | 설계 문서 대조와 관련 기능을 비교한 공통 후보 또는 없음 |
 
 ## 설치
@@ -154,7 +154,7 @@ flowchart TD
 | 상황 | 동작 |
 | --- | --- |
 | 마켓플레이스가 이미 등록돼 있다 | 등록을 건너뛰고 설치로 간다 |
-| 플러그인이 이미 설치돼 있다 | 설치 대신 「갱신」 의 명령을 쓴다 |
+| 플러그인이 이미 설치돼 있다 | 설치 대신 "갱신" 의 명령을 쓴다 |
 | 등록한 스킬이 보이지 않는다 | `skills` 배열과 내보내기 전용 원본 목록을 확인한다. 매니페스트 테스트가 미등록 스킬을 저장소에서 잡는다 |
 
 ## 갱신
@@ -188,7 +188,7 @@ sequenceDiagram
 | 상황 | 동작 |
 | --- | --- |
 | `already at the latest version` 이 나온다 | main 의 version 이 그대로다. 머지가 끝났는지, `Plugin version` workflow 가 성공했는지 확인한다 |
-| 커밋하지 않은 변경이 있다 | 설치본에 가지 않는다. 「고치는 동안의 확인」 으로 본다 |
+| 커밋하지 않은 변경이 있다 | 설치본에 가지 않는다. "고치는 동안의 확인" 으로 본다 |
 | 갱신한 뒤에도 옛 내용이 보인다 | 열려 있던 세션은 옛 복사본을 읽는다. 세션을 새로 연다 |
 
 ## 고치는 동안의 확인
@@ -261,9 +261,9 @@ flowchart TD
 ## orch 이벤트
 
 이 절은 orch 개편 뒤의 흐름이다([ADR-009](adr/009-orch-event-handlers.md)).
-상주 루프의 자동 머지(`queue.auto_merge`)와 뒤처진 PR 최신화(`pipeline.refresh_slots`)는 구현했다. 문서 PR 바로 머지, `after-queue` 묶기, `ci-missing` 은 아직 내는 코드가 없다. [data-schema.md](data-schema.md) 의 「config.json 에 더하는 절」 이 그 키를 「읽는 코드가 없다」 로 적는다.
+상주 루프의 자동 머지(`queue.auto_merge`)와 뒤처진 PR 최신화(`pipeline.refresh_slots`)는 구현했다. 문서 PR 바로 머지, `after-queue` 묶기, `ci-missing` 은 아직 내는 코드가 없다. [data-schema.md](data-schema.md) 의 "config.json 에 더하는 절" 이 그 키를 "읽는 코드가 없다" 로 적는다.
 이 문서의 그 부분은 설계이고, 지금 동작은 `skills/orch/SKILL.md` 와 `skills/orch/references/` 가 소유한다.
-핸들러의 입력과 종료 코드는 [data-schema.md](data-schema.md) 의 「orch 이벤트 핸들러 입력」, 코어와 핸들러의 경계는 [code-architecture.md](code-architecture.md) 의 「orch 코어와 핸들러」 가 소유한다.
+핸들러의 입력과 종료 코드는 [data-schema.md](data-schema.md) 의 "orch 이벤트 핸들러 입력", 코어와 핸들러의 경계는 [code-architecture.md](code-architecture.md) 의 "orch 코어와 핸들러" 가 소유한다.
 
 orch 의 공용 코어는 단계마다 이벤트를 낸다. 저장소에 `.orch/hooks/<이벤트>.ts` 가 있으면 그 시점에 실행하고, 없으면 코어 동작만 한다.
 
@@ -330,7 +330,7 @@ flowchart TD
 | `decision-pending` | `orch-loop` | 새 사용자 결정 질문이나 보드의 미완료 결정 줄을 찾을 때 | 아니오 | `DECISION-PENDING`, 현재 코디네이터에게 묻기 요청 | 저장소의 결정 요청 전달 |
 | `worker-done` | `orch-loop` | `worker_done` 을 받고 완료 근거를 판정한 뒤 | 아니오 | 의심스러운 완료 분리 | 저장소 고유 완료 조건 확인 결과를 출력에 붙인다 |
 | `worker-lost` | `orch-loop` | 끊긴 dispatch 를 처음 알릴 때 | 아니오 | `WORKER-LOST` 메시지과 상태 기록 | runner 호스트 상태 확인 |
-| `worker-stalled` | `orch-loop` | 등록된 Run 의 살아 있는 dispatch 화면에서 같은 멈춤(`error`, 켜면 `idle`)을 `pipeline.stall_ticks` 의 틱 수만큼 본 때. 핸들러가 0 으로 끝나면 같은 화면이 그 틱 수만큼 더 이어질 때 다시 낸다. 사람이 끊은 화면(`interrupted`)에는 내지 않는다 | 예 | 핸들러가 없으면 `error` 멈춤마다 `pipeline.stall_error_retries` 번까지 `orch worker send` 로 「계속 진행해」 를 보낸다. 상한에 닿았거나 `error` 가 아니거나 핸들러가 0 이 아니면(거부는 넘김) 그 Run 에 `WORKER-STALLED` 메시지 | 핸들러가 있으면 핸들러가 먼저 돌고 코어 기본은 돌지 않는다. 핸들러는 다시 시도시킬지와 횟수를 달리 정한다 |
+| `worker-stalled` | `orch-loop` | 등록된 Run 의 살아 있는 dispatch 화면에서 같은 멈춤(`error`, 켜면 `idle`)을 `pipeline.stall_ticks` 의 틱 수만큼 본 때. 핸들러가 0 으로 끝나면 같은 화면이 그 틱 수만큼 더 이어질 때 다시 낸다. 사람이 끊은 화면(`interrupted`)에는 내지 않는다 | 예 | 핸들러가 없으면 `error` 멈춤마다 `pipeline.stall_error_retries` 번까지 `orch worker send` 로 "계속 진행해" 를 보낸다. 상한에 닿았거나 `error` 가 아니거나 핸들러가 0 이 아니면(거부는 넘김) 그 Run 에 `WORKER-STALLED` 메시지 | 핸들러가 있으면 핸들러가 먼저 돌고 코어 기본은 돌지 않는다. 핸들러는 다시 시도시킬지와 횟수를 달리 정한다 |
 | `ci-passed` | `orch-loop` | CI 가 통과한 것을 처음 본 때. `queue.allow_no_checks` 를 켠 저장소에서는 필수 체크 이름이 없고 지금 HEAD 에 체크가 하나도 없을 때도 난다 | 아니오 | 현재 HEAD 의 CI 통과 기록 | 없음 |
 | `ci-failed` | `orch-loop` | 체크 하나가 실패한 것을 처음 본 때 | 아니오 | 살아 있는 dispatch 의 worker 에게 알림. Run 에 `CI-FAILED` 메시지 | runner 장애면 다시 실행 |
 | `ci-missing` | `orch-loop` | ready 뒤 `pipeline.ci_missing_after_sec` 안에 필수 체크가 나타나지 않을 때 | 아니오 | `CI-MISSING` 줄 | runner 재시작 |
@@ -342,26 +342,26 @@ flowchart TD
 | `after-deploy` | `finish-pr` | 배포 판정과 마지막 PR 판정 뒤, 보드 done 앞. 배포 워크플로가 없으면 정리 직후. `last_of_task` 는 마지막 PR 판정(`!`, `~`, 없으면 `lib/last-pr.ts`)이다. `deploy` 가 `failure` 나 `timeout` 이어도 내고, 그때는 보드 done 을 하지 않는다 | 아니오 | 보드 done | 업무의 마지막 PR 이면 업무 완료 처리 |
 | `before-cleanup` | `cleanup-sweep` | 워크트리 하나를 지우기 직전. `--apply` 일 때만 | 예 | 소유와 머지 확인 | 저장소가 남길 워크트리 거부 |
 | `after-cleanup` | `cleanup-sweep` | 저장소 하나의 정리(`--apply`)가 끝난 뒤 | 아니오 | 지운 것과 남긴 것 출력 | 저장소 캐시 폴더 정리 |
-| `tick` | `orch-loop` | `pipeline.tick_sec` 마다 루프에 등록된 Run 하나에 한 번. 입력의 `run` 이 그 Run 이고, 주 Run 에서만 `primary` 가 true 다 | 아니오 | Run 마다 질문 확인과 정리. 원격 브랜치 정리, 보드 동기화, CI 감시는 틱마다 한 번. 충돌 처리는 `tick` 핸들러 뒤에 한다. 순서는 `orch-loop.ts` 머리 주석의 「틱」 이 소유한다 | 그 Run 의 산출물 정리. 저장소 공유 점검은 `primary` 일 때만 |
+| `tick` | `orch-loop` | `pipeline.tick_sec` 마다 루프에 등록된 Run 하나에 한 번. 입력의 `run` 이 그 Run 이고, 주 Run 에서만 `primary` 가 true 다 | 아니오 | Run 마다 질문 확인과 정리. 원격 브랜치 정리, 보드 동기화, CI 감시는 틱마다 한 번. 충돌 처리는 `tick` 핸들러 뒤에 한다. 순서는 `orch-loop.ts` 머리 주석의 "틱" 이 소유한다 | 그 Run 의 산출물 정리. 저장소 공유 점검은 `primary` 일 때만 |
 | `session-resume` | `orch-doctor --run` | 압축이나 재시작 뒤 코디네이터가 doctor 를 부를 때 | 아니오 | 루프와 대기 생존 확인, 미답변 질문 | 저장소 상태 요약 |
 
 ### 운영 공백을 막는 곳
 
 | 공백 | 막는 곳 | 방법 |
 | --- | --- | --- |
-| 질문·보고를 놓친다 | Orca 메시지, 상주 루프, doctor | worker 메시지는 Orca 가 직접 깨운다. 루프는 알림을 Run 에 보내고 조회 실패도 WATCH-ERROR 로 알린다. doctor 와 status 가 LOOP-DEAD 를 보이며, 다시 시작한 루프가 멈췄던 시간을 LOOP-RESTARTED 로 보낸다 |
+| 질문, 보고를 놓친다 | Orca 메시지, 상주 루프, doctor | worker 메시지는 Orca 가 직접 깨운다. 루프는 알림을 Run 에 보내고 조회 실패도 WATCH-ERROR 로 알린다. doctor 와 status 가 LOOP-DEAD 를 보이며, 다시 시작한 루프가 멈췄던 시간을 LOOP-RESTARTED 로 보낸다 |
 | 미답변 질문이 쌓인다 | `tick`, `worker-question`, `decision-pending` | 600초 넘은 기술 질문 id 묶음이 바뀔 때 UNANSWERED 를 Run 에 보낸다. 사용자 결정은 decision-pending 이 맡는다. 대화 중에도 미루지 않고 실패하면 재시도한다. 닫힌 질문은 재알림에서 뺀다 |
 | 원격 브랜치가 쌓인다. 직접 머지한 PR 과 다른 PR 에 합쳐 닫힌 PR 의 브랜치가 남는다 | `after-merge`, `tick` | 머지를 확인한 자리에서 원격 브랜치를 지운다. 틱마다 내 PR 가운데 MERGED 이거나, CLOSED 이고 head 커밋이 base 에 들어간 PR 의 원격 브랜치를 지운다 |
 | 저장소의 메인 코디네이터가 루프를 맡는다 | `orch loop start` | 루프는 저장소마다 하나이고 메인 Run 하나가 맡는다. 메인이 있으면 다른 Run 은 등록하지 않고 `orch request send` 로 요청을 보낸다. 메인이 없으면 부른 세션이 넘겨받는다([ADR-035](adr/035-orch-main-coordinator.md), [ADR-027](adr/027-orca-message-wake.md)) |
 | 정리가 다른 세션의 산출물을 옮긴다 | `cleanup-sweep --run`, `handoff-cleanup --run` | `--run` 을 주면 그 Run 의 worker 와 Task 가 쓴 것만 정리한다. Run 에 묶을 수 없는 산출물(큐 로그, 폴더, csv)은 `--run` 없이 사용자가 직접 돌릴 때만 옮긴다 |
 | worker 가 모델 오류 화면에서 멈춰 사람이 터미널을 봐야 안다 | `tick`, `worker-stalled` | 틱마다 등록된 Run 이 띄운 살아 있는 worker 의 화면을 판정해 같은 멈춤이 이어지면 이벤트를 낸다. `error` 멈춤은 핸들러가 없으면 코어가 정한 횟수까지 다시 진행시키고, 핸들러가 있으면 핸들러가 맡는다. 상한에 닿았거나 맡지 못하면 그 Run 의 코디네이터가 `WORKER-STALLED` 로 깨어난다([ADR-013](adr/013-orch-worker-stalled.md)) |
-| 머지된 줄 모르는 worker 의 dispatch 가 살아 있어 정리가 그 워크트리를 「살아 있는 worker」 로 계속 건너뛴다 | `finish-pr`, `send-to-worker` | 마무리가 정리 전에 그 PR 워크트리의 살아 있는 worker 에게 머지와 머지 커밋을 알리고, `finish.worker_done_timeout` 동안 dispatch 가 끝나기를 기다린다. 답할 메시지가 없으면 `send-to-worker` 가 새 메시지로 보낸다 |
+| 머지된 줄 모르는 worker 의 dispatch 가 살아 있어 정리가 그 워크트리를 "살아 있는 worker" 로 계속 건너뛴다 | `finish-pr`, `send-to-worker` | 마무리가 정리 전에 그 PR 워크트리의 살아 있는 worker 에게 머지와 머지 커밋을 알리고, `finish.worker_done_timeout` 동안 dispatch 가 끝나기를 기다린다. 답할 메시지가 없으면 `send-to-worker` 가 새 메시지로 보낸다 |
 | 코디네이터가 `!` 를 빠뜨려 배포가 끝나도 업무가 완료되지 않고 보드 항목이 진행 중으로 남는다 | `finish-pr`, `board-sync` | 표시가 없는 PR 은 마무리가 배포 확인 뒤, 보드 동기화가 머지를 본 틱에 업무의 마지막 PR 인지 판정한다([ADR-014](adr/014-orch-auto-last-pr.md)). 판정하지 못하면 중간 PR 이다 |
 | 보드 항목의 `pr` 필드가 비어 머지 뒤에도 항목이 진행 중으로 남는다 | `launch-worker`, `orch-loop`, `board-sync`, `finish-pr` | 띄울 때 같은 워크트리의 항목을 이어 쓰고, 준비됨 `worker_done` 과 틱이 브랜치로 `pr` 필드를 채우고, 마무리가 `pr` 필드가 빈 항목을 브랜치나 워크트리 이름으로 찾는다 |
 | 답한 결정과 worker 질문이 보드의 결정 필요에 계속 남는다 | `board.ts mark`, 창의 질문 조회 | 답한 줄을 끝내면 줄이 모두 끝난 decide 항목은 done 이 된다. 질문은 그 thread 에 worker 쪽으로 간 메시지가 있으면 답한 것으로 보고, 같은 worker 의 미답변은 가장 최근 것 하나로 센다([ADR-015](adr/015-board-decide-clear.md)) |
 | 충돌 해결, CI 고침, 리뷰 반영 worker 가 보드에 새 항목을 만들고 충돌 지시서가 base 마다 쌓인다 | `launch-worker`, 충돌 처리, `finish-pr` | 지시서의 `중간 과정: PR #N` 줄을 보면 그 PR 의 기존 항목에 한 줄만 남긴다. 충돌 지시서는 PR 마다 `spec-conflict-<PR>.md` 하나이고, 마무리가 머지 뒤 지운다([ADR-015](adr/015-board-decide-clear.md)) |
 | 충돌한 PR 하나 때문에 머지 큐가 멈춰 머지할 수 있는 뒤 PR 도 머지되지 않는다 | `merge_queue` | 충돌한 PR 은 `CONFLICT` 로 빼고 뒤 PR 을 이어 머지한다. Run 에 `QUEUE-CONFLICT` 메시지를 보낸다. 순서가 있는 PR 은 `--chain` 으로 묶어 앞 PR 이 빠지면 뒤 PR 도 뺀다 |
-| 준비된 PR 이 코디네이터가 다른 일을 하는 동안 몇 시간씩 머지되지 않는다. 같은 모듈의 마이그레이션 번호를 PR 끼리 겹쳐 써 두 번째 PR 이 개발 서버 기동을 깨뜨린다 | `orch-loop` 의 `tick` | `queue.auto_merge` 를 켠 저장소에서 틱이 머지할 수 있는 PR 을 골라 `merge-with-finish` 를 건다. 마이그레이션 번호가 base 이하거나 다른 열린 PR 과 같으면 걸지 않고 `MIGRATION-CLASH` 로 알린다([ADR-016](adr/016-orch-auto-merge.md)). 아래 「상주 루프의 자동 머지」 |
+| 준비된 PR 이 코디네이터가 다른 일을 하는 동안 몇 시간씩 머지되지 않는다. 같은 모듈의 마이그레이션 번호를 PR 끼리 겹쳐 써 두 번째 PR 이 개발 서버 기동을 깨뜨린다 | `orch-loop` 의 `tick` | `queue.auto_merge` 를 켠 저장소에서 틱이 머지할 수 있는 PR 을 골라 `merge-with-finish` 를 건다. 마이그레이션 번호가 base 이하거나 다른 열린 PR 과 같으면 걸지 않고 `MIGRATION-CLASH` 로 알린다([ADR-016](adr/016-orch-auto-merge.md)). 아래 "상주 루프의 자동 머지" |
 | ready PR 의 CI 가 머지마다 처음부터 다시 돈다 | 코어 gh 모듈과 가드 shim | base 를 합치는 일(`update-branch`)은 머지 큐가 차례가 온 PR 에, 상주 루프의 최신화가 머지 큐와 같은 판정으로 갱신이 필요한 ready PR 에만 한다. 핸들러의 `gh` 는 `update-branch` 를 거부한다 |
 | 머지 큐의 맨 앞 PR 이 막히면 뒤의 머지할 수 있는 PR 이 모두 기다린다 | `merge_queue` | 보류한 PR 은 큐에서 빼고 다음 PR 로 간다(기본. 옛 동작은 `--stop-on-hold`). 차례 PR 이 base 를 합쳐 CI 를 기다리는 동안 겹치지 않고 준비된 뒤 PR 을 먼저 머지한다. worker 가 고쳐야 하는 보류는 그 worker 에게 이유를 보낸다 |
 | 공용 경로를 건드린 PR 이 머지마다 차례가 와야 base 를 합치고 CI 를 다시 기다려, PR 마다 CI 한 번씩 줄을 선다 | `orch-loop` 의 `tick`, `merge_queue` | `pipeline.refresh_slots` 를 켠 저장소에서 틱이 뒤처진 PR 에 `update-branch` 를 미리 PR 마다 걸어 CI 를 함께 돌린다. 동시에 도는 수는 그 값까지다. 도는 머지 큐의 차례 PR 과 큐의 앞 PR 과 겹치는 PR 은 건드리지 않는다. 머지 큐는 지금처럼 하나씩 머지하되 차례가 온 PR 이 이미 최신이고 통과했으면 기다리지 않는다([ADR-020](adr/020-orch-loop-refresh.md)) |
@@ -375,13 +375,13 @@ flowchart TD
 | 거부할 수 있는 이벤트의 핸들러가 거부한다 | `HOOK-REJECT <이벤트> <이유>` 를 내고 그 동작을 하지 않는다. 머지 큐는 그 PR 에서 `STOP` 이다 |
 | before-merge 핸들러가 base 합치기를 요청한다(종료 코드 11) | `HOOK-UPDATE before-merge <이유>` 를 낸다. 머지 큐는 보류하지 않고 그 PR 에 base 를 합친 뒤 CI 를 다시 기다려 before-merge 부터 다시 판정한다. 큐를 누가 걸었는지, 큐의 최신화 설정과 관계없이 같다. 큐 실행 하나에서 PR 마다 3번까지 따르고, 넷째 요청이면 `STOP <PR> HOOK-UPDATE 한도(3번)를 넘었다: <이유>` 로 보류하고 그 HEAD 를 `state/hook-update-limit.json` 에 남긴다. 상주 루프는 그 HEAD 를 자동 머지하지도 최신화하지도 않는다. 합칠 때 충돌하면 지금의 충돌 처리와 같다. base 보다 뒤처지지 않았으면 합치지 않고 보류한다. 다른 이벤트의 11 은 실패다 |
 | 거부할 수 있는 이벤트의 핸들러가 실패하거나 시간을 넘긴다 | 거부처럼 멈춘다. 줄은 `HOOK-FAIL <이벤트> <종료 코드>` 다. 시간을 넘기면 `HOOK-FAIL <이벤트> timeout`, 잠금을 기다리다 시간을 넘기면 `HOOK-FAIL <이벤트> lock` 이다. 모르는 실패로 머지하거나 지우지 않는다 |
-| 알림 이벤트의 핸들러가 실패하거나 시간을 넘긴다 | HOOK-FAIL 을 기록하고 코어 동작을 이어 간다. decision-pending 은 재시도 시각을 기록하고 다시 전달한다. 완료·끊김 감시는 이미 보낸 메시지와 처리 기록을 보존한다. 거부할 수 있는 이벤트와 종료 코드의 정확한 계약은 `skills/orch/scripts/lib/events.ts` 가 소유한다 |
+| 알림 이벤트의 핸들러가 실패하거나 시간을 넘긴다 | HOOK-FAIL 을 기록하고 코어 동작을 이어 간다. decision-pending 은 재시도 시각을 기록하고 다시 전달한다. 완료, 끊김 감시는 이미 보낸 메시지와 처리 기록을 보존한다. 거부할 수 있는 이벤트와 종료 코드의 정확한 계약은 `skills/orch/scripts/lib/events.ts` 가 소유한다 |
 | 같은 저장소의 같은 이벤트가 동시에 난다(PR 여럿의 `after-deploy`) | 이벤트마다 잠금을 잡아 하나씩 실행한다 |
 | worker 를 띄운 저장소가 둘 이상이다 | 이벤트는 그 PR 이나 워크트리의 저장소에서 나고, 그 저장소의 핸들러만 돈다 |
 | `config.json` 에 삭제한 셸 명령 칸이 있다 | 일반 런타임 명령은 사용법 오류(종료 코드 2)로 멈춘다. `orch-doctor`만 `INVALID-CONFIG`과 종료 코드 1로 알린다. worker와 머지 큐가 끝난 뒤 `orch doctor migrate-hooks --apply` 로 핸들러에 옮긴다 |
 | 머지한 브랜치를 base 로 둔 열린 PR 가운데 내 PR 이 아닌 것이 있거나, 그 조회 또는 base 옮기기가 실패한다 | 원격 브랜치를 남기고 `after-merge` 의 `remote_branch_deleted` 를 false 로 낸다 |
 | worker 가 `worker_done` 을 보냈는데 PR 이 아직 열려 있다 | 그 worker 터미널을 남긴다. 충돌이나 리뷰 반영을 같은 worker 가 이어 받는다. PR 이 머지되거나 닫히면 정리가 바로 닫는다 |
-| 상주 루프가 죽었거나 틱이 멈췄다 | doctor 와 status 가 pid·alive_at 기준으로 LOOP-DEAD 를 보인다. 코디네이터가 루프를 다시 시작하고 다음 틱이 상태를 다시 확인한다. 생존 기준은 `lib/loop.ts` 가 소유한다 |
+| 상주 루프가 죽었거나 틱이 멈췄다 | doctor 와 status 가 pid, alive_at 기준으로 LOOP-DEAD 를 보인다. 코디네이터가 루프를 다시 시작하고 다음 틱이 상태를 다시 확인한다. 생존 기준은 `lib/loop.ts` 가 소유한다 |
 | `notify-conflicts` 와 상주 루프의 충돌 처리가 겹쳐 돈다 | 같은 (PR, PR HEAD, 충돌 파일) 을 두 번 보낼 수 있다. `state/notify-conflicts.json` 에 잠금이 없다. 차례로 돌면 한 번이다 |
 | 같은 저장소에 루프를 둘 띄운다 | 둘째 프로세스는 `state/loop.lock` 이나 `state/loop.json` 의 살아 있는 루프 프로세스(명령줄에 `orch-loop` 가 든 pid)를 보고 띄우지 않는다. `--run` 을 줬고 그 Run 이 아직 등록되지 않았으면 등록하고 `LOOP-JOINED` 와 0 으로 끝난다. 이미 등록됐거나 `--run` 이 없으면 `LOOP-RUNNING` 과 4 다. 등록을 모르는 옛 루프면 등록하지 못하고 4 와 안내 줄을 낸다. 부른 터미널이나 도는 루프가 다른 Run 에 묶였거나 루프의 명의를 모르면(`loop.json` 에 `bound_run` 이 없다) 그 Run 의 질문을 읽지 못하므로 띄우지도 합류하지도 않고 `LOOP-START-FENCED <Run> <묶인 Run>` 과 5 다. 부른 터미널이 어떤 Run 에도 묶이지 않았으면 `LOOP-START-UNBOUND <Run>` 과 `orca orchestration run-use --id <Run>` 안내 한 줄, 5 다. 두 세션이 거의 동시에 `--start` 해 둘 다 루프를 띄우면 잠금을 먼저 쥔 쪽이 돌고, 진 쪽은 그 루프에 합류해 `LOOP-JOINED` 와 0 으로 끝난다. 새로 뜬 루프는 앞 루프의 `alive_at` 뒤에 쓴 등록을 지우지 않으므로 두 Run 이 함께 등록된다 |
 | Run 이 등록된 루프를 `--run` 없이 멈춘다 | 등록이 하나여도 다른 세션의 Run 일 수 있다. `finish.run` 도 없으면 다른 세션의 루프를 끊지 않게 신호를 보내지 않고 `LOOP-STOP-SHARED` 와 1 이다. 자기 Run 만 빼려면 `--stop --run`, 모두 멈추려면 `--stop --all` 이다. 마지막 Run 이 빠지면 루프가 끝난다 |
@@ -391,7 +391,7 @@ flowchart TD
 ### 머지 뒤 마지막 PR 판정
 
 머지 큐는 PR 마다 마무리를 함께 걸고, 마무리가 배포를 확인한 뒤 업무의 마지막 PR 인지 정한다.
-판정 조건은 `skills/orch/scripts/lib/last-pr.ts` 머리 주석이, 표시와 쓰는 때는 `skills/orch/references/cleanup.md` 의 「머지」 가 소유한다.
+판정 조건은 `skills/orch/scripts/lib/last-pr.ts` 머리 주석이, 표시와 쓰는 때는 `skills/orch/references/cleanup.md` 의 "머지" 가 소유한다.
 
 ```mermaid
 flowchart TD
@@ -415,8 +415,8 @@ flowchart TD
 
 ### 상주 루프의 자동 머지
 
-`queue.auto_merge` 가 true 이면 틱이 CI 감시 뒤, 충돌 처리 앞에 한 번 돈다. 대상 조건, 순서, 알림 text 는 `loop/steps/auto-merge.ts` 머리 주석의 「자동 머지」 가,
-PR 하나가 준비됐는지의 조건과 대기 문구는 `skills/orch/scripts/core/merge-readiness.ts` 의 조건 표가 소유한다([ADR-037](adr/037-orch-merge-readiness.md)). 체크는 CI 감시의 기록이 아니라 그 틱의 롤업으로 판단한다. 설정 키는 [data-schema.md](data-schema.md) 의 「config.json 에 더하는 절」 이다.
+`queue.auto_merge` 가 true 이면 틱이 CI 감시 뒤, 충돌 처리 앞에 한 번 돈다. 대상 조건, 순서, 알림 text 는 `loop/steps/auto-merge.ts` 머리 주석의 "자동 머지" 가,
+PR 하나가 준비됐는지의 조건과 대기 문구는 `skills/orch/scripts/core/merge-readiness.ts` 의 조건 표가 소유한다([ADR-037](adr/037-orch-merge-readiness.md)). 체크는 CI 감시의 기록이 아니라 그 틱의 롤업으로 판단한다. 설정 키는 [data-schema.md](data-schema.md) 의 "config.json 에 더하는 절" 이다.
 
 ```mermaid
 flowchart TD
@@ -448,7 +448,7 @@ flowchart TD
 | 다른 Run 의 낮은 번호 PR 이 이번 큐에서 빠진다 | 그 PR 을 기다리는 같은 모듈의 높은 번호 PR 도 이번 큐에서 뺀다. 남는 집합이 더 바뀌지 않을 때까지 다시 본다 |
 | 보드 파일을 읽지 못했다 | 보류 표시를 볼 수 없어 그 틱에는 걸지 않는다 |
 | 지시서 폴더나 파일을 읽지 못했다 | 지시서의 보류를 확인할 수 없어 그 틱에는 걸지 않는다 |
-| 리뷰 뒤에 커밋이 더해졌거나 리뷰가 결과 없이 실패했다 | 지금 HEAD 의 리뷰 체크(`queue.auto_review.review_checks`) success 나 믿는 봇의 영수증이 없으면 걸지 않고(믿는 봇의 마지막 리뷰에 P1·P2 지적이 없으면 앞 커밋의 영수증도 인정한다. 규칙은 오버레이 문서가 소유한다) `AUTO-MERGE-NO-REVIEW` 로 알린다. 리뷰 댓글의 문구로는 걸지 않는다. 설정 예시는 [orch 오버레이](../skills/orch/references/overlay.md) 의 「자동 머지 리뷰 조건」 이 소유한다 |
+| 리뷰 뒤에 커밋이 더해졌거나 리뷰가 결과 없이 실패했다 | 지금 HEAD 의 리뷰 체크(`queue.auto_review.review_checks`) success 나 믿는 봇의 영수증이 없으면 걸지 않고(믿는 봇의 마지막 리뷰에 P1, P2 지적이 없으면 앞 커밋의 영수증도 인정한다. 규칙은 오버레이 문서가 소유한다) `AUTO-MERGE-NO-REVIEW` 로 알린다. 리뷰 댓글의 문구로는 걸지 않는다. 설정 예시는 [orch 오버레이](../skills/orch/references/overlay.md) 의 "자동 머지 리뷰 조건" 이 소유한다 |
 | 리뷰 설정(`trusted_bots`, `review_checks`)이 없다 | 기능 PR 인지와 관계없이 어떤 PR 도 걸지 않고 `AUTO-MERGE-WAIT` 에 `자동 머지는 queue.auto_review … 가 필요하다` 를 남긴다. 코디네이터의 직접 머지는 막지 않는다 |
 | 루프가 건 큐가 도는 동안 루프가 멈췄다 | 큐는 분리 실행이라 이어 돈다. 다시 뜬 루프는 기록의 pid 로 끝을 보고 `AUTO-MERGE-END` 를 쓴다 |
 | 대상 PR 이 여러 Run 의 것이다 | 큐 첫 PR 의 Run 것만 건다. 나머지는 그 큐가 끝난 뒤 다음 틱에 건다 |
@@ -489,6 +489,6 @@ flowchart TD
 | PR 을 닫았다 다시 열거나 같은 브랜치로 새 PR 을 연다 | 닫힌 PR 은 세지 않고 브랜치가 있는지로 본다. 그 사이 다른 worker 가 불러도 예약이 남는다 |
 | 열린 PR 이 조회 상한(200) 이상이다 | 목록이 잘렸을 수 있어 예약하지 않고 `LOOKUP-FAIL` 이다. 자동 머지는 마이그레이션이 든 PR 을 그 틱에 걸지 않는다 |
 | 정리 조회(gh, ls-remote)가 실패했다 | 그 예약을 남긴다. 지우면 같은 번호가 다시 나간다 |
-| 코디네이터가 띄울 때 번호를 잡는다 | 지시서의 `번호 예약:` 줄마다 `launch-worker` 가 지시서의 브랜치로 예약하고 지시서의 「잡아 준 번호」 블록에 적는다. 아직 브랜치가 없어도 위 24시간 유예로 남는다. worker 가 같은 모듈과 이름으로 다시 부르면 같은 번호를 받는다 |
+| 코디네이터가 띄울 때 번호를 잡는다 | 지시서의 `번호 예약:` 줄마다 `launch-worker` 가 지시서의 브랜치로 예약하고 지시서의 "잡아 준 번호" 블록에 적는다. 아직 브랜치가 없어도 위 24시간 유예로 남는다. worker 가 같은 모듈과 이름으로 다시 부르면 같은 번호를 받는다 |
 | ADR 번호를 예약한다 | `adr.dirs` 의 폴더마다 base 최고, 열린 PR 이 더한 ADR, 남은 ADR 예약을 넘는 번호를 받는다. 예약은 `state/adr-reservations.json` 에 따로 두어 자동 머지의 마이그레이션 판정에 들지 않는다. 마이그레이션 예약 호출은 ADR 예약을 정리하지 않고, `--prune` 은 둘 다 정리한다 |
 | 낮은 번호 PR 이 오래 막혀 높은 번호 PR 이 기다린다 | `MIGRATION-BLOCKED` 를 받은 코디네이터가 막는 쪽 worker 에게 `--again` 으로 다시 받게 한다. 루프는 파일 이름을 바꾸지 않는다 |

@@ -16,10 +16,10 @@ export const HOOKS_KEYS: readonly string[] = ['timeouts']
 // queue 절에서 상주 루프만 읽는 키. merge-with-finish 의 옵션 표(lib/queue-options.ts)에는 없다
 export const QUEUE_LOOP_KEYS: readonly string[] = ['auto_merge', 'auto_review', 'hold_check']
 
-// queue 절에서 머지 관문(queue/steps/gate.ts)만 읽는 키. 머지 큐 옵션으로 바꾸지 않는다. 꼴은 core/integration-evidence.ts 가 판정한다
+// queue 절에서 머지 전 검사(queue/steps/gate.ts)만 읽는 키. 머지 큐 옵션으로 바꾸지 않는다. 꼴은 core/integration-evidence.ts 가 판정한다
 export const QUEUE_GATE_KEYS: readonly string[] = ['integration_tests']
 
-// 관문, 머지 큐, 상주 루프가 설정 파일에서 읽는 키. 머지 큐 옵션으로 바꾸지 않는다.
+// 머지 전 검사, 머지 큐, 상주 루프가 설정 파일에서 읽는 키. 머지 큐 옵션으로 바꾸지 않는다.
 export const QUEUE_READINESS_KEYS: readonly string[] = ['allow_no_checks']
 
 // queue 절에서 머지 큐 옵션으로 바꾸지 않아 docs/data-schema.md 「config.json 에 더하는 절」 표에 적는 키.

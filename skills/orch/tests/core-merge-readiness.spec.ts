@@ -30,7 +30,7 @@ function snap(facts: FactValues = {}, pr: Partial<ReadinessSnapshot['pr']> = {})
 
 const texts = (snapshot: ReadinessSnapshot, ask: ReadinessAsk = full, p: ReadinessPolicy = policy) => judgeReadiness(snapshot, p, ask).reasons.map((r) => r.text)
 
-test('모든 값이 통과면 이유가 없고 summary 는 관문 로그 꼴이다', () => {
+test('모든 값이 통과면 이유가 없고 summary 는 머지 전 검사 로그 꼴이다', () => {
   const judged = judgeReadiness(snap(), policy, full)
   assert.deepEqual(judged.reasons, [])
   assert.deepEqual(judged.need, [])
@@ -44,7 +44,7 @@ test('값이 없으면 범위 안의 조건이 달라는 값을 need 로 돌려�
   assert.deepEqual(first.need, ['checks'])
 })
 
-test('조건마다 걸린 이유를 지금 관문의 문구와 출력 순서로 낸다', () => {
+test('조건마다 걸린 이유를 지금 머지 전 검사의 문구와 출력 순서로 낸다', () => {
   const failed = { name: 'Lint', status: 'COMPLETED', conclusion: 'FAILURE' }
   const reasons = texts(snap({
     checks: { ok: true, value: [failed], head: HEAD },

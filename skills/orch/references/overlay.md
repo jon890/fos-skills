@@ -102,7 +102,7 @@ orch config unset contracts.merge_command contracts.paths
 | `queue` | `allow_no_checks` | CI 가 없는 저장소에서 사용한다. 키 뜻은 저장소 `docs/data-schema.md` 의 「config.json 에 더하는 절」 이 소유한다 |
 | `queue` | `auto_merge`, `auto_review` | 상주 루프의 자동 머지. 키 뜻은 저장소 `docs/data-schema.md` 의 「config.json 에 더하는 절」 이 소유한다 |
 | `queue` | `hold_check` | 상주 루프가 PR 본문의 머지 보류 줄과 대조할 검사 이름. 키 뜻은 저장소 `docs/data-schema.md` 의 「config.json 에 더하는 절」 이 소유한다 |
-| `queue` | `integration_tests` | 머지 관문(`orch queue gate`, 머지 큐)이 바뀐 모듈의 통합 테스트 기록을 확인하는 규칙 목록. 규칙의 `modules` 에 이름을 지정하면 경로가 맞아도 목록에 있는 모듈만 확인한다. 모듈 목록을 생략하면 경로가 맞는 모든 모듈을 확인한다. 플러그인을 먼저 갱신한 뒤 `modules` 를 추가한다. 설정 예시와 기록 형식은 `docs/features/gate-integration-evidence/design.md` 에 있다 |
+| `queue` | `integration_tests` | 머지 전 검사(`orch queue gate`, 머지 큐)가 바뀐 모듈의 통합 테스트 기록을 확인하는 규칙 목록. 규칙의 `modules` 에 이름을 지정하면 경로가 맞아도 목록에 있는 모듈만 확인한다. 모듈 목록을 생략하면 경로가 맞는 모든 모듈을 확인한다. 플러그인을 먼저 갱신한 뒤 `modules` 를 추가한다. 설정 예시와 기록 형식은 `docs/features/gate-integration-evidence/design.md` 에 있다 |
 | `hooks` | `timeouts` | 이벤트 이름에서 초(양수, 타이머 상한 이하)로 가는 객체. 핸들러의 시간 제한을 바꾼다. 기본값과 모르는 이벤트 처리는 `scripts/lib/events.ts` 머리 주석이 소유한다 |
 | `pipeline` | `authors` | 「내 PR」 로 볼 작성자의 비지 않은 문자열 목록(빈 목록 허용). 없으면 gh 의 현재 사용자다. 머지 큐의 쌓인 PR base 옮기기, `notify-conflicts.ts`, 상주 루프가 이 PR 만 본다 |
 | `pipeline` | `tick_sec` | 상주 루프의 틱 간격(초)이다. 양수이며 타이머 상한 이하이고 기본 300 이다. `orch-loop.ts` 가 읽는다 |
@@ -402,11 +402,11 @@ GitHub 에서 계정 종류가 봇이고 `login` 이 같은 댓글과 리뷰만 
 기준 브랜치를 합친 뒤에도 영수증은 갱신한 HEAD 를 가리켜야 한다.
 봇을 여러 개 등록하면 그중 하나의 유효한 영수증으로 통과한다. 지적을 남긴 봇마다 그 봇이 발행한 새 영수증이 필요하다.
 믿는 봇이 연 줄 댓글 스레드가 미해결이거나 그 봇이 지적을 남긴 뒤 현재 HEAD 의 새 영수증을 받지 못했으면 머지를 기다린다. GitHub 의 변경 요청과 영수증이 없는 의견 리뷰를 지적으로 읽는다.
-GitHub 는 스레드 해결 시각을 제공하지 않는다. 관문은 스레드가 지금 해결됐는지와 영수증이 지적보다 늦게 달렸는지를 함께 확인한다.
+GitHub 는 스레드 해결 시각을 제공하지 않는다. 머지 전 검사는 스레드가 지금 해결됐는지와 영수증이 지적보다 늦게 달렸는지를 함께 확인한다.
 
 믿는 봇을 설정하면 `orch spec review <PR>` 와 `orch queue gate <PR>` 는 봇 리뷰를 기다리라고 안내한다. 별도 리뷰 worker 가 필요하면 `orch spec review <PR> --review-worker` 를 쓴다.
 
 `request_comment` 를 적으면 루프가 Ready PR 의 현재 HEAD 를 처음 발견한 뒤 `request_after_sec`(기본 180초) 이상 지난 틱에서 현재 상태를 다시 읽는다. 믿는 봇의 영수증이나 현재 HEAD 에 대한 진행 중 표시가 하나라도 있으면 요청을 미룬다. 진행 중 표시는 GitHub 리뷰 상태와 Codex 요약 댓글에서 읽는다. 요청이 필요하면 첫 번째로 `request_comment` 를 적은 봇에 현재 HEAD 당 한 번 댓글을 단다. 이전 HEAD 에 대한 봇 결과는 새 요청을 막지 않는다. 댓글을 달면 `BOT-REVIEW-REQUEST` 를 루프 로그에 남긴다.
 
-`orch queue gate --wait` 는 봇 리뷰를 기다린 시간이 `queue.auto_review.gate_request_after_sec`(초 단위 양수, 기본 600)에 이르면 요청 여부를 확인한다. 믿는 봇의 영수증, 리뷰 상태, Codex 요약 댓글, 👀 반응에서 리뷰 시작 표시를 읽는다. 표시가 없으면 `request_comment` 를 적은 첫 봇에 댓글을 단다. 관문과 루프는 댓글 표지를 공유해 같은 HEAD 의 재요청을 한 번으로 제한한다.
+`orch queue gate --wait` 는 봇 리뷰를 기다린 시간이 `queue.auto_review.gate_request_after_sec`(초 단위 양수, 기본 600)에 이르면 요청 여부를 확인한다. 믿는 봇의 영수증, 리뷰 상태, Codex 요약 댓글, 👀 반응에서 리뷰 시작 표시를 읽는다. 표시가 없으면 `request_comment` 를 적은 첫 봇에 댓글을 단다. 머지 전 검사와 루프는 댓글 표지를 공유해 같은 HEAD 의 재요청을 한 번으로 제한한다.
 

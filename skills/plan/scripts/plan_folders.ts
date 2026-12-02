@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // 이 브랜치가 기준 브랜치에 없는 계획 폴더를 더했는지 PR 을 만들기 전에 알린다.
 //
-// orch 의 머지 관문은 PR 이 더한 계획 폴더를 막는다(skills/orch/scripts/core/merge-readiness.ts 의 plan 조건).
-// 계획 폴더를 찾는 규칙은 이 파일의 planFolderCandidates 하나이고, 관문(skills/orch/scripts/lib/merge-readiness.ts)도 이 함수를 쓴다.
-// 그래서 이 검사가 0 으로 끝나면 관문도 같은 이유로 막지 않는다. 계획을 둘 자리와 지우는 때는 references/plan-lifecycle.md 가 소유한다.
+// orch 의 머지 전 검사는 PR 이 더한 계획 폴더를 막는다(skills/orch/scripts/core/merge-readiness.ts 의 plan 조건).
+// 계획 폴더를 찾는 규칙은 이 파일의 planFolderCandidates 하나이고, 머지 전 검사(skills/orch/scripts/lib/merge-readiness.ts)도 이 함수를 쓴다.
+// 그래서 이 검사가 0 으로 끝나면 머지 전 검사도 같은 이유로 막지 않는다. 계획을 둘 자리와 지우는 때는 references/plan-lifecycle.md 가 소유한다.
 //
 // 사용법:
 //   node plan_folders.ts --base <기준 브랜치> [--repo <저장소>] [--no-fetch]
@@ -14,7 +14,7 @@
 //
 // 계획 폴더: 레포 설정의 `tasks 경로`(없으면 `tasks`) 바로 아래 폴더와, `docs 경로`(없으면 `docs`)의 `features/<기능>/tasks/<계획>` 폴더다.
 //   그 폴더 안에 더한 파일이 있고, 기준 브랜치에 그 폴더가 없으면 알린다. 모노레포는 하위 프로젝트마다 그 레포 설정을 읽는다.
-//   레포 설정은 관문처럼 주 체크아웃에서 읽는다. 워크트리에서 불러도 비교는 그 워크트리의 HEAD 로 한다.
+//   레포 설정은 머지 전 검사처럼 주 체크아웃에서 읽는다. 워크트리에서 불러도 비교는 그 워크트리의 HEAD 로 한다.
 //
 // 출력: 남은 계획 폴더마다 `<폴더>: 계획 폴더는 PR 에 넣지 않는다` 한 줄. 없으면 `계획 폴더 없음`
 //
@@ -93,7 +93,7 @@ export function main(argv: string[]): number {
     write(2, `plan_folders: origin/${base} 와 HEAD 를 비교하지 못했다\n`)
     return 2
   }
-  // 레포 설정은 관문처럼 주 체크아웃에서 읽는다. 추적하지 않는 오버레이가 주 체크아웃에만 있을 수 있다
+  // 레포 설정은 머지 전 검사처럼 주 체크아웃에서 읽는다. 추적하지 않는 오버레이가 주 체크아웃에만 있을 수 있다
   const common = git(['rev-parse', '--path-format=absolute', '--git-common-dir'])
   const main = common.code === 0 && /\/\.git\n?$/.test(common.stdout) ? dirname(common.stdout.trim()) : root
   const candidates = planFolderCandidates(main, diff.stdout.split('\0').filter(Boolean))

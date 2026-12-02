@@ -1,4 +1,4 @@
-// 모듈 코드를 바꾼 PR 의 통합 테스트 기록 판정. 머지 관문(queue/steps/gate.ts)과 설정 검사표(config-schema.ts)가 쓴다.
+// 모듈 코드를 바꾼 PR 의 통합 테스트 기록 판정. 머지 전 검사(queue/steps/gate.ts)와 설정 검사표(config-schema.ts)가 쓴다.
 // 꼴과 근거는 docs/features/gate-integration-evidence/design.md 가 소유한다.
 //
 // 설정: config.json 의 queue.integration_tests. 규칙 하나는 { paths, command, modules? } 다.
@@ -6,7 +6,7 @@
 //           `**` 는 `/` 를 넘는 아무 글자, `*` 는 조각 안의 아무 글자, `?` 는 조각 안의 한 글자다. 경로 전체가 맞아야 한다
 //   command 그 모듈의 통합 테스트 명령. `<모듈>` 을 모듈 이름으로 바꾼다
 //   modules 설정하면 이름이 목록에 있는 모듈만 본다
-// 설정이 없거나 빈 목록이면 규칙이 없다. 관문은 바뀐 파일을 읽지 않고 지금과 같다.
+// 설정이 없거나 빈 목록이면 규칙이 없다. 머지 전 검사는 바뀐 파일을 읽지 않고 지금과 같다.
 //
 // PR 본문(코드 블록 밖):
 //   「검증」 절(제목이 `검증` 으로 시작하는 Markdown 제목부터 같거나 높은 단계 제목 앞까지)의

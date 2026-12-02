@@ -12,7 +12,7 @@
 
 **요구사항** REQ1
 
-**근거 문서**: `docs/features/merge-readiness/technical-design.md` 의 「호출부가 바뀌는 모양」, 「snapshot」 의 루프 줄, 「루프의 대기 문구」, 「커밋과 PR 순서」 의 PR3 행과 「임시로 남기는 것」
+**근거 문서**: `docs/features/merge-readiness/technical-design.md` 의 "호출부가 바뀌는 모양", "snapshot" 의 루프 줄, "루프의 대기 문구", "커밋과 PR 순서" 의 PR3 행과 "임시로 남기는 것"
 
 ## 의도 메모
 
@@ -51,7 +51,7 @@
 
 ### 5. 문서
 
-`loop/steps/auto-merge.ts` 와 `loop/steps/ci.ts` 의 파일 맨 위 설명, ADR-016 의 「적용 범위」 줄, `docs/flow.md` 의 자동 머지 절, `docs/code-architecture.md` 의 자동 머지 행이 판단의 원본으로 조건 표를 가리키게 고친다. `core/auto-merge.ts` 설명과 `tests/fixtures/merge-queue-fakes.ts` 주석의 `lib/review-judgement.ts` 참조를 고친다. `skills/orch/changes/` 에 patch 조각을 더한다.
+`loop/steps/auto-merge.ts` 와 `loop/steps/ci.ts` 의 파일 맨 위 설명, ADR-016 의 "적용 범위" 줄, `docs/flow.md` 의 자동 머지 절, `docs/code-architecture.md` 의 자동 머지 행이 판단의 원본으로 조건 표를 가리키게 고친다. `core/auto-merge.ts` 설명과 `tests/fixtures/merge-queue-fakes.ts` 주석의 `lib/review-judgement.ts` 참조를 고친다. `skills/orch/changes/` 에 patch 조각을 더한다.
 
 ## 검증
 
@@ -84,5 +84,5 @@ git diff --check
 
 | 요구사항 | 준비 조건 | 실행 절차 | 기대 결과 | 실행 환경 | 실행 담당 | 선행 조건 | 시점 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| REQ1 | 저장소 의존 설치 | `node scripts/run-tests.ts --concurrency 2 skills/orch/tests` | 루프, 관문, 머지 큐 테스트와 고정 입력 기록이 기대값을 바꾸지 않고 통과. 새 사례가 CI 실패 알림 전송이 실패한 틱에도 그 틱의 롤업으로 `CI failed` 를 쓰는지 확인 | 로컬 가짜 gh | worker | 없음 | PR 전 |
+| REQ1 | 저장소 의존 설치 | `node scripts/run-tests.ts --concurrency 2 skills/orch/tests` | 루프, 머지 전 검사, 머지 큐 테스트와 고정 입력 기록이 기대값을 바꾸지 않고 통과. 새 사례가 CI 실패 알림 전송이 실패한 틱에도 그 틱의 롤업으로 `CI failed` 를 쓰는지 확인 | 로컬 가짜 gh | worker | 없음 | PR 전 |
 | REQ1 | PR 생성 | GitHub Actions 의 Tests 결과 확인 | 저장소 전체 테스트 통과 | GitHub Actions | 코디네이터 | push | PR 뒤 |

@@ -97,7 +97,7 @@ function gateReason(r: Done): string {
   return r.stdout.split('\n').filter((line) => line.startsWith('  ')).map((line) => line.trim()).join('; ')
 }
 
-describe('통합 테스트 기록 관문', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
+describe('통합 테스트 기록 머지 전 검사', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
   test('통합 테스트 규칙이 없으면 계획 폴더만 확인하고 GATE-OK 한 줄을 낸다', async (t) => {
     const c = setup(t, null)
     const r = await gate(c, { '1': pr({ body: '' }) })
@@ -153,7 +153,7 @@ describe('통합 테스트 기록 관문', { skip: !HAS_TOOLS && 'jq 와 bash �
     assert.equal(g.code, 0, both(g))
   })
 
-  test('목록에 든 모듈의 기록만 관문과 머지 큐에서 확인한다', async (t) => {
+  test('목록에 든 모듈의 기록만 머지 전 검사와 머지 큐에서 확인한다', async (t) => {
     const c = setup(t, { queue: { integration_tests: [{ ...RULES.queue.integration_tests[0], modules: ['core'] }] } })
     const missing = await gate(c, { '1': pr({ body: '' }) })
     assert.equal(missing.code, 1, both(missing))
