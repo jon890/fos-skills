@@ -154,6 +154,21 @@ worker 는 「준비됨」 을 보내기 전에 이 명령을 통과해야 한�
 
 `HELD <PR> <이유>` 줄(`--full` 은 `보류`)의 PR 은 겹친 PR 이 머지된 뒤 다시 돌린다. ready 로 바꾼 PR 은 `READY <PR>` 이다. base 와 충돌하는 PR 은 그 worker 에게 base 를 합치게 한다.
 
+#### 사용자가 반영하지 않기로 한 봇 지적
+
+1. worker 는 지적 하나마다 `orch worker ask --decision` 으로 묻는다. 첫 줄은 `결정: PR_URL 봇 지적 FINDING 처리` 로 쓰고 `PR_URL` 에 전체 PR 주소, `FINDING` 에 스레드나 첫 댓글의 GitHub 노드 ID 를 넣는다. 선택지에 `- 반영하지 않음: <남는 영향>` 줄을 넣는다.
+2. 사용자가 그 선택지를 고르면 코디네이터는 원래 질문에 `반영하지 않음` 을 회신한다. worker 는 해당 스레드에 이유를 회신하고 해결 처리한다.
+3. 코디네이터는 같은 옵션으로 먼저 검사하고, 통과하면 머지 큐에 건다. `RUN_ID` 는 질문이 온 Run, `QUESTION_ID` 는 그 질문 메시지 ID 다. 지적이 여럿이면 옵션을 하나씩 준다.
+
+```bash
+orch queue gate "$PR" --declined-bot "${PR}:${FINDING}:${RUN_ID}:${QUESTION_ID}"
+orch queue merge "$PR" --declined-bot "${PR}:${FINDING}:${RUN_ID}:${QUESTION_ID}"
+```
+
+옵션은 믿는 봇이 시작한 해결된 스레드, 또는 차단 배지 하나만 붙은 PR 일반 댓글에 적용한다. 같은 스레드에서는 스레드와 첫 댓글 ID 중 하나를 준다. 미해결 스레드와 다른 지적은 계속 검사한다. PR 댓글과 worker 회신은 결정 근거에서 제외한다.
+
+`BOT-FINDING-DECLINED` 줄에 PR 번호, 지적 ID, Run ID, 질문 ID, 회신 ID 가 나온다. 머지가 끝나면 `queue/merge-<PR>.log` 에도 이 줄을 남긴다. 질문이나 회신이 Run 의 최근 200건에서 확인되지 않으면 이유를 내고 멈춘다.
+
 ### 쉼표가 든 체크 이름
 
 `--required` 는 값을 쉼표로 나눈다. `Lint, Test & Build` 처럼 쉼표가 든 이름은 `--required-check "Lint, Test & Build"` 로 준다(여러 번 줄 수 있고 `--allow-fail-check` 도 같다).

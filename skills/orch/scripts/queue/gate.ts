@@ -15,6 +15,7 @@
 // 걸린 이유는 첫 이유에서 멈추지 않고 모두 낸다. base 최신화, 겹침 판정, 합친 사본 검사, before-merge 이벤트는 머지 큐만 한다.
 //
 // 옵션은 머지 큐와 같은 이름과 뜻이다(--repo, --required, --required-check, --allow-fail, --allow-fail-check, --threads-cmd).
+// --declined-bot PR번호:지적ID:RunID:질문ID  코디네이터가 반영하지 않기로 답한 봇 지적 하나를 지정한다. 여러 번 줄 수 있다.
 // 명령줄에 없는 옵션은 머지 큐(merge-with-finish.ts)와 같은 길로 설정 파일의 queue 절(queue.required 등)에서 채운다. 명령줄에 준 옵션이 우선한다.
 // --wait 는 머지 큐와 같은 --check-timeout, --missing-timeout, --poll-min-sec, --poll-max-sec 를 쓴다.
 //   체크가 끝난 뒤 queue.auto_review.trusted_bots 가 있고 남은 이유가 봇 리뷰뿐이면 봇 리뷰도 기다린다(아래 「봇 리뷰 대기」).
@@ -68,7 +69,7 @@ import type { run } from '../lib/proc.ts'
 import { RunDeadline, withRun, withRunDeadline } from '../lib/proc.ts'
 import { queuePollSeconds } from '../lib/gh-budget.ts'
 import { queueDefaults } from '../lib/queue-defaults.ts'
-import { botRereviewAwaited, botReviewInProgress, loadBotReviewSnapshot } from '../lib/review-bot.ts'
+import { botRereviewAwaited, botReviewInProgress, declinedFindingIds, loadBotReviewSnapshot } from '../lib/review-bot.ts'
 import { requestBotReview } from '../lib/review-request.ts'
 import { WAIT_NOTE_SEC, waitChecks } from './steps/checks.ts'
 import { gateReasons, loadPr } from './steps/gate.ts'
@@ -113,7 +114,10 @@ function readCheckpoint(file: string): Checkpoint | null {
 
 function checkpointFile(state: StepState): string {
   const { apiHost, owner, repo, n } = state.p
-  const key = createHash('sha256').update(`${apiHost}/${owner}/${repo}/${n}`).digest('hex')
+  const decisions = state.o.declinedBot.filter((decision) => decision.pr === n)
+  const hash = createHash('sha256').update(`${apiHost}/${owner}/${repo}/${n}`)
+  if (decisions.length > 0) hash.update(JSON.stringify(decisions))
+  const key = hash.digest('hex')
   return join(pathOf('state', state.repoDir), 'gate-waits', `${key}.json`)
 }
 
@@ -142,8 +146,11 @@ function reviewPending(state: StepState, reasons: readonly Reason[], bots: reado
   if (ready.length === 0 || !ready.every((r) => r.kind === 'review')) return false
   if (ready.some((r) => r.code === 'review-missing')) return true
   const p = state.p
-  const snapshot = loadBotReviewSnapshot(state.repoDir, { host: p.apiHost, slug: `${p.owner}/${p.repo}`, number: p.n }, p.ph)
-  return snapshot.ok && (bots.some((bot) => botReviewInProgress(p.ph, snapshot.data, bot)) || botRereviewAwaited(p.ph, snapshot.data, bots))
+  const ids = state.o.declinedBot.filter((decision) => decision.pr === p.n).map((decision) => decision.finding)
+  const snapshot = loadBotReviewSnapshot(state.repoDir, { host: p.apiHost, slug: `${p.owner}/${p.repo}`, number: p.n }, p.ph, ids.length > 0)
+  if (!snapshot.ok) return false
+  const { allowed } = declinedFindingIds(snapshot.data, bots, ids)
+  return bots.some((bot) => botReviewInProgress(p.ph, snapshot.data, bot)) || botRereviewAwaited(p.ph, snapshot.data, bots, allowed)
 }
 
 // 머리 주석의 「봇 리뷰 대기」. 한도 안에 풀리지 않으면 pending 이유를 붙여 돌려준다

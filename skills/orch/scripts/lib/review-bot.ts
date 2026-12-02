@@ -4,11 +4,15 @@ import { ghJson } from './gh.ts'
 
 export type ReviewTarget = { host: string; slug: string; number: string | number }
 type Actor = { __typename: string; login: string } | null
-type Comment = { author: Actor; body: string; createdAt: string }
-type Review = { id?: string; author: Actor; body: string; submittedAt: string | null; state: string; commit: { oid: string } | null }
+type Comment = { id?: string; author: Actor; body: string; createdAt: string }
+type Review = { id?: string; author: Actor; body: string; submittedAt: string | null; state: string; commit: { oid: string } | null; comments?: { totalCount: number } }
 // originalCommit 은 줄 댓글을 단 커밋이다. 지적이 인정하려는 리뷰의 커밋과 같거나 뒤인지 보는 데 쓴다
-type ThreadComment = Pick<Comment, 'author' | 'createdAt'> & { body?: string; originalCommit?: { oid: string } | null }
-type Thread = { isResolved: boolean; comments: { nodes: ThreadComment[] } }
+type ThreadComment = Pick<Comment, 'id' | 'author' | 'createdAt'> & {
+  body?: string
+  originalCommit?: { oid: string } | null
+  pullRequestReview?: { id: string } | null
+}
+type Thread = { id?: string; isResolved: boolean; comments: { nodes: ThreadComment[] } }
 // commits 는 PR 커밋의 oid 를 오래된 순으로 둔 것이다(마지막 100개). 없으면 커밋 순서를 모르는 것이다
 // reactions 는 PR 본문에 단 리액션의 종류(EYES 같은 것)와 단 계정이다. 없으면 읽지 않은 것이다
 export type BotReviewData = { comments: Comment[]; reviews: Review[]; reviewThreads: Thread[]; commits?: string[]; reactions?: { content: string; reactor: Actor }[] }
@@ -20,7 +24,7 @@ const CONNECTIONS = ['comments', 'reviews', 'reviewThreads'] as const
 const REVIEW_LOOKUP_FAILURE = '믿는 리뷰 봇의 댓글, 리뷰 또는 줄 댓글 스레드를 읽지 못했다'
 const QUERY = `
 query($owner:String!, $repo:String!, $number:Int!,
-    $readComments:Boolean!, $readReviews:Boolean!, $readThreads:Boolean!,
+    $readComments:Boolean!, $readReviews:Boolean!, $readThreads:Boolean!, $readDeclined:Boolean!,
     $commentsAfter:String, $reviewsAfter:String, $threadsAfter:String) {
   repository(owner:$owner, name:$repo) {
     pullRequest(number:$number) {
@@ -31,15 +35,18 @@ query($owner:String!, $repo:String!, $number:Int!,
       isDraft
       comments(first:50, after:$commentsAfter) @include(if:$readComments) {
         pageInfo { hasNextPage endCursor }
-        nodes { author { __typename login } body createdAt }
+        nodes { id author { __typename login } body createdAt }
       }
       reviews(first:50, after:$reviewsAfter) @include(if:$readReviews) {
         pageInfo { hasNextPage endCursor }
-        nodes { id author { __typename login } body submittedAt state commit { oid } }
+        nodes { id author { __typename login } body submittedAt state commit { oid } comments(first:1) @include(if:$readDeclined) { totalCount } }
       }
       reviewThreads(first:50, after:$threadsAfter) @include(if:$readThreads) {
         pageInfo { hasNextPage endCursor }
-        nodes { isResolved comments(first:1) { nodes { author { __typename login } createdAt body originalCommit { oid } } } }
+        nodes {
+          id isResolved
+          comments(first:1) { nodes { id author { __typename login } createdAt body originalCommit { oid } pullRequestReview @include(if:$readDeclined) { id } } }
+        }
       }
     }
   }
@@ -52,10 +59,10 @@ export function loadTrustedBotReviews(repo: string, target: ReviewTarget, head: 
   return snapshot.ok ? judgeTrustedBotReviews(head, snapshot.data, bots) : snapshot
 }
 
-export function loadBotReviewSnapshot(repo: string, target: ReviewTarget, head: string): BotReviewSnapshot {
+export function loadBotReviewSnapshot(repo: string, target: ReviewTarget, head: string, readDeclined = false): BotReviewSnapshot {
   const [owner, name] = target.slug.split('/')
   const args = ['api', 'graphql', '--hostname', target.host, '-f', `query=${QUERY}`,
-    '-f', `owner=${owner}`, '-f', `repo=${name}`, '-F', `number=${target.number}`]
+    '-f', `owner=${owner}`, '-f', `repo=${name}`, '-F', `number=${target.number}`, '-F', `readDeclined=${readDeclined}`]
   const rows: Record<Connection, unknown[]> = { comments: [], reviews: [], reviewThreads: [] }
   const cursors = new Map<Connection, string | null>(CONNECTIONS.map((key) => [key, null]))
   let ready = true
@@ -180,6 +187,34 @@ function blockingBadge(body: string): boolean {
   return Array.from(body.matchAll(BADGES)).some((match) => Number(match[1]) <= 2)
 }
 
+// 스레드와 첫 댓글은 같은 지적이다. 여러 지적을 담을 수 있는 리뷰 본문과 총평은
+// 한 ID 만으로 지적 하나를 가리킬 수 없어 제외한다.
+export function declinedFindingIds(data: BotReviewData, bots: readonly TrustedReviewBot[], ids: readonly string[]): {
+  allowed: Set<string>; missing: string[]
+} {
+  const allowed = new Set<string>()
+  if (ids.length === 0) return { allowed, missing: [] }
+  const matched = new Set<string>()
+  const trusted = (author: Actor) => bots.some((bot) => fromBot(author, bot))
+  for (const thread of data.reviewThreads) {
+    const first = thread.comments.nodes[0]
+    if (!thread.isResolved || !first || !trusted(first.author) || !blockingThread(first.body)) continue
+    const aliases = [thread.id, first.id].filter((id): id is string => Boolean(id))
+    const selected = aliases.filter((id) => ids.includes(id))
+    if (selected.length === 0) continue
+    for (const id of selected) matched.add(id)
+    for (const id of aliases) allowed.add(id)
+  }
+  for (const comment of data.comments) {
+    if (!comment.id || !ids.includes(comment.id) || !trusted(comment.author)) continue
+    const badges = Array.from(comment.body.matchAll(BADGES))
+    if (badges.length !== 1 || Number(badges[0][1]) > 2) continue
+    matched.add(comment.id)
+    allowed.add(comment.id)
+  }
+  return { allowed, missing: ids.filter((id) => !matched.has(id)) }
+}
+
 const sameCommit = (a: string, b: string) => a.startsWith(b) || b.startsWith(a)
 
 // PR 커밋 목록에서 그 커밋의 자리. 목록에 없거나 목록을 모르면 -1 이다
@@ -188,21 +223,36 @@ function commitOrder(data: BotReviewData, commit: string): number {
 }
 
 // 봇의 막는 지적이 묶인 커밋 목록(아래 judgeTrustedBotReviews 의 표). 커밋을 모르는 지적은 undefined 다
-function blockingCommits(data: BotReviewData, bot: TrustedReviewBot): (string | undefined)[] {
+function blockingCommits(data: BotReviewData, bot: TrustedReviewBot, declined?: ReadonlySet<string>): (string | undefined)[] {
   const blocking: (string | undefined)[] = []
+  const clearCommentsByReview = new Map<string, { count: number; declined: boolean }>()
   for (const thread of data.reviewThreads) {
     const first = thread.comments.nodes[0]
-    if (first && fromBot(first.author, bot) && blockingThread(first.body)) blocking.push(first.originalCommit?.oid.toLowerCase())
+    if (!first || !fromBot(first.author, bot)) continue
+    const waived = !!(thread.isResolved && (declined?.has(thread.id ?? '') || declined?.has(first.id ?? '')))
+    if (blockingThread(first.body) && !waived) {
+      blocking.push(first.originalCommit?.oid.toLowerCase())
+      continue
+    }
+    const reviewId = first.pullRequestReview?.id
+    if (!declined?.size || !reviewId) continue
+    const previous = clearCommentsByReview.get(reviewId)
+    clearCommentsByReview.set(reviewId, { count: (previous?.count ?? 0) + 1, declined: waived || previous?.declined === true })
   }
   for (const review of data.reviews) {
     if (!fromBot(review.author, bot) || review.state === 'PENDING' || review.state === 'DISMISSED') continue
     const commit = receiptCommit(review.body, bot)
     const reviewOid = review.commit?.oid.toLowerCase()
     const matchesReview = commit && reviewOid?.startsWith(commit)
-    if (review.state === 'CHANGES_REQUESTED' || (review.state === 'COMMENTED' && !matchesReview) || blockingBadge(review.body)) blocking.push(reviewOid)
+    // 본문이 비었고 모든 댓글을 확인했으면 이미 판정한 줄 지적과 부모 리뷰를 두 번 세지 않는다.
+    const clear = review.id ? clearCommentsByReview.get(review.id) : undefined
+    const duplicate = review.body.trim() === '' && clear?.declined && clear.count === review.comments?.totalCount
+    if (review.state === 'CHANGES_REQUESTED' || (review.state === 'COMMENTED' && !matchesReview && !duplicate) || blockingBadge(review.body)) blocking.push(reviewOid)
   }
   for (const comment of data.comments) {
-    if (fromBot(comment.author, bot) && blockingBadge(comment.body)) blocking.push(receiptCommit(comment.body, bot) ?? undefined)
+    if (fromBot(comment.author, bot) && blockingBadge(comment.body) && !declined?.has(comment.id ?? '')) {
+      blocking.push(receiptCommit(comment.body, bot) ?? undefined)
+    }
   }
   return blocking
 }
@@ -210,11 +260,11 @@ function blockingCommits(data: BotReviewData, bot: TrustedReviewBot): (string | 
 // 관문 --wait 가 고친 커밋의 재리뷰를 기다릴지 본다. 막는 지적을 남긴 봇이 있고, 모든 봇의 막는 지적이 PR 커밋 순서로
 // 지금 HEAD 보다 앞 커밋에 묶였으며, 지적을 남긴 봇 가운데 HEAD 영수증이 아직 없는 봇이 있으면 참이다. 판단은 커밋 순서로만 한다.
 // HEAD 에 묶이거나 커밋·순서를 모르는 막는 지적이 하나라도 있으면 거짓이다(기다리지 않고 지금처럼 GATE-FAIL)
-export function botRereviewAwaited(head: string, data: BotReviewData, bots: readonly TrustedReviewBot[]): boolean {
+export function botRereviewAwaited(head: string, data: BotReviewData, bots: readonly TrustedReviewBot[], declined?: ReadonlySet<string>): boolean {
   const headAt = commitOrder(data, head.toLowerCase())
   if (headAt < 0) return false
   const before = (commit: string | undefined) => commit !== undefined && commitOrder(data, commit) >= 0 && commitOrder(data, commit) < headAt
-  const flagged = bots.map((bot) => ({ bot, blocking: blockingCommits(data, bot) })).filter((one) => one.blocking.length > 0)
+  const flagged = bots.map((bot) => ({ bot, blocking: blockingCommits(data, bot, declined) })).filter((one) => one.blocking.length > 0)
   if (flagged.length === 0 || !flagged.every((one) => one.blocking.every(before))) return false
   return flagged.some((one) => !hasCurrentBotReceipt(head, data, one.bot))
 }
@@ -237,7 +287,7 @@ export function botRereviewAwaited(head: string, data: BotReviewData, bots: read
 //   - 앞 커밋의 영수증을 인정하려는데 믿는 봇 가운데 하나라도 지금 HEAD 를 리뷰하는 중이면 기다린다.
 //   - 영수증이 없는데 막는 지적이 있으면 기다린다. 둘 다 없는 봇은 영수증을 내지 않는다.
 //   - 배지는 작성자가 Bot 이고 trusted_bots 의 login 인 글만 읽는다. 누구나 쓸 수 있는 글로 통과시키지 않는다(사용자 2026-11-24).
-export function judgeTrustedBotReviews(head: string, data: BotReviewData, bots: readonly TrustedReviewBot[]): TrustedReview {
+export function judgeTrustedBotReviews(head: string, data: BotReviewData, bots: readonly TrustedReviewBot[], declined?: ReadonlySet<string>): TrustedReview {
   const receipts: ReviewNote[] = []
   const headOid = head.toLowerCase()
   const order = (commit: string) => commitOrder(data, commit)
@@ -257,7 +307,7 @@ export function judgeTrustedBotReviews(head: string, data: BotReviewData, bots: 
     if (data.reviewThreads.some((thread) => !thread.isResolved && fromBot(thread.comments.nodes[0]?.author ?? null, bot))) {
       return { ok: false, wait: `${bot.login} 봇의 미해결 줄 댓글 스레드가 있다` }
     }
-    const blocking = blockingCommits(data, bot)
+    const blocking = blockingCommits(data, bot, declined)
     for (const review of data.reviews) {
       if (!fromBot(review.author, bot) || review.state === 'PENDING' || review.state === 'DISMISSED') continue
       const commit = receiptCommit(review.body, bot)

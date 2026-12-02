@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { declinedAnswer } from '../scripts/lib/merge-readiness.ts'
 import { gateLines } from '../scripts/queue/gate.ts'
 import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from './fixtures/merge-queue-fakes.ts'
 import type { Done } from './fixtures/merge-queue-fakes.ts'
@@ -28,7 +29,17 @@ before(() => {
   bindir = mkdtempSync(join(tmpdir(), 'queue-gate-bin-'))
   writeNodeBin(bindir, 'gh', FAKE_GH)
   writeNodeBin(bindir, 'git', FAKE_GIT)
-  writeNodeBin(bindir, 'orca', `const fs = require('node:fs'); console.log(JSON.stringify({ok:true,result:process.argv.includes('run-current') ? {run:null} : {message:{id:'notice'}}}))`)
+  writeNodeBin(bindir, 'orca', `
+    const fs = require('node:fs')
+    const state = JSON.parse(fs.readFileSync(process.env.FAKE_STATE, 'utf8'))
+    const command = process.argv[3]
+    const result = command === 'run-current' ? {run:null}
+      : command === 'run-show' ? {run:{id:'run_decision',coordinator_handle:'term_coordinator'}}
+      : command === 'inbox' ? {messages:state.orcaMessages || []}
+      : command === 'worker-list' ? {workers:state.orcaWorkers || [],scope:{source:'all'},page:{}}
+      : {message:{id:'notice'}}
+    console.log(JSON.stringify({ok:true,result}))
+  `)
 })
 after(() => rmSync(bindir, { recursive: true, force: true }))
 
@@ -89,9 +100,9 @@ function gate(c: Ctx, state: Json, threads: number | string, extra: string[] = [
   return spawnDone([process.execPath, GATE_RUNNER, '--repo', c.tmp, '--threads-cmd', `echo ${threads}`, ...extra, '1'], { env: c.env })
 }
 
-function queue(c: Ctx, state: Json, threads: number | string): Promise<Done> {
+function queue(c: Ctx, state: Json, threads: number | string, extra: string[] = []): Promise<Done> {
   c.writeState(state)
-  return spawnDone([process.execPath, QUEUE_RUNNER, '--repo', c.tmp, '--threads-cmd', `echo ${threads}`, '--no-sweep', '--stop-on-hold', '1'], { env: c.env })
+  return spawnDone([process.execPath, QUEUE_RUNNER, '--repo', c.tmp, '--threads-cmd', `echo ${threads}`, '--no-sweep', '--stop-on-hold', ...extra, '1'], { env: c.env })
 }
 
 function both(r: Done): string {
@@ -363,6 +374,82 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
       assert.equal(r.code, reason ? 1 : 0, both(r))
       if (reason) assert.match(gateReason(r), reason)
     }
+  })
+
+  test('코디네이터가 답한 지적만 통과시키고 머지 기록에 남긴다', async (t) => {
+    const c = setup(t)
+    writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: { trusted_bots: [BOT_SETTING] } } }))
+    const run = 'run_decision'
+    const question = 'msg_question'
+    const finding = 'PRRT_declined'
+    const worker = 'dispatch:ctx_worker'
+    const url = String(pr().url)
+    const original = {
+      id: question, thread_id: question, run_id: run, sequence: 10, type: 'question', from_handle: worker, to_handle: `run:${run}`,
+      body: `결정: ${url} 봇 지적 ${finding} 처리\n배경: 봇이 두 가지를 제안했다\n선택지:\n- 반영: 고친다\n- 반영하지 않음: 지금 동작을 유지한다\n권장: 반영하지 않음. 입력 조건으로 막힌다`,
+    }
+    const reply = { id: 'msg_answer', thread_id: question, run_id: run, sequence: 11, type: 'status', from_handle: `run:${run}`, to_handle: worker, body: '반영하지 않음' }
+    const old = 'b'.repeat(40)
+    const parent = { id: 'PRR_empty', author: BOT, body: '', submittedAt: REVIEWED_AT,
+      state: 'COMMENTED', commit: { oid: old }, comments: { totalCount: 1 } }
+    const thread = (id: string, commit: string, resolved = true, author = BOT) => ({
+      id, isResolved: resolved, comments: { nodes: [{ id: `PRRC_${id}`, author, createdAt: REVIEWED_AT, body: '![P2 Badge]', originalCommit: { oid: commit },
+        ...(id === finding ? { pullRequestReview: { id: parent.id } } : {}),
+      }] },
+    })
+    const state = (orcaMessages: Json[], extraThreads: ReturnType<typeof thread>[] = [], declined = thread(finding, old)) => ({
+      '1': pr({ bot_review: { comments: [receipt(old)], reviews: [parent], reviewThreads: [declined, ...extraThreads], commits: [old, HEAD] } }),
+      orcaMessages,
+    })
+    const args = ['--declined-bot', `1:${finding}:${run}:${question}`]
+    const audit = `BOT-FINDING-DECLINED 1 ${finding} ${run} ${question} ${reply.id}`
+    const valid = [original, reply]
+    const without = await gate(c, state(valid), 0)
+    assert.equal(without.code, 1, both(without))
+
+    for (const messages of [[], [reply], [original], [original, { ...reply, from_handle: 'term_worker' }],
+      [original, { ...reply, to_handle: 'dispatch:ctx_someone' }],
+      [original, { ...reply, thread_id: 'msg_other' }],
+      [{ ...original, body: original.body.replace('/pull/1', '/pull/2') }, reply],
+      [{ ...original, body: original.body.replace(finding, 'PRRT_other') }, reply],
+      [...valid, { ...reply, id: 'msg_new', sequence: 12, body: '반영' }]]) {
+      assert.equal(declinedAnswer(messages, 'term_coordinator', url, { finding, run, question }), null)
+    }
+    const missingReply = await gate(c, state([original]), 0, args)
+    assert.equal(missingReply.code, 1, both(missingReply))
+    assert.match(gateReason(missingReply), /코디네이터 회신을 확인하지 못했다/)
+    assert.ok(!missingReply.stdout.includes(audit))
+    const workerRun = await gate(c, { ...state(valid), orcaWorkers: [{ agentTerminalHandle: 'term_coordinator', dispatchId: 'ctx_other' }] }, 0, args)
+    assert.equal(workerRun.code, 1, both(workerRun))
+    assert.match(gateReason(workerRun), /코디네이터가 worker 다/)
+
+    for (const row of [thread(finding, old, false), thread(finding, old, true, { __typename: 'User', login: BOT.login })]) {
+      const bad = await gate(c, state(valid, [], row), 0, args)
+      assert.equal(bad.code, 1, both(bad))
+      assert.match(gateReason(bad), /봇 지적을 확인할 수 없다/)
+    }
+    for (const oid of [old, HEAD]) {
+      const r = await gate(c, state(valid, [thread('PRRT_other', oid)]), 0, args)
+      assert.equal(r.code, 1, both(r))
+      assert.match(gateReason(r), /P1·P2 지적을 남겼다/)
+      assert.ok(r.stdout.includes(audit))
+    }
+    const passed = await gate(c, state(valid), 0, args)
+    assert.equal(passed.code, 0, both(passed))
+    assert.ok(passed.stdout.includes(audit))
+    const commentId = `PRRC_${finding}`
+    const fromTerminal = [ { ...original, body: original.body.replace(finding, commentId) }, { ...reply, from_handle: 'term_coordinator' } ]
+    const byComment = await gate(c, state(fromTerminal), 0, ['--declined-bot', `1:${commentId}:${run}:${question}`])
+    assert.equal(byComment.code, 0, both(byComment))
+    assert.match(byComment.stdout, /BOT-FINDING-DECLINED 1 PRRC_PRRT_declined/)
+    const stopped = await queue(c, state([original]), 0, args)
+    assert.match(stopped.stdout, /코디네이터 회신을 확인하지 못했다/)
+    assert.doesNotMatch(stopped.stdout, /MERGED/)
+    const merged = await queue(c, state(valid), 0, args)
+    assert.equal(merged.code, 0, both(merged))
+    assert.ok(merged.stdout.includes(audit), both(merged))
+    const log = readFileSync(join(c.tmp, '.orch', 'queue', 'merge-1.log'), 'utf8')
+    assert.ok(log.includes(`${HEAD} ${audit}`))
   })
 
   // PR 619 리뷰: 둘 중 하나면 통과라 리뷰 체크가 success 면 봇 조회가 실패해도 막지 않는다

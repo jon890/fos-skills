@@ -8,23 +8,28 @@
 
 import { autoMergeConfig, prHold, watchedDirs } from '../core/auto-merge.ts'
 import { currentChecks } from '../core/checks.ts'
+import { isUserDecision } from '../core/decisions.ts'
 import { integrationRules } from '../core/integration-evidence.ts'
 import { isObject } from '../core/json.ts'
 import { acceptedCandidates, judgeReadiness } from '../core/merge-readiness.ts'
-import type { Fact, FactName, Facts, Reason, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from '../core/merge-readiness.ts'
+import type { DeclinedBotDecision, Fact, FactName, Facts, Reason, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from '../core/merge-readiness.ts'
+import { payloadOf, recipientOf, senderOf, threadOf } from '../core/message-fields.ts'
+import { dispatchOf } from '../core/questions.ts'
 import { readBoard } from './board.ts'
 import { boardPath } from './board-file.ts'
 import { loadConfig } from './config.ts'
 import { acceptsVerifiedCommit } from './feature-evidence.ts'
 import { checkSnapshot, gh, ghJson, ghRepoVisibility } from './gh.ts'
 import { git as repoGit, mainCheckout } from './git.ts'
+import { orcaJson } from './orca.ts'
 import { oneLine } from './output.ts'
 import { commentRows, findingsText, mask, readPrivateWords, redactLine, repoVisibility, textFindings } from './private-words.ts'
 import { NO_LIMIT_MS, run, runAsync } from './proc.ts'
 import type { RunResult } from './proc.ts'
 import { addedPaths } from './reservations.ts'
-import { judgeTrustedBotReviews, loadBotReviewSnapshot } from './review-bot.ts'
+import { declinedFindingIds, judgeTrustedBotReviews, loadBotReviewSnapshot } from './review-bot.ts'
 import { specReadError, specTargets } from './spec-targets.ts'
+import { APPROVAL_STATES, lookupWorkerTerminals } from './worker-terminal.ts'
 
 export type { ConditionKind, Reason, ReasonKind, ReadinessAsk, ReadinessSnapshot } from '../core/merge-readiness.ts'
 export { blocksMerge, blocksReady } from '../core/merge-readiness.ts'
@@ -71,6 +76,52 @@ const fail = (error: string, wait?: string): { ok: false; error: string; wait?: 
 const nap = (read: ReadOptions, seconds: number): Promise<void> => (read.nap ?? ((s: number) => new Promise((resolve) => setTimeout(resolve, s * 1000))))(seconds)
 const chomp = (text: string): string => text.replace(/\n+$/, '')
 const git = (...args: string[]): RunResult => run(['git', ...args], { timeoutMs: NO_LIMIT_MS })
+
+// 질문과 같은 Run, 스레드, 받는 쪽의 가장 최근 회신을 본다.
+export function declinedAnswer(records: Record<string, unknown>[], coordinator: string, url: string, decision: DeclinedBotDecision): string | null {
+  const run = `run:${decision.run}`
+  const question = records.find((row) => row.id === decision.question)
+  if (!question || question.type !== 'question' || question.run_id !== decision.run ||
+    recipientOf(question) !== run || (threadOf(question) && threadOf(question) !== decision.question) || !isUserDecision(question)) return null
+  const text = String(payloadOf(question).question || question.body || '').trim().split(/\r?\n/)
+  if (text[0] !== `결정: ${url} 봇 지적 ${decision.finding} 처리` ||
+    !text.some((line) => /^- 반영하지 않음:\s*\S/.test(line))) return null
+  const sender = senderOf(question)
+  const dispatch = dispatchOf(question)
+  if (!sender || sender === run || sender === coordinator || typeof question.sequence !== 'number') return null
+  const after = question.sequence
+  const answer = records.filter((row) => {
+    const from = senderOf(row)
+    const to = recipientOf(row)
+    return row.run_id === decision.run && row.type === 'status' && threadOf(row) === decision.question &&
+      (from === run || from === coordinator) && (to === sender || (dispatch && to === `dispatch:${dispatch}`)) &&
+      typeof row.sequence === 'number' && row.sequence > after
+  }).sort((a, b) => Number(b.sequence) - Number(a.sequence))[0]
+  return typeof answer?.id === 'string' && /^msg_[a-zA-Z0-9]+$/.test(answer.id) &&
+    typeof answer.body === 'string' && answer.body.trim() === '반영하지 않음' ? answer.id : null
+}
+
+function readDecisionRun(id: string): { coordinator: string; messages: Record<string, unknown>[] } | null {
+  const run = orcaJson<{ run?: { id?: unknown; coordinator_handle?: unknown } }>(['orchestration', 'run-show', '--id', id, '--full'])
+  const coordinator = run.ok && run.data?.run?.id === id ? run.data.run.coordinator_handle : null
+  if (typeof coordinator !== 'string' || !coordinator) return null
+  const inbox = orcaJson<{ messages?: unknown }>(['orchestration', 'inbox', '--run', id, '--limit', '200', '--full'])
+  if (!inbox.ok || !Array.isArray(inbox.data?.messages) || !inbox.data.messages.every(isObject)) return null
+  return { coordinator, messages: inbox.data.messages }
+}
+
+// 회신과 그 발신자 조합을 한 실행에서만 기억한다. 머지 직전에는 질문과 최신 회신을 다시 읽는다.
+const verifiedDecisionAnswers = new Set<string>()
+async function coordinatorProblem(run: string, coordinator: string, answer: string): Promise<string | null> {
+  const key = JSON.stringify([run, coordinator, answer])
+  if (verifiedDecisionAnswers.has(key)) return null
+  // 해제된 worker 의 기록까지 읽어서 일반 승인 조회보다 오래 걸릴 수 있다.
+  const workers = await lookupWorkerTerminals([coordinator], { states: APPROVAL_STATES, deadline: Date.now() + 90_000 })
+  if (!workers.ok) return '코디네이터의 worker 기록을 확인하지 못했다'
+  if (workers.found.has(coordinator)) return '회신을 보낸 Run 의 코디네이터가 worker 다'
+  verifiedDecisionAnswers.add(key)
+  return null
+}
 
 // 보드가 없으면 빈 목록이다. 그 밖의 읽기 실패는 보류가 없는 것으로 판단하지 않는다
 export function readReadinessBoard(repo: string): Fact<Facts['boardItems']> {
@@ -180,13 +231,31 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     return { ok: true, value: got.data.statusCheckRollup, head: typeof got.data.headRefOid === 'string' ? got.data.headRefOid : '' }
   },
   // 조회 실패는 ok: false, 봇이 남긴 거절은 rejected 값이다
-  receipts(c) {
+  async receipts(c) {
     const bots = c.policy.review?.trustedBots ?? []
+    const decisions = c.ask.declinedBot ?? []
+    if (decisions.length > 0 && bots.length === 0) return fail('반영하지 않은 봇 지적을 확인하려면 믿는 리뷰 봇 설정이 필요하다')
     const target = { host: c.target.host, slug: c.target.slug, number: String(c.target.number) }
-    const snapshot = loadBotReviewSnapshot(c.target.repo, target, c.target.head)
+    const snapshot = loadBotReviewSnapshot(c.target.repo, target, c.target.head, decisions.length > 0)
     if (!snapshot.ok) return fail(snapshot.wait, snapshot.wait)
-    const judged = judgeTrustedBotReviews(c.target.head, snapshot.data, bots)
-    return { ok: true, value: judged.ok ? { receipts: judged.receipts } : { rejected: judged.wait } }
+    const notes: string[] = []
+    const { allowed, missing } = declinedFindingIds(snapshot.data, bots, decisions.map((decision) => decision.finding))
+    if (missing.length > 0) return fail(`이 PR 에서 반영하지 않기로 한 봇 지적을 확인할 수 없다: ${missing.join(', ')}`)
+    const runs = new Map<string, ReturnType<typeof readDecisionRun>>()
+    for (const decision of decisions) {
+      if (!runs.has(decision.run)) runs.set(decision.run, readDecisionRun(decision.run))
+      const run = runs.get(decision.run)
+      if (!run) return fail(`결정 ${decision.question} 의 Orca Run 기록이나 코디네이터를 확인하지 못했다`)
+      const url = `https://${target.host}/${target.slug}/pull/${target.number}`
+      const answer = declinedAnswer(run.messages, run.coordinator, url, decision)
+      if (!answer) return fail(`결정 ${decision.question} 에서 지적 ${decision.finding} 을 반영하지 않는다는 코디네이터 회신을 확인하지 못했다`)
+      const problem = await coordinatorProblem(decision.run, run.coordinator, answer)
+      if (problem) return fail(`결정 ${decision.question}: ${problem}`)
+      notes.push(`BOT-FINDING-DECLINED ${target.number} ${decision.finding} ${decision.run} ${decision.question} ${answer}`)
+    }
+    const judged = judgeTrustedBotReviews(c.target.head, snapshot.data, bots, allowed)
+    const value = judged.ok ? { receipts: judged.receipts } : { rejected: judged.wait }
+    return { ok: true, value: notes.length > 0 ? { ...value, notes } : value }
   },
   body(c) {
     const got = ghJson<{ body: unknown; headRefOid: unknown }>(['pr', 'view', String(c.target.number), '--json', 'body,headRefOid', '--jq', '.'], { cwd: c.read.ghRepo ?? c.target.repo, cache: false })

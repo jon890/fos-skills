@@ -107,7 +107,8 @@ export function readOptions(stepContext: StepContext, state: StepState): ReadOpt
 // 머지 전 조건을 묻는다. 어느 값을 읽다 HEAD 가 바뀌었든 head 이유는 머지 큐가 다시 시도하는 HeadChanged 로 던진다
 export async function askReadiness(stepContext: StepContext, state: StepState, ask: Omit<ReadinessAsk, 'scope'>) {
   const n = state.p.n
-  const readiness = await checkReadiness(readinessTarget(state), { scope: 'full', ...ask }, readOptions(stepContext, state))
+  const declinedBot = state.o.declinedBot.filter((decision) => decision.pr === n)
+  const readiness = await checkReadiness(readinessTarget(state), { scope: 'full', declinedBot, ...ask }, readOptions(stepContext, state))
   const head = readiness.reasons.find((r) => r.kind === 'head')
   if (head) throw new HeadChanged(`${n} ${head.text}`)
   return readiness

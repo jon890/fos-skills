@@ -7,6 +7,9 @@ import type { Options, StepContext } from './model.ts'
 import { Usage } from './model.ts'
 import { isDigits, splitNames } from './runtime.ts'
 
+export const DECLINED_BOT_OPTION = '--declined-bot'
+const DECLINED_BOT_VALUE = /^([1-9][0-9]*):([A-Za-z0-9_+=/-]+):(run_[A-Za-z0-9]+):(msg_[A-Za-z0-9]+)$/
+
 // 머리 주석이 사용법을 소유한다. 사용법 오류에 메시지가 없으면(인자 없음, -h) 그것을 찍는다
 export function usageText(stepContext: StepContext): string {
   const lines: string[] = []
@@ -26,6 +29,7 @@ export function parseArgs(argv: string[], command: 'merge' | 'gate' = 'merge'): 
     reviewTimeout: '20',
     required: [],
     allowFail: [],
+    declinedBot: [],
     upToDate: false,
     upToDateWhen: 'always',
     sharedPaths: '',
@@ -68,7 +72,7 @@ export function parseArgs(argv: string[], command: 'merge' | 'gate' = 'merge'): 
       i++
       continue
     }
-    if (QUEUE_VALUE_OPTIONS.includes(arg)) {
+    if (arg === DECLINED_BOT_OPTION || QUEUE_VALUE_OPTIONS.includes(arg)) {
       const value = i + 1 < argv.length ? argv[i + 1] : ''
       if (!value) throw new Usage(`${arg} 에 값이 없다`)
       i += 2
@@ -82,6 +86,12 @@ export function parseArgs(argv: string[], command: 'merge' | 'gate' = 'merge'): 
       else if (arg === '--required-check') o.required.push(value)
       else if (arg === '--allow-fail') o.allowFail.push(...splitNames(value))
       else if (arg === '--allow-fail-check') o.allowFail.push(value)
+      else if (arg === DECLINED_BOT_OPTION) {
+        const matched = DECLINED_BOT_VALUE.exec(value)
+        if (!matched) throw new Usage(`${DECLINED_BOT_OPTION} 은 PR번호:지적ID:RunID:질문ID 형식이다`)
+        const [, pr, finding, run, question] = matched
+        o.declinedBot.push({ pr, finding, run, question })
+      }
       else if (arg === '--up-to-date-when') o.upToDateWhen = value
       else if (arg === '--shared-paths') o.sharedPaths = value
       else if (arg === '--shared-group') o.sharedGroups.push(value)
@@ -154,6 +164,13 @@ export function validate(o: Options): Options {
     if (!isDigits(item.split(':')[0])) throw new Usage(`PR 번호가 아니다: ${item}`)
   }
   const queued = o.items.map((item) => item.split(':')[0])
+  const findings = new Set<string>()
+  for (const { pr, finding } of o.declinedBot) {
+    if (!queued.includes(pr)) throw new Usage(`${DECLINED_BOT_OPTION} 의 ${pr} 은 큐에 없는 PR 이다`)
+    const key = `${pr}:${finding}`
+    if (findings.has(key)) throw new Usage(`${DECLINED_BOT_OPTION} 에 ${key} 이 겹친다`)
+    findings.add(key)
+  }
   for (const n of o.lastOfTask) {
     if (!queued.includes(n)) throw new Usage(`--last-of-task ${n} 는 큐에 없는 PR 이다`)
   }

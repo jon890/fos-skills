@@ -117,6 +117,14 @@ function hook(tmp: string, event: string, body = 'process.exit(0)\n'): void {
   writeFileSync(join(tmp, '.orch', 'hooks', `${event}.ts`), body)
 }
 
+test('미반영 지적 옵션의 값을 PR 인자로 읽지 않고 머지 큐에 넘긴다', { skip: !HAS_BASH }, async (t) => {
+  const c = setup(t)
+  const value = '1:PRRT_finding:run_decision:msg_question'
+  const result = await c.wrap(['--no-finish', '--no-sweep', '1', '--declined-bot', value])
+  assert.equal(result.code, 0, both(result))
+  assert.deepEqual(await c.lines('queue '), [`queue --no-sweep 1 --declined-bot ${value}`])
+})
+
 test('큐 시작 거절은 새 마무리만 끝내고 이미 돌던 마무리는 남긴다', { skip: !HAS_BASH }, async (t) => {
   const c = setup(t)
   const first = await c.wrap(['--no-sweep', '1'], { FAKE_FINISH_SLEEP: '300' })

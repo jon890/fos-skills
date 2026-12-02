@@ -21,6 +21,7 @@
 //      PR 본문의 기능 완료 근거 블록은 보지 않는다. 충돌(mergeable 이 CONFLICTING)이면 큐에서 뺀다.
 //      mergeable 이 UNKNOWN 이면 몇 번 다시 묻는다. 체크 대기를 넘지 못해도(실패, 시간 초과) 이 조건을 모두 보고, 걸린 이유를
 //      `; ` 로 이어 STOP 줄 하나와 worker 에게 보내는 이유 하나에 낸다. 판정은 steps/gate.ts 의 gateReasons 이고 `orch queue gate`(gate.ts)가 같은 함수를 쓴다.
+//      --declined-bot PR번호:지적ID:RunID:질문ID 는 코디네이터가 반영하지 않기로 답한 지적 하나를 지정한다.
 //      이 조건은 겹침 판정, 합친 사본 검사, before-merge 보다 먼저 본다
 //      --allow-fail 로 준 체크의 실패는 세지 않고 경고 줄만 찍는다
 //   3-1. --stop-on-overlap 이나 hooks/verify-merged.ts 가 있으면, PR 이 바꾼 파일과 PR 이 갈라진 뒤 base 에서 바뀐 파일이
