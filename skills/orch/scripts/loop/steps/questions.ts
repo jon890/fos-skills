@@ -4,6 +4,8 @@
 //     새 질문(QUESTION)은 루프가 별도 메시지로 보내지 않는다. Orca 가 원래 question 메시지로 코디네이터를 깨운다
 //     틱의 worker 목록과 완료 보고를 먼저 읽는다. 끝난 dispatch 의 질문은 답변 메일함 조회와 재알림에서 뺀다.
 //     닫힌 질문(lib/questions.ts 의 「닫힌 질문」)의 REMINDER 는 내지 않고, 처음 닫힌 것으로 판정한 틱에 `REMINDER-SKIP <id>: <근거>` 를 로그에 한 번 쓴다
+//     한도 기록이 살아 있는 dispatch 의 Orca 멈춤 경보(lib/questions.ts 의 「한도에 걸린 dispatch」)는 질문에서 빠지고,
+//     루프 프로세스마다 경보 하나에 `LIMIT-SKIP <id> dispatch=<id> until=<시각 또는 limit-clear>` 를 로그에 한 번 쓴다
 //     미답변 질문을 보낸 worker(waiting)와 닫히지 않은 미답변 질문(pending)을 뒤 단계에 넘긴다. 질문을 읽지 못한 Run 은 waiting 이 null 이고 pending 이 없다.
 
 import { join } from 'node:path'
@@ -20,6 +22,9 @@ import { log, oneLine, rowsOf } from './shared.ts'
 import type { Waiting } from './shared.ts'
 
 export const REMIND_AFTER_SEC = 600
+
+// 같은 경보를 틱마다 다시 적지 않는다
+const limitSkipLogged = new Set<string>()
 
 // 느린 틱(orch-loop.ts 머리 주석의 「느린 단계」)은 질문 확인을 돌지 않는다. 보드 동기화가 쓸 완료 보고만 Run 마다 읽는다. 읽지 못한 Run 은 빈 목록이다
 export function loadCompletions(ctx: StepContext): void {
@@ -81,6 +86,11 @@ export async function checkQuestions(ctx: StepContext, state: StepState): Promis
       }
       const polled = poll(run, join(pathOf('state', ctx.repo), 'questions-seen.json'), Date.now() / 1000, REMIND_AFTER_SEC, ctx.repo, { rows, done, tasks })
       notices = polled.notices
+      for (const skipped of polled.limited) {
+        if (limitSkipLogged.has(skipped.id)) continue
+        limitSkipLogged.add(skipped.id)
+        log(`LIMIT-SKIP ${skipped.id} dispatch=${skipped.dispatch} until=${skipped.until === null ? 'limit-clear' : new Date(skipped.until).toISOString()}`)
+      }
       pendingDecisions.set(run, polled.pending)
       waiting.set(run, askers(polled.pending))
       report('questions', null, { run })

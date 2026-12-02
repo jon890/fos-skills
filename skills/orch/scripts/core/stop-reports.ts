@@ -12,6 +12,9 @@
 //     quiet  stopReason 이 finished 인 멈춤 보고. 대기와 요약 도구가 기본으로 깨어남과 질문에서 뺀다. worker 가 정말 멈췄는지는 이것만으로
 //            알 수 없고, 상주 루프의 멈춤 확인(화면)과 질문 재알림이 맡는다
 //     stopped  그 밖의 멈춤 보고(errored, needs-input, exited). 실제로 멈춘 worker 라 그대로 escalation 으로 둔다
+//
+// 사용 한도 경보(실측 2026-12-01): subject 「Worker hit its usage limit」, stopReason errored 이고 payload 에
+//     failureKind "usageLimitReached" 와 resetsAt(ISO 8601 UTC, 한도가 풀리는 시각)이 더 붙는다.
 
 export type Message = Record<string, unknown>
 
@@ -59,4 +62,15 @@ export function isQuietStop(m: Message): boolean {
 export function stopDispatch(m: Message): string {
   const dispatch = payloadOf(m).dispatchId
   return typeof dispatch === 'string' ? dispatch : ''
+}
+
+export const USAGE_LIMIT_KIND = 'usageLimitReached'
+
+// 사용 한도 경보가 알린 한도 해제 epoch 밀리초. 한도 경보가 아니거나 시각을 읽지 못하면 null
+export function limitResetsAt(m: Message): number | null {
+  if (stopReason(m) === null) return null
+  const payload = payloadOf(m)
+  if (payload.failureKind !== USAGE_LIMIT_KIND || typeof payload.resetsAt !== 'string') return null
+  const at = Date.parse(payload.resetsAt)
+  return Number.isFinite(at) ? at : null
 }

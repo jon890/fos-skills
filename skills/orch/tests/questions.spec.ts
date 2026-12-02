@@ -9,6 +9,7 @@ import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, mock, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { ageSeconds, dismissQuestion, poll, readDismissed, REPLY_LIMIT, snapshot, unanswered } from '../scripts/lib/questions.ts'
+import { clearLimitCheck, recordWorkerLimited } from '../scripts/lib/worker-limited.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/wait/watch-questions.ts', import.meta.url))
 
@@ -259,7 +260,7 @@ describe('snapshot', () => {
   test('Run 을 모르면 run-current 를 읽고, 읽기 전용 조회만 부른다', () => {
     const q = message('q', 'question', { read: 1 })
     fake({ current: 'r', all: { messages: [q] }, peek: { messages: [q] } })
-    assert.deepEqual(snapshot(), { run: 'r', pending: [q] })
+    assert.deepEqual(snapshot(), { run: 'r', pending: [q], limited: [] })
     assert.deepEqual(calls(), [
       ['run-current'],
       ['check', '--run', 'r', '--all', '--types', 'question,escalation'],
@@ -288,6 +289,45 @@ describe('snapshot', () => {
     assert.deepEqual(snapshot('r').pending.map((m) => m.id), ['msg_stop_b', 'msg_rest_b', 'msg_rest_lost'])
   })
 
+  // 실측(2026-12-01) Orca 사용 한도 경보의 payload 키. 판정은 failureKind 와 resetsAt 만 본다
+  const limitAlert = (id: string, dispatch: string, resetsAt = '2026-12-01T14:00:00.000Z') => message(id, 'escalation', {
+    subject: 'Worker hit its usage limit',
+    from_handle: 'term_w',
+    payload: JSON.stringify({ taskId: 't', dispatchId: dispatch, handle: 'term_w', stopReason: 'errored', agent: 'claude', turnOutcome: 'failure', failureKind: 'usageLimitReached', error: 'Claude hit its usage limit.', resetsAt }),
+  })
+  const erroredStop = (id: string, dispatch: string) => message(id, 'escalation', {
+    subject: 'Worker stopped on an error without reporting',
+    from_handle: 'term_w',
+    payload: JSON.stringify({ taskId: 't', dispatchId: dispatch, handle: 'term_w', stopReason: 'errored' }),
+  })
+  const before = Date.parse('2026-12-01T13:00:00Z')
+
+  test('orch 가 한도로 기록한 dispatch 의 Orca 경보는 resetsAt 전까지 질문이 아니다', () => {
+    recordWorkerLimited(before - 60_000, { run: 'r', provider: 'claude', dispatch: 'd' })
+    const alerts = [limitAlert('msg_rest_a', 'd'), erroredStop('msg_rest_b', 'd'), limitAlert('msg_rest_other', 'd2')]
+    const asked = message('q_d', 'question')
+    fake({ all: { messages: [...alerts, asked] }, peek: { messages: [] } })
+    const got = snapshot('r', { now: before })
+    assert.deepEqual(got.pending.map((m) => m.id), ['msg_rest_other', 'q_d'])
+    assert.deepEqual(got.limited, [
+      { id: 'msg_rest_a', dispatch: 'd', until: Date.parse('2026-12-01T14:00:00.000Z') },
+      { id: 'msg_rest_b', dispatch: 'd', until: Date.parse('2026-12-01T14:00:00.000Z') },
+    ])
+    // 한도가 풀리는 시각이 지나면 다시 센다
+    assert.deepEqual(snapshot('r', { now: Date.parse('2026-12-01T14:00:00Z') }).pending.map((m) => m.id), ['msg_rest_a', 'msg_rest_b', 'msg_rest_other', 'q_d'])
+  })
+
+  test('resetsAt 을 모르는 한도 dispatch 는 limit-clear 전까지 빼고, 기록이 없으면 지금처럼 센다', () => {
+    const alert = erroredStop('msg_rest_b', 'd')
+    fake({ all: { messages: [alert] }, peek: { messages: [] } })
+    assert.deepEqual(snapshot('r', { now: before }).pending.map((m) => m.id), ['msg_rest_b'])
+    recordWorkerLimited(before, { run: 'r', provider: 'claude', dispatch: 'd' })
+    assert.deepEqual(snapshot('r', { now: before + 1 }), { run: 'r', pending: [], limited: [{ id: 'msg_rest_b', dispatch: 'd', until: null }] })
+    assert.deepEqual(snapshot('other', { now: before + 1 }).limited, [])
+    clearLimitCheck('r', 'claude')
+    assert.deepEqual(snapshot('r', { now: before + 1 }).pending.map((m) => m.id), ['msg_rest_b'])
+  })
+
   test('질문 기록이 목록이 아니면 빈 성공이 아니라 오류다', () => {
     for (const all of [{}, { messages: null }, { messages: [null] }]) {
       fake({ all })
@@ -299,7 +339,7 @@ describe('snapshot', () => {
     const q = message('q', 'question', { read: 1 })
     const old = message('old')
     fake({ all: { messages: [q] }, peek: { messages: [old] }, inbox: { 'dispatch:d': [answer()] } })
-    assert.deepEqual(snapshot('r'), { run: 'r', pending: [old] })
+    assert.deepEqual(snapshot('r'), { run: 'r', pending: [old], limited: [] })
     assert.equal(calls().length, 3)
   })
 
@@ -309,7 +349,7 @@ describe('snapshot', () => {
     fake({ all: { messages: [message()] }, inbox: { 'dispatch:d': rows } })
     assert.throws(() => snapshot('r'), /답변 기록 한도/)
     fake({ all: { messages: [message()] }, inbox: { 'dispatch:d': [{ ...unrelated, id: 'answer', from_handle: 'run:r', to_handle: 'dispatch:d' }, ...rows.slice(1)] } })
-    assert.deepEqual(snapshot('r'), { run: 'r', pending: [] })
+    assert.deepEqual(snapshot('r'), { run: 'r', pending: [], limited: [] })
   })
 
   test('터미널에서 보낸 질문은 그 dispatch 의 inbox 에서도 답을 찾는다', () => {

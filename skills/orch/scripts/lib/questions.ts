@@ -11,6 +11,10 @@
 // 조회 범위: Orca 는 check 의 기록과 --peek 을 100건까지 낸다. 그 한도에 닿으면 stderr 에 조회 범위를 알린다.
 // 그 Run 에서는 조회마다 나오는 안내라 stdout 으로 내지 않는다(watch-questions 가 Monitor 를 깨우지 않게).
 // Orca 가 worker 대신 보낸 턴만 끝낸 멈춤 보고(lib/stop-reports.ts 의 quiet)는 escalation 이어도 질문으로 세지 않는다.
+// 한도에 걸린 dispatch: orch 가 한도로 기록한 dispatch(lib/worker-limited.ts 의 limitedDispatches)의 Orca 멈춤 보고도 질문으로 세지 않는다.
+//     기록은 limit-clear 나 24시간 만료로 풀린다. 그 dispatch 의 사용 한도 경보가 알린 resetsAt 가운데 가장 늦은 시각이 지나도 다시 센다.
+//     경보에 답하면 답이 worker 를 깨우고, 한도에 다시 걸린 worker 가 새 경보를 내 같은 답이 되풀이됐다(2026-12-01, 한 dispatch 에서 23건).
+//     뺀 경보는 snapshot 의 limited 로 내고, 상주 루프가 로그에 LIMIT-SKIP 으로 한 번 남긴다.
 // 답 판정: 질문의 스레드에 worker 쪽으로 간 메시지(받는 쪽이 있고 Run 이 아닌 것)가 있으면 답한 것이다(ADR-015).
 // 아래 「닫은 질문」 에 적힌 질문도 미답변에서 뺀다.
 // 보낸 쪽이 Run 인지 코디네이터 터미널인지는 보지 않는다. Orca 터미널에서는 `--from run:<run>` 이 거부돼 답의 보낸 쪽이 term_* 다.
@@ -27,6 +31,8 @@
 
 import { objectOr } from '../core/json.ts'
 import { isQuestionCandidate, unanswered, ageSeconds, brief, dispatchOf, EXPIRED_MARK, isExpired } from '../core/questions.ts'
+import { limitResetsAt, stopDispatch, stopReason } from '../core/stop-reports.ts'
+import { limitedDispatches } from './worker-limited.ts'
 import type { Message, Notice } from '../core/questions.ts'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
@@ -85,9 +91,38 @@ function readTaskStates(run: string, cache?: Map<string, TaskStates | null>): Ta
 
 // run 이 없으면 run-current 의 Run 이다. { run, pending } 을 낸다.
 // 읽기 전용 훅은 refreshClosed: false 로 닫힌 질문 캐시의 조회 시각을 그대로 둔다.
-export type QuestionLookup = { rows?: ReturnType<typeof workerRows>; done?: Message[]; tasks?: Map<string, TaskStates | null>; refreshClosed?: boolean }
+// now 는 epoch 밀리초다. 없으면 지금이다.
+export type QuestionLookup = { rows?: ReturnType<typeof workerRows>; done?: Message[]; tasks?: Map<string, TaskStates | null>; refreshClosed?: boolean; now?: number }
 
-export function snapshot(run?: string | null, lookup: QuestionLookup = {}): { run: string; pending: Message[] } {
+// 머리 주석의 「한도에 걸린 dispatch」 로 뺀 경보. until 은 한도가 풀리는 epoch 밀리초이고, 모르면 null(limit-clear 전까지)이다
+export type LimitedAlert = { id: string; dispatch: string; until: number | null }
+
+// 한도 기록을 읽지 못하면 경보를 빼지 않는다. 질문을 잃는 것보다 되풀이 알림이 낫다
+function limitedAlerts(run: string, messages: Message[], now: number): (m: Message) => LimitedAlert | null {
+  let limited: Set<string>
+  try {
+    limited = limitedDispatches(run, now)
+  } catch (e) {
+    process.stderr.write(`한도 기록을 읽지 못해 한도 경보를 질문으로 센다: ${String((e as Error)?.message ?? e).replace(/\s+/g, ' ')}\n`)
+    return () => null
+  }
+  if (limited.size === 0) return () => null
+  const resets = new Map<string, number>()
+  for (const m of messages) {
+    const at = limitResetsAt(m)
+    const dispatch = stopDispatch(m)
+    if (at !== null && dispatch) resets.set(dispatch, Math.max(resets.get(dispatch) ?? at, at))
+  }
+  return (m) => {
+    if (stopReason(m) === null) return null
+    const dispatch = stopDispatch(m) || dispatchOf(m)
+    if (!dispatch || !limited.has(dispatch)) return null
+    const until = resets.get(dispatch) ?? null
+    return until !== null && now >= until ? null : { id: String(m.id), dispatch, until }
+  }
+}
+
+export function snapshot(run?: string | null, lookup: QuestionLookup = {}): { run: string; pending: Message[]; limited: LimitedAlert[] } {
   if (!run) {
     const current = (orca(['run-current']).run ?? {}) as Record<string, unknown>
     run = typeof current.id === 'string' ? current.id : ''
@@ -109,7 +144,14 @@ export function snapshot(run?: string | null, lookup: QuestionLookup = {}): { ru
   for (const message of lookup.done ?? []) {
     if (message.type === 'worker_done' && (message.run_id ?? message.runId) === run && dispatchOf(message)) ended.add(String(dispatchOf(message)))
   }
+  const limitedOf = limitedAlerts(run, [...history, ...unread], lookup.now ?? Date.now())
+  const limited = new Map<string, LimitedAlert>()
   for (const m of [...history, ...unread]) {
+    const skipped = m.run_id === run && recipientOf(m) === `run:${run}` ? limitedOf(m) : null
+    if (skipped) {
+      limited.set(skipped.id, skipped)
+      continue
+    }
     // 턴만 끝낸 멈춤 보고(lib/stop-reports.ts 의 quiet)는 답할 질문이 아니다. 답이 없어 600초마다 재알림되던 소음이었다
     if (m.id && !Object.hasOwn(dismissed, String(m.id)) && m.run_id === run && isQuestionCandidate(m) && recipientOf(m) === `run:${run}` &&
       !ended.has(String(dispatchOf(m))) && !sharedClosedReason(run, String(m.id), refreshClosed)) candidates.set(m.id, m)
@@ -144,7 +186,7 @@ export function snapshot(run?: string | null, lookup: QuestionLookup = {}): { ru
   if (pending.some((m) => handlesOf(m).some((h) => full.has(h)))) {
     throw new Error('답변 기록 한도에 닿아 질문의 답변 여부를 확인할 수 없다')
   }
-  return { run, pending }
+  return { run, pending, limited: [...limited.values()] }
 }
 
 type Seen = Record<string, Record<string, number>>
@@ -162,8 +204,8 @@ function exists(file: string): boolean {
 // 처음 보는 미답변 질문은 QUESTION, 알린 뒤 remindAfter 초가 지나도 답이 없는 질문은 REMINDER 줄이다.
 // 본문의 `만료:` 줄(worker-ask --expires-at) 시각이 지난 질문은 줄의 질문 앞에 「[만료됨]」 을 붙인다. 답해도 그 값은 쓸 수 없다.
 // pending 은 알릴지와 무관한 미답변 질문 전부다. 상주 루프가 질문을 기다리는 worker 를 멈춘 것으로 보지 않는 데 쓴다.
-export function poll(run: string | null, state: string, now: number, remindAfter: number, repo: string, lookup: QuestionLookup = {}): { run: string; notices: Notice[]; pending: Message[] } {
-  const found = snapshot(run, lookup)
+export function poll(run: string | null, state: string, now: number, remindAfter: number, repo: string, lookup: QuestionLookup = {}): { run: string; notices: Notice[]; pending: Message[]; limited: LimitedAlert[] } {
+  const found = snapshot(run, { now: now * 1000, ...lookup })
   const seen = (exists(state) ? JSON.parse(readFileSync(state, 'utf8')) : {}) as Seen
   const isMap = (value: unknown) => typeof value === 'object' && value !== null && !Array.isArray(value)
   const malformed = () => new Error(`알림 기록 형식이 잘못됐다: ${state}`)
@@ -194,7 +236,7 @@ export function poll(run: string | null, state: string, now: number, remindAfter
   const temporary = state.replace(/\.json$/, '') + '.tmp'
   writeFileSync(temporary, `${pyJson(seen)}\n`)
   renameSync(temporary, state)
-  return { run: found.run, notices, pending: found.pending }
+  return { run: found.run, notices, pending: found.pending, limited: found.limited }
 }
 
 // 알릴 줄 하나에 worker-question 이벤트를 낸다(lib/events.ts 머리 주석의 「이벤트별 필드」).
