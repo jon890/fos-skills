@@ -218,7 +218,7 @@ export function run(argv: string[], env: NodeJS.ProcessEnv = process.env): void 
     return die('git remote 에서 호스트를 찾지 못했습니다. GH_HOST 를 지정하세요.')
   }
 
-  // 본문 검증 — 옛 payload 가 등록되는 사고를 막는 마지막 관문
+  // 본문 검증 — 옛 payload 가 등록되는 사고를 막는 마지막 검사
   const read = (path: string) => readFileSync(path, 'utf8')
   let body = read(bodyFile)
   let parsedInlines: InlineSpec[] = []

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 레포 설정의 「문서 검사 명령」 을 spec·technical-design 단계 관문에서 돌린다.
+// 레포 설정의 「문서 검사 명령」 을 spec·technical-design 단계 검사에서 돌린다.
 //
 // 저장소 문서 검사(ADR 링크 규칙 같은 것)가 구현 phase 커밋에서야 걸리지 않게, 스펙과 설계를 쓴 단계에서 함께 돌린다.
 // 값의 이름과 형식은 references/monorepo.md 의 「스크립트가 직접 읽는 값」 이 소유한다.
@@ -27,7 +27,7 @@ const NAME = '문서 검사 명령'
 
 const USAGE = `usage: run_doc_checks.ts [-h] --skill {spec,technical-design} [paths ...]
 
-레포 설정의 「문서 검사 명령」 을 spec·technical-design 단계 관문에서 돌린다.
+레포 설정의 「문서 검사 명령」 을 spec·technical-design 단계 검사에서 돌린다.
 
 positional arguments:
   paths        이번 단계가 쓴 문서 경로. 저장소 루트 기준

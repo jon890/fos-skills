@@ -51,7 +51,7 @@ test('계획 폴더를 지운 뒤에는 0 이다', () => {
   assert.deepEqual([c.check().code, c.check().stdout], [0, '계획 폴더 없음\n'])
 })
 
-test('워크트리에서 불러도 레포 설정은 관문처럼 주 체크아웃에서 읽는다', () => {
+test('워크트리에서 불러도 레포 설정은 머지 전 검사처럼 주 체크아웃에서 읽는다', () => {
   const c = setup()
   // 추적하지 않는 오버레이가 주 체크아웃에만 있다
   write(join(c.repo, '.claude/plan-overlay.md'), '| 항목 | 값 |\n| --- | --- |\n| tasks 경로 | `custom-plans` |\n')
