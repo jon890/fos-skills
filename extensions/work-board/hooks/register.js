@@ -1829,7 +1829,7 @@ function ago(at) {
 
 // ---- 훅 ----
 
-// 「오늘 시작」, 「정할 것 묻기」 버튼이 입력란에 채우는 요청문. 사용자가 Enter 를 눌러 보낸다.
+// 「오늘 시작」, 「정할 것 묻기」, 「오늘 마무리」 버튼이 입력란에 채우는 요청문. 사용자가 Enter 를 눌러 보낸다.
 // 훅이 직접 보내는 prompt.submit 은 모델에 닿지 않아 쓰지 않는다
 const WORKER_REPLY_PROMPT = '질문과 막힘에 답할 때는 orch worker send --dispatch <id> --reply-to <질문 id> 로 원래 질문의 스레드에 답해 줘. 보드가 스레드에 보낸 답만 「답함」 으로 세기 때문이야. --reply-to 없는 send 는 질문이 없는 새 지시에만 써 줘. 답과 무관한 새 지시는 --no-reply 로 보내 줘. 자세한 절차는 orch 스킬의 references/replying.md 를 따라 줘.'
 export const START_PROMPT = [
@@ -1853,6 +1853,17 @@ export const DECIDE_PROMPT = [
   '6. Orca 자동 알림(「Worker stopped without reporting」 같은 멈춤, 「Agent hit an error」 같은 오류)은 나에게 묻지 말고 처리한 결과만 한 줄로 알려 줘.',
   '7. 자동 알림 가운데 계정 한도에 걸렸거나 터미널이 종료된 worker 는 묻지 말고 같은 워크트리에서 다시 띄우고, 멈춘 worker 는 상태를 확인해 필요하면 깨워 줘.',
   '8. 처리한 막힘은 이어갈 일이 있는 worker 면 4번 규칙대로 원래 질문의 스레드에 답해 깨우고, 일이 끝난 worker 는 답장 대신 orca orchestration worker-release 해제로 닫아 줘. 답장은 끝난 worker 를 다시 깨운다.',
+].join('\n')
+
+// 「오늘 마무리」 는 「오늘 시작」 의 짝이다. 밤에 미룬 결정을 아침의 START_PROMPT 1번이 모은다
+export const NIGHT_PROMPT = [
+  '나는 이제 자러 갈게. 아침까지 작업을 계속 이어 가 줘.',
+  '1. 보드의 진행 중, 대기 중인 일과 열린 PR 을 모으고, 서로 막지 않는 일은 병렬로 계속 진행해 줘.',
+  '2. 오늘 내가 정한 원칙과 결정을 따라 나 대신 결정해 줘. 대신 정한 결정은 근거와 함께 기록해서 아침에 보여 줘.',
+  '3. 사람만 정할 수 있는 결정(되돌리기 어렵거나 돈, 권한, 공개 범위, 제품 방향을 바꾸는 것)은 진행을 막지 않는 선에서 미뤄 줘. 미룬 결정은 보드의 결정 필요(decide) 항목에 배경, 선택지, 권장안과 함께 모아서 아침의 오늘 시작이 바로 물을 수 있게 해 줘.',
+  '4. 머지, 정리, 다음 PR 띄우기는 평소대로 해 줘. 운영 쓰기와 외부 게시처럼 사람 승인이 필요한 일은 하지 말고 아침 목록에 올려 줘.',
+  '5. Orca 자동 알림과 worker 막힘은 정할 것 묻기 요청문의 5~8번 규칙대로 처리해 줘. 사람이 정할 것은 묻지 말고 3번처럼 아침 목록에 모아 줘.',
+  WORKER_REPLY_PROMPT,
 ].join('\n')
 
 export const FEEDBACK_PROMPT = [
@@ -2528,6 +2539,13 @@ export function register(on) {
                 hotkey: 'q',
                 plain: true,
                 onPress: () => { fillPrompt($, DECIDE_PROMPT) },
+              }),
+              Button({
+                key: 'wrap-up-night',
+                label: '오늘 마무리',
+                hotkey: 'n',
+                plain: true,
+                onPress: () => { fillPrompt($, NIGHT_PROMPT) },
               }),
               ...(feedbackCount > 0 ? [Button({
                 key: 'feedback',
