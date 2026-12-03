@@ -61,6 +61,9 @@
 //     메인이 다른 Run 이면 등록하지 않고 MAIN-EXISTS 와 6, --take-over 만 있으면 TAKEOVER-CONFIRM 과 6 이다.
 //     메인이 없거나(등록이 있었는데 살아 있는 Run 이 없다) --take-over --confirmed 면 takeover.ts 가 넘겨받는다. 판정하지 못하면 MAIN-UNKNOWN 과 1.
 //     이미 등록된 Run 과 등록이 없던 루프는 지금 흐름이다.
+//     그 전에 --run 이 있든 없든, 등록된 Run 이 있고 메인이 없는데 부른 터미널이 어떤 Run 에도 묶이지 않았으면(run-current 가 비었다)
+//     LOOP-START-UNBOUND <--run 또는 주 Run> 과 run-use 안내, 5 다. 묶이지 않은 터미널은 어떤 Run 의 코디네이터도 아니라
+//     루프에 합류해도 메인이 계속 빈다. 진입점은 run-current 가 비면 --run 을 finish.run(옛 Run 일 수 있다)으로 채운다.
 //
 // 스스로 다시 뜨기: 틱 출력 전에 설치본을 보고 처음 바뀌었을 때 LOOP-STALE 을 쓴다.
 //     그 뒤 STALE-BUNDLE 줄은 옮기지 않고, 이 저장소의 마무리·머지 큐를 최대 60분 기다린다. 설정 오류는 기다리지 않는다.
@@ -532,9 +535,28 @@ export async function start(ctx: Context, entrypoint: string, options: StartOpti
       return 5
     }
   }
+  // --run 이 없거나 run-current 대신 finish.run 으로 채워져도, 메인이 없는 저장소를 묶이지 않은 터미널이 맡지 않게 한다(머리 주석의 「메인」)
+  const unbound = unboundTarget(ctx)
+  if (unbound !== null) {
+    restore()
+    log(`LOOP-START-UNBOUND ${unbound}`)
+    log(`안내: 이 저장소에는 메인이 없는데 이 터미널은 어떤 Run 에도 묶이지 않아 메인을 맡지 못한다. 먼저 묶고 다시 --start 한다: orca orchestration run-use --id ${unbound}`)
+    return 5
+  }
   const gate = await mainGate(ctx, entrypoint, options)
   if (gate !== null) return gate
   return launch(ctx, entrypoint, true, rejoin)
+}
+
+// 등록된 Run 이 있고 메인이 없는데 이 터미널이 어떤 Run 에도 묶이지 않았으면 묶을 Run(--run, 없으면 주 Run)을 낸다. 아니면 null 이다.
+// 묶이지 않은 터미널은 어떤 Run 의 코디네이터도 아니라, 여기서 루프를 띄우거나 합류해도 메인은 계속 비어 있다.
+// 명의나 메인을 읽지 못하면 막지 않는다. 메인 판정의 MAIN-UNKNOWN 과 루프의 WATCH-ERROR 가 알린다
+function unboundTarget(ctx: Context): string | null {
+  const registered = registeredRuns(ctx.repo).map((entry) => entry.run)
+  if (registered.length === 0) return null
+  if (boundRun() !== null) return null
+  if (findMain(ctx.repo).kind !== 'none') return null
+  return ctx.run ?? registered[0]
 }
 
 // 명의와 메인 판정을 지난 뒤의 지금 흐름. 도는 루프가 있으면 합류하고, 없으면 띄운다

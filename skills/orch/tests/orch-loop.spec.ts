@@ -996,7 +996,8 @@ describe('--start, --status, --stop', () => {
     assert.equal(status.code, 0, status.stdout + status.stderr)
     assert.match(status.stdout, new RegExp(`^LOOP-ALIVE ${pid} run=r1 last_tick=\\S+ alive_at=\\S+ bundle=\\S+$`, 'm'))
     assert.equal(JSON.parse(readFileSync(orchFile('state', 'loop.json'), 'utf8')).bundle_version, JSON.parse(readFileSync(fileURLToPath(new URL('../../../.claude-plugin/plugin.json', import.meta.url)), 'utf8')).version)
-    const same = loop(['--run', 'r1', '--start'])
+    // 메인이 없는 저장소의 루프에는 묶인 터미널만 합류한다. 띄운 r1 의 터미널로 부른다
+    const same = loop(['--run', 'r1', '--start'], { FAKE_ORCA_CALLER: 'r1' })
     assert.equal(same.code, 4, same.stdout + same.stderr)
     assert.equal(same.stdout.trim(), `LOOP-RUNNING ${pid} run=r1`)
     // 메인(r1)이 살아 있으면 다른 Run 은 등록하지 않고 요청 명령을 안내한다(ADR-035)
@@ -1056,6 +1057,41 @@ describe('--start, --status, --stop', () => {
     assert.doesNotMatch(out.stdout, /LOOP-START-FENCED/)
     assert.equal(loopState(), null)
     assert.equal(existsSync(orchFile('state', 'loop-runs', 'r1.json')), false)
+  })
+
+  test('--run 없이도 등록된 Run 이 있고 메인이 없는데 터미널이 묶이지 않았으면 LOOP-START-UNBOUND 와 주 Run 의 run-use 안내, 5 다', () => {
+    config({ pipeline: { tick_sec: 3600 } })
+    const at = new Date(Date.now() - 60_000).toISOString()
+    legacyRun('r1', at)
+    for (const args of [['--start'], ['--run', 'r1', '--start']]) {
+      const out = loop(args)
+      assert.equal(out.code, 5, out.stdout + out.stderr)
+      assert.match(out.stdout, /^LOOP-START-UNBOUND r1$/m)
+      assert.match(out.stdout, /orca orchestration run-use --id r1$/m)
+      assert.doesNotMatch(out.stdout, /LOOP-RUNNING|LOOP-STARTED/)
+      assert.equal(loopState(), null)
+      // 막힌 --start 는 등록 시각을 되돌린다
+      assert.equal(JSON.parse(readFileSync(orchFile('state', 'loop-runs', 'r1.json'), 'utf8')).registered_at, at)
+    }
+  })
+
+  test('메인이 있거나 터미널이 묶였으면 LOOP-START-UNBOUND 로 막지 않는다', () => {
+    config({ pipeline: { tick_sec: 3600 } })
+    legacyRun('r1')
+    // 이미 메인이다: 부른 터미널은 묶이지 않았지만 r1 의 코디네이터가 살아 있다
+    orca(alive('r1'))
+    const main = loop(['--run', 'r1', '--start'])
+    assert.equal(main.code, 0, main.stdout + main.stderr)
+    assert.match(main.stdout, /^LOOP-STARTED \d+ run=r1$/m)
+    const again = loop(['--start'])
+    assert.equal(again.code, 4, again.stdout + again.stderr)
+    assert.match(again.stdout, /^LOOP-RUNNING \d+ run=r1$/m)
+    // 메인이 없어도 r1 에 묶인 터미널이면 지금 흐름이다
+    orca({})
+    const bound = loop(['--start'], { FAKE_ORCA_CALLER: 'r1' })
+    assert.equal(bound.code, 4, bound.stdout + bound.stderr)
+    assert.doesNotMatch(bound.stdout, /LOOP-START-UNBOUND/)
+    assert.equal(loop(['--run', 'r1', '--stop'], { FAKE_ORCA_CALLER: 'r1' }).code, 0)
   })
 
   test('그 Run 에 묶인 터미널이 띄운 루프는 bound_run 을 적고, 다른 Run 은 합류하지 못한다', async () => {
@@ -1239,14 +1275,14 @@ describe('--start, --status, --stop', () => {
     // 잠금은 그 루프가 쥐었는데 loop.json 은 아직 그 루프의 것이 아니다. 뜨는 루프가 앞 루프의 alive_at 이전 등록을 지우는 때다
     write(orchFile('state', 'loop.lock'), String(pid))
     write(runFile, JSON.stringify({ run: 'r1', specs_dir: null, registered_at: old }))
-    const starting = loop(['--run', 'r1', '--start'])
+    const starting = loop(['--run', 'r1', '--start'], { FAKE_ORCA_CALLER: 'r1' })
     assert.equal(starting.code, 4, starting.stdout + starting.stderr)
     assert.equal(starting.stdout.trim(), `LOOP-RUNNING ${pid} run=r1`)
     assert.ok(Date.parse(registeredAt()) > Date.parse(old), registeredAt())
     const now = new Date().toISOString()
     write(orchFile('state', 'loop.json'), JSON.stringify({ pid, run: 'r1', runs: ['r1'], repo, tick_sec: 300, started_at: now, alive_at: now, last_tick: null, ticks: 0, errors: {} }))
     write(runFile, JSON.stringify({ run: 'r1', specs_dir: null, registered_at: old }))
-    assert.equal(loop(['--run', 'r1', '--start']).code, 4)
+    assert.equal(loop(['--run', 'r1', '--start'], { FAKE_ORCA_CALLER: 'r1' }).code, 4)
     assert.equal(registeredAt(), old)
   })
 
@@ -1522,7 +1558,7 @@ describe('여러 Run', () => {
     assert.deepEqual(JSON.parse(readFileSync(fileA, 'utf8')), JSON.parse(original))
     // 거절된 터미널이 A 의 것으로 남지 않았으므로 A 는 메인이 아니다. 새 Run C 가 루프를 띄운다
     orca({ runs: [{ id: 'A', coordinator_handle: 't_A' }, { id: 'C', coordinator_handle: 't_C' }], terminals: [{ handle: 't_C', agentIdentity: 'claude', connected: true }] })
-    const started = loop(['--run', 'C', '--start'], { ORCA_TERMINAL_HANDLE: 't_C' })
+    const started = loop(['--run', 'C', '--start'], { ORCA_TERMINAL_HANDLE: 't_C', FAKE_ORCA_CALLER: 'C' })
     assert.equal(started.code, 0, started.stdout + started.stderr)
     const pid = Number(/^LOOP-STARTED (\d+)/m.exec(started.stdout)?.[1])
     assert.ok(pid > 0, started.stdout)
