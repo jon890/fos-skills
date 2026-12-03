@@ -76,6 +76,10 @@ squash 머지 뒤에는 git 이력에 계획서가 남지 않아, 스크립트�
 이 필드는 문서의 존재와 연결만 검사한다. 문서 내용이 요구사항을 충족하는지와 계획 커밋에 포함됐는지는 critic·verify 가 대조한다.
 일반 구현 요구사항은 phase 에 배정하고, 인수 검증 계획은 문서로 끝나는 요구사항도 포함한다. 필드를 생략한 기존 계획은 모든 요구사항을 phase 에 배정한다.
 
+런타임 올리기처럼 스펙이 정한 PR 순서에서 요구사항을 하나도 맡지 않는 선행 PR 은 `prerequisite_for` 에 선행 PR 인 이유를 한 문장으로 적는다.
+그러면 `requirements` 를 비우거나 생략해도 통과한다. `spec`, `design` 과 스펙의 확인 줄 검사는 그대로 받는다.
+phase 의 `requirements` 는 비우거나 생략하고, 맡은 요구사항이 없으므로 `verification_plan` 과 `plan_commit_requirements` 는 쓰지 않는다.
+
 ## 문서 영향과 ADR
 
 **기능의 구조 결정은 technical-design 이 소유한다.** 이 절은 이번 PR 이 전역 문서(흐름, 코드 구조, 데이터 스키마)나 ADR 을 실제로 바꿀 때만 적용한다.

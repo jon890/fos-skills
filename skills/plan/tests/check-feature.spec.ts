@@ -529,3 +529,33 @@ test('요구사항 칸의 쉼표로 나눈 ID 를 각각 검사한다', () => {
   const invalid = checkVerification(verificationRepo(VERIFICATION.replace('| R1 |', '| R1 R2 |')), withVerification())
   assert.ok(lines(invalid).some((line) => line.includes('한 칸에 ID 를 쉼표로 나눠 적는다')), invalid.stdout)
 })
+
+test('선행 PR 은 prerequisite_for 가 있으면 requirements 가 비어도 통과하고 스펙과 설계 연결은 그대로 본다', () => {
+  const repo = designRepo()
+  const prerequisite = (updates: Plan = {}): Plan => ({ spec: SPEC, design: DESIGN_PATH, prerequisite_for: '런타임을 먼저 올려야 REQ1 을 구현할 수 있다', phases: [{}], ...updates })
+  for (const data of [prerequisite(), prerequisite({ requirements: [], phases: [{ requirements: [] }] })]) {
+    const r = checkPlan(repo, data, '--require-verification')
+    assert.equal(r.code, 0, r.stdout)
+  }
+  // 표시가 없으면 빈 requirements 는 그대로 실패하고 선행 PR 표시를 안내한다
+  const plain = prerequisite()
+  delete plain.prerequisite_for
+  const missing = checkPlan(repo, plain)
+  assert.equal(missing.code, 1)
+  assert.ok(lines(missing).some((line) => line.includes('prerequisite_for')), missing.stdout)
+  const broken: [Plan, string][] = [
+    [prerequisite({ prerequisite_for: ' ' }), '이유를 적은 문장'],
+    [prerequisite({ requirements: ['REQ1'] }), 'requirements 가 빈 선행 PR 에만'],
+    [prerequisite({ phases: [{ requirements: ['REQ1'] }] }), 'phase 1: 선행 PR'],
+    [prerequisite({ verification_plan: 'verification-plan.md' }), 'verification_plan'],
+    [prerequisite({ spec: '../elsewhere.md' }), '스펙'],
+  ]
+  for (const [data, needle] of broken) {
+    const r = checkPlan(repo, data)
+    assert.equal(r.code, 1, JSON.stringify(data))
+    assert.ok(r.stdout.includes(needle), `${needle}\n${r.stdout}`)
+  }
+  // 스펙 확인 줄 검사는 선행 PR 에도 그대로다
+  const unconfirmed = designRepo(VALID_REQ.replace(/^확인: .*\n/m, ''))
+  assert.equal(checkPlan(unconfirmed, prerequisite()).code, 1)
+})

@@ -10,6 +10,8 @@
 // - --design 은 책임·경계·데이터·일관성·검증 전략과 모든 요구사항의 연결을 검사한다.
 // - verification_plan 이 있으면 그 파일(또는 phase 의 인수 검증 계획 절)과 PR 요구사항 연결을 검사한다.
 //   경로는 계획 폴더 기준이다. --require-verification 은 새 계획의 누락도 막고, 기본값은 기존 계획을 그대로 읽는다.
+// - 계획에 prerequisite_for(선행 PR 인 이유)가 있으면 requirements 가 비어도 통과한다. 스펙과 설계 연결은 그대로 검사하고,
+//   phase requirements, verification_plan, plan_commit_requirements 는 쓰지 않는다.
 // - 새 REQ 형식의 계획은 design 경로가 필요하다. 기존 R 형식 계획은 기술 설계 연결을 강제하지 않는다.
 // - 요구사항·결정 표의 ID 칸이 REQ·R·DECISION·D 로 시작하는데 규칙 꼴이 아니면(REQ1A, REQ-1, REQ01) 건너뛰지 않고 오류로 막는다.
 // - 결정 절은 `| D1 | 결정 | 답 | 누가 | 근거 |` 표이거나 `없음: <이유>` 한 줄이다. 기술 설계 양식도 같은 표를 쓴다.
@@ -425,7 +427,16 @@ export function checkPlan(data: unknown, root: string, expectedSpec: string | nu
     problems.push('새 기능 계획에 design 경로가 필요하다. technical-design 을 먼저 완료한다')
   }
   const assignedValue = data.requirements
-  if (!isStringList(assignedValue)) return [...problems, '계획 requirements 에 이번 PR 의 요구사항 ID 목록이 필요하다']
+  // 런타임 올리기처럼 스펙이 정한 PR 순서에서 요구사항을 맡지 않는 선행 PR 이다. 스펙과 설계 연결은 위에서 그대로 본다
+  const prerequisite = data.prerequisite_for
+  if (prerequisite !== undefined) {
+    if (typeof prerequisite !== 'string' || !pyStrip(prerequisite)) return [...problems, 'prerequisite_for 는 선행 PR 인 이유를 적은 문장이어야 한다']
+    if (assignedValue !== undefined && !(Array.isArray(assignedValue) && assignedValue.length === 0)) {
+      return [...problems, 'prerequisite_for 는 requirements 가 빈 선행 PR 에만 쓴다. 요구사항을 맡으면 prerequisite_for 를 지운다']
+    }
+    return [...problems, ...checkPrerequisitePhases(data)]
+  }
+  if (!isStringList(assignedValue)) return [...problems, '계획 requirements 에 이번 PR 의 요구사항 ID 목록이 필요하다 (요구사항을 맡지 않는 선행 PR 이면 prerequisite_for 에 이유를 적는다)']
   const assigned = assignedValue
   if (new Set(assigned).size !== assigned.length || assigned.some((id) => !ids.has(id))) problems.push('계획 requirements 에 중복 또는 스펙에 없는 ID 가 있다')
   // 계획 단계에서 이미 작성한 ADR 등 문서 요구사항은 파일을 근거로 연결한다.
@@ -461,6 +472,21 @@ export function checkPlan(data: unknown, root: string, expectedSpec: string | nu
   const unassigned = assigned.filter((id) => !covered.has(id) && !documented.has(id))
   if (unassigned.length) problems.push(`phase 에 배정하지 않은 요구사항: ${[...new Set(unassigned)].sort(pyStrCompare).join(', ')}`)
   problems.push(...checkVerificationFile(data, planPath, new Set(assigned), requireVerification))
+  return problems
+}
+
+// 선행 PR 의 phase 는 요구사항을 맡지 않는다. 맡은 ID 가 있으면 선행 PR 이 아니다
+function checkPrerequisitePhases(data: Record<string, unknown>): string[] {
+  const problems: string[] = []
+  const phases = data.phases
+  if (!Array.isArray(phases) || phases.length === 0) return ['phases 배열이 필요하다']
+  phases.forEach((phase, i) => {
+    const reqs = isRecord(phase) ? phase.requirements : undefined
+    if (reqs !== undefined && !(Array.isArray(reqs) && reqs.length === 0)) problems.push(`phase ${i + 1}: 선행 PR 의 phase 는 requirements 를 비우거나 생략한다`)
+  })
+  if (data.verification_plan !== undefined || data.plan_commit_requirements !== undefined) {
+    problems.push('선행 PR 은 맡은 요구사항이 없어 verification_plan 과 plan_commit_requirements 를 쓰지 않는다')
+  }
   return problems
 }
 
