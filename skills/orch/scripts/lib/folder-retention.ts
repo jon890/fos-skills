@@ -20,7 +20,7 @@
 // 폴더는 안의 가장 늦은 수정 시각으로 본다. 심볼릭 링크와 파일·폴더가 아닌 것은 건드리지 않는다.
 
 import { cpSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs'
-import { basename, dirname, join, sep } from 'node:path'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 import type { Approval } from '../core/approvals.ts'
 import { realPath } from './fs.ts'
 
@@ -132,15 +132,22 @@ const CLOSED = new Set<Approval['state']>(['used', 'cancelled', 'replaced'])
 // 카드가 닫힌 뒤 미리보기를 옮기기까지 기다리는 시간. 확인(approval check)을 통과한 코디네이터가 그 폴더의 본문으로 등록할 시간이다
 export const PREVIEW_GRACE_MS = 30 * 60_000
 
-// 카드가 가리키는 미리보기 파일의 previews/ 바로 아래 이름. previews 밖이면 null 이다. dir 은 previews 의 실경로다.
-// nested 는 그 이름이 폴더이고 파일이 그 안(어느 깊이든)에 있는지다
-// follow 면 미리보기 파일 자체의 심볼릭 링크도 풀어 실제 대상의 이름을 낸다
-function topName(root: string, entry: Approval, follow = false): { name: string; nested: boolean } | null {
-  if (!entry.preview) return null
-  const file = follow ? realPath(entry.preview.path) : join(realPath(dirname(entry.preview.path)), basename(entry.preview.path))
-  if (!file.startsWith(root + sep)) return null
-  const parts = file.slice(root.length + 1).split(sep)
-  return { name: parts[0], nested: parts.length > 1 }
+// 카드가 가리키는 미리보기 파일이 든 previews/ 바로 아래 이름과, 그 이름 안(어느 깊이든)에 파일이 있는지(nested).
+// 지키는 판정과 옮길 후보 판정이 함께 쓰는 한 곳이다. 심볼릭 링크는 어디에 있든(파일, 미리보기 폴더, 중간 폴더,
+// previews 폴더 자체) 판정을 흐리므로, 파일 경로는 링크를 풀기 전 꼴, 부모만 푼 꼴, 끝까지 푼 꼴을 모두 보고
+// previews 폴더도 받은 경로와 실경로를 모두 본다. 어느 조합이든 겹치는 이름은 모두 낸다. 애매하면 더 많이 내서 남기는 쪽이 된다
+function previewNames(dir: string, path: string): Map<string, boolean> {
+  const roots = [...new Set([resolve(dir), realPath(dir)])]
+  const files = [...new Set([resolve(path), join(realPath(dirname(path)), basename(path)), realPath(path)])]
+  const names = new Map<string, boolean>()
+  for (const root of roots) {
+    for (const file of files) {
+      if (!file.startsWith(root + sep)) continue
+      const parts = file.slice(root.length + 1).split(sep)
+      names.set(parts[0], (names.get(parts[0]) ?? false) || parts.length > 1)
+    }
+  }
+  return names
 }
 
 // 카드가 그 미리보기를 지키는지. 열린 카드, 눌렀지만 확인 전인 카드, 고쳐 달라는 카드, 닫힌 시각이 없는 카드,
@@ -153,25 +160,22 @@ function holds(entry: Approval, host: PreviewHost): boolean {
 
 // 지키는 카드의 미리보기가 든 previews/ 바로 아래 이름(파일이 어느 깊이에 있든). 두 정리가 모두 이 이름을 남긴다
 export function previewNamesHeld(dir: string, entries: readonly Approval[], host: PreviewHost): Set<string> {
-  const root = realPath(dir)
   const names = new Set<string>()
   for (const entry of entries) {
-    if (!holds(entry, host)) continue
-    // 링크 파일이 든 이름과 링크가 가리키는 파일이 든 이름을 모두 남긴다
-    for (const top of [topName(root, entry), topName(root, entry, true)]) if (top) names.add(top.name)
+    if (entry.preview && holds(entry, host)) for (const name of previewNames(dir, entry.preview.path).keys()) names.add(name)
   }
   return names
 }
 
-// 닫힌 승인 카드가 가리키는 previews/<이름>/ 가운데 지키는 카드가 없는 폴더(머리 주석의 previews/ 줄)
+// 닫힌 승인 카드가 가리키는 previews/<이름>/ 가운데 지키는 카드가 없는 폴더(머리 주석의 previews/ 줄).
+// 링크가 아닌 진짜 폴더만 옮긴다(kind 는 링크를 따라가지 않는다)
 export function approvalPreviewCandidates(dir: string, entries: readonly Approval[], host: PreviewHost): RetentionCandidate[] {
-  if (kind(dir) !== 'dir') return []
-  const root = realPath(dir)
+  if (kind(dir) !== 'dir' && kind(realPath(dir)) !== 'dir') return []
   const held = previewNamesHeld(dir, entries, host)
   const names = new Set<string>()
   for (const entry of entries) {
-    const top = topName(root, entry)
-    if (top?.nested && !held.has(top.name)) names.add(top.name)
+    if (!entry.preview || holds(entry, host)) continue
+    for (const [name, nested] of previewNames(dir, entry.preview.path)) if (nested && !held.has(name)) names.add(name)
   }
   return [...names].sort().flatMap((name) => {
     const path = join(dir, name)

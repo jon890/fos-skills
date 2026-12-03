@@ -567,9 +567,6 @@ describe('상태 파일 보존 기한', () => {
     const pressed = file('previews/item-pressed/body.md', '본문', 0)
     const nested = file('previews/item-nested/body.md', '본문', 0)
     const nestedOpen = file('previews/item-nested/v2/body.md', '본문', 0)
-    const linked = file('previews/item-linked/body.md', '본문', 0)
-    const link = join(dirname(dirname(linked)), 'current.md')
-    symlinkSync(linked, link)
     const loose = file('previews/top.html', '<p>', 0)
     const report = file('previews/report/index.html', '<p>', 9)
     const outside = join(fx.tmp, 'session', 'body.md')
@@ -586,8 +583,6 @@ describe('상태 파일 보존 기한', () => {
       card(8, 'item-outside', 'used', outside, 120),
       card(9, 'item-nested', 'replaced', nested, 120),
       card(10, 'item-nested', 'open', nestedOpen, null),
-      card(11, 'item-linked', 'used', linked, 120),
-      card(12, 'item-current', 'open', link, null),
     ]
     file('state/approvals.json', JSON.stringify({ seq: entries.length, entries }), 0)
     const preview = runSweep(['--trash', trash])
@@ -596,8 +591,62 @@ describe('상태 파일 보존 기한', () => {
     const out = runSweep(['--apply', '--trash', trash])
     gone(used, out)
     gone(cancelled, out)
-    for (const target of [redone, fresh, pressed, nested, nestedOpen, linked, link, loose, report, outside]) exists(target, out)
+    for (const target of [redone, fresh, pressed, nested, nestedOpen, loose, report, outside]) exists(target, out)
     assert.ok(existsSync(join(trash, 'previews/item-used/body.md')))
+  })
+
+  test('링크가 어디에 있든 열린 카드가 닿는 미리보기 폴더는 남긴다', () => {
+    const trash = join(fx.tmp, 'trash')
+    const previews = join(fx.repo, '.orch', 'previews')
+    // 파일 링크: 열린 카드가 previews/current.md 링크로 item-file/body.md 를 본다
+    const fileTarget = file('previews/item-file/body.md', '본문', 0)
+    const fileLink = join(previews, 'current.md')
+    symlinkSync(fileTarget, fileLink)
+    // 미리보기 폴더 링크: 열린 카드가 item-alias/ 링크로 item-real/ 을 본다
+    const realOld = file('previews/item-real/old.md', '본문', 0)
+    file('previews/item-real/body.md', '본문', 0)
+    symlinkSync(join(previews, 'item-real'), join(previews, 'item-alias'))
+    // 중간 폴더 링크: 열린 카드가 item-a/current/ 링크로 item-b/ 를 본다
+    const aOld = file('previews/item-a/old.md', '본문', 0)
+    const bBody = file('previews/item-b/body.md', '본문', 0)
+    symlinkSync(join(previews, 'item-b'), join(previews, 'item-a', 'current'))
+    // 대조군: 열린 카드가 없는 폴더는 옮긴다
+    const done = file('previews/item-done/body.md', '본문', 0)
+    const entries = [
+      card(1, 'item-file', 'used', fileTarget, 120),
+      card(2, 'item-current', 'open', fileLink, null),
+      card(3, 'item-real', 'used', realOld, 120),
+      card(4, 'item-alias', 'open', join(previews, 'item-alias', 'body.md'), null),
+      card(5, 'item-a', 'used', aOld, 120),
+      card(6, 'item-b', 'used', bBody, 120),
+      card(7, 'item-a2', 'open', join(previews, 'item-a', 'current', 'body.md'), null),
+      card(8, 'item-done', 'used', done, 120),
+    ]
+    file('state/approvals.json', JSON.stringify({ seq: entries.length, entries }), 0)
+    const out = runSweep(['--apply', '--trash', trash])
+    for (const target of [fileTarget, fileLink, realOld, aOld, bBody, join(previews, 'item-alias'), join(previews, 'item-a', 'current')]) exists(target, out)
+    gone(done, out)
+  })
+
+  test('previews 폴더 자체가 링크여도 같은 폴더로 판정한다', () => {
+    const trash = join(fx.tmp, 'trash')
+    const real = join(fx.repo, '.orch', 'previews-real')
+    const openBody = join(real, 'item-open', 'body.md')
+    const closedBody = join(real, 'item-closed', 'body.md')
+    for (const target of [openBody, closedBody]) {
+      mkdirSync(dirname(target), { recursive: true })
+      writeFileSync(target, '본문')
+    }
+    symlinkSync(real, join(fx.repo, '.orch', 'previews'))
+    const entries = [
+      card(1, 'item-open', 'used', openBody, 120),
+      card(2, 'item-open', 'open', join(fx.repo, '.orch', 'previews', 'item-open', 'body.md'), null),
+      card(3, 'item-closed', 'used', join(fx.repo, '.orch', 'previews', 'item-closed', 'body.md'), 120),
+    ]
+    file('state/approvals.json', JSON.stringify({ seq: entries.length, entries }), 0)
+    const out = runSweep(['--apply', '--trash', trash])
+    exists(openBody, out)
+    gone(closedBody, out)
   })
 
   test('승인 파일을 읽지 못하면 미리보기를 남긴다', () => {

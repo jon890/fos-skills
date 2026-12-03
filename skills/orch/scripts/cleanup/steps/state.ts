@@ -153,7 +153,8 @@ function sweepData(ctx: StepContext, now: number, handoffDays: number): void {
 function sweepPreviews(ctx: StepContext, now: number): void {
   const { repo, log } = ctx
   const dir = pathOf('previews', repo)
-  if (!directory(dir)) return
+  // previews 폴더 자체가 링크여도 본다. 옮길 후보는 그 안의 진짜 폴더뿐이다
+  if (!directory(realPath(dir))) return
   let entries
   try {
     entries = readApprovals(repo).entries
