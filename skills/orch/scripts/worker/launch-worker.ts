@@ -89,7 +89,8 @@
 //        PR head 는 이 프로세스가 주 checkout 에서 `git fetch origin +refs/pull/<N>/head:refs/orch/review/pr-<N>` 로 받는다.
 //        worker 가 직접 fetch 하지 않게 하려는 것이다. 원격이 SSH 별칭이면 worker 세션에서는 인증이 막혔다(10-31 실측).
 //        받은 커밋을 읽은 뒤 그 임시 ref 는 지운다. 받지 못하면 `리뷰 PR head 를 받지 못했다` 를 내고 1 이다.
-//        워크트리 HEAD 가 이미 그 커밋이면 `REVIEW-CHECKOUT #<N> <SHA> 이미 준비됨` 을 내고 아래 준비 명령을 다시 돌리지 않는다.
+//        워크트리가 이미 그 커밋에 detached 로 있으면 `REVIEW-CHECKOUT #<N> <SHA> 이미 준비됨` 을 내고 아래 준비 명령을 다시 돌리지 않는다.
+//        같은 커밋이어도 브랜치에 붙어 있으면 아래처럼 detached 로 꺼낸다.
 //        아니면 커밋 안 된 변경이 없는지 보고(있으면 1) `git checkout --detach <SHA>` 로 그 커밋에 둔 뒤 `REVIEW-CHECKOUT #<N> <SHA>` 를 낸다.
 //        PR head 를 받지 못해 멈춘 워크트리를 --worktree 로 다시 띄우면 여기서 다시 꺼낸다. 기준 브랜치 커밋으로 worker 가 뜨지 않는다.
 //        공유 저장소에 로컬 브랜치(`pr-<N>`)를 만들지 않는다. 워크트리를 만든 브랜치는 remove-worktree --delete-branch 가 reflog 로 찾아 지운다.
@@ -885,7 +886,9 @@ async function prepareVerify(worktree: string, repo: string, target: { branch: s
 // 차례 2-1 과 2-2 가 함께 쓰는 꺼내기와 생성물 준비
 async function placeAt(worktree: string, repo: string, sha: string, what: { tag: string; noun: string; place: string; target: string; who: string; env: Record<string, string> },
   execute: typeof runAsync): Promise<number | null> {
-  if (git(worktree, ['rev-parse', 'HEAD']).stdout.trim() === sha) {
+  // 같은 커밋이어도 브랜치에 붙어 있으면 detached 로 옮긴다. 정리가 detached 워크트리만 리뷰나 검증 워크트리로 본다(PR 742 리뷰)
+  const attached = git(worktree, ['branch', '--show-current']).stdout.trim() !== ''
+  if (!attached && git(worktree, ['rev-parse', 'HEAD']).stdout.trim() === sha) {
     out(`${what.tag} ${sha} 이미 준비됨`)
     return null
   }

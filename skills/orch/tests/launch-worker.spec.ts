@@ -2029,8 +2029,9 @@ describe('리뷰 worker 준비', () => {
     verifySpec(`\`feat/impl\` ${base}`)
     const ok = launchReview()
     assert.equal(ok.code, 0, both(ok))
-    // 워크트리가 origin/main 위에 만들어져 이미 그 커밋이다
-    assert.match(ok.stdout, new RegExp(`^VERIFY-CHECKOUT feat/impl ${base} 이미 준비됨$`, 'm'))
+    // 워크트리가 origin/main 위에 만들어져 이미 그 커밋이어도 브랜치에서 떼어 detached 로 둔다
+    assert.match(ok.stdout, new RegExp(`^VERIFY-CHECKOUT feat/impl ${base}$`, 'm'))
+    assert.equal(git('-C', reviewWt, 'branch', '--show-current'), '')
     git('-C', proj, 'worktree', 'remove', '--force', reviewWt)
     git('-C', proj, 'branch', '-D', 'review/pr-5')
     state({ next_ids: ['ctx_2'], dispatches: { ctx_2: shown('input_accepted') } })
