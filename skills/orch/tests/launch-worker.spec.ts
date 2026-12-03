@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join, resolve } from 'node:path'
+import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
@@ -338,11 +338,26 @@ describe('거부와 사용법', () => {
     assert.equal(lines('orca orchestration worker-start').length, 1)
   })
 
-  test('hooks review prompt 는 Codex 매니페스트 갱신 명령을 알린다', () => {
+  test('지시서 파일이 없으면 `허락:` 줄 오류 대신 파일 없음과 휴지통 경로로 거부한다', () => {
+    const trashed = join(tmp, 'trash', 'orch-cleanup-20261202', 'orch', 'specs', basename(spec))
+    mkdirSync(dirname(trashed), { recursive: true })
+    writeFileSync(trashed, readFileSync(spec))
+    unlinkSync(spec)
+    env.ORCH_TRASH_ROOT = join(tmp, 'trash')
+    const r = launch(['--worktree', worktree, '--', ...CODEX])
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /^거부: 지시서 파일이 없다: /m)
+    assert.ok(r.stderr.includes(`휴지통에 같은 이름이 있다: ${trashed}. `), both(r))
+    assert.doesNotMatch(r.stderr, /허락:/)
+    assert.deepEqual(lines('orca orchestration worker-start'), [])
+  })
+
+  test('hooks review prompt 는 계정 홈에서 hook 신뢰를 고르라고 알린다', () => {
     state({ next_ids: ['ctx_1'], start_errors: ['Agent startup blocked: agent-hooks-review-prompt'] })
     const r = launch(['--worktree', worktree, '--', ...CODEX])
     assert.equal(r.code, 1, both(r))
-    assert.match(r.stderr, /codex plugin marketplace upgrade fos-skills/)
+    assert.match(r.stderr, /^Codex 가 hook 신뢰 확인 화면에서 멈췄다\..*신뢰를 고르기 전까지는 같은 등급 claude 로 띄운다/m)
+    assert.doesNotMatch(r.stderr, /marketplace upgrade/)
   })
 
   test('--terminal 없이 난 agent_unconfigured 는 보통 실패다', () => {
@@ -587,6 +602,57 @@ describe('시작 전 모델 한도', () => {
     assert.match(started(), /--agent codex --model gpt-6\.2-sol --effort medium/)
     assert.equal(override(r), undefined)
     assert.ok(!lines('orca account list --agent claude').length)
+  })
+
+  // `codex app-server` 의 hooks/list 와 `codex debug models` 를 흉내 낸다. trust 는 플러그인 hook 하나의 trustStatus 다
+  function codexWithHook(trust: string): void {
+    const models = [{ slug: 'gpt-6.2-sol', visibility: 'list', supported_reasoning_levels: [{ effort: 'medium' }] }]
+    const hook = { eventName: 'preToolUse', command: '/plugins/x/bin/hook', source: 'plugin', pluginId: 'x@market', enabled: true, trustStatus: trust }
+    env.CODEX_BIN = linkBin(tmp, 'codex', `
+      if (process.argv[2] !== 'app-server') { console.log(${JSON.stringify(JSON.stringify({ models }))}); process.exit(0) }
+      let buf = ''
+      process.stdin.on('data', (chunk) => {
+        buf += chunk
+        for (const line of buf.split('\\n')) {
+          let id
+          try { id = JSON.parse(line).id } catch { continue }
+          if (id === 2) { console.log(JSON.stringify({ id: 2, result: { data: [{ cwd: '/', hooks: [${JSON.stringify(hook)}], warnings: [], errors: [] }] } })); process.exit(0) }
+        }
+      })`)
+  }
+
+  test('Codex 계정 홈의 hook 이 신뢰를 기다리면 같은 등급 claude 로 띄우고 신뢰를 고르는 방법을 알린다', () => {
+    codexWithHook('modified')
+    state(once)
+    writeFileSync(spec, PLANNED)
+    const r = launch(['--worktree', worktree, '--', ...SOL], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(started(), /--agent claude --model opus --effort medium/)
+    assert.match(r.stderr, /^경고: Codex 계정 홈의 hook 이 신뢰를 기다려\(x@market 1개\(modified\)\) 같은 등급 claude opus 로 바꿨다\. .*CODEX_HOME=.* codex 를 한 번 열어/m)
+    assert.equal(override(r)?.reason, 'Codex hook 신뢰 대기: x@market 1개(modified)')
+    assert.equal(launchHistory(worktree)[0].effective?.candidateOverride?.reason, 'Codex hook 신뢰 대기: x@market 1개(modified)')
+  })
+
+  test('Codex hook 이 모두 신뢰됐으면 codex 로 띄운다', () => {
+    codexWithHook('trusted')
+    state(once)
+    writeFileSync(spec, PLANNED)
+    const r = launch(['--worktree', worktree, '--', ...SOL], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(started(), /--agent codex --model gpt-6\.2-sol --effort medium/)
+    assert.doesNotMatch(r.stderr, /신뢰를 기다려/)
+    assert.equal(override(r), undefined)
+  })
+
+  test('hook 신뢰를 기다리는데 같은 등급에 다른 제공자가 없으면 워크트리를 만들기 전에 멈춘다', () => {
+    codexWithHook('untrusted')
+    state(once)
+    // 선택 표의 어느 행에도 없는 모델이라 한도 표에서 같은 등급 후보를 찾지 못한다
+    writeFileSync(spec, PLANNED.replace('gpt-6.2-sol', 'gpt-9-test') + ' 후보 밖: 사용자 지정.')
+    const r = launch(['--worktree', worktree, '--', '--agent', 'codex', '--model', 'gpt-9-test', '--effort', 'medium'], 'bash', false)
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /^거부: Codex 계정 홈의 hook 이 신뢰를 기다려\(x@market 1개\(untrusted\)\).*같은 등급에 다른 제공자가 없다/m)
+    assert.deepEqual(lines('orca orchestration worker-start'), [])
   })
 
   for (const short of [false, true]) {
