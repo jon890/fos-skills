@@ -1,0 +1,1 @@
+- `orch doctor` 가 Orca 의 Codex 기본 인자에 `--dangerously-bypass-hook-trust` 가 없으면 `CODEX-HOOK-TRUST-ARG-MISSING` 과 설정 화면에서 더하라는 안내를 낸다.

@@ -121,6 +121,8 @@ beforeEach(() => {
     PS: join(binDir, 'ps'),
     // 이 머신의 설치 기록을 읽지 않게 없는 설정 폴더로 고정한다. 설치 기록 판정은 그 폴더에 가짜를 만들어 본다
     CLAUDE_CONFIG_DIR: join(tmp, 'no-config'),
+    // 이 머신의 Orca 프로필을 읽지 않게 없는 데이터 폴더로 고정한다
+    ORCA_USER_DATA_PATH: join(tmp, 'no-orca'),
   }
   delete env.ORCH_DIR
   mkdirSync(join(tmp, 'home', '.local', 'bin'), { recursive: true })
@@ -604,6 +606,27 @@ describe('질문 판정', () => {
     const same = doctor(['--skip-version', '--skill-dir', skill], { env: { ...base, ORCH_CODEX_LATEST_URL: `file://${latest}` } })
     assert.equal(same.code, 0, same.stdout + same.stderr)
     assert.doesNotMatch(same.stdout, /CODEX-OUTDATED/)
+  })
+
+  // 판정 함수는 codex-orca-args.spec.ts 가 본다. 여기서는 doctor 출력에 줄이 나오고 종료 코드를 바꾸지 않는지 본다
+  test('Orca 의 Codex 기본 인자에 hook 신뢰 건너뛰기가 없으면 CODEX-HOOK-TRUST-ARG-MISSING 과 고칠 줄을 내고 종료 코드를 바꾸지 않는다', () => {
+    const codex = join(tmp, 'codex')
+    write(codex, '#!/bin/sh\necho "codex-cli 0.166.0"\n')
+    chmodSync(codex, 0o755)
+    const orca = join(tmp, 'orca-data')
+    const data = join(orca, 'profiles', 'p1', 'orca-data.json')
+    write(join(orca, 'orca-profile-index.json'), JSON.stringify({ activeProfileId: 'p1' }))
+    write(data, JSON.stringify({ settings: { agentDefaultArgs: { codex: '--dangerously-bypass-approvals-and-sandbox' } } }))
+    const base = { FAKE_AGE: '599', CODEX_BIN: codex, ORCA_USER_DATA_PATH: orca, ORCH_CODEX_LATEST_URL: `file://${join(tmp, 'no-latest.json')}` }
+    const missing = doctor(['--skip-version', '--skill-dir', skill], { env: base })
+    assert.equal(missing.code, 0, missing.stdout + missing.stderr)
+    assert.ok(missing.stdout.includes(`CODEX-HOOK-TRUST-ARG-MISSING ${data}\n  고칠 것: Orca 설정 화면의 Codex 기본 인자에 --dangerously-bypass-hook-trust 를 더한다`), missing.stdout)
+    // 짧은 출력에도 고칠 줄이 남는다
+    assert.match(doctor(['--skip-version', '--skill-dir', skill], { env: { ...base, ORCH_OUTPUT: 'short' } }).stdout, /^ {2}고칠 것: Orca 설정 화면/m)
+    write(data, JSON.stringify({ settings: { agentDefaultArgs: { codex: '--dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust' } } }))
+    const fixed = doctor(['--skip-version', '--skill-dir', skill], { env: base })
+    assert.equal(fixed.code, 0, fixed.stdout + fixed.stderr)
+    assert.doesNotMatch(fixed.stdout, /CODEX-HOOK-TRUST-ARG-MISSING/)
   })
 
   test('질문 조회가 실패하면 SKIP-QUESTIONS 이고 종료 코드 0 이다', () => {
