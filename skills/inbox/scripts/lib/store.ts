@@ -21,6 +21,8 @@ import { alive } from '../../../orch/scripts/lib/process.ts'
 import type { AdapterConfig, Cache, InboxItem } from './model.ts'
 
 export const DEFAULT_SIGNATURE = '🤖 이 메시지는 AI가 작성했고, 작성자가 검토했습니다.'
+// 두레이 업무 본문과 댓글에는 AI 작성 표기를 달지 않는다(사용자 결정 2026-11-26)
+export const DEFAULT_TASK_SIGNATURE = ''
 export const DEFAULT_INTERVAL_MINUTES = 5
 export const DEFAULT_DAYS = 7
 
@@ -29,7 +31,8 @@ export type Config = {
   taskIntervalMinutes?: number
   messengerIntervalMinutes: number
   days: number
-  signature: string
+  // 출처별 답변 끝 표기. 빈 문자열이면 붙이지 않는다
+  signatures: { task: string; messenger: string }
   reactionEmoji: string
   defaultBoard: string | null
 }
@@ -62,6 +65,17 @@ function positive(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
 }
 
+// 문자열이면 메신저 값이다(기존 전역 설정). 객체면 task, messenger 를 따로 읽는다.
+// 빈 문자열은 표기를 붙이지 않는다는 뜻이라 그대로 둔다(D7)
+function readSignatures(value: unknown): Config['signatures'] {
+  if (typeof value === 'string') return { task: DEFAULT_TASK_SIGNATURE, messenger: value }
+  const obj = typeof value === 'object' && value !== null ? value as Record<string, unknown> : {}
+  return {
+    task: typeof obj.task === 'string' ? obj.task : DEFAULT_TASK_SIGNATURE,
+    messenger: typeof obj.messenger === 'string' ? obj.messenger : DEFAULT_SIGNATURE,
+  }
+}
+
 // 설정이 없으면 null. JSON 이 아니거나 adapters 가 목록이 아니면 던진다
 export function readConfig(path = configPath()): Config | null {
   if (!existsSync(path)) return null
@@ -74,8 +88,7 @@ export function readConfig(path = configPath()): Config | null {
     taskIntervalMinutes: positive(raw.taskIntervalMinutes) ?? positive(raw.intervalMinutes),
     messengerIntervalMinutes: positive(raw.messengerIntervalMinutes) ?? 1,
     days: positive(raw.days) ?? DEFAULT_DAYS,
-    // 빈 문자열은 표기를 붙이지 않는다는 뜻이라 그대로 둔다(D7)
-    signature: typeof raw.signature === 'string' ? raw.signature : DEFAULT_SIGNATURE,
+    signatures: readSignatures(raw.signature),
     reactionEmoji: typeof raw.reactionEmoji === 'string' ? raw.reactionEmoji : '+1',
     defaultBoard: typeof raw.defaultBoard === 'string' && raw.defaultBoard ? raw.defaultBoard : null,
   }
