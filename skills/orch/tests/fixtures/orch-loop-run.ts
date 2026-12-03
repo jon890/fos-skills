@@ -21,6 +21,10 @@ export const statefulRun = createStatefulRun({
 })
 
 const SELF = fileURLToPath(import.meta.url)
+
+// script-server.ts 가 같은 프로세스에서 부르는 진입점. --tick 처럼 프로세스 수명에 기대지 않는 호출만 넘긴다
+export const serve = (argv: string[]): Promise<number> => main(argv, statefulRun, SELF)
+
 if (import.meta.main || (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === SELF)) {
   main(process.argv.slice(2), statefulRun, SELF).then(
     (code) => { process.exitCode = code },
