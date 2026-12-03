@@ -1,5 +1,10 @@
 # CHANGELOG: orch
 
+## 0.34.0 (2026-12-03)
+
+- 플러그인을 갱신해도 Codex worker 가 hook 검토 화면에서 멈추지 않게, `orch worker launch` 와 `orch doctor` 가 설치된 플러그인 hook 을 신뢰로 기록한다.
+- 새 명령 `orch doctor trust-hooks [--dry-run]` 으로 따로 맞추거나 바뀔 hook 만 볼 수 있다.
+
 ## 0.33.0 (2026-12-03)
 
 - `orch worker launch` 의 `--` 뒤에 `--agent`, `--model`, `--effort`, `--terminal` 을 모두 빼면 지시서 `worker 선택:` 줄의 값으로 띄운다. 지금까지는 `--agent (없음)` 으로 거부했다.
