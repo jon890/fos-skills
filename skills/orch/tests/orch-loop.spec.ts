@@ -62,7 +62,7 @@ if (sub === 'run-current') {
   process.exit(0)
 }
 if (sub === 'check' && st.question_fail && !argv.includes('--all')) { process.stderr.write('questions offline\\n'); process.exit(1) }
-if (sub === 'check' && argv.includes('--all') && argv.includes('status')) reply({ messages: st.statuses || [] })
+if (sub === 'check' && argv.includes('--all') && argv.some((a) => a.split(',').includes('status'))) reply({ messages: st.statuses || [] })
 else if (sub === 'check' && argv.includes('--all')) reply({ messages: byRun || st.messages || [] })
 else if (sub === 'task-list') reply({ tasks: st.tasks || [] })
 else if (sub === 'worker-list') reply({ workers: st.workers || [], page: {} })

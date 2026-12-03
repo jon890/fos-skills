@@ -62,7 +62,7 @@ if (argv[0] === 'repo' && argv[1] === 'list') {
   const created = new Date(Date.now() - Number(process.env.FAKE_AGE || '0') * 1000).toISOString()
   const question = { id: 'q1', type: 'question', run_id: 'r', to_handle: 'run:r', from_handle: 'dispatch:d', thread_id: 'q1', body: '질문', created_at: created }
   const ready = process.env.FAKE_READY ? JSON.parse(process.env.FAKE_READY) : null
-  print({ ok: true, result: { messages: argv.includes('status') ? (ready ? [ready] : []) : [question] } })
+  print({ ok: true, result: { messages: argv.some((a) => a.split(',').includes('status')) ? (ready ? [ready] : []) : [question] } })
 } else {
   print({ ok: true, result: { messages: [] } })
 }
