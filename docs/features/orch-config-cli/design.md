@@ -331,6 +331,6 @@ orch config unset <경로>...
 
 | 결정 | 종류 | ADR | 현재 규칙의 원본 |
 | --- | --- | --- | --- |
-| DECISION11~13, DECISION15 | architecture | [ADR-030](../../adr/030-plugin-npm-dependencies.md). [ADR-010](../../adr/010-orch-typescript.md) 과 [ADR-025](../../adr/025-script-runtime-typescript.md) 의 「npm 의존을 두지 않는다」 를 일부 대체한다 | `docs/code-architecture.md` 「저장소 실행 규칙」, 루트 `package.json`, `scripts/runtime-policy.ts` |
+| DECISION11~13, DECISION15 | architecture | [ADR-030](../../adr/030-plugin-npm-dependencies.md). [ADR-010](../../adr/superseded/010-orch-typescript.md) 과 [ADR-025](../../adr/025-script-runtime-typescript.md) 의 "npm 의존을 두지 않는다" 를 일부 대체한다 | `docs/code-architecture.md` "저장소 실행 규칙", 루트 `package.json`, `scripts/runtime-policy.ts` |
 
 검사표 자리는 [ADR-028](../../adr/028-orch-core-layer.md), 잠금은 [ADR-029](../../adr/029-board-write-lock.md) 를 따른다.
