@@ -13,6 +13,7 @@ import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { fakeBin } from './fixtures/fake-bin.ts'
+import { scriptServer } from './fixtures/script-server.ts'
 import type { FakeBin } from './fixtures/fake-bin.ts'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
 
@@ -232,7 +233,16 @@ function board(): void {
   write(join(repo, '.omc', 'board.json'), '{"items": []}\n')
 }
 
+// --tick 호출은 파일마다 하나 띄운 서버에서 돈다. 첫 --tick 과 preload, --start, --foreground 는 실제로 띄운다(수명, 잠금, 신호를 본다)
+const server = scriptServer(FUNCTION_SCRIPT)
+let tickSpawned = false
+
 function loop(args: string[], extra: NodeJS.ProcessEnv = {}): Result {
+  if (args.includes('--tick') && !extra.NODE_OPTIONS && tickSpawned) {
+    const r = server.call(['--repo', repo, ...args], { env: { ...env, ...extra }, cwd: tmp })
+    return { code: r.code, stdout: r.stdout, stderr: r.stderr }
+  }
+  if (args.includes('--tick')) tickSpawned = true
   const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', extra.NODE_OPTIONS || args.includes('--start') ? SCRIPT : FUNCTION_SCRIPT, '--repo', repo, ...args], {
     env: { ...env, ...extra },
     cwd: tmp,
