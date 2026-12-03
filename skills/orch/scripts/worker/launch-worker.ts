@@ -148,7 +148,7 @@
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts). WORKER_ARGS 는 펼치지 않는다.
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
-import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -899,6 +899,31 @@ async function reserveNumbers(a: Args, repo: string, execute: typeof runAsync): 
   return null
 }
 
+// 지시서 파일이 없을 때의 거부 문구. 정리(cleanup-sweep)가 끝난 Task 의 지시서를 휴지통(~/.Trash/orch-cleanup-<날짜>)으로 옮겼을 수 있어,
+// 같은 이름의 파일을 찾아 경로를 알린다. 첫 지시 줄 오류(`허락:` 줄 없음)로 보이지 않게 먼저 거부한다
+export function missingSpecMessage(spec: string, trashRoot = process.env.ORCH_TRASH_ROOT || join(homedir(), '.Trash')): string {
+  const name = basename(spec)
+  const found: { path: string; mtime: number }[] = []
+  let days: string[] = []
+  try { days = readdirSync(trashRoot).filter((dir) => dir.startsWith('orch-cleanup-')) } catch { /* 휴지통을 읽지 못하면 경로만 안내한다 */ }
+  for (const day of days) {
+    let files: string[] = []
+    try { files = readdirSync(join(trashRoot, day), { recursive: true }).map(String) } catch { continue }
+    for (const rel of files) {
+      const file = basename(rel)
+      // 같은 이름이 이미 있으면 정리가 `<이름>.2` 처럼 번호를 붙인다(lib/spec.ts 의 uniqueDest)
+      if (!file.startsWith(name) || !/^(\.\d+)?$/.test(file.slice(name.length))) continue
+      const path = join(trashRoot, day, rel)
+      try { found.push({ path, mtime: statSync(path).mtimeMs }) } catch { /* 사라진 파일은 건너뛴다 */ }
+    }
+  }
+  found.sort((x, y) => y.mtime - x.mtime)
+  const where = found.length
+    ? `휴지통에 같은 이름이 있다: ${found.slice(0, 3).map((f) => f.path).join(', ')}. 그 파일을 원래 자리로 되돌려 다시 띄운다`
+    : `정리가 옮겼다면 ${join(trashRoot, 'orch-cleanup-<날짜>')} 아래를 찾아 되돌린다`
+  return `거부: 지시서 파일이 없다: ${spec}. ${where}`
+}
+
 export function main(argv: string[], runner?: Runner, asyncRunner: typeof runAsync = runAsync): Promise<number> {
   return runner ? withRun(runner, () => executeMain(argv, asyncRunner)) : executeMain(argv, asyncRunner)
 }
@@ -911,6 +936,10 @@ async function executeMain(argv: string[], execute: typeof runAsync): Promise<nu
   }
   const { passthru } = a
   if (passValue(passthru, '--task') || passValue(passthru, '--retry-of')) throw new Stop('--task 와 --retry-of 는 -- 앞에 준다', 2)
+  if (!isFile(a.spec)) {
+    err(missingSpecMessage(a.spec))
+    return 1
+  }
   let retryRepo = a.repo || process.cwd()
   let retryDispatch: string | null = null
   let retryLaunch: ReturnType<typeof readLaunch> = null

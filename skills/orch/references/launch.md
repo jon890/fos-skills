@@ -40,6 +40,8 @@ Orca 의 `--worktree new-top-level` 은 브랜치 이름을 `<git 사용자>/<�
 아래 「띄운 직후 확인」 의 exclude 와 로컬 설정 복사도 같이 한다.
 
 **`--spec` 의 첫 지시 줄은 `spec-line` 이 지시서의 경로와 `허락:` 줄(형식은 [`spec-writing.md`](spec-writing.md))로 만든다.**
+지시서 파일이 없으면 `launch-worker` 가 `허락:` 줄을 보기 전에 `지시서 파일이 없다` 로 거부하고, 정리가 옮긴 휴지통(`~/.Trash/orch-cleanup-<날짜>/`)에 같은 이름이 있으면 그 경로를 알린다. 그 파일을 원래 자리로 되돌려 다시 띄운다.
+띄우기에 실패하고(`agent_readiness`, `dispatch_input`) 커밋 없이 끝난 워크트리는 정리가 치우지만 지시서는 남긴다.
 
 **worker 는 `launch-worker` 로 띄운다.** 첫 지시 줄 만들기(`spec-line --require-permission`), 워크트리 만들기, `worker-start`, 띄운 직후 단계 확인을 한 명령으로 돈다.
 `worker-start` 를 직접 부르면 그 가운데 하나가 빠진다. 기존 Task 도 `launch-worker --spec <지시서> --repo <저장소> --task <Task>` 로 다시 띄운다. failed·blocked Task 는 `--retry-of <dispatch>` 를 함께 주고 ready Task 는 생략한다.

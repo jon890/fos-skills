@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { type Row, branches, calls, exists, fx, git, gone, has, lacks, runSweep, runSweepFull, save, squashMerge, worktree } from './fixtures/cleanup-sweep.ts'
 
-type Own = { record?: boolean | Row; status?: string; state?: string; otherTerminal?: boolean }
+type Own = { record?: boolean | Row; status?: string; state?: string; otherTerminal?: boolean; detail?: string }
 
 // 끝난 worker 가 user_owned 로 남은 터미널을 쥔 워크트리. 기록은 launch-worker.ts 가 남기는 파일과 같은 꼴이다
 function ownTerminal(path: string, opts: Own = {}): void {
@@ -28,7 +28,7 @@ function ownTerminal(path: string, opts: Own = {}): void {
     agentTerminalHandle: 'term_o',
     resource: { worktreeId: `x::${path}`, terminalHandle: 'term_o', ownershipState: 'user_owned', retainedReason: 'user_takeover' },
     // failed 는 이유가 알려진 오류(worker 보고)로 둔다. 이유를 모르는 failed 는 끊김처럼 남긴다(lib/worker-state.ts 의 「failed 의 이유」)
-    ...(opts.status === 'failed' ? { projection: { stage: { detail: 'settled' } } } : {}),
+    ...(opts.status === 'failed' ? { projection: { stage: { detail: opts.detail ?? 'settled' } } } : {}),
   }
   fx.terminals = [{ handle: 'term_o', worktreePath: path }]
   fx.allWorkers = [worker]
@@ -304,6 +304,25 @@ describe('PR 없이 끝난 워크트리', () => {
     gone(path, out)
     has(calls(), 'orca terminal close --terminal term_o')
   })
+
+  // 띄우기 실패로 끝난 Task 는 같은 지시서로 다시 띄운다. 오류로 끝난 다른 failed 는 지시서도 휴지통으로 옮긴다
+  for (const [detail, kept] of [['agent_readiness', true], ['dispatch_input', true], ['settled', false]] as const) {
+    test(`커밋 없이 끝난 워크트리는 치우고 띄우기 실패면 지시서를 남긴다: ${detail}`, () => {
+      const name = `meas-start-${detail.replace('_', '-')}`
+      const path = worktree(name, { commits: 0, push: false })
+      const specs = join(fx.repo, '.orch/specs')
+      mkdirSync(specs, { recursive: true })
+      const spec = join(specs, `spec-${name}.md`)
+      writeFileSync(spec, `브랜치: \`${name}\`\n`)
+      ownTerminal(path, { status: 'failed', state: 'fenced', detail, record: { spec } })
+      const trash = join(fx.tmp, `trash-${detail}`)
+      const out = runSweep(['--run', 'run_x', '--specs-dir', '.orch/specs', '--trash', trash, '--apply'])
+      gone(path, out)
+      assert.equal(existsSync(spec), kept, out)
+      if (kept) has(out, `지시서 남김: dispatch ctx_o 가 띄우기에 실패했다(${detail})`)
+      else lacks(out, '지시서 남김')
+    })
+  }
 
   test('dispatch 를 모르면(--run 이 없으면) 남긴다', () => {
     const path = worktree('meas-7', { commits: 0, push: false })

@@ -53,6 +53,8 @@
 //     하나라도 lost 나 unknown 이면 그 행을 낸다. Run 사이의 순서는 확인하지 못해 남기는 쪽으로 본다.
 //     살아 있지도 끝나지도 않은 행(dispatched 인데 workerState 가 abandoned 같은 것)도 unknown 이다. 복구가 failed 로 닫기 전의 끊김일 수 있다.
 //     같은 Run 에서 resume 이나 새 dispatch 가 떴으면 가장 최근 행이 그것이라 그 Run 은 보통 규칙으로 돌아간다
+// startFailure 는 같은 방식으로 각 Run 의 가장 최근 행을 보고, 띄우기 실패(START_FAILURE_DETAILS)로 끝난 행을 낸다.
+//     정리 도구는 커밋 없이 끝난 그 워크트리를 치우되 지시서는 남긴다. 다시 띄울 때 같은 지시서를 쓴다
 
 import { objectOr } from '../core/json.ts'
 import { orcaJson } from './orca.ts'
@@ -182,6 +184,7 @@ export type Held = { kind: 'lost' | 'unknown'; dispatch: string; detail: string;
 
 export const LOST_DETAIL = 'terminal_missing'
 export const ERROR_DETAILS = new Set(['settled', 'process_stopped', 'abandoned', 'process_exited', 'agent_readiness', 'dispatch_input'])
+export const START_FAILURE_DETAILS = new Set(['agent_readiness', 'dispatch_input'])
 
 // 머리 주석의 「failed 의 이유」. failed 가 아니면 null 이다
 export function failedKind(row: Row): FailedKind | null {
@@ -200,6 +203,18 @@ export function heldDispatch(rows: Row[]): Held | null {
     seen.add(row.runId)
     const held = heldRow(row)
     if (held) return held
+  }
+  return null
+}
+
+// 머리 주석의 startFailure. 각 Run 의 가장 최근 행 가운데 띄우기 실패로 끝난 첫 행의 dispatch 와 이유다. 없으면 null 이다
+export function startFailure(rows: Row[]): { dispatch: string; detail: string } | null {
+  const seen = new Set<unknown>()
+  for (const row of rows) {
+    if (seen.has(row.runId)) continue
+    seen.add(row.runId)
+    const detail = objectOr(objectOr(row.projection).stage).detail
+    if (row.dispatchStatus === 'failed' && typeof detail === 'string' && START_FAILURE_DETAILS.has(detail)) return { dispatch: id(row), detail }
   }
   return null
 }

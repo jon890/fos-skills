@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join, resolve } from 'node:path'
+import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
@@ -336,6 +336,20 @@ describe('거부와 사용법', () => {
     assert.match(r.stderr, /orca terminal close/)
     assert.deepEqual(lines('orca terminal close'), [])
     assert.equal(lines('orca orchestration worker-start').length, 1)
+  })
+
+  test('지시서 파일이 없으면 `허락:` 줄 오류 대신 파일 없음과 휴지통 경로로 거부한다', () => {
+    const trashed = join(tmp, 'trash', 'orch-cleanup-20261202', 'orch', 'specs', basename(spec))
+    mkdirSync(dirname(trashed), { recursive: true })
+    writeFileSync(trashed, readFileSync(spec))
+    unlinkSync(spec)
+    env.ORCH_TRASH_ROOT = join(tmp, 'trash')
+    const r = launch(['--worktree', worktree, '--', ...CODEX])
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /^거부: 지시서 파일이 없다: /m)
+    assert.ok(r.stderr.includes(`휴지통에 같은 이름이 있다: ${trashed}. `), both(r))
+    assert.doesNotMatch(r.stderr, /허락:/)
+    assert.deepEqual(lines('orca orchestration worker-start'), [])
   })
 
   test('hooks review prompt 는 Codex 매니페스트 갱신 명령을 알린다', () => {
