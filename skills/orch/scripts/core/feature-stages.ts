@@ -68,7 +68,11 @@ function featureOwner(item: BoardItem, steps: BoardStep[], source: string | { re
       worker.dispatch === source.report && worker['feature-report'] === 'pending'))
   if (!row) return null
   const owned = new Set(row['feature-steps']!.split(',').map(Number))
-  const covered = steps.filter((step) => owned.has(step.number)).sort((a, b) => a.number - b.number)
+  const byNumber = new Map(steps.map((step) => [step.number, step]))
+  const covered = [...owned].flatMap((number) => {
+    const step = byNumber.get(number)
+    return step ? [step] : []
+  })
   const stages = covered.flatMap((step) => {
     const stage = featureStageOfLine(step.text)
     return stage ? [stage] : []
