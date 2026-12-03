@@ -425,3 +425,8 @@ export function orchWord(pathValue: string | undefined = process.env.PATH): stri
   }
   return word
 }
+
+// 같은 프로세스에서 진입점 main 을 여러 번 부르는 테스트 서버(tests/fixtures/script-server.ts)가 호출마다 부른다. 호출 사이에 PATH 의 실행기가 바뀐다
+export function forgetOrchWords(): void {
+  words.clear()
+}
