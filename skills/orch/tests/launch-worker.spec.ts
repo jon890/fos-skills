@@ -17,6 +17,7 @@ import { boardFindings } from '../scripts/worker/launch-worker.ts'
 import { claudeProfile, codexUsage, CREATOR } from './fixtures/usage-limits.ts'
 import { prReadyCases } from './fixtures/pr-ready-cases.ts'
 import { workerPathWithOrch } from './fixtures/worker-orch.ts'
+import { FAKE_CODEX_HOOKS_BODY } from './fixtures/fake-codex-hooks.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/worker/launch-worker.ts', import.meta.url))
@@ -608,6 +609,8 @@ describe('시작 전 모델 한도', () => {
   function codexWithHook(trust: string): void {
     const models = [{ slug: 'gpt-6.2-sol', visibility: 'list', supported_reasoning_levels: [{ effort: 'medium' }] }]
     const hook = { eventName: 'preToolUse', command: '/plugins/x/bin/hook', source: 'plugin', pluginId: 'x@market', enabled: true, trustStatus: trust }
+    // 실제 Codex 홈을 고치지 않게 빈 홈을 준다. key 와 currentHash 가 없는 응답이라 자동 신뢰하지 않는다
+    env.CODEX_HOME = join(tmp, 'codex-home')
     env.CODEX_BIN = linkBin(tmp, 'codex', `
       if (process.argv[2] !== 'app-server') { console.log(${JSON.stringify(JSON.stringify({ models }))}); process.exit(0) }
       let buf = ''
@@ -631,6 +634,28 @@ describe('시작 전 모델 한도', () => {
     assert.match(r.stderr, /^경고: Codex 계정 홈의 hook 이 신뢰를 기다려\(x@market 1개\(modified\)\) 같은 등급 claude opus 로 바꿨다\. .*CODEX_HOME=.* codex 를 한 번 열어/m)
     assert.equal(override(r)?.reason, 'Codex hook 신뢰 대기: x@market 1개(modified)')
     assert.equal(launchHistory(worktree)[0].effective?.candidateOverride?.reason, 'Codex hook 신뢰 대기: x@market 1개(modified)')
+  })
+
+  test('설치된 플러그인의 hook 이 신뢰를 기다리면 신뢰로 기록하고 codex 로 띄운다', () => {
+    const home = join(tmp, 'codex-home')
+    mkdirSync(home, { recursive: true })
+    writeFileSync(join(home, 'config.toml'), '[plugins."x@market"]\nenabled = true\n')
+    const hooks = join(tmp, 'fake-hooks.json')
+    const key = 'x@market:hooks/hooks.json:pre_tool_use:0:0'
+    writeFileSync(hooks, JSON.stringify([{ key, eventName: 'preToolUse', command: '/plugins/x/bin/hook', source: 'plugin', pluginId: 'x@market', enabled: true, trustStatus: 'modified', currentHash: 'sha256:c1/sha256:d2e3f4a5b6c7d8e9' }]))
+    Object.assign(env, {
+      CODEX_BIN: linkBin(tmp, 'codex', FAKE_CODEX_HOOKS_BODY), CODEX_HOME: home, FAKE_CODEX_HOOKS: hooks,
+      FAKE_CODEX_MODELS: JSON.stringify({ models: [{ slug: 'gpt-6.2-sol', visibility: 'list', supported_reasoning_levels: [{ effort: 'medium' }] }] }),
+    })
+    state(once)
+    writeFileSync(spec, PLANNED)
+    const r = launch(['--worktree', worktree, '--', ...SOL], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(started(), /--agent codex --model gpt-6\.2-sol --effort medium/)
+    assert.ok(r.stdout.includes(`HOOK-TRUSTED ${home} ${key} d2e3f4a5b6c7`), both(r))
+    assert.doesNotMatch(r.stderr, /신뢰를 기다려/)
+    assert.equal(override(r), undefined)
+    assert.match(readFileSync(join(home, 'config.toml'), 'utf8'), /trusted_content_hash = "sha256:d2e3f4a5b6c7d8e9"/)
   })
 
   test('Codex hook 이 모두 신뢰됐으면 codex 로 띄운다', () => {
