@@ -1,5 +1,9 @@
 # CHANGELOG: orch
 
+## 0.33.0 (2026-12-03)
+
+- `orch worker launch` 의 `--` 뒤에 `--agent`, `--model`, `--effort`, `--terminal` 을 모두 빼면 지시서 `worker 선택:` 줄의 값으로 띄운다. 지금까지는 `--agent (없음)` 으로 거부했다.
+
 ## 0.32.1 (2026-12-03)
 
 - 개별 지시서가 공통 지시서를 상대 경로(`.orch/specs/spec-common.md`)로 가리켜도 worker 를 띄울 때 워크트리 안 복사본 경로로 바꾸고, `spec-lint` 가 지시서 머리의 상대 경로 참조에 `공통 참조` 경고와 절대 경로 예를 낸다.
