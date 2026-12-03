@@ -12,7 +12,9 @@
 //   --repo      저장소 안의 경로. 기본은 현재 디렉터리
 //   --no-fetch  origin/<기준 브랜치> 를 받지 않고 로컬 ref 를 그대로 쓴다
 //
-// 계획 폴더: 레포 설정의 `tasks 경로`(없으면 `tasks`) 바로 아래 폴더와, `docs 경로`(없으면 `docs`)의 `features/<기능>/tasks/<계획>` 폴더다.
+// 계획 폴더: 레포 설정의 `tasks 경로`(없으면 `tasks`) 바로 아래 폴더와, `docs 경로`(없으면 `docs`)의 `features/…/tasks/<계획>` 폴더다.
+//   features 아래는 깊이와 상관없이 첫 `tasks` 폴더 바로 아래를 계획 폴더로 본다(`features/<영역>/<기능>/tasks/<계획>` 도 찾는다).
+//   `tasks 경로` 값의 `<영역>` 같은 꺾쇠 칸은 경로 한 칸 아무 이름에나 맞는다.
 //   그 폴더 안에 더한 파일이 있고, 기준 브랜치에 그 폴더가 없으면 알린다. 모노레포는 하위 프로젝트마다 그 레포 설정을 읽는다.
 //   레포 설정은 머지 전 검사처럼 주 체크아웃에서 읽는다. 워크트리에서 불러도 비교는 그 워크트리의 HEAD 로 한다.
 //
@@ -33,10 +35,11 @@ import { codes, lookup } from './overlay_values.ts'
 export function planFolderCandidates(root: string, added: readonly string[]): string[] {
   if (added.length === 0) return []
   const subs = new Set(subprojects(root))
-  const layouts = new Map<string | null, { tasks: string[]; features: string[] }>()
+  const layouts = new Map<string | null, { tasks: string[][]; features: string[] }>()
   const paths = (name: string, sub: string | null, fallback: string): string[] => {
     const [value] = lookup(root, ['plan'], name, sub)
-    const configured = value ? codes(value).filter((dir) => /^[\w./-]+$/.test(dir)) : []
+    // `<영역>` 같은 꺾쇠 칸이 든 값도 받는다. 칸은 아래 matchPrefix 에서 아무 이름 한 칸에 맞는다
+    const configured = value ? codes(value).filter((dir) => /^(?:[\w.-]|<[^<>/]+>|\/)+$/.test(dir)) : []
     return (configured.length > 0 ? configured : [fallback]).map((dir) => posix.normalize(dir).replace(/\/+$/, ''))
   }
   const found = new Set<string>()
@@ -45,19 +48,37 @@ export function planFolderCandidates(root: string, added: readonly string[]): st
     const sub = subs.has(first) ? first : null
     let layout = layouts.get(sub)
     if (!layout) {
-      layout = { tasks: paths('tasks 경로', sub, 'tasks'), features: paths('docs 경로', sub, 'docs').map((dir) => `${dir}/features`) }
+      layout = {
+        tasks: paths('tasks 경로', sub, 'tasks').map((dir) => dir.split('/')),
+        features: paths('docs 경로', sub, 'docs').map((dir) => `${dir}/features`),
+      }
       layouts.set(sub, layout)
     }
-    const tasks = layout.tasks.find((dir) => file.startsWith(`${dir}/`))
+    const segments = file.split('/')
+    for (const pattern of layout.tasks) {
+      const prefix = matchPrefix(pattern, segments)
+      // tasks 경로 바로 아래 폴더 안의 파일만 계획 폴더로 묶는다
+      if (prefix && segments.length > pattern.length + 1) found.add([...prefix, segments[pattern.length]].join('/'))
+    }
     const features = layout.features.find((dir) => file.startsWith(`${dir}/`))
-    const parts = tasks ? file.slice(tasks.length + 1).split('/') : []
-    if (tasks && parts.length > 1) found.add(`${tasks}/${parts[0]}`)
     if (features) {
-      const [feature, dir, plan, ...rest] = file.slice(features.length + 1).split('/')
-      if (dir === 'tasks' && plan && rest.length > 0) found.add(`${features}/${feature}/tasks/${plan}`)
+      const parts = file.slice(features.length + 1).split('/')
+      // 기능 경로가 한 칸 이상이고 그 아래 첫 tasks 폴더의 하위 폴더 안에 파일이 있어야 한다
+      const at = parts.indexOf('tasks', 1)
+      if (at > 0 && parts.length > at + 2) found.add([features, ...parts.slice(0, at + 2)].join('/'))
     }
   }
   return [...found].sort()
+}
+
+// 패턴의 각 칸이 경로 앞부분과 맞으면 맞은 경로 칸을 낸다. 꺾쇠 칸은 아무 이름 한 칸에 맞는다
+function matchPrefix(pattern: readonly string[], segments: readonly string[]): string[] | null {
+  if (segments.length < pattern.length) return null
+  for (let i = 0; i < pattern.length; i++) {
+    const want = pattern[i]
+    if (!/^<[^<>]+>$/.test(want) && want !== segments[i]) return null
+  }
+  return segments.slice(0, pattern.length)
 }
 
 const USAGE = 'usage: plan_folders.ts --base <기준 브랜치> [--repo <저장소>] [--no-fetch]\n'

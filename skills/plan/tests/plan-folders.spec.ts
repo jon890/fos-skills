@@ -78,3 +78,26 @@ test('planFolderCandidates 는 계획 폴더 안의 파일만 폴더로 묶는�
   assert.deepEqual(planFolderCandidates(root, added), ['docs/features/a/tasks/p1', 'tasks/plan2-b'])
   assert.deepEqual(planFolderCandidates(root, []), [])
 })
+
+test('planFolderCandidates 는 features 아래 어느 깊이든 첫 tasks 폴더의 계획 폴더를 찾는다', () => {
+  const root = tempDir('plan-folders-deep-')
+  git(root, 'init', '--quiet')
+  const added = [
+    'docs/features/admin/claude-subscription/spec.md',
+    'docs/features/admin/claude-subscription/tasks/category-tiers/index.json',
+    'docs/features/admin/claude-subscription/tasks/README.md',
+    'docs/features/a/tasks/p1/index.json',
+  ]
+  assert.deepEqual(planFolderCandidates(root, added), [
+    'docs/features/a/tasks/p1',
+    'docs/features/admin/claude-subscription/tasks/category-tiers',
+  ])
+})
+
+test('tasks 경로 값의 꺾쇠 칸은 경로 한 칸에 맞고 그 값을 버리지 않는다', () => {
+  const root = tempDir('plan-folders-overlay-')
+  git(root, 'init', '--quiet')
+  write(join(root, '.claude/plan-overlay.md'), '| 값 | 값 |\n| --- | --- |\n| tasks 경로 | 새 기능은 `plans/<영역>/<기능>/tasks/`, 나머지는 `tasks/` |\n')
+  const added = ['plans/admin/sub/tasks/p1/index.json', 'plans/admin/sub/spec.md', 'tasks/p2/index.json', 'other/x/tasks/p3/index.json']
+  assert.deepEqual(planFolderCandidates(root, added), ['plans/admin/sub/tasks/p1', 'tasks/p2'])
+})
