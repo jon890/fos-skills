@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, symlinkSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -8,6 +8,8 @@ import { test } from 'node:test'
 import { fakeBin } from './fixtures/fake-bin.ts'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
 import type { ApprovalFile } from '../scripts/core/approvals.ts'
+import { approvalPreviewCandidates, PREVIEW_GRACE_MS } from '../scripts/lib/folder-retention.ts'
+import { BODY_COPY_MAX_BYTES } from '../scripts/lib/approvals.ts'
 const script = fileURLToPath(new URL('../scripts/board/board-approval.ts', import.meta.url))
 const cli = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
@@ -15,7 +17,8 @@ const workers = (handles: string[] = []) => envelope({ workers: handles.map(agen
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'approval-'))
   spawnSync('git', ['init', '-q', root])
-  const preview = join(root, 'preview.html'); writeFileSync(preview, '<p>확인</p>')
+  // 기본 미리보기는 previews 폴더 안이라 그대로 기록된다. 밖의 미리보기 복사는 아래 별도 테스트가 본다
+  const preview = join(root, '.orch/previews/demo/preview.html'); mkdirSync(join(root, '.orch/previews/demo'), { recursive: true }); writeFileSync(preview, '<p>확인</p>')
   const fake = fakeBin(root, 'orca', [{ stdout: workers() }])
   const env = { ...process.env, ORCH_DIR: join(root, '.orch'), ORCA: fake.path, ORCA_TERMINAL_HANDLE: 'term_c', ORCH_SCRIPTS_DIR: resolve(script, '../..') }
   const file = join(root, '.orch/state/approvals.json')
@@ -209,5 +212,61 @@ test('신호 조회 중 미리보기가 바뀌면 승인을 소모하지 않는�
     const result = f.run(['check', 'demo'], script, { ORCA: race })
     assert.equal(result.code, 1); assert.match(result.out, /미리보기가 바뀜$/)
     assert.equal(f.read().entries[0].state, 'approved')
+  } finally { f.clean() }
+})
+test('previews 폴더 밖의 미리보기는 본문과 함께 복사본을 기록하고 check 와 정리가 복사본을 본다', () => {
+  const f = fixture()
+  try {
+    // content-preview 산출물 꼴: 한 폴더에 preview.html 과 body.md
+    const outside = join(f.root, 'tmp/content-preview'); mkdirSync(join(outside, 'sub'), { recursive: true })
+    const source = join(outside, 'preview.html'); writeFileSync(source, '<p>밖</p>')
+    writeFileSync(join(outside, 'body.md'), '본문'); writeFileSync(join(outside, 'sub/inner.md'), '하위')
+    writeFileSync(join(outside, 'big.md'), 'x'.repeat(BODY_COPY_MAX_BYTES + 1)); writeFileSync(join(outside, 'note.txt'), '그 밖')
+    symlinkSync(join(outside, 'body.md'), join(outside, 'link.md'))
+    const result = f.run(['add', 'cab', '--title', '제목', '--kind', 'post', '--preview', source, '--run', 'R'])
+    assert.equal(result.code, 0, result.err); assert.match(result.out, /^APPROVAL-ADD cab post 1$/)
+    const entry = f.read().entries.at(-1)!
+    const copyDir = resolve(entry.preview!.path, '..')
+    assert.equal(resolve(copyDir, '..'), join(f.root, '.orch/previews/cab'))
+    assert.match(entry.preview!.path, /\/\.orch\/previews\/cab\/[a-f0-9]{12}\/preview\.html$/)
+    assert.deepEqual(readdirSync(copyDir).sort(), ['body.md', 'preview.html'])
+    assert.equal(readFileSync(join(copyDir, 'body.md'), 'utf8'), '본문')
+    assert.match(result.err, /big\.md/); assert.match(result.err, /link\.md/)
+    assert.equal(readFileSync(source, 'utf8'), '<p>밖</p>'); assert.ok(existsSync(join(outside, 'body.md')))
+    // check 는 복사본으로 sha256 을 맞춘다. 원본이 지워지거나 바뀌어도 통과하고, 복사본이 바뀌면 거절한다
+    rmSync(outside, { recursive: true })
+    f.approve()
+    assert.equal(f.run(['check', 'cab']).out, 'APPROVAL-OK cab')
+    // 미리보기가 같아도 본문만 바뀌면 새 폴더에 복사해 앞 복사본을 덮지 않는다. keep-open 으로 남은 카드도 그대로다
+    mkdirSync(outside, { recursive: true }); writeFileSync(source, '<p>밖</p>'); writeFileSync(join(outside, 'body.md'), '본문 v1')
+    const addCab = (extra: string[] = []) => f.run(['add', 'cab', '--title', '제목', '--kind', 'post', '--preview', source, '--run', 'R', ...extra])
+    assert.equal(addCab().code, 0)
+    const v1 = f.read().entries.at(-1)!
+    writeFileSync(join(outside, 'body.md'), '본문 v2')
+    assert.match(addCab(['--keep-open']).out, /kept$/)
+    assert.equal(readFileSync(join(resolve(v1.preview!.path, '..'), 'body.md'), 'utf8'), '본문 v1')
+    assert.equal(f.read().entries.at(-1)!.preview!.path, v1.preview!.path)
+    writeFileSync(source, '<p>고침</p>')
+    assert.equal(addCab().code, 0)
+    const next = f.read().entries.at(-1)!
+    assert.notEqual(next.preview!.path, v1.preview!.path); assert.ok(existsSync(entry.preview!.path)); assert.ok(existsSync(v1.preview!.path))
+    f.approve(); writeFileSync(next.preview!.path, '바뀜')
+    assert.match(f.run(['check', 'cab']).out, /미리보기가 바뀜$/)
+    // 카드가 모두 닫히면 정기 정리가 previews/cab/ 를 통째로 옮길 후보로 낸다. 열려 있으면 남긴다
+    const previews = join(f.root, '.orch/previews')
+    const host = { now: Date.now(), graceMs: PREVIEW_GRACE_MS }
+    assert.ok(!approvalPreviewCandidates(previews, f.read().entries, host).some(c => c.rel === 'cab'))
+    const closed = f.read(); for (const e of closed.entries) { e.state = 'used'; e.closedAt = new Date().toISOString() } f.write(closed)
+    const later = { now: Date.now() + PREVIEW_GRACE_MS + 1000, graceMs: PREVIEW_GRACE_MS }
+    assert.deepEqual(approvalPreviewCandidates(previews, f.read().entries, later).filter(c => c.rel === 'cab').map(c => c.path), [join(previews, 'cab')])
+  } finally { f.clean() }
+})
+test('previews 폴더 안의 미리보기는 복사하지 않고 받은 경로를 기록한다', () => {
+  const f = fixture()
+  try {
+    const result = f.add(); assert.equal(result.code, 0, result.err)
+    assert.equal(f.read().entries.at(-1)!.preview!.path, f.preview)
+    assert.deepEqual(readdirSync(join(f.root, '.orch/previews')), ['demo'])
+    assert.doesNotMatch(result.err, /복사/)
   } finally { f.clean() }
 })
