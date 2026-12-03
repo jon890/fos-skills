@@ -1,4 +1,4 @@
-# ADR-013: 상주 루프는 멈춘 worker 를 이벤트로 알리고, 다시 시도시키는 일은 저장소 핸들러가 맡는다
+# ADR-013: 상주 루프는 멈춘 worker 를 `worker-stalled` 이벤트로 알린다
 
 - **status**: `accepted`
 - **결정**: 상주 루프는 틱마다 등록된 Run 이 띄운 살아 있는 dispatch 의 화면을 `lib/screen.ts` 로 판정한다.

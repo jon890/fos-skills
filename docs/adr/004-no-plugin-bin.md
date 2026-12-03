@@ -1,4 +1,4 @@
-# ADR-004: 루트 bin/ 에는 orch 실행기 하나만 두고, 공용 도구의 PATH 명령은 두지 않는다
+# ADR-004: 루트 bin/ 에는 orch 실행기 하나만 둔다
 
 - **status**: `accepted`
 - **결정**: 저장소 루트의 `bin/` 에는 orch 실행기 `orch` 하나만 둔다.

@@ -1,4 +1,4 @@
-# ADR-035: 저장소마다 메인 코디네이터 Run 하나만 루프를 맡고, 다른 코디네이터는 요청을 보낸다
+# ADR-035: 저장소의 루프는 메인 코디네이터 Run 하나만 맡는다
 
 - **status**: `accepted`
 - **decision-type**: `architecture`
