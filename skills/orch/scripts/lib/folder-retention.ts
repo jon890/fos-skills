@@ -12,11 +12,11 @@
 // data/ 의 이름 꼴은 `data/<보드 항목 id>/` 다.
 //     - 보드에 그 id 가 없는 폴더는 `board-removed`. 보드를 읽지 못하면(null) 남긴다
 //     - 폴더가 아닌 항목은 days 일 넘게 바뀌지 않았으면 `nonconforming`
-// previews/ 는 승인 카드가 가리키는 폴더만 본다(approvalPreviewCandidates). 미리보기 파일이 `previews/<이름>/` 바로 아래에 있고
-//     그 폴더를 가리키는 카드가 모두 쓰였거나(used) 거둬졌거나(cancelled) 다른 카드로 바뀌었고(replaced), 가장 늦게 닫힌 지
-//     graceMs 가 지났으면 `approval-closed`. 열린 카드, 눌렀지만 아직 확인 전인 카드, 고쳐 달라는 카드가 하나라도 가리키면 남긴다.
-//     확인을 통과한 직후에는 코디네이터가 그 폴더의 본문으로 등록하므로 바로 옮기지 않는다. 그 밖의 경로(세션 임시 폴더 등)는 보지 않는다
-//     폴더 기한 정리(orch cleanup handoff)는 previewNamesInUse 가 낸 이름, 곧 아직 쓰는 카드의 미리보기가 든 항목을 남긴다
+// previews/ 는 승인 카드가 가리키는 폴더만 본다(approvalPreviewCandidates). 미리보기 파일이 `previews/<이름>/` 안(어느 깊이든)에 있고
+//     그 폴더 안을 가리키는 카드가 모두 쓰였거나(used) 거둬졌거나(cancelled) 다른 카드로 바뀌었고(replaced), 닫힌 지
+//     graceMs 가 지났으면 `approval-closed`. 열린 카드, 눌렀지만 아직 확인 전인 카드, 고쳐 달라는 카드가 그 폴더 안 어디든 가리키면 남긴다.
+//     확인을 통과한 직후에는 코디네이터가 그 폴더의 본문으로 등록하므로 바로 옮기지 않는다. 그 밖의 경로(세션 임시 폴더 등)는 보지 않는다.
+//     폴더 기한 정리(orch cleanup handoff)도 previewNamesHeld 가 낸 이름을 같은 규칙(같은 대기 시간 포함)으로 남긴다
 // 폴더는 안의 가장 늦은 수정 시각으로 본다. 심볼릭 링크와 파일·폴더가 아닌 것은 건드리지 않는다.
 
 import { cpSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs'
@@ -129,45 +129,52 @@ export function dataCandidates(dir: string, host: DataHost): RetentionCandidate[
 
 const CLOSED = new Set<Approval['state']>(['used', 'cancelled', 'replaced'])
 
-// 아직 쓰는 카드인지. 열린 카드, 눌렀지만 확인 전인 카드, 고쳐 달라는 카드, 닫힌 시각이 없는 카드다
-function inUse(entry: Approval): boolean {
-  return !CLOSED.has(entry.state) || !entry.closedAt || !Number.isFinite(Date.parse(entry.closedAt))
+// 카드가 닫힌 뒤 미리보기를 옮기기까지 기다리는 시간. 확인(approval check)을 통과한 코디네이터가 그 폴더의 본문으로 등록할 시간이다
+export const PREVIEW_GRACE_MS = 30 * 60_000
+
+// 카드가 가리키는 미리보기 파일의 previews/ 바로 아래 이름. previews 밖이면 null 이다. dir 은 previews 의 실경로다.
+// nested 는 그 이름이 폴더이고 파일이 그 안(어느 깊이든)에 있는지다
+function topName(root: string, entry: Approval): { name: string; nested: boolean } | null {
+  if (!entry.preview) return null
+  const file = join(realPath(dirname(entry.preview.path)), basename(entry.preview.path))
+  if (!file.startsWith(root + sep)) return null
+  const parts = file.slice(root.length + 1).split(sep)
+  return { name: parts[0], nested: parts.length > 1 }
 }
 
-// 아직 쓰는 승인 카드의 미리보기가 든 previews/ 바로 아래 이름. 폴더 기한 정리(orch cleanup handoff)가 이 이름을 남긴다
-export function previewNamesInUse(dir: string, entries: readonly Approval[]): Set<string> {
+// 카드가 그 미리보기를 지키는지. 열린 카드, 눌렀지만 확인 전인 카드, 고쳐 달라는 카드, 닫힌 시각이 없는 카드,
+// 닫힌 지 graceMs 가 지나지 않은 카드다
+function holds(entry: Approval, host: PreviewHost): boolean {
+  if (!CLOSED.has(entry.state) || !entry.closedAt) return true
+  const closedAt = Date.parse(entry.closedAt)
+  return !Number.isFinite(closedAt) || host.now - closedAt < host.graceMs
+}
+
+// 지키는 카드의 미리보기가 든 previews/ 바로 아래 이름(파일이 어느 깊이에 있든). 두 정리가 모두 이 이름을 남긴다
+export function previewNamesHeld(dir: string, entries: readonly Approval[], host: PreviewHost): Set<string> {
   const root = realPath(dir)
   const names = new Set<string>()
   for (const entry of entries) {
-    if (!entry.preview || !inUse(entry)) continue
-    const file = join(realPath(dirname(entry.preview.path)), basename(entry.preview.path))
-    if (!file.startsWith(root + sep)) continue
-    names.add(file.slice(root.length + 1).split(sep)[0])
+    const top = topName(root, entry)
+    if (top && holds(entry, host)) names.add(top.name)
   }
   return names
 }
 
-// 승인 카드가 가리키는 previews/<이름>/ 가운데 카드가 모두 닫힌 폴더(머리 주석의 previews/ 줄)
+// 닫힌 승인 카드가 가리키는 previews/<이름>/ 가운데 지키는 카드가 없는 폴더(머리 주석의 previews/ 줄)
 export function approvalPreviewCandidates(dir: string, entries: readonly Approval[], host: PreviewHost): RetentionCandidate[] {
   if (kind(dir) !== 'dir') return []
   const root = realPath(dir)
-  const folders = new Map<string, { name: string; keep: boolean; closedAt: number }>()
+  const held = previewNamesHeld(dir, entries, host)
+  const names = new Set<string>()
   for (const entry of entries) {
-    if (!entry.preview) continue
-    const folder = realPath(dirname(entry.preview.path))
-    if (dirname(folder) !== root) continue
-    const seen = folders.get(folder) ?? { name: folder.slice(root.length + 1), keep: false, closedAt: 0 }
-    if (inUse(entry)) seen.keep = true
-    else seen.closedAt = Math.max(seen.closedAt, Date.parse(entry.closedAt as string))
-    folders.set(folder, seen)
+    const top = topName(root, entry)
+    if (top?.nested && !held.has(top.name)) names.add(top.name)
   }
-  const found: RetentionCandidate[] = []
-  for (const [folder, { name, keep, closedAt }] of folders) {
+  return [...names].sort().flatMap((name) => {
     const path = join(dir, name)
-    if (keep || host.now - closedAt < host.graceMs || kind(path) !== 'dir') continue
-    found.push({ path, rel: name, reason: 'approval-closed', pr: null })
-  }
-  return found.sort((a, b) => a.rel.localeCompare(b.rel))
+    return kind(path) === 'dir' ? [{ path, rel: name, reason: 'approval-closed' as const, pr: null }] : []
+  })
 }
 
 function taken(path: string): boolean {

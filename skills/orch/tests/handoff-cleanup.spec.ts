@@ -406,11 +406,11 @@ describe('handoff-cleanup', () => {
     for (const rel of ['previews/old.html', '.orch/previews/fresh.html']) assert.equal(existsSync(join(repo, rel)), true, rel)
   })
 
-  test('아직 쓰는 승인 카드의 미리보기는 기한이 지나도 남기고 승인 파일을 읽지 못하면 미리보기를 보지 않는다', () => {
+  test('아직 쓰거나 막 닫힌 승인 카드의 미리보기는 기한이 지나도 남기고 승인 파일을 읽지 못하면 미리보기를 보지 않는다', () => {
     const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString()
-    const card = (version: number, id: string, state: string, preview: string, closed: boolean) => ({
+    const card = (version: number, id: string, state: string, preview: string, closed: boolean, closedMin = 120) => ({
       id, version, kind: 'post', title: id, state, run: 'run-1', terminal: null, preview: { path: preview, sha256: 'x' },
-      item: null, step: null, then: null, real: null, command: null, createdAt: at(600), closedAt: closed ? at(120) : null,
+      item: null, step: null, then: null, real: null, command: null, createdAt: at(600), closedAt: closed ? at(closedMin) : null,
       press: null, note: null, reason: null,
     })
     const open = make('.orch/previews/item-open/body.md', '본문', 5)
@@ -418,12 +418,16 @@ describe('handoff-cleanup', () => {
     const revise = make('.orch/previews/loose.html', '<p>', 5)
     const used = make('.orch/previews/item-used/body.md', '본문', 5)
     const plain = make('.orch/previews/report.html', '<p>', 5)
-    for (const name of ['item-open', 'item-pressed', 'item-used']) age(join(orch, 'previews', name), 5)
+    const justUsed = make('.orch/previews/item-just-used/body.md', '본문', 5)
+    const nestedOpen = make('.orch/previews/item-nested/v2/body.md', '본문', 5)
+    for (const name of ['item-open', 'item-pressed', 'item-used', 'item-just-used', 'item-nested/v2', 'item-nested']) age(join(orch, 'previews', name), 5)
     const entries = [
       card(1, 'item-open', 'open', open, false),
       card(2, 'item-pressed', 'approved', pressed, true),
       card(3, 'item-revise', 'revise', revise, true),
       card(4, 'item-used', 'used', used, true),
+      card(5, 'item-just-used', 'used', justUsed, true, 1),
+      card(6, 'item-nested', 'open', nestedOpen, false),
     ]
     make('.orch/state/approvals.json', JSON.stringify({ seq: entries.length, entries }), 0)
     assert.deepEqual(ok().stdout.split('\n').filter((line) => line), ['후보 previews/item-used', '후보 previews/report.html'])

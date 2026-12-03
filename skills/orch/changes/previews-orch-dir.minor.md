@@ -1,5 +1,5 @@
 - 미리보기 자리의 기본값을 `.orch/previews/` 로 바꾼다. `orch paths previews` 로 받고, `cleanup.previews` 를 주지 않아도 `orch cleanup handoff` 가 이 폴더를 기한대로 정리한다. 설정에 null 을 적으면 보지 않는다.
-- `orch cleanup handoff` 의 기한 정리는 열린 카드, 확인 전 카드, 고쳐 달라는 카드의 미리보기를 남긴다.
-- 승인 카드가 가리키는 `previews/<이름>/` 폴더는 그 폴더를 가리키는 카드가 모두 쓰였거나 거둬졌거나 다른 카드로 바뀌고 30분이 지나면 정기 정리가 휴지통 폴더로 옮긴다. 열린 카드와 확인 전 카드가 가리키는 폴더는 남긴다.
+- `orch cleanup handoff` 의 기한 정리는 열린 카드, 확인 전 카드, 고쳐 달라는 카드와 닫힌 지 30분이 안 된 카드의 미리보기를 남긴다.
+- 승인 카드가 가리키는 `previews/<이름>/` 폴더는 그 폴더를 가리키는 카드가 모두 쓰였거나 거둬졌거나 다른 카드로 바뀌고 30분이 지나면 정기 정리가 휴지통 폴더로 옮긴다. 열린 카드와 확인 전 카드가 그 폴더 안 어디든 가리키면 남긴다.
 - `orch doctor migrate` 가 옛 `.omc/previews` 를 `.orch/previews` 로 옮기고, 설정과 승인 기록의 옛 경로를 고친다. 설정에 `cleanup.previews` 를 새로 넣지 않는다.
 - `orch doctor` 가 설정의 `finish.board`, `cleanup.board` 가 없는 파일을 가리키면 `MISSING-BOARD`, 옛 미리보기 폴더에 파일이 남았으면 `OLD-PREVIEWS` 경고를 낸다.
