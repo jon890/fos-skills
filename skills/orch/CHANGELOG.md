@@ -1,5 +1,9 @@
 # CHANGELOG: orch
 
+## 0.35.1 (2026-12-03)
+
+- `board-sync.ts` 의 main 을 직접 실행할 때만 돌게 하고, 진입 신호와 orch 앞 낱말 기억을 다시 정하는 함수를 더해 테스트가 같은 프로세스에서 스크립트를 여러 번 부를 수 있게 한다. 실제 실행 동작은 그대로다.
+
 ## 0.35.0 (2026-12-03)
 
 - 미리보기 자리의 기본값을 `.orch/previews/` 로 바꾼다. `orch paths previews` 로 받고, `cleanup.previews` 를 주지 않아도 `orch cleanup handoff` 가 이 폴더를 기한대로 정리한다. 설정에 null 을 적으면 보지 않는다.
