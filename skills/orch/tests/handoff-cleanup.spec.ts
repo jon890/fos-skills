@@ -392,8 +392,54 @@ describe('handoff-cleanup', () => {
     }
   })
 
-  test('--previews 가 없으면 미리보기 폴더는 보지 않는다', () => {
+  test('--previews 가 없으면 orch 작업 폴더의 previews 를 보고 그 폴더 자체는 옮기지 않는다', () => {
     make('previews/old.html', '<html>', 9)
+    make('.orch/previews/old.html', '<html>', 9)
+    make('.orch/previews/old-dir/body.md', '본문', 9)
+    age(join(orch, 'previews', 'old-dir'), 9)
+    make('.orch/previews/fresh.html', '<html>', 0)
+    age(join(orch, 'previews'), 9)
+    assert.deepEqual(ok().stdout.split('\n').filter((line) => line), ['후보 previews/old-dir', '후보 previews/old.html'])
+    ok(['--apply'])
+    assert.equal(existsSync(join(trash, 'previews/old.html')), true)
+    assert.equal(existsSync(join(trash, 'previews/old-dir/body.md')), true)
+    for (const rel of ['previews/old.html', '.orch/previews/fresh.html']) assert.equal(existsSync(join(repo, rel)), true, rel)
+  })
+
+  test('아직 쓰거나 막 닫힌 승인 카드의 미리보기는 기한이 지나도 남기고 승인 파일을 읽지 못하면 미리보기를 보지 않는다', () => {
+    const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString()
+    const card = (version: number, id: string, state: string, preview: string, closed: boolean, closedMin = 120) => ({
+      id, version, kind: 'post', title: id, state, run: 'run-1', terminal: null, preview: { path: preview, sha256: 'x' },
+      item: null, step: null, then: null, real: null, command: null, createdAt: at(600), closedAt: closed ? at(closedMin) : null,
+      press: null, note: null, reason: null,
+    })
+    const open = make('.orch/previews/item-open/body.md', '본문', 5)
+    const pressed = make('.orch/previews/item-pressed/body.md', '본문', 5)
+    const revise = make('.orch/previews/loose.html', '<p>', 5)
+    const used = make('.orch/previews/item-used/body.md', '본문', 5)
+    const plain = make('.orch/previews/report.html', '<p>', 5)
+    const justUsed = make('.orch/previews/item-just-used/body.md', '본문', 5)
+    const nestedOpen = make('.orch/previews/item-nested/v2/body.md', '본문', 5)
+    for (const name of ['item-open', 'item-pressed', 'item-used', 'item-just-used', 'item-nested/v2', 'item-nested']) age(join(orch, 'previews', name), 5)
+    const entries = [
+      card(1, 'item-open', 'open', open, false),
+      card(2, 'item-pressed', 'approved', pressed, true),
+      card(3, 'item-revise', 'revise', revise, true),
+      card(4, 'item-used', 'used', used, true),
+      card(5, 'item-just-used', 'used', justUsed, true, 1),
+      card(6, 'item-nested', 'open', nestedOpen, false),
+    ]
+    make('.orch/state/approvals.json', JSON.stringify({ seq: entries.length, entries }), 0)
+    assert.deepEqual(ok().stdout.split('\n').filter((line) => line), ['후보 previews/item-used', '후보 previews/report.html'])
+    writeFileSync(join(orch, 'state', 'approvals.json'), '{')
+    const broken = ok()
+    assert.equal(broken.stdout, '')
+    assert.match(broken.stderr, /미리보기는 남긴다: 승인 파일을 읽지 못했다/)
+  })
+
+  test('설정의 cleanup.previews 가 null 이면 미리보기 폴더를 보지 않는다', () => {
+    make('.orch/previews/old.html', '<html>', 9)
+    writeFileSync(join(orch, 'config.json'), JSON.stringify({ cleanup: { previews: null } }))
     assert.equal(ok().stdout, '')
   })
 

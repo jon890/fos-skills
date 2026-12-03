@@ -17,6 +17,7 @@
 //   bin          bin/               저장소 포장 스크립트
 //   feedback     feedback/          worker 가 쌓은 스킬 개선 후보(references/feedback-review.md)
 //   study        study/             일하다 생긴 공부 후보(references/study-candidates.md)
+//   previews     previews/          사용자가 볼 미리보기(승인 카드, content-preview 본문, /report 보고서). 승인 카드는 previews/<보드 항목 id>/
 //
 // 보드 기본 위치는 work-board 가 정한다. lib/board-file.ts 가 finish.board 와 함께 해석한다.
 //
@@ -50,6 +51,7 @@ export const NAMES: Readonly<Record<string, string>> = Object.freeze({
   bin: 'bin',
   feedback: 'feedback',
   study: 'study',
+  previews: 'previews',
 })
 
 // 폴더가 아니라 파일인 이름. ensure 가 그 부모 폴더만 만든다.
@@ -65,6 +67,7 @@ export const DEFAULT_MOVES: ReadonlyArray<readonly [string, string]> = [
   ['.omc/handoffs/queue', 'queue'],
   ['.omc/state/wait-important-lost.json', 'state/wait-important-lost.json'],
   ['.omc/state/notify-conflicts.json', 'state/notify-conflicts.json'],
+  ['.omc/previews', 'previews'],
 ]
 
 // 남아 있으면 명령을 막는 옛 위치. 옛 보드는 읽기를 이어 가므로 doctor 에서 따로 알린다.

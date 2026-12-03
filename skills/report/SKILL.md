@@ -50,14 +50,14 @@ metadata:
 
 ## 3. 틀에 채우기
 
-파일 자리를 정한다. git 저장소 안이면 `<저장소>/.omc/previews/`, 밖이면 세션 임시 폴더다.
+파일 자리를 정한다. git 저장소 안이면 `<저장소>/.orch/previews/`, 밖이면 세션 임시 폴더다. orch 를 쓰는 저장소에서는 `orch cleanup handoff` 가 며칠 지난 보고서를 휴지통 폴더로 옮긴다.
 `$SLUG` 는 주제를 나타내는 영문 소문자, 숫자와 `-` 로 된 이름이다(예: `cache-ttl-policy`).
 `$REPORT_TMP` 는 하네스가 시스템 프롬프트로 알려 준 세션 임시 폴더(scratchpad)다. 알려 준 것이 없으면 비워 둔다.
 
 ```bash
 SLUG="cache-ttl-policy"
 REPORT_TMP=""
-if ROOT=$(git rev-parse --show-toplevel 2>/dev/null); then DIR="$ROOT/.omc/previews"; else DIR="${REPORT_TMP:-$TMPDIR}"; fi
+if ROOT=$(git rev-parse --show-toplevel 2>/dev/null); then DIR="$ROOT/.orch/previews"; else DIR="${REPORT_TMP:-$TMPDIR}"; fi
 mkdir -p "$DIR" && OUT="$DIR/$SLUG.html" && echo "$OUT"
 ```
 

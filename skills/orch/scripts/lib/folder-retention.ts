@@ -12,12 +12,19 @@
 // data/ 의 이름 꼴은 `data/<보드 항목 id>/` 다.
 //     - 보드에 그 id 가 없는 폴더는 `board-removed`. 보드를 읽지 못하면(null) 남긴다
 //     - 폴더가 아닌 항목은 days 일 넘게 바뀌지 않았으면 `nonconforming`
+// previews/ 는 승인 카드가 가리키는 폴더만 본다(approvalPreviewCandidates). 미리보기 파일이 `previews/<이름>/` 안(어느 깊이든)에 있고
+//     그 폴더 안을 가리키는 카드가 모두 쓰였거나(used) 거둬졌거나(cancelled) 다른 카드로 바뀌었고(replaced), 닫힌 지
+//     graceMs 가 지났으면 `approval-closed`. 열린 카드, 눌렀지만 아직 확인 전인 카드, 고쳐 달라는 카드가 그 폴더 안 어디든 가리키면 남긴다.
+//     확인을 통과한 직후에는 코디네이터가 그 폴더의 본문으로 등록하므로 바로 옮기지 않는다. 그 밖의 경로(세션 임시 폴더 등)는 보지 않는다.
+//     폴더 기한 정리(orch cleanup handoff)도 previewNamesHeld 가 낸 이름을 같은 규칙(같은 대기 시간 포함)으로 남긴다
 // 폴더는 안의 가장 늦은 수정 시각으로 본다. 심볼릭 링크와 파일·폴더가 아닌 것은 건드리지 않는다.
 
 import { cpSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join, resolve, sep } from 'node:path'
+import type { Approval } from '../core/approvals.ts'
+import { realPath } from './fs.ts'
 
-export type RetentionReason = 'pr-closed' | 'stale' | 'nonconforming' | 'board-removed'
+export type RetentionReason = 'pr-closed' | 'stale' | 'nonconforming' | 'board-removed' | 'approval-closed'
 export type RetentionCandidate = { path: string; rel: string; reason: RetentionReason; pr: number | null }
 export type HandoffHost = {
   now: number
@@ -26,6 +33,11 @@ export type HandoffHost = {
   prStates: (numbers: number[]) => Map<number, string>
   // 살아 있는 워크트리의 폴더 이름. 읽지 못하면 null
   worktrees: Set<string> | null
+}
+export type PreviewHost = {
+  now: number
+  // 카드가 닫힌 뒤 이만큼 지나야 옮긴다. 확인 직후 등록할 시간을 남긴다
+  graceMs: number
 }
 export type DataHost = {
   now: number
@@ -115,6 +127,62 @@ export function dataCandidates(dir: string, host: DataHost): RetentionCandidate[
   return found
 }
 
+const CLOSED = new Set<Approval['state']>(['used', 'cancelled', 'replaced'])
+
+// 카드가 닫힌 뒤 미리보기를 옮기기까지 기다리는 시간. 확인(approval check)을 통과한 코디네이터가 그 폴더의 본문으로 등록할 시간이다
+export const PREVIEW_GRACE_MS = 30 * 60_000
+
+// 카드가 가리키는 미리보기 파일이 든 previews/ 바로 아래 이름과, 그 이름 안(어느 깊이든)에 파일이 있는지(nested).
+// 지키는 판정과 옮길 후보 판정이 함께 쓰는 한 곳이다. 심볼릭 링크는 어디에 있든(파일, 미리보기 폴더, 중간 폴더,
+// previews 폴더 자체) 판정을 흐리므로, 파일 경로는 링크를 풀기 전 꼴, 부모만 푼 꼴, 끝까지 푼 꼴을 모두 보고
+// previews 폴더도 받은 경로와 실경로를 모두 본다. 어느 조합이든 겹치는 이름은 모두 낸다. 애매하면 더 많이 내서 남기는 쪽이 된다
+function previewNames(dir: string, path: string): Map<string, boolean> {
+  const roots = [...new Set([resolve(dir), realPath(dir)])]
+  const files = [...new Set([resolve(path), join(realPath(dirname(path)), basename(path)), realPath(path)])]
+  const names = new Map<string, boolean>()
+  for (const root of roots) {
+    for (const file of files) {
+      if (!file.startsWith(root + sep)) continue
+      const parts = file.slice(root.length + 1).split(sep)
+      names.set(parts[0], (names.get(parts[0]) ?? false) || parts.length > 1)
+    }
+  }
+  return names
+}
+
+// 카드가 그 미리보기를 지키는지. 열린 카드, 눌렀지만 확인 전인 카드, 고쳐 달라는 카드, 닫힌 시각이 없는 카드,
+// 닫힌 지 graceMs 가 지나지 않은 카드다
+function holds(entry: Approval, host: PreviewHost): boolean {
+  if (!CLOSED.has(entry.state) || !entry.closedAt) return true
+  const closedAt = Date.parse(entry.closedAt)
+  return !Number.isFinite(closedAt) || host.now - closedAt < host.graceMs
+}
+
+// 지키는 카드의 미리보기가 든 previews/ 바로 아래 이름(파일이 어느 깊이에 있든). 두 정리가 모두 이 이름을 남긴다
+export function previewNamesHeld(dir: string, entries: readonly Approval[], host: PreviewHost): Set<string> {
+  const names = new Set<string>()
+  for (const entry of entries) {
+    if (entry.preview && holds(entry, host)) for (const name of previewNames(dir, entry.preview.path).keys()) names.add(name)
+  }
+  return names
+}
+
+// 닫힌 승인 카드가 가리키는 previews/<이름>/ 가운데 지키는 카드가 없는 폴더(머리 주석의 previews/ 줄).
+// 링크가 아닌 진짜 폴더만 옮긴다(kind 는 링크를 따라가지 않는다)
+export function approvalPreviewCandidates(dir: string, entries: readonly Approval[], host: PreviewHost): RetentionCandidate[] {
+  if (kind(dir) !== 'dir' && kind(realPath(dir)) !== 'dir') return []
+  const held = previewNamesHeld(dir, entries, host)
+  const names = new Set<string>()
+  for (const entry of entries) {
+    if (!entry.preview || holds(entry, host)) continue
+    for (const [name, nested] of previewNames(dir, entry.preview.path)) if (nested && !held.has(name)) names.add(name)
+  }
+  return [...names].sort().flatMap((name) => {
+    const path = join(dir, name)
+    return kind(path) === 'dir' ? [{ path, rel: name, reason: 'approval-closed' as const, pr: null }] : []
+  })
+}
+
 function taken(path: string): boolean {
   try { lstatSync(path); return true } catch { return false }
 }
@@ -140,6 +208,7 @@ export function reasonText(candidate: RetentionCandidate, days: number): string 
     case 'pr-closed': return `PR #${candidate.pr} 이 머지되거나 닫혔다`
     case 'stale': return `그 워크트리가 없고 ${days}일 넘게 바뀌지 않았다`
     case 'board-removed': return '보드에 그 항목이 없다'
+    case 'approval-closed': return '그 폴더를 가리키는 승인 카드가 모두 쓰였거나 닫혔다'
     default: return `정한 이름 꼴 밖이고 ${days}일 넘게 바뀌지 않았다`
   }
 }
