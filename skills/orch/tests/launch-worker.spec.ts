@@ -1146,6 +1146,16 @@ describe('선택 정책과 영구 이력', () => {
     assert.deepEqual(lines('make '), [])
   })
 
+  test('같은 Task 의 지시서를 워크트리에서 찾지 못하면 이력에 남은 원래 경로를 안내한다', () => {
+    select()
+    recordHistory(tmp, prior({ spec }))
+    const r = launch(['--spec', join(worktree, '.orch', 'spec.md'), '--repo', tmp, '--task', 'task_1', '--retry-of', 'ctx_old'], 'bash', false)
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /^거부: 지시서 파일이 없다: /m)
+    assert.ok(r.stderr.includes('이력에 있는 지시서로 다시 띄운다: --spec ') && r.stderr.includes(spec), both(r))
+    assert.deepEqual(lines('orca orchestration worker-start'), [])
+  })
+
   test('ready Task 는 retry-of 없이도 이력에서 이어 띄운다', () => {
     select()
     recordHistory(tmp, prior())

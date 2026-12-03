@@ -842,7 +842,7 @@ function parse(argv: string[]): Args | 'help' {
   if (!values.task && values['retry-of']) throw usage('--task 와 --retry-of 를 함께 준다')
   if (!!values.origin !== !!values['continued-from'] || (values.origin && !['returned', 'stopped'].includes(values.origin as string))) throw usage('--origin(returned 나 stopped)과 --continued-from 을 함께 준다')
   if (values.preflight && !values.task) throw usage('--preflight 는 --task 와 함께 준다')
-  if (values.task && (values.worktree || values.name)) throw usage('다시 띄우기의 워크트리는 이력에서 읽는다')
+  if (values.task && (values.worktree || values.name)) throw usage('다시 띄우기의 워크트리는 이력에서 읽는다. --worktree 와 --name 을 빼고 --spec 에 원래 지시서의 절대경로를 준다')
   if (!values.task && values.worktree && (values.repo || values.name || resumeRemote)) throw usage('--worktree 와 --repo/--name/--resume-remote 은 함께 쓰지 않는다')
   if (!values.task && !values.worktree && !(values.repo && values.name)) throw usage('새 워크트리는 --repo 와 --name, 기존 워크트리는 --worktree 를 준다')
   return {
@@ -1019,15 +1019,23 @@ async function executeMain(argv: string[], execute: typeof runAsync): Promise<nu
   }
   const { passthru } = a
   if (passValue(passthru, '--task') || passValue(passthru, '--retry-of')) throw new Stop('--task 와 --retry-of 는 -- 앞에 준다', 2)
-  if (!isFile(a.spec)) {
+  let retryRepo = a.repo || process.cwd()
+  const specExists = isFile(a.spec)
+  if (!a.task && !specExists) {
     err(missingSpecMessage(a.spec))
     return 1
   }
-  let retryRepo = a.repo || process.cwd()
   let retryDispatch: string | null = null
   let retryLaunch: ReturnType<typeof readLaunch> = null
   if (a.task) {
     const prior = a.retryOf ? launchHistory(retryRepo).find(row => row.dispatch === a.retryOf) ?? readLaunch(retryRepo, a.retryOf) : launchHistory(retryRepo).filter(row => row.task === a.task).at(-1) ?? latestTaskLaunch(retryRepo, a.task)
+    if (!specExists) {
+      err(missingSpecMessage(a.spec))
+      if (prior?.task === a.task && prior.spec && isFile(prior.spec)) {
+        err(`이력에 있는 지시서로 다시 띄운다: --spec ${shQuote(prior.spec)}`)
+      }
+      return 1
+    }
     if (!prior || prior.task !== a.task) throw new Stop('다시 띄울 dispatch 와 Task 를 이력에서 찾지 못했다', 1)
     retryLaunch = prior
     retryDispatch = prior.dispatch
@@ -1170,6 +1178,7 @@ async function executeMain(argv: string[], execute: typeof runAsync): Promise<nu
     const target = realPath(a.worktree.replace(/^path:/, ''))
     if (!isDir(target)) {
       err(`워크트리가 없다: ${target}`)
+      if (retryLaunch) err('정리 기록과 원격 브랜치를 확인해 원래 경로에 워크트리를 복구한 뒤 다시 띄운다. --worktree 로 다른 경로를 줄 수 없다')
       return 1
     }
     worktree = target
