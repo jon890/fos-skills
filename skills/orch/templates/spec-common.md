@@ -116,6 +116,7 @@
    - `gh pr create` 나 리뷰 회신이 거부되거나, 지금 실행의 지시가 GitHub 게시를 막는다고 판단될 때다.
    - 회신이면 스레드 id 와 회신 파일 경로를 보낸다. 코디네이터가 그 파일로 연다.
 5. 리뷰 지적 처리를 마치고 `orch queue gate` 가 `GATE-OK` 로 통과하면 `orch worker report --ready <PR 번호>` 로 `준비됨 #<PR 번호>, head <40자리 SHA>` 를 보낸다. <!-- orch-rule: ready-status -->
+   - 이 명령은 `merge_ready` 메일로 코디네이터를 깨운다.
    - status 로 보내지 않는다. Orca 가 진행 메모로만 남겨 코디네이터가 깨어나지 않는다.
    - `PASSIVE` 와 4 로 끝나면 같은 줄을 `orch worker ask` 로 보낸다.
    - 지시서가 「머지는 사람이 한다」고 정했고 완료 기준에 `준비됨` 보고가 없으면 PR 을 연 뒤 7단계로 간다.

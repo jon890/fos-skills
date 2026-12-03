@@ -3,11 +3,11 @@
 // 이 검사는 발신 프로세스를 인증하지 않는다. Orca 의 settlement 를 바꾸지 않고, 완료 조건의 근거가 없는 신호를
 // 따로 분류해 코디네이터의 해제를 막는다.
 //
-// 준비 상태: 같은 task 의 보고(status 나 question. 같은 dispatch 면 발신자도 일치) 이고 제목이나 본문의 한 줄이 `준비됨 #<PR>, head <40자리 SHA>` 로 시작한다.
+// 준비 상태: 같은 task 의 보고(REPORT_TYPES, 같은 dispatch 면 발신자도 일치)이고 제목이나 본문의 한 줄이 `준비됨 #<PR>, head <40자리 SHA>` 로 시작한다.
 //   SHA 바로 뒤는 줄 끝이거나 공백, 탭, `.`, `,`, `;`, `:`, `(` 다. worker 가 같은 줄에 붙인 설명(`head <SHA> (리뷰 P3 1건)`)도 인정한다.
 //   SHA 가 40자리보다 길거나 짧으면 근거가 아니다.
 //   question 도 보는 까닭: Orca 는 진행 중인 dispatch 의 status 를 진행 메모로만 남겨 메일로 보내지 않는다. worker 는 `orch worker report` 로
-//   준비됨과 리뷰 결과를 question 으로 보낸다(2026-12-03). 옛 worker 의 status 도 그대로 읽는다.
+//   준비됨은 merge_ready 로 보낸다. 옛 worker 의 status 와 question 도 그대로 읽는다.
 // 같은 dispatch 의 준비 상태를 우선하고 그 안에서 가장 늦은 시각을 고른다. 없으면 같은 Task 의 다른 dispatch 에도 같은 기준을 쓴다.
 //   dispatch 없이 온 준비 상태(worker 가 터미널에서 보내 payload 에 taskId 만 있다)는 발신자가 같을 때만 다른 dispatch 와 같은 순위로 센다.
 // 리뷰 dispatch(지시서에 `리뷰 PR:` 줄이 있다. 부르는 쪽이 options.isReview 로 알린다)는 PR 을 열지 않아 준비 상태가 없다.
@@ -30,7 +30,7 @@ type Json = Record<string, unknown>
 // 줄 경계는 \n 만이다. 옛 명령(Python re.M)의 ^ 와 $ 는 \n 에서만 줄을 나눴다. JS 의 m 플래그는 \r 과 \u2028 에서도 나눠
 // `준비됨 #1, head <SHA>\r\n` 처럼 옛 명령이 근거로 보지 않던 줄을 근거로 보게 된다
 // 준비 근거와 결과 근거로 읽는 보고 종류
-export const REPORT_TYPES = new Set(['status', 'question'])
+export const REPORT_TYPES = new Set(['status', 'question', 'merge_ready'])
 
 export function isReport(message: Json): boolean {
   return REPORT_TYPES.has(String(message.type))
