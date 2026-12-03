@@ -7,10 +7,13 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { tempDir } from '../../../modules/testkit/temp.ts'
+import { scriptServer } from './fixtures/script-server.ts'
 import { loopRepo } from './fixtures/orch-loop-repo.ts'
 import { writeNodeBin } from './fixtures/merge-queue-fakes.ts'
 
 const script = fileURLToPath(new URL('../scripts/loop/orch-loop.ts', import.meta.url))
+const server = scriptServer(fileURLToPath(new URL('./fixtures/orch-loop-run.ts', import.meta.url)))
+let spawnedOnce = false
 const NOW = new Date(2026, 10, 12, 12).getTime()
 const MIN = 60_000
 type Json = Record<string, any>
@@ -38,13 +41,16 @@ else reply({messages:[]});`)
   fake({})
   let tickNumber = 0
   const tick = (now = NOW, expected = 0, target = repo) => {
-    const done = spawnSync(process.execPath, [script, '--repo', target, '--run', 'R', '--tick', '--tick-number', String(++tickNumber)], {
-      cwd: target, encoding: 'utf8', env: { ...process.env, ORCH_DIR: join(target, '.orch'), ORCH_MACHINE_DIR: join(root, 'machine'),
-        ORCH_SCRIPTS_DIR: fileURLToPath(new URL('../scripts', import.meta.url)), ORCA: join(bin, 'orca'), GH: join(bin, 'gh'),
-        ORCH_GH_CACHE: '0', BOARD_BIN: '', BOARD_SYNC: '', CLEANUP_SWEEP: join(bin, 'sweep.ts'), ORCH_OUTPUT: '',
-        NODE_OPTIONS: `--import=${pathToFileURL(clock).href}`, TEST_NOW: String(now) }, timeout: 30_000,
-    })
-    assert.equal(done.status, expected, done.stderr + done.stdout)
+    const args = ['--repo', target, '--run', 'R', '--tick', '--tick-number', String(++tickNumber)]
+    const tickEnv = { ...process.env, ORCH_DIR: join(target, '.orch'), ORCH_MACHINE_DIR: join(root, 'machine'),
+      ORCH_SCRIPTS_DIR: fileURLToPath(new URL('../scripts', import.meta.url)), ORCA: join(bin, 'orca'), GH: join(bin, 'gh'),
+      ORCH_GH_CACHE: '0', BOARD_BIN: '', BOARD_SYNC: '', CLEANUP_SWEEP: join(bin, 'sweep.ts'), ORCH_OUTPUT: '', TEST_NOW: String(now) }
+    // 파일의 첫 틱만 실제 진입점과 시계 preload 로 띄워 진입점 계약을 본다. 나머지는 서버에서 같은 시계로 돈다
+    const done = !spawnedOnce && (spawnedOnce = true)
+      ? (({ status, stdout, stderr }) => ({ code: status, stdout, stderr }))(spawnSync(process.execPath, [script, ...args], {
+        cwd: target, encoding: 'utf8', env: { ...tickEnv, NODE_OPTIONS: `--import=${pathToFileURL(clock).href}` }, timeout: 30_000 }))
+      : server.call(args, { env: tickEnv, cwd: target, now, timeoutMs: 30_000 })
+    assert.equal(done.code, expected, done.stderr + done.stdout)
     if (expected !== 0) return { ...done, result: null }
     const line = done.stdout.split('\n').find(line => line.startsWith('{"tick_at":'))
     assert.ok(line, done.stdout)

@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { scriptServer } from './fixtures/script-server.ts'
 import { fakeBin } from './fixtures/fake-bin.ts'
 import { tailHash } from '../scripts/lib/movement.ts'
 import { screenLines, screenTail } from '../scripts/lib/screen.ts'
@@ -20,6 +21,8 @@ import { queuedNotices } from './fixtures/queued-notices.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/loop/orch-loop.ts', import.meta.url))
 const FUNCTION_SCRIPT = fileURLToPath(new URL('./fixtures/orch-loop-run.ts', import.meta.url))
+// 틱 호출은 파일마다 하나 띄운 서버에서 돈다. 진입점 계약을 보는 호출만 FUNCTION_SCRIPT 를 실제로 띄운다
+const server = scriptServer(FUNCTION_SCRIPT)
 
 // 확장자 없는 실행 파일이라 타입 문법을 쓰지 않는다
 const FAKE_ORCA = `#!/usr/bin/env node
@@ -208,13 +211,8 @@ function screenReads(): string[] {
 
 // 틱 자식을 한 번 돌리고, 부모가 하듯 결과의 stalls 와 errors 를 loop.json 에 옮긴다
 function tick(): Json {
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', FUNCTION_SCRIPT, '--repo', repo, '--tick', '--tick-number', '1'], {
-    env,
-    cwd: tmp,
-    encoding: 'utf8',
-    timeout: 60_000,
-  })
-  assert.equal(done.status, 0, done.stdout + done.stderr)
+  const done = server.call(['--repo', repo, '--tick', '--tick-number', '1'], { env, cwd: tmp })
+  assert.equal(done.code, 0, done.stdout + done.stderr)
   const result = JSON.parse(done.stdout.trim().split('\n').at(-1) ?? '') as Json
   write(orchFile('state', 'loop.json'), JSON.stringify({ pid: 999999, errors: result.errors, stalls: result.stalls }))
   return result
@@ -432,8 +430,8 @@ describe('error 멈춤', () => {
     orca({})
     for (const value of [-1, 1.5, 'x']) {
       write(orchFile('config.json'), JSON.stringify({ pipeline: { stall_error_retries: value } }))
-      const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', FUNCTION_SCRIPT, '--repo', repo, '--tick', '--tick-number', '1'], { env, cwd: tmp, encoding: 'utf8' })
-      assert.equal(done.status, 2, `${JSON.stringify(value)}: ${done.stdout}${done.stderr}`)
+      const done = server.call(['--repo', repo, '--tick', '--tick-number', '1'], { env, cwd: tmp })
+      assert.equal(done.code, 2, `${JSON.stringify(value)}: ${done.stdout}${done.stderr}`)
       assert.match(done.stderr, /pipeline\.stall_error_retries/)
     }
   })
@@ -848,8 +846,8 @@ describe('설정', () => {
     orca({})
     for (const value of [{ eror: 2 }, { error: -1 }, { idle: 1.5 }, 3]) {
       write(orchFile('config.json'), JSON.stringify({ pipeline: { stall_ticks: value } }))
-      const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', FUNCTION_SCRIPT, '--repo', repo, '--tick', '--tick-number', '1'], { env, cwd: tmp, encoding: 'utf8' })
-      assert.equal(done.status, 2, `${JSON.stringify(value)}: ${done.stdout}${done.stderr}`)
+      const done = server.call(['--repo', repo, '--tick', '--tick-number', '1'], { env, cwd: tmp })
+      assert.equal(done.code, 2, `${JSON.stringify(value)}: ${done.stdout}${done.stderr}`)
       assert.match(done.stderr, /pipeline\.stall_ticks/)
     }
   })
