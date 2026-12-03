@@ -157,6 +157,7 @@ import { withRun } from '../lib/proc.ts'
 import type { RunOptions, RunResult } from '../lib/proc.ts'
 import { setNoticeOwner } from '../lib/run-notice.ts'
 import { aliveSec, foreground, handleSignals, start, status, stop, Usage, watchParent } from './lifecycle.ts'
+import type { TickRunner } from './lifecycle.ts'
 import { runAutoMerge } from './steps/auto-merge.ts'
 import { syncBoard } from './steps/board.ts'
 import { checkCi } from './steps/ci.ts'
@@ -273,11 +274,12 @@ function collect(state: StepState, result: StepResult): void {
 }
 
 // 실행 범위만 주입한다. 기본 진입점과 자식 실행은 실제 CLI 그대로다.
-export function main(argv: string[], runner?: (argv: string[], opts?: RunOptions) => RunResult, entrypoint = SELF): Promise<number> {
-  return runner ? withRun(runner, () => executeMain(argv, entrypoint)) : executeMain(argv, entrypoint)
+// tickRunner 는 --foreground 가 틱 자식을 돌리는 방법이다. 테스트 진입점만 준다(lifecycle.ts 의 TickRunner)
+export function main(argv: string[], runner?: (argv: string[], opts?: RunOptions) => RunResult, entrypoint = SELF, tickRunner?: TickRunner): Promise<number> {
+  return runner ? withRun(runner, () => executeMain(argv, entrypoint, tickRunner)) : executeMain(argv, entrypoint, tickRunner)
 }
 
-async function executeMain(argv: string[], entrypoint: string): Promise<number> {
+async function executeMain(argv: string[], entrypoint: string, tickRunner?: TickRunner): Promise<number> {
   let values
   let mode: Mode
   let tickNumber = 0
@@ -361,7 +363,7 @@ async function executeMain(argv: string[], entrypoint: string): Promise<number> 
     watchParent()
     return tick(ctx, tickNumber, values.slow ? 'slow' : values.fast ? 'fast' : 'all')
   }
-  return foreground(ctx, values.once as boolean, interval, entrypoint)
+  return foreground(ctx, values.once as boolean, interval, entrypoint, tickRunner)
 }
 
 export function reportError(e: unknown): void {
