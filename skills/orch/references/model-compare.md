@@ -49,7 +49,7 @@
 
 - 두 리뷰어가 같은 쪽을 골랐으면 그 PR 을 머지한다.
 - 숨긴 리뷰가 갈리면 평소 리뷰의 P1·P2 수가 적은 쪽을 머지한다. P1·P2 수도 같으면 준비까지 분이 짧은 쪽을 머지한다(스펙 DECISION34). 어느 때든 숨긴 리뷰는 무승부로 센다.
-  머지 전이라 `routing-log.jsonl` 의 `minutes_to_ready` 는 아직 없다. 두 쪽마다 `<orch 루트>/state/launch-history.jsonl` 에서 그 브랜치의 첫 띄우기 줄의 `at` 과, Run 메일함에서 그 worker 가 보낸 첫 `준비됨 #<PR>` status 의 시각을 읽어 차를 분으로 쓴다. `minutes_to_ready` 와 같은 기준이다.
+  머지 전이라 `routing-log.jsonl` 의 `minutes_to_ready` 는 아직 없다. 두 쪽마다 `<orch 루트>/state/launch-history.jsonl` 에서 그 브랜치의 첫 띄우기 줄의 `at` 과, Run 메일함에서 그 worker 가 보낸 첫 `준비됨 #<PR>` 보고(status 나 question)의 시각을 읽어 차를 분으로 쓴다. `minutes_to_ready` 와 같은 기준이다.
 - 한쪽 worker 가 실패하면(PR 을 준비하지 못했거나 abandon) 다른 쪽을 머지하고, 실패한 쪽의 나쁜 건으로 센다.
 - 머지하지 않은 PR 은 `gh pr close` 로 닫고, 그 worker 에게 「비교에서 다른 쪽을 머지해 닫았다. worker_done 을 보내고 끝낸다」 를 보낸다. 터미널과 워크트리는 [`cleanup.md`](cleanup.md) 대로 정리한다.
 
