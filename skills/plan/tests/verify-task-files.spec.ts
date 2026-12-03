@@ -727,3 +727,25 @@ test('옛 표기 신규·수정 도 신규/수정 과 같이 읽는다', () => {
   legacy.git('add', 'src')
   assert.deepEqual(staged(legacy, '| `src/gen/*.png` | 신규·수정 |\n').violations, [])
 })
+
+test('staged: 저장소 루트에 없는 경로는 --tasks-dir 기준으로 찾는다', () => {
+  const repo = stagedRepo()
+  repo.file('src/app.py')
+  repo.git('add', 'src')
+  repo.file('docs/features/x/tasks/plan1-x/phase-01.md', manifest('| `src/app.py` | 신규 |\n'))
+  const r = verify(repo, ['--staged', 'plan1-x/phase-01.md', '--tasks-dir', 'docs/features/x/tasks'])
+  assert.equal(r.code, 0, r.stdout + r.stderr)
+  assert.deepEqual(r.violations, [])
+})
+
+test('staged: 찾지 못한 phase 는 저장소 루트 기준 경로 예시를 알린다', () => {
+  const repo = stagedRepo()
+  for (const args of [['--staged', '1'], ['--staged', 'plan1-x/phase-01.md', '--tasks-dir', 'docs/tasks']]) {
+    const r = verify(repo, args)
+    assert.equal(r.code, 2, args.join(' '))
+    assert.ok(r.stderr.includes('phase 파일을 찾지 못했다') && r.stderr.includes('저장소 루트 기준 phase 파일 경로'), r.stderr)
+  }
+  const both = verify(repo, ['plan1-x', '--staged', 'p.md'])
+  assert.equal(both.code, 2)
+  assert.ok(both.stderr.includes('--staged tasks/plan3-cancel/phase-01.md'), both.stderr)
+})

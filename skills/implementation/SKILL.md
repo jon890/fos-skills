@@ -65,6 +65,8 @@ phase 커밋 전에는 다음 검사로 해당 phase 의 staged 파일을 대조
 node "$PLAN_SKILL_DIR/scripts/verify_task.ts" --staged "$PHASE_FILE"
 ```
 
+`$PHASE_FILE` 은 저장소 루트 기준 phase 파일 경로다(예: `docs/features/cancel/tasks/plan3-cancel/phase-01.md`). phase 번호만으로는 찾지 않는다.
+
 push·원격 접속·배포가 필요한 명령은 실행 시점과 기대값을 인계한다. 필요한 검증을 없애거나 통과로 표시하지 않는다.
 
 인수 검증 계획은 다음 verify 에 넘긴다. 이 단계에서 계획을 지우지 않는다.

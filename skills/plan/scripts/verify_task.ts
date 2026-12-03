@@ -32,10 +32,12 @@
 //     node scripts/verify_task.ts PLAN --audit
 //     node scripts/verify_task.ts fe-plan27-login --tasks-dir tasks
 //     node scripts/verify_task.ts --staged tasks/PLAN/phase-01.md
+//     node scripts/verify_task.ts --staged PLAN/phase-01.md --tasks-dir docs/features/cancel/tasks
 //
 // 기본 검사는 구현 전 파일 상태를 대조한다. --audit 는 구현 후 문서 검사라
 // 신규/수정/삭제 파일의 현재 존재 조건을 대조하지 않는다.
-// --staged 는 git index 와 phase 변경 파일 목록을 대조한다.
+// --staged 는 git index 와 phase 변경 파일 목록을 대조한다. 값은 저장소 루트 기준 phase 파일 경로이고,
+// 그 경로에 파일이 없으면 --tasks-dir 기준 경로로 다시 찾는다. phase 번호만으로는 찾지 않는다.
 // 같은 계획 폴더 바로 아래 index.json 과 phase-*.md 는 계획 메타데이터로 분리한다.
 // 메타데이터만 staged 되어 있으면 구현 파일 누락을 검사하지 않는다. 구현 변경은 현재 index 만 대조한다.
 // 테스트 범위, 실패 전파, 식별자와 스키마의 일치는 사람이 확인한다.
@@ -1812,10 +1814,23 @@ options:
   --require-verification
                         새 기능 계획의 인수 검증 계획을 요구한다
   --audit               구현 후 문서 검사. 구현 전 파일 상태는 대조하지 않는다
-  --staged PHASE        phase 변경 파일 목록과 git index 대조
+  --staged PHASE        phase 변경 파일 목록과 git index 대조. PHASE 는 저장소 루트 기준
+                        phase 파일 경로 (예: tasks/plan3-cancel/phase-01.md). 없으면
+                        --tasks-dir 기준으로 찾는다
   --tasks-dir TASKS_DIR
                         계획서 디렉터리. 저장소 루트 기준 (기본값 tasks)
 `
+
+const STAGED_EXAMPLE = '--staged 는 저장소 루트 기준 phase 파일 경로를 받는다 (예: --staged tasks/plan3-cancel/phase-01.md, 기능 폴더면 --staged docs/features/cancel/tasks/plan3-cancel/phase-01.md)'
+
+// --staged 값은 현재 폴더(저장소 루트) 기준 경로다. 없으면 --tasks-dir 기준으로 한 번 더 찾는다
+export function stagedPath(repo: string, value: string, tasksDir: string): string {
+  const direct = pyPath(value)
+  if (isFile(pjoin(repo, direct))) return direct
+  const nested = posixNormpath(posixJoin(tasksDir, direct))
+  if (isFile(pjoin(repo, nested))) return nested
+  throw new ValueError(`phase 파일을 찾지 못했다: ${value} (${tasksDir}/ 아래도 찾았다). ${STAGED_EXAMPLE}`)
+}
 
 const SPEC: Spec = {
   options: [
@@ -1846,7 +1861,7 @@ export function main(argv: string[]): number {
   const requireVerification = parsed.options['require-verification'] === true
   const tasksDir = (parsed.options['tasks-dir'] as string | undefined) ?? 'tasks'
   if (Boolean(plan) === (stagedArg !== undefined) || (audit && stagedArg !== undefined) || (requireVerification && stagedArg !== undefined)) {
-    write(2, 'plan 또는 --staged PHASE 중 하나를 지정한다\n')
+    write(2, `plan 또는 --staged PHASE 중 하나를 지정한다. ${STAGED_EXAMPLE}\n`)
     return 2
   }
   const repo = process.cwd()
@@ -1854,7 +1869,7 @@ export function main(argv: string[]): number {
   const warnings: string[] = []
   try {
     if (stagedArg !== undefined) {
-      const staged = pyPath(stagedArg)
+      const staged = stagedPath(repo, stagedArg, tasksDir)
       checkStaged(staged, readTextFile(staged), repo, out, warnings)
     } else {
       if (pathName(plan!) !== plan) throw new ValueError(`plan 은 ${tasksDir}/ 아래 디렉터리 이름이어야 한다`)
