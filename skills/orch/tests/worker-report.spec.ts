@@ -1,4 +1,4 @@
-// worker-report.ts 를 가짜 orca 로 본다. question 으로 보내는지, 진행 메모 응답을 실패로 보는지 다룬다.
+// worker-report.ts 를 가짜 Orca 로 본다. 보고 종류와 메일 전달 확인을 다룬다.
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -36,11 +36,11 @@ function report(args: string[], out = '{"ok":true,"result":{"message":{"id":"msg
 }
 
 describe('worker-report', () => {
-  test('--ready 는 준비됨 줄을 question 으로 보내고 메시지 ID 를 낸다', () => {
+  test('--ready 는 준비됨 줄을 merge_ready 로 보내고 메시지 ID 를 낸다', () => {
     const r = report(['--ready', '42', '--head', SHA])
     assert.equal(r.status, 0, r.stderr)
     assert.match(r.stdout, /^REPORTED msg_r/)
-    assert.match(r.log, /\[--type\]\[question\]/)
+    assert.match(r.log, /\[--type\]\[merge_ready\]/)
     assert.match(r.log, new RegExp(`\\[--body\\]\\[준비됨 #42, head ${SHA}\\]`))
     assert.match(r.log, /\[--task-id\]\[task_1\]\[--dispatch-id\]\[ctx_1\]/)
   })
@@ -54,6 +54,7 @@ describe('worker-report', () => {
 
   test('진행 메모로만 남은 응답은 PASSIVE 와 4 다', () => {
     const r = report(['--body', '검증 요청: #42'], PASSIVE)
+    assert.match(r.log, /\[--type\]\[question\]/)
     assert.equal(r.status, 4)
     assert.match(r.stdout, /^PASSIVE/)
   })

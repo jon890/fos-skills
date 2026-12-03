@@ -4,8 +4,7 @@
 //                       [--subject TEXT]
 // 왜 따로 두나: Orca 는 진행 중인 dispatch 가 자기 코디네이터에게 보낸 `--type status` 를 진행 메모로만 남기고 메일로 보내지 않는다.
 //   응답이 `recordedOnTask` 와 「NOT delivered as mail」 이다(2026-12-03 실측). 그래서 「준비됨」 status 는 코디네이터를 깨우지 못했다.
-//   이 명령은 `--type question` 으로 보낸다. 받는 쪽(완료 판정 core/completion.ts, 보드 질문 집계 core/questions.ts)은 준비 줄이 든 question 을
-//   준비 근거로 읽고, 답할 질문으로 세지 않는다.
+//   준비됨은 `--type merge_ready`, 검증 요청은 `--type question` 으로 보낸다. 완료 판정은 옛 준비됨 question 도 계속 읽는다.
 // --ready: 첫 줄을 `준비됨 #<PR>, head <40자리 SHA>` 로 만든다. --head 가 없으면 지금 폴더의 `git rev-parse HEAD` 를 쓴다.
 //   --body 를 함께 주면 둘째 줄부터 붙인다(HOLD 이유 같은 덧붙임).
 // --subject: 없으면 본문 첫 줄이다.
@@ -24,7 +23,7 @@ import { short } from '../lib/output.ts'
 const USAGE = [
   '사용법: orch worker report --from <터미널> --task-id <Task> --dispatch-id <Dispatch>',
   '                           (--ready <PR> [--head <SHA>] [--body <덧붙임>] | --body <본문> | --body-file <파일>) [--subject <제목>]',
-  '준비됨과 검증 요청처럼 코디네이터가 움직여야 하는 보고를 메일(question)로 보낸다. status 는 Orca 가 진행 메모로만 남겨 코디네이터를 깨우지 않는다.',
+  '준비됨은 merge_ready 로, 검증 요청은 question 으로 보내 코디네이터를 깨운다.',
   '--ready 는 첫 줄을 `준비됨 #<PR>, head <SHA>` 로 만든다. --head 가 없으면 지금 폴더의 HEAD 다.',
   '0 REPORTED 면 턴을 끝낸다. 4 PASSIVE 면 메일로 가지 않은 것이라 orch worker ask 로 같은 내용을 묻는다. 2 면 오류 안내를 따른다.',
 ].join('\n')
@@ -132,7 +131,8 @@ function main(argv: string[]): number {
     return 2
   }
   const subject = (values.subject as string) || body.split(/\r?\n/)[0].trim()
-  const sent = run([orcaBin(), ...withFull(['orchestration', 'send', '--from', values.from!, '--type', 'question', '--subject', subject,
+  const type = values.ready !== undefined ? 'merge_ready' : 'question'
+  const sent = run([orcaBin(), ...withFull(['orchestration', 'send', '--from', values.from!, '--type', type, '--subject', subject,
     '--body', body, '--task-id', values['task-id']!, '--dispatch-id', values['dispatch-id']!, '--json'])])
   const output = `${sent.stdout}${sent.stderr}`
   if (sent.code !== 0) {

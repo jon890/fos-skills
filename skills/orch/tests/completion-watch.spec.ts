@@ -24,7 +24,7 @@ beforeEach(t => {
 afterEach(() => { for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]; Object.assign(process.env, saved) })
 function rules(dones: unknown[], statuses: unknown[] = [], inbox: unknown[] = [], failSend = false) {
   bin.setRules([
-    { args: ['check', 'worker_done'], stdout: envelope(dones) }, { args: ['check', 'status,question'], stdout: envelope(statuses) },
+    { args: ['check', 'worker_done'], stdout: envelope(dones) }, { args: ['check', 'status,question,merge_ready'], stdout: envelope(statuses) },
     { args: ['inbox'], stdout: envelope(inbox) },
     { args: ['send'], stdout: failSend ? '' : JSON.stringify({ ok: true, result: { message: { id: 'notice' } } }), code: failSend ? 1 : 0 },
   ])
@@ -147,7 +147,7 @@ test('이 저장소가 띄우지 않은 dispatch 의 PR 조회가 실패하면 �
 
 for (const urlOnly of [false, true]) test(`준비 보고의 PR 제목 번호를 연결하며 주소만 있는 칸은 지킨다: ${urlOnly}`, async () => {
   const sha = 'a'.repeat(40)
-  rules([done('d')], [{ id: 'ready', type: 'status', run_id: 'R', task_id: 'task', dispatch_id: 'd', from_handle: 'worker', body: `준비됨 #7, head ${sha}`, created_at: '2026-11-10T00:00:30Z' }])
+  rules([done('d')], [{ id: 'ready', type: 'merge_ready', run_id: 'R', task_id: 'task', dispatch_id: 'd', from_handle: 'worker', body: `준비됨 #7, head ${sha}`, created_at: '2026-11-10T00:00:30Z' }])
   const gh = fakeBin(repo, 'gh', [{ stdout: JSON.stringify({ number: 7, headRefName: 'feat/x', headRefOid: sha, title: '[P/458] 제목', url: 'url' }) }]); process.env.GH = gh.path; process.env.ORCH_GH_CACHE = '0'
   writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ finish: { board: 'chosen.json', task_pattern: String.raw`\[([^\]]+)\]` } }))
   writeFileSync(join(repo, 'chosen.json'), JSON.stringify({ items: [{ id: 'item', status: 'wait', branch: 'feat/x', ...(urlOnly ? { task: 'https://x/1' } : {}) }] }))
@@ -176,7 +176,7 @@ function bounceSetup(options: { sendCode?: number; open?: boolean; dispatch?: st
 }
 function bounceRules(dones: unknown[], statuses: unknown[] = [], status = 'completed') {
   bin.setRules([
-    { args: ['check', 'worker_done'], stdout: envelope(dones) }, { args: ['check', 'status,question'], stdout: envelope(statuses) },
+    { args: ['check', 'worker_done'], stdout: envelope(dones) }, { args: ['check', 'status,question,merge_ready'], stdout: envelope(statuses) },
     { args: ['inbox'], stdout: envelope([]) },
     { args: ['worker-show'], stdout: JSON.stringify({ ok: true, result: { dispatch: { id: 'd1', status } } }) },
     { args: ['send'], stdout: JSON.stringify({ ok: true, result: { message: { id: 'notice' } } }) },
@@ -278,7 +278,7 @@ test('DONE-RETURNED 전송이 실패하면 다시 되돌리지 않고 알림만 
   const sent = bounceSetup()
   bounceRules([done('d1')])
   bin.setRules([
-    { args: ['check', 'worker_done'], stdout: envelope([done('d1')]) }, { args: ['check', 'status,question'], stdout: envelope([]) }, { args: ['inbox'], stdout: envelope([]) },
+    { args: ['check', 'worker_done'], stdout: envelope([done('d1')]) }, { args: ['check', 'status,question,merge_ready'], stdout: envelope([]) }, { args: ['inbox'], stdout: envelope([]) },
     { args: ['worker-show'], stdout: JSON.stringify({ ok: true, result: { dispatch: { id: 'd1', status: 'completed' } } }) },
     { args: ['send'], stdout: '', code: 1 },
   ])
@@ -385,7 +385,7 @@ function foreignSetup(t: Parameters<Parameters<typeof test>[1]>[0], dispatch: st
     writeFileSync(loopFile(other), JSON.stringify({ pid: process.pid, run: 'R', repo: other, tick_sec: 300, started_at: at, alive_at: at, last_tick: at, ticks: 1, errors: {} }))
   }
   bin.setRules([
-    { args: ['check', 'worker_done'], stdout: envelope([done(`${dispatch}-done`, dispatch)]) }, { args: ['check', 'status,question'], stdout: envelope([]) },
+    { args: ['check', 'worker_done'], stdout: envelope([done(`${dispatch}-done`, dispatch)]) }, { args: ['check', 'status,question,merge_ready'], stdout: envelope([]) },
     { args: ['inbox'], stdout: envelope([]) },
     { args: ['worker-show'], stdout: JSON.stringify({ ok: true, result: { dispatch: { id: dispatch, status: 'completed' }, worker: { worktreeId: deleted ? `other-id::${join(other, 'worktrees', 'gone')}` : `repo::${other}` } } }) },
     { args: ['repo', 'list'], stdout: JSON.stringify({ ok: true, result: { repos: [{ id: 'mine-id', path: repo }, { id: 'other-id', path: other }] } }) },
@@ -420,7 +420,7 @@ test('띄우기 기록이 없어도 Orca 의 워크트리가 이 저장소의 gi
   execFileSync('git', ['-C', repo, 'worktree', 'add', '-q', '-b', 'wt', linked])
   for (const [dispatch, worktree] of [['linked', linked], ['here', join(repo, 'worktrees', 'gone')]]) {
     bin.setRules([
-      { args: ['check', 'worker_done'], stdout: envelope([done(dispatch)]) }, { args: ['check', 'status,question'], stdout: envelope([]) },
+      { args: ['check', 'worker_done'], stdout: envelope([done(dispatch)]) }, { args: ['check', 'status,question,merge_ready'], stdout: envelope([]) },
       { args: ['inbox'], stdout: envelope([]) },
       { args: ['worker-show'], stdout: JSON.stringify({ ok: true, result: { dispatch: { id: dispatch, status: 'completed' }, worker: { worktreeId: `repo::${worktree}` } } }) },
       { args: ['send'], stdout: JSON.stringify({ ok: true, result: { message: { id: 'notice' } } }) },

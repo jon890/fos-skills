@@ -37,7 +37,7 @@ import type { Message, Notice } from '../core/questions.ts'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { context, isReport, readyOf } from './completion.ts'
+import { context, isReport, readyOf, REPORT_TYPES } from './completion.ts'
 import { envMs } from './env.ts'
 import { fire } from './events.ts'
 import { ghJson } from './gh.ts'
@@ -294,7 +294,7 @@ export function closedReason(message: Message, run: string, repo: string, lookup
   if (!SETTLED.has(status)) return null
   if (lookup.reports === undefined) {
     try {
-      lookup.reports = messages(orca(['check', '--run', run, '--all', '--types', 'status,question']))
+      lookup.reports = messages(orca(['check', '--run', run, '--all', '--types', [...REPORT_TYPES].join(',')]))
     } catch {
       lookup.reports = null
     }
