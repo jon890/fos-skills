@@ -18,6 +18,7 @@ import { claudeProfile, codexUsage, CREATOR } from './fixtures/usage-limits.ts'
 import { prReadyCases } from './fixtures/pr-ready-cases.ts'
 import { workerPathWithOrch } from './fixtures/worker-orch.ts'
 import { scriptServer } from './fixtures/script-server.ts'
+import { FAKE_CODEX_HOOKS_BODY } from './fixtures/fake-codex-hooks.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/worker/launch-worker.ts', import.meta.url))
@@ -463,6 +464,43 @@ describe('worker 선택 줄 대조', () => {
     })
   }
 
+  test('--agent, --model, --effort 를 모두 빼면 선택 줄의 값으로 띄우고 기록한다', () => {
+    writeFileSync(spec, SELECTED)
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--worktree', worktree], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stderr, /지시서 3번 줄의 `worker 선택:` 값으로 띄운다: --agent codex --model gpt-6\.1-sol --effort low/)
+    assert.match(lines('orca orchestration worker-start')[0], /--agent codex --model gpt-6\.1-sol --effort low/)
+    assert.deepEqual(['agent', 'model', 'effort'].map(k => readLaunch(worktree, 'ctx_1')?.[k as 'agent']), ['codex', 'gpt-6.1-sol', 'low'])
+  })
+
+  test('선택 줄의 effort 가 기본이면 값을 채울 때 --effort 를 넣지 않는다', () => {
+    writeFileSync(spec, SELECTED.replace('impl-planned', 'impl-hard').replace('`codex` `gpt-6.1-sol` effort `low`', '`claude` `claude-fable-5-2` effort `기본`'))
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--worktree', worktree, '--'], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    // impl-hard 는 교대 행이라 실제 시작 조합은 차례가 정한다. 채운 값은 알림 줄로 본다
+    assert.match(r.stderr, /값으로 띄운다: --agent claude --model claude-fable-5-2$/m)
+  })
+
+  test('선택 인자를 하나라도 주면 채우지 않고 빠진 값을 거부한다', () => {
+    writeFileSync(spec, SELECTED)
+    state({ next_ids: ['ctx_1'] })
+    const r = launch(['--worktree', worktree, '--', '--agent', 'codex'], 'bash', false)
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /--model \(없음\), 지시서 gpt-6\.1-sol; --effort \(없음\), 지시서 low/)
+    assert.doesNotMatch(r.stderr, /`worker 선택:` 값으로 띄운다/)
+    assert.equal(existsSync(log), false)
+  })
+
+  test('선택 줄이 없으면 채우지 않고 지금처럼 거부한다', () => {
+    state({ next_ids: ['ctx_1'] })
+    const r = launch(['--worktree', worktree], 'bash', false)
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /`worker 선택:` 줄이 없다/)
+    assert.doesNotMatch(r.stderr, /`worker 선택:` 값으로 띄운다/)
+  })
+
   test('Fable 기본 effort 는 옵션을 생략하고 띄운다', () => {
     writeFileSync(spec, SELECTED.replace('impl-planned', 'impl-hard').replace('`codex` `gpt-6.1-sol` effort `low`', '`claude` `claude-fable-5-2` effort `기본`'))
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
@@ -585,6 +623,27 @@ describe('시작 전 모델 한도', () => {
     assert.deepEqual(readLaunch(worktree, 'ctx_3')?.effective?.alternation, history[2].effective?.alternation)
   })
 
+  test('선택 인자를 빼고 띄워도 교대 차례를 따르고 LAUNCH-EFFECTIVE 와 기록에 요청 값을 남긴다', () => {
+    const selected = PLANNED.replace('`codex` `gpt-6.2-sol`', '`claude` `claude-opus-5-5`')
+    const requested = { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }
+    const next_ids = ['ctx_1', 'ctx_2']
+    state({ next_ids, dispatches: Object.fromEntries(next_ids.map(id => [id, shown('input_accepted')])) })
+    writeFileSync(spec, selected)
+    const effective: unknown[] = []
+    for (const _ of next_ids) {
+      const r = launch(['--worktree', worktree], 'bash', false)
+      assert.equal(r.code, 0, both(r))
+      assert.match(r.stderr, /값으로 띄운다: --agent claude --model claude-opus-5-5 --effort medium/)
+      const line = r.stdout.split('\n').find(line => line.startsWith('LAUNCH-EFFECTIVE '))!
+      effective.push(JSON.parse(line.slice('LAUNCH-EFFECTIVE '.length)).alternation)
+    }
+    const history = launchHistory(worktree)
+    assert.deepEqual(history.map(h => [h.agent, h.effective?.alternation?.reason, h.effective?.alternation?.from]), [
+      ['codex', '번갈아: opus 차례', requested], ['claude', '번갈아: opus 차례', requested],
+    ])
+    assert.deepEqual(effective, history.map(h => h.effective?.alternation))
+  })
+
   test('REQ3: 차례 모델이 소진되면 짝으로 시작하고 다음 사전 검사에서 건너뛴 차례가 다시 나오지 않는다', () => {
     const { account } = codex(100)
     state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0) } })
@@ -615,6 +674,8 @@ describe('시작 전 모델 한도', () => {
   function codexWithHook(trust: string): void {
     const models = [{ slug: 'gpt-6.2-sol', visibility: 'list', supported_reasoning_levels: [{ effort: 'medium' }] }]
     const hook = { eventName: 'preToolUse', command: '/plugins/x/bin/hook', source: 'plugin', pluginId: 'x@market', enabled: true, trustStatus: trust }
+    // 실제 Codex 홈을 고치지 않게 빈 홈을 준다. key 와 currentHash 가 없는 응답이라 자동 신뢰하지 않는다
+    env.CODEX_HOME = join(tmp, 'codex-home')
     env.CODEX_BIN = linkBin(tmp, 'codex', `
       if (process.argv[2] !== 'app-server') { console.log(${JSON.stringify(JSON.stringify({ models }))}); process.exit(0) }
       let buf = ''
@@ -638,6 +699,28 @@ describe('시작 전 모델 한도', () => {
     assert.match(r.stderr, /^경고: Codex 계정 홈의 hook 이 신뢰를 기다려\(x@market 1개\(modified\)\) 같은 등급 claude opus 로 바꿨다\. .*CODEX_HOME=.* codex 를 한 번 열어/m)
     assert.equal(override(r)?.reason, 'Codex hook 신뢰 대기: x@market 1개(modified)')
     assert.equal(launchHistory(worktree)[0].effective?.candidateOverride?.reason, 'Codex hook 신뢰 대기: x@market 1개(modified)')
+  })
+
+  test('설치된 플러그인의 hook 이 신뢰를 기다리면 신뢰로 기록하고 codex 로 띄운다', () => {
+    const home = join(tmp, 'codex-home')
+    mkdirSync(home, { recursive: true })
+    writeFileSync(join(home, 'config.toml'), '[plugins."x@market"]\nenabled = true\n')
+    const hooks = join(tmp, 'fake-hooks.json')
+    const key = 'x@market:hooks/hooks.json:pre_tool_use:0:0'
+    writeFileSync(hooks, JSON.stringify([{ key, eventName: 'preToolUse', command: '/plugins/x/bin/hook', source: 'plugin', pluginId: 'x@market', enabled: true, trustStatus: 'modified', currentHash: 'sha256:c1/sha256:d2e3f4a5b6c7d8e9' }]))
+    Object.assign(env, {
+      CODEX_BIN: linkBin(tmp, 'codex', FAKE_CODEX_HOOKS_BODY), CODEX_HOME: home, FAKE_CODEX_HOOKS: hooks,
+      FAKE_CODEX_MODELS: JSON.stringify({ models: [{ slug: 'gpt-6.2-sol', visibility: 'list', supported_reasoning_levels: [{ effort: 'medium' }] }] }),
+    })
+    state(once)
+    writeFileSync(spec, PLANNED)
+    const r = launch(['--worktree', worktree, '--', ...SOL], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(started(), /--agent codex --model gpt-6\.2-sol --effort medium/)
+    assert.ok(r.stdout.includes(`HOOK-TRUSTED ${home} ${key} d2e3f4a5b6c7`), both(r))
+    assert.doesNotMatch(r.stderr, /신뢰를 기다려/)
+    assert.equal(override(r), undefined)
+    assert.match(readFileSync(join(home, 'config.toml'), 'utf8'), /trusted_content_hash = "sha256:d2e3f4a5b6c7d8e9"/)
   })
 
   test('Codex hook 이 모두 신뢰됐으면 codex 로 띄운다', () => {

@@ -83,7 +83,7 @@ orch config unset contracts.merge_command contracts.paths
 | `finish` | `merge_timeout`, `deploy_timeout`, `poll_interval` | null, 또는 양수인 유한한 수나 그렇게 읽히는 문자열. `poll_interval` 은 타이머 상한 이하 |
 | `finish` | `worker_done_timeout` | null, 또는 0 이상의 유한한 수나 그렇게 읽히는 문자열. 0 은 기다리지 않음 |
 | `cleanup` | `repo`, `gh_host`, `run` | 문자열이나 null. 정리할 저장소, GitHub 호스트, Orca Run id |
-| `cleanup` | `orch_dir`, `previews`, `board` | 문자열이나 null. orch 작업 폴더, 함께 정리할 미리보기 폴더, 보드 파일. 미리보기는 content-preview 의 산출물이라 주지 않으면 보지 않는다 |
+| `cleanup` | `orch_dir`, `previews`, `board` | 문자열이나 null. orch 작업 폴더, 함께 정리할 미리보기 폴더, 보드 파일. 미리보기 폴더는 주지 않으면 `.orch/previews` 이고, null 이면 `orch cleanup handoff` 가 보지 않는다 |
 | `cleanup` | `trash` | 문자열이나 null. 휴지통 폴더. 기본은 `~/.Trash/orch-cleanup-<날짜>` |
 | `cleanup` | `queue_days`, `state_days`, `gh_log_days`, `handoff_days`, `specs_days`, `folder_days`, `data_days` | null, 또는 0 이상의 유한한 수나 그렇게 읽히는 문자열. 큐 로그, 상태 파일, GitHub 조회 로그, 폴더, 데이터 파일의 기준 일수. 파일 범위와 기본값은 [정리](cleanup.md#정리)를 따른다 |
 | `cleanup` | `data_ext` | 문자열이나 null. 데이터 파일 확장자 |
@@ -145,7 +145,6 @@ orch config unset contracts.merge_command contracts.paths
   },
   "cleanup": {
     "gh_host": "github.example.com",
-    "previews": ".omc/previews",
     "trash": "~/.Trash/orch-cleanup"
   },
   "queue": {
@@ -224,16 +223,18 @@ orch 의 파일은 주 checkout 의 `.orch/` 아래에 둔다. 워크트리에�
 | `bin/` | 저장소 포장 스크립트 |
 | `feedback/` | worker 가 쌓은 스킬 개선 후보. 다시 보는 법은 [`feedback-review.md`](feedback-review.md) |
 | `study/` | 일하다 생긴 공부 후보. 후보마다 `<slug>.md` 하나다. 모으고 글 쓰기로 넘기는 법은 [`study-candidates.md`](study-candidates.md) |
+| `previews/` | 사용자가 볼 미리보기(승인 카드, content-preview 본문, `/report` 보고서). 지우는 때는 아래 「작업 산출물의 자리와 지우는 때」 |
 
 ### 작업 산출물의 자리와 지우는 때
 
 작업 중에 생기는 파일은 아래 표대로 둔다. 지시서 검사(`spec-lint`)가 표 밖의 자리를 막고, 정기 정리(`orch cleanup sweep`, 루프도 부른다)가 표대로 휴지통 폴더로 옮긴다. 사람이 확인하고 지울 일을 없애려는 것이다(사용자 결정 2026-11-24).
-정리는 모두 미리 보기와 `--apply` 를 나누고, 기한은 `cleanup` 절의 설정으로 바꾼다. 판정 코드는 `scripts/lib/folder-retention.ts`, `scripts/lib/queue-logs.ts`, `scripts/cleanup/steps/state.ts`, `scripts/cleanup/steps/specs.ts` 에 있다.
+정리는 모두 미리 보기와 `--apply` 를 나누고, 기한은 `cleanup` 절의 설정으로 바꾼다. 판정 코드는 `scripts/lib/folder-retention.ts`(previews 포함), `scripts/lib/queue-logs.ts`, `scripts/cleanup/steps/state.ts`, `scripts/cleanup/steps/specs.ts` 에 있다.
 
 | 폴더 | 담는 것 | 이름 꼴 | 지우는 때 |
 | --- | --- | --- | --- |
-| 세션 임시 폴더 | 한 번 쓰고 끝나는 파일(PR 본문 초안, 미리보기, 조사 결과) | 자유 | OS 가 지운다 |
+| 세션 임시 폴더 | 한 번 쓰고 끝나는 파일(PR 본문 초안, 조사 결과). 사용자가 볼 미리보기는 `previews/` 에 둔다 | 자유 | OS 가 지운다 |
 | `handoff/` | 코디네이터가 읽어야 하는 것만(대신 게시할 본문, ask 로 확인받을 본문) | `pr-<번호>/`, `pending/<워크트리 이름>/` 두 꼴만 | `pr-<번호>/` 는 그 PR 이 머지되거나 닫히면 바로. `pending/` 은 그 워크트리가 없어지고 `cleanup.handoff_days`(기본 3)일 뒤. 두 꼴 밖의 이름은 이름에 든 PR 이 닫혔으면 바로, 아니면 같은 기한 뒤 |
+| `previews/` | 사용자가 볼 미리보기(승인 카드, content-preview 본문, `/report` 보고서) | 승인 카드는 `previews/<보드 항목 id>/`, 그 밖에는 자유 | 승인 카드가 가리키는 폴더는 그 폴더 안을 가리키는 카드가 모두 쓰였거나(확인 통과) 거둬졌거나 다른 카드로 바뀌고 30분이 지난 뒤 다음 정기 정리 때. 열린 카드나 확인 전인 카드가 그 폴더 안 어디든 가리키면 남긴다. 카드가 없는 미리보기는 `orch cleanup handoff` 가 `cleanup.folder_days`(기본 3)일 뒤 옮긴다. 이 기한 정리도 아직 쓰는 카드와 닫힌 지 30분이 안 된 카드의 미리보기는 남기고, 승인 파일을 읽지 못하면 미리보기를 보지 않는다 |
 | `data/` | 여러 날 다시 돌리는 검증 도구와 그 기준값(모델 비교 자료 포함) | `data/<보드 항목 id>/` | 그 보드 항목을 지우면(`orch board del`, `del --done` 포함) 다음 정기 정리 때. 폴더가 아닌 파일은 `cleanup.handoff_days` 일 뒤 |
 | `queue/` | 머지 큐와 마무리 출력(`finish-<PR>.out`, `.pid`) | 지금 이름 규칙 | 든 PR 이 모두 머지되거나 닫히고 그 큐나 마무리가 끝났으면 `cleanup.queue_days`(기본 1)일 뒤. 열린 PR 과 실행 중인 것은 남긴다 |
 | `state/` | 상주 루프와 정리가 기억하는 것 | 지금 이름 규칙 | 띄우기 기록, 마무리 표시, GitHub 조회 로그만 기한 뒤. 대상과 기한은 [정리](cleanup.md#정리)의 보존 기한 표 |

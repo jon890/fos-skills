@@ -1023,3 +1023,16 @@ test('공통 지시서의 브라우저와 도구 출력 규칙이 낡았으면 s
   assert.match(result.stdout, /공통: 틀의 규칙 표지 .*browser-space/)
   assert.match(result.stdout, /공통: 표지 `tool-output` 가 붙은 규칙이 틀과 다르다/)
 })
+
+test('머리에서 공통 지시서를 상대 경로로 가리키면 절대 경로를 안내하고, 절대 경로와 배경 절의 예시는 넘긴다', () => {
+  const common = write(join(specs, 'spec-common.md'), '공통 규칙\n')
+  const r = run(['--repo', repo, spec('spec-rel', '공통 지시서: `.orch/specs/spec-common.md` 를 먼저 읽는다.')])
+  assert.equal(r.code, 0, r.stdout)
+  assert.ok(r.stdout.includes(`spec-rel.md:1: 공통 참조: \`.orch/specs/spec-common.md\` 는 상대 경로라`), r.stdout)
+  assert.ok(r.stdout.includes(`절대 경로로 적는다(예: ${common})`), r.stdout)
+  assert.match(r.stderr, /공통 참조 경고 1건/)
+  const ok = run(['--repo', repo, spec('spec-abs', `공통 지시서: ${common} 를 먼저 읽는다.`)])
+  assert.doesNotMatch(ok.stdout, /공통 참조/)
+  const background = write(join(specs, 'spec-bg.md'), `# 배경만\n공통 지시서: ${common}\n${SELECTED}\n${BRANCH}\n## 배경\n옛 지시서는 .orch/specs/spec-common.md 를 가리켰다.\n${NO_LOOP}\n`)
+  assert.doesNotMatch(run(['--repo', repo, background]).stdout, /공통 참조/)
+})

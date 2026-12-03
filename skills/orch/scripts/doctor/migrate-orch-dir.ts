@@ -30,8 +30,8 @@
 //
 // 옮긴 뒤 고치는 것 (옮길 것이 없어도 --apply 마다 한다. 중간에 멈춘 뒤 다시 돌려도 남지 않는다):
 //     - orch 작업 폴더의 .md, .json 파일(bin 아래는 빼고) 안의 옛 경로를 새 경로로 바꾼다. 지시서, PR 본문, 설정, 오버레이가 여기 해당한다
-//     - 설정(config.json)의 cleanup 절: 옛 키 omc, handoffs 를 지운다. .omc/previews 가 있고 previews 키가 없으면
-//       ".omc/previews" 를 써 넣어 미리보기 정리를 이어 간다. 설정 파일이 없으면 그 값만 담아 새로 만든다
+//     - 설정(config.json)의 cleanup 절: 옛 키 omc, handoffs 를 지운다. 옛 미리보기 폴더(.omc/previews)는 쌍으로 <orch>/previews 에 옮기고
+//       cleanup.previews 의 옛 값은 위 경로 바꾸기가 새 경로로 고친다. 새 기본값이 그 폴더라 키가 없어도 정리를 이어 간다
 //     - git 이 orch 작업 폴더를 무시하게 한다(lib/paths.ts 의 ensureIgnored)
 //     - 옛 위치(쌍의 옛 경로와 lib/paths.ts 의 LEGACY_MARKERS)에 남은 빈 폴더를 지운다. .omc 와 .claude 자체는 남긴다
 //
@@ -133,7 +133,6 @@ const LOCAL_DIRS = ['.claude', '.omc/handoffs', '.omc/orch']
 // LOCAL_DIRS 아래에서도 보지 않는 폴더. 다른 체크아웃이 들어 있다
 const LOCAL_SKIP = new Set(['worktrees'])
 const KEEP_DIRS = new Set(['.omc', '.claude'])
-const PREVIEWS = '.omc/previews'
 const SHOWN_REFS = 60
 // finish-pr.ts 의 NUMBER_OK 와 같다. 만든 after-deploy.ts 에 그대로 적는다
 const NUMBER_OK = '^[A-Za-z0-9._/-]+$'
@@ -580,7 +579,7 @@ function move(src: string, dst: string, root: string, movingRoot = src): void {
 }
 
 // [새 설정, 설명 목록]. 바꿀 것이 없으면 [null, []]
-function configChanges(config: unknown, root: string, found: boolean): [Record<string, unknown> | null, string[]] {
+function configChanges(config: unknown): [Record<string, unknown> | null, string[]] {
   if (!isObject(config) || (config.cleanup !== undefined && !isObject(config.cleanup))) return [null, []]
   const cleanup: Record<string, unknown> = { ...((config.cleanup as Record<string, unknown> | undefined) ?? {}) }
   const notes: string[] = []
@@ -589,10 +588,6 @@ function configChanges(config: unknown, root: string, found: boolean): [Record<s
       notes.push(`cleanup.${key} 를 지운다(${pyStr(cleanup[key])})`)
       delete cleanup[key]
     }
-  }
-  if (isDir(join(root, PREVIEWS)) && !Object.hasOwn(cleanup, 'previews')) {
-    cleanup.previews = PREVIEWS
-    notes.push(`cleanup.previews 에 ${PREVIEWS} 를 넣는다${found ? '' : '. 설정 파일을 새로 만든다'}`)
   }
   if (notes.length === 0) return [null, []]
   if (Object.keys(cleanup).length > 0) return [{ ...config, cleanup }, notes]
@@ -635,11 +630,11 @@ function finish(plan: Plan, rules: Rule[], apply: boolean): { did: boolean; skip
   // config.json 의 경로 치환과 cleanup 이전도 같은 잠금 안에서 최신 값에 적용한다.
   let configCount = 0
   let configNotes: string[] = []
-  const change = (raw: unknown, found: boolean) => {
+  const change = (raw: unknown) => {
     const [text, count] = rewrite(JSON.stringify(raw), rules)
     configCount = count
     const rewritten: unknown = JSON.parse(text)
-    const [config, notes] = configChanges(rewritten, plan.root, found)
+    const [config, notes] = configChanges(rewritten)
     configNotes = notes
     return config ?? (count > 0 ? rewritten : undefined)
   }
@@ -647,10 +642,10 @@ function finish(plan: Plan, rules: Rule[], apply: boolean): { did: boolean; skip
     skipped = true
     err(`설정 변경을 건너뜀: ${reason.replace(/[\r\n]+/g, ' ')}`)
   }
-  if (apply && (isFile(configPath) || isDir(join(plan.root, PREVIEWS)))) {
+  if (apply && isFile(configPath)) {
     let read = false
     try {
-      updateConfig(plan.root, (raw, found) => { read = true; return change(raw, found) })
+      updateConfig(plan.root, (raw) => { read = true; return change(raw) })
     } catch (error) {
       // 읽기 실패만 건너뛴다. 변경 함수나 저장·잠금 실패는 그대로 실패한다.
       if (read || !(error instanceof ConfigError)) throw error
@@ -660,7 +655,7 @@ function finish(plan: Plan, rules: Rule[], apply: boolean): { did: boolean; skip
   else {
     const read = readConfigFile(plan.root)
     if (read.error) skipConfig(`설정 파일을 읽지 못했다: ${read.file}: ${read.error}`)
-    else change(read.exists ? read.value : {}, read.exists)
+    else change(read.exists ? read.value : {})
   }
   if (configCount > 0) {
     did = true

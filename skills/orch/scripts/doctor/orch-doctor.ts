@@ -9,7 +9,7 @@
 // 옛 진입점 `orch-doctor.py` 는 ts_shim.py 로 같은 판정을 한다.
 //
 // 사용법:
-//     orch-doctor.ts [--skill-dir DIR] [--remote URL] [--branch main] [--skip-version] [--run ID] [--skip-questions] [--repo DIR]
+//     orch-doctor.ts [--skill-dir DIR] [--remote URL] [--branch main] [--skip-version] [--run ID] [--skip-questions] [--repo DIR] [--dry-run]
 //
 //     --skill-dir       볼 스킬 디렉터리. 기본은 이 스크립트의 상위 디렉터리($SKILL_DIR)
 //     --remote          원본 저장소. 주지 않으면 설치 경로의 마켓플레이스 clone 의 origin 을 쓴다
@@ -57,6 +57,10 @@
 //     UNKNOWN-HOOK 은 종료 코드를 바꾸지 않는다. 오타 난 핸들러는 불리지 않아 조용히 빠지므로 알려야 한다.
 //     ADR-RESERVE-MISSING 은 plan 오버레이 표에서 `ADR 색인 생성 | 한다` 이거나 docs/adr 바로 아래에 번호로 시작하는 .md 가 있는데
 //     config.json 의 adr.dirs 가 없을 때 낸다. 색인 생성이나 번호 붙은 ADR 은 병렬 PR 의 번호 충돌 가능성을 드러내며, 경고라 종료 코드를 바꾸지 않는다.
+//     MISSING-BOARD <절>.board <경로> 는 finish.board 나 cleanup.board 가 적은 보드 파일이 없을 때 낸다. 마무리와 정리가 빈 보드로 판정하므로
+//     알린다(옛 .omc/board.json 을 그대로 둔 설정이 있었다, 2026-12-03). 경고라 종료 코드를 바꾸지 않는다.
+//     OLD-PREVIEWS <폴더> 는 옛 미리보기 폴더(.omc/previews)에 파일이 남았을 때 낸다. 미리보기 자리는 <orch 루트>/previews 이고
+//     `orch doctor migrate` 가 옮긴다. 경고라 종료 코드를 바꾸지 않는다.
 //
 // 비공개 낱말 목록 판정(늘 본다):
 //     비공개 낱말 목록(lib/private-words.ts 의 privateWordsPath)에 낱말이 없고 --repo 가 GitHub 공개 저장소면 PRIVATE-WORDS-MISSING 을 낸다.
@@ -143,6 +147,12 @@
 //     다음 줄에 Orca 설정 화면에서 더하라는 고칠 줄을 낸다. 프로필을 고르는 법과 읽는 파일은 codex-orca-args.ts 머리 주석이 소유한다.
 //     Orca 가 없거나 파일을 읽지 못하면 내지 않는다. 파일은 고치지 않는다. 경고라 종료 코드를 바꾸지 않는다.
 //
+// Codex hook 신뢰 유지(늘 본다):
+//     `codex` 명령이 있는 머신에서 Codex 홈마다 신뢰를 기다리는 hook 을 보고, 설치된 플러그인과 그 홈 hooks.json 의 hook 은 신뢰로 기록한다
+//     (trust-hooks.ts 의 hookTrustLines, 작업 폴더는 --repo 의 주 checkout). 플러그인 갱신 뒤 doctor 를 돌리면 신뢰가 맞춰진다.
+//     --dry-run 이면 기록하지 않고 HOOK-WOULD-TRUST 로만 낸다. 대상과 출력 줄은 lib/codex-hook-trust.ts 머리 주석이 소유한다.
+//     모두 신뢰돼 있으면 아무 줄도 내지 않는다. 경고라 종료 코드를 바꾸지 않는다.
+//
 // worker 판정(--run 을 줄 때):
 //     그 Run 의 worker-list 행 가운데 살아 있는 dispatch 이고 터미널의 ownershipState 가 user_owned 인 것을 lib/worker-state.ts 로 판정한다.
 //     새 세션에서 띄운 worker 를 Orca 가 user_takeover 로 적어, 일하는 worker 가 사용자에게 넘어간 것처럼 보인다.
@@ -212,12 +222,13 @@
 //     WAIT-STALE <pid> <번들 sha 나 버전>          지금 세션의 설치본이 아닌 번들로 도는 대기. 다음 줄에 다시 거는 안내가 온다
 //     CODEX-OUTDATED <설치> <최신>                설치된 Codex CLI 가 최신보다 낮다(위 「Codex CLI 판정」). 다음 줄에 갱신 명령이 온다
 //     CODEX-HOOK-TRUST-ARG-MISSING <프로필 파일>  Orca 의 Codex 기본 인자에 hook 신뢰 건너뛰기가 없다(위 「Codex 기본 인자 판정」). 다음 줄에 고칠 것이 온다
+//     HOOK-TRUSTED, HOOK-WOULD-TRUST, HOOK-KEPT, HOOK-TRUST-FAIL  Codex hook 신뢰 유지 결과(위 「Codex hook 신뢰 유지」)
 //     질문이 많은 Run 의 조회 범위 안내는 stderr 로 낸다(lib/questions.ts 머리 주석).
 //
 // 짧은 출력(진입점의 orch doctor, lib/output.ts): 판정 줄과 그 뒤 들여 쓴 고칠 줄(고칠 명령, 새 꼴, 명령)만 낸다. `  안내:` 줄은 --full 이다.
 //
 // 종료 코드:
-//     0  STALE, MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, OLD-INBOX-FILTER, LEGACY-REVIEW-KEY, DRAFT-CI-RETIRED, RETIRED-TEXT, PRIVATE-WORDS-MISSING, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, QUEUE-STUCK, STUDY-OPEN, ORCA-SHAPE, CODEX-OUTDATED, CODEX-HOOK-TRUST-ARG-MISSING, CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER, HOOK-FAIL 줄은 있을 수 있다)
+//     0  STALE, MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, OLD-INBOX-FILTER, LEGACY-REVIEW-KEY, DRAFT-CI-RETIRED, RETIRED-TEXT, PRIVATE-WORDS-MISSING, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, QUEUE-STUCK, STUDY-OPEN, ORCA-SHAPE, CODEX-OUTDATED, CODEX-HOOK-TRUST-ARG-MISSING, HOOK-*(HOOK-FAIL 포함), CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER 줄은 있을 수 있다)
 //     1  STALE, MISSING, UNANSWERED 나 INVALID-CONFIG 가 있다
 //     2  사용법 오류
 //
@@ -248,7 +259,7 @@ import { defaultBase, mainCheckout } from '../lib/git.ts'
 import { orchContext } from '../lib/bundle.ts'
 import { fragmentDoctorLines } from '../lib/shared-fragments.ts'
 import { isRegistered, loopStatus, readLoop, recheckMs, registeredRuns } from '../lib/loop.ts'
-import { orchDir, pathOf } from '../lib/paths.ts'
+import { hasFiles, orchDir, pathOf } from '../lib/paths.ts'
 import { acceptedPr, isCore, isOpen as feedbackOpen, scan as scanFeedback } from '../lib/feedback.ts'
 import { feedbackRepos, prResult, sentMarker } from '../lib/feedback-loop.ts'
 import { moveToTrash } from '../lib/spec.ts'
@@ -268,6 +279,7 @@ import { emit } from '../lib/output.ts'
 import { checkInstallPaths } from '../lib/install-record.ts'
 import { codexOutdatedLines } from './codex-version.ts'
 import { codexArgsLines } from './codex-orca-args.ts'
+import { hookTrustLines } from './trust-hooks.ts'
 import type { Visibility } from '../lib/private-words.ts'
 import { privateWordsPath, readPrivateWords, repoVisibility } from '../lib/private-words.ts'
 import { ghJson, ghRepoVisibility } from '../lib/gh.ts'
@@ -276,7 +288,7 @@ import type { Proc } from '../lib/queue-process.ts'
 import { queueTree, readTurns, stuckLine, stuckTurn } from '../lib/queue-turn.ts'
 
 const USAGE =
-  '사용법: orch-doctor.ts [--skill-dir DIR] [--remote URL] [--branch main] [--skip-version] [--run ID] [--skip-questions] [--repo DIR]'
+  '사용법: orch-doctor.ts [--skill-dir DIR] [--remote URL] [--branch main] [--skip-version] [--run ID] [--skip-questions] [--repo DIR] [--dry-run]'
 const SHA = /^[0-9a-f]{7,40}$/
 const REF = /(?:\$(?:(?<sibling>[A-Z][A-Z0-9_]*)_)?SKILL_DIR\/|\]\((?<up>(?:\.\.\/)*))scripts\/(?<name>[A-Za-z0-9_.-]+)/g
 // 진입점(bin/orch.ts)이 부르는 스크립트. `"$SKILL_DIR/bin/orch.ts" wait-important --run ...` 의 이름을 명령 표가 scripts/<묶음>/ 의 .ts 로 푼다
@@ -499,7 +511,9 @@ function checkRepo(repo: string, schema: Schema | null, read: ReturnType<typeof 
         lines.push(`OLD-BOARD ${board}: ${orchWord()} doctor migrate --repo ${shQuote(repo)} 로 미리 본 뒤 --apply 로 옮긴다`)
       }
     }
+    lines.push(...missingBoardFiles(repo, config))
   }
+  lines.push(...oldPreviews(repo))
   lines.push(...legacyInboxFilter(repo, config))
   lines.push(...missingAdrReservation(repo, config))
   lines.push(...legacyReviewKeys(config))
@@ -512,6 +526,25 @@ function checkRepo(repo: string, schema: Schema | null, read: ReturnType<typeof 
     }
   }
   return lines
+}
+
+// 머리 주석의 MISSING-BOARD. 설정이 적은 보드 파일이 없으면 마무리와 정리가 빈 보드로 판정한다
+function missingBoardFiles(repo: string, config: Config): string[] {
+  const lines: string[] = []
+  for (const section of ['finish', 'cleanup'] as const) {
+    const value = config[section]?.board
+    if (typeof value !== 'string' || !value) continue
+    const board = resolveBoardSetting(repo, value)
+    if (!isFile(board)) lines.push(`MISSING-BOARD ${section}.board ${board}: 그 파일이 없다. 보드 파일 경로로 고치거나 키를 지운다(기본 ${defaultBoardPath(repo)})`)
+  }
+  return lines
+}
+
+// 머리 주석의 OLD-PREVIEWS. 옛 미리보기 폴더는 정리가 보지 않는다
+function oldPreviews(repo: string): string[] {
+  const old = join(mainCheckout(repo), '.omc', 'previews')
+  if (!hasFiles(old)) return []
+  return [`OLD-PREVIEWS ${old}: ${orchWord()} doctor migrate --repo ${shQuote(repo)} 로 미리 본 뒤 --apply 로 ${pathOf('previews', repo)} 에 옮긴다`]
 }
 
 // 머리 주석의 LEGACY-REVIEW-KEY. queue.auto_review 의 옛 문구 판정 키는 읽지 않는다. 종료 코드에는 영향이 없다
@@ -991,6 +1024,7 @@ async function executeMain(argv: string[]): Promise<number> {
       'skip-version': { type: 'boolean', default: false },
       run: { type: 'string' },
       'skip-questions': { type: 'boolean', default: false },
+      'dry-run': { type: 'boolean', default: false },
       repo: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
     } as const
@@ -1048,7 +1082,7 @@ async function executeMain(argv: string[]): Promise<number> {
       : []
   const workerLines = [...(runId ? checkWorkers(runId, repo) : []), ...checkHeldWorktrees(runId, repo)]
   const shapeLines = checkOrcaShape()
-  const codexLines = [...await codexOutdatedLines(), ...codexArgsLines()]
+  const codexLines = [...await codexOutdatedLines(), ...codexArgsLines(), ...hookTrustLines(repo, { dryRun: values['dry-run'], quietOk: true })]
   // 짧은 출력(진입점의 orch doctor)은 판정 줄과 들여 쓴 고칠 줄만 낸다. `  안내:` 줄은 --full 이다(lib/output.ts 의 emit)
   emit(`${[...version.lines, ...scripts.lines, ...installLines, ...checkCli(skillDir), ...repoLines, ...questions.lines, ...loopLines, ...staleLoops(configDir), ...staleWaiters(configDir), ...workerLines, ...shapeLines, ...codexLines].join('\n')}`, [], { fix: true })
 

@@ -1,5 +1,30 @@
 # CHANGELOG: orch
 
+## 0.35.0 (2026-12-03)
+
+- 미리보기 자리의 기본값을 `.orch/previews/` 로 바꾼다. `orch paths previews` 로 받고, `cleanup.previews` 를 주지 않아도 `orch cleanup handoff` 가 이 폴더를 기한대로 정리한다. 설정에 null 을 적으면 보지 않는다.
+- `orch cleanup handoff` 의 기한 정리는 열린 카드, 확인 전 카드, 고쳐 달라는 카드와 닫힌 지 30분이 안 된 카드의 미리보기를 남긴다.
+- 승인 카드가 가리키는 `previews/<이름>/` 폴더는 그 폴더를 가리키는 카드가 모두 쓰였거나 거둬졌거나 다른 카드로 바뀌고 30분이 지나면 정기 정리가 휴지통 폴더로 옮긴다. 열린 카드와 확인 전 카드가 그 폴더 안 어디든 가리키면 남긴다.
+- `orch doctor migrate` 가 옛 `.omc/previews` 를 `.orch/previews` 로 옮기고, 설정과 승인 기록의 옛 경로를 고친다. 설정에 `cleanup.previews` 를 새로 넣지 않는다.
+- `orch doctor` 가 설정의 `finish.board`, `cleanup.board` 가 없는 파일을 가리키면 `MISSING-BOARD`, 옛 미리보기 폴더에 파일이 남았으면 `OLD-PREVIEWS` 경고를 낸다.
+
+## 0.34.1 (2026-12-03)
+
+- `orch loop start` 가 `--run` 없이도, 메인이 없는데 묶이지 않은 터미널이면 `LOOP-START-UNBOUND` 와 `run-use` 안내를 내고 5 로 끝난다.
+
+## 0.34.0 (2026-12-03)
+
+- 플러그인을 갱신해도 Codex worker 가 hook 검토 화면에서 멈추지 않게, `orch worker launch` 와 `orch doctor` 가 설치된 플러그인 hook 을 신뢰로 기록한다.
+- 새 명령 `orch doctor trust-hooks [--dry-run]` 으로 따로 맞추거나 바뀔 hook 만 볼 수 있다.
+
+## 0.33.0 (2026-12-03)
+
+- `orch worker launch` 의 `--` 뒤에 `--agent`, `--model`, `--effort`, `--terminal` 을 모두 빼면 지시서 `worker 선택:` 줄의 값으로 띄운다. 지금까지는 `--agent (없음)` 으로 거부했다.
+
+## 0.32.1 (2026-12-03)
+
+- 개별 지시서가 공통 지시서를 상대 경로(`.orch/specs/spec-common.md`)로 가리켜도 worker 를 띄울 때 워크트리 안 복사본 경로로 바꾸고, `spec-lint` 가 지시서 머리의 상대 경로 참조에 `공통 참조` 경고와 절대 경로 예를 낸다.
+
 ## 0.32.0 (2026-12-03)
 
 - PR 전 검증 지시서의 `검증 대상:` 줄로 launch 가 워크트리를 구현 커밋에 detached 로 두고, 정리가 끝난 검증 워크트리와 `verify/` 브랜치를 지운다.

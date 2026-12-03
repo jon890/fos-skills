@@ -85,3 +85,24 @@ test('다른 내용의 추적 파일은 원본 내용을 복사하고 handoff �
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('공통 지시서를 상대 경로로 가리켜도 워크트리 안 복사본 경로로 바꾼다', () => {
+  const root = mkdtempSync(join(tmpdir(), 'worker-spec-relative-'))
+  try {
+    const specs = join(root, '.orch', 'specs')
+    const worktree = join(root, 'worktrees', 'task')
+    mkdirSync(specs, { recursive: true })
+    mkdirSync(worktree, { recursive: true })
+    writeFileSync(join(specs, 'spec-common.md'), '공통 규칙')
+    const spec = join(specs, 'spec-task.md')
+    writeFileSync(spec, '# 일\n공통 규칙은 `.orch/specs/spec-common.md` 를 따른다.\n다음은 ./spec-common.md 다.\n')
+    const copied = copyWorkerSpec(spec, root, worktree)
+    const body = readFileSync(copied, 'utf8')
+    const common = join(dirname(copied), 'spec-common.md')
+    assert.ok(body.includes(`\`${common}\` 를 따른다`), body)
+    assert.ok(body.includes(`다음은 ${common} 다.`), body)
+    assert.equal(readFileSync(common, 'utf8'), '공통 규칙')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

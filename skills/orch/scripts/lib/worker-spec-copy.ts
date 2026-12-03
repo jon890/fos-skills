@@ -5,6 +5,8 @@ import { copyFileSync, mkdirSync, readFileSync, realpathSync, statSync, writeFil
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path'
 
 const TEXT_EXTENSIONS = new Set(['.md', '.txt', '.json', '.yaml', '.yml', '.ts', '.tsx', '.js', '.py', '.sh'])
+// `/` 가 든 상대 경로로 적은 공통 지시서. 절대경로 안의 조각은 앞 글자가 `/` 라 잡지 않는다
+const COMMON_RELATIVE = /(^|[\s`'"(<[:])((?:\.{1,2}\/)?(?:[\w.-]+\/)+spec-common\.md)(?![\w.-])/gm
 
 function inside(file: string, directory: string): boolean {
   const rel = relative(directory, file)
@@ -47,6 +49,12 @@ export function copyWorkerSpec(spec: string, repo: string, worktree: string): st
         : inWorktree && fileAt(inWorktree) && readFileSync(resolved).equals(readFileSync(inWorktree)) ? inWorktree
         : copy(resolved)
       return replacement + token.slice(candidate.length)
+    })
+    // 공통 지시서를 상대 경로(`.orch/specs/spec-common.md`)로 가리키면 워크트리에는 git 이 무시한 .orch/ 가 없어
+    // worker 가 열지 못한다. 저장소 루트, 지시서 폴더 순으로 풀고, 못 풀면 지시서 폴더의 공통 지시서로 본다.
+    contents = contents.replace(COMMON_RELATIVE, (token: string, lead: string, rel: string) => {
+      const target = [join(root, rel), join(sourceDir, rel), join(sourceDir, 'spec-common.md')].find(fileAt)
+      return target ? lead + copy(target) : token
     })
     writeFileSync(destination, contents)
     return destination

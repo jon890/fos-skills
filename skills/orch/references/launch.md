@@ -56,7 +56,14 @@ orch worker launch --spec "$SPEC_FILE" --name "$NAME" --base "$BASE" \
   -- --agent "$AGENT" --model "$MODEL" --effort "$EFFORT"
 ```
 
-넘길 조합의 effort가 `기본`이면(예: Haiku 등급) `--effort "$EFFORT"` 를 통째로 뺀다. 행의 두 조합에서 벗어난 인자를 주면 `launch-worker`가 종료 코드 1로 거부한다. 이 절 아래와 다른 절의 같은 꼴 블록도 같다.
+**`--` 뒤의 `--agent`, `--model`, `--effort` 는 생략할 수 있다.** 셋 다 없고 `--terminal` 도 없으면 `launch-worker` 가 지시서 `worker 선택:` 줄의 값을 넣고, 넣은 값을 stderr 에 한 줄로 알린다.
+넣은 값은 직접 준 값과 같게 교대 차례와 `LAUNCH-EFFECTIVE`, 띄운 기록을 거친다. 아래 꼴도 된다.
+
+```bash
+orch worker launch --spec "$SPEC_FILE" --name "$NAME" --base "$BASE"
+```
+
+직접 줄 때 넘길 조합의 effort가 `기본`이면(예: Haiku 등급) `--effort "$EFFORT"` 를 통째로 뺀다. 행의 두 조합에서 벗어난 인자를 주면 `launch-worker`가 종료 코드 1로 거부한다. 이 절 아래와 다른 절의 같은 꼴 블록도 같다.
 
 `make-worktree` 가 거부하면 같은 이름의 로컬이나 원격 브랜치, 또는 경로가 이미 있는 것이다.
 새 일이면 지시서의 브랜치 이름을 바꾼다. 예전에 머지된 PR 과 같은 이름을 다시 쓰면 그 PR 의 기록과 섞인다.
@@ -184,9 +191,19 @@ orch worker link-profile "$PROFILE_ID"
 원인은 `worker-show --dispatch "$DISPATCH_ID"` 의 `lastFailure` 에 나온다.
 알려진 원인은 claude 의 폴더 신뢰 확인, codex 의 업데이트 안내(`agent-update-prompt`), hook 신뢰 확인(`agent-hooks-review-prompt`),
 작업 폴더 신뢰 확인(`agent-trust-workspace`)이다.
-codex 의 hook 신뢰는 Orca 의 Codex 계정 홈마다 따로 저장되고, 어떤 플러그인이든 갱신해 hook 명령이 바뀌면 다시 묻는다.
-`launch-worker` 는 codex 를 고르기 전에 그 홈의 신뢰 상태를 보고, 신뢰를 기다리는 hook 이 있으면 같은 등급의 claude 로 바꿔 띄우며 경고 한 줄로 알린다.
-그 경고를 사용자에게 전하고, 사용자가 그 홈으로 codex 를 한 번 열어(`CODEX_HOME="<홈>" codex`) hook 을 검토하고 신뢰를 고르게 한다. 에이전트가 대신 고르지 않는다.
+codex 의 hook 신뢰는 Codex 홈마다 따로 저장되고, 어떤 플러그인이든 갱신해 hook 명령이나 실행 파일 내용이 바뀌면 다시 묻는다.
+사람 손 없이 신뢰를 유지한다(사용자 결정 2026-12-03). `launch-worker` 는 codex 를 고르기 전에, `orch doctor` 는 늘 신뢰를 맞춘다.
+설치된 플러그인의 hook 과 그 홈 `hooks.json` 의 hook 만 신뢰로 기록하고 `HOOK-TRUSTED` 줄로 알린다.
+저장소 안 `.codex/hooks.json` 같은 다른 출처는 기록하지 않고 `HOOK-KEPT` 줄에 이유를 적는다.
+대상 홈, 백업과 잠금, 줄 형식은 `scripts/lib/codex-hook-trust.ts` 머리 주석이 소유한다.
+기록하지 않고 무엇이 바뀔지만 보려면 다음 명령을 쓴다.
+
+```bash
+orch doctor trust-hooks --dry-run
+```
+
+맞춘 뒤에도 신뢰를 기다리는 hook 이 남으면 `launch-worker` 는 같은 등급의 claude 로 바꿔 띄우며 경고 한 줄로 알린다.
+`HOOK-KEPT` 줄과 그 경고를 사용자에게 전해, 사용자가 그 홈으로 codex 를 한 번 열어(`CODEX_HOME="<홈>" codex`) hook 을 검토하게 한다. 모르는 출처의 hook 은 에이전트가 대신 신뢰하지 않는다.
 Orca 설정 화면의 Codex 기본 인자에 `--dangerously-bypass-hook-trust` 가 있으면 이 확인 없이 띄운다. 없으면 `orch doctor` 가 `CODEX-HOOK-TRUST-ARG-MISSING` 으로 알리고, 그 줄을 사용자에게 전해 설정 화면에서 더하게 한다.
 fos-skills 의 Codex 매니페스트가 hook 을 넣지 않는 이유는 저장소의 `docs/adr/007-codex-manifest-without-hooks.md` 가 소유한다.
 

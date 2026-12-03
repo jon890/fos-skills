@@ -7,7 +7,9 @@
 //     --spec           지시서. spec-line 으로 첫 지시 줄을 만든다. `허락:` 줄이 없으면 거부한다.
 //                      `worker 선택:` 줄(형식은 lib/spec.ts 의 selectionsOf)이 없거나 빠진 요소가 있거나, 그 줄의 에이전트, 모델, effort 가
 //                      WORKER_ARGS 의 --agent, --model, --effort 와 다르면 거부한다. effort `기본` 은 옵션을 주지 않는다.
-//                      --terminal 도 선택 정책은 검사한다. --lint-ack 으로 넘길 수 없다
+//                      --terminal 도 선택 정책은 검사한다. --lint-ack 으로 넘길 수 없다.
+//                      WORKER_ARGS 에 --agent, --model, --effort, --terminal 이 모두 없으면 그 줄의 값을 넣고 띄운다(stderr 에 넣은 값을 알린다).
+//                      하나라도 주면 넣지 않고 준 값을 대조한다
 //     --lint-ack       spec-lint 가 막을 발견을 냈지만 의도한 것이라 넘기는 이유. 이유 없이 넘기는 옵션은 없다(빈 값은 사용법 오류).
 //                      이유는 `lint-ack: <이유>` 줄로 출력하고 띄운 worker 의 기록(lib/launched.ts 의 lint_ack)에 남긴다
 //                      「보드」 발견(붙일 보드 항목을 정하지 못함)은 넘기지 못한다(1-1)
@@ -28,17 +30,19 @@
 //                      통과하면 `PREFLIGHT-OK` 와 0, 걸리면 같은 거부와 종료 코드로 끝난다. 교대 차례를 잡으면 `LAUNCH-EFFECTIVE` 에 실행 후보도 낸다.
 //                      orch worker relaunch 는 abandon 전에 이 차례를 받아 최종 시작에 이어 쓴다. 번호 예약, 워크트리 확인, before-launch 는 하지 않는다.
 //     --watch          띄운 뒤 worker-show 의 단계를 볼 초. 기본 90. 0 이면 보지 않는다
-//     WORKER_ARGS      worker-start 에 그대로 넘긴다(--agent, --model, --effort, --terminal 같은 것).
+//     WORKER_ARGS      worker-start 에 그대로 넘긴다(--agent, --model, --effort, --terminal 같은 것). 생략하면 지시서의 `worker 선택:` 값이다.
 //                      --terminal 은 --agent, --model, --effort 와 함께 쓰지 못한다
 //
 // 차례:
-//     0. selectionVerdict 로 지시서의 행별 worker 와 후보 밖 이유를 검사한다. 새 지시서의 비교 칸과 experiment 줄은 거절한다.
+//     0. 선택 인자가 모두 없으면 fillSelectionDefaults 가 지시서 값을 넣는다. 넣은 값은 직접 준 값과 같게 이어하기 판단, 교대, 기록을 거친다.
+//        selectionVerdict 로 지시서의 행별 worker 와 후보 밖 이유를 검사한다. 새 지시서의 비교 칸과 experiment 줄은 거절한다.
 //        새 실행은 agent/model/effort 도 대조한다. 교대하는 행은 두 조합을 받는다. 같은 지시서·설정의 이어하기는 옛 형식을 허용한다.
 //     0-0. 등급의 차례로 모델을 고르고 세대를 정한다. 사용 한도가 소진됐으면 같은 등급의 짝으로 바꾼다. 고정 선택은 기존 한도 표를 따른다.
 //        모든 후보가 소진됐으면 워크트리와 Task 를 만들기 전에 초기화 시각을 안내하고 멈춘다. 자료가 없으면 USAGE-UNKNOWN 을 내고 이용을 허용한다.
 //        직접 고른 모델(후보 밖:)에도 한도 검사를 한다. 세대 고정 규칙은 원래 모델에만 적용한다.
 //        codex 후보는 그 계정 홈에서 `codex app-server` 의 hooks/list 로 신뢰를 기다리는 hook(untrusted, modified)이 있는지 본다(lib/codex-hook-trust.ts).
-//        있으면 codex 가 「Hooks need review」 에서 멈추므로 codex 후보를 빼고 같은 등급의 다음 후보로 바꾸며, 경고 한 줄에 사람이 신뢰를 고를 방법을 적는다.
+//        있으면 설치된 플러그인과 그 홈 hooks.json 의 hook 을 먼저 신뢰로 기록하고(keepHookTrust, HOOK-* 줄을 stdout 에 낸다) 다시 읽는다.
+//        그래도 남으면 codex 가 「Hooks need review」 에서 멈추므로 codex 후보를 빼고 같은 등급의 다음 후보로 바꾸며, 경고 한 줄에 사람이 신뢰를 고를 방법을 적는다.
 //        기록에는 candidateOverride 의 이유로 남긴다. 다른 후보가 없으면 1 로 멈춘다. 상태를 읽지 못하면 codex 를 그대로 띄운다.
 //     0-1. 최종 모델과 effort 를 검사한다. relaunch-worker 는 abandon 전에 launch-worker --preflight 를 불러 같은 검사를 한다.
 //     0-2. --agent claude 면 지금 선택된 Orca 의 Claude 프로필에 plugins 링크와 settings.json 이 있는지 본다(lib/claude-profile.ts).
@@ -198,7 +202,7 @@ import { parseModelTurn, takeModelTurn, type ModelTurn } from '../lib/model-turn
 import { limitRowOf, readSelectionTable } from '../lib/limit-table.ts'
 import { launchLimits } from '../lib/launch-limits.ts'
 import { chooseWithinLimits, refusalLines } from '../core/model-limits.ts'
-import { pendingSummary, readHookTrust, type HookTrust } from '../lib/codex-hook-trust.ts'
+import { keepHookTrust, pendingSummary, type HookTrust } from '../lib/codex-hook-trust.ts'
 import type { Candidate } from '../lib/spec.ts'
 import { reservedLine, reserveRequestsOf, withReservedBlock } from '../lib/spec-reserve.ts'
 import type { Reserved } from '../lib/spec-reserve.ts'
@@ -492,6 +496,20 @@ async function lintGate(a: Args, continuation: boolean, execute: typeof runAsync
   return { stop: null, acked: a.lintAck }
 }
 
+// WORKER_ARGS 에 --agent, --model, --effort, --terminal 이 모두 없으면 지시서 첫 `worker 선택:` 줄의 값을 넣는다. 머리 주석의 「0」.
+// 같은 값을 지시서와 띄우는 명령 두 곳에 적다 빠뜨려 거부되는 일을 막는다. effort `기본` 은 --effort 를 넣지 않는다.
+// 넣었으면 알림 문구, 넣지 않았으면(인자가 하나라도 있거나, 지시서를 읽지 못하거나, 줄에 에이전트·모델·effort 가 빠짐) null 이다
+export function fillSelectionDefaults(specPath: string, passthru: string[]): string | null {
+  if (['--agent', '--model', '--effort', '--terminal'].some(name => passthru.includes(name))) return null
+  let text: string
+  try { text = readFileSync(specPath, 'utf8') } catch { return null }
+  const [selection] = selectionsOf(text)
+  if (!selection?.agent || !selection.model || !selection.effort) return null
+  const filled = ['--agent', selection.agent, '--model', selection.model, ...(selection.effort === '기본' ? [] : ['--effort', selection.effort])]
+  passthru.push(...filled)
+  return `지시서 ${selection.no}번 줄의 \`worker 선택:\` 값으로 띄운다: ${filled.join(' ')}`
+}
+
 // 지시서의 worker 선택 줄과 WORKER_ARGS 를 대조한다. 머리 주석의 「0」. 어긋나면 거부 문구, 맞으면 null 이다.
 // 지시서를 읽지 못하면 null 이다. 그 실패는 다음 단계의 spec-line 이 사용법 오류로 알린다.
 export function selectionReject(specPath: string, passthru: string[], repo: string, retry: boolean, continuation: boolean): string | null {
@@ -601,11 +619,17 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
       yield prepare({ ...row, effort: row.effort ?? requested.effort })
     }
   }
-  // Codex 는 신뢰를 기다리는 hook 이 있으면 시작 화면에서 멈춘다. 그 계정이면 codex 후보를 빼고 같은 등급의 다른 제공자로 띄운다
+  // Codex 는 신뢰를 기다리는 hook 이 있으면 시작 화면에서 멈춘다. 믿을 출처의 hook 은 먼저 신뢰로 기록하고(lib/codex-hook-trust.ts 의 keepHookTrust),
+  // 그래도 남으면 codex 후보를 빼고 같은 등급의 다른 제공자로 띄운다
   let hookTrust: HookTrust | null = null
   const hooksPending = (candidate: Candidate): boolean => {
     if (remote || candidate.agent !== 'codex') return false
-    hookTrust ??= readHookTrust(codexHome('codex')!, repo)
+    if (!hookTrust) {
+      const kept = keepHookTrust(codexHome('codex')!, repo)
+      // 상태를 읽지 못했으면 지금처럼 줄 없이 codex 를 띄운다(없는 codex 로 도는 머신과 테스트)
+      if (!kept.after.failure) notices.push(...kept.lines)
+      hookTrust = kept.after
+    }
     return hookTrust.pending.length > 0
   }
   let start = initial
@@ -1013,6 +1037,9 @@ async function executeMain(argv: string[], execute: typeof runAsync): Promise<nu
   retryRepo = a.repo || mainCheckout(a.worktree.replace(/^path:/, '') || process.cwd())
   const mainGuard = guardWrite(retryRepo, 'worker launch', a.notMain, a.worktree ? { worktree: a.worktree.replace(/^path:/, '') } : {})
   if (mainGuard.code !== 0) return mainGuard.code
+  // 이어하기 판단(sameSettings)과 선택 대조 전에 채워, 채운 값을 직접 준 값과 똑같이 다룬다
+  const filledNotice = fillSelectionDefaults(a.spec, passthru)
+  if (filledNotice) err(filledNotice)
   const reusedTerminal = passValue(passthru, '--terminal')
   const terminalLaunch = reusedTerminal
     ? latestTerminal(retryRepo, reusedTerminal) ?? launchesAt(retryRepo, a.worktree.replace(/^path:/, '')).filter(row => row.terminal === reusedTerminal).at(-1) ?? null
