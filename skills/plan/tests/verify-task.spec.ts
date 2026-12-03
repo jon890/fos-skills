@@ -578,3 +578,18 @@ test('test- 접두사의 도구 스크립트는 작업 항목의 테스트가 �
   const missing = inspect(work, 'node scripts/run-tests.ts tests/other.spec.ts', entries, { files })
   assert.ok(has(missing.violations, '테스트를 실행하지 않는다: tests/app.spec.ts'), missing.violations.join('\n'))
 })
+
+test('테스트 예외 줄이 있으면 테스트 작업이 없는 코드 변경을 경고로 낮춘다', () => {
+  const entries: Entry[] = [['src/app.tsx', '수정']]
+  const reason = '글자 크기 클래스만 토큰으로 바꿔 동작이 같다. 기존 테스트를 실행해 확인한다'
+  const r = inspect('### 1. `src/app.tsx` 의 클래스 이름 변경', 'pytest', entries, { extra: `\n**테스트 예외**: ${reason}\n` })
+  assert.ok(!has(r.violations, NO_TEST), r.violations.join('\n'))
+  const warned = r.warnings.find((line) => line.includes(NO_TEST))
+  assert.ok(warned && warned.includes(`테스트 예외로 경고로 낮췄다: ${reason}`), r.stdout)
+  // 사유가 비면 낮추지 않고 사유를 채우라고 알린다
+  const empty = inspect('### 1. `src/app.tsx` 변경', 'pytest', entries, { extra: '\n**테스트 예외**:\n' })
+  assert.ok(has(empty.violations, '테스트 예외 줄에 사유가 비었다'), empty.stdout)
+  // 코드 블록 안의 예시 줄은 예외로 보지 않는다
+  const fenced = inspect('### 1. `src/app.tsx` 변경\n```text\n**테스트 예외**: 예시\n```', 'pytest', entries)
+  assert.ok(has(fenced.violations, NO_TEST), fenced.stdout)
+})

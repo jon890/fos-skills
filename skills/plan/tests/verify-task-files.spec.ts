@@ -9,7 +9,7 @@ import { type Entry, indexJson, Repo, SKILL_DIR, verify, writePlan } from './hel
 const has = (lines: string[], needle: string) => lines.some((line) => line.includes(needle))
 
 // 파일 상태 대조가 내는 줄만 남긴다
-const STATE = /존재|이미 덮는다|생략하지 않은|신규 glob|생략 경로|신규·수정|4단계/
+const STATE = /존재|이미 덮는다|생략하지 않은|신규 glob|생략 경로|신규\/수정|4단계/
 const state = (lines: string[]) => lines.filter((line) => STATE.test(line))
 
 // phase 마다 변경 파일만 다른 계획을 만들어 구현 전 상태로 검사한다. repo 의 파일은 호출하는 쪽이 미리 둔다
@@ -164,17 +164,17 @@ test('앞 phase 의 신규 glob 밖의 glob 은 여전히 없다', () => {
   assert.equal(out.length, 1, out.join('\n'))
 })
 
-test('신규·수정 glob 은 존재하는 파일이 없어도 된다', () => {
-  const r = check(new Repo(), [[['src/none/*.png', '신규·수정']]])
+test('신규/수정 glob 은 존재하는 파일이 없어도 된다', () => {
+  const r = check(new Repo(), [[['src/none/*.png', '신규/수정']]])
   assert.deepEqual(state(r.violations), [])
   assert.deepEqual(state(r.warnings), [])
 })
 
-test('신규·수정은 구체 경로에 쓰지 못한다', () => {
+test('신규/수정은 구체 경로에 쓰지 못한다', () => {
   const repo = new Repo()
   repo.file('src/app.py')
-  const r = check(repo, [[['src/app.py', '신규·수정']]])
-  const found = r.violations.filter((line) => line.includes('신규·수정은 glob 행에만 쓴다'))
+  const r = check(repo, [[['src/app.py', '신규/수정']]])
+  const found = r.violations.filter((line) => line.includes('신규/수정은 glob 행에만 쓴다'))
   assert.equal(found.length, 1, r.violations.join('\n'))
   assert.ok(found[0].includes('src/app.py'))
 })
@@ -212,7 +212,7 @@ test('변경 파일 행의 형식 오류와 중복을 알린다', () => {
   assert.ok(has(r.violations, '변경 파일 중복: c.py'))
   // 오류 문구가 허용 값과 설명을 붙이는 꼴을 알려 준다
   const message = r.violations.find((line) => line.includes('변경 종류가 잘못됐다'))!
-  for (const needle of ['신규', '수정', '삭제', '신규·수정', '수정 (설명)']) assert.ok(message.includes(needle), needle)
+  for (const needle of ['신규', '수정', '삭제', '신규/수정', '수정 (설명)']) assert.ok(message.includes(needle), needle)
 })
 
 test('변경 칸에 수정 (설명) 꼴을 쓸 수 있고 양식이 그 꼴을 보여 준다', () => {
@@ -452,30 +452,30 @@ function commitSrc(...files: string[]): Repo {
   return repo
 }
 
-test('staged: 신규·수정 glob 은 새 파일과 고친 파일을 모두 받는다', () => {
+test('staged: 신규/수정 glob 은 새 파일과 고친 파일을 모두 받는다', () => {
   // 에셋 phase: glob 아래에 고친 파일과 새 파일이 함께 staged 되어도 종류가 맞다고 본다
   const repo = commitSrc('src/gen/a.png')
   repo.file('src/gen/a.png', 'new\n')
   repo.file('src/gen/b.png', 'new\n')
   repo.git('add', 'src')
-  assert.deepEqual(staged(repo, '| `src/gen/*.png` | 신규·수정 |\n').violations, [])
+  assert.deepEqual(staged(repo, '| `src/gen/*.png` | 신규/수정 |\n').violations, [])
 })
 
-test('staged: 신규·수정 glob 도 삭제는 받지 않는다', () => {
+test('staged: 신규/수정 glob 도 삭제는 받지 않는다', () => {
   const repo = commitSrc('src/gen/a.png', 'src/gen/c.png')
   repo.file('src/gen/a.png', 'new\n')
   repo.file('src/gen/b.png', 'new\n')
   repo.git('rm', '--quiet', 'src/gen/c.png')
   repo.git('add', 'src/gen/a.png', 'src/gen/b.png')
-  assert.deepEqual(staged(repo, '| `src/gen/*.png` | 신규·수정 |\n').violations, ['p.md — staged 변경 종류가 목록과 다르다: src/gen/c.png (삭제)'])
+  assert.deepEqual(staged(repo, '| `src/gen/*.png` | 신규/수정 |\n').violations, ['p.md — staged 변경 종류가 목록과 다르다: src/gen/c.png (삭제)'])
 })
 
-test('staged: 생략 경로 위반은 glob 과 신규·수정을 안내한다', () => {
+test('staged: 생략 경로 위반은 glob 과 신규/수정을 안내한다', () => {
   const repo = stagedRepo()
   const r = staged(repo, '| `src/.../app.py` | 신규 |\n')
   const found = r.violations.filter((line) => line.includes('생략하지 않은 변경 파일 경로가 필요하다'))
   assert.equal(found.length, 1, r.violations.join('\n'))
-  assert.ok(found[0].includes('신규·수정') && found[0].includes('glob'))
+  assert.ok(found[0].includes('신규/수정') && found[0].includes('glob'))
 })
 
 test('staged: 동적 라우트는 문자 그대로 대조한다', () => {
@@ -711,4 +711,41 @@ test('staged 이름 변경으로 생긴 새 JS 도 검사한다', () => {
   repo.git('mv', 'src/old.js', 'src/new.js')
   const result = staged(repo, '| `src/old.js` | 삭제 |\n| `src/new.js` | 신규 |')
   assert.ok(has(result.violations, 'runtime-policy 허용 목록에 더한다: src/new.js'))
+})
+
+test('옛 표기 신규·수정 도 신규/수정 과 같이 읽는다', () => {
+  // 가운뎃점 표기로 쓴 기존 계획이 그대로 통과해야 한다
+  const r = check(new Repo(), [[['src/none/*.png', '신규·수정']]])
+  assert.deepEqual(state(r.violations), [])
+  const repo = new Repo()
+  repo.file('src/app.py')
+  const concrete = check(repo, [[['src/app.py', '신규·수정']]])
+  assert.ok(concrete.violations.some((line) => line.includes('신규/수정은 glob 행에만 쓴다') && line.endsWith(': src/app.py')), concrete.violations.join('\n'))
+  const legacy = commitSrc('src/gen/a.png')
+  legacy.file('src/gen/a.png', 'new\n')
+  legacy.file('src/gen/b.png', 'new\n')
+  legacy.git('add', 'src')
+  assert.deepEqual(staged(legacy, '| `src/gen/*.png` | 신규·수정 |\n').violations, [])
+})
+
+test('staged: 저장소 루트에 없는 경로는 --tasks-dir 기준으로 찾는다', () => {
+  const repo = stagedRepo()
+  repo.file('src/app.py')
+  repo.git('add', 'src')
+  repo.file('docs/features/x/tasks/plan1-x/phase-01.md', manifest('| `src/app.py` | 신규 |\n'))
+  const r = verify(repo, ['--staged', 'plan1-x/phase-01.md', '--tasks-dir', 'docs/features/x/tasks'])
+  assert.equal(r.code, 0, r.stdout + r.stderr)
+  assert.deepEqual(r.violations, [])
+})
+
+test('staged: 찾지 못한 phase 는 저장소 루트 기준 경로 예시를 알린다', () => {
+  const repo = stagedRepo()
+  for (const args of [['--staged', '1'], ['--staged', 'plan1-x/phase-01.md', '--tasks-dir', 'docs/tasks']]) {
+    const r = verify(repo, args)
+    assert.equal(r.code, 2, args.join(' '))
+    assert.ok(r.stderr.includes('phase 파일을 찾지 못했다') && r.stderr.includes('저장소 루트 기준 phase 파일 경로'), r.stderr)
+  }
+  const both = verify(repo, ['plan1-x', '--staged', 'p.md'])
+  assert.equal(both.code, 2)
+  assert.ok(both.stderr.includes('--staged tasks/plan3-cancel/phase-01.md'), both.stderr)
 })

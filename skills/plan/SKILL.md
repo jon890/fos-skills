@@ -72,6 +72,7 @@ node "$SKILL_DIR/scripts/check_feature.ts" "$SPEC" --design "$DESIGN"
 verification_plan 은 index.json 의 부모 기준 상대경로이고, spec/design 은 저장소 루트 기준 경로다.
 계획 단계에서 작성한 ADR 등 문서만으로 끝나는 요구사항은 [task 작성 규칙](references/task-create.md#indexjson-스키마)의 `plan_commit_requirements` 로 문서에 연결한다. 코드 구현이 필요한 요구사항은 phase 에 배정한다.
 스펙의 모든 요구사항을 한 PR 에 넣을 필요는 없다. 각 phase 는 맡은 ID 를 컨텍스트에 적고 같은 phase 안에서 테스트한다.
+요구사항을 맡지 않는 선행 PR 은 `prerequisite_for` 에 이유를 적는다. 규칙은 [task 작성 규칙](references/task-create.md#indexjson-스키마)이 소유한다.
 
 ## 5. 검사와 critic
 

@@ -4,7 +4,8 @@
 // index 스키마, 변경 파일 상태, 같은 phase 의 테스트 실행 지시와
 // 스킬 번들 cwd, 사람 의존 검증, 필수 절, BSD sed 를 검사한다.
 // `remote-verification.md` 가 있으면 선행 조건과 시점 열의 값을 검사하고 명령 칸의 원격 접속 형태를 경고한다.
-// 변경 파일 표의 glob 행은 종류 칸에 `신규·수정` 을 써서 신규와 수정이 섞인 묶음을 적을 수 있다. 구체 경로에는 쓰지 못한다.
+// 변경 파일 표의 glob 행은 종류 칸에 `신규/수정` 을 써서 신규와 수정이 섞인 묶음을 적을 수 있다. 구체 경로에는 쓰지 못한다.
+// 옛 표기 `신규·수정` 도 같은 값으로 읽는다. 가운뎃점은 한국어 검사가 막아 새 계획에는 쓰지 않는다.
 // 작업 항목이 호출 형태(`name()`)로 적은 함수를 수정 파일이 정의하면, 그 함수를 부르는 파일 중
 // plan 의 변경 파일에 없는 것을 git grep 으로 찾아 경고한다.
 // 수정 소스 파일을 import 하는 기존 테스트도 변경 파일 표에서 빠졌으면 경고한다.
@@ -23,6 +24,7 @@
 // 변경 파일 표로 PR 줄 수를 추정하고(신규 파일은 종류별 평균), 「PR 줄 수 상한」 이 있으면 운영 코드 추정이
 // 상한의 80% 를 넘을 때 경고, 상한을 넘을 때 위반으로 낸다. 계수와 근거는 references/plan-size.md 가 소유한다.
 // `claude plugin test [dir]` 은 dir 아래의 `*.test.ts`, `*.test.tsx` 를 모두 실행하는 테스트 명령으로 본다.
+// 코드 변경에 테스트 파일이나 검증 스크립트 작업이 없으면 위반이다. phase 에 `**테스트 예외**: <사유>` 줄이 있으면 경고로 낮춘다.
 // 완료 표시는 요구하지 않는다. 계획의 수명은 references/plan-lifecycle.md 가 정한다.
 // 계획에 적힌 명령은 실행하지 않는다.
 //
@@ -31,10 +33,12 @@
 //     node scripts/verify_task.ts PLAN --audit
 //     node scripts/verify_task.ts fe-plan27-login --tasks-dir tasks
 //     node scripts/verify_task.ts --staged tasks/PLAN/phase-01.md
+//     node scripts/verify_task.ts --staged PLAN/phase-01.md --tasks-dir docs/features/cancel/tasks
 //
 // 기본 검사는 구현 전 파일 상태를 대조한다. --audit 는 구현 후 문서 검사라
 // 신규/수정/삭제 파일의 현재 존재 조건을 대조하지 않는다.
-// --staged 는 git index 와 phase 변경 파일 목록을 대조한다.
+// --staged 는 git index 와 phase 변경 파일 목록을 대조한다. 값은 저장소 루트 기준 phase 파일 경로이고,
+// 그 경로에 파일이 없으면 --tasks-dir 기준 경로로 다시 찾는다. phase 번호만으로는 찾지 않는다.
 // 같은 계획 폴더 바로 아래 index.json 과 phase-*.md 는 계획 메타데이터로 분리한다.
 // 메타데이터만 staged 되어 있으면 구현 파일 누락을 검사하지 않는다. 구현 변경은 현재 index 만 대조한다.
 // 테스트 범위, 실패 전파, 식별자와 스키마의 일치는 사람이 확인한다.
@@ -208,6 +212,9 @@ export function codeBlocks(text: string): { start: number; language: string; bod
   return out
 }
 
+// 신규와 수정이 섞인 glob 행의 종류다
+export const MIXED = '신규/수정'
+
 function manifest(path: string, text: string, out: string[], warnings: string[]): Entry[] {
   let body = section(text, '변경 파일')
   if (!body && section(text, 'Critical Files')) {
@@ -232,9 +239,9 @@ function manifest(path: string, text: string, out: string[], warnings: string[])
       continue
     }
     const files = [...cells[0].matchAll(/`([^`]+)`/g)].map((m) => m[1])
-    const action = pyre(/^\s*(신규·수정|신규|수정|삭제)(?:\s|$|\()/).exec(cells[1])
+    const action = pyre(/^\s*(신규[·/]수정|신규|수정|삭제)(?:\s|$|\()/).exec(cells[1])
     if (files.length !== 1 || !action) {
-      out.push(`${path} — 변경 파일 행의 경로 또는 변경 종류가 잘못됐다. 변경 칸은 신규, 수정, 삭제, 신규·수정(glob 행) 중 하나로 시작하고 설명은 \`수정 (설명)\` 처럼 괄호나 공백 뒤에 붙인다: ${line}`)
+      out.push(`${path} — 변경 파일 행의 경로 또는 변경 종류가 잘못됐다. 변경 칸은 신규, 수정, 삭제, 신규/수정(glob 행) 중 하나로 시작하고 설명은 \`수정 (설명)\` 처럼 괄호나 공백 뒤에 붙인다: ${line}`)
       continue
     }
     const rel = files[0].startsWith('./') ? files[0].slice(2) : files[0]
@@ -242,12 +249,14 @@ function manifest(path: string, text: string, out: string[], warnings: string[])
       out.push(`${path} — 저장소 상대경로가 필요하다: ${rel}`)
       continue
     }
-    if (action[1] === '신규·수정' && !isGlob(rel)) {
+    // 옛 표기 `신규·수정` 은 `신규/수정` 으로 읽는다
+    const kind = action[1] === '신규·수정' ? MIXED : action[1]
+    if (kind === MIXED && !isGlob(rel)) {
       // 구체 경로는 신규인지 수정인지 미리 정할 수 있다. 섞인 묶음만 glob 행에 적는다
-      out.push(`${path} — 신규·수정은 glob 행에만 쓴다. 구체 경로는 신규나 수정 가운데 하나로 적는다: ${rel}`)
+      out.push(`${path} — 신규/수정은 glob 행에만 쓴다. 구체 경로는 신규나 수정 가운데 하나로 적는다: ${rel}`)
     }
     if (entries.some(([existing]) => existing === rel)) out.push(`${path} — 변경 파일 중복: ${rel}`)
-    entries.push([rel, action[1]])
+    entries.push([rel, kind])
   }
   if (entries.length === 0) out.push(`${path} — 변경 파일 목록이 비었다`)
   return entries
@@ -260,10 +269,10 @@ const DYNAMIC_SEGMENT = /^\[\[?(?:\.\.\.)?[^[\]/*?]+\]\]?$/
 export const literalSegment = (part: string) => DYNAMIC_SEGMENT.test(part)
 
 // 생략 경로 위반 뒤에 붙는 안내다. 파일이 많아 적기 힘들면 glob 으로 적는다
-const OMIT_HINT = ' (여러 파일은 glob 행으로 적고, 신규와 수정이 섞이면 종류 칸에 `신규·수정` 을 쓴다)'
+const OMIT_HINT = ' (여러 파일은 glob 행으로 적고, 신규와 수정이 섞이면 종류 칸에 `신규/수정` 을 쓴다)'
 
-// glob 행의 종류가 staged 변경 종류를 받는지 본다. `신규·수정` 은 신규와 수정을 받는다
-const accepts = (kind: string, action: string) => kind === action || (kind === '신규·수정' && (action === '신규' || action === '수정'))
+// glob 행의 종류가 staged 변경 종류를 받는지 본다. `신규/수정` 은 신규와 수정을 받는다
+const accepts = (kind: string, action: string) => kind === action || (kind === MIXED && (action === '신규' || action === '수정'))
 
 // `src/.../App.java` 처럼 생략한 경로다. 동적 라우트 조각 안의 `...` 는 생략이 아니다
 export const omitted = (rel: string) => rel.split('/').some((part) => (part.includes('...') || part.includes('…')) && !literalSegment(part))
@@ -307,7 +316,7 @@ function checkFileState(path: string, entries: Entry[], repo: string, virtual: M
       continue
     }
     const glob = isGlob(rel)
-    if (action === '신규·수정') {
+    if (action === MIXED) {
       // 신규일 수도 수정일 수도 있어 존재 조건을 정할 수 없다. 뒤 phase 가 겹치는 경로를 존재로 보게 glob 만 기억한다
       if (glob) created.push(rel)
       continue
@@ -1378,6 +1387,16 @@ function slowE2e(rel: string, repo: string, warnings: string[]): boolean {
 }
 
 // 같은 phase 의 테스트 작업과 실행 지시를 본다. 작업 순서는 강제하지 않는다
+// phase 의 `**테스트 예외**: <사유>` 줄이다. 줄이 없으면 null, 사유가 비면 빈 문자열이다. 코드 블록 안은 보지 않는다
+export function testException(text: string): string | null {
+  for (const { line, kind } of fences(text)) {
+    if (kind !== 'text') continue
+    const found = /^\s*\*\*테스트 예외\*\*\s*:(.*)$/.exec(line)
+    if (found) return pyStrip(found[1])
+  }
+  return null
+}
+
 export function checkPhasePrompt(path: string, text: string, out: string[], entries: Entry[] = [], repo: string = process.cwd(), warnings: string[] = [], isLastPhase = true, deferredSlowE2e: Set<string> = new Set()): void {
   const context = section(text, '컨텍스트') || text
   const evidence = pyre(/\*\*근거 문서\*\*\s*:([\s\S]*?)(?=\n\s*\n|$)/).exec(context)
@@ -1440,7 +1459,11 @@ export function checkPhasePrompt(path: string, text: string, out: string[], entr
   if (changedCode.length && declaredTests.length === 0 && !checkedScript) {
     // 어느 변경 파일 때문에 걸렸는지 보여 준다. glob 이 코드로 잡혔는지 테스트로 안 잡혔는지 가려야 한다
     const shown = changedCode.slice(0, CALLER_LIMIT).join(', ') + (changedCode.length > CALLER_LIMIT ? ` 외 ${changedCode.length - CALLER_LIMIT}개` : '')
-    out.push(`${path} — 코드 변경을 검증할 테스트 파일 또는 검증 스크립트 작업이 같은 phase 에 없다 (코드로 센 변경 파일: ${shown})`)
+    const message = `${path} — 코드 변경을 검증할 테스트 파일 또는 검증 스크립트 작업이 같은 phase 에 없다 (코드로 센 변경 파일: ${shown})`
+    // 클래스 이름만 바꾸는 것처럼 새 테스트가 필요 없는 phase 는 사유를 적어 경고로 낮춘다. 사유는 리뷰가 본다
+    const reason = testException(text)
+    if (reason) warnings.push(`${message}. 테스트 예외로 경고로 낮췄다: ${reason}`)
+    else out.push(`${message}${reason === '' ? '. 테스트 예외 줄에 사유가 비었다' : ''}`)
   }
   const targeted: string[] = []
   for (const command of runners) {
@@ -1806,10 +1829,23 @@ options:
   --require-verification
                         새 기능 계획의 인수 검증 계획을 요구한다
   --audit               구현 후 문서 검사. 구현 전 파일 상태는 대조하지 않는다
-  --staged PHASE        phase 변경 파일 목록과 git index 대조
+  --staged PHASE        phase 변경 파일 목록과 git index 대조. PHASE 는 저장소 루트 기준
+                        phase 파일 경로 (예: tasks/plan3-cancel/phase-01.md). 없으면
+                        --tasks-dir 기준으로 찾는다
   --tasks-dir TASKS_DIR
                         계획서 디렉터리. 저장소 루트 기준 (기본값 tasks)
 `
+
+const STAGED_EXAMPLE = '--staged 는 저장소 루트 기준 phase 파일 경로를 받는다 (예: --staged tasks/plan3-cancel/phase-01.md, 기능 폴더면 --staged docs/features/cancel/tasks/plan3-cancel/phase-01.md)'
+
+// --staged 값은 현재 폴더(저장소 루트) 기준 경로다. 없으면 --tasks-dir 기준으로 한 번 더 찾는다
+export function stagedPath(repo: string, value: string, tasksDir: string): string {
+  const direct = pyPath(value)
+  if (isFile(pjoin(repo, direct))) return direct
+  const nested = posixNormpath(posixJoin(tasksDir, direct))
+  if (isFile(pjoin(repo, nested))) return nested
+  throw new ValueError(`phase 파일을 찾지 못했다: ${value} (${tasksDir}/ 아래도 찾았다). ${STAGED_EXAMPLE}`)
+}
 
 const SPEC: Spec = {
   options: [
@@ -1840,7 +1876,7 @@ export function main(argv: string[]): number {
   const requireVerification = parsed.options['require-verification'] === true
   const tasksDir = (parsed.options['tasks-dir'] as string | undefined) ?? 'tasks'
   if (Boolean(plan) === (stagedArg !== undefined) || (audit && stagedArg !== undefined) || (requireVerification && stagedArg !== undefined)) {
-    write(2, 'plan 또는 --staged PHASE 중 하나를 지정한다\n')
+    write(2, `plan 또는 --staged PHASE 중 하나를 지정한다. ${STAGED_EXAMPLE}\n`)
     return 2
   }
   const repo = process.cwd()
@@ -1848,7 +1884,7 @@ export function main(argv: string[]): number {
   const warnings: string[] = []
   try {
     if (stagedArg !== undefined) {
-      const staged = pyPath(stagedArg)
+      const staged = stagedPath(repo, stagedArg, tasksDir)
       checkStaged(staged, readTextFile(staged), repo, out, warnings)
     } else {
       if (pathName(plan!) !== plan) throw new ValueError(`plan 은 ${tasksDir}/ 아래 디렉터리 이름이어야 한다`)
