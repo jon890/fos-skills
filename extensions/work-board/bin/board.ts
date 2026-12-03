@@ -797,9 +797,9 @@ function apply(a: Args, board: Board): boolean | View | { deleted: unknown[] } |
           if (!item[key] && a.fields[key]) item[key] = a.fields[key]
         }
         const [source, lines] = stepSource(item)
-        const owned = new Set(row['feature-steps']?.split(',').map(Number))
-        const previous = lines.filter((line) => owned.has(parseStep(line)?.[0] ?? 0))
-          .map((line) => line.text.replace(STEP, '').trim())
+        const byNumber = new Map(lines.map((line) => [parseStep(line)?.[0], line]))
+        const previous = (row['feature-steps']?.split(',') ?? []).map((number) =>
+          byNumber.get(Number(number))?.text.replace(STEP, '').trim())
         const mergedPrs: string[] = String(item['merged-pr'] ?? '').match(/\d+/g) ?? []
         const reflected = mergedPrs.includes(String(row.pr))
         const changedStages = previous.length !== a.featureStages.length || previous.some((stage, i) => stage !== a.featureStages![i])
@@ -810,14 +810,27 @@ function apply(a: Args, board: Board): boolean | View | { deleted: unknown[] } |
           const target = source ?? 'details'
           const steps = source ? lines : normalizeLines(item[target] ?? [])
           let max = Math.max(0, ...steps.map((line) => parseStep(line)?.[0] ?? 0))
+          const assigned = new Set<number>()
           row['feature-steps'] = a.featureStages.map((stage, index) => {
             refuseLine(stage)
+            const existing = steps.find((line) => {
+              const number = parseStep(line)?.[0]
+              return number !== undefined && !line.done && !assigned.has(number) && line.text.replace(STEP, '').trim() === stage
+            })
+            if (existing) {
+              const number = parseStep(existing)![0]
+              assigned.add(number)
+              return number
+            }
             const asked = index === 0 ? steps.find((line) => !line.done && adoptsAskStage(stage, line.text)) : undefined
             if (asked) {
               asked.text = asked.text.replace(/^(\s*\d+[.)]?\s+).*$/, (_, number) => number + stage)
-              return parseStep(asked)![0]
+              const number = parseStep(asked)![0]
+              assigned.add(number)
+              return number
             }
             steps.push({ text: `${++max}. ${stage}`, done: false })
+            assigned.add(max)
             return max
           }).join(',')
           item[target] = steps

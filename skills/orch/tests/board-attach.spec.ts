@@ -304,6 +304,19 @@ test('기능 폴더를 저장하고 다음 단계 줄을 재사용한다', () =>
   ])
 })
 
+test('후속 worker 는 같은 이름의 미완료 기능 단계를 맡고 완료 단계는 새로 연다', () => {
+  const details = [
+    { text: '10. 기능 verify', done: true },
+    { text: '11. 기능 implementation 4/13', done: false },
+  ]
+  board({ id: 'a', title: '기능', status: 'doing', details })
+  const r = launch('보드 항목 id: a\n기능 단계: implementation 4/13 verify\n## 할 일\n루프를 쓴다(스펙: docs/features/a/spec.md)', 'follow', 'feat/follow')
+  assert.equal(r?.role, 'follow')
+  const [item] = items()
+  assert.deepEqual(item.details, [...details, { text: '12. 기능 verify', done: false }])
+  assert.equal(item.workers[0]['feature-steps'], '11,12')
+})
+
 test('새 스펙은 폴더 없이 기능 단계로 등록한다', () => {
   board()
   launch('기능 단계: spec\n## 할 일\n루프를 쓴다(스펙: 새로 쓴다)')

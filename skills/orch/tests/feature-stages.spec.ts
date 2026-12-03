@@ -42,3 +42,15 @@ test('기능 단계를 확인하지 못한 이유를 꼬리표로 구분한다',
   assert.match(featurePlanProblem(item('1'), steps, '70')!, /^already-reflected: /)
   assert.match(featurePlanProblem({ id: 'b', details: [] }, steps, '77')!, /^not-feature: /)
 })
+
+test('머지 뒤 후속 단계는 보드 번호가 아닌 worker가 맡은 순서로 정한다', () => {
+  const item = { id: 'a', feature: 'docs/features/a',
+    workers: [{ worktree: 'wt', pr: 77, 'feature-steps': '2,1' }] }
+  const steps = [
+    { number: 1, done: false, text: '1. 기능 verify' },
+    { number: 2, done: false, text: '2. 기능 implementation 1/1' },
+  ]
+  const plan = featureMergePlan(item, steps, '77', [])
+  assert.deepEqual(plan?.done, [2, 1])
+  assert.equal(plan?.add, '[ask] 기능 docs-consolidate')
+})
