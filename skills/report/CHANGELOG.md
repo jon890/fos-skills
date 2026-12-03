@@ -3,6 +3,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.3.2 (2026-12-03)
+
+- 보고서를 저장소의 `.orch/previews/` 에 만든다. orch 가 미리보기 폴더를 관리하고 정리하기 때문이다.
+
 ## 0.3.1 (2026-12-02)
 
 - 공통 틀의 보이는 글에서 낫표와 가운뎃점을 없애, korean-check 의 새 낫표와 가운뎃점 규칙에서도 틀이 통과한다.
