@@ -15,10 +15,13 @@ import { copyRepo, git as templateGit, GIT_ISOLATION, templateRepo } from '../..
 import type { Repo } from '../../../modules/testkit/git.ts'
 import { tempDir } from '../../../modules/testkit/temp.ts'
 import { cleanupDoctorTemp } from './fixtures/doctor-temp-cleanup.ts'
+import { scriptServer } from './fixtures/script-server.ts'
 import { FAKE_CODEX_HOOKS_BODY } from './fixtures/fake-codex-hooks.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/doctor/orch-doctor.ts', import.meta.url))
 const FUNCTION_RUNNER = fileURLToPath(new URL('./fixtures/orch-doctor-run.ts', import.meta.url))
+// 호출은 파일마다 하나 띄운 서버에서 돈다. 진입점 계약을 보는 테스트만 spawn 이나 cli 로 실제 실행한다
+const server = scriptServer(FUNCTION_RUNNER)
 const LAUNCHER = fileURLToPath(new URL('../../../bin/orch', import.meta.url))
 // 안내 줄의 앞 낱말. beforeEach 가 표지 있는 실행기를 PATH 에 두므로 orch 다(lib/commands.ts 의 orchWord)
 const WORD = 'orch'
@@ -84,10 +87,15 @@ function write(file: string, text: string): void {
   writeFileSync(file, text)
 }
 
-function doctor(args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; cli?: boolean } = {}): { code: number | null; stdout: string; stderr: string } {
+function doctor(args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; cli?: boolean; spawn?: boolean } = {}): { code: number | null; stdout: string; stderr: string } {
+  const callEnv = { ...env, ORCH_FEEDBACK_TRASH: join(tmp, 'feedback-trash'), ...opts.env }
+  if (!opts.cli && !opts.spawn) {
+    const r = server.call(args, { env: callEnv, cwd: opts.cwd ?? tmp })
+    return { code: r.code, stdout: r.stdout, stderr: r.stderr }
+  }
   const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', opts.cli ? SCRIPT : FUNCTION_RUNNER, ...args], {
     cwd: opts.cwd ?? tmp,
-    env: { ...env, ORCH_FEEDBACK_TRASH: join(tmp, 'feedback-trash'), ...opts.env },
+    env: callEnv,
     encoding: 'utf8',
     timeout: 60_000,
   })

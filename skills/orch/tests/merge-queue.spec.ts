@@ -13,10 +13,14 @@ import { spawn } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from './fixtures/merge-queue-fakes.ts'
 import type { Done } from './fixtures/merge-queue-fakes.ts'
+import { scriptServerPool } from './fixtures/script-server.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/queue/merge_queue.ts', import.meta.url))
 const FUNCTION_RUNNER = fileURLToPath(new URL('./fixtures/merge-queue-run.ts', import.meta.url))
 const SCRIPTS = dirname(dirname(SCRIPT))
+// runQueue 호출은 서버 풀에서 돈다. describe 의 concurrency 만큼 서버를 띄워 테스트가 함께 돌게 둔다.
+// 진입점 계약(사용법 오류, 신호, 종료 코드)은 NODE 로 실제 실행하는 테스트가 본다
+const servers = scriptServerPool(FUNCTION_RUNNER, 4)
 const NODE = [process.execPath, '--disable-warning=ExperimentalWarning', SCRIPT]
 
 type Json = Record<string, unknown>
@@ -76,7 +80,8 @@ function setup(t: TestContext): Ctx {
     writeState,
     runQueue: (state, args, threads = '0') => {
       writeState(state)
-      return spawnDone([process.execPath, FUNCTION_RUNNER, '--repo', tmp, '--threads-cmd', `echo ${threads}`, ...args], { env })
+      return servers.call(['--repo', tmp, '--threads-cmd', `echo ${threads}`, ...args], { env, cwd: process.cwd() })
+        .then((r) => ({ code: r.code, stdout: r.stdout, stderr: r.stderr }))
     },
   }
 }

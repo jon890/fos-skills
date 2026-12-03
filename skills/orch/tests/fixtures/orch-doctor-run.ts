@@ -2,6 +2,7 @@
 import * as fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { main, reportError } from '../../scripts/doctor/orch-doctor.ts'
+import { resetEntry } from './entry-reset.ts'
 import { createStatefulRun } from './stateful-run.ts'
 
 export const statefulRun = createStatefulRun({
@@ -11,6 +12,19 @@ export const statefulRun = createStatefulRun({
     return undefined
   },
 })
+
+// script-server.ts 가 같은 프로세스에서 부르는 진입점이다
+export async function serve(argv: string[]): Promise<number> {
+  resetEntry()
+  // 실제 진입점처럼 main 이 던진 오류는 reportError 가 출력과 종료 코드로 바꾼다
+  try {
+    return await main(argv, statefulRun)
+  } catch (error) {
+    process.exitCode = undefined
+    reportError(error)
+    return Number(process.exitCode ?? 1)
+  }
+}
 
 if (import.meta.main || (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
   main(process.argv.slice(2), statefulRun).then(

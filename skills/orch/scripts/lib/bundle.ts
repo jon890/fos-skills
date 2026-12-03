@@ -40,23 +40,30 @@ const bundle = ['skills', 'export-only-skills'].includes(basename(parent)) ? dir
 const warning = staleBundleWarning(bundle, process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'))
 if (warning) process.stderr.write(`${warning}\n`)
 
-// 진입점이 새 꼴에서 채운 문맥 인자의 출처(ORCH_CONTEXT). 읽은 뒤 환경에서 지워, 이 스크립트가 띄우는 자식과 상주 루프, 핸들러로 새지 않게 한다
-const context: Record<string, string> = Object.fromEntries(
-  (process.env.ORCH_CONTEXT ?? '')
-    .split(/\s+/)
-    .filter((pair) => pair.includes('='))
-    .map((pair) => [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)]),
-)
-delete process.env.ORCH_CONTEXT
+let context: Record<string, string> = {}
+let output = ''
+
+// 진입점의 신호 ORCH_CONTEXT 와 ORCH_OUTPUT 을 읽고 환경에서 지운다. 모듈 로드 때 한 번 부른다.
+// 같은 프로세스에서 진입점 main 을 여러 번 부르는 테스트 서버(tests/fixtures/script-server.ts)는 호출마다 다시 부른다. 로드 때만 읽으면 첫 호출의 값이 남는다
+export function takeEntrySignals(): void {
+  // 진입점이 새 꼴에서 채운 문맥 인자의 출처(ORCH_CONTEXT). 읽은 뒤 환경에서 지워, 이 스크립트가 띄우는 자식과 상주 루프, 핸들러로 새지 않게 한다
+  context = Object.fromEntries(
+    (process.env.ORCH_CONTEXT ?? '')
+      .split(/\s+/)
+      .filter((pair) => pair.includes('='))
+      .map((pair) => [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)]),
+  )
+  delete process.env.ORCH_CONTEXT
+  // 진입점이 넘긴 짧은 출력 신호(ORCH_OUTPUT=short). 판정은 lib/output.ts 의 short() 다.
+  // 읽은 뒤 환경에서 지워 이 스크립트가 띄우는 자식으로 새지 않게 한다. 출력을 그대로 잇는 자식에는 부르는 쪽이 shortEnv() 로 다시 넘긴다
+  output = process.env.ORCH_OUTPUT ?? ''
+  delete process.env.ORCH_OUTPUT
+}
+takeEntrySignals()
 
 export function orchContext(): Record<string, string> {
   return { ...context }
 }
-
-// 진입점이 넘긴 짧은 출력 신호(ORCH_OUTPUT=short). 판정은 lib/output.ts 의 short() 다.
-// 읽은 뒤 환경에서 지워 이 스크립트가 띄우는 자식으로 새지 않게 한다. 출력을 그대로 잇는 자식에는 부르는 쪽이 shortEnv() 로 다시 넘긴다
-const output = process.env.ORCH_OUTPUT ?? ''
-delete process.env.ORCH_OUTPUT
 
 export function orchOutput(): string {
   return output

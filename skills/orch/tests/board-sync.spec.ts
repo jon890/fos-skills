@@ -11,9 +11,12 @@ import { basename, delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { writeNodeBin } from './fixtures/merge-queue-fakes.ts'
+import { scriptServer } from './fixtures/script-server.ts'
 import { run as editBoard } from '../../../extensions/work-board/tests/board-run.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/board/board-sync.ts', import.meta.url))
+// 호출은 파일마다 하나 띄운 서버에서 돈다. 진입점 계약(인자 오류, 종료 코드, 출력)을 보는 테스트만 spawn 으로 실제 실행한다
+const server = scriptServer(fileURLToPath(new URL('./fixtures/board-sync-run.ts', import.meta.url)))
 
 // 배포 확인의 조회: \`pr view N --json mergeCommit\` 은 state['merge:N'], \`run list\` 는 state.runs 를 낸다.
 // 마지막 PR 판정의 조회: \`pr view N --json title,headRefName\` 은 state['info:N'], 열린 PR 목록(\`--json number,title\`)은 state.open,
@@ -76,20 +79,21 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
-function run(args: string[], opts: { env?: Record<string, string> } = {}): Result {
+function run(args: string[], opts: { env?: Record<string, string>; spawn?: boolean } = {}): Result {
   // shim 은 PATH 의 node 를 부른다. 이 테스트를 도는 node 를 앞에 둔다
   const env: NodeJS.ProcessEnv = { ...process.env, PATH: [dirname(process.execPath), process.env.PATH ?? ''].join(delimiter), GH: join(bindir, 'gh'), ORCA: join(bindir, 'orca'), ...opts.env }
   if (!opts.env?.BOARD_BIN) delete env.BOARD_BIN
+  if (!opts.spawn) return server.call(args, { env, cwd: tmp })
   const argv = [process.execPath, '--disable-warning=ExperimentalWarning', SCRIPT]
   const done = spawnSync(argv[0], [...argv.slice(1), ...args], { env, cwd: tmp, encoding: 'utf8' })
   return { code: done.status, stdout: done.stdout, stderr: done.stderr }
 }
 
 // 보드를 쓰고 동기화한 뒤 종료 코드와 id 별 항목을 낸다
-function sync(items: Json[], extra: string[] = [], opts: { boardBin?: string; env?: Record<string, string> } = {}): { code: number | null; board: Record<string, Json>; result: Result } {
+function sync(items: Json[], extra: string[] = [], opts: { boardBin?: string; env?: Record<string, string>; spawn?: boolean } = {}): { code: number | null; board: Record<string, Json>; result: Result } {
   writeFileSync(join(tmp, 'state.json'), JSON.stringify(states))
   writeFileSync(board, JSON.stringify({ items }))
-  const result = run(['--board', board, '--repo', tmp, ...extra, ...(opts.boardBin ? ['--board-bin', opts.boardBin] : [])], { env: opts.env })
+  const result = run(['--board', board, '--repo', tmp, ...extra, ...(opts.boardBin ? ['--board-bin', opts.boardBin] : [])], { env: opts.env, spawn: opts.spawn })
   return { code: result.code, board: load(), result }
 }
 
@@ -615,7 +619,8 @@ describe('board-sync', () => {
     states['7'] = 'MERGED'
     writeFileSync(join(tmp, 'state.json'), JSON.stringify(states))
     writeFileSync(board, JSON.stringify({ items: [{ id: 'a', status: 'doing', pr: '#7', details: ['1. 구현 #7'] }] }))
-    const r = run(['--board', board, '--repo', tmp], { env: { ORCH_OUTPUT: 'short' } })
+    // 짧은 출력 신호를 모듈 로드 때 읽는 실제 진입점으로 본다
+    const r = run(['--board', board, '--repo', tmp], { env: { ORCH_OUTPUT: 'short' }, spawn: true })
     assert.equal(r.code, 0, r.stderr)
     assert.deepEqual(r.stdout.trim().split('\n'), ['BOARD a done', 'BOARD-SYNC 1'])
     assert.equal(load().a.status, 'done')
@@ -726,7 +731,8 @@ describe('board-sync', () => {
   })
 
   test('보드를 읽지 못하면 1 이다', () => {
-    assert.equal(run(['--board', join(tmp, 'none.json')]).code, 1)
+    // 잡지 않은 예외로 끝나는 실제 진입점의 종료 코드를 본다
+    assert.equal(run(['--board', join(tmp, 'none.json')], { spawn: true }).code, 1)
   })
 
 })
@@ -1440,7 +1446,7 @@ test('옛 목표 항목도 진행 중처럼 PR 머지를 반영한다', () => {
 
 test('지운 목표 집계 옵션은 사용법 오류로 거절한다', () => {
   for (const flag of ['--goal', '--goal-items']) {
-    const result = run([flag, 'x'])
+    const result = run([flag, 'x'], { spawn: true })
     assert.equal(result.code, 2)
   }
 })

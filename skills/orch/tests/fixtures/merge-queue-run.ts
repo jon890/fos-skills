@@ -8,6 +8,7 @@ import { main } from '../../scripts/queue/merge_queue.ts'
 import { runProcess } from '../../scripts/lib/proc.ts'
 import type { RunOptions, RunResult } from '../../scripts/lib/proc.ts'
 import { FAKE_GH, FAKE_GIT } from './merge-queue-fakes.ts'
+import { resetEntry } from './entry-reset.ts'
 
 const require = createRequire(import.meta.url)
 const bodies = {
@@ -48,6 +49,12 @@ export function statefulRun(fakeGit: boolean) {
     }
     return { code, stdout, stderr, timedOut: false }
   }
+}
+
+// script-server.ts 가 같은 프로세스에서 부르는 진입점이다. 가짜 git 사용 여부는 호출의 환경으로 정한다
+export async function serve(argv: string[]): Promise<number> {
+  resetEntry()
+  return main(argv, statefulRun(process.env.MERGE_QUEUE_FAKE_GIT === '1'))
 }
 
 if (import.meta.main || (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {

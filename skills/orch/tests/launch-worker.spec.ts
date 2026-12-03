@@ -17,11 +17,14 @@ import { boardFindings } from '../scripts/worker/launch-worker.ts'
 import { claudeProfile, codexUsage, CREATOR } from './fixtures/usage-limits.ts'
 import { prReadyCases } from './fixtures/pr-ready-cases.ts'
 import { workerPathWithOrch } from './fixtures/worker-orch.ts'
+import { scriptServer } from './fixtures/script-server.ts'
 import { FAKE_CODEX_HOOKS_BODY } from './fixtures/fake-codex-hooks.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/worker/launch-worker.ts', import.meta.url))
 const FUNCTION_RUNNER = fileURLToPath(new URL('./fixtures/launch-worker-run.ts', import.meta.url))
+// FUNCTION_RUNNER 호출은 파일마다 하나 띄운 서버에서 돈다. 진입점 계약(셸, 인자 오류, 종료 코드)은 SCRIPT 를 실제로 띄우는 테스트가 본다
+const server = scriptServer(FUNCTION_RUNNER)
 
 // 상태 파일로 움직이는 가짜 orca. 받은 인자를 한 줄씩 기록한다. 확장자가 없어 타입 문법 없이 쓴다.
 // macOS 에서 파이프로 가는 process.stdout 쓰기는 비동기라 process.exit 가 출력을 자를 수 있어 writeSync 로 쓴다.
@@ -223,6 +226,10 @@ function fillSelection(args: string[]): void {
 
 function launch(args: string[], shell = 'bash', fill = true, script = FUNCTION_RUNNER): Launch {
   if (fill) fillSelection(args)
+  if (script === FUNCTION_RUNNER && shell === 'bash') {
+    const r = server.call(['--spec', spec, ...args], { env, cwd: process.cwd() })
+    return { code: r.code, stdout: r.stdout, stderr: r.stderr }
+  }
   const done = spawnSync(shell, ['-c', 'exec "$NODE_BIN" --disable-warning=ExperimentalWarning "$@"', 'launch', script, '--spec', spec, ...args], {
     env,
     encoding: 'utf8',
