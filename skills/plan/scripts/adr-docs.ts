@@ -48,7 +48,14 @@
 //   <경로>:<줄>: ADR_PLACEMENT ...                보관 상태와 보관 폴더 위치가 맞지 않는다
 //   <경로>:1: ORPHAN_DOC                        다른 Markdown 문서가 이 문서를 링크하지 않는다
 //   <폴더>/README.md:1: README_MISSING <파일>     README 가 같은 폴더의 이 문서를 링크하지 않는다
+//   <경로>:1: ADR_BACKLINK <식별자> ...           이 ADR 이 대체한 ADR(그쪽 `대체된 부분` 이 이 파일을 가리킨다)을 링크하지 않는다
 //   stderr `경고: <경로>:<줄>: AMBIGUOUS_ANCHOR <대상> ...`   같은 이름 제목이 둘 이상인 문서의 `#제목`, `#제목-1` 링크. 종료 코드에 세지 않는다
+//   stderr `경고: <경로>:<줄>: ADR_TITLE_JOINED ...`   ADR 제목이 「~고,」 로 결정 둘을 이었을 수 있다
+//   stderr `경고: <경로>:<줄>: ADR_SUPERSEDED_REF <대상> ...`   대체된 ADR 을 링크한다. 대체한 ADR, 대체된 ADR, ADR 색인,
+//                                                 CHANGELOG.md, 계획서 폴더는 보지 않는다
+//   stderr `경고: <경로>:<줄>: ADR_PARTIAL_STACK ...`   현행 ADR 의 `대체된 부분` 이 서로 다른 ADR 둘 이상을 가리킨다
+//     위 세 경고는 종료 코드에 세지 않는다. --changed-since 면 경고가 난 파일이나 관련 ADR 이 바뀐 것만 낸다.
+//     판정 기준은 technical-design 의 adr-rules.md 「한 ADR 에 관심사 하나」 와 「대체와 이동」 이 소유한다
 //   stderr 마지막 줄: `검사한 Markdown: N개, ADR 폴더: M개`
 //
 // 앵커 슬러그: GitHub 규칙. 제목에서 링크는 글만, 코드 스팬은 백틱만 남기고 소문자로 바꾼 뒤
@@ -505,11 +512,12 @@ function read(repo: Repo, path: string) {
 const STATUS = /^- \*\*status\*\*:\s*`([^`]+)`/;
 const REPLACED_PART = /^- \*\*대체된 부분\*\*:/;
 
-export type AdrMeta = { title: string; status: string; statusLine: number; replacedBy: { adr: AdrFile; text: string }[] };
+export type AdrMeta = { title: string; titleLine: number; status: string; statusLine: number; replacedBy: { adr: AdrFile; text: string }[] };
 
 function metaOf(repo: Repo, adr: AdrFile, byPath: Map<string, AdrFile>): AdrMeta {
   const lines = prose(read(repo, adr.path), false);
   let title: string | null = null;
+  let titleLine = 1;
   let status: string | null = null;
   let statusLine = 1;
   const replacedBy: { adr: AdrFile; text: string }[] = [];
@@ -518,7 +526,10 @@ function metaOf(repo: Repo, adr: AdrFile, byPath: Map<string, AdrFile>): AdrMeta
     if (title === null) {
       const h = /^ {0,3}#{1,2}\s+ADR-[^:]*:\s*(.+?)\s*$/.exec(line);
       // 제목 안 링크는 ADR 파일 기준 경로라 색인 자리에서 깨진다. 링크 글만 옮긴다
-      if (h) title = replaceLinks(h[1], (l) => l.text);
+      if (h) {
+        title = replaceLinks(h[1], (l) => l.text);
+        titleLine = i + 1;
+      }
     }
     if (status === null) {
       const s = STATUS.exec(line);
@@ -542,7 +553,7 @@ function metaOf(repo: Repo, adr: AdrFile, byPath: Map<string, AdrFile>): AdrMeta
       if (target && !replacedBy.some((x) => x.adr === target)) replacedBy.push({ adr: target, text: l.text.trim() });
     }
   });
-  return { title: title ?? "제목 확인 필요", status: status ?? "accepted", statusLine, replacedBy };
+  return { title: title ?? "제목 확인 필요", titleLine, status: status ?? "accepted", statusLine, replacedBy };
 }
 
 const INDEX_HEAD =
@@ -727,11 +738,15 @@ function checkUnlinked(repo: Repo, path: string, lines: string[], pattern: strin
   return out;
 }
 
-function checkAdrDirs(repo: Repo, opts: Options): Violation[] {
-  const out: Violation[] = [];
+function metasOf(repo: Repo) {
   const byPath = new Map(repo.adrs.map((a) => [a.path, a]));
   const metas = new Map<string, AdrMeta>();
   for (const adr of repo.adrs) metas.set(adr.path, metaOf(repo, adr, byPath));
+  return metas;
+}
+
+function checkAdrDirs(repo: Repo, opts: Options, metas: Map<string, AdrMeta>): Violation[] {
+  const out: Violation[] = [];
   for (const dir of repo.adrDirs) {
     const files = repo.adrs.filter((a) => a.dir === dir).sort(byName);
     const index = `${dir}/INDEX.md`;
@@ -778,6 +793,81 @@ function checkAdrDirs(repo: Repo, opts: Options): Violation[] {
     }
   }
   return out;
+}
+
+// ---------- 관심사 하나와 대체 참조 ----------
+
+// 「~고,」 는 절 둘을 잇는다. 쉼표 없는 「두고 가리킨다」 는 대개 한 결정의 방법이라 보지 않는다.
+// 「고」 로 끝나는 명사는 뺀다.
+const JOINED_NOUNS = new Set(["참고", "경고", "광고", "창고", "재고", "최고", "원고", "신고", "사고", "보고", "선고"]);
+
+export function joinedTitle(title: string): string | null {
+  const visible = title.replace(/(`+)[\s\S]*?\1/g, " ");
+  for (const m of visible.matchAll(/([가-힣]+고),/g)) if (!JOINED_NOUNS.has(m[1])) return `${m[1]},`;
+  return null;
+}
+
+// 경고는 종료 코드에 세지 않는다. related 는 --changed-since 에서 함께 바뀌었는지 볼 경로다.
+export type AdrWarning = { path: string; line: number; code: string; message: string; related: string[] };
+
+function linkedPaths(repo: Repo, path: string): { line: number; path: string }[] {
+  const out: { line: number; path: string }[] = [];
+  for (const link of linksOf(prose(read(repo, path)))) {
+    const local = splitLocal(link.target);
+    if (!local || !local[0]) continue;
+    out.push({ line: link.line, path: rel(repo.root, resolve(repo.root, posix.dirname(path), local[0])) });
+  }
+  return out;
+}
+
+function checkSupersession(repo: Repo, metas: Map<string, AdrMeta>, opts: Options): { violations: Violation[]; warnings: AdrWarning[] } {
+  const violations: Violation[] = [];
+  const warnings: AdrWarning[] = [];
+  const byPath = new Map(repo.adrs.map((a) => [a.path, a]));
+  const archived = (adr: AdrFile) => isArchiveStatus(metas.get(adr.path)!.status) || (!opts.flat && adr.path.startsWith(archivePrefix(adr.dir, opts)));
+
+  for (const adr of repo.adrs) {
+    const meta = metas.get(adr.path)!;
+    const joined = archived(adr) ? null : joinedTitle(meta.title);
+    if (joined)
+      warnings.push({ path: adr.path, line: meta.titleLine, code: "ADR_TITLE_JOINED", message: `제목이 「${joined}」 로 결정 둘을 이었을 수 있다. 관심사가 둘이면 ADR 을 나눈다`, related: [] });
+    if (!archived(adr) && meta.replacedBy.length > 1)
+      warnings.push({
+        path: adr.path,
+        line: meta.statusLine,
+        code: "ADR_PARTIAL_STACK",
+        message: `부분 대체가 ${meta.replacedBy.map((r) => r.adr.id).join(", ")} 로 겹친다. 지금 결정을 한 ADR 에서 읽을 수 없으면 새 ADR 로 다시 쓰고 이 ADR 을 전체 대체로 표시한다`,
+        related: meta.replacedBy.map((r) => r.adr.path),
+      });
+    // 대체한 쪽도 원본을 링크해 양방향으로 찾게 한다
+    for (const { adr: by } of meta.replacedBy) {
+      if (by.path === adr.path) continue;
+      if (linkedPaths(repo, by.path).some((l) => l.path === adr.path)) continue;
+      violations.push({ path: by.path, line: 1, code: "ADR_BACKLINK", message: `${adr.id} (${adr.path}) 를 대체했는데 링크가 없다. 대체한 원본을 링크한다`, target: adr.path });
+    }
+  }
+
+  const indexes = new Set(repo.adrDirs.map((d) => `${d}/INDEX.md`));
+  for (const path of repo.markdown) {
+    if (indexes.has(path) || inPlanDir(path) || posix.basename(path) === "CHANGELOG.md") continue;
+    const self = byPath.get(path);
+    if (self && archived(self)) continue;
+    for (const link of linkedPaths(repo, path)) {
+      const target = byPath.get(link.path);
+      if (!target || target.path === path || !archived(target)) continue;
+      const meta = metas.get(target.path)!;
+      if (self && meta.replacedBy.some((r) => r.adr.path === path)) continue;
+      const now = meta.replacedBy.map((r) => r.adr.id).join(", ");
+      warnings.push({
+        path,
+        line: link.line,
+        code: "ADR_SUPERSEDED_REF",
+        message: `${target.path} 는 대체된 ${target.id} 다. 지금 결정${now ? `(${now})` : ""}을 가리키게 고치거나, 이력으로 읽히게 쓴다`,
+        related: [target.path],
+      });
+    }
+  }
+  return { violations, warnings };
 }
 
 export type Changes = { changed: Set<string>; gone: Set<string> };
@@ -837,6 +927,7 @@ export function isChanged(v: Violation, changes: Changes) {
     const prefix = `${v.adrDir}/`;
     for (const p of [...changes.changed, ...changes.gone]) if (p.startsWith(prefix)) return true;
   }
+  if (v.target && v.code === "ADR_BACKLINK" && changes.changed.has(v.target)) return true;
   if (v.target && (v.code === "BROKEN_LINK" || v.code === "BROKEN_ANCHOR")) {
     if (changes.gone.has(v.target) || changes.changed.has(v.target)) return true;
     // 폴더째 옮겼으면 대상 아래 경로가 지워진 목록에 있다
@@ -937,7 +1028,15 @@ export function runCheck(root: string, opts: Options): CheckResult {
     violations.push(...checkLinks(repo, path, lines, anchors, warnings, ambiguous));
     if (pattern) violations.push(...checkUnlinked(repo, path, lines, pattern));
   }
-  violations.push(...checkAdrDirs(repo, opts).filter((v) => inScope(v.path, scope)));
+  const metas = metasOf(repo);
+  violations.push(...checkAdrDirs(repo, opts, metas).filter((v) => inScope(v.path, scope)));
+  const supersession = checkSupersession(repo, metas, opts);
+  violations.push(...supersession.violations.filter((v) => inScope(v.path, scope)));
+  for (const w of supersession.warnings) {
+    if (!inScope(w.path, scope)) continue;
+    if (changes && ![w.path, ...w.related].some((p) => changes.changed.has(p))) continue;
+    warnings.push(`${w.path}:${w.line}: ${w.code} ${w.message}`);
+  }
   if (opts.docsAudit) violations.push(...checkDocumentStructure(repo, scope));
   violations.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.line - b.line));
 
@@ -952,9 +1051,7 @@ export function runCheck(root: string, opts: Options): CheckResult {
 export function runWriteIndex(root: string, opts: Options): string[] {
   const repo = loadRepo(root, opts.adrDirs);
   if (repo.adrDirs.length === 0) throw new UsageError(`색인을 쓸 ADR 폴더가 없다: ${opts.adrDirs.join(", ")}`);
-  const byPath = new Map(repo.adrs.map((a) => [a.path, a]));
-  const metas = new Map<string, AdrMeta>();
-  for (const adr of repo.adrs) metas.set(adr.path, metaOf(repo, adr, byPath));
+  const metas = metasOf(repo);
   const written: string[] = [];
   for (const dir of repo.adrDirs) {
     const content = indexFor(repo, dir, metas, opts);

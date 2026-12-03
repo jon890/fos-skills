@@ -11,6 +11,15 @@
 `status` 가 없는 ADR 을 어떻게 읽는지를 포함해 규약은
 [technical-design 의 adr-rules.md](../../technical-design/references/adr-rules.md) 가 소유한다.
 
+## ADR 하나에 관심사 하나, 대체 뒤 남은 참조
+
+기준은 [adr-rules.md 「한 ADR 에 관심사 하나」](../../technical-design/references/adr-rules.md#한-adr-에-관심사-하나)와 [「대체와 이동」](../../technical-design/references/adr-rules.md#대체와-이동)이 소유한다. 이 축은 그 기준을 적용한다.
+
+- 현행 ADR 하나가 따로 바뀔 수 있는 결정 둘을 담았으면 발견이다. 나누는 수정안을 낸다.
+- 대체된 ADR 을 다른 문서, README, 코드 주석이 아직 지금 결정처럼 가리키거나 되풀이하면 부패 축의 발견이다. 이력으로 읽히게 쓴 곳은 발견이 아니다.
+- 부분 대체가 겹쳐 지금 결정을 한 ADR 에서 읽을 수 없으면 발견이다. 지금 결정을 새 ADR 로 다시 쓰는 수정안을 낸다.
+- `adr-docs.ts` 의 `ADR_TITLE_JOINED`, `ADR_SUPERSEDED_REF`, `ADR_PARTIAL_STACK` 경고는 후보다. 위 기준으로 판정해 발견이나 유지로 나눈다.
+
 ## 완료된 plan 은 제거 후보다
 
 [계획 수명 규칙](../../plan/references/plan-lifecycle.md)으로 보존 정책과 실제 완료 여부를 먼저 판정한다.

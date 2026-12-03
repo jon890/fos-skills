@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { anchorsOf, idPattern, parseAdrName, renderIndex, slugify } from "../scripts/adr-docs.ts";
+import { anchorsOf, idPattern, joinedTitle, parseAdrName, renderIndex, slugify } from "../scripts/adr-docs.ts";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/adr-docs.ts", import.meta.url));
 const roots: string[] = [];
@@ -436,7 +436,7 @@ describe("색인 생성", () => {
   const files = {
     "docs/adr/superseded/001-a.md": adr("ADR-001", "처음 결정", "- **대체된 부분**: 전체를 [analysis-api ADR-003](../003-c.md) 가 바꿨다.\n", "superseded"),
     "docs/adr/002-b.md": adr("ADR-002", "일부 대체 | 파이프", "- **대체된 부분**: 한 줄은\n  [ADR-003](003-c.md) 이 바꿨다. [설명](../../README.md)\n"),
-    "docs/adr/003-c.md": adr("ADR-003", "새 결정", "- **대체**: [ADR-001](superseded/001-a.md) 전체\n"),
+    "docs/adr/003-c.md": adr("ADR-003", "새 결정", "- **대체**: [ADR-001](superseded/001-a.md) 전체, [ADR-002](002-b.md) 한 줄\n"),
     "README.md": "# 저장소\n",
   };
   const expected = [
@@ -505,9 +505,9 @@ describe("색인 생성", () => {
     const root = repo({
       "README.md": "# 가\n",
       "docs/adr/001-a.md": adr("ADR-001", "가", "- **대체된 부분**: [ADR-002](002-b.md), [ADR-001](../../modules/api/docs/adr/001-x.md), [analysis-api ADR-002](../../modules/api/docs/adr/002-y.md)\n"),
-      "docs/adr/002-b.md": adr("ADR-002", "나"),
-      "modules/api/docs/adr/001-x.md": adr("ADR-001", "다"),
-      "modules/api/docs/adr/002-y.md": adr("ADR-002", "라"),
+      "docs/adr/002-b.md": adr("ADR-002", "나", "- **대체**: [ADR-001](001-a.md) 일부\n"),
+      "modules/api/docs/adr/001-x.md": adr("ADR-001", "다", "- **대체**: [ADR-001](../../../../docs/adr/001-a.md) 일부\n"),
+      "modules/api/docs/adr/002-y.md": adr("ADR-002", "라", "- **대체**: [ADR-001](../../../../docs/adr/001-a.md) 일부\n"),
     });
     assert.equal(run(root, "write-index", "--adr-dir", "docs/adr", "--adr-dir", "modules/*/docs/adr").code, 0);
     const text = readFileSync(join(root, "docs/adr/INDEX.md"), "utf8");
@@ -591,6 +591,84 @@ describe("INDEX_DESYNC (--index ids)", () => {
     const r = run(root, "check", "--adr-dir", "docs/adr", "--adr-dir", "*/docs/adr");
     assert.deepEqual(r.out, []);
     assert.equal(r.code, 0);
+  });
+});
+
+describe("관심사 하나와 대체 참조", () => {
+  const warned = (err: string) => err.split("\n").filter((l) => l.startsWith("경고:"));
+
+  test("제목의 「~고,」 만 결정 둘을 이은 꼴로 본다", () => {
+    assert.equal(joinedTitle("보드를 잠그고, 지문으로 거절한다"), "잠그고,");
+    assert.equal(joinedTitle("훅 정의는 스킬 아래에 두고 매니페스트로 가리킨다"), null);
+    assert.equal(joinedTitle("링크와 앵커를 검사한다"), null);
+    assert.equal(joinedTitle("참고, 경고 표시를 둔다"), null);
+    assert.equal(joinedTitle("`a 하고, b` 를 쓴다"), null);
+  });
+
+  test("대체한 ADR 이 원본을 링크하지 않으면 ADR_BACKLINK 로 실패한다", () => {
+    const files = {
+      "docs/adr/superseded/001-a.md": adr("ADR-001", "처음", "- **대체된 부분**: 전체를 [ADR-002](../002-b.md) 가 바꿨다.\n", "superseded"),
+      "docs/adr/002-b.md": adr("ADR-002", "새 결정"),
+    };
+    let root = repo(files);
+    let r = run(root, "check");
+    assert.deepEqual(r.out, ["docs/adr/002-b.md:1: ADR_BACKLINK ADR-001 (docs/adr/superseded/001-a.md) 를 대체했는데 링크가 없다. 대체한 원본을 링크한다"]);
+    assert.equal(r.code, 1);
+
+    root = repo({ ...files, "docs/adr/002-b.md": adr("ADR-002", "새 결정", "- **대체**: [ADR-001](superseded/001-a.md)\n") });
+    r = run(root, "check");
+    assert.deepEqual(r.out, []);
+    assert.equal(r.code, 0);
+  });
+
+  test("대체된 쪽만 바꾼 PR 도 ADR_BACKLINK 를 바뀐 쪽으로 센다", () => {
+    const root = repo({ "docs/adr/001-a.md": adr("ADR-001", "처음"), "docs/adr/002-b.md": adr("ADR-002", "새 결정") });
+    git(root, "checkout", "-qb", "feature");
+    write(root, { "docs/adr/001-a.md": adr("ADR-001", "처음", "- **대체된 부분**: 한 줄을 [ADR-002](002-b.md) 가 바꿨다.\n") });
+    const r = run(root, "check", "--changed-since", "main");
+    assert.equal(r.out[0], "docs/adr/002-b.md:1: ADR_BACKLINK ADR-001 (docs/adr/001-a.md) 를 대체했는데 링크가 없다. 대체한 원본을 링크한다");
+    assert.equal(r.code, 1);
+  });
+
+  test("제목 꼴, 대체된 ADR 참조, 겹친 부분 대체는 경고이고 종료 코드는 0 이다", () => {
+    const root = repo({
+      "docs/adr/superseded/001-a.md": adr("ADR-001", "옛 결정을 하고, 저것도 한다", "- **대체된 부분**: 전체를 [ADR-003](../003-c.md) 가 바꿨다.\n", "superseded"),
+      "docs/adr/002-b.md": adr("ADR-002", "보드를 잠그고, 지문으로 거절한다", "- **대체된 부분**: [ADR-003](003-c.md) 와 [ADR-004](004-d.md) 가 일부씩 바꿨다.\n"),
+      "docs/adr/003-c.md": adr("ADR-003", "새 결정", "- **대체**: [ADR-001](superseded/001-a.md), [ADR-002](002-b.md)\n"),
+      "docs/adr/004-d.md": adr("ADR-004", "또 다른 결정", "- **대체**: [ADR-002](002-b.md)\n"),
+      "docs/adr/INDEX.md": "- [ADR-001](superseded/001-a.md)\n- [ADR-002](002-b.md)\n- [ADR-003](003-c.md)\n- [ADR-004](004-d.md)\n",
+      "docs/guide.md": "지금 규칙은 [ADR-001](adr/superseded/001-a.md) 을 따른다.\n",
+      "CHANGELOG.md": "- [ADR-001](docs/adr/superseded/001-a.md) 을 더했다.\n",
+      "plan042/task.md": "[ADR-001](../docs/adr/superseded/001-a.md)\n",
+    });
+    const r = run(root, "check");
+    assert.deepEqual(r.out, []);
+    assert.equal(r.code, 0);
+    const lines = warned(r.err);
+    assert.equal(lines.length, 3, r.err);
+    assert.ok(lines.some((l) => l.includes("docs/adr/002-b.md:1: ADR_TITLE_JOINED 제목이 「잠그고,」")));
+    assert.ok(lines.some((l) => l.includes("docs/adr/002-b.md:3: ADR_PARTIAL_STACK 부분 대체가 ADR-003, ADR-004 로 겹친다")));
+    assert.ok(lines.some((l) => l.includes("docs/guide.md:1: ADR_SUPERSEDED_REF docs/adr/superseded/001-a.md 는 대체된 ADR-001 다. 지금 결정(ADR-003)")));
+  });
+
+  test("--changed-since 면 경고가 난 파일이나 관련 ADR 이 바뀐 것만 낸다", () => {
+    const root = repo({
+      "docs/adr/001-a.md": adr("ADR-001", "처음"),
+      "docs/adr/002-b.md": adr("ADR-002", "보드를 잠그고, 지문으로 거절한다"),
+      "docs/guide.md": "[ADR-001](adr/001-a.md) 을 따른다.\n",
+    });
+    git(root, "checkout", "-qb", "feature");
+    let r = run(root, "check", "--changed-since", "main");
+    assert.deepEqual(warned(r.err), []);
+
+    write(root, {
+      "docs/adr/001-a.md": adr("ADR-001", "처음", "- **대체된 부분**: 전체를 [ADR-003](003-c.md) 가 바꿨다.\n", "superseded"),
+      "docs/adr/003-c.md": adr("ADR-003", "새 결정", "- **대체**: [ADR-001](001-a.md)\n"),
+    });
+    r = run(root, "check", "--changed-since", "main", "--flat");
+    const lines = warned(r.err);
+    assert.equal(lines.length, 1, r.err);
+    assert.ok(lines[0].includes("docs/guide.md:1: ADR_SUPERSEDED_REF docs/adr/001-a.md"));
   });
 });
 
