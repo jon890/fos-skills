@@ -12,6 +12,7 @@ import { main as specLint } from '../../scripts/spec/spec-lint.ts'
 import { runAsync, scriptCommand } from '../../scripts/lib/proc.ts'
 import type { RunResult } from '../../scripts/lib/proc.ts'
 import { createStatefulRun } from './stateful-run.ts'
+import { resetEntry } from './entry-reset.ts'
 
 export const statefulRun = createStatefulRun({
   resolveCommand: (argv, env) => argv[0] === env.ORCA ? argv[0] : undefined,
@@ -47,6 +48,19 @@ export const asyncRun: typeof runAsync = async (argv, opts = {}) => {
     if (Object.keys(opts).length === 0 && command.every((arg, index) => argv[index] === arg)) return captureMain(main, argv.slice(command.length))
   }
   return runAsync(argv, opts)
+}
+
+// script-server.ts 가 같은 프로세스에서 부르는 진입점이다
+export async function serve(argv: string[]): Promise<number> {
+  resetEntry()
+  // 실제 진입점처럼 main 이 던진 오류는 reportError 가 출력과 종료 코드로 바꾼다
+  try {
+    return await main(argv, statefulRun, asyncRun)
+  } catch (error) {
+    process.exitCode = undefined
+    reportError(error)
+    return Number(process.exitCode ?? 1)
+  }
 }
 
 if (import.meta.main || (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
