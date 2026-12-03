@@ -1,4 +1,4 @@
-import { context, isoTime } from './completion.ts'
+import { context, isoTime, readyOf } from './completion.ts'
 import { recipientOf, senderOf, threadOf } from './message-fields.ts'
 import { isQuietStop } from './stop-reports.ts'
 
@@ -7,8 +7,9 @@ export const KINDS = new Set(['question', 'escalation'])
 export type Message = Record<string, unknown>
 
 // Orca 의 턴 종료 알림(finished)은 앞선 보고와 관계없이 질문에서 뺀다.
+// `준비됨 #<PR>, head <SHA>` 줄이 든 question 은 worker report 의 준비 보고다. 답할 질문이 아니라 머지 근거라 뺀다.
 export function isQuestionCandidate(message: Message): boolean {
-  return KINDS.has(String(message.type)) && !isQuietStop(message)
+  return KINDS.has(String(message.type)) && !isQuietStop(message) && !(message.type === 'question' && readyOf(message))
 }
 
 // worker 쪽으로 간 답이 질문을 푼다. Run 으로 간 worker 의 후속 메시지는 풀지 않는다.

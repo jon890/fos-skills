@@ -1,0 +1,3 @@
+- `orch worker report` 를 더한다. worker 가 준비됨과 검증 요청을 question 으로 보내 코디네이터를 깨운다. Orca 가 진행 메모로만 남기면 `PASSIVE` 와 4 로 끝난다.
+- 완료 판정과 머지 근거가 status 와 함께 question 의 `준비됨 #<PR>, head <SHA>` 줄도 읽고, 준비 줄이 든 question 은 보드의 결정 필요에 세지 않는다.
+- 공통 지시서 틀이 준비됨, PR 본문 경로, 리뷰 요청을 `orch worker report` 로 보내게 하고, 코디네이터는 `--decision` 질문을 사용자에게 올리는 즉시 수락 답을 보내고 승인 대기로 추적한다.

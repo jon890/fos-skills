@@ -150,7 +150,7 @@ worker 는 처음부터 ready 상태로 PR 을 연다.
 체크와 리뷰를 기다리는 한 실행의 상한은 `--max-wait`(기본 540초)다. 전체 한도에 도달하거나 봇 리뷰 대기 한도를 넘기면 `GATE-PENDING <PR>` 과 현재 진행 상태를 내고 종료 코드 3 으로 끝난다. 같은 명령을 전경으로 다시 실행한다. 전체 한도에서 멈췄다면 같은 HEAD 의 누적 대기를 이어 간다. 체크 자체가 실패하거나 체크 대기 한도를 넘기면 종료 코드 1 이다.
 리뷰 중인지는 봇의 대기 중 리뷰, Codex 요약 댓글의 `codex-review-state`, 👀 반응으로 확인한다. 막는 지적이 모두 지금 HEAD 보다 앞 커밋에 있고 HEAD 영수증이 없을 때도 재리뷰를 기다린다. 시작 표시가 없으면 [설정한 요청 댓글](overlay.md#믿는-리뷰-봇의-영수증)을 같은 HEAD 에 한 번 단다.
 기다리는 동안 1분마다 `CHECK-WAIT` 나 `REVIEW-WAIT` 줄로 몇 분째 무엇을 기다리는지 낸다. 영수증 인정 규칙(앞 리뷰는 P1·P2 가 없을 때만 인정)은 바꾸지 않는다.
-worker 는 「준비됨」 을 보내기 전에 이 명령을 통과해야 한다(공통 지시서). draft 는 `GATE-FAIL` 이다. `GATE-OK` 와 `HOLD` 가 함께 나오면 이유를 모두 status 에 적고 준비됨을 보낸다. 실제 머지는 보류와 조회 실패가 해소된 뒤에 한다. 옵션과 출력은 `scripts/queue/gate.ts` 파일 맨 위에 설명한다.
+worker 는 준비됨을 보내기 전에 이 명령을 통과해야 한다(공통 지시서). draft 는 `GATE-FAIL` 이다. `GATE-OK` 와 `HOLD` 가 함께 나오면 이유를 모두 `orch worker report --ready <PR> --body` 에 적어 보낸다. 실제 머지는 보류와 조회 실패가 해소된 뒤에 한다. 옵션과 출력은 `scripts/queue/gate.ts` 파일 맨 위에 설명한다.
 
 `HELD <PR> <이유>` 줄(`--full` 은 `보류`)의 PR 은 겹친 PR 이 머지된 뒤 다시 돌린다. ready 로 바꾼 PR 은 `READY <PR>` 이다. base 와 충돌하는 PR 은 그 worker 에게 base 를 합치게 한다.
 

@@ -41,6 +41,12 @@ describe('classify', () => {
     assert.equal(done.type, 'worker_done')
   })
 
+  test('worker report 가 question 으로 보낸 준비됨도 근거다', () => {
+    const result = classify([message('worker_done', 2)], [ready({ type: 'question' })])[0]
+    assert.equal((result.completionVerification as Json).status, 'ready')
+    assert.equal((result.completionVerification as Json).pr, 123)
+  })
+
   test('같은 Task, Dispatch, 발신자의 앞선 준비 상태는 근거다', () => {
     const result = classify([message('worker_done', 2)], [ready()])[0]
     assert.equal(result.type, 'worker_done')
