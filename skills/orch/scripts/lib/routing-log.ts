@@ -19,7 +19,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { loadConfig, ROUTING_KEYS, section } from './config.ts'
-import { context, payload, readyOf } from './completion.ts'
+import { context, isReport, payload, readyOf } from './completion.ts'
 import { finishStarted } from './finish-marks.ts'
 import { acquireLock, releaseLock } from './events.ts'
 import { apiTarget, ghJson } from './gh.ts'
@@ -262,10 +262,10 @@ function messages(pr: number, rows: LaunchHistory[], ended: number): MessageMetr
   const list = [...all.values()]
   const from = (m: Json) => rows.find(row => context(m)[1] === row.dispatch && (senderOf(m) === row.terminal || senderOf(m) === `dispatch:${row.dispatch}`))
   const sent = list.filter(m => from(m))
-  const questions = sent.filter(m => m.type === 'question')
+  const questions = sent.filter(m => m.type === 'question' && !readyOf(m))
   const escalation = sent.filter(m => m.type === 'escalation' && !isQuietStop(m))
   const stops = list.filter(m => isQuietStop(m) && (from(m) || rows.some(row => row.dispatch === stopDispatch(m))))
-  const ready = sent.filter(m => m.type === 'status' && readyOf(m)?.pr === pr).sort((a, b) => ms(a.created_at) - ms(b.created_at))[0]
+  const ready = sent.filter(m => isReport(m) && readyOf(m)?.pr === pr).sort((a, b) => ms(a.created_at) - ms(b.created_at))[0]
   const commands = list.filter(m => rows.some(row => recipientOf(m) === `dispatch:${row.dispatch}` || recipientOf(m) === row.terminal)
     && !from(m) && !['heartbeat', 'worker_done'].includes(m.type) && !payload(m).broadcast &&
     !(Array.isArray(payload(m).recipients) && (payload(m).recipients as unknown[]).length > 1))

@@ -18,7 +18,7 @@
 //   되돌리는 사이에 머지되면 준비됨 status 는 앞 Task 에 있고 머지 시각은 새 dispatch 보다 앞서 거짓 DONE-SUSPECT 가 났다.
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { classify, context, noPrInstruction, payload } from '../lib/completion.ts'
+import { classify, context, isReport, noPrInstruction, payload } from '../lib/completion.ts'
 import { senderOf } from '../core/message-fields.ts'
 import { orcaJson } from '../lib/orca.ts'
 import { ghJson } from '../lib/gh.ts'
@@ -133,7 +133,7 @@ export async function watchCompletions(repo: string, run: string, base: string, 
   }
   const fresh = done.filter(m => !seen.ids.includes(String(m.id)))
   if (!fresh.length) return
-  const statuses = messages(['check', '--run', run, '--all', '--types', 'status'])
+  const statuses = messages(['check', '--run', run, '--all', '--types', 'status,question'])
   const history = launchHistory(repo)
   const historyByDispatch = new Map(history.map(row => [row.dispatch, row]))
   const launchOf = (dispatch: string) => readLaunch(repo, dispatch) ?? history.find(row => row.dispatch === dispatch)
@@ -157,7 +157,7 @@ export async function watchCompletions(repo: string, run: string, base: string, 
   let classified = classify(fresh, statuses, options)
   if (classified.some(m => m.type === 'suspicious_worker_done')) {
     const inbox = messages(['inbox', '--terminal', `run:${run}`, '--limit', '3000'])
-    const mine = inbox.filter(m => m.type === 'status' && (m.run_id ?? m.runId) === run)
+    const mine = inbox.filter(m => isReport(m) && (m.run_id ?? m.runId) === run)
     classified = classify(fresh, [...statuses, ...mine], options)
   }
   for (const message of classified) {

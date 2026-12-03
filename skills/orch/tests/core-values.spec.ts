@@ -60,6 +60,8 @@ test('미답변과 멈춤, 결정은 외부 조회 없이 구분한다', () => {
   const asked = { id: 'q', type: 'question', run_id: 'r', to_handle: 'run:r', from_handle: 'w', dispatch_id: 'd', created_at: '2026-01-01T00:00:00Z' }
   assert.deepEqual(unanswered([asked], 'r'), [asked])
   assert.deepEqual(unanswered([asked, { ...asked, id: 'a', thread_id: 'q', to_handle: 'w', type: 'status' }], 'r'), [])
+  // 준비됨 줄이 든 question 은 머지 근거라 답할 질문으로 세지 않는다
+  assert.deepEqual(unanswered([{ ...asked, subject: `준비됨 #1, head ${'a'.repeat(40)}` }], 'r'), [])
   assert.equal(ageSeconds(asked, Date.parse('2026-01-01T00:10:00Z') / 1000), 600)
   assert.equal(judgeWorker({ run: 'r', row: { dispatchId: 'd' }, now: 120_000, settings: { idleMin: 1, exited: true }, mtime: 0, commit: null }).reason, 'idle')
   assert.deepEqual(decisionEntries([], [{ id: 'x', status: 'decide', details: [{ text: '끝남', done: true }] }], []), [])
