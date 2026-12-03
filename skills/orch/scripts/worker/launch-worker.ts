@@ -37,6 +37,9 @@
 //     0-0. 등급의 차례로 모델을 고르고 세대를 정한다. 사용 한도가 소진됐으면 같은 등급의 짝으로 바꾼다. 고정 선택은 기존 한도 표를 따른다.
 //        모든 후보가 소진됐으면 워크트리와 Task 를 만들기 전에 초기화 시각을 안내하고 멈춘다. 자료가 없으면 USAGE-UNKNOWN 을 내고 이용을 허용한다.
 //        직접 고른 모델(후보 밖:)에도 한도 검사를 한다. 세대 고정 규칙은 원래 모델에만 적용한다.
+//        codex 후보는 그 계정 홈에서 `codex app-server` 의 hooks/list 로 신뢰를 기다리는 hook(untrusted, modified)이 있는지 본다(lib/codex-hook-trust.ts).
+//        있으면 codex 가 「Hooks need review」 에서 멈추므로 codex 후보를 빼고 같은 등급의 다음 후보로 바꾸며, 경고 한 줄에 사람이 신뢰를 고를 방법을 적는다.
+//        기록에는 candidateOverride 의 이유로 남긴다. 다른 후보가 없으면 1 로 멈춘다. 상태를 읽지 못하면 codex 를 그대로 띄운다.
 //     0-1. 최종 모델과 effort 를 검사한다. relaunch-worker 는 abandon 전에 launch-worker --preflight 를 불러 같은 검사를 한다.
 //     0-2. --agent claude 면 지금 선택된 Orca 의 Claude 프로필에 plugins 링크와 settings.json 이 있는지 본다(lib/claude-profile.ts).
 //        선택된 프로필에 빠진 것이 있으면 link-claude-profile.ts 로 맞추는 명령을 내고 1 로 멈춘다.
@@ -188,6 +191,7 @@ import { parseModelTurn, takeModelTurn, type ModelTurn } from '../lib/model-turn
 import { limitRowOf, readSelectionTable } from '../lib/limit-table.ts'
 import { launchLimits } from '../lib/launch-limits.ts'
 import { chooseWithinLimits, refusalLines } from '../core/model-limits.ts'
+import { pendingSummary, readHookTrust, type HookTrust } from '../lib/codex-hook-trust.ts'
 import type { Candidate } from '../lib/spec.ts'
 import { reservedLine, reserveRequestsOf, withReservedBlock } from '../lib/spec-reserve.ts'
 import type { Reserved } from '../lib/spec-reserve.ts'
@@ -590,8 +594,29 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
       yield prepare({ ...row, effort: row.effort ?? requested.effort })
     }
   }
+  // Codex 는 신뢰를 기다리는 hook 이 있으면 시작 화면에서 멈춘다. 그 계정이면 codex 후보를 빼고 같은 등급의 다른 제공자로 띄운다
+  let hookTrust: HookTrust | null = null
+  const hooksPending = (candidate: Candidate): boolean => {
+    if (remote || candidate.agent !== 'codex') return false
+    hookTrust ??= readHookTrust(codexHome('codex')!, repo)
+    return hookTrust.pending.length > 0
+  }
+  let start = initial
+  let rest: () => Iterable<Prepared> = function* () { for (const c of alternatives()) if (!hooksPending(c)) yield c }
+  let hookReason: string | null = null
+  if (hooksPending(initial)) {
+    const others = [...rest()]
+    const home = codexHome('codex')?.home ?? '~/.codex'
+    const pendingText = pendingSummary(hookTrust!.pending)
+    const advice = `사람이 CODEX_HOME="${home}" codex 를 한 번 열어 「Hooks need review」 에서 hook 을 검토하고 신뢰를 고르면 다시 codex 로 띄운다`
+    if (others.length === 0) return reject(`Codex 계정 홈의 hook 이 신뢰를 기다려(${pendingText}) codex 가 시작 화면에서 멈춘다. 같은 등급에 다른 제공자가 없다. ${advice}`, 1)
+    ;[start] = others
+    rest = () => others.slice(1)
+    hookReason = `Codex hook 신뢰 대기: ${pendingText}`
+    warnings.push(`Codex 계정 홈의 hook 이 신뢰를 기다려(${pendingText}) 같은 등급 ${start.agent} ${start.model ?? ''} 로 바꿨다. ${advice}`.replace(/ {2,}/g, ' '))
+  }
   const unknown = new Set<string>()
-  const choice = chooseWithinLimits(initial, alternatives, ({ agent, model }) => {
+  const choice = chooseWithinLimits(start, rest, ({ agent, model }) => {
     if ((agent !== 'codex' && agent !== 'claude') || !model) return { windows: [] }
     const evidence = usage.read(agent, model)
     if (evidence.unknown && !unknown.has(agent)) {
@@ -610,9 +635,9 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
   if (ordered && ordered[0].agent !== requested.agent && agent !== requested.agent) {
     warnings.push(`교대 차례에 따라 요청한 제공자 ${requested.agent} 대신 ${agent} 로 띄운다`)
   }
-  if (reason) {
+  if (reason || hookReason) {
     result.limitOverride = {
-      row: selection.row, agent, model, effort, reason, from: {
+      row: selection.row, agent, model, effort, reason: reason ?? hookReason!, from: {
         ...requested, ...(selection.outsideReason ? { outsideReason: selection.outsideReason } : {}),
       },
     }
@@ -1262,7 +1287,7 @@ async function executeMain(argv: string[], execute: typeof runAsync): Promise<nu
         return 3
       }
       if (output.includes('agent-hooks-review-prompt')) {
-        err('Codex 설치본에 .codex-plugin 이 없는 옛 버전이다: codex plugin marketplace upgrade fos-skills (docs/adr/007)')
+        err('Codex 가 hook 신뢰 확인 화면에서 멈췄다. 그 계정 홈의 어떤 플러그인이든 hook 이 바뀌면 다시 묻는다. 사람이 그 홈으로 codex 를 한 번 열어 hook 을 검토하고 신뢰를 고르기 전까지는 같은 등급 claude 로 띄운다(launch.md 「첫 화면에서 멈춤」)')
       }
       const reason = startError(result.stdout)
       if (reason) err(`worker-start 오류: ${reason}`)
