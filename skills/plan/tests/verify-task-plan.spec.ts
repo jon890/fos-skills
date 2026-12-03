@@ -265,7 +265,7 @@ test('상한에 가까운 수정 파일만 길이 경고를 낸다', () => {
   repo.file('docs/flow.md')
   writePlan(repo, 'plan1-a', [
     {
-      entries: [['a/Big.java', '수정'], ['a/Small.java', '수정'], ['src/x/Big.kt', '수정'], ['a/Big.py', '수정'], ['a/New.java', '신규'], ['a/*.java', '신규·수정']],
+      entries: [['a/Big.java', '수정'], ['a/Small.java', '수정'], ['src/x/Big.kt', '수정'], ['a/Big.py', '수정'], ['a/New.java', '신규'], ['a/*.java', '신규/수정']],
     },
   ])
   const r = verify(repo, ['plan1-a'])

@@ -4,7 +4,8 @@
 // index 스키마, 변경 파일 상태, 같은 phase 의 테스트 실행 지시와
 // 스킬 번들 cwd, 사람 의존 검증, 필수 절, BSD sed 를 검사한다.
 // `remote-verification.md` 가 있으면 선행 조건과 시점 열의 값을 검사하고 명령 칸의 원격 접속 형태를 경고한다.
-// 변경 파일 표의 glob 행은 종류 칸에 `신규·수정` 을 써서 신규와 수정이 섞인 묶음을 적을 수 있다. 구체 경로에는 쓰지 못한다.
+// 변경 파일 표의 glob 행은 종류 칸에 `신규/수정` 을 써서 신규와 수정이 섞인 묶음을 적을 수 있다. 구체 경로에는 쓰지 못한다.
+// 옛 표기 `신규·수정` 도 같은 값으로 읽는다. 가운뎃점은 한국어 검사가 막아 새 계획에는 쓰지 않는다.
 // 작업 항목이 호출 형태(`name()`)로 적은 함수를 수정 파일이 정의하면, 그 함수를 부르는 파일 중
 // plan 의 변경 파일에 없는 것을 git grep 으로 찾아 경고한다.
 // 수정 소스 파일을 import 하는 기존 테스트도 변경 파일 표에서 빠졌으면 경고한다.
@@ -208,6 +209,9 @@ export function codeBlocks(text: string): { start: number; language: string; bod
   return out
 }
 
+// 신규와 수정이 섞인 glob 행의 종류다
+export const MIXED = '신규/수정'
+
 function manifest(path: string, text: string, out: string[], warnings: string[]): Entry[] {
   let body = section(text, '변경 파일')
   if (!body && section(text, 'Critical Files')) {
@@ -232,9 +236,9 @@ function manifest(path: string, text: string, out: string[], warnings: string[])
       continue
     }
     const files = [...cells[0].matchAll(/`([^`]+)`/g)].map((m) => m[1])
-    const action = pyre(/^\s*(신규·수정|신규|수정|삭제)(?:\s|$|\()/).exec(cells[1])
+    const action = pyre(/^\s*(신규[·/]수정|신규|수정|삭제)(?:\s|$|\()/).exec(cells[1])
     if (files.length !== 1 || !action) {
-      out.push(`${path} — 변경 파일 행의 경로 또는 변경 종류가 잘못됐다. 변경 칸은 신규, 수정, 삭제, 신규·수정(glob 행) 중 하나로 시작하고 설명은 \`수정 (설명)\` 처럼 괄호나 공백 뒤에 붙인다: ${line}`)
+      out.push(`${path} — 변경 파일 행의 경로 또는 변경 종류가 잘못됐다. 변경 칸은 신규, 수정, 삭제, 신규/수정(glob 행) 중 하나로 시작하고 설명은 \`수정 (설명)\` 처럼 괄호나 공백 뒤에 붙인다: ${line}`)
       continue
     }
     const rel = files[0].startsWith('./') ? files[0].slice(2) : files[0]
@@ -242,12 +246,14 @@ function manifest(path: string, text: string, out: string[], warnings: string[])
       out.push(`${path} — 저장소 상대경로가 필요하다: ${rel}`)
       continue
     }
-    if (action[1] === '신규·수정' && !isGlob(rel)) {
+    // 옛 표기 `신규·수정` 은 `신규/수정` 으로 읽는다
+    const kind = action[1] === '신규·수정' ? MIXED : action[1]
+    if (kind === MIXED && !isGlob(rel)) {
       // 구체 경로는 신규인지 수정인지 미리 정할 수 있다. 섞인 묶음만 glob 행에 적는다
-      out.push(`${path} — 신규·수정은 glob 행에만 쓴다. 구체 경로는 신규나 수정 가운데 하나로 적는다: ${rel}`)
+      out.push(`${path} — 신규/수정은 glob 행에만 쓴다. 구체 경로는 신규나 수정 가운데 하나로 적는다: ${rel}`)
     }
     if (entries.some(([existing]) => existing === rel)) out.push(`${path} — 변경 파일 중복: ${rel}`)
-    entries.push([rel, action[1]])
+    entries.push([rel, kind])
   }
   if (entries.length === 0) out.push(`${path} — 변경 파일 목록이 비었다`)
   return entries
@@ -260,10 +266,10 @@ const DYNAMIC_SEGMENT = /^\[\[?(?:\.\.\.)?[^[\]/*?]+\]\]?$/
 export const literalSegment = (part: string) => DYNAMIC_SEGMENT.test(part)
 
 // 생략 경로 위반 뒤에 붙는 안내다. 파일이 많아 적기 힘들면 glob 으로 적는다
-const OMIT_HINT = ' (여러 파일은 glob 행으로 적고, 신규와 수정이 섞이면 종류 칸에 `신규·수정` 을 쓴다)'
+const OMIT_HINT = ' (여러 파일은 glob 행으로 적고, 신규와 수정이 섞이면 종류 칸에 `신규/수정` 을 쓴다)'
 
-// glob 행의 종류가 staged 변경 종류를 받는지 본다. `신규·수정` 은 신규와 수정을 받는다
-const accepts = (kind: string, action: string) => kind === action || (kind === '신규·수정' && (action === '신규' || action === '수정'))
+// glob 행의 종류가 staged 변경 종류를 받는지 본다. `신규/수정` 은 신규와 수정을 받는다
+const accepts = (kind: string, action: string) => kind === action || (kind === MIXED && (action === '신규' || action === '수정'))
 
 // `src/.../App.java` 처럼 생략한 경로다. 동적 라우트 조각 안의 `...` 는 생략이 아니다
 export const omitted = (rel: string) => rel.split('/').some((part) => (part.includes('...') || part.includes('…')) && !literalSegment(part))
@@ -307,7 +313,7 @@ function checkFileState(path: string, entries: Entry[], repo: string, virtual: M
       continue
     }
     const glob = isGlob(rel)
-    if (action === '신규·수정') {
+    if (action === MIXED) {
       // 신규일 수도 수정일 수도 있어 존재 조건을 정할 수 없다. 뒤 phase 가 겹치는 경로를 존재로 보게 glob 만 기억한다
       if (glob) created.push(rel)
       continue
