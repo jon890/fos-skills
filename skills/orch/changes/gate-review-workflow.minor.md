@@ -1,0 +1,1 @@
+- `orch queue gate --wait` 가 `review_workflows` 로 짝지은 리뷰 워크플로의 PR 실행이 끝날 때까지 기다려, 다시 돈 리뷰를 옛 error 로 보고 바로 실패하지 않는다.

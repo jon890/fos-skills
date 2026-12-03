@@ -369,6 +369,14 @@ orch config set board.wait_events --json '{"dev-eval":{"command":"node scripts/d
 리뷰 체크는 리뷰가 반영할 곳을 찾으면 체크를 실패시키는 워크플로여야 한다. 그 체크를 필수 체크로도 두면 머지 큐가 실패한 리뷰로 머지하지 않는다.
 리뷰 체크의 실패는 다른 체크처럼 CI 감시가 worker 에게 고치라고 보낸다. 리뷰 체크가 그 HEAD 에서 도는 동안 최신화(`pipeline.refresh_slots`)는 HEAD 를 옮기지 않는다.
 
+리뷰를 댓글(`/review`)로 다시 돌리는 저장소는 `review_workflows` 에 리뷰 체크를 쓰는 워크플로 파일 이름을 짝지어 둔다.
+`orch queue gate --wait` 는 그 워크플로의 이 PR 실행(지금 HEAD 의 실행이나 PR 제목이 같은 댓글 실행)이 끝날 때까지 기다린 뒤 판정한다.
+다시 돈 리뷰가 커밋 상태를 pending 으로 바꾸기 전에 옛 error 를 읽고 실패로 끝나지 않게 하려는 것이다. 판정은 바꾸지 않는다.
+
+```json
+{ "queue": { "auto_review": { "review_checks": ["claude-review"], "review_workflows": { "claude-review": "claude-review.yml" } } } }
+```
+
 둘 다 없으면 루프는 기능 PR 인지와 관계없이 어떤 PR 도 자동 머지에 걸지 않고 기다린다. 코디네이터가 직접 거는 머지 큐와 `orch queue gate` 는 리뷰 조건은 보지 않고, 나머지 조건(CI, 미해결 스레드, draft, 충돌, 통합 테스트 기록, 비공개 낱말, 보류)은 그대로 본다.
 리뷰 체크는 지금 HEAD 의 success 만 인정한다. 롤업이 지금 HEAD 의 체크만 담고 지적 등급을 알 수 없어서다. 리뷰 체크는 push 마다 CI 로 다시 돈다.
 옛 문구 판정 키(`pass`, `block`, `require`, `feature_head`, `fixed_after_block`, `fallback`)는 읽지 않는다. `orch doctor --repo` 가 `LEGACY-REVIEW-KEY` 로 지우라고 알린다. 리뷰 봇 장애 때 대체 리뷰 worker 를 띄우던 기능도 그 판정 댓글로 통과시키던 것이라 함께 없앴다.

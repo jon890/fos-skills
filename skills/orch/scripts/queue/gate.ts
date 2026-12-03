@@ -34,6 +34,13 @@
 //   영수증 인정과 P1·P2 판정은 바꾸지 않는다. 리뷰가 끝나 지금 HEAD 에 P1·P2 지적이 남았으면 GATE-FAIL 이다.
 //   queue.auto_review.gate_request_after_sec(기본 600초)까지 시작 표시가 없으면 request_comment 를 같은 HEAD 에 한 번 단다.
 //   기다리는 동안 1분마다 `REVIEW-WAIT <PR> <분>분째 봇 리뷰를 기다린다(<이유>)` 를 낸다
+// 리뷰 워크플로 대기(--wait):
+//   queue.auto_review.review_workflows 가 있으면 체크와 봇 리뷰를 보기 전에 그 워크플로의 이 PR 실행이 끝나기를 기다린다
+//   (같은 PR 의 실행은 lib/review-runs.ts 머리 주석). 리뷰 체크만 두고 믿는 봇이 없는 저장소에서 `/review` 로 다시 돌린 리뷰가
+//   커밋 상태를 pending 으로 바꾸기 전에 옛 error 를 보고 GATE-FAIL 로 끝나지 않게 하려는 것이다.
+//   대기 한도는 --review-timeout 이고 봇 리뷰 대기와 같은 시간을 나눠 쓴다. 한도 안에 끝나지 않으면 GATE-PENDING 이다.
+//   기다리는 동안 1분마다 `REVIEW-WAIT <PR> <분>분째 리뷰 워크플로를 기다린다(<워크플로> 실행 <id>)` 를 낸다.
+//   실행을 읽지 못하면 경고만 내고 기다리지 않는다. 통과 판정은 그대로 리뷰 체크 success 를 요구한다
 // 머지 큐 전용 옵션을 주어도 받지만 쓰지 않는다. PR 은 하나만 받고 `PR:명령` 꼴은 받지 않는다.
 //
 // 출력(판정 줄은 `orch --full` 이어도 그대로다):
@@ -71,6 +78,7 @@ import { queuePollSeconds } from '../lib/gh-budget.ts'
 import { queueDefaults } from '../lib/queue-defaults.ts'
 import { botRereviewAwaited, botReviewInProgress, declinedFindingIds, loadBotReviewSnapshot } from '../lib/review-bot.ts'
 import { requestBotReview } from '../lib/review-request.ts'
+import { activeReviewRuns } from '../lib/review-runs.ts'
 import { WAIT_NOTE_SEC, waitChecks } from './steps/checks.ts'
 import { gateReasons, loadPr } from './steps/gate.ts'
 import type { GateReason, GateWait, StepContext } from './steps/model.ts'
@@ -195,6 +203,36 @@ async function waitReview(stepContext: StepContext, state: StepState, first: { r
   return readiness
 }
 
+// 머리 주석의 「리뷰 워크플로 대기」. 실행이 없거나 끝나면 null, 한도에 걸리면 pending 결과다
+async function waitReviewRuns(stepContext: StepContext, state: StepState, remember: (progress: GateResult) => void): Promise<GateResult | null> {
+  const workflows = Object.values(autoMergeConfig(loadConfig(state.repoDir)).review?.workflows ?? {})
+  const limit = Number(state.o.reviewTimeout) * 60
+  if (workflows.length === 0 || limit === 0) return null
+  const p = state.p
+  let waited = state.gateWait.review
+  let attempt = 0
+  let notes = Math.floor(waited / WAIT_NOTE_SEC)
+  for (;;) {
+    const { runs, errors } = activeReviewRuns(state.repoDir, { host: p.apiHost, slug: `${p.owner}/${p.repo}` }, p.ph, p.title, workflows)
+    for (const error of errors) process.stderr.write(`경고: #${p.n} 리뷰 워크플로 실행을 읽지 못해 기다리지 않는다: ${error}\n`)
+    if (runs.length === 0) return null
+    const what = runs.map((run) => `${run.workflow} 실행 ${run.id ?? '?'} ${run.status}`).join(', ')
+    const reasons: GateReason[] = [{ kind: 'review', stage: 'ready', text: `리뷰 워크플로가 아직 돈다(${what})` }]
+    remember({ reasons, notes: [], pending: waitLimit(state), resume: true })
+    if (waited >= limit) return { reasons, notes: [], pending: `리뷰 워크플로를 ${state.o.reviewTimeout}분 기다렸지만 끝나지 않았다` }
+    const left = stepContext.waitLeft?.() ?? Infinity
+    if (left === 0) return { reasons, notes: [], pending: waitLimit(state), resume: true }
+    const seconds = Math.min(queuePollSeconds(attempt++, Number(state.o.pollMinSec), Number(state.o.pollMaxSec)), limit - waited, left)
+    await nap(stepContext, seconds)
+    waited += seconds
+    state.gateWait.review = waited
+    if (Math.floor(waited / WAIT_NOTE_SEC) > notes) {
+      notes = Math.floor(waited / WAIT_NOTE_SEC)
+      log(`REVIEW-WAIT ${p.n} ${Math.floor(waited / 60)}분째 리뷰 워크플로를 기다린다(${what})`)
+    }
+  }
+}
+
 async function gate(stepContext: StepContext, state: StepState, n: string): Promise<GateResult> {
   let file: string | undefined
   let prior: Checkpoint | null = null
@@ -230,6 +268,8 @@ async function gate(stepContext: StepContext, state: StepState, n: string): Prom
 }
 
 async function waitGate(stepContext: StepContext, state: StepState, remember: (progress: GateResult) => void): Promise<GateResult> {
+  const running = await waitReviewRuns(stepContext, state, remember)
+  if (running) return running
   let ci: GateReason | null = null
   let ciPending = false
   try {

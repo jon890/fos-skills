@@ -466,6 +466,50 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
   })
 
   // dooray-cli PR 278: --wait 가 Codex 리뷰 진행 중에 바로 「봇 영수증이 없다」 로 실패해 worker 가 폴링 스크립트를 따로 짰다
+  // 리뷰 체크만 두고 믿는 봇이 없는 저장소에서 `/review` 로 다시 돈 리뷰가 옛 error 상태로 바로 실패하지 않는다(gate.ts 의 「리뷰 워크플로 대기」)
+  describe('--wait 의 리뷰 워크플로 대기', () => {
+    const configure = (c: Ctx) => writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({
+      queue: { auto_review: { review_checks: ['claude-review'], review_workflows: { 'claude-review': 'claude-review.yml' } } },
+    }))
+    const rollup = (conclusion: string) => [{ status: 'COMPLETED', conclusion: 'SUCCESS' }, { name: 'claude-review', status: 'COMPLETED', conclusion }]
+    const TITLE = '리뷰 대상 PR'
+    const comment = { id: 7, status: 'in_progress', event: 'issue_comment', head_sha: 'b'.repeat(40), display_title: TITLE }
+
+    test('같은 HEAD 의 리뷰 실행이 끝날 때까지 기다린 뒤 판정한다', async (t) => {
+      const c = setup(t)
+      configure(c)
+      c.env.ORCH_OUTPUT = 'short'
+      const run = { id: 5, status: 'queued', event: 'pull_request', head_sha: HEAD, display_title: TITLE }
+      const r = await gate(c, { '1': pr({ title: TITLE, statusCheckRollup: rollup('SUCCESS') }), _workflow_runs: [run], _workflow_runs_left: 3 }, 0,
+        ['--wait', '--poll-max-sec', '60'])
+      assert.equal(r.code, 0, both(r))
+      assert.match(r.stdout, /^REVIEW-WAIT 1 1분째 리뷰 워크플로를 기다린다\(claude-review\.yml 실행 5 queued\)$/m)
+      assert.match(r.stdout, /^GATE-OK 1$/m)
+      assert.match(readFileSync(c.env.FAKE_LOG as string, 'utf8'), /repos\/owner\/repo\/actions\/workflows\/claude-review\.yml\/runs/)
+    })
+
+    test('댓글로 다시 돈 실행은 PR 제목으로 찾고, 한도 안에 끝나지 않으면 옛 error 대신 GATE-PENDING 이다', async (t) => {
+      const c = setup(t)
+      configure(c)
+      const r = await gate(c, { '1': pr({ title: TITLE, statusCheckRollup: rollup('FAILURE') }), _workflow_runs: [comment] }, 0, ['--wait', '--review-timeout', '1'])
+      assert.equal(r.code, 3, both(r))
+      assert.match(r.stdout, /^GATE-PENDING 1\n {2}리뷰 워크플로를 1분 기다렸지만 끝나지 않았다\n {2}리뷰 워크플로가 아직 돈다\(claude-review\.yml 실행 7 in_progress\)$/m)
+      assert.doesNotMatch(r.stdout, /GATE-FAIL/)
+    })
+
+    test('다른 PR 의 실행이나 끝난 실행, 조회 실패는 기다리지 않고 원래 판정을 낸다', async (t) => {
+      const c = setup(t)
+      configure(c)
+      const others = [{ ...comment, display_title: '다른 PR' }, { id: 8, status: 'completed', event: 'pull_request', head_sha: HEAD }]
+      for (const extra of [{ _workflow_runs: others }, { _workflow_runs: [comment], _workflow_runs_fail: true }]) {
+        const r = await gate(c, { '1': pr({ title: TITLE, statusCheckRollup: rollup('FAILURE') }), ...extra }, 0, ['--wait'])
+        assert.equal(r.code, 1, both(r))
+        assert.match(r.stdout, /^GATE-FAIL 1$/m)
+        assert.doesNotMatch(r.stdout, /REVIEW-WAIT|GATE-PENDING/)
+      }
+    })
+  })
+
   describe('--wait 의 봇 리뷰 대기', () => {
     const trusted = (c: Ctx, requested = false) => writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({
       queue: { auto_review: { trusted_bots: [requested ? { ...BOT_SETTING, request_comment: '@example review' } : BOT_SETTING] } },

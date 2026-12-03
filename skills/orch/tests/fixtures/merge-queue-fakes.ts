@@ -123,6 +123,16 @@ if (args[0] === 'api') {
     save()
     process.exit(0)
   }
+  // 리뷰 워크플로 실행 목록(REST actions/workflows/<파일>/runs). _workflow_runs 를 _workflow_runs_left 번 조회하는 동안 내고 그 뒤로는 빈 목록이다.
+  // _workflow_runs_left 가 없으면 늘 낸다. _workflow_runs_fail 이면 1 로 끝난다
+  if (path.includes('/actions/workflows/')) {
+    if (state._workflow_runs_fail) process.exit(1)
+    const left = state._workflow_runs_left
+    const active = left === undefined || left > 0
+    if (typeof left === 'number' && left > 0) { state._workflow_runs_left = left - 1; save() }
+    say(JSON.stringify({ workflow_runs: active ? state._workflow_runs ?? [] : [] }))
+    process.exit(0)
+  }
   if (state._api_fails) process.exit(1)
   // 비공개 낱말 검사가 읽는 일반 댓글, 리뷰, 코드 줄 댓글
   const talk = new RegExp('/(issues|pulls)/([0-9]+)/(comments|reviews)').exec(path)
