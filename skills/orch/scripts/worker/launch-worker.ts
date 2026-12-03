@@ -41,7 +41,8 @@
 //        모든 후보가 소진됐으면 워크트리와 Task 를 만들기 전에 초기화 시각을 안내하고 멈춘다. 자료가 없으면 USAGE-UNKNOWN 을 내고 이용을 허용한다.
 //        직접 고른 모델(후보 밖:)에도 한도 검사를 한다. 세대 고정 규칙은 원래 모델에만 적용한다.
 //        codex 후보는 그 계정 홈에서 `codex app-server` 의 hooks/list 로 신뢰를 기다리는 hook(untrusted, modified)이 있는지 본다(lib/codex-hook-trust.ts).
-//        있으면 codex 가 「Hooks need review」 에서 멈추므로 codex 후보를 빼고 같은 등급의 다음 후보로 바꾸며, 경고 한 줄에 사람이 신뢰를 고를 방법을 적는다.
+//        있으면 설치된 플러그인과 그 홈 hooks.json 의 hook 을 먼저 신뢰로 기록하고(keepHookTrust, HOOK-* 줄을 stdout 에 낸다) 다시 읽는다.
+//        그래도 남으면 codex 가 「Hooks need review」 에서 멈추므로 codex 후보를 빼고 같은 등급의 다음 후보로 바꾸며, 경고 한 줄에 사람이 신뢰를 고를 방법을 적는다.
 //        기록에는 candidateOverride 의 이유로 남긴다. 다른 후보가 없으면 1 로 멈춘다. 상태를 읽지 못하면 codex 를 그대로 띄운다.
 //     0-1. 최종 모델과 effort 를 검사한다. relaunch-worker 는 abandon 전에 launch-worker --preflight 를 불러 같은 검사를 한다.
 //     0-2. --agent claude 면 지금 선택된 Orca 의 Claude 프로필에 plugins 링크와 settings.json 이 있는지 본다(lib/claude-profile.ts).
@@ -201,7 +202,7 @@ import { parseModelTurn, takeModelTurn, type ModelTurn } from '../lib/model-turn
 import { limitRowOf, readSelectionTable } from '../lib/limit-table.ts'
 import { launchLimits } from '../lib/launch-limits.ts'
 import { chooseWithinLimits, refusalLines } from '../core/model-limits.ts'
-import { pendingSummary, readHookTrust, type HookTrust } from '../lib/codex-hook-trust.ts'
+import { keepHookTrust, pendingSummary, type HookTrust } from '../lib/codex-hook-trust.ts'
 import type { Candidate } from '../lib/spec.ts'
 import { reservedLine, reserveRequestsOf, withReservedBlock } from '../lib/spec-reserve.ts'
 import type { Reserved } from '../lib/spec-reserve.ts'
@@ -618,11 +619,17 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
       yield prepare({ ...row, effort: row.effort ?? requested.effort })
     }
   }
-  // Codex 는 신뢰를 기다리는 hook 이 있으면 시작 화면에서 멈춘다. 그 계정이면 codex 후보를 빼고 같은 등급의 다른 제공자로 띄운다
+  // Codex 는 신뢰를 기다리는 hook 이 있으면 시작 화면에서 멈춘다. 믿을 출처의 hook 은 먼저 신뢰로 기록하고(lib/codex-hook-trust.ts 의 keepHookTrust),
+  // 그래도 남으면 codex 후보를 빼고 같은 등급의 다른 제공자로 띄운다
   let hookTrust: HookTrust | null = null
   const hooksPending = (candidate: Candidate): boolean => {
     if (remote || candidate.agent !== 'codex') return false
-    hookTrust ??= readHookTrust(codexHome('codex')!, repo)
+    if (!hookTrust) {
+      const kept = keepHookTrust(codexHome('codex')!, repo)
+      // 상태를 읽지 못했으면 지금처럼 줄 없이 codex 를 띄운다(없는 codex 로 도는 머신과 테스트)
+      if (!kept.after.failure) notices.push(...kept.lines)
+      hookTrust = kept.after
+    }
     return hookTrust.pending.length > 0
   }
   let start = initial

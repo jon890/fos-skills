@@ -224,7 +224,7 @@ const ROWS: Row[] = [
   { group: 'fragments', verb: 'sync', script: 'fragments/sync.ts', usage: 'orch fragments sync [--repo DIR] [--apply]' },
   { group: 'spec', verb: 'line', script: 'spec/spec-line.ts', legacy: { name: 'spec-line', flags: [] }, usage: 'orch spec line <지시서> [--require-permission]' },
   // doctor. Run 은 문맥으로 채우지 않는다(스펙 DECISION23)
-  { group: 'doctor', verb: null, script: 'doctor/orch-doctor.ts', context: ['repo'], legacy: { name: 'orch-doctor', flags: [] }, usage: 'orch doctor [--run <Run>]' },
+  { group: 'doctor', verb: null, script: 'doctor/orch-doctor.ts', context: ['repo'], legacy: { name: 'orch-doctor', flags: [] }, usage: 'orch doctor [--run <Run>] [--dry-run]' },
   {
     group: 'doctor', verb: 'migrate', script: 'doctor/migrate-orch-dir.ts', context: ['repo', 'run'], forbid: ['--hooks'],
     legacy: { name: 'migrate-orch-dir', flags: [] }, usage: 'orch doctor migrate [--apply]',
@@ -235,6 +235,7 @@ const ROWS: Row[] = [
   },
   { group: 'doctor', verb: 'gh-usage', script: 'doctor/gh-usage.ts', legacy: { name: 'gh-usage', flags: [] }, usage: 'orch doctor gh-usage' },
   { group: 'doctor', verb: 'install-cli', script: 'doctor/install-cli.ts', legacy: null, usage: 'orch doctor install-cli' },
+  { group: 'doctor', verb: 'trust-hooks', script: 'doctor/trust-hooks.ts', legacy: null, usage: 'orch doctor trust-hooks [--dry-run] [--cwd <폴더>]' },
   // paths
   { group: 'paths', verb: null, script: 'paths/orch_paths.ts', context: ['repo'], legacy: { name: 'orch_paths', flags: [] }, usage: 'orch paths <이름> | orch paths check | orch paths tmp' },
   // status. Run 은 문맥으로 채우지 않는다(스펙 DECISION22). 주지 않으면 루프에 등록된 Run 을 모두 본다

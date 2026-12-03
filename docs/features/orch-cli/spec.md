@@ -74,6 +74,7 @@
 | | `orch doctor migrate`, `orch doctor migrate-hooks` | `migrate-orch-dir`, `migrate-orch-dir --hooks` | `--hooks` 가 동작으로 |
 | | `orch doctor gh-usage` | `gh-usage` | 없음 |
 | | `orch doctor install-cli` | (새로) | DECISION4 의 `~/.local/bin/orch` 설치 |
+| | `orch doctor trust-hooks` | (새로) | Codex 홈마다 설치된 플러그인과 홈 `hooks.json` 의 hook 을 신뢰로 기록한다. `--dry-run` 은 보기만 한다 |
 | | `orch paths <이름>`, `orch paths check` | `orch_paths` | 묶음 없이 한 단어 |
 | `status` | `orch status` | (새로) | 사람용 요약. 루프 상태, 멈춘 worker 와 단계, 보드 항목 수를 읽기만 한다(DECISION12) |
 | `slot` | `orch slot heavy -- <명령>`, `orch slot mem -- <명령>` | `heavy-slot`, `mem-gate` | 없음 |
