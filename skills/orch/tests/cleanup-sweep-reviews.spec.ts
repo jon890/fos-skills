@@ -183,6 +183,42 @@ describe('리뷰 흔적', () => {
     has(out, `리뷰 워크트리 삭제 ${path} (#75)`)
   })
 
+  // PR 전 검증 worker 가 구현 브랜치 커밋을 detached 로 읽은 워크트리(worktrees.ts 의 「검증 워크트리」)
+  function verifyWorktree(name: string, spec: string): string {
+    const path = join(fx.wts, name)
+    git('-C', fx.repo, 'worktree', 'add', '-q', '--no-track', '-b', `verify/${name}`, path, 'origin/main')
+    git('-C', path, 'checkout', '-q', '--detach', 'origin/main')
+    writeFileSync(spec, `# 인수 검증\n\nworker 역할: 검증\n보드 항목 id: ${name}\n브랜치: \`verify/${name}\`\n`)
+    recordLaunch(fx.repo, { dispatch: `ctx_${name}`, terminal: null, worktree: path, run: null, spec })
+    return path
+  }
+
+  test('끝난 PR 전 검증의 detached 워크트리를 지우고 그것을 만든 verify 브랜치도 지운다', () => {
+    const spec = join(specsDir(), 'spec-verify-a.md')
+    const path = verifyWorktree('va', spec)
+    const dry = runSweep()
+    has(dry, `검증 워크트리를 지울 것 ${path} (spec-verify-a.md)`)
+    assert.ok(existsSync(path))
+    const out = runSweep(['--apply'])
+    has(out, `검증 워크트리 삭제 ${path} (spec-verify-a.md)`)
+    has(out, '검증 브랜치 삭제 verify/va')
+    assert.ok(!existsSync(path))
+    assert.ok(!branches().has('verify/va'))
+  })
+
+  test('검증 dispatch 가 살아 있거나 검증 worker 가 원격에 없는 커밋을 남겼으면 검증 워크트리를 남긴다', () => {
+    const live = join(specsDir(), 'spec-verify-b.md')
+    const running = verifyWorktree('vb', live)
+    const committed = verifyWorktree('vc', join(specsDir(), 'spec-verify-c.md'))
+    git('-C', committed, 'commit', '-q', '--allow-empty', '-m', 'verifier local commit')
+    fx.tasks = [{ id: 'task_v', status: 'running', spec: `지시서 ${live} 를 끝까지 읽는다` }]
+    const out = runSweep(['--apply'])
+    has(out, `건너뜀 검증 워크트리 ${running} (spec-verify-b.md): 검증 dispatch 가 살아 있다`)
+    has(out, `건너뜀 검증 워크트리 ${committed} (spec-verify-c.md): HEAD 가 원격에 없다`)
+    assert.ok(existsSync(running) && existsSync(committed))
+    assert.ok(branches().has('verify/vb') && branches().has('verify/vc'))
+  })
+
   test('커밋 안 된 변경이 있거나 리뷰 dispatch 가 살아 있으면 리뷰 워크트리와 브랜치를 남긴다', () => {
     fx.prViews['73'] = { state: 'MERGED', headRefOid: prHead(73) }
     const changed = reviewWorktree(73)

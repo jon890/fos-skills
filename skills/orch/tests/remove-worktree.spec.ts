@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
 import { copyRepo, GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+import { recordLaunch } from '../scripts/lib/launched.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/cleanup/remove-worktree.ts', import.meta.url))
 const HOOK = 'node /x/oh-my-claudecode/dist/hooks/session-end/worker.js --omc-session-end-worker {}'
@@ -541,6 +542,30 @@ describe('detached 워크트리의 브랜치', () => {
     const r = removeWorktree(merged, ['--delete-branch'])
     has(r.out, '브랜치 남김 feat: 리뷰 브랜치 이름이 아니다')
     assert.equal(branchExists('feat'), true)
+  })
+
+  test('리뷰 브랜치 이름이 아니어도 띄우기 기록의 지시서가 PR 전 검증 지시서면 끝난 검증의 브랜치를 지운다', () => {
+    detachToPrHead('verify/impl')
+    const spec = join(tmp, 'spec-verify-impl.md')
+    writeFileSync(spec, '# 인수 검증\n\nworker 역할: 검증\n브랜치: `verify/impl`\n')
+    recordLaunch(repo, { dispatch: 'ctx_v', terminal: null, worktree: realpathSync(wt), run: null, spec })
+    const live = { workers: [{ taskId: 'task_v', dispatchStatus: 'running', resource: { ownershipState: 'owned' } }], tasks: [{ id: 'task_v', status: 'running', spec: `지시서 ${spec}` }] }
+    const kept = removeWorktree(live, ['--delete-branch'])
+    has(kept.out, '브랜치 남김 verify/impl: 검증 dispatch 가 살아 있다')
+    assert.equal(branchExists('verify/impl'), true)
+  })
+
+  test('끝난 PR 전 검증의 브랜치는 upstream 과 원격에 없는 커밋이 없으면 지운다', () => {
+    detachToPrHead('verify/impl')
+    // make-worktree 는 --no-track 으로 만든다. 이 픽스처의 브랜치는 origin/main 을 따라가므로 그 상태로 맞춘다
+    git('-C', repo, 'branch', '--unset-upstream', 'verify/impl')
+    const spec = join(tmp, 'spec-verify-impl.md')
+    writeFileSync(spec, '# 인수 검증\n\nworker 역할: 검증\n브랜치: `verify/impl`\n')
+    recordLaunch(repo, { dispatch: 'ctx_v', terminal: null, worktree: realpathSync(wt), run: null, spec })
+    const r = removeWorktree({}, ['--delete-branch'])
+    assert.equal(r.code, 0, r.out)
+    has(r.out, 'deleted branch verify/impl')
+    assert.equal(branchExists('verify/impl'), false)
   })
 
   test('그 브랜치에 원격에 없는 커밋이 있으면 남기고 이유를 낸다', () => {

@@ -21,6 +21,9 @@
 //     - 리뷰 브랜치 이름(lib/review.ts 의 reviewPrOfBranch)이다
 //     - 그 리뷰가 끝났다. PR 이 MERGED 나 CLOSED 이고 모든 Run 의 살아 있는 dispatch 가 그 PR 의 리뷰 지시서를 쓰지 않는다(lib/review.ts 의 reviewKeepReason)
 //     - 원격에 없는 커밋(--merged-head 의 조상은 뺀다)이 없다
+// 리뷰 브랜치 이름이 아니어도 띄우기 기록의 지시서가 PR 전 검증 지시서면(lib/review.ts 의 verifySpecAt) 아래를 모두 채울 때 지운다.
+//     - 모든 Run 의 살아 있는 dispatch 가 그 지시서를 쓰지 않는다
+//     - upstream 이 없고 원격에 없는 커밋이 없다(lib/review.ts 의 verifyOriginKept)
 // 하나라도 아니면 지우지 않고 `브랜치 남김 <브랜치>: <이유>` 를 낸다. 다른 워크트리가 그 브랜치에 있으면 git 이 거절해 남는다.
 // 워크트리를 지웠으면 브랜치를 남겨도 종료 코드는 0 이다. 환경 변수 GH 로 gh 실행 파일을 바꾼다.
 // 워크트리를 지운 뒤 그 경로에 귀속된 Docker 컨테이너와 compose 네트워크를 지운다(lib/docker.ts, 판정은 cleanup.md 의 「Docker 자원 반납」).
@@ -42,7 +45,8 @@ import { git as gitIn } from '../lib/git.ts'
 import { closeTerminal, holderRows, idleShellVerdict, orcaTerminals } from '../lib/idle-shells.ts'
 import { LookupError, allWorkers, blocker, rowHandles } from '../lib/ownership.ts'
 import { LIVE_DISPATCH } from '../lib/workers.ts'
-import { liveReviews, originBranch, reviewKeepReason, reviewPrOfBranch, reviewPrState } from '../lib/review.ts'
+import { liveReviews, liveVerify, originBranch, reviewKeepReason, reviewPrOfBranch, reviewPrState, verifyOriginKept, verifySpecAt } from '../lib/review.ts'
+import { allLiveSpecPaths } from '../lib/spec.ts'
 import { NO_LIMIT_MS, run, withRun } from '../lib/proc.ts'
 import type { Runner } from '../lib/proc.ts'
 import type { RunResult } from '../lib/proc.ts'
@@ -200,9 +204,15 @@ async function closeIdleShells(target: string, pids: string[], mergedHead: strin
 }
 
 // detached 워크트리를 만든 브랜치를 남길 이유(머리 주석의 --delete-branch). 지워도 되면 null
-function originKept(repo: string, origin: string, mergedHead: string): string | null {
+function originKept(repo: string, origin: string, mergedHead: string, verifySpec: string | null): string | null {
   const n = reviewPrOfBranch(origin)
-  if (n === null) return '리뷰 브랜치 이름이 아니다'
+  if (n === null) {
+    if (verifySpec === null) return '리뷰 브랜치 이름이 아니다'
+    const live = liveVerify(allLiveSpecPaths(), verifySpec)
+    if (live === null) return '살아 있는 지시서 목록을 읽지 못했다'
+    if (live) return '검증 dispatch 가 살아 있다'
+    return verifyOriginKept(repo, origin)
+  }
   const reason = reviewKeepReason(reviewPrState(repo, n), n, liveReviews())
   if (reason) return reason
   const left = git(repo, ['rev-list', `refs/heads/${origin}`, '--not', '--remotes'])
@@ -261,6 +271,8 @@ async function executeMain(argv: string[]): Promise<number> {
   const branch = git(target, ['branch', '--show-current']).stdout.trim()
   // detached 워크트리를 만든 브랜치. reflog 는 워크트리를 지우면 사라지므로 먼저 읽는다
   const origin = values['delete-branch'] && !branch ? originBranch(target) : null
+  // 띄우기 기록은 정리가 지울 수 있으니 워크트리를 지우기 전에 읽는다
+  const verifySpec = origin ? verifySpecAt(repo, target) : null
 
   // 소유 상태는 프로세스 대기 앞과 git worktree remove 바로 앞에서 두 번 본다.
   // 앞의 확인은 사용자 보유 터미널이면 hook 을 기다리지 않고 바로 남기게 한다.
@@ -334,7 +346,7 @@ async function executeMain(argv: string[]): Promise<number> {
   out(`removed ${target}`)
   if (values['delete-branch'] && branch && git(repo, ['branch', '-D', branch]).code === 0) out(`deleted branch ${branch}`)
   if (origin) {
-    const kept = originKept(repo, origin, mergedHead)
+    const kept = originKept(repo, origin, mergedHead, verifySpec)
     if (kept) out(`브랜치 남김 ${origin}: ${kept}`)
     else if (git(repo, ['branch', '-D', origin]).code === 0) out(`deleted branch ${origin}`)
   }

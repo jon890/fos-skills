@@ -160,6 +160,8 @@ orch spec lint --check-overlay "$SPECS_DIR"/spec-a.md "$SPECS_DIR"/spec-b.md
 찾거나 적은 항목이 다른 기능 폴더를 따라가면 막는다. `기능 단계:` 의 첫 단계가 보드의 다음 단계(`[ask] 기능 <단계>` 줄)와 다를 때도 막는다.
 찾는 순서와 시작 단계 규칙은 `core/board-find.ts` 머리 주석이 소유한다.
 `worker 역할: 검증`은 인수 검증 worker 를 뜻한다. [검증 지시서 틀](../templates/spec-verify.md)을 쓰고, PR 뒤에는 `리뷰 PR:`, PR 전에는 `보드 항목 id:` 가운데 하나를 남긴다. 구현 worker 와 다른 워크트리를 쓴다.
+PR 전 검증에는 `검증 대상: \`<구현 브랜치>\` [<커밋 SHA>]` 줄을 더한다. launch 가 그 커밋(SHA 가 없으면 브랜치 끝)에 워크트리를 detached 로 두므로 검증 worker 가 직접 옮기지 않는다.
+끝난 검증 워크트리와 그것을 만든 `verify/<이름>` 브랜치는 `cleanup-sweep` 이 지운다(`scripts/cleanup/steps/worktrees.ts` 파일 맨 위 설명의 「검증 워크트리」).
 
 남의 PR 을 읽고 리뷰만 쓰는 worker 의 지시서는 `orch spec review <PR>` 으로 만든다. 이 명령이 [`../templates/spec-review.md`](../templates/spec-review.md) 를 채워 지시서 폴더의 `spec-review-pr-<N>.md` 에 쓴다.
 

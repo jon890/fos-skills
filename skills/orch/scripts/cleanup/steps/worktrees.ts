@@ -109,6 +109,15 @@
 //     출력은 `리뷰 워크트리를 지울 것 <경로> (#<N>)`, `리뷰 워크트리 삭제 <경로> (#<N>)`, `건너뜀 리뷰 워크트리 <경로> (#<N>): <이유>` 다.
 //     지운 뒤 reviews.ts 파일 맨 위 설명의 「리뷰 흔적」 이 그것을 만든 `review/pr-<N>` 브랜치를 PR 이 닫혔으면 지운다.
 //
+// 검증 워크트리:
+//     PR 전 검증 worker(lib/review.ts 의 「PR 전 검증」)는 구현 브랜치의 커밋을 detached 로 읽는다. PR 이 없고 브랜치도 없어 위 판정에 걸리지 않았다(2026-12-02 넷이 남음).
+//     그 경로의 띄우기 기록(lib/launched.ts) 지시서가 PR 전 검증 지시서면 검증 워크트리다. 리뷰 워크트리와 같은 조건에 아래를 더해 저장소 안팎과 상관없이 지운다.
+//       - 살아 있는 dispatch 가운데 같은 지시서를 쓰는 것이 없다(리뷰의 「같은 번호의 리뷰 지시서」 대신)
+//       - HEAD 가 원격 추적 브랜치 어딘가에 들어 있다. 검증 worker 가 커밋을 남겼으면 지우지 않는다
+//     지운 뒤 그것을 만든 브랜치(originBranch, `verify/<이름>`)가 보호 브랜치가 아니고 upstream 과 원격에 없는 커밋이 없으면 `git branch -D` 로 지운다(lib/review.ts 의 verifyOriginKept).
+//     출력은 `검증 워크트리를 지울 것 <경로> (<지시서 이름>)`, `검증 워크트리 삭제 …`, `건너뜀 검증 워크트리 <경로> (<지시서 이름>): <이유>`,
+//     `검증 브랜치 삭제 <브랜치>`, `검증 브랜치 남김 <브랜치>: <이유>` 다.
+//
 // 저장소 밖 detached 워크트리:
 //     worker 가 기준선 비교나 임시 검사로 저장소 밖(임시 폴더 같은 곳)에 만든 detached 워크트리는 끝나도
 //     `git worktree remove` 를 하지 않아 남는다. 브랜치가 없어 위 판정에 걸리지 않는다.
@@ -211,7 +220,7 @@ import { idleShellVerdict } from '../../lib/idle-shells.ts'
 import { heldDispatch, isFinished, isLive, judge, readScreens, screenHandles } from '../../lib/worker-state.ts'
 import type { Held } from '../../lib/worker-state.ts'
 import { isObject } from '../../core/json.ts'
-import { liveReviewPrs, originBranch, reviewPrOf, reviewPrOfBranch } from '../../lib/review.ts'
+import { liveReviewPrs, liveVerify, originBranch, reviewPrOf, reviewPrOfBranch, verifyOriginKept, verifySpecOf } from '../../lib/review.ts'
 import { blocker as ownershipBlocker, rowHandles } from '../../lib/ownership.ts'
 import { realPath } from '../../lib/fs.ts'
 import { relaunchHoldAt } from '../../lib/relaunch-hold.ts'
@@ -239,39 +248,71 @@ function onRemote(repo: string, commit: string): boolean {
   return done.code === 0 && done.out !== ''
 }
 
-// detached 워크트리가 리뷰 워크트리면 그 PR 번호. 만든 브랜치(originBranch)가 리뷰 브랜치이거나 띄우기 기록의 지시서가 리뷰 지시서다
-function reviewOfWorktree(repo: string, path: string): number | null {
+// 지우고 버리는 detached 워크트리. 리뷰 워크트리는 PR 번호, 검증 워크트리는 띄우기 기록의 지시서로 알아본다
+type Throwaway = { kind: 'review'; n: number } | { kind: 'verify'; spec: string }
+
+// detached 워크트리가 리뷰나 검증 워크트리면 그것. 만든 브랜치(originBranch)가 리뷰 브랜치이거나 띄우기 기록의 지시서가 리뷰나 PR 전 검증 지시서다
+function throwawayOf(repo: string, path: string): Throwaway | null {
   const origin = originBranch(path)
   const byBranch = origin ? reviewPrOfBranch(origin) : null
-  if (byBranch !== null) return byBranch
+  if (byBranch !== null) return { kind: 'review', n: byBranch }
   for (const launch of launchesAt(repo, path)) {
-    const n = launch.spec ? reviewPrOf(basename(launch.spec), readText(launch.spec)) : null
-    if (n !== null) return n
+    if (!launch.spec) continue
+    const text = readText(launch.spec)
+    const n = reviewPrOf(basename(launch.spec), text)
+    if (n !== null) return { kind: 'review', n }
+    if (verifySpecOf(text)) return { kind: 'verify', spec: launch.spec }
   }
   return null
 }
 
-// 리뷰 워크트리를 지운다. 조건은 머리 주석의 「리뷰 워크트리」 가 정한다
-async function sweepReviewWorktree(repo: string, path: string, n: number, args: Args, terminals: Terminal[], log: Log, report: Report): Promise<void> {
-  const skip = (reason: string) => {
-    log(`건너뜀 리뷰 워크트리 ${path} (#${n}): ${reason}`)
-    report.skipped.push({ path, reason: `리뷰 워크트리: ${reason}` })
+// 검증 워크트리를 만든 브랜치를 지운다(머리 주석의 「검증 워크트리」)
+function sweepVerifyOrigin(repo: string, origin: string, args: Args, log: Log): void {
+  const kept = protectedReason(repo, origin, args.base) ?? verifyOriginKept(repo, origin)
+  if (kept) {
+    log(`검증 브랜치 남김 ${origin}: ${kept}`)
+    return
   }
-  const live = liveReviewPrs(await (args.allLiveSpecs ?? allLiveSpecPaths)())
-  if (live === null) return skip('살아 있는 지시서 목록을 읽지 못했다')
-  if (live.has(n)) return skip('리뷰 dispatch 가 살아 있다')
+  const done = git(repo, 'branch', '-D', origin)
+  log(done.code === 0 ? `검증 브랜치 삭제 ${origin}` : `검증 브랜치 남김 ${origin}: ${done.err}`)
+}
+
+// 리뷰나 검증 워크트리를 지운다. 조건은 머리 주석의 「리뷰 워크트리」 와 「검증 워크트리」 가 정한다
+async function sweepThrowaway(repo: string, path: string, kind: Throwaway, args: Args, terminals: Terminal[], log: Log, report: Report): Promise<void> {
+  const noun = kind.kind === 'review' ? '리뷰 워크트리' : '검증 워크트리'
+  const tag = kind.kind === 'review' ? `#${kind.n}` : basename(kind.spec)
+  const skip = (reason: string) => {
+    log(`건너뜀 ${noun} ${path} (${tag}): ${reason}`)
+    report.skipped.push({ path, reason: `${noun}: ${reason}` })
+  }
+  const livePaths = await (args.allLiveSpecs ?? allLiveSpecPaths)()
+  if (kind.kind === 'review') {
+    const live = liveReviewPrs(livePaths)
+    if (live === null) return skip('살아 있는 지시서 목록을 읽지 못했다')
+    if (live.has(kind.n)) return skip('리뷰 dispatch 가 살아 있다')
+  } else {
+    const live = liveVerify(livePaths, kind.spec)
+    if (live === null) return skip('살아 있는 지시서 목록을 읽지 못했다')
+    if (live) return skip('검증 dispatch 가 살아 있다')
+  }
   if (dirty(path)) return skip('커밋 안 된 변경')
   const pids = holderPids(path, REAL_HOST)
   if (pids.length) return skip(`그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})`)
   if (terminalsAt(terminals, path).length) return skip('Orca 터미널이 있다')
+  if (kind.kind === 'verify') {
+    const head = git(path, 'rev-parse', 'HEAD')
+    if (head.code !== 0 || !onRemote(repo, head.out)) return skip('HEAD 가 원격에 없다')
+  }
   if (!args.apply) {
-    log(`리뷰 워크트리를 지울 것 ${path} (#${n})`)
+    log(`${noun}를 지울 것 ${path} (${tag})`)
     return
   }
+  const origin = kind.kind === 'verify' ? originBranch(path) : null
   const done = git(repo, 'worktree', 'remove', path)
   if (done.code === 0) {
-    log(`리뷰 워크트리 삭제 ${path} (#${n})`)
+    log(`${noun} 삭제 ${path} (${tag})`)
     report.removed.push(path)
+    if (origin) sweepVerifyOrigin(repo, origin, args, log)
   } else {
     skip(`삭제 실패: ${done.err}`)
   }
@@ -284,8 +325,8 @@ async function sweepDetached(repo: string, path: string, args: Args, terminals: 
     log(line)
     report.skipped.push({ path, reason })
   }
-  const review = reviewOfWorktree(repo, path)
-  if (review !== null) return sweepReviewWorktree(repo, path, review, args, terminals, log, report)
+  const throwaway = throwawayOf(repo, path)
+  if (throwaway !== null) return sweepThrowaway(repo, path, throwaway, args, terminals, log, report)
   if (under(realPath(path), realPath(repo))) return skip('브랜치가 없다(detached)', `건너뜀 ${path}: 브랜치가 없다(detached)`)
   if (dirty(path)) return skip('커밋 안 된 변경', `건너뜀 detached ${path}: 커밋 안 된 변경`)
   const pids = holderPids(path, REAL_HOST)
