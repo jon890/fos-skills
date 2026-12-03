@@ -344,10 +344,12 @@ describe('migrate-orch-dir 폴더 옮기기', { concurrency: 4 }, () => {
     const config = readJson(join(orch, 'config.json')) as { finish: Record<string, string>; cleanup: Record<string, string> }
     assert.equal(config.finish.specs_dir, '.orch/specs')
     assert.equal(config.finish.board, '.orch/board.json')
-    assert.deepEqual(config.cleanup, { previews: '.omc/previews' })
+    assert.equal(config.cleanup, undefined)
     assert.ok(existsSync(join(orch, 'queue/q.out')))
     assert.ok(existsSync(join(orch, 'state/wait-important-lost.json')))
-    for (const rel of ['.orch/board.json', '.omc/handoffs/bin/merge.sh', '.omc/state/session.json', '.omc/previews/a.html']) {
+    assert.ok(existsSync(join(orch, 'previews/a.html')))
+    assert.ok(!existsSync(join(c.repo, '.omc/previews')))
+    for (const rel of ['.orch/board.json', '.omc/handoffs/bin/merge.sh', '.omc/state/session.json']) {
       assert.ok(existsSync(join(c.repo, rel)), `${rel} 이 남아야 한다`)
     }
     assert.ok(!existsSync(join(c.repo, '.claude/orch-overlay.md')))
@@ -588,12 +590,18 @@ describe('migrate-orch-dir 폴더 옮기기', { concurrency: 4 }, () => {
     assert.equal(done.status, 0, done.stderr)
   })
 
-  test('미리보기 폴더만 있으면 그 정리를 잇는 설정을 만든다', async (t) => {
+  test('옛 미리보기 폴더는 orch 작업 폴더의 previews 로 옮기고 설정의 옛 경로를 고친다', async (t) => {
     const c = setup(t)
-    c.write('.omc/previews/a.html', '<html>')
-    const { stdout } = await c.migrate(['--apply'])
-    assert.deepEqual(readJson(join(c.repo, '.orch/config.json')), { cleanup: { previews: '.omc/previews' } })
-    assert.ok(stdout.includes('설정 파일을 새로 만든다'), stdout)
+    c.write('.omc/previews/item-a/body.md', '본문')
+    c.write('.orch/config.json', JSON.stringify({ cleanup: { previews: '.omc/previews' } }))
+    c.write('.orch/state/approvals.json', JSON.stringify({ path: `${c.repo}/.omc/previews/item-a/body.md` }))
+    await c.migrate(['--apply'])
+    assert.equal(readFileSync(join(c.repo, '.orch/previews/item-a/body.md'), 'utf8'), '본문')
+    assert.ok(!existsSync(join(c.repo, '.omc/previews')))
+    assert.deepEqual(readJson(join(c.repo, '.orch/config.json')), { cleanup: { previews: '.orch/previews' } })
+    assert.deepEqual(readJson(join(c.repo, '.orch/state/approvals.json')), { path: `${c.repo}/.orch/previews/item-a/body.md` })
+    const again = await c.migrate(['--apply'])
+    assert.equal(again.stdout.trim().split('\n').at(-1), '옮길 것이 없다')
   })
 
   test('깨진 설정은 한 줄로 알리고 설정 변경만 건너뛴다', async t => {
@@ -613,7 +621,7 @@ describe('migrate-orch-dir 폴더 옮기기', { concurrency: 4 }, () => {
     assert.equal(readFileSync(config, 'utf8'), '{bad')
     assert.ok(existsSync(join(c.repo, '.orch/specs/spec-a.md')))
     assert.ok(!existsSync(join(c.repo, '.omc/handoffs/specs')))
-    assert.ok(existsSync(join(c.repo, '.omc/previews/a.html')))
+    assert.ok(existsSync(join(c.repo, '.orch/previews/a.html')))
     assert.ok(!existsSync(`${config}.lock`))
     assert.match(applied.stderr, /설정 파일을 읽지 못해 설정 쪽은 건너뛰었다\. config\.json 을 고친 뒤 다시 돌린다/)
     assert.match(preview.stderr, /config\.json 을 고친 뒤 다시 돌린다/)

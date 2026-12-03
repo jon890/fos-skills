@@ -422,7 +422,7 @@ orch queue merge --sweep-arg --kill-holders 101 102
 - 그 작업만의 문서(지시서 사본, 설계 메모, PR 본문, 리뷰 회신 사본)를 정리한다.
    `.orch/` 에 둔 지시서, 조사 보고, 큐 로그, 임시 계획도 작업이 끝나면 휴지통 폴더로 옮긴다(`orch cleanup handoff`, 아래 「handoff 산출물 정리」).
    공통 지시서, 결정 기록, 인수인계 문서, 진행 중 작업의 문서는 남긴다.
-   사용자 미리보기 폴더는 content-preview 의 것이라 사용자가 정리하라고 말하거나 설정의 `cleanup.previews` 로 맡겼을 때만 정리한다
+   사용자 미리보기 폴더(`.orch/previews/`)는 승인 카드를 쓰거나 거둔 뒤 정기 정리가, 카드 없는 미리보기는 `orch cleanup handoff` 가 기한 뒤 옮긴다. 규칙은 [`overlay.md`](overlay.md) 의 「작업 산출물의 자리와 지우는 때」 가 소유한다
 
 **다음 PR 은 새 worker 로 띄운다.** 계획이 PR 여럿이면 앞 PR 이 MERGED 인 것을 확인한 뒤 코디네이터가 뒤 PR 의 지시서를 쓴다. 지시서는 PR1 한 개만 맡기는 규칙([`spec-writing.md`](spec-writing.md))으로 쓰고, 앞 PR 의 결과가 뒤 PR 의 전제가 되면 그 내용을 지시서에 적는다.
 worktree 는 재사용하지 않고 새로 만든다. 앞 PR 의 워크트리와 로컬 브랜치는 위 정리가 지우고, `launch-worker --repo --name` 이 원격을 갱신한 뒤 `origin/<기준 브랜치>`(앞 PR 이 머지된 최신) 위에 새 브랜치로 워크트리를 만든다. 앞 worker 의 터미널은 이미 닫혔으므로 이어 쓰지 않는다. 브랜치 이름은 앞 PR 과 다르게 한다.

@@ -7,8 +7,9 @@ import { SWEEP_RETENTION_DAYS } from '../../core/config.ts'
 import { isObject } from '../../core/json.ts'
 import { CLEANUP_KEYS, ConfigError, loadConfig, section } from '../../lib/config.ts'
 import { realPath } from '../../lib/fs.ts'
-import { dataCandidates, handoffCandidates, moveRetained, reasonText } from '../../lib/folder-retention.ts'
+import { approvalPreviewCandidates, dataCandidates, handoffCandidates, moveRetained, reasonText } from '../../lib/folder-retention.ts'
 import type { RetentionCandidate } from '../../lib/folder-retention.ts'
+import { readApprovals } from '../../lib/approvals.ts'
 import { boardPath } from '../../lib/board-file.ts'
 import { readLaunch } from '../../lib/launched.ts'
 import { LookupError } from '../../lib/ownership.ts'
@@ -147,6 +148,25 @@ function sweepData(ctx: StepContext, now: number, handoffDays: number): void {
   trashRetained(ctx, dataCandidates(dir, { now, days: handoffDays, boardIds }), 'data 자료', 'data 자료를', 'data', handoffDays)
 }
 
+// 승인 카드가 닫힌 뒤 미리보기 폴더를 옮기기까지 기다리는 시간. 확인(approval check)을 통과한 코디네이터가 그 폴더의 본문으로 등록할 시간이다
+export const PREVIEW_GRACE_MS = 30 * 60_000
+
+// previews/<이름>/ 가운데 가리키는 승인 카드가 모두 닫힌 폴더(lib/folder-retention.ts 의 approvalPreviewCandidates).
+// 승인 파일을 읽지 못하면 남긴다. 카드가 없는 미리보기는 보지 않는다(orch cleanup handoff 가 폴더 기한으로 본다)
+function sweepPreviews(ctx: StepContext, now: number): void {
+  const { repo, log } = ctx
+  const dir = pathOf('previews', repo)
+  if (!directory(dir)) return
+  let entries
+  try {
+    entries = readApprovals(repo).entries
+  } catch (e) {
+    log(`미리보기는 남긴다: 승인 파일을 읽지 못했다 (${(e as Error).message})`)
+    return
+  }
+  trashRetained(ctx, approvalPreviewCandidates(dir, entries, { now, graceMs: PREVIEW_GRACE_MS }), '미리보기', '미리보기를', 'previews', 0)
+}
+
 async function sweepRetention(ctx: StepContext, state: StepState): Promise<void> {
   const { repo, args, log } = ctx
   const config = section<Record<string, unknown>>(loadConfig(repo), 'cleanup', CLEANUP_KEYS)
@@ -162,6 +182,7 @@ async function sweepRetention(ctx: StepContext, state: StepState): Promise<void>
   const handoffDays = days(config, 'handoff_days', SWEEP_RETENTION_DAYS.handoff_days)
   sweepHandoff(ctx, state, now, handoffDays)
   sweepData(ctx, now, handoffDays)
+  sweepPreviews(ctx, now)
   if (!directory(stateDir)) return
   const cutoff = now - stateDays * RETENTION_DAY_MS
   const active = activeAutoLog(stateDir)

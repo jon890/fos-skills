@@ -12,12 +12,18 @@
 // data/ 의 이름 꼴은 `data/<보드 항목 id>/` 다.
 //     - 보드에 그 id 가 없는 폴더는 `board-removed`. 보드를 읽지 못하면(null) 남긴다
 //     - 폴더가 아닌 항목은 days 일 넘게 바뀌지 않았으면 `nonconforming`
+// previews/ 는 승인 카드가 가리키는 폴더만 본다(approvalPreviewCandidates). 미리보기 파일이 `previews/<이름>/` 바로 아래에 있고
+//     그 폴더를 가리키는 카드가 모두 쓰였거나(used) 거둬졌거나(cancelled) 다른 카드로 바뀌었고(replaced), 가장 늦게 닫힌 지
+//     graceMs 가 지났으면 `approval-closed`. 열린 카드, 눌렀지만 아직 확인 전인 카드, 고쳐 달라는 카드가 하나라도 가리키면 남긴다.
+//     확인을 통과한 직후에는 코디네이터가 그 폴더의 본문으로 등록하므로 바로 옮기지 않는다. 그 밖의 경로(세션 임시 폴더 등)는 보지 않는다
 // 폴더는 안의 가장 늦은 수정 시각으로 본다. 심볼릭 링크와 파일·폴더가 아닌 것은 건드리지 않는다.
 
 import { cpSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import type { Approval } from '../core/approvals.ts'
+import { realPath } from './fs.ts'
 
-export type RetentionReason = 'pr-closed' | 'stale' | 'nonconforming' | 'board-removed'
+export type RetentionReason = 'pr-closed' | 'stale' | 'nonconforming' | 'board-removed' | 'approval-closed'
 export type RetentionCandidate = { path: string; rel: string; reason: RetentionReason; pr: number | null }
 export type HandoffHost = {
   now: number
@@ -26,6 +32,11 @@ export type HandoffHost = {
   prStates: (numbers: number[]) => Map<number, string>
   // 살아 있는 워크트리의 폴더 이름. 읽지 못하면 null
   worktrees: Set<string> | null
+}
+export type PreviewHost = {
+  now: number
+  // 카드가 닫힌 뒤 이만큼 지나야 옮긴다. 확인 직후 등록할 시간을 남긴다
+  graceMs: number
 }
 export type DataHost = {
   now: number
@@ -115,6 +126,32 @@ export function dataCandidates(dir: string, host: DataHost): RetentionCandidate[
   return found
 }
 
+const CLOSED = new Set<Approval['state']>(['used', 'cancelled', 'replaced'])
+
+// 승인 카드가 가리키는 previews/<이름>/ 가운데 카드가 모두 닫힌 폴더(머리 주석의 previews/ 줄)
+export function approvalPreviewCandidates(dir: string, entries: readonly Approval[], host: PreviewHost): RetentionCandidate[] {
+  if (kind(dir) !== 'dir') return []
+  const root = realPath(dir)
+  const folders = new Map<string, { name: string; keep: boolean; closedAt: number }>()
+  for (const entry of entries) {
+    if (!entry.preview) continue
+    const folder = realPath(dirname(entry.preview.path))
+    if (dirname(folder) !== root) continue
+    const seen = folders.get(folder) ?? { name: folder.slice(root.length + 1), keep: false, closedAt: 0 }
+    const closedAt = entry.closedAt ? Date.parse(entry.closedAt) : Number.NaN
+    if (!CLOSED.has(entry.state) || !Number.isFinite(closedAt)) seen.keep = true
+    else seen.closedAt = Math.max(seen.closedAt, closedAt)
+    folders.set(folder, seen)
+  }
+  const found: RetentionCandidate[] = []
+  for (const [folder, { name, keep, closedAt }] of folders) {
+    const path = join(dir, name)
+    if (keep || host.now - closedAt < host.graceMs || kind(path) !== 'dir') continue
+    found.push({ path, rel: name, reason: 'approval-closed', pr: null })
+  }
+  return found.sort((a, b) => a.rel.localeCompare(b.rel))
+}
+
 function taken(path: string): boolean {
   try { lstatSync(path); return true } catch { return false }
 }
@@ -140,6 +177,7 @@ export function reasonText(candidate: RetentionCandidate, days: number): string 
     case 'pr-closed': return `PR #${candidate.pr} 이 머지되거나 닫혔다`
     case 'stale': return `그 워크트리가 없고 ${days}일 넘게 바뀌지 않았다`
     case 'board-removed': return '보드에 그 항목이 없다'
+    case 'approval-closed': return '그 폴더를 가리키는 승인 카드가 모두 쓰였거나 닫혔다'
     default: return `정한 이름 꼴 밖이고 ${days}일 넘게 바뀌지 않았다`
   }
 }

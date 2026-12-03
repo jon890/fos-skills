@@ -392,8 +392,23 @@ describe('handoff-cleanup', () => {
     }
   })
 
-  test('--previews 가 없으면 미리보기 폴더는 보지 않는다', () => {
+  test('--previews 가 없으면 orch 작업 폴더의 previews 를 보고 그 폴더 자체는 옮기지 않는다', () => {
     make('previews/old.html', '<html>', 9)
+    make('.orch/previews/old.html', '<html>', 9)
+    make('.orch/previews/old-dir/body.md', '본문', 9)
+    age(join(orch, 'previews', 'old-dir'), 9)
+    make('.orch/previews/fresh.html', '<html>', 0)
+    age(join(orch, 'previews'), 9)
+    assert.deepEqual(ok().stdout.split('\n').filter((line) => line), ['후보 previews/old-dir', '후보 previews/old.html'])
+    ok(['--apply'])
+    assert.equal(existsSync(join(trash, 'previews/old.html')), true)
+    assert.equal(existsSync(join(trash, 'previews/old-dir/body.md')), true)
+    for (const rel of ['previews/old.html', '.orch/previews/fresh.html']) assert.equal(existsSync(join(repo, rel)), true, rel)
+  })
+
+  test('설정의 cleanup.previews 가 null 이면 미리보기 폴더를 보지 않는다', () => {
+    make('.orch/previews/old.html', '<html>', 9)
+    writeFileSync(join(orch, 'config.json'), JSON.stringify({ cleanup: { previews: null } }))
     assert.equal(ok().stdout, '')
   })
 

@@ -31,6 +31,7 @@ orch 는 명령줄의 보드 파일, `finish.board`, 기본 위치 순서로 고
 승인 대기는 보드 파일에 쓰지 않는다. `orch board approval list` 등 승인 명령이 별도 승인 파일을 읽고 쓴다. 코디네이터는 같은 일에 같은 id 를 쓰며, 신호를 받은 뒤 실행하기 직전에 확인한다. 종류별 필수 값과 채팅 승인 처리는 [`replying.md` 「보드 승인」](replying.md#보드-승인)이 소유한다.
 
 `$APPROVAL_ID` 는 같은 일을 가리키는 id, `$TITLE` 과 `$PREVIEW` 는 제목과 미리보기 경로, `$VERSION` 은 받은 신호의 버전이다.
+미리보기는 `$(orch paths previews)/<보드 항목 id>/` 폴더에 둔다. 카드를 쓰거나 거두면 정기 정리가 그 폴더를 휴지통 폴더로 옮긴다([`overlay.md`](overlay.md) 「작업 산출물의 자리와 지우는 때」).
 
 ```bash
 orch board approval add "$APPROVAL_ID" --title "$TITLE" --kind post --preview "$PREVIEW"

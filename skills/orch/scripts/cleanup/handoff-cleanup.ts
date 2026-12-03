@@ -24,8 +24,9 @@
 //     - <orch>/handoff/ 의 끝난 산출물: 머지되거나 닫힌 PR 의 것, 이름 꼴 밖이거나 워크트리가 없어진 pending 으로
 //       cleanup.handoff_days(기본 3)일이 지난 것. 판정은 lib/folder-retention.ts 의 handoffCandidates 다. --run 이면 보지 않는다.
 //       <orch>/data/ 는 여기서 보지 않는다(정기 정리가 본다)
-//     - <previews>/<폴더나 파일>: --previews 를 줄 때만 본다. 조건은 위와 같고 남길 이름은 <previews>/.keep 에 적는다.
-//       미리보기는 content-preview 의 산출물이라 기본으로는 보지 않는다
+//     - <previews>/<폴더나 파일>: 미리보기 폴더. 기본은 <orch>/previews 이고 설정의 cleanup.previews 가 null 이면 보지 않는다.
+//       조건은 위와 같고 남길 이름은 <previews>/.keep 에 적는다. 승인 카드가 닫힌 폴더는 기한 없이 정기 정리가 옮긴다
+//       (cleanup/steps/state.ts 의 sweepPreviews)
 //     - <orch> 아래 --data-ext 확장자 파일(기본 csv, tsv) 중 --data-days 일 넘게 지난 것. orch 관리 폴더와 handoff 안은 뺀다
 //       (DB 에서 뽑은 원본은 쓰고 나서 지운다)
 //
@@ -54,7 +55,7 @@
 //     --run RUN          이 Run 의 지시서와 PR 본문만 옮기고, 살아 있는 dispatch 도 이 Run 에서 찾는다(위 「Run 범위」).
 //                        없으면 저장소 전체를 보고 살아 있는 dispatch 는 모든 Run 에서 찾는다
 //     --orch-dir DIR     orch 작업 폴더. 기본은 lib/paths.ts 가 정한 곳(<주 checkout>/.orch). 상대경로면 주 checkout 기준
-//     --previews DIR     미리보기 폴더. 주지 않으면 보지 않는다. 상대경로면 주 checkout 기준
+//     --previews DIR     미리보기 폴더. 기본은 <orch>/previews(lib/paths.ts 의 previews). 상대경로면 주 checkout 기준
 //     --board FILE       보드 파일. 기본은 work-board 의 board.ts 가 정한 위치. 상대경로면 주 checkout 기준
 //     --trash DIR        휴지통 폴더. 기본 ~/.Trash/orch-cleanup-<날짜>
 //     --queue-days N     기본 1
@@ -124,6 +125,9 @@ const OPTION_KEYS: readonly string[] = Object.keys(OPTIONS)
 if ([...OPTION_KEYS, ...SWEEP_RETENTION_KEYS].join() !== CLEANUP_KEYS.join()) throw new Error('CLEANUP_KEYS 가 OPTIONS 와 다르다')
 
 class Usage extends Error {}
+
+// 설정의 cleanup.previews 가 null 이다. 미리보기 폴더를 보지 않는다
+const OFF = ''
 
 type Args = {
   notMain?: string
@@ -480,7 +484,8 @@ function parse(argv: string[]): Args | null {
     ghHost: text('gh-host'),
     run: text('run'),
     orchDir: text('orch-dir'),
-    previews: text('previews'),
+    // 설정에 null 로 적으면 미리보기 폴더를 보지 않는다. 키가 없으면 기본 폴더다
+    previews: cli('previews') ?? (Object.hasOwn(config, 'previews') && config.previews === null ? OFF : text('previews')),
     board: text('board'),
     trash: text('trash'),
     queueDays: num('queue-days', QUEUE_DAYS),
@@ -513,7 +518,7 @@ function main(argv: string[]): number {
   }
   const mainRoot = mainCheckout(repo)
   const orch = args.orchDir ? realPath(resolve(mainRoot, expandUser(args.orchDir))) : orchDir(repo)
-  const previews = args.previews ? realPath(resolve(mainRoot, expandUser(args.previews))) : null
+  const previews = args.previews === OFF ? null : args.previews ? realPath(resolve(mainRoot, expandUser(args.previews))) : join(orch, NAMES.previews)
   let board: string
   try {
     board = boardPath(repo, args.board)
@@ -540,7 +545,8 @@ function main(argv: string[]): number {
       deleteSpecs({ root: orch, specs: [target], prBodies: found.prBodies.get(target) ?? [], live: found.live, mode: { trash }, apply: args.apply, log })
       continue
     }
-    const root = roots.find((r) => target.startsWith(r + sep))
+    // 미리보기 폴더가 orch 작업 폴더 안에 있으면 더 깊은 쪽을 고른다
+    const root = roots.filter((r) => target.startsWith(r + sep)).sort((a, b) => b.length - a.length)[0]
     if (root === undefined) {
       err(`정리 대상 폴더(${roots.join(', ')}) 밖이라 건너뛴다: ${target}`)
       continue
