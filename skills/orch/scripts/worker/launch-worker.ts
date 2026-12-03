@@ -860,7 +860,7 @@ async function prepareReview(worktree: string, repo: string, pr: number, execute
     err(`리뷰 PR head 를 받지 못했다(#${pr}): ${fetched.stderr.trim()}`)
     return 1
   }
-  return placeAt(worktree, repo, sha, { tag: `REVIEW-CHECKOUT #${pr}`, noun: `리뷰 PR head`, who: `#${pr}`, env: { ORCH_REVIEW_PR: String(pr) } }, execute)
+  return placeAt(worktree, repo, sha, { tag: `REVIEW-CHECKOUT #${pr}`, noun: `리뷰 PR head`, place: '리뷰 워크트리', target: 'PR head', who: `#${pr}`, env: { ORCH_REVIEW_PR: String(pr) } }, execute)
 }
 
 // 차례 2-2(머리 주석). PR 전 검증 지시서의 검증 대상 커밋을 받아 워크트리를 그 커밋에 둔다. 멈춰야 하면 종료 코드, 아니면 null 이다
@@ -879,11 +879,11 @@ async function prepareVerify(worktree: string, repo: string, target: { branch: s
     err(`검증 대상 커밋 ${target.head} 이 ${target.branch} 에 없다`)
     return 1
   }
-  return placeAt(worktree, repo, sha, { tag: `VERIFY-CHECKOUT ${target.branch}`, noun: '검증 대상 커밋', who: target.branch, env: { ORCH_VERIFY_BRANCH: target.branch } }, execute)
+  return placeAt(worktree, repo, sha, { tag: `VERIFY-CHECKOUT ${target.branch}`, noun: '검증 대상 커밋', place: '검증 워크트리', target: '검증 대상 커밋', who: target.branch, env: { ORCH_VERIFY_BRANCH: target.branch } }, execute)
 }
 
 // 차례 2-1 과 2-2 가 함께 쓰는 꺼내기와 생성물 준비
-async function placeAt(worktree: string, repo: string, sha: string, what: { tag: string; noun: string; who: string; env: Record<string, string> },
+async function placeAt(worktree: string, repo: string, sha: string, what: { tag: string; noun: string; place: string; target: string; who: string; env: Record<string, string> },
   execute: typeof runAsync): Promise<number | null> {
   if (git(worktree, ['rev-parse', 'HEAD']).stdout.trim() === sha) {
     out(`${what.tag} ${sha} 이미 준비됨`)
@@ -891,7 +891,7 @@ async function placeAt(worktree: string, repo: string, sha: string, what: { tag:
   }
   const status = git(worktree, ['status', '--porcelain'])
   if (status.code !== 0 || status.stdout.trim()) {
-    err(`워크트리에 커밋 안 된 변경이 있어 ${what.noun} 로 옮기지 않는다: ${worktree}`)
+    err(`${what.place}에 커밋 안 된 변경이 있어 ${what.target} 로 옮기지 않는다: ${worktree}`)
     return 1
   }
   const checked = git(worktree, ['checkout', '-q', '--detach', sha])
