@@ -14,6 +14,8 @@
 //                    합류하지도 않고 LOOP-START-FENCED <Run> <묶인 Run> 과 `안내: …` 한 줄, 5 다.
 //                    터미널이 어떤 Run 에도 묶이지 않았으면(run-current 가 비었다) LOOP-START-UNBOUND <Run> 과 `orca orchestration run-use --id <Run>` 을
 //                    담은 `안내: …` 한 줄, 5 다.
+//                    --run 이 없어도, 등록된 Run 이 있고 메인이 없는데 터미널이 어떤 Run 에도 묶이지 않았으면 LOOP-START-UNBOUND <--run 또는 주 Run> 과
+//                    run-use 안내 한 줄, 5 다. 메인이 있으면 이 검사를 지나 아래 흐름이다(lifecycle.ts 머리 주석의 「메인」).
 //                    그다음 --run 이 아직 등록되지 않았으면 메인을 판정한다(lifecycle.ts 머리 주석의 「메인」, takeover.ts 머리 주석).
 //                    메인이 다른 Run 이면 MAIN-EXISTS <Run> terminal=<터미널> 과 요청 명령을 담은 `안내: …` 한 줄, 6 이다.
 //                    --take-over 만 주면 TAKEOVER-CONFIRM <Run> terminal=<터미널> 과 `안내: …` 한 줄, 6 이다. --confirmed 를 함께 주면 넘겨받는다.

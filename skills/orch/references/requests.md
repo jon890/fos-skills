@@ -27,8 +27,9 @@
 | `MAIN-UNKNOWN <이유>` | Orca 조회가 실패했다. 넘겨받지 않았다. Orca 가 응답하면 다시 부른다 |
 | `TAKEOVER-BUSY` | 다른 세션이 넘겨받는 중이다. 끝난 뒤 다시 부른다 |
 | `TAKEOVER-FAIL stop`, `TAKEOVER-FAIL start` | 안내 줄을 따른다. `start` 면 이 Run 이 이미 메인이라 같은 명령을 다시 부른다 |
+| `LOOP-START-UNBOUND <Run>` | 메인이 없는데 이 터미널이 어떤 Run 에도 묶이지 않았다. 안내 줄의 `orca orchestration run-use --id <Run>` 으로 묶고 다시 부른다. 새 세션이 앞 세션의 Run 을 이어받을 때 난다 |
 
-메인이 없으면 `loop start` 가 스스로 넘겨받고 `MAIN-TAKEN <Run> from=<앞 Run>` 을 낸다. 따로 할 일은 없다.
+메인이 없으면 Run 에 묶인 터미널의 `loop start` 가 스스로 넘겨받는다. 앞 Run 이 남았으면 `MAIN-TAKEN <Run> from=<앞 Run>` 을 내고, 그 Run 에 묶인 터미널이면 그대로 메인이 된다. 따로 할 일은 없다.
 `WORKER-NOT-MOVED` 줄의 worker 는 앞 Run 에 남았다. `orch status` 와 루프 알림의 `OLD-RUN-WORKER` 줄에서 옛 Run, dispatch, 워크트리, 마지막 보고를 확인한다. 보고 전문은 `orca orchestration inbox --terminal run:<옛 Run> --full` 로 읽는다.
 작업 중이면 그 worker 가 쉰 뒤 `orch loop start --take-over` 로 다시 옮긴다. `WORKER-MOVE-FAIL` 은 줄의 이어받기 파일로 `orch worker adopt` 를 쓴다.
 `REQUEST-OPEN` 줄은 앞 메인이 받아 두고 끝내지 않은 요청이다. 아래 「요청 받기」 대로 이어 맡는다.

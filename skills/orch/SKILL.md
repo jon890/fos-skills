@@ -137,7 +137,7 @@ worker 하나마다 1단계부터 7단계를 돈다. 여러 worker 를 동시에
 ## 4. 기다리기
 
 저장소마다 `orch loop start` 로 루프를 등록한 뒤 턴을 끝낸다. worker 질문·보고와 루프 알림은 Orca 가 코디네이터를 깨운다. 깨어났을 때의 처리와 옛 대기 정리는 [`references/waiting.md`](references/waiting.md)를 따른다.
-저장소마다 메인 코디네이터 하나만 루프를 맡는다. `orch loop start` 가 `MAIN-EXISTS` 로 막으면 그 저장소의 일은 `orch request send` 로 메인에게 요청한다. 요청을 받거나 넘겨받기가 필요하면 [`references/requests.md`](references/requests.md) 를 따른다.
+저장소마다 메인 코디네이터 하나만 루프를 맡는다. `orch loop start` 가 `MAIN-EXISTS` 로 막으면 그 저장소의 일은 `orch request send` 로 메인에게 요청한다. `LOOP-START-UNBOUND` 로 막으면 안내 줄의 `orca orchestration run-use --id <Run>` 으로 이 터미널을 묶고 다시 부른다. 요청을 받거나 넘겨받기가 필요하면 [`references/requests.md`](references/requests.md) 를 따른다.
 사용자와 대화 중이면 사용자 답을 먼저 한다. decision-pending 은 남은 결정을 사용자에게 묻도록 요청하고, 이미 답을 기다리는 결정은 다시 묻지 않는다.
 압축 뒤에는 `orch status` 와 doctor 로 루프 생존을 확인하고 꺼진 것만 다시 시작한다.
 
