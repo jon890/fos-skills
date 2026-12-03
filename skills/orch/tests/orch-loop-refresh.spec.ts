@@ -2,6 +2,7 @@
 // Orca 와 GitHub 에는 닿지 않는다. 가짜 gh 는 테스트가 정한 PR 목록을 열린 내 PR 로 내고, update-branch 호출은 기록만 하고 0 으로 끝난다.
 // 가짜 ps 는 ps-lines.txt 의 줄만 낸다. 머지 큐의 차례 기록은 테스트가 .orch/state/queue-turn/ 에 직접 둔다.
 // 필수 체크는 config.json 의 queue.required 로 주어 CI 감시가 규칙 API 를 부르지 않게 한다.
+// 테스트 진입점(fixtures/orch-loop-run.ts)은 --once 의 틱 자식을 같은 프로세스에서 돌린다. 첫 테스트의 첫 틱만 orch-loop.ts 를 띄워 실제 틱 자식을 본다.
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -17,6 +18,7 @@ import { loopRepo } from './fixtures/orch-loop-repo.ts'
 import { queuedNotices } from './fixtures/queued-notices.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
+const SCRIPT = fileURLToPath(new URL('../scripts/loop/orch-loop.ts', import.meta.url))
 const FUNCTION_SCRIPT = fileURLToPath(new URL('./fixtures/orch-loop-run.ts', import.meta.url))
 
 // 질문 조회와 worker-list 에 답하는 가짜 orca. orca.json 의 workers 를 낸다. 확장자 없는 실행 파일이라 타입 문법을 쓰지 않는다
@@ -192,8 +194,9 @@ function workers(rows: { id: string; status: string; path: string }[]): void {
   writeFileSync(join(tmp, 'orca.json'), JSON.stringify({ workers: list }))
 }
 
-function once(): string {
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', FUNCTION_SCRIPT, '--repo', repo, '--run', 'r', '--foreground', '--once'], {
+// real 이면 orch-loop.ts 를 띄워 틱 자식도 새 프로세스로 돈다
+function once(real = false): string {
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', real ? SCRIPT : FUNCTION_SCRIPT, '--repo', repo, '--run', 'r', '--foreground', '--once'], {
     env,
     cwd: tmp,
     encoding: 'utf8',
@@ -246,7 +249,7 @@ describe('update-branch', () => {
     // 8 은 base 를 이미 품는다
     const merged = branch('feat-8', { 'modules/web/W.java': 'web8\n' })
     prs({ number: 7, name: 'feat-7', head: api.head }, { number: 8, name: 'feat-8', head: merged.head }, { number: 9, name: 'feat-9', head: fresh.head })
-    const output = once()
+    const output = once(true)
     // 9 도 공용 경로 때문에 갱신 필요다. 8 은 최신이라 걸지 않는다
     assert.deepEqual(updates(), [
       [7, api.head],

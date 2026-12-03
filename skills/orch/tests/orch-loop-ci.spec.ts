@@ -1,5 +1,6 @@
 // orch-loop.ts 의 CI 감시를 가짜 gh, orca, send-to-worker 로 본다. GitHub 와 Orca 에는 닿지 않는다.
 // --foreground --once 를 여러 번 돌린다. 한 번이 틱 하나이고, 루프 상태(loop.json 의 ci)가 다음 실행으로 이어진다.
+// 테스트 진입점(fixtures/orch-loop-run.ts)은 틱 자식을 같은 프로세스에서 돌린다. 틱 자식의 종료 코드를 보는 preload 테스트는 orch-loop.ts 를 띄운다.
 // 가짜 gh 는 실행마다 테스트가 정한 PR 목록(롤업 포함)과 저장소 규칙을 낸다. 가짜 send-to-worker 는 받은 인자를 파일에 적고 정한 코드로 끝난다.
 // ci-passed, ci-failed 핸들러는 작업 폴더의 .orch/hooks/ 에 두고 stdin 을 파일에 적게 해서 받은 입력을 본다.
 
