@@ -32,7 +32,7 @@
 //     - <orch> 아래 --data-ext 확장자 파일(기본 csv, tsv) 중 --data-days 일 넘게 지난 것. orch 관리 폴더와 handoff 안은 뺀다
 //       (DB 에서 뽑은 원본은 쓰고 나서 지운다)
 //
-// Run 범위(--run 을 줄 때. ADR-012):
+// Run 범위(--run 을 줄 때. ADR-012 가 들였고 지금 Run 규칙은 ADR-035):
 //     그 Run 의 Task 가 쓴 지시서(`orca orchestration task-list --run <Run>` 의 spec 이 가리키는 경로)와 그 지시서의 PR 본문만 옮긴다.
 //     옛 위치의 PR 본문은 지시서 폴더의 부모에 있는 pr-<이름>.md 다(지금은 worker 세션 임시 폴더에 둔다). 이름 규칙은 lib/spec.ts 의 specCandidates 이고, 지시서 이름은 spec- 를 뗀 파일 이름이다.
 //     다른 세션이 띄운 일의 산출물을 옮기지 않으려는 것이다. 정리는 그 세션이 띄운 것만 한다.

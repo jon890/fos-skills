@@ -51,7 +51,7 @@ async function handleConflicts(ctx: Context, lookup: Lookup, base: string, found
     lookup.paths ??= worktreePaths(ctx.repo)
     const path = lookup.paths.get(pr.headRefName)
     let target: WorkerFound
-    // 그 worker 를 띄운 Run. 모르면 주 Run 이다(ADR-012)
+    // 그 worker 를 띄운 Run. 모르면 주 Run 이다(ADR-012 가 들였고 지금 Run 규칙은 ADR-035)
     let run = primary
     if (!path) {
       target = { orphan: '워크트리 없음. 새 worker 는 띄우지 않는다' }
