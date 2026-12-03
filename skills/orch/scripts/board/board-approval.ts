@@ -1,5 +1,6 @@
 // 승인 대기의 add <id> --kind --title --run [--preview ...], list [--full], cancel <id> [--reason], check <id> [--version].
 // 짧은 출력: APPROVAL-ADD <id> <kind> <version> [replaced|kept], APPROVAL, APPROVAL-CANCEL, APPROVAL-OK, APPROVAL-REJECT.
+// add 는 .orch/previews 밖의 미리보기를 본문과 함께 복사해 복사본을 기록하고 stderr 에 알린다(lib/approvals.ts 의 keepPreview).
 // 종료 코드: 0 반영·통과, 1 거절·조회/저장 실패, 2 사용법 오류. 승인·고쳐 달라를 쓰는 명령은 없다.
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { resolve } from 'node:path'
@@ -7,7 +8,7 @@ import { parseArgs } from 'node:util'
 import { applyAdd, applyCancel, applyUsed, checkVerdict, formatLine, latest, stateReason, validateAdd } from '../core/approvals.ts'
 import type { AddInput, ApprovalKind, CheckFacts, CheckReason } from '../core/approvals.ts'
 import { expandArgs } from '../lib/args.ts'
-import { previewSha, readApprovals, readSignal, selfIsWorker, signalWorkers, updateApprovals } from '../lib/approvals.ts'
+import { keepPreview, previewSha, readApprovals, readSignal, selfIsWorker, signalWorkers, updateApprovals } from '../lib/approvals.ts'
 import { fullAsked } from '../lib/output.ts'
 const OPTIONS = { ...MAIN_GUARD_OPTIONS,
   repo: { type: 'string' }, run: { type: 'string' }, title: { type: 'string' }, kind: { type: 'string' }, preview: { type: 'string' },
@@ -47,12 +48,16 @@ async function main(): Promise<number> {
     if (!input.run.trim()) { err('지금 Run 을 찾지 못했다'); return 1 }
     if (input.kind === 'command' && !input.terminal) { err('command 종류는 Orca 터미널에서 올린다'); return 1 }
     if (input.kind === 'command') input.preview = null
-    if (input.preview) {
-      const hash = previewSha(input.preview.path)
-      if (!hash) { err(`미리보기 파일을 읽지 못했다: ${input.preview.path}`); return 1 }
-      input.preview.sha256 = hash
-    }
+    if (input.preview && !previewSha(input.preview.path)) { err(`미리보기 파일을 읽지 못했다: ${input.preview.path}`); return 1 }
     if (!await coordinatorAllowed()) return 1
+    if (input.preview) {
+      // previews 폴더 밖이면 복사본을 기록한다(lib/approvals.ts 의 keepPreview)
+      const kept = keepPreview(repo, id, input.preview.path)
+      if (!kept) { err(`미리보기 파일을 읽지 못했다: ${input.preview.path}`); return 1 }
+      if (kept.path !== input.preview.path) err(`미리보기를 복사했다: ${kept.path}${kept.copied.length ? ` (본문 ${kept.copied.length}개 함께)` : ''}`)
+      for (const file of kept.skipped) err(`본문 후보를 복사하지 않았다(링크, 폴더, 한도 초과): ${file}`)
+      input.preview = { path: kept.path, sha256: kept.sha256 }
+    }
     const added = updateApprovals(repo, (file, now) => { const result = applyAdd(file, input, now); return { file: result.file, result } }, { recoverBroken: true, onBroken: path => err(`깨진 승인 파일을 옮겼다: ${path}`) })
     out(`APPROVAL-ADD ${id} ${added.entry.kind} ${added.entry.version}${added.kept ? ' kept' : added.replaced ? ' replaced' : ''}`)
     return 0
