@@ -89,7 +89,8 @@
 //        PR head 는 이 프로세스가 주 checkout 에서 `git fetch origin +refs/pull/<N>/head:refs/orch/review/pr-<N>` 로 받는다.
 //        worker 가 직접 fetch 하지 않게 하려는 것이다. 원격이 SSH 별칭이면 worker 세션에서는 인증이 막혔다(10-31 실측).
 //        받은 커밋을 읽은 뒤 그 임시 ref 는 지운다. 받지 못하면 `리뷰 PR head 를 받지 못했다` 를 내고 1 이다.
-//        워크트리 HEAD 가 이미 그 커밋이면 `REVIEW-CHECKOUT #<N> <SHA> 이미 준비됨` 을 내고 아래 준비 명령을 다시 돌리지 않는다.
+//        워크트리가 이미 그 커밋에 detached 로 있으면 `REVIEW-CHECKOUT #<N> <SHA> 이미 준비됨` 을 내고 아래 준비 명령을 다시 돌리지 않는다.
+//        같은 커밋이어도 브랜치에 붙어 있으면 아래처럼 detached 로 꺼낸다.
 //        아니면 커밋 안 된 변경이 없는지 보고(있으면 1) `git checkout --detach <SHA>` 로 그 커밋에 둔 뒤 `REVIEW-CHECKOUT #<N> <SHA>` 를 낸다.
 //        PR head 를 받지 못해 멈춘 워크트리를 --worktree 로 다시 띄우면 여기서 다시 꺼낸다. 기준 브랜치 커밋으로 worker 가 뜨지 않는다.
 //        공유 저장소에 로컬 브랜치(`pr-<N>`)를 만들지 않는다. 워크트리를 만든 브랜치는 remove-worktree --delete-branch 가 reflog 로 찾아 지운다.
@@ -97,6 +98,11 @@
 //        환경에 ORCH_REVIEW_PR(<N>)과 ORCH_REPO(주 checkout)를 둔다. 시간 제한은 PREPARE_MS(30분)이고 그룹 전체를 끝낸다.
 //        끝나면 `REVIEW-PREPARE <종료 코드>` 를 낸다. 0 이 아니면 출력 끝 20줄과 경고를 stderr 에 내고 그대로 띄운다.
 //        생성물이 없어도 코드 읽기 리뷰는 할 수 있어서다. review.prepare 가 문자열이 아니면 설정 오류(2)다
+//     2-2. PR 전 검증 worker 준비. `리뷰 PR:` 줄이 없고 `검증 대상: \`<브랜치>\` [<SHA>]` 줄(lib/review.ts 의 verifyTargetOfSpec)이 있을 때만 한다.
+//        줄 꼴이 틀리면 워크트리를 만들기 전에 `거부:` 를 내고 2 다. 주 checkout 에서 `git fetch origin +refs/heads/<브랜치>:refs/orch/verify/<해시>` 로
+//        브랜치 끝을 받고 임시 ref 는 지운다. SHA 를 적었으면 그 커밋, 아니면 브랜치 끝을 꺼낸다. 받지 못하거나 SHA 가 그 브랜치에 없으면 1 이다.
+//        꺼내기와 준비 명령은 2-1 과 같고 출력은 `VERIFY-CHECKOUT <브랜치> <SHA>` 다. 준비 명령 환경에는 ORCH_REVIEW_PR 대신 ORCH_VERIFY_BRANCH 를 둔다.
+//        검증 worker 가 직접 detached 로 옮기지 않게 하려는 것이다. 정리는 cleanup/steps/worktrees.ts 머리 주석의 「검증 워크트리」 가 맡는다
 //     3. before-launch 이벤트를 낸다. 결과가 pass 나 none 이 아니면(거부, 실패, 시간 초과, 잠금 실패) 띄우지 않고 1 이다.
 //        거부만 보고 실패를 지나치면 죽은 핸들러가 막으려던 띄우기를 하게 된다(docs/flow.md 「갈래」 의 「거부처럼 멈춘다」)
 //     4. `orca worktree list` 에 그 경로가 보일 때까지 기다린다
@@ -151,6 +157,7 @@
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts). WORKER_ARGS 는 펼치지 않는다.
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -184,7 +191,7 @@ import type { Rule } from '../lib/output.ts'
 import { installCommitCheck, removeCommitCheck } from '../lib/commit-check.ts'
 import { configureSshAgent } from '../lib/ssh-agent.ts'
 import { checkWorkerOrch } from '../lib/worker-path.ts'
-import { reviewPrOfSpec } from '../lib/review.ts'
+import { reviewPrOfSpec, verifyTargetOfSpec } from '../lib/review.ts'
 import { latestTerminal, launchHistory, recordHistory, specCounts } from '../lib/launch-history.ts'
 import { acceptsTurnCandidate, candidateOverrideOf, pinnedSelection, selectionVerdict, turnPolicy } from '../lib/selection.ts'
 import { parseModelTurn, takeModelTurn, type ModelTurn } from '../lib/model-turn.ts'
@@ -854,21 +861,48 @@ async function prepareReview(worktree: string, repo: string, pr: number, execute
     err(`리뷰 PR head 를 받지 못했다(#${pr}): ${fetched.stderr.trim()}`)
     return 1
   }
-  if (git(worktree, ['rev-parse', 'HEAD']).stdout.trim() === sha) {
-    out(`REVIEW-CHECKOUT #${pr} ${sha} 이미 준비됨`)
+  return placeAt(worktree, repo, sha, { tag: `REVIEW-CHECKOUT #${pr}`, noun: `리뷰 PR head`, place: '리뷰 워크트리', target: 'PR head', who: `#${pr}`, env: { ORCH_REVIEW_PR: String(pr) } }, execute)
+}
+
+// 차례 2-2(머리 주석). PR 전 검증 지시서의 검증 대상 커밋을 받아 워크트리를 그 커밋에 둔다. 멈춰야 하면 종료 코드, 아니면 null 이다
+async function prepareVerify(worktree: string, repo: string, target: { branch: string; head: string | null }, execute: typeof runAsync): Promise<number | null> {
+  const ref = `refs/orch/verify/${createHash('sha256').update(target.branch).digest('hex').slice(0, 16)}`
+  const fetched = git(repo, ['fetch', '-q', 'origin', `+refs/heads/${target.branch}:${ref}`], { timeoutMs: LONG_MS })
+  const tip = fetched.code === 0 ? git(repo, ['rev-parse', '--verify', '-q', `${ref}^{commit}`]).stdout.trim() : ''
+  const sha = tip && target.head ? git(repo, ['rev-parse', '--verify', '-q', `${target.head}^{commit}`]).stdout.trim() : tip
+  const onBranch = Boolean(sha) && (sha === tip || git(repo, ['merge-base', '--is-ancestor', sha, tip]).code === 0)
+  git(repo, ['update-ref', '-d', ref])
+  if (!tip) {
+    err(`검증 대상 브랜치를 받지 못했다(${target.branch}): ${fetched.stderr.trim()}`)
+    return 1
+  }
+  if (!onBranch) {
+    err(`검증 대상 커밋 ${target.head} 이 ${target.branch} 에 없다`)
+    return 1
+  }
+  return placeAt(worktree, repo, sha, { tag: `VERIFY-CHECKOUT ${target.branch}`, noun: '검증 대상 커밋', place: '검증 워크트리', target: '검증 대상 커밋', who: target.branch, env: { ORCH_VERIFY_BRANCH: target.branch } }, execute)
+}
+
+// 차례 2-1 과 2-2 가 함께 쓰는 꺼내기와 생성물 준비
+async function placeAt(worktree: string, repo: string, sha: string, what: { tag: string; noun: string; place: string; target: string; who: string; env: Record<string, string> },
+  execute: typeof runAsync): Promise<number | null> {
+  // 같은 커밋이어도 브랜치에 붙어 있으면 detached 로 옮긴다. 정리가 detached 워크트리만 리뷰나 검증 워크트리로 본다(PR 742 리뷰)
+  const attached = git(worktree, ['branch', '--show-current']).stdout.trim() !== ''
+  if (!attached && git(worktree, ['rev-parse', 'HEAD']).stdout.trim() === sha) {
+    out(`${what.tag} ${sha} 이미 준비됨`)
     return null
   }
   const status = git(worktree, ['status', '--porcelain'])
   if (status.code !== 0 || status.stdout.trim()) {
-    err(`리뷰 워크트리에 커밋 안 된 변경이 있어 PR head 로 옮기지 않는다: ${worktree}`)
+    err(`${what.place}에 커밋 안 된 변경이 있어 ${what.target} 로 옮기지 않는다: ${worktree}`)
     return 1
   }
   const checked = git(worktree, ['checkout', '-q', '--detach', sha])
   if (checked.code !== 0) {
-    err(`리뷰 PR head 를 꺼내지 못했다(#${pr}): ${checked.stderr.trim()}`)
+    err(`${what.noun} 를 꺼내지 못했다(${what.who}): ${checked.stderr.trim()}`)
     return 1
   }
-  out(`REVIEW-CHECKOUT #${pr} ${sha}`)
+  out(`${what.tag} ${sha}`)
   const command = section<{ prepare?: unknown }>(loadConfig(repo), 'review', REVIEW_KEYS).prepare
   if (command === undefined) return null
   if (typeof command !== 'string') throw new ConfigError('설정 파일의 review.prepare 는 bash 명령 문자열이어야 한다')
@@ -876,7 +910,7 @@ async function prepareReview(worktree: string, repo: string, pr: number, execute
     cwd: worktree,
     timeoutMs: PREPARE_MS,
     group: true,
-    env: { ORCH_REVIEW_PR: String(pr), ORCH_REPO: repo },
+    env: { ...what.env, ORCH_REPO: repo },
   })
   out(`REVIEW-PREPARE ${done.code}`)
   if (done.code !== 0) {
@@ -1084,6 +1118,13 @@ async function executeMain(argv: string[], execute: typeof runAsync): Promise<nu
   const autoStep = autoStepNumberOf(specText)
   const candidateOverride = limitOverride ?? candidateOverrideOf(specText)
   const reviewPr = reviewPrOfSpec(specText)
+  let verifyTarget: ReturnType<typeof verifyTargetOfSpec>
+  try {
+    verifyTarget = verifyTargetOfSpec(specText)
+  } catch (e) {
+    err(`거부: ${(e as Error).message}`)
+    return 2
+  }
   const created = !a.worktree
   let worktree: string
   if (created) {
@@ -1145,10 +1186,11 @@ async function executeMain(argv: string[], execute: typeof runAsync): Promise<nu
     else if (ssh.reason.startsWith('core.sshCommand')) err(`SSH-AGENT 건너뜀: ${ssh.reason}`)
   }
 
-  if (reviewPr !== null) {
+  if (reviewPr !== null || verifyTarget !== null) {
     let stopped: number | null
     try {
-      stopped = await prepareReview(worktree, repo, reviewPr, execute)
+      stopped = reviewPr !== null ? await prepareReview(worktree, repo, reviewPr, execute)
+        : await prepareVerify(worktree, repo, verifyTarget as NonNullable<typeof verifyTarget>, execute)
     } catch (e) {
       if (!(e instanceof ConfigError)) throw e
       err(`launch-worker: ${e.message}`)

@@ -2008,6 +2008,43 @@ describe('리뷰 worker 준비', () => {
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).sameProviderDueToLimit, false)
   })
 
+  // PR 전 검증 지시서(lib/review.ts 의 「PR 전 검증」)의 검증 대상 줄. 구현 브랜치 feat/impl 의 끝은 prHead 다
+  function verifySpec(target: string): void {
+    git('-C', proj, 'push', '-q', 'origin', `${prHead}:refs/heads/feat/impl`)
+    writeFileSync(spec, `# 인수 검증\n\nworker 역할: 검증\n검증 대상: ${target}\n브랜치: \`verify/impl\`\n허락: 검증만 한다.\n`)
+  }
+
+  test('PR 전 검증 지시서의 검증 대상 줄이 있으면 워크트리를 그 브랜치 끝이나 적은 커밋에 detached 로 둔다', () => {
+    verifySpec('`feat/impl`')
+    const r = launchReview()
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stdout, new RegExp(`^VERIFY-CHECKOUT feat/impl ${prHead}$`, 'm'))
+    assert.equal(git('-C', reviewWt, 'rev-parse', 'HEAD'), prHead)
+    assert.equal(git('-C', reviewWt, 'branch', '--show-current'), '')
+    assert.equal(git('-C', proj, 'for-each-ref', 'refs/orch/'), '')
+  })
+
+  test('검증 대상 커밋이 그 브랜치에 없거나 줄 꼴이 틀리면 띄우지 않는다', () => {
+    const base = git('-C', proj, 'rev-parse', 'origin/main')
+    verifySpec(`\`feat/impl\` ${base}`)
+    const ok = launchReview()
+    assert.equal(ok.code, 0, both(ok))
+    // 워크트리가 origin/main 위에 만들어져 이미 그 커밋이어도 브랜치에서 떼어 detached 로 둔다
+    assert.match(ok.stdout, new RegExp(`^VERIFY-CHECKOUT feat/impl ${base}$`, 'm'))
+    assert.equal(git('-C', reviewWt, 'branch', '--show-current'), '')
+    git('-C', proj, 'worktree', 'remove', '--force', reviewWt)
+    git('-C', proj, 'branch', '-D', 'review/pr-5')
+    state({ next_ids: ['ctx_2'], dispatches: { ctx_2: shown('input_accepted') } })
+    verifySpec(`\`main\` ${prHead}`)
+    const off = launchReview()
+    assert.equal(off.code, 1, both(off))
+    assert.match(off.stderr, new RegExp(`검증 대상 커밋 ${prHead} 이 main 에 없다`))
+    verifySpec('feat/impl 그리고 더')
+    const bad = launch(['--repo', proj, '--name', 'verify-bad', '--', ...CLAUDE])
+    assert.equal(bad.code, 2, both(bad))
+    assert.match(bad.stdout + bad.stderr, /거부: 검증 대상 줄은/)
+  })
+
   test('review.prepare 를 PR head 의 워크트리에서 한 번 돌리고 결과 코드를 낸다', () => {
     reviewSpec(5)
     const seen = join(tmp, 'prepare.txt')

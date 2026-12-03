@@ -21,12 +21,18 @@
 // 리뷰 dispatch(reviewPrOfDispatch): launch-worker 의 띄우기 기록(lib/launched.ts)이 가리키는 지시서가 리뷰 지시서인 dispatch 다.
 //     완료 검증(lib/completion.ts)이 결과 status 를 근거로 세고, cleanup-sweep 이 detached 리뷰 워크트리를 알아보는 데 쓴다.
 //     기록이 없거나 지시서를 읽지 못하면 지시서 이름만 본다. 정리가 띄우기 기록을 지운 뒤에는 영구 이력(lib/launch-history.ts)의 spec 으로 본다.
+//
+// PR 전 검증(verifySpecOf, verifyTargetOfSpec): 머리에 `worker 역할: 검증` 줄이 있고 `리뷰 PR:` 줄이 없는 지시서다(references/spec-writing.md).
+//     `검증 대상: \`<브랜치>\` [<SHA>]` 줄이 있으면 launch-worker 가 그 브랜치의 커밋(SHA 를 적었으면 그 커밋)에 워크트리를 detached 로 둔다.
+//     줄 꼴은 `리뷰 PR:` 줄과 같게 목록 기호와 굵은 글씨를 받는다. 브랜치를 감싸는 백틱은 없어도 된다.
+//     cleanup-sweep 은 띄우기 기록의 지시서가 PR 전 검증 지시서인 detached 워크트리를 검증 워크트리로 본다(검증 대상 줄은 보지 않는다).
+//     같은 지시서를 쓰는 살아 있는 dispatch 가 있으면 끝나지 않은 것이다(liveVerify)
 
-import { readFileSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { basename } from 'node:path'
 import { ghJson } from './gh.ts'
 import { git } from './git.ts'
-import { readLaunch } from './launched.ts'
+import { launchesAt, readLaunch } from './launched.ts'
 import { launchHistory } from './launch-history.ts'
 import { allLiveSpecPaths, boardIdOf, workerRoleOf, LINE_BREAK } from './spec.ts'
 import { boardWorkerRows, hasWorkRows } from '../core/board-workers.ts'
@@ -36,6 +42,8 @@ const BRANCH = /^(?:pr-(\d+)|review\/pr-(\d+)(?:-[A-Za-z0-9._-]+)?)$/
 const SPEC_NAME = /^spec-review-pr-(\d+)(?:-[^/]*)?\.md$/
 const REVIEW_LINE = /^\s*(?:[-*]\s+)?(?:\*\*)?리뷰 PR(?:\*\*)?\s*:(?:\*\*)?\s*#?(\d+)\b/
 const CHECKOUT = /^checkout: moving from (\S+) to /
+const VERIFY_TARGET = /^\s*(?:[-*]\s+)?(?:\*\*)?검증 대상(?:\*\*)?\s*:(?:\*\*)?\s*(.*?)\s*$/
+const TARGET_VALUE = /^`?([^\s`]+)`?(?:\s+([0-9a-f]{7,40}))?$/
 
 function number(text: string | undefined): number | null {
   const n = Number(text)
@@ -66,6 +74,55 @@ export function reviewPrOfSpec(text: string): number | null {
 // 지시서 하나의 리뷰 PR 번호. 본문 줄을 이름보다 먼저 본다
 export function reviewPrOf(name: string, text: string | null): number | null {
   return (text === null ? null : reviewPrOfSpec(text)) ?? reviewPrOfSpecName(name)
+}
+
+// 머리 주석의 「PR 전 검증」. 지시서 본문이 PR 전 검증 지시서인가
+export function verifySpecOf(text: string | null): boolean {
+  return text !== null && workerRoleOf(text) === 'verify' && reviewPrOfSpec(text) === null
+}
+
+// 머리 주석의 「PR 전 검증」 의 `검증 대상:` 줄. 줄이 없으면 null, 꼴이 틀리면 Error 다
+export function verifyTargetOfSpec(text: string): { branch: string; head: string | null } | null {
+  if (!verifySpecOf(text)) return null
+  for (const line of text.split(/^##\s/m)[0].split(LINE_BREAK)) {
+    const m = VERIFY_TARGET.exec(line)
+    if (!m) continue
+    const value = TARGET_VALUE.exec(m[1])
+    if (!value || value[1].startsWith('-')) throw new Error(`검증 대상 줄은 \`검증 대상: \`<브랜치>\` [<커밋 SHA>]\` 꼴이다: ${line.trim()}`)
+    return { branch: value[1], head: value[2] ?? null }
+  }
+  return null
+}
+
+// 살아 있는 지시서 경로 가운데 spec 과 같은 파일이 있는가. 목록이 null 이면 null
+export function liveVerify(live: Set<string> | null, spec: string): boolean | null {
+  if (live === null) return null
+  const real = (path: string) => {
+    try { return realpathSync(path) } catch { return path }
+  }
+  const target = real(spec)
+  return [...live].some((path) => real(path) === target)
+}
+
+// 워크트리의 띄우기 기록 가운데 PR 전 검증 지시서의 경로. 없으면 null
+export function verifySpecAt(repo: string, worktree: string): string | null {
+  for (const launch of launchesAt(repo, worktree)) {
+    if (!launch.spec) continue
+    let text: string | null
+    try { text = readFileSync(launch.spec, 'utf8') } catch { text = null }
+    if (verifySpecOf(text)) return launch.spec
+  }
+  return null
+}
+
+// 검증 워크트리를 만든 브랜치를 남길 이유. 지워도 되면 null 이다.
+// make-worktree 는 upstream 없이 브랜치를 만든다. upstream 이 있으면 기준 브랜치나 남의 작업 브랜치일 수 있어 남긴다
+export function verifyOriginKept(repo: string, origin: string): string | null {
+  if (git(repo, ['config', '--get', `branch.${origin}.merge`]).stdout.trim()) return 'upstream 이 있는 브랜치다'
+  const left = git(repo, ['rev-list', `refs/heads/${origin}`, '--not', '--remotes'])
+  if (left.code !== 0) return '원격에 없는 커밋 조회 실패'
+  const count = left.stdout.split('\n').filter((line) => line).length
+  return count ? `원격에 없는 커밋 ${count} 개` : null
 }
 
 // 워크트리를 만든 브랜치(머리 주석의 originBranch). 브랜치에 있는 워크트리면 그 브랜치를 낸다

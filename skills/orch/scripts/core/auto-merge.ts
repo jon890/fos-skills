@@ -23,6 +23,8 @@
 //                      `리뷰 체크 <이름> success` 로 낸다
 //                      옛 문구 판정 키(pass, block, require, feature_head, fixed_after_block, fallback)는 읽지 않고 ignoredReviewKeys 에 둔다.
 //                      orch-doctor 가 지우라고 알린다. trusted_bots 와 review_checks 가 모두 없으면 리뷰 설정이 없는 것(review null)과 같다
+//                      review_workflows 는 리뷰 체크 이름에서 그 체크를 쓰는 워크플로 파일 이름으로 가는 객체다. 판정에는 쓰지 않고
+//                      gate --wait 가 같은 PR 의 리뷰 워크플로 실행이 끝나기를 기다리는 데만 쓴다(queue/gate.ts 머리 주석의 「리뷰 워크플로 대기」)
 //   - migrationOf      모듈 폴더 아래 Flyway 버전 마이그레이션(`V<버전>__<설명>`). 버전은 `.` 과 `_` 로 나눈 숫자 목록이다.
 //                      반복 마이그레이션(`R__`)과 되돌리기(`U`)는 번호를 차지하지 않아 세지 않는다
 //   - judgeMigrations  base 최고 이하이거나 다른 열린 PR 이나 다른 브랜치의 예약(docs/adr/017-orch-migration-reserve.md)과 같은 번호는 clash 다.
@@ -43,7 +45,7 @@ import type { BoardDetail, BoardItem } from './board.ts'
 
 export type TrustedReviewBot = { login: string; receiptMarker: string; reviewedCommit: RegExp; requestComment?: string }
 // trustedBots 와 checks 가운데 하나 이상이 있다. 둘 다 없으면 autoMergeConfig 의 review 는 null 이다
-export type ReviewConfig = { checks: string[]; trustedBots?: TrustedReviewBot[]; requestAfterSec?: number; gateRequestAfterSec?: number }
+export type ReviewConfig = { checks: string[]; workflows?: Record<string, string>; trustedBots?: TrustedReviewBot[]; requestAfterSec?: number; gateRequestAfterSec?: number }
 export type AutoMergeConfig = {
   enabled: boolean
   review: ReviewConfig | null
@@ -58,7 +60,7 @@ export type AutoMergeConfig = {
 }
 
 const BLOCKED_AFTER_SEC = 3600
-export const REVIEW_CONFIG_KEYS: readonly string[] = ['trusted_bots', 'request_after_sec', 'gate_request_after_sec', 'review_checks']
+export const REVIEW_CONFIG_KEYS: readonly string[] = ['trusted_bots', 'request_after_sec', 'gate_request_after_sec', 'review_checks', 'review_workflows']
 // 리뷰 댓글 문구로 판정하던 옛 키. 있어도 읽지 않고 orch-doctor 가 알린다(머리 주석의 「judgeReview」)
 export const LEGACY_REVIEW_KEYS: readonly string[] = ['pass', 'block', 'require', 'feature_head', 'fixed_after_block', 'fallback']
 export const DEFAULT_REVIEW_REQUEST_AFTER_SEC = 180
@@ -139,6 +141,22 @@ function reviewChecks(value: unknown): string[] {
   return [...new Set((value as string[]).map((item) => item.trim()))]
 }
 
+// 리뷰 체크 이름 -> 워크플로 파일 이름. 체크는 review_checks 에 있어야 한다
+function reviewWorkflows(value: unknown, checks: readonly string[]): Record<string, string> | undefined {
+  const key = 'queue.auto_review.review_workflows'
+  if (value === undefined) return undefined
+  if (!isObject(value) || Object.keys(value).length === 0) throw new ConfigError(`설정 파일의 ${key} 는 리뷰 체크 이름에서 워크플로 파일 이름으로 가는 비지 않은 객체여야 한다`)
+  const workflows: Record<string, string> = {}
+  for (const [check, file] of Object.entries(value)) {
+    if (!checks.includes(check.trim())) throw new ConfigError(`설정 파일의 ${key} 의 ${check} 가 review_checks 에 없다`)
+    if (typeof file !== 'string' || !/^[^/\s]+\.ya?ml$/.test(file.trim())) {
+      throw new ConfigError(`설정 파일의 ${key}.${check} 는 .github/workflows 아래 워크플로 파일 이름(예: review.yml)이어야 한다`)
+    }
+    workflows[check.trim()] = file.trim()
+  }
+  return workflows
+}
+
 function reviewRule(value: unknown): { review: ReviewConfig | null; ignored: string[] } {
   const name = 'queue.auto_review'
   if (!isObject(value)) throw new ConfigError(`설정 파일의 ${name} 는 {"trusted_bots": [...]} 나 {"review_checks": [...]} 객체여야 한다`)
@@ -159,9 +177,10 @@ function reviewRule(value: unknown): { review: ReviewConfig | null; ignored: str
   const gateRequestAfterSec = requestDelay('gate_request_after_sec', DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC)
   const trustedBots = value.trusted_bots === undefined ? undefined : trustedReviewBots(value.trusted_bots)
   const checks = reviewChecks(value.review_checks)
+  const workflows = reviewWorkflows(value.review_workflows, checks)
   if (!trustedBots && checks.length === 0) return { review: null, ignored }
   return {
-    review: { checks, ...(trustedBots ? { trustedBots, requestAfterSec, gateRequestAfterSec } : {}) },
+    review: { checks, ...(workflows ? { workflows } : {}), ...(trustedBots ? { trustedBots, requestAfterSec, gateRequestAfterSec } : {}) },
     ignored,
   }
 }
