@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, test } from 'node:test'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
 import { tempDir } from '../../../modules/testkit/temp.ts'
@@ -28,6 +29,43 @@ function profile(id: string, codex?: string): string {
   write(file, { settings: { agentDefaultArgs: codex === undefined ? {} : { codex } } })
   return file
 }
+
+function profileDb(id: string): { file: string; db: DatabaseSync } {
+  const file = join(orca, 'profiles', id, 'profile-state.db')
+  mkdirSync(dirname(file), { recursive: true })
+  const db = new DatabaseSync(file)
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0')
+  db.exec('CREATE TABLE profile_state_documents (domain TEXT PRIMARY KEY, payload TEXT NOT NULL)')
+  return { file, db }
+}
+
+test('옛 JSON 보다 SQLite의 WAL에 있는 최신 Codex 인자를 우선한다', (t) => {
+  profile('p', '--dangerously-bypass-hook-trust')
+  const { file, db } = profileDb('p')
+  t.after(() => db.close())
+  const save = db.prepare('INSERT OR REPLACE INTO profile_state_documents VALUES (?, ?)')
+  save.run('settings', '{}')
+  assert.equal(codexArgsLines()[0], `CODEX-HOOK-TRUST-ARG-MISSING ${file}`)
+
+  profile('p', '')
+  save.run('settings', JSON.stringify({ agentDefaultArgs: { codex: '--dangerously-bypass-hook-trust' } }))
+  assert.deepEqual(codexArgsLines(), [])
+})
+
+test('settings 문서가 없거나 깨졌으면 옛 JSON으로 판정하지 않는다', (t) => {
+  profile('p', '')
+  const { db } = profileDb('p')
+  t.after(() => db.close())
+  assert.deepEqual(codexArgsLines(), [])
+  db.prepare('INSERT INTO profile_state_documents VALUES (?, ?)').run('settings', '{')
+  assert.deepEqual(codexArgsLines(), [])
+})
+
+test('기존 DB를 읽을 수 없으면 옛 JSON으로 판정하지 않는다', () => {
+  profile('p', '')
+  write(join(orca, 'profiles', 'p', 'profile-state.db'), 'not a database')
+  assert.deepEqual(codexArgsLines(), [])
+})
 
 test('활성 프로필의 Codex 인자에 플래그가 없으면 판정 줄과 고칠 줄을 낸다', () => {
   write(join(orca, 'orca-profile-index.json'), { activeProfileId: 'b' })
