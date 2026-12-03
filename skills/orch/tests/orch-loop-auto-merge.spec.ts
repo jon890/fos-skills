@@ -1,5 +1,6 @@
 // orch-loop.ts 의 자동 머지(loop/steps/auto-merge.ts 머리 주석의 「자동 머지」)를 가짜 gh, orca, ps, 머지 큐로 본다. GitHub 와 Orca 에는 닿지 않는다.
 // 저장소는 임시 git 저장소와 bare origin 이고, 루프는 --run 없이 --foreground --once 로 띄워 finish.run(run_t)을 쓴다.
+// 테스트 진입점(fixtures/orch-loop-run.ts)은 틱 자식을 같은 프로세스에서 돌린다. 첫 테스트의 첫 틱만 orch-loop.ts 를 띄워 실제 틱 자식을 본다.
 // 가짜 머지 큐(fake-merge-with-finish.ts)는 받은 인자와 자기 pid 를 먼저 적고 FAKE_QUEUE_HOLD_MS 만큼 기다린 뒤 끝 줄과 정리 줄을 낸다.
 // 이름에 `merge-with-finish.` 가 들어 루프가 명령줄로 도는 큐를 알아본다.
 // 가짜 PS 는 테스트가 정한 줄(ps-lines.txt)과 실제 ps 에서 고른 가짜 큐의 pid 줄을 낸다. 머신의 다른 프로세스는 보이지 않는다.
@@ -209,8 +210,9 @@ function github(rows: Json[], opts: { views?: Record<number, Json>; open?: Json[
   ])
 }
 
-function loop(extra: NodeJS.ProcessEnv = {}, targetRepo = repo): { status: number | null; output: string } {
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', extra.NODE_OPTIONS ? SCRIPT : FUNCTION_SCRIPT, '--repo', targetRepo, '--foreground', '--once'], {
+// real 이면 orch-loop.ts 를 띄워 틱 자식도 새 프로세스로 돈다
+function loop(extra: NodeJS.ProcessEnv = {}, targetRepo = repo, real = false): { status: number | null; output: string } {
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', real || extra.NODE_OPTIONS ? SCRIPT : FUNCTION_SCRIPT, '--repo', targetRepo, '--foreground', '--once'], {
     env: { ...env, ...extra },
     cwd: tmp,
     encoding: 'utf8',
@@ -219,8 +221,8 @@ function loop(extra: NodeJS.ProcessEnv = {}, targetRepo = repo): { status: numbe
   return { status: done.status, output: done.stdout + done.stderr }
 }
 
-function once(extra: NodeJS.ProcessEnv = {}): string {
-  const done = loop(extra)
+function once(extra: NodeJS.ProcessEnv = {}, real = false): string {
+  const done = loop(extra, repo, real)
   assert.equal(done.status, 0, done.output)
   return done.output
 }
@@ -278,7 +280,7 @@ function autoMergeState(): Json {
 describe('대상 고르기', () => {
   test('체크 없는 PR 은 저장소 설정을 켰을 때 자동 머지 큐에 들어간다', async () => {
     github([pr(1, { statusCheckRollup: [] })], { rules: { stdout: '[]\n' } })
-    assert.match(once(), /AUTO-MERGE-WAIT #1 CI pending/)
+    assert.match(once({}, true), /AUTO-MERGE-WAIT #1 CI pending/)
     assert.deepEqual(queueCalls(), [])
 
     // 리뷰 체크는 CI 체크와 따로 둔다. 틱의 롤업(CI)은 비었고 PR 조회의 롤업에만 리뷰 체크가 있다

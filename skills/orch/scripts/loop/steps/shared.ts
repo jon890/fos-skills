@@ -162,6 +162,9 @@ export function relay(done: RunResult): void {
 }
 
 // --foreground 의 부모만 로그 파일을 정한다(lifecycle.ts 의 foreground)
-export function setLogFile(file: string): void {
+// 앞 값을 돌려준다. 같은 프로세스에서 틱을 돌리는 테스트 진입점이 잠시 비웠다가 되돌린다
+export function setLogFile(file: string | null): string | null {
+  const previous = logFile
   logFile = file
+  return previous
 }

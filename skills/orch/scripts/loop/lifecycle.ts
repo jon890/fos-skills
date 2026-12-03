@@ -93,7 +93,7 @@ import { orcaJson } from '../lib/orca.ts'
 import { short } from '../lib/output.ts'
 import { makeParent, pathOf } from '../lib/paths.ts'
 import { NO_LIMIT_MS, runAsync, scriptCommand, signalCode, STOP_GRACE_MS, stopChildren, stopping } from '../lib/proc.ts'
-import type { RunResult } from '../lib/proc.ts'
+import type { RunOptions, RunResult } from '../lib/proc.ts'
 import { alive } from '../lib/process.ts'
 import { sendNotice } from '../lib/run-notice.ts'
 import { waiterPids } from '../lib/waiters.ts'
@@ -769,7 +769,12 @@ function tickResult(done: RunResult, staleLogged = false): { result: TickResult 
 }
 
 
-export async function foreground(ctx: Context, once: boolean, interval: number, entrypoint: string): Promise<number> {
+// 틱 자식 하나를 돌리고 결과를 받는다. 실제 루프는 늘 entrypoint 를 새 프로세스로 띄운다.
+// 테스트 진입점(tests/fixtures/orch-loop-run.ts)만 --once 에서 같은 프로세스 호출을 넘겨 node 를 한 번 덜 띄운다
+export type TickRunner = (args: string[], opts: RunOptions) => Promise<RunResult>
+
+export async function foreground(ctx: Context, once: boolean, interval: number, entrypoint: string, tickRunner?: TickRunner): Promise<number> {
+  const runTick: TickRunner = tickRunner ?? ((args, opts) => runAsync(scriptCommand(entrypoint, args), opts))
   let handover: { from: number; had_runs: boolean } | null = null
   try {
     const parsed = JSON.parse(process.env[HANDOVER_ENV] ?? 'null')
@@ -860,7 +865,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
   let slow: Promise<void> | null = null
   let slowAt = Number.NEGATIVE_INFINITY
   const runSlow = (n: number): Promise<void> =>
-    runAsync(scriptCommand(entrypoint, [...passArgs(ctx), '--tick', '--tick-number', String(n), '--slow']), { cwd: ctx.repo, timeoutMs: slowTickLimitMs(ctx.slowSec as number), group: true })
+    runTick([...passArgs(ctx), '--tick', '--tick-number', String(n), '--slow'], { cwd: ctx.repo, timeoutMs: slowTickLimitMs(ctx.slowSec as number), group: true })
       .then((done) => {
         if (stopping()) return
         const parsed = tickResult(done)
@@ -906,7 +911,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
         slow = runSlow(n)
       }
       log(`tick ${n} ${iso()}`)
-      const done = await runAsync(scriptCommand(entrypoint, [...passArgs(ctx), '--tick', '--tick-number', String(n), ...(split ? ['--fast'] : [])]), {
+      const done = await runTick([...passArgs(ctx), '--tick', '--tick-number', String(n), ...(split ? ['--fast'] : [])], {
         cwd: ctx.repo,
         timeoutMs: NO_LIMIT_MS,
         group: true,

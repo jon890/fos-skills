@@ -3,6 +3,7 @@
 // 가짜 send-to-worker 는 받은 인자를 파일에 적고 send.json 이 정한 stdout 과 종료 코드로 끝난다.
 // pr-conflict 핸들러는 작업 폴더의 .orch/hooks/ 에 두고 stdin 을 파일에 적게 해서 받은 입력을 본다.
 // 필수 체크는 config.json 의 queue.required 로 주고 롤업은 비워, CI 감시가 규칙 API 를 부르거나 알리지 않게 한다.
+// 테스트 진입점(fixtures/orch-loop-run.ts)은 --once 의 틱 자식을 같은 프로세스에서 돌린다. 생존 타이머 테스트는 orch-loop.ts 를 띄워 실제 틱 자식을 본다.
 
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
