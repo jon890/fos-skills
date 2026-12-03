@@ -24,6 +24,7 @@
 // 변경 파일 표로 PR 줄 수를 추정하고(신규 파일은 종류별 평균), 「PR 줄 수 상한」 이 있으면 운영 코드 추정이
 // 상한의 80% 를 넘을 때 경고, 상한을 넘을 때 위반으로 낸다. 계수와 근거는 references/plan-size.md 가 소유한다.
 // `claude plugin test [dir]` 은 dir 아래의 `*.test.ts`, `*.test.tsx` 를 모두 실행하는 테스트 명령으로 본다.
+// 코드 변경에 테스트 파일이나 검증 스크립트 작업이 없으면 위반이다. phase 에 `**테스트 예외**: <사유>` 줄이 있으면 경고로 낮춘다.
 // 완료 표시는 요구하지 않는다. 계획의 수명은 references/plan-lifecycle.md 가 정한다.
 // 계획에 적힌 명령은 실행하지 않는다.
 //
@@ -1386,6 +1387,16 @@ function slowE2e(rel: string, repo: string, warnings: string[]): boolean {
 }
 
 // 같은 phase 의 테스트 작업과 실행 지시를 본다. 작업 순서는 강제하지 않는다
+// phase 의 `**테스트 예외**: <사유>` 줄이다. 줄이 없으면 null, 사유가 비면 빈 문자열이다. 코드 블록 안은 보지 않는다
+export function testException(text: string): string | null {
+  for (const { line, kind } of fences(text)) {
+    if (kind !== 'text') continue
+    const found = /^\s*\*\*테스트 예외\*\*\s*:(.*)$/.exec(line)
+    if (found) return pyStrip(found[1])
+  }
+  return null
+}
+
 export function checkPhasePrompt(path: string, text: string, out: string[], entries: Entry[] = [], repo: string = process.cwd(), warnings: string[] = [], isLastPhase = true, deferredSlowE2e: Set<string> = new Set()): void {
   const context = section(text, '컨텍스트') || text
   const evidence = pyre(/\*\*근거 문서\*\*\s*:([\s\S]*?)(?=\n\s*\n|$)/).exec(context)
@@ -1448,7 +1459,11 @@ export function checkPhasePrompt(path: string, text: string, out: string[], entr
   if (changedCode.length && declaredTests.length === 0 && !checkedScript) {
     // 어느 변경 파일 때문에 걸렸는지 보여 준다. glob 이 코드로 잡혔는지 테스트로 안 잡혔는지 가려야 한다
     const shown = changedCode.slice(0, CALLER_LIMIT).join(', ') + (changedCode.length > CALLER_LIMIT ? ` 외 ${changedCode.length - CALLER_LIMIT}개` : '')
-    out.push(`${path} — 코드 변경을 검증할 테스트 파일 또는 검증 스크립트 작업이 같은 phase 에 없다 (코드로 센 변경 파일: ${shown})`)
+    const message = `${path} — 코드 변경을 검증할 테스트 파일 또는 검증 스크립트 작업이 같은 phase 에 없다 (코드로 센 변경 파일: ${shown})`
+    // 클래스 이름만 바꾸는 것처럼 새 테스트가 필요 없는 phase 는 사유를 적어 경고로 낮춘다. 사유는 리뷰가 본다
+    const reason = testException(text)
+    if (reason) warnings.push(`${message}. 테스트 예외로 경고로 낮췄다: ${reason}`)
+    else out.push(`${message}${reason === '' ? '. 테스트 예외 줄에 사유가 비었다' : ''}`)
   }
   const targeted: string[] = []
   for (const command of runners) {
