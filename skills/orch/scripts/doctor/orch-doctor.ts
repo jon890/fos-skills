@@ -57,6 +57,10 @@
 //     UNKNOWN-HOOK 은 종료 코드를 바꾸지 않는다. 오타 난 핸들러는 불리지 않아 조용히 빠지므로 알려야 한다.
 //     ADR-RESERVE-MISSING 은 plan 오버레이 표에서 `ADR 색인 생성 | 한다` 이거나 docs/adr 바로 아래에 번호로 시작하는 .md 가 있는데
 //     config.json 의 adr.dirs 가 없을 때 낸다. 색인 생성이나 번호 붙은 ADR 은 병렬 PR 의 번호 충돌 가능성을 드러내며, 경고라 종료 코드를 바꾸지 않는다.
+//     MISSING-BOARD <절>.board <경로> 는 finish.board 나 cleanup.board 가 적은 보드 파일이 없을 때 낸다. 마무리와 정리가 빈 보드로 판정하므로
+//     알린다(옛 .omc/board.json 을 그대로 둔 설정이 있었다, 2026-12-03). 경고라 종료 코드를 바꾸지 않는다.
+//     OLD-PREVIEWS <폴더> 는 옛 미리보기 폴더(.omc/previews)에 파일이 남았을 때 낸다. 미리보기 자리는 <orch 루트>/previews 이고
+//     `orch doctor migrate` 가 옮긴다. 경고라 종료 코드를 바꾸지 않는다.
 //
 // 비공개 낱말 목록 판정(늘 본다):
 //     비공개 낱말 목록(lib/private-words.ts 의 privateWordsPath)에 낱말이 없고 --repo 가 GitHub 공개 저장소면 PRIVATE-WORDS-MISSING 을 낸다.
@@ -242,7 +246,7 @@ import { defaultBase, mainCheckout } from '../lib/git.ts'
 import { orchContext } from '../lib/bundle.ts'
 import { fragmentDoctorLines } from '../lib/shared-fragments.ts'
 import { isRegistered, loopStatus, readLoop, recheckMs, registeredRuns } from '../lib/loop.ts'
-import { orchDir, pathOf } from '../lib/paths.ts'
+import { hasFiles, orchDir, pathOf } from '../lib/paths.ts'
 import { acceptedPr, isCore, isOpen as feedbackOpen, scan as scanFeedback } from '../lib/feedback.ts'
 import { feedbackRepos, prResult, sentMarker } from '../lib/feedback-loop.ts'
 import { moveToTrash } from '../lib/spec.ts'
@@ -492,7 +496,9 @@ function checkRepo(repo: string, schema: Schema | null, read: ReturnType<typeof 
         lines.push(`OLD-BOARD ${board}: ${orchWord()} doctor migrate --repo ${shQuote(repo)} 로 미리 본 뒤 --apply 로 옮긴다`)
       }
     }
+    lines.push(...missingBoardFiles(repo, config))
   }
+  lines.push(...oldPreviews(repo))
   lines.push(...legacyInboxFilter(repo, config))
   lines.push(...missingAdrReservation(repo, config))
   lines.push(...legacyReviewKeys(config))
@@ -505,6 +511,25 @@ function checkRepo(repo: string, schema: Schema | null, read: ReturnType<typeof 
     }
   }
   return lines
+}
+
+// 머리 주석의 MISSING-BOARD. 설정이 적은 보드 파일이 없으면 마무리와 정리가 빈 보드로 판정한다
+function missingBoardFiles(repo: string, config: Config): string[] {
+  const lines: string[] = []
+  for (const section of ['finish', 'cleanup'] as const) {
+    const value = config[section]?.board
+    if (typeof value !== 'string' || !value) continue
+    const board = resolveBoardSetting(repo, value)
+    if (!isFile(board)) lines.push(`MISSING-BOARD ${section}.board ${board}: 그 파일이 없다. 보드 파일 경로로 고치거나 키를 지운다(기본 ${defaultBoardPath(repo)})`)
+  }
+  return lines
+}
+
+// 머리 주석의 OLD-PREVIEWS. 옛 미리보기 폴더는 정리가 보지 않는다
+function oldPreviews(repo: string): string[] {
+  const old = join(mainCheckout(repo), '.omc', 'previews')
+  if (!hasFiles(old)) return []
+  return [`OLD-PREVIEWS ${old}: ${orchWord()} doctor migrate --repo ${shQuote(repo)} 로 미리 본 뒤 --apply 로 ${pathOf('previews', repo)} 에 옮긴다`]
 }
 
 // 머리 주석의 LEGACY-REVIEW-KEY. queue.auto_review 의 옛 문구 판정 키는 읽지 않는다. 종료 코드에는 영향이 없다

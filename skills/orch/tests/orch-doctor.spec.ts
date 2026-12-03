@@ -143,6 +143,19 @@ test('doctor 는 지금 쓰는 옛 보드만 이전하라고 알린다', () => {
   assert.ok(doctor(args).stdout.includes(`OLD-BOARD ${old}:`))
 })
 
+test('doctor 는 설정이 가리키는 보드 파일이 없거나 옛 미리보기 폴더에 파일이 남았으면 알린다', () => {
+  git('init', '-q', tmp)
+  const args = ['--skip-version', '--skip-questions', '--repo', tmp]
+  write(join(tmp, '.orch/board.json'), '{"items":[]}')
+  write(join(tmp, '.orch/config.json'), JSON.stringify({ finish: { board: '.orch/board.json' }, cleanup: { board: '.omc/board.json' } }))
+  const missing = doctor(args)
+  assert.ok(missing.stdout.includes(`MISSING-BOARD cleanup.board ${join(tmp, '.omc/board.json')}:`), missing.stdout + missing.stderr)
+  assert.doesNotMatch(missing.stdout, /MISSING-BOARD finish\.board/)
+  assert.doesNotMatch(missing.stdout, /OLD-PREVIEWS/)
+  write(join(tmp, '.omc/previews/a.html'), '<html>')
+  assert.match(doctor(args).stdout, /OLD-PREVIEWS .*\.omc\/previews: orch doctor migrate --repo .*\.orch\/previews 에 옮긴다/)
+})
+
 describe('설치본 판정', () => {
   let origin: string
   let template: Repo
