@@ -1,1 +1,0 @@
-- `orch loop start` 가 `--run` 없이도, 메인이 없는데 묶이지 않은 터미널이면 `LOOP-START-UNBOUND` 와 `run-use` 안내를 내고 5 로 끝난다.

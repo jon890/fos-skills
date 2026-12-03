@@ -1,5 +1,9 @@
 # CHANGELOG: orch
 
+## 0.34.1 (2026-12-03)
+
+- `orch loop start` 가 `--run` 없이도, 메인이 없는데 묶이지 않은 터미널이면 `LOOP-START-UNBOUND` 와 `run-use` 안내를 내고 5 로 끝난다.
+
 ## 0.34.0 (2026-12-03)
 
 - 플러그인을 갱신해도 Codex worker 가 hook 검토 화면에서 멈추지 않게, `orch worker launch` 와 `orch doctor` 가 설치된 플러그인 hook 을 신뢰로 기록한다.
