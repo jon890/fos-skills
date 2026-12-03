@@ -64,30 +64,34 @@ export const BODY_COPY_MAX_BYTES = 1024 * 1024
 export const BODY_COPY_MAX_FILES = 20
 export type KeptPreview = { path: string; sha256: string; copied: string[]; skipped: string[] }
 // 승인 대기가 며칠 열려 있어도 미리보기가 남게 한다. 세션 임시 폴더는 재부팅에 비워진다(2026-12-03).
-// previews 폴더 밖의 미리보기는 <previews>/<id>/<sha 앞 12자리>/ 에 복사하고, 같은 폴더의 *.md 본문도 함께 복사한다.
+// previews 폴더 밖의 미리보기는 <previews>/<id>/<내용 해시 앞 12자리>/ 에 복사하고, 같은 폴더의 *.md 본문도 함께 복사한다.
 // 하위 폴더, 링크, 한도를 넘는 파일은 복사하지 않고 skipped 로 알린다. 원본은 건드리지 않는다.
-// 같은 id 로 고쳐 올려도 sha 폴더가 달라 앞 버전 복사본을 덮지 않는다. 카드가 닫히면 정기 정리가 <id>/ 를 통째로 옮긴다.
+// 미리보기나 본문 하나라도 바뀌면 폴더가 달라 앞 버전 복사본을 덮지 않는다. 카드가 닫히면 정기 정리가 <id>/ 를 통째로 옮긴다.
 // previews 폴더 안의 미리보기는 그대로 둔다. 읽지 못하면 null.
 export function keepPreview(repo: string, id: string, source: string): KeptPreview | null {
   const sha256 = previewSha(source)
   if (!sha256) return null
   const dir = pathOf('previews', repo)
   if (inside(resolve(source), resolve(dir)) || inside(realPath(source), realPath(dir))) return { path: source, sha256, copied: [], skipped: [] }
-  const target = join(dir, id, sha256.slice(0, 12))
-  makeParent(join(target, basename(source)), repo)
-  const copy = join(target, basename(source))
-  copyFileSync(source, copy)
-  if (previewSha(copy) !== sha256) throw new Error(`미리보기 복사본이 원본과 다르다: ${copy}`)
-  const copied: string[] = [], skipped: string[] = []
+  const bodies: { name: string; data: Buffer }[] = [], skipped: string[] = []
   const from = dirname(source)
   for (const entry of readdirSync(from, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     if (entry.name === basename(source) || !entry.name.endsWith('.md')) continue
     const file = join(from, entry.name)
-    if (!entry.isFile() || copied.length >= BODY_COPY_MAX_FILES || lstatSync(file).size > BODY_COPY_MAX_BYTES) { skipped.push(file); continue }
-    copyFileSync(file, join(target, entry.name))
-    copied.push(join(target, entry.name))
+    if (!entry.isFile() || bodies.length >= BODY_COPY_MAX_FILES || lstatSync(file).size > BODY_COPY_MAX_BYTES) { skipped.push(file); continue }
+    bodies.push({ name: entry.name, data: readFileSync(file) })
   }
-  return { path: copy, sha256, copied, skipped }
+  // 폴더 이름은 미리보기와 함께 복사할 본문 전체의 내용으로 정한다. 본문만 바뀌어도 다른 폴더라,
+  // keep-open 으로 남은 카드나 앞 버전이 가리키는 복사본을 덮지 않는다
+  const key = createHash('sha256').update(sha256)
+  for (const body of bodies) key.update(`\0${body.name}\0`).update(createHash('sha256').update(body.data).digest('hex'))
+  const target = join(dir, id, key.digest('hex').slice(0, 12))
+  const copy = join(target, basename(source))
+  makeParent(copy, repo)
+  copyFileSync(source, copy)
+  if (previewSha(copy) !== sha256) throw new Error(`미리보기 복사본이 원본과 다르다: ${copy}`)
+  for (const body of bodies) writeFileSync(join(target, body.name), body.data)
+  return { path: copy, sha256, copied: bodies.map(body => join(target, body.name)), skipped }
 }
 export function readSignal(entry: Approval): CheckFacts['message'] {
   // inbox 는 최신 메시지부터 돌려준다(core/message-fields.ts 의 실측). 이미 읽은 신호도 소비 없이 읽는다.

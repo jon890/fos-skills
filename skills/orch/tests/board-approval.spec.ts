@@ -237,11 +237,19 @@ test('previews 폴더 밖의 미리보기는 본문과 함께 복사본을 기�
     rmSync(outside, { recursive: true })
     f.approve()
     assert.equal(f.run(['check', 'cab']).out, 'APPROVAL-OK cab')
-    // 고쳐 다시 올리면 새 sha 폴더에 복사해 앞 복사본을 덮지 않는다
-    mkdirSync(outside, { recursive: true }); writeFileSync(source, '<p>고침</p>')
-    assert.equal(f.run(['add', 'cab', '--title', '제목', '--kind', 'post', '--preview', source, '--run', 'R']).code, 0)
+    // 미리보기가 같아도 본문만 바뀌면 새 폴더에 복사해 앞 복사본을 덮지 않는다. keep-open 으로 남은 카드도 그대로다
+    mkdirSync(outside, { recursive: true }); writeFileSync(source, '<p>밖</p>'); writeFileSync(join(outside, 'body.md'), '본문 v1')
+    const addCab = (extra: string[] = []) => f.run(['add', 'cab', '--title', '제목', '--kind', 'post', '--preview', source, '--run', 'R', ...extra])
+    assert.equal(addCab().code, 0)
+    const v1 = f.read().entries.at(-1)!
+    writeFileSync(join(outside, 'body.md'), '본문 v2')
+    assert.match(addCab(['--keep-open']).out, /kept$/)
+    assert.equal(readFileSync(join(resolve(v1.preview!.path, '..'), 'body.md'), 'utf8'), '본문 v1')
+    assert.equal(f.read().entries.at(-1)!.preview!.path, v1.preview!.path)
+    writeFileSync(source, '<p>고침</p>')
+    assert.equal(addCab().code, 0)
     const next = f.read().entries.at(-1)!
-    assert.notEqual(next.preview!.path, entry.preview!.path); assert.ok(existsSync(entry.preview!.path))
+    assert.notEqual(next.preview!.path, v1.preview!.path); assert.ok(existsSync(entry.preview!.path)); assert.ok(existsSync(v1.preview!.path))
     f.approve(); writeFileSync(next.preview!.path, '바뀜')
     assert.match(f.run(['check', 'cab']).out, /미리보기가 바뀜$/)
     // 카드가 모두 닫히면 정기 정리가 previews/cab/ 를 통째로 옮길 후보로 낸다. 열려 있으면 남긴다
