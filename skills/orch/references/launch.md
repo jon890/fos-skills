@@ -56,7 +56,14 @@ orch worker launch --spec "$SPEC_FILE" --name "$NAME" --base "$BASE" \
   -- --agent "$AGENT" --model "$MODEL" --effort "$EFFORT"
 ```
 
-넘길 조합의 effort가 `기본`이면(예: Haiku 등급) `--effort "$EFFORT"` 를 통째로 뺀다. 행의 두 조합에서 벗어난 인자를 주면 `launch-worker`가 종료 코드 1로 거부한다. 이 절 아래와 다른 절의 같은 꼴 블록도 같다.
+**`--` 뒤의 `--agent`, `--model`, `--effort` 는 생략할 수 있다.** 셋 다 없고 `--terminal` 도 없으면 `launch-worker` 가 지시서 `worker 선택:` 줄의 값을 넣고, 넣은 값을 stderr 에 한 줄로 알린다.
+넣은 값은 직접 준 값과 같게 교대 차례와 `LAUNCH-EFFECTIVE`, 띄운 기록을 거친다. 아래 꼴도 된다.
+
+```bash
+orch worker launch --spec "$SPEC_FILE" --name "$NAME" --base "$BASE"
+```
+
+직접 줄 때 넘길 조합의 effort가 `기본`이면(예: Haiku 등급) `--effort "$EFFORT"` 를 통째로 뺀다. 행의 두 조합에서 벗어난 인자를 주면 `launch-worker`가 종료 코드 1로 거부한다. 이 절 아래와 다른 절의 같은 꼴 블록도 같다.
 
 `make-worktree` 가 거부하면 같은 이름의 로컬이나 원격 브랜치, 또는 경로가 이미 있는 것이다.
 새 일이면 지시서의 브랜치 이름을 바꾼다. 예전에 머지된 PR 과 같은 이름을 다시 쓰면 그 PR 의 기록과 섞인다.

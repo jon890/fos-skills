@@ -456,6 +456,43 @@ describe('worker 선택 줄 대조', () => {
     })
   }
 
+  test('--agent, --model, --effort 를 모두 빼면 선택 줄의 값으로 띄우고 기록한다', () => {
+    writeFileSync(spec, SELECTED)
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--worktree', worktree], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stderr, /지시서 3번 줄의 `worker 선택:` 값으로 띄운다: --agent codex --model gpt-6\.1-sol --effort low/)
+    assert.match(lines('orca orchestration worker-start')[0], /--agent codex --model gpt-6\.1-sol --effort low/)
+    assert.deepEqual(['agent', 'model', 'effort'].map(k => readLaunch(worktree, 'ctx_1')?.[k as 'agent']), ['codex', 'gpt-6.1-sol', 'low'])
+  })
+
+  test('선택 줄의 effort 가 기본이면 값을 채울 때 --effort 를 넣지 않는다', () => {
+    writeFileSync(spec, SELECTED.replace('impl-planned', 'impl-hard').replace('`codex` `gpt-6.1-sol` effort `low`', '`claude` `claude-fable-5-2` effort `기본`'))
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--worktree', worktree, '--'], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    // impl-hard 는 교대 행이라 실제 시작 조합은 차례가 정한다. 채운 값은 알림 줄로 본다
+    assert.match(r.stderr, /값으로 띄운다: --agent claude --model claude-fable-5-2$/m)
+  })
+
+  test('선택 인자를 하나라도 주면 채우지 않고 빠진 값을 거부한다', () => {
+    writeFileSync(spec, SELECTED)
+    state({ next_ids: ['ctx_1'] })
+    const r = launch(['--worktree', worktree, '--', '--agent', 'codex'], 'bash', false)
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /--model \(없음\), 지시서 gpt-6\.1-sol; --effort \(없음\), 지시서 low/)
+    assert.doesNotMatch(r.stderr, /`worker 선택:` 값으로 띄운다/)
+    assert.equal(existsSync(log), false)
+  })
+
+  test('선택 줄이 없으면 채우지 않고 지금처럼 거부한다', () => {
+    state({ next_ids: ['ctx_1'] })
+    const r = launch(['--worktree', worktree], 'bash', false)
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /`worker 선택:` 줄이 없다/)
+    assert.doesNotMatch(r.stderr, /`worker 선택:` 값으로 띄운다/)
+  })
+
   test('Fable 기본 effort 는 옵션을 생략하고 띄운다', () => {
     writeFileSync(spec, SELECTED.replace('impl-planned', 'impl-hard').replace('`codex` `gpt-6.1-sol` effort `low`', '`claude` `claude-fable-5-2` effort `기본`'))
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
@@ -576,6 +613,27 @@ describe('시작 전 모델 한도', () => {
       ['codex', '번갈아: opus 차례'], ['claude', undefined], ['claude', '번갈아: opus 차례'],
     ])
     assert.deepEqual(readLaunch(worktree, 'ctx_3')?.effective?.alternation, history[2].effective?.alternation)
+  })
+
+  test('선택 인자를 빼고 띄워도 교대 차례를 따르고 LAUNCH-EFFECTIVE 와 기록에 요청 값을 남긴다', () => {
+    const selected = PLANNED.replace('`codex` `gpt-6.2-sol`', '`claude` `claude-opus-5-5`')
+    const requested = { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }
+    const next_ids = ['ctx_1', 'ctx_2']
+    state({ next_ids, dispatches: Object.fromEntries(next_ids.map(id => [id, shown('input_accepted')])) })
+    writeFileSync(spec, selected)
+    const effective: unknown[] = []
+    for (const _ of next_ids) {
+      const r = launch(['--worktree', worktree], 'bash', false)
+      assert.equal(r.code, 0, both(r))
+      assert.match(r.stderr, /값으로 띄운다: --agent claude --model claude-opus-5-5 --effort medium/)
+      const line = r.stdout.split('\n').find(line => line.startsWith('LAUNCH-EFFECTIVE '))!
+      effective.push(JSON.parse(line.slice('LAUNCH-EFFECTIVE '.length)).alternation)
+    }
+    const history = launchHistory(worktree)
+    assert.deepEqual(history.map(h => [h.agent, h.effective?.alternation?.reason, h.effective?.alternation?.from]), [
+      ['codex', '번갈아: opus 차례', requested], ['claude', '번갈아: opus 차례', requested],
+    ])
+    assert.deepEqual(effective, history.map(h => h.effective?.alternation))
   })
 
   test('REQ3: 차례 모델이 소진되면 짝으로 시작하고 다음 사전 검사에서 건너뛴 차례가 다시 나오지 않는다', () => {

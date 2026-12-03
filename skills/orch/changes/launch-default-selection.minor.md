@@ -1,0 +1,1 @@
+- `orch worker launch` 의 `--` 뒤에 `--agent`, `--model`, `--effort`, `--terminal` 을 모두 빼면 지시서 `worker 선택:` 줄의 값으로 띄운다. 지금까지는 `--agent (없음)` 으로 거부했다.
