@@ -59,6 +59,9 @@
 //                 절대경로는 파일시스템 뿌리(`/Users/`, `/home/` 같은 FS_ROOTS)로 시작하는 것만 본다(API 주소 제외).
 //                 줄 번호와 앵커는 떼고 보며, `>`, `--out` 뒤의 출력 파일과 4칸 들여쓴 코드 블록은 보지 않는다.
 //                 스킬 폴더를 옮긴 뒤 공통 지시서의 검사 명령이 없는 파일을 가리켜 worker 마다 같은 실패를 되풀이했다
+//     공통 참조   개별 지시서 머리(첫 `## ` 절 전, 코드 블록 밖)가 공통 지시서(spec-common.md)를 절대경로나 홈 경로가 아닌 꼴로 가리킨다.
+//                 .orch/ 는 git 이 무시해 새 워크트리에 없어 worker 가 공통 규칙을 읽지 못했다(PR #732). launch-worker 의 복사가
+//                 `/` 가 든 상대 경로는 풀지만 지시서를 직접 읽는 경우가 있어 절대 경로를 안내한다. 경고이고 종료 코드에 넣지 않는다
 //     원격        `허락:` 줄이 ssh, 홈서버 조회, 원격 조회를 허락하는데 `worker 선택:` 의 에이전트가 codex 다(lib/spec.ts 의 remoteWithCodex).
 //                 Codex worker 는 ssh 가 권한 거부로 막혀 코디네이터가 대신 조회해야 했다. claude 로 고르라고 알린다.
 //                 --active 로만 넘긴 지시서는 보지 않는다. 경고이고 종료 코드에 넣지 않는다. launch-worker 가 이 출력을 그대로 보인다
@@ -171,6 +174,8 @@ const PATHLIKE = new RegExp(`^(?:[${W}.\\-]+/)*[${W}\\-]+(?:\\.[${W}\\-]+)*\\.[A
 // 저장소 공통 지시서가 따라야 할 틀. SPEC_TEMPLATE 은 테스트가 바꾼다
 const TEMPLATE = process.env.SPEC_TEMPLATE || join(bundleRoot(), 'templates', 'spec-common.md')
 const COMMON = 'spec-common.md'
+// 개별 지시서 머리에서 공통 지시서를 가리키는 경로 낱말
+const COMMON_REF = /(?:^|[\s`'"(<[:])([^\s`'"()<>[\]]*spec-common\.md)(?![\w.-])/g
 // PR 본문 파일 이름이 작업 이름 없이 고정된 공용 이름. 세션 임시 폴더를 여럿이 나눠 쓰면 다른 PR 의 본문이 덮이거나 올라간다
 const BODY_NAME = /(?:^|[\s`'"(/=])((?:pr[-_]?body|pr[-_]?description|body)\.md)(?![\w-])/g
 const BODY_HINT = '고정된 공용 이름이라 다른 작업의 PR 본문과 섞인다. 파일 이름에 작업(워크트리) 이름을 넣는다(예: pr-body-<워크트리 이름>.md)'
@@ -482,6 +487,22 @@ function readSpec(path: string): Spec {
   return { path: normalize(path), name, stem: basename(path, extname(path)), owned, lines }
 }
 
+// 머리 주석의 「공통 참조」. 제목 아래 첫 `## ` 절 전까지만 본다. 배경 절에서 상대 경로를 예로 든 것은 지시가 아니다
+function commonRefWarnings(spec: Spec): string[] {
+  const head = outsideFences(spec.lines)
+  const end = head.findIndex((line, index) => index > 0 && /^##\s/.test(line))
+  const common = join(dirname(spec.path), COMMON)
+  const example = existsSync(common) ? common : `$(orch paths root)/specs/${COMMON} 의 절대 경로`
+  const found: string[] = []
+  head.slice(0, end < 0 ? head.length : end).forEach((line, index) => {
+    for (const m of line.matchAll(COMMON_REF)) {
+      if (m[1].startsWith('/') || m[1].startsWith('~/')) continue
+      found.push(`${spec.name}:${index + 1}: 공통 참조: \`${m[1]}\` 는 상대 경로라 워크트리의 worker 가 열지 못한다(.orch/ 는 git 이 무시해 워크트리에 없다). 절대 경로로 적는다(예: ${example})`)
+    }
+  })
+  return found
+}
+
 // 머리 주석의 「공통」. 지시서 폴더마다 한 번 본다
 function staleCommon(specs: string[], repoRoot: string): string[] {
   let template: Map<string, RuleBody>
@@ -688,6 +709,7 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
     try { autoStepNumberOf(spec.lines.join('\n')) }
     catch (e) { errors.push(`${spec.name}:1: 보드 자동 단계: ${(e as Error).message}`) }
     if (!launched.has(spec.path)) errors.push(...selectionErrors(spec, repo.root), ...loopErrors(spec, repo.root, source), ...featureStageErrors(spec), ...boardErrors(spec, repo.root, source, worktree))
+    if (targets.has(spec.path) && !launched.has(spec.path)) warnings.push(...commonRefWarnings(spec))
     const remote = targets.has(spec.path) ? remoteWithCodex(spec.lines.join('\n')) : null
     if (remote) warnings.push(`${spec.name}:${remote.no}: 원격: 허락 줄의 \`${remote.phrase}\` 와 codex 선택이 함께 있다. ${REMOTE_HINT}`)
     if (!spec.lines.some((line) => /^#\s+\S/.test(line) || field(line, '보드 항목 id') !== null)) {
@@ -831,6 +853,7 @@ export function main(argv: string[]): number {
     const holds = warnings.filter((line) => line.includes(': 머지 보류: ')).length
     const bodies = warnings.filter((line) => line.includes(': 본문: ')).length
     const remotes = warnings.filter((line) => line.includes(': 원격: ')).length
+    const commonRefs = warnings.filter((line) => line.includes(': 공통 참조: ')).length
     const tail =
       (overlaps > 0 ? `, 겹침 경고 ${overlaps}건` : '') +
       (titles > 0 ? `, 제목 경고 ${titles}건` : '') +
@@ -840,8 +863,9 @@ export function main(argv: string[]): number {
       (temps > 0 ? `, 임시 경고 ${temps}건` : '') +
       (bodies > 0 ? `, 본문 경고 ${bodies}건` : '') +
       (remotes > 0 ? `, 원격 경고 ${remotes}건` : '') +
+      (commonRefs > 0 ? `, 공통 참조 경고 ${commonRefs}건` : '') +
       (holds > 0 ? `, 머지 보류 경고 ${holds}건` : '')
-    const paths = warnings.length - titles - commons - boards - dones - overlaps - temps - bodies - holds - remotes
+    const paths = warnings.length - titles - commons - boards - dones - overlaps - temps - bodies - holds - remotes - commonRefs
     process.stderr.write(`spec-lint: 막을 발견 ${errors.length}건, 경로 경고 ${paths}건${tail}\n`)
     return errors.length > 0 ? 1 : 0
   } catch (e) {

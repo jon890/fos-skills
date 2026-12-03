@@ -14,6 +14,7 @@
 고르는 순서와 업무 연결 줄의 꼴은 `lib/board.ts` 의 `specTitle` 이 소유하고, `spec-lint` 가 제목 줄도 `보드 항목 id:` 도 없는 지시서에 `제목` 경고를 낸다.
 
 **worker 마다 같은 규칙은 공통 지시서 한 파일에 두고, 개별 지시서는 제목 줄 다음 줄에서 그 파일을 가리킨다.**
+그 경로는 절대 경로로 적는다. `.orch/` 는 git 이 무시해 워크트리에 없어서 상대 경로면 worker 가 열지 못하고, `spec-lint` 가 `공통 참조` 경고를 낸다.
 틀은 [`../templates/spec-common.md`](../templates/spec-common.md) 다. 저장소마다 한 번 복사해 `{{...}}` 를 채운다.
 `<!-- orch-rule: ... -->` 표지는 지우지 않는다. `spec-lint` 가 이 표지와 표지가 붙은 항목의 본문으로 공통 지시서가 틀보다 낡았는지 본다. 틀의 그 항목이 바뀌면 저장소 사본도 옮겨야 경고가 사라진다.
 `공통` 경고가 나면 `orch spec sync-common` 으로 항목별 diff 를 먼저 보고 `orch spec sync-common --apply` 로 반영한다.
