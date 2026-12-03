@@ -1,1 +1,0 @@
-- doctor가 현재 Orca 프로필의 SQLite 설정을 읽어 Codex 기본 인자를 확인한다.
