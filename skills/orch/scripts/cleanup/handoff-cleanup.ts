@@ -25,7 +25,8 @@
 //       cleanup.handoff_days(기본 3)일이 지난 것. 판정은 lib/folder-retention.ts 의 handoffCandidates 다. --run 이면 보지 않는다.
 //       <orch>/data/ 는 여기서 보지 않는다(정기 정리가 본다)
 //     - <previews>/<폴더나 파일>: 미리보기 폴더. 기본은 <orch>/previews 이고 설정의 cleanup.previews 가 null 이면 보지 않는다.
-//       조건은 위와 같고 남길 이름은 <previews>/.keep 에 적는다. 승인 카드가 닫힌 폴더는 기한 없이 정기 정리가 옮긴다
+//       조건은 위와 같고 남길 이름은 <previews>/.keep 에 적는다. 아직 쓰는 승인 카드(열림, 확인 전, 고쳐 달라)의 미리보기는 남기고,
+//       승인 파일을 읽지 못하면 미리보기 폴더를 보지 않는다. 승인 카드가 닫힌 폴더는 기한 없이 정기 정리가 옮긴다
 //       (cleanup/steps/state.ts 의 sweepPreviews)
 //     - <orch> 아래 --data-ext 확장자 파일(기본 csv, tsv) 중 --data-days 일 넘게 지난 것. orch 관리 폴더와 handoff 안은 뺀다
 //       (DB 에서 뽑은 원본은 쓰고 나서 지운다)
@@ -81,7 +82,8 @@ import { CLEANUP_KEYS, ConfigError, loadConfig, section } from '../lib/config.ts
 import { isFile, realPath } from '../lib/fs.ts'
 import { mainCheckout } from '../lib/git.ts'
 import { ghJson } from '../lib/gh.ts'
-import { handoffCandidates } from '../lib/folder-retention.ts'
+import { handoffCandidates, previewNamesInUse } from '../lib/folder-retention.ts'
+import { readApprovals } from '../lib/approvals.ts'
 import { lookupOf } from './steps/prs.ts'
 import { lsofOpenedBy, QUEUE_DAYS, queueLogCandidates } from '../lib/queue-logs.ts'
 import { boardPath } from '../lib/board-file.ts'
@@ -412,7 +414,14 @@ function candidates(args: Args, repo: string, orch: string, previews: string | n
     ? listDir(orch).map((n) => ({ entry: join(orch, n), root: orch })).filter(({ entry }) => isDir(entry) && !RESERVED.has(basename(entry)))
     : []
   if (previews && isDir(previews)) {
-    for (const n of listDir(previews)) if (n !== '.keep') entries.push({ entry: join(previews, n), root: previews })
+    // 아직 쓰는 승인 카드의 미리보기는 기한이 지나도 남긴다. 승인 파일을 읽지 못하면 미리보기 폴더를 보지 않는다
+    let inUse: Set<string> | null = null
+    try {
+      inUse = previewNamesInUse(previews, readApprovals(repo).entries)
+    } catch (e) {
+      err(`미리보기는 남긴다: 승인 파일을 읽지 못했다 (${(e as Error).message.replace(/\s+/g, ' ')})`)
+    }
+    if (inUse) for (const n of listDir(previews)) if (n !== '.keep' && !inUse.has(n)) entries.push({ entry: join(previews, n), root: previews })
   }
   const keep = new Map<string, Set<string>>()
   for (const root of [orch, previews]) if (root) keep.set(root, keepNames(root))
