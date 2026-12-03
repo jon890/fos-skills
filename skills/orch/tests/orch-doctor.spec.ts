@@ -15,6 +15,7 @@ import { copyRepo, git as templateGit, GIT_ISOLATION, templateRepo } from '../..
 import type { Repo } from '../../../modules/testkit/git.ts'
 import { tempDir } from '../../../modules/testkit/temp.ts'
 import { cleanupDoctorTemp } from './fixtures/doctor-temp-cleanup.ts'
+import { FAKE_CODEX_HOOKS_BODY } from './fixtures/fake-codex-hooks.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/doctor/orch-doctor.ts', import.meta.url))
 const FUNCTION_RUNNER = fileURLToPath(new URL('./fixtures/orch-doctor-run.ts', import.meta.url))
@@ -627,6 +628,31 @@ describe('질문 판정', () => {
     const fixed = doctor(['--skip-version', '--skill-dir', skill], { env: base })
     assert.equal(fixed.code, 0, fixed.stdout + fixed.stderr)
     assert.doesNotMatch(fixed.stdout, /CODEX-HOOK-TRUST-ARG-MISSING/)
+  })
+
+  // 신뢰 유지 판정은 codex-hook-trust.spec.ts 가 본다. 여기서는 doctor 가 Codex 홈마다 부르고, --dry-run 이면 기록하지 않으며, 종료 코드를 바꾸지 않는지 본다
+  test('Codex 홈의 신뢰 대기 hook 을 신뢰로 기록하고 --dry-run 이면 보기만 한다', () => {
+    const orca = join(tmp, 'orca-hooks')
+    const home = join(orca, 'codex-accounts', 'a', 'home')
+    const config = join(home, 'config.toml')
+    write(config, '[plugins."p@m"]\nenabled = true\n')
+    const hooks = join(tmp, 'fake-hooks.json')
+    const key = 'p@m:hooks/hooks.json:stop:0:0'
+    write(hooks, JSON.stringify([{ key, source: 'plugin', pluginId: 'p@m', command: 'p', enabled: true, trustStatus: 'modified', currentHash: 'sha256:c/sha256:abcdef0123456789' }]))
+    const base = {
+      FAKE_AGE: '599', CODEX_BIN: linkBin(tmp, 'codex', FAKE_CODEX_HOOKS_BODY), FAKE_CODEX_HOOKS: hooks,
+      ORCA_USER_DATA_PATH: orca, ORCH_CODEX_LATEST_URL: `file://${join(tmp, 'no-latest.json')}`,
+    }
+    const dry = doctor(['--skip-version', '--skill-dir', skill, '--dry-run'], { env: base })
+    assert.equal(dry.code, 0, dry.stdout + dry.stderr)
+    assert.ok(dry.stdout.includes(`HOOK-WOULD-TRUST ${home} ${key} abcdef012345`), dry.stdout)
+    assert.doesNotMatch(readFileSync(config, 'utf8'), /hooks\.state/)
+    const done = doctor(['--skip-version', '--skill-dir', skill], { env: base })
+    assert.equal(done.code, 0, done.stdout + done.stderr)
+    assert.ok(done.stdout.includes(`HOOK-TRUSTED ${home} ${key} abcdef012345`), done.stdout)
+    assert.match(readFileSync(config, 'utf8'), /trusted_content_hash = "sha256:abcdef0123456789"/)
+    // 다 맞춘 뒤에는 줄을 내지 않는다
+    assert.doesNotMatch(doctor(['--skip-version', '--skill-dir', skill], { env: base }).stdout, /HOOK-/)
   })
 
   test('질문 조회가 실패하면 SKIP-QUESTIONS 이고 종료 코드 0 이다', () => {
