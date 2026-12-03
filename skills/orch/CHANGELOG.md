@@ -1,5 +1,13 @@
 # CHANGELOG: orch
 
+## 0.32.0 (2026-12-03)
+
+- PR 전 검증 지시서의 `검증 대상:` 줄로 launch 가 워크트리를 구현 커밋에 detached 로 두고, 정리가 끝난 검증 워크트리와 `verify/` 브랜치를 지운다.
+
+## 0.31.0 (2026-12-03)
+
+- `orch queue gate --wait` 가 `review_workflows` 로 짝지은 리뷰 워크플로의 PR 실행이 끝날 때까지 기다려, 다시 돈 리뷰를 옛 error 로 보고 바로 실패하지 않는다.
+
 ## 0.30.0 (2026-12-03)
 
 - `orch worker report` 를 더한다. worker 가 준비됨과 검증 요청을 question 으로 보내 코디네이터를 깨운다. Orca 가 진행 메모로만 남기면 `PASSIVE` 와 4 로 끝난다.
