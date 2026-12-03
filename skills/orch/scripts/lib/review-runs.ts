@@ -14,9 +14,12 @@ import { ghJson } from './gh.ts'
 export type WorkflowRun = { id?: number; status?: string; event?: string; head_sha?: string; display_title?: string }
 export type ActiveRun = { workflow: string; id: number | null; status: string }
 
-const ACTIVE = new Set(['queued', 'in_progress', 'waiting', 'requested', 'pending'])
-// 한 번에 읽는 최근 실행 수. 진행 중인 실행은 목록 앞에 있어 이 정도면 충분하다
-const PER_PAGE = 20
+const ACTIVE_STATUSES = ['queued', 'in_progress', 'waiting', 'requested', 'pending'] as const
+const ACTIVE = new Set<string>(ACTIVE_STATUSES)
+// 끝나지 않은 실행은 상태마다 따로 조회하고 페이지를 넘긴다. 뒤에 생긴 실행이 많아도 오래 도는 실행을 놓치지 않게 하려는 것이다(PR 742 리뷰).
+// 한 상태에서 MAX_PAGES 쪽을 넘으면 거기서 멈춘다. 끝나지 않은 실행이 그만큼 쌓인 일은 없었다
+const PER_PAGE = 100
+const MAX_PAGES = 5
 
 // 머리 주석의 「같은 PR 의 실행」 과 「끝나지 않은 실행」
 export function activeRunsOf(workflow: string, runs: readonly WorkflowRun[], head: string, title: string | null): ActiveRun[] {
@@ -30,10 +33,25 @@ export function activeReviewRuns(repo: string, target: { host: string; slug: str
   const runs: ActiveRun[] = []
   const errors: string[] = []
   for (const workflow of new Set(workflows)) {
-    const got = ghJson<{ workflow_runs?: WorkflowRun[] }>(['api', '--hostname', target.host,
-      `repos/${target.slug}/actions/workflows/${encodeURIComponent(workflow)}/runs?per_page=${PER_PAGE}`], { cwd: repo, cache: false })
-    if (!got.ok) errors.push(got.error)
-    else runs.push(...activeRunsOf(workflow, Array.isArray(got.data?.workflow_runs) ? got.data.workflow_runs : [], head, title))
+    for (const status of ACTIVE_STATUSES) {
+      for (let page = 1; page <= MAX_PAGES; page++) {
+        const got = ghJson<{ workflow_runs?: WorkflowRun[] }>(['api', '--hostname', target.host,
+          `repos/${target.slug}/actions/workflows/${encodeURIComponent(workflow)}/runs?status=${status}&per_page=${PER_PAGE}&page=${page}`], { cwd: repo, cache: false })
+        if (!got.ok) {
+          errors.push(got.error)
+          break
+        }
+        const rows = Array.isArray(got.data?.workflow_runs) ? got.data.workflow_runs : []
+        runs.push(...activeRunsOf(workflow, rows, head, title))
+        if (rows.length < PER_PAGE) break
+      }
+    }
   }
-  return { runs, errors }
+  const seen = new Set<string>()
+  return { runs: runs.filter((run) => {
+    const key = `${run.workflow}:${run.id ?? ''}:${run.status}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  }), errors: [...new Set(errors)] }
 }

@@ -485,7 +485,11 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
       assert.equal(r.code, 0, both(r))
       assert.match(r.stdout, /^REVIEW-WAIT 1 1분째 리뷰 워크플로를 기다린다\(claude-review\.yml 실행 5 queued\)$/m)
       assert.match(r.stdout, /^GATE-OK 1$/m)
-      assert.match(readFileSync(c.env.FAKE_LOG as string, 'utf8'), /repos\/owner\/repo\/actions\/workflows\/claude-review\.yml\/runs/)
+      const log = readFileSync(c.env.FAKE_LOG as string, 'utf8')
+      // 끝나지 않은 상태마다 따로 조회해 뒤에 생긴 실행이 많아도 놓치지 않는다
+      for (const status of ['queued', 'in_progress', 'waiting', 'requested', 'pending']) {
+        assert.match(log, new RegExp(`repos/owner/repo/actions/workflows/claude-review\\.yml/runs\\?status=${status}&per_page=100&page=1`))
+      }
     })
 
     test('댓글로 다시 돈 실행은 PR 제목으로 찾고, 한도 안에 끝나지 않으면 옛 error 대신 GATE-PENDING 이다', async (t) => {
