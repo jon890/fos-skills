@@ -310,7 +310,7 @@ REQ1, REQ2, REQ3, REQ6 을 맡는다. 운영 출력·종료·상태 계약은 �
 
 ### 실패·검증·인계
 
-문서 파일이 없으면 기존과 같이 읽기 오류가 드러나고, 참조 파일 누락은 기존 코드 1이다. 함수 호출은 외부 명령을 띄우지 않으므로 Orca 세션 안팎에서 같은 문서 판정을 얻는다. 환경 의존이 다시 생기는지는 `withRun`에 실패하는 실행 함수를 주입해 확인한다. 이 단언은 `lib/proc.ts`의 `run()`을 거치는 호출을 잡으며, 직접 `spawnSync` 같은 API를 부르는 경우까지 감시하지 않는다. 현재 문서 판정 함수는 파일만 읽고, 실제 전후 기동 수 측정도 함께 확인한다. 별도 트랜잭션·배포 순서·도메인 규칙 변경은 없다. [ADR-010](../../adr/010-orch-typescript.md)의 의존성 0 원칙과 기존 testkit 경계를 유지한다.
+문서 파일이 없으면 기존과 같이 읽기 오류가 드러나고, 참조 파일 누락은 기존 코드 1이다. 함수 호출은 외부 명령을 띄우지 않으므로 Orca 세션 안팎에서 같은 문서 판정을 얻는다. 환경 의존이 다시 생기는지는 `withRun`에 실패하는 실행 함수를 주입해 확인한다. 이 단언은 `lib/proc.ts`의 `run()`을 거치는 호출을 잡으며, 직접 `spawnSync` 같은 API를 부르는 경우까지 감시하지 않는다. 현재 문서 판정 함수는 파일만 읽고, 실제 전후 기동 수 측정도 함께 확인한다. 별도 트랜잭션, 배포 순서, 도메인 규칙 변경은 없다. [ADR-025](../../adr/025-script-runtime-typescript.md)의 의존성 0 원칙과 기존 testkit 경계를 유지한다.
 
 동시 수별 전체 실행은 같은 머신의 독점 실행 자리에서 순차로 재고 시작·끝 load average를 기록했다. 대상 파일의 전후 측정에서는 프로세스 기동 수가 126회에서 0회로 줄었다. 독립 설계·계획·코드·문서 검토는 Claude 리뷰를 받고 지적을 반영했으며 코디네이터의 최종 재확인을 기다린다. PR9는 launch-worker·orch-loop·wait-important·cleanup-sweep와 그 밖의 상위 파일에 남은 기동 비용을 맡는다. 현재 plan에는 Python 테스트가 없으므로 plan의 남은 비용은 현재 TypeScript 테스트에서 다시 확인한다.
 
@@ -352,7 +352,7 @@ REQ1·REQ3·REQ4와 스펙 DECISION4·DECISION16을 따른다. PR8 뒤 기준 �
 | 가짜 orca의 비동기 worker-start·worker-show 판정 | 기존 FAKE_STATE·FAKE_LOG 본문을 stateful-run으로 평가한다 | 지연·프로세스 생명주기와 명령 옵션의 실제 실행, CLI 대응표 |
 | wait-important의 worker·완료·이력 판정 | wait-important.spec.ts의 기존 replies·workers·tasks·history·lost-state와 단언을 유지한다 | check --wait·신호·시간 제한·hook·지워진 cwd와 CLI 대응표 |
 
-출력·종료·상태 계약, 도메인 규칙, 배포 순서는 바뀌지 않는다. 새 저장소나 캐시도 없다. 기존 testkit 의존 방향과 [ADR-010](../../adr/010-orch-typescript.md)의 외부 의존성 없는 구조를 유지하므로 ADR은 추가하지 않는다.
+출력, 종료, 상태 계약, 도메인 규칙, 배포 순서는 바뀌지 않는다. 새 저장소나 캐시도 없다. 기존 testkit 의존 방향과 [ADR-025](../../adr/025-script-runtime-typescript.md)의 외부 의존성 없는 구조를 유지하므로 ADR은 추가하지 않는다.
 
 ### 검증과 인계
 
@@ -384,7 +384,7 @@ finish-pr의 준비 이력은 testkit `copyRepo`로 재사용한다. 템플릿�
 
 ### 실패·원칙·검증
 
-예외는 기존 CLI와 같은 코드 1로 처리한다. stateful-run의 timeout·input·maxBuffer·비동기·상대 파일 접근 제약은 그대로이며 이 성질을 확인하는 명령은 실제 실행한다. 도메인 규칙·출력 계약·배포 순서는 바꾸지 않고 새 의존성·ADR도 없다. REQ1의 판정 범위와 [ADR-010](../../adr/010-orch-typescript.md)의 의존성 없는 구조를 유지한다.
+예외는 기존 CLI와 같은 코드 1로 처리한다. stateful-run의 timeout, input, maxBuffer, 비동기, 상대 파일 접근 제약은 그대로이며 이 성질을 확인하는 명령은 실제 실행한다. 도메인 규칙, 출력 계약, 배포 순서는 바꾸지 않고 새 의존성, ADR도 없다. REQ1의 판정 범위와 [ADR-025](../../adr/025-script-runtime-typescript.md)의 의존성 없는 구조를 유지한다.
 
 대상 파일과 proc·직접 실행/import 회귀를 실행기로 확인한다. 기준/구현 커밋을 같은 머신에서 번갈아 측정하고 preload 기동 수·시작/끝 load를 남긴다. 전체 동시 8 실행의 끝 줄과 파일 시간 합을 PR에 보존한다. 설계·계획·코드·문서 독립 검토는 지시서에 따라 PR 뒤 코디네이터의 Claude 리뷰를 기다린다. 자기 점검을 독립 검토 통과로 기록하지 않는다.
 

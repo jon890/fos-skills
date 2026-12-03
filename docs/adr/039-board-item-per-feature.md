@@ -1,4 +1,4 @@
-# ADR-039: 보드 항목은 기능 하나의 진행이고, 단계 PR 머지는 다음 단계 줄을 만든다
+# ADR-039: 기능 일의 보드 항목은 마지막 단계 PR 이 머지될 때까지 이어진다
 
 - **status**: `accepted`
 - **decision-type**: `domain-policy`

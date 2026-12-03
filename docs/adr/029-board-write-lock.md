@@ -1,4 +1,4 @@
-# ADR-029: 보드 쓰기는 `board.ts` 의 파일 잠금을 지나고, 통째 저장은 읽을 때의 줄 지문으로 거절한다
+# ADR-029: 동시에 도는 보드 쓰기가 서로의 변경을 지우지 않게 `board.ts` 한 곳에서 막는다
 
 - **status**: `accepted`
 - **decision-type**: `architecture`

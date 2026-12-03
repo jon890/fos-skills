@@ -81,7 +81,7 @@
 | DECISION13 | 링크 없는 ADR 번호 참조의 판정 | 위반(종료 코드 1). 후보 경로와 함께 낸다 | 사용자 2026-11-05 | CI 검사가 없어져 작성 단계가 마지막 검사다(권장안) |
 | DECISION14 | review-fix, docs-audit 의 검사 범위 | review-fix 는 저장소 전체를 검사하되 PR 이 바꾼 파일의 위반만 고치고, 나머지는 결과 보고에 "PR 밖 위반" 으로 적는다. docs-audit 는 감사 범위 전체를 리포트에 올린다 | 사용자 2026-11-05 | 이름 바뀐 ADR 을 가리키던 다른 문서의 깨진 링크를 놓치지 않으면서 리뷰 반영 PR 에 무관한 변경을 섞지 않는다(권장안) |
 | DECISION15 | fos-skills 자기 ADR 색인 | 생성을 켜고 두 표로 다시 만든다. fos-skills PR 에 넣는다 | 사용자 2026-11-05 | ai-analysis 이전 전에 생성 결과를 이 저장소에서 검증한다(권장안) |
-| DECISION9 | 검사기 언어 | TypeScript(Node 24, 내장 모듈만) | 작성자 | node-runtime 스펙 DECISION9 와 [ADR-010](../../adr/010-orch-typescript.md). 새 Python 을 만들면 node-runtime 이 다시 옮겨야 한다. ai-analysis CI 에 Node 24.22.1 이 있다 |
+| DECISION9 | 검사기 언어 | TypeScript(Node 24, 내장 모듈만) | 작성자 | node-runtime 스펙 DECISION9 와 [ADR-040](../../adr/040-orch-typescript-runtime.md). 새 Python 을 만들면 node-runtime 이 다시 옮겨야 한다. ai-analysis CI 에 Node 24.22.1 이 있다 |
 | DECISION10 | 접두 링크 글의 대체 관계 | 링크 글 안에 ADR 식별자가 있으면 대체 관계로 받는다(전체 일치가 아니라 포함) | 작성자 | `check-docs.py:58-66` 버그. 링크 대상 파일이 ADR 이면 접두와 상관없이 같은 관계다 |
 | DECISION11 | 앵커 슬러그 규칙 | GitHub 규칙: 소문자, 유니코드 글자, 숫자, 공백, `-`, `_` 만 남기고 공백을 `-` 로, 중복은 `-1` 을 붙인다. 코드 블록 안 제목은 뺀다 | 작성자 | 두 기존 구현이 같은 규칙을 다르게 쓴다. JS `\w` 는 한글을 잡지 않아 `\p{L}\p{N}` 을 쓴다(node-runtime DECISION11 근거) |
 | DECISION12 | 링크 없는 번호 참조의 예외 | 코드 블록, 코드 스팬, ADR 제목 줄(`## ADR-NNN:`), 계획서 폴더(`tasks/` 등 계획서 디렉터리) 안은 보지 않는다 | 작성자 | `check-docs.py` 의 현재 예외. 계획서는 구현 뒤 지워져 링크를 강제할 이유가 없다 |

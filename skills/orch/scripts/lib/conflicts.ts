@@ -25,7 +25,7 @@
 //   concludeConflict  기록한 뒤 pr-conflict 를 낸다. 이벤트를 내지 못한 오류는 stderr 에 한 줄 남기고 넘어간다
 //   SEND_TO_WORKER 환경 변수가 send-to-worker 의 경로를 바꾼다. 기본은 이 폴더의 부모 폴더의 send-to-worker.ts 다.
 //
-// 후속 지시서 이름: <지시서 폴더>/spec-conflict-<PR>.md(conflictSpecPath). PR 마다 하나이고 다시 알릴 때 덮어쓴다(ADR-015).
+// 후속 지시서 이름: <지시서 폴더>/spec-conflict-<PR>.md(conflictSpecPath). PR 마다 하나이고 다시 알릴 때 덮어쓴다(ADR-042).
 //   앞 base 의 지시서는 다음 base 에서 쓸모가 없다. `중간 과정: PR #<PR>` 줄을 담아 launch-worker 가 보드에 새 항목을 만들지 않는다.
 //   그 PR 의 마무리(finish-pr.ts)가 머지 뒤 conflictSpecFiles 로 찾아 지운다. 옛 이름 spec-conflict-<PR>-<base SHA 앞 8자리>.md 도 그 목록에 든다.
 

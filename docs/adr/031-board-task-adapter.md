@@ -1,4 +1,4 @@
-# ADR-031: 업무 도구 어댑터는 orch 가 갖고, 보드는 업무 번호와 주소만 저장한다
+# ADR-031: 업무 도구 어댑터는 보드가 아니라 orch 가 갖는다
 
 - **status**: `accepted`
 - **decision-type**: `architecture`

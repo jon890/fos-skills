@@ -20,7 +20,7 @@
 //     직접 띄운 --foreground 는 run-current 로 읽는다. 묶이지 않았으면 null 이고,
 //     읽지 못하면 적지 않는다. 묶이지 않은 루프는 여러 Run 을 조회할 수 있어 합류를 받는다.
 //
-// Run(ADR-012): 루프는 lib/loop.ts 의 「Run 등록」 이 정한 Run 들을 맡는다. 앞이 주 Run 이다.
+// Run(ADR-012 가 들였고 지금 Run 규칙은 ADR-035): 루프는 lib/loop.ts 의 「Run 등록」 이 정한 Run 들을 맡는다. 앞이 주 Run 이다.
 //     부모는 틱마다 등록을 읽어 loop.json 의 runs(목록)와 run(주 Run)에 적는다. 등록된 Run 이 있던 루프는 마지막 Run 이 빠지면
 //     다음 틱 전에 LOOP-EMPTY 줄을 내고 0 으로 끝난다. 처음부터 등록이 없던 루프(Run 없이 띄웠다)는 --stop 까지 돈다.
 //     --foreground 는 시작할 때 다른 Run 의 등록 가운데 registered_at 이 앞 loop.json 의 alive_at(앞 루프가 마지막으로 살아 있던 때)
@@ -244,7 +244,7 @@ function running(repo: string): { pid: number; run: string } | null {
   return holder === null ? null : { pid: holder, run: runOf(readLoop(repo), holder) }
 }
 
-// 옛 루프는 loop.json 에 runs 가 없다. Run 등록을 모른다(ADR-012)
+// 옛 루프는 loop.json 에 runs 가 없다. Run 등록을 들인 ADR-012 전의 번들이다
 function legacyLoop(state: LoopState | null, pid?: number): boolean {
   return state !== null && !Array.isArray(state.runs) && (pid === undefined || Number(state.pid) === pid)
 }

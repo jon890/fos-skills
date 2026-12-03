@@ -1,4 +1,4 @@
-# ADR-033: 보드 항목은 worker 줄 목록을 갖고, 후속 PR 의 사건 단계는 그 줄이 갖는다
+# ADR-033: 보드 항목 하나가 여러 worker 와 PR 을 worker 줄 목록으로 담는다
 
 - **status**: `accepted`
 - **decision-type**: `architecture`

@@ -6,7 +6,7 @@
 - **현재 규칙의 원본**: [저장소 실행 규칙](../code-architecture.md#저장소-실행-규칙)의 「의존」 행, 루트 `package.json`, `package-lock.json`, `scripts/runtime-policy.ts`
 - **결정**: 저장소 루트(플러그인 루트)에 `package.json` 과 `package-lock.json` 을 두고 npm 의존을 정확한 버전으로 적는다. `node_modules` 는 커밋하지 않고 빌드 단계도 두지 않는다. 사용자 머신의 설치는 Claude Code 가 플러그인을 캐시에 복사할 때 하는 의존 설치에 맡긴다. 의존은 허용 목록의 orch 파일에서만 import 하고, 그 밖의 스킬과 도구는 지금처럼 Node 내장 모듈만 쓴다. 첫 의존은 설정 값 검사의 zod 다. 사용자 결정 2026-11-12.
 - **맥락**: `orch config set` 이 설정 키 60여 개의 값을 검사해야 했고([orch-config-cli 설계](../features/orch-config-cli/design.md)), 사용자는 검사를 zod 로 선언하기를 원했다.
-  [ADR-010](010-orch-typescript.md) 과 [ADR-025](025-script-runtime-typescript.md) 는 플러그인이 저장소를 그대로 복사해 설치되어 `npm install` 단계가 없다고 보고 npm 의존을 두지 않았다.
+  [ADR-010](superseded/010-orch-typescript.md) 과 [ADR-025](025-script-runtime-typescript.md) 는 플러그인이 저장소를 그대로 복사해 설치되어 `npm install` 단계가 없다고 보고 npm 의존을 두지 않았다.
   2026-11-12 공식 문서(plugins/loading 「Node.js package dependencies」)는 Claude Code 가 플러그인을 캐시에 복사할 때 루트의 `package.json` 과 lock(`package-lock.json`, `npm-shrinkwrap.json`, `bun.lock`)으로 의존을 설치한다고 적는다. 설치는 `--ignore-scripts`, 60초 제한이고 끌 수 없다. `pnpm-lock.yaml` 은 건너뛴다.
   같은 날 임시 `CLAUDE_CONFIG_DIR` 에 그런 플러그인을 설치해 캐시에 `node_modules/zod` 가 생기는 것을 확인했다.
   팀 저장소는 스킬 폴더만 복사해 가므로, 그런 스킬이 의존을 쓰면 사본에서 깨진다.

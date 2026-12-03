@@ -1,4 +1,4 @@
-# ADR-020: 상주 루프가 뒤처진 PR 의 최신화를 머지 차례 전에 PR 마다 걸고, 머지는 머지 큐가 하나씩 한다
+# ADR-020: 상주 루프가 뒤처진 PR 의 최신화를 머지 차례 전에 PR 마다 미리 건다
 
 - **status**: `accepted`
 - **결정**: `pipeline.refresh_slots` 가 1 이상인 저장소에서 상주 루프가 틱마다 base 에 뒤처진 내 PR 을 찾아, 머지 큐가 차례에 할 `update-branch` 를 미리 PR 마다 따로 건다.

@@ -433,7 +433,7 @@ function scanAllRuns(knownWorkers?: Record<string, unknown>[], onFailure: (reaso
 }
 
 // 그 Run 의 Task 가 쓴 지시서의 실경로 집합. 상태와 상관없이 그 Run 의 모든 Task 를 본다. 조회가 실패하면 null 이다.
-// handoff-cleanup --run 이 그 Run 의 지시서만 옮기는 데 쓴다(ADR-012).
+// handoff-cleanup --run 이 그 Run 의 지시서만 옮기는 데 쓴다(ADR-012 가 들였고 지금 Run 규칙은 ADR-035).
 export function runSpecPaths(run: string, onFailure: (reason: string) => void = () => {}): Set<string> | null {
   const tasks = readAll(['orchestration', 'task-list', '--run', run], 'tasks', onFailure)
   if (tasks === null) return null

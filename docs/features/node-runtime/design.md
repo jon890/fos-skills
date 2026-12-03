@@ -213,7 +213,7 @@ CI 는 `Tests` job 하나가 테스트 실행기 `scripts/run-tests.ts` 를 옵�
 
 | PR | 영역 | 메모 |
 | --- | --- | --- |
-| 1 | 저장소 기반 | [ADR-010](../../adr/010-orch-typescript.md), [ADR-011](../../adr/011-node-24-minimum.md) 의 적용 범위를 저장소 전체로 넓히는 결정이다. `legacy-entrypoints.spec.ts` 를 지우고 `orch-legacy` 영역을 둔다 |
+| 1 | 저장소 기반 | [ADR-040](../../adr/040-orch-typescript-runtime.md), [ADR-011](../../adr/011-node-24-minimum.md) 의 적용 범위를 저장소 전체로 넓히는 결정이다. `legacy-entrypoints.spec.ts` 를 지우고 `orch-legacy` 영역을 둔다 |
 | 2 | `scripts/`, `githooks/` | `plugin-version.yml` 의 setup-node 24. `export-to-team.sh` 의 Python heredoc 과 `skill_paths.py` 를 함께 옮긴다. `bump-plugin-version.py` 는 main push 에서만 돌아 PR CI 로 실제 동작을 보지 못하므로 명령 경계 테스트를 임시 저장소로 넉넉히 둔다. `test-plugin-install.sh` 는 `claude` CLI 가 필요하다. `kit` 원본을 여기서 만든다 |
 | 3 | 작은 스킬 묶음 | orch 의 두 `.py` 는 들지 않는다(`orch-legacy`). `skills/browser/tests/test_skill_doc.py` 의 `browser_driver.py` 경로 확인을 옮긴다 |
 | 4 | `review-fix` | `fold_fixup.sh` 는 git 상태를 바꾸는 명령이라 임시 저장소 테스트만 쓴다 |
@@ -230,7 +230,7 @@ CI 는 `Tests` job 하나가 테스트 실행기 `scripts/run-tests.ts` 를 옵�
 | ID | 결정 | 답 | 누가 | 근거 |
 | --- | --- | --- | --- | --- |
 | DECISION1 | 스킬과 도구의 import 범위 | 자기 폴더와 Node 내장 모듈만 | 작성자 | 팀 저장소 배치와 플러그인 캐시가 폴더 밖을 갖지 않는다. 지금 Python 과 같은 경계다 |
-| DECISION2 | 공통 꼴 helper 의 자리 | 원본은 `modules/kit/`, 스킬과 도구는 복사본을 두고 테스트가 같은지 본다 | 사용자 2026-11-05 | 공용 코드는 `modules/` 한 곳에 둔다(실행용 `modules/kit`, 테스트용 `modules/testkit`). 처음 설계의 `scripts/kit/` 을 testkit 인터뷰에서 사용자가 바꿨고, 복사본과 대조 테스트는 그대로 두었다. 기각: `package.json` workspaces 패키지([ADR-010](../../adr/010-orch-typescript.md) 이 `package.json` 과 npm 의존을 두지 않기로 했다), `tools/kit` 을 import 한다(팀의 nhn-dev 플러그인 안 스킬에서 경로가 깨진다), 영역마다 따로 쓴다(같은 꼴이 여러 벌로 갈라진다. [ADR-010](../../adr/010-orch-typescript.md) 이 고친 문제다), 내보내기가 복사본을 만든다(이 저장소 안 설치본이 원본을 import 해 두 경로가 생긴다) |
+| DECISION2 | 공통 꼴 helper 의 자리 | 원본은 `modules/kit/`, 스킬과 도구는 복사본을 두고 테스트가 같은지 본다 | 사용자 2026-11-05 | 공용 코드는 `modules/` 한 곳에 둔다(실행용 `modules/kit`, 테스트용 `modules/testkit`). 처음 설계의 `scripts/kit/` 을 testkit 인터뷰에서 사용자가 바꿨고, 복사본과 대조 테스트는 그대로 두었다. 기각: `package.json` workspaces 패키지(당시 [ADR-010](../../adr/superseded/010-orch-typescript.md) 이 `package.json` 과 npm 의존을 두지 않기로 했다), `tools/kit` 을 import 한다(팀의 nhn-dev 플러그인 안 스킬에서 경로가 깨진다), 영역마다 따로 쓴다(같은 꼴이 여러 벌로 갈라진다. [ADR-010](../../adr/superseded/010-orch-typescript.md) 이 고친 문제다), 내보내기가 복사본을 만든다(이 저장소 안 설치본이 원본을 import 해 두 경로가 생긴다) |
 | DECISION3 | 테스트 helper | fos-test-speed 의 testkit(`modules/testkit/`). 이 저장소 테스트만 쓰고 팀에 싣지 않는다. 내보내는 스킬의 테스트는 Node 내장 모듈만 쓴다 | 사용자 2026-11-05 | 스펙 DECISION5. 팀 CI 가 팀 저장소 안에서 돈다. 처음 설계의 「내보내는 영역은 복사본」 을 testkit 인터뷰에서 사용자가 바꿨다 |
 | DECISION4 | 문서의 호출 꼴 | `node "$SKILL_DIR/scripts/<이름>.ts"` | 작성자 | 실행 권한이 빠진 복사에서도 돈다. Node 24 는 경고를 내지 않는다 |
 | DECISION5 | 명령 파일 이름 | 옛 이름에서 확장자만 바꾼다 | 작성자 | 문서와 다른 저장소의 고칠 곳이 확장자 하나다 |
