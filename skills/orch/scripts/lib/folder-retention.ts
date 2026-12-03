@@ -134,9 +134,10 @@ export const PREVIEW_GRACE_MS = 30 * 60_000
 
 // 카드가 가리키는 미리보기 파일의 previews/ 바로 아래 이름. previews 밖이면 null 이다. dir 은 previews 의 실경로다.
 // nested 는 그 이름이 폴더이고 파일이 그 안(어느 깊이든)에 있는지다
-function topName(root: string, entry: Approval): { name: string; nested: boolean } | null {
+// follow 면 미리보기 파일 자체의 심볼릭 링크도 풀어 실제 대상의 이름을 낸다
+function topName(root: string, entry: Approval, follow = false): { name: string; nested: boolean } | null {
   if (!entry.preview) return null
-  const file = join(realPath(dirname(entry.preview.path)), basename(entry.preview.path))
+  const file = follow ? realPath(entry.preview.path) : join(realPath(dirname(entry.preview.path)), basename(entry.preview.path))
   if (!file.startsWith(root + sep)) return null
   const parts = file.slice(root.length + 1).split(sep)
   return { name: parts[0], nested: parts.length > 1 }
@@ -155,8 +156,9 @@ export function previewNamesHeld(dir: string, entries: readonly Approval[], host
   const root = realPath(dir)
   const names = new Set<string>()
   for (const entry of entries) {
-    const top = topName(root, entry)
-    if (top && holds(entry, host)) names.add(top.name)
+    if (!holds(entry, host)) continue
+    // 링크 파일이 든 이름과 링크가 가리키는 파일이 든 이름을 모두 남긴다
+    for (const top of [topName(root, entry), topName(root, entry, true)]) if (top) names.add(top.name)
   }
   return names
 }

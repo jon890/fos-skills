@@ -567,6 +567,9 @@ describe('상태 파일 보존 기한', () => {
     const pressed = file('previews/item-pressed/body.md', '본문', 0)
     const nested = file('previews/item-nested/body.md', '본문', 0)
     const nestedOpen = file('previews/item-nested/v2/body.md', '본문', 0)
+    const linked = file('previews/item-linked/body.md', '본문', 0)
+    const link = join(dirname(dirname(linked)), 'current.md')
+    symlinkSync(linked, link)
     const loose = file('previews/top.html', '<p>', 0)
     const report = file('previews/report/index.html', '<p>', 9)
     const outside = join(fx.tmp, 'session', 'body.md')
@@ -583,6 +586,8 @@ describe('상태 파일 보존 기한', () => {
       card(8, 'item-outside', 'used', outside, 120),
       card(9, 'item-nested', 'replaced', nested, 120),
       card(10, 'item-nested', 'open', nestedOpen, null),
+      card(11, 'item-linked', 'used', linked, 120),
+      card(12, 'item-current', 'open', link, null),
     ]
     file('state/approvals.json', JSON.stringify({ seq: entries.length, entries }), 0)
     const preview = runSweep(['--trash', trash])
@@ -591,7 +596,7 @@ describe('상태 파일 보존 기한', () => {
     const out = runSweep(['--apply', '--trash', trash])
     gone(used, out)
     gone(cancelled, out)
-    for (const target of [redone, fresh, pressed, nested, nestedOpen, loose, report, outside]) exists(target, out)
+    for (const target of [redone, fresh, pressed, nested, nestedOpen, linked, link, loose, report, outside]) exists(target, out)
     assert.ok(existsSync(join(trash, 'previews/item-used/body.md')))
   })
 
