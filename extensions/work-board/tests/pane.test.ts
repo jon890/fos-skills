@@ -1,5 +1,5 @@
 import { test, expect } from 'claude-code/testing'
-import { START_PROMPT, DECIDE_PROMPT } from '../hooks/register.js'
+import { START_PROMPT, DECIDE_PROMPT, NIGHT_PROMPT } from '../hooks/register.js'
 
 const BOARD = JSON.stringify({ updatedAt: '2026-10-22T10:00:00+09:00', items: [
   { id: 'a', title: '단계 항목', status: 'doing', owner: 'worker', pr: '#9', worktree: 'wt-a',
@@ -269,13 +269,14 @@ test('업무 주소가 있으면 제목의 업무 번호에, 저장소 주소를
   await ui.unmount()
 })
 
-test('새로 읽기 버튼은 없고 오늘 시작, 정할 것 묻기 버튼을 보인다', async ($, on) => {
+test('새로 읽기 버튼은 없고 오늘 시작, 정할 것 묻기, 오늘 마무리 버튼을 보인다', async ($, on) => {
   await start($, on)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Button', text: /새로 읽기|읽는 중/ })).toBeFalsy()
   expect(await ui.find({ type: 'Button', text: /오늘 시작/ })).toBeTruthy()
   expect(await ui.find({ type: 'Button', text: /정할 것 묻기/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', text: /오늘 마무리/ })).toBeTruthy()
   expect(await ui.find({ type: 'Button', text: /눌러서 펼치기/ })).toBeFalsy()
   expect(await ui.find({ type: 'Button', key: 'toggle-done' })).toBeFalsy()
   await ui.unmount()
@@ -307,6 +308,7 @@ test('명령은 /board 만 등록한다', async ($, on) => {
 for (const [key, hotkey, prompt] of [
   ['start-today', 's', START_PROMPT],
   ['ask-decisions', 'q', DECIDE_PROMPT],
+  ['wrap-up-night', 'n', NIGHT_PROMPT],
 ] as const) {
   test(key + ' 버튼은 보내지 않고 입력란에 요청문을 채운다', async ($, on) => {
     const filled = []
@@ -462,7 +464,7 @@ for (const [name, boardAt, liveAt] of [
     expect(shortcuts.props.borderStyle).toBe('round')
     expect(await ui.find({ type: 'Text', text: /^단축키$/ })).toBeTruthy()
     const buttons = (shortcuts.children as Drawn[])[1].children as Drawn[]
-    expect(buttons.map((button) => button.props.hotkey)).toEqual(['s', 'q', 'a'])
+    expect(buttons.map((button) => button.props.hotkey)).toEqual(['s', 'q', 'n', 'a'])
     await ui.unmount()
   })
 }
