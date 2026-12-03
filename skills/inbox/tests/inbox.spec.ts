@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 import { ADAPTERS } from '../scripts/adapters/index.ts'
 import { type Deps, main } from '../scripts/inbox.ts'
 import type { Adapter, AdapterFactory, FetchRequest, FetchResult, InboxItem, RunResult } from '../scripts/lib/model.ts'
-import { DEFAULT_SIGNATURE, Store } from '../scripts/lib/store.ts'
+import { configPath, DEFAULT_SIGNATURE, readConfig, Store } from '../scripts/lib/store.ts'
 
 const NOW = new Date('2026-11-02T06:00:00.000Z')
 
@@ -553,7 +553,8 @@ describe('맥락과 답변', () => {
     const body = join(dir, 'body.md')
     writeFileSync(body, '확인했습니다.\n')
     assert.equal(call('reply', 'fake:task:1', '--body-file', body), 3)
-    assert.equal(out, `@김철수 확인했습니다.\n\n${DEFAULT_SIGNATURE}\n`)
+    // 업무 댓글에는 기본으로 표기를 붙이지 않는다
+    assert.equal(out, '@김철수 확인했습니다.\n')
     assert.equal(state.replies.length, 0)
     assert.equal(call('reply', 'fake:task:1', '--body-file', body, '--yes'), 0)
     assert.equal(state.replies.length, 1)
@@ -575,14 +576,23 @@ describe('맥락과 답변', () => {
     assert.equal(board(root).newCount, 1)
   })
 
-  test('signature 가 빈 문자열이면 붙이지 않는다 (R10)', () => {
-    writeConfig({ signature: '' })
+  test('signature 는 출처별로 붙고 문자열 하나는 메신저 값이다 (R10)', () => {
+    writeConfig({})
     state.items = [item('1', ['p1'])]
     board(repo('a', null))
     const body = join(dir, 'body.md')
     writeFileSync(body, '네')
+    writeConfig({ signature: { task: '업무 표기', messenger: '' } })
+    assert.equal(call('reply', 'fake:task:1', '--body-file', body), 3)
+    assert.equal(out, '@김철수 네\n\n업무 표기\n')
+    // 문자열 하나는 메신저 값이라 업무 댓글에는 붙지 않는다
+    writeConfig({ signature: '전역 표기' })
+    board(repo('a', null))
     assert.equal(call('reply', 'fake:task:1', '--body-file', body), 3)
     assert.equal(out, '@김철수 네\n')
+    assert.equal(readConfig(configPath())?.signatures.messenger, '전역 표기')
+    writeConfig({})
+    assert.equal(readConfig(configPath())?.signatures.messenger, DEFAULT_SIGNATURE)
   })
 
   test('없는 id 와 모르는 adapter 는 거절한다', () => {

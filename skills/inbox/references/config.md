@@ -13,7 +13,7 @@
   ],
   "messengerIntervalMinutes": 1,
   "days": 7,
-  "signature": "🤖 이 메시지는 AI가 작성했고, 작성자가 검토했습니다.",
+  "signature": { "task": "", "messenger": "🤖 이 메시지는 AI가 작성했고, 작성자가 검토했습니다." },
   "reactionEmoji": "+1",
   "defaultBoard": "/Users/me/work/main-repo"
 }
@@ -25,7 +25,7 @@
 | `messengerIntervalMinutes` | 1 | 메신저에서 다시 받는 주기 |
 | `taskIntervalMinutes` | 지난 업무 커서가 있으면 1, 없으면 5 | 업무 피드를 다시 받는 주기. 이 키가 없으면 기존 `intervalMinutes` 값을 쓴다 |
 | `days` | 7 | 이보다 오래된 알림은 보이지 않는다. 두레이 피드는 최근 2주만 준다 |
-| `signature` | AI 작성 표기 | 답변 끝에 붙인다. 빈 문자열이면 붙이지 않는다 |
+| `signature` | 업무 댓글은 빈 문자열, 메신저는 AI 작성 표기 | 답변 끝에 붙인다. `task`(업무 댓글)와 `messenger` 를 따로 정한다. 문자열 하나로 쓰면 메신저 값으로 읽는다. 빈 문자열이면 붙이지 않는다 |
 | `reactionEmoji` | `+1` (👍) | 업무 댓글과 메신저 멘션에 달 기본 이모지 이름. `react --emoji <이름>` 을 주면 그 값을 쓴다 |
 | `defaultBoard` | 없음 | 어느 저장소 필터에도 들지 않은 「미분류」 알림을 목록으로 보일 저장소의 주 checkout 경로. 없으면 미분류도 모든 보드에 목록으로 보인다 |
 

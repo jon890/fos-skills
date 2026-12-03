@@ -22,6 +22,8 @@ import { SWEEP_RETENTION_DAYS } from '../../core/config.ts'
 import { CLEANUP_KEYS, ConfigError, loadConfig, section } from '../../lib/config.ts'
 import { loadFollowups } from '../../lib/followups.ts'
 import { realPath } from '../../lib/fs.ts'
+import { startFailure } from '../../lib/worker-state.ts'
+import type { WorkerRow } from '../../lib/ownership.ts'
 
 // 지시서와 PR 본문 파일을 지운다. live 는 살아 있는 dispatch 의 지시서 실경로 집합이고 null 이면 둘 다 남긴다.
 // root 는 지시서 폴더 실경로의 부모다. 지시서와 PR 본문은 그 아래에 있어 lib/spec.ts 의 「orch 루트 밖」 에 걸리지 않는다.
@@ -50,6 +52,15 @@ export function specsKept(s: Sweep, pr: Pr | null): boolean {
   const pending = followupPending(repo, pr)
   if (pending) log(`  지시서 남김: ${pending}`)
   return pending !== null
+}
+
+// 커밋 없이 끝난 워크트리(PR 없음)의 가장 최근 dispatch 가 띄우기에 실패했으면 지시서를 남긴다. 남기면 true 다.
+// 같은 지시서로 다시 띄우게 하려는 것이다. 워크트리가 없어진 뒤에는 「워크트리 없는 지시서」 의 기한(cleanup.specs_days)을 따른다
+export function startFailedKept(s: Sweep, rows: WorkerRow[]): boolean {
+  if (!s.specsDir) return false
+  const failed = startFailure(rows)
+  if (failed) s.log(`  지시서 남김: dispatch ${failed.dispatch} 가 띄우기에 실패했다(${failed.detail}). 커밋이 없어 워크트리는 치우고, 다시 띄울 때 같은 지시서를 쓴다`)
+  return failed !== null
 }
 
 function followupPending(repo: string, pr: Pr): string | null {

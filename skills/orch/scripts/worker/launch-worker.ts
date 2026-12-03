@@ -37,6 +37,9 @@
 //     0-0. 등급의 차례로 모델을 고르고 세대를 정한다. 사용 한도가 소진됐으면 같은 등급의 짝으로 바꾼다. 고정 선택은 기존 한도 표를 따른다.
 //        모든 후보가 소진됐으면 워크트리와 Task 를 만들기 전에 초기화 시각을 안내하고 멈춘다. 자료가 없으면 USAGE-UNKNOWN 을 내고 이용을 허용한다.
 //        직접 고른 모델(후보 밖:)에도 한도 검사를 한다. 세대 고정 규칙은 원래 모델에만 적용한다.
+//        codex 후보는 그 계정 홈에서 `codex app-server` 의 hooks/list 로 신뢰를 기다리는 hook(untrusted, modified)이 있는지 본다(lib/codex-hook-trust.ts).
+//        있으면 codex 가 「Hooks need review」 에서 멈추므로 codex 후보를 빼고 같은 등급의 다음 후보로 바꾸며, 경고 한 줄에 사람이 신뢰를 고를 방법을 적는다.
+//        기록에는 candidateOverride 의 이유로 남긴다. 다른 후보가 없으면 1 로 멈춘다. 상태를 읽지 못하면 codex 를 그대로 띄운다.
 //     0-1. 최종 모델과 effort 를 검사한다. relaunch-worker 는 abandon 전에 launch-worker --preflight 를 불러 같은 검사를 한다.
 //     0-2. --agent claude 면 지금 선택된 Orca 의 Claude 프로필에 plugins 링크와 settings.json 이 있는지 본다(lib/claude-profile.ts).
 //        선택된 프로필에 빠진 것이 있으면 link-claude-profile.ts 로 맞추는 명령을 내고 1 로 멈춘다.
@@ -154,7 +157,7 @@
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -194,6 +197,7 @@ import { parseModelTurn, takeModelTurn, type ModelTurn } from '../lib/model-turn
 import { limitRowOf, readSelectionTable } from '../lib/limit-table.ts'
 import { launchLimits } from '../lib/launch-limits.ts'
 import { chooseWithinLimits, refusalLines } from '../core/model-limits.ts'
+import { pendingSummary, readHookTrust, type HookTrust } from '../lib/codex-hook-trust.ts'
 import type { Candidate } from '../lib/spec.ts'
 import { reservedLine, reserveRequestsOf, withReservedBlock } from '../lib/spec-reserve.ts'
 import type { Reserved } from '../lib/spec-reserve.ts'
@@ -596,8 +600,29 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
       yield prepare({ ...row, effort: row.effort ?? requested.effort })
     }
   }
+  // Codex 는 신뢰를 기다리는 hook 이 있으면 시작 화면에서 멈춘다. 그 계정이면 codex 후보를 빼고 같은 등급의 다른 제공자로 띄운다
+  let hookTrust: HookTrust | null = null
+  const hooksPending = (candidate: Candidate): boolean => {
+    if (remote || candidate.agent !== 'codex') return false
+    hookTrust ??= readHookTrust(codexHome('codex')!, repo)
+    return hookTrust.pending.length > 0
+  }
+  let start = initial
+  let rest: () => Iterable<Prepared> = function* () { for (const c of alternatives()) if (!hooksPending(c)) yield c }
+  let hookReason: string | null = null
+  if (hooksPending(initial)) {
+    const others = [...rest()]
+    const home = codexHome('codex')?.home ?? '~/.codex'
+    const pendingText = pendingSummary(hookTrust!.pending)
+    const advice = `사람이 CODEX_HOME="${home}" codex 를 한 번 열어 「Hooks need review」 에서 hook 을 검토하고 신뢰를 고르면 다시 codex 로 띄운다`
+    if (others.length === 0) return reject(`Codex 계정 홈의 hook 이 신뢰를 기다려(${pendingText}) codex 가 시작 화면에서 멈춘다. 같은 등급에 다른 제공자가 없다. ${advice}`, 1)
+    ;[start] = others
+    rest = () => others.slice(1)
+    hookReason = `Codex hook 신뢰 대기: ${pendingText}`
+    warnings.push(`Codex 계정 홈의 hook 이 신뢰를 기다려(${pendingText}) 같은 등급 ${start.agent} ${start.model ?? ''} 로 바꿨다. ${advice}`.replace(/ {2,}/g, ' '))
+  }
   const unknown = new Set<string>()
-  const choice = chooseWithinLimits(initial, alternatives, ({ agent, model }) => {
+  const choice = chooseWithinLimits(start, rest, ({ agent, model }) => {
     if ((agent !== 'codex' && agent !== 'claude') || !model) return { windows: [] }
     const evidence = usage.read(agent, model)
     if (evidence.unknown && !unknown.has(agent)) {
@@ -616,9 +641,9 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
   if (ordered && ordered[0].agent !== requested.agent && agent !== requested.agent) {
     warnings.push(`교대 차례에 따라 요청한 제공자 ${requested.agent} 대신 ${agent} 로 띄운다`)
   }
-  if (reason) {
+  if (reason || hookReason) {
     result.limitOverride = {
-      row: selection.row, agent, model, effort, reason, from: {
+      row: selection.row, agent, model, effort, reason: reason ?? hookReason!, from: {
         ...requested, ...(selection.outsideReason ? { outsideReason: selection.outsideReason } : {}),
       },
     }
@@ -930,6 +955,31 @@ async function reserveNumbers(a: Args, repo: string, execute: typeof runAsync): 
   return null
 }
 
+// 지시서 파일이 없을 때의 거부 문구. 정리(cleanup-sweep)가 끝난 Task 의 지시서를 휴지통(~/.Trash/orch-cleanup-<날짜>)으로 옮겼을 수 있어,
+// 같은 이름의 파일을 찾아 경로를 알린다. 첫 지시 줄 오류(`허락:` 줄 없음)로 보이지 않게 먼저 거부한다
+export function missingSpecMessage(spec: string, trashRoot = process.env.ORCH_TRASH_ROOT || join(homedir(), '.Trash')): string {
+  const name = basename(spec)
+  const found: { path: string; mtime: number }[] = []
+  let days: string[] = []
+  try { days = readdirSync(trashRoot).filter((dir) => dir.startsWith('orch-cleanup-')) } catch { /* 휴지통을 읽지 못하면 경로만 안내한다 */ }
+  for (const day of days) {
+    let files: string[] = []
+    try { files = readdirSync(join(trashRoot, day), { recursive: true }).map(String) } catch { continue }
+    for (const rel of files) {
+      const file = basename(rel)
+      // 같은 이름이 이미 있으면 정리가 `<이름>.2` 처럼 번호를 붙인다(lib/spec.ts 의 uniqueDest)
+      if (!file.startsWith(name) || !/^(\.\d+)?$/.test(file.slice(name.length))) continue
+      const path = join(trashRoot, day, rel)
+      try { found.push({ path, mtime: statSync(path).mtimeMs }) } catch { /* 사라진 파일은 건너뛴다 */ }
+    }
+  }
+  found.sort((x, y) => y.mtime - x.mtime)
+  const where = found.length
+    ? `휴지통에 같은 이름이 있다: ${found.slice(0, 3).map((f) => f.path).join(', ')}. 그 파일을 원래 자리로 되돌려 다시 띄운다`
+    : `정리가 옮겼다면 ${join(trashRoot, 'orch-cleanup-<날짜>')} 아래를 찾아 되돌린다`
+  return `거부: 지시서 파일이 없다: ${spec}. ${where}`
+}
+
 export function main(argv: string[], runner?: Runner, asyncRunner: typeof runAsync = runAsync): Promise<number> {
   return runner ? withRun(runner, () => executeMain(argv, asyncRunner)) : executeMain(argv, asyncRunner)
 }
@@ -942,6 +992,10 @@ async function executeMain(argv: string[], execute: typeof runAsync): Promise<nu
   }
   const { passthru } = a
   if (passValue(passthru, '--task') || passValue(passthru, '--retry-of')) throw new Stop('--task 와 --retry-of 는 -- 앞에 준다', 2)
+  if (!isFile(a.spec)) {
+    err(missingSpecMessage(a.spec))
+    return 1
+  }
   let retryRepo = a.repo || process.cwd()
   let retryDispatch: string | null = null
   let retryLaunch: ReturnType<typeof readLaunch> = null
@@ -1272,7 +1326,7 @@ async function executeMain(argv: string[], execute: typeof runAsync): Promise<nu
         return 3
       }
       if (output.includes('agent-hooks-review-prompt')) {
-        err('Codex 설치본에 .codex-plugin 이 없는 옛 버전이다: codex plugin marketplace upgrade fos-skills (docs/adr/007)')
+        err('Codex 가 hook 신뢰 확인 화면에서 멈췄다. 그 계정 홈의 어떤 플러그인이든 hook 이 바뀌면 다시 묻는다. 사람이 그 홈으로 codex 를 한 번 열어 hook 을 검토하고 신뢰를 고르기 전까지는 같은 등급 claude 로 띄운다(launch.md 「첫 화면에서 멈춤」)')
       }
       const reason = startError(result.stdout)
       if (reason) err(`worker-start 오류: ${reason}`)

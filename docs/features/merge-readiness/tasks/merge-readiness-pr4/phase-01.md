@@ -1,4 +1,4 @@
-# Phase 01. draft 로 CI 를 미루는 옵션을 걷어낸다
+# Phase 01. draft 로 CI 를 미루는 옵션을 없앤다
 
 **Execution profile**: deep
 
@@ -18,7 +18,7 @@ draft 로 CI 를 미루던 저장소 옵션을 제거한다. 옛 설정 파일�
 
 ### 1. 명령과 이벤트 제거
 
-`lib/commands.ts`에서 `orch queue ready`를 retired로 표시하고 CLI가 안내 한 줄과 종료 코드 2를 내게 한다. `queue/ci-ready.ts` 및 전용 테스트를 제거한다. `before-ready`, `pr-ready`를 `lib/events.ts`의 이벤트와 `core/config.ts`의 이름 목록에서 걷어내고, 일반 이벤트 동작을 보는 테스트는 남은 이벤트로 옮긴다.
+`lib/commands.ts`에서 `orch queue ready`를 retired로 표시하고 CLI가 안내 한 줄과 종료 코드 2를 내게 한다. `queue/ci-ready.ts` 및 전용 테스트를 제거한다. `before-ready`, `pr-ready`를 `lib/events.ts`의 이벤트와 `core/config.ts`의 이름 목록에서 빼고, 일반 이벤트 동작을 보는 테스트는 남은 이벤트로 옮긴다.
 ### 2. 옛 설정과 doctor 경고
 
 `core/config.ts`와 `core/config-schema.ts`에서 `queue.skipped_is_missing`, `pipeline.ready_slots`, `hooks.timeouts.before-ready`, `hooks.timeouts.pr-ready`를 읽지 않는 키로 남긴다. doctor는 해당 키와 옛 이벤트 핸들러 파일, `.orch/overlay.md`에 남은 두 명령을 `DRAFT-CI-RETIRED`로 알려 준다. 경고만으로는 실패하지 않는다. 테스트는 옛 키와 핸들러가 남은 저장소에서 doctor의 종료 코드 0, 정상 이벤트 핸들러 실행, 머지 성공을 확인한다.
@@ -30,7 +30,7 @@ draft 로 CI 를 미루던 저장소 옵션을 제거한다. 옛 설정 파일�
 `skills/orch/tests/core-checks.spec.ts`, `skills/orch/tests/merge-queue.spec.ts`, `skills/orch/tests/queue-gate.spec.ts`, `skills/orch/tests/orch-loop-ci.spec.ts`, `skills/orch/tests/orch-doctor.spec.ts`, `skills/orch/tests/retired.spec.ts`를 고친다. 필수 체크가 SKIPPED면 이름이 집계되고 통과하는지 값 테스트, 큐, 루프에서 확인한다. 폐기된 플래그가 거절되는지 머지 전 검사와 큐에서 확인한다.
 ### 5. 문서와 변경 이력
 
-worker 지시서와 현재 동작 문서에서 옛 안내를 걷어낸다. 명령과 이벤트의 호환성이 바뀌므로 저장소 버전 규칙에 따라 orch 스킬의 major 버전을 올리고 변경 이력을 남긴다. 기술 설계 표에 스펙 DECISION15를 PR7에 적용한다고 적는다.
+worker 지시서와 현재 동작 문서에서 옛 안내를 없앤다. 명령과 이벤트의 호환성이 바뀌므로 저장소 버전 규칙에 따라 orch 스킬의 major 버전을 올리고 변경 이력을 남긴다. 기술 설계 표에 스펙 DECISION15를 PR7에 적용한다고 적는다.
 
 ## 검증
 

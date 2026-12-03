@@ -40,6 +40,8 @@ Orca 의 `--worktree new-top-level` 은 브랜치 이름을 `<git 사용자>/<�
 아래 「띄운 직후 확인」 의 exclude 와 로컬 설정 복사도 같이 한다.
 
 **`--spec` 의 첫 지시 줄은 `spec-line` 이 지시서의 경로와 `허락:` 줄(형식은 [`spec-writing.md`](spec-writing.md))로 만든다.**
+지시서 파일이 없으면 `launch-worker` 가 `허락:` 줄을 보기 전에 `지시서 파일이 없다` 로 거부하고, 정리가 옮긴 휴지통(`~/.Trash/orch-cleanup-<날짜>/`)에 같은 이름이 있으면 그 경로를 알린다. 그 파일을 원래 자리로 되돌려 다시 띄운다.
+띄우기에 실패하고(`agent_readiness`, `dispatch_input`) 커밋 없이 끝난 워크트리는 정리가 치우지만 지시서는 남긴다.
 
 **worker 는 `launch-worker` 로 띄운다.** 첫 지시 줄 만들기(`spec-line --require-permission`), 워크트리 만들기, `worker-start`, 띄운 직후 단계 확인을 한 명령으로 돈다.
 `worker-start` 를 직접 부르면 그 가운데 하나가 빠진다. 기존 Task 도 `launch-worker --spec <지시서> --repo <저장소> --task <Task>` 로 다시 띄운다. failed·blocked Task 는 `--retry-of <dispatch>` 를 함께 주고 ready Task 는 생략한다.
@@ -182,7 +184,10 @@ orch worker link-profile "$PROFILE_ID"
 원인은 `worker-show --dispatch "$DISPATCH_ID"` 의 `lastFailure` 에 나온다.
 알려진 원인은 claude 의 폴더 신뢰 확인, codex 의 업데이트 안내(`agent-update-prompt`), hook 신뢰 확인(`agent-hooks-review-prompt`),
 작업 폴더 신뢰 확인(`agent-trust-workspace`)이다.
-codex 의 hook 신뢰 확인이 fos-skills 의 orch hook 때문이면 Codex 설치본이 `.codex-plugin` 매니페스트가 없는 옛 버전이다. `codex plugin marketplace upgrade fos-skills` 로 갱신한다. 근거는 저장소의 `docs/adr/007-codex-manifest-without-hooks.md` 가 소유한다.
+codex 의 hook 신뢰는 Orca 의 Codex 계정 홈마다 따로 저장되고, 어떤 플러그인이든 갱신해 hook 명령이 바뀌면 다시 묻는다.
+`launch-worker` 는 codex 를 고르기 전에 그 홈의 신뢰 상태를 보고, 신뢰를 기다리는 hook 이 있으면 같은 등급의 claude 로 바꿔 띄우며 경고 한 줄로 알린다.
+그 경고를 사용자에게 전하고, 사용자가 그 홈으로 codex 를 한 번 열어(`CODEX_HOME="<홈>" codex`) hook 을 검토하고 신뢰를 고르게 한다. 에이전트가 대신 고르지 않는다.
+fos-skills 의 Codex 매니페스트가 hook 을 넣지 않는 이유는 저장소의 `docs/adr/007-codex-manifest-without-hooks.md` 가 소유한다.
 
 터미널과 워크트리는 이미 만들어져 있으므로 새로 띄우지 않고 이어 붙인다.
 

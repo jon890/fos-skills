@@ -518,7 +518,7 @@ function run(a: Parsed, deps: Deps): number {
       const adapter = adapterOf(session, item.adapter)
       const body = readFileSync(a.bodyFile as string, 'utf8')
       if (!body.trim()) throw new Refused('본문이 비었다')
-      const text = adapter.compose(item, body, config.signature)
+      const text = adapter.compose(item, body, config.signatures[item.target.kind === 'task' ? 'task' : 'messenger'])
       if (!a.yes) {
         deps.out(text.endsWith('\n') ? text : `${text}\n`)
         deps.err('등록하지 않았다. 사용자가 이 본문을 확인한 뒤 --yes 를 붙여 다시 부른다\n')
