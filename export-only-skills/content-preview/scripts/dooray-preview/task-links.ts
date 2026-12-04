@@ -196,7 +196,7 @@ function checkBody(md: string, cache: Cache): { errors: string[]; warnings: stri
         warnings.push('경고: dooray CLI 를 찾지 못해 업무 링크의 프로젝트와 번호를 확인하지 못했습니다.')
       }
       if (post === 'unavailable') {
-        warnings.push(`경고: 업무 링크 「${label || target}」를 조회하지 못해 프로젝트와 번호를 확인하지 못했습니다.`)
+        warnings.push(`경고: 업무 링크 "${label || target}"를 조회하지 못해 프로젝트와 번호를 확인하지 못했습니다.`)
       }
     }
 
@@ -209,14 +209,14 @@ function checkBody(md: string, cache: Cache): { errors: string[]; warnings: stri
     const workflow = actualWorkflow && WORKFLOW.test(actualWorkflow) ? actualWorkflow : fallbackWorkflow
     const replacement = shown && !mismatch ? fixedLabel : actualLabel ?? fallbackLabel
     const fix = correctedLink(replacement, internal?.[1] ?? 'ORG_ID', id, workflow)
-    if (fixedLabel !== label) errors.push(`오류: 업무 링크 표시 글 「${label}」의 대괄호를 &#91; 과 &#93; 으로 바꾸세요.${fix}`)
+    if (fixedLabel !== label) errors.push(`오류: 업무 링크 표시 글 "${label}"의 대괄호를 &#91; 과 &#93; 으로 바꾸세요.${fix}`)
     if (inline && !shown) errors.push(`오류: 두레이 업무 링크 표시 글은 프로젝트/업무번호로 시작해야 합니다.${fix}`)
     if (webId) errors.push(`오류: 두레이 업무 웹 주소를 dooray:// 링크로 바꾸세요.${fix}`)
     else if (!inline) errors.push(`오류: 두레이 업무를 가리키는 ${kind}를 표시 글과 상태값을 갖춘 인라인 링크로 바꾸세요.${fix}`)
     else if (!INTERNAL.test(target) || !WORKFLOW.test(shownWorkflow ?? '')) {
-      errors.push(`오류: 두레이 업무 주소는 dooray://조직ID/tasks/업무ID 꼴로 쓰고 등록·진행·완료 등의 상태값을 큰따옴표로 감싸세요.${fix}`)
+      errors.push(`오류: 두레이 업무 주소는 dooray://조직ID/tasks/업무ID 꼴로 쓰고 등록, 진행, 완료 같은 상태값을 큰따옴표로 감싸세요.${fix}`)
     }
-    if (mismatch) errors.push(`오류: 업무 링크 표시 글 「${label}」과 실제 업무 ${ref} 가 다릅니다. 연결할 업무를 확인하세요.${fix}`)
+    if (mismatch) errors.push(`오류: 업무 링크 표시 글 "${label}"과 실제 업무 ${ref} 가 다릅니다. 연결할 업무를 확인하세요.${fix}`)
   }
   return { errors, warnings }
 }

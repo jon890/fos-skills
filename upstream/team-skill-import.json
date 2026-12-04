@@ -1,0 +1,65 @@
+{
+  "teamCommit": "26f53f24737711e24a0b11d9e94165eeaba5f9e9",
+  "reviewed": [
+    {
+      "skill": "content-preview",
+      "disposition": "imported",
+      "reason": "외부 승인 도구 계약과 긴 표의 렌더링 안내를 추가하고 미리보기의 경고 문구를 맞췄다."
+    },
+    {
+      "skill": "spec",
+      "disposition": "imported",
+      "reason": "외부 승인 도구에서 스펙을 확인하는 방법을 추가하고 인계하는 대상을 설명했다."
+    },
+    {
+      "skill": "technical-design",
+      "disposition": "imported",
+      "reason": "설계 결과를 요청한 쪽에 전달할 수 있게 인계 대상을 설명했다."
+    },
+    {
+      "skill": "plan",
+      "disposition": "imported",
+      "reason": "다른 대기열 도구가 실행할 검증 명령을 판정하고 명령 접두를 설정할 수 있게 했다."
+    },
+    {
+      "skill": "implementation",
+      "disposition": "imported",
+      "reason": "구현 결과의 인계 대상과 감지기를 쓰는 저장소의 CI와 배포 대기 방법을 안내했다."
+    },
+    {
+      "skill": "verify",
+      "disposition": "imported",
+      "reason": "코디네이터 도구와 관계없이 인수 검증 결과를 요청한 쪽에 넘기는 방식을 안내했다."
+    },
+    {
+      "skill": "docs-consolidate",
+      "disposition": "imported",
+      "reason": "공통 후보의 검토를 요청하고 결과를 받는 대상을 코디네이터 도구에 의존하지 않게 설명했다."
+    },
+    {
+      "skill": "docs-audit",
+      "disposition": "equivalent",
+      "reason": "실행 코드는 같고 하네스 지침의 감사 범위도 같다. 테스트 예시와 설치 안내는 배포 위치에 맞춘 차이다."
+    },
+    {
+      "skill": "review-fix",
+      "disposition": "imported",
+      "reason": "묶음 답글과 초안 보호는 이미 반영돼 있다. 감지기를 쓰는 저장소의 대기 방법을 추가했다."
+    },
+    {
+      "skill": "korean-check",
+      "disposition": "imported",
+      "reason": "표 줄바꿈과 기호 검사는 이미 반영돼 있다. 등록 훅을 쓰는 환경에서 본문 파일을 먼저 쓰는 방법을 보완했다. 훅의 구현과 배포는 팀 플러그인이 맡는다."
+    },
+    {
+      "skill": "presentation",
+      "disposition": "equivalent",
+      "reason": "원본의 검사기는 형제 스킬과 원본 체크아웃에서 글 검사기를 찾는다. 팀에서 줄인 경로 분기도 포함한다."
+    },
+    {
+      "skill": "browser",
+      "disposition": "imported",
+      "reason": "현재 설치 방식에서 드라이버를 찾는 방법을 안내했다. 테스트의 경로와 예시는 배포 위치에 맞춘 차이다."
+    }
+  ]
+}

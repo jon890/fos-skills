@@ -177,6 +177,9 @@ phase 문서의 링크는 그 phase 파일 위치 기준 상대 경로로 푼다
 
 push, 배포, 원격 호스트 접속이 있어야 끝나는 검증은 plan 디렉터리의 `remote-verification.md` 에 모은다.
 `index.json` 의 `phases` 에 넣지 않는다. 원격 검증이 없으면 이 파일을 만들지 않는다.
+검증 명령이 `<도구> slot heavy|mem [옵션] -- <명령>` 이나 `heavy-slot|mem-gate [옵션] -- <명령>` 형식이면 검사기는 `--` 뒤의 명령을 본다.
+다른 형식은 `PLAN_COMMAND_WRAPPERS` 에 쉼표로 나눈 명령 접두로 더한다. 예를 들어 `PLAN_COMMAND_WRAPPERS="queue run,throttle"` 로 설정한다.
+
 implementation 은 이 목록을 verify 에 인계한다. orch 가 기록을 보존하고 [계획 수명 규칙](plan-lifecycle.md)에 따라 마감한다.
 
 ```markdown

@@ -86,7 +86,9 @@ spec 은 ADR 을 쓰지 않으므로 색인은 만들지 않는다. 링크 없�
 
 스펙 경로와 함께 목표, 범위 밖, 요구사항 표, 결정 표를 메시지 본문에 그대로 보이고 확인을 받는다.
 도구 출력은 화면에서 접혀 사용자가 못 볼 수 있어 본문에 넣는다.
-orch 코디네이터로 돌 때는 채팅 확인 대신 `orch board approval add <id> --kind spec --title <제목> --preview <스펙 경로>` 로 승인 대기를 올리고 채팅에도 한 줄 알린다. 종류별 값과 신호 처리는 orch 스킬의 `references/replying.md` 「보드 승인」 이 소유한다. orch 없이 쓰면 지금처럼 채팅으로 확인받는다.
+dispatch 로 일을 받은 worker 는 [코디네이터를 통해 확인받는다](references/interview.md#직접-묻지-못할-때).
+그 밖에 `AI_SDT_APPROVAL_CMD` 가 설정돼 있으면 `content-preview` 의 `references/external-approval.md` 에 따라 `--kind spec` 으로 승인 대기를 올린다.
+환경변수가 없는 orch 코디네이터는 채팅 확인 대신 `orch board approval add <id> --kind spec --title <제목> --preview <스펙 경로>` 로 승인 대기를 올리고 채팅에도 한 줄 알린다. 종류별 값과 신호 처리는 orch 스킬의 `references/replying.md` 「보드 승인」 이 소유한다. orch 없이 쓰면 지금처럼 채팅으로 확인받는다.
 고칠 점이 나오면 고치고 다시 보인다. 확인을 받으면 스펙 제목 아래 `확인: YYYY-MM-DD` 줄을 적고 `--draft` 없이 검사한다.
 
 ```bash
@@ -96,7 +98,7 @@ node "$PLAN_SKILL_DIR/scripts/run_doc_checks.ts" --skill spec "$SPEC"
 node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE" $ADR_ARGS
 ```
 
-스펙 경로와 결정 요약을 technical-design 이나 orch 에 넘긴다. 구현은 시작하지 않는다.
+스펙 경로와 결정 요약을 technical-design 이나 이 스킬을 부른 쪽에 넘긴다. 구현은 시작하지 않는다.
 
 ## 완료 기준
 
