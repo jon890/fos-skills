@@ -10,9 +10,10 @@
 //        머지된 것을 gh 로 직접 확인한 뒤에야 정리한다. 머지 직후 `cleanup-sweep.ts` 는 GitHub 상태가 아직
 //        반영되지 않아 「살아 있는 터미널」 로 건너뛰고 워크트리를 남긴 적이 있다
 //     2. --run 을 줬고 그 Run 에서 그 PR 브랜치의 워크트리에 살아 있는 dispatch(lib/workers.ts 의 workerFor, LIVE_DISPATCH)가 있으면
-//        `send-to-worker --dispatch <id> --body "PR #<N> 이 MERGED 됐다(머지 커밋 <SHA>). ..." [--run <run>]` 으로 머지를 알린다.
+//        먼저 worker 가 직접 머지를 확인하고 끝낼 시간을 준다. 최대 90초, 확인 주기 두 번과 전체 대기의 절반을 넘기지 않는다.
+//        그래도 살아 있으면 `send-to-worker --dispatch <id> --body "PR #<N> 이 MERGED 됐다(머지 커밋 <SHA>). ..." [--run <run>]` 으로 알린다.
 //        머지된 줄 모르고 기다리는 worker 의 dispatch 가 살아 있으면 정리가 그 워크트리를 「살아 있는 worker」 로 건너뛴다.
-//        보낸 뒤 --worker-done-timeout 동안 --poll-interval 마다 worker-list 로 그 dispatch 가 끝났는지 본다.
+//        알리기 전후를 합쳐 --worker-done-timeout 동안 --poll-interval 마다 worker-list 로 그 dispatch 가 끝났는지 본다.
 //        끝났다는 판정은 lib/last-pr.ts 의 dispatchFinished(completed, failed, canceled)뿐이다. 살아 있지 않아도 abandoned 나 모르는 상태이면
 //        `<dispatch> 의 상태(...)가 끝남이 아니라 종료를 확인하지 못했다` 를 남기고 기다리지 않는다(항목을 닫는 근거로 쓰지 않는다).
 //        끝나면 `worker 끝남: <dispatch> (<상태>)`, 시간이 지나면 `worker 남음: <dispatch> 가 아직 살아 있다 ...` 를 남기고 정리로 넘어간다.
@@ -119,7 +120,7 @@
 //     --merge-timeout MIN   머지 대기 한도(분). 기본 180
 //     --deploy-timeout MIN  배포 대기 한도(분). 기본 120
 //     --poll-interval SEC   확인 간격(초). 기본 60
-//     --worker-done-timeout MIN  머지를 알린 worker 의 dispatch 가 끝나기를 기다리는 한도(분). 기본 10. 0 이면 알리기만 한다
+//     --worker-done-timeout MIN  머지 확인 뒤 worker 의 dispatch 가 끝나기를 기다리는 한도(분). 기본 10. 0 이면 알리기만 한다
 //     --pid-file FILE       같은 PR 의 마무리가 둘 도는 것을 막는다. 이 PR 의 마무리 실행권(lib/finish-claim.ts)을 잡은 뒤 pid 를 쓰고 끝나면 지운다.
 //                           다른 마무리가 쥐고 있으면 `FINISH-RUNNING <PR> pid <pid>` 를 내고 0 으로, 쥔 쪽을 확인하지 못하면 1 로 끝난다
 //                           끝날 때 다시 돌기 표시(state/finish-rerun/<PR>, 도는 중에 `orch followup done` 이 남긴다)가 있으면 지우고 한 번 더 돈다
@@ -483,6 +484,34 @@ async function tellMerged(args: Args, runId: string, worktree: string, merge: st
     return null
   }
   const dispatch = String(row.dispatchId)
+  const pollMs = args.pollInterval * 1000
+  const waitMs = args.workerDoneTimeout * 60_000
+  const deadline = Date.now() + waitMs
+  const grace = Math.min(90_000, pollMs * 2, waitMs / 2)
+
+  async function waitForExit(until: number): Promise<string | null> {
+    for (;;) {
+      const left = until - Date.now()
+      if (left > 0) await sleep(Math.min(pollMs, left))
+      const rows = workerRows(runId)
+      const status = rows.ok ? String(rows.rows.find(r => r.dispatchId === dispatch)?.dispatchStatus ?? '') : null
+      if (status !== null && !LIVE_DISPATCH.has(status)) return status
+      if (Date.now() >= until) return null
+    }
+  }
+
+  function exited(status: string): string | null {
+    if (dispatchFinished(status)) {
+      log(`notify: worker 끝남: ${dispatch} (${status})`)
+      return dispatch
+    }
+    log(`notify: ${dispatch} 의 상태(${status || '목록에 없음'})가 끝남이 아니라 종료를 확인하지 못했다`)
+    return null
+  }
+
+  // 이미 직접 머지를 확인해 끝낸 worker 에게 메일을 보내면 Orca 가 미확인 메일로 후속 Task 를 띄울 수 있다.
+  const beforeNotice = await waitForExit(Date.now() + grace)
+  if (beforeNotice !== null) return exited(beforeNotice)
   const body = mergeNotice(args.pr, merge)
   const send = process.env.SEND_TO_WORKER || scriptPath('send-to-worker')
   const done = await runAsync(scriptCommand(send, ['--dispatch', dispatch, '--body', body, '--run', runId, '--no-reply']), {
@@ -498,24 +527,10 @@ async function tellMerged(args: Args, runId: string, worktree: string, merge: st
     return null
   }
   log(`notify: ${dispatch} 에 PR #${args.pr} 머지를 알렸다. ${args.workerDoneTimeout}분까지 끝나기를 기다린다`)
-  const deadline = Date.now() + args.workerDoneTimeout * 60_000
-  for (;;) {
-    const rows = workerRows(runId)
-    const status = rows.ok ? String(rows.rows.find((r) => String(r.dispatchId) === dispatch)?.dispatchStatus ?? '') : null
-    if (status !== null && !LIVE_DISPATCH.has(status)) {
-      if (dispatchFinished(status)) {
-        log(`notify: worker 끝남: ${dispatch} (${status})`)
-        return dispatch
-      }
-      log(`notify: ${dispatch} 의 상태(${status || '목록에 없음'})가 끝남이 아니라 종료를 확인하지 못했다`)
-      return null
-    }
-    if (Date.now() >= deadline) {
-      log(`notify: worker 남음: ${dispatch} 가 아직 살아 있다. 정리가 그 워크트리를 살아 있는 worker 로 건너뛸 수 있다`)
-      return null
-    }
-    await sleep(args.pollInterval * 1000)
-  }
+  const afterNotice = await waitForExit(deadline)
+  if (afterNotice !== null) return exited(afterNotice)
+  log(`notify: worker 남음: ${dispatch} 가 아직 살아 있다. 정리가 그 워크트리를 살아 있는 worker 로 건너뛸 수 있다`)
+  return null
 }
 
 function specsDirOf(args: Args, repo: string): string {

@@ -68,7 +68,12 @@ process.exit(Number(process.env.FAKE_EXIT_TASK_CLI || '0'))
 const FAKE_ORCA = `${LOG}fs.appendFileSync(process.env.FAKE_LOG, 'orca ' + args.join(' ') + '\\n')
 const orca = JSON.parse(fs.readFileSync(process.env.FAKE_STATE, 'utf8')).orca || {}
 if (orca.fails) process.exit(1)
-if (args.includes('worker-list')) say(1, JSON.stringify({ ok: true, result: { workers: orca.workers || [], scope: { source: 'all' } } }))
+if (args.includes('worker-list')) {
+  const workers = orca.workers || []
+  const calls = fs.readFileSync(process.env.FAKE_LOG, 'utf8').split('\\n').filter(line => line.startsWith('orca orchestration worker-list')).length
+  if (orca.finishesOnSecondList && calls >= 2) workers[0].dispatchStatus = 'completed'
+  say(1, JSON.stringify({ ok: true, result: { workers, scope: { source: 'all' } } }))
+}
 else if (args.includes('task-list')) say(1, JSON.stringify({ ok: true, result: { tasks: orca.tasks || [] } }))
 else if (args.includes('run-list')) say(1, JSON.stringify({ ok: true, result: { runs: orca.runs || [] } }))
 else if (args[0] === 'terminal' && args[1] === 'list') say(1, JSON.stringify({ ok: true, result: { terminals: orca.terminals || [] } }))
@@ -1788,6 +1793,17 @@ describe('finish-pr 머지 알림', { concurrency: 4 }, () => {
     assert.ok(sent < calls.findIndex((line) => line.startsWith('sweep ')), calls.join('\n'))
     has(r.stdout, 'notify: replied: m_1 에 답했다 (msg_new)')
     has(r.stdout, 'notify: worker 끝남: ctx_w (completed)')
+    assert.equal(existsSync(c.wt), false)
+  })
+
+  test('대기 중 직접 머지를 확인해 끝난 worker 에게는 알림을 보내지 않고 정리한다', async (t) => {
+    const c = setup(t)
+    live(c)
+    Object.assign(c.state.orca!, { finishesOnSecondList: true })
+    const r = await c.finish(['--run', 'run_1', '--complete'])
+    assert.equal(r.code, 0, both(r))
+    has(r.stdout, 'notify: worker 끝남: ctx_w (completed)')
+    assert.deepEqual(starting(c.calls(), 'send-to-worker '), [])
     assert.equal(existsSync(c.wt), false)
   })
 
