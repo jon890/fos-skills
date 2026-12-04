@@ -215,7 +215,11 @@ orch board release --release "$RELEASE_PR"
 
 `[Auto]`, `[maybe]` 처럼 꼴이 다른 표시는 표시 없는 줄로 읽는다. 옛 줄은 한꺼번에 고치지 않고 단계를 새로 쓰거나 고칠 때 표시를 붙인다. 루프는 doing·wait 항목의 첫 미완료 `[auto]`·`[ask]` 단계에 `STEP-READY` 를 바로 보낸다. worktree·branch 가 비어 있어도 본다. `[auto]` 는 worker 와 열린 PR 이 없음을 확인한 틱에만 알리고 `[ask]` 는 그 조건 없이 알린다. 같은 글은 루프를 다시 띄워도 다시 알리지 않으며 줄 끝 사건 꼬리표만 붙인 것은 글 변경으로 보지 않는다.
 
-`[wait]` 는 멈춤 알림을 보내지 않는다. `[wait: YYYY-MM-DD HH:MM]` 은 머신 로컬 시각이 지나면 첫 미완료 여부와 관계없이 그 줄만 끝내고 항목 상태는 그대로 둔다. 잘못된 날짜와 글 조건은 사람이 끝낸다. `[wait: 사건 <이름>]` 은 사건 대기다. 상주 루프가 느린 틱마다 `board.wait_events` 의 그 이름 명령을 돌려 0 이면 그 줄만 끝내고 `WAIT-EVENT <항목> <번호> <이름>` 을 바로 보낸다. 1 이면 그대로 둔다. 이름이 설정에 없거나, 명령이 다른 코드로 끝나거나, 시간 상한·출력 한도를 넘거나, 띄우지 못하면 줄을 그대로 두고 `WAIT-EVENT-ERROR` 를 한 번 보낸다. 명령은 항목을 띄운 저장소가, 띄운 저장소가 없으면 보드 파일이 든 저장소가 돌린다. 둘 다 없으면(홈 보드) 「확인할 저장소 없음」 으로 한 번 알린다. 규칙은 `scripts/lib/wait-events.ts` 머리 주석이 소유한다. 표시 없는 줄은 기존 멈춤 알림을 유지하고, 띄운 `[auto]` 의 worker·PR 이 모두 없어지면 30분(`pipeline.idle_min`) 뒤 한 번 알린다. 띄운 기록이 있으면 연결 필드가 비었거나 상태가 wait 여도 본다.
+`[wait]` 는 멈춤 알림을 보내지 않는다. `[wait: YYYY-MM-DD HH:MM]` 은 머신 로컬 시각이 지나면 첫 미완료 여부와 관계없이 그 줄만 끝내고 항목 상태는 그대로 둔다. 잘못된 날짜와 글 조건은 사람이 끝낸다.
+
+사람 차례만 남은 doing 항목은 상태를 wait 로 바꾼다. 열린 단계가 하나 이상이고 모두 사람 차례이며, 살아 있는 worker 와 열린 PR 이 없을 때다. 사람 차례는 `[ask]` 와, 시각도 사건도 아닌 `[wait]` 다. `[wait: 사용자]`, 조건 없는 `[wait]`, 잘못된 날짜, 다른 저장소의 회신을 적는 글 조건이 여기 든다. `[wait: YYYY-MM-DD HH:MM]` 과 `[wait: 사건 <이름>]` 은 루프가 끝내므로 사람 차례가 아니다. 이번 틱에 닫히는 줄은 열린 단계에서 뺀다. PR 상태를 읽지 못하면 상태를 바꾸지 않는다. wait 항목은 표시 없는 단계나 `[auto]` 가 열려 있거나, 살아 있는 worker 나 열린 PR 이 생기면 doing 으로 되돌린다. 단계도 진행률도 없으면 doing 으로 바꾸지 않는다. 꼬리표가 있는 항목과 decide 항목은 이 규칙으로 상태를 바꾸지 않는다. 사건 단계만 열린 wait 항목은 doing 으로 올리지 않는다.
+
+`[wait: 사건 <이름>]` 은 사건 대기다. 상주 루프가 느린 틱마다 `board.wait_events` 의 그 이름 명령을 돌려 0 이면 그 줄만 끝내고 `WAIT-EVENT <항목> <번호> <이름>` 을 바로 보낸다. 1 이면 그대로 둔다. 이름이 설정에 없거나, 명령이 다른 코드로 끝나거나, 시간 상한·출력 한도를 넘거나, 띄우지 못하면 줄을 그대로 두고 `WAIT-EVENT-ERROR` 를 한 번 보낸다. 명령은 항목을 띄운 저장소가, 띄운 저장소가 없으면 보드 파일이 든 저장소가 돌린다. 둘 다 없으면(홈 보드) 「확인할 저장소 없음」 으로 한 번 알린다. 규칙은 `scripts/lib/wait-events.ts` 머리 주석이 소유한다. 표시 없는 줄은 기존 멈춤 알림을 유지하고, 띄운 `[auto]` 의 worker·PR 이 모두 없어지면 30분(`pipeline.idle_min`) 뒤 한 번 알린다. 띄운 기록이 있으면 연결 필드가 비었거나 상태가 wait 여도 본다.
 
 마지막 `WORKER-LIMITED` 시각은 머신 전체가 공유한다. 30분 안에는 `auto-check` 가 거절하고, 그 뒤에는 전에 알렸지만 띄우지 않은 `[auto]` 를 한 번 더 알린다. 30분이 지난 뒤 처음 알린 단계에는 재알림이 없다. `board.auto_advance: false` 면 `STEP-READY` 를 끄고 `[auto]`·`[ask]` 를 표시 없는 줄처럼 본다. `[wait]` 와 시각 wait, 사건 wait 는 그대로다.
 
@@ -230,6 +234,7 @@ orch board release --release "$RELEASE_PR"
 | 준비됨 `worker_done` | `orch-loop.ts` | 그 PR 의 브랜치로 `pr` 필드가 빈 항목을 찾아 `pr` 필드를 채우고 PR 제목의 번호(`finish.task_pattern`)를 업무 칸(`task`, `task-ref`)이 둘 다 빌 때만 넣는다 |
 | 틱마다 | `orch-loop.ts` → `lib/task-links.ts` | 번호만 있는 열린 항목의 업무 주소를 어댑터로 만들어 채운다. 실패는 항목·번호마다 한 번 `TASK-LINK-FAIL` 로 남기고 30분마다 다시 해 본다 |
 | 틱마다 | `orch-loop.ts` → `board-sync.ts` | 항목의 `pr` 필드를 연결할 때 PR 제목의 번호(`finish.task_pattern`)를 업무 칸(`task`, `task-ref`)이 둘 다 빌 때만 넣고, 마일스톤 항목의 PR 이 열려 있으면 `[pr]` 단계를 끝내고, 없어진 워크트리 이름을 비우고, 결정 항목이 바뀌면 REMINDER 를 한 번 기록한다. 판정은 `board-sync.ts` 머리 주석이 소유한다 |
+| 틱마다 | `board-sync.ts` | 사람 차례만 남은 doing 항목을 wait 로 바꾸고, 일이나 worker 나 열린 PR 이 생긴 wait 항목을 doing 으로 되돌린다. 판정은 `board-sync.ts` 머리 주석이 소유한다 |
 | 틱마다 | `orch-loop.ts` → `board-sync.ts` | 끊김(lost)으로 적힌 worker 줄도 그 틱에 읽은 Orca 행으로 다시 본다. 같은 dispatch 가 열려 있고 끝으로 보이지 않으면 작업 중으로, 성공으로 끝났으면 done 으로 고쳐 쓴다. 띄운 직후 잠깐의 상태(`liveness_exited` 등)로 줄이 끊김으로 굳지 않게 하려는 것이다. dispatch 가 failed 로 닫혔거나 워크트리가 없어진 줄, Orca 에 행이 없는 줄은 끊김으로 남는다. 이미 끊김으로 적힌 줄도 다음 틱에 같은 방식으로 고쳐지므로 보드를 직접 고치지 않는다. 판정은 `core/board-workers.ts` 의 `workerRevivals` 가 낸다 |
 | PR 머지 뒤 | `board-sync.ts` | 그 PR 의 마무리(`finish-pr.ts`)가 돌고 있으면 그 항목은 마무리에 맡긴다. 아니면 마지막 PR 인지 판정한다([`cleanup.md`](cleanup.md) 의 「마지막 PR 판정」). gh 조회 실패로 판정하지 못하면 다음 틱에 다시 판정한다. 마일스톤 항목은 `[merge]` 단계까지(배포가 이미 성공했으면 `[deploy]` 까지) 끝내고, 마지막 PR 이 done 지점에 닿았고 그 뒤에 끝나지 않은 수동 단계가 없으면 done 으로 바꾼다. 마지막 PR 을 판정하지 못한 경우에는 단계가 하나 이상이고 모두 끝났으며 열린 PR, 작업 중 worker, 남은 일 줄이 없을 때만 done 으로 바꾼다(`lib/last-pr.ts` 의 `closeUnjudged`. 머지 뒤 마무리 `finish-pr.ts` 도 같은 조건을 쓴다). 보드 줄이 working 이어도 `worker-show` 로 본 dispatch 가 이미 끝났으면(`FINISHED_DISPATCH` 의 completed, failed, canceled. abandoned 는 에이전트가 아직 돌 수 있어 작업 중으로 센다) 작업 중으로 세지 않는다. 루프가 다른 Run 에 묶여 그 Run 의 `worker_done` 을 보드에 반영하지 못해도 끝난 리뷰 worker 줄이 항목을 열어 두지 않게 하려는 것이다. 조회가 실패하거나 알 수 없는 상태이거나 비어 있으면 작업 중으로 센다(`hasActiveWorker`). 중간 PR 은 `pr` 필드를 비워 `merged-pr` 에 쌓고 `남은 일:` 줄을 둔다. 옛 항목의 규칙은 `board-sync.ts` 머리 주석이 소유한다 |
 | 배포 성공 뒤 | `board-sync.ts`, `finish-pr.ts` | 마일스톤 항목의 `[deploy]` 단계를 끝내고, 마지막 PR 이 done 지점에 닿았으면 done 으로 바꾼다. `finish-pr.ts` 는 마지막 PR 인지 판정하지 못하면 중간 PR 로 보되, 위 「판정하지 못한 경우」 조건을 모두 만족하면 마지막 PR 로 보고 done 으로 바꾼다. 마무리가 종료를 실제로 확인한 worker(같은 dispatch, 줄의 PR 이 비었거나 이 PR. 종료 확인은 `FINISHED_DISPATCH` 상태일 때만이고 abandoned 나 모르는 상태는 확인하지 못한 것이다)의 구현·후속 줄은 작업 중으로 세지 않고, 그 밖의 working 줄은 `worker-show` 로 실제 dispatch 상태를 확인해 끝난 것만 뺀다. 알리지 못했거나 시간 안에 끝나지 않았거나 `--run` 이 없으면 종료를 확인한 줄은 없고, 살아 있거나 조회하지 못한 줄은 작업 중으로 센다. 단계가 없는 항목은 닫지 않는다. `merged-pr` 의 PR 은 다시 판정하지 않는다 |
@@ -245,7 +250,7 @@ orch board release --release "$RELEASE_PR"
 
 `orch board sync`, `orch board release`는 바꾼 항목마다 `BOARD <id> …`와 끝 줄 `BOARD-SYNC <수>`, `BOARD-RELEASE <수>`를 낸다. 설명 줄과 세부 줄은 `--full`로 본다.
 
-옛 보드 파일의 `goal` 상태는 내용을 보존해 `doing`으로 읽는다. 다음 저장에서 `doing`으로 남긴다. 진행률도 단계도 없던 항목은 고칠 때 `--progress` 나 단계 줄을 함께 줘야 한다. 새 상태로 `goal`을 쓰면 허용 상태를 알리며 거절한다. 이제 이 항목도 PR 연결, 단계 완료, `done` 전환 대상이다. 목표 진행률 집계 명령은 더 이상 제공하지 않는다.
+옛 보드 파일의 `goal` 상태는 내용을 보존해 `doing`으로 읽는다. 사람 차례만 남은 경우가 아니면 다음 저장에서 `doing`으로 남긴다. 진행률도 단계도 없던 항목은 고칠 때 `--progress` 나 단계 줄을 함께 줘야 한다. 새 상태로 `goal`을 쓰면 허용 상태를 알리며 거절한다. 이제 이 항목도 PR 연결, 단계 완료, `done` 전환 대상이다. 목표 진행률 집계 명령은 더 이상 제공하지 않는다.
 
 ## 못 맞춘 머지와 남은 수동 단계
 

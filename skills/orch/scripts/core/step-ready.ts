@@ -47,3 +47,10 @@ export function waitEventOf(condition: string | null): string | null {
   const parts = /^사건 (\S+)$/.exec(condition ?? '')
   return parts && WAIT_EVENT_NAME.test(parts[1]) ? parts[1] : null
 }
+
+// 사람 차례. [ask] 와, 시각도 사건도 아닌 [wait] 다. 시각 wait 와 맞는 사건 wait 는 루프가 끝낸다.
+// 다른 저장소 회신처럼 글만 있는 조건은 사람이 끝낸다(references/board.md 의 자동 진행 표시).
+export function humanTurn(mark: string | null, condition: string | null): boolean {
+  if (mark === 'ask') return true
+  return mark === 'wait' && waitTimeMs(condition) === null && waitEventOf(condition) === null
+}
