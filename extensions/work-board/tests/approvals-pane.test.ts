@@ -18,7 +18,7 @@ const entry = (over: Record<string, unknown>) => ({
 const file = (...entries: unknown[]) => JSON.stringify({ seq: 9, entries })
 
 type Calls = { argv: string[] }[]
-async function start($, on, opts: { approvals?: string; self?: { terminal: string | null; worker: boolean | null }; press?: (argv: string[]) => { exitCode: number; stdout: string; stderr: string } } = {}) {
+async function start($, on, opts: { approvals?: string; selfResult?: { exitCode: number; stdout: string; stderr: string }; self?: { terminal: string | null; worker: boolean | null }; press?: (argv: string[]) => { exitCode: number; stdout: string; stderr: string } } = {}) {
   const calls: Calls = []
   const filled: string[] = []
   const toasts: string[] = []
@@ -37,7 +37,7 @@ async function start($, on, opts: { approvals?: string; self?: { terminal: strin
     const script = e.argv.find((a) => a.endsWith('bin/approvals.ts'))
     if (script) {
       const verb = e.argv[e.argv.indexOf(script) + 1]
-      if (verb === 'self') return { value: { exitCode: 0, stdout: JSON.stringify(opts.self ?? { terminal: 'term_c', worker: false }) + '\n', stderr: '' } }
+      if (verb === 'self') return { value: opts.selfResult ?? { exitCode: 0, stdout: JSON.stringify(opts.self ?? { terminal: 'term_c', worker: false }) + '\n', stderr: '' } }
       if (verb === 'press') return { value: (opts.press ?? (() => ({ exitCode: 0, stdout: 'PRESS-OK msg_1\n', stderr: '' })))(e.argv) }
     }
     return { value: { exitCode: 1, stdout: '', stderr: '없음' } }
@@ -95,11 +95,27 @@ for (const self of [{ terminal: 'term_w', worker: true }, { terminal: 'term_w', 
   test(`worker ${self.worker === null ? '여부를 모르는' : '터미널의'} 창은 승인 대기와 안내만 보이고 버튼이 없다`, async ($, on) => {
     const h = await start($, on, { self })
     const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    const reason = self.worker ? /worker=true/ : /worker 여부를 판정하지 못했어요 \(worker=null\)/
+    expect(await ui.find({ type: 'Text', text: reason })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /터미널 term_w .*종료 코드 0 .*ms .*플러그인/ })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: /361 마무리 댓글 등록/ })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: /코디네이터 창이나 다른 창에서 누르세요/ })).toBeTruthy()
     expect(await ui.find({ type: 'Button', key: 'approval:post-1:3:approve' })).toBeFalsy()
     expect(await ui.find({ type: 'Button', key: 'approval:post-1:3:revise' })).toBeFalsy()
     expect(presses(h.calls)).toEqual([])
+    await ui.unmount()
+  })
+}
+
+for (const { result, reason } of [
+  { result: { exitCode: 0, stdout: 'broken', stderr: '' }, reason: /조회 결과를 JSON으로 읽지 못했어요 .*종료 코드 0/ },
+  { result: { exitCode: 1, stdout: '', stderr: 'STALE-BUNDLE orch: old\n시간 초과 40초\n다음 줄' }, reason: /self 조회 실패: 시간 초과 40초 .*종료 코드 1/ },
+]) {
+  test(`self 조회 오류를 표시하고 버튼을 숨긴다: ${reason}`, async ($, on) => {
+    await start($, on, { selfResult: result })
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    expect(await ui.find({ type: 'Text', text: reason })).toBeTruthy()
+    expect(await ui.find({ type: 'Button', key: 'approval:post-1:3:approve' })).toBeFalsy()
     await ui.unmount()
   })
 }

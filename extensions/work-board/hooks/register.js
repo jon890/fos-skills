@@ -215,7 +215,7 @@ let inboxGeneration = 0
 
 let approvals = { open: [], error: '' }
 let readApprovalView = null
-let approvalSelf = { known: false, terminal: null, worker: null } // bin/approvals.ts self 의 결과. 한 번 worker 로 본 터미널은 계속 worker 로 둔다
+let approvalSelf = { known: false, terminal: null, worker: null, detail: '' } // bin/approvals.ts self 의 결과. 한 번 worker 로 본 터미널은 계속 worker 로 둔다
 let approvalSelfBusy = false
 let approvalOrigin = 'none' // 마지막 ui.press, ui.input 이벤트의 origin.kind. 나중에 확인할 기록이고 버튼을 막는 조건이 아니다
 let armed = null // real 대기의 「승인」 을 처음 누른 { key, until }
@@ -1744,17 +1744,39 @@ async function loadApprovalSelf($, live) {
   approvalSelfBusy = true
   // 전체 조회(released 포함)가 한 번 성공하기 전에 --live 로 넘어가면 끝난 worker 터미널이 worker 가 아닌 것으로 읽힌다
   const useLive = live && approvalSelfFull
+  const started = Date.now()
+  let exitCode = null
+  let terminal = null
+  let worker = null
+  let reason
   try {
-    const value = JSON.parse(await run($, ['node', '--disable-warning=ExperimentalWarning',
-      $.plugin.root + '/extensions/work-board/bin/approvals.ts', ...approvalSelfArgs(live, approvalSelfFull)], SELF_TIMEOUT_MS))
-    if (!useLive && typeof value.worker === 'boolean') approvalSelfFull = true
-    const worker = approvalSelf.worker === true || value.worker === true ? true : value.worker === false ? false : null
-    approvalSelf = { known: true, terminal: typeof value.terminal === 'string' ? value.terminal : null, worker }
-  } catch {
-    approvalSelf = { ...approvalSelf, known: true, worker: approvalSelf.worker === true ? true : null }
+    const cwd = await startFolder($)
+    const result = await $.process.run(['node', '--disable-warning=ExperimentalWarning',
+      $.plugin.root + '/extensions/work-board/bin/approvals.ts', ...approvalSelfArgs(live, approvalSelfFull)],
+      cwd ? { timeoutMs: SELF_TIMEOUT_MS, cwd } : { timeoutMs: SELF_TIMEOUT_MS })
+    exitCode = result.exitCode
+    if (exitCode !== 0) {
+      const lines = String(result.stderr || '').trim().split('\n')
+      throw new Error(lines.find(line => line && !line.startsWith('STALE-BUNDLE ')) || lines[0] || '자식 프로세스가 실패했어요')
+    }
+    if (result.isStdoutTruncated) throw new Error('조회 결과가 출력 한도에서 잘렸어요')
+    let value
+    try { value = JSON.parse(result.stdout) } catch { throw new Error('조회 결과를 JSON으로 읽지 못했어요') }
+    if (!value || ![true, false, null].includes(value.worker)) throw new Error('조회 결과에 worker 판정값이 없어요')
+    terminal = typeof value.terminal === 'string' ? value.terminal : null
+    worker = value.worker
+    reason = worker === null ? 'worker 여부를 판정하지 못했어요 (worker=null)' : 'worker=' + worker
+    if (!useLive && typeof worker === 'boolean') approvalSelfFull = true
+  } catch (failure) {
+    reason = 'self 조회 실패: ' + String(failure?.message || failure).split(/[\r\n]/)[0]
   } finally {
     approvalSelfBusy = false
   }
+  if (approvalSelf.worker === true && worker !== true) reason += ' (이전에 worker로 확인한 창)'
+  const detail = reason + ' | 터미널 ' + (terminal ?? '확인되지 않음') + ' | 종료 코드 ' + (exitCode ?? '확인되지 않음') +
+    ' | ' + (Date.now() - started) + 'ms | 플러그인 ' + $.plugin.root
+  approvalSelf = { known: true, terminal, worker: approvalSelf.worker === true ? true : worker, detail }
+  console.warn('[work-board] 승인 창 조회: ' + detail)
   $.ui.invalidate('ui.render')
 }
 
@@ -2284,6 +2306,7 @@ export function register(on) {
               : controls === 'text'
                 ? dim('text', '명령을 올린 코디네이터 창에서 눌러요')
                 : dim('guide', controls === 'checking' ? '누를 수 있는 창인지 확인하는 중이에요' : '코디네이터 창이나 다른 창에서 누르세요')),
+          ...(controls === 'guide' ? [indent('self', 2, dim('detail', approvalSelf.detail))] : []),
           ...(controls === 'press' && reviseKey === reviseKeyOf ? [indent('note', 2, Input({
             key: 'approval-note:' + entry.id + ':' + entry.version,
             label: '고칠 내용',
