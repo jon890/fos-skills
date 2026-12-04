@@ -366,14 +366,14 @@ describe('지시서, PR 본문, 기준 브랜치', () => {
     has(out, `  PR 본문을 남긴다 ${body}: 살아 있는 지시서 목록을 읽지 못했다`)
   })
 
-  test('지시서 폴더 옆의 PR 본문 파일을 지운다', () => {
+  test('지시서 폴더 옆의 PR 본문 파일을 휴지통으로 옮긴다', () => {
     const path = worktree('mac/body')
     squashMerge('mac/body', path)
     const orch = join(fx.repo, '.orch')
     mkdirSync(join(orch, 'specs'), { recursive: true })
     for (const name of ['pr-body.md', 'pr-mac-body.md', 'pr-1.md', 'pr-other.md']) writeFileSync(join(orch, name), 'x')
     const dry = runSweep(['--specs-dir', '.orch/specs'])
-    has(dry, `PR 본문을 지울 것 ${join(orch, 'pr-mac-body.md')}`)
+    has(dry, `PR 본문을 휴지통으로 옮길 것 ${join(orch, 'pr-mac-body.md')}`)
     runSweep(['--specs-dir', '.orch/specs', '--apply'])
     const left = readdirSync(orch)
       .filter((name) => name.startsWith('pr-') && name.endsWith('.md'))

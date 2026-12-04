@@ -73,8 +73,9 @@
 //                  줄은 `남김 <경로>: 끊긴 worker <dispatch>, 다시 띄우거나 직접 정리한다` 다(unknown 은 「끊김인지 확인하지 못한 failed dispatch」).
 //                  `orch worker resume` 이나 새 dispatch 가 뜨면 가장 최근 행이 그것이라 다시 보통 규칙을 따른다.
 //                  오류로 끝난 failed(heldDispatch 가 null)는 지금처럼 끝난 것으로 보고 정리한다
-//     띄우기 실패  PR 없이 커밋 0개로 끝난 워크트리의 가장 최근 dispatch 가 띄우기 실패(agent_readiness, dispatch_input)면 워크트리는 치우되
-//                  지시서는 남긴다(lib/worker-state.ts 의 startFailure). 같은 지시서로 다시 띄운다. 그 뒤는 「워크트리 없는 지시서」 의 기한을 따른다
+//     성공하지 않은 끝  PR 이 MERGED 가 아닌 워크트리의 가장 최근 dispatch 가 성공으로 끝나지 않았으면(failed, canceled. 띄우기 실패,
+//                  worker-stop 으로 멈춤, 실패 보고, 버림) 워크트리는 치우되 지시서는 남긴다(lib/worker-state.ts 의 unsuccessfulEnd).
+//                  같은 지시서로 다시 띄운다. 그 뒤는 「워크트리 없는 지시서」 의 기한을 따른다
 //     PR 본문의 기능 완료 근거 글로는 남기지 않는다(사용자 결정 2026-11-24)
 //     --remove-kept <경로> 로 준 워크트리는 위 규칙을 넘어 정리한다. 지시서도 함께 지운다.
 //     커밋 안 된 변경, 원격에 없는 커밋, 살아 있는 worker, 터미널 소유 확인은 그대로 막는다.
@@ -172,7 +173,7 @@
 //
 // 실행 순서 (worktree 마다):
 //     그 경로의 Orca 터미널 close(PR 이 MERGED 이거나 PR 없이 끝난 워크트리일 때만. 머지 없이 CLOSED 가 된 내 PR 이면 그 dispatch 의 터미널만), 끝난 Dispatch release, `remove-worktree.ts --delete-branch --merged-head`,
-//     원격 브랜치 삭제(이미 없으면 통과), 지시서와 PR 본문 파일 삭제.
+//     원격 브랜치 삭제(이미 없으면 통과), 지시서와 PR 본문 파일을 휴지통으로 옮기기.
 //     remove-worktree.ts 는 scriptPath('remove-worktree') 와 lib/proc.ts 의 scriptCommand 로 cleanup/remove-worktree.ts 를 부른다.
 //     기준 브랜치, `release/*`, 다른 열린 PR 의 base 인 브랜치는 지우지 않는다.
 //     worktree 없이 남은 로컬 브랜치도 같은 조건으로 판정해 지운다. 그다음 리뷰 흔적(reviews.ts 파일 맨 위 설명의 「리뷰 흔적」)을 지운다. 로컬 브랜치 없이 직접 머지한 PR 과
@@ -214,7 +215,7 @@ import { basename } from 'node:path'
 import { closeForClosedPr, closeTerminals, emptyShells, externalLaunched, foreignAt, foreignHandles, idleAgentPath, launchedOwn, liveTerminals, releaseDispatches, takenOverOwn, terminalsAt, workersAt } from './terminals.ts'
 import { closeTerminal as closeOrcaTerminal } from '../../lib/orca.ts'
 import { deleteRemote, merged, ownPr, prCandidates, protectedReason, remotePlan, unpushed } from './prs.ts'
-import { deleteSpecFiles, specsKept, startFailedKept, trashLaunchedSpecs } from './specs.ts'
+import { deleteSpecFiles, specsKept, trashLaunchedSpecs, unsuccessfulKept } from './specs.ts'
 import { finishStarted } from '../../lib/finish-marks.ts'
 import { fire } from '../../lib/events.ts'
 import { launchesAt } from '../../lib/launched.ts'
@@ -605,9 +606,9 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     }
     log(`  worktree 와 로컬 브랜치를 지울 것 ${branch}`)
     deleteRemote(repo, plan, args.base, false, log)
-    if (forced || !(specsKept(s, m.pr) || (byNoPr && startFailedKept(s, mine)))) {
+    if (forced || !(specsKept(s, m.pr) || (m.pr?.state !== 'MERGED' && unsuccessfulKept(s, mine)))) {
       trashLaunchedSpecs(repo, specsDir, path, false, log, args.liveSpecs, args.trash)
-      deleteSpecFiles(specsDir, name, false, log, args.liveSpecs, branch, m.pr)
+      deleteSpecFiles(specsDir, name, false, log, args.liveSpecs, branch, m.pr, args.trash)
     }
     return
   }
@@ -662,9 +663,9 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   }
   report.removed.push(path)
   deleteRemote(repo, plan, args.base, true, log)
-  if (forced || !(specsKept(s, m.pr) || (byNoPr && startFailedKept(s, mine)))) {
+  if (forced || !(specsKept(s, m.pr) || (m.pr?.state !== 'MERGED' && unsuccessfulKept(s, mine)))) {
     trashLaunchedSpecs(repo, specsDir, path, true, log, args.liveSpecs, args.trash)
-    deleteSpecFiles(specsDir, name, true, log, args.liveSpecs, branch, m.pr)
+    deleteSpecFiles(specsDir, name, true, log, args.liveSpecs, branch, m.pr, args.trash)
   }
 }
 

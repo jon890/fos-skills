@@ -10,7 +10,9 @@
 //       그 밖에는 days 일 넘게 바뀌지 않았으면 `nonconforming`. 옛 정리가 `pr-<번호>` 만 봐서 `pr-565-review-…`,
 //       `plan-…-preview.html` 같은 이름이 쌓였다(2026-11-24)
 // data/ 의 이름 꼴은 `data/<보드 항목 id>/` 다.
-//     - 보드에 그 id 가 없는 폴더는 `board-removed`. 보드를 읽지 못하면(null) 남긴다
+//     - 보드에 그 id 가 없고 days 일 넘게 바뀌지 않은 폴더는 `board-removed`. 보드를 읽지 못하면(null) 남긴다.
+//       요청 본문이 보드 항목 id 가 아닌 이름(`data/grok-trial/`)을 정해 쓰던 기록을 같은 날 옮겨 두 번 잃었다(2026-12-04).
+//       이름만으로는 지워진 보드 항목인지 다른 이름인지 알 수 없어 둘 다 보관 기한을 따른다
 //     - 폴더가 아닌 항목은 days 일 넘게 바뀌지 않았으면 `nonconforming`
 // previews/ 는 승인 카드가 가리키는 폴더만 본다(approvalPreviewCandidates). 미리보기 파일이 `previews/<이름>/` 안(어느 깊이든)에 있고
 //     그 폴더 안을 가리키는 카드가 모두 쓰였거나(used) 거둬졌거나(cancelled) 다른 카드로 바뀌었고(replaced), 닫힌 지
@@ -119,7 +121,7 @@ export function dataCandidates(dir: string, host: DataHost): RetentionCandidate[
     const path = join(dir, name)
     const type = kind(path)
     if (type === 'dir') {
-      if (host.boardIds && !host.boardIds.has(name)) found.push({ path, rel: name, reason: 'board-removed', pr: null })
+      if (host.boardIds && !host.boardIds.has(name) && newestMtime(path) < cutoff) found.push({ path, rel: name, reason: 'board-removed', pr: null })
     } else if (type === 'file' && newestMtime(path) < cutoff) {
       found.push({ path, rel: name, reason: 'nonconforming', pr: null })
     }
@@ -207,7 +209,7 @@ export function reasonText(candidate: RetentionCandidate, days: number): string 
   switch (candidate.reason) {
     case 'pr-closed': return `PR #${candidate.pr} 이 머지되거나 닫혔다`
     case 'stale': return `그 워크트리가 없고 ${days}일 넘게 바뀌지 않았다`
-    case 'board-removed': return '보드에 그 항목이 없다'
+    case 'board-removed': return `보드에 그 항목이 없고 ${days}일 넘게 바뀌지 않았다`
     case 'approval-closed': return '그 폴더를 가리키는 승인 카드가 모두 쓰였거나 닫혔다'
     default: return `정한 이름 꼴 밖이고 ${days}일 넘게 바뀌지 않았다`
   }

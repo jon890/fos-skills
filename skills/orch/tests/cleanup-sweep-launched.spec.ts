@@ -305,22 +305,35 @@ describe('PR 없이 끝난 워크트리', () => {
     has(calls(), 'orca terminal close --terminal term_o')
   })
 
-  // 띄우기 실패로 끝난 Task 는 같은 지시서로 다시 띄운다. 오류로 끝난 다른 failed 는 지시서도 휴지통으로 옮긴다
-  for (const [detail, kept] of [['agent_readiness', true], ['dispatch_input', true], ['settled', false]] as const) {
-    test(`커밋 없이 끝난 워크트리는 치우고 띄우기 실패면 지시서를 남긴다: ${detail}`, () => {
-      const name = `meas-start-${detail.replace('_', '-')}`
+  // 성공으로 끝나지 않은 dispatch(띄우기 실패, worker-stop 으로 멈춤, 실패 보고, 버림)는 같은 지시서로 다시 띄운다.
+  // 성공으로 끝난(completed) dispatch 의 지시서만 휴지통으로 옮긴다
+  const ends = [
+    ['agent_readiness', 'failed', 'failed', '띄우기에 실패했다(agent_readiness)'],
+    ['dispatch_input', 'failed', 'failed', '띄우기에 실패했다(dispatch_input)'],
+    ['process_stopped', 'failed', 'stopped', '멈췄다(process_stopped)'],
+    ['settled', 'failed', 'fenced', '성공으로 끝나지 않았다(settled)'],
+    [undefined, 'canceled', 'abandoned', '성공으로 끝나지 않았다(canceled/abandoned)'],
+    [undefined, 'completed', 'succeeded', null],
+  ] as const
+  for (const [detail, status, state, kept] of ends) {
+    test(`커밋 없이 끝난 워크트리는 치우고 성공하지 않은 dispatch 면 지시서를 남긴다: ${status} ${detail ?? state}`, () => {
+      const name = `meas-end-${status}-${(detail ?? state).replace('_', '-')}`
       const path = worktree(name, { commits: 0, push: false })
       const specs = join(fx.repo, '.orch/specs')
       mkdirSync(specs, { recursive: true })
       const spec = join(specs, `spec-${name}.md`)
       writeFileSync(spec, `브랜치: \`${name}\`\n`)
-      ownTerminal(path, { status: 'failed', state: 'fenced', detail, record: { spec } })
-      const trash = join(fx.tmp, `trash-${detail}`)
+      ownTerminal(path, { status, state, ...(detail ? { detail } : {}), record: { spec } })
+      const trash = join(fx.tmp, `trash-${name}`)
       const out = runSweep(['--run', 'run_x', '--specs-dir', '.orch/specs', '--trash', trash, '--apply'])
       gone(path, out)
-      assert.equal(existsSync(spec), kept, out)
-      if (kept) has(out, `지시서 남김: dispatch ctx_o 가 띄우기에 실패했다(${detail})`)
-      else lacks(out, '지시서 남김')
+      assert.equal(existsSync(spec), kept !== null, out)
+      if (kept) has(out, `지시서 남김: dispatch ctx_o 가 ${kept}`)
+      else {
+        lacks(out, '지시서 남김')
+        // 지시서는 바로 지우지 않고 휴지통으로 옮긴다
+        assert.ok(existsSync(join(trash, '.orch', 'specs', `spec-${name}.md`)), out)
+      }
     })
   }
 
@@ -546,17 +559,24 @@ describe('상태 파일 보존 기한', () => {
     assert.ok(existsSync(join(trash, 'handoff/pr-565-review-3n09s8zy/out.md')))
   })
 
-  test('data/<보드 항목 id>/ 는 보드에서 그 항목이 지워지면 옮긴다', () => {
+  test('data/ 의 보드에 없는 폴더는 보관 기한이 지나야 옮긴다', () => {
     const trash = join(fx.tmp, 'trash')
     writeFileSync(join(fx.repo, 'board.json'), JSON.stringify({ items: [{ id: 'item-live', status: 'doing' }] }))
     file('config.json', JSON.stringify({ finish: { board: 'board.json' } }))
     const live = file('data/item-live/base.json', '{}')
-    const removed = file('data/item-gone/base.json', '{}', 0)
+    const removed = file('data/item-gone/base.json', '{}')
+    // 폴더는 안의 가장 늦은 수정 시각으로 본다. 폴더 자신도 기한 전으로 돌린다
+    const old = new Date(Date.now() - 4 * 86_400_000)
+    utimesSync(dirname(removed), old, old)
+    // 보드 항목 id 가 아닌 이름이거나 막 지운 항목이라도 기한 안이면 남긴다(2026-12-04 data/grok-trial/ 을 같은 날 옮김)
+    const fresh = file('data/grok-trial/fos-skills.md', '표', 0)
     const loose = file('data/raw.csv', 'a,b\n')
     const out = runSweep(['--apply', '--trash', trash])
     exists(live, out)
+    exists(fresh, out)
     gone(removed, out)
     gone(loose, out)
+    has(out, '보드에 그 항목이 없고 3일 넘게 바뀌지 않았다')
     assert.ok(existsSync(join(trash, 'data/item-gone/base.json')))
   })
 

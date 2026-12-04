@@ -53,8 +53,10 @@
 //     하나라도 lost 나 unknown 이면 그 행을 낸다. Run 사이의 순서는 확인하지 못해 남기는 쪽으로 본다.
 //     살아 있지도 끝나지도 않은 행(dispatched 인데 workerState 가 abandoned 같은 것)도 unknown 이다. 복구가 failed 로 닫기 전의 끊김일 수 있다.
 //     같은 Run 에서 resume 이나 새 dispatch 가 떴으면 가장 최근 행이 그것이라 그 Run 은 보통 규칙으로 돌아간다
-// startFailure 는 같은 방식으로 각 Run 의 가장 최근 행을 보고, 띄우기 실패(START_FAILURE_DETAILS)로 끝난 행을 낸다.
-//     정리 도구는 커밋 없이 끝난 그 워크트리를 치우되 지시서는 남긴다. 다시 띄울 때 같은 지시서를 쓴다
+// unsuccessfulEnd 는 같은 방식으로 각 Run 의 가장 최근 행을 보고, 성공으로 끝나지 않은 행(dispatchStatus 가 failed, canceled)을 낸다.
+//     띄우기 실패(START_FAILURE_DETAILS), 코디네이터 중지(process_stopped), 실패 보고, 버림이 모두 든다.
+//     정리 도구는 PR 이 머지되지 않은 그 워크트리를 치우더라도 지시서는 남긴다. 다시 띄울 때 같은 지시서를 쓴다.
+//     예전에는 띄우기 실패만 남겨 worker-stop 으로 멈춘 worker 의 지시서가 사라졌다(2026-12-04 ctx_bfacb742816e)
 
 import { objectOr } from '../core/json.ts'
 import { orcaJson } from './orca.ts'
@@ -207,14 +209,21 @@ export function heldDispatch(rows: Row[]): Held | null {
   return null
 }
 
-// 머리 주석의 startFailure. 각 Run 의 가장 최근 행 가운데 띄우기 실패로 끝난 첫 행의 dispatch 와 이유다. 없으면 null 이다
-export function startFailure(rows: Row[]): { dispatch: string; detail: string } | null {
+const UNSUCCESSFUL_DISPATCH = new Set(['failed', 'canceled'])
+
+// 머리 주석의 unsuccessfulEnd. 각 Run 의 가장 최근 행 가운데 성공으로 끝나지 않은 첫 행의 dispatch 와 이유다. 없으면 null 이다.
+// why 는 사람이 읽을 이유다(띄우기 실패, 멈춤, 그 밖)
+export function unsuccessfulEnd(rows: Row[]): { dispatch: string; detail: string; why: string } | null {
   const seen = new Set<unknown>()
   for (const row of rows) {
     if (seen.has(row.runId)) continue
     seen.add(row.runId)
-    const detail = objectOr(objectOr(row.projection).stage).detail
-    if (row.dispatchStatus === 'failed' && typeof detail === 'string' && START_FAILURE_DETAILS.has(detail)) return { dispatch: id(row), detail }
+    const status = String(row.dispatchStatus ?? '')
+    if (!UNSUCCESSFUL_DISPATCH.has(status)) continue
+    const stage = objectOr(objectOr(row.projection).stage).detail
+    const detail = typeof stage === 'string' && stage ? stage : `${status}/${String(row.workerState ?? '?')}`
+    const why = START_FAILURE_DETAILS.has(detail) ? '띄우기에 실패했다' : detail === 'process_stopped' ? '멈췄다' : '성공으로 끝나지 않았다'
+    return { dispatch: id(row), detail, why }
   }
   return null
 }
