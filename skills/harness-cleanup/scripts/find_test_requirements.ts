@@ -20,9 +20,12 @@
 // `확인` 처럼 흔한 낱말은 이 줄이 수백 건이 되어, 펼치면 진짜 근거가 묻힌다.
 // 찾지 못해도 종료 코드는 0 이다. 출력의 「없음」 으로 판정한다.
 //
-// `--document` 를 주면 대상 문서와 같은 스킬의 tests/test/__tests__ 아래에서
-// readFileSync 를 쓰고 그 문서 파일 이름을 따옴표로 적은 테스트를 후보로 함께 낸다.
-// 스킬 밖 문서는 저장소 전체 테스트에서 후보를 찾는다.
+// `--document` 를 주면 그 문서를 읽는 테스트를 후보로 함께 낸다.
+// 같은 스킬의 tests/test/__tests__ 는 readFileSync 와 문서 파일 이름의 따옴표를 본다.
+// 문서가 스킬 안에 있어도 다른 스킬의 테스트를 본다. 그 테스트는 readFileSync 가 있고,
+// 저장소 기준 경로가 한 문자열에 있거나 따옴표 조각을 이어 만든 경로에 있어야 한다.
+// 경로가 변수만으로 만들어지면 찾지 못한다. 출력에 그 한계를 한 줄로 알린다.
+// 스킬 밖 문서는 저장소 전체 테스트에서 파일 이름 따옴표로 후보를 찾는다.
 // 문서 경로는 저장소 기준이며 반복해서 줄 수 있다. 같은 스킬은 가장 가까운 SKILL.md 로 정한다.
 // 후보는 문장을 요구한다는 증거가 아니다. 구절·상수로 만든 단언까지 직접 읽어 확인한다.
 // Usage: node find_test_requirements.ts <repo-root> <문자열> [<문자열> ...] [--loose] [--document <대상 문서>]
@@ -56,7 +59,7 @@ git 저장소가 아니면 디렉터리를 순회하고 \`.git\`, \`node_modules
 \`확인\` 처럼 흔한 낱말은 이 줄이 수백 건이 되어, 펼치면 진짜 근거가 묻힌다.
 찾지 못해도 종료 코드는 0 이다. 출력의 「없음」 으로 판정한다.
 
-문서 테스트 후보는 --document 로 대상 문서를 지정한다. 같은 스킬의 테스트에서 readFileSync 와 문서 파일 이름을 찾는다. 스킬 밖이면 저장소 전체 테스트를 본다.
+문서 테스트 후보는 --document 로 대상 문서를 지정한다. 같은 스킬의 테스트에서 readFileSync 와 문서 파일 이름을 찾는다. 문서가 스킬 안에 있어도 다른 스킬의 테스트를 본다. 그 테스트는 저장소 기준 경로를 한 문자열이나 이어 붙인 조각으로 읽어야 한다. 변수만으로 만든 경로는 찾지 못한다. 스킬 밖 문서는 저장소 전체 테스트에서 파일 이름을 찾는다.
 후보의 단언은 직접 읽는다. 문자열 검색의 「없음」 만으로 문서를 바꿔도 된다고 판단하지 않는다.
 
 Usage: node find_test_requirements.ts <repo-root> <문자열> [<문자열> ...] [--loose] [--document <대상 문서>]
@@ -132,6 +135,90 @@ function requires(needle: string, line: string): boolean {
 function loosely(needle: string, line: string): boolean {
   const bare = strippedForm(needle)
   return Boolean(bare) && line.includes(bare)
+}
+
+const READ_CALL = /\breadFileSync\s*\(/u
+const JOIN_GAP = /^[\s,+/().\\A-Za-z0-9_$]*$/u
+const MAX_JOIN_GAP = 60
+
+function quotesToken(text: string, token: string): boolean {
+  return ['"', "'", '`'].some((quote) => text.includes(`${quote}${token}${quote}`))
+}
+
+function readsByName(text: string, name: string): boolean {
+  return READ_CALL.test(text) && quotesToken(text, name)
+}
+
+// 앞에 `/` 가 붙어도 경로로 본다. 뒤에 경로 글자가 더 있으면 다른 파일이다
+function containsPath(text: string, target: string): boolean {
+  if (!target) return false
+  let from = 0
+  while (from < text.length) {
+    const at = text.indexOf(target, from)
+    if (at < 0) return false
+    const beforeOk = at === 0 || !/[A-Za-z0-9_.-]/.test(text[at - 1])
+    const after = text[at + target.length]
+    const afterOk = after === undefined || !/[A-Za-z0-9_./-]/.test(after)
+    if (beforeOk && afterOk) return true
+    from = at + 1
+  }
+  return false
+}
+
+function stringLiterals(text: string): { value: string; start: number; end: number }[] {
+  const out: { value: string; start: number; end: number }[] = []
+  const pattern = /'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/gu
+  for (const match of text.matchAll(pattern)) {
+    const raw = match[0]
+    const start = match.index ?? 0
+    out.push({ value: raw.slice(1, -1), start, end: start + raw.length })
+  }
+  return out
+}
+
+// `+` 는 문자열을 그대로 붙이고, join 의 쉼표는 경로 구분자로 붙인다
+function assemble(pieces: { value: string; gapBefore: string | null }[]): string {
+  let acc = pieces[0]?.value ?? ''
+  for (const piece of pieces.slice(1)) {
+    const gap = piece.gapBefore ?? ''
+    if (gap.includes('+') && !gap.includes(',')) acc += piece.value
+    else {
+      const left = acc.endsWith('/') ? acc.slice(0, -1) : acc
+      const right = piece.value.startsWith('/') ? piece.value.slice(1) : piece.value
+      acc = right === '' ? left : `${left}/${right}`
+    }
+  }
+  return acc
+}
+
+function hasPathSequence(text: string, target: string): boolean {
+  const want = target.split('/').filter(Boolean)
+  if (!want.length) return false
+  const flat = text.replaceAll('\\', '/').split('/').filter((seg) => seg !== '' && seg !== '.')
+  for (let i = 0; i + want.length <= flat.length; i++) {
+    if (want.every((seg, j) => flat[i + j] === seg)) return true
+  }
+  return false
+}
+
+// 따옴표 조각을 이어 만든 경로. 변수만 있는 경로는 여기서 걸리지 않는다
+function readsByPath(text: string, relPath: string): boolean {
+  if (!READ_CALL.test(text) || !relPath || relPath === '.') return false
+  if (containsPath(text, relPath)) return true
+  const literals = stringLiterals(text)
+  let group: { value: string; gapBefore: string | null }[] = []
+  let prevEnd = 0
+  const matched = (pieces: { value: string; gapBefore: string | null }[]) => pieces.length > 0 && hasPathSequence(assemble(pieces), relPath)
+  for (const lit of literals) {
+    const gap = group.length ? text.slice(prevEnd, lit.start) : null
+    if (gap !== null && (gap.length > MAX_JOIN_GAP || !JOIN_GAP.test(gap))) {
+      if (matched(group)) return true
+      group = []
+    }
+    group.push({ value: lit.value, gapBefore: group.length ? gap : null })
+    prevEnd = lit.end
+  }
+  return matched(group)
 }
 
 export function main(args: string[]): number {
@@ -210,20 +297,25 @@ export function main(args: string[]): number {
   }
   for (const [document, skill] of documentScopes) {
     out += `\n문서를 읽는 테스트 후보: ${relativeTo(document, root)}\n`
+    const relDocument = relativeTo(document, root)
     const readers = contents.filter(([rel, lines]) => {
-      if (skill !== null) {
-        const path = pjoin(root, rel)
-        if (!isRelativeTo(path, skill)) return false
+      const text = lines.join('\n')
+      const path = pjoin(root, rel)
+      if (skill !== null && isRelativeTo(path, skill)) {
         const parts = pathParts(relativeTo(path, skill))
         if (!TEST_DIRS.has(parts[0])) return false
+        return readsByName(text, pathName(document)) || readsByPath(text, relDocument)
       }
-      const text = lines.join('\n')
-      const name = pathName(document)
-      return /\breadFileSync\s*\(/u.test(text) && ['"', "'", '`'].some((quote) => text.includes(`${quote}${name}${quote}`))
+      if (skill === null) return readsByName(text, pathName(document))
+      return readsByPath(text, relDocument)
     })
     for (const [rel] of readers) out += `  단언 확인: ${rel}\n`
     if (!readers.length) out += '  후보 없음\n'
-    out += '  구절이나 상수로 만든 단언을 읽는다. 후보 검색은 파일 이름과 readFileSync 표기를 기준으로 한다.\n'
+    if (skill === null) {
+      out += '  구절이나 상수로 만든 단언을 읽는다. 후보 검색은 파일 이름과 readFileSync 표기를 기준으로 한다.\n'
+    } else {
+      out += '  구절이나 상수로 만든 단언을 읽는다. 같은 스킬은 파일 이름과 readFileSync 를 보고, 다른 스킬은 저장소 기준 경로를 이어 만든 읽기도 본다. 변수만으로 만든 경로는 찾지 못한다.\n'
+    }
   }
   write(1, out)
   return 0

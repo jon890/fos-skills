@@ -222,7 +222,7 @@ describe('대상 문서를 읽는 테스트 후보', () => {
     assert.ok(report.stdout.includes('단언 확인: skills/report/tests/skill-doc.spec.ts'), report.stdout)
   })
 
-  test('같은 스킬의 테스트만 보고 문서를 읽지 않는 파일은 제외한다', () => {
+  test('파일 이름만 있는 다른 스킬 테스트와 문서를 읽지 않는 파일은 제외한다', () => {
     const r = base()
     r.file('skills/a/references/rules.md', '# 규칙\n')
     r.file('skills/a/tests/reader.spec.ts', `readFileSync(\n  join(SKILL, 'references', 'rules.md'), 'utf8')`)
@@ -233,6 +233,37 @@ describe('대상 문서를 읽는 테스트 후보', () => {
     assert.equal(done.code, 0, done.stderr)
     const candidates = done.stdout.split('단언 확인: ').slice(1).map((part) => part.split('\n')[0])
     assert.deepEqual(candidates, ['skills/a/tests/reader.spec.ts'])
+    assert.ok(done.stdout.includes('변수만으로 만든 경로는 찾지 못한다.'), done.stdout)
+  })
+
+  test('다른 스킬이 경로를 이어 읽으면 후보에 포함하고 변수만인 경로는 빼며 한계를 알린다', () => {
+    const r = base()
+    r.file('export-only-skills/content-preview/SKILL.md', '# 미리보기\n')
+    r.file('skills/orch/tests/docs-contract.spec.ts', `
+      const callers = [
+        ['content-preview', join(ORCH, '..', '..', 'export-only-skills', 'content-preview', 'SKILL.md'), '\`--kind post\`'],
+      ]
+      const doc = readFileSync(file, 'utf8')
+    `)
+    r.file('skills/c/tests/concat.spec.ts', `readFileSync(root + '/export-only-skills/' + 'content-preview/SKILL.md', 'utf8')`)
+    r.file('skills/d/tests/whole.spec.ts', `readFileSync(root + '/export-only-skills/content-preview/SKILL.md', 'utf8')`)
+    r.file('skills/e/tests/template.spec.ts', 'readFileSync(`${root}/export-only-skills/content-preview/SKILL.md`, \'utf8\')')
+    r.file('skills/f/tests/name-only.spec.ts', `readFileSync('SKILL.md', 'utf8')`)
+    r.file('skills/g/tests/variable.spec.ts', `readFileSync(file, 'utf8')`)
+    r.file('skills/h/tests/no-read.spec.ts', `join(root, 'export-only-skills', 'content-preview', 'SKILL.md')`)
+    const done = find(r, '없는 문장', '--document', 'export-only-skills/content-preview/SKILL.md')
+    assert.equal(done.code, 0, done.stderr)
+    const candidates = done.stdout.split('단언 확인: ').slice(1).map((part) => part.split('\n')[0]).sort()
+    assert.deepEqual(candidates, [
+      'skills/c/tests/concat.spec.ts',
+      'skills/d/tests/whole.spec.ts',
+      'skills/e/tests/template.spec.ts',
+      'skills/orch/tests/docs-contract.spec.ts',
+    ])
+    assert.ok(done.stdout.includes('변수만으로 만든 경로는 찾지 못한다.'), done.stdout)
+    assert.ok(!done.stdout.includes('skills/f/'), done.stdout)
+    assert.ok(!done.stdout.includes('skills/g/'), done.stdout)
+    assert.ok(!done.stdout.includes('skills/h/'), done.stdout)
   })
 
   test('후보 없음도 문장 검색 결과와 구분한다', () => {
