@@ -1,123 +1,32 @@
 #!/usr/bin/env node
-// 공용 스킬을 팀 저장소로 내보낸다.
+// 공용 스킬을 팀 저장소로 내보낸다. 원본 저장소도 팀 저장소도 커밋하지 않는다.
 //
-// 이 저장소가 원본이다. 팀 저장소의 것은 사본이므로 거기서 고치면 다음 내보내기에 덮인다.
-// 팀원이 저장소를 둘 받지 않아도 되게 사본을 두는 대신, 어긋남을 이 명령이 잡는다.
+// node scripts/export-to-team.ts                           작업 트리의 파일 차이 (읽기 전용)
+// node scripts/export-to-team.ts --source-ref <커밋>        해당 원본 커밋과 팀 작업 트리의 파일 차이
+// node scripts/export-to-team.ts --team-changes             최신 팀 main의 미반영 변경과 팀 PR
+// node scripts/export-to-team.ts --first-review <JSON>      스킬별 마지막 내보내기 뒤의 양쪽 차이
+// node scripts/export-to-team.ts --apply                    승인된 원본 main을 깨끗한 팀 워크트리에 적용
 //
-// 사용법:
-//   node scripts/export-to-team.ts            어긋난 파일만 출력한다. 어긋나면 종료 코드 1
-//   node scripts/export-to-team.ts --apply    이 저장소의 내용을 팀 저장소로 복사한다
-//   --source-ref <커밋>                       작업 트리 대신 그 커밋의 내용을 원본으로 쓴다. --apply 와 함께 쓸 수 있다
+// --apply 에 --source-ref 를 주면 원본 main에 머지된 그 커밋을 쓴다. 기본값은 origin/main이다.
+// --team-changes 에 --cached 를 주면 가져오기와 PR 조회 없이 로컬 origin/main을 읽는다. 커밋 훅에서 쓴다.
+// TEAM_SKILLS_DIR 은 팀 워크트리의 루트다 (기본 ~/projects/AiSdtSkill).
 //
-// 원본은 기본으로 이 저장소(이 파일의 상위 폴더)의 작업 트리다. 체크아웃이 다른 브랜치로 바뀌면 내보내는 내용도 바뀌므로,
-// 다른 작업 중에 내보낼 때는 --source-ref origin/main 처럼 커밋을 준다. 옛 커밋(스킬을 저장소 루트에 두던 배치,
-// Python 으로 쓰던 때의 team-export 브랜치)도 목록의 스킬이 있으면 --source-ref 로 내보낸다.
-// 결과 첫 줄에 원본의 커밋 SHA 를 적는다. 팀 저장소의 커밋 메시지에 옮겨 적으면 어느 원본을 냈는지 남는다.
-//
-// 팀 저장소 위치는 TEAM_SKILLS_DIR 로 바꾼다(기본 ~/projects/AiSdtSkill). 없으면 검사를 건너뛰고 0 으로 끝난다.
-//
-// 출력 줄
-//   원본: <설명>                    첫 줄. 작업 트리면 HEAD SHA 와 커밋하지 않은 변경 여부, --source-ref 면 그 이름과 SHA
-//     없음|다름|남음   <팀 경로>    어긋난 파일. 남음은 팀에만 있는 파일이다
-//
-// 종료 코드
-//   0  같다, --apply 로 내보냈다, 팀 저장소가 없다
-//   1  어긋남이 있다(--apply 없이)
-//   2  인자 오류, 커밋을 찾지 못했다, 원본에 내보낼 디렉터리가 없다
-//   3  팀 저장소의 스킬 버전이 더 높다. 아무것도 쓰지 않았다
-//
-// 내보내는 목록(SHARED_SKILLS)은 한 줄 상수로 둔다. githooks/post-commit.ts 와
-// scripts/tests/exported-imports.spec.ts 가 scripts/export-lists.ts 로 이 파일의 글에서 읽는다.
+// 종료 코드: 0 성공, 1 읽기 전용 파일 차이, 2 잘못된 인자나 확인할 수 없는 기준과 경로, 3 미반영 팀 변경.
 
-import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
-import { dirname, join, posix } from 'node:path'
-import { PY_SPACE, pyDecode, pyPathCompare, pyReadText, pySplitLines } from '../modules/kit/py.ts'
-import { isDir, isFile, SKILL_ROOTS, sourcePath } from './skill_paths.ts'
+import { lstatSync, readdirSync, readFileSync, readlinkSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join, posix } from 'node:path'
+import { pyDecode, pyPathCompare, pySplitLines } from '../modules/kit/py.ts'
+import { isDir, SKILL_ROOTS } from './skill_paths.ts'
 import { isMainModule } from './is-main.ts'
+import { ancestor, changes, commit, entries, equal, excluded, EXPORT_RECORD, ExportError, fileContent, git, gitResult, MAIN, readBlobs, teamReader, type Snapshot } from './lib/team-skill-content.ts'
+import { checkSource, reportTeamChanges, reviewPoint } from './lib/team-skill-records.ts'
+import { applyExport, validateTeamRoot } from './lib/team-skill-worktree.ts'
 
-// 팀 저장소로 내보내는 스킬. 늘어나면 여기에 추가한다
+// 훅과 테스트가 scripts/export-lists.ts 로 이 목록을 읽는다.
 export const SHARED_SKILLS = ['content-preview', 'spec', 'technical-design', 'plan', 'implementation', 'verify', 'docs-consolidate', 'docs-audit', 'review-fix', 'korean-check', 'presentation', 'browser']
-// 개인 자산이라 내보내지 않는 경로 (스킬 디렉터리 기준 상대 경로)
-const EXCLUDE = new Set(['references/work-writing-persona.md'])
-
 const REPO_DIR = join(import.meta.dirname, '..')
 const SELF = 'scripts/export-to-team.ts'
-
-class Exit extends Error {
-  code: number
-  constructor(code: number) {
-    super(`exit ${code}`)
-    this.code = code
-  }
-}
-
-function out(line: string): void {
-  process.stdout.write(`${line}\n`)
-}
-
-function fail(code: number, message: string): never {
-  process.stderr.write(`${message}\n`)
-  throw new Exit(code)
-}
-
-function gitOut(args: string[], extra: { input?: Buffer } = {}): { ok: boolean; stdout: string } {
-  const done = spawnSync('git', ['-C', REPO_DIR, ...args], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, ...extra })
-  return { ok: !done.error && done.status === 0, stdout: done.stdout ?? '' }
-}
-
-function isJunk(rel: string): boolean {
-  // 빌드 부산물, git 내부 파일, 런타임 상태. 어느 스킬에서나 내보내지 않는다
-  const parts = rel.split('/')
-  return (
-    parts.includes('__pycache__') ||
-    parts.includes('.git') ||
-    parts.includes('.omc') ||
-    parts.includes('.orch') ||
-    parts.includes('.DS_Store') ||
-    rel.startsWith('changes/') || // 머지 때 workflow 가 지우는 변경 이력 조각(docs/adr/023-version-at-merge.md)
-    rel.endsWith('.pyc') ||
-    rel.endsWith('.pyo')
-  )
-}
-
-const S = PY_SPACE
-const VERSION_RE = new RegExp(`(?<![^\\n])(?:metadata:\\n${S}+version:${S}*"?|version:${S}*"?)([0-9]+)\\.([0-9]+)\\.([0-9]+)"?${S}*(?![^\\n])`)
-const TEAM_FRONTMATTER = new RegExp(`(?<![^\\n])metadata:\\n${S}+version:${S}*"?([0-9]+\\.[0-9]+\\.[0-9]+)"?\\n`)
-
-// SKILL.md frontmatter 의 버전. 두 저장소의 표기가 달라 둘 다 읽는다
-function versionOf(text: string): number[] | null {
-  const match = VERSION_RE.exec(text)
-  return match ? match.slice(1, 4).map(Number) : null
-}
-
-function newer(a: number[], b: number[]): boolean {
-  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i]
-  return false
-}
-
-// 번호를 다시 매길 때 원본 CHANGELOG 에서 유지한 마지막 옛 버전까지 내보낼 수 있다.
-function lastLegacyVersion(changelog: string): number[] | null {
-  if (!isFile(changelog)) return null
-  const firstLegacy = /^## ([1-9]\d*)\.(\d+)\.(\d+) \(\d{4}-\d{2}-\d{2}\)$/m.exec(pyReadText(changelog))
-  return firstLegacy ? firstLegacy.slice(1, 4).map(Number) : null
-}
-
-function targetHasNewerVersion(ours: number[], theirs: number[], source: string, target: string): boolean {
-  if (ours[0] === 0 && theirs[0] > 0) {
-    const legacy = lastLegacyVersion(join(dirname(source), 'CHANGELOG.md'))
-    if (legacy) return newer(theirs, legacy)
-  }
-  if (ours[0] > 0 && theirs[0] === 0 && lastLegacyVersion(join(dirname(target), 'CHANGELOG.md'))) return true
-  return newer(theirs, ours)
-}
-
-// 이 저장소의 metadata.version 을 팀 저장소가 검사하는 최상위 version 으로 바꾼다.
-// 두 저장소의 frontmatter 규약이 달라, 그대로 복사하면 팀 쪽 validate.sh 가 막는다
-function toTeamFrontmatter(text: string): string {
-  return text.replace(TEAM_FRONTMATTER, 'version: $1\n')
-}
 
 type Pair = [source: string, target: string]
 
@@ -143,13 +52,10 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-function rendered(repo: string, pairs: Pair[], src: string, rel: string): Buffer {
-  const raw = readFileSync(src)
-  if (posix.extname(posix.basename(src)) !== '.md' || rel.split('/').includes('tests')) return raw
-  let text = pyDecode(raw)
-  if (rel === 'SKILL.md') text = toTeamFrontmatter(text)
-  // 원본의 두 스킬 루트를 팀의 skills/ 한곳으로 내보낼 때 상대 참조도 함께 옮긴다
-  const sourceFile = src.slice(repo.length + 1)
+function rendered(pairs: Pair[], sourceFile: string, rel: string, raw: Buffer): Buffer {
+  if (posix.extname(sourceFile) !== '.md' || rel.split('/').includes('tests')) return raw
+  const text = pyDecode(raw)
+  // 원본의 스킬 배치를 팀의 skills/에 맞춘다.
   const [prefix, dst] = pairs.find(([before]) => sourceFile.startsWith(`${before}/`))!
   const targetFile = dst + sourceFile.slice(prefix.length)
   const relocate = (value: string) => {
@@ -190,207 +96,242 @@ function rendered(repo: string, pairs: Pair[], src: string, rel: string): Buffer
   return Buffer.from(result.join(''), 'utf8')
 }
 
-// rglob("*") 의 파일을 Path 정렬 순서로. 링크 폴더는 따라 들어가지 않는다
 function walkFiles(base: string): string[] {
   const found: string[] = []
   const visit = (dir: string, rel: string) => {
-    for (const name of readdirSync(dir)) {
-      const path = join(dir, name)
-      const sub = rel ? `${rel}/${name}` : name
-      const stat = lstatSync(path)
-      if (stat.isDirectory()) visit(path, sub)
-      else if (isFile(path)) found.push(sub)
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const sub = rel ? `${rel}/${entry.name}` : entry.name
+      if (excluded(sub)) continue
+      if (entry.isDirectory()) visit(join(dir, entry.name), sub)
+      else if (entry.isFile()) found.push(sub)
+      else throw new ExportError(`스킬에 일반 파일이 아닌 경로가 있다: ${join(base, sub)}`)
     }
   }
   visit(base, '')
   return found.sort(pyPathCompare)
 }
 
-// pathlib.Path 의 꼴. 겹친 / 와 . 조각, 끝의 / 를 지우고 .. 는 그대로 둔다. 옛 명령의 팀 경로 출력이 이 꼴이었다
-function pathlibForm(path: string): string {
-  const parts = path.split('/').filter((part, i) => (part !== '' || i === 0) && part !== '.')
-  const joined = parts.join('/')
-  return joined === '' ? (path.startsWith('/') ? '/' : '.') : joined
+function sourceSnapshot(sha?: string, skill?: string): Snapshot {
+  const tree = sha ? entries(REPO_DIR, sha, []) : undefined
+  const paths = tree ? [...tree.keys()] : []
+  const pairs = SHARED_SKILLS.flatMap((name): Pair[] => {
+    const roots = [...SKILL_ROOTS.map((prefix) => `${prefix}/${name}`), name]
+    const source = roots.find((root) => tree ? paths.some((path) => path.startsWith(`${root}/`)) : isDir(join(REPO_DIR, root)))
+    if (!source) {
+      if (skill && name !== skill) return []
+      throw new ExportError(`그 원본에 내보낼 스킬 디렉터리가 없다: ${name}`)
+    }
+    return [[source, `skills/${name}`]]
+  })
+  const files: Snapshot = new Map()
+  if (tree) {
+    const selected = pairs.filter(([, target]) => !skill || target === `skills/${skill}`)
+      .flatMap(([root, target]) => paths.filter((path) => path.startsWith(`${root}/`))
+      .map((path) => ({ path, rel: path.slice(root.length + 1), entry: tree.get(path)!, target }))
+      .filter(({ rel }) => !excluded(rel)))
+    for (const { path, entry } of selected) {
+      if (!['100644', '100755'].includes(entry.mode)) throw new ExportError(`원본 스킬에 일반 파일이 아닌 경로가 있다: ${path}`)
+    }
+    const blobs = readBlobs(REPO_DIR, selected.map(({ entry }) => entry))
+    for (const { path, rel, entry, target } of selected) {
+      const key = `${posix.basename(target)}/${rel}`
+      files.set(key, fileContent(key, rendered(pairs, path, rel, blobs.get(entry.oid)!), entry.mode === '100755'))
+    }
+  } else {
+    for (const [root, target] of pairs) {
+      const dir = join(REPO_DIR, root)
+      if (!lstatSync(dir).isDirectory()) throw new ExportError(`원본 스킬 경로가 디렉터리가 아니다: ${root}`)
+      for (const rel of walkFiles(dir)) {
+        const path = join(dir, rel)
+        const key = `${posix.basename(target)}/${rel}`
+        files.set(key, fileContent(key, rendered(pairs, `${root}/${rel}`, rel, readFileSync(path)), Boolean(statSync(path).mode & 0o100)))
+      }
+    }
+  }
+  return files
 }
 
-function exportFiles(repo: string, teamDir: string, apply: boolean): number {
-  const team = pathlibForm(teamDir)
-  const pairs = SHARED_SKILLS.map((name): Pair => [
-    sourcePath(repo, name).slice(repo.length + 1),
-    `skills/${name}`,
-  ])
-
-  // 방향 보호. 이 저장소가 원본이라는 전제는 이쪽 버전이 뒤처지지 않았을 때만 성립한다.
-  // 팀 쪽에서 직접 고친 뒤 버전을 올리면 --apply 가 그것을 옛 내용으로 되돌린다 (실측).
-  // 한 파일도 건드리기 전에 전부 본다. 복사하면서 검사하면 뒤 스킬에서 막아도 앞 스킬은 이미 덮인다.
-  const regressions: string[] = []
-  for (const [srcRel, dstRel] of pairs) {
-    if (!isDir(join(repo, srcRel))) fail(2, `이 저장소에 없다: ${srcRel}`)
-    const ourSkill = join(repo, srcRel, 'SKILL.md')
-    const theirSkill = join(team, dstRel, 'SKILL.md')
-    if (!(isFile(ourSkill) && isFile(theirSkill))) continue
-    const ours = versionOf(pyReadText(ourSkill))
-    const theirs = versionOf(pyReadText(theirSkill))
-    if (ours && theirs && targetHasNewerVersion(ours, theirs, ourSkill, theirSkill)) {
-      regressions.push(`  ${srcRel}: 팀 ${theirs.join('.')} > 이 저장소 ${ours.join('.')}`)
-    }
-  }
-  if (regressions.length > 0) {
-    out('팀 저장소의 버전이 더 높다. 내보내면 팀의 수정을 되돌린다:')
-    out(regressions.join('\n'))
-    out('\n팀 쪽 변경을 이 저장소로 먼저 가져온 뒤 다시 실행한다.')
-    return 3
-  }
-
-  const drift: string[] = []
-  for (const [srcRel, dstRel] of pairs) {
-    const srcDir = join(repo, srcRel)
-    const dstDir = join(team, dstRel)
-    const seen = new Set<string>()
-    for (const rel of walkFiles(srcDir)) {
-      if (EXCLUDE.has(rel) || isJunk(rel)) continue
-      seen.add(rel)
-      const src = join(srcDir, rel)
-      const dst = join(dstDir, rel)
-      const want = rendered(repo, pairs, src, rel)
-      if (!existsSync(dst)) drift.push(`  없음   ${dstRel}/${rel}`)
-      else if (!readFileSync(dst).equals(want)) drift.push(`  다름   ${dstRel}/${rel}`)
-      else continue
-      if (apply) {
-        mkdirSync(dirname(dst), { recursive: true })
-        writeFileSync(dst, want)
-        chmodSync(dst, statSync(src).mode & 0o7777)
+function previewTeam(team: string): Snapshot {
+  const files: Snapshot = new Map()
+  for (const name of SHARED_SKILLS) {
+    let dir = join(team, 'skills', name)
+    const canonical = join(team, 'plugins', 'nhn-dev', 'skills', name)
+    const info = lstatSync(dir, { throwIfNoEntry: false })
+    if (!info) continue
+    if (info.isSymbolicLink()) {
+      const target = readlinkSync(dir)
+      if (posix.isAbsolute(target) || posix.normalize(posix.join(posix.dirname(dir), target)) !== canonical ||
+        ['plugins', 'plugins/nhn-dev', 'plugins/nhn-dev/skills'].some((path) => !lstatSync(join(team, path), { throwIfNoEntry: false })?.isDirectory())) {
+        throw new ExportError(`팀 스킬 링크가 정해진 본체를 가리키지 않는다: skills/${name}`)
       }
+      dir = canonical
     }
-    // 이 저장소에서 지운 파일이 사본에만 남는 것도 어긋남이다
-    if (isDir(dstDir)) {
-      for (const rel of walkFiles(dstDir)) {
-        if (EXCLUDE.has(rel) || isJunk(rel) || seen.has(rel)) continue
-        drift.push(`  남음   ${dstRel}/${rel}`)
-        if (apply) unlinkSync(join(dstDir, rel))
-      }
+    if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) throw new ExportError(`팀 스킬 경로가 디렉터리가 아니다: skills/${name}`)
+    for (const rel of walkFiles(dir)) {
+      const path = join(dir, rel)
+      const key = `${name}/${rel}`
+      files.set(key, fileContent(key, readFileSync(path), Boolean(statSync(path).mode & 0o100)))
     }
   }
+  return files
+}
 
-  if (drift.length === 0) {
-    out('팀 저장소의 사본이 원본과 같다.')
+function driftLines(before: Snapshot, after: Snapshot): string[] {
+  const paths = changes(before, after).sort(pyPathCompare)
+  return SHARED_SKILLS.flatMap((name) => paths.filter((key) => key.startsWith(`${name}/`)).map((key) => {
+    const kind = !before.has(key) ? '없음' : !after.has(key) ? '남음' : '다름'
+    return `  ${kind}   skills/${key}`
+  }))
+}
+
+function preview(team: string, sourceRef: string, sourceSha?: string): number {
+  const head = gitResult(REPO_DIR, ['rev-parse', 'HEAD'])
+  let description = '작업 트리 (git 저장소 아님)'
+  if (sourceSha) description = `${sourceRef} (${sourceSha})`
+  else if (head.status === 0) {
+    description = `작업 트리 (HEAD ${head.stdout.toString().trim()})`
+    const roots = SHARED_SKILLS.flatMap((name) => [...SKILL_ROOTS.map((prefix) => `${prefix}/${name}`), name])
+    if (git(REPO_DIR, ['--no-optional-locks', 'status', '--porcelain', '--', ...roots]).length) description += ', 커밋하지 않은 변경 있음'
+  }
+  console.log(`원본: ${description}`)
+  const lines = driftLines(previewTeam(team), sourceSnapshot(sourceSha))
+  if (!lines.length) {
+    console.log('팀 저장소의 사본이 원본과 같다.')
     return 0
   }
-  if (apply) {
-    out('팀 저장소에 내보냈다:')
-    out(drift.join('\n'))
-    out(`\n${team} 에서 커밋해야 팀에 전파된다.`)
-    return 0
-  }
-  out('팀 저장소의 사본이 원본과 어긋난다:')
-  out(drift.join('\n'))
-  out(`\n팀 저장소: ${team}`)
-  out(`반영: ${SELF} --apply`)
+  console.log('팀 저장소의 사본이 원본과 어긋난다:')
+  console.log(lines.join('\n'))
+  console.log(`\n팀 저장소: ${team}\n미반영 팀 변경 조회: node ${SELF} --team-changes`)
   return 1
 }
 
-// 그 원본에서 스킬의 실제 경로를 고른다. 옛 커밋도 내보낼 수 있게 저장소 루트도 본다
-function sharedPaths(sourceRef: string, sourceSha: string): string[] {
-  if (!sourceRef) {
-    const paths: string[] = []
-    for (const name of SHARED_SKILLS) {
-      try {
-        paths.push(sourcePath(REPO_DIR, name).slice(REPO_DIR.length + 1))
-      } catch {
-        // 찾지 못한 스킬은 아래 개수 대조에서 걸린다
-      }
-    }
-    return paths
+function firstReview(file: string, sourceMain: string, team: string, teamMain: string, readTeam: ReturnType<typeof teamReader>): number {
+  let points: unknown
+  try {
+    points = JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    throw new ExportError(`첫 대조 JSON 파일을 읽지 못했다: ${file}`)
   }
-  const files = pySplitLines(gitOut(['ls-tree', '-r', '--name-only', sourceSha]).stdout)
-  const paths: string[] = []
-  for (const name of SHARED_SKILLS) {
-    for (const prefix of [...SKILL_ROOTS, '']) {
-      const candidate = prefix ? `${prefix}/${name}` : name
-      if (files.some((file) => file.startsWith(`${candidate}/`))) {
-        paths.push(candidate)
-        break
-      }
+  if (!Array.isArray(points) || !points.length) throw new ExportError('첫 대조 파일에 스킬별 마지막 내보내기 커밋을 적는다')
+  const latestSource = sourceSnapshot(sourceMain)
+  const latestTeam = readTeam(teamMain).files
+  const seen = new Set<string>()
+  let pending = false
+  for (const point of points) {
+    if (!point || !SHARED_SKILLS.includes(point.skill) || seen.has(point.skill) ||
+      typeof point.sourceCommit !== 'string' || typeof point.teamCommit !== 'string') {
+      throw new ExportError('첫 대조 파일의 각 항목에 서로 다른 skill, sourceCommit, teamCommit을 적는다')
     }
+    const oldSource = commit(REPO_DIR, point.sourceCommit)
+    const oldTeam = commit(team, point.teamCommit)
+    if (!ancestor(REPO_DIR, oldSource, sourceMain) || !ancestor(team, oldTeam, teamMain)) {
+      throw new ExportError(`첫 대조 기준이 양쪽 main의 조상이 아니다: ${point.skill}`)
+    }
+    seen.add(point.skill)
+    const sourceBefore = sourceSnapshot(oldSource, point.skill)
+    const teamBefore = readTeam(oldTeam).files
+    const prefix = `${point.skill}/`
+    const paths = new Set([...sourceBefore.keys(), ...teamBefore.keys(), ...latestSource.keys(), ...latestTeam.keys()])
+    const review: string[] = []
+    const teamPaths = new Set<string>()
+    for (const path of [...paths].filter((path) => path.startsWith(prefix)).sort(pyPathCompare)) {
+      const source = latestSource.get(path)
+      const theirs = latestTeam.get(path)
+      const sourceChanged = !equal(sourceBefore.get(path), source)
+      const teamChanged = !equal(teamBefore.get(path), theirs)
+      if (!sourceChanged && !teamChanged && equal(source, theirs)) continue
+      const same = equal(source, theirs)
+      const baselineDiffers = !equal(sourceBefore.get(path), teamBefore.get(path))
+      if (teamChanged) teamPaths.add(path)
+      const label = same ? '양쪽 동일' : baselineDiffers ? '기존 차이 검토' : teamChanged && sourceChanged ? '양쪽 변경' :
+        teamChanged ? '팀 변경' : '원본 변경'
+      if (!same && (teamChanged || baselineDiffers)) pending = true
+      review.push(`  ${label} skills/${path}`)
+    }
+    console.log(`${point.skill} (원본 ${oldSource}, 팀 ${oldTeam})`)
+    if (review.length) console.log(review.join('\n'))
+    reportTeamChanges(team, oldTeam, teamMain, readTeam, true, (path) => teamPaths.has(path), '첫 대조 기준 뒤의 팀 변경')
   }
-  return paths
+  return pending ? 3 : 0
 }
 
 export function main(argv: string[]): number {
   let apply = false
+  let report = false
+  let cached = false
   let sourceRef = ''
+  let firstReviewFile = ''
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     if (arg === '--apply') apply = true
-    else if (arg === '--source-ref') {
-      const value = argv[i + 1] ?? ''
-      if (value === '' || value.startsWith('-')) fail(2, '--source-ref 뒤에 커밋이나 브랜치를 준다')
-      sourceRef = value
-      i++
-    } else fail(2, `알 수 없는 인자: ${arg}  (쓸 수 있는 것은 --apply, --source-ref 다)`)
+    else if (arg === '--team-changes') report = true
+    else if (arg === '--cached') cached = true
+    else if (arg === '--source-ref' || arg === '--first-review') {
+      const value = argv[++i]
+      if (!value || value.startsWith('-')) throw new ExportError(`${arg} 뒤에 ${arg === '--source-ref' ? '커밋이나 브랜치를' : 'JSON 파일 경로를'} 준다`)
+      if (arg === '--source-ref') sourceRef = value
+      else firstReviewFile = value
+    } else throw new ExportError(`알 수 없는 인자: ${arg}`)
   }
-  const team = process.env.TEAM_SKILLS_DIR || join(homedir(), 'projects/AiSdtSkill')
-
-  // 잘못된 ref 는 팀 저장소가 없는 환경에서도 드러나게, 팀 저장소 확인보다 앞에서 푼다
-  let sourceSha = ''
-  if (sourceRef) {
-    const found = gitOut(['rev-parse', '--verify', '--quiet', `${sourceRef}^{commit}`])
-    if (!found.ok) fail(2, `커밋을 찾지 못했다: ${sourceRef}`)
-    sourceSha = found.stdout.trim()
+  if (Number(apply) + Number(report) + Number(Boolean(firstReviewFile)) > 1 || (cached && !report) ||
+    (sourceRef && (firstReviewFile || report))) {
+    throw new ExportError('조회와 적용 방식을 하나만 고른다. --cached는 --team-changes에서 쓴다')
   }
 
-  if (!isDir(join(team, 'skills'))) {
-    out(`팀 저장소가 없어 건너뛴다: ${team}`)
+  const sourceSha = sourceRef ? commit(REPO_DIR, sourceRef) : undefined
+  const teamDir = posix.normalize(process.env.TEAM_SKILLS_DIR || join(homedir(), 'projects/AiSdtSkill')).replace(/(.)\/$/, '$1')
+  if (!isDir(teamDir)) {
+    if (apply || firstReviewFile) throw new ExportError(`팀 저장소가 없다: ${teamDir}`)
+    console.log(`팀 저장소가 없어 건너뛴다: ${teamDir}`)
+    return 0
+  }
+  if (!apply && !report && !firstReviewFile) {
+    if (!lstatSync(join(teamDir, 'skills'), { throwIfNoEntry: false })?.isDirectory()) throw new ExportError('팀의 skills 경로를 확인한다')
+    return preview(teamDir, sourceRef, sourceSha)
+  }
+
+  const sourceMain = commit(REPO_DIR, MAIN)
+  const selectedSource = sourceSha ?? sourceMain
+  if (apply && !ancestor(REPO_DIR, selectedSource, sourceMain)) {
+    throw new ExportError(`원본 main에 포함된 커밋으로 내보낸다: ${selectedSource}`)
+  }
+  const team = validateTeamRoot(teamDir)
+  if (!cached) git(team, ['fetch', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--no-auto-maintenance', 'origin', `+refs/heads/main:${MAIN}`])
+  const teamMain = commit(team, MAIN)
+  const readTeam = teamReader(team, SHARED_SKILLS)
+  if (firstReviewFile) return firstReview(firstReviewFile, sourceMain, team, teamMain, readTeam)
+  const point = reviewPoint(REPO_DIR, sourceMain, team, teamMain, SHARED_SKILLS, readTeam)
+  if (reportTeamChanges(team, point.teamCommit, teamMain, readTeam, !cached)) return 3
+  if (!apply) {
+    console.log(`아직 반영하지 않은 팀 변경이 없다 (${point.teamCommit} → ${teamMain}).`)
     return 0
   }
 
-  const exported = sharedPaths(sourceRef, sourceSha)
-  if (exported.length !== SHARED_SKILLS.length) fail(2, '그 원본에 내보낼 스킬 디렉터리가 없다')
-
-  let srcDir = REPO_DIR
-  let description: string
-  let cleanup = ''
-  if (sourceRef) {
-    srcDir = mkdtempSync(join(tmpdir(), 'export-to-team-'))
-    cleanup = srcDir
-    // .gitattributes 의 export-ignore 가 붙은 파일은 archive 에서 빠져 팀 쪽 사본이 「남음」 으로 지워진다.
-    // 이 경로는 추적하는 파일만 원본으로 본다. 기본 경로는 작업 트리의 추적하지 않는 파일도 본다.
-    // 내보내는 디렉터리만 풀어 양을 줄인다.
-    // 그 커밋에 내보낼 디렉터리가 없으면 pathspec 오류이므로 기본 경로와 같게 종료 코드 2 로 끝낸다.
-    const archive = spawnSync('git', ['-C', REPO_DIR, 'archive', sourceSha, '--', ...exported], { maxBuffer: 1024 * 1024 * 1024 })
-    const untar = archive.status === 0 ? spawnSync('tar', ['-x', '-C', srcDir], { input: archive.stdout }) : null
-    if (!untar || untar.status !== 0) {
-      rmSync(cleanup, { recursive: true, force: true })
-      fail(2, `그 커밋에 내보낼 디렉터리가 없다: ${sourceRef}`)
-    }
-    description = `${sourceRef} (${sourceSha})`
-  } else {
-    // git archive 로 푼 사본처럼 git 저장소가 아니어도 기본 경로는 돌아야 한다. SHA 와 변경 표시만 생략한다
-    const head = gitOut(['rev-parse', 'HEAD'])
-    if (head.ok) {
-      description = `작업 트리 (HEAD ${head.stdout.trim()})`
-      if (gitOut(['status', '--porcelain', '--', ...exported]).stdout) description += ', 커밋하지 않은 변경 있음'
-    } else {
-      description = '작업 트리 (git 저장소 아님)'
-    }
+  checkSource(REPO_DIR, selectedSource, point)
+  const before = readTeam(teamMain)
+  const after = sourceSnapshot(selectedSource)
+  for (const path of point.imported?.teamOnlyPaths ?? []) {
+    const entry = before.files.get(path)
+    if (entry) after.set(path, entry)
+    else after.delete(path)
   }
-  out(`원본: ${description}`)
-  try {
-    return exportFiles(srcDir, team, apply)
-  } finally {
-    if (cleanup) rmSync(cleanup, { recursive: true, force: true })
-  }
+  const changed = applyExport(team, teamMain, selectedSource, before, after)
+  if (changed.length) {
+    console.log(`원본: ${selectedSource}\n팀 저장소에 내보냈다:`)
+    console.log(driftLines(before.files, after).join('\n'))
+    console.log(`\n${teamDir} 에서 스킬 변경과 ${EXPORT_RECORD}을 함께 커밋한다.`)
+  } else console.log('팀 저장소의 사본이 원본과 같다.')
+  return 0
 }
 
 function run(argv: string[]): number {
   try {
     return main(argv)
   } catch (error) {
-    if (error instanceof Exit) return error.code
-    throw error
+    console.error(error instanceof Error ? error.message : String(error))
+    return error instanceof ExportError ? 2 : 1
   }
 }
 
-// import.meta.main 은 Node 24.2 부터 있다. 24.0·24.1 에서 아무것도 하지 않고 0 으로 끝나지 않게 경로로도 본다
-const isMain = isMainModule(import.meta.url, import.meta.main)
-if (isMain) process.exitCode = run(process.argv.slice(2))
+// import.meta.main 은 Node 24.2 부터 있다. 24.0·24.1 에서 경로로도 본다.
+if (isMainModule(import.meta.url, import.meta.main)) process.exitCode = run(process.argv.slice(2))
