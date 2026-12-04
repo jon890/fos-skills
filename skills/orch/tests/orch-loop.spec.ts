@@ -1036,6 +1036,57 @@ describe('--start, --status, --stop', () => {
     assert.equal(loop(['--stop']).stdout.trim(), 'LOOP-NOT-RUNNING')
   })
 
+  test('같은 Run 의 코디네이터 터미널이 바뀌면 루프만 다시 띄운다', () => {
+    config({ pipeline: { tick_sec: 3600 } })
+    const run = 'r1'
+    const start = (terminal: string) => loop(['--run', run, '--start'], {
+      ORCA_TERMINAL_HANDLE: terminal,
+      ORCH_OUTPUT: 'short',
+    })
+    orca({ ...alive(run), bound: run })
+    const started = start('t_r1')
+    assert.equal(started.code, 0, started.stdout + started.stderr)
+    const pid = Number(loopState()?.pid)
+    assert.equal(loopState()?.terminal_handle, 't_r1')
+
+    const same = start('t_r1')
+    assert.equal(same.code, 4, same.stdout + same.stderr)
+    assert.equal(same.stdout.trim(), `LOOP-RUNNING ${pid} run=r1`)
+
+    const otherSession = start('t_other')
+    assert.equal(otherSession.code, 4, otherSession.stdout + otherSession.stderr)
+    assert.equal(otherSession.stdout.trim(), `LOOP-RUNNING ${pid} run=r1`)
+
+    // Run 등록 파일이 이미 바뀌어도 도는 프로세스의 명의는 바뀌지 않는다.
+    const registration = orchFile('state', 'loop-runs', 'r1.json')
+    const entry = JSON.parse(readFileSync(registration, 'utf8'))
+    write(registration, JSON.stringify({ ...entry, coordinator_terminal: 't_new' }))
+    legacyRun('r2')
+    const otherRegistration = orchFile('state', 'loop-runs', 'r2.json')
+    const otherEntry = readFileSync(otherRegistration, 'utf8')
+    orca({
+      bound: run,
+      runs: [{ id: run, coordinator_handle: 't_new' }],
+      terminals: [{ handle: 't_new', agentIdentity: 'claude', connected: true }],
+    })
+
+    const restarted = start('t_new')
+    assert.equal(restarted.code, 0, restarted.stdout + restarted.stderr)
+    const newPid = Number(loopState()?.pid)
+    assert.notEqual(newPid, pid)
+    assert.equal(pidAlive(pid), false)
+    assert.equal(pidAlive(newPid), true)
+    assert.equal(loopState()?.terminal_handle, 't_new')
+    assert.equal(loopState()?.bound_run, run)
+    assert.deepEqual(restarted.stdout.trim().split('\n'), [
+      `LOOP-STOPPED ${pid}`,
+      `LOOP-STARTED ${newPid} run=r1`,
+      'LOOP-RESTARTED-HANDLE t_r1 → t_new',
+    ])
+    assert.deepEqual(JSON.parse(readFileSync(registration, 'utf8')), { ...entry, coordinator_terminal: 't_new' })
+    assert.equal(readFileSync(otherRegistration, 'utf8'), otherEntry)
+  })
+
   test('부른 터미널이 다른 Run 에 묶였으면 띄우지도 등록하지도 않고 LOOP-START-FENCED 와 5 다', () => {
     config({ pipeline: { tick_sec: 3600 } })
     orca({ bound: 'X' })

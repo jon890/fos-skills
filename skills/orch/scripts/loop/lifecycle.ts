@@ -19,6 +19,7 @@
 //     읽어 ORCH_LOOP_BOUND 로 넘긴 값을 쓰고 다시 조회하지 않는다. 조회가 느려도 시작 대기 한도 안에 loop.json 을 쓰게 하려는 것이다.
 //     직접 띄운 --foreground 는 run-current 로 읽는다. 묶이지 않았으면 null 이고,
 //     읽지 못하면 적지 않는다. 묶이지 않은 루프는 여러 Run 을 조회할 수 있어 합류를 받는다.
+//     루프를 띄운 터미널은 terminal_handle 에 적는다. 같은 Run 의 현재 코디네이터가 --start 하면 이 값을 대조해 바뀐 명의로 다시 띄운다.
 //
 // Run(ADR-012 가 들였고 지금 Run 규칙은 ADR-035): 루프는 lib/loop.ts 의 「Run 등록」 이 정한 Run 들을 맡는다. 앞이 주 Run 이다.
 //     부모는 틱마다 등록을 읽어 loop.json 의 runs(목록)와 run(주 Run)에 적는다. 등록된 Run 이 있던 루프는 마지막 Run 이 빠지면
@@ -98,7 +99,7 @@ import { alive } from '../lib/process.ts'
 import { sendNotice } from '../lib/run-notice.ts'
 import { waiterPids } from '../lib/waiters.ts'
 import { orchWord } from '../lib/commands.ts'
-import { findMain } from '../lib/main-coordinator.ts'
+import { findMain, runCoordinators } from '../lib/main-coordinator.ts'
 import { callerRun } from '../lib/main-guard.ts'
 import { shQuote } from '../lib/py.ts'
 import { createSteps, ownerNotice } from '../lib/run-guidance.ts'
@@ -424,6 +425,10 @@ async function judgeAndTake(ctx: Context, entrypoint: string, options: StartOpti
   // 도는 루프가 다른 Run 의 명의로 묶였다. 이 Run 의 질문을 읽지 못하므로 이 Run 의 명의로 다시 띄워야 한다(lifecycle.ts 머리 주석의 「명의」)
   const bound = readLoop(ctx.repo)?.bound_run
   const misbound = loopStatus(ctx.repo, Date.now()).alive && typeof bound === 'string' && bound !== '' && bound !== run
+  if (!misbound && registered.includes(run) && (main.kind === 'none' || main.run === run)) {
+    const restarted = await restartForHandle(ctx, entrypoint, registered)
+    if (restarted !== null) return restarted
+  }
   if (main.kind === 'none') {
     const drop = registered.filter((r) => r !== run)
     return drop.length > 0 || misbound ? takeOver(ctx, entrypoint, drop, null, null) : null
@@ -457,6 +462,31 @@ async function judgeAndTake(ctx: Context, entrypoint: string, options: StartOpti
   return takeOver(ctx, entrypoint, drop, options.confirmed, main.run)
 }
 
+// Run 등록의 터미널은 다시 쓸 수 있다. 도는 프로세스의 명의는 시작 때 loop.json 에 적은 값으로 확인한다.
+async function restartForHandle(ctx: Context, entrypoint: string, registered: string[]): Promise<number | null> {
+  const run = ctx.run
+  const terminal = process.env.ORCA_TERMINAL_HANDLE
+  if (!run || !terminal) return null
+  const found = running(ctx.repo)
+  const state = readLoop(ctx.repo)
+  if (!found || !state || Number(state.pid) !== found.pid || state.run !== run) return null
+  const previous = state.terminal_handle
+  if (typeof previous !== 'string' || !previous || previous === terminal) return null
+
+  const coordinators = runCoordinators()
+  if (typeof coordinators === 'string' || coordinators.get(run) !== terminal || boundRun() !== run) return null
+  // 플러그인 갱신 등으로 잠금 주인이 바뀌었으면 다음 --start 에서 다시 판정한다.
+  if (isLoopProcess(found.pid) !== true || lockPid(lockFile(ctx.repo)) !== found.pid) return null
+  const stopped = await terminateLoop(found.pid)
+  if (stopped !== 0) return stopped
+
+  const code = await launch(ctx, entrypoint, false, false, registered)
+  if (code === 0 && readLoop(ctx.repo)?.terminal_handle === terminal) {
+    log(`LOOP-RESTARTED-HANDLE ${previous} → ${terminal}`)
+  }
+  return code
+}
+
 // takeover.ts 머리 주석의 「차례」
 async function takeOver(ctx: Context, entrypoint: string, drop: string[], confirmed: string | null, previousMain: string | null): Promise<number> {
   const run = ctx.run as string
@@ -476,9 +506,7 @@ async function takeOver(ctx: Context, entrypoint: string, drop: string[], confir
   writePending(ctx.repo, [...pendingRuns(ctx.repo), ...drop])
   for (const line of announce(ctx.repo, run, drop, confirmed, previousMain)) log(line)
   // 새 루프가 시작할 때 앞 루프의 alive_at 이전 등록을 지우는데, 남기는 Run 은 지우지 않게 넘긴다(스펙 DECISION24)
-  process.env[KEEP_ENV] = JSON.stringify(kept.map((entry) => entry.run))
-  const code = await launch(ctx, entrypoint, false)
-  delete process.env[KEEP_ENV]
+  const code = await launch(ctx, entrypoint, false, false, kept.map((entry) => entry.run))
   if (code !== 0) {
     log('TAKEOVER-FAIL start')
     log('안내: 앞 Run 등록은 지웠고 이 Run 이 메인이다. 같은 --start 를 다시 부르면 띄우고 남은 worker 를 옮긴다')
@@ -496,7 +524,7 @@ async function takeOver(ctx: Context, entrypoint: string, drop: string[], confir
   return 0
 }
 
-// 넘겨받기가 새 루프에 넘기는 남길 Run 목록(JSON 배열)
+// 넘겨받거나 터미널을 바꿀 때 새 루프에 넘기는 남길 Run 목록(JSON 배열)
 const KEEP_ENV = 'ORCH_LOOP_KEEP_RUNS'
 
 function keptRuns(): Set<string> {
@@ -560,7 +588,7 @@ function unboundTarget(ctx: Context): string | null {
 }
 
 // 명의와 메인 판정을 지난 뒤의 지금 흐름. 도는 루프가 있으면 합류하고, 없으면 띄운다
-async function launch(ctx: Context, entrypoint: string, renew = true, rejoin = false): Promise<number> {
+async function launch(ctx: Context, entrypoint: string, renew = true, rejoin = false, keep: string[] = []): Promise<number> {
   const found = running(ctx.repo)
   if (found) return joinLoop(ctx, found, false, rejoin)
   // registered_at 을 새로 쓴다. 새로 뜬 루프는 앞 루프의 alive_at 뒤에 쓴 등록을 살아 있는 세션의 것으로 보고 남긴다(머리 주석의 「Run」)
@@ -569,7 +597,11 @@ async function launch(ctx: Context, entrypoint: string, renew = true, rejoin = f
   const bound = boundRun()
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', entrypoint, ...passArgs(ctx), '--foreground'], {
     cwd: ctx.repo,
-    env: { ...process.env, [BOUND_ENV]: JSON.stringify(bound === undefined ? {} : { run: bound }) },
+    env: {
+      ...process.env,
+      [BOUND_ENV]: JSON.stringify(bound === undefined ? {} : { run: bound }),
+      [KEEP_ENV]: JSON.stringify(keep),
+    },
     detached: true,
     stdio: 'ignore',
   })
@@ -705,6 +737,10 @@ async function stopProcess(repo: string, left: string | null, quietIdle = false)
     if (!quietIdle) log('LOOP-NOT-RUNNING')
     return 0
   }
+  return terminateLoop(pid)
+}
+
+async function terminateLoop(pid: number): Promise<number> {
   try {
     process.kill(pid, 'SIGTERM')
   } catch (e) {
@@ -834,6 +870,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
     pid: process.pid,
     bundle_version: bundleVersion(ownBundle()),
     ...(bound === undefined ? {} : { bound_run: bound }),
+    ...(process.env.ORCA_TERMINAL_HANDLE ? { terminal_handle: process.env.ORCA_TERMINAL_HANDLE } : {}),
     run: runs[0] ?? ctx.run,
     runs,
     repo: ctx.repo,
