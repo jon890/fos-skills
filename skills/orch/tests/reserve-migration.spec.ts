@@ -642,6 +642,31 @@ describe('ADR 예약', () => {
     assert.equal(existsSync(stateFile('adr-reservations.json')), false)
   })
 
+  test('--again --rename 으로 ADR 설명만 바꾸면 번호를 유지하고 파일 이름만 바꾼다', () => {
+    git(['checkout', '-q', '-B', 'feat-a'])
+    const args = ['--kind', 'adr', '--module', 'root', '--name', 'old title', '--branch', 'feat-a']
+    const oldPath = 'docs/adr/019-old-title.md'
+    const newPath = 'docs/adr/019-new-title.md'
+    assert.equal(ok(reserve(args, { cwd: repo })), `RESERVED root ADR-019 ${oldPath}\n`)
+    write(join(repo, oldPath), '# ADR-019 old\n')
+    assert.equal(
+      ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'new title', '--branch', 'feat-a', '--again', '--rename'], { cwd: repo })),
+      `RESERVED root ADR-019 ${newPath}\nRENAMED ${oldPath} ${newPath}\n`,
+    )
+    assert.equal(existsSync(join(repo, oldPath)), false)
+    assert.equal(readFileSync(join(repo, newPath), 'utf8'), '# ADR-019 old\n')
+    assert.deepEqual(adrReservations().map((r) => [r.label, r.name, r.path]), [['ADR-019', 'new-title', newPath]])
+  })
+
+  test('ADR 예약이 여럿이면 설명만 바꾼 --again 이 번호를 유지하지 않는다', () => {
+    git(['checkout', '-q', '-B', 'feat-a'])
+    ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'old title', '--branch', 'feat-a'], { cwd: repo }))
+    ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'other', '--branch', 'feat-a'], { cwd: repo }))
+    const done = ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'new title', '--branch', 'feat-a', '--again', '--rename'], { cwd: repo }))
+    assert.match(done, /^RESERVED root ADR-021 docs\/adr\/021-new-title\.md\nRENAME-NONE /)
+    assert.equal(adrReservations().length, 3)
+  })
+
   test('--again --rename 은 이 브랜치가 만든 옛 예약 파일만 새 번호 이름으로 바꾼다', () => {
     github()
     git(['checkout', '-q', '-B', 'feat-a'])

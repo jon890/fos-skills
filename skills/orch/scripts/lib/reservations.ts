@@ -7,6 +7,7 @@
 //   "path"(저장소 루트 기준 파일 경로), "at"(ISO 8601 UTC)}]}
 //   (module, version) 은 한 항목에만 있고, (branch, module, name) 도 한 항목에만 있다(docs/data-schema.md 의 행). 두 파일의 module 은 서로 다른 이름 공간이다.
 //   name 은 받은 설명을 migrationName 으로 바꾼 값이다. SQL 은 slug, Java 는 받은 이름 그대로, ADR 은 adrSlug 다. 같은 예약인지 이 값으로 가린다.
+//   again 이고 그 브랜치와 모듈의 예약이 하나면 설명이 달라도 그 예약을 다시 정한다. 여럿이면 어느 것인지 정하지 않는다.
 //   쓰는 쪽은 잠금 안에서 옆 파일(<파일>.<pid>.tmp)에 쓰고 rename 한다. 읽는 쪽은 잠금 없이 읽어도 반쯤 쓴 파일을 보지 않는다.
 //   쓰기나 rename 이 실패하면 옆 파일을 지우고(실패는 무시) 그 오류를 다시 던진다.
 //   최상위가 틀리면(JSON 이 아님, reservations 목록이 없음) Error 다. 부르는 쪽은 읽지 못한 것으로 다룬다.
@@ -25,7 +26,9 @@
 //   - nextVersion  그 모듈의 version[0] 최대값에 1 을 더한 [n] 과 V<n>. 없으면 [1], V1.
 //                  V1_2 처럼 자리가 여럿이어도 새 번호는 V2 다. Flyway 는 V2 를 V1_2 보다 뒤로 정렬한다
 //   - choose       같은 (branch, module, name) 예약이 있고 again 이 아니면 그 예약을 다시 쓴다(reused).
-//                  그 번호가 base 최고 이하가 됐거나 다른 브랜치의 열린 PR 이나 다른 예약과 같은 번호면 새로 정한다(renewed).
+//                  again 이고 설명이 다르면, 그 브랜치와 모듈의 예약이 하나이고 번호가 아직 유효할 때만 번호를 유지하고 설명과 경로만 바꾼다.
+//                  예약이 여럿이거나 그 번호가 무효면 새로 정한다. 어느 예약인지 정하지 못한 옛 항목은 남긴다.
+//                  설명이 같은 예약의 번호가 base 최고 이하가 됐거나 다른 브랜치의 열린 PR 이나 다른 예약과 같은 번호면 새로 정한다(renewed).
 //                  예약의 경로가 이번에 받은 폴더와 종류로 만든 경로와 다르면(SQL 로 받고 Java 로 다시 부름) 새로 정한다(renewed).
 //                  새로 정할 때는 base 최고, 열린 PR 이 더한 그 모듈 파일, 다시 정하는 예약을 뺀 남은 예약을 모두 센다.
 //                  같은 브랜치의 열린 PR 파일도 세되, 다시 정하는 예약과 같은 (모듈, 번호)인 마이그레이션이나 같은 경로의 ADR 하나는 뺀다.
@@ -209,6 +212,26 @@ function same(a: { module: string; version: number[] }, b: { module: string; ver
   return a.module === b.module && compareVersion(a.version, b.version) === 0
 }
 
+// 다시 정할 예약. 설명이 같으면 그 항목이다.
+// again 이고 설명이 다르면, 그 브랜치와 모듈의 예약이 하나일 때만 그 항목이다. 여럿이면 어느 파일을 바꿀지 정하지 않는다.
+export function ownReservation(reservations: Reservation[], branch: string, module: string, name: string, again: boolean): Reservation | null {
+  const slot = reservations.filter((r) => r.branch === branch && r.module === module)
+  const exact = slot.find((r) => r.name === name) ?? null
+  if (exact || !again || slot.length !== 1) return exact
+  return slot[0]
+}
+
+function reservationDir(path: string): string {
+  const slash = path.lastIndexOf('/')
+  return slash < 0 ? '' : path.slice(0, slash)
+}
+
+function sameFileKind(path: string, kind: ReserveKind): boolean {
+  if (kind === 'adr') return path.endsWith('.md')
+  if (kind === 'java') return path.endsWith('.java')
+  return path.endsWith('.sql')
+}
+
 export function choose(input: {
   module: string
   name: string
@@ -225,9 +248,20 @@ export function choose(input: {
   const { module, branch, baseMax, open, reservations } = input
   const kind = input.kind ?? 'sql'
   const name = migrationName(input.name, kind)
-  const mine = reservations.find((r) => r.branch === branch && r.module === module && r.name === name) ?? null
+  const mine = ownReservation(reservations, branch, module, name, input.again)
   const rest = reservations.filter((r) => r !== mine)
   const base = baseMax && baseMax.module === module ? baseMax : null
+  // 설명만 바뀐 --again. 번호가 아직 이 브랜치 것이면 유지하고 경로의 설명만 바꾼다. 무효면 아래 재배정으로 내려간다.
+  if (mine && input.again && mine.name !== name && reservationDir(mine.path) === input.dir.replace(/\/+$/, '') && sameFileKind(mine.path, kind)) {
+    const stale = base !== null && compareVersion(mine.version, base.version) <= 0
+    const clash =
+      open.some((o) => o.branch !== branch && o.migrations.some((m) => same(m, mine))) || rest.some((r) => same(r, mine))
+    if (!stale && !clash) {
+      const keepAdrPrefix = kind === 'adr' ? Boolean(adrFileNumber(mine.path)?.prefix) : undefined
+      const reservation: Reservation = { ...mine, name, path: migrationPath(input.dir, mine.label, name, kind, keepAdrPrefix) }
+      return { reservation, reused: false, renewed: false, list: [...rest, reservation] }
+    }
+  }
 
   if (mine && !input.again) {
     const stale = base !== null && compareVersion(mine.version, base.version) <= 0
