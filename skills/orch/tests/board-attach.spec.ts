@@ -288,7 +288,7 @@ test('단계를 더하지 못하면 줄은 stages 없이 붙고 항목 단계는
 })
 
 test('기능 폴더를 저장하고 다음 단계 줄을 재사용한다', () => {
-  board(base({ details: ['✓ 1. 기능 technical-design', '2. [ask] 기능 implementation 1/1'] }))
+  board(base({ details: ['✓ 1. 기능 technical-design', '2. [ask] 기능 implementation 1/1 : 기존 응답 확인'] }))
   const text = '보드 항목 id: a\n기능 단계: implementation 1/3 verify\n## 할 일\n루프를 쓴다(스펙: docs/features/a/spec.md)'
   launch(text)
   launch(text, 'new', 'feat/new', 'retry')
@@ -299,7 +299,7 @@ test('기능 폴더를 저장하고 다음 단계 줄을 재사용한다', () =>
   assert.equal(item.workers[1]['feature-steps'], '2,3')
   assert.deepEqual(item.details, [
     { text: '1. 기능 technical-design', done: true },
-    { text: '2. 기능 implementation 1/3', done: false },
+    { text: '2. 기능 implementation 1/3 : 기존 응답 확인', done: false },
     { text: '3. 기능 verify', done: false },
   ])
 })
@@ -307,14 +307,21 @@ test('기능 폴더를 저장하고 다음 단계 줄을 재사용한다', () =>
 test('후속 worker 는 같은 이름의 미완료 기능 단계를 맡고 완료 단계는 새로 연다', () => {
   const details = [
     { text: '10. 기능 verify', done: true },
-    { text: '11. 기능 implementation 4/13', done: false },
+    { text: '11. 기능 implementation 4/13: 기존 응답 확인', done: false },
   ]
   board({ id: 'a', title: '기능', status: 'doing', details })
-  const r = launch('보드 항목 id: a\n기능 단계: implementation 4/13 verify\n## 할 일\n루프를 쓴다(스펙: docs/features/a/spec.md)', 'follow', 'feat/follow')
+  const text = '보드 항목 id: a\n기능 단계: implementation 4/13 verify\n## 할 일\n루프를 쓴다(스펙: docs/features/a/spec.md)'
+  const r = launch(text, 'follow', 'feat/follow')
   assert.equal(r?.role, 'follow')
   const [item] = items()
   assert.deepEqual(item.details, [...details, { text: '12. 기능 verify', done: false }])
   assert.equal(item.workers[0]['feature-steps'], '11,12')
+  item.workers[0].pr = 42
+  item['merged-pr'] = 42
+  board(item)
+  launch(text, 'follow', 'feat/follow', 'retry')
+  assert.equal(items()[0].workers[0].pr, 42)
+  assert.deepEqual(items()[0].details, item.details)
 })
 
 test('새 스펙은 폴더 없이 기능 단계로 등록한다', () => {

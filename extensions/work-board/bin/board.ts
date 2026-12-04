@@ -84,6 +84,7 @@ import { LockTimeout, withFileLock, type Lock } from '../../../modules/file-lock
 import { FIELDS, GET_FIELDS, LEAD_MARK, adoptsAskStage, stepSource, fieldText, itemTitle, linesRev, normalizeLine, normalizeLines, type Line } from '../../../modules/work-board/item.ts'
 import { defaultBoardPath } from '../../../modules/work-board/path.ts'
 import { isBoardPriority } from '../../../modules/work-board/priority.ts'
+import { featureStageLineHead } from '../../../skills/orch/scripts/core/feature-stages.ts'
 
 export { parseEventTag } from '../hooks/event-tags.js'
 import { STEP, parseEventTag, stageTag, withEventTag } from '../hooks/event-tags.js'
@@ -798,8 +799,10 @@ function apply(a: Args, board: Board): boolean | View | { deleted: unknown[] } |
         }
         const [source, lines] = stepSource(item)
         const byNumber = new Map(lines.map((line) => [parseStep(line)?.[0], line]))
-        const previous = (row['feature-steps']?.split(',') ?? []).map((number) =>
-          byNumber.get(Number(number))?.text.replace(STEP, '').trim())
+        const previous = (row['feature-steps']?.split(',') ?? []).map((number) => {
+          const line = byNumber.get(Number(number))
+          return line && featureStageLineHead(line.text).replace(STEP, '').trim()
+        })
         const mergedPrs: string[] = String(item['merged-pr'] ?? '').match(/\d+/g) ?? []
         const reflected = mergedPrs.includes(String(row.pr))
         const changedStages = previous.length !== a.featureStages.length || previous.some((stage, i) => stage !== a.featureStages![i])
@@ -815,16 +818,18 @@ function apply(a: Args, board: Board): boolean | View | { deleted: unknown[] } |
             refuseLine(stage)
             const existing = steps.find((line) => {
               const number = parseStep(line)?.[0]
-              return number !== undefined && !line.done && !assigned.has(number) && line.text.replace(STEP, '').trim() === stage
+              return number !== undefined && !line.done && !assigned.has(number) && featureStageLineHead(line.text).replace(STEP, '').trim() === stage
             })
             if (existing) {
               const number = parseStep(existing)![0]
               assigned.add(number)
               return number
             }
-            const asked = index === 0 ? steps.find((line) => !line.done && adoptsAskStage(stage, line.text)) : undefined
+            const asked = index === 0 ? steps.find((line) => !line.done && adoptsAskStage(stage, featureStageLineHead(line.text))) : undefined
             if (asked) {
-              asked.text = asked.text.replace(/^(\s*\d+[.)]?\s+).*$/, (_, number) => number + stage)
+              const head = featureStageLineHead(asked.text)
+              const suffix = asked.text.slice(head.length)
+              asked.text = head.replace(/^(\s*\d+[.)]?\s+).*$/, (_, number) => number + stage) + suffix
               const number = parseStep(asked)![0]
               assigned.add(number)
               return number

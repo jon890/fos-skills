@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { featureMergePlan, featurePlanProblem, featureStageText, isFeatureItem, nextFeatureStage, parseFeatureStages } from '../scripts/core/feature-stages.ts'
+import { featureMergePlan, featurePlanProblem, featureStageOfLine, featureStageText, isFeatureItem, nextFeatureStage, parseFeatureStages } from '../scripts/core/feature-stages.ts'
 import { featureFolderOf, featureStageLine } from '../scripts/lib/spec.ts'
+
+test('보드 기능 단계의 설명은 단계 판정에 쓰지 않는다', () => {
+  assert.deepEqual(featureStageOfLine('3. 기능 implementation 1/2: 기존 응답 확인'), { name: 'implementation', part: 1, total: 2 })
+  assert.deepEqual(featureStageOfLine('3. [ask] 기능 implementation 1/2 : 확인 범위: 기존 응답'), { name: 'implementation', part: 1, total: 2 })
+  assert.equal(featureStageOfLine('3. 기능 implementation 3/2: 기존 응답 확인'), undefined)
+  assert.equal(parseFeatureStages('implementation 1/2: 기존 응답 확인'), null)
+})
 
 test('지시서의 기능 단계는 순서와 구현 차수를 검사한다', () => {
   for (const invalid of ['', 'unknown', 'spec implementation', 'verify implementation', 'implementation 0/2',
