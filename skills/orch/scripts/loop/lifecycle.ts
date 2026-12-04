@@ -75,11 +75,15 @@
 // 생존 타이머: 부모가 틱과 따로 ORCH_LOOP_ALIVE_SEC(양수 초, 기본 30)마다 loop.json 의 alive_at 을 쓴다. 시작할 때도 한 번 쓴다.
 //     그래서 긴 틱(정리의 대기, 끝난 dispatch 이어 쓰기)도 죽은 것으로 보이지 않는다.
 //
+// 대상 폴더: --repo 폴더가 사라지면 LOOP-REPO-GONE <repo> 를 내고, 진행 중인 틱 자식을 끝낸 뒤 143(SIGTERM)으로 끝난다.
+//     상태 폴더를 다시 만들지 않는다. 생존 타이머, 다음 틱을 띄우기 전, 틱이 돌아온 직후에 본다.
+//     틱 자식은 틱을 시작할 때 폴더가 없으면 같은 줄을 내고 단계를 돌지 않는다. 도는 중인 틱은 부모가 끝낸다.
+//
 // loop.json: bundle_version, pid, run(주 Run), runs(등록된 Run 목록), repo, tick_sec, started_at, alive_at, last_tick, ticks, errors, ci, stalls. 시각은 ISO 8601 UTC 다. 부모만 쓴다.
 //     시작할 때 앞 loop.json 의 errors, ci, stalls 를 이어받는다. 다시 띄운 루프가 같은 실패를 다시 알리지 않게 한다.
 
 import { spawn } from 'node:child_process'
-import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { homedir } from 'node:os'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -891,6 +895,8 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
   const startTimer = () => {
     stopTimer()
     timer = setInterval(() => {
+      // 폴더가 없으면 loop.json 쓰기가 상태 폴더를 다시 만든다(머리 주석의 「대상 폴더」)
+      if (missingRepo(ctx.repo)) return
       state.alive_at = iso()
       try { writeLoop(ctx.repo, state) }
       catch (e) { log(`orch-loop: loop.json 에 alive_at 을 쓰지 못했다: ${oneLine(e)}`) }
@@ -904,7 +910,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
   const runSlow = (n: number): Promise<void> =>
     runTick([...passArgs(ctx), '--tick', '--tick-number', String(n), '--slow'], { cwd: ctx.repo, timeoutMs: slowTickLimitMs(ctx.slowSec as number), group: true })
       .then((done) => {
-        if (stopping()) return
+        if (missingRepo(ctx.repo)) return
         const parsed = tickResult(done)
         const { result } = parsed
         const reason = done.timedOut ? `${Math.round(slowTickLimitMs(ctx.slowSec as number) / 1000)}초를 넘겨 끊었다` : parsed.reason
@@ -919,12 +925,14 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
         }
         state.errors[key] = reason
         dropStaleErrors(state.errors, runs, state.run)
+        if (missingRepo(ctx.repo)) return
         writeLoop(ctx.repo, state)
       })
       .catch((e) => log(`orch-loop: 느린 틱을 마무리하지 못했다: ${oneLine(e)}`))
       .finally(() => { slow = null })
   try {
     for (let n = 1; ; n++) {
+      if (missingRepo(ctx.repo)) return signalCode(stopping() ?? 'SIGTERM')
       runs = registeredRuns(ctx.repo).map((entry) => entry.run)
       if (hadRuns && runs.length === 0) {
         if (slow) await slow
@@ -954,8 +962,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
         group: true,
       })
       // 신호로 끝내는 중이면 끊긴 틱을 실패로 알리지 않는다
-      const signal = stopping()
-      if (signal) return signalCode(signal)
+      if (missingRepo(ctx.repo)) return signalCode(stopping() ?? 'SIGTERM')
       if (!once) {
         try {
           await checkPluginUpdates(ctx.repo, report => {
@@ -1010,6 +1017,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
         } catch (e) { log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`) }
       }
       dropStaleErrors(state.errors, runs, state.run)
+      if (missingRepo(ctx.repo)) return signalCode(stopping() ?? 'SIGTERM')
       state.alive_at = iso()
       writeLoop(ctx.repo, state)
       if (once) return 0
@@ -1049,6 +1057,16 @@ function onSignal(signal: NodeJS.Signals): void {
   if (pending !== null) { try { process.kill(pending, 'SIGTERM') } catch { /* 이미 끝났다 */ } }
   // 진행 중인 자식(틱 자식 그룹, 정리 명령, 핸들러 그룹)을 끊은 뒤에 끝낸다. 그냥 끝내면 자식이 남는다
   void stopChildren(signal, stopGraceMs).finally(() => process.exit(signalCode(signal)))
+}
+
+// 이미 끝내는 중이거나 --repo 폴더가 없으면 true. 폴더가 없으면 상태 파일을 쓰지 않고 끝낸다(머리 주석의 「대상 폴더」).
+// true 인 호출자는 틱을 띄우거나 loop.json 을 쓰지 않고 돌아간다. 로그 파일이 그 폴더 안에 있으면 파일 쓰기는 실패하고 stdout 에 남는다.
+export function missingRepo(repo: string): boolean {
+  if (exiting) return true
+  if (existsSync(repo)) return false
+  log(`LOOP-REPO-GONE ${repo}`)
+  onSignal('SIGTERM')
+  return true
 }
 
 // 틱 자식이 부모(--foreground)가 사라졌는지 본다(머리 주석의 「틱 자식」)

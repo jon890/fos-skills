@@ -65,7 +65,8 @@
 //                    루프가 아닌 프로세스에 TERM 을 보내지 않으려는 것이다
 //     --status       LOOP-ALIVE <pid> run=<…> last_tick=<…> alive_at=<…> bundle=<버전 또는 -> 와 0, LOOP-DEAD <repo> <이유> 와 1. 판정은 lib/loop.ts 의 loopStatus
 //     --foreground   지금 프로세스에서 틱을 돈다. --start 의 자식과 테스트가 쓴다. 신호를 받으면 진행 중인 틱 자식을 끝내고(lifecycle.ts 머리 주석의 「틱 자식」)
-//                    128 + 신호 번호
+//                    128 + 신호 번호. --repo 폴더가 사라지면 LOOP-REPO-GONE <repo> 를 내고 143 으로 끝난다. 상태 폴더를 다시 만들지 않는다
+//                    (lifecycle.ts 머리 주석의 「대상 폴더」)
 //     --once         --foreground 와 함께 틱 한 번만 돌고 0 으로 끝난다
 //     --all          --stop 과 함께, --run 없이 준다. 등록된 Run 을 모두 지우고 루프를 멈춘다. 등록이 모두 부른 세션의 Run 이어야 한다(위 「Run 대조」)
 //     --force        --stop 과 함께. 「Run 대조」 를 하지 않는다. 사람이 일부러 남의 루프를 멈출 때만 준다
@@ -142,7 +143,7 @@
 //     4  살아 있는 루프가 있다(LOOP-RUNNING)
 //     5  --start 가 명의 때문에 띄우지도 합류하지도 않았다(LOOP-START-FENCED, LOOP-START-UNBOUND), --stop 이 다른 Run 의 루프라 멈추지 않았다(LOOP-STOP-FOREIGN)
 //     6  --start 가 메인이 있어 등록하지 않았다(MAIN-EXISTS, TAKEOVER-CONFIRM)
-//     128 + 신호 번호  --foreground 나 --tick 이 신호를 받았다. --tick 의 부모가 사라지면 129(SIGHUP)
+//     128 + 신호 번호  --foreground 나 --tick 이 신호를 받았다. --tick 의 부모가 사라지면 129(SIGHUP). --repo 폴더가 사라지면 143(SIGTERM)
 
 import { existsSync, realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -204,6 +205,12 @@ export type TickKind = 'all' | 'fast' | 'slow'
 
 // 틱 하나. 머리 주석의 「틱」 순서대로 단계를 부르고 결과를 합쳐 결과 줄을 낸다. kind 가 fast 나 slow 면 「느린 단계」 대로 일부만 돈다
 async function tick(config: Context, n: number, kind: TickKind): Promise<number> {
+  // 폴더가 없으면 단계를 돌지 않는다. 여기서 프로세스를 끝내면 틱을 같은 프로세스에서 돌리는 테스트 서버까지 죽는다.
+  // 부모(--foreground)가 자식 그룹을 끊고 자기는 143 으로 끝난다(lifecycle.ts 머리 주석의 「대상 폴더」).
+  if (!existsSync(config.repo)) {
+    log(`LOOP-REPO-GONE ${config.repo}`)
+    return 0
+  }
   const ctx = stepContext(config, n, kind)
   return withGhTick(() => withLoopCaller(ctx.repo, ctx.primary ?? ctx.run, async () => {
     const state = initialState()
