@@ -49,11 +49,11 @@
 | 문서와 자리 | 원본 | 대조 |
 | --- | --- | --- |
 | `skills/<이름>/README.md` 의 사용 예시와 「받는 것」 | 그 스킬의 `SKILL.md` 단계와 출력 | 의미 |
-| `skills/<이름>/README.md` 전체 | 그 스킬의 `CHANGELOG.md` 가운데 README 를 마지막으로 고친 뒤 생긴 절 | 의미. 범위는 오버레이의 「README 뒤에 바뀐 스킬」 명령으로 고른다 |
+| `skills/<이름>/README.md` 전체 | 그 스킬의 `CHANGELOG.md` 가운데 README 를 마지막으로 고친 뒤 생긴 절 | 의미. 범위는 `.claude/docs-audit-overlay.md` 의 「코드 대조 grep」 명령으로 고른다 |
 | `skills/<이름>/README.md` 의 형식 | `docs/contributing.md` 「스킬 README」 | `scripts/check-skill-docs.ts` 가 본다. 이 스킬에서 다시 보지 않는다 |
 | `skills/<이름>/README.md` 의 경로 | 그 스킬 폴더의 실제 파일 | 자동(`checkPaths`) |
 | `extensions/work-board/README.md` 「단축키」 표와 본문의 한 글자 키 | `extensions/work-board/hooks/register.js` 의 `Button` `hotkey` | 자동(`checkBoardHotkeys`) |
-| `extensions/work-board/README.md` 「화면」 표 | `register.js` 의 상자 렌더링 | 의미 |
+| `extensions/work-board/README.md` 「화면 읽기」 표 | `register.js` 의 상자 렌더링 | 의미 |
 | `extensions/work-board/README.md` 의 스크린샷 | 지금 보드 화면 | 의미. 화면이 바뀌었으면 다시 찍고 날짜를 고친다 |
 
 ## 자동 검사의 예외
