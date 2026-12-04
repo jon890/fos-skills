@@ -115,6 +115,8 @@ orch board clear-done --all
 
 머지를 반영하는 보드 맞추기와 PR 마무리는 같은 규칙으로 보드 명령 `board.ts feature-advance` 한 번만 부른다. 줄 끝내기, 줄 더하기, 항목 상태, `pr` 와 `merged-pr` 칸이 한 잠금 안에서 함께 저장되거나 함께 저장되지 않는다. 읽은 뒤 줄이 바뀌었으면 `--if-rev` 가 달라 저장하지 않고 다음 틱이나 재시도에서 다시 읽는다. 이미 `merged-pr` 에 있는 PR 이면 아무것도 하지 않는다. 사람이 직접 부르는 명령이 아니다. 보드 자동 진행 알림이 켜져 있으면 `STEP-READY` 로 코디네이터에게 다음 차례를 알린다. 마지막 단계가 머지되고 미완료 단계 줄이 없으면 항목을 닫는다. PR 없이 진행하는 단계는 담당 worker 의 성공 보고를 받아 끝낸다.
 
+없는 feature 경로는 `orch doctor` 가 `BOARD-FEATURE-MISSING <항목> <경로>` 로 알린다. 기능 id 는 경로의 마지막 폴더 이름이다. 같은 id 폴더가 `docs/features` 아래 다른 곳에 하나면 후보 경로를 보인다. feature 경로를 바꾸는 `orch board set` 옵션은 없다. 둘 이상이면 후보만 보인다. `feature-repo` 가 있으면 그 checkout 만 보고, checkout 이 없으면 후보를 내지 않는다. done 항목과 goal 항목은 알리지 않는다. 경고라 종료 코드를 바꾸지 않는다. 출력 계약은 `scripts/doctor/orch-doctor.ts` 머리 주석이 소유한다.
+
 보드 맞추기가 한 항목의 기능 단계를 확인하지 못하면(맡은 worker 줄이 없거나, 줄이 맡은 단계 번호와 기능 단계 줄의 수가 다르면) 그 항목만 건너뛰고 `BOARD-SYNC-SKIP <id> <꼬리표>: <설명>` 경고를 루프 로그에 남긴다. 같은 틱의 다른 항목은 그대로 반영하고 종료 코드는 0 이다. 원인은 고치지 않으므로 경고가 틱마다 되풀이되면 코디네이터가 그 항목의 줄을 고친다. 꼬리표는 `core/feature-stages.ts` 의 `featurePlanProblem` 이 정한다. 머지 마무리(`finish-pr.ts`)는 같은 경우에 지금처럼 실패로 끝난다.
 
 ## 마일스톤 단계
