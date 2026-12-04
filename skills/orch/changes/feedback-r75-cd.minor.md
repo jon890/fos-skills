@@ -1,4 +1,0 @@
-- 저장소 설정 `worker.prefer_provider` 로 교대하는 행의 제공자를 고정할 수 있다. 지시서와 다른 제공자로 띄우면 경고에 설정 이름을 적는다.
-- worker 가 작업 폴더 신뢰 화면에서 기다리며 시작하면 `LAUNCH-WAITING-PERSON` 으로 알리고 보드 항목과 띄운 기록을 남긴다.
-- 시작에 실패한 dispatch 도 띄운 기록에 남아 `--task` 와 `--retry-of` 로 같은 Task 를 다시 띄울 수 있다.
-- Grok worker 는 첫 지시에서 저장소의 `AGENTS.md` 를 먼저 읽으라는 문장을 받고, 개인 지침 폴더 설정이 없으면 경고가 나온다.
