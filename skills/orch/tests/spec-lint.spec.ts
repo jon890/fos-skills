@@ -1004,7 +1004,7 @@ describe('붙일 보드 항목', () => {
   test('설계 머지 뒤의 구현 자리 줄 1/1 은 구현 PR 이 여럿인 1/n 지시서를 받는다', () => {
     const a = feature('a', true)
     board([{ id: 'feature-a', status: 'doing', feature: 'docs/features/a', 'feature-repo': repo,
-      details: [{ text: '1. 기능 technical-design', done: true }, { text: '2. [ask] 기능 implementation 1/1', done: false }] }])
+      details: [{ text: '1. 기능 technical-design', done: true }, { text: '2. [ask] 기능 implementation 1/1: 기존 응답 확인', done: false }] }])
     const loop = `루프를 쓴다(스펙: ${a})`
     const first = lint([boardSpec('impl-first', '보드 항목 id: feature-a\n기능 단계: implementation 1/3', loop)])
     assert.deepEqual(findings(first.stdout), [])

@@ -134,7 +134,7 @@ import { confirmProblem, splitLines } from '../lib/spec-confirm.ts'
 import { duplicateRuleHeads } from './sync-common.ts'
 import { CONDITIONAL_RULES, outsideFences, retiredRuleHint, ruleBodies, ruleIssues, sameBody, type RuleBody } from '../lib/common-rules.ts'
 import { specHold } from '../lib/auto-merge.ts'
-import { parseFeatureStages } from '../core/feature-stages.ts'
+import { featureStageLineHead, parseFeatureStages } from '../core/feature-stages.ts'
 import { featureSpecTarget, featureStageLine, taskFirstLine } from '../lib/spec.ts'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -673,7 +673,10 @@ function boardErrors(spec: Spec, repoRoot: string, source: LoopSource, worktree:
   const id = item?.id ?? given!.id
   const designAt = target && target !== LOOP_NEW ? `${dirname(target)}/design.md` : null
   const hasDesign = !!designAt && !('why' in readLoopSpec(repoRoot, source, designAt))
-  const problem = startStageProblem(item ? stepSource(item)[1] : [], stages[0], { id, newSpec: target === LOOP_NEW, hasDesign, adopts: adoptsAskStage })
+  const problem = startStageProblem(item ? stepSource(item)[1] : [], stages[0], {
+    id, newSpec: target === LOOP_NEW, hasDesign,
+    adopts: (stage, line) => adoptsAskStage(stage, featureStageLineHead(line)),
+  })
   return problem ? [`${at(featureStageLine(text)?.line ?? 1)}${problem}`] : []
 }
 
