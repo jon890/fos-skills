@@ -23,6 +23,7 @@ import { realPath } from './fs.ts'
 import { loadFollowups } from './followups.ts'
 import { findMain, runAlive } from './main-coordinator.ts'
 import { makeParent, pathOf } from './paths.ts'
+import { releaseClaim, takeClaim } from './pr-claim.ts'
 import { NO_LIMIT_MS, run, scriptCommand } from './proc.ts'
 import { shQuote } from './py.ts'
 import { notifyRun } from './run-notice.ts'
@@ -510,6 +511,7 @@ function answerLocked(repo: string, number: number, action: RequestAction, reaso
     const checked = completionProblem(record, action, completion)
     if (checked) return checked
     if (record.delivery_id !== undefined) {
+      if (isClosed(next) && requestIsClosing(record)) return completionRefusal(record, 'REQUEST-FINISHING')
       if (action === 'done' && !directWorkFinished(record)) return { ok: false, code: 3, line: `REQUEST-WORK-REMAINING ${record.id}` }
       return answerDelivery(record, next, reason, by, now, completion.result)
     }
@@ -687,6 +689,9 @@ export function changeRequestScope(repo: string, number: number, action: ScopeAc
       if ((record.applied_scope_version ?? 1) === current) return { ok: true as const, record }
       return { ok: true as const, record: updateResponse(record, { applied_scope_version: current }) }
     }
+    if (action.kind === 'answer' && action.decision === 'accepted' && requestIsClosing(record)) {
+      return refused('REQUEST-FINISHING', '요청 완료가 진행 중이다. 끝난 뒤 상태를 다시 조회한다')
+    }
     const side: ScopeNotice = action.kind === 'propose' ? 'to' : 'from'
     const changes: Partial<RequestRecord> = { pending_scope_notices: [...new Set([...(record.pending_scope_notices ?? []), side])] }
     if (action.kind === 'propose') {
@@ -756,16 +761,34 @@ function scopeCompletionProblem(record: RequestRecord, expected: number | undefi
   return null
 }
 
-// 오래 걸리는 배포 대기 뒤, 외부 훅을 부르기 직전에 처음 본 범위를 다시 읽는다. 마지막이면 배포 근거도 확인한다.
-export function requestBeforeFinishProblem(snapshot: RequestRecord, final: boolean): string | null {
+function closingClaim(record: RequestRecord): string {
+  return join(requestsDir(record.repo), 'closing', record.id)
+}
+
+// 요청 잠금에서만 부른다. 남은 실행권은 프로세스가 끝났으면 회수할 수 있다.
+function requestIsClosing(record: RequestRecord): boolean {
+  const file = closingClaim(record)
+  if (!existsSync(file)) return false
+  const taken = takeClaim(file)
+  if (taken.kind !== 'taken') return true
+  releaseClaim(taken.claim)
+  return false
+}
+
+// 범위와 배포를 확인한 마무리만 외부 완료 훅을 실행한다. 훅에서 기다리는 동안 새 범위 수락이나 다른 완료가 끼어들지 못하도록 실행권을 쥔다.
+export function startRequestFinish(snapshot: RequestRecord, final: boolean) {
   return lockRequest(snapshot.repo, snapshot.number, () => {
     const record = readRequestStrict(snapshot.repo, snapshot.number)
-    if (!record) return `REQUEST-UNKNOWN ${snapshot.id}`
+    if (!record) return { line: `REQUEST-UNKNOWN ${snapshot.id}` }
     const scopeVersion = snapshot.scope_version ?? 1
     const problem = final
       ? completionProblem(record, 'done', { scopeVersion, result: resultFromEvidence(record.pr_evidence ?? []) })
       : scopeCompletionProblem(record, scopeVersion, true)
-    return problem?.line ?? null
+    if (problem) return { line: problem.line }
+    if (!final || isClosed(record.state)) return {}
+    const taken = takeClaim(closingClaim(record))
+    if (taken.kind !== 'taken') return { line: `REQUEST-FINISHING ${record.id}` }
+    return { release: () => releaseClaim(taken.claim) }
   })
 }
 

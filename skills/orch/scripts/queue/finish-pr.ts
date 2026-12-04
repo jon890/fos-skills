@@ -175,7 +175,7 @@ import { beginFinish, rerunOrRelease, retakeForRerun } from '../lib/finish-claim
 import { releaseClaim } from '../lib/pr-claim.ts'
 import type { Claim } from '../lib/pr-claim.ts'
 import { pyStr, shQuote } from '../lib/py.ts'
-import { answerRequest, boardLines, finishDeliveryRequest, markPendingDone, recordRequestPr, requestBeforeFinishProblem, requestOfItem, requestOfPr } from '../lib/requests.ts'
+import { answerRequest, boardLines, finishDeliveryRequest, markPendingDone, recordRequestPr, requestOfItem, requestOfPr, startRequestFinish } from '../lib/requests.ts'
 import { branchesOf, deleteSpecs, liveSpecPaths } from '../lib/spec.ts'
 import { LIVE_DISPATCH, workerFor, workerRows } from '../lib/workers.ts'
 import { emit, oneLine, short } from '../lib/output.ts'
@@ -971,48 +971,52 @@ async function finish(args: Args, repo: string): Promise<number> {
   if (managed) {
     // 완료 훅에 보낼 판정과 보드를 닫을 판정에 같은 단계 및 PR 조건을 쓴다.
     last = deployed && !handoffProblem && reflectBoard({ preview: true, allowClose: true })
-    const problem = requestBeforeFinishProblem(request, last)
-    if (problem) return deferRequest(problem)
   }
-  const lastReason = advance && !advance.lastStage ? '다음 기능 단계가 남아 있다'
-    : managed && verdict.last && !last && deployed && !handoffProblem ? '요청 보드에 마칠 일이 남아 있다' : verdict.reason
-  log(`마지막 PR 판정: ${last ? '마지막' : '중간'}(${lastReason})`)
-  const input = { pr: merged.pr, merge_commit: merge || null, deploy, last_of_task: last, task_number: verdict.number }
+  const finishing = managed ? startRequestFinish(request, last) : {}
+  if (finishing.line) return deferRequest(finishing.line)
   try {
-    const result = await fire('after-deploy', input, {
-      repo,
-      base: merged.base || args.baseBranch || '',
-      run: args.run,
-      out,
-    })
-    const failed = result.result === 'fail' || result.result === 'timeout'
-    if (failed) problems.push('after-deploy 핸들러가 실패했다')
-  } catch (e) {
-    process.stderr.write(`after-deploy 를 내지 못했다: ${(e as Error)?.message ?? String(e)}\n`)
-    out('HOOK-FAIL after-deploy error')
-    problems.push('after-deploy 핸들러가 실패했다')
-  }
-  if (!deployed || handoffProblem || feature && problems.length > 0) return fail(problems.join('; '))
-
-  if (managed) {
-    const result = finishDeliveryRequest(request, `PR #${args.pr} 마무리 FINISH-DONE`, args.run ?? null, () => {
-      const closed = reflectBoard({ preview: false, allowClose: last && problems.length === 0 })
-      if (problems.length === 0) cleanupSpecs(last && closed)
-      return closed
-    })
-    if (result?.ok) {
-      out(`REQUEST-DONE ${request.id} to=${result.target}`)
-      for (const line of boardLines(result.boards)) out(line)
-    } else if (result && !result.ok) {
-      return deferRequest(result.line)
+    const lastReason = advance && !advance.lastStage ? '다음 기능 단계가 남아 있다'
+      : managed && verdict.last && !last && deployed && !handoffProblem ? '요청 보드에 마칠 일이 남아 있다' : verdict.reason
+    log(`마지막 PR 판정: ${last ? '마지막' : '중간'}(${lastReason})`)
+    const input = { pr: merged.pr, merge_commit: merge || null, deploy, last_of_task: last, task_number: verdict.number }
+    try {
+      const result = await fire('after-deploy', input, {
+        repo,
+        base: merged.base || args.baseBranch || '',
+        run: args.run,
+        out,
+      })
+      const failed = result.result === 'fail' || result.result === 'timeout'
+      if (failed) problems.push('after-deploy 핸들러가 실패했다')
+    } catch (e) {
+      process.stderr.write(`after-deploy 를 내지 못했다: ${(e as Error)?.message ?? String(e)}\n`)
+      out('HOOK-FAIL after-deploy error')
+      problems.push('after-deploy 핸들러가 실패했다')
     }
-  } else {
-    cleanupSpecs(last)
-    reflectBoard(WRITE_BOARD)
+    if (!deployed || handoffProblem || feature && problems.length > 0) return fail(problems.join('; '))
+
+    if (managed) {
+      const result = finishDeliveryRequest(request, `PR #${args.pr} 마무리 FINISH-DONE`, args.run ?? null, () => {
+        const closed = reflectBoard({ preview: false, allowClose: last && problems.length === 0 })
+        if (problems.length === 0) cleanupSpecs(last && closed)
+        return closed
+      })
+      if (result?.ok) {
+        out(`REQUEST-DONE ${request.id} to=${result.target}`)
+        for (const line of boardLines(result.boards)) out(line)
+      } else if (result && !result.ok) {
+        return deferRequest(result.line)
+      }
+    } else {
+      cleanupSpecs(last)
+      reflectBoard(WRITE_BOARD)
+    }
+    if (problems.length > 0) return fail(problems.join('; '))
+    out('FINISH-DONE')
+    return 0
+  } finally {
+    finishing.release?.()
   }
-  if (problems.length > 0) return fail(problems.join('; '))
-  out('FINISH-DONE')
-  return 0
 }
 
 // 요청의 자동 완료(머리 주석의 「요청 완료」). 실패해도 마무리는 FINISH-DONE 이다. 답을 직접 보낼 명령을 남긴다

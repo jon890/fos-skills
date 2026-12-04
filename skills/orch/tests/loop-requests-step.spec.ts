@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { notifyUnacked } from '../scripts/loop/steps/requests.ts'
 import type { StepContext, StepState } from '../scripts/loop/steps/context.ts'
-import { answerRequest, changeRequestScope, finishDeliveryRequest, readRequestStrict } from '../scripts/lib/requests.ts'
+import { answerRequest, changeRequestScope, finishDeliveryRequest, readRequestStrict, recordRequestPr, startRequestFinish } from '../scripts/lib/requests.ts'
 
 const FAKE_ORCA = `#!/usr/bin/env node
 const fs = require('node:fs')
@@ -74,6 +74,27 @@ test('마무리가 본 범위를 바꾼 뒤에는 옛 마무리가 보드를 닫
   await notifyUnacked(ctx(), state)
   assert.deepEqual(sends().map(message => message[message.indexOf('--to') + 1]), ['run:rB', 'run:rA'])
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).state, 'accepted')
+})
+
+test('외부 완료 훅을 기다리는 동안에는 현재 범위와 종료 상태를 바꾸지 못한다', () => {
+  const at = new Date().toISOString()
+  record({ created_at: at, state: 'accepted', delivery_id: 'approval', delivery_state: 'delivered', response_version: 1 })
+  const before = readRequestStrict(repo, 1)!
+  recordRequestPr(before, { url: 'https://github.example.com/a/b/pull/1', merge_commit: 'merge', deployment: 'not_required', deploy_commit: null })
+  assert.ok(changeRequestScope(repo, 1, { kind: 'propose', id: 'p', scopeVersion: 1, body: '새 범위', senderRepo: repo, senderRun: 'rA' }).ok)
+  const accept = { kind: 'answer', id: 'p', decision: 'accepted', reason: '검토했다' } as const
+  const finishing = startRequestFinish(before, true)
+  assert.ok(finishing.release, finishing.line)
+  try {
+    const answer = changeRequestScope(repo, 1, accept)
+    assert.equal(!answer.ok && answer.code, 'REQUEST-FINISHING')
+    const failed = answerRequest(repo, 1, 'fail', '중단', 'rB', at)
+    assert.equal(!failed.ok && failed.line, 'REQUEST-FINISHING R1')
+  } finally {
+    finishing.release()
+  }
+  assert.ok(changeRequestScope(repo, 1, accept).ok)
+  assert.equal(readRequestStrict(repo, 1)?.scope_version, 2)
 })
 
 test('받음 답 없이 기한이 지난 요청은 보낸 Run 에 한 번만 알린다', async () => {
