@@ -66,7 +66,7 @@ for cand in "${BROWSER_DRIVER_PATH:-}" "$SKILL_DIR/../../bin/browser-driver" "$S
 done
 ```
 
-아무것도 나오지 않으면 fos-skills 저장소 `docs/contributing.md` 의 「링크로 설치」 대로 `~/.claude/scripts/browser-driver` 링크를 걸어 달라고 사용자에게 알린다.
+아무것도 나오지 않으면 현재 사용하는 브라우저 스킬의 플러그인을 설치하거나 갱신해 달라고 사용자에게 알린다. 링크로 설치하는 환경이면 드라이버를 `~/.claude/scripts/browser-driver` 에 연결한다.
 
 ```bash
 B="/위에서/찾은/드라이버/절대경로"

@@ -283,6 +283,7 @@ git diff --stat '@{u}..HEAD'
 
 push 직후 `mergeable` 을 다시 조회한다. fix push 와 base 갱신의 시간차로 새 conflict 가 생길 수 있다.
 `CONFLICTING` 이면 「작업 트리 정렬」 단계로 돌아간다.
+`dooray-watch` 를 쓰는 저장소에서 그 스킬을 호출할 수 있으면 `ci-ready` 로 기다릴 방법을 정한다.
 
 ### 7. 회신
 
