@@ -12,12 +12,15 @@ import { existsSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFil
 import { basename, join } from 'node:path'
 import { withFileLock } from '../../../../modules/file-lock.ts'
 import { lineBody, lineProblem, MAX_BODY } from '../../../../extensions/work-board/hooks/line-rules.js'
-import { boardIds, isClosed, nextRequestState, replyKind, replyTarget, REQUEST_STATES } from '../core/main-coordinator.ts'
+import { prNumbers } from '../core/board.ts'
+import { boardWorkerRows } from '../core/board-workers.ts'
+import { boardIds, canFinishScope, isClosed, nextRequestState, replyKind, replyTarget, REQUEST_STATES } from '../core/main-coordinator.ts'
 import type { RequestAction, RequestState } from '../core/main-coordinator.ts'
 import { orchWord } from './commands.ts'
 import { BOARD_BIN } from './board.ts'
 import { boardPath } from './board-file.ts'
 import { realPath } from './fs.ts'
+import { loadFollowups } from './followups.ts'
 import { findMain, runAlive } from './main-coordinator.ts'
 import { makeParent, pathOf } from './paths.ts'
 import { NO_LIMIT_MS, run, scriptCommand } from './proc.ts'
@@ -25,6 +28,14 @@ import { shQuote } from './py.ts'
 import { notifyRun } from './run-notice.ts'
 
 export type RequestHistory = { at: string; state: RequestState; reason: string | null; run: string | null }
+const DEPLOYMENTS = ['success', 'not_required', 'unknown'] as const
+type Deployment = typeof DEPLOYMENTS[number]
+export type RequestResult = { merged_prs: string[]; deployment: Deployment; summary: string | null }
+type PrEvidence = { url: string; merge_commit: string; deployment: Deployment; deploy_commit: string | null; deploy_verdict?: 'failure' | 'timeout' }
+type ScopeProposal = { proposal_id: string; scope_version: number; body: string; decision: 'pending' | 'accepted' | 'rejected'; reason: string | null }
+type ScopeNotice = 'to' | 'from'
+type Completion = { scopeVersion?: number; result?: RequestResult; deploymentRequired?: boolean }
+
 export type RequestRecord = {
   id: string
   number: number
@@ -43,6 +54,13 @@ export type RequestRecord = {
   delivery_id?: string
   delivery_state?: 'pending' | 'delivered'
   response_version?: number
+  result?: RequestResult
+  pr_evidence?: PrEvidence[]
+  scope_version?: number
+  scope_body?: string
+  scope_proposals?: ScopeProposal[]
+  applied_scope_version?: number
+  pending_scope_notices?: ScopeNotice[]
   pending_replies?: RequestHistory[]
   // 마무리의 자동 완료를 보내지 못했을 때 남긴다. 루프의 steps/requests.ts 가 다음 틱에 다시 보낸다
   pending_done?: { reason: string; at: string } | null
@@ -108,6 +126,30 @@ function validHistory(value: unknown): value is RequestHistory {
     && (h.reason === null || typeof h.reason === 'string') && (h.run === null || typeof h.run === 'string')
 }
 
+function isVersion(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
+}
+
+export function validResult(value: unknown): value is RequestResult {
+  const r = value as RequestResult | null
+  return !!r && Array.isArray(r.merged_prs) && r.merged_prs.every(url => typeof url === 'string' && /^https?:\/\/[^/\s]+\/[^\s?#]+\/pull\/\d+$/.test(url))
+    && new Set(r.merged_prs).size === r.merged_prs.length && DEPLOYMENTS.includes(r.deployment)
+    && (r.summary === null || typeof r.summary === 'string' && !!r.summary.trim())
+}
+
+function validScope(value: ScopeProposal): boolean {
+  return !!value && typeof value.proposal_id === 'string' && !!value.proposal_id.trim() && isVersion(value.scope_version)
+    && typeof value.body === 'string' && !!value.body.trim()
+    && (value.decision === 'pending' ? value.reason === null
+      : (value.decision === 'accepted' || value.decision === 'rejected') && typeof value.reason === 'string' && !!value.reason.trim())
+}
+
+function validEvidence(value: PrEvidence): boolean {
+  return !!value && typeof value.url === 'string' && typeof value.merge_commit === 'string' && DEPLOYMENTS.includes(value.deployment)
+    && (value.deployment === 'success' ? typeof value.deploy_commit === 'string' && !!value.deploy_commit : value.deploy_commit === null)
+    && (value.deploy_verdict === undefined || value.deployment === 'unknown' && ['failure', 'timeout'].includes(value.deploy_verdict))
+}
+
 export function readRequest(repo: string, number: number): RequestRecord | null {
   try {
     const parsed = JSON.parse(readFileSync(recordFile(repo, number), 'utf8')) as unknown
@@ -133,6 +175,13 @@ export function readRequestStrict(repo: string, number: number): RequestRecord |
     || typeof r.board?.to !== 'string' || !(r.board.from === null || typeof r.board.from === 'string')
     || (r.board.pending !== undefined && (!Array.isArray(r.board.pending) || r.board.pending.some(s => s !== 'to' && s !== 'from')))
     || (r.response_version !== undefined && (!Number.isSafeInteger(r.response_version) || r.response_version < 1))
+    || (r.result !== undefined && !validResult(r.result))
+    || (r.pr_evidence !== undefined && (!Array.isArray(r.pr_evidence) || !r.pr_evidence.every(validEvidence)))
+    || (r.scope_version !== undefined && !isVersion(r.scope_version))
+    || (r.scope_body !== undefined && (typeof r.scope_body !== 'string' || !r.scope_body.trim()))
+    || (r.applied_scope_version !== undefined && (!isVersion(r.applied_scope_version) || r.applied_scope_version > (r.scope_version ?? 1)))
+    || (r.scope_proposals !== undefined && (!Array.isArray(r.scope_proposals) || !r.scope_proposals.every(validScope)))
+    || (r.pending_scope_notices !== undefined && (!Array.isArray(r.pending_scope_notices) || r.pending_scope_notices.some(side => side !== 'to' && side !== 'from')))
     || (r.delivery_id !== undefined && (typeof r.delivery_id !== 'string' || !r.delivery_id.trim()
       || (r.delivery_state !== 'pending' && r.delivery_state !== 'delivered') || r.response_version === undefined))) {
     throw new Error(`요청 기록이 손상됐다: ${file}`)
@@ -169,6 +218,8 @@ export function requestResponse(record: RequestRecord) {
     id: record.id, delivery_id: record.delivery_id ?? null, state: record.state, reason: record.reason,
     response_version: record.response_version ?? 1, changed: true,
     delivery_state: record.delivery_state ?? 'delivered', board: { to: record.board.to, from: record.board.from, pending: record.board.pending ?? [] },
+    result: record.result ?? null, scope_version: record.scope_version ?? 1,
+    scope_body: record.scope_body ?? record.body, scope_proposals: record.scope_proposals ?? [],
   }
 }
 
@@ -236,7 +287,7 @@ export function requestText(record: RequestRecord): string {
     record.body,
     '',
     `답(받음·보류·거절 가운데 하나): ${word} request accept ${record.number} --repo ${repo} | ${word} request hold ${record.number} --reason "<이유>" --repo ${repo} | ${word} request reject ${record.number} --reason "<이유>" --repo ${repo}`,
-    `끝낼 때: 이 요청의 보드 항목을 확인한 뒤 worker 지시서에 \`보드 항목 id: ${record.board.to}\` 를 두면 마지막 PR 마무리가 완료를 보낸다. 그 밖은 ${word} request done ${record.number} --repo ${repo} 나 ${word} request fail ${record.number} --reason "<이유>" --repo ${repo}`,
+    `끝낼 때: 이 요청의 보드 항목을 확인한 뒤 worker 지시서에 \`보드 항목 id: ${record.board.to}\` 를 두면 마지막 PR 마무리가 완료를 보낸다. 그 밖은 ${word} request done ${record.number} --repo ${repo}${record.delivery_id === undefined ? '' : ' --scope-version <버전> --result-file <JSON>'} 나 ${word} request fail ${record.number} --reason "<이유>" --repo ${repo}`,
   ].join('\n')
 }
 
@@ -301,7 +352,7 @@ function writeItem(repo: string, file: string, item: string, title: string, tag:
   }
   if (closed) {
     const attached = Array.isArray(shownItem.workers) && shownItem.workers.length > 0
-    if (!attached && (!recover || shownItem.status !== 'done')) {
+    if ((!attached || recover) && (!recover || shownItem.status !== 'done')) {
       const done = boardRun(file, ['set', item, 'done', '--exact'])
       if (done.code !== 0) return failure(repo, item, done)
     }
@@ -366,6 +417,8 @@ const NOTICE_WORDS: Record<string, [string, string]> = {
   'REQUEST-DONE': ['요청 완료', '완료함'],
   'REQUEST-FAILED': ['요청 실패', '실패로 닫음'],
   'REQUEST-NO-ACK': ['요청 답 없음', '아직 답하지 않음'],
+  'REQUEST-SCOPE-PROPOSED': ['요청 범위 변경 제안', '제안함'],
+  'REQUEST-SCOPE-ANSWERED': ['요청 범위 변경 답변', '답함'],
 }
 const SUBJECT_MAX = 120
 
@@ -373,7 +426,7 @@ const SUBJECT_MAX = 120
 // 새 요청은 보낸 저장소, 답과 답 없음 알림은 받은 저장소가 주어다. 길면 제목만 줄인다
 export function noticeSubject(kind: string, record: Pick<RequestRecord, 'number' | 'title' | 'repo' | 'from'>): string {
   const [head, verb] = NOTICE_WORDS[kind] ?? [kind, '보냄']
-  const who = repoName(kind === 'REQUEST' ? record.from.repo : record.repo)
+  const who = repoName(kind === 'REQUEST' || kind === 'REQUEST-SCOPE-PROPOSED' ? record.from.repo : record.repo)
   const build = (title: string) => `${head} · ${who} 가 ${verb} · 「${title}」 (${requestLabel(record)})`
   const full = build(record.title)
   if ([...full].length <= SUBJECT_MAX) return full
@@ -402,8 +455,8 @@ export type AnswerResult =
 // 받은 메인의 답(스펙 REQ6, REQ7). 기존 요청은 메시지를 먼저 보내고 연동 요청은 답과 미발송 알림을 먼저 쓴다.
 // 예외: 받을 곳이 확실히 없으면(replyPlan 의 unreachable) 보내지 않고 기록과 보드를 쓴 뒤 skipped 에 이유를 남긴다
 // 같은 요청에 두 답이 겹치지 않게 요청마다 잠근다(R<n>.json.lock). 보내기가 길 수 있어 기다림을 넉넉히 둔다
-export function answerRequest(repo: string, number: number, action: RequestAction, reason: string | null, by: string | null, now: string): AnswerResult {
-  return lockRequest(repo, number, () => answerLocked(repo, number, action, reason, by, now))
+export function answerRequest(repo: string, number: number, action: RequestAction, reason: string | null, by: string | null, now: string, completion: Completion = {}): AnswerResult {
+  return lockRequest(repo, number, () => answerLocked(repo, number, action, reason, by, now, completion))
 }
 
 const REQUEST_LOCK = { waitMs: 60_000, staleMs: 180_000 }
@@ -432,25 +485,35 @@ function flushReply(record: RequestRecord) {
   return { target }
 }
 
-function answerDelivery(record: RequestRecord, next: RequestState, reason: string | null, by: string | null, now: string): AnswerResult {
+function answerDelivery(record: RequestRecord, next: RequestState, reason: string | null, by: string | null, now: string, result?: RequestResult): AnswerResult {
   const event = { at: now, state: next, reason, run: by }
-  const changed = record.state !== next || record.reason !== reason
+  const changed = record.state !== next || record.reason !== reason || result !== undefined && JSON.stringify(record.result) !== JSON.stringify(result)
   const updated = changed ? updateResponse(record, {
     state: next, reason, updated_at: now, pending_done: null, delivery_state: 'delivered',
     history: [...record.history, event], pending_replies: [...(record.pending_replies ?? []), event],
     board: { ...record.board, pending: record.board.from ? ['to', 'from'] : ['to'] },
+    ...(result ? { result } : {}),
+    ...(isClosed(next) ? { scope_proposals: rejectPending(record.scope_proposals ?? [], '요청이 끝났다'), pending_scope_notices: [] } : {}),
   }) : record
   const boards = syncBoards(updated)
   const reply = flushReply(boards.record)
   return { ok: true, record: boards.record, boards: boards.outcomes, ...reply }
 }
 
-function answerLocked(repo: string, number: number, action: RequestAction, reason: string | null, by: string | null, now: string): AnswerResult {
-  const record = readRequest(repo, number)
+function answerLocked(repo: string, number: number, action: RequestAction, reason: string | null, by: string | null, now: string, completion: Completion): AnswerResult {
+  const loose = readRequest(repo, number)
+  const record = loose?.delivery_id !== undefined ? readRequestStrict(repo, number) : loose
   if (!record) return { ok: false, code: 3, line: `REQUEST-UNKNOWN ${requestId(number)} ${repo}` }
   const next = nextRequestState(record.state, action)
   if (next === null) return { ok: false, code: 3, line: isClosed(record.state) ? `REQUEST-CLOSED ${record.id} ${record.state}` : `REQUEST-REFUSED ${record.id} ${record.state} ${action}` }
-  if (record.delivery_id !== undefined) return answerDelivery(record, next, reason, by, now)
+  if (record.delivery_id !== undefined || completion.result !== undefined || completion.scopeVersion !== undefined) {
+    const checked = completionProblem(record, action, completion)
+    if (checked) return checked
+    if (record.delivery_id !== undefined) {
+      if (action === 'done' && !directWorkFinished(record)) return { ok: false, code: 3, line: `REQUEST-WORK-REMAINING ${record.id}` }
+      return answerDelivery(record, next, reason, by, now, completion.result)
+    }
+  }
   const { target, unreachable } = replyPlan(record)
   const kind = replyKind(next)
   if (unreachable === null) {
@@ -458,6 +521,7 @@ function answerLocked(repo: string, number: number, action: RequestAction, reaso
     if (!sent.ok) return { ok: false, code: 1, line: `REQUEST-SEND-FAIL ${record.id} ${sent.error.replace(/\s+/g, ' ').slice(0, 200)}` }
   }
   const updated: RequestRecord = { ...record, state: next, reason, updated_at: now, pending_done: null, history: [...record.history, { at: now, state: next, reason, run: by }] }
+  if (completion.result) updated.result = completion.result
   if (record.state !== next || record.reason !== reason) updated.response_version = (record.response_version ?? 1) + 1
   writeRequest(updated)
   const boards = syncBoards(updated)
@@ -474,6 +538,14 @@ export function requestOfItem(repo: string, item: string): RequestRecord | null 
     const shown = boardRun(realPath(boardPath(repo)), ['item', item])
     return shown.code === 0 && hasDetail(readItem(shown.stdout), receiverBoardHead(record))
   }) ?? null
+}
+
+export function deliveryRequestItems(repo: string): Set<string> {
+  return new Set(listRequests(repo).filter(record => record.repo === repo && record.delivery_id !== undefined).map(record => record.board.to))
+}
+
+export function requestOfPr(repo: string, url: string): RequestRecord | null {
+  return openRequests(repo).find(record => record.repo === repo && record.pr_evidence?.some(pr => pr.url === url)) ?? null
 }
 
 export function boardLines(boards: BoardOutcome[]): string[] {
@@ -536,7 +608,7 @@ export function registerDelivery(input: DeliveryInput, mainRun: () => string): {
 }
 
 export function hasPendingDelivery(record: RequestRecord): boolean {
-  return record.delivery_id !== undefined && (record.delivery_state === 'pending' || !!record.board.pending?.length || !!record.pending_replies?.length)
+  return record.delivery_id !== undefined && (record.delivery_state === 'pending' || !!record.board.pending?.length || !!record.pending_replies?.length || !!record.pending_scope_notices?.length)
 }
 
 export function retryDelivery(repo: string, number: number, main: string | null) {
@@ -553,7 +625,153 @@ export function retryDelivery(repo: string, number: number, main: string | null)
       if (sent.ok) updated = updateResponse(updated, { delivery_state: 'delivered', to_run: main })
       else error = sent.error
     }
-    if (updated.pending_replies?.length) error ??= flushReply(updated).pending
+    if (updated.pending_replies?.length) {
+      const reply = flushReply(updated)
+      error ??= reply.pending
+      if (!reply.pending && !reply.skipped) updated = readRequestStrict(repo, number)!
+    }
+    if (updated.pending_scope_notices?.length) error = flushScopeNotices(updated, main) ?? error
     return { record: updated, boards: outcomes, error }
+  })
+}
+
+type ScopeAction =
+  | { kind: 'propose'; id: string; scopeVersion: number; body: string; senderRepo: string; senderRun: string }
+  | { kind: 'answer'; id: string; decision: 'accepted' | 'rejected'; reason: string }
+  | { kind: 'apply'; scopeVersion: number }
+
+function rejectPending(proposals: ScopeProposal[], reason: string): ScopeProposal[] {
+  return proposals.map(proposal => proposal.decision === 'pending' ? { ...proposal, decision: 'rejected', reason } : proposal)
+}
+
+function flushScopeNotices(record: RequestRecord, main: string | null): string | undefined {
+  const left: ScopeNotice[] = []
+  let error: string | undefined
+  for (const side of record.pending_scope_notices ?? []) {
+    const target = side === 'to' ? main : replyPlan(record).target
+    const kind = side === 'to' ? 'REQUEST-SCOPE-PROPOSED' : 'REQUEST-SCOPE-ANSWERED'
+    const sent = target && requestNotice(target, kind, record, `${requestLabel(record)}의 범위 변경 상태를 orch request get 으로 확인한다`)
+    if (!sent || !sent.ok) {
+      left.push(side)
+      if (sent) error ??= sent.error
+    }
+  }
+  if (left.length !== record.pending_scope_notices?.length) writeRequest({ ...record, pending_scope_notices: left })
+  return error
+}
+
+export function changeRequestScope(repo: string, number: number, action: ScopeAction) {
+  return lockRequest(repo, number, () => {
+    const record = readRequestStrict(repo, number)
+    const refused = (code: string, reason: string) => ({ ok: false as const, code, reason })
+    if (record?.repo !== repo || record.delivery_id === undefined || action.kind === 'propose' &&
+      (record.from.repo !== action.senderRepo || record.from.run !== action.senderRun)) {
+      return refused('REQUEST-UNKNOWN', '요청을 찾을 수 없다')
+    }
+    const proposals = record.scope_proposals ?? []
+    const existing = action.kind === 'apply' ? undefined : proposals.find(proposal => proposal.proposal_id === action.id)
+    if (action.kind === 'propose' && existing) {
+      return existing.scope_version === action.scopeVersion && existing.body === action.body ? { ok: true as const, record }
+        : refused('REQUEST-SCOPE-CONFLICT', '같은 제안 식별자의 내용이나 버전이 다르다')
+    }
+    if (action.kind === 'answer' && existing && existing.decision !== 'pending') {
+      return existing.decision === action.decision && existing.reason === action.reason ? { ok: true as const, record }
+        : refused('REQUEST-SCOPE-CONFLICT', '이미 결정한 제안의 답을 바꿀 수 없다')
+    }
+    if (isClosed(record.state)) return refused('REQUEST-CLOSED', '이미 끝난 요청이다')
+    const current = record.scope_version ?? 1
+    const expected = action.kind === 'answer' ? existing?.scope_version : action.scopeVersion
+    if (expected === undefined) return refused('REQUEST-SCOPE-UNKNOWN', '범위 변경 제안을 찾을 수 없다')
+    if (current !== expected) return refused('REQUEST-SCOPE-VERSION-MISMATCH', '현재 범위 버전을 다시 확인한다')
+    if (action.kind === 'apply') {
+      if ((record.applied_scope_version ?? 1) === current) return { ok: true as const, record }
+      return { ok: true as const, record: updateResponse(record, { applied_scope_version: current }) }
+    }
+    const side: ScopeNotice = action.kind === 'propose' ? 'to' : 'from'
+    const changes: Partial<RequestRecord> = { pending_scope_notices: [...new Set([...(record.pending_scope_notices ?? []), side])] }
+    if (action.kind === 'propose') {
+      changes.scope_proposals = [...proposals, { proposal_id: action.id, scope_version: current, body: action.body, decision: 'pending', reason: null }]
+    } else {
+      const answered = proposals.map(proposal => proposal === existing ? { ...proposal, decision: action.decision, reason: action.reason } : proposal)
+      changes.scope_proposals = action.decision === 'accepted' ? rejectPending(answered, '다른 제안을 받아 범위가 바뀌었다') : answered
+      if (action.decision === 'accepted') {
+        changes.scope_version = current + 1
+        changes.scope_body = existing!.body
+        changes.pending_done = null
+      }
+    }
+    const updated = updateResponse(record, changes)
+    return { ok: true as const, record: updated }
+  })
+}
+
+function resultFromEvidence(evidence: PrEvidence[]): RequestResult {
+  const deployment = evidence.some(pr => pr.deployment === 'unknown') ? 'unknown'
+    : evidence.some(pr => pr.deployment === 'success') ? 'success' : 'not_required'
+  return { merged_prs: evidence.map(pr => pr.url), deployment, summary: null }
+}
+
+export function recordRequestPr(record: RequestRecord, evidence: PrEvidence): void {
+  lockRequest(record.repo, record.number, () => {
+    const latest = readRequestStrict(record.repo, record.number)
+    if (!latest || isClosed(latest.state)) return
+    const previous = latest.pr_evidence ?? []
+    const same = previous.find(pr => pr.url === evidence.url)
+    if (same?.merge_commit === evidence.merge_commit && same.deployment === 'success' && evidence.deployment !== 'success') return
+    if (same?.merge_commit === evidence.merge_commit && same.deploy_verdict && evidence.deployment === 'unknown' && !evidence.deploy_verdict) return
+    if (JSON.stringify(same) === JSON.stringify(evidence)) return
+    const next = same ? previous.map(pr => pr === same ? evidence : pr) : [...previous, evidence]
+    const result = resultFromEvidence(next)
+    if (JSON.stringify(latest.result) === JSON.stringify(result)) writeRequest({ ...latest, pr_evidence: next })
+    else updateResponse(latest, { pr_evidence: next, result })
+  })
+}
+
+function completionProblem(record: RequestRecord, action: RequestAction, completion: Completion): Extract<AnswerResult, { ok: false }> | null {
+  const problem = (code: string) => ({ ok: false as const, code: 3 as const, line: `${code} ${record.id}` })
+  if (action !== 'done' && action !== 'fail') return null
+  const { scopeVersion, result, deploymentRequired } = completion
+  const current = record.scope_version ?? 1
+  if ((action === 'done' || scopeVersion !== undefined) && current !== scopeVersion) return problem('REQUEST-SCOPE-VERSION-MISMATCH')
+  if (action === 'done' && !canFinishScope(current, record.applied_scope_version ?? 1, scopeVersion)) return problem('REQUEST-SCOPE-NOT-APPLIED')
+  const evidence = resultFromEvidence(record.pr_evidence ?? [])
+  if (action === 'fail') return result && (result.merged_prs.some(url => !evidence.merged_prs.includes(url)) ||
+    result.deployment !== 'unknown' && result.deployment !== evidence.deployment) ? problem('REQUEST-RESULT-UNCONFIRMED') : null
+  if (!result || !result.merged_prs.length && !result.summary) return problem('REQUEST-RESULT-REQUIRED')
+  if (result.merged_prs.length !== evidence.merged_prs.length || result.merged_prs.some(url => !evidence.merged_prs.includes(url)) ||
+    result.deployment === 'unknown' || result.deployment !== evidence.deployment ||
+    deploymentRequired && result.merged_prs.length > 0 && result.deployment !== 'success') {
+    return problem('REQUEST-RESULT-UNCONFIRMED')
+  }
+  return null
+}
+
+function directWorkFinished(record: RequestRecord): boolean {
+  const prs = new Set((record.pr_evidence ?? []).map(pr => Number(pr.url.split('/').at(-1))))
+  if (loadFollowups(record.repo).some(item => prs.has(item.pr) && item.done_at === null)) return false
+  const file = realPath(boardPath(record.repo))
+  if (!existsSync(file)) return true
+  const shown = boardRun(file, ['item', record.board.to])
+  // 첫 보드 반영이 남아 있으면 알려진 계획이 없다. 이미 만든 항목을 읽지 못하면 완료를 미룬다.
+  if (shown.code !== 0) return record.board.pending?.includes('to') ?? false
+  const item = JSON.parse(shown.stdout) as Record<string, unknown>
+  if ([...prNumbers(item.pr)].some(pr => !prs.has(Number(pr))) || boardWorkerRows(item).some(row => row.status === 'working')) return false
+  const steps = boardRun(file, ['steps', record.board.to])
+  return steps.code === 0 && (JSON.parse(steps.stdout) as { done: boolean }[]).every(step => step.done)
+}
+
+// 보드 최종 갱신과 완료를 같은 요청 잠금 안에서 수행한다. 둘 사이에 새 범위를 수락할 수 없다.
+export function finishDeliveryRequest(snapshot: RequestRecord, reason: string, by: string | null, closeBoard: () => boolean): AnswerResult | null {
+  return lockRequest(snapshot.repo, snapshot.number, () => {
+    const record = readRequestStrict(snapshot.repo, snapshot.number)
+    if (!record || isClosed(record.state)) {
+      closeBoard()
+      return null
+    }
+    const completion = { scopeVersion: snapshot.scope_version ?? 1, result: resultFromEvidence(record.pr_evidence ?? []) }
+    const checked = completionProblem(record, 'done', completion)
+    if (checked) return checked
+    if (!closeBoard()) return null
+    return answerDelivery(record, 'done', reason, by, new Date().toISOString(), completion.result)
   })
 }

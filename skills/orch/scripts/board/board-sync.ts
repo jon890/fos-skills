@@ -106,6 +106,7 @@ import type { BoardDetail as Detail } from '../lib/board.ts'
 import { deployVerdict, parseRuns } from '../lib/deploy.ts'
 import type { DeployVerdict, RunRow } from '../lib/deploy.ts'
 import { git, mainCheckout } from '../lib/git.ts'
+import { deliveryRequestItems } from '../lib/requests.ts'
 import { closeUnjudged, hasActiveWorker, judgeLastPr, rulesFrom } from '../lib/last-pr.ts'
 import { advanceCommands, boardSettings, eventKinds, eventNumbers, hasPrGroup, mergedCommands, prMergeEdits, prStages, stagesOf } from '../lib/milestones.ts'
 import type { BoardSettings } from '../lib/milestones.ts'
@@ -391,6 +392,7 @@ export function main(argv: string[]): number {
   const notified = loadNotified(repo)
   let notifiedChanged = false
   const now = Date.now()
+  const requestItems = deliveryRequestItems(mainCheckout(repo))
   itemsLoop:
   for (const item of items) {
     const id = String(item.id)
@@ -639,7 +641,7 @@ export function main(argv: string[]): number {
       const merged = state === 'MERGED'
       details = old.filter((d) => !textOf(d).startsWith(LEGACY_AUTO))
       if (unreadable && numbers.length > 1) hold = true
-      if (merged && pidFileAlive(join(pathOf('queue', repo), `finish-${num}.pid`))) {
+      if (merged && (requestItems.has(id) || pidFileAlive(join(pathOf('queue', repo), `finish-${num}.pid`)))) {
         // 마무리가 배포를 확인한 뒤 판정과 표시(PR!, PR~)로 이 항목을 고친다. 여기서 먼저 고치면 그 표시를 덮는다
         hold = true
         out(`board-sync: ${id} 는 PR ${num} 의 마무리(finish-pr)가 돌고 있어 그쪽에 맡긴다`)
@@ -802,6 +804,20 @@ export function main(argv: string[]): number {
         else delete notified[id]
         notifiedChanged = true
       }
+    }
+    if (finish && requestItems.has(id)) {
+      // 보고·시각 단계는 마칠 수 있다. 요청을 닫는 명령만 빼고, 기능 보고의 단계는 doing 으로 반영한다.
+      for (const list of [cmds, after]) {
+        for (let i = list.length - 1; i >= 0; i--) {
+          const cmd = list[i]
+          if (cmd[0] === 'set' && cmd[2] === 'done') list.splice(i, 1)
+          if (cmd[0] === 'feature-advance' && cmd[cmd.indexOf('--status') + 1] === 'done') {
+            cmd[cmd.indexOf('--status') + 1] = 'doing'
+            if (cmd.includes('--final')) cmd.splice(cmd.indexOf('--final'), 1)
+          }
+        }
+      }
+      finish = false
     }
     const rewrite = details.length !== old.length || details.some((d, i) => d !== old[i])
     const commands = guardedCommands([

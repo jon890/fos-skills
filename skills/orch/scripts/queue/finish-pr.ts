@@ -175,7 +175,7 @@ import { beginFinish, rerunOrRelease, retakeForRerun } from '../lib/finish-claim
 import { releaseClaim } from '../lib/pr-claim.ts'
 import type { Claim } from '../lib/pr-claim.ts'
 import { pyStr, shQuote } from '../lib/py.ts'
-import { answerRequest, boardLines, markPendingDone, requestOfItem } from '../lib/requests.ts'
+import { answerRequest, boardLines, finishDeliveryRequest, markPendingDone, recordRequestPr, requestOfItem, requestOfPr } from '../lib/requests.ts'
 import { branchesOf, deleteSpecs, liveSpecPaths } from '../lib/spec.ts'
 import { LIVE_DISPATCH, workerFor, workerRows } from '../lib/workers.ts'
 import { emit, oneLine, short } from '../lib/output.ts'
@@ -719,16 +719,18 @@ type Own = { ended: string | null }
 
 // 마지막 PR 이어도 그 PR 줄만 끝내고, 남은 수동 단계는 보존한다.
 // 판정하지 못했어도 closeUnjudgedItem 이 닫아도 된다고 하면 마지막 PR 로 본다
-function setBoardLegacy(args: Args, repo: string, item: string, verdict: Verdict, own: Own): 'done' | 'doing' | false {
+function setBoardLegacy(args: Args, repo: string, item: string, verdict: Verdict, own: Own, managed = false): 'done' | 'doing' | false {
   return updateBoardRows(args, repo, item, (row, steps) => {
     const matched = prSteps(steps, args.pr)
     const stepsDone = steps.every((step) => step.done || matched.includes(step.number))
     const unjudged = !verdict.known && !verdict.retry
     // 단계가 없는 항목은 끝났다는 근거가 없다. board-sync 의 미판정 경로처럼 단계가 하나 이상일 때만 닫는다
-    const closing = unjudged && steps.length > 0 && closeUnjudgedItem(args, verdict, row, own, otherPrs(repo, row, args.pr), true, stepsDone)
-    const last = verdict.last || closing
+    const remaining = managed || unjudged ? otherPrs(repo, row, args.pr) : []
+    const closing = unjudged && steps.length > 0 && closeUnjudgedItem(args, verdict, row, own, remaining, true, stepsDone)
+    const last = (verdict.last || closing) && (!managed || remaining.length === 0)
     const done = last && stepsDone
     const cmds = intermediateCommands(item, (Array.isArray(row.details) ? row.details : []) as BoardDetail[], steps, args.pr, last ? null : noteLine(verdict.prs, verdict.specs), row['merged-pr'])
+    if (managed && remaining.length > 0) cmds.at(-1)![3] = remaining.join(', ')
     if (done) cmds.push(['set', item, 'done', '--worktree', ''])
     else cmds.push(['set', item, 'doing'])
     return { cmds, value: done ? 'done' as const : 'doing' as const }
@@ -779,6 +781,15 @@ async function finish(args: Args, repo: string): Promise<number> {
 
   // 보드 항목을 워크트리 이름으로도 찾는다. 정리가 워크트리를 지우므로 그 전에 읽는다
   const worktree = branch ? worktreePath(repo, branch) : null
+  const url = typeof merged.pr.url === 'string' ? merged.pr.url : null
+  const root = mainCheckout(repo)
+  const matched = args.boardId ? { id: args.boardId, by: 'id' as const } : pickBoardItem(args, repo, branch, worktree ? basename(worktree) : null)
+  const request = matched ? requestOfItem(root, matched.id) : url ? requestOfPr(root, url) : null
+  const managed = request?.delivery_id !== undefined
+  const item = matched ?? (request ? { id: request.board.to, by: 'pr' as const } : null)
+  if (managed && (!url || !merge)) return fail('요청에 기록할 PR 주소나 머지 커밋을 읽지 못했다')
+  const evidence = request && url && merge ? { url, merge_commit: merge } : null
+  if (request && evidence) recordRequestPr(request, { ...evidence, deployment: args.deployWorkflow ? 'unknown' : 'not_required', deploy_commit: null })
   const ended = worktree && args.run ? await tellMerged(args, args.run, worktree, merge) : null
   await recordRouting(repo, Number(args.pr), 'merged')
   const feature = featureBranch(repo, branch, args.specsDir ?? undefined)
@@ -812,22 +823,32 @@ async function finish(args: Args, repo: string): Promise<number> {
     if (deploy === 'success') log(`배포 성공 ${got.sha.slice(0, 9)}`)
     else if (deploy === 'failure') log(`배포 실패 ${got.sha.slice(0, 9)}${got.note ? ` (근거: ${got.note})` : ''}`)
     else log('배포를 기다리다 시간이 지났다')
+    if (request && evidence) {
+      if (got.deploy === 'success') recordRequestPr(request, { ...evidence, deployment: 'success', deploy_commit: got.sha })
+      else if (got.deploy === 'failure' || got.deploy === 'timeout') {
+        recordRequestPr(request, { ...evidence, deployment: 'unknown', deploy_commit: null, deploy_verdict: got.deploy })
+      }
+    }
   }
   const deployed = deploy === 'success' || deploy === 'none'
 
   // 보드 항목을 먼저 찾아 그 업무 번호(task-ref)를 마지막 PR 판정에 넘긴다. PR 제목에 업무 번호가 없는 PR(`(SHIP) …`)도 판정하게 한다
-  const item = args.boardId ? { id: args.boardId, by: 'id' as const } : pickBoardItem(args, repo, branch, worktree ? basename(worktree) : null)
   const verdict = judgeLast(args, repo, merged, boardTaskRef(args, repo, item?.id ?? null))
   let last = verdict.last
 
   // 배포 뒤 할 일 목록에 이미 있는 끝나지 않은 항목은 지킨다(PR 619 리뷰). 새 항목은 만들지 않는다.
   // 지시서, 업무 완료(after-deploy), 보드 done 을 남기고, `orch followup done` 이 항목을 끝낸 뒤 다시 띄우는 마무리가 이어 간다
-  let pendingFollowup = false
-  try { pendingFollowup = loadFollowups(repo).some((item) => item.pr === Number(args.pr) && item.done_at === null) }
+  let pendingFollowup
+  try {
+    const recordedPrs = managed ? requestOfPr(root, url!)?.result?.merged_prs ?? [] : []
+    const linkedPrs = new Set([args.pr, ...recordedPrs.map(link => link.split('/').at(-1))])
+    pendingFollowup = loadFollowups(repo).find(item => linkedPrs.has(String(item.pr)) && item.done_at === null)
+  }
   catch (e) { return fail(`배포 뒤 할 일 목록을 읽지 못했다: ${oneLine((e as Error).message)}`) }
   if (pendingFollowup) {
-    log(`지시서, 업무 완료, 보드는 배포 뒤 할 일을 끝낸 뒤로 남긴다. 끝내면: ${orchWord()} followup done ${args.pr}`)
+    log(`지시서, 업무 완료, 보드는 배포 뒤 할 일을 끝낸 뒤로 남긴다. 끝내면: ${orchWord()} followup done ${pendingFollowup.pr}`)
     if (!deployed || handoffProblem) return fail(problems.join('; ') || '배포를 확인하지 못했다')
+    if (String(pendingFollowup.pr) !== args.pr) return fail(`PR ${pendingFollowup.pr} 의 배포 뒤 할 일이 남았다`)
     out('FINISH-DONE')
     return 0
   }
@@ -887,54 +908,76 @@ async function finish(args: Args, repo: string): Promise<number> {
     else log('지시서 유지: 업무의 마지막 PR 이 아니다')
   }
 
-  // 이번 마무리가 항목을 done 으로 닫았는가. 요청 완료는 항목이 닫힐 때만 보낸다(머리 주석의 「요청 완료」)
-  let closed = false
-  const stages = !advance && !alreadyReflected && item && item.by !== 'id' ? milestoneStages(args, repo, item.id) : null
-  if (advance && item) {
-    if (!board(args, repo, advance.args)) return fail(`보드 ${item.id} 에 PR ${args.pr} 를 반영하지 못했다. 다시 실행해 현재 단계를 읽는다`)
-    if (advance.featureUnknown) out(`BOARD ${item.id} feature-unknown`)
-    closed = advance.status === 'done'
-    log(`보드 ${item.id} ${advance.status}`)
-  } else if (alreadyReflected) {
-    closed = candidate?.status === 'done'
-  } else if (item?.by === 'id') {
-    if (setBoardDone(args, repo, item.id)) { closed = true; log(`보드 ${item.id} done`) }
-    else problems.push(`보드 ${item.id} 를 done 으로 바꾸지 못했다`)
-  } else if (item && taggedBoardItem(args, repo, item.id)) {
-    const got = boardRow(args, repo, item.id)
-    if (got) {
-      const line = recordUnmatched(repo, got.row, got.steps, args.pr)
-      if (line) log(line)
-    }
-    log(`보드 ${item.id} 는 사건 꼬리표가 있어 board-sync 에 맡긴다`)
-  } else if (item && stages) {
-    // worker 줄의 브랜치로 찾은 항목은 보드 맞추기가 이 PR 을 잇기 전일 수 있다. 먼저 줄과 pr 칸에 이어야 그 줄의 묶음 단계를 끝낸다.
-    // 잇지 못하면 항목의 단계와 merged-pr 을 건드리지 않는다. 줄의 pr 이 빈 채로 항목 묶음을 끝내면 잘못된 단계가 끝난다
-    if (item.row !== undefined && !linkRowPr(args, repo, item.id, item.row)) {
-      problems.push(`보드 ${item.id} 에 PR ${args.pr} 를 잇지 못해 단계를 끝내지 않았다`)
-    } else {
-      // 마일스톤 항목은 done 지점에 닿을 때까지 doing 으로 둔다. 중간 PR 은 merged-pr 에 쌓아 board-sync 가 다시 판정하지 않는다.
-      // 판정하지 못한 PR 은 중간 PR 로 본다. 「중간(판정하지 못했다)」 로 적고도 done 으로 바꿔 남은 단계가 보드에서 사라졌다(2026-11-02)
-      const result = setBoardMilestone(args, repo, item.id, stages, deploy, verdict, { ended })
-      const why = !verdict.known ? '마지막 PR 인지 판정하지 못해' : last ? 'done 지점 전이거나 끝나지 않은 단계가 남아' : '중간 PR 이라'
+  const reflectBoard = (): boolean => {
+    // 이번 마무리가 항목을 done 으로 닫았는가. 요청 완료는 항목이 닫힐 때만 보낸다
+    let closed = false
+    const stages = !advance && !alreadyReflected && item && (managed || item.by !== 'id') ? milestoneStages(args, repo, item.id) : null
+    if (advance && item) {
+      if (managed && advance.status === 'done' && candidate && otherPrs(repo, candidate, args.pr).length > 0) return false
+      if (!board(args, repo, advance.args)) {
+        problems.push(`보드 ${item.id} 에 PR ${args.pr} 를 반영하지 못했다. 다시 실행해 현재 단계를 읽는다`)
+        return false
+      }
+      if (advance.featureUnknown) out(`BOARD ${item.id} feature-unknown`)
+      closed = advance.status === 'done'
+      log(`보드 ${item.id} ${advance.status}`)
+    } else if (alreadyReflected) {
+      closed = candidate?.status === 'done'
+    } else if (item?.by === 'id' && !managed) {
+      if (setBoardDone(args, repo, item.id)) { closed = true; log(`보드 ${item.id} done`) }
+      else problems.push(`보드 ${item.id} 를 done 으로 바꾸지 못했다`)
+    } else if (item && taggedBoardItem(args, repo, item.id)) {
+      const got = boardRow(args, repo, item.id)
+      if (got) {
+        const line = recordUnmatched(repo, got.row, got.steps, args.pr)
+        if (line) log(line)
+        if (managed && last && got.steps.every(step => step.done) && otherPrs(repo, got.row, args.pr).length === 0) {
+          closed = board(args, repo, ['set', item.id, 'done', '--worktree', ''])
+          if (!closed) problems.push(`보드 ${item.id} 를 done 으로 바꾸지 못했다`)
+          return closed
+        }
+      }
+      log(`보드 ${item.id} 는 사건 꼬리표가 있어 board-sync 에 맡긴다`)
+    } else if (item && stages) {
+      // worker 줄의 브랜치로 찾은 항목은 보드 맞추기가 이 PR 을 잇기 전일 수 있다. 먼저 줄과 pr 칸에 이어야 그 줄의 묶음 단계를 끝낸다.
+      // 잇지 못하면 항목의 단계와 merged-pr 을 건드리지 않는다. 줄의 pr 이 빈 채로 항목 묶음을 끝내면 잘못된 단계가 끝난다
+      if ('row' in item && item.row !== undefined && !linkRowPr(args, repo, item.id, item.row)) {
+        problems.push(`보드 ${item.id} 에 PR ${args.pr} 를 잇지 못해 단계를 끝내지 않았다`)
+      } else {
+        // 마일스톤 항목은 done 지점에 닿을 때까지 doing 으로 둔다. 중간 PR 은 merged-pr 에 쌓아 board-sync 가 다시 판정하지 않는다.
+        // 판정하지 못한 PR 은 중간 PR 로 본다. 「중간(판정하지 못했다)」 로 적고도 done 으로 바꿔 남은 단계가 보드에서 사라졌다(2026-11-02)
+        const result = setBoardMilestone(args, repo, item.id, stages, deploy, verdict, { ended })
+        const why = !verdict.known ? '마지막 PR 인지 판정하지 못해' : last ? 'done 지점 전이거나 끝나지 않은 단계가 남아' : '중간 PR 이라'
+        closed ||= result === 'done'
+        if (result === 'done') log(`보드 ${item.id} done${item.by === 'branch' ? '(브랜치로 찾았다)' : ''}${verdict.known ? '' : '(마지막 PR 을 판정하지 못했지만 모든 단계가 끝났고 열린 PR, 작업 중 worker, 남은 일 줄이 없다)'}`)
+        else if (result === 'doing') log(`보드 ${item.id} 는 ${why} 단계만 끝내고 PR ${args.pr} 를 merged-pr 에 적었다`)
+        else problems.push(`보드 ${item.id} 에 PR ${args.pr} 를 반영하지 못했다`)
+      }
+    } else if (item) {
+      const result = setBoardLegacy(args, repo, item.id, verdict, { ended }, managed)
       closed ||= result === 'done'
       if (result === 'done') log(`보드 ${item.id} done${item.by === 'branch' ? '(브랜치로 찾았다)' : ''}${verdict.known ? '' : '(마지막 PR 을 판정하지 못했지만 모든 단계가 끝났고 열린 PR, 작업 중 worker, 남은 일 줄이 없다)'}`)
-      else if (result === 'doing') log(`보드 ${item.id} 는 ${why} 단계만 끝내고 PR ${args.pr} 를 merged-pr 에 적었다`)
+      else if (result === 'doing') log(`보드 ${item.id} 는 ${!verdict.known ? '마지막 PR 인지 판정하지 못했거나 끝나지 않은 단계가 남아' : last ? '끝나지 않은 단계가 남아' : '중간 PR 이라'} done 으로 바꾸지 않고 PR ${args.pr} 를 merged-pr 에 적었다`)
       else problems.push(`보드 ${item.id} 에 PR ${args.pr} 를 반영하지 못했다`)
     }
-  } else if (item) {
-    const result = setBoardLegacy(args, repo, item.id, verdict, { ended })
-    closed ||= result === 'done'
-    if (result === 'done') log(`보드 ${item.id} done${item.by === 'branch' ? '(브랜치로 찾았다)' : ''}${verdict.known ? '' : '(마지막 PR 을 판정하지 못했지만 모든 단계가 끝났고 열린 PR, 작업 중 worker, 남은 일 줄이 없다)'}`)
-    else if (result === 'doing') log(`보드 ${item.id} 는 ${!verdict.known ? '마지막 PR 인지 판정하지 못했거나 끝나지 않은 단계가 남아' : last ? '끝나지 않은 단계가 남아' : '중간 PR 이라'} done 으로 바꾸지 않고 PR ${args.pr} 를 merged-pr 에 적었다`)
-    else problems.push(`보드 ${item.id} 에 PR ${args.pr} 를 반영하지 못했다`)
+    const closedByFeatureAdvance = closed && advance !== null
+    const closedWithoutVerdict = closed && !verdict.known && !advance && !alreadyReflected
+    if (!managed && problems.length === 0 && item && (last || closedByFeatureAdvance || closedWithoutVerdict)) {
+      completeRequest(repo, item.id, args.pr, args.run ?? null, closed)
+    }
+    return closed && problems.length === 0
   }
+  if (managed) {
+    const result = finishDeliveryRequest(request, `PR #${args.pr} 마무리 FINISH-DONE`, args.run ?? null, reflectBoard)
+    if (result?.ok) {
+      out(`REQUEST-DONE ${request.id} to=${result.target}`)
+      for (const line of boardLines(result.boards)) out(line)
+    } else if (result && !result.ok) {
+      out(`REQUEST-OPEN ${request.id} ${result.line}`)
+      return fail('요청의 현재 범위와 배포를 확인한 뒤 마무리를 다시 실행한다')
+    }
+  } else reflectBoard()
   if (problems.length > 0) return fail(problems.join('; '))
-  const closedByFeatureAdvance = closed && advance !== null
-  const closedWithoutVerdict = closed && !verdict.known && !advance && !alreadyReflected
-  if (item && (last || closedByFeatureAdvance || closedWithoutVerdict)) {
-    completeRequest(repo, item.id, args.pr, args.run ?? null, closed)
-  }
   out('FINISH-DONE')
   return 0
 }

@@ -65,6 +65,10 @@ export function isClosed(state: RequestState): boolean {
   return ALLOWED[state].length === 0
 }
 
+export function canFinishScope(current: number, applied: number, expected: number | undefined): boolean {
+  return current === applied && current === expected
+}
+
 // 받을 수 있으면 다음 상태, 아니면 null
 export function nextRequestState(current: RequestState, action: RequestAction): RequestState | null {
   return ALLOWED[current].includes(action) ? TARGET[action] : null

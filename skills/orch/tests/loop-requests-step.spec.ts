@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { notifyUnacked } from '../scripts/loop/steps/requests.ts'
 import type { StepContext, StepState } from '../scripts/loop/steps/context.ts'
-import { answerRequest } from '../scripts/lib/requests.ts'
+import { answerRequest, changeRequestScope, finishDeliveryRequest, readRequestStrict } from '../scripts/lib/requests.ts'
 
 const FAKE_ORCA = `#!/usr/bin/env node
 const fs = require('node:fs')
@@ -60,6 +60,21 @@ function sends(): string[][] {
 
 const ctx = () => ({ repo, requestAckSec: 1800, primary: 'rB', previous: {} }) as unknown as StepContext
 const state = {} as StepState
+
+test('마무리가 본 범위를 바꾼 뒤에는 옛 마무리가 보드를 닫지 않는다', async () => {
+  const file = record({ created_at: new Date().toISOString(), state: 'accepted', delivery_id: 'approval', delivery_state: 'delivered', response_version: 1 })
+  const before = readRequestStrict(repo, 1)!
+  assert.ok(changeRequestScope(repo, 1, { kind: 'propose', id: 'p', scopeVersion: 1, body: '새 범위', senderRepo: repo, senderRun: 'rA' }).ok)
+  assert.ok(changeRequestScope(repo, 1, { kind: 'answer', id: 'p', decision: 'accepted', reason: '검토했다' }).ok)
+  assert.ok(changeRequestScope(repo, 1, { kind: 'apply', scopeVersion: 2 }).ok)
+  const stale = finishDeliveryRequest(before, 'PR 마무리', 'rB', () => assert.fail('옛 범위로 보드를 닫았다'))
+  assert.equal(stale?.ok, false)
+  assert.match(stale && !stale.ok ? stale.line : '', /REQUEST-SCOPE-VERSION-MISMATCH/)
+  await notifyUnacked(ctx(), state)
+  await notifyUnacked(ctx(), state)
+  assert.deepEqual(sends().map(message => message[message.indexOf('--to') + 1]), ['run:rB', 'run:rA'])
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).state, 'accepted')
+})
 
 test('받음 답 없이 기한이 지난 요청은 보낸 Run 에 한 번만 알린다', async () => {
   const file = record({ created_at: new Date(Date.now() - 31 * 60_000).toISOString() })
@@ -146,7 +161,9 @@ test('받는 메인의 답은 Orca 장애 중에도 저장되고 닫힌 요청�
   writeFileSync(boardFile, '{"items":[]}')
   const running = { runs: [{ id: 'rA', coordinator_handle: 'tA' }], terminals: [{ handle: 'tA', agentIdentity: 'claude' }] }
   writeFileSync(join(tmp, 'orca.json'), JSON.stringify({ ...running, send_fails: true }))
-  const done = answerRequest(repo, 1, 'done', '처리 끝', 'rB', at)
+  const done = answerRequest(repo, 1, 'done', '처리 끝', 'rB', at, {
+    scopeVersion: 1, result: { merged_prs: [], deployment: 'not_required', summary: '설정을 확인했다' },
+  })
   assert.equal(done.ok, true)
   assert.match(done.ok ? done.pending ?? '' : '', /offline/)
   const saved = JSON.parse(readFileSync(file, 'utf8'))

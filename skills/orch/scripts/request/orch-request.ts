@@ -36,13 +36,15 @@ import { isClosed, needsReason, REQUEST_ACTIONS } from '../core/main-coordinator
 import type { RequestAction } from '../core/main-coordinator.ts'
 import { expandArgs } from '../lib/args.ts'
 import { hasRequestJsonArgs, orchWord } from '../lib/commands.ts'
+import { loadConfig, section } from '../lib/config.ts'
+import { FINISH_KEYS } from '../lib/finish-options.ts'
 import { mainCheckout, repoArgProblem } from '../lib/git.ts'
 import { findMain } from '../lib/main-coordinator.ts'
 import { shQuote } from '../lib/py.ts'
 import { missingRun } from '../lib/run-guidance.ts'
 import {
   allocateNumber, answerRequest, boardLines, listRequests, newRecord, openRequest, parseRequestId, readDelivery, readRequestStrict,
-  registerDelivery, repoName, requestNotice, requestResponse, requestText, retryDelivery,
+  changeRequestScope, registerDelivery, repoName, requestId, requestNotice, requestResponse, requestText, retryDelivery, validResult,
 } from '../lib/requests.ts'
 
 const USAGE = [
@@ -56,6 +58,10 @@ const FULL_USAGE = [
   '        orch-request.ts send --to <대상> --repo <원본> --run <Run> --title <제목> --body-file <파일> --delivery-id <ID> --json',
   '        orch-request.ts get --to <대상> --repo <원본> --run <Run> (--id <번호> | --delivery-id <ID>) [--after-version <버전>] --json',
   '        orch-request.ts get --repo <대상> --id <번호> --json',
+  '        orch-request.ts (done | fail) --id <번호> [--scope-version <버전>] [--result-file <JSON>] [--json]',
+  '        orch-request.ts propose-scope --id <번호> --to <대상> --repo <원본> --run <Run> --proposal-id <ID> --scope-version <버전> --body-file <파일> --json',
+  '        orch-request.ts answer-scope --id <번호> --repo <대상> --proposal-id <ID> --decision <accept|reject> --reason <이유> [--run <Run>] --json',
+  '        orch-request.ts mark-scope-applied --id <번호> --repo <대상> --scope-version <버전>',
 ].join('\n')
 
 class Usage extends Error {}
@@ -78,6 +84,10 @@ const OPTIONS = { ...MAIN_GUARD_OPTIONS,
   'delivery-id': { type: 'string' }, 'after-version': { type: 'string' }, json: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 } as const
+const SCOPE_VERBS = ['propose-scope', 'answer-scope', 'mark-scope-applied']
+const VERSION_OPTION = { 'scope-version': { type: 'string' } } as const
+const FINISH_OPTIONS = { ...VERSION_OPTION, 'result-file': { type: 'string' } } as const
+const SCOPE_OPTIONS = { ...VERSION_OPTION, 'proposal-id': { type: 'string' }, decision: { type: 'string' } } as const
 
 function out(line: string): void {
   process.stdout.write(`${line}\n`)
@@ -99,9 +109,10 @@ function bodyOf(values: Values): string {
   return body
 }
 
-type Values = Partial<Record<keyof typeof OPTIONS, string | boolean>> & {
+type Values = Partial<Record<keyof typeof OPTIONS | keyof typeof FINISH_OPTIONS | keyof typeof SCOPE_OPTIONS, string | boolean>> & {
   body?: string; 'body-file'?: string; to?: string; repo?: string; run?: string; title?: string;
   id?: string; 'delivery-id'?: string; 'after-version'?: string;
+  'scope-version'?: string; 'result-file'?: string; 'proposal-id'?: string; decision?: string; reason?: string;
 }
 
 function required(value: string | undefined, name: string): string {
@@ -119,6 +130,50 @@ function checkout(value: string, name: 'repo' | 'to'): string {
   const problem = repoArgProblem(repo)
   if (problem) throw new RequestFailure(1, 'REQUEST-REPO-FAIL', name === 'to' ? problem.replace('--repo', '--to') : problem)
   return mainCheckout(repo)
+}
+
+function targetNumber(id?: string): number {
+  const number = id === undefined ? null : parseRequestId(id)
+  if (number === null || !Number.isSafeInteger(number) || number < 1) throw new Usage('요청 번호(12 나 R12)를 준다')
+  return number
+}
+
+function scopeVersion(raw?: string): number {
+  const value = Number(raw)
+  if (!raw || !/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value < 1) throw new Usage('--scope-version 에 1 이상의 정수를 준다')
+  return value
+}
+
+function receiverMain(repo: string): void {
+  const { main, caller } = callerIsMain(repo)
+  if (caller.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-CALLER-UNKNOWN', caller.error)
+  if (main.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-UNKNOWN', main.error)
+  if (main.kind !== 'main' || caller.run !== main.run) throw new RequestFailure(1, 'NOT-MAIN', '받는 저장소의 메인에서 호출한다')
+}
+
+function scope(verb: string, values: Values): number {
+  const number = targetNumber(values.id)
+  const source = checkout(required(values.repo, 'repo'), 'repo')
+  const proposing = verb === 'propose-scope'
+  const repo = proposing ? checkout(required(values.to, 'to'), 'to') : source
+  if (!proposing) receiverMain(repo)
+  let action: Parameters<typeof changeRequestScope>[2]
+  if (proposing) {
+    checkOptions(values, ['id', 'to', 'repo', 'run', 'proposal-id', 'scope-version', 'body-file', 'json'])
+    action = { kind: 'propose', id: required(values['proposal-id'], 'proposal-id'), scopeVersion: scopeVersion(values['scope-version']),
+      body: bodyOf(values).replace(/\r\n?/g, '\n').trim(), senderRepo: source, senderRun: required(values.run, 'run') }
+  } else if (verb === 'answer-scope') {
+    checkOptions(values, ['id', 'repo', 'run', 'proposal-id', 'decision', 'reason', 'json'])
+    if (values.decision !== 'accept' && values.decision !== 'reject') throw new Usage('--decision 에 accept 또는 reject 를 준다')
+    action = { kind: 'answer', id: required(values['proposal-id'], 'proposal-id'), decision: values.decision === 'accept' ? 'accepted' : 'rejected',
+      reason: required(values.reason, 'reason').trim() }
+  } else {
+    checkOptions(values, ['id', 'repo', 'scope-version', 'json'])
+    action = { kind: 'apply', scopeVersion: scopeVersion(values['scope-version']) }
+  }
+  const result = changeRequestScope(repo, number, action)
+  if (!result.ok) throw new RequestFailure(3, result.code, result.reason, result.code === 'REQUEST-UNKNOWN' ? undefined : requestId(number))
+  return json(requestResponse(result.record))
 }
 
 function sendDelivery(values: Values): number {
@@ -166,13 +221,10 @@ function get(values: Values): number {
   if (to === undefined) {
     if (number === null || deliveryId !== undefined || run !== undefined || rawVersion !== undefined) throw new Usage('받는 쪽 조회는 --repo 와 --id 를 준다')
     const repo = checkout(repoArg, 'repo')
-    const { main, caller } = callerIsMain(repo)
-    if (caller.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-CALLER-UNKNOWN', caller.error)
-    if (main.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-UNKNOWN', main.error)
-    if (main.kind !== 'main' || caller.run !== main.run) throw new RequestFailure(1, 'NOT-MAIN', '받는 저장소의 메인에서 조회한다')
+    receiverMain(repo)
     const record = readRequestStrict(repo, number)
     if (record?.repo !== repo) throw new RequestFailure(3, 'REQUEST-UNKNOWN', '요청을 찾을 수 없다')
-    return json({ ...requestResponse(record), title: record.title, body: record.body })
+    return json({ ...requestResponse(record), title: record.title, body: record.body, applied_scope_version: record.applied_scope_version ?? 1 })
   }
   const senderRun = required(run, 'run')
   const repo = checkout(required(to, 'to'), 'to')
@@ -229,7 +281,7 @@ function send(values: Values): number {
   return 0
 }
 
-function answer(action: RequestAction, values: Record<string, unknown>): number {
+function answer(action: RequestAction, values: Values, machine: boolean): number {
   const raw = values.id as string | undefined
   const number = raw === undefined ? null : parseRequestId(raw)
   if (number === null) throw new Usage(`${action} 에는 요청 번호(12 나 R12)를 준다`)
@@ -237,11 +289,30 @@ function answer(action: RequestAction, values: Record<string, unknown>): number 
   if (needsReason(action) && !reason) throw new Usage(`${action} 에는 --reason 이 필요하다`)
   const repo = mainCheckout(resolve((values.repo as string | undefined) ?? process.cwd()))
   const mainGuard = guardWrite(repo, 'request ' + action, values['not-main'])
-  if (mainGuard.code !== 0) return mainGuard.code
-  const result = answerRequest(repo, number, action, reason, (values.run as string | undefined) ?? null, new Date().toISOString())
+  if (mainGuard.code !== 0) {
+    if (machine) return mainGuard.code === 2 ? jsonError(new Usage('쓰기 제한 옵션을 확인한다')) : jsonError(new RequestFailure(1, 'REQUEST-MAIN-GUARD', '받는 저장소의 쓰기 제한을 확인한다'))
+    return mainGuard.code
+  }
+  const version = values['scope-version'] === undefined ? undefined : scopeVersion(values['scope-version'])
+  const filename = values['result-file']
+  let resultFile
+  if (filename !== undefined) {
+    const raw = readFileSync(resolve(filename), 'utf8')
+    try { resultFile = JSON.parse(raw) as unknown } catch { throw new Usage('--result-file 의 JSON 을 읽을 수 없다') }
+    if (!validResult(resultFile)) throw new Usage('--result-file 에 merged_prs, deployment, summary 를 준다')
+  }
+  const config = action === 'done' && resultFile ? section<Record<string, unknown>>(loadConfig(repo), 'finish', FINISH_KEYS) : {}
+  const result = answerRequest(repo, number, action, reason, values.run ?? null, new Date().toISOString(), {
+    scopeVersion: version, result: resultFile, deploymentRequired: Boolean(config.deploy_workflow || config.deploy_branch),
+  })
   if (!result.ok) {
+    if (machine) throw new RequestFailure(result.code, result.line.split(' ')[0], result.line, requestId(number))
     out(result.line)
     return result.code
+  }
+  if (machine) {
+    for (const line of [result.skipped, result.pending, ...boardLines(result.boards)]) if (line) process.stderr.write(`${oneLine(line)}\n`)
+    return json(requestResponse(result.record))
   }
   if (result.skipped) out(`REQUEST-NOTIFY-SKIP ${result.record.id} ${result.skipped}`)
   if (result.pending) out(`REQUEST-NOTIFY-PENDING ${result.record.id} ${oneLine(result.pending)}`)
@@ -260,17 +331,20 @@ function list(values: Record<string, unknown>): number {
 }
 
 function main(argv: string[]): number {
-  let machine = argv[0] === 'get' || hasRequestJsonArgs(argv)
+  const scopeCommand = SCOPE_VERBS.includes(argv[0])
+  const completionCommand = argv[0] === 'done' || argv[0] === 'fail'
+  const options = { ...OPTIONS, ...(scopeCommand ? SCOPE_OPTIONS : completionCommand ? FINISH_OPTIONS : {}) }
+  let machine = argv[0] === 'get' || scopeCommand || hasRequestJsonArgs(argv)
   let parsed
   try {
-    parsed = parseArgs({ args: expandArgs(argv, OPTIONS, ['title', 'body', 'reason']), options: OPTIONS, allowPositionals: true })
+    parsed = parseArgs({ args: expandArgs(argv, options, ['title', 'body', 'reason']), options, allowPositionals: true })
   } catch (e) {
     if (machine) return jsonError(new Usage((e as Error).message))
     process.stderr.write(`${USAGE}\norch-request: ${(e as Error).message}\n`)
     return 2
   }
   const { values, positionals } = parsed
-  machine = positionals[0] === 'get' || values.json === true || values['delivery-id'] !== undefined || values['after-version'] !== undefined
+  machine = positionals[0] === 'get' || scopeCommand || values.json === true || values['delivery-id'] !== undefined || values['after-version'] !== undefined
   if (values.help) {
     out(FULL_USAGE)
     return 0
@@ -280,9 +354,11 @@ function main(argv: string[]): number {
     if (rest.length > 0) throw new Usage(`알 수 없는 인자: ${rest.join(' ')}`)
     if (verb === 'send') return machine ? sendDelivery(values) : send(values)
     if (verb === 'get') return get(values)
+    if (scopeCommand) return scope(verb, values)
+    if (completionCommand && values['delivery-id'] === undefined && values['after-version'] === undefined) return answer(verb as RequestAction, values, machine)
     if (machine) throw new Usage('조회 옵션은 get 에, 전송 식별자는 send 또는 get 에 준다')
     if (verb === 'list') return list(values)
-    if ((REQUEST_ACTIONS as readonly string[]).includes(verb ?? '')) return answer(verb as RequestAction, values)
+    if ((REQUEST_ACTIONS as readonly string[]).includes(verb ?? '')) return answer(verb as RequestAction, values, false)
     throw new Usage('send, accept, hold, reject, done, fail, list 가운데 하나를 준다')
   } catch (e) {
     if (machine) return jsonError(e)

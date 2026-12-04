@@ -210,10 +210,19 @@ const ROWS: Row[] = [
     usage: 'orch request send --to <저장소> --title <제목> (--body <글> | --body-file <파일>) [--delivery-id <ID> --repo <원본> --run <Run> --json]',
   },
   { group: 'request', verb: 'get', script: 'request/orch-request.ts', prepend: ['get'], usage: 'orch request get --repo <저장소> --id <번호> --json | orch request get --to <대상> --repo <원본> --run <Run> (--id <번호> | --delivery-id <ID>) [--after-version <버전>] --json' },
+  ...[
+    ['propose-scope', '--to <대상> --repo <원본> --run <Run> --proposal-id <ID> --scope-version <버전> --body-file <파일> --json'],
+    ['answer-scope', '--repo <대상> --proposal-id <ID> --decision <accept|reject> --reason <이유> [--run <Run>] --json'],
+    ['mark-scope-applied', '--repo <대상> --scope-version <버전>'],
+  ].map(([verb, flags]): Row => ({
+    group: 'request', verb, script: 'request/orch-request.ts', prepend: [verb],
+    positional: { flag: '--id', repeat: false, required: true, what: '요청 번호' },
+    usage: `orch request ${verb} <번호> ${flags}`,
+  })),
   ...(['accept', 'hold', 'reject', 'done', 'fail'] as const).map((verb): Row => ({
     group: 'request', verb, script: 'request/orch-request.ts', prepend: [verb], positional: { flag: '--id', repeat: false, required: true, what: '요청 번호' },
     context: ['repo', 'run'], runFrom: 'run-current', legacy: null,
-    usage: `orch request ${verb} <번호>${verb === 'accept' || verb === 'done' ? ' [--reason <이유>]' : ' --reason <이유>'}`,
+    usage: `orch request ${verb} <번호>${verb === 'accept' || verb === 'done' ? ' [--reason <이유>]' : ' --reason <이유>'}${verb === 'done' || verb === 'fail' ? ' [--scope-version <버전>] [--result-file <JSON>] [--json]' : ''}`,
   })),
   { group: 'request', verb: 'list', script: 'request/orch-request.ts', prepend: ['list'], context: ['repo', 'run'], legacy: null, usage: 'orch request list [--open]' },
   // feedback
