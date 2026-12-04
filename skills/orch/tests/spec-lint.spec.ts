@@ -268,6 +268,20 @@ describe('지시서 검사', () => {
     assert.equal(count(once.stdout, '루트 밖에'), 0, once.stdout)
   })
 
+  test('Markdown 링크와 문장 괄호는 handoff 접두가 아니다', () => {
+    const file = spec('spec-md', [
+      '링크는 [본문](.orch/handoff/pending/worker/body.md) 다',
+      '명령 링크는 [본문]($(orch paths root)/handoff/pending/worker/body.md) 다',
+      '괄호는 본문(handoff/pending/worker/body.md) 다',
+      '나쁜 링크는 [본문](/Users/nhn/personal/fos-skills/handoff/pending/worker/body.md) 다',
+    ].join('\n'))
+    const r = lint([file])
+    assert.equal(r.code, 1, r.stdout)
+    assert.ok(r.stdout.includes('인계: `/Users/nhn/personal/fos-skills/handoff/pending/worker/body.md` 는 orch 루트 밖에 있다'), r.stdout)
+    assert.equal(count(r.stdout, '루트 밖에'), 1, r.stdout)
+    assert.equal(count(r.stdout, '인계:'), 1, r.stdout)
+  })
+
   test('data 경로는 지시서의 보드 항목 id 폴더여야 한다', () => {
     const a = spec('spec-data', '보드 항목 id: `item-a`\n기준값은 `.orch/data/item-a/base.json` 에 둔다\n도구는 `.orch/data/tools/run.ts` 에 둔다\n자리는 `$(orch paths root)/data/<보드 항목 id>/` 다\n')
     const r = lint([a])
