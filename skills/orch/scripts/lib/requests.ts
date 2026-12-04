@@ -756,12 +756,16 @@ function scopeCompletionProblem(record: RequestRecord, expected: number | undefi
   return null
 }
 
-// 오래 걸리는 배포 대기 뒤, 외부 완료 훅을 부르기 직전에 처음 본 범위가 아직 완료 가능한지 읽는다.
-export function requestFinishScopeProblem(snapshot: RequestRecord): string | null {
+// 오래 걸리는 배포 대기 뒤, 외부 훅을 부르기 직전에 처음 본 범위를 다시 읽는다. 마지막이면 배포 근거도 확인한다.
+export function requestBeforeFinishProblem(snapshot: RequestRecord, final: boolean): string | null {
   return lockRequest(snapshot.repo, snapshot.number, () => {
     const record = readRequestStrict(snapshot.repo, snapshot.number)
     if (!record) return `REQUEST-UNKNOWN ${snapshot.id}`
-    return scopeCompletionProblem(record, snapshot.scope_version ?? 1, true)?.line ?? null
+    const scopeVersion = snapshot.scope_version ?? 1
+    const problem = final
+      ? completionProblem(record, 'done', { scopeVersion, result: resultFromEvidence(record.pr_evidence ?? []) })
+      : scopeCompletionProblem(record, scopeVersion, true)
+    return problem?.line ?? null
   })
 }
 
