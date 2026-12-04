@@ -34,7 +34,7 @@ description: |
 | 2 | 본문 작성 | 본문 파일의 첫 줄이 새 내용이다 | `references/render-traps.md` |
 | 3 | 표기 검사 | 표기 검사기와 고침 지시 검사기가 종료 코드 0 으로 끝났다 | `scripts/style-check.ts`, `scripts/leak-check.ts` |
 | 4 | 검토 | 의미 점검의 통과 조건을 채웠다. 짧은 글이면 건너뛴 것을 알렸다 | [`../korean-check/references/review-axes.md`](../korean-check/references/review-axes.md) |
-| 5 | 미리보기 | 사용자가 보는 워크트리의 탭에 새 본문이 떠 있다. dispatch 워커는 새 본문으로 `$PREVIEW_DIR/preview.html` 을 생성했다 | `scripts/show-preview.ts` |
+| 5 | 미리보기 | 표기 검사를 통과한 본문으로 미리보기 HTML 을 만들었다. 사용자가 보는 워크트리의 탭에 새 본문이 떠 있다. dispatch 워커는 새 본문으로 `$PREVIEW_DIR/preview.html` 을 생성했다 | `scripts/show-preview.ts` |
 | 6 | 등록 | 사용자가 읽고 응답한 다음 턴이다. 이 본문의 등록을 사용자가 미리 승인했으면 그 승인이 대화에 있다. orch 코디네이터면 보드 승인 대기의 승인을 확인했다 | |
 
 이 세션이 에이전트 조율 도구의 dispatch 로 일을 받았으면 5단계와 6단계는 「보는 사람이 없는 세션에서 등록할 때」 를 따른다.
@@ -95,6 +95,8 @@ node "$SKILL_DIR/scripts/style-check.ts" "$PREVIEW_DIR/body.md"
 | 0 | 다음 단계로 간다 |
 | 1 | 걸린 자리를 고치고 다시 돌린다 |
 | 2 | 검사기가 돌지 못한 것이다. stderr 가 원인을 말한다. 사용자에게 알리고 그것을 먼저 해소한다 |
+
+5단계 생성기도 본문에 같은 표기 검사를 돌린다. 이 단계를 건너뛰고 생성기만 불러도 표기 검사에 걸린 본문의 HTML 은 만들어지지 않는다. 제목 검사와 고침 지시 검사는 생성기가 하지 않으므로 여기서 그대로 돌린다.
 
 **만든 방법과 무관하게 이 자리에서 직접 돌린다.**
 편집 훅이 어떤 파일을 놓치는지는
@@ -162,6 +164,8 @@ node "$SKILL_DIR/scripts/github-preview/generate.ts" \
 
 node "$SKILL_DIR/scripts/show-preview.ts" "$PREVIEW_DIR/preview.html"
 ```
+
+생성기는 HTML 을 쓰기 전에 본문에 `scripts/style-check.ts` 와 같은 표기 검사를 돌린다. Dooray 업무는 task, 댓글은 comment 로 검사한다. 메신저와 GitHub 는 모드 없이 본문만 검사한다. 검사에 걸리면 HTML 을 만들지 않고 걸린 줄을 stderr 에 내며 종료 코드 1 로 끝난다. 검사기가 돌지 못하면 stderr 에 그 사실을 알리고 종료 코드 2 로 끝나며 HTML 을 만들지 않는다. 검사를 끄는 옵션은 없다. 검사에서 빼야 할 예시는 코드 블록에 둔다.
 
 **`show-preview.ts` 로 띄운다. 브라우저를 직접 열지 않는다.**
 어느 브라우저에 띄울지, 기존 탭을 어떻게 다시 쓰는지, 그렇게 하는 이유는
@@ -238,7 +242,7 @@ dispatch 로 일을 받은 worker 는 승인 대기를 올리지 않고 아래 �
 
 받은 지시문에 dispatch 머리말(`You are a dispatched worker`)이 있으면 dispatch 로 받은 것이다.
 
-**5단계는 대상 생성기로 `$PREVIEW_DIR/preview.html` 을 만드는 것까지 수행한다.**
+**5단계는 표기 검사를 통과한 본문으로 대상 생성기가 `$PREVIEW_DIR/preview.html` 을 만드는 것까지 수행한다.**
 `show-preview.ts` 는 호출하지 않는다. 지시한 쪽이 읽을 미리보기 파일이 생성되면 5단계를 통과한다.
 
 - 지시한 쪽이 그 본문의 등록을 지시문에 적었으면 사용자 응답을 기다리지 않고 이 턴에 등록한다. 「PR 을 연다」 가 그 예다.

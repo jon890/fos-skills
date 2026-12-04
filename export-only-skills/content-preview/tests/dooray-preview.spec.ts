@@ -5,8 +5,9 @@ import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
+import { unrenderedFormats } from '../scripts/dooray-preview/generate.ts'
 import { generate, parsePreview } from './generator.ts'
-import { lines, linkFake, SCRIPTS_DIR, tempDir } from './helpers.ts'
+import { copyScripts, lines, linkFake, SCRIPTS_DIR, tempDir } from './helpers.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
 const COMMAND = [process.execPath, join(SCRIPTS_DIR, 'dooray-preview', 'generate.ts')]
@@ -75,10 +76,13 @@ describe('dooray-preview 메신저', () => {
     assert.ok(!done.stderr.includes('메신저는 제목'))
   })
 
-  test('닫히지 않은 펜스도 코드 블록이다', () => {
+  test('닫히지 않은 물결표 펜스는 코드 블록으로 보지만 표기 검사에 걸리면 미리보기를 만들지 않는다', () => {
+    assert.deepEqual(unrenderedFormats('~~~\n# x'), ['코드 블록', '제목'])
     const done = messenger('~~~\n# x', true)
     assert.equal(done.code, 1)
-    assert.ok(done.stderr.includes('메신저는 코드 블록, 제목 형식을'))
+    assert.equal(done.html, '')
+    assert.match(done.stderr, /실패 \[TILDE\]/)
+    assert.match(done.stderr, /미리보기를 만들지 않는다/)
   })
 
   test('링크 경고와 형식 경고는 따로 알린다', () => {
@@ -854,5 +858,44 @@ describe('dooray-preview 옵션과 입력', () => {
   test('mermaid 렌더러는 손그림을 기본값으로 초기화한다', () => {
     const done = generate(COMMAND, ['--mode', 'comment', '--title', 'T', '--md-file', '-'], { input: 'x' })
     assert.match(done.html, /mermaid\.initialize\(\{[^}]*look: 'handDrawn'/)
+  })
+})
+
+const TILDE_BODY = '근무 시간은 05:00~07:00, 17:00~19:00 이다.\n'
+const CLEAN_BODY = '근무 시간은 05:00부터 07:00까지다.\n'
+
+describe('dooray-preview 표기 검사', () => {
+  for (const mode of ['task', 'comment', 'messenger'] as const) {
+    test(`${mode}: 물결표가 두 번인 본문은 미리보기를 만들지 않는다`, () => {
+      const done = generate(COMMAND, ['--mode', mode, '--title', 't', '--md-file', '-'], { input: TILDE_BODY, stale: 'STALE' })
+      assert.equal(done.code, 1, done.stderr)
+      assert.equal(done.html, '')
+      assert.match(done.stderr, /실패 \[TILDE\]/)
+      assert.match(done.stderr, /\(본문\)/)
+      assert.match(done.stderr, /미리보기를 만들지 않는다/)
+    })
+  }
+
+  test('표기 검사를 통과한 본문은 미리보기를 만든다', () => {
+    const done = generate(COMMAND, ['--mode', 'comment', '--title', 't', '--md-file', '-'], { input: CLEAN_BODY })
+    assert.equal(done.code, 0, done.stderr)
+    assert.equal(done.stderr, '')
+    assert.ok(done.html.includes('05:00부터 07:00까지다.'))
+  })
+
+  test('표기 검사기가 없으면 미리보기를 만들지 않고 종료 코드 2 로 끝난다', () => {
+    const root = tempDir('preview-style-')
+    const scripts = copyScripts(root)
+    const env = { ...process.env, HOME: join(root, 'empty-home') } as NodeJS.ProcessEnv
+    delete env.KOREAN_CHECK
+    const done = generate([process.execPath, join(scripts, 'dooray-preview', 'generate.ts')], ['--mode', 'task', '--title', 't', '--md-file', '-'], {
+      input: CLEAN_BODY,
+      env,
+      stale: 'STALE',
+    })
+    assert.equal(done.code, 2, done.stderr)
+    assert.equal(done.html, '')
+    assert.match(done.stderr, /korean-check 를 찾지 못해 표기 검사를 돌리지 못했다/)
+    assert.match(done.stderr, /미리보기를 만들지 않는다/)
   })
 })
