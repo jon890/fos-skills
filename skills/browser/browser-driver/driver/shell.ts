@@ -10,7 +10,7 @@ import { runtimeSpawnSync, runtimeEnv } from './runtime.ts'
 //
 // check_marker 가 있으면 출력 줄머리에서 그 표식을 찾아 실패로 판정한다. 백엔드가 실패를 종료 코드로 알리지 않기 때문이다 (실측).
 // stdin_text 를 주면 그 문자열을 표준 입력으로 넘기고, 없으면 표준 입력을 물려준다.
-// check_exit 가 참이면 0 이 아닌 종료 코드를 실패로 판정한다.
+// checkExit 가 참이면 0 이 아닌 종료 코드를 실패로 판정한다.
 export function run(argv: string[], opts: { checkMarker?: string; stdinText?: string; checkExit?: boolean; timeoutMs?: number } = {}): string {
   // subprocess 는 문자열이 아닌 인자를 TypeError 로 거절한다
   for (const arg of argv) if (typeof arg !== 'string') throw new TypeError(`expected str, bytes or os.PathLike object, not ${typeof arg}`)

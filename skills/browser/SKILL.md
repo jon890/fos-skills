@@ -6,7 +6,6 @@ description: |
   "관리 콘솔", "웹 콘솔 설정", "사이트에서 신청해 줘", "화면 캡처해 줘" 같은 요청이면 이 스킬을 쓴다.
   사용자가 브라우저를 말하지 않아도, 웹 화면에서만 되는 일을 「사람이 할 일」 로 넘기려는 순간 이 스킬로 할 수 있는지 먼저 본다.
   사내 시스템 전용 스킬(APMS, GRM 등)이 있으면 그 스킬을 먼저 쓴다.
-  명령 목록과 반환값은 `browser-driver help`, 백엔드 함정은 `browser-driver/README.md` 가 소유한다.
   외부에 게시할 본문을 렌더링해 보이는 일은 `content-preview`, HTML 보고서를 띄우는 일은 `report` 가 맡는다.
   `ego-browser` 스킬이 같이 설치돼 있어도 에이전트의 웹 작업은 이 스킬이 먼저다. ego 의 명령 문법만 필요할 때 `ego-browser` 스킬을 읽는다.
 metadata:
@@ -59,7 +58,7 @@ metadata:
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null) && cat "$ROOT/.claude/browser-overlay.md" 2>/dev/null || echo "오버레이 없음"
 ```
 
-플러그인의 래퍼는 백엔드와 설정 경로를 정하고 Node 버전을 확인한다. 아래 순서에서 실행할 수 있는 첫 경로를 쓴다. Bash 호출마다 셸이 새로 뜨므로 출력된 절대 경로를 이후 호출에 그대로 쓴다.
+플러그인의 래퍼는 백엔드와 설정 경로를 정하고 Node 버전을 확인한다. 아래 순서에서 실행할 수 있는 첫 경로를 쓴다. 셸 호출마다 출력된 절대 경로를 그대로 쓴다.
 
 ```bash
 for cand in "${BROWSER_DRIVER_PATH:-}" "$SKILL_DIR/../../bin/browser-driver" "$SKILL_DIR/browser-driver/browser_driver.ts" "$HOME/.claude/scripts/browser-driver"; do
@@ -113,7 +112,7 @@ echo "$PAGE"
 
 - 고정 대기 대신 `waitjs` 로 조건을 기다린다.
 - 동적 폼과 가려진 요소는 `js` 로, 합성 이벤트가 막히는 곳은 `shot` 으로 좌표를 보고 `click` 으로 누른다.
-- 창 크기를 정해 찍을 때는 `shot <handle> out.png --size 1280x800` 처럼 쓴다. 찍기 전에 뷰포트를 그 크기로 바꾼다. orca 와 ego 백엔드가 지원하고 다른 백엔드는 종료 코드 2 로 거절한다. ego 는 호출이 끝나면 크기가 풀리므로 찍을 때마다 준다.
+- 창 크기는 `shot --size` 로 지정한다. 지원하는 백엔드와 제약은 `browser-driver help` 에서 확인한다.
 - 끝나면 결과를 화면에서 다시 읽는다. 「눌렀다」 가 아니라 목록에 새 항목이 보이는지, 상태 값이 바뀌었는지를 근거로 삼는다.
 - 화면 순서가 오버레이와 다르면 실제 화면을 따르고, 다른 점을 6단계에서 오버레이에 고친다.
 
