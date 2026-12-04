@@ -295,6 +295,22 @@ describe('지시서 검사', () => {
     assert.equal(count(bad.stdout, '루트 밖에'), 1, bad.stdout)
   })
 
+  test('따옴표로 감싼 orch paths root 는 통과하고 다른 명령은 인계 오류다', () => {
+    const ok = lint([spec('spec-quote-ok', [
+      '큰따옴표는 `"$(orch paths root)"/handoff/pending/worker/report.md` 다',
+      '공백은 `"$( orch paths root )"/handoff/pending/worker/report.md` 다',
+      '작은따옴표는 `\'$(orch paths root)\'/handoff/pending/worker/report.md` 다',
+    ].join('\n'))])
+    assert.equal(ok.code, 0, ok.stdout)
+    const bad = lint([spec('spec-quote-bad', '다른 명령은 `"$(not orch)"/handoff/pending/worker/report.md` 다')])
+    assert.equal(bad.code, 1, bad.stdout)
+    assert.equal(count(bad.stdout, '루트 밖에'), 1, bad.stdout)
+    const once = lint([spec('spec-quote-once', '미리보기는 `"$(orch paths root)"/handoff/pr-7/preview.html` 이다')])
+    assert.equal(once.code, 1, once.stdout)
+    assert.match(once.stdout, /인계: `handoff\/pr-7\/preview\.html` 는 한 번 쓰는 파일/)
+    assert.equal(count(once.stdout, '루트 밖에'), 0, once.stdout)
+  })
+
   test('data 경로는 지시서의 보드 항목 id 폴더여야 한다', () => {
     const a = spec('spec-data', '보드 항목 id: `item-a`\n기준값은 `.orch/data/item-a/base.json` 에 둔다\n도구는 `.orch/data/tools/run.ts` 에 둔다\n자리는 `$(orch paths root)/data/<보드 항목 id>/` 다\n')
     const r = lint([a])

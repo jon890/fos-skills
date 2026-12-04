@@ -87,7 +87,8 @@
 //     인계        handoff/ 아래 경로가 `pr-<번호>/` 나 `pending/<워크트리 이름>/` 두 꼴 밖이거나, 두 꼴 안이라도 미리보기
 //                 (`preview` 가 든 이름이나 `.html`)처럼 한 번 쓰고 끝나는 파일이다. 앞에 경로가 있으면 `.orch/`,
 //                 `$(orch paths root)/`, 또는 orchDir() 이 내는 절대 경로여야 한다. ORCH_DIR 로 폴더 이름을 바꿔도
-//                 그 절대 경로는 공백이 있어도 통과한다. Markdown 링크와 문장 괄호는 접두가 아니다. 그 밖 절대 경로와 상대 경로는 orch 루트 밖이라 오류이고, 메시지에 그 절대 경로의
+//                 그 절대 경로는 공백이 있어도 통과한다. 따옴표로 감싼 `$(orch paths root)` 도 통과한다.
+//                 Markdown 링크와 문장 괄호는 접두가 아니다. 그 밖 절대 경로와 상대 경로는 orch 루트 밖이라 오류이고, 메시지에 그 절대 경로의
 //                 handoff/ 를 적는다. 접두 없는 `handoff/...` 는 꼴만 본다.
 //                 꼴과 지우는 때는 references/overlay.md 「orch 작업 폴더」 표가 소유한다. 꼴 밖 파일이 정리되지 않고 쌓였다(2026-11-24). 오류다
 //     자료        `.orch/data/<x>` 나 `$(orch paths root)/data/<x>` 의 x 가 지시서의 `보드 항목 id` 가 아니다. data 는 보드 항목을
@@ -219,6 +220,13 @@ function orchHandoffPrefix(prefix: string, repoRoot: string): boolean {
 function lineHasOrchRoot(line: string, at: number, repoRoot: string): boolean {
   const root = orchRootPrefix(repoRoot)
   return at >= root.length && line.slice(at - root.length, at) === root
+}
+
+// `"$(orch paths root)"/` 처럼 명령 치환만 따옴표로 감싸면 접두 추출이 닫는 따옴표에서 멈춘다.
+const QUOTED_ORCH_PREFIX = /["']\$\(\s*orch paths root\s*\)["']\/$/
+
+function quotedOrchHandoff(line: string, at: number): boolean {
+  return QUOTED_ORCH_PREFIX.test(line.slice(0, at))
 }
 const DATA_PATH = /(?:\.orch|paths root\)"?)\/data\/((?:<[^>\n]*>|[^\s`'"()/<])+)/g
 const TEMP_HINT = '임시 폴더라 세션이 끝나거나 재부팅하면 사라진다. 내용을 지시서 본문에 옮기거나 저장소나 orch 폴더에 둔다'
@@ -812,7 +820,7 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
         const rest = m[1].replace(/[.,;:]+$/, '')
         const at = m.index ?? 0
         const prefix = pathBefore(line, at)
-        if (!lineHasOrchRoot(line, at, repo.root) && !orchHandoffPrefix(prefix, repo.root)) {
+        if (!lineHasOrchRoot(line, at, repo.root) && !quotedOrchHandoff(line, at) && !orchHandoffPrefix(prefix, repo.root)) {
           const shown = `${prefix}handoff/${rest}`
           errors.push(`${spec.name}:${no}: 인계: \`${shown}\` 는 orch 루트 밖에 있다. \`${join(orchDir(repo.root), 'handoff')}/\` 아래에 둔다`)
           continue

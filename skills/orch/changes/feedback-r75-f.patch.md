@@ -1,2 +1,2 @@
-- 지시서의 handoff 경로가 orch 루트 밖이면 spec-lint 가 인계 오류로 막는다. ORCH_DIR 로 옮긴 루트의 절대 경로는 공백이 있어도 통과하고, Markdown 링크의 괄호는 접두로 보지 않는다.
+- 지시서의 handoff 경로가 orch 루트 밖이면 spec-lint 가 인계 오류로 막는다. ORCH_DIR 로 옮긴 루트의 절대 경로는 공백이 있어도 통과한다. 따옴표로 감싼 `$(orch paths root)` 도 통과하고, Markdown 링크의 괄호는 접두로 보지 않는다.
 - 공통 지시서 사본이 준비됨을 status 로 보내라고 하면 orch doctor 가 줄 번호와 고칠 것을 알린다.
