@@ -2,7 +2,6 @@
 
 「원칙 대조」와 「설계 문서」 단계에서 ADR 을 만들거나 대체할 때 읽는다.
 ADR 을 남길 조건, 양식 쓰는 법, 대체와 이동 규약을 이 문서가 소유한다. 새 ADR 의 항목은 [ADR 양식](../templates/adr.md)이 정한다.
-`plan` 과 `docs-audit` 는 이 문서를 가리킨다.
 
 ## 남길 조건
 
@@ -129,6 +128,7 @@ ADR 을 만들거나 대체하거나 이름을 바꾼 뒤 색인을 다시 만�
 
 ```bash
 # cwd: 타깃 레포 root
+PLAN_SKILL_DIR="$SKILL_DIR/../plan"
 node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" write-index $ADR_DIRS     # 색인 생성을 켠 저장소만
 node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE" $ADR_ARGS
 ```

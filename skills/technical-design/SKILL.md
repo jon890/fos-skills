@@ -56,6 +56,7 @@ metadata:
 
 ```bash
 # cwd: 대상 저장소 루트. PLAN_SKILL_DIR 은 형제 plan 번들이다.
+PLAN_SKILL_DIR="$SKILL_DIR/../plan"
 node "$PLAN_SKILL_DIR/scripts/check_feature.ts" "$SPEC" --design "$DESIGN"
 node "$PLAN_SKILL_DIR/scripts/run_doc_checks.ts" --skill technical-design "$SPEC" "$DESIGN"
 node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" write-index $ADR_DIRS     # ADR 을 만들거나 대체했고 색인 생성을 켠 저장소만
