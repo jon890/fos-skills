@@ -32,7 +32,8 @@
 //     - 막는 지적이 모두 PR 커밋 순서로 지금 HEAD 보다 앞 커밋에 묶였고, 지적을 남긴 봇의 HEAD 영수증이 아직 없다.
 //       지적을 고친 커밋을 push 한 직후라 봇이 재리뷰를 시작하지 않았을 수 있다(lib/review-bot.ts 의 botRereviewAwaited).
 //       커밋 순서로만 보고, HEAD 에 묶이거나 커밋·순서를 모르는 막는 지적이 있으면 기다리지 않는다
-//   영수증 인정과 P1·P2 판정은 바꾸지 않는다. 리뷰가 끝나 지금 HEAD 에 P1·P2 지적이 남았으면 GATE-FAIL 이다.
+//     - 지금 HEAD 에 요청한 믿는 봇의 리뷰 결과가 아직 없다.
+//   P1·P2 판정은 바꾸지 않는다. 리뷰가 끝나 지금 HEAD 에 P1·P2 지적이 남았으면 GATE-FAIL 이다.
 //   queue.auto_review.gate_request_after_sec(기본 600초)까지 시작 표시가 없으면 request_comment 를 같은 HEAD 에 한 번 단다.
 //   기다리는 동안 1분마다 `REVIEW-WAIT <PR> <분>분째 봇 리뷰를 기다린다(<이유>)` 를 낸다
 // 리뷰 워크플로 대기(--wait):
@@ -65,10 +66,8 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { TrustedReviewBot } from '../core/auto-merge.ts'
-import { autoMergeConfig, DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC } from '../core/auto-merge.ts'
+import { autoMergeConfig } from '../core/auto-merge.ts'
 import { allowNoChecksOf } from '../core/config.ts'
-import type { Reason } from '../core/merge-readiness.ts'
 import { ConfigError, loadConfig } from '../lib/config.ts'
 import { repoArgProblem } from '../lib/git.ts'
 import { withOwnerLock } from '../lib/owner-lock.ts'
@@ -77,9 +76,9 @@ import type { run } from '../lib/proc.ts'
 import { RunDeadline, withRun, withRunDeadline } from '../lib/proc.ts'
 import { queuePollSeconds } from '../lib/gh-budget.ts'
 import { queueDefaults } from '../lib/queue-defaults.ts'
-import { botRereviewAwaited, botReviewInProgress, declinedFindingIds, loadBotReviewSnapshot } from '../lib/review-bot.ts'
-import { requestBotReview } from '../lib/review-request.ts'
 import { activeReviewRuns } from '../lib/review-runs.ts'
+import type { ReviewWaitResult } from './steps/review.ts'
+import { DEFAULT_MAX_WAIT, waitReview } from './steps/review.ts'
 import { WAIT_NOTE_SEC, waitChecks } from './steps/checks.ts'
 import { gateReasons, loadPr } from './steps/gate.ts'
 import type { GateReason, GateWait, StepContext } from './steps/model.ts'
@@ -89,7 +88,6 @@ import { log, nap } from './steps/runtime.ts'
 import { readQueueEnv } from './steps/setup.ts'
 
 const SCRIPT = fileURLToPath(import.meta.url)
-const DEFAULT_MAX_WAIT = 540
 
 function print(lines: string[]): void {
   process.stdout.write(`${lines.join('\n')}\n`)
@@ -106,7 +104,7 @@ export function gateLines(n: string, reasons: GateReason[], notes: string[] = []
   return [...result, ...notes, ...holds.map((r) => `HOLD ${r.text}`)]
 }
 
-type GateResult = { reasons: GateReason[]; notes: string[]; pending?: string; resume?: boolean }
+type GateResult = ReviewWaitResult
 
 type Checkpoint = { head: string; waited: GateWait }
 
@@ -147,61 +145,6 @@ function saveCheckpoint(state: StepState, file: string, before: Checkpoint | nul
 
 function waitLimit(state: StepState): string {
   return `한 번의 전체 대기 한도(${state.o.maxWait ?? DEFAULT_MAX_WAIT}초)에 도달했다. 같은 명령을 전경으로 다시 실행한다`
-}
-
-// 머리 주석의 「봇 리뷰 대기」. 더 기다리면 풀릴 수 있는 리뷰 이유만 남았는가
-function reviewPending(state: StepState, reasons: readonly Reason[], bots: readonly TrustedReviewBot[]): boolean {
-  const ready = reasons.filter((r) => r.stage === 'ready')
-  if (ready.length === 0 || !ready.every((r) => r.kind === 'review')) return false
-  if (ready.some((r) => r.code === 'review-missing')) return true
-  const p = state.p
-  const ids = state.o.declinedBot.filter((decision) => decision.pr === p.n).map((decision) => decision.finding)
-  const snapshot = loadBotReviewSnapshot(state.repoDir, { host: p.apiHost, slug: `${p.owner}/${p.repo}`, number: p.n }, p.ph, ids.length > 0)
-  if (!snapshot.ok) return false
-  const { allowed } = declinedFindingIds(snapshot.data, bots, ids)
-  return bots.some((bot) => botReviewInProgress(p.ph, snapshot.data, bot)) || botRereviewAwaited(p.ph, snapshot.data, bots, allowed)
-}
-
-// 머리 주석의 「봇 리뷰 대기」. 한도 안에 풀리지 않으면 pending 이유를 붙여 돌려준다
-async function waitReview(stepContext: StepContext, state: StepState, first: { reasons: Reason[]; notes: string[] },
-  remember: (progress: GateResult) => void): Promise<GateResult> {
-  const review = autoMergeConfig(loadConfig(state.repoDir)).review
-  const bots = review?.trustedBots ?? []
-  const requestAt = bots.some((bot) => bot.requestComment) ? review?.gateRequestAfterSec ?? DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC : Infinity
-  const limit = Number(state.o.reviewTimeout) * 60
-  let readiness = first
-  if (bots.length === 0 || limit === 0) return readiness
-  let waited = state.gateWait.review
-  let attempt = 0
-  let notes = Math.floor(waited / WAIT_NOTE_SEC)
-  let requestChecked = false
-  while (reviewPending(state, readiness.reasons, bots)) {
-    remember({ ...readiness, pending: waitLimit(state), resume: true })
-    const left = stepContext.waitLeft?.() ?? Infinity
-    if (!requestChecked && waited >= requestAt && left > 0) {
-      const p = state.p
-      const result = requestBotReview(state.repoDir, { host: p.apiHost, slug: `${p.owner}/${p.repo}`, number: p.n }, p.ph, bots, 'gate')
-      requestChecked = true
-      if (result.kind === 'posted') log(`BOT-REVIEW-REQUEST #${p.n} ${p.ph.slice(0, 8)}`)
-      if (result.kind === 'failed') process.stderr.write(`경고: #${p.n} ${result.reason}\n`)
-    }
-    if (waited >= limit) return { ...readiness, pending: `봇 리뷰를 ${state.o.reviewTimeout}분 기다렸지만 끝나지 않았다` }
-    if (left === 0) return { ...readiness, pending: waitLimit(state), resume: true }
-    const seconds = Math.min(queuePollSeconds(attempt++, Number(state.o.pollMinSec), Number(state.o.pollMaxSec)),
-      limit - waited, left, requestChecked ? Infinity : requestAt - waited)
-    await nap(stepContext, seconds)
-    waited += seconds
-    state.gateWait.review = waited
-    if (Math.floor(waited / WAIT_NOTE_SEC) > notes) {
-      notes = Math.floor(waited / WAIT_NOTE_SEC)
-      const why = readiness.reasons.find((r) => r.stage === 'ready')?.text ?? ''
-      log(`REVIEW-WAIT ${state.p.n} ${Math.floor(waited / 60)}분째 봇 리뷰를 기다린다(${why})`)
-    }
-    readiness = await gateReasons(stepContext, state, 'all')
-  }
-  // 진행 표시는 판정 뒤에 따로 읽는다. 그 사이 리뷰가 끝났으면 남은 리뷰 이유가 낡았으니 한 번 더 판정한다
-  if (attempt > 0 && readiness.reasons.some((r) => r.kind === 'review')) readiness = await gateReasons(stepContext, state, 'all')
-  return readiness
 }
 
 // 머리 주석의 「리뷰 워크플로 대기」. 실행이 없거나 끝나면 null, 한도에 걸리면 pending 결과다
@@ -282,7 +225,8 @@ async function waitGate(stepContext: StepContext, state: StepState, remember: (p
     if (!ciPending) remember({ reasons: [ci], notes: [] })
   }
   const readiness = await gateReasons(stepContext, state, ci ? 'none' : 'all')
-  if (!ci) return await waitReview(stepContext, state, readiness, remember)
+  if (!ci) return await waitReview(stepContext, state, readiness, () => gateReasons(stepContext, state, 'all'),
+    { remember, waitLimit: waitLimit(state) })
   const blocked = readiness.reasons.some((r) => r.stage === 'ready' && r.kind !== 'review')
   return { ...readiness, reasons: [ci, ...readiness.reasons],
     ...(ciPending && !blocked ? { pending: waitLimit(state), resume: true } : {}) }

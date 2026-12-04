@@ -18,6 +18,7 @@
 //      --require-up-to-date 이면 PR 이 base 최신을 품는지 보고, 아니면 base 를 merge 한 뒤 2 를 다시 한다
 //      (--up-to-date-when overlap 이면 base 최신을 품지 않아도 단위가 겹치지 않으면 merge 없이 3 으로 간다)
 //   3. 체크 대기 뒤에 실패, 진행 중, 미등장 체크를 다시 본다. 미해결 리뷰 스레드, 설정한 리뷰 판정, 통합 테스트 기록(설정했을 때) 누락이 있으면 멈춘다.
+//      진행 중이거나 현재 HEAD 에 요청한 봇 리뷰만 남았으면 gate --wait 와 같은 한도까지 기다린 뒤 다시 판정한다.
 //      PR 본문의 기능 완료 근거 블록은 보지 않는다. 충돌(mergeable 이 CONFLICTING)이면 큐에서 뺀다.
 //      mergeable 이 UNKNOWN 이면 몇 번 다시 묻는다. 체크 대기를 넘지 못해도(실패, 시간 초과) 이 조건을 모두 보고, 걸린 이유를
 //      `; ` 로 이어 STOP 줄 하나와 worker 에게 보내는 이유 하나에 낸다. 판정은 steps/gate.ts 의 gateReasons 이고 `orch queue gate`(gate.ts)가 같은 함수를 쓴다.
@@ -33,7 +34,7 @@
 //      같은 HEAD 에는 한 번만 돈다. base 가 움직여 다시 판정해도 HEAD 가 같으면 다시 내지 않는다.
 //      핸들러가 base 합치기를 요청하면(종료 코드 11) `PR:명령` 을 돌리지 않고 base 를 합친 뒤 2 부터 다시 한다(아래 「이벤트」 의 before-merge)
 //   5. 체크를 보기 전에 읽어 둔 HEAD 와 지금 PR HEAD, 원격 브랜치 HEAD 가 모두 같은지 본다.
-//      검사나 머지 전 명령이 도는 사이에 push 된 커밋이 검사 없이 머지되는 것을 막는다
+//      체크와 리뷰를 다시 읽어 그 사이에 push 되거나 요청한 리뷰가 확인 없이 머지되는 것을 막는다
 //   6. 처음 읽은 HEAD 로 --match-head-commit 머지하고 MERGED 를 확인한 뒤 원격을 fetch 하고 원격 브랜치를 지운다.
 //      fork PR, release/* 브랜치, --keep-branch 면 지우지 않는다. 그 브랜치를 base 로 둔 열린 PR 이 모두 내 PR 이면
 //      (작성자 목록은 lib/gh.ts 의 ownAuthors) 각각 `gh pr edit <n> --base <머지한 PR 의 base>` 로 옮긴 뒤 지운다.
@@ -197,6 +198,7 @@
 // 예: merge_queue.ts 101 102:'./bin/backup-db.sh orders "pr-$PR"' 103
 //
 // 짧은 출력(진입점의 orch queue run, 또는 merge-with-finish 가 이어 준 신호, lib/output.ts): 시각 붙은 진행 줄 대신 `MERGED <PR>` 을 내고,
+// 봇 리뷰를 기다리는 동안 1분마다 `REVIEW-WAIT <PR> <분>분째 봇 리뷰를 기다린다(<이유>)` 를 남긴다.
 // 머지 실패는 gh 의 마지막 줄을 붙인 `STOP <PR> 머지 실패: <그 줄>`, `경고:` 줄은 `WARN <내용>` 이다. 정리(cleanup-sweep)에 신호를 넘긴다.
 // 상주 루프는 이 명령을 경로로 불러 지금 출력 그대로 읽는다.
 //

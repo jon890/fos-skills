@@ -33,7 +33,7 @@ function setup(t: TestContext, config: Config = { queue: { auto_review: REVIEW }
   const ctx = stepContext({ ...context(repo, undefined, undefined), autoMerge: autoMergeConfig(config) }, 1)
   const snapshot = (head = HEAD, comments: unknown[] = [], overrides = {}, postRule: FakeRule = { code: 0 }) => {
     const page = (nodes: unknown[] = []) => ({ nodes, pageInfo: { hasNextPage: false } })
-    const pullRequest = { headRefOid: head, state: 'OPEN', isDraft: false, commits: { nodes: [HEAD, NEXT].map((oid) => ({ commit: { oid } })) }, comments: page(comments), reviews: page(), reviewThreads: page(), ...overrides }
+    const pullRequest = { headRefOid: head, state: 'OPEN', isDraft: false, commits: { nodes: [HEAD, NEXT].map((oid) => ({ commit: { oid } })) }, comments: page(comments), reviews: page(), reviewThreads: page(), timelineItems: { nodes: [], pageInfo: { hasPreviousPage: false } }, ...overrides }
     fake.setRules([
       { args: ['api', 'graphql'], stdout: JSON.stringify({ data: { repository: { pullRequest } } }) },
       { args: ['api', 'POST', 'repos/o/r/issues/12/comments'], ...postRule },
