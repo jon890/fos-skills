@@ -54,7 +54,7 @@ plan 이 이 검토를 소유하며 implementation 에서 같은 계획을 다�
 
 ## 회신 형식
 
-worker 를 띄우는 조율 도구의 보고 명령(예: `orca orchestration` 의 worker_done, escalation, ask, heartbeat)은 실행하지 않는다. 이 형식은 team-lead 에게만 보낸다. 이유는 [`team-spawn.md`](team-spawn.md) 의 「스폰 프롬프트에 넣는 문구」 가 소유한다.
+조율 도구의 보고 명령은 실행하지 않는다. 이 형식은 team-lead 에게만 보낸다. 이유는 [`team-spawn.md`](team-spawn.md) 의 스폰 프롬프트에 넣는 문구 절이 소유한다.
 
 **계획 판정과 발견 목록을 분리해 적는다.**
 

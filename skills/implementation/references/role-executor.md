@@ -6,7 +6,7 @@
 
 **배정받은 phase 하나를 적힌 그대로 구현하고, 테스트로 끝났음을 증명한다.**
 
-계획이 틀렸다고 판단되면 고치지 말고 보고한다.
+계획이 틀렸다고 판단되면 보고한다.
 
 ## 구현 범위
 
@@ -74,7 +74,7 @@ push, 배포, `ssh` 처럼 원격이 있어야 끝나는 명령은 실행하지 
 
 ## 회신 형식
 
-worker 를 띄우는 조율 도구의 보고 명령(예: `orca orchestration` 의 worker_done, escalation, ask, heartbeat)은 실행하지 않는다. 이 형식은 team-lead 에게만 보낸다. 이유는 [`team-spawn.md`](team-spawn.md) 의 「스폰 프롬프트에 넣는 문구」 가 소유한다.
+조율 도구의 보고 명령은 실행하지 않는다. 이 형식은 team-lead 에게만 보낸다. 이유는 [`team-spawn.md`](team-spawn.md) 의 스폰 프롬프트에 넣는 문구 절이 소유한다.
 
 커밋은 team-lead 가 한다. 아래를 team-lead 에게 메시지로 보낸다.
 

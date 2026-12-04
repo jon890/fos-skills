@@ -23,7 +23,7 @@ Codex 는 제공된 하위 에이전트 도구의 스키마를 사용한다. 추
 - 스펙·설계·계획·작업 공간과 검증 커밋을 전달한다. 상대경로가 다른 작업 공간으로 풀리지 않게 입력은 절대경로로 준다.
 - 작업 범위와 변경 가능 파일, 실행할 검사, 결과 형식을 전달한다. 실제 반환된 ID 를 기록한다.
 - 구현자는 [executor 계약](role-executor.md), 계획 검토자는 [critic 계약](role-critic.md), 검증자는 해당 코드·문서 계약을 따른다.
-- 결과는 주 에이전트에게만 반환한다. `orca orchestration` 의 worker_done·escalation·ask·heartbeat 를 실행하지 않는다.
+- 결과는 주 에이전트에게만 반환한다. `orca orchestration` 의 worker_done, escalation, ask, heartbeat 를 실행하지 않는다. 하위 에이전트가 그 명령을 실행하면 주 에이전트가 결과를 받기 전에 코디네이터에게 완료나 질문이 간다.
 - 검증은 시간 제한을 주고 앞에서 실행한다. 백그라운드 실행 뒤 결과 없이 대기로 끝내지 않는다.
 - 지정한 작업 공간에서 실행한다. 별도 worktree 를 자동 생성해 앞선 phase 커밋을 잃지 않는다.
 - 구현자는 커밋·push 하지 않는다. 계획이 지정한 `git mv`·특정 경로의 `git add` 만 허용한다.

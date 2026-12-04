@@ -19,7 +19,7 @@ team-lead 가 아래 팀원을 부른다. 각자의 판정 기준은 자기 문�
 | **docs-verifier** | 모든 phase 뒤 한 번 | 누적 diff 와 `docs/` | `PASS` / `UPDATE_NEEDED` / `VIOLATION` | `references/role-docs-verifier.md` |
 
 **team-lead 는 조율, phase 단위 커밋, 검토 결과의 분류, PR 생성을 한다.**
-구현과 검토는 규모와 무관하게 팀원에게 맡긴다.
+하위 에이전트가 있으면 구현과 검토를 규모와 무관하게 팀원에게 맡긴다. 없으면 [team-spawn 의 대응표](team-spawn.md)를 따른다.
 
 **팀원마다 어느 에이전트를 쓸지는 오버레이가 지정한다.**
 지정이 없으면 그 하네스에 설치된 에이전트 중 역할에 맞는 것을 쓰고, 무엇을 골랐는지 실행 보고에 남긴다.
@@ -51,7 +51,7 @@ team-lead 가 아래 팀원을 부른다. 각자의 판정 기준은 자기 문�
 | 1 | 재실행 확인 | `plan_precheck.ts` 종료 코드 0, 또는 발견 사항에 대한 사용자 확정 | `scripts/plan_precheck.ts` |
 | 2 | 작업 공간 준비 | 작업 공간이 plan 브랜치 위에 있고, main 워킹 디렉터리와 분리됐고, 팀원에게 줄 절대경로가 있다 | 오버레이 |
 | 3 | 계획 검토 | critic 이 `APPROVE` 와 phase 별 실행 형태를 함께 회신했다 | `references/role-critic.md` |
-| 4 | phase 구현 | 모든 phase 가 커밋됐고 남아 있는 executor 가 없다 | `references/role-executor.md`, `references/executor-routing.md` |
+| 4 | phase 구현 | 모든 phase 가 커밋됐다. executor 는 리뷰 판정까지 남겨 둔다 | `references/role-executor.md`, `references/executor-routing.md` |
 | 5 | 코드 리뷰와 문서 정합성 검토 | code-reviewer 와 docs-verifier 가 둘 다 `PASS` 다 | `references/role-code-reviewer.md`, `references/role-docs-verifier.md` |
 | 6 | 통합 검증과 PR | 기준 브랜치가 반영된 상태에서 통합 검증이 통과했고, `PR 전` 원격 검증의 결과와 나머지 원격 검증 목록이 PR 본문에 있고, 계획 수명 규칙에 맞춘 PR 이 있고, `pr_mergeable.ts` 가 0 으로 끝났고, 팀원이 남지 않았다 | `references/step-finish.md` |
 
@@ -144,7 +144,7 @@ critic 을 스폰하고 호출 인자(task 파일 절대경로, 반복 함정 �
    호출 인자로 phase 파일 절대경로, **1항에서 정한 실행 형태**, `critic minor notes` 를 담는다.
 4. **executor 가 구현하고 검증한 뒤 회신한다.**
 5. **team-lead 가 그 phase 만 커밋한다.** 아래 「커밋 전 대조」를 통과한 파일만 커밋한다.
-6. **커밋 후 그 phase 의 executor 를 정리한다.**
+6. **그 phase 의 executor 는 리뷰 판정까지 남겨 두고 재사용한다. 재개할 수 없을 때만 다시 띄운다.**
 
 **phase 안에서는 구현, 작업 공간 안의 검증, 커밋만 한다.**
 push, 배포, 원격 호스트 접속이 있어야 끝나는 검증은 phase 안에서 돌리지 않는다.
@@ -196,11 +196,11 @@ executor 가 `git mv` 를 staged 로 남겼으면 team-lead 는 그 phase 의 �
 
 | 판정 | 누가 고치나 | 다음 |
 | --- | --- | --- |
-| `FIX_NEEDED` | 그 phase 의 executor 를 다시 띄운다 | 변경 범위 재평가 |
+| `FIX_NEEDED` | 남겨 둔 그 phase 의 executor 를 재사용한다. 재개할 수 없으면 다시 띄운다 | 변경 범위 재평가 |
 | `UPDATE_NEEDED` | team-lead 가 docs 를 고친다 | 변경 범위 재평가 |
-| `VIOLATION` | 그 phase 의 executor 를 다시 띄운다 | 변경 범위 재평가 |
+| `VIOLATION` | 남겨 둔 그 phase 의 executor 를 재사용한다. 재개할 수 없으면 다시 띄운다 | 변경 범위 재평가 |
 
-**재스폰 등급은 그 phase 의 원래 등급을 그대로 쓴다.** 실행 형태가 올라갔으면 그 하한을 따른다.
+**다시 띄울 때의 등급은 그 phase 의 원래 등급을 그대로 쓴다.** 실행 형태가 올라갔으면 그 하한을 따른다.
 이 단계의 수정은 **검토 반영 커밋 하나로 묶는다.** phase 커밋과 구분되게 메시지에 밝힌다.
 
 code-reviewer 회신의 「team-lead 가 정할 것」 목록에서 무엇을 고칠지 team-lead 가 정한다.
