@@ -121,6 +121,14 @@
 //        흔적을 확인하지 못하면 `STALLED-START <dispatch> <단계 또는 -> watch=<초>s,no-signs-of-life terminal=<handle 또는 -> screen=<화면 상태>` 와 종료 코드 1 로 멈춘다.
 //        시간 초과나 흔적 부재는 종료 증거가 아니다. abandon 과 재시도는 하지 않고 코디네이터가 화면을 보고 판단한다
 //        멈춤도 재개·정리용 launched-workers 기록, 보드와 worker-launched 이벤트는 남긴다. 배정 통계의 성공 이력은 남기지 않는다
+//     사람 대기: worker-start 가 실패했어도 receipt 의 blockedReason 이 첫 화면 대기(agent-trust-workspace)이고 dispatch 가 있으면
+//        worker 는 이미 떠서 사람의 선택을 기다린다. `LAUNCH-WAITING-PERSON <dispatch> <터미널 또는 -> <워크트리> <이유>` 를 내고
+//        멈춤과 같이 기록, 보드, worker-launched 를 남긴 뒤 1 로 끝난다. 예전에는 START-FAIL 로만 끝나 사람이 고른 뒤 일한 worker 가 보드에 없었다(2026-12-04)
+//     시작 실패 기록: 그 밖의 실패 receipt 에 dispatch 와 Task 가 있으면 launched-workers 기록만 남기고
+//        stderr 에 `--task <Task> --retry-of <dispatch>` 를 낸다. 기록이 없으면 --retry-of 가 「이력에서 찾지 못했다」 로 거절했다(2026-12-04)
+//        receipt 의 키 위치는 Orca 버전마다 달라 dispatchId, taskId, blockedReason 이름으로 깊이 찾는다(failedStartOf)
+//     Grok: --agent grok 이면 첫 지시 끝에 워크트리의 AGENTS.md 를 먼저 읽으라는 문장을 붙인다. ~/.grok/config.toml(GROK_HOME)에
+//        paths.extra_rule_dirs 가 없으면 개인 지침을 받지 못한다고 stderr 에 경고한다(grokRules)
 //     일하는 흔적(하나라도 있으면): dispatch 의 lastHeartbeatAt, dispatch.status 가 running, worker-start 직전과 비교해
 //        워크트리의 HEAD 나 `git status --porcelain` 이 바뀜, worker 터미널 화면이 작업 중이거나 권한 확인 창(lib/screen.ts)
 //     6. `LAUNCHED <dispatch id> <워크트리>` 를 낸 뒤 worker-launched 이벤트를 낸다. 그 실패는 종료 코드를 바꾸지 않는다.
@@ -129,6 +137,7 @@
 //        행과 다른 worker 의 후보 밖 이유가 있으면 LAUNCH-EFFECTIVE 와 기록의 effective.candidateOverride 에 행·에이전트·모델·effort·이유를 남긴다.
 //        effort 가 다르면 effortLimit 에 행의 값을 남긴다.
 //        시작 확인 시간 초과는 `STALLED-START <dispatch> <단계 또는 -> <근거>` 다. 성공으로 알리지 않고 기록·이벤트 처리를 마친 뒤 1 로 끝난다.
+//        첫 화면의 사람 대기는 `LAUNCH-WAITING-PERSON <dispatch> <터미널 또는 -> <워크트리> <이유>` 다. 종료 코드는 멈춤과 같은 1 이다.
 //        ack 줄과 REVIEW-*, SSH-AGENT, COMMIT-CHECK-* 판정 줄 밖의 진행 줄과 worker-start JSON 은 내지 않는다
 //        그에 앞서 띄운 worker 의 터미널 handle, dispatch id, 워크트리와 브랜치를 orch 상태 폴더에 기록한다(lib/launched.ts).
 //        cleanup-sweep 이 그 터미널을 코디네이터의 것으로 알아보는 근거다. 다시 띄우기와 `--terminal` 이어 쓰기도 새 dispatch 로 기록한다.
@@ -152,7 +161,7 @@
 //     branch   워크트리의 현재 브랜치. 없으면 null
 //     agent, model, effort   WORKER_ARGS 의 값. 없으면 null
 //
-// 종료 코드: 0 LAUNCHED, 1 STALLED-START, 거부, 실행 실패, before-launch 가 막음, 리뷰 PR head 를 받거나 꺼내지 못함, 2 사용법 오류, orch 폴더 미이전, 설정 파일 오류,
+// 종료 코드: 0 LAUNCHED, 1 STALLED-START, LAUNCH-WAITING-PERSON, 거부, 실행 실패, before-launch 가 막음, 리뷰 PR head 를 받거나 꺼내지 못함, 2 사용법 오류, orch 폴더 미이전, 설정 파일 오류,
 //            3 --terminal 의 터미널이 에이전트를 인식하지 못함(agent_unconfigured),
 //            4 --agent 에 없는 --model, 그 모델이 지원하지 않는 --effort, `후보 밖:` 으로 고른 낡은 세대(MODEL-OUTDATED)(worktree 를 만들기 전에 멈춘다),
 //            5 spec-lint 가 막을 발견을 냈고 --lint-ack 이 없거나, 「보드」 발견을 냈다(worktree 를 만들기 전에 멈춘다)
@@ -201,6 +210,7 @@ import { reviewPrOfSpec, verifyTargetOfSpec } from '../lib/review.ts'
 import { latestTerminal, launchHistory, recordHistory, specCounts } from '../lib/launch-history.ts'
 import { acceptsTurnCandidate, candidateOverrideOf, pinnedSelection, selectionVerdict, turnPolicy } from '../lib/selection.ts'
 import { parseModelTurn, takeModelTurn, type ModelTurn } from '../lib/model-turn.ts'
+import type { Provider } from '../lib/worker-account.ts'
 import { limitRowOf, readSelectionTable } from '../lib/limit-table.ts'
 import { launchLimits } from '../lib/launch-limits.ts'
 import { chooseWithinLimits, refusalLines } from '../core/model-limits.ts'
@@ -210,7 +220,6 @@ import { reservedLine, reserveRequestsOf, withReservedBlock } from '../lib/spec-
 import type { Reserved } from '../lib/spec-reserve.ts'
 import { autoStepNumberOf, boardIdOf, branchesOf, coordinatorCommandWarning, experimentOf, liveSpecPaths, SELECTION_FORMAT, selectionsOf, skipsPrReady } from '../lib/spec.ts'
 import { recordStepLaunch } from '../lib/auto-advance.ts'
-import type { Provider } from '../lib/worker-account.ts'
 import { workerSpecLine as copiedWorkerSpecLine } from '../lib/worker-spec-copy.ts'
 
 const USAGE = [
@@ -294,6 +303,48 @@ function jget(text: string, keys: string): string {
   }
   return ''
 }
+
+// Grok 은 저장소의 AGENTS.md 를 프로젝트 규칙으로 읽지 않고, ~/.claude/CLAUDE.md 의 @ 참조도 펼치지 않는다(grok 1.0.100 실측, 2026-12-04).
+// 첫 지시에 AGENTS.md 를 읽으라는 문장을 붙이고, 개인 지침 폴더를 읽게 하는 설정(paths.extra_rule_dirs)이 없으면 경고한다
+export function grokRules(worktree: string, grokHome = process.env.GROK_HOME || join(homedir(), '.grok')): { line: string; warning: string | null } {
+  const agents = join(worktree, 'AGENTS.md')
+  const line = existsSync(agents) ? ` 일을 시작하기 전에 ${agents} 를 읽고 따른다.` : ''
+  const config = join(grokHome, 'config.toml')
+  let text = ''
+  try { text = readFileSync(config, 'utf8') } catch { /* 설정 파일이 없으면 extra_rule_dirs 도 없다 */ }
+  const ruleDirs = /^\s*extra_rule_dirs\s*=\s*\[\s*["']/m.test(text)
+  return { line, warning: ruleDirs ? null : `Grok 이 개인 지침 폴더를 읽지 않는다. ${config} 의 [paths] 에 extra_rule_dirs = ["<개인 지침 폴더>"] 를 더하라고 사용자에게 알린다` }
+}
+
+// 실패한 worker-start receipt 에서 dispatch, Task, 터미널, 사람 대기 이유를 찾는다. Orca 는 실패 receipt 를 result 나 error 아래 어디에 둘지
+// 버전마다 달라 이름으로 깊이 찾는다. 못 찾은 값은 null 이다
+export function failedStartOf(text: string): { dispatch: string | null; task: string | null; terminal: string | null; blockedReason: string | null } {
+  let parsed: unknown
+  try { parsed = JSON.parse(text) } catch { return { dispatch: null, task: null, terminal: null, blockedReason: null } }
+  const find = (names: string[]): string | null => {
+    const queue: unknown[] = [parsed]
+    while (queue.length) {
+      const value = queue.shift()
+      if (typeof value !== 'object' || value === null) continue
+      if (Array.isArray(value)) { queue.push(...value); continue }
+      for (const name of names) {
+        const hit = (value as Record<string, unknown>)[name]
+        if (typeof hit === 'string' && hit) return hit
+      }
+      queue.push(...Object.values(value))
+    }
+    return null
+  }
+  return {
+    dispatch: find(['dispatchId']),
+    task: find(['taskId']),
+    terminal: find(['agentTerminalHandle', 'terminalHandle']),
+    blockedReason: find(['blockedReason']),
+  }
+}
+
+// 시작이 실패가 아니라 사람의 선택을 기다리는 첫 화면 대기. 사람이 고르면 Orca 가 지시를 넣고 worker 가 일을 이어 간다
+const PERSON_WAITS = new Set(['agent-trust-workspace'])
 
 // 워크트리의 HEAD 와 `git status --porcelain`. 읽지 못하면 빈 문자열이다
 function worktreeSnapshot(worktree: string): string {
@@ -574,9 +625,15 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
     const requestedInGrade = acceptsTurnCandidate(policy, requested)
     const workers = policy.workers.map(worker => requestedInGrade && worker.agent === requested.agent
       ? requested : { ...worker, effort: worker.effort === '기본' ? null : worker.effort })
+    const preferred = preferredProvider(repo)
     if (opts.providerChanged) {
       ordered = [requested, ...workers.filter(worker => worker.agent !== requested.agent)]
+    } else if (preferred && workers.some(worker => worker.agent === preferred)) {
+      // 설정한 선호 제공자가 차례보다 먼저다. 차례는 쓰지 않아, 설정을 지우면 멈춘 자리에서 다시 교대한다
+      result.alternation = { grade: policy.grade, agent: preferred, reason: `선호 제공자: worker.prefer_provider ${preferred}`, from: requested }
+      ordered = [...workers.filter(worker => worker.agent === preferred), ...workers.filter(worker => worker.agent !== preferred)]
     } else {
+      if (preferred) warnings.push(`설정 worker.prefer_provider 의 ${preferred} 가 행 ${selection.row} 의 후보에 없어 교대 차례로 띄운다`)
       try {
         const turn = opts.turn?.grade === policy.grade ? opts.turn : takeModelTurn(policy.grade)
         result.alternation = { ...turn, reason: `번갈아: ${turn.grade} 차례`, from: requested }
@@ -628,12 +685,7 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
   const hooksPending = (candidate: Candidate): boolean => {
     if (remote || candidate.agent !== 'codex') return false
     if (!hookTrust) {
-    } else if (preferred && workers.some(worker => worker.agent === preferred)) {
-      // 설정한 선호 제공자가 차례보다 먼저다. 차례는 쓰지 않아, 설정을 지우면 멈춘 자리에서 다시 교대한다
-      result.alternation = { grade: policy.grade, agent: preferred, reason: `선호 제공자: worker.prefer_provider ${preferred}`, from: requested }
-      ordered = [...workers.filter(worker => worker.agent === preferred), ...workers.filter(worker => worker.agent !== preferred)]
       const kept = keepHookTrust(codexHome('codex')!, repo)
-      if (preferred) warnings.push(`설정 worker.prefer_provider 의 ${preferred} 가 행 ${selection.row} 의 후보에 없어 교대 차례로 띄운다`)
       // 상태를 읽지 못했으면 지금처럼 줄 없이 codex 를 띄운다(없는 codex 로 도는 머신과 테스트)
       if (!kept.after.failure) notices.push(...kept.lines)
       hookTrust = kept.after
@@ -877,6 +929,14 @@ function parse(argv: string[]): Args | 'help' {
   }
 }
 
+// 교대 등급에서 차례 대신 쓸 제공자(config.json 의 worker.prefer_provider). 없으면 null 이다
+function preferredProvider(repo: string): Provider | null {
+  const value = section<{ prefer_provider?: unknown }>(loadConfig(repo), 'worker', WORKER_KEYS).prefer_provider
+  if (value === undefined || value === null) return null
+  if (value !== 'claude' && value !== 'codex') throw new ConfigError('설정 파일의 worker.prefer_provider 는 claude 나 codex 여야 한다')
+  return value
+}
+
 // 저장소가 한국어 커밋 검사를 켜 두었는가. config.json 의 worker.commit_check 가 false 일 때만 끈다. 없으면 켜짐이다
 function commitCheckEnabled(repo: string): boolean {
   const value = section<{ commit_check?: unknown }>(loadConfig(repo), 'worker', WORKER_KEYS).commit_check
@@ -929,14 +989,6 @@ async function placeAt(worktree: string, repo: string, sha: string, what: { tag:
   const status = git(worktree, ['status', '--porcelain'])
   if (status.code !== 0 || status.stdout.trim()) {
     err(`${what.place}에 커밋 안 된 변경이 있어 ${what.target} 로 옮기지 않는다: ${worktree}`)
-// 교대 등급에서 차례 대신 쓸 제공자(config.json 의 worker.prefer_provider). 없으면 null 이다
-function preferredProvider(repo: string): Provider | null {
-  const value = section<{ prefer_provider?: unknown }>(loadConfig(repo), 'worker', WORKER_KEYS).prefer_provider
-  if (value === undefined || value === null) return null
-  if (value !== 'claude' && value !== 'codex') throw new ConfigError('설정 파일의 worker.prefer_provider 는 claude 나 codex 여야 한다')
-  return value
-}
-
     return 1
   }
   const checked = git(worktree, ['checkout', '-q', '--detach', sha])
@@ -1259,6 +1311,11 @@ async function executeMain(argv: string[], execute: typeof runAsync): Promise<nu
   if (passValue(passthru, '--agent') === 'claude' || (reusedTerminal && priorSelection?.agent === 'claude')) {
     workerSpecLine = copiedWorkerSpecLine(workerSpecLine, a.spec, repo, worktree, (message) => err(`경고: ${message}`))
   }
+  if (passValue(passthru, '--agent') === 'grok') {
+    const rules = grokRules(worktree)
+    workerSpecLine += rules.line
+    if (rules.warning) err(`경고: ${rules.warning}`)
+  }
   // 핸들러는 base 를 브랜치 이름으로 받는다. --base origin/main 으로 불러도 defaultBase 와 같은 꼴(main)로 넘긴다
   const ctx: FireContext = { repo, base: (a.base || defaultBase(repo) || '').replace(/^origin\//, ''), run: a.run || null }
   const branchOut = git(worktree, ['branch', '--show-current'])
@@ -1373,7 +1430,10 @@ async function executeMain(argv: string[], execute: typeof runAsync): Promise<nu
     const runArgs = a.run ? ['--run', a.run] : []
     const launchedAt = Date.now()
     const result = await start([...runArgs, ...(a.task ? ['--task', a.task, ...(a.retryOf ? ['--retry-of', a.retryOf] : [])] : ['--spec', workerSpecLine]), '--worktree', `path:${worktree}`, ...passthru])
-    if (result.code !== 0) {
+    const failed = result.code !== 0 ? failedStartOf(result.stdout) : null
+    // 머리 주석의 「사람 대기」. 신뢰 화면 같은 첫 화면 대기는 worker 가 이미 떠 있어 보드와 기록을 남기고 사람에게 넘긴다
+    const waiting = failed?.dispatch && failed.blockedReason && PERSON_WAITS.has(failed.blockedReason) ? failed.blockedReason : null
+    if (result.code !== 0 && !waiting) {
       const output = result.stdout + result.stderr
       if (passthru.includes('--terminal') && output.includes('agent_unconfigured')) {
         err(
@@ -1388,23 +1448,31 @@ async function executeMain(argv: string[], execute: typeof runAsync): Promise<nu
       const reason = startError(result.stdout)
       if (reason) err(`worker-start 오류: ${reason}`)
       err(`worker-start 가 종료 코드 ${result.code} 로 끝났다. launch.md 의 「첫 화면에서 멈춤」 과 「시작 직후 실패」 를 본다`)
-      return 1
+      // 실패한 dispatch 도 띄운 기록에 남겨 `--task <Task> --retry-of <dispatch>` 가 워크트리와 Run 을 찾게 한다(머리 주석의 「시작 실패 기록」)
+      if (!failed?.dispatch || !failed.task) return 1
+      err(`다시 띄우려면 --task ${failed.task} --retry-of ${failed.dispatch} 를 준다`)
     }
-    started = true
+    const startFailed = result.code !== 0 && !waiting
+    if (!startFailed) started = true
     const DISPATCH_KEYS = 'dispatch.id|dispatchId|worker.dispatchId'
     const TASK_KEYS = 'dispatch.taskId|taskId|task.id'
-    const dispatch = jget(result.stdout, DISPATCH_KEYS)
-    const task = jget(result.stdout, TASK_KEYS)
+    const dispatch = failed?.dispatch ?? jget(result.stdout, DISPATCH_KEYS)
+    const task = failed?.task ?? jget(result.stdout, TASK_KEYS)
     if (!dispatch) {
       err('worker-start 출력에서 dispatch id 를 읽지 못했다')
       return 1
     }
     // 시작 확인이 늦어도 worker 가 끝났다고 단정할 수 없다. 그대로 두고 코디네이터에게 멈춤만 알린다.
-    const stalled = a.watch > 0 && !(await watch(dispatch))
+    // 사람 대기와 시작 실패는 단계를 보지 않는다. 성공으로 알리지 않는 것은 멈춤과 같다
+    const stalled = !!waiting || startFailed || (a.watch > 0 && !(await watch(dispatch)))
     // worker-show 결과의 터미널 키는 send-to-worker 가 읽는 키와 같다.
-    const terminal = jget(lastShow, 'worker.agentTerminalHandle|dispatch.assigneeHandle') || jget(result.stdout, 'worker.agentTerminalHandle|dispatch.assigneeHandle|launch.terminalHandle') || passValue(passthru, '--terminal')
+    const terminal = jget(lastShow, 'worker.agentTerminalHandle|dispatch.assigneeHandle') || jget(result.stdout, 'worker.agentTerminalHandle|dispatch.assigneeHandle|launch.terminalHandle') || failed?.terminal || passValue(passthru, '--terminal')
     // 짧은 출력은 터미널을 함께 낸다. 직접 실행(send-to-worker 가 읽는다)은 지금 꼴이다
     if (!stalled) out(short() ? `LAUNCHED ${dispatch} ${terminal || '-'} ${worktree}` : `LAUNCHED ${dispatch} ${worktree}`)
+    if (waiting) {
+      out(`LAUNCH-WAITING-PERSON ${dispatch} ${terminal || '-'} ${worktree} ${waiting}`)
+      err(`worker 가 첫 화면(${waiting})에서 사람의 선택을 기다린다. 대신 고르지 않는다. launch.md 「첫 화면에서 멈춤」 대로 사용자에게 그 터미널에서 고르게 한다. 고르면 Orca 가 지시를 넣고 일이 이어진다`)
+    }
     const text = specText
     let effective: Effective | null = null
     try {
@@ -1443,6 +1511,8 @@ async function executeMain(argv: string[], execute: typeof runAsync): Promise<nu
     } catch (e) {
       err(`launch-worker: 띄운 worker 를 기록하지 못했다. cleanup-sweep 이 이 터미널을 코디네이터의 것으로 알아보지 못한다: ${(e as Error).message}`)
     }
+    // 시작 실패는 다시 띄우기용 기록만 남긴다. 보드와 worker-launched 는 일하는 worker 에만 쓴다
+    if (startFailed) return 1
     // 멈춤도 정리·재개용 기록은 남긴다. 모델 배정 통계의 성공 이력에는 넣지 않는다.
     if (!stalled) try {
       recordHistory(repo, {

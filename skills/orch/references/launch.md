@@ -94,6 +94,8 @@ orch worker launch --spec "$SPEC_FILE" --worktree "$WORKTREE" \
 
 워크트리 대기와 `--watch` 의 시작 확인은 `launch-worker.ts` 머리 주석이 소유한다. 시간이 넘고 일하는 흔적을 확인하지 못하면 `STALLED-START <dispatch> <단계 또는 -> <근거>` 와 종료 코드 1 로 멈춘다. 시간 초과만으로 worker 종료를 단정하거나 abandon·재시도하지 않는다. 코디네이터가 `worker-show` 의 `lastFailure` 와 터미널 화면을 보고 사용자에게 다시 띄울지 묻는다. 다시 띄우기로 정하면 아래 「끊긴 worker 다시 띄우기」 의 Task 상태 표에 따라 `--retry-of` 를 붙일지 정한다.
 `worker-start` 자체가 0 이 아닌 코드로 끝나면 스크립트는 다시 띄우지 않는다. `START-FAIL <receipt>` 줄이 실패 단계와 남은 자원을 담으니 다시 불러 확인하지 않는다.
+receipt 에 dispatch 와 Task 가 있으면 띄운 기록을 남기고 stderr 에 `--task <Task> --retry-of <dispatch>` 를 낸다. 그 값으로 「시작 직후 실패」 대로 같은 Task 를 다시 띄운다.
+receipt 의 `blockedReason` 이 `agent-trust-workspace` 이면 실패가 아니라 사람 대기다. worker 가 떠서 신뢰 화면에서 기다리므로 `LAUNCH-WAITING-PERSON <dispatch> <터미널> <워크트리> <이유>` 를 내고, 멈춤과 같이 보드 항목과 기록을 남긴 뒤 종료 코드 1 로 끝난다. 아래 「첫 화면에서 멈춤」 대로 사용자에게 그 터미널에서 고르게 하고, 새로 띄우지 않는다.
 
 ## 띄운 직후 확인
 
@@ -186,11 +188,17 @@ orch worker link-profile "$PROFILE_ID"
 무엇을 링크하고 복사하는지, 세션 상태와 로그인 정보를 옮기지 않는 이유, 백업 이름은 `scripts/lib/claude-profile.ts` 머리 주석이 소유한다.
 목록이 맞으면 같은 명령에 `--apply` 를 붙여 돌리고, 그 계정의 Claude 세션을 다시 시작한다.
 
+## Grok worker 의 지침
+
+Grok 은 저장소의 `AGENTS.md` 를 스스로 읽지 않고, `~/.claude/CLAUDE.md` 의 `@` 참조도 펼치지 않는다.
+`launch-worker` 가 grok worker 의 첫 지시 끝에 워크트리의 `AGENTS.md` 를 먼저 읽으라는 문장을 붙인다.
+`~/.grok/config.toml` 의 `[paths]` 에 `extra_rule_dirs` 가 없으면 개인 지침을 받지 못한다는 경고를 낸다. 그 경고를 사용자에게 전해 개인 지침 폴더를 더하게 한다.
+
 ## 첫 화면에서 멈춤
 
 원인은 `worker-show --dispatch "$DISPATCH_ID"` 의 `lastFailure` 에 나온다.
 알려진 원인은 claude 의 폴더 신뢰 확인, codex 의 업데이트 안내(`agent-update-prompt`), hook 신뢰 확인(`agent-hooks-review-prompt`),
-작업 폴더 신뢰 확인(`agent-trust-workspace`)이다.
+작업 폴더 신뢰 확인(`agent-trust-workspace`)이다. grok 도 저장소에서 처음 띄울 때 작업 폴더 신뢰 화면에서 멈추고, `launch-worker` 가 이를 `LAUNCH-WAITING-PERSON` 으로 알린다.
 codex 의 hook 신뢰는 Codex 홈마다 따로 저장되고, 어떤 플러그인이든 갱신해 hook 명령이나 실행 파일 내용이 바뀌면 다시 묻는다.
 사람 손 없이 신뢰를 유지한다(사용자 결정 2026-12-03). `launch-worker` 는 codex 를 고르기 전에, `orch doctor` 는 늘 신뢰를 맞춘다.
 설치된 플러그인의 hook 과 그 홈 `hooks.json` 의 hook 만 신뢰로 기록하고 `HOOK-TRUSTED` 줄로 알린다.
