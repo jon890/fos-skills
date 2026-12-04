@@ -262,6 +262,10 @@ function hasDetail(item: RequestBoardItem, text: string): boolean {
   return item.lines?.some(line => line.in === 'details' && line.text === text) ?? false
 }
 
+function latestHistoryLine(item: RequestBoardItem): string | undefined {
+  return item.lines?.findLast(line => line.in === 'details' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} 요청 /.test(line.text))?.text
+}
+
 function failure(repo: string, item: string, done: { code: number; stdout: string; stderr: string }): BoardOutcome {
   return { repo, item, result: 'failed', error: (done.stderr || done.stdout).trim().split('\n').at(-1) ?? `종료 코드 ${done.code}` }
 }
@@ -291,7 +295,7 @@ function writeItem(repo: string, file: string, item: string, title: string, tag:
     return done.code === 0 ? { repo, item, result: 'written' } : failure(repo, item, done)
   }
   // 보드 쓰기 직후 요청 파일을 갱신하기 전에 끊겨도 같은 줄을 또 붙이지 않는다
-  if (!recover || !hasDetail(shownItem, line)) {
+  if (!recover || latestHistoryLine(shownItem) !== line) {
     const added = boardRun(file, ['detail-add', item, line])
     if (added.code !== 0) return failure(repo, item, added)
   }

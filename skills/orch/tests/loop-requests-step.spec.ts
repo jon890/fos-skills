@@ -164,3 +164,16 @@ test('받는 메인의 답은 Orca 장애 중에도 저장되고 닫힌 요청�
   assert.equal(sends().length, 1)
   assert.match(sends()[0][sends()[0].indexOf('--payload') + 1], /REQUEST-DONE/)
 })
+
+test('같은 분에 같은 이유로 다시 보류해도 보드의 마지막 요청 상태가 보류로 남는다', () => {
+  const at = new Date().toISOString()
+  record({ created_at: at, delivery_id: 'approval', delivery_state: 'delivered', response_version: 1,
+    board: { to: 'req-repo-1', from: null, pending: ['to'] } })
+  const boardFile = join(repo, '.omc/board.json')
+  mkdirSync(dirname(boardFile), { recursive: true })
+  writeFileSync(boardFile, '{"items":[]}')
+  assert.equal(answerRequest(repo, 1, 'hold', '검토 중', 'rB', at).ok, true)
+  assert.equal(answerRequest(repo, 1, 'accept', null, 'rB', at).ok, true)
+  assert.equal(answerRequest(repo, 1, 'hold', '검토 중', 'rB', at).ok, true)
+  assert.match(JSON.parse(readFileSync(boardFile, 'utf8')).items[0].details.at(-1).text, /요청 보류: 검토 중$/)
+})
