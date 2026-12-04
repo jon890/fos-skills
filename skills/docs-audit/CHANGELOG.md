@@ -2,6 +2,13 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.8.2 (2026-12-04)
+
+- 감사 축 파일 이름을 `references/audit-axes.md` 로 바꿨다. 축 정의는 그 파일이 가진다.
+- 고아 문서, 검사 범위, 정적 검사 종료 코드는 각 검사기 머리 주석을 가리킨다.
+- `$SCOPE` 기본 경로와 `docs-consolidate` 와의 경계를 적었다.
+- 검사 명령 블록이 plan 번들 경로를 넣는다.
+
 ## 0.8.1 (2026-12-03)
 
 - 감사 축에 ADR 하나에 관심사 하나, 대체 뒤 남은 참조, 겹친 부분 대체 기준을 더한다. 기준은 technical-design 의 ADR 규칙을 가리킨다.

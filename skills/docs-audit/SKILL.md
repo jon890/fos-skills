@@ -7,7 +7,7 @@ description: |
   하네스 지침(CLAUDE.md, AGENTS.md, rules, 스킬)의 감사는 `harness-cleanup` 스킬이 설치돼 있으면 그쪽이 맡는다.
   기능 검증 뒤 문서 대조와 공통화는 `docs-consolidate` 가 맡는다.
 metadata:
-  version: "0.8.1"
+  version: "0.8.2"
 ---
 # docs-audit
 
