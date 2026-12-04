@@ -175,6 +175,25 @@ describe('예약', () => {
     assert.equal(ok(reserve([...args, '--dir', 'batch/legacy/db/migration/'])), 'RESERVED batch V1 batch/legacy/db/migration/V1__Backfill.java\n')
   })
 
+  test('--kind java 의 설명만 바꾼 --again --rename 은 번호를 유지하고 클래스 이름을 고친다', () => {
+    git(['checkout', '-q', '-B', 'feat-a'])
+    write(join(repo, '.orch', 'config.json'), JSON.stringify({ migrations: {
+      dirs: { api: 'db/api' }, watch: { api: ['src/main/java/db/migration'] },
+    } }))
+    const args = ['--module', 'api', '--name', 'OldTitle', '--kind', 'java', '--branch', 'feat-a']
+    const oldPath = 'src/main/java/db/migration/V4__OldTitle.java'
+    const newPath = 'src/main/java/db/migration/V4__NewTitle.java'
+    assert.equal(ok(reserve(args, { cwd: repo })), `RESERVED api V4 ${oldPath}\n`)
+    write(join(repo, oldPath), 'public class V4__OldTitle {}\n// V4__OldTitleExtra\n')
+    assert.equal(
+      ok(reserve(['--module', 'api', '--name', 'NewTitle', '--kind', 'java', '--branch', 'feat-a', '--again', '--rename'], { cwd: repo })),
+      `RESERVED api V4 ${newPath}\nRENAMED ${oldPath} ${newPath}\n`,
+    )
+    assert.equal(existsSync(join(repo, oldPath)), false)
+    assert.equal(readFileSync(join(repo, newPath), 'utf8'), 'public class V4__NewTitle {}\n// V4__OldTitleExtra\n')
+    assert.deepEqual(reservations().map((r) => [r.label, r.name, r.path]), [['V4', 'NewTitle', newPath]])
+  })
+
   test('base 최고와 다른 브랜치의 열린 PR 을 넘는 번호를 작업 디렉터리의 브랜치로 예약한다', () => {
     git(['checkout', '-q', '-B', 'feat-a'])
     const out = ok(reserve(['--module', 'api', '--name', 'Add index'], { cwd: repo }))
@@ -640,6 +659,31 @@ describe('ADR 예약', () => {
     assert.equal(none.status, 2, none.stdout + none.stderr)
     assert.match(none.stderr, /adr\.dirs 가 비었다/)
     assert.equal(existsSync(stateFile('adr-reservations.json')), false)
+  })
+
+  test('--again --rename 으로 ADR 설명만 바꾸면 번호를 유지하고 파일 이름만 바꾼다', () => {
+    git(['checkout', '-q', '-B', 'feat-a'])
+    const args = ['--kind', 'adr', '--module', 'root', '--name', 'old title', '--branch', 'feat-a']
+    const oldPath = 'docs/adr/019-old-title.md'
+    const newPath = 'docs/adr/019-new-title.md'
+    assert.equal(ok(reserve(args, { cwd: repo })), `RESERVED root ADR-019 ${oldPath}\n`)
+    write(join(repo, oldPath), '# ADR-019 old\n')
+    assert.equal(
+      ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'new title', '--branch', 'feat-a', '--again', '--rename'], { cwd: repo })),
+      `RESERVED root ADR-019 ${newPath}\nRENAMED ${oldPath} ${newPath}\n`,
+    )
+    assert.equal(existsSync(join(repo, oldPath)), false)
+    assert.equal(readFileSync(join(repo, newPath), 'utf8'), '# ADR-019 old\n')
+    assert.deepEqual(adrReservations().map((r) => [r.label, r.name, r.path]), [['ADR-019', 'new-title', newPath]])
+  })
+
+  test('ADR 예약이 여럿이면 설명만 바꾼 --again 이 번호를 유지하지 않는다', () => {
+    git(['checkout', '-q', '-B', 'feat-a'])
+    ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'old title', '--branch', 'feat-a'], { cwd: repo }))
+    ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'other', '--branch', 'feat-a'], { cwd: repo }))
+    const done = ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'new title', '--branch', 'feat-a', '--again', '--rename'], { cwd: repo }))
+    assert.match(done, /^RESERVED root ADR-021 docs\/adr\/021-new-title\.md\nRENAME-NONE /)
+    assert.equal(adrReservations().length, 3)
   })
 
   test('--again --rename 은 이 브랜치가 만든 옛 예약 파일만 새 번호 이름으로 바꾼다', () => {

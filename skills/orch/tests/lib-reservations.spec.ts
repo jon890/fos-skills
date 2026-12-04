@@ -209,6 +209,34 @@ describe('choose', () => {
     assert.deepEqual(got.list, [res('feat-c', 'V14'), other, got.reservation])
   })
 
+  test('again 으로 설명만 바꾸면 예약이 하나이고 번호가 유효할 때 번호를 유지한다', () => {
+    const mine = res('feat-a', 'V15', 'add_index')
+    const got = choose(input({ again: true, name: 'add user', open: [], reservations: [mine] }))
+    assert.equal(got.reused, false)
+    assert.equal(got.renewed, false)
+    assert.equal(got.reservation.label, 'V15')
+    assert.equal(got.reservation.name, 'add_user')
+    assert.equal(got.reservation.path, 'db/api/V15__add_user.sql')
+    assert.equal(got.reservation.at, mine.at)
+    assert.deepEqual(got.list, [got.reservation])
+  })
+
+  test('again 없이 설명만 바꾸면 새 번호를 받고 옛 예약이 남는다', () => {
+    const mine = res('feat-a', 'V15', 'add_index')
+    const got = choose(input({ name: 'add user', open: [], reservations: [mine] }))
+    assert.equal(got.reservation.label, 'V16')
+    assert.equal(got.reservation.name, 'add_user')
+    assert.equal(got.list[0], mine)
+  })
+
+  test('again 으로 설명만 바꿔도 번호가 base 이하이면 새 번호를 받는다', () => {
+    const mine = res('feat-a', 'V12', 'add_index')
+    const got = choose(input({ again: true, name: 'add user', open: [], reservations: [mine] }))
+    assert.equal(got.reservation.label, 'V13')
+    assert.equal(got.reservation.name, 'add_user')
+    assert.deepEqual(got.list.map((r) => r.name), ['add_user'])
+  })
+
   test('다시 줄 예약이 base 최고 이하가 됐으면 새로 정하고 renewed 다', () => {
     const mine = res('feat-a', 'V13', 'add_index')
     const got = choose(input({ baseMax: mig('api', 'V13'), open: [], reservations: [mine] }))
@@ -332,6 +360,58 @@ describe('choose 의 ADR', () => {
     const got = choose(adrInput({ open: [], reservations: [mine] }))
     assert.equal(got.renewed, true)
     assert.equal(got.reservation.label, 'ADR-018')
+  })
+
+  test('again 으로 설명만 바꾸면 예약이 하나이고 번호가 유효할 때 ADR 번호를 유지한다', () => {
+    const mine = adrRes('feat-a', 'ADR-020', 'old-title')
+    const got = choose(adrInput({ again: true, name: 'New title', baseMax: adr('ADR-017'), open: [], reservations: [mine] }))
+    assert.equal(got.reused, false)
+    assert.equal(got.renewed, false)
+    assert.equal(got.reservation.label, 'ADR-020')
+    assert.equal(got.reservation.name, 'new-title')
+    assert.equal(got.reservation.path, 'docs/adr/020-new-title.md')
+    assert.equal(got.reservation.at, mine.at)
+    assert.deepEqual(got.list, [got.reservation])
+  })
+
+  test('접두사가 있는 ADR 도 설명만 바꾸면 번호와 접두사를 유지한다', () => {
+    const baseMax = adrOf('docs/adr/ADR-B29-x.md', { root: 'docs/adr' })
+    const mine: Reservation = {
+      module: 'root', version: [31], label: 'ADR-B31', branch: 'feat-a', name: 'old', path: 'docs/adr/ADR-B31-old.md', at: AT,
+    }
+    const got = choose(adrInput({ again: true, name: 'new title', baseMax, open: [], reservations: [mine] }))
+    assert.equal(got.reservation.label, 'ADR-B31')
+    assert.equal(got.reservation.path, 'docs/adr/ADR-B31-new-title.md')
+  })
+
+  test('again 없이 ADR 설명만 바꾸면 새 번호를 받고 옛 예약이 남는다', () => {
+    const mine = adrRes('feat-a', 'ADR-020', 'old-title')
+    const got = choose(adrInput({ name: 'New title', baseMax: adr('ADR-017'), open: [], reservations: [mine] }))
+    assert.equal(got.reservation.label, 'ADR-021')
+    assert.equal(got.list[0], mine)
+  })
+
+  test('again 으로 설명을 바꿔도 같은 브랜치 예약이 여럿이면 새 번호를 받는다', () => {
+    const first = adrRes('feat-a', 'ADR-020', 'old-title')
+    const second = adrRes('feat-a', 'ADR-021', 'other')
+    const got = choose(adrInput({ again: true, name: 'New title', baseMax: adr('ADR-017'), open: [], reservations: [first, second] }))
+    assert.equal(got.reservation.label, 'ADR-022')
+    assert.deepEqual(got.list.map((r) => r.name), ['old-title', 'other', 'new-title'])
+  })
+
+  test('again 으로 설명만 바꿔도 다른 브랜치가 같은 번호를 쓰면 새 번호를 받는다', () => {
+    const mine = adrRes('feat-a', 'ADR-018', 'old-title')
+    const got = choose(adrInput({ again: true, name: 'New title', reservations: [mine] }))
+    assert.equal(got.reservation.label, 'ADR-019')
+    assert.equal(got.list.some((r) => r.name === 'old-title'), false)
+  })
+
+  test('again 으로 설명만 바꿔도 번호가 base 이하이면 새 ADR 번호를 받는다', () => {
+    const mine = adrRes('feat-a', 'ADR-017', 'old-title')
+    const got = choose(adrInput({ again: true, name: 'New title', open: [], reservations: [mine] }))
+    assert.equal(got.reservation.label, 'ADR-018')
+    assert.equal(got.reservation.name, 'new-title')
+    assert.deepEqual(got.list.map((r) => r.name), ['new-title'])
   })
 })
 

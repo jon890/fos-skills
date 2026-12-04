@@ -463,20 +463,34 @@ flowchart TD
 worker 는 마이그레이션 파일을 만들기 전에 `reserve-migration.ts` 로 번호를 받는다. 번호 붙은 ADR 파일도 `--kind adr` 로 같은 흐름을 탄다. 옵션과 출력, 종료 코드는 그 파일의 머리 주석이 소유한다.
 
 ```mermaid
+---
+config:
+  look: handDrawn
+---
 flowchart TD
     W[worker: reserve-migration --module --name] --> Q[잠금 밖: 정리 판정, base 최고, 열린 PR 조회]
     Q -->|base 나 열린 PR 을 읽지 못함| E[LOOKUP-FAIL, 종료 코드 1, 예약하지 않음]
     Q --> L[예약 잠금 잡기]
     L -->|못 잡음| F[LOCK-TIMEOUT, 종료 코드 4]
     L --> P[예약을 다시 읽고 정리 판정 적용]
-    P --> S{같은 브랜치, 모듈, 설명의 예약}
-    S -->|있고 --again 없고 번호가 아직 유효| R[그 예약을 돌려줌 reused]
-    S -->|없거나 --again| N[base 최고, 열린 PR, 남은 예약의 최대 첫 자리 + 1]
+    P --> S{같은 브랜치와 모듈의 예약}
+    S -->|설명이 같고 --again 이 없고 번호가 유효| R[그 예약을 돌려줌 reused]
+    S -->|설명만 다름, 예약 하나, 번호 유효| K[번호를 유지하고 설명과 경로만 바꿈]
+    S -->|없거나 설명이 같아 --again 이거나 예약이 여럿| N[base 최고, 열린 PR, 남은 예약의 최대 첫 자리 + 1]
     S -->|있지만 base 이하가 됐거나 겹침| N2[새 번호 renewed]
-    N --> WR[예약 파일에 쓰고 잠금 풂]
+    K --> WR[예약 파일에 쓰고 잠금 풂]
+    N --> WR
     N2 --> WR
     R --> O[RESERVED 모듈 V번호 경로]
     WR --> O
+    class W,Q,L,P,S step
+    class R,K,O keep
+    class N,N2,WR next
+    class E,F fail
+    classDef step fill:#E8F1FB,stroke:#3B7DD8,stroke-width:1.5px,color:#0B2545
+    classDef keep fill:#E9F7EF,stroke:#2E9E5B,stroke-width:1.5px,color:#0E3B22
+    classDef next fill:#FFF4E0,stroke:#E09A1A,stroke-width:1.5px,color:#4A3000
+    classDef fail fill:#FDECEC,stroke:#D64545,stroke-width:1.5px,color:#4A0F0F
 ```
 
 | 상황 | 동작 |
@@ -492,3 +506,4 @@ flowchart TD
 | 코디네이터가 띄울 때 번호를 잡는다 | 지시서의 `번호 예약:` 줄마다 `launch-worker` 가 지시서의 브랜치로 예약하고 지시서의 "잡아 준 번호" 블록에 적는다. 아직 브랜치가 없어도 위 24시간 유예로 남는다. worker 가 같은 모듈과 이름으로 다시 부르면 같은 번호를 받는다 |
 | ADR 번호를 예약한다 | `adr.dirs` 의 폴더마다 base 최고, 열린 PR 이 더한 ADR, 남은 ADR 예약을 넘는 번호를 받는다. 예약은 `state/adr-reservations.json` 에 따로 두어 자동 머지의 마이그레이션 판정에 들지 않는다. 마이그레이션 예약 호출은 ADR 예약을 정리하지 않고, `--prune` 은 둘 다 정리한다 |
 | 낮은 번호 PR 이 오래 막혀 높은 번호 PR 이 기다린다 | `MIGRATION-BLOCKED` 를 받은 코디네이터가 막는 쪽 worker 에게 `--again` 으로 다시 받게 한다. 루프는 파일 이름을 바꾸지 않는다 |
+| 같은 브랜치와 모듈의 예약이 하나이고 설명만 바꿔 `--again` 한다 | 번호가 아직 유효하면 번호를 유지하고 설명과 경로만 바꾼다. 파일을 바꾸려면 `--rename` 을 함께 준다. 예약이 여럿이거나 번호가 무효면 새 번호를 받는다 |

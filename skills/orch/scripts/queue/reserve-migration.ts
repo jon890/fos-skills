@@ -19,13 +19,17 @@
 //               목록에 없는 폴더, 여럿인데 생략, --kind sql 과 함께 주면 사용법 오류다
 //     --branch  예약할 브랜치. 기본은 작업 디렉터리의 `git branch --show-current` 다. worker 는 자기 worktree 에서 부른다. 비면 사용법 오류다
 //     --base    기준 브랜치. 기본은 origin/HEAD(lib/git.ts 의 defaultBase), 그것도 없으면 main 이다. 앞의 `origin/` 은 뗀다(--base origin/develop 도 develop)
-//     --again   같은 브랜치, 모듈, 설명의 예약을 버리고 새 번호를 받는다
-//     --rename  --again 과 함께만 준다. 새 번호를 받은 뒤 --again 이 버린 이 브랜치의 옛 예약 경로의 파일을 새 이름으로 바꾼다.
+//     --again   같은 브랜치, 모듈, 설명의 예약을 버리고 새 번호를 받는다.
+//               설명이 다르고 그 브랜치와 모듈의 예약이 하나이며 번호가 아직 유효하면 번호를 유지하고 설명과 경로만 바꾼다.
+//               예약이 여럿이면 어느 것인지 정하지 않아 새 번호를 받고 옛 예약은 남긴다. 그 하나의 번호가 무효면 새 번호를 받는다
+//     --rename  --again 과 함께만 준다. --again 이 다시 정한 이 브랜치의 옛 예약 파일을 새 경로로 바꾼다.
+//               설명만 바뀌어 번호가 그대로면 파일 이름의 설명만 바뀐다. 번호를 새로 받았으면 그 번호의 이름으로 바꾼다.
 //               부른 디렉터리가 --repo 와 같은 저장소에서 예약 브랜치를 체크아웃한 워크트리일 때만, 그리고 그 파일이 기준 브랜치에 없을 때만 바꾼다.
 //               git 이 추적하는 파일이면 git mv 로 바꿔 인덱스에 둔다. 파일 안 이름을 고쳤으면 그 수정까지 인덱스에 둔다.
 //               추적하지 않는 새 파일이면 이름만 바꾸고 스테이징하지 않는다.
 //               파일 안의 옛 이름도 새 이름으로 고친다
-//               (Java 는 클래스 이름 `V<버전>__<이름>`, ADR 은 `ADR-<번호>`. SQL 은 파일 안에 버전이 없어 이름만 바꾼다)
+//               (Java 는 클래스 이름 `V<버전>__<이름>`. 번호가 그대로여도 설명이 바뀌면 클래스 이름을 고친다.
+//               ADR 은 `ADR-<번호>` 라 번호가 그대로면 본문을 바꾸지 않는다. SQL 은 파일 안에 버전이 없어 이름만 바꾼다)
 //     --prune   번호를 받지 않고 정리만 한다. 형식이 틀린 예약도 파일에서 뺀다. --repo 밖의 옵션과 함께 주면 사용법 오류다
 //     옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts)
 //
@@ -35,7 +39,8 @@
 //
 // 번호: SQL 과 Java 는 같은 모듈의 번호 공간을 함께 쓴다(dirs 와 watch 를 모두 센다). ADR 은 adr.dirs 의 폴더마다 번호 공간이 따로다.
 //     base 최고, 열린 PR 이 더한 그 모듈 마이그레이션(ADR 이면 그 폴더의 ADR), 남은 예약 가운데 가장 큰 것의 첫 자리에 1 을 더한다.
-//     같은 브랜치, 모듈, 설명의 예약이 있으면 그 예약을 다시 준다. 그 번호가 base 최고 이하가 됐거나(다른 PC 에서 같은 번호가 머지됨)
+//     같은 브랜치, 모듈, 설명의 예약이 있으면 그 예약을 다시 준다. 설명이 다르고 그 브랜치와 모듈의 예약이 하나이며
+//     번호가 아직 유효하면 번호를 유지하고 설명과 경로만 바꾼다. 그 번호가 base 최고 이하가 됐거나(다른 PC 에서 같은 번호가 머지됨)
 //     다른 브랜치의 열린 PR 이나 다른 예약과 같으면 새로 정한다. 판정은 lib/reservations.ts 의 choose 가 소유한다.
 //     열린 PR 은 base 를 가리지 않고 모두 센다. 다른 base 로 가는 PR 의 번호도 나중에 같은 base 에 모일 수 있어 피하는 쪽을 고른다.
 //
@@ -111,7 +116,7 @@ import { acquireLock, ownsLock, releaseLock } from '../lib/events.ts'
 import { ghJson } from '../lib/gh.ts'
 import { defaultBase, git, mainCheckout, repoArgProblem } from '../lib/git.ts'
 import { makeParent } from '../lib/paths.ts'
-import { adrDirs, adrOf, addedPaths, choose, lockFile, migrationName, prune, readReservations, writeReservations } from '../lib/reservations.ts'
+import { adrDirs, adrOf, addedPaths, choose, lockFile, migrationName, ownReservation, prune, readReservations, writeReservations } from '../lib/reservations.ts'
 import type { Reservation, ReservationStore, ReserveKind } from '../lib/reservations.ts'
 
 const USAGE = [
@@ -120,7 +125,7 @@ const USAGE = [
   '지시서의 orch-reserved 경로가 있으면 그 경로를 쓰고, 없으면 자기 워크트리에서 예약한다.',
   '--module 은 설정의 migrations.dirs(sql, 기본), migrations.watch(java), adr.dirs(adr) 에서 고른다.',
   '--name 은 영문 설명이다. Java 는 폴더의 파일명 형식(snake_case 또는 PascalCase)을 따른다. 후보 폴더가 여럿이면 --dir 로 고른다.',
-  '0 RESERVED 면 그 경로를 쓴다. reused 는 같은 번호다. renewed 면 기존 파일과 번호를 인용한 곳을 함께 고친다.',
+  '0 RESERVED 면 그 경로를 쓴다. reused 는 같은 번호다. renewed 면 기존 파일과 번호를 인용한 곳을 함께 고친다. 설명만 바꾼 --again 은 예약이 하나이고 번호가 유효하면 번호를 유지한다.',
   '1 조회 실패 또는 4 잠금 오류면 한 번 다시 부른다. 다시 실패하거나 2 사용법 오류면 출력과 함께 ask 한다.',
   'RESERVED 줄이 없으면 파일을 만들지 않는다. 기준 브랜치를 합친 뒤 확인과 --again 사용은 references/spec-writing.md 를 본다.',
 ].join('\n')
@@ -260,8 +265,9 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-// --rename. 새 번호의 파일 이름이 되도록 이 브랜치가 만든 옛 번호 파일을 바꾼다. 예약 파일은 건드리지 않는다.
-// 바꿀 파일은 --again 이 버린 옛 예약의 경로 하나뿐이다. 설명이 같은 다른 파일을 찾아 바꾸지 않는다.
+// --rename. 이번 예약의 파일 이름이 되도록 이 브랜치가 만든 옛 예약 파일을 바꾼다. 예약 파일은 건드리지 않는다.
+// 바꿀 파일은 --again 이 다시 정한 옛 예약의 경로 하나다. 설명이 달라도 그 브랜치와 모듈의 예약이 하나면 그 경로다.
+// 예약이 여럿이면 파일을 고르지 않는다.
 // 부른 디렉터리가 --repo 와 같은 저장소의 예약 브랜치 워크트리가 아니거나, 그 파일이 기준 브랜치에 이미 있으면 바꾸지 않는다(이미 나간 마이그레이션이다)
 function renameForReservation(repo: string, target: Target, reservation: Reservation, previous: Reservation | null): string[] {
   if (!previous) return ['RENAME-NONE 이 브랜치의 옛 예약이 없어 바꿀 파일을 정하지 못했다']
@@ -294,7 +300,9 @@ function renameForReservation(repo: string, target: Target, reservation: Reserva
   const base = (path: string) => path.slice(path.lastIndexOf('/') + 1)
   if (target.kind !== 'sql') {
     const adr = target.kind === 'adr'
-    const oldPart = adr ? previous.label : `${base(oldPath).split('__')[0]}__${reservation.name}`
+    // 예약 name 은 이미 새 설명이다. Java 의 옛 클래스 조각은 옛 예약 이름에서 구한다.
+    // 번호만 바뀌면 두 설명이 같고, 설명만 바뀌면 번호가 같아도 클래스 이름이 달라진다.
+    const oldPart = adr ? previous.label : `${base(oldPath).split('__')[0]}__${previous.name}`
     const newPart = adr ? reservation.label : `${reservation.label}__${reservation.name}`
     if (oldPart !== newPart) {
       const pattern = new RegExp(`\\b${escapeRegExp(oldPart)}\\b`, 'g')
@@ -491,9 +499,9 @@ async function main(argv: string[]): Promise<number> {
       removedAll.push(...removed)
       let picked: ReturnType<typeof choose> | null = null
       if (target && lookup?.ok) {
-        // --rename 이 바꿀 파일. --again 이 버리는 이 브랜치의 옛 예약 경로다
+        // --rename 이 바꿀 파일. 설명이 달라도 예약이 하나면 그 경로다(lib/reservations.ts 의 ownReservation)
         const own = migrationName(target.name, target.kind)
-        previous = current.list.find((r) => r.branch === target.branch && r.module === target.module && r.name === own) ?? null
+        previous = ownReservation(current.list, target.branch, target.module, own, target.again)
         picked = choose({
           module: target.module,
           name: target.name,
