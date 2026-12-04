@@ -16,10 +16,12 @@
 //   이미 끝난 일이라 DONE-SUSPECT 를 보내지 않는다. PR 조회가 실패하면 판단하지 않고 그대로 알린다.
 //   띄운 시각 뒤에 머지된 PR 만 센다. 되돌린 dispatch 는 영구 이력의 retry_of 로 처음 띄운 dispatch 의 시각을 쓴다(launchedAt).
 //   되돌리는 사이에 머지되면 준비됨 status 는 앞 Task 에 있고 머지 시각은 새 dispatch 보다 앞서 거짓 DONE-SUSPECT 가 났다.
+//   머지 알림으로 열린 후속 Task 는 Orca 의 followUpOf 로 이전 준비 보고를 찾고, PR 의 브랜치·head·머지 커밋을 대조한다.
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { classify, context, isReport, noPrInstruction, payload, REPORT_TYPES } from '../lib/completion.ts'
+import { classify, context, isReport, noPrInstruction, payload, priorReadyOf, REPORT_TYPES } from '../lib/completion.ts'
 import { senderOf } from '../core/message-fields.ts'
+import { mergeNotice } from '../core/merge-notice.ts'
 import { orcaJson } from '../lib/orca.ts'
 import { ghJson } from '../lib/gh.ts'
 import { linkBoardPr, prTaskRef } from '../lib/board.ts'
@@ -38,6 +40,7 @@ import { assignsMergeToHuman, branchesOf } from '../lib/spec.ts'
 
 type Json = Record<string, any>
 type Seen = { ids: string[]; last: string; suspects: string[]; events: string[]; returned?: string[]; returnNotes?: Record<string, string> }
+const PR_FIELDS = 'number,title,headRefName,headRefOid,author,isDraft,url,state'
 function messages(args: string[]): Json[] {
   const got = orcaJson<Json>(['orchestration', ...args])
   if (!got.ok) throw new Error(got.error)
@@ -64,10 +67,7 @@ function orcaRepoOf(shown: ReturnType<typeof orcaJson<Json>>): string | null {
 
 // Orca 의 worker 워크트리가 다른 저장소의 것이고 그 저장소에 이 Run 을 보는 살아 있는 루프가 있는지.
 // 워크트리가 지워졌으면 Orca 저장소 id 로 찾는다. 그래도 저장소를 알 수 없으면 모른다(false). 그 저장소에 루프가 없으면 어디서도 알리지 않게 되므로 false 다
-function foreignDispatch(repo: string, run: string, dispatch: string): boolean {
-  if (!dispatch) return false
-  // worker-show 는 한 번만 부르고 두 판단에 함께 쓴다
-  const shown = orcaJson<Json>(['orchestration', 'worker-show', '--dispatch', dispatch])
+function foreignDispatch(repo: string, run: string, dispatch: string, shown: ReturnType<typeof orcaJson<Json>>): boolean {
   const found = dispatchRepo(repo, dispatch, shown)
   const owner = found !== null && existsSync(found) ? found : orcaRepoOf(shown)
   if (owner === null) return false
@@ -133,10 +133,10 @@ export async function watchCompletions(repo: string, run: string, base: string, 
   }
   const fresh = done.filter(m => !seen.ids.includes(String(m.id)))
   if (!fresh.length) return
-  const statuses = messages(['check', '--run', run, '--all', '--types', [...REPORT_TYPES].join(',')])
+  let statuses = messages(['check', '--run', run, '--all', '--types', [...REPORT_TYPES].join(',')])
   const history = launchHistory(repo)
   const historyByDispatch = new Map(history.map(row => [row.dispatch, row]))
-  const launchOf = (dispatch: string) => readLaunch(repo, dispatch) ?? history.find(row => row.dispatch === dispatch)
+  const launchOf = (dispatch: string) => readLaunch(repo, dispatch) ?? historyByDispatch.get(dispatch)
   const isReview = (dispatch: string) => reviewPrOfDispatch(repo, dispatch, historyByDispatch) !== null
   const launchedInOtherRepo = (worktree: string) => {
     if (!existsSync(repo) || !existsSync(worktree)) return false
@@ -158,27 +158,58 @@ export async function watchCompletions(repo: string, run: string, base: string, 
   if (classified.some(m => m.type === 'suspicious_worker_done')) {
     const inbox = messages(['inbox', '--terminal', `run:${run}`, '--limit', '3000'])
     const mine = inbox.filter(m => isReport(m) && (m.run_id ?? m.runId) === run)
-    classified = classify(fresh, [...statuses, ...mine], options)
+    statuses = [...statuses, ...mine]
+    classified = classify(fresh, statuses, options)
   }
+  let tasks: Json[] | undefined
+  function mergedFollowUp(message: Json, dispatch: string, task: unknown, prior: Json | null) {
+    if (typeof prior?.followUpOf !== 'string' || prior.runId !== run || prior.taskId !== task || prior.id !== dispatch) return null
+    const original = launchOf(prior.followUpOf)
+    if (original?.run !== run || !original.task || original.task === task || !original.branch) return null
+    const ready = priorReadyOf(statuses, message, original.task, prior.followUpOf)
+    if (!ready) return null
+    if (!tasks) {
+      const listed = orcaJson<Json>(['orchestration', 'task-list', '--run', run])
+      tasks = listed.ok && Array.isArray(listed.data.tasks) ? listed.data.tasks : []
+    }
+    const spec = tasks.find(row => row.id === task)?.spec
+    const firstLine = typeof spec === 'string' ? spec.split('\n', 1)[0] : ''
+    if (!firstLine.startsWith(`PR #${ready.pr} 이 MERGED 됐다`)) return null
+    const got = ghJson<Json>(['pr', 'view', String(ready.pr), '--json', `${PR_FIELDS},mergeCommit`], { cwd: repo })
+    if (!got.ok) return null
+    const { data } = got
+    const commit = data.mergeCommit?.oid
+    if (data.state !== 'MERGED' || data.headRefName !== original.branch || data.headRefOid !== ready.head
+      || typeof commit !== 'string' || !commit || firstLine !== mergeNotice(ready.pr, commit)) return null
+    return { data, verified: { status: 'ready', ...ready } }
+  }
+
   for (const message of classified) {
     const [task, dispatchValue] = context(message)
     const dispatch = String(dispatchValue ?? '')
     const id = String(message.id)
     const launch = launchOf(dispatch)
-    const verified = message.completionVerification as Json | undefined
-    if (!launch && verified?.status === 'suspicious' && foreignDispatch(repo, run, dispatch)) {
+    let verified = message.completionVerification as Json | undefined
+    const shown = !launch && dispatch && verified?.status === 'suspicious'
+      ? orcaJson<Json>(['orchestration', 'worker-show', '--dispatch', dispatch]) : null
+    if (shown && foreignDispatch(repo, run, dispatch, shown)) {
       seen.ids.push(id); if (time(message) > seen.last) seen.last = time(message); save(); continue
     }
     if (launch?.completion !== 'none' && (verified?.status === 'ready' || verified?.status === 'suspicious')) {
       let pr: Json | null = null
       let prState: string | null = null
-      if (verified.status === 'ready' && typeof verified.pr === 'number') {
-        const got = ghJson<Json>(['pr', 'view', String(verified.pr), '--json', 'number,title,headRefName,headRefOid,author,isDraft,url,state'], { cwd: repo })
+      const followUp = shown?.ok ? mergedFollowUp(message, dispatch, task, shown.data.dispatch ?? null) : null
+      let v = followUp?.data
+      if (followUp) verified = followUp.verified
+      if (!v && verified.status === 'ready' && typeof verified.pr === 'number') {
+        const got = ghJson<Json>(['pr', 'view', String(verified.pr), '--json', PR_FIELDS], { cwd: repo })
         // 이 저장소가 띄우지 않은 dispatch(기록 없음)의 PR 번호는 다른 저장소의 것일 수 있다. 여러 저장소의 루프가 한 Run 에 있으면
         // 남의 PR 번호로 조회가 실패하므로, 그 dispatch 는 건너뛰고 띄운 저장소의 루프가 맡는다
         if (!got.ok && !launch) { seen.ids.push(id); if (time(message) > seen.last) seen.last = time(message); save(); continue }
         if (!got.ok) throw new Error(got.error)
-        const v = got.data
+        v = got.data
+      }
+      if (v) {
         pr = { number: v.number, title: v.title, branch: v.headRefName, head: v.headRefOid, author: v.author?.login ?? null, draft: v.isDraft, url: v.url }
         prState = typeof v.state === 'string' ? v.state : null
         if (existsSync(boardPath(repo)) && typeof pr.branch === 'string') linkBoardPr(boardPath(repo), String(pr.number), pr.branch, prTaskRef(repo, String(pr.title ?? '')))

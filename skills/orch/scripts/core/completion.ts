@@ -211,6 +211,17 @@ function earlier(candidate: Json, item: Json, batch: Json[], equal: (a: unknown,
   return batch.some((message) => equal(message, candidate))
 }
 
+// 이전 Task 의 준비 보고는 Orca 가 지정한 발신 dispatch 와 Task 의 보고만 읽는다.
+export function priorReadyOf(history: Json[], item: Json, task: string, dispatch: string) {
+  const latest = history.filter(candidate => {
+    const [candidateTask, candidateDispatch] = context(candidate)
+    return candidateTask === task && candidateDispatch === dispatch && isReport(candidate) && sender(candidate)
+      && readyOf(candidate) && earlier(candidate, item, [], jsonEqual)
+  }).sort((a, b) => isoTime(b.created_at || b.createdAt)! - isoTime(a.created_at || a.createdAt)!
+    || (Number(b.sequence) || 0) - (Number(a.sequence) || 0))[0]
+  return latest ? { ...readyOf(latest)!, statusMessageId: latest.id ?? null } : null
+}
+
 export function classify(messages: Json[], history: Json[] = [], options: ClassifyOptions = {}, equal = jsonEqual): Json[] {
   const output: Json[] = []
   const previous = [...history]
