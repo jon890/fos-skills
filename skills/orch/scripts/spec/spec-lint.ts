@@ -98,7 +98,7 @@
 //                 머리에 `보드 항목 id:` 도 `보드 항목 없음: <이유>` 도 `보드 항목: 새로` 도 없는데 붙일 항목이 없거나 둘 이상이면 오류다.
 //                 찾지 못했다는 오류에는 제목이나 브랜치의 낱말이 겹치는 열린 항목을 최대 세 개(id 와 제목) 붙인다(core/board-find.ts 의 similarItems).
 //                 「보드」 오류는 launch-worker 의 --lint-ack 으로 넘기지 못한다. 넘기면 워크트리 이름으로 따로 항목이 생기기 때문이다.
-//                 `보드 항목 id:` 의 항목이 다른 기능 폴더를 따라가거나, `보드 항목 없음:` 의 이유가 비었거나 id 와 함께 쓰면 오류다.
+//                 `보드 항목 id:` 의 항목이 다른 기능 폴더를 따라가면 오류다. `보드 항목 없음:` 은 이유를 적고 기존 항목 id 를 넣지 않는다.
 //                 붙일 항목이 정해지고 지시서에 `기능 단계:` 가 있으면 첫 단계를 보드의 다음 단계와 맞춘다(startStageProblem). 어긋나면 오류다.
 //                 브랜치는 `브랜치:` 줄에서 읽는다. `리뷰 PR:`, `중간 과정:` 지시서와 --active 지시서는 보지 않는다.
 //                 확인되지 않은 일로 worker 가 보드 항목 없이 떠서 코디네이터가 항목을 손대야 했다(R39)
@@ -633,9 +633,9 @@ function boardErrors(spec: Spec, repoRoot: string, source: LoopSource, worktree:
   const none = boardNoneOf(text)
   if (none) {
     if (given) return [`${at(none.line)}\`보드 항목 없음:\` 과 \`보드 항목 id:\` 를 함께 쓰지 않는다. 하나만 남긴다`]
-    return none.reason ? [] : [`${at(none.line)}\`보드 항목 없음:\` 뒤에 이유가 없다. 보드 항목 없이 띄우는 이유를 한 줄로 적는다`]
+    if (!none.reason) return [`${at(none.line)}\`보드 항목 없음:\` 뒤에 이유가 없다. 보드 항목 없이 띄우는 이유를 한 줄로 적는다`]
   }
-  if (boardNewOf(text)) return []
+  if (!none && boardNewOf(text)) return []
   let file: string
   let items: ReturnType<typeof readBoard>
   try {
@@ -644,6 +644,12 @@ function boardErrors(spec: Spec, repoRoot: string, source: LoopSource, worktree:
     items = readBoard(file)
   } catch {
     return []
+  }
+  if (none) {
+    const ids = new Set(items.map((item) => item?.id))
+    const words = none.reason.match(/[\p{L}\p{M}\p{N}_/-]+(?:\.[\p{L}\p{M}\p{N}_/-]+)*/gu) ?? []
+    const id = words.find((word) => ids.has(word))
+    return id ? [`${at(none.line)}\`보드 항목 없음:\` 이유에 기존 항목 ${id} 가 있다. 지시서 머리에 \`보드 항목 id: ${id}\` 를 적는다`] : []
   }
   const query = boardQuery(repoRoot, text, worktree ? basename(worktree) : '')
   const found = findBoardItem(items, { ...query, explicit: given?.id })

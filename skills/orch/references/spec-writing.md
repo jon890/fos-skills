@@ -158,6 +158,7 @@ orch spec lint --check-overlay "$SPECS_DIR"/spec-a.md "$SPECS_DIR"/spec-b.md
 `보드` 오류는 `launch-worker --lint-ack` 으로 넘기지 못한다. 넘기면 이어질 항목이 있어도 워크트리 이름으로 따로 항목이 생기기 때문이다.
 
 `보드 항목 없음:` 은 이유가 비거나 `보드 항목 id:` 와 함께 쓰면 오류다.
+이유에 기존 보드 항목 id 가 들어 있으면 `보드 항목 id:` 로 연결할 항목을 명시한다.
 찾거나 적은 항목이 다른 기능 폴더를 따라가면 막는다. `기능 단계:` 의 첫 단계가 보드의 다음 단계(`[ask] 기능 <단계>` 줄)와 다를 때도 막는다.
 찾는 순서와 시작 단계 규칙은 `core/board-find.ts` 머리 주석이 소유한다.
 `worker 역할: 검증`은 인수 검증 worker 를 뜻한다. [검증 지시서 틀](../templates/spec-verify.md)을 쓰고, PR 뒤에는 `리뷰 PR:`, PR 전에는 `보드 항목 id:` 가운데 하나를 남긴다. 구현 worker 와 다른 워크트리를 쓴다.

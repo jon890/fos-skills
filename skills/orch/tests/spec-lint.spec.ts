@@ -959,6 +959,19 @@ describe('붙일 보드 항목', () => {
     ])
   })
 
+  test('`보드 항목 없음:` 이유의 기존 항목 id 는 명시해서 연결하도록 안내한다', () => {
+    board([{ id: 'req-board', status: 'doing' }, { id: 'feat/v1.2', status: 'doing' }])
+    for (const reason of ['보드 항목 `req-board` 의 단계는 코디네이터가 고친다', '관련 항목(req-board).']) {
+      const r = lint([boardSpec('none-linked', `보드 항목 없음: ${reason}`)])
+      assert.equal(r.code, 1, r.stdout)
+      assert.deepEqual(findings(r.stdout), ['none-linked.md:4: 보드: `보드 항목 없음:` 이유에 기존 항목 req-board 가 있다. 지시서 머리에 `보드 항목 id: req-board` 를 적는다'])
+    }
+    const dotted = lint([boardSpec('none-dotted', '보드 항목 없음: 관련 항목(feat/v1.2).')])
+    assert.equal(dotted.code, 1, dotted.stdout)
+    assert.match(findings(dotted.stdout)[0], /`보드 항목 id: feat\/v1\.2`/)
+    assert.deepEqual(lint([boardSpec('none-unlinked', '보드 항목 없음: req-board-old 와 feat/v1.20 관련 조사다')]), { code: 0, stdout: '' })
+  })
+
   test('리뷰와 중간 과정 지시서, 이미 띄운 지시서는 보지 않는다', () => {
     board([])
     const review = boardSpec('review', '리뷰 PR: #3')
