@@ -282,6 +282,19 @@ describe('지시서 검사', () => {
     assert.equal(count(r.stdout, '인계:'), 1, r.stdout)
   })
 
+  test('공백이 있는 orch 루트 절대 경로는 통과하고 다른 공백 경로는 인계 오류다', () => {
+    const control = join(repo, 'control files')
+    const inside = `${control}/handoff/pending/worker/body.md`
+    const outside = `${join(repo, 'other files')}/handoff/pending/worker/body.md`
+    const env = { ORCH_DIR: control }
+    const ok = lint([spec('spec-space-ok', `보고는 \`${inside}\` 에 둔다`)], undefined, env)
+    assert.equal(ok.code, 0, ok.stdout)
+    const bad = lint([spec('spec-space-bad', `보고는 \`${outside}\` 에 둔다`)], undefined, env)
+    assert.equal(bad.code, 1, bad.stdout)
+    assert.ok(bad.stdout.includes('인계: `files/handoff/pending/worker/body.md` 는 orch 루트 밖에 있다'), bad.stdout)
+    assert.equal(count(bad.stdout, '루트 밖에'), 1, bad.stdout)
+  })
+
   test('data 경로는 지시서의 보드 항목 id 폴더여야 한다', () => {
     const a = spec('spec-data', '보드 항목 id: `item-a`\n기준값은 `.orch/data/item-a/base.json` 에 둔다\n도구는 `.orch/data/tools/run.ts` 에 둔다\n자리는 `$(orch paths root)/data/<보드 항목 id>/` 다\n')
     const r = lint([a])
