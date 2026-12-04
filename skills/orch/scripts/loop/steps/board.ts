@@ -1,5 +1,6 @@
 // 보드 동기화(틱 3, 워크트리 정리 전): 보드 파일(lib/board-file.ts 의 boardPath)이 없으면 건너뛴다. 있으면 열린 PR 목록과 --repo 를 board-sync 에 준다.
 // worker_done 과 이미 읽은 Orca 행에서 끝남을 모아 --worker-ends 로, 끊김 줄의 되살림을 --worker-revivals 로 넘긴다.
+// 줄의 PR 이 머지된 뒤 process_exited 로 끝난 dispatch(core/board-workers.ts 의 exitedAfterMerge)는 두 쪽 모두 done 으로 넘긴다.
 // 성공한 worker_done 의 끝낸 단계(`steps=2,3`)와 PR 없는 지시서인지를 --worker-steps 로 넘긴다. board-sync 가 그 dispatch 의 항목 단계를 끝낸다.
 //     결정이 남았을 때의 알림은 decisions.ts 가 맡는다.
 
@@ -16,7 +17,7 @@ import { readBoard } from '../../lib/board.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
 import { oneLine, relay, rowsOf, SWEEP_TIMEOUT_MS } from './shared.ts'
-import { lostDispatches, rowsReviewPr, workingDispatches, workerEnds, workerRevivals } from '../../core/board-workers.ts'
+import { exitedAfterMerge, lostDispatches, rowsReviewPr, workingDispatches, workerEnds, workerRevivals } from '../../core/board-workers.ts'
 
 export async function syncBoard(ctx: StepContext, state: StepState): Promise<StepResult> {
   const { prs } = state
@@ -45,8 +46,13 @@ export async function syncBoard(ctx: StepContext, state: StepState): Promise<Ste
           return dispatch ? [String(dispatch)] : []
         }))
         const ends = workerEnds(rows, reported, watched)
-        if (Object.keys(ends).length) args.push('--worker-ends', JSON.stringify(ends))
         const revivals = workerRevivals(rows, reported, lost)
+        // PR 이 머지된 뒤 완료 보고 없이 프로세스가 끝난 worker 는 남은 일이 없어 끊김이 아니라 완료로 본다
+        for (const id of exitedAfterMerge(boardItems, rows)) {
+          if (watched.has(id)) ends[id] = 'done'
+          if (lost.has(id)) revivals[id] = 'done'
+        }
+        if (Object.keys(ends).length) args.push('--worker-ends', JSON.stringify(ends))
         if (Object.keys(revivals).length) args.push('--worker-revivals', JSON.stringify(revivals))
       }
       const pending = new Set(openItems.flatMap((id) => /^review-pr-(\d+)$/.test(id) ? [Number(id.slice('review-pr-'.length))] : []))

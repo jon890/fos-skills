@@ -9,6 +9,7 @@ import { boardWorkerRows, rowsReviewPr } from '../core/board-workers.ts'
 //     보고는 그 항목의 가장 최근 구현·후속 줄(지금 담당자)의 것만 받는다. 다시 연 항목에서 앞 담당자의 옛 보고가 새 단계를 끝내지 않게 한다.
 //     리뷰·검증 항목과 기능 항목(기능 단계 줄은 feature-advance 가 맡는다)과 done 항목은 보지 않는다
 // --worker-revivals 도 루프 내부용이다. 끊김으로 적힌 줄의 dispatch 와 working|done 객체를 받아 줄을 되살린다(끊김 표시는 한 번 본 순간 상태로 굳지 않는다).
+//     done 은 그 dispatch 나 같은 Task 의 더 새 dispatch 가 성공한 줄과, 줄의 PR 이 머지된 뒤 process_exited 로 끝난 줄이다. 판정은 루프(core/board-workers.ts)가 한다.
 // 리뷰 항목은 최초 띄우기 이력으로 정한다. 구현 이력·줄·PR 이 있는 항목은 리뷰 종료로 닫지 않는다.
 // 보드(board.json)에서 PR 이 머지된 항목의 단계와 상태를 맞춘다.
 //
