@@ -11,6 +11,7 @@ import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { BOT, BOT_SETTING, receipt } from './fixtures/codex-review.ts'
 import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from './fixtures/merge-queue-fakes.ts'
 import type { Done } from './fixtures/merge-queue-fakes.ts'
 import { scriptServerPool } from './fixtures/script-server.ts'
@@ -941,6 +942,24 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
     assert.ok(log.indexOf('pr merge 2') >= 0 && log.indexOf('pr merge 2') < log.indexOf('pr merge 1'), log)
     has(log, 'pr merge 1 --merge --match-head-commit new')
     assert.equal(count(log, 'update-branch'), 1)
+  })
+
+  test('앞지를 PR 에 리뷰 대기가 필요하면 앞 PR 을 먼저 머지한다', async (t) => {
+    const c = setup(t)
+    fakeOverlapUnits(c, '갱신 필요(단위 겹침: api)', 1)
+    mkdirSync(join(c.tmp, '.orch'), { recursive: true })
+    writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: { trusted_bots: [BOT_SETTING] } } }))
+    const head = 'a'.repeat(40)
+    const first = pr({ statusCheckRollup: [check('backend')], after_update: [check('backend')], after_update_heads: [head],
+      bot_review: { comments: [receipt(head)] } })
+    const running = { author: BOT, state: 'PENDING', body: '', commit: { oid: head } }
+    const second = pr({ headRefName: 'b', headRefOid: head, statusCheckRollup: settled(),
+      bot_review: { reviews: [running], appear: { left: 5, set: { reviews: [], comments: [receipt(head)] } } } })
+    const result = await c.runQueue({ '1': first, '2': second, _behind: 2 }, [...UP_TO_DATE_OVERLAP, '--no-sweep', '1', '2'])
+    assert.equal(result.code, 0, both(result))
+    has(result.stdout, '2 앞지르지 않는다: 봇 리뷰 결과를 기다린다')
+    const log = c.log()
+    assert.ok(log.indexOf('pr merge 1') >= 0 && log.indexOf('pr merge 1') < log.indexOf('pr merge 2'), log)
   })
 
   test('옛 경로의 단위와 겹치는 뒤 PR 은 앞지르지 않는다', async (t) => {

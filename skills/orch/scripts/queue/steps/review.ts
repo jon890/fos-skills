@@ -9,6 +9,7 @@ import { botRereviewAwaited, botReviewInProgress, declinedFindingIds, judgeTrust
 import { requestBotReview } from '../../lib/review-request.ts'
 import { WAIT_NOTE_SEC } from './checks.ts'
 import type { GateReason, StepContext, StepState } from './model.ts'
+import { NotReady } from './model.ts'
 import { log, nap, refuseWhenStopping } from './runtime.ts'
 
 export const DEFAULT_MAX_WAIT = 540
@@ -51,6 +52,7 @@ export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[
     // 진행 표시를 따로 읽는 사이 리뷰가 끝났으면 최신 영수증으로 한 번 더 판정한다.
     if (status === 'refresh') return await read()
     if (status === 'stop') return attempt > 0 && readiness.reasons.some((r) => r.kind === 'review') ? await read() : readiness
+    if (state.mode === 'quick') throw new NotReady('봇 리뷰 결과를 기다린다')
     gate?.remember({ ...readiness, pending: gate.waitLimit, resume: true })
     const left = stepContext.waitLeft?.() ?? Infinity
     if (!requestChecked && waited >= requestAt && left > 0) {
