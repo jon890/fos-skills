@@ -6,7 +6,7 @@ description: |
   독립 리뷰와 인수 검증은 verify 가 맡고, 기능 계획의 PR 과 머지 정리는 orch 가 조율한다.
   스펙 없는 계획은 리뷰와 PR 까지 맡는다.
 metadata:
-  version: "0.10.3"
+  version: "0.10.5"
 ---
 # implementation
 
