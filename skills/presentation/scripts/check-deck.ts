@@ -3,7 +3,7 @@
 //
 // 눈으로 훑어서는 놓치는 것만 본다. 장 수와 주석 번호, 활성 장 개수,
 // JS 문법, 이전에 남은 하드코딩 값, 노트 누락, 금지어다.
-// 금지어의 단일 소스는 korean-check 스킬의 korean-style.md 「어색한 말 매핑 표」 다.
+// 전역 금지어는 korean-check 에서 읽고 발표용 금지어는 아래 목록에서 읽는다.
 // 세로 넘침은 렌더링해야 알 수 있으므로 --browser 로 따로 잰다.
 //
 // 사용법: node "$SKILL_DIR/scripts/check-deck.ts" <deck.html> [--browser]
@@ -17,7 +17,7 @@ import { basename, join, resolve } from 'node:path'
 import { isMain, write } from './io.ts'
 
 // 발표 고유 금지어. 전역 매핑 표에 없고 덱에서만 문제가 되는 것만 둔다.
-const DECK_BANNED = ['굳혔다', '굳혀', '띄울 곳', '확인할 방법이 없', '당연히 된다', '정직하게', '솔직히 말하면']
+export const DECK_BANNED = ['굳혔다', '굳혀', '띄울 곳', '확인할 방법이 없', '당연히 된다', '정직하게', '솔직히 말하면'] as const
 
 // 전역 금지어의 단일 소스는 korean-check 스킬의 「어색한 말 매핑 표」 다.
 // 표를 읽는 규칙과 매칭 규칙(한글 조사, 영문 단어 경계, 낱말 시작 예외)도 그 스킬 검사기가 소유한다.

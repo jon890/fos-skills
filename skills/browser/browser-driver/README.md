@@ -352,8 +352,8 @@ ORCA_WORKTREE="path:$HOME/projects/MyRepo" "$B" open "file:///tmp/preview.html"
 `base.ts` 의 `Backend` 를 상속하고 `index.ts` 의 `BACKENDS` 에 등록한다.
 
 - 실패를 종료 코드로 알리지 않는 CLI 라면 출력에서 실패 표식을 찾아 `DriverError` 를 던진다.
-  종료 코드로 알리는 CLI 라면 `run` 에 `check_exit=True` 를 준다.
-- 조건 대기 명령이 없으면 `wait_expression` 으로 만든 폴링 표현식을 `eval` 에 넘긴다.
+  종료 코드로 알리는 CLI 라면 `run` 에 `checkExit: true` 를 준다.
+- 조건 대기 명령이 없으면 `waitExpression` 으로 만든 폴링 표현식을 `eval` 에 넘긴다.
   그 백엔드에 대기 API 가 있으면 폴링으로 대신하지 말고 그것을 쓴다.
 - `js` 의 반환값은 `shell.ts` 의 `jsValue` 를 거쳐 낸다. 백엔드마다 형식이 갈리면
   같은 표현식이 다른 바이트로 나온다.
