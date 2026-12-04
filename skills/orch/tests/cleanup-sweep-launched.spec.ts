@@ -559,17 +559,24 @@ describe('상태 파일 보존 기한', () => {
     assert.ok(existsSync(join(trash, 'handoff/pr-565-review-3n09s8zy/out.md')))
   })
 
-  test('data/<보드 항목 id>/ 는 보드에서 그 항목이 지워지면 옮긴다', () => {
+  test('data/ 의 보드에 없는 폴더는 보관 기한이 지나야 옮긴다', () => {
     const trash = join(fx.tmp, 'trash')
     writeFileSync(join(fx.repo, 'board.json'), JSON.stringify({ items: [{ id: 'item-live', status: 'doing' }] }))
     file('config.json', JSON.stringify({ finish: { board: 'board.json' } }))
     const live = file('data/item-live/base.json', '{}')
-    const removed = file('data/item-gone/base.json', '{}', 0)
+    const removed = file('data/item-gone/base.json', '{}')
+    // 폴더는 안의 가장 늦은 수정 시각으로 본다. 폴더 자신도 기한 전으로 돌린다
+    const old = new Date(Date.now() - 4 * 86_400_000)
+    utimesSync(dirname(removed), old, old)
+    // 보드 항목 id 가 아닌 이름이거나 막 지운 항목이라도 기한 안이면 남긴다(2026-12-04 data/grok-trial/ 을 같은 날 옮김)
+    const fresh = file('data/grok-trial/fos-skills.md', '표', 0)
     const loose = file('data/raw.csv', 'a,b\n')
     const out = runSweep(['--apply', '--trash', trash])
     exists(live, out)
+    exists(fresh, out)
     gone(removed, out)
     gone(loose, out)
+    has(out, '보드에 그 항목이 없고 3일 넘게 바뀌지 않았다')
     assert.ok(existsSync(join(trash, 'data/item-gone/base.json')))
   })
 

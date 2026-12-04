@@ -132,7 +132,7 @@ function sweepHandoff(ctx: StepContext, state: StepState, now: number, handoffDa
   }
 }
 
-// data/<보드 항목 id>/ 는 그 보드 항목이 지워지면 옮긴다. 보드를 읽지 못하면 남긴다
+// data/<보드 항목 id>/ 는 보드에 그 항목이 없고 handoff_days 일 넘게 바뀌지 않았으면 옮긴다. 보드를 읽지 못하면 남긴다
 function sweepData(ctx: StepContext, now: number, handoffDays: number): void {
   const { repo, log } = ctx
   const dir = join(orchDir(repo), 'data')

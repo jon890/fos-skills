@@ -1,0 +1,1 @@
+- 정리가 `.orch/data/` 에서 보드에 없는 폴더를 보관 기한(`cleanup.handoff_days`)이 지난 뒤에만 휴지통으로 옮긴다.
