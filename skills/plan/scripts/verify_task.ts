@@ -39,7 +39,7 @@
 // 신규/수정/삭제 파일의 현재 존재 조건을 대조하지 않는다.
 // --staged 는 git index 와 phase 변경 파일 목록을 대조한다. 값은 저장소 루트 기준 phase 파일 경로이고,
 // 그 경로에 파일이 없으면 --tasks-dir 기준 경로로 다시 찾는다. phase 번호만으로는 찾지 않는다.
-// 같은 계획 폴더 바로 아래 index.json 과 phase-*.md 는 계획 메타데이터로 분리한다.
+// 같은 계획 폴더 바로 아래 index.json, phase-*.md, verification-plan.md, remote-verification.md 는 계획 메타데이터로 분리한다.
 // 메타데이터만 staged 되어 있으면 구현 파일 누락을 검사하지 않는다. 구현 변경은 현재 index 만 대조한다.
 // 테스트 범위, 실패 전파, 식별자와 스키마의 일치는 사람이 확인한다.
 //
@@ -817,6 +817,7 @@ function checkRemoteCommands(path: string, commands: Command[], warnings: string
   }
 }
 
+const REMOTE_VERIFICATION_FILE = 'remote-verification.md'
 const REMOTE_COLUMNS = ['선행 조건', '시점', '실행 위치', '명령', '기대값']
 const REMOTE_PREREQUISITES = ['없음', 'push', '머지', '배포']
 const REMOTE_TIMINGS = ['PR 전', 'PR 뒤']
@@ -994,7 +995,7 @@ function checkStaged(path: string, text: string, repo: string, out: string[], wa
   const implementation = changes.filter(([rel]) => {
     const dir = posixNormpath(pathParent(pjoin(repo, rel)))
     const name = pathName(rel)
-    return !(dir === planDir && (name === 'index.json' || name === 'verification-plan.md' || fnmatchcase(name, 'phase-*.md')))
+    return !(dir === planDir && (name === 'index.json' || name === 'verification-plan.md' || name === REMOTE_VERIFICATION_FILE || fnmatchcase(name, 'phase-*.md')))
   })
   // 메타데이터 보완 커밋에는 이미 커밋한 신규 구현 파일이 다시 staged 될 필요가 없다
   if (changes.length && !implementation.length) return
@@ -1904,7 +1905,7 @@ export function main(argv: string[]): number {
         } else if (requireVerification) out.push(`${planDir} — 인수 검증 계획 검사는 spec 이 있는 기능 계획에 적용한다`)
       }
       checkPlanNumber(repo, tasksDir, plan!, out, warnings)
-      const remote = `${planDir}/remote-verification.md`
+      const remote = `${planDir}/${REMOTE_VERIFICATION_FILE}`
       if (isFile(remote)) checkRemoteVerification(remote, out, warnings)
       const virtual = new Map<string, boolean>()
       const created: string[] = []
