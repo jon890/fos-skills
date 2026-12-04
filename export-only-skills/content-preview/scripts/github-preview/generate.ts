@@ -17,7 +17,11 @@
 //     node scripts/show-preview.ts "$PREVIEW_DIR/preview.html"
 //
 // 옵션: --type {issue,pr}(기본 issue), --repo, --title(필수), --md-file(필수, '-' 는 stdin), --out(필수)
-// 종료 코드: 0 성공, 1 본문에 '</script>' 가 있거나 읽지 못함, 2 사용법 오류
+// HTML 을 쓰기 전에 style-check.ts 와 같은 표기 검사를 본문에 돌린다. 검사를 끄는 옵션은 없다.
+// 종료 코드:
+//   0  성공
+//   1  표기 검사 위반이거나 본문에 '</script>' 가 있거나 읽지 못함. 위반이면 걸린 줄을 stderr 에 내고 HTML 을 만들지 않는다
+//   2  사용법 오류, 또는 표기 검사기가 돌지 못함. 검사기가 돌지 못하면 stderr 에 이유를 알리고 HTML 을 만들지 않는다
 //
 // 주의:
 // - markdown 본문에 '</script>' 문자열이 있으면 안 된다 (text/markdown 블록이 깨진다).
@@ -30,6 +34,7 @@ import { parseCli, type Spec } from '../cli.ts'
 import { isMain, readStdin, write } from '../io.ts'
 import { pyReadText } from '../kit/py.ts'
 import { clearOutput, escapeHtml, writeOutput } from '../preview_output.ts'
+import { gatePreviewBody } from '../style-check.ts'
 
 const TEMPLATE = join(import.meta.dirname, 'template.html')
 
@@ -75,6 +80,9 @@ export function main(argv: string[]): number {
   clearOutput(args.out)
 
   const md = args['md-file'] === '-' ? readStdin() : pyReadText(args['md-file'])
+
+  const gated = gatePreviewBody(md, 'github')
+  if (gated.code !== 0) return gated.code
 
   if (md.includes('</script>')) {
     write(2, "오류: 본문에 '</script>' 가 포함되어 미리보기가 깨진다. 본문을 수정하라.\n")

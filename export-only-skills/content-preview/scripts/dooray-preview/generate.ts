@@ -25,7 +25,13 @@
 //
 // 옵션: --title(필수), --mode {task,comment,messenger}(기본 task), --author(기본 작성자), --strict, --project,
 //     --tag(반복), --meta 라벨:값(반복), --md-file(필수, '-' 는 stdin), --out(필수)
-// 종료 코드: 0 성공, 1 본문이나 업무 링크 오류 또는 --strict 의 경고, 2 사용법 오류
+// HTML 을 쓰기 전에 style-check.ts 와 같은 표기 검사를 본문에 돌린다.
+// task 와 comment 는 그 모드의 업무 링크 검사도 하고, messenger 는 본문 표기만 본다. 검사를 끄는 옵션은 없다.
+// 종료 코드:
+//   0  성공
+//   1  표기 검사 위반, 본문 오류, 업무 링크 오류, 또는 messenger 의 --strict 경고.
+//      표기 검사에 걸리면 걸린 줄을 stderr 에 내고 HTML 을 만들지 않는다
+//   2  사용법 오류, 또는 표기 검사기가 돌지 못함. 검사기가 돌지 못하면 stderr 에 이유를 알리고 HTML 을 만들지 않는다
 //
 // 주의:
 // - markdown 본문에 '</script>' 문자열이 있으면 안 된다 (text/plain 블록이 깨짐).
@@ -40,7 +46,7 @@ import { parseCli, type Spec } from '../cli.ts'
 import { isMain, readStdin, write } from '../io.ts'
 import { PY_SPACE, pyHead, pyReadText } from '../kit/py.ts'
 import { clearOutput, escapeHtml, writeOutput } from '../preview_output.ts'
-import { reportTaskLinks } from './task-links.ts'
+import { gatePreviewBody } from '../style-check.ts'
 
 const TEMPLATE = join(import.meta.dirname, 'template.html')
 
@@ -188,6 +194,10 @@ export function main(argv: string[]): number {
     return 1
   }
 
+  const styleMode = mode === 'comment' || mode === 'messenger' ? mode : 'task'
+  const gated = gatePreviewBody(md, styleMode)
+  if (gated.code !== 0) return gated.code
+
   let warnings: string[] = []
   if (mode === 'messenger') {
     if (UNSUPPORTED_LINK.test(md)) warnings.push(LINK_WARNING)
@@ -195,9 +205,7 @@ export function main(argv: string[]): number {
     if (names.length) warnings.push(unrenderedWarning(names))
     for (const message of warnings) write(2, `${message}\n`)
   } else {
-    const result = reportTaskLinks([md])
-    if (result.failed) return 1
-    warnings = result.warnings
+    warnings = gated.warnings
   }
   const warningHtml = warnings.map((message) => `<div class="dooray-warning" role="alert">${escapeHtml(message)}</div>`).join('')
 
