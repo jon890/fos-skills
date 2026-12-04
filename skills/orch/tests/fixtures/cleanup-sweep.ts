@@ -343,6 +343,8 @@ export type Swept = { stdout: string; stderr: string }
 export function runSweepFull(args: string[] = [], opts: { code?: number; repos?: string[] } = {}): Swept {
   save()
   const flags = (opts.repos ?? [fx.repo]).flatMap((r) => ['--repo', r])
+  // 정리는 지시서와 기한 지난 파일을 휴지통으로 옮긴다. --trash 를 주지 않은 테스트가 실제 ~/.Trash 에 쓰지 않게 테스트 폴더를 준다
+  if (!args.includes('--trash')) flags.push('--trash', join(fx.tmp, 'trash-default'))
   const done = spawnSync(
     process.execPath,
     ['--disable-warning=ExperimentalWarning', FUNCTION_SCRIPT, ...flags, '--wait', '0.01', '--poll-interval', '0.01', ...args],
