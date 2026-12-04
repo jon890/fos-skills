@@ -88,6 +88,11 @@ if (args[0] === 'api' && args[1] === 'graphql' && args.some((a) => a.startsWith(
   }
   const result = { state: pr.state, isDraft: pr.isDraft ?? false, headRefOid: pr.bot_review.headRefOid ?? pr.headRefOid, ...(pr.bot_review.commits ? { commits: { nodes: pr.bot_review.commits.map((oid) => ({ commit: { oid } })) } } : {}),
     ...(pr.bot_review.reactionGroups ? { reactionGroups: pr.bot_review.reactionGroups } : {}) }
+  if (param('readTimeline') === 'true') {
+    const pages = pr.bot_review.timelinePages ?? [pr.bot_review.timelineItems ?? []]
+    const index = Number(param('timelineBefore') ?? 0)
+    result.timelineItems = { nodes: pages[index], pageInfo: { hasPreviousPage: index + 1 < pages.length, startCursor: String(index + 1) } }
+  }
   for (const [key, flag, after] of [['comments', 'readComments', 'commentsAfter'], ['reviews', 'readReviews', 'reviewsAfter'], ['reviewThreads', 'readThreads', 'threadsAfter']]) {
     const nodes = pr.bot_review[key] ?? []
     const split = pr.bot_review.split === key

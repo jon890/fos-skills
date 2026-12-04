@@ -15,17 +15,18 @@ type ThreadComment = Pick<Comment, 'id' | 'author' | 'createdAt'> & {
 type Thread = { id?: string; isResolved: boolean; comments: { nodes: ThreadComment[] } }
 // commits 는 PR 커밋의 oid 를 오래된 순으로 둔 것이다(마지막 100개). 없으면 커밋 순서를 모르는 것이다
 // reactions 는 PR 본문에 단 리액션의 종류(EYES 같은 것)와 단 계정이다. 없으면 읽지 않은 것이다
-export type BotReviewData = { comments: Comment[]; reviews: Review[]; reviewThreads: Thread[]; commits?: string[]; reactions?: { content: string; reactor: Actor }[] }
-type Connection = 'comments' | 'reviews' | 'reviewThreads'
-type TrustedReview = { ok: true; receipts: ReviewNote[] } | { ok: false; wait: string }
+export type BotReviewData = { comments: Comment[]; reviews: Review[]; reviewThreads: Thread[]; commits?: string[]; reactions?: { content: string; reactor: Actor }[]; timelineItems?: ReviewTimelineItem[] }
+type ReviewTimelineItem = { __typename: string; id?: string; commit?: { oid: string }; afterCommit?: { oid: string } | null; requestedReviewer?: Actor }
+type Connection = 'comments' | 'reviews' | 'reviewThreads' | 'timelineItems'
+type TrustedReview = { ok: true; receipts: ReviewNote[] } | { ok: false; wait: string; pending?: true }
 type BotReviewSnapshot = { ok: true; data: BotReviewData; ready: boolean } | { ok: false; wait: string }
 
-const CONNECTIONS = ['comments', 'reviews', 'reviewThreads'] as const
+const CONNECTIONS = ['comments', 'reviews', 'reviewThreads', 'timelineItems'] as const
 const REVIEW_LOOKUP_FAILURE = '믿는 리뷰 봇의 댓글, 리뷰 또는 줄 댓글 스레드를 읽지 못했다'
 const QUERY = `
 query($owner:String!, $repo:String!, $number:Int!,
     $readComments:Boolean!, $readReviews:Boolean!, $readThreads:Boolean!, $readDeclined:Boolean!,
-    $commentsAfter:String, $reviewsAfter:String, $threadsAfter:String) {
+    $readTimeline:Boolean!, $commentsAfter:String, $reviewsAfter:String, $threadsAfter:String, $timelineBefore:String) {
   repository(owner:$owner, name:$repo) {
     pullRequest(number:$number) {
       headRefOid
@@ -40,6 +41,17 @@ query($owner:String!, $repo:String!, $number:Int!,
       reviews(first:50, after:$reviewsAfter) @include(if:$readReviews) {
         pageInfo { hasNextPage endCursor }
         nodes { id author { __typename login } body submittedAt state commit { oid } comments(first:1) @include(if:$readDeclined) { totalCount } }
+      }
+      timelineItems(last:50, before:$timelineBefore, itemTypes:[ISSUE_COMMENT,PULL_REQUEST_COMMIT,HEAD_REF_FORCE_PUSHED_EVENT,REVIEW_REQUESTED_EVENT,REVIEW_REQUEST_REMOVED_EVENT]) @include(if:$readTimeline) {
+        pageInfo { hasPreviousPage startCursor }
+        nodes {
+          __typename
+          ... on IssueComment { id }
+          ... on PullRequestCommit { commit { oid } }
+          ... on HeadRefForcePushedEvent { afterCommit { oid } }
+          ... on ReviewRequestedEvent { requestedReviewer { __typename ... on Bot { login } } }
+          ... on ReviewRequestRemovedEvent { requestedReviewer { __typename ... on Bot { login } } }
+        }
       }
       reviewThreads(first:50, after:$threadsAfter) @include(if:$readThreads) {
         pageInfo { hasNextPage endCursor }
@@ -63,7 +75,7 @@ export function loadBotReviewSnapshot(repo: string, target: ReviewTarget, head: 
   const [owner, name] = target.slug.split('/')
   const args = ['api', 'graphql', '--hostname', target.host, '-f', `query=${QUERY}`,
     '-f', `owner=${owner}`, '-f', `repo=${name}`, '-F', `number=${target.number}`, '-F', `readDeclined=${readDeclined}`]
-  const rows: Record<Connection, unknown[]> = { comments: [], reviews: [], reviewThreads: [] }
+  const rows: Record<Connection, unknown[]> = { comments: [], reviews: [], reviewThreads: [], timelineItems: [] }
   const cursors = new Map<Connection, string | null>(CONNECTIONS.map((key) => [key, null]))
   let ready = true
   let commits: string[] | undefined
@@ -71,8 +83,8 @@ export function loadBotReviewSnapshot(repo: string, target: ReviewTarget, head: 
   while (cursors.size > 0) {
     const pageArgs = [...args,
       '-F', `readComments=${cursors.has('comments')}`, '-F', `readReviews=${cursors.has('reviews')}`,
-      '-F', `readThreads=${cursors.has('reviewThreads')}`]
-    for (const [key, field] of [['comments', 'commentsAfter'], ['reviews', 'reviewsAfter'], ['reviewThreads', 'threadsAfter']] as const) {
+      '-F', `readThreads=${cursors.has('reviewThreads')}`, '-F', `readTimeline=${cursors.has('timelineItems')}`]
+    for (const [key, field] of [['comments', 'commentsAfter'], ['reviews', 'reviewsAfter'], ['reviewThreads', 'threadsAfter'], ['timelineItems', 'timelineBefore']] as const) {
       const cursor = cursors.get(key)
       if (cursor) pageArgs.push('-f', `${field}=${cursor}`)
     }
@@ -96,6 +108,15 @@ export function loadBotReviewSnapshot(repo: string, target: ReviewTarget, head: 
       const page = pr[key]
       if (!isObject(page) || !Array.isArray(page.nodes) || !page.nodes.every(isObject) || !isObject(page.pageInfo)) {
         return { ok: false, wait: REVIEW_LOOKUP_FAILURE }
+      }
+      if (key === 'timelineItems') {
+        // 현재 HEAD 가 들어온 뒤의 요청만 필요하다. 타임라인은 최신 페이지부터 읽는다.
+        rows[key].unshift(...page.nodes)
+        const { hasPreviousPage, startCursor } = page.pageInfo
+        if (page.nodes.some((item) => timelineCommit(item as ReviewTimelineItem) === head) || hasPreviousPage === false) cursors.delete(key)
+        else if (hasPreviousPage === true && typeof startCursor === 'string' && startCursor && startCursor !== previous) cursors.set(key, startCursor)
+        else return { ok: false, wait: REVIEW_LOOKUP_FAILURE }
+        continue
       }
       const { hasNextPage, endCursor } = page.pageInfo
       if (hasNextPage === true && typeof endCursor === 'string' && endCursor && endCursor !== previous) cursors.set(key, endCursor)
@@ -152,10 +173,10 @@ function codexReviewState(head: string, data: BotReviewData, bot: TrustedReviewB
   return found
 }
 
-// Codex 는 한 PR 의 요약 댓글을 갱신한다. 같은 head 의 코드 리뷰 상태만 읽는다.
+// 현재 HEAD 의 대기 중인 요청이나 진행 표시가 있으면 새 요청도 기다린다. Codex 는 PR 요약 댓글을 갱신해 진행 상태를 알린다.
 export function botReviewRunning(head: string, data: BotReviewData, bot: TrustedReviewBot): boolean {
   if (data.reviews.some((review) => fromBot(review.author, bot) && review.state === 'PENDING' && review.commit?.oid === head)) return true
-  return codexReviewState(head, data, bot) === 'running'
+  return codexReviewState(head, data, bot) === 'running' || botReviewRequested(head, data, bot)
 }
 
 // 머지 전 검사 --wait 가 봇 리뷰를 더 기다릴지 보는 진행 표시. botReviewRunning 에 더해, 봇이 PR 본문에 👀(EYES) 리액션을 달았고
@@ -170,6 +191,37 @@ export function botReviewInProgress(head: string, data: BotReviewData, bot: Trus
 export function botReviewStarted(head: string, data: BotReviewData, bot: TrustedReviewBot): boolean {
   return botReviewInProgress(head, data, bot) || codexReviewState(head, data, bot) !== null ||
     data.reviews.some((review) => fromBot(review.author, bot) && review.commit?.oid === head)
+}
+
+function timelineCommit(item: ReviewTimelineItem): string | undefined {
+  if (item.__typename === 'PullRequestCommit') return item.commit?.oid
+  if (item.__typename === 'HeadRefForcePushedEvent') return item.afterCommit?.oid
+  return undefined
+}
+
+// orch 요청 댓글은 HEAD 를 직접 적는다. 일반 댓글과 GitHub 리뷰 요청은 PR 타임라인에서 그 HEAD 가 들어온 뒤에 있어야 한다.
+export function botReviewRequested(head: string, data: BotReviewData, bot: TrustedReviewBot): boolean {
+  const finished = hasCurrentBotReceipt(head, data, bot) || codexReviewState(head, data, bot) === 'finished' ||
+    data.reviews.some((review) => fromBot(review.author, bot) && review.commit?.oid === head &&
+      review.state !== 'PENDING' && review.state !== 'DISMISSED')
+  if (finished) return false
+
+  const timeline = data.timelineItems ?? []
+  const headAt = timeline.findLastIndex((item) => timelineCommit(item) === head)
+  const sinceHead = headAt < 0 ? [] : timeline.slice(headAt + 1)
+  const assignment = sinceHead.findLast((item) =>
+    (item.__typename === 'ReviewRequestedEvent' || item.__typename === 'ReviewRequestRemovedEvent') &&
+    fromBot(item.requestedReviewer ?? null, bot))
+  if (assignment?.__typename === 'ReviewRequestedEvent') return true
+
+  if (!bot.requestComment) return false
+  const commentIds = new Set(sinceHead.filter((item) => item.__typename === 'IssueComment').map((item) => item.id))
+  return data.comments.some((comment) => {
+    const [command, ...lines] = comment.body.trim().split(/\r?\n/)
+    if (command.trim() !== bot.requestComment) return false
+    const marker = lines.find((line) => line.startsWith('<!-- orch-bot-review-request:'))
+    return marker === undefined ? Boolean(comment.id && commentIds.has(comment.id)) : marker === `<!-- orch-bot-review-request:${head} -->`
+  })
 }
 
 // 줄 댓글 첫 줄의 등급 배지(![P1 Badge]). 읽지 못하면 null 이다
@@ -284,11 +336,13 @@ export function botRereviewAwaited(head: string, data: BotReviewData, bots: read
 //   - 고른 영수증의 커밋과 같거나 PR 커밋 순서로 그 뒤 커밋에 묶인 막는 지적이 하나라도 있으면 인정하지 않는다. 커밋이나 순서를 모르는 막는 지적도 막는다.
 //     같은 커밋을 다시 리뷰받아도 풀리지 않는다. 고친 뒤 커밋의 영수증이 있어야 한다.
 //   - 지금 HEAD 가 아닌 영수증은 그 커밋이 지금 PR 커밋 목록(마지막 100개)에 있어야 한다. 없으면(force-push 로 지웠거나 목록 밖) 기다린다.
+//   - 현재 HEAD 에 요청한 봇의 결과가 없으면 기다린다.
 //   - 앞 커밋의 영수증을 인정하려는데 믿는 봇 가운데 하나라도 지금 HEAD 를 리뷰하는 중이면 기다린다.
 //   - 영수증이 없는데 막는 지적이 있으면 기다린다. 둘 다 없는 봇은 영수증을 내지 않는다.
 //   - 배지는 작성자가 Bot 이고 trusted_bots 의 login 인 글만 읽는다. 누구나 쓸 수 있는 글로 통과시키지 않는다(사용자 2026-11-24).
 export function judgeTrustedBotReviews(head: string, data: BotReviewData, bots: readonly TrustedReviewBot[], declined?: ReadonlySet<string>): TrustedReview {
   const receipts: ReviewNote[] = []
+  let invalidReceipt: string | undefined
   const headOid = head.toLowerCase()
   const order = (commit: string) => commitOrder(data, commit)
   type Candidate = ReviewNote & { reviewed: string; onHead: boolean }
@@ -337,13 +391,21 @@ export function judgeTrustedBotReviews(head: string, data: BotReviewData, bots: 
     }
     // force-push 로 지워진 커밋의 리뷰를 인정하지 않는다. 리뷰한 커밋이 지금 PR 커밋 목록에 없으면 기다린다
     if (last.earlier && order(last.reviewed) < 0) {
-      return { ok: false, wait: `${bot.login} 봇이 리뷰한 커밋이 지금 PR 커밋 목록에 없다. 현재 HEAD 의 영수증을 다시 받아야 한다` }
+      invalidReceipt ??= `${bot.login} 봇이 리뷰한 커밋이 지금 PR 커밋 목록에 없다. 현재 HEAD 의 영수증을 다시 받아야 한다`
+      continue
     }
     const { reviewed: _reviewed, onHead: _onHead, ...note } = last
     receipts.push(note)
   }
+  const requested = bots.find((bot) => botReviewRequested(head, data, bot))
+  if (requested) return { ok: false, pending: true, wait: `${requested.login} 봇에 요청한 현재 HEAD 의 리뷰 결과를 기다린다` }
+  if (invalidReceipt) {
+    // 앞 영수증을 쓸 수 없어도 이미 진행 중인 새 리뷰로 이 사유가 풀릴 수 있다.
+    const pending = bots.some((bot) => botReviewInProgress(head, data, bot))
+    return { ok: false, wait: invalidReceipt, ...(pending ? { pending: true } : {}) }
+  }
   // 앞 리뷰를 인정하려면 믿는 봇 가운데 누구도 지금 HEAD 를 리뷰하는 중이 아니어야 한다
   const reviewing = receipts.some((note) => note.earlier) ? bots.find((bot) => botReviewRunning(head, data, bot)) : undefined
-  if (reviewing) return { ok: false, wait: `${reviewing.login} 봇이 현재 HEAD 를 리뷰하는 중이다` }
+  if (reviewing) return { ok: false, pending: true, wait: `${reviewing.login} 봇이 현재 HEAD 를 리뷰하는 중이다` }
   return { ok: true, receipts }
 }

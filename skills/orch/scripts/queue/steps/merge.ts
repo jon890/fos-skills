@@ -6,10 +6,11 @@ import { ConfigError } from '../../lib/config.ts'
 import { fire } from '../../lib/events.ts'
 import { clearHookUpdateLimit } from '../../lib/hook-update-limit.ts'
 import { apiTarget, gh, ghJson, isOwnPr, ownAuthors } from '../../lib/gh.ts'
+import type { Reason } from '../../core/merge-readiness.ts'
 import type { ConditionKind } from '../../lib/merge-readiness.ts'
 import { oneLine, short } from '../../lib/output.ts'
 import { makeParent, pathOf } from '../../lib/paths.ts'
-import { NO_LIMIT_MS, runInherit, stopping } from '../../lib/proc.ts'
+import { NO_LIMIT_MS, RunDeadline, runInherit, stopping, withRunDeadline } from '../../lib/proc.ts'
 import { TURN_PHASES } from '../../lib/queue-turn.ts'
 import { queueChecks, sortedCheckNames } from './checks.ts'
 import { askReadiness, gateReasons, holdWith, loadPr, refuseMergeHold } from './gate.ts'
@@ -19,6 +20,7 @@ import type { StepState } from './model.ts'
 import { ownsQueueLock } from '../../lib/queue-lock.ts'
 import { docsOnly, overlapFiles, overlapsDeferred } from './overlap.ts'
 import { eventContext, field, prEnv, prInput, turn } from './pr.ts'
+import { DEFAULT_MAX_WAIT, waitReview } from './review.ts'
 import { chomp, failed, git, log, nap, out, refuseWhenStopping, stop } from './runtime.ts'
 import { bringUpToDate, mergeForHook, remoteBase } from './update.ts'
 import { verifyMerged } from './verify.ts'
@@ -36,6 +38,7 @@ export async function processPr(stepContext: StepContext, state: StepState, item
 
   p.beforeHead = null
   p.judgments = 0
+  state.gateWait.review = 0
   if (state.mode === 'quick') {
     const clash = overlapsDeferred(stepContext, state)
     if (clash) throw new NotReady(clash)
@@ -111,7 +114,7 @@ export async function readyToMerge(stepContext: StepContext, state: StepState, p
     for (const name of sortedCheckNames(checks?.allowedFailed ?? []).flatMap((name) => name.split('\n'))) {
       if (name) out(`경고: ${n} 실패를 허용한 체크 ${name}`)
     }
-    const gate = await gateReasons(stepContext, state, 'all')
+    const gate = await waitForReview(stepContext, state, () => gateReasons(stepContext, state, 'all'))
     log(`${n} ${gate.summary}`)
     if (gate.reasons.length > 0) holdWith(state, gate.reasons)
     // 통합 테스트를 생략한 모듈은 머지 출력에 경고로 남긴다. base 가 움직여 다시 판정해도 같은 HEAD 면 한 번만 낸다
@@ -154,17 +157,43 @@ export async function readyToMerge(stepContext: StepContext, state: StepState, p
 
     // 같은 HEAD 에 재실행만 생겨도 캐시의 완료 결과로 머지하지 않는다. 머지 전 명령 뒤에 체크를 캐시 없이 다시 읽는다(fresh).
     // 읽은 체크에 HEAD 가 붙어 있어, 검사한 뒤 HEAD 가 바뀌었으면 이 물음이 HeadChanged 를 던진다
-    const only: ConditionKind[] = ['ci', 'migration', 'plan']
-    if (o.declinedBot.some((decision) => decision.pr === n)) only.push('review')
-    const latest = await askReadiness(stepContext, state, { only, fresh: true })
+    const only: ConditionKind[] = ['ci', 'migration', 'plan', 'review']
+    let latest = await askReadiness(stepContext, state, { only, fresh: true })
+    if (latest.reasons.length > 0 && latest.reasons.every((reason) => reason.kind === 'review')) {
+      latest = await waitForReview(stepContext, state, () => askReadiness(stepContext, state, { fresh: true }))
+    }
     if (latest.reasons.length) holdWith(state, latest.reasons)
     if (!p.cross) {
       if (git('fetch', '-q', 'origin', p.branch).code !== 0) stop(`${n} 원격 브랜치 fetch 실패`)
       const rh = git('rev-parse', '-q', '--verify', `origin/${p.branch}`).stdout.trim()
       if (p.ph !== rh) stop(`${n} head 불일치 pr=${p.ph.slice(0, 8)} remote=${rh.slice(0, 8)}`)
     }
-    if (!p.judgedBase || remoteBase(stepContext, state) === p.judgedBase) return latest.notes
+    if (!p.judgedBase || remoteBase(stepContext, state) === p.judgedBase) return latest.notes.filter((note) => note.startsWith('BOT-FINDING-DECLINED '))
     log(`${n} 판정한 뒤 base(${p.base}) 가 움직였다. 새로 들어온 변경으로 다시 판정한다`)
+  }
+}
+
+// 검사 중인 gh 호출도 대기 한도 안에 끝낸다. 시간이 다 되면 마지막 판정의 보류 이유를 그대로 쓴다.
+async function waitForReview<T extends { reasons: Reason[]; notes: string[] }>(
+  stepContext: StepContext, state: StepState, read: () => Promise<T>,
+): Promise<T> {
+  let latest = await read()
+  if (!latest.reasons.some((reason) => reason.kind === 'review')) return latest
+  const refresh = async () => (latest = await read())
+  const waited = state.gateWait.review
+  const left = Math.min(DEFAULT_MAX_WAIT, Number(state.o.reviewTimeout) * 60) - waited
+  if (left <= 0) return latest
+  if (stepContext.sleepScale !== 1) return waitReview(stepContext, state, latest, refresh)
+  const start = performance.now()
+  const deadline = start + left * 1000
+  const context = { ...stepContext, waitLeft: () => Math.max(0, (deadline - performance.now()) / 1000) }
+  try {
+    return await withRunDeadline(deadline, () => waitReview(context, state, latest, refresh))
+  } catch (error) {
+    if (!(error instanceof RunDeadline)) throw error
+    return latest
+  } finally {
+    state.gateWait.review = waited + (performance.now() - start) / 1000
   }
 }
 

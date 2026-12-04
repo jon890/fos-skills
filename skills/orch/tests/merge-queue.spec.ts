@@ -11,6 +11,7 @@ import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { BOT, BOT_SETTING, receipt } from './fixtures/codex-review.ts'
 import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from './fixtures/merge-queue-fakes.ts'
 import type { Done } from './fixtures/merge-queue-fakes.ts'
 import { scriptServerPool } from './fixtures/script-server.ts'
@@ -142,6 +143,69 @@ function editStateCmd(c: Ctx, fields: Record<string, unknown>, target = ''): str
 }
 
 describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
+  const reviewHead = 'a'.repeat(40)
+  const oldReviewHead = 'b'.repeat(40)
+  const reviewer = { __typename: 'Bot', login: 'chatgpt-codex-connector' }
+  const receipt = (oid: string) => ({ author: reviewer, body: `Reviewed commit: ${oid}\n<!-- review-done -->`, createdAt: '2026-01-01T00:00:00Z' })
+  const running = { author: reviewer, body: `<!-- codex-review-state:v1 ${JSON.stringify({ code_review: { commit_sha: reviewHead, status: 'running' } })} -->` }
+  const reviewState = (c: Ctx, snapshot: Json) => {
+    mkdirSync(join(c.tmp, '.orch'), { recursive: true })
+    writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: { trusted_bots: [{
+      login: reviewer.login, receipt_marker: '<!-- review-done -->', reviewed_commit: 'Reviewed commit: ([0-9a-f]{40})', request_comment: '@codex review',
+    }] } } }))
+    return { '1': pr({ headRefOid: reviewHead, bot_review: snapshot }), _remote_head: reviewHead }
+  }
+
+  test('앞 영수증이 무효여도 진행 중인 리뷰 결과가 오면 머지한다', async (t) => {
+    const c = setup(t)
+    const state = reviewState(c, { comments: [receipt(oldReviewHead), running], commits: [reviewHead],
+      appear: { left: 3, set: { comments: [receipt(reviewHead)] } } })
+    const result = await c.runQueue(state, ['--no-sweep', '1'])
+    assert.equal(result.code, 0, both(result))
+    has(result.stdout, 'REVIEW-WAIT 1 1분째 봇 리뷰를 기다린다')
+    has(c.log(), `pr merge 1 --merge --match-head-commit ${reviewHead}`)
+  })
+
+  test('현재 HEAD 리뷰가 대기 한도를 넘기면 이유를 남기고 보류한다', async (t) => {
+    const c = setup(t)
+    const result = await c.runQueue(reviewState(c, { comments: [running] }), ['--no-sweep', '--review-timeout', '1', '1'])
+    assert.equal(result.code, 1, both(result))
+    has(result.stdout, 'REVIEW-WAIT 1 1분째 봇 리뷰를 기다린다')
+    lacks(result.stdout, 'REVIEW-WAIT 1 2분째')
+    has(result.stdout, 'STOP 1')
+    has(result.stdout, '현재 HEAD 를 확인한 봇 영수증이 없다')
+    lacks(c.log(), 'pr merge 1')
+  })
+
+  test('요청 댓글만 있으면 큐가 앞 영수증으로 머지하지 않는다', async (t) => {
+    const c = setup(t)
+    const request = { id: 'request', author: { __typename: 'User', login: 'me' }, body: '@codex review' }
+    const snapshot = {
+      comments: [receipt(oldReviewHead), request], commits: [oldReviewHead, reviewHead],
+      timelinePages: [[{ __typename: 'IssueComment', id: request.id }], [{ __typename: 'PullRequestCommit', commit: { oid: reviewHead } }]],
+    }
+    const result = await c.runQueue(reviewState(c, snapshot), ['--no-sweep', '--review-timeout', '1', '1'])
+    assert.equal(result.code, 1, both(result))
+    has(result.stdout, '요청한 현재 HEAD 의 리뷰 결과를 기다린다')
+    has(result.stdout, 'REVIEW-WAIT 1 1분째 봇 리뷰를 기다린다')
+    lacks(c.log(), 'pr merge 1')
+  })
+
+  test('처음 판정한 뒤 들어온 리뷰 요청도 머지 직전에 확인한다', async (t) => {
+    const c = setup(t)
+    const snapshot = {
+      comments: [receipt(oldReviewHead)], commits: [oldReviewHead, reviewHead],
+      appear: { left: 2, set: { timelineItems: [
+        { __typename: 'PullRequestCommit', commit: { oid: reviewHead } },
+        { __typename: 'ReviewRequestedEvent', requestedReviewer: reviewer },
+      ] } },
+    }
+    const result = await c.runQueue(reviewState(c, snapshot), ['--no-sweep', '--review-timeout', '1', '1'])
+    assert.equal(result.code, 1, both(result))
+    has(result.stdout, '요청한 현재 HEAD 의 리뷰 결과를 기다린다')
+    lacks(c.log(), 'pr merge 1')
+  })
+
   // 사용자 결정 2026-11-24: 머지 전 검사는 PR 본문의 완료 근거 블록을 보지 않는다
   test('기능 PR 은 본문에 완료 근거 블록이 없거나 대기, 옛 커밋이어도 다른 조건이 통과면 머지한다', async (t) => {
     const head = 'a'.repeat(40)
@@ -879,6 +943,24 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
     assert.ok(log.indexOf('pr merge 2') >= 0 && log.indexOf('pr merge 2') < log.indexOf('pr merge 1'), log)
     has(log, 'pr merge 1 --merge --match-head-commit new')
     assert.equal(count(log, 'update-branch'), 1)
+  })
+
+  test('앞지를 PR 에 리뷰 대기가 필요하면 앞 PR 을 먼저 머지한다', async (t) => {
+    const c = setup(t)
+    fakeOverlapUnits(c, '갱신 필요(단위 겹침: api)', 1)
+    mkdirSync(join(c.tmp, '.orch'), { recursive: true })
+    writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: { trusted_bots: [BOT_SETTING] } } }))
+    const head = 'a'.repeat(40)
+    const first = pr({ statusCheckRollup: [check('backend')], after_update: [check('backend')], after_update_heads: [head],
+      bot_review: { comments: [receipt(head)] } })
+    const running = { author: BOT, state: 'PENDING', body: '', commit: { oid: head } }
+    const second = pr({ headRefName: 'b', headRefOid: head, statusCheckRollup: settled(),
+      bot_review: { reviews: [running], appear: { left: 5, set: { reviews: [], comments: [receipt(head)] } } } })
+    const result = await c.runQueue({ '1': first, '2': second, _behind: 2 }, [...UP_TO_DATE_OVERLAP, '--no-sweep', '1', '2'])
+    assert.equal(result.code, 0, both(result))
+    has(result.stdout, '2 앞지르지 않는다: 봇 리뷰 결과를 기다린다')
+    const log = c.log()
+    assert.ok(log.indexOf('pr merge 1') >= 0 && log.indexOf('pr merge 1') < log.indexOf('pr merge 2'), log)
   })
 
   test('옛 경로의 단위와 겹치는 뒤 PR 은 앞지르지 않는다', async (t) => {

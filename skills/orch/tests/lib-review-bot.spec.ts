@@ -194,7 +194,7 @@ test('마지막 봇 리뷰의 줄 댓글 배지로 P1·P2 를 보고 앞 커밋�
 
 test('지금 HEAD 에서 봇 리뷰가 도는 중이면 앞 커밋의 리뷰를 인정하지 않고 기다린다', () => {
   const running = { author: BOT, state: 'PENDING', submittedAt: null, body: '', commit: { oid: HEAD } }
-  assert.deepEqual(judge({ comments: [receipt(OLD)], reviews: [running] }), { ok: false, wait: `${BOT.login} 봇이 현재 HEAD 를 리뷰하는 중이다` })
+  assert.deepEqual(judge({ comments: [receipt(OLD)], reviews: [running] }), { ok: false, pending: true, wait: `${BOT.login} 봇이 현재 HEAD 를 리뷰하는 중이다` })
 })
 
 // PR 651 리뷰: 봇이 줄 댓글을 리뷰 제출보다 먼저 만들어도 그 리뷰의 지적으로 본다. 시각이 아니라 소속 리뷰로 묶는다
@@ -247,7 +247,7 @@ test('다른 믿는 봇이 지금 HEAD 를 리뷰하는 중이면 앞 리뷰를 
   const { trustedBots: bots } = autoMergeConfig({ queue: { auto_review: { ...CONFIG, trusted_bots: [BOT_SETTING, { ...BOT_SETTING, login: second.login }] } } }).review!
   const running = { author: second, state: 'PENDING', submittedAt: null, body: '', commit: { oid: HEAD } }
   const rows = { reviews: [running], comments: [receipt(OLD)], reviewThreads: [], commits: [OLD, HEAD] }
-  assert.deepEqual(judgeTrustedBotReviews(HEAD, rows, bots!), { ok: false, wait: `${second.login} 봇이 현재 HEAD 를 리뷰하는 중이다` })
+  assert.deepEqual(judgeTrustedBotReviews(HEAD, rows, bots!), { ok: false, pending: true, wait: `${second.login} 봇이 현재 HEAD 를 리뷰하는 중이다` })
   assert.ok(judgeTrustedBotReviews(HEAD, { ...rows, reviews: [] }, bots!).ok)
 })
 
@@ -288,4 +288,34 @@ test('막는 지적을 고친 새 커밋은 HEAD 영수증이 없을 때만 재�
   assert.equal(awaited({ reviewThreads: [thread(null)] }), false, '커밋을 모르는 지적')
   assert.equal(awaited({ reviewThreads: [thread(OLD)], commits: undefined }), false, '커밋 순서를 모른다')
   assert.equal(awaited({ comments: [receipt(OLD)] }), false, '막는 지적이 없다')
+})
+
+test('현재 HEAD 의 요청 댓글과 리뷰 요청에 결과가 올 때까지 앞 영수증을 보류한다', () => {
+  const bots = autoMergeConfig({ queue: { auto_review: { trusted_bots: [{ ...BOT_SETTING, request_comment: '@codex review' }] } } }).review!.trustedBots!
+  const command = { id: 'request', author: null, body: '@codex review', createdAt: REVIEWED_AT }
+  const head = { __typename: 'PullRequestCommit', commit: { oid: HEAD } }
+  const mention = { __typename: 'IssueComment', id: command.id }
+  const request = { __typename: 'ReviewRequestedEvent', requestedReviewer: BOT }
+  const removed = { __typename: 'ReviewRequestRemovedEvent', requestedReviewer: BOT }
+  const rows: BotReviewData = { comments: [receipt(OLD), command], reviews: [], reviewThreads: [], commits: [OLD, HEAD] }
+  const inspect = (timelineItems: BotReviewData['timelineItems']) => judgeTrustedBotReviews(HEAD, { ...rows, timelineItems }, bots)
+  assert.equal(inspect([head, mention]).ok, false)
+  assert.equal(inspect([head, request]).ok, false)
+  assert.equal(inspect([head, request, removed]).ok, true)
+  assert.equal(inspect([request, mention, head]).ok, true)
+
+  const marked = (oid: string) => ({ ...rows, comments: [receipt(OLD), { ...command, body: `@codex review\n\n<!-- orch-bot-review-request:${oid} -->` }] })
+  assert.equal(judgeTrustedBotReviews(HEAD, marked(HEAD), bots).ok, false)
+  assert.equal(judgeTrustedBotReviews(HEAD, { ...marked(OLD), timelineItems: [head, mention] }, bots).ok, true)
+  assert.equal(judgeTrustedBotReviews(HEAD, { ...rows, timelineItems: [head, request], comments: [receipt(HEAD)] }, bots).ok, true)
+})
+
+test('PR에서 사라진 커밋의 영수증은 현재 리뷰가 진행 중일 때 기다린다', () => {
+  const running = { author: BOT, state: 'PENDING', body: '', submittedAt: null, commit: { oid: HEAD } }
+  const rows = { comments: [receipt(OLD)], reviews: [running], commits: [HEAD] }
+  const waiting = judge(rows)
+  assert.ok(!waiting.ok && waiting.pending)
+  const blocking = { ...running, state: 'CHANGES_REQUESTED', submittedAt: REVIEWED_AT }
+  const blocked = judge({ ...rows, reviews: [running, blocking] })
+  assert.ok(!blocked.ok && !blocked.pending)
 })
