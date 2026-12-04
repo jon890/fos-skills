@@ -215,7 +215,7 @@ ORCA_WORKTREE="path:$HOME/projects/MyRepo" node "$SKILL_DIR/scripts/show-preview
 
 dispatch 로 일을 받은 worker 는 아래 「보는 사람이 없는 세션에서 등록할 때」 를 따른다.
 사용자가 이번 본문 등록을 미리 승인하지 않았고 `AI_SDT_APPROVAL_CMD` 가 설정돼 있으면 [외부 승인 도구 계약](references/external-approval.md)에 따라 `--kind post` 로 승인 대기를 올린다.
-환경변수가 없으면 orch 코디네이터는 orch 스킬의 `references/replying.md` 「보드 승인」 에 따라 승인 대기를 올리고, 그 밖에는 채팅으로 확인받는다.
+환경변수가 없으면 기본 승인 절차를 따른다. orch 코디네이터는 orch 스킬의 `references/replying.md` 「보드 승인」 에 따라 승인 대기를 올린다. orch 없이 쓰면 지금처럼 채팅으로 확인받는다.
 
 #### 사용자가 이번 본문의 등록을 미리 승인했을 때
 
