@@ -1,10 +1,10 @@
 // 메인 사이 요청의 기록, 번호, 보드 항목, 메시지 한 벌이다. 판정은 core/main-coordinator.ts 가, 계약은
 // docs/features/orch-main-coordinator/design.md 의 「요청 기록」, 「보드 항목」, 「메시지」 가 소유한다(ADR-035).
 //
-// 위치: 받는 저장소의 <orch 루트>/state/requests/. seq.json 은 {"next": n} 이고 seq.json.lock 파일 잠금 안에서만 읽고 올린다.
+// 위치: 받는 저장소의 <orch 루트>/state/requests/. seq.json.lock 안에서 전송 식별자를 찾고 번호를 잡아 원본을 만든다.
 //     R<n>.json 이 요청 하나다. 옆 파일에 쓰고 rename 한다. 요청 기록은 받는 저장소에만 있고 보낸 저장소는 보드 항목만 갖는다.
 // 보드: 양쪽 항목 id 는 req-<받는 저장소 이름>-<n> 이다. 보드를 함께 쓰면 받는 쪽 하나만 쓴다. 옛 id 는 기록에서 읽는다.
-//     하위 줄은 기록의 이력을 한 줄씩 다시 쓴다. 보드 파일이 없으면 건너뛴다. 보드 쓰기 실패는 던지지 않고 결과로 알린다.
+//     하위 줄은 기록의 이력을 한 줄씩 쓴다. 연동 요청은 보드와 알림의 남은 일을 원본에 보관해 루프가 재시도한다.
 // 메시지: lib/run-notice.ts 의 notifyRun 으로 `orca orchestration send --to run:<Run>` 을 보낸다. payload 의 source 는 orch-request 다.
 //     답의 대상은 core 의 replyTarget 이다. 보낸 Run 이 살아 있는지는 lib/main-coordinator.ts 의 runAlive 로 본다.
 
@@ -14,12 +14,14 @@ import { withFileLock } from '../../../../modules/file-lock.ts'
 import { lineBody, lineProblem, MAX_BODY } from '../../../../extensions/work-board/hooks/line-rules.js'
 import { boardIds, isClosed, nextRequestState, replyKind, replyTarget, REQUEST_STATES } from '../core/main-coordinator.ts'
 import type { RequestAction, RequestState } from '../core/main-coordinator.ts'
+import { orchWord } from './commands.ts'
 import { BOARD_BIN } from './board.ts'
 import { boardPath } from './board-file.ts'
 import { realPath } from './fs.ts'
 import { findMain, runAlive } from './main-coordinator.ts'
 import { makeParent, pathOf } from './paths.ts'
 import { NO_LIMIT_MS, run, scriptCommand } from './proc.ts'
+import { shQuote } from './py.ts'
 import { notifyRun } from './run-notice.ts'
 
 export type RequestHistory = { at: string; state: RequestState; reason: string | null; run: string | null }
@@ -38,6 +40,10 @@ export type RequestRecord = {
   ack_notice_at: string | null
   board: { to: string; from: string | null; pending?: Array<'to' | 'from'> }
   history: RequestHistory[]
+  delivery_id?: string
+  delivery_state?: 'pending' | 'delivered'
+  response_version?: number
+  pending_replies?: RequestHistory[]
   // 마무리의 자동 완료를 보내지 못했을 때 남긴다. 루프의 steps/requests.ts 가 다음 틱에 다시 보낸다
   pending_done?: { reason: string; at: string } | null
 }
@@ -73,17 +79,21 @@ function write(file: string, value: unknown, repo: string): void {
 export function allocateNumber(repo: string): number {
   const file = join(requestsDir(repo), 'seq.json')
   makeParent(file, repo)
-  return withFileLock(file, () => {
-    let next = 1
-    try {
-      const parsed = JSON.parse(readFileSync(file, 'utf8')) as { next?: unknown }
-      if (typeof parsed.next === 'number' && Number.isInteger(parsed.next) && parsed.next > 0) next = parsed.next
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
-    }
-    write(file, { next: next + 1 }, repo)
-    return next
-  })
+  return withFileLock(file, () => allocateLocked(repo, file))
+}
+
+function allocateLocked(repo: string, file: string, last?: number): number {
+  let next = 1
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8')) as { next?: unknown }
+    if (typeof parsed.next === 'number' && Number.isSafeInteger(parsed.next) && parsed.next > 0) next = parsed.next
+    else if (last !== undefined) throw new Error(`요청 번호 기록이 손상됐다: ${file}`)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+  }
+  if (last !== undefined && (next <= last || next >= Number.MAX_SAFE_INTEGER)) throw new Error(`요청 번호 기록을 확인한다: ${file}`)
+  write(file, { next: next + 1 }, repo)
+  return next
 }
 
 function valid(value: unknown): value is RequestRecord {
@@ -92,12 +102,73 @@ function valid(value: unknown): value is RequestRecord {
     && !!r.from && typeof r.from.repo === 'string' && typeof r.from.run === 'string'
 }
 
+function validHistory(value: unknown): value is RequestHistory {
+  const h = value as RequestHistory | null
+  return !!h && typeof h.at === 'string' && REQUEST_STATES.includes(h.state)
+    && (h.reason === null || typeof h.reason === 'string') && (h.run === null || typeof h.run === 'string')
+}
+
 export function readRequest(repo: string, number: number): RequestRecord | null {
   try {
     const parsed = JSON.parse(readFileSync(recordFile(repo, number), 'utf8')) as unknown
     return valid(parsed) ? parsed : null
   } catch {
     return null
+  }
+}
+
+export function readRequestStrict(repo: string, number: number): RequestRecord | null {
+  const file = recordFile(repo, number)
+  let raw: string
+  try { raw = readFileSync(file, 'utf8') }
+  catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw e
+  }
+  const r: unknown = JSON.parse(raw)
+  if (!valid(r) || r.id !== requestId(number) || r.number !== number || typeof r.repo !== 'string' || typeof r.body !== 'string'
+    || !(r.reason === null || typeof r.reason === 'string') || typeof r.to_run !== 'string'
+    || !Array.isArray(r.history) || !r.history.length || !r.history.every(validHistory)
+    || (r.pending_replies !== undefined && (!Array.isArray(r.pending_replies) || !r.pending_replies.every(validHistory)))
+    || typeof r.board?.to !== 'string' || !(r.board.from === null || typeof r.board.from === 'string')
+    || (r.board.pending !== undefined && (!Array.isArray(r.board.pending) || r.board.pending.some(s => s !== 'to' && s !== 'from')))
+    || (r.response_version !== undefined && (!Number.isSafeInteger(r.response_version) || r.response_version < 1))
+    || (r.delivery_id !== undefined && (typeof r.delivery_id !== 'string' || !r.delivery_id.trim()
+      || (r.delivery_state !== 'pending' && r.delivery_state !== 'delivered') || r.response_version === undefined))) {
+    throw new Error(`요청 기록이 손상됐다: ${file}`)
+  }
+  return r
+}
+
+function deliveryRecords(repo: string): RequestRecord[] {
+  let names: string[]
+  try { names = readdirSync(requestsDir(repo)) }
+  catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw e
+  }
+  return names.filter(name => /^R\d+\.json$/.test(name)).flatMap(name => {
+    const record = readRequestStrict(repo, Number(name.slice(1, -5)))
+    if (!record) throw new Error(`요청 기록을 읽지 못했다: ${name}`)
+    return [record]
+  })
+}
+
+type DeliveryKey = { repo: string; run: string; id: string }
+
+function findDelivery(records: RequestRecord[], repo: string, delivery: DeliveryKey): RequestRecord | null {
+  return records.find(r => r.repo === repo && r.from.repo === delivery.repo && r.from.run === delivery.run && r.delivery_id === delivery.id) ?? null
+}
+
+export function readDelivery(repo: string, delivery: DeliveryKey): RequestRecord | null {
+  return findDelivery(deliveryRecords(repo), repo, delivery)
+}
+
+export function requestResponse(record: RequestRecord) {
+  return {
+    id: record.id, delivery_id: record.delivery_id ?? null, state: record.state, reason: record.reason,
+    response_version: record.response_version ?? 1, changed: true,
+    delivery_state: record.delivery_state ?? 'delivered', board: { to: record.board.to, from: record.board.from, pending: record.board.pending ?? [] },
   }
 }
 
@@ -156,11 +227,43 @@ function historyLine(h: RequestHistory): string {
   return lineProblem(line) ? head : line
 }
 
+export function requestText(record: RequestRecord): string {
+  const word = orchWord()
+  const repo = shQuote(record.repo)
+  return [
+    `${repoName(record.from.repo)} 의 Run ${record.from.run} 이 ${repoName(record.repo)} 에 새 요청을 보냈다(${requestLabel(record)}): 「${record.title}」`,
+    '',
+    record.body,
+    '',
+    `답(받음·보류·거절 가운데 하나): ${word} request accept ${record.number} --repo ${repo} | ${word} request hold ${record.number} --reason "<이유>" --repo ${repo} | ${word} request reject ${record.number} --reason "<이유>" --repo ${repo}`,
+    `끝낼 때: 이 요청의 보드 항목을 확인한 뒤 worker 지시서에 \`보드 항목 id: ${record.board.to}\` 를 두면 마지막 PR 마무리가 완료를 보낸다. 그 밖은 ${word} request done ${record.number} --repo ${repo} 나 ${word} request fail ${record.number} --reason "<이유>" --repo ${repo}`,
+  ].join('\n')
+}
+
 export type BoardOutcome = { repo: string; item: string; result: 'written' | 'skipped' | 'failed'; error?: string }
 
 function boardRun(file: string, args: string[]): { code: number; stdout: string; stderr: string } {
   const bin = process.env.BOARD_BIN || BOARD_BIN
   return run(scriptCommand(bin, [...args, '--file', file]), { timeoutMs: NO_LIMIT_MS })
+}
+
+type RequestBoardItem = { workers?: unknown; status?: string; lines?: { text: string; in: string }[] }
+
+function readItem(stdout: string): RequestBoardItem {
+  try { return JSON.parse(stdout) ?? {} } catch { return {} }
+}
+
+function receiverBoardHead(record: RequestRecord): string {
+  if (record.delivery_id === undefined) return `보낸 곳: ${repoName(record.from.repo)} Run ${record.from.run}`
+  return `보낸 곳: ${record.from.repo} Run ${record.from.run} → ${record.repo}`
+}
+
+function hasDetail(item: RequestBoardItem, text: string): boolean {
+  return item.lines?.some(line => line.in === 'details' && line.text === text) ?? false
+}
+
+function latestHistoryLine(item: RequestBoardItem): string | undefined {
+  return item.lines?.findLast(line => line.in === 'details' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} 요청 /.test(line.text))?.text
 }
 
 function failure(repo: string, item: string, done: { code: number; stdout: string; stderr: string }): BoardOutcome {
@@ -172,26 +275,33 @@ function failure(repo: string, item: string, done: { code: number; stdout: strin
 // lib/board.ts 의 기존 항목 분기가 doing 으로 바꾸고, finish-pr 이 마일스톤 항목으로 머지와 배포를 반영한다.
 // 있는 항목은 이력 한 줄만 detail-add 로 더한다. 단계 줄을 지우지 않으려는 것이다. 끝 상태면 done 으로 바꾸되
 // worker 가 붙은 받는 쪽 항목(workers 칸이 있다)은 상태를 마무리(finish-pr)에 맡긴다
-function writeItem(repo: string, file: string, item: string, title: string, tag: string[], head: string, line: string, closed: boolean, created: boolean): BoardOutcome {
+function writeItem(repo: string, file: string, item: string, title: string, tag: string[], head: string, line: string, closed: boolean, created: boolean, recover = false): BoardOutcome {
   if (!existsSync(file)) return { repo, item, result: 'skipped' }
-  let workersOf: unknown = null
+  let shownItem: RequestBoardItem = {}
   // send 때 보드가 없어 건너뛴 항목은 지금 만든다
-  if (!created) {
+  if (!created || recover) {
     const shown = boardRun(file, ['item', item])
     if (shown.code !== 0) created = true
     else {
-      try { workersOf = (JSON.parse(shown.stdout) as { workers?: unknown }).workers } catch { /* 읽지 못하면 붙지 않은 것으로 본다 */ }
+      shownItem = readItem(shown.stdout)
+      if (recover) {
+        if (!hasDetail(shownItem, head)) return { repo, item, result: 'failed', error: '같은 번호의 다른 보드 항목이 있다' }
+        created = false
+      }
     }
   }
   if (created) {
     const done = boardRun(file, ['set', item, closed ? 'done' : 'wait', '--create-only', '--title', title, ...tag, '--detail', head, '--detail', line])
     return done.code === 0 ? { repo, item, result: 'written' } : failure(repo, item, done)
   }
-  const added = boardRun(file, ['detail-add', item, line])
-  if (added.code !== 0) return failure(repo, item, added)
+  // 보드 쓰기 직후 요청 파일을 갱신하기 전에 끊겨도 같은 줄을 또 붙이지 않는다
+  if (!recover || latestHistoryLine(shownItem) !== line) {
+    const added = boardRun(file, ['detail-add', item, line])
+    if (added.code !== 0) return failure(repo, item, added)
+  }
   if (closed) {
-    const attached = Array.isArray(workersOf) && workersOf.length > 0
-    if (!attached) {
+    const attached = Array.isArray(shownItem.workers) && shownItem.workers.length > 0
+    if (!attached && (!recover || shownItem.status !== 'done')) {
       const done = boardRun(file, ['set', item, 'done', '--exact'])
       if (done.code !== 0) return failure(repo, item, done)
     }
@@ -200,7 +310,7 @@ function writeItem(repo: string, file: string, item: string, title: string, tag:
 }
 
 // 아직 만들지 못한 항목은 다음 답에서도 생성만 시도한다. 같은 id 의 다른 항목에 이력을 붙이지 않는다.
-function syncBoards(record: RequestRecord): BoardOutcome[] {
+function syncBoards(record: RequestRecord): { record: RequestRecord; outcomes: BoardOutcome[] } {
   const closed = isClosed(record.state)
   const fromName = repoName(record.from.repo)
   const toName = repoName(record.repo)
@@ -208,15 +318,24 @@ function syncBoards(record: RequestRecord): BoardOutcome[] {
   const toFile = realPath(boardPath(record.repo))
   const fromFile = record.board.from ? realPath(boardPath(record.from.repo)) : null
   const pending = record.board.pending ?? []
+  const recover = record.delivery_id !== undefined
   // 제목은 요청 제목 그대로다. 보낸 곳과 번호는 칸과 항목 id 로 남기고 보드 창(work-board 의 hooks/request-tag.js)이 「[보낸 곳 요청] 제목 · 요청 46」 으로 그린다
-  const to = writeItem(record.repo, toFile, record.board.to, record.title, record.repo !== record.from.repo ? ['--request-from', fromName] : [],
-    `보낸 곳: ${fromName} Run ${record.from.run}`, line, closed, pending.includes('to'))
-  const from = record.board.from && fromFile && fromFile !== toFile
-    ? writeItem(record.from.repo, fromFile, record.board.from, record.title, ['--request-to', toName], `받는 곳: ${record.repo}`, line, closed, pending.includes('from'))
+  const to = !recover || pending.includes('to')
+    ? writeItem(record.repo, toFile, record.board.to, record.title, record.repo !== record.from.repo ? ['--request-from', fromName] : [],
+      receiverBoardHead(record), line, closed, pending.includes('to'), recover)
     : null
-  const left = pending.filter(side => (side === 'to' ? to : from)?.result !== 'written')
-  if (left.length !== pending.length) writeRequest({ ...record, board: { ...record.board, pending: left } })
-  return from ? [to, from] : [to]
+  const from = record.board.from && fromFile && fromFile !== toFile && (!recover || pending.includes('from'))
+    ? writeItem(record.from.repo, fromFile, record.board.from, record.title, ['--request-to', toName], `받는 곳: ${record.repo}`, line, closed, pending.includes('from'), recover)
+    : null
+  const left = pending.filter(side => !(side === 'from' && recover && fromFile === toFile) && (side === 'to' ? to : from)?.result !== 'written')
+  const updated = left.length !== pending.length ? updateResponse(record, { board: { ...record.board, pending: left } }) : record
+  return { record: updated, outcomes: [to, from].filter((outcome): outcome is BoardOutcome => outcome !== null) }
+}
+
+function updateResponse(record: RequestRecord, changes: Partial<RequestRecord>): RequestRecord {
+  const updated = { ...record, ...changes, response_version: (record.response_version ?? 1) + 1 }
+  writeRequest(updated)
+  return updated
 }
 
 // 답을 보낼 Run(스펙 REQ8). 보낸 Run 이 살아 있는지 읽지 못하면 살아 있는 것으로 본다. 메시지는 Run 메일함에 남는다
@@ -263,25 +382,67 @@ export function noticeSubject(kind: string, record: Pick<RequestRecord, 'number'
 }
 
 export function requestNotice(target: string, kind: string, record: RequestRecord, text: string): { ok: true } | { ok: false; error: string } {
+  const subject = noticeSubject(kind, record)
   const sent = notifyRun(target, kind, text, null, {
-    subject: noticeSubject(kind, record),
+    subject,
     repo: record.repo,
     source: SOURCE,
-    extra: { request: record.id, from_repo: record.from.repo },
+    extra: { request: record.id, from_repo: record.from.repo, ...(record.delivery_id === undefined ? {} : { response_version: record.response_version }) },
   })
-  return sent.ok ? { ok: true } : { ok: false, error: sent.error }
+  if (sent.ok) return { ok: true }
+  // Orca 오류 문자열의 명령 인자에 요청 본문과 제목이 들어간다. 연동 진단에는 그 값을 가린다.
+  const error = record.delivery_id === undefined ? sent.error : sent.error.replaceAll(text, '<요청 본문>').replaceAll(subject, '<요청 제목>')
+  return { ok: false, error }
 }
 
 export type AnswerResult =
-  | { ok: true; record: RequestRecord; target: string; boards: BoardOutcome[]; skipped?: string }
+  | { ok: true; record: RequestRecord; target: string; boards: BoardOutcome[]; skipped?: string; pending?: string }
   | { ok: false; code: 1 | 3; line: string }
 
-// 받은 메인의 답(스펙 REQ6, REQ7). 메시지가 성공한 뒤에만 기록과 보드를 바꾼다(설계 「실패와 일관성」).
+// 받은 메인의 답(스펙 REQ6, REQ7). 기존 요청은 메시지를 먼저 보내고 연동 요청은 답과 미발송 알림을 먼저 쓴다.
 // 예외: 받을 곳이 확실히 없으면(replyPlan 의 unreachable) 보내지 않고 기록과 보드를 쓴 뒤 skipped 에 이유를 남긴다
 // 같은 요청에 두 답이 겹치지 않게 요청마다 잠근다(R<n>.json.lock). 보내기가 길 수 있어 기다림을 넉넉히 둔다
 export function answerRequest(repo: string, number: number, action: RequestAction, reason: string | null, by: string | null, now: string): AnswerResult {
-  makeParent(recordFile(repo, number), repo)
-  return withFileLock(recordFile(repo, number), () => answerLocked(repo, number, action, reason, by, now), { waitMs: 60_000, staleMs: 180_000 })
+  return lockRequest(repo, number, () => answerLocked(repo, number, action, reason, by, now))
+}
+
+const REQUEST_LOCK = { waitMs: 60_000, staleMs: 180_000 }
+
+function lockRequest<T>(repo: string, number: number, work: () => T): T {
+  const file = recordFile(repo, number)
+  makeParent(file, repo)
+  return withFileLock(file, work, REQUEST_LOCK)
+}
+
+function replyText(record: RequestRecord, state: RequestState, reason: string | null): string {
+  return [
+    `${repoName(record.repo)} 에 보낸 ${requestLabel(record)}(「${record.title}」)이 ${stateWord(state)} 상태가 됐다.${reason ? ` 이유: ${reason}` : ''}`,
+    `받은 저장소: ${record.repo}`,
+  ].join('\n')
+}
+
+function flushReply(record: RequestRecord) {
+  const { target, unreachable } = replyPlan(record)
+  const [reply, ...left] = record.pending_replies ?? []
+  if (!reply) return { target }
+  if (unreachable !== null) return { target, skipped: unreachable }
+  const sent = requestNotice(target, replyKind(reply.state), record, replyText(record, reply.state, reply.reason))
+  if (!sent.ok) return { target, pending: sent.error }
+  writeRequest({ ...record, pending_replies: left })
+  return { target }
+}
+
+function answerDelivery(record: RequestRecord, next: RequestState, reason: string | null, by: string | null, now: string): AnswerResult {
+  const event = { at: now, state: next, reason, run: by }
+  const changed = record.state !== next || record.reason !== reason
+  const updated = changed ? updateResponse(record, {
+    state: next, reason, updated_at: now, pending_done: null, delivery_state: 'delivered',
+    history: [...record.history, event], pending_replies: [...(record.pending_replies ?? []), event],
+    board: { ...record.board, pending: record.board.from ? ['to', 'from'] : ['to'] },
+  }) : record
+  const boards = syncBoards(updated)
+  const reply = flushReply(boards.record)
+  return { ok: true, record: boards.record, boards: boards.outcomes, ...reply }
 }
 
 function answerLocked(repo: string, number: number, action: RequestAction, reason: string | null, by: string | null, now: string): AnswerResult {
@@ -289,24 +450,30 @@ function answerLocked(repo: string, number: number, action: RequestAction, reaso
   if (!record) return { ok: false, code: 3, line: `REQUEST-UNKNOWN ${requestId(number)} ${repo}` }
   const next = nextRequestState(record.state, action)
   if (next === null) return { ok: false, code: 3, line: isClosed(record.state) ? `REQUEST-CLOSED ${record.id} ${record.state}` : `REQUEST-REFUSED ${record.id} ${record.state} ${action}` }
+  if (record.delivery_id !== undefined) return answerDelivery(record, next, reason, by, now)
   const { target, unreachable } = replyPlan(record)
   const kind = replyKind(next)
-  const text = [
-    `${repoName(record.repo)} 에 보낸 ${requestLabel(record)}(「${record.title}」)이 ${stateWord(next)} 상태가 됐다.${reason ? ` 이유: ${reason}` : ''}`,
-    `받은 저장소: ${record.repo}`,
-  ].join('\n')
   if (unreachable === null) {
-    const sent = requestNotice(target, kind, record, text)
+    const sent = requestNotice(target, kind, record, replyText(record, next, reason))
     if (!sent.ok) return { ok: false, code: 1, line: `REQUEST-SEND-FAIL ${record.id} ${sent.error.replace(/\s+/g, ' ').slice(0, 200)}` }
   }
   const updated: RequestRecord = { ...record, state: next, reason, updated_at: now, pending_done: null, history: [...record.history, { at: now, state: next, reason, run: by }] }
+  if (record.state !== next || record.reason !== reason) updated.response_version = (record.response_version ?? 1) + 1
   writeRequest(updated)
-  return { ok: true, record: updated, target, boards: syncBoards(updated), ...(unreachable === null ? {} : { skipped: unreachable }) }
+  const boards = syncBoards(updated)
+  return { ok: true, record: boards.record, target, boards: boards.outcomes, ...(unreachable === null ? {} : { skipped: unreachable }) }
 }
 
 // 보드 항목 id 로 받은 요청을 찾는다. finish-pr 의 자동 완료가 쓴다
 export function requestOfItem(repo: string, item: string): RequestRecord | null {
-  return listRequests(repo).find((r) => r.board.to === item && !r.board.pending?.includes('to')) ?? null
+  return listRequests(repo).find(record => {
+    if (record.board.to !== item) return false
+    if (!record.board.pending?.includes('to')) return true
+    if (record.delivery_id === undefined) return false
+    // 알림보다 먼저 만든 항목의 최신 이력 반영이 남아 있어도 이미 붙은 PR 의 마무리는 진행한다.
+    const shown = boardRun(realPath(boardPath(repo)), ['item', item])
+    return shown.code === 0 && hasDetail(readItem(shown.stdout), receiverBoardHead(record))
+  }) ?? null
 }
 
 export function boardLines(boards: BoardOutcome[]): string[] {
@@ -335,14 +502,58 @@ export function markAckNoticed(repo: string, number: number, at: string): void {
 // 새 요청을 연다(orch request send). 기록을 쓰고 notify 로 메인에게 보낸 뒤 첫 보드 항목을 만든다. 모두 R<n>.json.lock 안에서 한다.
 // 답 명령도 같은 잠금 안에서 최신 기록을 읽으므로, 메인의 답이 첫 보드 쓰기보다 먼저 쓰여 덮이는 일이 없다. 보내기가 실패하면 기록을 지운다
 export function openRequest(record: RequestRecord, notify: () => { ok: true } | { ok: false; error: string }): { ok: true; boards: BoardOutcome[] } | { ok: false; error: string } {
-  makeParent(recordFile(record.repo, record.number), record.repo)
-  return withFileLock(recordFile(record.repo, record.number), () => {
+  return lockRequest(record.repo, record.number, () => {
     writeRequest(record)
     const sent = notify()
     if (!sent.ok) {
       forgetRequest(record.repo, record.number)
       return sent
     }
-    return { ok: true as const, boards: syncBoards(record) }
-  }, { waitMs: 60_000, staleMs: 180_000 })
+    return { ok: true as const, boards: syncBoards(record).outcomes }
+  })
+}
+
+type DeliveryInput = Pick<RequestRecord, 'repo' | 'title' | 'body' | 'from'> & { deliveryId: string }
+
+// seq.json 잠금에서 식별자 조회부터 원본 기록까지 끝낸다. 외부 반영은 번호 잠금을 놓은 뒤 요청 잠금에서 한다.
+export function registerDelivery(input: DeliveryInput, mainRun: () => string): { kind: 'existing' | 'conflict' | 'created'; record: RequestRecord } {
+  const file = join(requestsDir(input.repo), 'seq.json')
+  makeParent(file, input.repo)
+  return withFileLock(file, () => {
+    const records = deliveryRecords(input.repo)
+    const existing = findDelivery(records, input.repo, { repo: input.from.repo, run: input.from.run, id: input.deliveryId })
+    if (existing) return { kind: existing.title === input.title && existing.body === input.body ? 'existing' : 'conflict', record: existing }
+    const toRun = mainRun()
+    const last = records.reduce((max, r) => Math.max(max, r.number), 0)
+    const number = allocateLocked(input.repo, file, last)
+    const record: RequestRecord = {
+      ...newRecord({ ...input, number, toRun, now: new Date().toISOString() }),
+      delivery_id: input.deliveryId, delivery_state: 'pending', response_version: 1, pending_replies: [],
+    }
+    writeRequest(record)
+    return { kind: 'created', record }
+  }, REQUEST_LOCK)
+}
+
+export function hasPendingDelivery(record: RequestRecord): boolean {
+  return record.delivery_id !== undefined && (record.delivery_state === 'pending' || !!record.board.pending?.length || !!record.pending_replies?.length)
+}
+
+export function retryDelivery(repo: string, number: number, main: string | null) {
+  return lockRequest(repo, number, () => {
+    const record = readRequestStrict(repo, number)
+    if (record?.repo !== repo) return { record: null, boards: [] }
+    if (!hasPendingDelivery(record)) return { record, boards: [] }
+    let updated = record
+    let error: string | undefined
+    const { record: withBoard, outcomes } = syncBoards(updated)
+    updated = withBoard
+    if (updated.delivery_state === 'pending' && main) {
+      const sent = requestNotice(main, 'REQUEST', updated, requestText(updated))
+      if (sent.ok) updated = updateResponse(updated, { delivery_state: 'delivered', to_run: main })
+      else error = sent.error
+    }
+    if (updated.pending_replies?.length) error ??= flushReply(updated).pending
+    return { record: updated, boards: outcomes, error }
+  })
 }

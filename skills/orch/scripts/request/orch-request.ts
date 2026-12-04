@@ -6,7 +6,11 @@
 //     orch-request.ts (accept | hold | reject | done | fail) --id <번호> [--reason <이유>] --repo <받는 저장소> [--run <답한 Run>]
 //     orch-request.ts list [--open] --repo <받는 저장소>
 //
-//     send    --run 이 없으면 Run 을 만들고 루프에 묶는 다음 명령(lib/run-guidance.ts)을 붙여 2.
+//     연동: send --delivery-id <식별자> --json, get --repo <저장소> --id <번호> --json.
+//     송신 조회는 --to 와 --run 을 붙이고 --delivery-id 로도 찾는다. --after-version 은 해당 버전 뒤의 변경을 조회한다.
+//     연동 계약과 종료 코드는 references/requests.md 를 따른다.
+//
+//     기존 send    --run 이 없으면 Run 을 만들고 루프에 묶는 다음 명령(lib/run-guidance.ts)을 붙여 2.
 //             받는 저장소의 메인(lib/main-coordinator.ts 의 findMain)을 찾는다. 메인이 없으면 보내지 않고 REQUEST-NO-MAIN <저장소> 와
 //             직접 띄우는 명령 줄, 3. 메인을 판정하지 못하면 REQUEST-MAIN-UNKNOWN <이유> 와 1. 메인이 부른 Run 자신이면 REQUEST-SELF 와 3.
 //             번호를 잡고 기록을 sent 로 쓴 뒤 메인 Run 에 REQUEST 메시지를 보낸다. 보내기가 실패하면 기록을 지우고 REQUEST-SEND-FAIL 과 1.
@@ -24,22 +28,22 @@
 // 종료 코드: 0 성공, 1 조회나 전송 실패, 2 사용법 오류, 3 보낼 수 없거나 받을 수 없는 요청
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { callerIsMain, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { isClosed, needsReason, REQUEST_ACTIONS } from '../core/main-coordinator.ts'
 import type { RequestAction } from '../core/main-coordinator.ts'
 import { expandArgs } from '../lib/args.ts'
-import { orchWord } from '../lib/commands.ts'
-import { mainCheckout } from '../lib/git.ts'
+import { hasRequestJsonArgs, orchWord } from '../lib/commands.ts'
+import { mainCheckout, repoArgProblem } from '../lib/git.ts'
 import { findMain } from '../lib/main-coordinator.ts'
 import { shQuote } from '../lib/py.ts'
 import { missingRun } from '../lib/run-guidance.ts'
 import {
-  allocateNumber, answerRequest, boardLines, listRequests, newRecord, openRequest, parseRequestId, repoName, requestLabel, requestNotice,
+  allocateNumber, answerRequest, boardLines, listRequests, newRecord, openRequest, parseRequestId, readDelivery, readRequestStrict,
+  registerDelivery, repoName, requestNotice, requestResponse, requestText, retryDelivery,
 } from '../lib/requests.ts'
-import type { RequestRecord } from '../lib/requests.ts'
 
 const USAGE = [
   '사용법: orch-request.ts send --to <받는 저장소> --title <제목> (--body <글> | --body-file <파일>) --repo <보낸 저장소> --run <보낸 Run>',
@@ -47,11 +51,31 @@ const USAGE = [
   '        orch-request.ts list [--open] --repo <받는 저장소>',
 ].join('\n')
 
+const FULL_USAGE = [
+  USAGE,
+  '        orch-request.ts send --to <대상> --repo <원본> --run <Run> --title <제목> --body-file <파일> --delivery-id <ID> --json',
+  '        orch-request.ts get --to <대상> --repo <원본> --run <Run> (--id <번호> | --delivery-id <ID>) [--after-version <버전>] --json',
+  '        orch-request.ts get --repo <대상> --id <번호> --json',
+].join('\n')
+
 class Usage extends Error {}
+class RequestFailure extends Error {
+  readonly status: 1 | 3
+  readonly code: string
+  readonly id?: string
+
+  constructor(status: 1 | 3, code: string, reason: string, id?: string) {
+    super(reason)
+    this.status = status
+    this.code = code
+    this.id = id
+  }
+}
 
 const OPTIONS = { ...MAIN_GUARD_OPTIONS,
   to: { type: 'string' }, title: { type: 'string' }, body: { type: 'string' }, 'body-file': { type: 'string' },
   repo: { type: 'string' }, run: { type: 'string' }, id: { type: 'string' }, reason: { type: 'string' }, open: { type: 'boolean' },
+  'delivery-id': { type: 'string' }, 'after-version': { type: 'string' }, json: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 } as const
 
@@ -63,20 +87,107 @@ function oneLine(text: string): string {
   return text.replace(/\s+/g, ' ').trim()
 }
 
-function requestText(record: RequestRecord): string {
-  const word = orchWord()
-  const repo = shQuote(record.repo)
-  return [
-    `${repoName(record.from.repo)} 의 Run ${record.from.run} 이 ${repoName(record.repo)} 에 새 요청을 보냈다(${requestLabel(record)}): 「${record.title}」`,
-    '',
-    record.body,
-    '',
-    `답(받음·보류·거절 가운데 하나): ${word} request accept ${record.number} --repo ${repo} | ${word} request hold ${record.number} --reason "<이유>" --repo ${repo} | ${word} request reject ${record.number} --reason "<이유>" --repo ${repo}`,
-    `끝낼 때: 이 요청의 보드 항목을 확인한 뒤 worker 지시서에 \`보드 항목 id: ${record.board.to}\` 를 두면 마지막 PR 마무리가 완료를 보낸다. 그 밖은 ${word} request done ${record.number} --repo ${repo} 나 ${word} request fail ${record.number} --reason "<이유>" --repo ${repo}`,
-  ].join('\n')
+function json(value: object): number {
+  out(JSON.stringify(value))
+  return 0
 }
 
-function send(values: Record<string, unknown>): number {
+function bodyOf(values: Values): string {
+  if ((values.body === undefined) === (values['body-file'] === undefined)) throw new Usage('--body 와 --body-file 가운데 하나만 준다')
+  const body = values.body ?? readFileSync(resolve(values['body-file']!), 'utf8')
+  if (!body.trim()) throw new Usage('요청 본문이 비었다')
+  return body
+}
+
+type Values = Partial<Record<keyof typeof OPTIONS, string | boolean>> & {
+  body?: string; 'body-file'?: string; to?: string; repo?: string; run?: string; title?: string;
+  id?: string; 'delivery-id'?: string; 'after-version'?: string;
+}
+
+function required(value: string | undefined, name: string): string {
+  if (!value?.trim()) throw new Usage(`--${name} 이 필요하다`)
+  return value
+}
+
+function checkOptions(values: Values, allowed: (keyof Values)[]): void {
+  const unexpected = Object.keys(values).find(key => !allowed.includes(key as keyof Values))
+  if (unexpected) throw new Usage(`이 명령에서는 --${unexpected} 를 받지 않는다`)
+}
+
+function checkout(value: string, name: 'repo' | 'to'): string {
+  const repo = resolve(value)
+  const problem = repoArgProblem(repo)
+  if (problem) throw new RequestFailure(1, 'REQUEST-REPO-FAIL', name === 'to' ? problem.replace('--repo', '--to') : problem)
+  return mainCheckout(repo)
+}
+
+function sendDelivery(values: Values): number {
+  checkOptions(values, ['to', 'repo', 'run', 'title', 'body', 'body-file', 'delivery-id', 'json'])
+  const deliveryId = required(values['delivery-id'], 'delivery-id')
+  const run = required(values.run, 'run')
+  const title = oneLine(required(values.title, 'title'))
+  const from = required(values.repo, 'repo')
+  const to = required(values.to, 'to')
+  const body = bodyOf(values).replace(/\r\n?/g, '\n').trim()
+  const fromRepo = checkout(from, 'repo')
+  const repo = checkout(to, 'to')
+  const saved = registerDelivery({ repo, title, body, deliveryId, from: { repo: fromRepo, run, terminal: process.env.ORCA_TERMINAL_HANDLE || null } }, () => {
+    const main = findMain(repo)
+    if (main.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-UNKNOWN', main.error)
+    if (main.kind === 'none') throw new RequestFailure(3, 'REQUEST-NO-MAIN', `${repo} 에 메인이 없다`)
+    if (main.run === run) throw new RequestFailure(3, 'REQUEST-SELF', `${run} 은 받는 저장소의 메인이다`)
+    return main.run
+  })
+  const { record } = saved
+  if (saved.kind === 'conflict') throw new RequestFailure(3, 'REQUEST-DELIVERY-CONFLICT', '같은 전송 식별자로 저장한 제목이나 본문이 다르다', record.id)
+  if (saved.kind === 'existing') return json(requestResponse(record))
+  try {
+    const result = retryDelivery(repo, record.number, record.to_run)
+    for (const line of boardLines(result.boards)) process.stderr.write(`${line}\n`)
+    if (result.error) throw new Error(result.error)
+    if (!result.record) throw new Error('기록한 요청을 다시 읽지 못했다')
+    return json(requestResponse(result.record))
+  } catch (e) {
+    throw new RequestFailure(1, 'REQUEST-SEND-FAIL', (e as Error).message, record.id)
+  }
+}
+
+function get(values: Values): number {
+  checkOptions(values, ['to', 'repo', 'run', 'id', 'delivery-id', 'after-version', 'json'])
+  const { id, to, run } = values
+  const deliveryId = values['delivery-id']
+  const rawVersion = values['after-version']
+  const repoArg = required(values.repo, 'repo')
+  const number = id === undefined ? null : parseRequestId(id)
+  if (id !== undefined && (number === null || !Number.isSafeInteger(number) || number < 1)) throw new Usage('--id 에 요청 번호를 준다')
+  if (to !== undefined && ((id === undefined) === (deliveryId === undefined))) throw new Usage('--id 와 --delivery-id 가운데 하나를 준다')
+  const version = rawVersion === undefined ? null : Number(rawVersion)
+  if (rawVersion !== undefined && (!/^\d+$/.test(rawVersion) || !Number.isSafeInteger(version))) throw new Usage('--after-version 에 0 이상의 정수를 준다')
+  if (to === undefined) {
+    if (number === null || deliveryId !== undefined || run !== undefined || rawVersion !== undefined) throw new Usage('받는 쪽 조회는 --repo 와 --id 를 준다')
+    const repo = checkout(repoArg, 'repo')
+    const { main, caller } = callerIsMain(repo)
+    if (caller.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-CALLER-UNKNOWN', caller.error)
+    if (main.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-UNKNOWN', main.error)
+    if (main.kind !== 'main' || caller.run !== main.run) throw new RequestFailure(1, 'NOT-MAIN', '받는 저장소의 메인에서 조회한다')
+    const record = readRequestStrict(repo, number)
+    if (record?.repo !== repo) throw new RequestFailure(3, 'REQUEST-UNKNOWN', '요청을 찾을 수 없다')
+    return json({ ...requestResponse(record), title: record.title, body: record.body })
+  }
+  const senderRun = required(run, 'run')
+  const repo = checkout(required(to, 'to'), 'to')
+  const sender = checkout(repoArg, 'repo')
+  const record = number === null ? readDelivery(repo, { repo: sender, run: senderRun, id: required(deliveryId, 'delivery-id') }) : readRequestStrict(repo, number)
+  if (record?.repo !== repo || record.from.repo !== sender || record.from.run !== senderRun) throw new RequestFailure(3, 'REQUEST-UNKNOWN', '요청을 찾을 수 없다')
+  const result = requestResponse(record)
+  if (version === result.response_version) return json({ id: result.id, response_version: version, changed: false })
+  if (version !== null && version > result.response_version) {
+    throw new RequestFailure(3, 'REQUEST-VERSION-MISMATCH', '마지막으로 읽은 버전이 현재 응답 버전보다 높다', record.id)
+  }
+  return json(result)
+}
+
+function send(values: Values): number {
   const to = values.to as string | undefined
   const title = values.title as string | undefined
   const fromRun = values.run as string | undefined
@@ -87,9 +198,7 @@ function send(values: Record<string, unknown>): number {
     const next = missingRun(repo, `${orchWord()} request send <같은 인자>`).map((line) => `  ${line}`)
     throw new Usage(['send 는 보낸 Run(--run)이 필요하다. Run 에 묶인 코디네이터 터미널에서 부른다', ...next].join('\n'))
   }
-  if ((values.body === undefined) === (values['body-file'] === undefined)) throw new Usage('--body 와 --body-file 가운데 하나만 준다')
-  const body = values.body !== undefined ? String(values.body) : readFileSync(resolve(String(values['body-file'])), 'utf8')
-  if (!body.trim()) throw new Usage('요청 본문이 비었다')
+  const body = bodyOf(values)
   const fromRepo = mainCheckout(resolve((values.repo as string | undefined) ?? process.cwd()))
   const toRepo = mainCheckout(resolve(to))
   const main = findMain(toRepo)
@@ -135,6 +244,7 @@ function answer(action: RequestAction, values: Record<string, unknown>): number 
     return result.code
   }
   if (result.skipped) out(`REQUEST-NOTIFY-SKIP ${result.record.id} ${result.skipped}`)
+  if (result.pending) out(`REQUEST-NOTIFY-PENDING ${result.record.id} ${oneLine(result.pending)}`)
   out(`REQUEST-${result.record.state.toUpperCase()} ${result.record.id} to=${result.target}`)
   for (const line of boardLines(result.boards)) out(line)
   return 0
@@ -150,30 +260,46 @@ function list(values: Record<string, unknown>): number {
 }
 
 function main(argv: string[]): number {
+  let machine = argv[0] === 'get' || hasRequestJsonArgs(argv)
   let parsed
   try {
     parsed = parseArgs({ args: expandArgs(argv, OPTIONS, ['title', 'body', 'reason']), options: OPTIONS, allowPositionals: true })
   } catch (e) {
+    if (machine) return jsonError(new Usage((e as Error).message))
     process.stderr.write(`${USAGE}\norch-request: ${(e as Error).message}\n`)
     return 2
   }
   const { values, positionals } = parsed
+  machine = positionals[0] === 'get' || values.json === true || values['delivery-id'] !== undefined || values['after-version'] !== undefined
   if (values.help) {
-    out(USAGE)
+    out(FULL_USAGE)
     return 0
   }
   try {
     const [verb, ...rest] = positionals
     if (rest.length > 0) throw new Usage(`알 수 없는 인자: ${rest.join(' ')}`)
-    if (verb === 'send') return send(values)
+    if (verb === 'send') return machine ? sendDelivery(values) : send(values)
+    if (verb === 'get') return get(values)
+    if (machine) throw new Usage('조회 옵션은 get 에, 전송 식별자는 send 또는 get 에 준다')
     if (verb === 'list') return list(values)
     if ((REQUEST_ACTIONS as readonly string[]).includes(verb ?? '')) return answer(verb as RequestAction, values)
     throw new Usage('send, accept, hold, reject, done, fail, list 가운데 하나를 준다')
   } catch (e) {
+    if (machine) return jsonError(e)
     if (!(e instanceof Usage)) throw e
     process.stderr.write(`${USAGE}\norch-request: ${e.message}\n`)
     return 2
   }
+}
+
+function jsonError(e: unknown): number {
+  const failure = e instanceof RequestFailure ? e : null
+  const status = failure?.status ?? (e instanceof Usage ? 2 : 1)
+  const reason = (e as Error).message
+  const code = failure?.code ?? (status === 2 ? 'REQUEST-USAGE' : 'REQUEST-IO-FAIL')
+  if (status === 1) process.stderr.write(`orch-request: ${reason}\n`)
+  json({ code, reason, ...(failure?.id ? { id: failure.id } : {}) })
+  return status
 }
 
 try {
