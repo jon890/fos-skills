@@ -1887,6 +1887,7 @@ describe('before-launch 와 worker-launched', () => {
     assert.match(r.stderr, /다시 띄우려면 --task task_9 --retry-of ctx_9 를 준다/)
     assert.equal(existsSync(file), false)
     assert.equal(readLaunch(proj, 'ctx_9')?.worktree, hookWt)
+    assert.equal(readLaunch(proj, 'ctx_9')?.run, 'run_1')
     state({ next_ids: ['ctx_10'], dispatches: { ctx_10: shown('input_accepted') } })
     const retry = launch(['--repo', proj, '--task', 'task_9', '--retry-of', 'ctx_9', '--', '--agent', 'claude', '--model', 'claude-sonnet', '--effort', 'medium'])
     assert.equal(retry.code, 0, both(retry))

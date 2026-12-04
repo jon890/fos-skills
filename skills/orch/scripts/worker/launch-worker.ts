@@ -126,7 +126,7 @@
 //        멈춤과 같이 기록, 보드, worker-launched 를 남긴 뒤 1 로 끝난다. 예전에는 START-FAIL 로만 끝나 사람이 고른 뒤 일한 worker 가 보드에 없었다(2026-12-04)
 //     시작 실패 기록: 그 밖의 실패 receipt 에 dispatch 와 Task 가 있으면 launched-workers 기록만 남기고
 //        stderr 에 `--task <Task> --retry-of <dispatch>` 를 낸다. 기록이 없으면 --retry-of 가 「이력에서 찾지 못했다」 로 거절했다(2026-12-04)
-//        receipt 의 키 위치는 Orca 버전마다 달라 dispatchId, taskId, blockedReason 이름으로 깊이 찾는다(failedStartOf)
+//        receipt 의 키 위치는 Orca 버전마다 달라 dispatchId, taskId, runId, blockedReason 이름으로 깊이 찾는다(failedStartOf)
 //     Grok: --agent grok 이면 첫 지시 끝에 워크트리의 AGENTS.md 를 먼저 읽으라는 문장을 붙인다. ~/.grok/config.toml(GROK_HOME)에
 //        paths.extra_rule_dirs 가 없으면 개인 지침을 받지 못한다고 stderr 에 경고한다(grokRules)
 //     일하는 흔적(하나라도 있으면): dispatch 의 lastHeartbeatAt, dispatch.status 가 running, worker-start 직전과 비교해
@@ -318,9 +318,9 @@ export function grokRules(worktree: string, grokHome = process.env.GROK_HOME || 
 
 // 실패한 worker-start receipt 에서 dispatch, Task, 터미널, 사람 대기 이유를 찾는다. Orca 는 실패 receipt 를 result 나 error 아래 어디에 둘지
 // 버전마다 달라 이름으로 깊이 찾는다. 못 찾은 값은 null 이다
-export function failedStartOf(text: string): { dispatch: string | null; task: string | null; terminal: string | null; blockedReason: string | null } {
+export function failedStartOf(text: string): { dispatch: string | null; task: string | null; run: string | null; terminal: string | null; blockedReason: string | null } {
   let parsed: unknown
-  try { parsed = JSON.parse(text) } catch { return { dispatch: null, task: null, terminal: null, blockedReason: null } }
+  try { parsed = JSON.parse(text) } catch { return { dispatch: null, task: null, run: null, terminal: null, blockedReason: null } }
   const find = (names: string[]): string | null => {
     const queue: unknown[] = [parsed]
     while (queue.length) {
@@ -338,6 +338,7 @@ export function failedStartOf(text: string): { dispatch: string | null; task: st
   return {
     dispatch: find(['dispatchId']),
     task: find(['taskId']),
+    run: find(['runId']),
     terminal: find(['agentTerminalHandle', 'terminalHandle']),
     blockedReason: find(['blockedReason']),
   }
@@ -1496,7 +1497,7 @@ async function executeMain(argv: string[], execute: typeof runAsync): Promise<nu
       ...(mainGuard.reason ? { not_main: mainGuard.reason } : {}),
       ...(a.noPr || skipsPrReady(text) ? { completion: 'none' as const } : {}),
       dispatch, task: task || null, terminal: terminal || null, worktree, branch: common.branch,
-      run: a.run || jget(result.stdout, 'dispatch.runId|task.runId|run.id|worker.runId') || null,
+      run: a.run || jget(result.stdout, 'dispatch.runId|task.runId|run.id|worker.runId') || failed?.run || null,
       spec: resolve(a.spec),
       agent: reused ? inherited?.agent ?? null : common.agent,
       // Claude 를 계열 이름으로 띄웠으면 읽은 실제 모델 ID, 못 읽었으면 표의 모델 ID 다. 가격 집계(routing-report)가 모델 ID 로 단가를 찾는다

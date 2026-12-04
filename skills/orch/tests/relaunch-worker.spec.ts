@@ -511,6 +511,15 @@ describe('다시 띄우기의 갈래', () => {
     assert.ok(!existsSync(holdFile()))
   })
 
+  test('자식이 첫 화면의 사람 대기로 끝나면 띄운 것으로 보고 표시를 지운다', () => {
+    writeSpec('claude', 'claude-opus-5-5', 'medium')
+    const r = relaunchFake('LAUNCH-WAITING-PERSON ctx_new term_new /wt agent-trust-workspace', 1)
+    assert.equal(r.code, 1, r.out)
+    assert.match(r.stdout, /^LAUNCH-WAITING-PERSON ctx_new/m)
+    assert.doesNotMatch(r.stdout, /RELAUNCHED|RELAUNCH-FAIL/)
+    assert.ok(!existsSync(holdFile()))
+  })
+
   test('자식이 띄우지 못하면 자식의 종료 코드를 그대로 낸다', () => {
     writeSpec('claude', 'claude-opus-5-5', 'medium')
     const r = relaunchFake('REFUSED before-launch', 5)
