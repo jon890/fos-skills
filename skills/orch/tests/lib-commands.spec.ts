@@ -56,6 +56,12 @@ describe('표의 행', () => {
       'orch status run': '스펙 DECISION22. 주지 않으면 루프에 등록된 Run 을 모두 요약한다',
       'orch request get repo': '조회할 원본 또는 대상 저장소를 명시한다',
       'orch request get run': '송신 쪽 조회는 최초 송신 Run 을 명시한다',
+      'orch request propose-scope repo': '제안에는 원본 저장소를 명시한다',
+      'orch request propose-scope run': '제안에는 최초 송신 Run 을 명시한다',
+      'orch request answer-scope repo': '답할 대상 저장소를 명시한다',
+      'orch request answer-scope run': '호출자 신원은 실제 Run 을 읽는다',
+      'orch request mark-scope-applied repo': '범위를 반영한 대상 저장소를 명시한다',
+      'orch request mark-scope-applied run': '호출자 신원은 실제 Run 을 읽는다',
     }
     const missing: string[] = []
     for (const c of COMMANDS) {

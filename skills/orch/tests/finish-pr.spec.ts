@@ -137,7 +137,7 @@ type Ctx = {
   bin: string
   state: { pr: Json; runs: Json[]; orca?: Json; open?: Json[]; merged?: string[]; listFails?: boolean }
   env: NodeJS.ProcessEnv
-  finish: (args: string[], env?: Record<string, string>) => Promise<Done>
+  finish: (args: string[], env?: Record<string, string>, pr?: string) => Promise<Done>
   calls: () => string[]
   git: (...args: string[]) => string
 }
@@ -222,10 +222,10 @@ function setup(t: TestContext, cli = false): Ctx {
       runs: runs([later, 'completed', 'success'], [merge, 'completed', 'skipped']),
     },
     env,
-    finish: (args, extra = {}) => {
+    finish: (args, extra = {}, pr = '77') => {
       writeFileSync(join(tmp, 'state.json'), JSON.stringify(c.state))
       return spawnDone(
-        [...(cli ? [process.execPath, '--disable-warning=ExperimentalWarning', SCRIPT] : NODE), '77', '--repo', repo, '--poll-interval', '0.01', '--merge-timeout', '0.005', '--deploy-timeout', '0.005', ...args],
+        [...(cli ? [process.execPath, '--disable-warning=ExperimentalWarning', SCRIPT] : NODE), pr, '--repo', repo, '--poll-interval', '0.01', '--merge-timeout', '0.005', '--deploy-timeout', '0.005', ...args],
         { env: { ...env, ...extra } },
       )
     },
@@ -650,6 +650,54 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
     assert.equal(r.code, 0, both(r))
     lacks(r.stdout, 'REQUEST-DONE')
     assert.equal(JSON.parse(readFileSync(record, 'utf8')).state, 'accepted')
+  })
+
+  test('연동 요청은 중간 PR부터 근거를 보존하고 마지막 PR 배포와 범위 적용 뒤 완료한다', async (t) => {
+    const c = setup(t)
+    const record = requestScene(c)
+    const saved = () => JSON.parse(readFileSync(record, 'utf8'))
+    writeFileSync(record, JSON.stringify({ ...saved(), delivery_id: 'approved', delivery_state: 'delivered', response_version: 1 }))
+    const file = join(c.tmp, 'board.json')
+    const link = (...prs: number[]) => writeFileSync(file, JSON.stringify({ items: [{ id: 'req-1', status: 'doing', title: '로그인', pr: prs.join(', '), details: [`1. PR #${prs[0]}`] }] }))
+    const status = () => JSON.parse(readFileSync(file, 'utf8')).items[0].status
+    const hookLog = join(c.tmp, 'finished-request.jsonl')
+    const spec = join(c.specs, 'spec-x.md')
+    hook(c, recorder(hookLog))
+    link(77, 78)
+    const intermediate = await c.finish([...COMPLETE, '--specs', c.specs, '--board', file])
+    assert.equal(intermediate.code, 0, both(intermediate))
+    const firstUrl = 'https://git.example.com/owner/repo/pull/77'
+    assert.deepEqual(saved().result.merged_prs, [firstUrl])
+    assert.equal(saved().state, 'accepted')
+    assert.equal(saved().pr_evidence[0].merge_commit, c.merge)
+    assert.deepEqual(inputs(hookLog).map(input => input.last_of_task), [false])
+    assert.ok(existsSync(spec))
+
+    writeFileSync(record, JSON.stringify({ ...saved(), scope_version: 2, scope_body: '새 범위' }))
+    link(78)
+    c.state.runs = []
+    const finishLast = () => c.finish([...COMPLETE, '--specs', c.specs, '--board', file, ...DEPLOY, '--deploy-timeout', '0.01'], {}, '78')
+    const timedOut = await finishLast()
+    assert.equal(timedOut.code, 1, both(timedOut))
+    const urls = [firstUrl, 'https://git.example.com/owner/repo/pull/78']
+    assert.deepEqual(saved().result, { merged_prs: urls, deployment: 'unknown', summary: null })
+    assert.equal(status(), 'doing')
+    c.state.runs = runs([c.merge, 'completed', 'success'])
+    const unapplied = await finishLast()
+    assert.equal(unapplied.code, 1, both(unapplied))
+    has(unapplied.stdout, 'REQUEST-SCOPE-NOT-APPLIED')
+    assert.equal(status(), 'doing')
+    assert.deepEqual(inputs(hookLog).map(input => input.last_of_task), [false])
+    assert.ok(existsSync(spec))
+    writeFileSync(record, JSON.stringify({ ...saved(), applied_scope_version: 2 }))
+    const finished = await finishLast()
+    assert.equal(finished.code, 0, both(finished))
+    has(finished.stdout, 'REQUEST-DONE R1')
+    assert.deepEqual(saved().result, { merged_prs: urls, deployment: 'success', summary: null })
+    assert.equal(saved().state, 'done')
+    assert.equal(status(), 'done')
+    assert.deepEqual(inputs(hookLog).map(input => input.last_of_task), [false, true])
+    assert.equal(existsSync(spec), false)
   })
 
   test('정리 스크립트가 지우지 못한 워크트리는 알리고 흐름을 이어 간다', async (t) => {

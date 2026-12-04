@@ -60,20 +60,28 @@ orch request get --repo <대상> --id <번호> --json
 
 승인한 전송마다 ID를 보존한다. 받는 저장소 안에서 원본 저장소, 송신 Run, ID가 같은 전송은 기존 번호를 돌려준다. 저장소 경로는 주 체크아웃으로 맞춘다. 제목은 공백을 한 칸으로 모으고, 본문은 줄바꿈을 통일하고 양끝 공백을 뺀다. 비교한 제목이나 본문이 다르면 `REQUEST-DELIVERY-CONFLICT`를 돌려준다. 이미 기록한 전송은 대상 메인이 바뀌거나 종료돼도 같은 번호로 찾을 수 있다.
 
-송신 쪽 조회는 최초의 원본 저장소와 Run이 모두 일치해야 한다. 메인 세션은 대상 저장소와 번호로 조회해 `title`과 `body`를 함께 받는다. 송신 Run이 끝난 뒤에도 송신 쪽 조회가 가능하다. 세션 시작은 `REQUEST-NO-MAIN`에만 이어서 시도한다.
+송신 쪽 조회는 최초의 원본 저장소와 Run이 모두 일치해야 한다. 받는 메인은 `title`, 최초 `body`, 계획에 반영한 `applied_scope_version`을 함께 받는다. 송신 Run이 끝난 뒤에도 송신 쪽 조회가 가능하다. 세션 시작은 `REQUEST-NO-MAIN`에만 이어서 시도한다.
 
 | 응답 | 뜻 |
 | --- | --- |
 | `id`, `delivery_id` | 받는 저장소의 요청 번호와 전송 ID. 옛 요청의 전송 ID는 null |
 | `state`, `reason` | `sent`, `accepted`, `held`, `rejected`, `done`, `failed` 중 현재 상태와 이유 |
-| `response_version`, `changed` | 생성 시 버전은 1이고 상태, 이유, 전달 상태, 보드 반영 상태가 바뀌면 오른다. 전체 응답에는 `changed: true`가 붙는다 |
+| `response_version`, `changed` | 생성 시 버전은 1이고 상태, 이유, 전달, 보드, 범위 또는 결과가 바뀌면 오른다. 전체 응답에는 `changed: true`가 붙는다 |
 | `delivery_state`, `board` | 메인 알림이 확인되거나 메인이 답했으면 `delivered`, 아직이면 `pending`. `board.to`와 `board.from`은 항목 ID이며, 같은 보드를 쓰면 `from`은 null이다. `board.pending`은 반영을 기다리는 쪽의 목록이다 |
+| `result` | `merged_prs`에 머지된 PR 주소, `deployment`에 `success`, `not_required`, `unknown` 중 하나, `summary`에 결과 요약 또는 null을 담는다. 기록된 결과가 없으면 `result`가 null이다 |
+| `scope_version`, `scope_body`, `scope_proposals` | 현재 범위 버전과 본문, 변경 제안 목록이다. 처음에는 1, 최초 본문, 빈 목록이다. 제안마다 `proposal_id`, 기준 `scope_version`, 새 범위 `body`, `decision`(`pending`, `accepted`, `rejected`), `reason`을 담는다 |
 
 `--after-version`이 현재 버전과 같으면 `id`, `response_version`, `changed: false`만 받는다. 현재 버전보다 높으면 `REQUEST-VERSION-MISMATCH`가 온다. 없는 번호나 송신 연결 불일치는 `REQUEST-UNKNOWN`이다.
 
 표준 출력에는 JSON 객체 하나를 쓴다. 경고와 진단은 표준 오류로 받는다. 성공은 0, 전송이나 조회 실패는 1, 잘못된 인자는 2, 요청 없음이나 메인 부재 또는 상태 충돌은 3이다. 오류 객체에는 `code`, `reason`과 해당 요청이 이미 있을 때 `id`가 들어간다.
 
 원본을 기록한 뒤 메인 알림이 실패하면 `REQUEST-SEND-FAIL`에 번호가 들어간다. 그 번호나 전송 ID로 다시 조회한다. 보드 쓰기만 실패하면 응답은 성공이고 `board.pending`에 남는다. 대상 루프가 보드와 미발송 알림을 다시 처리한다. 답의 알림이 실패해도 메인의 답은 기록되며, 답 명령에 `REQUEST-NOTIFY-PENDING`이 표시된다. 알림은 조회 신호로 쓰고 최신 응답 버전을 확인한다.
+
+## 승인한 범위 변경 전달하기
+
+- 송신 쪽은 `orch request propose-scope <번호> --to <대상> --repo <원본> --run <최초 Run> --proposal-id <ID> --scope-version <버전> --body-file <파일> --json`으로 사용자가 승인한 새 범위 전체를 보낸다. 같은 ID, 버전, 본문이면 같은 제안이 돌아온다.
+- 받는 메인은 `orch request answer-scope <번호> --repo <대상> --proposal-id <ID> --decision <accept|reject> --reason <이유> --json`으로 답한다. 수락하면 현재 본문과 버전이 바뀌고 같은 버전의 다른 대기 제안은 이유와 함께 반려된다.
+- 받는 메인은 계획과 남은 단계에 새 범위를 적용한 뒤 `orch request mark-scope-applied <번호> --repo <대상> --scope-version <버전>`을 부른다. 그 전까지 완료와 보드 닫기를 보류한다. 세 범위 명령 모두 전체 JSON 응답을 돌려준다.
 
 ## 요청 받기
 
@@ -93,6 +101,10 @@ PR 없는 일, 메인이 직접 처리한 일, 마무리가 실패한 일은 직
 orch request done <n> [--reason "<이유>"]
 orch request fail <n> --reason "<이유>"
 ```
+
+전송 ID가 있는 요청의 직접 완료는 `done <번호> --scope-version <버전> --result-file <JSON>`을 쓴다. 위 표의 결과 객체를 파일에 담고 PR이 없으면 요약을 쓴다. PR이 있으면 마무리가 기록한 머지와 배포 결과를 사용한다. `fail <번호> --reason <이유>`에는 확인한 범위 버전과 결과 파일을 각각 붙일 수 있다. 배포 성공을 확인할 수 없으면 `unknown`을 쓴다. 두 명령에서 `--json`을 주면 전체 JSON 응답을 받는다.
+
+`finish-pr`은 중간 PR부터 머지 근거를 기록한다. 마지막 PR을 마무리할 때 남은 단계와 배포, 범위 적용을 함께 확인한다. 필요한 배포가 미확인이거나 최신 범위의 적용이 남았으면 이를 확인한 뒤 마무리를 다시 실행한다. 최종 완료를 처리하는 중에 범위를 수락하거나 별도로 끝내려 하면 `REQUEST-FINISHING`을 받는다. 마무리가 끝난 뒤 요청 상태를 다시 조회한다.
 
 요청으로 띄운 worker 의 사용자 결정 질문은 받은 메인이 자기 화면과 보드로 사용자에게 묻는다. 보낸 쪽에 넘기지 않는다.
 받은 요청 목록은 `orch request list --open` 이다.

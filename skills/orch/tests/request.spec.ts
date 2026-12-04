@@ -130,6 +130,7 @@ test('연동 전송은 송신 연결과 정규화한 내용이 같으면 현재 
   assert.deepEqual(first.value, {
     id: 'R1', delivery_id: 'approved-1', state: 'sent', reason: null, response_version: first.value.response_version,
     changed: true, delivery_state: 'delivered', board: { to: 'req-receiver-1', from: 'req-receiver-1', pending: [] },
+    result: null, scope_version: 1, scope_body: '로그인 오류를 고쳐 달라', scope_proposals: [],
   })
   assert.ok(first.value.response_version > 1)
   const alias = join(tmp, 'sender-alias')
@@ -225,6 +226,7 @@ test('받는 메인은 본문을 읽고 옛 파일은 전송 완료와 최초 �
   const old = record(receiver, 'R1')
   delete old.response_version
   delete old.board.pending
+  old.state = 'done'
   writeFileSync(join(receiver, '.orch/state/requests/R1.json'), JSON.stringify(old))
   const from = machine(getArgs(['--id', 'R1']))
   assert.equal(from.value.delivery_id, null)
@@ -232,6 +234,9 @@ test('받는 메인은 본문을 읽고 옛 파일은 전송 완료와 최초 �
   assert.equal(from.value.response_version, 1)
   assert.deepEqual(from.value.board.pending, [])
   assert.equal(from.value.body, undefined)
+  assert.equal(from.value.result, null)
+  assert.equal(from.value.scope_version, 1)
+  assert.equal(from.value.scope_body, '--json')
   const receiverArgs = ['get', '--repo', receiver, '--id', 'R1', '--json']
   assert.equal(machine(receiverArgs).value.body, '--json')
   orca({ caller: 'rA', runs: [{ id: 'rB', coordinator_handle: 'tB' }], terminals: [{ handle: 'tB', agentIdentity: 'claude' }] })
@@ -249,6 +254,61 @@ test('같은 보류 답의 재시도는 응답 버전과 알림을 그대로 둔
   const same = machine(getArgs(['--id', 'R1', '--after-version', String(before.response_version)])).value
   assert.equal(same.changed, false)
   assert.equal(sends().length, 2)
+})
+
+test('같은 요청의 범위 제안은 수락과 적용 뒤에만 완료할 수 있다', () => {
+  assert.equal(machine(sendArgs()).code, 0)
+  const body = join(tmp, 'scope.md')
+  writeFileSync(body, '모바일 로그인도 고친다\n')
+  const proposal = (id: string, version = '1') => ['propose-scope', 'R1', '--to', receiver, '--repo', sender, '--run', 'rA',
+    '--proposal-id', id, '--scope-version', version, '--body-file', body, '--json']
+  const answer = (id: string, decision: string) => ['answer-scope', 'R1', '--repo', receiver, '--proposal-id', id, '--decision', decision, '--reason', '검토 결과', '--json']
+  assert.equal(machine([...proposal('wrong'), '--run', 'other']).value.code, 'REQUEST-UNKNOWN')
+  const first = machine(proposal('a')).value
+  assert.equal(first.scope_body, '로그인 오류를 고쳐 달라')
+  assert.equal(first.scope_proposals[0].decision, 'pending')
+  assert.deepEqual(machine(proposal('a')).value, first)
+  writeFileSync(body, '다른 내용')
+  assert.equal(machine(proposal('a')).value.code, 'REQUEST-SCOPE-CONFLICT')
+  assert.equal(machine(proposal('b')).code, 0)
+  assert.equal(machine(proposal('c')).code, 0)
+  assert.equal(machine(answer('c', 'reject')).value.scope_version, 1)
+  const accepted = machine(answer('a', 'accept')).value
+  assert.equal(accepted.scope_body, '모바일 로그인도 고친다')
+  assert.equal(accepted.scope_version, 2)
+  assert.deepEqual(accepted.scope_proposals.map((p: Json) => p.decision), ['accepted', 'rejected', 'rejected'])
+  assert.deepEqual(machine(answer('a', 'accept')).value, accepted)
+  assert.equal(machine(answer('a', 'reject')).value.code, 'REQUEST-SCOPE-CONFLICT')
+  assert.equal(machine(proposal('stale')).value.code, 'REQUEST-SCOPE-VERSION-MISMATCH')
+  const file = join(tmp, 'result.json')
+  const result = { merged_prs: [], deployment: 'not_required', summary: '설정 위치를 확인했다' }
+  writeFileSync(file, JSON.stringify(result))
+  const done = (version: string) => ['done', 'R1', '--repo', receiver, '--scope-version', version, '--result-file', file, '--json']
+  assert.equal(machine(done('1')).value.code, 'REQUEST-SCOPE-VERSION-MISMATCH')
+  assert.equal(machine(done('2')).value.code, 'REQUEST-SCOPE-NOT-APPLIED')
+  assert.equal(board(receiver)[0].status, 'wait')
+  const apply = ['mark-scope-applied', 'R1', '--repo', receiver, '--scope-version', '2']
+  const applied = machine(apply).value
+  assert.deepEqual(machine(apply).value, applied)
+  assert.equal(machine(proposal('pending', '2')).code, 0)
+  const finished = machine(done('2')).value
+  assert.equal(finished.state, 'done')
+  assert.deepEqual(finished.result, result)
+  assert.equal(finished.scope_proposals.at(-1).decision, 'rejected')
+  assert.equal(machine(proposal('closed', '2')).value.code, 'REQUEST-CLOSED')
+})
+
+test('배포가 미확인인 연동 요청은 성공 대신 결과와 실패 이유를 남길 수 있다', () => {
+  assert.equal(machine(sendArgs()).code, 0)
+  const file = join(tmp, 'result.json')
+  const result = { merged_prs: [], deployment: 'unknown', summary: '배포를 확인하지 못했다' }
+  writeFileSync(file, JSON.stringify(result))
+  const args = ['R1', '--repo', receiver, '--scope-version', '1', '--result-file', file, '--json']
+  assert.equal(machine(['done', ...args]).value.code, 'REQUEST-RESULT-UNCONFIRMED')
+  const failed = machine(['fail', ...args, '--reason', '배포 실패']).value
+  assert.equal(failed.state, 'failed')
+  assert.equal(failed.reason, '배포 실패')
+  assert.deepEqual(failed.result, result)
 })
 
 test('--run 없이 부르면 보내지 않고 Run 을 만들고 루프에 묶는 다음 명령을 알린다', () => {

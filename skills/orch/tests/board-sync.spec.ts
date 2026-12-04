@@ -844,6 +844,24 @@ describe('board-sync 마지막 PR 판정', () => {
     assert.match(r.result.stdout, /a 는 PR 7 의 마무리\(finish-pr\)가 돌고 있어 그쪽에 맡긴다/)
   })
 
+  test('연동 요청에 연결된 항목만 최종 닫기를 PR 마무리에 맡긴다', () => {
+    rules()
+    states['7'] = states['8'] = states['9'] = 'MERGED'
+    for (const pr of [7, 8, 9]) states[`info:${pr}`] = { title: `[PROJ-${pr}] 마무리`, headRefName: `feat/pr-${pr}` }
+    const dir = join(tmp, '.orch/state/requests')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'R1.json'), JSON.stringify({ id: 'R1', number: 1, repo: tmp, title: '연동 요청', state: 'accepted', from: { repo: tmp, run: 'r' },
+      delivery_id: 'approval', board: { to: 'integrated' }, scope_version: 2 }))
+    writeFileSync(join(dir, 'R2.json'), JSON.stringify({ id: 'R2', number: 2, repo: tmp, title: '기존 요청', state: 'accepted', from: { repo: tmp, run: 'r' },
+      board: { to: 'legacy' } }))
+    const r = sync(['integrated', 'legacy', 'ordinary'].map((id, index) => ({ id, status: 'doing', pr: String(index + 7), details: [`1. PR #${index + 7}`] })))
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.integrated.status, 'doing')
+    assert.equal(r.board.integrated.pr, '7')
+    assert.equal(r.board.legacy.status, 'done')
+    assert.equal(r.board.ordinary.status, 'done')
+  })
+
   test('gh 조회가 실패해 판정하지 못하면 고치지 않고 다음 틱에 다시 판정한다', () => {
     rules()
     states['7'] = 'MERGED'

@@ -28,7 +28,7 @@ export async function notifyUnacked(ctx: StepContext, _state: StepState): Promis
           continue
         }
       }
-      if (record.pending_done && !isClosed(record.state)) {
+      if (record.delivery_id === undefined && record.pending_done && !isClosed(record.state)) {
         const done = answerRequest(ctx.repo, record.number, 'done', record.pending_done.reason, ctx.primary, new Date(now).toISOString())
         log(done.ok ? `REQUEST-DONE ${record.id} to=${done.target}` : `REQUEST-DONE-FAIL ${record.id} ${done.line}`)
         continue
