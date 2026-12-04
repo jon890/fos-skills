@@ -1,5 +1,9 @@
 # CHANGELOG: orch
 
+## 0.35.12 (2026-12-04)
+
+- Run 을 새 코디네이터 터미널에 묶은 뒤 `orch loop start` 를 부르면 옛 터미널에서 돌던 루프를 다시 띄운다.
+
 ## 0.35.11 (2026-12-04)
 
 - `orch worker report` 가 빠진 `--from`, `--task-id`, `--dispatch-id` 를 한 줄로 모두 알린다.
