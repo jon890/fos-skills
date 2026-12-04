@@ -27,7 +27,7 @@ metadata:
 | 1 | 기준과 범위 | 확인한 모델·런타임 기록(없으면 검증 공백 표기)과 `collect_targets.ts` 의 대상 목록이 있다 | `scripts/target_files.ts` |
 | 2 | 실측 | `run_checks.ts` 의 표에 실행 실패가 없고, 대상 파일 수가 1 이상이고, `--list` 결과와 돌린 블록과 읽어서 판정한 블록을 이유와 함께 적었다 | `scripts/`, `references/run-doc-snippets.md` |
 | 3 | 의미 감사 | 문장과 절마다 판정과 근거 등급이 붙었다 | `references/audit-axes.md`, `references/judgment.md` |
-| 4 | 판정표와 승인 | 판정표를 냈고 사용자가 고칠 항목을 정했다 | |
+| 4 | 보고서와 승인 | 사용자에게 보고서를 보여 주었고 사용자가 고칠 항목을 정했다 | [승인 보고서](references/approval-report.md) |
 | 5 | 교정 | 승인 항목만 고쳤다 | |
 | 6 | 재검증 | 2단계 측정을 같은 범위에서 다시 통과했고, 저장소 CI 의 job 에 대응하는 로컬 명령을 모두 돌렸다 | |
 
@@ -131,12 +131,12 @@ node "$SKILL_DIR/scripts/run_checks.ts" "$ROOT" --base "$BASE"
 node "$SKILL_DIR/scripts/find_test_requirements.ts" "$ROOT" "## 언제 쓰나" "## 일곱 단계" --document "$DOCUMENT"
 ```
 
-## 4. 판정표와 승인
+## 4. 보고서와 승인
 
 나눠 맡겼으면 돌아온 회신을 한 표로 모은다.
 같은 절을 둘 이상이 지적했으면 한 줄로 합치고 근거를 함께 적는다.
 
-수정 전 다음 형식으로 보고한다.
+고칠 사람이 참조할 작업 파일에 다음 형식으로 판정표를 남긴다.
 
 | 대상 절 | 판정 | 근거 | 등급 |
 |---|---|---|---|
@@ -148,12 +148,11 @@ node "$SKILL_DIR/scripts/find_test_requirements.ts" "$ROOT" "## 언제 쓰나" "
 **추정만으로 유지하거나 제거하지 않는다.**
 `추가` 는 감사 중 실측한 함정이나 새 모델의 약점에 맞설 지시가 지침에 없을 때 쓴다.
 `해결됨` 과 `세션 실측` 은 사용 기록 모드에서만 쓴다. 기준은 `references/usage-audit.md` 의 「5. 판정」 이 소유한다.
-찾아서 해당 문장이 없었던 확인은 표에 넣지 않고, 표 아래에 검색한 명령과 0건이라는 결과로 적는다.
+
+[`references/approval-report.md`](references/approval-report.md) 의 순서대로 사용자에게 HTML 보고서를 보여 주고 고칠 항목을 묻는다. 사용자가 고르거나 한꺼번에 승인한 항목을 판정표에 표시한다.
 
 **승인 뒤 범위가 커지면 3단계로 되돌아간다.**
-판정표가 승인 단위이므로 그 표에 없는 항목은 승인받은 것이 아니다.
-새 항목이 `references/audit-axes.md` 의 축에 해당하면 그 축으로 판정해 표에 줄을 더하고
-다시 승인받는다. 어느 축에도 해당하지 않으면 이 스킬이 다룰 대상이 아니다.
+새 항목이 `references/audit-axes.md` 의 축에 해당하면 그 축으로 판정해 판정표와 보고서에 추가하고 그 항목의 승인을 받는다.
 
 ## 5. 교정
 
