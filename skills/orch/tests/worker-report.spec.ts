@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
@@ -15,28 +15,69 @@ const FAKE_ORCA = `#!/usr/bin/env bash
 for a in "$@"; do printf '[%s]' "$a" >> "$FAKE_LOG"; done; echo >> "$FAKE_LOG"
 echo "$FAKE_SEND_OUT"; exit "\${FAKE_SEND_RC:-0}"
 `
+const FAKE_GH = `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "$FAKE_GH_LOG"
+if [ "\${FAKE_GH_RC:-0}" != 0 ]; then echo "\${FAKE_GH_ERR:-gh failed}" >&2; exit "$FAKE_GH_RC"; fi
+printf '%s\\n' "\${FAKE_GH_OUT:-}"
+`
+const SENT = '{"ok":true,"result":{"message":{"id":"msg_r"}}}'
 const PASSIVE = '{"ok":true,"result":{"recordedOnTask":"task_1","dispatchId":"ctx_1","next":"Recorded as passive progress note on task task_1; NOT delivered as mail and did not wake your coordinator."}}'
 
 let tmp: string
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'worker-report-')))
   writeFileSync(join(tmp, 'orca'), FAKE_ORCA)
+  writeFileSync(join(tmp, 'gh'), FAKE_GH)
   chmodSync(join(tmp, 'orca'), 0o755)
+  chmodSync(join(tmp, 'gh'), 0o755)
 })
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
-function invoke(args: string[], out = '{"ok":true,"result":{"message":{"id":"msg_r"}}}', rc = 0) {
-  const result = spawnSync(process.execPath, [SCRIPT, ...args], {
-    encoding: 'utf8',
-    env: { ...process.env, PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`, ORCA: join(tmp, 'orca'), FAKE_LOG: join(tmp, 'log'), FAKE_SEND_OUT: out, FAKE_SEND_RC: String(rc), ORCH_OUTPUT: 'short' },
-  })
+function invoke(args: string[], out = SENT, rc = 0, cwd?: string, extra: NodeJS.ProcessEnv = {}) {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
+    ORCA: join(tmp, 'orca'),
+    FAKE_LOG: join(tmp, 'log'),
+    FAKE_SEND_OUT: out,
+    FAKE_SEND_RC: String(rc),
+    ORCH_OUTPUT: 'short',
+    GH: join(tmp, 'gh'),
+    FAKE_GH_LOG: join(tmp, 'gh-log'),
+    ORCH_GH_CACHE: '0',
+    ORCH_DIR: tmp,
+    ...extra,
+  }
+  delete env.GIT_DIR
+  delete env.GIT_WORK_TREE
+  const result = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8', env, cwd })
   let log = ''
+  let ghLog = ''
   try { log = readFileSync(join(tmp, 'log'), 'utf8') } catch { /* 부르지 않았다 */ }
-  return { ...result, log }
+  try { ghLog = readFileSync(join(tmp, 'gh-log'), 'utf8') } catch { /* gh 를 부르지 않았다 */ }
+  return { ...result, log, ghLog }
 }
 
-function report(args: string[], out = '{"ok":true,"result":{"message":{"id":"msg_r"}}}', rc = 0) {
-  return invoke(['--from', 'term_w', '--task-id', 'task_1', '--dispatch-id', 'ctx_1', ...args], out, rc)
+function report(args: string[], out = SENT, rc = 0, cwd?: string, extra: NodeJS.ProcessEnv = {}) {
+  return invoke(['--from', 'term_w', '--task-id', 'task_1', '--dispatch-id', 'ctx_1', ...args], out, rc, cwd, extra)
+}
+
+function commitRepo(): { dir: string; sha: string } {
+  const dir = join(tmp, 'repo')
+  mkdirSync(dir)
+  const gitEnv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' }
+  delete gitEnv.GIT_DIR
+  delete gitEnv.GIT_WORK_TREE
+  const git = (gitArgs: string[]) => {
+    const done = spawnSync('git', gitArgs, { cwd: dir, encoding: 'utf8', env: gitEnv })
+    assert.equal(done.status, 0, `${gitArgs.join(' ')}: ${done.stderr}`)
+    return done
+  }
+  git(['init', '-q', '-b', 'main'])
+  writeFileSync(join(dir, 'f'), 'a\n')
+  git(['add', 'f'])
+  git(['commit', '-q', '-m', 'a'])
+  return { dir, sha: git(['rev-parse', 'HEAD']).stdout.trim() }
 }
 
 describe('worker-report', () => {
@@ -47,6 +88,49 @@ describe('worker-report', () => {
     assert.match(r.log, /\[--type\]\[merge_ready\]/)
     assert.match(r.log, new RegExp(`\\[--body\\]\\[준비됨 #42, head ${SHA}\\]`))
     assert.match(r.log, /\[--task-id\]\[task_1\]\[--dispatch-id\]\[ctx_1\]/)
+    assert.equal(r.ghLog, '')
+  })
+
+  test('--head 가 없으면 PR head 가 로컬 HEAD 와 같을 때 그 SHA 로 보낸다', () => {
+    const repo = commitRepo()
+    const r = report(['--ready', '42'], SENT, 0, repo.dir, { FAKE_GH_OUT: JSON.stringify({ headRefOid: repo.sha.toUpperCase() }) })
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.ghLog, /pr view 42 --json headRefOid/)
+    assert.match(r.log, new RegExp(`\\[--body\\]\\[준비됨 #42, head ${repo.sha}\\]`))
+  })
+
+  test('PR head 와 로컬 HEAD 가 다르면 보내지 않고 두 SHA 와 함께 2 다', () => {
+    const repo = commitRepo()
+    const remote = 'a'.repeat(40)
+    const r = report(['--ready', '42'], SENT, 0, repo.dir, { FAKE_GH_OUT: JSON.stringify({ headRefOid: remote }) })
+    assert.equal(r.status, 2, r.stderr)
+    assert.equal(r.log, '')
+    assert.match(r.stderr, new RegExp(`PR #42 의 head ${remote} 와 로컬 HEAD ${repo.sha} 가 다르다`))
+    assert.match(r.stderr, /push 하지 않았거나 PR 이 앞서 있다/)
+  })
+
+  test('PR head 조회가 실패하면 로컬 HEAD 로 보내고 경고 한 줄을 낸다', () => {
+    const repo = commitRepo()
+    const failed = report(['--ready', '42'], SENT, 0, repo.dir, { FAKE_GH_RC: '1' })
+    assert.equal(failed.status, 0, failed.stderr)
+    assert.match(failed.stderr, /worker-report: PR head 를 읽지 못해 로컬 HEAD 를 쓴다/)
+    assert.equal(failed.stderr.trim().split('\n').length, 1)
+    assert.match(failed.log, new RegExp(`\\[--body\\]\\[준비됨 #42, head ${repo.sha}\\]`))
+
+    const bad = report(['--ready', '7'], SENT, 0, repo.dir, { FAKE_GH_OUT: '{"headRefOid":"abc"}' })
+    assert.equal(bad.status, 0, bad.stderr)
+    assert.match(bad.stderr, /PR head 를 읽지 못해 로컬 HEAD 를 쓴다/)
+    assert.match(bad.log, new RegExp(`준비됨 #7, head ${repo.sha}`))
+  })
+
+  test('로컬 HEAD 를 읽지 못하면 gh 를 부르지 않고 2 다', () => {
+    const bare = join(tmp, 'empty')
+    mkdirSync(bare)
+    const r = report(['--ready', '42'], SENT, 0, bare)
+    assert.equal(r.status, 2, r.stderr)
+    assert.match(r.stderr, /HEAD 를 읽지 못했다/)
+    assert.equal(r.log, '')
+    assert.equal(r.ghLog, '')
   })
 
   test('--body 는 둘째 줄부터 붙고 제목은 첫 줄이다', () => {

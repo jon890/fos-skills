@@ -1,0 +1,2 @@
+- `orch worker report --ready` 가 `--head` 를 생략하면 PR head 를 읽는다
+- 로컬 HEAD 와 다르면 보내지 않는다. 조회가 실패하면 로컬 HEAD 를 쓰고 경고한다

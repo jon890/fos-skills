@@ -32,6 +32,12 @@ function git(args: string[], cwd = repo): void {
   assert.equal(done.status, 0, `git ${args.join(' ')}: ${done.stderr}`)
 }
 
+function porcelain(paths: string[], cwd = repo): string {
+  const done = spawnSync('git', ['status', '--porcelain', '--', ...paths], { cwd, encoding: 'utf8', env })
+  assert.equal(done.status, 0, done.stderr)
+  return done.stdout
+}
+
 function write(file: string, text: string): void {
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, text)
@@ -647,11 +653,56 @@ describe('ADR 예약', () => {
     assert.equal(ok(done), 'RESERVED api V5 db/api/V5__add_index.sql\nRENAMED db/api/V3__add_index.sql db/api/V5__add_index.sql\n')
     assert.equal(existsSync(join(repo, 'db', 'api', 'V3__add_index.sql')), false)
     assert.equal(readFileSync(join(repo, 'db', 'api', 'V5__add_index.sql'), 'utf8'), 'create index i on t(c);\n')
+    assert.equal(porcelain(['db/api/V3__add_index.sql', 'db/api/V5__add_index.sql'], repo), '?? db/api/V5__add_index.sql\n')
     // 같은 번호를 다시 받으면 바꿀 것이 없다
     assert.match(ok(reserve([...args, '--again', '--rename'], { cwd: repo })), /^RESERVED api V5 db\/api\/V5__add_index\.sql\nRENAME-NONE /)
     const bad = reserve([...args, '--rename'], { cwd: repo })
     assert.equal(bad.status, 2)
     assert.match(bad.stderr, /--rename 은 --again 과 함께/)
+  })
+
+  test('--again --rename 은 추적 중인 파일을 git mv 로 스테이징한다', () => {
+    github()
+    git(['checkout', '-q', '-B', 'feat-a'])
+    const args = ['--module', 'api', '--name', 'add_index', '--branch', 'feat-a']
+    const oldPath = 'db/api/V3__add_index.sql'
+    const newPath = 'db/api/V5__add_index.sql'
+    assert.equal(ok(reserve(args, { cwd: repo })), `RESERVED api V3 ${oldPath}\n`)
+    write(join(repo, oldPath), 'create index i on t(c);\n')
+    git(['add', oldPath])
+    git(['commit', '-q', '-m', 'migration'])
+    assert.equal(ok(reserve(['--module', 'api', '--name', 'other', '--branch', 'feat-c'], { cwd: repo })), 'RESERVED api V4 db/api/V4__other.sql\n')
+    assert.equal(ok(reserve([...args, '--again', '--rename'], { cwd: repo })), `RESERVED api V5 ${newPath}\nRENAMED ${oldPath} ${newPath}\n`)
+    assert.equal(porcelain([oldPath, newPath], repo), `R  ${oldPath} -> ${newPath}\n`)
+  })
+
+  test('--again --rename 은 추적 중인 ADR 의 본문 수정까지 인덱스에 둔다', () => {
+    write(join(repo, 'docs/adr/ADR-B29-base.md'), '# ADR-B29\n')
+    git(['add', 'docs/adr'])
+    git(['commit', '-q', '-m', 'prefixed adr'])
+    git(['push', '-q', 'origin', 'main'])
+    git(['checkout', '-q', '-B', 'feat-a'])
+    github({ open: [openPr(7, 'feat-b', 'docs/adr/ADR-B30-other.md')] })
+
+    const args = ['--kind', 'adr', '--module', 'root', '--name', 'a', '--branch', 'feat-a']
+    const oldPath = 'docs/adr/ADR-B31-a.md'
+    const newPath = 'docs/adr/ADR-B33-a.md'
+    assert.equal(ok(reserve(args, { cwd: repo })), `RESERVED root ADR-B31 ${oldPath}\n`)
+    write(join(repo, oldPath), '# ADR-B31\n')
+    git(['add', oldPath])
+    git(['commit', '-q', '-m', 'adr file'])
+    github({ open: [openPr(7, 'feat-b', 'docs/adr/ADR-B32-other.md'), openPr(8, 'feat-a', oldPath)] })
+
+    assert.equal(ok(reserve([...args, '--again', '--rename'], { cwd: repo })), `RESERVED root ADR-B33 ${newPath}\nRENAMED ${oldPath} ${newPath}\n`)
+    const staged = spawnSync('git', ['show', `:${newPath}`], { cwd: repo, encoding: 'utf8', env })
+    assert.equal(staged.status, 0, staged.stderr)
+    assert.equal(staged.stdout, '# ADR-B33\n')
+    const listed = spawnSync('git', ['ls-files', '--', oldPath, newPath], { cwd: repo, encoding: 'utf8', env })
+    assert.equal(listed.stdout, `${newPath}\n`)
+    const status = porcelain([oldPath, newPath], repo)
+    assert.doesNotMatch(status, /^\?\?/m)
+    assert.doesNotMatch(status, /^ /m)
+    assert.doesNotMatch(status, /^.M/m)
   })
 
   test('--rename 은 기준 브랜치에 있는 파일, 다른 브랜치, 다른 저장소의 파일을 바꾸지 않는다', () => {

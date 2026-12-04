@@ -5,8 +5,9 @@
 // 왜 따로 두나: Orca 는 진행 중인 dispatch 가 자기 코디네이터에게 보낸 `--type status` 를 진행 메모로만 남기고 메일로 보내지 않는다.
 //   응답이 `recordedOnTask` 와 「NOT delivered as mail」 이다(2026-12-03 실측). 그래서 「준비됨」 status 는 코디네이터를 깨우지 못했다.
 //   준비됨은 `--type merge_ready`, 검증 요청은 `--type question` 으로 보낸다. 완료 판정은 옛 준비됨 question 도 계속 읽는다.
-// --ready: 첫 줄을 `준비됨 #<PR>, head <40자리 SHA>` 로 만든다. --head 가 없으면 지금 폴더의 `git rev-parse HEAD` 를 쓴다.
-//   --body 를 함께 주면 둘째 줄부터 붙인다(HOLD 이유 같은 덧붙임).
+// --ready: 첫 줄을 `준비됨 #<PR>, head <40자리 SHA>` 로 만든다. --head 가 없으면 `gh pr view <PR> --json headRefOid` 로 PR head 를 읽는다.
+//   로컬 HEAD 와 다르면 보내지 않고 2 로 끝난다. push 하지 않았거나 PR 이 앞서 있다는 뜻이다. 두 SHA 를 함께 알린다.
+//   gh 조회가 실패하면 로컬 HEAD 를 쓰고 stderr 에 경고 한 줄을 낸다. --body 를 함께 주면 둘째 줄부터 붙인다(HOLD 이유 같은 덧붙임).
 // --subject: 없으면 본문 첫 줄이다.
 // Orca 응답이 진행 메모(passive)면 보내지 못한 것으로 보고 4 로 끝난다. 메일로 갔다는 근거는 응답의 메시지 ID 다.
 // 종료: 0 보냈다(`REPORTED <메시지 id>`), 2 사용법 오류나 send 실패, 4 진행 메모로만 남았다(`PASSIVE`).
@@ -16,6 +17,7 @@ import { objectOr } from '../core/json.ts'
 import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
+import { ghJson } from '../lib/gh.ts'
 import { orcaBin, withFull } from '../lib/orca.ts'
 import { run } from '../lib/proc.ts'
 import { short } from '../lib/output.ts'
@@ -24,7 +26,8 @@ const USAGE = [
   '사용법: orch worker report --from <터미널> --task-id <Task> --dispatch-id <Dispatch>',
   '                           (--ready <PR> [--head <SHA>] [--body <덧붙임>] | --body <본문> | --body-file <파일>) [--subject <제목>]',
   '준비됨은 merge_ready 로, 검증 요청은 question 으로 보내 코디네이터를 깨운다.',
-  '--ready 는 첫 줄을 `준비됨 #<PR>, head <SHA>` 로 만든다. --head 가 없으면 지금 폴더의 HEAD 다.',
+  '--ready 는 첫 줄을 `준비됨 #<PR>, head <SHA>` 로 만든다. --head 가 없으면 PR head 를 읽는다.',
+  '로컬 HEAD 와 다르면 보내지 않고 2 로 끝난다. PR head 를 읽지 못하면 로컬 HEAD 를 쓰고 경고한다.',
   '0 REPORTED 면 턴을 끝낸다. 4 PASSIVE 면 메일로 가지 않은 것이라 orch worker ask 로 같은 내용을 묻는다. 2 면 오류 안내를 따른다.',
 ].join('\n')
 
@@ -58,6 +61,23 @@ function isPassive(output: string): boolean {
 function sentIdOf(output: string): string {
   const result = load(output)
   return String(objectOr(result.message, null)?.id || result.messageId || result.id || '').trim()
+}
+
+// --head 를 생략했을 때의 보고 SHA. 캐시를 쓰지 않는다. gate 가 본 head 와 어긋난 값을 보내면 안 된다.
+function resolveReadyHead(pr: string): { head: string } | { error: string } {
+  const rev = run(['git', 'rev-parse', 'HEAD'])
+  const local = rev.stdout.trim()
+  if (rev.code !== 0 || !SHA.test(local)) return { error: 'worker-report: HEAD 를 읽지 못했다. --head 로 준다' }
+  const got = ghJson<{ headRefOid?: unknown }>(['pr', 'view', pr, '--json', 'headRefOid'], { cache: false })
+  const remote = got.ok && typeof got.data.headRefOid === 'string' ? got.data.headRefOid.trim() : ''
+  if (!got.ok || !SHA.test(remote)) {
+    err('worker-report: PR head 를 읽지 못해 로컬 HEAD 를 쓴다')
+    return { head: local }
+  }
+  if (remote.toLowerCase() !== local.toLowerCase()) {
+    return { error: `worker-report: PR #${pr} 의 head ${remote.toLowerCase()} 와 로컬 HEAD ${local.toLowerCase()} 가 다르다. push 하지 않았거나 PR 이 앞서 있다` }
+  }
+  return { head: remote }
 }
 
 function main(argv: string[]): number {
@@ -110,12 +130,12 @@ function main(argv: string[]): number {
     }
     let head = values.head
     if (head === undefined) {
-      const rev = run(['git', 'rev-parse', 'HEAD'])
-      head = rev.stdout.trim()
-      if (rev.code !== 0) {
-        err('worker-report: HEAD 를 읽지 못했다. --head 로 준다')
+      const resolved = resolveReadyHead(values.ready)
+      if ('error' in resolved) {
+        err(resolved.error)
         return 2
       }
+      head = resolved.head
     }
     if (!SHA.test(head)) {
       err(`worker-report: head 는 40자리 SHA 다: ${head}`)
