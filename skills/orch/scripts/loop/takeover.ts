@@ -28,16 +28,15 @@
 //       worker-start 가 --terminal 과 --worktree 를 받는다(이유: CLI 가 이어 붙이기를 모른다)
 //     abandon 이 실패하면 WORKER-NOT-MOVED <터미널> <dispatch> abandon 실패. worker-start 가 실패하면 다시 시도하지 않고
 //     WORKER-MOVE-FAIL <터미널> <이어받기 파일> 이다. 그 터미널은 dispatch 가 없어 orch worker adopt 로 잇는다.
-//     성공하면 앞 기록을 복사해 새 dispatch 로 띄우기 기록을 남기고 앞 기록은 지운다. 보드의 그 worker 줄은 새 dispatch 로 다시 잇는다
+//     성공하면 앞 기록을 복사해 새 dispatch 로 띄우기 기록을 남기고 앞 기록은 지운다. 보드의 그 worker 줄은 lib/board-relink.ts 로 새 dispatch 로 바꾼다
 //     (끊긴 worker 로 보지 않게 한다). WORKER-MOVED <터미널> <앞 dispatch> <새 dispatch> 다.
 //     옮길 Run 의 worker 목록을 읽지 못하면 WORKER-LIST-FAIL <Run> <이유> 다.
 //     옮기지 못한 worker 와 조회에 실패한 Run 은 takeover.json 에 남긴다. 새 메인은 마지막 보고를 읽기 전용으로 확인한다.
 
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
-import { boardWorkerRows } from '../core/board-workers.ts'
+import { join, resolve } from 'node:path'
 import { isObject, objectOr } from '../core/json.ts'
 import { LIVE_DISPATCH } from '../core/workers.ts'
 import { classify, screenLines, screenTail } from '../core/screen.ts'
@@ -45,14 +44,12 @@ import { context } from '../core/completion.ts'
 import { senderOf, subjectOf } from '../core/message-fields.ts'
 import { isQuietStop } from '../core/stop-reports.ts'
 import { isFile } from '../lib/fs.ts'
-import { BOARD_BIN, readBoard } from '../lib/board.ts'
-import { boardPath } from '../lib/board-file.ts'
 import { allLaunches, forgetLaunch, readLaunch, recordLaunch } from '../lib/launched.ts'
+import { relinkBoard } from '../lib/board-relink.ts'
 import { terminalFacts } from '../lib/main-coordinator.ts'
 import { orca, orcaJson } from '../lib/orca.ts'
 import { rowHandles } from '../lib/ownership.ts'
 import { makeParent, pathOf } from '../lib/paths.ts'
-import { NO_LIMIT_MS, run, scriptCommand } from '../lib/proc.ts'
 import { openRequests } from '../lib/requests.ts'
 import { notifyRun } from '../lib/run-notice.ts'
 import { handover } from '../lib/sessions.ts'
@@ -116,22 +113,6 @@ function receiptValue(stdout: string, keys: string[]): string {
     if (typeof value === 'string' && value) return value
   }
   return ''
-}
-
-// 보드의 앞 dispatch 줄을 새 dispatch 로 다시 잇는다. 보드가 없거나 그 줄이 없으면 아무것도 하지 않는다
-function relinkBoard(repo: string, worktree: string, branch: string, before: string, after: string): string | null {
-  const file = boardPath(repo)
-  if (!existsSync(file)) return null
-  let items
-  try { items = readBoard(file) } catch (e) { return `보드를 읽지 못했다: ${oneLine(e)}` }
-  for (const item of items) {
-    const row = boardWorkerRows(item).find((r) => r.dispatch === before)
-    if (!row) continue
-    const bin = process.env.BOARD_BIN || BOARD_BIN
-    const done = run(scriptCommand(bin, ['worker-add', item.id, row.role, '--worktree', basename(worktree), '--branch', branch, '--dispatch', after, '--file', file]), { timeoutMs: NO_LIMIT_MS })
-    return done.code === 0 ? null : `보드 ${item.id} 의 worker 줄을 잇지 못했다: ${oneLine(done.stderr || done.stdout)}`
-  }
-  return null
 }
 
 export function moveWorkers(repo: string, fromRuns: string[], toRun: string): { lines: string[]; remaining: string[]; workers: Record<string, PendingWorker[]> } {
