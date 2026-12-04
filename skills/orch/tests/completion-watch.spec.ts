@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { tempDir } from '../../../modules/testkit/temp.ts'
 import { fakeBin, type FakeBin } from './fixtures/fake-bin.ts'
 import { watchCompletions } from '../scripts/loop/completion-watch.ts'
+import { mergeNotice } from '../scripts/core/merge-notice.ts'
 import { forgetLaunch, recordLaunch } from '../scripts/lib/launched.ts'
 import { recordHistory } from '../scripts/lib/launch-history.ts'
 import { skipsPrReady } from '../scripts/lib/spec.ts'
@@ -77,6 +78,42 @@ test('status 100행 뒤의 준비 상태는 inbox 에서 읽어 ready 이벤트�
   await watchCompletions(repo,'R','main')
   assert.equal(notices().length,0)
   assert.equal(JSON.parse(readFileSync(join(repo, 'chosen.json'), 'utf8')).items[0].pr, 7)
+})
+
+for (const sample of [
+  { name: '이전 작업에서 준비한 PR의 머지 알림', accepted: true },
+  { name: '열린 PR', state: 'OPEN' },
+  { name: '다른 머지 커밋', commit: 'c'.repeat(40) },
+  { name: '다른 HEAD의 준비 보고', readyHead: 'b'.repeat(40) },
+  { name: '다른 dispatch의 준비 보고', readyDispatch: 'elsewhere' },
+  { name: '머지 알림과 별개인 후속 지시', spec: '머지 뒤 다른 자료를 확인한다.' },
+]) test(`${sample.name} 뒤 완료 보고의 근거를 확인한다`, async () => {
+  const head = 'a'.repeat(40)
+  const merge = 'd'.repeat(40)
+  recordHistory(repo, { dispatch: 'original', task: 'original-task', run: 'R', branch: 'feat/x', worktree: repo,
+    at: '2026-11-10T00:00:10Z', title: null, row: null, retry_of: null })
+  const ready = { id: 'ready', type: 'merge_ready', run_id: 'R', from_handle: 'old-terminal', created_at: '2026-11-10T00:00:30Z',
+    payload: JSON.stringify({ taskId: 'original-task', dispatchId: sample.readyDispatch ?? 'original' }),
+    body: `준비됨 #7, head ${sample.readyHead ?? head}` }
+  const completed = { ...done('followup'), outcome: 'succeeded' }
+  const spec = sample.spec ?? `${mergeNotice(7, merge)}\n\n할 일: 이 턴에서 실행한다.`
+  const show = { dispatch: { id: 'followup', runId: 'R', taskId: 'task', followUpOf: 'original' } }
+  const result = (data: unknown) => JSON.stringify({ ok: true, result: data })
+  bin.setRules([
+    { args: ['check', 'worker_done'], stdout: envelope([completed]) },
+    { args: ['check', 'status,question,merge_ready'], stdout: envelope([]) },
+    { args: ['inbox'], stdout: envelope([ready]) },
+    { args: ['worker-show', 'followup'], stdout: result(show) },
+    { args: ['task-list'], stdout: result({ tasks: [{ id: 'task', spec }] }) },
+    { args: ['send'], stdout: result({ message: { id: 'notice' } }) },
+  ])
+  const gh = fakeBin(repo, 'gh', [{ args: ['view', '7'], stdout: JSON.stringify({ number: 7, headRefName: 'feat/x',
+    headRefOid: head, state: sample.state ?? 'MERGED', mergeCommit: { oid: sample.commit ?? merge } }) }])
+  process.env.GH = gh.path
+  await watchCompletions(repo, 'R', 'main')
+  assert.deepEqual(state().suspects, sample.accepted ? [] : ['followup'])
+  assert.equal(notices().length, sample.accepted ? 0 : 1)
+  assert.ok(state().ids.includes('followup'))
 })
 test('띄우기 기록이 지워져도 영구 이력의 리뷰 지시서와 첫 판정 status 로 리뷰 worker 완료를 의심하지 않는다', async () => {
   const spec = join(repo, 'spec-review.md'); writeFileSync(spec, '# 리뷰\n\n리뷰 PR: #9\n')
