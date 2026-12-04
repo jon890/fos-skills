@@ -27,7 +27,7 @@
 //        6 에서 옛 터미널 밖의 터미널이 없음을 봤으므로 그 사이에 생긴 터미널만 닫는다. 닫을 때마다 `RELAUNCH-SHELL <handle>` 을 낸다
 //     9. Task 상태를 다시 읽어 failed, blocked 면 --retry-of <옛 dispatch> 를, ready 면 그것 없이(그 밖의 상태는 RELAUNCH-FAIL task)
 //        launch-worker --spec <기록의 지시서> --repo <주 checkout> --task <Task> --run <Run> 을 자식으로 부른다. 자식의 출력은 그대로 낸다
-//    10. 자식이 새 dispatch 를 띄웠으면(LAUNCHED 나 STALLED-START 줄) 보존 표시를 지운다. 살아 있는 새 dispatch 가 워크트리를 지킨다.
+//    10. 자식이 새 dispatch 를 띄웠으면(LAUNCHED, STALLED-START, LAUNCH-WAITING-PERSON 줄) 보존 표시를 지운다. 살아 있는 새 dispatch 가 워크트리를 지킨다.
 //        띄우지 못했으면 표시를 남긴다. 같은 명령을 다시 부르면 abandon 된 옛 dispatch 를 받아 8 을 건너뛰고 9 부터 한다
 //
 // 출력 줄:
@@ -37,7 +37,7 @@
 //     RELAUNCH-FAIL <단계> <이유> NEXT <명령>                  7~9 의 실패. 종료 코드 1(launch 단계는 자식의 종료 코드).
 //                                                              보존 표시는 남는다(8 에서 dispatch 가 살아 있는 abandon 실패는 지운다). NEXT 는 받은 옵션을 그대로 다시 준다
 //     RELAUNCHED <옛 dispatch> <새 dispatch>                   성공. 종료 코드 0. 그 앞에 자식의 LAUNCHED 줄이 있다
-//     자식이 STALLED-START 로 끝나면 자식의 종료 코드(1)를 그대로 낸다
+//     자식이 STALLED-START 나 LAUNCH-WAITING-PERSON(첫 화면에서 사람 대기)으로 끝나면 자식의 종료 코드(1)를 그대로 낸다
 // 사용법 오류는 2 다. WORKER_ARGS 에 --terminal, --task, --retry-of 를 주면 사용법 오류다.
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
@@ -444,7 +444,7 @@ async function relaunch(a: Args, t: Target, execute: typeof runAsync): Promise<n
     env: { ...env, ORCH_RELAUNCH_TURN: reservedTurn },
   })
   relay(launched)
-  const started = /^(?:LAUNCHED|STALLED-START) (\S+)/m.exec(launched.stdout)
+  const started = /^(?:LAUNCHED|STALLED-START|LAUNCH-WAITING-PERSON) (\S+)/m.exec(launched.stdout)
   if (started) {
     releaseRelaunch(t.repo, t.dispatch)
     if (launched.code === 0) out(`RELAUNCHED ${t.dispatch} ${started[1]}`)

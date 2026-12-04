@@ -13,7 +13,7 @@ import { launchHistory, recordHistory } from '../scripts/lib/launch-history.ts'
 import { readLaunch, recordLaunch } from '../scripts/lib/launched.ts'
 import { claudeProjectName } from '../scripts/lib/session-tokens.ts'
 import { selectionsOf } from '../scripts/lib/spec.ts'
-import { boardFindings } from '../scripts/worker/launch-worker.ts'
+import { boardFindings, grokRules } from '../scripts/worker/launch-worker.ts'
 import { claudeProfile, codexUsage, CREATOR } from './fixtures/usage-limits.ts'
 import { prReadyCases } from './fixtures/pr-ready-cases.ts'
 import { workerPathWithOrch } from './fixtures/worker-orch.ts'
@@ -88,6 +88,8 @@ if (is('orchestration', 'worker-start')) {
     process.exit(1)
   }
   if (state.start_fails) out({ failedStage: 'agent_readiness' }, 1)
+  // dispatch 와 Task 까지 만든 뒤 실패한 시작의 receipt(Orca 의 실패 receipt 꼴)
+  if (state.start_fail_receipt) out(state.start_fail_receipt, 1)
   const id = state.next_ids.shift()
   if (state.remove_spec) fs.unlinkSync(state.remove_spec)
   out({ dispatch: { id, taskId: 'task_1' }, launch: { effective: state.effective || {} } })
@@ -621,6 +623,53 @@ describe('시작 전 모델 한도', () => {
       ['codex', '번갈아: opus 차례'], ['claude', undefined], ['claude', '번갈아: opus 차례'],
     ])
     assert.deepEqual(readLaunch(worktree, 'ctx_3')?.effective?.alternation, history[2].effective?.alternation)
+  })
+
+  test('worker.prefer_provider 가 있으면 차례를 쓰지 않고 그 제공자로 띄우며, 후보 밖과 설정 삭제는 지금처럼 동작한다', () => {
+    const claude = ['--agent', 'claude', '--model', 'claude-opus-5-5', '--effort', 'medium']
+    const selected = PLANNED.replace('`codex` `gpt-6.2-sol`', '`claude` `claude-opus-5-5`')
+    const config = join(worktree, '.orch', 'config.json')
+    mkdirSync(dirname(config), { recursive: true })
+    const next_ids = ['ctx_1', 'ctx_2', 'ctx_3', 'ctx_4', 'ctx_5']
+    state({ next_ids, dispatches: Object.fromEntries(next_ids.map(id => [id, shown('input_accepted')])) })
+    const effectiveOf = (r: Launch) => JSON.parse(r.stdout.split('\n').find(line => line.startsWith('LAUNCH-EFFECTIVE '))!.slice('LAUNCH-EFFECTIVE '.length))
+    // 걸리는 표본: 지시서는 claude 인데 설정이 codex 다. 두 번 띄워도 차례와 관계없이 codex 다
+    writeFileSync(config, JSON.stringify({ worker: { prefer_provider: 'codex' } }))
+    for (const _ of [1, 2]) {
+      writeFileSync(spec, selected)
+      const r = launch(['--worktree', worktree, '--', ...claude], 'bash', false)
+      assert.equal(r.code, 0, both(r))
+      assert.match(r.stderr, /^경고: 설정 worker\.prefer_provider 에 따라 요청한 제공자 claude 대신 codex 로 띄운다\. 설정을 지우면 다시 교대한다$/m)
+      assert.equal(effectiveOf(r).alternation.reason, '선호 제공자: worker.prefer_provider codex')
+    }
+    // 걸리지 않는 표본: 설정과 지시서가 같으면 경고가 없다
+    writeFileSync(spec, PLANNED)
+    const same = launch(['--worktree', worktree, '--', ...SOL], 'bash', false)
+    assert.equal(same.code, 0, both(same))
+    assert.doesNotMatch(same.stderr, /prefer_provider/)
+    // 후보 밖은 교대가 없어 설정보다 먼저다
+    writeFileSync(spec, selected + ' 후보 밖: 사용자 지정.')
+    const pinned = launch(['--worktree', worktree, '--', ...claude], 'bash', false)
+    assert.equal(pinned.code, 0, both(pinned))
+    assert.doesNotMatch(pinned.stderr, /prefer_provider/)
+    // 설정을 지우면 다시 교대한다. 설정이 차례를 쓰지 않았으므로 첫 차례(codex)부터다
+    rmSync(config)
+    writeFileSync(spec, selected)
+    const back = launch(['--worktree', worktree, '--', ...claude], 'bash', false)
+    assert.equal(back.code, 0, both(back))
+    assert.equal(effectiveOf(back).alternation.reason, '번갈아: opus 차례')
+    assert.deepEqual(launchHistory(worktree).map(h => h.agent), ['codex', 'codex', 'codex', 'claude', 'codex'])
+  })
+
+  test('worker.prefer_provider 에 모르는 제공자를 적으면 설정 오류로 멈춘다', () => {
+    mkdirSync(join(worktree, '.orch'), { recursive: true })
+    writeFileSync(join(worktree, '.orch', 'config.json'), JSON.stringify({ worker: { prefer_provider: 'grok' } }))
+    writeFileSync(spec, PLANNED)
+    state(once)
+    const r = launch(['--worktree', worktree, '--', ...SOL], 'bash', false)
+    assert.equal(r.code, 2, both(r))
+    assert.match(r.stderr, /worker\.prefer_provider/)
+    assert.deepEqual(lines('orca orchestration worker-start'), [])
   })
 
   test('선택 인자를 빼고 띄워도 교대 차례를 따르고 LAUNCH-EFFECTIVE 와 기록에 요청 값을 남긴다', () => {
@@ -1806,6 +1855,63 @@ describe('before-launch 와 worker-launched', () => {
     assert.doesNotMatch(r.stdout, /LAUNCHED/)
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).worker.terminal, 'term_w')
     assert.ok(existsSync(join(proj, '.orch/state/launched-workers/ctx_1.json')))
+  })
+
+  // Orca 실패 receipt 의 꼴. 사람 대기면 blockedReason 이 붙는다
+  const failedReceipt = (blockedReason: string | null) => ({
+    runId: 'run_1', taskId: 'task_9', dispatchId: 'ctx_9', state: 'failed', stage: 'awaiting_agent', failedStage: 'awaiting_agent',
+    ...(blockedReason ? { blockedReason } : {}), launch: { terminalHandle: 'term_9' }, effects: [], residualResources: [],
+  })
+
+  test('첫 화면의 신뢰 대기로 끝난 시작은 사람 대기로 알리고 기록과 worker-launched 를 남긴다', () => {
+    const file = capture('worker-launched', 0)
+    state({ start_fail_receipt: failedReceipt('agent-trust-workspace') })
+    env.ORCH_OUTPUT = 'short'
+    const r = launchNew([], ['--agent', 'grok', '--model', 'grok-5'])
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stdout, new RegExp(`^LAUNCH-WAITING-PERSON ctx_9 term_9 ${hookWt} agent-trust-workspace$`, 'm'))
+    assert.match(r.stdout, /^START-FAIL /m)
+    assert.doesNotMatch(r.stdout, /LAUNCHED/)
+    assert.match(r.stderr, /사람의 선택을 기다린다/)
+    assert.doesNotMatch(r.stderr, /워크트리는 남아 있다/)
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).worker.dispatch, 'ctx_9')
+    assert.equal(readLaunch(proj, 'ctx_9')?.task, 'task_9')
+  })
+
+  test('사람 대기가 아닌 시작 실패도 dispatch 를 기록해 --retry-of 로 같은 Task 를 다시 띄운다', () => {
+    const file = capture('worker-launched', 0)
+    state({ start_fail_receipt: failedReceipt(null) })
+    const r = launchNew()
+    assert.equal(r.code, 1, both(r))
+    assert.doesNotMatch(r.stdout, /LAUNCH-WAITING-PERSON/)
+    assert.match(r.stderr, /다시 띄우려면 --task task_9 --retry-of ctx_9 를 준다/)
+    assert.equal(existsSync(file), false)
+    assert.equal(readLaunch(proj, 'ctx_9')?.worktree, hookWt)
+    assert.equal(readLaunch(proj, 'ctx_9')?.run, 'run_1')
+    state({ next_ids: ['ctx_10'], dispatches: { ctx_10: shown('input_accepted') } })
+    const retry = launch(['--repo', proj, '--task', 'task_9', '--retry-of', 'ctx_9', '--', '--agent', 'claude', '--model', 'claude-sonnet', '--effort', 'medium'])
+    assert.equal(retry.code, 0, both(retry))
+    assert.match(lines('orca orchestration worker-start').at(-1)!, /--task task_9 --retry-of ctx_9 --worktree path:/)
+  })
+
+  test('grok worker 는 첫 지시에 저장소 AGENTS.md 를 읽으라는 문장을 받고, 개인 지침 폴더 설정이 없으면 경고한다', () => {
+    writeFileSync(join(proj, 'AGENTS.md'), '# 규칙\n')
+    spawnSync('git', ['-C', proj, 'add', 'AGENTS.md'], { env })
+    spawnSync('git', ['-C', proj, 'commit', '-q', '-m', 'agents'], { env })
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    env.GROK_HOME = join(tmp, 'grok-home')
+    const r = launchNew([], ['--agent', 'grok', '--model', 'grok-5'])
+    assert.equal(r.code, 0, both(r))
+    assert.ok(lines('orca orchestration worker-start')[0].includes(`일을 시작하기 전에 ${join(hookWt, 'AGENTS.md')} 를 읽고 따른다.`))
+    assert.match(r.stderr, /^경고: Grok 이 개인 지침 폴더를 읽지 않는다/m)
+  })
+
+  test('dispatch 가 없는 시작 실패는 기록을 남기지 않는다', () => {
+    state({ start_fails: true })
+    const r = launchNew()
+    assert.equal(r.code, 1, both(r))
+    assert.doesNotMatch(r.stderr, /--retry-of/)
+    assert.equal(existsSync(join(proj, '.orch/state/launched-workers')), false)
   })
 
   test('--base 의 origin/ 은 떼고 핸들러에 넘긴다', () => {
@@ -3463,4 +3569,23 @@ test('메인이 아닌 Run 의 이유 있는 띄우기는 알림 뒤 dispatch �
   assert.equal(record.main_guard.target_repo, worktree)
   const called = readFileSync(log, 'utf8')
   assert.ok(called.indexOf('orchestration send') < called.indexOf('orchestration worker-start'))
+})
+
+describe('grokRules', () => {
+  test('AGENTS.md 가 있고 extra_rule_dirs 가 없으면 읽기 문장과 경고를 낸다', () => {
+    writeFileSync(join(worktree, 'AGENTS.md'), 'x')
+    const home = join(tmp, 'grok')
+    mkdirSync(home)
+    writeFileSync(join(home, 'config.toml'), '[paths]\n# extra_rule_dirs = ["~/.agents"]\n')
+    const rules = grokRules(worktree, home)
+    assert.equal(rules.line, ` 일을 시작하기 전에 ${join(worktree, 'AGENTS.md')} 를 읽고 따른다.`)
+    assert.match(rules.warning ?? '', /extra_rule_dirs/)
+  })
+
+  test('AGENTS.md 가 없고 extra_rule_dirs 가 있으면 아무것도 붙이지 않는다', () => {
+    const home = join(tmp, 'grok')
+    mkdirSync(home)
+    writeFileSync(join(home, 'config.toml'), '[paths]\nextra_rule_dirs = ["~/.agents"]\n')
+    assert.deepEqual(grokRules(worktree, home), { line: '', warning: null })
+  })
 })
