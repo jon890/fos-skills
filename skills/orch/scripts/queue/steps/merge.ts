@@ -34,6 +34,10 @@ export async function processPr(stepContext: StepContext, state: StepState, item
   const prCommand = colon >= 0 ? item.slice(colon + 1) : null
   if ((await loadPr(stepContext, state, n)) === 'merged') return
   const p = state.p
+  // 넘긴 PR 은 상주 루프가 판정한 HEAD 일 때만 머지한다. 그 뒤 push 된 커밋은 판정을 거치지 않았다(steps/join.ts)
+  if (state.expectHead !== null && p.ph !== state.expectHead) {
+    throw new NotReady(`HEAD(${p.ph.slice(0, 8)}) 가 넘길 때 판정한 HEAD(${state.expectHead.slice(0, 8)}) 와 다르다`)
+  }
   await refuseMergeHold(stepContext, state)
 
   p.beforeHead = null

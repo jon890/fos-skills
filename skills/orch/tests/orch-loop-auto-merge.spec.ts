@@ -617,6 +617,53 @@ describe('큐가 도는 동안', () => {
     assert.ok(alive(queueCalls()[0].pid), '가짜 큐가 두 번째 틱 전에 끝났다')
   })
 
+  // 루프가 건 큐가 CI 를 기다리는 동안 그 뒤에 준비된 PR 을 막지 않게 도는 큐에 넘긴다(auto-merge.ts 머리 주석의 「넘김」)
+  test('루프가 건 큐가 돌면 그 뒤에 준비된 같은 Run 의 PR 을 한 번만 넘기고, 큐에 든 PR 과 마이그레이션 PR 은 넘기지 않는다', async () => {
+    const hold = { FAKE_QUEUE_HOLD_MS: '120000' }
+    config({ migrations: { dirs: { api: 'db/api' } } })
+    spec('specs', 'spec-a.md', ['feat-1', 'feat-2', 'feat-3'])
+    const views = { 3: { files: added('db/api/V9__c.sql') } }
+    const open = [{ number: 3, headRefName: 'feat-3', baseRefName: 'main', files: views[3].files }]
+    github([pr(1)], { views, open })
+    once(hold)
+    await queued()
+    const queuePid = queueCalls()[0].pid
+    github([pr(1, { headRefOid: HEAD_B }), pr(2), pr(3)], { views, open })
+    const output = once(hold)
+    assert.deepEqual(await queued(2), ['--repo', repo, '--run', RUN, '--join', String(queuePid), '--join-head', HEAD_A, '2'])
+    assert.match(output, /AUTO-MERGE-WAIT #3 마이그레이션을 더해 도는 큐에 넘기지 않는다/)
+    assert.match(String(events('AUTO-MERGE')[1]?.text), new RegExp(`^#2 run=${RUN} log=.*-join-2\\.log join=${queuePid}$`))
+    assert.deepEqual((autoMergeState().joins as Json[]).map((j) => j.pr), [2])
+    // 넘긴 PR 이 아직 기다리면 다시 넘기지 않는다
+    once(hold)
+    assert.equal(queueCalls().length, 2)
+  })
+
+  test('끝난 넘김은 AUTO-MERGE-END 로 알리고, 머지하지 못했으면 같은 HEAD 를 다시 판정해 넘기고 머지했으면 다시 넘기지 않는다', async () => {
+    spec('specs', 'spec-a.md', ['feat-1', 'feat-2'])
+    github([pr(1)])
+    once({ FAKE_QUEUE_HOLD_MS: '120000' })
+    await queued()
+    github([pr(1), pr(2)])
+    once({ FAKE_QUEUE_SAY: 'JOIN-DECLINED 2 체크가 끝난 지 60초가 지나지 않았다' })
+    await queued(2)
+    const declined = queueCalls()[1]
+    await until(`넘김 pid ${declined.pid} 종료`, () => !alive(declined.pid))
+    once({ FAKE_QUEUE_SAY: 'JOIN-MERGED 2' })
+    const ends = events('AUTO-MERGE-END')
+    assert.equal(ends.length, 1, JSON.stringify(events()))
+    assert.match(String(ends[0].text), /^JOIN-DECLINED 2 체크가 끝난 지 60초가 지나지 않았다 log=/)
+    assert.equal(ends[0].pr, 2)
+    await queued(3)
+    const merged = queueCalls()[2]
+    assert.equal(merged.args.at(-1), '2')
+    await until(`넘김 pid ${merged.pid} 종료`, () => !alive(merged.pid))
+    once()
+    assert.match(String(events('AUTO-MERGE-END')[1]?.text), /^JOIN-MERGED 2 log=/)
+    assert.equal(queueCalls().length, 3)
+    assert.deepEqual(autoMergeState().joins, [])
+  })
+
   test('명령줄의 --repo 가 이 저장소인 머지 큐가 있으면 걸지 않는다', () => {
     writeFileSync(join(tmp, 'ps-lines.txt'), `99999 node merge_queue.ts --repo ${repo} 9\n`)
     github([pr(1)])

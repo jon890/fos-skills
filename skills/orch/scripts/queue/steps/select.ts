@@ -4,6 +4,7 @@ import { claimFile, releaseByToken } from '../../lib/pr-claim.ts'
 import { ConfigError } from '../../lib/config.ts'
 import { TURN_PHASES } from '../../lib/queue-turn.ts'
 import { notifyConflict, tellHeld } from './finish.ts'
+import { joinable, pendingJoins, refuseJoin, settleJoin } from './join.ts'
 import { processPr } from './merge.ts'
 import type { Attempt, Mode, SelectionResult, StepContext, StepResult } from './model.ts'
 import { Conflict, Deferred, HeadChanged, NotReady, Stop, WorkerFix } from './model.ts'
@@ -66,10 +67,13 @@ export function inChain(stepContext: StepContext, state: StepState, n: string): 
 // 미룬 차례 PR 뒤의 PR 가운데 기다리지 않고 머지할 수 있는 것을 머지한다(머리 주석의 「앞지르기」). 설정 오류면 그 결과를 낸다
 export async function overtake(stepContext: StepContext, state: StepState, i: number, deferred: Deferred, handled: Set<number>): Promise<StepResult<Attempt> | null> {
   const o = state.o
-  log(`${deferred.n} 이 update-branch 뒤 체크를 기다리는 동안 겹치지 않고 준비된 뒤 PR 을 먼저 머지한다`)
+  log(deferred.join
+    ? `${deferred.n} 의 체크를 기다리는 동안 넘겨받은 PR 가운데 겹치지 않고 준비된 것을 먼저 머지한다`
+    : `${deferred.n} 이 update-branch 뒤 체크를 기다리는 동안 겹치지 않고 준비된 뒤 PR 을 먼저 머지한다`)
   state.against = { n: deferred.n, files: deferred.files }
   try {
-    for (const [j, item] of o.items.entries()) {
+    // 넘김이 깨운 미룸이면 큐의 뒤 PR 은 보지 않는다. 그 PR 들의 앞지르기는 update-branch 뒤에만 한다
+    if (!deferred.join) for (const [j, item] of o.items.entries()) {
       if (j <= i || handled.has(j)) continue
       const m = item.split(':')[0]
       if (inChain(stepContext, state, m)) continue
@@ -91,8 +95,50 @@ export async function overtake(stepContext: StepContext, state: StepState, i: nu
         log(state.conflicted.includes(m) ? `${m} 충돌. 큐에서 빼고 다음 PR 로 간다` : `${m} 보류. 다음 PR 로 간다`)
       }
     }
+    return await overtakeJoins(stepContext, state, i, deferred, handled)
   } finally {
     state.against = null
+  }
+}
+
+// 넘겨받은 PR(steps/join.ts) 가운데 기다리지 않고 머지할 수 있는 것을 머지하고 결과를 넘김에 적는다(머리 주석의 「넘김」).
+// 조건은 큐의 뒤 PR 앞지르기와 같은 quick 이고, 지금 HEAD 가 상주 루프가 판정한 HEAD 여야 한다.
+// 넘긴 PR 은 큐의 순서, 보류 목록, 충돌 목록에 넣지 않는다. 머지하지 못하면 넘긴 쪽이 끝나고 상주 루프가 다음 큐로 건다
+async function overtakeJoins(stepContext: StepContext, state: StepState, i: number, deferred: Deferred, handled: Set<number>): Promise<StepResult<Attempt> | null> {
+  if (!joinable(state)) return null
+  for (const entry of pendingJoins(state)) {
+    const m = String(entry.pr)
+    const refused = refuseJoin(state, entry)
+    if (refused) {
+      log(`${m} 넘겨받지 않는다: ${refused}`)
+      settleJoin(state, entry, 'declined', refused)
+      continue
+    }
+    state.remaining = [entry.pr, ...left(stepContext, state, i, handled)]
+    turn(stepContext, state, TURN_PHASES.overtake, entry.pr)
+    if (entry.last && !state.o.lastOfTask.includes(m)) state.o.lastOfTask.push(m)
+    state.expectHead = entry.head
+    let result: StepResult<Attempt>
+    try {
+      result = await attempt(stepContext, state, entry.item, 'quick')
+    } finally {
+      state.expectHead = null
+    }
+    if (result.kind === 'config') {
+      settleJoin(state, entry, 'declined', '큐가 설정 오류로 멈췄다')
+      return result
+    }
+    if (result.kind === 'merged') {
+      log(`${m} 넘겨받은 PR 을 차례 PR ${deferred.n} 보다 먼저 머지했다`)
+      settleJoin(state, entry, 'merged')
+    } else if (result.kind === 'held') {
+      log(`${m} 넘겨받은 PR 을 머지하지 않는다: ${result.reason}`)
+      settleJoin(state, entry, 'held', result.reason)
+    } else {
+      const reason = result.kind === 'not-ready' ? result.reason : '앞지르기 중에 다시 미뤘다'
+      log(`${m} 앞지르지 않는다: ${reason}`)
+      settleJoin(state, entry, 'declined', reason)
+    }
   }
   return null
 }
@@ -132,17 +178,22 @@ export async function selectQueue(stepContext: StepContext, state: StepState): P
       dropClaim(state, n)
       continue
     }
-    let result = await attempt(stepContext, state, item, canDefer(stepContext, state, i, handled) ? 'defer' : 'normal')
+    let mode: Mode = canDefer(stepContext, state, i, handled) ? 'defer' : 'normal'
+    let result = await attempt(stepContext, state, item, mode)
     Object.assign(state, result.changes)
-    if (result.kind === 'deferred') {
+    // 돌아온 차례 PR 의 대기도 새 넘김이 오면 다시 미룬다. 미룰 때마다 넘김 하나 이상에 결과를 적으므로 끝난다.
+    // update-branch 뒤의 미룸에서 돌아오면 다시 미루지 않는다. 넘김이 깨운 미룸은 그 전의 방식을 그대로 쓴다
+    while (result.kind === 'deferred') {
+      if (!result.deferred.join) mode = 'normal'
       const stopped = await overtake(stepContext, state, i, result.deferred, handled)
-      if (stopped) result = stopped
-      else {
-        state.remaining = left(stepContext, state, i, handled)
-        log(`${n} 차례로 돌아와 체크를 기다린다`)
-        result = await attempt(stepContext, state, item, 'normal')
-        Object.assign(state, result.changes)
+      if (stopped) {
+        result = stopped
+        break
       }
+      state.remaining = left(stepContext, state, i, handled)
+      log(`${n} 차례로 돌아와 체크를 기다린다`)
+      result = await attempt(stepContext, state, item, mode)
+      Object.assign(state, result.changes)
     }
     if (result.kind === 'config') return { ...result, changes: queueChanges(state) }
     if (result.kind !== 'held') continue

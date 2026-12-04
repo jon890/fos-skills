@@ -1023,3 +1023,92 @@ describe('같은 PR 의 머지 큐 중복 막기', { skip: !HAS_BASH && 'bash �
     lacks(again.stdout, 'QUEUE-DUP')
   })
 })
+
+// 도는 큐에 PR 을 넘기는 --join 과, 큐에 주는 넘김 폴더(queue/steps/join.ts)
+describe('merge-with-finish 넘김', { skip: !HAS_BASH && 'bash 가 필요하다', concurrency: 4 }, () => {
+  const HEAD = 'c'.repeat(40)
+  // 머지 큐를 띄운 merge-with-finish 대신 살아 있는 프로세스 하나와 그 넘김 폴더를 둔다
+  function host(c: Ctx, t: TestContext): { pid: number; dir: string } {
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' })
+    t.after(() => child.kill('SIGKILL'))
+    const dir = join(c.tmp, '.orch', 'state', 'queue-join', String(child.pid))
+    mkdirSync(dir, { recursive: true })
+    return { pid: child.pid as number, dir }
+  }
+  // 머지 큐가 불렸으면 남는 줄. 없음을 볼 때는 c.lines 처럼 5초를 기다리지 않는다
+  const queued = (c: Ctx) => (existsSync(c.logFile) ? readFileSync(c.logFile, 'utf8').split('\n').filter((line) => line.startsWith('queue ')) : [])
+  const join_ = (pid: number, ...rest: string[]) => ['--run', 'run_t', '--join', String(pid), '--join-head', HEAD, ...rest]
+
+  test('머지 큐에 넘김 폴더를 주고 큐가 끝나면 지운다', async (t) => {
+    const c = setup(t)
+    const queue = join(c.tmp, 'queue.ts')
+    writeFileSync(queue, `import fs from 'node:fs'; const dir = process.env.ORCH_QUEUE_JOIN_DIR ?? ''; fs.appendFileSync(process.env.FAKE_LOG, 'queue ' + dir + ' ' + fs.existsSync(dir) + '\\n')`)
+    const r = await c.wrap(['--no-finish', '--no-sweep', '7'], { MERGE_QUEUE: queue })
+    assert.equal(r.code, 0, both(r))
+    const [line] = await c.lines('queue ')
+    const [, dir, existed] = line.split(' ')
+    assert.match(dir, /\.orch\/state\/queue-join\/\d+$/)
+    assert.equal(existed, 'true')
+    assert.equal(existsSync(dir), false)
+  })
+
+  test('--join 은 마무리를 걸고 넘김을 쓴 뒤 큐가 적은 결과로 끝나고 머지 큐를 새로 걸지 않는다', async (t) => {
+    const c = setup(t)
+    const { pid, dir } = host(c, t)
+    const running = c.wrap(join_(pid, '5'), { ORCH_JOIN_POLL_MS: '50' })
+    const file = join(dir, '5.json')
+    const deadline = Date.now() + 10_000
+    while (!existsSync(file) && Date.now() < deadline) await sleep(50)
+    const entry = JSON.parse(readFileSync(file, 'utf8')) as Json
+    assert.deepEqual([entry.pr, entry.item, entry.head, entry.run, entry.last, entry.status], [5, '5', HEAD, 'run_t', false, 'pending'])
+    writeFileSync(file, JSON.stringify({ ...entry, status: 'merged' }))
+    const r = await running
+    assert.equal(r.code, 0, both(r))
+    has(r.stdout, `JOIN-WAIT 5 pid ${pid}`)
+    has(r.stdout, 'JOIN-MERGED 5')
+    assert.ok((await c.finishes(1))['5'], '마무리가 걸리지 않았다')
+    assert.deepEqual(queued(c), [])
+  })
+
+  test('큐가 받지 않았거나 넘길 큐가 없으면 JOIN-DECLINED 와 1 이다', async (t) => {
+    const c = setup(t)
+    const { pid, dir } = host(c, t)
+    const running = c.wrap(join_(pid, '5'), { ORCH_JOIN_POLL_MS: '50' })
+    const file = join(dir, '5.json')
+    const deadline = Date.now() + 10_000
+    while (!existsSync(file) && Date.now() < deadline) await sleep(50)
+    const entry = JSON.parse(readFileSync(file, 'utf8')) as Json
+    writeFileSync(file, JSON.stringify({ ...entry, status: 'declined', reason: '체크가 끝나지 않았다' }))
+    const r = await running
+    assert.equal(r.code, 1, both(r))
+    has(r.stdout, 'JOIN-DECLINED 5 체크가 끝나지 않았다')
+
+    rmSync(dir, { recursive: true, force: true })
+    const gone = await c.wrap(join_(pid, '6'), { ORCH_JOIN_POLL_MS: '50' })
+    assert.equal(gone.code, 1, both(gone))
+    has(gone.stdout, `JOIN-DECLINED 6 넘길 큐(pid ${pid}) 가 돌지 않는다`)
+  })
+
+  test('도는 큐가 쥔 PR 을 넘기면 QUEUE-DUP 으로 아무것도 걸지 않는다', async (t) => {
+    const c = setup(t)
+    const { pid } = host(c, t)
+    const queue = join(c.tmp, 'slow-queue.ts')
+    writeFileSync(queue, `import fs from 'node:fs'; fs.appendFileSync(process.env.FAKE_LOG, 'queue started\\n'); setTimeout(() => {}, 3000)`)
+    const first = c.wrap(['--no-finish', '--no-sweep', '5'], { MERGE_QUEUE: queue })
+    await c.lines('queue started')
+    const r = await c.wrap(join_(pid, '5'), { ORCH_JOIN_POLL_MS: '50' })
+    assert.equal(r.code, 4, both(r))
+    has(r.stdout, 'QUEUE-DUP 5 ')
+    lacks(r.stdout, 'JOIN-WAIT')
+    assert.equal((await first).code, 0)
+  })
+
+  test('--join 은 --join-head, --run, PR 하나가 함께 있어야 한다', async (t) => {
+    const c = setup(t)
+    for (const args of [['--run', 'r', '--join', '1', '5'], ['--join', '1', '--join-head', HEAD, '5'], ['--run', 'r', '--join', '1', '--join-head', HEAD, '5', '6'], ['--join-head', HEAD, '5']]) {
+      const r = await c.wrap(args)
+      assert.equal(r.code, 2, both(r))
+    }
+    assert.deepEqual(queued(c), [])
+  })
+})

@@ -53,6 +53,8 @@ PR 번호는 머지할 순서대로 인자 하나씩 준다. `migrations` 설정
 인자의 PR 가운데 하나만 겹쳐도 아무것도 걸지 않는다. 겹친 PR 을 빼고 다시 부른다. `QUEUE-CLAIM-FAIL` 과 종료 코드 1 은 다른 큐가 맡았는지 확인하지 못했다는 뜻이라 같은 명령을 다시 부른다. 구조는 [`docs/features/queue-dedupe/design.md`](../../../docs/features/queue-dedupe/design.md) 가 소유한다.
 그래서 루프가 준비된 PR 을 볼 때 먼저 건다. 직접 걸기 전에 `state/loop.log` 의 `AUTO-MERGE` 줄로 루프가 이미 건 PR 인지 보고, 걸었으면 그 큐가 끝나기를 기다린다.
 루프가 큐 때문에 자동 머지를 미룬 틱에는 `AUTO-MERGE-HELD pid <pid> #<차례 PR> <단계> <분>분 남은 #a #b` 한 줄이 같은 로그에 남는다. 어느 큐가 무엇을 기다리는지 이 줄로 본다.
+루프가 건 큐가 도는 동안 같은 Run 의 다른 PR 이 준비되면 루프가 그 PR 을 도는 큐에 넘긴다. 로그에는 `AUTO-MERGE #<PR> run=<Run> log=<로그> join=<큐 pid>` 가 남는다.
+큐는 차례 PR 의 CI 를 기다리는 동안 넘긴 PR 을 앞지르기 조건으로만 머지하고, 머지하지 못한 PR 은 큐가 끝난 뒤 루프가 다시 건다. 이 PR 도 직접 걸지 않는다. 마이그레이션을 더한 PR 은 넘기지 않는다. 조건은 `queue/merge_queue.ts` 머리 주석의 "넘김" 이 소유한다.
 
 **머지 큐가 잠금을 쥔 채 멈추면 상주 루프가 Run 에 `QUEUE-STUCK` 을 한 번 보낸다.** `orch doctor` 도 같은 줄을 낸다.
 한 단계에 오래 머물렀거나, 차례 PR 이 이미 머지됐는데 단계가 그대로일 때다. 기준 시간은 `lib/queue-turn.ts` 머리 주석의 「멈춘 큐 판정」 이 소유한다.

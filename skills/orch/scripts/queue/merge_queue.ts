@@ -79,6 +79,16 @@
 //   그 뒤 `<PR> 차례로 돌아와 체크를 기다린다` 를 찍고 차례 PR 로 돌아온다. 앞질러 머지한 PR 은 차례 PR 과 겹치지 않으므로
 //   돌아온 차례 PR 은 다시 최신화하지 않는다. 겹치는 PR 을 앞질러 머지하면 차례 PR 이 다시 뒤처져 방금 돌린 CI 가 쓸모없어진다
 //
+// 넘김: merge-with-finish.ts 가 띄운 큐는 ORCH_QUEUE_JOIN_DIR 의 넘김(steps/join.ts)을 본다. 상주 루프가 큐를 건 뒤 준비된 PR 을
+//   `merge-with-finish.ts --join <pid>` 로 넘긴 것이다. 큐가 --stop-on-hold 가 아니고 --up-to-date-when always 로 최신화하지 않을 때만 받는다.
+//   차례 PR 의 체크를 기다리는 동안(update-branch 뒤 포함) 기다리는 넘김이 있으면 대기를 미루고 넘긴 PR 을 위 「앞지르기」 와 같은 조건으로 본다.
+//   before-merge 를 이미 낸 HEAD 와 before-merge 의 합치기 요청으로 합친 HEAD 의 대기는 미루지 않는다.
+//   더해 넘긴 PR 의 지금 HEAD 가 넘길 때 판정한 HEAD 와 같고, 넘긴 Run 이 큐의 --run(정리 인자)과 같고, 큐에 이미 든 PR 이 아니고,
+//   넘긴 프로세스(그 PR 의 실행권을 쥔다)가 살아 있어야 한다. 머지 직전 확인(위 5, 6)은 보통 차례와 같다.
+//   결과는 넘김에 적고(merged, declined, held) `<PR> 넘겨받은 PR 을 차례 PR <번호> 보다 먼저 머지했다` 나 `<PR> 앞지르지 않는다: <이유>` 를 찍는다.
+//   머지한 넘긴 PR 은 after-queue 와 정리에 든다. 머지하지 못한 넘긴 PR 은 큐의 보류 목록과 종료 코드에 들지 않는다.
+//   큐가 끝날 때 아직 기다리는 넘김은 `큐가 끝났다` 로 받지 않은 것으로 적는다. 체크를 기다리지 않는 큐에 PR 을 덧붙이지 않는 이유는 ADR-020 의 예외 절에 있다
+//
 // 체크 확인 간격: 진행 중인 체크를 다시 보기까지 --poll-min-sec(기본 60)에서 시작해 두 배씩 늘리고 --poll-max-sec(기본 300)에서 멈춘다.
 //   --ci-expected-sec 를 주면 지금 도는 체크 가운데 가장 먼저 시작한 것에서 그 초가 지나는 시각을 넘겨 자지 않고, 그 뒤로는 --poll-min-sec 마다 본다.
 //   CI 가 끝난 뒤 다음 확인까지 최대 간격만큼 늦게 알아채지 않게 하려는 것이다(lib/gh-budget.ts 의 queuePollSeconds)
@@ -238,6 +248,7 @@ import type { Claim } from '../lib/pr-claim.ts'
 import { run, signalCode, stopChildren, withRun } from '../lib/proc.ts'
 import { TURN_PHASES } from '../lib/queue-turn.ts'
 import { afterQueue, stopOnConfig, sweep } from './steps/finish.ts'
+import { closeJoins, JOIN_DIR_ENV } from './steps/join.ts'
 import type { StepContext } from './steps/model.ts'
 import { StepState, Usage } from './steps/model.ts'
 import { parseArgs, usageText } from './steps/options.ts'
@@ -278,6 +289,7 @@ function onSignal(signal: NodeJS.Signals): void {
   if (exiting) return
   exiting = true
   void stopChildren(signal).finally(() => {
+    active && closeJoins(active, `큐가 ${signal} 로 끝났다`)
     active && dropCopy(stepContext, active)
     active && endTurn(stepContext, active)
     active && unlockQueue(active)
@@ -338,6 +350,9 @@ async function claimedMain(argv: string[]): Promise<number> {
     }
     claims = claimed.claims
     queue = new StepState(opts)
+    // 머리 주석의 「넘김」. 자식 명령이 물려받지 않게 환경에서 지운다
+    queue.joinDir = process.env[JOIN_DIR_ENV] ?? ''
+    delete process.env[JOIN_DIR_ENV]
     queue.claimTokens = [...new Set([inherit, ...claims.map(claim => claim.token)].filter((t): t is string => Boolean(t)))]
     active = queue
     const prepared = await setup(stepContext, queue)
@@ -362,6 +377,7 @@ async function claimedMain(argv: string[]): Promise<number> {
     process.stderr.write(`${e.message}\n`)
     return 2
   } finally {
+    closeJoins(queue, '큐가 끝났다')
     dropCopy(stepContext, queue)
     endTurn(stepContext, queue)
     unlockQueue(queue)

@@ -5,8 +5,10 @@ import { queuePollSeconds } from '../../lib/gh-budget.ts'
 import { ruleChecks } from '../../lib/gh.ts'
 import { run } from '../../lib/proc.ts'
 import type { StepContext } from './model.ts'
-import { CheckPending, CheckStop, NotReady, RUNNING_SINCE_JQ, SETTLED_JQ, SETTLED_SEC } from './model.ts'
+import { CheckPending, CheckStop, Deferred, NotReady, RUNNING_SINCE_JQ, SETTLED_JQ, SETTLED_SEC } from './model.ts'
 import type { StepState } from './model.ts'
+import { joinable, pendingJoins } from './join.ts'
+import { prFiles } from './overlap.ts'
 import { checkRows } from './pr.ts'
 import { chomp, log, nap, stop } from './runtime.ts'
 
@@ -74,6 +76,17 @@ export async function settledSec(stepContext: StepContext, state: StepState): Pr
   const latest = await checkTime(stepContext, state, SETTLED_JQ)
   const at = Date.parse(latest)
   return latest && Number.isFinite(at) ? (Date.now() - at) / 1000 : -1
+}
+
+// 차례 PR 의 체크를 기다리는 동안 넘김(steps/join.ts)이 왔으면 대기를 미뤄 넘긴 PR 을 앞지르게 한다(merge_queue.ts 머리 주석의 「넘김」).
+// before-merge 를 이미 낸 HEAD 와 before-merge 의 합치기 요청으로 합친 HEAD 의 대기는 미루지 않는다. 다시 들어올 때 before-merge 가 한 번 더 나기 때문이다.
+// 바꾼 파일을 읽지 못하면 미루지 않는다
+function deferForJoins(stepContext: StepContext, state: StepState): void {
+  const p = state.p
+  if (state.mode === 'quick' || !joinable(state) || p.beforeHead !== null || p.hookMergedHead === p.ph) return
+  if (pendingJoins(state).length === 0) return
+  const files = prFiles(stepContext, state)
+  if (files !== null) throw new Deferred(p.n, files, true)
 }
 
 // 기다리는 동안 몇 분째 무엇을 기다리는지 알리는 `CHECK-WAIT` 줄의 간격(초). 짧은 출력에도 남는다(runtime.ts 의 SHORT_RULES)
@@ -148,6 +161,7 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
       )
     }
     if (stepContext.waitLeft?.() === 0) throw new CheckPending(progress)
+    deferForJoins(stepContext, state)
     if (Math.floor(waited / WAIT_NOTE_SEC) > notes) {
       notes = Math.floor(waited / WAIT_NOTE_SEC)
       log(progress)
