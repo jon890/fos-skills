@@ -101,7 +101,7 @@ export async function tellHeld(stepContext: StepContext, state: StepState, n: st
     log(`${n} worker 에게 알리지 않는다(${run ? '브랜치 모름' : 'Run 모름'})`)
     return
   }
-  const body = `PR #${n} 을 머지 큐에서 뺐다: ${why}. 고쳐 push 한 뒤 status 로 알린다.`
+  const body = `PR #${n} 을 머지 큐에서 뺐다: ${why}. 고쳐 push 한 뒤 머지 전 검사가 통과하면 orch worker report --ready ${n} 로 알린다.`
   const told = await tellBranchWorker(state.repoDir, branch, run, body)
   log(`${n} ${'sent' in told ? `${told.sent} 에 보류 이유를 보냈다` : `worker 에게 알리지 않았다: ${told.skipped}`}`)
 }

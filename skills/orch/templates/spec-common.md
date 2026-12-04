@@ -53,9 +53,9 @@
   - 그 밖에 PR 을 여는 일은 그 PR 이 MERGED 인 것을 `gh pr view` 로 확인한 뒤 PR 번호와 머지 커밋을 적어 보낸다.
   - PR 이 없는 일(허락이 push 까지인 일)은 완료 기준을 채운 뒤 보낸다.
   - PR 이 없는 일에서 「할 일」 의 번호 일을 끝냈으면 본문에 `steps=2,3` 처럼 끝낸 번호를 적는다. 상주 루프가 그 번호로 보드 단계를 끝낸다.
-  - 중간 진행(PR 생성)은 status 메시지로 보낸다. status 는 진행 메모로만 남아 코디네이터를 깨우지 않는다.
   - 준비됨처럼 코디네이터가 움직여야 하는 보고는 `orch worker report` 로 보낸다.
-- status 로는 PR 생성·push, 막힘, 범위·결정 변경만 알린다. <!-- orch-rule: status-only -->
+- PR 생성이나 push 같은 중간 진행은 `orca orchestration task-update --note` 로 기록한다. <!-- orch-rule: status-only -->
+  - 코디네이터가 검토나 게시를 이어서 해야 하면 `orch worker report --body` 로 요청을 보낸다.
   - 판단이 필요한 질문은 `orch worker ask` 로 보낸다.
 - escalation 은 코디네이터가 해결해야 진행할 수 있을 때만 보내고, 머지 준비는 `orch worker report --ready` 로 알린다. <!-- orch-rule: status-not-escalation -->
 - 권한 확인 창이나 거부로 막히면 우회하지 말고 ask 로 알린다.

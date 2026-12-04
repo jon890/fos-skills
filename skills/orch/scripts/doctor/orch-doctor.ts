@@ -905,7 +905,7 @@ const WAIT_READER_FIX = '  고칠 것: orch wait 은 없어졌다. Orca 깨움�
 // 틀에서 은퇴한 문구. 오버레이와 저장소 공통 지시서 사본(specs/spec-common.md)에 남으면 worker 가 그대로 따른다.
 // 사본의 표지 없는 줄은 spec-lint 와 sync-common 이 은퇴 문구로 알리지 않으므로 doctor 가 본다
 const DRAFT_CI_TEXT = /\b(?:orch\s+queue\s+ready|gh\s+pr\s+create\s+--draft)(?![\w-])/
-const DRAFT_CI_FIX = '  고칠 것: 이 줄을 지운다. PR 은 처음부터 Ready 로 열고 준비됨은 status 로 알린다'
+const DRAFT_CI_FIX = '  고칠 것: 이 줄을 지운다. PR 은 처음부터 Ready 로 열고 준비됨은 orch worker report --ready 로 알린다'
 const RETIRED_TEXTS: { kind: string; test: (text: string) => boolean; fix: string }[] = [
   {
     // 옛 틀의 `command -v orch >/dev/null || orch() { ... }` 함수 정의. 셸 함수 정의 꼴(`orch() {`)만 본다
