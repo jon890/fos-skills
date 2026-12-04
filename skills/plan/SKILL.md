@@ -78,9 +78,9 @@ verification_plan 은 index.json 의 부모 기준 상대경로이고, spec/desi
 
 `$PLAN` 과 `$TASKS_DIR` 은 [기능 계획 경로](references/task-create.md#기능-계획-경로)가 정한다. 기존 계획이나 기능 없는 작업은 설정의 tasks 경로를 쓴다.
 기능 계획이면 이 검사가 스펙의 확인 줄과 요구사항 연결도 함께 본다.
-아래 명령은 새 기능 계획용이다. PR 하나라도 기능 계획과 인수 검증 계획을 남긴다. 기능 없는 작업과 기존 계획 재개는 --require-verification 을 빼고 실행한다.
+아래 명령은 새 기능 계획용이다. PR 하나라도 기능 계획과 인수 검증 계획을 남긴다. 기능 없는 작업과 기존 계획 재개는 --require-verification 없이 실행하고, verification_plan 필드가 있으면 그 검사에서도 대조한다.
 
-생성 파일은 plan 오버레이의 `생성 파일` 행에 저장소 루트 기준 glob 을 인라인 코드로 적는다. 계약 변경에 필요한 명령은 `계약 검증 규칙` 행에 JSON 파일 경로를, 통합 테스트를 구분하는 표지는 `통합 테스트 표지` 행에 적는다. 저장소가 별도 테스트 실행기를 쓰면 `테스트 실행기` 행에 실행 명령 접두를 적고, phase 명령에는 접두 뒤에 실행할 테스트 경로를 붙인다. 이 값들이 없으면 해당 검사를 하지 않는다. 중간 phase 에서 실행을 미룰 테스트 범위는 `느린 e2e` 행에 적고, 없으면 기본 glob 을 쓴다. [설정 형식과 예시](references/monorepo.md#계획-검사의-저장소별-규칙)를 따른다.
+생성 파일, 계약 검증 규칙, 통합 테스트 표지, 테스트 실행기, 느린 e2e 의 행 이름과 기본값은 [계획 검사의 저장소별 규칙](references/monorepo.md#계획-검사의-저장소별-규칙)이 소유한다.
 
 ```bash
 node "$SKILL_DIR/scripts/verify_task.ts" "$PLAN" --tasks-dir "$TASKS_DIR" --require-verification
@@ -88,10 +88,8 @@ node "$SKILL_DIR/scripts/verify_task.ts" "$PLAN" --tasks-dir "$TASKS_DIR" --requ
 
 통과하면 [critic 계약](../implementation/references/role-critic.md)으로 계획을 검토한다.
 [팀원 위임 계약](../implementation/references/team-spawn.md)을 따른 독립 검토자에게 스펙·설계와 plan 을 함께 준다.
-기능 없는 작업과 기존 계획 재개는 --require-verification 없이 읽으며, verification_plan 필드가 있으면 기본 검사에서도 대조한다.
 critic 은 개발 테스트와 인수 검증 사례를 구분하고 필수 사례가 빠지지 않았는지 확인한다.
 테스트가 인수 조건을 증명하는지 확인하고, 계획 결함만 수정한다. 새 제품 결정은 spec, 구조 결정은 technical-design 으로 반환한다.
-critic 은 diff 가 아니라 계획을 보므로 verify 의 코드 리뷰나 PR 자동 리뷰와 겹치지 않는다.
 
 ## 6. 인계
 

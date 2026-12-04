@@ -37,7 +37,7 @@ git rev-list --count "HEAD..origin/$BASE_BRANCH"
 
 | 실패한 위치 | 판정 근거 | 대응 |
 | --- | --- | --- |
-| plan 범위 내 | 이번 plan 이 바꾼 파일이다 | executor 재스폰. 사용자 결정이 필요 없다 |
+| plan 범위 내 | 이번 plan 이 바꾼 파일이다 | 남겨 둔 executor 를 재사용한다. 재개할 수 없으면 다시 띄운다. 사용자 결정이 필요 없다 |
 | plan 범위 밖 | 기준 브랜치와의 3-dot diff에 실패한 파일의 변경이 없다 | 아래 선택지를 사용자에게 제시한다 |
 
 - 이 PR 에 fix 를 함께 담는다.
@@ -143,15 +143,14 @@ gh pr edit "$NEXT_PR" --base "$BASE_BRANCH"
 
 1. 남아 있는 팀원 전부를 종료하고 확인한다.
    대상은 `executor-p{N}`, `critic`, `code-reviewer`, `docs-verifier` 다.
-   종료 수단은 [`team-spawn.md`](team-spawn.md)의 하네스별 대응표를 따른다.
-   이름 가진 팀원은 구조화된 `shutdown_request` 로 끝낸다. 이미 끝난 팀원에서 나는 「No task found」 는 무시한다.
+   종료 수단은 [`team-spawn.md`](team-spawn.md)의 하네스별 대응표를 따른다. Claude Code 의 이름 있는 팀원 종료는 [Claude 실행 참고](claude-teams.md)를 따른다.
 2. **PR 생성과 원격 push 가 끝난 뒤에** 작업 공간을 정리한다.
    미커밋 변경과 로컬에만 있는 commit 이 없는지 먼저 확인한다. 정리 방법은 오버레이를 따른다.
 
 ## 보고 형식
 
 ```text
-PR #<번호> 생성 완료: 리뷰 반영은 /review-fix <번호>
+PR #<번호> 생성 완료: 리뷰 반영은 `review-fix` 스킬로 <번호>
 
 특이사항:
 - pre-existing: <executor 들이 보고한 것을 모은다> | 없음
@@ -180,6 +179,6 @@ code-reviewer 발견 중 고치지 않은 것:
 후보를 저장소 규칙으로 옮기는 일은 `docs-consolidate` 가 한다. 넣을 곳과 반복 함정 목록 처리는 [plan 의 `references/rule-placement.md`](../../plan/references/rule-placement.md) 가 정한다.
 후보가 도메인 결정이면 제안하는 넣을 곳을 레포 ADR 로 적는다.
 
-이 스킬의 절차 결함은 후보로 적지 않고 개선 후보로 사용자에게 알린다. 실행 위치가 플러그인 캐시라 스킬 파일을 직접 고치지 않는다.
+이 스킬의 절차 결함은 후보로 적지 않고 개선 후보로 사용자에게 알린다. 원본 저장소에서 동기화되는 사본이라 스킬 파일을 직접 고치지 않는다.
 
 **후보 문장에 계획서 번호를 적지 않는다.** 계획서는 구현한 PR 에서 지우므로 번호는 곧 읽을 수 없는 참조가 된다.

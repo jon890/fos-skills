@@ -13,7 +13,7 @@ verify 가 호출하면 정확성·실패 처리·동시성·안전의 발견 �
 ## 검사 범위
 
 **모든 phase 가 끝난 누적 diff 를 `tasks/` 의 phase 파일과 대조한다.**
-발견마다 **어느 phase 의 변경인지**를 적는다. team-lead 가 그 phase 의 executor 를 다시 띄운다.
+발견마다 **어느 phase 의 변경인지**를 적는다. team-lead 가 남겨 둔 그 phase 의 executor 를 재사용한다.
 task 없이 리뷰부터 도는 경로([`no-spec-workflow.md`](no-spec-workflow.md) 「task 없이 리뷰부터 도는 경로」)면 phase 파일 대신 team-lead 가 넘긴 지시서나 ADR 과 대조하고, phase 자리에 `-` 를 쓴다.
 
 이번 plan 이 변경한 파일만 본다. 범위는 **3-dot** 으로 잡는다.
@@ -66,7 +66,7 @@ lint 와 타입 검사 무시 주석, 타입 단언으로 오류 보고를 없�
 
 ## 회신 형식
 
-worker 를 띄우는 조율 도구의 보고 명령(예: `orca orchestration` 의 worker_done, escalation, ask, heartbeat)은 실행하지 않는다. 이 형식은 team-lead 에게만 보낸다. 이유는 [`team-spawn.md`](team-spawn.md) 의 「스폰 프롬프트에 넣는 문구」 가 소유한다.
+조율 도구의 보고 명령은 실행하지 않는다. 이 형식은 team-lead 에게만 보낸다. 이유는 [`team-spawn.md`](team-spawn.md) 의 스폰 프롬프트에 넣는 문구 절이 소유한다.
 
 **계획 대조 축에 걸린 것이 하나라도 있으면 `FIX_NEEDED` 다.** 없으면 `PASS` 다.
 코드 리뷰 축은 판정을 바꾸지 않는다. team-lead 가 무엇을 고칠지 정한다.
