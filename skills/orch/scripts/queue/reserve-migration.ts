@@ -28,7 +28,8 @@
 //               git 이 추적하는 파일이면 git mv 로 바꿔 인덱스에 둔다. 파일 안 이름을 고쳤으면 그 수정까지 인덱스에 둔다.
 //               추적하지 않는 새 파일이면 이름만 바꾸고 스테이징하지 않는다.
 //               파일 안의 옛 이름도 새 이름으로 고친다
-//               (Java 는 클래스 이름 `V<버전>__<이름>`, ADR 은 `ADR-<번호>`. SQL 은 파일 안에 버전이 없어 이름만 바꾼다)
+//               (Java 는 클래스 이름 `V<버전>__<이름>`. 번호가 그대로여도 설명이 바뀌면 클래스 이름을 고친다.
+//               ADR 은 `ADR-<번호>` 라 번호가 그대로면 본문을 바꾸지 않는다. SQL 은 파일 안에 버전이 없어 이름만 바꾼다)
 //     --prune   번호를 받지 않고 정리만 한다. 형식이 틀린 예약도 파일에서 뺀다. --repo 밖의 옵션과 함께 주면 사용법 오류다
 //     옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts)
 //
@@ -299,7 +300,9 @@ function renameForReservation(repo: string, target: Target, reservation: Reserva
   const base = (path: string) => path.slice(path.lastIndexOf('/') + 1)
   if (target.kind !== 'sql') {
     const adr = target.kind === 'adr'
-    const oldPart = adr ? previous.label : `${base(oldPath).split('__')[0]}__${reservation.name}`
+    // 예약 name 은 이미 새 설명이다. Java 의 옛 클래스 조각은 옛 예약 이름에서 구한다.
+    // 번호만 바뀌면 두 설명이 같고, 설명만 바뀌면 번호가 같아도 클래스 이름이 달라진다.
+    const oldPart = adr ? previous.label : `${base(oldPath).split('__')[0]}__${previous.name}`
     const newPart = adr ? reservation.label : `${reservation.label}__${reservation.name}`
     if (oldPart !== newPart) {
       const pattern = new RegExp(`\\b${escapeRegExp(oldPart)}\\b`, 'g')

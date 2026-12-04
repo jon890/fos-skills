@@ -175,6 +175,25 @@ describe('예약', () => {
     assert.equal(ok(reserve([...args, '--dir', 'batch/legacy/db/migration/'])), 'RESERVED batch V1 batch/legacy/db/migration/V1__Backfill.java\n')
   })
 
+  test('--kind java 의 설명만 바꾼 --again --rename 은 번호를 유지하고 클래스 이름을 고친다', () => {
+    git(['checkout', '-q', '-B', 'feat-a'])
+    write(join(repo, '.orch', 'config.json'), JSON.stringify({ migrations: {
+      dirs: { api: 'db/api' }, watch: { api: ['src/main/java/db/migration'] },
+    } }))
+    const args = ['--module', 'api', '--name', 'OldTitle', '--kind', 'java', '--branch', 'feat-a']
+    const oldPath = 'src/main/java/db/migration/V4__OldTitle.java'
+    const newPath = 'src/main/java/db/migration/V4__NewTitle.java'
+    assert.equal(ok(reserve(args, { cwd: repo })), `RESERVED api V4 ${oldPath}\n`)
+    write(join(repo, oldPath), 'public class V4__OldTitle {}\n// V4__OldTitleExtra\n')
+    assert.equal(
+      ok(reserve(['--module', 'api', '--name', 'NewTitle', '--kind', 'java', '--branch', 'feat-a', '--again', '--rename'], { cwd: repo })),
+      `RESERVED api V4 ${newPath}\nRENAMED ${oldPath} ${newPath}\n`,
+    )
+    assert.equal(existsSync(join(repo, oldPath)), false)
+    assert.equal(readFileSync(join(repo, newPath), 'utf8'), 'public class V4__NewTitle {}\n// V4__OldTitleExtra\n')
+    assert.deepEqual(reservations().map((r) => [r.label, r.name, r.path]), [['V4', 'NewTitle', newPath]])
+  })
+
   test('base 최고와 다른 브랜치의 열린 PR 을 넘는 번호를 작업 디렉터리의 브랜치로 예약한다', () => {
     git(['checkout', '-q', '-B', 'feat-a'])
     const out = ok(reserve(['--module', 'api', '--name', 'Add index'], { cwd: repo }))
