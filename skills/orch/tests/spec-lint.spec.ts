@@ -97,13 +97,13 @@ function overlay(text: string): string {
   return write(join(tmp, 'overlay.md'), `# orch 오버레이\n\n## spec-lint\n\n${text}`)
 }
 
-function run(args: string[]): { code: number | null; stdout: string; stderr: string } {
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, ...args], { env: ENV, encoding: 'utf8' })
+function run(args: string[], extra?: NodeJS.ProcessEnv): { code: number | null; stdout: string; stderr: string } {
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, ...args], { env: { ...ENV, ...extra }, encoding: 'utf8' })
   return { code: done.status, stdout: done.stdout, stderr: done.stderr }
 }
 
-function lint(files: string[], over?: string): { code: number | null; stdout: string } {
-  const r = run(['--repo', repo, ...(over ? ['--overlay', over] : []), ...files])
+function lint(files: string[], over?: string, extra?: NodeJS.ProcessEnv): { code: number | null; stdout: string } {
+  const r = run(['--repo', repo, ...(over ? ['--overlay', over] : []), ...files], extra)
   return { code: r.code, stdout: r.stdout }
 }
 
@@ -247,6 +247,25 @@ describe('지시서 검사', () => {
     assert.ok(goodRun.stdout.includes('인계: `$(not orch)/handoff/pending/review/report.md` 는 orch 루트 밖에 있다'), goodRun.stdout)
     assert.equal(count(goodRun.stdout, '인계:'), 2, goodRun.stdout)
     assert.equal(count(goodRun.stdout, '루트 밖에'), 1, goodRun.stdout)
+  })
+
+  test('ORCH_DIR 로 옮긴 orch 루트의 절대 경로는 통과하고 그 밖은 인계 오류다', () => {
+    const control = join(repo, 'control')
+    const inside = `${control}/handoff/pending/worker/body.md`
+    const outside = `${repo}/handoff/pending/worker/body.md`
+    const preview = `${control}/handoff/pr-7/preview.html`
+    const env = { ORCH_DIR: control }
+    const ok = lint([spec('spec-moved-ok', `보고는 \`${inside}\` 에 둔다`)], undefined, env)
+    assert.equal(ok.code, 0, ok.stdout)
+    const bad = lint([spec('spec-moved-bad', `보고는 \`${outside}\` 에 둔다`)], undefined, env)
+    assert.equal(bad.code, 1, bad.stdout)
+    assert.ok(bad.stdout.includes(`인계: \`${outside}\` 는 orch 루트 밖에 있다`), bad.stdout)
+    assert.ok(bad.stdout.includes(`${control}/handoff/`), bad.stdout)
+    assert.equal(count(bad.stdout, '루트 밖에'), 1, bad.stdout)
+    const once = lint([spec('spec-moved-preview', `미리보기는 \`${preview}\` 이다`)], undefined, env)
+    assert.equal(once.code, 1, once.stdout)
+    assert.match(once.stdout, /인계: `handoff\/pr-7\/preview\.html` 는 한 번 쓰는 파일/)
+    assert.equal(count(once.stdout, '루트 밖에'), 0, once.stdout)
   })
 
   test('data 경로는 지시서의 보드 항목 id 폴더여야 한다', () => {
