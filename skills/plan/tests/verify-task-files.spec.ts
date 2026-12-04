@@ -359,7 +359,7 @@ test('staged: 메타데이터만 staged 면 구현 파일 누락을 보지 않�
   repo.file('tests/test_app.py', 'pass\n')
   commitAll(repo, 'phase implementation')
   for (const dir of planDirs) {
-    for (const names of [['index.json'], ['index.json', 'phase-01.md'], ['verification-plan.md']]) {
+    for (const names of [['index.json'], ['index.json', 'phase-01.md'], ['verification-plan.md'], ['remote-verification.md']]) {
       repo.git('reset', '--quiet')
       for (const name of names) {
         repo.file(`${dir}/${name}`, name === 'index.json' ? '{"current_phase": 2}\n' : `${phaseManifest}\n보완\n`)
@@ -382,6 +382,7 @@ test('staged: 구현은 자기 계획의 메타데이터를 함께 받는다', (
     repo.file(`${dir}/index.json`, '{"current_phase": 2}\n')
     repo.file(`${dir}/phase-01.md`, `${phaseManifest}\n`)
     repo.file(`${dir}/phase-02.md`, 'next phase\n')
+    repo.file(`${dir}/remote-verification.md`, '원격 검증\n')
     repo.git('add', 'tests', dir)
     const r = verify(repo, ['--staged', `${dir}/phase-01.md`])
     assert.deepEqual([r.violations, r.warnings], [[], []], dir)
@@ -404,7 +405,7 @@ test('staged: 메타데이터가 다른 파일이나 빠진 테스트를 가리�
   const { repo, planDirs } = metadataRepo()
   const dir = planDirs[0]
   repo.file(`${dir}/index.json`, '{"current_phase": 2}\n')
-  const unrelated = ['tasks/plan2-other/index.json', `${planDirs[1]}/phase-02.md`, `${dir}/notes.md`, `${planDirs[1]}/verification-plan.md`, `${dir}/nested/phase-02.md`, 'src/app.py']
+  const unrelated = ['tasks/plan2-other/index.json', `${planDirs[1]}/phase-02.md`, `${dir}/notes.md`, `${planDirs[1]}/verification-plan.md`, `${dir}/nested/phase-02.md`, `${planDirs[1]}/remote-verification.md`, 'src/app.py']
   for (const rel of unrelated) repo.file(rel, 'unrelated\n')
   repo.git('add', '.')
   const phase = `${dir}/phase-01.md`
