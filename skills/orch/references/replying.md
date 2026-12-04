@@ -42,7 +42,7 @@ delivery 는 질문 외의 보고와 터미널 처리까지 마친 뒤 ack 한�
 **worker 에게 보내는 답과 후속 지시는 `send-to-worker` 로 보낸다.** worker 터미널에 `orca terminal send` 로 직접 쓰지 않는다.
 작업 중인 worker 의 입력란에 글이 섞이고, 끝난 dispatch 의 터미널에 쓴 지시는 Task 기록 없이 사라진다.
 스크립트가 dispatch 상태를 보고 경로를 고른다. 상태별 경로, 종료 코드, 판정 줄(`REPLIED`, `SENT`, `ENDED` 같은 것), 세션 재시작 뒤 `reply` 거부(`stable_pane_required`)의 우회, `consumer_fenced` 재전송은 스크립트 머리 주석이 소유한다. 종료 코드 3 이면 `ENDED` 줄이고 다음에 할 명령은 `--full` 의 안내 줄에 있다. `orca orchestration send` 와 `nudge-worker` 를 직접 이어서 부르지 않는다.
-보내는 본문 끝에는 스크립트가 할 일, 완료 조건, 의도한 대기면 status 에 대기라고 적으라는 줄을 붙인다. worker 가 확인 답만 하고 턴을 끝내지 않게 하려는 것이며 문구는 스크립트 머리 주석이 소유한다. 본문에 같은 말을 따로 쓰지 않는다.
+보내는 본문 끝에는 스크립트가 할 일, 결과 보고 방법, 의도한 대기는 작업 메모에 적으라는 줄을 붙인다. worker 가 확인 답만 하고 턴을 끝내지 않게 하려는 것이다.
 
 **다른 세션이 띄운 worker(다른 Run 의 dispatch)에게도 같은 명령으로 보낸다.** 스크립트가 `worker-show` 로 dispatch 가 속한 Run 을 읽어 그 Run 으로 보낸다. `--run` 을 다르게 줘도 dispatch 의 Run 이 우선이다(Orca 는 다른 Run 이면 `dispatch_run_mismatch` 로 거절한다). 이 코디네이터의 Run 과 다르면 `--from run:<Run>` 을 붙이지 않고, 그 Run 에 묶여야 읽는 `check --run` 대신 그 Run 의 메일함(`inbox --terminal run:<Run>`)에서 답할 질문을 찾는다. 어떤 실패든 Orca 오류는 `code: message` 한 줄로 나온다. 직접 `orca orchestration send --run` 으로 테스트하지 않는다. 테스트 본문이 worker 에게 그대로 간다.
 
@@ -167,7 +167,7 @@ critic 이 `REVISE` 로 판정했는데 worker 가 계획서를 고치지 않고
 
 worker 의 `gh pr create` 와 GitHub 회신은 권한 분류기에 자주 막힌다.
 반복해서 막히는 저장소는 worker 프로필의 사용자 `settings.json` 에 저장소를 한정한 `autoMode.allow` 를 두면 풀린다([`launch.md`](launch.md) 의 `.claude/settings.local.json` 복사 설명).
-지시서대로 worker 가 push 한 뒤 본문 파일의 절대경로(`handoff/pending/<워크트리 이름>/` 의 파일)를 status 나 `worker_done` 으로 보내면 코디네이터가 처리한다.
+지시서대로 worker 가 push 한 뒤 본문 파일의 절대경로(`handoff/pending/<워크트리 이름>/` 의 파일)를 `orch worker report --body` 로 보내면 코디네이터가 처리한다.
 
 - PR 은 그 본문 파일로 연다. 본문 파일이 없으면 브랜치 diff 를 읽고 직접 쓴 뒤 `gh pr edit --body-file` 로 넣는다
 - 리뷰 회신은 스레드 id 와 회신 파일을 받아 `review-fix` 스킬이 소유한 절차로 달고, 반영한 스레드만 `resolve` 한다

@@ -920,7 +920,7 @@ describe('저장소 판정', () => {
       'RETIRED-TEXT .orch/specs/spec-common.md:2 orch-function',
       '  고칠 것: 이 줄을 지운다. orch 는 PATH 의 실행기로 부른다(orch doctor 의 CLI-* 줄을 본다)',
       'DRAFT-CI-RETIRED .orch/specs/spec-common.md:3',
-      '  고칠 것: 이 줄을 지운다. PR 은 처음부터 Ready 로 열고 준비됨은 status 로 알린다',
+      '  고칠 것: 이 줄을 지운다. PR 은 처음부터 Ready 로 열고 준비됨은 orch worker report --ready 로 알린다',
       'RETIRED-TEXT .orch/specs/spec-common.md:4 tmpdir-pr-body',
       '  고칠 것: PR 본문은 `orch paths tmp` 로 만든 고유 임시 폴더에 쓴다. 틀의 handoff-path 와 「끝내기」 3 을 옮긴다',
     ])

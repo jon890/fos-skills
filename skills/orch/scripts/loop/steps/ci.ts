@@ -80,7 +80,7 @@ async function tellWorker(ctx: Context, pr: OwnPr, failed: CiCheck[], lookup: Lo
   if (!found || !found.run || !LIVE_DISPATCH.has(String(found.row.dispatchStatus))) return { text: '살아 있는 dispatch 없음', run: found?.run ?? null }
   const dispatch = String(found.row.dispatchId)
   const shown = failed.map((check) => (check.url ? `${check.name} ${check.url}` : check.name)).join(', ')
-  const body = `PR #${pr.number} 의 체크가 실패했다: ${shown}. 실패를 고치고 검사를 다시 돌린 뒤 push 한다. 끝나면 status 로 알린다.`
+  const body = `PR #${pr.number} 의 체크가 실패했다: ${shown}. 실패를 고치고 검사를 다시 돌린 뒤 push 한다. 머지 전 검사가 통과하면 orch worker report --ready ${pr.number} 로 알린다.`
   const send = process.env.SEND_TO_WORKER || scriptPath('send-to-worker')
   const sent = await runAsync(scriptCommand(send, ['--dispatch', dispatch, '--body', body, '--run', found.run, '--no-reply']), { cwd: ctx.repo, timeoutMs: SEND_MS })
   relay(sent)

@@ -98,7 +98,7 @@ export function openPrOf(repo: string, branch: string): { ok: true; pr: OpenPr |
 // worker 에게 되돌려 보내는 글. 지시서의 후속 지시 줄 뒤에 붙는다
 export function continueNote(pr: number): string {
   return `PR #${pr} 이 아직 열려 있다. 앞서 보낸 worker_done 은 취소한다. 머지될 때까지 이 worker 가 맡는다. ` +
-    `CI 실패, 충돌, 리뷰 스레드를 직접 처리하고 고쳐 push 하면 \`준비됨 #${pr}, head <40자리 SHA>\` 를 보낸다. ` +
+    `CI 실패, 충돌, 리뷰 스레드를 직접 처리한다. 고쳐 push 한 뒤 머지 전 검사가 통과하면 orch worker report --ready ${pr} 로 알린다. ` +
     'PR 이 MERGED 인 것을 확인한 뒤에만 worker_done 을 다시 보낸다.'
 }
 
@@ -108,7 +108,7 @@ export function stoppedNote(pr: number | null): string {
   const tail = pr === null
     ? '아직 PR 이 없다. 구현과 검증을 마쳐 PR 을 열고 지시서의 완료 조건을 채운 뒤 worker_done 을 보낸다.'
     : `PR #${pr} 이 열려 있다. 머지될 때까지 맡고, PR 이 MERGED 인 것을 확인한 뒤에만 worker_done 을 보낸다.`
-  return `${head}${tail} 막혔으면 ask 를, 의도한 대기면 status 에 대기라고 적는다.`
+  return `${head}${tail} 판단이 필요하면 ask 로 묻고, 의도한 대기는 orca orchestration task-update --note 로 기록한다.`
 }
 
 // 같은 지시서와 브랜치로 처음 띄운 시각(ms). 이력에 없으면 null

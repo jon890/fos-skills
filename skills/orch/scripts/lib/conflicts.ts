@@ -178,7 +178,7 @@ function message(number: number, base: string, baseSha: string, files: string[])
   const shown = files.slice(0, SHOWN_FILES).join(', ') + (files.length > SHOWN_FILES ? ` 외 ${files.length - SHOWN_FILES}개` : '')
   return (
     `PR #${number} 이 base ${base}(${baseSha.slice(0, 8)}) 와 충돌한다. 충돌 파일: ${shown}. ` +
-    `origin/${base} 를 합쳐 충돌을 풀고 검사를 다시 돌린 뒤 push 한다. ${RESERVE_AGAIN} 끝나면 status 로 알린다.`
+    `origin/${base} 를 합쳐 충돌을 풀고 검사를 다시 돌린 뒤 push 한다. ${RESERVE_AGAIN} 머지 전 검사가 통과하면 orch worker report --ready ${number} 로 알린다.`
   )
 }
 
@@ -201,7 +201,7 @@ function followUp(repo: string, pr: OpenPr, base: string, baseSha: string, files
     `1. \`origin/${base}\` 를 합쳐 아래 충돌 파일을 푼다`,
     `2. ${RESERVE_AGAIN}`,
     '3. 저장소 검증 명령을 돌린다',
-    '4. push 한 뒤 status 로 알린다',
+    `4. push 한 뒤 머지 전 검사가 통과하면 orch worker report --ready ${pr.number} 로 알린다`,
     '',
     '## 충돌 파일',
     '',

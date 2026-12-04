@@ -54,6 +54,7 @@ test('열린 PR 이 있고 dispatch 가 끝났으면 지시서와 이유를 후�
   const [args] = sent()
   assert.deepEqual(args, ['--dispatch', 'd1', '--spec', join(repo, 'spec-x.md'), '--note', continueNote(7), '--origin', 'returned', '--run', 'R'])
   assert.match(continueNote(7), /PR #7 이 아직 열려 있다.*머지될 때까지 이 worker 가 맡는다/)
+  assert.match(continueNote(7), /orch worker report --ready 7/)
 })
 test('--run 을 주면 그 Run 으로 보낸다', () => {
   setup()

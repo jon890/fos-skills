@@ -56,8 +56,8 @@
 //     <이유>        전체 대기나 봇 리뷰 대기 한도 안에 끝나지 않았다. 기다리는 체크나 리뷰 이유를 함께 낸다.
 //                 같은 명령을 전경으로 다시 실행한다. 전체 한도에서 멈췄다면 같은 HEAD 의 대기를 이어 간다.
 // 종료 코드: 0 통과, 1 걸림(조회 실패 포함. 확인하지 못했으면 통과로 보지 않는다), 2 사용법 오류(설정 파일 오류 포함), 3 대기 중(GATE-PENDING)
-// PR 을 열거나 고쳐 push 한 턴에서 --wait 로 검사한다. GATE-OK 뒤 「준비됨」 status 를 보낸다.
-// HOLD 가 있으면 이유를 모두 status 에 적는다. GATE-FAIL 이면 출력된 조건을 해결한 뒤 다시 검사한다. GATE-PENDING 이면 다시 기다린다.
+// PR 을 열거나 고쳐 push 한 턴에서 --wait 로 검사한다. GATE-OK 뒤 orch worker report --ready 로 알린다.
+// HOLD 가 있으면 이유를 --body 로 덧붙인다. GATE-FAIL 이면 출력된 조건을 해결한 뒤 다시 검사한다. GATE-PENDING 이면 다시 기다린다.
 //
 // MERGE_QUEUE_GH_RETRIES, MERGE_QUEUE_GH_RETRY_SECONDS, MERGE_QUEUE_SLEEP_SCALE 는 머지 큐와 같다.
 

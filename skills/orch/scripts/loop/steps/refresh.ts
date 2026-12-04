@@ -24,7 +24,7 @@
 //        `REFRESH #<PR> update-branch base <브랜치>(<SHA 앞 8자리>) HEAD <앞 8자리>: <판정 이유>` 를 로그에 쓴다.
 //        실패하면 value 가 failed 이고 `#<PR> update-branch 실패: …` 를 오류 이유로 둔다. 같은 base 에는 다시 부르지 않는다
 //     5. worker: 브랜치의 워크트리와 worker(shared.ts 머리 주석의 「worker 찾기」)가 살아 있는 dispatch 면 send-to-worker --dispatch <d> --body <글> --no-reply [--run <Run>] 으로
-//        `PR #<PR> 이 base <브랜치>(<SHA 앞 8자리>) 에 뒤처졌다. <판정 이유>. origin/<브랜치> 를 합쳐 검증하고 한 번 push 한다. 끝나면 status 로 알린다.` 를 보낸다.
+//        기준 브랜치를 합쳐 한 번 push 하고, 머지 전 검사 통과 뒤 준비됨을 보내라고 알린다.
 //        보냈으면(0, 1, 4) value 가 dispatch 이고 `REFRESH-WORKER #<PR> <dispatch> 에 합치기를 보냈다…` 를 로그에 쓴다.
 //        워크트리나 살아 있는 dispatch 가 없거나 send-to-worker 가 3 이면 value 가 orphan 이고 `REFRESH-ORPHAN #<PR> <이유>: <판정 이유>` 를 로그에만 쓴다.
 //        새 worker 는 띄우지 않는다. 2 면 그 틱의 최신화를 멈추고 `send-to-worker 사용법 오류`, 그 밖의 종료 코드와 worker 목록을 읽지 못한 것은
@@ -196,7 +196,7 @@ async function tellRefresh(
   const dispatch = String(row.dispatchId)
   const body =
     `PR #${pr.number} 이 base ${base}(${baseSha.slice(0, 8)}) 에 뒤처졌다. ${reason}. ` +
-    `origin/${base} 를 합쳐 검증하고 한 번 push 한다. 끝나면 status 로 알린다.`
+    `origin/${base} 를 합쳐 검증하고 한 번 push 한다. 머지 전 검사가 통과하면 orch worker report --ready ${pr.number} 로 알린다.`
   const args = ['--dispatch', dispatch, '--body', body, '--no-reply']
   if (owner.found?.run) args.push('--run', owner.found.run)
   const send = process.env.SEND_TO_WORKER || scriptPath('send-to-worker')

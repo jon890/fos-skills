@@ -358,7 +358,7 @@ describe('worker 판단', () => {
     assert.deepEqual(calls[0].slice(0, 3), ['--dispatch', 'd1', '--body'])
     assert.equal(
       calls[0][3],
-      `PR #7 이 base main(${base.slice(0, 8)}) 에 뒤처졌다. 양쪽이 바꾼 worker 판단 파일: contracts/version.txt. origin/main 를 합쳐 검증하고 한 번 push 한다. 끝나면 status 로 알린다.`,
+      `PR #7 이 base main(${base.slice(0, 8)}) 에 뒤처졌다. 양쪽이 바꾼 worker 판단 파일: contracts/version.txt. origin/main 를 합쳐 검증하고 한 번 push 한다. 머지 전 검사가 통과하면 orch worker report --ready 7 로 알린다.`,
     )
     assert.deepEqual(calls[0].slice(4), ['--no-reply', '--run', 'r'])
     assert.match(output, /^REFRESH-WORKER #7 d1 에 합치기를 보냈다: /m)

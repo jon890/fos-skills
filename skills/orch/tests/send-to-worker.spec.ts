@@ -152,8 +152,8 @@ function readState(): Json {
 // send-to-worker 가 모든 본문 끝에 붙이는 줄들. 다른 테스트는 본문 한 줄로 기록을 보므로 logText 가 떼어 낸다
 const TURN = [
   '할 일: 위 답이나 지시를 이 턴에서 실행한다. 확인 답만으로 턴을 끝내지 않는다.',
-  '완료 조건: 실행한 결과(고친 파일, 돌린 명령)를 status 로 알린다. 맡은 일이 모두 끝났으면 worker_done 을, 막혔으면 ask 를 보낸다.',
-  '의도한 대기면 status 에 대기라고 적고 턴을 끝낸다.',
+  '완료 조건: 코디네이터가 이어서 처리할 결과는 orch worker report --body 로 보낸다. 맡은 일이 모두 끝났으면 worker_done 을, 판단이 필요하면 ask 를 보낸다.',
+  '중간 진행과 의도한 대기는 orca orchestration task-update --note 로 기록한다.',
 ].join('\n')
 
 function rawLog(): string {
