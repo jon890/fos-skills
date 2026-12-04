@@ -324,15 +324,25 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     ])
   })
 
+  test('리뷰 설정이 없으면 경고하면서 통과한다', async (t) => {
+    const c = setup(t)
+    const result = await gate(c, { '1': pr() }, 0)
+    assert.equal(result.code, 0, both(result))
+    assert.match(result.stdout, /^GATE-OK 1$/m)
+    assert.match(result.stderr, /리뷰 영수증 검사가 꺼져 있다.*trusted_bots.*review_checks/)
+  })
+
   // 사용자 결정 2026-11-24: 리뷰 댓글 문구로 판정하지 않는다. 봇 영수증이나 리뷰 체크만 본다
   test('리뷰 댓글의 문구만으로는 통과하지 않는다. 옛 문구 판정 키만 있으면 리뷰 설정이 없는 것과 같다', async (t) => {
     const c = setup(t)
     writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: { pass: 'PASS', block: 'BLOCK', require: ['verdict-on-head'] } } }))
     const blocked = await gate(c, { '1': pr({ reviews: [{ body: 'BLOCK', submittedAt: '2026-01-01T00:00:00Z', commit: { oid: HEAD } }], comments: [] }) }, 0)
     assert.equal(blocked.code, 0, both(blocked))
+    assert.match(blocked.stderr, /리뷰 영수증 검사가 꺼져 있다/)
     writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: { review_checks: ['claude-review'] } } }))
     const phrase = await gate(c, { '1': pr({ reviews: [{ body: 'PASS', submittedAt: '2026-01-01T00:00:00Z', commit: { oid: HEAD } }], comments: [{ body: '판정: 머지 가능', createdAt: '2026-01-01T00:00:00Z' }] }) }, 0)
     assert.equal(phrase.code, 1, both(phrase))
+    assert.doesNotMatch(phrase.stderr, /리뷰 영수증 검사가 꺼져 있다/)
     assert.match(gateReason(phrase), /HEAD aaaaaaaa 에 리뷰 체크\(claude-review\) 성공이 없다/)
   })
 

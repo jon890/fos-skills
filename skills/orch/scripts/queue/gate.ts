@@ -8,6 +8,7 @@
 //   2. 미해결 리뷰 스레드가 없다
 //   3. base 와 충돌하지 않는다(mergeable 이 MERGEABLE)
 //   4. queue.auto_review 에 trusted_bots 나 review_checks 가 있으면 지금 HEAD 의 봇 영수증이나 리뷰 체크 success 가 있다(core/auto-merge.ts 의 judgeReview)
+//      둘 다 없으면 리뷰 영수증 검사를 건너뛴다고 stderr 로 알린다. 통과 여부에는 영향이 없다.
 //   5. 설정에 queue.integration_tests 가 있으면 바뀐 모듈마다 통합 테스트 통과 기록이 지금 HEAD 에 있거나 생략 이유가 있다(core/integration-evidence.ts)
 //   6. 공개 저장소면 PR 본문과 댓글·리뷰에 비공개 낱말이 없다(steps/private-words.ts). 걸리면 위치만 낸다
 //   7. 기준 브랜치에 없는 계획 폴더를 추가하지 않았다
@@ -323,6 +324,9 @@ async function mainImpl(argv: string[]): Promise<number> {
     }
     state.repoDir = process.cwd()
     readQueueEnv(stepContext, state)
+    if (autoMergeConfig(config).review === null) {
+      process.stderr.write('경고: 리뷰 영수증 검사가 꺼져 있다. 검사하려면 queue.auto_review 에 trusted_bots 또는 review_checks 를 설정한다.\n')
+    }
   } catch (e) {
     if (e instanceof ConfigError) {
       process.stderr.write(`${e.message}\n`)
