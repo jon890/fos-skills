@@ -62,13 +62,16 @@ export class WorkerFix extends Stop {
 }
 
 // 차례 PR 이 update-branch 뒤 체크를 기다려야 한다. 머리 주석의 「앞지르기」 대로 그 대기를 미룬다. Stop 이 아니다
+// join 이면 update-branch 뒤가 아니라 체크를 기다리는 동안 넘김(steps/join.ts)이 와서 미뤘다. 그때는 넘긴 PR 만 앞지른다
 export class Deferred extends Error {
   n: string
   files: string[]
-  constructor(n: string, files: string[]) {
+  join: boolean
+  constructor(n: string, files: string[], join = false) {
     super(`${n} 앞지르기`)
     this.n = n
     this.files = files
+    this.join = join
   }
 }
 
@@ -193,6 +196,12 @@ export class StepState {
   // PR 번호에서 before-merge 의 합치기 요청을 따른 횟수. Pr 은 미룸과 재판정에서 새로 만들어지므로 큐 실행 하나에 둔다
   hookUpdates = new Map<string, number>()
   gateWait: GateWait = { ci: 0, idle: 0, settle: 0, review: 0 }
+  // 넘김 폴더(steps/join.ts). merge-with-finish 가 ORCH_QUEUE_JOIN_DIR 로 준다. 비면 넘김을 보지 않는다
+  joinDir = ''
+  // 이번 실행에서 결과를 적은 넘김의 PR 번호. 같은 넘김을 두 번 보지 않는다
+  joinSeen = new Set<number>()
+  // 넘긴 PR 을 앞지르는 동안 상주 루프가 판정한 HEAD. 지금 HEAD 가 다르면 머지하지 않는다
+  expectHead: string | null = null
 
   constructor(opts: Options) {
     this.o = opts

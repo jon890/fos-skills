@@ -1984,3 +1984,87 @@ describe('merge_queue before-merge 의 base 합치기 요청', { skip: !HAS_TOOL
     assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { '9': entry })
   })
 })
+
+// 상주 루프가 도는 큐에 넘긴 PR(queue/steps/join.ts). merge-with-finish 가 주는 ORCH_QUEUE_JOIN_DIR 를 테스트가 직접 준다
+describe('merge_queue 넘김', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
+  const RUN_ID = 'run_t'
+  const settled = () => [{ ...check('backend'), completedAt: new Date(Date.now() - 5 * 60_000).toISOString() }]
+  // 차례 PR 1 의 필수 체크가 몇 번 조회한 뒤에 나타난다. 가짜 gh 는 그 PR 의 모든 조회에서 수를 줄이고, 차례를 볼 때마다 조회가 여덟 번쯤이다
+  const waiting = () => pr({ statusCheckRollup: [], appear: { left: 25, checks: [check('backend')] } })
+  const joined = () => pr({ headRefName: 'b', url: 'https://git.example.com/owner/repo/pull/2', statusCheckRollup: settled() })
+  // 미루지 않는 큐도 체크가 나타날 때까지 기다리게 미등장 한도를 끈다
+  const args = (...rest: string[]) => ['--required', 'backend', '--missing-timeout', '0', '--no-sweep', '--sweep-arg', '--run', '--sweep-arg', RUN_ID, ...rest]
+
+  function offer(c: Ctx, over: Json = {}): string {
+    const dir = join(c.tmp, 'joins')
+    mkdirSync(dir, { recursive: true })
+    const entry = { pr: 2, item: '2', head: 'abc', run: RUN_ID, last: false, pid: process.pid, at: new Date().toISOString(), status: 'pending', ...over }
+    writeFileSync(join(dir, `${entry.pr}.json`), JSON.stringify(entry))
+    c.env.ORCH_QUEUE_JOIN_DIR = dir
+    return join(dir, `${entry.pr}.json`)
+  }
+  const result = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as Json
+
+  test('차례 PR 의 체크를 기다리는 동안 넘겨받은 PR 을 머지 직전 확인을 거쳐 먼저 머지하고 결과를 적는다', async (t) => {
+    const c = setup(t)
+    const file = offer(c)
+    const r = await c.runQueue({ '1': waiting(), '2': joined() }, args('1'))
+    assert.equal(r.code, 0, both(r))
+    has(r.stdout, '2 넘겨받은 PR 을 차례 PR 1 보다 먼저 머지했다')
+    has(r.stdout, '1 차례로 돌아와 체크를 기다린다')
+    const log = c.log()
+    assert.ok(log.indexOf('pr merge 2 --merge --match-head-commit abc') >= 0 && log.indexOf('pr merge 2') < log.indexOf('pr merge 1'), log)
+    assert.equal(result(file).status, 'merged')
+  })
+
+  test('넘길 때 판정한 HEAD 와 지금 HEAD 가 다르면 머지하지 않고 받지 않은 것으로 적는다', async (t) => {
+    const c = setup(t)
+    const file = offer(c, { head: 'f'.repeat(40) })
+    const r = await c.runQueue({ '1': waiting(), '2': joined() }, args('1'))
+    assert.equal(r.code, 0, both(r))
+    has(r.stdout, '2 앞지르지 않는다: HEAD(abc) 가 넘길 때 판정한 HEAD(ffffffff) 와 다르다')
+    lacks(c.log(), 'pr merge 2')
+    assert.equal(result(file).status, 'declined')
+  })
+
+  test('다른 Run, 큐에 이미 든 PR, 넘긴 프로세스가 끝난 PR 은 받지 않는다', async (t) => {
+    const c = setup(t)
+    const file = offer(c, { run: 'run_other' })
+    let r = await c.runQueue({ '1': waiting(), '2': joined() }, args('1'))
+    assert.equal(r.code, 0, both(r))
+    has(r.stdout, '2 넘겨받지 않는다: 큐의 Run(run_t) 과 넘긴 PR 의 Run(run_other) 이 다르다')
+    assert.equal(result(file).status, 'declined')
+
+    offer(c, { pr: 1, item: '1' })
+    r = await c.runQueue({ '1': waiting() }, args('1'))
+    has(r.stdout, '1 넘겨받지 않는다: 이미 이 큐에 든 PR 이다')
+
+    // 쓰지 않는 큰 pid 는 끝난 프로세스로 읽힌다
+    offer(c, { pid: 2 ** 22 + 1 })
+    r = await c.runQueue({ '1': waiting(), '2': joined() }, args('1'))
+    has(r.stdout, '넘긴 프로세스(pid 4194305) 가 끝났다')
+    lacks(c.log(), 'pr merge 2')
+  })
+
+  test('체크를 기다리지 않은 큐, --stop-on-hold 큐, 넘김 폴더가 없는 큐는 넘긴 PR 을 머지하지 않고 끝날 때 큐가 끝났다로 적는다', async (t) => {
+    const c = setup(t)
+    let file = offer(c)
+    let r = await c.runQueue({ '1': pr({ statusCheckRollup: settled() }), '2': joined() }, args('1'))
+    assert.equal(r.code, 0, both(r))
+    lacks(c.log(), 'pr merge 2')
+    assert.deepEqual([result(file).status, result(file).reason], ['declined', '큐가 끝났다'])
+
+    file = offer(c)
+    r = await c.runQueue({ '1': waiting(), '2': joined() }, args('--stop-on-hold', '1'))
+    assert.equal(r.code, 0, both(r))
+    lacks(c.log(), 'pr merge 2')
+    assert.equal(result(file).status, 'declined')
+
+    file = offer(c)
+    delete c.env.ORCH_QUEUE_JOIN_DIR
+    r = await c.runQueue({ '1': waiting(), '2': joined() }, args('1'))
+    assert.equal(r.code, 0, both(r))
+    lacks(c.log(), 'pr merge 2')
+    assert.equal(result(file).status, 'pending')
+  })
+})

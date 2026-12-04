@@ -26,6 +26,7 @@
 //        큐가 코드 2 로 시작을 거절하거나 마무리 시작이 실패하면, 이번 호출이 새로 띄운 마무리만 끝낸다. 이미 돌던 마무리는 남긴다.
 //        끝낸 마무리의 pid 파일은 지우지 않는다. 죽은 pid 는 돌지 않는 것으로 읽히고, 지우다가 그 사이 시작한 마무리의 pid 파일을 지울 수 있다
 //        오래 걸리므로 Bash 도구의 run_in_background 로 건다. 셸의 `&` 나 nohup 은 쓰지 않는다
+//        큐에는 ORCH_QUEUE_JOIN_DIR 로 넘김 폴더(<orch 루트>/state/queue-join/<이 pid>/, queue/steps/join.ts)를 주고, 큐가 끝나면 그 폴더를 지운다
 //     짧은 출력(진입점의 orch queue merge, lib/output.ts)은 `마무리 시작` 줄 대신 `FINISH-STARTED <PR> <로그>`, 이미 돌면 `FINISH-RUNNING <PR> <pid 파일>` 이고,
 //        머지 큐에 신호를 넘겨 그 짧은 줄(MERGED, STOP, QUEUE-DONE 같은 것)이 잇는다. 마무리 로그는 지금 출력 그대로다
 //
@@ -52,6 +53,14 @@
 //                             주지 않으면 마무리가 보드 파일에서 찾는다(finish-pr.ts 머리 주석의 「보드 항목」)
 //     --finish-log-dir DIR    마무리 출력과 pid 폴더. 기본은 orch 작업 폴더의 queue/(lib/paths.ts 의 queue). handoff-cleanup.ts 가 이 폴더의 끝난 로그를 옮긴다
 //     --no-finish             마무리를 걸지 않고 머지 큐만 돌린다
+//     --join PID              머지 큐를 새로 걸지 않고, PID 의 merge-with-finish 가 띄운 도는 큐에 PR 하나를 넘긴다(머지 큐 머리 주석의 「넘김」).
+//                             상주 루프의 자동 머지가 쓴다. --join-head 와 --run 이 함께 있어야 하고 PR 은 하나다.
+//                             0(실행권)과 1(마무리)은 같게 한 뒤 넘김을 쓰고 `JOIN-WAIT <PR> pid <PID>` 를 낸다. 큐가 결과를 적거나
+//                             끝날 때까지 기다려 `JOIN-MERGED <PR>`(0), `JOIN-HELD <PR> <이유>`(1), `JOIN-DECLINED <PR> <이유>`(1) 로 끝난다.
+//                             넘길 큐가 돌지 않거나(PID 가 죽었거나 넘김 폴더가 없다) 기다리는 동안 끝나면 `JOIN-DECLINED` 다.
+//                             띄운 마무리는 머지되지 않아도 남긴다. 다음 큐가 그 마무리를 그대로 쓴다.
+//                             확인 간격은 ORCH_JOIN_POLL_MS(기본 5000)다
+//     --join-head SHA         --join 으로 넘길 PR 의 판정한 HEAD. 큐는 지금 HEAD 가 다르면 머지하지 않는다
 //     래퍼 옵션은 `--옵션 값` 과 `--옵션=값` 을 받는다. 고유 접두로 줄여 쓸 수 없다
 //
 // merge_queue.ts 옵션은 그대로 쓴다(--repo, --required, --require-up-to-date 같은 것). --repo 는 마무리에도 넘어간다.
@@ -103,13 +112,14 @@ import { repoArgProblem } from '../lib/git.ts'
 import { makeParent, pathOf, requireMigrated } from '../lib/paths.ts'
 import { claimPrs, newToken, refusal, releaseClaim } from '../lib/pr-claim.ts'
 import type { Claim } from '../lib/pr-claim.ts'
-import { NO_LIMIT_MS, runInherit, scriptCommand, stopChildren } from '../lib/proc.ts'
-import { pidFileAlive } from '../lib/process.ts'
+import { NO_LIMIT_MS, runInherit, scriptCommand, signalCode, stopChildren } from '../lib/proc.ts'
+import { alive, pidFileAlive } from '../lib/process.ts'
 import { queueDefaults } from '../lib/queue-defaults.ts'
 import { QUEUE_VALUE_OPTIONS } from '../lib/queue-options.ts'
 import { emit, shortEnv } from '../lib/output.ts'
 import type { Rule } from '../lib/output.ts'
 import { scriptPath } from '../lib/commands.ts'
+import { joinDir, joinFile, JOIN_DIR_ENV, readJoin, writeJoin } from './steps/join.ts'
 import { DECLINED_BOT_OPTION } from './steps/options.ts'
 
 const SCRIPT = fileURLToPath(import.meta.url)
@@ -126,10 +136,12 @@ type Wrapper = {
   boardItems: Map<string, string>
   run: string | null
   repo: string
+  join: number | null
+  joinHead: string | null
 }
 
 // mark 는 `!`(마지막), `~`(중간), 없으면 null(마무리가 판정한다)이다
-type PrArg = { number: string; mark: '!' | '~' | null }
+type PrArg = { number: string; mark: '!' | '~' | null; queueArg: string }
 
 // 짧은 출력(진입점의 orch queue merge)의 줄 규칙. 마무리 로그(finish-<PR>.out)는 신호 없이 띄워 지금 출력 그대로다
 const SHORT_RULES: Rule[] = [
@@ -208,7 +220,7 @@ function configRun(path: string, config: Config): string | null {
 
 // (래퍼 옵션, 머지 큐 인자 목록, PR 목록). 모르는 래퍼 옵션 값이면 Usage
 function splitArgs(argv: string[]): { wrapper: Wrapper; queue: string[]; prs: PrArg[] } {
-  const wrapper: Wrapper = { finishConfig: null, finishArg: [], logDir: null, noFinish: false, boardItems: new Map(), run: null, repo: '.' }
+  const wrapper: Wrapper = { finishConfig: null, finishArg: [], logDir: null, noFinish: false, boardItems: new Map(), run: null, repo: '.', join: null, joinHead: null }
   const queue: string[] = []
   const prs: PrArg[] = []
   for (let i = 0; i < argv.length; i++) {
@@ -235,6 +247,14 @@ function splitArgs(argv: string[]): { wrapper: Wrapper; queue: string[]; prs: Pr
       const got = value()
       if (got === null) throw new Usage('--not-main 에 이유가 없다')
       wrapper.notMain = got
+    } else if (name === '--join') {
+      const got = value()
+      if (!got || !/^\d+$/.test(got) || Number(got) < 1) throw new Usage('--join 은 머지 큐를 띄운 merge-with-finish 의 pid 다')
+      wrapper.join = Number(got)
+    } else if (name === '--join-head') {
+      const got = value()
+      if (!got || !/^[0-9a-f]{7,40}$/.test(got)) throw new Usage('--join-head 는 커밋 SHA 다')
+      wrapper.joinHead = got
     } else if (name === '--run') {
       const got = value()
       if (!got) throw new Usage('--run 에 값이 없다')
@@ -258,9 +278,16 @@ function splitArgs(argv: string[]): { wrapper: Wrapper; queue: string[]; prs: Pr
     } else {
       const spec = parseQueueSpec(arg)
       if (spec === null) throw new Usage(`PR 번호가 아니다: ${arg}`)
-      prs.push({ number: spec.number, mark: spec.mark })
+      prs.push({ number: spec.number, mark: spec.mark, queueArg: spec.queueArg })
       queue.push(spec.queueArg)
     }
+  }
+  if (wrapper.join !== null) {
+    if (wrapper.joinHead === null) throw new Usage('--join 에는 --join-head 가 있어야 한다')
+    if (wrapper.run === null) throw new Usage('--join 에는 --run 이 있어야 한다')
+    if (prs.length !== 1) throw new Usage('--join 은 PR 하나만 넘긴다')
+  } else if (wrapper.joinHead !== null) {
+    throw new Usage('--join-head 는 --join 과 함께 쓴다')
   }
   return { wrapper, queue, prs }
 }
@@ -357,6 +384,43 @@ function queueCommand(script: string, args: string[]): string[] {
   return ['bash', script, ...args]
 }
 
+// 받은 신호. --join 의 대기가 보고 끝낸다
+let signalled: NodeJS.Signals | null = null
+
+// --join(머리 주석). 도는 큐에 넘김을 쓰고 큐가 결과를 적을 때까지 기다린다
+async function joinQueue(wrapper: Wrapper, pr: PrArg): Promise<number> {
+  const target = wrapper.join as number
+  const dir = joinDir(pathOf('state', wrapper.repo), target)
+  const file = joinFile(dir, pr.number)
+  const declined = (reason: string) => {
+    out(`JOIN-DECLINED ${pr.number} ${reason}`)
+    return 1
+  }
+  const gone = () => !alive(target) || !existsSync(dir)
+  if (gone()) return declined(`넘길 큐(pid ${target}) 가 돌지 않는다`)
+  writeJoin(file, {
+    pr: Number(pr.number), item: pr.queueArg, head: wrapper.joinHead as string, run: wrapper.run as string,
+    last: pr.mark === '!', pid: process.pid, at: new Date().toISOString(), status: 'pending',
+  })
+  out(`JOIN-WAIT ${pr.number} pid ${target}`)
+  const pollMs = Number(process.env.ORCH_JOIN_POLL_MS || 5000)
+  for (;;) {
+    if (signalled) return signalCode(signalled)
+    const entry = readJoin(file)
+    if (entry && entry.status === 'merged') {
+      out(`JOIN-MERGED ${pr.number}`)
+      return 0
+    }
+    if (entry && entry.status === 'held') {
+      out(`JOIN-HELD ${pr.number} ${entry.reason ?? ''}`.trimEnd())
+      return 1
+    }
+    if (entry && entry.status === 'declined') return declined(entry.reason ?? '큐가 받지 않았다')
+    if (!entry || gone()) return declined('큐가 끝났다')
+    await sleep(pollMs)
+  }
+}
+
 async function main(argv: string[]): Promise<number> {
   let parsed: ReturnType<typeof splitArgs>
   try {
@@ -416,17 +480,26 @@ async function main(argv: string[]): Promise<number> {
   const accepted = join(admissionDir, 'accepted')
   const started: StartedFinish[] = []
   let keepFinishes = false
+  // 머지 큐 머리 주석의 「넘김」. 상주 루프가 이 큐에 PR 을 넘기는 폴더다
+  const joins = wrapper.join === null ? joinDir(pathOf('state', wrapper.repo), process.pid) : null
   try {
     if (!wrapper.noFinish) {
       for (const pr of prs) if (!(await startFinish(wrapper, pr, started))) return 1
     }
+    if (wrapper.join !== null) {
+      // 넘긴 PR 이 머지되지 않아도 마무리는 남긴다. 다음 큐가 그대로 쓴다
+      keepFinishes = true
+      return await joinQueue(wrapper, prs[0])
+    }
+    if (joins) makeParent(join(joins, 'x'), wrapper.repo)
     // 코드 2 여도 큐가 이미 시작됐으면 머지된 PR 의 마무리를 남긴다.
-    const done = await runInherit(queueCommand(process.env.MERGE_QUEUE || scriptPath('merge_queue'), queue), { timeoutMs: NO_LIMIT_MS, env: { ...shortEnv(), MERGE_QUEUE_ACCEPTED_FILE: accepted, ORCH_QUEUE_CLAIM_TOKEN: token } })
+    const done = await runInherit(queueCommand(process.env.MERGE_QUEUE || scriptPath('merge_queue'), queue), { timeoutMs: NO_LIMIT_MS, env: { ...shortEnv(), MERGE_QUEUE_ACCEPTED_FILE: accepted, ORCH_QUEUE_CLAIM_TOKEN: token, ...(joins ? { [JOIN_DIR_ENV]: joins } : {}) } })
     keepFinishes = done.code !== 2 || existsSync(accepted)
     return done.code
   } finally {
     try { if (!keepFinishes) await stopFinishes(started) }
     finally {
+      if (joins) rmSync(joins, { recursive: true, force: true })
       rmSync(admissionDir, { recursive: true, force: true })
       for (const claim of claims) releaseClaim(claim)
       claims = []
@@ -441,6 +514,7 @@ const QUEUE_STOP_GRACE_MS = 10_000
 
 // 자식 머지 큐에 넘기고 runInherit 이 그 종료 코드로 돌아오게 한다. 실행권은 main 의 finally 가 놓는다
 function onSignal(signal: NodeJS.Signals): void {
+  signalled ??= signal
   void stopChildren(signal, QUEUE_STOP_GRACE_MS)
 }
 process.on('SIGTERM', onSignal)
