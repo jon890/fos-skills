@@ -30,7 +30,7 @@
 //                    run 이 - 면(Run 없이 띄웠다) 뒤에 LOOP-NO-RUN 과 Run 을 만들고 묶는 다음 명령을 한 줄로 낸다. LOOP-RUNNING run=- 도 같다.
 //                    살아 있는 루프가 없을 때의 등록은 registered_at 을 지금으로 새로 쓴다(lifecycle.ts 머리 주석의 「Run」).
 //                    자식이 4(다른 --start 가 띄운 루프가 먼저 잠금을 쥐었다)로 끝나면 그 루프가 살아 있는지 다시 보고, 있으면 아래 합류와 같다.
-//                    살아 있는 루프가 있으면 띄우지 않는다. 그 Run 이 아직 등록되지 않았으면 등록하고 LOOP-JOINED <pid> run=<Run id> 와 0.
+//                    살아 있는 루프가 있으면 보통 합류한다. 그 Run 이 아직 등록되지 않았으면 등록하고 LOOP-JOINED <pid> run=<Run id> 와 0.
 //                    다만 그 루프의 묶인 Run(loop.json 의 bound_run)이 이 Run 과 다르거나 bound_run 이 없으면(옛 루프, 명의를 읽지 못한 루프)
 //                    등록하지 않고 LOOP-START-FENCED <Run> <묶인 Run 또는 unknown> 과 `안내: …` 한 줄, 5 다. 막 뜨는 루프는 loop.json 을
 //                    쓸 때까지 10초까지 기다려 판정한다
@@ -39,6 +39,8 @@
 //                    살아 있는 루프 없이 시작한 --start 가 이미 있던 등록을 새로 썼으면, 그사이 다른 세션이 띄운 루프를 만나도 합류로 보고
 //                    LOOP-JOINED 와 0 이다(lifecycle.ts 머리 주석의 「Run」).
 //                    이미 등록됐거나 Run 이 없으면 LOOP-RUNNING <pid> run=<Run id> 와 4.
+//                    같은 Run 의 현재 코디네이터 터미널이 루프를 띄운 터미널과 다르면 등록을 유지한 채 다시 띄우고 0.
+//                    짧은 출력에도 LOOP-STARTED 뒤에 LOOP-RESTARTED-HANDLE <옛 핸들> → <새 핸들> 을 낸다.
 //                    Run 등록을 모르는 옛 루프(loop.json 에 runs 가 없다)면 등록하지 않고 LOOP-RUNNING 과 4 이고, Run 이 다르면
 //                    `안내: …` 한 줄을 더 낸다. 그 루프를 띄운 세션이 --stop 뒤 새 orch 로 다시 띄워야 한다.
 //                    짧은 출력(진입점의 orch loop …, lib/output.ts)은 `안내:` 줄을 내지 않고, 옛 루프 안내만 `LOOP-LEGACY <pid> run=<그 루프의 Run>` 으로 낸다
