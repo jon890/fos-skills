@@ -25,14 +25,18 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
-function report(args: string[], out = '{"ok":true,"result":{"message":{"id":"msg_r"}}}', rc = 0) {
-  const result = spawnSync(process.execPath, [SCRIPT, '--from', 'term_w', '--task-id', 'task_1', '--dispatch-id', 'ctx_1', ...args], {
+function invoke(args: string[], out = '{"ok":true,"result":{"message":{"id":"msg_r"}}}', rc = 0) {
+  const result = spawnSync(process.execPath, [SCRIPT, ...args], {
     encoding: 'utf8',
     env: { ...process.env, PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`, ORCA: join(tmp, 'orca'), FAKE_LOG: join(tmp, 'log'), FAKE_SEND_OUT: out, FAKE_SEND_RC: String(rc), ORCH_OUTPUT: 'short' },
   })
   let log = ''
   try { log = readFileSync(join(tmp, 'log'), 'utf8') } catch { /* 부르지 않았다 */ }
   return { ...result, log }
+}
+
+function report(args: string[], out = '{"ok":true,"result":{"message":{"id":"msg_r"}}}', rc = 0) {
+  return invoke(['--from', 'term_w', '--task-id', 'task_1', '--dispatch-id', 'ctx_1', ...args], out, rc)
 }
 
 describe('worker-report', () => {
@@ -73,6 +77,31 @@ describe('worker-report', () => {
       const r = report(args)
       assert.equal(r.status, 2, args.join(' '))
       assert.equal(r.log, '')
+    }
+  })
+
+  test('빠진 필수 인자를 한 번에 모두 알리고 2 로 끝난다', () => {
+    const all = invoke([])
+    assert.equal(all.status, 2)
+    assert.equal(all.log, '')
+    assert.equal((all.stderr.match(/사용법:/g) ?? []).length, 1)
+    assert.match(all.stderr, /worker-report: --from, --task-id, --dispatch-id 가 필요하다\. dispatch 머리말의 값을 쓴다/)
+
+    const two = invoke(['--task-id', 'task_1', '--body', 'x'])
+    assert.equal(two.status, 2)
+    assert.equal(two.log, '')
+    assert.match(two.stderr, /worker-report: --from, --dispatch-id 가 필요하다\. dispatch 머리말의 값을 쓴다/)
+
+    for (const [name, args] of [
+      ['--from', ['--task-id', 'task_1', '--dispatch-id', 'ctx_1', '--body', 'x']],
+      ['--task-id', ['--from', 'term_w', '--dispatch-id', 'ctx_1', '--body', 'x']],
+      ['--dispatch-id', ['--from', 'term_w', '--task-id', 'task_1', '--body', 'x']],
+    ] as const) {
+      const one = invoke([...args])
+      assert.equal(one.status, 2, name)
+      assert.equal(one.log, '', name)
+      const line = one.stderr.split('\n').find((row) => row.startsWith('worker-report:')) ?? ''
+      assert.equal(line, `worker-report: ${name} 가 필요하다. dispatch 머리말의 값을 쓴다`)
     }
   })
 })

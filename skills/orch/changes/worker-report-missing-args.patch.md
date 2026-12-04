@@ -1,0 +1,1 @@
+- `orch worker report` 가 빠진 `--from`, `--task-id`, `--dispatch-id` 를 한 줄로 모두 알린다.

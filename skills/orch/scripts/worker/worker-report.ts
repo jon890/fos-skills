@@ -83,11 +83,11 @@ function main(argv: string[]): number {
     process.stdout.write(`${USAGE}\n`)
     return 0
   }
-  for (const name of ['from', 'task-id', 'dispatch-id'] as const) {
-    if (!values[name]) {
-      err(`${USAGE}\nworker-report: --${name} 가 필요하다. dispatch 머리말의 값을 쓴다`)
-      return 2
-    }
+  // 환경 변수로 채우지 않는다. 터미널 핸들이 창과 어긋나면 잘못된 값으로 보낸다.
+  const missing = (['from', 'task-id', 'dispatch-id'] as const).filter((name) => !values[name])
+  if (missing.length > 0) {
+    err(`${USAGE}\nworker-report: ${missing.map((name) => `--${name}`).join(', ')} 가 필요하다. dispatch 머리말의 값을 쓴다`)
+    return 2
   }
   let body = values.body as string
   const bodyFile = values['body-file'] as string
