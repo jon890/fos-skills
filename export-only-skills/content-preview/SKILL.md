@@ -1,7 +1,7 @@
 ---
 name: content-preview
 metadata:
-  version: "0.6.2"
+  version: "0.6.3"
 description: |
   게시할 본문과 사내 서식에 채울 값을 등록 전에 렌더링해 사용자에게 보여준다.
   Dooray 댓글과 업무·메신저, GitHub 이슈와 PR, 메일, 슬랙 메시지, 위키가 대상이다.
