@@ -81,8 +81,8 @@ orch 스킬이 보드를 고치는 `extensions/work-board/bin/board.ts` 도 여�
 
 | 스크립트 | 하는 일 |
 | --- | --- |
-| `scripts/export-to-team.ts` | 공용 스킬을 팀 저장소로 내보내고 어긋남을 확인해요. 커밋을 고르는 `--source-ref` 는 파일 맨 위 설명에 있어요 |
-| `scripts/install-hooks.ts` | `githooks/` 의 훅을 `.git/hooks` 에 걸어요. `pre-commit` 은 스테이징된 변경 조각 형식을, `commit-msg` 는 커밋 메시지의 금지어를 커밋 전에 막고, `post-commit` 은 팀 저장소와의 어긋남을 알려요 |
+| `scripts/export-to-team.ts` | 미반영 팀 변경을 조회하고 공용 스킬을 팀 저장소로 내보내요 |
+| `scripts/install-hooks.ts` | `githooks/` 의 훅을 `.git/hooks` 에 걸어요. `pre-commit` 은 스테이징된 변경 조각 형식을, `commit-msg` 는 커밋 메시지의 금지어를 검사해요. `post-commit` 은 받아 둔 팀 main에서 미반영 변경을 확인해요 |
 | `scripts/run-tests.ts` | node 테스트와 tsc 를 함께 돌고 결과 폴더에 요약을 남겨요. 사용법은 위 「테스트」 에 있어요 |
 | `scripts/sync-kit.ts` | `modules/kit/` 의 원본으로 스킬과 도구의 복사본을 맞춰요. `--check` 로 다른 복사본을 찾아요 |
 | `scripts/runtime-policy.ts` | 남은 Python·셸 파일과 허용한 JS 진입을 `scripts/runtime-policy.json` 과 대조해 새 파일을 막아요. 새 스크립트는 TypeScript 로 써요([ADR-025](adr/025-script-runtime-typescript.md)) |
@@ -92,6 +92,31 @@ orch 스킬이 보드를 고치는 `extensions/work-board/bin/board.ts` 도 여�
 | `scripts/bump-skill-minor.ts` | 호환성 변경으로 스킬의 minor 를 직접 올려요. 기본은 미리보기이며 `--apply` 로 써요 |
 | `scripts/render-development-loop.ts` | 루트 README 의 Mermaid 원본으로 손그림 SVG 를 다시 그려요 |
 | `scripts/bump-plugin-version.ts` | main 에 들어온 변경 이력 조각과 변경으로 스킬 버전, 플러그인 version, `.claude-plugin/CHANGELOG.md` 를 올려요. `plugin-version.yml` workflow 가 불러요 |
+
+## 공용 스킬 내보내기
+
+`TEAM_SKILLS_DIR` 에 팀 워크트리의 루트를 지정해요. 기본 경로는 `~/projects/AiSdtSkill` 이에요.
+원본 저장소에서 `git fetch origin` 으로 원본 main을 가져온 뒤 매주 아래 명령으로 미반영 팀 변경을 확인해요. 명령이 팀 main을 새로 받아 커밋, 파일, 연결된 PR을 보여 줘요. PR을 찾지 못한 변경도 목록에 남아요.
+
+```bash
+node scripts/export-to-team.ts --team-changes
+```
+
+첫 대조는 `--first-review "$BASELINES"` 로 시작해요. `BASELINES` 는 스킬별 마지막 내보내기 때의 `skill`, `sourceCommit`, `teamCommit` 을 담은 JSON 배열 파일이에요.
+대조를 마치면 원본 PR에 `upstream/team-skill-import.json` 을 함께 올려요. `teamCommit` 에 검토한 팀 main 커밋을, `reviewed` 배열의 각 항목에 `skill`, `disposition`, `reason` 을 적어요. 처리 결과는 `imported`(원본에 반영), `equivalent`(이미 같은 동작), `team-only`(팀 배포 전용) 중 하나예요. 팀 PR 주소와 사내 상세는 팀 저장소에 남겨요.
+`team-only` 항목에는 내보낼 때 보존할 파일의 스킬 기준 상대 경로를 `paths` 배열에 적어요. 팀 배포 방식이 유지되는 동안 다음 반영 기록에도 이 항목을 남겨요.
+
+팀 main과 같은 커밋에서 시작한 깨끗한 팀 워크트리에서 아래 명령을 실행해요.
+미반영 팀 변경이 있거나 반영 기록을 확인할 수 없으면 스킬 파일을 쓰기 전에 멈춰요.
+`--source-ref` 로 원본 main에 포함된 커밋을 지정할 수 있어요. 이미 반영한 팀 변경과 마지막 갱신의 원본을 포함하는 커밋을 써요.
+
+```bash
+node scripts/export-to-team.ts --apply
+```
+
+팀 PR에 스킬 변경, 팀의 변경 이력 조각, `upstream/team-skill-export.json` 을 함께 올려요.
+이 기록에는 `sourceCommit`, `teamBase`, `beforeHash`, `afterHash` 가 들어가요. SHA-256 해시는 파일마다 UTF-8 경로의 바이트 수, 콜론, `skills/` 로 시작하는 경로, 실행 권한을 나타내는 `1` 또는 `0`, 내용의 바이트 수, 콜론, 내용 순으로 이어요. 파일은 UTF-8 경로의 바이트 순서로 정렬해요.
+스킬의 버전 필드와 `CHANGELOG.md`, 변경 이력 조각은 팀 발행 절차에서 관리해요.
 
 ## 흐름 그림 다시 그리기
 
