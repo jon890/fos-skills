@@ -175,7 +175,7 @@ import { beginFinish, rerunOrRelease, retakeForRerun } from '../lib/finish-claim
 import { releaseClaim } from '../lib/pr-claim.ts'
 import type { Claim } from '../lib/pr-claim.ts'
 import { pyStr, shQuote } from '../lib/py.ts'
-import { answerRequest, boardLines, finishDeliveryRequest, markPendingDone, recordRequestPr, requestOfItem, requestOfPr } from '../lib/requests.ts'
+import { answerRequest, boardLines, finishDeliveryRequest, markPendingDone, recordRequestPr, requestFinishScopeProblem, requestOfItem, requestOfPr } from '../lib/requests.ts'
 import { branchesOf, deleteSpecs, liveSpecPaths } from '../lib/spec.ts'
 import { LIVE_DISPATCH, workerFor, workerRows } from '../lib/workers.ts'
 import { emit, oneLine, short } from '../lib/output.ts'
@@ -884,6 +884,14 @@ async function finish(args: Args, repo: string): Promise<number> {
     }
   }
 
+  const deferRequest = (line: string): number => {
+    out(`REQUEST-OPEN ${request?.id} ${line}`)
+    return fail('요청의 현재 범위와 배포를 확인한 뒤 마무리를 다시 실행한다')
+  }
+  if (managed) {
+    const scopeProblem = requestFinishScopeProblem(request)
+    if (scopeProblem) return deferRequest(scopeProblem)
+  }
   log(`마지막 PR 판정: ${last ? '마지막' : '중간'}(${advance && !advance.lastStage ? '다음 기능 단계가 남아 있다' : verdict.reason})`)
   const input = { pr: merged.pr, merge_commit: merge || null, deploy, last_of_task: last, task_number: verdict.number }
   try {
@@ -902,13 +910,12 @@ async function finish(args: Args, repo: string): Promise<number> {
   }
 
   if (!deployed || handoffProblem || feature && problems.length > 0) return fail(problems.join('; '))
-  deleteConflictSpecs(args, repo)
-  if (args.specsDir) {
-    if (last) deleteBranchSpecs(args, repo, branch)
-    else log('지시서 유지: 업무의 마지막 PR 이 아니다')
-  }
-
   const reflectBoard = (): boolean => {
+    deleteConflictSpecs(args, repo)
+    if (args.specsDir) {
+      if (last) deleteBranchSpecs(args, repo, branch)
+      else log('지시서 유지: 업무의 마지막 PR 이 아니다')
+    }
     // 이번 마무리가 항목을 done 으로 닫았는가. 요청 완료는 항목이 닫힐 때만 보낸다
     let closed = false
     const stages = !advance && !alreadyReflected && item && (managed || item.by !== 'id') ? milestoneStages(args, repo, item.id) : null
@@ -973,8 +980,7 @@ async function finish(args: Args, repo: string): Promise<number> {
       out(`REQUEST-DONE ${request.id} to=${result.target}`)
       for (const line of boardLines(result.boards)) out(line)
     } else if (result && !result.ok) {
-      out(`REQUEST-OPEN ${request.id} ${result.line}`)
-      return fail('요청의 현재 범위와 배포를 확인한 뒤 마무리를 다시 실행한다')
+      return deferRequest(result.line)
     }
   } else reflectBoard()
   if (problems.length > 0) return fail(problems.join('; '))

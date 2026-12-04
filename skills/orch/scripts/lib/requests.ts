@@ -728,12 +728,11 @@ export function recordRequestPr(record: RequestRecord, evidence: PrEvidence): vo
 }
 
 function completionProblem(record: RequestRecord, action: RequestAction, completion: Completion): Extract<AnswerResult, { ok: false }> | null {
-  const problem = (code: string) => ({ ok: false as const, code: 3 as const, line: `${code} ${record.id}` })
   if (action !== 'done' && action !== 'fail') return null
   const { scopeVersion, result, deploymentRequired } = completion
-  const current = record.scope_version ?? 1
-  if ((action === 'done' || scopeVersion !== undefined) && current !== scopeVersion) return problem('REQUEST-SCOPE-VERSION-MISMATCH')
-  if (action === 'done' && !canFinishScope(current, record.applied_scope_version ?? 1, scopeVersion)) return problem('REQUEST-SCOPE-NOT-APPLIED')
+  const scopeIssue = scopeCompletionProblem(record, scopeVersion, action === 'done')
+  if (scopeIssue) return scopeIssue
+  const problem = (code: string) => completionRefusal(record, code)
   const evidence = resultFromEvidence(record.pr_evidence ?? [])
   if (action === 'fail') return result && (result.merged_prs.some(url => !evidence.merged_prs.includes(url)) ||
     result.deployment !== 'unknown' && result.deployment !== evidence.deployment) ? problem('REQUEST-RESULT-UNCONFIRMED') : null
@@ -744,6 +743,26 @@ function completionProblem(record: RequestRecord, action: RequestAction, complet
     return problem('REQUEST-RESULT-UNCONFIRMED')
   }
   return null
+}
+
+function completionRefusal(record: RequestRecord, reason: string): Extract<AnswerResult, { ok: false }> {
+  return { ok: false, code: 3, line: `${reason} ${record.id}` }
+}
+
+function scopeCompletionProblem(record: RequestRecord, expected: number | undefined, done: boolean) {
+  const current = record.scope_version ?? 1
+  if ((done || expected !== undefined) && current !== expected) return completionRefusal(record, 'REQUEST-SCOPE-VERSION-MISMATCH')
+  if (done && !canFinishScope(current, record.applied_scope_version ?? 1, expected)) return completionRefusal(record, 'REQUEST-SCOPE-NOT-APPLIED')
+  return null
+}
+
+// 오래 걸리는 배포 대기 뒤, 외부 완료 훅을 부르기 직전에 처음 본 범위가 아직 완료 가능한지 읽는다.
+export function requestFinishScopeProblem(snapshot: RequestRecord): string | null {
+  return lockRequest(snapshot.repo, snapshot.number, () => {
+    const record = readRequestStrict(snapshot.repo, snapshot.number)
+    if (!record) return `REQUEST-UNKNOWN ${snapshot.id}`
+    return scopeCompletionProblem(record, snapshot.scope_version ?? 1, true)?.line ?? null
+  })
 }
 
 function directWorkFinished(record: RequestRecord): boolean {

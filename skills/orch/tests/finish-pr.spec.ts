@@ -671,7 +671,10 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
     writeFileSync(record, JSON.stringify({ ...saved(), scope_version: 2, scope_body: '새 범위' }))
     link(78)
     c.state.runs = []
-    const finishLast = () => c.finish([...COMPLETE, '--board', file, ...DEPLOY, '--deploy-timeout', '0.01'], {}, '78')
+    const hookLog = join(c.tmp, 'finished-request.jsonl')
+    const spec = join(c.specs, 'spec-x.md')
+    hook(c, recorder(hookLog))
+    const finishLast = () => c.finish([...COMPLETE, '--specs', c.specs, '--board', file, ...DEPLOY, '--deploy-timeout', '0.01'], {}, '78')
     const timedOut = await finishLast()
     assert.equal(timedOut.code, 1, both(timedOut))
     const urls = [firstUrl, 'https://git.example.com/owner/repo/pull/78']
@@ -682,6 +685,8 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
     assert.equal(unapplied.code, 1, both(unapplied))
     has(unapplied.stdout, 'REQUEST-SCOPE-NOT-APPLIED')
     assert.equal(status(), 'doing')
+    assert.deepEqual(inputs(hookLog), [])
+    assert.ok(existsSync(spec))
     writeFileSync(record, JSON.stringify({ ...saved(), applied_scope_version: 2 }))
     const finished = await finishLast()
     assert.equal(finished.code, 0, both(finished))
@@ -689,6 +694,8 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
     assert.deepEqual(saved().result, { merged_prs: urls, deployment: 'success', summary: null })
     assert.equal(saved().state, 'done')
     assert.equal(status(), 'done')
+    assert.equal(inputs(hookLog)[0]?.last_of_task, true)
+    assert.equal(existsSync(spec), false)
   })
 
   test('정리 스크립트가 지우지 못한 워크트리는 알리고 흐름을 이어 간다', async (t) => {
