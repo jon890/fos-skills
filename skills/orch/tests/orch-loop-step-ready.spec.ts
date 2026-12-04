@@ -131,13 +131,13 @@ test('실패 전송을 기록하지 않아 다음 틱에 재시도하고 목록 
   assert.equal(c.sent().length, 2) // 실패 요청과 성공 요청
 })
 
-test('지난 시각 wait 는 같은 틱에 끝나고 다음 auto 를 알리며 wait 항목 상태는 유지한다', t => {
+test('지난 시각 wait 는 같은 틱에 끝나고 다음 auto 를 알리며 열린 auto 가 있으면 doing 이 된다', t => {
   const c = setup(t)
   c.put([c.item(undefined, { status: 'wait', details: [{ text: '1. [wait: 2020-01-01 00:00] 시간', done: false }, { text: '2. [auto] 다음', done: false }] })])
   c.tick()
   const item = JSON.parse(readFileSync(join(c.repo, '.omc/board.json'), 'utf8')).items[0]
   assert.equal(item.details[0].done, true)
-  assert.equal(item.status, 'wait')
+  assert.equal(item.status, 'doing')
   assert.equal(c.sent().length, 1)
 })
 

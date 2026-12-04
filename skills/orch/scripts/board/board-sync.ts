@@ -32,7 +32,9 @@ import { boardWorkerRows, rowsReviewPr } from '../core/board-workers.ts'
 //       worktree 칸이 빈 항목만 본다. 살아 있는 worker 는 워크트리가 있으므로 워크트리로 가린다
 //     - 사람 차례만 남은 doing 항목: 열린 단계가 하나 이상이고 모두 사람 차례이며, 살아 있는 worker 와 열린 PR 이 없으면 wait 로 바꾼다.
 //       사람 차례는 [ask] 와, 시각도 사건도 아닌 [wait] 다([wait: 사용자], [wait: 다른 저장소 회신], 조건 없는 [wait], 잘못된 날짜).
+//       board.auto_advance 가 false 이면 [ask] 를 표시 없는 줄로 본다. 설정을 읽지 못하면 사람 차례로 상태를 바꾸지 않는다.
 //       [wait: YYYY-MM-DD HH:MM] 과 [wait: 사건 <이름>] 은 루프가 끝내므로 사람 차례가 아니다. 이번 틱에 닫히는 줄은 열린 단계에서 뺀다.
+//       시각 줄을 닫는 동작만으로는 상태를 바꾸지 않는다. 남은 열린 표시 없는 줄이나 [auto] 가 있으면 같은 틱에 doing 이 될 수 있다.
 //       PR 조회가 실패하면 상태를 바꾸지 않는다. wait 항목은 표시 없는 단계나 [auto] 가 열려 있거나, 살아 있는 worker 나 열린 PR 이 생기면 doing 으로 되돌린다.
 //       진행률이 없으면 doing 으로 바꾸지 않는다(board.ts 가 거절한다). 꼬리표가 있는 항목, decide, 이번 틱에 이미 상태를 바꾸는 항목은 건드리지 않는다.
 //       사건 단계만 열린 wait 항목은 doing 으로 올리지 않는다.
@@ -127,6 +129,7 @@ import { boardPath } from '../lib/board-file.ts'
 import { pathOf } from '../lib/paths.ts'
 import { run, scriptCommand } from '../lib/proc.ts'
 import { pyStr } from '../lib/py.ts'
+import { autoAdvanceOf } from '../core/auto-advance.ts'
 import { humanTurn, waitTimeMs } from '../core/step-ready.ts'
 import { withoutEvidence } from '../core/evidence.ts'
 import { parseStepMark } from '../../../../extensions/work-board/hooks/step-marks.js'
@@ -219,11 +222,13 @@ function workerAlive(
 }
 
 // 열린 단계의 종류. 사건 단계, 사람 차례, 루프가 끝내는 시각·사건 wait, 그 밖(표시 없는 줄과 [auto]).
-function stepKind(step: BoardStep, events: Set<number>): 'event' | 'human' | 'loop' | 'work' {
+// 자동 진행이 꺼지면 [ask] 도 표시 없는 줄이다(references/board.md 의 자동 진행 표시).
+function stepKind(step: BoardStep, events: Set<number>, autoAdvance: boolean): 'event' | 'human' | 'loop' | 'work' {
   if (events.has(step.number) || stageTag(step.text) !== null || parseEventTag(step.text) !== null) return 'event'
   const mark = parseStepMark(step.text)
   const name = mark?.mark ?? null
   const condition = mark?.condition ?? null
+  if (!autoAdvance && name === 'ask') return 'work'
   if (humanTurn(name, condition)) return 'human'
   if (name === 'wait') return 'loop'
   return 'work'
@@ -238,8 +243,9 @@ function humanStatus(
   events: Set<number>,
   alive: boolean,
   prOpen: boolean,
+  autoAdvance: boolean,
 ): 'wait' | 'doing' | null {
-  const kinds = steps.filter((step) => !step.done && !closing.has(step.number)).map((step) => stepKind(step, events))
+  const kinds = steps.filter((step) => !step.done && !closing.has(step.number)).map((step) => stepKind(step, events, autoAdvance))
   if (status === 'doing' && kinds.length > 0 && kinds.every((kind) => kind === 'human') && !alive && !prOpen) return 'wait'
   if (status === 'wait' && (alive || prOpen || kinds.includes('work'))) return 'doing'
   return null
@@ -421,6 +427,15 @@ export function main(argv: string[]): number {
   const gone = (worktree: string): boolean => names !== null && !names.has(worktree) && !foreignWorktrees.has(worktree)
   const liveBranches = new Set(branches.values())
   let rules: LastPrRules | null | undefined
+  // null 이면 설정을 읽지 못한 틱이라 사람 차례로 상태를 바꾸지 않는다. 파일이 없으면 자동 진행은 켜져 있다.
+  let autoAdvance: boolean | null
+  try {
+    autoAdvance = autoAdvanceOf(loadConfig(repo))
+  } catch (e) {
+    if (!(e instanceof ConfigError)) throw e
+    err(`board-sync: board.auto_advance 를 읽지 못해 사람 차례 상태를 바꾸지 않는다: ${e.message}`)
+    autoAdvance = null
+  }
   let reviewItems: Map<string, number | null> | undefined
   let settings: BoardSettings | null | undefined
   const runs: { runs: RunRow[] | null } = { runs: null }
@@ -830,7 +845,7 @@ export function main(argv: string[]): number {
           }
         }
       }
-      if (!hold && !finish && tagged.length === 0 && (item.status === 'doing' || item.status === 'wait')) {
+      if (autoAdvance !== null && !hold && !finish && tagged.length === 0 && (item.status === 'doing' || item.status === 'wait')) {
         const statusSet = [...cmds, ...after].some((cmd) => cmd[0] === 'set' && cmd[1] === id && ['decide', 'doing', 'wait', 'done'].includes(String(cmd[2])))
         const prOpen = openNumbers.length > 0 || state === 'OPEN' || foreignPending.length > 0
         const prUnknown = unreadable || (Boolean(num) && state === null)
@@ -842,7 +857,7 @@ export function main(argv: string[]): number {
           }
           const closing = new Set([...cmds, ...after].flatMap((cmd) => cmd[0] === 'step' && cmd[1] === id ? [Number(cmd[2])] : []))
           const alive = workerAlive(item, rows, workerEnds, gone, liveBranches, branch)
-          let next = humanStatus(String(item.status), steps, closing, eventNumbers(item), alive, prOpen)
+          let next = humanStatus(String(item.status), steps, closing, eventNumbers(item), alive, prOpen, autoAdvance)
           // 단계도 진행률도 없는 항목은 board.ts 가 doing 을 거절한다. 동기화 전체를 실패로 끝내지 않으려고 건너뛴다.
           const progress = typeof item.progress === 'string' && /^\d+\/[1-9]\d*$/.test(item.progress)
           if (next === 'doing' && steps.length === 0 && !progress) next = null

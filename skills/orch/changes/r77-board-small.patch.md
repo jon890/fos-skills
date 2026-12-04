@@ -1,2 +1,2 @@
 - orch doctor 가 없는 feature 경로를 BOARD-FEATURE-MISSING 으로 알린다. 같은 기능 id 폴더가 하나면 후보를 보이고, 경로를 바꾸는 orch board 명령은 없다.
-- 보드 맞추기는 열린 단계가 모두 사람 차례인 doing 항목을, 살아 있는 worker 와 열린 PR 이 없으면 wait 로 바꾼다. 단계가 다시 열리거나 worker 나 열린 PR 이 생기면 doing 으로 되돌린다.
+- 보드 맞추기는 열린 단계가 모두 사람 차례인 doing 항목을, 살아 있는 worker 와 열린 PR 이 없으면 wait 로 바꾼다. 자동 진행이 꺼지면 [ask] 는 사람 차례가 아니고, 지난 시각 대기 뒤의 열린 [auto] 는 doing 이 된다.

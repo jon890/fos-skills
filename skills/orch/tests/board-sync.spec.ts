@@ -1684,6 +1684,29 @@ describe('사람 차례만 남은 항목', () => {
     assert.equal(got.board.live.status, 'doing')
   })
 
+  test('자동 진행이 꺼지면 ask 는 사람 차례가 아니고 글 wait 는 그대로다', () => {
+    mkdirSync(join(tmp, '.orch'), { recursive: true })
+    writeFileSync(join(tmp, '.orch', 'config.json'), JSON.stringify({ board: { auto_advance: false } }))
+    const got = sync([
+      { id: 'ask', status: 'doing', details: line('1. [ask] 확인') },
+      { id: 'user', status: 'doing', details: line('1. [wait: 사용자 확인] 답') },
+      { id: 'back-ask', status: 'wait', details: line('1. [ask] 확인') },
+    ])
+    assert.equal(got.code, 0, got.result.stderr)
+    assert.equal(got.board.ask.status, 'doing', 'ask')
+    assert.equal(got.board.user.status, 'wait', 'user')
+    assert.equal(got.board['back-ask'].status, 'doing', 'back-ask')
+  })
+
+  test('자동 진행 값을 읽지 못하면 사람 차례 상태를 바꾸지 않는다', () => {
+    mkdirSync(join(tmp, '.orch'), { recursive: true })
+    writeFileSync(join(tmp, '.orch', 'config.json'), JSON.stringify({ board: { auto_advance: 'no' } }))
+    const got = sync([{ id: 'ask', status: 'doing', details: line('1. [ask] 확인') }])
+    assert.equal(got.code, 0, got.result.stderr)
+    assert.equal(got.board.ask.status, 'doing')
+    assert.match(got.result.stderr, /auto_advance/)
+  })
+
   test('기능 머지 틱은 doing 으로 남고, 다음 틱에 사람 차례만 남으면 wait 가 된다', () => {
     states['77'] = 'MERGED'
     const item = { id: 'a', status: 'doing', feature: 'docs/features/a', 'feature-repo': tmp, pr: 77,
