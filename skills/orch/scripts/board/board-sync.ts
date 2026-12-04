@@ -35,7 +35,8 @@ import { boardWorkerRows, rowsReviewPr } from '../core/board-workers.ts'
 //       board.auto_advance 가 false 이면 [ask] 를 표시 없는 줄로 본다. 설정을 읽지 못하면 사람 차례로 상태를 바꾸지 않는다.
 //       [wait: YYYY-MM-DD HH:MM] 과 [wait: 사건 <이름>] 은 루프가 끝내므로 사람 차례가 아니다. 이번 틱에 닫히는 줄은 열린 단계에서 뺀다.
 //       시각 줄을 닫는 동작만으로는 상태를 바꾸지 않는다. 남은 열린 표시 없는 줄이나 [auto] 가 있으면 같은 틱에 doing 이 될 수 있다.
-//       PR 조회가 실패하면 상태를 바꾸지 않는다. wait 항목은 표시 없는 단계나 [auto] 가 열려 있거나, 살아 있는 worker 나 열린 PR 이 생기면 doing 으로 되돌린다.
+//       열린 PR 과 조회 실패는 pr 칸의 PR 을 모두 본다. 하나라도 열려 있으면 열린 PR 이고, 하나라도 조회에 실패하면 상태를 바꾸지 않는다.
+//       wait 항목은 표시 없는 단계나 [auto] 가 열려 있거나, 살아 있는 worker 나 열린 PR 이 생기면 doing 으로 되돌린다.
 //       진행률이 없으면 doing 으로 바꾸지 않는다(board.ts 가 거절한다). 꼬리표가 있는 항목, decide, 이번 틱에 이미 상태를 바꾸는 항목은 건드리지 않는다.
 //       사건 단계만 열린 wait 항목은 doing 으로 올리지 않는다.
 //     - 단계 줄 판정과 끝내기는 보드 명령에 맡긴다. `steps` 로 단계 목록을 받고 `step <id> <n>` 으로 끝낸다.
@@ -847,8 +848,10 @@ export function main(argv: string[]): number {
       }
       if (autoAdvance !== null && !hold && !finish && tagged.length === 0 && (item.status === 'doing' || item.status === 'wait')) {
         const statusSet = [...cmds, ...after].some((cmd) => cmd[0] === 'set' && cmd[1] === id && ['decide', 'doing', 'wait', 'done'].includes(String(cmd[2])))
-        const prOpen = openNumbers.length > 0 || state === 'OPEN' || foreignPending.length > 0
-        const prUnknown = unreadable || (Boolean(num) && state === null)
+        // 마일스톤이 아닌 항목은 numbers 가 비어 첫 PR 만 state 에 담긴다. 사람 차례는 pr 칸의 PR 을 모두 본다.
+        const linked = new Map(ownNumbers.map((one) => [one, states.has(one) ? states.get(one) ?? null : stateFor(one)]))
+        const prOpen = [...linked.values()].some((one) => one === 'OPEN') || foreignPending.length > 0
+        const prUnknown = [...linked.values()].some((one) => one === null)
         if (!statusSet && !prUnknown) {
           const steps = boardSteps(boardBin, id, board)
           if (steps === null) {

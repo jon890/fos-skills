@@ -1707,6 +1707,29 @@ describe('사람 차례만 남은 항목', () => {
     assert.match(got.result.stderr, /auto_advance/)
   })
 
+  test('pr 칸의 뒤 PR 이 열려 있거나 상태를 읽지 못하면 사람 차례로 상태를 바꾸지 않는다', () => {
+    states['7'] = 'CLOSED'
+    states['8'] = 'OPEN'
+    states['9'] = 'CLOSED'
+    const open = sync([
+      { id: 'doing', status: 'doing', pr: '7, 8', details: line('1. [ask] 확인') },
+      { id: 'back', status: 'wait', pr: '7, 8', details: line('1. [ask] 확인') },
+      { id: 'closed', status: 'doing', pr: '7, 9', details: line('1. [ask] 확인') },
+    ])
+    assert.equal(open.code, 0, open.result.stderr)
+    assert.equal(open.board.doing.status, 'doing', 'doing')
+    assert.equal(open.board.back.status, 'doing', 'back')
+    assert.equal(open.board.closed.status, 'wait', 'closed')
+    delete states['8']
+    const unknown = sync([
+      { id: 'doing', status: 'doing', pr: '7, 8', details: line('1. [ask] 확인') },
+      { id: 'stay', status: 'wait', pr: '7, 8', details: line('1. [ask] 확인') },
+    ])
+    assert.equal(unknown.code, 0, unknown.result.stderr)
+    assert.equal(unknown.board.doing.status, 'doing', 'unknown-doing')
+    assert.equal(unknown.board.stay.status, 'wait', 'unknown-stay')
+  })
+
   test('기능 머지 틱은 doing 으로 남고, 다음 틱에 사람 차례만 남으면 wait 가 된다', () => {
     states['77'] = 'MERGED'
     const item = { id: 'a', status: 'doing', feature: 'docs/features/a', 'feature-repo': tmp, pr: 77,
