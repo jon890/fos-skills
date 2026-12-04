@@ -3,10 +3,11 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { notifyUnacked } from '../scripts/loop/steps/requests.ts'
 import type { StepContext, StepState } from '../scripts/loop/steps/context.ts'
+import { answerRequest } from '../scripts/lib/requests.ts'
 
 const FAKE_ORCA = `#!/usr/bin/env node
 const fs = require('node:fs')
@@ -94,5 +95,72 @@ test('마무리가 보내지 못한 자동 완료는 다음 틱에 다시 보낸
   const saved = JSON.parse(readFileSync(file, 'utf8'))
   assert.equal(saved.state, 'done')
   assert.equal(saved.pending_done, null)
+  assert.match(sends()[0][sends()[0].indexOf('--payload') + 1], /REQUEST-DONE/)
+})
+
+test('현재 메인이 미발송 요청과 늦게 생긴 보드를 같은 번호로 복구한다', async () => {
+  const at = new Date().toISOString()
+  const file = record({ created_at: at, delivery_id: 'approval', delivery_state: 'pending', response_version: 1,
+    board: { to: 'req-repo-1', from: null, pending: ['to'] } })
+  const boardFile = join(repo, '.omc/board.json')
+  const running = { runs: [{ id: 'rA', coordinator_handle: 'tA' }], terminals: [{ handle: 'tA', agentIdentity: 'claude' }] }
+  writeFileSync(join(tmp, 'orca.json'), JSON.stringify({ ...running, send_fails: true }))
+  await notifyUnacked(ctx(), state)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).response_version, 1)
+  mkdirSync(dirname(boardFile), { recursive: true })
+  writeFileSync(boardFile, '{"items":[]}')
+  writeFileSync(join(tmp, 'orca.json'), JSON.stringify(running))
+  await notifyUnacked({ ...ctx(), primary: 'rNew' }, state)
+  const saved = JSON.parse(readFileSync(file, 'utf8'))
+  assert.equal(saved.id, 'R1')
+  assert.equal(saved.delivery_state, 'delivered')
+  assert.equal(saved.to_run, 'rNew')
+  assert.ok(saved.response_version > 1)
+  assert.deepEqual(saved.board.pending, [])
+  assert.equal(sends()[0][sends()[0].indexOf('--to') + 1], 'run:rNew')
+  // 보드에 쓴 직후 종료되어 요청 파일의 보드 표시만 예전 상태인 경우
+  writeFileSync(file, JSON.stringify({ ...saved, board: { ...saved.board, pending: ['to'] } }))
+  await notifyUnacked(ctx(), state)
+  await notifyUnacked(ctx(), state)
+  const items: Json[] = JSON.parse(readFileSync(boardFile, 'utf8')).items
+  assert.deepEqual(items.map(item => item.id), ['req-repo-1'])
+  assert.equal(items[0].details.filter((line: Json) => line.text.includes('요청 보냄')).length, 1)
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).board.pending, [])
+  assert.equal(sends().length, 1)
+
+  // 메시지를 보낸 직후 전송 확인을 기록하기 전에 끊기면 알림만 중복될 수 있다.
+  const last = JSON.parse(readFileSync(file, 'utf8'))
+  writeFileSync(file, JSON.stringify({ ...last, delivery_state: 'pending' }))
+  await notifyUnacked({ ...ctx(), primary: 'rNew' }, state)
+  assert.deepEqual(sends().map(args => JSON.parse(args[args.indexOf('--payload') + 1]).request), ['R1', 'R1'])
+  assert.equal(JSON.parse(readFileSync(boardFile, 'utf8')).items.length, 1)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).delivery_state, 'delivered')
+})
+
+test('받는 메인의 답은 Orca 장애 중에도 저장되고 닫힌 요청의 알림을 다음 틱에 보낸다', async () => {
+  const at = new Date().toISOString()
+  const file = record({ created_at: at, delivery_id: 'approval', delivery_state: 'pending', response_version: 1,
+    board: { to: 'req-repo-1', from: null, pending: ['to'] } })
+  const boardFile = join(repo, '.omc/board.json')
+  mkdirSync(dirname(boardFile), { recursive: true })
+  writeFileSync(boardFile, '{"items":[]}')
+  const running = { runs: [{ id: 'rA', coordinator_handle: 'tA' }], terminals: [{ handle: 'tA', agentIdentity: 'claude' }] }
+  writeFileSync(join(tmp, 'orca.json'), JSON.stringify({ ...running, send_fails: true }))
+  const done = answerRequest(repo, 1, 'done', '처리 끝', 'rB', at)
+  assert.equal(done.ok, true)
+  assert.match(done.ok ? done.pending ?? '' : '', /offline/)
+  const saved = JSON.parse(readFileSync(file, 'utf8'))
+  assert.equal(saved.state, 'done')
+  assert.equal(saved.delivery_state, 'delivered')
+  assert.equal(saved.reason, '처리 끝')
+  assert.equal(saved.pending_replies.length, 1)
+  assert.equal(JSON.parse(readFileSync(boardFile, 'utf8')).items[0].status, 'done')
+  writeFileSync(join(tmp, 'orca.json'), JSON.stringify(running))
+  await notifyUnacked(ctx(), state)
+  await notifyUnacked(ctx(), state)
+  const after = JSON.parse(readFileSync(file, 'utf8'))
+  assert.deepEqual(after.pending_replies, [])
+  assert.equal(after.response_version, saved.response_version)
+  assert.equal(sends().length, 1)
   assert.match(sends()[0][sends()[0].indexOf('--payload') + 1], /REQUEST-DONE/)
 })

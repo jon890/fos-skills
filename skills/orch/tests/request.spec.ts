@@ -3,22 +3,26 @@
 // run_list_ok 가 있으면 run-list 는 그 횟수만 답하고 그 뒤로 실패한다(셈은 FAKE_DIR/run-list.count).
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { noticeSubject } from '../scripts/lib/requests.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/request/orch-request.ts', import.meta.url))
+const CLI = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
+const SCRIPTS = fileURLToPath(new URL('../scripts', import.meta.url))
+const exec = promisify(execFile)
 
 const FAKE_ORCA = `#!/usr/bin/env node
 const fs = require('node:fs')
 const argv = process.argv.slice(2)
 const st = JSON.parse(fs.readFileSync(process.env.FAKE_DIR + '/orca.json', 'utf8'))
 const say = (v) => process.stdout.write(JSON.stringify(v) + '\\n')
-if (argv[1] === 'run-current') say({ ok: true, result: { run: { id: 'rB' } } })
+if (argv[1] === 'run-current') say({ ok: true, result: { run: { id: st.caller || 'rB' } } })
 else if (argv[1] === 'run-list') {
   // run_list_ok 가 있으면 그 횟수만 답하고 그 뒤로는 실패한다. 쓰기 제한의 메인 조회는 통과시키고 답 대상 조회만 실패시킬 때 쓴다
   const count = fs.existsSync(process.env.FAKE_DIR + '/run-list.count') ? Number(fs.readFileSync(process.env.FAKE_DIR + '/run-list.count', 'utf8')) : 0
@@ -71,6 +75,7 @@ beforeEach(() => {
   writeFileSync(join(tmp, 'orca'), FAKE_ORCA, { mode: 0o755 })
   env = { ...process.env, REQUEST_SCRIPT: SCRIPT, PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`, ORCA: join(tmp, 'orca'), FAKE_DIR: tmp, GIT_CEILING_DIRECTORIES: tmp }
   for (const key of ['ORCH_DIR', 'NODE_OPTIONS', 'ORCH_OUTPUT', 'BOARD_BIN', 'ORCA_TERMINAL_HANDLE']) delete env[key]
+  env.ORCH_SCRIPTS_DIR = SCRIPTS
   sender = join(tmp, 'sender')
   receiver = join(tmp, 'receiver')
   git(sender)
@@ -100,6 +105,151 @@ function record(repo: string, id: string): Json {
 }
 
 const send = (extra: string[] = []) => request(['send', '--to', receiver, '--title', '로그인 고침', '--body', '로그인 오류를 고쳐 달라', '--repo', sender, '--run', 'rA', ...extra])
+
+function cli(args: string[]) {
+  return spawnSync(process.execPath, [CLI, 'request', ...args], { env, cwd: sender, encoding: 'utf8' })
+}
+
+function machine(args: string[]) {
+  const result = cli(args)
+  assert.equal(result.stdout.trim().split('\n').filter(Boolean).length, 1, result.stderr)
+  return { code: result.status, value: JSON.parse(result.stdout) as Json, stderr: result.stderr }
+}
+
+function sendArgs(extra: string[] = []) {
+  const file = join(tmp, 'body.md')
+  if (!existsSync(file)) writeFileSync(file, '로그인 오류를 고쳐 달라\n')
+  return ['send', '--to', receiver, '--repo', sender, '--run', 'rA', '--tit', ' 로그인   고침 ', '--body-file', file, '--delivery-id', 'approved-1', '--json', ...extra]
+}
+
+const getArgs = (extra: string[] = []) => ['get', '--to', receiver, '--repo', sender, '--run', 'rA', '--json', ...extra]
+
+test('연동 전송은 송신 연결과 정규화한 내용이 같으면 현재 메인이 없어도 같은 요청을 돌려준다', () => {
+  const first = machine(sendArgs())
+  assert.equal(first.code, 0, first.stderr)
+  assert.deepEqual(first.value, {
+    id: 'R1', delivery_id: 'approved-1', state: 'sent', reason: null, response_version: first.value.response_version,
+    changed: true, delivery_state: 'delivered', board: { to: 'req-receiver-1', from: 'req-receiver-1', pending: [] },
+  })
+  assert.ok(first.value.response_version > 1)
+  const alias = join(tmp, 'sender-alias')
+  symlinkSync(sender, alias)
+  orca({})
+  writeFileSync(join(tmp, 'body.md'), '  로그인 오류를 고쳐 달라\r\n')
+  assert.deepEqual(machine(sendArgs(['--repo', alias])).value, first.value)
+  const found = machine(getArgs(['--delivery-id', 'approved-1']))
+  assert.deepEqual(found.value, first.value)
+  assert.deepEqual(machine(getArgs(['--id', 'R1', '--after-version', String(found.value.response_version)])).value,
+    { id: 'R1', response_version: found.value.response_version, changed: false })
+  const future = machine(getArgs(['--id', 'R1', '--after-version', String(found.value.response_version + 1)]))
+  assert.equal(future.code, 3)
+  assert.equal(future.value.code, 'REQUEST-VERSION-MISMATCH')
+  const wrongRun = machine(getArgs(['--id', 'R1', '--run', 'other']))
+  assert.equal(wrongRun.code, 3)
+  assert.equal(wrongRun.value.code, 'REQUEST-UNKNOWN')
+  const wrongRepo = machine(getArgs(['--delivery-id', 'approved-1', '--repo', receiver]))
+  assert.equal(wrongRepo.code, 3)
+  assert.equal(wrongRepo.value.code, 'REQUEST-UNKNOWN')
+  writeFileSync(join(tmp, 'body.md'), '다른 본문')
+  const clash = machine(sendArgs())
+  assert.equal(clash.code, 3)
+  assert.equal(clash.value.code, 'REQUEST-DELIVERY-CONFLICT')
+  assert.equal(clash.value.id, 'R1')
+  assert.equal(sends().length, 1)
+  assert.equal(board(receiver).length, 1)
+  assert.equal(existsSync(join(receiver, '.orch/state/requests/R2.json')), false)
+})
+
+test('동시에 같은 전송을 요청하면 번호, 알림, 보드 항목이 한 번만 생긴다', async () => {
+  const args = sendArgs()
+  const done = await Promise.all(Array.from({ length: 4 }, () => exec(process.execPath, [CLI, 'request', ...args], { env, cwd: sender })))
+  assert.deepEqual(done.map(row => JSON.parse(row.stdout).id), ['R1', 'R1', 'R1', 'R1'])
+  assert.equal(sends().length, 1)
+  assert.equal(board(receiver).length, 1)
+  assert.equal(board(sender).length, 1)
+  assert.equal(existsSync(join(receiver, '.orch/state/requests/R2.json')), false)
+})
+
+test('알림 실패는 번호를 반환하고 보드 실패는 성공 응답의 pending 에 남긴다', () => {
+  orca({ runs: [{ id: 'rB', coordinator_handle: 'tB' }], terminals: [{ handle: 'tB', agentIdentity: 'claude' }], send_fails: true })
+  rmSync(join(receiver, '.omc/board.json'))
+  const result = machine(sendArgs())
+  assert.equal(result.code, 1)
+  assert.equal(result.value.code, 'REQUEST-SEND-FAIL')
+  assert.equal(result.value.id, 'R1')
+  assert.doesNotMatch(result.stderr + result.value.reason, /로그인 오류를 고쳐 달라/)
+  const found = machine(getArgs(['--id', 'R1']))
+  assert.equal(found.value.delivery_state, 'pending')
+  assert.deepEqual(found.value.board.pending, ['to'])
+  assert.match(result.stderr, /BOARD-SKIP/)
+  assert.equal(machine(sendArgs()).value.id, 'R1')
+  orca({ runs: [{ id: 'rB', coordinator_handle: 'tB' }], terminals: [{ handle: 'tB', agentIdentity: 'claude' }] })
+  const next = machine(sendArgs(['--delivery-id', 'approved-2']))
+  assert.equal(next.code, 0)
+  assert.equal(next.value.delivery_state, 'delivered')
+  assert.deepEqual(next.value.board.pending, ['to'])
+})
+
+test('없는 메인, 메인 조회 실패, 잘못된 인자와 손상된 기록을 구분한다', () => {
+  orca({})
+  const absent = machine(sendArgs())
+  assert.equal(absent.code, 3)
+  assert.equal(absent.value.code, 'REQUEST-NO-MAIN')
+  assert.equal(existsSync(join(receiver, '.orch/state/requests/seq.json')), false)
+  orca({ runs: 3 })
+  const broken = machine(sendArgs())
+  assert.equal(broken.code, 1)
+  assert.equal(broken.value.code, 'REQUEST-MAIN-UNKNOWN')
+  const noRun = machine(sendArgs().filter((arg, i, args) => arg !== '--run' && args[i - 1] !== '--run'))
+  assert.equal(noRun.code, 2)
+  assert.equal(noRun.value.code, 'REQUEST-USAGE')
+  assert.equal(machine(getArgs(['--id', 'R1', '--delivery-id', 'x'])).code, 2)
+  assert.equal(machine(getArgs(['--id', 'R1', '--after-version', '-1'])).code, 2)
+  const unknown = machine(getArgs(['--id', 'R1']))
+  assert.equal(unknown.code, 3)
+  assert.equal(unknown.value.code, 'REQUEST-UNKNOWN')
+  const missingRepo = machine(getArgs(['--id', 'R1', '--to', join(tmp, 'missing')]))
+  assert.equal(missingRepo.code, 1)
+  assert.equal(missingRepo.value.code, 'REQUEST-REPO-FAIL')
+  writeFileSync(join(receiver, '.orch/state/requests/R1.json'), '{"id": "R1"}')
+  assert.equal(machine(getArgs(['--id', 'R1'])).value.code, 'REQUEST-IO-FAIL')
+  assert.equal(machine(getArgs(['--delivery-id', 'x'])).code, 1)
+  assert.equal(machine(sendArgs()).value.code, 'REQUEST-IO-FAIL')
+  assert.equal(existsSync(join(receiver, '.orch/state/requests/seq.json')), false)
+})
+
+test('받는 메인은 본문을 읽고 옛 파일은 전송 완료와 최초 버전으로 읽는다', () => {
+  const legacy = cli(['send', '--to', receiver, '--repo', sender, '--run', 'rA', '--tit', '기존 요청', '--body', '--json'])
+  assert.equal(legacy.status, 0, legacy.stderr)
+  assert.equal(legacy.stdout.trim(), `REQUEST-SENT R1 repo=${receiver} main=rB`)
+  const old = record(receiver, 'R1')
+  delete old.response_version
+  delete old.board.pending
+  writeFileSync(join(receiver, '.orch/state/requests/R1.json'), JSON.stringify(old))
+  const from = machine(getArgs(['--id', 'R1']))
+  assert.equal(from.value.delivery_id, null)
+  assert.equal(from.value.delivery_state, 'delivered')
+  assert.equal(from.value.response_version, 1)
+  assert.deepEqual(from.value.board.pending, [])
+  assert.equal(from.value.body, undefined)
+  const receiverArgs = ['get', '--repo', receiver, '--id', 'R1', '--json']
+  assert.equal(machine(receiverArgs).value.body, '--json')
+  orca({ caller: 'rA', runs: [{ id: 'rB', coordinator_handle: 'tB' }], terminals: [{ handle: 'tB', agentIdentity: 'claude' }] })
+  assert.equal(machine(receiverArgs).value.code, 'NOT-MAIN')
+})
+
+test('같은 보류 답의 재시도는 응답 버전과 알림을 그대로 둔다', () => {
+  assert.equal(machine(sendArgs()).code, 0)
+  const answer = ['hold', '--id', 'R1', '--repo', receiver, '--reason', '검토 중']
+  assert.equal(request(answer).code, 0)
+  const before = machine(getArgs(['--id', 'R1'])).value
+  assert.equal(before.state, 'held')
+  assert.equal(before.reason, '검토 중')
+  assert.equal(request(answer).code, 0)
+  const same = machine(getArgs(['--id', 'R1', '--after-version', String(before.response_version)])).value
+  assert.equal(same.changed, false)
+  assert.equal(sends().length, 2)
+})
 
 test('--run 없이 부르면 보내지 않고 Run 을 만들고 루프에 묶는 다음 명령을 알린다', () => {
   const r = request(['send', '--to', receiver, '--title', '로그인 고침', '--body', '본문', '--repo', sender])

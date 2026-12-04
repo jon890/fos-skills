@@ -2,10 +2,11 @@
 //     아직 알리지 않은 것(core/main-coordinator.ts 의 ackOverdue)을 찾아, 답 대상(lib/requests.ts 의 replyRunOf)에 REQUEST-NO-ACK 를 한 번 보낸다.
 //     보낸 세션에 루프가 없어도 받은 저장소의 루프가 재므로 간다. 보내기가 성공한 뒤에만 기록의 ack_notice_at 을 쓴다. 실패하면 다음 틱이 다시 한다.
 //     다시 보낼지는 보낸 메인이 정한다(스펙 DECISION10). 저장소 공유 일이라 틱마다 한 번 돈다. 요청 기록이 없으면 Orca 를 부르지 않는다.
+// 전송 식별자가 있는 요청은 같은 단계가 현재 메인에게 남은 알림을 보내고 보드를 복구한다.
 // 자동 완료 다시 보내기: finish-pr 이 보내지 못해 pending_done 을 남긴 요청은 같은 단계가 lib/requests.ts 의 answerRequest 로 done 을 다시 보낸다.
 
 import { ackOverdue, isClosed } from '../../core/main-coordinator.ts'
-import { answerRequest, listRequests, replyRunOf, repoName, requestLabel, requestNotice, markAckNoticed } from '../../lib/requests.ts'
+import { answerRequest, boardLines, hasPendingDelivery, listRequests, replyRunOf, repoName, requestLabel, requestNotice, markAckNoticed, retryDelivery } from '../../lib/requests.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { log, oneLine } from './shared.ts'
 
@@ -13,12 +14,26 @@ export async function notifyUnacked(ctx: StepContext, _state: StepState): Promis
   const errors: Record<string, string | null> = {}
   try {
     const now = Date.now()
-    for (const record of listRequests(ctx.repo)) {
+    for (let record of listRequests(ctx.repo)) {
+      if (record.delivery_id !== undefined && record.repo !== ctx.repo) continue
+      if (hasPendingDelivery(record)) {
+        try {
+          const result = retryDelivery(ctx.repo, record.number, ctx.primary)
+          for (const line of boardLines(result.boards)) log(line)
+          if (result.error) log(`NOTICE-FAIL ${record.id} ${oneLine(result.error)}`)
+          if (!result.record) continue
+          record = result.record
+        } catch (e) {
+          log(`REQUEST-RETRY-FAIL ${record.id} ${oneLine(e)}`)
+          continue
+        }
+      }
       if (record.pending_done && !isClosed(record.state)) {
         const done = answerRequest(ctx.repo, record.number, 'done', record.pending_done.reason, ctx.primary, new Date(now).toISOString())
         log(done.ok ? `REQUEST-DONE ${record.id} to=${done.target}` : `REQUEST-DONE-FAIL ${record.id} ${done.line}`)
         continue
       }
+      if (record.delivery_state === 'pending') continue
       if (!ackOverdue(record.state, record.created_at, record.ack_notice_at, now, ctx.requestAckSec)) continue
       const target = replyRunOf(record)
       const minutes = Math.floor((now - Date.parse(record.created_at)) / 60_000)

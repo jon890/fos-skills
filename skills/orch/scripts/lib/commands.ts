@@ -51,6 +51,18 @@ export function hasFlag(args: string[], name: string): boolean {
   return beforeDashes(args).some((a) => a === `--${name}` || a.startsWith(`--${name}=`))
 }
 
+// 연동 호출의 원본 저장소와 Run 은 호출자가 명시한다. 본문에 들어간 옵션 모양의 값은 건너뛴다.
+export function hasRequestJsonArgs(args: string[]): boolean {
+  const tokens = beforeDashes(args)
+  for (let i = 0; i < tokens.length; i++) {
+    if (!tokens[i].startsWith('--')) continue
+    const [name, value] = tokens[i].slice(2).split('=', 2)
+    if (name && ['json', 'delivery-id', 'after-version'].some(option => option.startsWith(name))) return true
+    if (value === undefined && (name === 'body' || name.length >= 2 && 'title'.startsWith(name) || name.length >= 3 && 'reason'.startsWith(name))) i++
+  }
+  return false
+}
+
 function countFlag(args: string[], name: string): number {
   return beforeDashes(args).filter((a) => a === `--${name}` || a.startsWith(`--${name}=`)).length
 }
@@ -194,8 +206,10 @@ const ROWS: Row[] = [
   // request(ADR-035). 보낸 Run 과 답한 Run 은 지금 코디네이터의 Run 이다
   {
     group: 'request', verb: 'send', script: 'request/orch-request.ts', prepend: ['send'], context: ['repo', 'run'], required: ['run'], runFrom: 'run-current', legacy: null,
-    usage: 'orch request send --to <저장소> --title <제목> (--body <글> | --body-file <파일>)',
+    skip: a => hasRequestJsonArgs(a) ? ['repo', 'run'] : [],
+    usage: 'orch request send --to <저장소> --title <제목> (--body <글> | --body-file <파일>) [--delivery-id <ID> --repo <원본> --run <Run> --json]',
   },
+  { group: 'request', verb: 'get', script: 'request/orch-request.ts', prepend: ['get'], usage: 'orch request get --repo <저장소> --id <번호> --json | orch request get --to <대상> --repo <원본> --run <Run> (--id <번호> | --delivery-id <ID>) [--after-version <버전>] --json' },
   ...(['accept', 'hold', 'reject', 'done', 'fail'] as const).map((verb): Row => ({
     group: 'request', verb, script: 'request/orch-request.ts', prepend: [verb], positional: { flag: '--id', repeat: false, required: true, what: '요청 번호' },
     context: ['repo', 'run'], runFrom: 'run-current', legacy: null,

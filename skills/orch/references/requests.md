@@ -50,6 +50,31 @@ Run 없는 세션은 답을 받을 Run 부터 만든다. `orca orchestration run
 답(받음, 보류, 거절, 완료, 실패)은 Orca 메시지로 온다. 받음·보류·거절 답이 30분(`pipeline.request_ack_sec`) 없으면 `REQUEST-NO-ACK` 가 한 번 온다. 다시 보낼지는 보낸 쪽이 정한다.
 `REQUEST-NO-MAIN` 이면 그 저장소에 메인이 없다. 지금처럼 worker 를 직접 띄운다.
 
+## 연동에서 보내고 조회하기
+
+```bash
+orch request send --to <대상> --repo <원본> --run <송신 Run> --title <제목> --body-file <파일> --delivery-id <ID> --json
+orch request get --to <대상> --repo <원본> --run <최초 송신 Run> (--id <번호> | --delivery-id <ID>) [--after-version <버전>] --json
+orch request get --repo <대상> --id <번호> --json
+```
+
+승인한 전송마다 ID를 보존한다. 받는 저장소 안에서 원본 저장소, 송신 Run, ID가 같은 전송은 기존 번호를 돌려준다. 저장소 경로는 주 체크아웃으로 맞춘다. 제목은 공백을 한 칸으로 모으고, 본문은 줄바꿈을 통일하고 양끝 공백을 뺀다. 비교한 제목이나 본문이 다르면 `REQUEST-DELIVERY-CONFLICT`를 돌려준다. 이미 기록한 전송은 대상 메인이 바뀌거나 종료돼도 같은 번호로 찾을 수 있다.
+
+송신 쪽 조회는 최초의 원본 저장소와 Run이 모두 일치해야 한다. 메인 세션은 대상 저장소와 번호로 조회해 `title`과 `body`를 함께 받는다. 송신 Run이 끝난 뒤에도 송신 쪽 조회가 가능하다. 세션 시작은 `REQUEST-NO-MAIN`에만 이어서 시도한다.
+
+| 응답 | 뜻 |
+| --- | --- |
+| `id`, `delivery_id` | 받는 저장소의 요청 번호와 전송 ID. 옛 요청의 전송 ID는 null |
+| `state`, `reason` | `sent`, `accepted`, `held`, `rejected`, `done`, `failed` 중 현재 상태와 이유 |
+| `response_version`, `changed` | 생성 시 버전은 1이고 상태, 이유, 전달 상태, 보드 반영 상태가 바뀌면 오른다. 전체 응답에는 `changed: true`가 붙는다 |
+| `delivery_state`, `board` | 메인 알림이 확인되거나 메인이 답했으면 `delivered`, 아직이면 `pending`. `board.to`와 `board.from`은 항목 ID이며, 같은 보드를 쓰면 `from`은 null이다. `board.pending`은 반영을 기다리는 쪽의 목록이다 |
+
+`--after-version`이 현재 버전과 같으면 `id`, `response_version`, `changed: false`만 받는다. 현재 버전보다 높으면 `REQUEST-VERSION-MISMATCH`가 온다. 없는 번호나 송신 연결 불일치는 `REQUEST-UNKNOWN`이다.
+
+표준 출력에는 JSON 객체 하나를 쓴다. 경고와 진단은 표준 오류로 받는다. 성공은 0, 전송이나 조회 실패는 1, 잘못된 인자는 2, 요청 없음이나 메인 부재 또는 상태 충돌은 3이다. 오류 객체에는 `code`, `reason`과 해당 요청이 이미 있을 때 `id`가 들어간다.
+
+원본을 기록한 뒤 메인 알림이 실패하면 `REQUEST-SEND-FAIL`에 번호가 들어간다. 그 번호나 전송 ID로 다시 조회한다. 보드 쓰기만 실패하면 응답은 성공이고 `board.pending`에 남는다. 대상 루프가 보드와 미발송 알림을 다시 처리한다. 답의 알림이 실패해도 메인의 답은 기록되며, 답 명령에 `REQUEST-NOTIFY-PENDING`이 표시된다. 알림은 조회 신호로 쓰고 최신 응답 버전을 확인한다.
+
 ## 요청 받기
 
 `REQUEST` 메시지를 받으면 본문을 읽고 받음, 보류, 거절 가운데 하나를 바로 보낸다. 거절과 보류는 이유를 붙인다. 이 저장소의 사용자 결정과 다른 요청이면 사용자에게 먼저 묻는다.
