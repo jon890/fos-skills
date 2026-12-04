@@ -156,9 +156,10 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     return { '1': pr({ headRefOid: reviewHead, bot_review: snapshot }), _remote_head: reviewHead }
   }
 
-  test('리뷰 중인 봇의 결과가 오면 큐가 다시 판정해 머지한다', async (t) => {
+  test('앞 영수증이 무효여도 진행 중인 리뷰 결과가 오면 머지한다', async (t) => {
     const c = setup(t)
-    const state = reviewState(c, { comments: [running], appear: { left: 3, set: { comments: [receipt(reviewHead)] } } })
+    const state = reviewState(c, { comments: [receipt(oldReviewHead), running], commits: [reviewHead],
+      appear: { left: 3, set: { comments: [receipt(reviewHead)] } } })
     const result = await c.runQueue(state, ['--no-sweep', '1'])
     assert.equal(result.code, 0, both(result))
     has(result.stdout, 'REVIEW-WAIT 1 1분째 봇 리뷰를 기다린다')

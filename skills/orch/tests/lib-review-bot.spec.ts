@@ -309,3 +309,13 @@ test('현재 HEAD 의 요청 댓글과 리뷰 요청에 결과가 올 때까지 
   assert.equal(judgeTrustedBotReviews(HEAD, { ...marked(OLD), timelineItems: [head, mention] }, bots).ok, true)
   assert.equal(judgeTrustedBotReviews(HEAD, { ...rows, timelineItems: [head, request], comments: [receipt(HEAD)] }, bots).ok, true)
 })
+
+test('PR에서 사라진 커밋의 영수증은 현재 리뷰가 진행 중일 때 기다린다', () => {
+  const running = { author: BOT, state: 'PENDING', body: '', submittedAt: null, commit: { oid: HEAD } }
+  const rows = { comments: [receipt(OLD)], reviews: [running], commits: [HEAD] }
+  const waiting = judge(rows)
+  assert.ok(!waiting.ok && waiting.pending)
+  const blocking = { ...running, state: 'CHANGES_REQUESTED', submittedAt: REVIEWED_AT }
+  const blocked = judge({ ...rows, reviews: [running, blocking] })
+  assert.ok(!blocked.ok && !blocked.pending)
+})

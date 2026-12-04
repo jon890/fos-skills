@@ -342,6 +342,7 @@ export function botRereviewAwaited(head: string, data: BotReviewData, bots: read
 //   - 배지는 작성자가 Bot 이고 trusted_bots 의 login 인 글만 읽는다. 누구나 쓸 수 있는 글로 통과시키지 않는다(사용자 2026-11-24).
 export function judgeTrustedBotReviews(head: string, data: BotReviewData, bots: readonly TrustedReviewBot[], declined?: ReadonlySet<string>): TrustedReview {
   const receipts: ReviewNote[] = []
+  let invalidReceipt: string | undefined
   const headOid = head.toLowerCase()
   const order = (commit: string) => commitOrder(data, commit)
   type Candidate = ReviewNote & { reviewed: string; onHead: boolean }
@@ -390,13 +391,19 @@ export function judgeTrustedBotReviews(head: string, data: BotReviewData, bots: 
     }
     // force-push 로 지워진 커밋의 리뷰를 인정하지 않는다. 리뷰한 커밋이 지금 PR 커밋 목록에 없으면 기다린다
     if (last.earlier && order(last.reviewed) < 0) {
-      return { ok: false, wait: `${bot.login} 봇이 리뷰한 커밋이 지금 PR 커밋 목록에 없다. 현재 HEAD 의 영수증을 다시 받아야 한다` }
+      invalidReceipt ??= `${bot.login} 봇이 리뷰한 커밋이 지금 PR 커밋 목록에 없다. 현재 HEAD 의 영수증을 다시 받아야 한다`
+      continue
     }
     const { reviewed: _reviewed, onHead: _onHead, ...note } = last
     receipts.push(note)
   }
   const requested = bots.find((bot) => botReviewRequested(head, data, bot))
   if (requested) return { ok: false, pending: true, wait: `${requested.login} 봇에 요청한 현재 HEAD 의 리뷰 결과를 기다린다` }
+  if (invalidReceipt) {
+    // 앞 영수증을 쓸 수 없어도 이미 진행 중인 새 리뷰로 이 사유가 풀릴 수 있다.
+    const pending = bots.some((bot) => botReviewInProgress(head, data, bot))
+    return { ok: false, wait: invalidReceipt, ...(pending ? { pending: true } : {}) }
+  }
   // 앞 리뷰를 인정하려면 믿는 봇 가운데 누구도 지금 HEAD 를 리뷰하는 중이 아니어야 한다
   const reviewing = receipts.some((note) => note.earlier) ? bots.find((bot) => botReviewRunning(head, data, bot)) : undefined
   if (reviewing) return { ok: false, pending: true, wait: `${reviewing.login} 봇이 현재 HEAD 를 리뷰하는 중이다` }
