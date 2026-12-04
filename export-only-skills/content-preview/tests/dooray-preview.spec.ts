@@ -401,7 +401,7 @@ describe('dooray-preview task, comment', () => {
     ]) {
       const done = preview('task', body)
       assert.equal(done.code, 1, done.stderr)
-      assert.match(done.stderr, /「example\/20 제목」과 실제 업무 example\/18/u)
+      assert.match(done.stderr, /"example\/20 제목"과 실제 업무 example\/18/u)
       assert.deepEqual(done.calls, ['--json post get --id post-example'])
     }
 
@@ -445,7 +445,7 @@ describe('dooray-preview task, comment', () => {
       assert.deepEqual(done.calls, ['--json post get --id post-example'])
       const mismatch = preview('comment', body.replace('example/18', 'example/20'))
       assert.equal(mismatch.code, 1, mismatch.stderr)
-      assert.match(mismatch.stderr, /「example\/20 제목」과 실제 업무 example\/18/u)
+      assert.match(mismatch.stderr, /"example\/20 제목"과 실제 업무 example\/18/u)
     }
   })
 

@@ -137,6 +137,10 @@ test('slotInner 는 orch slot 감싸기의 안쪽 명령을 낸다', () => {
   assert.equal(slotInner(['orch', 'slot', 'heavy']), null)
   assert.equal(slotInner(['orch', 'slot', 'heavy', '--']), null)
   assert.equal(slotInner(['pytest']), null)
+  assert.deepEqual(slotInner(['/opt/bin/gatekeeper', 'slot', 'heavy', '--', 'pytest']), ['pytest'])
+  assert.equal(slotInner(['echo', 'slot', 'heavy', '--', 'pytest']), null)
+  assert.deepEqual(slotInner(['queue', 'run', '--limit', '1', '--', 'pytest'], ' gate run, queue run '), ['pytest'])
+  assert.equal(slotInner(['queue', 'list', '--', 'pytest'], 'queue run'), null)
 })
 
 test('git grep 의 포함·제외 pathspec 을 읽는다', () => {

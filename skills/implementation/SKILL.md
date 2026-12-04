@@ -46,7 +46,7 @@ plan 의 index.json 을 먼저 읽는다. `spec` 필드가 없는 계획과 task
    도메인 규칙 변경이 있으면 코드, 프롬프트, 설정, 평가 사례와 같은 PR 에서 도메인 문서와 출력 계약을 고친다([문서 소유권의 「단계별 책임」](../spec/references/document-ownership.md#단계별-책임)).
    ADR 이 필요한 변경은 [결정 기록의 단계별 책임](../spec/references/document-ownership.md#결정-기록의-단계별-책임)에 따라 합의한 기록과 현재 원본을 함께 반영한다. 새 결정은 앞 단계로 반환한다.
 4. 누적 변경에 저장소의 개발 검증 명령을 실행한다. 실패는 구현에서 해결하고, 요구사항 문제는 spec, 구조 문제는 technical-design, 계획 결함은 plan 으로 돌린다.
-5. 남은 executor 를 종료하고 아래 인계 정보를 orch 에 보낸다. 작업 공간과 계획서는 verify 가 쓸 수 있게 남긴다.
+5. 남은 executor 를 종료하고 아래 인계 정보를 이 스킬을 부른 쪽에 보낸다. 작업 공간과 계획서는 verify 가 쓸 수 있게 남긴다.
 
 `$SKILL_DIR` 은 implementation 번들이다. cwd 는 대상 작업 공간 루트다.
 `$PLAN_SKILL_DIR` 은 형제 plan 번들이다. 기준 브랜치와 plan 브랜치는 저장소 설정값이다. `$PLAN` 은 계획 디렉터리명이다. `$TASKS_DIR` 은 인계된 계획 전체 경로의 부모다. 새 기능은 `<기능 폴더>/tasks` 이며 명시한 기존 경로도 유지한다.
