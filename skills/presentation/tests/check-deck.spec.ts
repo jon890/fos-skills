@@ -8,6 +8,7 @@ import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, re
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
+import { DECK_BANNED } from '../scripts/check-deck.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
 const SKILL = join(import.meta.dirname, '..')
@@ -144,6 +145,15 @@ describe('구조 검사', () => {
 })
 
 describe('금지어', () => {
+  test('문서의 자동 검사 표와 덱 고유 금지어 목록이 일치한다', () => {
+    const rules = readFileSync(join(SKILL, 'references', 'slide-rules.md'), 'utf8')
+    const section = rules.split(/^### 자동 검사\r?$/m)[1]?.split(/^#{1,3} /m)[0]
+    assert.ok(section, '자동 검사 절이 있어야 한다')
+    const terms = [...section.matchAll(/^\| ([^|]+) \|/gm)]
+      .flatMap((row) => [...row[1].matchAll(/`([^`]+)`/g)].map((term) => term[1]))
+    assert.deepEqual(new Set(terms), new Set(DECK_BANNED))
+  })
+
   test('전역 금지어는 korean-check 의 표에서 읽는다', () => {
     const s = setup()
     const done = s.run([s.write(DECK.replace('안녕 1', '시험 결과'))])
@@ -154,6 +164,12 @@ describe('금지어', () => {
     const s = setup()
     const done = s.run([s.write(DECK.replace('안녕 2', '결과를 굳혔다 정직하게'))])
     assert.equal(done.stdout, `· 장 2개\n${bad('금지어: 굳혔다', '금지어: 정직하게')}`)
+  })
+
+  test('지도와 축을 문맥에 맞게 쓰면 통과한다', () => {
+    const s = setup()
+    const done = s.run([s.write(DECK.replace('안녕 2', '지도에서 가로축을 읽는다'))])
+    assert.deepEqual([done.code, done.stdout], [0, '· 장 2개\n통과\n'])
   })
 
   test('style 과 script 안의 낱말, 같은 낱말의 되풀이는 한 번만 센다', () => {

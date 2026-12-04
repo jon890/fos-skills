@@ -73,7 +73,7 @@ node "$SKILL_DIR/scripts/check-deck.ts" "$DECK"            # 구조·JS·금지�
 node "$SKILL_DIR/scripts/check-deck.ts" "$DECK" --browser  # 세로 넘침까지
 ```
 
-`--browser` 는 플러그인의 `bin/browser-driver`, 스킬 안의 `skills/browser/browser-driver`, `~/.claude/scripts/browser-driver` 순으로 드라이버를 찾는다. 셋 다 없으면 그 항목만 건너뛴다.
+`--browser` 에서 브라우저 드라이버를 찾지 못하면 세로 넘침 검사만 건너뛴다.
 
 검사기가 보는 것과 사람이 봐야 하는 것이 갈린다.
 
@@ -82,7 +82,8 @@ node "$SKILL_DIR/scripts/check-deck.ts" "$DECK" --browser  # 세로 넘침까지
 | 장 수와 주석 번호, active 장 1개 | 장마다 주장이 하나인가 |
 | JS 문법, `<script>` 쌍 | 숫자에 근거가 있는가 |
 | 이전 버전에서 남은 하드코딩 값 | 주어와 목적어가 있는가 |
-| 금지어 | 목차와 부 전환이 실제 장과 맞는가 |
+| 자동 검사 금지어 | 문맥에 따라 고쳐 쓸 말이 있는가. [발표 고유 금지어](slide-rules.md#발표-고유-금지어)를 본다 |
+| | 목차와 부 전환이 실제 장과 맞는가 |
 | 세로 넘침 | 제목이 무엇이 일어났는지 말하는가 |
 
 ## 편집 함정

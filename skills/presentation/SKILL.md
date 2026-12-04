@@ -18,8 +18,7 @@ metadata:
 **이 문서의 `scripts/`, `references/`, `assets/` 는 이 스킬 번들 기준 상대경로다.**
 하네스가 알려주는 스킬 base 디렉터리를 `$SKILL_DIR` 로 두고 붙여 쓴다. 설치 위치를 가정하지 않는다.
 
-발표 자료를 HTML 한 파일로 만든다. 슬라이드 도구를 쓰지 않는 이유는 셋이다.
-장 구성을 명령으로 검사할 수 있고, 발표자 노트를 발표 중에 고칠 수 있고, git 으로 차이를 볼 수 있다.
+발표 자료를 HTML 한 파일로 만들면 장 구성을 명령으로 검사할 수 있다.
 
 ## 시작하기 전에 인터뷰한다
 
@@ -55,8 +54,7 @@ metadata:
 6. `node "$SKILL_DIR/scripts/check-deck.ts" "$DECK" --browser` 로 검사한다.
 7. `references/slide-rules.md` 로 덱 전체를 훑는다. 판정 가능한 규칙 목록이다. 언어 규칙은 `korean-check` 스킬의 `references/korean-style.md` 와 `references/writing-structure.md` 가 소유하고, 이 목록은 그 위에 얹히는 발표 고유 판정만 담는다.
 
-경로는 절대 경로로 쓴다. 덱은 저장소 밖에서 만들므로 상대 경로는 그 디렉터리를 가리켜
-없는 파일이 된다. 스킬 설치 경로가 다르면 그 경로의 `assets/`·`scripts/` 를 쓴다.
+파일 경로는 절대 경로로 쓴다.
 
 캡처는 `data:image/png;base64,` 로 파일 안에 박는다. 외부 파일에 의존하면 다른 기기에서 깨진다.
 
