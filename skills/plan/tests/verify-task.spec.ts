@@ -80,6 +80,21 @@ test('모듈 이름이 될 수 없는 하이픈 Python 테스트는 건너뛰는
   }
 })
 
+test('서비스 폴더의 Python 파일 검사는 루트와 같은 줄의 cd 에서 직접 실행할 수 있다', () => {
+  const rel = 'services/demo/tests/demo-check.test.py'
+  const entries: Entry[] = [[rel, '신규']]
+  const work = `### 1. \`${rel}\` 추가`
+  for (const command of [
+    `python3 ${rel}`,
+    'cd services/demo && python3 ./tests/demo-check.test.py',
+    'cd services/demo && python3 -m pytest tests/demo-check.test.py::test_ok',
+  ]) {
+    assert.deepEqual(inspect(work, command, entries).violations, [], command)
+  }
+  const wrongService = 'cd services/other && python3 tests/demo-check.test.py'
+  assert.ok(has(inspect(work, wrongService, entries).violations, '모듈 이름이 될 수 없어'))
+})
+
 test('하이픈 Python 테스트를 경로로 직접 실행하면 통과한다', () => {
   for (const command of ['python3 tests/test-app.py', 'pytest tests/test-app.py', 'python3 -m pytest ./tests/test-app.py::test_ok']) {
     const entries: Entry[] = [['src/app.py', '신규'], ['tests/test-app.py', '신규']]

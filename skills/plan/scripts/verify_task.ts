@@ -493,6 +493,8 @@ function packageScriptIsTest(script: string, entries: Entry[], repo: string, cwd
 
 export type Kind = 'test' | 'other' | 'unknown'
 
+const repoRelativePath = (file: string, cwd: string) => file.startsWith('/') ? file : posixNormpath(posixJoin(cwd, file))
+
 // test, other, unknown 중 하나를 낸다. unknown 은 판정하지 못한 실행기다.
 //
 // cwd 는 같은 줄의 `cd <dir>` 가 가리키는 저장소 루트 기준 경로다. 스크립트 경로를 그 기준으로 풀어 파일 존재를 본다.
@@ -541,11 +543,13 @@ export function classify(commandIn: Command, entries: Entry[], repo: string, cwd
     script = nodeScript(args) ?? script
   } else if (NON_TEST.has(program)) return 'other'
   if (script.startsWith('./')) script = script.slice(2)
-  if (!['scripts/', 'tests/', 'test/'].some((p) => script.startsWith(p))) return KNOWN.has(program) || script.includes('/') ? 'other' : 'unknown'
+  const rooted = repoRelativePath(script, cwd)
+  const pythonTest = (program === 'python' || program === 'python3') && rooted.endsWith('.py') && runnableTest(rooted)
+  if (!pythonTest && !['scripts/', 'tests/', 'test/'].some((p) => script.startsWith(p))) return KNOWN.has(program) || script.includes('/') ? 'other' : 'unknown'
   const named = isTest(script) || /(?:^|\/)(?:check|verify|test)[_.-]/.test(script) || isRepoTestRunner(script)
-  const rooted = cwd ? posixNormpath(posixJoin(cwd, script)) : script
-  const available = isFile(`${repo}/${rooted}`) || entries.some(([rel, action]) => matches(rooted, rel) && action !== '삭제')
-  return named && available ? 'test' : 'other'
+  const available = !/^(?:\/|\.\.(?:\/|$))/.test(rooted) &&
+    (isFile(`${repo}/${rooted}`) || entries.some(([rel, action]) => matches(rooted, rel) && action !== '삭제'))
+  return (pythonTest || named) && available ? 'test' : 'other'
 }
 
 // 저장소 테스트 실행기다. 인자로 준 파일·폴더가 실행 범위다
@@ -890,18 +894,18 @@ const stripBackticks = (text: string) => text.replace(/^`+|`+$/g, '')
 export const pythonModuleNameProblem = (rel: string) => rel.endsWith('.py') && !isGlob(rel) && isTest(rel) && !/^[\p{L}_][\p{L}\p{N}_]*$/u.test(pathStem(rel))
 
 // 모듈 이름을 거치지 않고 파일 경로로 실행한다. `python3 tests/test-foo.py` 와 `pytest tests/test-foo.py` 다
-function runsPathDirectly(commandIn: Command, rel: string): boolean {
+function directPythonPaths(commandIn: Command, cwd: string): string[] {
   const command = unwrap(commandIn)
-  if (!command.length) return false
+  if (!command.length) return []
   let program = pathName(command[0])
   let args = command.slice(1)
   if ((program === 'python' || program === 'python3') && args[0] === '-m' && args[1] === 'pytest') {
     program = 'pytest'
     args = args.slice(2)
   } else if (program === 'python' || program === 'python3') args = args.slice(0, 1)
-  else if (program !== 'pytest' && program !== 'pytest-3') return false
-  const target = rel.startsWith('./') ? rel.slice(2) : rel
-  return args.some((arg) => (arg.startsWith('./') ? arg.slice(2) : arg).split('::')[0] === target)
+  else if (program !== 'pytest' && program !== 'pytest-3') return []
+  return args.map((arg) => arg.split('::')[0]).filter((arg) => !arg.startsWith('-') && arg.endsWith('.py'))
+    .map((arg) => repoRelativePath(arg, cwd))
 }
 
 // 하이픈 같은 문자가 든 Python 테스트 파일은 모듈로 import 할 수 없다.
@@ -909,10 +913,11 @@ function runsPathDirectly(commandIn: Command, rel: string): boolean {
 // `unittest discover` 는 그런 파일을 알리지 않고 건너뛰고, pytest 의 디렉터리 수집도 기본 패턴(`test_*.py`)에 걸리지 않아 빠진다.
 // `python3 -m unittest tests.test-foo` 는 import 오류로 끝난다. 테스트가 돌지 않는데 검증이 통과하므로 위반으로 막는다.
 // 경로를 직접 실행하는 명령이 있으면 모듈 이름을 거치지 않으므로 허용한다
-function checkPythonTestNames(path: string, commands: Command[], entries: Entry[], out: string[]): void {
+function checkPythonTestNames(path: string, commands: Command[], cwds: string[], entries: Entry[], out: string[]): void {
+  const direct = new Set(commands.flatMap((command, i) => directPythonPaths(command, cwds[i])))
   for (const [rel, action] of entries) {
     if (action === '삭제' || !pythonModuleNameProblem(rel)) continue
-    if (commands.some((command) => runsPathDirectly(command, rel))) continue
+    if (direct.has(repoRelativePath(rel, ''))) continue
     out.push(
       `${path} — Python 테스트 파일 이름이 모듈 이름이 될 수 없어 unittest discover 와 pytest 디렉터리 수집이 건너뛴다: ${rel}. ` +
         `\`${pathStem(rel).replace(/[^0-9A-Za-z_]/g, '_')}.py\` 처럼 밑줄로 쓰거나 검증 명령에서 경로로 직접 실행한다`,
@@ -1426,12 +1431,16 @@ export function checkPhasePrompt(path: string, text: string, out: string[], entr
   checkBunDotPaths(path, commands, out)
   checkUnittestDotPaths(path, commands, out)
   checkForbiddenGrepPaths(path, commands, entries, warnings)
-  checkPythonTestNames(path, commands, entries, out)
+  checkPythonTestNames(path, commands, cwds, entries, out)
   checkRemoteCommands(path, commands, warnings)
   checkContractCommands(path, commands, cwds, entries, repo, out)
   checkIntegrationFilters(path, commands, entries, repo, warnings)
 
-  const runs = (part: string) => commandsOf(`\`\`\`bash\n${part}\n\`\`\``).some((c) => testCommand(c, entries, repo))
+  const runs = (part: string) => {
+    const chain = commandsOf(`\`\`\`bash\n${part}\n\`\`\``)
+    const dirs = commandCwds(chain)
+    return chain.some((command, i) => testCommand(command, entries, repo, dirs[i]))
+  }
 
   for (const { language, body } of codeBlocks(validation)) {
     if (!SHELL.has(language)) continue
@@ -1467,7 +1476,13 @@ export function checkPhasePrompt(path: string, text: string, out: string[], entr
     else out.push(`${message}${reason === '' ? '. 테스트 예외 줄에 사유가 비었다' : ''}`)
   }
   const targeted: string[] = []
-  for (const command of runners) {
+  const pythonTargets: string[] = []
+  for (const [command, cwd] of runnerPairs) {
+    const pythonPaths = directPythonPaths(command, cwd).filter(isTest)
+    if (pythonPaths.length) {
+      pythonTargets.push(...pythonPaths)
+      continue
+    }
     const unwrapped = unwrap(command)
     const candidates = unwrapped.length && DIRECTORY_PACKAGE_MANAGERS.has(pathName(unwrapped[0])) ? directoryArgs(command) : command
     targeted.push(...candidates.filter((arg) => isTest(arg)))
@@ -1495,10 +1510,11 @@ export function checkPhasePrompt(path: string, text: string, out: string[], entr
   })
   // 마지막 phase 의 변경 표에 다시 적지 않아도 앞 phase 에서 실행을 미룬 테스트를 대조한다.
   if (isLastPhase) runnable.push(...[...deferredSlowE2e].filter((rel) => !runnable.includes(rel)))
-  if (runnable.length && (targeted.length || directories.length || pluginDirs.length) && !runners.some((command) => ['gradle', 'gradlew', 'mvn', 'mvnw'].includes(pathName(command[0])))) {
+  if (runnable.length && (targeted.length || pythonTargets.length || directories.length || pluginDirs.length) && !runners.some((command) => ['gradle', 'gradlew', 'mvn', 'mvnw'].includes(pathName(command[0])))) {
     for (const rel of runnable) {
       if (
         !targeted.some((arg) => matches(rel, arg) || pathName(rel) === pathName(arg) || rel.startsWith(`${arg.replace(/\/+$/, '')}/`)) &&
+        !pythonTargets.some((file) => matches(rel, file)) &&
         !directories.some((directory) => rel.startsWith(`${directory}/`)) &&
         !pluginDirs.some((directory) => under(rel, directory) && PLUGIN_TEST_SUFFIXES.some((s) => rel.endsWith(s)))
       ) {
