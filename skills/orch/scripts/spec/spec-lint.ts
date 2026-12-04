@@ -85,8 +85,10 @@
 //                 덮이거나 올라간다(ai-analysis #1338). 이름에 작업(워크트리) 이름을 넣는다. `예외:`, `담당:` 줄은 보지 않는다.
 //                 경고이고 종료 코드에 넣지 않는다
 //     인계        handoff/ 아래 경로가 `pr-<번호>/` 나 `pending/<워크트리 이름>/` 두 꼴 밖이거나, 두 꼴 안이라도 미리보기
-//                 (`preview` 가 든 이름이나 `.html`)처럼 한 번 쓰고 끝나는 파일이다. 꼴과 지우는 때는 references/overlay.md
-//                 「orch 작업 폴더」 표가 소유한다. 꼴 밖 파일이 정리되지 않고 쌓였다(2026-11-24). 오류다
+//                 (`preview` 가 든 이름이나 `.html`)처럼 한 번 쓰고 끝나는 파일이다. 앞에 경로가 있으면 `.orch/` 나
+//                 `$(orch paths root)/` 뿐이어야 한다. 저장소 루트나 워크트리의 절대 경로와 상대 경로는 orch 루트 밖이라
+//                 오류이고, 메시지에 `<주 checkout>/.orch/handoff/` 를 적는다. 접두 없는 `handoff/...` 는 꼴만 본다.
+//                 꼴과 지우는 때는 references/overlay.md 「orch 작업 폴더」 표가 소유한다. 꼴 밖 파일이 정리되지 않고 쌓였다(2026-11-24). 오류다
 //     자료        `.orch/data/<x>` 나 `$(orch paths root)/data/<x>` 의 x 가 지시서의 `보드 항목 id` 가 아니다. data 는 보드 항목을
 //                 지우면 함께 정리하므로 이름이 보드 id 여야 한다. 보드 항목 id 가 없는 지시서는 보지 않는다. 오류다
 //     제목        `# ` 제목 줄도 `보드 항목 id:` 줄도 없다. 보드 항목 제목이 업무 연결 줄, `## 목표` 첫 문장, 워크트리 이름으로 밀려나
@@ -144,7 +146,7 @@ import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { isFile } from '../lib/fs.ts'
 import { defaultBase, git } from '../lib/git.ts'
-import { pathOf, requireMigrated } from '../lib/paths.ts'
+import { orchDir, pathOf, requireMigrated } from '../lib/paths.ts'
 import { reviewPrOfSpec } from '../lib/review.ts'
 import { prDecisionOf } from '../core/completion.ts'
 import { boardPath } from '../lib/board-file.ts'
@@ -183,6 +185,25 @@ const BODY_HINT = '고정된 공용 이름이라 다른 작업의 PR 본문과 �
 const HANDOFF_PATH = /(?<![\w-])handoff\/((?:<[^>\n]*>|[^\s`'"()<])+)/g
 const HANDOFF_FORM = /^(?:pr-(?:[1-9]\d*|<[^>]+>)|pending)\//
 const ONE_TIME_FILE = /(?:preview[^/]*|\.html)$/i
+// `$(orch paths root)/` 는 명령 치환 안 공백을 접두에 남긴다. 괄호 깊이 0의 공백, 백틱, 따옴표에서 멈춘다.
+const ORCH_HANDOFF_PREFIX = /\$\(\s*orch paths root\s*\)\/$/
+
+function pathBefore(line: string, at: number): string {
+  let depth = 0
+  let i = at
+  while (i > 0) {
+    const ch = line[i - 1]
+    if (ch === ')') depth += 1
+    else if (ch === '(') depth = Math.max(0, depth - 1)
+    else if (depth === 0 && /[\s`'"]/.test(ch)) break
+    i -= 1
+  }
+  return line.slice(i, at)
+}
+
+function orchHandoffPrefix(prefix: string): boolean {
+  return prefix === '' || prefix === '.orch/' || prefix.endsWith('/.orch/') || ORCH_HANDOFF_PREFIX.test(prefix)
+}
 const DATA_PATH = /(?:\.orch|paths root\)"?)\/data\/((?:<[^>\n]*>|[^\s`'"()/<])+)/g
 const TEMP_HINT = '임시 폴더라 세션이 끝나거나 재부팅하면 사라진다. 내용을 지시서 본문에 옮기거나 저장소나 orch 폴더에 둔다'
 const REMOTE_HINT = 'Codex worker 는 ssh 가 권한 거부로 막힌다. 원격 조회가 필요한 일은 worker 선택을 claude 로 바꾸고 후보 밖 이유를 적는다(references/agent-selection.md)'
@@ -773,6 +794,12 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
       for (const m of line.matchAll(BODY_NAME)) warnings.push(`${spec.name}:${no}: 본문: \`${m[1]}\` 는 ${BODY_HINT}`)
       for (const m of line.matchAll(HANDOFF_PATH)) {
         const rest = m[1].replace(/[.,;:]+$/, '')
+        const prefix = pathBefore(line, m.index ?? 0)
+        if (!orchHandoffPrefix(prefix)) {
+          const shown = `${prefix}handoff/${rest}`
+          errors.push(`${spec.name}:${no}: 인계: \`${shown}\` 는 orch 루트 밖에 있다. \`${join(orchDir(repo.root), 'handoff')}/\` 아래에 둔다`)
+          continue
+        }
         if (!HANDOFF_FORM.test(rest)) errors.push(`${spec.name}:${no}: 인계: \`handoff/${rest}\` 는 \`pr-<번호>/\` 나 \`pending/<워크트리 이름>/\` 아래에만 둔다`)
         else if (ONE_TIME_FILE.test(rest)) errors.push(`${spec.name}:${no}: 인계: \`handoff/${rest}\` 는 한 번 쓰는 파일이라 세션 임시 폴더에 둔다`)
       }

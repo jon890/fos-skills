@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+import { orchDir } from '../scripts/lib/paths.ts'
 import { branchesOf } from '../scripts/lib/spec.ts'
 import { ruleBodies } from '../scripts/lib/common-rules.ts'
 
@@ -209,6 +210,43 @@ describe('지시서 검사', () => {
     assert.match(r.stdout, /인계: `handoff\/measure\.tsv`/)
     assert.match(r.stdout, /인계: `handoff\/pr-77\/preview\.html` 는 한 번 쓰는 파일/)
     assert.equal(count(r.stdout, '인계:'), 3, r.stdout)
+  })
+
+  test('orch 루트 밖 handoff 경로는 인계 오류이고 orch 루트 안은 꼴만 본다', () => {
+    const bad = spec('spec-root', [
+      '보고는 `/Users/nhn/personal/fos-skills/handoff/pending/review/report.md` 에 둔다',
+      '워크트리는 `worktrees/foo/handoff/pending/review/report.md` 에 둔다',
+      '상대는 `../handoff/pending/review/report.md` 와 `./handoff/pending/review/report.md` 에 둔다',
+      '홈은 `~/repo/handoff/pending/review/report.md` 에 둔다',
+    ].join('\n') + '\n')
+    const badRun = lint([bad])
+    assert.equal(badRun.code, 1, badRun.stdout)
+    for (const shown of [
+      '/Users/nhn/personal/fos-skills/handoff/pending/review/report.md',
+      'worktrees/foo/handoff/pending/review/report.md',
+      '../handoff/pending/review/report.md',
+      './handoff/pending/review/report.md',
+      '~/repo/handoff/pending/review/report.md',
+    ]) {
+      assert.ok(badRun.stdout.includes(`인계: \`${shown}\` 는 orch 루트 밖에 있다`), badRun.stdout)
+    }
+    assert.ok(badRun.stdout.includes(`${join(orchDir(repo), 'handoff')}/`), badRun.stdout)
+    assert.equal(count(badRun.stdout, '인계:'), 5, badRun.stdout)
+
+    const good = spec('spec-ok', [
+      '짧은 경로는 `handoff/pending/<워크트리 이름>/body.md` 다',
+      'orch 안은 `.orch/handoff/pending/review/report.md` 다',
+      '절대 orch 는 `/Users/nhn/personal/fos-skills/.orch/handoff/pr-7/review-reply.md` 다',
+      '명령 치환은 `$(orch paths root)/handoff/pending/review/report.md` 와 `$( orch paths root )/handoff/pending/review/report.md` 다',
+      '한 번 쓰는 파일은 `.orch/handoff/pr-7/preview.html` 이다',
+      '다른 명령은 `$(not orch)/handoff/pending/review/report.md` 다',
+    ].join('\n') + '\n')
+    const goodRun = lint([good])
+    assert.equal(goodRun.code, 1, goodRun.stdout)
+    assert.match(goodRun.stdout, /인계: `handoff\/pr-7\/preview\.html` 는 한 번 쓰는 파일/)
+    assert.ok(goodRun.stdout.includes('인계: `$(not orch)/handoff/pending/review/report.md` 는 orch 루트 밖에 있다'), goodRun.stdout)
+    assert.equal(count(goodRun.stdout, '인계:'), 2, goodRun.stdout)
+    assert.equal(count(goodRun.stdout, '루트 밖에'), 1, goodRun.stdout)
   })
 
   test('data 경로는 지시서의 보드 항목 id 폴더여야 한다', () => {
