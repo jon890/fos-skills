@@ -22,6 +22,8 @@
 //     --again   같은 브랜치, 모듈, 설명의 예약을 버리고 새 번호를 받는다
 //     --rename  --again 과 함께만 준다. 새 번호를 받은 뒤 --again 이 버린 이 브랜치의 옛 예약 경로의 파일을 새 이름으로 바꾼다.
 //               부른 디렉터리가 --repo 와 같은 저장소에서 예약 브랜치를 체크아웃한 워크트리일 때만, 그리고 그 파일이 기준 브랜치에 없을 때만 바꾼다.
+//               git 이 추적하는 파일이면 git mv 로 바꿔 인덱스에 둔다. 파일 안 이름을 고쳤으면 그 수정까지 인덱스에 둔다.
+//               추적하지 않는 새 파일이면 이름만 바꾸고 스테이징하지 않는다.
 //               파일 안의 옛 이름도 새 이름으로 고친다
 //               (Java 는 클래스 이름 `V<버전>__<이름>`, ADR 은 `ADR-<번호>`. SQL 은 파일 안에 버전이 없어 이름만 바꾼다)
 //     --prune   번호를 받지 않고 정리만 한다. 형식이 틀린 예약도 파일에서 뺀다. --repo 밖의 옵션과 함께 주면 사용법 오류다
@@ -71,7 +73,7 @@
 //
 // 출력(stdout):
 //     RENAMED <옛 경로> <새 경로>           --rename 이 파일 이름을 바꿨다. RESERVED 줄 바로 뒤에 낸다. 경로는 저장소 루트 기준이다
-//     RENAME-NONE <사유>                    --rename 이 바꿀 파일을 정하지 못했거나 바꾸면 안 된다(옛 예약이나 파일이 없음, 다른 저장소나 브랜치, 기준 브랜치에 이미 있음, 새 이름이 이미 있음). 아무것도 바꾸지 않았다. 종료 코드는 0 이다
+//     RENAME-NONE <사유>                    --rename 이 바꿀 파일을 정하지 못했거나 바꾸면 안 된다(옛 예약이나 파일이 없음, 다른 저장소나 브랜치, 기준 브랜치에 이미 있음, 새 이름이 이미 있음, git mv 실패). 아무것도 바꾸지 않았다. 종료 코드는 0 이다
 //     PRUNED <module> <label> <branch>      정리로 지운 항목마다. 아래 끝 줄보다 앞에 낸다
 //     RESERVED <module> <label> <path>      예약했다. path 는 저장소 루트 기준이다. 다시 준 예약이면 끝에 ` reused`,
 //                                           번호가 무효가 되어 새로 정했으면 ` renewed` 를 붙인다. --again 은 붙이지 않는다
@@ -277,7 +279,17 @@ function renameForReservation(repo: string, target: Target, reservation: Reserva
   const to = join(root, reservation.path)
   if (!existsSync(from)) return [`RENAME-NONE 옛 파일이 없다: ${oldPath}`]
   if (existsSync(to)) return [`RENAME-NONE 새 이름의 파일이 이미 있다: ${reservation.path}`]
-  renameSync(from, to)
+  // 인덱스에 있는 파일만 git mv 다. 예약 직후 아직 커밋하지 않은 새 파일은 이름만 바꾼다
+  const tracked = git(root, ['ls-files', '--error-unmatch', '--', oldPath]).code === 0
+  if (tracked) {
+    const moved = git(root, ['mv', '--', oldPath, reservation.path])
+    if (moved.code !== 0) {
+      const reason = (moved.stderr || moved.stdout).trim().split('\n')[0] || '알 수 없는 오류'
+      return [`RENAME-NONE git mv 가 실패했다: ${reason}`]
+    }
+  } else {
+    renameSync(from, to)
+  }
   // 파일 안의 옛 이름을 새 이름으로 고친다. SQL 은 파일 안에 버전이 없다
   const base = (path: string) => path.slice(path.lastIndexOf('/') + 1)
   if (target.kind !== 'sql') {
@@ -289,6 +301,14 @@ function renameForReservation(repo: string, target: Target, reservation: Reserva
       const body = readFileSync(to, 'utf8')
       const fixed = body.replace(pattern, newPart)
       if (fixed !== body) writeFileSync(to, fixed, 'utf8')
+    }
+  }
+  // git mv 는 바꾸기 전 내용을 인덱스에 둔다. 본문을 고쳤으면 그 내용까지 올려야 커밋에 새 이름이 들어간다
+  if (tracked) {
+    const added = git(root, ['add', '--', reservation.path])
+    if (added.code !== 0) {
+      const reason = (added.stderr || added.stdout).trim().split('\n')[0] || '알 수 없는 오류'
+      process.stderr.write(`경고: 이름 바꾸기는 인덱스에 있는데 본문 수정은 올리지 못했다: ${reason}\n`)
     }
   }
   return [`RENAMED ${oldPath} ${reservation.path}`]
