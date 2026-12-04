@@ -30,7 +30,7 @@ metadata:
 | 1 | 탐색 | 관련 코드, 기존 스펙, 공유 계약, 도메인 문서, ADR 을 읽었다. 읽은 근거는 질문과 결정에 쓰고 스펙 본문에 경로로 옮기지 않았다 | |
 | 2 | 결정 목록 | 점검 축마다 결정 또는 「해당 없음과 이유」 가 결정 표 초안에 있다. 도메인 규칙을 바꾸면 변경할 규칙과 확정 상태가, 바꾸지 않으면 그 사실이 스펙에 있다 | [`interview.md`](references/interview.md) |
 | 3 | 질문 라운드 | 결정 표에서 「누가」 가 `사용자` 인 행이 모두 답을 받았다 | [`interview.md`](references/interview.md) |
-| 4 | 모호함 0 판정 | `check_feature.ts --draft`, `run_doc_checks.ts`, `adr-docs.ts check` 종료 코드가 0 이고, 독립 검토자의 발견이 모두 결정 표에 반영됐다 | [`interview.md`](references/interview.md) |
+| 4 | 모호함 0 판정 | `check_feature.ts --draft`, `run_doc_checks.ts`, `adr-docs.ts check` 종료 코드가 0 이고, 독립 검토자의 발견이 모두 결정 표에 반영됐다. 실행하지 못했으면 미완료를 인계에 적었다 | [`interview.md`](references/interview.md) |
 | 5 | 사용자 확인 | 사용자가 스펙을 확인했고 스펙 머리에 `확인: YYYY-MM-DD` 줄이 있다. `check_feature.ts`, `run_doc_checks.ts`, `adr-docs.ts check` 종료 코드가 0 이다 | |
 
 3~4 에서 새 결정이 나오면 결정 표에 더하고 3으로 돌아간다.
@@ -70,6 +70,7 @@ PRD 가 필요하고 기존 양식이 없을 때만 [제품 요구사항 양식]
 `$PLAN_SKILL_DIR` 은 이 번들의 형제 `plan` 디렉터리다. cwd 는 대상 저장소 루트이고 `$SPEC` 은 그 루트 기준 상대경로다.
 
 ```bash
+PLAN_SKILL_DIR="$SKILL_DIR/../plan"
 node "$PLAN_SKILL_DIR/scripts/check_feature.ts" "$SPEC" --draft
 node "$PLAN_SKILL_DIR/scripts/run_doc_checks.ts" --skill spec "$SPEC"
 node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE" $ADR_ARGS
@@ -89,6 +90,7 @@ orch 코디네이터로 돌 때는 채팅 확인 대신 `orch board approval add
 고칠 점이 나오면 고치고 다시 보인다. 확인을 받으면 스펙 제목 아래 `확인: YYYY-MM-DD` 줄을 적고 `--draft` 없이 검사한다.
 
 ```bash
+PLAN_SKILL_DIR="$SKILL_DIR/../plan"
 node "$PLAN_SKILL_DIR/scripts/check_feature.ts" "$SPEC"
 node "$PLAN_SKILL_DIR/scripts/run_doc_checks.ts" --skill spec "$SPEC"
 node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE" $ADR_ARGS
@@ -98,5 +100,4 @@ node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE" $ADR_AR
 
 ## 완료 기준
 
-결정 표가 모두 닫혔고, 요구사항마다 관측할 인수 조건이 있으며, 사용자가 확인한 날짜가 스펙에 있다.
-그렇지 않으면 남은 결정과 이유를 보고한다. 모든 예외를 미리 설계하려고 범위를 넓히지 않는다.
+남은 결정이 있으면 그 결정과 이유를 보고한다. 모든 예외를 미리 설계하려고 범위를 넓히지 않는다.
