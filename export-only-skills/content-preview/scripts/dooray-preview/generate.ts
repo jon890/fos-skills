@@ -44,7 +44,7 @@ import { reportTaskLinks } from './task-links.ts'
 
 const TEMPLATE = join(import.meta.dirname, 'template.html')
 
-const LINK_WARNING = '경고: Dooray 메신저의 업무·위키 dooray:// 마크다운 링크는 https 주소로 바꾸세요.'
+const LINK_WARNING = '경고: Dooray 메신저의 업무와 위키 dooray:// 마크다운 링크는 https 주소로 바꾸세요.'
 
 // PY_SPACE 는 대괄호까지 든 클래스다. 부정 클래스 안에 풀어 쓸 때는 안쪽만 쓴다
 const SP = PY_SPACE.slice(1, -1)
@@ -90,7 +90,7 @@ export function unrenderedFormats(md: string): string[] {
 export function unrenderedWarning(names: string[]): string {
   return (
     `경고: Dooray 메신저는 ${names.join(', ')} 형식을 렌더하지 않아 기호가 그대로 보입니다. ` +
-    '항목은 「1.」 같은 평문 번호와 빈 줄로 나누고, 표는 「항목: 값」 처럼 한 줄씩 쓰세요. ' +
+    '항목은 "1." 같은 평문 번호와 빈 줄로 나누고, 표는 "항목: 값" 처럼 한 줄씩 쓰세요. ' +
     '강조와 제목은 평문으로, 코드는 인라인 코드로 쓰세요.'
   )
 }
