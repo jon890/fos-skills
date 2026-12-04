@@ -625,6 +625,53 @@ describe('시작 전 모델 한도', () => {
 
   test('선택 인자를 빼고 띄워도 교대 차례를 따르고 LAUNCH-EFFECTIVE 와 기록에 요청 값을 남긴다', () => {
     const selected = PLANNED.replace('`codex` `gpt-6.2-sol`', '`claude` `claude-opus-5-5`')
+  test('worker.prefer_provider 가 있으면 차례를 쓰지 않고 그 제공자로 띄우며, 후보 밖과 설정 삭제는 지금처럼 동작한다', () => {
+    const claude = ['--agent', 'claude', '--model', 'claude-opus-5-5', '--effort', 'medium']
+    const selected = PLANNED.replace('`codex` `gpt-6.2-sol`', '`claude` `claude-opus-5-5`')
+    const config = join(worktree, '.orch', 'config.json')
+    mkdirSync(dirname(config), { recursive: true })
+    const next_ids = ['ctx_1', 'ctx_2', 'ctx_3', 'ctx_4', 'ctx_5']
+    state({ next_ids, dispatches: Object.fromEntries(next_ids.map(id => [id, shown('input_accepted')])) })
+    const effectiveOf = (r: Launch) => JSON.parse(r.stdout.split('\n').find(line => line.startsWith('LAUNCH-EFFECTIVE '))!.slice('LAUNCH-EFFECTIVE '.length))
+    // 걸리는 표본: 지시서는 claude 인데 설정이 codex 다. 두 번 띄워도 차례와 관계없이 codex 다
+    writeFileSync(config, JSON.stringify({ worker: { prefer_provider: 'codex' } }))
+    for (const _ of [1, 2]) {
+      writeFileSync(spec, selected)
+      const r = launch(['--worktree', worktree, '--', ...claude], 'bash', false)
+      assert.equal(r.code, 0, both(r))
+      assert.match(r.stderr, /^경고: 설정 worker\.prefer_provider 에 따라 요청한 제공자 claude 대신 codex 로 띄운다\. 설정을 지우면 다시 교대한다$/m)
+      assert.equal(effectiveOf(r).alternation.reason, '선호 제공자: worker.prefer_provider codex')
+    }
+    // 걸리지 않는 표본: 설정과 지시서가 같으면 경고가 없다
+    writeFileSync(spec, PLANNED)
+    const same = launch(['--worktree', worktree, '--', ...SOL], 'bash', false)
+    assert.equal(same.code, 0, both(same))
+    assert.doesNotMatch(same.stderr, /prefer_provider/)
+    // 후보 밖은 교대가 없어 설정보다 먼저다
+    writeFileSync(spec, selected + ' 후보 밖: 사용자 지정.')
+    const pinned = launch(['--worktree', worktree, '--', ...claude], 'bash', false)
+    assert.equal(pinned.code, 0, both(pinned))
+    assert.doesNotMatch(pinned.stderr, /prefer_provider/)
+    // 설정을 지우면 다시 교대한다. 설정이 차례를 쓰지 않았으므로 첫 차례(codex)부터다
+    rmSync(config)
+    writeFileSync(spec, selected)
+    const back = launch(['--worktree', worktree, '--', ...claude], 'bash', false)
+    assert.equal(back.code, 0, both(back))
+    assert.equal(effectiveOf(back).alternation.reason, '번갈아: opus 차례')
+    assert.deepEqual(launchHistory(worktree).map(h => h.agent), ['codex', 'codex', 'codex', 'claude', 'codex'])
+  })
+
+  test('worker.prefer_provider 에 모르는 제공자를 적으면 설정 오류로 멈춘다', () => {
+    mkdirSync(join(worktree, '.orch'), { recursive: true })
+    writeFileSync(join(worktree, '.orch', 'config.json'), JSON.stringify({ worker: { prefer_provider: 'grok' } }))
+    writeFileSync(spec, PLANNED)
+    state(once)
+    const r = launch(['--worktree', worktree, '--', ...SOL], 'bash', false)
+    assert.equal(r.code, 2, both(r))
+    assert.match(r.stderr, /worker\.prefer_provider/)
+    assert.deepEqual(lines('orca orchestration worker-start'), [])
+  })
+
     const requested = { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }
     const next_ids = ['ctx_1', 'ctx_2']
     state({ next_ids, dispatches: Object.fromEntries(next_ids.map(id => [id, shown('input_accepted')])) })

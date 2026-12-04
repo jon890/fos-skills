@@ -38,6 +38,8 @@
 //        selectionVerdict 로 지시서의 행별 worker 와 후보 밖 이유를 검사한다. 새 지시서의 비교 칸과 experiment 줄은 거절한다.
 //        새 실행은 agent/model/effort 도 대조한다. 교대하는 행은 두 조합을 받는다. 같은 지시서·설정의 이어하기는 옛 형식을 허용한다.
 //     0-0. 등급의 차례로 모델을 고르고 세대를 정한다. 사용 한도가 소진됐으면 같은 등급의 짝으로 바꾼다. 고정 선택은 기존 한도 표를 따른다.
+//        저장소 설정 worker.prefer_provider(claude, codex)가 있고 그 등급 후보에 있으면 차례를 쓰지 않고 그 제공자를 먼저 고른다.
+//        alternation.reason 이 `선호 제공자: worker.prefer_provider <제공자>` 이고, 지시서와 제공자가 다르면 경고 한 줄을 낸다. `후보 밖:` 은 교대가 없어 설정보다 먼저다
 //        모든 후보가 소진됐으면 워크트리와 Task 를 만들기 전에 초기화 시각을 안내하고 멈춘다. 자료가 없으면 USAGE-UNKNOWN 을 내고 이용을 허용한다.
 //        직접 고른 모델(후보 밖:)에도 한도 검사를 한다. 세대 고정 규칙은 원래 모델에만 적용한다.
 //        codex 후보는 그 계정 홈에서 `codex app-server` 의 hooks/list 로 신뢰를 기다리는 hook(untrusted, modified)이 있는지 본다(lib/codex-hook-trust.ts).
@@ -208,6 +210,7 @@ import { reservedLine, reserveRequestsOf, withReservedBlock } from '../lib/spec-
 import type { Reserved } from '../lib/spec-reserve.ts'
 import { autoStepNumberOf, boardIdOf, branchesOf, coordinatorCommandWarning, experimentOf, liveSpecPaths, SELECTION_FORMAT, selectionsOf, skipsPrReady } from '../lib/spec.ts'
 import { recordStepLaunch } from '../lib/auto-advance.ts'
+import type { Provider } from '../lib/worker-account.ts'
 import { workerSpecLine as copiedWorkerSpecLine } from '../lib/worker-spec-copy.ts'
 
 const USAGE = [
@@ -625,7 +628,12 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
   const hooksPending = (candidate: Candidate): boolean => {
     if (remote || candidate.agent !== 'codex') return false
     if (!hookTrust) {
+    } else if (preferred && workers.some(worker => worker.agent === preferred)) {
+      // 설정한 선호 제공자가 차례보다 먼저다. 차례는 쓰지 않아, 설정을 지우면 멈춘 자리에서 다시 교대한다
+      result.alternation = { grade: policy.grade, agent: preferred, reason: `선호 제공자: worker.prefer_provider ${preferred}`, from: requested }
+      ordered = [...workers.filter(worker => worker.agent === preferred), ...workers.filter(worker => worker.agent !== preferred)]
       const kept = keepHookTrust(codexHome('codex')!, repo)
+      if (preferred) warnings.push(`설정 worker.prefer_provider 의 ${preferred} 가 행 ${selection.row} 의 후보에 없어 교대 차례로 띄운다`)
       // 상태를 읽지 못했으면 지금처럼 줄 없이 codex 를 띄운다(없는 codex 로 도는 머신과 테스트)
       if (!kept.after.failure) notices.push(...kept.lines)
       hookTrust = kept.after
@@ -664,7 +672,9 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
   const { agent, model, effort, generation } = chosen
   result.generation = generation
   if (ordered && ordered[0].agent !== requested.agent && agent !== requested.agent) {
-    warnings.push(`교대 차례에 따라 요청한 제공자 ${requested.agent} 대신 ${agent} 로 띄운다`)
+    warnings.push(result.alternation?.reason.startsWith('선호 제공자')
+      ? `설정 worker.prefer_provider 에 따라 요청한 제공자 ${requested.agent} 대신 ${agent} 로 띄운다. 설정을 지우면 다시 교대한다`
+      : `교대 차례에 따라 요청한 제공자 ${requested.agent} 대신 ${agent} 로 띄운다`)
   }
   if (reason || hookReason) {
     result.limitOverride = {
@@ -919,6 +929,14 @@ async function placeAt(worktree: string, repo: string, sha: string, what: { tag:
   const status = git(worktree, ['status', '--porcelain'])
   if (status.code !== 0 || status.stdout.trim()) {
     err(`${what.place}에 커밋 안 된 변경이 있어 ${what.target} 로 옮기지 않는다: ${worktree}`)
+// 교대 등급에서 차례 대신 쓸 제공자(config.json 의 worker.prefer_provider). 없으면 null 이다
+function preferredProvider(repo: string): Provider | null {
+  const value = section<{ prefer_provider?: unknown }>(loadConfig(repo), 'worker', WORKER_KEYS).prefer_provider
+  if (value === undefined || value === null) return null
+  if (value !== 'claude' && value !== 'codex') throw new ConfigError('설정 파일의 worker.prefer_provider 는 claude 나 codex 여야 한다')
+  return value
+}
+
     return 1
   }
   const checked = git(worktree, ['checkout', '-q', '--detach', sha])

@@ -355,6 +355,8 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
   worker: {
     commit_check: zodCheck(bool),
     readonly_tools: zodCheck(z.array(z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/))),
+    // 교대 등급에서 차례 대신 쓸 제공자. 읽는 쪽은 worker/launch-worker.ts 의 decideSettings 다
+    prefer_provider: zodCheck(z.enum(['claude', 'codex'])),
   },
   inbox: {
     enabled: zodCheck(bool),

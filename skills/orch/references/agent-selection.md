@@ -30,6 +30,10 @@
 - 등급에 반대 제공자 대응이 없으면 한도 표에 적힌 모델로 띄운다.
 - `spec-lint`와 `launch-worker`는 두 조합을 모두 허용한다. 보안 리뷰의 시작 조합은 Claude다. 다른 모델이나 effort를 쓰려면 `후보 밖: <이유>`를 적는다. 이 경우 차례를 사용하지 않는다.
 - `LAUNCH-EFFECTIVE`와 띄우기 이력의 `effective.alternation`에 교대 이유가 남는다. 교대 규칙에 따라 요청과 다른 제공자로 띄우면 stderr 에 경고를 한 줄 남긴다. 같은 등급이면 저장소나 작업 행이 달라도 차례가 이어진다.
+- 사용 한도 때문에 한 제공자를 쓰려는 날에는 저장소 설정 `worker.prefer_provider`(`claude`, `codex`)를 둔다. 교대하는 행에서 차례를 쓰지 않고 그 제공자로 띄운다(사용자 결정 2026-12-04).
+  - `effective.alternation.reason` 이 `선호 제공자: worker.prefer_provider <제공자>` 이고, 지시서와 제공자가 다르면 stderr 에 경고 한 줄을 남긴다.
+  - 설정을 지우면 다시 교대한다. 설정을 둔 동안 차례는 넘어가지 않는다. `후보 밖:` 줄은 교대를 쓰지 않으므로 설정보다 먼저다.
+  - 지시서의 조합만으로는 제공자를 고정하지 않는다. 등급을 확인하는 데만 쓴다.
 - Opus 의 high 이상에 별도 근거를 요구하지 않고 ultra 도 따로 금지하지 않는다. 행과 다르면 모두 후보 밖 이유 하나로 다룬다.
 - 기본 effort 는 `기본` 이라고 적고 실행 옵션 `--effort` 는 생략한다. 숫자 단계의 effort 와 같은 값으로 취급하지 않는다.
 - 이유가 있는 실제 예외는 `LAUNCH-EFFECTIVE` 와 띄우기 기록의 `effective.candidateOverride` 에 행·에이전트·모델·effort·이유를 남긴다. effort 가 다르면 기존 키 `effortLimit` 에 행의 값을 남긴다.
