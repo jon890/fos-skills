@@ -926,6 +926,32 @@ describe('저장소 판정', () => {
     ])
   })
 
+  test('준비됨을 status 로 보내라는 옛 문구는 알리고 지금 보고 문장은 알리지 않는다', () => {
+    write(join(tmp, '.orch', 'specs', 'spec-common.md'), [
+      '# 사본',
+      '중간 진행(PR 생성, 준비됨)은 status 메시지로 보낸다.',
+      '머지 준비는 「준비됨」 status 로 알린다.',
+      '`준비됨 #<PR 번호>, head <40자리 SHA>` 를 status 로 보낸다.',
+      'push 할 때마다 「준비됨 status」를 다시 보낸다.',
+      'status 로 보내지 않는다. Orca 가 진행 메모로만 남긴다.',
+      '준비됨은 status 메시지로 보내지 않는다.',
+      'PR 생성 같은 중간 진행은 status 메시지로 보내고, 준비됨은 orch worker report --ready <PR 번호> 로 보낸다.',
+      'orch worker report --ready <PR 번호> 로 준비됨 #<PR 번호>, head <40자리 SHA> 를 보낸다.',
+      '고른 안과 이유를 status 메시지 한 줄과 PR 본문 「결정」 절에 남긴다.',
+      '경로를 status 로 보낸다.',
+    ].join('\n') + '\n')
+    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { ORCH_OUTPUT: 'short' } })
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    const rows = r.stdout.split('\n').filter((line) => line.startsWith('RETIRED-TEXT '))
+    assert.deepEqual(rows, [
+      'RETIRED-TEXT .orch/specs/spec-common.md:2 ready-via-status',
+      'RETIRED-TEXT .orch/specs/spec-common.md:3 ready-via-status',
+      'RETIRED-TEXT .orch/specs/spec-common.md:4 ready-via-status',
+      'RETIRED-TEXT .orch/specs/spec-common.md:5 ready-via-status',
+    ])
+    assert.equal(r.stdout.split('  고칠 것: 준비됨은 status 로 보내지 않는다. orch worker report --ready 로 보낸다').length - 1, 4)
+  })
+
   test('지금 틀의 공통 지시서 사본에는 은퇴 문구 경고를 내지 않는다', () => {
     write(join(tmp, '.orch', 'specs', 'spec-common.md'), readFileSync(fileURLToPath(new URL('../templates/spec-common.md', import.meta.url)), 'utf8'))
     const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { ORCH_OUTPUT: 'short' } })

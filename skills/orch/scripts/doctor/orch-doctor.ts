@@ -49,8 +49,10 @@
 //     queue.auto_review 의 옛 문구 판정 키(pass, block, require, feature_head, fixed_after_block, fallback)는 INVALID-CONFIG 가 아니라 키마다
 //     LEGACY-REVIEW-KEY 경고다. 읽지 않으므로 지우라고 알린다. 종료 코드를 바꾸지 않는다.
 //     draft 로 CI 를 미루던 설정 키, 이벤트 핸들러, 오버레이와 공통 지시서 사본(specs/spec-common.md)의 안내는 DRAFT-CI-RETIRED 로 알린다. 종료 코드를 바꾸지 않는다.
-//     같은 두 파일에서 틀이 은퇴시킨 다른 문구는 RETIRED-TEXT <파일>:<줄> <종류> 로 알린다. 종류는 옛 orch() 셸 함수 정의(orch-function)와
-//     같은 줄에 `orch paths tmp` 없이 PR 본문을 같은 문장의 $TMPDIR 이나 /tmp/ 에 두라는 줄(tmpdir-pr-body)이다. 두 판정 모두 다음 줄에 고칠 것이 오고 종료 코드를 바꾸지 않는다.
+//     같은 두 파일에서 틀이 은퇴시킨 다른 문구는 RETIRED-TEXT <파일>:<줄> <종류> 로 알린다. 종류는 옛 orch() 셸 함수 정의(orch-function),
+//     같은 줄에 `orch paths tmp` 없이 PR 본문을 같은 문장의 $TMPDIR 이나 /tmp/ 에 두라는 줄(tmpdir-pr-body),
+//     준비됨을 status 로 보내라는 줄(ready-via-status)이다. `orch worker report` 로 준비됨을 보내라는 줄과 `보내지 않` 은 보지 않는다.
+//     두 판정 모두 다음 줄에 고칠 것이 오고 종료 코드를 바꾸지 않는다.
 //     사본의 표지 없는 줄은 spec-lint 와 sync-common 이 은퇴 문구로 알리지 않아 worker 가 그대로 따르기 때문이다.
 //     검사표는 zod 에 기대므로 불러오지 못하면(의존 설치 실패) CLI-DEPS-MISSING <이유> 한 줄을 내고 설정 검사만 건너뛴다. 종료 코드는 바꾸지 않는다.
 //     ORCH_CONFIG_SCHEMA 는 테스트 전용이다. 검사표 모듈 대신 그 경로의 파일을 불러와 불러오기 실패를 흉내 낸다.
@@ -922,6 +924,21 @@ const RETIRED_TEXTS: { kind: string; test: (text: string) => boolean; fix: strin
         /(?:\$\{?TMPDIR\}?|(?<![\w/.-])\/tmp)\/[^\s`'"]*pr-body/i.test(text)) &&
       !/orch\s+paths\s+tmp/.test(text),
     fix: '  고칠 것: PR 본문은 `orch paths tmp` 로 만든 고유 임시 폴더에 쓴다. 틀의 handoff-path 와 「끝내기」 3 을 옮긴다',
+  },
+  {
+    // 준비됨을 status 로 보내라는 옛 문장. 준비됨이 orch worker report 와 가까우면 지금 규칙이다.
+    // `보내지 않` 은 금지를 설명하는 줄이라 보지 않는다. status 가 준비됨보다 앞에만 있는 줄도 보지 않는다.
+    kind: 'ready-via-status',
+    test: (text) => {
+      if (!text.includes('준비됨') || /보내지\s*않/.test(text)) return false
+      const ready = text.indexOf('준비됨')
+      const report = text.indexOf('orch worker report')
+      if (report >= 0 && Math.abs(ready - report) <= 80) return false
+      return /준비됨[^.\n]{0,60}status\s*(?:메시지|로)/.test(text)
+        || /「준비됨」\s*status\s*로/.test(text)
+        || /「준비됨\s*status」/.test(text)
+    },
+    fix: '  고칠 것: 준비됨은 status 로 보내지 않는다. orch worker report --ready 로 보낸다',
   },
 ]
 

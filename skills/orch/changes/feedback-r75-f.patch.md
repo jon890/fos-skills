@@ -1,0 +1,2 @@
+- 지시서의 handoff 경로가 orch 루트 밖이면 spec-lint 가 인계 오류로 막는다.
+- 공통 지시서 사본이 준비됨을 status 로 보내라고 하면 orch doctor 가 줄 번호와 고칠 것을 알린다.
