@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
-import { branchRefs, judgeLastPr, taskNumberOf } from '../scripts/lib/last-pr.ts'
+import { branchRefs, judgeLastPr, specDeclaresFollowUp, taskNumberOf } from '../scripts/lib/last-pr.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
 function git(repo: string, ...args: string[]): string {
@@ -39,6 +39,100 @@ test('현재 PR 뒤 로컬 커밋과 같은 브랜치의 후속 PR 지시서는 
     if (oldGh === undefined) delete process.env.GH; else process.env.GH = oldGh
     if (oldCache === undefined) delete process.env.ORCH_GH_CACHE; else process.env.ORCH_GH_CACHE = oldCache
   }
+})
+
+function judgePhrase(t: { after: (fn: () => void) => void }, body: string, taskLine = true) {
+  const repo = mkdtempSync(join(tmpdir(), 'last-pr-'))
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  git(repo, 'init', '-q', '-b', 'main')
+  writeFileSync(join(repo, 'base'), 'base\n'); git(repo, 'add', '-A'); git(repo, 'commit', '-q', '-m', 'base')
+  const head = git(repo, 'rev-parse', 'HEAD')
+  git(repo, 'update-ref', 'refs/remotes/origin/main', head)
+  git(repo, 'checkout', '-q', '-b', 'work')
+  const specDir = join(repo, '.orch', 'specs'); mkdirSync(specDir, { recursive: true })
+  const task = taskLine ? '업무: PROJ-1\n' : ''
+  writeFileSync(join(specDir, 'spec-next.md'), `${task}브랜치: \`work\`\n${body}\n`)
+  const fake = join(repo, 'gh')
+  writeFileSync(fake, '#!/bin/sh\nprintf \'[]\\n\'\n'); chmodSync(fake, 0o755)
+  const oldGh = process.env.GH, oldCache = process.env.ORCH_GH_CACHE
+  process.env.GH = fake; process.env.ORCH_GH_CACHE = '0'
+  try {
+    return judgeLastPr(repo, { number: '10', title: 'PROJ-1 변경', branch: 'work', head }, {
+      taskPattern: /(PROJ-\d+)/, specTaskPattern: /(PROJ-\d+)/, specsDir: specDir,
+    })
+  } finally {
+    if (oldGh === undefined) delete process.env.GH; else process.env.GH = oldGh
+    if (oldCache === undefined) delete process.env.ORCH_GH_CACHE; else process.env.ORCH_GH_CACHE = oldCache
+  }
+}
+
+test('같은 브랜치 지시서를 남은 일로 보는 표현만 맞춘다', () => {
+  const hits = [
+    '## 참고: 뒤 PR',
+    '참고: 뒤 PR',
+    '- 참고: 뒤 PR',
+    '* 참고: 뒤 PR',
+    '### 참고: 뒤 PR',
+    '이 지시서는 PR1 만 맡는다. 뒤 PR 은 코디네이터가 새 지시서로 띄운다.',
+    '뒤  PR 은  코디네이터가 새  지시서로 띄운다',
+    '설명\n## 참고: 뒤 PR\n- 뒤 작업',
+    '다음 PR 에서 남는다',
+    '남은 풀리퀘스트',
+    '후속 PR',
+  ]
+  const misses = [
+    '뒤 PR 이 충돌한다',
+    '# 뒤 PR 이 남은 요청을 닫지 않는다',
+    '뒤 PR 은 코디네이터가 나중에 띄운다',
+    '뒤 PR 은 코디네이터가 새 지시서로 띄웁니다',
+    '본문에 참고: 뒤 PR 이라고 적어도 절이 아니다',
+    '## 참고: 뒤 PR 목록',
+    '**참고: 뒤 PR**',
+    '참고： 뒤 PR',
+    '참고: 뒤 PR.',
+    '참고로 뒤 PR 을 적는다',
+  ]
+  assert.deepEqual(hits.filter((text) => !specDeclaresFollowUp(text)), [])
+  assert.deepEqual(misses.filter((text) => specDeclaresFollowUp(text)), [])
+})
+
+test('로컬 커밋이 없어도 알아보는 표현이 있으면 마지막 PR 로 보지 않는다', (t) => {
+  const hits = [
+    '## 참고: 뒤 PR',
+    '참고: 뒤 PR',
+    '- 참고: 뒤 PR',
+    '이 지시서는 PR1 만 맡는다. 뒤 PR 은 코디네이터가 새 지시서로 띄운다.',
+    '다음 PR 에서 남은 구현을 한다.',
+    '남은 PR 에서 이어서 한다.',
+    '후속 PR 에서 이어서 한다.',
+  ]
+  const stayed = hits.filter((body) => {
+    const verdict = judgePhrase(t, body)
+    return verdict.last !== false || !verdict.specs.includes('spec-next.md')
+  })
+  assert.deepEqual(stayed, [])
+})
+
+test('본문에 뒤 PR 이라는 말만 있으면 마지막 PR 로 닫는다', (t) => {
+  const misses = [
+    '뒤 PR 이 충돌하면 앞에서 고친다.',
+    '# 뒤 PR 이 남은 요청을 닫지 않는다',
+    '뒤 PR 은 코디네이터가 나중에 띄운다.',
+    '본문에 참고: 뒤 PR 이라고 적어도 절이 아니다',
+    '## 참고: 뒤 PR 목록',
+    '**참고: 뒤 PR**',
+  ]
+  const closed = misses.filter((body) => {
+    const verdict = judgePhrase(t, body)
+    return verdict.last !== true || verdict.specs.length !== 0
+  })
+  assert.deepEqual(closed, [])
+})
+
+test('업무 번호 줄이 없는 참고 절은 남은 지시서로 세지 않는다', (t) => {
+  const verdict = judgePhrase(t, '## 참고: 뒤 PR', false)
+  assert.equal(verdict.last, true)
+  assert.deepEqual(verdict.specs, [])
 })
 
 test('PR 제목에 업무 번호가 없으면 브랜치 이름, 그다음 보드 task-ref 에서 찾는다', () => {

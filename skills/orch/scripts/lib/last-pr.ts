@@ -8,7 +8,9 @@
 //     지시서의 줄마다 맞춰 본다. 첫 그룹이 업무 번호다. `브랜치:` 줄이 이 PR 의 브랜치인 지시서와, `브랜치:` 줄의 브랜치가
 //     모두 MERGED PR 을 가진 지시서는 세지 않는다. 먼저 머지된 중간 PR 의 지시서가 남아 마지막 PR 을 막지 않게 하기 위해서다.
 //     specsDir 가 없으면 이 조건은 보지 않는다
-// 같은 브랜치의 지시서는 다음 PR 을 명시할 때만 남은 일로 센다. PR HEAD 뒤의 로컬 커밋도 남은 일이다.
+// 같은 브랜치의 지시서는 다음, 남은, 후속 PR 을 적거나 `참고: 뒤 PR` 절이나
+// `뒤 PR 은 코디네이터가 새 지시서로 띄운다` 문장이 있을 때만 남은 일로 센다.
+// 본문에 `뒤 PR` 이라는 말만 있으면 세지 않는다. PR HEAD 뒤의 로컬 커밋도 남은 일이다.
 // 판정하지 못하면 last 는 null 이다. taskPattern 이 없다, 제목에서 업무 번호를 찾지 못했다, specsDir 는 있는데 specTaskPattern 이 없다,
 // gh 조회가 실패했다가 여기 든다. 부르는 쪽이 null 을 어떻게 다룰지 정한다. gh 조회 실패는 다시 보면 풀릴 수 있어 retry 가 true 다.
 //
@@ -129,6 +131,17 @@ export function specFiles(dir: string): { path: string; text: string }[] {
   return readSpecFiles(dir).files
 }
 
+// 같은 브랜치 지시서를 남은 일로 보는 표현. 코드 펜스 안도 본다. 다음, 남은, 후속 PR 을 찾던 검색과 같다.
+// 본문에 `뒤 PR` 만 있는 줄은 맞지 않는다. 절은 제목이나 목록 표시를 뺀 줄이 `참고: 뒤 PR` 일 때만 맞는다.
+const FOLLOW_UP_PHRASE = /(?:다음|남은)\s*(?:PR|풀리퀘스트)|후속\s*PR/i
+const LATER_PR_SENTENCE = /뒤\s*PR\s*은\s*코디네이터가\s*새\s*지시서로\s*띄운다/
+const LATER_PR_SECTION = /^(?:#{1,6}[ \t]+|[-*][ \t]+)?참고:[ \t]*뒤[ \t]*PR[ \t]*$/
+
+export function specDeclaresFollowUp(text: string): boolean {
+  if (FOLLOW_UP_PHRASE.test(text) || LATER_PR_SENTENCE.test(text)) return true
+  return text.split(/\r?\n/).some((line) => LATER_PR_SECTION.test(line.trim()))
+}
+
 function list(repo: string, args: string[]): Record<string, unknown>[] | null {
   const got = ghJson<unknown>(args, { cwd: repo })
   if (!got.ok || !Array.isArray(got.data)) return null
@@ -164,7 +177,7 @@ export function judgeLastPr(repo: string, pr: MergedPr, rules: LastPrRules): Las
     const specPattern = rules.specTaskPattern as RegExp
     for (const spec of specFiles(rules.specsDir)) {
       const branches = branchesOf(spec.text)
-      const sameBranchFollowUp = branches.includes(pr.branch) && /(?:다음|남은)\s*(?:PR|풀리퀘스트)|후속\s*PR/i.test(spec.text)
+      const sameBranchFollowUp = branches.includes(pr.branch) && specDeclaresFollowUp(spec.text)
       if (branches.includes(pr.branch) && !sameBranchFollowUp) continue
       if (!spec.text.split(/\r?\n/).some((line) => extractTaskNumber(line, specPattern) === number)) continue
       if (sameBranchFollowUp) {
