@@ -16,13 +16,17 @@
 //        큐가 실행권을 잡지 못해 아무것도 걸지 않고 끝났으면(로그에 QUEUE-DUP 나 QUEUE-CLAIM-FAIL 줄이 있다. lib/pr-claim.ts) 끝 줄은 그 마지막 줄이고,
 //        그때 건 PR 의 tried 를 모두 지워 다음 틱이 다시 판정한다. QUEUE-DUP 줄에 나온 PR 도 지운다. 그 PR 을 쥔 큐도 다른 PR 에서 막혀
 //        물러났을 수 있어, 아무도 맡지 않은 PR 이 `이미 건 HEAD` 로 남는다(PR 558, PR 568 리뷰). 쥔 큐가 도는 동안에는 아래 큐 확인이 다시 걸기를 막는다
-//        아직 돌면 이 틱에는 걸지 않는다. 이 저장소의 머지 큐가 돌아도 걸지 않는다. 이 저장소의 큐인지는 lib/queue-process.ts 의 repoQueues 가 정한다
+//        아직 돌면 이 틱에는 새 큐를 걸지 않고 AUTO-MERGE-HELD 줄을 쓴 뒤 아래 「넘김」 만 한다. 이 저장소의 다른 머지 큐만 돌아도 걸지 않는다. 이 저장소의 큐인지는 lib/queue-process.ts 의 repoQueues 가 정한다
 //        (명령줄의 --repo 가 같은 주 checkout 이거나 이 저장소에 그 pid 의 차례 기록이 있다). 다른 저장소의 큐와 테스트 프로세스(`node --test`,
 //        테스트 파일 경로가 든 명령줄)는 이 판정에 들지 않는다. 머신 전체를 보던 때 다른 저장소의 큐와 테스트 실행이 자동 머지를 몇십 분씩 막았다
 //        걸지 않은 틱에는 큐가 무엇을 기다리는지 로그에 한 줄씩 쓴다. 명령줄에 `merge_queue.` 가 든 프로세스의 차례 기록(lib/queue-turn.ts)마다
 //        `AUTO-MERGE-HELD pid <pid> #<차례 PR> <단계> <분>분 남은 #a #b` 이고, 차례 기록이 하나도 없으면 이 저장소의 큐 프로세스마다
 //        `AUTO-MERGE-HELD pid <pid> 차례 기록 없음: <명령줄 앞 160자>` 다. 코디네이터가 따로 건 큐가 자동 머지를 막을 때 무엇을 기다리는지
 //        loop.log 로 알게 하려는 것이다. Run 메시지로는 보내지 않는다. 도는 큐에 PR 을 덧붙이지 않는 이유는 docs/adr/020-orch-loop-refresh.md 에 있다
+//        넘긴 PR(joins)마다 그 pid 의 명령줄에 `merge-with-finish.` 가 없으면 끝난 넘김이다. 끝 줄은 로그에서 JOIN-, QUEUE-DUP, QUEUE-CLAIM-FAIL 로
+//        시작하는 마지막 줄(없으면 `끝 줄 없음`, 로그를 읽지 못하면 `로그 없음`)이고, AUTO-MERGE-END(pr 그 PR, text `<끝 줄> log=<로그>`)를 그 넘김의 Run 으로 쓰고 항목을 지운다.
+//        끝 줄이 JOIN-MERGED 가 아니면 넘길 때 둔 tried 를 지워 다음 틱이 다시 판정한다. 큐가 받지 않았거나 큐가 끝난 PR 은 새 큐로 건다.
+//        넘김은 큐를 확인하기 전에 본다. 큐가 끝난 틱에 그 큐에 넘긴 PR 을 같은 틱에 다시 판정하게 하려는 것이다
 //     3. 대상: Run id 와 지시서 폴더가 둘 다 있는 Run 의 지시서(lib/last-pr.ts 의 specFiles)의 `브랜치:` 줄에 든 내 열린 PR 이다.
 //        같은 브랜치는 앞 Run 의 것이다. Run id 가 없는 칸은 큐의 --run 과 알림의 Run 을 정할 수 없어 보지 않는다.
 //        보드 파일이 있으면 한 번 읽는다. 읽지 못하면 `보드를 읽지 못했다: <이유>` 로 걸지 않는다. 보류 표시를 놓친 채 걸지 않으려는 것이다.
@@ -79,6 +83,14 @@
 //        띄웠으면 queue 기록에 {pid, log, run, prs, at}, tried[<PR>@<HEAD>] 에 지금 시각을 두고, 건 PR 마다
 //        `AUTO-MERGE-BASIS #<PR> HEAD <앞 8자리> <3 의 근거>` 를 로그에 쓴 뒤 AUTO-MERGE(pr null,
 //        text `#<a> #<b> run=<Run> log=<로그>`)를 그 Run 으로 쓰고 같은 줄을 로그에도 쓴다. 어느 판정으로 걸었는지 나중에 로그로 확인하려는 것이다.
+//     넘김: 루프가 건 큐(queue 기록)가 아직 돌면 3 의 판정을 그 큐의 Run 의 PR 가운데 그 큐에 들지 않았고 넘기지 않은 PR 에만 하고,
+//        통과한 PR 가운데 마이그레이션을 더하지 않은 것을 그 큐에 넘긴다(ADR-020 의 예외 절). 마이그레이션을 더한 PR 은 묶음과 번호 순서를 다시 맞춰야 해
+//        `AUTO-MERGE-WAIT #<PR> 마이그레이션을 더해 도는 큐에 넘기지 않는다` 를 쓰고 큐가 끝나기를 기다린다. 4, 5 는 하지 않는다.
+//        넘기기 직전에 프로세스 목록을 다시 읽어 그 큐가 끝났으면 넘기지 않는다. 준비 시각 순서로 PR 마다
+//        MERGE_WITH_FINISH --repo <repo> --run <큐의 Run> --join <큐 pid> --join-head <HEAD> <PR> 를 6 과 같이 띄운다(로그는 state/auto-merge/<시각>-join-<PR>.log).
+//        띄웠으면 joins 에 {pid, log, run, pr, head, at}, tried[<PR>@<HEAD>] 에 그 시각을 두고, AUTO-MERGE-BASIS 줄과 AUTO-MERGE(pr null,
+//        text `#<PR> run=<Run> log=<로그> join=<큐 pid>`)를 6 과 같이 쓴다. 큐는 차례 PR 의 체크를 기다리는 동안 넘긴 PR 을 앞지르기 조건으로만 머지한다
+//        (merge_queue.ts 머리 주석의 「넘김」). 같은 PR 을 두 번 걸지 않는 것은 tried, joins, 큐의 prs 와 머지 큐 실행권(lib/pr-claim.ts)이 함께 막는다
 //     오류 이유는 `; ` 로 이어 errors 의 auto-merge 에 둔다(errors.ts 머리 주석의 「오류 줄 억제」). 바꿀 수 있는 명령은 orch-loop.ts 머리 주석의 「환경 변수」 의
 //     MERGE_WITH_FINISH, THREADS_CMD, PS 다.
 
@@ -131,6 +143,9 @@ type Blocked = { head: string; since: string; fired: boolean }
 
 type QueueRecord = { announced?: boolean; pid: number; log: string; run: string; prs: number[]; at: string }
 
+// 도는 큐에 넘긴 PR 하나(머리 주석의 「넘김」). pid 는 merge-with-finish --join 프로세스다
+type JoinRecord = { pid: number; log: string; run: string; pr: number; head: string; at: string }
+
 // state/auto-merge.json(머리 주석의 「자동 머지」, docs/data-schema.md)
 type AutoMergeState = {
   ready: Record<string, Ready>
@@ -140,6 +155,7 @@ type AutoMergeState = {
   unreviewed: Record<string, string>
   blocked: Record<string, Blocked>
   queue: QueueRecord | null
+  joins: JoinRecord[]
 }
 
 // 판정을 통과한 PR. run 은 그 PR 지시서의 Run 이다
@@ -180,7 +196,13 @@ function readAutoMerge(file: string): AutoMergeState {
     unreviewed: pickEntries<string>(raw.unreviewed, text),
     blocked: pickEntries<Blocked>(raw.blocked, (e) => isObject(e) && typeof e.head === 'string' && typeof e.since === 'string' && typeof e.fired === 'boolean'),
     queue: queueRecord(raw.queue),
+    joins: Array.isArray(raw.joins) ? raw.joins.filter(isJoinRecord) : [],
   }
+}
+
+function isJoinRecord(value: unknown): value is JoinRecord {
+  return isObject(value) && Number.isInteger(value.pid) && Number.isInteger(value.pr) && typeof value.log === 'string' &&
+    typeof value.run === 'string' && typeof value.head === 'string' && typeof value.at === 'string'
 }
 
 // lib/loop.ts 의 replace 와 같다. 옆 파일에 쓰고 rename 한다
@@ -233,6 +255,37 @@ function queueEndLine(file: string): string {
     rows.findLast((line) => NOT_ADMITTED.test(line)) ??
     '끝 줄 없음'
   )
+}
+
+// 끝난 넘김 로그의 끝 줄(머리 주석의 「자동 머지」 2)
+function joinEndLine(file: string): string {
+  let text: string
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch {
+    return '로그 없음'
+  }
+  return text.split(/\r?\n/).findLast((line) => line.startsWith('JOIN-') || NOT_ADMITTED.test(line)) ?? '끝 줄 없음'
+}
+
+// 끝난 넘김을 알리고 지운다. 머지하지 못했으면 tried 를 지워 다음 판정에 다시 든다(머리 주석의 「자동 머지」 2).
+// 알리지 못한 넘김은 남겨 다음 틱이 다시 알린다
+function endJoins(ctx: Context, state: AutoMergeState, list: Proc[]): void {
+  const kept: JoinRecord[] = []
+  for (const record of state.joins) {
+    if (list.some((p) => p.pid === record.pid && p.command.includes('merge-with-finish.'))) {
+      kept.push(record)
+      continue
+    }
+    const end = joinEndLine(record.log)
+    if (!notifyAutoMerge(ctx, 'AUTO-MERGE-END', record.pr, `${end} log=${record.log}`, record.run)) {
+      kept.push(record)
+      continue
+    }
+    const key = `${record.pr}@${record.head}`
+    if (!end.startsWith('JOIN-MERGED') && state.tried[key] === record.at) delete state.tried[key]
+  }
+  state.joins = kept
 }
 
 // 큐가 실행권을 잡지 못해 아무것도 걸지 않고 끝났을 때 로그에 남는 줄(lib/pr-claim.ts 의 refusal)
@@ -451,6 +504,43 @@ function notifyAutoMerge(ctx: Context, kind: string, pr: number | null, text: st
   }
 }
 
+// 준비된 PR 을 도는 큐에 넘긴다(머리 주석의 「넘김」)
+async function joinRunning(ctx: Context, state: AutoMergeState, queue: QueueRecord, ready: Candidate[], logs: string, errors: Set<string>): Promise<void> {
+  for (const c of ready) if (c.migrations.length > 0) log(`AUTO-MERGE-WAIT #${c.pr.number} 마이그레이션을 더해 도는 큐에 넘기지 않는다`)
+  const plain = ready.filter((c) => c.migrations.length === 0)
+    .sort((a, b) => (state.ready[String(a.pr.number)]?.at ?? '').localeCompare(state.ready[String(b.pr.number)]?.at ?? '') || a.pr.number - b.pr.number)
+  if (plain.length === 0) return
+  // 판정하는 사이 큐가 끝났으면 넘기지 않는다. 다음 틱이 새 큐로 건다
+  const again = processes()
+  if (!again) {
+    errors.add('프로세스 목록을 읽지 못했다')
+    return
+  }
+  if (!again.some((p) => p.pid === queue.pid && p.command.includes('merge-with-finish.'))) return
+  for (const c of plain) {
+    const n = c.pr.number
+    const args = ['--repo', ctx.repo, '--run', queue.run, '--join', String(queue.pid), '--join-head', c.pr.head, String(n)]
+    const joinLog = join(logs, `${iso().replace(/[-:]/g, '').replace(/\.\d+/, '')}-join-${n}.log`)
+    makeParent(joinLog, ctx.repo)
+    const fd = openSync(joinLog, 'a')
+    let launched: Awaited<ReturnType<typeof launchDetached>>
+    try {
+      launched = await launchDetached(scriptCommand(process.env.MERGE_WITH_FINISH || scriptPath('merge-with-finish'), args), ctx.repo, fd)
+    } finally {
+      closeSync(fd)
+    }
+    if (!launched.ok) {
+      errors.add(`merge-with-finish 를 띄우지 못했다: ${oneLine(launched.error)}`)
+      return
+    }
+    const at = iso()
+    state.joins.push({ pid: launched.pid, log: joinLog, run: queue.run, pr: n, head: c.pr.head, at })
+    state.tried[`${n}@${c.pr.head}`] = at
+    log(`AUTO-MERGE-BASIS #${n} HEAD ${c.pr.head.slice(0, 8)} ${c.basis}`)
+    notifyAutoMerge(ctx, 'AUTO-MERGE', null, `#${n} run=${queue.run} log=${joinLog} join=${queue.pid}`, queue.run)
+  }
+}
+
 async function autoMergeStep(
   ctx: Context,
   mine: OwnPr[],
@@ -470,6 +560,9 @@ async function autoMergeStep(
     errors.add('프로세스 목록을 읽지 못했다')
     return
   }
+  endJoins(ctx, state, listed)
+  // 루프가 건 큐가 아직 돌면 새로 준비된 PR 을 그 큐에 넘긴다(머리 주석의 「넘김」)
+  let joining: QueueRecord | null = null
   if (state.queue) {
     const queue = state.queue
     if (queue.announced === false) {
@@ -478,13 +571,14 @@ async function autoMergeStep(
     }
     if (listed.some((p) => p.pid === queue.pid && p.command.includes('merge-with-finish.'))) {
       logHeld(ctx.repo, listed)
-      return
+      joining = queue
+    } else {
+      if (!notifyAutoMerge(ctx, 'AUTO-MERGE-END', null, `${queueEndLine(queue.log)} log=${queue.log}`, queue.run)) return
+      forgetNotAdmitted(state, queue)
+      state.queue = null
     }
-    if (!notifyAutoMerge(ctx, 'AUTO-MERGE-END', null, `${queueEndLine(queue.log)} log=${queue.log}`, queue.run)) return
-    forgetNotAdmitted(state, queue)
-    state.queue = null
   }
-  if (queueRunning(ctx.repo, listed)) {
+  if (!joining && queueRunning(ctx.repo, listed)) {
     logHeld(ctx.repo, listed)
     return
   }
@@ -508,6 +602,8 @@ async function autoMergeStep(
   for (const pr of mine) {
     const target = targets.get(pr.branch)
     if (!target) continue
+    // 넘길 수 있는 PR 만 판정한다. 큐의 Run 이 아니거나 큐에 들었거나 이미 넘긴 PR 은 큐가 끝난 뒤에 본다
+    if (joining && (target.run !== joining.run || joining.prs.includes(pr.number) || state.joins.some((j) => j.pr === pr.number))) continue
     const hold = target.hold === null ? null : redactLine(target.hold, words, '지시서', target.text)
     const judged = await judgeTarget(ctx, pr, hold, names?.get(pr.number), stale, state, board.value, words, limits)
     if ('error' in judged) {
@@ -527,6 +623,11 @@ async function autoMergeStep(
     const key = String(pr.number)
     if (state.ready[key]?.head !== pr.head) state.ready[key] = { head: pr.head, at: iso() }
     ready.push({ pr, run: target.run, migrations: judged.migrations, basis: judged.basis })
+  }
+
+  if (joining) {
+    await joinRunning(ctx, state, joining, ready, logs, errors)
+    return
   }
 
   // 4. 마이그레이션 겹침
