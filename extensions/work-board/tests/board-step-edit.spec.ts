@@ -43,6 +43,55 @@ test('단계 글의 다른 번호, 중복 번호, 꼬리표 삭제는 바이트�
     assert.equal(result.code, 0); assert.equal(JSON.parse(result.stdout).lines[0].text, '9. 확인 (#1456 deploy)')
   } finally { t.cleanup() }
 })
+test('단계 글이 자동 진행 표시를 빼면 바이트를 보존하며 거절하고, 새 글에 적으면 그 표시를 쓴다', () => {
+  const t = tempBoard()
+  try {
+    for (const [details, args] of [
+      [['9. [wait: 기획 답] 회차'], ['step-edit', 'a', '9', '9. 회차 확인']],
+      [['9. [wait: 2026-11-10 19:00] 회차'], ['step-edit', 'a', '9', '9. 회차 확인']],
+      [['9. [wait] 회차'], ['step-edit', 'a', '9', '9. 회차 확인']],
+      [['9. [auto] 회차'], ['step-edit', 'a', '9', '9. 회차 확인']],
+      [['9. [ask] 회차'], ['step-edit', 'a', '9', '9. 회차 확인']],
+      [['9. [wait] 회차 (#665 merge)'], ['step-edit', 'a', '9', '9. 회차 확인 (#665 merge)']],
+      [['9. [wait: 기획 답] 회차'], ['step-edit', 'a', '9', '9. 회차', '--event', '1456 merge']],
+      [[{ text: '9. [wait: 기획 답] 회차', done: true }], ['step-edit', 'a', '9', '✓ 9. 회차 확인']],
+    ] as [unknown[], string[]][]) {
+      write(t.file, { id: 'a', details }); const before = readFileSync(t.file, 'utf8')
+      const result = run(t.file, args)
+      assert.equal(result.code, 1, result.stderr); assert.match(result.stderr, /자동 진행 표시/)
+      assert.equal(readFileSync(t.file, 'utf8'), before)
+    }
+    for (const [beforeText, after] of [
+      ['9. [Auto] 회차', '9. 회차 확인'],
+      ['9. [auto: 추가] 회차', '9. 회차 확인'],
+      ['9. [wait:] 회차', '9. 회차 확인'],
+      ['9. 회차', '9. 회차 확인'],
+    ] as [string, string][]) {
+      write(t.file, { id: 'a', details: [beforeText] })
+      const result = run(t.file, ['step-edit', 'a', '9', after])
+      assert.equal(result.code, 0, result.stderr); assert.equal(JSON.parse(result.stdout).lines[0].text, after)
+    }
+    for (const done of [false, true]) {
+      write(t.file, { id: 'a', status: 'decide', details: [{ text: '9. [wait: 기획 답] 회차', done }] })
+      const result = run(t.file, ['step-edit', 'a', '9', '9. [wait: 기획 답] 회차 확인'])
+      assert.equal(result.code, 0, result.stderr)
+      const line = JSON.parse(result.stdout).lines[0]
+      assert.equal(line.done, done); assert.equal(line.text, '9. [wait: 기획 답] 회차 확인'); assert.equal(JSON.parse(result.stdout).status, 'decide')
+    }
+    write(t.file, { id: 'a', details: ['9. [wait: 기획 답] 회차'] })
+    assert.equal(JSON.parse(run(t.file, ['step-edit', 'a', '9', '9. [wait: 2026-11-10 19:00] 회차']).stdout).lines[0].text, '9. [wait: 2026-11-10 19:00] 회차')
+    write(t.file, { id: 'a', details: ['9. [wait: 기획 답] 회차'] })
+    assert.equal(JSON.parse(run(t.file, ['step-edit', 'a', '9', '9. [auto] 회차']).stdout).lines[0].text, '9. [auto] 회차')
+    write(t.file, { id: 'a', details: ['9. [wait] 회차 (#665 merge)'] })
+    assert.equal(JSON.parse(run(t.file, ['step-edit', 'a', '9', '9. [wait] 확인 (#665 merge)']).stdout).lines[0].text, '9. [wait] 확인 (#665 merge)')
+    write(t.file, { id: 'a', details: ['9. [wait] 회차 (#665 merge)'] })
+    const both = run(t.file, ['step-edit', 'a', '9', '9. 회차 확인'])
+    assert.equal(both.code, 1); assert.match(both.stderr, /꼬리표/); assert.doesNotMatch(both.stderr, /자동 진행 표시/)
+    write(t.file, { id: 'a', details: ['9. [wait: 기획 답] 회차'] })
+    const plain = run(t.file, ['step-mark', 'a', '9', 'plain'])
+    assert.equal(plain.code, 0, plain.stderr); assert.equal(JSON.parse(plain.stdout).lines[0].text, '9. 회차')
+  } finally { t.cleanup() }
+})
 test('단계를 세는 쪽에 새 번호를 붙이고 끝나지 않은 줄을 더한다', () => {
   const t = tempBoard()
   try {

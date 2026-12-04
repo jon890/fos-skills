@@ -45,7 +45,7 @@
 //   JSON: id, status, was, progress, rev, lines 와 단계 동작의 number.
 //   board.ts step-edit <id> <번호> <글> [--event "PR 사건"] (같은 번호의 줄 글을 고친다)
 //   board.ts step-add <id> <글> [--event "PR 사건"] (번호가 없으면 가장 큰 번호 다음으로 더한다)
-//   step-edit 는 다른 번호나 사건 꼬리표를 지우는 글을 거절한다.
+//   step-edit 는 다른 번호, 사건 꼬리표, 자동 진행 표시([auto], [ask], [wait], [wait: 조건])를 지우는 글을 거절한다.
 //   step-add 는 이미 있는 번호와 done 항목을 거절한다. 두 동작은 결과 JSON 에 number 를 넣는다.
 //   step-add, set --detail, set --next 로 단계 줄이 progress 의 전체 값(N/M 의 M)보다 많아지면 progress 를 지우고 단계 줄로 센다(같은 set 이 --progress 를 주면 그 값을 따른다).
 //   step-edit, set 으로 stages 가 가리키는 단계 줄의 글이 바뀌면 stderr 로 경고한다.
@@ -88,7 +88,7 @@ import { featureStageLineHead } from '../../../skills/orch/scripts/core/feature-
 
 export { parseEventTag } from '../hooks/event-tags.js'
 import { STEP, parseEventTag, stageTag, withEventTag } from '../hooks/event-tags.js'
-import { withStepMark } from '../hooks/step-marks.js'
+import { parseStepMark, withStepMark } from '../hooks/step-marks.js'
 import { lineProblem, waitConditionProblem } from '../hooks/line-rules.js'
 
 const STATUSES = ['decide', 'doing', 'wait', 'done']
@@ -128,7 +128,7 @@ const HELP = `${USAGE}
   board.ts step-add <id> <글> [--event "PR 사건"]
   board.ts step-mark <id> <번호> <auto|ask|wait|plain> [<조건>]
   step-mark 는 번호 뒤 자동 진행 표시만 바꾼다. 조건은 wait 에만 주고 사건 단계는 거절한다.
-  step-edit 는 다른 번호와 사건 꼬리표를 지우는 글, step-add 는 중복 번호와 done 항목을 거절한다.
+  step-edit 는 다른 번호, 사건 꼬리표, 자동 진행 표시를 지우는 글, step-add 는 중복 번호와 done 항목을 거절한다.
   단계 줄이 progress 의 전체 값보다 많아지면 progress 를 지운다. stages 단계의 글이 바뀌거나, 글에 #번호 와 머지·배포·릴리스 낱말이 있는데 --event 가 없으면 stderr 로 경고한다.
   --event 는 줄 끝 꼬리표를 붙이거나 바꾼다. 사건은 pr, merge, deploy, release 다.
   board.ts get <id> <칸> | get <id> step <번호> (JSON, 빈 값은 null 과 종료 코드 4)
@@ -965,6 +965,10 @@ function apply(a: Args, board: Board): boolean | View | { deleted: unknown[] } |
       const old = lines[index]
       if ((stageTag(old.text) && !stageTag(fresh.text)) || (parseEventTag(old.text) && !parseEventTag(fresh.text))) {
         throw new Refused(`${number} 번 줄의 사건 꼬리표를 지우는 글이다. 꼬리표를 지우려면 detail-edit 를 쓴다`)
+      }
+      // 표시를 새 글에 적지 않으면 기다림이 조용히 지워져 멈춤으로 알린다. 사건 꼬리표와 같이 빼는 글은 거절하고, 다른 표시를 적으면 그 표시를 쓴다.
+      if (parseStepMark(old.text)?.mark && !parseStepMark(fresh.text)?.mark) {
+        throw new Refused(`${number} 번 줄의 자동 진행 표시를 지우는 글이다. 표시를 새 글에 남기거나 step-mark plain 으로 지운다`)
       }
       const stagesBefore = stageTexts(item)
       lines[index] = { text: fresh.text, done: LEAD_MARK.test(a.text) ? fresh.done : old.done }
