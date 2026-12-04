@@ -23,7 +23,7 @@ metadata:
 `<repo-root>/.claude/review-fix-overlay.md` 가 있으면 **먼저 읽고** 코어보다 우선한다.
 오버레이는 신뢰하는 봇 목록, 봇별 심각도 표기, 반복될 지적을 규칙으로 넣을 위치, CI 실패 원인 표를 소유한다.
 없으면 코어 기본값으로 동작한다.
-모노레포면 하위 프로젝트 오버레이를 「리뷰 수집」 단계에서 PR 번호를 정한 뒤 정한다.
+모노레포면 1단계를 본다.
 
 ## 실행 절차
 
@@ -61,6 +61,7 @@ PR 번호를 정한 뒤 PR 의 변경 경로로 대상 하위 프로젝트를 �
 
 ```bash
 # cwd: 대상 저장소 루트
+PLAN_SKILL_DIR="$SKILL_DIR/../plan"
 PR=""      # 위에서 정한 PR 번호로 채운다
 gh pr diff "$PR" --name-only | node "$PLAN_SKILL_DIR/scripts/overlay_paths.ts" --skill review-fix -
 ```
@@ -78,11 +79,7 @@ gh pr view "$PR" --json url --jq .url
 node "$SKILL_DIR/scripts/collect_review.ts" "$PR_URL"
 ```
 
-**명령마다 서 있어야 할 디렉터리가 다르다.**
-`gh` 명령은 현재 디렉터리의 저장소를 읽으므로 대상 저장소의 워크트리에서 돌린다.
-명령은 `$SKILL_DIR/scripts/` 로 부르므로 cwd 를 바꾸지 않는다. 출력에서 읽은 PR URL 을 `PR_URL` 에 넣는다. 받은 URL 이 있으면 URL 조회를 건너뛴다.
-URL 의 호스트만 조회하므로 다른 로그인 호스트의 응답을 기다리지 않는다.
-기존 `OWNER REPO PR` 형식도 받는다. 이 형식은 origin 이 대상 저장소와 같으면 그 호스트를 먼저 쓴다.
+`gh` 는 대상 워크트리에서 돌린다.
 
 이 스킬의 스크립트는 호스트를 스스로 구한다.
 스크립트를 거치지 않고 `gh api` 를 직접 부를 때만 아래처럼 호스트를 붙인다. 이유는 `scripts/gh_host.ts` 가 소유한다.
@@ -92,7 +89,6 @@ gh api --hostname "$(node "$SKILL_DIR/scripts/gh_host.ts" "$OWNER" "$REPO")" "re
 ```
 
 **이전 PR 에서 「다음 PR 에서 반영」 으로 미룬 지적이 있으면** 그 PR 번호를 `--carried-from` 으로 준다.
-회신에 「다음 PR」 이 든 스레드를 추가 소스로 모은다. resolve 된 것도 나온다. 다른 문구는 `--carried-marker` 로 준다.
 
 ```bash
 PREV=""    # 이전 PR 번호
@@ -221,6 +217,7 @@ base 동기화 커밋은 지적에 대응하지 않으므로 이 수에 넣지 �
 
 ```bash
 # cwd: 대상 저장소 루트
+PLAN_SKILL_DIR="$SKILL_DIR/../plan"
 node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" write-index $ADR_DIRS     # ADR 을 고친 지적이 있고 색인 생성을 켠 저장소만
 node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE" $ADR_ARGS
 ```

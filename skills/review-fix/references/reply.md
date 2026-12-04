@@ -24,13 +24,6 @@ node "$SKILL_DIR/scripts/review_threads.ts" list "$OWNER" "$REPO" "$PR"
 | 둘 다 없다 | `gh pr comment "$PR" --body-file "$BODY"` 로 통합 회신 하나 |
 | 리뷰 본문에만 있는 지적과 스레드 지적이 섞여 있다 | 스레드 지적은 `reply-batch` 로, 본문에만 있는 지적은 통합 댓글 하나로 단다. 스레드가 있는 지적에는 통합 댓글을 달지 않는다 |
 
-**스레드 답글은 `reply-batch` 로 한 번에 단다. 개별 REST 답글(`pulls/$PR/comments/$COMMENT_ID/replies`)을 쓰지 않는다.**
-스레드별 개별 답글은 리뷰가 답글 수만큼 생겨 연동 알림도 그만큼 간다.
-
-`reply-batch` 가 실패하면 map 을 줄이지 않고 같은 명령을 다시 돌린다. 같은 본문의 내 답글이 이미 있는 스레드는 건너뛰므로 회신이 두 번 달리지 않는다.
-본문을 고쳐 다시 돌리면 다른 답글로 보고 또 단다. 고친 본문은 아래 "등록 전 검사" 절의 본문 교체로 바꾼다.
-`reply-batch`, `reply`, `resolve` 에는 `--repo "$OWNER/$REPO"` 를 붙인다. THREAD_ID 만으로는 저장소를 알 수 없다. 회신에는 `--pr "$PR"` 도 붙여 대상 PR 을 지정한다.
-
 `list` 는 이미 resolve 된 스레드를 빼고 낸다.
 목록이 비었는데 인라인 댓글이 있으면 앞선 실행이 resolve 한 것일 수 있으니 `list-all` 로 확인한다.
 
@@ -65,7 +58,7 @@ node "$SKILL_DIR/scripts/review_threads.ts" list "$OWNER" "$REPO" "$PR"
 
 ## 등록 전 검사
 
-`reply-batch` 가 게시 전에 본문마다 `check_reply_body.ts` 의 검사를 돌고, 걸리면 종료 코드 3 으로 멈춘다. 통합 댓글은 본문 파일에 `node "$SKILL_DIR/scripts/check_reply_body.ts" "$BODY"` 를 직접 돌린다(0 걸린 것 없음, 1 걸림, 2 파일 읽기 실패). 걸리는 것과 대응은 그 스크립트가 소유한다.
+통합 댓글은 본문 파일에 `node "$SKILL_DIR/scripts/check_reply_body.ts" "$BODY"` 를 직접 돌린다.
 
 의도한 참조인지 사고인지는 자동으로 가릴 수 없다.
 걸린 위치를 사용자에게 보여주고 구조화 질문 도구가 있으면 그것으로 확인받는다.
