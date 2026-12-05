@@ -1,0 +1,103 @@
+// 자동 반영 알림(docs/features/board-follow/design.md 「반영 알림」). 루프 보드 단계가 board-sync 뒤에 부른다(loop/steps/board.ts).
+//
+// 보드 항목의 되돌리기 기록(auto-undo, board.ts 의 「자동 반영 기록」)마다 주 Run 에 한 번 알린다.
+//   BOARD-AUTO <id> <종류> PR #<N> <끝낸 단계> -> <더한 단계>, 되돌리기: orch board undo <id>
+// 끝낸 단계는 before 에서 끝나지 않았고 after 에서 끝난 줄, 더한 단계는 before 에 없던 줄이다. 여럿이면 `; ` 로 붙이고 없으면 `-` 다.
+// 기록에서 만들어 board-sync, finish-pr(루프 밖), 뒤 PR 의 반영이 같은 알림을 받는다.
+// 맡는 저장소: lib/wait-events.ts 의 waitLines 와 같다. dispatch 있는 worker 줄이 있으면 그 dispatch 를 띄운 저장소, 없으면 보드 파일이 든 저장소다.
+//   어느 쪽도 이 저장소가 아니면 알리지 않는다.
+// 한 번 알림 기록: <머신 폴더>/board-auto-notified.json 의 { "<보드 실경로>#<id>": "<알린 기록의 at>" }. 파일 옆 잠금 안에서 읽고, 보내고, 쓴다.
+//   기록의 at 이 적은 값과 다르면 새 반영이다. 보낸 뒤에 적어, 잃는 것보다 한 번 더 받는 쪽을 택한다. 보드에 없는 항목의 값은 쓸 때 지운다.
+// 전송 실패는 sendNotice 가 NOTICE-FAIL 로 남기고, 그 항목만 적지 않아 다음 틱에 다시 보낸다.
+
+import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync, mkdirSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { withFileLock } from '../../../../modules/file-lock.ts'
+import { boardWorkerRows } from '../core/board-workers.ts'
+import { isObject } from '../core/json.ts'
+import { boardOwnership, readBoard } from './board.ts'
+import { mainCheckout } from './git.ts'
+import { machineDir } from './machine.ts'
+import { boardRepo } from './main-guard.ts'
+import { sendNotice } from './run-notice.ts'
+
+type Line = { text: string; done: boolean }
+type Side = { lines?: Record<string, unknown>; fields?: Record<string, unknown> }
+export type AutoRecord = { kind: string; pr: string; at: string; before?: Side; after?: Side }
+
+export const autoNoticeFile = (): string => join(machineDir(), 'board-auto-notified.json')
+
+const isLine = (value: unknown): value is Line => isObject(value) && typeof value.text === 'string'
+
+// 알림 한 줄. 줄 열쇠 rest(단계가 아닌 줄)는 단계가 아니라 보지 않는다
+export function autoNoticeLine(id: string, record: AutoRecord): string {
+  const before = record.before?.lines ?? {}
+  const after = record.after?.lines ?? {}
+  const numbers = Object.keys(after).filter((key) => key !== 'rest').sort((a, b) => Number(a) - Number(b))
+  const closed = numbers.flatMap((key) => {
+    const was = before[key]
+    const now = after[key]
+    return isLine(was) && isLine(now) && !was.done && now.done ? [now.text] : []
+  })
+  const added = numbers.flatMap((key) => (before[key] === null || before[key] === undefined) && isLine(after[key]) ? [(after[key] as Line).text] : [])
+  const list = (texts: string[]) => texts.join('; ') || '-'
+  return `BOARD-AUTO ${id} ${record.kind} PR #${record.pr} ${list(closed)} -> ${list(added)}, 되돌리기: orch board undo ${id}`
+}
+
+function readNotified(file: string): Record<string, string> {
+  if (!existsSync(file)) return {}
+  const body: unknown = JSON.parse(readFileSync(file, 'utf8'))
+  if (!isObject(body)) throw new Error('자동 반영 알림 기록이 객체가 아니다')
+  return Object.fromEntries(Object.entries(body).filter(([, value]) => typeof value === 'string')) as Record<string, string>
+}
+
+export type Send = (kind: string, pr: number | null, text: string, run: string | null) => void
+
+// 맡는 저장소의 항목 가운데 새 기록이 있는 항목마다 알린다. 보낸 항목 id 목록을 돌려준다
+export function notifyAuto(repo: string, board: string, run: string | null, send: Send = sendNotice): string[] {
+  if (!run || !existsSync(board)) return []
+  const items = readBoard(board) as Record<string, unknown>[]
+  const recorded = items.filter((item) => isObject(item['auto-undo']) && typeof (item['auto-undo'] as AutoRecord).at === 'string')
+  const real = realpathSync(board)
+  const file = autoNoticeFile()
+  if (!recorded.length && !existsSync(file)) return []
+  const { ownItems } = boardOwnership(repo, items)
+  const here = mainCheckout(repo)
+  const holder = boardRepo(repo, board)
+  const mine = (item: Record<string, unknown>): boolean => {
+    const id = String(item.id)
+    if (ownItems.has(id)) return true
+    if (boardWorkerRows(item).some((row) => row.dispatch)) return false
+    return holder === here
+  }
+  mkdirSync(dirname(file), { recursive: true })
+  const sent: string[] = []
+  withFileLock(file, () => {
+    const notified = readNotified(file)
+    const ids = new Set(items.map((item) => String(item.id)))
+    let changed = false
+    for (const key of Object.keys(notified)) {
+      if (key.startsWith(`${real}#`) && !ids.has(key.slice(real.length + 1))) { delete notified[key]; changed = true }
+    }
+    for (const item of recorded) {
+      const id = String(item.id)
+      const record = item['auto-undo'] as AutoRecord
+      const key = `${real}#${id}`
+      if (notified[key] === record.at || !mine(item)) continue
+      try {
+        send('BOARD-AUTO', Number(record.pr) || null, autoNoticeLine(id, record), run)
+      } catch {
+        continue
+      }
+      notified[key] = record.at
+      sent.push(id)
+      changed = true
+    }
+    if (changed) {
+      const tmp = `${file}.${process.pid}.tmp`
+      writeFileSync(tmp, JSON.stringify(notified))
+      renameSync(tmp, file)
+    }
+  }, { waitMs: 0, staleMs: 180_000 })
+  return sent
+}

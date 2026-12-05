@@ -37,7 +37,7 @@
 
 ### 2. `skills/orch/scripts/loop/steps/board.ts`
 
-board-sync 가 0 으로 끝난 뒤 `notifyAuto(ctx.repo, boardPath(ctx.repo), ctx.primary)` 를 부른다. 머리 주석에 한 줄 적는다.
+이 연결은 기존 `notifyUnmatched` 호출 옆 세 줄이라 따로 테스트하지 않고 `loop-steps.spec.ts` 로 회귀만 본다. board-sync 가 0 으로 끝난 뒤 `notifyAuto(ctx.repo, boardPath(ctx.repo), ctx.primary)` 를 부른다. 머리 주석에 한 줄 적는다.
 
 ### 3. `orch board undo`
 
@@ -58,7 +58,6 @@ board-sync 가 0 으로 끝난 뒤 `notifyAuto(ctx.repo, boardPath(ctx.repo), ct
 - 새 `skills/orch/tests/board-auto-notice.spec.ts`: 기록 있는 항목에 한 번 알리고 다시 불러도 보내지 않는다. 기록의 `at` 이 바뀌면 다시 보낸다. 전송 실패면 기록하지 않아 다음에 다시 보낸다. 다른 저장소가 띄운 항목은 보내지 않는다. 줄 꼴(끝낸 단계, 더한 단계, 되돌릴 명령).
 - `skills/orch/tests/board-edit.spec.ts`: `orch board undo` 의 성공 출력과 거절 출력, 종료 코드.
 - `skills/orch/tests/lib-board-events.spec.ts`: `auto-undone` 의 PR 은 머지 사건에 나오지 않는다.
-- `skills/orch/tests/loop-steps.spec.ts`: 보드 단계가 board-sync 뒤 반영 알림을 부른다(기록 있는 보드에서 알림 한 번).
 
 ## 검증
 
@@ -82,4 +81,3 @@ claude plugin test .
 | `skills/orch/tests/board-auto-notice.spec.ts` | 신규 |
 | `skills/orch/tests/board-edit.spec.ts` | 수정 |
 | `skills/orch/tests/lib-board-events.spec.ts` | 수정 |
-| `skills/orch/tests/loop-steps.spec.ts` | 수정 |

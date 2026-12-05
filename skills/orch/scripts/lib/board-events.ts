@@ -11,7 +11,7 @@
 //           단계가 열렸다. PR 있는 일의 단계는 머지가 끝내므로 머지 전 보고는 세지 않는다(스펙 DECISION16)
 //   deploy  배포를 확인한 배포 뒤 할 일의 보드 단계가 열렸거나, 열린 `[deploy]` 단계(꼬리표 `deploy` 포함)의 PR 머지 커밋이 배포 성공이다.
 //           배포 실행 시각 자료가 없어 정렬 시각은 머지 시각(할 일은 목록에 넣은 시각)으로 대신한다
-// 연결 기록(board-follow.json)과 되돌린 PR(auto-undone)은 PR 2, 확인이 붙은 단계 빼기는 PR 3 이 더한다.
+// 되돌린 PR(auto-undone)은 머지 사건에서 뺀다. 연결 기록(board-follow.json)은 다른 세션 PR 연결, 확인이 붙은 단계 빼기는 배포 뒤 확인이 더한다.
 //
 // 시간 예산: deadline(Date.now() 기준 시각)을 주면 외부 조회 앞마다 넘었는지 보고 EventsTimeout 을 던진다.
 import { existsSync, readFileSync } from 'node:fs'
@@ -116,10 +116,12 @@ export function collectEvents(src: EventSources): BoardEvent[] {
     const localPrs = new Set(localRows.flatMap((row) => row.pr ? [String(row.pr)] : []))
     const foreign = new Set(rows.filter((row) => src.foreignWorktrees.has(row.worktree) && row.pr).map((row) => String(row.pr)).filter((pr) => !localPrs.has(pr)))
     const reflected = prNumbers(item['merged-pr'])
+    // 되돌린 PR(orch board undo)은 일부러 붙이지 않은 머지라 사건으로 보이지 않는다. 배포 판정의 마지막 머지는 merged-pr 만 본다
+    const undone = prNumbers(item['auto-undone'])
     const eventSteps = eventNumbers(item)
     const map = new Map<string, number[]>()
     const add = (pr: string, number: number) => {
-      if (foreign.has(pr) || reflected.has(pr)) return
+      if (foreign.has(pr) || reflected.has(pr) || undone.has(pr)) return
       const list = map.get(pr) ?? []
       if (!list.includes(number)) list.push(number)
       map.set(pr, list)

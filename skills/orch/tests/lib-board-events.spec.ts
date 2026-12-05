@@ -56,6 +56,11 @@ describe('머지 사건', () => {
     assert.deepEqual(src.asked, [['99']])
   })
 
+  test('되돌린 PR(auto-undone)은 머지 사건으로 내지 않는다', () => {
+    const src = sources([{ id: 'undone', status: 'doing', 'auto-undone': ['11'], details: ['1. [ask] 기능 technical-design'],
+      workers: [{ role: 'impl', worktree: 'w', dispatch: 'd', pr: 11, 'feature-steps': '1', status: 'done', at: '', endedAt: null }] }])
+    assert.deepEqual(collectEvents(src), [])
+  })
   test('마무리에 맡긴 PR 과 요청 항목, 보드를 나눠 쓸 때 이 저장소가 맡지 않은 항목은 내지 않는다', () => {
     const items: BoardItem[] = [
       { id: 'finishing', status: 'doing', details: ['1. PR #10 머지'] },

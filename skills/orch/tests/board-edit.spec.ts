@@ -342,3 +342,17 @@ test('clear-done 은 열린 단계 승인이 있는 항목의 번호를 바꾸�
   assert.equal(all.code, 0, all.err); assert.equal(all.out, 'BOARD-CLEAR b 1 0/1\n'); assert.match(all.err, /a: 열린 단계 승인이 있다/)
   ok(['show', 'a', '--full'], 'BOARD a doing 1/2\n✓ 1. 구현\n2. [ask] 배포')
 })
+
+test('orch board undo 는 마지막 자동 반영을 되돌리고, 되돌릴 것이 없으면 이유와 함께 1 로 끝낸다', () => {
+  save([{ id: 'x', status: 'doing', title: '작업', pr: 5, details: [{ text: '1. 구현', done: false }, { text: '2. 확인', done: false }] }])
+  const board = fileURLToPath(new URL('../../../extensions/work-board/bin/board.ts', import.meta.url))
+  const marked = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', board, 'step', 'x', '1', '--auto', 'merge:5', '--file', file], { encoding: 'utf8' })
+  assert.equal(marked.status, 0, marked.stderr)
+  ok(['undo', 'x'], 'BOARD-UNDO x merge PR #5')
+  const saved = JSON.parse(readFileSync(file, 'utf8')).items[0]
+  assert.equal(saved.details[0].done, false)
+  assert.deepEqual(saved['auto-undone'], ['5'])
+  const refused = orch(['undo', 'x'])
+  assert.equal(refused.code, 1)
+  assert.match(refused.out, /^BOARD-UNDO-REFUSED x: 되돌릴 자동 반영이 없다/)
+})
