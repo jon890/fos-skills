@@ -33,7 +33,9 @@
 //   - 띄운 [auto] 는 doing/wait 와 빈 worktree·branch 도 본다. 그 단계의 dispatch·브랜치와 항목 필드로 worker·PR 을 찾는다.
 //     열린 PR 목록을 모르면 보류한다. 표시의 첫 미완료 단계는 board.ts steps 로 읽고, 띄운 기록은 사건 꼬리표를 뗀 글로 맞춘다.
 // 알림 기록(idleNotices, stageNotices): 같은 멈춤을 틱마다 다시 알리지 않으려는 것이다.
-//   worker 는 알린 때의 reason 과 movedAt 을 둔다. reason 이 바뀌거나 그 뒤에 움직였다 다시 멈추면 다시 알린다.
+//   idle 은 처음 보는 멈춤에서 nudge 만 내고 nudged 를 둔다. 같은 멈춤이 다음에도 그대로면 fire 로 한 번 알리고 fired 를 둔다.
+//   nudged 나 fired 가 없는 옛 기록은 이미 알린 멈춤이다. reason 이 바뀌거나 그 뒤에 움직였다 다시 멈추면 새 멈춤이라 다시 nudge 부터 한다.
+//   exited 는 nudge 없이 바로 fire 다. 프로세스가 끝나 이어 하라는 말을 받을 수 없다.
 //   단계는 처음 본 시각(since)과 단계 글을 둔다. 같은 단계가 idleMin 분 넘게 이어지면 한 번 알리고, 단계 글이 바뀌면 새로 센다.
 //   지금 멈추지 않은 것의 기록은 지운다.
 // 조회(collectWorkers, collectStages)는 worker 목록, 워크트리 파일, git, 보드를 읽어 판정 함수에 넘긴다. 쓰지 않는다.

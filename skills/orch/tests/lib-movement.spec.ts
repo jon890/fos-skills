@@ -254,15 +254,29 @@ describe('stalledStages', () => {
 })
 
 describe('알림 기록', () => {
-  test('idleNotices 는 같은 멈춤을 다시 알리지 않고, 이유가 바뀌거나 그 뒤에 움직였다 다시 멈추면 다시 알린다', () => {
+  test('idle 은 첫 멈춤에 재촉만 하고 그대로면 다음에 알린다. exited 와 옛 기록은 바로 알리거나 다시 알리지 않는다', () => {
     const first = idleNotices({}, [verdict('d1', 'idle', NOW - 40 * MIN)], new Set(['A']))
-    assert.deepEqual(first.fire.map((v) => v.dispatch), ['d1'])
+    assert.deepEqual(first.nudge.map((v) => v.dispatch), ['d1'])
+    assert.deepEqual(first.fire, [])
+    assert.deepEqual([first.records.d1.nudged, first.records.d1.fired], [true, false])
     const same = idleNotices(first.records, [verdict('d1', 'idle', NOW - 40 * MIN)], new Set(['A']))
-    assert.deepEqual(same.fire, [])
+    assert.deepEqual(same.nudge, [])
+    assert.deepEqual(same.fire.map((v) => v.dispatch), ['d1'])
+    assert.equal(same.records.d1.fired, true)
+    assert.deepEqual(idleNotices(same.records, [verdict('d1', 'idle', NOW - 40 * MIN)], new Set(['A'])).fire, [])
     const exited = idleNotices(same.records, [verdict('d1', 'exited', NOW - 40 * MIN)], new Set(['A']))
+    assert.deepEqual(exited.nudge, [])
     assert.deepEqual(exited.fire.map((v) => v.reason), ['exited'])
     const moved = idleNotices(same.records, [verdict('d1', 'idle', NOW - 31 * MIN)], new Set(['A']))
-    assert.deepEqual(moved.fire.map((v) => v.dispatch), ['d1'])
+    assert.deepEqual(moved.nudge.map((v) => v.dispatch), ['d1'])
+    assert.deepEqual(moved.fire, [])
+    const legacy = idleNotices(
+      { d1: { run: 'A', reason: 'idle', movedAt: NOW - 40 * MIN } },
+      [verdict('d1', 'idle', NOW - 40 * MIN)],
+      new Set(['A']),
+    )
+    assert.deepEqual(legacy.nudge, [])
+    assert.deepEqual(legacy.fire, [])
   })
 
   test('idleNotices 는 지금 멈추지 않은 기록을 지우고, 읽지 못한 Run 의 기록은 둔다', () => {
@@ -287,12 +301,21 @@ describe('알림 기록', () => {
   test('readRecords 는 형식이 맞는 항목만 남긴다', () => {
     const got = readRecords({
       screens: { d1: { hash: 'h', changedAt: 1 }, d2: { hash: 3 }, d3: { hash: 'h', changedAt: 2, background: '1 shell' }, d4: { hash: 'h', changedAt: 3, background: 7 } },
-      workers: { d1: { run: 'A', reason: 'idle', movedAt: 2 }, d2: { run: 'A', reason: 'busy' } },
+      workers: {
+        d1: { run: 'A', reason: 'idle', movedAt: 2 },
+        d2: { run: 'A', reason: 'busy' },
+        d5: { run: 'A', reason: 'idle', movedAt: 4, nudged: true, fired: false },
+        d6: { run: 'A', reason: 'exited', movedAt: 5, nudged: true },
+      },
       stages: { a: { step: 's', since: 1, fired: false }, b: { step: 's' } },
     })
     assert.deepEqual(got, {
       screens: { d1: { hash: 'h', changedAt: 1 }, d3: { hash: 'h', changedAt: 2, background: '1 shell' }, d4: { hash: 'h', changedAt: 3 } },
-      workers: { d1: { run: 'A', reason: 'idle', movedAt: 2 } },
+      workers: {
+        d1: { run: 'A', reason: 'idle', movedAt: 2, nudged: true, fired: true },
+        d5: { run: 'A', reason: 'idle', movedAt: 4, nudged: true, fired: false },
+        d6: { run: 'A', reason: 'exited', movedAt: 5 },
+      },
       stages: { a: { step: 's', since: 1, fired: false } },
     })
     assert.deepEqual(readRecords('broken'), { screens: {}, workers: {}, stages: {} })
