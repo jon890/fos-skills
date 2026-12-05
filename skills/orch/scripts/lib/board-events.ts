@@ -21,7 +21,7 @@ import { parseEventTag, stageTag } from '../../../../extensions/work-board/hooks
 import { prNumbers, prSteps, isWorkerReportStep, type BoardItem, type BoardStep } from '../core/board.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
 import { deployedValue, boardItemId, parseFollowups, type Followup } from '../core/followups.ts'
-import { eventNumbers, prStages } from '../core/milestones.ts'
+import { eventKinds, eventNumbers, prStages } from '../core/milestones.ts'
 import { parseStepMark } from '../../../../extensions/work-board/hooks/step-marks.js'
 import { context, payload } from '../core/completion.ts'
 import type { Json } from '../core/lost-workers.ts'
@@ -131,7 +131,13 @@ export function collectEvents(src: EventSources): BoardEvent[] {
     for (const pr of map.keys()) wanted.add(pr)
     pointing.set(item, map)
 
-    const deploys = open.filter((step) => deployStep(step) && (parseEventTag(step.text)?.event ?? stageTag(step.text)) === 'deploy').map((step) => {
+    // 배포 단계: 꼬리표 `(#N deploy)`, 글의 `[deploy]`, 그리고 worker 등록이 글에서 표시를 빼고 stages 칸에 둔 번호(eventKinds)다
+    const kinds = eventKinds(item)
+    const isDeploy = (step: BoardStep) => {
+      const tag = parseEventTag(step.text)?.event
+      return tag ? tag === 'deploy' : stageTag(step.text) === 'deploy' || kinds.get(step.number) === 'deploy'
+    }
+    const deploys = open.filter(isDeploy).map((step) => {
       const tag = parseEventTag(step.text)
       // 태그 없는 배포 단계는 board-sync 처럼 마지막으로 머지된 PR 의 배포로 끝난다. 아직 반영하지 않은 PR 이 있으면 그 PR 들이 모두 머지돼야
       // 하고 가장 늦게 머지된 것을 본다. 모두 반영했으면 merged-pr 의 마지막 PR 이다
@@ -167,6 +173,8 @@ export function collectEvents(src: EventSources): BoardEvent[] {
   for (const item of items) {
     const open = stepsOf(item).filter((step) => !step.done)
     const rows = boardWorkerRows(item).filter((row) => !src.foreignWorktrees.has(row.worktree))
+    // 공통 `보고 받기` 단계는 board-sync 의 reportStep 처럼 배정 시각이 가장 늦은 구현, 후속 담당자의 보고로만 판정한다
+    const reporter = rows.filter((row) => row.role === 'impl' || row.role === 'follow').sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? ''))).at(-1)
     for (const row of rows) {
       const at = row.dispatch ? reports.get(row.dispatch) : undefined
       if (at === undefined) continue
@@ -178,7 +186,7 @@ export function collectEvents(src: EventSources): BoardEvent[] {
       if (row.pr) continue
       const owned = row['feature-report'] === 'pending' && row['feature-steps']
         ? open.filter((step) => row['feature-steps']!.split(',').map(Number).includes(step.number))
-        : open.filter((step) => isWorkerReportStep(step.text))
+        : row === reporter ? open.filter((step) => isWorkerReportStep(step.text)) : []
       if (owned.length) events.push({ ...base, text: `worker ${row.dispatch} 보고, 단계가 열림`, fix: stepFix(item.id, owned[0].number) })
     }
   }

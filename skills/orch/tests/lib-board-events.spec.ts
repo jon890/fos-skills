@@ -90,6 +90,15 @@ describe('worker 보고 사건', () => {
     ])
   })
 
+  test('공통 보고 단계는 이전 worker 의 보고로 열림을 내지 않고 마지막 담당자의 보고만 본다', () => {
+    const old = row('d-nopr', { at: '2026-12-01T00:00:00Z' })
+    const fresh = row('d-new', { at: '2026-12-02T00:00:00Z', status: 'working' })
+    const details = ['✓ 1. 첫 일', '2. 보고 받기(worker_done)']
+    assert.deepEqual(collectEvents(sources([{ id: 'relay', status: 'doing', details, workers: [old, fresh] }], { reports })), [])
+    const events = collectEvents(sources([{ id: 'relay', status: 'doing', details, workers: [old] }], { reports }))
+    assert.deepEqual(events.map((e) => [e.dispatch, e.fix]), [['d-nopr', 'orch board step relay 2 done']])
+  })
+
   test('머지 전 PR 있는 일의 성공 보고, 보고 없는 줄, 끝난 보고 단계는 내지 않는다', () => {
     const events = collectEvents(sources([
       { id: 'pr', status: 'doing', details: ['1. 보고 받기(worker_done)'], workers: [row('d-pr', { pr: 7 })] },
@@ -124,6 +133,11 @@ describe('배포 사건', () => {
       ['host', 'deploy', 'PR #30 배포 뒤 확인', 'orch followup done 30'],
       ['deploy', 'deploy', 'PR #20 배포', 'orch board step deploy 2 done'],
     ])
+  })
+
+  test('worker 등록이 stages 칸에만 둔 배포 단계도 본다', () => {
+    const events = collectEvents(sources([{ id: 'staged', status: 'doing', 'merged-pr': '20', stages: 'merge=1,deploy=2', details: ['✓ 1. PR 머지', '2. 배포'] }], { deployed: (commit) => commit === 'c20' }))
+    assert.deepEqual(events.map((e) => [e.item, e.kind, e.fix]), [['staged', 'deploy', 'orch board step staged 2 done']])
   })
 
   test('태그 없는 배포 단계는 열린 PR 이 남으면 내지 않고, 모두 머지되면 가장 늦게 머지된 PR 의 배포를 본다', () => {
