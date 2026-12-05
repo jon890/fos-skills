@@ -544,11 +544,15 @@ describe('실패', () => {
     github({
       open: [openPr(7, 'feat-b', ...filler)],
       extra: [
-        { args: ['repo', 'view', 'nameWithOwner'], stdout: '{"nameWithOwner":"acme/repo"}\n' },
-        { args: ['api', '--paginate', 'repos/acme/repo/pulls/7/files'], stdout: `${JSON.stringify(rest)}\n` },
+        { args: ['repo', 'view', '--json', 'url'], stdout: '{"url":"https://github.example/acme/repo"}\n' },
+        { args: ['api', '--hostname', 'github.example', '--paginate', 'repos/acme/repo/pulls/7/files'], stdout: `${JSON.stringify(rest)}\n` },
       ],
     })
     assert.equal(ok(reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a'])), 'RESERVED api V10 db/api/V10__add_index.sql\n')
+    const apiCall = gh.calls().find((call) => call.argv.includes('--paginate'))
+    assert.ok(apiCall)
+    assert.ok(apiCall.argv.includes('--hostname'))
+    assert.ok(apiCall.argv.includes('github.example'))
   })
 
   test('잘린 파일 목록을 다시 읽지 못하면 LOOKUP-FAIL 과 1 이다', () => {
@@ -556,14 +560,28 @@ describe('실패', () => {
     github({
       open: [openPr(7, 'feat-b', ...filler)],
       extra: [
-        { args: ['repo', 'view', 'nameWithOwner'], stdout: '{"nameWithOwner":"acme/repo"}\n' },
-        { args: ['api', '--paginate', 'repos/acme/repo/pulls/7/files'], code: 1, stderr: 'HTTP 502\n' },
+        { args: ['repo', 'view', '--json', 'url'], stdout: '{"url":"https://github.example/acme/repo"}\n' },
+        { args: ['api', '--hostname', 'github.example', '--paginate', 'repos/acme/repo/pulls/7/files'], code: 1, stderr: 'HTTP 502\n' },
       ],
     })
     const done = reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a'])
     assert.equal(done.status, 1, done.stdout + done.stderr)
     assert.match(done.stdout, /^LOOKUP-FAIL /)
     assert.match(done.stdout, /HTTP 502/)
+    assert.equal(existsSync(stateFile('migration-reservations.json')), false)
+  })
+
+  test('저장소 주소에서 호스트를 읽지 못하면 예약하지 않는다', () => {
+    const filler = Array.from({ length: 100 }, (_, i) => `notes/${i}.md`)
+    github({
+      open: [openPr(7, 'feat-b', ...filler)],
+      extra: [{ args: ['repo', 'view', '--json', 'url'], stdout: '{"url":"not-a-url"}\n' }],
+    })
+    const done = reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a'])
+    assert.equal(done.status, 1, done.stdout + done.stderr)
+    assert.match(done.stdout, /^LOOKUP-FAIL /)
+    assert.match(done.stdout, /저장소 주소/)
+    assert.equal(gh.calls().some((call) => call.argv.includes('--paginate')), false)
     assert.equal(existsSync(stateFile('migration-reservations.json')), false)
   })
 

@@ -51,8 +51,9 @@
 //        --json number,headRefName,baseRefName,files` 로 열린 PR 의 마이그레이션이나 ADR 을 읽는다. 하나라도 실패하면 예약하지 않는다.
 //        열린 PR 이 200 개 이상이면 목록이 잘렸을 수 있어 실패로 본다.
 //        gh pr list 의 files 는 PR 마다 100개에서 잘릴 수 있다. 한 PR 의 files 가 100개 이상이면
-//        `gh repo view --json nameWithOwner` 로 저장소를 읽고 `gh api --paginate repos/<owner>/<repo>/pulls/<번호>/files` 로 다시 읽는다.
-//        다시 읽지 못하면 예약하지 않는다. 잘린 목록으로 번호를 피한 척하면 겹친다.
+//        `gh repo view --json url` 로 저장소 주소의 호스트와 owner/repo 를 읽고
+//        `gh api --hostname <호스트> --paginate repos/<owner>/<repo>/pulls/<번호>/files` 로 다시 읽는다.
+//        gh api 는 origin 을 보지 않아 호스트를 빼면 github.com 으로 간다. 다시 읽지 못하면 예약하지 않는다.
 //        모르는 번호를 피한 척 예약하면 겹친다. 정리 판정의 실패는 그 항목을 남길 뿐 실패가 아니다
 //     2. 예약 잠금(lib/reservations.ts 의 lockFile)을 잡는다. RESERVE_LOCK_WAIT_MS 동안 잡지 못하면 LOCK-TIMEOUT 이다
 //     3. 잠금 안: 예약을 다시 읽고 1 의 정리 판정을 (branch, module, name, at) 이 같은 항목에만 적용한다. 그 사이 더해지거나
@@ -117,7 +118,7 @@ import { autoMergeConfig, compareVersion, migrationOf, watchedDirs } from '../li
 import type { Migration } from '../lib/auto-merge.ts'
 import { ConfigError, loadConfig } from '../lib/config.ts'
 import { acquireLock, ownsLock, releaseLock } from '../lib/events.ts'
-import { ghJson } from '../lib/gh.ts'
+import { apiTarget, ghJson } from '../lib/gh.ts'
 import { defaultBase, git, mainCheckout, repoArgProblem } from '../lib/git.ts'
 import { makeParent } from '../lib/paths.ts'
 import { adrDirs, adrOf, addedPaths, choose, lockFile, migrationName, ownReservation, prune, pullRequestFiles, readReservations, writeReservations } from '../lib/reservations.ts'
@@ -236,21 +237,19 @@ function pruneJudge(repo: string): (r: Reservation) => Verdict {
   }
 }
 
-function repositorySlug(repo: string): { ok: true; slug: string } | { ok: false; error: string } {
-  const viewed = ghJson<{ nameWithOwner?: unknown }>(['repo', 'view', '--json', 'nameWithOwner'], { cwd: repo })
+function repositoryTarget(repo: string): { ok: true; slug: string; host: string } | { ok: false; error: string } {
+  const viewed = ghJson<{ url?: unknown }>(['repo', 'view', '--json', 'url'], { cwd: repo })
   if (!viewed.ok) return viewed
-  const name = viewed.data.nameWithOwner
-  if (typeof name !== 'string' || !/^[^/\s]+\/[^/\s]+$/.test(name)) {
-    return { ok: false, error: '저장소 이름을 읽지 못해 잘린 PR 파일 목록을 다시 읽지 못한다' }
-  }
-  return { ok: true, slug: name }
+  const target = typeof viewed.data.url === 'string' ? apiTarget(viewed.data.url) : null
+  if (!target) return { ok: false, error: '저장소 주소를 읽지 못해 잘린 PR 파일 목록을 다시 읽지 못한다' }
+  return { ok: true, slug: target.slug, host: target.host }
 }
 
 // gh pr list 의 files 가 PR_FILES_CAP 개면 뒤가 잘렸을 수 있어 pulls files API 로 다시 읽는다. 실패는 예약 실패다.
 function completePullFiles(
   repo: string,
   row: Record<string, unknown>,
-  slug: { current: string | null },
+  slug: { current: { slug: string; host: string } | null },
 ): { ok: true; files: unknown } | { ok: false; error: string } {
   const files = row.files
   if (!Array.isArray(files) || files.length < PR_FILES_CAP) return { ok: true, files }
@@ -259,11 +258,14 @@ function completePullFiles(
     return { ok: false, error: '열린 PR 번호가 없어 잘린 파일 목록을 다시 읽지 못한다' }
   }
   if (!slug.current) {
-    const got = repositorySlug(repo)
+    const got = repositoryTarget(repo)
     if (!got.ok) return got
-    slug.current = got.slug
+    slug.current = { slug: got.slug, host: got.host }
   }
-  const listed = ghJson<unknown>(['api', '--paginate', `repos/${slug.current}/pulls/${number}/files`], { cwd: repo })
+  const listed = ghJson<unknown>(
+    ['api', '--hostname', slug.current.host, '--paginate', `repos/${slug.current.slug}/pulls/${number}/files`],
+    { cwd: repo },
+  )
   if (!listed.ok) return { ok: false, error: `PR ${number} 의 잘린 파일 목록을 다시 읽지 못했다: ${listed.error}` }
   if (!Array.isArray(listed.data) || listed.data.length === 0) {
     return { ok: false, error: `PR ${number} 의 파일 목록을 다시 읽었지만 비었다` }
@@ -293,7 +295,7 @@ function lookupNumbers(
   if (!Array.isArray(got.data)) return { ok: false, error: '열린 PR 의 파일 목록이 목록이 아니다' }
   if (got.data.length >= OPEN_LIMIT) return { ok: false, error: `열린 PR 이 ${OPEN_LIMIT} 개 이상이라 목록이 잘렸을 수 있다` }
   const open: { branch: string; migrations: Migration[] }[] = []
-  const slug = { current: null as string | null }
+  const slug = { current: null as { slug: string; host: string } | null }
   for (const row of got.data.filter(isObject)) {
     const read = completePullFiles(repo, row, slug)
     if (!read.ok) return read
