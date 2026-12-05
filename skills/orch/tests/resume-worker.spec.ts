@@ -280,6 +280,21 @@ test('resume 으로 이은 dispatch 는 Orca 의 launch 가 비어도 기록의 
   assert.equal(readLaunch(repo, 'ctx_new')!.model, 'gpt-6-luna')
 })
 
+test('보드의 옛 dispatch 줄을 새 dispatch 로 바꿔 옛 것이 failed 로 닫혀도 끊김으로 남지 않게 한다', () => {
+  setState((s) => { s.dispatch.status = 'failed'; s.tasks[0].status = 'ready'; s.terminals = [] })
+  recordLaunch(repo, { dispatch: 'ctx_old', task: 'task_a', terminal: 'term_old', worktree, branch: 'feat/old', run: 'run_a', spec: '/specs/old.md' })
+  const board = join(repo, '.omc', 'board.json')
+  mkdirSync(dirname(board), { recursive: true })
+  writeFileSync(board, JSON.stringify({ items: [{ id: 'item-a', status: 'doing', title: 'a', progress: '0/1',
+    workers: [{ role: 'impl', dispatch: 'ctx_old', worktree: 'old', branch: 'feat/old', pr: null, status: 'lost', at: '2026-12-01T00:00:00Z', endedAt: '2026-12-01T01:00:00Z' }] }] }))
+  const r = run()
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.doesNotMatch(r.stdout, /RESUME-WARN 보드/)
+  const rows = JSON.parse(readFileSync(board, 'utf8')).items[0].workers
+  assert.equal(rows.length, 1, JSON.stringify(rows))
+  assert.equal(rows[0].dispatch, 'ctx_new'); assert.equal(rows[0].status, 'working'); assert.equal(rows[0].branch, 'feat/old')
+})
+
 test('restart: 터미널 없는 failed dispatch 는 abandon 과 닫기 없이 잇고, 옛 터미널이 열려 있으면 거부한다', () => {
   setState((s) => { s.dispatch.status = 'failed'; s.tasks[0].status = 'ready'; s.terminals = [] })
   const r = run()

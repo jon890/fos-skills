@@ -1,3 +1,4 @@
+import { objectOr } from './json.ts'
 import { lostWorkers, LIVE_STATUSES, LOST_WORKER_STATES, type Json } from './lost-workers.ts'
 export type WorkerRole = 'impl' | 'follow' | 'review' | 'verify'
 export type WorkerRow = {
@@ -28,7 +29,27 @@ export function workingDispatches(items: Record<string, unknown>[]): Set<string>
   return new Set(items.flatMap((item) => boardWorkerRows(item).flatMap((row) => row.status === 'working' && typeof row.dispatch === 'string' && row.dispatch.trim() ? [row.dispatch] : [])))
 }
 
-export function workerEnds(rows: Json[], reported: ReadonlySet<string>, watched: ReadonlySet<string>): Record<string, 'done' | 'lost'> {
+// 같은 Task 와 같은 워크트리에서 그 dispatch 보다 새로 뜬 dispatch. worker-list 는 Run 마다 최신 dispatch 를 먼저 낸다.
+// worker resume 이 같은 Task 에 새 dispatch 를 열었는데 보드 줄이 옛 dispatch 를 가리키면(줄 바꾸기 전의 줄, 바꾸기 실패) 그 줄은 새 dispatch 의 상태를 따른다.
+// 다른 워크트리의 새 dispatch 는 따르지 않는다. 그 worker 는 자기 줄을 갖는다
+export function newerDispatches(rows: Json[], ids: ReadonlySet<string>): Map<string, string> {
+  const newest = new Map<string, Json>()
+  for (const row of rows) {
+    const key = `${String(row.taskId ?? '')}\u0000${String(objectOr(row.resource).worktreeId ?? '')}`
+    if (row.taskId && row.dispatchId && !newest.has(key)) newest.set(key, row)
+  }
+  const found = new Map<string, string>()
+  for (const row of rows) {
+    const id = String(row.dispatchId ?? '')
+    if (!ids.has(id) || !row.taskId) continue
+    const latest = String(newest.get(`${String(row.taskId)}\u0000${String(objectOr(row.resource).worktreeId ?? '')}`)?.dispatchId ?? '')
+    if (latest && latest !== id) found.set(id, latest)
+  }
+  return found
+}
+
+// dispatch 마다 그 행만 보고 낸 끝남. 보고(reported)는 행이 없어도 done 이다
+function ownEnds(rows: Json[], reported: ReadonlySet<string>, watched: ReadonlySet<string>): Record<string, 'done' | 'lost'> {
   const ends: Record<string, 'done' | 'lost'> = {}
   for (const row of rows) {
     const id = String(row.dispatchId ?? '')
@@ -42,19 +63,51 @@ export function workerEnds(rows: Json[], reported: ReadonlySet<string>, watched:
   return ends
 }
 
+// 작업 중 줄의 dispatch 가 끝났는지. 같은 Task 에 더 새 dispatch(newerDispatches)가 있으면 그 dispatch 로 판정한다.
+// 옛 dispatch 가 failed 로 닫혀도 새 dispatch 가 아직 열려 있으면 줄을 끝내지 않는다. 옛 dispatch 가 보고했으면 done 이다
+export function workerEnds(rows: Json[], reported: ReadonlySet<string>, watched: ReadonlySet<string>): Record<string, 'done' | 'lost'> {
+  const newer = newerDispatches(rows, watched)
+  const own = ownEnds(rows, reported, new Set([...watched, ...newer.values()]))
+  const ends: Record<string, 'done' | 'lost'> = {}
+  for (const id of watched) {
+    const end = reported.has(id) ? 'done' : own[newer.get(id) ?? id]
+    if (end) ends[id] = end
+  }
+  return ends
+}
+
 // 끊김으로 적힌 줄을 이번에 본 Orca 행으로 다시 판정한다. 한 번 본 순간 상태(liveness exited 등)가 끝난 뒤 지나가도 줄이 끊김으로 굳지 않게 한다.
-//   done    같은 dispatch 가 worker_done 을 보냈거나 outcome 이 succeeded 다
-//   working 같은 dispatch 가 아직 열려 있고(pending·dispatched·running) workerEnds 가 끝으로 보지 않는다
+// 같은 Task 에 더 새 dispatch(newerDispatches)가 있으면 그 dispatch 의 상태로 판정한다. resume 한 worker 가 성공하면 옛 dispatch 의 줄도 done 이 된다.
+//   done    그 dispatch 가 worker_done 을 보냈거나 outcome 이 succeeded 다
+//   working 그 dispatch 가 아직 열려 있고(pending·dispatched·running) workerEnds 가 끝으로 보지 않는다
 // 그 밖(행이 없거나 지금도 끝난 상태)은 넣지 않아 줄을 그대로 둔다. 진짜 끊긴 worker 는 workerEnds 가 계속 lost 로 보므로 되살아나지 않는다
 export function workerRevivals(rows: Json[], reported: ReadonlySet<string>, lost: ReadonlySet<string>): Record<string, 'working' | 'done'> {
-  const ends = workerEnds(rows, reported, lost)
+  const newer = newerDispatches(rows, lost)
+  const judged = new Set([...lost, ...newer.values()])
+  const ends = ownEnds(rows, reported, judged)
+  const status = new Map(rows.filter((row) => judged.has(String(row.dispatchId ?? ''))).map((row) => [String(row.dispatchId), String(row.dispatchStatus)]))
   const revivals: Record<string, 'working' | 'done'> = {}
-  for (const row of rows) {
-    const id = String(row.dispatchId ?? '')
-    if (!lost.has(id)) continue
-    if (ends[id] === 'done') revivals[id] = 'done'
-    else if (ends[id] === undefined && LIVE_STATUSES.has(String(row.dispatchStatus))) revivals[id] = 'working'
+  for (const id of lost) {
+    const target = reported.has(id) ? id : newer.get(id) ?? id
+    if (ends[target] === 'done') revivals[id] = 'done'
+    else if (ends[target] === undefined && LIVE_STATUSES.has(status.get(target) ?? '')) revivals[id] = 'working'
   }
-  for (const id of reported) if (lost.has(id)) revivals[id] = 'done'
   return revivals
+}
+
+// 머지 뒤 완료 보고 없이 프로세스가 끝난 worker 의 줄. 작업 중이나 끊김 줄 가운데 줄의 PR 이 머지됐고(항목의 merged-pr 에 있거나,
+// done 항목의 pr 칸에 있다) 그 dispatch 가 process_exited 로 failed 가 된 줄의 dispatch 를 낸다. 루프가 이 줄을 done 으로 끝낸다.
+// PR 이 머지돼 남은 일이 없으므로 끊김으로 남기지 않는다(2026-12-05 코디네이터 결정)
+export function exitedAfterMerge(items: Record<string, unknown>[], rows: Json[]): Set<string> {
+  const exited = new Set(rows.filter((row) => row.dispatchStatus === 'failed' && objectOr(objectOr(row.projection).stage).detail === 'process_exited').map((row) => String(row.dispatchId)))
+  const numbers = (value: unknown): Set<number> => new Set((String(value ?? '').match(/\d+/g) ?? []).map(Number))
+  const found = new Set<string>()
+  for (const item of items) {
+    const merged = numbers(item['merged-pr'])
+    if (item.status === 'done') for (const pr of numbers(item.pr)) merged.add(pr)
+    for (const row of boardWorkerRows(item)) {
+      if ((row.status === 'working' || row.status === 'lost') && row.dispatch && exited.has(row.dispatch) && typeof row.pr === 'number' && merged.has(row.pr)) found.add(row.dispatch)
+    }
+  }
+  return found
 }

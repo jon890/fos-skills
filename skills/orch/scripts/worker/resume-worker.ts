@@ -13,7 +13,7 @@
 //        (resume 한 화면은 앞 대화의 한도 오류 줄이 다시 그려져 error 로 보일 수 있다)
 //     7. worker-start --task <T> --terminal <새> --worktree path:<W> --run <Run> 으로 같은 Task 에 잇는다.
 //        Task 가 failed, blocked 면 --retry-of <옛 dispatch> 를 붙인다
-//     8. launched-workers 기록(실행 설정 agent, model, effort 포함)을 쓰고 RESUMED 를 낸다. 요청 폴더를 지운다. 실패하면 진단을 위해 남긴다
+//     8. launched-workers 기록(실행 설정 agent, model, effort 포함)을 쓰고, 보드의 옛 dispatch 줄을 새 dispatch 로 바꾼 뒤(lib/board-relink.ts) RESUMED 를 낸다. 요청 폴더를 지운다. 실패하면 진단을 위해 남긴다
 // Run 은 옛 dispatch 의 runId 다. --run 을 주면 그 값과 같은지만 본다. 다른 Run 의 worker 를 지금 Run 으로 잇지 않는다.
 //
 // 실행 설정은 그 dispatch 의 launched-workers 기록(앞 resume 이 적은 것)을 먼저, 없으면 worker-show 의 launch.effective, requested 를 본다.
@@ -39,7 +39,7 @@
 //     start-agent  3 / 정리됨 / 닫는다 / 같은 명령(정리된 dispatch 를 settled 로 받는다)
 //     link         1 / 정리됨 / 닫지 않고 handle 을 낸다 / orch worker launch --task … -- --terminal <새> 하나. 같은 명령은 안내하지 않는다.
 //                  잇기 전 Task 상태를 읽지 못한 것도 이 단계다(NEXT 는 상태 확인 뒤 worker-start)
-//     3~6 단계에서 새 터미널을 닫지 못하면 RESUME-WARN 으로 그 handle 을 알린다. 잇기 뒤 기록 실패는 RESUME-WARN 으로 내고 RESUMED 를 낸다.
+//     3~6 단계에서 새 터미널을 닫지 못하면 RESUME-WARN 으로 그 handle 을 알린다. 잇기 뒤 기록이나 보드 줄 바꾸기 실패는 RESUME-WARN 으로 내고 RESUMED 를 낸다.
 // 사용법 오류는 2 다. 재시도와 자동 대체(새 worker 띄우기)는 하지 않는다.
 //
 // 잠금(<orch 루트>/state/resume/<dispatch>/lock): 이미 있으면 그 pid 가 살아 있거나 그 terminal 이 열려 있을 때 RESUME-FAIL target 이다.
@@ -58,6 +58,7 @@ import { orchWord } from '../lib/commands.ts'
 import { real } from '../lib/fs.ts'
 import { mainCheckout } from '../lib/git.ts'
 import { readLaunch, recordLaunch } from '../lib/launched.ts'
+import { relinkBoard } from '../lib/board-relink.ts'
 import { orca, orcaJson } from '../lib/orca.ts'
 import { emit } from '../lib/output.ts'
 import { ensure } from '../lib/paths.ts'
@@ -398,8 +399,9 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   }
   // 8. 기록
   // 이미 이어졌으므로 기록이 실패해도 RESUMED 를 낸다. 실패로 알리면 이어진 worker 옆에 새 worker 를 띄울 수 있다
+  let branch: string | null = null
   try {
-    const branch = [...worktreePaths(repo)].find(([, path]) => real(path) === target.worktree)?.[0] ?? null
+    branch = [...worktreePaths(repo)].find(([, path]) => real(path) === target.worktree)?.[0] ?? null
     const spec = readLaunch(repo, dispatchId)?.spec ?? null
     if (!spec) emit('RESUME-WARN spec 기록 없음')
     // 실행 설정을 옮겨 적어 이 dispatch 가 다시 멈췄을 때도 resume 할 수 있게 한다
@@ -408,6 +410,9 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   } catch (error) {
     emit(`RESUME-WARN launched-workers 기록을 쓰지 못했다: ${(error as Error).message}`)
   }
+  // 보드 줄이 옛 dispatch 에 남으면 옛 것이 failed 로 닫힐 때 새 dispatch 가 성공해도 끊김으로 남는다
+  const board = relinkBoard(repo, target.worktree, branch, dispatchId, newDispatch)
+  if (board) emit(`RESUME-WARN ${board}`)
   emit(`RESUMED ${newDispatch} ${fresh} ${session}`)
   rmSync(dir, { recursive: true, force: true })
   return 0
