@@ -28,11 +28,17 @@
 // 편집 직후 자동 검사 (settings.json 은 머신 로컬이라 추적하지 않으므로 여기 남긴다).
 // 하네스 설정의 PostToolUse 훅에 `node <이 파일 경로> --hook` 을 걸면 .md 를 쓸 때마다 검사한다.
 // Claude Code 의 예시는 README.md 의 「훅 설정」이 소유한다.
+// --hook 은 파일을 통째로 검사한 뒤, git diff HEAD 에서 더하거나 바꾼 줄의 발견만 알린다.
+// 손대지 않은 줄의 발견은 건수 한 줄로만 알린다. 추적하지 않는 파일은 모든 줄이 이번 변경이다.
+// git 저장소 밖이거나 diff 를 구하지 못하면 파일 전체를 알린다. 줄 범위는 check-diff.ts 의 --base HEAD 와 같다.
+// 상대 경로는 프로세스의 현재 폴더 기준으로 절대 경로로 바꾼 뒤 git 에 넘긴다. 작업 폴더만 바꾸고 원 경로를 넘기면 경로가 두 번 붙는다.
+// 알리는 줄의 계약은 references/markdown-readability.md 의 「훅이 알리는 줄」이 소유한다.
 //
 // 이 파일은 명령으로 실행될 때만 스스로 돈다.
 
+import { spawnSync } from 'node:child_process'
 import { existsSync, realpathSync, statSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { isMain, readStdin, write } from './io.ts'
 import { pyJson, pyLen, pyReadText, pySplitLines, pyStrCompare, pyStrip, PY_SPACE } from './kit/py.ts'
 
@@ -415,8 +421,68 @@ export function check(paths: string[], rules: string, matchers: Matcher[]): numb
 
 const record = (value: unknown): Record<string, unknown> | null => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null)
 
+// check-diff.ts addedLines 와 같은 hunk 머리. `@@ -이전 +시작,개수 @@` 에서 새 쪽 줄만 모은다.
+const DIFF_HUNK = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/
+
+// 훅이 이번 변경으로 볼 줄.
+// null 은 git 밖이거나 diff 를 구하지 못한 경우라 호출한 쪽이 파일 전체를 본다.
+// 'all' 은 추적하지 않는 파일이라 모든 줄이 이번 변경이다.
+function changedLineScope(path: string): Set<number> | 'all' | null {
+  // 훅 입력은 docs/doc.md 같은 상대 경로일 수 있다. cwd 를 dirname 으로 두고 그 경로를 그대로 넘기면
+  // docs/docs/doc.md 를 조회해, 추적 중인 파일도 새 파일로 보인다.
+  const absolute = resolve(path)
+  const cwd = dirname(absolute)
+  const run = (args: string[]) => {
+    const done = spawnSync('git', args, { cwd, encoding: 'utf8' })
+    if (done.error || done.signal) return null
+    return { status: done.status ?? 1, stdout: String(done.stdout ?? '').replace(/\r\n?/g, '\n') }
+  }
+  const top = run(['rev-parse', '--show-toplevel'])
+  if (!top || top.status !== 0) return null
+  // 인덱스에 없으면 새 파일이다. diff 는 추적하지 않는 파일을 빈 결과로 보이므로 모든 줄을 이번 변경으로 본다.
+  const listed = run(['ls-files', '--error-unmatch', '--', absolute])
+  if (!listed) return null
+  if (listed.status !== 0) return 'all'
+  const diff = run(['diff', '-U0', '--no-color', '--no-ext-diff', 'HEAD', '--', absolute])
+  if (!diff || diff.status !== 0) return null
+  const lines = new Set<number>()
+  for (const row of diff.stdout.split('\n')) {
+    const hunk = DIFF_HUNK.exec(row)
+    if (!hunk) continue
+    const start = Number(hunk[1])
+    const count = hunk[2] === undefined ? 1 : Number(hunk[2])
+    for (let i = start; i < start + count; i++) lines.add(i)
+  }
+  return lines
+}
+
+function findingLine(path: string, row: string): number | null {
+  const prefix = `${path}:`
+  if (!row.startsWith(prefix)) return null
+  const matched = /^(\d+)/.exec(row.slice(prefix.length))
+  return matched ? Number(matched[1]) : null
+}
+
+// 이번 변경 줄의 발견만 남긴다. 나머지는 건수 한 줄이다. 보여줄 줄이 없으면 null.
+function hookRows(path: string, found: string[], warnings: string[]): string[] | null {
+  const rows = [...found, ...warnings]
+  if (!rows.length) return null
+  const scope = changedLineScope(path)
+  if (scope === null || scope === 'all') return rows
+  const fresh: string[] = []
+  let oldCount = 0
+  for (const row of rows) {
+    const line = findingLine(path, row)
+    if (line !== null && scope.has(line)) fresh.push(row)
+    else oldCount += 1
+  }
+  if (oldCount > 0) fresh.push(`기존 줄 발견 ${oldCount}건. 이번 변경이 아니라 고치지 않는다.`)
+  return fresh.length ? fresh : null
+}
+
 // PostToolUse 훅 모드의 판단. stdin 의 tool 입력 JSON 에서 편집된 파일 하나를 뽑아 검사하고,
-// 위반이 있을 때만 모델 컨텍스트로 되돌릴 JSON 을 돌려준다. 없으면 null 이다. 작업을 막지 않는다.
+// 알릴 내용이 있을 때만 모델 컨텍스트로 되돌릴 JSON 을 돌려준다. 없으면 null 이다. 작업을 막지 않는다.
+// 손대지 않은 줄은 문장 대신 건수만 담는다. git 밖이거나 diff 를 구하지 못하면 파일 전체를 담는다.
 export function runHook(input: string, rules: string, matchers: Matcher[]): object | null {
   let payload: unknown
   try {
@@ -432,9 +498,10 @@ export function runHook(input: string, rules: string, matchers: Matcher[]): obje
   if (isFile(rules) && sameFile(target, rules)) return null
 
   const [found, warnings] = scan(target, matchers)
-  if (!found.length && !warnings.length) return null
+  const rows = hookRows(target, found, warnings)
+  if (!rows) return null
 
-  const context = '한국어 표기 정책 점검 — 방금 편집한 파일에서 발견했다. 금지어는 지금 고치고, 경고는 문맥을 보고 판단한다.\n' + [...found, ...warnings].join('\n')
+  const context = '한국어 표기 정책 점검 — 방금 편집한 파일에서 발견했다. 금지어는 지금 고치고, 경고는 문맥을 보고 판단한다.\n' + rows.join('\n')
   return { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: context } }
 }
 

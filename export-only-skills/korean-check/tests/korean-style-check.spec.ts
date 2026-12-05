@@ -9,7 +9,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSy
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { loadAdvice } from '../scripts/korean-style-check.ts'
-import { RULES, SCRIPTS_DIR, STYLE, cleanEnv, findingsByLine, git, initRepo, lineOf, run, sampleFile, tempDir, write } from './helpers.ts'
+import { GIT_ENV, RULES, SCRIPTS_DIR, STYLE, cleanEnv, findingsByLine, git, initRepo, lineOf, run, sampleFile, tempDir, write } from './helpers.ts'
 
 const style = (args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; input?: string } = {}) => run(STYLE, { ...opts, args })
 
@@ -490,6 +490,107 @@ describe('훅 모드', () => {
     const done = hook({ tool_input: { file_path: write(join(tempDir(), 'a.md'), '트리아지\n') } }, cleanEnv({ KOREAN_STYLE_RULES: empty }))
     assert.deepEqual([done.code, done.stdout], [0, ''])
     assert.ok(done.stderr.includes('금지어를 추출하지 못했다'))
+  })
+
+  // 저장소 안 파일은 git diff HEAD 의 더하거나 바꾼 줄만 발견으로 알린다. 저장소 밖은 위를 그대로 따른다.
+  const committed = (before: string, after: string) => {
+    const root = initRepo(tempDir())
+    const path = write(join(root, 'doc.md'), before)
+    git(root, 'add', '.')
+    git(root, 'commit', '-q', '-m', 'init')
+    write(path, after)
+    return path
+  }
+  const rowsOf = (stdout: string) => (JSON.parse(stdout).hookSpecificOutput.additionalContext as string).split('\n').slice(1)
+
+  test('git 저장소 밖 파일은 손대지 않은 줄의 금지어까지 알린다', () => {
+    const path = write(join(tempDir(), 'a.md'), '장애를 트리아지한다.\n')
+    const done = hook({ tool_input: { file_path: path } })
+    assert.equal(done.code, 0)
+    const rows = rowsOf(done.stdout)
+    assert.equal(rows[0], `${path}:1: 금지어 "트리아지" (열 5, 걸린 글자 "트리아지") — korean-style 매핑 표의 권장 표현으로`)
+    assert.equal(rows.length, 1)
+  })
+  test('더한 줄의 금지어는 알리고 커밋된 줄의 금지어는 건수만 알린다', () => {
+    const before = '장애를 트리아지한다.\n깨끗한 문장이다.\n'
+    const path = committed(before, `${before}결과를 스윕한다.\n`)
+    const done = hook({ tool_input: { file_path: path } }, GIT_ENV)
+    assert.equal(done.code, 0)
+    const rows = rowsOf(done.stdout)
+    assert.deepEqual(rows, [
+      `${path}:3: 금지어 "스윕" (열 5, 걸린 글자 "스윕") — korean-style 매핑 표의 권장 표현으로`,
+      '기존 줄 발견 1건. 이번 변경이 아니라 고치지 않는다.',
+    ])
+    assert.ok(!done.stdout.includes('트리아지'))
+  })
+  test('이번 변경 줄이 깨끗하면 커밋된 금지어 문장은 없고 건수만 있다', () => {
+    const path = committed('장애를 트리아지한다.\n결과를 스윕한다.\n깨끗한 문장이다.\n', '장애를 트리아지한다.\n결과를 스윕한다.\n깨끗한 문장이다. 끝.\n')
+    const done = hook({ tool_input: { file_path: path } }, GIT_ENV)
+    assert.equal(done.code, 0)
+    const rows = rowsOf(done.stdout)
+    assert.deepEqual(rows, ['기존 줄 발견 2건. 이번 변경이 아니라 고치지 않는다.'])
+    assert.ok(!done.stdout.includes('트리아지'))
+    assert.ok(!done.stdout.includes('스윕'))
+  })
+  test('바꾼 줄의 금지어는 알리고 바꾸지 않은 줄은 건수로 남긴다', () => {
+    const path = committed('장애를 트리아지한다.\n둘째 단락이다.\n', '장애를 트리아지한다.\n둘째 스파이크다.\n')
+    const done = hook({ tool_input: { file_path: path } }, GIT_ENV)
+    const rows = rowsOf(done.stdout)
+    assert.ok(rows[0].startsWith(`${path}:2: 금지어 "스파이크"`), rows[0])
+    assert.equal(rows[1], '기존 줄 발견 1건. 이번 변경이 아니라 고치지 않는다.')
+    assert.ok(!done.stdout.includes('트리아지'))
+  })
+  test('이번 변경의 경고는 알리고 커밋된 금지어는 건수에 넣는다', () => {
+    const path = committed('장애를 트리아지한다.\n', '장애를 트리아지한다.\n배포 + 검증을 한다.\n')
+    const done = hook({ tool_input: { file_path: path } }, GIT_ENV)
+    const rows = rowsOf(done.stdout)
+    assert.match(rows[0], /:2: 경고: 인라인/)
+    assert.equal(rows[1], '기존 줄 발견 1건. 이번 변경이 아니라 고치지 않는다.')
+    assert.ok(!done.stdout.includes('트리아지'))
+  })
+  test('추적하지 않는 새 파일은 모든 줄의 금지어를 알린다', () => {
+    const root = initRepo(tempDir())
+    write(join(root, 'keep.md'), '문제 없는 문장이다.\n')
+    git(root, 'add', '.')
+    git(root, 'commit', '-q', '-m', 'init')
+    const path = write(join(root, 'new.md'), '장애를 트리아지한다.\n')
+    const done = hook({ tool_input: { file_path: path } }, GIT_ENV)
+    const rows = rowsOf(done.stdout)
+    assert.equal(rows[0], `${path}:1: 금지어 "트리아지" (열 5, 걸린 글자 "트리아지") — korean-style 매핑 표의 권장 표현으로`)
+    assert.equal(rows.length, 1)
+  })
+  test('커밋이 없어 diff 를 구하지 못하면 파일 전체를 알린다', () => {
+    const root = initRepo(tempDir())
+    const path = write(join(root, 'doc.md'), '장애를 트리아지한다.\n깨끗한 문장이다.\n')
+    git(root, 'add', '.')
+    const done = hook({ tool_input: { file_path: path } }, GIT_ENV)
+    const rows = rowsOf(done.stdout)
+    assert.equal(rows[0], `${path}:1: 금지어 "트리아지" (열 5, 걸린 글자 "트리아지") — korean-style 매핑 표의 권장 표현으로`)
+    assert.ok(!rows.some((row) => row.startsWith('기존 줄 발견')))
+  })
+  test('상대 경로는 그 파일의 diff 로 보고 손대지 않은 줄은 건수만 알린다', () => {
+    const root = initRepo(tempDir())
+    const path = write(join(root, 'nested', 'doc.md'), '장애를 트리아지한다.\n깨끗한 문장이다.\n')
+    git(root, 'add', '.')
+    git(root, 'commit', '-q', '-m', 'init')
+    write(path, '장애를 트리아지한다.\n깨끗한 문장이다.\n결과를 스윕한다.\n')
+    const relative = join('nested', 'doc.md')
+    const done = style(['--hook'], { input: JSON.stringify({ tool_input: { file_path: relative } }), env: GIT_ENV, cwd: root })
+    assert.equal(done.code, 0)
+    const rows = rowsOf(done.stdout)
+    assert.deepEqual(rows, [
+      `${relative}:3: 금지어 "스윕" (열 5, 걸린 글자 "스윕") — korean-style 매핑 표의 권장 표현으로`,
+      '기존 줄 발견 1건. 이번 변경이 아니라 고치지 않는다.',
+    ])
+    assert.ok(!done.stdout.includes('트리아지'))
+  })
+  test('코드 블록에 더한 금지어는 알리지 않고 커밋된 줄은 건수만 남긴다', () => {
+    const before = '장애를 트리아지한다.\n'
+    const path = committed(before, `${before}\`\`\`\n트리아지 예시\n\`\`\`\n`)
+    const done = hook({ tool_input: { file_path: path } }, GIT_ENV)
+    const rows = rowsOf(done.stdout)
+    assert.deepEqual(rows, ['기존 줄 발견 1건. 이번 변경이 아니라 고치지 않는다.'])
+    assert.ok(!done.stdout.includes('트리아지'))
   })
 })
 
