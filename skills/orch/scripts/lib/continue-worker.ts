@@ -27,6 +27,13 @@
 //     끝난 dispatch 는 PR 이 없어도 --spec --note 로 후속 Task 를 연다.
 //     이 길로 보낸 횟수는 브랜치와 단계(PR 없음, PR 번호)마다 <orch 루트>/state/continue-stops.json 에 센다. STOP_LIMIT 번이면 더 보내지 않는다.
 //     전송이 성공한 뒤에만 센다. PR 이 열리면 단계가 바뀌어 처음부터 센다.
+//
+// PR 을 열기 전에 온 완료 보고 되돌리기(early 옵션. 상주 루프가 근거 없는 worker_done 에 켠다):
+//     worker 가 PR 을 열기 전에 worker_done 을 보내면 dispatch 가 completed 로 닫혀 코디네이터가 다시 띄워야 했다
+//     (2026-12-04 fos-assistant purchase-pr5, verify-tools-pr2-3). 열린 PR 이 없을 때도 멈춘 worker 와 같은 기준으로 대상을 고르고
+//     (띄운 뒤 머지된 PR 이 있으면 끝난 일), 후속 Task 로 earlyNote 를 보낸다(사용자 결정 2026-12-05).
+//     같은 브랜치의 PR 없는 단계는 한 번만 되돌린다. 루프가 되돌린 브랜치를 excludeBranches 로 넘기고, 두 번째는 수동 명령을 이유에 적어 건너뛴다.
+//     continue-stops.json 의 횟수는 세지 않는다. 그 기록은 멈춘 worker 이어 보내기의 몫이다.
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -102,6 +109,14 @@ export function continueNote(pr: number): string {
     'PR 이 MERGED 인 것을 확인한 뒤에만 worker_done 을 다시 보낸다.'
 }
 
+// PR 을 열기 전에 worker_done 을 보낸 worker 에게 보내는 글. 할 일을 첫머리에 둔다
+export function earlyNote(): string {
+  return '앞서 보낸 worker_done 은 취소한다. 아직 PR 이 없어 지시서의 완료 기준을 채우지 않았다. ' +
+    '이 턴에서 바로 지시서의 남은 할 일을 이어 한다. 계획이나 「이어 가겠다」 만 쓰고 턴을 끝내지 않는다. ' +
+    'PR 을 열고 머지될 때까지 맡으며, 지시서의 완료 기준을 채운 뒤에만 worker_done 을 보낸다. ' +
+    '판단이 필요하면 ask 로 묻고, 의도한 대기는 orca orchestration task-update --note 로 기록한다. 끝낼 수 없으면 worker_done --outcome failed 로 이유를 알린다.'
+}
+
 // 보고 없이 턴을 끝낸 worker 에게 보내는 글. 할 일을 첫머리에 둔다
 export function stoppedNote(pr: number | null): string {
   const head = '앞 턴이 보고 없이 끝났다. 이 턴에서 바로 지시서의 남은 할 일을 이어 한다. 계획이나 「이어 가겠다」 만 쓰고 턴을 끝내지 않는다. '
@@ -129,7 +144,8 @@ function mergedPrOf(repo: string, branch: string, since: number | null): { ok: t
 }
 
 // 이어 맡길 대상인지 본다. 대상이 아니면 이유를 낸다. noPr 이면 아직 PR 을 열지 않은 브랜치도 대상이다(pr null)
-export function continueTarget(repo: string, dispatch: string, knownPr: number | null = null, exclude: readonly number[] = [], noPr = false): { target: Target } | { skip: string } | { error: string } {
+// excludeBranches 에 든 브랜치는 PR 없는 대상에서 뺀다(머리 주석의 「PR 을 열기 전에 온 완료 보고 되돌리기」)
+export function continueTarget(repo: string, dispatch: string, knownPr: number | null = null, exclude: readonly number[] = [], noPr = false, excludeBranches: readonly string[] = []): { target: Target } | { skip: string } | { error: string } {
   const spec = specOf(repo, dispatch)
   if (typeof spec === 'string') return { skip: spec }
   const open = openPrOf(repo, spec.branch)
@@ -138,6 +154,9 @@ export function continueTarget(repo: string, dispatch: string, knownPr: number |
     const merged = mergedPrOf(repo, spec.branch, launchedSince(repo, spec.spec, spec.branch))
     if (!merged.ok) return { error: merged.error }
     if (merged.merged) return { skip: `${spec.branch} 의 PR 이 이 worker 를 띄운 뒤 이미 머지됐다` }
+    if (excludeBranches.includes(spec.branch)) {
+      return { skip: `${spec.branch} 은 PR 을 열기 전에 이미 한 번 되돌렸다. 또 되돌리지 않는다. 이어 맡기려면 orch worker continue --dispatch ${dispatch}` }
+    }
     return { target: { dispatch, run: spec.run, spec: spec.spec, branch: spec.branch, pr: null } }
   }
   if (!open.pr) return { skip: `${spec.branch} 의 열린 PR 이 없다(머지됐거나 아직 열지 않았다)` }
@@ -187,9 +206,11 @@ function countStop(repo: string, key: string): number {
 
 // 대상이면 send-to-worker 로 후속 지시를 보낸다. run 은 지정이 우선이고 없으면 띄우기 기록의 Run 이다
 // stopped 는 `orch worker continue` 가 켠다. PR 없는 브랜치와, 살아 있지만 턴을 끝낸 dispatch 도 이어 보낸다(머리 주석의 「멈춘 worker 이어 보내기」)
-export async function continueWorker(repo: string, dispatch: string, options: { notMain?: string; run?: string | null; knownPr?: number | null; exclude?: readonly number[]; stopped?: boolean } = {}): Promise<Continued> {
+// early 는 상주 루프가 근거 없는 worker_done 에 켠다. 끝난 dispatch 의 PR 없는 브랜치도 한 번 되돌린다(머리 주석의 「PR 을 열기 전에 온 완료 보고 되돌리기」)
+export async function continueWorker(repo: string, dispatch: string, options: { notMain?: string; run?: string | null; knownPr?: number | null; exclude?: readonly number[]; excludeBranches?: readonly string[]; stopped?: boolean; early?: boolean } = {}): Promise<Continued> {
   const stopped = options.stopped === true
-  const found = continueTarget(repo, dispatch, options.knownPr ?? null, options.exclude ?? [], stopped)
+  const early = options.early === true && !stopped
+  const found = continueTarget(repo, dispatch, options.knownPr ?? null, options.exclude ?? [], stopped || early, options.excludeBranches ?? [])
   if ('skip' in found) return { kind: 'skip', reason: found.skip }
   if ('error' in found) return { kind: 'fail', reason: `PR 상태를 읽지 못했다: ${found.error}` }
   const target = found.target
@@ -198,7 +219,7 @@ export async function continueWorker(repo: string, dispatch: string, options: { 
   const live = LIVE_DISPATCH.has(status.status)
   if (live && !(stopped && status.turnEnded)) return { kind: 'skip', reason: `${dispatch} 는 아직 살아 있다(${status.status}). 끝난 뒤에 다시 한다` }
   // 상한을 세는 길: 멈춘 채 살아 있는 dispatch 와 PR 없는 브랜치. 머지 전 worker_done 을 되돌리는 길은 루프의 exclude 가 막는다
-  const counted = live || target.pr === null
+  const counted = live || (stopped && target.pr === null)
   const key = stopKey(target)
   const before = counted ? (readStops(repo)[key] ?? 0) : 0
   if (counted && before >= STOP_LIMIT) {
@@ -206,7 +227,7 @@ export async function continueWorker(repo: string, dispatch: string, options: { 
   }
   const run = options.run ?? target.run
   const send = process.env.SEND_TO_WORKER || scriptPath('send-to-worker')
-  const note = counted ? stoppedNote(target.pr?.number ?? null) : continueNote(target.pr!.number)
+  const note = counted ? stoppedNote(target.pr?.number ?? null) : target.pr ? continueNote(target.pr.number) : earlyNote()
   const args = live
     ? ['--dispatch', dispatch, '--no-reply', '--body', note, ...(run ? ['--run', run] : [])]
     : ['--dispatch', dispatch, '--spec', target.spec, '--note', note, '--origin', counted ? 'stopped' : 'returned', ...(run ? ['--run', run] : [])]
