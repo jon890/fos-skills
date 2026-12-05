@@ -254,3 +254,23 @@ test('공유 캐시가 켜져 있어도 새 머지 커밋이 생기면 PR 목록
   s.merge(122, [[[`${FEATURE}/tasks/x/index.json`, '{}\n']], [['skills/x.ts', 'x\n']], [[`${FEATURE}/tasks/x/index.json`, null]]], { rebase: true })
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #122 link implementation -> verify', 'BOARD-FOLLOW-DONE 1'])
 })
+
+test('한글 기능 폴더도 경로 그대로 찾는다', (t) => {
+  const folder = 'docs/features/알림'
+  const s = setup(t, (repo) => [{ ...featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]]), feature: folder }])
+  s.tick()
+  s.merge(141, [[[`${folder}/design.md`, '# 설계\n']]])
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #141 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
+})
+
+test('목록이 한도까지 차면 목록 밖의 rebase PR 을 SHA 로 찾는다', (t) => {
+  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  s.tick()
+  s.merge(151, [[[`${FEATURE}/design.md`, '# 설계\n']], [['README.md', 'again\n']]], { rebase: true })
+  const sha = sh(s.dev, 'rev-parse', 'HEAD')
+  const pr = JSON.parse(readFileSync(s.gh.path + '.rules.json', 'utf8')).rules.at(-1).stdout
+  const target = JSON.parse(pr)[0]
+  const filler = Array.from({ length: 50 }, (_, i) => ({ number: 1000 + i, mergedAt: target.mergedAt, mergeCommit: { oid: `f${i}`.padEnd(40, '0') }, headRefName: `x${i}`, body: '' }))
+  s.gh.setRules([{ args: ['--search', sha], stdout: JSON.stringify([target]) }, { args: ['pr', 'list'], stdout: JSON.stringify(filler) }])
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #151 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
+})

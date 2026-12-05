@@ -45,6 +45,9 @@ import { loopCaller } from '../lib/main-guard-context.ts'
 
 const USAGE = '사용법: board-follow.ts [--repo <폴더>] [--board <파일>] [--run <Run>] [--dry-run] [--since <커밋>] [--not-main <이유>]'
 
+// 한글 같은 경로를 따옴표와 이스케이프 없이 받는다. 기능 폴더 이름과 그대로 비교하기 위해서다
+const RAW_PATHS = ['-c', 'core.quotePath=false']
+const LIST_LIMIT = 50
 const NOT_A_PR = /Could not resolve to a PullRequest|no pull requests? found|not found/i
 
 type MergedPr = { number: string; mergedAt: string; commit: string; head: string; body: string; headlines: string[] }
@@ -91,12 +94,12 @@ function linkInput(root: string, pr: MergedPr): LinkInput | null {
       rebased = true
     }
   }
-  const final = git(root, ['diff', '--no-renames', '--name-status', start, commit])
+  const final = git(root, [...RAW_PATHS, 'diff', '--no-renames', '--name-status', start, commit])
   if (final.code !== 0) return null
   const finalFiles = nameStatus(final.stdout)
   let commitFiles: FileChange[] = []
   if (ids.length > 1 || rebased) {
-    const log = git(root, ['log', '--no-renames', '--format=', '--name-status', ids.length > 1 ? `${commit}^1..${commit}^2` : `${start}..${commit}`])
+    const log = git(root, [...RAW_PATHS, 'log', '--no-renames', '--format=', '--name-status', ids.length > 1 ? `${commit}^1..${commit}^2` : `${start}..${commit}`])
     if (log.code !== 0) return null
     commitFiles = nameStatus(log.stdout)
   }
@@ -104,7 +107,7 @@ function linkInput(root: string, pr: MergedPr): LinkInput | null {
   for (const file of finalFiles) {
     if (!/^docs\/features\/.+\/spec\.md$/.test(file.path) || file.status.startsWith('D')) continue
     const text = git(root, ['show', `${commit}:${file.path}`])
-    const diff = git(root, ['diff', '-U0', start, commit, '--', file.path])
+    const diff = git(root, [...RAW_PATHS, 'diff', '-U0', start, commit, '--', file.path])
     if (text.code !== 0 || diff.code !== 0) return null
     specs[file.path] = { added: file.status.startsWith('A'), changedLines: changedLines(diff.stdout), text: text.stdout }
   }
@@ -134,7 +137,7 @@ function stepsOf(board: string, id: string): BoardStep[] | null {
 // 머지 커밋마다 PR. null 이면 gh 조회가 실패했다
 function mergedPrs(root: string, base: string, tip: string, commits: { sha: string; subject: string }[]): MergedPr[] | null {
   type Row = { number?: unknown; mergedAt?: unknown; mergeCommit?: { oid?: unknown } | null; headRefName?: unknown; body?: unknown; state?: unknown; commits?: unknown }
-  const list = ghJson<Row[]>(['pr', 'list', '--state', 'merged', '--base', base, '--limit', '50', '--json', 'number,mergedAt,mergeCommit,headRefName,body,commits'],
+  const list = ghJson<Row[]>(['pr', 'list', '--state', 'merged', '--base', base, '--limit', String(LIST_LIMIT), '--json', 'number,mergedAt,mergeCommit,headRefName,body,commits'],
     // 공유 캐시(60초)가 새 머지 전의 목록을 돌려주면 번호 없는 rebase PR 이 빠진 채 커서가 넘어간다. 끝 커밋을 열쇠에 넣어 새 커밋마다 새로 읽는다
     { cwd: root, cacheKey: `board-follow:${tip}`, ttlSeconds: () => 60 })
   if (!list.ok || !Array.isArray(list.data)) return null
@@ -146,7 +149,15 @@ function mergedPrs(root: string, base: string, tip: string, commits: { sha: stri
     const row = bySha.get(sha)
     if (row) { found.push(toPr(row, sha)); continue }
     const number = /^Merge pull request #(\d+)/.exec(subject)?.[1] ?? /\(#(\d+)\)\s*$/.exec(subject)?.[1]
-    if (!number) continue
+    if (!number) {
+      // 목록이 한도까지 찼으면 목록 밖의 rebase PR 일 수 있어 SHA 로 찾는다. 찾지 못한 커밋(직접 push, rebase 중간 커밋)은 건너뛴다
+      if (list.data.length < LIST_LIMIT) continue
+      const search = ghJson<Row[]>(['pr', 'list', '--state', 'merged', '--base', base, '--search', sha, '--limit', '5', '--json', 'number,mergedAt,mergeCommit,headRefName,body,commits'], { cwd: root })
+      if (!search.ok || !Array.isArray(search.data)) return null
+      const hit = search.data.find((one) => one.mergeCommit?.oid === sha)
+      if (hit) found.push(toPr(hit, sha))
+      continue
+    }
     const one = ghJson<Row>(['pr', 'view', number, '--json', 'number,state,mergedAt,mergeCommit,headRefName,body,commits'], { cwd: root })
     // 제목의 번호가 PR 이 아니면(직접 push 한 커밋이 이슈 번호로 끝난다) 그 커밋만 건너뛴다. 일시 장애만 커서를 멈춘다
     if (!one.ok && NOT_A_PR.test(one.error)) continue
