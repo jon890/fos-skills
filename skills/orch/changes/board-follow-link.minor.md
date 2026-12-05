@@ -1,0 +1,3 @@
+- 루프가 다른 세션, 이 Run 밖, 사람이 머지한 PR 을 바꾼 파일의 기능 폴더로 찾아 보드 기능 항목에 연결하고 기능 단계를 올린다. 연결은 `BOARD-AUTO` 로 알리고 `orch board undo` 로 되돌린다.
+- 판정이 애매하면 붙이지 않고 `BOARD-LINK-HOLD` 를 PR 마다 한 번 보낸다. `orch board ignore <항목> <PR>` 로 빼고, `orch board follow [--dry-run] [--since <커밋>]` 로 한 번 돌리거나 지난 머지를 다시 판정한다.
+- 압축 뒤 사건 목록이 연결을 기다리거나 보류한 PR 을 보인다.

@@ -9,9 +9,11 @@
 // 짧은 출력: BOARD-SET, BOARD-STEP, BOARD-STEP-ADD 한 줄. show 는 BOARD 머리와 미완료 단계.
 // clear-done 은 고친 항목마다 BOARD-CLEAR <항목> <지운 수> 0/<남은 수>, 없으면 BOARD-NONE. 건너뛴 이유는 stderr 다.
 // undo 는 마지막 자동 반영(board.ts 의 「자동 반영 기록」)을 되돌리고 BOARD-UNDO <항목> <종류> PR #<N> 을, 거절하면 BOARD-UNDO-REFUSED <항목>: <이유> 와 종료 코드 1 을 낸다.
+// ignore 는 다른 세션 PR 연결 기록(lib/board-follow-state.ts)에서 그 PR 을 ignored 로 두고 BOARD-IGNORE <항목> PR #<N> 을 낸다. 보드는 쓰지 않는다.
 // 진입점의 --full 은 모든 줄도 낸다. 종료 코드: 0 성공, 1 거절, 2 사용법·설정 오류.
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { unmatchedRecords, unmatchedLine, unmatchedResolved } from '../lib/board-unmatched.ts'
+import { setRecord, updateFollowState } from '../lib/board-follow-state.ts'
 import { parseArgs } from 'node:util'
 import { taskAdapter } from '../lib/task-adapters.ts'
 import { normalizeRef } from '../core/task-adapters.ts'
@@ -41,6 +43,7 @@ const USAGE = `사용법:
   orch board clear-done <항목>
   orch board clear-done --all
   orch board undo <항목> (루프가 마지막으로 자동 반영한 것을 되돌린다. 반영 뒤 그 줄이나 칸이 바뀌었으면 거절한다)
+  orch board ignore <항목> <PR> (다른 세션 PR 연결이 그 PR 을 그 항목에 붙이지 않고 알림과 사건 목록에서도 뺀다)
   공통: [--repo <폴더>] [--board <파일>] [--full]
   - 로 시작하는 글은 그대로 받지 않는다. "10. - 하위 항목"처럼 단계 번호를 앞에 붙인다.`
 const OPTIONS = { ...MAIN_GUARD_OPTIONS,
@@ -59,6 +62,22 @@ type View = {
 
 function priorityText(priority: number | undefined): string {
   return priority === undefined ? '' : ` 우선순위 ${priority}`
+}
+
+// 연결 기록(lib/board-follow-state.ts)의 그 PR 을 ignored 로 둔다. 아직 본 적 없는 PR 이면 미리 적어 나중에도 붙이지 않는다. 보드는 쓰지 않는다
+function ignoreLink(repo: string, id: string, pr: string): number {
+  try {
+    updateFollowState(repo, (state) => {
+      const record = state.prs[id]?.[pr]
+      if (record) record.state = 'ignored'
+      else setRecord(state, id, pr, { state: 'ignored', mergedAt: '', stages: [], notified: null })
+    })
+  } catch (e) {
+    process.stderr.write(`연결 기록을 쓰지 못했다: ${(e as Error).message}\n`)
+    return 1
+  }
+  console.log(`BOARD-IGNORE ${id} PR #${pr}`)
+  return 0
 }
 
 function main(argv: string[]): number {
@@ -82,6 +101,13 @@ function main(argv: string[]): number {
   if (verb === 'clear-done' && (values.json || values.status !== undefined || values.on !== undefined)) return usage()
   if (verb === 'del' && (values.json || values.status !== undefined || values.on !== undefined)) return usage()
   if ((values.json && !['get', 'list', 'show'].includes(verb)) || (values.status !== undefined && verb !== 'list') || (values.on !== undefined && ['get', 'list', 'show'].includes(verb))) return usage()
+  if (verb === 'ignore') {
+    if (args.length !== 3 || !/^#?\d+$/.test(third) || values.json || values.status !== undefined || values.on !== undefined) return usage()
+    const repo = values.repo ?? process.cwd()
+    const mainGuard = guardWrite(repo, 'board ignore', values['not-main'])
+    if (mainGuard.code !== 0) return mainGuard.code
+    return ignoreLink(repo, id, third.replace('#', ''))
+  }
   if (verb === 'del' && args.length === 2 && !values.done) command = values.force ? ['del', id, '--exact'] : ['del-done', id]
   else if (verb === 'del' && args.length === 1 && values.done && !values.force) command = ['del-done', '--all']
   else if (verb === 'get' && GET_FIELDS.includes(third as typeof GET_FIELDS[number]) && ((third === 'step' && args.length === 4 && /^\d+$/.test(action)) || (third !== 'step' && args.length === 3))) command = ['get', id, third, ...(third === 'step' ? [action] : [])]

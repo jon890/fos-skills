@@ -126,3 +126,27 @@ fs.writeSync(1, JSON.stringify({ok:true,result:{id:'message'}}))`)
   assert.equal(sent[0][sent[0].indexOf('--body') + 1], 'BOARD-UNMATCHED a PR #70')
   assert.ok(unmatchedRecords(repo).a['70'].notified)
 })
+
+test('루프 보드 단계는 board-sync 가 성공한 뒤에만 다른 세션 PR 연결을 주 Run 과 함께 부른다', async (t) => {
+  const repo = fixture(t)
+  assert.equal(spawnSync('git', ['init', '-q', repo]).status, 0)
+  mkdirSync(join(repo, '.omc'), { recursive: true })
+  writeFileSync(join(repo, '.omc/board.json'), '{"items":[]}')
+  const log = join(repo, 'follow.jsonl')
+  const sync = join(repo, 'sync.ts')
+  const follow = join(repo, 'follow.ts')
+  writeFileSync(follow, `require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + '\\n'); console.log('BOARD-FOLLOW-DONE 0')`)
+  const previous = { BOARD_SYNC: process.env.BOARD_SYNC, BOARD_FOLLOW: process.env.BOARD_FOLLOW }
+  Object.assign(process.env, { BOARD_SYNC: sync, BOARD_FOLLOW: follow })
+  t.after(() => { for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete process.env[key]; else process.env[key] = value } })
+  const context = { repo, primary: 'primary-run', previous: {}, completions: new Map() } as StepContext
+  const state = { prs: { ok: false } } as StepState
+  writeFileSync(sync, 'process.exitCode = 1')
+  await syncBoard(context, state)
+  assert.throws(() => readFileSync(log, 'utf8'))
+  writeFileSync(sync, "console.log('BOARD-SYNC 0')")
+  const result = await syncBoard(context, state)
+  const calls = readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+  assert.deepEqual(calls, [['--repo', repo, '--run', 'primary-run']])
+  assert.ok(Object.values(result.errors).every((error) => error === null), JSON.stringify(result.errors))
+})

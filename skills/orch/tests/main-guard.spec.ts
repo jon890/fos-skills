@@ -231,6 +231,8 @@ test('worker·큐·정리·보드 쓰기의 실제 진입점은 부수 효과 �
     ['cleanup/remove-worktree.ts', [repo]],
     ['cleanup/handoff-cleanup.ts', ['--repo', repo, '--apply']],
     ['board/board-sync.ts', ['--repo', repo]],
+    ['board/board-follow.ts', ['--repo', repo]],
+    ['board/board-edit.ts', ['ignore', 'item', '5', '--repo', repo]],
     ['board/board-release.ts', ['--repo', repo, '--pr', '123']],
     ['board/board-approval.ts', ['add', 'id', '--repo', repo]],
   ]

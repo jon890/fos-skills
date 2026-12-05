@@ -1,0 +1,406 @@
+// 다른 세션, 이 Run 밖, 사람이 머지한 PR 을 기능 폴더로 찾아 보드 기능 항목에 연결한다(docs/features/board-follow/design.md 「다른 세션 PR 연결」).
+// 사용법: board-follow.ts [--repo DIR] [--board FILE] [--run RUN] [--dry-run] [--since <커밋>]
+// 루프 보드 단계(loop/steps/board.ts)가 board-sync 다음에 부르고, 진입점은 `orch board follow` 다.
+//
+// 한 번 도는 순서:
+//   1. `git fetch -q origin <기준 브랜치>`. 실패하면 커서를 그대로 두고 끝낸다. 기준 브랜치는 origin/HEAD, 읽지 못하면 main 이다.
+//   2. 커서(연결 기록의 cursor)부터 `origin/<기준>` 의 first-parent 커밋을 읽는다. 처음이면 지금 끝을 커서로 두고 끝낸다.
+//      커서가 기준 브랜치의 조상이 아니면(다시 썼다) 지금 끝으로 옮긴다. --since 는 커서 대신 그 커밋부터 본다.
+//   3. 새 커밋이 있으면 `gh pr list --state merged` 한 번으로 머지 커밋과 PR 을 짝짓는다. rebase 머지는 PR 커밋 제목으로 범위를 찾는다. 없는 커밋은 제목의 번호로 `gh pr view` 한다.
+//      번호가 없는 커밋은 건너뛴다. gh 가 실패하면 커서를 옮기지 않는다.
+//   4. PR 마다 바꾼 파일(최종, 커밋마다, spec.md 의 바뀐 줄)을 git 으로 읽어 core/feature-link.ts 로 폴더와 단계를 정하고 기록한다.
+//      board-sync 와 마무리(finish-pr)가 맡는 PR(merged-pr, auto-undone, worker 줄의 PR 이나 브랜치, 살아 있는 finish-<PR>.pid, 요청 항목)과
+//      항목이 생기기 전에 머지된 PR 은 기록하지 않는다. 판정할 파일이 없으면 skipped, 같은 폴더 항목이 둘 이상이면 각 항목에 held 다.
+//   5. 항목마다 머지 시각이 가장 이른 pending 을 판정해 하나만 연결한다(feature-advance --auto link:<PR> --if-rev).
+//      판정이 갈리거나 첫 미완료 기능 단계와 다르거나 보드 명령이 줄 지문 밖의 이유로 거절하면 held 로 두고 BOARD-LINK-HOLD 를 한 번 보낸다.
+//      held 나 pending 의 PR 이 merged-pr 에 생기면(코디네이터가 직접 붙였다) linked, auto-undone 에 생기면 ignored 로 바꾼다.
+//      held 는 그 항목의 첫 미완료 기능 단계가 바뀌거나(many-items 는 후보가 하나로 줄면) pending 으로 돌린다. 알림은 PR 마다 한 번이다.
+//   연결 알림(BOARD-AUTO)은 루프 보드 단계가 보드의 되돌리기 기록에서 만든다(lib/board-auto-notice.ts). 여기서 보내지 않는다.
+// --dry-run 은 보드, 기록, 커서를 쓰지 않고 알림도 보내지 않는다. 판정을 보이려고 연결한 셈 치고 같은 항목의 다음 PR 도 이어서 판정한다.
+//   항목 생성 시각을 모르면(createdAt, worker 줄, 처음 본 시각 모두 없음) 지난 머지를 거르지 않는다.
+// 출력: PR 마다 `BOARD-FOLLOW <항목> PR #<N> link <단계>[ -> <더한 단계>]|held <이유> <판정 단계>/<첫 미완료 기능 단계>|skip|wait handed-off`, 끝 줄 `BOARD-FOLLOW-DONE <연결 수>`.
+//   fetch 나 gh 가 실패하면 `BOARD-FOLLOW-SKIP <이유>` 를 내고 0 이다. 종료 코드: 0 성공, 1 보드나 기록을 읽거나 쓰지 못했다, 2 사용법 오류.
+import { existsSync, realpathSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
+import { linesRev } from '../../../../modules/work-board/item.ts'
+import { featureFolders, featureLinkArgs, firstOpenFeatureStep, holdText, linkStages, linkVerdict, normalizeFolder, stageLabel,
+  type FileChange, type HoldReason, type LinkInput, type SpecChange, type StageName } from '../core/feature-link.ts'
+import { prNumbers, type BoardItem, type BoardStep } from '../core/board.ts'
+import { boardWorkerRows } from '../core/board-workers.ts'
+import { BOARD_BIN, boardSteps, readBoard } from '../lib/board.ts'
+import { boardPath } from '../lib/board-file.ts'
+import { peekFollowState, setRecord, updateFollowState, type FollowState, type LinkRecord } from '../lib/board-follow-state.ts'
+import { hasFeaturePr } from '../lib/feature-advance.ts'
+import { ghJson } from '../lib/gh.ts'
+import { defaultBase, git, mainCheckout } from '../lib/git.ts'
+import { pathOf } from '../lib/paths.ts'
+import { pidFileAlive } from '../lib/process.ts'
+import { run, scriptCommand } from '../lib/proc.ts'
+import { deliveryRequestItems } from '../lib/requests.ts'
+import { sendNotice } from '../lib/run-notice.ts'
+import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { loopCaller } from '../lib/main-guard-context.ts'
+
+const USAGE = '사용법: board-follow.ts [--repo <폴더>] [--board <파일>] [--run <Run>] [--dry-run] [--since <커밋>] [--not-main <이유>]'
+
+// 한글 같은 경로를 따옴표와 이스케이프 없이 받는다. 기능 폴더 이름과 그대로 비교하기 위해서다
+const RAW_PATHS = ['-c', 'core.quotePath=false']
+const LIST_LIMIT = 50
+const NOT_A_PR = /Could not resolve to a PullRequest|no pull requests? found|not found/i
+
+type MergedPr = { number: string; mergedAt: string; commit: string; head: string; body: string; headlines: string[] }
+type Send = (kind: string, pr: number | null, text: string, run: string | null) => void
+export type FollowOptions = { repo: string; board?: string; run?: string | null; dryRun?: boolean; since?: string; send?: Send; out?: (line: string) => void; now?: () => Date }
+
+export const holdLine = (id: string, pr: string, reason: string, current: string | null | undefined) =>
+  `BOARD-LINK-HOLD ${id} PR #${pr}: ${reason}${current ? ` (첫 미완료 기능 단계 ${current})` : ''}, 무시: orch board ignore ${id} ${pr}`
+
+function nameStatus(text: string): FileChange[] {
+  return text.split('\n').flatMap((line) => {
+    const [status, ...paths] = line.split('\t')
+    if (!status || !paths.length) return []
+    // 이름 바꾸기와 복사는 옛 경로를 지운 것, 새 경로를 더한 것으로 본다
+    if (/^[RC]/.test(status) && paths.length === 2) return [...(status.startsWith('R') ? [{ status: 'D', path: paths[0] }] : []), { status: 'A', path: paths[1] }]
+    return [{ status, path: paths[0] }]
+  })
+}
+
+// `git diff -U0` 의 새 쪽 줄 번호와 이전 쪽(지우거나 바꾼) 줄 번호
+function changedLines(diff: string): { lines: number[]; removed: number[] } {
+  const lines: number[] = []
+  const removed: number[] = []
+  const range = (start: string, count: string | undefined, into: number[]) => {
+    for (let i = 0; i < (count === undefined ? 1 : Number(count)); i++) into.push(Number(start) + i)
+  }
+  for (const match of diff.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)) {
+    range(match[1], match[2], removed)
+    range(match[3], match[4], lines)
+  }
+  return { lines, removed }
+}
+
+function linkInput(root: string, pr: MergedPr): LinkInput | null {
+  const commit = pr.commit
+  const parents = git(root, ['rev-list', '--parents', '-n', '1', commit])
+  if (parents.code !== 0) return null
+  const ids = parents.stdout.trim().split(/\s+/).slice(1)
+  if (!ids.length) return null
+  // 부모가 하나인 커밋은 커밋 합치기나 rebase 머지다. PR 커밋이 둘 이상이고 기준 브랜치의 직전 커밋 제목들이 PR 커밋 제목과 차례로 같으면
+  // rebase 머지로 보고 그 커밋들 전체를 PR 범위로 읽는다. 아니면 커밋 합치기라 이 커밋 하나다
+  let start = `${commit}^1`
+  let rebased = false
+  if (ids.length === 1 && pr.headlines.length > 1) {
+    const last = git(root, ['log', '--first-parent', '--format=%H%x00%s', '-n', String(pr.headlines.length), commit])
+    const rows = last.code === 0 ? last.stdout.split('\n').filter(Boolean).map((line) => line.split('\u0000')).reverse() : []
+    if (rows.length === pr.headlines.length && rows.every(([, subject], i) => subject === pr.headlines[i])) {
+      start = `${rows[0][0]}^1`
+      rebased = true
+    }
+  }
+  const final = git(root, [...RAW_PATHS, 'diff', '--no-renames', '--name-status', start, commit])
+  if (final.code !== 0) return null
+  const finalFiles = nameStatus(final.stdout)
+  let commitFiles: FileChange[] = []
+  if (ids.length > 1 || rebased) {
+    const log = git(root, [...RAW_PATHS, 'log', '--no-renames', '--format=', '--name-status', ids.length > 1 ? `${commit}^1..${commit}^2` : `${start}..${commit}`])
+    if (log.code !== 0) return null
+    commitFiles = nameStatus(log.stdout)
+  }
+  const specs: Record<string, SpecChange> = {}
+  for (const file of finalFiles) {
+    if (!/^docs\/features\/.+\/spec\.md$/.test(file.path) || file.status.startsWith('D')) continue
+    const text = git(root, ['show', `${commit}:${file.path}`])
+    const diff = git(root, [...RAW_PATHS, 'diff', '-U0', start, commit, '--', file.path])
+    if (text.code !== 0 || diff.code !== 0) return null
+    const { lines, removed } = changedLines(diff.stdout)
+    const added = file.status.startsWith('A')
+    const old = added ? null : git(root, ['show', `${start}:${file.path}`])
+    if (old && old.code !== 0) return null
+    specs[file.path] = { added, changedLines: lines, text: text.stdout, ...(old ? { oldText: old.stdout, removedLines: removed } : {}) }
+  }
+  return { finalFiles, commitFiles, body: pr.body, specs }
+}
+
+// 항목이 생긴 시각(ms). createdAt, 가장 이른 worker 줄 at, 처음 본 시각 순이다. 모르면 null
+function createdAt(item: BoardItem, state: FollowState): number | null {
+  // worker 줄 시각은 시간대 꼴이 섞일 수 있어 시각으로 바꿔 가장 이른 값을 쓴다
+  const rows = boardWorkerRows(item).map((row) => Date.parse(String(row.at ?? ''))).filter(Number.isFinite)
+  const values = [Date.parse(String(item.createdAt ?? '')), rows.length ? Math.min(...rows) : NaN, Date.parse(String(state.since[item.id] ?? ''))]
+  return values.find(Number.isFinite) ?? null
+}
+
+// board-sync 나 마무리가 맡는 PR 이면 그 이유
+// 마무리(finish-pr), 요청 항목, worker 줄이 그 PR 을 맡는지. 기록할 때와 대기 기록을 연결하기 직전에 함께 본다
+function handedOff(root: string, item: BoardItem, pr: string, requests: Set<string>): boolean {
+  if (requests.has(item.id) || hasFeaturePr(item, pr)) return true
+  if (boardWorkerRows(item).some((row) => String(row.pr ?? '') === pr)) return true
+  return pidFileAlive(join(pathOf('queue', root), `finish-${pr}.pid`))
+}
+
+function handled(root: string, item: BoardItem, pr: MergedPr, requests: Set<string>): boolean {
+  if (prNumbers(item['merged-pr']).has(pr.number) || prNumbers(item['auto-undone']).has(pr.number)) return true
+  if (pr.head && boardWorkerRows(item).some((row) => row.branch === pr.head)) return true
+  return handedOff(root, item, pr.number, requests)
+}
+
+function stepsOf(board: string, id: string): BoardStep[] | null {
+  return boardSteps(process.env.BOARD_BIN || BOARD_BIN, id, board)
+}
+
+// 머지 커밋마다 PR. null 이면 gh 조회가 실패했다
+function mergedPrs(root: string, base: string, tip: string, commits: { sha: string; subject: string }[]): MergedPr[] | null {
+  type Row = { number?: unknown; mergedAt?: unknown; mergeCommit?: { oid?: unknown } | null; headRefName?: unknown; body?: unknown; state?: unknown; commits?: unknown }
+  const list = ghJson<Row[]>(['pr', 'list', '--state', 'merged', '--base', base, '--limit', String(LIST_LIMIT), '--json', 'number,mergedAt,mergeCommit,headRefName,body,commits'],
+    // 공유 캐시(60초)가 새 머지 전의 목록을 돌려주면 번호 없는 rebase PR 이 빠진 채 커서가 넘어간다. 끝 커밋을 열쇠에 넣어 새 커밋마다 새로 읽는다
+    { cwd: root, cacheKey: `board-follow:${tip}`, ttlSeconds: () => 60 })
+  if (!list.ok || !Array.isArray(list.data)) return null
+  const toPr = (row: Row, sha: string): MergedPr => ({ number: String(row.number), mergedAt: String(row.mergedAt ?? ''), commit: sha, head: String(row.headRefName ?? ''), body: String(row.body ?? ''),
+    headlines: Array.isArray(row.commits) ? row.commits.map((one) => String((one as { messageHeadline?: unknown })?.messageHeadline ?? '')) : [] })
+  const bySha = new Map(list.data.flatMap((row) => typeof row.mergeCommit?.oid === 'string' ? [[row.mergeCommit.oid, row] as const] : []))
+  const found: MergedPr[] = []
+  for (const { sha, subject } of commits) {
+    const row = bySha.get(sha)
+    if (row) { found.push(toPr(row, sha)); continue }
+    const number = /^Merge pull request #(\d+)/.exec(subject)?.[1] ?? /\(#(\d+)\)\s*$/.exec(subject)?.[1]
+    if (!number) {
+      // 목록이 한도까지 찼으면 목록 밖의 rebase PR 일 수 있어 SHA 로 찾는다. 찾지 못한 커밋(직접 push, rebase 중간 커밋)은 건너뛴다
+      if (list.data.length < LIST_LIMIT) continue
+      const search = ghJson<Row[]>(['pr', 'list', '--state', 'merged', '--base', base, '--search', sha, '--limit', '5', '--json', 'number,mergedAt,mergeCommit,headRefName,body,commits'], { cwd: root })
+      if (!search.ok || !Array.isArray(search.data)) return null
+      const hit = search.data.find((one) => one.mergeCommit?.oid === sha)
+      if (hit) found.push(toPr(hit, sha))
+      continue
+    }
+    const one = ghJson<Row>(['pr', 'view', number, '--json', 'number,state,mergedAt,mergeCommit,headRefName,body,commits'], { cwd: root })
+    // 제목의 번호가 PR 이 아니면(직접 push 한 커밋이 이슈 번호로 끝난다) 그 커밋만 건너뛴다. 일시 장애만 커서를 멈춘다
+    if (!one.ok && NOT_A_PR.test(one.error)) continue
+    if (!one.ok) return null
+    if (one.data?.state === 'MERGED' && one.data.mergeCommit?.oid === sha) found.push(toPr(one.data, sha))
+  }
+  return found
+}
+
+export function followTick(options: FollowOptions): number {
+  const out = options.out ?? ((line: string) => console.log(line))
+  const send = options.send ?? ((kind: string, pr: number | null, text: string, runId: string | null) => sendNotice(kind, pr, text, runId))
+  const now = options.now ?? (() => new Date())
+  const dryRun = Boolean(options.dryRun)
+  const root = mainCheckout(options.repo)
+  const board = options.board ? resolve(options.board) : boardPath(root)
+  if (!existsSync(board)) { out('BOARD-FOLLOW-DONE 0'); return 0 }
+  const base = defaultBase(root) ?? 'main'
+  const fetched = git(root, ['fetch', '-q', 'origin', base], { timeoutMs: 60_000 })
+  if (fetched.code !== 0) { out(`BOARD-FOLLOW-SKIP fetch: ${(fetched.stderr || fetched.stdout).trim().split('\n')[0] || `종료 코드 ${fetched.code}`}`); return 0 }
+  const tipRun = git(root, ['rev-parse', `refs/remotes/origin/${base}`])
+  if (tipRun.code !== 0) { out(`BOARD-FOLLOW-SKIP origin/${base} 를 읽지 못했다`); return 0 }
+  const tip = tipRun.stdout.trim()
+
+  let items: BoardItem[]
+  let state: FollowState
+  try {
+    items = readBoard(board)
+    state = peekFollowState(root)
+  } catch (e) {
+    process.stderr.write(`board-follow: 보드나 연결 기록을 읽지 못했다: ${(e as Error).message}\n`)
+    return 1
+  }
+  const features = items.filter((item) => (item.status === 'doing' || item.status === 'wait') && typeof item.feature === 'string' && item.feature &&
+    item['feature-repo'] && resolve(String(item['feature-repo'])) === root)
+  const stamp = now().toISOString()
+
+  // 2. 새 커밋
+  const start = options.since ?? state.cursor
+  let commits: { sha: string; subject: string }[] = []
+  let moveTo: string | null = tip
+  if (start) {
+    const ancestor = git(root, ['merge-base', '--is-ancestor', start, tip]).code === 0
+    if (ancestor) {
+      const log = git(root, ['log', '--first-parent', '--reverse', '--format=%H%x00%s', `${start}..${tip}`])
+      if (log.code !== 0) { out(`BOARD-FOLLOW-SKIP git log: ${log.stderr.trim().split('\n')[0]}`); return 0 }
+      commits = log.stdout.split('\n').filter(Boolean).map((line) => {
+        const [sha, subject] = line.split('\u0000')
+        return { sha, subject: subject ?? '' }
+      })
+    } else if (options.since) {
+      out(`BOARD-FOLLOW-SKIP ${options.since} 는 origin/${base} 의 조상이 아니다`)
+      return 0
+    }
+  }
+
+  // 3, 4. 새 머지 PR 판정과 기록. 보드 기능 항목이 없으면 gh 를 부르지 않는다
+  const found: { id: string; pr: string; record: LinkRecord }[] = []
+  const requests = deliveryRequestItems(root)
+  if (commits.length && features.length) {
+    const prs = mergedPrs(root, base, tip, commits)
+    if (prs === null) { out('BOARD-FOLLOW-SKIP gh 조회가 실패해 커서를 옮기지 않았다'); return 0 }
+    const folderOf = (item: BoardItem) => normalizeFolder(String(item.feature))
+    for (const pr of prs) {
+      const input = linkInput(root, pr)
+      if (!input) { out(`BOARD-FOLLOW-SKIP PR #${pr.number} 의 바꾼 파일을 읽지 못해 커서를 옮기지 않았다`); moveTo = null; break }
+      const { folders, source } = featureFolders(input, features.map(folderOf))
+      if (!source) continue
+      for (const folder of folders) {
+        const owners = features.filter((item) => folderOf(item) === folder)
+        const stages = linkStages(input, folder, source)
+        for (const item of owners) {
+          if (state.prs[item.id]?.[pr.number] || handled(root, item, pr, requests)) continue
+          // 생성 시각을 모르는 항목은 지금 처음 본 것으로 친다. dry-run 은 지난 사례를 재현하려고 거르지 않는다
+          const created = createdAt(item, state) ?? (dryRun ? null : Date.parse(stamp))
+          if (created !== null && Date.parse(pr.mergedAt) < created) continue
+          const record: LinkRecord = !stages.length ? { state: 'skipped', mergedAt: pr.mergedAt, stages, notified: null }
+            : owners.length > 1 ? { state: 'held', reason: 'many-items', mergedAt: pr.mergedAt, stages, stage: null, notified: null }
+            : { state: 'pending', mergedAt: pr.mergedAt, stages, notified: null }
+          found.push({ id: item.id, pr: pr.number, record })
+          if (record.state === 'skipped') out(`BOARD-FOLLOW ${item.id} PR #${pr.number} skip`)
+        }
+      }
+    }
+  }
+
+  // 5. 연결과 알림. 기록은 잠금 안에서 다시 읽은 것에 합친다
+  let linked = 0
+  const notices: { id: string; pr: string; text: string; ids?: string[] }[] = []
+  const work = (current: FollowState) => {
+    if (!dryRun) {
+      if (moveTo) current.cursor = moveTo
+      for (const item of features) {
+        if (createdAt(item, current) === null && !Object.hasOwn(current.since, item.id)) {
+          Object.defineProperty(current.since, item.id, { value: stamp, enumerable: true, configurable: true, writable: true })
+        }
+      }
+      const ids = new Set(items.map((item) => item.id))
+      for (const id of Object.keys(current.prs)) if (!ids.has(id)) delete current.prs[id]
+      for (const id of Object.keys(current.since)) if (!ids.has(id)) delete current.since[id]
+    }
+    for (const { id, pr, record } of found) {
+      if (current.prs[id]?.[pr]) continue
+      setRecord(current, id, pr, { ...record })
+      if (record.state === 'held') out(`BOARD-FOLLOW ${id} PR #${pr} held many-items ${record.stages.join('+') || '-'}/-`)
+    }
+    for (const item of features) {
+      const records = current.prs[item.id]
+      if (!records) continue
+      for (const [pr, record] of Object.entries(records)) {
+        // 연결 쓰기 뒤 기록을 고치기 전에 멈췄으면 보드의 merged-pr 로 고친다(코디네이터가 직접 붙인 held 도 같다). 되돌린 PR 은 다시 붙이지 않는다
+        if ((record.state === 'pending' || record.state === 'held') && prNumbers(item['merged-pr']).has(pr)) record.state = 'linked'
+        if ((record.state === 'pending' || record.state === 'held') && prNumbers(item['auto-undone']).has(pr)) record.state = 'ignored'
+      }
+      // 대기나 보류가 없는 항목은 단계 목록을 읽지 않는다. 이 일은 연결 기록 잠금 안에서 돈다
+      if (!Object.values(records).some((record) => record.state === 'pending' || record.state === 'held')) continue
+      let steps = stepsOf(board, item.id)
+      if (steps === null) { process.stderr.write(`board-follow: 단계 목록을 읽지 못했다: ${item.id}\n`); continue }
+      const owners = features.filter((one) => normalizeFolder(String(one.feature)) === normalizeFolder(String(item.feature))).length
+      const currentStage = stageLabel(firstOpenFeatureStep(steps)?.stage)
+      for (const [, record] of Object.entries(records)) {
+        if (record.state === 'held' && (record.reason === 'many-items' ? owners <= 1 : record.stage !== currentStage)) record.state = 'pending'
+      }
+      const pending = Object.entries(records).filter(([, record]) => record.state === 'pending')
+        .sort(([a, x], [b, y]) => (Date.parse(x.mergedAt) || 0) - (Date.parse(y.mergedAt) || 0) || Number(a) - Number(b))
+      const rev = linesRev(item)
+      for (const [pr, record] of pending) {
+        // 기록한 뒤 마무리가 시작됐으면 배포를 기다리는 동안 그쪽이 항목을 맡는다. 머지 순서를 지키려고 이 항목은 다음 틱으로 미룬다
+        if (handedOff(root, item, pr, requests)) { out(`BOARD-FOLLOW ${item.id} PR #${pr} wait handed-off`); break }
+        const verdict = owners > 1 ? { kind: 'hold' as const, reason: 'many-items' as HoldReason, current: currentStage } : linkVerdict(record.stages as StageName[], steps)
+        if (verdict.kind === 'skip') { record.state = 'skipped'; continue }
+        if (verdict.kind === 'hold') {
+          Object.assign(record, { state: 'held', reason: verdict.reason, stage: verdict.current })
+          out(`BOARD-FOLLOW ${item.id} PR #${pr} held ${verdict.reason} ${record.stages.join('+') || '-'}/${verdict.current ?? '-'}`)
+          continue
+        }
+        out(`BOARD-FOLLOW ${item.id} PR #${pr} link ${verdict.stage}${verdict.plan.add ? ` -> ${verdict.plan.add.replace(/^\[ask\] 기능 /, '')}` : ''}`)
+        if (dryRun) {
+          // 판정을 이어서 보이려고 반영한 셈 친다
+          linked++
+          const done = new Set(verdict.plan.done)
+          steps = steps.map((step) => done.has(step.number) ? { ...step, done: true } : step)
+          if (verdict.plan.add) steps = [...steps, { number: Math.max(0, ...steps.map((step) => step.number)) + 1, done: false, text: `${Math.max(0, ...steps.map((step) => step.number)) + 1}. ${verdict.plan.add}` }]
+          continue
+        }
+        const wrote = run(scriptCommand(process.env.BOARD_BIN || BOARD_BIN, [...featureLinkArgs(item.id, pr, verdict.plan, rev), '--file', board]), { killSignal: 'SIGKILL' })
+        const why = (wrote.stderr || wrote.stdout).trim().split('\n')[0]
+        if (wrote.code === 0) { record.state = 'linked'; linked++; break }
+        // 줄 지문이 바뀌었으면 다음 틱에 다시 판정한다. 그 밖의 거절은 같은 PR 이 뒤 머지를 막지 않게 보류로 두고 한 번 알린다
+        if (/줄이 바뀌어/.test(why)) { process.stderr.write(`board-follow: ${item.id} 의 줄이 바뀌어 PR #${pr} 를 다음 틱에 다시 판정한다\n`); break }
+        Object.assign(record, { state: 'held', reason: 'refused', detail: why, stage: currentStage })
+        out(`BOARD-FOLLOW ${item.id} PR #${pr} held refused ${record.stages.join('+') || '-'}/${currentStage ?? '-'}`)
+        break
+      }
+    }
+    // 같은 폴더 항목이 둘 이상이라 기록만 남긴 held 도 알린다
+    // 아직 알리지 못한 보류(처음 보류했거나 앞 틱의 전송이 실패했다)를 틱마다 모은다
+    for (const item of features) {
+      for (const [pr, record] of Object.entries(current.prs[item.id] ?? {})) {
+        if (record.state !== 'held' || record.notified || record.reason === 'many-items') continue
+        const reason = (record.reason ?? 'stage-mismatch') as HoldReason
+        const text = reason === 'refused' && record.detail ? `${holdText.refused}: ${record.detail}` : holdText[reason] ?? String(record.reason)
+        notices.push({ id: item.id, pr, text: holdLine(item.id, pr, text, record.stage) })
+      }
+    }
+    // 항목이 둘 이상인 보류의 알림은 PR 마다 한 번이라, 후보 가운데 하나라도 알렸으면 보내지 않고 보내면 후보 모두에 적는다
+    const many = new Map<string, string[]>()
+    for (const [id, records] of Object.entries(current.prs)) {
+      for (const [pr, record] of Object.entries(records)) {
+        if (record.state === 'held' && record.reason === 'many-items') many.set(pr, [...(many.get(pr) ?? []), id])
+      }
+    }
+    for (const [pr, ids] of many) {
+      if (ids.some((id) => current.prs[id]?.[pr]?.notified)) continue
+      // 무시 명령은 항목마다 하나다. ignore 는 항목 하나와 PR 하나를 받는다
+      notices.push({ id: ids.join(', '), pr, ids, text: `BOARD-LINK-HOLD ${ids.join(', ')} PR #${pr}: ${holdText['many-items']}, 무시: ${ids.map((id) => `orch board ignore ${id} ${pr}`).join('; ')}` })
+    }
+  }
+  try {
+    if (dryRun) work(structuredClone(state))
+    else updateFollowState(root, work)
+  } catch (e) {
+    process.stderr.write(`board-follow: 연결 기록을 쓰지 못했다: ${(e as Error).message}\n`)
+    return 1
+  }
+
+  // 알림은 기록을 쓴 뒤 보내고, 보낸 것만 notified 를 적는다
+  const sent: { ids: string[]; pr: string }[] = []
+  for (const notice of notices) {
+    if (dryRun || !options.run) { out(notice.text); continue }
+    try { send('BOARD-LINK-HOLD', Number(notice.pr), notice.text, options.run); sent.push({ ids: notice.ids ?? [notice.id], pr: notice.pr }) }
+    catch (e) { process.stderr.write(`NOTICE-FAIL BOARD-LINK-HOLD ${(e as Error).message}\n`) }
+  }
+  if (sent.length) {
+    try {
+      updateFollowState(root, (current) => {
+        for (const { ids, pr } of sent) for (const id of ids) { const record = current.prs[id]?.[pr]; if (record) record.notified = stamp }
+      })
+    } catch (e) { process.stderr.write(`board-follow: 알림 기록을 쓰지 못했다: ${(e as Error).message}\n`) }
+  }
+  out(`BOARD-FOLLOW-DONE ${linked}`)
+  return 0
+}
+
+export function main(argv: string[]): number {
+  let values
+  try {
+    values = parseArgs({ args: argv, allowPositionals: false, options: {
+      ...MAIN_GUARD_OPTIONS, repo: { type: 'string' }, board: { type: 'string' }, run: { type: 'string' }, 'dry-run': { type: 'boolean' }, since: { type: 'string' }, help: { type: 'boolean', short: 'h' },
+    } }).values
+  } catch (e) {
+    process.stderr.write(`${USAGE}\n${(e as Error).message}\n`)
+    return 2
+  }
+  if (values.help) { console.log(USAGE); return 0 }
+  const repo = resolve(values.repo ?? '.')
+  if (!values['dry-run']) {
+    // 보드를 쓰므로 board-sync 와 같은 주 Run 확인을 거친다. 루프 한 틱이면 --repo 기준, 아니면 보드 파일이 든 저장소 기준이다
+    let board: string
+    try { board = values.board ? resolve(values.board) : boardPath(mainCheckout(repo)) }
+    catch (e) { process.stderr.write(`board-follow: ${(e as Error).message}\n`); return 2 }
+    const target = loopCaller(mainCheckout(repo)) ? repo : boardRepo(repo, board)
+    const mainGuard = guardWrite(target, 'board follow', values['not-main'])
+    if (mainGuard.code !== 0) return mainGuard.code
+  }
+  return followTick({ repo, board: values.board, run: values.run ?? null, dryRun: values['dry-run'], since: values.since })
+}
+
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  process.exitCode = main(process.argv.slice(2))
+}

@@ -106,8 +106,8 @@ flowchart TD
 **머지 PR 찾기.** `<base>` 는 `refs/remotes/origin/HEAD` 가 가리키는 기본 브랜치이고, 읽지 못하면 `main` 이다.
 board-follow 는 틱마다 먼저 `git fetch -q origin <base>` 를 한다. 실패하면 그 틱은 건너뛰고 커서를 그대로 둔다. 루프의 다른 fetch 는 이 Run 의 머지나 배포 브랜치만 받아, 이 Run 밖의 머지를 보지 못하기 때문이다.
 그다음 `origin/<base>` 의 first-parent 커밋을 커서(`board-follow.json` 의 `cursor`, 마지막으로 본 커밋)부터 읽는다. 처음 돌 때는 지금 끝을 커서로 두고 그 뒤부터 본다. `orch board follow --since <커밋>` 은 커서 대신 그 커밋부터 본다(verify 에서 지난 사례를 재현할 때 쓴다). 커서가 기준 브랜치의 조상이 아니면(기준 브랜치를 다시 썼다) 지금 끝으로 옮긴다.
-새 커밋이 있으면 `gh pr list --state merged --base <base> --limit 50 --json number,mergedAt,mergeCommit,headRefName,body` 한 번으로 머지 커밋을 PR 번호와 본문에 짝짓는다. 목록에 없는 커밋은 제목의 `Merge pull request #N` 이나 끝의 `(#N)` 으로 번호를 읽어 PR 마다 `gh pr view` 로 읽는다. 번호가 없는 커밋(봇의 직접 커밋)은 건너뛴다. gh 조회가 실패하면 커서를 옮기지 않는다.
-대상 저장소의 머지 방식은 머지 커밋과 커밋 합치기 둘을 전제로 한다. rebase 머지는 PR 과 커밋을 짝짓지 못해 건너뛴다.
+새 커밋이 있으면 `gh pr list --state merged --base <base> --limit 50 --json number,mergedAt,mergeCommit,headRefName,body,commits` 한 번으로 머지 커밋을 PR 번호와 본문에 짝짓는다. 목록에 없는 커밋은 제목의 `Merge pull request #N` 이나 끝의 `(#N)` 으로 번호를 읽어 PR 마다 `gh pr view` 로 읽는다. 번호가 없는 커밋(봇의 직접 커밋)은 건너뛴다. gh 조회가 실패하면 커서를 옮기지 않는다.
+머지 커밋은 부모 둘로, 부모가 하나인 커밋은 커밋 합치기나 rebase 머지로 본다. PR 커밋이 둘 이상이고 기준 브랜치의 직전 커밋 제목들이 PR 커밋 제목(목록의 `commits`)과 차례로 같으면 rebase 머지로 보고 그 커밋들 전체를 PR 범위로 읽는다.
 
 **board-sync 가 맡는 PR 은 건너뛴다.** 이미 `merged-pr` 나 `auto-undone` 에 있는 PR, `hasFeaturePr` 가 참인 PR, 항목 worker 줄의 브랜치와 head 브랜치가 같은 PR, 마무리(`finish-<PR>.pid`)가 살아 있는 PR, 요청 항목이다. finish-pr 이 배포를 기다리는 동안 worker 줄의 PR 칸이 비어 있을 수 있어, 브랜치와 마무리로도 가린다.
 
@@ -118,7 +118,7 @@ board-follow 는 틱마다 먼저 `git fetch -q origin <base>` 를 한다. 실�
 | `spec.md` 의 확인 줄과 기술 설계 절 | `git diff -U0 <M>^1 <M> -- <spec.md>` 의 바뀐 줄 번호와 `git show <M>:<spec.md>` 의 제목 위치 |
 | 본문 `기능:` 줄 | 위 목록의 `body` 에서 `^기능: docs/features/<기능>/$` 줄 |
 
-**폴더 판정.** 기능 폴더 후보는 최종 변경 파일의 `docs/features/<기능>/` 와 커밋마다 바꾼 파일의 `docs/features/<기능>/tasks/<계획>/` 이다. 둘 다 없을 때만 본문 줄을 본다. 후보 폴더마다 `feature` 칸이 그 폴더이고 `feature-repo` 가 이 저장소의 주 checkout 인 doing, wait 항목을 찾는다. `feature` 칸이 빈 항목은 대상이 아니다.
+**폴더 판정.** 기능 폴더 후보는 최종 변경 파일의 `docs/features/<기능>/` 와 커밋마다 바꾼 파일의 `docs/features/<기능>/tasks/<계획>/` 이다. 둘 다 없으면 본문 줄로 찾는다. 파일로 찾은 PR 이라도 본문 줄이 가리키는 폴더는 implementation 근거로 더한다. 커밋을 합쳐 머지한 구현 PR 이 설계 문서를 맞추면 계획 폴더 흔적이 사라져 본문 줄만 남기 때문이다(스펙 DECISION42). 후보 폴더마다 `feature` 칸이 그 폴더이고 `feature-repo` 가 이 저장소의 주 checkout 인 doing, wait 항목을 찾는다. `feature` 칸이 빈 항목은 대상이 아니다.
 
 **단계 판정.** `core/feature-link.ts` 의 `linkVerdict(input)` 은 `{ kind: 'link', stage, plan } | { kind: 'hold', reason } | { kind: 'skip' }` 를 낸다.
 
@@ -126,7 +126,7 @@ board-follow 는 틱마다 먼저 `git fetch -q origin <base>` 를 한다. 실�
 | --- | --- |
 | `spec.md` 를 새로 만들었거나 확인 줄이 바뀌었다 | spec |
 | `design.md`, `technical-design.md`, 또는 `spec.md` 의 `## 기술 설계` 절 안의 줄 | technical-design |
-| 커밋에서 계획 폴더를 만들었다가 지웠거나, 최종 변경에 계획 파일 삭제가 있거나, 본문 줄로만 찾았다 | implementation 한 차수 |
+| 커밋에서 계획 폴더를 만들었다가 지웠거나, 최종 변경에 계획 파일 삭제가 있거나, 본문 줄로만 찾았다 | implementation 한 차수. 설계 문서나 스펙을 함께 고쳐도 이 단계 하나다(스펙 DECISION42) |
 
 단계가 둘 이상이면 `hold: ambiguous`, 첫 미완료 기능 단계와 다르면 `hold: stage-mismatch`, 항목이 둘 이상이면 `hold: many-items`, 단계가 없으면 `skip` 이다. `many-items` 는 후보 항목마다 기록하고, 후보 가운데 하나의 첫 미완료 기능 단계가 바뀌거나 후보가 하나로 줄면 다시 판정한다. 알림은 PR 마다 한 번이다.
 `link` 의 계획은 끝낼 기능 단계 줄 번호, 더할 `[ask] 기능 <다음 단계>` 줄, 상태다. `featureMergePlan` 과 같은 `nextFeatureStage` 와 줄 중복 확인을 쓴다. 이 계산을 `core/feature-stages.ts` 의 내부 함수로 빼서 두 계획이 함께 쓴다.
