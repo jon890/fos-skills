@@ -135,6 +135,13 @@ describe('배포 사건', () => {
     ])
   })
 
+  test('다른 저장소 worker 의 PR 을 가리키는 배포 꼬리표는 조회하지 않는다', () => {
+    const src = sources([{ id: 'shared', status: 'doing', details: ['1. 배포 확인 (#20 deploy)'],
+      workers: [{ role: 'impl', worktree: 'far', dispatch: 'x', pr: 20, status: 'done', at: '', endedAt: null }] }], { foreignWorktrees: new Set(['far']), deployed: () => true })
+    assert.deepEqual(collectEvents(src), [])
+    assert.deepEqual(src.asked, [])
+  })
+
   test('worker 등록이 stages 칸에만 둔 배포 단계도 본다', () => {
     const events = collectEvents(sources([{ id: 'staged', status: 'doing', 'merged-pr': '20', stages: 'merge=1,deploy=2', details: ['✓ 1. PR 머지', '2. 배포'] }], { deployed: (commit) => commit === 'c20' }))
     assert.deepEqual(events.map((e) => [e.item, e.kind, e.fix]), [['staged', 'deploy', 'orch board step staged 2 done']])

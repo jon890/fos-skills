@@ -143,7 +143,7 @@ export function collectEvents(src: EventSources): BoardEvent[] {
       // 하고 가장 늦게 머지된 것을 본다. 모두 반영했으면 merged-pr 의 마지막 PR 이다
       const pending = [...new Set([...prNumbers(item.pr), ...localPrs])].filter((pr) => !reflected.has(pr) && !foreign.has(pr))
       return { step, prs: tag ? [tag.pr] : pending.length ? pending : [...reflected].slice(-1), all: !tag && pending.length > 0 }
-    })
+    }).filter(({ prs }) => !prs.some((pr) => foreign.has(pr)))
     if (src.deployed && deploys.length) {
       deploySteps.set(item, deploys)
       for (const { prs } of deploys) for (const pr of prs) wanted.add(pr)
