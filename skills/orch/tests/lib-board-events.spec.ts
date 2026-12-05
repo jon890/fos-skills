@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { collectEvents, eventLines, EventsTimeout, successReports, unreflectedEvents, type EventSources, type Merged } from '../scripts/lib/board-events.ts'
+import { git } from '../../../modules/testkit/git.ts'
+import type { BoardItem } from '../scripts/core/board.ts'
+import type { Followup } from '../scripts/core/followups.ts'
+
+const REPO = '/repo'
+const merged = (entries: Record<string, string>) => new Map(Object.entries(entries).map(([pr, at]): [string, Merged] => [pr, { mergedAt: at, mergeCommit: `c${pr}` }]))
+
+function sources(items: BoardItem[], over: Partial<EventSources> = {}): EventSources & { asked: string[][] } {
+  const asked: string[][] = []
+  const all = merged({ 10: '2026-12-01T00:00:00Z', 11: '2026-12-02T00:00:00Z', 12: '2026-12-03T00:00:00Z', 20: '2026-12-04T00:00:00Z' })
+  return {
+    repo: REPO, items, foreignWorktrees: new Set(), asked,
+    merged: (prs) => { asked.push(prs); return new Map([...all].filter(([pr]) => prs.includes(pr))) },
+    reports: () => [],
+    followups: () => [],
+    deployed: null,
+    ...over,
+  }
+}
+
+const followup = (over: Partial<Followup>): Followup => ({
+  pr: 30, title: '배포 확인', text: '버전 확인', merge_commit: 'c30', deploy: 'success', added_at: '2026-12-05T00:00:00Z',
+  notified_at: null, done_at: null, note: null, finish_args: [], pid_file: null, ...over,
+})
+
+describe('머지 사건', () => {
+  test('열린 단계가 가리키는 머지된 PR 을 항목, 사건, 고칠 명령으로 낸다', () => {
+    const events = collectEvents(sources([
+      { id: 'text', status: 'doing', details: ['✓ 1. 설계', '2. PR #10 머지'] },
+      { id: 'tag', status: 'wait', details: ['1. 구현 (#12 merge)'] },
+      { id: 'feature', status: 'doing', details: ['1. [ask] 기능 technical-design'], workers: [{ role: 'impl', worktree: 'w', dispatch: 'd', pr: 11, 'feature-steps': '1', status: 'done', at: '', endedAt: null }] },
+    ]))
+    assert.deepEqual(events.map((e) => [e.item, e.kind, e.text, e.fix]), [
+      ['tag', 'merge', 'PR #12 머지', 'orch board step tag 1 done'],
+      ['feature', 'merge', 'PR #11 머지', 'orch board step feature 1 done'],
+      ['text', 'merge', 'PR #10 머지', 'orch board step text 2 done'],
+    ])
+  })
+
+  test('반영을 마쳤거나 머지 전이거나 설명에만 번호가 있는 단계, 닫힌 항목, 다른 저장소 항목은 내지 않는다', () => {
+    const src = sources([
+      { id: 'reflected', status: 'doing', 'merged-pr': '10', details: ['1. PR #10 머지 뒤 정리'] },
+      { id: 'open-pr', status: 'doing', details: ['1. PR #99 머지'] },
+      { id: 'waiting', status: 'wait', details: ['1. [wait: 2026-12-10 09:00] 다시 잰다(#11 머지 뒤)'] },
+      { id: 'closed', status: 'done', details: ['1. PR #12 머지'] },
+      { id: 'other', status: 'doing', 'feature-repo': '/other', details: ['1. PR #20 머지'] },
+      { id: 'finished', status: 'doing', details: ['✓ 1. PR #20 머지'] },
+    ])
+    assert.deepEqual(collectEvents(src), [])
+    assert.deepEqual(src.asked, [['99']])
+  })
+
+  test('마무리에 맡긴 PR 과 요청 항목, 보드를 나눠 쓸 때 이 저장소가 맡지 않은 항목은 내지 않는다', () => {
+    const items: BoardItem[] = [
+      { id: 'finishing', status: 'doing', details: ['1. PR #10 머지'] },
+      { id: 'request', status: 'doing', details: ['1. PR #11 머지'] },
+      { id: 'theirs', status: 'doing', details: ['1. PR #12 머지'] },
+      { id: 'mine', status: 'doing', details: ['1. PR #20 머지'] },
+    ]
+    const events = collectEvents(sources(items, { finishing: (pr) => pr === '10', requestItems: new Set(['request']), ownItems: new Set(['finishing', 'request', 'mine']) }))
+    assert.deepEqual(events.map((e) => e.item), ['mine'])
+  })
+
+  test('다른 저장소 worker 줄의 PR 은 조회하지 않는다', () => {
+    const src = sources([{ id: 'shared', status: 'doing', pr: '10', stages: 'merge=1', details: ['1. [merge] PR 머지'],
+      workers: [{ role: 'impl', worktree: 'far', dispatch: 'x', pr: 10, status: 'working', at: '', endedAt: null }] }], { foreignWorktrees: new Set(['far']) })
+    assert.deepEqual(collectEvents(src), [])
+    assert.deepEqual(src.asked, [])
+  })
+})
+
+describe('worker 보고 사건', () => {
+  const reports = () => [{ dispatch: 'd-working', at: '2026-12-04T00:00:00Z' }, { dispatch: 'd-nopr', at: '2026-12-03T00:00:00Z' }, { dispatch: 'd-pr', at: '2026-12-02T00:00:00Z' }]
+  const row = (dispatch: string, over: Record<string, unknown> = {}) => ({ role: 'impl', worktree: dispatch, dispatch, pr: null, status: 'done', at: '', endedAt: null, ...over })
+
+  test('보고 뒤 작업 중으로 남은 줄과 PR 없는 일의 열린 단계를 낸다', () => {
+    const events = collectEvents(sources([
+      { id: 'working', status: 'doing', details: ['1. 구현'], workers: [row('d-working', { status: 'working', pr: 5 })] },
+      { id: 'nopr', status: 'doing', details: ['1. [ask] 기능 spec'], workers: [row('d-nopr', { 'feature-steps': '1', 'feature-report': 'pending' })] },
+    ], { reports }))
+    assert.deepEqual(events.map((e) => [e.item, e.kind, e.dispatch, e.fix]), [
+      ['working', 'report', 'd-working', 'orch loop status (루프가 꺼졌으면 orch loop start)'],
+      ['nopr', 'report', 'd-nopr', 'orch board step nopr 1 done'],
+    ])
+  })
+
+  test('머지 전 PR 있는 일의 성공 보고, 보고 없는 줄, 끝난 보고 단계는 내지 않는다', () => {
+    const events = collectEvents(sources([
+      { id: 'pr', status: 'doing', details: ['1. 보고 받기(worker_done)'], workers: [row('d-pr', { pr: 7 })] },
+      { id: 'silent', status: 'doing', details: ['1. [ask] 기능 spec'], workers: [row('d-none', { 'feature-steps': '1', 'feature-report': 'pending' })] },
+      { id: 'closed-step', status: 'doing', details: ['✓ 1. 보고 받기(worker_done)', '2. 다음 일'], workers: [row('d-nopr')] },
+    ], { reports }))
+    assert.deepEqual(events, [])
+  })
+})
+
+test('성공한 보고만 dispatch 와 받은 시각으로 읽는다', () => {
+  assert.deepEqual(successReports([
+    { type: 'worker_done', dispatch_id: 'ok', outcome: 'succeeded', created_at: 't1' },
+    { type: 'worker_done', payload: JSON.stringify({ dispatchId: 'nested', outcome: 'succeeded' }), createdAt: 't2' },
+    { type: 'worker_done', dispatch_id: 'bad', outcome: 'failed', created_at: 't3' },
+    { type: 'worker_done', outcome: 'succeeded', created_at: 't4' },
+  ]), [{ dispatch: 'ok', at: 't1' }, { dispatch: 'nested', at: 't2' }])
+})
+
+describe('배포 사건', () => {
+  test('배포가 끝난 [deploy] 단계와 배포를 확인한 할 일의 열린 단계를 낸다', () => {
+    const events = collectEvents(sources([
+      { id: 'deploy', status: 'doing', pr: '20', stages: 'merge=1,deploy=2', details: ['✓ 1. [merge] PR 머지', '2. [deploy] 배포'] },
+      { id: 'host', status: 'wait', details: ['✓ 1. 구현', '2. [wait] 배포 뒤 확인 (PR 30) · 버전 확인'] },
+      { id: 'followup-31', status: 'wait', details: '배포 뒤 할 일' },
+    ], {
+      deployed: (commit) => commit === 'c20',
+      followups: () => [followup({ board_item: 'host' }), followup({ pr: 31, added_at: '2026-12-06T00:00:00Z', done_at: '2026-12-06T01:00:00Z' })],
+    }))
+    assert.deepEqual(events.map((e) => [e.item, e.kind, e.text, e.fix]), [
+      ['followup-31', 'deploy', 'PR #31 배포 뒤 확인', 'orch board set followup-31 done'],
+      ['host', 'deploy', 'PR #30 배포 뒤 확인', 'orch followup done 30'],
+      ['deploy', 'deploy', 'PR #20 배포', 'orch board step deploy 2 done'],
+    ])
+  })
+
+  test('배포 전 PR, 배포 설정이 없는 저장소, 배포를 확인하지 못한 할 일, 끝난 단계는 내지 않는다', () => {
+    const items: BoardItem[] = [
+      { id: 'deploy', status: 'doing', pr: '20', stages: 'merge=1,deploy=2', details: ['✓ 1. [merge] PR 머지', '2. [deploy] 배포'] },
+      { id: 'host', status: 'wait', details: ['✓ 1. 구현', '✓ 2. [wait] 배포 뒤 확인 (PR 30) · 버전 확인', '3. 다음'] },
+      { id: 'followup-32', status: 'wait', details: '배포 뒤 할 일' },
+    ]
+    const followups = () => [followup({ board_item: 'host' }), followup({ pr: 32, deploy: 'timeout' })]
+    assert.deepEqual(collectEvents(sources(items, { deployed: () => false, followups })), [])
+    assert.deepEqual(collectEvents(sources(items, { deployed: null, followups })), [])
+  })
+})
+
+describe('정렬과 줄 수', () => {
+  test('최근 사건부터 보이고 넘치면 남은 개수와 전체 명령을 끝 줄에 둔다', () => {
+    const items: BoardItem[] = ['10', '11', '12', '20'].map((pr) => ({ id: `i${pr}`, status: 'doing', details: [`1. PR #${pr} 머지`] }))
+    const events = collectEvents(sources(items))
+    assert.deepEqual(events.map((e) => e.pr), ['20', '12', '11', '10'])
+    assert.deepEqual(eventLines(events, 2), [
+      '- i20 PR #20 머지 → orch board step i20 1 done',
+      '- i12 PR #12 머지 → orch board step i12 1 done',
+      '2개 더, `orch board events`',
+    ])
+    assert.equal(eventLines(events).length, 4)
+  })
+})
+
+test('시간 예산을 넘기면 외부 조회 전에 EventsTimeout 을 던진다', (t) => {
+  const repo = mkdtempSync(join(tmpdir(), 'board-events-'))
+  const saved = process.env.ORCH_DIR
+  t.after(() => { rmSync(repo, { recursive: true, force: true }); if (saved === undefined) delete process.env.ORCH_DIR; else process.env.ORCH_DIR = saved })
+  git(repo, ['init', '-q'])
+  mkdirSync(join(repo, '.orch'), { recursive: true })
+  process.env.ORCH_DIR = join(repo, '.orch')
+  writeFileSync(join(repo, '.orch', 'board.json'), JSON.stringify({ items: [{ id: 'a', status: 'doing', details: ['1. PR #10 머지'] }] }))
+  assert.throws(() => unreflectedEvents(repo, { deadline: Date.now() - 1 }), EventsTimeout)
+})

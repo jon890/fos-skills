@@ -1,0 +1,277 @@
+// 보드에 반영 안 된 사건(머지, worker 보고, 배포)을 모은다. 압축 훅(hooks/compact-board-context.ts)과 `orch board events` 가 함께 쓴다.
+// 읽기만 한다. 보드, 배포 뒤 할 일 목록, Orca 메일을 쓰지 않는다. 판정 기준은 docs/features/board-follow/design.md 의 「압축 뒤 미반영 사건」 이다.
+//
+// 대상 항목: doing, wait 항목. board-sync 와 같이 `feature-repo` 가 이 저장소가 아닌 항목, 다른 저장소 worker 줄(boardOwnership),
+//   보드를 다른 저장소와 나눠 쓸 때 이 저장소가 띄우지 않은 항목은 그 저장소가 맡아 뺀다.
+//   요청 항목과 마무리(finish-pr)가 도는 PR 은 마무리가 배포 뒤 항목을 고치므로 머지와 배포 사건으로 세지 않는다.
+// 사건:
+//   merge   열린 단계가 가리키는 PR 이 머지됐는데 `merged-pr` 에 없다. 가리키는 단계는 글의 PR 번호(prSteps), 사건 꼬리표 `(#N pr|merge)`,
+//           마일스톤 `pr`/`merge` 단계(prStages), worker 줄의 `feature-steps` 다. `[deploy]`, `[release]` 단계와 그 꼬리표는 머지 단계가 아니다
+//   report  성공한(outcome succeeded) worker_done 을 받은 dispatch 의 줄이 working 으로 남았거나, PR 없는 줄(feature-report pending, 또는 PR 없이 `보고 받기` 단계)의
+//           단계가 열렸다. PR 있는 일의 단계는 머지가 끝내므로 머지 전 보고는 세지 않는다(스펙 DECISION16)
+//   deploy  배포를 확인한 배포 뒤 할 일의 보드 단계가 열렸거나, 열린 `[deploy]` 단계(꼬리표 `deploy` 포함)의 PR 머지 커밋이 배포 성공이다.
+//           배포 실행 시각 자료가 없어 정렬 시각은 머지 시각(할 일은 목록에 넣은 시각)으로 대신한다
+// 연결 기록(board-follow.json)과 되돌린 PR(auto-undone)은 PR 2, 확인이 붙은 단계 빼기는 PR 3 이 더한다.
+//
+// 시간 예산: deadline(Date.now() 기준 시각)을 주면 외부 조회 앞마다 넘었는지 보고 EventsTimeout 을 던진다.
+import { existsSync, readFileSync } from 'node:fs'
+import { stepSource } from '../../../../modules/work-board/item.ts'
+import { parseStep } from '../../../../extensions/work-board/hooks/register.js'
+import { parseEventTag, stageTag } from '../../../../extensions/work-board/hooks/event-tags.js'
+import { prNumbers, prSteps, isWorkerReportStep, type BoardItem, type BoardStep } from '../core/board.ts'
+import { boardWorkerRows } from '../core/board-workers.ts'
+import { deployedValue, boardItemId, parseFollowups, type Followup } from '../core/followups.ts'
+import { eventNumbers, prStages } from '../core/milestones.ts'
+import { parseStepMark } from '../../../../extensions/work-board/hooks/step-marks.js'
+import { context, payload } from '../core/completion.ts'
+import type { Json } from '../core/lost-workers.ts'
+import { boardOwnership, readBoard } from './board.ts'
+import { boardPath } from './board-file.ts'
+import { boardRepo } from './main-guard.ts'
+import { pathOf } from './paths.ts'
+import { pidFileAlive } from './process.ts'
+import { deliveryRequestItems } from './requests.ts'
+import { join } from 'node:path'
+import { boardSettings } from './milestones.ts'
+import { deployedNow, followupsFile } from './followups.ts'
+import { ghJson } from './gh.ts'
+import { mainCheckout } from './git.ts'
+import type { RunRow } from './deploy.ts'
+
+export type BoardEvent = { item: string; kind: 'merge' | 'report' | 'deploy'; pr?: string; dispatch?: string; at: string; text: string; fix: string }
+export type Merged = { mergedAt: string; mergeCommit: string }
+
+// 판정에 쓰는 입력. 조회 함수는 필요할 때만 부른다
+export type EventSources = {
+  repo: string
+  items: BoardItem[]
+  foreignWorktrees: ReadonlySet<string>
+  // 보드를 나눠 쓸 때 이 저장소가 맡는 항목. null 이면 모두 맡는다
+  ownItems?: ReadonlySet<string> | null
+  // 마무리에 맡긴 항목(요청 항목)과 PR
+  requestItems?: ReadonlySet<string>
+  finishing?: (pr: string) => boolean
+  // 번호마다 머지 정보. 머지되지 않았거나 모르면 그 번호가 없다
+  merged: (prs: string[]) => Map<string, Merged>
+  // 성공한 worker_done 의 dispatch 와 받은 시각
+  reports: () => { dispatch: string; at: string }[]
+  followups: () => Followup[]
+  // 배포 설정이 없으면 null 이다
+  deployed: ((mergeCommit: string) => boolean) | null
+}
+
+export class EventsTimeout extends Error {}
+
+export const EVENTS_COMMAND = '`orch board events`'
+
+const FOLLOWUP_LABEL = /^\s*\d+[.)]?\s+(?:\[[a-z]+(?::[^\]]*)?\]\s+)?배포 뒤 확인 \(PR (\d+)\) · /
+
+function stepsOf(item: BoardItem): BoardStep[] {
+  const [, lines] = stepSource(item)
+  return lines.flatMap((line) => {
+    const step = parseStep(line) as { number: number; done: boolean } | null
+    return step ? [{ number: step.number, done: step.done, text: line.text }] : []
+  })
+}
+
+function deployStep(step: BoardStep): boolean {
+  const tag = parseEventTag(step.text)?.event
+  const stage = stageTag(step.text)
+  return tag === 'deploy' || tag === 'release' || stage === 'deploy' || stage === 'release'
+}
+
+const stepFix = (id: string, step: number) => `orch board step ${id} ${step} done`
+
+export function collectEvents(src: EventSources): BoardEvent[] {
+  const events: BoardEvent[] = []
+  const items = src.items.filter((item) => (item.status === 'doing' || item.status === 'wait') &&
+    !(item['feature-repo'] && item['feature-repo'] !== src.repo) && (!src.ownItems || src.ownItems.has(item.id)))
+  const handedOff = (item: BoardItem, pr: string) => Boolean(src.requestItems?.has(item.id) || src.finishing?.(pr))
+
+  // 머지: PR 마다 그 PR 을 가리키는 열린 단계 번호
+  const pointing = new Map<BoardItem, Map<string, number[]>>()
+  const deploySteps = new Map<BoardItem, { step: BoardStep; prs: string[] }[]>()
+  const wanted = new Set<string>()
+  for (const item of items) {
+    const steps = stepsOf(item)
+    const open = steps.filter((step) => !step.done)
+    const rows = boardWorkerRows(item)
+    const localRows = rows.filter((row) => !src.foreignWorktrees.has(row.worktree))
+    const localPrs = new Set(localRows.flatMap((row) => row.pr ? [String(row.pr)] : []))
+    const foreign = new Set(rows.filter((row) => src.foreignWorktrees.has(row.worktree) && row.pr).map((row) => String(row.pr)).filter((pr) => !localPrs.has(pr)))
+    const reflected = prNumbers(item['merged-pr'])
+    const eventSteps = eventNumbers(item)
+    const map = new Map<string, number[]>()
+    const add = (pr: string, number: number) => {
+      if (foreign.has(pr) || reflected.has(pr)) return
+      const list = map.get(pr) ?? []
+      if (!list.includes(number)) list.push(number)
+      map.set(pr, list)
+    }
+    const candidates = new Set([...prNumbers(item.pr), ...localPrs])
+    for (const step of open) {
+      const tag = parseEventTag(step.text)
+      if (tag && (tag.event === 'pr' || tag.event === 'merge')) add(tag.pr, step.number)
+      // 글의 번호는 board-sync 의 갱신 필요 알림과 같은 줄만 센다. 진행 표시, 사건 꼬리표, 사건 단계가 붙은 줄의 번호는 설명이다
+      if (tag || stageTag(step.text) !== null || eventSteps.has(step.number) || parseStepMark(step.text)?.mark) continue
+      for (const match of step.text.matchAll(/#([1-9]\d*)/g)) if (prSteps([step], match[1]).length) add(match[1], step.number)
+    }
+    for (const pr of candidates) {
+      const stages = prStages(item, pr)
+      for (const number of [stages?.pr, stages?.merge]) {
+        if (number !== undefined && open.some((step) => step.number === number)) add(pr, number)
+      }
+    }
+    for (const row of localRows) {
+      if (!row.pr || !row['feature-steps'] || row['feature-report']) continue
+      for (const number of row['feature-steps'].split(',').map(Number)) {
+        if (open.some((step) => step.number === number)) add(String(row.pr), number)
+      }
+    }
+    for (const pr of map.keys()) wanted.add(pr)
+    pointing.set(item, map)
+
+    const deploys = open.filter((step) => deployStep(step) && (parseEventTag(step.text)?.event ?? stageTag(step.text)) === 'deploy').map((step) => {
+      const tag = parseEventTag(step.text)
+      return { step, prs: tag ? [tag.pr] : [...new Set([...prNumbers(item.pr), ...reflected, ...localPrs])] }
+    })
+    if (src.deployed && deploys.length) {
+      deploySteps.set(item, deploys)
+      for (const { prs } of deploys) for (const pr of prs) wanted.add(pr)
+    }
+  }
+
+  const merged = wanted.size ? src.merged([...wanted]) : new Map<string, Merged>()
+  for (const [item, map] of pointing) {
+    for (const [pr, numbers] of map) {
+      const info = merged.get(pr)
+      if (!info || handedOff(item, pr)) continue
+      events.push({ item: item.id, kind: 'merge', pr, at: info.mergedAt, text: `PR #${pr} 머지`, fix: stepFix(item.id, Math.min(...numbers)) })
+    }
+  }
+  for (const [item, deploys] of deploySteps) {
+    for (const { step, prs } of deploys) {
+      const pr = prs.find((one) => merged.has(one) && !handedOff(item, one) && src.deployed!(merged.get(one)!.mergeCommit))
+      if (pr) events.push({ item: item.id, kind: 'deploy', pr, at: merged.get(pr)!.mergedAt, text: `PR #${pr} 배포`, fix: stepFix(item.id, step.number) })
+    }
+  }
+
+  // worker 보고
+  const hasRows = items.some((item) => boardWorkerRows(item).some((row) => row.dispatch))
+  const reports = hasRows ? new Map(src.reports().map((report) => [report.dispatch, report.at])) : new Map<string, string>()
+  for (const item of items) {
+    const open = stepsOf(item).filter((step) => !step.done)
+    const rows = boardWorkerRows(item).filter((row) => !src.foreignWorktrees.has(row.worktree))
+    for (const row of rows) {
+      const at = row.dispatch ? reports.get(row.dispatch) : undefined
+      if (at === undefined) continue
+      const base = { item: item.id, kind: 'report' as const, dispatch: row.dispatch!, at }
+      if (row.status === 'working') {
+        events.push({ ...base, text: `worker ${row.dispatch} 보고, 줄이 작업 중`, fix: 'orch loop status (루프가 꺼졌으면 orch loop start)' })
+        continue
+      }
+      if (row.pr) continue
+      const owned = row['feature-report'] === 'pending' && row['feature-steps']
+        ? open.filter((step) => row['feature-steps']!.split(',').map(Number).includes(step.number))
+        : open.filter((step) => isWorkerReportStep(step.text))
+      if (owned.length) events.push({ ...base, text: `worker ${row.dispatch} 보고, 단계가 열림`, fix: stepFix(item.id, owned[0].number) })
+    }
+  }
+
+  // 배포 뒤 할 일
+  const byId = new Map(items.map((item) => [item.id, item]))
+  const followups = items.length ? src.followups() : []
+  for (const followup of followups) {
+    if (!deployedValue(followup.deploy)) continue
+    const fix = followup.done_at ? null : `orch followup done ${followup.pr}`
+    const base = { kind: 'deploy' as const, pr: String(followup.pr), at: followup.added_at, text: `PR #${followup.pr} 배포 뒤 확인` }
+    const own = followup.board_item ? byId.get(followup.board_item) : undefined
+    const step = own ? stepsOf(own).find((one) => !one.done && FOLLOWUP_LABEL.exec(one.text)?.[1] === String(followup.pr)) : undefined
+    if (own && step) events.push({ ...base, item: own.id, fix: fix ?? stepFix(own.id, step.number) })
+    const alone = byId.get(boardItemId(followup.pr))
+    if (!followup.board_item && alone) events.push({ ...base, item: alone.id, fix: fix ?? `orch board set ${alone.id} done` })
+  }
+
+  const seen = new Set<string>()
+  return events.filter((event) => {
+    const key = [event.item, event.kind, event.pr ?? '', event.dispatch ?? ''].join('\u0000')
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  }).sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0))
+}
+
+export function eventLine(event: BoardEvent): string {
+  return `- ${event.item} ${event.text} → ${event.fix}`
+}
+
+// 보이는 줄 수를 넘으면 끝 줄에 남은 개수와 전체 명령을 둔다
+export function eventLines(events: BoardEvent[], limit = Infinity): string[] {
+  const lines = events.slice(0, limit).map(eventLine)
+  if (events.length > limit) lines.push(`${events.length - limit}개 더, ${EVENTS_COMMAND}`)
+  return lines
+}
+
+function checkDeadline(deadline: number | undefined): void {
+  if (deadline !== undefined && Date.now() > deadline) throw new EventsTimeout('사건 조회 시간 예산을 넘었다')
+}
+
+// 완료 메시지(completionMessages) 가운데 성공한 보고. 루프의 보드 단계(loop/steps/board.ts)와 같이 outcome succeeded 만 센다
+export function successReports(messages: Json[]): { dispatch: string; at: string }[] {
+  return messages.flatMap((message) => {
+    const dispatch = context(message)[1]
+    const at = String(message.created_at ?? message.createdAt ?? '')
+    return (message.outcome ?? payload(message).outcome) === 'succeeded' && typeof dispatch === 'string' && dispatch ? [{ dispatch, at }] : []
+  })
+}
+
+// 실제 저장소의 보드와 상태로 사건을 모은다. 완료 메시지는 부르는 쪽이 준다(lib 이 loop 를 읽지 않게). 없으면 worker 보고는 보지 않는다
+export function unreflectedEvents(repo: string, options: { messages?: () => Json[]; deadline?: number; board?: string; onError?: (text: string) => void } = {}): BoardEvent[] {
+  const { deadline } = options
+  const root = mainCheckout(repo)
+  const file = boardPath(root, options.board)
+  const items = readBoard(file)
+  const { foreignWorktrees, ownItems } = boardOwnership(root, items)
+  const shared = boardRepo(root, file) !== root
+  let deploy: { workflow: string; branch: string } | null = null
+  try { deploy = boardSettings(root).deploy } catch { deploy = null }
+  const cache = { runs: null as RunRow[] | null }
+  return collectEvents({
+    repo: root, items, foreignWorktrees, ownItems: shared ? ownItems : null,
+    requestItems: deliveryRequestItems(root),
+    finishing: (pr) => pidFileAlive(join(pathOf('queue', root), `finish-${pr}.pid`)),
+    merged: (prs) => {
+      checkDeadline(deadline)
+      const found = new Map<string, Merged>()
+      type Row = { number?: unknown; mergedAt?: unknown; mergeCommit?: { oid?: unknown } | null; state?: unknown }
+      const add = (row: Row) => {
+        if (typeof row.mergedAt === 'string' && row.mergedAt) found.set(String(row.number), { mergedAt: row.mergedAt, mergeCommit: String(row.mergeCommit?.oid ?? '') })
+      }
+      const list = ghJson<Row[]>(['pr', 'list', '--state', 'merged', '--limit', '100', '--json', 'number,mergedAt,mergeCommit'], { cwd: root })
+      if (list.ok && Array.isArray(list.data)) for (const row of list.data) if (prs.includes(String(row.number))) add(row)
+      for (const pr of prs.filter((one) => !found.has(one))) {
+        checkDeadline(deadline)
+        const one = ghJson<Row>(['pr', 'view', pr, '--json', 'number,state,mergedAt,mergeCommit'], { cwd: root })
+        if (one.ok && one.data?.state === 'MERGED') add(one.data)
+      }
+      return found
+    },
+    reports: () => {
+      if (!options.messages) return []
+      checkDeadline(deadline)
+      // 메일을 읽지 못하면(worker 터미널은 코디네이터 Run 을 읽지 못한다) worker 보고 사건만 빼고 나머지는 보인다
+      try { return successReports(options.messages()) }
+      catch (e) { options.onError?.(`worker 보고를 읽지 못해 보고 사건을 뺐다: ${(e as Error).message.split('\n')[0]}`); return [] }
+    },
+    followups: () => {
+      // loadFollowups 는 깨진 파일을 옮겨 쓰므로 쓰지 않는다. 읽지 못하면 배포 뒤 할 일 사건만 뺀다
+      const file = followupsFile(root)
+      try { return existsSync(file) ? parseFollowups(JSON.parse(readFileSync(file, 'utf8'))) : [] } catch { return [] }
+    },
+    deployed: deploy ? (merge) => {
+      checkDeadline(deadline)
+      return deployedNow(root, merge, deploy!, cache)
+    } : null,
+  })
+}
+
