@@ -32,7 +32,11 @@ PR 없는 완료 보고는 허락 줄에 PR 을 열지 않는다는 문장(`PR �
 - 이어 맡은 worker 의 근거 없는 완료 보고라도 그 브랜치에 열린 PR 이 없고, 처음 띄운 dispatch 뒤에 머지된 PR 이 있으면 알리지 않는다. 처음 띄운 dispatch 는 영구 이력의 `retry_of` 로 찾는다. 되돌리는 사이에 머지되면 머지 시각이 새 dispatch 보다 앞서기 때문이다
 - 이어 맡기지 못하면 이유와 `orch worker continue --dispatch <id>` 를 DONE-SUSPECT 에 적는다. 같은 명령을 코디네이터가 직접 불러도 된다
 
-DONE-SUSPECT 는 `state/done-seen/<Run>.json` 의 `suspects`(dispatch 목록), 되돌린 기록은 같은 파일의 `returned`(dispatch 와 `pr:<번호>`), WORKER-LOST 는 `state/wait-important-lost.json` 의 `<Run>.<dispatch>` 가 보낸 기록이다. 루프를 다시 띄워도 이 파일이 남아 같은 dispatch 의 알림을 한 번만 보낸다.
+**PR 을 열기 전에 온 근거 없는 `worker_done` 도 루프가 같은 워크트리의 worker 에게 한 번 되돌린다(사용자 결정 2026-12-05).** 브랜치에 열린 PR 도, 띄운 뒤 머지된 PR 도 없을 때다. 후속 지시는 "앞서 보낸 worker_done 은 취소한다. 아직 PR 이 없다" 로 시작해 지시서의 남은 일을 이어 하게 하고, DONE-RETURNED 를 알린다. 대상에서 빼는 dispatch 는 위 목록과 같고, 허락 줄이 PR 을 열지 않는다고 정한 지시서도 뺀다. 보고 첫 줄이 `완료:` 가 아니어서 근거 없는 완료가 됐을 뿐이기 때문이다.
+- 같은 브랜치의 PR 없는 단계는 한 번만 되돌린다. 두 번째는 이유와 `orch worker continue --dispatch <id>` 를 DONE-SUSPECT 에 적는다
+- 되돌린 worker 가 PR 을 연 뒤 또 일찍 끝내면 위의 열린 PR 규칙으로 한 번 더 되돌린다
+
+DONE-SUSPECT 는 `state/done-seen/<Run>.json` 의 `suspects`(dispatch 목록), 되돌린 기록은 같은 파일의 `returned`(dispatch 와 `pr:<번호>`, PR 없이 되돌렸으면 `branch:<브랜치>`), WORKER-LOST 는 `state/wait-important-lost.json` 의 `<Run>.<dispatch>` 가 보낸 기록이다. 루프를 다시 띄워도 이 파일이 남아 같은 dispatch 의 알림을 한 번만 보낸다.
 UNANSWERED 는 600초 넘게 남은 기술 질문 id 묶음이다. 같은 묶음은 다시 보내지 않고 질문이 추가되거나 해결되면 다시 확인한다.
 끝나거나 해제된 dispatch, 끝난 Task, `dispatch_inactive` 로 닫은 질문은 제외한다. Task 상태를 읽지 못하면 경고 한 줄을 남기고 질문을 유지한다.
 

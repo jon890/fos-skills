@@ -1,0 +1,2 @@
+- worker 가 PR 을 열기 전에 `worker_done` 을 보내면 상주 루프가 같은 워크트리의 worker 에게 한 번 되돌리고 DONE-RETURNED 로 알린다. 지금까지는 dispatch 가 닫힌 채 DONE-SUSPECT 만 와서 코디네이터가 다시 띄워야 했다.
+- 같은 브랜치의 PR 없는 단계는 한 번만 되돌린다. 두 번째나 전송 실패면 DONE-SUSPECT 에 이유와 `orch worker continue --dispatch <id>` 를 적는다. 실패 보고, PR 없는 작업, 리뷰 worker, 사람이 머지하는 지시서는 되돌리지 않는다.

@@ -6,6 +6,9 @@
 //   그 worker 를 같은 워크트리에서 이어 맡긴다(lib/continue-worker.ts). 이어 맡기면 DONE-RETURNED 를 알리고(실패하면 되돌리지 않고 알림만 다음 틱이 다시 보낸다) DONE-SUSPECT 는 보내지 않는다.
 //   dispatch 는 이미 completed 로 닫혀 send 는 ENDED, resume 은 RESUME-FAIL 이었다. 같은 PR 은 한 번만 되돌린다(state 의 returned: dispatch 와 `pr:<번호>`).
 //   이어 맡기지 못하면 이유와 `orch worker continue --dispatch <id>` 를 DONE-SUSPECT 에 적는다. 전송 기록은 되돌린 직후에 남겨 다음 틱이 다시 보내지 않는다.
+// PR 을 열기 전에 온 완료 보고: 근거 없는 worker_done 인데 브랜치에 열린 PR 도, 띄운 뒤 머지된 PR 도 없으면 같은 워크트리의 worker 에게
+//   한 번 되돌리고 DONE-RETURNED 를 알린다(사용자 결정 2026-12-05). 같은 브랜치는 한 번만 되돌린다(state 의 returned: `branch:<브랜치>`).
+//   두 번째나 전송 실패는 DONE-SUSPECT 에 이유와 수동 명령을 적는다. 실패 보고, PR 없는 작업, 리뷰 worker, 사람이 머지하는 지시서는 되돌리지 않는다.
 // 리뷰 dispatch 는 띄우기 기록이 지워져도 영구 이력의 spec 으로 알아본다(lib/review.ts).
 // 다른 저장소의 dispatch: 한 Run 에 저장소마다 루프가 있으면 모든 루프가 같은 worker_done 을 읽는다. 이 저장소에 띄우기 기록이 없고
 //   Orca 의 worker 워크트리가 다른 저장소의 것이고 그 저장소에 이 Run 을 보는 살아 있는 루프가 있으면, 근거 없는 보고를 알리지 않고 본 것으로만 남긴다.
@@ -230,11 +233,17 @@ export async function watchCompletions(repo: string, run: string, base: string, 
       }
       if (shouldReturn && !seen.suspects.includes(dispatch) && !seen.returned?.includes(dispatch)) {
         const exclude = (seen.returned ?? []).flatMap(key => /^pr:(\d+)$/.exec(key)?.[1] ?? []).map(Number)
-        const back = await continueWorker(repo, dispatch, { run, knownPr: typeof pr?.number === 'number' ? pr.number : null, exclude })
+        const excludeBranches = (seen.returned ?? []).flatMap(key => /^branch:(.+)$/.exec(key)?.[1] ?? [])
+        // PR 을 열지 않는 지시서(허락 줄의 `PR 은 열지 않는다`)는 보고 형식만 틀려도 근거 없는 완료가 된다. PR 을 열라는 글로 되돌리지 않는다
+        const early = verified.status === 'suspicious' && options.isNoPr(dispatch) === false
+        const back = await continueWorker(repo, dispatch, { run, knownPr: typeof pr?.number === 'number' ? pr.number : null, exclude, excludeBranches, early })
         if (back.kind === 'ok') {
           // 되돌린 기록과 알릴 글을 함께 남긴다. 알림이 실패해도 다음 틱이 되돌리지 않고 알림만 다시 보낸다
-          ;(seen.returned ??= []).push(dispatch, `pr:${back.target.pr?.number ?? '-'}`)
-          ;(seen.returnNotes ??= {})[dispatch] = `${dispatch} PR #${back.target.pr?.number ?? '-'} 이 아직 열려 있어 같은 워크트리의 worker 에게 되돌렸다(새 dispatch ${back.dispatch || '-'}). 머지될 때까지 맡는다`
+          const opened = back.target.pr
+          ;(seen.returned ??= []).push(dispatch, opened ? `pr:${opened.number}` : `branch:${back.target.branch}`)
+          ;(seen.returnNotes ??= {})[dispatch] = opened
+            ? `${dispatch} PR #${opened.number} 이 아직 열려 있어 같은 워크트리의 worker 에게 되돌렸다(새 dispatch ${back.dispatch || '-'}). 머지될 때까지 맡는다`
+            : `${dispatch} ${back.target.branch} 의 PR 을 열기 전에 완료 보고가 와 같은 워크트리의 worker 에게 되돌렸다(새 dispatch ${back.dispatch || '-'}). 지시서의 완료 기준을 채울 때까지 맡는다`
           save()
           notice = ''
         } else if (back.kind === 'fail') {
