@@ -126,6 +126,15 @@ describe('배포 사건', () => {
     ])
   })
 
+  test('태그 없는 배포 단계는 열린 PR 이 남으면 내지 않고, 모두 머지되면 가장 늦게 머지된 PR 의 배포를 본다', () => {
+    const item = (pr: string, mergedPr: string): BoardItem => ({ id: 'group', status: 'doing', pr, 'merged-pr': mergedPr, stages: 'merge=1,deploy=2', details: ['✓ 1. [merge] PR 머지', '2. [deploy] 배포'] })
+    const deployed = (commit: string) => commit === 'c10' || commit === 'c20'
+    assert.deepEqual(collectEvents(sources([item('99', '10')], { deployed })), [])
+    assert.deepEqual(collectEvents(sources([item('', '10, 11')], { deployed })), [])
+    assert.deepEqual(collectEvents(sources([item('', '11, 10')], { deployed })).map((e) => e.pr), ['10'])
+    assert.deepEqual(collectEvents(sources([item('20, 12', '')], { deployed })).map((e) => e.pr), ['20'])
+  })
+
   test('배포 전 PR, 배포 설정이 없는 저장소, 배포를 확인하지 못한 할 일, 끝난 단계는 내지 않는다', () => {
     const items: BoardItem[] = [
       { id: 'deploy', status: 'doing', pr: '20', stages: 'merge=1,deploy=2', details: ['✓ 1. [merge] PR 머지', '2. [deploy] 배포'] },

@@ -90,7 +90,7 @@ export function collectEvents(src: EventSources): BoardEvent[] {
 
   // 머지: PR 마다 그 PR 을 가리키는 열린 단계 번호
   const pointing = new Map<BoardItem, Map<string, number[]>>()
-  const deploySteps = new Map<BoardItem, { step: BoardStep; prs: string[] }[]>()
+  const deploySteps = new Map<BoardItem, { step: BoardStep; prs: string[]; all: boolean }[]>()
   const wanted = new Set<string>()
   for (const item of items) {
     const steps = stepsOf(item)
@@ -133,7 +133,10 @@ export function collectEvents(src: EventSources): BoardEvent[] {
 
     const deploys = open.filter((step) => deployStep(step) && (parseEventTag(step.text)?.event ?? stageTag(step.text)) === 'deploy').map((step) => {
       const tag = parseEventTag(step.text)
-      return { step, prs: tag ? [tag.pr] : [...new Set([...prNumbers(item.pr), ...reflected, ...localPrs])] }
+      // 태그 없는 배포 단계는 board-sync 처럼 마지막으로 머지된 PR 의 배포로 끝난다. 아직 반영하지 않은 PR 이 있으면 그 PR 들이 모두 머지돼야
+      // 하고 가장 늦게 머지된 것을 본다. 모두 반영했으면 merged-pr 의 마지막 PR 이다
+      const pending = [...new Set([...prNumbers(item.pr), ...localPrs])].filter((pr) => !reflected.has(pr) && !foreign.has(pr))
+      return { step, prs: tag ? [tag.pr] : pending.length ? pending : [...reflected].slice(-1), all: !tag && pending.length > 0 }
     })
     if (src.deployed && deploys.length) {
       deploySteps.set(item, deploys)
@@ -150,8 +153,10 @@ export function collectEvents(src: EventSources): BoardEvent[] {
     }
   }
   for (const [item, deploys] of deploySteps) {
-    for (const { step, prs } of deploys) {
-      const pr = prs.find((one) => merged.has(one) && !handedOff(item, one) && src.deployed!(merged.get(one)!.mergeCommit))
+    for (const { step, prs, all } of deploys) {
+      if (all && !prs.every((one) => merged.has(one))) continue
+      const latest = [...prs].filter((one) => merged.has(one)).sort((a, b) => Date.parse(merged.get(b)!.mergedAt) - Date.parse(merged.get(a)!.mergedAt))[0]
+      const pr = latest && !handedOff(item, latest) && src.deployed!(merged.get(latest)!.mergeCommit) ? latest : undefined
       if (pr) events.push({ item: item.id, kind: 'deploy', pr, at: merged.get(pr)!.mergedAt, text: `PR #${pr} 배포`, fix: stepFix(item.id, step.number) })
     }
   }
