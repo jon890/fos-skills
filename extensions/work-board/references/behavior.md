@@ -180,6 +180,18 @@ Claude Code 2.1.329의 `plugin-authoring/types/claude-code.d.ts`에서
 
 옛 `next` 문자열과 `details` 문자열 목록은 읽을 때 객체로 변환한다. 객체와 문자열을 섞은 파일도 읽는다. `list` 와 `steps` 는 파일을 고치지 않고, 다음 쓰기 명령에서 모든 항목을 새 형식으로 저장한다. `steps` 출력은 `[{"number": 1, "done": true, "text": "1. 구현"}]` 이며 `text` 에 완료 표시는 없다.
 
+## 자동 반영 기록과 되돌리기
+
+루프가 사람의 지시 없이 항목을 고치는 쓰기에는 `--auto <merge|link|check>:<PR>` 를 붙인다. `board.ts` 는 같은 잠금과 저장 안에서 항목의 `auto-undo` 칸에 그 반영이 바꾼 줄과 칸의 앞 값(`before`)과 뒤 값(`after`)을 남긴다.
+
+- 줄은 단계 번호로 적고, 단계가 아닌 줄(`남은 일:` 따위)은 `rest` 한 덩어리로 자리와 함께 적는다. 칸은 `status`, `pr`, `merged-pr`, `progress`, `worktree`, `feature`, `feature-repo`, `feature-final-pr`, `feature-final-report` 와 worker 줄의 `feature-report` 다.
+- 같은 종류와 PR 의 다음 명령은 같은 기록에 들어간다. 처음 바뀐 값만 `before` 에 더하고 `at` 은 처음 기록한 시각 그대로다. 다른 종류나 PR 이면 앞 기록을 버린다.
+- `--auto-extend <종류>:<PR>` 는 반영 다음 틱의 상태 맞추기용이다. 기록의 종류와 PR 이 같고, `at` 에서 1시간 안이고, 기록한 값이 그대로일 때만 기록에 더한다. 아니면 쓰기만 한다.
+
+`undo <id>` 는 그 기록으로 한 번의 저장에서 반영 전 값으로 돌린다. 기록한 줄이나 칸이 반영 뒤 다시 바뀌었으면 바뀐 것을 적어 거절하고, 기록에 없는 줄과 칸의 변경은 보지 않는다. 머지 반영(`merge`)과 연결(`link`)은 PR 을 `auto-undone` 칸에 더하고 `pr` 칸에서 뺀다. `auto-undone` 의 PR 로 `--auto merge|link` 가 오면 거절하고, `feature-advance` 는 그 PR 을 이미 반영한 PR 처럼 무시한다. 결과는 `{"undone": {"id", "kind", "pr"}}` 다.
+
+`auto-undo`, `auto-undone` 은 `set` 으로 쓰지 못하고 창에 그리지 않는다. 항목을 만드는 `set` 과 `worker-add` 는 `createdAt` 에 만든 시각을 남긴다.
+
 ## 플러그인에 넣기
 
 `.claude-plugin/plugin.json` 의 `hooks` 배열이 `extensions/work-board/hooks/hooks.json` 을 가리킨다. 훅 모듈은 `hooks/register.js` 하나다.

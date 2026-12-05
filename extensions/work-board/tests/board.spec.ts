@@ -298,6 +298,7 @@ describe('set', () => {
       '  {',
       '   "id": "a",',
       '   "title": "a",',
+      '   "createdAt": "<at>",',
       '   "status": "doing",',
       '   "pr": 1,',
       '   "next": [',
@@ -489,7 +490,7 @@ describe('기본 보드 위치', () => {
     const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', BOARD, 'set', 'a', 'wait'], { cwd: repo, encoding: 'utf8' })
     assert.equal(done.status, 0, done.stderr)
     const saved = JSON.parse(readFileSync(join(repo, '.orch/board.json'), 'utf8')) as { items: Json[]; updatedAt: string }
-    assert.deepEqual(saved.items, [{ id: 'a', title: 'a', status: 'wait', stepAt: saved.updatedAt }])
+    assert.deepEqual(saved.items, [{ id: 'a', title: 'a', createdAt: saved.updatedAt, status: 'wait', stepAt: saved.updatedAt }])
     assert.match(saved.updatedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/)
   })
 })

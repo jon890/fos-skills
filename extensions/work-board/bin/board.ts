@@ -55,6 +55,7 @@
 //   `남은 일:`, `중간 과정:` 줄과 set --detail, --next 의 통째 저장은 검사하지 않는다.
 //   step-mark 는 사건 단계(줄 앞 [merge] 따위, stages 칸이 가리키는 줄)를 거절한다. 줄 끝 꼬리표와 끝냄 상태는 그대로 둔다.
 //   표시의 꼴은 hooks/step-marks.js 가 소유한다. 조건은 wait 에만 줄 수 있다.
+//   board.ts undo <id>   (그 항목의 마지막 자동 반영 하나를 되돌린다. 아래 「자동 반영 기록」)
 // status: decide(결정 필요) | doing(진행 중) | wait(대기) | done(완료)
 // 진행률은 단계 줄에서 센다. --progress 는 단계로 나타낼 수 없을 때만 쓴다
 //   단계 줄은 번호로 시작하는 줄이다. 「1 …」, 「1. …」, 「1) …」 를 모두 단계로 본다. 참고 줄은 세지 않는다
@@ -72,6 +73,16 @@
 //
 // 파일은 json.dump(indent=1, ensure_ascii=False) 의 꼴로 쓴다. 한 칸 들여쓰기, 한글 그대로, 끝 줄바꿈 없음이다.
 // 숫자는 JS number 로 다시 쓴다. 1.0 은 1 이 되고 2^53 을 넘는 정수는 바뀐다.
+//
+// 자동 반영 기록: 쓰기 명령에 --auto <merge|link|check>:<PR> 를 주면 같은 저장 안에서 항목의 auto-undo 칸에 바꾸기 전 값(before)과 바꾼 값(after)을 남긴다.
+//   줄은 단계 번호(lines 의 "3"), 단계가 아닌 줄은 한 덩어리(lines 의 "rest", 자리와 함께), 칸은 AUTO_FIELDS 와 worker 줄의 feature-report(fields 의 "feature-report@<워크트리>")다.
+//   같은 종류와 PR 의 기록이 있으면 같은 반영의 다음 명령이라 처음 바꾼 줄과 칸만 before 에 더하고 after 를 지금 값으로 쓴다. at 은 처음 기록 때만 쓴다.
+//   다른 종류나 PR 이면 앞 기록을 버린다. before 와 after 가 같아진 줄과 칸은 뺀다.
+//   --auto-extend <종류>:<PR> 는 기록의 종류와 PR 이 같고 at 에서 1시간 안이고 명령 직전 값이 기록의 after 와 모두 같을 때만 기록에 더한다. 아니면 쓰기만 한다.
+//   auto-undone 칸(되돌린 PR 번호 목록)의 PR 로 --auto merge|link 가 오면 거절하고, feature-advance 는 그 PR 을 merged-pr 처럼 무시한다.
+//   undo 는 기록의 줄과 칸 가운데 지금 값이 after 와 다른 것이 있으면 거절한다. 기록에 없는 줄과 칸은 보지 않는다.
+//   되돌리면 줄과 칸을 before 로 돌리고, merge 와 link 는 PR 을 auto-undone 에 더하고 pr 칸에서 뺀 뒤 기록을 지운다. 진행률 없는 doing 거절은 적용하지 않는다.
+//   결과 JSON: {"undone": {"id", "kind", "pr"}}. 항목을 만드는 set 과 worker-add 는 createdAt 에 만든 시각을 남긴다.
 //
 // 쓰기는 <보드 파일>.lock 을 읽기부터 저장까지 잡는다. 기본 5초 대기, 30초 넘은 잠금은 넘겨받는다.
 // list, steps, view, get, item, items 는 잠그지 않는다. BOARD_LOCK_WAIT_MS 는 테스트용 기다리는 한도다.
@@ -101,12 +112,16 @@ const ROW_STAGES = /^\s*(?:pr=\d+\s*,\s*)?merge=\d+\s*$/
 const PR_FIELDS: ReadonlySet<string> = new Set(['pr', 'merged-pr'])
 // 번호 하나와 구분자만 든 값. 「#492, #495」 「492/495」 를 받는다
 const PR_LIST = /^\s*#?\d+(?:\s*[,/ ]\s*#?\d+)*\s*$/
-const COMMANDS = ['set', 'detail-edit', 'detail-add', 'step', 'steps', 'mark', 'del', 'list', 'step-edit', 'step-add', 'step-mark', 'view', 'get', 'item', 'items', 'del-done', 'clear-done', 'worker-add', 'worker-end', 'worker-set', 'worker-link', 'feature-advance']
+const COMMANDS = ['undo', 'set', 'detail-edit', 'detail-add', 'step', 'steps', 'mark', 'del', 'list', 'step-edit', 'step-add', 'step-mark', 'view', 'get', 'item', 'items', 'del-done', 'clear-done', 'worker-add', 'worker-end', 'worker-set', 'worker-link', 'feature-advance']
 const ROLES = ['impl', 'follow', 'review', 'verify']
 const MARKS = ['auto', 'ask', 'wait', 'plain']
+// 자동 반영 기록이 보는 칸. 줄은 단계 번호로, 단계가 아닌 줄은 한 덩어리로 따로 본다
+const AUTO_FIELDS = ['status', 'pr', 'merged-pr', 'progress', 'worktree', 'feature', 'feature-repo', 'feature-final-pr', 'feature-final-report']
+const AUTO_FLAG = /^(merge|link|check):([1-9]\d*)$/
+const AUTO_EXTEND_MS = 60 * 60 * 1000
 const USAGE =
-  '사용법: board.ts {set,detail-edit,detail-add,step,steps,mark,del,list,step-edit,step-add,step-mark,view,get,item,items,del-done,clear-done,worker-add,worker-end,worker-set,worker-link,feature-advance} [id] [status] [--undo] [--title T] [--owner O] [--pr P] [--worktree W] [--branch B] ' +
-  '[--dispatch D] [--keep-current ROLE] [--keep-dispatch D] [--clear] [--exact] [--all] [--except ID,ID] [--if-rev REV] [--create-only] [--event "PR 사건"] [--task URL] [--task-ref REF] [--fill] [--if-task-ref REF] [--progress N/M] [--stages S] [--priority N|none] [--request-from R] [--request-to R] [--detail D] [--next N] [--file F]'
+  '사용법: board.ts {set,detail-edit,detail-add,step,steps,mark,del,list,step-edit,step-add,step-mark,view,get,item,items,del-done,clear-done,worker-add,worker-end,worker-set,worker-link,feature-advance,undo} [id] [status] [--undo] [--title T] [--owner O] [--pr P] [--worktree W] [--branch B] ' +
+  '[--dispatch D] [--keep-current ROLE] [--keep-dispatch D] [--clear] [--exact] [--all] [--except ID,ID] [--if-rev REV] [--create-only] [--event "PR 사건"] [--task URL] [--task-ref REF] [--fill] [--if-task-ref REF] [--progress N/M] [--stages S] [--priority N|none] [--request-from R] [--request-to R] [--detail D] [--next N] [--auto K:N] [--auto-extend K:N] [--file F]'
 // --help 가 내는 글. 사용법 줄 뒤에 머리 설명을 붙인다
 const HELP = `${USAGE}
 쓰기 잠금: <보드 파일>.lock, 5초 대기, 30초 뒤 넘겨받기. list, steps, view, get, item, items 는 잠그지 않는다.
@@ -123,6 +138,8 @@ const HELP = `${USAGE}
   board.ts worker-link <id> --worktree W --pr N   (줄의 pr 과 항목 pr 칸을 한 번에 쓴다. 맞는 줄이 없으면 거절한다)
   board.ts feature-advance <id> (--pr N | --report dispatch) --done 1,2 [--add 글] [--final] --status doing|done --if-rev 지문
     (기능 PR 의 머지와 다음 단계를 한 번에 저장한다)
+  board.ts undo <id>   (마지막 자동 반영 하나를 되돌린다. 반영 뒤 기록한 줄이나 칸이 바뀌었으면 거절한다)
+  쓰기 명령의 --auto <merge|link|check>:<PR> 는 그 반영을 항목의 auto-undo 에 기록하고, --auto-extend 는 1시간 안의 같은 반영에 더한다
   대표 칸은 가장 최근의 작업 중 구현·후속 줄이다. 리뷰·검증 줄은 대표가 되지 않는다. 줄 필드는 docs/data-schema.md 를 따른다.
   board.ts step-edit <id> <번호> <글> [--event "PR 사건"]
   board.ts step-add <id> <글> [--event "PR 사건"]
@@ -358,6 +375,7 @@ type Args = {
   keepCurrent?: string
   keepDispatch?: string
   clear?: boolean
+  auto?: { kind: string; pr: string; extend: boolean }
   fields: Partial<Record<(typeof FIELDS)[number], string>>
   priority?: string
   detail?: string[]
@@ -407,6 +425,8 @@ function parse(argv: string[]): Args | 'help' {
     detail: { type: 'string', multiple: true },
     next: { type: 'string', multiple: true },
     file: { type: 'string' },
+    auto: { type: 'string' },
+    'auto-extend': { type: 'string' },
   } as const
   // feature-advance 옵션은 온 이름으로 받아 기존 줄임말(예: --s 는 --stages)을 지킨다.
   const args = expand(argv, [...Object.keys(options), 'help'], ['undo', 'exact', 'all', 'fill', 'help', 'clear', 'create-only', 'final', 'feature-report'], ['done', 'add', 'status', 'final', 'report', 'feature-report'])
@@ -416,7 +436,7 @@ function parse(argv: string[]): Args | 'help' {
   if (head.includes('-h') || head.includes('--help')) return 'help'
   const { values, positionals } = parseArgs({ args, options, allowPositionals: true, strict: true })
   if (positionals.length === 0) throw new Error('cmd 가 필요하다')
-  const limit = positionals[0] === 'step-mark' ? 5 : ['detail-edit', 'step-edit', 'get'].includes(positionals[0]) ? 4 : (['item', 'items', 'del-done', 'clear-done'].includes(positionals[0]) || (positionals[0] === 'del' && values.exact)) ? 2 : 3
+  const limit = positionals[0] === 'undo' ? 2 : positionals[0] === 'step-mark' ? 5 : ['detail-edit', 'step-edit', 'get'].includes(positionals[0]) ? 4 : (['item', 'items', 'del-done', 'clear-done'].includes(positionals[0]) || (positionals[0] === 'del' && values.exact)) ? 2 : 3
   if (positionals.length > limit) throw new Error(`모르는 인자: ${positionals.slice(limit).join(' ')}`)
   const [cmd, id, status, text, condition] = positionals
   if (!COMMANDS.includes(cmd)) throw new Error(`cmd 는 ${COMMANDS.join(', ')} 중 하나다: ${cmd}`)
@@ -447,6 +467,10 @@ function parse(argv: string[]): Args | 'help' {
       (values.done !== '' && !numbered.test(values.done)) || (values.add !== undefined && (values.status !== 'doing' || !values.add.startsWith('[ask] 기능 '))) ||
       Boolean(values.feature) !== Boolean(values['feature-repo']) || (values.final && values.add !== undefined))) throw new Error('feature-advance 에는 id, --pr, --done, --status, --if-rev 가 필요하다')
   if (cmd !== 'feature-advance' && [values.done, values.add, values.status, values.final, values.report].some((value) => value !== undefined)) throw new Error('--done, --add, --status, --final, --report 는 feature-advance 에만 쓴다')
+  const autoValue = values.auto ?? values['auto-extend']
+  if (values.auto !== undefined && values['auto-extend'] !== undefined) throw new Error('--auto 와 --auto-extend 는 함께 쓰지 않는다')
+  if (autoValue !== undefined && (!AUTO_FLAG.test(autoValue) || ['undo', 'del', 'del-done', 'clear-done', 'list', 'steps', 'view', 'get', 'item', 'items'].includes(cmd))) throw new Error('--auto, --auto-extend 는 쓰기 명령에 <merge|link|check>:<PR> 로 준다')
+  if (cmd === 'undo' && !id) throw new Error('undo 에는 id 가 필요하다')
   if (values['if-rev'] !== undefined && !['set', 'feature-advance'].includes(cmd)) throw new Error('--if-rev 는 set, feature-advance 에만 쓴다')
   if (values.event !== undefined && !['step-edit', 'step-add'].includes(cmd)) throw new Error('--event 는 step-edit, step-add 에만 쓴다')
   if (cmd === 'get') {
@@ -460,7 +484,8 @@ function parse(argv: string[]): Args | 'help' {
   }
   const fields: Args['fields'] = {}
   for (const key of FIELDS) if (values[key] !== undefined) fields[key] = values[key]
-  return { cmd, id, status: values.status ?? status, text, featureSteps: values['feature-steps'], todoSteps: values['todo-steps'], featureStages: values['feature-stage'], advanceDone: values.done, advanceAdd: values.add, advanceFinal: values.final, report: values.report, featureReport: values['feature-report'], dispatch: values.dispatch, keepCurrent: values['keep-current'], keepDispatch: values['keep-dispatch'], clear: values.clear, fill: values.fill, ifTaskRef: values['if-task-ref'], undo: values.undo ?? false, exact: values.exact ?? false, all: values.all ?? false, except: values.except?.split(',').map((one) => one.trim()).filter(Boolean), ifRev: values['if-rev'], createOnly: values['create-only'], event: values.event, condition, fields, priority: values.priority, detail: values.detail, next: values.next, file: values.file }
+  const auto = autoValue === undefined ? undefined : { kind: AUTO_FLAG.exec(autoValue)![1], pr: AUTO_FLAG.exec(autoValue)![2], extend: values['auto-extend'] !== undefined }
+  return { auto, cmd, id, status: values.status ?? status, text, featureSteps: values['feature-steps'], todoSteps: values['todo-steps'], featureStages: values['feature-stage'], advanceDone: values.done, advanceAdd: values.add, advanceFinal: values.final, report: values.report, featureReport: values['feature-report'], dispatch: values.dispatch, keepCurrent: values['keep-current'], keepDispatch: values['keep-dispatch'], clear: values.clear, fill: values.fill, ifTaskRef: values['if-task-ref'], undo: values.undo ?? false, exact: values.exact ?? false, all: values.all ?? false, except: values.except?.split(',').map((one) => one.trim()).filter(Boolean), ifRev: values['if-rev'], createOnly: values['create-only'], event: values.event, condition, fields, priority: values.priority, detail: values.detail, next: values.next, file: values.file }
 }
 
 // pr 칸과 merged-pr 칸의 저장 값. PR 번호 하나면 숫자, 여럿이면 「492, 495」 문자열이다. PR 번호만 든 값이 아니면 그대로 둔다
@@ -483,7 +508,7 @@ function linesOf(item: Item) {
 }
 function itemObject(item: Item) {
   const result: Record<string, unknown> = {}
-  for (const key of ['id', 'title', 'status', 'owner', 'pr', 'merged-pr', 'branch', 'worktree', 'task', 'task-ref', 'stages', 'feature', 'feature-repo', 'request-from', 'request-to', 'feature-final-pr', 'feature-final-report', 'stepAt', 'workers']) {
+  for (const key of ['id', 'title', 'status', 'owner', 'pr', 'merged-pr', 'branch', 'worktree', 'task', 'task-ref', 'stages', 'feature', 'feature-repo', 'request-from', 'request-to', 'feature-final-pr', 'feature-final-report', 'createdAt', 'stepAt', 'workers']) {
     if (key in item) result[key] = item[key]
   }
   if (isBoardPriority(item.priority)) result.priority = item.priority
@@ -644,9 +669,123 @@ function clearDone(item: Item): ClearResult | string {
   return { id: item.id, removed, progress: progressOf(item), renumbered }
 }
 
+// === 자동 반영 기록(머리 주석의 「자동 반영 기록」) ===
+// 메모리에서는 줄과 칸을 한 평면의 열쇠로 다룬다. line:<번호>, rest, 칸 이름, feature-report@<워크트리>
+type Snap = Record<string, unknown>
+type Nested = { lines: Record<string, unknown>; fields: Record<string, unknown> }
+type AutoRecord = { kind: string; pr: string; at: string; before: Nested; after: Nested }
+
+function workerRowsOf(item: Item): Record<string, unknown>[] {
+  return (Array.isArray(item.workers) ? item.workers : []).filter((row): row is Record<string, unknown> => row !== null && typeof row === 'object')
+}
+
+function snapshot(item: Item): Snap {
+  const snap: Snap = {}
+  const rest: { text: string; done: boolean; at: number }[] = []
+  stepSource(item)[1].forEach((line, at) => {
+    const step = parseStep(line)
+    if (!step) rest.push({ text: line.text, done: line.done, at })
+    else if (!(`line:${step[0]}` in snap)) snap[`line:${step[0]}`] = { text: line.text, done: line.done }
+  })
+  snap.rest = rest
+  for (const key of AUTO_FIELDS) snap[key] = item[key] ?? null
+  for (const row of workerRowsOf(item)) if (typeof row.worktree === 'string') snap[`feature-report@${row.worktree}`] = row['feature-report'] ?? null
+  return snap
+}
+
+const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+
+function nested(flat: Snap): Nested {
+  const out: Nested = { lines: {}, fields: {} }
+  for (const [key, value] of Object.entries(flat)) {
+    if (key.startsWith('line:')) out.lines[key.slice(5)] = value
+    else if (key === 'rest') out.lines.rest = value
+    else out.fields[key] = value
+  }
+  return out
+}
+
+function flat(value: unknown): Snap {
+  const out: Snap = {}
+  const record = (value ?? {}) as Partial<Nested>
+  for (const [key, line] of Object.entries(record.lines ?? {})) out[key === 'rest' ? 'rest' : `line:${key}`] = line
+  for (const [key, field] of Object.entries(record.fields ?? {})) out[key] = field
+  return out
+}
+
+function autoRecord(item: Item): AutoRecord | null {
+  const value = item['auto-undo']
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as AutoRecord : null
+}
+
+function undonePrs(item: Item): string[] {
+  return Array.isArray(item['auto-undone']) ? item['auto-undone'].map(String) : String(item['auto-undone'] ?? '').match(/\d+/g) ?? []
+}
+
+// 명령 직전 값(pre)과 지금 값을 비교해 기록을 만들거나 늘린다
+function recordAuto(item: Item, pre: Snap, flag: NonNullable<Args['auto']>, now: Date): void {
+  const post = snapshot(item)
+  const changed = [...new Set([...Object.keys(pre), ...Object.keys(post)])].filter((key) => !sameValue(pre[key], post[key]))
+  const old = autoRecord(item)
+  const matches = old !== null && old.kind === flag.kind && String(old.pr) === flag.pr
+  let before = matches ? flat(old.before) : {}
+  let after = matches ? flat(old.after) : {}
+  if (flag.extend) {
+    if (!matches || !changed.length || now.getTime() - Date.parse(old.at) > AUTO_EXTEND_MS) return
+    if (!Object.keys(after).every((key) => sameValue(pre[key], after[key]))) return
+  } else if (!changed.length) return
+  if (!matches) { before = {}; after = {} }
+  for (const key of changed) {
+    if (!(key in before)) before[key] = pre[key] ?? null
+    after[key] = post[key] ?? null
+  }
+  for (const key of Object.keys(after)) if (sameValue(before[key], after[key])) { delete before[key]; delete after[key] }
+  if (!matches && !Object.keys(after).length) return
+  item['auto-undo'] = { kind: flag.kind, pr: flag.pr, at: matches ? old.at : localIso(now), before: nested(before), after: nested(after) }
+}
+
+function autoLabel(key: string): string {
+  return key.startsWith('line:') ? `${key.slice(5)} 번 줄` : key === 'rest' ? '단계가 아닌 줄' : `${key} 칸`
+}
+
+// 기록의 before 로 줄과 칸을 돌린다
+function restoreAuto(item: Item, before: Snap): void {
+  for (const [key, value] of Object.entries(before)) {
+    if (AUTO_FIELDS.includes(key)) {
+      if (value === null) delete item[key]
+      else item[key] = value
+    } else if (key.startsWith('feature-report@')) {
+      const row = workerRowsOf(item).find((one) => one.worktree === key.slice('feature-report@'.length))
+      if (row && value === null) delete row['feature-report']
+      else if (row) row['feature-report'] = value
+    }
+  }
+  const lineKeys = Object.keys(before).filter((key) => key.startsWith('line:'))
+  if (!lineKeys.length && !('rest' in before)) return
+  const [source, lines] = stepSource(item)
+  const target = source ?? 'details'
+  let list: Line[] = source ? lines : normalizeLines(item.details ?? []).filter((line) => line.text.trim())
+  for (const key of lineKeys) {
+    const number = Number(key.slice(5))
+    const value = before[key] as Line | null
+    const at = list.findIndex((line) => parseStep(line)?.[0] === number)
+    if (value === null) { if (at >= 0) list.splice(at, 1) }
+    else if (at >= 0) list[at] = { text: value.text, done: value.done }
+    else list.push({ text: value.text, done: value.done })
+  }
+  if ('rest' in before) {
+    list = list.filter((line) => parseStep(line) !== null)
+    for (const line of [...(before.rest as { text: string; done: boolean; at: number }[])].sort((a, b) => a.at - b.at)) {
+      list.splice(Math.min(line.at, list.length), 0, { text: line.text, done: line.done })
+    }
+  }
+  if (list.length) item[target] = list
+  else delete item[target]
+}
+
 type View = ReturnType<typeof itemView>
 // 읽기는 false, 기존 쓰기는 true, 결과를 내는 쓰기는 잠금 안에서 만든 항목 값이다.
-function apply(a: Args, board: Board): boolean | View | { deleted: unknown[] } | { cleared: ClearResult[]; skipped: { id: unknown; reason: string }[] } | 'empty' {
+function apply(a: Args, board: Board): boolean | View | { deleted: unknown[] } | { undone: { id: string; kind: string; pr: string } } | { cleared: ClearResult[]; skipped: { id: unknown; reason: string }[] } | 'empty' {
   if (a.cmd === 'items') {
     const statuses = a.id === undefined ? null : a.id.split(',').map((value) => value.trim())
     const invalid = statuses?.find((value) => !STATUSES.includes(value))
@@ -691,6 +830,26 @@ function apply(a: Args, board: Board): boolean | View | { deleted: unknown[] } |
   }
   if (!a.id) throw new Refused('id 가 필요하다')
   const id = a.id
+  if (a.cmd === 'undo') {
+    const item = find(board, id)
+    if (!item) throw new Refused(`항목이 없다: ${id}`)
+    const record = autoRecord(item)
+    if (!record) throw new Refused(`되돌릴 자동 반영이 없다: ${id}`)
+    const now = snapshot(item)
+    const after = flat(record.after)
+    const moved = Object.keys(after).filter((key) => !sameValue(now[key], after[key]))
+    if (moved.length) throw new Refused(`반영 뒤 바뀐 것이 있어 되돌리지 않는다: ${moved.map(autoLabel).join(', ')}`)
+    restoreAuto(item, flat(record.before))
+    const pr = String(record.pr)
+    if (record.kind === 'merge' || record.kind === 'link') {
+      item['auto-undone'] = [...new Set([...undonePrs(item), pr])]
+      const remaining = (String(item.pr ?? '').match(/\d+/g) ?? []).filter((number) => number !== pr)
+      if (remaining.length) item.pr = prValue(remaining.join(', '))
+      else delete item.pr
+    }
+    delete item['auto-undo']
+    return { undone: { id, kind: record.kind, pr } }
+  }
   if (a.cmd === 'feature-advance') {
     const item = find(board, id)
     if (!item) throw new Refused(`항목이 없다: ${id}`)
@@ -699,7 +858,7 @@ function apply(a: Args, board: Board): boolean | View | { deleted: unknown[] } |
     const reporter = a.report ? reporters.find((row) => row.dispatch === a.report && row['feature-report']) : undefined
     if (a.report && (!reporter || reporter.status !== 'done')) throw new Refused(`완료 보고를 받은 worker 줄이 없다: ${id}`)
     const merged = new Set(String(item['merged-pr'] ?? '').match(/\d+/g) ?? [])
-    if ((pr && merged.has(pr)) || reporter?.['feature-report'] === 'done') return false
+    if ((pr && (merged.has(pr) || undonePrs(item).includes(pr))) || reporter?.['feature-report'] === 'done') return false
     if (linesRev(item) !== a.ifRev) throw new Refused(`읽은 뒤 ${id} 의 줄이 바뀌어 저장하지 않았다. 다시 읽어 판정한다`)
     const [source, lines] = stepSource(item)
     if (!source) throw new Refused(`기능 단계가 없다: ${id}`)
@@ -763,7 +922,7 @@ function apply(a: Args, board: Board): boolean | View | { deleted: unknown[] } |
   if (a.cmd === 'worker-add' || a.cmd === 'worker-end') {
     let item = find(board, id)
     if (!item && a.featureStages && a.fields.title) {
-      item = { id, title: a.fields.title }
+      item = { id, title: a.fields.title, createdAt: localIso(new Date()) }
       board.items.push(item)
     }
     if (!item) throw new Refused(`항목이 없다: ${id}`)
@@ -1075,7 +1234,7 @@ function apply(a: Args, board: Board): boolean | View | { deleted: unknown[] } |
   if (a.ifRev !== undefined && linesRev(item) !== a.ifRev) throw new Refused(`읽은 뒤 ${id} 의 줄이 바뀌어 저장하지 않았다. 다시 읽어 판정한다`)
   if (!item) {
     if (!a.status) throw new Refused('새 항목에는 status 가 필요하다')
-    item = { id, title: a.fields.title || id }
+    item = { id, title: a.fields.title || id, createdAt: localIso(new Date()) }
     board.items.push(item)
   }
   // stages 와 줄이 같은 명령에서 바뀌는 경우는 비교하지 않도록 쓰기 전 값으로 잰다
@@ -1160,8 +1319,14 @@ function main(argv: string[]): number {
     return withFileLock(path, (lock: Lock) => {
       const board = read()
       const before = new Map(board.items.map((item) => [item, stepKey(item)]))
+      const target = a.id === undefined ? undefined : find(board, a.id)
+      if (a.auto && target && ['merge', 'link'].includes(a.auto.kind) && undonePrs(target).includes(a.auto.pr)) {
+        throw new Refused(`PR ${a.auto.pr} 는 ${a.id} 에서 되돌린 PR 이라 다시 반영하지 않는다`)
+      }
+      const pre = a.auto && target ? snapshot(target) : null
       const result = apply(a, board)
       if (!result) return 0
+      if (a.auto && pre && target && board.items.includes(target)) recordAuto(target, pre, a.auto, new Date())
       const stamp = localIso(new Date())
       board.updatedAt = stamp
       for (const item of board.items) if (before.get(item) !== stepKey(item)) item.stepAt = stamp
