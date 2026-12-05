@@ -188,7 +188,8 @@ export function collectEvents(src: EventSources): BoardEvent[] {
     const records = Object.hasOwn(links, item.id) ? links[item.id] : {}
     const done = new Set([...prNumbers(item['merged-pr']), ...prNumbers(item['auto-undone'])])
     for (const [pr, record] of Object.entries(records)) {
-      if ((record.state !== 'pending' && record.state !== 'held') || done.has(pr)) continue
+      // 마무리가 돌거나 요청 항목이면 그쪽이 배포 뒤 항목을 고치므로 머지 사건과 같이 뺀다
+      if ((record.state !== 'pending' && record.state !== 'held') || done.has(pr) || handedOff(item, pr)) continue
       const first = record.state === 'held' ? firstOpenFeatureStep(stepsOf(item)) : null
       const fix = record.state === 'pending' ? 'orch board follow'
         : `orch board ignore ${item.id} ${pr}${first ? ` 또는 ${stepFix(item.id, first.step.number)}` : ''}`

@@ -70,6 +70,8 @@ describe('머지 사건', () => {
       ['feat', '41', 'PR #41 머지(연결 대기)', 'orch board follow'],
       ['feat', '40', 'PR #40 머지(연결 보류)', 'orch board ignore feat 40 또는 orch board step feat 2 done'],
     ])
+    assert.deepEqual(collectEvents({ ...src, finishing: (pr) => pr === '40' }).map((e) => e.pr), ['41'])
+    assert.deepEqual(collectEvents({ ...src, requestItems: new Set(['feat']) }), [])
   })
 
   test('되돌린 PR(auto-undone)은 머지 사건으로 내지 않는다', () => {
