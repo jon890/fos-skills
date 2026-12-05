@@ -568,6 +568,22 @@ describe('훅 모드', () => {
     assert.equal(rows[0], `${path}:1: 금지어 "트리아지" (열 5, 걸린 글자 "트리아지") — korean-style 매핑 표의 권장 표현으로`)
     assert.ok(!rows.some((row) => row.startsWith('기존 줄 발견')))
   })
+  test('상대 경로는 그 파일의 diff 로 보고 손대지 않은 줄은 건수만 알린다', () => {
+    const root = initRepo(tempDir())
+    const path = write(join(root, 'nested', 'doc.md'), '장애를 트리아지한다.\n깨끗한 문장이다.\n')
+    git(root, 'add', '.')
+    git(root, 'commit', '-q', '-m', 'init')
+    write(path, '장애를 트리아지한다.\n깨끗한 문장이다.\n결과를 스윕한다.\n')
+    const relative = join('nested', 'doc.md')
+    const done = style(['--hook'], { input: JSON.stringify({ tool_input: { file_path: relative } }), env: GIT_ENV, cwd: root })
+    assert.equal(done.code, 0)
+    const rows = rowsOf(done.stdout)
+    assert.deepEqual(rows, [
+      `${relative}:3: 금지어 "스윕" (열 5, 걸린 글자 "스윕") — korean-style 매핑 표의 권장 표현으로`,
+      '기존 줄 발견 1건. 이번 변경이 아니라 고치지 않는다.',
+    ])
+    assert.ok(!done.stdout.includes('트리아지'))
+  })
   test('코드 블록에 더한 금지어는 알리지 않고 커밋된 줄은 건수만 남긴다', () => {
     const before = '장애를 트리아지한다.\n'
     const path = committed(before, `${before}\`\`\`\n트리아지 예시\n\`\`\`\n`)

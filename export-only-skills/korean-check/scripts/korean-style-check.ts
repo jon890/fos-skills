@@ -31,13 +31,14 @@
 // --hook 은 파일을 통째로 검사한 뒤, git diff HEAD 에서 더하거나 바꾼 줄의 발견만 알린다.
 // 손대지 않은 줄의 발견은 건수 한 줄로만 알린다. 추적하지 않는 파일은 모든 줄이 이번 변경이다.
 // git 저장소 밖이거나 diff 를 구하지 못하면 파일 전체를 알린다. 줄 범위는 check-diff.ts 의 --base HEAD 와 같다.
+// 상대 경로는 프로세스의 현재 폴더 기준으로 절대 경로로 바꾼 뒤 git 에 넘긴다. 작업 폴더만 바꾸고 원 경로를 넘기면 경로가 두 번 붙는다.
 // 알리는 줄의 계약은 references/markdown-readability.md 의 「훅이 알리는 줄」이 소유한다.
 //
 // 이 파일은 명령으로 실행될 때만 스스로 돈다.
 
 import { spawnSync } from 'node:child_process'
 import { existsSync, realpathSync, statSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { isMain, readStdin, write } from './io.ts'
 import { pyJson, pyLen, pyReadText, pySplitLines, pyStrCompare, pyStrip, PY_SPACE } from './kit/py.ts'
 
@@ -427,7 +428,10 @@ const DIFF_HUNK = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/
 // null 은 git 밖이거나 diff 를 구하지 못한 경우라 호출한 쪽이 파일 전체를 본다.
 // 'all' 은 추적하지 않는 파일이라 모든 줄이 이번 변경이다.
 function changedLineScope(path: string): Set<number> | 'all' | null {
-  const cwd = dirname(path)
+  // 훅 입력은 docs/doc.md 같은 상대 경로일 수 있다. cwd 를 dirname 으로 두고 그 경로를 그대로 넘기면
+  // docs/docs/doc.md 를 조회해, 추적 중인 파일도 새 파일로 보인다.
+  const absolute = resolve(path)
+  const cwd = dirname(absolute)
   const run = (args: string[]) => {
     const done = spawnSync('git', args, { cwd, encoding: 'utf8' })
     if (done.error || done.signal) return null
@@ -436,10 +440,10 @@ function changedLineScope(path: string): Set<number> | 'all' | null {
   const top = run(['rev-parse', '--show-toplevel'])
   if (!top || top.status !== 0) return null
   // 인덱스에 없으면 새 파일이다. diff 는 추적하지 않는 파일을 빈 결과로 보이므로 모든 줄을 이번 변경으로 본다.
-  const listed = run(['ls-files', '--error-unmatch', '--', path])
+  const listed = run(['ls-files', '--error-unmatch', '--', absolute])
   if (!listed) return null
   if (listed.status !== 0) return 'all'
-  const diff = run(['diff', '-U0', '--no-color', '--no-ext-diff', 'HEAD', '--', path])
+  const diff = run(['diff', '-U0', '--no-color', '--no-ext-diff', 'HEAD', '--', absolute])
   if (!diff || diff.status !== 0) return null
   const lines = new Set<number>()
   for (const row of diff.stdout.split('\n')) {
