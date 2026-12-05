@@ -12,7 +12,7 @@
 //       - 그 브랜치 이름(upstream, `branch.<b>.merge`, 로컬 이름)을 head 로 둔 열린 PR 이 없다. 조회가 실패하면 남긴다
 //       - 끝 커밋이 origin/<기준> 이나 PR headRefOid(로컬에 없으면 `refs/pull/<N>/head` 를 받는다)의 조상이다
 //     리뷰 브랜치는 PR head 의 사본이거나 기준 브랜치에서 갓 만든 것이라, 그 밖의 커밋이 있으면 누군가의 작업이다.
-//     지시서는 deleteSpecs 로 지운다. 원격 브랜치는 건드리지 않는다.
+//     지시서는 deleteSpecs 로 휴지통(args.trash)에 옮긴다. 바로 지우지 않는다. 원격 브랜치는 건드리지 않는다.
 //     출력은 `리뷰 브랜치를 지울 것 <브랜치> (#<N> <state>)`, `리뷰 브랜치 삭제 <브랜치> (#<N> <state>)`, `리뷰 브랜치 남김 <브랜치>: <이유>`,
 //     `리뷰 흔적 남김 #<N>: <이유>` 와 deleteSpecs 의 줄이다.
 //
@@ -106,7 +106,7 @@ async function sweepReviews(repo: string, args: Args, checkedOut: Set<string>, s
       }
     }
     if (specs.length > 0 && specsDir) {
-      deleteSpecs({ root: dirname(realPath(specsDir)), specs, prBodies: [], live: livePaths, mode: 'delete', apply: args.apply, log: (line) => log(`  ${line}`) })
+      deleteSpecs({ root: dirname(realPath(specsDir)), specs, prBodies: [], live: livePaths, mode: { trash: args.trash }, apply: args.apply, log: (line) => log(`  ${line}`) })
     }
   }
 }

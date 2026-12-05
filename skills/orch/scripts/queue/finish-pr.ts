@@ -33,13 +33,15 @@
 //        판정은 lib/deploy.ts 의 deployVerdict 가 소유한다
 //     6. 이 PR 이 업무의 마지막 PR 인지 판정하고 `마지막 PR 판정: <마지막|중간>(근거)` 한 줄을 낸다(아래 「마지막 PR 판정」).
 //        배포가 실패하거나 시간이 지나도 판정한다
-//     7. --specs-dir 를 줬고 마지막 PR 이면 `브랜치:` 줄이 그 브랜치인 spec-*.md 를 지운다.
-//        지우기는 lib/spec.ts 의 deleteSpecs 한 경로다. 살아 있는 dispatch(--run 의 Run, 없으면 모든 Run)가 쓰는 지시서와,
-//        그 목록을 읽지 못한 실행에서는 지우지 않는다. 지시서 폴더가 orch 루트 밖이어도 지운다.
+//     7. --specs-dir 를 줬고 마지막 PR 이면 `브랜치:` 줄이 그 브랜치인 spec-*.md 를 휴지통으로 옮긴다.
+//        옮기기는 lib/spec.ts 의 deleteSpecs 한 경로다. 바로 지우지 않는다. 휴지통은 cleanupTrashDir 다
+//        (ORCH_TRASH_ROOT 또는 ~/.Trash 아래 orch-cleanup-<날짜>. cleanup-sweep 의 --trash 기본과 같다).
+//        살아 있는 dispatch(--run 의 Run, 없으면 모든 Run)가 쓰는 지시서와,
+//        그 목록을 읽지 못한 실행에서는 옮기지 않는다. 지시서 폴더가 orch 루트 밖이어도 옮긴다.
 //        중간 PR 이면 지시서는 남긴다. 업무 하나가 PR 여럿이면 다음 PR 에도 지시서를 쓴다
 //        마지막과 중간 모두, --specs-dir 와 상관없이 <orch 루트>/specs 의 이 PR 의 충돌 후속 지시서(spec-conflict-<PR>.md 와
-//        옛 이름 spec-conflict-<PR>-<base SHA 앞 8자리>.md, lib/conflicts.ts 의 conflictSpecFiles)를 같은 deleteSpecs 로 지운다(ADR-042).
-//        그 PR 이 머지되면 쓸모가 없다. 지울 것이 없으면 살아 있는 지시서 목록도 읽지 않는다
+//        옛 이름 spec-conflict-<PR>-<base SHA 앞 8자리>.md, lib/conflicts.ts 의 conflictSpecFiles)를 같은 deleteSpecs 로 옮긴다(ADR-042).
+//        그 PR 이 머지되면 쓸모가 없다. 옮길 것이 없으면 살아 있는 지시서 목록도 읽지 않는다
 //     8. after-deploy 이벤트를 낸다. 배포가 실패하거나 시간이 지나도 낸다. 핸들러는 입력의 deploy 로 스스로 판단한다
 //     9. 배포가 실패하거나 시간이 지났으면 보드를 건드리지 않고 FINISH-FAIL 이다
 //     10. 보드 항목을 고친다(아래 「보드 항목」)
@@ -104,7 +106,7 @@
 //     --base-branch NAME    cleanup-sweep.ts 의 --base
 //     --sweep-arg ARG       cleanup-sweep.ts 에 더 넘길 인자. 하나씩 준다. 값이 `-` 로 시작하면 `--sweep-arg=--x` 로 쓴다
 //     --specs-dir DIR       지시서 폴더. 상대경로는 --repo 기준이다. 마지막 PR 일 때만 `브랜치:` 줄이 이 PR 의 브랜치인
-//                           spec-*.md 를 지운다. 중간 PR 에서는 지시서를 남기고 그 사실을 로그에 한 줄 남긴다
+//                           spec-*.md 를 휴지통으로 옮긴다. 중간 PR 에서는 지시서를 남기고 그 사실을 로그에 한 줄 남긴다
 //     --deploy-workflow F   배포 워크플로 파일 이름 (예: deploy.yml)
 //     --deploy-branch B     배포가 도는 브랜치 (예: develop)
 //     --task-pattern RE     PR 제목에서 업무 번호를 뽑는 Python 정규식(lib/py.ts 의 pyRegExp). 첫 번째 그룹이 번호다
@@ -177,7 +179,7 @@ import { releaseClaim } from '../lib/pr-claim.ts'
 import type { Claim } from '../lib/pr-claim.ts'
 import { pyStr, shQuote } from '../lib/py.ts'
 import { answerRequest, boardLines, finishDeliveryRequest, markPendingDone, recordRequestPr, requestOfItem, requestOfPr, startRequestFinish } from '../lib/requests.ts'
-import { branchesOf, deleteSpecs, liveSpecPaths } from '../lib/spec.ts'
+import { branchesOf, cleanupTrashDir, deleteSpecs, liveSpecPaths } from '../lib/spec.ts'
 import { LIVE_DISPATCH, workerFor, workerRows } from '../lib/workers.ts'
 import { emit, oneLine, short } from '../lib/output.ts'
 import type { Rule } from '../lib/output.ts'
@@ -538,22 +540,22 @@ function specsDirOf(args: Args, repo: string): string {
   return isAbsolute(given) ? given : join(repo, given)
 }
 
-// 지시서 폴더에서 `브랜치:` 줄이 그 브랜치인 spec-*.md 를 지운다.
+// 지시서 폴더에서 `브랜치:` 줄이 그 브랜치인 spec-*.md 를 휴지통으로 옮긴다.
 // root 는 orch 루트가 아니라 지시서 폴더 실경로의 부모다. deleteSpecs 는 root 밖의 파일을 남기는데, 옛 명령은
-// 지시서 폴더가 orch 루트 밖이어도 지웠다. 지시서는 그 부모의 바로 아래 폴더에 있으므로 늘 root 안이다
+// 지시서 폴더가 orch 루트 밖이어도 옮겼다. 지시서는 그 부모의 바로 아래 폴더에 있으므로 늘 root 안이다
 function deleteBranchSpecs(args: Args, repo: string, branch: string): void {
   const specs = specFiles(specsDirOf(args, repo))
     .filter((spec) => branchesOf(spec.text).includes(branch))
     .map((spec) => spec.path)
   if (specs.length === 0) return
-  deleteSpecs({ root: dirname(realPath(specsDirOf(args, repo))), specs, prBodies: [], live: liveSpecPaths(args.run), mode: 'delete', apply: true, log })
+  deleteSpecs({ root: dirname(realPath(specsDirOf(args, repo))), specs, prBodies: [], live: liveSpecPaths(args.run), mode: { trash: cleanupTrashDir() }, apply: true, log })
 }
 
-// 이 PR 의 충돌 후속 지시서를 지운다(머리 주석의 단계 7). root 는 deleteBranchSpecs 와 같이 지시서 폴더 실경로의 부모다
+// 이 PR 의 충돌 후속 지시서를 휴지통으로 옮긴다(머리 주석의 단계 7). root 는 deleteBranchSpecs 와 같이 지시서 폴더 실경로의 부모다
 function deleteConflictSpecs(args: Args, repo: string): void {
   const specs = conflictSpecFiles(repo, Number(args.pr))
   if (specs.length === 0) return
-  deleteSpecs({ root: dirname(realPath(pathOf('specs', repo))), specs, prBodies: [], live: liveSpecPaths(args.run), mode: 'delete', apply: true, log })
+  deleteSpecs({ root: dirname(realPath(pathOf('specs', repo))), specs, prBodies: [], live: liveSpecPaths(args.run), mode: { trash: cleanupTrashDir() }, apply: true, log })
 }
 
 // 머리 주석의 「마지막 PR 판정」. 판정하지 못하면 중간 PR 이다. reason 은 근거 줄의 괄호 안이다
