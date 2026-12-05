@@ -76,7 +76,7 @@ flowchart TD
 | 새 `skills/orch/scripts/board/board-follow.ts` | 기준 브랜치 머지 PR 찾기, 연결 기록, 연결 쓰기와 알림 | git 과 gh 조회, `feature-advance` 호출, `BOARD-AUTO`, `BOARD-LINK-HOLD` 알림 |
 | 새 `skills/orch/scripts/lib/board-follow-state.ts` | `state/board-follow.json` 읽기와 쓰기 | 쓰기는 파일 옆 잠금. `lib/board-unmatched.ts` 와 같은 방식이다. 훅 경로의 읽기는 잠금 없이 읽는다. 쓰기가 rename 이라 반쯤 쓴 파일을 읽지 않는다 |
 | `skills/orch/scripts/board/board-sync.ts`, `skills/orch/scripts/queue/finish-pr.ts` | worker PR 머지 반영 | 머지를 반영하는 틱의 그 항목 명령 묶음 전체에 `--auto merge:<PR>` 를 붙이고, 뒤 틱의 상태 맞추기에 `--auto-extend` 를 붙인다. "이미 반영한 PR" 판단(board-sync 의 `reflectedNow` 와 연결, `hasFeaturePr` 경로, finish-pr 의 `alreadyReflected`)에 `auto-undone` 을 더한다. 그 밖의 판정 규칙은 그대로다 |
-| `skills/orch/scripts/board/board-edit.ts`, `skills/orch/scripts/lib/commands.ts` | `orch board` 진입점 | 동사 `undo`, `ignore`, `check`, `events`, `follow [--dry-run] [--since <커밋>]` 를 더한다 |
+| `skills/orch/scripts/board/board-edit.ts`, 새 `skills/orch/scripts/board/board-events.ts`, `skills/orch/scripts/lib/commands.ts` | `orch board` 진입점 | 동사 `undo`, `ignore`, `check`, `follow [--dry-run] [--since <커밋>]` 를 더한다. `events` 는 Run 문맥이 필요해 따로 둔 `board-events.ts` 가 맡는다 |
 | 새 `skills/orch/scripts/core/step-check.ts` | 확인 명령 허용 판정과 통과 판정 | 순수 함수 |
 | 새 `skills/orch/scripts/loop/steps/step-checks.ts`, 새 `skills/orch/scripts/lib/step-checks.ts` | 확인 실행, 재시도, 알림 | 사건 대기와 같은 "맡는 저장소" 규칙, `lib/proc.ts` 의 `runGroup` 을 쓴다 |
 | `skills/orch/scripts/lib/followups.ts`, `skills/orch/scripts/core/followups.ts`, `skills/orch/scripts/followup/orch-followup.ts` | 배포 뒤 할 일 | 확인이 붙은 단계의 할 일을 알림에서 뺀다. `orch followup done` 의 끝내기(목록, 보드, 마무리 다시 띄우기)를 공용 함수로 빼서 확인 통과도 부른다 |
@@ -93,7 +93,7 @@ flowchart TD
 
 | 사건 | 판정 자료 | 고칠 명령 |
 | --- | --- | --- |
-| 머지(PR 칸) | 머지된 PR 을 가리키는 열린 단계가 남은 것. 가리키는 단계는 PR 번호가 적힌 단계(`prSteps`), 사건 꼬리표, worker 줄의 `feature-steps` 다. 다른 저장소 줄의 PR 은 board-sync 의 다른 저장소 규칙대로 조회하지 않고 뺀다. 상태와 머지 시각은 `gh pr list --state merged --limit 100 --json number,mergedAt` 한 번(공유 캐시 60초)으로 읽고, 목록에 없는 번호만 PR 마다 `gh pr view` 로 읽는다 | `orch board step <id> <번호> done`. 단계를 끝내면 사건이 사라진다 |
+| 머지(PR 칸) | 머지된 PR 을 가리키는 열린 단계가 남은 것. 가리키는 단계는 PR 번호가 적힌 단계(`prSteps`), 사건 꼬리표, worker 줄의 `feature-steps` 다. 다른 저장소 줄의 PR 은 board-sync 의 다른 저장소 규칙대로 조회하지 않고 뺀다. 상태와 머지 시각은 `gh pr list --state merged --limit 100 --json number,mergedAt,mergeCommit` 한 번(배포 판정이 머지 커밋을 받는다)(공유 캐시 60초)으로 읽고, 목록에 없는 번호만 PR 마다 `gh pr view` 로 읽는다 | `orch board step <id> <번호> done`. 단계를 끝내면 사건이 사라진다 |
 | 머지(연결 기록, PR 2 부터) | `board-follow.json` 에서 그 항목의 `pending`(다음 틱을 기다림)과 `held`(알림) 기록 | `held` 면 `orch board ignore <id> <PR>` 와 단계 끝내기 명령, `pending` 이면 `orch board follow` |
 | worker 보고 | 주 Run 의 성공한 `worker_done`(훅이 이미 읽는 `completionMessages`)과 보드 worker 줄. 머지 전의 PR 있는 일은 세지 않는다 | `orch board step <id> <번호> done` |
 | 배포 | `followups.json` 에서 배포를 확인한 PR 의 보드 단계가 열린 것. 열린 `[deploy]` 단계는 `lib/deploy.ts` 의 판정(배포 실행 목록 한 번)으로 본다. 배포 시각 자료가 없어 정렬 시각은 머지 시각으로 대신한다. 확인(PR 3)이 붙은 단계는 뺀다 | `orch board step <id> <번호> done` |
@@ -247,7 +247,7 @@ finish-pr 이 루프 밖에서 쓴 반영도 다음 틱에 같은 알림을 받�
 
 | PR | 바꾸는 자리 | 겹치는 자리 |
 | --- | --- | --- |
-| 1. 압축 뒤 미반영 사건 목록 | `lib/board-events.ts`, 훅, `orch board events`, `references/board.md` 와 `references/hooks.md` 의 해당 절 | 훅이 쓰는 `boardWorkerRows` 는 #793 이 고쳤다. 그 뒤 동작을 그대로 쓴다 |
+| 1. 압축 뒤 미반영 사건 목록 | `lib/board-events.ts`, 훅, `orch board events`, `references/board.md` 의 해당 절 | 훅이 쓰는 `boardWorkerRows` 는 #793 이 고쳤다. 그 뒤 동작을 그대로 쓴다 |
 | 2. 다른 세션 PR 연결과 되돌리기 | board.ts 의 `--auto`, `undo`, 새 칸. `core/feature-link.ts`, `board/board-follow.ts`, 연결 기록, 루프 보드 단계, board-sync 와 finish-pr 의 표시와 `auto-undone` 판단, 반영 알림, `orch board undo`, `ignore`, `follow`, 사건 함수의 연결 기록 읽기, `step-finish.md` 의 `기능:` 줄 | board-sync 의 머지 반영 구간은 #791(사람 차례 상태), #793(끊김 줄)이 오늘 고쳤다. 판정은 건드리지 않고 표시만 붙인다. `step text` 가 자동 진행 표시를 지우면 거절하는 #786 의 규칙은 되돌리기에 적용하지 않는다. 되돌리기는 반영 전 글로 돌리는 것이기 때문이다 |
 | 3. 배포 뒤 확인 명령 | board.ts 의 `checks` 칸과 `step-check`, 보드 창 표시, `core/step-check.ts`, `lib/step-checks.ts`, 루프 단계, 배포 뒤 할 일의 제외와 `orch followup done` 공용 함수, `orch board check`, 사건 함수가 확인 붙은 단계를 배포 사건에서 빼기 | 사건 대기(`lib/wait-events.ts`)의 맡는 저장소 함수를 공용으로 뺀다 |
 
@@ -256,7 +256,7 @@ finish-pr 이 루프 밖에서 쓴 반영도 다음 틱에 같은 알림을 받�
 | 문서 | 바뀌는 점 | PR |
 | --- | --- | --- |
 | `skills/orch/references/board.md` | "압축 뒤 복원" 에 사건 절, "기능 항목" 에 다른 세션 PR 연결과 되돌리기, "단계 표시" 에 배포 뒤 확인 | 1, 2, 3 |
-| `skills/orch/references/hooks.md` | 압축 훅의 두 자식과 시간 예산 | 1 |
+| `skills/orch/hooks/compact-board-context.ts` 머리 주석 | 압축 훅의 두 자식과 시간 예산. `hooks.md` 는 orch 이벤트 핸들러 문서라 두지 않는다 | 1 |
 | `extensions/work-board/references/behavior.md` | `--auto`, `undo`, `step-check`, 새 칸 | 2, 3 |
 | `skills/implementation/references/step-finish.md` | 계획을 지우는 구현 PR 은 본문에 `기능: docs/features/<기능>/` 한 줄을 둔다. 커밋을 합쳐 머지하는 저장소에서는 이 줄이 다른 세션 PR 연결의 유일한 근거다 | 2 |
 | `skills/orch/references/feature-loop.md` | 위 줄의 규칙을 링크만 한다 | 2 |
