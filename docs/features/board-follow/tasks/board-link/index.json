@@ -1,0 +1,57 @@
+{
+  "name": "board-link",
+  "description": "다른 세션에서 머지한 PR 을 기능 폴더로 찾아 보드 항목에 연결한다",
+  "pr_scope": "기준 브랜치의 새 머지 PR 을 기능 폴더와 바꾼 파일로 판정해 기능 항목에 연결하고, 판정이 애매하면 한 번 알린다. orch board follow, ignore 와 사건 목록의 연결 기록 읽기, 구현 PR 본문의 기능 줄 규칙을 함께 넣는다.",
+  "deferred": [
+    {
+      "what": "PR 3 배포 뒤 확인 명령(REQ11~REQ14)",
+      "why": "스펙 DECISION1 의 PR 순서",
+      "after": "이 PR 머지"
+    }
+  ],
+  "status": "pending",
+  "created_at": "2026-12-05",
+  "spec": "docs/features/board-follow/spec.md",
+  "design": "docs/features/board-follow/design.md",
+  "verification_plan": "verification-plan.md",
+  "requirements": [
+    "REQ5",
+    "REQ6",
+    "REQ7",
+    "REQ8"
+  ],
+  "total_phases": 3,
+  "current_phase": 1,
+  "phases": [
+    {
+      "number": 1,
+      "file": "phase-01.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ5",
+        "REQ6",
+        "REQ7",
+        "REQ8"
+      ]
+    },
+    {
+      "number": 2,
+      "file": "phase-02.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ5",
+        "REQ7"
+      ]
+    },
+    {
+      "number": 3,
+      "file": "phase-03.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ5",
+        "REQ7",
+        "REQ8"
+      ]
+    }
+  ]
+}
