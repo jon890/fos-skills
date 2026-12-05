@@ -23,7 +23,7 @@ import { boardWorkerRows } from '../core/board-workers.ts'
 import { deployedValue, boardItemId, parseFollowups, type Followup } from '../core/followups.ts'
 import { eventKinds, eventNumbers, prStages } from '../core/milestones.ts'
 import { parseStepMark } from '../../../../extensions/work-board/hooks/step-marks.js'
-import { context, payload } from '../core/completion.ts'
+import { context, doneSteps, payload } from '../core/completion.ts'
 import type { Json } from '../core/lost-workers.ts'
 import { boardOwnership, readBoard } from './board.ts'
 import { boardPath } from './board-file.ts'
@@ -40,6 +40,7 @@ import type { RunRow } from './deploy.ts'
 
 export type BoardEvent = { item: string; kind: 'merge' | 'report' | 'deploy'; pr?: string; dispatch?: string; at: string; text: string; fix: string }
 export type Merged = { mergedAt: string; mergeCommit: string }
+export type Report = { dispatch: string; at: string; steps?: number[] | null }
 
 // 판정에 쓰는 입력. 조회 함수는 필요할 때만 부른다
 export type EventSources = {
@@ -53,8 +54,8 @@ export type EventSources = {
   finishing?: (pr: string) => boolean
   // 번호마다 머지 정보. 머지되지 않았거나 모르면 그 번호가 없다
   merged: (prs: string[]) => Map<string, Merged>
-  // 성공한 worker_done 의 dispatch 와 받은 시각
-  reports: () => { dispatch: string; at: string }[]
+  // 성공한 worker_done 의 dispatch, 받은 시각, 적은 할 일 번호(`steps=`, 없으면 null)
+  reports: () => Report[]
   followups: () => Followup[]
   // 배포 설정이 없으면 null 이다
   deployed: ((mergeCommit: string) => boolean) | null
@@ -81,6 +82,21 @@ function deployStep(step: BoardStep): boolean {
 }
 
 const stepFix = (id: string, step: number) => `orch board step ${id} ${step} done`
+
+// PR 없는 일의 「할 일 번호=단계 번호」 짝(worker 줄의 todo-steps). board-sync 의 --worker-steps 와 같은 값을 읽는다
+function todoPairs(row: Record<string, unknown>): Map<number, number> {
+  return new Map(String(row['todo-steps'] ?? '').split(',').flatMap((pair) => {
+    const match = /^(\d+)=(\d+)$/.exec(pair.trim())
+    return match ? [[Number(match[1]), Number(match[2])] as const] : []
+  }))
+}
+
+// 보고가 끝낸 할 일의 열린 단계. 번호 없는 보고는 남은 단계 전부다. 사건 단계는 사건이 끝내므로 뺀다(board-sync 와 같다)
+function todoOwned(item: BoardItem, open: BoardStep[], pairs: Map<number, number>, steps: number[] | null): BoardStep[] {
+  const events = eventNumbers(item)
+  const targets = steps === null ? null : new Set(steps.flatMap((number) => pairs.has(number) ? [pairs.get(number)!] : []))
+  return open.filter((step) => !events.has(step.number) && stageTag(step.text) === null && !parseEventTag(step.text) && (targets === null || targets.has(step.number)))
+}
 
 export function collectEvents(src: EventSources): BoardEvent[] {
   const events: BoardEvent[] = []
@@ -169,15 +185,16 @@ export function collectEvents(src: EventSources): BoardEvent[] {
 
   // worker 보고
   const hasRows = items.some((item) => boardWorkerRows(item).some((row) => row.dispatch))
-  const reports = hasRows ? new Map(src.reports().map((report) => [report.dispatch, report.at])) : new Map<string, string>()
+  const reports = hasRows ? new Map(src.reports().map((report) => [report.dispatch, report])) : new Map<string, Report>()
   for (const item of items) {
     const open = stepsOf(item).filter((step) => !step.done)
     const rows = boardWorkerRows(item).filter((row) => !src.foreignWorktrees.has(row.worktree))
     // 공통 `보고 받기` 단계는 board-sync 의 reportStep 처럼 배정 시각이 가장 늦은 구현, 후속 담당자의 보고로만 판정한다
     const reporter = rows.filter((row) => row.role === 'impl' || row.role === 'follow').sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? ''))).at(-1)
     for (const row of rows) {
-      const at = row.dispatch ? reports.get(row.dispatch) : undefined
-      if (at === undefined) continue
+      const report = row.dispatch ? reports.get(row.dispatch) : undefined
+      if (report === undefined) continue
+      const at = report.at
       const base = { item: item.id, kind: 'report' as const, dispatch: row.dispatch!, at }
       if (row.status === 'working') {
         events.push({ ...base, text: `worker ${row.dispatch} 보고, 줄이 작업 중`, fix: 'orch loop status (루프가 꺼졌으면 orch loop start)' })
@@ -186,7 +203,9 @@ export function collectEvents(src: EventSources): BoardEvent[] {
       if (row.pr) continue
       const owned = row['feature-report'] === 'pending' && row['feature-steps']
         ? open.filter((step) => row['feature-steps']!.split(',').map(Number).includes(step.number))
-        : row === reporter ? open.filter((step) => isWorkerReportStep(step.text)) : []
+        : row !== reporter ? []
+        : todoPairs(row).size ? todoOwned(item, open, todoPairs(row), report.steps ?? null)
+        : open.filter((step) => isWorkerReportStep(step.text))
       if (owned.length) events.push({ ...base, text: `worker ${row.dispatch} 보고, 단계가 열림`, fix: stepFix(item.id, owned[0].number) })
     }
   }
@@ -230,11 +249,11 @@ function checkDeadline(deadline: number | undefined): void {
 }
 
 // 완료 메시지(completionMessages) 가운데 성공한 보고. 루프의 보드 단계(loop/steps/board.ts)와 같이 outcome succeeded 만 센다
-export function successReports(messages: Json[]): { dispatch: string; at: string }[] {
+export function successReports(messages: Json[]): Report[] {
   return messages.flatMap((message) => {
     const dispatch = context(message)[1]
     const at = String(message.created_at ?? message.createdAt ?? '')
-    return (message.outcome ?? payload(message).outcome) === 'succeeded' && typeof dispatch === 'string' && dispatch ? [{ dispatch, at }] : []
+    return (message.outcome ?? payload(message).outcome) === 'succeeded' && typeof dispatch === 'string' && dispatch ? [{ dispatch, at, steps: doneSteps(message) }] : []
   })
 }
 

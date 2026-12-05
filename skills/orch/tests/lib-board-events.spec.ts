@@ -99,6 +99,16 @@ describe('worker 보고 사건', () => {
     assert.deepEqual(events.map((e) => [e.dispatch, e.fix]), [['d-nopr', 'orch board step relay 2 done']])
   })
 
+  test('PR 없는 일반 작업은 todo-steps 짝으로 보고가 끝낸 할 일의 단계를 본다', () => {
+    const todo = (steps: number[] | null) => () => [{ dispatch: 'd-todo', at: '2026-12-03T00:00:00Z', steps }]
+    const item = (): BoardItem => ({ id: 'todo', status: 'doing', details: ['1. 조사', '2. 정리', '3. [merge] PR 머지'],
+      workers: [row('d-todo', { 'todo-steps': '1=1,2=2,3=3' })] })
+    assert.deepEqual(collectEvents(sources([item()], { reports: todo([2]) })).map((e) => e.fix), ['orch board step todo 2 done'])
+    assert.deepEqual(collectEvents(sources([item()], { reports: todo(null) })).map((e) => e.fix), ['orch board step todo 1 done'])
+    assert.deepEqual(collectEvents(sources([item()], { reports: todo([3]) })), [])
+    assert.deepEqual(collectEvents(sources([{ ...item(), details: ['✓ 1. 조사', '✓ 2. 정리'] }], { reports: todo(null) })), [])
+  })
+
   test('머지 전 PR 있는 일의 성공 보고, 보고 없는 줄, 끝난 보고 단계는 내지 않는다', () => {
     const events = collectEvents(sources([
       { id: 'pr', status: 'doing', details: ['1. 보고 받기(worker_done)'], workers: [row('d-pr', { pr: 7 })] },
@@ -111,11 +121,11 @@ describe('worker 보고 사건', () => {
 
 test('성공한 보고만 dispatch 와 받은 시각으로 읽는다', () => {
   assert.deepEqual(successReports([
-    { type: 'worker_done', dispatch_id: 'ok', outcome: 'succeeded', created_at: 't1' },
+    { type: 'worker_done', dispatch_id: 'ok', outcome: 'succeeded', created_at: 't1', body: '끝냈다 steps=2,3' },
     { type: 'worker_done', payload: JSON.stringify({ dispatchId: 'nested', outcome: 'succeeded' }), createdAt: 't2' },
     { type: 'worker_done', dispatch_id: 'bad', outcome: 'failed', created_at: 't3' },
     { type: 'worker_done', outcome: 'succeeded', created_at: 't4' },
-  ]), [{ dispatch: 'ok', at: 't1' }, { dispatch: 'nested', at: 't2' }])
+  ]), [{ dispatch: 'ok', at: 't1', steps: [2, 3] }, { dispatch: 'nested', at: 't2', steps: null }])
 })
 
 describe('배포 사건', () => {
