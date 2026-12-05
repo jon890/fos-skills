@@ -1143,7 +1143,7 @@ describe('--start, --status, --stop', () => {
     assert.equal(loop(['--stop']).stdout.trim(), 'LOOP-NOT-RUNNING')
   })
 
-  test('같은 Run 의 코디네이터 터미널이 바뀌면 루프만 다시 띄운다', () => {
+  test('같은 Run 에 묶인 터미널이 바뀌면 Run 목록이 옛 터미널을 가리켜도 루프만 다시 띄운다', () => {
     config({ pipeline: { tick_sec: 3600 } })
     const run = 'r1'
     const start = (terminal: string) => loop(['--run', run, '--start'], {
@@ -1156,15 +1156,20 @@ describe('--start, --status, --stop', () => {
     const pid = Number(loopState()?.pid)
     assert.equal(loopState()?.terminal_handle, 't_r1')
 
+    // 걸리지 않는 표본: 같은 터미널이다
     const same = start('t_r1')
     assert.equal(same.code, 4, same.stdout + same.stderr)
     assert.equal(same.stdout.trim(), `LOOP-RUNNING ${pid} run=r1`)
 
-    const otherSession = start('t_other')
-    assert.equal(otherSession.code, 4, otherSession.stdout + otherSession.stderr)
-    assert.equal(otherSession.stdout.trim(), `LOOP-RUNNING ${pid} run=r1`)
+    // 걸리지 않는 표본: 이 터미널이 묶인 Run 을 읽지 못하면 명의를 확인하지 못해 다시 띄우지 않는다
+    orca({ ...alive(run), bound: run, fail_run_current: true })
+    const unknown = start('t_other')
+    assert.equal(unknown.code, 4, unknown.stdout + unknown.stderr)
+    assert.equal(unknown.stdout.trim(), `LOOP-RUNNING ${pid} run=r1`)
+    assert.equal(pidAlive(pid), true)
 
-    // Run 등록 파일이 이미 바뀌어도 도는 프로세스의 명의는 바뀌지 않는다.
+    // 걸리는 표본: 계정 전환으로 옛 터미널은 끊겼고 Run 목록은 아직 옛 터미널을 코디네이터로 적는다(메인이 비었다).
+    // 새 터미널은 run-use 로 이 Run 에 묶였다. 등록 파일이 이미 바뀌어도 도는 프로세스의 명의는 바뀌지 않는다
     const registration = orchFile('state', 'loop-runs', 'r1.json')
     const entry = JSON.parse(readFileSync(registration, 'utf8'))
     write(registration, JSON.stringify({ ...entry, coordinator_terminal: 't_new' }))
@@ -1173,8 +1178,8 @@ describe('--start, --status, --stop', () => {
     const otherEntry = readFileSync(otherRegistration, 'utf8')
     orca({
       bound: run,
-      runs: [{ id: run, coordinator_handle: 't_new' }],
-      terminals: [{ handle: 't_new', agentIdentity: 'claude', connected: true }],
+      runs: [{ id: run, coordinator_handle: 't_r1' }],
+      terminals: [{ handle: 't_r1', agentIdentity: 'claude', connected: false }],
     })
 
     const restarted = start('t_new')
@@ -1192,6 +1197,21 @@ describe('--start, --status, --stop', () => {
     ])
     assert.deepEqual(JSON.parse(readFileSync(registration, 'utf8')), { ...entry, coordinator_terminal: 't_new' })
     assert.equal(readFileSync(otherRegistration, 'utf8'), otherEntry)
+
+    // 걸리는 표본: Run 목록이 다른 Run(r2)을 살아 있는 메인으로 보여도 이 Run 이 주 Run 인 루프면 다시 띄운다
+    orca({
+      bound: run,
+      runs: [{ id: run, coordinator_handle: 't_new' }, { id: 'r2', coordinator_handle: 't_r2' }],
+      terminals: [{ handle: 't_new', agentIdentity: 'claude', connected: false }, { handle: 't_r2', agentIdentity: 'claude', connected: true }],
+    })
+    const again = start('t_third')
+    assert.equal(again.code, 0, again.stdout + again.stderr)
+    const thirdPid = Number(loopState()?.pid)
+    assert.equal(pidAlive(newPid), false)
+    assert.equal(loopState()?.terminal_handle, 't_third')
+    assert.match(again.stdout, /^LOOP-RESTARTED-HANDLE t_new → t_third$/m)
+    assert.equal(readFileSync(otherRegistration, 'utf8'), otherEntry)
+    assert.equal(pidAlive(thirdPid), true)
   })
 
   test('부른 터미널이 다른 Run 에 묶였으면 띄우지도 등록하지도 않고 LOOP-START-FENCED 와 5 다', () => {

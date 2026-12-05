@@ -19,7 +19,7 @@
 //     읽어 ORCH_LOOP_BOUND 로 넘긴 값을 쓰고 다시 조회하지 않는다. 조회가 느려도 시작 대기 한도 안에 loop.json 을 쓰게 하려는 것이다.
 //     직접 띄운 --foreground 는 run-current 로 읽는다. 묶이지 않았으면 null 이고,
 //     읽지 못하면 적지 않는다. 묶이지 않은 루프는 여러 Run 을 조회할 수 있어 합류를 받는다.
-//     루프를 띄운 터미널은 terminal_handle 에 적는다. 같은 Run 의 현재 코디네이터가 --start 하면 이 값을 대조해 바뀐 명의로 다시 띄운다.
+//     루프를 띄운 터미널은 terminal_handle 에 적는다. 그 Run 에 묶인 다른 터미널이 --start 하면 이 값을 대조해 바뀐 명의로 다시 띄운다.
 //
 // Run(ADR-012 가 들였고 지금 Run 규칙은 ADR-035): 루프는 lib/loop.ts 의 「Run 등록」 이 정한 Run 들을 맡는다. 앞이 주 Run 이다.
 //     부모는 틱마다 등록을 읽어 loop.json 의 runs(목록)와 run(주 Run)에 적는다. 등록된 Run 이 있던 루프는 마지막 Run 이 빠지면
@@ -103,7 +103,7 @@ import { alive } from '../lib/process.ts'
 import { sendNotice } from '../lib/run-notice.ts'
 import { waiterPids } from '../lib/waiters.ts'
 import { orchWord } from '../lib/commands.ts'
-import { findMain, runCoordinators } from '../lib/main-coordinator.ts'
+import { findMain } from '../lib/main-coordinator.ts'
 import { callerRun } from '../lib/main-guard.ts'
 import { shQuote } from '../lib/py.ts'
 import { createSteps, ownerNotice } from '../lib/run-guidance.ts'
@@ -429,7 +429,8 @@ async function judgeAndTake(ctx: Context, entrypoint: string, options: StartOpti
   // 도는 루프가 다른 Run 의 명의로 묶였다. 이 Run 의 질문을 읽지 못하므로 이 Run 의 명의로 다시 띄워야 한다(lifecycle.ts 머리 주석의 「명의」)
   const bound = readLoop(ctx.repo)?.bound_run
   const misbound = loopStatus(ctx.repo, Date.now()).alive && typeof bound === 'string' && bound !== '' && bound !== run
-  if (!misbound && registered.includes(run) && (main.kind === 'none' || main.run === run)) {
+  // 메인이 누구든 이 Run 이 주 Run 인 루프가 옛 터미널로 돌면 다시 띄운다. 계정 전환 뒤에는 Run 목록이 옛 터미널을 가리켜 메인이 비거나 다른 Run 일 수 있다
+  if (!misbound && registered.includes(run)) {
     const restarted = await restartForHandle(ctx, entrypoint, registered)
     if (restarted !== null) return restarted
   }
@@ -467,6 +468,8 @@ async function judgeAndTake(ctx: Context, entrypoint: string, options: StartOpti
 }
 
 // Run 등록의 터미널은 다시 쓸 수 있다. 도는 프로세스의 명의는 시작 때 loop.json 에 적은 값으로 확인한다.
+// 이 터미널이 그 Run 에 묶였으면(run-current) 핸들이 다를 때 언제나 다시 띄운다. Orca 의 Run 목록은 보지 않는다.
+// 계정 전환 뒤 Run 목록이 아직 옛 터미널을 코디네이터로 적고 있어도, 옛 핸들의 루프는 run-current 와 질문 조회에서 실패하기 때문이다.
 async function restartForHandle(ctx: Context, entrypoint: string, registered: string[]): Promise<number | null> {
   const run = ctx.run
   const terminal = process.env.ORCA_TERMINAL_HANDLE
@@ -477,8 +480,7 @@ async function restartForHandle(ctx: Context, entrypoint: string, registered: st
   const previous = state.terminal_handle
   if (typeof previous !== 'string' || !previous || previous === terminal) return null
 
-  const coordinators = runCoordinators()
-  if (typeof coordinators === 'string' || coordinators.get(run) !== terminal || boundRun() !== run) return null
+  if (boundRun() !== run) return null
   // 플러그인 갱신 등으로 잠금 주인이 바뀌었으면 다음 --start 에서 다시 판정한다.
   if (isLoopProcess(found.pid) !== true || lockPid(lockFile(ctx.repo)) !== found.pid) return null
   const stopped = await terminateLoop(found.pid)
