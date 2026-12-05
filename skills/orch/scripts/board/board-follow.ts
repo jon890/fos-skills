@@ -40,8 +40,10 @@ import { pidFileAlive } from '../lib/process.ts'
 import { run, scriptCommand } from '../lib/proc.ts'
 import { deliveryRequestItems } from '../lib/requests.ts'
 import { sendNotice } from '../lib/run-notice.ts'
+import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { loopCaller } from '../lib/main-guard-context.ts'
 
-const USAGE = '사용법: board-follow.ts [--repo <폴더>] [--board <파일>] [--run <Run>] [--dry-run] [--since <커밋>]'
+const USAGE = '사용법: board-follow.ts [--repo <폴더>] [--board <파일>] [--run <Run>] [--dry-run] [--since <커밋>] [--not-main <이유>]'
 
 const NOT_A_PR = /Could not resolve to a PullRequest|no pull requests? found|not found/i
 
@@ -262,8 +264,6 @@ export function followTick(options: FollowOptions): number {
         if (verdict.kind === 'hold') {
           Object.assign(record, { state: 'held', reason: verdict.reason, stage: verdict.current })
           out(`BOARD-FOLLOW ${item.id} PR #${pr} held ${verdict.reason} ${record.stages.join('+') || '-'}/${verdict.current ?? '-'}`)
-          // 항목이 둘 이상인 보류는 아래에서 PR 마다 한 번 알린다
-          if (!record.notified && verdict.reason !== 'many-items') notices.push({ id: item.id, pr, text: holdLine(item.id, pr, holdText[verdict.reason], verdict.current) })
           continue
         }
         out(`BOARD-FOLLOW ${item.id} PR #${pr} link ${verdict.stage}${verdict.plan.add ? ` -> ${verdict.plan.add.replace(/^\[ask\] 기능 /, '')}` : ''}`)
@@ -280,13 +280,21 @@ export function followTick(options: FollowOptions): number {
         if (wrote.code === 0) { record.state = 'linked'; linked++; break }
         // 줄 지문이 바뀌었으면 다음 틱에 다시 판정한다. 그 밖의 거절은 같은 PR 이 뒤 머지를 막지 않게 보류로 두고 한 번 알린다
         if (/줄이 바뀌어/.test(why)) { process.stderr.write(`board-follow: ${item.id} 의 줄이 바뀌어 PR #${pr} 를 다음 틱에 다시 판정한다\n`); break }
-        Object.assign(record, { state: 'held', reason: 'refused', stage: currentStage })
+        Object.assign(record, { state: 'held', reason: 'refused', detail: why, stage: currentStage })
         out(`BOARD-FOLLOW ${item.id} PR #${pr} held refused ${record.stages.join('+') || '-'}/${currentStage ?? '-'}`)
-        if (!record.notified) notices.push({ id: item.id, pr, text: holdLine(item.id, pr, `${holdText.refused}: ${why}`, currentStage) })
         break
       }
     }
     // 같은 폴더 항목이 둘 이상이라 기록만 남긴 held 도 알린다
+    // 아직 알리지 못한 보류(처음 보류했거나 앞 틱의 전송이 실패했다)를 틱마다 모은다
+    for (const item of features) {
+      for (const [pr, record] of Object.entries(current.prs[item.id] ?? {})) {
+        if (record.state !== 'held' || record.notified || record.reason === 'many-items') continue
+        const reason = (record.reason ?? 'stage-mismatch') as HoldReason
+        const text = reason === 'refused' && record.detail ? `${holdText.refused}: ${record.detail}` : holdText[reason] ?? String(record.reason)
+        notices.push({ id: item.id, pr, text: holdLine(item.id, pr, text, record.stage) })
+      }
+    }
     // 항목이 둘 이상인 보류의 알림은 PR 마다 한 번이라, 후보 가운데 하나라도 알렸으면 보내지 않고 보내면 후보 모두에 적는다
     const many = new Map<string, string[]>()
     for (const [id, records] of Object.entries(current.prs)) {
@@ -329,14 +337,24 @@ export function main(argv: string[]): number {
   let values
   try {
     values = parseArgs({ args: argv, allowPositionals: false, options: {
-      repo: { type: 'string' }, board: { type: 'string' }, run: { type: 'string' }, 'dry-run': { type: 'boolean' }, since: { type: 'string' }, help: { type: 'boolean', short: 'h' },
+      ...MAIN_GUARD_OPTIONS, repo: { type: 'string' }, board: { type: 'string' }, run: { type: 'string' }, 'dry-run': { type: 'boolean' }, since: { type: 'string' }, help: { type: 'boolean', short: 'h' },
     } }).values
   } catch (e) {
     process.stderr.write(`${USAGE}\n${(e as Error).message}\n`)
     return 2
   }
   if (values.help) { console.log(USAGE); return 0 }
-  return followTick({ repo: resolve(values.repo ?? '.'), board: values.board, run: values.run ?? null, dryRun: values['dry-run'], since: values.since })
+  const repo = resolve(values.repo ?? '.')
+  if (!values['dry-run']) {
+    // 보드를 쓰므로 board-sync 와 같은 주 Run 확인을 거친다. 루프 한 틱이면 --repo 기준, 아니면 보드 파일이 든 저장소 기준이다
+    let board: string
+    try { board = values.board ? resolve(values.board) : boardPath(mainCheckout(repo)) }
+    catch (e) { process.stderr.write(`board-follow: ${(e as Error).message}\n`); return 2 }
+    const target = loopCaller(mainCheckout(repo)) ? repo : boardRepo(repo, board)
+    const mainGuard = guardWrite(target, 'board follow', values['not-main'])
+    if (mainGuard.code !== 0) return mainGuard.code
+  }
+  return followTick({ repo, board: values.board, run: values.run ?? null, dryRun: values['dry-run'], since: values.since })
 }
 
 if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {

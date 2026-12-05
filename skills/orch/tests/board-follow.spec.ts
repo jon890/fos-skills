@@ -216,3 +216,21 @@ test('제목의 번호가 PR 이 아닌 직접 커밋은 건너뛰고 커서를 
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW-SKIP gh 조회가 실패해 커서를 옮기지 않았다'])
   assert.equal(peekFollowState(s.repo).cursor, cursor, '일시 장애는 커서를 멈춘다')
 })
+
+test('보류 알림 전송이 실패하면 다음 틱에 다시 보낸다', (t) => {
+  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['[ask] 기능 spec', false]])])
+  s.tick()
+  s.merge(101, designOps)
+  let fail = true
+  const attempts: string[] = []
+  const send = (_kind: string, _pr: number | null, text: string) => { attempts.push(text); if (fail) throw new Error('offline') }
+  const run = () => followTick({ repo: s.repo, board: s.board, run: 'run-1', send, out: () => {} })
+  assert.equal(run(), 0)
+  assert.equal(peekFollowState(s.repo).prs.feat['101'].notified, null)
+  fail = false
+  assert.equal(run(), 0)
+  assert.ok(peekFollowState(s.repo).prs.feat['101'].notified)
+  assert.equal(run(), 0)
+  assert.equal(attempts.length, 2, '실패한 한 번과 성공한 한 번뿐이다')
+})
+

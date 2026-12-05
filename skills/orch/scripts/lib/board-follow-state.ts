@@ -11,7 +11,7 @@ import { isObject } from '../core/json.ts'
 import { makeParent, pathOf } from './paths.ts'
 
 export type LinkState = 'pending' | 'held' | 'skipped' | 'ignored' | 'linked'
-export type LinkRecord = { state: LinkState; mergedAt: string; stages: string[]; reason?: string; stage?: string | null; notified: string | null }
+export type LinkRecord = { state: LinkState; mergedAt: string; stages: string[]; reason?: string; detail?: string; stage?: string | null; notified: string | null }
 export type FollowState = { cursor: string | null; since: Record<string, string>; prs: Record<string, Record<string, LinkRecord>> }
 
 export const followStateFile = (repo: string): string => join(pathOf('state', repo), 'board-follow.json')
