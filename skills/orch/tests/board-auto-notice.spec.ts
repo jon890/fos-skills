@@ -53,6 +53,10 @@ test('새 기록마다 주 Run 에 한 번 알리고, 기록의 시각이 바뀌
   write({ id: 'a', status: 'doing', 'auto-undo': record('t2', '78') })
   assert.deepEqual(notifyAuto(repo, board, 'run-1', r.send), ['a'])
   assert.equal(r.sent.length, 2)
+  // 같은 초(at 이 같음)에 다른 PR 의 반영이 와도 다시 알린다
+  write({ id: 'a', status: 'doing', 'auto-undo': record('t2', '79') })
+  assert.deepEqual(notifyAuto(repo, board, 'run-1', r.send), ['a'])
+  assert.equal(r.sent.length, 3)
 })
 
 test('전송이 실패하면 적지 않아 다음에 다시 보낸다. Run 이 없으면 보내지 않는다', () => {

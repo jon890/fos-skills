@@ -6,8 +6,8 @@
 // 알림은 보드의 기록에서 만든다. 그래서 board-sync 가 쓴 기록이든 루프 밖의 finish-pr 이 쓴 기록이든 다음 틱에 같은 꼴로 알린다.
 // 맡는 저장소: lib/wait-events.ts 의 waitLines 와 같다. dispatch 있는 worker 줄이 있으면 그 dispatch 를 띄운 저장소, 없으면 보드 파일이 든 저장소다.
 //   어느 쪽도 이 저장소가 아니면 알리지 않는다.
-// 한 번 알림 기록: <머신 폴더>/board-auto-notified.json 의 { "<보드 실경로>#<id>": "<알린 기록의 at>" }. 파일 옆 잠금 안에서 읽고, 보내고, 쓴다.
-//   기록의 at 이 적은 값과 다르면 새 반영이다. 보낸 뒤에 적어, 잃는 것보다 한 번 더 받는 쪽을 택한다. 보드에 없는 항목의 값은 쓸 때 지운다.
+// 한 번 알림 기록: <머신 폴더>/board-auto-notified.json 의 { "<보드 실경로>#<id>": "<종류>:<PR>@<at>" }. 파일 옆 잠금 안에서 읽고, 보내고, 쓴다.
+//   적은 값과 다르면 새 반영이다. at 은 초 단위라 같은 초에 다른 PR 의 반영이 와도 종류와 PR 로 가린다. 보낸 뒤에 적어, 잃는 것보다 한 번 더 받는 쪽을 택한다. 보드에 없는 항목의 값은 쓸 때 지운다.
 // 전송 실패는 sendNotice 가 NOTICE-FAIL 로 남기고, 그 항목만 적지 않아 다음 틱에 다시 보낸다.
 
 import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync, mkdirSync } from 'node:fs'
@@ -83,13 +83,14 @@ export function notifyAuto(repo: string, board: string, run: string | null, send
       const id = String(item.id)
       const record = item['auto-undo'] as AutoRecord
       const key = `${real}#${id}`
-      if (notified[key] === record.at || !mine(item)) continue
+      const stamp = `${record.kind}:${record.pr}@${record.at}`
+      if (notified[key] === stamp || !mine(item)) continue
       try {
         send('BOARD-AUTO', Number(record.pr) || null, autoNoticeLine(id, record), run)
       } catch {
         continue
       }
-      notified[key] = record.at
+      notified[key] = stamp
       sent.push(id)
       changed = true
     }
