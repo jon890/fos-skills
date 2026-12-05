@@ -24,9 +24,11 @@ function fixture(t: TestContext) {
   const boardFile = join(repo, '.orch', 'board.json')
   const orca = fakeBin(repo, 'orca', [current])
 
-  function invoke(options: { handle?: string; source?: string; orcaBin?: string } = {}) {
+  const gh = fakeBin(repo, 'gh', [])
+
+  function invoke(options: { handle?: string; source?: string; orcaBin?: string; ghBin?: string } = {}) {
     const env = {
-      ...process.env, ORCA: options.orcaBin ?? orca.path, ORCA_TERMINAL_HANDLE: options.handle ?? coordinator,
+      ...process.env, ORCA: options.orcaBin ?? orca.path, GH: options.ghBin ?? gh.path, ORCA_TERMINAL_HANDLE: options.handle ?? coordinator,
       ORCA_PANE_KEY: '', ORCH_DIR: join(repo, '.orch'), ORCH_MACHINE_DIR: join(repo, 'machine'),
     }
     const result = spawnSync(process.execPath, [hook], {
@@ -38,7 +40,7 @@ function fixture(t: TestContext) {
     return result.stdout
   }
 
-  return { repo, state, boardFile, orca, invoke }
+  return { repo, state, boardFile, orca, gh, invoke }
 }
 
 test('compact 이벤트를 코디네이터 문맥에 연결한다', () => {
@@ -115,10 +117,11 @@ test('worker, Run을 모르는 세션, 압축 이외의 시작에는 출력을 �
   const f = fixture(t)
   writeFileSync(f.boardFile, JSON.stringify({ items: [{ id: 'work', status: 'doing' }] }))
   assert.equal(f.invoke({ handle: 'term_worker' }), '')
-  assert.deepEqual(f.orca.calls().map(call => call.argv[1]), ['run-current'])
+  // 기존 절과 사건 절의 두 자식이 각자 Run 만 확인하고 더 부르지 않는다
+  assert.deepEqual(f.orca.calls().map(call => call.argv[1]), ['run-current', 'run-current'])
   assert.equal(f.invoke({ handle: '' }), '')
   assert.equal(f.invoke({ source: 'startup' }), '')
-  assert.equal(f.orca.calls().length, 1)
+  assert.equal(f.orca.calls().length, 2)
   f.orca.setRules([{ args: ['run-current'], stdout: envelope({ run: null }) }])
   assert.equal(f.invoke(), '')
 })
@@ -136,4 +139,36 @@ test('Orca 조회가 멈추면 훅 제한 시간 안에 빈 출력으로 끝난�
   const f = fixture(t)
   const hanging = linkBin(f.repo, 'orca-hanging', 'setInterval(() => {}, 1000)')
   assert.equal(f.invoke({ orcaBin: hanging }), '')
+})
+
+test('보드에 반영 안 된 사건을 다른 절보다 먼저 보이고 반영을 마친 사건은 뺀다', (t) => {
+  const f = fixture(t)
+  writeFileSync(f.boardFile, JSON.stringify({ items: [
+    { id: 'missed', status: 'doing', title: '머지 놓침', details: ['✓ 1. 설계', '2. PR #41 머지'] },
+    { id: 'reflected', status: 'doing', title: '반영 마침', 'merged-pr': '42', details: ['1. PR #42 머지 뒤 정리'] },
+    { id: 'closed', status: 'done', title: '닫힘', details: ['1. PR #43 머지'] },
+  ] }))
+  f.gh.setRules([{ args: ['list', '--state', 'merged'], stdout: JSON.stringify([
+    { number: 41, mergedAt: '2026-12-04T00:00:00Z', mergeCommit: { oid: 'a'.repeat(40) } },
+    { number: 42, mergedAt: '2026-12-04T00:00:00Z', mergeCommit: { oid: 'b'.repeat(40) } },
+    { number: 43, mergedAt: '2026-12-04T00:00:00Z', mergeCommit: { oid: 'c'.repeat(40) } },
+  ]) }])
+  const context: string = JSON.parse(f.invoke()).hookSpecificOutput.additionalContext
+  const lines = context.split('\n')
+  assert.deepEqual(lines.slice(0, 3), ['압축 직후 orch 상태', '보드에 반영 안 된 사건', '- missed PR #41 머지 → orch board step missed 2 done'])
+  assert.equal(lines[3], '진행 중인 보드 항목')
+  assert.doesNotMatch(context, /PR #42 머지 →|PR #43/)
+})
+
+test('사건 조회가 시간 예산을 넘겨도 기존 복원 목록을 보이고 보드 파일을 바꾸지 않는다', (t) => {
+  const f = fixture(t)
+  const board = JSON.stringify({ items: [{ id: 'missed', status: 'doing', title: '머지 놓침', details: ['1. PR #41 머지'] }] })
+  writeFileSync(f.boardFile, board)
+  const hanging = linkBin(f.repo, 'gh-hanging', 'setInterval(() => {}, 1000)')
+  const started = Date.now()
+  const context: string = JSON.parse(f.invoke({ ghBin: hanging })).hookSpecificOutput.additionalContext
+  assert.ok(Date.now() - started < 8_000)
+  assert.match(context, /^압축 직후 orch 상태\n진행 중인 보드 항목\n- missed \[doing\] 머지 놓침/)
+  assert.doesNotMatch(context, /보드에 반영 안 된 사건/)
+  assert.equal(readFileSync(f.boardFile, 'utf8'), board)
 })
