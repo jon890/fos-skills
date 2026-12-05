@@ -298,3 +298,11 @@ test('스펙의 기술 설계 절에서 문단을 지우기만 한 PR 도 기술
   s.merge(171, [[[`${FEATURE}/spec.md`, spec('모듈 A\n\n')]]])
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #171 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
 })
+
+test('기술 설계 절 바로 뒤의 다른 절만 지운 PR 은 기술 설계로 보지 않는다', (t) => {
+  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  s.direct('스펙 초안', [[`${FEATURE}/spec.md`, '# 데모\n\n확인: 2026-12-05\n\n## 기술 설계\n\n모듈 A\n\n## 결정\n\n없음\n']])
+  s.tick()
+  s.merge(181, [[[`${FEATURE}/spec.md`, '# 데모\n\n확인: 2026-12-05\n\n## 기술 설계\n\n모듈 A\n\n']]])
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #181 skip', 'BOARD-FOLLOW-DONE 0'])
+})

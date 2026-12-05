@@ -67,17 +67,18 @@ function nameStatus(text: string): FileChange[] {
   })
 }
 
-// `git diff -U0` 의 새 쪽 줄 번호와, 새 쪽 줄 없이 지우기만 한 자리(`+N,0` 의 N)
-function changedLines(diff: string): { lines: number[]; deletedAt: number[] } {
+// `git diff -U0` 의 새 쪽 줄 번호와 이전 쪽(지우거나 바꾼) 줄 번호
+function changedLines(diff: string): { lines: number[]; removed: number[] } {
   const lines: number[] = []
-  const deletedAt: number[] = []
-  for (const match of diff.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)) {
-    const start = Number(match[1])
-    const count = match[2] === undefined ? 1 : Number(match[2])
-    if (count === 0) deletedAt.push(start)
-    for (let i = 0; i < count; i++) lines.push(start + i)
+  const removed: number[] = []
+  const range = (start: string, count: string | undefined, into: number[]) => {
+    for (let i = 0; i < (count === undefined ? 1 : Number(count)); i++) into.push(Number(start) + i)
   }
-  return { lines, deletedAt }
+  for (const match of diff.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)) {
+    range(match[1], match[2], removed)
+    range(match[3], match[4], lines)
+  }
+  return { lines, removed }
 }
 
 function linkInput(root: string, pr: MergedPr): LinkInput | null {
@@ -113,8 +114,11 @@ function linkInput(root: string, pr: MergedPr): LinkInput | null {
     const text = git(root, ['show', `${commit}:${file.path}`])
     const diff = git(root, [...RAW_PATHS, 'diff', '-U0', start, commit, '--', file.path])
     if (text.code !== 0 || diff.code !== 0) return null
-    const { lines, deletedAt } = changedLines(diff.stdout)
-    specs[file.path] = { added: file.status.startsWith('A'), changedLines: lines, deletedAt, text: text.stdout }
+    const { lines, removed } = changedLines(diff.stdout)
+    const added = file.status.startsWith('A')
+    const old = added ? null : git(root, ['show', `${start}:${file.path}`])
+    if (old && old.code !== 0) return null
+    specs[file.path] = { added, changedLines: lines, text: text.stdout, ...(old ? { oldText: old.stdout, removedLines: removed } : {}) }
   }
   return { finalFiles, commitFiles, body: pr.body, specs }
 }
