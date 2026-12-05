@@ -132,9 +132,11 @@ function stepsOf(board: string, id: string): BoardStep[] | null {
 }
 
 // 머지 커밋마다 PR. null 이면 gh 조회가 실패했다
-function mergedPrs(root: string, base: string, commits: { sha: string; subject: string }[]): MergedPr[] | null {
+function mergedPrs(root: string, base: string, tip: string, commits: { sha: string; subject: string }[]): MergedPr[] | null {
   type Row = { number?: unknown; mergedAt?: unknown; mergeCommit?: { oid?: unknown } | null; headRefName?: unknown; body?: unknown; state?: unknown; commits?: unknown }
-  const list = ghJson<Row[]>(['pr', 'list', '--state', 'merged', '--base', base, '--limit', '50', '--json', 'number,mergedAt,mergeCommit,headRefName,body,commits'], { cwd: root })
+  const list = ghJson<Row[]>(['pr', 'list', '--state', 'merged', '--base', base, '--limit', '50', '--json', 'number,mergedAt,mergeCommit,headRefName,body,commits'],
+    // 공유 캐시(60초)가 새 머지 전의 목록을 돌려주면 번호 없는 rebase PR 이 빠진 채 커서가 넘어간다. 끝 커밋을 열쇠에 넣어 새 커밋마다 새로 읽는다
+    { cwd: root, cacheKey: `board-follow:${tip}`, ttlSeconds: () => 60 })
   if (!list.ok || !Array.isArray(list.data)) return null
   const toPr = (row: Row, sha: string): MergedPr => ({ number: String(row.number), mergedAt: String(row.mergedAt ?? ''), commit: sha, head: String(row.headRefName ?? ''), body: String(row.body ?? ''),
     headlines: Array.isArray(row.commits) ? row.commits.map((one) => String((one as { messageHeadline?: unknown })?.messageHeadline ?? '')) : [] })
@@ -204,7 +206,7 @@ export function followTick(options: FollowOptions): number {
   // 3, 4. 새 머지 PR 판정과 기록. 보드 기능 항목이 없으면 gh 를 부르지 않는다
   const found: { id: string; pr: string; record: LinkRecord }[] = []
   if (commits.length && features.length) {
-    const prs = mergedPrs(root, base, commits)
+    const prs = mergedPrs(root, base, tip, commits)
     if (prs === null) { out('BOARD-FOLLOW-SKIP gh 조회가 실패해 커서를 옮기지 않았다'); return 0 }
     const requests = deliveryRequestItems(root)
     const folderOf = (item: BoardItem) => normalizeFolder(String(item.feature))

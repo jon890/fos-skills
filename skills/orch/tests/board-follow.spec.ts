@@ -244,3 +244,13 @@ test('rebase 로 머지한 PR 은 마지막 커밋이 아니라 PR 전체 범위
   s.merge(111, [[[`${FEATURE}/design.md`, '# 설계\n']], [['README.md', 'hi again\n']]], { rebase: true })
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #111 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
 })
+
+test('공유 캐시가 켜져 있어도 새 머지 커밋이 생기면 PR 목록을 새로 읽는다', (t) => {
+  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  delete process.env.ORCH_GH_CACHE
+  s.tick()
+  s.merge(121, designOps)
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #121 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
+  s.merge(122, [[[`${FEATURE}/tasks/x/index.json`, '{}\n']], [['skills/x.ts', 'x\n']], [[`${FEATURE}/tasks/x/index.json`, null]]], { rebase: true })
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #122 link implementation -> verify', 'BOARD-FOLLOW-DONE 1'])
+})
