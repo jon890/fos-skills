@@ -194,6 +194,7 @@ const ROWS: Row[] = [
   { group: 'board', verb: 'approval check', script: 'board/board-approval.ts', prepend: ['check'], context: ['repo'], usage: 'orch board approval check <id> [--version <버전>]' },
   { group: 'board', verb: 'sync', script: 'board/board-sync.ts', context: ['repo'], legacy: { name: 'board-sync', flags: [] }, usage: 'orch board sync' },
   { group: 'board', verb: 'release', script: 'board/board-release.ts', context: ['repo'], legacy: { name: 'board-release', flags: [] }, usage: 'orch board release --pr <N>' },
+  { group: 'board', verb: 'events', script: 'board/board-events.ts', context: ['repo', 'run'], usage: 'orch board events [--json]' },
   { group: 'board', verb: 'auto-check', script: 'board/auto-check.ts', context: ['repo', 'run'], usage: 'orch board auto-check <항목>' },
   // config. 인자는 명령이 직접 풀어 -1 같은 값도 위치 인자로 받는다.
   ...[
