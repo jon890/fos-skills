@@ -616,6 +616,8 @@ export function main(argv: string[]): number {
           brief(`BOARD ${id} event-skipped ${step.number} PR #${tag.pr} merge: 되돌린 PR`)
           continue
         }
+        // 한 틱에 머지 PR 하나만 반영한다. 되돌리기 기록이 PR 하나를 가리키므로 다른 PR 의 머지는 다음 틱에 따로 기록한다
+        if (tag.event === 'merge' && autoPr !== null && autoPr !== tag.pr) continue
         const state = stateFor(tag.pr)
         let reached = tag.event === 'pr' ? state === 'OPEN' || state === 'MERGED' : tag.event === 'merge' && state === 'MERGED'
         if (tag.event === 'deploy' && state === 'MERGED') {

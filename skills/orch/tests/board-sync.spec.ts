@@ -1544,6 +1544,20 @@ test('사건 꼬리표의 머지 반영은 기록을 남기고 되돌린 머지 
   assert.match(again.stdout + again.stderr, /event-skipped 1 PR #5 merge: 되돌린 PR|board-sync/)
 })
 
+test('한 틱에 머지 사건 PR 이 둘이면 하나만 반영하고 다음 틱에 다른 PR 을 따로 기록한다', () => {
+  states['5'] = 'MERGED'
+  states['6'] = 'MERGED'
+  const item = { id: 'a', status: 'doing', details: [step('1. 구현 (#5 merge)', false), step('2. 후속 (#6 merge)', false), step('3. 확인', false)] }
+  const got = sync([item])
+  assert.equal(got.code, 0, got.result.stderr)
+  assert.deepEqual((got.board.a.details as Json[]).map((line) => line.done), [true, false, false])
+  assert.equal((got.board.a['auto-undo'] as Json).pr, '5')
+  const next = run(['--board', board, '--repo', tmp])
+  assert.equal(next.code, 0, next.stderr)
+  assert.deepEqual((load().a.details as Json[]).map((line) => line.done), [true, true, false])
+  assert.equal((load().a['auto-undo'] as Json).pr, '6')
+})
+
 test('기능 단계를 확인하지 못한 항목만 건너뛰고 경고를 낸 뒤 다른 항목은 반영한다', () => {
   states['77'] = 'MERGED'
   states['78'] = 'MERGED'

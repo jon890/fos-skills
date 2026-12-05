@@ -184,7 +184,7 @@ Claude Code 2.1.329의 `plugin-authoring/types/claude-code.d.ts`에서
 
 루프가 사람의 지시 없이 항목을 고치는 쓰기에는 `--auto <merge|link|check>:<PR>` 를 붙인다. `board.ts` 는 같은 잠금과 저장 안에서 항목의 `auto-undo` 칸에 그 반영이 바꾼 줄과 칸의 앞 값(`before`)과 뒤 값(`after`)을 남긴다.
 
-- 줄은 단계 번호로 적고, 단계가 아닌 줄(`남은 일:` 따위)은 `rest` 한 덩어리로 자리와 함께 적는다. 칸은 `status`, `pr`, `merged-pr`, `progress`, `worktree`, `feature`, `feature-repo`, `feature-final-pr`, `feature-final-report` 와 worker 줄의 `feature-report` 다.
+- 줄은 단계 번호로 적고 원래 칸(`in`, details 나 next)을 함께 남긴다. 단계가 아닌 줄(`남은 일:` 따위)은 칸마다 `rest:details`, `rest:next` 한 덩어리로 자리와 함께 적는다. 되돌릴 때 줄은 원래 칸으로 돌아간다. 칸은 `status`, `pr`, `merged-pr`, `progress`, `worktree`, `feature`, `feature-repo`, `feature-final-pr`, `feature-final-report` 와 worker 줄의 `feature-report` 다.
 - 같은 종류와 PR 의 다음 명령은 같은 기록에 들어간다. 처음 바뀐 값만 `before` 에 더하고 `at` 은 처음 기록한 시각 그대로다. 다른 종류나 PR 이면 앞 기록을 버린다.
 - `--auto-extend <종류>:<PR>` 는 반영 다음 틱의 상태 맞추기용이다. 기록의 종류와 PR 이 같고, `at` 에서 1시간 안이고, 기록한 값이 그대로일 때만 기록에 더한다. 아니면 쓰기만 한다.
 

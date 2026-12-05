@@ -27,7 +27,7 @@ test('기능 머지 반영 직후 되돌리면 줄, 상태, pr, merged-pr 이 �
     const record = item(b.file, 'a')['auto-undo'] as Record<string, any>
     assert.equal(record.kind, 'merge')
     assert.equal(record.pr, '77')
-    assert.deepEqual(record.before.lines, { '1': step('1. 기능 technical-design'), '2': null })
+    assert.deepEqual(record.before.lines, { '1': { ...step('1. 기능 technical-design'), in: 'details' }, '2': null })
     assert.deepEqual(record.after.fields, { pr: null, 'merged-pr': 77 })
     const undo = ok(b.file, ['undo', 'a'])
     assert.deepEqual(JSON.parse(undo.stdout), { undone: { id: 'a', kind: 'merge', pr: '77' } })
@@ -57,8 +57,21 @@ test('여러 명령의 같은 반영은 처음 값만 before 에 남기고 한 �
     ok(b.file, ['step', 'a', '1', '--auto', 'merge:5'])
     ok(b.file, ['set', 'a', 'doing', '--pr', '', '--merged-pr', '5', '--auto', 'merge:5'])
     const record = item(b.file, 'a')['auto-undo'] as Record<string, any>
-    assert.deepEqual(record.before.lines['1'], step('1. 구현 #5'))
+    assert.deepEqual(record.before.lines['1'], { ...step('1. 구현 #5'), in: 'details' })
     assert.deepEqual(record.before.fields, { pr: 5, 'merged-pr': null })
+    ok(b.file, ['undo', 'a'])
+    const { pr: _pr, ...expected } = before
+    assert.deepEqual(plain(item(b.file, 'a')), expected)
+  } finally { b.cleanup() }
+})
+
+test('단계 칸을 통째로 지운 반영을 되돌리면 줄이 원래 칸으로 돌아가고 다른 칸의 참고 줄은 그대로다', () => {
+  const b = tempBoard()
+  try {
+    write(b.file, { id: 'a', status: 'doing', pr: 5, details: [step('참고: 배포는 별도')], next: [step('1. 구현'), step('메모')] })
+    const before = plain(item(b.file, 'a'))
+    ok(b.file, ['set', 'a', 'done', '--worktree', '', '--pr', '', '--next', '', '--auto', 'merge:5'])
+    assert.equal(item(b.file, 'a').next, undefined)
     ok(b.file, ['undo', 'a'])
     const { pr: _pr, ...expected } = before
     assert.deepEqual(plain(item(b.file, 'a')), expected)

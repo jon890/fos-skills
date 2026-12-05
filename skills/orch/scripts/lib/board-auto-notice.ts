@@ -29,11 +29,11 @@ export const autoNoticeFile = (): string => join(machineDir(), 'board-auto-notif
 
 const isLine = (value: unknown): value is Line => isObject(value) && typeof value.text === 'string'
 
-// 알림 한 줄. 줄 열쇠 rest(단계가 아닌 줄)는 단계가 아니라 보지 않는다
+// 알림 한 줄. 줄 열쇠 rest:<칸>(단계가 아닌 줄)는 단계가 아니라 보지 않는다
 export function autoNoticeLine(id: string, record: AutoRecord): string {
   const before = record.before?.lines ?? {}
   const after = record.after?.lines ?? {}
-  const numbers = Object.keys(after).filter((key) => key !== 'rest').sort((a, b) => Number(a) - Number(b))
+  const numbers = Object.keys(after).filter((key) => !key.startsWith('rest')).sort((a, b) => Number(a) - Number(b))
   const closed = numbers.flatMap((key) => {
     const was = before[key]
     const now = after[key]

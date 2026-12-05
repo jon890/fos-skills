@@ -75,7 +75,7 @@
 // 숫자는 JS number 로 다시 쓴다. 1.0 은 1 이 되고 2^53 을 넘는 정수는 바뀐다.
 //
 // 자동 반영 기록: 쓰기 명령에 --auto <merge|link|check>:<PR> 를 주면 같은 저장 안에서 항목의 auto-undo 칸에 바꾸기 전 값(before)과 바꾼 값(after)을 남긴다.
-//   줄은 단계 번호(lines 의 "3"), 단계가 아닌 줄은 한 덩어리(lines 의 "rest", 자리와 함께), 칸은 AUTO_FIELDS 와 worker 줄의 feature-report(fields 의 "feature-report@<워크트리>")다.
+//   줄은 단계 번호(lines 의 "3", 원래 칸 in 과 함께), 단계가 아닌 줄은 칸마다 한 덩어리(lines 의 "rest:details", "rest:next", 자리와 함께), 칸은 AUTO_FIELDS 와 worker 줄의 feature-report(fields 의 "feature-report@<워크트리>")다.
 //   같은 종류와 PR 의 기록이 있으면 같은 반영의 다음 명령이라 처음 바꾼 줄과 칸만 before 에 더하고 after 를 지금 값으로 쓴다. at 은 처음 기록 때만 쓴다.
 //   다른 종류나 PR 이면 앞 기록을 버린다. before 와 after 가 같아진 줄과 칸은 뺀다.
 //   --auto-extend <종류>:<PR> 는 기록의 종류와 PR 이 같고 at 에서 1시간 안이고 명령 직전 값이 기록의 after 와 모두 같을 때만 기록에 더한다. 아니면 쓰기만 한다.
@@ -679,15 +679,19 @@ function workerRowsOf(item: Item): Record<string, unknown>[] {
   return (Array.isArray(item.workers) ? item.workers : []).filter((row): row is Record<string, unknown> => row !== null && typeof row === 'object')
 }
 
+// 줄은 단계 번호로 열쇠를 삼고 원래 칸(in: details|next)을 함께 남긴다. 단계 줄이 아닌 줄은 칸마다 rest:<칸> 한 덩어리로 자리(at)와 함께 남긴다
 function snapshot(item: Item): Snap {
   const snap: Snap = {}
-  const rest: { text: string; done: boolean; at: number }[] = []
-  stepSource(item)[1].forEach((line, at) => {
-    const step = parseStep(line)
-    if (!step) rest.push({ text: line.text, done: line.done, at })
-    else if (!(`line:${step[0]}` in snap)) snap[`line:${step[0]}`] = { text: line.text, done: line.done }
-  })
-  snap.rest = rest
+  const [source] = stepSource(item)
+  for (const key of ['details', 'next']) {
+    const rest: { text: string; done: boolean; at: number }[] = []
+    normalizeLines(item[key] || []).forEach((line, at) => {
+      const step = key === source ? parseStep(line) : null
+      if (!step) rest.push({ text: line.text, done: line.done, at })
+      else if (!(`line:${step[0]}` in snap)) snap[`line:${step[0]}`] = { text: line.text, done: line.done, in: key }
+    })
+    snap[`rest:${key}`] = rest
+  }
   for (const key of AUTO_FIELDS) snap[key] = item[key] ?? null
   for (const row of workerRowsOf(item)) if (typeof row.worktree === 'string') snap[`feature-report@${row.worktree}`] = row['feature-report'] ?? null
   return snap
@@ -699,7 +703,7 @@ function nested(flat: Snap): Nested {
   const out: Nested = { lines: {}, fields: {} }
   for (const [key, value] of Object.entries(flat)) {
     if (key.startsWith('line:')) out.lines[key.slice(5)] = value
-    else if (key === 'rest') out.lines.rest = value
+    else if (key.startsWith('rest:')) out.lines[key] = value
     else out.fields[key] = value
   }
   return out
@@ -708,7 +712,7 @@ function nested(flat: Snap): Nested {
 function flat(value: unknown): Snap {
   const out: Snap = {}
   const record = (value ?? {}) as Partial<Nested>
-  for (const [key, line] of Object.entries(record.lines ?? {})) out[key === 'rest' ? 'rest' : `line:${key}`] = line
+  for (const [key, line] of Object.entries(record.lines ?? {})) out[key.startsWith('rest:') ? key : `line:${key}`] = line
   for (const [key, field] of Object.entries(record.fields ?? {})) out[key] = field
   return out
 }
@@ -746,7 +750,7 @@ function recordAuto(item: Item, pre: Snap, flag: NonNullable<Args['auto']>, now:
 }
 
 function autoLabel(key: string): string {
-  return key.startsWith('line:') ? `${key.slice(5)} 번 줄` : key === 'rest' ? '단계가 아닌 줄' : `${key} 칸`
+  return key.startsWith('line:') ? `${key.slice(5)} 번 줄` : key.startsWith('rest:') ? `${key.slice(5)} 의 단계가 아닌 줄` : `${key} 칸`
 }
 
 // 기록의 before 로 줄과 칸을 돌린다
@@ -762,26 +766,36 @@ function restoreAuto(item: Item, before: Snap): void {
     }
   }
   const lineKeys = Object.keys(before).filter((key) => key.startsWith('line:'))
-  if (!lineKeys.length && !('rest' in before)) return
-  const [source, lines] = stepSource(item)
-  const target = source ?? 'details'
-  let list: Line[] = source ? lines : normalizeLines(item.details ?? []).filter((line) => line.text.trim())
+  const restKeys = Object.keys(before).filter((key) => key.startsWith('rest:'))
+  if (!lineKeys.length && !restKeys.length) return
+  const lists: Record<string, Line[]> = { details: normalizeLines(item.details || []), next: normalizeLines(item.next || []) }
+  const [source] = stepSource(item)
   for (const key of lineKeys) {
     const number = Number(key.slice(5))
-    const value = before[key] as Line | null
-    const at = list.findIndex((line) => parseStep(line)?.[0] === number)
-    if (value === null) { if (at >= 0) list.splice(at, 1) }
-    else if (at >= 0) list[at] = { text: value.text, done: value.done }
-    else list.push({ text: value.text, done: value.done })
+    const value = before[key] as (Line & { in?: string }) | null
+    const at = source ? lists[source].findIndex((line) => parseStep(line)?.[0] === number) : -1
+    if (at >= 0) lists[source!].splice(at, 1)
+    if (value === null) continue
+    // 원래 칸으로 돌린다. 같은 칸에 있었으면 그 자리에, 아니면 끝에 넣는다
+    const home = value.in === 'next' || value.in === 'details' ? value.in : source ?? 'details'
+    const line = { text: value.text, done: value.done }
+    if (at >= 0 && home === source) lists[home].splice(at, 0, line)
+    else lists[home].push(line)
   }
-  if ('rest' in before) {
-    list = list.filter((line) => parseStep(line) !== null)
-    for (const line of [...(before.rest as { text: string; done: boolean; at: number }[])].sort((a, b) => a.at - b.at)) {
-      list.splice(Math.min(line.at, list.length), 0, { text: line.text, done: line.done })
+  const [restored] = stepSource(lists)
+  for (const key of restKeys) {
+    const name = key.slice(5)
+    if (!(name in lists)) continue
+    const kept = lists[name].filter((line) => name === restored && parseStep(line) !== null)
+    for (const line of [...(before[key] as { text: string; done: boolean; at: number }[])].sort((a, b) => a.at - b.at)) {
+      kept.splice(Math.min(line.at, kept.length), 0, { text: line.text, done: line.done })
     }
+    lists[name] = kept
   }
-  if (list.length) item[target] = list
-  else delete item[target]
+  for (const name of ['details', 'next']) {
+    if (lists[name].length) item[name] = lists[name]
+    else delete item[name]
+  }
 }
 
 type View = ReturnType<typeof itemView>
