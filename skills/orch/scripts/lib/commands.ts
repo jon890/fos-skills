@@ -184,7 +184,7 @@ const ROWS: Row[] = [
   ...[
     ['set', '<항목> [<상태>] [--title 제목] [--priority N|none]'], ['step', '<항목> <번호> done|undo|text [글] [--on 사건]|auto|ask|plain|wait [조건]'],
     ['add-step', '<항목> <글> [--on 사건]'], ['show', '<항목> [--json]'],
-    ['del', '<항목> [--force] | --done'], ['clear-done', '<항목> | --all'], ['undo', '<항목>'], ['get', '<항목> <칸>|step <번호> [--json]'], ['list', '[--status <상태,...>] [--json]'],
+    ['del', '<항목> [--force] | --done'], ['clear-done', '<항목> | --all'], ['undo', '<항목>'], ['ignore', '<항목> <PR>'], ['get', '<항목> <칸>|step <번호> [--json]'], ['list', '[--status <상태,...>] [--json]'],
   ].map(([verb, args]): Row => ({
     group: 'board', verb, script: 'board/board-edit.ts', prepend: [verb], context: ['repo'], usage: `orch board ${verb} ${args}`,
   })),
@@ -194,6 +194,7 @@ const ROWS: Row[] = [
   { group: 'board', verb: 'approval check', script: 'board/board-approval.ts', prepend: ['check'], context: ['repo'], usage: 'orch board approval check <id> [--version <버전>]' },
   { group: 'board', verb: 'sync', script: 'board/board-sync.ts', context: ['repo'], legacy: { name: 'board-sync', flags: [] }, usage: 'orch board sync' },
   { group: 'board', verb: 'release', script: 'board/board-release.ts', context: ['repo'], legacy: { name: 'board-release', flags: [] }, usage: 'orch board release --pr <N>' },
+  { group: 'board', verb: 'follow', script: 'board/board-follow.ts', context: ['repo', 'run'], usage: 'orch board follow [--dry-run] [--since <커밋>]' },
   { group: 'board', verb: 'events', script: 'board/board-events.ts', context: ['repo', 'run'], usage: 'orch board events [--json]' },
   { group: 'board', verb: 'auto-check', script: 'board/auto-check.ts', context: ['repo', 'run'], usage: 'orch board auto-check <항목>' },
   // config. 인자는 명령이 직접 풀어 -1 같은 값도 위치 인자로 받는다.

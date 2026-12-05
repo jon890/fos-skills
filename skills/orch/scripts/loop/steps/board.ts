@@ -83,12 +83,18 @@ export async function syncBoard(ctx: StepContext, state: StepState): Promise<Ste
       if (prs.ok) args.push('--open-prs', JSON.stringify(prs.mine.map((pr) => ({ number: pr.number, headRefName: pr.branch, title: pr.title }))))
       const done = await runAsync(scriptCommand(sync, args), { cwd: ctx.repo, timeoutMs: SWEEP_TIMEOUT_MS })
       relay(done)
+      let follow: Awaited<ReturnType<typeof runAsync>> | null = null
       if (done.code === 0) {
+        // 다른 세션 PR 연결(board/board-follow.ts). board-sync 가 먼저 돌아 그쪽이 맡는 PR 을 반영한 뒤에 본다
+        follow = await runAsync(scriptCommand(process.env.BOARD_FOLLOW || scriptPath('board-follow'), ['--repo', ctx.repo, ...(ctx.primary ? ['--run', ctx.primary] : [])]),
+          { cwd: ctx.repo, timeoutMs: SWEEP_TIMEOUT_MS })
+        relay(follow)
         notifyUnmatched(ctx.repo, ctx.primary)
         try { notifyAuto(ctx.repo, boardPath(ctx.repo), ctx.primary) }
         catch (e) { console.error(`NOTICE-FAIL BOARD-AUTO ${oneLine(e)}`) }
       }
-      report('board', done.code === 0 ? null : `종료 코드 ${done.code}`, { output: done.stderr || done.stdout })
+      report('board', done.code !== 0 ? `종료 코드 ${done.code}` : follow && follow.code !== 0 ? `board-follow 종료 코드 ${follow.code}` : null,
+        { output: done.code !== 0 ? done.stderr || done.stdout : follow?.stderr || done.stderr || done.stdout })
     } else {
       report('board', null)
     }

@@ -1,0 +1,193 @@
+// 다른 세션 PR 연결(board/board-follow.ts). 임시 원격에 실제 머지 커밋을 만들고 가짜 gh 로 PR 목록을 준다. 외부 서비스에는 닿지 않는다
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { test } from 'node:test'
+import { fakeBin, type FakeBin } from '../../../modules/testkit/fake-bin.ts'
+import { followTick } from '../scripts/board/board-follow.ts'
+import { peekFollowState } from '../scripts/lib/board-follow-state.ts'
+
+const FEATURE = 'docs/features/demo'
+const editCli = fileURLToPath(new URL('../scripts/board/board-edit.ts', import.meta.url))
+type Op = [path: string, text: string | null]
+type Pr = { number: number; mergedAt: string; mergeCommit: { oid: string }; headRefName: string; body: string }
+
+function sh(cwd: string, ...args: string[]): string {
+  const done = spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' } })
+  if (done.status !== 0) throw new Error(`git ${args.join(' ')}: ${done.stderr}`)
+  return done.stdout.trim()
+}
+
+function setup(t: { after(fn: () => void): void }, items: Record<string, unknown>[] | ((repo: string) => Record<string, unknown>[])) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'board-follow-')))
+  const saved = Object.fromEntries(['ORCH_DIR', 'ORCH_GH_CACHE', 'GH', 'ORCH_MACHINE_DIR'].map((key) => [key, process.env[key]]))
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value }
+    rmSync(root, { recursive: true, force: true })
+  })
+  sh(root, 'init', '-q', '--bare', '-b', 'main', 'origin.git')
+  sh(root, 'clone', '-q', 'origin.git', 'dev')
+  const dev = join(root, 'dev')
+  writeFileSync(join(dev, 'README.md'), 'hi\n')
+  sh(dev, 'add', '-A'); sh(dev, 'commit', '-q', '-m', 'init'); sh(dev, 'push', '-q', 'origin', 'HEAD:main')
+  sh(root, 'clone', '-q', 'origin.git', 'repo')
+  const repo = join(root, 'repo')
+  const gh: FakeBin = fakeBin(root, 'gh', [])
+  Object.assign(process.env, { ORCH_DIR: join(root, 'orch'), ORCH_GH_CACHE: '0', GH: gh.path, ORCH_MACHINE_DIR: join(root, 'machine') })
+  const board = join(root, 'board.json')
+  writeFileSync(board, JSON.stringify({ items: typeof items === 'function' ? items(repo) : items }))
+  const prs: Pr[] = []
+  const publish = () => gh.setRules([{ args: ['pr', 'list'], stdout: JSON.stringify(prs) }])
+  publish()
+  const apply = (ops: Op[]) => {
+    for (const [path, text] of ops) {
+      if (text === null) rmSync(join(dev, path))
+      else { mkdirSync(dirname(join(dev, path)), { recursive: true }); writeFileSync(join(dev, path), text) }
+    }
+    sh(dev, 'add', '-A')
+  }
+  let at = Date.now()
+  // 커밋마다 ops 를 쓴 브랜치를 머지 커밋으로 합친다. squash 면 한 커밋으로 main 에 바로 둔다
+  const merge = (number: number, commits: Op[][], opts: { squash?: boolean; body?: string; head?: string; mergedAt?: string } = {}) => {
+    const head = opts.head ?? `feat/pr-${number}`
+    if (opts.squash) {
+      for (const ops of commits) apply(ops)
+      sh(dev, 'commit', '-q', '-m', `PR ${number} (#${number})`)
+    } else {
+      sh(dev, 'checkout', '-q', '-b', head)
+      commits.forEach((ops, i) => { apply(ops); sh(dev, 'commit', '-q', '--allow-empty', '-m', `step ${i}`) })
+      sh(dev, 'checkout', '-q', 'main')
+      sh(dev, 'merge', '-q', '--no-ff', '-m', `Merge pull request #${number} from me/${head}`, head)
+    }
+    sh(dev, 'push', '-q', 'origin', 'HEAD:main')
+    at += 60_000
+    prs.unshift({ number, mergedAt: opts.mergedAt ?? new Date(at).toISOString(), mergeCommit: { oid: sh(dev, 'rev-parse', 'HEAD') }, headRefName: head, body: opts.body ?? '' })
+    publish()
+  }
+  const sent: string[] = []
+  const lines: string[] = []
+  const tick = (extra: { dryRun?: boolean; since?: string } = {}) => {
+    lines.length = 0
+    const code = followTick({ repo, board, run: 'run-1', send: (_kind, _pr, text) => { sent.push(text) }, out: (line) => lines.push(line), ...extra })
+    assert.equal(code, 0, lines.join('\n'))
+    return [...lines]
+  }
+  const item = (id: string) => (JSON.parse(readFileSync(board, 'utf8')).items as Record<string, unknown>[]).find((one) => one.id === id)!
+  const steps = (id: string) => (item(id).details as { text: string; done: boolean }[]).map((line) => `${line.done ? '✓' : '·'} ${line.text}`)
+  return { root, repo, dev, board, gh, merge, tick, sent, item, steps, setBoard: (rows: Record<string, unknown>[]) => writeFileSync(board, JSON.stringify({ items: rows })) }
+}
+
+const featureItem = (repo: string, id: string, lines: [string, boolean][], extra: Record<string, unknown> = {}) => ({
+  id, title: id, status: 'doing', feature: FEATURE, 'feature-repo': repo, createdAt: '2026-12-05T09:00:00+09:00',
+  details: lines.map(([text, done], i) => ({ text: `${i + 1}. ${text}`, done })), ...extra,
+})
+const designOps: Op[][] = [[[`${FEATURE}/design.md`, '# 설계\n']]]
+const implOps: Op[][] = [[[`${FEATURE}/tasks/link/index.json`, '{}\n']], [['skills/x.ts', 'x\n']], [[`${FEATURE}/tasks/link/index.json`, null]]]
+
+test('다른 세션의 설계 PR 과 계획을 지운 구현 PR 이 다음 틱에 연결되고 두 번 붙지 않는다', (t) => {
+  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW-DONE 0'])
+  assert.ok(peekFollowState(s.repo).cursor, '첫 틱은 지금 끝을 커서로 둔다')
+  s.merge(11, designOps)
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #11 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
+  assert.deepEqual(s.steps('feat'), ['✓ 1. 기능 spec', '✓ 2. [ask] 기능 technical-design', '· 3. [ask] 기능 implementation 1/1'])
+  assert.equal(String(s.item('feat')['merged-pr']), '11')
+  assert.deepEqual([(s.item('feat')['auto-undo'] as { kind: string }).kind, (s.item('feat')['auto-undo'] as { pr: string }).pr], ['link', '11'])
+  s.merge(12, implOps)
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #12 link implementation -> verify', 'BOARD-FOLLOW-DONE 1'])
+  assert.equal(s.steps('feat').at(-1), '· 4. [ask] 기능 verify')
+  const calls = s.gh.calls().length
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW-DONE 0'])
+  assert.equal(s.gh.calls().length, calls, '새 머지 커밋이 없으면 gh 를 부르지 않는다')
+  assert.deepEqual(s.tick({ since: peekFollowState(s.repo).cursor ?? '' }), ['BOARD-FOLLOW-DONE 0'])
+  assert.deepEqual(Object.keys(peekFollowState(s.repo).prs.feat), ['11', '12'])
+  assert.deepEqual(s.sent, [])
+})
+
+test('설계 PR 이 스펙 PR 보다 먼저 머지되면 스펙이 끝난 뒤 설계가 붙고, 보류 알림은 한 번이다', (t) => {
+  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['[ask] 기능 spec', false]])])
+  s.tick()
+  s.merge(21, designOps)
+  s.merge(22, [[[`${FEATURE}/spec.md`, '# 스펙\n\n확인: 2026-12-05\n']]])
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #21 held stage-mismatch technical-design/spec', 'BOARD-FOLLOW feat PR #22 link spec -> technical-design', 'BOARD-FOLLOW-DONE 1'])
+  assert.equal(s.sent.length, 1)
+  assert.match(s.sent[0], /^BOARD-LINK-HOLD feat PR #21: .*첫 미완료 기능 단계 spec.*orch board ignore feat 21$/)
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #21 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
+  assert.equal(s.sent.length, 1, '다시 판정해도 같은 PR 로 다시 알리지 않는다')
+})
+
+test('스펙과 설계를 함께 바꾼 PR 은 고치지 않고 한 번 알리며, ignore 뒤에는 다시 판정하지 않는다', (t) => {
+  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['[ask] 기능 spec', false]])])
+  s.tick()
+  const before = readFileSync(s.board, 'utf8')
+  s.merge(31, [[[`${FEATURE}/spec.md`, '# 스펙\n\n확인: 2026-12-05\n'], [`${FEATURE}/design.md`, '# 설계\n']]])
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #31 held ambiguous spec+technical-design/spec', 'BOARD-FOLLOW-DONE 0'])
+  assert.equal(readFileSync(s.board, 'utf8'), before)
+  assert.equal(s.sent.length, 1)
+  const ignored = spawnSync(process.execPath, [editCli, 'ignore', 'feat', '31', '--repo', s.repo, '--not-main', '테스트'], { encoding: 'utf8', env: process.env })
+  assert.equal(ignored.status, 0, ignored.stderr)
+  assert.equal(ignored.stdout.trim(), 'BOARD-IGNORE feat PR #31')
+  assert.equal(peekFollowState(s.repo).prs.feat['31'].state, 'ignored')
+  s.setBoard([featureItem(s.repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW-DONE 0'])
+  assert.equal(s.sent.length, 1)
+})
+
+test('같은 기능 폴더 항목이 둘이면 PR 마다 한 번 알리고, 하나가 끝나 후보가 줄면 연결한다', (t) => {
+  const s = setup(t, (repo) => [featureItem(repo, 'a', [['기능 spec', true], ['[ask] 기능 technical-design', false]]), featureItem(repo, 'b', [['[ask] 기능 spec', false]])])
+  s.tick()
+  s.merge(41, designOps)
+  assert.deepEqual(s.tick().filter((line) => line.includes('held')), ['BOARD-FOLLOW a PR #41 held many-items technical-design/-', 'BOARD-FOLLOW b PR #41 held many-items technical-design/-'])
+  assert.equal(s.sent.length, 1)
+  assert.match(s.sent[0], /^BOARD-LINK-HOLD a, b PR #41: 같은 기능 폴더/)
+  s.setBoard([featureItem(s.repo, 'a', [['기능 spec', true], ['[ask] 기능 technical-design', false]]), { ...featureItem(s.repo, 'b', [['기능 spec', true]]), status: 'done' }])
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW a PR #41 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
+  assert.equal(s.sent.length, 1)
+})
+
+test('커밋을 합친 구현 PR 은 본문 줄이 있을 때만 붙고, 계획만 더한 PR 은 조용히 넘긴다', (t) => {
+  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 technical-design', true], ['[ask] 기능 implementation 1/2', false]])])
+  s.tick()
+  s.merge(51, [[['skills/y.ts', 'y\n']]], { squash: true })
+  s.merge(52, [[[`${FEATURE}/tasks/next/index.json`, '{}\n']]])
+  s.merge(53, [[['skills/z.ts', 'z\n']]], { squash: true, body: `구현\n\n기능: ${FEATURE}/\n` })
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #52 skip', 'BOARD-FOLLOW feat PR #53 link implementation -> implementation 2/2', 'BOARD-FOLLOW-DONE 1'])
+  assert.deepEqual(Object.keys(peekFollowState(s.repo).prs.feat).sort(), ['52', '53'])
+  assert.equal(peekFollowState(s.repo).prs.feat['52'].state, 'skipped')
+  assert.deepEqual(s.sent, [])
+})
+
+test('board-sync 가 맡는 PR, 되돌린 PR, 항목이 생기기 전 머지는 기록하지 않는다', (t) => {
+  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]], {
+    createdAt: '2026-12-05T10:00:00+09:00', 'auto-undone': ['63'],
+    workers: [{ role: 'impl', worktree: 'wt', branch: 'feat/worker', dispatch: 'd1', pr: null, status: 'working', at: '2026-12-05T10:00:00+09:00', endedAt: null }],
+  })])
+  s.tick()
+  s.merge(61, designOps, { head: 'feat/worker' })
+  s.merge(62, designOps.map((ops) => ops.map(([path]) => [path, '# 설계 2\n'] as Op)), { mergedAt: '2026-12-05T00:30:00Z' })
+  s.merge(63, designOps.map((ops) => ops.map(([path]) => [path, '# 설계 3\n'] as Op)))
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW-DONE 0'])
+  assert.deepEqual(peekFollowState(s.repo).prs, {})
+  // 시간대가 달라도 시각으로 비교한다. 02:00Z 는 생성 시각 10:00+09:00(01:00Z) 뒤다
+  s.merge(64, designOps.map((ops) => ops.map(([path]) => [path, '# 설계 4\n'] as Op)), { mergedAt: '2026-12-05T02:00:00Z' })
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #64 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
+})
+
+test('gh 가 실패하면 커서를 옮기지 않고, dry-run 은 보드와 기록을 쓰지 않는다', (t) => {
+  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]], { createdAt: undefined })])
+  s.tick()
+  const cursor = peekFollowState(s.repo).cursor
+  s.merge(71, designOps)
+  s.gh.setRules([{ args: ['pr', 'list'], code: 1, stderr: 'offline' }])
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW-SKIP gh 조회가 실패해 커서를 옮기지 않았다'])
+  assert.equal(peekFollowState(s.repo).cursor, cursor)
+  s.merge(72, [[[`${FEATURE}/tasks/x/index.json`, '{}\n']]])
+  const board = readFileSync(s.board, 'utf8')
+  const state = JSON.stringify(peekFollowState(s.repo))
+  assert.deepEqual(s.tick({ dryRun: true, since: cursor! }), ['BOARD-FOLLOW feat PR #72 skip', 'BOARD-FOLLOW feat PR #71 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
+  assert.equal(readFileSync(s.board, 'utf8'), board)
+  assert.equal(JSON.stringify(peekFollowState(s.repo)), state)
+})

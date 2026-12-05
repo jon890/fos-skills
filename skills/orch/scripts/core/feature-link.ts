@@ -16,7 +16,7 @@ export type SpecChange = { added: boolean; changedLines: number[]; text: string 
 export type LinkInput = { finalFiles: FileChange[]; commitFiles: FileChange[]; body: string; specs?: Record<string, SpecChange> }
 export type StageName = FeatureStage['name']
 export type LinkPlan = { done: number[]; add: string | null; status: 'doing' | 'done'; lastStage: boolean }
-export type HoldReason = 'ambiguous' | 'stage-mismatch' | 'many-items'
+export type HoldReason = 'ambiguous' | 'stage-mismatch' | 'many-items' | 'refused'
 export type LinkVerdict =
   | { kind: 'link'; stage: StageName; plan: LinkPlan }
   | { kind: 'hold'; reason: HoldReason; stages: StageName[]; current: string | null }
@@ -113,6 +113,7 @@ export const holdText: Record<HoldReason, string> = {
   ambiguous: '바꾼 파일로 정한 단계가 둘 이상이다',
   'stage-mismatch': '바꾼 파일로 정한 단계가 첫 미완료 기능 단계와 다르다',
   'many-items': '같은 기능 폴더를 가리키는 항목이 둘 이상이다',
+  refused: '보드 명령이 연결을 거절했다',
 }
 
 // 연결 쓰기 인자. 기존 보드 명령 feature-advance 한 번이고, 되돌리기 기록을 남기도록 --auto link:<PR> 를 붙인다
