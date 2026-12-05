@@ -48,6 +48,7 @@ else if (argv[0] === 'terminal' && sub === 'read') {
   if (text === undefined) process.stdout.write(JSON.stringify({ ok: false, error: { code: 'terminal_not_found' } }) + '\\n')
   else reply({ terminal: { tail: typeof text === 'string' ? text.split('\\n') : text } })
 } else if (argv[0] === 'terminal' && sub === 'send') reply({ send: { prompt: { stages: ['turn_started'], requestId: 'r1' } } })
+else if (sub === 'run-current') reply(st.run_current === undefined ? {} : st.run_current)
 else reply({})
 `
 
@@ -652,6 +653,13 @@ describe('움직임 확인', () => {
       .map((row) => String(row.text).replace(/ \d+분 /, ' N분 '))
   }
 
+  function idleNudges(): string[] {
+    return sends()
+      .filter((argv) => String(argv[argv.indexOf('--to') + 1] ?? '').startsWith('dispatch:'))
+      .map((argv) => String(argv[argv.indexOf('--body') + 1] ?? ''))
+      .filter((body) => body.startsWith('지시서의 다음 단계를 이어서 하고'))
+  }
+
   function idleBranch(source: string, branch: string): string {
     const path = join(tmp, branch)
     git(source, ['worktree', 'add', '-qb', branch, path])
@@ -687,6 +695,7 @@ describe('움직임 확인', () => {
     }))
     orca({ workers_by_run: { A: prs.map((pr) => moving(`d${pr.number}`, `t${pr.number}`, idleBranch(repo, String(pr.headRefName)))) } })
     tick()
+    tick()
     assert.deepEqual(idleEvents('A'), [
       'd2 idle N분 same-head t2', 'd3 idle N분 draft t3', 'd4 idle N분 failed t4',
       'd5 idle N분 no-refresh t5', 'd6 idle N분 expired t6',
@@ -720,26 +729,72 @@ if (process.argv[2] === 'pr' && process.argv[3] === 'list') {
   process.stdout.write(fs.readFileSync(path.join(process.env.FAKE_DIR, 'gh-source', repo + '.json')))
 }
 `)
+    // ORCH_DIR 이 등록 Run 을 보이게 한다. run-current 가 빈 객체면 터미널 핸들이 있어 호출자를 몰라 worker send 가 거절된다.
     orca({ workers_by_run: { A: [
       moving('d1', 't1', idleBranch(repo, 'local')),
       moving('d2', 't2', idleBranch(foreign, 'foreign-ready')),
       moving('d3', 't3', idleBranch(foreign, 'foreign-work')),
-    ] } })
+    ] }, run_current: { run: null } })
+    tick()
     tick()
     assert.deepEqual(idleEvents('A'), ['d3 idle N분 foreign-work t3'])
     const queried = readFileSync(join(tmp, 'gh-repos.log'), 'utf8').trim().split('\n')
-    assert.equal(queried.filter((name) => name === 'foreign').length, 1)
+    // 틱마다 다른 저장소를 한 번만 묻는다. worker 둘을 따로 묻지 않는다.
+    assert.equal(queried.filter((name) => name === 'foreign').length, 2)
   })
 
-  test('파일과 화면이 기준 분 넘게 그대로인 worker 를 그 Run 에 WORKER-IDLE 로 한 번만 알린다', () => {
+  test('같은 멈춤은 먼저 한 번 재촉하고, 다음 틱에도 그대로면 WORKER-IDLE 을 한 번만 알린다', () => {
+    const path = worktree('wt-a', 45)
+    orca({ workers_by_run: { A: [moving('d1', 'tA', path)] }, screens: { tA: CLAUDE_WORKING } })
+    sameScreenSince('d1', CLAUDE_WORKING, 40)
+    tick()
+    assert.deepEqual(idleEvents('A'), [])
+    assert.deepEqual(idleNudges().map((body) => body.split('\n')[0]), ['지시서의 다음 단계를 이어서 하고, 막혔으면 orch worker ask 로 묻는다'])
+    const nudged = JSON.parse(readFileSync(orchFile('state', 'movement.json'), 'utf8')) as { workers: Record<string, Json> }
+    assert.deepEqual([nudged.workers.d1.nudged, nudged.workers.d1.fired], [true, false])
+    tick()
+    assert.deepEqual(idleEvents('A'), ['d1 idle N분 wt-a tA'])
+    assert.equal(idleNudges().length, 1)
+    tick()
+    assert.equal(idleEvents('A').length, 1)
+    assert.equal(idleNudges().length, 1)
+    const saved = JSON.parse(readFileSync(orchFile('state', 'movement.json'), 'utf8')) as { workers: Record<string, Json> }
+    assert.deepEqual(Object.keys(saved.workers), ['d1'])
+    assert.equal(saved.workers.d1.fired, true)
+  })
+
+  test('움직인 뒤 다시 멈추면 재촉을 다시 보내고 바로 알리지 않는다', () => {
     const path = worktree('wt-a', 45)
     orca({ workers_by_run: { A: [moving('d1', 'tA', path)] }, screens: { tA: CLAUDE_WORKING } })
     sameScreenSince('d1', CLAUDE_WORKING, 40)
     tick()
     tick()
+    assert.equal(idleEvents('A').length, 1)
+    orca({ workers_by_run: { A: [moving('d1', 'tA', path)] }, screens: { tA: CLAUDE_IDLE } })
+    tick()
+    assert.equal(idleNudges().length, 1)
+    assert.equal(idleEvents('A').length, 1)
+    sameScreenSince('d1', CLAUDE_IDLE, 40)
+    tick()
+    assert.equal(idleNudges().length, 2)
+    assert.equal(idleEvents('A').length, 1)
+  })
+
+  test('재촉을 보내지 못하면 알리지 않고 다음 틱에 다시 보낸다', () => {
+    const path = worktree('wt-a', 45)
+    orca({ workers_by_run: { A: [moving('d1', 'tA', path)] }, screens: { tA: CLAUDE_WORKING }, send_fail: true })
+    sameScreenSince('d1', CLAUDE_WORKING, 40)
+    tick()
+    tick()
+    assert.deepEqual(idleEvents('A'), [])
+    const held = JSON.parse(readFileSync(orchFile('state', 'movement.json'), 'utf8')) as { workers: Record<string, Json> }
+    assert.equal(held.workers.d1, undefined)
+    orca({ workers_by_run: { A: [moving('d1', 'tA', path)] }, screens: { tA: CLAUDE_WORKING } })
+    tick()
+    assert.deepEqual(idleEvents('A'), [])
+    assert.equal(idleNudges().length, 3)
+    tick()
     assert.deepEqual(idleEvents('A'), ['d1 idle N분 wt-a tA'])
-    const saved = JSON.parse(readFileSync(orchFile('state', 'movement.json'), 'utf8')) as Json
-    assert.deepEqual(Object.keys(saved.workers as Json), ['d1'])
   })
 
   test('처음 본 화면은 지금 바뀐 것으로 보고, 화면이 바뀌면 멈춤이 아니다', () => {
@@ -762,6 +817,7 @@ if (process.argv[2] === 'pr' && process.argv[3] === 'list') {
     sameScreenSince('d1', CLAUDE_WORKING, 40)
     tick()
     assert.deepEqual(idleEvents('A'), ['d2 exited N분 wt-b tB'])
+    assert.deepEqual(idleNudges(), [])
   })
 
   test('백그라운드 작업 표시가 있는 화면은 오래 그대로여도 알리지 않고 그 표시를 movement.json 에 둔다', () => {
@@ -769,6 +825,7 @@ if (process.argv[2] === 'pr' && process.argv[3] === 'list') {
     const hashOf = (text: string) => tailHash(screenTail(screenLines({ terminal: { tail: text.split('\n') } })))
     const since = Date.now() - 40 * MIN
     write(orchFile('state', 'movement.json'), JSON.stringify({ screens: { d1: { hash: hashOf(CLAUDE_BACKGROUND), changedAt: since }, d2: { hash: hashOf(CLAUDE_IDLE), changedAt: since } } }))
+    tick()
     tick()
     assert.deepEqual(idleEvents('A'), ['d2 idle N분 wt-b tB'])
     const saved = JSON.parse(readFileSync(orchFile('state', 'movement.json'), 'utf8')) as { screens: Record<string, Json> }

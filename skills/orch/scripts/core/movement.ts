@@ -29,7 +29,15 @@ export type WorkerVerdict = {
 
 export type StageVerdict = { id: string; step: string; worktree: string | null; branch: string | null }
 
-export type IdleRecord = { run: string; reason: 'idle' | 'exited'; movedAt: number | null }
+export type IdleRecord = {
+  run: string
+  reason: 'idle' | 'exited'
+  movedAt: number | null
+  // idle 만. 이 멈춤에서 worker 에게 이어 하라는 말을 보냈는지, 그 뒤 코디네이터에게 알렸는지.
+  // 없으면 옛 기록이다. 이미 알린 것으로 본다(idleNotices).
+  nudged?: boolean
+  fired?: boolean
+}
 
 export type StageRecord = { step: string; since: number; fired: boolean }
 
@@ -149,23 +157,38 @@ export function stalledStages(items: Json[], live: ReadonlySet<string>, branches
   return found
 }
 
-// worker 알림 기록. read 는 이번 틱에 worker 목록을 읽은 Run 이다. 읽지 못한 Run 의 앞 기록은 그대로 둔다
+// worker 알림 기록. read 는 이번 틱에 worker 목록을 읽은 Run 이다. 읽지 못한 Run 의 앞 기록은 그대로 둔다.
+// idle 은 처음 보는 멈춤에서 nudge 만 내고, 같은 멈춤이 다음에도 그대로면 fire 다. exited 는 바로 fire 다.
+// nudged 나 fired 가 없는 옛 idle 기록은 이미 알린 멈춤이다.
 export function idleNotices(
   previous: Record<string, IdleRecord>,
   verdicts: WorkerVerdict[],
   read: ReadonlySet<string>,
-): { records: Record<string, IdleRecord>; fire: WorkerVerdict[] } {
+): { records: Record<string, IdleRecord>; fire: WorkerVerdict[]; nudge: WorkerVerdict[] } {
   const records: Record<string, IdleRecord> = {}
   for (const [dispatch, record] of Object.entries(previous)) if (!read.has(record.run)) records[dispatch] = record
   const fire: WorkerVerdict[] = []
+  const nudge: WorkerVerdict[] = []
   for (const v of verdicts) {
     if (v.reason === null) continue
     const before = previous[v.dispatch]
     const moved = before !== undefined && v.movedAt !== null && (before.movedAt === null || v.movedAt > before.movedAt)
-    if (!before || before.reason !== v.reason || moved) fire.push(v)
-    records[v.dispatch] = { run: v.run, reason: v.reason, movedAt: v.movedAt }
+    const fresh = !before || before.reason !== v.reason || moved
+    if (v.reason === 'exited') {
+      if (fresh) fire.push(v)
+      records[v.dispatch] = { run: v.run, reason: 'exited', movedAt: v.movedAt }
+      continue
+    }
+    const seen = !fresh && before ? { nudged: before.nudged ?? true, fired: before.fired ?? true } : null
+    if (!seen || !seen.nudged) {
+      nudge.push(v)
+      records[v.dispatch] = { run: v.run, reason: 'idle', movedAt: v.movedAt, nudged: true, fired: false }
+      continue
+    }
+    if (!seen.fired) fire.push(v)
+    records[v.dispatch] = { run: v.run, reason: 'idle', movedAt: v.movedAt, nudged: true, fired: true }
   }
-  return { records, fire }
+  return { records, fire, nudge }
 }
 
 // 단계 알림 기록
@@ -206,7 +229,10 @@ export function readRecords(value: unknown): {
   for (const [k, v] of Object.entries(obj(body.workers))) {
     const e = obj(v)
     if (typeof e.run !== 'string' || (e.reason !== 'idle' && e.reason !== 'exited')) continue
-    workers[k] = { run: e.run, reason: e.reason, movedAt: typeof e.movedAt === 'number' ? e.movedAt : null }
+    const movedAt = typeof e.movedAt === 'number' ? e.movedAt : null
+    workers[k] = e.reason === 'idle'
+      ? { run: e.run, reason: 'idle', movedAt, nudged: typeof e.nudged === 'boolean' ? e.nudged : true, fired: typeof e.fired === 'boolean' ? e.fired : true }
+      : { run: e.run, reason: 'exited', movedAt }
   }
   const stages: Record<string, StageRecord> = {}
   for (const [k, v] of Object.entries(obj(body.stages))) {

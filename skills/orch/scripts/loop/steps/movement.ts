@@ -6,22 +6,26 @@
 //     같은 화면의 백그라운드 작업 표시(lib/screen.ts 의 backgroundWork)도 background 로 둔다. 판정은 그 표시가 있으면 멈춤으로 보지 않는다(lib/movement.ts).
 //     기다리는 이유: 그 Run 의 질문을 읽지 못했거나, 그 dispatch(또는 터미널)가 보낸 미답변 질문이 있거나, 그 워크트리의 열린 Ready PR 이
 //     지금 HEAD 로 CI 를 통과했거나 루프 최신화 뒤 CI 를 기다리는 중이면 멈춤으로 보지 않는다. exited 는 이유가 있어도 알린다.
-//     worker: 새로 멈춘 dispatch 마다 그 worker 를 띄운 Run 의 Run 에 Orca 메시지로 WORKER-IDLE(text `<dispatch> <idle 또는 exited> <움직임 뒤 분 또는 ->분
-//     <워크트리 이름 또는 -> <터미널 또는 ->`)을 쓴다. 다시 알리는 때는 lib/movement.ts 의 「알림 기록」 이다.
+//     worker: idle 로 처음 멈춘 dispatch 에는 `orch worker send --no-reply` 로 「지시서의 다음 단계를 이어서 하고, 막혔으면 orch worker ask 로 묻는다」를 한 번 보낸다.
+//     답하지 않은 질문이 있는 worker 는 멈춤이 아니라서 보내지 않는다. 그 말이 간 뒤에도 같은 멈춤이면 그 worker 를 띄운 Run 에 WORKER-IDLE 을 한 번 쓴다.
+//     exited 는 그 말 없이 바로 WORKER-IDLE 이다. text 는 `<dispatch> <idle 또는 exited> <움직임 뒤 분 또는 ->분 <워크트리 이름 또는 -> <터미널 또는 ->` 이다.
+//     다시 알리는 때와 재촉 기록은 lib/movement.ts 의 「알림 기록」 이다.
 //     단계: 맡은 Run 의 worker 목록을 모두 읽은 틱에만 본다. 새로 멈춘 단계마다 주 Run 에 Orca 메시지로 STAGE-STALLED(text `<보드 항목 id>
 //     <worktree 칸, 없으면 branch 칸> <분>분 <끝나지 않은 첫 단계>`)를 쓴다. 못 읽은 Run 이 있으면 단계 기록을 그대로 둔다.
 //     보드를 읽지 못했거나 movement.json 을 쓰지 못하면 errors 의 movement 에 이유를 둔다(errors.ts 머리 주석의 「오류 줄 억제」).
 
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { basename, isAbsolute, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { allowNoChecksOf } from '../../core/config.ts'
 import { loadConfig } from '../../lib/config.ts'
 import { real } from '../../lib/fs.ts'
 import { ciState, requiredNames } from '../../lib/gh.ts'
 import { mainCheckout } from '../../lib/git.ts'
 import { collectStages, collectWorkers, idleNotices, markScreen, readRecords, stageNotices, tailHash } from '../../lib/movement.ts'
-import type { ScreenMark } from '../../lib/movement.ts'
+import type { IdleRecord, ScreenMark } from '../../lib/movement.ts'
 import { makeParent, orchDir, pathOf } from '../../lib/paths.ts'
+import { run as runCommand } from '../../lib/proc.ts'
 import { inFlight, readRefresh, refreshFile } from '../../lib/refresh.ts'
 import { sendNotice } from '../../lib/run-notice.ts'
 import { backgroundWork } from '../../lib/screen.ts'
@@ -32,6 +36,22 @@ import { reporter } from './errors.ts'
 import { openPrs } from './prs.ts'
 import { log, oneLine, rowsOf } from './shared.ts'
 import type { CiEntry, Lookup, OwnPr, Prs, Waiting } from './shared.ts'
+
+const ORCH_BIN = fileURLToPath(new URL('../../../bin/orch.ts', import.meta.url))
+const IDLE_NUDGE = '지시서의 다음 단계를 이어서 하고, 막혔으면 orch worker ask 로 묻는다'
+
+function nudgeIdle(dispatch: string): void {
+  const done = runCommand([
+    process.execPath, '--disable-warning=ExperimentalWarning', ORCH_BIN,
+    'worker', 'send', '--dispatch', dispatch, '--no-reply', '--body', IDLE_NUDGE,
+  ])
+  if (done.code !== 0) throw new Error(`worker send 가 ${done.code} 로 끝났다: ${oneLine(done.stderr || done.stdout)}`)
+}
+
+function keepPrevious(records: Record<string, IdleRecord>, previous: Record<string, IdleRecord>, dispatch: string): void {
+  if (previous[dispatch]) records[dispatch] = previous[dispatch]
+  else delete records[dispatch]
+}
 
 function mergeWaits(paths: Map<string, string>, prs: Prs, now: number, refresh: ReturnType<typeof readRefresh>, stateOf: (pr: OwnPr) => CiEntry['state'] | null): (worktree: string) => boolean {
   const ready = new Map<string, OwnPr[]>()
@@ -126,14 +146,23 @@ function watchMovement(
     for (const dispatch of Object.keys(screens)) if (!open.has(dispatch)) delete screens[dispatch]
   }
   const idle = idleNotices(previous.workers, workers.verdicts, workers.read)
+  for (const v of idle.nudge) {
+    const text = `${v.dispatch} ${v.reason} ${v.idleMin ?? '-'}분 ${v.worktree ? basename(v.worktree) : '-'} ${v.terminal || '-'}`
+    log(`WORKER-NUDGE ${text}`)
+    try {
+      nudgeIdle(v.dispatch)
+    } catch (e) {
+      keepPrevious(idle.records, previous.workers, v.dispatch)
+      log(`orch-loop: worker 에게 이어 하라는 말을 보내지 못했다: ${oneLine(e)}`)
+    }
+  }
   for (const v of idle.fire) {
     const text = `${v.dispatch} ${v.reason} ${v.idleMin ?? '-'}분 ${v.worktree ? basename(v.worktree) : '-'} ${v.terminal || '-'}`
     log(`WORKER-IDLE ${text}`)
     try {
       sendNotice('WORKER-IDLE', null, text, v.run)
     } catch (e) {
-      if (previous.workers[v.dispatch]) idle.records[v.dispatch] = previous.workers[v.dispatch]
-      else delete idle.records[v.dispatch]
+      keepPrevious(idle.records, previous.workers, v.dispatch)
       log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
     }
   }
