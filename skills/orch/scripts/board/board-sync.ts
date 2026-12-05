@@ -30,6 +30,15 @@ import { boardWorkerRows, rowsReviewPr } from '../core/board-workers.ts'
 //       branch 칸의 브랜치 워크트리가 git 목록에 없고, 남은 일 줄이 없고, 단계(steps)가 하나 이상이며 모두 끝났으면 done 으로 바꾼다.
 //       머지 뒤 남은 단계를 코디네이터가 직접 끝낸 항목이 doing 으로 남아 사용자가 물었다(2026-11-03). 워크트리 목록을 읽지 못하면
 //       worktree 칸이 빈 항목만 본다. 살아 있는 worker 는 워크트리가 있으므로 워크트리로 가린다
+//     - 사람 차례만 남은 doing 항목: 열린 단계가 하나 이상이고 모두 사람 차례이며, 살아 있는 worker 와 열린 PR 이 없으면 wait 로 바꾼다.
+//       사람 차례는 [ask] 와, 시각도 사건도 아닌 [wait] 다([wait: 사용자], [wait: 다른 저장소 회신], 조건 없는 [wait], 잘못된 날짜).
+//       board.auto_advance 가 false 이면 [ask] 를 표시 없는 줄로 본다. 설정을 읽지 못하면 사람 차례로 상태를 바꾸지 않는다.
+//       [wait: YYYY-MM-DD HH:MM] 과 [wait: 사건 <이름>] 은 루프가 끝내므로 사람 차례가 아니다. 이번 틱에 닫히는 줄은 열린 단계에서 뺀다.
+//       시각 줄을 닫는 동작만으로는 상태를 바꾸지 않는다. 남은 열린 표시 없는 줄이나 [auto] 가 있으면 같은 틱에 doing 이 될 수 있다.
+//       열린 PR 과 조회 실패는 pr 칸의 PR 을 모두 본다. 하나라도 열려 있으면 열린 PR 이고, 하나라도 조회에 실패하면 상태를 바꾸지 않는다.
+//       wait 항목은 표시 없는 단계나 [auto] 가 열려 있거나, 살아 있는 worker 나 열린 PR 이 생기면 doing 으로 되돌린다.
+//       진행률이 없으면 doing 으로 바꾸지 않는다(board.ts 가 거절한다). 꼬리표가 있는 항목, decide, 이번 틱에 이미 상태를 바꾸는 항목은 건드리지 않는다.
+//       사건 단계만 열린 wait 항목은 doing 으로 올리지 않는다.
 //     - 단계 줄 판정과 끝내기는 보드 명령에 맡긴다. `steps` 로 단계 목록을 받고 `step <id> <n>` 으로 끝낸다.
 //       단계 줄 판정은 이 스크립트에서 하지 않는다. 옛 자동 줄을 지울 때만 완료 값을 CLI 입력 표시로 전달한다
 //     - 예전 버전이 남긴 「자동: 」 줄은 지운다
@@ -121,7 +130,8 @@ import { boardPath } from '../lib/board-file.ts'
 import { pathOf } from '../lib/paths.ts'
 import { run, scriptCommand } from '../lib/proc.ts'
 import { pyStr } from '../lib/py.ts'
-import { waitTimeMs } from '../core/step-ready.ts'
+import { autoAdvanceOf } from '../core/auto-advance.ts'
+import { humanTurn, waitTimeMs } from '../core/step-ready.ts'
 import { withoutEvidence } from '../core/evidence.ts'
 import { parseStepMark } from '../../../../extensions/work-board/hooks/step-marks.js'
 import { stageTag, parseEventTag } from '../../../../extensions/work-board/hooks/event-tags.js'
@@ -195,6 +205,51 @@ function worktreeNames(repo: string): Set<string> | null {
   const done = git(repo, ['worktree', 'list', '--porcelain'])
   if (done.code !== 0) return null
   return new Set(done.stdout.split('\n').flatMap((line) => (line.startsWith('worktree ') ? [basename(line.slice('worktree '.length))] : [])))
+}
+
+// 작업 중 줄, 줄이 없는 옛 항목의 worktree, 브랜치 워크트리 가운데 하나라도 남아 있으면 살아 있는 worker 다.
+// 이번 틱에 끝나는 dispatch 와 없어진 워크트리는 뺀다. 워크트리 목록을 읽지 못하면 남아 있는 것으로 본다.
+function workerAlive(
+  item: Record<string, unknown>,
+  rows: WorkerRow[],
+  ends: Record<string, 'done' | 'lost'>,
+  gone: (worktree: string) => boolean,
+  liveBranches: Set<string>,
+  branch: string,
+): boolean {
+  if (rows.some((row) => row.status === 'working' && !(row.dispatch && Object.hasOwn(ends, row.dispatch)) && !gone(row.worktree))) return true
+  if (rows.length === 0 && typeof item.worktree === 'string' && item.worktree !== '' && !gone(item.worktree)) return true
+  return branch !== '' && liveBranches.has(branch)
+}
+
+// 열린 단계의 종류. 사건 단계, 사람 차례, 루프가 끝내는 시각·사건 wait, 그 밖(표시 없는 줄과 [auto]).
+// 자동 진행이 꺼지면 [ask] 도 표시 없는 줄이다(references/board.md 의 자동 진행 표시).
+function stepKind(step: BoardStep, events: Set<number>, autoAdvance: boolean): 'event' | 'human' | 'loop' | 'work' {
+  if (events.has(step.number) || stageTag(step.text) !== null || parseEventTag(step.text) !== null) return 'event'
+  const mark = parseStepMark(step.text)
+  const name = mark?.mark ?? null
+  const condition = mark?.condition ?? null
+  if (!autoAdvance && name === 'ask') return 'work'
+  if (humanTurn(name, condition)) return 'human'
+  if (name === 'wait') return 'loop'
+  return 'work'
+}
+
+// doing 이고 열린 단계가 모두 사람 차례이며 worker 와 열린 PR 이 없으면 wait.
+// wait 이고 worker, 열린 PR, 다시 열린 일이 있으면 doing. 그 밖은 null.
+function humanStatus(
+  status: string,
+  steps: BoardStep[],
+  closing: Set<number>,
+  events: Set<number>,
+  alive: boolean,
+  prOpen: boolean,
+  autoAdvance: boolean,
+): 'wait' | 'doing' | null {
+  const kinds = steps.filter((step) => !step.done && !closing.has(step.number)).map((step) => stepKind(step, events, autoAdvance))
+  if (status === 'doing' && kinds.length > 0 && kinds.every((kind) => kind === 'human') && !alive && !prOpen) return 'wait'
+  if (status === 'wait' && (alive || prOpen || kinds.includes('work'))) return 'doing'
+  return null
 }
 
 // 머지 커밋이 배포됐는지(lib/deploy.ts). 배포 실행 목록은 한 번만 읽어 runs 에 둔다. 머지 커밋을 읽지 못하면 wait 이다
@@ -373,6 +428,15 @@ export function main(argv: string[]): number {
   const gone = (worktree: string): boolean => names !== null && !names.has(worktree) && !foreignWorktrees.has(worktree)
   const liveBranches = new Set(branches.values())
   let rules: LastPrRules | null | undefined
+  // null 이면 설정을 읽지 못한 틱이라 사람 차례로 상태를 바꾸지 않는다. 파일이 없으면 자동 진행은 켜져 있다.
+  let autoAdvance: boolean | null
+  try {
+    autoAdvance = autoAdvanceOf(loadConfig(repo))
+  } catch (e) {
+    if (!(e instanceof ConfigError)) throw e
+    err(`board-sync: board.auto_advance 를 읽지 못해 사람 차례 상태를 바꾸지 않는다: ${e.message}`)
+    autoAdvance = null
+  }
   let reviewItems: Map<string, number | null> | undefined
   let settings: BoardSettings | null | undefined
   const runs: { runs: RunRow[] | null } = { runs: null }
@@ -779,6 +843,33 @@ export function main(argv: string[]): number {
             finish = true
             out(`board-sync: ${id} 는 단계를 모두 끝냈고 열린 PR, 워크트리, 남은 일 줄이 없어 done 으로 바꾼다`)
             after.push(['set', id, 'done', '--worktree', '', ...(feature ? ['--if-rev', linesRev(item)] : [])])
+          }
+        }
+      }
+      if (autoAdvance !== null && !hold && !finish && tagged.length === 0 && (item.status === 'doing' || item.status === 'wait')) {
+        const statusSet = [...cmds, ...after].some((cmd) => cmd[0] === 'set' && cmd[1] === id && ['decide', 'doing', 'wait', 'done'].includes(String(cmd[2])))
+        // 마일스톤이 아닌 항목은 numbers 가 비어 첫 PR 만 state 에 담긴다. 사람 차례는 pr 칸의 PR 을 모두 본다.
+        const linked = new Map(ownNumbers.map((one) => [one, states.has(one) ? states.get(one) ?? null : stateFor(one)]))
+        const prOpen = [...linked.values()].some((one) => one === 'OPEN') || foreignPending.length > 0
+        const prUnknown = [...linked.values()].some((one) => one === null)
+        if (!statusSet && !prUnknown) {
+          const steps = boardSteps(boardBin, id, board)
+          if (steps === null) {
+            err(`board-sync: 단계 목록을 읽지 못했다: ${id}`)
+            return 1
+          }
+          const closing = new Set([...cmds, ...after].flatMap((cmd) => cmd[0] === 'step' && cmd[1] === id ? [Number(cmd[2])] : []))
+          const alive = workerAlive(item, rows, workerEnds, gone, liveBranches, branch)
+          let next = humanStatus(String(item.status), steps, closing, eventNumbers(item), alive, prOpen, autoAdvance)
+          // 단계도 진행률도 없는 항목은 board.ts 가 doing 을 거절한다. 동기화 전체를 실패로 끝내지 않으려고 건너뛴다.
+          const progress = typeof item.progress === 'string' && /^\d+\/[1-9]\d*$/.test(item.progress)
+          if (next === 'doing' && steps.length === 0 && !progress) next = null
+          if (next) {
+            after.push(['set', id, next])
+            const why = next === 'wait'
+              ? '열린 단계가 모두 사람 차례이고 살아 있는 worker 와 열린 PR 이 없어 wait 로 바꾼다'
+              : '사람 차례만 남은 상태가 아니어서 doing 으로 바꾼다'
+            out(`board-sync: ${id} 는 ${why}`)
           }
         }
       }

@@ -167,6 +167,117 @@ test('doctor 는 설정이 가리키는 보드 파일이 없거나 옛 미리보
   assert.match(doctor(args).stdout, /OLD-PREVIEWS .*\.omc\/previews: orch doctor migrate --repo .*\.orch\/previews 에 옮긴다/)
 })
 
+describe('없는 기능 폴더', () => {
+  const args = () => ['--skip-version', '--skip-questions', '--repo', tmp]
+  const featureLines = (stdout: string) => stdout.split('\n').filter((line) =>
+    line.startsWith('BOARD-FEATURE-MISSING') || line.startsWith('  고칠 명령 없음:') || line.startsWith('  후보:'))
+
+  test('없는 feature 경로를 알리고 후보가 하나면 고칠 명령이 없다고 적는다', () => {
+    git('init', '-q', tmp)
+    write(join(tmp, 'docs/features/area/shared-trajectory/.keep'), '')
+    write(join(tmp, 'docs/features/kept/.keep'), '')
+    write(join(tmp, 'docs/features/other/kept/.keep'), '')
+    write(join(tmp, 'docs/features/more/dup/.keep'), '')
+    write(join(tmp, 'docs/features/old/dup/.keep'), '')
+    write(join(tmp, 'docs/features/other/dup/.keep'), '')
+    write(join(tmp, 'docs/features/not-dir'), 'file')
+    const absolute = join(tmp, 'abs-live')
+    write(join(absolute, '.keep'), '')
+    write(join(tmp, 'docs/features/abs-live/.keep'), '')
+    write(join(tmp, '.orch/board.json'), JSON.stringify({ items: [
+      { id: 'moved', status: 'doing', feature: 'docs/features/agent/shared-trajectory' },
+      { id: 'here', status: 'doing', feature: 'docs/features/kept' },
+      { id: 'none', status: 'doing', feature: 'docs/features/missing-feature' },
+      { id: 'many', status: 'wait', feature: 'docs/features/missing/dup' },
+      { id: 'empty', status: 'doing', feature: '   ' },
+      { id: 'bad id', status: 'doing', feature: 'docs/features/missing-feature' },
+      { id: 'space', status: 'doing', feature: 'docs/features/a b' },
+      { id: 'finished', status: 'done', feature: 'docs/features/missing-feature' },
+      { id: 'goalitem', status: 'goal', feature: 'docs/features/missing-feature' },
+      { id: 'waiting', status: 'wait', feature: 'docs/features/gone' },
+      { id: 'fileitem', status: 'doing', feature: 'docs/features/not-dir' },
+      { id: 'abslive', status: 'doing', feature: absolute },
+    ] }))
+    const got = doctor(args())
+    assert.equal(got.code, 0, got.stdout + got.stderr)
+    assert.deepEqual(featureLines(got.stdout), [
+      'BOARD-FEATURE-MISSING moved docs/features/agent/shared-trajectory',
+      '  고칠 명령 없음: feature 경로를 바꾸는 orch board 명령이 없다',
+      '  후보: docs/features/area/shared-trajectory',
+      'BOARD-FEATURE-MISSING none docs/features/missing-feature',
+      'BOARD-FEATURE-MISSING many docs/features/missing/dup',
+      '  후보: docs/features/more/dup',
+      '  후보: docs/features/old/dup',
+      '  후보: docs/features/other/dup',
+      'BOARD-FEATURE-MISSING waiting docs/features/gone',
+      'BOARD-FEATURE-MISSING fileitem docs/features/not-dir',
+    ])
+    assert.doesNotMatch(featureLines(got.stdout).join('\n'), /orch board set/)
+    const brief = doctor(args(), { env: { ORCH_OUTPUT: 'short' } })
+    assert.equal(brief.code, 0, brief.stdout + brief.stderr)
+    assert.deepEqual(featureLines(brief.stdout), featureLines(got.stdout))
+  })
+
+  test('feature-repo checkout 이 없으면 후보가 없고 있으면 그 checkout 만 본다', () => {
+    git('init', '-q', tmp)
+    const other = join(tmp, 'other')
+    write(join(tmp, 'docs/features/main-only/shared-trajectory/.keep'), '')
+    write(join(other, 'docs/features/area/shared-trajectory/.keep'), '')
+    const board = (items: unknown[]) => write(join(tmp, '.orch/board.json'), JSON.stringify({ items }))
+    board([{ id: 'gone', status: 'doing', feature: 'docs/features/missing/shared-trajectory', 'feature-repo': join(tmp, 'missing-checkout') }])
+    const missing = doctor(args())
+    assert.equal(missing.code, 0, missing.stdout + missing.stderr)
+    assert.deepEqual(featureLines(missing.stdout), ['BOARD-FEATURE-MISSING gone docs/features/missing/shared-trajectory'])
+    board([{ id: 'other', status: 'doing', feature: 'docs/features/missing/shared-trajectory', 'feature-repo': other }])
+    const found = doctor(args())
+    assert.equal(found.code, 0, found.stdout + found.stderr)
+    assert.deepEqual(featureLines(found.stdout), [
+      'BOARD-FEATURE-MISSING other docs/features/missing/shared-trajectory',
+      '  고칠 명령 없음: feature 경로를 바꾸는 orch board 명령이 없다',
+      '  후보: docs/features/area/shared-trajectory',
+    ])
+  })
+
+  test('깨진 보드와 git 밖 홈 보드는 보지 않고 finish.board 값에 따라 보는 보드가 달라진다', () => {
+    const home = join(tmp, 'home', '.orch/board.json')
+    write(home, JSON.stringify({ items: [{ id: 'home', status: 'doing', feature: 'docs/features/nope' }] }))
+    const outside = doctor(args())
+    assert.equal(outside.code, 0, outside.stdout + outside.stderr)
+    assert.deepEqual(featureLines(outside.stdout), [])
+
+    git('init', '-q', tmp)
+    write(join(tmp, '.orch/board.json'), '{')
+    const broken = doctor(args())
+    assert.equal(broken.code, 0, broken.stdout + broken.stderr)
+    assert.deepEqual(featureLines(broken.stdout), [])
+
+    const missing = { id: 'default-item', status: 'doing', feature: 'docs/features/nope' }
+    write(join(tmp, '.orch/board.json'), JSON.stringify({ items: [missing] }))
+    write(join(tmp, '.orch/config.json'), JSON.stringify({ finish: { board: '' } }))
+    const empty = doctor(args())
+    assert.equal(empty.code, 0, empty.stdout + empty.stderr)
+    assert.deepEqual(featureLines(empty.stdout), ['BOARD-FEATURE-MISSING default-item docs/features/nope'])
+
+    write(join(tmp, 'side.json'), JSON.stringify({ items: [{ id: 'side-item', status: 'doing', feature: 'docs/features/side-missing' }] }))
+    write(join(tmp, '.orch/config.json'), JSON.stringify({ finish: { board: 'side.json' } }))
+    const side = doctor(args())
+    assert.equal(side.code, 0, side.stdout + side.stderr)
+    assert.deepEqual(featureLines(side.stdout), ['BOARD-FEATURE-MISSING side-item docs/features/side-missing'])
+
+    write(join(tmp, '.orch/config.json'), JSON.stringify({ finish: { board: 1 } }))
+    const number = doctor(args())
+    assert.equal(number.code, 1, number.stdout + number.stderr)
+    assert.match(number.stdout, /INVALID-CONFIG/)
+    assert.deepEqual(featureLines(number.stdout), [])
+
+    write(join(tmp, '.orch/config.json'), '{}')
+    write(join(tmp, '.orch/board.json'), JSON.stringify({ items: { mapped: { id: 'mapped', status: 'doing', feature: 'docs/features/nope' } } }))
+    const map = doctor(args())
+    assert.equal(map.code, 0, map.stdout + map.stderr)
+    assert.deepEqual(featureLines(map.stdout), ['BOARD-FEATURE-MISSING mapped docs/features/nope'])
+  })
+})
+
 describe('설치본 판정', () => {
   let origin: string
   let template: Repo
