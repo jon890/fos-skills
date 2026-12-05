@@ -100,19 +100,27 @@ export function featurePlanProblem(item: BoardItem, steps: BoardStep[], source: 
   return null
 }
 
+// 기능 단계 줄(covered, 그 단계 stages)을 끝낼 때의 계획. 끝낼 줄 번호, 더할 `[ask] 기능 <다음 단계>` 줄(같은 줄이 이미 있으면 null), 상태다.
+// worker PR 머지 반영(featureMergePlan)과 다른 세션 PR 연결(core/feature-link.ts)이 함께 쓴다
+export function advanceLines(steps: BoardStep[], covered: BoardStep[], stages: FeatureStage[]) {
+  const owned = new Set(covered.map((step) => step.number))
+  const next = nextFeatureStage(stages)
+  const add = next ? `[ask] 기능 ${featureStageText(next)}` : null
+  const status: 'doing' | 'done' = next || steps.some((step) => !step.done && !owned.has(step.number)) ? 'doing' : 'done'
+  return {
+    done: covered.filter((step) => !step.done).map((step) => step.number), status, lastStage: !next,
+    add: add && !steps.some((step) => step.text.replace(/^\s*\d+[.)]?\s+/, '') === add) ? add : null,
+  }
+}
+
 export function featureMergePlan(item: BoardItem, steps: BoardStep[], source: string | { report: string }, files: string[]) {
   const owner = featureOwner(item, steps, source)
   if (!owner || owner.stages.length !== owner.owned.size) return null
-  const { owned, covered, stages } = owner
-  const next = nextFeatureStage(stages)
-  const add = next ? `[ask] 기능 ${featureStageText(next)}` : null
-  const done = covered.filter((step) => !step.done).map((step) => step.number)
-  const status = next || steps.some((step) => !step.done && !owned.has(step.number)) ? 'doing' : 'done'
+  const { covered, stages } = owner
   const discover = typeof source === 'string' && !item.feature && stages.some((stage) => stage.name === 'spec')
   const specs = [...new Set(files.filter((file) => /^docs\/features\/[^/]+\/spec\.md$/.test(file)))]
   return {
-    done, status, lastStage: !next,
-    add: add && !steps.some((step) => step.text.replace(/^\s*\d+[.)]?\s+/, '') === add) ? add : null,
+    ...advanceLines(steps, covered, stages),
     feature: discover && specs.length === 1 ? specs[0].slice(0, -'/spec.md'.length) : null,
     featureUnknown: discover && specs.length !== 1,
   }

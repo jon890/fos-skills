@@ -1,0 +1,70 @@
+// 다른 세션 PR 의 기능 폴더와 단계 판정(core/feature-link.ts). 파일 목록과 본문만 넣는 표 테스트다
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { bodyFolders, featureFolders, featureLinkArgs, linkStages, linkVerdict, type LinkInput } from '../scripts/core/feature-link.ts'
+
+const F = 'docs/features/demo'
+const input = (part: Partial<LinkInput>): LinkInput => ({ finalFiles: [], commitFiles: [], body: '', ...part })
+const steps = (...lines: [string, boolean][]) => lines.map(([text, done], i) => ({ number: i + 1, done, text: `${i + 1}. ${text}` }))
+const SPEC_TEXT = ['# 데모', '', '확인: 2026-12-05', '', '## 목표', '', '설명', '', '## 기술 설계', '', '모듈 A', '', '## 결정', ''].join('\n')
+
+function judge(part: Partial<LinkInput>) {
+  const one = input(part)
+  const { folders, source } = featureFolders(one, [F, 'docs/features/other/'])
+  return { folders, source, stages: source ? linkStages(one, folders[0], source) : [] }
+}
+
+test('바꾼 파일로 기능 단계를 정한다', () => {
+  const cases: [string, Partial<LinkInput>, string[], string | null][] = [
+    ['스펙 PR', { finalFiles: [{ status: 'A', path: `${F}/spec.md` }] }, ['spec'], 'files'],
+    ['확인 줄만 바꾼 스펙', { finalFiles: [{ status: 'M', path: `${F}/spec.md` }], specs: { [`${F}/spec.md`]: { added: false, changedLines: [3], text: SPEC_TEXT } } }, ['spec'], 'files'],
+    ['설계 PR', { finalFiles: [{ status: 'A', path: `${F}/design.md` }] }, ['technical-design'], 'files'],
+    ['옛 technical-design.md', { finalFiles: [{ status: 'M', path: `${F}/technical-design.md` }] }, ['technical-design'], 'files'],
+    ['기술 설계 절만 바꾼 스펙', { finalFiles: [{ status: 'M', path: `${F}/spec.md` }], specs: { [`${F}/spec.md`]: { added: false, changedLines: [11], text: SPEC_TEXT } } }, ['technical-design'], 'files'],
+    ['계획을 만들었다 지운 구현 PR', {
+      finalFiles: [{ status: 'M', path: 'skills/x.ts' }],
+      commitFiles: [{ status: 'A', path: `${F}/tasks/link/index.json` }, { status: 'D', path: `${F}/tasks/link/index.json` }, { status: 'M', path: 'skills/x.ts' }],
+    }, ['implementation'], 'files'],
+    ['최종 변경에 계획 삭제', { finalFiles: [{ status: 'D', path: `${F}/tasks/link/phase-01.md` }, { status: 'M', path: 'skills/x.ts' }] }, ['implementation'], 'files'],
+    ['커밋을 합친 구현 PR, 본문 줄 있음', { finalFiles: [{ status: 'M', path: 'skills/x.ts' }], body: `요약\n\n기능: ${F}/\n` }, ['implementation'], 'body'],
+    ['커밋을 합친 구현 PR, 본문 줄 없음', { finalFiles: [{ status: 'M', path: 'skills/x.ts' }], body: '요약' }, [], null],
+    ['스펙과 설계를 함께 바꾼 PR', { finalFiles: [{ status: 'A', path: `${F}/spec.md` }, { status: 'A', path: `${F}/design.md` }] }, ['spec', 'technical-design'], 'files'],
+    ['계획만 더한 PR', { finalFiles: [{ status: 'A', path: `${F}/tasks/link/index.json` }], commitFiles: [{ status: 'A', path: `${F}/tasks/link/index.json` }] }, [], 'files'],
+    ['검증 기록과 README 만 바꾼 PR', { finalFiles: [{ status: 'A', path: `${F}/verification.md` }, { status: 'M', path: `${F}/README.md` }] }, [], 'files'],
+    ['보드에 없는 기능 폴더', { finalFiles: [{ status: 'A', path: 'docs/features/gone/design.md' }], body: `기능: ${F}/` }, [], null],
+  ]
+  for (const [name, part, stages, source] of cases) {
+    const got = judge(part)
+    assert.deepEqual(got.stages, stages, name)
+    assert.equal(got.source, source, name)
+  }
+})
+
+test('본문 줄은 파일 근거가 없을 때만 보고 끝 슬래시를 맞춘다', () => {
+  assert.deepEqual(bodyFolders(`기능: ${F}/\n기능: docs/features/other\n 기능: docs/features/indented/`), [F, 'docs/features/other'])
+  const both = input({ finalFiles: [{ status: 'A', path: 'docs/features/other/design.md' }], body: `기능: ${F}/` })
+  assert.deepEqual(featureFolders(both, [F, 'docs/features/other']), { folders: ['docs/features/other'], source: 'files' })
+})
+
+test('첫 미완료 기능 단계와 같을 때만 연결 계획을 낸다', () => {
+  const td = steps(['기능 spec', true], ['[ask] 기능 technical-design', false], ['수동 확인', false])
+  assert.deepEqual(linkVerdict(['technical-design'], td), {
+    kind: 'link', stage: 'technical-design', plan: { done: [2], add: '[ask] 기능 implementation 1/1', status: 'doing', lastStage: false },
+  })
+  assert.deepEqual(linkVerdict(['implementation'], td), { kind: 'hold', reason: 'stage-mismatch', stages: ['implementation'], current: 'technical-design' })
+  assert.deepEqual(linkVerdict(['spec', 'technical-design'], td), { kind: 'hold', reason: 'ambiguous', stages: ['spec', 'technical-design'], current: 'technical-design' })
+  assert.deepEqual(linkVerdict([], td), { kind: 'skip' })
+  const impl = steps(['기능 technical-design', true], ['[ask] 기능 implementation 1/2', false])
+  assert.equal((linkVerdict(['implementation'], impl) as { plan: { add: string } }).plan.add, '[ask] 기능 implementation 2/2')
+  const last = steps(['[ask] 기능 implementation 2/2', false])
+  assert.equal((linkVerdict(['implementation'], last) as { plan: { add: string } }).plan.add, '[ask] 기능 verify')
+  const done = steps(['기능 spec', true])
+  assert.equal(linkVerdict(['spec'], done).kind, 'hold')
+})
+
+test('연결 쓰기는 feature-advance 한 번에 되돌리기 표시를 붙인다', () => {
+  assert.deepEqual(featureLinkArgs('a', '12', { done: [2], add: '[ask] 기능 verify', status: 'doing', lastStage: false }, 'rev'),
+    ['feature-advance', 'a', '--pr', '12', '--done', '2', '--status', 'doing', '--add', '[ask] 기능 verify', '--if-rev', 'rev', '--auto', 'link:12'])
+  assert.deepEqual(featureLinkArgs('a', '12', { done: [5], add: null, status: 'done', lastStage: true }, 'rev').slice(6),
+    ['--status', 'done', '--final', '--if-rev', 'rev', '--auto', 'link:12'])
+})

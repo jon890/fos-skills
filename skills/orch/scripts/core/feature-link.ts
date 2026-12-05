@@ -1,0 +1,122 @@
+// 다른 세션, 이 Run 밖, 사람이 머지한 PR 의 기능 폴더와 끝낸 기능 단계 판정(docs/features/board-follow/design.md 「다른 세션 PR 연결」).
+// 순수 함수다. git 과 gh 를 부르지 않고 부르는 쪽(board/board-follow.ts)이 읽어 준 파일 목록과 본문만 본다.
+//
+// 폴더: 최종 변경 파일이 기능 폴더 아래에 있거나, 커밋 가운데 하나가 그 기능의 계획 폴더(`<폴더>/tasks/<계획>/`)를 바꿨으면 그 폴더다.
+//   둘 다 없는 PR 만 본문의 `기능: docs/features/<기능>/` 줄을 본다(스펙 DECISION26).
+//   폴더 후보는 보드의 기능 항목이 가리키는 폴더(known)다. 중첩 폴더도 항목의 `feature` 칸 그대로 비교한다.
+// 단계: spec(spec.md 추가, 확인 줄 변경), technical-design(design.md, technical-design.md, spec.md 의 `## 기술 설계` 절),
+//   implementation(커밋에서 만든 계획 폴더가 최종 변경에 없다, 최종 변경에 계획 파일 삭제가 있다, 본문 줄로만 찾았다).
+// 판정: 단계가 없으면 skip, 둘 이상이면 hold ambiguous, 첫 미완료 기능 단계와 이름이 다르면 hold stage-mismatch, 같으면 link 다.
+import { advanceLines, featureStageOfLine, type FeatureStage } from './feature-stages.ts'
+import type { BoardStep } from './board.ts'
+
+export type FileChange = { status: string; path: string }
+// spec.md 의 새 쪽 내용과 바뀐 줄 번호(1부터). 부르는 쪽이 `git diff -U0` 와 `git show` 로 만든다
+export type SpecChange = { added: boolean; changedLines: number[]; text: string }
+export type LinkInput = { finalFiles: FileChange[]; commitFiles: FileChange[]; body: string; specs?: Record<string, SpecChange> }
+export type StageName = FeatureStage['name']
+export type LinkPlan = { done: number[]; add: string | null; status: 'doing' | 'done'; lastStage: boolean }
+export type HoldReason = 'ambiguous' | 'stage-mismatch' | 'many-items'
+export type LinkVerdict =
+  | { kind: 'link'; stage: StageName; plan: LinkPlan }
+  | { kind: 'hold'; reason: HoldReason; stages: StageName[]; current: string | null }
+  | { kind: 'skip' }
+
+const FEATURES = 'docs/features/'
+const PLAN_FILE = /^(docs\/features\/.+)\/tasks\/([^/]+)\//
+
+export const normalizeFolder = (folder: string): string => folder.trim().replace(/\/+$/, '')
+const under = (path: string, folder: string) => path.startsWith(`${folder}/`)
+const planOf = (path: string, folder: string): string | null => {
+  const match = PLAN_FILE.exec(path)
+  return match && match[1] === folder ? match[2] : null
+}
+
+// 본문의 `기능: docs/features/<기능>/` 줄이 가리키는 폴더(끝 슬래시 없이)
+export function bodyFolders(body: string): string[] {
+  return [...new Set([...String(body ?? '').matchAll(/^기능:\s*(docs\/features\/\S+?)\/?\s*$/gm)].map((match) => normalizeFolder(match[1])))]
+}
+
+// PR 이 닿은 기능 폴더. known 은 보드 기능 항목이 가리키는 폴더 목록이다. source 는 어느 근거로 찾았는지다
+export function featureFolders(input: LinkInput, known: string[]): { folders: string[]; source: 'files' | 'body' | null } {
+  const folders = [...new Set(known.map(normalizeFolder).filter(Boolean))]
+  const fromFiles = input.finalFiles.some((file) => file.path.startsWith(FEATURES)) || input.commitFiles.some((file) => PLAN_FILE.test(file.path))
+  if (fromFiles) {
+    const touched = folders.filter((folder) => input.finalFiles.some((file) => under(file.path, folder)) ||
+      input.commitFiles.some((file) => planOf(file.path, folder) !== null))
+    return { folders: touched, source: touched.length ? 'files' : null }
+  }
+  const named = new Set(bodyFolders(input.body))
+  const touched = folders.filter((folder) => named.has(folder))
+  return { folders: touched, source: touched.length ? 'body' : null }
+}
+
+// `## 기술 설계` 절의 줄 번호 범위(제목 줄 포함, 다음 `## ` 제목 앞까지)
+function designSection(text: string): [number, number] | null {
+  const lines = text.split('\n')
+  const start = lines.findIndex((line) => /^##\s+기술 설계\s*$/.test(line))
+  if (start < 0) return null
+  const rest = lines.slice(start + 1).findIndex((line) => /^#{1,2}\s/.test(line))
+  return [start + 1, rest < 0 ? lines.length : start + 1 + rest]
+}
+
+const confirmLines = (text: string): number[] => text.split('\n').flatMap((line, index) => /^확인:/.test(line) ? [index + 1] : [])
+
+// 폴더 하나에 대해 PR 이 끝낸 기능 단계 목록(겹치지 않게, 순서대로)
+export function linkStages(input: LinkInput, folder: string, source: 'files' | 'body'): StageName[] {
+  const found = new Set<StageName>()
+  if (source === 'body') return ['implementation']
+  const final = input.finalFiles.filter((file) => under(file.path, folder))
+  const specPath = `${folder}/spec.md`
+  const spec = input.specs?.[specPath]
+  const specFinal = final.find((file) => file.path === specPath)
+  if (specFinal?.status.startsWith('A') || spec?.added) found.add('spec')
+  if (spec && !spec.added) {
+    const changed = new Set(spec.changedLines)
+    if (confirmLines(spec.text).some((line) => changed.has(line))) found.add('spec')
+    const section = designSection(spec.text)
+    if (section && spec.changedLines.some((line) => line >= section[0] && line <= section[1])) found.add('technical-design')
+  }
+  if (final.some((file) => !file.status.startsWith('D') && [`${folder}/design.md`, `${folder}/technical-design.md`].includes(file.path))) found.add('technical-design')
+  const finalPlans = new Set(final.flatMap((file) => planOf(file.path, folder) ?? []))
+  const createdThenRemoved = input.commitFiles.some((file) => file.status.startsWith('A') && (() => {
+    const plan = planOf(file.path, folder)
+    return plan !== null && !finalPlans.has(plan)
+  })())
+  if (createdThenRemoved || final.some((file) => file.status.startsWith('D') && planOf(file.path, folder) !== null)) found.add('implementation')
+  return (['spec', 'technical-design', 'implementation'] as StageName[]).filter((stage) => found.has(stage))
+}
+
+// 첫 미완료 기능 단계 줄. 기능 단계 줄이 아닌 열린 줄은 건너뛴다
+export function firstOpenFeatureStep(steps: BoardStep[]): { step: BoardStep; stage: FeatureStage } | null {
+  for (const step of steps) {
+    if (step.done) continue
+    const stage = featureStageOfLine(step.text)
+    if (stage) return { step, stage }
+  }
+  return null
+}
+
+export const stageLabel = (stage: FeatureStage | null | undefined): string | null =>
+  stage ? (stage.name === 'implementation' ? `implementation ${stage.part}/${stage.total}` : stage.name) : null
+
+export function linkVerdict(stages: StageName[], steps: BoardStep[]): LinkVerdict {
+  if (!stages.length) return { kind: 'skip' }
+  const first = firstOpenFeatureStep(steps)
+  const current = stageLabel(first?.stage)
+  if (stages.length > 1) return { kind: 'hold', reason: 'ambiguous', stages, current }
+  if (!first || first.stage.name !== stages[0]) return { kind: 'hold', reason: 'stage-mismatch', stages, current }
+  return { kind: 'link', stage: stages[0], plan: advanceLines(steps, [first.step], [first.stage]) }
+}
+
+export const holdText: Record<HoldReason, string> = {
+  ambiguous: '바꾼 파일로 정한 단계가 둘 이상이다',
+  'stage-mismatch': '바꾼 파일로 정한 단계가 첫 미완료 기능 단계와 다르다',
+  'many-items': '같은 기능 폴더를 가리키는 항목이 둘 이상이다',
+}
+
+// 연결 쓰기 인자. 기존 보드 명령 feature-advance 한 번이고, 되돌리기 기록을 남기도록 --auto link:<PR> 를 붙인다
+export function featureLinkArgs(id: string, pr: string, plan: LinkPlan, rev: string): string[] {
+  return ['feature-advance', id, '--pr', pr, '--done', plan.done.join(','), '--status', plan.status,
+    ...(plan.add ? ['--add', plan.add] : []), ...(plan.lastStage ? ['--final'] : []), '--if-rev', rev, '--auto', `link:${pr}`]
+}
