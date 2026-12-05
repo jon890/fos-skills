@@ -40,7 +40,8 @@ function setup(t: { after(fn: () => void): void }, items: Record<string, unknown
   const board = join(root, 'board.json')
   writeFileSync(board, JSON.stringify({ items: typeof items === 'function' ? items(repo) : items }))
   const prs: Pr[] = []
-  const publish = () => gh.setRules([{ args: ['pr', 'list'], stdout: JSON.stringify(prs) }])
+  const extra: { args?: string[]; stdout?: string; stderr?: string; code?: number }[] = []
+  const publish = () => gh.setRules([...extra, { args: ['pr', 'list'], stdout: JSON.stringify(prs) }])
   publish()
   const apply = (ops: Op[]) => {
     for (const [path, text] of ops) {
@@ -77,7 +78,9 @@ function setup(t: { after(fn: () => void): void }, items: Record<string, unknown
   }
   const item = (id: string) => (JSON.parse(readFileSync(board, 'utf8')).items as Record<string, unknown>[]).find((one) => one.id === id)!
   const steps = (id: string) => (item(id).details as { text: string; done: boolean }[]).map((line) => `${line.done ? '✓' : '·'} ${line.text}`)
-  return { root, repo, dev, board, gh, merge, tick, sent, item, steps, setBoard: (rows: Record<string, unknown>[]) => writeFileSync(board, JSON.stringify({ items: rows })) }
+  // PR 없이 기준 브랜치에 직접 들어간 커밋
+  const direct = (subject: string, ops: Op[]) => { apply(ops); sh(dev, 'commit', '-q', '-m', subject); sh(dev, 'push', '-q', 'origin', 'HEAD:main') }
+  return { root, repo, dev, board, gh, merge, tick, direct, extra, publish, sent, item, steps, setBoard: (rows: Record<string, unknown>[]) => writeFileSync(board, JSON.stringify({ items: rows })) }
 }
 
 const featureItem = (repo: string, id: string, lines: [string, boolean][], extra: Record<string, unknown> = {}) => ({
@@ -190,4 +193,26 @@ test('gh 가 실패하면 커서를 옮기지 않고, dry-run 은 보드와 기�
   assert.deepEqual(s.tick({ dryRun: true, since: cursor! }), ['BOARD-FOLLOW feat PR #72 skip', 'BOARD-FOLLOW feat PR #71 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
   assert.equal(readFileSync(s.board, 'utf8'), board)
   assert.equal(JSON.stringify(peekFollowState(s.repo)), state)
+})
+
+test('커밋을 합친 구현 PR 이 설계 문서도 맞췄으면 본문 줄로 구현 단계에 붙는다', (t) => {
+  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 technical-design', true], ['[ask] 기능 implementation 1/1', false]])])
+  s.tick()
+  s.merge(81, [[[`${FEATURE}/design.md`, '# 설계 갱신\n'], ['skills/y.ts', 'y\n']]], { squash: true, body: `기능: ${FEATURE}/` })
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #81 link implementation -> verify', 'BOARD-FOLLOW-DONE 1'])
+})
+
+test('제목의 번호가 PR 이 아닌 직접 커밋은 건너뛰고 커서를 옮긴다', (t) => {
+  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  s.tick()
+  s.direct('설정 고침 (#45)', [['conf.txt', 'a\n']])
+  s.extra.push({ args: ['pr', 'view', '45'], code: 1, stderr: 'GraphQL: Could not resolve to a PullRequest with the number of 45. (repository.pullRequest)' })
+  s.merge(91, designOps)
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #91 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
+  s.extra.splice(0, 1, { args: ['pr', 'view'], code: 1, stderr: 'error connecting to api.github.com' })
+  s.direct('또 고침 (#46)', [['conf.txt', 'b\n']])
+  s.publish()
+  const cursor = peekFollowState(s.repo).cursor
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW-SKIP gh 조회가 실패해 커서를 옮기지 않았다'])
+  assert.equal(peekFollowState(s.repo).cursor, cursor, '일시 장애는 커서를 멈춘다')
 })

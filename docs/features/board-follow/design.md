@@ -118,7 +118,7 @@ board-follow 는 틱마다 먼저 `git fetch -q origin <base>` 를 한다. 실�
 | `spec.md` 의 확인 줄과 기술 설계 절 | `git diff -U0 <M>^1 <M> -- <spec.md>` 의 바뀐 줄 번호와 `git show <M>:<spec.md>` 의 제목 위치 |
 | 본문 `기능:` 줄 | 위 목록의 `body` 에서 `^기능: docs/features/<기능>/$` 줄 |
 
-**폴더 판정.** 기능 폴더 후보는 최종 변경 파일의 `docs/features/<기능>/` 와 커밋마다 바꾼 파일의 `docs/features/<기능>/tasks/<계획>/` 이다. 둘 다 없을 때만 본문 줄을 본다. 후보 폴더마다 `feature` 칸이 그 폴더이고 `feature-repo` 가 이 저장소의 주 checkout 인 doing, wait 항목을 찾는다. `feature` 칸이 빈 항목은 대상이 아니다.
+**폴더 판정.** 기능 폴더 후보는 최종 변경 파일의 `docs/features/<기능>/` 와 커밋마다 바꾼 파일의 `docs/features/<기능>/tasks/<계획>/` 이다. 둘 다 없으면 본문 줄로 찾는다. 파일로 찾은 PR 이라도 본문 줄이 가리키는 폴더는 implementation 근거로 더한다. 커밋을 합쳐 머지한 구현 PR 이 설계 문서를 맞추면 계획 폴더 흔적이 사라져 본문 줄만 남기 때문이다(스펙 DECISION42). 후보 폴더마다 `feature` 칸이 그 폴더이고 `feature-repo` 가 이 저장소의 주 checkout 인 doing, wait 항목을 찾는다. `feature` 칸이 빈 항목은 대상이 아니다.
 
 **단계 판정.** `core/feature-link.ts` 의 `linkVerdict(input)` 은 `{ kind: 'link', stage, plan } | { kind: 'hold', reason } | { kind: 'skip' }` 를 낸다.
 

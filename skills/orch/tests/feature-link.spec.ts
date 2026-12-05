@@ -36,7 +36,7 @@ test('바꾼 파일로 기능 단계를 정한다', () => {
     ['스펙과 설계를 함께 바꾼 PR', { finalFiles: [{ status: 'A', path: `${F}/spec.md` }, { status: 'A', path: `${F}/design.md` }] }, ['spec', 'technical-design'], 'files'],
     ['계획만 더한 PR', { finalFiles: [{ status: 'A', path: `${F}/tasks/link/index.json` }], commitFiles: [{ status: 'A', path: `${F}/tasks/link/index.json` }] }, [], 'files'],
     ['검증 기록과 README 만 바꾼 PR', { finalFiles: [{ status: 'A', path: `${F}/verification.md` }, { status: 'M', path: `${F}/README.md` }] }, [], 'files'],
-    ['보드에 없는 기능 폴더', { finalFiles: [{ status: 'A', path: 'docs/features/gone/design.md' }], body: `기능: ${F}/` }, [], null],
+    ['보드에 없는 기능 폴더', { finalFiles: [{ status: 'A', path: 'docs/features/gone/design.md' }] }, [], null],
   ]
   for (const [name, part, stages, source] of cases) {
     const got = judge(part)
@@ -48,7 +48,10 @@ test('바꾼 파일로 기능 단계를 정한다', () => {
 test('본문 줄은 파일 근거가 없을 때만 보고 끝 슬래시를 맞춘다', () => {
   assert.deepEqual(bodyFolders(`기능: ${F}/\n기능: docs/features/other\n 기능: docs/features/indented/`), [F, 'docs/features/other'])
   const both = input({ finalFiles: [{ status: 'A', path: 'docs/features/other/design.md' }], body: `기능: ${F}/` })
-  assert.deepEqual(featureFolders(both, [F, 'docs/features/other']), { folders: ['docs/features/other'], source: 'files' })
+  assert.deepEqual(featureFolders(both, [F, 'docs/features/other']), { folders: ['docs/features/other', F], source: 'files' })
+  // 커밋을 합친 구현 PR 이 설계 문서도 맞췄으면 본문 줄로 implementation 이다
+  const squashed = input({ finalFiles: [{ status: 'M', path: `${F}/design.md` }, { status: 'M', path: 'skills/x.ts' }], body: `기능: ${F}/` })
+  assert.deepEqual(linkStages(squashed, F, featureFolders(squashed, [F]).source!), ['implementation'])
 })
 
 test('첫 미완료 기능 단계와 같을 때만 연결 계획을 낸다', () => {

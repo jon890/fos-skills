@@ -2,7 +2,8 @@
 // 순수 함수다. git 과 gh 를 부르지 않고 부르는 쪽(board/board-follow.ts)이 읽어 준 파일 목록과 본문만 본다.
 //
 // 폴더: 최종 변경 파일이 기능 폴더 아래에 있거나, 커밋 가운데 하나가 그 기능의 계획 폴더(`<폴더>/tasks/<계획>/`)를 바꿨으면 그 폴더다.
-//   둘 다 없는 PR 만 본문의 `기능: docs/features/<기능>/` 줄을 본다(스펙 DECISION26).
+//   둘 다 없는 PR 은 본문의 `기능: docs/features/<기능>/` 줄로 찾는다(스펙 DECISION26). 파일로 찾은 PR 도 본문 줄이 가리키는 폴더는
+//   구현 근거로 더한다. 커밋을 합쳐 머지한 구현 PR 이 설계 문서를 맞추면 계획 폴더 흔적이 없어 본문 줄만 남기 때문이다.
 //   폴더 후보는 보드의 기능 항목이 가리키는 폴더(known)다. 중첩 폴더도 항목의 `feature` 칸 그대로 비교한다.
 // 단계: spec(spec.md 추가, 확인 줄 변경), technical-design(design.md, technical-design.md, spec.md 의 `## 기술 설계` 절),
 //   implementation(커밋에서 만든 계획 폴더가 최종 변경에 없다, 최종 변경에 계획 파일 삭제가 있다, 본문 줄로만 찾았다).
@@ -42,14 +43,16 @@ export function bodyFolders(body: string): string[] {
 export function featureFolders(input: LinkInput, known: string[]): { folders: string[]; source: 'files' | 'body' | null } {
   const folders = [...new Set(known.map(normalizeFolder).filter(Boolean))]
   const fromFiles = input.finalFiles.some((file) => file.path.startsWith(FEATURES)) || input.commitFiles.some((file) => PLAN_FILE.test(file.path))
+  const named = new Set(bodyFolders(input.body))
+  const byBody = folders.filter((folder) => named.has(folder))
   if (fromFiles) {
     const touched = folders.filter((folder) => input.finalFiles.some((file) => under(file.path, folder)) ||
       input.commitFiles.some((file) => planOf(file.path, folder) !== null))
-    return { folders: touched, source: touched.length ? 'files' : null }
+    // 커밋을 합친 구현 PR 이 기능 폴더 문서도 고쳤으면 파일로 찾은 폴더에 본문 줄의 폴더를 더한다. 단계는 linkStages 가 본문 줄로 정한다
+    const all = [...new Set([...touched, ...byBody])]
+    return { folders: all, source: all.length ? 'files' : null }
   }
-  const named = new Set(bodyFolders(input.body))
-  const touched = folders.filter((folder) => named.has(folder))
-  return { folders: touched, source: touched.length ? 'body' : null }
+  return { folders: byBody, source: byBody.length ? 'body' : null }
 }
 
 // `## 기술 설계` 절의 줄 번호 범위(제목 줄 포함, 다음 `## ` 제목 앞까지)
@@ -66,7 +69,8 @@ const confirmLines = (text: string): number[] => text.split('\n').flatMap((line,
 // 폴더 하나에 대해 PR 이 끝낸 기능 단계 목록(겹치지 않게, 순서대로)
 export function linkStages(input: LinkInput, folder: string, source: 'files' | 'body'): StageName[] {
   const found = new Set<StageName>()
-  if (source === 'body') return ['implementation']
+  // 본문 줄은 구현 PR 만 쓰므로 파일로도 찾았더라도 implementation 근거다(스펙 DECISION42)
+  if (source === 'body' || bodyFolders(input.body).includes(folder)) return ['implementation']
   const final = input.finalFiles.filter((file) => under(file.path, folder))
   const specPath = `${folder}/spec.md`
   const spec = input.specs?.[specPath]

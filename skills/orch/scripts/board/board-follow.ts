@@ -43,6 +43,8 @@ import { sendNotice } from '../lib/run-notice.ts'
 
 const USAGE = '사용법: board-follow.ts [--repo <폴더>] [--board <파일>] [--run <Run>] [--dry-run] [--since <커밋>]'
 
+const NOT_A_PR = /Could not resolve to a PullRequest|no pull requests? found|not found/i
+
 type MergedPr = { number: string; mergedAt: string; commit: string; head: string; body: string }
 type Send = (kind: string, pr: number | null, text: string, run: string | null) => void
 export type FollowOptions = { repo: string; board?: string; run?: string | null; dryRun?: boolean; since?: string; send?: Send; out?: (line: string) => void; now?: () => Date }
@@ -97,12 +99,10 @@ function linkInput(root: string, pr: MergedPr): LinkInput | null {
 
 // 항목이 생긴 시각(ms). createdAt, 가장 이른 worker 줄 at, 처음 본 시각 순이다. 모르면 null
 function createdAt(item: BoardItem, state: FollowState): number | null {
-  const values = [item.createdAt, ...boardWorkerRows(item).map((row) => row.at).sort(), state.since[item.id]]
-  for (const value of values) {
-    const time = Date.parse(String(value ?? ''))
-    if (Number.isFinite(time)) return time
-  }
-  return null
+  // worker 줄 시각은 시간대 꼴이 섞일 수 있어 시각으로 바꿔 가장 이른 값을 쓴다
+  const rows = boardWorkerRows(item).map((row) => Date.parse(String(row.at ?? ''))).filter(Number.isFinite)
+  const values = [Date.parse(String(item.createdAt ?? '')), rows.length ? Math.min(...rows) : NaN, Date.parse(String(state.since[item.id] ?? ''))]
+  return values.find(Number.isFinite) ?? null
 }
 
 // board-sync 나 마무리가 맡는 PR 이면 그 이유
@@ -131,6 +131,8 @@ function mergedPrs(root: string, base: string, commits: { sha: string; subject: 
     const number = /^Merge pull request #(\d+)/.exec(subject)?.[1] ?? /\(#(\d+)\)\s*$/.exec(subject)?.[1]
     if (!number) continue
     const one = ghJson<Row>(['pr', 'view', number, '--json', 'number,state,mergedAt,mergeCommit,headRefName,body'], { cwd: root })
+    // 제목의 번호가 PR 이 아니면(직접 push 한 커밋이 이슈 번호로 끝난다) 그 커밋만 건너뛴다. 일시 장애만 커서를 멈춘다
+    if (!one.ok && NOT_A_PR.test(one.error)) continue
     if (!one.ok) return null
     if (one.data?.state === 'MERGED' && one.data.mergeCommit?.oid === sha) found.push(toPr(one.data, sha))
   }
@@ -237,15 +239,18 @@ export function followTick(options: FollowOptions): number {
     for (const item of features) {
       const records = current.prs[item.id]
       if (!records) continue
+      for (const [pr, record] of Object.entries(records)) {
+        // 연결 쓰기 뒤 기록을 고치기 전에 멈췄으면 보드의 merged-pr 로 고친다(코디네이터가 직접 붙인 held 도 같다). 되돌린 PR 은 다시 붙이지 않는다
+        if ((record.state === 'pending' || record.state === 'held') && prNumbers(item['merged-pr']).has(pr)) record.state = 'linked'
+        if ((record.state === 'pending' || record.state === 'held') && prNumbers(item['auto-undone']).has(pr)) record.state = 'ignored'
+      }
+      // 대기나 보류가 없는 항목은 단계 목록을 읽지 않는다. 이 일은 연결 기록 잠금 안에서 돈다
+      if (!Object.values(records).some((record) => record.state === 'pending' || record.state === 'held')) continue
       let steps = stepsOf(board, item.id)
       if (steps === null) { process.stderr.write(`board-follow: 단계 목록을 읽지 못했다: ${item.id}\n`); continue }
       const owners = features.filter((one) => normalizeFolder(String(one.feature)) === normalizeFolder(String(item.feature))).length
       const currentStage = stageLabel(firstOpenFeatureStep(steps)?.stage)
-      for (const [pr, record] of Object.entries(records)) {
-        // 연결 쓰기 뒤 기록을 고치기 전에 멈췄으면 보드의 merged-pr 로 고친다. 되돌린 PR 은 다시 붙이지 않는다
-        // 코디네이터가 직접 붙인 held 도 같다
-        if ((record.state === 'pending' || record.state === 'held') && prNumbers(item['merged-pr']).has(pr)) record.state = 'linked'
-        if ((record.state === 'pending' || record.state === 'held') && prNumbers(item['auto-undone']).has(pr)) record.state = 'ignored'
+      for (const [, record] of Object.entries(records)) {
         if (record.state === 'held' && (record.reason === 'many-items' ? owners <= 1 : record.stage !== currentStage)) record.state = 'pending'
       }
       const pending = Object.entries(records).filter(([, record]) => record.state === 'pending')

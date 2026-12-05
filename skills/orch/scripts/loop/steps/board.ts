@@ -88,7 +88,8 @@ export async function syncBoard(ctx: StepContext, state: StepState): Promise<Ste
         // 다른 세션 PR 연결(board/board-follow.ts). board-sync 가 먼저 돌아 그쪽이 맡는 PR 을 반영한 뒤에 본다
         follow = await runAsync(scriptCommand(process.env.BOARD_FOLLOW || scriptPath('board-follow'), ['--repo', ctx.repo, ...(ctx.primary ? ['--run', ctx.primary] : [])]),
           { cwd: ctx.repo, timeoutMs: SWEEP_TIMEOUT_MS })
-        relay(follow)
+        // 연결이 없는 틱의 끝 줄(BOARD-FOLLOW-DONE 0)만 나왔으면 로그에 남기지 않는다
+        if (follow.code !== 0 || follow.stderr.trim() || follow.stdout.trim() !== 'BOARD-FOLLOW-DONE 0') relay(follow)
         notifyUnmatched(ctx.repo, ctx.primary)
         try { notifyAuto(ctx.repo, boardPath(ctx.repo), ctx.primary) }
         catch (e) { console.error(`NOTICE-FAIL BOARD-AUTO ${oneLine(e)}`) }
