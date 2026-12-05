@@ -146,6 +146,37 @@ describe('지시서 검사', () => {
     assert.deepEqual(lint([a, b]), { code: 0, stdout: '' })
   })
 
+  test('변경 조각 폴더는 겹침이 아니고 같은 조각 파일은 겹침이다', () => {
+    write(join(repo, 'skills/demo/changes/old.patch.md'), '- 옛 조각\n')
+    git('-C', repo, 'add', '-A')
+    const folder = spec('spec-folder', '담당: `skills/demo/changes/`\n')
+    const glob = spec('spec-glob', '담당: `skills/demo/changes/**`\n')
+    const anySkill = spec('spec-any', '담당: `skills/*/changes/`\n')
+    const passed = lint([folder, glob, anySkill])
+    assert.equal(passed.code, 0, passed.stdout)
+    assert.doesNotMatch(passed.stdout, /겹침/)
+
+    const sameA = spec('spec-same-a', '담당: `skills/demo/changes/same.patch.md`\n')
+    const sameB = spec('spec-same-b', '담당: `skills/demo/changes/same.patch.md`\n')
+    const same = lint([sameA, sameB])
+    assert.equal(same.code, 1, same.stdout)
+    assert.match(same.stdout, /겹침: `skills\/demo\/changes\/same\.patch\.md` 와 spec-same-b\.md 의 `skills\/demo\/changes\/same\.patch\.md`/)
+
+    const other = spec('spec-other-file', '담당: `skills/demo/changes/other.patch.md`\n')
+    const different = lint([sameA, other])
+    assert.equal(different.code, 0, different.stdout)
+
+    const folderAndFile = lint([folder, sameA])
+    assert.equal(folderAndFile.code, 0, folderAndFile.stdout)
+
+    const broad = spec('spec-broad', '담당: `skills/demo/**`\n')
+    const broadAndFile = lint([broad, sameA])
+    assert.equal(broadAndFile.code, 1, broadAndFile.stdout)
+    assert.match(broadAndFile.stdout, /겹침: `skills\/demo\/\*\*` 와 spec-same-a\.md 의 `skills\/demo\/changes\/same\.patch\.md`/)
+    const broadAndFolder = lint([broad, folder])
+    assert.equal(broadAndFolder.code, 0, broadAndFolder.stdout)
+  })
+
   test('코디네이터 소유 경로를 잡는다', () => {
     const a = spec('spec-adr', '담당: `docs/adr/001.md`\n')
     const r = lint([a], overlay('- 코디네이터 소유: `docs/adr/**`\n'))

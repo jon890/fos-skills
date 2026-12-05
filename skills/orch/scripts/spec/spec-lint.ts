@@ -34,7 +34,9 @@
 // glob 은 Python 의 fnmatch 규칙이다. `*` 는 `/` 도 넘는다. 옮기기 전 spec-lint.py 와 판정이 같게 하려는 것이다.
 //
 // 검사 (발견마다 `<파일>:<줄>: <종류>: <내용>` 한 줄):
-//     겹침        두 지시서의 담당 경로가 같은 파일을 가리킨다. 둘 다 glob 이면 패턴끼리도 대조한다
+//     겹침        두 지시서의 담당 경로가 같은 파일을 가리킨다. 둘 다 glob 이면 패턴끼리도 대조한다.
+//                 변경 조각 폴더(`*/changes`, 끝의 `/`, `/*`, `/**`)는 겹침으로 보지 않는다. 조각은 PR 마다 다른 파일이다.
+//                 같은 조각 파일 경로를 두 지시서가 적으면 지금처럼 겹침이다. 폴더가 아닌 더 넓은 glob 과 조각 파일도 겹침이다
 //     코디네이터  담당 경로가 코디네이터 소유 경로와 겹친다
 //     소유        담당 경로가 다른 지시서 소유로 정한 경로와 겹친다
 //     없음        백틱 안의 함수 호출 꼴(`name()`, `Class.method()`)이 저장소에 없다(`git grep -w`)
@@ -418,6 +420,13 @@ function overlap(repo: Repo, a: string, b: string): boolean {
   return false
 }
 
+// 담당에 적은 변경 조각 폴더. 끝의 / 와 /* 와 /** 를 벗기면 changes 로 끝난다.
+// 조각 파일(`changes/foo.patch.md`)과 폴더보다 넓은 glob(`skills/orch/**`)은 여기 들지 않는다.
+function changesDirClaim(pattern: string): boolean {
+  const bare = pattern.trim().replace(/\/+$/, '').replace(/\/\*\*$/, '').replace(/\/\*$/, '')
+  return /(?:^|\/)changes$/.test(bare)
+}
+
 function readOverlay(path: string | null): { coordinator: string[]; owners: [string, string][]; forbidden: string[] } {
   const coordinator: string[] = []
   const owners: [string, string][] = []
@@ -739,6 +748,9 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
       const a = parsed[i]
       for (const [ga, na] of a.owned) {
         for (const [gb] of b.owned) {
+          // 조각 폴더는 PR 마다 다른 파일이라 폴더끼리, 폴더와 다른 경로를 겹침으로 보지 않는다.
+          // 같은 조각 파일 경로와, 폴더가 아닌 glob 과 조각 파일은 overlap 이 그대로 본다.
+          if (changesDirClaim(ga) || changesDirClaim(gb)) continue
           if (overlap(repo, ga, gb)) {
             const blocking = targets.has(a.path) || targets.has(b.path)
             const kind = blocking ? '겹침' : '겹침 경고'
