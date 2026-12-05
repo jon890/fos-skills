@@ -1,13 +1,15 @@
 // 지시서 읽기와 지우기의 한 벌이다. 브랜치 줄과 허락 줄, worker 선택 줄, 중간 과정 줄, 살아 있는 dispatch 가 쓰는 지시서 목록, 지시서 삭제 경로를 둔다.
 //
-// 지시서 삭제는 deleteSpecs 한 경로다. 어떤 파일을 지울지 고르는 일과 지우는 일을 나눈다.
+// 지시서 삭제는 deleteSpecs 한 경로다. 어떤 파일을 지울지 고르는 일과 휴지통으로 옮기는 일을 나눈다.
 //   - 본문의 브랜치 줄로 고르면 branchesOf, 이름 규칙으로 고르면 specCandidates 를 쓴다
 //   - deleteSpecs 는 받은 경로만 다루고, 살아 있는 지시서 목록(live)을 인자로 받아야 한다
-//     live 가 null(목록을 읽지 못했다)이면 지시서와 PR 본문 모두 지우지 않는다. 남은 파일은 다음 정리가 지운다
+//     live 가 null(목록을 읽지 못했다)이면 지시서와 PR 본문 모두 옮기지 않는다. 남은 파일은 다음 정리가 옮긴다
+//   - 옮기기는 휴지통뿐이다. 지시서 파일을 바로 지우는 모드는 없다. 잘못 옮겨도 되살릴 수 있다
 // 브랜치가 모두 머지됐다는 이유로 아직 일하는 worker 의 지시서를 지운 일이 있어, 부르는 쪽이 이 확인을 건너뛸 수 없게 했다.
 
 import { LINE_BREAK } from '../core/text.ts'
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { inside, isFile, realPath } from './fs.ts'
 import { orcaJson } from './orca.ts'
@@ -527,20 +529,27 @@ const KIND = {
   pr: { object: 'PR 본문을', subject: 'PR 본문' },
 } as const
 
-// 받은 지시서(specs)와 PR 본문(prBodies)을 지우거나 휴지통으로 옮긴다. root 는 orch 루트다.
+// 정리와 마무리가 같은 휴지통 폴더를 쓰게 하는 기본 경로. root 를 주면 그 아래, 없으면 ORCH_TRASH_ROOT,
+// 그것도 없으면 ~/.Trash 다. 날짜 폴더 이름은 cleanup-sweep 의 --trash 기본과 같다.
+export function cleanupTrashDir(root = process.env.ORCH_TRASH_ROOT || join(homedir(), '.Trash')): string {
+  const day = new Date()
+  const stamp = `${day.getFullYear()}${String(day.getMonth() + 1).padStart(2, '0')}${String(day.getDate()).padStart(2, '0')}`
+  return join(root, `orch-cleanup-${stamp}`)
+}
+
+// 받은 지시서(specs)와 PR 본문(prBodies)을 휴지통으로 옮긴다. root 는 orch 루트다. 바로 지우지 않는다.
 //   - 없는 파일은 건너뛴다. removed 에도 kept 에도 넣지 않는다
 //   - live 가 null 이면 모두 kept 다
 //   - 실경로가 live 에 든 파일, root 밖의 파일은 kept 다
-//   - mode 가 'delete' 면 지운다. { trash } 면 <trash>/<root 의 폴더 이름>/<root 기준 상대경로> 로 옮긴다.
-//     휴지통으로 옮긴 것은 되살릴 수 있다(handoff 산출물 정리의 사용자 결정)
+//   - <trash>/<root 의 폴더 이름>/<root 기준 상대경로> 로 옮긴다. 휴지통으로 옮긴 것은 되살릴 수 있다
 //   - apply 가 false 면 파일을 건드리지 않고 할 일을 log 로만 낸다. removed 에는 할 일의 경로가 든다
-//   - 지우거나 옮기다 실패한 파일은 kept 에 이유와 함께 넣고 다음 파일로 간다
+//   - 옮기다 실패한 파일은 kept 에 이유와 함께 넣고 다음 파일로 간다
 export function deleteSpecs(opts: {
   root: string
   specs: string[]
   prBodies: string[]
   live: Set<string> | null
-  mode: 'delete' | { trash: string }
+  mode: { trash: string }
   apply: boolean
   log: (line: string) => void
 }): { removed: string[]; kept: { path: string; reason: string }[] } {
@@ -571,22 +580,6 @@ export function deleteSpecs(opts: {
     // root 자신은 안으로 치지 않는다. 지울 대상은 root 아래의 파일이다.
     if (real === rootReal || !inside(real, rootReal)) {
       keep(target, kind, 'orch 루트 밖이다')
-      continue
-    }
-    if (mode === 'delete') {
-      if (!apply) {
-        log(`${KIND[kind].object} 지울 것 ${target}`)
-        removed.push(target)
-        continue
-      }
-      try {
-        unlinkSync(target)
-      } catch (e) {
-        keep(target, kind, `지우지 못했다: ${(e as Error).message}`)
-        continue
-      }
-      log(`${KIND[kind].subject} 삭제 ${target}`)
-      removed.push(target)
       continue
     }
     const rel = join(basename(root), relative(rootReal, real))

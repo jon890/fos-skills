@@ -62,9 +62,20 @@ describe('리뷰 흔적', () => {
     writeFileSync(again, '# 다시 리뷰\n')
     writeFileSync(lined, '# 리뷰\n\n- **리뷰 PR:** #21\n')
     writeFileSync(other, '# 기능\n\n브랜치: `feat-x`\n')
+    const dry = runSweep(['--specs-dir', '.orch/specs'])
+    for (const file of [named, again, lined]) {
+      has(dry, `지시서를 휴지통으로 옮길 것 ${file}`)
+      assert.equal(existsSync(file), true, file)
+    }
+    assert.equal(dry.includes(`지시서를 휴지통으로 옮길 것 ${other}`), false)
     const out = runSweep(['--specs-dir', '.orch/specs', '--apply'])
-    for (const file of [named, again, lined]) has(out, `지시서 삭제 ${file}`)
-    assert.deepEqual([named, again, lined, other].map((file) => existsSync(file)), [false, false, false, true])
+    const moved = [...out.matchAll(/지시서 옮김 (\S+) -> (\S+)/g)]
+    assert.deepEqual(moved.map((match) => match[1]).sort(), [named, again, lined].sort())
+    for (const [, from, dest] of moved) {
+      assert.equal(existsSync(from), false, from)
+      assert.equal(existsSync(dest), true, dest)
+    }
+    assert.equal(existsSync(other), true)
   })
 
   test('살아 있는 dispatch 가 그 PR 의 리뷰 지시서를 쓰면 브랜치와 지시서를 모두 남긴다', () => {

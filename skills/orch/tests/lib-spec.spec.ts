@@ -1,10 +1,11 @@
 import { autoStepNumberOf, boardNewOf, workerRoleOf } from '../scripts/lib/spec.ts'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { allLiveSpecPaths, BRANCH_LINE, boardIdOf, branchesOf, deleteSpecs, experimentOf, liveSpecPaths, permissionsOf, selectionsOf, specCandidates } from '../scripts/lib/spec.ts'
+import { fileURLToPath } from 'node:url'
 import { fakeBin } from './fixtures/fake-bin.ts'
 import { copyWorkerSpec, workerSpecLine } from '../scripts/lib/worker-spec-copy.ts'
 import type { FakeBin, FakeRule } from './fixtures/fake-bin.ts'
@@ -164,22 +165,25 @@ describe('deleteSpecs', () => {
     rmSync(join(root, '..'), { recursive: true, force: true })
   })
 
-  test('이름으로 고른 지시서와 PR 본문 가운데 살아 있는 지시서만 남기고 지운다', () => {
+  test('이름으로 고른 지시서와 PR 본문 가운데 살아 있는 지시서만 남기고 휴지통으로 옮긴다', () => {
     const { specs, prBodies } = specCandidates({ specsDir, name: 'a', branch: 'feat/a', prNumber: 7 })
     touch(join(specsDir, 'spec-a.md'))
     touch(join(specsDir, 'a.md'))
     touch(join(root, 'pr-a.md'))
     touch(join(root, 'pr-7.md'))
+    const trash = join(root, '..', 'trash')
     const live = new Set([realpathSync(join(specsDir, 'a.md'))])
-    const got = deleteSpecs({ root, specs, prBodies, live, mode: 'delete', apply: true, log })
+    const got = deleteSpecs({ root, specs, prBodies, live, mode: { trash }, apply: true, log })
     assert.deepEqual(got.removed, [join(specsDir, 'spec-a.md'), join(root, 'pr-a.md'), join(root, 'pr-7.md')])
     assert.deepEqual(got.kept, [{ path: join(specsDir, 'a.md'), reason: '살아 있는 dispatch 가 쓴다' }])
     assert.equal(existsSync(join(specsDir, 'spec-a.md')), false)
+    assert.equal(existsSync(join(trash, '.orch', 'specs', 'spec-a.md')), true)
+    assert.equal(existsSync(join(trash, '.orch', 'pr-7.md')), true)
     assert.equal(existsSync(join(root, 'pr-7.md')), false)
     assert.equal(existsSync(join(specsDir, 'a.md')), true)
   })
 
-  test('live 가 null 이면 지시서와 PR 본문 모두 지우지 않는다', () => {
+  test('live 가 null 이면 지시서와 PR 본문 모두 옮기지 않는다', () => {
     touch(join(specsDir, 'spec-a.md'))
     touch(join(root, 'pr-a.md'))
     const got = deleteSpecs({
@@ -187,7 +191,7 @@ describe('deleteSpecs', () => {
       specs: [join(specsDir, 'spec-a.md')],
       prBodies: [join(root, 'pr-a.md')],
       live: null,
-      mode: 'delete',
+      mode: { trash: join(root, '..', 'trash') },
       apply: true,
       log,
     })
@@ -209,7 +213,7 @@ describe('deleteSpecs', () => {
         specs: [join(specsDir, 'missing.md'), outside],
         prBodies: [],
         live: new Set(),
-        mode: 'delete',
+        mode: { trash: join(root, '..', 'trash') },
         apply: true,
         log,
       })
@@ -221,12 +225,32 @@ describe('deleteSpecs', () => {
     }
   })
 
-  test('apply 가 false 면 파일을 두고 할 일만 알린다', () => {
+  test('apply 가 false 면 파일을 두고 휴지통으로 옮길 것만 알린다', () => {
     touch(join(specsDir, 'spec-a.md'))
-    const got = deleteSpecs({ root, specs: [join(specsDir, 'spec-a.md')], prBodies: [], live: new Set(), mode: 'delete', apply: false, log })
+    const got = deleteSpecs({ root, specs: [join(specsDir, 'spec-a.md')], prBodies: [], live: new Set(), mode: { trash: join(root, '..', 'trash') }, apply: false, log })
     assert.deepEqual(got.removed, [join(specsDir, 'spec-a.md')])
     assert.equal(existsSync(join(specsDir, 'spec-a.md')), true)
-    assert.deepEqual(lines, [`지시서를 지울 것 ${join(specsDir, 'spec-a.md')}`])
+    assert.deepEqual(lines, [`지시서를 휴지통으로 옮길 것 ${join(specsDir, 'spec-a.md')}`])
+  })
+
+  test('스크립트는 지시서를 바로 지우지 않고 deleteSpecs 의 휴지통 이동만 쓴다', () => {
+    const scripts = fileURLToPath(new URL('../scripts', import.meta.url))
+    const specFile = fileURLToPath(new URL('../scripts/lib/spec.ts', import.meta.url))
+    const text = readFileSync(specFile, 'utf8')
+    const body = text.slice(text.indexOf('export function deleteSpecs'), text.indexOf('export function taskFirstLine'))
+    assert.equal(body.includes('unlinkSync'), false)
+    assert.equal(body.includes("'delete'"), false)
+    const bad: string[] = []
+    for (const file of readdirSync(scripts, { recursive: true })) {
+      const path = join(scripts, String(file))
+      if (!path.endsWith('.ts')) continue
+      const source = readFileSync(path, 'utf8')
+      if (/mode:\s*['"]delete['"]/.test(source)) bad.push(`${path}: mode delete`)
+      for (const call of source.matchAll(/deleteSpecs\(\{[\s\S]*?\}\)/g)) {
+        if (!call[0].includes('trash')) bad.push(`${path}: trash 없는 deleteSpecs`)
+      }
+    }
+    assert.deepEqual(bad, [])
   })
 
   test('휴지통 모드는 <휴지통>/<루트 이름>/<상대경로> 로 옮기고 같은 이름에 번호를 붙인다', () => {

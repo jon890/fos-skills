@@ -193,6 +193,7 @@ function setup(t: TestContext, cli = false): Ctx {
     FAKE_LOG: join(tmp, 'log.txt'),
     PATH: `${bindir}:${process.env.PATH}`,
     FAKE_SWEEP_REMOVES: '1',
+    ORCH_TRASH_ROOT: join(tmp, 'trash'),
   }
   for (const key of ['ORCH_DIR', 'BOARD_BIN', 'GH_HOST', 'GIT', 'FAKE_ARGV', 'FAKE_SEND_ENDS', 'FAKE_SEND_EXIT']) delete env[key]
   const sh = (cmd: string[]): string => {
@@ -453,6 +454,11 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
     assert.equal(existsSync(join(specs, 'spec-conflict-77.md')), false, both(r))
     assert.equal(existsSync(join(specs, 'spec-conflict-77-0123abcd.md')), false, both(r))
     assert.equal(existsSync(join(specs, 'spec-conflict-771.md')), true, both(r))
+    for (const name of ['spec-conflict-77.md', 'spec-conflict-77-0123abcd.md']) {
+      const moved = new RegExp(`지시서 옮김 ${join(specs, name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} -> (\\S+)`).exec(r.stdout)
+      assert.ok(moved, `${name} 가 휴지통으로 가지 않았다:\n${both(r)}`)
+      assert.equal(existsSync(moved[1]), true)
+    }
     assert.equal(existsSync(join(c.specs, 'spec-x.md')), true)
   })
 
@@ -468,7 +474,10 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
     assert.equal(existsSync(join(c.specs, 'spec-prose.md')), true)
     assert.equal(existsSync(join(c.specs, 'spec-y.md')), true)
     assert.equal(existsSync(join(c.specs, 'other-x.md')), true)
-    has(r.stdout, `지시서 삭제 ${join(c.specs, 'spec-x.md')}`)
+    const moved = new RegExp(`지시서 옮김 ${join(c.specs, 'spec-x.md').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} -> (\\S+)`).exec(r.stdout)
+    assert.ok(moved, both(r))
+    assert.equal(existsSync(moved[1]), true)
+    assert.equal(existsSync(join(c.tmp, 'trash')), true)
   })
 
   test('--specs-dir 가 orch 루트 밖이어도 지운다. 상대경로는 --repo 기준이고 링크인 폴더도 같다', async (t) => {
