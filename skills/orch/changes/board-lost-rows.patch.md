@@ -1,1 +1,0 @@
-- `orch worker resume` 이 보드의 worker 줄을 새 dispatch 로 바꾸고, 끊김 줄은 같은 Task 의 더 새 dispatch 상태를 따른다. PR 이 머지된 뒤 완료 보고 없이 프로세스가 끝난 worker 줄은 끊김이 아니라 완료로 바꾼다.

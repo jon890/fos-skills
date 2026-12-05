@@ -1,5 +1,9 @@
 # CHANGELOG: orch
 
+## 0.39.6 (2026-12-05)
+
+- `orch worker resume` 이 보드의 worker 줄을 새 dispatch 로 바꾸고, 끊김 줄은 같은 Task 의 더 새 dispatch 상태를 따른다. PR 이 머지된 뒤 완료 보고 없이 프로세스가 끝난 worker 줄은 끊김이 아니라 완료로 바꾼다.
+
 ## 0.39.5 (2026-12-05)
 
 - orch doctor 가 없는 feature 경로를 BOARD-FEATURE-MISSING 으로 알린다. 같은 기능 id 폴더가 하나면 후보를 보이고, 경로를 바꾸는 orch board 명령은 없다.
