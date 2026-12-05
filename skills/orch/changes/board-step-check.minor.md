@@ -1,0 +1,2 @@
+- `orch board check <항목> <번호> --run <명령> --expect <글> --pr <N>` 이 배포 뒤 확인을 단계에 붙인다. 루프가 돌리지 않을 명령이면 `CHECK-WARN` 으로 알리고 저장한다.
+- `orch board show` 와 `list --full` 이 확인이 붙은 단계 줄에 확인 표시를 붙인다.

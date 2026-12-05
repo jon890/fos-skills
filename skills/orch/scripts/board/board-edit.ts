@@ -9,6 +9,9 @@
 // 짧은 출력: BOARD-SET, BOARD-STEP, BOARD-STEP-ADD 한 줄. show 는 BOARD 머리와 미완료 단계.
 // clear-done 은 고친 항목마다 BOARD-CLEAR <항목> <지운 수> 0/<남은 수>, 없으면 BOARD-NONE. 건너뛴 이유는 stderr 다.
 // undo 는 마지막 자동 반영(board.ts 의 「자동 반영 기록」)을 되돌리고 BOARD-UNDO <항목> <종류> PR #<N> 을, 거절하면 BOARD-UNDO-REFUSED <항목>: <이유> 와 종료 코드 1 을 낸다.
+// check 는 배포 뒤 확인(board.ts 의 「배포 뒤 확인」)을 단계에 붙이고 BOARD-CHECK <항목> <번호> PR #<N> 을, --clear 로 떼면 BOARD-CHECK-CLEAR <항목> <번호> 를 낸다.
+//   붙이기 전에 설정 worker.readonly_tools 로 core/step-check.ts 의 checkCommand 를 불러, 루프가 돌리지 않을 명령이면 CHECK-WARN <항목> <번호>: <이유> 를 stderr 에 내고 저장은 한다.
+//   show 와 list --full 은 확인이 붙은 단계 줄 끝에 `  [확인: <명령> → <기대 출력>]` 을 붙인다.
 // ignore 는 다른 세션 PR 연결 기록(lib/board-follow-state.ts)에서 그 PR 을 ignored 로 두고 BOARD-IGNORE <항목> PR #<N> 을 낸다. 보드는 쓰지 않는다.
 // 진입점의 --full 은 모든 줄도 낸다. 종료 코드: 0 성공, 1 거절, 2 사용법·설정 오류.
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
@@ -25,6 +28,8 @@ import { NO_LIMIT_MS, run, scriptCommand } from '../lib/proc.ts'
 import { readApprovals } from '../lib/approvals.ts'
 import { appendStepLaunch, stepLaunches } from '../lib/step-launches.ts'
 import { hideEventTag } from '../../../../extensions/work-board/hooks/event-tags.js'
+import { checkCommand } from '../core/step-check.ts'
+import { readonlyTools } from '../lib/step-checks.ts'
 
 const USAGE = `사용법:
   orch board set <항목> [<상태>] [--title <제목>] [--task <주소>] [--task-ref <번호>] [--priority N|none]
@@ -44,11 +49,14 @@ const USAGE = `사용법:
   orch board clear-done --all
   orch board undo <항목> (루프가 마지막으로 자동 반영한 것을 되돌린다. 반영 뒤 그 줄이나 칸이 바뀌었으면 거절한다)
   orch board ignore <항목> <PR> (다른 세션 PR 연결이 그 PR 을 그 항목에 붙이지 않고 알림과 사건 목록에서도 뺀다)
+  orch board check <항목> <번호> --run "<명령>" --expect "<기대 출력>" --pr <N> (루프가 PR 배포 뒤 명령을 돌려 통과하면 단계를 끝낸다)
+  orch board check <항목> <번호> --clear (붙인 확인을 뗀다)
   공통: [--repo <폴더>] [--board <파일>] [--full]
   - 로 시작하는 글은 그대로 받지 않는다. "10. - 하위 항목"처럼 단계 번호를 앞에 붙인다.`
 const OPTIONS = { ...MAIN_GUARD_OPTIONS,
   task: { type: 'string' }, 'task-ref': { type: 'string' }, priority: { type: 'string' }, title: { type: 'string' },
   repo: { type: 'string' }, board: { type: 'string' }, on: { type: 'string' },
+  run: { type: 'string' }, expect: { type: 'string' }, pr: { type: 'string' }, clear: { type: 'boolean' },
   json: { type: 'boolean' }, status: { type: 'string' }, done: { type: 'boolean' }, force: { type: 'boolean' }, all: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 } as const
@@ -57,7 +65,12 @@ type View = {
   id: string; status: string | null; was: string | null; number?: number
   progress: [number, number] | null
   priority?: number
-  lines: { number: number | null; done: boolean; text: string }[]
+  lines: { number: number | null; done: boolean; text: string; check?: { run: string; expect: string } }[]
+}
+
+// 단계 줄 한 줄. 확인이 붙은 줄은 끝에 확인 표시를 붙인다
+function lineOut(line: View['lines'][number]): string {
+  return `${line.done ? '✓ ' : ''}${line.text}${line.check ? `  [확인: ${line.check.run} → ${line.check.expect}]` : ''}`
 }
 
 function priorityText(priority: number | undefined): string {
@@ -96,6 +109,7 @@ function main(argv: string[]): number {
   const usage = () => { process.stderr.write(`${USAGE}\n`); return 2 }
   const hasFieldEdit = [values.task, values['task-ref'], values.priority, values.title].some((value) => value !== undefined)
   if (hasFieldEdit && verb !== 'set') return usage()
+  if ([values.run, values.expect, values.pr, values.clear].some((value) => value !== undefined) && verb !== 'check') return usage()
   if ((values.done || values.force) && verb !== 'del') return usage()
   if (values.all && verb !== 'clear-done') return usage()
   if (verb === 'clear-done' && (values.json || values.status !== undefined || values.on !== undefined)) return usage()
@@ -129,6 +143,20 @@ function main(argv: string[]): number {
   else if (verb === 'add-step' && args.length === 3) command = ['step-add', id, third]
   else if (verb === 'clear-done' && args.length === 2 && !values.all) command = ['clear-done', id]
   else if (verb === 'clear-done' && args.length === 1 && values.all) command = ['clear-done', '--all']
+  else if (verb === 'check' && args.length === 3 && /^\d+$/.test(third) && !values.json && values.status === undefined && values.on === undefined) {
+    if (values.clear) {
+      if ([values.run, values.expect, values.pr].some((value) => value !== undefined)) return usage()
+      command = ['step-check', id, third, '--clear']
+    } else {
+      if (values.run === undefined || values.expect === undefined || values.pr === undefined) return usage()
+      command = ['step-check', id, third, '--run', values.run, '--expect', values.expect, '--pr', values.pr]
+      let tools: string[]
+      try { tools = readonlyTools(values.repo ?? process.cwd()) }
+      catch (e) { process.stderr.write(`${(e as Error).message}\n`); return 2 }
+      const verdict = checkCommand(values.run, tools)
+      if (!verdict.ok) process.stderr.write(`CHECK-WARN ${id} ${third}: ${verdict.reason}. 루프는 이 명령을 돌리지 않고 알린다\n`)
+    }
+  }
   else if (verb === 'undo' && args.length === 2 && !values.json && values.status === undefined && values.on === undefined) command = ['undo', id]
   else if (verb === 'step' && /^\d+$/.test(third ?? '')) {
     if (action === 'text' && args.length === 5) command = ['step-edit', id, third, text]
@@ -158,6 +186,13 @@ function main(argv: string[]): number {
   }
   command.push(...trailing)
   const result = run(scriptCommand(process.env.BOARD_BIN || BOARD_BIN, command), { timeoutMs: NO_LIMIT_MS })
+  if (verb === 'check') {
+    process.stderr.write(result.stderr)
+    if (result.code !== 0) return result.code
+    const { check } = JSON.parse(result.stdout) as { check: { id: string; step: number; pr?: string; cleared?: boolean } }
+    console.log(check.cleared ? `BOARD-CHECK-CLEAR ${check.id} ${check.step}` : `BOARD-CHECK ${check.id} ${check.step} PR #${check.pr}`)
+    return 0
+  }
   if (verb === 'undo') {
     if (result.code !== 0) {
       console.log(`BOARD-UNDO-REFUSED ${id}: ${result.stderr.trim().split('\n').at(-1) ?? ''}`)
@@ -194,7 +229,7 @@ function main(argv: string[]): number {
     for (const row of rows) {
       const title = itemTitle(row)
       console.log(`BOARD ${row.id} ${typeof row.status === 'string' ? row.status : null} ${row.progress ? row.progress.join('/') : '진행률 없음'}${title === null ? '' : ` ${title}`}${priorityText(row.priority)}`)
-      if (fullAsked()) for (const line of [...pending(row, records).map((pr) => unmatchedLine(String(row.id), pr)), ...row.lines.map((line) => `${line.done ? '✓ ' : ''}${line.text}`)]) console.log(line)
+      if (fullAsked()) for (const line of [...pending(row, records).map((pr) => unmatchedLine(String(row.id), pr)), ...row.lines.map(lineOut)]) console.log(line)
     }
     return 0
   }
@@ -212,7 +247,7 @@ function main(argv: string[]): number {
   else heading = `BOARD-STEP ${view.id} ${view.number} ${action}${view.was !== view.status ? ` status=${view.status}` : ''}`
   const lines = fullAsked() ? view.lines : verb === 'show' ? view.lines.filter((line) => line.number !== null && !line.done) : []
   const unmatched = verb === 'show' ? pending(view, unmatchedRecords(values.repo ?? process.cwd())).map((pr) => unmatchedLine(id, pr)) : []
-  console.log([heading, ...unmatched, ...lines.map((line) => `${line.done ? '✓ ' : ''}${line.text}`)].join('\n'))
+  console.log([heading, ...unmatched, ...lines.map(lineOut)].join('\n'))
   return 0
 }
 
