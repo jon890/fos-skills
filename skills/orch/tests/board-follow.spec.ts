@@ -289,3 +289,12 @@ test('대기 중인 PR 도 연결 직전에 마무리가 돌고 있으면 다음
   rmSync(pid)
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #162 link implementation -> verify', 'BOARD-FOLLOW-DONE 1'])
 })
+
+test('스펙의 기술 설계 절에서 문단을 지우기만 한 PR 도 기술 설계로 판정한다', (t) => {
+  const spec = (body: string) => `# 데모\n\n확인: 2026-12-05\n\n## 기술 설계\n\n${body}## 결정\n`
+  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  s.direct('스펙 초안', [[`${FEATURE}/spec.md`, spec('모듈 A\n\n잘못된 문단\n\n')]])
+  s.tick()
+  s.merge(171, [[[`${FEATURE}/spec.md`, spec('모듈 A\n\n')]]])
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #171 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
+})

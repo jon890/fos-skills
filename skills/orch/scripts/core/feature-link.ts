@@ -14,7 +14,8 @@ import type { BoardStep } from './board.ts'
 
 export type FileChange = { status: string; path: string }
 // spec.md 의 새 쪽 내용과 바뀐 줄 번호(1부터). 부르는 쪽이 `git diff -U0` 와 `git show` 로 만든다
-export type SpecChange = { added: boolean; changedLines: number[]; text: string }
+// deletedAt 은 새 쪽 줄 없이 지우기만 한 자리(새 문서에서 지운 줄 바로 앞 줄 번호, 맨 앞이면 0)다
+export type SpecChange = { added: boolean; changedLines: number[]; text: string; deletedAt?: number[] }
 export type LinkInput = { finalFiles: FileChange[]; commitFiles: FileChange[]; body: string; specs?: Record<string, SpecChange> }
 export type StageName = FeatureStage['name']
 export type LinkPlan = { done: number[]; add: string | null; status: 'doing' | 'done'; lastStage: boolean }
@@ -80,7 +81,9 @@ export function linkStages(input: LinkInput, folder: string, source: 'files' | '
     const changed = new Set(spec.changedLines)
     if (confirmLines(spec.text).some((line) => changed.has(line))) found.add('spec')
     const section = designSection(spec.text)
-    if (section && spec.changedLines.some((line) => line >= section[0] && line <= section[1])) found.add('technical-design')
+    // 지우기만 한 자리는 바로 앞 줄이 절 안(제목부터 다음 제목 앞 줄까지)이면 절 안의 변경이다
+    const deleted = (spec.deletedAt ?? []).some((line) => section && line >= section[0] && line <= section[1])
+    if (section && (deleted || spec.changedLines.some((line) => line >= section[0] && line <= section[1]))) found.add('technical-design')
   }
   if (final.some((file) => !file.status.startsWith('D') && [`${folder}/design.md`, `${folder}/technical-design.md`].includes(file.path))) found.add('technical-design')
   const finalPlans = new Set(final.flatMap((file) => planOf(file.path, folder) ?? []))

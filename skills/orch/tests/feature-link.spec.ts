@@ -19,6 +19,8 @@ test('바꾼 파일로 기능 단계를 정한다', () => {
     ['스펙 PR', { finalFiles: [{ status: 'A', path: `${F}/spec.md` }] }, ['spec'], 'files'],
     ['확인 줄만 바꾼 스펙', { finalFiles: [{ status: 'M', path: `${F}/spec.md` }], specs: { [`${F}/spec.md`]: { added: false, changedLines: [3], text: SPEC_TEXT } } }, ['spec'], 'files'],
     ['설계 PR', { finalFiles: [{ status: 'A', path: `${F}/design.md` }] }, ['technical-design'], 'files'],
+    ['기술 설계 절에서 지우기만 한 스펙', { finalFiles: [{ status: 'M', path: `${F}/spec.md` }], specs: { [`${F}/spec.md`]: { added: false, changedLines: [], deletedAt: [10], text: SPEC_TEXT } } }, ['technical-design'], 'files'],
+    ['목표 절에서 지우기만 한 스펙', { finalFiles: [{ status: 'M', path: `${F}/spec.md` }], specs: { [`${F}/spec.md`]: { added: false, changedLines: [], deletedAt: [6], text: SPEC_TEXT } } }, [], 'files'],
     ['옛 technical-design.md', { finalFiles: [{ status: 'M', path: `${F}/technical-design.md` }] }, ['technical-design'], 'files'],
     ['기술 설계 절만 바꾼 스펙', { finalFiles: [{ status: 'M', path: `${F}/spec.md` }], specs: { [`${F}/spec.md`]: { added: false, changedLines: [11], text: SPEC_TEXT } } }, ['technical-design'], 'files'],
     ['계획을 만들었다 지운 구현 PR', {

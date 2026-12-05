@@ -67,13 +67,17 @@ function nameStatus(text: string): FileChange[] {
   })
 }
 
-// `git diff -U0` 의 새 쪽 줄 번호
-function changedLines(diff: string): number[] {
-  return [...diff.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)].flatMap((match) => {
+// `git diff -U0` 의 새 쪽 줄 번호와, 새 쪽 줄 없이 지우기만 한 자리(`+N,0` 의 N)
+function changedLines(diff: string): { lines: number[]; deletedAt: number[] } {
+  const lines: number[] = []
+  const deletedAt: number[] = []
+  for (const match of diff.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)) {
     const start = Number(match[1])
     const count = match[2] === undefined ? 1 : Number(match[2])
-    return Array.from({ length: count }, (_, i) => start + i)
-  })
+    if (count === 0) deletedAt.push(start)
+    for (let i = 0; i < count; i++) lines.push(start + i)
+  }
+  return { lines, deletedAt }
 }
 
 function linkInput(root: string, pr: MergedPr): LinkInput | null {
@@ -109,7 +113,8 @@ function linkInput(root: string, pr: MergedPr): LinkInput | null {
     const text = git(root, ['show', `${commit}:${file.path}`])
     const diff = git(root, [...RAW_PATHS, 'diff', '-U0', start, commit, '--', file.path])
     if (text.code !== 0 || diff.code !== 0) return null
-    specs[file.path] = { added: file.status.startsWith('A'), changedLines: changedLines(diff.stdout), text: text.stdout }
+    const { lines, deletedAt } = changedLines(diff.stdout)
+    specs[file.path] = { added: file.status.startsWith('A'), changedLines: lines, deletedAt, text: text.stdout }
   }
   return { finalFiles, commitFiles, body: pr.body, specs }
 }
