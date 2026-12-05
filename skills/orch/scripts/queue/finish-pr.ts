@@ -891,7 +891,12 @@ async function finish(args: Args, repo: string): Promise<number> {
     } catch { return undefined }
   })()
   // 되돌린 PR(orch board undo)이면 보드를 고치지 않고 마지막 PR 로도 보지 않는다. 지시서 삭제와 요청 완료가 돌지 않는다
-  const undone = Boolean(item && candidate?.id === item.id && prNumbers(candidate['auto-undone']).has(args.pr))
+  // feature-repo 와 상관없이 고른 항목의 행을 직접 읽는다. 놓치면 되돌린 PR 로 --auto 를 보내 board.ts 가 거절한다
+  const undone = (() => {
+    if (!item) return false
+    try { return prNumbers(readBoard(boardPath(repo, args.board)).find((row) => row.id === item.id)?.['auto-undone']).has(args.pr) }
+    catch { return false }
+  })()
   if (undone) last = false
   if (candidate && isFeatureItem(candidate) && !undone) {
     const unlinked = item && boardWorkerRows(candidate).find((row) => row['feature-steps'] && !row['feature-report'] && !row.pr &&

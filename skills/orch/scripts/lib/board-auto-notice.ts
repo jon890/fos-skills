@@ -3,7 +3,7 @@
 // 보드 항목의 되돌리기 기록(auto-undo, board.ts 의 「자동 반영 기록」)마다 주 Run 에 한 번 알린다.
 //   BOARD-AUTO <id> <종류> PR #<N> <끝낸 단계> -> <더한 단계>, 되돌리기: orch board undo <id>
 // 끝낸 단계는 before 에서 끝나지 않았고 after 에서 끝난 줄, 더한 단계는 before 에 없던 줄이다. 여럿이면 `; ` 로 붙이고 없으면 `-` 다.
-// 기록에서 만들어 board-sync, finish-pr(루프 밖), 뒤 PR 의 반영이 같은 알림을 받는다.
+// 알림은 보드의 기록에서 만든다. 그래서 board-sync 가 쓴 기록이든 루프 밖의 finish-pr 이 쓴 기록이든 다음 틱에 같은 꼴로 알린다.
 // 맡는 저장소: lib/wait-events.ts 의 waitLines 와 같다. dispatch 있는 worker 줄이 있으면 그 dispatch 를 띄운 저장소, 없으면 보드 파일이 든 저장소다.
 //   어느 쪽도 이 저장소가 아니면 알리지 않는다.
 // 한 번 알림 기록: <머신 폴더>/board-auto-notified.json 의 { "<보드 실경로>#<id>": "<알린 기록의 at>" }. 파일 옆 잠금 안에서 읽고, 보내고, 쓴다.

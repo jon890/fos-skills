@@ -740,7 +740,8 @@ function recordAuto(item: Item, pre: Snap, flag: NonNullable<Args['auto']>, now:
     after[key] = post[key] ?? null
   }
   for (const key of Object.keys(after)) if (sameValue(before[key], after[key])) { delete before[key]; delete after[key] }
-  if (!matches && !Object.keys(after).length) return
+  // 바꾼 값이 모두 원래대로 돌아왔으면 되돌릴 것이 없어 기록을 지운다
+  if (!Object.keys(after).length) { if (matches) delete item['auto-undo']; return }
   item['auto-undo'] = { kind: flag.kind, pr: flag.pr, at: matches ? old.at : localIso(now), before: nested(before), after: nested(after) }
 }
 
