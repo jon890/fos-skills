@@ -25,6 +25,8 @@ GraphQL 은 인자에 직접 쓴 query 만 캐시한다. mutation 이거나 quer
 쓰기를 시도하면 해당 저장소의 캐시 전체를 비운다. PR 조회뿐 아니라 목록과 배포 조회도 새로 읽기 위해서다.
 다른 도구가 바꾼 표시용 메타데이터는 TTL 이 지난 뒤 반영된다.
 
+다른 세션 PR 연결(`scripts/board/board-follow.ts`)은 루프 틱마다 `git fetch` 로 기준 브랜치를 받고, 새 머지 커밋이 있는 틱에만 `gh pr list --state merged` 한 번을 부른다. 목록에 없는 머지 커밋만 PR 마다 `gh pr view` 한다. 바꾼 파일은 로컬 git 으로 읽는다.
+
 ## 판정 조회
 
 머지 큐와 CI 루프의 판정 읽기(체크 스냅샷, HEAD, mergeable, mergeStateStatus, 브랜치 비교·필수 규칙·리뷰 스레드, ready)는 표시 캐시를 쓰지 않거나 HEAD 별 스냅샷으로 짧게(진행 중이거나 비었으면 60초, 모두 끝났으면 300초) 공유한다. 실패로 멈추기 전, 대기 한도를 넘기기 전, 머지 직전에는 응답을 새로 읽는다. 분류와 규칙은 `scripts/lib/gh-budget.ts` 와 `scripts/lib/gh.ts` 의 `currentChecks` 머리 주석이 소유한다. 미해결 스레드 명령에도 `ORCH_GH_CACHE=0` 을 넘긴다.

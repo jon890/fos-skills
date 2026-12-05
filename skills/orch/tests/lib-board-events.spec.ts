@@ -56,6 +56,22 @@ describe('머지 사건', () => {
     assert.deepEqual(src.asked, [['99']])
   })
 
+  test('다른 세션 PR 연결 기록의 대기와 보류만 머지 사건으로 내고 넘김, 무시, 연결, 되돌림은 뺀다', () => {
+    const record = (state: string, mergedAt: string) => ({ state, mergedAt, stages: ['technical-design'], notified: null }) as never
+    const src = sources([
+      { id: 'feat', status: 'doing', 'auto-undone': ['45'], details: ['✓ 1. 기능 spec', '2. [ask] 기능 technical-design'] },
+      { id: 'closed', status: 'done', details: ['1. [ask] 기능 spec'] },
+    ], { links: () => ({
+      feat: { 40: record('held', '2026-12-04T00:00:00Z'), 41: record('pending', '2026-12-05T00:00:00Z'), 42: record('skipped', '2026-12-05T01:00:00Z'),
+        43: record('ignored', '2026-12-05T02:00:00Z'), 44: record('linked', '2026-12-05T03:00:00Z'), 45: record('held', '2026-12-05T04:00:00Z') },
+      closed: { 50: record('held', '2026-12-05T05:00:00Z') },
+    }) })
+    assert.deepEqual(collectEvents(src).map((e) => [e.item, e.pr, e.text, e.fix]), [
+      ['feat', '41', 'PR #41 머지(연결 대기)', 'orch board follow'],
+      ['feat', '40', 'PR #40 머지(연결 보류)', 'orch board ignore feat 40 또는 orch board step feat 2 done'],
+    ])
+  })
+
   test('되돌린 PR(auto-undone)은 머지 사건으로 내지 않는다', () => {
     const src = sources([{ id: 'undone', status: 'doing', 'auto-undone': ['11'], details: ['1. [ask] 기능 technical-design'],
       workers: [{ role: 'impl', worktree: 'w', dispatch: 'd', pr: 11, 'feature-steps': '1', status: 'done', at: '', endedAt: null }] }])

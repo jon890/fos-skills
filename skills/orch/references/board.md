@@ -121,6 +121,10 @@ orch board clear-done --all
 
 **자동 반영 되돌리기.** 보드 맞추기와 PR 마무리가 worker PR 머지를 반영하면(기능 단계, 마일스톤과 일반 항목의 머지, 사건 꼬리표의 머지) 그 반영이 바꾼 줄과 칸을 항목에 기록한다. 루프 보드 단계는 새 기록마다 주 Run 에 `BOARD-AUTO <id> merge PR #<N> <끝낸 단계> -> <더한 단계>, 되돌리기: orch board undo <id>` 를 한 번 보낸다. 잘못 반영했으면 `orch board undo <id>` 가 그 반영을 한 번에 되돌린다. 성공하면 `BOARD-UNDO <id> <종류> PR #<N>`, 반영 뒤 기록한 줄이나 칸이 다시 바뀌었거나 기록이 없으면 `BOARD-UNDO-REFUSED <id>: <이유>` 와 종료 코드 1 이다. 기록에 없는 줄의 변경은 되돌리기를 막지 않는다. 반영 다음 틱의 사람 차례 상태 맞추기(1시간 안)는 같은 반영으로 함께 되돌린다. 되돌린 PR 은 `auto-undone` 에 남아 보드 맞추기, PR 마무리, 압축 뒤 사건 목록이 다시 반영하거나 보이지 않는다. PR 없는 보고, 배포, 시각 대기, 끊김 줄 반영은 기록하지 않는다. 기록 규칙은 `extensions/work-board/references/behavior.md` 의 "자동 반영 기록과 되돌리기" 가 소유한다.
 
+**다른 세션 PR 연결.** 루프 보드 단계는 보드 맞추기 다음에 기준 브랜치를 fetch 해 새 머지 PR 을 찾는다. 만든 세션, Run, 사람인지를 가리지 않는다. 최종 변경 파일이 기능 폴더 아래에 있거나 커밋 가운데 하나가 그 기능의 계획 폴더(`tasks/<계획>/`)를 바꾼 PR, 그 둘이 없고 본문에 `기능: docs/features/<기능>/` 줄이 있는 PR 을 그 폴더를 가리키는 doing, wait 항목(`feature-repo` 가 이 저장소)에 붙인다. 바꾼 파일로 정한 단계(spec.md 추가나 확인 줄은 spec, design.md, technical-design.md, spec.md 의 `## 기술 설계` 절은 technical-design, 계획 폴더를 지운 PR 과 본문 줄로만 찾은 PR 은 implementation 한 차수)가 첫 미완료 기능 단계와 같을 때만 `feature-advance --auto link:<PR>` 로 그 줄을 끝내고 다음 줄을 더한다. 항목마다 한 틱에 하나, 머지된 순서대로다. 연결도 위 되돌리기 기록을 남겨 `BOARD-AUTO <id> link ...` 알림과 `orch board undo` 를 그대로 쓴다.
+판정이 둘 이상이거나, 첫 미완료 기능 단계와 다르거나, 같은 폴더 항목이 둘 이상이거나, 보드 명령이 거절하면 붙이지 않고 `BOARD-LINK-HOLD <id> PR #<N>: <이유>, 무시: orch board ignore <id> <N>` 을 PR 마다 한 번 보낸다. 첫 미완료 기능 단계가 바뀌면(항목이 둘이었으면 하나로 줄면) 다시 판정한다. `orch board ignore <항목> <PR>` 은 그 PR 을 다시 판정하지 않고 사건 목록에서도 뺀다. 판정할 파일이 없는 PR(계획만 더한 PR, 검증 기록이나 README 만 고친 PR)은 조용히 넘긴다. 보드 맞추기와 PR 마무리가 맡는 PR(worker 줄의 PR 이나 브랜치, 마무리 중인 PR, 요청 항목), 이미 반영했거나 되돌린 PR, 항목이 생기기 전에 머지된 PR 은 보지 않는다.
+`orch board follow [--dry-run] [--since <커밋>]` 은 같은 일을 한 번 돈다. `--dry-run` 은 보드와 기록을 쓰지 않고 판정 줄(`BOARD-FOLLOW <id> PR #<N> link <단계> -> <더한 단계>`, `held <이유> <판정 단계>/<첫 미완료 단계>`, `skip`)만 보이며, `--since` 는 지난 머지를 다시 본다. 기록은 `<orch 루트>/state/board-follow.json` 이고 판정 규칙은 `scripts/board/board-follow.ts` 와 `scripts/core/feature-link.ts` 머리 주석이 소유한다.
+
 ## 마일스톤 단계
 
 단계 정의는 한 줄이 단계 하나다. 줄 앞 꼬리표가 그 단계를 끝낼 사건이고, 꼬리표가 없는 줄은 코디네이터가 끝내는 수동 단계다.
@@ -258,7 +262,7 @@ orch board release --release "$RELEASE_PR"
 
 `orch board events` 는 doing, wait 항목에 닿았는데 보드가 아직 반영하지 않은 사건을 최근 순으로 보인다. 줄마다 항목 id, 사건, 고칠 명령 하나다. 대화가 압축되면 같은 목록이 복원 목록([기다리기의 압축 뒤](waiting.md#압축-뒤에-이어서-진행하기)) 맨 앞에 보이고, 넘치면 끝 줄이 `N개 더, \`orch board events\`` 다.
 
-- 머지: 열린 단계가 가리키는 PR 이 머지됐는데 `merged-pr` 에 없다. 가리키는 단계는 꼬리표 `(#N pr|merge)`, 마일스톤 `[pr]`, `[merge]` 단계, 기능 worker 줄의 맡은 단계, 진행 표시와 꼬리표가 없는 줄의 `#N` 이다.
+- 머지: 열린 단계가 가리키는 PR 이 머지됐는데 `merged-pr` 에 없다. 가리키는 단계는 꼬리표 `(#N pr|merge)`, 마일스톤 `[pr]`, `[merge]` 단계, 기능 worker 줄의 맡은 단계, 진행 표시와 꼬리표가 없는 줄의 `#N` 이다. 다른 세션 PR 연결이 다음 틱을 기다리는 PR(고칠 명령 `orch board follow`)과 알리고 붙이지 않은 PR(`orch board ignore` 나 단계 끝내기)도 머지 사건이다.
 - worker 보고: 성공한 `worker_done` 뒤에도 worker 줄이 작업 중이거나, PR 없는 일의 단계가 열려 있다. PR 있는 일은 머지가 단계를 끝내므로 머지 전 보고는 세지 않는다.
 - 배포: 배포가 끝난 PR 의 `[deploy]` 단계, 배포를 확인한 배포 뒤 할 일의 보드 단계가 열려 있다.
 

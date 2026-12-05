@@ -11,7 +11,9 @@
 //           단계가 열렸다. PR 있는 일의 단계는 머지가 끝내므로 머지 전 보고는 세지 않는다(스펙 DECISION16)
 //   deploy  배포를 확인한 배포 뒤 할 일의 보드 단계가 열렸거나, 열린 `[deploy]` 단계(꼬리표 `deploy` 포함)의 PR 머지 커밋이 배포 성공이다.
 //           배포 실행 시각 자료가 없어 정렬 시각은 머지 시각(할 일은 목록에 넣은 시각)으로 대신한다
-// 되돌린 PR(auto-undone)은 머지 사건에서 뺀다. 연결 기록(board-follow.json)은 다른 세션 PR 연결, 확인이 붙은 단계 빼기는 배포 뒤 확인이 더한다.
+//   merge   다른 세션 PR 연결 기록(lib/board-follow-state.ts)의 pending(다음 틱을 기다림)과 held(알리고 붙이지 않음) PR 도 머지 사건이다.
+//           skipped, ignored, linked 는 보이지 않는다. 고칠 명령은 held 면 무시나 첫 미완료 기능 단계 끝내기, pending 이면 `orch board follow` 다
+// 되돌린 PR(auto-undone)은 머지 사건에서 뺀다. 확인이 붙은 단계 빼기는 배포 뒤 확인이 더한다.
 //
 // 시간 예산: deadline(Date.now() 기준 시각)을 주면 외부 조회 앞마다 넘었는지 보고 EventsTimeout 을 던진다.
 import { existsSync, readFileSync } from 'node:fs'
@@ -37,6 +39,8 @@ import { deployedNow, followupsFile } from './followups.ts'
 import { ghJson } from './gh.ts'
 import { mainCheckout } from './git.ts'
 import type { RunRow } from './deploy.ts'
+import { peekFollowState, type FollowState } from './board-follow-state.ts'
+import { firstOpenFeatureStep } from '../core/feature-link.ts'
 
 export type BoardEvent = { item: string; kind: 'merge' | 'report' | 'deploy'; pr?: string; dispatch?: string; at: string; text: string; fix: string }
 export type Merged = { mergedAt: string; mergeCommit: string }
@@ -59,6 +63,8 @@ export type EventSources = {
   followups: () => Followup[]
   // 배포 설정이 없으면 null 이다
   deployed: ((mergeCommit: string) => boolean) | null
+  // 다른 세션 PR 연결 기록. 없거나 읽지 못하면 빈 기록이다
+  links?: () => FollowState['prs']
 }
 
 export class EventsTimeout extends Error {}
@@ -174,6 +180,19 @@ export function collectEvents(src: EventSources): BoardEvent[] {
       const info = merged.get(pr)
       if (!info || handedOff(item, pr)) continue
       events.push({ item: item.id, kind: 'merge', pr, at: info.mergedAt, text: `PR #${pr} 머지`, fix: stepFix(item.id, Math.min(...numbers)) })
+    }
+  }
+  // 다른 세션 PR 연결 기록
+  const links = items.length && src.links ? src.links() : {}
+  for (const item of items) {
+    const records = Object.hasOwn(links, item.id) ? links[item.id] : {}
+    const done = new Set([...prNumbers(item['merged-pr']), ...prNumbers(item['auto-undone'])])
+    for (const [pr, record] of Object.entries(records)) {
+      if ((record.state !== 'pending' && record.state !== 'held') || done.has(pr)) continue
+      const first = record.state === 'held' ? firstOpenFeatureStep(stepsOf(item)) : null
+      const fix = record.state === 'pending' ? 'orch board follow'
+        : `orch board ignore ${item.id} ${pr}${first ? ` 또는 ${stepFix(item.id, first.step.number)}` : ''}`
+      events.push({ item: item.id, kind: 'merge', pr, at: record.mergedAt, text: `PR #${pr} 머지(${record.state === 'held' ? '연결 보류' : '연결 대기'})`, fix })
     }
   }
   for (const [item, deploys] of deploySteps) {
@@ -302,6 +321,8 @@ export function unreflectedEvents(repo: string, options: { messages?: () => Json
       const file = followupsFile(root)
       try { return existsSync(file) ? parseFollowups(JSON.parse(readFileSync(file, 'utf8'))) : [] } catch { return [] }
     },
+    // 깨진 연결 기록은 연결 사건만 뺀다
+    links: () => { try { return peekFollowState(root).prs } catch { return {} } },
     deployed: deploy ? (merge) => {
       checkDeadline(deadline)
       return deployedNow(root, merge, deploy!, cache)
