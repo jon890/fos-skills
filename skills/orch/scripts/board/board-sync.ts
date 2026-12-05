@@ -95,6 +95,9 @@ import { boardWorkerRows, rowsReviewPr } from '../core/board-workers.ts'
 // 짧은 출력(진입점의 orch board sync, lib/output.ts): 바꾼 항목마다 `BOARD <id> done|updated`(dry-run 은 would-done, would-update), 끝 줄 `BOARD-SYNC <바뀐 항목 수>` 다.
 // 기능 단계(feature-advance)를 확인하지 못한 항목은 그 항목만 건너뛰고 `BOARD-SYNC-SKIP <id> <꼬리표>: <설명>` 을 낸다.
 //     꼬리표는 core/feature-stages.ts 의 featurePlanProblem 이 정한다(worker-row-missing, stage-count 따위). 다른 항목은 계속 반영한다
+// 되돌리기 표시(board.ts 의 「자동 반영 기록」): worker PR 머지를 반영하는 틱(기능 단계, 마일스톤과 일반 항목의 머지, 사건 꼬리표의 머지)에는
+//     그 항목의 명령 묶음 전체에 --auto merge:<PR> 를 붙인다. 반영하지 않는 틱에 기록이 있는 항목의 상태나 worktree 칸만 바꾸는 set 에는 --auto-extend 를 붙인다.
+//     PR 없는 보고, 배포, 시각 대기, 끊김 줄 반영은 기록하지 않는다. merged-pr 와 auto-undone 의 PR 을 함께 이미 반영한 PR 로 본다
 // 종료 코드: 0 반영했다(또는 --dry-run, 건너뛴 항목이 있어도), 1 보드를 읽지 못했거나 보드 명령이 실패했다, 2 사용법 오류
 
 import { reviewPrOfItem, reviewPrsByItem, reviewOriginsByItem, isReviewItem } from '../lib/review.ts'
@@ -103,7 +106,7 @@ import { prTaskRef } from '../lib/board.ts'
 import { recordUnmatched, unmatchedRecords, pruneUnmatched } from '../lib/board-unmatched.ts'
 import { boardOwnership, readBoard } from '../lib/board.ts'
 import type { BoardItem, BoardStep } from '../core/board.ts'
-import { isWorkerReportStep } from '../core/board.ts'
+import { autoExtendable, isWorkerReportStep, reflectedPrs, withAuto } from '../core/board.ts'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -301,7 +304,7 @@ function staleSteps(
   if (steps === null) return null
   const scheduled = new Set(commands.filter((cmd) => cmd[0] === 'step' && cmd[1] === id).map((cmd) => Number(cmd[2])))
   const events = eventNumbers(item)
-  const known = prNumbers(item['merged-pr'])
+  const known = reflectedPrs(item)
   const found: { number: number; pr: string; text: string }[] = []
   for (const step of steps) {
     if (step.done || scheduled.has(step.number) || events.has(step.number)) continue
@@ -468,6 +471,8 @@ export function main(argv: string[]): number {
     // 이번 틱에 머지 반영을 미룬 항목(기능 검증, 마무리 진행, 다시 판정)은 끝나지 않은 단계를 갱신 필요로 알리지 않는다
     let hold = false
     let reflected: { pr: string; steps: BoardStep[] } | null = null
+    // 이번 틱에 반영하는 worker PR 머지. 있으면 명령 묶음 전체에 되돌리기 표시를 붙인다
+    let autoPr: string | null = null
     // 다른 저장소 줄의 PR 번호. 이 틱이 pr 칸을 다시 쓸 때 지우지 않고 남긴다
     let foreignPrs = new Set<string>()
     // 끝난 worker 의 워크트리가 정리됐으면 칸을 비운다. done 항목도 본다
@@ -607,6 +612,10 @@ export function main(argv: string[]): number {
       for (const step of tagged.filter((step) => !step.done)) {
         const tag = parseEventTag(step.text)!
         if (tag.event === 'release') continue
+        if (tag.event === 'merge' && prNumbers(item['auto-undone']).has(tag.pr)) {
+          brief(`BOARD ${id} event-skipped ${step.number} PR #${tag.pr} merge: 되돌린 PR`)
+          continue
+        }
         const state = stateFor(tag.pr)
         let reached = tag.event === 'pr' ? state === 'OPEN' || state === 'MERGED' : tag.event === 'merge' && state === 'MERGED'
         if (tag.event === 'deploy' && state === 'MERGED') {
@@ -619,8 +628,10 @@ export function main(argv: string[]): number {
           }
           reached = Boolean(settings?.deploy && deploymentFor(tag.pr, settings.deploy) === 'success')
         }
-        if (reached) after.push(['step', id, String(step.number)])
-        else {
+        if (reached) {
+          after.push(['step', id, String(step.number)])
+          if (tag.event === 'merge') autoPr ??= tag.pr
+        } else {
           const why = state === null ? 'PR 상태 조회 실패' : state !== 'MERGED' ? `PR 상태 ${state}`
             : '사건 조건 미충족'
           brief(`BOARD ${id} event-skipped ${step.number} PR #${tag.pr} ${tag.event}: ${why}`)
@@ -655,7 +666,7 @@ export function main(argv: string[]): number {
         if (!found) {
           const got = ghJson<Pr[]>(['pr', 'list', '--state', 'merged', '--head', target, '--limit', '100', '--json', 'number,headRefName,state,title'], { cwd: repo })
           if (got.ok && Array.isArray(got.data)) found = got.data.find((pr) => pr.headRefName === target && pr.state === 'MERGED')
-          if (found && prNumbers(item['merged-pr']).has(String(found.number))) found = undefined
+          if (found && reflectedPrs(item).has(String(found.number))) found = undefined
         }
         if (!found || (ownPrs().includes(String(found.number)) && !row?.['feature-steps'])) return
         const number = String(found.number)
@@ -694,7 +705,7 @@ export function main(argv: string[]): number {
       const ownNumbers = ownPrs()
       const numbers = stages || feature ? [...ownNumbers].sort((a, b) => Number(a) - Number(b)) : []
       const states = new Map(numbers.map((one) => [one, stateFor(one)] as const))
-      const reflectedNow = prNumbers(item['merged-pr'])
+      const reflectedNow = reflectedPrs(item)
       const pending = numbers.filter((one) => !reflectedNow.has(one) && states.get(one) === 'MERGED')
       // 반영할 PR: 머지됐고 아직 반영하지 않은 가장 작은 번호, 없으면 이미 반영한 마지막 PR(배포 대기), 없으면 첫 PR
       const num = numbers.length > 0
@@ -725,6 +736,7 @@ export function main(argv: string[]): number {
         }
         // 줄 지문을 계산한 상태로 머지를 먼저 반영하고 같은 틱의 시각 대기는 뒤에 처리한다.
         cmds.push(plan.args)
+        autoPr = num
         details = old
         finish = plan.status === 'done'
         hold = true
@@ -912,9 +924,17 @@ export function main(argv: string[]): number {
       finish = false
     }
     const rewrite = details.length !== old.length || details.some((d, i) => d !== old[i])
-    const commands = guardedCommands([
+    let commands = guardedCommands([
       ...(rewrite ? [['set', id, ...detailArgs(details)]] : []), ...cmds, ...after,
     ].map((cmd) => keepPrs(cmd, foreignPrs)), linesRev(item))
+    const reflectPr = autoPr ?? reflected?.pr ?? null
+    const record = item['auto-undo'] as { kind?: unknown; pr?: unknown } | undefined
+    if (reflectPr) commands = withAuto(commands, `merge:${reflectPr}`)
+    // 단계를 끝내거나 항목을 닫는 묶음은 다른 일의 반영이라 머지 기록에 더하지 않는다
+    else if (record && typeof record === 'object' && typeof record.kind === 'string' && record.pr && !finish &&
+      !commands.some((cmd) => ['step', 'feature-advance'].includes(cmd[0]))) {
+      commands = commands.map((cmd) => autoExtendable(cmd) ? [...cmd, '--auto-extend', `${record.kind}:${record.pr}`] : cmd)
+    }
     cmds.splice(0, cmds.length, ...commands)
     if (cmds.length === 0) continue
     if (dryRun) {

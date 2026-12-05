@@ -76,6 +76,8 @@
 //     판정하지 못한 PR 은 중간 PR 로 본다. 마지막 PR 이 done 지점(board.done_after, 기본 merge)에 닿았고 그 뒤에 끝나지 않은 수동 단계가 없을 때만
 //     done 으로 바꾸고, 아니면 doing 으로 두고 PR 을 merged-pr 에 적는다.
 //     마지막 PR 은 pr 칸에 남겨 board-release.ts 가 찾게 한다. 중간 PR 은 pr 칸을 비우고 merged-pr 에 쌓는다
+//     머지를 반영하는 보드 명령에는 --auto merge:<PR> 를 붙여 orch board undo 로 되돌릴 수 있게 한다(PR 잇기는 붙이지 않는다).
+//     그 항목의 auto-undone 에 이 PR 이 있으면(되돌린 PR) 항목을 고치지 않는다
 //
 //     업무 완료는 hooks/after-deploy.ts 가 이벤트의 last_of_task 와 deploy 를 보고 처리한다.
 //
@@ -151,7 +153,7 @@ import { markFinishStarted } from '../lib/finish-marks.ts'
 import { recordUnmatched } from '../lib/board-unmatched.ts'
 import { featureMergePlan, isFeatureItem } from '../core/feature-stages.ts'
 import { featureAdvance, hasFeaturePr } from '../lib/feature-advance.ts'
-import { prNumbers, prSteps, NOTE, detailText } from '../core/board.ts'
+import { prNumbers, prSteps, NOTE, detailText, reflectedPrs } from '../core/board.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
 import { hasEventTags, findBoardItems, intermediateCommands, noteLine, readBoard, BOARD_BIN, guardedCommands, linesRev, staleBoardWrite } from '../lib/board.ts'
 import type { BoardDetail, BoardStep } from '../lib/board.ts'
@@ -637,8 +639,12 @@ function pickBoardItem(args: Args, repo: string, branch: string, worktree: strin
   return { id: found.ids[0], by: found.by, ...(row === undefined ? {} : { row }) }
 }
 
-function board(args: Args, repo: string, argv: string[]): boolean {
-  const cmd = scriptCommand(args.boardBin, [...argv, '--file', boardPath(repo, args.board)])
+// 머지 반영 명령에 붙이는 되돌리기 표시(board.ts 의 「자동 반영 기록」)
+const autoFlag = (args: Args): string[] => ['--auto', `merge:${args.pr}`]
+
+// auto 면 머지 반영으로 기록한다. PR 잇기(worker-link)처럼 반영 전의 준비 쓰기는 붙이지 않는다
+function board(args: Args, repo: string, argv: string[], auto = false): boolean {
+  const cmd = scriptCommand(args.boardBin, [...argv, ...(auto ? autoFlag(args) : []), '--file', boardPath(repo, args.board)])
   const done = run(cmd, { cwd: repo, timeoutMs: RUN_TIMEOUT_MS })
   if (done.code !== 0) log(`보드 명령이 실패했다: ${done.stderr.trim()}`)
   return done.code === 0
@@ -653,7 +659,7 @@ function updateBoardRows<T>(args: Args, repo: string, item: string, make: (row: 
     if (preview) return made.value
     let stale = false
     for (const argv of guardedCommands(made.cmds, linesRev(got.row))) {
-      const done = run(scriptCommand(args.boardBin, [...argv, '--file', boardPath(repo, args.board)]), { cwd: repo, timeoutMs: RUN_TIMEOUT_MS })
+      const done = run(scriptCommand(args.boardBin, [...argv, ...autoFlag(args), '--file', boardPath(repo, args.board)]), { cwd: repo, timeoutMs: RUN_TIMEOUT_MS })
       if (done.code !== 0) {
         log(`보드 명령이 실패했다: ${done.stderr.trim()}`)
         if (!staleBoardWrite(argv, done)) return false
@@ -677,7 +683,7 @@ function linkRowPr(args: Args, repo: string, item: string, worktree: string): bo
 }
 
 function setBoardDone(args: Args, repo: string, item: string): boolean {
-  return board(args, repo, ['set', item, 'done', '--worktree', '', '--pr', '', '--next', ''])
+  return board(args, repo, ['set', item, 'done', '--worktree', '', '--pr', '', '--next', ''], true)
 }
 
 // 보드 항목과 그 단계 목록. 읽지 못하면 알리고 null 이다
@@ -881,20 +887,23 @@ async function finish(args: Args, repo: string): Promise<number> {
       const root = mainCheckout(repo)
       return readBoard(boardPath(repo, args.board)).find((row) =>
         (!row['feature-repo'] || row['feature-repo'] === root) &&
-        (item ? row.id === item.id : prNumbers(row['merged-pr']).has(args.pr) && isFeatureItem(row)))
+        (item ? row.id === item.id : reflectedPrs(row).has(args.pr) && isFeatureItem(row)))
     } catch { return undefined }
   })()
-  if (candidate && isFeatureItem(candidate)) {
+  // 되돌린 PR(orch board undo)이면 보드를 고치지 않고 마지막 PR 로도 보지 않는다. 지시서 삭제와 요청 완료가 돌지 않는다
+  const undone = Boolean(item && candidate?.id === item.id && prNumbers(candidate['auto-undone']).has(args.pr))
+  if (undone) last = false
+  if (candidate && isFeatureItem(candidate) && !undone) {
     const unlinked = item && boardWorkerRows(candidate).find((row) => row['feature-steps'] && !row['feature-report'] && !row.pr &&
       (('row' in item && row.worktree === item.row) || row.branch === branch))
     if (unlinked && !hasFeaturePr(candidate, args.pr) && !linkRowPr(args, repo, candidate.id, unlinked.worktree)) {
       return fail(`보드 ${candidate.id} 에 PR ${args.pr} 를 잇지 못했다`)
     }
-    if (unlinked || hasFeaturePr(candidate, args.pr) || prNumbers(candidate['merged-pr']).has(args.pr)) {
+    if (unlinked || hasFeaturePr(candidate, args.pr) || reflectedPrs(candidate).has(args.pr)) {
       const got = boardRow(args, repo, candidate.id)
       if (!got) return fail(`보드 ${candidate.id} 의 기능 단계를 읽지 못했다`)
       const row = { ...got.row, id: candidate.id }
-      alreadyReflected = prNumbers(row['merged-pr']).has(args.pr)
+      alreadyReflected = reflectedPrs(row).has(args.pr)
       if (alreadyReflected) {
         last &&= String(row['feature-final-pr']) === args.pr || featureMergePlan(row, got.steps, args.pr, [])?.lastStage === true
       } else {
@@ -919,6 +928,10 @@ async function finish(args: Args, repo: string): Promise<number> {
     return linked
   }
   const reflectBoard = (mode: BoardFinish): boolean => {
+    if (undone) {
+      if (!mode.preview) log(`보드 ${item?.id} 는 PR ${args.pr} 를 되돌린 항목이라 고치지 않는다`)
+      return false
+    }
     // 이번 마무리가 항목을 done 으로 닫았는가. 요청 완료는 항목이 닫힐 때만 보낸다
     let closed = false
     const stages = !advance && !alreadyReflected && item && (managed || item.by !== 'id') ? milestoneStages(args, repo, item.id) : null
@@ -926,7 +939,7 @@ async function finish(args: Args, repo: string): Promise<number> {
     if (advance && item) {
       if (advance.status === 'done' && managed && (!mode.allowClose || candidate && otherPrs(repo, candidate, args.pr).length > 0)) return false
       if (mode.preview) return advance.status === 'done'
-      if (!board(args, repo, advance.args)) {
+      if (!board(args, repo, advance.args, true)) {
         problems.push(`보드 ${item.id} 에 PR ${args.pr} 를 반영하지 못했다. 다시 실행해 현재 단계를 읽는다`)
         return false
       }
@@ -946,7 +959,7 @@ async function finish(args: Args, repo: string): Promise<number> {
         const line = recordUnmatched(repo, got.row, got.steps, args.pr)
         if (line) log(line)
         if (ready) {
-          closed = board(args, repo, ['set', item.id, 'done', '--worktree', ''])
+          closed = board(args, repo, ['set', item.id, 'done', '--worktree', ''], true)
           if (!closed) problems.push(`보드 ${item.id} 를 done 으로 바꾸지 못했다`)
           return closed
         }

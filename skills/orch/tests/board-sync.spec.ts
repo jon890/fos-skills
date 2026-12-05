@@ -718,7 +718,7 @@ describe('board-sync', () => {
     const r = sync(items, ['--dry-run'])
     assert.equal(r.code, 0, r.result.stderr)
     assert.equal(readFileSync(board, 'utf8'), before)
-    assert.equal(r.result.stdout, 'a -> done\n  step a 1\n  set a done --worktree \nboard-sync: a\n')
+    assert.equal(r.result.stdout, 'a -> done\n  step a 1 --auto merge:7\n  set a done --worktree  --auto merge:7\nboard-sync: a\n')
   })
 
   test('단계 목록을 모르는 보드 명령이면 고치지 않고 1 로 멈춘다', () => {
@@ -1485,6 +1485,63 @@ test('설계 PR 머지를 반영하고 같은 틱을 다시 돌려도 다음 단
   const again = run(['--board', board, '--repo', tmp])
   assert.equal(again.code, 0, again.stderr)
   assert.deepEqual(load().a.details, expected)
+})
+
+test('설계 PR 머지 반영은 되돌리기 기록을 남기고, 되돌린 PR 은 다음 동기화에서 다시 반영하지 않는다', () => {
+  states['77'] = 'MERGED'
+  const item = { id: 'a', status: 'doing', feature: 'docs/features/a', 'feature-repo': tmp, pr: 77,
+    workers: [{ worktree: 'old', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
+    details: [step('1. 기능 technical-design', false)] }
+  const got = sync([item])
+  assert.equal(got.code, 0, got.result.stderr)
+  const record = got.board.a['auto-undo'] as Json
+  assert.equal(record.kind, 'merge')
+  assert.equal(record.pr, '77')
+  const undo = editBoard(board, ['undo', 'a'])
+  assert.equal(undo.code, 0, undo.stderr)
+  assert.deepEqual(load().a.details, item.details)
+  assert.equal(load().a['merged-pr'], undefined)
+  const again = run(['--board', board, '--repo', tmp])
+  assert.equal(again.code, 0, again.stderr)
+  const after = load().a
+  assert.deepEqual(after.details, item.details)
+  assert.equal(after['merged-pr'], undefined)
+  assert.deepEqual(after['auto-undone'], ['77'])
+  assert.equal(after['auto-undo'], undefined)
+})
+
+test('반영 다음 틱의 상태 맞추기는 같은 기록에 들어가 되돌리기가 반영 전 상태로 돌린다', () => {
+  states['77'] = 'MERGED'
+  const item = { id: 'a', status: 'doing', feature: 'docs/features/a', 'feature-repo': tmp, pr: 77,
+    workers: [{ worktree: 'old', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
+    details: [step('1. 기능 technical-design', false)] }
+  const got = sync([item])
+  assert.equal(got.code, 0, got.result.stderr)
+  assert.equal(got.board.a.status, 'doing')
+  // 다음 틱: 사람 차례([ask])만 남아 wait 로 바꾸는 쓰기가 --auto-extend 로 같은 기록에 들어간다
+  const next = run(['--board', board, '--repo', tmp])
+  assert.equal(next.code, 0, next.stderr)
+  assert.equal(load().a.status, 'wait')
+  assert.deepEqual(((load().a['auto-undo'] as Json).before as Json).fields, { status: 'doing', pr: 77, 'merged-pr': null })
+  const undo = editBoard(board, ['undo', 'a'])
+  assert.equal(undo.code, 0, undo.stderr)
+  assert.equal(load().a.status, 'doing')
+  assert.deepEqual(load().a.details, item.details)
+})
+
+test('사건 꼬리표의 머지 반영은 기록을 남기고 되돌린 머지 사건은 다시 끝내지 않는다', () => {
+  const item = { id: 'a', status: 'doing', pr: 5, details: [step('1. 구현 (#5 merge)', false), step('2. 결과 확인', false)] }
+  states['5'] = 'MERGED'
+  const got = sync([item])
+  assert.equal(got.code, 0, got.result.stderr)
+  assert.equal((got.board.a.details as Json[])[0].done, true)
+  assert.equal((got.board.a['auto-undo'] as Json).pr, '5')
+  const undo = editBoard(board, ['undo', 'a'])
+  assert.equal(undo.code, 0, undo.stderr)
+  const again = run(['--board', board, '--repo', tmp])
+  assert.equal(again.code, 0, again.stderr)
+  assert.deepEqual(load().a.details, item.details)
+  assert.match(again.stdout + again.stderr, /event-skipped 1 PR #5 merge: 되돌린 PR|board-sync/)
 })
 
 test('기능 단계를 확인하지 못한 항목만 건너뛰고 경고를 낸 뒤 다른 항목은 반영한다', () => {
