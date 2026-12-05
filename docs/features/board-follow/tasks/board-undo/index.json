@@ -1,0 +1,25 @@
+{
+  "name": "board-undo",
+  "description": "루프의 자동 반영을 기록하고 한 번에 되돌린다",
+  "pr_scope": "보드 명령에 자동 반영 기록과 되돌리기를 더하고, 머지 반영 경로가 표시를 붙이며, 루프가 반영 알림과 되돌릴 명령을 보낸다.",
+  "deferred": [
+    {
+      "what": "다른 세션 PR 연결(REQ5~REQ8): core/feature-link.ts, board/board-follow.ts, 연결 기록, orch board follow 와 ignore, 사건 목록의 연결 기록 읽기, step-finish.md 의 기능 줄",
+      "why": "PR 2 전체가 1500줄을 넘어 지시서대로 둘로 나눴다(코디네이터 확인 2026-12-05)",
+      "after": "이 계획의 PR(되돌리기 기록과 --auto link 표시, 반영 알림)이 머지된 뒤"
+    }
+  ],
+  "status": "pending",
+  "created_at": "2026-12-05",
+  "spec": "docs/features/board-follow/spec.md",
+  "design": "docs/features/board-follow/design.md",
+  "verification_plan": "verification-plan.md",
+  "requirements": ["REQ9", "REQ10"],
+  "total_phases": 3,
+  "current_phase": 1,
+  "phases": [
+    { "number": 1, "file": "phase-01.md", "execution_profile": "standard", "requirements": ["REQ10"] },
+    { "number": 2, "file": "phase-02.md", "execution_profile": "standard", "requirements": ["REQ10"] },
+    { "number": 3, "file": "phase-03.md", "execution_profile": "standard", "requirements": ["REQ9", "REQ10"] }
+  ]
+}
