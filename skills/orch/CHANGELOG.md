@@ -1,5 +1,9 @@
 # CHANGELOG: orch
 
+## 0.40.3 (2026-12-05)
+
+- 오래 움직이지 않은 worker 에게 다음 단계를 이어서 하라는 말을 한 번 보내고, 그래도 그대로면 WORKER-IDLE 로 알린다. 답을 기다리는 worker 와 끝난 프로세스는 그 말을 받지 않는다.
+
 ## 0.40.2 (2026-12-05)
 
 - worker 가 PR 을 열기 전에 `worker_done` 을 보내면 상주 루프가 같은 워크트리의 worker 에게 한 번 되돌리고 DONE-RETURNED 로 알린다. 지금까지는 dispatch 가 닫힌 채 DONE-SUSPECT 만 와서 코디네이터가 다시 띄워야 했다.
