@@ -30,6 +30,12 @@ describe('표의 행', () => {
   test('보드 자동 진행 확인 명령은 전용 스크립트로 푼다', () => {
     assert.equal(ok(['board', 'auto-check', 'a']).command.script, 'board/auto-check.ts')
   })
+  test('보드 사건 조회는 전용 스크립트로 풀고 저장소와 Run 을 채운다', () => {
+    const result = ok(['board', 'events', '--json'])
+    assert.equal(result.command.script, 'board/board-events.ts')
+    assert.deepEqual(result.command.context, ['repo', 'run'])
+    assert.deepEqual(result.args, ['--json'])
+  })
   test('실행하는 명령에는 스크립트가 있다', () => {
     for (const c of COMMANDS) {
       assert.ok(c.retired || existsSync(join(SCRIPTS, c.script)), `${form(c)} → ${c.script}`)

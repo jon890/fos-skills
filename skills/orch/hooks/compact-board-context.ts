@@ -1,3 +1,7 @@
+// 압축 뒤 복원 목록. 코디네이터 터미널의 SessionStart(compact)에서 주 checkout 의 보드, 보드 승인, 미답변 메시지를 모은다.
+// 두 자식을 동시에 띄운다. --collect 가 기존 절을, --collect-events 가 「보드에 반영 안 된 사건」 절(lib/board-events.ts)을 계산한다.
+// 전체 예산은 READ_BUDGET_MS(6초), 사건 쪽은 그 안의 EVENTS_BUDGET_MS(4초)다. 사건 쪽이 늦거나 실패하면 그 절만 빠지고 나머지는 그대로 보인다.
+// 훅은 보드와 상태 파일을 쓰지 않는다.
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { stepRows, waitReasons } from '../../../extensions/work-board/hooks/register.js'
@@ -16,10 +20,14 @@ import { runAsync } from '../scripts/lib/proc.ts'
 import { snapshot } from '../scripts/lib/questions.ts'
 import { workerRows } from '../scripts/lib/workers.ts'
 import { completionMessages } from '../scripts/loop/completion-watch.ts'
+import { eventLines, unreflectedEvents } from '../scripts/lib/board-events.ts'
 import { overdueTechnicalQuestions } from '../scripts/loop/steps/unanswered.ts'
 
 const LIST_LIMIT = 6
 const READ_BUDGET_MS = 6_000
+const EVENTS_BUDGET_MS = 4_000
+const HEADING = '압축 직후 orch 상태'
+const EVENTS_HEADING = '보드에 반영 안 된 사건'
 
 function coordinatorRun(handle: string): string | null {
   type Run = { id?: unknown; coordinator_handle?: unknown }
@@ -91,22 +99,42 @@ function collect(cwd: string, handle: string): string {
     }
   } catch { /* 답변 여부를 확인할 수 없으면 질문을 싣지 않는다. */ }
 
-  return sections.length ? ['압축 직후 orch 상태', ...sections].join('\n') : ''
+  return sections.length ? [HEADING, ...sections].join('\n') : ''
+}
+
+// 「보드에 반영 안 된 사건」 절. 예산을 넘기면 던져 이 자식이 0 이 아닌 코드로 끝난다
+function collectEvents(cwd: string, handle: string): string {
+  const started = Date.now()
+  const run = coordinatorRun(handle)
+  if (!run) return ''
+  const events = unreflectedEvents(cwd, { messages: () => completionMessages(run), deadline: started + EVENTS_BUDGET_MS - 500 })
+  return events.length ? [EVENTS_HEADING, ...eventLines(events, LIST_LIMIT)].join('\n') : ''
+}
+
+// 사건 절을 복원 목록 맨 앞(머리 줄 바로 뒤)에 둔다
+function merged(base: string, events: string): string {
+  if (!events) return base
+  if (!base) return `${HEADING}\n${events}`
+  return base.startsWith(`${HEADING}\n`) ? `${HEADING}\n${events}\n${base.slice(HEADING.length + 1)}` : `${HEADING}\n${events}\n${base}`
 }
 
 try {
   const handle = process.env.ORCA_TERMINAL_HANDLE
   if (handle && process.argv[2] === '--collect') {
     process.stdout.write(collect(process.cwd(), handle))
+  } else if (handle && process.argv[2] === '--collect-events') {
+    process.stdout.write(collectEvents(process.cwd(), handle))
   } else if (handle) {
     const input = JSON.parse(readFileSync(0, 'utf8'))
     if (input?.hook_event_name === 'SessionStart' && input.source === 'compact' && typeof input.cwd === 'string') {
       // 동기 파일 읽기와 여러 CLI 조회를 한 프로세스 그룹으로 묶어 훅 종료 전에 끊는다.
-      const result = await runAsync([process.execPath, fileURLToPath(import.meta.url), '--collect'], {
-        cwd: input.cwd, group: true, timeoutMs: READ_BUDGET_MS, maxBuffer: 1024 * 1024,
-      })
-      if (result.code === 0 && result.stdout) process.stdout.write(JSON.stringify({
-        hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: result.stdout },
+      const child = (mode: string, timeoutMs: number) => runAsync([process.execPath, fileURLToPath(import.meta.url), mode], {
+        cwd: input.cwd, group: true, timeoutMs, maxBuffer: 1024 * 1024,
+      }).then(result => (result.code === 0 ? result.stdout : ''), () => '')
+      const [base, events] = await Promise.all([child('--collect', READ_BUDGET_MS), child('--collect-events', EVENTS_BUDGET_MS)])
+      const context = merged(base, events)
+      if (context) process.stdout.write(JSON.stringify({
+        hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context },
       }) + '\n')
     }
   }
