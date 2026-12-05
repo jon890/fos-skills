@@ -13,7 +13,7 @@ import { peekFollowState } from '../scripts/lib/board-follow-state.ts'
 const FEATURE = 'docs/features/demo'
 const editCli = fileURLToPath(new URL('../scripts/board/board-edit.ts', import.meta.url))
 type Op = [path: string, text: string | null]
-type Pr = { number: number; mergedAt: string; mergeCommit: { oid: string }; headRefName: string; body: string }
+type Pr = { number: number; mergedAt: string; mergeCommit: { oid: string }; headRefName: string; body: string; commits?: { messageHeadline: string }[] }
 
 function sh(cwd: string, ...args: string[]): string {
   const done = spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' } })
@@ -52,9 +52,11 @@ function setup(t: { after(fn: () => void): void }, items: Record<string, unknown
   }
   let at = Date.now()
   // 커밋마다 ops 를 쓴 브랜치를 머지 커밋으로 합친다. squash 면 한 커밋으로 main 에 바로 둔다
-  const merge = (number: number, commits: Op[][], opts: { squash?: boolean; body?: string; head?: string; mergedAt?: string } = {}) => {
+  const merge = (number: number, commits: Op[][], opts: { squash?: boolean; rebase?: boolean; body?: string; head?: string; mergedAt?: string } = {}) => {
     const head = opts.head ?? `feat/pr-${number}`
-    if (opts.squash) {
+    if (opts.rebase) {
+      commits.forEach((ops, i) => { apply(ops); sh(dev, 'commit', '-q', '--allow-empty', '-m', `pr ${number} step ${i}`) })
+    } else if (opts.squash) {
       for (const ops of commits) apply(ops)
       sh(dev, 'commit', '-q', '-m', `PR ${number} (#${number})`)
     } else {
@@ -65,7 +67,8 @@ function setup(t: { after(fn: () => void): void }, items: Record<string, unknown
     }
     sh(dev, 'push', '-q', 'origin', 'HEAD:main')
     at += 60_000
-    prs.unshift({ number, mergedAt: opts.mergedAt ?? new Date(at).toISOString(), mergeCommit: { oid: sh(dev, 'rev-parse', 'HEAD') }, headRefName: head, body: opts.body ?? '' })
+    prs.unshift({ number, mergedAt: opts.mergedAt ?? new Date(at).toISOString(), mergeCommit: { oid: sh(dev, 'rev-parse', 'HEAD') }, headRefName: head, body: opts.body ?? '',
+      commits: commits.map((_, i) => ({ messageHeadline: opts.rebase ? `pr ${number} step ${i}` : `step ${i}` })) })
     publish()
   }
   const sent: string[] = []
@@ -145,7 +148,7 @@ test('같은 기능 폴더 항목이 둘이면 PR 마다 한 번 알리고, 하�
   s.merge(41, designOps)
   assert.deepEqual(s.tick().filter((line) => line.includes('held')), ['BOARD-FOLLOW a PR #41 held many-items technical-design/-', 'BOARD-FOLLOW b PR #41 held many-items technical-design/-'])
   assert.equal(s.sent.length, 1)
-  assert.match(s.sent[0], /^BOARD-LINK-HOLD a, b PR #41: 같은 기능 폴더/)
+  assert.match(s.sent[0], /^BOARD-LINK-HOLD a, b PR #41: 같은 기능 폴더.*무시: orch board ignore a 41; orch board ignore b 41$/)
   s.setBoard([featureItem(s.repo, 'a', [['기능 spec', true], ['[ask] 기능 technical-design', false]]), { ...featureItem(s.repo, 'b', [['기능 spec', true]]), status: 'done' }])
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW a PR #41 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
   assert.equal(s.sent.length, 1)
@@ -234,3 +237,10 @@ test('보류 알림 전송이 실패하면 다음 틱에 다시 보낸다', (t) 
   assert.equal(attempts.length, 2, '실패한 한 번과 성공한 한 번뿐이다')
 })
 
+
+test('rebase 로 머지한 PR 은 마지막 커밋이 아니라 PR 전체 범위를 읽는다', (t) => {
+  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  s.tick()
+  s.merge(111, [[[`${FEATURE}/design.md`, '# 설계\n']], [['README.md', 'hi again\n']]], { rebase: true })
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #111 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
+})

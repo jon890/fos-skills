@@ -106,8 +106,8 @@ flowchart TD
 **머지 PR 찾기.** `<base>` 는 `refs/remotes/origin/HEAD` 가 가리키는 기본 브랜치이고, 읽지 못하면 `main` 이다.
 board-follow 는 틱마다 먼저 `git fetch -q origin <base>` 를 한다. 실패하면 그 틱은 건너뛰고 커서를 그대로 둔다. 루프의 다른 fetch 는 이 Run 의 머지나 배포 브랜치만 받아, 이 Run 밖의 머지를 보지 못하기 때문이다.
 그다음 `origin/<base>` 의 first-parent 커밋을 커서(`board-follow.json` 의 `cursor`, 마지막으로 본 커밋)부터 읽는다. 처음 돌 때는 지금 끝을 커서로 두고 그 뒤부터 본다. `orch board follow --since <커밋>` 은 커서 대신 그 커밋부터 본다(verify 에서 지난 사례를 재현할 때 쓴다). 커서가 기준 브랜치의 조상이 아니면(기준 브랜치를 다시 썼다) 지금 끝으로 옮긴다.
-새 커밋이 있으면 `gh pr list --state merged --base <base> --limit 50 --json number,mergedAt,mergeCommit,headRefName,body` 한 번으로 머지 커밋을 PR 번호와 본문에 짝짓는다. 목록에 없는 커밋은 제목의 `Merge pull request #N` 이나 끝의 `(#N)` 으로 번호를 읽어 PR 마다 `gh pr view` 로 읽는다. 번호가 없는 커밋(봇의 직접 커밋)은 건너뛴다. gh 조회가 실패하면 커서를 옮기지 않는다.
-대상 저장소의 머지 방식은 머지 커밋과 커밋 합치기 둘을 전제로 한다. rebase 머지는 PR 과 커밋을 짝짓지 못해 건너뛴다.
+새 커밋이 있으면 `gh pr list --state merged --base <base> --limit 50 --json number,mergedAt,mergeCommit,headRefName,body,commits` 한 번으로 머지 커밋을 PR 번호와 본문에 짝짓는다. 목록에 없는 커밋은 제목의 `Merge pull request #N` 이나 끝의 `(#N)` 으로 번호를 읽어 PR 마다 `gh pr view` 로 읽는다. 번호가 없는 커밋(봇의 직접 커밋)은 건너뛴다. gh 조회가 실패하면 커서를 옮기지 않는다.
+머지 커밋은 부모 둘로, 부모가 하나인 커밋은 커밋 합치기나 rebase 머지로 본다. PR 커밋이 둘 이상이고 기준 브랜치의 직전 커밋 제목들이 PR 커밋 제목(목록의 `commits`)과 차례로 같으면 rebase 머지로 보고 그 커밋들 전체를 PR 범위로 읽는다.
 
 **board-sync 가 맡는 PR 은 건너뛴다.** 이미 `merged-pr` 나 `auto-undone` 에 있는 PR, `hasFeaturePr` 가 참인 PR, 항목 worker 줄의 브랜치와 head 브랜치가 같은 PR, 마무리(`finish-<PR>.pid`)가 살아 있는 PR, 요청 항목이다. finish-pr 이 배포를 기다리는 동안 worker 줄의 PR 칸이 비어 있을 수 있어, 브랜치와 마무리로도 가린다.
 

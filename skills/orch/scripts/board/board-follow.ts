@@ -6,7 +6,7 @@
 //   1. `git fetch -q origin <기준 브랜치>`. 실패하면 커서를 그대로 두고 끝낸다. 기준 브랜치는 origin/HEAD, 읽지 못하면 main 이다.
 //   2. 커서(연결 기록의 cursor)부터 `origin/<기준>` 의 first-parent 커밋을 읽는다. 처음이면 지금 끝을 커서로 두고 끝낸다.
 //      커서가 기준 브랜치의 조상이 아니면(다시 썼다) 지금 끝으로 옮긴다. --since 는 커서 대신 그 커밋부터 본다.
-//   3. 새 커밋이 있으면 `gh pr list --state merged` 한 번으로 머지 커밋과 PR 을 짝짓는다. 없는 커밋은 제목의 번호로 `gh pr view` 한다.
+//   3. 새 커밋이 있으면 `gh pr list --state merged` 한 번으로 머지 커밋과 PR 을 짝짓는다. rebase 머지는 PR 커밋 제목으로 범위를 찾는다. 없는 커밋은 제목의 번호로 `gh pr view` 한다.
 //      번호가 없는 커밋은 건너뛴다. gh 가 실패하면 커서를 옮기지 않는다.
 //   4. PR 마다 바꾼 파일(최종, 커밋마다, spec.md 의 바뀐 줄)을 git 으로 읽어 core/feature-link.ts 로 폴더와 단계를 정하고 기록한다.
 //      board-sync 와 마무리(finish-pr)가 맡는 PR(merged-pr, auto-undone, worker 줄의 PR 이나 브랜치, 살아 있는 finish-<PR>.pid, 요청 항목)과
@@ -47,7 +47,7 @@ const USAGE = '사용법: board-follow.ts [--repo <폴더>] [--board <파일>] [
 
 const NOT_A_PR = /Could not resolve to a PullRequest|no pull requests? found|not found/i
 
-type MergedPr = { number: string; mergedAt: string; commit: string; head: string; body: string }
+type MergedPr = { number: string; mergedAt: string; commit: string; head: string; body: string; headlines: string[] }
 type Send = (kind: string, pr: number | null, text: string, run: string | null) => void
 export type FollowOptions = { repo: string; board?: string; run?: string | null; dryRun?: boolean; since?: string; send?: Send; out?: (line: string) => void; now?: () => Date }
 
@@ -79,12 +79,24 @@ function linkInput(root: string, pr: MergedPr): LinkInput | null {
   if (parents.code !== 0) return null
   const ids = parents.stdout.trim().split(/\s+/).slice(1)
   if (!ids.length) return null
-  const final = git(root, ['diff', '--no-renames', '--name-status', `${commit}^1`, commit])
+  // 부모가 하나인 커밋은 커밋 합치기나 rebase 머지다. PR 커밋이 둘 이상이고 기준 브랜치의 직전 커밋 제목들이 PR 커밋 제목과 차례로 같으면
+  // rebase 머지로 보고 그 커밋들 전체를 PR 범위로 읽는다. 아니면 커밋 합치기라 이 커밋 하나다
+  let start = `${commit}^1`
+  let rebased = false
+  if (ids.length === 1 && pr.headlines.length > 1) {
+    const last = git(root, ['log', '--first-parent', '--format=%H%x00%s', '-n', String(pr.headlines.length), commit])
+    const rows = last.code === 0 ? last.stdout.split('\n').filter(Boolean).map((line) => line.split('\u0000')).reverse() : []
+    if (rows.length === pr.headlines.length && rows.every(([, subject], i) => subject === pr.headlines[i])) {
+      start = `${rows[0][0]}^1`
+      rebased = true
+    }
+  }
+  const final = git(root, ['diff', '--no-renames', '--name-status', start, commit])
   if (final.code !== 0) return null
   const finalFiles = nameStatus(final.stdout)
   let commitFiles: FileChange[] = []
-  if (ids.length > 1) {
-    const log = git(root, ['log', '--no-renames', '--format=', '--name-status', `${commit}^1..${commit}^2`])
+  if (ids.length > 1 || rebased) {
+    const log = git(root, ['log', '--no-renames', '--format=', '--name-status', ids.length > 1 ? `${commit}^1..${commit}^2` : `${start}..${commit}`])
     if (log.code !== 0) return null
     commitFiles = nameStatus(log.stdout)
   }
@@ -92,7 +104,7 @@ function linkInput(root: string, pr: MergedPr): LinkInput | null {
   for (const file of finalFiles) {
     if (!/^docs\/features\/.+\/spec\.md$/.test(file.path) || file.status.startsWith('D')) continue
     const text = git(root, ['show', `${commit}:${file.path}`])
-    const diff = git(root, ['diff', '-U0', `${commit}^1`, commit, '--', file.path])
+    const diff = git(root, ['diff', '-U0', start, commit, '--', file.path])
     if (text.code !== 0 || diff.code !== 0) return null
     specs[file.path] = { added: file.status.startsWith('A'), changedLines: changedLines(diff.stdout), text: text.stdout }
   }
@@ -121,10 +133,11 @@ function stepsOf(board: string, id: string): BoardStep[] | null {
 
 // 머지 커밋마다 PR. null 이면 gh 조회가 실패했다
 function mergedPrs(root: string, base: string, commits: { sha: string; subject: string }[]): MergedPr[] | null {
-  type Row = { number?: unknown; mergedAt?: unknown; mergeCommit?: { oid?: unknown } | null; headRefName?: unknown; body?: unknown; state?: unknown }
-  const list = ghJson<Row[]>(['pr', 'list', '--state', 'merged', '--base', base, '--limit', '50', '--json', 'number,mergedAt,mergeCommit,headRefName,body'], { cwd: root })
+  type Row = { number?: unknown; mergedAt?: unknown; mergeCommit?: { oid?: unknown } | null; headRefName?: unknown; body?: unknown; state?: unknown; commits?: unknown }
+  const list = ghJson<Row[]>(['pr', 'list', '--state', 'merged', '--base', base, '--limit', '50', '--json', 'number,mergedAt,mergeCommit,headRefName,body,commits'], { cwd: root })
   if (!list.ok || !Array.isArray(list.data)) return null
-  const toPr = (row: Row, sha: string): MergedPr => ({ number: String(row.number), mergedAt: String(row.mergedAt ?? ''), commit: sha, head: String(row.headRefName ?? ''), body: String(row.body ?? '') })
+  const toPr = (row: Row, sha: string): MergedPr => ({ number: String(row.number), mergedAt: String(row.mergedAt ?? ''), commit: sha, head: String(row.headRefName ?? ''), body: String(row.body ?? ''),
+    headlines: Array.isArray(row.commits) ? row.commits.map((one) => String((one as { messageHeadline?: unknown })?.messageHeadline ?? '')) : [] })
   const bySha = new Map(list.data.flatMap((row) => typeof row.mergeCommit?.oid === 'string' ? [[row.mergeCommit.oid, row] as const] : []))
   const found: MergedPr[] = []
   for (const { sha, subject } of commits) {
@@ -132,7 +145,7 @@ function mergedPrs(root: string, base: string, commits: { sha: string; subject: 
     if (row) { found.push(toPr(row, sha)); continue }
     const number = /^Merge pull request #(\d+)/.exec(subject)?.[1] ?? /\(#(\d+)\)\s*$/.exec(subject)?.[1]
     if (!number) continue
-    const one = ghJson<Row>(['pr', 'view', number, '--json', 'number,state,mergedAt,mergeCommit,headRefName,body'], { cwd: root })
+    const one = ghJson<Row>(['pr', 'view', number, '--json', 'number,state,mergedAt,mergeCommit,headRefName,body,commits'], { cwd: root })
     // 제목의 번호가 PR 이 아니면(직접 push 한 커밋이 이슈 번호로 끝난다) 그 커밋만 건너뛴다. 일시 장애만 커서를 멈춘다
     if (!one.ok && NOT_A_PR.test(one.error)) continue
     if (!one.ok) return null
@@ -304,7 +317,8 @@ export function followTick(options: FollowOptions): number {
     }
     for (const [pr, ids] of many) {
       if (ids.some((id) => current.prs[id]?.[pr]?.notified)) continue
-      notices.push({ id: ids.join(', '), pr, ids, text: holdLine(ids.join(', '), pr, holdText['many-items'], null) })
+      // 무시 명령은 항목마다 하나다. ignore 는 항목 하나와 PR 하나를 받는다
+      notices.push({ id: ids.join(', '), pr, ids, text: `BOARD-LINK-HOLD ${ids.join(', ')} PR #${pr}: ${holdText['many-items']}, 무시: ${ids.map((id) => `orch board ignore ${id} ${pr}`).join('; ')}` })
     }
   }
   try {
