@@ -191,6 +191,16 @@ Claude Code 2.1.329의 `plugin-authoring/types/claude-code.d.ts`에서
 `undo <id>` 는 그 기록으로 한 번의 저장에서 반영 전 값으로 돌린다. 기록한 줄이나 칸이 반영 뒤 다시 바뀌었으면 바뀐 것을 적어 거절하고, 기록에 없는 줄과 칸의 변경은 보지 않는다. 머지 반영(`merge`)과 연결(`link`)은 PR 을 `auto-undone` 칸에 더하고 `pr` 칸에서 뺀다. `auto-undone` 의 PR 로 `--auto merge|link` 가 오면 거절하고, `feature-advance` 는 그 PR 을 이미 반영한 PR 처럼 무시한다. 결과는 `{"undone": {"id", "kind", "pr"}}` 다.
 
 `auto-undo`, `auto-undone` 은 `set` 으로 쓰지 못하고 창에 그리지 않는다. 항목을 만드는 `set` 과 `worker-add` 는 `createdAt` 에 만든 시각을 남긴다.
+확인 통과(`check`)를 되돌리면 다시 연 단계의 `checks` 정의도 지운다. 코디네이터가 확인을 다시 붙일 때까지 루프가 그 단계를 돌리지 않는다.
+
+## 배포 뒤 확인
+
+`board.ts step-check <id> <번호> --run <명령> --expect <글> --pr <N>` 은 항목의 `checks` 칸에 단계마다 정의 하나(`step`, `run`, `expect`, `pr`, `attachedAt`, `body`)를 둔다.
+같은 단계에 다시 붙이면 앞 정의를 바꾸고 `attachedAt` 을 새로 쓴다. `body` 는 그 단계 글에서 번호를 뺀 것이다. `--clear` 는 정의를 뗀다. 끝난 단계와 없는 단계에는 붙이지 않는다.
+명령을 돌려도 되는지는 board.ts 가 보지 않는다. 루프가 돌리기 직전에 orch 의 `core/step-check.ts` 로 판정한다.
+
+`checks` 는 `set` 으로 쓰지 못한다. `item`, `items` 의 칸, `view` 의 단계 줄(`lines` 의 `check`), `list` 의 줄 끝 `  [확인: <명령> → <기대 출력>]` 으로 보인다.
+창은 확인이 붙은 열린 단계의 본문 뒤에 흐린 `확인 대기` 를 붙인다. `clear-done` 은 정의의 단계 번호를 새 번호로 바꾸고 지운 단계의 정의는 뺀다.
 
 ## 플러그인에 넣기
 

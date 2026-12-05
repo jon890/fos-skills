@@ -56,6 +56,7 @@
 //   step-mark 는 사건 단계(줄 앞 [merge] 따위, stages 칸이 가리키는 줄)를 거절한다. 줄 끝 꼬리표와 끝냄 상태는 그대로 둔다.
 //   표시의 꼴은 hooks/step-marks.js 가 소유한다. 조건은 wait 에만 줄 수 있다.
 //   board.ts undo <id>   (그 항목의 마지막 자동 반영 하나를 되돌린다. 아래 「자동 반영 기록」)
+//   board.ts step-check <id> <번호> --run <명령> --expect <글> --pr <N> | step-check <id> <번호> --clear   (아래 「배포 뒤 확인」)
 // status: decide(결정 필요) | doing(진행 중) | wait(대기) | done(완료)
 // 진행률은 단계 줄에서 센다. --progress 는 단계로 나타낼 수 없을 때만 쓴다
 //   단계 줄은 번호로 시작하는 줄이다. 「1 …」, 「1. …」, 「1) …」 를 모두 단계로 본다. 참고 줄은 세지 않는다
@@ -83,6 +84,13 @@
 //   undo 는 기록의 줄과 칸 가운데 지금 값이 after 와 다른 것이 있으면 거절한다. 기록에 없는 줄과 칸은 보지 않는다.
 //   되돌리면 줄과 칸을 before 로 돌리고, merge 와 link 는 PR 을 auto-undone 에 더하고 pr 칸에서 뺀 뒤 기록을 지운다. 진행률 없는 doing 거절은 적용하지 않는다.
 //   결과 JSON: {"undone": {"id", "kind", "pr"}}. 항목을 만드는 set 과 worker-add 는 createdAt 에 만든 시각을 남긴다.
+//
+// 배포 뒤 확인: step-check 는 항목의 checks 칸(목록)에 { step, run, expect, pr, attachedAt } 하나를 단계마다 둔다(docs/features/board-follow/design.md 「배포 뒤 확인」).
+//   같은 단계의 앞 정의를 바꾸고 attachedAt 을 지금 시각(밀리초 ISO)으로, body 를 그 단계 글에서 번호를 뺀 것으로 쓴다. 끝난 단계와 없는 단계에는 붙이지 않는다. --clear 는 그 단계의 정의를 뗀다.
+//   명령이 루프가 돌릴 수 있는 것인지는 여기서 보지 않는다. 실행 제한은 루프(skills/orch/scripts/core/step-check.ts)가 가진다.
+//   checks 는 set 으로 쓰지 못한다. item, items 의 칸과 view 의 단계 줄(lines 의 check), list 의 줄 끝 표시로 보인다.
+//   clear-done 은 단계 번호를 새 번호로 바꾸고 지운 단계의 정의는 뺀다. undo 가 check 반영을 되돌리면 다시 연 단계의 정의를 지운다.
+//   결과 JSON: {"check": {"id", "step", "run", "expect", "pr", "attachedAt", "body"}} 이나 {"check": {"id", "step", "cleared": true}}.
 //
 // 쓰기는 <보드 파일>.lock 을 읽기부터 저장까지 잡는다. 기본 5초 대기, 30초 넘은 잠금은 넘겨받는다.
 // list, steps, view, get, item, items 는 잠그지 않는다. BOARD_LOCK_WAIT_MS 는 테스트용 기다리는 한도다.
@@ -112,7 +120,7 @@ const ROW_STAGES = /^\s*(?:pr=\d+\s*,\s*)?merge=\d+\s*$/
 const PR_FIELDS: ReadonlySet<string> = new Set(['pr', 'merged-pr'])
 // 번호 하나와 구분자만 든 값. 「#492, #495」 「492/495」 를 받는다
 const PR_LIST = /^\s*#?\d+(?:\s*[,/ ]\s*#?\d+)*\s*$/
-const COMMANDS = ['undo', 'set', 'detail-edit', 'detail-add', 'step', 'steps', 'mark', 'del', 'list', 'step-edit', 'step-add', 'step-mark', 'view', 'get', 'item', 'items', 'del-done', 'clear-done', 'worker-add', 'worker-end', 'worker-set', 'worker-link', 'feature-advance']
+const COMMANDS = ['undo', 'step-check', 'set', 'detail-edit', 'detail-add', 'step', 'steps', 'mark', 'del', 'list', 'step-edit', 'step-add', 'step-mark', 'view', 'get', 'item', 'items', 'del-done', 'clear-done', 'worker-add', 'worker-end', 'worker-set', 'worker-link', 'feature-advance']
 const ROLES = ['impl', 'follow', 'review', 'verify']
 const MARKS = ['auto', 'ask', 'wait', 'plain']
 // 자동 반영 기록이 보는 칸. 줄은 단계 번호로, 단계가 아닌 줄은 한 덩어리로 따로 본다
@@ -120,8 +128,8 @@ const AUTO_FIELDS = ['status', 'pr', 'merged-pr', 'progress', 'worktree', 'featu
 const AUTO_FLAG = /^(merge|link|check):([1-9]\d*)$/
 const AUTO_EXTEND_MS = 60 * 60 * 1000
 const USAGE =
-  '사용법: board.ts {set,detail-edit,detail-add,step,steps,mark,del,list,step-edit,step-add,step-mark,view,get,item,items,del-done,clear-done,worker-add,worker-end,worker-set,worker-link,feature-advance,undo} [id] [status] [--undo] [--title T] [--owner O] [--pr P] [--worktree W] [--branch B] ' +
-  '[--dispatch D] [--keep-current ROLE] [--keep-dispatch D] [--clear] [--exact] [--all] [--except ID,ID] [--if-rev REV] [--create-only] [--event "PR 사건"] [--task URL] [--task-ref REF] [--fill] [--if-task-ref REF] [--progress N/M] [--stages S] [--priority N|none] [--request-from R] [--request-to R] [--detail D] [--next N] [--auto K:N] [--auto-extend K:N] [--file F]'
+  '사용법: board.ts {set,detail-edit,detail-add,step,steps,mark,del,list,step-edit,step-add,step-mark,view,get,item,items,del-done,clear-done,worker-add,worker-end,worker-set,worker-link,feature-advance,undo,step-check} [id] [status] [--undo] [--title T] [--owner O] [--pr P] [--worktree W] [--branch B] ' +
+  '[--dispatch D] [--keep-current ROLE] [--keep-dispatch D] [--clear] [--exact] [--all] [--except ID,ID] [--if-rev REV] [--create-only] [--event "PR 사건"] [--task URL] [--task-ref REF] [--fill] [--if-task-ref REF] [--progress N/M] [--stages S] [--priority N|none] [--request-from R] [--request-to R] [--detail D] [--next N] [--auto K:N] [--auto-extend K:N] [--run C] [--expect E] [--file F]'
 // --help 가 내는 글. 사용법 줄 뒤에 머리 설명을 붙인다
 const HELP = `${USAGE}
 쓰기 잠금: <보드 파일>.lock, 5초 대기, 30초 뒤 넘겨받기. list, steps, view, get, item, items 는 잠그지 않는다.
@@ -139,6 +147,8 @@ const HELP = `${USAGE}
   board.ts feature-advance <id> (--pr N | --report dispatch) --done 1,2 [--add 글] [--final] --status doing|done --if-rev 지문
     (기능 PR 의 머지와 다음 단계를 한 번에 저장한다)
   board.ts undo <id>   (마지막 자동 반영 하나를 되돌린다. 반영 뒤 기록한 줄이나 칸이 바뀌었으면 거절한다)
+  board.ts step-check <id> <번호> --run <명령> --expect <글> --pr <N>   (배포 뒤 확인을 단계에 붙인다. 같은 단계의 앞 정의를 바꾼다)
+  board.ts step-check <id> <번호> --clear   (그 단계의 확인을 뗀다)
   쓰기 명령의 --auto <merge|link|check>:<PR> 는 그 반영을 항목의 auto-undo 에 기록하고, --auto-extend 는 1시간 안의 같은 반영에 더한다
   대표 칸은 가장 최근의 작업 중 구현·후속 줄이다. 리뷰·검증 줄은 대표가 되지 않는다. 줄 필드는 docs/data-schema.md 를 따른다.
   board.ts step-edit <id> <번호> <글> [--event "PR 사건"]
@@ -375,6 +385,8 @@ type Args = {
   keepCurrent?: string
   keepDispatch?: string
   clear?: boolean
+  run?: string
+  expect?: string
   auto?: { kind: string; pr: string; extend: boolean }
   fields: Partial<Record<(typeof FIELDS)[number], string>>
   priority?: string
@@ -427,6 +439,8 @@ function parse(argv: string[]): Args | 'help' {
     file: { type: 'string' },
     auto: { type: 'string' },
     'auto-extend': { type: 'string' },
+    run: { type: 'string' },
+    expect: { type: 'string' },
   } as const
   // feature-advance 옵션은 온 이름으로 받아 기존 줄임말(예: --s 는 --stages)을 지킨다.
   const args = expand(argv, [...Object.keys(options), 'help'], ['undo', 'exact', 'all', 'fill', 'help', 'clear', 'create-only', 'final', 'feature-report'], ['done', 'add', 'status', 'final', 'report', 'feature-report'])
@@ -448,7 +462,13 @@ function parse(argv: string[]): Args | 'help' {
   if (cmd === 'worker-set' && (!id || status !== undefined || !values.worktree?.trim())) throw new Error('worker-set 에는 id 와 --worktree 가 필요하다')
   if (values.dispatch !== undefined && !['worker-add', 'worker-end'].includes(cmd)) throw new Error('--dispatch 는 worker-add, worker-end 에만 쓴다')
   if ((values['keep-current'] !== undefined || values['keep-dispatch'] !== undefined) && cmd !== 'worker-add') throw new Error('--keep-current, --keep-dispatch 는 worker-add 에만 쓴다')
-  if (values.clear !== undefined && cmd !== 'worker-end') throw new Error('--clear 는 worker-end 에만 쓴다')
+  if (values.clear !== undefined && !['worker-end', 'step-check'].includes(cmd)) throw new Error('--clear 는 worker-end, step-check 에만 쓴다')
+  if ((values.run !== undefined || values.expect !== undefined) && cmd !== 'step-check') throw new Error('--run, --expect 는 step-check 에만 쓴다')
+  if (cmd === 'step-check' && (!id || !/^[1-9]\d*$/.test(status ?? '') || (values.clear
+    ? [values.run, values.expect, values.pr].some((value) => value !== undefined)
+    : !values.run?.trim() || !values.expect || !/^#?[1-9]\d*$/.test(values.pr ?? '')))) {
+    throw new Error('step-check 에는 id, 단계 번호와 --run, --expect, --pr(PR 번호 하나)가 필요하다. 떼려면 --clear 만 준다')
+  }
   if (cmd === 'worker-add' && (!id || !ROLES.includes(status ?? '') || !values.worktree?.trim() || (values['keep-current'] !== undefined && !ROLES.includes(values['keep-current'])))) throw new Error('worker-add 에는 id, 역할(impl|follow|review|verify), --worktree 가 필요하다')
   if (cmd === 'worker-end' && (!id || !['done', 'lost'].includes(status ?? '') || (values.dispatch !== undefined) === (values.worktree !== undefined) || !(values.dispatch ?? values.worktree)?.trim())) throw new Error('worker-end 에는 id, done|lost 와 --dispatch 또는 --worktree 하나가 필요하다')
   if (values.all && (!['del-done', 'clear-done'].includes(cmd) || id !== undefined)) throw new Error('--all 은 del-done, clear-done 에만 id 없이 쓴다')
@@ -485,7 +505,7 @@ function parse(argv: string[]): Args | 'help' {
   const fields: Args['fields'] = {}
   for (const key of FIELDS) if (values[key] !== undefined) fields[key] = values[key]
   const auto = autoValue === undefined ? undefined : { kind: AUTO_FLAG.exec(autoValue)![1], pr: AUTO_FLAG.exec(autoValue)![2], extend: values['auto-extend'] !== undefined }
-  return { auto, cmd, id, status: values.status ?? status, text, featureSteps: values['feature-steps'], todoSteps: values['todo-steps'], featureStages: values['feature-stage'], advanceDone: values.done, advanceAdd: values.add, advanceFinal: values.final, report: values.report, featureReport: values['feature-report'], dispatch: values.dispatch, keepCurrent: values['keep-current'], keepDispatch: values['keep-dispatch'], clear: values.clear, fill: values.fill, ifTaskRef: values['if-task-ref'], undo: values.undo ?? false, exact: values.exact ?? false, all: values.all ?? false, except: values.except?.split(',').map((one) => one.trim()).filter(Boolean), ifRev: values['if-rev'], createOnly: values['create-only'], event: values.event, condition, fields, priority: values.priority, detail: values.detail, next: values.next, file: values.file }
+  return { auto, cmd, id, status: values.status ?? status, text, featureSteps: values['feature-steps'], todoSteps: values['todo-steps'], featureStages: values['feature-stage'], advanceDone: values.done, advanceAdd: values.add, advanceFinal: values.final, report: values.report, featureReport: values['feature-report'], dispatch: values.dispatch, keepCurrent: values['keep-current'], keepDispatch: values['keep-dispatch'], clear: values.clear, run: values.run, expect: values.expect, fill: values.fill, ifTaskRef: values['if-task-ref'], undo: values.undo ?? false, exact: values.exact ?? false, all: values.all ?? false, except: values.except?.split(',').map((one) => one.trim()).filter(Boolean), ifRev: values['if-rev'], createOnly: values['create-only'], event: values.event, condition, fields, priority: values.priority, detail: values.detail, next: values.next, file: values.file }
 }
 
 // pr 칸과 merged-pr 칸의 저장 값. PR 번호 하나면 숫자, 여럿이면 「492, 495」 문자열이다. PR 번호만 든 값이 아니면 그대로 둔다
@@ -502,13 +522,38 @@ function find(board: Board, id: string): Item | undefined {
 
 function linesOf(item: Item) {
   const [source] = stepSource(item)
+  const checks = checksOf(item)
   return ['details', 'next'].flatMap((key) => ((item[key] ?? []) as Line[])
     .filter((line) => line.text.trim())
-    .map((line) => ({ number: key === source ? parseStep(line)?.[0] ?? null : null, done: line.done, text: line.text, in: key })))
+    .map((line) => {
+      const number = key === source ? parseStep(line)?.[0] ?? null : null
+      const check = number === null ? undefined : checks.find((one) => one.step === number)
+      return { number, done: line.done, text: line.text, in: key, ...(check ? { check } : {}) }
+    }))
+}
+
+// === 배포 뒤 확인(머리 주석의 「배포 뒤 확인」) ===
+// body 는 붙일 때의 단계 글에서 번호를 뺀 것이다. 루프가 끝내기 직전에 같은 단계인지 본다. clear-done 이 번호를 다시 매겨도 그대로다
+type StepCheck = { step: number; run: string; expect: string; pr: string; attachedAt: string; body: string }
+
+function checksOf(item: Item): StepCheck[] {
+  if (!Array.isArray(item.checks)) return []
+  return item.checks.filter((one): one is StepCheck => one !== null && typeof one === 'object' &&
+    Number.isInteger((one as StepCheck).step) && typeof (one as StepCheck).run === 'string' && typeof (one as StepCheck).expect === 'string')
+}
+
+function setChecks(item: Item, checks: StepCheck[]): void {
+  if (checks.length) item.checks = [...checks].sort((a, b) => a.step - b.step)
+  else delete item.checks
+}
+
+// list 의 단계 줄 끝 표시
+function checkMark(check: StepCheck): string {
+  return `  [확인: ${check.run} → ${check.expect}]`
 }
 function itemObject(item: Item) {
   const result: Record<string, unknown> = {}
-  for (const key of ['id', 'title', 'status', 'owner', 'pr', 'merged-pr', 'branch', 'worktree', 'task', 'task-ref', 'stages', 'feature', 'feature-repo', 'request-from', 'request-to', 'feature-final-pr', 'feature-final-report', 'createdAt', 'stepAt', 'workers']) {
+  for (const key of ['id', 'title', 'status', 'owner', 'pr', 'merged-pr', 'branch', 'worktree', 'task', 'task-ref', 'stages', 'feature', 'feature-repo', 'request-from', 'request-to', 'feature-final-pr', 'feature-final-report', 'createdAt', 'stepAt', 'workers', 'checks']) {
     if (key in item) result[key] = item[key]
   }
   if (isBoardPriority(item.priority)) result.priority = item.priority
@@ -631,6 +676,7 @@ function clearDone(item: Item): ClearResult | string {
       } else kept.push(line)
     }
     item[source] = kept
+    if ('checks' in item) setChecks(item, checksOf(item).flatMap((one) => { const to = numbers.get(one.step); return to === undefined ? [] : [{ ...one, step: to }] }))
     if ('stages' in item) {
       const stages = remapStages(item.stages, numbers)
       if (stages === null) delete item.stages
@@ -800,7 +846,7 @@ function restoreAuto(item: Item, before: Snap): void {
 
 type View = ReturnType<typeof itemView>
 // 읽기는 false, 기존 쓰기는 true, 결과를 내는 쓰기는 잠금 안에서 만든 항목 값이다.
-function apply(a: Args, board: Board): boolean | View | { deleted: unknown[] } | { undone: { id: string; kind: string; pr: string } } | { cleared: ClearResult[]; skipped: { id: unknown; reason: string }[] } | 'empty' {
+function apply(a: Args, board: Board): boolean | View | { deleted: unknown[] } | { undone: { id: string; kind: string; pr: string } } | { check: Record<string, unknown> } | { cleared: ClearResult[]; skipped: { id: unknown; reason: string }[] } | 'empty' {
   if (a.cmd === 'items') {
     const statuses = a.id === undefined ? null : a.id.split(',').map((value) => value.trim())
     const invalid = statuses?.find((value) => !STATUSES.includes(value))
@@ -813,7 +859,18 @@ function apply(a: Args, board: Board): boolean | View | { deleted: unknown[] } |
       const status = typeof item.status === 'string' ? item.status : String(item.status ?? '?')
       const priority = isBoardPriority(item.priority) ? `   우선순위 ${item.priority}` : ''
       process.stdout.write(`${ljust(status, 7)} ${ljust(String(item.id), 16)} ${String(item.title ?? '')}   ${progressText(item)}${priority}\n`)
-      allLines(item).forEach((line, index) => process.stdout.write(lineText(index + 1, line)))
+      const [source] = stepSource(item)
+      const checks = checksOf(item)
+      let index = 0
+      for (const key of ['details', 'next']) {
+        for (const line of Array.isArray(item[key]) ? (item[key] as Line[]) : []) {
+          if (!line.text.trim()) continue
+          index += 1
+          const number = key === source ? parseStep(line)?.[0] : undefined
+          const check = number === undefined ? undefined : checks.find((one) => one.step === number)
+          process.stdout.write(check ? lineText(index, line).replace(/\n$/, `${checkMark(check)}\n`) : lineText(index, line))
+        }
+      }
     }
     return false
   }
@@ -862,8 +919,30 @@ function apply(a: Args, board: Board): boolean | View | { deleted: unknown[] } |
       if (remaining.length) item.pr = prValue(remaining.join(', '))
       else delete item.pr
     }
+    if (record.kind === 'check') {
+      // 다시 연 단계의 확인을 지운다. 코디네이터가 다시 붙일 때까지 루프가 돌리지 않는다
+      const reopened = new Set(Object.keys(record.after?.lines ?? {}).filter((key) => /^\d+$/.test(key)).map(Number))
+      setChecks(item, checksOf(item).filter((one) => !reopened.has(one.step)))
+    }
     delete item['auto-undo']
     return { undone: { id, kind: record.kind, pr } }
+  }
+  if (a.cmd === 'step-check') {
+    const item = find(board, id)
+    if (!item) throw new Refused(`항목이 없다: ${id}`)
+    const number = Number(a.status)
+    const rest = checksOf(item).filter((one) => one.step !== number)
+    if (a.clear) {
+      if (rest.length === checksOf(item).length) throw new Refused(`${number} 번 단계에 붙은 확인이 없다: ${id}`)
+      setChecks(item, rest)
+      return { check: { id, step: number, cleared: true } }
+    }
+    const { lines, index } = findStep(item, id, number)
+    if (lines[index].done) throw new Refused(`${number} 번 단계는 이미 끝났다. 끝난 단계에는 확인을 붙이지 않는다: ${id}`)
+    const body = lines[index].text.replace(/^\s*\d+[.)]?\s*/, '')
+    const check: StepCheck = { step: number, run: a.run!.trim(), expect: a.expect!, pr: a.fields.pr!.replace('#', ''), attachedAt: new Date().toISOString(), body }
+    setChecks(item, [...rest, check])
+    return { check: { id, ...check } }
   }
   if (a.cmd === 'feature-advance') {
     const item = find(board, id)
