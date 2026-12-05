@@ -549,14 +549,15 @@ test('다시 연 리뷰 항목은 지난 끝남과 지난 완료 보고로 닫�
   assert.equal((r.board['review-pr-7'].details as any[])[0].done, false)
 })
 
-test('시각 wait 는 첫 단계가 아니어도 지난 줄만 끝내며 항목 상태는 유지한다', () => {
+test('시각 wait 는 첫 단계가 아니어도 지난 줄만 끝내고, 표시 없는 단계가 열린 wait 항목만 doing 으로 되돌린다', () => {
   const details = ['참고: 설명', '1. 아직 앞 단계', '2. [wait: 2020-01-01 00:00] 지난 시각',
     '3. [wait: 2099-01-01 00:00] 미래', '4. [wait: 2026-02-30 00:00] 잘못된 날짜', '5. [wait: 내일 아침] 글', '6. [wait] 조건']
   const result = sync(['doing', 'wait', 'todo', 'done'].map(status => ({ id: status, status, details })))
   assert.equal(result.code, 0, result.result.stderr)
   for (const status of ['doing', 'wait', 'todo', 'done']) {
     const item = result.board[status]
-    assert.equal(item.status, status)
+    // 표시 없는 앞 단계가 열려 있으면 wait 만 doing 이 된다. doing 은 그대로다
+    assert.equal(item.status, status === 'wait' ? 'doing' : status)
     const rows = item.details as Array<Json | string>
     const marked = rows.filter(row => typeof row === 'object' && row.done === true).map(row => (row as Json).text)
     assert.deepEqual(marked, status === 'done' ? [] : [details[2]])
@@ -1598,4 +1599,150 @@ test('PR 없는 기능 단계는 담당자의 성공 보고로만 다음 차례�
   const replay = run(['--board', board, '--repo', tmp, '--worker-ends', '{"d1":"done"}'])
   assert.equal(replay.code, 0, replay.stderr)
   assert.deepEqual(load().a.details, expected)
+})
+
+describe('사람 차례만 남은 항목', () => {
+  const line = (text: string) => [step(text, false)]
+  const git = (...args: string[]) => {
+    const done = spawnSync('git', ['-C', tmp, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' })
+    assert.equal(done.status, 0, done.stderr)
+  }
+
+  test('사람 차례만 남은 doing 은 wait 가 되고, 일이나 worker 나 열린 PR 이 있으면 doing 으로 남거나 되돌아온다', () => {
+    states['7'] = 'OPEN'
+    states['8'] = 'CLOSED'
+    const got = sync([
+      { id: 'ask', status: 'doing', details: line('1. [ask] 확인') },
+      { id: 'user', status: 'doing', details: line('1. [wait: 사용자 확인] 답') },
+      { id: 'reply', status: 'doing', details: line('1. [wait: ai-analysis 회신] 답') },
+      { id: 'bare', status: 'doing', details: line('1. [wait] 답') },
+      { id: 'baddate', status: 'doing', details: line('1. [wait: 2026-02-30 00:00] 날짜') },
+      { id: 'badevent', status: 'doing', details: line('1. [wait: 사건 Bad_Name] 사건') },
+      { id: 'openpr', status: 'doing', pr: 7, details: line('1. [ask] 확인') },
+      { id: 'closedpr', status: 'doing', pr: 8, details: line('1. [ask] 확인') },
+      { id: 'unknown', status: 'doing', pr: 99, details: line('1. [ask] 확인') },
+      { id: 'working', status: 'doing', details: line('1. [ask] 확인'), workers: [worker('impl', 'w', 'd-live')] },
+      { id: 'plain', status: 'doing', details: [step('1. [ask] 확인', false), step('2. 구현', false)] },
+      { id: 'auto', status: 'doing', details: line('1. [auto] 구현') },
+      { id: 'future', status: 'doing', details: line('1. [wait: 2099-01-01 00:00] 미래') },
+      { id: 'event', status: 'doing', details: line('1. [wait: 사건 dev-eval] 배포') },
+      { id: 'mixed', status: 'doing', details: [step('1. [ask] 확인', false), step('2. [wait: 2099-01-01 00:00] 미래', false)] },
+      { id: 'stay', status: 'wait', details: line('1. [ask] 확인') },
+      { id: 'back-worker', status: 'wait', details: line('1. [ask] 확인'), workers: [worker('impl', 'w', 'd-back')] },
+      { id: 'back-tree', status: 'wait', worktree: 'old', details: line('1. [ask] 확인') },
+      { id: 'back-plain', status: 'wait', details: line('1. 구현') },
+      { id: 'back-auto', status: 'wait', details: line('1. [auto] 구현') },
+      { id: 'stay-future', status: 'wait', details: line('1. [wait: 2099-01-01 00:00] 미래') },
+      { id: 'stay-event', status: 'wait', details: line('1. [wait: 사건 dev-eval] 배포') },
+      { id: 'stay-merge', status: 'wait', details: line('1. [merge] 머지') },
+      { id: 'decide', status: 'decide', details: line('1. [ask] 확인') },
+      { id: 'tagged', status: 'doing', details: [step('1. [ask] 확인', false), step('2. 머지 (#8 merge)', false)] },
+      { id: 'finished', status: 'done', details: line('1. [ask] 확인') },
+      { id: 'todo', status: 'todo', details: line('1. [ask] 확인') },
+      { id: 'goal', status: 'goal', details: line('1. [ask] 확인') },
+      { id: 'noprogress', status: 'wait', pr: 7 },
+      { id: 'progress', status: 'wait', pr: 7, progress: '0/1' },
+      { id: 'unknown-wait', status: 'wait', pr: 99, details: line('1. 구현') },
+      { id: 'closing', status: 'doing', details: [step('1. [wait: 2020-01-01 00:00] 지난 시각', false), step('2. [ask] 확인', false)] },
+      { id: 'only-past', status: 'doing', details: line('1. [wait: 2020-01-01 00:00] 지난 시각') },
+    ])
+    assert.equal(got.code, 0, got.result.stderr)
+    const expectStatus: Record<string, string> = {
+      ask: 'wait', user: 'wait', reply: 'wait', bare: 'wait', baddate: 'wait', badevent: 'wait',
+      openpr: 'doing', closedpr: 'wait', unknown: 'doing', working: 'doing', plain: 'doing', auto: 'doing',
+      future: 'doing', event: 'doing', mixed: 'doing',
+      stay: 'wait', 'back-worker': 'doing', 'back-tree': 'doing', 'back-plain': 'doing', 'back-auto': 'doing',
+      'stay-future': 'wait', 'stay-event': 'wait', 'stay-merge': 'wait',
+      decide: 'decide', tagged: 'doing', finished: 'done', todo: 'todo', goal: 'wait',
+      noprogress: 'wait', progress: 'doing', 'unknown-wait': 'wait', closing: 'wait', 'only-past': 'doing',
+    }
+    for (const [id, status] of Object.entries(expectStatus)) assert.equal(got.board[id].status, status, id)
+    assert.match(got.result.stdout, /ask 는 열린 단계가 모두 사람 차례이고 살아 있는 worker 와 열린 PR 이 없어 wait 로 바꾼다/)
+    assert.match(got.result.stdout, /back-plain 는 사람 차례만 남은 상태가 아니어서 doing 으로 바꾼다/)
+    assert.deepEqual(got.board.closing.details, [step('1. [wait: 2020-01-01 00:00] 지난 시각', true), step('2. [ask] 확인', false)])
+    assert.equal((got.board['only-past'].details as Json[])[0].done, true)
+    assert.equal((got.board.finished.details as Json[])[0].done, false)
+  })
+
+  test('이번 틱에 끝나는 worker 는 살아 있지 않아 사람 차례 항목을 wait 로 바꾼다', () => {
+    const got = sync([{ id: 'ended', status: 'doing', details: line('1. [ask] 확인'), workers: [worker('impl', 'w', 'd-end')] }], ['--worker-ends', '{"d-end":"done"}'])
+    assert.equal(got.code, 0, got.result.stderr)
+    assert.equal(got.board.ended.status, 'wait')
+    assert.equal((got.board.ended.workers as Json[])[0].status, 'done')
+  })
+
+  test('git 저장소에서 없어진 워크트리는 죽은 worker 이고 브랜치 워크트리는 살아 있다', () => {
+    git('init', '-q', '-b', 'main')
+    git('commit', '-q', '--allow-empty', '-m', 'init')
+    git('worktree', 'add', '-q', '-b', 'feat/live', join(tmp, 'live'))
+    const got = sync([
+      { id: 'missing', status: 'doing', worktree: 'missing', details: line('1. [ask] 확인') },
+      { id: 'live', status: 'wait', branch: 'feat/live', details: line('1. [ask] 확인') },
+    ])
+    assert.equal(got.code, 0, got.result.stderr)
+    assert.equal(got.board.missing.status, 'wait')
+    assert.equal(got.board.live.status, 'doing')
+  })
+
+  test('자동 진행이 꺼지면 ask 는 사람 차례가 아니고 글 wait 는 그대로다', () => {
+    mkdirSync(join(tmp, '.orch'), { recursive: true })
+    writeFileSync(join(tmp, '.orch', 'config.json'), JSON.stringify({ board: { auto_advance: false } }))
+    const got = sync([
+      { id: 'ask', status: 'doing', details: line('1. [ask] 확인') },
+      { id: 'user', status: 'doing', details: line('1. [wait: 사용자 확인] 답') },
+      { id: 'back-ask', status: 'wait', details: line('1. [ask] 확인') },
+    ])
+    assert.equal(got.code, 0, got.result.stderr)
+    assert.equal(got.board.ask.status, 'doing', 'ask')
+    assert.equal(got.board.user.status, 'wait', 'user')
+    assert.equal(got.board['back-ask'].status, 'doing', 'back-ask')
+  })
+
+  test('자동 진행 값을 읽지 못하면 사람 차례 상태를 바꾸지 않는다', () => {
+    mkdirSync(join(tmp, '.orch'), { recursive: true })
+    writeFileSync(join(tmp, '.orch', 'config.json'), JSON.stringify({ board: { auto_advance: 'no' } }))
+    const got = sync([{ id: 'ask', status: 'doing', details: line('1. [ask] 확인') }])
+    assert.equal(got.code, 0, got.result.stderr)
+    assert.equal(got.board.ask.status, 'doing')
+    assert.match(got.result.stderr, /auto_advance/)
+  })
+
+  test('pr 칸의 뒤 PR 이 열려 있거나 상태를 읽지 못하면 사람 차례로 상태를 바꾸지 않는다', () => {
+    states['7'] = 'CLOSED'
+    states['8'] = 'OPEN'
+    states['9'] = 'CLOSED'
+    const open = sync([
+      { id: 'doing', status: 'doing', pr: '7, 8', details: line('1. [ask] 확인') },
+      { id: 'back', status: 'wait', pr: '7, 8', details: line('1. [ask] 확인') },
+      { id: 'closed', status: 'doing', pr: '7, 9', details: line('1. [ask] 확인') },
+    ])
+    assert.equal(open.code, 0, open.result.stderr)
+    assert.equal(open.board.doing.status, 'doing', 'doing')
+    assert.equal(open.board.back.status, 'doing', 'back')
+    assert.equal(open.board.closed.status, 'wait', 'closed')
+    delete states['8']
+    const unknown = sync([
+      { id: 'doing', status: 'doing', pr: '7, 8', details: line('1. [ask] 확인') },
+      { id: 'stay', status: 'wait', pr: '7, 8', details: line('1. [ask] 확인') },
+    ])
+    assert.equal(unknown.code, 0, unknown.result.stderr)
+    assert.equal(unknown.board.doing.status, 'doing', 'unknown-doing')
+    assert.equal(unknown.board.stay.status, 'wait', 'unknown-stay')
+  })
+
+  test('기능 머지 틱은 doing 으로 남고, 다음 틱에 사람 차례만 남으면 wait 가 된다', () => {
+    states['77'] = 'MERGED'
+    const item = { id: 'a', status: 'doing', feature: 'docs/features/a', 'feature-repo': tmp, pr: 77,
+      workers: [{ worktree: 'old', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
+      details: [step('1. 기능 technical-design', false)] }
+    const first = sync([item])
+    assert.equal(first.code, 0, first.result.stderr)
+    assert.equal(first.board.a.status, 'doing')
+    const expected = [step('1. 기능 technical-design', true), step('2. [ask] 기능 implementation 1/1', false)]
+    assert.deepEqual(first.board.a.details, expected)
+    const again = sync([first.board.a])
+    assert.equal(again.code, 0, again.result.stderr)
+    assert.equal(again.board.a.status, 'wait')
+    assert.deepEqual(again.board.a.details, expected)
+  })
 })

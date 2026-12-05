@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { LIMITED_PAUSE_MS as PAUSE, readyNotices, waitTimeMs } from '../scripts/core/step-ready.ts'
+import { humanTurn, LIMITED_PAUSE_MS as PAUSE, readyNotices, waitTimeMs } from '../scripts/core/step-ready.ts'
 import type { ReadyNotice, ReadyStep } from '../scripts/core/step-ready.ts'
 
 const now = 2_000_000_000
@@ -51,4 +51,23 @@ test('시각은 로컬 시간으로 읽으며 자동 보정된 날짜와 글 조
   assert.deepEqual([local.getFullYear(), local.getMonth(), local.getDate(), local.getHours(), local.getMinutes()], [2026, 10, 12, 19, 5])
   for (const value of [null, '내일 아침', '2026-02-30 19:00', '2026-13-01 19:00', '2026-11-12 24:00', '2026-11-12 19:60', '2026-1-12 19:00'])
     assert.equal(waitTimeMs(value), null, String(value))
+})
+
+test('사람 차례는 ask 와 시각도 사건도 아닌 wait 다', () => {
+  const human: Array<[string | null, string | null]> = [
+    ['ask', null],
+    ['wait', '사용자 확인'],
+    ['wait', 'ai-analysis 회신'],
+    ['wait', null],
+    ['wait', '2026-02-30 19:00'],
+    ['wait', '사건 Bad_Name'],
+  ]
+  const loop: Array<[string | null, string | null]> = [
+    ['wait', '2026-11-12 19:05'],
+    ['wait', '사건 dev-eval'],
+    ['auto', null],
+    [null, null],
+  ]
+  for (const [mark, condition] of human) assert.equal(humanTurn(mark, condition), true, `${mark} ${condition}`)
+  for (const [mark, condition] of loop) assert.equal(humanTurn(mark, condition), false, `${mark} ${condition}`)
 })

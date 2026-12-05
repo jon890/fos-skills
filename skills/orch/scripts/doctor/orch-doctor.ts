@@ -61,6 +61,11 @@
 //     config.json 의 adr.dirs 가 없을 때 낸다. 색인 생성이나 번호 붙은 ADR 은 병렬 PR 의 번호 충돌 가능성을 드러내며, 경고라 종료 코드를 바꾸지 않는다.
 //     MISSING-BOARD <절>.board <경로> 는 finish.board 나 cleanup.board 가 적은 보드 파일이 없을 때 낸다. 마무리와 정리가 빈 보드로 판정하므로
 //     알린다(옛 .omc/board.json 을 그대로 둔 설정이 있었다, 2026-12-03). 경고라 종료 코드를 바꾸지 않는다.
+//     BOARD-FEATURE-MISSING <항목> <경로> 는 done 과 goal 이 아닌 항목의 feature 폴더가 없을 때 낸다. 기능 id 는 경로의 마지막 폴더 이름이다.
+//     같은 id 폴더가 docs/features 아래 다른 곳에 하나면 다음 줄에 feature 경로를 바꾸는 orch board 명령이 없다는 사실과 후보 경로를 낸다.
+//     그 명령은 만들지 않는다. 둘 이상이면 후보만 낸다. feature-repo 가 있으면 그 checkout 만 보고, 그 checkout 이 없으면 후보를 내지 않는다.
+//     finish.board 가 비어 있지 않은 문자열이면 그 파일만 본다. 없거나 빈 문자열이면 git 저장소의 기본 보드만 본다. 문자열이 아니면 건너뛴다.
+//     보드가 없거나 JSON 이 깨졌으면 내지 않는다. 경고라 종료 코드를 바꾸지 않는다.
 //     OLD-PREVIEWS <폴더> 는 옛 미리보기 폴더(.omc/previews)에 파일이 남았을 때 낸다. 미리보기 자리는 <orch 루트>/previews 이고
 //     `orch doctor migrate` 가 옮긴다. 경고라 종료 코드를 바꾸지 않는다.
 //
@@ -214,6 +219,7 @@
 //     FEEDBACK-OPEN-DELEGATED <개수> reviewer=<담당>  위임된 스킬 개선 후보가 있다
 //     FEEDBACK-NOTICE <제목>: <결과>             받은 반영·기각 결과. 출력 뒤 휴지통으로 옮긴다
 //     QUEUE-STUCK pid <pid> #<PR> <단계> <분>분째 그대로다  머지 큐가 멈춘 것 같다(위 「멈춘 큐 판정」). 다음 줄에 멈추는 명령이 온다
+//     BOARD-FEATURE-MISSING <항목> <경로>         feature 폴더가 없다(위 「저장소 판정」). 후보가 하나면 다음 줄에 고칠 명령이 없다는 사실과 후보가 온다. 둘 이상이면 후보만 온다
 //     STUDY-OPEN <개수> <폴더>                    글을 쓰지도 빼지도 않은 공부 후보가 있다(위 「공부 후보 판정」)
 //     ORCA-SHAPE worker-list <키,키>              worker-list 행에 orch 가 읽는 키가 없다(위 「Orca 형식 판정」). 다음 줄에 안내가 온다
 //     CLI-MISSING <경로>, CLI-STALE <경로>        ~/.local/bin/orch 가 없거나 낡았다(위 「orch 명령 판정」). 다음 줄에 고칠 명령이 온다
@@ -230,7 +236,7 @@
 // 짧은 출력(진입점의 orch doctor, lib/output.ts): 판정 줄과 그 뒤 들여 쓴 고칠 줄(고칠 명령, 새 꼴, 명령)만 낸다. `  안내:` 줄은 --full 이다.
 //
 // 종료 코드:
-//     0  STALE, MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, OLD-INBOX-FILTER, LEGACY-REVIEW-KEY, DRAFT-CI-RETIRED, RETIRED-TEXT, PRIVATE-WORDS-MISSING, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, QUEUE-STUCK, STUDY-OPEN, ORCA-SHAPE, CODEX-OUTDATED, CODEX-HOOK-TRUST-ARG-MISSING, HOOK-*(HOOK-FAIL 포함), CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER 줄은 있을 수 있다)
+//     0  STALE, MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, OLD-INBOX-FILTER, LEGACY-REVIEW-KEY, DRAFT-CI-RETIRED, RETIRED-TEXT, PRIVATE-WORDS-MISSING, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, QUEUE-STUCK, BOARD-FEATURE-MISSING, STUDY-OPEN, ORCA-SHAPE, CODEX-OUTDATED, CODEX-HOOK-TRUST-ARG-MISSING, HOOK-*(HOOK-FAIL 포함), CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER 줄은 있을 수 있다)
 //     1  STALE, MISSING, UNANSWERED 나 INVALID-CONFIG 가 있다
 //     2  사용법 오류
 //
@@ -243,7 +249,7 @@ import { legacyBoardRoot, resolveBoardSetting } from '../lib/board-file.ts'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync } from 'node:fs'
 import { bundleRoot, installLayout, staleBundle, staleLoopBundles } from '../lib/loop-bundle.ts'
 import { homedir, tmpdir } from 'node:os'
-import { basename, delimiter, dirname, join, relative, resolve, sep } from 'node:path'
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -514,6 +520,7 @@ function checkRepo(repo: string, schema: Schema | null, read: ReturnType<typeof 
       }
     }
     lines.push(...missingBoardFiles(repo, config))
+    lines.push(...missingFeatureLines(repo, config))
   }
   lines.push(...oldPreviews(repo))
   lines.push(...legacyInboxFilter(repo, config))
@@ -531,6 +538,126 @@ function checkRepo(repo: string, schema: Schema | null, read: ReturnType<typeof 
 }
 
 // 머리 주석의 MISSING-BOARD. 설정이 적은 보드 파일이 없으면 마무리와 정리가 빈 보드로 판정한다
+// 머리 주석의 BOARD-FEATURE-MISSING. feature 경로를 바꾸는 orch board 명령은 없다.
+function missingFeatureLines(repo: string, config: Config): string[] {
+  const file = featureBoardFile(repo, config)
+  if (!file) return []
+  let items: Record<string, unknown>[]
+  try {
+    const raw = (JSON.parse(readFileSync(file, 'utf8')) as { items?: unknown }).items
+    const rows: unknown[] = Array.isArray(raw) ? raw : isObject(raw) ? Object.values(raw) : []
+    items = rows.filter((row): row is Record<string, unknown> => isObject(row))
+  } catch {
+    return []
+  }
+  const lines: string[] = []
+  for (const item of items) {
+    if (item.status === 'done' || item.status === 'goal') continue
+    const feature = typeof item.feature === 'string' ? item.feature.trim() : ''
+    const id = typeof item.id === 'string' ? item.id.trim() : ''
+    if (!feature || !id || /[\r\n\s]/.test(feature) || /[\r\n\s]/.test(id)) continue
+    const checkout = featureCheckout(repo, item)
+    if (featureDirExists(checkout, feature)) continue
+    lines.push(`BOARD-FEATURE-MISSING ${id} ${feature}`)
+    const name = featureId(feature)
+    const candidates = checkout && name && name !== '.' && name !== '..' ? featureCandidates(checkout, name, feature) : []
+    if (candidates.length === 1) {
+      lines.push('  고칠 명령 없음: feature 경로를 바꾸는 orch board 명령이 없다')
+      lines.push(`  후보: ${candidates[0]}`)
+    } else {
+      for (const candidate of candidates) lines.push(`  후보: ${candidate}`)
+    }
+  }
+  return lines
+}
+
+// finish.board 가 비어 있지 않은 문자열이면 그 파일만 본다. 없거나 빈 문자열이면 git 저장소의 기본 보드만 본다.
+// 문자열이 아니면 건너뛴다. git 밖이면 홈 보드를 읽지 않는다.
+function featureBoardFile(repo: string, config: Config): string | null {
+  const setting = config.finish?.board
+  if (setting !== undefined && typeof setting !== 'string') return null
+  if (typeof setting === 'string' && setting) {
+    const board = resolveBoardSetting(repo, setting)
+    return isFile(board) ? board : null
+  }
+  const top = run(['git', '-C', repo, 'rev-parse', '--show-toplevel'], { timeoutMs: GIT_TIMEOUT_MS })
+  if (top.code !== 0 || !top.stdout.trim()) return null
+  const board = defaultBoardPath(repo)
+  return isFile(board) ? board : null
+}
+
+function featureCheckout(repo: string, item: Record<string, unknown>): string | null {
+  const named = item['feature-repo']
+  if (typeof named === 'string' && named.trim()) {
+    try {
+      return statSync(named).isDirectory() ? named : null
+    } catch {
+      return null
+    }
+  }
+  return mainCheckout(repo)
+}
+
+function featureId(feature: string): string {
+  const parts = feature.replace(/\\/g, '/').replace(/\/+$/, '').split('/')
+  return parts[parts.length - 1] ?? ''
+}
+
+function featureDirExists(checkout: string | null, feature: string): boolean {
+  const target = isAbsolute(feature) ? feature : checkout ? join(checkout, feature) : ''
+  if (!target) return false
+  try {
+    return statSync(target).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+// docs/features 아래 마지막 폴더 이름이 id 인 디렉터리. 기록된 경로와 같으면 뺀다.
+function featureCandidates(checkout: string, id: string, recorded: string): string[] {
+  const root = join(checkout, 'docs', 'features')
+  try {
+    if (!statSync(root).isDirectory()) return []
+  } catch {
+    return []
+  }
+  const recordedRel = isAbsolute(recorded) ? '' : recorded.replace(/\\/g, '/').replace(/\/+$/, '').replace(/^\.\//, '')
+  const found: string[] = []
+  const seen = new Set<string>()
+  const stack = [root]
+  while (stack.length > 0) {
+    const dir = stack.pop() as string
+    let realDir: string
+    try {
+      realDir = realpathSync(dir)
+    } catch {
+      continue
+    }
+    if (seen.has(realDir)) continue
+    seen.add(realDir)
+    let names: string[]
+    try {
+      names = readdirSync(dir)
+    } catch {
+      continue
+    }
+    for (const name of names) {
+      const child = join(dir, name)
+      try {
+        if (!statSync(child).isDirectory()) continue
+      } catch {
+        continue
+      }
+      if (name === id) found.push(child)
+      stack.push(child)
+    }
+  }
+  return found
+    .map((dir) => relative(checkout, dir).split(sep).join('/'))
+    .filter((rel) => rel !== '' && rel !== recordedRel && !rel.startsWith('..'))
+    .sort()
+}
+
 function missingBoardFiles(repo: string, config: Config): string[] {
   const lines: string[] = []
   for (const section of ['finish', 'cleanup'] as const) {
