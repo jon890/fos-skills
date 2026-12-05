@@ -23,8 +23,10 @@
 //   새 번호는 접두사를 가리지 않고 모두 세며, 자릿수는 센 항목 중 같은 접두사의 가장 긴 자릿수를 따른다. 빈 폴더의 기본값은 001 이다.
 //
 // 판정:
-//   - nextVersion  그 모듈의 version[0] 최대값에 1 을 더한 [n] 과 V<n>. 없으면 [1], V1.
-//                  V1_2 처럼 자리가 여럿이어도 새 번호는 V2 다. Flyway 는 V2 를 V1_2 보다 뒤로 정렬한다
+//   - nextVersion  그 모듈의 version[0] 최대를 올린 [n] 과 V<n>. 없으면 [1], V1.
+//                  최대가 14자리 UTC 시각(YYYYMMDDHHMMSS)이면 1초 뒤다. 초, 분, 시, 날, 달을 넘긴다.
+//                  초가 이미 60 이상이어도 넘긴 뒤의 시각을 낸다. 그 밖에는 1 을 더한다.
+//                  V1_2 처럼 자리가 여럿이어도 새 번호는 첫 자리만 보고 V2 다. Flyway 는 V2 를 V1_2 보다 뒤로 정렬한다
 //   - choose       같은 (branch, module, name) 예약이 있고 again 이 아니면 그 예약을 다시 쓴다(reused).
 //                  again 이고 설명이 다르면, 그 브랜치와 모듈의 예약이 하나이고 번호가 아직 유효할 때만 번호를 유지하고 설명과 경로만 바꾼다.
 //                  예약이 여럿이거나 그 번호가 무효면 새로 정한다. 어느 예약인지 정하지 못한 옛 항목은 남긴다.
@@ -121,6 +123,29 @@ export function addedPaths(files: unknown): string[] {
   return found
 }
 
+// gh api repos/.../pulls/N/files 의 status(소문자)를 gh pr list --json files 의 changeType 으로 맞춘다.
+// 모르거나 없는 status 는 changeType 을 두지 않는다. addedPaths 가 그 행을 더한 파일로 본다.
+const REST_STATUS: Record<string, string> = {
+  added: 'ADDED',
+  renamed: 'RENAMED',
+  copied: 'COPIED',
+  modified: 'MODIFIED',
+  removed: 'REMOVED',
+  changed: 'CHANGED',
+  unchanged: 'UNCHANGED',
+}
+
+export function pullRequestFiles(rows: unknown): { path: string; changeType?: string }[] {
+  const found: { path: string; changeType?: string }[] = []
+  if (!Array.isArray(rows)) return found
+  for (const row of rows) {
+    if (!isObject(row) || typeof row.filename !== 'string') continue
+    const status = typeof row.status === 'string' ? REST_STATUS[row.status.toLowerCase()] : undefined
+    found.push(status ? { path: row.filename, changeType: status } : { path: row.filename })
+  }
+  return found
+}
+
 export type MigrationKind = 'sql' | 'java'
 // 예약 종류. adr 은 마이그레이션이 아니라 ADR 문서 번호다
 export type ReserveKind = MigrationKind | 'adr'
@@ -202,10 +227,66 @@ function adrFormat(module: string, taken: Migration[], base: Migration | null, m
 
 export { adrDirs }
 
+// 14자리(YYYYMMDDHHMMSS)만 시각으로 본다. 그 번호에 정수를 더하면 초가 60 이상이 된다.
+const TIMESTAMP_MIN = 10_000_000_000_000
+const TIMESTAMP_MAX = 100_000_000_000_000
+const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+
+function isTimestampVersion(n: number): boolean {
+  return Number.isSafeInteger(n) && n >= TIMESTAMP_MIN && n < TIMESTAMP_MAX
+}
+
+function isLeapYear(year: number): boolean {
+  return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+}
+
+function daysInMonth(year: number, month: number): number {
+  const days = MONTH_DAYS[month - 1]
+  if (days === undefined) return 31
+  return month === 2 && isLeapYear(year) ? 29 : days
+}
+
+// 14자리 시각에 1초를 더한다. 초가 이미 60 이상이어도 분, 시, 날, 달로 넘겨 뒤 시각을 낸다.
+function bumpTimestamp(n: number): number {
+  let year = Math.floor(n / 10_000_000_000)
+  let month = Math.floor(n / 100_000_000) % 100
+  let day = Math.floor(n / 1_000_000) % 100
+  let hour = Math.floor(n / 10_000) % 100
+  let minute = Math.floor(n / 100) % 100
+  let second = (n % 100) + 1
+
+  minute += Math.floor(second / 60)
+  second %= 60
+  hour += Math.floor(minute / 60)
+  minute %= 60
+  day += Math.floor(hour / 24)
+  hour %= 24
+
+  if (month < 1) {
+    const back = Math.ceil((1 - month) / 12)
+    year -= back
+    month += back * 12
+  }
+  year += Math.floor((month - 1) / 12)
+  month = ((month - 1) % 12) + 1
+
+  while (day > daysInMonth(year, month)) {
+    day -= daysInMonth(year, month)
+    month += 1
+    if (month > 12) {
+      month = 1
+      year += 1
+    }
+  }
+
+  return year * 10_000_000_000 + month * 100_000_000 + day * 1_000_000 + hour * 10_000 + minute * 100 + second
+}
+
 export function nextVersion(module: string, taken: Migration[]): { version: number[]; label: string } {
   let max = 0
   for (const m of taken) if (m.module === module && m.version[0] > max) max = m.version[0]
-  return { version: [max + 1], label: `V${max + 1}` }
+  const next = isTimestampVersion(max) ? bumpTimestamp(max) : max + 1
+  return { version: [next], label: `V${next}` }
 }
 
 function same(a: { module: string; version: number[] }, b: { module: string; version: number[] }): boolean {
