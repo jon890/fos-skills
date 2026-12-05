@@ -3,8 +3,10 @@
 // 줄의 PR 이 머지된 뒤 process_exited 로 끝난 dispatch(core/board-workers.ts 의 exitedAfterMerge)는 두 쪽 모두 done 으로 넘긴다.
 // 성공한 worker_done 의 끝낸 단계(`steps=2,3`)와 PR 없는 지시서인지를 --worker-steps 로 넘긴다. board-sync 가 그 dispatch 의 항목 단계를 끝낸다.
 //     결정이 남았을 때의 알림은 decisions.ts 가 맡는다.
+// board-sync 가 0 으로 끝나면 못 맞춘 머지 알림 뒤에 자동 반영 알림(lib/board-auto-notice.ts 의 BOARD-AUTO)을 주 Run 에 보낸다.
 
 import { notifyUnmatched } from '../../lib/board-unmatched.ts'
+import { notifyAuto } from '../../lib/board-auto-notice.ts'
 import { scriptPath } from '../../lib/commands.ts'
 import { isFile } from '../../lib/fs.ts'
 import { boardPath } from '../../lib/board-file.ts'
@@ -81,7 +83,11 @@ export async function syncBoard(ctx: StepContext, state: StepState): Promise<Ste
       if (prs.ok) args.push('--open-prs', JSON.stringify(prs.mine.map((pr) => ({ number: pr.number, headRefName: pr.branch, title: pr.title }))))
       const done = await runAsync(scriptCommand(sync, args), { cwd: ctx.repo, timeoutMs: SWEEP_TIMEOUT_MS })
       relay(done)
-      if (done.code === 0) notifyUnmatched(ctx.repo, ctx.primary)
+      if (done.code === 0) {
+        notifyUnmatched(ctx.repo, ctx.primary)
+        try { notifyAuto(ctx.repo, boardPath(ctx.repo), ctx.primary) }
+        catch (e) { console.error(`NOTICE-FAIL BOARD-AUTO ${oneLine(e)}`) }
+      }
       report('board', done.code === 0 ? null : `종료 코드 ${done.code}`, { output: done.stderr || done.stdout })
     } else {
       report('board', null)

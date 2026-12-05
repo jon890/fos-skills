@@ -1,0 +1,76 @@
+// 자동 반영 알림(lib/board-auto-notice.ts)을 임시 저장소의 보드와 가짜 전송으로 본다
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, test } from 'node:test'
+import { git } from '../../../modules/testkit/git.ts'
+import { autoNoticeLine, notifyAuto, type AutoRecord } from '../scripts/lib/board-auto-notice.ts'
+
+let root: string
+let repo: string
+let board: string
+const saved: Record<string, string | undefined> = {}
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'board-auto-notice-')))
+  repo = join(root, 'repo')
+  mkdirSync(join(repo, '.orch'), { recursive: true })
+  git(repo, ['init', '-q', '-b', 'main'])
+  board = join(repo, '.orch', 'board.json')
+  for (const key of ['ORCH_DIR', 'ORCH_MACHINE_DIR']) saved[key] = process.env[key]
+  Object.assign(process.env, { ORCH_DIR: join(repo, '.orch'), ORCH_MACHINE_DIR: join(root, 'machine') })
+})
+afterEach(() => {
+  for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value }
+  rmSync(root, { recursive: true, force: true })
+})
+
+const record = (at: string, pr = '77'): AutoRecord => ({
+  kind: 'merge', pr, at,
+  before: { lines: { '1': { text: '1. 기능 technical-design', done: false }, '2': null }, fields: { 'merged-pr': null } },
+  after: { lines: { '1': { text: '1. 기능 technical-design', done: true }, '2': { text: '2. [ask] 기능 implementation 1/1', done: false } }, fields: { 'merged-pr': 77 } },
+})
+const write = (...items: Record<string, unknown>[]) => writeFileSync(board, JSON.stringify({ items }))
+function recorder() {
+  const sent: { kind: string; pr: number | null; text: string; run: string | null }[] = []
+  return { sent, send: (kind: string, pr: number | null, text: string, run: string | null) => { sent.push({ kind, pr, text, run }) } }
+}
+
+test('알림 줄은 끝낸 단계, 더한 단계, 되돌릴 명령을 담는다', () => {
+  assert.equal(autoNoticeLine('a', record('t1')),
+    'BOARD-AUTO a merge PR #77 1. 기능 technical-design -> 2. [ask] 기능 implementation 1/1, 되돌리기: orch board undo a')
+  assert.equal(autoNoticeLine('b', { kind: 'merge', pr: '5', at: 't', before: { lines: {}, fields: { status: 'doing' } }, after: { lines: {}, fields: { status: 'wait' } } }),
+    'BOARD-AUTO b merge PR #5 - -> -, 되돌리기: orch board undo b')
+})
+
+test('새 기록마다 주 Run 에 한 번 알리고, 기록의 시각이 바뀌면 다시 알린다', () => {
+  write({ id: 'a', status: 'doing', 'auto-undo': record('t1') }, { id: 'plain', status: 'doing' })
+  const r = recorder()
+  assert.deepEqual(notifyAuto(repo, board, 'run-1', r.send), ['a'])
+  assert.deepEqual(notifyAuto(repo, board, 'run-1', r.send), [])
+  assert.equal(r.sent.length, 1)
+  assert.deepEqual(r.sent[0], { kind: 'BOARD-AUTO', pr: 77, text: autoNoticeLine('a', record('t1')), run: 'run-1' })
+  write({ id: 'a', status: 'doing', 'auto-undo': record('t2', '78') })
+  assert.deepEqual(notifyAuto(repo, board, 'run-1', r.send), ['a'])
+  assert.equal(r.sent.length, 2)
+  // 같은 초(at 이 같음)에 다른 PR 의 반영이 와도 다시 알린다
+  write({ id: 'a', status: 'doing', 'auto-undo': record('t2', '79') })
+  assert.deepEqual(notifyAuto(repo, board, 'run-1', r.send), ['a'])
+  assert.equal(r.sent.length, 3)
+})
+
+test('전송이 실패하면 적지 않아 다음에 다시 보낸다. Run 이 없으면 보내지 않는다', () => {
+  write({ id: 'a', status: 'doing', 'auto-undo': record('t1') })
+  assert.deepEqual(notifyAuto(repo, board, 'run-1', () => { throw new Error('끊김') }), [])
+  assert.deepEqual(notifyAuto(repo, board, null, recorder().send), [])
+  const r = recorder()
+  assert.deepEqual(notifyAuto(repo, board, 'run-1', r.send), ['a'])
+})
+
+test('다른 저장소가 띄운 worker 의 항목은 알리지 않는다', () => {
+  write({ id: 'a', status: 'doing', 'auto-undo': record('t1'),
+    workers: [{ role: 'impl', worktree: 'elsewhere', dispatch: 'ctx_other', pr: 77, status: 'done', at: '', endedAt: null }] })
+  const r = recorder()
+  assert.deepEqual(notifyAuto(repo, board, 'run-1', r.send), [])
+  assert.equal(r.sent.length, 0)
+})

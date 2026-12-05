@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url'
 import { spawnDone, writeNodeBin } from './fixtures/merge-queue-fakes.ts'
 import type { Done } from './fixtures/merge-queue-fakes.ts'
 import { copyRepo, git as templateGit, GIT_ISOLATION, gitEnv, templateRepo } from '../../../modules/testkit/git.ts'
+import { run as editBoard } from '../../../extensions/work-board/tests/board-run.ts'
 import type { Repo } from '../../../modules/testkit/git.ts'
 
 // 다른 프로세스가 쥔 마무리 실행권을 흉내 낸다
@@ -1358,10 +1359,10 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(starting(c.calls(), 'board '), [
       `board steps task-x --file ${file}`,
-      `board set task-x --detail 1. PR #77 --detail 남은 일: PR #78 --if-rev ${linesRev({ details: [{ text: '1. PR #77', done: false }, '남은 일: 옛 줄'] })} --file ${file}`,
-      `board step task-x 1 --file ${file}`,
-      `board set task-x --pr  --merged-pr 77 --file ${file}`,
-      `board set task-x doing --file ${file}`,
+      `board set task-x --detail 1. PR #77 --detail 남은 일: PR #78 --if-rev ${linesRev({ details: [{ text: '1. PR #77', done: false }, '남은 일: 옛 줄'] })} --auto merge:77 --file ${file}`,
+      `board step task-x 1 --auto merge:77 --file ${file}`,
+      `board set task-x --pr  --merged-pr 77 --auto merge:77 --file ${file}`,
+      `board set task-x doing --auto merge:77 --file ${file}`,
     ])
     has(r.stdout, '보드 task-x 는 중간 PR 이라 done 으로 바꾸지 않고 PR 77 를 merged-pr 에 적었다')
   })
@@ -1372,7 +1373,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
     const bin = board(c, [{ id: 'by-pr', status: 'doing', pr: 77 }])
     const r = await c.finish(['--intermediate', '--task-pattern', PATTERN, ...bin])
     assert.equal(r.code, 0, both(r))
-    assert.deepEqual(starting(c.calls(), 'board set'), [`board set by-pr --pr  --merged-pr 77 --file ${file}`, `board set by-pr doing --file ${file}`])
+    assert.deepEqual(starting(c.calls(), 'board set'), [`board set by-pr --pr  --merged-pr 77 --auto merge:77 --file ${file}`, `board set by-pr doing --auto merge:77 --file ${file}`])
   })
 
   test('브랜치로 찾을 때 done 항목과 merged-pr 에 이 PR 이 든 항목은 뺀다', async (t) => {
@@ -1434,10 +1435,10 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(starting(c.calls(), 'board '), [
       `board steps m --file ${file}`,
-      `board step m 1 --file ${file}`,
-      `board step m 2 --file ${file}`,
-      `board set m done --worktree  --file ${file}`,
-      `board set m --merged-pr 77 --file ${file}`,
+      `board step m 1 --auto merge:77 --file ${file}`,
+      `board step m 2 --auto merge:77 --file ${file}`,
+      `board set m done --worktree  --auto merge:77 --file ${file}`,
+      `board set m --merged-pr 77 --auto merge:77 --file ${file}`,
     ])
     has(r.stdout, '마지막 PR 판정: 중간(판정하지 못했다: task_pattern 이 없다)')
     has(r.stdout, '보드 m done(브랜치로 찾았다)(마지막 PR 을 판정하지 못했지만 모든 단계가 끝났고 열린 PR, 작업 중 worker, 남은 일 줄이 없다)')
@@ -1452,9 +1453,9 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(starting(c.calls(), 'board '), [
       `board steps m --file ${file}`,
-      `board step m 1 --file ${file}`,
-      `board step m 2 --file ${file}`,
-      `board set m --pr  --merged-pr 77 --file ${file}`,
+      `board step m 1 --auto merge:77 --file ${file}`,
+      `board step m 2 --auto merge:77 --file ${file}`,
+      `board set m --pr  --merged-pr 77 --auto merge:77 --file ${file}`,
     ])
     has(r.stdout, '마지막 PR 판정: 중간(판정하지 못했다: task_pattern 이 없다)')
     has(r.stdout, '보드 m 는 마지막 PR 인지 판정하지 못해 단계만 끝내고 PR 77 를 merged-pr 에 적었다')
@@ -1604,8 +1605,8 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(starting(c.calls(), 'board '), [
       `board steps m --file ${file}`,
-      `board step m 2 --file ${file}`,
-      `board set m --merged-pr 77 --file ${file}`,
+      `board step m 2 --auto merge:77 --file ${file}`,
+      `board set m --merged-pr 77 --auto merge:77 --file ${file}`,
     ])
     has(r.stdout, '보드 m 는 done 지점 전이거나 끝나지 않은 단계가 남아 단계만 끝내고 PR 77 를 merged-pr 에 적었다')
   })
@@ -1621,9 +1622,9 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(starting(c.calls(), 'board '), [
       `board steps m --file ${file}`,
-      `board step m 2 --file ${file}`,
-      `board step m 3 --file ${file}`,
-      `board set m --merged-pr 77 --file ${file}`,
+      `board step m 2 --auto merge:77 --file ${file}`,
+      `board step m 3 --auto merge:77 --file ${file}`,
+      `board set m --merged-pr 77 --auto merge:77 --file ${file}`,
     ])
     has(r.stdout, '보드 m 는 done 지점 전이거나 끝나지 않은 단계가 남아 단계만 끝내고 PR 77 를 merged-pr 에 적었다')
   })
@@ -1635,7 +1636,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
     const steps = JSON.stringify([{ number: 1, done: true, text: '1. PR' }, { number: 2, done: true, text: '2. 머지' }])
     const r = await c.finish(['--intermediate', ...bin], { FAKE_STEPS: steps })
     assert.equal(r.code, 0, both(r))
-    assert.deepEqual(starting(c.calls(), 'board set'), [`board set m --pr  --merged-pr 70, 77 --file ${file}`])
+    assert.deepEqual(starting(c.calls(), 'board set'), [`board set m --pr  --merged-pr 70, 77 --auto merge:77 --file ${file}`])
   })
 
   const follow = (extra: Json = {}): Json => ({ role: 'follow', worktree: 'wb', branch: 'feat/b', dispatch: 'd2', pr: 77, stages: 'pr=3,merge=4', status: 'working', at: '2026-01-03', endedAt: null, ...extra })
@@ -1649,9 +1650,9 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(starting(c.calls(), 'board '), [
       `board steps m --file ${file}`,
-      `board step m 3 --file ${file}`,
-      `board step m 4 --file ${file}`,
-      `board set m --pr 78 --merged-pr 77 --file ${file}`,
+      `board step m 3 --auto merge:77 --file ${file}`,
+      `board step m 4 --auto merge:77 --file ${file}`,
+      `board set m --pr 78 --merged-pr 77 --auto merge:77 --file ${file}`,
     ])
     has(r.stdout, 'pr 칸에 다른 PR 78 가 남아 마지막 PR 로 보지 않고 PR 77 의 묶음만 끝낸다')
   })
@@ -1950,4 +1951,34 @@ test('설계 PR 의 마무리는 업무를 닫지 않고 다음 단계를 한 �
   assert.equal(replay.code, 0, both(replay))
   assert.equal(inputs(event).at(-1)?.last_of_task, false)
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].status, 'doing')
+})
+
+test('마무리의 기능 머지 반영은 되돌리기 기록을 남기고, 되돌린 PR 로 다시 돈 마무리는 보드를 고치지 않고 업무를 닫지 않는다', async (t) => {
+  const c = setup(t)
+  const file = join(c.tmp, 'board.json')
+  const event = join(c.tmp, 'event.jsonl')
+  hook(c, recorder(event))
+  const original = {
+    id: 'a', status: 'doing', worktree: 'wt', branch: 'feat/x', feature: 'docs/features/a', pr: 77,
+    workers: [{ worktree: 'wt', branch: 'feat/x', role: 'impl', pr: 77, status: 'done', 'feature-steps': '1' }],
+    details: [{ text: '1. 기능 docs-consolidate', done: false }],
+  }
+  writeFileSync(file, JSON.stringify({ items: [original] }))
+  const result = await c.finish(['--complete', '--board', file])
+  assert.equal(result.code, 0, both(result))
+  const reflected = JSON.parse(readFileSync(file, 'utf8')).items[0]
+  assert.equal(reflected['auto-undo'].kind, 'merge')
+  assert.equal(reflected['auto-undo'].pr, '77')
+  const undo = editBoard(file, ['undo', 'a'])
+  assert.equal(undo.code, 0, undo.stderr)
+  const undone = JSON.parse(readFileSync(file, 'utf8')).items[0]
+  assert.deepEqual(undone.details, original.details)
+  assert.deepEqual(undone['auto-undone'], ['77'])
+  const replay = await c.finish(['--complete', '--board', file])
+  assert.equal(replay.code, 0, both(replay))
+  assert.match(both(replay), /되돌린 항목이라 고치지 않는다/)
+  const after = JSON.parse(readFileSync(file, 'utf8')).items[0]
+  assert.deepEqual(after.details, original.details)
+  assert.equal(after.status, undone.status)
+  assert.equal(inputs(event).at(-1)?.last_of_task, false)
 })

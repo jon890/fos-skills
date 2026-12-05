@@ -8,6 +8,7 @@
 // 경고(stderr)는 board.ts 가 낸다: 단계 줄이 progress 의 전체 값을 넘으면 progress 를 지우고, 글에 #번호 와 머지 낱말이 있는데 --on 이 없으면 알린다.
 // 짧은 출력: BOARD-SET, BOARD-STEP, BOARD-STEP-ADD 한 줄. show 는 BOARD 머리와 미완료 단계.
 // clear-done 은 고친 항목마다 BOARD-CLEAR <항목> <지운 수> 0/<남은 수>, 없으면 BOARD-NONE. 건너뛴 이유는 stderr 다.
+// undo 는 마지막 자동 반영(board.ts 의 「자동 반영 기록」)을 되돌리고 BOARD-UNDO <항목> <종류> PR #<N> 을, 거절하면 BOARD-UNDO-REFUSED <항목>: <이유> 와 종료 코드 1 을 낸다.
 // 진입점의 --full 은 모든 줄도 낸다. 종료 코드: 0 성공, 1 거절, 2 사용법·설정 오류.
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { unmatchedRecords, unmatchedLine, unmatchedResolved } from '../lib/board-unmatched.ts'
@@ -39,6 +40,7 @@ const USAGE = `사용법:
   orch board del --done
   orch board clear-done <항목>
   orch board clear-done --all
+  orch board undo <항목> (루프가 마지막으로 자동 반영한 것을 되돌린다. 반영 뒤 그 줄이나 칸이 바뀌었으면 거절한다)
   공통: [--repo <폴더>] [--board <파일>] [--full]
   - 로 시작하는 글은 그대로 받지 않는다. "10. - 하위 항목"처럼 단계 번호를 앞에 붙인다.`
 const OPTIONS = { ...MAIN_GUARD_OPTIONS,
@@ -101,6 +103,7 @@ function main(argv: string[]): number {
   else if (verb === 'add-step' && args.length === 3) command = ['step-add', id, third]
   else if (verb === 'clear-done' && args.length === 2 && !values.all) command = ['clear-done', id]
   else if (verb === 'clear-done' && args.length === 1 && values.all) command = ['clear-done', '--all']
+  else if (verb === 'undo' && args.length === 2 && !values.json && values.status === undefined && values.on === undefined) command = ['undo', id]
   else if (verb === 'step' && /^\d+$/.test(third ?? '')) {
     if (action === 'text' && args.length === 5) command = ['step-edit', id, third, text]
     else if (['done', 'undo'].includes(action) && args.length === 4 && values.on === undefined) {
@@ -129,6 +132,15 @@ function main(argv: string[]): number {
   }
   command.push(...trailing)
   const result = run(scriptCommand(process.env.BOARD_BIN || BOARD_BIN, command), { timeoutMs: NO_LIMIT_MS })
+  if (verb === 'undo') {
+    if (result.code !== 0) {
+      console.log(`BOARD-UNDO-REFUSED ${id}: ${result.stderr.trim().split('\n').at(-1) ?? ''}`)
+      return 1
+    }
+    const { undone } = JSON.parse(result.stdout) as { undone: { id: string; kind: string; pr: string } }
+    console.log(`BOARD-UNDO ${undone.id} ${undone.kind} PR #${undone.pr}`)
+    return 0
+  }
   process.stderr.write(result.stderr)
   if (result.code !== 0) {
     const hint = createHint(verb, id, values.title, result.stderr)

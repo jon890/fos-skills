@@ -14,6 +14,25 @@ export function isWorkerReportStep(text: string): boolean {
   return /^\d+[.)]?\s+(.+)$/.exec(text)?.[1] === WORKER_REPORT_STEP
 }
 
+// 이미 반영한 PR. merged-pr 와 되돌린 PR(auto-undone)을 합친다. 되돌린 PR 을 다시 반영하지 않으려는 것이다(board.ts 의 「자동 반영 기록」)
+export function reflectedPrs(item: Record<string, unknown>): Set<string> {
+  return new Set([...prNumbers(item['merged-pr']), ...prNumbers(item['auto-undone'])])
+}
+
+// 머지 반영 명령 묶음 전체에 붙이는 되돌리기 표시. flag 는 `merge:77` 꼴이다
+export function withAuto(commands: string[][], flag: string): string[][] {
+  return commands.map((command) => [...command, '--auto', flag])
+}
+
+// 반영 다음 틱의 상태 맞추기로 기록에 더할 수 있는 명령. `set <id>` 뒤에 상태 하나나 `--worktree <값>` 만 있다
+export function autoExtendable(command: string[]): boolean {
+  if (command[0] !== 'set' || command.length < 3) return false
+  const rest = command.slice(2)
+  const at = rest.indexOf('--worktree')
+  const left = at >= 0 ? [...rest.slice(0, at), ...rest.slice(at + 2)] : rest
+  return left.length === 0 || (left.length === 1 && ['decide', 'doing', 'wait', 'done'].includes(left[0]))
+}
+
 // 통째 저장은 마지막 목록 하나만 맨 앞에 둔다. 나머지 칸 변경과 단계 명령의 순서는 보존한다.
 // 지문은 파일을 읽은 lib 호출자가 계산한다(core 는 work-board 를 읽지 않는다).
 export function guardedCommands(commands: string[][], rev: string): string[][] {
