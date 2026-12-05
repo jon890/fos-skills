@@ -126,7 +126,7 @@ board-follow 는 틱마다 먼저 `git fetch -q origin <base>` 를 한다. 실�
 | --- | --- |
 | `spec.md` 를 새로 만들었거나 확인 줄이 바뀌었다 | spec |
 | `design.md`, `technical-design.md`, 또는 `spec.md` 의 `## 기술 설계` 절 안의 줄 | technical-design |
-| 커밋에서 계획 폴더를 만들었다가 지웠거나, 최종 변경에 계획 파일 삭제가 있거나, 본문 줄로만 찾았다 | implementation 한 차수 |
+| 커밋에서 계획 폴더를 만들었다가 지웠거나, 최종 변경에 계획 파일 삭제가 있거나, 본문 줄로만 찾았다 | implementation 한 차수. 설계 문서나 스펙을 함께 고쳐도 이 단계 하나다(스펙 DECISION42) |
 
 단계가 둘 이상이면 `hold: ambiguous`, 첫 미완료 기능 단계와 다르면 `hold: stage-mismatch`, 항목이 둘 이상이면 `hold: many-items`, 단계가 없으면 `skip` 이다. `many-items` 는 후보 항목마다 기록하고, 후보 가운데 하나의 첫 미완료 기능 단계가 바뀌거나 후보가 하나로 줄면 다시 판정한다. 알림은 PR 마다 한 번이다.
 `link` 의 계획은 끝낼 기능 단계 줄 번호, 더할 `[ask] 기능 <다음 단계>` 줄, 상태다. `featureMergePlan` 과 같은 `nextFeatureStage` 와 줄 중복 확인을 쓴다. 이 계산을 `core/feature-stages.ts` 의 내부 함수로 빼서 두 계획이 함께 쓴다.

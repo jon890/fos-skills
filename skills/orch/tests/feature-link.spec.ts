@@ -28,6 +28,11 @@ test('바꾼 파일로 기능 단계를 정한다', () => {
     ['최종 변경에 계획 삭제', { finalFiles: [{ status: 'D', path: `${F}/tasks/link/phase-01.md` }, { status: 'M', path: 'skills/x.ts' }] }, ['implementation'], 'files'],
     ['커밋을 합친 구현 PR, 본문 줄 있음', { finalFiles: [{ status: 'M', path: 'skills/x.ts' }], body: `요약\n\n기능: ${F}/\n` }, ['implementation'], 'body'],
     ['커밋을 합친 구현 PR, 본문 줄 없음', { finalFiles: [{ status: 'M', path: 'skills/x.ts' }], body: '요약' }, [], null],
+    ['설계 문서도 맞춘 구현 PR(#1277 꼴)', {
+      finalFiles: [{ status: 'M', path: `${F}/design.md` }, { status: 'M', path: `${F}/spec.md` }, { status: 'M', path: 'skills/x.ts' }],
+      commitFiles: [{ status: 'A', path: `${F}/tasks/link/index.json` }, { status: 'D', path: `${F}/tasks/link/index.json` }],
+      specs: { [`${F}/spec.md`]: { added: false, changedLines: [3, 11], text: SPEC_TEXT } },
+    }, ['implementation'], 'files'],
     ['스펙과 설계를 함께 바꾼 PR', { finalFiles: [{ status: 'A', path: `${F}/spec.md` }, { status: 'A', path: `${F}/design.md` }] }, ['spec', 'technical-design'], 'files'],
     ['계획만 더한 PR', { finalFiles: [{ status: 'A', path: `${F}/tasks/link/index.json` }], commitFiles: [{ status: 'A', path: `${F}/tasks/link/index.json` }] }, [], 'files'],
     ['검증 기록과 README 만 바꾼 PR', { finalFiles: [{ status: 'A', path: `${F}/verification.md` }, { status: 'M', path: `${F}/README.md` }] }, [], 'files'],

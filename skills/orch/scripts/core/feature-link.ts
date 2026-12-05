@@ -6,6 +6,7 @@
 //   폴더 후보는 보드의 기능 항목이 가리키는 폴더(known)다. 중첩 폴더도 항목의 `feature` 칸 그대로 비교한다.
 // 단계: spec(spec.md 추가, 확인 줄 변경), technical-design(design.md, technical-design.md, spec.md 의 `## 기술 설계` 절),
 //   implementation(커밋에서 만든 계획 폴더가 최종 변경에 없다, 최종 변경에 계획 파일 삭제가 있다, 본문 줄로만 찾았다).
+//   구현 근거가 있으면 설계 문서나 스펙을 함께 고쳐도 implementation 하나다. 스펙과 설계를 함께 바꾼 PR 만 둘로 갈린다.
 // 판정: 단계가 없으면 skip, 둘 이상이면 hold ambiguous, 첫 미완료 기능 단계와 이름이 다르면 hold stage-mismatch, 같으면 link 다.
 import { advanceLines, featureStageOfLine, type FeatureStage } from './feature-stages.ts'
 import type { BoardStep } from './board.ts'
@@ -83,7 +84,8 @@ export function linkStages(input: LinkInput, folder: string, source: 'files' | '
     const plan = planOf(file.path, folder)
     return plan !== null && !finalPlans.has(plan)
   })())
-  if (createdThenRemoved || final.some((file) => file.status.startsWith('D') && planOf(file.path, folder) !== null)) found.add('implementation')
+  // 구현 근거가 있으면 함께 고친 설계 문서와 스펙은 구현 뒤 문서 맞추기로 보고 implementation 하나로 정한다(스펙 DECISION42)
+  if (createdThenRemoved || final.some((file) => file.status.startsWith('D') && planOf(file.path, folder) !== null)) return ['implementation']
   return (['spec', 'technical-design', 'implementation'] as StageName[]).filter((stage) => found.has(stage))
 }
 
