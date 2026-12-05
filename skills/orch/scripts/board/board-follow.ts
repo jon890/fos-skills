@@ -18,7 +18,7 @@
 //   연결 알림(BOARD-AUTO)은 루프 보드 단계가 보드의 되돌리기 기록에서 만든다(lib/board-auto-notice.ts). 여기서 보내지 않는다.
 // --dry-run 은 보드, 기록, 커서를 쓰지 않고 알림도 보내지 않는다. 판정을 보이려고 연결한 셈 치고 같은 항목의 다음 PR 도 이어서 판정한다.
 //   항목 생성 시각을 모르면(createdAt, worker 줄, 처음 본 시각 모두 없음) 지난 머지를 거르지 않는다.
-// 출력: PR 마다 `BOARD-FOLLOW <항목> PR #<N> link <단계>[ -> <더한 단계>]|held <이유> <판정 단계>/<첫 미완료 기능 단계>|skip`, 끝 줄 `BOARD-FOLLOW-DONE <연결 수>`.
+// 출력: PR 마다 `BOARD-FOLLOW <항목> PR #<N> link <단계>[ -> <더한 단계>]|held <이유> <판정 단계>/<첫 미완료 기능 단계>|skip|wait handed-off`, 끝 줄 `BOARD-FOLLOW-DONE <연결 수>`.
 //   fetch 나 gh 가 실패하면 `BOARD-FOLLOW-SKIP <이유>` 를 내고 0 이다. 종료 코드: 0 성공, 1 보드나 기록을 읽거나 쓰지 못했다, 2 사용법 오류.
 import { existsSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -123,11 +123,17 @@ function createdAt(item: BoardItem, state: FollowState): number | null {
 }
 
 // board-sync 나 마무리가 맡는 PR 이면 그 이유
+// 마무리(finish-pr), 요청 항목, worker 줄이 그 PR 을 맡는지. 기록할 때와 대기 기록을 연결하기 직전에 함께 본다
+function handedOff(root: string, item: BoardItem, pr: string, requests: Set<string>): boolean {
+  if (requests.has(item.id) || hasFeaturePr(item, pr)) return true
+  if (boardWorkerRows(item).some((row) => String(row.pr ?? '') === pr)) return true
+  return pidFileAlive(join(pathOf('queue', root), `finish-${pr}.pid`))
+}
+
 function handled(root: string, item: BoardItem, pr: MergedPr, requests: Set<string>): boolean {
   if (prNumbers(item['merged-pr']).has(pr.number) || prNumbers(item['auto-undone']).has(pr.number)) return true
-  if (requests.has(item.id) || hasFeaturePr(item, pr.number)) return true
-  if (boardWorkerRows(item).some((row) => String(row.pr ?? '') === pr.number || (pr.head && row.branch === pr.head))) return true
-  return pidFileAlive(join(pathOf('queue', root), `finish-${pr.number}.pid`))
+  if (pr.head && boardWorkerRows(item).some((row) => row.branch === pr.head)) return true
+  return handedOff(root, item, pr.number, requests)
 }
 
 function stepsOf(board: string, id: string): BoardStep[] | null {
@@ -216,10 +222,10 @@ export function followTick(options: FollowOptions): number {
 
   // 3, 4. 새 머지 PR 판정과 기록. 보드 기능 항목이 없으면 gh 를 부르지 않는다
   const found: { id: string; pr: string; record: LinkRecord }[] = []
+  const requests = deliveryRequestItems(root)
   if (commits.length && features.length) {
     const prs = mergedPrs(root, base, tip, commits)
     if (prs === null) { out('BOARD-FOLLOW-SKIP gh 조회가 실패해 커서를 옮기지 않았다'); return 0 }
-    const requests = deliveryRequestItems(root)
     const folderOf = (item: BoardItem) => normalizeFolder(String(item.feature))
     for (const pr of prs) {
       const input = linkInput(root, pr)
@@ -285,6 +291,8 @@ export function followTick(options: FollowOptions): number {
         .sort(([a, x], [b, y]) => (Date.parse(x.mergedAt) || 0) - (Date.parse(y.mergedAt) || 0) || Number(a) - Number(b))
       const rev = linesRev(item)
       for (const [pr, record] of pending) {
+        // 기록한 뒤 마무리가 시작됐으면 배포를 기다리는 동안 그쪽이 항목을 맡는다. 머지 순서를 지키려고 이 항목은 다음 틱으로 미룬다
+        if (handedOff(root, item, pr, requests)) { out(`BOARD-FOLLOW ${item.id} PR #${pr} wait handed-off`); break }
         const verdict = owners > 1 ? { kind: 'hold' as const, reason: 'many-items' as HoldReason, current: currentStage } : linkVerdict(record.stages as StageName[], steps)
         if (verdict.kind === 'skip') { record.state = 'skipped'; continue }
         if (verdict.kind === 'hold') {

@@ -274,3 +274,18 @@ test('목록이 한도까지 차면 목록 밖의 rebase PR 을 SHA 로 찾는�
   s.gh.setRules([{ args: ['--search', sha], stdout: JSON.stringify([target]) }, { args: ['pr', 'list'], stdout: JSON.stringify(filler) }])
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #151 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
 })
+
+test('대기 중인 PR 도 연결 직전에 마무리가 돌고 있으면 다음 틱으로 미룬다', (t) => {
+  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  s.tick()
+  s.merge(161, designOps)
+  s.merge(162, implOps)
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #161 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
+  const pid = join(process.env.ORCH_DIR!, 'queue', 'finish-162.pid')
+  mkdirSync(dirname(pid), { recursive: true })
+  writeFileSync(pid, String(process.pid))
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #162 wait handed-off', 'BOARD-FOLLOW-DONE 0'])
+  assert.equal(peekFollowState(s.repo).prs.feat['162'].state, 'pending')
+  rmSync(pid)
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #162 link implementation -> verify', 'BOARD-FOLLOW-DONE 1'])
+})
