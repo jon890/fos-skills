@@ -311,6 +311,12 @@ test('사람이 머지하는 지시서와 실패 보고는 PR 이 없어도 되�
   assert.deepEqual(sent(), [])
   assert.ok(!kinds().includes('DONE-RETURNED'))
 })
+test('PR 을 열지 않는 지시서는 보고 첫 줄이 완료가 아니어도 되돌리지 않고 DONE-SUSPECT 만 알린다', async () => {
+  const sent = bounceSetup({ open: false })
+  writeFileSync(join(repo, 'spec-x.md'), '# 작업\n\n브랜치: `feat/x`\n허락: PR 은 열지 않는다.\n')
+  bounceRules([{ ...done('d1'), subject: '설계 결과를 전달했다' }]); await watchCompletions(repo, 'R', 'main')
+  assert.deepEqual(kinds(), ['DONE-SUSPECT']); assert.deepEqual(sent(), [])
+})
 test('PR 없이 되돌리기 전송이 실패하면 이유와 orch worker continue 명령을 DONE-SUSPECT 에 적는다', async () => {
   bounceSetup({ open: false, sendCode: 1 })
   bounceRules([done('d1')]); await watchCompletions(repo, 'R', 'main')

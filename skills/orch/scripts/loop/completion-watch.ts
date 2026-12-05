@@ -234,7 +234,8 @@ export async function watchCompletions(repo: string, run: string, base: string, 
       if (shouldReturn && !seen.suspects.includes(dispatch) && !seen.returned?.includes(dispatch)) {
         const exclude = (seen.returned ?? []).flatMap(key => /^pr:(\d+)$/.exec(key)?.[1] ?? []).map(Number)
         const excludeBranches = (seen.returned ?? []).flatMap(key => /^branch:(.+)$/.exec(key)?.[1] ?? [])
-        const early = verified.status === 'suspicious'
+        // PR 을 열지 않는 지시서(허락 줄의 `PR 은 열지 않는다`)는 보고 형식만 틀려도 근거 없는 완료가 된다. PR 을 열라는 글로 되돌리지 않는다
+        const early = verified.status === 'suspicious' && options.isNoPr(dispatch) === false
         const back = await continueWorker(repo, dispatch, { run, knownPr: typeof pr?.number === 'number' ? pr.number : null, exclude, excludeBranches, early })
         if (back.kind === 'ok') {
           // 되돌린 기록과 알릴 글을 함께 남긴다. 알림이 실패해도 다음 틱이 되돌리지 않고 알림만 다시 보낸다
