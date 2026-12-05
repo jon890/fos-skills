@@ -38,7 +38,8 @@
 //     ADR 예약은 상주 루프의 자동 머지가 읽지 않는다. 자동 머지의 번호 판정은 Flyway 마이그레이션만 본다.
 //
 // 번호: SQL 과 Java 는 같은 모듈의 번호 공간을 함께 쓴다(dirs 와 watch 를 모두 센다). ADR 은 adr.dirs 의 폴더마다 번호 공간이 따로다.
-//     base 최고, 열린 PR 이 더한 그 모듈 마이그레이션(ADR 이면 그 폴더의 ADR), 남은 예약 가운데 가장 큰 것의 첫 자리에 1 을 더한다.
+//     base 최고, 열린 PR 이 더한 그 모듈 마이그레이션(ADR 이면 그 폴더의 ADR), 남은 예약 가운데 가장 큰 것의 첫 자리를 올린다.
+//     첫 자리가 14자리 UTC 시각(YYYYMMDDHHMMSS)이면 1초 뒤의 시각이다. 초, 분, 시, 날, 달을 넘긴다. 그 밖에는 1 을 더한다.
 //     같은 브랜치, 모듈, 설명의 예약이 있으면 그 예약을 다시 준다. 설명이 다르고 그 브랜치와 모듈의 예약이 하나이며
 //     번호가 아직 유효하면 번호를 유지하고 설명과 경로만 바꾼다. 그 번호가 base 최고 이하가 됐거나(다른 PC 에서 같은 번호가 머지됨)
 //     다른 브랜치의 열린 PR 이나 다른 예약과 같으면 새로 정한다. 판정은 lib/reservations.ts 의 choose 가 소유한다.
@@ -49,6 +50,9 @@
 //        `git ls-tree -r --name-only origin/<base> -- <모듈 폴더>`(ADR 이면 그 ADR 폴더 하나) 로 base 최고를, `gh pr list --state open --limit 200
 //        --json number,headRefName,baseRefName,files` 로 열린 PR 의 마이그레이션이나 ADR 을 읽는다. 하나라도 실패하면 예약하지 않는다.
 //        열린 PR 이 200 개 이상이면 목록이 잘렸을 수 있어 실패로 본다.
+//        gh pr list 의 files 는 PR 마다 100개에서 잘릴 수 있다. 한 PR 의 files 가 100개 이상이면
+//        `gh repo view --json nameWithOwner` 로 저장소를 읽고 `gh api --paginate repos/<owner>/<repo>/pulls/<번호>/files` 로 다시 읽는다.
+//        다시 읽지 못하면 예약하지 않는다. 잘린 목록으로 번호를 피한 척하면 겹친다.
 //        모르는 번호를 피한 척 예약하면 겹친다. 정리 판정의 실패는 그 항목을 남길 뿐 실패가 아니다
 //     2. 예약 잠금(lib/reservations.ts 의 lockFile)을 잡는다. RESERVE_LOCK_WAIT_MS 동안 잡지 못하면 LOCK-TIMEOUT 이다
 //     3. 잠금 안: 예약을 다시 읽고 1 의 정리 판정을 (branch, module, name, at) 이 같은 항목에만 적용한다. 그 사이 더해지거나
@@ -116,7 +120,7 @@ import { acquireLock, ownsLock, releaseLock } from '../lib/events.ts'
 import { ghJson } from '../lib/gh.ts'
 import { defaultBase, git, mainCheckout, repoArgProblem } from '../lib/git.ts'
 import { makeParent } from '../lib/paths.ts'
-import { adrDirs, adrOf, addedPaths, choose, lockFile, migrationName, ownReservation, prune, readReservations, writeReservations } from '../lib/reservations.ts'
+import { adrDirs, adrOf, addedPaths, choose, lockFile, migrationName, ownReservation, prune, pullRequestFiles, readReservations, writeReservations } from '../lib/reservations.ts'
 import type { Reservation, ReservationStore, ReserveKind } from '../lib/reservations.ts'
 
 const USAGE = [
@@ -134,6 +138,8 @@ const LOCK_WAIT_MS = 10_000
 const GONE_GRACE_MS = 86_400_000
 const OPEN_FIELDS = 'number,headRefName,baseRefName,files'
 const OPEN_LIMIT = 200
+// gh pr list --json files 가 GraphQL files(first: 100) 이라 한 PR 에서 이 개수면 뒤 파일이 빠졌을 수 있다
+const PR_FILES_CAP = 100
 
 class Usage extends Error {}
 
@@ -230,6 +236,41 @@ function pruneJudge(repo: string): (r: Reservation) => Verdict {
   }
 }
 
+function repositorySlug(repo: string): { ok: true; slug: string } | { ok: false; error: string } {
+  const viewed = ghJson<{ nameWithOwner?: unknown }>(['repo', 'view', '--json', 'nameWithOwner'], { cwd: repo })
+  if (!viewed.ok) return viewed
+  const name = viewed.data.nameWithOwner
+  if (typeof name !== 'string' || !/^[^/\s]+\/[^/\s]+$/.test(name)) {
+    return { ok: false, error: '저장소 이름을 읽지 못해 잘린 PR 파일 목록을 다시 읽지 못한다' }
+  }
+  return { ok: true, slug: name }
+}
+
+// gh pr list 의 files 가 PR_FILES_CAP 개면 뒤가 잘렸을 수 있어 pulls files API 로 다시 읽는다. 실패는 예약 실패다.
+function completePullFiles(
+  repo: string,
+  row: Record<string, unknown>,
+  slug: { current: string | null },
+): { ok: true; files: unknown } | { ok: false; error: string } {
+  const files = row.files
+  if (!Array.isArray(files) || files.length < PR_FILES_CAP) return { ok: true, files }
+  const number = row.number
+  if (typeof number !== 'number' || !Number.isInteger(number) || number <= 0) {
+    return { ok: false, error: '열린 PR 번호가 없어 잘린 파일 목록을 다시 읽지 못한다' }
+  }
+  if (!slug.current) {
+    const got = repositorySlug(repo)
+    if (!got.ok) return got
+    slug.current = got.slug
+  }
+  const listed = ghJson<unknown>(['api', '--paginate', `repos/${slug.current}/pulls/${number}/files`], { cwd: repo })
+  if (!listed.ok) return { ok: false, error: `PR ${number} 의 잘린 파일 목록을 다시 읽지 못했다: ${listed.error}` }
+  if (!Array.isArray(listed.data) || listed.data.length === 0) {
+    return { ok: false, error: `PR ${number} 의 파일 목록을 다시 읽었지만 비었다` }
+  }
+  return { ok: true, files: pullRequestFiles(listed.data) }
+}
+
 // base 최고와 열린 PR 의 그 모듈 마이그레이션이나 ADR. 하나라도 읽지 못하면 error 다
 function lookupNumbers(
   repo: string,
@@ -251,13 +292,19 @@ function lookupNumbers(
   if (!got.ok) return { ok: false, error: got.error }
   if (!Array.isArray(got.data)) return { ok: false, error: '열린 PR 의 파일 목록이 목록이 아니다' }
   if (got.data.length >= OPEN_LIMIT) return { ok: false, error: `열린 PR 이 ${OPEN_LIMIT} 개 이상이라 목록이 잘렸을 수 있다` }
-  const open = got.data.filter(isObject).map((row) => ({
+  const open: { branch: string; migrations: Migration[] }[] = []
+  const slug = { current: null as string | null }
+  for (const row of got.data.filter(isObject)) {
+    const read = completePullFiles(repo, row, slug)
+    if (!read.ok) return read
     // 브랜치를 모르는 행은 다른 브랜치로 센다. 빼는 것보다 피하는 쪽이 겹치지 않는다
-    branch: typeof row.headRefName === 'string' ? row.headRefName : '',
-    migrations: addedPaths(row.files)
-      .map(numberOf)
-      .filter((m): m is Migration => m !== null && m.module === module),
-  }))
+    open.push({
+      branch: typeof row.headRefName === 'string' ? row.headRefName : '',
+      migrations: addedPaths(read.files)
+        .map(numberOf)
+        .filter((m): m is Migration => m !== null && m.module === module),
+    })
+  }
   return { ok: true, baseMax, open }
 }
 

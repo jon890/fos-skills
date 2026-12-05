@@ -12,6 +12,7 @@ import {
   adrOf,
   adrSlug,
   addedPaths,
+  pullRequestFiles,
   choose,
   migrationName,
   migrationPath,
@@ -149,9 +150,41 @@ describe('nextVersion', () => {
   test('V1_2 만 있으면 V2 다', () => {
     assert.deepEqual(nextVersion('api', [mig('api', 'V1_2')]), { version: [2], label: 'V2' })
   })
+
+  test('14자리 UTC 시각은 1초 뒤로 올리고 초, 분, 시, 날, 달을 넘긴다', () => {
+    const cases: [string, string][] = [
+      ['V20261201234859', 'V20261201234900'],
+      ['V20261201125959', 'V20261201130000'],
+      ['V20261201235959', 'V20261202000000'],
+      ['V20261231235959', 'V20270101000000'],
+      ['V20240228235959', 'V20240229000000'],
+      ['V20240229235959', 'V20240301000000'],
+      ['V20260228235959', 'V20260301000000'],
+      ['V19000228235959', 'V19000301000000'],
+      ['V20000228235959', 'V20000229000000'],
+      ['V20261201234860', 'V20261201234901'],
+    ]
+    for (const [from, to] of cases) {
+      assert.deepEqual(nextVersion('api', [mig('api', 'V3'), mig('api', from)]), { version: [Number(to.slice(1))], label: to }, from)
+    }
+  })
+
+  test('14자리가 아니면 1 을 더한다', () => {
+    assert.deepEqual(nextVersion('api', [mig('api', 'V9999999999999')]), { version: [10_000_000_000_000], label: 'V10000000000000' })
+  })
 })
 
 describe('choose', () => {
+  test('시각형 열린 PR 보다 1초 뒤를 받는다', () => {
+    const got = choose(input({
+      baseMax: mig('api', 'V20261201234859'),
+      open: [{ branch: 'feat-b', migrations: [mig('api', 'V20261201235959')] }],
+      reservations: [],
+    }))
+    assert.equal(got.reservation.label, 'V20261202000000')
+    assert.deepEqual(got.reservation.version, [20261202000000])
+  })
+
   test('base 최고, 다른 브랜치의 열린 PR, 다른 브랜치의 예약을 모두 넘는다', () => {
     const got = choose(input())
     assert.deepEqual(got.reservation, {
@@ -441,6 +474,26 @@ describe('addedPaths', () => {
 
   test('목록이 아니면 빈 목록이다', () => {
     assert.deepEqual(addedPaths(null), [])
+  })
+})
+
+describe('pullRequestFiles', () => {
+  test('REST status 를 changeType 으로 맞추고 모르는 status 는 더한 파일로 남긴다', () => {
+    const rows = [
+      { filename: 'a.sql', status: 'added' },
+      { filename: 'b.sql', status: 'renamed' },
+      { filename: 'c.sql', status: 'copied' },
+      { filename: 'd.sql', status: 'modified' },
+      { filename: 'e.sql', status: 'removed' },
+      { filename: 'f.sql' },
+      { filename: 'g.sql', status: 'weird' },
+      { status: 'added' },
+    ]
+    assert.deepEqual(addedPaths(pullRequestFiles(rows)), ['a.sql', 'b.sql', 'c.sql', 'f.sql', 'g.sql'])
+  })
+
+  test('목록이 아니면 빈 목록이다', () => {
+    assert.deepEqual(pullRequestFiles(null), [])
   })
 })
 

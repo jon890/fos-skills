@@ -63,11 +63,12 @@ function openPr(number: number, branch: string, ...paths: string[]): Json {
   return { number, headRefName: branch, baseRefName: 'main', files: paths.map((path) => ({ path, changeType: 'ADDED' })) }
 }
 
-// open 은 열린 PR 조회의 답, heads 는 브랜치마다 --head 조회의 규칙(stdout 이나 code)이다
-function github(opts: { open?: Json[]; openRule?: FakeRule; heads?: Record<string, FakeRule> } = {}): void {
+// open 은 열린 PR 조회의 답, heads 는 브랜치마다 --head 조회의 규칙(stdout 이나 code)이다. extra 는 그 앞의 추가 규칙이다
+function github(opts: { open?: Json[]; openRule?: FakeRule; heads?: Record<string, FakeRule>; extra?: FakeRule[] } = {}): void {
   gh.setRules([
     { stdout: `${JSON.stringify(opts.open ?? [])}\n`, ...opts.openRule, args: OPEN_ARGS },
     ...Object.entries(opts.heads ?? {}).map(([branch, rule]) => ({ ...rule, args: ['pr', 'list', '--head', branch] })),
+    ...(opts.extra ?? []),
     { stdout: '[]\n' },
   ])
 }
@@ -516,6 +517,61 @@ describe('실패', () => {
     assert.equal(done.status, 1, done.stdout + done.stderr)
     assert.equal(done.stdout, 'LOOKUP-FAIL 열린 PR 이 200 개 이상이라 목록이 잘렸을 수 있다\n')
     assert.equal(existsSync(stateFile('migration-reservations.json')), false)
+  })
+
+  test('시각형 base 다음은 1초 뒤이고 같은 예약 파일을 본 다음 예약은 그 시각을 넘긴다', () => {
+    write(join(repo, 'db', 'api', 'V20261201234859__a.sql'), 'select 1;\n')
+    git(['add', '.'])
+    git(['commit', '-q', '-m', 'timestamp'])
+    git(['push', '-q', 'origin', 'main'])
+    github({ open: [] })
+    assert.equal(
+      ok(reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a'])),
+      'RESERVED api V20261201234900 db/api/V20261201234900__add_index.sql\n',
+    )
+    assert.equal(
+      ok(reserve(['--module', 'api', '--name', 'other', '--branch', 'feat-c'])),
+      'RESERVED api V20261201234901 db/api/V20261201234901__other.sql\n',
+    )
+  })
+
+  test('열린 PR 파일이 100개면 다시 읽어 그 뒤의 마이그레이션 번호를 피한다', () => {
+    const filler = Array.from({ length: 100 }, (_, i) => `notes/${i}.md`)
+    const rest = [
+      ...filler.map((filename) => ({ filename, status: 'added' })),
+      { filename: 'db/api/V9__hidden.sql', status: 'added' },
+    ]
+    github({
+      open: [openPr(7, 'feat-b', ...filler)],
+      extra: [
+        { args: ['repo', 'view', 'nameWithOwner'], stdout: '{"nameWithOwner":"acme/repo"}\n' },
+        { args: ['api', '--paginate', 'repos/acme/repo/pulls/7/files'], stdout: `${JSON.stringify(rest)}\n` },
+      ],
+    })
+    assert.equal(ok(reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a'])), 'RESERVED api V10 db/api/V10__add_index.sql\n')
+  })
+
+  test('잘린 파일 목록을 다시 읽지 못하면 LOOKUP-FAIL 과 1 이다', () => {
+    const filler = Array.from({ length: 100 }, (_, i) => `notes/${i}.md`)
+    github({
+      open: [openPr(7, 'feat-b', ...filler)],
+      extra: [
+        { args: ['repo', 'view', 'nameWithOwner'], stdout: '{"nameWithOwner":"acme/repo"}\n' },
+        { args: ['api', '--paginate', 'repos/acme/repo/pulls/7/files'], code: 1, stderr: 'HTTP 502\n' },
+      ],
+    })
+    const done = reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a'])
+    assert.equal(done.status, 1, done.stdout + done.stderr)
+    assert.match(done.stdout, /^LOOKUP-FAIL /)
+    assert.match(done.stdout, /HTTP 502/)
+    assert.equal(existsSync(stateFile('migration-reservations.json')), false)
+  })
+
+  test('열린 PR 파일이 99개면 파일 목록을 다시 읽지 않는다', () => {
+    const filler = Array.from({ length: 99 }, (_, i) => `notes/${i}.md`)
+    github({ open: [openPr(7, 'feat-b', ...filler)] })
+    assert.equal(ok(reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a'])), 'RESERVED api V3 db/api/V3__add_index.sql\n')
+    assert.equal(gh.calls().some((call) => call.argv.includes('api')), false)
   })
 
   test('열린 PR 이 199 개면 예약한다', () => {
