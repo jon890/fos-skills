@@ -261,6 +261,17 @@ const DIRECT_OUTPUT = /(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|�
 const NAMED_PATH = /(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|자료\s*폴더)\s*(?:파일\s*)?경로\s*[:은는=]\s*(\S+)/i
 const EXPLICIT_DESTINATION = /(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|자료\s*폴더)\s*(?:파일\s*)?(?:경로\s*[:은는=]|(?:은|는)\s+)(\S+)|(?:^|\s)(?:--out(?:put)?(?:-file)?|>>)\s+(\S+)/gi
 
+// 쓰는 동사가 부정(`쓰지 않는다`, `두지 말라`)이면 출력 지정이 아니다. 세 판정 경로가 이 함수 하나로 부정을 본다
+function negated(verb: string, after: string): boolean {
+  return verb.endsWith('지') && /^\s*(?:않|말)/.test(after)
+}
+
+// 경로 바로 뒤의 조사와 동사를 읽어 부정인지 본다. EXPLICIT_DESTINATION 은 동사를 잡지 않아 여기서 찾는다
+function negatedAfterPath(after: string): boolean {
+  const verb = /^\s*(?:아래에|안에|으로|에|로)?\s*([\p{L}]+)/u.exec(after)
+  return verb !== null && negated(verb[1], after.slice(verb[0].length))
+}
+
 function specifiesOutput(line: string): boolean {
   const paths: string[] = []
   const visible = line.replace(QUOTED, (quoted, fence?: string) => {
@@ -278,18 +289,18 @@ function specifiesOutput(line: string): boolean {
   }
   const direct = DIRECT_OUTPUT.exec(visible)
   const directAfter = direct ? visible.slice(direct.index + direct[0].length) : ''
-  if (direct && !(direct[1].endsWith('지') && /^\s*(?:않|말)/.test(directAfter)) && !/^\s+(?:것을\s*)?(?:읽|참고|열)/.test(directAfter)) return true
+  if (direct && !negated(direct[1], directAfter) && !/^\s+(?:것을\s*)?(?:읽|참고|열)/.test(directAfter)) return true
   const named = NAMED_PATH.exec(visible)
   if (named && managed(named[1])) return true
   for (const match of visible.matchAll(DESTINATION)) {
     const verb = match[2]
     const after = visible.slice(match.index + match[0].length)
     const before = visible.slice(0, match.index)
-    if (WRITE_VERB.test(verb) && !(verb.endsWith('지') && /^\s+(?:않|말)/.test(after)) && !/^\s+(?:것을\s*)?(?:읽|참고|열)/.test(after) && managed(match[1], before)) return true
+    if (WRITE_VERB.test(verb) && !negated(verb, after) && !/^\s+(?:것을\s*)?(?:읽|참고|열)/.test(after) && managed(match[1], before)) return true
   }
   return [...visible.matchAll(EXPLICIT_DESTINATION)].some((match) => {
     const after = visible.slice(match.index + match[0].length)
-    if (/^\s*(?:에\s+둔\s+것을\s*)?(?:읽|참고|열)/.test(after)) return false
+    if (/^\s*(?:에\s+둔\s+것을\s*)?(?:읽|참고|열)/.test(after) || negatedAfterPath(after)) return false
     return managed(match[1] ?? match[2])
   })
 }
