@@ -4,13 +4,17 @@
 // `gh api --hostname <호스트> --paginate repos/<owner>/<repo>/pulls/<번호>/files` 로 받는다.
 // 호스트를 아는 호출자는 slug.current 를 미리 채워 repo view 를 건너뛴다.
 // gh api 는 origin 을 보지 않아 호스트를 빼면 github.com 으로 간다. 두 조회 모두 캐시를 쓰지 않는다.
+// pulls files 가 GITHUB_PR_FILES_MAX 개에서 잘리면 readDiffNameStatus 로 전체를 구한다. 구하지 못하면 잘린 목록을 돌려주지 않는다.
 
+import { isObject } from '../core/json.ts'
+import { git } from './git.ts'
 import { apiTarget, ghJson } from './gh.ts'
+import { NO_LIMIT_MS } from './proc.ts'
 import { pullRequestFiles } from './reservations.ts'
 
 export const PR_FILES_CAP = 100
 
-// GitHub pulls files API 는 이 개수에서 잘린다. 그 개수면 호출자가 diffNameStatusArgs 로 전체를 구한다.
+// GitHub pulls files API 는 이 개수에서 잘린다. 그 개수면 readDiffNameStatus 로 전체를 구하고, 구하지 못하면 실패한다.
 // https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files
 export const GITHUB_PR_FILES_MAX = 3000
 
@@ -46,9 +50,44 @@ export function parseDiffNameStatus(text: string): NameStatusFile[] | null {
   return files
 }
 
-// 계획 폴더 검사와 통합 테스트 파일 목록이 3000개 상한 너머를 같은 명령으로 읽는다.
+// core.quotepath 를 끄면 한글 경로가 따옴표 없이 나온다. -c 는 diff 보다 앞이다.
+// git() 이 -C 를 앞에 붙이므로 실제 명령은 `git -C <repo> -c core.quotepath=off diff ...` 다.
 export function diffNameStatusArgs(base: string, head: string): string[] {
-  return ['diff', '--name-status', '-M', `origin/${base}...${head}`]
+  return ['-c', 'core.quotepath=off', 'diff', '--name-status', '-M', `origin/${base}...${head}`]
+}
+
+export type DiffRef = {
+  repo: string
+  base: string
+  head: string
+  branch: string
+  number: number
+  // true 면 head 가 없을 때 pull ref 만, false 면 브랜치만 받는다. 없으면 브랜치를 받은 뒤에도 없으면 pull ref 를 받는다.
+  cross?: boolean
+}
+
+// PR head 를 받은 뒤 origin/<base>...<head> 의 전체 목록. 명령이 실패하거나, 한 줄이라도 깨지거나, 상한보다 짧으면 null.
+// 짧은 diff 는 ref 가 달라 변경이 빠진 것이다. 그 목록으로 통과시키면 3000개 너머의 파일을 놓친다.
+export function readDiffNameStatus(ref: DiffRef): NameStatusFile[] | null {
+  const run = (...args: string[]) => git(ref.repo, args, { timeoutMs: NO_LIMIT_MS })
+  if (run('fetch', '-q', 'origin', `+refs/heads/${ref.base}:refs/remotes/origin/${ref.base}`).code !== 0) return null
+  const hasHead = (): boolean => run('cat-file', '-e', `${ref.head}^{commit}`).code === 0
+  if (!hasHead()) {
+    const pull = `refs/pull/${ref.number}/head`
+    if (ref.cross === true) {
+      if (run('fetch', '-q', 'origin', pull).code !== 0) return null
+    } else if (ref.cross === false) {
+      if (run('fetch', '-q', 'origin', ref.branch).code !== 0) return null
+    } else if (run('fetch', '-q', 'origin', ref.branch).code !== 0 || !hasHead()) {
+      if (run('fetch', '-q', 'origin', pull).code !== 0) return null
+    }
+  }
+  if (!hasHead()) return null
+  const diff = run(...diffNameStatusArgs(ref.base, ref.head))
+  if (diff.code !== 0) return null
+  const parsed = parseDiffNameStatus(diff.stdout)
+  if (!parsed || parsed.length < GITHUB_PR_FILES_MAX) return null
+  return parsed
 }
 
 export type RepoSlug = { slug: string; host: string }
@@ -61,12 +100,42 @@ function repositoryTarget(repo: string): { ok: true; slug: string; host: string 
   return { ok: true, slug: target.slug, host: target.host }
 }
 
-// files 가 PR_FILES_CAP 개 미만이면 받은 목록을 그대로 돌려준다. 그 개수 이상이면 pulls files API 로 다시 읽는다.
+function textField(row: Record<string, unknown>, key: string): string | null {
+  const value = row[key]
+  return typeof value === 'string' && value !== '' ? value : null
+}
+
+// 행에 base, head, 브랜치가 있으면 그 값을 쓴다. 없으면 3000개에 닿은 뒤에만 pr view 로 읽는다.
+function diffRef(repo: string, row: Record<string, unknown>, number: number): DiffRef | null {
+  const base = textField(row, 'baseRefName')
+  const head = textField(row, 'headRefOid')
+  const branch = textField(row, 'headRefName')
+  const cross = typeof row.isCrossRepository === 'boolean' ? row.isCrossRepository : undefined
+  if (base && head && branch) return { repo, base, head, branch, number, ...(cross === undefined ? {} : { cross }) }
+  const viewed = ghJson<unknown>(
+    ['pr', 'view', String(number), '--json', 'baseRefName,headRefOid,headRefName,isCrossRepository', '--jq', '.'],
+    { cwd: repo, cache: false },
+  )
+  if (!viewed.ok || !isObject(viewed.data)) return null
+  const gotBase = textField(viewed.data, 'baseRefName')
+  const gotHead = textField(viewed.data, 'headRefOid')
+  const gotBranch = textField(viewed.data, 'headRefName')
+  if (!gotBase || !gotHead || !gotBranch) return null
+  const gotCross = typeof viewed.data.isCrossRepository === 'boolean' ? viewed.data.isCrossRepository : undefined
+  return { repo, base: gotBase, head: gotHead, branch: gotBranch, number, ...(gotCross === undefined ? {} : { cross: gotCross }) }
+}
+
+function cappedFilesError(number: number): string {
+  return `PR ${number} 의 파일이 ${GITHUB_PR_FILES_MAX}개에서 잘려 git diff 로 전체를 읽지 못했다`
+}
+
+// files 가 PR_FILES_CAP 개 미만이면 받은 목록을 그대로 돌려준다.
+// 그 개수 이상이면 pulls files API 로 다시 읽는다. 그 목록이 GITHUB_PR_FILES_MAX 개 이상이면 git diff 로 전체를 읽는다.
 export function completePullFiles(
   repo: string,
   row: Record<string, unknown>,
   slug: { current: RepoSlug | null },
-): { ok: true; files: unknown } | { ok: false; error: string } {
+): { ok: true; files: unknown } | { ok: false; error: string; capped?: boolean } {
   const files = row.files
   if (!Array.isArray(files) || files.length < PR_FILES_CAP) return { ok: true, files }
   const number = row.number
@@ -86,5 +155,9 @@ export function completePullFiles(
   if (!Array.isArray(listed.data) || listed.data.length === 0) {
     return { ok: false, error: `PR ${number} 의 파일 목록을 다시 읽었지만 비었다` }
   }
-  return { ok: true, files: pullRequestFiles(listed.data) }
+  if (listed.data.length < GITHUB_PR_FILES_MAX) return { ok: true, files: pullRequestFiles(listed.data) }
+  const ref = diffRef(repo, row, number)
+  const parsed = ref ? readDiffNameStatus(ref) : null
+  if (!parsed) return { ok: false, error: cappedFilesError(number), capped: true }
+  return { ok: true, files: pullRequestFiles(parsed) }
 }

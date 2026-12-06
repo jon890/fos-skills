@@ -1,5 +1,6 @@
 // 코디네이터의 큐도 자동 머지와 같은 번호 순서와 base 최고 번호 검사를 쓴다.
-// files 가 100개면 lib/pr-files.ts 가 나머지를 다시 읽는다. 다시 읽지 못하면 그 PR 을 머지하지 않는다.
+// files 가 100개면 lib/pr-files.ts 가 나머지를 다시 읽는다. 3000개에서 잘리면 같은 함수가 git diff 로 전체를 읽는다.
+// 다시 읽지 못하면 그 PR 을 머지하지 않는다.
 import { autoMergeConfig, migrationOf, queueOrder, watchedDirs } from '../../lib/auto-merge.ts'
 import type { Migration, QueueItem } from '../../lib/auto-merge.ts'
 import { loadConfig } from '../../lib/config.ts'

@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { GITHUB_PR_FILES_MAX } from '../scripts/lib/pr-files.ts'
 import { orderedMigrations } from '../scripts/queue/steps/migrations.ts'
 import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from './fixtures/merge-queue-fakes.ts'
 
@@ -186,6 +187,39 @@ test('PR 파일이 99개면 잘린 뒤 번호를 만들지 않고 파일 목록�
   assert.doesNotMatch(result.stdout, /QUEUE-ORDER/)
   assert.deepEqual(c.log().match(/^pr merge \d+/gm), ['pr merge 2', 'pr merge 1'])
   assert.doesNotMatch(c.log(), /pulls\/1\/files$/m)
+})
+
+function cappedRest(count: number): { filename: string; status: string }[] {
+  return Array.from({ length: count }, (_, i) => ({ filename: `notes/${i}.md`, status: 'added' }))
+}
+
+function cappedDiff(count: number, extra: string): string {
+  return [...Array.from({ length: count }, (_, i) => `M\tnotes/${i}.md`), extra].join('\n') + '\n'
+}
+
+test('PR 파일이 3000개에서 잘리고 diff 에만 더 낮은 번호가 있으면 그 번호부터 머지한다', { skip: !HAS_TOOLS }, async (t) => {
+  const c = setup(t)
+  c.write({
+    1: { ...c.pr(8), files: notes(100), files_rest: cappedRest(GITHUB_PR_FILES_MAX) },
+    2: c.pr(8),
+    _name_status: cappedDiff(GITHUB_PR_FILES_MAX, 'A\tapp/V3__hidden.sql'),
+  })
+  const result = await c.run('2', '1')
+  assert.equal(result.code, 0, result.stdout + result.stderr)
+  assert.match(result.stdout, /QUEUE-ORDER 1 2/)
+  assert.deepEqual(c.log().match(/^pr merge \d+/gm), ['pr merge 1', 'pr merge 2'])
+})
+
+test('PR 파일이 3000개에서 git diff 를 구하지 못하면 머지하지 않는다', { skip: !HAS_TOOLS }, async (t) => {
+  const c = setup(t)
+  c.write({
+    1: { ...c.pr(8), files: notes(100), files_rest: cappedRest(GITHUB_PR_FILES_MAX) },
+    _name_status_code: 1,
+  })
+  const result = await c.run('1')
+  assert.equal(result.code, 2, result.stdout + result.stderr)
+  assert.match(result.stderr, /3000개에서 잘려/)
+  assert.doesNotMatch(c.log(), /^pr merge /m)
 })
 
 for (const entry of [[cli], [wrapper, '--no-finish']]) test(`${entry.length === 1 ? '직접 건 큐' : '루프가 쓰는 래퍼'}와 두 번째 큐는 겹쳐 돌지 않는다`, { skip: !HAS_TOOLS }, async (t) => {

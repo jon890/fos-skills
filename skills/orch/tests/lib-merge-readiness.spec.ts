@@ -268,6 +268,22 @@ test('3000개보다 짧은 git diff 도 전체 목록을 구하지 못한 것으
   assert.deepEqual(got.reasons.map((reason) => reason.text), [PLAN_FILES_ERROR])
 })
 
+test('git diff 의 한글 경로도 통합 테스트 대상에 넣는다', async (t) => {
+  const repo = capRepo(t)
+  const fake = fakeRun({
+    gh: [
+      { args: ['body,headRefOid'], stdout: `${JSON.stringify({ body: verifiedBody(), headRefOid: HEAD })}\n` },
+      { args: ['--paginate', 'repos/o/r/pulls/7/files?per_page=100'], stdout: apiLines(GITHUB_PR_FILES_MAX) },
+    ],
+    git: [{ args: ['diff', '--name-status', '-M', DIFF_ARG], stdout: nameStatus(GITHUB_PR_FILES_MAX, ['M\t문서/안내.md']) }],
+  })
+  const got = await withRun(fake.run, () => checkReadiness(target(repo), { scope: 'full', only: ['plan', 'evidence'] }, { retries: 1, nap: async () => {} }))
+  const files = got.snapshot.facts.integrationFiles
+  assert.equal(files?.ok, true)
+  assert.equal(files?.ok && files.value.includes('문서/안내.md'), true)
+  assert.equal(gitDiffs(fake).some((argv) => argv.includes('-c') && argv.includes('core.quotepath=off')), true)
+})
+
 test('PR 파일이 2999개면 git diff 로 다시 읽지 않는다', async (t) => {
   const repo = capRepo(t)
   const rows = JSON.parse(`[${apiLines(GITHUB_PR_FILES_MAX - 2).trim().split('\n').join(',')}]`) as { filename: string }[]
@@ -340,5 +356,6 @@ test('git diff --name-status 는 이름 변경과 복사만 옛 경로를 남기
   assert.equal(parseDiffNameStatus('M\t"notes/a.md"\n'), null)
   assert.equal(parseDiffNameStatus('M\tnotes/a.md\nX\tnope\n'), null)
   assert.equal(parseDiffNameStatus('R100\tonly-one\n'), null)
-  assert.deepEqual(diffNameStatusArgs('main', HEAD), ['diff', '--name-status', '-M', DIFF_ARG])
+  assert.deepEqual(parseDiffNameStatus('M\t문서/안내.md\n'), [{ filename: '문서/안내.md', previous_filename: null, status: 'modified' }])
+  assert.deepEqual(diffNameStatusArgs('main', HEAD), ['-c', 'core.quotepath=off', 'diff', '--name-status', '-M', DIFF_ARG])
 })
