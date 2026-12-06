@@ -41,7 +41,12 @@ function setup(t: { after(fn: () => void): void }, items: Record<string, unknown
   writeFileSync(board, JSON.stringify({ items: typeof items === 'function' ? items(repo) : items }))
   const prs: Pr[] = []
   const extra: { args?: string[]; stdout?: string; stderr?: string; code?: number }[] = []
-  const publish = () => gh.setRules([...extra, { args: ['pr', 'list'], stdout: JSON.stringify(prs) }])
+  // 목록 응답에는 커밋 제목을 넣지 않는다. rebase 판정은 pr view --json commits 로만 읽는다
+  const publish = () => gh.setRules([
+    ...extra,
+    ...prs.map((pr) => ({ args: ['pr', 'view', String(pr.number), 'commits'], stdout: JSON.stringify({ commits: pr.commits ?? [] }) })),
+    { args: ['pr', 'list'], stdout: JSON.stringify(prs.map(({ commits: _commits, ...rest }) => rest)) },
+  ])
   publish()
   const apply = (ops: Op[]) => {
     for (const [path, text] of ops) {
@@ -99,6 +104,13 @@ test('다른 세션의 설계 PR 과 계획을 지운 구현 PR 이 다음 틱�
   assert.ok(peekFollowState(s.repo).cursor, '첫 틱은 지금 끝을 커서로 둔다')
   s.merge(11, designOps)
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #11 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
+  const listed = s.gh.calls().filter((call) => call.argv[1] === 'list')
+  assert.ok(listed.length > 0)
+  for (const call of listed) {
+    const fields = call.argv[call.argv.indexOf('--json') + 1] ?? ''
+    assert.equal(fields.includes('commits'), false, fields)
+  }
+  assert.equal(s.gh.calls().some((call) => call.argv[1] === 'view' && call.argv.includes('commits')), false, '머지 커밋은 커밋 제목을 따로 읽지 않는다')
   assert.deepEqual(s.steps('feat'), ['✓ 1. 기능 spec', '✓ 2. [ask] 기능 technical-design', '· 3. [ask] 기능 implementation 1/1'])
   assert.equal(String(s.item('feat')['merged-pr']), '11')
   assert.deepEqual([(s.item('feat')['auto-undo'] as { kind: string }).kind, (s.item('feat')['auto-undo'] as { pr: string }).pr], ['link', '11'])
@@ -243,6 +255,9 @@ test('rebase 로 머지한 PR 은 마지막 커밋이 아니라 PR 전체 범위
   s.tick()
   s.merge(111, [[[`${FEATURE}/design.md`, '# 설계\n']], [['README.md', 'hi again\n']]], { rebase: true })
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #111 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
+  const viewed = s.gh.calls().filter((call) => call.argv[1] === 'view' && call.argv.includes('111') && call.argv.includes('commits'))
+  assert.equal(viewed.length, 1)
+  assert.equal(viewed[0].argv[viewed[0].argv.indexOf('--json') + 1], 'commits')
 })
 
 test('공유 캐시가 켜져 있어도 새 머지 커밋이 생기면 PR 목록을 새로 읽는다', (t) => {
@@ -268,11 +283,19 @@ test('목록이 한도까지 차면 목록 밖의 rebase PR 을 SHA 로 찾는�
   s.tick()
   s.merge(151, [[[`${FEATURE}/design.md`, '# 설계\n']], [['README.md', 'again\n']]], { rebase: true })
   const sha = sh(s.dev, 'rev-parse', 'HEAD')
-  const pr = JSON.parse(readFileSync(s.gh.path + '.rules.json', 'utf8')).rules.at(-1).stdout
-  const target = JSON.parse(pr)[0]
+  const rules = JSON.parse(readFileSync(s.gh.path + '.rules.json', 'utf8')).rules as { args?: string[]; stdout: string }[]
+  const target = JSON.parse(rules.at(-1)!.stdout)[0] as Pr
+  const commits = JSON.parse(rules.find((rule) => rule.args?.includes('151') && rule.args.includes('commits'))!.stdout).commits
   const filler = Array.from({ length: 50 }, (_, i) => ({ number: 1000 + i, mergedAt: target.mergedAt, mergeCommit: { oid: `f${i}`.padEnd(40, '0') }, headRefName: `x${i}`, body: '' }))
-  s.gh.setRules([{ args: ['--search', sha], stdout: JSON.stringify([target]) }, { args: ['pr', 'list'], stdout: JSON.stringify(filler) }])
+  s.gh.setRules([
+    { args: ['pr', 'view', '151', 'commits'], stdout: JSON.stringify({ commits }) },
+    { args: ['--search', sha], stdout: JSON.stringify([target]) },
+    { args: ['pr', 'list'], stdout: JSON.stringify(filler) },
+  ])
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #151 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
+  const search = s.gh.calls().find((call) => call.argv.includes('--search'))
+  assert.equal((search?.argv[search.argv.indexOf('--json') + 1] ?? '').includes('commits'), false)
+  assert.ok(s.gh.calls().some((call) => call.argv[1] === 'view' && call.argv.includes('151') && call.argv.includes('commits')))
 })
 
 test('대기 중인 PR 도 연결 직전에 마무리가 돌고 있으면 다음 틱으로 미룬다', (t) => {
