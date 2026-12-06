@@ -7,10 +7,10 @@
 //     조회가 하나라도 실패하거나 형식이 다르면 unknown 과 이유다. 부르는 쪽은 unknown 이면 넘겨받지 않는다.
 // resolveReceiver(to, fromRepo): request 의 --to 를 받는 저장소의 주 checkout 으로 푼다.
 //     있는 경로면 그 경로다. 경로가 아니거나 없으면 값의 마지막 이름 조각으로 본다.
-//     보낸 저장소 주 checkout 의 부모 아래 같은 이름인 git 작업 트리와, `orca repo list` 에서 폴더 이름이나
-//     displayName 이 같고 kind 가 없거나 git 인 작업 트리를 후보로 모은다. 같은 주 checkout 은 하나로 본다.
-//     하나가 아니면 후보 목록이다. 목록을 읽지 못하면 error 이고 후보는 쓰지 않는다. git 이 아닌 폴더는 요청을
-//     받을 저장소가 아니라 후보에서 뺀다.
+//     보낸 저장소 주 checkout 의 부모 아래 같은 이름인 폴더와, `orca repo list` 에서 폴더 이름이나
+//     displayName 이 같고 kind 가 없거나 git 인 경로를 본다. 그 폴더 자신이 작업 트리 루트일 때만 후보로 센다.
+//     다른 저장소 안의 일반 폴더는 바깥 저장소로 풀지 않는다. 같은 주 checkout 은 하나로 본다.
+//     하나가 아니면 후보 목록이다. 목록을 읽지 못하면 error 이고 후보는 쓰지 않는다.
 // runAlive(run): 그 Run 의 coordinator_handle 터미널에서 에이전트가 실행 중인가. 읽지 못하면 null.
 // 사용처: loop/lifecycle.ts(loop start), loop/takeover.ts, lib/requests.ts(받는 메인과 답 대상), status/orch-status.ts,
 //     request/orch-request.ts(resolveReceiver).
@@ -20,7 +20,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { judgeMain, liveTerminal } from '../core/main-coordinator.ts'
 import type { MainVerdict, TerminalFact } from '../core/main-coordinator.ts'
 import { real } from './fs.ts'
-import { mainCheckout, repoArgProblem } from './git.ts'
+import { git, mainCheckout } from './git.ts'
 import { registeredRuns } from './loop.ts'
 import { orcaJson } from './orca.ts'
 
@@ -100,8 +100,13 @@ function receiverName(to: string): string | null {
   return name
 }
 
-function gitCheckout(path: string): string | null {
-  if (!isDirectory(path) || repoArgProblem(path) !== null) return null
+// 폴더 자신이 작업 트리 루트일 때만 주 checkout 을 돌려준다.
+// 상위 저장소 안의 일반 폴더는 --is-inside-work-tree 를 통과하지만 루트가 아니므로 뺀다.
+function repoRootCheckout(path: string): string | null {
+  if (!isDirectory(path)) return null
+  const top = git(path, ['rev-parse', '--show-toplevel'])
+  const topDir = top.stdout.trim()
+  if (top.code !== 0 || !topDir || real(topDir) !== real(path)) return null
   return mainCheckout(path)
 }
 
@@ -136,13 +141,13 @@ export function resolveReceiver(to: string, fromRepo: string): ReceiverResolve {
   const name = receiverName(to)
   if (!name) return { ok: false, candidates: [], error: null }
   const found: string[] = []
-  const sibling = gitCheckout(join(dirname(mainCheckout(fromRepo)), name))
+  const sibling = repoRootCheckout(join(dirname(mainCheckout(fromRepo)), name))
   if (sibling) found.push(sibling)
   const listed = listedRepos()
   if (!listed.ok) return { ok: false, candidates: [], error: listed.error }
   for (const repo of listed.repos) {
     if (!sameRepoName(repo, name) || typeof repo.path !== 'string') continue
-    const checkout = gitCheckout(repo.path)
+    const checkout = repoRootCheckout(repo.path)
     if (checkout) found.push(checkout)
   }
   const candidates = uniqueCheckouts(found)

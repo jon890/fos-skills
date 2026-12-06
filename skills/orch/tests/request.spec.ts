@@ -698,6 +698,32 @@ test('저장소 목록을 읽지 못하면 이름이 있어도 보내지 않는�
   assert.equal(existsSync(join(named, '.orch/state/requests/R1.json')), false)
 })
 
+test('다른 저장소 안의 일반 폴더는 같은 이름이어도 후보가 아니다', () => {
+  const outer = join(tmp, 'outer')
+  git(outer)
+  const plain = join(outer, 'fos-skills')
+  mkdirSync(plain)
+  register(outer, 'rB')
+  live({ repos: [{ path: plain, displayName: 'fos-skills', kind: 'git' }] })
+  const listed = sendNamed('fos-skills')
+  assert.equal(listed.code, 2, `${listed.lines.join('\n')}\n${listed.stderr}`)
+  assert.match(listed.stderr, /후보가 없다/)
+  assert.equal(sends().length, 0)
+  assert.equal(existsSync(join(outer, '.orch/state/requests/R1.json')), false)
+
+  const ceiling = env.GIT_CEILING_DIRECTORIES
+  env.GIT_CEILING_DIRECTORIES = dirname(tmp)
+  git(tmp)
+  register(tmp, 'rB')
+  mkdirSync(join(tmp, 'notes'))
+  const sibling = sendNamed('notes')
+  env.GIT_CEILING_DIRECTORIES = ceiling
+  assert.equal(sibling.code, 2, `${sibling.lines.join('\n')}\n${sibling.stderr}`)
+  assert.match(sibling.stderr, /이름 notes 의 후보가 없다/)
+  assert.equal(sends().length, 0)
+  assert.equal(existsSync(join(tmp, '.orch/state/requests/R1.json')), false)
+})
+
 test('git 이 아닌 Orca 등록은 후보가 아니다', () => {
   const outside = join(tmp, 'outside', 'fos-skills')
   git(outside)

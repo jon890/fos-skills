@@ -12,8 +12,9 @@
 //
 //     기존 send    --run 이 없으면 Run 을 만들고 루프에 묶는 다음 명령(lib/run-guidance.ts)을 붙여 2.
 //             --to 가 있는 경로면 그 경로의 주 checkout 이다. 경로가 아니거나 없으면 마지막 이름 조각이다.
-//             보낸 저장소 주 checkout 의 부모 아래 같은 이름 git 폴더와, Orca 에 등록된 같은 이름 git 저장소를 찾는다
-//             (lib/main-coordinator.ts 의 resolveReceiver). 실경로가 하나면 그 경로로 보낸다. 없거나 둘 이상이면 보내지 않고
+//             보낸 저장소 주 checkout 의 부모 아래 같은 이름 폴더와, Orca 에 등록된 같은 이름 경로를 찾는다
+//             (lib/main-coordinator.ts 의 resolveReceiver). 그 폴더 자신이 작업 트리 루트일 때만 후보다.
+//             실경로가 하나면 그 경로로 보낸다. 없거나 둘 이상이면 보내지 않고
 //             후보와 함께 2. 목록을 읽지 못하면 REQUEST-REPO-FAIL 과 1.
 //             그 경로의 메인(findMain)을 찾는다. 메인이 없으면 보내지 않고 REQUEST-NO-MAIN <저장소> 와
 //             직접 띄우는 명령 줄, 3. 메인을 판정하지 못하면 REQUEST-MAIN-UNKNOWN <이유> 와 1. 메인이 부른 Run 자신이면 REQUEST-SELF 와 3.
