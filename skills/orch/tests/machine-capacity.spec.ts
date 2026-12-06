@@ -68,7 +68,8 @@ describe('observe', () => {
     assert.equal(first.open, false, '첫 판단은 창이 짧아 닫힘이다')
     busy += 600
     idle += 400
-    const second = await observe(T0 + 61_000, deps())
+    // 첫 판단의 짧은 측정이 T0+5초, T0+10초 표본을 남겼다. 60초 앞선 표본 가운데 가장 새 것은 T0+10초 표본이다
+    const second = await observe(T0 + 70_000, deps())
     assert.deepEqual([second.open, second.cpuIdlePct, second.windowSec], [true, 40, 60])
     const lines = readFileSync(join(dir, 'log.jsonl'), 'utf8').trim().split('\n')
     assert.equal(lines.length, 2)
@@ -80,7 +81,7 @@ describe('observe', () => {
     busy = 10
     idle = 90
     const after = await observe(T0 + 61_000, deps(200))
-    assert.equal(after.windowSec, 1, '이전 부팅의 표본과 비교하지 않는다')
+    assert.deepEqual([after.windowSec, after.shortCheck], [10, true], '이전 부팅의 표본과 비교하지 않고 짧게 다시 잰다')
     assert.equal(after.open, false)
   })
 
@@ -89,6 +90,50 @@ describe('observe', () => {
     const got = await observe(T0, deps())
     assert.equal(got.open, false)
     assert.equal(JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8')).open, false)
+  })
+
+  // 부를 때마다 누적 시간을 idlePct 비율로 100 만큼 늘린다. 부르는 간격과 관계없이 그 비율로 CPU 가 논 것처럼 보인다
+  const steady = (idlePct: number) => () => {
+    busy += 100 - idlePct
+    idle += idlePct
+    return { busy, idle }
+  }
+
+  test('5분 간격으로만 불러도 CPU 여유 80% 가 이어지면 열린다', async () => {
+    const got = []
+    for (let i = 0; i < 3; i++) got.push(await observe(T0 + i * 300_000, { ...deps(), cpuTimes: steady(80) }))
+    assert.deepEqual(got.map((o) => o.open), [true, true, true], '남은 표본이 없으면 짧게 두 번 재서 판단한다')
+    assert.equal(got[2].cpuIdlePct, 80)
+    const last = JSON.parse(readFileSync(join(dir, 'log.jsonl'), 'utf8').trim().split('\n').at(-1) ?? '')
+    assert.deepEqual([last.shortCheck, last.windowSec], [true, 10], '창 대신 짧은 측정을 썼다는 것이 기록에 남는다')
+  })
+
+  test('5분 간격으로만 불러도 CPU 여유 10% 면 닫힘을 유지한다', async () => {
+    const got = []
+    for (let i = 0; i < 3; i++) got.push(await observe(T0 + i * 300_000, { ...deps(), cpuTimes: steady(10) }))
+    assert.deepEqual(got.map((o) => [o.open, o.reason]), [[false, 'cpu'], [false, 'cpu'], [false, 'cpu']])
+  })
+
+  test('짧은 두 번의 측정 가운데 하나라도 여유가 모자라면 열지 않는다', async () => {
+    let calls = 0
+    const cpuTimes = () => {
+      calls++
+      // 첫 5초는 80% 놀고, 다음 5초는 10% 논다
+      const pct = calls <= 2 ? 80 : 10
+      busy += 100 - pct
+      idle += pct
+      return { busy, idle }
+    }
+    const got = await observe(T0, { ...deps(), cpuTimes })
+    assert.deepEqual([got.open, got.cpuIdlePct], [false, 10])
+  })
+
+  test('남은 표본이 있으면 짧은 측정 없이 60초 창을 기다린다', async () => {
+    await observe(T0, { ...deps(), cpuTimes: steady(80) })
+    const got = await observe(T0 + 30_000, { ...deps(), cpuTimes: steady(80) })
+    assert.equal(got.windowSec, 30, '60초 앞선 표본이 없으면 가장 오래된 표본과 비교한다')
+    const last = JSON.parse(readFileSync(join(dir, 'log.jsonl'), 'utf8').trim().split('\n').at(-1) ?? '')
+    assert.equal(last.shortCheck, undefined)
   })
 
   test('메모리를 읽지 못하면 메모리 free 0 으로 보아 닫힌다', async () => {
