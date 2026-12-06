@@ -160,7 +160,7 @@ describe('YAML 오류와 줄 번호', () => {
   })
 
   test('git 이 받지 않는 브랜치 이름은 오류다', () => {
-    for (const name of ['feat/../x', 'feat/x.lock', '"-x"', 'feat/x/', 'a@{b', 'a/.b']) {
+    for (const name of ['feat/../x', 'feat/x.lock', '"-x"', 'feat/x/', 'a@{b', 'a/.b', 'feat/x.', 'feat//x', 'feat/x.lock/child', '/feat/x', '"@"']) {
       const errors = errorsOf(doc(HEAD.map((line) => (line.startsWith('branch') ? `branch: ${name}` : line))))
       assert.equal(errors[0].line, 4, name)
     }

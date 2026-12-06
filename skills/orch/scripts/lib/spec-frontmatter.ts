@@ -38,12 +38,18 @@ export const KINDS = ['work', 'pr', 'review', 'verify'] as const
 
 const KO = { error: z.locales.ko().localeError }
 const text = z.string().trim().min(1)
-const BRANCH = /^(?!-)(?!.*(?:^|\/)\.)(?!.*\.\.)(?!.*@\{)(?!.*\.lock$)(?!.*\/$)[^\s`~^:?*[\\]+$/
+// git check-ref-format --branch 이 받는 이름인지. 프로세스를 띄우지 않으려고 규칙을 옮겼다(git-check-ref-format(1)).
+// 마디가 비거나(앞뒤 /, //) . 으로 시작하거나 .lock 으로 끝나면 안 되고, 이름은 - 로 시작하거나 . 으로 끝나면 안 된다
+function validBranch(name: string): boolean {
+  if (name === '@' || name.startsWith('-') || name.endsWith('.')) return false
+  if (/[\x00-\x20\x7f~^:?*[\\]|\.\.|@\{/.test(name)) return false
+  return name.split('/').every((part) => part !== '' && !part.startsWith('.') && !part.endsWith('.lock'))
+}
 
 const SCHEMA = z.strictObject({
   version: z.literal(1),
   kind: z.enum(KINDS),
-  branch: z.string().regex(BRANCH, { error: '브랜치 이름에 공백이나 git 이 받지 않는 글자가 있다' }).optional(),
+  branch: z.string().refine(validBranch, { error: 'git 이 받지 않는 브랜치 이름이다' }).optional(),
   common: text,
   paths: z.array(text).min(1).optional(),
   pr: z.int().positive().optional(),
