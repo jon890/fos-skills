@@ -83,7 +83,7 @@ options:
 
 function git(args: string[], cwd?: string) {
   const done = spawnSync('git', args, { cwd, encoding: 'utf8' })
-  return { status: done.status ?? 1, stdout: (done.stdout ?? '').replace(/\r\n?/g, '\n') }
+  return { status: done.status ?? 1, stdout: done.stdout ?? '' }
 }
 
 function fail(message: string): number {
@@ -113,9 +113,9 @@ const isUntracked = (path: string): boolean => git(['ls-files', '--error-unmatch
 function changedMarkdown(root: string, mergeBase: string): string[] {
   // diff --name-only 는 저장소 루트 기준 경로를 내고, ls-files 는 cwd 밑만 본다.
   // 둘 다 루트에서 불러 같은 기준으로 맞춘다.
-  const tracked = git(['diff', '--name-only', '--diff-filter=AMR', mergeBase, '--', '*.md'], root)
-  const untracked = git(['ls-files', '--others', '--exclude-standard', '--', '*.md'], root)
-  const names = [...pySplitLines(tracked.stdout), ...pySplitLines(untracked.stdout)]
+  const tracked = git(['diff', '--name-only', '-z', '--diff-filter=AMR', mergeBase, '--', '*.md'], root)
+  const untracked = git(['ls-files', '-z', '--others', '--exclude-standard', '--', '*.md'], root)
+  const names = [...tracked.stdout.split('\0'), ...untracked.stdout.split('\0')].filter(Boolean)
   return [...new Set(names.map((name) => relative(process.cwd(), join(root, name))))].sort(pyStrCompare)
 }
 
