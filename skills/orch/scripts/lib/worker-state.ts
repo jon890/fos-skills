@@ -43,11 +43,14 @@
 // judge 는 조회하지 않는다. 화면이 필요한 handle 은 screenHandles 로 고르고 readScreens 로 읽어 넘긴다.
 //
 // failed 의 이유(failedKind. dispatchStatus 가 failed 인 행만):
-//     lost     projection.stage.detail 이 terminal_missing 이다. Orca 가 재시작 복구에서 worker 터미널을 잃고 닫은 dispatch 다.
+//     lost     projection.stage.detail 이 LOST_DETAILS 가운데 하나다.
+//              terminal_missing: Orca 가 재시작 복구에서 worker 터미널을 잃고 닫은 dispatch 다.
 //              실측(2026-11-20, 모든 Run 의 terminal_missing 48행): dispatch 의 lastFailure 가 모두
 //              「The assigned worker terminal is no longer live after orchestration recovery.」 였고, Run 에는 stopReason lost 인 멈춤 보고가 왔다
+//              process_exited: 에이전트 프로세스가 스스로 끝나 닫힌 dispatch 다(Orca 의 「Agent process lost」).
+//              2026-12-06 에 오류로 보고 정리해, 다시 띄우기 전에 워크트리가 지워졌다(docs/features/machine-load/spec.md REQ10)
 //     error    detail 이 ERROR_DETAILS 가운데 하나다. worker 보고(settled), 코디네이터 중지(process_stopped), 버림(abandoned),
-//              에이전트 프로세스 끝남(process_exited), 띄우기 실패(agent_readiness, dispatch_input)
+//              띄우기 실패(agent_readiness, dispatch_input)
 //     unknown  detail 이 없거나 모르는 값이다. 끊김인지 오류인지 몰라 정리 도구는 lost 처럼 남긴다
 // heldDispatch 는 경로의 worker 행을 Run 마다 나눠 각 Run 의 가장 최근 행(worker-list 는 최신 dispatch 를 먼저 낸다)을 본다.
 //     하나라도 lost 나 unknown 이면 그 행을 낸다. Run 사이의 순서는 확인하지 못해 남기는 쪽으로 본다.
@@ -184,15 +187,15 @@ export function judge(facts: Facts): Verdict {
 export type FailedKind = 'lost' | 'error' | 'unknown'
 export type Held = { kind: 'lost' | 'unknown'; dispatch: string; detail: string; row: Row }
 
-export const LOST_DETAIL = 'terminal_missing'
-export const ERROR_DETAILS = new Set(['settled', 'process_stopped', 'abandoned', 'process_exited', 'agent_readiness', 'dispatch_input'])
+export const LOST_DETAILS = new Set(['terminal_missing', 'process_exited'])
+export const ERROR_DETAILS = new Set(['settled', 'process_stopped', 'abandoned', 'agent_readiness', 'dispatch_input'])
 export const START_FAILURE_DETAILS = new Set(['agent_readiness', 'dispatch_input'])
 
 // 머리 주석의 「failed 의 이유」. failed 가 아니면 null 이다
 export function failedKind(row: Row): FailedKind | null {
   if (row.dispatchStatus !== 'failed') return null
   const detail = objectOr(objectOr(row.projection).stage).detail
-  if (detail === LOST_DETAIL) return 'lost'
+  if (typeof detail === 'string' && LOST_DETAILS.has(detail)) return 'lost'
   return typeof detail === 'string' && ERROR_DETAILS.has(detail) ? 'error' : 'unknown'
 }
 

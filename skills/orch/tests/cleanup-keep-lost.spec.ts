@@ -9,7 +9,8 @@ import { describe, test } from 'node:test'
 import { sweepLine } from '../scripts/cleanup/cleanup-sweep.ts'
 import { checkHeldWorktrees, HELD_NOTICE_MS } from '../scripts/doctor/orch-doctor.ts'
 import { failedKind, heldDispatch, heldSince } from '../scripts/lib/worker-state.ts'
-import { type Row, branches, calls, exists, fx, gone, has, lacks, runSweep, squashMerge, worktree } from './fixtures/cleanup-sweep.ts'
+import { recordLaunch } from '../scripts/lib/launched.ts'
+import { type Row, branches, calls, exists, fx, git, gone, has, lacks, runSweep, squashMerge, worktree } from './fixtures/cleanup-sweep.ts'
 
 // Orca 가 재시작 복구에서 터미널을 잃고 닫은 dispatch 행. 실측(2026-11-20) 모양을 줄였다
 function lostRow(path: string, dispatch = 'ctx_lost', over: Row = {}): Row {
@@ -47,9 +48,10 @@ function mergedWorktree(name: string): string {
 }
 
 describe('failed 의 이유', () => {
-  test('terminal_missing 은 끊김, 알려진 detail 은 오류, 모르는 것은 unknown 이다', () => {
+  test('terminal_missing 과 process_exited 는 끊김, 알려진 detail 은 오류, 모르는 것은 unknown 이다', () => {
     assert.equal(failedKind(lostRow('/p')), 'lost')
-    for (const detail of ['settled', 'process_exited', 'process_stopped', 'abandoned', 'agent_readiness', 'dispatch_input']) {
+    assert.equal(failedKind(failedRow('/p', 'process_exited')), 'lost')
+    for (const detail of ['settled', 'process_stopped', 'abandoned', 'agent_readiness', 'dispatch_input']) {
       assert.equal(failedKind(failedRow('/p', detail)), 'error', detail)
     }
     assert.equal(failedKind(failedRow('/p', 'new_reason')), 'unknown')
@@ -132,7 +134,7 @@ describe('끊긴 worker 의 워크트리', () => {
 
   test('오류로 끝난 failed 는 지금처럼 끝난 것으로 보고 지운다', () => {
     const path = mergedWorktree('feat-error')
-    rows(failedRow(path, 'process_exited'))
+    rows(failedRow(path, 'settled'))
     const out = runSweep(['--run', 'run_x', '--apply'])
     lacks(out, '끊긴 worker')
     gone(path, out)
@@ -144,6 +146,59 @@ describe('끊긴 worker 의 워크트리', () => {
     const out = runSweep(['--run', 'run_x', '--apply'])
     has(out, `남김 ${path}: 끊김인지 확인하지 못한 failed dispatch ctx_err(없음), 다시 띄우거나 직접 정리한다`)
     exists(path, out)
+  })
+})
+
+// 2026-12-06 끊긴 worker 의 워크트리를 다시 띄우기 전에 정리가 지운 사고(fb-stage-line-error, fb-worker-default-ids)의 두 빈틈.
+// 확인은 종료 코드와 문구가 아니라 워크트리가 디스크에 남았는지로 본다
+describe('끊긴 worker 의 워크트리(PR 없음, 브랜치 없음)', () => {
+  test('PR 없이 base 보다 앞선 커밋이 0 개여도 가장 최근 dispatch 가 끊겼으면 워크트리와 브랜치를 남긴다', () => {
+    const path = worktree('meas-lost', { commits: 0 })
+    rows(lostRow(path))
+    const out = runSweep(['--run', 'run_x', '--apply'])
+    exists(path, out)
+    assert.ok(branches().has('meas-lost'))
+    lacks(calls(), 'worker-release')
+  })
+
+  test('PR 없이 앞선 커밋이 0 개이고 에이전트 프로세스가 끝나 failed 로 닫힌(process_exited) worker 의 워크트리를 남긴다', () => {
+    const path = worktree('meas-exited', { commits: 0 })
+    rows(failedRow(path, 'process_exited', 'ctx_exited'))
+    const out = runSweep(['--run', 'run_x', '--apply'])
+    exists(path, out)
+    has(out, `남김 ${path}: 끊긴 worker ctx_exited, 다시 띄우거나 직접 정리한다`)
+  })
+
+  test('끊긴 PR 전 검증 worker 의 detached 워크트리는 깨끗하고 HEAD 가 원격에 있어도 남긴다', () => {
+    const name = 'vlost'
+    const path = join(fx.wts, name)
+    git('-C', fx.repo, 'worktree', 'add', '-q', '--no-track', '-b', `verify/${name}`, path, 'origin/main')
+    git('-C', path, 'checkout', '-q', '--detach', 'origin/main')
+    const specs = join(fx.repo, '.orch/specs')
+    mkdirSync(specs, { recursive: true })
+    const spec = join(specs, 'spec-verify-lost.md')
+    writeFileSync(spec, `# 인수 검증\n\nworker 역할: 검증\n보드 항목 id: ${name}\n브랜치: \`verify/${name}\`\n`)
+    recordLaunch(fx.repo, { dispatch: 'ctx_lost', terminal: null, worktree: path, run: null, spec })
+    rows(lostRow(path))
+    const out = runSweep(['--apply'])
+    exists(path, out)
+    has(out, `남김 ${path}: 끊긴 worker ctx_lost, 다시 띄우거나 직접 정리한다`)
+    assert.ok(branches().has(`verify/${name}`))
+  })
+
+  test('끊긴 검증 worker 도 --remove-kept 로 준 경로는 보통 규칙대로 지운다', () => {
+    const name = 'vkept'
+    const path = join(fx.wts, name)
+    git('-C', fx.repo, 'worktree', 'add', '-q', '--no-track', '-b', `verify/${name}`, path, 'origin/main')
+    git('-C', path, 'checkout', '-q', '--detach', 'origin/main')
+    const specs = join(fx.repo, '.orch/specs')
+    mkdirSync(specs, { recursive: true })
+    const spec = join(specs, 'spec-verify-kept.md')
+    writeFileSync(spec, `# 인수 검증\n\nworker 역할: 검증\n보드 항목 id: ${name}\n브랜치: \`verify/${name}\`\n`)
+    recordLaunch(fx.repo, { dispatch: 'ctx_lost', terminal: null, worktree: path, run: null, spec })
+    rows(lostRow(path))
+    const out = runSweep(['--remove-kept', path, '--apply'])
+    gone(path, out)
   })
 })
 

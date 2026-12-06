@@ -80,7 +80,8 @@
 //     --remove-kept <경로> 로 준 워크트리는 위 규칙을 넘어 정리한다. 지시서도 함께 지운다.
 //     커밋 안 된 변경, 원격에 없는 커밋, 살아 있는 worker, 터미널 소유 확인은 그대로 막는다.
 //     오래 남은 끊긴 worker 워크트리는 orch doctor 의 KEPT-LOST 가 알린다.
-//     브랜치가 없는 워크트리(리뷰 워크트리, 저장소 밖 detached)는 보지 않는다. 다시 만들기 쉬워 스펙 범위 밖으로 둔다
+//     브랜치가 없는 워크트리(리뷰, 검증, 저장소 밖 detached)도 그 경로의 worker 행으로 같게 남긴다. 예전에는 다시 만들기 쉽다고 보지 않아
+//     끊긴 검증 worker 의 워크트리를 다시 띄우기 전에 지웠다(2026-12-06 테스트 감사)
 //
 // 건너뜀 (이유를 낸다):
 //     - 커밋 안 된 변경이 있다
@@ -487,6 +488,9 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     catch (e) { return keepDispatchLookupError(e) }
     const rows = workersAt(fresh, path, terminals)
     if (keepLiveDispatch(rows)) return
+    // 머리 주석의 「남기는 워크트리」 의 끊긴 worker. 브랜치가 없는 검증, 리뷰 워크트리도 같다
+    const held = args.removeKept.has(realPath(path)) ? null : heldDispatch(rows)
+    if (held) return keep(heldReason(held), `남김 ${path}: ${heldReason(held)}`)
     if (rows.some((row) => !isFinished(row))) {
       const reason = '끝나지 않은 dispatch 상태를 확인하지 못했다'
       return keep(reason, `남김 ${path}: ${reason}`)
