@@ -8,7 +8,8 @@ import { availableParallelism, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { installMismatch, parseArgs, pickShard, reconcile } from "../run-tests.ts";
+import { changedAction, installMismatch, parseArgs, pickShard, reconcile } from "../run-tests.ts";
+import type { Selection } from "../test-select.ts";
 
 const RUNNER = fileURLToPath(new URL("../run-tests.ts", import.meta.url));
 
@@ -298,12 +299,68 @@ test('release', async () => { while (!existsSync(${JSON.stringify(release)})) aw
     assert.match(outside.err, /git 저장소가 아니다/);
   });
 
+  test("--changed 는 파일 인자, --tsc-only, --shard 와 함께 쓸 수 없고 --base, --list 는 --changed 없이 쓸 수 없다", () => {
+    for (const args of [["--changed", "a.spec.ts"], ["--changed", "--tsc-only"], ["--changed", "--shard", "1/2"], ["--base", "main"], ["--list"]]) {
+      assert.throws(() => parseArgs(args, 4), Error, args.join(" "));
+    }
+    const opts = parseArgs(["--changed", "--list", "--base", "HEAD~1"], 4);
+    assert.deepEqual([opts.changed, opts.list, opts.base], [true, true, "HEAD~1"]);
+    assert.equal(parseArgs(["--changed"], 4).base, "origin/main");
+  });
+
+  test("--changed --list 를 임시 저장소에서 부르면 첫 줄이 골라 돌리기 요약이고 다음 줄부터 고른 테스트와 tsc 다", async () => {
+    const root = gitRepo({
+      "a/lib.ts": "export const x = 1;\n",
+      "a/tests/lib.spec.ts": 'import "../lib.ts";\n',
+      "b/tests/other.spec.ts": PASS,
+    });
+    git(root, "add", "-A");
+    git(root, "commit", "-qm", "init");
+    write(root, "a/lib.ts", "export const x = 2;\n");
+    const done = await runner(root, ["--changed", "--list", "--base", "HEAD"]);
+    assert.equal(done.code, 0, done.out + done.err);
+    assert.deepEqual(done.out.trim().split("\n"), ["골라 돌리기: 바뀐 파일 1개, 고른 테스트 1개", "a/tests/lib.spec.ts", "tsc"]);
+  });
+
   test("부모 환경에 NODE_TEST_CONTEXT 가 있어도 요약 줄이 나온다", async () => {
     const root = tempDir();
     write(root, "t/a.spec.mjs", PASS);
     const done = await runner(root, ["t/a.spec.mjs"], { NODE_TEST_CONTEXT: "child-v8" });
     assert.equal(done.code, 0, done.out + done.err);
     assert.match(done.out, /^통과 t\/a\.spec\.mjs [\d.]+s$/m);
+  });
+});
+
+describe("changedAction", () => {
+  const sel = (over: Partial<Selection>): Selection => ({ full: false, changed: 1, tests: [], tsc: false, plugin: false, ...over });
+  const many = Array.from({ length: 20 }, (_, i) => `t/${i}.spec.ts`);
+
+  test("고른 것도 tsc 도 플러그인 테스트도 없으면 돌지 않고 CI 에 맡긴다는 줄만 낸다", () => {
+    const action = changedAction(sel({}), { list: false }, {});
+    assert.equal(action.kind, "none");
+    assert.deepEqual(action.lines, ["골라 돌리기: 고른 테스트 0개, CI 에 맡긴다"]);
+  });
+
+  test("고른 수가 적으면 대기열 없이 고른 테스트와 tsc 를 돈다", () => {
+    const action = changedAction(sel({ tests: ["t/a.spec.ts"], tsc: true }), { list: false }, {});
+    assert.equal(action.kind, "run");
+    assert.deepEqual(action.targets, { node: ["t/a.spec.ts"], tsc: true, plugin: false });
+  });
+
+  test("전체, 플러그인 테스트, 많이 고른 경우는 대기열로 다시 띄우고, 이미 자리를 쥐었으면(HEAVY_SLOT_HELD) 바로 돈다", () => {
+    for (const s of [sel({ full: true, reason: "실행 설정이 바뀌었다(package.json)", tests: many, tsc: true }), sel({ plugin: true }), sel({ tests: many })]) {
+      const wrapped = changedAction(s, { list: false }, {});
+      assert.equal(wrapped.kind, "wrap");
+      assert.match(wrapped.lines.at(-1)!, /orch slot heavy/);
+      assert.equal(changedAction(s, { list: false }, { HEAVY_SLOT_HELD: "123" }).kind, "run");
+    }
+  });
+
+  test("--list 는 전체로 바뀌어도 대기열을 거치지 않고 목록과 tsc, plugin test 줄을 낸다", () => {
+    const action = changedAction(sel({ full: true, reason: "실행 설정이 바뀌었다(package.json)", tests: ["t/a.spec.ts"], tsc: true, plugin: true }), { list: true }, {});
+    assert.equal(action.kind, "list");
+    assert.deepEqual(action.lines.slice(1), ["t/a.spec.ts", "tsc", "plugin test"]);
+    assert.match(action.lines[0], /전체를 돈다/);
   });
 });
 
