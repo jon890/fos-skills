@@ -471,7 +471,8 @@ export function shellFindings(command: string, depth = 0): ShellFinding[] {
     // 실행 위치의 낱말(조각 머리, 또는 env, timeout 같은 실행기 뒤)은 따옴표로 감싸도 실행 파일이다.
     // 그 밖 자리의 따옴표 낱말(커밋 메시지의 'orca' 같은)은 인자라서 보지 않는다
     const runner = RUNNERS.has(basename(first.text))
-    const at = words.findIndex((w, i) => i >= head && basename(w.text) === 'orca' && (i === head || runner || !w.quoted || w.dynamic))
+    // printf, echo 같은 일반 명령의 인자로 든 orca 는 실행되지 않으므로 보지 않는다
+    const at = words.findIndex((w, i) => i >= head && basename(w.text) === 'orca' && (i === head || runner))
     // 원격 셸도 조각 머리이거나 실행기(timeout 10 ssh ...) 뒤에 있으면 실제로 실행된다
     const remoteAt = words.findIndex((w, i) => i >= head && REMOTE_SHELLS.has(basename(w.text)) && (i === head || runner))
     let found: ShellFinding | null = null

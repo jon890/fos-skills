@@ -121,6 +121,8 @@ describe('multi-mac-policy 셸 명령 판정', () => {
       'orca terminal list --environment local --json',
       'ORCA_ENVIRONMENT=local orca terminal list',
       'ORCA_ENVIRONMENT="local" orca terminal list',
+      "printf '%s\\n' orca terminal list --on peer-mac",
+      'echo orca search x --on peer-mac',
       "cat > note.md <<'EOF'\n$(orca terminal list --on peer-mac) 는 막힌다\nEOF",
       'cat > note.md <<"EOF"\n`orca search x --on peer-mac` 도 막힌다\nEOF',
       "echo 'ORCA_ENVIRONMENT=peer-mac' && orca terminal list",
