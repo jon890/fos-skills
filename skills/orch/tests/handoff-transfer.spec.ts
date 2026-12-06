@@ -146,6 +146,26 @@ describe('맥 사이 인계', () => {
     assert.equal(readRecords(w.a.repo).length, 0)
   })
 
+  test('워크트리를 지운 브랜치에 push 하지 않은 로컬 커밋이 남았으면 보내지 않는다', () => {
+    const w = world()
+    const run = (cwd: string, ...args: string[]) => assert.equal(spawnSync('git', args, { cwd, env: w.a.env }).status, 0)
+    run(w.worktree, 'commit', '-q', '--allow-empty', '-m', 'local only')
+    run(w.a.repo, 'worktree', 'remove', '--force', w.worktree)
+    const done = send(w)
+    assert.equal(done.status, 1)
+    assert.match(String(done.stdout), /로컬 끝\(\w+\)이 GitHub 브랜치 끝/)
+  })
+
+  test('받는 맥이 이슈 제목을 읽지 못해도 이슈 번호로 항목을 올리고 인계를 이어 간다', () => {
+    const w = world()
+    ok(send(w))
+    writeFileSync(w.gh, JSON.stringify({ ...JSON.parse(readFileSync(w.gh, 'utf8')), fail: ['--jq .title'] }))
+    const done = syncB(w)
+    ok(done)
+    assert.match(String(done.stdout), /HANDOFF-RECEIVED issue-7/)
+    assert.equal(items(w.b)[0].title, '이슈 #7')
+  })
+
   test('이 맥이 맡지 않았거나 일하는 worker 가 있거나 등록하지 않은 상대면 보내지 않는다', () => {
     const w = world()
     writeFileSync(w.a.board, JSON.stringify({ items: [{ ...items(w.a)[0], workers: [{ worktree: 'wt-x', role: 'impl', status: 'working' }] }] }))

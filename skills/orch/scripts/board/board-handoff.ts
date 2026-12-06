@@ -23,7 +23,7 @@ import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { boardPath } from '../lib/board-file.ts'
 import { BOARD_BIN, readBoard } from '../lib/board.ts'
-import { claimContext, claimIssue, claimText, ClaimError, handOverIssue, issueTitle, parseIssueUrl, readClaims, sameSide, selfMac, type ClaimContext } from '../lib/claims.ts'
+import { assignee, claimContext, claimIssue, claimText, ClaimError, handOverIssue, issueTitle, parseIssueUrl, readClaims, sameSide, selfMac, type ClaimContext } from '../lib/claims.ts'
 import { locked } from '../lib/flock.ts'
 import { git } from '../lib/git.ts'
 import {
@@ -79,14 +79,18 @@ function remoteHead(repo: string, branch: string): string | null {
 function handoffCommit(repo: string, branch: string): string {
   const remote = remoteHead(repo, branch)
   if (!remote) throw new Refused(`GitHub 에 ${branch} 브랜치가 없다. push 한 뒤 다시 보낸다`)
-  const list = git(repo, ['worktree', 'list', '--porcelain']).stdout.split('\n\n')
-  const block = list.find((b) => b.split('\n').includes(`branch refs/heads/${branch}`))
+  const listed = git(repo, ['worktree', 'list', '--porcelain'])
+  if (listed.code !== 0) throw new Refused(`워크트리 목록을 읽지 못해 보내지 않는다: ${listed.stderr.trim()}`)
+  const block = listed.stdout.split('\n\n').find((b) => b.split('\n').includes(`branch refs/heads/${branch}`))
   const path = block ? /^worktree (.+)$/m.exec(block)?.[1] : null
   if (path) {
-    if (git(path, ['status', '--porcelain']).stdout.trim()) throw new Refused(`${branch} 의 워크트리에 커밋하지 않은 변경이 있다. 커밋하고 push 한 뒤 다시 보낸다`)
-    const head = git(path, ['rev-parse', 'HEAD']).stdout.trim()
-    if (head !== remote) throw new Refused(`${branch} 의 로컬 끝(${head.slice(0, 7)})이 GitHub 브랜치 끝(${remote.slice(0, 7)})과 다르다. push 하거나 원격 커밋을 받아 맞춘 뒤 다시 보낸다`)
+    const status = git(path, ['status', '--porcelain'])
+    if (status.code !== 0 || status.stdout.trim()) throw new Refused(`${branch} 의 워크트리에 커밋하지 않은 변경이 있거나 상태를 읽지 못했다. 커밋하고 push 한 뒤 다시 보낸다`)
   }
+  // 워크트리가 없어도 로컬 브랜치가 남아 있으면 그 끝을 본다. push 하지 않은 커밋을 빼고 넘기지 않는다
+  const local = git(path ?? repo, ['rev-parse', '--verify', '--quiet', path ? 'HEAD' : `refs/heads/${branch}`])
+  const head = local.code === 0 ? local.stdout.trim() : null
+  if (head && head !== remote) throw new Refused(`${branch} 의 로컬 끝(${head.slice(0, 7)})이 GitHub 브랜치 끝(${remote.slice(0, 7)})과 다르다. push 하거나 원격 커밋을 받아 맞춘 뒤 다시 보낸다`)
   return remote
 }
 
@@ -125,7 +129,7 @@ function sendHandoff(env: Env, itemId: string, on: string, summary: string | und
   }
   // 재시도에서 받는 맥이 이미 맡았으면 넘김 댓글 없이 요청만 다시 보낸다
   const now = readClaims(ctx).state
-  const taken = record.state !== 'recorded' && !now.pending && now.holder?.mac === env.peer.id
+  const taken = !now.pending && now.holder?.mac === env.peer.id
   const over = taken ? { ok: true as const, state: now } : handOverIssue(ctx, { id: env.peer.id, name: env.peer.environment }, record.id)
   if (!over.ok) throw new Refused(`넘김 댓글을 달지 못했다: ${over.reason}. 인계 기록 ${record.id} 는 남았다`)
   boardSet(env, [itemId, '--handoff', record.id, '--claim', claimText(over.state)])
@@ -158,11 +162,12 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
   if (m.to !== env.selfId) return skip(messageId, `받는 맥(${m.to})이 이 맥(${env.selfId})이 아니다`)
   const issue = parseIssueUrl(m.issue)
   if (!issue) return skip(messageId, `이슈 주소가 틀렸다: ${m.issue}`)
-  try {
-    checkRepo(env.repo, m.issue)
-  } catch (e) {
-    return skip(messageId, (e as Error).message)
+  const here = repoIdentity(env.repo)
+  if (!here) {
+    say(`HANDOFF-WAIT ${m.id} 이 저장소의 origin 을 읽지 못했다. 다음 --sync 에서 다시 본다`)
+    return 'retry'
   }
+  if (issue.repo.toLowerCase() !== here) return skip(messageId, `이슈 저장소(${issue.repo})가 이 저장소의 origin(${here})과 다르다`)
   if (record) {
     if (!record.messages.includes(messageId)) record.messages.push(messageId)
     writeRecord(env.repo, record)
@@ -190,16 +195,31 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
   }
   const itemId = existing ? String(existing.id) : freeItemId(env, `issue-${issue.number}`)
   record = { version: 1, id: m.id, role: 'receive', state: 'registered', issue: m.issue, item: itemId, peer: env.peer, branch: m.branch, commit: m.commit, summary: m.summary, messages: [messageId], updatedAt: '' }
+  // 보드 항목을 먼저 올린 뒤 기록을 남긴다. 항목 없이 기록만 남아 맡음까지 가는 일을 막는다
+  ensureItem(env, record)
   writeRecord(env.repo, record)
-  if (existing) boardSet(env, [itemId, '--branch', m.branch, '--handoff', m.id])
-  else {
-    const title = issueTitle(env.repo, issue) || `이슈 #${issue.number}`
-    boardSet(env, [itemId, 'wait', '--title', title, '--issue', m.issue, '--branch', m.branch, '--handoff', m.id, '--detail', `인계 받음(${env.peer.environment}): ${m.summary}`])
-  }
   return continueReceive(env, record)
 }
 
+// 수신 항목을 올리거나 이어 쓴다. 이슈 제목을 읽지 못하면 이슈 번호로 제목을 대신한다
+function ensureItem(env: Env, record: HandoffRecord): void {
+  const existing = findItem(env, record.item)
+  if (existing) {
+    boardSet(env, [record.item, '--issue', record.issue, '--branch', record.branch, '--handoff', record.id])
+    return
+  }
+  const issue = parseIssueUrl(record.issue)!
+  let title = `이슈 #${issue.number}`
+  try {
+    title = issueTitle(env.repo, issue) || title
+  } catch {
+    // 제목은 나중에 고칠 수 있다. 인계를 멈추지 않는다
+  }
+  boardSet(env, [record.item, 'wait', '--title', title, '--issue', record.issue, '--branch', record.branch, '--handoff', record.id, '--detail', `인계 받음(${record.peer.environment}): ${record.summary}`])
+}
+
 function continueReceive(env: Env, record: HandoffRecord): Outcome {
+  if (!findItem(env, record.item)) ensureItem(env, record)
   if (record.state === 'registered') {
     let claimed: ReturnType<typeof claimIssue>
     try {
@@ -248,6 +268,8 @@ function finishSend(env: Env, m: HandoffMessage, messageId: string): Outcome {
     say(`HANDOFF-WAIT ${record.item} 회신은 왔지만 이슈의 맡은 쪽이 아직 받는 맥이 아니다(${claimText(state)})`)
     return 'retry'
   }
+  // 두 맥이 다른 계정이면 넘긴 쪽 계정을 담당자에서 뺀다(담당자는 맡은 사람이다)
+  if (state.holder.login.toLowerCase() !== ctx.login.toLowerCase()) assignee(ctx, false)
   const deleted = boardCall(env, ['del', record.item, '--if-handoff', record.id])
   let note: string
   if (deleted.ok) note = '원본 항목을 내렸다'

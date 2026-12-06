@@ -10,7 +10,9 @@
 //   넘기는 중에는 받는 맥의 맡음(인계 번호가 있으면 같아야 한다)만 유효하다. 그 밖의 맡음은 진 맡음(lost)이다.
 // GitHub 호출은 lib/gh.ts 의 gh 를 캐시 없이 쓴다. GH 환경 변수로 대역 실행 파일을 준다.
 
+import { BOARD_BIN } from './board-file.ts'
 import { gh } from './gh.ts'
+import { run, scriptCommand } from './proc.ts'
 import { loadMachinePolicy, type SelfMac } from './multi-mac-policy.ts'
 
 export type ClaimKind = 'claim' | 'release' | 'handoff'
@@ -135,12 +137,16 @@ export function readComments(ctx: Pick<ClaimContext, 'cwd' | 'issue'>): IssueCom
   return out.split('\n').filter((line) => line.trim()).map((line) => JSON.parse(line) as IssueComment)
 }
 
-// 작성자마다 한 번만 묻는다. 조회에 실패한 작성자는 세지 않는다
+// 작성자마다 한 번만 묻는다. 협업자가 아니라는 응답(404)과 읽기 권한은 세지 않는다.
+// 그 밖의 조회 실패(네트워크, 요청 한도)는 판정을 멈춘다. 지금 맡은 쪽을 없는 것으로 잘못 보면 두 쪽이 함께 맡았다고 믿게 된다
 export function permissionReader(ctx: Pick<ClaimContext, 'cwd' | 'issue'>): (login: string) => boolean {
   const known = new Map<string, boolean>()
   return (login) => {
     if (!known.has(login)) {
       const done = gh(['api', `repos/${ctx.issue.repo}/collaborators/${login}/permission`, '--jq', '.permission'], { cwd: ctx.cwd, cache: false, timeoutMs: 30_000 })
+      if (done.code !== 0 && !/\b404\b|Not Found|is not a user/i.test(done.stderr + done.stdout)) {
+        throw new ClaimError(`${login} 의 저장소 권한을 확인하지 못했다: ${(done.stderr || done.stdout).trim().split('\n')[0]}`)
+      }
       known.set(login, done.code === 0 && WRITE.includes(done.stdout.trim()))
     }
     return known.get(login)!
@@ -158,7 +164,7 @@ function post(ctx: ClaimContext, marker: Marker): number {
   return id
 }
 
-function assignee(ctx: ClaimContext, add: boolean): void {
+export function assignee(ctx: ClaimContext, add: boolean): void {
   api(['-X', add ? 'POST' : 'DELETE', `repos/${ctx.issue.repo}/issues/${ctx.issue.number}/assignees`, '-f', `assignees[]=${ctx.login}`, '--jq', '.number'], ctx.cwd)
 }
 
@@ -216,7 +222,7 @@ export function issueTitle(cwd: string, issue: IssueRef): string {
 
 // ---- worker 시작 전 확인 ----
 
-export type StartVerdict = { ok: true; skipped?: string } | { ok: false; reason: string }
+export type StartVerdict = ({ ok: true; skipped?: string } | { ok: false; reason: string }) & { state?: ClaimState }
 
 // 이슈를 연결한 항목은 이 맥이 맡았고 넘기는 중이 아닐 때만 시작한다. activeHandoff 는 끝나지 않은 이 항목의 인계 기록이다
 export function startCheck(cwd: string, item: Record<string, unknown> | undefined, activeHandoff: string | null = null): StartVerdict {
@@ -226,10 +232,22 @@ export function startCheck(cwd: string, item: Record<string, unknown> | undefine
   try {
     const ctx = claimContext(cwd, item.issue)
     const { state } = readClaims(ctx)
-    if (sameSide(state.holder, me(ctx)) && !state.pending) return { ok: true }
+    if (sameSide(state.holder, me(ctx)) && !state.pending) return { ok: true, state }
     const next = state.pending || state.holder ? '맡은 쪽과 정한 뒤 다시 띄운다' : `orch board claim ${id} 로 맡겠다고 알린 뒤 다시 띄운다`
-    return { ok: false, reason: `${id} 의 이슈 ${ctx.issue.url} 를 이 맥(${ctx.self.name})이 맡지 않았다(${claimText(state)}). ${next}` }
+    return { ok: false, state, reason: `${id} 의 이슈 ${ctx.issue.url} 를 이 맥(${ctx.self.name})이 맡지 않았다(${claimText(state)}). ${next}` }
   } catch (e) {
     return { ok: false, reason: `${id} 의 맡음을 확인하지 못해 시작하지 않는다: ${(e as Error).message}` }
   }
+}
+
+// ---- 보드 표시 ----
+
+// 보드의 claim 칸을 판정 글로 맞춘다. 보드 값이 있었고 달랐으면 CLAIM-DIFF 줄을 돌려준다
+export function syncClaim(board: string, id: string, item: Record<string, unknown>, state: Pick<ClaimState, 'holder' | 'pending'>): string[] {
+  const text = claimText(state)
+  const old = typeof item.claim === 'string' ? item.claim : ''
+  if (old === text) return []
+  const done = run(scriptCommand(process.env.BOARD_BIN || BOARD_BIN, ['set', id, '--claim', text, '--file', board]))
+  if (done.code !== 0) throw new ClaimError(`보드 표시를 고치지 못했다: ${done.stderr.trim()}`)
+  return old ? [`CLAIM-DIFF ${id} 보드 "${old}" → 이슈 "${text}"`] : []
 }

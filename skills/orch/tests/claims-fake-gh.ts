@@ -90,7 +90,7 @@ function main(argv: string[]): number {
   const out = (text: string) => { process.stdout.write(text + '\n'); return 0 }
   if (path === 'user') return out(login)
   let m = /^repos\/([^/]+\/[^/]+)\/collaborators\/([^/]+)\/permission$/.exec(path)
-  if (m) return state.permissions[m[2]] ? out(state.permissions[m[2]]) : fail('권한 없음')
+  if (m) return state.permissions[m[2]] ? out(state.permissions[m[2]]) : fail('gh: Not Found (HTTP 404)')
   m = /^repos\/([^/]+\/[^/]+)\/issues\/comments\/(\d+)$/.exec(path)
   if (m && method === 'PATCH') {
     const comment = Object.values(state.issues).flatMap((issue) => issue.comments).find((c) => c.id === Number(m![2]))

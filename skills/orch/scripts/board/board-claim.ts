@@ -17,21 +17,14 @@
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { boardPath } from '../lib/board-file.ts'
-import { BOARD_BIN, readBoard } from '../lib/board.ts'
-import { claimContext, claimIssue, claimText, ClaimError, readClaims, releaseIssue, type ClaimState } from '../lib/claims.ts'
+import { readBoard } from '../lib/board.ts'
+import { claimContext, claimIssue, claimText, ClaimError, readClaims, releaseIssue, syncClaim as syncClaimLines, type ClaimState } from '../lib/claims.ts'
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
-import { run, scriptCommand } from '../lib/proc.ts'
 
 const USAGE = '사용법: board-claim.ts (claim <항목> [--check] | unclaim <항목>) [--repo DIR] [--board PATH]'
 
-// 보드의 claim 칸을 판정 글로 맞추고, 달랐으면 차이 줄을 낸다
-export function syncClaim(board: string, id: string, item: Record<string, unknown>, state: Pick<ClaimState, 'holder' | 'pending'>): void {
-  const text = claimText(state)
-  const old = typeof item.claim === 'string' ? item.claim : ''
-  if (old === text) return
-  if (old) process.stdout.write(`CLAIM-DIFF ${id} 보드 "${old}" → 이슈 "${text}"\n`)
-  const done = run(scriptCommand(process.env.BOARD_BIN || BOARD_BIN, ['set', id, '--claim', text, '--file', board]))
-  if (done.code !== 0) throw new ClaimError(`보드 표시를 고치지 못했다: ${done.stderr.trim()}`)
+function syncClaim(board: string, id: string, item: Record<string, unknown>, state: Pick<ClaimState, 'holder' | 'pending'>): void {
+  for (const line of syncClaimLines(board, id, item, state)) process.stdout.write(line + '\n')
 }
 
 function main(argv: string[]): number {
