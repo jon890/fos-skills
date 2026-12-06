@@ -8,12 +8,12 @@
 //
 // 하는 일
 //     1. 훅 이름이 pre-commit 이면 한국어 검사를 한다. 옆의 korean-check/scripts/check.ts --staged 를 부른다.
-//        - 종료 코드가 1 이고 출력에 금지어 발견 줄(`: 금지어 "`)이 있으면 출력과 안내를 stderr 에 내고 1 로 끝난다. 원래 훅은 부르지 않는다.
+//        - 종료 코드가 1 이고 금지어나 가독성 실패 줄이 있으면 출력과 안내를 stderr 에 내고 1 로 끝난다. 원래 훅은 부르지 않는다.
 //        - 0 이면 출력(경고)이 있을 때만 stderr 에 내고 이어 간다.
 //        - 그 밖(2, 신호, 실행 실패, 발견 줄 없는 1)은 검사기가 돌지 못한 것이다. 검사기 사본이 없거나 node 가 MIN_NODE 보다 낮은 것도 같다.
 //          이때 .md 를 스테이징한 커밋이면 원인과 끄는 방법을 stderr 에 내고 1 로 거절한다. 검사 없이 한국어 문서가 커밋되지 않게 한다.
 //          스테이징한 .md 가 없으면 한 줄로 알리고 이어 간다. 스테이징한 파일을 읽지 못해도 거절한다.
-//          node 는 잡지 않은 예외에도 1 을 내므로 「금지어가 있다」 와 「돌지 못했다」 는 종료 코드가 아니라 발견 줄로 구분한다.
+//          node 는 잡지 않은 예외에도 1 을 내므로 발견 줄과 stderr 의 Node 버전 줄을 함께 본다.
 //        - 머지, 리베이스, cherry-pick, revert 가 진행 중이면 검사하지 않는다. 그때 스테이징된 줄은 다른 브랜치에서 온 것이다.
 //        - 자식 환경에서 KOREAN_STYLE_RULES, KOREAN_CHECK_ALLOW 는 지운다. 사본의 규칙과 저장소의 예외 파일을 읽게 한다.
 //     2. 훅 이름이 pre-commit 이나 commit-msg 면 비공개 낱말 검사를 한다. 옆의 private-words.ts 사본을 부른다(인자 pre-commit, 또는 commit-msg 와 메시지 파일).
@@ -47,6 +47,8 @@ const HOOKS = dirname(realpathSync(process.argv[1]))
 const NAME = basename(process.argv[1])
 const ARGS = process.argv.slice(2)
 const BANNED_ROW = /: 금지어 "/
+const READABILITY_ROW = /:\d+  실패 \[(?:TILDE|DASH|QUOTE|DOT)\]/
+const CRASHED = /^Node\.js v\d/m
 const PRIVATE_REFUSED = 'orch 커밋 검사: 비공개 낱말 목록('
 const IN_PROGRESS = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply']
 const MAX_BUFFER = 256 * 1024 * 1024
@@ -92,7 +94,7 @@ function inProgress() {
   return Boolean(gitDir && IN_PROGRESS.some((name) => existsSync(join(gitDir, name))))
 }
 
-// 0 이어 간다, 1 금지어가 있거나 검사기가 돌지 못해 거절한다
+// 0 이어 간다, 1 검사에서 실패했거나 검사기가 돌지 못해 거절한다
 function koreanCheck() {
   if (inProgress()) return 0
   const checker = join(HOOKS, 'korean-check', 'scripts', 'check.ts')
@@ -103,10 +105,15 @@ function koreanCheck() {
   delete env.KOREAN_CHECK_ALLOW
   const done = spawnSync(process.execPath, [checker, '--staged'], { encoding: 'utf8', env, maxBuffer: MAX_BUFFER })
   const report = `${done.stdout ?? ''}${done.stderr ?? ''}`.trim()
-  if (done.status === 1 && BANNED_ROW.test(report)) {
+  const banned = BANNED_ROW.test(done.stdout ?? '')
+  const readability = READABILITY_ROW.test(done.stdout ?? '')
+  if (done.status === 1 && !done.error && !CRASHED.test(done.stderr ?? '') && (banned || readability)) {
     say(report)
-    say('한국어 문서에 금지어가 있어 커밋하지 않았다. 권장 표현으로 고쳐 다시 스테이징한 뒤 커밋한다.')
-    say('--no-verify 로 넘기지 않는다. 고유명사라 그대로 써야 하면 .claude/korean-check-allow.txt 에 적는다.')
+    if (readability) say('한국어 문서에 가독성 문제가 있어 커밋하지 않았다. 위에 표시된 줄을 고쳐 다시 스테이징한 뒤 커밋한다.')
+    if (banned) {
+      say('한국어 문서에 금지어가 있어 커밋하지 않았다. 권장 표현으로 고쳐 다시 스테이징한 뒤 커밋한다.')
+      say('--no-verify 로 넘기지 않는다. 고유명사라 그대로 써야 하면 .claude/korean-check-allow.txt 에 적는다.')
+    }
     return 1
   }
   if (done.status === 0) {
