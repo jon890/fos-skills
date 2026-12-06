@@ -495,6 +495,19 @@ describe('지시서 검사', () => {
     assert.match(r.stderr, /공통 경고 1건/)
   })
 
+  test('공통 지시서의 절 제목과 배치가 달라도 규칙을 비교한다', () => {
+    const template = readFileSync(TEMPLATE, 'utf8')
+    const a = spec('spec-a', '담당: `src/a/**`')
+    const flat = '## 저장소 공통 규칙\n\n' + template.replace(/^#{2,3} .+\n\n/gm, '')
+    const common = write(join(specs, 'spec-common.md'), flat)
+    assert.deepEqual(lint([a]), { code: 0, stdout: '' })
+
+    write(common, flat.replace('Codex worker 는 결과를 받은 뒤 턴을 끝낸다.', 'Codex worker 는 결과를 기다리지 않는다.'))
+    const result = run(['--repo', repo, a])
+    assert.match(result.stdout, /공통: 표지 `wait-subagent` 가 붙은 규칙이 틀과 다르다/)
+    assert.match(result.stderr, /공통 경고 1건/)
+  })
+
   test('표지는 있지만 본문이 틀과 다른 규칙을 표지마다 그 항목 머리 줄로 경고한다', () => {
     const template = readFileSync(TEMPLATE, 'utf8')
     const a = spec('spec-a', '담당: `src/a/**`')
