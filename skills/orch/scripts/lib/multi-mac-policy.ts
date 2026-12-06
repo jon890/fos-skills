@@ -1,5 +1,5 @@
 // 두 맥 협업의 경계를 정하는 공용 판정이다. Claude 의 PreToolUse 훅(hooks/block-cross-mac.ts)과
-// PATH 앞의 orca 래퍼(scripts/guard/orca-wrapper.ts)가 같은 판정을 쓴다. 설계: docs/features/multi-mac/design.md 「훅과 설정」.
+// PATH 앞의 orca 래퍼(scripts/lib/multi-mac/orca-wrapper.ts)가 같은 판정을 쓴다. 설계: docs/features/multi-mac/design.md 「훅과 설정」.
 //
 // 설정 두 개:
 //   머신 정책   ~/.config/orch/multi-mac.json. 사용자가 관리한다. 홈은 os.userInfo() 로 정해 HOME 이나 작업 디렉터리로 바꾸지 못한다.

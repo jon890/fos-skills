@@ -9,7 +9,7 @@
 // 저장소 판정: 세션 시작 훅이 적은 ORCH_SESSION_CWD(세션의 작업 디렉터리)와 지금 디렉터리를 모두 판정해 둘 다 통과해야 넘긴다.
 // 허용하지 않은 저장소의 세션에서 하위 스크립트가 허용 저장소로 cd 해 보내는 일을 막는다.
 //
-// 진짜 orca: PATH 를 앞에서부터 보며 실행할 수 있는 `orca` 가운데 실경로의 폴더가 skills/orch/scripts/guard 나
+// 진짜 orca: PATH 를 앞에서부터 보며 실행할 수 있는 `orca` 가운데 실경로의 폴더가 skills/orch/scripts/lib/multi-mac 나
 // skills/orch/scripts/lib/guard 로 끝나지 않는 첫 파일이다. 플러그인 버전이 다른 래퍼나 핸들러 가드를 진짜로 보면
 // 서로를 끝없이 부른다.
 //
@@ -19,10 +19,10 @@
 import { spawnSync } from 'node:child_process'
 import { accessSync, constants, realpathSync } from 'node:fs'
 import { delimiter, dirname, join, resolve } from 'node:path'
-import { judgeOrca, orcaCall } from '../lib/multi-mac-policy.ts'
-import { signalCode } from '../lib/proc.ts'
+import { judgeOrca, orcaCall } from '../multi-mac-policy.ts'
+import { signalCode } from '../proc.ts'
 
-const GUARD_TAILS = [join('skills', 'orch', 'scripts', 'guard'), join('skills', 'orch', 'scripts', 'lib', 'guard')]
+const GUARD_TAILS = [join('skills', 'orch', 'scripts', 'lib', 'multi-mac'), join('skills', 'orch', 'scripts', 'lib', 'guard')]
 const isGuardDir = (dir: string) => GUARD_TAILS.some((tail) => dir.endsWith(tail))
 
 function realOr(p: string): string {

@@ -1,7 +1,7 @@
 #!/usr/bin/env -S node --disable-warning=ExperimentalWarning
 // 두 맥 경계의 설치 점검이다. 협업할 저장소에서 에이전트의 Bash 로 실행한다.
 //
-//   node skills/orch/scripts/guard/multi-mac-check.ts [--repo <디렉터리>]
+//   node skills/orch/scripts/lib/multi-mac/multi-mac-check.ts [--repo <디렉터리>]
 //
 // 줄마다 `OK <항목>: ...` 또는 `FAIL <항목>: ...` 를 낸다. FAIL 이 하나라도 있으면 종료 코드 1, 모두 OK 면 0 이다.
 // 실제 orca 를 원격으로 부르지 않는다. 허용과 차단은 같은 판정 함수에 합성 호출을 넣어 확인한다.
@@ -10,12 +10,12 @@
 import { readFileSync, realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { judgeOrca, judgeShell, loadMachinePolicy, loadRepoConfig, orcaCall, repoConfigPath, repoIdentity } from '../lib/multi-mac-policy.ts'
+import { judgeOrca, judgeShell, loadMachinePolicy, loadRepoConfig, orcaCall, repoConfigPath, repoIdentity } from '../multi-mac-policy.ts'
 import { agentOf, realOrca } from './orca-wrapper.ts'
-import { readPrivateWords } from '../lib/private-words.ts'
+import { readPrivateWords } from '../private-words.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
-const HOOKS_JSON = resolve(HERE, '..', '..', 'hooks', 'hooks.json')
+const HOOKS_JSON = resolve(HERE, '..', '..', '..', 'hooks', 'hooks.json')
 
 type Line = { ok: boolean; name: string; detail: string }
 
@@ -60,7 +60,7 @@ export function check(repoDir: string, env: NodeJS.ProcessEnv = process.env): Li
   add(policy.ok, '머신 정책', policy.ok ? `role=${policy.value.role}, 상대 ${policy.value.peers.length}곳, 허용 저장소 ${policy.value.repos.length}곳` : policy.error)
   // 설치된 플러그인 버전마다 경로가 달라 이 파일의 폴더가 아니라 래퍼 폴더 꼴로 본다
   const first = firstOrca(env.PATH ?? '')
-  const wrapped = first !== null && dirname(first).endsWith(join('skills', 'orch', 'scripts', 'guard'))
+  const wrapped = first !== null && dirname(first).endsWith(join('skills', 'orch', 'scripts', 'lib', 'multi-mac'))
   add(wrapped, 'PATH 의 orca', first === null ? 'PATH 에 orca 가 없다' : wrapped ? `래퍼가 맨 앞이다(${first})` : `맨 앞 orca 가 래퍼가 아니다(${first}). 머신 정책을 둔 뒤 새 세션에서 다시 확인한다`)
   const real = realOrca(env.PATH ?? '')
   add(real !== null, '진짜 orca', real ?? 'PATH 에서 래퍼가 아닌 orca 를 찾지 못했다')
