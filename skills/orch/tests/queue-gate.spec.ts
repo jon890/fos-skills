@@ -787,6 +787,43 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     assert.match(r.stdout, /실패한 체크 1 개/)
   })
 
+  // 체크 URL 의 run, job 으로 실행 목록과 job 을 찾는다(core/checks.ts 의 supersedeCancelled)
+  const actions = (name: string, conclusion: string, run: number, job: number) =>
+    ({ name, workflowName: 'W', status: 'COMPLETED', conclusion, detailsUrl: `https://git.example.com/owner/repo/actions/runs/${run}/job/${job}` })
+
+  test('같은 워크플로의 새 실행이 대기 중이면 취소를 실패로 세지 않고, 새 실행이 없으면 이름과 결론을 붙여 실패로 낸다', async (t) => {
+    const c = setup(t)
+    const rollup = [actions('pr-size', 'CANCELLED', 10, 100), { name: 'unit', status: 'COMPLETED', conclusion: 'SUCCESS' }]
+    const waiting = await gate(c, { '1': pr({ statusCheckRollup: rollup }), _head_runs: [
+      { id: 10, workflow_id: 1, status: 'completed' }, { id: 11, workflow_id: 1, status: 'queued' }] }, 0)
+    assert.doesNotMatch(waiting.stdout, /실패한 체크/, both(waiting))
+    assert.match(waiting.stdout, /진행 중 1/, both(waiting))
+    const alone = await gate(c, { '1': pr({ statusCheckRollup: rollup }), _head_runs: [{ id: 10, workflow_id: 1, status: 'completed' }] }, 0)
+    assert.equal(alone.code, 1, both(alone))
+    assert.equal(gateReason(alone), '실패한 체크 1 개: pr-size(CANCELLED)')
+  })
+
+  test('--wait 는 단계 없이 취소된 필수 체크를 첫 시도에서만 한 번 다시 돌린다', async (t) => {
+    const c = setup(t)
+    const state = (attempt: number) => ({
+      '1': pr({ statusCheckRollup: [actions('e2e', 'CANCELLED', 20, 200)], after_rerun: [actions('e2e', 'SUCCESS', 20, 201)] }),
+      _head_runs: [{ id: 20, workflow_id: 1, status: 'completed' }],
+      _runs: { 20: { status: 'completed', run_attempt: attempt } },
+      _jobs: { 200: { steps: [] } },
+    })
+    const flags = ['--wait', '--max-wait', '10']
+    const first = await gate(c, state(1), 0, flags)
+    // 다시 돌린 체크가 통과하면 평소처럼 새 체크가 붙는지 한 번 더 본다(GATE-PENDING)
+    assert.equal(first.code, 3, both(first))
+    assert.match(first.stdout, /CHECK-RERUN .*e2e\(CANCELLED\)/)
+    assert.match(first.stdout, /체크가 통과했다/)
+    assert.deepEqual(JSON.parse(readFileSync(join(c.tmp, 'state.json'), 'utf8'))._reruns, [20])
+    const again = await gate(c, state(2), 0, flags)
+    assert.equal(again.code, 1, both(again))
+    assert.match(again.stdout, /실패한 체크 1 개: e2e\(CANCELLED\)/)
+    assert.equal(JSON.parse(readFileSync(join(c.tmp, 'state.json'), 'utf8'))._reruns, undefined)
+  })
+
   test('머지 전 검사와 머지 큐 모두 새 계획 폴더를 막는다', async (t) => {
     const c = setup(t)
     const state = { '1': pr({ files: [

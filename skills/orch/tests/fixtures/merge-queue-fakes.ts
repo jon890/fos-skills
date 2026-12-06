@@ -16,6 +16,7 @@ process.env.ORCH_PRIVATE_WORDS ??= '/dev/null'
 //   _edit_fails, _user(`api user` 의 login. 기본 me), _visibility(`repo view --json visibility` 의 값. 기본 PUBLIC, _visibility_fails 면 1).
 //   비공개 낱말 검사가 읽는 PR 의 글(REST): issue_comments, reviews_rest, review_comments(각 {id, body} 목록. 없으면 빈 목록), comments_fail.
 //   body_view_fails 면 머지 보류를 확인하는 본문 단독 조회가 실패한다.
+//   취소된 체크 판정: _head_runs(실행 목록), _runs, _jobs(id 별 응답), _reruns(다시 돌린 run id), PR 의 after_rerun(다시 돌린 뒤 롤업).
 // 가짜 git 은 rev-parse --verify 와 ls-remote 만 상태로 답하고 나머지는 0 으로 끝난다. 그 밖의 rev-parse 는 저장소 밖처럼
 // 128 로 끝난다. 이벤트 실행기가 주 checkout 을 찾을 때 --repo 를 그대로 쓰게 하기 위해서다. merge-queue.spec.ts 만 쓰고,
 // merge-queue-overlap.spec.ts 는 진짜 git 과 임시 저장소를 쓴다.
@@ -139,6 +140,29 @@ if (args[0] === 'api') {
     if (typeof left === 'number' && left > 0 && status === 'queued') { state._workflow_runs_left = left - 1; save() }
     const rows = (active ? state._workflow_runs ?? [] : []).filter((run) => !status || run.status === status)
     say(JSON.stringify({ workflow_runs: rows }))
+    process.exit(0)
+  }
+  // 같은 HEAD 의 실행 목록(_head_runs), 실행 하나(_runs[<id>]), job 하나(_jobs[<id>]). 없으면 1 로 끝난다.
+  // rerun-failed-jobs 는 _reruns 에 run id 를 적고, after_rerun 칸이 있는 PR 의 롤업을 그 값으로 바꾼다
+  if (path.includes('/actions/runs?head_sha=')) {
+    if (!state._head_runs) process.exit(1)
+    say(JSON.stringify({ workflow_runs: state._head_runs }))
+    process.exit(0)
+  }
+  const rerun = new RegExp('/actions/runs/([0-9]+)/rerun-failed-jobs$').exec(path)
+  if (rerun) {
+    state._reruns = [...(state._reruns ?? []), Number(rerun[1])]
+    for (const pr of Object.values(state)) {
+      if (pr && typeof pr === 'object' && pr.after_rerun) { pr.statusCheckRollup = pr.after_rerun; delete pr.after_rerun }
+    }
+    save()
+    process.exit(0)
+  }
+  const one = new RegExp('/actions/(runs|jobs)/([0-9]+)$').exec(path)
+  if (one) {
+    const found = (state[one[1] === 'runs' ? '_runs' : '_jobs'] ?? {})[one[2]]
+    if (!found) process.exit(1)
+    say(JSON.stringify(found))
     process.exit(0)
   }
   if (state._api_fails) process.exit(1)

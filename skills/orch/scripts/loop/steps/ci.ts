@@ -26,11 +26,14 @@
 //     queue.hold_check 와 이름이 같은 실패가 있으면 PR 본문을 한 번 읽는다. 같은 HEAD 의 본문에 머지 보류 줄이 있으면 그 검사만 알림에서 뺀다.
 //     남은 실패가 없으면 holdOnly 를 기록한다. 같은 HEAD 에서 보류 줄이 사라지거나 다른 검사가 실패하면 알린다.
 //     같은 체크 이름과 워크플로에 더 늦게 시작한 실행이 있으면 옛 취소는 애초에 실패로 세지 않는다(lib/gh.ts 의 currentChecks).
+//     롤업에 취소된 Actions 체크가 있으면 같은 HEAD 의 실행 목록을 읽는다. 같은 워크플로의 더 새 실행(아직 체크가 없거나 `matrix` 이름이 다른 실행 포함)에
+//     밀린 취소는 실패로 세지 않고, 새 실행이 끝나지 않았으면 진행 중으로 센다(core/checks.ts 의 supersedeCancelled). 머지 전 검사와 같은 판정이다.
 
 import { prHold } from '../../core/auto-merge.ts'
 import { scriptPath } from '../../lib/commands.ts'
 import { SEND_MS } from '../../lib/conflicts.ts'
 import { fire } from '../../lib/events.ts'
+import { currentChecks, hasCancelled, headRuns } from '../../core/checks.ts'
 import { baseWorkflowFailed, cancelledOnly, ciState, failedCheck, ghJson, requiredCiState, requiredNames } from '../../lib/gh.ts'
 import type { CiCheck, Names } from '../../lib/gh.ts'
 import { runAsync, scriptCommand } from '../../lib/proc.ts'
@@ -143,9 +146,10 @@ async function watchCi(
       continue
     }
     judgedNames.set(pr.number, names.names)
-    const judged = ciState(pr.rollup, names.names, pr.head, ctx.allowNoChecks)
+    const runs = hasCancelled(currentChecks(pr.rollup, pr.head)) ? headRuns(ghJson, ctx.repo, pr.host, pr.slug, pr.head) ?? [] : []
+    const judged = ciState(pr.rollup, names.names, pr.head, ctx.allowNoChecks, runs)
     // 최신화는 필수 체크만 본다(refresh.ts 머리 주석의 「최신화」). 알림은 지금처럼 state 로 판정한다
-    const required = requiredCiState(pr.rollup, names.names, pr.head, ctx.allowNoChecks)
+    const required = requiredCiState(pr.rollup, names.names, pr.head, ctx.allowNoChecks, runs)
     const entry: CiEntry = { head: pr.head, state: judged.state, ...(required === judged.state ? {} : { required }) }
     ci[key] = entry
     const sameState = before?.head === entry.head && before.state === entry.state

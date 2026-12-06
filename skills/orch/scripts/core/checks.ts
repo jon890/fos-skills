@@ -64,6 +64,58 @@ export function currentChecks(rollup: unknown, head?: string): Record<string, un
   ))
 }
 
+// 같은 HEAD 의 Actions 워크플로 실행이다. GET repos/<slug>/actions/runs?head_sha=<HEAD> 의 workflow_runs 에서 읽는다
+export type HeadRun = { id: number; workflowId: number; status: string }
+type JsonRead = (args: string[], opts?: { cwd?: string; cacheKey?: string; ttlSeconds?: () => number; refresh?: boolean }) =>
+  { ok: true; data: unknown } | { ok: false; error: string }
+
+// 체크의 Actions run id 와 job id. URL 이 Actions 실행이 아니면 null 이다
+export function actionsIds(url: string | null): { run: number; job: number | null } | null {
+  const match = /\/actions\/runs\/([0-9]+)(?:\/job\/([0-9]+))?/u.exec(url ?? '')
+  return match ? { run: Number(match[1]), job: match[2] ? Number(match[2]) : null } : null
+}
+
+// 롤업에 취소된 Actions 체크가 있는가. 있을 때만 실행 목록을 읽어 조회를 아낀다
+export function hasCancelled(rows: unknown): boolean {
+  return Array.isArray(rows) && rows.some((row) => typeof row === 'object' && row !== null &&
+    (row as Record<string, unknown>).conclusion === 'CANCELLED' && actionsIds(field(row as Record<string, unknown>, 'detailsUrl')) !== null)
+}
+
+// 같은 HEAD 의 워크플로 실행 목록. 읽지 못하면 null 이고 부르는 쪽은 취소를 그대로 실패로 센다
+export function headRuns(read: JsonRead, cwd: string, host: string, slug: string, head: string, refresh = false): HeadRun[] | null {
+  const got = read(['api', '--hostname', host, `repos/${slug}/actions/runs?head_sha=${head}&per_page=100`],
+    { cwd, cacheKey: JSON.stringify(['head-runs', host, slug, head]), ttlSeconds: () => 30, refresh })
+  if (!got.ok) return null
+  const list = (got.data as { workflow_runs?: unknown } | null)?.workflow_runs
+  if (!Array.isArray(list)) return null
+  return list.flatMap((run: Record<string, unknown>) =>
+    Number.isSafeInteger(run.id) && Number.isSafeInteger(run.workflow_id)
+      ? [{ id: Number(run.id), workflowId: Number(run.workflow_id), status: typeof run.status === 'string' ? run.status : '' }]
+      : [])
+}
+
+// 취소된 Actions 체크가 같은 워크플로의 더 새 실행(run id 가 더 큰 실행)에 밀렸으면 실패로 세지 않는다.
+// 새 실행은 동시 실행 제한으로 대기하는 동안 체크 행이 아직 없고, `matrix` 체크는 취소되면 이름이 펼쳐지지 않아 이름으로는 짝을 찾지 못한다.
+// 새 실행이 아직 끝나지 않았으면 진행 중으로 바꿔 기다리게 하고, 끝났으면 그 실행의 체크가 롤업에 있으므로 뺀다.
+export function supersedeCancelled(rows: readonly Record<string, unknown>[], runs: readonly HeadRun[]): Record<string, unknown>[] {
+  if (runs.length === 0) return [...rows]
+  return rows.flatMap((row) => {
+    if (field(row, 'conclusion') !== 'CANCELLED') return [row]
+    const ids = actionsIds(field(row, 'detailsUrl'))
+    const own = ids ? runs.find((run) => run.id === ids.run) : undefined
+    if (!own) return [row]
+    const newer = runs.filter((run) => run.workflowId === own.workflowId && run.id > own.id)
+    if (newer.length === 0) return [row]
+    return newer.some((run) => run.status !== 'completed') ? [{ ...row, status: 'QUEUED', conclusion: null }] : []
+  })
+}
+
+// 실패 줄에 붙이는 체크 이름과 결론. 예: `size-label(CANCELLED), merge-hold(FAILURE)`. 이름이 없는 체크는 적지 않는다
+export function failedNames(checks: readonly CiCheck[], allowFail: readonly string[] = []): string {
+  return checks.filter((check) => check.name && failedCheck(check) && !allowFail.includes(check.name))
+    .map((check) => `${check.name}(${check.conclusion ?? check.status ?? '?'})`).join(', ')
+}
+
 type CheckOptions = {
   required: readonly string[]
   allowFail?: readonly string[]
@@ -99,15 +151,18 @@ export function judgeChecks(rows: readonly Record<string, unknown>[], options: C
   return { state, failed, allowedFailed, pending, missing, none, checks }
 }
 
-export function ciState(rollup: unknown, required: readonly string[], head?: string, allowNoChecks = false): CiState {
-  const rows = currentChecks(rollup, head)
+// runs 는 headRuns 의 실행 목록이다. 주면 새 실행에 밀려 취소된 체크를 supersedeCancelled 로 다시 판정한다
+export function ciState(rollup: unknown, required: readonly string[], head?: string, allowNoChecks = false,
+  runs: readonly HeadRun[] = []): CiState {
+  const rows = supersedeCancelled(currentChecks(rollup, head), runs)
   const { state, checks } = judgeChecks(rows, { required, allowNoChecks })
   return { state, checks }
 }
 
 // 루프의 최신화는 필수 체크만 본다. 필수 체크 이름이 비면 나타난 체크를 모두 본다.
-export function requiredCiState(rollup: unknown, required: readonly string[], head?: string, allowNoChecks = false): CiState['state'] {
-  const rows = currentChecks(rollup, head)
+export function requiredCiState(rollup: unknown, required: readonly string[], head?: string, allowNoChecks = false,
+  runs: readonly HeadRun[] = []): CiState['state'] {
+  const rows = supersedeCancelled(currentChecks(rollup, head), runs)
   const wanted = new Set(required)
   const selected = wanted.size === 0 ? rows : rows.filter((row) => wanted.has(checkName(row) ?? ''))
   return judgeChecks(selected, { required, allowNoChecks }).state
