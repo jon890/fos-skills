@@ -1,0 +1,85 @@
+{
+  "name": "shared-queue",
+  "description": "맥 공용 무거운 검사 대기열과 맥 상태로 늘고 주는 검사 자리",
+  "pr_scope": "모든 저장소가 맥 공용 검사 대기열 하나를 쓰고, 자리 수가 맥 상태와 안전 상한으로 늘고 줄며, 무게와 낮은 등급 실행, 부른 쪽이 사라지면 검사가 끝나는 동작을 완성한다.",
+  "deferred": [
+    {
+      "what": "PR2 맥 상태 worker 수와 대기 목록(REQ6, REQ7 의 worker 쪽, REQ8)",
+      "why": "스펙 DECISION13 의 PR 순서",
+      "after": "이 PR 의 lib/machine-capacity.ts 와 머신 설정"
+    },
+    {
+      "what": "PR3 끊긴 worker 처리(REQ9, REQ10)",
+      "why": "스펙 DECISION13 의 PR 순서",
+      "after": "없음"
+    },
+    {
+      "what": "PR4 저장소별 원격 실행(REQ11 부터 REQ14 까지, REQ16 부터 REQ18 까지)",
+      "why": "스펙 DECISION13 의 PR 순서. 원격 인스턴스 준비가 필요하다",
+      "after": "이 PR 의 대기열 구조와 원격 인스턴스 준비"
+    }
+  ],
+  "status": "pending",
+  "created_at": "2026-12-06",
+  "spec": "docs/features/machine-load/spec.md",
+  "design": "docs/features/machine-load/design.md",
+  "verification_plan": "phase-04.md",
+  "requirements": [
+    "REQ1",
+    "REQ2",
+    "REQ3",
+    "REQ4",
+    "REQ5",
+    "REQ7",
+    "REQ15"
+  ],
+  "total_phases": 4,
+  "current_phase": 2,
+  "phases": [
+    {
+      "number": 1,
+      "file": "phase-01.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ2",
+        "REQ4",
+        "REQ7"
+      ]
+    },
+    {
+      "number": 2,
+      "file": "phase-02.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ1",
+        "REQ2",
+        "REQ4",
+        "REQ7",
+        "REQ15"
+      ]
+    },
+    {
+      "number": 3,
+      "file": "phase-03.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ3",
+        "REQ5"
+      ]
+    },
+    {
+      "number": 4,
+      "file": "phase-04.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ1",
+        "REQ2",
+        "REQ3",
+        "REQ4",
+        "REQ5",
+        "REQ7",
+        "REQ15"
+      ]
+    }
+  ]
+}
