@@ -23,4 +23,8 @@ export const prReadyCases = [
   { name: '코드 예시의 리뷰 행', text: `~~~text\n${review}\n~~~`, skip: false },
   { name: '코드 예시의 준비 보고', text: '머지하지 않는다.\n## 완료 기준\n```text\n준비됨 을 보낸다.\n```\n- PR 주소를 보낸다.', skip: true },
   { name: '보통 구현', text: '완료 기준: 준비됨 status 를 보낸다.', skip: false },
+  // 허락 줄의 PR 없음은 준비 보고 없이 끝나는 작업이다. 정리가 지시서를 옮긴 뒤에도 띄우기 기록으로 분류한다
+  { name: '허락 줄의 PR 없음', text: '허락: push 까지 한다. PR 은 열지 않는다.', skip: true },
+  { name: '독립된 커밋·PR 없음 줄', text: '- 커밋·PR 없음.', skip: true },
+  { name: '배경 속 PR 없음 인용', text: '- 배경: 지시서의 「PR 은 열지 않는다」 를 읽지 못했다.', skip: false },
 ]
