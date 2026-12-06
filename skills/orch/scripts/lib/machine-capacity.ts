@@ -12,6 +12,7 @@
 //     닫힘에서 열림  창이 60초 이상이고 CPU 여유 OPEN_CPU(30) 이상이고 메모리 free MEM(35) 이상
 //     열림에서 닫힘  CPU 여유 CLOSE_CPU(15) 미만(까닭 cpu)이거나 메모리 free MEM 미만(까닭 memory)
 //     그 밖          직전 상태를 유지한다. 닫힘을 유지할 때 까닭은 지금 값으로 다시 정한다
+//     까닭은 메모리를 먼저 본다. 둘 다 모자라면 memory 다
 //     직전 상태가 없거나 마지막 표본이 2분보다 오래됐으면 직전 상태를 닫힘으로 본다. 낡은 열림을 이어 가지 않는다
 //     기준값은 사용자가 정한 상수다. 테스트만 ORCH_CAPACITY_OPEN_CPU, ORCH_CAPACITY_CLOSE_CPU, ORCH_CAPACITY_MEM 으로 바꾼다
 //
@@ -20,6 +21,8 @@
 //     state.json    { open, changedAt, reason, lastSampleAt }
 //     log.jsonl     판단마다 { at, open, reason, cpuIdlePct, memFreePct, load1, windowSec } 한 줄. 하루 지난 줄은 한 시간에 한 번 지운다
 //     깨진 파일은 지우고 닫힘에서 다시 시작한다. 잘못 열리는 쪽보다 늦게 열리는 쪽이 안전하다
+//
+// 테스트: ORCH_CAPACITY_FORCE 가 open, cpu, memory 가운데 하나면 재지 않고 그 상태를 낸다(파일도 쓰지 않는다)
 //
 // observe(now, deps)
 //     표본이 하나뿐이면 잠금을 풀고 1초 뒤 하나를 더 잰다. 대기열 잠금(queue.lock) 안에서 부르지 않는다.
@@ -74,9 +77,10 @@ export function decide(prev: State | null, input: Input, now: number, limits = t
   if (wasOpen && (cpuLow || memLow)) open = false
   else if (!wasOpen && input.windowSec >= WINDOW_SEC && input.cpuIdlePct >= limits.openCpu && !memLow) open = true
   let reason: Reason = null
+  // 메모리를 먼저 본다. 메모리로 닫혔으면 30분 넘기기(heavy-slot)가 건너뛰지 않는다
   if (!open) {
-    if (input.cpuIdlePct < limits.openCpu) reason = 'cpu'
-    else if (memLow) reason = 'memory'
+    if (memLow) reason = 'memory'
+    else if (input.cpuIdlePct < limits.openCpu) reason = 'cpu'
     else reason = prev?.reason ?? 'cpu'
   }
   const changedAt = prev !== null && prev.open === open ? prev.changedAt : now
@@ -141,6 +145,11 @@ function addSample(dir: string, sample: Sample): Sample[] {
 }
 
 export async function observe(now = Date.now(), deps: Deps = {}): Promise<Observed> {
+  const forced = process.env.ORCH_CAPACITY_FORCE
+  if (forced === 'open' || forced === 'cpu' || forced === 'memory') {
+    const isOpen = forced === 'open'
+    return { open: isOpen, reason: isOpen ? null : forced, cpuIdlePct: forced === 'cpu' ? 5 : 50, memFreePct: forced === 'memory' ? 10 : 50, load1: 0, windowSec: WINDOW_SEC }
+  }
   const dir = capacityDir(deps.dir)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const lock = join(dir, 'lock')

@@ -72,7 +72,7 @@ export const PIPELINE_KEYS: readonly string[] = [
 export const PLUGIN_KEYS: readonly string[] = ['auto_update']
 
 // heavy 절의 아는 키. docs/data-schema.md 「config.json 에 더하는 절」 표의 heavy 행이다.
-export const HEAVY_KEYS: readonly string[] = ['exclusive', 'normal', 'light', 'wait_idle', 'slots']
+export const HEAVY_KEYS: readonly string[] = ['exclusive', 'normal', 'light', 'wait_idle', 'slots', 'weights']
 
 // migrations 절의 아는 키. docs/data-schema.md 「config.json 에 더하는 절」 표의 migrations 행이다. 상주 루프의 자동 머지(lib/auto-merge.ts)가 읽는다.
 export const MIGRATIONS_KEYS: readonly string[] = ['dirs', 'watch', 'before', 'blocked_after_sec']

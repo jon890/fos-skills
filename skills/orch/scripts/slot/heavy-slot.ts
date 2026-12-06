@@ -64,11 +64,13 @@ import type { Heavy } from '../core/heavy.ts'
 import { killGraceMs } from '../lib/env.ts'
 import { real, realPath } from '../lib/fs.ts'
 import { git } from '../lib/git.ts'
-import { ensure, requireMigrated } from '../lib/paths.ts'
 import { execCommand, killGroup, run, scriptCommand, signalCode } from '../lib/proc.ts'
 import { alive } from '../lib/process.ts'
 import { scriptPath } from '../lib/commands.ts'
 import { locked as lockedFile } from '../lib/flock.ts'
+import { describe, observe } from '../lib/machine-capacity.ts'
+import { slotMax } from '../lib/machine-config.ts'
+import { machineSlotDir } from '../lib/machine.ts'
 
 const USAGE = '사용법: heavy-slot.ts [--exclusive] [--slot-dir DIR] [--slots N] -- 명령...'
 const OPTION_NAMES = ['exclusive', 'slot-dir', 'slots', 'help']
@@ -76,7 +78,13 @@ const IDLE_WAIT_SEC = '1800'
 const POLL_SEC = '5'
 
 export type Kind = 'exclusive' | 'normal' | 'light'
-type Row = { pid: number; ticket: number; exclusive: boolean; held: boolean; slots: number; worktree?: string; held_at?: number; command?: string }
+type Row = { pid: number; ticket: number; exclusive: boolean; held: boolean; slots: number; weight?: number; worktree?: string; held_at?: number; command?: string }
+export type Mode = 'machine' | 'fixed'
+// 맥 상태 방식의 자리 잡기 결과. why 는 잡지 못한 까닭(queue 앞선 대기나 규칙, busy 맥 상태가 닫힘), head 는 내가 맨 앞인지
+export type ClaimResult = { ok: boolean; why?: 'queue' | 'busy'; head: boolean }
+type Allowance = { capacity: number; raisedAt: number }
+const RAISE_SEC = '120'
+const STATE_WAIT_SEC = '1800'
 
 class Usage extends Error {}
 // 잠금을 기다리는 중에 INT 나 TERM 을 받았다. main 이 128+신호 번호로 바꾼다
@@ -111,6 +119,15 @@ function parts(argv: string[]): string[] {
     )
 }
 
+// 맥 공용 대기열에서 이 명령이 쓰는 자리 수. 조각마다 heavy.weights 에 맞는 값 가운데 가장 큰 값, 없으면 1 이다.
+// slotMax 보다 크면 slotMax 로 줄이고 경고 문구를 함께 낸다
+export function weightOf(argv: string[], heavy: Heavy, slotMax: number): { weight: number; warning?: string } {
+  let weight = 1
+  for (const piece of parts(argv)) for (const [pattern, value] of heavy.weights) if (pattern.test(piece)) weight = Math.max(weight, value)
+  if (weight <= slotMax) return { weight }
+  return { weight: slotMax, warning: `heavy-slot: 경고: 무게 ${weight} 가 안전 상한 ${slotMax} 보다 커서 ${slotMax} 로 센다` }
+}
+
 export function classify(argv: string[], heavy: Heavy): Kind {
   const pieces = parts(argv)
   const any = (patterns: RegExp[]) => pieces.some((piece) => patterns.some((pattern) => pattern.test(piece)))
@@ -143,8 +160,16 @@ export class Queue {
   private written = false
   private readonly now: () => number
   private readonly worktree?: string
+  readonly mode: Mode
+  readonly weight: number
+  readonly slotMax: number
+  private readonly raiseMs: number
 
-  constructor(root: string, slots: number, opts: { pid?: number; alive?: (pid: number) => boolean; command?: string; now?: () => number; worktree?: string } = {}) {
+  constructor(
+    root: string,
+    slots: number,
+    opts: { pid?: number; alive?: (pid: number) => boolean; command?: string; now?: () => number; worktree?: string; mode?: Mode; weight?: number; slotMax?: number; raiseMs?: number } = {},
+  ) {
     mkdirSync(root, { recursive: true, mode: 0o700 })
     this.root = real(root)
     this.slots = slots
@@ -153,6 +178,10 @@ export class Queue {
     this.command = opts.command ?? ''
     this.now = opts.now ?? Date.now
     this.worktree = opts.worktree
+    this.mode = opts.mode ?? 'fixed'
+    this.weight = opts.weight ?? 1
+    this.slotMax = opts.slotMax ?? slots
+    this.raiseMs = opts.raiseMs ?? 120_000
     this.entry = join(this.root, `${this.pid}.json`)
   }
 
@@ -197,11 +226,12 @@ export class Queue {
 
   register(exclusive: boolean): Promise<void> {
     return this.lock(() => {
-      if (this.rows().some((row) => row.slots !== this.slots)) throw new Error('active queue uses a different HEAVY_SLOTS value')
+      if (this.mode === 'fixed' && this.rows().some((row) => row.slots !== this.slots)) throw new Error('active queue uses a different HEAVY_SLOTS value')
       // 옛 heavy-slot.py 의 time.time_ns() 와 같은 단위(ns)다. 같은 폴더의 옛 등록과 순서를 비교한다.
       // 값이 2^53 을 넘어 double 로는 수백 ns 단위로만 갈린다. 같은 값이 되면 rows 가 pid 로 순서를 다시 정한다
       const ticket = Math.round((performance.timeOrigin + performance.now()) * 1e6)
-      const row: Row = { pid: this.pid, ticket, exclusive, held: false, slots: this.slots, worktree: this.worktree }
+      const row: Row = { pid: this.pid, ticket, exclusive, held: false, slots: this.mode === 'fixed' ? this.slots : 0, worktree: this.worktree }
+      if (this.mode === 'machine') row.weight = this.weight
       this.written = true
       writeFileSync(this.entry, JSON.stringify(row))
     })
@@ -232,11 +262,83 @@ export class Queue {
     })
   }
 
-  // 잠금을 잡지 못해도 자기 등록은 지운다. 남겨 두면 이 pid 가 끝날 때까지 뒤의 검사가 기다린다
+  private allowanceFile(): string {
+    return join(this.root, 'allowance.state')
+  }
+
+  // 잠금 아래에서만 부른다. 깨졌거나 없으면 허용량 0 이다
+  private readAllowance(): Allowance {
+    try {
+      const raw = JSON.parse(readFileSync(this.allowanceFile(), 'utf8')) as Partial<Allowance>
+      if (typeof raw.capacity === 'number' && typeof raw.raisedAt === 'number') return { capacity: raw.capacity, raisedAt: raw.raisedAt }
+    } catch {
+      // 없거나 깨졌다
+    }
+    return { capacity: 0, raisedAt: 0 }
+  }
+
+  private writeAllowance(allowance: Allowance): void {
+    writeFileSync(this.allowanceFile(), JSON.stringify(allowance))
+  }
+
+  private weightOf(row: Row): number {
+    return row.exclusive ? this.slotMax : Math.min(row.weight ?? 1, this.slotMax)
+  }
+
+  // 맥 상태 방식의 자리 잡기(머리 주석의 「허용량」). open 은 queue.lock 밖에서 읽은 맥 상태, override 는 30분 넘기기다
+  claimMachine(open: boolean, override = false): Promise<ClaimResult> {
+    return this.lock(() => {
+      const rows = this.rows()
+      const own = rows.find((row) => row.pid === this.pid)
+      if (!own) throw new Error(`queue entry is missing: ${this.entry}`)
+      const held = rows.filter((row) => row.held)
+      const waiting = rows.filter((row) => !row.held)
+      const index = waiting.indexOf(own)
+      if (index < 0) throw new Error(`queue entry already holds a slot: ${this.entry}`)
+      const head = index === 0
+      const ahead = waiting.slice(0, index)
+      const blocked: ClaimResult = { ok: false, why: 'queue', head }
+      if (held.some((row) => row.exclusive)) return blocked
+      if (own.worktree && [...held, ...ahead].some((row) => row.worktree === own.worktree)) return blocked
+      if (!own.exclusive && ahead.some((row) => row.exclusive)) return blocked
+      if (own.exclusive && (held.length > 0 || ahead.length > 0)) return blocked
+      const allowance = this.readAllowance()
+      const heldWeight = held.reduce((sum, row) => sum + this.weightOf(row), 0)
+      if (!open && !override) {
+        if (allowance.capacity !== heldWeight) this.writeAllowance({ ...allowance, capacity: heldWeight })
+        return { ok: false, why: 'busy', head }
+      }
+      const mine = this.weightOf(own)
+      const aheadWeight = ahead.reduce((sum, row) => sum + this.weightOf(row), 0)
+      const limit = Math.min(allowance.capacity, this.slotMax)
+      let ready = heldWeight + aheadWeight + mine <= limit
+      if (!ready && head && this.now() - allowance.raisedAt >= this.raiseMs && heldWeight + mine <= this.slotMax) {
+        this.writeAllowance({ capacity: heldWeight + mine, raisedAt: this.now() })
+        ready = true
+      }
+      if (!ready) return blocked
+      own.held = true
+      own.held_at = this.now()
+      own.command = this.command
+      writeFileSync(this.entry, JSON.stringify(own))
+      return { ok: true, head }
+    })
+  }
+
+  // 잠금을 잡지 못해도 자기 등록은 지운다. 남겨 두면 이 pid 가 끝날 때까지 뒤의 검사가 기다린다.
+  // 맥 상태 방식이면 같은 잠금 안에서, 기다리는 등록이 없을 때 허용량을 남은 잡힌 무게 합으로 낮춘다(규칙 7)
   async cleanup(): Promise<void> {
     if (!this.written) return
     try {
-      await this.lock(() => rmSync(this.entry, { force: true }))
+      await this.lock(() => {
+        rmSync(this.entry, { force: true })
+        if (this.mode !== 'machine') return
+        const rows = this.rows()
+        if (rows.some((row) => !row.held)) return
+        const heldWeight = rows.reduce((sum, row) => sum + this.weightOf(row), 0)
+        const allowance = this.readAllowance()
+        if (allowance.capacity > heldWeight) this.writeAllowance({ ...allowance, capacity: heldWeight })
+      })
     } catch {
       rmSync(this.entry, { force: true })
     }
@@ -398,8 +500,17 @@ function runChild(argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
 async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, command: string[]): Promise<number> {
   const pollMs = seconds('HEAVY_POLL', POLL_SEC) * 1000
   const idleLimit = seconds('HEAVY_IDLE_WAIT', IDLE_WAIT_SEC)
+  const stateLimitMs = seconds('HEAVY_STATE_WAIT', STATE_WAIT_SEC) * 1000
   await queue.register(exclusive)
   let busyMs = 0
+  let stateMs = 0
+  let override = false
+  let said = ''
+  const say = (line: string) => {
+    if (line === said) return
+    said = line
+    process.stderr.write(`${line}\n`)
+  }
   for (;;) {
     if (stopSignal) return stopCode()
     let busy: string | null = null
@@ -426,10 +537,30 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
       busyMs += Date.now() - started
       continue
     }
-    if (await queue.claim()) break
+    if (queue.mode === 'fixed') {
+      if (await queue.claim()) break
+      if (stopSignal) return stopCode()
+      process.stderr.write('heavy-slot: waiting\n')
+      await pause(pollMs)
+      continue
+    }
+    // 맥 상태는 queue.lock 밖에서 읽는다. 표본을 기다리는 동안 대기열 전체를 막지 않는다
+    const observed = await observe()
     if (stopSignal) return stopCode()
-    process.stderr.write('heavy-slot: waiting\n')
+    const got = await queue.claimMachine(observed.open, override)
+    if (got.ok) break
+    if (stopSignal) return stopCode()
+    if (got.why === 'busy') say(`heavy-slot: 맥이 바쁘다(${describe(observed)})`)
+    else say('heavy-slot: waiting')
+    const started = Date.now()
     await pause(pollMs)
+    if (got.why === 'busy' && got.head && observed.reason === 'cpu') {
+      stateMs += Date.now() - started
+      if (!override && stateMs >= stateLimitMs) {
+        override = true
+        say(`heavy-slot: 맥 상태 대기가 ${Math.round(stateLimitMs / 60_000)}분을 넘어 CPU 기준을 넘긴다`)
+      }
+    }
   }
   if (stopSignal) return stopCode()
   const gate = process.env.MEM_GATE || scriptPath('mem-gate')
@@ -466,16 +597,43 @@ async function main(argv: string[]): Promise<number> {
   const kind = classify(args.command, heavy)
   const exclusive = args.exclusive || process.env.HEAVY_EXCLUSIVE === '1' || kind === 'exclusive'
   if (!exclusive && kind === 'light') return execCommand(args.command, 'heavy-slot')
-  if (!args.slotDir && !requireMigrated(process.cwd(), 'heavy-slot', '--slot-dir 로 공유할 대기열을 직접 준다')) return 2
-  if (args.slots !== undefined && heavy.slots !== undefined && args.slots !== heavy.slots) {
-    process.stderr.write(`heavy-slot: 경고: heavy.slots=${heavy.slots} 대신 ${args.slotSource} 값 ${args.slots}을 적용한다. 같은 대기열에서는 자리 수를 맞춘다.\n`)
+  const shared = machineSlotDir()
+  mkdirSync(shared, { recursive: true, mode: 0o700 })
+  const dir = args.slotDir || shared
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const mode: Mode = real(dir) === real(shared) ? 'machine' : 'fixed'
+  let slotMaxValue: number
+  try {
+    slotMaxValue = slotMax()
+  } catch (e) {
+    if (!(e instanceof ConfigError)) throw e
+    process.stderr.write(`heavy-slot: ${e.message}\n`)
+    return 2
   }
-  const slots = args.slots ?? heavy.slots ?? 3
+  let slots = 3
+  let weight = 1
+  if (mode === 'fixed') {
+    process.stderr.write(`heavy-slot: 맥 공용 대기열이 아닌 ${dir} 를 쓴다\n`)
+    slots = args.slots ?? 3
+  } else {
+    const given = args.slots !== undefined ? { source: args.slotSource, value: args.slots } : heavy.slots !== undefined ? { source: 'heavy.slots', value: heavy.slots } : null
+    if (given) process.stderr.write(`heavy-slot: 경고: 맥 공용 대기열은 자리 수를 맥 상태와 안전 상한으로 정한다. ${given.source} 값 ${given.value} 은 쓰지 않는다\n`)
+    const got = weightOf(args.command, heavy, slotMaxValue)
+    if (got.warning) process.stderr.write(`${got.warning}\n`)
+    weight = got.weight
+  }
   const cwd = process.cwd()
   const top = git(cwd, ['rev-parse', '--show-toplevel'])
   const topDir = top.stdout.replace(/\n$/, '')
   const worktree = top.code === 0 && topDir ? real(topDir) : undefined
-  const queue = new Queue(args.slotDir || ensure('heavy-slot', cwd), slots, { command: args.command.join(' '), worktree })
+  const queue = new Queue(dir, slots, {
+    command: args.command.join(' '),
+    worktree,
+    mode,
+    weight,
+    slotMax: slotMaxValue,
+    raiseMs: seconds('HEAVY_RAISE_SEC', RAISE_SEC) * 1000,
+  })
   process.on('SIGINT', onSignal)
   process.on('SIGTERM', onSignal)
   try {

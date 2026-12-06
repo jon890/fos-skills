@@ -27,6 +27,10 @@ describe('decide', () => {
     const mem = decide(open(), input(60, 30), T0, LIMITS)
     assert.deepEqual([mem.open, mem.reason], [false, 'memory'])
   })
+  test('CPU 와 메모리가 둘 다 모자라면 까닭은 memory 다', () => {
+    assert.equal(decide(open(), input(5, 20), T0, LIMITS).reason, 'memory')
+    assert.equal(decide(closed(), input(5, 20), T0, LIMITS).reason, 'memory')
+  })
   test('닫힘은 CPU 15% 와 30% 사이에서 유지된다', () => {
     const next = decide(closed(), input(20, 50), T0, LIMITS)
     assert.deepEqual([next.open, next.reason], [false, 'cpu'])

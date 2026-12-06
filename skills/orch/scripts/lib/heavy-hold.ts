@@ -23,7 +23,8 @@ export function holdMaxSec(): number {
 }
 
 // dir 의 등록 가운데 maxSec 보다 오래 자리를 쥔 것. 오래 쥔 차례(held_at 이 앞선 것부터)다. 폴더가 없으면 빈 목록이다
-export function overHeld(dir: string, maxSec: number, now: number, isAlive: (pid: number) => boolean = alive): Held[] {
+// worktrees 를 주면 등록의 worktree 가 그 안에 있는 것만 낸다. 맥 공용 대기열에서 자기 저장소의 검사만 알리려는 것이다
+export function overHeld(dir: string, maxSec: number, now: number, isAlive: (pid: number) => boolean = alive, worktrees?: Set<string>): Held[] {
   let names: string[]
   try {
     names = readdirSync(dir).filter((name) => /^\d+\.json$/.test(name))
@@ -41,6 +42,7 @@ export function overHeld(dir: string, maxSec: number, now: number, isAlive: (pid
     if (row === null || typeof row !== 'object' || row.held !== true || typeof row.held_at !== 'number') continue
     const pid = Number(name.slice(0, -'.json'.length))
     if (now - row.held_at <= maxSec * 1000 || !isAlive(pid)) continue
+    if (worktrees && !(typeof row.worktree === 'string' && worktrees.has(row.worktree))) continue
     found.push({ pid, heldAt: row.held_at, command: typeof row.command === 'string' ? row.command : '' })
   }
   return found.sort((a, b) => a.heldAt - b.heldAt || a.pid - b.pid)
