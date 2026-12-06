@@ -57,6 +57,31 @@ test('--machine 과 --repo 를 함께 주면 사용법 오류다', () => {
   assert.match(result.stderr, /--machine 과 --repo 는 함께 쓰지 않는다/)
 })
 
+test('git 저장소 안에서 진입점을 거친 --machine 의 get, set, unset, show 는 진입점이 붙인 --repo 를 무시한다', () => {
+  // 진입점은 작업 폴더가 git 저장소면 문맥으로 --repo 를 붙인다. 사람이 주지 않은 그 값 때문에 --machine 을 거절하면 안 된다
+  assert.equal(spawnSync('git', ['init', '-q', repo]).status, 0)
+  const set = run(['set', 'capacity.slot_max', '3', '--machine'])
+  assert.equal(set.status, 0, set.stderr)
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { capacity: { slot_max: 3 } })
+  const get = run(['get', 'capacity.slot_max', '--machine'])
+  assert.equal(get.status, 0, get.stderr)
+  assert.equal(get.stdout.trim(), '3')
+  const show = run(['show', '--machine'])
+  assert.equal(show.status, 0, show.stderr)
+  assert.deepEqual(JSON.parse(show.stdout), { capacity: { slot_max: 3 } })
+  const unset = run(['unset', 'capacity.slot_max', '--machine'])
+  assert.equal(unset.status, 0, unset.stderr)
+  assert.match(unset.stdout, /CONFIG-UNSET capacity\.slot_max \(이전: 3\)/)
+  assert.equal(existsSync(join(repo, '.orch')), false)
+})
+
+test('git 저장소 안에서도 사람이 --repo 를 직접 주면 --machine 과 함께 쓸 수 없다', () => {
+  assert.equal(spawnSync('git', ['init', '-q', repo]).status, 0)
+  const result = run(['show', '--machine', '--repo', repo])
+  assert.equal(result.status, 2)
+  assert.match(result.stderr, /--machine 과 --repo 는 함께 쓰지 않는다/)
+})
+
 test('loadMachineConfig 는 없는 파일을 빈 설정으로, 틀린 값을 오류로 본다', () => {
   assert.deepEqual(loadMachineConfig(file), {})
   mkdirSync(join(dir, 'conf'), { recursive: true })

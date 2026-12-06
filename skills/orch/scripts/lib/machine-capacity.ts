@@ -1,4 +1,4 @@
-// 맥이 새 일을 받을 수 있는지(열림, 닫힘)를 판단한다. 맥 공용 검사 대기열(slot/heavy-slot.ts)과 worker 띄우기(다음 PR)가 함께 쓴다.
+// 맥이 새 일을 받을 수 있는지(열림, 닫힘)를 판단한다. 맥 공용 검사 대기열(slot/heavy-slot.ts)과 worker 띄우기(lib/launch-queue.ts)가 함께 쓴다.
 // 스펙: docs/features/machine-load/spec.md 「맥 상태 판단」. 설계: docs/features/machine-load/design.md 「맥 상태」.
 //
 // 지표

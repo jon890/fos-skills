@@ -280,7 +280,7 @@ loop.json 의 restart_notices 는 보내지 못한 재시작 알림을 Run 에�
 | 키 | 값 | 기본 | 뜻 |
 | --- | --- | --- | --- |
 | `capacity.slot_max` | 양의 안전한 정수 | 4 | 맥 공용 검사 대기열의 안전 상한. 맥 상태와 관계없이 동시에 도는 검사의 무게 합이 이 값을 넘지 않는다 |
-| `capacity.worker_max` | 양의 안전한 정수 | 10 | 맥 전체 worker 의 안전 상한(다음 PR 에서 worker 띄우기가 읽는다) |
+| `capacity.worker_max` | 양의 안전한 정수 | 10 | 맥 전체 worker 의 안전 상한. worker 띄우기(`orch worker launch`, 루프의 띄우기 대기열)가 읽는다 |
 
 두 맥 머신 정책의 키:
 
