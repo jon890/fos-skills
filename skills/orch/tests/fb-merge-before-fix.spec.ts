@@ -19,12 +19,12 @@ function setup(t: TestContext) {
   mkdirSync(join(repo, '.orch'))
   const board = join(repo, '.orch', 'board.json')
   function seed(details: unknown[] = []) {
-    writeFileSync(board, JSON.stringify({ items: [{ id: 'job', status: 'doing', pr: '#42, #43', next: ['1. 머지'], details }] }))
+    writeFileSync(board, JSON.stringify({ items: [{ id: 'job', status: 'doing', branch: 'feat/work', pr: '#42, #43', next: ['1. 머지'], details }] }))
   }
   seed()
   const fakeGh = join(repo, 'gh')
   writeFileSync(fakeGh, `#!${process.execPath}
-process.stdout.write(JSON.stringify({ headRefName: process.env.FAKE_BRANCH, headRefOid: process.env.FAKE_HEAD, state: 'OPEN' }))
+process.stdout.write(JSON.stringify({ headRefName: process.env.FAKE_BRANCH, headRefOid: process.env.FAKE_HEAD, state: 'OPEN', url: 'https://github.com/o/r/pull/42' }))
 `, { mode: 0o755 })
   const fakeOrca = join(repo, 'orca')
   writeFileSync(fakeOrca, `#!${process.execPath}
@@ -67,8 +67,10 @@ test('수정 요청은 전송 전에 대상 PR 만 보류하고, 바뀐 원격 h
   const c = setup(t)
   const sent = c.send(['--fix-pr', '42'], { EXPECT_HOLD: '1' })
   assert.equal(sent.status, 0, sent.stderr)
-  assert.match(boardHold(c.item(), 42) ?? '', /수정 요청 #42/)
+  assert.match(boardHold(c.item(), 42, 'github.com/o/r') ?? '', /수정 요청 #42/)
+  assert.match(boardHold(c.item(), 42, 'github.com/o/r', false) ?? '', /수정 요청 #42/)
   assert.equal(boardHold(c.item(), 43), null)
+  assert.equal(boardHold(c.item(), 42, 'github.com/o/other'), null)
 
   for (const report of [() => c.ready(BEFORE), () => c.ready(AFTER, BEFORE), () => c.ready(AFTER, AFTER, 'ctx_other'),
     () => c.ready(AFTER, AFTER, 'ctx_1', { FAKE_PASSIVE: '1' })]) {

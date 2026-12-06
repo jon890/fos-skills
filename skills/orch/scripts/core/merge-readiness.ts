@@ -63,7 +63,7 @@ export type Facts = {
 }
 export type FactName = keyof Facts
 export type FactValues = { [K in FactName]?: Fact<Facts[K]> }
-export type ReadinessPr = { number: number; head: string; base: string; branch: string; draft: boolean }
+export type ReadinessPr = { number: number; head: string; base: string; branch: string; draft: boolean; repository?: string }
 export type ReadinessSnapshot = { pr: ReadinessPr; facts: FactValues }
 
 // 설정과 명령줄에서 온 판단 기준. lib 가 채운다
@@ -206,7 +206,7 @@ export const CONDITIONS: readonly Condition[] = [
       const items = value(ctx, 'boardItems') ?? []
       const ids = new Set(matchBoardItems(items, String(ctx.pr.number), ctx.pr.branch, null)?.ids ?? [])
       for (const item of items) {
-        const found = ids.has(boardId(item)) ? boardHold(item, ctx.pr.number) : null
+        const found = boardHold(item, ctx.pr.number, ctx.pr.repository, ids.has(boardId(item)))
         if (found !== null) return { reasons: [reason(this, 'hold-board', `보드 보류: ${found}`, 'hold', `보드 보류: ${found}`)] }
       }
       return {}

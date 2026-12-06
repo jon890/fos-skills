@@ -376,7 +376,8 @@ async function readFact(name: FactName, c: ReadContext): Promise<Fact<unknown>> 
 export async function checkReadiness(target: PrTarget, ask: ReadinessAsk, read: ReadOptions = {}): Promise<Readiness> {
   const policy = readinessPolicy(target.repo, read)
   const snapshot: ReadinessSnapshot = {
-    pr: { number: target.number, head: target.head, base: target.base, branch: target.branch, draft: target.draft },
+    pr: { number: target.number, head: target.head, base: target.base, branch: target.branch, draft: target.draft,
+      repository: `${target.host}/${target.slug}`.toLowerCase() },
     facts: {},
   }
   const c: ReadContext = { target, ask, read, policy, snapshot }
