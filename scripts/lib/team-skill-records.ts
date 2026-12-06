@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import {
-  ancestor, changes, equal, EXPORT_RECORD, ExportError, git, gitResult, hashSnapshot, IMPORT_RECORD,
+  ancestor, changes, commit, equal, EXPORT_RECORD, ExportError, git, gitResult, hashSnapshot, IMPORT_RECORD,
   type Snapshot,
 } from './team-skill-content.ts'
 
@@ -108,21 +108,51 @@ function pullRequests(repo: string, sha: string): string[] {
   return result.status === 0 ? [...new Set(result.stdout.trim().split('\n').filter(Boolean))] : []
 }
 
+// 첫 부모 줄은 새 커밋이 앞이다. 기준을 포함하는 가장 오래된 커밋이 그 내용이 main 에 들어온 머지다.
+function oldestContaining(team: string, baseline: string, line: string[]): string | undefined {
+  if (!line.length || !ancestor(team, baseline, line[0])) return undefined
+  let newer = 0
+  let older = line.length - 1
+  while (newer < older) {
+    const mid = Math.ceil((newer + older) / 2)
+    if (ancestor(team, baseline, line[mid])) newer = mid
+    else older = mid - 1
+  }
+  return line[newer]
+}
+
+// 기준이 첫 부모 이력에 있으면 그대로 쓴다. 없으면 스킬 내용이 같은 편입 머지를 돌려주고, 없거나 내용이 다르면 실패한다.
+function baselineOnMain(team: string, baseline: string, main: string, readTeam: TeamReader): string {
+  const base = commit(team, baseline)
+  const tip = commit(team, main)
+  const line = git(team, ['rev-list', '--first-parent', tip]).toString().trim().split('\n').filter(Boolean)
+  if (line.includes(base)) return base
+  const landing = oldestContaining(team, base, line)
+  if (!landing) {
+    throw new ExportError(`기준이 main 의 첫 부모 이력에 없다: ${base}. 그 내용이 main 에 들어온 머지 커밋을 편입 지점으로 적어 다시 실행한다.`)
+  }
+  if (hashSnapshot(readTeam(base).files) !== hashSnapshot(readTeam(landing).files)) {
+    throw new ExportError(`기준의 스킬 내용이 편입 머지와 다르다: ${base} ${landing}. 대조할 머지 커밋을 편입 지점으로 적어 다시 실행한다.`)
+  }
+  return landing
+}
+
 export function reportTeamChanges(
   team: string, baseline: string, main: string, readTeam: TeamReader, lookupPRs: boolean,
   include = (_path: string) => true, heading = '아직 반영하지 않은 팀 변경',
 ): boolean {
-  const before = readTeam(baseline).files
+  const start = baselineOnMain(team, baseline, main, readTeam)
+  const before = readTeam(start).files
   const after = readTeam(main).files
   const pending = changes(before, after).filter(include)
   if (!pending.length) return false
 
-  const commits = git(team, ['log', '--first-parent', '--reverse', '--format=%H', `--ancestry-path=${baseline}`, `${baseline}..${main}`])
+  const commits = git(team, ['log', '--first-parent', '--reverse', '--format=%H', `--ancestry-path=${start}`, `${start}..${main}`])
     .toString().trim().split('\n').filter(Boolean)
   const history = commits.map((sha) => ({ sha, files: readTeam(sha).files }))
   const byCommit = new Map<string, string[]>()
   for (const path of pending) {
-    const states = [{ sha: baseline, content: before.get(path) }]
+    const states = [{ sha: start, content: before.get(path) }]
     for (const { sha, files } of history) {
       const content = files.get(path)
       const existing = states.findIndex((state) => equal(state.content, content))
@@ -140,7 +170,7 @@ export function reportTeamChanges(
       byCommit.set(main, paths)
     }
   }
-  console.log(`${heading} (${baseline} → ${main})`)
+  console.log(`${heading} (${start} → ${main})`)
   for (const [sha, paths] of byCommit) {
     const prs = lookupPRs ? pullRequests(team, sha) : []
     console.log(`  ${sha}${lookupPRs ? (prs.length ? ` ${prs.join(' ')}` : ' (팀 PR 링크를 찾지 못했다)') : ''}`)
