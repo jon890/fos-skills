@@ -1051,7 +1051,8 @@ describe('대상 폴더', () => {
     t.after(() => {
       for (const pid of [sweepPid, tickPid, child.pid ?? 0]) killPid(pid)
     })
-    rmSync(repo, { recursive: true, force: true })
+    // 지우는 사이 루프의 생존 타이머가 상태 폴더에 쓰면 ENOTEMPTY 가 난다(부하가 높을 때 실측). 다시 지운다
+    rmSync(repo, { recursive: true, force: true, maxRetries: 5 })
     const code = await Promise.race([
       closed,
       new Promise<null>((resolve) => setTimeout(() => resolve(null), 15_000)),
@@ -1069,7 +1070,7 @@ describe('대상 폴더', () => {
     config({ pipeline: { tick_sec: 0.4 } })
     const { closed, text } = startForeground({ ORCH_LOOP_ALIVE_SEC: '60' })
     await until(() => Number(loopState()?.ticks) >= 1, '첫 틱이 끝나지 않았다')
-    rmSync(repo, { recursive: true, force: true })
+    rmSync(repo, { recursive: true, force: true, maxRetries: 5 })
     const code = await Promise.race([
       closed,
       new Promise<null>((resolve) => setTimeout(() => resolve(null), 8_000)),
