@@ -130,6 +130,27 @@ describe('머지 판정과 기본 정리', () => {
       assert.ok(existsSync(join(specs, 'spec-nopr-old2.md')))
     })
 
+    test('보존 기한이 지난 지시서도 worker 띄우기를 기다리는 동안은 남긴다', () => {
+      const { specs, trash } = setup()
+      const old = new Date(Date.now() - 4 * 86_400_000)
+      const pending = join(specs, 'spec-pending.md')
+      const failed = join(specs, 'spec-failed.md')
+      for (const file of [pending, failed]) {
+        writeFileSync(file, '# 지시서\n')
+        utimesSync(file, old, old)
+      }
+      const queue = join(fx.repo, '.orch', 'queue')
+      mkdirSync(queue, { recursive: true })
+      const row = { command: 'launch', args: [], cwd: fx.repo, registeredAt: old.getTime(), notifiedAt: null }
+      writeFileSync(join(queue, 'launch-wait.json'), JSON.stringify([
+        { ...row, id: 'pending', spec: pending },
+        { ...row, id: 'failed', spec: failed, outcome: { kind: 'LAUNCH-WAIT-FAILED', text: '시작 실패' } },
+      ]))
+      runSweep(sweepArgs(trash, ['--run', 'run_x', '--apply']))
+      assert.ok(existsSync(pending), '대기 중인 지시서를 옮겼다')
+      assert.ok(!existsSync(failed), '결과 알림만 남은 지시서를 계속 보호했다')
+    })
+
     test('옛 CLOSED PR 과 새 MERGED PR 이 섞인 브랜치도 배포 뒤 할 일이 남았으면 기한이 지나도 남긴다', () => {
       const { specs, trash } = setup()
       const old = new Date(Date.now() - 4 * 86_400_000)
