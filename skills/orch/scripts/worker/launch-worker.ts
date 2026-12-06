@@ -218,6 +218,7 @@ import { keepHookTrust, pendingSummary, type HookTrust } from '../lib/codex-hook
 import type { Candidate } from '../lib/spec.ts'
 import { reservedLine, reserveRequestsOf, withReservedBlock } from '../lib/spec-reserve.ts'
 import type { Reserved } from '../lib/spec-reserve.ts'
+import { noPrInstruction } from '../core/completion.ts'
 import { autoStepNumberOf, boardIdOf, branchesOf, coordinatorCommandWarning, experimentOf, liveSpecPaths, SELECTION_FORMAT, selectionsOf, skipsPrReady } from '../lib/spec.ts'
 import { recordStepLaunch } from '../lib/auto-advance.ts'
 import { workerSpecLine as copiedWorkerSpecLine } from '../lib/worker-spec-copy.ts'
@@ -1495,7 +1496,8 @@ async function executeMain(argv: string[], execute: typeof runAsync): Promise<nu
     const launch = {
       main_guard: priorSelection?.main_guard ?? (priorSelection || mainGuard.worktrees ? { ...mainGuard.stamp, main: null } : mainGuard.stamp),
       ...(mainGuard.reason ? { not_main: mainGuard.reason } : {}),
-      ...(a.noPr || skipsPrReady(text) ? { completion: 'none' as const } : {}),
+      // 허락 줄의 「PR 은 열지 않는다」 도 PR 없는 작업으로 남긴다. 정리가 지시서를 옮긴 뒤 완료 감시가 이 값으로 분류한다
+      ...(a.noPr || skipsPrReady(text) || noPrInstruction(text) ? { completion: 'none' as const } : {}),
       dispatch, task: task || null, terminal: terminal || null, worktree, branch: common.branch,
       run: a.run || jget(result.stdout, 'dispatch.runId|task.runId|run.id|worker.runId') || failed?.run || null,
       spec: resolve(a.spec),

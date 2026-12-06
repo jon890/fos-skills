@@ -10,6 +10,7 @@ import { mergeNotice } from '../scripts/core/merge-notice.ts'
 import { forgetLaunch, recordLaunch } from '../scripts/lib/launched.ts'
 import { recordHistory } from '../scripts/lib/launch-history.ts'
 import { skipsPrReady } from '../scripts/lib/spec.ts'
+import { noPrInstruction } from '../scripts/core/completion.ts'
 import { prReadyCases } from './fixtures/pr-ready-cases.ts'
 import { loopFile, registerRun } from '../scripts/lib/loop.ts'
 let repo: string, bin: FakeBin
@@ -46,7 +47,7 @@ test('PR 없는 작업과 실패 보고는 의심 알림을 보내지 않는다'
   assert.equal(notices().length, 0)
 })
 for (const sample of prReadyCases) for (const cleaned of [false, true]) test(`${sample.name}의 준비 보고 없는 완료${cleaned ? '는 정리 뒤 영구 이력' : '는 띄우기 기록'}으로 알림 여부를 정한다`, async () => {
-  const launch = { dispatch: 'd', terminal: 'worker', worktree: repo, run: 'R', ...(skipsPrReady(sample.text) ? { completion: 'none' as const } : {}) }
+  const launch = { dispatch: 'd', terminal: 'worker', worktree: repo, run: 'R', ...(skipsPrReady(sample.text) || noPrInstruction(sample.text) ? { completion: 'none' as const } : {}) }
   recordLaunch(repo, launch)
   recordHistory(repo, { ...launch, at: '2026-11-10T00:00:10Z', title: null, row: null, retry_of: null })
   if (cleaned) forgetLaunch(repo, 'd')
