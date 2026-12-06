@@ -26,6 +26,12 @@ orch 는 명령줄의 보드 파일, `finish.board`, 기본 위치 순서로 고
 
 **worker 는 보드를 고치지 않는다.** `orch board set`, `step`, `add-step`, `del` 과 `board.ts mark` 는 스크립트와 코디네이터만 쓴다. worker 가 단계를 체크하면 PR 전인데 100% 로 보인다.
 
+### 수정 요청 중 머지 보류
+
+코디네이터가 열린 PR 에 새 수정 요청을 보낼 때는 `orch worker send --dispatch "$DISPATCH_ID" --no-reply --fix-pr "$PR" --body "$BODY"` 를 쓴다. 전송 전에 해당 PR 의 보드 항목에 머지 보류를 걸고, 보류를 걸 수 없으면 전송을 멈춘다.
+
+같은 worker 가 바뀐 커밋으로 `orch worker report --ready "$PR"` 를 보내고 그 커밋이 원격 PR head 와 같으면 그 요청의 보류 줄을 끝낸다. 전송 결과를 확인할 수 없거나 기존 커밋을 보고하면 보류가 남는다. 요청을 취소하려면 코디네이터가 해당 보류 줄을 끝낸다.
+
 ## 승인 대기
 
 승인 대기는 보드 파일에 쓰지 않는다. `orch board approval list` 등 승인 명령이 별도 승인 파일을 읽고 쓴다. 코디네이터는 같은 일에 같은 id 를 쓰며, 신호를 받은 뒤 실행하기 직전에 확인한다. 종류별 필수 값과 채팅 승인 처리는 [`replying.md` 「보드 승인」](replying.md#보드-승인)이 소유한다.

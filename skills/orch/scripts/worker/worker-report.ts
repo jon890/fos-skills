@@ -21,6 +21,7 @@ import { ghJson } from '../lib/gh.ts'
 import { orcaBin, withFull } from '../lib/orca.ts'
 import { run } from '../lib/proc.ts'
 import { short } from '../lib/output.ts'
+import { prepareFixRelease } from '../lib/fix-hold.ts'
 
 const USAGE = [
   '사용법: orch worker report --from <터미널> --task-id <Task> --dispatch-id <Dispatch>',
@@ -123,6 +124,7 @@ function main(argv: string[]): number {
       return 2
     }
   }
+  let releaseFix: (() => void) | undefined
   if (values.ready !== undefined) {
     if (!/^[1-9][0-9]*$/.test(values.ready)) {
       err(`worker-report: --ready 는 PR 번호다: ${values.ready}`)
@@ -141,7 +143,10 @@ function main(argv: string[]): number {
       err(`worker-report: head 는 40자리 SHA 다: ${head}`)
       return 2
     }
-    body = [`준비됨 #${values.ready}, head ${head.toLowerCase()}`, body].filter(Boolean).join('\n')
+    const readyHead = head.toLowerCase()
+    try { releaseFix = prepareFixRelease(process.cwd(), values.ready, values['dispatch-id']!, readyHead) }
+    catch (e) { err(`worker-report: 수정 요청 보류를 확인하지 못했다: ${(e as Error).message}`) }
+    body = [`준비됨 #${values.ready}, head ${readyHead}`, body].filter(Boolean).join('\n')
   } else if (values.head !== undefined) {
     err(`${USAGE}\nworker-report: --head 는 --ready 와 함께 준다`)
     return 2
@@ -171,6 +176,8 @@ function main(argv: string[]): number {
     err('worker-report: 응답에 메시지 ID 가 없어 메일로 갔는지 알 수 없다. orch worker ask 로 같은 내용을 묻는다')
     return 4
   }
+  try { releaseFix?.() }
+  catch (e) { err(`worker-report: 준비 보고는 보냈지만 수정 요청 보류를 풀지 못했다: ${(e as Error).message}`) }
   process.stdout.write(short() ? `REPORTED ${id}\n` : `REPORTED ${id}\n${output}\n`)
   return 0
 }

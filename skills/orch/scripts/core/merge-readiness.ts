@@ -206,7 +206,7 @@ export const CONDITIONS: readonly Condition[] = [
       const items = value(ctx, 'boardItems') ?? []
       const ids = new Set(matchBoardItems(items, String(ctx.pr.number), ctx.pr.branch, null)?.ids ?? [])
       for (const item of items) {
-        const found = ids.has(boardId(item)) ? boardHold(item) : null
+        const found = ids.has(boardId(item)) ? boardHold(item, ctx.pr.number) : null
         if (found !== null) return { reasons: [reason(this, 'hold-board', `보드 보류: ${found}`, 'hold', `보드 보류: ${found}`)] }
       }
       return {}

@@ -218,6 +218,7 @@ export const HOLD_LINE: RegExp = /^\s*(?:[-*]\s+)?(?:\*\*)?머지 보류(?:\*\*)
 
 // 보드 단계 줄의 머리. 번호(`2.`, `2)`, `2`)가 앞에 붙어도 된다
 const BOARD_HOLD = /^\s*(?:\d+[.)]?\s+)?머지 보류/
+export const FIX_HOLD = /^머지 보류: 수정 요청 #(\d+) ([a-f0-9]{40}) (\S+) [a-f0-9]{8}$/
 
 export function specHold(text: string): string | null {
   for (const line of text.split(LINE_BREAK)) {
@@ -244,9 +245,12 @@ function openLines(field: unknown): string[] {
   return found
 }
 
-export function boardHold(item: BoardItem): string | null {
+export function boardHold(item: BoardItem, pr?: number): string | null {
   for (const line of [...openLines(item.next), ...openLines(item.details)]) {
-    if (BOARD_HOLD.test(line)) return line
+    if (!BOARD_HOLD.test(line)) continue
+    const fix = FIX_HOLD.exec(line)
+    if (pr !== undefined && fix && fix[1] !== String(pr)) continue
+    return line
   }
   return null
 }

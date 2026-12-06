@@ -56,10 +56,12 @@ import { fire } from '../lib/events.ts'
 import { defaultBase, mainCheckout } from '../lib/git.ts'
 import { senderOf, threadOf } from '../core/message-fields.ts'
 import { workerSpecLine as copiedWorkerSpecLine } from '../lib/worker-spec-copy.ts'
+import { holdForFix } from '../lib/fix-hold.ts'
 
 const USAGE = [
-  '사용법: send-to-worker.ts --dispatch ID (--body TEXT | --body-file FILE) [--reply-to MSG_ID | --no-reply] [--spec FILE] [--run RUN]',
+  '사용법: send-to-worker.ts --dispatch ID (--body TEXT | --body-file FILE) [--reply-to MSG_ID | --no-reply] [--fix-pr PR] [--spec FILE] [--run RUN]',
   '        send-to-worker.ts --dispatch ENDED_ID --spec FILE [--note TEXT] [--origin returned|stopped] [--run RUN] [--agent A --model M --effort E]',
+  '--fix-pr 는 활성 worker 에게 수정 요청을 보내기 전에 해당 PR 의 보드 머지 보류를 건다.',
 ].join('\n')
 const LAUNCH_WORKER = process.env.LAUNCH_WORKER || scriptPath('launch-worker')
 // 이 상태의 dispatch 는 reply 를 받는다. 나머지(completed, failed 같은 것)는 끝난 것이다
@@ -430,6 +432,7 @@ async function recordFollowUp(a: Args, prior: Described, run: string, receipt: J
 type Args = {
   notMain?: string
   dispatch: string
+  fixPr?: string
   body?: string
   bodyFile?: string
   replyTo?: string
@@ -444,7 +447,7 @@ type Args = {
 }
 
 function parse(argv: string[]): Args | 'help' | null {
-  const names = ['dispatch', 'body', 'body-file', 'reply-to', 'spec', 'note', 'origin', 'run', ...SETTING_KEYS]
+  const names = ['dispatch', 'body', 'body-file', 'reply-to', 'fix-pr', 'spec', 'note', 'origin', 'run', ...SETTING_KEYS]
   const options = { ...MAIN_GUARD_OPTIONS, ...Object.fromEntries(names.map((name) => [name, { type: 'string' as const }])), 'no-reply': { type: 'boolean' as const }, help: { type: 'boolean' as const, short: 'h' } }
   let values
   try {
@@ -463,6 +466,10 @@ function parse(argv: string[]): Args | 'help' | null {
     err(`${USAGE}\nsend-to-worker: --dispatch 가 필요하다`)
     return null
   }
+  if (values['fix-pr'] !== undefined && !/^[1-9][0-9]*$/.test(String(values['fix-pr']))) {
+    err('send-to-worker: --fix-pr 에는 PR 번호를 준다')
+    return null
+  }
   if (values.note && !values.spec) {
     err('send-to-worker: --note 는 --spec 과 함께 준다. 지시서 없이 보내는 글은 --body 다')
     return null
@@ -475,6 +482,7 @@ function parse(argv: string[]): Args | 'help' | null {
   return {
     notMain: text('not-main'),
     dispatch: text('dispatch') as string,
+    fixPr: text('fix-pr'),
     body: text('body'),
     bodyFile: text('body-file'),
     replyTo: text('reply-to'),
@@ -523,6 +531,10 @@ async function main(argv: string[]): Promise<number> {
     const mainGuard = guardWrite(mainCheckout(described.worktree || process.cwd()), 'worker send', a.notMain, { dispatch: a.dispatch, worktree: described.worktree })
     if (mainGuard.code !== 0) return mainGuard.code
     const { status, handle } = described
+    if (a.fixPr && (!ACTIVE.has(String(status)) || !described.worktree)) {
+      err('send-to-worker: --fix-pr 에는 워크트리가 있는 활성 worker 가 필요하다')
+      return 2
+    }
     body = withFollowUpTurn(body)
     run = described.runId || a.run || ''
     if (a.run && described.runId && a.run !== described.runId) out(`note: --run ${a.run} 이 아니라 ${a.dispatch} 가 속한 Run ${described.runId} 로 보낸다`)
@@ -539,6 +551,14 @@ async function main(argv: string[]): Promise<number> {
       }
       if (a.spec) out('note: 살아 있는 dispatch 에는 본문만 보낸다. --spec 은 끝난 dispatch 의 후속 지시에만 쓰므로 무시했다')
       const targets = a.noReply ? [] : a.replyTo ? [a.replyTo] : candidates(a.dispatch, handle, undefined, run)
+      if (a.fixPr) {
+        try { holdForFix(described.worktree, a.fixPr, a.dispatch) }
+        catch (e) {
+          err(`send-to-worker: 수정 요청을 보내기 전에 머지 보류를 걸지 못했다: ${(e as Error).message}`)
+          return 1
+        }
+        out(`note: PR #${a.fixPr} 에 수정 요청 머지 보류를 걸었다`)
+      }
       const replied = targets.length > 0 ? replyFirst(targets, body, run, a.dispatch) : null
       let wake: string
       if (replied) {

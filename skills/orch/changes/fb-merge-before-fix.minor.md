@@ -1,0 +1,1 @@
+- `orch worker send --fix-pr` 로 수정 요청을 보내면 해당 PR 의 머지를 보류한다. worker 가 바뀐 원격 head 로 다시 준비됨을 보내면 보류를 푼다.
