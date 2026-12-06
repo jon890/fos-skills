@@ -135,6 +135,35 @@ test('같은 출력 경로 지시를 새 형식에서는 오류로, 옛 형식�
   assert.doesNotMatch(readOnly.stdout, /작업 경로:/)
 })
 
+test('설정 worker.require_frontmatter 를 켜면 처음 띄우는 줄 형식 지시서만 전환 오류이고 띄운 기록이나 활성 지시서는 경고로 남는다', () => {
+  const old = spec('legacy', '')
+  const off = run(['--repo', repo, old], undefined, true)
+  assert.equal(off.code, 0, off.stdout)
+  assert.match(off.stdout, /^legacy\.md:1: 전환: 줄 형식 지시서는 계속 읽는다/m, '설정을 켜지 않으면 경고만 낸다')
+
+  write(join(repo, '.orch', 'config.json'), JSON.stringify({ worker: { require_frontmatter: true } }))
+  const fresh = run(['--repo', repo, old], undefined, true)
+  assert.equal(fresh.code, 1, fresh.stdout)
+  assert.match(fresh.stdout, /^legacy\.md:1: 전환: 저장소 설정 worker\.require_frontmatter 가 켜져 처음 띄우는 지시서는 YAML 프론트매터를 쓴다\. `orch spec migrate /m)
+
+  const active = run(['--repo', repo, '--active', old, old], undefined, true)
+  assert.doesNotMatch(active.stdout, /처음 띄우는 지시서/, '이어 띄우는 활성 지시서는 막지 않는다')
+
+  write(join(repo, '.orch', 'state', 'launched-workers', 'ctx_old.json'), JSON.stringify({ dispatch: 'ctx_old', worktree: join(tmp, 'wt'), terminal: null, run: null, spec: old }))
+  const retried = run(['--repo', repo, old], undefined, true)
+  assert.equal(retried.code, 0, retried.stdout)
+  assert.match(retried.stdout, /^legacy\.md:1: 전환: 줄 형식 지시서는 계속 읽는다/m, '띄운 기록이 있는 지시서는 경고만 낸다')
+})
+
+test('설정을 켠 저장소에서도 영구 띄우기 이력에 있는 줄 형식 지시서는 막지 않는다', () => {
+  const old = spec('history', '')
+  write(join(repo, '.orch', 'config.json'), JSON.stringify({ worker: { require_frontmatter: true } }))
+  write(join(repo, '.orch', 'state', 'launch-history.jsonl'), JSON.stringify({ dispatch: 'ctx_h', at: '2026-12-01T00:00:00Z', worktree: join(tmp, 'wt'), spec: old }) + '\n')
+  const r = run(['--repo', repo, old], undefined, true)
+  assert.equal(r.code, 0, r.stdout)
+  assert.doesNotMatch(r.stdout, /처음 띄우는 지시서/)
+})
+
 function commitAsOrigin(): void {
   git('-C', repo, 'add', '-A')
   git('-C', repo, 'commit', '-q', '-m', 'base')
