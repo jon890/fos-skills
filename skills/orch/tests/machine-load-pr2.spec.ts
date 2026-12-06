@@ -20,7 +20,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  process.env = old
+  for (const key of Object.keys(process.env)) if (!(key in old)) delete process.env[key]
+  Object.assign(process.env, old)
   rmSync(root, { force: true, recursive: true })
 })
 

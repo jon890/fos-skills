@@ -30,7 +30,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  process.env = old
+  for (const key of Object.keys(process.env)) if (!(key in old)) delete process.env[key]
+  Object.assign(process.env, old)
   rmSync(root, { force: true, recursive: true })
 })
 
@@ -210,7 +211,7 @@ const result = group === 'repo' ? { repo: { externalWorktreeVisibility: 'hide' }
   : group === 'terminal' ? { terminals: [] } : {}
 console.log(JSON.stringify({ ok: true, result }))
 `)
-  Object.assign(process.env, {
+  const fakeEnv = {
     ORCA: fakeOrca, SPEC_LINT: fixture('spec-lint.sh', '#!/bin/sh\nexit 0\n'),
     GH: fixture('gh', '#!/bin/sh\necho "[]"\n'), ORCH_GH_CACHE: '0',
     ORCH_WORKER_CODEX_HOME: '',
@@ -221,7 +222,7 @@ console.log(JSON.stringify({ ok: true, result }))
   const args = ['--worktree', repo, '--spec', spec, '--run', 'run_a', '--',
     '--agent', 'claude', '--model', 'claude-opus-5-5', '--effort', 'medium']
   const first = await runAsync(scriptCommand(script, args), {
-    cwd: repo, env: { ORCH_RELAUNCH_TURN: 'saved-turn', ORCH_RELAUNCH_PROVIDER_CHANGED: '1' },
+    cwd: repo, env: { ...fakeEnv, ORCH_RELAUNCH_TURN: 'saved-turn', ORCH_RELAUNCH_PROVIDER_CHANGED: '1' },
   })
   assert.equal(first.code, 0, first.stdout + first.stderr)
   assert.match(first.stdout, /^LAUNCH-QUEUED /m)
@@ -229,13 +230,15 @@ console.log(JSON.stringify({ ok: true, result }))
   const cli = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
   const scripts = fileURLToPath(new URL('../scripts', import.meta.url))
   const listed = await runAsync(scriptCommand(cli, ['worker', 'wait-list', '--repo', repo, '--json']), {
-    cwd: repo, env: { ORCH_SCRIPTS_DIR: scripts },
-  })
+    cwd: repo, env: { ...fakeEnv, ORCH_SCRIPTS_DIR: scripts },
+  }
   assert.equal(listed.code, 0, listed.stdout + listed.stderr)
   assert.deepEqual(JSON.parse(listed.stdout), launchWaits(repo))
   const loop = fileURLToPath(new URL('../scripts/loop/orch-loop.ts', import.meta.url))
   const tick = async (n: number) => {
-    const result = await runAsync(scriptCommand(loop, ['--repo', repo, '--run', 'run_a', '--tick', '--fast', '--tick-number', String(n)]), { cwd: repo })
+    const result = await runAsync(scriptCommand(loop, ['--repo', repo, '--run', 'run_a', '--tick', '--fast', '--tick-number', String(n)]), {
+      cwd: repo, env: { ...fakeEnv, ORCH_CAPACITY_FORCE: process.env.ORCH_CAPACITY_FORCE },
+    })
     assert.equal(result.code, 0, result.stdout + result.stderr)
     return result.stdout + result.stderr
   }
