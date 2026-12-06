@@ -29,6 +29,8 @@ export type ScriptServer = {
   call(argv: string[], opts: ServerCall): ServerResult
   // call 과 같지만 기다리는 동안 테스트 프로세스의 이벤트 루프를 막지 않는다. 한 서버에서 호출을 겹쳐 부르지 않는다
   callAsync(argv: string[], opts: ServerCall): Promise<ServerResult>
+  // 떠 있는 서버의 pid. 서버가 없으면 null 이다. 호출이 상태 파일에 서버 pid 를 적을 때 테스트 정리가 서버를 끄지 않게 쓴다
+  pid(): number | null
   close(): void
 }
 
@@ -104,7 +106,8 @@ export function scriptServer(fixture: string): ScriptServer {
     }
     return take(response)
   }
-  return { call, callAsync, close }
+  const pid = () => child && child.exitCode === null && child.signalCode === null ? child.pid ?? null : null
+  return { call, callAsync, pid, close }
 }
 
 export type ScriptServerPool = {
