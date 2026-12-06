@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { classify, compileHeavy, Queue, weightOf } from '../scripts/slot/heavy-slot.ts'
+import { classify, compileHeavy, findWatched, launchArgv, Queue, QOS_ARGS, weightOf } from '../scripts/slot/heavy-slot.ts'
 import { DEFAULT_HOLD_MAX_SEC, holdMaxSec, overHeld } from '../scripts/lib/heavy-hold.ts'
 import type { Heavy } from '../scripts/slot/heavy-slot.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
@@ -857,6 +857,83 @@ describe('맥 상태 방식의 실행', () => {
   })
 })
 
+describe('낮은 등급과 부른 쪽 감시', () => {
+  function pidIn(file: string): number {
+    return Number(readFileSync(file, 'utf8').trim())
+  }
+  const holdCommand = (pidFile: string, extra = '') => ['--', 'sh', '-c', `${extra}echo $$ > ${JSON.stringify(pidFile)}; exec sleep 30`]
+
+  test('launchArgv 는 darwin 이고 taskpolicy 가 있을 때만 앞에 붙인다', () => {
+    assert.deepEqual(launchArgv(['make'], 'darwin', '/usr/sbin/taskpolicy'), ['/usr/sbin/taskpolicy', ...QOS_ARGS, 'make'])
+    assert.deepEqual(QOS_ARGS, ['-c', 'utility'])
+    assert.deepEqual(launchArgv(['make'], 'linux', '/usr/sbin/taskpolicy'), ['make'])
+    assert.deepEqual(launchArgv(['make'], 'darwin', null), ['make'])
+  })
+
+  test('findWatched 는 가장 가까운 에이전트 조상, 없으면 orch 진입점의 부모를 고른다', () => {
+    const rows = (agent: string) => [
+      { pid: 10, ppid: 9, command: 'node heavy-slot.ts -- make' },
+      { pid: 9, ppid: 8, command: 'node /x/skills/orch/bin/orch.ts slot heavy -- make' },
+      { pid: 8, ppid: 7, command: '/bin/zsh -c orch slot heavy -- make' },
+      { pid: 7, ppid: 1, command: agent },
+    ]
+    assert.deepEqual(findWatched(rows('claude --plugin-dir x'), 10), { pid: 7, label: 'claude' })
+    assert.deepEqual(findWatched(rows('/usr/local/bin/codex exec'), 10), { pid: 7, label: 'codex' })
+    assert.deepEqual(findWatched(rows('node /opt/lib/node_modules/@anthropic-ai/claude-code/cli.js'), 10), { pid: 7, label: 'claude' })
+    assert.deepEqual(findWatched(rows('/sbin/launchd-child'), 10), { pid: 8, label: 'orch 를 부른 프로세스' })
+    assert.equal(findWatched([{ pid: 10, ppid: 1, command: 'node heavy-slot.ts' }], 10), null)
+  })
+
+  test('heavy-slot 이 KILL 로 죽어도 지킴이가 명령을 끝낸다', async () => {
+    const pidFile = join(tmp, 'cmd.pid')
+    const run = launch(holdCommand(pidFile), { env: slotEnv({ ORCH_KILL_GRACE_SEC: '1' }) })
+    await until(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim() !== '', '명령 시작')
+    const cmd = pidIn(pidFile)
+    run.child.kill('SIGKILL')
+    await until(() => !isAlive(cmd), '명령이 끝남', 5000)
+  })
+
+  test('TERM 을 무시하는 명령도 유예 뒤 KILL 로 끝낸다', async () => {
+    const pidFile = join(tmp, 'cmd.pid')
+    const run = launch(holdCommand(pidFile, "trap '' TERM; "), { env: slotEnv({ ORCH_KILL_GRACE_SEC: '1' }) })
+    await until(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim() !== '', '명령 시작')
+    const cmd = pidIn(pidFile)
+    run.child.kill('SIGKILL')
+    await until(() => !isAlive(cmd), '명령이 끝남', 6000)
+  })
+
+  test('HUP 을 받으면 명령을 끝내고 129 로 끝나며 등록을 지운다', async () => {
+    const pidFile = join(tmp, 'cmd.pid')
+    const run = launch(holdCommand(pidFile), { env: slotEnv({ ORCH_KILL_GRACE_SEC: '1' }) })
+    await until(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim() !== '', '명령 시작')
+    const cmd = pidIn(pidFile)
+    run.child.kill('SIGHUP')
+    const done = await run.done
+    assert.equal(done.code, 129, done.stderr)
+    await until(() => !isAlive(cmd), '명령이 끝남', 5000)
+    assert.deepEqual(entries(), [])
+  })
+
+  test('부른 에이전트가 사라지면 명령을 끝내고 129 로 끝난다', { timeout: 30_000 }, async () => {
+    const pidFile = join(tmp, 'cmd.pid')
+    const outFile = join(tmp, 'slot.out')
+    const inner = [NODE, '--disable-warning=ExperimentalWarning', SCRIPT, ...holdCommand(pidFile)].map((word) => `'${word.replace(/'/g, `'\\''`)}'`).join(' ')
+    // 명령줄 첫 낱말이 claude 인 가짜 에이전트. 그 아래에서 heavy-slot 을 바로 띄운다
+    const agent = spawn('bash', ['-c', `exec -a claude bash -c ${JSON.stringify(`${inner} >${JSON.stringify(outFile)} 2>&1; echo $? >> ${JSON.stringify(outFile)}`)}`], {
+      env: slotEnv({ HEAVY_POLL: '0.2', ORCH_KILL_GRACE_SEC: '1' }),
+      cwd: tmp,
+      stdio: 'ignore',
+      detached: true,
+    })
+    started.push(agent)
+    await until(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim() !== '', '명령 시작', 15_000)
+    const cmd = pidIn(pidFile)
+    process.kill(agent.pid as number, 'SIGKILL')
+    await until(() => !isAlive(cmd), '명령이 끝남', 8000)
+    await until(() => entries().length === 0, '등록이 지워짐', 5000)
+  })
+})
+
 describe('자리 보유 상한', () => {
   let dir: string
   beforeEach(() => {
@@ -890,6 +967,14 @@ describe('자리 보유 상한', () => {
     entry(11, { held: true, held_at: 0, command: 'x' })
     assert.deepEqual(overHeld(dir, 1800, 1_800_000, () => true), [])
     assert.deepEqual(overHeld(join(dir, 'missing'), 1800, 1_800_000, () => true), [])
+  })
+
+  test('worktrees 를 주면 그 워크트리의 등록만 낸다', () => {
+    const now = 10_000_000
+    writeFileSync(join(dir, '101.json'), JSON.stringify({ pid: 101, held: true, held_at: 0, command: 'a', worktree: '/repo/a' }))
+    writeFileSync(join(dir, '102.json'), JSON.stringify({ pid: 102, held: true, held_at: 0, command: 'b', worktree: '/other/b' }))
+    const got = overHeld(dir, 60, now, () => true, new Set(['/repo/a']))
+    assert.deepEqual(got.map((h) => h.pid), [101])
   })
 
   test('HEAVY_HOLD_MAX 가 양수가 아니면 기본 30분이다', () => {

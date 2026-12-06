@@ -1,11 +1,38 @@
 // 같은 PC 의 무거운 검사를 FIFO 대기열에서 실행한다.
 //
+// 방식(스펙 docs/features/machine-load/spec.md, 설계 design.md "검사 대기열(PR1)"):
+//     맥 상태 방식    기본 폴더(lib/machine.ts 의 machineSlotDir, 머신 폴더의 heavy-slot/)를 쓰는 호출. 모든 저장소가 함께 쓴다.
+//                    자리 수는 맥 상태(lib/machine-capacity.ts 의 열림, 닫힘)와 안전 상한(lib/machine-config.ts 의 slotMax, 기본 4)이 정한다.
+//                    --slots, HEAVY_SLOTS, heavy.slots 는 경고하고 쓰지 않는다
+//     고정 자리 수 방식  --slot-dir 이나 HEAVY_SLOT_DIR 로 다른 폴더를 준 호출(테스트와 진단). "맥 공용 대기열이 아닌 <폴더> 를 쓴다" 를 내고
+//                    자리 수는 --slots, HEAVY_SLOTS, 기본 3 순이다. 맥 상태를 보지 않는다
+//
+// 허용량(맥 상태 방식): 폴더의 allowance.state 의 { capacity, raisedAt }. queue.lock 아래에서만 읽고 쓴다.
+//     "앞 무게" 는 잡힌 무게 합과 내 앞에 기다리는 무게 합, "한도" 는 capacity 와 안전 상한 가운데 작은 값이다.
+//     1. exclusive 와 같은 워크트리 규칙을 먼저 본다
+//     2. 맥 상태가 닫힘이면 capacity 를 잡힌 무게 합으로 낮추고 잡지 않는다. "heavy-slot: 맥이 바쁘다(CPU 여유 n%, 메모리 free n%)"
+//     3. 열림이고 앞 무게에 내 무게를 더한 값이 한도 이하면 잡는다(반납된 자리 이어받기는 기다리지 않는다)
+//     4. 넘치면 맨 앞만, raisedAt 에서 HEAVY_RAISE_SEC(기본 120초)가 지났고 잡힌 무게에 내 무게를 더해 안전 상한 이하일 때 capacity 를 올려 잡는다
+//     5. exclusive 는 잡힌 것이 없고 앞에 기다림이 없을 때만, 무게를 안전 상한으로 세어 3 이나 4 를 따른다
+//     6. 맨 앞에서 맥 상태(까닭 cpu)로만 HEAVY_STATE_WAIT(기본 1800초)를 기다렸으면 2 를 건너뛴다. 까닭이 memory 면 계속 기다린다
+//     7. 반납할 때 기다리는 등록이 없으면 capacity 를 남은 잡힌 무게 합으로 낮춘다
+// 무게: heavy.weights({ 정규식: 양의 정수 })에 맞는 조각의 가장 큰 값, 없으면 1. 안전 상한을 넘으면 줄이고 경고한다
+//
+// 실행: 명령을 띄우기 전에 PATH 에서 풀어 없으면 127, 실행할 수 없으면 126 을 직접 낸다. macOS 면 `taskpolicy -c utility`(QOS_ARGS)로 감싼다.
+//     명령은 perl 지킴이(GUARD)의 자식으로 새 세션에서 돈다. 지킴이는 heavy-slot 이 쥔 fd 3 파이프가 닫히면(heavy-slot 이 KILL 로 죽어도)
+//     그룹에 TERM, 유예 뒤 KILL 을 보낸다. 지킴이는 명령의 종료 코드(신호면 128+번호)로 끝난다
+// 부른 쪽 감시: 등록 뒤 조상 가운데 가장 가까운 에이전트(claude, codex)를, 없으면 orch 진입점(bin/orch.ts)의 부모를 HEAVY_POLL 마다 본다(findWatched).
+//     사라지면 "heavy-slot: 부른 쪽(<이름> <pid>)이 사라져 끝낸다" 를 내고 HUP 을 받은 것처럼 끝낸다(129)
+//
 // 사용: heavy-slot.ts [--exclusive] [--slot-dir DIR] [--slots N] -- 명령...
 //     옵션은 고유 접두로 줄여 쓸 수 있다. 첫 `--` 나 옵션이 아닌 첫 인자부터가 명령이다
 //
 // 환경 변수:
-//     HEAVY_SLOT_DIR    대기열 폴더. 기본은 주 checkout 의 .orch/state/heavy-slot(lib/paths.ts 의 heavy-slot)
-//     HEAVY_SLOTS       자리 수. --slots, HEAVY_SLOTS, heavy.slots, 기본 3 순으로 적용한다
+//     HEAVY_SLOT_DIR    대기열 폴더. 기본은 맥 공용 폴더(ORCH_MACHINE_DIR, 기본 ~/.cache/orch 의 heavy-slot/)
+//     HEAVY_SLOTS       고정 자리 수 방식의 자리 수. --slots, HEAVY_SLOTS, 기본 3 순으로 적용한다
+//     HEAVY_RAISE_SEC   맥 상태 방식에서 허용량을 다시 늘리기까지의 간격(초). 기본 120
+//     HEAVY_STATE_WAIT  맥 상태(까닭 cpu) 대기를 넘기기까지(초). 기본 1800
+//     ORCH_CAPACITY_FORCE  테스트용. 맥 상태를 재지 않고 open, cpu, memory 로 정한다(lib/machine-capacity.ts)
 //     HEAVY_EXCLUSIVE   1 이면 혼자 실행한다(--exclusive 와 같다)
 //     HEAVY_POLL        자리와 wait_idle 을 다시 보는 간격(초). 기본 5
 //     HEAVY_IDLE_WAIT   wait_idle 로 기다리는 최대 시간(초). 기본 1800
@@ -40,23 +67,22 @@
 // 같은 git 워크트리에서는 한 번에 검사 하나만 자리를 잡는다. 저장소 밖에서는 워크트리 제한을 적용하지 않는다.
 // 자리를 잡으면 등록에 held_at(잡은 시각, epoch ms)과 command(명령줄을 공백으로 이은 것)를 더한다. 상주 루프가 이것으로
 // 자리를 오래 쥔 검사를 알린다(lib/heavy-hold.ts, 상한은 HEAVY_HOLD_MAX). 이 명령은 그 값을 판정에 쓰지 않는다.
-// 등록이나 자리 잡기에서 잠금을 기다리는 중에 INT 나 TERM 을 받으면 기다림을 멈추고 128+신호 번호로 끝난다.
+// 등록이나 자리 잡기에서 잠금을 기다리는 중에 INT, TERM, HUP 을 받으면 기다림을 멈추고 128+신호 번호로 끝난다.
 // 등록 전이면 지울 등록이 없고, 등록 뒤면 반납할 때 잠금을 다시 기다려 등록을 지운다.
-// 끝난 pid 의 등록은 다음 검사에서 회수하고, 정상 종료와 INT, TERM 때는 명령이 끝난 뒤 자리를 반납한다.
+// 끝난 pid 의 등록은 다음 검사에서 회수하고, 정상 종료와 INT, TERM, HUP 때는 명령이 끝난 뒤 자리를 반납한다.
 // 신호를 받으면 명령의 프로세스 그룹에 TERM 을 보내고 KILL 유예(기본 10초, ORCH_KILL_GRACE_SEC) 뒤에도 살아 있으면 KILL 을 보낸다.
-// macOS 에서는 slot 폴더와 명령의 TMPDIR 를 실경로로 푼다. 기본 slot 폴더는 주 checkout 기준이라 워크트리끼리 함께 쓴다.
-// 옛 orch 설정이 남아 있고 --slot-dir 도 HEAVY_SLOT_DIR 도 없으면 실행하지 않고 옮기는 명령을 알린다(종료 코드 2).
+// macOS 에서는 slot 폴더와 명령의 TMPDIR 를 실경로로 푼다. 기본 slot 폴더는 저장소 밖 머신 폴더라 모든 저장소와 워크트리가 함께 쓴다.
 //
 // 종료: 명령의 종료 코드, 2 인자·설정 오류, 1 대기열·메모리 검사 실패, 124 wait_idle 대기 초과, 128+신호 번호,
-//       127 명령이 없다, 126 명령을 실행할 수 없다. 대기열을 건너뛰는 명령이 실행 파일 형식이 아니면 1 이다(lib/proc.ts 의 execCommand)
+//       127 명령이 없다, 126 명령을 실행할 수 없다, 129 HUP 이나 부른 쪽이 사라짐. 대기열을 건너뛰는 명령이 실행 파일 형식이 아니면 1 이다(lib/proc.ts 의 execCommand)
 //
-// 테스트가 Queue, classify, compileHeavy 를 import 한다. 명령으로 실행했을 때만 main 을 부른다.
+// 테스트가 Queue, classify, compileHeavy, weightOf, launchArgv, findWatched 를 import 한다. 명령으로 실행했을 때만 main 을 부른다.
 
 import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { accessSync, constants as fsConstants, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { constants } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ConfigError, HEAVY_KEYS, loadConfig, section } from '../lib/config.ts'
 import { compileHeavy as compileHeavyWith } from '../core/heavy.ts'
@@ -137,7 +163,7 @@ export function classify(argv: string[], heavy: Heavy): Kind {
   return light ? 'light' : 'normal'
 }
 
-// queue.lock 을 잡은 채로 fn 을 부른다(lib/flock.ts). 기다리는 중에 INT 나 TERM 을 받으면 Stopped 를 던진다
+// queue.lock 을 잡은 채로 fn 을 부른다(lib/flock.ts). 기다리는 중에 INT, TERM, HUP 을 받으면 Stopped 를 던진다
 function locked<T>(lockFile: string, fn: () => T): Promise<T> {
   return lockedFile(lockFile, fn, {
     stopped: () => stopSignal !== null,
@@ -153,7 +179,7 @@ export class Queue {
   readonly slots: number
   readonly pid: number
   readonly entry: string
-  // 자리를 잡을 때 등록에 적는 명령줄(머리 주석의 「대기열」)
+  // 자리를 잡을 때 등록에 적는 명령줄(머리 주석의 "대기열")
   readonly command: string
   private readonly isAlive: (pid: number) => boolean
   // 등록 파일을 쓰려 했는지. 쓰기 전에 멈췄으면 반납할 때 잠금을 기다리지 않는다
@@ -285,7 +311,7 @@ export class Queue {
     return row.exclusive ? this.slotMax : Math.min(row.weight ?? 1, this.slotMax)
   }
 
-  // 맥 상태 방식의 자리 잡기(머리 주석의 「허용량」). open 은 queue.lock 밖에서 읽은 맥 상태, override 는 30분 넘기기다
+  // 맥 상태 방식의 자리 잡기(머리 주석의 "허용량"). open 은 queue.lock 밖에서 읽은 맥 상태, override 는 30분 넘기기다
   claimMachine(open: boolean, override = false): Promise<ClaimResult> {
     return this.lock(() => {
       const rows = this.rows()
@@ -471,9 +497,72 @@ function pause(ms: number): Promise<void> {
 }
 
 // 명령을 새 세션(그룹)으로 띄우고 끝날 때까지 기다린다. 표준 입출력은 물려준다.
-function runChild(argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
+// 대기열이 돌리는 명령의 실행 등급(스펙 DECISION6, 설계 DECISION3). macOS 의 taskpolicy 로 붙인다
+export const QOS_ARGS = ['-c', 'utility']
+const TASKPOLICY = '/usr/sbin/taskpolicy'
+
+// darwin 이고 taskpolicy 가 있으면 명령 앞에 붙인다. 순수 함수라 테스트가 플랫폼을 바꿔 본다
+export function launchArgv(argv: string[], platform: NodeJS.Platform, taskpolicy: string | null): string[] {
+  return platform === 'darwin' && taskpolicy ? [taskpolicy, ...QOS_ARGS, ...argv] : argv
+}
+
+// 명령 실행 파일을 PATH 에서 푼다. taskpolicy 와 지킴이가 없는 명령을 다른 코드로 내므로 띄우기 전에 heavy-slot 이 본다
+export function resolveCommand(name: string, pathEnv = process.env.PATH ?? ''): { path: string } | { missing: true } | { noexec: true } {
+  const candidates = name.includes('/') ? [name] : pathEnv.split(':').filter(Boolean).map((dir) => join(dir, name))
+  let seen = false
+  for (const file of candidates) {
+    try {
+      if (!statSync(file).isFile()) continue
+    } catch {
+      continue
+    }
+    seen = true
+    try {
+      accessSync(file, fsConstants.X_OK)
+      return { path: file }
+    } catch {
+      // 실행 권한이 없다. 다음 후보를 본다
+    }
+  }
+  return seen ? { noexec: true } : { missing: true }
+}
+
+// 지킴이. 명령을 자식으로 실행하고, fd 3(heavy-slot 이 쥔 파이프)이 닫히면 자기 그룹에 TERM, 유예 뒤 KILL 을 보낸다.
+// heavy-slot 이 SIGKILL 로 죽어도 커널이 파이프를 닫아 명령이 부모 없이 남지 않는다(스펙 REQ5).
+// TERM 무시는 fork 한 뒤 지킴이 쪽에만 건다. 먼저 걸면 명령이 물려받는다. 명령이 끝나면 그 종료 코드(신호면 128+번호)로 끝난다
+const GUARD = [
+  'use POSIX ":sys_wait_h";',
+  'my $grace = shift @ARGV;',
+  'open(my $w, "<&=", 3) or die "heavy-slot guard: fd 3: $!\n";',
+  'my $pid = fork(); die "heavy-slot guard: fork: $!\n" unless defined $pid;',
+  'if ($pid == 0) { close($w); exec { $ARGV[0] } @ARGV; exit 127; }',
+  '$SIG{TERM} = "IGNORE";',
+  'my $rin = ""; vec($rin, fileno($w), 1) = 1;',
+  'sub done { my $s = shift; exit(($s & 127) ? 128 + ($s & 127) : ($s >> 8)); }',
+  'while (1) {',
+  '  my $r = waitpid($pid, WNOHANG); done($?) if $r == $pid;',
+  '  my $rout = $rin; my $n = select($rout, undef, undef, 0.2);',
+  '  next unless $n > 0; my $buf; next if sysread($w, $buf, 1);',
+  '  kill("TERM", -$$); my $until = time() + $grace;',
+  '  while (time() < $until) { last if waitpid($pid, WNOHANG) == $pid; select(undef, undef, undef, 0.1); }',
+  '  kill("KILL", -$$); exit 137;',
+  '}',
+].join(' ')
+
+function runChild(argv: string[], env: NodeJS.ProcessEnv, qos = false): Promise<number> {
+  const found = resolveCommand(argv[0], env.PATH)
+  if ('missing' in found) {
+    process.stderr.write(`heavy-slot: command not found: ${argv[0]}\n`)
+    return Promise.resolve(127)
+  }
+  if ('noexec' in found) {
+    process.stderr.write(`heavy-slot: command is not executable: ${argv[0]}\n`)
+    return Promise.resolve(126)
+  }
+  const target = qos ? launchArgv(argv, process.platform, existsSync(TASKPOLICY) ? TASKPOLICY : null) : argv
+  const graceSec = String(Math.max(1, Math.ceil(killGraceMs() / 1000)))
   return new Promise((resolve) => {
-    const child = spawn(argv[0], argv.slice(1), { stdio: 'inherit', detached: true, env })
+    const child = spawn('perl', ['-e', GUARD, graceSec, ...target], { stdio: ['inherit', 'inherit', 'inherit', 'pipe'], detached: true, env })
     child.once('error', (e: NodeJS.ErrnoException) => {
       if (child.pid !== undefined) return
       running = null
@@ -497,11 +586,59 @@ function runChild(argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
   })
 }
 
+type PsRow = { pid: number; ppid: number; command: string }
+
+// 감시할 부른 쪽(스펙 REQ5, 설계 DECISION5). 자기 조상 가운데 가장 가까운 에이전트 프로세스다.
+// 에이전트: 명령줄 첫 낱말의 파일 이름이 claude 나 codex 이거나, 첫 낱말이 node 이고 둘째 낱말 경로에 claude-code 나 @openai/codex 가 든 것.
+// 없으면 조상 가운데 명령줄에 bin/orch.ts 가 든 것(orch 진입점)의 부모다. 그것도 없으면 null 이다
+export function findWatched(rows: PsRow[], selfPid: number): { pid: number; label: string } | null {
+  const byPid = new Map(rows.map((row) => [row.pid, row]))
+  const chain: PsRow[] = []
+  const seen = new Set<number>()
+  for (let row = byPid.get(selfPid); row && !seen.has(row.pid); row = byPid.get(row.ppid)) {
+    seen.add(row.pid)
+    if (row.pid !== selfPid) chain.push(row)
+    if (row.ppid <= 1) break
+  }
+  for (const row of chain) {
+    const words = row.command.trim().split(/\s+/)
+    const exe = basename(words[0] ?? '')
+    if (exe === 'claude' || exe === 'codex') return { pid: row.pid, label: exe }
+    if (exe === 'node' && /claude-code|@openai\/codex/.test(words[1] ?? '')) return { pid: row.pid, label: /codex/.test(words[1]) ? 'codex' : 'claude' }
+  }
+  const entry = chain.find((row) => row.command.includes('bin/orch.ts'))
+  if (entry && entry.ppid > 1) return { pid: entry.ppid, label: 'orch 를 부른 프로세스' }
+  return null
+}
+
+let watchTimer: NodeJS.Timeout | undefined
+
+// 부른 쪽이 사라지면 HUP 을 받은 것처럼 끝낸다(종료 코드 129). 기다리는 중이면 등록을 지우고, 실행 중이면 그룹을 끈다
+function watchCaller(pollMs: number): void {
+  const done = run(['ps', '-axo', 'pid=,ppid=,command='])
+  if (done.code !== 0) return
+  const rows: PsRow[] = []
+  for (const line of done.stdout.split('\n')) {
+    const m = /^\s*(\d+)\s+(\d+)\s?(.*)$/.exec(line)
+    if (m) rows.push({ pid: Number(m[1]), ppid: Number(m[2]), command: m[3] })
+  }
+  const watched = findWatched(rows, process.pid)
+  if (!watched) return
+  watchTimer = setInterval(() => {
+    if (alive(watched.pid)) return
+    clearInterval(watchTimer)
+    process.stderr.write(`heavy-slot: 부른 쪽(${watched.label} ${watched.pid})이 사라져 끝낸다\n`)
+    onSignal('SIGHUP')
+  }, Math.max(pollMs, 100))
+  watchTimer.unref()
+}
+
 async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, command: string[]): Promise<number> {
   const pollMs = seconds('HEAVY_POLL', POLL_SEC) * 1000
   const idleLimit = seconds('HEAVY_IDLE_WAIT', IDLE_WAIT_SEC)
   const stateLimitMs = seconds('HEAVY_STATE_WAIT', STATE_WAIT_SEC) * 1000
   await queue.register(exclusive)
+  watchCaller(pollMs)
   let busyMs = 0
   let stateMs = 0
   let override = false
@@ -567,7 +704,7 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
   const gateCode = await runChild(scriptCommand(gate, []), process.env)
   if (stopSignal) return stopCode()
   if (gateCode) return gateCode
-  const code = await runChild(command, { ...process.env, HEAVY_SLOT_HELD: String(process.pid) })
+  const code = await runChild(command, { ...process.env, HEAVY_SLOT_HELD: String(process.pid) }, true)
   return stopSignal ? stopCode() : code
 }
 
@@ -636,6 +773,7 @@ async function main(argv: string[]): Promise<number> {
   })
   process.on('SIGINT', onSignal)
   process.on('SIGTERM', onSignal)
+  process.on('SIGHUP', onSignal)
   try {
     return await waitAndRun(queue, exclusive, heavy, args.command)
   } catch (e) {
