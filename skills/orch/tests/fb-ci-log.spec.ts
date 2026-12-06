@@ -306,3 +306,63 @@ test('사용법 오류와 git 저장소 밖은 2 다', t => {
   assert.equal(c.run(['7', '--max-wait', '5']).status, 2)
   assert.equal(c.run(['7'], c.root).status, 2)
 })
+
+test('콜론 꼴 색 코드도 지운다', () => {
+  assert.equal(cleanLog(`${ESC}[38:5:196m빨강${ESC}[0m`), '빨강')
+})
+
+test('실행의 실패 job 가운데 하나라도 지금 회차에서 실패했으면 행 차례와 상관없이 다시 돌린다', t => {
+  for (const order of [['B', 'A'], ['A', 'B']]) {
+    const c = entrySetup(t)
+    const rows = { A: checkRun('A', 1, 10, 'COMPLETED', 'FAILURE'), B: checkRun('B', 1, 11, 'COMPLETED', 'FAILURE') }
+    c.setState({
+      pr: prWith(order.map((name) => rows[name as 'A' | 'B'])), logs: { 10: FAILED_LOG, 11: FAILED_LOG },
+      jobs: { 10: { id: 10, name: 'A', status: 'completed', conclusion: 'failure', run_id: 1, run_attempt: 2, html_url: jobUrlOf(1, 10) },
+        11: { id: 11, name: 'B', status: 'completed', conclusion: 'failure', run_id: 1, run_attempt: 1, html_url: jobUrlOf(1, 11) } },
+      runs: { 1: runOf(1, 'completed', 2) },
+    })
+    const r = c.run(['7', '--rerun'])
+    assert.equal(r.status, 0, r.stderr)
+    assert.ok(!r.lines.some((line) => line.startsWith('ALREADY')), order.join())
+    assert.equal(c.gotCalls().filter((line) => line.includes('POST')).length, 1, order.join())
+  }
+})
+
+test('job 을 가리킨 --rerun 도 이미 다시 돌린 실행은 건너뛴다', t => {
+  const c = entrySetup(t)
+  c.setState({
+    logs: { 22: FAILED_LOG }, runs: { 2: runOf(2, 'in_progress', 2) },
+    jobs: { 22: { id: 22, name: 'Tests', status: 'completed', conclusion: 'failure', run_id: 2, run_attempt: 1, html_url: jobUrlOf(2, 22) } },
+  })
+  const r = c.run(['--job', '22', '--rerun'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.ok(r.lines.includes('ALREADY https://github.com/o/r/actions/runs/2'))
+  assert.ok(!c.gotCalls().some((line) => line.includes('POST')))
+})
+
+test('--rerun 은 여러 번 조회한 뒤 한도에 걸리면 WAITING 과 따옴표 친 NEXT 로 3 이다', t => {
+  const c = entrySetup(t)
+  c.setState({
+    pr: prWith([checkRun('A', 1, 10, 'COMPLETED', 'FAILURE')]), logs: { 10: FAILED_LOG },
+    jobs: { 10: { id: 10, name: 'A', status: 'completed', conclusion: 'failure', run_id: 1, run_attempt: 1, html_url: jobUrlOf(1, 10) } },
+    runs: { 1: [runOf(1, 'in_progress')] },
+  })
+  const r = c.run(['#7', '--rerun', '--max-wait', '1'])
+  assert.equal(r.status, 3, r.stderr)
+  assert.ok(r.lines.includes('WAITING https://github.com/o/r/actions/runs/1'))
+  assert.ok(r.lines.includes("NEXT orch ci log '#7' --rerun --max-wait 1"), r.stdout)
+  assert.ok(c.gotCalls().filter((line) => line.endsWith('actions/runs/1')).length > 2)
+  assert.ok(!c.gotCalls().some((line) => line.includes('POST')))
+})
+
+test('대기 중 실행 조회가 한 번 실패해도 다음 조회에서 이어 간다', t => {
+  const c = entrySetup(t)
+  c.setState({
+    pr: prWith([checkRun('A', 1, 10, 'COMPLETED', 'FAILURE')]), logs: { 10: FAILED_LOG },
+    jobs: { 10: { id: 10, name: 'A', status: 'completed', conclusion: 'failure', run_id: 1, run_attempt: 1, html_url: jobUrlOf(1, 10) } },
+    runs: { 1: [runOf(1, 'in_progress'), null, runOf(1, 'completed')] },
+  })
+  const r = c.run(['7', '--rerun', '--max-wait', '30'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.ok(r.lines.includes('RERUN https://github.com/o/r/actions/runs/1 A'))
+})

@@ -69,7 +69,8 @@ type Where = { host: string; slug: string }
 
 const out = (line: string) => process.stdout.write(line + '\n')
 const err = (line: string) => process.stderr.write(line + '\n')
-const firstLine = (text: string) => text.trim().split('\n').at(-1)?.trim() || '원인 없음'
+// 오류 글의 마지막 비지 않은 줄. gh 는 원인(HTTP 상태, GraphQL 오류)을 끝 줄에 낸다
+const lastLine = (text: string) => text.trim().split('\n').at(-1)?.trim() || '원인 없음'
 
 function usage(reason: string): number {
   err(`ci-log: ${reason}`)
@@ -92,6 +93,8 @@ function logDir(top: string): string {
 }
 
 function main(argv: string[]): number {
+  // --rerun 의 대기 한도는 부른 때부터 잰다. 로그를 받는 시간도 한도에 든다(스펙 DECISION8)
+  const started = Date.now()
   let parsed
   try {
     parsed = parseArgs({ args: expandArgs(argv, OPTIONS), options: OPTIONS, allowPositionals: true })
@@ -115,7 +118,7 @@ function main(argv: string[]): number {
 
   let failed = false
   let waiting = false
-  const fail = (what: string, reason: string) => { failed = true; err(`ERROR ${what} ${firstLine(reason)}`) }
+  const fail = (what: string, reason: string) => { failed = true; err(`ERROR ${what} ${lastLine(reason)}`) }
 
   // 대상을 실패 job 목록으로 푼다
   let where: Where
@@ -187,19 +190,27 @@ function main(argv: string[]): number {
     for (const job of jobs) byRun.set(job.run, [...(byRun.get(job.run) ?? []), job])
     const left = new Map<string, { url: string; jobs: FailedJob[] }>()
     for (const [run, list] of byRun) {
-      // 실패 job 의 회차. job 하나를 가리켰으면 이미 읽었고, PR 이면 실행마다 첫 실패 job 을 읽는다
-      let attempt = attempts.get(list[0].job)
-      if (attempt === undefined) {
-        const job = api<Job>(where, `actions/jobs/${list[0].job}`, top)
-        if (!job.ok) { fail('job 조회', job.error); continue }
-        attempt = job.data.run_attempt ?? 1
+      // 실패 job 들의 회차 가운데 가장 늦은 것. 하나라도 지금 회차에서 실패했으면 이미 다시 돌린 것이 아니다.
+      // 다시 돌린 회차의 job 이 시작 전이면 롤업에 옛 회차의 실패 행이 남아 있어, 행 하나만 보면 행 차례에 따라 답이 갈린다
+      let attempt = 0
+      let readAll = true
+      for (const failedJob of list) {
+        let one = attempts.get(failedJob.job)
+        if (one === undefined) {
+          const job = api<Job>(where, `actions/jobs/${failedJob.job}`, top)
+          if (!job.ok) { fail('job 조회', job.error); readAll = false; break }
+          one = job.data.run_attempt ?? 1
+        }
+        attempt = Math.max(attempt, one)
       }
+      if (!readAll) continue
       const info = api<Run>(where, `actions/runs/${run}`, top)
       if (!info.ok) { fail('실행 조회', info.error); continue }
       if (attempt < (info.data.run_attempt ?? 1)) { out(`ALREADY ${info.data.html_url}`); continue }
       left.set(run, { url: info.data.html_url, jobs: list })
     }
-    const deadline = Date.now() + maxWait * 1000
+    const deadline = started + maxWait * 1000
+    const lastError = new Map<string, string>()
     const poll = Number(process.env.ORCH_CI_LOG_POLL_MS) > 0 ? Number(process.env.ORCH_CI_LOG_POLL_MS) : DEFAULT_POLL_MS
     let first = true
     while (left.size > 0) {
@@ -210,7 +221,9 @@ function main(argv: string[]): number {
       first = false
       for (const [run, entry] of [...left]) {
         const info = api<Run>(where, `actions/runs/${run}`, top)
-        if (!info.ok) { fail('실행 조회', info.error); left.delete(run); continue }
+        // 조회 실패 한 번으로 포기하지 않고 다음 조회에서 다시 본다. 한도까지 실패하면 오류로 끝낸다
+        if (!info.ok) { lastError.set(run, info.error); continue }
+        lastError.delete(run)
         if (info.data.status !== 'completed') continue
         left.delete(run)
         const path = target.kind === 'job' || target.kind === 'job-id' ? `actions/jobs/${entry.jobs[0].job}/rerun` : `actions/runs/${run}/rerun-failed-jobs`
@@ -219,10 +232,11 @@ function main(argv: string[]): number {
         out(`RERUN ${entry.url} ${entry.jobs.map((job) => job.name).join(',')}`)
       }
     }
+    for (const [run, error] of lastError) { fail('실행 조회', error); left.delete(run) }
     if (left.size > 0) {
       waiting = true
       for (const entry of left.values()) out(`WAITING ${entry.url}`)
-      out(`NEXT ${['orch', 'ci', 'log', ...argv].map((word) => /^[\w./:#=-]+$/u.test(word) ? word : shQuote(word)).join(' ')}`)
+      out(`NEXT ${['orch', 'ci', 'log', ...argv].map((word) => /^[\w./:=-][\w./:#=-]*$/u.test(word) ? word : shQuote(word)).join(' ')}`)
     }
   }
   return failed ? 1 : waiting ? 3 : 0

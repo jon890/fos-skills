@@ -10,7 +10,7 @@
 | REQ2 | 순수 함수 `cleanLog` 가 색 코드와 그 밖의 제어 문자, 줄 머리의 GitHub 시각 도장을 지운다. `pickLines` 가 알려진 실패 꼴의 줄만 고른다. job 마다 `JOB <이름> <결론> <주소>` 머리 줄, 고른 줄, `LOG <파일>` 줄을 낸다 |
 | REQ3 | `pickLines` 가 고른 줄이 없거나 GitHub 의 끝맺음 줄(`##[error]Process completed with exit code N.`)뿐이면 정리한 로그의 끝 40줄을 `(고를 줄이 없어 끝 <n>줄)` 표시와 함께 낸다. 끝맺음 줄은 거의 모든 실패 job 에 있어 원인을 알려 주지 못한다 |
 | REQ4 | 지금 실행의 롤업에 실패 행이 없으면(외부 CI 의 실패도 없으면) `NO-FAILED` 줄과 진행 중인 체크마다 `PENDING <이름>` 줄을 내고 종료 코드 3 으로 끝난다 |
-| REQ5 | `gh` 호출이 실패하면 `ERROR <무엇을 하다가> <gh 의 첫 오류 줄>` 을 stderr 에 내고 종료 코드 1 로 끝난다 |
+| REQ5 | `gh` 호출이 실패하면 `ERROR <무엇을 하다가> <gh 오류의 끝 줄>` 을 stderr 에 내고 종료 코드 1 로 끝난다 |
 | REQ6 | `--rerun` 은 실패 job 이 든 실행마다 `repos/<저장소>/actions/runs/<실행>` 의 status 가 completed 가 되기를 기다린다. 실패 job 의 `run_attempt`(jobs API)가 실행의 `run_attempt` 보다 작으면 이미 다시 돌린 것이라 건너뛴다. PR 을 가리켰으면 `runs/<실행>/rerun-failed-jobs`, job 을 가리켰으면 `jobs/<job>/rerun` 에 POST 하고 `RERUN <실행 주소> <job 이름들>` 을 낸다 |
 | REQ7 | 대기 한도는 부른 때부터 잰 전체 시간이다(기본 540초, `--max-wait`). 넘으면 남은 실행마다 `WAITING <실행 주소>` 와 다시 부를 명령 `NEXT orch ci log <같은 인자>` 를 내고 종료 코드 3 으로 끝난다. 끝난 실행은 한도 안에서 먼저 다시 돌린다 |
 | REQ8 | `--rerun` 은 작업 폴더(`process.cwd()`)의 `git rev-parse --show-toplevel` 을 실경로로 바꾼 값이 주 checkout(lib/git.ts 의 `mainCheckout`)과 다르면 GitHub 를 부르기 전에 거절한다. 명령 표가 채우는 저장소 문맥은 주 checkout 이라 이 판단에 쓰지 않는다. `REFUSED 허락 칸이 아직 없다. orch worker ask 로 코디네이터에게 요청한다` 를 내고 종료 코드 1 이다 |
@@ -36,7 +36,7 @@ orch ci log [<PR 번호> | <job 주소>] [--job <job 번호>] [--rerun [--max-wa
 
 - 인자가 없으면 작업 폴더에서 부른 `gh pr view` 가 지금 브랜치의 PR 을 찾는다. git 저장소 밖에서 부르면 사용법 오류(종료 코드 2)다. 숫자는 PR 번호다. `…/actions/runs/<실행>/job/<job>` 꼴 주소는 그 job 하나다.
 - job 번호만 줄 때는 `--job` 을 쓴다. PR 번호와 job 번호는 둘 다 숫자라 위치 인자 하나로는 나눌 수 없다. 스펙 DECISION1 의 "job 번호" 는 이 옵션으로 받는다.
-- PR 조회는 `gh pr view <PR> --json number,url,headRefOid,headRefName,baseRefName,statusCheckRollup` 한 번이다. 롤업의 `detailsUrl` 에서 실행과 job 번호를 읽는다. job 주소가 없는 행(외부 CI 의 커밋 상태)은 `EXTERNAL <이름> <주소>` 줄만 내고 로그를 받지 않는다(DECISION5, DECISION14).
+- PR 조회는 `gh pr view <PR> --json number,url,headRefOid,baseRefName,statusCheckRollup` 한 번이다. 롤업의 `detailsUrl` 에서 실행과 job 번호를 읽는다. job 주소가 없는 행(외부 CI 의 커밋 상태)은 `EXTERNAL <이름> <주소>` 줄만 내고 로그를 받지 않는다(DECISION5, DECISION14).
 - 필수 체크 여부는 `lib/gh.ts` 의 `requiredNames(주 checkout, 호스트, 저장소, baseRefName)` 로 읽고, 필수가 아니면 머리 줄 끝에 `(필수 아님)` 을 붙인다(DECISION15). 읽지 못하거나 job 하나만 가리켜 PR 정보가 없으면 붙이지 않고 계속한다.
 - job 조회는 `gh api repos/<저장소>/actions/jobs/<job>` 이다. 저장소와 호스트는 PR 주소나 job 주소에서 읽어(`apiTarget`) `--hostname` 으로 준다. `--job <번호>` 만 주면 작업 폴더에서 `gh repo view --json url` 로 저장소 주소를 얻는다.
 - 모든 `gh` 호출에 `cache: false` 를 준다. GET 응답은 기본 60초 캐시라 대기 중 조회가 옛 상태를 읽고, 수 MB 로그가 캐시 폴더에 쌓이기 때문이다. 사람이 부르는 명령이라 호출 수는 적다.
@@ -86,7 +86,8 @@ NEXT <다시 부를 명령>
 | 인자 오류, git 저장소 밖 | 2 |
 
 - 읽기는 부분 실패를 허용한다. job 하나의 로그 받기가 실패하면 그 job 의 머리 줄 아래에 `ERROR 로그 받기 <원인>` 을 내고 다음 job 으로 간다. 하나라도 실패하면 종료 코드는 1 이다.
-- `--rerun` 의 대기는 실행마다 15초 간격으로 status 를 읽는다. 다시 돌리면 실행 번호는 그대로고 회차(`run_attempt`)만 오른다. 새 회차의 job 이 대기 중이면 롤업은 옛 실패 행을 그대로 보인다(`currentChecks` 가 시작 시각이 없는 행을 빼지 않는다). 그래서 다시 돌렸는지는 실패 job 의 회차와 실행의 회차를 비교해 판단하고, 이미 다시 돌린 실행은 기다리지도 다시 돌리지도 않는다(DECISION13). 상태를 따로 저장하지 않는다.
+- `--rerun` 의 대기는 실행마다 15초 간격으로 status 를 읽는다. 다시 돌리면 실행 번호는 그대로고 회차(`run_attempt`)만 오른다. 새 회차의 job 이 대기 중이면 롤업은 옛 실패 행을 그대로 보인다(`currentChecks` 가 시작 시각이 없는 행을 빼지 않는다). 그래서 다시 돌렸는지는 그 실행의 실패 job 회차 가운데 가장 늦은 것과 실행의 회차를 비교해 판단하고, 이미 다시 돌린 실행은 기다리지도 다시 돌리지도 않는다(DECISION13). 상태를 따로 저장하지 않는다.
+- 대기 중 실행 조회가 실패하면 다음 조회에서 다시 본다. 한도까지 실패하면 `ERROR 실행 조회` 로 끝낸다.
 - 다시 돌리기 POST 가 실패하면 그 실행만 `ERROR 다시 돌리기 <원인>` 을 내고 종료 코드 1 이다. 이미 다시 돌린 실행은 되돌리지 않는다.
 - 쓰는 호출은 lib/gh.ts 의 규칙대로 `timeoutMs: NO_LIMIT_MS` 를 준다.
 - worker 거절(REQ8)은 GitHub 를 부르기 전에 한다. 거절된 호출은 아무것도 쓰지 않는다. 작업 폴더가 git 저장소가 아니면(최상위 폴더를 못 읽으면) 거절이 아니라 사용법 오류다.

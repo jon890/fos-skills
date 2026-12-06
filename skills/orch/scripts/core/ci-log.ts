@@ -42,7 +42,7 @@ export function jobUrl(text: string): Extract<Target, { kind: 'job' }> | null {
 export function cleanLog(text: string): string {
   return text
     .replace(/\r\n?/gu, '\n')
-    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/gu, '')
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/gu, '')
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/gu, '')
     .replace(/\x1b[()*+][0-9A-Za-z]/gu, '')
     .replace(/\x1b[@-_]/gu, '')
