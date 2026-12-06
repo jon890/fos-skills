@@ -118,10 +118,17 @@ export function skipsPrReady(text: string): boolean {
     || hasHumanMergeInstruction(visible)
 }
 
+// no 는 줄 형식에서 `experiment:` 줄, 새 형식에서 프론트매터의 experiment 값이 시작하는 줄이다
 export type Experiment = { no: number; name: string; candidates: Candidate[]; problems: string[] }
 
+// 새 형식은 프론트매터 experiment 칸을 읽는다. 값 검사는 판독기가 끝냈으므로 problems 는 비어 있다
 export function experimentOf(text: string): Experiment | null {
-  if (readSpecFrontmatter(text).format !== 'legacy') return null
+  const spec = readSpecFrontmatter(text)
+  if (spec.format === 'frontmatter') {
+    const found = spec.meta.experiment
+    return found ? { no: spec.line(['experiment']), name: found.name, candidates: found.candidates.map(({ agent, model, effort }) => ({ agent, model, effort })), problems: [] } : null
+  }
+  if (spec.format !== 'legacy') return null
   const found = outsideFences(lines(text)).flatMap((line, index) => {
     const m = /^\s*(?:[-*]\s+)?experiment:\s*(.*)$/.exec(line)
     return m ? [{ no: index + 1, body: m[1] }] : []

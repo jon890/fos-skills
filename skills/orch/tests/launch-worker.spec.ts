@@ -1155,6 +1155,23 @@ describe('선택 정책과 영구 이력', () => {
     assert.equal(history().filter(row => row.experiment === 'continue-trial' && !row.retry_of).length, 1)
   })
 
+  test('새 형식으로 옮긴 experiment 지시서도 이어 띄우면 줄 형식과 같은 실험 이름을 이력에 남긴다', () => {
+    writeFileSync(join(tmp, 'spec-common.md'), '# 공통\n')
+    writeFileSync(spec, [
+      '---', 'version: 1', 'kind: work', 'branch: feat/a', `common: "${join(tmp, 'spec-common.md')}"`, 'paths: [src/fixture.ts]',
+      'worker: {agent: codex, model: gpt-6.1-sol, effort: medium, row: impl-explore, reason: 테스트}',
+      'experiment:', '  name: continue-trial', '  candidates:',
+      '    - { agent: codex, model: gpt-6.1-sol, effort: medium }', '    - { agent: claude, model: claude-sonnet-5-5, effort: medium }',
+      'board: {none: 테스트}', 'loop: {none: 테스트}', 'permissions: [push]', '---', '# 선택 검사', '## 할 일', '1. 이어 한다.',
+    ].join('\n'))
+    recordHistory(worktree, prior({ spec, experiment: 'continue-trial' }))
+    state({ next_ids: ['ctx_1'], terminals: [{ handle: 'term_old', worktreePath: worktree }], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--worktree', worktree, '--', '--terminal', 'term_old'], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    assert.equal(history()[1].retry_of, 'ctx_old')
+    assert.equal(history()[1].experiment, 'continue-trial')
+  })
+
   test('terminal 이어 쓰기는 마지막 이력의 요청값을 물려받는다', () => {
     select()
     recordHistory(worktree, prior())
