@@ -130,6 +130,7 @@
 //     아래가 모두 참이면 `git worktree remove --force` 로 지우고 기록도 지운다(스펙 docs/features/verify-worktree/spec.md 의 DECISION1).
 //       - 기록의 at 에서 VERIFY_TTL_MS(6시간)가 지났다
 //       - 그 경로나 하위 폴더를 작업 디렉터리로 쓰는 프로세스가 없다
+//     같은 경로에 이 정리가 읽은 worker 행이나 띄우기 기록이 있으면 낡은 기록으로 보고 보통 판정을 따른다.
 //     커밋 안 된 변경은 막지 않는다. 검증은 의존성 설치와 빌드 산출물을 남기는 것이 보통이고 코드를 고치지 않는다.
 //     출력은 `검증 워크트리를 지울 것 <경로> (기록 <이름>)`, `검증 워크트리 삭제 …`, `남김 검증 워크트리 <경로> (기록 <이름>): <이유>` 다.
 //     워크트리가 사라진 기록은 저장소의 워크트리를 다 본 뒤 지운다. 줄은 `검증 워크트리 기록 정리 <이름>: 워크트리가 없다` 다
@@ -523,7 +524,8 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   // 머리 주석의 「기록한 검증 워크트리」 와 「옛 검증 워크트리」. 하위 에이전트가 만들어 worker 행이 없으므로 Run 범위 판정 앞에서 본다
   if (!branch) {
     const record = verifyRecordAt(repo, path)
-    if (record) return sweepRecordedVerify(repo, path, record, args, log, report)
+    // 기록이 남은 채 같은 경로를 worker 가 다시 쓰면 그 worker 의 판정을 따른다
+    if (record && mine.length === 0 && launchesAt(repo, path).length === 0) return sweepRecordedVerify(repo, path, record, args, log, report)
     if (legacyVerify(repo, path, mine)) {
       const reason = '생성 기록이 없어 지우지 않는다. 쓰지 않는 것을 확인했으면 git worktree remove 로 지운다'
       return keep(reason, `옛 검증 워크트리 ${path}: ${reason}`)

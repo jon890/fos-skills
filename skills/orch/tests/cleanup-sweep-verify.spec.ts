@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { exists, fx, git, gone, has, lacks, runSweep } from './fixtures/cleanup-sweep.ts'
+import { recordLaunch } from '../scripts/lib/launched.ts'
 import { VERIFY_TTL_MS, readVerifyRecord, verifyPath, writeVerifyRecord } from '../scripts/worktree/verify-records.ts'
 
 const HOUR = 60 * 60 * 1000
@@ -69,6 +70,16 @@ describe('기록한 검증 워크트리', () => {
     const out = runSweep(['--run', 'run_x', '--apply'])
     gone(path, out)
     lacks(out, `건너뜀 ${path}: 이 Run 의 워크트리가 아니다`)
+  })
+
+  test('같은 경로에 띄우기 기록(PR 전 검증 worker)이 있으면 기록으로 지우지 않는다', () => {
+    const path = verifyWorktree('worker', VERIFY_TTL_MS + HOUR)
+    writeFileSync(join(path, 'work.txt'), 'x')
+    recordLaunch(fx.repo, { dispatch: 'ctx_v', terminal: null, worktree: path, run: null, spec: null })
+    const out = runSweep(['--apply'])
+    exists(path, out)
+    lacks(out, `검증 워크트리 삭제 ${path}`)
+    lacks(out, `옛 검증 워크트리 ${path}`)
   })
 
   test('워크트리가 사라진 기록은 지운다', () => {

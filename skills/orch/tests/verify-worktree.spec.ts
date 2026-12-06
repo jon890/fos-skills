@@ -104,6 +104,16 @@ describe('orch worktree verify-remove', () => {
     assert.ok(existsSync(path))
   })
 
+  test('verify-add 기록이 없는 verify- 워크트리는 worker 것일 수 있어 1 로 거부하고 남긴다', () => {
+    const path = join(repo, 'worktrees', 'repo', 'verify-live')
+    git('-C', repo, 'worktree', 'add', '-q', '--detach', path, 'HEAD')
+    writeFileSync(join(path, 'work.txt'), 'x')
+    const r = verify('remove', '--name', 'live')
+    assert.equal(r.code, 1)
+    assert.match(r.out, /^VERIFY-WORKTREE-UNRECORDED /m)
+    assert.ok(existsSync(join(path, 'work.txt')))
+  })
+
   test('워크트리가 이미 없으면 기록만 지우고 0 이다', () => {
     assert.equal(verify('add', '--name', 'gone', '--sha', 'HEAD').code, 0)
     rmSync(join(repo, 'worktrees', 'repo', 'verify-gone'), { recursive: true, force: true })

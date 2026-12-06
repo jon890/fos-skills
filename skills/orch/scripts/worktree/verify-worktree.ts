@@ -4,10 +4,11 @@
 // 사용법:
 //     orch worktree verify-add --name <이름> --sha <커밋> [--repo DIR]
 //         그 커밋에 detached 워크트리를 만들고 기록을 남긴다. 커밋은 주 checkout 에서 `<커밋>^{commit}` 으로 푼다(브랜치 이름도 받는다).
-//         출력: `VERIFY-WORKTREE <경로> <40자리 SHA>` 와 의존성 설치 안내 한 줄.
+//         출력: `VERIFY-WORKTREE <경로> <40자리 SHA>` 와 의존성 설치 안내 한 줄. 기록을 쓰지 못하면 워크트리를 되돌리고 1 이다.
 //         같은 이름의 기록이나 폴더가 있으면 `VERIFY-WORKTREE-EXISTS <경로>` 와 1 이다. 먼저 verify-remove 로 지운다
 //     orch worktree verify-remove --name <이름> [--repo DIR]
 //         워크트리를 `git worktree remove --force` 로 지우고 기록을 지운다. 검증이 만든 빌드 산출물과 설치한 의존성은 함께 지운다.
+//         verify-add 의 기록이 없거나 기록의 경로가 다르면 `VERIFY-WORKTREE-UNRECORDED <경로>` 와 1 로 거부한다. worker 의 워크트리일 수 있다.
 //         HEAD 가 기록한 커밋에서 움직였으면 그 커밋을 잃지 않게 `VERIFY-WORKTREE-MOVED <경로> <HEAD>` 와 1 로 거부한다.
 //         출력: `VERIFY-WORKTREE-REMOVED <경로>`. 워크트리가 이미 없으면 등록을 prune 하고 기록을 지운 뒤 `VERIFY-WORKTREE-ABSENT <경로>` 다
 //
@@ -16,7 +17,7 @@
 import { existsSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
-import { real } from '../lib/fs.ts'
+import { real, realPath } from '../lib/fs.ts'
 import { git, mainCheckout, repoArgProblem } from '../lib/git.ts'
 import { dropVerifyRecord, readVerifyRecord, sessionId, verifyName, verifyPath, writeVerifyRecord } from './verify-records.ts'
 
@@ -51,7 +52,14 @@ function add(repo: string, name: string, sha: string | undefined): number {
     process.stderr.write(`verify-worktree: 워크트리를 만들지 못했다: ${made.stderr.trim()}\n`)
     return 1
   }
-  writeVerifyRecord(repo, { name, path, sha: full, at: new Date().toISOString(), session: sessionId() })
+  try {
+    writeVerifyRecord(repo, { name, path, sha: full, at: new Date().toISOString(), session: sessionId() })
+  } catch (e) {
+    // 기록 없는 워크트리는 정리가 지우지 않아 남는다. 만든 것을 되돌린다
+    git(repo, ['worktree', 'remove', '--force', path])
+    process.stderr.write(`verify-worktree: 기록을 쓰지 못해 워크트리를 되돌렸다: ${(e as Error).message}\n`)
+    return 1
+  }
   console.log(`VERIFY-WORKTREE ${path} ${full}`)
   console.log(`의존성은 이 워크트리 안에서 lockfile 로 설치한다(예: cd ${path} && npm ci). 작성자 워크트리의 node_modules 를 링크하거나 빌려 쓰지 않는다. 끝나면 orch worktree verify-remove --name ${name} 로 지운다`)
   return 0
@@ -66,8 +74,13 @@ function remove(repo: string, name: string): number {
     console.log(`VERIFY-WORKTREE-ABSENT ${path}`)
     return 0
   }
+  if (!record || record.path !== realPath(path)) {
+    console.log(`VERIFY-WORKTREE-UNRECORDED ${path}`)
+    process.stderr.write(`verify-worktree: verify-add 의 기록이 없는 워크트리라 지우지 않는다. worker 나 다른 하위 에이전트가 쓰는 것일 수 있다\n`)
+    return 1
+  }
   const head = git(path, ['rev-parse', 'HEAD'])
-  if (record && head.code === 0 && head.stdout.trim() !== record.sha) {
+  if (head.code !== 0 || head.stdout.trim() !== record.sha) {
     console.log(`VERIFY-WORKTREE-MOVED ${path} ${head.stdout.trim()}`)
     process.stderr.write(`verify-worktree: HEAD 가 만든 커밋 ${record.sha} 에서 움직였다. 남길 커밋이 없으면 git worktree remove --force ${path} 로 직접 지운다\n`)
     return 1
