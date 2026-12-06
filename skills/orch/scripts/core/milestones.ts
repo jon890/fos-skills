@@ -50,6 +50,8 @@ export type BoardSettings = {
 export const DEFAULT_STEPS: readonly MilestoneStep[] = [
   { kind: 'merge', text: 'PR 머지' },
 ]
+// DEFAULT_STEPS 를 board.steps 의 꼴(`[merge] PR 머지`)로 쓴 것. 설정 검사표가 기본값으로 보여 준다
+export const DEFAULT_STEP_LINES: readonly string[] = DEFAULT_STEPS.map((step) => (step.kind ? `[${step.kind}] ${step.text}` : step.text))
 // board.task_line 이 없을 때의 업무 연결 줄. `두레이 업무: <프로젝트>/<번호>` 뒤 같은 줄의 「」 안이 제목이다.
 // 번호 뒤에 붙은 `(중간 PR)` 같은 괄호 글은 제목으로 읽지 않는다. lib/board.ts 의 taskOf 가 읽는다
 export const DEFAULT_TASK_LINE = /^\s*(?:[-*]\s*)?두레이 업무\s*:\s*`?(?<number>[^\s`「(.,]+\/\d+)`?[^「\n]*(?:「(?<title>[^」\n]+)」)?/mu
