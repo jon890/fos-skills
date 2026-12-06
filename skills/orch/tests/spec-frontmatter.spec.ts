@@ -60,10 +60,20 @@ describe('형식 구분', () => {
     assert.deepEqual(readSpecFrontmatter(legacy), { format: 'legacy', text: legacy })
   })
 
-  test('BOM 과 CRLF 를 받는다', () => {
-    const read = readSpecFrontmatter('﻿' + doc().replaceAll('\n', '\r\n'))
-    assert.equal(read.format, 'frontmatter')
-    if (read.format === 'frontmatter') assert.equal(read.title, '공용 판독기를 둔다')
+  test('BOM 과 CRLF 를 받고 마지막 줄 값에 \\r 이 붙지 않는다', () => {
+    for (const last of ['permissions: [push]', 'permissions:\n  - push']) {
+      const head = HEAD.filter((line) => !line.startsWith('pr_base') && !line.startsWith('permissions'))
+      const read = readSpecFrontmatter('﻿' + doc([...head, last]).replaceAll('\n', '\r\n'))
+      assert.equal(read.format, 'frontmatter', JSON.stringify(read))
+      if (read.format !== 'frontmatter') continue
+      assert.deepEqual(read.meta.permissions, ['push'])
+      assert.equal(read.title, '공용 판독기를 둔다')
+    }
+  })
+
+  test('CRLF 문서의 오류도 원본 줄을 가리킨다', () => {
+    const errors = errorsOf(doc(withLine(HEAD, 3, 'brnach: feat/x')).replaceAll('\n', '\r\n'))
+    assert.deepEqual(errors, [{ line: 4, message: '알 수 없는 키 `brnach`' }])
   })
 
   test('BOM 뒤에 YAML 이 없으면 기존 형식이다', () => {
@@ -136,8 +146,29 @@ describe('YAML 오류와 줄 번호', () => {
 
   test('깨진 YAML 은 오류이고 원본 줄을 붙인다', () => {
     const errors = errorsOf(doc(withLine(HEAD, 3, 'paths: [a,')))
-    assert.ok(errors.every((e) => e.line >= 2 && e.line <= HEAD.length + 1))
+    assert.ok(errors.every((e) => e.line >= 4 && e.line <= HEAD.length))
     assert.match(errors[0].message, /^YAML /)
+    // 닫히지 않은 따옴표처럼 판독기가 문서 끝에서 알아채는 오류는 끝 줄을 가리킨다. 그래도 프론트매터 안의 줄이다
+    assert.ok(errorsOf(doc(withLine(HEAD, 3, 'paths: "a'))).every((e) => e.line >= 4 && e.line <= HEAD.length + 1))
+  })
+
+  test('정수 칸은 10진 표기만 받는다', () => {
+    const version = errorsOf(doc(HEAD.map((line) => (line === 'version: 1' ? 'version: 1.0' : line))))
+    assert.deepEqual(version.map((e) => e.line), [2])
+    const pr = errorsOf(doc([...HEAD.map((line) => (line === 'kind: work' ? 'kind: pr' : line)), 'pr: 0x10']))
+    assert.deepEqual(pr.map((e) => e.line), [HEAD.length + 1])
+  })
+
+  test('git 이 받지 않는 브랜치 이름은 오류다', () => {
+    for (const name of ['feat/../x', 'feat/x.lock', '"-x"', 'feat/x/', 'a@{b']) {
+      const errors = errorsOf(doc(HEAD.map((line) => (line.startsWith('branch') ? `branch: ${name}` : line))))
+      assert.equal(errors[0].line, 4, name)
+    }
+  })
+
+  test('값 오류와 옛 실행 줄을 한 번에 낸다', () => {
+    const errors = errorsOf(doc(withLine(HEAD, 3, 'brnach: feat/x'), [...BODY, '허락: push 까지만 한다.']))
+    assert.deepEqual(errors.map((e) => e.line), [4, HEAD.length + 2 + BODY.length + 1])
   })
 
   test('앵커, 별칭, 태그, 버전 지시문을 받지 않는다', () => {
@@ -150,7 +181,7 @@ describe('YAML 오류와 줄 번호', () => {
     const standard = errorsOf(doc(HEAD.map((line) => (line === 'kind: work' ? 'kind: !!str work' : line))))
     assert.ok(standard.some((e) => /태그/.test(e.message)))
     const directive = errorsOf(doc(withLine(HEAD, 1, '%YAML 1.1')))
-    assert.ok(directive.length > 0)
+    assert.equal(directive[0].line, 2)
   })
 
   test('매핑이 아니면 오류다', () => {
@@ -205,6 +236,37 @@ describe('옛 실행 줄', () => {
     const errors = errorsOf(doc(HEAD, body))
     const start = HEAD.length + 2
     assert.deepEqual(errors.map((e) => e.line), [start + 2, start + 3, start + 4, start + 8])
+  })
+
+  // 기존 판독기가 실행 값으로 읽는 꼴을 하나씩 둔다. 기존 판독기의 인식 범위가 바뀌면 이 표도 함께 고친다
+  const ANYWHERE = [
+    '브랜치: `feat/x`',
+    '- **허락:** push 까지만 한다.',
+    'worker 선택: `codex` `m` effort `low`. 행: impl. 이유: x.',
+    '담당: 아래 경로 `src/a/**`',
+    '**머지 보류**: 배포 뒤',
+    '번호 예약: adr docs name',
+    'experiment: x. 후보: `a` `b` effort `c` / `d` `e` effort `f`',
+    '리뷰 PR: #812',
+    '검증 대상: `feat/x`',
+    '보드 항목 id: other',
+    '머지는 사람이 한다.',
+    '- 머지하지 않는다.',
+  ]
+  const HEAD_ONLY = ['보드 항목: 새로', '보드 항목 없음: 이유', 'worker 역할: 검증', '자동 진행 단계: 2', '중간 과정: #12', '기능 단계: verify']
+
+  test('본문 전체에서 읽는 옛 줄은 할 일 절 아래에서도 잡는다', () => {
+    for (const line of ANYWHERE) {
+      const errors = errorsOf(doc(HEAD, ['# 제목', '', '## 할 일', '', '1. x', line]))
+      assert.deepEqual(errors.map((e) => e.line), [HEAD.length + 7], line)
+    }
+  })
+
+  test('머리 전용 옛 줄은 첫 절 앞에서 잡고 뒤에서는 두지 않는다', () => {
+    for (const line of HEAD_ONLY) {
+      assert.deepEqual(errorsOf(doc(HEAD, ['# 제목', line, '## 배경', ''])).map((e) => e.line), [HEAD.length + 3], line)
+      assert.equal(readSpecFrontmatter(doc(HEAD, ['# 제목', '## 배경', line, ''])).format, 'frontmatter', line)
+    }
   })
 
   test('머리 전용 줄은 첫 절 앞에서만 본다', () => {
