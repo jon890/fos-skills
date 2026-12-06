@@ -148,6 +148,7 @@ test('맥이 닫히면 기존 dispatch 를 건드리지 않고 재개를 대기 
   const [waiting] = JSON.parse(readFileSync(join(repo, '.orch', 'queue', 'launch-wait.json'), 'utf8'))
   assert.equal(waiting.command, 'resume')
   assert.ok(waiting.args.includes('ctx_old'))
+  assert.equal(waiting.worktree, worktree)
 })
 
 test('상한에 찬 사용 한도 worker 는 옛 터미널을 닫은 뒤 같은 자리에서 재개한다', () => {

@@ -16,6 +16,7 @@ export type LaunchRequest = {
   spec: string | null
   args: string[]
   cwd: string
+  worktree?: string
   reuseTerminal?: string
   replaceTerminal?: string
   resumeDispatch?: string
@@ -38,6 +39,7 @@ function list(file: string): LaunchWait[] {
     if (!Array.isArray(rows) || !rows.every((row) =>
       row && typeof row.id === 'string' && (row.command === 'launch' || row.command === 'resume') &&
       typeof row.cwd === 'string' && Array.isArray(row.args) && row.args.every((arg: unknown) => typeof arg === 'string') &&
+      (row.worktree === undefined || typeof row.worktree === 'string') &&
       (row.spec === null || typeof row.spec === 'string') && Number.isFinite(row.registeredAt))) {
       throw new Error('띄우기 대기 목록 형식이 틀렸다')
     }

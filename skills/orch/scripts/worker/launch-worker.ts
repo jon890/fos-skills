@@ -1234,6 +1234,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     const providerChanged = process.env.ORCH_RELAUNCH_PROVIDER_CHANGED === '1'
     const capacity = await admitLaunch(retryRepo, {
       command: 'launch', spec: realPath(a.spec), args: argv, cwd: process.cwd(),
+      ...(a.worktree ? { worktree: realPath(a.worktree.replace(/^path:/, '')) } : {}),
       ...(reusedTerminal ? { reuseTerminal: reusedTerminal } : {}),
       ...(turn || providerChanged ? { relaunch: { ...(turn ? { turn } : {}), ...(providerChanged ? { providerChanged } : {}) } } : {}),
     })

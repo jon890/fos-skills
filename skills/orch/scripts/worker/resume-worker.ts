@@ -317,7 +317,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   lock(dir)
   const capacity = await admitLaunch(repo, {
     command: 'resume', resumeDispatch: dispatchId, spec: readLaunch(repo, dispatchId)?.spec ?? null,
-    args: process.argv.slice(2), cwd: process.cwd(),
+    args: process.argv.slice(2), cwd: process.cwd(), worktree: target.worktree,
     ...(target.kind === 'limited' && target.oldTerminal ? { replaceTerminal: target.oldTerminal } : {}),
   }).catch((error: unknown) => {
     rmSync(join(dir, LOCK), { force: true })
