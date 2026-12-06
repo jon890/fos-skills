@@ -151,6 +151,7 @@ export function parseArgs(argv: string[], parallelism = availableParallelism()):
   if (opts.tscOnly && opts.patterns.length) throw new Error(`--tsc-only 는 파일 인자와 함께 쓰지 않는다: ${opts.patterns.join(" ")}`);
   if (opts.tscOnly && opts.shard) throw new Error("--tsc-only 는 --shard 와 함께 쓰지 않는다");
   if (!opts.changed && (baseGiven || opts.list)) throw new Error("--base 와 --list 는 --changed 와 함께 쓴다");
+  if (opts.list && opts.background) throw new Error("--list 는 --background 와 함께 쓰지 않는다");
   if (opts.changed && (opts.patterns.length || opts.tscOnly || opts.shard)) throw new Error("--changed 는 파일 인자, --tsc-only, --shard 와 함께 쓰지 않는다");
   return opts;
 }
@@ -578,6 +579,13 @@ export function installMismatch(root: string): string | null {
   return null;
 }
 
+// 고른 것이 없는 --changed 실행의 결과 폴더. 첫 줄과 끝 줄만 남긴다.
+export function writeNothingRun(dir: string, line: string) {
+  const out = resolve(dir);
+  mkdirSync(out, { recursive: true });
+  appendFileSync(join(out, SUMMARY), `${line}\n${END_PREFIX}통과 0, 실패 0, 전체 0, 걸린 시간 0.0s\n`);
+}
+
 export type ChangedAction = { kind: "list" | "none" | "wrap" | "run"; lines: string[]; targets: Targets };
 
 // --changed 의 다음 할 일. 결과 폴더를 만들기 전에 정한다. --list 는 대기열을 거치지 않는다.
@@ -603,6 +611,10 @@ function wrapHeavy(argv: string[]): Promise<number> {
   const self = fileURLToPath(import.meta.url);
   return new Promise((done) => {
     const child = spawn("orch", ["slot", "heavy", "--", process.execPath, self, ...argv], { stdio: "inherit", env: childEnv() });
+    // 바깥 실행기만 신호를 받아도(runner.pid 로 끄는 경우) 대기열 자리를 쥔 안쪽 실행이 남지 않게 넘긴다.
+    const forward = (signal: NodeJS.Signals) => child.kill(signal);
+    process.on("SIGINT", forward);
+    process.on("SIGTERM", forward);
     child.on("error", (error: NodeJS.ErrnoException) => {
       console.error(
         error.code === "ENOENT"
@@ -611,7 +623,11 @@ function wrapHeavy(argv: string[]): Promise<number> {
       );
       done(2);
     });
-    child.on("exit", (code) => done(code ?? 2));
+    child.on("exit", (code) => {
+      process.off("SIGINT", forward);
+      process.off("SIGTERM", forward);
+      done(code ?? 2);
+    });
   });
 }
 
@@ -630,7 +646,12 @@ async function runChanged(argv: string[], opts: Options, cwd: string): Promise<n
   }
   const action = changedAction(selection, opts, process.env);
   for (const line of action.lines) console.log(line);
-  if (action.kind === "list" || action.kind === "none") return 0;
+  if (action.kind === "list") return 0;
+  if (action.kind === "none") {
+    // --background 로 띄웠으면 --wait 가 기다리는 끝 줄을 남긴다. 없으면 「끝 줄 없이 멈췄다」 로 2 가 된다.
+    if (opts.out) writeNothingRun(opts.out, action.lines[0]);
+    return 0;
+  }
   if (action.kind === "wrap") return wrapHeavy(argv);
   return run(opts, cwd, action.targets);
 }

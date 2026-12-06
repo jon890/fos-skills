@@ -8,7 +8,7 @@ import { availableParallelism, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { changedAction, installMismatch, parseArgs, pickShard, reconcile } from "../run-tests.ts";
+import { changedAction, installMismatch, parseArgs, pickShard, reconcile, wait, writeNothingRun } from "../run-tests.ts";
 import type { Selection } from "../test-select.ts";
 
 const RUNNER = fileURLToPath(new URL("../run-tests.ts", import.meta.url));
@@ -300,7 +300,7 @@ test('release', async () => { while (!existsSync(${JSON.stringify(release)})) aw
   });
 
   test("--changed 는 파일 인자, --tsc-only, --shard 와 함께 쓸 수 없고 --base, --list 는 --changed 없이 쓸 수 없다", () => {
-    for (const args of [["--changed", "a.spec.ts"], ["--changed", "--tsc-only"], ["--changed", "--shard", "1/2"], ["--base", "main"], ["--list"]]) {
+    for (const args of [["--changed", "a.spec.ts"], ["--changed", "--tsc-only"], ["--changed", "--shard", "1/2"], ["--base", "main"], ["--list"], ["--changed", "--list", "--background"]]) {
       assert.throws(() => parseArgs(args, 4), Error, args.join(" "));
     }
     const opts = parseArgs(["--changed", "--list", "--base", "HEAD~1"], 4);
@@ -354,6 +354,14 @@ describe("changedAction", () => {
       assert.match(wrapped.lines.at(-1)!, /orch slot heavy/);
       assert.equal(changedAction(s, { list: false }, { HEAVY_SLOT_HELD: "123" }).kind, "run");
     }
+  });
+
+  test("--background 로 띄운 실행이 고른 것 없이 끝나면 끝 줄을 남겨 --wait 가 0 으로 끝난다", async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, "summary.txt"), "");
+    writeNothingRun(dir, "골라 돌리기: 고른 테스트 0개, CI 에 맡긴다");
+    assert.match(summary(dir), /^결과: 통과 0, 실패 0, 전체 0, 걸린 시간 [\d.]+s$/m);
+    assert.equal(await wait(dir, 1, 10), 0);
   });
 
   test("--list 는 전체로 바뀌어도 대기열을 거치지 않고 목록과 tsc, plugin test 줄을 낸다", () => {
