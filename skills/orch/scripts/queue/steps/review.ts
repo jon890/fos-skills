@@ -16,7 +16,7 @@ export const DEFAULT_MAX_WAIT = 540
 export type ReviewWaitResult = { reasons: GateReason[]; notes: string[]; pending?: string; resume?: boolean }
 
 // 머리 주석의 「봇 리뷰 대기」. 더 기다리면 풀릴 수 있는 리뷰 이유만 남았는가
-function reviewWaitState(state: StepState, reasons: readonly Reason[], bots: readonly TrustedReviewBot[], gate: boolean): 'wait' | 'refresh' | 'stop' {
+function reviewWaitState(state: StepState, reasons: readonly Reason[], bots: readonly TrustedReviewBot[], gate: boolean): 'wait' | 'rereview' | 'refresh' | 'stop' {
   const ready = reasons.filter((r) => r.stage === 'ready')
   if (!gate && reasons.some((r) => r.stage === 'merge')) return 'stop'
   if (ready.length === 0 || !ready.every((r) => r.kind === 'review')) return 'stop'
@@ -26,7 +26,7 @@ function reviewWaitState(state: StepState, reasons: readonly Reason[], bots: rea
   const snapshot = loadBotReviewSnapshot(state.repoDir, { host: p.apiHost, slug: `${p.owner}/${p.repo}`, number: p.n }, p.ph, ids.length > 0)
   if (!snapshot.ok) return 'stop'
   const { allowed } = declinedFindingIds(snapshot.data, bots, ids)
-  if (botRereviewAwaited(p.ph, snapshot.data, bots, allowed)) return 'wait'
+  if (botRereviewAwaited(p.ph, snapshot.data, bots, allowed)) return 'rereview'
   const judged = judgeTrustedBotReviews(p.ph, snapshot.data, bots, allowed)
   if (!judged.ok) return judged.pending ? 'wait' : 'stop'
   if (bots.some((bot) => botReviewInProgress(p.ph, snapshot.data, bot))) return 'wait'
@@ -53,7 +53,9 @@ export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[
     if (status === 'refresh') return await read()
     if (status === 'stop') return attempt > 0 && readiness.reasons.some((r) => r.kind === 'review') ? await read() : readiness
     if (state.mode === 'quick') throw new NotReady('봇 리뷰 결과를 기다린다')
-    gate?.remember({ ...readiness, pending: gate.waitLimit, resume: true })
+    const waitingFor = status === 'rereview' ? '고친 커밋의 봇 재리뷰' : '봇 리뷰'
+    const waitLimit = gate && (status === 'rereview' ? `${waitingFor} 대기 중이다. ${gate.waitLimit}` : gate.waitLimit)
+    if (gate) gate.remember({ ...readiness, pending: waitLimit, resume: true })
     const left = stepContext.waitLeft?.() ?? Infinity
     if (!requestChecked && waited >= requestAt && left > 0) {
       const p = state.p
@@ -62,8 +64,8 @@ export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[
       if (result.kind === 'posted') log(`BOT-REVIEW-REQUEST #${p.n} ${p.ph.slice(0, 8)}`)
       if (result.kind === 'failed') process.stderr.write(`경고: #${p.n} ${result.reason}\n`)
     }
-    if (waited >= limit) return { ...readiness, pending: `봇 리뷰를 ${state.o.reviewTimeout}분 기다렸지만 끝나지 않았다` }
-    if (left === 0) return gate ? { ...readiness, pending: gate.waitLimit, resume: true } : readiness
+    if (waited >= limit) return { ...readiness, pending: `${waitingFor}를 ${state.o.reviewTimeout}분 기다렸지만 끝나지 않았다` }
+    if (left === 0) return gate ? { ...readiness, pending: waitLimit, resume: true } : readiness
     const seconds = Math.min(queuePollSeconds(attempt++, Number(state.o.pollMinSec), Number(state.o.pollMaxSec)),
       limit - waited, left, requestChecked ? Infinity : requestAt - waited)
     await nap(stepContext, seconds)
