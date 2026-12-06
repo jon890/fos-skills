@@ -52,7 +52,7 @@ test('조건마다 걸린 이유를 지금 머지 전 검사의 문구와 출력
     mergeable: { ok: true, value: 'CONFLICTING' },
   }))
   assert.deepEqual(reasons, [
-    '실패한 체크 1 개',
+    '실패한 체크 1 개: Lint(FAILURE)',
     '체크가 아직 끝나지 않았다(진행 중 0, 나타나지 않은 필수 체크 Tests)',
     '미해결 리뷰 스레드 2 개',
     'base(main) 와 충돌한다(mergeable=CONFLICTING)',

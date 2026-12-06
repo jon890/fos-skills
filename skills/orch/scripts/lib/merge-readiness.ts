@@ -7,7 +7,7 @@
 // 보류 이유는 읽을 때 비공개 낱말을 위치로 바꾸고(redactLine), 나머지 이유와 알림 줄은 돌려주기 직전에 가린다(mask).
 
 import { autoMergeConfig, prHold, watchedDirs } from '../core/auto-merge.ts'
-import { currentChecks } from '../core/checks.ts'
+import { currentChecks, hasCancelled, headRuns, rollupMissesCompletedRun, supersedeCancelled } from '../core/checks.ts'
 import { isUserDecision } from '../core/decisions.ts'
 import { integrationRules } from '../core/integration-evidence.ts'
 import { isObject } from '../core/json.ts'
@@ -199,7 +199,20 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
         const pr = got.data
         if (pr === null) return fail('체크 조회 실패')
         const head = pr.headRefOid || ''
-        return { ok: true, value: currentChecks(pr.statusCheckRollup, head), head }
+        // 취소된 체크는 같은 HEAD 의 실행 목록으로 새 실행에 밀렸는지 다시 판정한다(core/checks.ts 의 supersedeCancelled). 머지 큐, 상주 루프와 같은 판정이다
+        let rows = currentChecks(pr.statusCheckRollup, head)
+        let runs = hasCancelled(rows) && head ? headRuns(ghJson, read.ghRepo ?? target.repo, target.host, target.slug, head, c.ask.fresh === true) : null
+        // 체크 롤업이 실행 목록보다 앞서 끝난 새 실행의 체크가 없으면 한 번 다시 읽는다. 그래도 없으면 supersedeCancelled 가 진행 중으로 둔다
+        if (runs && head && c.ask.fresh !== true && rollupMissesCompletedRun(rows, runs)) {
+          const again = checkSnapshot(read.ghRepo ?? target.repo, String(target.number), target.head, true, c.policy.required)
+          if (again.ok && again.data) {
+            const freshHead = again.data.headRefOid || head
+            rows = currentChecks(again.data.statusCheckRollup, freshHead)
+            runs = headRuns(ghJson, read.ghRepo ?? target.repo, target.host, target.slug, freshHead, true) ?? runs
+            return { ok: true, value: supersedeCancelled(rows, runs), head: freshHead }
+          }
+        }
+        return { ok: true, value: runs ? supersedeCancelled(rows, runs) : rows, head }
       }
       if (attempt >= (read.retries ?? 3)) return fail('체크 조회 실패')
       await nap(read, read.retrySeconds ?? 10)

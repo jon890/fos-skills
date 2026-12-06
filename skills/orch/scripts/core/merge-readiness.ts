@@ -13,7 +13,7 @@ import type { Migration, ReviewConfig, ReviewNote } from './auto-merge.ts'
 import type { BoardItem } from './board-details.ts'
 import { prNumbers } from './board-details.ts'
 import { boardWorkerRows } from './board-workers.ts'
-import { judgeChecks } from './checks.ts'
+import { failedNames, judgeChecks } from './checks.ts'
 import { integrationCandidates, integrationNeeds, integrationProblems } from './integration-evidence.ts'
 import type { IntegrationRule } from './integration-evidence.ts'
 import { reviewCheckPassed } from './review-checks.ts'
@@ -166,7 +166,11 @@ export const CONDITIONS: readonly Condition[] = [
       const reasons: Reason[] = []
       const failed = checks?.failed.length
       if (!fact.ok) reasons.push(reason(this, 'lookup', fact.error, 'lookup', fact.wait))
-      else if (failed !== 0) reasons.push(reason(this, 'ci-failed', `실패한 체크 ${failed} 개`, 'ci', 'CI failed'))
+      else if (failed !== 0) {
+        // 어느 체크가 어떤 결론으로 실패했는지 붙인다. 예: `실패한 체크 1 개: size-label(CANCELLED)`
+        const names = checks ? failedNames(checks.checks, ctx.policy.allowFail) : ''
+        reasons.push(reason(this, 'ci-failed', `실패한 체크 ${failed} 개${names ? `: ${names}` : ''}`, 'ci', 'CI failed'))
+      }
       const pending = checks?.pending
       const missing = checks?.missing.length
       if (pending !== 0 || missing !== 0) {
