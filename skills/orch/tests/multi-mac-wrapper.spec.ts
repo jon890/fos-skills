@@ -1,0 +1,128 @@
+// 두 맥 경계의 orca 래퍼(scripts/guard/orca), 설치 hook(hooks/multi-mac-env.ts), 설치 점검(scripts/guard/multi-mac-check.ts)을 본다.
+// 진짜 orca 자리에는 받은 인자를 파일에 적는 가짜 orca CLI 를 둔다.
+
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { after, before, describe, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { makeFixture, type Fixture } from './fixtures/multi-mac.ts'
+
+const GUARD = fileURLToPath(new URL('../scripts/guard', import.meta.url))
+const ENV_HOOK = fileURLToPath(new URL('../hooks/multi-mac-env.ts', import.meta.url))
+const CHECK = fileURLToPath(new URL('../scripts/guard/multi-mac-check.ts', import.meta.url))
+const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
+
+describe('orca 래퍼', () => {
+  let fx: Fixture
+  let log: string
+  let pathValue: string
+  before(() => {
+    fx = makeFixture()
+    const bin = join(fx.root, 'bin')
+    mkdirSync(bin)
+    log = join(fx.root, 'orca.log')
+    writeFileSync(join(bin, 'orca'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexit 7\n`)
+    chmodSync(join(bin, 'orca'), 0o755)
+    pathValue = `${GUARD}:${bin}:${process.env.PATH}`
+  })
+  after(() => rmSync(fx.root, { recursive: true, force: true }))
+
+  function orca(args: string[], extra: NodeJS.ProcessEnv = {}) {
+    rmSync(log, { force: true })
+    const env = { ...fx.env, PATH: pathValue, CLAUDECODE: '1', ...extra }
+    for (const [k, v] of Object.entries(extra)) if (v === undefined) delete env[k]
+    const done = spawnSync('orca', args, { cwd: fx.repo, env, encoding: 'utf8' })
+    return { code: done.status, stderr: done.stderr, called: existsSync(log) ? readFileSync(log, 'utf8').trim() : null }
+  }
+
+  test('로컬 호출과 허용한 send 는 진짜 orca 로 넘기고 종료 코드를 돌려준다', () => {
+    assert.deepEqual(orca(['terminal', 'list', '--json']), { code: 7, stderr: '', called: 'terminal list --json' })
+    const sent = orca(['orchestration', 'send', '--on', 'peer-mac', '--to', 'term_peer', '--body', 'hello'])
+    assert.equal(sent.code, 7)
+    assert.equal(sent.called, 'orchestration send --on peer-mac --to term_peer --body hello')
+  })
+
+  test('상대 맥 조회와 판별하지 못한 에이전트의 호출은 진짜 orca 를 부르지 않고 126 으로 끝낸다', () => {
+    for (const [args, extra] of [
+      [['terminal', 'list', '--environment', 'peer-mac'], {}],
+      [['search', 'x', '--on', 'peer-mac'], {}],
+      [['terminal', 'list'], { ORCA_ENVIRONMENT: 'peer-mac' }],
+      [['orchestration', 'send', '--on', 'peer-mac', '--to', 'term_peer', '--body', 'b'], { CLAUDECODE: undefined }],
+      [['orchestration', 'send', '--on', 'peer-mac', '--to', 'term_peer', '--body-file', '/etc/hosts'], {}],
+    ] as Array<[string[], NodeJS.ProcessEnv]>) {
+      const r = orca(args, extra)
+      assert.equal(r.code, 126, args.join(' '))
+      assert.equal(r.called, null, args.join(' '))
+      assert.match(r.stderr, /orch 두 맥 경계/)
+    }
+  })
+
+  test('하위 스크립트가 부른 orca 도 같은 판정을 거친다', () => {
+    rmSync(log, { force: true })
+    const done = spawnSync('sh', ['-c', 'orca terminal list --on peer-mac; echo "exit=$?"'], {
+      cwd: fx.repo,
+      env: { ...fx.env, PATH: pathValue, CLAUDECODE: '1' },
+      encoding: 'utf8',
+    })
+    assert.match(done.stdout, /exit=126/)
+    assert.equal(existsSync(log), false)
+  })
+
+  test('설치 점검은 래퍼가 맨 앞이고 정책과 저장소 설정이 맞으면 모두 OK 다', () => {
+    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', CHECK, '--repo', fx.repo], {
+      env: { ...fx.env, PATH: pathValue, CLAUDECODE: '1' },
+      encoding: 'utf8',
+    })
+    // 테스트는 ORCH_MULTI_MAC_POLICY 로 합성 정책을 읽으므로 정책 경로 줄만 FAIL 이다
+    assert.equal(done.status, 1, done.stdout + done.stderr)
+    assert.deepEqual(done.stdout.split('\n').filter((l) => l.startsWith('FAIL')).map((l) => l.split(':')[0]), ['FAIL 정책 경로'])
+    assert.match(done.stdout, /^OK 허용 판정/m)
+    assert.match(done.stdout, /^OK 차단 판정/m)
+  })
+
+  test('설치 점검은 래퍼가 PATH 에 없으면 FAIL 이다', () => {
+    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', CHECK, '--repo', fx.repo], {
+      env: { ...fx.env, PATH: `${join(fx.root, 'bin')}:${process.env.PATH}`, CLAUDECODE: '1' },
+      encoding: 'utf8',
+    })
+    assert.equal(done.status, 1)
+    assert.match(done.stdout, /^FAIL PATH 의 orca/m)
+  })
+
+  test('세션 저장소가 허용 목록 밖이면 하위 스크립트가 허용 저장소로 옮겨 가 보내도 막는다', () => {
+    const r = orca(['orchestration', 'send', '--on', 'peer-mac', '--to', 'term_peer', '--body', 'b'], { ORCH_SESSION_CWD: fx.outside })
+    assert.equal(r.code, 126)
+    assert.equal(r.called, null)
+    assert.match(r.stderr, /acme-corp\/internal/)
+  })
+
+  test('PATH 에 다른 버전의 래퍼가 함께 있어도 서로를 부르지 않고 진짜 orca 로 간다', () => {
+    // 다른 버전의 플러그인 설치본을 흉내 내어 래퍼가 import 하는 폴더를 통째로 복사한다
+    const other = join(fx.root, 'cache', 'fos-skills', '0.1.0')
+    for (const dir of ['skills/orch/scripts', 'skills/orch/hooks', 'modules']) cpSync(join(ROOT, dir), join(other, dir), { recursive: true })
+    rmSync(log, { force: true })
+    const done = spawnSync('orca', ['terminal', 'list'], {
+      cwd: fx.repo,
+      env: { ...fx.env, PATH: `${join(other, 'skills/orch/scripts/guard')}:${pathValue}`, CLAUDECODE: '1' },
+      encoding: 'utf8',
+      timeout: 30_000,
+    })
+    assert.equal(done.status, 7, done.stderr)
+    assert.equal(readFileSync(log, 'utf8').trim(), 'terminal list')
+  })
+
+  test('세션 시작 hook 은 래퍼 폴더를 PATH 앞에, 세션 디렉터리를 ORCH_SESSION_CWD 로 적는다', () => {
+    const envFile = join(fx.root, 'claude-env')
+    rmSync(envFile, { force: true })
+    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', ENV_HOOK], {
+      input: JSON.stringify({ hook_event_name: 'SessionStart', cwd: fx.repo }),
+      env: { ...fx.env, ORCH_MULTI_MAC_POLICY: join(fx.root, 'none.json'), CLAUDE_ENV_FILE: envFile },
+      encoding: 'utf8',
+    })
+    assert.equal(done.status, 0, done.stderr)
+    const sourced = spawnSync('sh', ['-c', `. '${envFile}'; . '${envFile}'; printf '%s|%s' "$PATH" "$ORCH_SESSION_CWD"`], { env: { PATH: '/usr/bin:/bin' }, encoding: 'utf8' })
+    assert.equal(sourced.stdout, `${GUARD}:/usr/bin:/bin|${fx.repo}`)
+  })
+})

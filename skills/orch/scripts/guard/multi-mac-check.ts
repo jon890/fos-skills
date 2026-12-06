@@ -1,0 +1,95 @@
+#!/usr/bin/env -S node --disable-warning=ExperimentalWarning
+// 두 맥 경계의 설치 점검이다. 협업할 저장소에서 에이전트의 Bash 로 실행한다.
+//
+//   node skills/orch/scripts/guard/multi-mac-check.ts [--repo <디렉터리>]
+//
+// 줄마다 `OK <항목>: ...` 또는 `FAIL <항목>: ...` 를 낸다. FAIL 이 하나라도 있으면 종료 코드 1, 모두 OK 면 0 이다.
+// 실제 orca 를 원격으로 부르지 않는다. 허용과 차단은 같은 판정 함수에 합성 호출을 넣어 확인한다.
+// 실제 두 맥 사이의 허용과 차단은 이 점검이 OK 인 뒤 코디네이터가 skills/orch/references/multi-mac.md 「양쪽 맥 확인」 대로 한다.
+
+import { readFileSync, realpathSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { judgeOrca, judgeShell, loadMachinePolicy, loadRepoConfig, orcaCall, repoConfigPath, repoIdentity } from '../lib/multi-mac-policy.ts'
+import { agentOf, realOrca } from './orca-wrapper.ts'
+import { readPrivateWords } from '../lib/private-words.ts'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const HOOKS_JSON = resolve(HERE, '..', '..', 'hooks', 'hooks.json')
+
+type Line = { ok: boolean; name: string; detail: string }
+
+const words = (...xs: string[]) => xs.map((text) => ({ text, dynamic: false }))
+
+function firstOrca(pathValue: string): string | null {
+  for (const dir of pathValue.split(':')) {
+    try {
+      return realpathSync(join(dir, 'orca'))
+    } catch {
+      // 다음 폴더
+    }
+  }
+  return null
+}
+
+function hooksRegistered(): string | null {
+  let text: string
+  try {
+    text = readFileSync(HOOKS_JSON, 'utf8')
+  } catch (e) {
+    return `hooks.json 을 읽지 못했다: ${(e as Error).message}`
+  }
+  const data = JSON.parse(text) as { hooks?: Record<string, Array<{ matcher?: string; hooks?: Array<{ command?: string }> }>> }
+  const has = (event: string, file: string, matcher?: string) =>
+    (data.hooks?.[event] ?? []).some((g) => (matcher === undefined || g.matcher === matcher) && (g.hooks ?? []).some((h) => h.command?.includes(file)))
+  if (!has('PreToolUse', 'block-cross-mac.ts', 'Bash')) return 'PreToolUse(Bash) 에 block-cross-mac.ts 가 없다'
+  if (!has('SessionStart', 'multi-mac-env.ts')) return 'SessionStart 에 multi-mac-env.ts 가 없다'
+  return null
+}
+
+export function check(repoDir: string, env: NodeJS.ProcessEnv = process.env): Line[] {
+  const out: Line[] = []
+  const add = (ok: boolean, name: string, detail: string) => out.push({ ok, name, detail })
+  const agent = agentOf(env)
+  add(agent === 'claude', '에이전트', agent === 'claude' ? 'Claude Code 의 Bash 다' : 'CLAUDECODE=1 이 아니다. 정식 경계를 확인한 에이전트는 Claude Code 뿐이다')
+  const hooks = hooksRegistered()
+  add(hooks === null, '훅 등록', hooks ?? 'PreToolUse(Bash) 와 SessionStart 에 두 맥 훅이 있다')
+  const override = env.ORCH_MULTI_MAC_POLICY
+  add(!override, '정책 경로', override ? `ORCH_MULTI_MAC_POLICY(${override})가 정책 경로를 바꿨다. 테스트용 변수라 실제 세션에서는 비운다` : '~/.config/orch/multi-mac.json 을 읽는다')
+  const policy = loadMachinePolicy()
+  add(policy.ok, '머신 정책', policy.ok ? `role=${policy.value.role}, 상대 ${policy.value.peers.length}곳, 허용 저장소 ${policy.value.repos.length}곳` : policy.error)
+  // 설치된 플러그인 버전마다 경로가 달라 이 파일의 폴더가 아니라 래퍼 폴더 꼴로 본다
+  const first = firstOrca(env.PATH ?? '')
+  const wrapped = first !== null && dirname(first).endsWith(join('skills', 'orch', 'scripts', 'guard'))
+  add(wrapped, 'PATH 의 orca', first === null ? 'PATH 에 orca 가 없다' : wrapped ? `래퍼가 맨 앞이다(${first})` : `맨 앞 orca 가 래퍼가 아니다(${first}). 머신 정책을 둔 뒤 새 세션에서 다시 확인한다`)
+  const real = realOrca(env.PATH ?? '')
+  add(real !== null, '진짜 orca', real ?? 'PATH 에서 래퍼가 아닌 orca 를 찾지 못했다')
+  if (!policy.ok) return out
+  const secretWords = readPrivateWords()
+  const needWords = policy.value.role === 'company'
+  add(!needWords || secretWords.length > 0, '비공개 낱말', secretWords.length > 0 ? `${secretWords.length}개로 보낼 제목과 본문을 검사한다` : needWords ? '회사 맥인데 비공개 낱말 목록이 없거나 비었다. ~/.config/orch/private-words.txt 를 채운다' : '목록이 없어 제목과 본문의 낱말 검사를 건너뛴다')
+  const repo = repoIdentity(repoDir)
+  const config = loadRepoConfig(repoConfigPath(repoDir))
+  add(config.ok, '저장소 설정', config.ok ? `${repo ?? '?'} 의 상대 ${config.value.peer.environment}` : config.error)
+  if (!config.ok) return out
+  const { environment, coordinator } = config.value.peer
+  const ctx = { cwd: repoDir, agent: 'claude', policy, repoConfig: config }
+  const allowed = judgeOrca(orcaCall(words('orchestration', 'send', '--on', environment, '--to', coordinator, '--subject', '점검', '--body', '점검')), ctx)
+  add(allowed.allow, '허용 판정', allowed.allow ? '등록한 상대 코디네이터로 가는 send 를 통과시킨다' : allowed.reason)
+  const blocked = [
+    ['terminal list', judgeOrca(orcaCall(words('terminal', 'list', '--environment', environment, '--json')), ctx)],
+    ['미등록 수신처', judgeOrca(orcaCall(words('orchestration', 'send', '--on', environment, '--to', 'term_unregistered', '--body', '점검')), ctx)],
+    ['ssh', judgeShell(`ssh ${policy.value.peers[0].addresses[0] ?? policy.value.peers[0].id} ls`, ctx)],
+  ] as const
+  const leaked = blocked.filter(([, v]) => v.allow).map(([n]) => n)
+  add(leaked.length === 0, '차단 판정', leaked.length === 0 ? '상대 맥 조회, 미등록 수신처, 원격 셸을 막는다' : `막아야 할 호출을 통과시켰다: ${leaked.join(', ')}`)
+  return out
+}
+
+if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('multi-mac-check.ts')) {
+  const at = process.argv.indexOf('--repo')
+  const repoDir = resolve(at > 0 && process.argv[at + 1] ? process.argv[at + 1] : process.cwd())
+  const lines = check(repoDir)
+  for (const l of lines) process.stdout.write(`${l.ok ? 'OK' : 'FAIL'} ${l.name}: ${l.detail}\n`)
+  process.exitCode = lines.every((l) => l.ok) ? 0 : 1
+}
