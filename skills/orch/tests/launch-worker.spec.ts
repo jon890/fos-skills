@@ -13,7 +13,7 @@ import { launchHistory, recordHistory } from '../scripts/lib/launch-history.ts'
 import { readLaunch, recordLaunch } from '../scripts/lib/launched.ts'
 import { claudeProjectName } from '../scripts/lib/session-tokens.ts'
 import { selectionsOf } from '../scripts/lib/spec.ts'
-import { boardFindings, grokRules } from '../scripts/worker/launch-worker.ts'
+import { boardFindings, grokRules, transitionFindings } from '../scripts/worker/launch-worker.ts'
 import { claudeProfile, codexUsage, CREATOR } from './fixtures/usage-limits.ts'
 import { prReadyCases } from './fixtures/pr-ready-cases.ts'
 import { workerPathWithOrch } from './fixtures/worker-orch.ts'
@@ -3093,6 +3093,25 @@ describe('spec-lint 검사', () => {
     assert.doesNotMatch(r.stdout, /^lint-ack:/m)
     assert.deepEqual(lines('make '), [])
     assert.deepEqual(lines('orca orchestration worker-start'), [])
+  })
+
+  test('설정을 켠 저장소에서 처음 띄우는 줄 형식 지시서(「전환」 발견)는 --lint-ack 으로도 넘기지 못하고 전환 도구를 안내한다', () => {
+    const file = join(tmp, 'spec-lint-transition.sh')
+    writeFileSync(file, `#!/bin/sh\necho "spec.md:1: 전환: 저장소 설정 worker.require_frontmatter 가 켜져 처음 띄우는 지시서는 YAML 프론트매터를 쓴다"\necho "spec-lint: 막을 발견 1건, 경로 경고 0건" >&2\nexit 1\n`)
+    chmodSync(file, 0o755)
+    env.SPEC_LINT = file
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--repo', tmp, '--name', 'x', '--lint-ack', '옛 형식으로 띄운다', '--', ...CLAUDE])
+    assert.equal(r.code, 5, both(r))
+    assert.match(r.stderr, /worker\.require_frontmatter/)
+    assert.match(r.stderr, /orch spec migrate/)
+    assert.doesNotMatch(r.stdout, /^lint-ack:/m)
+    assert.deepEqual(lines('orca orchestration worker-start'), [])
+  })
+
+  test('막을 발견 뒤의 「전환」 경고는 거부 근거로 세지 않는다', () => {
+    assert.deepEqual(transitionFindings('a.md:3: 겹침: x\na.md:1: 전환: 줄 형식 지시서는 계속 읽는다\n', 'spec-lint: 막을 발견 1건\n'), [])
+    assert.deepEqual(transitionFindings('a.md:1: 전환: 처음 띄우는 지시서\n', 'spec-lint: 막을 발견 1건\n'), ['a.md:1: 전환: 처음 띄우는 지시서'])
   })
 
   test('막을 발견 뒤의 「보드」 경고는 --lint-ack 을 막지 않는다', () => {

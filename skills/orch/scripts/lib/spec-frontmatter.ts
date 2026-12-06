@@ -230,7 +230,8 @@ const HEAD_ONLY: [string, RegExp][] = [
 const LIST_PREFIX = /^\s*(?:(?:[-*]|\d+[.)])\s+)?/
 const MERGE_SENTENCE = /^(?:머지는\s+(?:사람이|사용자가|담당자가)\s+(?:직접\s+)?한다|(?:사람이|사용자가|담당자가)\s+(?:직접\s+)?머지한다|머지하지 않는다)(?:[.!\s]|$)/
 
-function legacyLines(body: string, bodyLine: number): Diagnostic[] {
+// 옛 실행 줄의 원본 줄 번호와 안내. 새 형식 검사와 옛 지시서 전환(spec/spec-migrate.ts)이 같은 인식 범위를 쓴다
+export function legacyLines(body: string, bodyLine: number): Diagnostic[] {
   const visible = outsideFences(body.split(/\r?\n/)).map((line) => (/^\s*>/.test(line) ? '' : line))
   const found: Diagnostic[] = []
   let head = true

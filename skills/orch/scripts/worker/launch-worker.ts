@@ -67,6 +67,7 @@
 //        첫 줄 검사(spec-lint 의 「루프」)에 걸려도 같은 5 다. 확인받은 스펙 없이 기능 worker 를 띄우지 않게 한다
 //        지시서에 보드 항목 id 가 없는데 붙일 항목을 찾지 못해도(spec-lint 의 「보드」) 같은 5 다. --worktree 면 그 워크트리를 --worktree 로 넘긴다
 //        「보드」 발견은 --lint-ack 이 있어도 5 로 멈춘다. 넘기면 워크트리 이름으로 따로 항목이 생겨, 지시서 머리의 `보드 항목 id:`, `보드 항목: 새로`, `보드 항목 없음: <이유>` 가운데 하나로 고친다
+//        저장소 설정 worker.require_frontmatter 를 켠 뒤 처음 띄우는 줄 형식 지시서(spec-lint 의 「전환」 막을 발견)도 --lint-ack 으로 넘기지 못하고 5 다
 //        SPEC_LINT 로 spec-lint 를 바꾼다
 //     1-1-1. 저장소(주 checkout)가 Orca 에 등록됐는지 `orca repo show` 로 본다(lib/orca.ts 의 repoRegistered). repo_not_found 면 번호 예약과
 //        워크트리를 만들기 전에 `orca repo add --path <저장소>` 를 안내하고 1 로 멈춘다. 등록되지 않은 저장소의 워크트리는 Orca 가 알아보지 못해
@@ -555,9 +556,18 @@ export async function claimStartRefusal(repo: string, id: string | undefined): P
 // 요약이 없으면(가짜 spec-lint) 모든 줄을 본다. 「보드」 경고(id 뒤 설명)는 막을 발견 뒤에 나와 세지 않는다
 
 export function boardFindings(stdout: string, stderr: string): string[] {
+  return blockingFindings(stdout, stderr, ': 보드: ')
+}
+
+// 막을 발견 가운데 「전환」 줄. 저장소 설정 worker.require_frontmatter 를 켠 뒤 처음 띄우는 줄 형식 지시서다. 「전환」 경고는 막을 발견 뒤에 나와 세지 않는다
+export function transitionFindings(stdout: string, stderr: string): string[] {
+  return blockingFindings(stdout, stderr, ': 전환: ')
+}
+
+function blockingFindings(stdout: string, stderr: string, kind: string): string[] {
   const rows = stdout.split('\n').filter((line) => line.trim())
   const count = stderr.match(/spec-lint: 막을 발견 (\d+)건/)?.[1]
-  return (count === undefined ? rows : rows.slice(0, Number(count))).filter((line) => line.includes(': 보드: '))
+  return (count === undefined ? rows : rows.slice(0, Number(count))).filter((line) => line.includes(kind))
 }
 
 // spec-lint 로 이 지시서를 검사한다. 머리 주석의 「1-1」. 막으면 종료 코드, 통과하거나 넘기면 null 이다.
@@ -585,6 +595,10 @@ async function lintGate(a: Args, continuation: boolean, execute: typeof runAsync
   const board = boardFindings(done.stdout, done.stderr)
   if (board.length > 0) {
     err(`거부: 보드 항목을 정하지 못한 지시서는 --lint-ack 으로도 넘기지 못한다. 넘기면 워크트리 이름으로 따로 항목이 생긴다. 지시서 머리에 \`보드 항목 id: <id>\`, \`보드 항목: 새로\`, \`보드 항목 없음: <이유>\` 가운데 하나를 적는다${a.lintAck === null ? '' : `(받은 --lint-ack: ${a.lintAck})`}`)
+    return { stop: 5, acked: null }
+  }
+  if (transitionFindings(done.stdout, done.stderr).length > 0) {
+    err(`거부: 저장소 설정 worker.require_frontmatter 가 켜져 처음 띄우는 줄 형식 지시서는 --lint-ack 으로도 넘기지 못한다. \`orch spec migrate <지시서>\` 로 YAML 프론트매터로 바꾼 뒤 띄운다${a.lintAck === null ? '' : `(받은 --lint-ack: ${a.lintAck})`}`)
     return { stop: 5, acked: null }
   }
   if (a.lintAck === null) {

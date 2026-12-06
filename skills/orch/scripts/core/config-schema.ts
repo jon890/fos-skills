@@ -457,6 +457,8 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     readonly_tools: zodCheck(z.array(z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/)), doc('worker 가 읽기 전용 호출만 직접 할 수 있는 도구 이름 목록', value([]))),
     // 교대 등급에서 차례 대신 쓸 제공자. 읽는 쪽은 worker/launch-worker.ts 의 decideSettings 다
     prefer_provider: zodCheck(z.enum(['claude', 'codex']), doc('교대 등급에서 차례 대신 쓸 제공자. claude 나 codex', none('차례대로 번갈아 쓴다'))),
+    // 읽는 쪽은 spec/spec-lint.ts 다. 켜면 띄운 기록이 없는 줄 형식 지시서의 시작을 막는다(docs/features/spec-frontmatter/spec.md 의 REQ5)
+    require_frontmatter: zodCheck(bool, doc('true 면 처음 띄우는 지시서에 YAML 프론트매터를 요구한다. 이미 띄운 기록이 있는 줄 형식 지시서는 경고만 낸다', value(false))),
   },
   // samples 와 min_samples 의 크기 비교는 짝 규칙이 본다. 키별 검사는 짝 키에 통과하는 값을 채워 부른다
   test_times: Object.fromEntries(TEST_TIMES_KEYS.map((key) => [key, viaConfig('test_times', key, testTimesSettings, TEST_TIMES_DOCS[key], undefined,
