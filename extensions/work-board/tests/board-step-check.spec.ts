@@ -59,6 +59,13 @@ test('끝난 단계, 없는 단계, 모자란 인자는 거절하고 보드를 �
     const done = run(b.file, ['step-check', 'a', '1', '--run', 'gh pr view 1', '--expect', 'x', '--pr', '1'])
     assert.equal(done.code, 1)
     assert.match(done.stderr, /이미 끝났다/)
+    for (const event of [{ details: [step('1. 배포 확인 (#5 deploy)')] }, { details: [step('1. [deploy] 배포')] }, { details: [step('1. 배포')], stages: 'deploy=1' }]) {
+      write(b.file, { id: 'e', status: 'wait', ...event })
+      const refused = run(b.file, ['step-check', 'e', '1', '--run', 'gh pr view 5', '--expect', 'x', '--pr', '5'])
+      assert.equal(refused.code, 1, JSON.stringify(event))
+      assert.match(refused.stderr, /사건 단계/)
+    }
+    write(b.file, base())
     const missing = run(b.file, ['step-check', 'a', '9', '--run', 'gh pr view 1', '--expect', 'x', '--pr', '1'])
     assert.equal(missing.code, 1)
     for (const args of [

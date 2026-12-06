@@ -270,7 +270,8 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
     try {
       const got = await finish(pr)
       deps.log(got.lines.join(' '))
-      if (got.ok || got.lines.some((line) => /^FOLLOWUP-(MISSING|ALREADY)/.test(line))) rec.followup = 'done'
+      // 목록이 이미 끝났어도(ALREADY) 마무리를 띄우지 못했으면 다음 틱에 다시 부른다. 목록에 없으면(MISSING) 끝낼 것이 없다
+      if (got.ok || got.lines.some((line) => /^FOLLOWUP-MISSING/.test(line))) rec.followup = 'done'
       else result.errors.push(`PR #${pr} 배포 뒤 할 일을 끝내지 못했다: ${got.lines.join(' ')}`)
     } catch (e) { result.errors.push(`PR #${pr} 배포 뒤 할 일을 끝내지 못했다: ${oneLine(e)}`) }
   }

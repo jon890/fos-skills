@@ -45,7 +45,7 @@ function setup(t: TestContext) {
     deployed: deploy ? () => deployedNow : undefined,
     merged: () => merge,
     execute: async (argv) => { runs.push(argv); return reply },
-    finishFollowup: async (pr) => { finished.push(pr); return finishOk ? { ok: true, lines: [`FOLLOWUP-DONE #${pr}`] } : { ok: false, lines: [`FINISH-START-FAIL ${pr} x`] } },
+    finishFollowup: async (pr) => { finished.push(pr); return finishOk ? { ok: true, lines: [`FOLLOWUP-DONE #${pr}`] } : { ok: false, lines: [`FOLLOWUP-ALREADY #${pr}`, `FINISH-START-FAIL ${pr} x`] } },
     notify: (kind, text) => { sent.push(`${kind} ${text}`) },
     log: () => {},
   })
@@ -201,14 +201,18 @@ test('할 일 끝내기가 실패하면 다음 틱에 다시 부른다', async (
   const first = await c.tick()
   assert.equal(c.row().details[1].done, true)
   assert.equal(first.errors.length, 1)
+  // 목록은 이미 끝났지만 마무리를 또 띄우지 못하면 계속 다시 부른다
+  c.at(T0 + MIN / 2)
+  await c.tick()
+  assert.deepEqual(c.finished, [12, 12])
   c.setFinishOk(true)
   c.at(T0 + MIN)
   const second = await c.tick()
   assert.deepEqual(second.errors, [])
-  assert.deepEqual(c.finished, [12, 12])
+  assert.deepEqual(c.finished, [12, 12, 12])
   c.at(T0 + 2 * MIN)
   await c.tick()
-  assert.deepEqual(c.finished, [12, 12], '끝낸 뒤로는 부르지 않는다')
+  assert.deepEqual(c.finished, [12, 12, 12], '끝낸 뒤로는 부르지 않는다')
   assert.equal(c.runs.length, 1)
 })
 

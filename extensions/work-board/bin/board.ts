@@ -86,6 +86,7 @@
 //   결과 JSON: {"undone": {"id", "kind", "pr"}}. 항목을 만드는 set 과 worker-add 는 createdAt 에 만든 시각을 남긴다.
 //
 // 배포 뒤 확인: step-check 는 항목의 checks 칸(목록)에 { step, run, expect, pr, attachedAt } 하나를 단계마다 둔다(docs/features/board-follow/design.md 「배포 뒤 확인」).
+//   사건 단계(줄 끝 꼬리표, [merge] 같은 앞 표시, stages 칸이 가리키는 줄)에는 붙이지 않는다. 보드 맞추기가 사건으로 먼저 끝내기 때문이다.
 //   같은 단계의 앞 정의를 바꾸고 attachedAt 을 지금 시각(밀리초 ISO)으로, body 를 그 단계 글에서 번호를 뺀 것으로 쓴다. 끝난 단계와 없는 단계에는 붙이지 않는다. --clear 는 그 단계의 정의를 뗀다.
 //   명령이 루프가 돌릴 수 있는 것인지는 여기서 보지 않는다. 실행 제한은 루프(skills/orch/scripts/core/step-check.ts)가 가진다.
 //   checks 는 set 으로 쓰지 못한다. item, items 의 칸과 view 의 단계 줄(lines 의 check), list 의 줄 끝 표시로 보인다.
@@ -939,6 +940,10 @@ function apply(a: Args, board: Board): boolean | View | { deleted: unknown[] } |
     }
     const { lines, index } = findStep(item, id, number)
     if (lines[index].done) throw new Refused(`${number} 번 단계는 이미 끝났다. 끝난 단계에는 확인을 붙이지 않는다: ${id}`)
+    // 사건 단계는 보드 맞추기가 사건(머지, 배포, 릴리스)으로 끝내므로 확인이 돌기 전에 닫힌다. 일반 단계에만 붙인다
+    if (parseEventTag(lines[index].text) || stageTag(lines[index].text) || stageNumbers(item).includes(number)) {
+      throw new Refused(`${number} 번 단계는 사건 단계라 사건이 끝낸다. 확인은 배포 뒤 확인 같은 일반 단계에 붙인다: ${id}`)
+    }
     const body = lines[index].text.replace(/^\s*\d+[.)]?\s*/, '')
     const check: StepCheck = { step: number, run: a.run!.trim(), expect: a.expect!, pr: a.fields.pr!.replace('#', ''), attachedAt: new Date().toISOString(), body }
     setChecks(item, [...rest, check])

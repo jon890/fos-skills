@@ -196,7 +196,7 @@ Claude Code 2.1.329의 `plugin-authoring/types/claude-code.d.ts`에서
 ## 배포 뒤 확인
 
 `board.ts step-check <id> <번호> --run <명령> --expect <글> --pr <N>` 은 항목의 `checks` 칸에 단계마다 정의 하나(`step`, `run`, `expect`, `pr`, `attachedAt`, `body`)를 둔다.
-같은 단계에 다시 붙이면 앞 정의를 바꾸고 `attachedAt` 을 새로 쓴다. `body` 는 그 단계 글에서 번호를 뺀 것이다. `--clear` 는 정의를 뗀다. 끝난 단계와 없는 단계에는 붙이지 않는다.
+같은 단계에 다시 붙이면 앞 정의를 바꾸고 `attachedAt` 을 새로 쓴다. `body` 는 그 단계 글에서 번호를 뺀 것이다. `--clear` 는 정의를 뗀다. 끝난 단계, 없는 단계, 사건 단계(꼬리표, `[deploy]` 같은 앞 표시, `stages` 가 가리키는 줄)에는 붙이지 않는다. 사건 단계는 보드 맞추기가 사건으로 먼저 끝내기 때문이다.
 명령을 돌려도 되는지는 board.ts 가 보지 않는다. 루프가 돌리기 직전에 orch 의 `core/step-check.ts` 로 판정한다.
 
 `checks` 는 `set` 으로 쓰지 못한다. `item`, `items` 의 칸, `view` 의 단계 줄(`lines` 의 `check`), `list` 의 줄 끝 `  [확인: <명령> → <기대 출력>]` 으로 보인다.

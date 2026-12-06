@@ -192,7 +192,7 @@ finish-pr 이 루프 밖에서 쓴 반영도 다음 틱에 같은 알림을 받�
 "checks": [{ "step": 5, "run": "gh release view v1.2.0", "expect": "v1.2.0", "pr": "1283", "attachedAt": "<시각>" }]
 ```
 
-`board.ts step-check <id> <번호> --run <명령> --expect <글> --pr <N>` 이 붙이고 같은 단계의 앞 정의를 바꾼다. `--clear` 로 뗀다. 끝난 단계에는 붙이지 않는다.
+`board.ts step-check <id> <번호> --run <명령> --expect <글> --pr <N>` 이 붙이고 같은 단계의 앞 정의를 바꾼다. `--clear` 로 뗀다. 끝난 단계와 사건 단계(꼬리표, 앞 표시, `stages` 가 가리키는 줄)에는 붙이지 않는다. 사건 단계는 board-sync 가 사건으로 먼저 끝내 확인이 돌지 못하기 때문이다.
 붙일 때도 `checkCommand` 로 판정해, 루프가 돌리지 않을 명령이면 `CHECK-WARN <id> <번호>: <이유>` 를 내고 저장은 한다. 보드 파일을 직접 고친 경우에도 루프가 같은 판정으로 막는다.
 
 **실행 상태** `<orch 루트>/state/board-checks.json` 은 `<보드 실경로>#<항목>#<attachedAt>` 마다 `{ deployedAt, lastRunAt, lastCode, lastOutput(끝 2000자), refused, notified, stopped, passed, followup }` 를 둔다. 열쇠에 붙인 시각이 들어 있어 다시 붙이면 새 기록이 된다. 단계 번호는 열쇠에 넣지 않는다. `clear-done` 이 번호를 다시 매겨도 멈춘 확인이 다시 돌지 않게 하려는 것이다. `followup` 은 통과한 미러 줄의 할 일 끝내기가 실패했을 때 다음 틱에 다시 부르기 위한 표시다. 보드에 없는 정의의 기록은 쓸 때 지운다.
