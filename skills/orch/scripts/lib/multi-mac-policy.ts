@@ -352,6 +352,14 @@ export function substitutions(text: string): { text: string; inner: string[] } {
       i += 2
       continue
     }
+    // 낱말 머리의 # 부터 줄 끝까지는 주석이라 실행되지 않는다. 글자는 그대로 두고 치환을 꺼내지 않는다
+    if (c === '#' && !inDouble && (i === 0 || /\s/.test(text[i - 1]))) {
+      const nl = text.indexOf('\n', i)
+      const stop = nl < 0 ? text.length : nl
+      out += text.slice(i, stop)
+      i = stop
+      continue
+    }
     if (c === '"') inDouble = !inDouble
     let end = -1
     let body = ''
