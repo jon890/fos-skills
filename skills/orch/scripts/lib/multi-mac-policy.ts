@@ -383,6 +383,32 @@ export function substitutions(text: string): { text: string; inner: string[] } {
   return { text: out, inner }
 }
 
+// 구분자를 인용하지 않은 heredoc(<<EOF, <<-EOF)의 본문들. 인용한 구분자(<<'EOF', <<"EOF")의 본문은 글자 그대로라 내지 않는다
+const HEREDOC_OPEN = /(?<![<\w])<<(?!<)-?\s*(['"]?)([A-Za-z_]\w*)\1/
+export function unquotedHeredocBodies(command: string): string[] {
+  const bodies: string[] = []
+  let end: string | null = null
+  let live = false
+  let lines: string[] = []
+  for (const line of command.replaceAll('\\\n', ' ').split('\n')) {
+    if (end !== null) {
+      if (line.trim() === end) {
+        if (live) bodies.push(lines.join('\n'))
+        end = null
+        lines = []
+      } else lines.push(line)
+      continue
+    }
+    const m = HEREDOC_OPEN.exec(line)
+    if (m) {
+      end = m[2]
+      live = m[1] === ''
+    }
+  }
+  if (end !== null && live) bodies.push(lines.join('\n'))
+  return bodies
+}
+
 export type ShellFinding =
   | { kind: 'orca'; argv: Word[]; env: Record<string, Word> }
   | { kind: 'deny'; reason: string }
@@ -405,6 +431,10 @@ export function shellFindings(command: string, depth = 0): ShellFinding[] {
   if (depth > MAX_DEPTH) return [{ kind: 'deny', reason: '명령 치환이 너무 깊어 확인할 수 없다' }]
   const subs = substitutions(stripHeredocs(command))
   const out: ShellFinding[] = subs.inner.flatMap((inner) => shellFindings(inner, depth + 1))
+  // 구분자를 인용하지 않은 heredoc 본문은 셸이 명령 치환을 실행한다. 본문의 작은따옴표는 글자일 뿐이라 지우고 치환을 찾는다
+  for (const body of unquotedHeredocBodies(command)) {
+    out.push(...substitutions(body.replaceAll("'", ' ')).inner.flatMap((inner) => shellFindings(inner, depth + 1)))
+  }
   const text = subs.text
   const masked = maskText(text)
   for (const { start, end } of pieces(masked)) {
