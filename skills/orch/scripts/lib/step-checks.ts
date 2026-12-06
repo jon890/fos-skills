@@ -30,7 +30,7 @@ import type { GroupOutcome } from '../core/wait-events.ts'
 import { BOARD_BIN, boardSteps, readBoard } from './board.ts'
 import { boardPath } from './board-file.ts'
 import { WORKER_KEYS, loadConfig, section } from './config.ts'
-import { deployedNow, finishFollowup } from './followups.ts'
+import { deployedNow, finishFollowup, loadFollowups } from './followups.ts'
 import type { DeploySettings } from './followups.ts'
 import type { RunRow } from './deploy.ts'
 import { ghJson } from './gh.ts'
@@ -72,7 +72,8 @@ export type StepChecksDeps = {
   merged?: (pr: string) => MergeInfo | null
   execute?: (argv: string[], cwd: string) => Promise<Executed>
   tools?: string[]
-  finishFollowup?: (pr: number) => Promise<{ ok: boolean; lines: string[] }>
+  // 그 보드 항목의 미러 줄이 가리키는 할 일을 끝낸다
+  finishFollowup?: (pr: number, boardItem: string) => Promise<{ ok: boolean; lines: string[] }>
   // 알림 전송. 실패하면 던진다
   notify: (kind: 'STEP-CHECK-FAIL' | 'STEP-CHECK-REFUSED', text: string) => void
   log: (line: string) => void
@@ -126,7 +127,7 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
   // 정의 모으기. 열린 단계의 정의와 할 일 끝내기를 기다리는 통과한 정의
   const live = new Set<string>()
   const targets: Target[] = []
-  const pendingFollowups: { key: string; pr: number }[] = []
+  const pendingFollowups: { key: string; pr: number; id: string }[] = []
   let records: Record<string, CheckRecord>
   mkdirSync(dirname(file), { recursive: true })
   records = withFileLock(file, () => readRecords(file), { waitMs: 15_000, staleMs: 10 * 60_000 })
@@ -146,7 +147,7 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
       let record = records[key] ?? emptyRecord()
       if (step.done) {
         const pr = followupStepPr(step.text)
-        if (record.passed && record.followup === 'pending' && pr !== null) pendingFollowups.push({ key, pr })
+        if (record.passed && record.followup === 'pending' && pr !== null) pendingFollowups.push({ key, pr, id })
         continue
       }
       // 통과로 끝낸 단계를 사람이 다시 열었으면 처음부터 다시 센다. 그대로 두면 표시만 남고 아무도 돌리지 않는다
@@ -246,7 +247,7 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
       const pr = followupStepPr(target.text)
       if (pr !== null) {
         rec.followup = 'pending'
-        pendingFollowups.push({ key: target.key, pr })
+        pendingFollowups.push({ key: target.key, pr, id: target.id })
       }
       continue
     }
@@ -264,11 +265,15 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
   }
 
   // 통과한 미러 줄의 할 일 끝내기
-  const finish = deps.finishFollowup ?? ((pr: number) => finishFollowup(repo, pr))
-  for (const { key, pr } of pendingFollowups) {
+  const finish = deps.finishFollowup ?? (async (pr: number, boardItem: string) => {
+    // 이 저장소 목록의 그 PR 이 이 보드 항목에 미러된 할 일일 때만 끝낸다. 같은 보드를 나눠 쓰는 다른 저장소의 같은 번호를 끝내지 않는다
+    if (!loadFollowups(repo).some((one) => one.pr === pr && one.board_item === boardItem)) return { ok: true, lines: [`FOLLOWUP-SKIP #${pr} ${boardItem} 의 할 일이 이 저장소 목록에 없다`] }
+    return finishFollowup(repo, pr)
+  })
+  for (const { key, pr, id } of pendingFollowups) {
     const rec = record(key)
     try {
-      const got = await finish(pr)
+      const got = await finish(pr, id)
       deps.log(got.lines.join(' '))
       // 목록이 이미 끝났어도(ALREADY) 마무리를 띄우지 못했으면 다음 틱에 다시 부른다. 목록에 없으면(MISSING) 끝낼 것이 없다
       if (got.ok || got.lines.some((line) => /^FOLLOWUP-MISSING/.test(line))) rec.followup = 'done'

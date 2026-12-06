@@ -33,7 +33,7 @@ import { closeSync, existsSync, openSync, readFileSync, renameSync, writeFileSyn
 import { dirname, join } from 'node:path'
 import { withOwnerLock } from './owner-lock.ts'
 import {
-  boardItemId, boardTitle, checkedFollowupPrs, dueFollowups, markDeployed, markDone, markNotified, noticeText, parseFollowups, pruneFollowups, undeployedFollowups,
+  boardItemId, boardTitle, checkedFollowups, dueFollowups, markDeployed, markDone, markNotified, noticeText, parseFollowups, pruneFollowups, undeployedFollowups,
 } from '../core/followups.ts'
 import type { Followup } from '../core/followups.ts'
 import { BOARD_BIN, boardPath, staleBoardWrite } from './board-file.ts'
@@ -218,17 +218,17 @@ export type TickDeps = {
   notify: (run: string, text: string) => { ok: true } | { ok: false; error: string }
   deployed?: (merge: string) => boolean
   now?: () => string
-  // 배포 뒤 확인이 붙은 미러 줄의 PR. 없으면 기본 보드에서 읽는다
-  checked?: ReadonlySet<number>
+  // 배포 뒤 확인이 붙은 미러 줄의 `<보드 항목>#<PR>`. 없으면 기본 보드에서 읽는다
+  checked?: ReadonlySet<string>
 }
 
 // 기본 보드에서 배포 뒤 확인이 붙은 미러 줄의 PR. 보드를 읽지 못하면 빈 집합이다(알림을 잃지 않는 쪽)
-function checkedOnBoard(repo: string): Set<number> {
+function checkedOnBoard(repo: string): Set<string> {
   try {
     const file = boardPath(repo)
     if (!existsSync(file)) return new Set()
     const raw = JSON.parse(readFileSync(file, 'utf8')).items
-    return checkedFollowupPrs(Array.isArray(raw) ? raw : Object.values(raw ?? {}))
+    return checkedFollowups(Array.isArray(raw) ? raw : Object.values(raw ?? {}))
   } catch { return new Set() }
 }
 

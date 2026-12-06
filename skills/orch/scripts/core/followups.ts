@@ -88,10 +88,13 @@ export function openFollowups(items: Followup[]): Followup[] {
   return items.filter((item) => !item.done_at)
 }
 
-// 배포를 확인했고 아직 알리지 않은 항목. checked 의 PR 은 배포 뒤 확인이 붙은 미러 줄이라 확인이 끝낼 때까지 알리지 않는다(스펙 DECISION18)
-export function dueFollowups(items: Followup[], checked: ReadonlySet<number> = new Set()): Followup[] {
-  return openFollowups(items).filter((item) => deployedValue(item.deploy) && !item.notified_at && !checked.has(item.pr))
+// 배포를 확인했고 아직 알리지 않은 항목. checked(checkedFollowups 의 `<보드 항목>#<PR>`)에 든 할 일은 배포 뒤 확인이 붙은 미러 줄이라
+// 확인이 끝낼 때까지 알리지 않는다(스펙 DECISION18). 같은 보드를 나눠 쓰는 다른 저장소의 같은 PR 번호와 섞이지 않게 보드 항목까지 맞춘다
+export function dueFollowups(items: Followup[], checked: ReadonlySet<string> = new Set()): Followup[] {
+  return openFollowups(items).filter((item) => deployedValue(item.deploy) && !item.notified_at && !(item.board_item && checked.has(followupKey(item.board_item, item.pr))))
 }
+
+export const followupKey = (boardItem: string, pr: number): string => `${boardItem}#${pr}`
 
 // 보드 미러 줄(lib/followups.ts 의 mirrorStep)의 PR. `N. [wait] 배포 뒤 확인 (PR 123) · …` 꼴이다
 const FOLLOWUP_STEP = /^\s*\d+[.)]?\s+(?:\[[a-z]+(?::[^\]]*)?\]\s+)?배포 뒤 확인 \(PR (\d+)\) · /
@@ -111,9 +114,9 @@ function boardLines(value: unknown): { text: string; done: boolean }[] {
   })
 }
 
-// 배포 뒤 확인이 붙은 열린 미러 줄의 PR. 보드 항목은 board.json 의 값 그대로 받는다
-export function checkedFollowupPrs(items: Record<string, unknown>[]): Set<number> {
-  const prs = new Set<number>()
+// 배포 뒤 확인이 붙은 열린 미러 줄의 `<보드 항목>#<PR>`(followupKey). 보드 항목은 board.json 의 값 그대로 받는다
+export function checkedFollowups(items: Record<string, unknown>[]): Set<string> {
+  const prs = new Set<string>()
   for (const item of items) {
     if (item.status === 'done') continue
     const checks = new Set(stepChecksOf(item).map((one) => one.step))
@@ -122,7 +125,7 @@ export function checkedFollowupPrs(items: Record<string, unknown>[]): Set<number
     for (const line of [item.details, item.next].flatMap(boardLines)) {
       const number = /^\s*(\d+)[.)]?\s/.exec(line.text)?.[1]
       const pr = followupStepPr(line.text)
-      if (!line.done && number !== undefined && checks.has(Number(number)) && pr !== null) prs.add(pr)
+      if (!line.done && number !== undefined && checks.has(Number(number)) && pr !== null) prs.add(followupKey(String(item.id), pr))
     }
   }
   return prs

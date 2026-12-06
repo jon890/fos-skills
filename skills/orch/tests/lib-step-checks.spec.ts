@@ -8,7 +8,7 @@ import type { TestContext } from 'node:test'
 import { tempDir } from '../../../modules/testkit/temp.ts'
 import { checkStepChecks, stepChecksFile } from '../scripts/lib/step-checks.ts'
 import type { Executed, MergeInfo } from '../scripts/lib/step-checks.ts'
-import { checkedFollowupPrs, dueFollowups } from '../scripts/core/followups.ts'
+import { checkedFollowups, dueFollowups } from '../scripts/core/followups.ts'
 import type { Followup } from '../scripts/core/followups.ts'
 
 type Json = Record<string, any>
@@ -253,9 +253,11 @@ test('실제 실행은 셸 없이 인자 목록으로 한다', async (t) => {
 test('확인이 붙은 미러 줄의 할 일은 배포 뒤 할 일 알림에서 빠진다', () => {
   const items = [{ id: 'a', status: 'wait', details: [{ text: '1. 구현', done: true }, { text: STEP, done: false }], checks: [{ step: 2, run: 'x', expect: 'y', pr: '12' }] },
     { id: 'b', status: 'wait', details: [{ text: '1. [wait] 배포 뒤 확인 (PR 13) · 확인', done: false }] }]
-  const checked = checkedFollowupPrs(items)
-  assert.deepEqual([...checked], [12])
-  const followup = (pr: number): Followup => ({ pr, title: 't', text: 'x', merge_commit: 'a', deploy: 'success', added_at: '', notified_at: null, done_at: null, note: null, finish_args: [], pid_file: null })
-  assert.deepEqual(dueFollowups([followup(12), followup(13)], checked).map((one) => one.pr), [13])
-  assert.deepEqual(checkedFollowupPrs([{ ...items[0], details: [{ text: '1. 구현', done: true }, { text: STEP, done: true }] }]).size, 0, '끝난 줄은 빼지 않는다')
+  const checked = checkedFollowups(items)
+  assert.deepEqual([...checked], ['a#12'])
+  const followup = (pr: number, boardItem?: string): Followup => ({ pr, title: 't', text: 'x', merge_commit: 'a', deploy: 'success', added_at: '', notified_at: null, done_at: null, note: null, finish_args: [], pid_file: null, ...(boardItem ? { board_item: boardItem } : {}) })
+  assert.deepEqual(dueFollowups([followup(12, 'a'), followup(13, 'b')], checked).map((one) => one.pr), [13])
+  // 같은 보드를 쓰는 다른 저장소의 같은 PR 번호(다른 보드 항목이나 별도 항목)는 빼지 않는다
+  assert.deepEqual(dueFollowups([followup(12, 'other'), followup(12)], checked).map((one) => one.pr), [12, 12])
+  assert.deepEqual(checkedFollowups([{ ...items[0], details: [{ text: '1. 구현', done: true }, { text: STEP, done: true }] }]).size, 0, '끝난 줄은 빼지 않는다')
 })
