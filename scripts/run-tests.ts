@@ -533,6 +533,7 @@ function recordLocal(cwd: string, summary: string, machine: string | null) {
 }
 
 // 인자 없는 전체 실행을 저장소 루트에서 돌 때만 기록한다(머리 주석의 「로컬 기록」)
+// --background 로 띄운 부모는 여기 오기 전에 끝나고, 띄운 자식은 --background 없이 돌아 같은 조건으로 기록한다.
 export function shouldRecord(opts: Options, cwd: string, env: Record<string, string | undefined>): boolean {
   if (env.RUN_TESTS_NO_RECORD === "1" || opts.changed || opts.tscOnly || opts.shard || opts.patterns.length || opts.background || opts.list) return false;
   const top = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8" });
