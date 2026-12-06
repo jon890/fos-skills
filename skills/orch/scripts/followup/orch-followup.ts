@@ -19,23 +19,13 @@
 // 종료 코드: 0 성공, 1 없는 항목이나 마무리를 띄우지 못함, 2 사용법이나 설정 오류
 // FINISH_PR 환경 변수로 마무리 스크립트 경로를 바꾼다.
 
-import { spawn } from 'node:child_process'
-import type { ChildProcess } from 'node:child_process'
-import { closeSync, openSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { followupLine, markDone, openFollowups } from '../core/followups.ts'
-import type { Followup } from '../core/followups.ts'
+import { followupLine, openFollowups } from '../core/followups.ts'
 import { expandArgs } from '../lib/args.ts'
-import { scriptPath } from '../lib/commands.ts'
-import { loadFollowups, updateWithBoard } from '../lib/followups.ts'
+import { finishFollowup, loadFollowups } from '../lib/followups.ts'
 import { real } from '../lib/fs.ts'
 import { mainCheckout, repoArgProblem } from '../lib/git.ts'
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
-import { makeParent, pathOf } from '../lib/paths.ts'
-import { scriptCommand } from '../lib/proc.ts'
-import { askRerun } from '../lib/finish-claim.ts'
-import { pidFileAlive } from '../lib/process.ts'
 
 const USAGE = `사용법:
   orch followup list [--all] [--repo DIR]
@@ -54,78 +44,13 @@ function list(repo: string, all: boolean): number {
   return 0
 }
 
-// 띄운 마무리가 실제로 시작했는지 기다린다. 띄운 뒤 이 명령이 끝나도 마무리는 이어 돈다
-function started(child: ChildProcess, name: string): Promise<string | null> {
-  return new Promise((resolve) => {
-    child.once('error', (e) => resolve(`${name} 를 실행하지 못했다: ${e.message}`))
-    child.once('spawn', () => {
-      child.unref()
-      resolve(null)
-    })
-  })
-}
-
-// 처음 마무리의 옵션(finish_args)에서 --run 을 뺀다. --run 을 주면 그 값이 앞선다
-function withoutRun(args: string[]): string[] {
-  const out: string[] = []
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--run') { i += 1; continue }
-    if (args[i].startsWith('--run=')) continue
-    out.push(args[i])
-  }
-  return out
-}
-
-async function restartFinish(repo: string, pr: number, run: string | undefined, notMain: string | undefined, item: Followup | null): Promise<number> {
-  // 처음 마무리가 --finish-log-dir 로 다른 pid 파일을 썼으면 그 파일을 봐야 도는 마무리를 알아본다(PR 558 리뷰)
-  const pidFile = item?.pid_file ?? join(pathOf('queue', repo), `finish-${pr}.pid`)
-  const dir = dirname(pidFile)
-  makeParent(join(dir, 'x'), repo)
-  // 도는 마무리가 이미 대기 경로를 지났을 수 있어, 끝날 때 한 번 더 돌게 표시를 남긴다(규칙은 lib/finish-claim.ts 머리 주석).
-  // 표시를 먼저 쓰고 pid 를 본다. 살아 있으면 그 마무리가 끝내기 전에 표시를 본다. 아니면 표시를 둔 채 새 마무리를 띄운다.
-  // 새 마무리는 실행권을 잡으면 표시를 지우고, 끝나던 마무리가 아직 쥐고 있어 잡지 못하면 그 마무리가 놓은 뒤 표시를 보고 한 번 더 돈다
-  askRerun(repo, pr)
-  if (pidFileAlive(pidFile)) {
-    console.log(`FINISH-RUNNING ${pr} ${pidFile}`)
-    return 0
-  }
-  const outFile = join(dir, `finish-${pr}.out`)
-  const finishArgs = item?.finish_args ?? []
-  const replay = run ? withoutRun(finishArgs) : finishArgs
-  const args = [String(pr), '--repo', repo, '--pid-file', pidFile, ...replay, ...(run ? ['--run', run] : []), ...(notMain !== undefined ? ['--not-main', notMain] : [])]
-  const cmd = scriptCommand(process.env.FINISH_PR || scriptPath('finish-pr'), args)
-  const fd = openSync(outFile, 'w')
-  let child: ChildProcess
-  try {
-    child = spawn(cmd[0], cmd.slice(1), { stdio: ['ignore', fd, fd], detached: true })
-  } finally {
-    closeSync(fd)
-  }
-  const error = await started(child, cmd[0])
-  if (error) {
-    console.log(`FINISH-START-FAIL ${pr} ${error.replace(/\s+/g, ' ')}`)
-    return 1
-  }
-  console.log(`FINISH-STARTED ${pr} ${outFile}`)
-  return 0
-}
-
 async function done(repo: string, pr: number, values: { note?: string; run?: string; 'no-finish'?: boolean; 'not-main'?: string }): Promise<number> {
   const guard = guardWrite(repo, 'followup done', values['not-main'], { prs: [String(pr)] })
   if (guard.code !== 0) return guard.code
-  // 목록을 끝내고 같은 잠금 안에서 보드를 목록의 값(done)으로 쓴다(lib/followups.ts 의 「보드 반영」). 보드는 처음 마무리가 쓴 곳이다
-  const { value: { result, item }, board } = updateWithBoard(repo, pr, (items) => {
-    const made = markDone(items, pr, new Date().toISOString(), values.note?.trim() || null)
-    return { items: made.items, value: { result: made.result, item: made.items.find((one) => one.pr === pr) ?? null } }
-  })
-  if (result === 'missing') {
-    console.log(`FOLLOWUP-MISSING #${pr}`)
-    return 1
-  }
-  console.log(result === 'done' ? `FOLLOWUP-DONE #${pr}` : `FOLLOWUP-ALREADY #${pr}`)
-  if (board.startsWith('실패:')) console.log(`FOLLOWUP-BOARD-FAIL #${pr} ${board.slice('실패:'.length).trim()}`)
-  if (values['no-finish']) return 0
-  return restartFinish(repo, pr, values.run, values['not-main'], item)
+  // 끝내기와 마무리 다시 띄우기는 lib/followups.ts 의 「끝내기」 가 맡는다. 배포 뒤 확인의 통과도 같은 함수를 부른다
+  const finished = await finishFollowup(repo, pr, { note: values.note, run: values.run, notMain: values['not-main'], noFinish: values['no-finish'] })
+  for (const line of finished.lines) console.log(line)
+  return finished.ok ? 0 : 1
 }
 
 async function main(argv: string[]): Promise<number> {

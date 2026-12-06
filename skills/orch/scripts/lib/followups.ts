@@ -17,14 +17,23 @@
 //        배포됐는지 다시 본다(lib/deploy.ts 의 deployVerdict, 배포 실행 목록은 틱마다 한 번). 성공이면 success 로 적는다.
 //        배포 설정이 없으면 다시 보지 않는다. 마무리가 none 으로 적어 머지 즉시 확인한 것으로 보기 때문이다
 //     2. 배포를 확인했고 알리지 않은 항목을 모두 묶어 Run 에 FOLLOWUP-READY 한 번을 보낸다(core/followups.ts 의 noticeText).
+//        보드의 미러 줄에 배포 뒤 확인이 붙은 항목은 빼고 알리지 않는다. 확인이 통과하면 finishFollowup 으로 끝난다(lib/step-checks.ts)
 //        보낸 뒤에만 notified_at 을 적는다. 보내지 못하면 다음 틱이 다시 보낸다. 알린 항목은 다시 알리지 않는다
 //     목록 파일이 없으면 gh 와 Orca 를 부르지 않는다.
+//
+// 끝내기(finishFollowup): `orch followup done` 과 배포 뒤 확인의 통과가 함께 쓴다. 목록을 끝내고 같은 잠금 안에서 보드를 쓴 뒤
+//     그 PR 의 마무리(finish-pr.ts)를 백그라운드로 다시 띄워 지시서 정리, 업무 완료, 보드 done 까지 가게 한다.
+//     pid 파일은 처음 마무리가 쓴 것(항목의 pid_file)이고, 없으면 <orch 루트>/queue/finish-<PR>.pid 다. 출력은 그 옆 finish-<PR>.out 이다.
+//     같은 PR 의 마무리가 이미 돌면 다시 돌기 표시(lib/finish-claim.ts 의 askRerun)만 남긴다.
+//     다시 띄우는 마무리에는 처음 마무리의 옵션(finish_args)을 그대로 주고, run 을 주면 그 값이 앞선다
 
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { spawn } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
+import { closeSync, existsSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { withOwnerLock } from './owner-lock.ts'
 import {
-  boardItemId, boardTitle, dueFollowups, markDeployed, markNotified, noticeText, parseFollowups, pruneFollowups, undeployedFollowups,
+  boardItemId, boardTitle, checkedFollowupPrs, dueFollowups, markDeployed, markDone, markNotified, noticeText, parseFollowups, pruneFollowups, undeployedFollowups,
 } from '../core/followups.ts'
 import type { Followup } from '../core/followups.ts'
 import { BOARD_BIN, boardPath, staleBoardWrite } from './board-file.ts'
@@ -35,6 +44,9 @@ import { gh } from './gh.ts'
 import { git } from './git.ts'
 import { makeParent, pathOf } from './paths.ts'
 import { run, scriptCommand } from './proc.ts'
+import { scriptPath } from './commands.ts'
+import { askRerun } from './finish-claim.ts'
+import { pidFileAlive } from './process.ts'
 
 export type { Followup } from '../core/followups.ts'
 
@@ -206,6 +218,18 @@ export type TickDeps = {
   notify: (run: string, text: string) => { ok: true } | { ok: false; error: string }
   deployed?: (merge: string) => boolean
   now?: () => string
+  // 배포 뒤 확인이 붙은 미러 줄의 PR. 없으면 기본 보드에서 읽는다
+  checked?: ReadonlySet<number>
+}
+
+// 기본 보드에서 배포 뒤 확인이 붙은 미러 줄의 PR. 보드를 읽지 못하면 빈 집합이다(알림을 잃지 않는 쪽)
+function checkedOnBoard(repo: string): Set<number> {
+  try {
+    const file = boardPath(repo)
+    if (!existsSync(file)) return new Set()
+    const raw = JSON.parse(readFileSync(file, 'utf8')).items
+    return checkedFollowupPrs(Array.isArray(raw) ? raw : Object.values(raw ?? {}))
+  } catch { return new Set() }
 }
 
 export type TickResult = { deployed: number[]; notified: number[]; error: string | null }
@@ -224,7 +248,7 @@ export function followupTick(repo: string, deps: TickDeps): TickResult {
     result.deployed = confirmed
   }
   if (!deps.run) return result
-  const due = dueFollowups(loadFollowups(repo))
+  const due = dueFollowups(loadFollowups(repo), deps.checked ?? checkedOnBoard(repo))
   if (due.length === 0) return result
   const sent = deps.notify(deps.run, noticeText(due))
   if (!sent.ok) {
@@ -236,4 +260,70 @@ export function followupTick(repo: string, deps: TickDeps): TickResult {
   updateFollowups(repo, (items) => ({ items: markNotified(items, prs, now()), value: null }))
   result.notified = prs
   return result
+}
+
+export type FinishOptions = { note?: string | null; run?: string; notMain?: string; noFinish?: boolean }
+export type FinishResult = { result: 'done' | 'already' | 'missing'; board: string; lines: string[]; ok: boolean }
+
+// 머리 주석의 「끝내기」. lines 는 `orch followup done` 이 그대로 내는 결과 줄이다. 마무리를 띄우지 못하면 ok 가 false 다
+export async function finishFollowup(repo: string, pr: number, options: FinishOptions = {}): Promise<FinishResult> {
+  const { value: { result, item }, board } = updateWithBoard(repo, pr, (items) => {
+    const made = markDone(items, pr, new Date().toISOString(), options.note?.trim() || null)
+    return { items: made.items, value: { result: made.result, item: made.items.find((one) => one.pr === pr) ?? null } }
+  })
+  if (result === 'missing') return { result, board, lines: [`FOLLOWUP-MISSING #${pr}`], ok: false }
+  const lines = [result === 'done' ? `FOLLOWUP-DONE #${pr}` : `FOLLOWUP-ALREADY #${pr}`]
+  if (board.startsWith('실패:')) lines.push(`FOLLOWUP-BOARD-FAIL #${pr} ${board.slice('실패:'.length).trim()}`)
+  if (options.noFinish) return { result, board, lines, ok: true }
+  const finish = await restartFinish(repo, pr, options.run, options.notMain, item)
+  return { result, board, lines: [...lines, finish.line], ok: finish.ok }
+}
+
+// 띄운 마무리가 실제로 시작했는지 기다린다. 띄운 뒤 부른 쪽이 끝나도 마무리는 이어 돈다
+function started(child: ChildProcess, name: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    child.once('error', (e) => resolve(`${name} 를 실행하지 못했다: ${e.message}`))
+    child.once('spawn', () => {
+      child.unref()
+      resolve(null)
+    })
+  })
+}
+
+// 처음 마무리의 옵션(finish_args)에서 --run 을 뺀다. --run 을 주면 그 값이 앞선다
+function withoutRun(args: string[]): string[] {
+  const out: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--run') { i += 1; continue }
+    if (args[i].startsWith('--run=')) continue
+    out.push(args[i])
+  }
+  return out
+}
+
+async function restartFinish(repo: string, pr: number, runId: string | undefined, notMain: string | undefined, item: Followup | null): Promise<{ ok: boolean; line: string }> {
+  // 처음 마무리가 --finish-log-dir 로 다른 pid 파일을 썼으면 그 파일을 봐야 도는 마무리를 알아본다(PR 558 리뷰)
+  const pidFile = item?.pid_file ?? join(pathOf('queue', repo), `finish-${pr}.pid`)
+  const dir = dirname(pidFile)
+  makeParent(join(dir, 'x'), repo)
+  // 도는 마무리가 이미 대기 경로를 지났을 수 있어, 끝날 때 한 번 더 돌게 표시를 남긴다(규칙은 lib/finish-claim.ts 머리 주석).
+  // 표시를 먼저 쓰고 pid 를 본다. 살아 있으면 그 마무리가 끝내기 전에 표시를 본다. 아니면 표시를 둔 채 새 마무리를 띄운다.
+  // 새 마무리는 실행권을 잡으면 표시를 지우고, 끝나던 마무리가 아직 쥐고 있어 잡지 못하면 그 마무리가 놓은 뒤 표시를 보고 한 번 더 돈다
+  askRerun(repo, pr)
+  if (pidFileAlive(pidFile)) return { ok: true, line: `FINISH-RUNNING ${pr} ${pidFile}` }
+  const outFile = join(dir, `finish-${pr}.out`)
+  const finishArgs = item?.finish_args ?? []
+  const replay = runId ? withoutRun(finishArgs) : finishArgs
+  const args = [String(pr), '--repo', repo, '--pid-file', pidFile, ...replay, ...(runId ? ['--run', runId] : []), ...(notMain !== undefined ? ['--not-main', notMain] : [])]
+  const cmd = scriptCommand(process.env.FINISH_PR || scriptPath('finish-pr'), args)
+  const fd = openSync(outFile, 'w')
+  let child: ChildProcess
+  try {
+    child = spawn(cmd[0], cmd.slice(1), { stdio: ['ignore', fd, fd], detached: true })
+  } finally {
+    closeSync(fd)
+  }
+  const error = await started(child, cmd[0])
+  if (error) return { ok: false, line: `FINISH-START-FAIL ${pr} ${error.replace(/\s+/g, ' ')}` }
+  return { ok: true, line: `FINISH-STARTED ${pr} ${outFile}` }
 }

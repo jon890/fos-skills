@@ -13,7 +13,7 @@
 //           배포 실행 시각 자료가 없어 정렬 시각은 머지 시각(할 일은 목록에 넣은 시각)으로 대신한다
 //   merge   다른 세션 PR 연결 기록(lib/board-follow-state.ts)의 pending(다음 틱을 기다림)과 held(알리고 붙이지 않음) PR 도 머지 사건이다.
 //           skipped, ignored, linked 는 보이지 않는다. 고칠 명령은 held 면 무시나 첫 미완료 기능 단계 끝내기, pending 이면 `orch board follow` 다
-// 되돌린 PR(auto-undone)은 머지 사건에서 뺀다. 확인이 붙은 단계 빼기는 배포 뒤 확인이 더한다.
+// 되돌린 PR(auto-undone)은 머지 사건에서 뺀다. 배포 뒤 확인(checks 칸)이 붙은 열린 단계는 루프가 끝내므로 배포 사건(배포 단계, 배포 뒤 할 일 미러 줄)에서 뺀다.
 //
 // 시간 예산: deadline(Date.now() 기준 시각)을 주면 외부 조회 앞마다 넘었는지 보고 EventsTimeout 을 던진다.
 import { existsSync, readFileSync } from 'node:fs'
@@ -22,7 +22,8 @@ import { parseStep } from '../../../../extensions/work-board/hooks/register.js'
 import { parseEventTag, stageTag } from '../../../../extensions/work-board/hooks/event-tags.js'
 import { prNumbers, prSteps, isWorkerReportStep, type BoardItem, type BoardStep } from '../core/board.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
-import { deployedValue, boardItemId, parseFollowups, type Followup } from '../core/followups.ts'
+import { deployedValue, boardItemId, followupStepPr, parseFollowups, type Followup } from '../core/followups.ts'
+import { stepChecksOf } from '../core/step-check.ts'
 import { eventKinds, eventNumbers, prStages } from '../core/milestones.ts'
 import { parseStepMark } from '../../../../extensions/work-board/hooks/step-marks.js'
 import { context, doneSteps, payload } from '../core/completion.ts'
@@ -71,7 +72,6 @@ export class EventsTimeout extends Error {}
 
 export const EVENTS_COMMAND = '`orch board events`'
 
-const FOLLOWUP_LABEL = /^\s*\d+[.)]?\s+(?:\[[a-z]+(?::[^\]]*)?\]\s+)?배포 뒤 확인 \(PR (\d+)\) · /
 
 function stepsOf(item: BoardItem): BoardStep[] {
   const [, lines] = stepSource(item)
@@ -161,7 +161,8 @@ export function collectEvents(src: EventSources): BoardEvent[] {
       const tag = parseEventTag(step.text)?.event
       return tag ? tag === 'deploy' : stageTag(step.text) === 'deploy' || kinds.get(step.number) === 'deploy'
     }
-    const deploys = open.filter(isDeploy).map((step) => {
+    const checked = new Set(stepChecksOf(item).map((one) => one.step))
+    const deploys = open.filter((step) => isDeploy(step) && !checked.has(step.number)).map((step) => {
       const tag = parseEventTag(step.text)
       // 태그 없는 배포 단계는 board-sync 처럼 마지막으로 머지된 PR 의 배포로 끝난다. 아직 반영하지 않은 PR 이 있으면 그 PR 들이 모두 머지돼야
       // 하고 가장 늦게 머지된 것을 본다. 모두 반영했으면 merged-pr 의 마지막 PR 이다
@@ -240,7 +241,8 @@ export function collectEvents(src: EventSources): BoardEvent[] {
     const fix = followup.done_at ? null : `orch followup done ${followup.pr}`
     const base = { kind: 'deploy' as const, pr: String(followup.pr), at: followup.added_at, text: `PR #${followup.pr} 배포 뒤 확인` }
     const own = followup.board_item ? byId.get(followup.board_item) : undefined
-    const step = own ? stepsOf(own).find((one) => !one.done && FOLLOWUP_LABEL.exec(one.text)?.[1] === String(followup.pr)) : undefined
+    const checked = own ? new Set(stepChecksOf(own).map((one) => one.step)) : new Set<number>()
+    const step = own ? stepsOf(own).find((one) => !one.done && followupStepPr(one.text) === followup.pr && !checked.has(one.number)) : undefined
     if (own && step) events.push({ ...base, item: own.id, fix: fix ?? stepFix(own.id, step.number) })
     const alone = byId.get(boardItemId(followup.pr))
     if (!followup.board_item && alone) events.push({ ...base, item: alone.id, fix: fix ?? `orch board set ${alone.id} done` })

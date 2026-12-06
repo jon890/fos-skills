@@ -21,6 +21,9 @@
 //
 // 끝난 항목은 DONE_KEEP_DAYS(30일) 동안 남긴다. 그 안에 마무리를 다시 돌려도 후속 검증을 끝난 것으로 본다.
 
+import { stepSource } from '../../../../modules/work-board/item.ts'
+import { stepChecksOf } from './step-check.ts'
+
 export type FollowupDeploy = 'success' | 'none' | 'failure' | 'timeout'
 export const FOLLOWUP_DEPLOYS: readonly FollowupDeploy[] = ['success', 'none', 'failure', 'timeout']
 export const DONE_KEEP_DAYS = 30
@@ -86,9 +89,32 @@ export function openFollowups(items: Followup[]): Followup[] {
   return items.filter((item) => !item.done_at)
 }
 
-// 배포를 확인했고 아직 알리지 않은 항목
-export function dueFollowups(items: Followup[]): Followup[] {
-  return openFollowups(items).filter((item) => deployedValue(item.deploy) && !item.notified_at)
+// 배포를 확인했고 아직 알리지 않은 항목. checked 의 PR 은 배포 뒤 확인이 붙은 미러 줄이라 확인이 끝낼 때까지 알리지 않는다(스펙 DECISION18)
+export function dueFollowups(items: Followup[], checked: ReadonlySet<number> = new Set()): Followup[] {
+  return openFollowups(items).filter((item) => deployedValue(item.deploy) && !item.notified_at && !checked.has(item.pr))
+}
+
+// 보드 미러 줄(lib/followups.ts 의 mirrorStep)의 PR. `N. [wait] 배포 뒤 확인 (PR 123) · …` 꼴이다
+const FOLLOWUP_STEP = /^\s*\d+[.)]?\s+(?:\[[a-z]+(?::[^\]]*)?\]\s+)?배포 뒤 확인 \(PR (\d+)\) · /
+export function followupStepPr(text: string): number | null {
+  const match = FOLLOWUP_STEP.exec(text)
+  return match ? Number(match[1]) : null
+}
+
+// 배포 뒤 확인이 붙은 열린 미러 줄의 PR. 보드 항목은 board.json 의 값 그대로 받는다
+export function checkedFollowupPrs(items: Record<string, unknown>[]): Set<number> {
+  const prs = new Set<number>()
+  for (const item of items) {
+    if (item.status === 'done') continue
+    const checks = new Set(stepChecksOf(item).map((one) => one.step))
+    if (!checks.size) continue
+    for (const line of stepSource(item)[1]) {
+      const number = /^\s*(\d+)[.)]?\s/.exec(line.text)?.[1]
+      const pr = followupStepPr(line.text)
+      if (!line.done && number !== undefined && checks.has(Number(number)) && pr !== null) prs.add(pr)
+    }
+  }
+  return prs
 }
 
 // 배포를 아직 확인하지 못한 항목. 루프가 배포 설정이 있을 때 다시 확인한다

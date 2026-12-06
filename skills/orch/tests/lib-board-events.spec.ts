@@ -189,6 +189,15 @@ describe('배포 사건', () => {
     assert.deepEqual(collectEvents(sources([item('20, 12', '')], { deployed })).map((e) => e.pr), ['20'])
   })
 
+  test('배포 뒤 확인이 붙은 열린 단계는 루프가 끝내므로 배포 사건에서 뺀다', () => {
+    const check = (step: number) => ({ step, run: 'gh pr view 1', expect: 'MERGED', pr: '20', attachedAt: '2026-12-06T00:00:00Z' })
+    const events = collectEvents(sources([
+      { id: 'deploy', status: 'doing', pr: '20', stages: 'merge=1,deploy=2', details: ['✓ 1. [merge] PR 머지', '2. [deploy] 배포'], checks: [check(2)] },
+      { id: 'host', status: 'wait', details: ['✓ 1. 구현', '2. [wait] 배포 뒤 확인 (PR 30) · 버전 확인'], checks: [check(2)] },
+    ], { deployed: (commit) => commit === 'c20', followups: () => [followup({ board_item: 'host' })] }))
+    assert.deepEqual(events, [])
+  })
+
   test('배포 전 PR, 배포 설정이 없는 저장소, 배포를 확인하지 못한 할 일, 끝난 단계는 내지 않는다', () => {
     const items: BoardItem[] = [
       { id: 'deploy', status: 'doing', pr: '20', stages: 'merge=1,deploy=2', details: ['✓ 1. [merge] PR 머지', '2. [deploy] 배포'] },
