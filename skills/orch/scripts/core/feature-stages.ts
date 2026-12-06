@@ -57,6 +57,16 @@ export function featureStageOfLine(text: string): FeatureStage | undefined {
   return parsed?.length === 1 ? parsed[0] : undefined
 }
 
+// 열린 기능 단계 줄 가운데 next 단계를 이미 맡은 줄. implementation 은 차수가 같거나 뒤인 줄이다(1/4 가 열려 있으면 1/1 을 더하지 않는다).
+// 머지 반영이 다음 단계 줄을 더하기 전(advanceLines)과 보드의 feature-advance 가 같은 판정을 쓴다
+export function openFeatureStageLine<T extends { text: string; done: boolean }>(steps: T[], next: FeatureStage): T | undefined {
+  return steps.find((step) => {
+    if (step.done) return false
+    const stage = featureStageOfLine(step.text)
+    return stage?.name === next.name && (next.name !== 'implementation' || stage.part! >= next.part!)
+  })
+}
+
 export function isFeatureItem(item: Record<string, unknown>): boolean {
   return Boolean(item.feature || item['feature-final-pr'] || item['feature-final-report']) || [item.details, item.next].some((lines) =>
     (Array.isArray(lines) ? lines : String(lines ?? '').split('\n')).some((line) =>
@@ -105,7 +115,8 @@ export function featurePlanProblem(item: BoardItem, steps: BoardStep[], source: 
   return null
 }
 
-// 기능 단계 줄(covered, 그 단계 stages)을 끝낼 때의 계획. 끝낼 줄 번호, 더할 `[ask] 기능 <다음 단계>` 줄(같은 줄이 이미 있으면 null), 상태다.
+// 기능 단계 줄(covered, 그 단계 stages)을 끝낼 때의 계획. 끝낼 줄 번호, 더할 `[ask] 기능 <다음 단계>` 줄, 상태다.
+// 같은 줄이 이미 있거나 다음 단계를 맡은 열린 줄(openFeatureStageLine)이 있으면 더할 줄은 null 이고 그 줄이 다음 단계다.
 // worker PR 머지 반영(featureMergePlan)과 다른 세션 PR 연결(core/feature-link.ts)이 함께 쓴다
 export function advanceLines(steps: BoardStep[], covered: BoardStep[], stages: FeatureStage[]) {
   const owned = new Set(covered.map((step) => step.number))
@@ -114,7 +125,8 @@ export function advanceLines(steps: BoardStep[], covered: BoardStep[], stages: F
   const status: 'doing' | 'done' = next || steps.some((step) => !step.done && !owned.has(step.number)) ? 'doing' : 'done'
   return {
     done: covered.filter((step) => !step.done).map((step) => step.number), status, lastStage: !next,
-    add: add && !steps.some((step) => step.text.replace(/^\s*\d+[.)]?\s+/, '') === add) ? add : null,
+    add: add && !steps.some((step) => step.text.replace(/^\s*\d+[.)]?\s+/, '') === add) &&
+      !openFeatureStageLine(steps.filter((step) => !owned.has(step.number)), next!) ? add : null,
   }
 }
 
