@@ -124,7 +124,7 @@ worker 가 `worker-ask` 로, 코디네이터가 사용자에게 묻는 결정 �
 | `remote` | `host` | ssh 별칭 하나. 영문이나 숫자로 시작하고 영문, 숫자, 밑줄, 점, 하이픈만 쓴다. `commands` 와 함께 둔다 | 없음(원격 실행 꺼짐) | 이 저장소의 무거운 검사를 보낼 원격 호스트. 이 별칭이 허용 목록이고, 호출 옵션이나 환경 변수로 바꿀 수 없다. 보내기 직전에 `ORCH_DIR` 를 보지 않는 기본 자리의 설정을 다시 읽어 확인한다. 동작은 `skills/orch/scripts/slot/heavy-slot.ts` 머리 주석의 "원격 실행" 이 소유한다 |
 | `remote` | `commands` | 비지 않은 JS 정규식 문자열의 비지 않은 목록 | 없음 | 원격 대상 명령. 명령 조각 하나라도 맞으면 대상이다 |
 | `remote` | `when` | `always` 나 `busy` | `always` | `always` 는 맥이 한가해도 원격에서, `busy` 는 맥 상태가 닫혔을 때만 원격에서 돈다 |
-| `remote` | `slots` | 양의 정수 | 2 | 그 호스트의 동시 실행 상한. 같은 호스트를 쓰는 저장소끼리 값이 다르면 기다리는 등록 가운데 가장 작은 값을 쓴다 |
+| `remote` | `slots` | 양의 정수 | 2 | 그 호스트의 동시 실행 상한. 같은 호스트를 쓰는 저장소끼리 값이 다르면 그 호스트 대기열의 등록 가운데 가장 작은 값을 쓴다 |
 | `remote` | `node` | `22` 나 `22.12` 같은 버전 문자열 | 없음(보지 않는다) | 원격 node 버전. 앞자리부터 맞지 않으면 원격 준비 실패로 보고 맥에서 돈다 |
 | `remote` | `secrets` | 환경 변수 이름 문자열 목록 | 빈 목록 | 원격 검사에 필요한 비밀값의 이름. 값은 보내지 않는다. `orch doctor` 의 준비 목록에만 쓴다 |
 | `heavy` | `wait_idle` | 비지 않은 JS 정규식 문자열 목록(빈 목록 허용) | 빈 목록 | 자리를 잡기 전에, 명령줄이 이 정규식에 맞는 프로세스가 없을 때까지 기다린다. 이미지 빌드처럼 대기열 밖에서 도는 무거운 프로세스가 대상이다 |
@@ -241,7 +241,7 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 | `board-auto-notified.json` | 자동 반영 알림을 보낸 기록. 열쇠는 `<보드 실경로>#<항목 id>` 이고 값은 `<종류>:<PR>@<at>` 이다. 적은 값과 다르면 새 반영이다. 보낸 뒤에 적는다. 형식은 `skills/orch/scripts/lib/board-auto-notice.ts` 머리 주석이 소유한다 | 보드에 없는 항목의 값은 쓸 때 지운다 |
 | `repo-visibility.json` | 저장소마다 기억한 GitHub 공개 여부 `{<공통 git 폴더의 실제 경로>: {visibility, at}}`. visibility 는 `public`, `private`, `unknown`(읽지 못함), at 은 ms 다. 비공개 낱말 검사(worker 훅, 머지 전 검사, doctor)가 쓴다. 옆 파일에 쓴 뒤 rename 한다. 형식과 기한은 `skills/orch/scripts/lib/private-words.ts` 머리 주석이 소유한다 | 지우지 않는다. 읽은 값은 1시간, `unknown` 은 10분이 지나면 다음 조회가 덮는다 |
 | `heavy-slot/` | 맥 공용 무거운 검사 대기열. 등록 `<pid>.json`(`weight` 칸 포함), 잠금 `queue.lock`, 허용량 `allowance.state`(`{capacity, raisedAt}`). 모든 저장소가 함께 쓴다. 형식과 규칙은 `skills/orch/scripts/slot/heavy-slot.ts` 머리 주석이 소유한다 | 끝난 pid 의 등록은 다음 검사가 회수한다. 허용량은 기다리는 검사가 없을 때 반납하면 줄어든다 |
-| `remote-slot/<별칭>/` | 원격 호스트별 검사 대기열. 등록 `<pid>.json`(`slots` 칸이 그 저장소의 `remote.slots`), 잠금 `queue.lock`. 같은 별칭을 쓰는 저장소가 함께 쓴다. 맥 상태를 보지 않는다 | 끝난 pid 의 등록은 다음 검사가 회수한다 |
+| `remote-slot/<호스트>/` | 원격 호스트별 검사 대기열. 폴더 이름은 별칭이 `ssh -G` 에서 가리키는 실제 호스트(소문자)다. 등록 `<pid>.json`(`slots` 칸이 그 저장소의 `remote.slots`), 잠금 `queue.lock`. 같은 호스트를 쓰는 저장소가 다른 별칭을 써도 함께 쓴다. 맥 상태를 보지 않는다 | 끝난 pid 의 등록은 다음 검사가 회수한다 |
 | `capacity/` | 맥 상태 판단의 기록. 잠금 `lock`, 최근 3분 표본 `samples.json`, 열림과 닫힘 상태 `state.json`, 판단마다 한 줄인 `log.jsonl`(CPU 여유, 메모리 free, 1분 load, 상태), 기록 정리 시각 `log-pruned`. 형식은 `skills/orch/scripts/lib/machine-capacity.ts` 머리 주석이 소유한다 | 표본은 3분, `log.jsonl` 은 하루가 지나면 지운다. 깨진 파일은 지우고 닫힘에서 다시 시작한다 |
 | `worker-launch/` | 모든 저장소가 공유하는 worker 띄우기 잠금, 마지막 증원 `allowance.json`, Orca 목록에 반영되기 전 자리 예약 `start-*.json` | 다음 요청이 확인한 시작이나 시한이 지난 기록을 회수한다 |
 | `codex-latest.json` | `orch doctor` 가 읽은 Codex CLI 최신 버전 `{version, at}`(ms). `skills/orch/scripts/doctor/codex-version.ts` 가 쓴다 | 12시간이 지나면 다음 doctor 가 다시 읽어 덮는다 |

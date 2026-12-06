@@ -203,6 +203,25 @@ describe('원격 실행 결과', () => {
     assert.equal(got.code, 5)
   })
 
+  test('검사가 줄바꿈 없이 표준 오류를 끝내도 실패 코드를 검사 결과로 보고 맥에서 다시 돌리지 않는다', async () => {
+    setConfig({ remote: REMOTE })
+    check("printf partial >&2\nexit 3")
+    const got = await slot(['--', './check.sh'])
+    assert.equal(got.code, 3, got.stderr)
+    assert.match(got.stderr, /partial\n/)
+    assert.doesNotMatch(got.stderr, /orch-remote: |맥에서 돈다/)
+    assert.equal(records()[0].result, 'failed')
+  })
+
+  test('when 이 busy 인데 원격이 안 되면 맥 대기열로 돌아와 돈다', async () => {
+    setConfig({ remote: { ...REMOTE, when: 'busy' } })
+    const got = await slot(['--', './check.sh'], { HEAVY_SLOT_DIR: '', ORCH_CAPACITY_FORCE: 'cpu', HEAVY_STATE_WAIT: '0.2', FAKE_SSH_MODE: 'fail' })
+    assert.equal(got.code, 0, got.stderr)
+    assert.equal(got.stdout.trim(), repo)
+    assert.match(got.stderr, /안 돼 맥에서 돈다/)
+    assert.equal(sshCalls().length, 1)
+  })
+
   test('접속이 실패하면 이유를 내고 맥 대기열에서 돈다', async () => {
     setConfig({ remote: REMOTE })
     const got = await slot(['--', './check.sh'], { FAKE_SSH_MODE: 'fail' })

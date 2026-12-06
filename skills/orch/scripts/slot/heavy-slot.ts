@@ -29,7 +29,8 @@
 //     remote.commands 에 맞으며 heavy.local_only 에 맞지 않으면 원격 대상이다. remote 절이 없으면 원격 경로를 타지 않는다.
 //     설정은 ORCH_DIR 를 보지 않는 기본 orch 루트의 config.json 에서 읽는다. 호스트를 바꾸는 옵션과 환경 변수는 없다.
 //     when 이 always(기본)면 바로, busy 면 맥 상태가 닫혔을 때 원격으로 간다. 원격 검사는 맥 대기열의 자리와 맥 상태를 쓰지 않고
-//     머신 폴더 remote-slot/<별칭>/ 의 대기열(자리 remote.slots, 기본 2. 등록마다 값이 다르면 가장 작은 값)에서 차례를 기다린다.
+//     머신 폴더 remote-slot/<실제 호스트>/ 의 대기열(자리 remote.slots, 기본 2. 등록마다 값이 다르면 가장 작은 값)에서 차례를 기다린다.
+//     실제 호스트는 `ssh -G` 의 hostname 이라 다른 별칭으로 같은 호스트를 써도 함께 센다. heavy.local_only 도 remote 와 같은 기본 자리 설정에서 읽는다.
 //     차례가 오면 설정을 다시 읽어 별칭이 같고 여전히 대상일 때만 slot/remote-run.ts 로 보낸다. 끝나면 "heavy-slot: 원격 <별칭>(<hostname>)에서 돌았다" 를 내고
 //     원격 검사의 종료 코드로 끝난다. 원격이 안 되거나(접속, 준비 실패, 도는 중 끊김) 설정이 바뀌었으면 이유를 내고, 처음 부른 시각의 순서로
 //     맥 대기열에 등록해 돈다. 한 번 안 된 검사는 다시 원격으로 보내지 않는다. 시도마다 기록은 remote-run.ts 머리 주석이 소유한다
@@ -703,11 +704,13 @@ function watchCaller(pollMs: number): void {
 type RemotePlan = { remote: Remote; worktree: string; cwd: string }
 
 // 원격 실행을 한 번 시도한다(머리 주석의 "원격 실행"). 숫자면 그 종료 코드로 끝내고, fallback 이면 맥 대기열로 돌아간다
-async function tryRemote(plan: RemotePlan, heavy: Heavy, command: string[], pollMs: number): Promise<number | 'fallback'> {
+async function tryRemote(plan: RemotePlan, command: string[], pollMs: number): Promise<number | 'fallback'> {
   const alias = plan.remote.host
   const hostname = sshHostname(alias)
   const base = () => recordBase(plan.worktree, alias, hostname, command)
-  const queue = new Queue(join(machineDir(), 'remote-slot', alias), plan.remote.slots, { mode: 'remote', command: command.join(' ') })
+  // 자리는 별칭이 가리키는 실제 호스트마다 센다. 다른 별칭으로 같은 호스트를 써도 상한을 함께 센다(스펙 REQ18)
+  const key = (hostname ?? alias).toLowerCase().replace(/[^a-z0-9._-]/g, '_')
+  const queue = new Queue(join(machineDir(), 'remote-slot', key), plan.remote.slots, { mode: 'remote', command: command.join(' ') })
   try {
     await queue.register(false)
     let said = ''
@@ -724,19 +727,23 @@ async function tryRemote(plan: RemotePlan, heavy: Heavy, command: string[], poll
       process.stderr.write(`heavy-slot: 경고: 원격 ${alias} 를 함께 쓰는 저장소의 remote.slots 가 달라 가장 작은 ${queue.lastLimit} 을 쓴다\n`)
     }
     let now: Remote | null = null
+    let localOnly: RegExp[] = []
     try {
-      now = loadRemote(plan.cwd)
+      ;({ remote: now, localOnly } = loadRemote(plan.cwd))
     } catch {
       now = null
     }
-    if (!now || now.host !== alias || !remoteTarget(parts(command), now, heavy.local_only).remote) {
+    if (!now || now.host !== alias || !remoteTarget(parts(command), now, localOnly).remote) {
       const reason = '기다리는 사이 저장소 설정의 remote 가 바뀌었다'
       record(plan.worktree, { ...base(), result: 'mismatch', reason })
       process.stderr.write(`heavy-slot: ${reason}. 원격 ${alias} 로 보내지 않고 맥에서 돈다\n`)
       return 'fallback'
     }
+    if (stopSignal) return stopCode()
     const result = await runRemote(plan.worktree, now, command, (child) => {
       running = child
+      // 띄우는 사이에 신호가 왔으면 onSignal 이 끌 프로세스가 없었다. 바로 끈다
+      if (stopSignal && child.pid !== undefined) killGroup(child.pid, 'SIGTERM')
     }, guarded)
     running = null
     if (!stopSignal) clearTimeout(killTimer)
@@ -767,7 +774,7 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
   // 원격을 한 번 시도해 안 됐으면 이 검사는 다시 보내지 않고 맥에서 돈다
   let remoteTried = false
   if (plan && plan.remote.when === 'always') {
-    const got = await tryRemote(plan, heavy, command, pollMs)
+    const got = await tryRemote(plan, command, pollMs)
     if (got !== 'fallback') return got
     remoteTried = true
   }
@@ -821,7 +828,7 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
     // remote.when 이 busy 면 맥 상태가 닫혔을 때 맥 대기열 등록을 빼고 원격으로 간다. 자리를 잡으려 할 때마다 다시 본다(스펙 DECISION16, DECISION34)
     if (plan && !remoteTried && plan.remote.when === 'busy' && !observed.open) {
       await queue.cleanup()
-      const got = await tryRemote(plan, heavy, command, pollMs)
+      const got = await tryRemote(plan, command, pollMs)
       if (got !== 'fallback') return got
       remoteTried = true
       if (stopSignal) return stopCode()
@@ -908,14 +915,15 @@ async function main(argv: string[]): Promise<number> {
   const topDir = top.stdout.replace(/\n$/, '')
   const worktree = top.code === 0 && topDir ? real(topDir) : undefined
   let remote: Remote | null = null
+  let localOnly: RegExp[] = []
   try {
-    remote = loadRemote(cwd, (message) => new Usage(message))
+    ;({ remote, localOnly } = loadRemote(cwd, (message) => new Usage(message)))
   } catch (e) {
     if (!(e instanceof ConfigError || e instanceof Usage)) throw e
     process.stderr.write(`heavy-slot: ${e.message}\n`)
     return 2
   }
-  const target: Target = remoteTarget(parts(args.command), remote, heavy.local_only)
+  const target: Target = remoteTarget(parts(args.command), remote, localOnly)
   if (!target.remote && target.why === 'local-only') process.stderr.write('heavy-slot: heavy.local_only 에 맞아 원격으로 보내지 않는다\n')
   const plan: RemotePlan | null = target.remote && remote && worktree ? { remote, worktree, cwd } : null
   const queue = new Queue(dir, slots, {

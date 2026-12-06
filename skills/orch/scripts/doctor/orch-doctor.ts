@@ -556,7 +556,7 @@ export function remoteLines(repo: string, config: Config, hostnameOf: (alias: st
   const alias = remote.host
   const hostname = hostnameOf(alias)
   const lines: string[] = []
-  if (hostname === null || hostname === alias) {
+  if (hostname === null || hostname.toLowerCase() === alias.toLowerCase()) {
     lines.push(`REMOTE-ALIAS-MISSING ${alias}: ssh 설정(~/.ssh/config)에 이 별칭이 없다. Host ${alias} 를 더하거나 remote.host 를 고친다. 그 전까지 원격 검사는 접속에 실패해 맥에서 돈다`)
   }
   const lock = existsSync(join(repo, 'package-lock.json'))

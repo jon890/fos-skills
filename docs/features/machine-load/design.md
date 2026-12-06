@@ -23,7 +23,7 @@
 | REQ14 | PR4. `orch doctor` 와 heavy-checks 문서가 원격 대상 저장소의 준비 목록(node 버전, lockfile 설치 명령, 비밀값 필요 여부, 별칭)을 낸다 |
 | REQ16 | PR4. 원격 호스트는 실행 직전에 저장소 설정을 다시 읽은 `remote.host` 하나뿐이다. 옵션과 환경 변수로 바꾸는 경로를 만들지 않는다 |
 | REQ17 | PR4. 저장소 orch 루트 `state/remote-runs.jsonl` 에 시도마다 한 줄을 더한다. 별칭이 가리키는 실제 호스트는 `ssh -G <별칭>` 의 hostname 으로 적는다(접속하지 않는다) |
-| REQ18 | PR4. 머신 폴더 `remote-slot/<별칭>/` 에 같은 대기열 구조를 두고 자리 수를 `remote.slots`(기본 2)로 고정한다. 맥 상태는 보지 않는다 |
+| REQ18 | PR4. 머신 폴더 `remote-slot/<실제 호스트>/`(별칭을 `ssh -G` 로 푼 hostname)에 같은 대기열 구조를 두고 자리 수를 `remote.slots`(기본 2)로 고정한다. 맥 상태는 보지 않는다 |
 
 ## 책임과 경계
 

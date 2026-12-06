@@ -28,7 +28,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadConfig, section } from '../lib/config.ts'
-import { REMOTE_KEYS } from '../core/config.ts'
+import { HEAVY_KEYS, REMOTE_KEYS } from '../core/config.ts'
+import { compileHeavy } from '../core/heavy.ts'
 import { remoteSettings } from '../core/remote.ts'
 import type { Remote } from '../core/remote.ts'
 import { mainCheckout } from '../lib/git.ts'
@@ -37,6 +38,8 @@ import { pathOf } from '../lib/paths.ts'
 export const SSH_FAILED = 255
 export const SETUP_FAILED = 70
 const STALE_MINUTES = 24 * 60
+// 연결이 조용히 끊겨도(호스트 전원, 네트워크 변경) 1분 안에 255 로 끝나 맥으로 되돌아오게 한다(스펙 REQ13)
+export const SSH_OPTIONS = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4', '-T']
 
 export type RunResult = { kind: 'result'; code: number } | { kind: 'unavailable'; reason: string }
 export type RemoteRecord = {
@@ -56,9 +59,12 @@ export const shq = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`
 
 // 저장소 설정의 remote 절. ORCH_DIR 를 보지 않는 기본 orch 루트의 config.json 에서 읽는다(스펙 REQ16).
 // 없으면 null, 틀리면 ConfigError 다
-export function loadRemote(repo: string, badRegex?: (message: string) => Error): Remote | null {
+// localOnly 는 같은 파일의 heavy.local_only 다. 보내기 직전 확인도 같은 파일에서 함께 다시 읽는다
+export function loadRemote(repo: string, badRegex?: (message: string) => Error): { remote: Remote | null; localOnly: RegExp[] } {
   const config = loadConfig(repo, { file: pathOf('config', repo, '') })
-  return remoteSettings(section(config, 'remote', REMOTE_KEYS), badRegex)
+  const remote = remoteSettings(section(config, 'remote', REMOTE_KEYS), badRegex)
+  const localOnly = compileHeavy(section(config, 'heavy', HEAVY_KEYS), badRegex).local_only
+  return { remote, localOnly }
 }
 
 // 원격 셸 본문. lockHash 는 package-lock.json 의 sha256(없으면 null)이다
@@ -88,19 +94,35 @@ export function remoteScript(argv: string[], nonce: string, opts: { node?: strin
       'if [ ! -d "$c/node_modules" ]; then',
       '  t="$c.tmp.$$"',
       '  rm -rf "$t"',
-      `  mkdir -p "$t" && cp package.json package-lock.json "$t"/ && (cd "$t" && npm ci --ignore-scripts --no-audit --no-fund >&2) || { rm -rf "$t"; echo "heavy-slot: 원격 의존성 설치가 실패했다" >&2; exit ${SETUP_FAILED}; }`,
-      '  [ -d "$c" ] || mv "$t" "$c"',
+      `  mkdir -p "$t" && cp package.json package-lock.json "$t"/ && (cd "$t" && npm ci --ignore-scripts --no-audit --no-fund >&2) && mkdir -p "$t/node_modules" || { rm -rf "$t"; echo "heavy-slot: 원격 의존성 설치가 실패했다" >&2; exit ${SETUP_FAILED}; }`,
+      // mkdir 은 원자적이라 동시에 처음 설치한 둘 가운데 하나만 캐시를 채운다. 진 쪽은 자기 설치를 버린다
+      '  mkdir -p "$(dirname "$c")" && mkdir "$c" 2>/dev/null && mv "$t/node_modules" "$c/node_modules"',
       '  rm -rf "$t"',
       'fi',
       `[ -d "$c/node_modules" ] || exit ${SETUP_FAILED}`,
       `ln -s "$c/node_modules" node_modules || exit ${SETUP_FAILED}`,
     )
   }
+  // 검사는 따로 프로세스 그룹(set -m)으로 띄우고 wait 로 기다린다. 그래야 신호 처리가 바로 돌아 검사 그룹을 끈다.
+  // ssh -T 는 연결이 끊겨도 HUP 을 보내지 않으므로, 감시 루프가 처음 부모(sshd 쪽)가 사라지면 검사 그룹을 끈다
+  const stop = (code: number) => `'kill -TERM -"$p" 2>/dev/null; exit ${code}'`
   lines.push(
     'export HEAVY_SLOT_HELD=remote',
+    'pp=$PPID',
     `printf 'orch-remote: %s start\\n' "$n" >&2`,
-    argv.map(shq).join(' '),
+    'set -m',
+    `${argv.map(shq).join(' ')} </dev/null &`,
+    'p=$!',
+    'set +m',
+    `trap ${stop(129)} HUP`,
+    `trap ${stop(130)} INT`,
+    `trap ${stop(143)} TERM`,
+    "trap '' PIPE",
+    '( while kill -0 "$pp" 2>/dev/null && kill -0 "$p" 2>/dev/null; do sleep 2; done; kill -TERM -"$p" 2>/dev/null ) </dev/null >/dev/null 2>&1 &',
+    'w=$!',
+    'wait "$p"',
     'code=$?',
+    'kill "$w" 2>/dev/null',
     `printf 'orch-remote: %s exit %s\\n' "$n" "$code" >&2`,
     'exit "$code"',
   )
@@ -192,15 +214,18 @@ export function runRemote(
   const script = remoteScript(argv, nonce, { node: remote.node, lockHash: lockHash(worktree) })
   const marker = `orch-remote: ${nonce} `
   return new Promise((resolve) => {
-    const [cmd, ...args] = guard(['ssh', '-o', 'BatchMode=yes', '-T', remote.host, `sh -c ${shq(script)}`])
+    const [cmd, ...args] = guard(['ssh', ...SSH_OPTIONS, remote.host, `sh -c ${shq(script)}`])
     const child = spawn(cmd, args, { stdio: ['pipe', 'inherit', 'pipe', 'pipe'], detached: true })
     onSpawn(child)
     let started = false
     let exitCode: number | null = null
     let rest = ''
+    // 검사가 줄바꿈 없이 끝낸 표준 오류 뒤에 표시가 붙을 수 있다. 줄 안의 표시를 찾고 앞부분은 그대로 낸다
     const take = (line: string) => {
-      if (line.startsWith(marker)) {
-        const word = line.slice(marker.length).trim()
+      const at = line.indexOf(marker)
+      if (at >= 0) {
+        if (at > 0) process.stderr.write(`${line.slice(0, at)}\n`)
+        const word = line.slice(at + marker.length).trim()
         if (word === 'start') started = true
         else if (/^exit \d+$/.test(word)) exitCode = Number(word.slice('exit '.length))
         return
