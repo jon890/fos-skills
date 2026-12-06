@@ -10,6 +10,7 @@ orch slot heavy --exclusive -- ./bin/ci.sh
 
 **대기열은 맥 하나에 하나다.** 기본 폴더는 저장소 밖 머신 폴더(`~/.cache/orch/heavy-slot`)라 모든 저장소와 워크트리의 검사가 같은 줄에 선다.
 fos-assistant 의 Gradle 과 fos-skills 의 전체 테스트가 서로를 알고 함께 묶인다. 근거는 [맥 전체 부하 스펙](../../../docs/features/machine-load/spec.md)이다.
+fos-skills 의 `node scripts/run-tests.ts --changed` 는 전체로 바뀌거나, 플러그인 테스트를 돌거나, 고른 파일이 20개 이상이면 스스로 이 대기열을 거친다. 밖에서 다시 감싸지 않는다.
 
 ## 자리 수
 

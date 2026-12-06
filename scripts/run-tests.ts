@@ -12,6 +12,11 @@
 //   --tsc-only 는 반대로 tsc 만 돌고 테스트는 돌지 않는다. 타입만 확인할 때 쓴다. tsc 줄과 종료 코드는 전체 실행의 tsc 단계와 같다.
 //   --shard I/N 은 정렬한 node 파일을 N 개로 번갈아 나눠 I 번째(1부터)만 돈다. tsc 는 1번 shard 만 돈다.
 //   CI 가 job 여러 개로 나눠 돌 때 쓴다. 번갈아 나누면 무거운 파일이 한쪽에 몰리지 않는다(2개로 나눠 각 shard 의 파일별 시간 합 차이 8%, 2026-11-20 CI 기록).
+//   --changed 는 기준(--base, 기본 origin/main)과 갈라진 곳부터 바뀐 파일이 영향을 주는 테스트만 고른다. 고르는 규칙은 test-select.ts 가 소유한다.
+//   첫 줄에 `골라 돌리기: ...` 를 쓴다. 실행 설정이 바뀌었으면 전체를 돌고, `.claude-plugin/` 이나 SKILL.md 가 바뀌었으면
+//   `claude plugin test .` 도 같은 결과 폴더에서 `plugin test` 줄로 돈다. 고른 것이 없으면 「CI 에 맡긴다」 를 쓰고 0 이다.
+//   전체, 플러그인 테스트, 고른 파일이 많을 때는 HEAVY_SLOT_HELD 가 없으면 `orch slot heavy -- <같은 명령>` 으로 스스로 다시 띄운다.
+//   --list 는 돌지 않고 고른 목록만 낸다(대기열도 거치지 않는다).
 //
 // tsc:
 //   node 는 타입을 지우기만 해서 잘못된 속성 접근이 실행 때까지 드러나지 않는다. 저장소에 package.json 과
@@ -29,6 +34,8 @@
 //   node scripts/run-tests.ts skills/orch/tests/a.spec.ts  주어진 파일이나 glob, 폴더만 돌린다
 //   node scripts/run-tests.ts --tsc-only                  tsc 타입 검사만 돌린다(테스트 없음, 파일 인자와 함께 쓰지 않는다)
 //   node scripts/run-tests.ts --shard 1/2                  묶음을 둘로 나눈 첫째 몫과 tsc 를 돌린다
+//   node scripts/run-tests.ts --changed                    바뀐 파일이 영향을 주는 테스트만 돌린다(worker 검증)
+//   node scripts/run-tests.ts --changed --list             고른 목록만 낸다
 //   node scripts/run-tests.ts --background                 띄우고 결과 폴더를 출력한 뒤 바로 끝난다
 //   node scripts/run-tests.ts --wait "$DIR"                결과 폴더의 끝 줄을 기다린다
 //
@@ -38,6 +45,9 @@
 //                     node 단계는 파일 완료 보고가 SEC 초 동안 없을 때 끊고, 보고가 없는 파일을 모두 시간 초과로 센다
 //   --tsc-only        tsc 만 돈다. 파일 인자와 함께 줄 수 없다(2)
 //   --shard I/N       node 파일의 I 번째 몫만 돈다(1 <= I <= N). tsc 는 I 가 1 일 때만 돈다. --tsc-only 와 함께 줄 수 없다(2)
+//   --changed         바뀐 파일이 영향을 주는 테스트만 돈다. 파일 인자, --tsc-only, --shard 와 함께 쓰지 않는다(2)
+//   --base REF        --changed 의 기준 (기본 origin/main). 찾지 못하면 2
+//   --list            --changed 와 함께 고른 목록만 낸다
 //   --out DIR         결과 폴더 (기본: 임시 폴더 아래 새 폴더)
 //   --max-wait SEC    --wait 가 기다릴 최대 시간 (기본 540, Bash 도구의 600초 안)
 //
@@ -49,7 +59,9 @@
 //   0  모두 통과했다 (--background 는 띄우는 데 성공했다)
 //   1  실패한 것이 있다
 //   2  실행하지 못했다. 인자 오류, 대상 없음, 인자 없이 git 저장소 밖, 결과 폴더 없음, 실행기가 끝 줄 없이 멈췄다,
-//      SIGINT·SIGTERM 으로 중단됐다, 의존 설치가 package-lock.json 과 다르다(저장소 루트에서 npm ci)
+//      SIGINT·SIGTERM 으로 중단됐다, 의존 설치가 package-lock.json 과 다르다(저장소 루트에서 npm ci),
+//      --changed 의 기준을 찾지 못했다, 대기열을 거쳐야 하는데 orch 가 없다
+//   그 밖  --changed 가 대기열로 다시 띄운 실행의 종료 코드를 그대로 낸다
 //   3  --wait 가 최대 시간까지 끝 줄을 보지 못했다. 같은 명령으로 다시 기다린다
 
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
@@ -74,6 +86,7 @@ import { basename, dirname, join, normalize, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "./is-main.ts";
+import { headline, needsHeavy, selectInRepo, type Selection } from "./test-select.ts";
 
 // tsc 단계의 버전. 범위(@24)로 두면 로컬 캐시와 CI 가 어긋난다. 올릴 때는 이 두 값만 고친다.
 export const TYPESCRIPT = "typescript@5.9.3";
@@ -87,11 +100,26 @@ const REPORTER = fileURLToPath(new URL("./run-tests-reporter.ts", import.meta.ur
 const running = new Set<ChildProcess>();
 
 export type Shard = { index: number; count: number };
-type Options = { concurrency: number; timeout: number; out?: string; maxWait: number; background: boolean; tscOnly: boolean; shard?: Shard; wait?: string; patterns: string[] };
-export type Targets = { node: string[]; tsc: boolean };
+type Options = {
+  concurrency: number;
+  timeout: number;
+  out?: string;
+  maxWait: number;
+  background: boolean;
+  tscOnly: boolean;
+  shard?: Shard;
+  wait?: string;
+  changed: boolean;
+  base: string;
+  list: boolean;
+  patterns: string[];
+};
+export type Targets = { node: string[]; tsc: boolean; plugin?: boolean };
+const DEFAULT_BASE = "origin/main";
 
 export function parseArgs(argv: string[], parallelism = availableParallelism()): Options {
-  const opts: Options = { concurrency: Math.min(8, parallelism), timeout: 600, maxWait: 540, background: false, tscOnly: false, patterns: [] };
+  const opts: Options = { concurrency: Math.min(8, parallelism), timeout: 600, maxWait: 540, background: false, tscOnly: false, changed: false, base: DEFAULT_BASE, list: false, patterns: [] };
+  let baseGiven = false;
   const value = (i: number, name: string) => {
     if (i >= argv.length) throw new Error(`${name} 에 값이 없다`);
     return argv[i];
@@ -111,11 +139,20 @@ export function parseArgs(argv: string[], parallelism = availableParallelism()):
     else if (arg === "--background") opts.background = true;
     else if (arg === "--tsc-only") opts.tscOnly = true;
     else if (arg === "--shard") opts.shard = parseShard(value(++i, arg));
+    else if (arg === "--changed") opts.changed = true;
+    else if (arg === "--list") opts.list = true;
+    else if (arg === "--base") {
+      opts.base = value(++i, arg);
+      baseGiven = true;
+    }
     else if (arg.startsWith("-")) throw new Error(`모르는 옵션: ${arg}`);
     else opts.patterns.push(arg);
   }
   if (opts.tscOnly && opts.patterns.length) throw new Error(`--tsc-only 는 파일 인자와 함께 쓰지 않는다: ${opts.patterns.join(" ")}`);
   if (opts.tscOnly && opts.shard) throw new Error("--tsc-only 는 --shard 와 함께 쓰지 않는다");
+  if (!opts.changed && (baseGiven || opts.list)) throw new Error("--base 와 --list 는 --changed 와 함께 쓴다");
+  if (opts.list && opts.background) throw new Error("--list 는 --background 와 함께 쓰지 않는다");
+  if (opts.changed && (opts.patterns.length || opts.tscOnly || opts.shard)) throw new Error("--changed 는 파일 인자, --tsc-only, --shard 와 함께 쓰지 않는다");
   return opts;
 }
 
@@ -395,10 +432,22 @@ async function tscPhase(r: Runner) {
   r.record(ok, "tsc", seconds(started), exit.error ? `실행 실패 ${exit.error.code}` : why(exit), log);
 }
 
-async function run(opts: Options, cwd: string): Promise<number> {
+// .claude-plugin/ 이나 SKILL.md 를 바꾼 --changed 실행만 돈다(스펙 DECISION21). 인자 없는 전체 실행은 예전처럼 따로 부른다.
+async function pluginPhase(r: Runner) {
+  const log = join(r.out, "plugin.log");
+  writeFileSync(log, "");
+  const started = Date.now();
+  const exit = await runGroup(r, "claude", ["plugin", "test", "."], log);
+  const ok = exit.code === 0 && !exit.timedOut && !exit.error;
+  const reason = exit.error ? (exit.error.code === "ENOENT" ? "claude 가 없다" : `실행 실패 ${exit.error.code}`) : why(exit);
+  r.record(ok, "plugin test", seconds(started), reason, log);
+}
+
+async function run(opts: Options, cwd: string, preset?: Targets): Promise<number> {
   const started = Date.now();
   let targets: Targets;
-  if (opts.tscOnly) targets = { node: [], tsc: true };
+  if (preset) targets = preset;
+  else if (opts.tscOnly) targets = { node: [], tsc: true };
   else if (opts.patterns.length) targets = expand(opts.patterns, cwd);
   else {
     const found = discover(cwd);
@@ -409,7 +458,7 @@ async function run(opts: Options, cwd: string): Promise<number> {
     targets = found;
   }
   targets = pickShard(targets, opts.shard);
-  if (!targets.node.length && !targets.tsc) {
+  if (!targets.node.length && !targets.tsc && !targets.plugin) {
     console.error(`돌릴 테스트 파일이 없다: ${opts.patterns.length ? opts.patterns.join(" ") : "tests/ 아래 *.spec.ts"}`);
     return 2;
   }
@@ -419,7 +468,7 @@ async function run(opts: Options, cwd: string): Promise<number> {
   writeFileSync(summary, "");
   writeFileSync(join(out, PID_FILE), String(process.pid));
   console.log(
-    `결과 폴더: ${out} (node 파일 ${targets.node.length}개${targets.tsc ? ", tsc" : ""}, 동시 ${opts.concurrency}개${opts.shard ? `, shard ${opts.shard.index}/${opts.shard.count}` : ""})`,
+    `결과 폴더: ${out} (node 파일 ${targets.node.length}개${targets.tsc ? ", tsc" : ""}${targets.plugin ? ", plugin test" : ""}, 동시 ${opts.concurrency}개${opts.shard ? `, shard ${opts.shard.index}/${opts.shard.count}` : ""})`,
   );
 
   const stop = () => {
@@ -442,6 +491,7 @@ async function run(opts: Options, cwd: string): Promise<number> {
   await Promise.all([
     targets.tsc ? tscPhase(r) : undefined,
     targets.node.length ? nodePhase(r, targets.node, opts.concurrency) : undefined,
+    targets.plugin ? pluginPhase(r) : undefined,
   ]);
   const end = `${END_PREFIX}통과 ${passed}, 실패 ${failed}, 전체 ${passed + failed}, 걸린 시간 ${seconds(started).toFixed(1)}s`;
   appendFileSync(summary, end + "\n");
@@ -529,6 +579,83 @@ export function installMismatch(root: string): string | null {
   return null;
 }
 
+// 고른 것이 없는 --changed 실행의 결과 폴더. 첫 줄과 끝 줄만 남긴다.
+export function writeNothingRun(dir: string, line: string) {
+  const out = resolve(dir);
+  mkdirSync(out, { recursive: true });
+  appendFileSync(join(out, SUMMARY), `${line}\n${END_PREFIX}통과 0, 실패 0, 전체 0, 걸린 시간 0.0s\n`);
+}
+
+export type ChangedAction = { kind: "list" | "none" | "wrap" | "run"; lines: string[]; targets: Targets };
+
+// --changed 의 다음 할 일. 결과 폴더를 만들기 전에 정한다. --list 는 대기열을 거치지 않는다.
+export function changedAction(selection: Selection, opts: { list: boolean }, env: Record<string, string | undefined>): ChangedAction {
+  const targets: Targets = { node: selection.tests, tsc: selection.tsc, plugin: selection.plugin };
+  const lines = [headline(selection)];
+  if (opts.list) {
+    lines.push(...selection.tests);
+    if (selection.tsc) lines.push("tsc");
+    if (selection.plugin) lines.push("plugin test");
+    return { kind: "list", lines, targets };
+  }
+  if (!selection.full && !selection.tests.length && !selection.tsc && !selection.plugin) return { kind: "none", lines, targets };
+  if (needsHeavy(selection) && !env.HEAVY_SLOT_HELD) {
+    lines.push("골라 돌리기: 무거운 검사 대기열(orch slot heavy)을 거친다");
+    return { kind: "wrap", lines, targets };
+  }
+  return { kind: "run", lines, targets };
+}
+
+// 같은 인자로 orch slot heavy 아래에서 다시 띄우고 그 종료 코드를 낸다.
+function wrapHeavy(argv: string[]): Promise<number> {
+  const self = fileURLToPath(import.meta.url);
+  return new Promise((done) => {
+    const child = spawn("orch", ["slot", "heavy", "--", process.execPath, self, ...argv], { stdio: "inherit", env: childEnv() });
+    // 바깥 실행기만 신호를 받아도(runner.pid 로 끄는 경우) 대기열 자리를 쥔 안쪽 실행이 남지 않게 넘긴다.
+    const forward = (signal: NodeJS.Signals) => child.kill(signal);
+    process.on("SIGINT", forward);
+    process.on("SIGTERM", forward);
+    child.on("error", (error: NodeJS.ErrnoException) => {
+      console.error(
+        error.code === "ENOENT"
+          ? `run-tests: orch 가 없어 대기열을 거치지 못했다. orch slot heavy -- node scripts/run-tests.ts ${argv.join(" ")} 로 감싸 돈다`
+          : `run-tests: orch 를 띄우지 못했다(${error.code})`,
+      );
+      done(2);
+    });
+    child.on("exit", (code) => {
+      process.off("SIGINT", forward);
+      process.off("SIGTERM", forward);
+      done(code ?? 2);
+    });
+  });
+}
+
+async function runChanged(argv: string[], opts: Options, cwd: string): Promise<number> {
+  const all = discover(cwd);
+  if (!all) {
+    console.error(`git 저장소가 아니다: ${cwd}. --changed 는 git 으로 바뀐 파일을 찾는다`);
+    return 2;
+  }
+  let selection: Selection;
+  try {
+    selection = selectInRepo(cwd, opts.base, all.node);
+  } catch (error) {
+    console.error(`골라 돌리기: 바뀐 파일을 구하지 못했다(${(error as Error).message}). git fetch origin 으로 기준을 받거나 --base 로 기준을 준다`);
+    return 2;
+  }
+  const action = changedAction(selection, opts, process.env);
+  for (const line of action.lines) console.log(line);
+  if (action.kind === "list") return 0;
+  if (action.kind === "none") {
+    // --background 로 띄웠으면 --wait 가 기다리는 끝 줄을 남긴다. 없으면 「끝 줄 없이 멈췄다」 로 2 가 된다.
+    if (opts.out) writeNothingRun(opts.out, action.lines[0]);
+    return 0;
+  }
+  if (action.kind === "wrap") return wrapHeavy(argv);
+  return run(opts, cwd, action.targets);
+}
+
 async function main(argv: string[]): Promise<number> {
   let opts: Options;
   try {
@@ -544,6 +671,7 @@ async function main(argv: string[]): Promise<number> {
     return 2;
   }
   if (opts.background) return background(argv, opts);
+  if (opts.changed) return runChanged(argv, opts, process.cwd());
   return run(opts, process.cwd());
 }
 

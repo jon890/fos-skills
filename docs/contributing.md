@@ -22,12 +22,29 @@ claude plugin test .
 ```
 
 - `node scripts/run-tests.ts` 는 Node 24 이상에서 node 테스트와 tsc 타입 검사를 함께 돌아요. CI 는 같은 실행기를 여러 shard 로 나눠 돌려요.
-- `claude plugin test .` 는 `claude-code/testing` 을 쓰는 TypeScript 테스트를 돌려요. 로그인이나 API 키가 필요하지 않아요. 위 명령에 들지 않으니 따로 돌려요.
+- `claude plugin test .` 는 `claude-code/testing` 을 쓰는 TypeScript 테스트를 돌려요. 로그인이나 API 키가 필요하지 않아요. 인자 없는 전체 실행에는 들지 않아요.
+
+### 고치는 중의 검증
+
+worker 와 로컬 검증은 전체 대신 `--changed` 로 바뀐 파일이 영향을 주는 테스트만 돌려요. 전체 테스트는 CI 와 머지 전 검사가 맡아요.
+
+```bash
+node scripts/run-tests.ts --changed          # 기준(origin/main)과 갈라진 곳부터 바뀐 파일로 고른다
+node scripts/run-tests.ts --changed --list   # 돌리지 않고 고른 목록만 본다
+```
+
+- 바뀐 파일을 import 하거나 경로로 읽고 띄우는 테스트를 거슬러 찾아 골라요. 바뀐 `.ts` 가 있으면 tsc 도 돌아요.
+- 실행 설정(`package.json`, `package-lock.json`, `tsconfig*.json`, 실행기와 고르기 모듈)을 바꿨으면 전체를 돌아요. 목록은 `scripts/test-select.ts` 의 `RUNTIME_FILES` 가 가져요.
+- `.claude-plugin/` 아래나 `SKILL.md` 를 바꿨으면 `claude plugin test .` 도 같은 결과 폴더에서 돌아요.
+- 전체를 돌거나, 플러그인 테스트를 돌거나, 고른 파일이 20개 이상이면 스스로 `orch slot heavy` 대기열을 거쳐요. 밖에서 감싸지 않아도 돼요.
+- 고른 테스트가 0개면 `CI 에 맡긴다` 를 쓰고 종료 코드 0 으로 끝나요. 테스트가 통과했다는 뜻이 아니라 돌린 테스트가 없다는 뜻이에요.
+- 폴더를 통째로 훑는 문서 테스트처럼 파일을 이름으로 가리키지 않는 테스트는 놓칠 수 있어요. 변수로 다른 스킬 폴더를 가리킨 뒤 조각을 붙이는 경로(`join(SKILLS, "orch", "SKILL.md")`)도 같아요. 이런 테스트는 CI 가 잡아요.
 
 `run-tests.ts` 는 아래 옵션을 받아요. 사용법 전체는 파일 맨 위 설명에 있어요.
 
 | 하려는 일 | 명령 | 알아 둘 것 |
 | --- | --- | --- |
+| 바뀐 것만 | `node scripts/run-tests.ts --changed` | 기준은 `--base REF` 로 바꿔요. 커밋하지 않은 변경만 보려면 `--base HEAD` 예요 |
 | 한 파일이나 폴더만 | `node scripts/run-tests.ts skills/machine-cleanup/tests` | tsc 는 돌지 않아요 |
 | 타입만 | `node scripts/run-tests.ts --tsc-only` | 테스트는 돌지 않고, 파일 인자와 함께 줄 수 없어요 |
 | 동시 수 낮추기 | `node scripts/run-tests.ts --concurrency 4` | 기본은 CPU 수 이하, 최대 8이에요. worker 여럿이 함께 검증할 때 낮춰요 |

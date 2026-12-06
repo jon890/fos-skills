@@ -1,0 +1,377 @@
+// 바뀐 파일이 영향을 주는 테스트를 고른다. run-tests.ts --changed 가 부른다.
+//
+// 왜 필요한가:
+//   worker 가 고칠 때마다 전체 테스트(400개 넘는 파일)를 돌면 맥 하나에서 30분을 넘기도 한다. 바뀐 파일을 직접이나 간접으로 쓰는
+//   테스트만 돌고 전체는 CI 와 머지 전 검사에 맡긴다. 근거는 docs/features/test-speed/spec.md 의 REQ7 과 design.md 「골라 돌리기」 다.
+//
+// 바뀐 파일:
+//   `git merge-base HEAD <기준>` 부터 작업 트리까지의 변경(커밋한 것, 안 한 것 모두)과 추적하지 않는 새 파일이다. 이름 바꾸기는 지우기와 더하기로 센다.
+//
+// 그래프:
+//   git 이 추적하거나 무시하지 않는 코드 파일(.ts, .mts, .js, .mjs, .cjs)의 문자열을 모아 「이 파일을 쓰는 파일」 역방향 그래프를 만든다.
+//   TypeScript 로 파싱하지 않고 주석을 건너뛰며 문자열만 훑는다. 잘못 읽어 더 고르는 쪽은 괜찮고, 덜 고르는 쪽은 CI 가 받친다.
+//   - 문자열 하나: `/` 가 있거나 확장자로 끝나면 경로 후보다. import, export from, import(), new URL(..., import.meta.url) 이 여기 든다.
+//     `"scripts"` 같은 낱말 하나는 보지 않는다. 폴더 전체를 끌어와 너무 많이 고르기 때문이다.
+//   - 같은 호출 안의 문자열 조각: `join(ROOT, "skills", "orch", "SKILL.md")` 의 조각을 `/` 로 이어 한 번 더 본다.
+//   - 템플릿 문자열의 앞 고정 부분: `../scripts/${name}.ts` 는 `../scripts/` 폴더 참조다. 그 폴더 아래 파일이 바뀌면 고른다.
+//   후보는 그 파일의 폴더 기준, 저장소 루트 기준 순으로 맞춘다. 둘 다 없고 `/` 가 있는 후보는 같은 패키지(skills/<이름>/ 처럼)
+//   안에서 끝이 같은 파일로 맞춘다. `join(SCRIPTS_DIR, "dooray-preview", "generate.ts")` 처럼 앞 조각이 변수인 경우다.
+//   끝 맞추기와 폴더 참조는 tests/ 아래 파일에서만 센다. 제품 모듈의 명령 표처럼 스크립트 이름을 늘어놓은 파일을 거치면
+//   그 모듈을 import 하는 테스트가 모두 골라진다(2026-12-06 측정: 문서 한 파일 변경에 272개).
+//   폴더 참조는 참조하는 파일의 조상 폴더(`..`, 저장소 루트)는 빼고 센다. 스킬 전체를 끌어오지 않게 하려는 것이다.
+//   지운 파일은 아는 경로에 넣어 옛 경로를 가리키던 파일을 지금 트리에서 찾는다.
+//
+// 고르기:
+//   바뀐 파일에서 역방향으로 닿는 tests/ 아래 *.spec.ts 를 모은다. 바뀐 파일 자체가 테스트면 넣는다.
+//   실행 설정(RUNTIME_FILES)이 바뀌었거나 그래프 계산이 실패하면 전체를 돈다. 고르기 실패가 통과로 보이지 않게 하려는 것이다.
+//   tsc 는 바뀐 .ts 파일이 하나라도 있으면 돈다(지운 것 포함). 타입 오류는 import 그래프 밖으로도 번진다.
+//   플러그인 테스트(claude plugin test .)는 `.claude-plugin/` 아래나 SKILL.md 가 바뀌었을 때만 돈다(스펙 DECISION21).
+//   전체, 플러그인 테스트, 고른 파일 SELECT_HEAVY_MIN 개 이상이면 무거운 검사 대기열을 거친다(needsHeavy).
+
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { posix } from "node:path";
+
+// 바뀌면 전체를 도는 실행 설정 파일. 저장소 루트 기준 경로다. tsconfig*.json 은 RUNTIME_PATTERN 이 맡는다.
+export const RUNTIME_FILES = [
+  "package.json",
+  "package-lock.json",
+  "scripts/run-tests.ts",
+  "scripts/run-tests-reporter.ts",
+  "scripts/test-select.ts",
+];
+const RUNTIME_PATTERN = /^tsconfig[^/]*\.json$/;
+
+// 고른 파일이 이 수 이상이면 대기열을 거친다(설계 DECISION3, 2026-12-06 실측 파일 평균 19초).
+export const SELECT_HEAVY_MIN = 20;
+
+export const TEST_FILE = /(^|\/)tests\/.*\.spec\.ts$/;
+const TEST_SIDE = /(^|\/)tests\//;
+const CODE_FILE = /\.(ts|mts|js|mjs|cjs)$/;
+const HAS_EXT = /\.[A-Za-z0-9]+$/;
+
+export type Ref = { text: string; kind: "literal" | "joined" | "prefix" };
+
+export type Changes = { changed: string[]; deleted: string[] };
+
+export type Selection = {
+  full: boolean;
+  reason?: string;
+  changed: number;
+  tests: string[];
+  tsc: boolean;
+  plugin: boolean;
+};
+
+function git(cwd: string, args: string[]) {
+  const done = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  if (done.error || done.status !== 0) throw new Error(`git ${args.join(" ")} 실패: ${(done.stderr || done.error?.message || "").trim()}`);
+  return done.stdout;
+}
+
+function lines0(text: string) {
+  return text.split("\0").filter(Boolean);
+}
+
+// 기준 브랜치와 갈라진 곳부터 작업 트리까지 바뀐 파일. git 이 실패하면 던진다.
+export function changedFiles(cwd: string, base: string): Changes {
+  const mergeBase = git(cwd, ["merge-base", "HEAD", base]).trim();
+  const diff = lines0(git(cwd, ["diff", "--name-only", "--no-renames", "-z", mergeBase]));
+  const deleted = lines0(git(cwd, ["diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", mergeBase]));
+  const untracked = lines0(git(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]));
+  return { changed: [...new Set([...diff, ...untracked])].sort(), deleted: deleted.sort() };
+}
+
+// git 이 추적하거나 무시하지 않는, 지금 있는 파일.
+export function knownFiles(cwd: string): string[] {
+  return lines0(git(cwd, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]))
+    .filter((file) => existsSync(posix.join(cwd, file)))
+    .sort();
+}
+
+// `/` 앞에 이 글자나 낱말이 오면 나눗셈이 아니라 정규식 리터럴의 시작이다.
+const REGEX_AFTER_CHAR = new Set([..."(,=:[!&|?{};+-*%<>~^"]);
+const REGEX_AFTER_WORD = /\b(return|typeof|case|in|of|void|yield|await|delete|throw|new|else|do)$/;
+
+// 소스의 문자열에서 경로 후보를 모은다. 주석과 정규식 리터럴은 건너뛰고, 템플릿의 `${...}` 안은 다시 훑는다.
+// 정규식인지는 `/` 앞의 글자로 가린다. 잘못 가려도 따옴표 문자열은 줄에서 끝나 피해가 한 줄에 그친다.
+export function extractRefs(source: string): Ref[] {
+  const refs: Ref[] = [];
+  // 열린 괄호마다 그 호출의 고정 문자열 인자를 모은다.
+  const calls: string[][] = [];
+  const n = source.length;
+  let i = 0;
+  // 주석과 공백이 아닌 마지막 글자. 문자열 뒤면 따옴표다.
+  let prev = "";
+  while (i < n) {
+    const c = source[i];
+    const next = source[i + 1];
+    if (c === "/" && next !== "/" && next !== "*") {
+      const word = /[A-Za-z_$]/.test(prev) ? REGEX_AFTER_WORD.test(source.slice(Math.max(0, i - 12), i).trimEnd()) : false;
+      if (prev === "" || REGEX_AFTER_CHAR.has(prev) || word) {
+        let j = i + 1;
+        let inClass = false;
+        while (j < n && source[j] !== "\n") {
+          const d = source[j];
+          if (d === "\\") j++;
+          else if (d === "[") inClass = true;
+          else if (d === "]") inClass = false;
+          else if (d === "/" && !inClass) break;
+          j++;
+        }
+        i = j + 1;
+        prev = "/";
+        continue;
+      }
+    }
+    if (c === "/" && next === "/") {
+      const end = source.indexOf("\n", i);
+      i = end < 0 ? n : end;
+      continue;
+    }
+    if (c === "/" && next === "*") {
+      const end = source.indexOf("*/", i + 2);
+      i = end < 0 ? n : end + 2;
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      let j = i + 1;
+      let text = "";
+      let closed = false;
+      while (j < n) {
+        const d = source[j];
+        if (d === "\\") {
+          text += source[j + 1] ?? "";
+          j += 2;
+          continue;
+        }
+        if (d === "\n") break;
+        if (d === c) {
+          closed = true;
+          break;
+        }
+        text += d;
+        j++;
+      }
+      if (closed) {
+        refs.push({ text, kind: "literal" });
+        calls.at(-1)?.push(text);
+      }
+      i = j + 1;
+      prev = c;
+      continue;
+    }
+    if (c === "`") {
+      let j = i + 1;
+      let text = "";
+      let dynamic = false;
+      while (j < n && source[j] !== "`") {
+        if (source[j] === "\\") {
+          if (!dynamic) text += source[j + 1] ?? "";
+          j += 2;
+          continue;
+        }
+        if (source[j] === "$" && source[j + 1] === "{") {
+          dynamic = true;
+          let depth = 1;
+          const start = j + 2;
+          j = start;
+          while (j < n && depth > 0) {
+            if (source[j] === "{") depth++;
+            else if (source[j] === "}") depth--;
+            j++;
+          }
+          // `${join(here, "fixed-clock.ts")}` 처럼 식 안의 경로도 센다.
+          refs.push(...extractRefs(source.slice(start, j - 1)));
+          continue;
+        }
+        if (!dynamic) text += source[j];
+        j++;
+      }
+      if (dynamic) {
+        const slash = text.lastIndexOf("/");
+        if (slash > 0) refs.push({ text: text.slice(0, slash + 1), kind: "prefix" });
+      } else {
+        refs.push({ text, kind: "literal" });
+        calls.at(-1)?.push(text);
+      }
+      i = j + 1;
+      prev = "`";
+      continue;
+    }
+    if (!/\s/.test(c)) prev = c;
+    if (c === "(") calls.push([]);
+    else if (c === ")") {
+      const parts = calls.pop();
+      if (parts && parts.length >= 2) refs.push({ text: parts.join("/"), kind: "joined" });
+    }
+    i++;
+  }
+  return refs;
+}
+
+// skills/<이름>/ 같은 묶음 단위. 끝 맞추기를 이 안으로 좁힌다.
+export function packageRoot(file: string): string {
+  const parts = file.split("/");
+  if (parts.length >= 3 && ["skills", "export-only-skills", "extensions"].includes(parts[0])) return `${parts[0]}/${parts[1]}/`;
+  return parts.length >= 2 ? `${parts[0]}/` : "";
+}
+
+function onlyDots(text: string) {
+  return text.split("/").every((part) => part === "" || part === "." || part === "..");
+}
+
+export type Graph = {
+  // 대상 파일 → 그 파일을 쓰는 파일
+  users: Map<string, Set<string>>;
+  // 폴더(끝에 /) → 그 폴더 아래 파일을 쓰는 파일
+  dirUsers: Map<string, Set<string>>;
+};
+
+function add(map: Map<string, Set<string>>, key: string, value: string) {
+  let set = map.get(key);
+  if (!set) map.set(key, (set = new Set()));
+  set.add(value);
+}
+
+// 역방향 그래프를 만든다. known 은 아는 모든 경로(지운 파일 포함), code 는 훑을 코드 파일이다.
+export function buildGraph(code: string[], read: (file: string) => string, known: Iterable<string>): Graph {
+  const files = new Set(known);
+  const dirs = new Set<string>();
+  // 끝 조각 → 파일. 「a/b.ts」 는 「b.ts」 를 빼고 「a/b.ts」, 「x/a/b.ts」 ... 로 찾는다.
+  const bySuffix = new Map<string, string[]>();
+  const dirsBySuffix = new Map<string, string[]>();
+  for (const file of files) {
+    const parts = file.split("/");
+    for (let k = 1; k < parts.length; k++) {
+      const dir = parts.slice(0, k).join("/") + "/";
+      dirs.add(dir);
+    }
+    for (let k = 1; k < parts.length - 1; k++) {
+      const suffix = parts.slice(k).join("/");
+      const list = bySuffix.get(suffix) ?? [];
+      list.push(file);
+      bySuffix.set(suffix, list);
+    }
+  }
+  for (const dir of dirs) {
+    const parts = dir.slice(0, -1).split("/");
+    for (let k = 1; k < parts.length - 1; k++) {
+      const suffix = parts.slice(k).join("/") + "/";
+      const list = dirsBySuffix.get(suffix) ?? [];
+      list.push(dir);
+      dirsBySuffix.set(suffix, list);
+    }
+  }
+
+  const graph: Graph = { users: new Map(), dirUsers: new Map() };
+  for (const file of code) {
+    const here = posix.dirname(file);
+    const ancestors = (dir: string) => dir === "" || dir === "./" || `${here}/`.startsWith(dir);
+    const pkg = packageRoot(file);
+    // 끝 맞추기와 폴더 참조는 테스트 쪽 파일(tests/ 아래)에서만 센다. 명령 표 같은 제품 모듈이 스크립트 이름을 늘어놓으면
+    // 그 모듈을 import 하는 모든 테스트가 모든 스크립트에 묶여 거의 전체를 고르게 된다.
+    const loose = TEST_SIDE.test(file);
+    for (const ref of extractRefs(read(file))) {
+      const text = ref.text;
+      if (!text || text.length > 300 || text.startsWith("/") || text.includes("://") || text.includes("\n") || onlyDots(text)) continue;
+      if (ref.kind === "literal" && !text.includes("/") && !HAS_EXT.test(text)) continue;
+      const candidates = [posix.normalize(posix.join(here, text)), posix.normalize(text)].filter((p) => !p.startsWith("../") && p !== "..");
+      let hit = false;
+      for (const raw of candidates) {
+        const p = raw.replace(/^\.\//, "");
+        const asDir = p.endsWith("/") ? p : `${p}/`;
+        if (ref.kind !== "prefix" && files.has(p)) {
+          if (p !== file) add(graph.users, p, file);
+          hit = true;
+          break;
+        }
+        if (loose && dirs.has(asDir) && text.includes("/")) {
+          if (!ancestors(asDir)) add(graph.dirUsers, asDir, file);
+          hit = true;
+          break;
+        }
+      }
+      if (hit || !loose || !text.includes("/") || text.startsWith(".")) continue;
+      const tail = text.replace(/\/+$/, "");
+      if (ref.kind !== "prefix") {
+        for (const target of bySuffix.get(tail) ?? []) if (target.startsWith(pkg) && target !== file) add(graph.users, target, file);
+      }
+      for (const dir of dirsBySuffix.get(`${tail}/`) ?? []) if (dir.startsWith(pkg) && !ancestors(dir)) add(graph.dirUsers, dir, file);
+    }
+  }
+  return graph;
+}
+
+export function isRuntime(file: string) {
+  return RUNTIME_FILES.includes(file) || RUNTIME_PATTERN.test(file);
+}
+
+export function isPluginFile(file: string) {
+  return file.startsWith(".claude-plugin/") || file === "SKILL.md" || file.endsWith("/SKILL.md");
+}
+
+type SelectInput = {
+  changes: Changes;
+  // 지금 있는 파일(git 이 추적하거나 무시하지 않는 것)
+  known: string[];
+  // 전체 실행이면 돌 테스트(run-tests.ts 의 discover)
+  tests: string[];
+  read: (file: string) => string;
+};
+
+// 바뀐 파일에서 돌 테스트를 고른다. 그래프 계산이 던지면 전체로 바꾸고 까닭을 낸다.
+export function select(input: SelectInput): Selection {
+  const { changes, known, tests, read } = input;
+  const all = [...new Set([...changes.changed, ...changes.deleted])].sort();
+  const tsc = all.some((file) => file.endsWith(".ts"));
+  const plugin = all.some(isPluginFile);
+  const runtime = all.filter(isRuntime);
+  if (runtime.length) return { full: true, reason: `실행 설정이 바뀌었다(${runtime.join(", ")})`, changed: all.length, tests, tsc: true, plugin };
+  let picked: string[];
+  try {
+    const code = known.filter((file) => CODE_FILE.test(file));
+    const graph = buildGraph(code, read, [...known, ...changes.deleted]);
+    picked = reach(graph, all, new Set(tests));
+  } catch (error) {
+    return { full: true, reason: `영향 계산이 실패했다(${(error as Error).message})`, changed: all.length, tests, tsc: true, plugin };
+  }
+  return { full: false, changed: all.length, tests: picked, tsc, plugin };
+}
+
+// 바뀐 파일에서 역방향으로 닿는 테스트. 바뀐 파일 자체가 테스트면 넣는다.
+export function reach(graph: Graph, starts: string[], tests: Set<string>): string[] {
+  const seen = new Set<string>();
+  const queue = [...starts];
+  const dirEntries = [...graph.dirUsers];
+  while (queue.length) {
+    const node = queue.shift()!;
+    if (seen.has(node)) continue;
+    seen.add(node);
+    for (const user of graph.users.get(node) ?? []) if (!seen.has(user)) queue.push(user);
+    for (const [dir, users] of dirEntries) {
+      if (!node.startsWith(dir)) continue;
+      for (const user of users) if (!seen.has(user)) queue.push(user);
+    }
+  }
+  return [...seen].filter((file) => tests.has(file)).sort();
+}
+
+// 대기열을 거쳐야 하나. 전체, 플러그인 테스트, 많이 고른 경우다.
+export function needsHeavy(selection: Selection) {
+  return selection.full || selection.plugin || selection.tests.length >= SELECT_HEAVY_MIN;
+}
+
+// 출력 첫 줄.
+export function headline(selection: Selection) {
+  if (selection.full) return `골라 돌리기: ${selection.reason}. 전체를 돈다(바뀐 파일 ${selection.changed}개)`;
+  if (!selection.tests.length && !selection.tsc && !selection.plugin) return "골라 돌리기: 고른 테스트 0개, CI 에 맡긴다";
+  return `골라 돌리기: 바뀐 파일 ${selection.changed}개, 고른 테스트 ${selection.tests.length}개`;
+}
+
+// 실제 저장소에서 고른다. git 이 실패하면 던진다(기준 REF 가 없는 경우 등).
+export function selectInRepo(cwd: string, base: string, tests: string[]): Selection {
+  const changes = changedFiles(cwd, base);
+  const known = knownFiles(cwd);
+  return select({ changes, known, tests, read: (file) => readFileSync(posix.join(cwd, file), "utf8") });
+}
