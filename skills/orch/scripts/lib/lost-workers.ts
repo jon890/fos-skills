@@ -11,6 +11,8 @@ import { judge, readScreens, screenHandles } from './worker-state.ts'
 import { makeParent, pathOf } from './paths.ts'
 import { fire } from './events.ts'
 import { notifyRun } from './run-notice.ts'
+import { orphanNote, orphansAt } from './orphans.ts'
+import { RunDeadline } from './proc.ts'
 
 const err = (line: string) => console.error(line)
 function orcaResult(args: string[]): Json | null {
@@ -105,6 +107,21 @@ function dropWorking(rows: Json[], lost: Lost[]): Lost[] {
   })
 }
 
+// 끊긴 worker 의 워크트리에 남은 부모 없는 프로세스(lib/orphans.ts). 워크트리를 모르면 빈 문자열이다
+function leftovers(row: Json): string {
+  const id = String(objectOr(row.resource).worktreeId ?? '')
+  const at = id.indexOf('::')
+  const dir = at < 0 ? '' : id.slice(at + 2)
+  if (!dir) return ''
+  try {
+    return orphanNote(orphansAt(dir))
+  } catch (e) {
+    // 틱 기한 초과는 루프가 처리한다. 그 밖의 예외로 끊김 알림을 막지 않는다
+    if (e instanceof RunDeadline) throw e
+    return orphanNote({ ok: false, error: (e as Error).message })
+  }
+}
+
 export async function watchLost(repo: string, run: string, base: string, workers?: ReturnType<typeof workerRows>): Promise<void> {
   const file = join(pathOf('state', repo), 'wait-important-lost.json')
   const got = workers ?? workerRows(run)
@@ -114,9 +131,9 @@ export async function watchLost(repo: string, run: string, base: string, workers
   const lost = dropWorking(got.rows, found.found)
   if (!saveReported(file, run, found.deliberate, repo)) throw new Error('끊김 기록 저장 실패')
   for (const [dispatch, stage] of lost) {
-    const sent = notifyRun(run, 'WORKER-LOST', `${dispatch} stage=${String(stage)}`)
-    if (!sent.ok) throw new Error(`NOTICE-FAIL WORKER-LOST ${sent.error}`)
     const row = got.rows.find(row => row.dispatchId === dispatch) ?? {}
+    const sent = notifyRun(run, 'WORKER-LOST', `${dispatch} stage=${String(stage)}${leftovers(row)}`)
+    if (!sent.ok) throw new Error(`NOTICE-FAIL WORKER-LOST ${sent.error}`)
     // 이벤트 설정 오류가 이미 전송한 메시지의 중복 전송으로 이어지지 않게 먼저 기록한다.
     if (!saveReported(file, run, { [dispatch]: 'lost' }, repo)) throw new Error(`끊김 기록 저장 실패: ${dispatch}`)
     try {

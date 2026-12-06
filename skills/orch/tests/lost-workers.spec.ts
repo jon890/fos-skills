@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tempDir } from '../../../modules/testkit/temp.ts'
 import { fakeBin } from './fixtures/fake-bin.ts'
@@ -32,4 +32,25 @@ test('전송 실패는 기록하지 않고 다음 틱에 다시 보내며 이벤
   mkdirSync(join(repo,'.orch'),{recursive:true});writeFileSync(join(repo,'.orch','config.json'),'{')
   await watchLost(repo,'R','main');await watchLost(repo,'R','main')
   assert.equal(bin.calls().filter(c=>c.argv.includes('send')).length,2)
+})
+
+test('끊김 알림에 그 워크트리를 작업 폴더로 둔 부모 없는 프로세스의 PID, 명령줄, kill 명령을 붙인다', async t => {
+  t.after(() => { for(const k of Object.keys(process.env)) if(!(k in env)) delete process.env[k]; Object.assign(process.env,env) })
+  const repo=tempDir('lost-orphans-',t);process.env.ORCH_DIR=join(repo,'.orch');process.env.GIT_CEILING_DIRECTORIES=repo
+  const wt=join(repo,'wt');mkdirSync(wt)
+  const json=(result:unknown)=>JSON.stringify({ok:true,result})
+  const bin=fakeBin(repo,'orca',[
+    {args:['worker-list'],stdout:json({workers:[{dispatchId:'d',taskId:'t',dispatchStatus:'failed',projection:{stage:{detail:'process_exited'}},resource:{worktreeId:`repo::${wt}`}}],page:{}})},
+    {args:['task-list'],stdout:json({tasks:[{id:'t',status:'running'}]})}, {args:['dispatch-show'],stdout:json({dispatch:{id:'d'}})},
+    {args:['send'],stdout:json({message:{id:'notice'}})},
+  ]);process.env.ORCA=bin.path
+  process.env.PS=fakeBin(repo,'ps',[{stdout:'  77     1 node vitest --watch\n  78   900 zsh\n'}]).path
+  const lsof=fakeBin(repo,'lsof',[{stdout:`p77\nfcwd\nn${realpathSync(wt)}/pkg\n`}]);process.env.LSOF=lsof.path
+  await watchLost(repo,'R','main')
+  const sent=bin.calls().find(c=>c.argv.includes('send'))
+  assert.ok(sent)
+  const text=sent.argv.join(' ')
+  assert.match(text,/WORKER-LOST/)
+  assert.match(text,/77 node vitest --watch \(끄기: kill 77\)/)
+  assert.deepEqual(lsof.calls()[0]?.argv.slice(-1),['77'])
 })

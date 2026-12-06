@@ -115,6 +115,10 @@
 
 `ps -axo pid=,ppid=,command=` 로 부모가 1 인 프로세스를 고르고, 그 pid 들만 `lsof -a -d cwd -Fpn -p <목록>` 으로 작업 폴더를 읽어 워크트리 아래인 것을 고른다. 루프는 끄지 않고 `WORKER-LOST` 알림 글에 붙인다.
 
+REQ10 의 `process_exited` 는 행만으로 사람이나 코디네이터가 터미널을 닫은 것과 구분하지 못한다(cleanup-keep-lost 설계의 실측 74건 가운데 68건이 `Terminal closed by operator request`).
+그래서 정리 도구는 PR 이 MERGED 인 경로에서는 `process_exited` 를 남기지 않는다. 보드가 머지 뒤 `process_exited` 를 done 으로 보는 기준(`core/board-workers.ts` 의 `exitedAfterMerge`)과 같다.
+머지 전 경로는 남기고, 하루가 지나면 doctor 의 `KEPT-LOST` 가 알린다. 브랜치 없는 워크트리(검증, 리뷰)도 같은 규칙으로 남긴다.
+
 ### 원격 실행(PR4)
 
 `slot/remote-run.ts` 가 git 추적 파일과 무시되지 않은 미추적 파일(`git ls-files -co --exclude-standard`)을 tar 로 묶어 `ssh <별칭> sh -s` 표준 입력으로 보낸다.
