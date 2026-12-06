@@ -35,6 +35,7 @@ import {
   isFeedbackReviewer,
   MIGRATIONS_KEYS,
   REMOVED_CONFIG_KEYS,
+  REMOTE_KEYS,
   RETIRED_DRAFT_CI_EVENTS,
   SECTIONS,
 } from './config.ts'
@@ -50,6 +51,7 @@ import { groupMap } from './overlap.ts'
 import { joined, sharedGroupsOf } from './refresh.ts'
 import { pyRegExp } from './regexp.ts'
 import { adrDirs } from './reservations.ts'
+import { remoteSettings } from './remote.ts'
 
 export type ProblemKind = 'structure' | 'unknown' | 'removed' | 'value' | 'pair'
 export type Problem = { path: string; reason: string; kind: ProblemKind }
@@ -363,6 +365,23 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     dooray: zodCheck(inboxAdapter),
     slack: zodCheck(inboxAdapter),
   },
+  // 키마다 짝 키(host, commands)에 통과하는 값을 채워 core/remote.ts 의 remoteSettings 로 판정한다. 둘이 함께 있는지는 짝 규칙이 본다
+  remote: Object.fromEntries(
+    REMOTE_KEYS.map((key) => [
+      key,
+      {
+        kind: 'core',
+        check: (value: unknown) => {
+          try {
+            remoteSettings({ host: 'h', commands: ['x'], [key]: value })
+            return []
+          } catch (e) {
+            return asProblem(`remote.${key}`, e)
+          }
+        },
+      } satisfies Check,
+    ]),
+  ),
 }
 
 // ---- 짝 규칙 ----------------------------------------------------------------------------------------------
@@ -371,6 +390,12 @@ const present = (body: Record<string, unknown>, key: string) => body[key] !== un
 const filled = (body: Record<string, unknown>, key: string) => typeof body[key] === 'string' && body[key] !== ''
 
 export const PAIRS: Readonly<Partial<Record<Section, readonly Pair[]>>> = {
+  remote: [
+    {
+      keys: REMOTE_KEYS,
+      check: (body) => (Object.keys(body).length > 0 && (!present(body, 'host') || !present(body, 'commands')) ? 'remote 절을 두면 host 와 commands 가 함께 있어야 한다' : null),
+    },
+  ],
   contracts: [
     {
       keys: ['merge_command', 'paths'],
