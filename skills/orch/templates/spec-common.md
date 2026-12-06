@@ -39,7 +39,7 @@
 
 ### PR과 리뷰
 
-- **PR 생성은 지시서가 허락한 경우에만 한다.** 새 지시서는 `permissions`의 `pr-create`, 기존 지시서는 `허락:` 줄을 본다.
+- **PR 생성은 지시서가 허락한 경우에만 한다.** 새 지시서는 `permissions`의 `pr-create`, 기존 지시서는 `허락:` 줄을 본다. <!-- orch-rule: pr-permission -->
   - 허락이 없으면 push 까지만 하고 `orch worker report --body` 로 알린다.
   - base 는 {{BASE}} 이고, 다른 PR 브랜치를 base 로 두지 않는다.
   - 제목과 본문은 {{PR_FORMAT}} 을 따른다.
@@ -125,7 +125,7 @@
 
 1. 검증 명령을 돌려 통과를 확인한다.
 2. 원격 브랜치를 pull 한 뒤 `git push -u origin HEAD` 로 push 한다.
-3. PR 본문은 시작 메시지가 안내한 위치에 쓴다. 기존 지시서는 `orch paths tmp`로 만든 폴더의 `pr-body-<워크트리 이름>.md`에 쓴다.
+3. PR 본문은 시작 메시지가 안내한 위치에 쓴다. 기존 지시서는 `orch paths tmp`로 만든 폴더의 `pr-body-<워크트리 이름>.md`에 쓴다. <!-- orch-rule: pr-body-path -->
    - PR 생성이 허락됐으면 그 파일로 PR을 연다.
    - 본문 파일은 PR 이 열릴 때까지 지우지 않는다.
    - PR 을 못 열거나 열지 않을 때만 본문을 `handoff/pending/<워크트리 이름>/` 에 두고 그 절대경로를 보고한다. 코디네이터는 worker 의 세션 임시 폴더를 열 수 없다.

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { syncCommon, untaggedDrift } from '../scripts/spec/sync-common.ts'
+import { frontmatterPending, syncCommon, untaggedDrift } from '../scripts/spec/sync-common.ts'
 import { atomicWrite } from '../scripts/lib/fs.ts'
 
 const TEMPLATE = fileURLToPath(new URL('../templates/spec-common.md', import.meta.url))
@@ -410,4 +410,73 @@ test('브라우저 공간 규칙을 갱신하고 프로세스 규칙에 섞인 �
   assert.match(result.text, /`pkill`, `killall` 은 다른 worker 의 호스트까지 꺼서 쓰지 않는다/)
   assert.doesNotMatch(result.text, /호스트와 탭까지 닫아 쓰지 않는다/)
   assert.equal(syncCommon(result.text, template, repo).text, result.text)
+})
+
+// 지시서 YAML 전환 전 틀의 두 항목. 이 꼴의 사본이 저장소마다 남아 있다
+const OLD_PR_ITEMS = [
+  '### PR과 리뷰',
+  '',
+  '- **PR 생성은 지시서의 `허락:` 줄이 허락한 경우에만 한다.**',
+  '  - 허락이 없으면 push 까지만 하고 `orch worker report --body` 로 알린다.',
+  '  - base 는 main 이고, 다른 PR 브랜치를 base 로 두지 않는다.',
+  '  - 제목과 본문은 저장소 PR 양식 을 따른다.',
+  '  - 지시서가 정한 PR 만 연다.',
+  '  - 저장소가 더한 하위 규칙.',
+  '',
+  '## 끝내기',
+  '',
+  '3. PR 본문은 `orch paths tmp` 로 만든 폴더에 `pr-body-<워크트리 이름>.md` 로 쓰고, 허락 줄이 PR 을 허락했으면 그 파일로 PR 을 연다.',
+  '   - 본문 파일은 PR 이 열릴 때까지 지우지 않는다.',
+  '',
+].join('\n')
+
+function frontmatterTemplate(): string {
+  const template = readFileSync(TEMPLATE, 'utf8')
+  const pick = (name: string) => template.split('\n').filter((line, index, lines) => {
+    const head = lines.findIndex((row) => row.includes(`orch-rule: ${name} -->`))
+    if (index < head) return false
+    return index === head || (/^\s+[-*]\s/.test(line) && lines.slice(head + 1, index + 1).every((row) => /^\s+[-*]\s/.test(row)))
+  }).join('\n')
+  return ['### PR과 리뷰', '', pick('pr-permission'), '', '## 끝내기', '', pick('pr-body-path'), ''].join('\n')
+}
+
+test('옛 틀의 PR 생성 허락과 PR 본문 위치 항목은 첫 줄을 새 형식 안내로 바꾸고 채운 자리표시자와 저장소 하위 규칙을 지킨다', () => {
+  const template = frontmatterTemplate()
+  assert.deepEqual(frontmatterPending(OLD_PR_ITEMS, template), ['pr-permission', 'pr-body-path'], '옛 사본은 두 항목이 전환 전이다')
+  const result = syncCommon(OLD_PR_ITEMS, template, repo)
+  assert.equal(result.manual, false, result.output.join('\n'))
+  assert.match(result.text, /^- \*\*PR 생성은 지시서가 허락한 경우에만 한다\.\*\* .*<!-- orch-rule: pr-permission -->$/m)
+  assert.match(result.text, /^ {2}- base 는 main 이고/m, '자리표시자를 채운 사본 줄을 지킨다')
+  assert.match(result.text, /^ {2}- 저장소가 더한 하위 규칙\.$/m, '틀에 없는 사본 하위 줄을 지킨다')
+  assert.match(result.text, /^3\. PR 본문은 시작 메시지가 안내한 위치에 쓴다\..*<!-- orch-rule: pr-body-path -->\n {3}- PR 생성이 허락됐으면 그 파일로 PR을 연다\.$/m, '틀에만 있는 하위 줄은 틀 순서대로 더한다')
+  assert.doesNotMatch(result.text, /허락 줄이 PR 을 허락했으면/)
+  assert.deepEqual(frontmatterPending(result.text, template), ['pr-permission'], '저장소가 더한 하위 줄이 있으면 틀과 본문이 달라 keep 을 붙이기 전까지 전환 전이다')
+  assert.deepEqual(frontmatterPending(result.text.replace('orch-rule: pr-permission -->', 'orch-rule: pr-permission keep -->'), template), [])
+  assert.equal(syncCommon(result.text, template, repo).text.includes('허락 줄이 PR 을 허락했으면'), false, '다시 돌려도 옛 줄이 돌아오지 않는다')
+})
+
+test('옛 항목에 틀의 자리표시자에 맞는 하위 줄이 없으면 값을 추측하지 않고 수동 확인으로 남긴다', () => {
+  const copy = OLD_PR_ITEMS.replace('  - base 는 main 이고, 다른 PR 브랜치를 base 로 두지 않는다.\n', '')
+  const result = syncCommon(copy, frontmatterTemplate(), repo)
+  assert.equal(result.manual, true)
+  assert.match(result.output.join('\n'), /SYNC-MANUAL pr-permission: 옛 항목\(3줄\)의 하위 줄에 틀의 자리표시자 값이 없다/)
+  assert.match(result.text, /^- \*\*PR 생성은 지시서의 `허락:` 줄이/m)
+})
+
+test('sync-common 의 마지막 줄은 새 형식 안내의 전환 상태이고 적용한 뒤에는 ready 다', () => {
+  const file = join(repo, '.orch', 'specs', 'spec-common.md')
+  const templateFile = join(repo, 'template.md')
+  writeFileSync(file, OLD_PR_ITEMS.replace('  - 저장소가 더한 하위 규칙.\n', ''))
+  writeFileSync(templateFile, frontmatterTemplate())
+  const entry = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
+  const sync = (...args: string[]) => spawnSync(process.execPath, [entry, 'spec', 'sync-common', '--repo', repo, ...args], {
+    encoding: 'utf8', env: { ...process.env, ORCH_DIR: join(repo, '.orch'), CLAUDE_CONFIG_DIR: join(repo, 'empty-profile'), ORCA: join(repo, 'no-orca'), SPEC_TEMPLATE: templateFile },
+  })
+  const preview = sync()
+  assert.equal(preview.status, 0, preview.stderr)
+  assert.match(preview.stdout, /SYNC-PREVIEW .*\nSYNC-FRONTMATTER pending: pr-permission, pr-body-path\n$/)
+  const applied = sync('--apply')
+  assert.equal(applied.status, 0, applied.stderr)
+  assert.match(applied.stdout, /SYNC-APPLIED .*\nSYNC-FRONTMATTER ready\n$/)
+  assert.match(sync().stdout, /SYNC-UNCHANGED .*\nSYNC-FRONTMATTER ready\n$/)
 })
