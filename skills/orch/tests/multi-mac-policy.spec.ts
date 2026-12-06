@@ -274,6 +274,8 @@ describe('multi-mac-policy 설정과 보조 함수', () => {
     assert.ok(machinePolicyProblems({ ...POLICY, role: 'home' }).length > 0)
     assert.ok(machinePolicyProblems({ ...POLICY, repos: [{ repo: 'jon890/x', peer: 'nope', coordinators: ['t'] }] }).some((p) => p.includes('peers 의 id')))
     assert.ok(repoConfigProblems({ version: 1, peer: { id: 'a' } }).length > 0)
+    assert.deepEqual(machinePolicyProblems({ ...POLICY, self: { id: 'env-me-1', name: '이 맥' } }), [], 'self 칸은 선택이고 id, name 이 있으면 통과한다')
+    assert.ok(machinePolicyProblems({ ...POLICY, self: { id: 'env-me-1' } }).some((p) => p.includes('self')), 'self 에 name 이 없으면 틀린 정책이다')
   })
 
   test('셸 낱말은 따옴표를 풀고 펼칠 글자를 표시한다', () => {

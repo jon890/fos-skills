@@ -1,0 +1,235 @@
+// 이슈의 맡음, 놓음, 넘김 댓글로 지금 맡은 쪽을 판정한다. 설계: docs/features/multi-mac/design.md 「맡음 판정」,
+// 규칙의 원본: docs/features/issue-tracking/spec.md 「맡음 규칙」.
+//
+// 댓글 꼴: 첫 줄 `<!-- orch-claim v1 {"kind":"claim","mac":"<맥 id>","name":"<맥 이름>"} -->` 와 사람이 읽는 한 줄.
+//   kind 는 claim(맡음), release(놓음), handoff(넘김)다. 넘김은 to(받는 맥 id), toName, handoff(인계 번호)를 더한다.
+//   맡음은 넘김을 받을 때 handoff(인계 번호)를 더한다. 진 맡음은 yield: true 를 더해 판정에서 빠진다.
+// 맡는 쪽: 댓글 작성자의 GitHub 계정과 표시의 mac 의 짝. 이 맥의 값은 머신 정책의 self 다(lib/multi-mac-policy.ts).
+// 판정: 쓰기 권한(admin, maintain, write)이 있는 작성자의 꼴이 맞는 댓글만 댓글 id 순서로 읽는다.
+//   맡은 쪽이 없을 때 처음 맡음이 맡은 쪽이 된다. 맡은 쪽의 놓음은 맡은 쪽을 비우고, 맡은 쪽의 넘김은 넘기는 중을 만든다.
+//   넘기는 중에는 받는 맥의 맡음(인계 번호가 있으면 같아야 한다)만 유효하다. 그 밖의 맡음은 진 맡음(lost)이다.
+// GitHub 호출은 lib/gh.ts 의 gh 를 캐시 없이 쓴다. GH 환경 변수로 대역 실행 파일을 준다.
+
+import { gh } from './gh.ts'
+import { loadMachinePolicy, type SelfMac } from './multi-mac-policy.ts'
+
+export type ClaimKind = 'claim' | 'release' | 'handoff'
+export type Marker = { kind: ClaimKind; mac: string; name?: string; to?: string; toName?: string; handoff?: string; yield?: boolean }
+export type Side = { login: string; mac: string; name: string }
+export type IssueComment = { id: number; login: string; body: string }
+export type Pending = { from: Side; to: string; toName: string; handoff: string; comment: number }
+export type ClaimState = { holder: Side | null; holderComment: number | null; pending: Pending | null; lost: Array<{ comment: number; side: Side }> }
+export type IssueRef = { repo: string; number: number; url: string }
+
+const MARK = /^<!-- orch-claim v1 (\{.*?\}) -->/
+const KINDS: readonly string[] = ['claim', 'release', 'handoff']
+const WRITE: readonly string[] = ['admin', 'maintain', 'write']
+
+export function parseIssueUrl(url: unknown): IssueRef | null {
+  if (typeof url !== 'string') return null
+  const m = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/([1-9]\d*)$/.exec(url.trim())
+  return m ? { repo: m[1], number: Number(m[2]), url: url.trim() } : null
+}
+
+export function parseMarker(body: string): Marker | null {
+  const m = MARK.exec(body.trimStart())
+  if (!m) return null
+  let data: unknown
+  try {
+    data = JSON.parse(m[1])
+  } catch {
+    return null
+  }
+  if (typeof data !== 'object' || data === null) return null
+  const v = data as Record<string, unknown>
+  const text = (x: unknown) => typeof x === 'string' && x.trim() !== ''
+  if (!KINDS.includes(v.kind as string) || !text(v.mac)) return null
+  if (v.kind === 'handoff' && (!text(v.to) || !text(v.handoff))) return null
+  return v as Marker
+}
+
+const sideText = (side: Pick<Side, 'login' | 'name'>) => `${side.login} / ${side.name}`
+
+export function claimBody(marker: Marker, login: string): string {
+  const name = marker.name ?? marker.mac
+  const line = marker.kind === 'claim'
+    ? `**맡음** ${sideText({ login, name })}${marker.handoff ? ` (인계 ${marker.handoff})` : ''}`
+    : marker.kind === 'release' ? `**놓음** ${sideText({ login, name })}`
+    : `**넘김** ${sideText({ login, name })} → ${marker.toName ?? marker.to} (인계 ${marker.handoff})`
+  const tail = marker.yield ? '\n\n먼저 맡은 쪽이 있어 양보한다. 이 댓글은 맡음으로 세지 않는다.' : ''
+  return `<!-- orch-claim v1 ${JSON.stringify(marker)} -->\n${line}${tail}`
+}
+
+export const sameSide = (a: Pick<Side, 'login' | 'mac'> | null, b: Pick<Side, 'login' | 'mac'> | null): boolean =>
+  Boolean(a && b && a.login.toLowerCase() === b.login.toLowerCase() && a.mac === b.mac)
+
+export function judgeClaims(comments: IssueComment[], canWrite: (login: string) => boolean): ClaimState {
+  const state: ClaimState = { holder: null, holderComment: null, pending: null, lost: [] }
+  for (const c of [...comments].sort((a, b) => a.id - b.id)) {
+    const marker = parseMarker(c.body)
+    if (!marker || marker.yield || !canWrite(c.login)) continue
+    const side: Side = { login: c.login, mac: marker.mac, name: marker.name ?? marker.mac }
+    if (marker.kind === 'claim') {
+      if (state.pending) {
+        if (marker.mac === state.pending.to && (!marker.handoff || marker.handoff === state.pending.handoff)) {
+          state.holder = side
+          state.holderComment = c.id
+          state.pending = null
+        } else state.lost.push({ comment: c.id, side })
+      } else if (!state.holder) {
+        state.holder = side
+        state.holderComment = c.id
+      } else if (!sameSide(state.holder, side)) state.lost.push({ comment: c.id, side })
+    } else if (marker.kind === 'release') {
+      if (sameSide(state.holder, side) && !state.pending) {
+        state.holder = null
+        state.holderComment = null
+      }
+    } else if (sameSide(state.holder, side) && !state.pending) {
+      state.pending = { from: side, to: marker.to!, toName: marker.toName ?? marker.to!, handoff: marker.handoff!, comment: c.id }
+    }
+  }
+  return state
+}
+
+// 보드 claim 칸과 명령 출력에 쓰는 표시 글
+export function claimText(state: Pick<ClaimState, 'holder' | 'pending'>): string {
+  if (state.pending) return `넘기는 중: ${state.pending.from.name} → ${state.pending.toName}`
+  if (state.holder) return `맡음: ${sideText(state.holder)}`
+  return '맡은 쪽 없음'
+}
+
+// ---- GitHub ----
+
+export class ClaimError extends Error {}
+
+function api(args: string[], cwd: string): string {
+  const done = gh(['api', ...args], { cwd, cache: false, timeoutMs: 30_000 })
+  if (done.code !== 0) throw new ClaimError(`gh api ${args.filter((a) => !a.startsWith('body=')).join(' ')} 가 실패했다: ${(done.stderr || done.stdout).trim().split('\n')[0]}`)
+  return done.stdout
+}
+
+export type ClaimContext = { cwd: string; issue: IssueRef; self: SelfMac; login: string }
+
+export function currentLogin(cwd: string): string {
+  const login = api(['user', '--jq', '.login'], cwd).trim()
+  if (!login) throw new ClaimError('gh 로그인 계정을 읽지 못했다')
+  return login
+}
+
+export function selfMac(): SelfMac {
+  const policy = loadMachinePolicy()
+  if (!policy.ok) throw new ClaimError(`${policy.error}. 맡음과 인계는 머신 정책의 self 칸이 필요하다(skills/orch/references/multi-mac.md)`)
+  if (!policy.value.self) throw new ClaimError('머신 정책에 self 칸(이 맥의 id, name)이 없다. skills/orch/references/multi-mac.md 「설정」 을 따라 더한다')
+  return policy.value.self
+}
+
+export function claimContext(cwd: string, issueUrl: unknown): ClaimContext {
+  const issue = parseIssueUrl(issueUrl)
+  if (!issue) throw new ClaimError(`보드 항목에 이슈 링크가 없거나 꼴이 틀렸다: ${String(issueUrl ?? '없음')}`)
+  return { cwd, issue, self: selfMac(), login: currentLogin(cwd) }
+}
+
+export function readComments(ctx: Pick<ClaimContext, 'cwd' | 'issue'>): IssueComment[] {
+  const out = api([`repos/${ctx.issue.repo}/issues/${ctx.issue.number}/comments`, '--paginate', '--jq', '.[] | {id, login: .user.login, body}'], ctx.cwd)
+  return out.split('\n').filter((line) => line.trim()).map((line) => JSON.parse(line) as IssueComment)
+}
+
+// 작성자마다 한 번만 묻는다. 조회에 실패한 작성자는 세지 않는다
+export function permissionReader(ctx: Pick<ClaimContext, 'cwd' | 'issue'>): (login: string) => boolean {
+  const known = new Map<string, boolean>()
+  return (login) => {
+    if (!known.has(login)) {
+      const done = gh(['api', `repos/${ctx.issue.repo}/collaborators/${login}/permission`, '--jq', '.permission'], { cwd: ctx.cwd, cache: false, timeoutMs: 30_000 })
+      known.set(login, done.code === 0 && WRITE.includes(done.stdout.trim()))
+    }
+    return known.get(login)!
+  }
+}
+
+export function readClaims(ctx: Pick<ClaimContext, 'cwd' | 'issue'>): { state: ClaimState; comments: IssueComment[] } {
+  const comments = readComments(ctx)
+  return { state: judgeClaims(comments, permissionReader(ctx)), comments }
+}
+
+function post(ctx: ClaimContext, marker: Marker): number {
+  const id = Number(api([`repos/${ctx.issue.repo}/issues/${ctx.issue.number}/comments`, '-f', `body=${claimBody(marker, ctx.login)}`, '--jq', '.id'], ctx.cwd).trim())
+  if (!Number.isSafeInteger(id)) throw new ClaimError('댓글을 달았지만 댓글 id 를 읽지 못했다')
+  return id
+}
+
+function assignee(ctx: ClaimContext, add: boolean): void {
+  api(['-X', add ? 'POST' : 'DELETE', `repos/${ctx.issue.repo}/issues/${ctx.issue.number}/assignees`, '-f', `assignees[]=${ctx.login}`, '--jq', '.number'], ctx.cwd)
+}
+
+const me = (ctx: ClaimContext): Side => ({ login: ctx.login, mac: ctx.self.id, name: ctx.self.name })
+
+export type ClaimResult =
+  | { ok: true; state: ClaimState; posted: boolean; note?: string }
+  | { ok: false; state: ClaimState; reason: string }
+
+// 맡음. handoff 는 넘김을 받을 때의 인계 번호다. 이미 맡았으면 댓글 없이 성공한다.
+// 단 뒤 다시 읽어 이기지 못했으면 자기 댓글에 양보를 적고 실패한다
+export function claimIssue(ctx: ClaimContext, handoff?: string): ClaimResult {
+  const self = me(ctx)
+  const before = readClaims(ctx).state
+  if (sameSide(before.holder, self) && !before.pending) return { ok: true, state: before, posted: false, note: '이미 맡았다' }
+  if (before.pending) {
+    if (before.pending.to !== ctx.self.id) return { ok: false, state: before, reason: `${claimText(before)}. 받는 쪽만 맡을 수 있다` }
+    if (handoff && before.pending.handoff !== handoff) return { ok: false, state: before, reason: `넘기는 중인 인계 번호가 ${before.pending.handoff} 라 ${handoff} 로 맡지 않는다` }
+  } else if (before.holder) return { ok: false, state: before, reason: `이미 맡은 쪽이 있다(${claimText(before)})` }
+  const marker: Marker = { kind: 'claim', mac: ctx.self.id, name: ctx.self.name, ...(handoff ? { handoff } : {}) }
+  const comment = post(ctx, marker)
+  const after = readClaims(ctx).state
+  if (sameSide(after.holder, self) && !after.pending) {
+    assignee(ctx, true)
+    return { ok: true, state: after, posted: true }
+  }
+  api(['-X', 'PATCH', `repos/${ctx.issue.repo}/issues/comments/${comment}`, '-f', `body=${claimBody({ ...marker, yield: true }, ctx.login)}`, '--jq', '.id'], ctx.cwd)
+  return { ok: false, state: after, reason: `먼저 맡은 쪽이 있어 양보했다(${claimText(after)})` }
+}
+
+export function releaseIssue(ctx: ClaimContext): ClaimResult {
+  const state = readClaims(ctx).state
+  if (state.pending) return { ok: false, state, reason: `${claimText(state)}. 넘기는 중에는 놓지 않는다` }
+  if (!sameSide(state.holder, me(ctx))) return { ok: false, state, reason: `이 맥이 맡은 이슈가 아니다(${claimText(state)})` }
+  post(ctx, { kind: 'release', mac: ctx.self.id, name: ctx.self.name })
+  assignee(ctx, false)
+  return { ok: true, state: readClaims(ctx).state, posted: true }
+}
+
+// 넘김. 같은 인계 번호의 넘김이 이미 있으면 다시 달지 않는다
+export function handOverIssue(ctx: ClaimContext, to: { id: string; name: string }, handoff: string): ClaimResult {
+  const state = readClaims(ctx).state
+  if (state.pending) {
+    if (sameSide(state.pending.from, me(ctx)) && state.pending.handoff === handoff && state.pending.to === to.id) return { ok: true, state, posted: false, note: '같은 인계의 넘김 댓글이 이미 있다' }
+    return { ok: false, state, reason: claimText(state) }
+  }
+  if (!sameSide(state.holder, me(ctx))) return { ok: false, state, reason: `이 맥이 맡은 이슈가 아니다(${claimText(state)})` }
+  post(ctx, { kind: 'handoff', mac: ctx.self.id, name: ctx.self.name, to: to.id, toName: to.name, handoff })
+  return { ok: true, state: readClaims(ctx).state, posted: true }
+}
+
+export function issueTitle(cwd: string, issue: IssueRef): string {
+  return api([`repos/${issue.repo}/issues/${issue.number}`, '--jq', '.title'], cwd).trim()
+}
+
+// ---- worker 시작 전 확인 ----
+
+export type StartVerdict = { ok: true; skipped?: string } | { ok: false; reason: string }
+
+// 이슈를 연결한 항목은 이 맥이 맡았고 넘기는 중이 아닐 때만 시작한다. activeHandoff 는 끝나지 않은 이 항목의 인계 기록이다
+export function startCheck(cwd: string, item: Record<string, unknown> | undefined, activeHandoff: string | null = null): StartVerdict {
+  if (!item || item.issue === undefined || item.issue === '') return { ok: true, skipped: '이슈를 연결하지 않은 항목이다' }
+  const id = String(item.id)
+  if (activeHandoff) return { ok: false, reason: `${id} 는 맥 사이 인계(${activeHandoff})가 끝나지 않아 새 작업을 보류한다. orch board handoff --sync 로 이어 간다` }
+  try {
+    const ctx = claimContext(cwd, item.issue)
+    const { state } = readClaims(ctx)
+    if (sameSide(state.holder, me(ctx)) && !state.pending) return { ok: true }
+    const next = state.pending || state.holder ? '맡은 쪽과 정한 뒤 다시 띄운다' : `orch board claim ${id} 로 맡겠다고 알린 뒤 다시 띄운다`
+    return { ok: false, reason: `${id} 의 이슈 ${ctx.issue.url} 를 이 맥(${ctx.self.name})이 맡지 않았다(${claimText(state)}). ${next}` }
+  } catch (e) {
+    return { ok: false, reason: `${id} 의 맡음을 확인하지 못해 시작하지 않는다: ${(e as Error).message}` }
+  }
+}

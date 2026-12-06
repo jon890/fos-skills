@@ -34,7 +34,9 @@ const REMOTE_OPTIONS: ReadonlySet<string> = new Set(['--on', '--environment', '-
 
 export type Peer = { id: string; names: string[]; addresses: string[] }
 export type RepoRule = { repo: string; peer: string; coordinators: string[] }
-export type MachinePolicy = { version: 1; role: 'personal' | 'company'; owner: string; peers: Peer[]; repos: RepoRule[] }
+// self 는 이 맥. id 는 상대 맥이 peers[].id 로 적는 안정 환경 id, name 은 사람이 읽는 이름이다. 맡음과 인계(lib/claims.ts)만 쓰고 경계 판정은 쓰지 않는다
+export type SelfMac = { id: string; name: string }
+export type MachinePolicy = { version: 1; role: 'personal' | 'company'; owner: string; self?: SelfMac; peers: Peer[]; repos: RepoRule[] }
 export type RepoConfig = { version: 1; peer: { id: string; environment: string; coordinator: string } }
 export type Loaded<T> = { ok: true; value: T } | { ok: false; missing: boolean; error: string }
 
@@ -56,6 +58,7 @@ export function machinePolicyProblems(data: unknown): string[] {
   if (data.version !== 1) out.push('version 은 1 이다')
   if (data.role !== 'personal' && data.role !== 'company') out.push('role 은 personal 이나 company 다')
   if (!isText(data.owner)) out.push('owner 는 GitHub 소유자 이름이다')
+  if (data.self !== undefined && (!isObj(data.self) || !isText(data.self.id) || !isText(data.self.name))) out.push('self 는 id, name 을 둔다')
   const peers = Array.isArray(data.peers) ? data.peers : null
   if (!peers || peers.length === 0) out.push('peers 는 비지 않은 배열이다')
   peers?.forEach((p, i) => {
