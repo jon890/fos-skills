@@ -26,6 +26,7 @@ GraphQL 은 인자에 직접 쓴 query 만 캐시한다. mutation 이거나 quer
 다른 도구가 바꾼 표시용 메타데이터는 TTL 이 지난 뒤 반영된다.
 
 다른 세션 PR 연결(`scripts/board/board-follow.ts`)은 루프 틱마다 `git fetch` 로 기준 브랜치를 받고, 새 머지 커밋이 있는 틱에만 `gh pr list --state merged` 한 번을 부른다. 목록에 없는 머지 커밋만 PR 마다 `gh pr view` 한다. 바꾼 파일은 로컬 git 으로 읽는다.
+배포 뒤 확인(`scripts/lib/step-checks.ts`)은 기다리는 PR 의 배포를 보기 전까지 정의마다 틱마다 `gh pr view` 한 번(공유 캐시)과 배포 판정의 `gh run list` 를 부른다. 배포를 본 뒤의 확인 명령은 코디네이터가 적은 명령을 그대로 실행해 캐시 밖이고, 정의마다 60초에 한 번, 30분까지로 묶는다.
 
 ## 판정 조회
 
