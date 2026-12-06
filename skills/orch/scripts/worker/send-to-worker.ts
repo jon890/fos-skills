@@ -55,6 +55,7 @@ import { registerBoard } from '../lib/board.ts'
 import { fire } from '../lib/events.ts'
 import { defaultBase, mainCheckout } from '../lib/git.ts'
 import { senderOf, threadOf } from '../core/message-fields.ts'
+import { withFollowUpTurn } from '../core/follow-up-turn.ts'
 import { workerSpecLine as copiedWorkerSpecLine } from '../lib/worker-spec-copy.ts'
 import { holdForFix } from '../lib/fix-hold.ts'
 
@@ -86,19 +87,6 @@ const LAUNCH_MS = 3_600_000
 const SETTING_KEYS = ['agent', 'model', 'effort'] as const
 // 사람에게 다시 띄우라고 안내하는 명령. 실행 규칙의 꼴(node 와 경고 끄기, 절대경로)로 낸다
 const LAUNCH_HINT = `node --disable-warning=ExperimentalWarning ${shQuote(scriptPath('launch-worker'))}`
-// worker 에게 보내는 본문 끝에 붙이는 줄들. 본문 첫 줄이 메시지 제목이 되므로 앞이 아니라 뒤에 붙인다
-const FOLLOW_UP_TURN = [
-  '할 일: 위 답이나 지시를 이 턴에서 실행한다. 확인 답만으로 턴을 끝내지 않는다.',
-  '완료 조건: 코디네이터가 이어서 처리할 결과는 orch worker report --body 로 보낸다. 맡은 일이 모두 끝났으면 worker_done 을, 판단이 필요하면 ask 를 보낸다.',
-  '중간 진행과 의도한 대기는 orca orchestration task-update --note 로 기록한다.',
-].join('\n')
-
-// 본문 끝에 FOLLOW_UP_TURN 을 붙인다. 빈 본문과 이미 붙은 본문은 그대로 둔다
-function withFollowUpTurn(body: string): string {
-  if (!body || body.includes(FOLLOW_UP_TURN)) return body
-  return `${body}\n\n${FOLLOW_UP_TURN}`
-}
-
 type Json = Record<string, unknown>
 type Settings = Record<string, unknown>
 

@@ -9,6 +9,7 @@
 import { autoMergeConfig, prHold, watchedDirs } from '../core/auto-merge.ts'
 import { currentChecks, hasCancelled, headRuns, rollupMissesCompletedRun, supersedeCancelled } from '../core/checks.ts'
 import { isUserDecision } from '../core/decisions.ts'
+import { withoutFollowUpTurn } from '../core/follow-up-turn.ts'
 import { integrationRules } from '../core/integration-evidence.ts'
 import { isObject } from '../core/json.ts'
 import { acceptedCandidates, judgeReadiness } from '../core/merge-readiness.ts'
@@ -99,7 +100,7 @@ export function declinedAnswer(records: Record<string, unknown>[], coordinator: 
       typeof row.sequence === 'number' && row.sequence > after
   }).sort((a, b) => Number(b.sequence) - Number(a.sequence))[0]
   return typeof answer?.id === 'string' && /^msg_[a-zA-Z0-9]+$/.test(answer.id) &&
-    typeof answer.body === 'string' && answer.body.trim() === '반영하지 않음' ? answer.id : null
+    typeof answer.body === 'string' && withoutFollowUpTurn(answer.body) === '반영하지 않음' ? answer.id : null
 }
 
 function readDecisionRun(id: string): { coordinator: string; messages: Record<string, unknown>[] } | null {
