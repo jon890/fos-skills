@@ -130,7 +130,7 @@ describe('작업에 배정하는 파일 위치', () => {
     ]
     assert.doesNotThrow(() => specInstruction('/spec.md', doc(HEAD, readOnly), true))
     const output = '- PR 본문은 `pr-body-new.md`에 쓴다.'
-    for (const line of [output, '- 계획을 tasks/next/에 둔다.', '- 계획은 tasks/next/ 에 둔다.', '- PR 본문은 `pr-body-new.md`에 쓴다.', '- PR 본문은 `$TMPDIR/pr.md`에 쓴다.', '- 자료 폴더는 `.orch/data/project/`에 남긴다.']) {
+    for (const line of [output, '- 계획을 tasks/next/에 둔다.', '- 계획은 tasks/next/ 에 둔다.', '- 계획 폴더 경로: docs/features/a/tasks/p/', '- PR 본문은 `pr-body-new.md`에 쓴다.', '- PR 본문은 `$TMPDIR/pr.md`에 쓴다.', '- 자료 폴더는 `.orch/data/project/`에 남긴다.']) {
       const input = doc(HEAD, [...readOnly, line])
       assert.throws(() => specInstruction('/spec.md', input, true), new RegExp(`/spec.md:${input.split('\n').length}: 작업 경로`))
     }

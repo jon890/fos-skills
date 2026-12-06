@@ -242,6 +242,7 @@ const DESTINATION = /(?:^|[\s(])(\S+?)\s*(?:아래에|안에|으로|에|로)\s+(
 const WRITE_VERB = /^(?:쓰|쓴|써|두|넣|저장|작성|만들|만든|기록|남기|남긴|생성)/
 const OUTPUT_SUBJECT = /(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|자료\s*폴더)\s*(?:파일\s*)?(?:은|는|을|를|에|경로\s*[:은는=])\s*$/i
 const DIRECT_OUTPUT = /(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|자료\s*폴더)\s*(?:파일\s*)?(?:은|는|을|를)\s+\S+\s*(?:아래에|안에|으로|에|로)\s+((?:쓰|쓴|써|두|둔|넣|저장|작성|만들|만든|기록|남기|남긴|생성)[^\s]*)/i
+const NAMED_PATH = /(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|자료\s*폴더)\s*(?:파일\s*)?경로\s*[:은는=]\s*(\S+)/i
 const EXPLICIT_DESTINATION = /(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|자료\s*폴더)\s*(?:파일\s*)?(?:경로\s*[:은는=]|(?:은|는)\s+)(\S+)|(?:^|\s)(?:--out(?:put)?(?:-file)?|>>)\s+(\S+)/gi
 
 function specifiesOutput(line: string): boolean {
@@ -262,6 +263,8 @@ function specifiesOutput(line: string): boolean {
   const direct = DIRECT_OUTPUT.exec(visible)
   const directAfter = direct ? visible.slice(direct.index + direct[0].length) : ''
   if (direct && !(direct[1].endsWith('지') && /^\s*(?:않|말)/.test(directAfter)) && !/^\s+(?:것을\s*)?(?:읽|참고|열)/.test(directAfter)) return true
+  const named = NAMED_PATH.exec(visible)
+  if (named && managed(named[1])) return true
   for (const match of visible.matchAll(DESTINATION)) {
     const verb = match[2]
     const after = visible.slice(match.index + match[0].length)
