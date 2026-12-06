@@ -37,7 +37,7 @@ import { boardRepo } from './main-guard.ts'
 import { run, runGroup, scriptCommand } from './proc.ts'
 import { boardKey } from './step-ready.ts'
 
-export type WaitLine = { id: string; number: number; text: string; name: string; owner: 'mine' | 'other' | 'none' }
+export type WaitLine = { id: string; number: number; text: string; name: string; owner: ItemOwner }
 export type WaitEventsOptions = {
   // 느린 틱이 끊기는 시각(ms). 없으면 명령마다 timeout_sec 만 쓴다
   deadline: number | null
@@ -55,28 +55,35 @@ export const waitEventsFile = (): string => join(machineDir(), 'wait-events.json
 const recordKey = (line: { id: string; text: string }) => `${line.id}#${line.text}`
 const oneLine = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ').trim()
 
+export type ItemOwner = 'mine' | 'other' | 'none'
+
+// 머리 주석의 「맡는 저장소」. 항목마다 이 저장소의 루프가 맡는지 낸다. 배포 뒤 확인(lib/step-checks.ts)도 같은 규칙을 쓴다
+export function itemOwners(repo: string, board: string, items: Record<string, unknown>[]): (item: Record<string, unknown>) => ItemOwner {
+  const { ownItems } = boardOwnership(repo, items)
+  const holder = boardRepo(repo, board)
+  const here = mainCheckout(repo)
+  let holderIsRepo: boolean | null = null
+  return (item) => {
+    const launched = boardWorkerRows(item).some((row) => row.dispatch)
+    if (ownItems.has(String(item.id))) return 'mine'
+    if (launched) return 'other'
+    if (holder === here) return 'mine'
+    holderIsRepo ??= run(['git', '-C', holder, 'rev-parse', '--git-dir']).code === 0
+    return holderIsRepo ? 'other' : 'none'
+  }
+}
+
 // 보드의 열린 사건 대기 줄과 맡는 저장소
 export function waitLines(repo: string, board: string): WaitLine[] {
   const items = readBoard(board).filter((item) => item.status !== 'done' && JSON.stringify([item.details, item.next]).includes('[wait:'))
   if (!items.length) return []
-  const { ownItems } = boardOwnership(repo, items as Record<string, unknown>[])
-  const holder = boardRepo(repo, board)
-  const here = mainCheckout(repo)
-  let holderIsRepo: boolean | null = null
+  const ownerOf = itemOwners(repo, board, items as Record<string, unknown>[])
   const lines: WaitLine[] = []
   for (const item of items) {
     const id = String(item.id)
     const steps = boardSteps(bin(), id, board)
     if (steps === null) throw new Error(`단계 목록을 읽지 못했다: ${id}`)
-    const launched = boardWorkerRows(item as Record<string, unknown>).some((row) => row.dispatch)
-    let owner: WaitLine['owner']
-    if (ownItems.has(id)) owner = 'mine'
-    else if (launched) owner = 'other'
-    else if (holder === here) owner = 'mine'
-    else {
-      holderIsRepo ??= run(['git', '-C', holder, 'rev-parse', '--git-dir']).code === 0
-      owner = holderIsRepo ? 'other' : 'none'
-    }
+    const owner = ownerOf(item as Record<string, unknown>)
     for (const step of steps) {
       if (step.done || stageTag(step.text) !== null) continue
       const mark = parseStepMark(step.text)

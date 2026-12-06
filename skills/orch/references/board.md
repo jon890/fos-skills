@@ -194,6 +194,23 @@ orch board release --release "$RELEASE_PR"
 꼬리표가 있는 항목은 진행률을 세는 쪽의 사건 단계만 끝낸다. 꼬리표 없는 줄과 항목 상태는 코디네이터가 관리한다.
 `stages` 와 함께 있어도 줄 끝 꼬리표를 우선한다. `finish-pr.ts` 도 꼬리표 항목은 일괄 완료하지 않고 `board-sync.ts` 에 맡긴다. 창에서는 꼬리표를 숨기지만 원본과 `board.ts steps` 출력에는 남는다.
 
+## 배포 뒤 확인
+
+배포 뒤에 조회 한 번으로 닫히는 단계에는 코디네이터가 확인 명령을 붙인다. worker 는 보드를 고치지 않고 확인 방법을 보고에 적어 넘긴다.
+
+```bash
+orch board check <항목> <번호> --command "gh release view v1.2.0" --expect "v1.2.0" --pr <N>
+orch board check <항목> <번호> --clear
+```
+
+- 루프는 `--pr` 의 머지 커밋 배포 성공(배포 설정이 없으면 머지)을 본 뒤, 보통 틱마다 명령을 셸 없이 돌린다. 종료 코드 0 이고 stdout 에 기대 글이 있으면 그 단계를 `--auto check:<N>` 로 끝낸다. 통과 알림은 따로 없고, 반영 알림(`BOARD-AUTO <id> check ...`)과 다음 단계 알림이 지금 규칙대로 나간다.
+- 첫 낱말은 gh 의 조회 하위 명령(`pr view|list|checks|diff`, `run view|list`, `release view|list`, `issue view|list`, `repo view`)이나 설정 `worker.readonly_tools` 의 도구여야 한다. `gh api`, `--web`, `--watch` 와 셸 연결(파이프, 세미콜론, `&`, 리다이렉트, 명령 치환)은 돌리지 않는다. 붙일 때 `CHECK-WARN` 으로, 돌릴 때 `STEP-CHECK-REFUSED <id> <번호>: <이유>` 로 한 번 알린다.
+- 등록 도구는 인자를 보지 않는다. 쓰기 하위 명령이 있는 도구를 `worker.readonly_tools` 에 등록하면 막지 못하므로 등록하지 않는다. 허용 규칙의 원본은 `scripts/core/step-check.ts` 다.
+- 실패하면 배포를 본 때와 붙인 때 가운데 늦은 때부터 30분 동안 60초마다 다시 돌린다. 그래도 실패면 단계를 열어 둔 채 `STEP-CHECK-FAIL <id> <번호> PR #<N>: ...` 를 마지막 출력과 함께 한 번 보내고 멈춘다. 다시 붙이면 처음부터 센다.
+- 배포 뒤 할 일의 미러 줄(`배포 뒤 확인 (PR <N>) · ...`)에 붙이면, 붙은 동안 그 할 일은 `FOLLOWUP-READY` 에서 빠지고 통과하면 `orch followup done` 과 같은 경로로 할 일도 끝난다. 압축 뒤 사건 목록도 확인이 붙은 단계를 배포 사건에서 뺀다.
+- `orch board undo` 로 확인 통과를 되돌리면 단계가 다시 열리고 그 단계의 확인이 지워진다. 이미 끝낸 배포 뒤 할 일과 다시 띄운 마무리는 되돌리지 않는다.
+- 실행 규칙과 상태 파일(`state/board-checks.json`)은 `scripts/lib/step-checks.ts` 머리 주석이 소유한다.
+
 ## 자동 진행 표시
 
 꼬리표 없는 수동 단계 줄의 번호 뒤 맨 앞에 다음 표시를 붙인다. 표시의 꼴은 `extensions/work-board/hooks/step-marks.js` 가 소유한다.

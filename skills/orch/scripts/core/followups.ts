@@ -21,6 +21,8 @@
 //
 // 끝난 항목은 DONE_KEEP_DAYS(30일) 동안 남긴다. 그 안에 마무리를 다시 돌려도 후속 검증을 끝난 것으로 본다.
 
+import { stepChecksOf } from './step-check.ts'
+
 export type FollowupDeploy = 'success' | 'none' | 'failure' | 'timeout'
 export const FOLLOWUP_DEPLOYS: readonly FollowupDeploy[] = ['success', 'none', 'failure', 'timeout']
 export const DONE_KEEP_DAYS = 30
@@ -86,9 +88,47 @@ export function openFollowups(items: Followup[]): Followup[] {
   return items.filter((item) => !item.done_at)
 }
 
-// 배포를 확인했고 아직 알리지 않은 항목
-export function dueFollowups(items: Followup[]): Followup[] {
-  return openFollowups(items).filter((item) => deployedValue(item.deploy) && !item.notified_at)
+// 배포를 확인했고 아직 알리지 않은 항목. checked(checkedFollowups 의 `<보드 항목>#<PR>`)에 든 할 일은 배포 뒤 확인이 붙은 미러 줄이라
+// 확인이 끝낼 때까지 알리지 않는다(스펙 DECISION18). 같은 보드를 나눠 쓰는 다른 저장소의 같은 PR 번호와 섞이지 않게 보드 항목까지 맞춘다
+export function dueFollowups(items: Followup[], checked: ReadonlySet<string> = new Set()): Followup[] {
+  return openFollowups(items).filter((item) => deployedValue(item.deploy) && !item.notified_at && !(item.board_item && checked.has(followupKey(item.board_item, item.pr))))
+}
+
+export const followupKey = (boardItem: string, pr: number): string => `${boardItem}#${pr}`
+
+// 보드 미러 줄(lib/followups.ts 의 mirrorStep)의 PR. `N. [wait] 배포 뒤 확인 (PR 123) · …` 꼴이다
+const FOLLOWUP_STEP = /^\s*\d+[.)]?\s+(?:\[[a-z]+(?::[^\]]*)?\]\s+)?배포 뒤 확인 \(PR (\d+)\) · /
+export function followupStepPr(text: string): number | null {
+  const match = FOLLOWUP_STEP.exec(text)
+  return match ? Number(match[1]) : null
+}
+
+// board.json 의 줄 값(문자열 또는 { text, done })을 앞 표시를 뗀 글과 끝냄으로 읽는다
+function boardLines(value: unknown): { text: string; done: boolean }[] {
+  const lines = Array.isArray(value) ? value : typeof value === 'string' ? value.split('\n') : []
+  return lines.flatMap((line) => {
+    if (line !== null && typeof line === 'object' && typeof (line as { text?: unknown }).text === 'string') return [{ text: String((line as { text: string }).text).replace(/^\s*(✓|\[[xX ]\]|▶|◇)\s*/, ''), done: (line as { done?: unknown }).done === true }]
+    if (typeof line !== 'string') return []
+    const mark = /^\s*(✓|\[[xX ]\]|▶|◇)\s*/.exec(line)
+    return [{ text: line.replace(/^\s*(✓|\[[xX ]\]|▶|◇)\s*/, ''), done: Boolean(mark && ['✓', '[x]', '[X]'].includes(mark[1])) }]
+  })
+}
+
+// 배포 뒤 확인이 붙은 열린 미러 줄의 `<보드 항목>#<PR>`(followupKey). 보드 항목은 board.json 의 값 그대로 받는다
+export function checkedFollowups(items: Record<string, unknown>[]): Set<string> {
+  const prs = new Set<string>()
+  for (const item of items) {
+    if (item.status === 'done') continue
+    const checks = new Set(stepChecksOf(item).map((one) => one.step))
+    if (!checks.size) continue
+    // core 는 보드 모듈을 읽지 않아 details 와 next 를 모두 본다. 번호와 미러 글이 함께 맞아야 하므로 다른 줄을 잘못 잡지 않는다
+    for (const line of [item.details, item.next].flatMap(boardLines)) {
+      const number = /^\s*(\d+)[.)]?\s/.exec(line.text)?.[1]
+      const pr = followupStepPr(line.text)
+      if (!line.done && number !== undefined && checks.has(Number(number)) && pr !== null) prs.add(followupKey(String(item.id), pr))
+    }
+  }
+  return prs
 }
 
 // 배포를 아직 확인하지 못한 항목. 루프가 배포 설정이 있을 때 다시 확인한다

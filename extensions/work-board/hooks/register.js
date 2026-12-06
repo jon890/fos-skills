@@ -596,12 +596,14 @@ export function parseStep(line) {
 // 항목의 details 와 next 를 줄마다 나눠 상태를 붙인다. 빈 줄은 뺀다
 // state: done(끝낸 줄), now(지금 단계), todo(남은 단계), note(번호 없는 참고 줄)
 // step 은 단계 줄인지, counted 는 진행률을 세는 쪽(details 에 단계가 있으면 details, 아니면 next)의 줄인지다
+// check 는 세는 쪽의 끝나지 않은 단계에 배포 뒤 확인(항목의 checks 칸)이 붙었을 때만 true 로 둔다
 // 지금 단계는 세는 쪽의 끝나지 않은 첫 단계다
 // 거기 없으면 다른 쪽의 끝나지 않은 첫 단계, 단계 줄이 하나도 없으면 첫 참고 줄을 지금 단계로 둔다
 // 단계가 모두 끝났으면 지금 단계는 없다
 export function stepRows(item) {
   const details = normalizeLines(item.details)
   const counted = stepProgress(details) ? 'details' : 'next'
+  const checked = new Set((Array.isArray(item.checks) ? item.checks : []).map((one) => one && one.step))
   const rows = [
     ...details.map((line) => ({ ...line, from: 'details' })),
     ...normalizeLines(item.next).map((line) => ({ ...line, from: 'next' })),
@@ -609,8 +611,10 @@ export function stepRows(item) {
     .filter((row) => row.text.trim())
     .map((row) => {
       const text = row.text.trim()
-      const step = Boolean(parseStep(text))
-      return { text: hideEventTag(text), state: row.done ? 'done' : step ? 'todo' : 'note', step, counted: row.from === counted }
+      const parsed = parseStep(text)
+      const step = Boolean(parsed)
+      const check = !row.done && row.from === counted && parsed !== null && checked.has(parsed.number)
+      return { text: hideEventTag(text), state: row.done ? 'done' : step ? 'todo' : 'note', step, counted: row.from === counted, ...(check ? { check } : {}) }
     })
   let current = rows.findIndex((row) => row.state === 'todo' && row.counted)
   if (current < 0) current = rows.findIndex((row) => row.state === 'todo')
@@ -2030,7 +2034,8 @@ export function register(on) {
       const look = row.state === 'done' ? { dimColor: true, strikethrough: true }
         : row.state === 'now' ? { bold: true }
           : row.state === 'note' ? { dimColor: true } : {}
-      const body = Text({ ...look, children: [stepBody(row.text)] })
+      // 배포 뒤 확인이 붙은 단계는 본문 뒤에 흐린 「확인 대기」 를 붙인다
+      const body = Text({ ...look, children: [stepBody(row.text), ...(row.check ? [Text({ dimColor: true, children: ['  확인 대기'] })] : [])] })
       return Box({
         key,
         flexDirection: 'row',

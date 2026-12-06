@@ -22,7 +22,7 @@
 | REQ8 | 기능 폴더에 닿았지만 판정할 파일이 없으면 연결 기록에 `skipped` 로만 적는다. 알림도 목록 표시도 없다 |
 | REQ9 | 누가 썼든 새 되돌리기 기록이 생기면 루프 보드 단계가 `BOARD-AUTO <id> <종류> PR #<N> <끝낸 단계> -> <더한 단계>, 되돌리기: orch board undo <id>` 를 주 Run 에 한 번 보낸다. 알림을 기록에서 만들어 board-sync, finish-pr, board-follow, 확인 실행의 반영이 같은 알림을 받는다. 다음 단계 알림(`STEP-READY`)은 지금 경로 그대로다 |
 | REQ10 | board.ts 가 자동 반영 쓰기에 붙은 `--auto <종류>:<PR>` 를 받아 같은 저장 안에서 항목에 되돌리기 기록(`auto-undo`)을 남긴다. 새 명령 `board.ts undo <id>` 와 진입점 `orch board undo <항목>` 이 기록과 지금 값을 비교해 한 번의 저장으로 되돌리고, 머지 반영과 연결이면 PR 을 `auto-undone` 에 더한다. board-sync, finish-pr, board-follow, `feature-advance` 는 `merged-pr` 와 `auto-undone` 을 합쳐 "이미 반영한 PR" 로 보므로 되돌린 PR 을 다시 반영하지 않는다 |
-| REQ11 | 보드 항목에 새 칸 `checks` 를 두고 새 명령 `orch board check <항목> <번호> --run <명령> --expect <글> --pr <N>` 이 붙인다. 보드 창과 `orch board list`, `show` 가 그 단계 옆에 확인 표시를 보인다 |
+| REQ11 | 보드 항목에 새 칸 `checks` 를 두고 새 명령 `orch board check <항목> <번호> --command <명령> --expect <글> --pr <N>` 이 붙인다(orch 진입점의 `--run` 은 Run 문맥 이름이라 `--command` 로 받아 board.ts 의 `--run` 으로 넘긴다). 보드 창과 `orch board list`, `show` 가 그 단계 옆에 확인 표시를 보인다 |
 | REQ12 | 새 루프 단계 `loop/steps/step-checks.ts` 가 붙은 확인마다 기다릴 PR 의 배포를 보고(`lib/followups.ts` 의 `deployedNow`, 배포 설정이 없으면 머지), 본 뒤에 명령을 돌린다. 통과하면 `step <id> <번호> --auto check:<PR>` 로 끝내고, 그 단계가 배포 뒤 할 일의 보드 줄이면 `orch followup done` 과 같은 경로로 할 일을 끝낸다. 확인이 붙은 단계의 할 일은 `followupTick` 알림에서 뺀다 |
 | REQ13 | 새 순수 함수 `core/step-check.ts` 의 `checkCommand` 가 명령을 낱말로 나누고 셸 연결을 찾으면 거절한다. 첫 낱말이 `worker.readonly_tools` 에 있거나 `gh` 의 허용 조회 하위 명령일 때만 실행 인자 목록을 낸다. 셸 없이 그 목록으로 실행한다. 거절은 기록에 남기고 한 번 알린다 |
 | REQ14 | 확인 상태 파일이 배포를 본 때, 붙인 때, 마지막 실행과 출력을 갖는다. 둘 가운데 늦은 때부터 30분 동안 틱마다 다시 돌리고, 넘으면 마지막 출력과 함께 한 번 알리고 멈춘다. 다시 붙이면 붙인 시각이 바뀌어 처음부터 센다 |
@@ -192,16 +192,16 @@ finish-pr 이 루프 밖에서 쓴 반영도 다음 틱에 같은 알림을 받�
 "checks": [{ "step": 5, "run": "gh release view v1.2.0", "expect": "v1.2.0", "pr": "1283", "attachedAt": "<시각>" }]
 ```
 
-`board.ts step-check <id> <번호> --run <명령> --expect <글> --pr <N>` 이 붙이고 같은 단계의 앞 정의를 바꾼다. `--clear` 로 뗀다. 끝난 단계에는 붙이지 않는다.
+`board.ts step-check <id> <번호> --run <명령> --expect <글> --pr <N>` 이 붙이고 같은 단계의 앞 정의를 바꾼다. `--clear` 로 뗀다. 끝난 단계와 사건 단계(꼬리표, 앞 표시, `stages` 가 가리키는 줄)에는 붙이지 않는다. 사건 단계는 board-sync 가 사건으로 먼저 끝내 확인이 돌지 못하기 때문이다.
 붙일 때도 `checkCommand` 로 판정해, 루프가 돌리지 않을 명령이면 `CHECK-WARN <id> <번호>: <이유>` 를 내고 저장은 한다. 보드 파일을 직접 고친 경우에도 루프가 같은 판정으로 막는다.
 
-**실행 상태** `<orch 루트>/state/board-checks.json` 은 `<보드 실경로>#<항목>#<번호>#<attachedAt>` 마다 `{ deployedAt, firstRunAt, lastRunAt, lastCode, lastOutput(끝 2000자), refused, notified, stopped }` 를 둔다. 열쇠에 붙인 시각이 들어 있어 다시 붙이면 새 기록이 된다. 보드에 없는 정의의 기록은 쓸 때 지운다.
+**실행 상태** `<orch 루트>/state/board-checks.json` 은 `<보드 실경로>#<항목>#<attachedAt>` 마다 `{ deployedAt, lastRunAt, lastCode, lastOutput(끝 2000자), refused, notified, stopped, passed, followup }` 를 둔다. 열쇠에 붙인 시각이 들어 있어 다시 붙이면 새 기록이 된다. 단계 번호는 열쇠에 넣지 않는다. `clear-done` 이 번호를 다시 매겨도 멈춘 확인이 다시 돌지 않게 하려는 것이다. `followup` 은 통과한 미러 줄의 할 일 끝내기가 실패했을 때 다음 틱에 다시 부르기 위한 표시다. 보드에 없는 정의의 기록은 쓸 때 지운다.
 
 **명령 허용.** `checkCommand(text, readonlyTools)` 의 규칙이다.
 
 - 작은따옴표, 큰따옴표, 공백으로만 낱말을 나눈다. 백슬래시와 따옴표 밖의 `|`, `;`, `&`, `<`, `>`, `` ` ``, `$(`, `$`, 줄바꿈이 있으면 거절한다.
-- 첫 낱말이 `worker.readonly_tools` 에 정확히 있으면 허용한다.
-- 첫 낱말이 `gh` 면 둘째, 셋째 낱말이 `pr view|list|checks|diff`, `run view|list`, `release view|list`, `issue view|list`, `repo view` 일 때만 허용한다. `gh api` 와 그 밖의 하위 명령은 거절한다. 허용 목록은 이 함수 하나가 가진다.
+- 첫 낱말이 `gh` 가 아니고 `worker.readonly_tools` 에 정확히 있으면 허용한다.
+- 첫 낱말이 `gh` 면 등록 목록과 관계없이 둘째, 셋째 낱말이 `pr view|list|checks|diff`, `run view|list`, `release view|list`, `issue view|list`, `repo view` 일 때만 허용한다. `gh api` 와 그 밖의 하위 명령, 브라우저를 여는 `--web` 과 끝나지 않는 `--watch` 는 거절한다. gh 를 등록 도구로 올려도 `gh api` 를 막기 위해서다(스펙 REQ13). 허용 목록은 이 함수 하나가 가진다.
 - 허용하면 실행 인자 목록을 내고, 루프는 셸 없이 그 목록으로 주 checkout 에서 실행한다. 시간 상한은 명령 하나에 60초, 출력 한도는 사건 대기의 `WAIT_EVENT_MAX_OUTPUT` 이다.
 
 **판정과 순서.** 루프 단계는 보통 틱의 다음 단계 알림(`step-ready`) 바로 앞에서 돈다. 통과로 끝난 단계의 다음 단계 알림이 같은 틱에 나가게 하려는 것이다. 느린 틱에서는 돌지 않는다.
