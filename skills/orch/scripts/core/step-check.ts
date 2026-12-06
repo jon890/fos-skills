@@ -3,7 +3,8 @@
 // 명령 허용(checkCommand): 보드 파일을 고칠 수 있는 누구든 확인 정의를 바꿀 수 있어, 실행 제한을 실행 자리에 둔다(스펙 DECISION5, DECISION23).
 //   작은따옴표, 큰따옴표, 공백으로만 낱말을 나눈다. 백슬래시와 따옴표 밖의 `|`, `;`, `&`, `<`, `>`, 백틱, `$`, 줄바꿈이 있으면 거절한다.
 //   닫히지 않은 따옴표도 거절한다. 따옴표 안의 기호는 글자 그대로 한 낱말에 든다. 실행은 셸 없이 이 낱말 목록으로 하므로 해석 차이가 없다.
-//   첫 낱말이 gh 면 등록 목록과 관계없이 둘째, 셋째 낱말이 GH_READS 의 조회 하위 명령일 때만 허용한다. `gh api` 와 그 밖의 하위 명령은 거절한다.
+//   경로로 적은 첫 낱말(./gh, /tmp/x/gh)은 그 경로가 등록 목록에 정확히 있을 때만 받는다. 이름만 gh 인 임의 실행 파일을 막는다.
+//   첫 낱말이 gh(등록한 경로의 gh 포함)면 등록 목록과 관계없이 둘째, 셋째 낱말이 GH_READS 의 조회 하위 명령일 때만 허용한다. `gh api` 와 그 밖의 하위 명령은 거절한다.
 //     gh 를 등록 도구로 올려도 `gh api` 를 막는다(스펙 REQ13). 브라우저를 여는 --web 과 끝나지 않는 --watch 도 거절한다.
 //   그 밖에는 첫 낱말이 등록한 읽기 전용 도구(설정 worker.readonly_tools)에 정확히 있으면 인자를 보지 않고 허용한다(설계 DECISION41).
 //   허용 목록은 이 파일 하나가 가진다.
@@ -62,7 +63,9 @@ export function checkCommand(text: string, readonlyTools: readonly string[]): Ve
   if (!split.ok) return split
   const [tool, group, action] = split.words
   if (!tool) return { ok: false, reason: '빈 명령이다' }
-  // 경로로 적은 gh(/opt/homebrew/bin/gh)도 gh 규칙으로 본다. 등록 도구로 지나가면 gh api 를 막지 못한다
+  // 경로로 적은 실행 파일(./gh, /tmp/x/gh)은 등록 목록에 그 경로가 정확히 있을 때만 받는다. 이름만 보고 받으면 보드 작성자가 둔 파일이 돈다
+  if (tool.includes('/') && !readonlyTools.includes(tool)) return { ok: false, reason: `경로로 적은 실행 파일은 그 경로를 worker.readonly_tools 에 등록해야 돌린다: ${tool}` }
+  // 등록한 경로라도 이름이 gh 면 gh 규칙으로 본다. 등록 도구로 지나가면 gh api 를 막지 못한다
   if (tool.split('/').at(-1) !== 'gh') {
     return readonlyTools.includes(tool) ? { ok: true, argv: split.words } : { ok: false, reason: `등록한 읽기 전용 도구(worker.readonly_tools)도 gh 도 아니다: ${tool}` }
   }
