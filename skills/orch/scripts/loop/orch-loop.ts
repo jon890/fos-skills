@@ -107,11 +107,11 @@
 //     9. 충돌 처리. steps/conflicts.ts. 끝난 dispatch 에 이어 쓰면 65분까지 걸려 마지막에 둔다. 밀리는 것은 다음 틱뿐이다
 //     9-1. 최신화. steps/refresh.ts. 충돌 처리가 받은 base 와 PR HEAD 를 쓰므로 그 뒤에 둔다
 //     10. 자리 보유 확인. steps/heavy-slot.ts
-//     10-1. worker 띄우기 대기 확인. steps/launch-queue.ts
 //     11. 미답변 질문 확인. steps/unanswered.ts
 //     12. 모아 보내기와 완료 보고·끊긴 worker 확인. steps/reports.ts
 //     13. 답 없는 요청 알림. steps/requests.ts
 //     14. 배포 뒤 할 일 알림. steps/followups.ts
+//     15. worker 띄우기 대기 확인. steps/launch-queue.ts
 //
 // 연결 실패: gh 전송 실패나 실행 시간 초과 뒤에는 같은 틱의 gh 호출을 건너뛴다.
 //     보드·정리의 로컬 작업과 질문 확인은 계속한다. LOOP-GH-OFFLINE 을 한 줄 남기고 다음 틱에서 다시 시도한다.
@@ -268,11 +268,11 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
     if (!ghTickOffline()) collect(state, await settleConflicts(ctx, state))
     if (!ghTickOffline()) collect(state, await refreshPrs(ctx, state))
     collect(state, await checkHeavySlot(ctx, state))
-    collect(state, await checkLaunchQueue(ctx))
     collect(state, await checkUnanswered(ctx, state))
     collect(state, await checkReports(ctx, state))
     collect(state, await notifyUnacked(ctx, state))
     collect(state, await notifyFollowups(ctx, state))
+    collect(state, await checkLaunchQueue(ctx, state))
     const { errors, ci, stalls } = state
     const result: TickResult = { tick_at: iso(), errors, open_prs: openNumbers(state.prs), ...(ci ? { ci } : {}), ...(stalls ? { stalls } : {}) }
     reportNetwork()

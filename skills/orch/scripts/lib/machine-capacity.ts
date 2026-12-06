@@ -28,6 +28,8 @@
 // observe(now, deps)
 //     표본이 하나뿐이면 잠금을 풀고 1초 뒤 하나를 더 잰다. 대기열 잠금(queue.lock) 안에서 부르지 않는다.
 //     메모리를 읽지 못하면 메모리 free 를 0 으로 보아 닫힌다.
+// reserveWorker(deps)
+//     맥 전체 worker 상한과 증원 간격을 확인하고 Orca 목록에 반영되기 전까지 한 자리를 예약한다.
 
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -39,7 +41,7 @@ import { machineDir } from './machine.ts'
 import { workerMax } from './machine-config.ts'
 import { readMemory } from './memory.ts'
 import { allWorkers, LookupError } from './ownership.ts'
-import { alive } from './process.ts'
+import { identity } from './process.ts'
 import { acquireQueueLock, releaseQueueLock } from './queue-lock.ts'
 import { isLive } from './worker-state.ts'
 
@@ -229,7 +231,7 @@ export function describe(o: Observed): string {
 const WORKER_GROWTH_MS = 120_000
 
 type WorkerAllowance = { count: number; raisedAt: number }
-type WorkerStart = { pid: number; at: number; growth: boolean; startedAt: number | null; dispatch: string | null }
+type WorkerStart = { pid: number; identity: string; at: number; growth: boolean; startedAt: number | null; dispatch: string | null }
 
 export type WorkerLease = {
   starting: () => void
@@ -289,7 +291,7 @@ export async function reserveWorker(
         continue
       }
       const visible = start.dispatch !== null && listed.has(start.dispatch)
-      const running = alive(start.pid)
+      const running = typeof start.identity === 'string' && identity(start.pid) === start.identity
       if (start.growth && start.startedAt !== null && start.startedAt <= now) {
         allowance.raisedAt = Math.max(allowance.raisedAt, start.startedAt)
       }
@@ -307,7 +309,9 @@ export async function reserveWorker(
     const cooling = preparingGrowth || (allowance.raisedAt > 0 && now - allowance.raisedAt < WORKER_GROWTH_MS)
     if (cooling && occupied >= allowance.count) return { reason: '맥 전체 worker 수를 늘린 뒤 2분을 기다린다' }
     const file = join(dir, `start-${randomUUID()}.json`)
-    const start: WorkerStart = { pid: process.pid, at: now, growth: !cooling, startedAt: null, dispatch: null }
+    const owner = identity(process.pid)
+    if (!owner) throw new Error('띄우기 프로세스를 확인하지 못했다')
+    const start: WorkerStart = { pid: process.pid, identity: owner, at: now, growth: !cooling, startedAt: null, dispatch: null }
     if (start.growth) writeWorkerState(allowanceFile, { count: occupied + 1, raisedAt: now })
     writeWorkerState(file, start)
     return {

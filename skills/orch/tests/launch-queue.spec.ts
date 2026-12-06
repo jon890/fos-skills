@@ -6,6 +6,7 @@ import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { admitLaunch, dropLaunchWait, editLaunchWaits, launchWaits, WAIT_NOTICE_MS, type LaunchRequest } from '../scripts/lib/launch-queue.ts'
 import { runAsync, scriptCommand } from '../scripts/lib/proc.ts'
+import { acquireQueueLock, releaseQueueLock } from '../scripts/lib/queue-lock.ts'
 import { retryLaunchWaits } from '../scripts/loop/steps/launch-queue.ts'
 
 let root: string
@@ -91,6 +92,65 @@ test('열려도 상한이면 맨 앞을 보존하고 실패 결과의 알림만 
   assert.deepEqual(launchWaits(repo), [])
 })
 
+test('지연과 결과 알림에 실패해도 다음 요청을 띄우고 결과가 남은 항목을 뺄 수 있다', async () => {
+  const first = await admitLaunch(repo, request('first'))
+  const second = await admitLaunch(repo, request('second'))
+  assert.ok('id' in first && 'id' in second)
+  const now = Date.now()
+  await editLaunchWaits(repo, (rows) => { rows[0].registeredAt = now - WAIT_NOTICE_MS })
+  process.env.ORCH_CAPACITY_FORCE = 'open'
+  const calls: string[] = []
+  const deps = {
+    now: () => now,
+    notify: (_run: string, kind: string) => kind === 'LAUNCH-WAIT-STARTED'
+      ? { ok: true as const, id: 'sent' } : { ok: false as const, error: '메일 실패' },
+    replay: async (row: ReturnType<typeof launchWaits>[number]) => {
+      calls.push(row.id)
+      return row.id === first.id
+        ? { code: 1, stdout: '', stderr: '시작 실패', timedOut: false }
+        : { code: 0, stdout: 'LAUNCHED ctx_second /worktree', stderr: '', timedOut: false }
+    },
+  }
+  await assert.rejects(retryLaunchWaits(repo, 'run_a', deps), /LAUNCH-WAIT-LONG 메일 실패.*LAUNCH-WAIT-FAILED 메일 실패/)
+  await assert.rejects(retryLaunchWaits(repo, 'run_a', deps), /LAUNCH-WAIT-FAILED 메일 실패/)
+  assert.deepEqual(calls, [first.id, second.id])
+  assert.equal(await dropLaunchWait(repo, first.id), true)
+  assert.deepEqual(launchWaits(repo), [])
+})
+
+test('맥 잠금 경쟁은 대기 목록에 서고 같은 지시서를 다시 내도 한 항목만 남긴다', async () => {
+  process.env.ORCH_CAPACITY_FORCE = 'open'
+  const dir = join(process.env.ORCH_MACHINE_DIR!, 'worker-launch')
+  mkdirSync(dir, { recursive: true })
+  const lock = join(dir, 'launch.lock')
+  const token = acquireQueueLock(lock)
+  assert.ok(token)
+  try {
+    const first = await admitLaunch(repo, request('same'))
+    const again = await admitLaunch(repo, { ...request('same'), args: ['--watch', '10'] })
+    assert.ok('id' in first && 'id' in again)
+    assert.match(first.reason, /확인 중.*상주 루프/)
+    assert.equal(first.id, again.id)
+    assert.deepEqual(launchWaits(repo).map((row) => row.args), [request('same').args])
+  } finally {
+    releaseQueueLock(lock, token)
+  }
+})
+
+test('루프 재시작 뒤 같은 PID 를 쓴 다른 프로세스는 앞 실행으로 보지 않는다', async () => {
+  await admitLaunch(repo, request('stale'))
+  await editLaunchWaits(repo, (rows) => Object.assign(rows[0], {
+    claimedAt: Date.now(), claimedBy: process.pid, claimedIdentity: '앞 실행의 정보',
+  }))
+  const notices: string[] = []
+  await retryLaunchWaits(repo, 'run_a', {
+    notify: (_run, kind) => { notices.push(kind); return { ok: true, id: 'sent' } },
+    replay: async () => assert.fail('실행 결과가 불명확한 요청을 다시 띄우면 안 된다'),
+  })
+  assert.deepEqual(notices, ['LAUNCH-WAIT-UNKNOWN'])
+  assert.deepEqual(launchWaits(repo), [])
+})
+
 test('맥 상태 강제 전환에서 CLI가 대기하고 루프가 시작 경계까지 다시 진행한다', async () => {
   const fixture = (name: string, content: string) => {
     const file = join(root, name)
@@ -105,7 +165,9 @@ test('맥 상태 강제 전환에서 CLI가 대기하고 루프가 시작 경계
   const fakeOrca = fixture('orca', `#!/usr/bin/env node
 const [, , group, verb] = process.argv
 if (verb === 'worker-start') {
-  require('node:fs').writeFileSync(${JSON.stringify(reached)}, JSON.stringify(process.argv.slice(2)))
+  require('node:fs').writeFileSync(${JSON.stringify(reached)}, JSON.stringify({
+    args: process.argv.slice(2), turn: process.env.ORCH_RELAUNCH_TURN, changed: process.env.ORCH_RELAUNCH_PROVIDER_CHANGED,
+  }))
   console.log(JSON.stringify({ ok: false, error: { code: 'fixture_stop', message: 'fixture_stop' } }))
   process.exit(1)
 }
@@ -132,7 +194,9 @@ console.log(JSON.stringify({ ok: true, result }))
   const script = fileURLToPath(new URL('../scripts/worker/launch-worker.ts', import.meta.url))
   const args = ['--worktree', repo, '--spec', spec, '--run', 'run_a', '--',
     '--agent', 'claude', '--model', 'claude-opus-5-5', '--effort', 'medium']
-  const first = await runAsync(scriptCommand(script, args), { cwd: repo })
+  const first = await runAsync(scriptCommand(script, args), {
+    cwd: repo, env: { ORCH_RELAUNCH_TURN: 'saved-turn', ORCH_RELAUNCH_PROVIDER_CHANGED: '1' },
+  })
   assert.equal(first.code, 0, first.stdout + first.stderr)
   assert.match(first.stdout, /^LAUNCH-QUEUED /m)
   assert.equal(existsSync(reached), false)
@@ -152,9 +216,11 @@ console.log(JSON.stringify({ ok: true, result }))
   assert.equal(existsSync(reached), false)
   process.env.ORCH_CAPACITY_FORCE = 'open'
   await tick(2)
-  const started = JSON.parse(readFileSync(reached, 'utf8')) as string[]
-  assert.equal(started[started.indexOf('--run') + 1], 'run_a')
-  assert.equal(started[started.indexOf('--worktree') + 1], `path:${repo}`)
+  const started = JSON.parse(readFileSync(reached, 'utf8')) as { args: string[]; turn: string; changed: string }
+  assert.equal(started.args[started.args.indexOf('--run') + 1], 'run_a')
+  assert.equal(started.args[started.args.indexOf('--worktree') + 1], `path:${repo}`)
+  assert.equal(started.turn, 'saved-turn')
+  assert.equal(started.changed, '1')
   assert.equal(readFileSync(notified, 'utf8'), 'LAUNCH-WAIT-FAILED')
   assert.deepEqual(launchWaits(repo), [])
 })

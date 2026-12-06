@@ -102,9 +102,9 @@
 
 ### worker 대기 목록(PR2)
 
-저장소 orch 루트 `queue/launch-wait.json` 에 `{ id, command, spec, args, cwd, registeredAt, notifiedAt }` 목록을 둔다. 재시도가 시작되면 `claimedAt` 과 `claimedBy` 에 시각과 프로세스 ID 를 적고, 주 Run 에 알릴 결과는 `outcome` 에 남긴다.
+저장소 orch 루트 `queue/launch-wait.json` 에 `{ id, command, spec, args, cwd, registeredAt, notifiedAt }` 목록을 둔다. 다시 띄우기의 모델 교대 값은 `relaunch` 에 보존한다. 재시도에는 시각과 프로세스 ID, 시작 시각과 명령줄을 기록해 재사용된 PID 를 구분한다. 주 Run 에 알릴 결과는 `outcome` 에 남긴다.
 `launch-worker` 와 `resume-worker` 는 들일 수 없으면 등록하고 `LAUNCH-QUEUED <id>` 를 낸 뒤 종료 코드 0 으로 끝난다. 코디네이터는 `orch worker wait-list`, `orch worker wait-drop <id>` 로 보고 뺀다.
-상주 루프의 `loop/steps/launch-queue.ts` 가 빠른 틱마다 맨 앞 하나만 같은 인자로 띄운다. 시작과 실패를 주 Run 에 알린 뒤 항목을 뺀다. 알림 전송이 실패하면 실행 결과를 보존해 알림만 다시 보낸다.
+상주 루프의 `loop/steps/launch-queue.ts` 가 빠른 틱 마지막에 맨 앞 요청 하나를 같은 인자로 띄운다. 시작과 실패를 주 Run 에 알린 뒤 항목을 뺀다. 알림 전송이 실패하면 실행 결과를 보존해 알림만 다시 보내며, 뒤에 대기하는 요청은 자기 차례에 처리한다.
 
 머신 폴더의 `worker-launch/` 아래 잠금에서 전체 Run 의 worker 수에 미반영 시작 기록을 더한다. `allowance.json` 은 최근 늘린 수와 시각을, `start-*.json` 은 개별 시작을 담는다. 시작은 Orca 목록에 보일 때까지 자리를 쓴다. 띄우기가 끊겨 결과가 불명확하면 잠시 자리를 남겨 같은 자리를 두 번 주는 일을 막는다.
 

@@ -215,6 +215,7 @@ import { limitRowOf, readSelectionTable } from '../lib/limit-table.ts'
 import { launchLimits } from '../lib/launch-limits.ts'
 import { admitLaunch } from '../lib/launch-queue.ts'
 import type { WorkerLease } from '../lib/machine-capacity.ts'
+import { releaseRelaunch } from '../lib/relaunch-hold.ts'
 import { chooseWithinLimits, refusalLines } from '../core/model-limits.ts'
 import { keepHookTrust, pendingSummary, type HookTrust } from '../lib/codex-hook-trust.ts'
 import type { Candidate } from '../lib/spec.ts'
@@ -1227,13 +1228,20 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   const local = remoteSelector
     ? remoteSelector.option === '--environment' && remoteSelector.args[1] === 'local'
     : !process.env.ORCA_PAIRING_CODE && (!process.env.ORCA_ENVIRONMENT || process.env.ORCA_ENVIRONMENT === 'local')
+  let replayed = false
   if (local) {
-    const capacity = await admitLaunch(retryRepo, { command: 'launch', spec: realPath(a.spec), args: argv, cwd: process.cwd() })
+    const turn = process.env.ORCH_RELAUNCH_TURN
+    const providerChanged = process.env.ORCH_RELAUNCH_PROVIDER_CHANGED === '1'
+    const capacity = await admitLaunch(retryRepo, {
+      command: 'launch', spec: realPath(a.spec), args: argv, cwd: process.cwd(),
+      ...(turn || providerChanged ? { relaunch: { ...(turn ? { turn } : {}), ...(providerChanged ? { providerChanged } : {}) } } : {}),
+    })
     if ('id' in capacity) {
       out(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}`)
       return 0
     }
     admission.lease = capacity.lease
+    replayed = capacity.replayed
   }
   const reserved = await reserveNumbers(a, retryRepo, execute)
   if (reserved !== null) return reserved
@@ -1468,6 +1476,10 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     if (startedDispatch) admission.lease?.identify(startedDispatch)
     // 머리 주석의 「사람 대기」. 신뢰 화면 같은 첫 화면 대기는 worker 가 이미 떠 있어 보드와 기록을 남기고 사람에게 넘긴다
     const waiting = failed?.dispatch && failed.blockedReason && PERSON_WAITS.has(failed.blockedReason) ? failed.blockedReason : null
+    if (replayed && retryDispatch && startedDispatch && (result.code === 0 || waiting)) {
+      try { releaseRelaunch(repo, retryDispatch) }
+      catch (e) { err(`launch-worker: 다시 띄우기의 보존 표시를 지우지 못했다: ${(e as Error).message}`) }
+    }
     if (result.code !== 0 && !waiting) {
       const output = result.stdout + result.stderr
       if (passthru.includes('--terminal') && output.includes('agent_unconfigured')) {

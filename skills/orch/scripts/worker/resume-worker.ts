@@ -24,6 +24,7 @@
 //     그 밖(정상 작업 중인 dispatch, 터미널이 열린 failed·abandoned, 구조화 worker, claude·codex 밖의 에이전트, 더 새 dispatch)은 거부한다.
 //
 // 출력 줄:
+//     LAUNCH-QUEUED <id> <이유>              맥 상태나 자리를 기다린다. 종료 코드 0
 //     RESUME-TARGET <dispatch> kind=<limited|restart|settled> task=<Task> worktree=<경로> agent=<claude|codex>
 //     RESUME-SCREEN 과 들여 쓴 줄          옛 터미널 화면 끝 20줄(limited 만). 닫기 전에 남긴다
 //     RESUME-SESSION <세션 id> home=<기록 폴더> terminal=<새 터미널>
@@ -315,7 +316,8 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   const dir = join(ensure('state', repo), 'resume', dispatchId)
   lock(dir)
   const capacity = await admitLaunch(repo, {
-    command: 'resume', spec: readLaunch(repo, dispatchId)?.spec ?? null, args: process.argv.slice(2), cwd: process.cwd(),
+    command: 'resume', resumeDispatch: dispatchId, spec: readLaunch(repo, dispatchId)?.spec ?? null,
+    args: process.argv.slice(2), cwd: process.cwd(),
   }).catch((error: unknown) => {
     rmSync(join(dir, LOCK), { force: true })
     throw error

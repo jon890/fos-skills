@@ -524,6 +524,23 @@ describe('다시 띄우기의 갈래', () => {
     assert.ok(existsSync(holdFile()))
   })
 
+  test('대기한 다시 띄우기가 시작되면 워크트리 보존 표시를 지운다', () => {
+    writeSpec('claude', 'claude-opus-5-5', 'medium')
+    env.ORCH_CAPACITY_FORCE = 'cpu'
+    const waiting = relaunch()
+    assert.equal(waiting.code, 0, waiting.out)
+    assert.match(waiting.stdout, /^LAUNCH-QUEUED /m)
+    assert.ok(existsSync(holdFile()))
+    const step = new URL('../scripts/loop/steps/launch-queue.ts', import.meta.url).href
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+      import { retryLaunchWaits } from ${JSON.stringify(step)}
+      await retryLaunchWaits(${JSON.stringify(repo)}, 'run_1', { notify: () => ({ ok: true, id: 'sent' }) })
+    `], { cwd: repo, encoding: 'utf8', timeout: 60_000, env: { ...env, ORCH_CAPACITY_FORCE: 'open' } })
+    assert.equal(result.status, 0, result.stdout + result.stderr)
+    assert.equal(existsSync(holdFile()), false)
+    assert.equal(touched(orcaCalls()).filter((line) => line.includes('worker-start')).length, 1)
+  })
+
   test('자식이 첫 화면의 사람 대기로 끝나면 띄운 것으로 보고 표시를 지운다', () => {
     writeSpec('claude', 'claude-opus-5-5', 'medium')
     const r = relaunchFake('LAUNCH-WAITING-PERSON ctx_new term_new /wt agent-trust-workspace', 1)

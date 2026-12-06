@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
@@ -83,4 +83,17 @@ test('Orca 가 살아 있다고 확인한 로컬 에이전트의 상태를 우�
   const remote = { ...row('remote'), projection: { host: { kind: 'remote' }, liveness: { verdict: 'live' } } }
   const local = await take(check([stopped, remote]))
   local.finish()
+})
+
+test('프로세스가 사라진 시작 예약은 2분 뒤 회수한다', async () => {
+  writeFileSync(process.env.ORCH_MACHINE_CONFIG!, JSON.stringify({ capacity: { worker_max: 1 } }))
+  const dir = join(root, 'worker-launch')
+  mkdirSync(dir)
+  writeFileSync(join(dir, 'start-lost.json'), JSON.stringify({
+    pid: process.pid, identity: '같은 PID 를 쓴 앞 실행', at: now, growth: true, startedAt: now, dispatch: null,
+  }))
+  assert.match((await check() as { reason: string }).reason, /상한 1\/1/)
+  now += 120_000
+  const next = await take()
+  next.finish()
 })

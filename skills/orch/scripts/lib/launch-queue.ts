@@ -3,8 +3,10 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { locked } from './flock.ts'
+import { loopStatus } from './loop.ts'
 import { reserveWorker, type WorkerLease } from './machine-capacity.ts'
 import { ensure, pathOf } from './paths.ts'
+import { identity } from './process.ts'
 
 export const REPLAY_ID = 'ORCH_LAUNCH_WAIT_ID'
 export const WAIT_NOTICE_MS = 30 * 60_000
@@ -14,6 +16,8 @@ export type LaunchRequest = {
   spec: string | null
   args: string[]
   cwd: string
+  resumeDispatch?: string
+  relaunch?: { turn?: string; providerChanged?: true }
 }
 
 export type LaunchWait = LaunchRequest & {
@@ -22,6 +26,7 @@ export type LaunchWait = LaunchRequest & {
   notifiedAt: number | null
   claimedAt?: number
   claimedBy?: number
+  claimedIdentity?: string
   outcome?: { kind: string; text: string }
 }
 
@@ -38,12 +43,22 @@ function list(file: string): LaunchWait[] {
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code
     if (code === 'ENOENT' || code === 'ENOTDIR') return []
-    throw e
+    throw new Error(`띄우기 대기 목록을 읽지 못했다 (${file}): ${(e as Error).message}`, { cause: e })
   }
 }
 
 export function launchWaits(repo: string): LaunchWait[] {
   return list(join(pathOf('queue', repo), 'launch-wait.json'))
+}
+
+export function launchClaimActive(row: LaunchWait): boolean {
+  return row.claimedBy !== undefined && row.claimedIdentity !== undefined &&
+    identity(row.claimedBy) === row.claimedIdentity
+}
+
+function waitingReason(repo: string, reason: string): string {
+  return loopStatus(repo, Date.now()).alive ? reason :
+    `${reason}. 상주 루프가 꺼져 있으면 자동으로 다시 띄우지 못한다. orch loop status 로 확인하고 다시 시작한다`
 }
 
 export async function editLaunchWaits<T>(repo: string, edit: (rows: LaunchWait[]) => T): Promise<T> {
@@ -71,29 +86,34 @@ export async function admitLaunch(
   repo: string,
   request: LaunchRequest,
   reserve = reserveWorker,
-): Promise<{ lease: WorkerLease } | { id: string; reason: string }> {
+): Promise<{ lease: WorkerLease; replayed: boolean } | { id: string; reason: string }> {
   const replay = process.env[REPLAY_ID]
   delete process.env[REPLAY_ID]
   const check = (rows: LaunchWait[], reason: string | null) => {
+    const head = rows.find((row) => !row.outcome)
     if (replay) {
-      const head = rows[0]
-      if (head?.id !== replay || head.claimedAt !== undefined || head.outcome ||
+      if (head?.id !== replay || head.claimedAt !== undefined ||
           head.command !== request.command || JSON.stringify(head.args) !== JSON.stringify(request.args)) {
         throw new Error(`대기 목록의 ${replay} 항목을 띄울 수 없다`)
       }
       if (reason) return { id: replay, reason }
+      const owner = identity(process.pid)
+      if (!owner) throw new Error('재시도 프로세스를 확인하지 못했다')
       head.claimedAt = Date.now()
       head.claimedBy = process.pid
+      head.claimedIdentity = owner
       return null
     }
-    if (!reason && rows.length === 0) return null
+    if (!reason && !head) return null
+    const same = rows.find((row) => !row.outcome && row.command === request.command &&
+      (request.command === 'launch' ? row.spec === request.spec : row.resumeDispatch === request.resumeDispatch))
+    if (same) return { id: same.id, reason: waitingReason(repo, '이미 같은 요청을 등록했다') }
     const row: LaunchWait = { ...request, id: randomUUID(), registeredAt: Date.now(), notifiedAt: null }
     rows.push(row)
-    return { id: row.id, reason: reason ?? '이 저장소에 먼저 등록된 요청이 있다' }
+    return { id: row.id, reason: waitingReason(repo, reason ?? '이 저장소에 먼저 등록된 요청이 있다') }
   }
-  const waiting = launchWaits(repo)
-  if (!replay && waiting.length) {
-    const queued = await editLaunchWaits(repo, (rows) => check(rows, rows.length ? '이 저장소에 먼저 등록된 요청이 있다' : null))
+  if (!replay && launchWaits(repo).some((row) => !row.outcome)) {
+    const queued = await editLaunchWaits(repo, (rows) => check(rows, null))
     if (queued) return queued
   }
   const admitted = await reserve()
@@ -103,9 +123,9 @@ export async function admitLaunch(
     throw new Error('대기 요청을 등록하지 못했다')
   }
   try {
-    if (!replay && !existsSync(join(pathOf('queue', repo), 'launch-wait.json'))) return admitted
+    if (!replay && !existsSync(join(pathOf('queue', repo), 'launch-wait.json'))) return { ...admitted, replayed: false }
     const queued = await editLaunchWaits(repo, (rows) => check(rows, null))
-    if (!queued) return admitted
+    if (!queued) return { ...admitted, replayed: Boolean(replay) }
     admitted.lease.finish()
     return queued
   } catch (error) {
@@ -116,7 +136,7 @@ export async function admitLaunch(
 
 export async function dropLaunchWait(repo: string, id: string): Promise<boolean> {
   return editLaunchWaits(repo, (rows) => {
-    const at = rows.findIndex((row) => row.id === id && row.claimedAt === undefined && !row.outcome)
+    const at = rows.findIndex((row) => row.id === id && (row.outcome || !launchClaimActive(row)))
     if (at < 0) return false
     rows.splice(at, 1)
     return true
