@@ -6,8 +6,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { allows, readSpecFrontmatter, specOutputPaths } from '../scripts/lib/spec-frontmatter.ts'
-import { artifactInstruction, boardIdOf, branchesOf, featureSpecOf, featureStagesOf, launchBranch, selectionsOf, specInstruction } from '../scripts/lib/spec.ts'
+import { artifactInstruction, boardIdOf, branchesOf, experimentOf, featureSpecOf, featureStagesOf, launchBranch, selectionsOf, specInstruction } from '../scripts/lib/spec.ts'
 import { prDecisionOf } from '../scripts/lib/completion.ts'
+import { selectionVerdict } from '../scripts/lib/selection.ts'
 import { reserveRequestsOf, withReservedBlock } from '../scripts/lib/spec-reserve.ts'
 import { specTargets } from '../scripts/lib/spec-targets.ts'
 
@@ -339,12 +340,60 @@ describe('유형별 값', () => {
     assert.match(errorsOf(doc(head))[0].message, /pr_base/)
   })
 
+  test('push 나 PR 생성 허락이 없는 work 지시서는 paths 없이 읽고, 허락이 있으면 paths 가 필요하다', () => {
+    const noPaths = HEAD.filter((line) => !line.startsWith('paths') && !line.startsWith('  - skills/'))
+    const readOnly = noPaths.filter((line) => !line.startsWith('pr_base')).map((line) => (line.startsWith('permissions') ? 'permissions: []' : line))
+    assert.equal(readSpecFrontmatter(doc(readOnly)).format, 'frontmatter', '파일을 고치지 않는 리뷰 지시서는 담당 경로가 없다')
+    assert.match(errorsOf(doc(noPaths))[0].message, /`paths`/)
+    const pushOnly = readOnly.map((line) => (line.startsWith('permissions') ? 'permissions: [push]' : line))
+    assert.match(errorsOf(doc(pushOnly))[0].message, /`paths`/)
+  })
+
   test('번호 예약 결과는 요청과 맞아야 한다', () => {
     const reserve = ['reserve:', '  requests:', '    - { kind: adr, module: docs, name: spec frontmatter }', '  results:']
     const ok = readSpecFrontmatter(doc([...HEAD, ...reserve, '    - { kind: adr, module: docs, name: spec frontmatter, label: ADR-050, path: docs/adr/050.md }']))
     assert.equal(ok.format, 'frontmatter')
     const bad = errorsOf(doc([...HEAD, ...reserve, '    - { kind: sql, module: docs, name: other, label: V3, path: db/V3.sql }']))
     assert.equal(bad[0].line, HEAD.length + reserve.length + 1)
+  })
+})
+
+describe('experiment 칸', () => {
+  const LEGACY = 'experiment: compare-design-1. 후보: `claude` `claude-opus-5-5` effort `high` / `codex` `gpt-6.2-sol` effort `medium`.'
+  const FIELD = [
+    'experiment:',
+    '  name: compare-design-1',
+    '  candidates:',
+    '    - { agent: claude, model: claude-opus-5-5, effort: high }',
+    '    - { agent: codex, model: gpt-6.2-sol, effort: medium }',
+  ]
+
+  test('새 형식의 experiment 칸은 줄 형식 experiment 줄과 같은 이름과 후보로 읽힌다', () => {
+    const legacy = experimentOf(`# 비교\n${LEGACY}\n`)
+    const read = experimentOf(doc([...HEAD, ...FIELD]))
+    assert.ok(legacy && read, '두 형식 모두 실험으로 읽혀야 한다')
+    assert.deepEqual({ ...read, no: 0 }, { ...legacy, no: 0 })
+    assert.deepEqual(read.problems, [])
+    assert.equal(read.no, HEAD.length + 2, '줄 번호는 원본 파일에서 experiment 값이 시작하는 줄이다')
+    assert.equal(experimentOf(doc()), null, '칸이 없으면 실험이 아니다')
+  })
+
+  test('experiment 이름 형식, 후보 수, 겹친 후보는 그 줄 번호와 함께 오류다', () => {
+    const name = errorsOf(doc([...HEAD, ...FIELD.map((line) => line.replace('compare-design-1', '-bad name'))]))
+    assert.equal(name[0].line, HEAD.length + 2)
+    const one = errorsOf(doc([...HEAD, ...FIELD.slice(0, 4)]))
+    assert.ok(one.some((e) => /candidates/.test(e.message)), JSON.stringify(one))
+    const twice = errorsOf(doc([...HEAD, ...FIELD.slice(0, 4), FIELD[3]]))
+    assert.ok(twice.some((e) => /겹친다/.test(e.message) && e.line === HEAD.length + 5), JSON.stringify(twice))
+    const stray = errorsOf(doc([...HEAD, ...FIELD, '  note: x']))
+    assert.match(stray[0].message, /experiment\.note/)
+  })
+
+  test('새로 띄우는 지시서의 experiment 칸은 줄 형식처럼 거절하고 이어 띄우기에서는 받는다', () => {
+    const text = doc([...HEAD, ...FIELD])
+    assert.ok(selectionVerdict(text, '.').some((e) => /experiment/.test(e)), '새 지시서는 비교 실험을 쓰지 않는다')
+    assert.ok(!selectionVerdict(text, '.', { continuation: true }).some((e) => /experiment/.test(e)), '옮긴 옛 실험 지시서는 이어 띄운다')
+    assert.ok(!selectionVerdict(doc(), '.').some((e) => /experiment/.test(e)))
   })
 })
 
@@ -365,6 +414,7 @@ describe('옛 실행 줄', () => {
     '**머지 보류**: 배포 뒤',
     '번호 예약: adr docs name',
     'experiment: x. 후보: `a` `b` effort `c` / `d` `e` effort `f`',
+    '- **experiment:** old',
     '리뷰 PR: #812',
     '검증 대상: `feat/x`',
     '보드 항목 id: other',

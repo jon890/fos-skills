@@ -10,7 +10,7 @@ import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { migrateSpec } from '../scripts/spec/spec-migrate.ts'
 import { readSpecFrontmatter } from '../scripts/lib/spec-frontmatter.ts'
-import { assignsMergeToHuman, boardIdOf, branchesOf, skipsPrReady, specHold } from '../scripts/lib/spec.ts'
+import { assignsMergeToHuman, boardIdOf, branchesOf, experimentOf, skipsPrReady, specHold } from '../scripts/lib/spec.ts'
 import { reserveRequestsOf } from '../scripts/lib/spec-reserve.ts'
 import { reviewPrOfSpec, verifyTargetOfSpec } from '../scripts/lib/review.ts'
 
@@ -135,11 +135,25 @@ describe('migrateSpec', () => {
     assert.doesNotMatch(migrated.text!, /orch-reserved/)
   })
 
-  test('experiment 줄이 있으면 옮기지 않고 이유를 낸다', () => {
+  test('experiment 줄은 프론트매터 experiment 칸으로 옮기고 본문에서 지운다', () => {
     const text = WORK.replace('머지 보류: 사용자 확인 대기', 'experiment: cmp. 후보: `claude` `a` effort `low` / `codex` `b` effort `low`.')
-    const migrated = migrateSpec(text)
+    const migrated = migrateSpec(text, { permissions: ['push', 'pr-create'] })
+    assert.deepEqual(migrated.problems, [])
+    const read = readSpecFrontmatter(migrated.text!)
+    assert.equal(read.format, 'frontmatter')
+    assert.deepEqual(read.format === 'frontmatter' && read.meta.experiment, {
+      name: 'cmp', candidates: [{ agent: 'claude', model: 'a', effort: 'low' }, { agent: 'codex', model: 'b', effort: 'low' }],
+    })
+    const before = experimentOf(text)!, after = experimentOf(migrated.text!)!
+    assert.deepEqual([after.name, after.candidates, after.problems], [before.name, before.candidates, before.problems])
+    assert.doesNotMatch(migrated.text!.split('---').slice(2).join('---'), /experiment/)
+  })
+
+  test('형식이 틀린 experiment 줄은 옮기지 않고 무엇이 틀렸는지 알린다', () => {
+    const text = WORK.replace('머지 보류: 사용자 확인 대기', 'experiment: cmp. 후보: `claude` `a` effort `low`.')
+    const migrated = migrateSpec(text, { permissions: ['push', 'pr-create'] })
     assert.equal(migrated.text, null)
-    assert.ok(migrated.problems.some((problem) => problem.includes('experiment')))
+    assert.ok(migrated.problems.some((problem) => /experiment 후보는 둘 이상/.test(problem)), migrated.problems.join('\n'))
   })
 
   test('루프 선택이나 보드 줄이 없으면 무엇을 적을지 알려 주고 바꾸지 않는다', () => {

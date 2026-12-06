@@ -11,6 +11,8 @@ import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 import { orchDir } from '../scripts/lib/paths.ts'
 import { branchesOf } from '../scripts/lib/spec.ts'
 import { ruleBodies } from '../scripts/lib/common-rules.ts'
+import { readSpecFrontmatter } from '../scripts/lib/spec-frontmatter.ts'
+import { prDecisionOf } from '../scripts/lib/completion.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/spec/spec-lint.ts', import.meta.url))
 const TEMPLATE = fileURLToPath(new URL('../templates/spec-common.md', import.meta.url))
@@ -153,6 +155,23 @@ test('설정 worker.require_frontmatter 를 켜면 처음 띄우는 줄 형식 �
   const retried = run(['--repo', repo, old], undefined, true)
   assert.equal(retried.code, 0, retried.stdout)
   assert.match(retried.stdout, /^legacy\.md:1: 전환: 줄 형식 지시서는 계속 읽는다/m, '띄운 기록이 있는 지시서는 경고만 낸다')
+})
+
+test('설정 worker.require_frontmatter 를 켠 저장소에서도 비교 리뷰 틀로 쓴 숨긴 리뷰 지시서는 처음 띄울 때 막히지 않는다', () => {
+  write(join(repo, '.orch', 'config.json'), JSON.stringify({ worker: { require_frontmatter: true } }))
+  write(join(specs, 'spec-common.md'), readFileSync(TEMPLATE, 'utf8'))
+  const filled = readFileSync(fileURLToPath(new URL('../templates/spec-compare-review.md', import.meta.url)), 'utf8')
+    .replaceAll('{{SPECS_DIR}}', specs).replaceAll('{{비교 id}}', 'compare-design-20261207-1').replaceAll('{{건 번호}}', '1')
+    .replaceAll('{{claude 또는 codex}}', 'codex').replaceAll('{{에이전트}}', 'codex').replaceAll('{{모델}}', 'gpt-6.2-sol').replaceAll('{{effort}}', 'medium')
+    .replaceAll('{{리뷰 폴더 절대경로}}', join(tmp, 'review'))
+  assert.doesNotMatch(filled, /\{\{/, '틀의 자리를 모두 채워야 한다')
+  const file = write(join(specs, 'spec-compare-review.md'), filled)
+  const read = readSpecFrontmatter(filled)
+  assert.equal(read.format, 'frontmatter', JSON.stringify(read))
+  assert.equal(prDecisionOf(filled).decision, 'no-pr', '숨긴 리뷰는 PR 을 열지 않는다')
+  const r = run(['--repo', repo, file], undefined, true)
+  assert.equal(r.code, 0, r.stdout)
+  assert.doesNotMatch(r.stdout, /전환:/)
 })
 
 test('설정을 켠 저장소에서 영구 띄우기 이력은 지금 지시서 파일이 생긴 뒤의 행만 띄운 기록으로 본다', () => {

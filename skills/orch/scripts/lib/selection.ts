@@ -2,6 +2,7 @@
 import { selectionsOf, type Candidate } from './spec.ts'
 import type { CandidateOverride } from './launched.ts'
 import { outsideFences } from './common-rules.ts'
+import { readSpecFrontmatter } from './spec-frontmatter.ts'
 import { sameFamily } from './model-generation.ts'
 import { gradeCandidates, readSelectionTable } from './limit-table.ts'
 import { LINE_BREAK } from '../core/text.ts'
@@ -84,7 +85,10 @@ export function selectionVerdict(text: string, _repo: string, options: { launch?
     // 이유와 후보 밖 이유가 시작된 뒤의 「비교:」 는 설명의 일부다.
     const head = visible[selection.no - 1].split(/(?:^|\s)(?:이유|후보 밖)\s*:/, 1)[0]
     if (/(?:^|\s)비교\s*:/.test(head)) errors.push('새 지시서에는 `비교:` 칸을 쓰지 않는다')
-    if (visible.some(line => /^\s*(?:[-*]\s+)?(?:\*\*)?experiment\s*:/.test(line))) errors.push('새 지시서에는 `experiment:` 줄을 쓰지 않는다')
+    // 새 형식은 공용 판독기의 experiment 칸으로 본다. 줄 형식과 같이 새로 띄우는 지시서에서 거절한다
+    const spec = readSpecFrontmatter(text)
+    if (spec.format === 'frontmatter' && spec.meta.experiment) errors.push('새 지시서에는 `experiment` 칸을 쓰지 않는다')
+    else if (spec.format === 'legacy' && visible.some(line => /^\s*(?:[-*]\s+)?(?:\*\*)?experiment\s*:/.test(line))) errors.push('새 지시서에는 `experiment:` 줄을 쓰지 않는다')
   }
   let rows: Map<string, ModelPolicy>
   try { rows = readModelPolicies(options.table) }

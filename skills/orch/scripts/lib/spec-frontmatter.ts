@@ -97,6 +97,12 @@ function buildSchema(z: typeof Z) {
       by: z.enum(['coordinator', 'human']).optional(),
       hold: text.optional(),
     }).optional(),
+    // 모델 비교 실험의 이름과 후보. 줄 형식 `experiment:` 줄(lib/spec.ts 의 experimentOf)과 같은 값이다.
+    // 새로 띄우는 지시서는 줄 형식처럼 거절하고(lib/selection.ts), 옮긴 옛 실험 지시서를 이어 띄울 때 실험 이름을 기록에 남긴다
+    experiment: z.strictObject({
+      name: z.string().regex(/^[a-zA-Z0-9][\w-]*$/, { error: '실험 이름은 영문, 숫자, _, - 로 쓰고 영문이나 숫자로 시작한다' }),
+      candidates: z.array(z.strictObject({ agent: text, model: text, effort: text })).min(2, { error: '후보는 둘 이상이어야 한다' }),
+    }).optional(),
     reserve: z.strictObject({
       requests: z.array(z.strictObject({ kind: z.enum(['sql', 'java', 'adr']), module: text, name: text })).min(1),
       results: z.array(z.strictObject({ kind: z.enum(['sql', 'java', 'adr']), module: text, name: text, label: text, path: text })).optional(),
@@ -119,9 +125,11 @@ function kindProblems(meta: SpecFrontmatter): Problem[] {
   const need = (key: keyof SpecFrontmatter, why: string) => {
     if (meta[key] === undefined) found.push({ path: [], message: `${why} \`${key}\` 가 필요하다` })
   }
-  if (meta.kind === 'work' || meta.kind === 'pr') {
-    need('branch', `${meta.kind} 지시서에는`)
-    need('paths', `${meta.kind} 지시서에는`)
+  if (meta.kind === 'work' || meta.kind === 'pr') need('branch', `${meta.kind} 지시서에는`)
+  // 파일을 고쳐 내보내지 않는 work(숨긴 리뷰처럼 읽기만 하는 일)는 담당 경로가 없다.
+  // push 없이 커밋만 하는 work 는 paths 를 적지 않으면 담당 겹침 검사에서 빠진다. 줄 형식에서 `담당:` 줄이 없을 때와 같다
+  if (meta.kind === 'pr' || (meta.kind === 'work' && (allows(meta, 'push') || allows(meta, 'pr-create')))) {
+    need('paths', meta.kind === 'pr' ? 'pr 지시서에는' : 'push 나 PR 생성을 허락한 work 지시서에는')
   }
   if (meta.kind === 'pr' || meta.kind === 'review') need('pr', `${meta.kind} 지시서에는`)
   if (meta.kind === 'verify' && meta.pr === undefined && meta.target === undefined) {
@@ -150,6 +158,12 @@ function kindProblems(meta: SpecFrontmatter): Problem[] {
   if (meta.pr_base !== undefined && !meta.permissions.includes('pr-create')) {
     found.push({ path: ['pr_base'], message: '`pr_base` 는 `permissions` 에 `pr-create` 가 있을 때만 적는다' })
   }
+  const candidate = ({ agent, model, effort }: { agent: string; model: string; effort: string }) => JSON.stringify({ agent, model, effort })
+  meta.experiment?.candidates.forEach((c, index, all) => {
+    if (all.findIndex((other) => candidate(other) === candidate(c)) !== index) {
+      found.push({ path: ['experiment', 'candidates', index], message: `experiment 후보가 겹친다: ${c.agent} ${c.model} ${c.effort}` })
+    }
+  })
   const key = (r: { kind: string; module: string; name: string }) => `${r.kind} ${r.module} ${r.name}`
   const asked = new Set((meta.reserve?.requests ?? []).map(key))
   meta.reserve?.results?.forEach((result, index) => {
@@ -213,7 +227,7 @@ const ANYWHERE: [string, RegExp][] = [
   ['담당', new RegExp(`${ITEM}담당(?:\\*\\*)?\\s*:.*\``)],
   ['머지 보류', HOLD_LINE],
   ['번호 예약', field('번호 예약')],
-  ['experiment', /^\s*(?:[-*]\s+)?experiment:/],
+  ['experiment', /^\s*(?:[-*]\s+)?(?:\*\*)?experiment(?:\*\*)?\s*:/],
   ['리뷰 PR', field('리뷰 PR')],
   ['검증 대상', field('검증 대상')],
   ['보드 항목 id', /^\s*(?:[-*]\s*)?보드 항목 id\s*:/],

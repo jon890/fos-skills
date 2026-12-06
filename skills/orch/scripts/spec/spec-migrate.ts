@@ -6,7 +6,7 @@
 //
 // 허락 문장은 자연어라 동작 목록을 추정한다. 미리보기는 추정 목록과 원문을 함께 보여 주고,
 // 허락 줄이 있는 지시서를 --write 로 쓸 때는 --permissions 로 동작을 명시해야 한다(스펙 DECISION3).
-// `experiment:` 줄은 프론트매터에 칸이 없어 옮기지 않는다.
+// `experiment:` 줄은 프론트매터 experiment 칸으로 옮긴다. 형식이 틀리면 옮기지 않는다.
 //
 // 사용법:
 //     spec-migrate.ts SPEC_FILE [--permissions CSV] [--common PATH] [--write]
@@ -86,8 +86,6 @@ export function migrateSpec(raw: string, options: MigrateOptions = {}): Migratio
   const lines = text.split(/\r?\n/)
   const newline = text.includes('\r\n') ? '\r\n' : '\n'
   const problems = result.problems
-
-  if (experimentOf(text)) problems.push('`experiment:` 줄은 프론트매터에 칸이 없다. 비교 실험 지시서는 줄 형식으로 끝낸다')
 
   // 작업 유형과 대상
   const interim = interimOf(text)
@@ -198,6 +196,11 @@ export function migrateSpec(raw: string, options: MigrateOptions = {}): Migratio
     const results = reservedResults(text)
     meta.reserve = { requests: reserve.requests, ...(results.length ? { results } : {}) }
   }
+
+  // 모델 비교 실험. 형식이 틀린 줄은 옛 판독도 실험 이름을 기록하지 않아 고친 뒤 옮긴다
+  const experiment = experimentOf(text)
+  if (experiment?.problems.length) problems.push(...experiment.problems.map((problem) => `${experiment.no}줄: ${problem}`))
+  else if (experiment) meta.experiment = { name: experiment.name, candidates: experiment.candidates }
 
   result.meta = meta as Partial<SpecFrontmatter>
   if (problems.length) return result
