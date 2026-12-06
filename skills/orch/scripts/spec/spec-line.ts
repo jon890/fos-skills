@@ -29,7 +29,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { real } from '../lib/fs.ts'
-import { permissionsOf } from '../lib/spec.ts'
+import { specInstruction } from '../lib/spec.ts'
 
 const USAGE = '사용법: spec-line.ts SPEC_FILE [--require-permission]'
 
@@ -58,13 +58,13 @@ export function main(argv: string[]): number {
     process.stderr.write(`spec-line: 지시서를 읽지 못했다: ${(e as Error).message}\n`)
     return 2
   }
-  const phrases = permissionsOf(text)
-  if (parsed.values['require-permission'] && phrases.length === 0) {
-    process.stderr.write(`spec-line: 지시서에 \`허락:\` 줄이 없다: ${path}\n`)
+  try {
+    const line = specInstruction(real(path), text, parsed.values['require-permission'])
+    process.stdout.write(`${line}\n`)
+  } catch (error) {
+    process.stderr.write(`spec-line: ${(error as Error).message}\n`)
     return 1
   }
-  const parts = [`지시서 ${real(path)} 를 끝까지 읽고 수행한다.`, ...phrases, '못 읽으면 escalation 으로 알린다.']
-  process.stdout.write(`${parts.join(' ')}\n`)
   return 0
 }
 

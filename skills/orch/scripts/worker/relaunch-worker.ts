@@ -62,6 +62,7 @@ import { terminalRows } from '../lib/sessions.ts'
 import { limitedScreen, structuredScreen, isStructured } from '../lib/sessions.ts'
 import { screenLines } from '../lib/screen.ts'
 import { selectionsOf } from '../lib/spec.ts'
+import { readSpecFrontmatter, specDiagnostics } from '../lib/spec-frontmatter.ts'
 import { leftTerminals, selectionReject, uncommitted } from './launch-worker.ts'
 import { parseModelTurn } from '../lib/model-turn.ts'
 
@@ -174,9 +175,15 @@ function selectionCheck(t: Target, passthru: string[]): string[] {
   const rejected = selectionReject(t.spec, passthru, t.repo, true, continuation)
   if (!rejected) return []
   const textOf = readFileSync(t.spec, 'utf8')
+  const document = readSpecFrontmatter(textOf)
+  if (document.format === 'invalid') throw new Refused(specDiagnostics(document, t.spec).join('\n'))
   const [selection] = selectionsOf(textOf)
   const differs = !!selection && (selection.agent !== agent || selection.model !== model || (selection.effort === '기본' ? null : selection.effort) !== effort)
   if (!differs) throw new Refused(`지시서의 \`worker 선택:\` 줄이 선택 검사를 통과하지 못한다: ${rejected}`)
+  if (document.format === 'frontmatter') return [
+    `RELAUNCH-FIX ${t.spec}:${selection.no} worker.agent: ${agent}, worker.model: ${model}, worker.effort: ${effort ?? '기본'}`,
+    '프론트매터의 worker 값을 고친 뒤 다시 부른다. 행의 후보가 아니면 worker.outside 에 이유를 적는다',
+  ]
   const line = textOf.split('\n')[selection.no - 1] ?? ''
   const fixed = fixedSelectionLine(line, agent, model, effort)
   return [

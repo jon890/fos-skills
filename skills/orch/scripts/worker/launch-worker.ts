@@ -173,7 +173,7 @@
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -184,7 +184,7 @@ import { expandArgs } from '../lib/args.ts'
 import { ConfigError, loadConfig, REVIEW_KEYS, section, WORKER_KEYS } from '../lib/config.ts'
 import { fire } from '../lib/events.ts'
 import type { FireContext } from '../lib/events.ts'
-import { isFile, realPath } from '../lib/fs.ts'
+import { atomicWrite, isFile, realPath } from '../lib/fs.ts'
 import { homeOf, profilesRoot, selectedReadiness } from '../lib/claude-profile.ts'
 import { checkInstallPaths } from '../lib/install-record.ts'
 import { checkLaunchSettings } from '../lib/model-check.ts'
@@ -221,10 +221,11 @@ import { keepHookTrust, pendingSummary, type HookTrust } from '../lib/codex-hook
 import type { Candidate } from '../lib/spec.ts'
 import { reservedLine, reserveRequestsOf, withReservedBlock } from '../lib/spec-reserve.ts'
 import type { Reserved } from '../lib/spec-reserve.ts'
-import { noPrInstruction } from '../core/completion.ts'
+import { noPrInstruction } from '../lib/completion.ts'
 import { autoStepNumberOf, boardIdOf, branchesOf, coordinatorCommandWarning, experimentOf, liveSpecPaths, SELECTION_FORMAT, selectionsOf, skipsPrReady } from '../lib/spec.ts'
 import { recordStepLaunch } from '../lib/auto-advance.ts'
 import { workerSpecLine as copiedWorkerSpecLine } from '../lib/worker-spec-copy.ts'
+import { readSpecFrontmatter, specDiagnostics } from '../lib/spec-frontmatter.ts'
 
 const USAGE = [
   '사용법: launch-worker.ts --spec FILE (--repo DIR --name NAME | --worktree DIR | --repo DIR --task ID)',
@@ -1053,7 +1054,14 @@ async function reserveNumbers(a: Args, repo: string, execute: typeof runAsync): 
     out(`RESERVED-FOR-SPEC ${request.kind} ${request.module} ${line.label} ${line.path}`)
   }
   const next = withReservedBlock(text, got)
-  if (next !== text) writeFileSync(a.spec, next, 'utf8')
+  if (next !== text) {
+    const file = realPath(a.spec)
+    if (readFileSync(file, 'utf8') !== text) {
+      err(`거부: 번호를 잡는 동안 지시서가 바뀌었다. ${file} 를 확인한 뒤 다시 띄운다`)
+      return 2
+    }
+    atomicWrite(file, next)
+  }
   return null
 }
 
@@ -1105,6 +1113,13 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   if (!a.task && !specExists) {
     err(missingSpecMessage(a.spec))
     return 1
+  }
+  if (specExists) {
+    const spec = readSpecFrontmatter(readFileSync(a.spec, 'utf8'))
+    if (spec.format === 'invalid') {
+      for (const diagnostic of specDiagnostics(spec, a.spec)) err(diagnostic)
+      return 5
+    }
   }
   let retryDispatch: string | null = null
   let retryLaunch: ReturnType<typeof readLaunch> = null
@@ -1186,7 +1201,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
 
   const specLine = await execute(scriptCommand(process.env.SPEC_LINE || scriptPath('spec-line'), [a.spec, '--require-permission']))
   if (specLine.code !== 0) {
-    err('거부: 첫 지시 줄을 만들지 못했다(지시서에 `허락:` 줄을 적는다)')
+    err(`거부: 첫 지시 줄을 만들지 못했다. ${specLine.stderr.trim() || '지시서의 허락 값을 확인한다'}`)
     return 1
   }
 

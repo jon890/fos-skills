@@ -26,8 +26,9 @@ import { loadConfig } from './config.ts'
 import { BOARD_BIN, boardPath, staleBoardWrite } from './board-file.ts'
 import { NO_LIMIT_MS, run, scriptCommand } from './proc.ts'
 import { findBoardItem, hasTask, type BoardQuery } from '../core/board-find.ts'
-import { boardIdOf, boardNewOf, boardNoneOf, branchesOf, featureFolderOf, featureSpecTarget, featureStagesOf, taskFirstLine, workerRoleOf, interimOf } from './spec.ts'
-import { noPrInstruction } from '../core/completion.ts'
+import { boardIdOf, boardNewOf, boardNoneOf, branchesOf, featureFolderOf, featureSpecOf, featureStagesOf, workerRoleOf, interimOf } from './spec.ts'
+import { readSpecFrontmatter, specDiagnostics } from './spec-frontmatter.ts'
+import { noPrInstruction } from './completion.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
 import type { WorkerRole } from '../core/board-workers.ts'
 import { reviewPrOfSpec, isReviewItem, reviewOriginsByItem } from './review.ts'
@@ -122,6 +123,8 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
     return null
   }
   const text = readFileSync(spec, 'utf8')
+  const document = readSpecFrontmatter(text)
+  if (document.format === 'invalid') throw new Error(specDiagnostics(document, spec).join('\n'))
   // 지시서가 보드 항목 없이 띄운다고 적었다. 이유가 빈 줄은 spec-lint 가 띄우기 전에 막는다
   if (boardNoneOf(text)) return null
   const items = readBoard(file)
@@ -210,7 +213,7 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
   const item = items.find((row) => row.id === id)
   const r = result(item, id, reviewRole ?? (item ? 'follow' : 'impl'))
   const reportOnly = noPrInstruction(text)
-  const featureStages = !reviewRole && featureSpecTarget(taskFirstLine(text)?.text ?? '') !== null ? featureStagesOf(text) : null
+  const featureStages = !reviewRole && featureSpecOf(text) !== null ? featureStagesOf(text) : null
   if (featureStages) {
     const root = mainCheckout(repo)
     const feature = featureFolderOf(text, root)
@@ -414,7 +417,8 @@ export function goalSentence(text: string): string | null {
 //   4. `## 목표` 절의 첫 문장
 //   5. 항목 id
 export function specTitle(text: string, opts: { items: BoardItem[]; explicit?: string; task: SpecTask | null; id: string }): string {
-  const heading = text.match(/^#\s+(.+)$/m)?.[1].trim()
+  const spec = readSpecFrontmatter(text)
+  const heading = spec.format === 'frontmatter' ? spec.title : text.match(/^#\s+(.+)$/m)?.[1].trim()
   const existing = opts.explicit ? opts.items.find((row) => row.id === opts.explicit)?.title : undefined
   if (!heading && typeof existing === 'string' && existing.trim()) return existing.trim()
   const title = heading || opts.task?.title || goalSentence(text) || opts.id

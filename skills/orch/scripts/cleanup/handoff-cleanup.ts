@@ -92,7 +92,8 @@ import { FILES, NAMES, orchDir, requireMigrated } from '../lib/paths.ts'
 import { run } from '../lib/proc.ts'
 import { orchWord } from '../lib/commands.ts'
 import { shQuote } from '../lib/py.ts'
-import { branchesOf, deleteSpecs, LINE_BREAK, liveSpecPaths, runSpecPaths, specCandidates } from '../lib/spec.ts'
+import { boardIdOf, branchesOf, deleteSpecs, LINE_BREAK, liveSpecPaths, runSpecPaths, specCandidates } from '../lib/spec.ts'
+import { readSpecFrontmatter } from '../lib/spec-frontmatter.ts'
 import { emit } from '../lib/output.ts'
 import type { Rule } from '../lib/output.ts'
 
@@ -210,10 +211,11 @@ function specFinished(
 ): boolean {
   const branch = branchesOf(text)[0]
   if (branch === undefined) return false
-  const boardId = BOARD_ID_LINE.exec(text)
+  const spec = readSpecFrontmatter(text)
+  const boardId = spec.format === 'frontmatter' ? boardIdOf(text)?.id : BOARD_ID_LINE.exec(text)?.[1]
   if (boardId) {
     if (statuses === null) return false
-    const status = statuses.get(boardId[1])
+    const status = statuses.get(boardId)
     if (status !== undefined && status !== 'done') return false
     // 보드에 항목이 없으면 done 을 먼저 비운 것일 수도, 아직 띄우지 않은 것일 수도 있다. 머지된 PR 이 있어야 끝난 것으로 본다
     if (status === undefined && !mergedHas(branch, specMtime)) return false

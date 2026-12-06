@@ -1,6 +1,6 @@
 // 지시서 머리의 YAML 프론트매터 판독기. 지시서 한 파일을 기존 형식, 검증한 새 형식, 오류가 있는 새 형식 가운데 하나로 돌려준다.
 //
-// 스펙과 설계: docs/features/spec-frontmatter/spec.md, design.md. 이 PR 은 판독 API 만 둔다. 명령 연결은 다음 PR 이 한다.
+// 스펙과 설계: docs/features/spec-frontmatter/spec.md, design.md.
 //
 // 형식 구분
 //   legacy       BOM 을 뗀 첫 줄이 `---` 가 아니다. 원문(text)을 그대로 돌려주고 기존 줄 판독(lib/spec.ts)이 읽는다
@@ -30,7 +30,7 @@ import * as z from 'zod'
 import { parseFeatureStagesWithError } from '../core/feature-stages.ts'
 import { HOLD_LINE } from '../core/auto-merge.ts'
 import { outsideFences } from './common-rules.ts'
-import { taskFirstLine } from './spec.ts'
+import { taskFirstLine } from '../core/text.ts'
 
 export const PERMISSIONS = ['push', 'pr-create', 'ci-rerun', 'review-comment', 'pr-comment'] as const
 export type Permission = typeof PERMISSIONS[number]
@@ -77,6 +77,7 @@ const SCHEMA = z.strictObject({
   }),
   permissions: z.array(z.enum(PERMISSIONS)),
   pr_base: text.optional(),
+  follow_up: z.literal(true).optional(),
   merge: z.strictObject({
     by: z.enum(['coordinator', 'human']).optional(),
     hold: text.optional(),
@@ -91,7 +92,7 @@ export type SpecFrontmatter = z.infer<typeof SCHEMA>
 export type Diagnostic = { line: number; message: string }
 export type FrontmatterRead =
   | { format: 'legacy'; text: string }
-  | { format: 'frontmatter'; meta: SpecFrontmatter; title: string | null; body: string; bodyLine: number }
+  | { format: 'frontmatter'; meta: SpecFrontmatter; title: string | null; body: string; bodyLine: number; line: (path: PropertyKey[]) => number }
   | { format: 'invalid'; errors: Diagnostic[] }
 
 type Problem = { path: (string | number)[]; message: string }
@@ -243,17 +244,22 @@ function plainInts(doc: Document, counter: LineCounter, source: string): Diagnos
 
 const DELIMITER = /^---[ \t]*$/
 
-export function readSpecFrontmatter(raw: string): FrontmatterRead {
+function frontmatterParts(raw: string) {
   const source = raw.startsWith('﻿') ? raw.slice(1) : raw
-  const lines = source.split('\n')
   const bare = (line: string) => line.replace(/\r$/, '')
-  if (!DELIMITER.test(bare(lines[0] ?? ''))) return { format: 'legacy', text: raw }
+  if (!DELIMITER.test(bare(source.split('\n', 1)[0]))) return null
 
+  const lines = source.split('\n')
   const close = lines.findIndex((line, index) => index > 0 && DELIMITER.test(bare(line)))
+  return { lines, close, yamlText: lines.slice(1, close).map(bare).join('\n') }
+}
+
+export function readSpecFrontmatter(raw: string): FrontmatterRead {
+  const parts = frontmatterParts(raw)
+  if (!parts) return { format: 'legacy', text: raw }
+  const { lines, close, yamlText } = parts
   if (close < 0) return { format: 'invalid', errors: [{ line: 1, message: '프론트매터를 닫는 `---` 줄이 없다' }] }
 
-  // 줄마다 \r 을 뗀다. 남기면 마지막 줄의 \r 이 값에 붙거나 흐름 표기 뒤의 잘못된 글자가 된다
-  const yamlText = lines.slice(1, close).map(bare).join('\n')
   const counter = new LineCounter()
   const doc = parseDocument(yamlText, { version: '1.2', schema: 'core', uniqueKeys: true, stringKeys: true, merge: false, lineCounter: counter })
   const errors: Diagnostic[] = [...doc.errors, ...doc.warnings].map((error) => ({
@@ -287,7 +293,26 @@ export function readSpecFrontmatter(raw: string): FrontmatterRead {
   if (problems.length || !parsed.success) return { format: 'invalid', errors: problems.sort((a, b) => a.line - b.line) }
 
   const titleAt = outsideFences(body.split(/\r?\n/)).find((line) => /^#\s+\S/.test(line))
-  return { format: 'frontmatter', meta: parsed.data, title: titleAt ? titleAt.replace(/^#\s+/, '').trim() : null, body, bodyLine }
+  return { format: 'frontmatter', meta: parsed.data, title: titleAt ? titleAt.replace(/^#\s+/, '').trim() : null, body, bodyLine, line: (path) => pathLine(doc, counter, path) }
+}
+
+export function specDiagnostics(result: Extract<FrontmatterRead, { format: 'invalid' }>, file?: string): string[] {
+  return result.errors.map(({ line, message }) => `${file ? `${file}:` : ''}${line}: 프론트매터: ${message}`)
+}
+
+// 닫는 구분자와 본문은 원문 그대로 둔다. 갱신 결과를 같은 판독기로 확인한다.
+export function updateSpecFrontmatter(raw: string, path: string[], value: unknown): string {
+  const previous = readSpecFrontmatter(raw)
+  const parts = frontmatterParts(raw)
+  if (previous.format !== 'frontmatter' || !parts) throw new Error('유효한 프론트매터가 있는 지시서만 고칠 수 있다')
+  const doc = parseDocument(parts.yamlText)
+  doc.setIn(path, value)
+  const newline = parts.lines[0].endsWith('\r') ? '\r\n' : '\n'
+  const header = doc.toString({ lineWidth: 0 }).replaceAll('\n', newline)
+  const updated = `${raw.split('\n', 1)[0]}\n${header}${parts.lines.slice(parts.close).join('\n')}`
+  const checked = readSpecFrontmatter(updated)
+  if (checked.format === 'invalid') throw new Error(specDiagnostics(checked).join('\n'))
+  return updated
 }
 
 // 검증한 값이 그 동작을 허락하는지. 빈 목록은 아무 외부 쓰기도 허락하지 않는다
