@@ -1,6 +1,7 @@
 // 짧은 출력(진입점의 orch cleanup sweep, 머지 큐가 이어 준 신호, lib/output.ts):
 //     지운 것은 REMOVED <대상>, dry-run 의 지울 것은 WOULD-REMOVE <대상>, 남긴 것은 KEPT <대상> <이유>, 실패는 FAILED <대상> [<이유>] 이다.
-//     대상은 워크트리 경로, branch:<브랜치>, remote:<브랜치>, terminal:<터미널>, dispatch:<id>, 지시서 경로 같은 것이다.
+//     대상은 워크트리 경로, branch:<브랜치>, remote:<브랜치>, terminal:<터미널>, dispatch:<id>, verify-record:<검증 워크트리 기록 이름>, 지시서 경로 같은 것이다.
+//     기록 없는 옛 검증 워크트리는 KEPT <경로> 옛 검증 워크트리: <이유> 로 알린다(docs/features/verify-worktree/spec.md 의 DECISION5).
 //     기준 브랜치 fast-forward 는 UPDATED base:<브랜치>(dry-run 은 WOULD-UPDATE) 다. FINISH-MISSING 같은 판정 줄은 그대로다.
 //     끝 줄은 SWEEP <지운 수> <남긴 수>, dry-run 은 SWEEP-DRY <지울 수> <남길 수> 다. 줄 규칙은 sweepLine 이 소유한다
 
@@ -16,8 +17,11 @@ export type SweepContext = { path: string | null }
 const SWEEP_RULES: [RegExp, (m: RegExpExecArray, ctx: SweepContext) => string | null][] = [
   [/^정리 (\S+) \(/, (m, ctx) => ((ctx.path = m[1]), null)],
   // 남긴 것. 이유에 「실패」 가 들어도 남김이라 실패 규칙보다 먼저 본다
-  [/^건너뜀 (?:리뷰 워크트리|브랜치) (\S+)(?: \(#\d+\))?: (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
-  [/^(?:원격 브랜치|리뷰 브랜치|브랜치) 남김 (\S+): (.*)/, (m) => `KEPT branch:${m[1]} ${m[2]}`],
+  // 리뷰, 검증 워크트리는 경로 뒤에 (#<PR>), (<지시서 이름>), (기록 <이름>) 이 붙는다(cleanup/steps/worktrees.ts 의 sweepThrowaway, sweepRecordedVerify)
+  [/^건너뜀 (?:리뷰 워크트리|검증 워크트리|브랜치) (\S+)(?: \([^)]*\))?: (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
+  [/^남김 검증 워크트리 (\S+) \([^)]*\): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
+  [/^옛 검증 워크트리 (\S+): (.*)/, (m) => `KEPT ${m[1]} 옛 검증 워크트리: ${m[2]}`],
+  [/^(?:원격 브랜치|리뷰 브랜치|검증 브랜치|브랜치) 남김 (\S+): (.*)/, (m) => `KEPT branch:${m[1]} ${m[2]}`],
   [/^리뷰 흔적 남김 (#\d+): (.*)/, (m) => `KEPT review:${m[1]} ${m[2]}`],
   [/^(?:지시서를|PR 본문을) 남긴다 (\S+): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
   [/^지시서 남김: (.*)/, (m) => `KEPT specs ${m[1]}`],
@@ -40,8 +44,9 @@ const SWEEP_RULES: [RegExp, (m: RegExpExecArray, ctx: SweepContext) => string | 
   // 지운 것
   [/^(?:보존 기한이 지난 파일|머지 큐 로그) 옮김 (.*) -> /, (m) => `REMOVED ${m[1]}`],
   [/^(?:handoff 산출물|data 자료|미리보기) 옮김 (.*?) -> /, (m) => `REMOVED ${m[1]}`],
-  [/^(?:removed|리뷰 워크트리 삭제|detached 워크트리 삭제) (\S+)/, (m) => `REMOVED ${m[1]}`],
-  [/^(?:deleted branch|브랜치 삭제|리뷰 브랜치 삭제) (\S+)/, (m) => `REMOVED branch:${m[1]}`],
+  [/^(?:removed|리뷰 워크트리 삭제|검증 워크트리 삭제|detached 워크트리 삭제) (\S+)/, (m) => `REMOVED ${m[1]}`],
+  [/^(?:deleted branch|브랜치 삭제|리뷰 브랜치 삭제|검증 브랜치 삭제) (\S+)/, (m) => `REMOVED branch:${m[1]}`],
+  [/^검증 워크트리 기록 정리 (\S+): /, (m) => `REMOVED verify-record:${m[1]}`],
   [/^원격 브랜치 삭제 (\S+)/, (m) => `REMOVED remote:${m[1]}`],
   [/(?:^|\s)닫음 (\S+)/, (m) => `REMOVED terminal:${m[1]}`],
   [/^빈 셸을 닫았다: (\S+)/, (m) => `REMOVED terminal:${m[1]}`],
@@ -53,7 +58,8 @@ const SWEEP_RULES: [RegExp, (m: RegExpExecArray, ctx: SweepContext) => string | 
   // handoff·data·미리보기 줄 끝에는 `: <이유>` 가 붙는다. 이유에는 `:` 가 없다(lib/folder-retention.ts 의 reasonText)
   [/^(?:handoff 산출물을|data 자료를|미리보기를) 휴지통으로 옮길 것 (.*): [^:]*$/, (m) => `WOULD-REMOVE ${m[1]}`],
   [/^worktree 와 로컬 브랜치를 지울 것 (\S+)/, (m, ctx) => `WOULD-REMOVE ${ctx.path ?? `branch:${m[1]}`}`],
-  [/^(?:리뷰 워크트리|detached 워크트리)를 지울 것 (\S+)/, (m) => `WOULD-REMOVE ${m[1]}`],
+  [/^(?:리뷰 워크트리|검증 워크트리|detached 워크트리)를 지울 것 (\S+)/, (m) => `WOULD-REMOVE ${m[1]}`],
+  [/^검증 워크트리 기록을 지울 것 (\S+)/, (m) => `WOULD-REMOVE verify-record:${m[1]}`],
   [/^(?:리뷰 브랜치|브랜치)를 지울 것 (\S+)/, (m) => `WOULD-REMOVE branch:${m[1]}`],
   [/^원격 브랜치를 지울 것 (\S+)/, (m) => `WOULD-REMOVE remote:${m[1]}`],
   [/닫을 것:? (\S+)/, (m) => `WOULD-REMOVE terminal:${m[1]}`],
