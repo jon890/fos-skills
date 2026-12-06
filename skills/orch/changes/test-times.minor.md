@@ -1,3 +1,0 @@
-- 상주 루프가 설정 `test_times.workflow` 의 CI 실행에서 파일별 테스트 시간을 모아, 기준을 넘거나 4주 전보다 느려진 테스트를 보드 항목 `test-speed-slow` 에 모으고 `TEST-TIMES-SLOW` 로 알린다.
-- 주 1회 느린 테스트 상위 10개를 `TEST-TIMES-WEEKLY` 로 보인다.
-- `orch test-times record`, `top`, `check` 로 기록을 더하고 상위 목록과 판단을 미리 본다. JUnit XML 결과 파일도 읽는다.
