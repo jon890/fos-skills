@@ -7,7 +7,7 @@ description: |
   node 실행기, Gradle, Playwright 저장소에서 같은 절차로 쓴다.
   테스트 시간 기록과 보드 알림은 orch 가, CI 구성(shard 수, 러너) 변경은 이 스킬 밖이다.
 metadata:
-  version: "0.1.0"
+  version: "0.1.1"
 ---
 # test-speed
 

@@ -1,1 +1,0 @@
-- 찾기 단계 설명에서 `check` 가 내는 `TEST-TIMES-OK`, `TEST-TIMES-PENDING` 줄을 안내하고 어색한 문장을 고쳐요.
