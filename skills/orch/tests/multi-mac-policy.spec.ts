@@ -119,11 +119,18 @@ describe('multi-mac-policy 셸 명령 판정', () => {
       assert.equal(allowed(command), false, command)
     }
     assert.equal(allowed('ssh -o ConnectTimeout=5 build-server ls'), true)
+    // 목적지 뒤의 원격 명령과 인자는 접속 목적지가 아니다
+    assert.equal(allowed('ssh build-server printf peer-host'), true)
+    assert.equal(allowed('ssh -p 22 build-server echo 100.64.0.9'), true)
     const dir = mkdtempSync(join(tmpdir(), 'multi-mac-ssh-'))
     try {
       writeFileSync(join(dir, 'config'), 'Host review-alias\n  HostName 100.64.0.9\n')
       assert.equal(allowed(`ssh -F ${join(dir, 'config')} review-alias ls`), false)
       assert.equal(allowed(`ssh -F ${join(dir, 'config')} build-server ls`), true)
+      // scp, sftp 도 같은 설정을 거친 실제 호스트를 본다
+      assert.equal(allowed(`scp -F ${join(dir, 'config')} review-alias:/tmp/file ./file`), false)
+      assert.equal(allowed(`sftp -F ${join(dir, 'config')} review-alias`), false)
+      assert.equal(allowed(`scp -F ${join(dir, 'config')} ./file build-server:/tmp/`), true)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
