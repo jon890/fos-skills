@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 import { admitLaunch, dropLaunchWait, editLaunchWaits, launchWaits, WAIT_NOTICE_MS, type LaunchRequest } from '../scripts/lib/launch-queue.ts'
 import { runAsync, scriptCommand } from '../scripts/lib/proc.ts'
 import { acquireQueueLock, releaseQueueLock } from '../scripts/lib/queue-lock.ts'
@@ -167,13 +168,20 @@ test('재시도 시간 상한에 닿으면 시작 여부를 확인하라고 알�
 })
 
 test('맥 상태 강제 전환에서 CLI가 대기하고 루프가 시작 경계까지 다시 진행한다', async () => {
+  Object.assign(process.env, GIT_ISOLATION)
+  const git = async (args: string[]) => {
+    const result = await runAsync(['git', ...args], { cwd: repo })
+    assert.equal(result.code, 0, result.stdout + result.stderr)
+  }
+  await git(['init', '-q', '-b', 'main'])
+  await git(['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'init', '--allow-empty'])
   const fixture = (name: string, content: string) => {
     const file = join(root, name)
     writeFileSync(file, content)
     chmodSync(file, 0o700)
     return file
   }
-  const spec = join(repo, 'start.md')
+  const spec = join(root, 'start.md')
   writeFileSync(spec, '# 확인\n\n허락: 파일 읽기를 사용자가 허락했다.\nworker 선택: `claude` `claude-opus-5-5` effort `medium`. 행: impl-explore. 이유: 테스트.\n')
   const reached = join(root, 'reached')
   const notified = join(root, 'notified')
@@ -187,8 +195,11 @@ if (verb === 'worker-start') {
   process.exit(1)
 }
 if (verb === 'send') {
-  const payload = JSON.parse(process.argv[process.argv.indexOf('--payload') + 1] || '{}')
-  if (payload.kind?.startsWith('LAUNCH-WAIT-')) require('node:fs').writeFileSync(${JSON.stringify(notified)}, payload.kind)
+  const arg = (name) => process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined
+  const payload = JSON.parse(arg('--payload') || '{}')
+  if (payload.kind?.startsWith('LAUNCH-WAIT-')) {
+    require('node:fs').writeFileSync(${JSON.stringify(notified)}, JSON.stringify({ kind: payload.kind, body: arg('--body') }))
+  }
   console.log(JSON.stringify({ ok: true, result: { message: { id: 'sent' } } }))
   process.exit(0)
 }
@@ -226,16 +237,19 @@ console.log(JSON.stringify({ ok: true, result }))
   const tick = async (n: number) => {
     const result = await runAsync(scriptCommand(loop, ['--repo', repo, '--run', 'run_a', '--tick', '--fast', '--tick-number', String(n)]), { cwd: repo })
     assert.equal(result.code, 0, result.stdout + result.stderr)
+    return result.stdout + result.stderr
   }
   await tick(1)
   assert.equal(existsSync(reached), false)
   process.env.ORCH_CAPACITY_FORCE = 'open'
-  await tick(2)
+  const opened = await tick(2)
+  const notice = existsSync(notified) ? readFileSync(notified, 'utf8') : ''
+  assert.ok(existsSync(reached), [opened, notice, JSON.stringify(launchWaits(repo))].join('\n'))
   const started = JSON.parse(readFileSync(reached, 'utf8')) as { args: string[]; turn: string; changed: string }
   assert.equal(started.args[started.args.indexOf('--run') + 1], 'run_a')
   assert.equal(started.args[started.args.indexOf('--worktree') + 1], `path:${repo}`)
   assert.equal(started.turn, 'saved-turn')
   assert.equal(started.changed, '1')
-  assert.equal(readFileSync(notified, 'utf8'), 'LAUNCH-WAIT-FAILED')
+  assert.equal(JSON.parse(notice).kind, 'LAUNCH-WAIT-FAILED')
   assert.deepEqual(launchWaits(repo), [])
 })
