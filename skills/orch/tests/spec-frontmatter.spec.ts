@@ -1,0 +1,234 @@
+// lib/spec-frontmatter.ts 의 판독 결과를 입력과 출력으로 본다. 명령 연결은 다음 PR 이 한다.
+
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { allows, readSpecFrontmatter } from '../scripts/lib/spec-frontmatter.ts'
+
+const HEAD = [
+  '---',
+  'version: 1',
+  'kind: work',
+  'branch: feat/spec-frontmatter-reader',
+  'common: .orch/specs/spec-common.md',
+  'paths:',
+  '  - skills/orch/scripts/lib/spec-frontmatter.ts',
+  'worker:',
+  '  agent: codex',
+  '  model: gpt-6.2-sol',
+  '  effort: low',
+  '  row: impl-planned',
+  '  reason: 계획서가 수정 위치와 검증 명령을 정했다',
+  'board:',
+  '  id: spec-frontmatter',
+  'loop:',
+  '  spec: docs/features/spec-frontmatter/spec.md',
+  '  stages: implementation 1/3 verify',
+  'permissions: [push, pr-create]',
+  'pr_base: main',
+]
+const BODY = ['# 공용 판독기를 둔다', '', '## 할 일', '', '1. 판독기를 만든다.', '']
+
+function doc(head: string[] = HEAD, body: string[] = BODY): string {
+  return [...head, '---', ...body].join('\n')
+}
+
+function errorsOf(text: string) {
+  const read = readSpecFrontmatter(text)
+  assert.equal(read.format, 'invalid', JSON.stringify(read))
+  return read.format === 'invalid' ? read.errors : []
+}
+
+function withLine(head: string[], at: number, ...lines: string[]): string[] {
+  return [...head.slice(0, at), ...lines, ...head.slice(at)]
+}
+
+describe('형식 구분', () => {
+  test('유효한 YAML 은 값과 본문을 나누고 제목을 읽는다', () => {
+    const read = readSpecFrontmatter(doc())
+    assert.equal(read.format, 'frontmatter')
+    if (read.format !== 'frontmatter') return
+    assert.equal(read.meta.branch, 'feat/spec-frontmatter-reader')
+    assert.deepEqual(read.meta.permissions, ['push', 'pr-create'])
+    assert.equal(read.meta.loop.stages, 'implementation 1/3 verify')
+    assert.equal(read.title, '공용 판독기를 둔다')
+    assert.equal(read.body, BODY.join('\n'))
+    assert.equal(read.bodyLine, HEAD.length + 2)
+  })
+
+  test('시작 구분자가 없으면 기존 형식이고 원문을 그대로 돌려준다', () => {
+    const legacy = '# 제목\n\n브랜치: `feat/x`\n허락: push 까지만 한다.\n'
+    assert.deepEqual(readSpecFrontmatter(legacy), { format: 'legacy', text: legacy })
+  })
+
+  test('BOM 과 CRLF 를 받는다', () => {
+    const read = readSpecFrontmatter('﻿' + doc().replaceAll('\n', '\r\n'))
+    assert.equal(read.format, 'frontmatter')
+    if (read.format === 'frontmatter') assert.equal(read.title, '공용 판독기를 둔다')
+  })
+
+  test('BOM 뒤에 YAML 이 없으면 기존 형식이다', () => {
+    assert.equal(readSpecFrontmatter('﻿# 제목\n').format, 'legacy')
+  })
+})
+
+describe('허락 목록', () => {
+  test('빈 목록은 어떤 외부 쓰기도 허락하지 않는다', () => {
+    const head = HEAD.filter((line) => !line.startsWith('pr_base')).map((line) => (line.startsWith('permissions') ? 'permissions: []' : line))
+    const read = readSpecFrontmatter(doc(head))
+    assert.equal(read.format, 'frontmatter')
+    if (read.format !== 'frontmatter') return
+    for (const action of ['push', 'pr-create', 'ci-rerun', 'review-comment', 'pr-comment'] as const) assert.equal(allows(read.meta, action), false)
+  })
+
+  test('PR 생성만 허락하면 push 와 재실행은 허락하지 않는다', () => {
+    const head = HEAD.map((line) => (line.startsWith('permissions') ? 'permissions: [pr-create]' : line))
+    const read = readSpecFrontmatter(doc(head))
+    assert.equal(read.format, 'frontmatter')
+    if (read.format !== 'frontmatter') return
+    assert.equal(allows(read.meta, 'pr-create'), true)
+    assert.equal(allows(read.meta, 'push'), false)
+    assert.equal(allows(read.meta, 'ci-rerun'), false)
+  })
+
+  test('허락 목록이 빠지면 오류다', () => {
+    const head = HEAD.filter((line) => !line.startsWith('permissions') && !line.startsWith('pr_base'))
+    assert.match(errorsOf(doc(head))[0].message, /permissions/)
+  })
+
+  test('겹친 허락은 그 줄을 가리킨다', () => {
+    const head = HEAD.filter((line) => !line.startsWith('pr_base')).map((line) => (line.startsWith('permissions') ? 'permissions:\n  - push\n  - push' : line))
+    const errors = errorsOf(doc(head.join('\n').split('\n')))
+    assert.deepEqual(errors.map((e) => e.line), [HEAD.indexOf('permissions: [push, pr-create]') + 3])
+    assert.match(errors[0].message, /겹친다/)
+  })
+
+  test('모르는 허락 값은 오류다', () => {
+    const head = HEAD.map((line) => (line.startsWith('permissions') ? 'permissions: [push, merge]' : line))
+    const errors = errorsOf(doc(head))
+    assert.equal(errors[0].line, HEAD.findIndex((line) => line.startsWith('permissions')) + 1)
+    assert.match(errors[0].message, /permissions\.1/)
+  })
+})
+
+describe('YAML 오류와 줄 번호', () => {
+  test('닫는 줄이 없으면 기존 형식으로 읽지 않고 오류다', () => {
+    assert.deepEqual(errorsOf(HEAD.join('\n') + '\n# 제목\n'), [{ line: 1, message: '프론트매터를 닫는 `---` 줄이 없다' }])
+  })
+
+  test('중복 키는 원본 줄을 가리킨다', () => {
+    const errors = errorsOf(doc(withLine(HEAD, 4, 'branch: other')))
+    assert.equal(errors[0].line, 5)
+    assert.match(errors[0].message, /DUPLICATE_KEY/)
+  })
+
+  test('알 수 없는 키는 그 키의 줄을 가리킨다', () => {
+    const errors = errorsOf(doc(withLine(HEAD, 3, 'brnach: feat/x')))
+    assert.deepEqual(errors, [{ line: 4, message: '알 수 없는 키 `brnach`' }])
+  })
+
+  test('중첩된 알 수 없는 키와 잘못된 값도 줄을 가리킨다', () => {
+    const at = HEAD.indexOf('  effort: low')
+    const errors = errorsOf(doc(withLine(HEAD.map((line) => (line === '  effort: low' ? '  effort: 3' : line)), at + 1, '  efort: low')))
+    assert.deepEqual(errors.map((e) => e.line), [at + 1, at + 2])
+    assert.match(errors[0].message, /worker\.effort/)
+    assert.equal(errors[1].message, '알 수 없는 키 `worker.efort`')
+  })
+
+  test('깨진 YAML 은 오류이고 원본 줄을 붙인다', () => {
+    const errors = errorsOf(doc(withLine(HEAD, 3, 'paths: [a,')))
+    assert.ok(errors.every((e) => e.line >= 2 && e.line <= HEAD.length + 1))
+    assert.match(errors[0].message, /^YAML /)
+  })
+
+  test('앵커, 별칭, 태그, 버전 지시문을 받지 않는다', () => {
+    const anchor = errorsOf(doc(HEAD.map((line) => (line === 'version: 1' ? 'version: &v 1' : line))))
+    assert.match(anchor[0].message, /앵커/)
+    const alias = errorsOf(doc([...HEAD.map((line) => (line === 'version: 1' ? 'version: &v 1' : line)), 'pr: *v']))
+    assert.ok(alias.some((e) => /별칭/.test(e.message) && e.line === HEAD.length + 1))
+    const custom = errorsOf(doc(HEAD.map((line) => (line === 'kind: work' ? 'kind: !kind work' : line))))
+    assert.ok(custom.some((e) => /태그/.test(e.message) && e.line === 3))
+    const standard = errorsOf(doc(HEAD.map((line) => (line === 'kind: work' ? 'kind: !!str work' : line))))
+    assert.ok(standard.some((e) => /태그/.test(e.message)))
+    const directive = errorsOf(doc(withLine(HEAD, 1, '%YAML 1.1')))
+    assert.ok(directive.length > 0)
+  })
+
+  test('매핑이 아니면 오류다', () => {
+    assert.match(errorsOf('---\n- a\n---\n# 제목\n')[0].message, /매핑/)
+    assert.match(errorsOf('---\n---\n# 제목\n')[0].message, /매핑/)
+  })
+})
+
+describe('유형별 값', () => {
+  test('work 지시서에 브랜치가 없으면 오류다', () => {
+    const errors = errorsOf(doc(HEAD.filter((line) => !line.startsWith('branch'))))
+    assert.match(errors[0].message, /`branch`/)
+  })
+
+  test('review 지시서는 PR 번호가 필요하다', () => {
+    const head = HEAD.map((line) => (line === 'kind: work' ? 'kind: review' : line))
+    assert.match(errorsOf(doc(head))[0].message, /`pr`/)
+    assert.equal(readSpecFrontmatter(doc([...head, 'pr: 812'])).format, 'frontmatter')
+  })
+
+  test('보드 연결은 셋 가운데 하나만 받고 자동 단계는 기존 항목이 필요하다', () => {
+    const both = errorsOf(doc(withLine(HEAD, HEAD.indexOf('  id: spec-frontmatter') + 1, '  new: true')))
+    assert.match(both[0].message, /하나만/)
+    const step = HEAD.map((line) => (line === '  id: spec-frontmatter' ? '  none: 보드에 올리지 않는다\n  step: 2' : line))
+    assert.ok(errorsOf(doc(step.join('\n').split('\n'))).some((e) => /board\.id/.test(e.message)))
+  })
+
+  test('기능 단계 값은 기존 단계 판독으로 검사한다', () => {
+    const head = HEAD.map((line) => (line.includes('stages:') ? '  stages: verify implementation' : line))
+    const errors = errorsOf(doc(head))
+    assert.equal(errors[0].line, HEAD.findIndex((line) => line.includes('stages:')) + 1)
+    assert.match(errors[0].message, /기능 단계/)
+  })
+
+  test('PR 생성 허락 없이 pr_base 를 적으면 오류다', () => {
+    const head = HEAD.map((line) => (line.startsWith('permissions') ? 'permissions: [push]' : line))
+    assert.match(errorsOf(doc(head))[0].message, /pr_base/)
+  })
+
+  test('번호 예약 결과는 요청과 맞아야 한다', () => {
+    const reserve = ['reserve:', '  requests:', '    - { kind: adr, module: docs, name: spec frontmatter }', '  results:']
+    const ok = readSpecFrontmatter(doc([...HEAD, ...reserve, '    - { kind: adr, module: docs, name: spec frontmatter, label: ADR-050, path: docs/adr/050.md }']))
+    assert.equal(ok.format, 'frontmatter')
+    const bad = errorsOf(doc([...HEAD, ...reserve, '    - { kind: sql, module: docs, name: other, label: V3, path: db/V3.sql }']))
+    assert.equal(bad[0].line, HEAD.length + reserve.length + 1)
+  })
+})
+
+describe('옛 실행 줄', () => {
+  test('본문의 옛 실행 줄은 줄마다 오류다', () => {
+    const body = ['# 제목', '', '허락: push 까지만 한다.', '- **브랜치:** `feat/x`', '머지 보류: #1 배포 뒤', '', '## 할 일', '', '루프 없이: 작은 수정', '']
+    const errors = errorsOf(doc(HEAD, body))
+    const start = HEAD.length + 2
+    assert.deepEqual(errors.map((e) => e.line), [start + 2, start + 3, start + 4, start + 8])
+  })
+
+  test('머리 전용 줄은 첫 절 앞에서만 본다', () => {
+    const head = doc(HEAD, ['# 제목', '보드 항목 id: x', '## 배경', '기능 단계: verify', ''])
+    assert.deepEqual(errorsOf(head).map((e) => e.line), [HEAD.length + 3])
+  })
+
+  test('코드 블록, 인용, 일반 문장 속 낱말은 실행 값으로 읽지 않는다', () => {
+    const body = [
+      '# 제목',
+      '',
+      '> 허락: push 와 PR 생성은 사용자가 허락했다.',
+      '',
+      '```md',
+      '브랜치: `feat/x`',
+      '머지 보류: 예시',
+      '```',
+      '',
+      '예전에는 허락: 줄과 머지 보류: 줄을 본문에 적었다.',
+      '',
+      '## 할 일',
+      '',
+      '1. 판독기를 만든다.',
+    ]
+    assert.equal(readSpecFrontmatter(doc(HEAD, body)).format, 'frontmatter')
+  })
+})
