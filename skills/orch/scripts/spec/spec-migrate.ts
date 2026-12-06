@@ -24,6 +24,7 @@
 // 종료 코드: 0 바꿨거나 미리보기를 냈거나 이미 새 형식, 1 옮길 수 없음, 2 사용법 오류나 읽기 실패
 
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
@@ -31,17 +32,18 @@ import { atomicWrite } from '../lib/fs.ts'
 import { specHold as legacySpecHold } from '../core/auto-merge.ts'
 import { outsideFences } from '../lib/common-rules.ts'
 import { specDeclaresFollowUp } from '../lib/last-pr.ts'
-import { reviewPrOfSpec, verifyTargetOfSpec } from '../lib/review.ts'
+import { reviewPrOfSpec, reviewPrOfSpecName, verifyTargetOfSpec } from '../lib/review.ts'
 import {
   assignsMergeToHuman, autoStepNumberOf, boardIdOf, boardNewOf, boardNoneOf, experimentOf, featureSpecTarget, featureStageLine,
-  interimOf, launchBranch, permissionsOf, selectionsOf, taskFirstLine, workerRoleOf,
+  interimOf, launchBranch, permissionsOf, selectionsOf, skipsPrReady, taskFirstLine, workerRoleOf,
 } from '../lib/spec.ts'
 import { BLOCK_END, BLOCK_START, reserveRequestsOf, type Reserved } from '../lib/spec-reserve.ts'
 import { legacyLines, PERMISSIONS, readSpecFrontmatter, writeSpecFrontmatter, type Permission, type SpecFrontmatter } from '../lib/spec-frontmatter.ts'
 
 const USAGE = '사용법: spec-migrate.ts SPEC_FILE [--permissions CSV] [--common PATH] [--write]'
 
-export type MigrateOptions = { permissions?: Permission[]; common?: string }
+// name 은 지시서 파일 이름이다. 옛 판독기는 `spec-review-pr-<N>.md` 이름으로도 리뷰 PR 을 찾는다
+export type MigrateOptions = { permissions?: Permission[]; common?: string; name?: string }
 export type Migration = { text: string | null; meta: Partial<SpecFrontmatter>; removed: number[]; notes: string[]; problems: string[] }
 
 // 허락 문장에서 동작을 추정하는 낱말. 부정문("push 는 하지 않는다")은 구분하지 못해 --write 에 명시를 요구한다
@@ -54,6 +56,9 @@ const GUESS: [Permission, RegExp][] = [
 ]
 const PLAN_ONLY = /이 지시서는\s*계획까지만 맡는다|구현과\s+PR\s*은\s+코디네이터가\s+(?:계획을\s+보고\s+)?새\s+지시서로/
 const COMMON_LINE = /^\s*(?:[-*]\s+)?(?:\*\*)?공통 지시서(?:\*\*)?\s*:/
+const OWNED_LINE = /^\s*(?:[-*]\s+)?(?:\*\*)?담당(?:\*\*)?\s*:/
+const PERMISSION_LINE = /^(\s*(?:[-*]\s+)?)(?:\*\*)?허락\s*:\s*(?:\*\*)?\s*(.+?)\s*$/
+const NO_MERGE = /^\s*(?:(?:[-*]|\d+[.)])\s+)?머지하지 않는다(?:[.\s]|$)/
 const COMMON_REF = /(?:^|[\s`'"(<[:])([^\s`'"()<>[\]]*spec-common\.md)(?![\w.-])/
 const RESULT = /^-\s+(sql|java|adr)\s+(\S+)\s+(.+?):\s+(\S+)\s+`([^`]+)`\s*$/
 
@@ -86,7 +91,7 @@ export function migrateSpec(raw: string, options: MigrateOptions = {}): Migratio
 
   // 작업 유형과 대상
   const interim = interimOf(text)
-  const reviewPr = reviewPrOfSpec(text)
+  const reviewPr = reviewPrOfSpec(text) ?? (options.name ? reviewPrOfSpecName(options.name) : null)
   const verify = workerRoleOf(text) === 'verify'
   const kind: SpecFrontmatter['kind'] = interim ? 'pr' : verify ? 'verify' : reviewPr !== null ? 'review' : 'work'
   const meta: Record<string, unknown> = { version: 1, kind }
@@ -107,16 +112,17 @@ export function migrateSpec(raw: string, options: MigrateOptions = {}): Migratio
   if ('branch' in branch) meta.branch = branch.branch
   else if (kind === 'work' || kind === 'pr') problems.push(`${branch.no}줄: ${branch.error}`)
 
-  // 공통 지시서
-  const head = outsideFences(lines.slice(0, Math.max(0, lines.findIndex((line) => /^##\s/.test(line)))))
+  // 공통 지시서. 머리(첫 `## ` 제목 앞)의 코드 블록 밖만 본다
+  const headEnd = lines.findIndex((line) => /^##\s/.test(line))
+  const head = outsideFences(lines.slice(0, headEnd < 0 ? lines.length : headEnd))
   const commonAt = head.findIndex((line) => COMMON_REF.test(line))
   const common = options.common ?? (commonAt >= 0 ? COMMON_REF.exec(head[commonAt])![1] : undefined)
   if (common) meta.common = common
   else problems.push('공통 지시서 경로를 찾지 못했다. --common 으로 준다')
 
-  // 담당
-  const owned = outsideFences(lines).find((line) => /^\s*(?:[-*]\s+)?(?:\*\*)?담당(?:\*\*)?\s*:.*`/.test(line))
-  if (owned) meta.paths = [...owned.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim())
+  // 담당. spec-lint 의 readSpec 처럼 모든 담당 줄의 백틱 값을 합친다
+  const owned = [...new Set(lines.filter((line) => OWNED_LINE.test(line)).flatMap((line) => [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim())))]
+  if (owned.length) meta.paths = owned
 
   // worker 선택
   const selection = selectionsOf(text)[0]
@@ -134,7 +140,10 @@ export function migrateSpec(raw: string, options: MigrateOptions = {}): Migratio
   const board: Record<string, unknown> = {}
   const boardId = boardIdOf(text)
   const none = boardNoneOf(text)
-  if (boardId) board.id = boardId.id
+  if (boardId) {
+    board.id = boardId.id
+    if (boardId.note) result.notes.push(`보드 항목 id 뒤 설명은 옮기지 않는다: ${boardId.note}`)
+  }
   else if (boardNewOf(text)) board.new = true
   else if (none) board.none = none.reason
   else if (!(kind !== 'work' && meta.pr !== undefined)) problems.push('보드 항목 줄이 없다. `보드 항목 id: <id>`, `보드 항목: 새로`, `보드 항목 없음: <이유>` 가운데 하나를 적고 다시 돌린다')
@@ -159,7 +168,7 @@ export function migrateSpec(raw: string, options: MigrateOptions = {}): Migratio
   if (stages) loop.stages = stages
   if (PLAN_ONLY.test(outsideFences(lines).join('\n'))) {
     if (loop.spec && (board.id || board.new)) loop.plan_handoff = true
-    else result.notes.push('계획까지만 맡는 문장이 있지만 기능 스펙이나 보드 항목이 없어 `loop.plan_handoff` 를 붙이지 않았다')
+    else problems.push('계획까지만 맡는 문장이 있지만 기능 스펙이나 보드 항목이 없어 `loop.plan_handoff` 로 옮기지 못한다')
   }
   meta.loop = loop
 
@@ -176,7 +185,8 @@ export function migrateSpec(raw: string, options: MigrateOptions = {}): Migratio
 
   // 머지
   const merge: Record<string, unknown> = {}
-  if (assignsMergeToHuman(text)) merge.by = 'human'
+  // 「머지하지 않는다」 도 PR 준비 보고 없이 끝나는 지시라 사람이 머지하는 작업으로 옮긴다(lib/spec.ts 의 skipsPrReady)
+  if (assignsMergeToHuman(text) || outsideFences(lines).some((line) => NO_MERGE.test(line))) merge.by = 'human'
   const hold = legacySpecHold(text)
   if (hold !== null) merge.hold = hold
   if (Object.keys(merge).length) meta.merge = merge
@@ -192,20 +202,40 @@ export function migrateSpec(raw: string, options: MigrateOptions = {}): Migratio
   result.meta = meta as Partial<SpecFrontmatter>
   if (problems.length) return result
 
-  // 본문: 옛 실행 줄, 공통 지시서 줄, 예약 결과 블록을 지운다
+  // 본문: 옛 실행 줄, 머리의 공통 지시서 줄, 예약 결과 블록을 지운다.
+  // 허락 줄은 실행 값이 프론트매터로 가지만 조건과 제한(draft, force push 금지, 다른 PR)은 원문에만 있어 머리를 바꾼 평문으로 남긴다
   const removed = new Set(legacyLines(text, 1).map(({ line }) => line))
-  lines.forEach((line, index) => { if (COMMON_LINE.test(line)) removed.add(index + 1) })
+  head.forEach((line, index) => { if (COMMON_LINE.test(line)) removed.add(index + 1) })
+  const kept = new Map<number, string>()
+  lines.forEach((line, index) => {
+    const m = removed.has(index + 1) ? PERMISSION_LINE.exec(line) : null
+    if (m) kept.set(index + 1, `${m[1]}허락 원문(실행 값은 프론트매터 permissions): ${m[2]}`)
+  })
   const blockStart = lines.findIndex((line) => line.includes(BLOCK_START))
   const blockEnd = lines.findIndex((line) => line.includes(BLOCK_END))
   if (blockStart >= 0 && blockEnd >= blockStart) for (let i = blockStart; i <= blockEnd; i += 1) removed.add(i + 1)
   result.removed = [...removed].sort((a, b) => a - b)
-  const kept = lines.filter((_, index) => !removed.has(index + 1))
-  const body = kept.join(newline).replace(/^(?:\s*\r?\n)+/, '').replace(/(\r?\n){3,}/g, `${newline}${newline}`)
+  const rest = lines.flatMap((line, index) => kept.has(index + 1) ? [kept.get(index + 1)!] : removed.has(index + 1) ? [] : [line])
+  const body = rest.join(newline).replace(/^(?:\s*\r?\n)+/, '').replace(/(\r?\n){3,}/g, `${newline}${newline}`)
+  let written: string
   try {
-    result.text = writeSpecFrontmatter(meta as SpecFrontmatter, body).replaceAll('\n', newline).replaceAll('\r\r\n', '\r\n')
+    written = writeSpecFrontmatter(meta as SpecFrontmatter, body).replaceAll('\n', newline).replaceAll('\r\r\n', '\r\n')
   } catch (e) {
     problems.push(...(e as Error).message.split('\n'))
+    return result
   }
+  // 옛 판독과 새 판독이 갈리면 쓰지 않는다. 완료 판정과 남은 PR 판정이 조용히 바뀌는 것을 막는다.
+  // review, verify 는 새 형식에서 PR 준비 보고 없이 끝나도록 정한 유형이라(lib/spec.ts 의 skipsPrReady) 그 판정은 비교하지 않는다
+  const judges = [
+    ...(kind === 'work' || kind === 'pr' ? [['PR 준비 보고 없이 끝나는지', skipsPrReady] as const] : []),
+    ['같은 브랜치에 후속 PR 이 남는지', specDeclaresFollowUp] as const,
+  ]
+  const differs = judges.filter(([, judge]) => judge(text) !== judge(written))
+  if (differs.length) {
+    problems.push(...differs.map(([what]) => `옮기면 ${what}의 판정이 달라진다. 지시서를 고치거나 직접 옮긴다`))
+    return result
+  }
+  result.text = written
   return result
 }
 
@@ -247,7 +277,7 @@ export function main(argv: string[]): number {
     process.stdout.write(`MIGRATE-ALREADY ${file}\n`)
     return 0
   }
-  const migration = migrateSpec(raw, { permissions, common: parsed.values.common })
+  const migration = migrateSpec(raw, { permissions, common: parsed.values.common, name: basename(file) })
   const notes = migration.notes.map((note) => `  ${note}\n`).join('')
   if (!migration.text) {
     process.stdout.write(`MIGRATE-FAIL ${file}\n${migration.problems.map((problem) => `  ${problem}\n`).join('')}${notes}`)

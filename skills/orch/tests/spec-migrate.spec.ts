@@ -10,7 +10,7 @@ import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { migrateSpec } from '../scripts/spec/spec-migrate.ts'
 import { readSpecFrontmatter } from '../scripts/lib/spec-frontmatter.ts'
-import { assignsMergeToHuman, boardIdOf, branchesOf, specHold } from '../scripts/lib/spec.ts'
+import { assignsMergeToHuman, boardIdOf, branchesOf, skipsPrReady, specHold } from '../scripts/lib/spec.ts'
 import { reserveRequestsOf } from '../scripts/lib/spec-reserve.ts'
 import { reviewPrOfSpec, verifyTargetOfSpec } from '../scripts/lib/review.ts'
 
@@ -148,6 +148,48 @@ describe('migrateSpec', () => {
     assert.equal(migrated.text, null)
     assert.ok(migrated.problems.some((problem) => problem.includes('보드 항목 줄이 없다')))
     assert.ok(migrated.problems.some((problem) => problem.includes('루프 선택')))
+  })
+})
+
+describe('migrateSpec 가 옛 판독과 같은 값을 지킨다', () => {
+  test('「머지하지 않는다」 지시는 merge.by human 으로 옮겨 PR 준비 보고 없이 끝나는 판정을 지킨다', () => {
+    const text = WORK.replace('머지 보류: 사용자 확인 대기', '머지하지 않는다.')
+    const migrated = migrateSpec(text, { permissions: [] })
+    assert.deepEqual(migrated.problems, [])
+    assert.equal(skipsPrReady(text), true)
+    assert.equal(skipsPrReady(migrated.text!), true)
+  })
+
+  test('담당 줄이 둘 이상이면 모든 줄의 경로를 합친다', () => {
+    const text = WORK.replace('담당: `skills/orch/scripts/spec/**`, `docs/x.md`', '담당: `a/**`\n담당: `b/**`')
+    const read = readSpecFrontmatter(migrateSpec(text, { permissions: [] }).text!)
+    assert.deepEqual(read.format === 'frontmatter' && read.meta.paths, ['a/**', 'b/**'])
+  })
+
+  test('허락 줄의 조건과 제한은 실행 값과 별개로 본문에 원문으로 남긴다', () => {
+    const text = WORK.replace('허락: push 와 PR 생성(base main)은 사용자가 허락했다.', '허락: push 와 PR 생성(base main). PR 은 draft 로 열고 force push 는 하지 않는다.')
+    const migrated = migrateSpec(text, { permissions: ['push', 'pr-create'] })
+    assert.match(migrated.text!, /^허락 원문\(실행 값은 프론트매터 permissions\): push 와 PR 생성\(base main\)\. PR 은 draft 로 열고 force push 는 하지 않는다\.$/m)
+    assert.equal(readSpecFrontmatter(migrated.text!).format, 'frontmatter')
+  })
+
+  test('리뷰 행인데 리뷰 PR 이 없어 PR 준비 보고 판정이 달라지면 옮기지 않는다', () => {
+    const text = WORK.replace('행: impl-explore', '행: review')
+    const migrated = migrateSpec(text, { permissions: [] })
+    assert.equal(migrated.text, null)
+    assert.ok(migrated.problems.some((problem) => problem.includes('PR 준비 보고 없이 끝나는지')))
+  })
+
+  test('리뷰 지시서 이름(spec-review-pr-N.md)에서 리뷰 PR 을 읽는다', () => {
+    const text = `# 리뷰\n\n공통 지시서: /specs/spec-common.md\nworker 선택: \`codex\` \`gpt-6\` effort \`high\`. 행: review. 이유: 리뷰한다.\n\n## 할 일\n\n루프 없이: 리뷰만 한다\n`
+    const migrated = migrateSpec(text, { permissions: [], name: 'spec-review-pr-901.md' })
+    assert.deepEqual(migrated.problems, [])
+    assert.equal(reviewPrOfSpec(migrated.text!), 901)
+  })
+
+  test('머리 밖 본문의 공통 지시서 언급은 지우지 않는다', () => {
+    const text = WORK + '\n## 참고\n\n공통 지시서: 에 적힌 커밋 규칙은 여기서 덮는다.\n'
+    assert.match(migrateSpec(text, { permissions: [] }).text!, /^공통 지시서: 에 적힌 커밋 규칙은 여기서 덮는다\.$/m)
   })
 })
 
