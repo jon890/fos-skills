@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { afterEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { activeKeys } from '../scripts/core/config-schema.ts'
@@ -222,6 +222,7 @@ test('show --all 처럼 끝에 슬래시가 붙은 번들 경로와 진입점의
   const bundle = fakeBundle('1.0.0')
   const slashed = `${bundle}/`
   assert.equal(referenceStamp(slashed).stamp, referenceStamp(bundle).stamp, '경로 끝 슬래시는 지문을 바꾸지 않는다')
+  assert.equal(referenceStamp(relative(process.cwd(), bundle)).stamp, referenceStamp(bundle).stamp, '작업 폴더 기준 상대 경로도 같은 지문이다')
   assert.equal(refreshReference(repo, { scriptsDir: slashed }).status, 'written')
   const calls: string[][] = []
   assert.equal(refreshInChild(repo, bundle, stub(0, calls)), 'current', '진입점은 show --all 이 쓴 파일을 낡았다고 보지 않는다')
