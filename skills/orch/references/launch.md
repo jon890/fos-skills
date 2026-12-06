@@ -325,6 +325,7 @@ orch worker resume --dispatch "$DISPATCH_ID"
 
 기기가 재시작되어 worker 터미널이 사라지면 `worker-show` 가 `[abandoned] stage=terminal_missing` 으로 보인다.
 상주 루프는 이때 WORKER-LOST 메시지를 Run 에 보낸다.
+그 워크트리를 작업 폴더로 둔 부모 없는 프로세스(끊긴 에이전트가 남긴 테스트, dev 서버)가 있으면 메시지에 PID, 명령줄, `kill <pid>` 가 붙는다. 루프는 끄지 않는다. 다시 띄우기 전에 그 PID 로 끈다(`lib/orphans.ts`).
 같은 dispatch 는 다음 대기에서 다시 알리지 않으므로 이 줄을 받은 자리에서 처리한다.
 다시 띄우지 않기로 했으면 task 를 `task-update --status failed --result cancelled` 로 취소해 기록을 남긴다.
 `$DISPATCH_ID` 는 그 줄의 dispatch, `$TASK_ID` 는 `worker-show` 의 `dispatch.taskId`, `$WORKTREE` 는 처음 띄운 워크트리 경로다.
