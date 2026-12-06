@@ -636,6 +636,27 @@ describe('기본 대기열 폴더', () => {
     assert.equal(git('-C', child, 'status', '--porcelain'), '')
   })
 
+  test('같은 워크트리의 하위 폴더에서는 기다리고 다른 워크트리에서는 자리를 잡는다', async () => {
+    const subdir = join(child, 'subdir')
+    mkdirSync(subdir)
+    const holder = new Queue(slots, 3, { worktree: child })
+    await holder.register(false)
+    assert.equal(await holder.claim(), true)
+    const env = slotEnv({ HEAVY_SLOTS: '3', HEAVY_POLL: '0.1' })
+    const args = ['--', NODE, '-e', '']
+    const waiting = launch(args, { env, cwd: subdir })
+    try {
+      await until(() => waiting.stderr().includes('heavy-slot: waiting'), '같은 워크트리의 자리 대기')
+      const other = await slot(args, { env, cwd: repo })
+      assert.equal(other.code, 0, other.stderr)
+      assert.equal(waiting.child.exitCode, null)
+    } finally {
+      await holder.cleanup()
+    }
+    const done = await waiting.done
+    assert.equal(done.code, 0, done.stderr)
+  })
+
   test('ORCH_DIR 가 기본 대기열 폴더의 루트를 바꾼다', async () => {
     const r = await runSlot({ ORCH_DIR: 'custom-orch' })
     assert.equal(r.code, 0, r.stderr)

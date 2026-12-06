@@ -5,7 +5,8 @@
 //     묶지 않으면 같은 기록을 프로필 수만큼 갱신하고, 앞 갱신이 끝난 기록을 낡은 값으로 다시 보고 결과를 겹쳐 적었다.
 // 성공: 갱신 뒤 설치 기록의 version 이 main 이상이다. 낮으면 실패이고 이유에 실제 version 과 설정 폴더를 적는다.
 //     마켓플레이스가 로컬 폴더(known_marketplaces.json 의 source 가 directory)면 claude 는 그 폴더의 version 을 설치한다.
-//     그 checkout 이 아직 main 의 버전 커밋을 받지 않았으면 갱신이 성공해도 기록이 main 보다 낮다. 이유에 그 폴더와 그 폴더의 version 을 붙인다
+//     로컬 버전이 뒤처졌고 checkout 이 깨끗한 main 이면 fast-forward 로 받은 뒤 갱신한다.
+//     그래도 설치 기록이 main 보다 낮으면 이유에 로컬 폴더와 그 폴더의 version 을 붙인다.
 import { randomUUID } from 'node:crypto'
 import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -150,6 +151,20 @@ function lastLine(command: RunResult): string {
   return (command.stderr || command.stdout || `종료 코드 ${command.code}`).trim().split('\n').at(-1) ?? ''
 }
 
+async function pullLocalMarketplace(configDir: string, version: string, exec: Exec): Promise<string | undefined> {
+  const local = localMarketplace(configDir)
+  if (!local || comparePluginVersion(local.version, version) !== -1) return
+  const options = { cwd: local.path, timeoutMs: COMMAND_MS, group: true }
+  const top = await exec(['git', 'rev-parse', '--show-prefix'], options)
+  if (top.code !== 0 || top.stdout.trim()) return
+  const branch = await exec(['git', 'symbolic-ref', '--quiet', '--short', 'HEAD'], options)
+  if (branch.code !== 0 || branch.stdout.trim() !== 'main') return
+  const status = await exec(['git', 'status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none'], options)
+  if (status.code !== 0 || status.stdout.trim() || stopping()) return
+  const pull = await exec(['git', 'pull', '--ff-only', '--no-autostash'], options)
+  if (pull.code !== 0) return '로컬 마켓플레이스를 받지 못했다: ' + lastLine(pull)
+}
+
 async function mainVersion(repository: string, exec: Exec): Promise<string> {
   const head = await exec(['git', 'ls-remote', repository, 'refs/heads/main'], { timeoutMs: 10_000 })
   const sha = /^([0-9a-f]{40})\s+refs\/heads\/main$/m.exec(head.stdout)?.[1]
@@ -208,10 +223,12 @@ export async function updatePlugins(options: Options = {}): Promise<UpdateReport
       }
       if (stopping()) break
       if (!marketplace.has(configDir)) {
+        const pullFailure = await pullLocalMarketplace(configDir, version, exec)
         const refreshed = await exec(['claude', 'plugin', 'marketplace', 'update', MARKETPLACE], {
           cwd: configDir, env: { CLAUDE_CONFIG_DIR: configDir }, timeoutMs: COMMAND_MS, group: true,
         })
-        marketplace.set(configDir, refreshed.code === 0 ? undefined : '마켓플레이스 갱신 실패: ' + lastLine(refreshed))
+        const failures = [pullFailure, refreshed.code === 0 ? undefined : '마켓플레이스 갱신 실패: ' + lastLine(refreshed)]
+        marketplace.set(configDir, failures.filter(Boolean).join('. ') || undefined)
       }
       const marketplaceFailure = marketplace.get(configDir)
       const cwd = entry.scope === 'user' ? configDir : String(entry.projectPath)
