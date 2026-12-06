@@ -131,6 +131,8 @@ orch board clear-done --all
 판정이 둘 이상이거나, 첫 미완료 기능 단계와 다르거나, 같은 폴더 항목이 둘 이상이거나, 보드 명령이 거절하면 붙이지 않고 `BOARD-LINK-HOLD <id> PR #<N>: <이유>, 무시: orch board ignore <id> <N>` 을 PR 마다 한 번 보낸다. 첫 미완료 기능 단계가 바뀌면(항목이 둘이었으면 하나로 줄면) 다시 판정한다. `orch board ignore <항목> <PR>` 은 그 PR 을 다시 판정하지 않고 사건 목록에서도 뺀다. 판정할 파일이 없는 PR(계획만 더한 PR, 검증 기록이나 README 만 고친 PR)은 조용히 넘긴다. 보드 맞추기와 PR 마무리가 맡는 PR(worker 줄의 PR 이나 브랜치, 마무리 중인 PR, 요청 항목), 이미 반영했거나 되돌린 PR, 항목이 생기기 전에 머지된 PR 은 보지 않는다.
 `orch board follow [--dry-run] [--since <커밋>]` 은 같은 일을 한 번 돈다. `--dry-run` 은 보드와 기록을 쓰지 않고 판정 줄(`BOARD-FOLLOW <id> PR #<N> link <단계> -> <더한 단계>`, `held <이유> <판정 단계>/<첫 미완료 단계>`, `skip`)만 보이며, `--since` 는 지난 머지를 다시 본다. 기록은 `<orch 루트>/state/board-follow.json` 이고 판정 규칙은 `scripts/board/board-follow.ts` 와 `scripts/core/feature-link.ts` 머리 주석이 소유한다.
 
+**이슈와 맡은 쪽.** 항목의 `issue` 칸에 GitHub 이슈가 있으면 창이 제목 앞에 맡은 쪽(`claim` 칸)을 보이고, worker 띄우기는 이 맥이 맡았을 때만 시작한다. `claim` 과 `handoff` 칸은 `orch board claim`, `orch board handoff` 가 쓴다. 명령과 판정은 [두 맥 경계의 맡음과 인계](multi-mac.md#맡음과-인계)가 소유한다.
+
 ## 마일스톤 단계
 
 단계 정의는 한 줄이 단계 하나다. 줄 앞 꼬리표가 그 단계를 끝낼 사건이고, 꼬리표가 없는 줄은 코디네이터가 끝내는 수동 단계다.
