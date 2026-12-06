@@ -99,6 +99,7 @@
 //     5-3. 믿는 봇의 리뷰 요청. steps/review-request.ts
 //     6. 멈춤 확인. steps/stalls.ts
 //     6-1. 움직임 확인. steps/movement.ts
+//     6-2a. 배포 뒤 확인. steps/step-checks.ts. 통과로 끝난 단계의 다음 단계 알림이 같은 틱에 나가게 다음 단계 알림 바로 앞에 둔다
 //     6-2. 다음 단계 알림. steps/step-ready.ts
 //     7. tick 이벤트. steps/tick-event.ts
 //     8. 자동 머지. steps/auto-merge.ts
@@ -182,6 +183,7 @@ import { requestMissingBotReviews } from './steps/review-request.ts'
 import { checkReports } from './steps/reports.ts'
 import { iso, log, oneLine } from './steps/shared.ts'
 import { notifyStepReady } from './steps/step-ready.ts'
+import { runStepChecks } from './steps/step-checks.ts'
 import { checkStalls } from './steps/stalls.ts'
 import { fireTick } from './steps/tick-event.ts'
 import { checkUnanswered } from './steps/unanswered.ts'
@@ -256,6 +258,7 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
     if (!ghTickOffline()) collect(state, await requestMissingBotReviews(ctx, state))
     collect(state, await checkStalls(ctx, state))
     collect(state, await checkMovement(ctx, state))
+    collect(state, await runStepChecks(ctx, state))
     collect(state, await notifyStepReady(ctx, state))
     collect(state, await fireTick(ctx, state))
     if (!ghTickOffline()) collect(state, await runAutoMerge(ctx, state))

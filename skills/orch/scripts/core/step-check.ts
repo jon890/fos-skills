@@ -90,3 +90,33 @@ export function checkWindow(at: { deployedAt: number; attachedAt: number; lastRu
     due: at.lastRunAt === null || at.now - at.lastRunAt >= STEP_CHECK_INTERVAL_MS,
   }
 }
+
+// 보드 항목의 checks 칸(extensions/work-board/bin/board.ts 의 「배포 뒤 확인」) 정의. body 는 붙일 때의 단계 글에서 번호를 뺀 것이다
+export type StepCheckDef = { step: number; run: string; expect: string; pr: string; attachedAt: string; body?: string }
+
+export function stepChecksOf(item: Record<string, unknown>): StepCheckDef[] {
+  if (!Array.isArray(item.checks)) return []
+  return item.checks.flatMap((raw): StepCheckDef[] => {
+    if (raw === null || typeof raw !== 'object') return []
+    const one = raw as Record<string, unknown>
+    if (!Number.isInteger(one.step)) return []
+    return [{
+      step: one.step as number, run: String(one.run ?? ''), expect: String(one.expect ?? ''), pr: String(one.pr ?? ''),
+      attachedAt: String(one.attachedAt ?? ''), ...(typeof one.body === 'string' ? { body: one.body } : {}),
+    }]
+  })
+}
+
+// 보드 파일을 직접 고쳐 생긴 잘못된 정의. 빈 기대 글은 늘 통과하고, 읽지 못하는 붙인 시각은 30분이 끝나지 않는다
+export function checkDefProblem(def: StepCheckDef, now: number): string | null {
+  if (!def.run.trim()) return '확인 명령이 비었다'
+  if (!def.expect) return '기대 출력이 비었다'
+  if (!/^[1-9]\d*$/.test(def.pr)) return `기다릴 PR 이 번호가 아니다: ${def.pr}`
+  const at = Date.parse(def.attachedAt)
+  if (Number.isNaN(at)) return `붙인 시각을 읽지 못했다: ${def.attachedAt}`
+  if (at > now + 5 * 60_000) return `붙인 시각이 미래다: ${def.attachedAt}`
+  return null
+}
+
+// 단계 글에서 번호를 뺀 본문. 정의의 body 와 비교한다
+export const stepBody = (text: string): string => text.replace(/^\s*\d+[.)]?\s*/, '')
