@@ -4,15 +4,22 @@
 //
 // 보내는 것: 워크트리에서 git 이 추적하는 파일과 추적하지 않지만 무시 대상이 아닌 파일(`git ls-files -co --exclude-standard`).
 //     지워진 추적 파일은 뺀다. 커밋하지 않은 변경도 그대로 간다(스펙 DECISION16). tar 로 묶어 `ssh -o BatchMode=yes -T <별칭>` 의 표준 입력으로 보낸다.
+// 보내는 명령줄(remoteArgv): 맥에서만 맞는 경로를 원격에서 맞게 바꾼다. 바꿀 수 없으면 heavy-slot 이 원격으로 보내지 않고 맥에서 돌린다.
+//     첫 조각이 이 프로세스의 node(process.execPath)나 이름이 node 인 절대경로면 원격 PATH 의 `node` 로 바꾼다.
+//     워크트리 안 절대경로(`--x=/경로` 의 값 포함)는 작업 폴더 기준 상대 경로(`./` 나 `../` 로 시작)로 바꾼다.
+//     워크트리 밖 절대경로나 `../` 로 워크트리 밖을 가리키는 상대 경로가 하나라도 있으면 바꿀 수 없다.
+//     node 로 보는 첫 조각은 이름이 정확히 node 인 것뿐이다. node24 같은 이름은 워크트리 밖 경로라 맥에서 돈다.
+//     작업 폴더가 워크트리의 하위 폴더면 원격에서도 같은 하위 폴더로 들어가 돈다. 작업 폴더가 워크트리 밖이면 바꿀 수 없다.
 // 원격 셸(remoteScript):
 //     1. `${TMPDIR:-/tmp}` 아래 하루 지난 `orch-remote-*` 폴더를 지운다(연결이 끊겨 trap 이 돌지 못한 것의 회수)
 //     2. `mktemp -d` 로 `orch-remote-XXXXXX` 를 만들고 trap 으로 끝나면(실패, 중단 포함) 지운다. 풀고 들어간다
 //     3. 설정의 remote.node 가 있으면 원격 `node --version` 을 앞자리부터 맞춰 본다
 //     4. 워크트리 루트에 package-lock.json 이 있으면 `~/.cache/orch-remote/deps/<lockfile sha256>` 에 `npm ci --ignore-scripts` 로 한 번 설치해 두고
 //        node_modules 를 링크로 건다. 원격에 남는 것은 이 의존성 캐시뿐이다(스펙 REQ11)
-//     5. 명령을 돌리기 직전과 끝난 뒤 표준 오류에 끝 표시 `orch-remote: <난수> start`, `orch-remote: <난수> exit <코드>` 를 낸다.
+//     5. 작업 폴더가 하위 폴더면 그리로 들어간다
+//     6. 명령을 돌리기 직전과 끝난 뒤 표준 오류에 끝 표시 `orch-remote: <난수> start`, `orch-remote: <난수> exit <코드>` 를 낸다.
 //        난수는 실행마다 만들어 검사 출력이 표시를 흉내 내지 못한다. 명령에는 HEAVY_SLOT_HELD=remote 를 물려 원격 안의 대기열 호출을 건너뛴다
-//     1~4 의 실패는 종료 코드 70 이다.
+//     1~5 의 실패는 종료 코드 70 이다.
 // 결과(설계 DECISION11): 끝 표시가 있으면 그 코드가 검사 결과다(kind result). 맥에서 다시 돌리지 않는다(스펙 DECISION11).
 //     끝 표시가 없으면 원격이 안 된 것이다(kind unavailable). 이유는 접속 실패(ssh 255), 원격 준비 실패(70), 도는 중 연결 끊김(시작 표시만 있음) 순이다.
 //     끝 표시 줄은 화면에 내지 않고, 나머지 표준 오류와 표준 출력은 그대로 흘려보낸다.
@@ -25,8 +32,8 @@
 import { spawn, spawnSync } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
+import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 import { loadConfig, section } from '../lib/config.ts'
 import { HEAVY_KEYS, REMOTE_KEYS } from '../core/config.ts'
 import { compileHeavy } from '../core/heavy.ts'
@@ -68,7 +75,8 @@ export function loadRemote(repo: string, badRegex?: (message: string) => Error):
 }
 
 // 원격 셸 본문. lockHash 는 package-lock.json 의 sha256(없으면 null)이다
-export function remoteScript(argv: string[], nonce: string, opts: { node?: string; lockHash: string | null }): string {
+// dir 는 워크트리 기준 하위 폴더(없으면 빈 문자열)다
+export function remoteScript(argv: string[], nonce: string, opts: { node?: string; lockHash: string | null; dir?: string }): string {
   const lines = [
     `n=${shq(nonce)}`,
     'base="${TMPDIR:-/tmp}"',
@@ -105,6 +113,7 @@ export function remoteScript(argv: string[], nonce: string, opts: { node?: strin
   }
   // 검사는 따로 프로세스 그룹(set -m)으로 띄우고 wait 로 기다린다. 그래야 신호 처리가 바로 돌아 검사 그룹을 끈다.
   // ssh -T 는 연결이 끊겨도 HUP 을 보내지 않으므로, 감시 루프가 처음 부모(sshd 쪽)가 사라지면 검사 그룹을 끈다
+  if (opts.dir) lines.push(`cd ${shq(opts.dir)} || exit ${SETUP_FAILED}`)
   const stop = (code: number) => `'kill -TERM -"$p" 2>/dev/null; exit ${code}'`
   lines.push(
     'export HEAVY_SLOT_HELD=remote',
@@ -127,6 +136,51 @@ export function remoteScript(argv: string[], nonce: string, opts: { node?: strin
     'exit "$code"',
   )
   return lines.join('\n')
+}
+
+// 원격으로 보낼 명령줄(머리 주석의 "보내는 명령줄"). worktree 는 실체 경로다. 바꿀 수 없으면 reason 을 낸다
+export function remoteArgv(
+  argv: string[],
+  worktree: string,
+  cwd: string,
+  execPath: string = process.execPath,
+): { argv: string[]; dir: string } | { reason: string } {
+  const real = (target: string) => {
+    try {
+      return realpathSync(target)
+    } catch {
+      return target
+    }
+  }
+  const inside = (target: string) => {
+    const rel = relative(worktree, real(target))
+    return rel === '' || (rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel)) ? rel : null
+  }
+  const dir = inside(cwd)
+  if (dir === null) return { reason: `작업 폴더 ${cwd} 가 워크트리 밖이다` }
+  const here = join(worktree, dir)
+  const out: string[] = []
+  for (const [i, arg] of argv.entries()) {
+    if (i === 0 && (arg === execPath || (isAbsolute(arg) && basename(arg) === 'node'))) {
+      out.push('node')
+      continue
+    }
+    const eq = arg.startsWith('-') ? arg.indexOf('=') : -1
+    const head = eq >= 0 ? arg.slice(0, eq + 1) : ''
+    const value = eq >= 0 ? arg.slice(eq + 1) : arg
+    if (!isAbsolute(value)) {
+      // ../ 로 워크트리 밖을 가리키는 상대 경로는 원격 임시 폴더 밖이라 뜻이 달라진다
+      if ((value === '..' || value.startsWith('../')) && inside(resolve(cwd, value)) === null) return { reason: `상대 경로 ${value} 가 워크트리 밖을 가리킨다` }
+      out.push(arg)
+      continue
+    }
+    const rel = inside(value)
+    if (rel === null) return { reason: `맥 경로 ${value} 를 원격 경로로 바꿀 수 없다` }
+    // ./ 를 붙인다. 첫 조각이면 sh 가 PATH 에서 찾고, --import 값이면 node 가 패키지 이름으로 읽기 때문이다
+    const local = relative(here, join(worktree, rel)) || '.'
+    out.push(head + (local === '.' || local.startsWith('../') ? local : `./${local}`))
+  }
+  return { argv: out, dir }
 }
 
 // 끝 표시 해석. ssh 의 종료 코드와 표시로 결과를 정한다(머리 주석의 "결과")
@@ -197,10 +251,12 @@ export function recordBase(worktree: string, host: string, hostname: string | nu
 
 // 원격에서 명령을 돌린다. onSpawn 으로 ssh 프로세스를 넘겨 부르는 쪽이 신호를 받으면 그룹을 끄게 한다.
 // guard 는 ssh 명령줄을 감싸는 지킴이(heavy-slot 의 GUARD)다. 지킴이는 fd 3 파이프가 닫히면(부른 쪽이 KILL 로 죽어도) ssh 그룹을 끈다
+// argv 는 remoteArgv 로 바꾼 명령줄이고 dir 는 그 하위 폴더다
 export function runRemote(
   worktree: string,
   remote: Remote,
   argv: string[],
+  dir: string,
   onSpawn: (child: ChildProcess) => void,
   guard: (argv: string[]) => string[] = (inner) => inner,
 ): Promise<RunResult> {
@@ -211,7 +267,7 @@ export function runRemote(
     return Promise.resolve({ kind: 'unavailable', reason: (e as Error).message })
   }
   const nonce = randomBytes(12).toString('hex')
-  const script = remoteScript(argv, nonce, { node: remote.node, lockHash: lockHash(worktree) })
+  const script = remoteScript(argv, nonce, { node: remote.node, lockHash: lockHash(worktree), dir })
   const marker = `orch-remote: ${nonce} `
   return new Promise((resolve) => {
     const [cmd, ...args] = guard(['ssh', ...SSH_OPTIONS, remote.host, `sh -c ${shq(script)}`])

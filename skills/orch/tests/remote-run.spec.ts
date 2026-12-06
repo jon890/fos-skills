@@ -13,13 +13,14 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { Queue } from '../scripts/slot/heavy-slot.ts'
-import { judge, remoteScript } from '../scripts/slot/remote-run.ts'
+import { judge, remoteArgv, remoteScript } from '../scripts/slot/remote-run.ts'
 import { remoteSettings, remoteTarget } from '../scripts/core/remote.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/slot/heavy-slot.ts', import.meta.url))
 const NODE = process.execPath
-const CLEAR = ['HEAVY_SLOT_DIR', 'HEAVY_SLOT_HELD', 'HEAVY_SLOTS', 'HEAVY_EXCLUSIVE', 'HEAVY_POLL', 'HEAVY_IDLE_WAIT', 'HEAVY_STATE_WAIT', 'HEAVY_RAISE_SEC', 'MEM_GATE', 'ORCH_DIR', 'ORCH_MACHINE_DIR', 'ORCH_MACHINE_CONFIG', 'ORCH_CAPACITY_FORCE', 'FAKE_SSH_MODE']
+const RUN_TESTS_FILES = ['run-tests.ts', 'run-tests-reporter.ts', 'test-select.ts', 'is-main.ts'].map((name) => fileURLToPath(new URL(`../../../scripts/${name}`, import.meta.url)))
+const CLEAR = ['FAKE_REMOTE_PATH', 'HEAVY_SLOT_DIR', 'HEAVY_SLOT_HELD', 'HEAVY_SLOTS', 'HEAVY_EXCLUSIVE', 'HEAVY_POLL', 'HEAVY_IDLE_WAIT', 'HEAVY_STATE_WAIT', 'HEAVY_RAISE_SEC', 'MEM_GATE', 'ORCH_DIR', 'ORCH_MACHINE_DIR', 'ORCH_MACHINE_CONFIG', 'ORCH_CAPACITY_FORCE', 'FAKE_SSH_MODE']
 const GIT_ENV = { ...GIT_ISOLATION, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' }
 
 const FAKE_SSH = `#!/bin/sh
@@ -27,7 +28,10 @@ if [ "$1" = "-G" ]; then printf 'user t\\nhostname fake-%s.example\\n' "$2"; exi
 printf '%s\\n' "$4" >> "$FAKE_SSH_LOG"
 if [ "$FAKE_SSH_MODE" = "fail" ]; then cat >/dev/null; exit 255; fi
 for a; do last=$a; done
-exec sh -c "$last"
+printf '%s' "$last" > "$FAKE_SSH_LOG.script"
+# 원격 PATH 를 흉내 낸다. 주면 맥의 PATH 대신 그 값으로 돈다
+if [ -n "$FAKE_REMOTE_PATH" ]; then PATH=$FAKE_REMOTE_PATH; export PATH; fi
+exec /bin/sh -c "$last"
 `
 
 let tmp: string
@@ -53,8 +57,8 @@ function env(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   }
 }
 
-function launch(args: string[], extra: Record<string, string> = {}): { done: Promise<Result>; stderr: () => string } {
-  const child = spawn(NODE, ['--disable-warning=ExperimentalWarning', SCRIPT, ...args], { env: env(extra), cwd: repo })
+function launch(args: string[], extra: Record<string, string> = {}, cwd = repo): { done: Promise<Result>; stderr: () => string } {
+  const child = spawn(NODE, ['--disable-warning=ExperimentalWarning', SCRIPT, ...args], { env: env(extra), cwd })
   started.push(child)
   let stdout = ''
   let stderr = ''
@@ -63,7 +67,7 @@ function launch(args: string[], extra: Record<string, string> = {}): { done: Pro
   return { done: new Promise((resolve) => child.once('close', (code) => resolve({ code, stdout, stderr }))), stderr: () => stderr }
 }
 
-const slot = (args: string[], extra: Record<string, string> = {}) => launch(args, extra).done
+const slot = (args: string[], extra: Record<string, string> = {}, cwd = repo) => launch(args, extra, cwd).done
 
 function setConfig(body: Record<string, unknown>): void {
   writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify(body))
@@ -77,6 +81,13 @@ function check(body: string): void {
 function sshCalls(): string[] {
   const log = join(tmp, 'ssh.log')
   return existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : []
+}
+
+// 마지막 ssh 호출이 받은 원격 셸 본문. `sh -c '<본문>'` 의 작은따옴표 인용을 푼다
+function sentScript(): string {
+  const line = readFileSync(join(tmp, 'ssh.log.script'), 'utf8')
+  assert.ok(line.startsWith("sh -c '") && line.endsWith("'"), line)
+  return line.slice("sh -c '".length, -1).replaceAll(`'\\''`, "'")
 }
 
 function records(): Record<string, unknown>[] {
@@ -318,6 +329,160 @@ describe('호스트별 자리와 보내기 직전 확인', () => {
   })
 })
 
+describe('원격으로 보내는 명령줄', () => {
+  // 파일 자신의 경로와 작업 폴더를 내고 받은 코드로 끝난다. 원격 사본이 돌았는지 맥 원본이 돌았는지 경로로 구분한다
+  const CHECK_MJS = "console.log(import.meta.filename)\nconsole.log(process.cwd())\nprocess.exit(Number(process.argv[2] ?? 0))\n"
+  const MJS = { host: 'homeserver', commands: ['check\\.mjs'] }
+
+  function remoteBin(): string {
+    const bin = join(tmp, 'remote-bin')
+    mkdirSync(bin, { recursive: true })
+    spawnSync('ln', ['-sf', NODE, join(bin, 'node')])
+    return `${bin}:/usr/bin:/bin`
+  }
+
+  function commitCheck(): void {
+    writeFileSync(join(repo, 'check.mjs'), CHECK_MJS)
+    mkdirSync(join(repo, 'sub'), { recursive: true })
+    writeFileSync(join(repo, 'sub', 'keep.txt'), '')
+  }
+
+  test('맥의 node 절대경로와 워크트리 절대경로로 부르면 원격에는 PATH 의 node 와 워크트리 기준 상대 경로로 보낸다', async () => {
+    setConfig({ remote: MJS })
+    commitCheck()
+    const got = await slot(['--', NODE, join(repo, 'check.mjs'), '0'], { FAKE_REMOTE_PATH: remoteBin() })
+    assert.equal(got.code, 0, got.stderr)
+    const [file, cwd] = got.stdout.trim().split('\n')
+    assert.match(file, /orch-remote-[^/]+\/check\.mjs$/, '원격 임시 폴더의 사본이 돌아야 한다')
+    assert.match(cwd, /orch-remote-[^/]+$/)
+    const sent = sentScript()
+    assert.ok(sent.includes("'node' './check.mjs' '0'"), sent)
+    assert.ok(!sent.includes(NODE), `맥의 node 경로를 보냈다: ${sent}`)
+    assert.ok(!sent.includes(repo), `맥의 워크트리 경로를 보냈다: ${sent}`)
+    assert.equal(records()[0].command, 'node ./check.mjs 0')
+  })
+
+  test('하위 폴더에서 부르면 원격에서도 같은 하위 폴더에서 돈다', async () => {
+    setConfig({ remote: MJS })
+    commitCheck()
+    const got = await slot(['--', NODE, '../check.mjs'], { FAKE_REMOTE_PATH: remoteBin() }, join(repo, 'sub'))
+    assert.equal(got.code, 0, got.stderr)
+    assert.match(got.stdout.trim().split('\n')[1], /orch-remote-[^/]+\/sub$/)
+  })
+
+  test('원격 검사가 127 로 끝나면(원격에 node 가 없음) 그 코드로 끝나고 맥에서 다시 돌리지 않는다', async () => {
+    setConfig({ remote: MJS })
+    commitCheck()
+    const got = await slot(['--', NODE, join(repo, 'check.mjs')], { FAKE_REMOTE_PATH: '/usr/bin:/bin' })
+    assert.equal(got.code, 127, got.stderr)
+    assert.equal(got.stdout, '')
+    assert.equal(records()[0].result, 'failed')
+  })
+
+  test('워크트리 밖 절대경로가 있으면 원격으로 보내지 않고 맥에서 돈다', async () => {
+    setConfig({ remote: MJS })
+    commitCheck()
+    const got = await slot(['--', NODE, 'check.mjs', '0', join(tmp, 'out')])
+    assert.equal(got.code, 0, got.stderr)
+    assert.equal(got.stdout.trim().split('\n')[0], join(repo, 'check.mjs'))
+    assert.match(got.stderr, /원격 경로로 바꿀 수 없어 원격으로 보내지 않는다/)
+    assert.deepEqual(sshCalls(), [])
+  })
+
+  test('remoteArgv 는 node 를 이름으로, 워크트리 안 절대경로를 ./ 로 시작하는 상대 경로로 바꾸고, 워크트리 밖을 가리키면 이유를 낸다', () => {
+    const wt = '/w/tree'
+    assert.deepEqual(remoteArgv(['/opt/node/bin/node', '/w/tree/scripts/run-tests.ts', '--x=/w/tree/a', 'rel'], wt, wt, '/opt/node/bin/node'), {
+      argv: ['node', './scripts/run-tests.ts', '--x=./a', 'rel'],
+      dir: '',
+    })
+    assert.deepEqual(remoteArgv(['node', '/w/tree/a.ts', '/w/tree/sub'], wt, '/w/tree/sub', '/x/node'), { argv: ['node', '../a.ts', '.'], dir: 'sub' })
+    assert.match((remoteArgv(['node', 'a.ts', '--out', '/tmp/out'], wt, wt, '/x/node') as { reason: string }).reason, /\/tmp\/out/)
+    assert.match((remoteArgv(['/usr/local/bin/python3', 'a.py'], wt, wt, '/x/node') as { reason: string }).reason, /python3/)
+    assert.match((remoteArgv(['node', 'a.ts'], wt, '/elsewhere', '/x/node') as { reason: string }).reason, /\/elsewhere/)
+    // 첫 조각이 워크트리 안 스크립트면 ./ 가 붙어 원격 sh 가 PATH 에서 찾지 않는다. --import 값도 패키지 이름으로 읽히지 않는다
+    assert.deepEqual(remoteArgv(['/w/tree/check.sh'], wt, wt, '/x/node'), { argv: ['./check.sh'], dir: '' })
+    assert.deepEqual(remoteArgv(['node', '--import', '/w/tree/loader.mjs', 'a.ts'], wt, wt, '/x/node'), { argv: ['node', '--import', './loader.mjs', 'a.ts'], dir: '' })
+    // ../ 로 워크트리 안에 머물면 그대로, 밖으로 나가면 보내지 않는다. ..foo 는 워크트리 안 폴더 이름이다
+    assert.deepEqual(remoteArgv(['node', '../a.ts'], wt, '/w/tree/sub', '/x/node'), { argv: ['node', '../a.ts'], dir: 'sub' })
+    assert.match((remoteArgv(['node', '../../etc/a.ts'], wt, '/w/tree/sub', '/x/node') as { reason: string }).reason, /워크트리 밖/)
+    assert.deepEqual(remoteArgv(['node', '/w/tree/..foo/a.ts'], wt, wt, '/x/node'), { argv: ['node', './..foo/a.ts'], dir: '' })
+  })
+})
+
+describe('run-tests.ts 가 스스로 대기열을 거쳐 원격으로 갈 때', () => {
+  // 실제 run-tests.ts 를 임시 저장소에 두고 --changed 를 부른다. orch 는 heavy-slot.ts 를 부르는 가짜다
+  function setupRunTests(spec: string): Record<string, string> {
+    for (const file of RUN_TESTS_FILES) {
+      mkdirSync(join(repo, 'scripts'), { recursive: true })
+      writeFileSync(join(repo, 'scripts', file.split('/').at(-1)!), readFileSync(file))
+    }
+    mkdirSync(join(repo, 'tests'), { recursive: true })
+    writeFileSync(join(repo, 'tests', 'ok.spec.ts'), spec)
+    spawnSync('git', ['add', '.'], { cwd: repo, env: { ...process.env, ...GIT_ENV } })
+    spawnSync('git', ['commit', '-qm', 'tests'], { cwd: repo, env: { ...process.env, ...GIT_ENV } })
+    // 실행 설정 파일이 바뀌면 전체를 돌고 대기열을 거친다
+    writeFileSync(join(repo, 'package.json'), '{}\n')
+    const bin = join(tmp, 'bin')
+    writeFileSync(join(bin, 'orch'), `#!/bin/sh\n[ "$1 $2" = "slot heavy" ] || exit 99\nshift 2\nexec ${shq(NODE)} --disable-warning=ExperimentalWarning ${shq(SCRIPT)} "$@"\n`)
+    chmodSync(join(bin, 'orch'), 0o755)
+    const tsc = join(tmp, 'tsc')
+    mkdirSync(join(tsc, 'node_modules', '.bin'), { recursive: true })
+    writeFileSync(join(tsc, 'node_modules', '.bin', 'tsc'), '#!/bin/sh\nexit 0\n')
+    chmodSync(join(tsc, 'node_modules', '.bin', 'tsc'), 0o755)
+    setConfig({ remote: { host: 'homeserver', commands: ['run-tests\\.ts'] } })
+    return { FOS_TSC_DIR: tsc, RUN_TESTS_NO_RECORD: '1' }
+  }
+
+  function runTests(extra: Record<string, string>): Promise<Result> {
+    const child = spawn(NODE, [join(repo, 'scripts', 'run-tests.ts'), '--changed', '--base', 'HEAD'], { env: env(extra), cwd: repo })
+    started.push(child)
+    let stdout = ''
+    let stderr = ''
+    child.stdout?.on('data', (chunk: Buffer) => (stdout += chunk.toString('utf8')))
+    child.stderr?.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')))
+    return new Promise((resolve) => child.once('close', (code) => resolve({ code, stdout, stderr })))
+  }
+
+  const shq = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`
+  const OK = "import test from 'node:test';\ntest('ok', () => {});\n"
+  const FAIL = "import test from 'node:test';\nimport assert from 'node:assert';\ntest('no', () => { assert.equal(1, 2); });\n"
+
+  function remotePath(): string {
+    const bin = join(tmp, 'remote-bin')
+    mkdirSync(bin, { recursive: true })
+    spawnSync('ln', ['-sf', NODE, join(bin, 'node')])
+    return `${bin}:/usr/bin:/bin`
+  }
+
+  test('git 이 없는 원격 임시 폴더에서도 고른 테스트와 tsc 가 돌고, 맥 경로를 보내지 않는다', async () => {
+    const extra = setupRunTests(OK)
+    const got = await runTests({ ...extra, FAKE_REMOTE_PATH: remotePath() })
+    assert.equal(got.code, 0, got.stdout + got.stderr)
+    assert.match(got.stdout, /^통과 tests\/ok\.spec\.ts /m)
+    assert.match(got.stdout, /^통과 tsc /m)
+    assert.match(got.stderr, /heavy-slot: 원격 homeserver\(fake-homeserver\.example\)에서 돌았다/)
+    const sent = sentScript()
+    assert.ok(sent.includes("'node' './scripts/run-tests.ts' '--with-tsc' 'tests/ok.spec.ts'"), sent)
+    assert.ok(!sent.includes(repo) && !sent.includes(NODE), sent)
+    assert.equal(records()[0].result, 'passed')
+  })
+
+  test('원격 테스트가 실패하면 바깥 run-tests.ts 도 실패 코드로 끝난다', async () => {
+    const extra = setupRunTests(FAIL)
+    const got = await runTests({ ...extra, FAKE_REMOTE_PATH: remotePath() })
+    assert.equal(got.code, 1, got.stdout + got.stderr)
+    assert.match(got.stdout, /^실패 tests\/ok\.spec\.ts /m)
+    assert.equal(records()[0].result, 'failed')
+  })
+
+  test('원격에 node 가 없어 127 로 끝나면 바깥 run-tests.ts 도 127 로 끝난다', async () => {
+    const extra = setupRunTests(OK)
+    const got = await runTests({ ...extra, FAKE_REMOTE_PATH: '/usr/bin:/bin' })
+    assert.equal(got.code, 127, got.stdout + got.stderr)
+    assert.deepEqual(records().map((row) => [row.result, row.code]), [['failed', 127]])
+  })
+})
+
 describe('원격 셸과 결과 해석', () => {
   test('끝 표시가 있으면 그 코드가 결과이고, 없으면 원격이 안 된 것이다', () => {
     assert.deepEqual(judge(255, true, 255), { kind: 'result', code: 255 })
@@ -334,5 +499,6 @@ describe('원격 셸과 결과 해석', () => {
     assert.match(body, /npm ci --ignore-scripts/)
     assert.match(body, /'node' 'it'\\''s\.ts'/)
     assert.doesNotMatch(remoteScript(['x'], 'abc', { lockHash: null }), /npm ci|node --version/)
+    assert.match(remoteScript(['x'], 'abc', { lockHash: null, dir: "a b/c'd" }), /cd 'a b\/c'\\''d' \|\| exit 70\n/)
   })
 })

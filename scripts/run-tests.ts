@@ -15,7 +15,9 @@
 //   --changed 는 기준(--base, 기본 origin/main)과 갈라진 곳부터 바뀐 파일이 영향을 주는 테스트만 고른다. 고르는 규칙은 test-select.ts 가 소유한다.
 //   첫 줄에 `골라 돌리기: ...` 를 쓴다. 실행 설정이 바뀌었으면 전체를 돌고, `.claude-plugin/` 이나 SKILL.md 가 바뀌었으면
 //   `claude plugin test .` 도 같은 결과 폴더에서 `plugin test` 줄로 돈다. 고른 것이 없으면 「CI 에 맡긴다」 를 쓰고 0 이다.
-//   전체, 플러그인 테스트, 고른 파일이 많을 때는 HEAVY_SLOT_HELD 가 없으면 `orch slot heavy -- <같은 명령>` 으로 스스로 다시 띄운다.
+//   전체, 플러그인 테스트, 고른 파일이 많을 때는 HEAVY_SLOT_HELD 가 없으면 `orch slot heavy -- node run-tests.ts --with-tsc ... <고른 파일>` 로
+//   스스로 다시 띄운다. 다시 띄운 실행은 고른 목록을 인자로 받아 git 없이 돈다. 대기열이 원격 임시 폴더(git 없음)로 보내도 같은 것을 돈다.
+//   --with-tsc, --with-plugin 은 파일 인자 실행에 tsc 와 플러그인 테스트를 더한다. 이 다시 띄우기가 쓴다.
 //   --list 는 돌지 않고 고른 목록만 낸다(대기열도 거치지 않는다).
 //
 // 로컬 기록:
@@ -54,6 +56,8 @@
 //   --changed         바뀐 파일이 영향을 주는 테스트만 돈다. 파일 인자, --tsc-only, --shard 와 함께 쓰지 않는다(2)
 //   --base REF        --changed 의 기준 (기본 origin/main). 찾지 못하면 2
 //   --list            --changed 와 함께 고른 목록만 낸다
+//   --with-tsc        파일 인자 실행에 tsc 를 더한다. --changed, --tsc-only, --shard 와 함께 쓰지 않는다(2). 준 파일이 없으면 2
+//   --with-plugin     파일 인자 실행에 `claude plugin test .` 를 더한다. --with-tsc 와 같은 제약이다
 //   --out DIR         결과 폴더 (기본: 임시 폴더 아래 새 폴더)
 //   --max-wait SEC    --wait 가 기다릴 최대 시간 (기본 540, Bash 도구의 600초 안)
 //
@@ -119,6 +123,8 @@ type Options = {
   changed: boolean;
   base: string;
   list: boolean;
+  withTsc: boolean;
+  withPlugin: boolean;
   patterns: string[];
   // 로컬 기록을 남길 실행인가(머리 주석의 「로컬 기록」). main 이 정한다
   record?: boolean;
@@ -127,7 +133,7 @@ export type Targets = { node: string[]; tsc: boolean; plugin?: boolean };
 const DEFAULT_BASE = "origin/main";
 
 export function parseArgs(argv: string[], parallelism = availableParallelism()): Options {
-  const opts: Options = { concurrency: Math.min(8, parallelism), timeout: 600, maxWait: 540, background: false, tscOnly: false, changed: false, base: DEFAULT_BASE, list: false, patterns: [] };
+  const opts: Options = { concurrency: Math.min(8, parallelism), timeout: 600, maxWait: 540, background: false, tscOnly: false, changed: false, base: DEFAULT_BASE, list: false, withTsc: false, withPlugin: false, patterns: [] };
   let baseGiven = false;
   const value = (i: number, name: string) => {
     if (i >= argv.length) throw new Error(`${name} 에 값이 없다`);
@@ -150,6 +156,8 @@ export function parseArgs(argv: string[], parallelism = availableParallelism()):
     else if (arg === "--shard") opts.shard = parseShard(value(++i, arg));
     else if (arg === "--changed") opts.changed = true;
     else if (arg === "--list") opts.list = true;
+    else if (arg === "--with-tsc") opts.withTsc = true;
+    else if (arg === "--with-plugin") opts.withPlugin = true;
     else if (arg === "--base") {
       opts.base = value(++i, arg);
       baseGiven = true;
@@ -162,6 +170,7 @@ export function parseArgs(argv: string[], parallelism = availableParallelism()):
   if (!opts.changed && (baseGiven || opts.list)) throw new Error("--base 와 --list 는 --changed 와 함께 쓴다");
   if (opts.list && opts.background) throw new Error("--list 는 --background 와 함께 쓰지 않는다");
   if (opts.changed && (opts.patterns.length || opts.tscOnly || opts.shard)) throw new Error("--changed 는 파일 인자, --tsc-only, --shard 와 함께 쓰지 않는다");
+  if ((opts.withTsc || opts.withPlugin) && (opts.changed || opts.tscOnly || opts.shard)) throw new Error("--with-tsc 와 --with-plugin 은 --changed, --tsc-only, --shard 와 함께 쓰지 않는다");
   return opts;
 }
 
@@ -457,6 +466,15 @@ async function run(opts: Options, cwd: string, preset?: Targets): Promise<number
   let targets: Targets;
   if (preset) targets = preset;
   else if (opts.tscOnly) targets = { node: [], tsc: true };
+  else if (opts.withTsc || opts.withPlugin) {
+    // 대기열로 다시 띄운 실행은 고른 목록을 받는다. 기다리는 사이 사라진 파일을 조용히 빼고 통과로 끝내지 않는다
+    const missing = opts.patterns.filter((p) => !/[*?[]/.test(p) && !existsSync(resolve(cwd, p)));
+    if (missing.length) {
+      console.error(`고른 테스트 파일이 없다: ${missing.join(" ")}. --changed 로 다시 고른다`);
+      return 2;
+    }
+    targets = { node: expand(opts.patterns, cwd).node, tsc: opts.withTsc, plugin: opts.withPlugin };
+  }
   else if (opts.patterns.length) targets = expand(opts.patterns, cwd);
   else {
     const found = discover(cwd);
@@ -653,11 +671,28 @@ export function changedAction(selection: Selection, opts: { list: boolean }, env
   return { kind: "run", lines, targets };
 }
 
-// 같은 인자로 orch slot heavy 아래에서 다시 띄우고 그 종료 코드를 낸다.
-function wrapHeavy(argv: string[]): Promise<number> {
+// 대기열로 다시 띄울 인자. --changed 와 --base 를 빼고 고른 목록을 명시한다. 대기열이 원격(git 없음)으로 보내도 같은 것을 돈다.
+export function wrappedArgs(argv: string[], targets: Targets): string[] {
+  const rest: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--changed") continue;
+    if (argv[i] === "--base") {
+      i++;
+      continue;
+    }
+    rest.push(argv[i]);
+  }
+  if (targets.tsc) rest.push("--with-tsc");
+  if (targets.plugin) rest.push("--with-plugin");
+  return [...rest, ...targets.node];
+}
+
+// 고른 목록을 명시한 인자로 orch slot heavy 아래에서 다시 띄우고 그 종료 코드를 낸다.
+function wrapHeavy(argv: string[], targets: Targets): Promise<number> {
   const self = fileURLToPath(import.meta.url);
+  const inner = wrappedArgs(argv, targets);
   return new Promise((done) => {
-    const child = spawn("orch", ["slot", "heavy", "--", process.execPath, self, ...argv], { stdio: "inherit", env: childEnv() });
+    const child = spawn("orch", ["slot", "heavy", "--", process.execPath, self, ...inner], { stdio: "inherit", env: childEnv() });
     // 바깥 실행기만 신호를 받아도(runner.pid 로 끄는 경우) 대기열 자리를 쥔 안쪽 실행이 남지 않게 넘긴다.
     const forward = (signal: NodeJS.Signals) => child.kill(signal);
     process.on("SIGINT", forward);
@@ -699,7 +734,7 @@ async function runChanged(argv: string[], opts: Options, cwd: string): Promise<n
     if (opts.out) writeNothingRun(opts.out, action.lines[0]);
     return 0;
   }
-  if (action.kind === "wrap") return wrapHeavy(argv);
+  if (action.kind === "wrap") return wrapHeavy(argv, action.targets);
   return run(opts, cwd, action.targets);
 }
 

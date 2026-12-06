@@ -8,7 +8,7 @@ import { availableParallelism, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { changedAction, installMismatch, parseArgs, pickShard, reconcile, shouldRecord, wait, writeNothingRun } from "../run-tests.ts";
+import { changedAction, installMismatch, parseArgs, pickShard, reconcile, shouldRecord, wait, wrappedArgs, writeNothingRun } from "../run-tests.ts";
 import type { Selection } from "../test-select.ts";
 
 const RUNNER = fileURLToPath(new URL("../run-tests.ts", import.meta.url));
@@ -156,6 +156,21 @@ describe("run-tests", { concurrency: true }, () => {
     const bad = await runner(root, ["--tsc-only"], { FOS_TSC_DIR: fakeTsc(1) });
     assert.equal(bad.code, 1, bad.out + bad.err);
     assert.match(bad.out, /^실패 tsc [\d.]+s \(종료 코드 1\) 로그: .+tsc\.log$/m);
+  });
+
+  test("--with-tsc 는 git 저장소가 아니어도 준 파일과 tsc 를 함께 돌고, 준 파일이 없으면 2 다", async () => {
+    const root = tempDir();
+    write(root, "t/a.spec.mjs", PASS);
+    const done = await runner(root, ["--with-tsc", "t/a.spec.mjs"], { FOS_TSC_DIR: fakeTsc(0) });
+    assert.equal(done.code, 0, done.out + done.err);
+    assert.match(done.out, /^통과 t\/a\.spec\.mjs [\d.]+s$/m);
+    assert.match(done.out, /^통과 tsc [\d.]+s$/m);
+    const bad = await runner(root, ["--with-tsc", "t/a.spec.mjs"], { FOS_TSC_DIR: fakeTsc(1) });
+    assert.equal(bad.code, 1, bad.out + bad.err);
+    // 대기열을 기다리는 사이 고른 파일이 사라지면 나머지만 돌고 통과로 끝내지 않는다
+    const gone = await runner(root, ["--with-tsc", "t/a.spec.mjs", "t/gone.spec.mjs"], { FOS_TSC_DIR: fakeTsc(0) });
+    assert.equal(gone.code, 2, gone.out + gone.err);
+    assert.match(gone.err, /고른 테스트 파일이 없다: t\/gone\.spec\.mjs/);
   });
 
   test("--tsc-only 는 테스트 파일이 없어도 돌고 파일 인자와 함께 주면 2 다", async () => {
@@ -354,6 +369,25 @@ describe("changedAction", () => {
       assert.equal(wrapped.kind, "wrap");
       assert.match(wrapped.lines.at(-1)!, /orch slot heavy/);
       assert.equal(changedAction(s, { list: false }, { HEAVY_SLOT_HELD: "123" }).kind, "run");
+    }
+  });
+
+  test("대기열로 다시 띄울 때 --changed 와 --base 를 빼고 고른 목록과 tsc, 플러그인 테스트를 명시해 git 없이도 같은 것을 돈다", () => {
+    const targets = { node: ["t/a.spec.ts", "t/b.spec.ts"], tsc: true, plugin: true };
+    assert.deepEqual(wrappedArgs(["--changed", "--base", "HEAD~1", "--concurrency", "4", "--out", "/o"], targets), [
+      "--concurrency", "4", "--out", "/o", "--with-tsc", "--with-plugin", "t/a.spec.ts", "t/b.spec.ts",
+    ]);
+    assert.deepEqual(wrappedArgs(["--changed"], { node: ["t/a.spec.ts"], tsc: false, plugin: false }), ["t/a.spec.ts"]);
+    const back = parseArgs(wrappedArgs(["--changed"], targets));
+    assert.equal(back.changed, false);
+    assert.equal(back.withTsc, true);
+    assert.equal(back.withPlugin, true);
+    assert.deepEqual(back.patterns, targets.node);
+  });
+
+  test("--with-tsc 는 --changed, --tsc-only, --shard 와 함께 쓰면 인자 오류다", () => {
+    for (const args of [["--changed", "--with-tsc"], ["--tsc-only", "--with-tsc"], ["--shard", "1/2", "--with-plugin"]]) {
+      assert.throws(() => parseArgs(args), /--with-tsc 와 --with-plugin/, args.join(" "));
     }
   });
 

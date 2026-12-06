@@ -34,6 +34,8 @@
 //     차례가 오면 설정을 다시 읽어 별칭이 같고 여전히 대상일 때만 slot/remote-run.ts 로 보낸다. 끝나면 "heavy-slot: 원격 <별칭>(<hostname>)에서 돌았다" 를 내고
 //     원격 검사의 종료 코드로 끝난다. 원격이 안 되거나(접속, 준비 실패, 도는 중 끊김) 설정이 바뀌었으면 이유를 내고, 처음 부른 시각의 순서로
 //     맥 대기열에 등록해 돈다. 한 번 안 된 검사는 다시 원격으로 보내지 않는다. 시도마다 기록은 remote-run.ts 머리 주석이 소유한다
+//     원격으로 보내는 명령줄은 remote-run.ts 의 remoteArgv 가 바꾼다(맥 node 경로는 `node`, 워크트리 안 절대경로는 상대 경로).
+//     바꿀 수 없으면(워크트리 밖 절대경로) 이유를 내고 원격으로 보내지 않는다
 //
 // 사용: heavy-slot.ts [--exclusive] [--slot-dir DIR] [--slots N] -- 명령...
 //     옵션은 고유 접두로 줄여 쓸 수 있다. 첫 `--` 나 옵션이 아닌 첫 인자부터가 명령이다
@@ -110,7 +112,7 @@ import { slotMax } from '../lib/machine-config.ts'
 import { machineDir, machineSlotDir } from '../lib/machine.ts'
 import { remoteTarget } from '../core/remote.ts'
 import type { Remote, Target } from '../core/remote.ts'
-import { loadRemote, record, recordBase, runRemote, sshHostname } from './remote-run.ts'
+import { loadRemote, record, recordBase, remoteArgv, runRemote, sshHostname } from './remote-run.ts'
 
 const USAGE = '사용법: heavy-slot.ts [--exclusive] [--slot-dir DIR] [--slots N] -- 명령...'
 const OPTION_NAMES = ['exclusive', 'slot-dir', 'slots', 'help']
@@ -701,13 +703,14 @@ function watchCaller(pollMs: number): void {
 }
 
 // 원격으로 보낼 검사. remote 는 등록할 때 읽은 설정이고, 보내기 직전에 cwd 의 설정을 다시 읽는다(스펙 REQ16)
-type RemotePlan = { remote: Remote; worktree: string; cwd: string }
+// argv 와 dir 는 원격에서 맞게 바꾼 명령줄과 하위 폴더다(remote-run.ts 의 remoteArgv)
+type RemotePlan = { remote: Remote; worktree: string; cwd: string; argv: string[]; dir: string }
 
 // 원격 실행을 한 번 시도한다(머리 주석의 "원격 실행"). 숫자면 그 종료 코드로 끝내고, fallback 이면 맥 대기열로 돌아간다
 async function tryRemote(plan: RemotePlan, command: string[], pollMs: number): Promise<number | 'fallback'> {
   const alias = plan.remote.host
   const hostname = sshHostname(alias)
-  const base = () => recordBase(plan.worktree, alias, hostname, command)
+  const base = () => recordBase(plan.worktree, alias, hostname, plan.argv)
   // 자리는 별칭이 가리키는 실제 호스트마다 센다. 다른 별칭으로 같은 호스트를 써도 상한을 함께 센다(스펙 REQ18)
   const key = (hostname ?? alias).toLowerCase().replace(/[^a-z0-9._-]/g, '_')
   const queue = new Queue(join(machineDir(), 'remote-slot', key), plan.remote.slots, { mode: 'remote', command: command.join(' ') })
@@ -740,7 +743,7 @@ async function tryRemote(plan: RemotePlan, command: string[], pollMs: number): P
       return 'fallback'
     }
     if (stopSignal) return stopCode()
-    const result = await runRemote(plan.worktree, now, command, (child) => {
+    const result = await runRemote(plan.worktree, now, plan.argv, plan.dir, (child) => {
       running = child
       // 띄우는 사이에 신호가 왔으면 onSignal 이 끌 프로세스가 없었다. 바로 끈다
       if (stopSignal && child.pid !== undefined) killGroup(child.pid, 'SIGTERM')
@@ -925,7 +928,12 @@ async function main(argv: string[]): Promise<number> {
   }
   const target: Target = remoteTarget(parts(args.command), remote, localOnly)
   if (!target.remote && target.why === 'local-only') process.stderr.write('heavy-slot: heavy.local_only 에 맞아 원격으로 보내지 않는다\n')
-  const plan: RemotePlan | null = target.remote && remote && worktree ? { remote, worktree, cwd } : null
+  let plan: RemotePlan | null = null
+  if (target.remote && remote && worktree) {
+    const sent = remoteArgv(args.command, worktree, cwd)
+    if ('reason' in sent) process.stderr.write(`heavy-slot: ${sent.reason}. 원격 경로로 바꿀 수 없어 원격으로 보내지 않는다\n`)
+    else plan = { remote, worktree, cwd, ...sent }
+  }
   const queue = new Queue(dir, slots, {
     command: args.command.join(' '),
     worktree,
