@@ -1,0 +1,229 @@
+// 무거운 검사 하나를 저장소의 원격 호스트에서 돌린다. heavy-slot.ts 가 원격 대상이라 판단한 명령만 부른다.
+// 스펙 docs/features/machine-load/spec.md REQ11, REQ13, REQ16, REQ17. 설계 design.md "원격 실행(PR4)", DECISION11.
+// 묶어 보내는 방식은 skills/machine-cleanup/scripts/remote.ts 를 따른다.
+//
+// 보내는 것: 워크트리에서 git 이 추적하는 파일과 추적하지 않지만 무시 대상이 아닌 파일(`git ls-files -co --exclude-standard`).
+//     지워진 추적 파일은 뺀다. 커밋하지 않은 변경도 그대로 간다(스펙 DECISION16). tar 로 묶어 `ssh -o BatchMode=yes -T <별칭>` 의 표준 입력으로 보낸다.
+// 원격 셸(remoteScript):
+//     1. `${TMPDIR:-/tmp}` 아래 하루 지난 `orch-remote-*` 폴더를 지운다(연결이 끊겨 trap 이 돌지 못한 것의 회수)
+//     2. `mktemp -d` 로 `orch-remote-XXXXXX` 를 만들고 trap 으로 끝나면(실패, 중단 포함) 지운다. 풀고 들어간다
+//     3. 설정의 remote.node 가 있으면 원격 `node --version` 을 앞자리부터 맞춰 본다
+//     4. 워크트리 루트에 package-lock.json 이 있으면 `~/.cache/orch-remote/deps/<lockfile sha256>` 에 `npm ci --ignore-scripts` 로 한 번 설치해 두고
+//        node_modules 를 링크로 건다. 원격에 남는 것은 이 의존성 캐시뿐이다(스펙 REQ11)
+//     5. 명령을 돌리기 직전과 끝난 뒤 표준 오류에 끝 표시 `orch-remote: <난수> start`, `orch-remote: <난수> exit <코드>` 를 낸다.
+//        난수는 실행마다 만들어 검사 출력이 표시를 흉내 내지 못한다. 명령에는 HEAVY_SLOT_HELD=remote 를 물려 원격 안의 대기열 호출을 건너뛴다
+//     1~4 의 실패는 종료 코드 70 이다.
+// 결과(설계 DECISION11): 끝 표시가 있으면 그 코드가 검사 결과다(kind result). 맥에서 다시 돌리지 않는다(스펙 DECISION11).
+//     끝 표시가 없으면 원격이 안 된 것이다(kind unavailable). 이유는 접속 실패(ssh 255), 원격 준비 실패(70), 도는 중 연결 끊김(시작 표시만 있음) 순이다.
+//     끝 표시 줄은 화면에 내지 않고, 나머지 표준 오류와 표준 출력은 그대로 흘려보낸다.
+// 기록(스펙 REQ17): 시도마다 <orch 루트>/state/remote-runs.jsonl 에 한 줄을 더한다. orch 루트는 ORCH_DIR 를 보지 않는 기본 자리다.
+//     { at, repo, worktree, host(별칭), hostname(`ssh -G` 의 hostname, 접속하지 않는다), command, result, code?, reason? }
+//     result 는 passed, failed(검사 결과), unavailable(원격이 안 됨), mismatch(보내기 직전 설정이 바뀜), stopped(신호로 멈춤)다.
+//
+// 호스트는 부르는 쪽이 저장소 설정에서 읽어 넘긴 별칭 하나뿐이다. 이 파일은 옵션이나 환경 변수로 호스트를 받지 않는다(스펙 REQ16).
+
+import { spawn, spawnSync } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
+import { createHash, randomBytes } from 'node:crypto'
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { loadConfig, section } from '../lib/config.ts'
+import { REMOTE_KEYS } from '../core/config.ts'
+import { remoteSettings } from '../core/remote.ts'
+import type { Remote } from '../core/remote.ts'
+import { mainCheckout } from '../lib/git.ts'
+import { pathOf } from '../lib/paths.ts'
+
+export const SSH_FAILED = 255
+export const SETUP_FAILED = 70
+const STALE_MINUTES = 24 * 60
+
+export type RunResult = { kind: 'result'; code: number } | { kind: 'unavailable'; reason: string }
+export type RemoteRecord = {
+  at: string
+  repo: string
+  worktree: string
+  host: string
+  hostname: string
+  command: string
+  result: 'passed' | 'failed' | 'unavailable' | 'mismatch' | 'stopped'
+  code?: number
+  reason?: string
+}
+
+// 셸 작은따옴표 인용
+export const shq = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`
+
+// 저장소 설정의 remote 절. ORCH_DIR 를 보지 않는 기본 orch 루트의 config.json 에서 읽는다(스펙 REQ16).
+// 없으면 null, 틀리면 ConfigError 다
+export function loadRemote(repo: string, badRegex?: (message: string) => Error): Remote | null {
+  const config = loadConfig(repo, { file: pathOf('config', repo, '') })
+  return remoteSettings(section(config, 'remote', REMOTE_KEYS), badRegex)
+}
+
+// 원격 셸 본문. lockHash 는 package-lock.json 의 sha256(없으면 null)이다
+export function remoteScript(argv: string[], nonce: string, opts: { node?: string; lockHash: string | null }): string {
+  const lines = [
+    `n=${shq(nonce)}`,
+    'base="${TMPDIR:-/tmp}"',
+    `find "$base" -maxdepth 1 -type d -name 'orch-remote-*' -mmin +${STALE_MINUTES} -exec rm -rf {} + 2>/dev/null`,
+    `d=$(mktemp -d "$base/orch-remote-XXXXXX") || exit ${SETUP_FAILED}`,
+    `trap 'rm -rf "$d"' EXIT`,
+    `trap 'exit 129' HUP`,
+    `trap 'exit 130' INT`,
+    `trap 'exit 143' TERM`,
+    `tar -xf - -C "$d" || exit ${SETUP_FAILED}`,
+    `cd "$d" || exit ${SETUP_FAILED}`,
+  ]
+  if (opts.node) {
+    const want = shq(opts.node)
+    lines.push(
+      `v=$(node --version 2>/dev/null) || { echo "heavy-slot: 원격에 node 가 없다" >&2; exit ${SETUP_FAILED}; }`,
+      `case "$v" in v${want}|v${want}.*) ;; *) echo "heavy-slot: 원격 node $v 가 설정의 ${opts.node} 와 다르다" >&2; exit ${SETUP_FAILED};; esac`,
+    )
+  }
+  if (opts.lockHash) {
+    lines.push(
+      `c="$HOME/.cache/orch-remote/deps/${opts.lockHash}"`,
+      'if [ ! -d "$c/node_modules" ]; then',
+      '  t="$c.tmp.$$"',
+      '  rm -rf "$t"',
+      `  mkdir -p "$t" && cp package.json package-lock.json "$t"/ && (cd "$t" && npm ci --ignore-scripts --no-audit --no-fund >&2) || { rm -rf "$t"; echo "heavy-slot: 원격 의존성 설치가 실패했다" >&2; exit ${SETUP_FAILED}; }`,
+      '  [ -d "$c" ] || mv "$t" "$c"',
+      '  rm -rf "$t"',
+      'fi',
+      `[ -d "$c/node_modules" ] || exit ${SETUP_FAILED}`,
+      `ln -s "$c/node_modules" node_modules || exit ${SETUP_FAILED}`,
+    )
+  }
+  lines.push(
+    'export HEAVY_SLOT_HELD=remote',
+    `printf 'orch-remote: %s start\\n' "$n" >&2`,
+    argv.map(shq).join(' '),
+    'code=$?',
+    `printf 'orch-remote: %s exit %s\\n' "$n" "$code" >&2`,
+    'exit "$code"',
+  )
+  return lines.join('\n')
+}
+
+// 끝 표시 해석. ssh 의 종료 코드와 표시로 결과를 정한다(머리 주석의 "결과")
+export function judge(sshCode: number, started: boolean, exitCode: number | null): RunResult {
+  if (exitCode !== null) return { kind: 'result', code: exitCode }
+  if (sshCode === SSH_FAILED && !started) return { kind: 'unavailable', reason: '접속하지 못했다(ssh 종료 코드 255)' }
+  if (sshCode === SETUP_FAILED && !started) return { kind: 'unavailable', reason: '원격 준비(임시 폴더, 전송, node 버전, 의존성 설치)가 실패했다(종료 코드 70)' }
+  if (started) return { kind: 'unavailable', reason: `검사가 도는 중 연결이 끊겼다(ssh 종료 코드 ${sshCode})` }
+  return { kind: 'unavailable', reason: `검사를 시작하지 못했다(ssh 종료 코드 ${sshCode})` }
+}
+
+// 보낼 파일 목록(워크트리 기준 상대 경로). 지워진 추적 파일은 뺀다
+export function packList(worktree: string): string[] {
+  const done = spawnSync('git', ['-C', worktree, 'ls-files', '-co', '--exclude-standard', '-z'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  if (done.status !== 0) throw new Error(`보낼 파일을 읽지 못했다: ${done.stderr || done.error}`)
+  const seen = new Set<string>()
+  for (const name of done.stdout.split('\0')) {
+    if (!name || seen.has(name)) continue
+    try {
+      lstatSync(join(worktree, name))
+    } catch {
+      continue
+    }
+    seen.add(name)
+  }
+  return [...seen]
+}
+
+// 파일 목록을 tar 로 묶는다. macOS 의 확장 속성과 ._ 파일은 넣지 않는다
+export function pack(worktree: string, files: string[]): Buffer {
+  const extra = process.platform === 'darwin' ? ['--no-mac-metadata', '--no-xattrs'] : []
+  const done = spawnSync('tar', ['-cf', '-', ...extra, '-C', worktree, '--null', '-T', '-'], {
+    input: files.join('\0'),
+    env: { ...process.env, COPYFILE_DISABLE: '1' },
+    maxBuffer: 1024 * 1024 * 1024,
+  })
+  if (done.status !== 0) throw new Error(`tar 로 묶지 못했다: ${done.stderr?.toString() || done.error}`)
+  return done.stdout
+}
+
+export function lockHash(worktree: string): string | null {
+  const lock = join(worktree, 'package-lock.json')
+  if (!existsSync(lock)) return null
+  return createHash('sha256').update(readFileSync(lock)).digest('hex')
+}
+
+// 별칭이 ssh 설정에서 가리키는 실제 호스트. 접속하지 않는다(`ssh -G`). 읽지 못하면 null
+export function sshHostname(alias: string): string | null {
+  const done = spawnSync('ssh', ['-G', alias], { encoding: 'utf8', timeout: 10_000 })
+  if (done.status !== 0) return null
+  const line = done.stdout.split('\n').find((row) => row.startsWith('hostname '))
+  return line ? line.slice('hostname '.length).trim() : null
+}
+
+export function record(repo: string, row: RemoteRecord): void {
+  try {
+    const dir = pathOf('state', repo, '')
+    mkdirSync(dir, { recursive: true })
+    appendFileSync(join(dir, 'remote-runs.jsonl'), `${JSON.stringify(row)}\n`)
+  } catch (e) {
+    process.stderr.write(`heavy-slot: 원격 실행 기록을 남기지 못했다: ${(e as Error).message}\n`)
+  }
+}
+
+export function recordBase(worktree: string, host: string, hostname: string | null, argv: string[]): Omit<RemoteRecord, 'result'> {
+  return { at: new Date().toISOString(), repo: mainCheckout(worktree), worktree, host, hostname: hostname ?? host, command: argv.join(' ') }
+}
+
+// 원격에서 명령을 돌린다. onSpawn 으로 ssh 프로세스를 넘겨 부르는 쪽이 신호를 받으면 그룹을 끄게 한다.
+// guard 는 ssh 명령줄을 감싸는 지킴이(heavy-slot 의 GUARD)다. 지킴이는 fd 3 파이프가 닫히면(부른 쪽이 KILL 로 죽어도) ssh 그룹을 끈다
+export function runRemote(
+  worktree: string,
+  remote: Remote,
+  argv: string[],
+  onSpawn: (child: ChildProcess) => void,
+  guard: (argv: string[]) => string[] = (inner) => inner,
+): Promise<RunResult> {
+  let body: Buffer
+  try {
+    body = pack(worktree, packList(worktree))
+  } catch (e) {
+    return Promise.resolve({ kind: 'unavailable', reason: (e as Error).message })
+  }
+  const nonce = randomBytes(12).toString('hex')
+  const script = remoteScript(argv, nonce, { node: remote.node, lockHash: lockHash(worktree) })
+  const marker = `orch-remote: ${nonce} `
+  return new Promise((resolve) => {
+    const [cmd, ...args] = guard(['ssh', '-o', 'BatchMode=yes', '-T', remote.host, `sh -c ${shq(script)}`])
+    const child = spawn(cmd, args, { stdio: ['pipe', 'inherit', 'pipe', 'pipe'], detached: true })
+    onSpawn(child)
+    let started = false
+    let exitCode: number | null = null
+    let rest = ''
+    const take = (line: string) => {
+      if (line.startsWith(marker)) {
+        const word = line.slice(marker.length).trim()
+        if (word === 'start') started = true
+        else if (/^exit \d+$/.test(word)) exitCode = Number(word.slice('exit '.length))
+        return
+      }
+      process.stderr.write(`${line}\n`)
+    }
+    child.stderr?.setEncoding('utf8')
+    child.stderr?.on('data', (chunk: string) => {
+      rest += chunk
+      let at = rest.indexOf('\n')
+      while (at >= 0) {
+        take(rest.slice(0, at))
+        rest = rest.slice(at + 1)
+        at = rest.indexOf('\n')
+      }
+    })
+    // ssh 가 표준 입력을 다 읽기 전에 끝나면(접속 실패) EPIPE 가 온다. 종료 코드로 판단한다
+    child.stdin?.on('error', () => {})
+    child.stdin?.end(body)
+    child.once('error', (e) => resolve({ kind: 'unavailable', reason: `ssh 를 돌리지 못했다: ${e.message}` }))
+    child.once('close', (code, signal) => {
+      if (rest) take(rest)
+      resolve(judge(code ?? (signal ? 128 : 1), started, exitCode))
+    })
+  })
+}
