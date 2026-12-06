@@ -1,5 +1,10 @@
 # CHANGELOG: orch
 
+## 0.60.0 (2026-12-07)
+
+- 두 맥 협업의 머신 정책 `~/.config/orch/peer-boundary.json` 과 저장소 설정 `<orch 루트>/peer-boundary.json` 을 새 이름으로 읽는다. 옛 이름 `multi-mac.json` 은 새 이름이 없을 때만 읽는다.
+- 설치 점검(`multi-mac-check.ts`)이 옛 이름을 읽으면 새 이름으로 옮기라고, 두 이름이 함께 있으면 옛 파일을 지우라고 `FAIL` 로 알린다.
+
 ## 0.59.0 (2026-12-07)
 
 - 지시서 프론트매터에 모델 비교 실험을 담는 `experiment` 칸(`name`, `candidates`)을 더했다. 줄 형식 `experiment:` 줄과 같은 값으로 읽고, `orch spec migrate` 가 그 줄도 옮긴다. 새로 띄우는 지시서에서는 두 형식 모두 거절한다.
