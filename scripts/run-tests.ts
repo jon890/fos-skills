@@ -16,7 +16,7 @@
 //   첫 줄에 `골라 돌리기: ...` 를 쓴다. 실행 설정이 바뀌었으면 전체를 돌고, `.claude-plugin/` 이나 SKILL.md 가 바뀌었으면
 //   `claude plugin test .` 도 같은 결과 폴더에서 `plugin test` 줄로 돈다. 고른 것이 없으면 「CI 에 맡긴다」 를 쓰고 0 이다.
 //   전체, 플러그인 테스트, 고른 파일이 많을 때는 HEAVY_SLOT_HELD 가 없으면 `orch slot heavy -- node run-tests.ts --with-tsc ... <고른 파일>` 로
-//   스스로 다시 띄운다. 다시 띄운 실행은 고른 목록을 인자로 받아 git 없이 돈다. 대기열이 원격 임시 폴더(git 없음)로 보내도 같은 것을 돈다.
+//   스스로 다시 띄운다. 다시 띄운 실행은 고른 목록을 인자로 받아 기준 브랜치 없이 돈다. 대기열이 원격 임시 폴더(커밋 없는 새 git 저장소)로 보내도 같은 것을 돈다.
 //   --with-tsc, --with-plugin 은 파일 인자 실행에 tsc 와 플러그인 테스트를 더한다. 이 다시 띄우기가 쓴다.
 //   --list 는 돌지 않고 고른 목록만 낸다(대기열도 거치지 않는다).
 //
@@ -61,6 +61,11 @@
 //   --out DIR         결과 폴더 (기본: 임시 폴더 아래 새 폴더)
 //   --max-wait SEC    --wait 가 기다릴 최대 시간 (기본 540, Bash 도구의 600초 안)
 //
+// 원격에서 돌 때(HEAVY_SLOT_HELD=remote):
+//   결과 폴더는 원격 임시 폴더와 함께 지워지고 맥에서 열 수 없다. 실패가 있으면 끝 줄 앞에 실패한 단계 로그의 실패 부분을
+//   `원격 로그 <파일>:` 머리 아래 표준 출력으로 낸다. node.log 는 spec 출력의 `✖ failing tests:` 부터, 없으면 끝부분이다.
+//   로그마다 끝 REMOTE_LOG_LINES 줄까지만 낸다.
+//
 // 결과 폴더에는 단계별 로그와 summary.txt 를 쓴다. summary.txt 는 node 파일과 tsc 가 끝날 때마다
 // 한 줄씩 늘고(`통과 <이름> <초>s`, `실패 <이름> <초>s (<이유>) 로그: <로그>`), 모두 끝나면
 // `결과: 통과 P, 실패 F, 전체 T, 걸린 시간 Ss` 끝 줄을 쓴다. --shard 로 돌았으면 끝 줄 뒤에 `, shard I/N` 을 붙인다.
@@ -104,6 +109,7 @@ export const TYPESCRIPT = "typescript@5.9.3";
 export const NODE_TYPES = "@types/node@24.19.2";
 export const END_PREFIX = "결과: ";
 const SUMMARY = "summary.txt";
+export const REMOTE_LOG_LINES = 400;
 const PID_FILE = "runner.pid";
 const REPORTER = fileURLToPath(new URL("./run-tests-reporter.ts", import.meta.url));
 
@@ -507,9 +513,11 @@ async function run(opts: Options, cwd: string, preset?: Targets): Promise<number
 
   let passed = 0;
   let failed = 0;
+  const failedLogs = new Set<string>();
   const record = (ok: boolean, name: string, secs: number, reason?: string, log?: string) => {
     if (ok) passed++;
     else failed++;
+    if (!ok && log) failedLogs.add(log);
     const line = ok ? `통과 ${name} ${secs.toFixed(1)}s` : `실패 ${name} ${secs.toFixed(1)}s (${reason})${log ? ` 로그: ${log}` : ""}`;
     appendFileSync(summary, line + "\n");
     console.log(line);
@@ -521,12 +529,27 @@ async function run(opts: Options, cwd: string, preset?: Targets): Promise<number
     targets.node.length ? nodePhase(r, targets.node, opts.concurrency) : undefined,
     targets.plugin ? pluginPhase(r) : undefined,
   ]);
+  if (process.env.HEAVY_SLOT_HELD === "remote") for (const log of failedLogs) console.log(remoteLog(log).join("\n"));
   // shard 로 돌았으면 끝 줄에 몫을 붙인다. 상주 루프가 모든 shard 의 요약을 받았는지 센다(skills/orch/scripts/lib/test-times.ts)
   const end = `${END_PREFIX}통과 ${passed}, 실패 ${failed}, 전체 ${passed + failed}, 걸린 시간 ${seconds(started).toFixed(1)}s${opts.shard ? `, shard ${opts.shard.index}/${opts.shard.count}` : ""}`;
   appendFileSync(summary, end + "\n");
   console.log(end);
   if (opts.record) recordLocal(cwd, summary, machine);
   return failed ? 1 : 0;
+}
+
+// 머리 주석의 「원격에서 돌 때」. 머리 줄과 로그의 실패 부분이다
+export function remoteLog(log: string, max = REMOTE_LOG_LINES): string[] {
+  let text: string;
+  try {
+    text = readFileSync(log, "utf8");
+  } catch (e) {
+    return [`원격 로그 ${basename(log)}: 읽지 못했다(${(e as Error).message})`];
+  }
+  const lines = text.replace(/\n$/, "").split("\n");
+  const at = lines.findLastIndex((line) => line.startsWith("✖ failing tests:"));
+  const part = (at >= 0 ? lines.slice(at) : lines).slice(-max);
+  return [`원격 로그 ${basename(log)}: 원격 결과 폴더는 끝나면 지워져 실패 부분을 여기 낸다`, ...part];
 }
 
 const ORCH_TIMEOUT_MS = 30_000;
