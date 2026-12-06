@@ -2,7 +2,7 @@
 // 기능 스펙의 최소 형식과 PR 계획의 요구사항 연결을 검사한다.
 //
 // cwd: 대상 저장소 루트.
-// 사용: node check_feature.ts docs/features/run-cancel/spec.md [--plan tasks/plan1-cancel/index.json] [--draft]
+// 사용: node check_feature.ts docs/features/run-cancel/spec.md [--plan tasks/plan1-cancel/index.json] [--draft] [--list-proxy-decisions]
 // 종료 코드: 0 형식/연결 통과, 1 위반, 2 읽기/인자 오류.
 //
 // 스펙 검사:
@@ -17,7 +17,8 @@
 // - 결정 절은 `| D1 | 결정 | 답 | 누가 | 근거 |` 표이거나 `없음: <이유>` 한 줄이다. 기술 설계 양식도 같은 표를 쓴다.
 //   ADR 결정 기록 표(`| 결정 | 종류 | ... |`)는 결정 표 옆에 더할 수 있지만 결정 표를 대신하지 않는다.
 //   「답」 이 비었거나 미정·TBD·? 면 닫히지 않은 결정이다.
-//   「누가」 는 `사용자 YYYY-MM-DD`, `작성자`, `작성자(위임)` 중 하나다. 사용자 날짜 뒤에는 괄호 설명을 붙일 수 있다.
+//   「누가」 는 `사용자 YYYY-MM-DD`, `작성자`, `작성자(위임)`, `코디네이터 대리 YYYY-MM-DD` 중 하나다.
+//   사용자 날짜 뒤에는 괄호 설명을 붙일 수 있다. 요구사항·결정 행은 머리 행과 구분 줄부터 빈 줄 없이 이어 쓴다.
 // - 제목과 첫 `##` 절 사이에 `확인: YYYY-MM-DD` 줄(사용자 확인 날짜)이 있다. `--draft` 면 이 줄을 요구하지 않는다.
 //   `--plan` 과 함께 쓰면 계획이 가리킨 스펙에도 확인 줄을 요구한다. 확인 전에는 계획을 만들지 않는다.
 // - 옛 `## 미결정` 절은 결정 표로 바꾸라고 알린다.
@@ -41,6 +42,7 @@ const DECISION_ID = /^(?:DECISION|D)[1-9][0-9]*$/
 const REQ_LIKE = /^(?:REQ|R)[0-9_-]/
 const DECISION_LIKE = /^(?:DECISION|D)[0-9_-]/
 const DECIDER = /^(사용자 \p{Nd}{4}-\p{Nd}{2}-\p{Nd}{2}(?:\s*\([^()\n]+\))?|작성자|작성자\(위임\))$/u
+const PROXY_DECIDER = /^코디네이터 대리 (\d{4}-\d{2}-\d{2})$/
 const OPEN_ANSWERS = new Set(['', '미정', 'tbd', '?', '-'])
 const CONFIRMED = pyre(/^확인:\s*(\p{Nd}{4}-\p{Nd}{2}-\p{Nd}{2})\s*$/u)
 const NO_DECISION = pyre(/^-?\s*없음:\s*\S[^\n]*$/)
@@ -61,7 +63,7 @@ const OUT_OF_SPEC = [
   { heading: /^다른 스펙의 결정 변경/u, hint: '바뀌는 다른 기능의 규칙은 결정 표나 범위에 적고, 고칠 문서는 technical-design 이 정한다' },
 ]
 
-const USAGE = `usage: check_feature.ts [-h] [--plan PLAN] [--require-verification] [--design DESIGN] [--draft] spec
+const USAGE = `usage: check_feature.ts [-h] [--plan PLAN] [--require-verification] [--design DESIGN] [--draft] [--list-proxy-decisions] spec
 
 기능 스펙의 최소 형식과 PR 계획의 요구사항 연결을 검사한다.
 
@@ -75,6 +77,8 @@ options:
                         새 기능 계획의 인수 검증 계획을 요구한다
   --design DESIGN       기술 설계 문서. 스펙의 기술 설계 절이면 스펙 경로를 준다
   --draft               사용자 확인 줄을 요구하지 않는다(인터뷰 중 형식 검사)
+  --list-proxy-decisions
+                        검사 통과 뒤 스펙과 --design 으로 지정한 문서의 코디네이터 대리 결정 행을 출력한다
 `
 
 const SPEC: Spec = {
@@ -83,6 +87,7 @@ const SPEC: Spec = {
     { name: 'require-verification', value: false },
     { name: 'design', value: true },
     { name: 'draft', value: false },
+    { name: 'list-proxy-decisions', value: false },
   ],
   positionals: [{ name: 'spec', nargs: 1 }],
 }
@@ -96,14 +101,18 @@ export function sections(text: string): Map<string, string> {
     const marker = pyre(/^\s*(`{3,}|~{3,})/).exec(line)
     if (marker) {
       const token = marker[1]
-      if (fence === null) fence = token
-      else if (token[0] === fence[0] && token.length >= fence.length) fence = null
+      if (fence === null) {
+        fence = token
+        result.get(current)!.push('')
+      } else if (token[0] === fence[0] && token.length >= fence.length) fence = null
       continue
     }
     if (fence) continue
     if (line.startsWith('## ')) {
       current = pyStrip(line.slice(3))
-      if (!result.has(current)) result.set(current, [])
+      const previous = result.get(current)
+      if (previous) previous.push('')
+      else result.set(current, [])
     } else {
       result.get(current)!.push(line)
     }
@@ -115,12 +124,38 @@ const splitLines = (text: string) => pySplitLines(text)
 
 export function* tableRows(body: string): Generator<string[]> {
   for (const line of splitLines(body)) {
-    if (lstripPy(line).startsWith('|')) {
-      yield stripChars(pyStrip(line), '|')
-        .split(SPLIT_CELLS)
-        .map((cell) => pyStrip(cell).replaceAll('\\|', '|'))
+    if (lstripPy(line).startsWith('|')) yield tableCells(line)
+  }
+}
+
+function tableCells(line: string): string[] {
+  return stripChars(pyStrip(line), '|')
+    .split(SPLIT_CELLS)
+    .map((cell) => pyStrip(cell).replaceAll('\\|', '|'))
+}
+
+// 다른 표나 본문은 허용한다. 계약 ID 행은 같은 표의 머리 행과 구분 줄에 이어져야 한다.
+function detachedIdRows(body: string, like: RegExp): string[] {
+  const problems: string[] = []
+  let headerWidth = 0
+  let inTable = false
+  for (const line of splitLines(body)) {
+    if (!SPLIT_CELLS.test(line)) {
+      headerWidth = 0
+      inTable = false
+      continue
+    }
+    const cells = tableCells(line)
+    if (like.test(cells[0])) {
+      if (!inTable) problems.push(`${cells[0]}: 표 행이 머리 행과 구분 줄에서 떨어졌다. 빈 줄 없이 같은 표에 이어 쓴다`)
+      headerWidth = 0
+    } else if (!inTable) {
+      const delimiter = cells.every((cell) => /^:?-+:?$/.test(cell))
+      inTable = delimiter && headerWidth === cells.length
+      headerWidth = delimiter ? 0 : cells.length
     }
   }
+  return problems
 }
 
 // 규칙 꼴이 아닌 ID 행은 건너뛰지 않고 오류로 알린다
@@ -130,8 +165,11 @@ function badIdRows(body: string, like: RegExp, valid: RegExp, accepted: string, 
     .map((cells) => `ID 꼴이 틀렸다: ${cells[0]}. ${accepted} 꼴만 받는다. 다음 번호(예: ${example})를 쓴다`)
 }
 
-function checkDecisions(body: string): string[] {
-  const shape = badIdRows(body, DECISION_LIKE, DECISION_ID, 'DECISION1', 'DECISION9')
+function checkDecisions(body: string, proxyDecisions?: string[]): string[] {
+  const shape = [
+    ...badIdRows(body, DECISION_LIKE, DECISION_ID, 'DECISION1', 'DECISION9'),
+    ...detachedIdRows(body, DECISION_LIKE),
+  ]
   const rows = [...tableRows(body)].filter((cells) => cells.length > 0 && DECISION_ID.test(cells[0]))
   if (rows.length === 0) {
     if (NO_DECISION.test(pyStrip(body))) return []
@@ -152,7 +190,9 @@ function checkDecisions(body: string): string[] {
     const [, title, answer, decider, reason] = cells
     if (!title) problems.push(`${did}: 무엇을 정했는지 결정 칸이 비었다`)
     if (OPEN_ANSWERS.has(answer.toLowerCase())) problems.push(`${did}: 답이 닫히지 않았다(${answer || '빈칸'}). 사용자에게 묻거나 근거를 남겨 정한다`)
-    if (!DECIDER.test(decider)) problems.push(`${did}: 누가 칸은 「사용자 YYYY-MM-DD」, 「작성자」, 「작성자(위임)」 중 하나다(지금 ${decider || '빈칸'}). 예: 사용자 2026-12-01${manyDates(decider) ? '. 날짜가 둘 이상이다. 마지막 결정자 하나만 두고 이전 결정은 답이나 근거 칸으로 옮긴다' : ''}`)
+    const proxyDate = PROXY_DECIDER.exec(decider)?.[1]
+    if (proxyDate && validDate(proxyDate)) proxyDecisions?.push(`대리 결정 ${did} (${decider}) ${title} → ${answer}`)
+    else if (!DECIDER.test(decider)) problems.push(`${did}: 누가 칸은 「사용자 YYYY-MM-DD」(괄호 설명 가능), 「작성자」, 「작성자(위임)」, 「코디네이터 대리 YYYY-MM-DD」 중 하나다(지금 ${decider || '빈칸'}). 예: 사용자 2026-12-01${manyDates(decider) ? '. 날짜가 둘 이상이다. 마지막 결정자 하나만 두고 이전 결정은 답이나 근거 칸으로 옮긴다' : ''}`)
     const explanation = /\(([^()]*)\)$/.exec(decider)?.[1] ?? ''
     if (/대기|미정|tbd/i.test(explanation)) problems.push(`${did}: 누가 칸의 괄호 설명에 미확정 상태가 있다(${explanation}). 결정을 확정한 뒤 기록한다`)
     if (!reason) problems.push(`${did}: 근거 칸이 비었다`)
@@ -270,15 +310,16 @@ function checkDomainChanges(rawBody: string, draft = false): string[] {
   return problems
 }
 
-export function checkSpec(text: string, draft = false, warnings?: string[]): [Set<string>, string[]] {
+export function checkSpec(text: string, draft = false, warnings?: string[], proxyDecisions?: string[]): [Set<string>, string[]] {
   const found = sections(text)
   if (warnings) warnings.push(...checkStaleSpecDetails(found), ...checkSpecBoundary(found))
   const problems: string[] = []
   const ids: string[] = []
   if (found.has('미결정') && !found.has('결정')) problems.push('옛 「미결정」 절을 「결정」 표로 바꾼다(spec 의 references/interview.md)')
   for (const name of SECTIONS) if (!found.get(name)) problems.push(`스펙의 필수 절이 없거나 비었다: ${name}`)
-  problems.push(...badIdRows(found.get('요구사항과 인수 조건') ?? '', REQ_LIKE, ID, 'REQ1', 'REQ9'))
-  for (const cells of tableRows(found.get('요구사항과 인수 조건') ?? '')) {
+  const requirements = found.get('요구사항과 인수 조건') ?? ''
+  problems.push(...badIdRows(requirements, REQ_LIKE, ID, 'REQ1', 'REQ9'), ...detachedIdRows(requirements, REQ_LIKE))
+  for (const cells of tableRows(requirements)) {
     if (cells.length === 0 || !ID.test(cells[0])) continue
     const rid = cells[0]
     if (ids.includes(rid)) problems.push(`요구사항 ID 중복: ${rid}`)
@@ -286,14 +327,14 @@ export function checkSpec(text: string, draft = false, warnings?: string[]): [Se
     if (cells.length < 3 || !cells[1] || !cells[2]) problems.push(`${rid}: 요구사항과 인수 조건이 필요하다`)
   }
   if (ids.length === 0) problems.push('요구사항 표에 REQ1 같은 ID 와 인수 조건이 필요하다')
-  if (found.get('결정')) problems.push(...checkDecisions(found.get('결정')!))
+  if (found.get('결정')) problems.push(...checkDecisions(found.get('결정')!, proxyDecisions))
   problems.push(...checkDomainChanges(found.get('도메인 규칙 변경') ?? '', draft))
   if (!draft) problems.push(...checkConfirmed(found.get('') ?? ''))
   return [new Set(ids), problems]
 }
 
 // 설계의 구조·요구사항 연결만 검사한다. 의미와 독립 검토는 판정하지 않는다
-export function checkDesign(rawText: string, requirementIds: Set<string>, inline = false): string[] {
+export function checkDesign(rawText: string, requirementIds: Set<string>, inline = false, proxyDecisions?: string[]): string[] {
   let text = rawText
   if (inline) {
     const body = sections(text).get('기술 설계') ?? ''
@@ -302,7 +343,9 @@ export function checkDesign(rawText: string, requirementIds: Set<string>, inline
   const found = sections(text)
   const problems = DESIGN_SECTIONS.filter((name) => !found.get(name)).map((name) => `기술 설계의 필수 절이 없거나 비었다: ${name}`)
   const linked = new Set<string>()
-  for (const cells of tableRows(found.get('요구사항 연결') ?? '')) {
+  const requirements = found.get('요구사항 연결') ?? ''
+  problems.push(...detachedIdRows(requirements, REQ_LIKE))
+  for (const cells of tableRows(requirements)) {
     if (cells.length === 0 || !ID.test(cells[0])) continue
     const rid = cells[0]
     if (linked.has(rid)) problems.push(`기술 설계 요구사항 ID 중복: ${rid}`)
@@ -312,7 +355,7 @@ export function checkDesign(rawText: string, requirementIds: Set<string>, inline
   if ([...linked].some((id) => !requirementIds.has(id))) problems.push('기술 설계에 스펙에 없는 요구사항 ID 가 있다')
   const unlinked = [...requirementIds].filter((id) => !linked.has(id))
   if (unlinked.length) problems.push(`기술 설계에 연결하지 않은 요구사항: ${unlinked.sort(pyStrCompare).join(', ')}`)
-  if (found.get('결정')) problems.push(...checkDecisions(found.get('결정')!))
+  if (found.get('결정')) problems.push(...checkDecisions(found.get('결정')!, proxyDecisions))
   return problems
 }
 
@@ -506,19 +549,22 @@ export function run(argv: string[], cwd: string): Run {
   const planArg = parsed.options.plan as string | undefined
   const designArg = parsed.options.design as string | undefined
   const draft = parsed.options.draft === true
+  const listProxyDecisions = parsed.options['list-proxy-decisions'] === true
   const requireVerification = parsed.options['require-verification'] === true
   if (requireVerification && planArg === undefined) {
     return { code: 2, stdout: '', stderr: `${USAGE.split('\n')[0]}\ncheck_feature.ts: error: --require-verification 은 --plan 과 함께 쓴다\n` }
   }
   let problems: string[]
   const warnings: string[] = []
+  const specProxyDecisions: string[] | undefined = listProxyDecisions ? [] : undefined
+  const designProxyDecisions: string[] | undefined = listProxyDecisions ? [] : undefined
   try {
     const spec = inside(cwd, pyPath(specArg))
     let ids: Set<string>
-    ;[ids, problems] = checkSpec(readText(spec), draft && planArg === undefined && designArg === undefined, warnings)
+    ;[ids, problems] = checkSpec(readText(spec), draft && planArg === undefined && designArg === undefined, warnings, specProxyDecisions)
     if (designArg !== undefined) {
       const design = inside(cwd, pyPath(designArg))
-      problems.push(...checkDesign(readText(design), ids, design === spec))
+      problems.push(...checkDesign(readText(design), ids, design === spec, designProxyDecisions))
     }
     if (planArg !== undefined) {
       const planPath = posixJoin(cwd, pyPath(planArg))
@@ -528,7 +574,11 @@ export function run(argv: string[], cwd: string): Run {
     if (!isExpected(error)) throw error
     return { code: 2, stdout: '', stderr: `${errorText(error)}\n` }
   }
-  const out = [...new Set(problems)].map((problem) => `${problem}\n`).join('')
+  const lines = problems.length ? [...new Set(problems)] : [
+    ...(specProxyDecisions ?? []).map((row) => `${specArg} (스펙) ${row}`),
+    ...(designProxyDecisions ?? []).map((row) => `${designArg} (설계) ${row}`),
+  ]
+  const out = lines.map((line) => `${line}\n`).join('')
   const stderr = [...new Set(warnings)].map((warning) => `${warning}\n`).join('')
   return { code: problems.length ? 1 : 0, stdout: out, stderr }
 }
