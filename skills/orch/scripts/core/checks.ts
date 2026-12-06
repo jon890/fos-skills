@@ -94,19 +94,44 @@ export function headRuns(read: JsonRead, cwd: string, host: string, slug: string
       : [])
 }
 
+// 이 취소 체크와 같은 워크플로의 더 새 실행. 실행 목록에 자기 run 이 없으면 빈 목록이다
+function newerRuns(row: Record<string, unknown>, runs: readonly HeadRun[]): HeadRun[] {
+  const ids = actionsIds(field(row, 'detailsUrl'))
+  const own = ids ? runs.find((run) => run.id === ids.run) : undefined
+  if (!own) return []
+  return runs.filter((run) => run.workflowId === own.workflowId && run.id > own.id)
+}
+
+function seenRunIds(rows: readonly Record<string, unknown>[]): Set<number> {
+  const seen = new Set<number>()
+  for (const row of rows) {
+    const id = actionsIds(field(row, 'detailsUrl'))?.run
+    if (id !== undefined) seen.add(id)
+  }
+  return seen
+}
+
+// 끝난 새 실행의 체크가 롤업에 하나도 없으면 참이다. 롤업을 실행 목록보다 먼저 읽어 그 결과가 아직 없다
+export function rollupMissesCompletedRun(rows: readonly Record<string, unknown>[], runs: readonly HeadRun[]): boolean {
+  if (runs.length === 0) return false
+  const seen = seenRunIds(rows)
+  return rows.some((row) => field(row, 'conclusion') === 'CANCELLED' &&
+    newerRuns(row, runs).some((run) => run.status === 'completed' && !seen.has(run.id)))
+}
+
 // 취소된 Actions 체크가 같은 워크플로의 더 새 실행(run id 가 더 큰 실행)에 밀렸으면 실패로 세지 않는다.
 // 새 실행은 동시 실행 제한으로 대기하는 동안 체크 행이 아직 없고, `matrix` 체크는 취소되면 이름이 펼쳐지지 않아 이름으로는 짝을 찾지 못한다.
-// 새 실행이 아직 끝나지 않았으면 진행 중으로 바꿔 기다리게 하고, 끝났으면 그 실행의 체크가 롤업에 있으므로 뺀다.
+// 새 실행이 아직 끝나지 않았거나, 끝났는데도 그 체크가 롤업에 없으면 진행 중으로 바꿔 기다린다.
+// 끝났고 그 체크가 롤업에 있을 때만 뺀다. 끝난 상태만 보고 빼면 롤업이 앞선 동안 실패를 놓친다.
 export function supersedeCancelled(rows: readonly Record<string, unknown>[], runs: readonly HeadRun[]): Record<string, unknown>[] {
   if (runs.length === 0) return [...rows]
+  const seen = seenRunIds(rows)
   return rows.flatMap((row) => {
     if (field(row, 'conclusion') !== 'CANCELLED') return [row]
-    const ids = actionsIds(field(row, 'detailsUrl'))
-    const own = ids ? runs.find((run) => run.id === ids.run) : undefined
-    if (!own) return [row]
-    const newer = runs.filter((run) => run.workflowId === own.workflowId && run.id > own.id)
+    const newer = newerRuns(row, runs)
     if (newer.length === 0) return [row]
-    return newer.some((run) => run.status !== 'completed') ? [{ ...row, status: 'QUEUED', conclusion: null }] : []
+    const waiting = newer.some((run) => run.status !== 'completed' || !seen.has(run.id))
+    return waiting ? [{ ...row, status: 'QUEUED', conclusion: null }] : []
   })
 }
 

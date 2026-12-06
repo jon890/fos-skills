@@ -1,6 +1,6 @@
 // 필수 CI 체크 조회와 대기.
 
-import { actionsIds, checkName, failedCheck, failedNames, hasCancelled, headRuns, judgeChecks, supersedeCancelled } from '../../core/checks.ts'
+import { actionsIds, checkName, failedCheck, failedNames, hasCancelled, headRuns, judgeChecks, rollupMissesCompletedRun, supersedeCancelled } from '../../core/checks.ts'
 import { queuePollSeconds } from '../../lib/gh-budget.ts'
 import { gh, ghJson, ruleChecks } from '../../lib/gh.ts'
 import { run } from '../../lib/proc.ts'
@@ -43,7 +43,16 @@ export async function queueChecks(stepContext: StepContext, state: StepState, fr
   if (rows === null) return null
   if (hasCancelled(rows)) {
     const p = state.p
-    const runs = headRuns(ghJson, state.o.repo, p.apiHost, `${p.owner}/${p.repo}`, p.ph, fresh)
+    const slug = `${p.owner}/${p.repo}`
+    let runs = headRuns(ghJson, state.o.repo, p.apiHost, slug, p.ph, fresh)
+    // 체크 롤업 캐시(최대 300초)가 실행 목록(30초)보다 앞서, 끝난 새 실행의 체크가 아직 없으면 롤업을 한 번 다시 읽는다
+    if (runs && !fresh && rollupMissesCompletedRun(rows, runs)) {
+      const again = await checkRows(stepContext, state, true)
+      if (again) {
+        rows = again
+        runs = headRuns(ghJson, state.o.repo, p.apiHost, slug, p.ph, true) ?? runs
+      }
+    }
     if (runs) rows = supersedeCancelled(rows, runs)
   }
   return judgeChecks(rows, {

@@ -801,6 +801,12 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     const alone = await gate(c, { '1': pr({ statusCheckRollup: rollup }), _head_runs: [{ id: 10, workflow_id: 1, status: 'completed' }] }, 0)
     assert.equal(alone.code, 1, both(alone))
     assert.equal(gateReason(alone), '실패한 체크 1 개: pr-size(CANCELLED)')
+    // 새 실행은 끝났지만 그 체크가 롤업에 없다. 빼면 통과로 보이므로 진행 중으로 남긴다
+    const missing = await gate(c, { '1': pr({ statusCheckRollup: rollup }), _head_runs: [
+      { id: 10, workflow_id: 1, status: 'completed' }, { id: 12, workflow_id: 1, status: 'completed' }] }, 0)
+    assert.equal(missing.code, 1, both(missing))
+    assert.match(missing.stdout, /진행 중 1/, both(missing))
+    assert.doesNotMatch(missing.stdout, /GATE-OK/, both(missing))
   })
 
   test('--wait 는 단계 없이 취소된 필수 체크를 첫 시도에서만 한 번 다시 돌린다', async (t) => {

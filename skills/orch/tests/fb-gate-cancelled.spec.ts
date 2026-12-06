@@ -1,7 +1,7 @@
 // 새 실행에 밀려 취소된 체크의 판정. 표본은 fos-assistant PR 의 실제 체크 목록(gh pr view --json statusCheckRollup)에서 줄였다.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { actionsIds, ciState, failedNames, hasCancelled, headRuns, requiredCiState, supersedeCancelled } from '../scripts/core/checks.ts'
+import { actionsIds, ciState, failedNames, hasCancelled, headRuns, requiredCiState, rollupMissesCompletedRun, supersedeCancelled } from '../scripts/core/checks.ts'
 import type { HeadRun } from '../scripts/core/checks.ts'
 
 const HEAD = '4e9f4c91'
@@ -45,6 +45,24 @@ test('새 실행이 끝났으면 이름이 다른 `matrix` 취소도 뺀다', ()
   const judged = ciState(rollup, ['backend-unit'], HEAD, false, runs)
   assert.equal(judged.state, 'passed')
   assert.deepEqual(judged.checks.map((check) => check.name), ['backend-unit'])
+})
+
+// 롤업을 읽은 뒤 새 실행이 끝났지만, 그 체크는 아직 롤업에 없다. 끝났다는 이유만으로 빼면 실패를 놓친다
+test('끝난 새 실행의 체크가 롤업에 없으면 취소를 빼지 않고 기다린다', () => {
+  const rollup = [row('pr-size', 'PR 크기', 'CANCELLED', 100, 1), row('unit', 'CI', 'SUCCESS', 50, 2)]
+  const runs: HeadRun[] = [
+    { id: 100, workflowId: SIZE, status: 'completed' },
+    { id: 200, workflowId: SIZE, status: 'completed' },
+    { id: 50, workflowId: CI, status: 'completed' },
+  ]
+  const rows = [rollup[0], rollup[1]]
+  assert.equal(rollupMissesCompletedRun(rows, runs), true)
+  const judged = ciState(rollup, ['pr-size'], HEAD, false, runs)
+  assert.equal(judged.state, 'pending')
+  assert.equal(judged.checks.find((check) => check.name === 'pr-size')?.status, 'QUEUED')
+  const arrived = [...rollup, row('pr-size', 'PR 크기', 'FAILURE', 200, 3)]
+  assert.equal(rollupMissesCompletedRun(arrived, runs), false)
+  assert.equal(ciState(arrived, ['pr-size'], HEAD, false, runs).state, 'failed')
 })
 
 // #1203: GitHub 장애로 단계 없이 취소됐고 같은 워크플로의 새 실행은 없다
