@@ -93,6 +93,9 @@ describe('multi-mac-policy 셸 명령 판정', () => {
     }
     assert.equal(allowed('ssh build-server ls'), true)
     assert.equal(allowed('timeout 10 ssh build-server ls'), true)
+    // 원격 명령 자리의 orca 가 있어도 ssh 목적지를 먼저 검사한다
+    assert.equal(allowed('ssh user@100.64.0.9 orca terminal list'), false)
+    assert.equal(allowed('ssh build-server orca terminal list --json'), true)
   })
 
   test('등록한 상대 코디네이터로의 send 와 로컬 호출은 통과한다', () => {
