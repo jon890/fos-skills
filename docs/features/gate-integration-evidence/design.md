@@ -61,7 +61,7 @@ PR 본문의 코드 블록과 HTML 주석 밖만 읽는다. 코드 블록의 닫
 
 바뀐 파일은 REST(`pulls/<n>/files`)로 페이지 끝까지 읽는다. `gh pr view` 의 `files` 는 100개까지라 쓰지 않는다.
 이름을 바꾼 파일은 옛 경로(`previous_filename`)도 본다. 모듈 A 에서 B 로 옮기면 두 경로 각각에 규칙을 적용한다.
-REST 도 3000개까지만 돌려주므로 그보다 큰 PR 은 모듈을 놓칠 수 있다. 알려진 한계다.
+REST 가 3000개에서 잘리면 `git -c core.quotepath=off diff --name-status -M origin/<base>...<head>` 로 전체를 읽는다. 구하지 못하면 잘린 목록으로 통과시키지 않는다.
 
 ## 커밋 확인
 

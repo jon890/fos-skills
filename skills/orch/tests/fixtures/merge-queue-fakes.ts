@@ -18,7 +18,9 @@ process.env.ORCH_PRIVATE_WORDS ??= '/dev/null'
 //   비공개 낱말 검사가 읽는 PR 의 글(REST): issue_comments, reviews_rest, review_comments(각 {id, body} 목록. 없으면 빈 목록), comments_fail.
 //   body_view_fails 면 머지 보류를 확인하는 본문 단독 조회가 실패한다.
 //   취소된 체크 판정: _head_runs(실행 목록), _runs, _jobs(id 별 응답), _reruns(다시 돌린 run id), PR 의 after_rerun(다시 돌린 뒤 롤업).
-// 가짜 git 은 rev-parse --verify 와 ls-remote 만 상태로 답하고 나머지는 0 으로 끝난다. 그 밖의 rev-parse 는 저장소 밖처럼
+// 가짜 git 은 rev-parse --verify 와 ls-remote 만 상태로 답하고 나머지는 0 으로 끝난다.
+// diff --name-status 는 state._name_status 를 내고, _name_status_code 가 있으면 그 코드로 끝난다. -C 와 -c 는 명령 앞에서 건너뛴다.
+// 그 밖의 rev-parse 는 저장소 밖처럼
 // 128 로 끝난다. 이벤트 실행기가 주 checkout 을 찾을 때 --repo 를 그대로 쓰게 하기 위해서다. merge-queue.spec.ts 만 쓰고,
 // merge-queue-overlap.spec.ts 는 진짜 git 과 임시 저장소를 쓴다.
 // 확장자 없는 실행 파일은 타입 제거 대상이 아니라 타입 문법을 쓰지 않는다. 출력은 파이프가 비동기인 macOS 에서도
@@ -290,6 +292,17 @@ if (args[0] === 'rev-parse' || args[0] === 'ls-remote') {
   const base = state._base_head ?? head
   const baseRef = args[0] === 'ls-remote' || args.some((a) => a.endsWith('origin/main'))
   fs.writeSync(1, (args[0] === 'ls-remote' ? base + '\\trefs/heads/main' : baseRef ? base : head) + '\\n')
+}
+const cmdAt = (() => { let i = 0; while (i < args.length && (args[i] === '-C' || args[i] === '-c')) i += 2; return i })()
+const cmd = args.slice(cmdAt)
+if (cmd[0] === 'diff' && cmd.includes('--name-status')) {
+  const named = JSON.parse(fs.readFileSync(process.env.FAKE_STATE, 'utf8'))
+  if (named._name_status_code) {
+    if (named._name_status_error) fs.writeSync(2, named._name_status_error + '\\n')
+    process.exit(named._name_status_code)
+  }
+  if (typeof named._name_status === 'string') fs.writeSync(1, named._name_status)
+  process.exit(0)
 }
 process.exit(0)
 `
