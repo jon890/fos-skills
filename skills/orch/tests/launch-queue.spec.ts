@@ -101,12 +101,19 @@ test('맥 상태 강제 전환에서 CLI가 대기하고 루프가 시작 경계
   const spec = join(repo, 'start.md')
   writeFileSync(spec, '# 확인\n\n허락: 파일 읽기를 사용자가 허락했다.\nworker 선택: `claude` `claude-opus-5-5` effort `medium`. 행: impl-explore. 이유: 테스트.\n')
   const reached = join(root, 'reached')
+  const notified = join(root, 'notified')
   const fakeOrca = fixture('orca', `#!/usr/bin/env node
 const [, , group, verb] = process.argv
 if (verb === 'worker-start') {
   require('node:fs').writeFileSync(${JSON.stringify(reached)}, JSON.stringify(process.argv.slice(2)))
   console.log(JSON.stringify({ ok: false, error: { code: 'fixture_stop', message: 'fixture_stop' } }))
   process.exit(1)
+}
+if (verb === 'send') {
+  const payload = JSON.parse(process.argv[process.argv.indexOf('--payload') + 1] || '{}')
+  if (payload.kind?.startsWith('LAUNCH-WAIT-')) require('node:fs').writeFileSync(${JSON.stringify(notified)}, payload.kind)
+  console.log(JSON.stringify({ ok: true, result: { message: { id: 'sent' } } }))
+  process.exit(0)
 }
 const result = group === 'repo' ? { repo: { externalWorktreeVisibility: 'hide' } }
   : verb === 'run-list' ? { runs: [{ id: 'run_other' }, { id: 'run_a' }] }
@@ -117,6 +124,7 @@ console.log(JSON.stringify({ ok: true, result }))
 `)
   Object.assign(process.env, {
     ORCA: fakeOrca, SPEC_LINT: fixture('spec-lint.sh', '#!/bin/sh\nexit 0\n'),
+    GH: fixture('gh', '#!/bin/sh\necho "[]"\n'), ORCH_GH_CACHE: '0',
     ORCH_WORKER_CODEX_HOME: '',
     ORCA_CLAUDE_PROFILES: join(root, 'no-profiles'),
     PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH}`,
@@ -135,14 +143,18 @@ console.log(JSON.stringify({ ok: true, result }))
   })
   assert.equal(listed.code, 0, listed.stdout + listed.stderr)
   assert.deepEqual(JSON.parse(listed.stdout), launchWaits(repo))
-  await retryLaunchWaits(repo, 'run_a')
+  const loop = fileURLToPath(new URL('../scripts/loop/orch-loop.ts', import.meta.url))
+  const tick = async (n: number) => {
+    const result = await runAsync(scriptCommand(loop, ['--repo', repo, '--run', 'run_a', '--tick', '--fast', '--tick-number', String(n)]), { cwd: repo })
+    assert.equal(result.code, 0, result.stdout + result.stderr)
+  }
+  await tick(1)
   assert.equal(existsSync(reached), false)
   process.env.ORCH_CAPACITY_FORCE = 'open'
-  const notices: string[] = []
-  await retryLaunchWaits(repo, 'run_a', { notify: (_run, kind) => { notices.push(kind); return { ok: true, id: 'sent' } } })
+  await tick(2)
   const started = JSON.parse(readFileSync(reached, 'utf8')) as string[]
   assert.equal(started[started.indexOf('--run') + 1], 'run_a')
   assert.equal(started[started.indexOf('--worktree') + 1], `path:${repo}`)
-  assert.deepEqual(notices, ['LAUNCH-WAIT-FAILED'])
+  assert.equal(readFileSync(notified, 'utf8'), 'LAUNCH-WAIT-FAILED')
   assert.deepEqual(launchWaits(repo), [])
 })
