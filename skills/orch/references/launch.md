@@ -121,6 +121,19 @@ worker 에게 push, PR 생성, 리뷰 회신과 resolve 를 맡기는 저장소�
 
 Orca 가 남기는 `.orca-worktree-trash` 는 Orca 가 관리하므로 지우지 않는다.
 
+### Codex worker 의 SSH 확인
+
+로컬 Codex worker 의 띄우기에 `SSH-AGENT-SHELL` 이 나오면 코디네이터의 에이전트 소켓을 그 워크트리에 저장했다. 새 Task 의 첫 지시 줄에도 사용법이 나온다. 기존 Task 를 다시 띄울 때는 이 줄의 사용법을 worker 에게 전달한다.
+
+지시서에서 정한 대상에 SSH 를 쓰는 일이면, 띄운 직후 worker 의 Codex 셸에서 아래 읽기 확인을 한다. `SSH_TARGET` 에는 지시서에서 정한 호스트나 SSH 별칭을 넣는다. 명령 하나에만 소켓을 넘기며, 셸에 소켓이 이미 있으면 그 값을 쓴다.
+
+```bash
+SSH_AUTH_SOCK="${SSH_AUTH_SOCK:-$(git config --worktree --get orch.sshAgentSocket)}" \
+  ssh -o BatchMode=yes -o ConnectTimeout=5 "$SSH_TARGET" true
+```
+
+종료 코드 0 이면 접속과 인증이 됐다. 실패하면 같은 환경 변수 지정으로 `orch doctor` 를 돌려 셸에서 에이전트를 쓸 수 있는지 확인한다. 등록 목록 밖의 확인은 [조회 도구 규칙](#worker-가-직접-쓰는-조회-도구)에 따라 명령과 대상, 예상 결과를 ask 로 보낸다.
+
 ### worker 가 직접 쓰는 조회 도구
 
 코디네이터는 읽기 전용으로 확인한 도구를 저장소에서 `orch config set worker.readonly_tools '["service-inspect","logs-read"]' --json` 으로 등록한다.
