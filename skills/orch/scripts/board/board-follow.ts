@@ -6,7 +6,8 @@
 //   1. `git fetch -q origin <기준 브랜치>`. 실패하면 커서를 그대로 두고 끝낸다. 기준 브랜치는 origin/HEAD, 읽지 못하면 main 이다.
 //   2. 커서(연결 기록의 cursor)부터 `origin/<기준>` 의 first-parent 커밋을 읽는다. 처음이면 지금 끝을 커서로 두고 끝낸다.
 //      커서가 기준 브랜치의 조상이 아니면(다시 썼다) 지금 끝으로 옮긴다. --since 는 커서 대신 그 커밋부터 본다.
-//   3. 새 커밋이 있으면 `gh pr list --state merged` 한 번으로 머지 커밋과 PR 을 짝짓는다. rebase 머지는 PR 커밋 제목으로 범위를 찾는다. 없는 커밋은 제목의 번호로 `gh pr view` 한다.
+//   3. 새 커밋이 있으면 `gh pr list --state merged` 한 번으로 머지 커밋과 PR 을 짝짓는다. 목록에는 커밋을 넣지 않는다.
+//      rebase 머지 판정에 커밋 제목이 필요한 PR 만 `gh pr view <번호> --json commits` 로 읽는다. 없는 커밋은 제목의 번호로 `gh pr view` 한다.
 //      번호가 없는 커밋은 건너뛴다. gh 가 실패하면 커서를 옮기지 않는다.
 //   4. PR 마다 바꾼 파일(최종, 커밋마다, spec.md 의 바뀐 줄)을 git 으로 읽어 core/feature-link.ts 로 폴더와 단계를 정하고 기록한다.
 //      board-sync 와 마무리(finish-pr)가 맡는 PR(merged-pr, auto-undone, worker 줄의 PR 이나 브랜치, 살아 있는 finish-<PR>.pid, 요청 항목)과
@@ -49,6 +50,9 @@ const USAGE = '사용법: board-follow.ts [--repo <폴더>] [--board <파일>] [
 const RAW_PATHS = ['-c', 'core.quotePath=false']
 const LIST_LIMIT = 50
 const NOT_A_PR = /Could not resolve to a PullRequest|no pull requests? found|not found/i
+// 목록에 commits 를 넣으면 PR 수와 커밋 노드가 곱해져 GitHub 조회 노드 상한(500,000)을 넘는다. 칸을 줄여 상한 바로 아래에 맞추지 않는다.
+const LIST_FIELDS = 'number,mergedAt,mergeCommit,headRefName,body'
+const VIEW_FIELDS = 'number,state,mergedAt,mergeCommit,headRefName,body'
 
 type MergedPr = { number: string; mergedAt: string; commit: string; head: string; body: string; headlines: string[] }
 type Send = (kind: string, pr: number | null, text: string, run: string | null) => void
@@ -149,35 +153,72 @@ function stepsOf(board: string, id: string): BoardStep[] | null {
   return boardSteps(process.env.BOARD_BIN || BOARD_BIN, id, board)
 }
 
+function parentIds(root: string, sha: string): string[] | null {
+  const parents = git(root, ['rev-list', '--parents', '-n', '1', sha])
+  if (parents.code !== 0) return null
+  return parents.stdout.trim().split(/\s+/).slice(1).filter(Boolean)
+}
+
+// 커밋 제목은 rebase 범위가 커밋 여러 개일 때만 필요하다. 부모가 하나가 아니면 머지 커밋이라 필요 없다.
+// 부모가 하나여도 직전 커밋이 다른 PR 의 머지이거나, 직전 커밋의 부모가 하나가 아니면(머지 커밋이나 루트) 이 커밋 하나로 끝난다.
+// 직전 커밋도 부모가 하나면 그 커밋이 rebase 머지의 앞 커밋일 수 있어 제목을 읽는다.
+function needsRebaseTitles(root: string, sha: string, mergeShas: Set<string>): boolean {
+  const ids = parentIds(root, sha)
+  if (!ids || ids.length !== 1 || mergeShas.has(ids[0])) return false
+  return parentIds(root, ids[0])?.length === 1
+}
+
+function readCommitTitles(root: string, number: string): string[] | null {
+  const one = ghJson<{ commits?: unknown }>(['pr', 'view', number, '--json', 'commits'], { cwd: root })
+  if (!one.ok || !Array.isArray(one.data?.commits) || one.data.commits.length === 0) return null
+  return one.data.commits.map((commit) => String((commit as { messageHeadline?: unknown })?.messageHeadline ?? ''))
+}
+
 // 머지 커밋마다 PR. null 이면 gh 조회가 실패했다
 function mergedPrs(root: string, base: string, tip: string, commits: { sha: string; subject: string }[]): MergedPr[] | null {
-  type Row = { number?: unknown; mergedAt?: unknown; mergeCommit?: { oid?: unknown } | null; headRefName?: unknown; body?: unknown; state?: unknown; commits?: unknown }
-  const list = ghJson<Row[]>(['pr', 'list', '--state', 'merged', '--base', base, '--limit', String(LIST_LIMIT), '--json', 'number,mergedAt,mergeCommit,headRefName,body,commits'],
+  type Row = { number?: unknown; mergedAt?: unknown; mergeCommit?: { oid?: unknown } | null; headRefName?: unknown; body?: unknown; state?: unknown }
+  const list = ghJson<Row[]>(['pr', 'list', '--state', 'merged', '--base', base, '--limit', String(LIST_LIMIT), '--json', LIST_FIELDS],
     // 공유 캐시(60초)가 새 머지 전의 목록을 돌려주면 번호 없는 rebase PR 이 빠진 채 커서가 넘어간다. 끝 커밋을 열쇠에 넣어 새 커밋마다 새로 읽는다
     { cwd: root, cacheKey: `board-follow:${tip}`, ttlSeconds: () => 60 })
   if (!list.ok || !Array.isArray(list.data)) return null
-  const toPr = (row: Row, sha: string): MergedPr => ({ number: String(row.number), mergedAt: String(row.mergedAt ?? ''), commit: sha, head: String(row.headRefName ?? ''), body: String(row.body ?? ''),
-    headlines: Array.isArray(row.commits) ? row.commits.map((one) => String((one as { messageHeadline?: unknown })?.messageHeadline ?? '')) : [] })
+  const mergeShas = new Set(list.data.flatMap((row) => typeof row.mergeCommit?.oid === 'string' ? [row.mergeCommit.oid] : []))
+  const toPr = (row: Row, sha: string): MergedPr | null => {
+    const headlines = needsRebaseTitles(root, sha, mergeShas) ? readCommitTitles(root, String(row.number)) : []
+    if (headlines === null) return null
+    return { number: String(row.number), mergedAt: String(row.mergedAt ?? ''), commit: sha, head: String(row.headRefName ?? ''), body: String(row.body ?? ''), headlines }
+  }
   const bySha = new Map(list.data.flatMap((row) => typeof row.mergeCommit?.oid === 'string' ? [[row.mergeCommit.oid, row] as const] : []))
   const found: MergedPr[] = []
   for (const { sha, subject } of commits) {
     const row = bySha.get(sha)
-    if (row) { found.push(toPr(row, sha)); continue }
+    if (row) {
+      const pr = toPr(row, sha)
+      if (!pr) return null
+      found.push(pr)
+      continue
+    }
     const number = /^Merge pull request #(\d+)/.exec(subject)?.[1] ?? /\(#(\d+)\)\s*$/.exec(subject)?.[1]
     if (!number) {
       // 목록이 한도까지 찼으면 목록 밖의 rebase PR 일 수 있어 SHA 로 찾는다. 찾지 못한 커밋(직접 push, rebase 중간 커밋)은 건너뛴다
       if (list.data.length < LIST_LIMIT) continue
-      const search = ghJson<Row[]>(['pr', 'list', '--state', 'merged', '--base', base, '--search', sha, '--limit', '5', '--json', 'number,mergedAt,mergeCommit,headRefName,body,commits'], { cwd: root })
+      const search = ghJson<Row[]>(['pr', 'list', '--state', 'merged', '--base', base, '--search', sha, '--limit', '5', '--json', LIST_FIELDS], { cwd: root })
       if (!search.ok || !Array.isArray(search.data)) return null
       const hit = search.data.find((one) => one.mergeCommit?.oid === sha)
-      if (hit) found.push(toPr(hit, sha))
+      if (!hit) continue
+      const pr = toPr(hit, sha)
+      if (!pr) return null
+      found.push(pr)
       continue
     }
-    const one = ghJson<Row>(['pr', 'view', number, '--json', 'number,state,mergedAt,mergeCommit,headRefName,body,commits'], { cwd: root })
+    const one = ghJson<Row>(['pr', 'view', number, '--json', VIEW_FIELDS], { cwd: root })
     // 제목의 번호가 PR 이 아니면(직접 push 한 커밋이 이슈 번호로 끝난다) 그 커밋만 건너뛴다. 일시 장애만 커서를 멈춘다
     if (!one.ok && NOT_A_PR.test(one.error)) continue
     if (!one.ok) return null
-    if (one.data?.state === 'MERGED' && one.data.mergeCommit?.oid === sha) found.push(toPr(one.data, sha))
+    if (one.data?.state === 'MERGED' && one.data.mergeCommit?.oid === sha) {
+      const pr = toPr(one.data, sha)
+      if (!pr) return null
+      found.push(pr)
+    }
   }
   return found
 }

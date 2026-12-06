@@ -106,8 +106,8 @@ flowchart TD
 **머지 PR 찾기.** `<base>` 는 `refs/remotes/origin/HEAD` 가 가리키는 기본 브랜치이고, 읽지 못하면 `main` 이다.
 board-follow 는 틱마다 먼저 `git fetch -q origin <base>` 를 한다. 실패하면 그 틱은 건너뛰고 커서를 그대로 둔다. 루프의 다른 fetch 는 이 Run 의 머지나 배포 브랜치만 받아, 이 Run 밖의 머지를 보지 못하기 때문이다.
 그다음 `origin/<base>` 의 first-parent 커밋을 커서(`board-follow.json` 의 `cursor`, 마지막으로 본 커밋)부터 읽는다. 처음 돌 때는 지금 끝을 커서로 두고 그 뒤부터 본다. `orch board follow --since <커밋>` 은 커서 대신 그 커밋부터 본다(verify 에서 지난 사례를 재현할 때 쓴다). 커서가 기준 브랜치의 조상이 아니면(기준 브랜치를 다시 썼다) 지금 끝으로 옮긴다.
-새 커밋이 있으면 `gh pr list --state merged --base <base> --limit 50 --json number,mergedAt,mergeCommit,headRefName,body,commits` 한 번으로 머지 커밋을 PR 번호와 본문에 짝짓는다. 목록에 없는 커밋은 제목의 `Merge pull request #N` 이나 끝의 `(#N)` 으로 번호를 읽어 PR 마다 `gh pr view` 로 읽는다. 번호가 없는 커밋(봇의 직접 커밋)은 건너뛴다. gh 조회가 실패하면 커서를 옮기지 않는다.
-머지 커밋은 부모 둘로, 부모가 하나인 커밋은 커밋 합치기나 rebase 머지로 본다. PR 커밋이 둘 이상이고 기준 브랜치의 직전 커밋 제목들이 PR 커밋 제목(목록의 `commits`)과 차례로 같으면 rebase 머지로 보고 그 커밋들 전체를 PR 범위로 읽는다.
+새 커밋이 있으면 `gh pr list --state merged --base <base> --limit 50 --json number,mergedAt,mergeCommit,headRefName,body` 한 번으로 머지 커밋을 PR 번호와 본문에 짝짓는다. 목록에 `commits` 를 넣지 않는다. PR 마다 커밋 노드를 함께 요청하면 GitHub 조회 노드 상한(500,000)을 넘는다. 목록에 없는 커밋은 제목의 `Merge pull request #N` 이나 끝의 `(#N)` 으로 번호를 읽어 PR 마다 `gh pr view` 로 읽는다. 번호가 없는 커밋(봇의 직접 커밋)은 건너뛴다. gh 조회가 실패하면 커서를 옮기지 않는다.
+머지 커밋은 부모 둘로, 부모가 하나인 커밋은 커밋 합치기나 rebase 머지로 본다. 부모가 하나이고 직전 커밋도 부모가 하나이며 그 커밋이 다른 PR 의 머지가 아니면, 그 PR 만 `gh pr view <번호> --json commits` 로 커밋 제목을 읽는다. PR 커밋이 둘 이상이고 기준 브랜치의 직전 커밋 제목들이 그 제목과 차례로 같으면 rebase 머지로 보고 그 커밋들 전체를 PR 범위로 읽는다.
 
 **board-sync 가 맡는 PR 은 건너뛴다.** 이미 `merged-pr` 나 `auto-undone` 에 있는 PR, `hasFeaturePr` 가 참인 PR, 항목 worker 줄의 브랜치와 head 브랜치가 같은 PR, 마무리(`finish-<PR>.pid`)가 살아 있는 PR, 요청 항목이다. finish-pr 이 배포를 기다리는 동안 worker 줄의 PR 칸이 비어 있을 수 있어, 브랜치와 마무리로도 가린다.
 
@@ -227,7 +227,7 @@ finish-pr 이 루프 밖에서 쓴 반영도 다음 틱에 같은 알림을 받�
 - **되돌린 PR 의 재반영.** 되돌리기는 `pr` 칸과 `merged-pr` 칸을 반영 전으로 돌려 PR 이 다시 "머지됐지만 반영 안 됨" 으로 보인다. 그래서 반영하는 모든 경로가 `auto-undone` 을 `merged-pr` 와 같이 보고, board.ts 가 마지막으로 거절한다. 압축 뒤 사건 목록도 `auto-undone` 의 PR 을 머지 사건에서 뺀다.
 - **확인 실행.** 셸 없이 인자 목록으로 실행하고, 그룹 종료로 남은 프로세스를 정리한다. 출력은 끝 2000자만 저장한다. 상태 파일을 읽지 못하면 그 틱에는 돌리지 않는다.
 - **배포 순서.** PR 1 은 읽기만 해서 순서 제약이 없다. PR 2 에서 board.ts 의 새 표시와 호출하는 스크립트는 같은 PR 이라 함께 배포된다. 옛 board.ts 가 남은 설치에서 새 표시를 받으면 사용법 오류로 끝나므로, 플러그인 버전이 같이 올라가는 것을 전제로 한다. PR 3 의 `checks` 칸은 옛 board.ts 가 읽지 않고 보존만 한다.
-- **gh 예산.** 연결은 기준 브랜치에 새 머지 커밋이 생긴 틱에만 `gh pr list` 한 번을 부른다. 확인 명령의 gh 조회는 정의마다 60초에 한 번, 30분까지다. 사건 목록은 압축과 `orch board events` 때만 부른다. 루프와 훅의 조회는 [gh 호출 예산](../../../skills/orch/references/gh-call-budget.md)의 공유 캐시를 거친다. 확인 명령은 코디네이터가 적은 명령을 그대로 실행하므로 캐시 밖이고, 횟수는 위 간격으로 묶는다.
+- **gh 예산.** 연결은 기준 브랜치에 새 머지 커밋이 생긴 틱에만 `gh pr list` 한 번을 부른다. rebase 판정에 커밋 제목이 필요한 PR 만 `gh pr view --json commits` 를 더 부른다. 확인 명령의 gh 조회는 정의마다 60초에 한 번, 30분까지다. 사건 목록은 압축과 `orch board events` 때만 부른다. 루프와 훅의 조회는 [gh 호출 예산](../../../skills/orch/references/gh-call-budget.md)의 공유 캐시를 거친다. 확인 명령은 코디네이터가 적은 명령을 그대로 실행하므로 캐시 밖이고, 횟수는 위 간격으로 묶는다.
 
 ## 검증 전략
 
