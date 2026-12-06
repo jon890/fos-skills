@@ -1,3 +1,4 @@
-- `orch spec migrate <지시서>` 가 줄 형식 지시서를 같은 실행 값의 YAML 프론트매터 지시서로 바꾼다. 기본은 미리보기이고, 허락 줄이 있는 지시서는 `--write --permissions <동작 목록>` 으로 허락을 명시해야 쓴다.
-- 저장소 설정 `worker.require_frontmatter` 를 켜면 처음 띄우는 줄 형식 지시서의 시작을 막는다. 띄운 기록이 있는 지시서는 경고만 내고 옛 형식으로 끝낸다. 기본은 꺼짐이다.
-- 공통 지시서 틀의 PR 생성 허락과 PR 본문 위치 항목에 표지(`pr-permission`, `pr-body-path`)를 붙였다. `orch spec sync-common` 이 기존 사본의 옛 항목을 하위 줄은 지킨 채 새 형식 안내로 바꾸고, 마지막 줄 `SYNC-FRONTMATTER` 로 전환 상태를 알린다.
+- `orch spec migrate <지시서>` 가 줄 형식 지시서를 같은 실행 값의 YAML 프론트매터 지시서로 바꾼다. 허락 줄이 있으면 `--permissions` 로 동작을 명시해야 쓴다.
+- 저장소 설정 `worker.require_frontmatter` 를 켜면 처음 띄우는 줄 형식 지시서의 시작을 막는다. 띄운 기록이 있는 지시서는 경고만 낸다.
+- `orch spec sync-common` 이 옛 틀 그대로인 PR 생성 허락과 PR 본문 위치 항목을 새 형식 안내로 바꾼다. 저장소가 바꾼 항목은 수동 확인으로 남긴다.
+- `orch spec sync-common` 의 마지막 줄 `SYNC-FRONTMATTER` 가 공통 지시서 사본의 전환 상태를 알린다.
