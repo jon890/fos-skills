@@ -101,6 +101,13 @@ describe('multi-mac-policy 셸 명령 판정', () => {
     // 원격 명령 자리의 orca 가 있어도 ssh 목적지를 먼저 검사한다
     assert.equal(allowed('ssh user@100.64.0.9 orca terminal list'), false)
     assert.equal(allowed('ssh build-server orca terminal list --json'), true)
+    // 목적지가 변수면 펼친 값을 확인할 수 없어 막는다. 목적지가 아닌 자리의 변수는 막지 않는다
+    for (const command of ['PEER=100.64.0.9; ssh "$PEER" ls', 'ssh -p 22 $HOST ls', 'scp f "$DEST":/tmp/', 'curl "https://$HOST/x"', 'curl -s "$URL"']) {
+      assert.equal(allowed(command), false, command)
+    }
+    for (const command of ['ssh build-server "echo $X"', 'curl -H "Authorization: Bearer $T" https://api.github.com/x']) {
+      assert.equal(allowed(command), true, command)
+    }
   })
 
   test('등록한 상대 코디네이터로의 send 와 로컬 호출은 통과한다', () => {

@@ -500,8 +500,31 @@ export function shellFindings(command: string, depth = 0): ShellFinding[] {
 }
 
 // 원격 셸 인자의 목적지(URL 의 호스트, user@host:경로 의 host)가 보호한 상대의 이름, id, 주소와 같은가. 정책이 없으면 볼 목록이 없다
-export function remoteShellTarget(argv: Word[], policy: Loaded<MachinePolicy>): string | null {
+// 목적지가 변수나 명령 치환이면 펼친 값을 확인할 수 없어 DYNAMIC_TARGET 을 낸다. ssh 류는 첫 피연산자(목적지)와 scp, rsync 의
+// host:경로 꼴, curl 류는 URL 의 호스트 자리만 본다. 본문이나 헤더 값의 변수는 목적지가 아니라 보지 않는다
+export const DYNAMIC_TARGET = '<변수>'
+const SSH_VALUE_OPTS = new Set(['-b', '-c', '-D', '-E', '-e', '-F', '-I', '-i', '-J', '-L', '-l', '-m', '-O', '-o', '-p', '-P', '-Q', '-R', '-S', '-W', '-w'])
+
+function dynamicDestination(program: string, argv: Word[]): boolean {
+  if (program === 'curl' || program === 'wget') {
+    return argv.some((w) => w.dynamic && /^(?:[a-z]+:\/\/)?[^/\s]*\$/i.test(w.text) && (w.text.includes('://') || /^\$\{?\w+\}?$/.test(w.text)))
+  }
+  const operands: Word[] = []
+  for (let i = 0; i < argv.length; i++) {
+    const t = argv[i].text
+    if (t.startsWith('-')) {
+      if (SSH_VALUE_OPTS.has(t)) i++
+      continue
+    }
+    operands.push(argv[i])
+  }
+  if (program === 'scp' || program === 'rsync' || program === 'sftp') return operands.some((w) => w.dynamic && (/^\$/.test(w.text) || /\$[^:]*:/.test(w.text)))
+  return operands.length > 0 && operands[0].dynamic
+}
+
+export function remoteShellTarget(argv: Word[], policy: Loaded<MachinePolicy>, program = 'ssh'): string | null {
   if (!policy.ok) return null
+  if (dynamicDestination(program, argv)) return DYNAMIC_TARGET
   const marks = new Set(policy.value.peers.flatMap((p) => [p.id, ...p.names, ...p.addresses]).map((s) => s.toLowerCase()))
   for (const w of argv) {
     if (w.text.startsWith('-') || /\s/.test(w.text)) continue
@@ -525,7 +548,8 @@ export function judgeShell(command: string, ctx: Context): Verdict {
     if (found.kind === 'remote-shell') {
       const policy = ctx.policy ?? loadMachinePolicy()
       ctx.policy = policy
-      const hit = remoteShellTarget(found.argv, policy)
+      const hit = remoteShellTarget(found.argv, policy, found.program)
+      if (hit === DYNAMIC_TARGET) return deny(`\`${found.program}\` 의 목적지가 변수나 명령 치환이라 보호한 상대 맥인지 확인할 수 없다. 목적지를 글자 그대로 적는다`)
       if (hit) return deny(`\`${found.program}\` 로 보호한 상대 맥(${hit})에 접속하지 않는다`)
       continue
     }
