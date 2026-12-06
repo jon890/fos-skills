@@ -1,0 +1,296 @@
+// 지시서 머리의 YAML 프론트매터 판독기. 지시서 한 파일을 기존 형식, 검증한 새 형식, 오류가 있는 새 형식 가운데 하나로 돌려준다.
+//
+// 스펙과 설계: docs/features/spec-frontmatter/spec.md, design.md. 이 PR 은 판독 API 만 둔다. 명령 연결은 다음 PR 이 한다.
+//
+// 형식 구분
+//   legacy       BOM 을 뗀 첫 줄이 `---` 가 아니다. 원문(text)을 그대로 돌려주고 기존 줄 판독(lib/spec.ts)이 읽는다
+//   frontmatter  첫 줄이 `---` 이고 닫는 `---` 줄까지가 YAML 1.2 매핑이다. 검증한 값(meta)과 나머지 본문(body)을 준다
+//   invalid      첫 줄이 `---` 인데 무엇이든 틀렸다. 원본 파일 기준 줄 번호가 붙은 오류 목록(errors)을 준다
+//   시작 구분자가 있으면 닫는 줄이 없거나 YAML 이 깨져도 invalid 다. 옛 형식으로 다시 읽으면 허락과 머지 보류가 달리 읽히기 때문이다.
+//
+// 받지 않는 YAML
+//   앵커, 별칭, 명시 태그(`!foo`, `!!str` 모두), 버전 지시문(`%YAML`), 여러 문서, 문자열이 아닌 키, 중복 키, 판독기 경고.
+//   별칭은 toJS 의 maxAliasCount: 0 으로, 중복 키는 uniqueKeys 옵션으로 막는다. 문자열 아닌 키는 stringKeys 가 오류로 내고,
+//   `1: x` 처럼 문자열로 바뀌는 스칼라 키는 스키마가 모르는 키로 막는다.
+//   앵커만 있는 노드와 명시 태그는 yaml 옵션으로 오류가 되지 않아 노드를 돌며 막는다. 모르는 태그는 경고로만 나와 경고도 오류로 본다.
+//
+// 값 검사는 core/config-schema.ts 처럼 zod 의 strictObject 와 한국어 로케일을 쓴다. 키와 유형별 필수 값은 SCHEMA 와 kindProblems 가 소유한다.
+//
+// 옛 실행 줄 검사
+//   새 형식 본문에 기존 판독기가 실행 값으로 읽는 줄이 있으면 invalid 다. 한 파일에 두 형식을 섞으면 명령마다 다른 값을 읽는다.
+//   기존 판독기의 인식 범위를 따른다. 브랜치, 허락, worker 선택, 담당, 머지 보류, 번호 예약, experiment, 리뷰 PR, 검증 대상,
+//   보드 항목 id, 머지 담당 문장(`머지는 사람이 한다`, `머지하지 않는다`)은 본문 전체,
+//   보드 항목(새로, 없음), worker 역할, 자동 진행 단계, 중간 과정, 기능 단계는 첫 `## ` 제목 앞, 루프 선택은 `## 할 일` 첫 줄이다.
+//   줄은 \n 과 \r\n 으로만 나눈다. 기존 판독기는 U+2028 같은 문자도 줄 경계로 보지만 지시서에 쓰지 않아 줄 번호 기준을 하나로 둔다.
+//   코드 블록과 인용(`>`) 줄은 예시라 보지 않는다. 일반 문장 속의 허락이나 보류 낱말도 줄 머리가 아니면 보지 않는다.
+
+import { isAlias, isMap, isNode, isScalar, LineCounter, parseDocument, visit } from 'yaml'
+import type { Document, Node as YamlNode } from 'yaml'
+import * as z from 'zod'
+import { parseFeatureStagesWithError } from '../core/feature-stages.ts'
+import { HOLD_LINE } from '../core/auto-merge.ts'
+import { outsideFences } from './common-rules.ts'
+import { taskFirstLine } from './spec.ts'
+
+export const PERMISSIONS = ['push', 'pr-create', 'ci-rerun', 'review-comment', 'pr-comment'] as const
+export type Permission = typeof PERMISSIONS[number]
+export const KINDS = ['work', 'pr', 'review', 'verify'] as const
+
+const KO = { error: z.locales.ko().localeError }
+const text = z.string().trim().min(1)
+// git check-ref-format --branch 이 받는 이름인지. 프로세스를 띄우지 않으려고 규칙을 옮겼다(git-check-ref-format(1)).
+// 마디가 비거나(앞뒤 /, //) . 으로 시작하거나 .lock 으로 끝나면 안 되고, 이름은 - 로 시작하거나 . 으로 끝나면 안 된다
+function validBranch(name: string): boolean {
+  if (name === '@' || name.startsWith('-') || name.endsWith('.')) return false
+  if (/[\x00-\x20\x7f~^:?*[\\]|\.\.|@\{/.test(name)) return false
+  return name.split('/').every((part) => part !== '' && !part.startsWith('.') && !part.endsWith('.lock'))
+}
+
+const SCHEMA = z.strictObject({
+  version: z.literal(1),
+  kind: z.enum(KINDS),
+  branch: z.string().refine(validBranch, { error: 'git 이 받지 않는 브랜치 이름이다' }).optional(),
+  common: text,
+  paths: z.array(text).min(1).optional(),
+  pr: z.int().positive().optional(),
+  // version 1.0, pr 0x10 처럼 정수로 바뀌는 다른 표기는 아래 plainInts 가 막는다
+  target: text.optional(),
+  worker: z.strictObject({
+    agent: text,
+    model: text,
+    effort: text,
+    row: z.string().regex(/^[a-z][a-z0-9-]*$/, { error: '행 id 는 영문 소문자, 숫자, - 로 쓴다' }),
+    reason: text,
+    outside: text.optional(),
+  }),
+  board: z.strictObject({
+    id: text.optional(),
+    new: z.literal(true).optional(),
+    none: text.optional(),
+    step: z.int().positive().optional(),
+  }),
+  loop: z.strictObject({
+    spec: text.optional(),
+    new: z.literal(true).optional(),
+    none: text.optional(),
+    stages: text.optional(),
+  }),
+  permissions: z.array(z.enum(PERMISSIONS)),
+  pr_base: text.optional(),
+  merge: z.strictObject({
+    by: z.enum(['coordinator', 'human']).optional(),
+    hold: text.optional(),
+  }).optional(),
+  reserve: z.strictObject({
+    requests: z.array(z.strictObject({ kind: z.enum(['sql', 'java', 'adr']), module: text, name: text })).min(1),
+    results: z.array(z.strictObject({ kind: z.enum(['sql', 'java', 'adr']), module: text, name: text, label: text, path: text })).optional(),
+  }).optional(),
+})
+
+export type SpecFrontmatter = z.infer<typeof SCHEMA>
+export type Diagnostic = { line: number; message: string }
+export type FrontmatterRead =
+  | { format: 'legacy'; text: string }
+  | { format: 'frontmatter'; meta: SpecFrontmatter; title: string | null; body: string; bodyLine: number }
+  | { format: 'invalid'; errors: Diagnostic[] }
+
+type Problem = { path: (string | number)[]; message: string }
+
+// 스키마가 한 값씩은 받지만 값끼리 맞아야 하는 규칙. 유형별 필수 값, 셋 중 하나만 고르는 칸, 짝 규칙이다
+function kindProblems(meta: SpecFrontmatter): Problem[] {
+  const found: Problem[] = []
+  const need = (key: keyof SpecFrontmatter, why: string) => {
+    if (meta[key] === undefined) found.push({ path: [], message: `${why} \`${key}\` 가 필요하다` })
+  }
+  if (meta.kind === 'work' || meta.kind === 'pr') {
+    need('branch', `${meta.kind} 지시서에는`)
+    need('paths', `${meta.kind} 지시서에는`)
+  }
+  if (meta.kind === 'pr' || meta.kind === 'review') need('pr', `${meta.kind} 지시서에는`)
+  if (meta.kind === 'verify' && meta.pr === undefined && meta.target === undefined) {
+    found.push({ path: [], message: 'verify 지시서에는 `pr` 이나 `target` 이 필요하다' })
+  }
+  const one = (key: 'board' | 'loop', names: string[]) => {
+    const set = names.filter((name) => (meta[key] as Record<string, unknown>)[name] !== undefined)
+    if (set.length !== 1) found.push({ path: [key], message: `\`${key}\` 에는 ${names.join(', ')} 가운데 하나만 적는다` })
+  }
+  one('board', ['id', 'new', 'none'])
+  one('loop', ['spec', 'new', 'none'])
+  if (meta.board.step !== undefined && meta.board.id === undefined) {
+    found.push({ path: ['board', 'step'], message: '자동 진행 단계(`board.step`)에는 기존 보드 항목 `board.id` 가 필요하다' })
+  }
+  if (meta.loop.stages !== undefined) {
+    const parsed = parseFeatureStagesWithError(meta.loop.stages)
+    if ('invalidToken' in parsed) found.push({ path: ['loop', 'stages'], message: `기능 단계에 받지 않는 낱말이 있다: ${parsed.invalidToken}` })
+  }
+  meta.permissions.forEach((name, index) => {
+    if (meta.permissions.indexOf(name) !== index) found.push({ path: ['permissions', index], message: `허락 \`${name}\` 이 겹친다` })
+  })
+  if (meta.pr_base !== undefined && !meta.permissions.includes('pr-create')) {
+    found.push({ path: ['pr_base'], message: '`pr_base` 는 `permissions` 에 `pr-create` 가 있을 때만 적는다' })
+  }
+  const key = (r: { kind: string; module: string; name: string }) => `${r.kind} ${r.module} ${r.name}`
+  const asked = new Set((meta.reserve?.requests ?? []).map(key))
+  meta.reserve?.results?.forEach((result, index) => {
+    if (!asked.has(key(result))) found.push({ path: ['reserve', 'results', index], message: `예약 결과 \`${key(result)}\` 에 맞는 요청이 없다` })
+  })
+  return found
+}
+
+// ---- 줄 번호 ------------------------------------------------------------------------------------------------
+
+// YAML 안의 위치를 원본 파일의 줄로 바꾼다. 시작 구분자 줄 하나만큼 민다
+function lineOf(counter: LineCounter, offset: number): number {
+  return counter.linePos(offset).line + 1
+}
+
+// 경로가 가리키는 노드의 줄. 키가 없으면 가장 가까운 조상, 그것도 없으면 시작 구분자 줄(1)이다.
+// 모르는 키는 값이 아니라 키 노드의 줄을 준다
+function pathLine(doc: Document, counter: LineCounter, path: PropertyKey[], unknownKey?: string): number {
+  let node: unknown = doc.contents
+  let line = isNode(node) && node.range ? lineOf(counter, node.range[0]) : 1
+  for (const step of [...path, ...(unknownKey === undefined ? [] : [unknownKey])]) {
+    if (!isNode(node) || !('items' in node)) break
+    const items = (node as { items: unknown[] }).items
+    if (isMap(node)) {
+      const pair = node.items.find((item) => isScalar(item.key) && item.key.value === step)
+      if (!pair) break
+      const keyNode = pair.key as YamlNode
+      if (step === unknownKey && keyNode.range) return lineOf(counter, keyNode.range[0])
+      node = pair.value
+      if (keyNode.range) line = lineOf(counter, keyNode.range[0])
+    } else {
+      node = typeof step === 'number' ? items[step] : undefined
+    }
+    if (isNode(node) && node.range) line = lineOf(counter, node.range[0])
+  }
+  return line
+}
+
+function zodProblems(doc: Document, counter: LineCounter, issues: z.core.$ZodIssue[]): Diagnostic[] {
+  return issues.flatMap((issue) => {
+    const where = issue.path.map(String).join('.')
+    if (issue.code === 'unrecognized_keys') {
+      return issue.keys.map((key) => ({
+        line: pathLine(doc, counter, issue.path, key),
+        message: `알 수 없는 키 \`${[...issue.path.map(String), key].join('.')}\``,
+      }))
+    }
+    return [{ line: pathLine(doc, counter, issue.path), message: `${where ? `\`${where}\`: ` : ''}${issue.message}` }]
+  })
+}
+
+// ---- 옛 실행 줄 -----------------------------------------------------------------------------------------------
+
+const ITEM = String.raw`^\s*(?:[-*]\s+)?(?:\*\*)?`
+const field = (name: string) => new RegExp(`${ITEM}${name}(?:\\*\\*)?\\s*:`)
+const ANYWHERE: [string, RegExp][] = [
+  ['브랜치', field('브랜치')],
+  ['허락', field('허락')],
+  ['worker 선택', field('worker 선택')],
+  ['담당', new RegExp(`${ITEM}담당(?:\\*\\*)?\\s*:.*\``)],
+  ['머지 보류', HOLD_LINE],
+  ['번호 예약', field('번호 예약')],
+  ['experiment', /^\s*(?:[-*]\s+)?experiment:/],
+  ['리뷰 PR', field('리뷰 PR')],
+  ['검증 대상', field('검증 대상')],
+  ['보드 항목 id', /^\s*(?:[-*]\s*)?보드 항목 id\s*:/],
+]
+const HEAD_ONLY: [string, RegExp][] = [
+  ['보드 항목', /^\s*(?:[-*]\s*)?보드 항목(?: 없음)?\s*:/],
+  ['worker 역할', /^\s*(?:[-*]\s*)?worker 역할\s*:/],
+  ['자동 진행 단계', /^\s*(?:[-*]\s*)?자동 진행 단계\s*:/],
+  ['중간 과정', /^\s*(?:[-*]\s*)?중간 과정\s*:/],
+  ['기능 단계', /^\s*(?:[-*]\s+)?기능 단계\s*:/],
+]
+
+// lib/spec.ts 의 HUMAN_MERGE 와 `머지하지 않는다` 판독과 같은 꼴이다. 줄 전체가 지시일 때만 잡는다
+const LIST_PREFIX = /^\s*(?:(?:[-*]|\d+[.)])\s+)?/
+const MERGE_SENTENCE = /^(?:머지는\s+(?:사람이|사용자가|담당자가)\s+(?:직접\s+)?한다|(?:사람이|사용자가|담당자가)\s+(?:직접\s+)?머지한다|머지하지 않는다)(?:[.!\s]|$)/
+
+function legacyLines(body: string, bodyLine: number): Diagnostic[] {
+  const visible = outsideFences(body.split(/\r?\n/)).map((line) => (/^\s*>/.test(line) ? '' : line))
+  const found: Diagnostic[] = []
+  let head = true
+  visible.forEach((line, index) => {
+    if (/^##\s/.test(line)) head = false
+    const rules = head ? [...ANYWHERE, ...HEAD_ONLY] : ANYWHERE
+    const hit = rules.find(([, pattern]) => pattern.test(line))
+    if (hit) found.push({ line: bodyLine + index, message: `새 형식 지시서에 옛 실행 줄 \`${hit[0]}:\` 이 있다. 값은 프론트매터에 적는다` })
+    else if (MERGE_SENTENCE.test(line.replace(LIST_PREFIX, ''))) {
+      found.push({ line: bodyLine + index, message: '새 형식 지시서에 옛 머지 담당 문장이 있다. 값은 프론트매터의 `merge.by` 에 적는다' })
+    }
+  })
+  const first = taskFirstLine(visible.join('\n'))
+  if (first && /^(?:루프를 쓴다\s*\(|루프 없이\s*:)/.test(first.text)) {
+    found.push({ line: bodyLine + first.line - 1, message: '새 형식 지시서에 옛 루프 선택 줄이 있다. 값은 프론트매터의 `loop` 에 적는다' })
+  }
+  return found.sort((a, b) => a.line - b.line)
+}
+
+// 정수 칸(version, pr, board.step)은 10진 표기만 받는다. 1.0 은 스키마가 정수로 보고, 0x10 은 16 으로 읽혀 원문과 달라진다
+function plainInts(doc: Document, counter: LineCounter, source: string): Diagnostic[] {
+  return [['version'], ['pr'], ['board', 'step']].flatMap((path) => {
+    const node = doc.getIn(path, true)
+    if (!isScalar(node) || typeof node.value !== 'number' || !node.range) return []
+    const written = source.slice(node.range[0], node.range[1])
+    if (/^[1-9]\d*$/.test(written)) return []
+    return [{ line: lineOf(counter, node.range[0]), message: `\`${path.join('.')}\` 는 10진 정수로 적는다: ${written}` }]
+  })
+}
+
+// ---- 판독 -----------------------------------------------------------------------------------------------------
+
+const DELIMITER = /^---[ \t]*$/
+
+export function readSpecFrontmatter(raw: string): FrontmatterRead {
+  const source = raw.startsWith('﻿') ? raw.slice(1) : raw
+  const lines = source.split('\n')
+  const bare = (line: string) => line.replace(/\r$/, '')
+  if (!DELIMITER.test(bare(lines[0] ?? ''))) return { format: 'legacy', text: raw }
+
+  const close = lines.findIndex((line, index) => index > 0 && DELIMITER.test(bare(line)))
+  if (close < 0) return { format: 'invalid', errors: [{ line: 1, message: '프론트매터를 닫는 `---` 줄이 없다' }] }
+
+  // 줄마다 \r 을 뗀다. 남기면 마지막 줄의 \r 이 값에 붙거나 흐름 표기 뒤의 잘못된 글자가 된다
+  const yamlText = lines.slice(1, close).map(bare).join('\n')
+  const counter = new LineCounter()
+  const doc = parseDocument(yamlText, { version: '1.2', schema: 'core', uniqueKeys: true, stringKeys: true, merge: false, lineCounter: counter })
+  const errors: Diagnostic[] = [...doc.errors, ...doc.warnings].map((error) => ({
+    line: lineOf(counter, error.pos[0]),
+    message: `YAML ${error.code}: ${error.message.split('\n')[0]}`,
+  }))
+  if (doc.directives?.yaml.explicit) errors.push({ line: 2, message: '프론트매터에서 `%YAML` 버전 지시문을 쓰지 않는다' })
+  visit(doc, {
+    Node(_, node) {
+      const at = node.range ? lineOf(counter, node.range[0]) : 2
+      if (isAlias(node)) errors.push({ line: at, message: `별칭 \`*${node.source}\` 을 쓰지 않는다` })
+      else if (node.anchor) errors.push({ line: at, message: `앵커 \`&${node.anchor}\` 를 쓰지 않는다` })
+      if (!isAlias(node) && node.tag) errors.push({ line: at, message: `태그 \`${node.tag}\` 를 쓰지 않는다` })
+    },
+  })
+  if (!errors.length && !isMap(doc.contents)) errors.push({ line: 1, message: '프론트매터는 키와 값의 매핑이어야 한다' })
+  if (errors.length) return { format: 'invalid', errors: errors.sort((a, b) => a.line - b.line) }
+
+  // 값, 유형별 규칙, 옛 줄 검사를 함께 돌려 한 번에 모든 오류를 낸다. 유형별 규칙은 값이 맞을 때만 돈다
+  const bodyLine = close + 2
+  const body = lines.slice(close + 1).join('\n')
+  const value = doc.toJS({ maxAliasCount: 0 })
+  const parsed = SCHEMA.safeParse(value, KO)
+  const problems = [
+    ...plainInts(doc, counter, yamlText),
+    ...(parsed.success
+      ? kindProblems(parsed.data).map((p) => ({ line: pathLine(doc, counter, p.path), message: p.message }))
+      : zodProblems(doc, counter, parsed.error.issues)),
+    ...legacyLines(body, bodyLine),
+  ]
+  if (problems.length || !parsed.success) return { format: 'invalid', errors: problems.sort((a, b) => a.line - b.line) }
+
+  const titleAt = outsideFences(body.split(/\r?\n/)).find((line) => /^#\s+\S/.test(line))
+  return { format: 'frontmatter', meta: parsed.data, title: titleAt ? titleAt.replace(/^#\s+/, '').trim() : null, body, bodyLine }
+}
+
+// 검증한 값이 그 동작을 허락하는지. 빈 목록은 아무 외부 쓰기도 허락하지 않는다
+export function allows(meta: SpecFrontmatter, action: Permission): boolean {
+  return meta.permissions.includes(action)
+}
