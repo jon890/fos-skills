@@ -19,6 +19,7 @@
 //       127 명령이 없다, 126 명령을 실행할 수 없다
 
 import { writeSync } from 'node:fs'
+import { readMemory } from '../lib/memory.ts'
 import { execCommand, NO_LIMIT_MS, run } from '../lib/proc.ts'
 
 const HELP = `macOS 메모리에 여유가 생길 때까지 기다린 뒤 명령을 실행한다.
@@ -57,17 +58,12 @@ function main(argv: string[]): number {
   const [easy, minimum, maximum, limit, poll] = DEFAULTS.map(([name, fallback]) => integer(name, fallback))
   let waited = 0
   for (;;) {
-    const free = run(['memory_pressure'])
-    const swap = run(['sysctl', '-n', 'vm.swapusage'])
-    const f = /free percentage:\s*(\d+)%/.exec(free.stdout)
-    const s = /used\s*=\s*([\d.]+)M/.exec(swap.stdout)
-    if (free.code || swap.code || !f || !s) {
+    const memory = readMemory('darwin')
+    if (!memory) {
       say('mem-gate: memory probe failed')
       return 1
     }
-    const freePct = Number(f[1])
-    const swapMb = Math.trunc(Number(s[1]))
-    if (Number.isNaN(swapMb)) throw new Error(`swap 사용량을 읽지 못했다: ${s[1]}`)
+    const { freePct, swapMb } = memory
     if (freePct >= easy || (freePct >= minimum && swapMb <= maximum)) {
       say(`mem-gate: ok free=${freePct}% swap=${swapMb}MB`)
       return command.length > 0 ? execCommand(command, 'mem-gate') : 0

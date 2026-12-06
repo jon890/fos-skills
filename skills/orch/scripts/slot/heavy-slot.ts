@@ -68,23 +68,12 @@ import { ensure, requireMigrated } from '../lib/paths.ts'
 import { execCommand, killGroup, run, scriptCommand, signalCode } from '../lib/proc.ts'
 import { alive } from '../lib/process.ts'
 import { scriptPath } from '../lib/commands.ts'
+import { locked as lockedFile } from '../lib/flock.ts'
 
 const USAGE = '사용법: heavy-slot.ts [--exclusive] [--slot-dir DIR] [--slots N] -- 명령...'
 const OPTION_NAMES = ['exclusive', 'slot-dir', 'slots', 'help']
 const IDLE_WAIT_SEC = '1800'
 const POLL_SEC = '5'
-
-// queue.lock 을 flock 으로 잡는 도우미. Node 에는 flock 이 없어 perl 자식이 잠금을 쥐고 "locked" 를 낸 뒤 stdin 이 닫힐 때까지 기다린다.
-// 옛 heavy-slot.py 가 같은 파일에 fcntl.flock 을 걸었으므로, 옮기는 동안 옛 버전과 같은 slot 폴더를 써도 서로를 막는다.
-// 이 프로세스가 죽으면 stdin 이 닫혀 도우미도 끝나고 잠금이 풀린다. 도우미는 따로 그룹으로 띄워
-// 터미널의 Ctrl-C 가 잠금을 쥔 도중에 도우미만 죽이지 않게 한다.
-const LOCK_HELPER = [
-  'use Fcntl qw(:flock);',
-  'open(my $f, ">>", $ARGV[0]) or die "$ARGV[0]: $!\\n";',
-  'flock($f, LOCK_EX) or die "flock $ARGV[0]: $!\\n";',
-  '$| = 1; print "locked\\n";',
-  'my $rest = <STDIN>;',
-].join(' ')
 
 export type Kind = 'exclusive' | 'normal' | 'light'
 type Row = { pid: number; ticket: number; exclusive: boolean; held: boolean; slots: number; worktree?: string; held_at?: number; command?: string }
@@ -131,45 +120,14 @@ export function classify(argv: string[], heavy: Heavy): Kind {
   return light ? 'light' : 'normal'
 }
 
-// queue.lock 을 잡은 채로 fn 을 부른다. fn 은 동기여야 한다. 도중에 다른 이벤트가 끼어들지 않게 하려는 것이다.
-// 기다리는 중에 INT 나 TERM 을 받으면 도우미를 끝내고 Stopped 를 던진다. 신호를 받은 뒤에 부른 잠금(반납)은 끝까지 기다린다.
-async function locked<T>(lockFile: string, fn: () => T): Promise<T> {
-  const helper = spawn('perl', ['-e', LOCK_HELPER, lockFile], { stdio: ['pipe', 'pipe', 'pipe'], detached: true })
-  const closed = new Promise<void>((resolve) => helper.once('close', () => resolve()))
-  helper.stdin.on('error', () => {})
-  let acquired = false
-  let stop: (() => void) | undefined
-  try {
-    await new Promise<void>((resolve, reject) => {
-      let out = ''
-      let err = ''
-      if (!stopSignal) {
-        stop = () => {
-          if (acquired) return
-          reject(new Stopped('queue.lock 을 기다리는 중에 멈췄다'))
-          helper.kill('SIGTERM')
-        }
-        wakers.add(stop)
-      }
-      helper.stdout.on('data', (chunk: Buffer) => {
-        out += chunk.toString('utf8')
-        if (out.includes('locked\n')) {
-          acquired = true
-          resolve()
-        }
-      })
-      helper.stderr.on('data', (chunk: Buffer) => {
-        err += chunk.toString('utf8')
-      })
-      helper.once('error', (e: Error) => reject(new Error(`queue.lock 을 잡을 perl 을 띄우지 못했다: ${e.message}`)))
-      helper.once('exit', (code) => reject(new Error(`queue.lock 을 잡지 못했다(perl 종료 코드 ${code}): ${err.trim()}`)))
-    })
-    return fn()
-  } finally {
-    if (stop) wakers.delete(stop)
-    helper.stdin.end()
-    if (helper.pid !== undefined) await closed
-  }
+// queue.lock 을 잡은 채로 fn 을 부른다(lib/flock.ts). 기다리는 중에 INT 나 TERM 을 받으면 Stopped 를 던진다
+function locked<T>(lockFile: string, fn: () => T): Promise<T> {
+  return lockedFile(lockFile, fn, {
+    stopped: () => stopSignal !== null,
+    add: (wake) => wakers.add(wake),
+    remove: (wake) => wakers.delete(wake),
+    error: () => new Stopped('queue.lock 을 기다리는 중에 멈췄다'),
+  })
 }
 
 // 하나의 파일 잠금 아래 등록과 선점을 처리해 pid 기록이 중간에 드러나지 않는다.
