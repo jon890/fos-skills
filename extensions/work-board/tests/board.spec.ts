@@ -629,6 +629,15 @@ test('feature-advance 는 지문이 맞을 때만 PR 과 단계 줄을 함께 �
   assert.equal(readFileSync(file, 'utf8'), after)
 })
 
+test('feature-advance 는 더할 단계를 맡은 열린 줄이 있으면 줄을 더하지 않는다', () => {
+  const original = { id: 'a', status: 'doing', pr: '77', details: rows(['1. 기능 technical-design', false], ['2. 기능 implementation 1/4', false]) }
+  write(original)
+  const result = board('feature-advance', 'a', '--pr', '77', '--done', '1', '--add', '[ask] 기능 implementation 1/1', '--status', 'doing', '--if-rev', linesRev(original))
+  assert.equal(result.code, 0, result.stderr)
+  assert.equal(item('a')['merged-pr'], 77)
+  assert.deepEqual(item('a').details, rows(['1. 기능 technical-design', true], ['2. 기능 implementation 1/4', false]))
+})
+
 test('clear-done 은 worker 의 남은 기능 단계 번호를 맞춘다', () => {
   write({ id: 'a', status: 'doing', details: rows(['1. 기능 spec', true], ['2. 기능 technical-design', false]),
     workers: [{ worktree: 'wt', 'feature-steps': '1,2' }] })

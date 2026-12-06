@@ -104,7 +104,7 @@ import { LockTimeout, withFileLock, type Lock } from '../../../modules/file-lock
 import { FIELDS, GET_FIELDS, LEAD_MARK, adoptsAskStage, stepSource, fieldText, itemTitle, linesRev, normalizeLine, normalizeLines, type Line } from '../../../modules/work-board/item.ts'
 import { defaultBoardPath } from '../../../modules/work-board/path.ts'
 import { isBoardPriority } from '../../../modules/work-board/priority.ts'
-import { featureStageLineHead } from '../../../skills/orch/scripts/core/feature-stages.ts'
+import { featureStageLineHead, featureStageOfLine, openFeatureStageLine } from '../../../skills/orch/scripts/core/feature-stages.ts'
 
 export { parseEventTag } from '../hooks/event-tags.js'
 import { STEP, parseEventTag, stageTag, withEventTag } from '../hooks/event-tags.js'
@@ -967,7 +967,9 @@ function apply(a: Args, board: Board): boolean | View | { deleted: unknown[] } |
       if (number !== undefined && done.delete(number)) line.done = true
     }
     if (done.size) throw new Refused(`끝낼 단계가 없다: ${id}`)
-    if (a.advanceAdd) {
+    // 더할 단계를 이미 맡은 열린 줄(미리 적은 `기능 implementation 2/4` 등)이 있으면 더하지 않고 그 줄을 다음 단계로 둔다
+    const addStage = a.advanceAdd ? featureStageOfLine(`1. ${a.advanceAdd}`) : undefined
+    if (a.advanceAdd && !(addStage && openFeatureStageLine(lines, addStage))) {
       refuseLine(a.advanceAdd)
       const number = Math.max(0, ...lines.map((line) => parseStep(line)?.[0] ?? 0)) + 1
       lines.push({ text: `${number}. ${a.advanceAdd}`, done: false })
