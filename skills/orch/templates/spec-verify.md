@@ -18,6 +18,7 @@ permissions: []
 
 <!-- PR 전 검증은 pr을 빼고 target: "<구현 브랜치> <커밋 SHA>"와 board: {id: "<항목 id>"}를 쓴다. SHA를 생략하면 브랜치 끝을 검증한다. -->
 <!-- 검증 전용 브랜치와 워크트리를 쓴다. 허락받은 외부 쓰기가 있으면 permissions에 적는다. -->
+<!-- worker 대신 하위 에이전트로 검증하면 이 양식을 쓰지 않는다. 하위 에이전트는 `orch worktree verify-add --name <이름> --sha <커밋>` 으로 워크트리를 만들고 끝나면 `orch worktree verify-remove --name <이름>` 으로 지운다. 지시 예시는 references/verification.md 의 「검증 하위 에이전트의 워크트리」 다. -->
 
 ## 할 일
 
