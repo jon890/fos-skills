@@ -161,7 +161,7 @@
 //     branch   워크트리의 현재 브랜치. 없으면 null
 //     agent, model, effort   WORKER_ARGS 의 값. 없으면 null
 //
-// 종료 코드: 0 LAUNCHED, 1 STALLED-START, LAUNCH-WAITING-PERSON, 거부, 실행 실패, before-launch 가 막음, 리뷰 PR head 를 받거나 꺼내지 못함, 2 사용법 오류, orch 폴더 미이전, 설정 파일 오류,
+// 종료 코드: 0 LAUNCHED, LAUNCH-QUEUED, 1 STALLED-START, LAUNCH-WAITING-PERSON, 거부, 실행 실패, before-launch 가 막음, 리뷰 PR head 를 받거나 꺼내지 못함, 2 사용법 오류, orch 폴더 미이전, 설정 파일 오류,
 //            3 --terminal 의 터미널이 에이전트를 인식하지 못함(agent_unconfigured),
 //            4 --agent 에 없는 --model, 그 모델이 지원하지 않는 --effort, `후보 밖:` 으로 고른 낡은 세대(MODEL-OUTDATED)(worktree 를 만들기 전에 멈춘다),
 //            5 spec-lint 가 막을 발견을 냈고 --lint-ack 이 없거나, 「보드」 발견을 냈다(worktree 를 만들기 전에 멈춘다)
@@ -213,6 +213,8 @@ import { parseModelTurn, takeModelTurn, type ModelTurn } from '../lib/model-turn
 import type { Provider } from '../lib/worker-account.ts'
 import { limitRowOf, readSelectionTable } from '../lib/limit-table.ts'
 import { launchLimits } from '../lib/launch-limits.ts'
+import { admitLaunch } from '../lib/launch-queue.ts'
+import type { WorkerLease } from '../lib/machine-capacity.ts'
 import { chooseWithinLimits, refusalLines } from '../core/model-limits.ts'
 import { keepHookTrust, pendingSummary, type HookTrust } from '../lib/codex-hook-trust.ts'
 import type { Candidate } from '../lib/spec.ts'
@@ -1079,11 +1081,17 @@ export function missingSpecMessage(spec: string, trashRoot = process.env.ORCH_TR
   return `거부: 지시서 파일이 없다: ${spec}. ${where}`
 }
 
-export function main(argv: string[], runner?: Runner, asyncRunner: typeof runAsync = runAsync): Promise<number> {
-  return runner ? withRun(runner, () => executeMain(argv, asyncRunner)) : executeMain(argv, asyncRunner)
+export async function main(argv: string[], runner?: Runner, asyncRunner: typeof runAsync = runAsync): Promise<number> {
+  const admission: { lease?: WorkerLease } = {}
+  const execute = () => executeMain(argv, asyncRunner, admission)
+  try {
+    return await (runner ? withRun(runner, execute) : execute())
+  } finally {
+    admission.lease?.finish()
+  }
 }
 
-async function executeMain(argv: string[], execute: typeof runAsync): Promise<number> {
+async function executeMain(argv: string[], execute: typeof runAsync, admission: { lease?: WorkerLease }): Promise<number> {
   const a = parse(argv)
   if (a === 'help') {
     out(USAGE)
@@ -1216,6 +1224,17 @@ async function executeMain(argv: string[], execute: typeof runAsync): Promise<nu
     }
     if (registered === null) err(`경고: 저장소가 Orca 에 등록됐는지 확인하지 못해 그대로 진행한다: ${orcaRepo}`)
   }
+  const local = remoteSelector
+    ? remoteSelector.option === '--environment' && remoteSelector.args[1] === 'local'
+    : !process.env.ORCA_PAIRING_CODE && (!process.env.ORCA_ENVIRONMENT || process.env.ORCA_ENVIRONMENT === 'local')
+  if (local) {
+    const capacity = await admitLaunch(retryRepo, { command: 'launch', spec: realPath(a.spec), args: argv, cwd: process.cwd() })
+    if ('id' in capacity) {
+      out(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}`)
+      return 0
+    }
+    admission.lease = capacity.lease
+  }
   const reserved = await reserveNumbers(a, retryRepo, execute)
   if (reserved !== null) return reserved
 
@@ -1295,9 +1314,6 @@ async function executeMain(argv: string[], execute: typeof runAsync): Promise<nu
     else if (ssh.status === 'failed') err(`경고: ssh-agent 설정을 건너뛴다. ${ssh.reason}`)
     else if (ssh.reason.startsWith('core.sshCommand')) err(`SSH-AGENT 건너뜀: ${ssh.reason}`)
   }
-  const local = remoteSelector
-    ? remoteSelector.option === '--environment' && remoteSelector.args[1] === 'local'
-    : !process.env.ORCA_PAIRING_CODE && (!process.env.ORCA_ENVIRONMENT || process.env.ORCA_ENVIRONMENT === 'local')
   let sshInstruction = ''
   if (codex && local) {
     const shellSsh = configureShellSshAgent(worktree, process.env.SSH_AUTH_SOCK)
@@ -1394,6 +1410,7 @@ async function executeMain(argv: string[], execute: typeof runAsync): Promise<nu
         // 원격 PR 을 조회하는 동안 사용자 선택이 바뀔 수 있다.
         if (limitOverride && decided.accountsChanged()) return accountChanged()
       }
+      admission.lease?.starting()
       let result = await call(['orchestration', 'worker-start', ...args, '--json'], LONG_MS)
       // worktree list 에 보인 직후에도 Orca 가 그 워크트리를 아직 고르지 못해 selector_not_found 로 끝나는 일이 있다.
       // 그 오류만 한 번 다시 부른다. 다른 오류는 다시 불러도 같은 결과라 그대로 멈춘다.
@@ -1447,6 +1464,8 @@ async function executeMain(argv: string[], execute: typeof runAsync): Promise<nu
     const launchedAt = Date.now()
     const result = await start([...runArgs, ...(a.task ? ['--task', a.task, ...(a.retryOf ? ['--retry-of', a.retryOf] : [])] : ['--spec', workerSpecLine]), '--worktree', `path:${worktree}`, ...passthru])
     const failed = result.code !== 0 ? failedStartOf(result.stdout) : null
+    const startedDispatch = failed?.dispatch || jget(result.stdout, 'dispatch.id|dispatchId|worker.dispatchId')
+    if (startedDispatch) admission.lease?.identify(startedDispatch)
     // 머리 주석의 「사람 대기」. 신뢰 화면 같은 첫 화면 대기는 worker 가 이미 떠 있어 보드와 기록을 남기고 사람에게 넘긴다
     const waiting = failed?.dispatch && failed.blockedReason && PERSON_WAITS.has(failed.blockedReason) ? failed.blockedReason : null
     if (result.code !== 0 && !waiting) {

@@ -107,6 +107,7 @@
 //     9. 충돌 처리. steps/conflicts.ts. 끝난 dispatch 에 이어 쓰면 65분까지 걸려 마지막에 둔다. 밀리는 것은 다음 틱뿐이다
 //     9-1. 최신화. steps/refresh.ts. 충돌 처리가 받은 base 와 PR HEAD 를 쓰므로 그 뒤에 둔다
 //     10. 자리 보유 확인. steps/heavy-slot.ts
+//     10-1. worker 띄우기 대기 확인. steps/launch-queue.ts
 //     11. 미답변 질문 확인. steps/unanswered.ts
 //     12. 모아 보내기와 완료 보고·끊긴 worker 확인. steps/reports.ts
 //     13. 답 없는 요청 알림. steps/requests.ts
@@ -185,6 +186,7 @@ import { iso, log, oneLine } from './steps/shared.ts'
 import { notifyStepReady } from './steps/step-ready.ts'
 import { runStepChecks } from './steps/step-checks.ts'
 import { checkStalls } from './steps/stalls.ts'
+import { checkLaunchQueue } from './steps/launch-queue.ts'
 import { fireTick } from './steps/tick-event.ts'
 import { checkUnanswered } from './steps/unanswered.ts'
 import { notifyUnacked } from './steps/requests.ts'
@@ -266,6 +268,7 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
     if (!ghTickOffline()) collect(state, await settleConflicts(ctx, state))
     if (!ghTickOffline()) collect(state, await refreshPrs(ctx, state))
     collect(state, await checkHeavySlot(ctx, state))
+    collect(state, await checkLaunchQueue(ctx))
     collect(state, await checkUnanswered(ctx, state))
     collect(state, await checkReports(ctx, state))
     collect(state, await notifyUnacked(ctx, state))

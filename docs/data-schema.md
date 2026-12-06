@@ -193,6 +193,7 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 
 | 경로 | 담는 것 | 지우는 때 |
 | --- | --- | --- |
+| `queue/launch-wait.json` | 저장소의 worker 띄우기 대기 목록. 인자와 등록 순서, 알림 결과는 [worker 대기 목록 설계](features/machine-load/design.md#worker-대기-목록pr2) 를 따른다 | 상주 루프가 결과를 알린 뒤 뺀다. 대기 중에는 `orch worker wait-drop <id>` 로 뺀다 |
 | `state/approvals.json` | 승인 대기. 저장 꼴과 상태는 [승인 설계의 저장 꼴](features/board-approval/design.md#저장-꼴)이 소유한다. 잠금 안에서 옆 파일에 쓰고 이름을 바꾼다 | 쓰기마다 끝난 지 7일이 지난 기록을 지운다. 열린 기록과 마지막 버전 번호는 남긴다 |
 | `state/approvals.json.lock` | 승인 파일 잠금. [보드 쓰기 잠금](adr/029-board-write-lock.md)의 `withFileLock` 규약을 쓴다 | 쓰기를 끝내면 푼다. 30초 넘은 잠금은 넘겨받는다 |
 | `state/auto-merge.json` | 상주 루프의 자동 머지 기록. `ready`(PR 번호에서 `{"head", "at"}` 로. 그 HEAD 에서 준비를 처음 본 시각), `tried`(`<PR>@<HEAD>` 에서 건 시각으로. 같은 HEAD 는 다시 걸지 않는다. 큐가 `QUEUE-DUP` 나 `QUEUE-CLAIM-FAIL` 로 걸지 못하고 끝났으면 그때 건 PR 의 항목을 지워 다시 건다), `clashes`(`<PR>@<HEAD>` 에서 알린 `MIGRATION-CLASH` 이유로), `unreviewed`(`<PR>@<HEAD>` 에서 `AUTO-MERGE-NO-REVIEW` 를 쓴 시각으로. 같은 HEAD 는 다시 알리지 않는다), `blocked`(PR 번호에서 `{"head", "since", "fired"}` 로), `queue`(루프가 건 큐 하나. `{"pid", "log", "run", "prs", "at", "announced"}` 또는 null. `announced` 가 false 면 시작 알림을 다시 보낸다. 옛 기록에는 없다. `log` 는 아래 `state/auto-merge/` 의 파일이다), `joins`(그 큐가 도는 동안 넘긴 PR 마다 `{"pid", "log", "run", "pr", "head", "at"}`. `pid` 는 `merge-with-finish --join` 프로세스다. 옛 기록에는 없다). 틱 자식이 옆 파일에 쓰고 rename 한다 | 닫히거나 머지된 PR 의 항목은 틱이 뺀다. `blocked` 는 그 틱의 걸 후보에서 빠진 PR 의 항목도 지운다. `queue` 는 그 pid 가 끝난 것을 본 틱이 `AUTO-MERGE-END` 를 쓰고 비운다. `joins` 의 항목도 그 pid 가 끝난 것을 본 틱이 `AUTO-MERGE-END` 를 쓰고 지운다. 머지하지 못했으면 그 PR 의 `tried` 도 지운다 |
@@ -232,6 +233,7 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 | `repo-visibility.json` | 저장소마다 기억한 GitHub 공개 여부 `{<공통 git 폴더의 실제 경로>: {visibility, at}}`. visibility 는 `public`, `private`, `unknown`(읽지 못함), at 은 ms 다. 비공개 낱말 검사(worker 훅, 머지 전 검사, doctor)가 쓴다. 옆 파일에 쓴 뒤 rename 한다. 형식과 기한은 `skills/orch/scripts/lib/private-words.ts` 머리 주석이 소유한다 | 지우지 않는다. 읽은 값은 1시간, `unknown` 은 10분이 지나면 다음 조회가 덮는다 |
 | `heavy-slot/` | 맥 공용 무거운 검사 대기열. 등록 `<pid>.json`(`weight` 칸 포함), 잠금 `queue.lock`, 허용량 `allowance.state`(`{capacity, raisedAt}`). 모든 저장소가 함께 쓴다. 형식과 규칙은 `skills/orch/scripts/slot/heavy-slot.ts` 머리 주석이 소유한다 | 끝난 pid 의 등록은 다음 검사가 회수한다. 허용량은 기다리는 검사가 없을 때 반납하면 줄어든다 |
 | `capacity/` | 맥 상태 판단의 기록. 잠금 `lock`, 최근 3분 표본 `samples.json`, 열림과 닫힘 상태 `state.json`, 판단마다 한 줄인 `log.jsonl`(CPU 여유, 메모리 free, 1분 load, 상태), 기록 정리 시각 `log-pruned`. 형식은 `skills/orch/scripts/lib/machine-capacity.ts` 머리 주석이 소유한다 | 표본은 3분, `log.jsonl` 은 하루가 지나면 지운다. 깨진 파일은 지우고 닫힘에서 다시 시작한다 |
+| `worker-launch/` | 모든 저장소가 공유하는 worker 띄우기 잠금, 마지막 증원 `allowance.json`, Orca 목록에 반영되기 전 자리 예약 `start-*.json` | 다음 요청이 확인한 시작이나 시한이 지난 기록을 회수한다 |
 | `codex-latest.json` | `orch doctor` 가 읽은 Codex CLI 최신 버전 `{version, at}`(ms). `skills/orch/scripts/doctor/codex-version.ts` 가 쓴다 | 12시간이 지나면 다음 doctor 가 다시 읽어 덮는다 |
 
 루프 알림은 Orca 의 Run 메일함이 소유한다. `source: orch-loop`, `kind`, `pr` payload 로 구분한다. 종류는 알림을 내는 `skills/orch/scripts/loop/steps/` 의 단계 파일과 `loop/lifecycle.ts`, `loop/model-watch.ts` 가, 전송 실패 처리는 `lib/notice-transport.ts` 가 소유한다.

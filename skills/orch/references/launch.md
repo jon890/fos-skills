@@ -97,6 +97,15 @@ orch worker launch --spec "$SPEC_FILE" --worktree "$WORKTREE" \
 receipt 에 dispatch 와 Task 가 있으면 띄운 기록을 남기고 stderr 에 `--task <Task> --retry-of <dispatch>` 를 낸다. 그 값으로 「시작 직후 실패」 대로 같은 Task 를 다시 띄운다.
 receipt 의 `blockedReason` 이 `agent-trust-workspace` 이면 실패가 아니라 사람 대기다. worker 가 떠서 신뢰 화면에서 기다리므로 `LAUNCH-WAITING-PERSON <dispatch> <터미널> <워크트리> <이유>` 를 내고, 멈춤과 같이 보드 항목과 기록을 남긴 뒤 종료 코드 1 로 끝난다. 아래 「첫 화면에서 멈춤」 대로 사용자에게 그 터미널에서 고르게 하고, 새로 띄우지 않는다.
 
+## 띄우기 대기 목록
+
+`orch worker launch` 와 `orch worker resume` 은 맥이 바쁘거나, 맥 전체 worker 상한에 찼거나, worker 수를 늘린 뒤 2분이 지나지 않았으면 `LAUNCH-QUEUED <id> <이유>` 를 내고 끝난다. 이미 끝난 worker 의 자리를 채울 때는 2분을 기다리지 않는다. 맥 상태와 worker 상한은 [머신 설정](../../../docs/features/machine-load/design.md#머신-설정) 을 따른다.
+
+- `orch worker wait-list` 로 이 저장소의 대기 요청을 본다. `--json` 으로 인자와 등록 시각도 볼 수 있다.
+- `orch worker wait-drop <id>` 로 아직 띄우지 않은 요청을 뺀다.
+- 상주 루프가 열림을 확인하면 자기 목록의 맨 앞을 다시 시도하고 주 Run 에 결과를 보낸다. 30분을 기다린 요청은 한 번 알린다.
+- 실행 중 루프가 끊기면 같은 요청을 다시 띄우지 않고 확인이 필요하다고 알린다.
+
 ## 띄운 직후 확인
 
 - `worker-start` 응답의 `launch.effective`(기본 출력의 `LAUNCH-EFFECTIVE` 줄)에서 그 띄우기에 쓴 에이전트, 모델, effort를 확인한다. 기본 출력의 `LAUNCHED <dispatch> <터미널> <워크트리>` 에서 터미널을 읽는다

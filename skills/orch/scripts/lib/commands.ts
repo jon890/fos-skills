@@ -130,6 +130,11 @@ const ROWS: Row[] = [
   },
   // Run 은 옛 dispatch 의 runId 를 쓴다. 문맥이 지금 Run 을 채우면 다른 Run 의 worker 를 엉뚱한 Run 으로 잇는다
   { group: 'worker', verb: 'resume', script: 'worker/resume-worker.ts', context: ['repo'], usage: 'orch worker resume --dispatch <id>' },
+  { group: 'worker', verb: 'wait-list', script: 'worker/launch-wait.ts', prepend: ['list'], context: ['repo'], usage: 'orch worker wait-list [--json]' },
+  {
+    group: 'worker', verb: 'wait-drop', script: 'worker/launch-wait.ts', prepend: ['drop'], context: ['repo'],
+    positional: { flag: '--id', repeat: false, required: true, what: '대기 항목 ID' }, usage: 'orch worker wait-drop <id>',
+  },
   // Run 은 지금 코디네이터의 Run(run-current)이다. 옛 dispatch 의 Run 과 다르면 스크립트가 거부해 다른 Run 의 worker 를 다시 띄우지 않는다
   {
     group: 'worker', verb: 'relaunch', script: 'worker/relaunch-worker.ts', context: ['run', 'repo'], required: ['run'], runFrom: 'run-current',

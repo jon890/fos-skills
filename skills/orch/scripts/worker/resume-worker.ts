@@ -58,6 +58,8 @@ import { orchWord } from '../lib/commands.ts'
 import { real } from '../lib/fs.ts'
 import { mainCheckout } from '../lib/git.ts'
 import { readLaunch, recordLaunch } from '../lib/launched.ts'
+import { admitLaunch } from '../lib/launch-queue.ts'
+import type { WorkerLease } from '../lib/machine-capacity.ts'
 import { relinkBoard } from '../lib/board-relink.ts'
 import { orca, orcaJson } from '../lib/orca.ts'
 import { emit } from '../lib/output.ts'
@@ -303,10 +305,7 @@ async function waitAgent(handle: string, agent: Agent, until: number): Promise<{
   }
 }
 
-async function resume(dispatchId: string, runFlag: string | undefined, repo: string, timeoutMs: number): Promise<number> {
-  const started = Date.now()
-  const deadline = started + timeoutMs
-  const again = `${orchWord()} worker resume --dispatch ${shQuote(dispatchId)}`
+async function resume(dispatchId: string, runFlag: string | undefined, repo: string, timeoutMs: number, admission: { lease?: WorkerLease }): Promise<number> {
   const target = judge(dispatchId, runFlag, repo)
   if (target.agent === 'codex') {
     const checked = checkLaunchSettings({ agent: target.agent, model: target.model, effort: target.effort })
@@ -315,6 +314,21 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   }
   const dir = join(ensure('state', repo), 'resume', dispatchId)
   lock(dir)
+  const capacity = await admitLaunch(repo, {
+    command: 'resume', spec: readLaunch(repo, dispatchId)?.spec ?? null, args: process.argv.slice(2), cwd: process.cwd(),
+  }).catch((error: unknown) => {
+    rmSync(join(dir, LOCK), { force: true })
+    throw error
+  })
+  if ('id' in capacity) {
+    rmSync(join(dir, LOCK), { force: true })
+    emit(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}`)
+    return 0
+  }
+  admission.lease = capacity.lease
+  const started = Date.now()
+  const deadline = started + timeoutMs
+  const again = `${orchWord()} worker resume --dispatch ${shQuote(dispatchId)}`
   emit(`RESUME-TARGET ${dispatchId} kind=${target.kind} task=${target.task} worktree=${target.worktree} agent=${target.agent}`)
   if (target.kind === 'limited') emit(['RESUME-SCREEN', ...target.screen.map((line) => `  ${line}`)].join('\n'), [], { fix: true })
   const pluginDir = target.kind === 'limited' && target.agent === 'claude' && target.oldTerminal ? oldPluginDir(target.oldTerminal) : null
@@ -359,6 +373,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     // 5. 출발 신호
     // 내용은 이번 실행의 nonce 다. 앞 실행의 고아 실행기는 이 go 로 출발하지 않는다
     stage = 'start-agent'
+    admission.lease.starting()
     writeFileSync(join(dir, GO), nonce)
     // 6. 에이전트 준비
     const ready = await waitAgent(fresh, target.agent, deadline)
@@ -392,6 +407,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   }
   const result = objectOr(receipt.result)
   const newDispatch = text(objectOr(result.dispatch).id) || text(result.dispatchId) || text(objectOr(result.worker).dispatchId)
+  if (newDispatch) admission.lease.identify(newDispatch)
   if (linked.code !== 0 || receipt.ok !== true || !newDispatch) {
     // receipt 의 잔여 자원과 request id 를 자르지 않는다(adopt-sessions, launch-worker 와 같다)
     const detail = `${linked.stdout} ${linked.stderr}`.trim().replace(/\s+/g, ' ')
@@ -446,8 +462,9 @@ async function main(): Promise<number> {
   if (!repo) { process.stderr.write('MAIN-TARGET-UNKNOWN 실제 worker 저장소를 확인하지 못했다\n'); return 1 }
   const mainGuard = guardWrite(repo, 'worker resume', values['not-main'], { dispatch: values.dispatch })
   if (mainGuard.code !== 0) return mainGuard.code
+  const admission: { lease?: WorkerLease } = {}
   try {
-    return await resume(dispatch, values.run, repo, timeoutMs)
+    return await resume(dispatch, values.run, repo, timeoutMs, admission)
   } catch (error) {
     if (!(error instanceof Fail)) {
       emit(`RESUME-FAIL target ${(error as Error).message}`)
@@ -457,6 +474,8 @@ async function main(): Promise<number> {
     emit(`RESUME-FAIL ${error.stage} ${error.message}`, [], { fix: true })
     emit(`NEXT ${error.next}`)
     return error.code
+  } finally {
+    admission.lease?.finish()
   }
 }
 
