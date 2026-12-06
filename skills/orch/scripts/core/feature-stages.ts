@@ -1,17 +1,22 @@
 import { prNumbers, type BoardItem, type BoardStep } from './board-details.ts'
 import { boardWorkerRows } from './board-workers.ts'
 
-const ORDER = ['spec', 'technical-design', 'implementation', 'verify', 'docs-consolidate'] as const
+export const ORDER = ['spec', 'technical-design', 'implementation', 'verify', 'docs-consolidate'] as const
 type StageName = typeof ORDER[number]
 export type FeatureStage = { name: StageName; part?: number; total?: number }
 
 export function parseFeatureStages(text: string): FeatureStage[] | null {
+  const result = parseFeatureStagesWithError(text)
+  return 'stages' in result ? result.stages : null
+}
+
+export function parseFeatureStagesWithError(text: string): { stages: FeatureStage[] } | { invalidToken: string } {
   const tokens = text.trim().split(/\s+/)
   const stages: FeatureStage[] = []
   for (let i = 0; i < tokens.length; i++) {
     const name = tokens[i] as StageName
     const index = ORDER.indexOf(name)
-    if (index < 0 || (stages.length && index !== ORDER.indexOf(stages.at(-1)!.name) + 1)) return null
+    if (index < 0 || (stages.length && index !== ORDER.indexOf(stages.at(-1)!.name) + 1)) return { invalidToken: name }
     if (name !== 'implementation') {
       stages.push({ name })
       continue
@@ -19,13 +24,13 @@ export function parseFeatureStages(text: string): FeatureStage[] | null {
     const fraction = /^([1-9]\d*)\/([1-9]\d*)$/.exec(tokens[i + 1] ?? '')
     const part = fraction ? Number(fraction[1]) : 1
     const total = fraction ? Number(fraction[2]) : 1
-    if (!Number.isSafeInteger(total) || !Number.isSafeInteger(part) || part > total) return null
+    if (!Number.isSafeInteger(total) || !Number.isSafeInteger(part) || part > total) return { invalidToken: tokens[i + 1] }
     if (fraction) i++
     stages.push({ name, part, total })
   }
   const impl = stages.find((stage) => stage.name === 'implementation')
-  if (impl && impl.part! < impl.total! && stages.at(-1)?.name === 'docs-consolidate') return null
-  return stages
+  if (impl && impl.part! < impl.total! && stages.at(-1)?.name === 'docs-consolidate') return { invalidToken: 'docs-consolidate' }
+  return { stages }
 }
 
 export function featureStageText(stage: FeatureStage): string {
