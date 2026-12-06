@@ -2,9 +2,13 @@
 // 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
 
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { setup, threadsResponse, type Rule } from './helpers.ts'
+
+const PLUGIN_VERSION = JSON.parse(readFileSync(join(import.meta.dirname, '../../..', '.claude-plugin/plugin.json'), 'utf8')).version as string
+const VERSION_LINE = new RegExp(`^review_threads\\.ts ${PLUGIN_VERSION.replace(/[.]/g, '\\.')}\\n`)
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
 const COMMAND = ['node', join(import.meta.dirname, '..', 'scripts', 'review_threads.ts')]
@@ -226,6 +230,15 @@ describe('carried', () => {
   test('--marker 에 값이 없으면 2', (t) => {
     const s = setup(t)
     assert.equal(rt(s, ['carried', 'o', 'r', '7', '--marker']).code, 2)
+  })
+
+  test('--marker 값이 하이픈으로 시작해도 모르는 옵션으로 거절하지 않는다', (t) => {
+    const s = setup(t)
+    s.gh.setRules([{ match: ['graphql'], stdout: carriedResponse([['T1', false, ['- 다음 PR']]]) }])
+    const done = rt(s, ['carried', 'o', 'r', '7', '--marker', '- 다음 PR'])
+    assert.equal(done.code, 0, done.stderr)
+    assert.equal(JSON.parse(done.stdout).id, 'T1')
+    assert.ok(s.gh.calls().length > 0)
   })
 
   test('스레드가 100건을 넘으면 첫 줄에 경고', (t) => {
@@ -596,10 +609,15 @@ describe('reply-batch', () => {
       const done = rt(s, ['reply-batch', '--repo', 'o/r', s.write('m.txt', text)])
       assert.equal(done.code, 2, text)
       assert.match(done.stderr, message)
+      assert.match(done.stderr, VERSION_LINE)
+      assert.match(done.stderr, /예시: node review_threads\.ts reply-batch --repo owner\/repo --pr 1 map\.json/)
+      assert.match(done.stderr, /예시: node review_threads\.ts reply-batch --repo owner\/repo --pr 1 map\.tsv/)
     }
     const missing = rt(s, ['reply-batch', '--repo', 'o/r', join(s.root, 'none.tsv')])
     assert.equal(missing.code, 2)
     assert.match(missing.stderr, /map 파일을 읽을 수 없다/)
+    assert.match(missing.stderr, /map\.json/)
+    assert.match(missing.stderr, /map\.tsv/)
     assert.equal(rt(s, ['reply-batch', '--pr', 'x', 'm.txt']).code, 2)
     assert.equal(s.gh.calls().length, 0)
   })
@@ -739,7 +757,55 @@ describe('사용법', () => {
     for (const args of [[], ['frob']]) {
       const done = rt(s, args)
       assert.deepEqual([done.code, done.stdout], [2, ''])
+      assert.match(done.stderr, VERSION_LINE)
       assert.match(done.stderr, /list/)
+      assert.match(done.stderr, /예시: node review_threads\.ts reply-batch /)
+      assert.match(done.stderr, /예시: node review_threads\.ts reply /)
+      assert.match(done.stderr, /예시: node review_threads\.ts resolve /)
+      assert.match(done.stderr, /예시: node review_threads\.ts show /)
     }
+  })
+
+  test('모르는 옵션은 2 와 그 명령의 예시', (t) => {
+    const s = setup(t)
+    const cases: [string[], RegExp][] = [
+      [['reply-batch', '--nope', 'map.json'], /예시: node review_threads\.ts reply-batch /],
+      [['reply', '--nope', 'T1', 'body.md'], /예시: node review_threads\.ts reply /],
+      [['show', '--nope', 'T1'], /예시: node review_threads\.ts show /],
+      [['resolve', '--nope', 'T1'], /예시: node review_threads\.ts resolve /],
+    ]
+    for (const [args, example] of cases) {
+      const done = rt(s, args)
+      assert.equal(done.code, 2, args.join(' '))
+      assert.equal(done.stdout, '')
+      assert.match(done.stderr, VERSION_LINE)
+      assert.match(done.stderr, /모르는 옵션: --nope/)
+      assert.match(done.stderr, example)
+    }
+    const batch = rt(s, ['reply-batch', '--nope', 'map.json'])
+    assert.match(batch.stderr, /map\.json/)
+    assert.match(batch.stderr, /map\.tsv/)
+    assert.equal(s.gh.calls().length, 0)
+  })
+
+  test('빠진 인자는 2 와 그 명령의 예시', (t) => {
+    const s = setup(t)
+    const cases: [string[], RegExp][] = [
+      [['reply-batch'], /예시: node review_threads\.ts reply-batch /],
+      [['reply', 'T1'], /예시: node review_threads\.ts reply /],
+      [['show'], /예시: node review_threads\.ts show /],
+      [['resolve'], /예시: node review_threads\.ts resolve /],
+    ]
+    for (const [args, example] of cases) {
+      const done = rt(s, args)
+      assert.equal(done.code, 2, args.join(' '))
+      assert.equal(done.stdout, '')
+      assert.match(done.stderr, VERSION_LINE)
+      assert.match(done.stderr, example)
+    }
+    const batch = rt(s, ['reply-batch'])
+    assert.match(batch.stderr, /map\.json/)
+    assert.match(batch.stderr, /map\.tsv/)
+    assert.equal(s.gh.calls().length, 0)
   })
 })
