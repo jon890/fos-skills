@@ -188,7 +188,7 @@ describe("run-tests", { concurrency: true }, () => {
     const second = await runner(root, ["--shard", "2/2", "t/"]);
     assert.equal(second.code, 0, second.out + second.err);
     assert.match(second.out, /^통과 t\/b\.spec\.ts /m);
-    assert.match(second.out, /^결과: 통과 1, 실패 0, 전체 1, /m);
+    assert.match(second.out, /^결과: 통과 1, 실패 0, 전체 1, 걸린 시간 [\d.]+s, shard 2\/2$/m);
   });
 
   test("폴더를 인자로 주면 그 아래 *.spec.ts 다", async () => {

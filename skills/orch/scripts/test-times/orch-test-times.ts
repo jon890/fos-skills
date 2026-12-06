@@ -8,7 +8,7 @@
 //         로컬 전체 실행의 요약 하나를 기록에 더한다. 판단에는 쓰지 않는다. `TEST-TIMES-RECORDED local` 이고, 끝 줄이 없으면 `TEST-TIMES-INCOMPLETE` 와 1 이다
 //     orch test-times record --source ci --run-id <ID> --summary <파일> [--summary <파일> …] [--format run-tests|junit] [--sha SHA] [--at ISO] [--repo DIR]
 //         CI 실행 하나의 결과 파일(shard 마다 하나)을 손으로 더한다. 형식은 --format, 없으면 설정의 test_times.format 이다.
-//         끊긴 shard 가 있으면 `TEST-TIMES-INCOMPLETE` 와 1, 같은 run 이 이미 있으면 `TEST-TIMES-DUPLICATE <run>` 이다
+//         끊긴 shard 나 빠진 몫(끝 줄의 shard I/N)이 있으면 `TEST-TIMES-INCOMPLETE` 와 1, 같은 run 이 이미 있으면 `TEST-TIMES-DUPLICATE <run>` 이다
 //     orch test-times top [--limit N] [--repo DIR]
 //         CI 기록의 최근 중앙값 상위 목록. 줄마다 `<초>s <이름> (<기록 수>회)`. 기록이 없으면 `TEST-TIMES-NONE` 이다
 //     orch test-times check [--repo DIR]
@@ -18,7 +18,7 @@
 // 종료 코드: 0 성공, 1 기록하지 못함(끊긴 요약), 2 사용법이나 설정 오류
 
 import { parseArgs } from 'node:util'
-import { judge, mergeShards, reasonText, testTimesSettings, topFiles, TOP_LIMIT } from '../core/test-times.ts'
+import { allShards, judge, mergeShards, reasonText, testTimesSettings, topFiles, TOP_LIMIT } from '../core/test-times.ts'
 import type { Machine } from '../core/test-times.ts'
 import { expandArgs } from '../lib/args.ts'
 import { loadConfig } from '../lib/config.ts'
@@ -72,7 +72,7 @@ async function record(repo: string, v: Record<string, unknown>): Promise<number>
   const format = (v.format as string | undefined) ?? testTimesSettings(loadConfig(repo)).format
   if (format !== 'run-tests' && format !== 'junit') throw new Usage('--format 은 run-tests 나 junit 이다')
   const shards = readShards(summaries, format)
-  if (shards.some((shard) => !shard.complete)) {
+  if (!allShards(shards)) {
     console.log('TEST-TIMES-INCOMPLETE')
     return 1
   }

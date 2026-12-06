@@ -59,7 +59,7 @@
 //
 // 결과 폴더에는 단계별 로그와 summary.txt 를 쓴다. summary.txt 는 node 파일과 tsc 가 끝날 때마다
 // 한 줄씩 늘고(`통과 <이름> <초>s`, `실패 <이름> <초>s (<이유>) 로그: <로그>`), 모두 끝나면
-// `결과: 통과 P, 실패 F, 전체 T, 걸린 시간 Ss` 끝 줄을 쓴다.
+// `결과: 통과 P, 실패 F, 전체 T, 걸린 시간 Ss` 끝 줄을 쓴다. --shard 로 돌았으면 끝 줄 뒤에 `, shard I/N` 을 붙인다.
 //
 // 종료 코드
 //   0  모두 통과했다 (--background 는 띄우는 데 성공했다)
@@ -503,7 +503,8 @@ async function run(opts: Options, cwd: string, preset?: Targets): Promise<number
     targets.node.length ? nodePhase(r, targets.node, opts.concurrency) : undefined,
     targets.plugin ? pluginPhase(r) : undefined,
   ]);
-  const end = `${END_PREFIX}통과 ${passed}, 실패 ${failed}, 전체 ${passed + failed}, 걸린 시간 ${seconds(started).toFixed(1)}s`;
+  // shard 로 돌았으면 끝 줄에 몫을 붙인다. 상주 루프가 모든 shard 의 요약을 받았는지 센다(skills/orch/scripts/lib/test-times.ts)
+  const end = `${END_PREFIX}통과 ${passed}, 실패 ${failed}, 전체 ${passed + failed}, 걸린 시간 ${seconds(started).toFixed(1)}s${opts.shard ? `, shard ${opts.shard.index}/${opts.shard.count}` : ""}`;
   appendFileSync(summary, end + "\n");
   console.log(end);
   if (opts.record) recordLocal(cwd, summary, machine);

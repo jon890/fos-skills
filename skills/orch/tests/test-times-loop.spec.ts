@@ -82,7 +82,7 @@ beforeEach(() => {
 })
 
 describe('CI 기록 모으기', () => {
-  test('모든 shard 가 끝까지 돈 실행만 기록하고, 취소, 끊긴 job, 끝 줄 없는 요약, artifact 없음은 건너뛰어 다시 내려받지 않는다(REQ1, DECISION13)', () => {
+  test('모든 shard 가 끝까지 돈 실행만 기록하고, 취소, 끊긴 job, 끝 줄 없는 요약, 빠진 shard, artifact 없음은 건너뛰어 다시 내려받지 않는다(REQ1, DECISION13)', () => {
     const at = (h: number) => new Date(NOW - h * 3600_000).toISOString()
     const t = setup({
       runs: [
@@ -91,18 +91,22 @@ describe('CI 기록 모으기', () => {
         { databaseId: 103, headSha: 'c', conclusion: 'cancelled', updatedAt: at(3) },
         { databaseId: 104, headSha: 'd', conclusion: 'success', updatedAt: at(2) },
         { databaseId: 105, headSha: 'e', conclusion: 'success', updatedAt: at(1) },
+        { databaseId: 106, headSha: 'f', conclusion: 'failure', updatedAt: at(0.5) },
       ],
       jobs: { 102: [{ name: 'Tests shard 1', conclusion: 'success' }, { name: 'Tests shard 2', conclusion: 'cancelled' }] },
-      artifacts: { 101: ['summary-shard1.txt', 'summary-shard2.txt'], 102: ['summary-shard1.txt'], 104: ['summary-shard1.txt', 'summary-cut.txt'] },
+      artifacts: { 101: ['summary-shard1.txt', 'summary-shard2.txt'], 102: ['summary-shard1.txt'], 104: ['summary-shard1.txt', 'summary-cut.txt'], 106: ['summary-shard1.txt'] },
     })
-    const got = t.tick()
-    assert.deepEqual(got.collected, { recorded: ['101'], skipped: ['102', '103', '104', '105'], error: null })
+    // 한 번 조회에 세 실행까지만 본다
+    assert.deepEqual(t.tick().collected, { recorded: ['101'], skipped: ['102', '103'], error: null })
+    assert.deepEqual(t.tick().collected, { recorded: [], skipped: ['104', '105', '106'], error: null })
     const [record] = readRecords(t.repo)
     assert.equal(record.run, '101')
     assert.equal(record.sha, 'a')
     assert.equal(record.totalSec, 712.4)
     assert.deepEqual(record.failed, ['skills/orch/tests/flaky.spec.ts'])
-    assert.match(t.calls(), /^run list --workflow ci\.yml --branch main --status completed/m)
+    assert.match(t.calls(), /^run list --workflow ci\.yml --branch main --event push --status completed/m)
+    // artifact 내려받기는 저장소 gh 캐시를 비우지 않는다(쓰기로 세면 캐시 세대 파일이 생긴다)
+    assert.equal(existsSync(join(t.repo, '.orch', 'state', 'gh', 'generation')), false)
     const before = t.calls().split('\n').filter((line) => line.startsWith('run download')).length
     assert.deepEqual(t.tick().collected, { recorded: [], skipped: [], error: null })
     assert.equal(t.calls().split('\n').filter((line) => line.startsWith('run download')).length, before)
@@ -164,6 +168,29 @@ describe('보드 항목', () => {
     assert.equal(t.tick().board?.action, 'reopened')
     assert.equal(t.item()?.status, 'wait')
     assert.deepEqual(t.lines(), [BOARD_FIRST_LINE, 'slow.spec.ts 중앙값 150s (120초 초과)'])
+    assert.equal(t.sent.filter((s) => s.kind === 'TEST-TIMES-SLOW').length, 1)
+  })
+
+  test('닫은 항목을 보드에서 지워도 기억한 닫은 시각 뒤 기록으로만 판단해, 닫기 전 기록으로 바로 다시 만들지 않는다(DECISION19)', () => {
+    const t = setup()
+    seed(t.repo, [slowRecord(5), slowRecord(4), slowRecord(3)])
+    t.setItem({ status: 'done', stepAt: new Date(NOW - 2.5 * DAY_MS).toISOString() })
+    assert.equal(t.tick().board?.action, 'kept')
+    writeFileSync(t.board, JSON.stringify({ items: [] }))
+    assert.equal(t.tick().board?.action, 'kept')
+    assert.equal(t.item(), undefined)
+    seed(t.repo, [slowRecord(2), slowRecord(1), slowRecord(0.5)])
+    assert.equal(t.tick().board?.action, 'created')
+    assert.equal(t.sent.filter((s) => s.kind === 'TEST-TIMES-SLOW').length, 1)
+  })
+
+  test('TEST-TIMES-SLOW 를 보내지 못하면 다음 조회가 다시 보낸다', () => {
+    const t = setup()
+    seed(t.repo, [slowRecord(3), slowRecord(2), slowRecord(1)])
+    assert.throws(() => testTimesTick(t.repo, (kind) => { if (kind === 'TEST-TIMES-SLOW') throw new Error('전송 실패') }, NOW, true), /전송 실패/)
+    t.tick()
+    assert.deepEqual(t.sent.filter((s) => s.kind === 'TEST-TIMES-SLOW'), [{ kind: 'TEST-TIMES-SLOW', text: `1개, 항목 ${BOARD_ITEM_ID}` }])
+    t.tick()
     assert.equal(t.sent.filter((s) => s.kind === 'TEST-TIMES-SLOW').length, 1)
   })
 

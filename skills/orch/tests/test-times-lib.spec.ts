@@ -78,7 +78,9 @@ describe('orch test-times 명령', () => {
     assert.equal(cli(dir, 'top').stdout.trim(), 'TEST-TIMES-NONE')
     const added = cli(dir, 'record', '--source', 'ci', '--run-id', '9', '--summary', fixture('summary-shard1.txt'), '--summary', fixture('summary-shard2.txt'))
     assert.equal(added.stdout.trim(), 'TEST-TIMES-RECORDED 9', added.stderr)
-    assert.equal(cli(dir, 'record', '--source', 'ci', '--run-id', '9', '--summary', fixture('summary-shard1.txt')).stdout.trim(), 'TEST-TIMES-DUPLICATE 9')
+    assert.equal(cli(dir, 'record', '--source', 'ci', '--run-id', '9', '--summary', fixture('summary-shard1.txt'), '--summary', fixture('summary-shard2.txt')).stdout.trim(), 'TEST-TIMES-DUPLICATE 9')
+    // shard 2 개 가운데 하나만 주면 빠진 몫이 있어 기록하지 않는다
+    assert.equal(cli(dir, 'record', '--source', 'ci', '--run-id', '10', '--summary', fixture('summary-shard1.txt')).stdout.trim(), 'TEST-TIMES-INCOMPLETE')
     assert.deepEqual(cli(dir, 'top', '--limit', '2').stdout.trim().split('\n'), ['161.2s skills/orch/tests/launch-worker.spec.ts (1회)', '30s scripts/tests/run-tests.spec.ts (1회)'])
     assert.equal(cli(dir, 'check').stdout.trim(), 'TEST-TIMES-PENDING 최근 1회')
   })

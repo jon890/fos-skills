@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import {
-  boardLines, DAY_MS, DEFAULT_TEST_TIMES, judge, mergeShards, parseJunit, parseRecord, parseRunTestsSummary, prune, testTimesSettings, topFiles, weeklyText,
+  allShards, boardLines, DAY_MS, DEFAULT_TEST_TIMES, judge, mergeShards, parseJunit, parseRecord, parseRunTestsSummary, prune, testTimesSettings, topFiles, weeklyText,
 } from '../scripts/core/test-times.ts'
 import type { TestTimesSettings, TimesRecord } from '../scripts/core/test-times.ts'
 import { ConfigError } from '../scripts/core/config.ts'
@@ -57,6 +57,22 @@ describe('결과 파일 해석', () => {
     assert.deepEqual(shard.failed, ['cart.spec.ts'])
     assert.equal(shard.totalSec, 61.2)
     assert.equal(shard.complete, true)
+  })
+
+  test('끝 줄의 shard I/N 으로 모든 몫을 받았는지 센다. 한 몫이 빠지면 끝 줄이 다 있어도 끊긴 실행이다(DECISION13)', () => {
+    const one = parseRunTestsSummary(fixture('summary-shard1.txt'))
+    const two = parseRunTestsSummary(fixture('summary-shard2.txt'))
+    assert.deepEqual(one.part, { index: 1, count: 2 })
+    assert.equal(allShards([one, two]), true)
+    assert.equal(allShards([one]), false)
+    assert.equal(allShards([one, one]), false)
+    assert.equal(allShards([]), false)
+    assert.equal(allShards([parseJunit(fixture('gradle.xml'))]), true)
+  })
+
+  test('같은 묶음이 여러 JUnit 파일에 나오면(브라우저별 Playwright 결과) 시간을 더한다', () => {
+    const record = mergeShards([parseJunit(fixture('playwright.xml')), parseJunit(fixture('playwright-firefox.xml'))], { source: 'ci', run: '1', sha: null, at: '2026-12-06T09:00:00Z' })
+    assert.equal(record.files['login.spec.ts'], 66)
   })
 
   test('깨진 기록 줄은 null 로 읽어 건너뛴다', () => {

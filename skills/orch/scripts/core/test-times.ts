@@ -70,13 +70,14 @@ export type TimesRecord = {
   machine: Machine
 }
 
-export type Shard = { files: Record<string, number>; failed: string[]; totalSec: number; complete: boolean }
+// part 는 run-tests 끝 줄의 `, shard I/N` 이다. 없으면 null(나누지 않은 실행이나 junit)
+export type Shard = { files: Record<string, number>; failed: string[]; totalSec: number; complete: boolean; part: { index: number; count: number } | null }
 
 export type Reason = 'file_sec' | 'total_sec' | 'slowdown'
 export type Judged = { path: string; medianSec: number; reasons: Reason[] }
 export type Judgement = { files: Judged[]; total: { medianSec: number; reasons: Reason[] } | null; recent: number }
 
-const END = /^결과: 통과 \d+, 실패 \d+, 전체 \d+, 걸린 시간 ([\d.]+)s$/
+const END = /^결과: 통과 \d+, 실패 \d+, 전체 \d+, 걸린 시간 ([\d.]+)s(?:, shard (\d+)\/(\d+))?$/
 const LINE = /^(통과|실패) (.+?) ([\d.]+)s(?: |$)/
 
 // 단계 줄(tsc, plugin test, node 단계)은 파일이 아니다. 파일 이름에는 경로 구분자나 확장자가 있다
@@ -85,13 +86,14 @@ function isFileName(name: string): boolean {
 }
 
 export function parseRunTestsSummary(text: string): Shard {
-  const shard: Shard = { files: {}, failed: [], totalSec: 0, complete: false }
+  const shard: Shard = { files: {}, failed: [], totalSec: 0, complete: false, part: null }
   for (const raw of text.split('\n')) {
     const line = raw.trim()
     const end = END.exec(line)
     if (end) {
       shard.totalSec = Number(end[1])
       shard.complete = true
+      if (end[2]) shard.part = { index: Number(end[2]), count: Number(end[3]) }
       continue
     }
     const m = LINE.exec(line)
@@ -113,7 +115,7 @@ function unescapeXml(text: string): string {
 }
 
 export function parseJunit(xml: string): Shard {
-  const shard: Shard = { files: {}, failed: [], totalSec: 0, complete: true }
+  const shard: Shard = { files: {}, failed: [], totalSec: 0, complete: true, part: null }
   const suite = /<testsuite\b([^>]*?)(\/>|>([\s\S]*?)<\/testsuite>)/g
   for (const m of xml.matchAll(suite)) {
     const attrs = m[1]
@@ -139,7 +141,18 @@ export function round(n: number): number {
   return Math.round(n * 10) / 10
 }
 
-// shard 들을 기록 줄 하나로 합친다. 끊긴 shard 가 있는지는 부르는 쪽이 먼저 본다
+// 받은 요약이 모든 shard 를 갖췄는가. 끝 줄 없는 요약이 있거나, `shard I/N` 의 1..N 가운데 빠진 몫이 있으면 아니다.
+// 몫 표시가 없는 요약(나누지 않은 실행, junit)은 개수를 셀 수 없어 끝 줄만 본다
+export function allShards(shards: Shard[]): boolean {
+  if (shards.length === 0 || shards.some((shard) => !shard.complete)) return false
+  const parts = shards.map((shard) => shard.part).filter((part): part is { index: number; count: number } => part !== null)
+  if (parts.length === 0) return true
+  const count = parts[0].count
+  const seen = new Set(parts.map((part) => part.index))
+  return parts.every((part) => part.count === count) && seen.size === count && parts.length === shards.length
+}
+
+// shard 들을 기록 줄 하나로 합친다. 끊긴 shard 가 있는지는 부르는 쪽이 먼저 본다(allShards)
 export function mergeShards(shards: Shard[], meta: { source: 'ci' | 'local'; run: string | null; sha: string | null; at: string; machine?: Machine }): TimesRecord {
   const files: Record<string, number> = {}
   const failed: string[] = []
@@ -147,7 +160,8 @@ export function mergeShards(shards: Shard[], meta: { source: 'ci' | 'local'; run
   for (const shard of shards) {
     total += shard.totalSec
     for (const name of shard.failed) if (!failed.includes(name)) failed.push(name)
-    for (const [name, sec] of Object.entries(shard.files)) files[name] = sec
+    // 같은 묶음이 여러 결과 파일에 나오면(Playwright 의 브라우저별 파일) 시간을 더한다
+    for (const [name, sec] of Object.entries(shard.files)) files[name] = round((files[name] ?? 0) + sec)
   }
   for (const name of failed) delete files[name]
   return { v: 1, source: meta.source, run: meta.run, sha: meta.sha, at: meta.at, totalSec: round(total), files, failed, machine: meta.machine ?? null }
