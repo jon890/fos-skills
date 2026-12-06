@@ -1,11 +1,11 @@
-// Codex worker 의 워크트리가 코디네이터의 ssh-agent 를 쓰게 하는 git 설정이다.
+// Codex worker 의 워크트리가 코디네이터의 ssh-agent 를 쓰게 하는 설정이다.
 //
 // Codex 는 사용자의 `shell_environment_policy.inherit = "core"` 설정이 있으면 자식 셸의 환경 변수에서 SSH_AUTH_SOCK 을 뺀다.
 // 그러면 worker 의 git fetch, push 가 `Permission denied (publickey)` 로 막힌다(2026-11-01 실측).
-// Orca 의 worker-start 에는 Codex 실행 인자(-c)를 넘길 옵션이 없어 환경 변수로는 되돌릴 수 없다. 대신 그 워크트리에만 걸리는
-// `core.sshCommand` 에 소켓 경로를 박는다. 환경 변수와 달리 git 이 설정 파일에서 읽으므로 Codex 의 환경 정책이 닿지 않는다.
+// Orca 의 worker-start 에는 Codex 실행 인자(-c)를 넘길 옵션이 없다. 소켓 경로는 워크트리 단위 Git 설정에 둔다.
 //
 //     configureSshAgent(worktree, sock)   워크트리 단위 설정(`git config --worktree`)에 core.sshCommand 를 둔다
+//     configureShellSshAgent(worktree, sock)   일반 ssh 명령이 읽을 orch.sshAgentSocket 을 둔다
 //
 // 공유 설정(.git/config)에는 sshCommand 를 쓰지 않는다. 다른 워크트리와 주 checkout 의 ssh 가 바뀌면 안 된다.
 // 워크트리 단위 설정은 `extensions.worktreeConfig` 가 켜져 있어야 해서, 꺼져 있으면 공유 설정에서 켠다(lib/worktree-config.ts 의 enableWorktreeConfig).
@@ -23,6 +23,8 @@ export type SshAgentResult =
   | { status: 'failed'; reason: string }
 
 const OURS = /^ssh -o IdentityAgent=/
+const SHELL_SOCKET_KEY = 'orch.sshAgentSocket'
+const SHELL_SSH_AGENT_ENV = `SSH_AUTH_SOCK="\${SSH_AUTH_SOCK:-$(git config --worktree --get ${SHELL_SOCKET_KEY})}"`
 
 // `ssh -o IdentityAgent=<sock>` 한 줄. git 이 이 값을 셸로 풀고, ssh 는 -o 값을 설정 파일 문법으로 읽는다.
 // 그래서 공백이 든 경로는 ssh 쪽 큰따옴표와 셸 쪽 작은따옴표를 모두 입힌다. 큰따옴표와 줄바꿈이 든 경로는 만들지 않는다(null).
@@ -50,10 +52,31 @@ export function configureSshAgent(worktree: string, sock: string | undefined): S
   return { status: 'set', command }
 }
 
+export function configureShellSshAgent(worktree: string, sock: string | undefined): SshAgentResult {
+  const inside = git(worktree, ['rev-parse', '--is-inside-work-tree'])
+  if (inside.code !== 0 || inside.stdout.trim() !== 'true') return { status: 'skipped', reason: 'git 작업 트리가 아니다' }
+
+  if (!sock || /[\r\n\0]/.test(sock)) {
+    // --worktree 는 확장이 꺼져 있으면 --local 로 동작한다. 그때는 공유 설정을 건드리지 않는다.
+    const enabled = git(worktree, ['config', '--local', '--type=bool', '--get', 'extensions.worktreeConfig'])
+    if (enabled.stdout.trim() === 'true') {
+      const removed = setGitConfig(worktree, ['--worktree', '--unset-all', SHELL_SOCKET_KEY])
+      if (removed.code !== 0 && removed.code !== 5) return { status: 'failed', reason: `${SHELL_SOCKET_KEY} 를 지우지 못했다: ${removed.stderr.trim()}` }
+    }
+    return { status: 'skipped', reason: '쓸 수 있는 SSH_AUTH_SOCK 이 없다' }
+  }
+
+  const enabled = enableWorktreeConfig(worktree)
+  if (!enabled.ok) return { status: enabled.status, reason: enabled.reason }
+  const done = setGitConfig(worktree, ['--worktree', '--replace-all', SHELL_SOCKET_KEY, sock])
+  if (done.code !== 0) return { status: 'failed', reason: `${SHELL_SOCKET_KEY} 를 쓰지 못했다: ${done.stderr.trim()}` }
+  return { status: 'set', command: SHELL_SSH_AGENT_ENV }
+}
+
 // doctor 를 실행한 셸에서 일반 ssh 가 쓰는 에이전트를 확인한다. git 의 core.sshCommand 는 이 검사에 영향을 주지 않는다.
 // ssh-add 출력에는 키 정보가 있으므로 출력하지 않고 종료 코드만 읽는다. 로그인이나 원격 접속은 하지 않는다.
 export function shellSshAgentLines(env: NodeJS.ProcessEnv = process.env): string[] {
-  const help = 'git 의 core.sshCommand 는 일반 ssh 에 적용되지 않는다. 코디네이터의 유효한 SSH_AUTH_SOCK 을 이 셸에 전달한 뒤 orch doctor 로 다시 확인한다. Access 로그인 만료로 단정하지 않는다'
+  const help = `git 의 core.sshCommand 는 일반 ssh 에 적용되지 않는다. 로컬 Codex worker 는 워크트리에서 \`${SHELL_SSH_AGENT_ENV} orch doctor\` 로 다시 확인한다. Access 로그인 만료로 단정하지 않는다`
   if (!env.SSH_AUTH_SOCK) return [`SSH-AGENT-MISSING 이 셸에 SSH_AUTH_SOCK 이 없다. ${help}`]
   const checked = run(['ssh-add', '-l'], { env, timeoutMs: 3_000 })
   if (checked.code === 0) return []

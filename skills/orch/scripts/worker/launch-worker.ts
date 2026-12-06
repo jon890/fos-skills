@@ -90,7 +90,7 @@
 //     2-0. --agent codex 이고 코디네이터 환경에 SSH_AUTH_SOCK 이 있으면 그 워크트리에만 걸리는 git 설정 core.sshCommand 에
 //        `ssh -o IdentityAgent=<소켓>` 을 둔다(lib/ssh-agent.ts). Codex 의 `inherit = "core"` 가 SSH_AUTH_SOCK 을 빼 git 의 SSH 인증이
 //        막히는 것을 막는다. worker-start 에는 Codex 인자(-c)를 넘길 옵션이 없다. 이미 정한 core.sshCommand 는 덮지 않고, 설정이 실패해도 띄운다.
-//        Claude worker 에는 하지 않는다. 소켓이 바뀌어도 환경 변수는 따라가지만 설정에 박은 경로는 낡는다
+//        로컬 Codex worker 에는 일반 ssh 가 명령 단위로 읽을 소켓도 설정한다. 새 Task 의 첫 지시 줄과 띄우기 출력에 사용법을 적는다.
 //     2-1. 리뷰 worker 준비. 지시서에 `리뷰 PR: #<N>` 줄(lib/review.ts 의 reviewPrOfSpec)이 있을 때만 한다. 새 워크트리도 --worktree 도 같다.
 //        PR head 는 이 프로세스가 주 checkout 에서 `git fetch origin +refs/pull/<N>/head:refs/orch/review/pr-<N>` 로 받는다.
 //        worker 가 직접 fetch 하지 않게 하려는 것이다. 원격이 SSH 별칭이면 worker 세션에서는 인증이 막혔다(10-31 실측).
@@ -138,7 +138,7 @@
 //        effort 가 다르면 effortLimit 에 행의 값을 남긴다.
 //        시작 확인 시간 초과는 `STALLED-START <dispatch> <단계 또는 -> <근거>` 다. 성공으로 알리지 않고 기록·이벤트 처리를 마친 뒤 1 로 끝난다.
 //        첫 화면의 사람 대기는 `LAUNCH-WAITING-PERSON <dispatch> <터미널 또는 -> <워크트리> <이유>` 다. 종료 코드는 멈춤과 같은 1 이다.
-//        ack 줄과 REVIEW-*, SSH-AGENT, COMMIT-CHECK-* 판정 줄 밖의 진행 줄과 worker-start JSON 은 내지 않는다
+//        ack 줄과 REVIEW-*, SSH-AGENT*, COMMIT-CHECK-* 판정 줄 밖의 진행 줄과 worker-start JSON 은 내지 않는다
 //        그에 앞서 띄운 worker 의 터미널 handle, dispatch id, 워크트리와 브랜치를 orch 상태 폴더에 기록한다(lib/launched.ts).
 //        cleanup-sweep 이 그 터미널을 코디네이터의 것으로 알아보는 근거다. 다시 띄우기와 `--terminal` 이어 쓰기도 새 dispatch 로 기록한다.
 //        기록 실패는 stderr 로만 알리고 LAUNCHED 와 종료 코드는 유지한다.
@@ -204,7 +204,7 @@ import { shQuote } from '../lib/py.ts'
 import { emit, oneLine, short } from '../lib/output.ts'
 import type { Rule } from '../lib/output.ts'
 import { installCommitCheck, removeCommitCheck } from '../lib/commit-check.ts'
-import { configureSshAgent } from '../lib/ssh-agent.ts'
+import { configureShellSshAgent, configureSshAgent } from '../lib/ssh-agent.ts'
 import { checkWorkerOrch } from '../lib/worker-path.ts'
 import { reviewPrOfSpec, verifyTargetOfSpec } from '../lib/review.ts'
 import { latestTerminal, launchHistory, recordHistory, specCounts } from '../lib/launch-history.ts'
@@ -1286,11 +1286,24 @@ async function executeMain(argv: string[], execute: typeof runAsync): Promise<nu
     else if (!check.quiet) out(`COMMIT-CHECK-SKIP ${check.reason}`)
   }
 
-  if (passValue(passthru, '--agent') === 'codex') {
+  const agent = passValue(passthru, '--agent')
+  const codex = agent === 'codex' || (reusedTerminal && priorSelection?.agent === 'codex')
+  if (agent === 'codex') {
     const ssh = configureSshAgent(worktree, process.env.SSH_AUTH_SOCK)
     if (ssh.status === 'set') out(`SSH-AGENT 워크트리 core.sshCommand 를 설정했다: ${ssh.command}`)
     else if (ssh.status === 'failed') err(`경고: ssh-agent 설정을 건너뛴다. ${ssh.reason}`)
     else if (ssh.reason.startsWith('core.sshCommand')) err(`SSH-AGENT 건너뜀: ${ssh.reason}`)
+  }
+  const local = remoteSelector
+    ? remoteSelector.option === '--environment' && remoteSelector.args[1] === 'local'
+    : !process.env.ORCA_PAIRING_CODE && (!process.env.ORCA_ENVIRONMENT || process.env.ORCA_ENVIRONMENT === 'local')
+  let sshInstruction = ''
+  if (codex && local) {
+    const shellSsh = configureShellSshAgent(worktree, process.env.SSH_AUTH_SOCK)
+    if (shellSsh.status === 'set') {
+      sshInstruction = `이 워크트리에서 허락된 일반 ssh 명령에는 \`${shellSsh.command} ssh …\` 꼴로 에이전트 소켓을 넘긴다.`
+      out(`SSH-AGENT-SHELL ${sshInstruction}`)
+    } else if (shellSsh.status === 'failed') err(`SSH-AGENT-SHELL-FAIL ${shellSsh.reason}`)
   }
 
   if (reviewPr !== null || verifyTarget !== null) {
@@ -1309,6 +1322,7 @@ async function executeMain(argv: string[], execute: typeof runAsync): Promise<nu
     }
   }
   let workerSpecLine = specLine.stdout.trim()
+  if (sshInstruction) workerSpecLine += ` ${sshInstruction}`
   if (passValue(passthru, '--agent') === 'claude' || (reusedTerminal && priorSelection?.agent === 'claude')) {
     workerSpecLine = copiedWorkerSpecLine(workerSpecLine, a.spec, repo, worktree, (message) => err(`경고: ${message}`))
   }
