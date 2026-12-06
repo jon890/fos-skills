@@ -351,7 +351,8 @@ test('--rerun 은 여러 번 조회한 뒤 한도에 걸리면 WAITING 과 따�
   assert.equal(r.status, 3, r.stderr)
   assert.ok(r.lines.includes('WAITING https://github.com/o/r/actions/runs/1'))
   assert.ok(r.lines.includes("NEXT orch ci log '#7' --rerun --max-wait 1"), r.stdout)
-  assert.ok(c.gotCalls().filter((line) => line.endsWith('actions/runs/1')).length > 2)
+  // 회차 확인 한 번과 대기 안의 조회가 적어도 한 번이다. 몇 번 더 조회할지는 컴퓨터 부하에 달려 세지 않는다
+  assert.ok(c.gotCalls().filter((line) => line.endsWith('actions/runs/1')).length >= 2)
   assert.ok(!c.gotCalls().some((line) => line.includes('POST')))
 })
 
