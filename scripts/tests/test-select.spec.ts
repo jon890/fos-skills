@@ -104,6 +104,16 @@ describe("extractRefs", () => {
     );
   });
 
+  test("템플릿의 ${...} 식 안에 있는 문자열과 호출 조각도 낸다", () => {
+    const refs = extractRefs("const env = { NODE_OPTIONS: `--import=${join(here, 'fixed-clock.ts')}` };").map((ref) => ref.text);
+    assert.ok(refs.includes("fixed-clock.ts"), JSON.stringify(refs));
+  });
+
+  test("백틱이 든 정규식 리터럴을 템플릿으로 읽지 않아 뒤 문자열을 잃지 않는다", () => {
+    const refs = extractRefs("const re = /`([^`]+)`/g;\nconst n = a / 2 / b;\nconst f = \"scripts/runtime-policy.json\";").map((ref) => ref.text);
+    assert.deepEqual(refs, ["scripts/runtime-policy.json"]);
+  });
+
   test("주석 안의 경로는 내지 않는다", () => {
     const refs = extractRefs('// "./line.ts"\n/* "./block.ts" */\nconst s = "a//b"; const t = "./real.ts";').map((ref) => ref.text);
     assert.deepEqual(refs, ["a//b", "./real.ts"]);
@@ -224,6 +234,16 @@ describe("select", { concurrency: true }, () => {
     git(root, "checkout", "-q", "--", ".");
     write(root, "skills/o/scripts/top.ts", "export const t = 1;\n");
     assert.deepEqual(pick(root, base).tests, []);
+  });
+
+  test("템플릿 식 안에서 쓰는 fixture 를 고치면 그 fixture 를 import 하는 테스트를 고른다", () => {
+    const { root, base } = repo({
+      "skills/o/tests/fixtures/fixed-clock.ts": "export {};\n",
+      "skills/o/tests/fixtures/run.ts": "const env = { NODE_OPTIONS: `--import=${join(here, 'fixed-clock.ts')}` };\n",
+      "skills/o/tests/golden.spec.ts": 'import "./fixtures/run.ts";\n',
+    });
+    write(root, "skills/o/tests/fixtures/fixed-clock.ts", "export const now = 1;\n");
+    assert.deepEqual(pick(root, base).tests, ["skills/o/tests/golden.spec.ts"]);
   });
 
   test("기준 REF 가 없으면 changedFiles 가 던진다", () => {

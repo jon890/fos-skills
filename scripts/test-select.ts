@@ -89,16 +89,41 @@ export function knownFiles(cwd: string): string[] {
     .sort();
 }
 
-// 소스의 문자열에서 경로 후보를 모은다. 주석은 건너뛴다. 정규식 리터럴 안의 따옴표는 그 줄에서 끝나므로 피해가 한 줄에 그친다.
+// `/` 앞에 이 글자나 낱말이 오면 나눗셈이 아니라 정규식 리터럴의 시작이다.
+const REGEX_AFTER_CHAR = new Set([..."(,=:[!&|?{};+-*%<>~^"]);
+const REGEX_AFTER_WORD = /\b(return|typeof|case|in|of|void|yield|await|delete|throw|new|else|do)$/;
+
+// 소스의 문자열에서 경로 후보를 모은다. 주석과 정규식 리터럴은 건너뛰고, 템플릿의 `${...}` 안은 다시 훑는다.
+// 정규식인지는 `/` 앞의 글자로 가린다. 잘못 가려도 따옴표 문자열은 줄에서 끝나 피해가 한 줄에 그친다.
 export function extractRefs(source: string): Ref[] {
   const refs: Ref[] = [];
   // 열린 괄호마다 그 호출의 고정 문자열 인자를 모은다.
   const calls: string[][] = [];
   const n = source.length;
   let i = 0;
+  // 주석과 공백이 아닌 마지막 글자. 문자열 뒤면 따옴표다.
+  let prev = "";
   while (i < n) {
     const c = source[i];
     const next = source[i + 1];
+    if (c === "/" && next !== "/" && next !== "*") {
+      const word = /[A-Za-z_$]/.test(prev) ? REGEX_AFTER_WORD.test(source.slice(Math.max(0, i - 12), i).trimEnd()) : false;
+      if (prev === "" || REGEX_AFTER_CHAR.has(prev) || word) {
+        let j = i + 1;
+        let inClass = false;
+        while (j < n && source[j] !== "\n") {
+          const d = source[j];
+          if (d === "\\") j++;
+          else if (d === "[") inClass = true;
+          else if (d === "]") inClass = false;
+          else if (d === "/" && !inClass) break;
+          j++;
+        }
+        i = j + 1;
+        prev = "/";
+        continue;
+      }
+    }
     if (c === "/" && next === "/") {
       const end = source.indexOf("\n", i);
       i = end < 0 ? n : end;
@@ -133,6 +158,7 @@ export function extractRefs(source: string): Ref[] {
         calls.at(-1)?.push(text);
       }
       i = j + 1;
+      prev = c;
       continue;
     }
     if (c === "`") {
@@ -148,12 +174,15 @@ export function extractRefs(source: string): Ref[] {
         if (source[j] === "$" && source[j + 1] === "{") {
           dynamic = true;
           let depth = 1;
-          j += 2;
+          const start = j + 2;
+          j = start;
           while (j < n && depth > 0) {
             if (source[j] === "{") depth++;
             else if (source[j] === "}") depth--;
             j++;
           }
+          // `${join(here, "fixed-clock.ts")}` 처럼 식 안의 경로도 센다.
+          refs.push(...extractRefs(source.slice(start, j - 1)));
           continue;
         }
         if (!dynamic) text += source[j];
@@ -167,8 +196,10 @@ export function extractRefs(source: string): Ref[] {
         calls.at(-1)?.push(text);
       }
       i = j + 1;
+      prev = "`";
       continue;
     }
+    if (!/\s/.test(c)) prev = c;
     if (c === "(") calls.push([]);
     else if (c === ")") {
       const parts = calls.pop();
