@@ -773,7 +773,7 @@ describe('ADR 예약', () => {
     assert.equal(readFileSync(join(repo, 'db', 'api', 'V5__add_index.sql'), 'utf8'), 'create index i on t(c);\n')
     assert.equal(porcelain(['db/api/V3__add_index.sql', 'db/api/V5__add_index.sql'], repo), '?? db/api/V5__add_index.sql\n')
     // 같은 번호를 다시 받으면 바꿀 것이 없다
-    assert.match(ok(reserve([...args, '--again', '--rename'], { cwd: repo })), /^RESERVED api V5 db\/api\/V5__add_index\.sql\nRENAME-NONE /)
+    assert.match(ok(reserve([...args, '--again', '--rename'], { cwd: repo })), /^RESERVED api V5 db\/api\/V5__add_index\.sql same\nRENAME-NONE /)
     const bad = reserve([...args, '--rename'], { cwd: repo })
     assert.equal(bad.status, 2)
     assert.match(bad.stderr, /--rename 은 --again 과 함께/)
