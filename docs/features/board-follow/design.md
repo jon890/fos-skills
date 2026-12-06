@@ -126,7 +126,7 @@ board-follow 는 틱마다 먼저 `git fetch -q origin <base>` 를 한다. 실�
 | --- | --- |
 | `spec.md` 를 새로 만들었거나 확인 줄이 바뀌었다 | spec |
 | `design.md`, `technical-design.md`, 또는 `spec.md` 의 `## 기술 설계` 절 안의 줄 | technical-design |
-| 커밋에서 계획 폴더를 만들었다가 지웠거나, 최종 변경에 계획 파일 삭제가 있거나, 본문 줄로만 찾았다 | implementation 한 차수. 설계 문서나 스펙을 함께 고쳐도 이 단계 하나다(스펙 DECISION42) |
+| 커밋에서 계획 폴더를 만들었다가 지웠거나, 최종 변경에 계획 파일 삭제가 있거나, 본문 `기능:` 줄이 그 폴더를 가리키면 | implementation 한 차수. 파일로도 찾았어도 같다. 설계 문서나 스펙을 함께 고쳐도 이 단계 하나다(스펙 DECISION42) |
 
 단계가 둘 이상이면 `hold: ambiguous`, 첫 미완료 기능 단계와 다르면 `hold: stage-mismatch`, 항목이 둘 이상이면 `hold: many-items`, 단계가 없으면 `skip` 이다. `many-items` 는 후보 항목마다 기록하고, 후보 가운데 하나의 첫 미완료 기능 단계가 바뀌거나 후보가 하나로 줄면 다시 판정한다. 알림은 PR 마다 한 번이다.
 `link` 의 계획은 끝낼 기능 단계 줄 번호, 더할 `[ask] 기능 <다음 단계>` 줄, 상태다. `featureMergePlan` 과 같은 `nextFeatureStage` 와 줄 중복 확인을 쓴다. 이 계산을 `core/feature-stages.ts` 의 내부 함수로 빼서 두 계획이 함께 쓴다.
@@ -135,11 +135,13 @@ board-follow 는 틱마다 먼저 `git fetch -q origin <base>` 를 한다. 실�
 
 ```json
 {
-  "cursor": "<커밋>",
+  "cursor": "<커밋 또는 null>",
   "since": { "<항목>": "<처음 본 시각>" },
-  "prs": { "<항목>": { "<PR>": { "state": "pending|held|skipped|ignored|linked", "reason": "...", "stage": "<알릴 때 첫 미완료 단계>", "mergedAt": "...", "notified": "<시각>|null" } } }
+  "prs": { "<항목>": { "<PR>": { "state": "pending|held|skipped|ignored|linked", "mergedAt": "...", "stages": ["implementation"], "reason": "stage-mismatch", "detail": "<거절 이유>", "stage": "<첫 미완료 단계 또는 null>", "notified": "<시각 또는 null>" } } }
 }
 ```
+
+`stages` 는 바꾼 파일로 정한 단계 목록이다. 건너뛴 기록은 빈 목록이다. `reason` 과 `stage` 는 보류일 때 두고, `detail` 은 보드 명령이 거절했을 때 둔다. `many-items` 보류의 `stage` 는 null 이다.
 
 항목이 생긴 시각은 `createdAt`, 없으면 가장 이른 worker 줄 `at`, 없으면 `since` 에 남긴 처음 본 시각이다. 그보다 먼저 머지된 PR 은 기록하지 않는다.
 한 틱에 항목마다 머지 시각이 가장 이른 `pending` 하나만 반영한다. 보드를 쓴 뒤에 `linked` 로 바꾸고, 그 사이에 죽으면 다음 틱이 `merged-pr` 를 보고 `linked` 로 고친다. 연결 알림은 아래 "반영 알림" 이 보드 기록에서 만든다. `held` 는 그 항목의 첫 미완료 기능 단계가 `stage` 와 달라지면 `pending` 으로 돌린다. 알림은 `notified` 가 빈 기록에만 보내고, 보낸 뒤에 시각을 적는다.
@@ -189,25 +191,26 @@ finish-pr 이 루프 밖에서 쓴 반영도 다음 틱에 같은 알림을 받�
 **저장.** 확인 정의는 보드 항목의 `checks` 칸이다. 보드 파일을 고칠 수 있는 사람이 정의를 바꿀 수 있다는 점은 같으므로, 실행 제한을 정의 자리가 아니라 실행 자리(루프)에 둔다.
 
 ```json
-"checks": [{ "step": 5, "run": "gh release view v1.2.0", "expect": "v1.2.0", "pr": "1283", "attachedAt": "<시각>" }]
+"checks": [{ "step": 5, "run": "gh release view v1.2.0", "expect": "v1.2.0", "pr": "1283", "attachedAt": "<시각>", "body": "배포 확인" }]
 ```
 
-`board.ts step-check <id> <번호> --run <명령> --expect <글> --pr <N>` 이 붙이고 같은 단계의 앞 정의를 바꾼다. `--clear` 로 뗀다. 끝난 단계와 사건 단계(꼬리표, 앞 표시, `stages` 가 가리키는 줄)에는 붙이지 않는다. 사건 단계는 board-sync 가 사건으로 먼저 끝내 확인이 돌지 못하기 때문이다.
+`board.ts step-check <id> <번호> --run <명령> --expect <글> --pr <N>` 이 붙이고 같은 단계의 앞 정의를 바꾼다. `--clear` 로 뗀다. `body` 는 붙일 때 단계 글에서 번호를 뺀 값이고, 없으면 생략한다. 단계 글이 `body` 와 달라지면 루프가 거절한다. 끝난 단계와 사건 단계(꼬리표, 앞 표시, `stages` 가 가리키는 줄)에는 붙이지 않는다. 사건 단계는 board-sync 가 사건으로 먼저 끝내 확인이 돌지 못하기 때문이다.
 붙일 때도 `checkCommand` 로 판정해, 루프가 돌리지 않을 명령이면 `CHECK-WARN <id> <번호>: <이유>` 를 내고 저장은 한다. 보드 파일을 직접 고친 경우에도 루프가 같은 판정으로 막는다.
 
-**실행 상태** `<orch 루트>/state/board-checks.json` 은 `<보드 실경로>#<항목>#<attachedAt>` 마다 `{ deployedAt, lastRunAt, lastCode, lastOutput(끝 2000자), refused, notified, stopped, passed, followup }` 를 둔다. 열쇠에 붙인 시각이 들어 있어 다시 붙이면 새 기록이 된다. 단계 번호는 열쇠에 넣지 않는다. `clear-done` 이 번호를 다시 매겨도 멈춘 확인이 다시 돌지 않게 하려는 것이다. `followup` 은 통과한 미러 줄의 할 일 끝내기가 실패했을 때 다음 틱에 다시 부르기 위한 표시다. 보드에 없는 정의의 기록은 쓸 때 지운다.
+**실행 상태** `<orch 루트>/state/board-checks.json` 의 최상위는 `checks` 객체다. 열쇠는 `<보드 실경로>#<항목>#<attachedAt>` 이고 값은 `{ deployedAt, lastRunAt, lastCode, lastOutput(끝 2000자), refused, notified, stopped, passed, followup }` 이다. 열쇠에 붙인 시각이 들어 있어 다시 붙이면 새 기록이 된다. 단계 번호는 열쇠에 넣지 않는다. `clear-done` 이 번호를 다시 매겨도 멈춘 확인이 다시 돌지 않게 하려는 것이다. `followup` 은 `pending`, `done`, null 이고, 통과한 미러 줄의 할 일 끝내기가 실패했을 때 다음 틱에 다시 부르기 위한 표시다. 보드에 없는 정의의 기록은 쓸 때 지운다.
 
-**명령 허용.** `checkCommand(text, readonlyTools)` 의 규칙이다.
+**명령 허용.** `checkCommand(text, readonlyTools)` 는 아래 순서로 판정한다.
 
-- 작은따옴표, 큰따옴표, 공백으로만 낱말을 나눈다. 백슬래시와 따옴표 밖의 `|`, `;`, `&`, `<`, `>`, `` ` ``, `$(`, `$`, 줄바꿈이 있으면 거절한다.
-- 첫 낱말이 `gh` 가 아니고 `worker.readonly_tools` 에 정확히 있으면 허용한다.
-- 첫 낱말이 `gh` 면 등록 목록과 관계없이 둘째, 셋째 낱말이 `pr view|list|checks|diff`, `run view|list`, `release view|list`, `issue view|list`, `repo view` 일 때만 허용한다. `gh api` 와 그 밖의 하위 명령, 브라우저를 여는 `--web` 과 끝나지 않는 `--watch` 는 거절한다. gh 를 등록 도구로 올려도 `gh api` 를 막기 위해서다(스펙 REQ13). 허용 목록은 이 함수 하나가 가진다.
+- 작은따옴표, 큰따옴표, 공백으로만 낱말을 나눈다. 백슬래시, 닫히지 않은 따옴표, 따옴표 밖의 `|`, `;`, `&`, `<`, `>`, 백틱, `$(`, `$`, 줄바꿈이 있으면 거절한다.
+- 첫 낱말에 `/` 가 있으면 그 경로가 `worker.readonly_tools` 에 정확히 있을 때만 다음 판정으로 간다. 없으면 거절한다. 이름만 `gh` 인 임의 실행 파일을 막는다.
+- 첫 낱말의 이름(경로면 마지막 조각)이 `gh` 가 아니면, 그 낱말이 등록 목록에 정확히 있을 때만 허용하고 인자는 보지 않는다(DECISION41).
+- 이름이 `gh` 이면 등록 여부와 관계없이 둘째, 셋째 낱말이 `pr view|list|checks|diff`, `run view|list`, `release view|list`, `issue view|list`, `repo view` 일 때만 허용한다. `gh api` 와 그 밖의 하위 명령, `--web`, `-w`, 짧은 옵션에 `w` 가 묶인 것, `--watch` 는 거절한다. 등록한 `gh` 경로가 `gh api` 를 통과하지 않게, 등록 도구 허용보다 이 규칙을 먼저 본다(스펙 REQ13). 허용 목록은 이 함수 하나가 가진다.
 - 허용하면 실행 인자 목록을 내고, 루프는 셸 없이 그 목록으로 주 checkout 에서 실행한다. 시간 상한은 명령 하나에 60초, 출력 한도는 사건 대기의 `WAIT_EVENT_MAX_OUTPUT` 이다.
 
 **판정과 순서.** 루프 단계는 보통 틱의 다음 단계 알림(`step-ready`) 바로 앞에서 돈다. 통과로 끝난 단계의 다음 단계 알림이 같은 틱에 나가게 하려는 것이다. 느린 틱에서는 돌지 않는다.
 
 1. 맡는 저장소의 doing, wait 항목에서 열린 단계의 정의를 모은다. 맡는 저장소 규칙은 `lib/wait-events.ts` 의 것을 함께 쓴다.
-2. 기다릴 PR 의 머지 커밋과 머지 시각을 읽는다. 배포 설정이 있으면 `deployedNow` 로 배포 성공을 보고, 처음 본 때를 `deployedAt` 에 적는다. 배포 설정이 없으면 머지 시각이 `deployedAt` 이다.
+2. 기다릴 PR 의 머지 커밋과 머지 시각을 읽는다. 머지되지 않고 닫혔으면 `STEP-CHECK-FAIL` 을 한 번 보내고 `stopped` 로 멈춘다. 다른 PR 로 다시 붙인다. 배포 설정이 있으면 `deployedNow` 로 배포 성공을 보고, 처음 본 때를 `deployedAt` 에 적는다. 배포 설정이 없으면 머지 시각이 `deployedAt` 이다.
 3. 거절된 명령은 한 번 알리고 다시 판정하지 않는다. 허용된 명령은 앞 실행에서 60초가 지났을 때만 돌린다.
 4. 종료 코드 0 이고 출력에 `expect` 가 들어 있으면 `step <id> <번호> --auto check:<PR>` 로 끝낸다. 그 단계가 배포 뒤 할 일의 보드 줄(`mirrorStep` 이 만든 줄)이면 `orch followup done` 과 같은 공용 함수로 할 일을 끝내 미뤄 둔 마무리(지시서 정리, 업무 완료)까지 다시 띄운다. 통과 알림은 따로 보내지 않는다.
 5. 실패면 `max(deployedAt, attachedAt)` 에서 30분이 지났는지 본다. 지났으면 `STEP-CHECK-FAIL <id> <번호> PR #<N>: <마지막 출력 요약>` 을 한 번 보내고 `stopped` 로 둔다.
@@ -261,6 +264,8 @@ finish-pr 이 루프 밖에서 쓴 반영도 다음 틱에 같은 알림을 받�
 | `skills/implementation/references/step-finish.md` | 계획을 지우는 구현 PR 은 본문에 `기능: docs/features/<기능>/` 한 줄을 둔다. 커밋을 합쳐 머지하는 저장소에서는 이 줄이 다른 세션 PR 연결의 유일한 근거다 | 2 |
 | `skills/orch/references/feature-loop.md` | 위 줄의 규칙을 링크만 한다 | 2 |
 | `skills/orch/references/gh-call-budget.md` | 새 자동 조회 둘(연결의 `gh pr list`, 확인 명령) | 2, 3 |
+| `docs/data-schema.md` | 보드 칸 `createdAt`, `auto-undo`, `auto-undone`, `checks` 와 상태 파일 `state/board-follow.json`, `state/board-checks.json`, 머신 파일 `board-auto-notified.json` | 2, 3 |
+| `docs/flow.md` | 운영 공백 표에 다른 세션이 머지한 기능 PR 이 보드 단계에 안 붙는 공백. 이벤트 표는 그대로 둔다 | 2 |
 
 ## 결정
 
@@ -285,4 +290,4 @@ finish-pr 이 루프 밖에서 쓴 반영도 다음 틱에 같은 알림을 받�
 | DECISION38 | 되돌린 PR 의 재반영 막기 | 반영하는 모든 경로가 `auto-undone` 을 `merged-pr` 와 같이 "이미 반영한 PR" 로 보고, board.ts 가 마지막으로 거절한다 | 작성자 | 되돌리기는 `merged-pr` 를 반영 전으로 돌리므로, board-sync 와 finish-pr 이 그 칸만 보면 다음 틱에 다시 반영한다(독립 검토 차단 발견) |
 | DECISION39 | 기록하지 않는 루프 쓰기 | PR 없는 worker 보고 반영, 마일스톤 배포 반영, 시각과 사건 대기 끝내기, 끊김 줄 고치기는 되돌리기 기록을 남기지 않는다. 사건 꼬리표의 머지 반영은 머지 반영으로 기록한다 | 작성자 | 스펙 DECISION21 의 대상이 머지 반영, 다른 세션 PR 연결, 확인 통과 셋이다. 나머지를 기록하면 "마지막 반영" 이 사람이 되돌리려던 머지 반영을 덮는다 |
 | DECISION40 | 반영 알림을 만드는 곳 | 루프 보드 단계가 보드의 되돌리기 기록에서 만든다 | 작성자 | 반영하는 쪽이 넷이고 finish-pr 은 루프 밖에서 돈다. 기록에서 만들면 알림 형식이 하나이고, 쓴 뒤 죽어도 다음 틱에 알림이 나간다 |
-| DECISION41 | 등록 도구의 인자 | 첫 낱말이 `worker.readonly_tools` 에 있으면 인자를 보지 않는다 | 작성자 | 스펙 DECISION5 의 범위다. 등록 기준(`launch.md`)이 쓰기가 가능한 범용 도구를 등록하지 않게 한다. 쓰기 하위 명령이 있는 도구를 등록하면 막지 못한다는 점은 `board.md` 에 적는다 |
+| DECISION41 | 등록 도구의 인자와 gh 이름 | 첫 낱말의 이름이 `gh` 가 아니고 `worker.readonly_tools` 에 정확히 있으면 인자를 보지 않는다. 이름이 `gh` 이면 등록 여부와 관계없이 조회 하위 명령만 허용한다. 경로로 적은 실행 파일은 그 경로가 등록 목록에 있을 때만 받는다 | 작성자 | 스펙 DECISION5 의 범위다. 등록 기준(`launch.md`)이 쓰기가 가능한 범용 도구를 등록하지 않게 한다. 등록한 `gh` 경로가 `gh api` 를 통과하지 않게 이름 판정을 등록 허용보다 먼저 한다(PR #804). 쓰기 하위 명령이 있는 도구를 등록하면 막지 못한다는 점은 `board.md` 에 적는다 |
