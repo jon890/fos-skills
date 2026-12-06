@@ -35,9 +35,9 @@ orch test-times top --limit 10
 orch test-times check
 ```
 
-`top` 은 줄마다 `<초>s <이름> (<기록 수>회)` 를 낸다. `check` 는 기준을 넘은 것을 `TEST-TIMES-SLOW` 줄로 낸다.
+`top` 은 줄마다 `<초>s <이름> (<기록 수>회)` 를 낸다. `check` 는 기준을 넘은 것을 `TEST-TIMES-SLOW` 줄로 내고, 넘은 것이 없으면 `TEST-TIMES-OK`, 기록이 모자라 판단을 미룰 때는 `TEST-TIMES-PENDING` 을 낸다.
 보드 항목 `test-speed-slow` 에서 왔으면 그 항목의 파일 목록을 대상으로 삼는다.
-기록이 없거나(`TEST-TIMES-NONE`) orch 가 없는 저장소면 [`tools.md`](references/tools.md) 의 도구별 절대로 결과 파일에서 시간을 얻는다.
+기록이 없거나(`TEST-TIMES-NONE`) orch 가 없는 저장소면 [`tools.md`](references/tools.md) 의 도구별 절에 나온 방법으로 결과 파일에서 시간을 얻는다.
 
 한 번에 너무 많이 잡지 않는다. 원인이 같은 파일끼리 묶어 PR 하나에 담는다.
 
