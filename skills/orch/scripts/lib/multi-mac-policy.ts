@@ -132,7 +132,8 @@ export function repoIdentity(cwd: string, resolveHost: (alias: string) => string
 }
 
 // orca 인자 한 벌. word.dynamic 은 셸이 펼칠 변수나 명령 치환이 있었다는 뜻이다(훅만 안다. 래퍼에서는 늘 false)
-export type Word = { text: string; dynamic: boolean; quoted?: boolean }
+// plain 은 따옴표가 처음 나오기 전까지의 글자 수다(따옴표가 있는 낱말만). NAME="값" 이 대입인지 가리는 데 쓴다
+export type Word = { text: string; dynamic: boolean; quoted?: boolean; plain?: number }
 export type OrcaCall = {
   positionals: string[]
   options: Map<string, Word[]>
@@ -263,6 +264,8 @@ const RUNNERS: ReadonlySet<string> = new Set(['env', 'timeout', 'gtimeout', 'nic
 const GUARDED_VARS: ReadonlySet<string> = new Set(['ORCA_ENVIRONMENT', 'ORCH_MULTI_MAC_POLICY', 'ORCH_PRIVATE_WORDS', 'ORCH_SESSION_CWD'])
 const REMOTE_MARK = /--(?:on|environment|host|pairing-code)\b|ORCA_ENVIRONMENT/
 const ASSIGN = /^([A-Za-z_]\w*)=(.*)$/s
+// NAME=값 의 이름과 = 가 따옴표 밖에 있으면 대입이다. 값의 따옴표(NAME="값")는 상관없고, 'NAME=값' 은 글자 인자다
+const isAssign = (w: Word) => !w.quoted || w.text.indexOf('=') < (w.plain ?? 0)
 const MAX_DEPTH = 5
 
 // 조각 하나를 셸 낱말로 나눈다. 작은따옴표와 $'...' 는 글자 그대로, 큰따옴표와 따옴표 밖의 $ 와 ` 는 dynamic 이다.
@@ -272,10 +275,15 @@ export function shellWords(text: string): Word[] {
   let cur = ''
   let dynamic = false
   let quoted = false
+  let plain = 0
   let started = false
   let i = 0
+  const quote = () => {
+    if (!quoted) plain = cur.length
+    started = quoted = true
+  }
   const push = () => {
-    if (started) out.push({ text: cur, dynamic, quoted })
+    if (started) out.push(quoted ? { text: cur, dynamic, quoted, plain } : { text: cur, dynamic, quoted })
     cur = ''
     dynamic = false
     quoted = false
@@ -288,17 +296,17 @@ export function shellWords(text: string): Word[] {
       i++
     } else if (c === '$' && text[i + 1] === "'") {
       const end = text.indexOf("'", i + 2)
+      quote()
       cur += text.slice(i + 2, end < 0 ? text.length : end)
-      started = quoted = true
       i = end < 0 ? text.length : end + 1
     } else if (c === "'") {
       const end = text.indexOf("'", i + 1)
+      quote()
       cur += text.slice(i + 1, end < 0 ? text.length : end)
-      started = quoted = true
       i = end < 0 ? text.length : end + 1
     } else if (c === '"') {
       i++
-      started = quoted = true
+      quote()
       while (i < text.length && text[i] !== '"') {
         if (text[i] === '\\' && i + 1 < text.length) {
           cur += text[i + 1]
@@ -310,8 +318,8 @@ export function shellWords(text: string): Word[] {
       }
       i++
     } else if (c === '\\' && i + 1 < text.length) {
+      quote()
       cur += text[i + 1]
-      started = quoted = true
       i += 2
     } else {
       if (c === '$' || c === '`') dynamic = true
@@ -410,7 +418,7 @@ export function shellFindings(command: string, depth = 0): ShellFinding[] {
     while (head < words.length) {
       const w = words[head]
       const m = ASSIGN.exec(w.text)
-      if (m && !w.quoted) env[m[1]] = { text: m[2], dynamic: w.dynamic }
+      if (m && isAssign(w)) env[m[1]] = { text: m[2], dynamic: w.dynamic }
       else if (!PREFIXES.has(w.text)) break
       head++
     }
@@ -444,7 +452,7 @@ export function shellFindings(command: string, depth = 0): ShellFinding[] {
       // env X=Y orca 처럼 앞에 둔 대입도 orca 의 환경이다
       for (const w of words.slice(head, at)) {
         const m = ASSIGN.exec(w.text)
-        if (m && !w.quoted) env[m[1]] = { text: m[2], dynamic: w.dynamic }
+        if (m && isAssign(w)) env[m[1]] = { text: m[2], dynamic: w.dynamic }
       }
       found = { kind: 'orca', argv: words.slice(at + 1), env }
     }

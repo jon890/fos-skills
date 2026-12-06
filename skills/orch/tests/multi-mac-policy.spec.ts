@@ -74,6 +74,9 @@ describe('multi-mac-policy 셸 명령 판정', () => {
       '"$ORCA_CLI_BIN_DIR/orca" terminal list --on peer-mac',
       '$(command -v -a orca | tail -1) terminal list --on peer-mac',
       'export ORCA_ENVIRONMENT',
+      'ORCA_ENVIRONMENT="peer-mac" /opt/homebrew/bin/orca terminal list',
+      "env ORCA_ENVIRONMENT='peer-mac' orca terminal list",
+      'ORCH_MULTI_MAC_POLICY="/tmp/p.json" orca terminal list',
       '"/opt/homebrew/bin/orca" terminal list --on peer-mac',
       "'orca' search x --on peer-mac",
       'timeout 9 "/opt/homebrew/bin/orca" terminal list --on peer-mac',
@@ -108,6 +111,8 @@ describe('multi-mac-policy 셸 명령 판정', () => {
       'orca environment list --json',
       'orca terminal list --environment local --json',
       'ORCA_ENVIRONMENT=local orca terminal list',
+      'ORCA_ENVIRONMENT="local" orca terminal list',
+      "echo 'ORCA_ENVIRONMENT=peer-mac' && orca terminal list",
       'orca orchestration check --run "$RUN_ID" --wait --json 2>&1',
       "orca orchestration send --on peer-mac --to term_peer --body $'x' --full",
       'curl -d "peer-mac 에게 보냈다" https://api.github.com/x',
@@ -226,9 +231,9 @@ describe('multi-mac-policy 설정과 보조 함수', () => {
   test('셸 낱말은 따옴표를 풀고 펼칠 글자를 표시한다', () => {
     assert.deepEqual(shellWords(`a 'b c' "d $e" f\\ g $(h)`), [
       { text: 'a', dynamic: false, quoted: false },
-      { text: 'b c', dynamic: false, quoted: true },
-      { text: 'd $e', dynamic: true, quoted: true },
-      { text: 'f g', dynamic: false, quoted: true },
+      { text: 'b c', dynamic: false, quoted: true, plain: 0 },
+      { text: 'd $e', dynamic: true, quoted: true, plain: 0 },
+      { text: 'f g', dynamic: false, quoted: true, plain: 1 },
       { text: '$(h)', dynamic: true, quoted: false },
     ])
   })
