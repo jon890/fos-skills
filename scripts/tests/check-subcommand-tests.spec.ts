@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { nodeScript, runCommand } from '../../modules/testkit/command.ts'
 import { tempDir } from '../../modules/testkit/temp.ts'
-import { countCoverage, literalRuns, render, scanTest, type Row } from '../check-subcommand-tests.ts'
+import { countCoverage, render, scanLiterals, scanTest, type Row } from '../check-subcommand-tests.ts'
 import { REPO_ROOT } from './boundary.ts'
 
 const CHECKER = join(REPO_ROOT, 'scripts', 'check-subcommand-tests.ts')
@@ -15,82 +15,120 @@ const CHECKER = join(REPO_ROOT, 'scripts', 'check-subcommand-tests.ts')
 const row = (group: string, verb: string | null, script: string, prepend: string[] = [], extra: Partial<Row> = {}): Row => ({ group, verb, script, prepend, legacy: null, ...extra })
 
 const ROWS: Row[] = [
-  row('board', 'set', 'board/board-edit.ts', ['set']),
-  row('board', 'del', 'board/board-edit.ts', ['del']),
-  row('board', 'sync', 'board/board-sync.ts'),
-  row('loop', 'start', 'loop/orch-loop.ts', ['--start'], { legacy: { name: 'orch-loop', flags: ['--start'] } }),
-  row('loop', 'status', 'loop/orch-loop.ts', ['--status'], { legacy: { name: 'orch-loop', flags: ['--status'] } }),
-  row('approval', 'add', 'board/board-approval.ts', ['add']),
-  row('approval', 'list', 'board/board-approval.ts', ['list']),
-  row('wait', null, 'wait/wait-important.ts', [], { retired: { since: 'x' } }),
+  row('demo', 'set', 'demo/demo-edit.ts', ['set']),
+  row('demo', 'del', 'demo/demo-edit.ts', ['del']),
+  row('demo', 'sync', 'demo/demo-sync.ts'),
+  row('cycle', 'start', 'cycle/cycle-run.ts', ['--start'], { legacy: { name: 'old-cycle', flags: ['--start'] } }),
+  row('cycle', 'status', 'cycle/cycle-run.ts', ['--status'], { legacy: { name: 'old-cycle', flags: ['--status'] } }),
+  row('demo', 'pick add', 'demo/demo-pick.ts', ['add']),
+  row('demo', 'pick list', 'demo/demo-pick.ts', ['list']),
+  row('make', 'tree', 'make/make-tree.ts', [], { positional: { flag: '--repo' } }),
+  row('make', 'check', 'make/make-tree.ts', [], { positional: { flag: '--check' } }),
+  row('status', null, 'status/status.ts'),
+  row('old', null, 'old/old-wait.ts', [], { retired: { since: 'x' } }),
 ]
-const SCRIPTS = new Set([...ROWS.map((r) => r.script), 'worker/resume-exec.ts'])
+const SCRIPTS = new Set([...ROWS.map((r) => r.script), 'tool/tool-helper.ts'])
 const forms = (source: string) => [...scanTest(source, ROWS, SCRIPTS).rows].map((r) => `${r.group} ${r.verb}`).sort()
 
-describe('문자열 묶음', () => {
-  test('쉼표로만 이어진 리터럴을 한 묶음으로 모으고 import 경로와 주석은 뺀다', () => {
+describe('문자열 리터럴', () => {
+  test('주석 안의 문자열은 리터럴로 내지 않는다', () => {
     const source = [
-      "import { x } from '../scripts/board/board-sync.ts'",
-      "// 'board', 'set'",
-      "spawnSync(process.execPath, [ENTRY, 'board', 'set', '--id', id])",
+      "import { x } from '../scripts/demo/demo-sync.ts'",
+      "// 'demo', 'set'",
+      "spawnSync(process.execPath, [ENTRY, 'demo', 'set', '--id', id])",
     ].join('\n')
-    assert.deepEqual(literalRuns(source), [['board', 'set', '--id']])
+    assert.deepEqual(scanLiterals(source).map((lit) => lit.value), ['../scripts/demo/demo-sync.ts', 'demo', 'set', '--id'])
   })
 
   test('${} 가 든 템플릿을 건너뛰고 그 뒤의 리터럴을 제대로 읽는다', () => {
     const source = "const a = `x ${f('in')} y`\nrun('set', 'z')"
-    assert.deepEqual(literalRuns(source), [['in'], ['set', 'z']])
+    assert.deepEqual(scanLiterals(source).map((lit) => lit.value), ['in', 'set', 'z'])
   })
 })
 
 describe('하위 명령 세기', () => {
   test('경로 상수로 띄운 스크립트는 앞 인자가 없는 행을 그것만으로 센다', () => {
-    const source = "const SCRIPT = fileURLToPath(new URL('../scripts/board/board-sync.ts', import.meta.url))\nspawnSync(process.execPath, [SCRIPT])"
-    assert.deepEqual(forms(source), ['board sync'])
+    const source = "const SCRIPT = fileURLToPath(new URL('../scripts/demo/demo-sync.ts', import.meta.url))\nspawnSync(process.execPath, [SCRIPT])"
+    assert.deepEqual(forms(source), ['demo sync'])
   })
 
   test('같은 스크립트의 여러 행 가운데 문자열 묶음 첫 낱말이 앞 인자와 같은 행만 센다', () => {
-    const source = "const SCRIPT = '../scripts/board/board-edit.ts'\nconst run = (...a) => spawnSync(process.execPath, [SCRIPT, ...a])\nrun('set', '--id', 'x')"
-    assert.deepEqual(forms(source), ['board set'])
+    const source = "const SCRIPT = '../scripts/demo/demo-edit.ts'\nconst run = (...a) => spawnSync(process.execPath, [SCRIPT, ...a])\nrun('set', '--id', 'x')"
+    assert.deepEqual(forms(source), ['demo set'])
   })
 
   test('경로 바로 뒤 낱말과 join 으로 나눈 경로도 센다', () => {
-    const source = "spawnSync(process.execPath, [join(SCRIPTS, 'loop', 'orch-loop.ts'), '--status'])"
-    assert.deepEqual(forms(source), ['loop status'])
+    const source = "spawnSync(process.execPath, [join(SCRIPTS, 'cycle', 'cycle-run.ts'), '--status'])"
+    assert.deepEqual(forms(source), ['cycle status'])
   })
 
   test('진입점에 묶음과 동작을 넘긴 호출을 센다(두 낱말 동작 포함)', () => {
-    const source = "const ENTRY = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))\nspawnSync(process.execPath, [ENTRY, 'board', 'del', '--id', 'x'])\nspawnSync(process.execPath, [ENTRY, 'approval', 'list'])"
-    assert.deepEqual(forms(source), ['approval list', 'board del'])
+    const source = "const ENTRY = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))\nspawnSync(process.execPath, [ENTRY, 'demo', 'del', '--id', 'x'])\nspawnSync(process.execPath, [ENTRY, 'demo', 'pick', 'list'])"
+    assert.deepEqual(forms(source), ['demo del', 'demo pick list'])
   })
 
   test('진입점에 묶음만 넣고 동작은 도우미 호출에서 주는 모양을 센다', () => {
-    const source = "const ENTRY = '../bin/orch.ts'\nconst orch = (args) => spawnSync(process.execPath, [ENTRY, 'board', ...args])\norch(['set', '--id', 'x'])"
-    assert.deepEqual(forms(source), ['board set'])
+    const source = "const ENTRY = '../bin/orch.ts'\nconst orch = (args) => spawnSync(process.execPath, [ENTRY, 'demo', ...args])\norch(['set', '--id', 'x'])"
+    assert.deepEqual(forms(source), ['demo set'])
   })
 
   test('옛 이름 호출을 행의 legacy 로 풀어 센다', () => {
-    const source = "spawnSync('sh', ['-c', 'node /p/skills/orch/bin/orch.ts orch-loop --start'])"
-    assert.deepEqual(forms(source), ['loop start'])
+    const source = "spawnSync('sh', ['-c', 'node /p/skills/orch/bin/orch.ts old-cycle --start'])"
+    assert.deepEqual(forms(source), ['cycle start'])
   })
 
   test('import 만 하거나 자식 프로세스 호출이 없는 파일은 세지 않는다', () => {
-    assert.deepEqual(forms("import { main } from '../scripts/board/board-sync.ts'\nspawnSync('git', ['init'])"), [])
-    assert.deepEqual(forms("const p = '../scripts/board/board-sync.ts'\nreadFileSync(p, 'utf8')"), [])
+    assert.deepEqual(forms("import { main } from '../scripts/demo/demo-sync.ts'\nspawnSync('git', ['init'])"), [])
+    assert.deepEqual(forms("const p = '../scripts/demo/demo-sync.ts'\nreadFileSync(p, 'utf8')"), [])
+  })
+
+  test('도우미에 넘긴 인자를 변수, 배열을 만드는 함수, 객체 안 도우미로 따라간다', () => {
+    const source = [
+      "const SCRIPT = fileURLToPath(new URL('../scripts/demo/demo-edit.ts', import.meta.url))",
+      "function edit(args: string[]): { code: number } {",
+      "  return spawnSync(process.execPath, [SCRIPT, ...args, '--repo', repo])",
+      "}",
+      "const delArgs = ['del', '--id', 'x']",
+      "edit(delArgs)",
+      "const ctx = { run: (args) => { return spawnSync(process.execPath, ['../scripts/cycle/cycle-run.ts', ...args]) } }",
+      "const status = (id: string) => ['--status', '--id', id]",
+      "ctx.run(status('a'))",
+    ].join('\n')
+    assert.deepEqual(forms(source), ['cycle status', 'demo del'])
+  })
+
+  test('스크립트를 부르지 않는 곳의 문자열은 앞 인자로 세지 않는다', () => {
+    const source = [
+      "const SCRIPT = '../scripts/demo/demo-edit.ts'",
+      "spawnSync(process.execPath, [SCRIPT, 'set'])",
+      "spawnSync('git', ['-C', repo, 'del', '.'])",
+      "assert.equal(call.argv[1], 'del')",
+    ].join('\n')
+    assert.deepEqual(forms(source), ['demo set'])
+  })
+
+  test('진입점 경로가 문자열 데이터에만 있으면 다른 호출의 낱말을 동작 없는 명령으로 세지 않는다', () => {
+    const source = "const ps = [{ command: 'node /x/bin/orch.ts' }]\nspawnSync('git', ['status', '--short'])"
+    assert.deepEqual(forms(source), [])
+  })
+
+  test('앞 인자 없는 행이 여럿인 스크립트는 위치 인자 옵션으로 행을 고른다', () => {
+    const source = "spawnSync(process.execPath, ['../scripts/make/make-tree.ts', '--repo', repo])"
+    assert.deepEqual(forms(source), ['make tree'])
   })
 
   test('명령 표에 없는 진입 스크립트를 띄우면 UNMAPPED 로 내고, 은퇴한 행의 스크립트는 내지 않는다', () => {
-    const source = "spawnSync(process.execPath, ['../scripts/worker/resume-exec.ts'])\nspawnSync(process.execPath, ['../scripts/wait/wait-important.ts'])"
+    const source = "spawnSync(process.execPath, ['../scripts/tool/tool-helper.ts'])\nspawnSync(process.execPath, ['../scripts/old/old-wait.ts'])"
     const hit = scanTest(source, ROWS, SCRIPTS)
-    assert.deepEqual([...hit.unmapped], ['worker/resume-exec.ts'])
+    assert.deepEqual([...hit.unmapped], ['tool/tool-helper.ts'])
     assert.deepEqual([...hit.rows], [])
   })
 
   test('확인이 0 개인 하위 명령을 ZERO 줄로 내고 은퇴한 행은 목록에 넣지 않는다', () => {
-    const files = [{ path: 'tests/a.spec.ts', source: "spawnSync(process.execPath, ['../scripts/board/board-sync.ts'])" }]
+    const files = [{ path: 'tests/a.spec.ts', source: "spawnSync(process.execPath, ['../scripts/demo/demo-sync.ts'])" }]
     const { lines, zero } = render(countCoverage(files, ROWS, SCRIPTS))
-    assert.deepEqual(zero, ['orch board set', 'orch board del', 'orch loop start', 'orch loop status', 'orch approval add', 'orch approval list'])
-    assert.match(lines.at(-1) as string, /^결과: 하위 명령 7개 가운데 자식 프로세스 확인이 0개인 것 6개, 명령 표에 없는 스크립트 0개$/)
+    assert.deepEqual(zero, ['orch demo set', 'orch demo del', 'orch cycle start', 'orch cycle status', 'orch demo pick add', 'orch demo pick list', 'orch make tree', 'orch make check', 'orch status'])
+    assert.match(lines.at(-1) as string, /^결과: 하위 명령 10개 가운데 자식 프로세스 확인이 0개인 것 9개, 명령 표에 없는 스크립트 0개$/)
   })
 })
 
@@ -100,12 +138,12 @@ describe('명령 경계', () => {
     const root = tempDir('check-subcommand-', t)
     const files: Record<string, string> = {
       'skills/orch/scripts/lib/commands.ts': `export const COMMANDS = [
-  { group: 'board', verb: 'set', script: 'board/board-edit.ts', prepend: ['set'], legacy: null },
-  { group: 'board', verb: 'sync', script: 'board/board-sync.ts', prepend: [], legacy: null },
+  { group: 'demo', verb: 'set', script: 'demo/demo-edit.ts', prepend: ['set'], legacy: null },
+  { group: 'demo', verb: 'sync', script: 'demo/demo-sync.ts', prepend: [], legacy: null },
 ]\n`,
-      'skills/orch/scripts/board/board-edit.ts': 'main()\n',
-      'skills/orch/scripts/board/board-sync.ts': 'main()\n',
-      'skills/orch/scripts/worker/helper.ts': '#!/usr/bin/env node\n',
+      'skills/orch/scripts/demo/demo-edit.ts': 'main()\n',
+      'skills/orch/scripts/demo/demo-sync.ts': 'main()\n',
+      'skills/orch/scripts/tool/tool-helper.ts': '#!/usr/bin/env node\n',
       ...tests,
     }
     for (const [path, text] of Object.entries(files)) {
@@ -117,21 +155,24 @@ describe('명령 경계', () => {
   }
 
   test('확인이 0 개인 하위 명령이 있으면 ZERO 와 UNMAPPED 줄, 요약을 내고 종료 코드 1 이다', (t) => {
-    const root = repo(t, { 'skills/orch/tests/a.spec.ts': "spawnSync(process.execPath, ['../scripts/board/board-sync.ts'])\nspawnSync(process.execPath, ['../scripts/worker/helper.ts'])\n" })
+    const root = repo(t, { 'skills/orch/tests/a.spec.ts': "spawnSync(process.execPath, ['../scripts/demo/demo-sync.ts'])\nspawnSync(process.execPath, ['../scripts/tool/tool-helper.ts'])\n" })
     const done = runCommand(nodeScript(CHECKER, ['--repo', root]))
     assert.equal(done.code, 1, done.stderr)
-    assert.equal(done.stdout, 'ZERO orch board set\nUNMAPPED worker/helper.ts <- skills/orch/tests/a.spec.ts\n결과: 하위 명령 2개 가운데 자식 프로세스 확인이 0개인 것 1개, 명령 표에 없는 스크립트 1개\n')
+    assert.equal(done.stdout, 'ZERO orch demo set\nUNMAPPED tool/tool-helper.ts <- skills/orch/tests/a.spec.ts\n결과: 하위 명령 2개 가운데 자식 프로세스 확인이 0개인 것 1개, 명령 표에 없는 스크립트 1개\n')
+    const json = runCommand(nodeScript(CHECKER, ['--repo', root, '--json']))
+    assert.deepEqual(JSON.parse(json.stdout).unmapped, [{ script: 'tool/tool-helper.ts', tests: ['skills/orch/tests/a.spec.ts'] }])
   })
 
   test('모든 하위 명령에 확인이 있으면 종료 코드 0 이고 --json 은 명령마다 테스트 경로를 낸다', (t) => {
-    const root = repo(t, { 'skills/orch/tests/a.spec.ts': "const S = '../scripts/board/board-edit.ts'\nspawnSync(process.execPath, [S, 'set'])\nspawnSync(process.execPath, ['../scripts/board/board-sync.ts'])\n" })
+    const root = repo(t, { 'skills/orch/tests/a.spec.ts': "const S = '../scripts/demo/demo-edit.ts'\nspawnSync(process.execPath, [S, 'set'])\nspawnSync(process.execPath, ['../scripts/demo/demo-sync.ts'])\n" })
     const done = runCommand(nodeScript(CHECKER, ['--repo', root, '--json']))
     assert.equal(done.code, 0, done.stderr)
     const out = JSON.parse(done.stdout)
     assert.deepEqual(out.zero, [])
+    assert.deepEqual(out.unmapped, [])
     assert.deepEqual(out.commands, [
-      { command: 'orch board set', tests: ['skills/orch/tests/a.spec.ts'] },
-      { command: 'orch board sync', tests: ['skills/orch/tests/a.spec.ts'] },
+      { command: 'orch demo set', tests: ['skills/orch/tests/a.spec.ts'] },
+      { command: 'orch demo sync', tests: ['skills/orch/tests/a.spec.ts'] },
     ])
   })
 

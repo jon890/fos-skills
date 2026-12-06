@@ -11,10 +11,14 @@
 //   - 스크립트 경로: 문자열(또는 쉼표로 이어진 문자열 묶음을 `/` 로 이은 것)이 `scripts/<묶음>/<이름>.ts` 로 끝나는 것.
 //     스크립트는 명령 표의 스크립트와 스스로 실행되는 진입 파일(ENTRY_FILE)이다.
 //     import 문과 import() 의 경로는 자식 프로세스가 아니라 세지 않는다
-//   - 경로가 맞은 스크립트의 행 가운데 앞 인자(prepend)가 없는 행은 그것만으로 센다. 앞 인자가 있는 행은
-//     같은 파일의 문자열 묶음 첫 낱말이나 그 경로 바로 뒤 낱말이 앞 인자의 첫 낱말과 같을 때 센다
-//   - 진입점: 파일이 `bin/orch.ts` 를 가리키면 문자열 묶음의 첫 낱말(또는 orch 경로 바로 뒤 낱말)부터
-//     `<묶음> <동작>` 이나 옛 이름을 명령 표로 푼다. 공백이 든 문자열은 낱말로 나눠 같은 규칙으로 본다
+//   - 경로(또는 경로를 담은 `const X = …` 의 X)가 쓰인 자리에서 같은 괄호 안 뒤 리터럴을 그 호출의 인자로 본다.
+//     join, fileURLToPath 같은 경로 호출 안이면 빠져나와 바깥 괄호를 본다. 그 자리가 도우미(function, const 화살표,
+//     객체 안 `이름: (…) =>`) 안이고 `...args` 나 인자 이름을 넘기면, 그 도우미를 부르는 곳의 인자를 그 자리에 넣는다.
+//     부르는 곳이 변수나 배열을 만드는 함수(`const a = ['del']`, `const f = (x) => ['del', x]`)를 넘기면 그 배열의 리터럴을 쓴다
+//   - 스크립트의 행: 앞 인자(prepend)가 없으면 그것만으로 센다. 앞 인자가 `--` 로 시작하면 인자에 있을 때, 아니면
+//     인자 가운데 처음 나온 옵션 아닌 낱말과 같을 때 센다. 앞 인자 없는 행이 여럿이면 위치 인자 옵션이 인자에 있어야 한다
+//   - 진입점(`bin/orch.ts`, `bin/orch`)의 인자는 `<묶음> <동작>` 이나 옛 이름으로 명령 표에서 푼다
+//   - 공백이 든 문자열(셸 명령)은 낱말로 나눠 경로 낱말 뒤 낱말들을 인자로 본다
 //
 // 출력: 확인이 0 개인 하위 명령마다 `ZERO orch <묶음> <동작>`, 명령 표에 없는 orch 스크립트를 띄우면
 //       `UNMAPPED <스크립트> <- <테스트 경로>` 를 내고, 마지막 줄은 `결과: ` 로 시작하는 요약이다.
@@ -27,7 +31,15 @@ import { isMainModule } from './is-main.ts'
 import { discover } from './run-tests.ts'
 
 // retired 가 있는 행은 세지 않지만, 그 스크립트를 명령 표에 없는 것으로 보이지도 않는다
-export type Row = { group: string; verb: string | null; script: string; prepend: string[]; legacy: { name: string; flags: string[] } | null; retired?: unknown }
+export type Row = {
+  group: string
+  verb: string | null
+  script: string
+  prepend: string[]
+  legacy: { name: string; flags: string[] } | null
+  positional?: { flag: string } | null
+  retired?: unknown
+}
 export type TestFile = { path: string; source: string }
 export type Coverage = { counts: Map<string, string[]>; unmapped: Map<string, string[]> }
 
@@ -100,24 +112,6 @@ export function scanLiterals(source: string): Literal[] {
   return out
 }
 
-// 문자열 리터럴을 쉼표로만 이어진 묶음으로 모은다. import 경로는 뺀다
-export function literalRuns(source: string): string[][] {
-  const runs: string[][] = []
-  let run: string[] = []
-  let end = -1
-  for (const lit of scanLiterals(source)) {
-    if (IMPORT_PATH.test(source.slice(Math.max(0, lit.start - 40), lit.start))) continue
-    if (run.length > 0 && /^\s*,\s*$/.test(source.slice(end, lit.start))) run.push(lit.value)
-    else {
-      if (run.length > 0) runs.push(run)
-      run = [lit.value]
-    }
-    end = lit.end
-  }
-  if (run.length > 0) runs.push(run)
-  return runs
-}
-
 // 낱말 하나나 묶음의 이은 꼴이 orch 스크립트를 가리키면 그 스크립트(scripts 폴더 기준 상대 경로)를 낸다
 function scriptOf(text: string, scripts: Set<string>): string | null {
   const clean = text.replace(/^(?:\.\.?\/)+/, '')
@@ -148,63 +142,223 @@ function commandAt(words: string[], i: number, rows: Row[]): Row | null {
   return hits.sort((a, b) => (b.legacy as { flags: string[] }).flags.length - (a.legacy as { flags: string[] }).flags.length)[0] ?? null
 }
 
+// 경로를 만드는 호출. 그 안의 경로는 호출을 빠져나와 바깥 인자로 본다
+const PATH_CALL = /\b(?:join|resolve|fileURLToPath|pathToFileURL|URL)\s*\($/
+// 도우미 정의. function 이름(...) { } 과 const 이름 = (...) => …
+// 객체 안의 `이름: (...) => …` 도 도우미로 본다
+const HELPER_DEF = /\bfunction\s+(\w+)\s*\(|(?:\b(?:const|let)\s+(\w+)\s*=|\b(\w+)\s*:)\s*(?:async\s+)?(?:function\b|\([^()]*\)\s*(?::[^=\n]+)?=>|\w+\s*=>)/g
+const MAX_DEPTH = 3
+
+type Target = { kind: 'script'; script: string } | { kind: 'entry' }
+
+// 소스 한 파일의 리터럴 위치와 괄호 짝을 들고 다니며 인자를 따라간다
+class Source {
+  readonly lits: Literal[]
+  readonly helpers: { name: string; start: number; end: number; head: string }[] = []
+  readonly text: string
+  constructor(text: string) {
+    this.text = text
+    this.lits = scanLiterals(text).filter((lit) => !IMPORT_PATH.test(text.slice(Math.max(0, lit.start - 40), lit.start)))
+    for (const m of text.matchAll(HELPER_DEF)) {
+      const name = (m[1] ?? m[2] ?? m[3]) as string
+      const at = (m.index as number) + m[0].length
+      // 본문: 처음 나오는 `{` 의 짝까지. 화살표 식 본문이면 그 줄 끝까지
+      // function 은 반환 타입에 `{` 가 들 수 있어 줄 끝의 `{` 를 본문으로 본다
+      const rest = text.slice(at)
+      const lineBrace = /\{[ \t]*(?:\/\/[^\n]*)?\n/.exec(rest)
+      const brace = m[1] !== undefined ? (lineBrace ? at + lineBrace.index : text.indexOf('{', at)) : /^\s*\{/.test(rest) ? text.indexOf('{', at) : -1
+      const end = brace >= 0 ? this.close(brace + 1) : (text.indexOf('\n', at) < 0 ? text.length : text.indexOf('\n', at))
+      this.helpers.push({ name, start: m.index as number, end, head: text.slice(m.index as number, brace >= 0 ? brace : at) })
+    }
+  }
+
+  private inLiteral(i: number): Literal | undefined {
+    return this.lits.find((lit) => lit.start <= i && i < lit.end)
+  }
+
+  // i 부터 앞으로 읽어 지금 괄호를 닫는 글자의 위치(없으면 끝)
+  close(i: number): number {
+    let depth = 0
+    for (let j = i; j < this.text.length; j++) {
+      const lit = this.inLiteral(j)
+      if (lit) {
+        j = lit.end - 1
+        continue
+      }
+      const c = this.text[j]
+      if (c === '(' || c === '[' || c === '{') depth++
+      else if (c === ')' || c === ']' || c === '}') {
+        if (depth === 0) return j
+        depth--
+      }
+    }
+    return this.text.length
+  }
+
+  // i 를 감싼 여는 괄호의 위치(없으면 -1)
+  open(i: number): number {
+    let depth = 0
+    for (let j = i - 1; j >= 0; j--) {
+      const lit = this.lits.find((l) => l.start <= j && j < l.end)
+      if (lit) {
+        j = lit.start
+        continue
+      }
+      const c = this.text[j]
+      if (c === ')' || c === ']' || c === '}') depth++
+      else if (c === '(' || c === '[' || c === '{') {
+        if (depth === 0) return j
+        depth--
+      }
+    }
+    return -1
+  }
+
+  // 위치 i 의 값 뒤에 같은 인자 목록으로 이어지는 리터럴들. 경로를 만드는 호출 안이면 빠져나와 본다
+  tail(i: number): { values: string[]; spread: boolean; spreadAt: number; names: string[]; open: number } {
+    let at = i
+    for (let k = 0; k < MAX_DEPTH; k++) {
+      const o = this.open(at)
+      if (o < 0 || !PATH_CALL.test(this.text.slice(Math.max(0, o - 20), o + 1))) break
+      at = this.close(o + 1) + 1
+    }
+    const end = this.close(at)
+    const inside = this.lits.filter((lit) => lit.start >= at && lit.end <= end)
+    const values = inside.map((lit) => lit.value)
+    // `...args` 나 인자 이름만 넘기면 도우미를 부르는 곳의 인자가 그 자리에 이어진다
+    const dots = this.text.indexOf('...', at)
+    const spreadAt = dots >= 0 && dots < end ? inside.filter((lit) => lit.start < dots).length : values.length
+    // 인자를 변수나 배열을 만드는 함수로 넘긴 자리. 리터럴이 있으면 함수 호출(`proposal('x')`)만 본다
+    const segment = this.text.slice(at, end)
+    const names = [...segment.matchAll(values.length === 0 ? /\b[A-Za-z_]\w*\b/g : /\b([A-Za-z_]\w*)\s*\(/g)].map((m) => m[1] ?? m[0])
+    return { values, spread: values.length === 0 || spreadAt < values.length || dots >= 0 && dots < end, spreadAt, names, open: this.open(at) }
+  }
+
+  // 위치 i 를 품은 가장 안쪽 도우미
+  helperAt(i: number) {
+    return this.helpers.filter((h) => h.start < i && i < h.end).sort((a, b) => b.start - a.start)[0]
+  }
+
+  // 위치 i 에 놓인 대상이 받는 인자 목록들. 도우미 안에서 `...args` 로 넘기면 그 도우미를 부르는 곳의 인자를 그 자리에 넣는다
+  argLists(i: number, depth = 0): string[][] {
+    const { values, spread, spreadAt, names } = this.tail(i)
+    // 인자를 변수로 넘기면(`cli(receiverArgs)`) 그 변수에 담은 배열 리터럴을 인자로 본다
+    const helper = this.helperAt(i)
+    // 도우미의 매개변수는 부르는 곳에서 정해지므로 변수 정의를 찾지 않는다
+    const own = (name: string) => helper !== undefined && new RegExp(`\\b${name}\\b`).test(helper.head)
+    const bound = names.filter((name) => !own(name)).flatMap((name) => this.bound(name))
+    if (bound.length > 0) return bound
+    if (!spread || !helper || depth >= MAX_DEPTH) return [values]
+    const before = values.slice(0, spreadAt)
+    const after = values.slice(spreadAt)
+    const lists: string[][] = []
+    for (const call of this.text.matchAll(new RegExp(`\\b${helper.name}\\s*\\(`, 'g'))) {
+      const at = (call.index as number) + call[0].length
+      if (helper.start <= (call.index as number) && (call.index as number) < helper.end) continue
+      for (const rest of this.argLists(at, depth + 1)) lists.push([...before, ...rest, ...after])
+    }
+    return lists.length > 0 ? lists : [values]
+  }
+
+  // `const 이름 = [ … ]` 이나 `const 이름 = (…) => [ … ]` 의 배열 리터럴 값
+  bound(name: string): string[][] {
+    // 같은 이름이 다른 범위에 여럿 있으면 모두 본다
+    const out: string[][] = []
+    for (const def of this.text.matchAll(new RegExp(`\\b(?:const|let)\\s+${name}\\s*=\\s*(?:\\([^()]*\\)\\s*=>\\s*)?\\[`, 'g'))) {
+      const at = (def.index as number) + def[0].length
+      const end = this.close(at)
+      const values = this.lits.filter((lit) => lit.start >= at && lit.end <= end).map((lit) => lit.value)
+      if (values.length > 0) out.push(values)
+    }
+    return out
+  }
+
+  // 대상이 쓰인 자리. 경로 리터럴이 `const X = …` 줄에 있으면 X 가 쓰인 자리이고, 아니면 리터럴 끝이다
+  usages(lit: { start: number; end: number }): number[] {
+    const lineStart = this.text.lastIndexOf('\n', lit.start) + 1
+    const bound = /\b(?:const|let|var)\s+(\w+)\s*=/.exec(this.text.slice(lineStart, lit.start))
+    if (!bound) return [lit.end]
+    const name = bound[1]
+    const out: number[] = []
+    for (const m of this.text.matchAll(new RegExp(`\\b${name}\\b`, 'g'))) {
+      const at = m.index as number
+      if (at >= lineStart && at < lit.end) continue
+      const before = this.text.slice(Math.max(0, at - 1), at)
+      if (before === '.' || this.inLiteral(at)) continue
+      out.push(at + name.length)
+    }
+    return out
+  }
+}
+
+// 대상 하나가 받은 인자 목록으로 행을 고른다
+function matchRows(target: Target, args: string[], rows: Row[]): Row[] {
+  if (target.kind === 'entry') {
+    const row = commandAt(args, 0, rows)
+    return row ? [row] : []
+  }
+  const same = rows.filter((r) => r.script === target.script)
+  const word = args.find((v) => !v.startsWith('-'))
+  const bare = same.filter((r) => r.prepend.length === 0)
+  return same.filter((r) => {
+    if (r.prepend.length > 0) {
+      const head = r.prepend[0]
+      return head.startsWith('-') ? args.includes(head) : word === head
+    }
+    // 앞 인자 없는 행이 여럿이면(같은 스크립트를 위치 인자 옵션으로만 나눈다) 그 옵션이 있어야 한다
+    if (bare.length > 1 && r.positional) return args.includes(r.positional.flag)
+    return true
+  })
+}
+
 // 테스트 파일 하나가 자식 프로세스로 확인하는 행과 명령 표에 없는 스크립트를 낸다
 export function scanTest(source: string, rows: Row[], scripts: Set<string>): { rows: Set<Row>; unmapped: Set<string> } {
   const found = new Set<Row>()
   const unmapped = new Set<string>()
   if (!SPAWN.test(source)) return { rows: found, unmapped }
-  const runs = literalRuns(source)
-  const spawned = new Set<string>()
-  let entry = false
-  // 스크립트 경로 바로 뒤 낱말과 묶음 첫 낱말. 앞 인자가 있는 행을 고르는 데 쓴다
-  const leads = new Set<string>()
-  for (const run of runs) {
-    leads.add(run[0])
-    const words = run.flatMap((v) => v.split(/\s+/).filter(Boolean))
-    for (let k = 0; k < words.length; k++) {
-      const w = words[k].replace(/^["']|["']$/g, '')
-      if (ORCH_ENTRY.test(w)) {
-        entry = true
-        const row = commandAt(words, k + 1, rows)
-        if (row) found.add(row)
-      }
-      const s = scriptOf(w, scripts)
-      if (s) {
-        spawned.add(s)
-        if (words[k + 1] !== undefined) leads.add(words[k + 1])
-      }
-    }
-    for (let k = 0; k < run.length; k++) {
-      const s = scriptOf(run.slice(k).join('/'), scripts)
-      if (s) spawned.add(s)
-    }
-  }
-  if (source.includes('bin/orch.ts') || source.includes("bin/orch'")) entry = true
-  if (entry) {
-    // `[ENTRY, 'board', ...args]` 처럼 묶음만 적고 동작은 도우미를 부르는 곳(`run(['set', ...])`)에서 주는 묶음
-    const open = new Set<string>()
-    for (const run of runs) {
-      const row = commandAt(run, 0, rows)
-      if (row) found.add(row)
-      else if (rows.some((r) => r.group === run[run.length - 1])) open.add(run[run.length - 1])
-    }
-    for (const run of runs) {
-      for (const r of rows) {
-        if (!open.has(r.group) || r.verb === null) continue
-        if (r.verb.split(' ').every((w, k) => run[k] === w)) found.add(r)
-      }
-    }
-  }
+  const src = new Source(source)
   const tabled = new Set(rows.map((r) => r.script))
-  for (const s of spawned) {
-    if (!tabled.has(s)) {
-      unmapped.add(s)
+  const active = rows.filter((r) => !r.retired)
+  const hit = (target: Target, lists: string[][]) => {
+    if (target.kind === 'script' && !tabled.has(target.script)) {
+      unmapped.add(target.script)
+      return
+    }
+    for (const args of lists) for (const r of matchRows(target, args, active)) found.add(r)
+  }
+  // 경로 리터럴 하나, 또는 join 처럼 쉼표로 이은 리터럴 묶음
+  const lits = src.lits
+  for (let a = 0; a < lits.length; a++) {
+    const words = lits[a].value.split(/\s+/).filter(Boolean)
+    if (words.length > 1) {
+      // 셸 명령 문자열: 경로 낱말 뒤 낱말들이 인자다
+      for (let k = 0; k < words.length; k++) {
+        const w = words[k].replace(/^["']|["']$/g, '')
+        const s = scriptOf(w, scripts)
+        if (ORCH_ENTRY.test(w)) hit({ kind: 'entry' }, [words.slice(k + 1)])
+        else if (s) hit({ kind: 'script', script: s }, [words.slice(k + 1)])
+      }
       continue
     }
-    for (const r of rows) {
-      if (r.script !== s || r.retired) continue
-      if (r.prepend.length === 0 || leads.has(r.prepend[0])) found.add(r)
+    let joined = lits[a].value
+    let b = a
+    let target: Target | null = null
+    let last = a
+    for (;;) {
+      if (ORCH_ENTRY.test(joined)) target = { kind: 'entry' }
+      else {
+        const s = scriptOf(joined, scripts)
+        if (s) target = { kind: 'script', script: s }
+      }
+      if (target) last = b
+      const next = lits[b + 1]
+      if (target || !next || !/^\s*,\s*$/.test(source.slice(lits[b].end, next.start))) break
+      b++
+      joined = `${joined}/${next.value}`
     }
+    if (!target) continue
+    for (const at of src.usages({ start: lits[a].start, end: lits[last].end })) hit(target, src.argLists(at))
+    a = last
   }
   return { rows: found, unmapped }
 }
