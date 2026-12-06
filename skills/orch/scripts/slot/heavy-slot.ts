@@ -37,6 +37,7 @@
 // ps 를 읽지 못하면 등록을 지우고 1 로 끝난다. ps 가 신호로 죽었고 이 프로세스도 INT 나 TERM 을 받았으면 128+신호 번호다.
 //
 // 대기열: slot 폴더의 <pid>.json 이 등록 하나다. 등록과 자리 잡기, 반납은 queue.lock 의 flock 아래에서 한다.
+// 같은 git 워크트리에서는 한 번에 검사 하나만 자리를 잡는다. 저장소 밖에서는 워크트리 제한을 적용하지 않는다.
 // 자리를 잡으면 등록에 held_at(잡은 시각, epoch ms)과 command(명령줄을 공백으로 이은 것)를 더한다. 상주 루프가 이것으로
 // 자리를 오래 쥔 검사를 알린다(lib/heavy-hold.ts, 상한은 HEAVY_HOLD_MAX). 이 명령은 그 값을 판정에 쓰지 않는다.
 // 등록이나 자리 잡기에서 잠금을 기다리는 중에 INT 나 TERM 을 받으면 기다림을 멈추고 128+신호 번호로 끝난다.
@@ -62,6 +63,7 @@ import { compileHeavy as compileHeavyWith } from '../core/heavy.ts'
 import type { Heavy } from '../core/heavy.ts'
 import { killGraceMs } from '../lib/env.ts'
 import { real, realPath } from '../lib/fs.ts'
+import { git } from '../lib/git.ts'
 import { ensure, requireMigrated } from '../lib/paths.ts'
 import { execCommand, killGroup, run, scriptCommand, signalCode } from '../lib/proc.ts'
 import { alive } from '../lib/process.ts'
@@ -85,7 +87,7 @@ const LOCK_HELPER = [
 ].join(' ')
 
 export type Kind = 'exclusive' | 'normal' | 'light'
-type Row = { pid: number; ticket: number; exclusive: boolean; held: boolean; slots: number; held_at?: number; command?: string }
+type Row = { pid: number; ticket: number; exclusive: boolean; held: boolean; slots: number; worktree?: string; held_at?: number; command?: string }
 
 class Usage extends Error {}
 // 잠금을 기다리는 중에 INT 나 TERM 을 받았다. main 이 128+신호 번호로 바꾼다
@@ -182,8 +184,9 @@ export class Queue {
   // 등록 파일을 쓰려 했는지. 쓰기 전에 멈췄으면 반납할 때 잠금을 기다리지 않는다
   private written = false
   private readonly now: () => number
+  private readonly worktree?: string
 
-  constructor(root: string, slots: number, opts: { pid?: number; alive?: (pid: number) => boolean; command?: string; now?: () => number } = {}) {
+  constructor(root: string, slots: number, opts: { pid?: number; alive?: (pid: number) => boolean; command?: string; now?: () => number; worktree?: string } = {}) {
     mkdirSync(root, { recursive: true, mode: 0o700 })
     this.root = real(root)
     this.slots = slots
@@ -191,6 +194,7 @@ export class Queue {
     this.isAlive = opts.alive ?? alive
     this.command = opts.command ?? ''
     this.now = opts.now ?? Date.now
+    this.worktree = opts.worktree
     this.entry = join(this.root, `${this.pid}.json`)
   }
 
@@ -239,7 +243,7 @@ export class Queue {
       // 옛 heavy-slot.py 의 time.time_ns() 와 같은 단위(ns)다. 같은 폴더의 옛 등록과 순서를 비교한다.
       // 값이 2^53 을 넘어 double 로는 수백 ns 단위로만 갈린다. 같은 값이 되면 rows 가 pid 로 순서를 다시 정한다
       const ticket = Math.round((performance.timeOrigin + performance.now()) * 1e6)
-      const row: Row = { pid: this.pid, ticket, exclusive, held: false, slots: this.slots }
+      const row: Row = { pid: this.pid, ticket, exclusive, held: false, slots: this.slots, worktree: this.worktree }
       this.written = true
       writeFileSync(this.entry, JSON.stringify(row))
     })
@@ -256,6 +260,7 @@ export class Queue {
       if (index < 0) throw new Error(`queue entry already holds a slot: ${this.entry}`)
       const ahead = waiting.slice(0, index)
       if (held.some((row) => row.exclusive)) return false
+      if (own.worktree && [...held, ...ahead].some((row) => row.worktree === own.worktree)) return false
       const ready = own.exclusive
         ? held.length === 0 && ahead.length === 0
         : !ahead.some((row) => row.exclusive) && ahead.length < this.slots - held.length
@@ -508,7 +513,11 @@ async function main(argv: string[]): Promise<number> {
     process.stderr.write(`heavy-slot: 경고: heavy.slots=${heavy.slots} 대신 ${args.slotSource} 값 ${args.slots}을 적용한다. 같은 대기열에서는 자리 수를 맞춘다.\n`)
   }
   const slots = args.slots ?? heavy.slots ?? 3
-  const queue = new Queue(args.slotDir || ensure('heavy-slot', process.cwd()), slots, { command: args.command.join(' ') })
+  const cwd = process.cwd()
+  const top = git(cwd, ['rev-parse', '--show-toplevel'])
+  const topDir = top.stdout.replace(/\n$/, '')
+  const worktree = top.code === 0 && topDir ? real(topDir) : undefined
+  const queue = new Queue(args.slotDir || ensure('heavy-slot', cwd), slots, { command: args.command.join(' '), worktree })
   process.on('SIGINT', onSignal)
   process.on('SIGTERM', onSignal)
   try {
