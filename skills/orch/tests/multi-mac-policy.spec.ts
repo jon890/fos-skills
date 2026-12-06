@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -101,6 +101,26 @@ describe('multi-mac-policy 셸 명령 판정', () => {
     // 원격 명령 자리의 orca 가 있어도 ssh 목적지를 먼저 검사한다
     assert.equal(allowed('ssh user@100.64.0.9 orca terminal list'), false)
     assert.equal(allowed('ssh build-server orca terminal list --json'), true)
+    // ssh 옵션이나 설정이 바꾼 실제 접속 호스트도 본다(ssh -G 는 접속하지 않고 설정만 읽는다)
+    for (const command of [
+      'ssh -o HostName=100.64.0.9 review-alias ls',
+      'ssh -oHostName=peer-host review-alias ls',
+      'ssh -J me@100.64.0.9 build-server ls',
+      'ssh -o "ProxyCommand=nc 100.64.0.9 22" build-server ls',
+      'scp -o HostName=100.64.0.9 f review-alias:/tmp/',
+      'ssh -o HostName=$H review-alias ls',
+    ]) {
+      assert.equal(allowed(command), false, command)
+    }
+    assert.equal(allowed('ssh -o ConnectTimeout=5 build-server ls'), true)
+    const dir = mkdtempSync(join(tmpdir(), 'multi-mac-ssh-'))
+    try {
+      writeFileSync(join(dir, 'config'), 'Host review-alias\n  HostName 100.64.0.9\n')
+      assert.equal(allowed(`ssh -F ${join(dir, 'config')} review-alias ls`), false)
+      assert.equal(allowed(`ssh -F ${join(dir, 'config')} build-server ls`), true)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
     // 목적지가 변수면 펼친 값을 확인할 수 없어 막는다. 목적지가 아닌 자리의 변수는 막지 않는다
     for (const command of ['PEER=100.64.0.9; ssh "$PEER" ls', 'ssh -p 22 $HOST ls', 'scp f "$DEST":/tmp/', 'curl "https://$HOST/x"', 'curl -s "$URL"']) {
       assert.equal(allowed(command), false, command)

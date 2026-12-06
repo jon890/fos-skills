@@ -523,10 +523,64 @@ function dynamicDestination(program: string, argv: Word[]): boolean {
   return operands.length > 0 && operands[0].dynamic
 }
 
-export function remoteShellTarget(argv: Word[], policy: Loaded<MachinePolicy>, program = 'ssh'): string | null {
+// ssh 옵션이 실제 접속 호스트를 바꾸는 자리(-o HostName=, -o ProxyJump=, -o ProxyCommand=, -J)의 값들. 값이 변수면 DYNAMIC_TARGET
+const HOST_OPTIONS = /^(hostname|proxyjump|proxycommand|hostkeyalias)\s*[= ]\s*(.*)$/is
+function optionHosts(argv: Word[]): string[] {
+  const out: string[] = []
+  for (let i = 0; i < argv.length; i++) {
+    const t = argv[i].text
+    let value: Word | undefined
+    let jump = false
+    if (t === '-o' || t === '-J') {
+      value = argv[++i]
+      jump = t === '-J'
+    } else if (t.startsWith('-o') && t.length > 2) value = { text: t.slice(2), dynamic: argv[i].dynamic }
+    else if (t.startsWith('-J') && t.length > 2) {
+      value = { text: t.slice(2), dynamic: argv[i].dynamic }
+      jump = true
+    }
+    if (!value) continue
+    const m = jump ? ['', 'proxyjump', value.text] : HOST_OPTIONS.exec(value.text)
+    if (!m) continue
+    if (value.dynamic) out.push(DYNAMIC_TARGET)
+    // ProxyCommand 는 명령 글이라 낱말마다 본다. 그 밖은 쉼표로 이은 [user@]host[:port] 목록이다
+    const parts = m[1].toLowerCase() === 'proxycommand' ? m[2].split(/\s+/) : m[2].split(',')
+    for (const part of parts) out.push(part.replace(/^[^@]*@/, '').replace(/:\d+$/, '').replace(/^\[|\]$/g, ''))
+  }
+  return out
+}
+
+// ssh 설정(Host 별칭, HostName, ProxyJump)과 명령의 옵션을 거친 실제 접속 호스트를 `ssh -G` 로 읽는다. 접속은 하지 않는다.
+// 원격 명령 자리(목적지 뒤)는 빼고 넘긴다. 읽지 못하면 빈 목록이다
+export function sshResolved(argv: Word[]): string[] {
+  const args: string[] = []
+  for (let i = 0; i < argv.length; i++) {
+    const t = argv[i].text
+    args.push(t)
+    if (t.startsWith('-')) {
+      if (SSH_VALUE_OPTS.has(t) && i + 1 < argv.length) args.push(argv[++i].text)
+      continue
+    }
+    break
+  }
+  if (args.length === 0 || args[args.length - 1].startsWith('-')) return []
+  const done = spawnSync('ssh', ['-G', ...args], { encoding: 'utf8', timeout: 3_000 })
+  if (done.status !== 0) return []
+  return done.stdout.split('\n').flatMap((line) => {
+    const [key, ...rest] = line.trim().split(/\s+/)
+    if (key !== 'hostname' && key !== 'proxyjump') return []
+    return rest.join(' ').split(',').map((h) => h.replace(/^[^@]*@/, '').replace(/:\d+$/, ''))
+  })
+}
+
+export function remoteShellTarget(argv: Word[], policy: Loaded<MachinePolicy>, program = 'ssh', resolve: (argv: Word[]) => string[] = sshResolved): string | null {
   if (!policy.ok) return null
   if (dynamicDestination(program, argv)) return DYNAMIC_TARGET
   const marks = new Set(policy.value.peers.flatMap((p) => [p.id, ...p.names, ...p.addresses]).map((s) => s.toLowerCase()))
+  const viaOptions = ['ssh', 'scp', 'sftp', 'mosh'].includes(program) ? optionHosts(argv) : []
+  if (viaOptions.includes(DYNAMIC_TARGET)) return DYNAMIC_TARGET
+  const resolved = program === 'ssh' ? resolve(argv) : []
+  for (const host of [...viaOptions, ...resolved]) if (marks.has(host.toLowerCase())) return host.toLowerCase()
   for (const w of argv) {
     if (w.text.startsWith('-') || /\s/.test(w.text)) continue
     let host = ''
