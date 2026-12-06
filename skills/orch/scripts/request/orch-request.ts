@@ -2,7 +2,7 @@
 // 「요청 기록」, 「보드 항목」, 「메시지」, 「명령 표」 이고 기록과 보드는 lib/requests.ts, 판정은 core/main-coordinator.ts 가 소유한다.
 //
 // 사용법:
-//     orch-request.ts send --to <받는 저장소> --title <제목> (--body <글> | --body-file <파일>) --repo <보낸 저장소> --run <보낸 Run>
+//     orch-request.ts send --to <받는 저장소 경로 또는 이름> --title <제목> (--body <글> | --body-file <파일>) --repo <보낸 저장소> --run <보낸 Run>
 //     orch-request.ts (accept | hold | reject | done | fail) --id <번호> [--reason <이유>] --repo <받는 저장소> [--run <답한 Run>]
 //     orch-request.ts list [--open] --repo <받는 저장소>
 //
@@ -11,7 +11,11 @@
 //     연동 계약과 종료 코드는 references/requests.md 를 따른다.
 //
 //     기존 send    --run 이 없으면 Run 을 만들고 루프에 묶는 다음 명령(lib/run-guidance.ts)을 붙여 2.
-//             받는 저장소의 메인(lib/main-coordinator.ts 의 findMain)을 찾는다. 메인이 없으면 보내지 않고 REQUEST-NO-MAIN <저장소> 와
+//             --to 가 있는 경로면 그 경로의 주 checkout 이다. 경로가 아니거나 없으면 마지막 이름 조각이다.
+//             보낸 저장소 주 checkout 의 부모 아래 같은 이름 git 폴더와, Orca 에 등록된 같은 이름 git 저장소를 찾는다
+//             (lib/main-coordinator.ts 의 resolveReceiver). 실경로가 하나면 그 경로로 보낸다. 없거나 둘 이상이면 보내지 않고
+//             후보와 함께 2. 목록을 읽지 못하면 REQUEST-REPO-FAIL 과 1.
+//             그 경로의 메인(findMain)을 찾는다. 메인이 없으면 보내지 않고 REQUEST-NO-MAIN <저장소> 와
 //             직접 띄우는 명령 줄, 3. 메인을 판정하지 못하면 REQUEST-MAIN-UNKNOWN <이유> 와 1. 메인이 부른 Run 자신이면 REQUEST-SELF 와 3.
 //             번호를 잡고 기록을 sent 로 쓴 뒤 메인 Run 에 REQUEST 메시지를 보낸다. 보내기가 실패하면 기록을 지우고 REQUEST-SEND-FAIL 과 1.
 //             성공하면 양쪽 보드 항목을 쓰고 REQUEST-SENT <번호> repo=<받는 저장소> main=<메인 Run> 과 0.
@@ -30,7 +34,7 @@
 
 import { callerIsMain, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { basename, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { isClosed, needsReason, REQUEST_ACTIONS } from '../core/main-coordinator.ts'
 import type { RequestAction } from '../core/main-coordinator.ts'
@@ -39,7 +43,7 @@ import { hasRequestJsonArgs, orchWord } from '../lib/commands.ts'
 import { loadConfig, section } from '../lib/config.ts'
 import { FINISH_KEYS } from '../lib/finish-options.ts'
 import { mainCheckout, repoArgProblem } from '../lib/git.ts'
-import { findMain } from '../lib/main-coordinator.ts'
+import { findMain, resolveReceiver } from '../lib/main-coordinator.ts'
 import { shQuote } from '../lib/py.ts'
 import { missingRun } from '../lib/run-guidance.ts'
 import {
@@ -48,18 +52,18 @@ import {
 } from '../lib/requests.ts'
 
 const USAGE = [
-  '사용법: orch-request.ts send --to <받는 저장소> --title <제목> (--body <글> | --body-file <파일>) --repo <보낸 저장소> --run <보낸 Run>',
+  '사용법: orch-request.ts send --to <받는 저장소 경로 또는 이름> --title <제목> (--body <글> | --body-file <파일>) --repo <보낸 저장소> --run <보낸 Run>',
   '        orch-request.ts (accept | hold | reject | done | fail) --id <번호> [--reason <이유>] --repo <받는 저장소> [--run <답한 Run>]',
   '        orch-request.ts list [--open] --repo <받는 저장소>',
 ].join('\n')
 
 const FULL_USAGE = [
   USAGE,
-  '        orch-request.ts send --to <대상> --repo <원본> --run <Run> --title <제목> --body-file <파일> --delivery-id <ID> --json',
-  '        orch-request.ts get --to <대상> --repo <원본> --run <Run> (--id <번호> | --delivery-id <ID>) [--after-version <버전>] --json',
+  '        orch-request.ts send --to <경로 또는 이름> --repo <원본> --run <Run> --title <제목> --body-file <파일> --delivery-id <ID> --json',
+  '        orch-request.ts get --to <경로 또는 이름> --repo <원본> --run <Run> (--id <번호> | --delivery-id <ID>) [--after-version <버전>] --json',
   '        orch-request.ts get --repo <대상> --id <번호> --json',
   '        orch-request.ts (done | fail) --id <번호> [--scope-version <버전>] [--result-file <JSON>] [--json]',
-  '        orch-request.ts propose-scope --id <번호> --to <대상> --repo <원본> --run <Run> --proposal-id <ID> --scope-version <버전> --body-file <파일> --json',
+  '        orch-request.ts propose-scope --id <번호> --to <경로 또는 이름> --repo <원본> --run <Run> --proposal-id <ID> --scope-version <버전> --body-file <파일> --json',
   '        orch-request.ts answer-scope --id <번호> --repo <대상> --proposal-id <ID> --decision <accept|reject> --reason <이유> [--run <Run>] --json',
   '        orch-request.ts mark-scope-applied --id <번호> --repo <대상> --scope-version <버전>',
 ].join('\n')
@@ -132,6 +136,20 @@ function checkout(value: string, name: 'repo' | 'to'): string {
   return mainCheckout(repo)
 }
 
+function candidateUsage(to: string, candidates: string[]): string {
+  const name = oneLine(basename(to.trim())) || oneLine(to)
+  const head = candidates.length === 0 ? `받는 저장소 이름 ${name} 의 후보가 없다` : `받는 저장소 이름 ${name} 의 후보가 ${candidates.length}개다`
+  return [head, ...candidates].join('\n')
+}
+
+// --to 를 받는 저장소의 주 checkout 으로 푼다. 이름이 없거나 둘 이상이면 사용법 오류, 목록 조회 실패는 1.
+function receiverRepo(to: string, fromRepo: string): string {
+  const found = resolveReceiver(to, fromRepo)
+  if (found.ok) return found.repo
+  if (found.error) throw new RequestFailure(1, 'REQUEST-REPO-FAIL', oneLine(found.error).slice(0, 200))
+  throw new Usage(candidateUsage(to, found.candidates))
+}
+
 function targetNumber(id?: string): number {
   const number = id === undefined ? null : parseRequestId(id)
   if (number === null || !Number.isSafeInteger(number) || number < 1) throw new Usage('요청 번호(12 나 R12)를 준다')
@@ -155,7 +173,7 @@ function scope(verb: string, values: Values): number {
   const number = targetNumber(values.id)
   const source = checkout(required(values.repo, 'repo'), 'repo')
   const proposing = verb === 'propose-scope'
-  const repo = proposing ? checkout(required(values.to, 'to'), 'to') : source
+  const repo = proposing ? checkout(receiverRepo(required(values.to, 'to'), source), 'to') : source
   if (!proposing) receiverMain(repo)
   let action: Parameters<typeof changeRequestScope>[2]
   if (proposing) {
@@ -185,7 +203,7 @@ function sendDelivery(values: Values): number {
   const to = required(values.to, 'to')
   const body = bodyOf(values).replace(/\r\n?/g, '\n').trim()
   const fromRepo = checkout(from, 'repo')
-  const repo = checkout(to, 'to')
+  const repo = checkout(receiverRepo(to, fromRepo), 'to')
   const saved = registerDelivery({ repo, title, body, deliveryId, from: { repo: fromRepo, run, terminal: process.env.ORCA_TERMINAL_HANDLE || null } }, () => {
     const main = findMain(repo)
     if (main.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-UNKNOWN', main.error)
@@ -227,8 +245,8 @@ function get(values: Values): number {
     return json({ ...requestResponse(record), title: record.title, body: record.body, applied_scope_version: record.applied_scope_version ?? 1 })
   }
   const senderRun = required(run, 'run')
-  const repo = checkout(required(to, 'to'), 'to')
   const sender = checkout(repoArg, 'repo')
+  const repo = checkout(receiverRepo(required(to, 'to'), sender), 'to')
   const record = number === null ? readDelivery(repo, { repo: sender, run: senderRun, id: required(deliveryId, 'delivery-id') }) : readRequestStrict(repo, number)
   if (record?.repo !== repo || record.from.repo !== sender || record.from.run !== senderRun) throw new RequestFailure(3, 'REQUEST-UNKNOWN', '요청을 찾을 수 없다')
   const result = requestResponse(record)
@@ -252,7 +270,7 @@ function send(values: Values): number {
   }
   const body = bodyOf(values)
   const fromRepo = mainCheckout(resolve((values.repo as string | undefined) ?? process.cwd()))
-  const toRepo = mainCheckout(resolve(to))
+  const toRepo = receiverRepo(to, fromRepo)
   const main = findMain(toRepo)
   if (main.kind === 'unknown') {
     out(`REQUEST-MAIN-UNKNOWN ${oneLine(main.error).slice(0, 200)}`)
@@ -362,6 +380,10 @@ function main(argv: string[]): number {
     throw new Usage('send, accept, hold, reject, done, fail, list 가운데 하나를 준다')
   } catch (e) {
     if (machine) return jsonError(e)
+    if (e instanceof RequestFailure) {
+      out(`${e.code} ${e.message}`)
+      return e.status
+    }
     if (!(e instanceof Usage)) throw e
     process.stderr.write(`${USAGE}\norch-request: ${e.message}\n`)
     return 2

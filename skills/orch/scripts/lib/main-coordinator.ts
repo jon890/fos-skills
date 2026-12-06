@@ -5,11 +5,22 @@
 //     있으면 `orca orchestration run-list` 를 nextCursor 끝까지 읽어 Run 마다 coordinator_handle 을 얻고,
 //     `orca terminal list --limit 10000` 으로 터미널마다 agentIdentity 와 connected 를 얻는다.
 //     조회가 하나라도 실패하거나 형식이 다르면 unknown 과 이유다. 부르는 쪽은 unknown 이면 넘겨받지 않는다.
+// resolveReceiver(to, fromRepo): request 의 --to 를 받는 저장소의 주 checkout 으로 푼다.
+//     있는 경로면 그 경로다. 경로가 아니거나 없으면 값의 마지막 이름 조각으로 본다.
+//     보낸 저장소 주 checkout 의 부모 아래 같은 이름인 git 작업 트리와, `orca repo list` 에서 폴더 이름이나
+//     displayName 이 같고 kind 가 없거나 git 인 작업 트리를 후보로 모은다. 같은 주 checkout 은 하나로 본다.
+//     하나가 아니면 후보 목록이다. 목록을 읽지 못하면 error 이고 후보는 쓰지 않는다. git 이 아닌 폴더는 요청을
+//     받을 저장소가 아니라 후보에서 뺀다.
 // runAlive(run): 그 Run 의 coordinator_handle 터미널에서 에이전트가 실행 중인가. 읽지 못하면 null.
-// 사용처: loop/lifecycle.ts(loop start), loop/takeover.ts, lib/requests.ts(받는 메인과 답 대상), status/orch-status.ts.
+// 사용처: loop/lifecycle.ts(loop start), loop/takeover.ts, lib/requests.ts(받는 메인과 답 대상), status/orch-status.ts,
+//     request/orch-request.ts(resolveReceiver).
 
+import { statSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
 import { judgeMain, liveTerminal } from '../core/main-coordinator.ts'
 import type { MainVerdict, TerminalFact } from '../core/main-coordinator.ts'
+import { real } from './fs.ts'
+import { mainCheckout, repoArgProblem } from './git.ts'
 import { registeredRuns } from './loop.ts'
 import { orcaJson } from './orca.ts'
 
@@ -59,6 +70,83 @@ export function findMain(repo: string): MainResult {
   const terminals = terminalFacts()
   if (typeof terminals === 'string') return { kind: 'unknown', error: terminals }
   return judgeMain(entries, coordinators, terminals)
+}
+
+export type ReceiverResolve = { ok: true; repo: string } | { ok: false; candidates: string[]; error: string | null }
+
+type ListedRepo = { path?: unknown; displayName?: unknown; kind?: unknown }
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+function pathExists(path: string): boolean {
+  try {
+    statSync(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
+// 없는 경로도 마지막 조각이 저장소 이름이다. `/` 나 `.` 처럼 폴더 이름이 아니면 null.
+function receiverName(to: string): string | null {
+  const name = basename(to.trim())
+  if (!name || name === '.' || name === '..' || name.includes('/') || name.includes('\\') || /[\0\r\n]/.test(name)) return null
+  return name
+}
+
+function gitCheckout(path: string): string | null {
+  if (!isDirectory(path) || repoArgProblem(path) !== null) return null
+  return mainCheckout(path)
+}
+
+function listedRepos(): { ok: true; repos: ListedRepo[] } | { ok: false; error: string } {
+  const got = orcaJson<{ repos?: unknown }>(['repo', 'list'])
+  if (!got.ok) return got
+  if (!Array.isArray(got.data?.repos)) return { ok: false, error: 'orca repo list 의 repos 가 배열이 아니다' }
+  return { ok: true, repos: got.data.repos as ListedRepo[] }
+}
+
+function sameRepoName(repo: ListedRepo, name: string): boolean {
+  if (typeof repo.path !== 'string' || !repo.path) return false
+  if (repo.kind !== undefined && repo.kind !== 'git') return false
+  return basename(repo.path) === name || repo.displayName === name
+}
+
+function uniqueCheckouts(paths: string[]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const path of paths) {
+    const key = real(path)
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(key)
+  }
+  return out
+}
+
+export function resolveReceiver(to: string, fromRepo: string): ReceiverResolve {
+  const direct = resolve(to)
+  if (pathExists(direct)) return { ok: true, repo: mainCheckout(direct) }
+  const name = receiverName(to)
+  if (!name) return { ok: false, candidates: [], error: null }
+  const found: string[] = []
+  const sibling = gitCheckout(join(dirname(mainCheckout(fromRepo)), name))
+  if (sibling) found.push(sibling)
+  const listed = listedRepos()
+  if (!listed.ok) return { ok: false, candidates: [], error: listed.error }
+  for (const repo of listed.repos) {
+    if (!sameRepoName(repo, name) || typeof repo.path !== 'string') continue
+    const checkout = gitCheckout(repo.path)
+    if (checkout) found.push(checkout)
+  }
+  const candidates = uniqueCheckouts(found)
+  return candidates.length === 1 ? { ok: true, repo: candidates[0] } : { ok: false, candidates, error: null }
 }
 
 export function runAlive(run: string): boolean | null {

@@ -1,5 +1,6 @@
 // orch request(request/orch-request.ts)를 임시 저장소 둘, 가짜 orca, 실제 보드 명령으로 본다. Orca 에는 닿지 않는다.
-// 가짜 orca 는 FAKE_DIR/orca.json 의 runs(run-list), terminals(terminal list)로 답하고, send 는 sends.jsonl 에 적는다. send_fails 면 send 가 실패한다.
+// 가짜 orca 는 FAKE_DIR/orca.json 의 runs(run-list), terminals(terminal list), repos(repo list)로 답하고, send 는 sends.jsonl 에 적는다.
+// send_fails 면 send 가 실패한다. repo_list_fail 이면 repo list 가 실패한다.
 // run_list_ok 가 있으면 run-list 는 그 횟수만 답하고 그 뒤로 실패한다(셈은 FAKE_DIR/run-list.count).
 
 import assert from 'node:assert/strict'
@@ -44,6 +45,10 @@ else if (argv[1] === 'send') {
     }
     say({ ok: true, result: { message: { id: 'msg_' + Date.now() } } })
   }
+}
+else if (argv[0] === 'repo' && argv[1] === 'list') {
+  if (st.repo_list_fail) { say({ ok: false, error: { code: 'runtime_unavailable', message: 'offline' } }); process.exitCode = 1 }
+  else say({ ok: true, result: { repos: st.repos || [] } })
 } else { say({ ok: false, error: { code: 'unknown', message: argv.join(' ') } }); process.exitCode = 1 }
 `
 
@@ -210,8 +215,9 @@ test('없는 메인, 메인 조회 실패, 잘못된 인자와 손상된 기록�
   assert.equal(unknown.code, 3)
   assert.equal(unknown.value.code, 'REQUEST-UNKNOWN')
   const missingRepo = machine(getArgs(['--id', 'R1', '--to', join(tmp, 'missing')]))
-  assert.equal(missingRepo.code, 1)
-  assert.equal(missingRepo.value.code, 'REQUEST-REPO-FAIL')
+  assert.equal(missingRepo.code, 2)
+  assert.equal(missingRepo.value.code, 'REQUEST-USAGE')
+  assert.match(missingRepo.value.reason, /이름 missing 의 후보가 없다/)
   writeFileSync(join(receiver, '.orch/state/requests/R1.json'), '{"id": "R1"}')
   assert.equal(machine(getArgs(['--id', 'R1'])).value.code, 'REQUEST-IO-FAIL')
   assert.equal(machine(getArgs(['--delivery-id', 'x'])).code, 1)
@@ -579,4 +585,149 @@ test('알림 제목은 답마다 받은 저장소를 주어로 쓰고 길면 요
   const long = noticeSubject('REQUEST', { ...record, title: '가'.repeat(200) })
   assert.equal([...long].length, 120)
   assert.match(long, /…」 \(요청 46\)$/)
+})
+
+function live(extra: Json = {}): void {
+  orca({
+    runs: [{ id: 'rA', coordinator_handle: 'tA' }, { id: 'rB', coordinator_handle: 'tB' }],
+    terminals: [{ handle: 'tA', agentIdentity: 'claude', connected: true }, { handle: 'tB', agentIdentity: 'claude', connected: true }],
+    ...extra,
+  })
+}
+
+function sendNamed(to: string, cwd = sender) {
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, 'send', '--to', to, '--title', '로그인 고침', '--body', '로그인 오류를 고쳐 달라', '--repo', sender, '--run', 'rA'], { env, cwd, encoding: 'utf8' })
+  return { code: done.status ?? -1, lines: done.stdout.split('\n').filter(Boolean), stderr: done.stderr }
+}
+
+test('작업 폴더에 없는 --to 이름은 보낸 저장소 옆의 같은 이름 저장소로 보낸다', () => {
+  const named = join(tmp, 'fos-skills')
+  git(named)
+  register(named, 'rB')
+  const work = join(sender, 'src')
+  mkdirSync(work)
+  const r = sendNamed('fos-skills', work)
+  assert.equal(r.code, 0, `${r.lines.join('\n')}\n${r.stderr}`)
+  assert.equal(r.lines[0], `REQUEST-SENT R1 repo=${named} main=rB`)
+  assert.equal(existsSync(join(work, 'fos-skills')), false)
+})
+
+test('없는 경로도 마지막 이름으로 저장소를 찾는다', () => {
+  const named = join(tmp, 'fos-skills')
+  git(named)
+  register(named, 'rB')
+  const r = sendNamed(join(tmp, 'missing', 'fos-skills'))
+  assert.equal(r.code, 0, `${r.lines.join('\n')}\n${r.stderr}`)
+  assert.equal(r.lines[0], `REQUEST-SENT R1 repo=${named} main=rB`)
+})
+
+test('Orca 에만 등록된 같은 표시 이름의 저장소로 보낸다', () => {
+  mkdirSync(join(tmp, 'fos-skills'))
+  const outside = join(tmp, 'outside', 'checked-out')
+  git(outside)
+  register(outside, 'rB')
+  live({ repos: [{ path: outside, displayName: 'fos-skills' }] })
+  const r = sendNamed('fos-skills')
+  assert.equal(r.code, 0, `${r.lines.join('\n')}\n${r.stderr}`)
+  assert.equal(r.lines[0], `REQUEST-SENT R1 repo=${outside} main=rB`)
+})
+
+test('옆 폴더와 Orca 등록이 같은 저장소면 한 번만 보낸다', () => {
+  const named = join(tmp, 'fos-skills')
+  git(named)
+  register(named, 'rB')
+  live({ repos: [{ path: named, displayName: 'fos-skills', kind: 'git' }] })
+  const r = sendNamed('fos-skills')
+  assert.equal(r.code, 0, `${r.lines.join('\n')}\n${r.stderr}`)
+  assert.equal(r.lines[0], `REQUEST-SENT R1 repo=${named} main=rB`)
+  assert.equal(sends().length, 1)
+})
+
+test('같은 이름이 없거나 둘 이상이면 보내지 않고 후보와 함께 2 로 끝난다', () => {
+  const none = sendNamed('fos-skills')
+  assert.equal(none.code, 2, none.stderr)
+  assert.match(none.stderr, /이름 fos-skills 의 후보가 없다/)
+  assert.equal(sends().length, 0)
+  const sibling = join(tmp, 'fos-skills')
+  git(sibling)
+  const other = join(tmp, 'nested', 'fos-skills')
+  git(other)
+  live({ repos: [{ path: other, displayName: 'nested' }] })
+  const many = sendNamed('fos-skills')
+  assert.equal(many.code, 2, many.stderr)
+  assert.match(many.stderr, /후보가 2개다/)
+  assert.ok(many.stderr.includes(sibling), many.stderr)
+  assert.ok(many.stderr.includes(other), many.stderr)
+  assert.equal(sends().length, 0)
+  assert.equal(existsSync(join(sibling, '.orch/state/requests/R1.json')), false)
+})
+
+test('있는 파일은 이름이 아니어서 그 경로를 그대로 쓴다', () => {
+  const named = join(tmp, 'fos-skills')
+  git(named)
+  register(named, 'rB')
+  const file = join(sender, 'fos-skills')
+  writeFileSync(file, 'not a repo\n')
+  const r = sendNamed('fos-skills', sender)
+  assert.equal(r.code, 3, `${r.lines.join('\n')}\n${r.stderr}`)
+  assert.equal(r.lines[0], `REQUEST-NO-MAIN ${file}`)
+  assert.equal(sends().length, 0)
+})
+
+test('있는 경로는 이름과 같아도 그 경로를 쓴다', () => {
+  const named = join(tmp, 'fos-skills')
+  git(named)
+  register(named, 'rB')
+  const decoy = join(tmp, 'decoy')
+  git(decoy)
+  live({ repos: [{ path: named, displayName: 'fos-skills' }] })
+  const r = sendNamed(decoy)
+  assert.equal(r.code, 3, `${r.lines.join('\n')}\n${r.stderr}`)
+  assert.equal(r.lines[0], `REQUEST-NO-MAIN ${decoy}`)
+})
+
+test('저장소 목록을 읽지 못하면 이름이 있어도 보내지 않는다', () => {
+  const named = join(tmp, 'fos-skills')
+  git(named)
+  register(named, 'rB')
+  live({ repo_list_fail: true })
+  const r = sendNamed('fos-skills')
+  assert.equal(r.code, 1, `${r.lines.join('\n')}\n${r.stderr}`)
+  assert.match(r.lines[0], /^REQUEST-REPO-FAIL /)
+  assert.equal(sends().length, 0)
+  assert.equal(existsSync(join(named, '.orch/state/requests/R1.json')), false)
+})
+
+test('git 이 아닌 Orca 등록은 후보가 아니다', () => {
+  const outside = join(tmp, 'outside', 'fos-skills')
+  git(outside)
+  register(outside, 'rB')
+  live({ repos: [{ path: outside, displayName: 'fos-skills', kind: 'archive' }] })
+  const r = sendNamed('fos-skills')
+  assert.equal(r.code, 2, `${r.lines.join('\n')}\n${r.stderr}`)
+  assert.match(r.stderr, /후보가 없다/)
+  assert.equal(sends().length, 0)
+})
+
+test('연동 전송과 조회도 --to 이름으로 받는 저장소를 찾는다', () => {
+  const named = join(tmp, 'fos-skills')
+  git(named)
+  register(named, 'rB')
+  live({ repos: [{ path: named, displayName: 'fos-skills' }] })
+  const file = join(tmp, 'body.md')
+  writeFileSync(file, '로그인 오류를 고쳐 달라\n')
+  const sent = machine(['send', '--to', 'fos-skills', '--repo', sender, '--run', 'rA', '--title', '로그인 고침', '--body-file', file, '--delivery-id', 'approved-1', '--json'])
+  assert.equal(sent.code, 0, sent.stderr)
+  assert.equal(sent.value.id, 'R1')
+  const found = machine(['get', '--to', 'fos-skills', '--repo', sender, '--run', 'rA', '--delivery-id', 'approved-1', '--json'])
+  assert.equal(found.code, 0, found.stderr)
+  assert.equal(found.value.id, 'R1')
+  git(join(tmp, 'nested', 'fos-skills'))
+  live({ repos: [{ path: join(tmp, 'nested', 'fos-skills') }] })
+  const ambiguous = cli(['send', '--to', 'fos-skills', '--repo', sender, '--run', 'rA', '--title', 't', '--body-file', file, '--delivery-id', 'approved-2', '--json'])
+  assert.equal(ambiguous.status, 2, ambiguous.stdout + ambiguous.stderr)
+  const value = JSON.parse(ambiguous.stdout) as Json
+  assert.equal(value.code, 'REQUEST-USAGE')
+  assert.match(String(value.reason), /후보가 2개다/)
+  assert.match(String(value.reason), /fos-skills/)
 })
