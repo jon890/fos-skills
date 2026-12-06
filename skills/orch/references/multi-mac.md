@@ -24,7 +24,7 @@
 | 경로 | 막는 호출 |
 | --- | --- |
 | PreToolUse 훅 `hooks/block-cross-mac.ts` | Claude 의 Bash 명령에 직접 쓴 orca 와 원격 셸 호출 |
-| orca 래퍼 `scripts/guard/orca` | 하위 스크립트와 orch 내부가 PATH 로 부르는 orca. 세션 시작 훅 `hooks/multi-mac-env.ts` 가 모든 맥의 Bash PATH 맨 앞에 두고, 세션 작업 디렉터리를 `ORCH_SESSION_CWD` 로 적는다. 래퍼는 세션 디렉터리와 지금 디렉터리의 저장소를 모두 판정한다 |
+| orca 래퍼 `scripts/lib/multi-mac/orca` | 하위 스크립트와 orch 내부가 PATH 로 부르는 orca. 세션 시작 훅 `hooks/multi-mac-env.ts` 가 모든 맥의 Bash PATH 맨 앞에 두고, 세션 작업 디렉터리를 `ORCH_SESSION_CWD` 로 적는다. 래퍼는 세션 디렉터리와 지금 디렉터리의 저장소를 모두 판정한다 |
 
 사용자 셸, 진짜 orca 를 절대경로로 부르는 하위 프로세스, 다른 에이전트는 이 경로 밖이라 운영 규칙으로 지킨다.
 

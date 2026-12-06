@@ -1,4 +1,4 @@
-// 두 맥 경계의 orca 래퍼(scripts/guard/orca), 설치 hook(hooks/multi-mac-env.ts), 설치 점검(scripts/guard/multi-mac-check.ts)을 본다.
+// 두 맥 경계의 orca 래퍼(scripts/lib/multi-mac/orca), 설치 hook(hooks/multi-mac-env.ts), 설치 점검(scripts/lib/multi-mac/multi-mac-check.ts)을 본다.
 // 진짜 orca 자리에는 받은 인자를 파일에 적는 가짜 orca CLI 를 둔다.
 
 import assert from 'node:assert/strict'
@@ -9,9 +9,9 @@ import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { makeFixture, type Fixture } from './fixtures/multi-mac.ts'
 
-const GUARD = fileURLToPath(new URL('../scripts/guard', import.meta.url))
+const GUARD = fileURLToPath(new URL('../scripts/lib/multi-mac', import.meta.url))
 const ENV_HOOK = fileURLToPath(new URL('../hooks/multi-mac-env.ts', import.meta.url))
-const CHECK = fileURLToPath(new URL('../scripts/guard/multi-mac-check.ts', import.meta.url))
+const CHECK = fileURLToPath(new URL('../scripts/lib/multi-mac/multi-mac-check.ts', import.meta.url))
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 
 describe('orca 래퍼', () => {
@@ -105,7 +105,7 @@ describe('orca 래퍼', () => {
     rmSync(log, { force: true })
     const done = spawnSync('orca', ['terminal', 'list'], {
       cwd: fx.repo,
-      env: { ...fx.env, PATH: `${join(other, 'skills/orch/scripts/guard')}:${pathValue}`, CLAUDECODE: '1' },
+      env: { ...fx.env, PATH: `${join(other, 'skills/orch/scripts/lib/multi-mac')}:${pathValue}`, CLAUDECODE: '1' },
       encoding: 'utf8',
       timeout: 30_000,
     })

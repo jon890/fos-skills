@@ -1,4 +1,4 @@
-// SessionStart hook: orca 래퍼(scripts/guard/orca)를 Bash 의 PATH 맨 앞에 두고, 세션 작업 디렉터리를 ORCH_SESSION_CWD 로 적는다.
+// SessionStart hook: orca 래퍼(scripts/lib/multi-mac/orca)를 Bash 의 PATH 맨 앞에 두고, 세션 작업 디렉터리를 ORCH_SESSION_CWD 로 적는다.
 //
 // Claude Code 는 SessionStart hook 이 CLAUDE_ENV_FILE 에 적은 export 줄을 이후 Bash 명령마다 먼저 읽는다.
 // 그래서 하위 스크립트가 평소처럼 `orca` 를 불러도 래퍼가 multi-mac-policy 로 인자를 판정한다.
@@ -10,7 +10,7 @@ import { appendFileSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export const GUARD_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'guard')
+export const GUARD_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'lib', 'multi-mac')
 
 const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`
 
