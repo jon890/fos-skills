@@ -1,0 +1,3 @@
+- `orch request send` 의 `--to` 에 저장소 이름을 주면 있는 경로는 그대로 쓰고, 없으면 옆 폴더와 Orca 등록 저장소가 하나일 때만 보낸다.
+- 이름이 없거나 둘 이상이면 보내지 않고 후보를 보여 준다.
+- `get` 과 `send --json` 에서 없는 `--to` 는 `REQUEST-REPO-FAIL`(종료 코드 1) 대신 `REQUEST-USAGE`(종료 코드 2)다.
