@@ -1,7 +1,15 @@
 // worker 가 코디네이터의 행동이 필요한 보고(준비됨, 검증 요청)를 메일로 보낸다. 답을 기다리지 않는다.
 //
-// 사용: worker-report.ts --from HANDLE --task-id ID --dispatch-id ID (--ready PR [--head SHA] [--body TEXT] | --body TEXT | --body-file FILE)
+// 사용: worker-report.ts [--from HANDLE] [--task-id ID] [--dispatch-id ID] (--ready PR [--head SHA] [--body TEXT] | --body TEXT | --body-file FILE)
 //                       [--subject TEXT]
+// 빠진 터미널과 dispatch 값은 스스로 채운다(fillIds). 준 값은 그대로 쓴다.
+//   --from        없으면 ORCA_TERMINAL_HANDLE 이다.
+//   --dispatch-id Orca 에 그 터미널의 지금 dispatch 를 묻는다(`check --terminal <터미널> --peek`, 메시지를 읽음 처리하지 않는다).
+//                 조회가 실패하거나 dispatch 가 없으면 그 터미널의 띄운 기록(lib/launched.ts 의 launchesOn)에서 찾는다.
+//   --task-id     그 dispatch 의 띄운 기록, 없으면 Orca 가 알려 준 Run 의 worker-list 행에서 찾는다.
+//   준 값과 다른 후보는 뺀다. 후보가 없거나 둘 이상이면 보내지 않고 2 로 끝나며 찾은 후보를 알린다.
+//   띄운 기록의 워크트리가 지금 워크트리와 다르면 채우지 않고 2 다. resume 뒤 남은 옛 터미널 handle 로 다른 worker 의 dispatch 에 보내지 않으려는 것이다.
+//   채운 값은 stderr 에 한 줄로 알린다.
 // 왜 따로 두나: Orca 는 진행 중인 dispatch 가 자기 코디네이터에게 보낸 `--type status` 를 진행 메모로만 남기고 메일로 보내지 않는다.
 //   응답이 `recordedOnTask` 와 「NOT delivered as mail」 이다(2026-12-03 실측). 그래서 「준비됨」 status 는 코디네이터를 깨우지 못했다.
 //   준비됨은 `--type merge_ready`, 검증 요청은 `--type question` 으로 보낸다. 완료 판정은 옛 준비됨 question 도 계속 읽는다.
@@ -17,15 +25,19 @@ import { objectOr } from '../core/json.ts'
 import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
+import { realPath } from '../lib/fs.ts'
 import { ghJson } from '../lib/gh.ts'
-import { orcaBin, withFull } from '../lib/orca.ts'
+import { launchesOn, readLaunch } from '../lib/launched.ts'
+import { orcaBin, orcaJson, withFull } from '../lib/orca.ts'
 import { run } from '../lib/proc.ts'
 import { short } from '../lib/output.ts'
 import { prepareFixRelease } from '../lib/fix-hold.ts'
+import { workerRows } from '../lib/workers.ts'
 
 const USAGE = [
-  '사용법: orch worker report --from <터미널> --task-id <Task> --dispatch-id <Dispatch>',
+  '사용법: orch worker report [--from <터미널>] [--task-id <Task>] [--dispatch-id <Dispatch>]',
   '                           (--ready <PR> [--head <SHA>] [--body <덧붙임>] | --body <본문> | --body-file <파일>) [--subject <제목>]',
+  '--from 이 없으면 ORCA_TERMINAL_HANDLE, Task 와 Dispatch 가 없으면 Orca 조회와 띄운 기록으로 채운다. 못 찾으면 dispatch 머리말의 값을 준다.',
   '준비됨은 merge_ready 로, 검증 요청은 question 으로 보내 코디네이터를 깨운다.',
   '--ready 는 첫 줄을 `준비됨 #<PR>, head <SHA>` 로 만든다. --head 가 없으면 PR head 를 읽는다.',
   '로컬 HEAD 와 다르면 보내지 않고 2 로 끝난다. PR head 를 읽지 못하면 로컬 HEAD 를 쓰고 경고한다.',
@@ -81,6 +93,83 @@ function resolveReadyHead(pr: string): { head: string } | { error: string } {
   return { head: remote }
 }
 
+type Ids = { from: string; task: string; dispatch: string }
+type Candidate = { dispatch: string; task: string | null; worktree: string | null }
+
+const LOOKUP_TIMEOUT_MS = 15_000
+
+// Orca 가 아는 그 터미널의 지금 dispatch 와 Run. 조회가 실패하거나 dispatch 가 없으면 null
+function orcaDispatchOf(terminal: string): { dispatch: string; run: string | null } | null {
+  const got = orcaJson<unknown>(['orchestration', 'check', '--terminal', terminal, '--peek'], { timeoutMs: LOOKUP_TIMEOUT_MS })
+  if (!got.ok) return null
+  const result = objectOr(got.data)
+  const dispatch = typeof result.dispatchId === 'string' ? result.dispatchId.trim() : ''
+  if (!dispatch) return null
+  return { dispatch, run: typeof result.runId === 'string' && result.runId ? result.runId : null }
+}
+
+// 그 Run 의 worker-list 에서 dispatch 의 Task. 못 찾으면 null
+function taskFromRun(run: string, dispatch: string): string | null {
+  const got = workerRows(run, { timeoutMs: LOOKUP_TIMEOUT_MS })
+  if (!got.ok) return null
+  const row = got.rows.find(r => r.dispatchId === dispatch)
+  return typeof row?.taskId === 'string' && row.taskId ? row.taskId : null
+}
+
+function worktreeHere(): string | null {
+  const top = run(['git', 'rev-parse', '--show-toplevel'])
+  return top.code === 0 && top.stdout.trim() ? realPath(top.stdout.trim()) : null
+}
+
+function describe(c: Candidate): string {
+  return `${c.dispatch} (Task ${c.task ?? '모름'}${c.worktree ? `, ${c.worktree}` : ''})`
+}
+
+// 빠진 --from, --task-id, --dispatch-id 를 채운다. 규칙은 파일 머리 주석의 「빠진 터미널과 dispatch 값」 이다.
+function fillIds(given: { from?: string; task?: string; dispatch?: string }): { ids: Ids; filled: string[] } | { error: string[] } {
+  const filled: string[] = []
+  const from = given.from || process.env.ORCA_TERMINAL_HANDLE?.trim() || ''
+  if (from && !given.from) filled.push(`--from ${from}(ORCA_TERMINAL_HANDLE)`)
+  const missingNames = (): string => [!from && '--from', !given.task && '--task-id', !given.dispatch && '--dispatch-id'].filter(Boolean).join(', ')
+  const missingLine = `worker-report: ${missingNames()} 가 필요하다. dispatch 머리말의 값을 쓴다`
+  if (!from) return { error: [missingLine] }
+  if (given.task && given.dispatch) return { ids: { from, task: given.task, dispatch: given.dispatch }, filled }
+
+  const repo = process.cwd()
+  const here = worktreeHere()
+  const records = launchesOn(repo, from)
+  const recordOf = (dispatch: string) => records.find(l => l.dispatch === dispatch) ?? readLaunch(repo, dispatch)
+  let candidates: Candidate[]
+  let source: string
+  const live = orcaDispatchOf(from)
+  if (live) {
+    const record = recordOf(live.dispatch)
+    const task = record?.task ?? (live.run ? taskFromRun(live.run, live.dispatch) : null)
+    candidates = [{ dispatch: live.dispatch, task, worktree: record?.worktree ?? null }]
+    source = 'Orca 조회'
+  } else {
+    candidates = records.map(l => ({ dispatch: l.dispatch, task: l.task ?? null, worktree: l.worktree }))
+    source = '띄운 기록'
+  }
+  const found = candidates
+  candidates = candidates.filter(c => (!given.dispatch || c.dispatch === given.dispatch) && (!given.task || c.task === given.task))
+  const tail = (why: string): { error: string[] } => ({
+    error: [missingLine, `worker-report: 터미널 ${from} 의 ${source}에서 ${why}`,
+      ...(found.length ? [`worker-report: 찾은 후보: ${found.map(describe).join(', ')}`] : [])],
+  })
+  if (candidates.length === 0) return tail('맞는 dispatch 를 찾지 못했다')
+  if (candidates.length > 1) return tail(`dispatch 가 ${candidates.length}개라 하나로 정하지 못했다`)
+  const pick = candidates[0]
+  if (here && pick.worktree && realPath(pick.worktree) !== here) {
+    return tail(`찾은 dispatch 가 다른 워크트리(${pick.worktree})의 것이다. 터미널 handle 이 옛 값일 수 있다`)
+  }
+  const task = given.task || pick.task
+  if (!task) return tail(`dispatch ${pick.dispatch} 의 Task 를 찾지 못했다`)
+  if (!given.dispatch) filled.push(`--dispatch-id ${pick.dispatch}(${source})`)
+  if (!given.task) filled.push(`--task-id ${task}(${source})`)
+  return { ids: { from, task, dispatch: given.dispatch || pick.dispatch }, filled }
+}
+
 function main(argv: string[]): number {
   let values
   try {
@@ -104,12 +193,13 @@ function main(argv: string[]): number {
     process.stdout.write(`${USAGE}\n`)
     return 0
   }
-  // 환경 변수로 채우지 않는다. 터미널 핸들이 창과 어긋나면 잘못된 값으로 보낸다.
-  const missing = (['from', 'task-id', 'dispatch-id'] as const).filter((name) => !values[name])
-  if (missing.length > 0) {
-    err(`${USAGE}\nworker-report: ${missing.map((name) => `--${name}`).join(', ')} 가 필요하다. dispatch 머리말의 값을 쓴다`)
+  const resolved = fillIds({ from: values.from, task: values['task-id'], dispatch: values['dispatch-id'] })
+  if ('error' in resolved) {
+    err(`${USAGE}\n${resolved.error.join('\n')}`)
     return 2
   }
+  const ids = resolved.ids
+  if (resolved.filled.length) err(`worker-report: 빠진 값을 채웠다: ${resolved.filled.join(', ')}`)
   let body = values.body as string
   const bodyFile = values['body-file'] as string
   if (bodyFile) {
@@ -144,7 +234,7 @@ function main(argv: string[]): number {
       return 2
     }
     const readyHead = head.toLowerCase()
-    try { releaseFix = prepareFixRelease(process.cwd(), values.ready, values['dispatch-id']!, readyHead) }
+    try { releaseFix = prepareFixRelease(process.cwd(), values.ready, ids.dispatch, readyHead) }
     catch (e) { err(`worker-report: 수정 요청 보류를 확인하지 못했다: ${(e as Error).message}`) }
     body = [`준비됨 #${values.ready}, head ${readyHead}`, body].filter(Boolean).join('\n')
   } else if (values.head !== undefined) {
@@ -157,8 +247,8 @@ function main(argv: string[]): number {
   }
   const subject = (values.subject as string) || body.split(/\r?\n/)[0].trim()
   const type = values.ready !== undefined ? 'merge_ready' : 'question'
-  const sent = run([orcaBin(), ...withFull(['orchestration', 'send', '--from', values.from!, '--type', type, '--subject', subject,
-    '--body', body, '--task-id', values['task-id']!, '--dispatch-id', values['dispatch-id']!, '--json'])])
+  const sent = run([orcaBin(), ...withFull(['orchestration', 'send', '--from', ids.from, '--type', type, '--subject', subject,
+    '--body', body, '--task-id', ids.task, '--dispatch-id', ids.dispatch, '--json'])])
   const output = `${sent.stdout}${sent.stderr}`
   if (sent.code !== 0) {
     err(output.trim())

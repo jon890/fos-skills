@@ -50,6 +50,8 @@ function invoke(args: string[], out = SENT, rc = 0, cwd?: string, extra: NodeJS.
   }
   delete env.GIT_DIR
   delete env.GIT_WORK_TREE
+  // 빠진 --from 을 이 값으로 채운다. 테스트를 띄운 터미널의 값이 섞이지 않게 extra 로 줄 때만 둔다
+  if (!('ORCA_TERMINAL_HANDLE' in extra)) delete env.ORCA_TERMINAL_HANDLE
   const result = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8', env, cwd })
   let log = ''
   let ghLog = ''
@@ -183,7 +185,8 @@ describe('worker-report', () => {
     ] as const) {
       const one = invoke([...args])
       assert.equal(one.status, 2, name)
-      assert.equal(one.log, '', name)
+      // Task 와 Dispatch 를 찾으려고 check 는 부를 수 있지만 send 는 하지 않는다
+      assert.doesNotMatch(one.log, /\[send\]/, name)
       const line = one.stderr.split('\n').find((row) => row.startsWith('worker-report:')) ?? ''
       assert.equal(line, `worker-report: ${name} 가 필요하다. dispatch 머리말의 값을 쓴다`)
     }
