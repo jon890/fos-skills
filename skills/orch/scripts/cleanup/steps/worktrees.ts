@@ -124,6 +124,24 @@
 //     출력은 `검증 워크트리를 지울 것 <경로> (<지시서 이름>)`, `검증 워크트리 삭제 …`, `건너뜀 검증 워크트리 <경로> (<지시서 이름>): <이유>`,
 //     `검증 브랜치 삭제 <브랜치>`, `검증 브랜치 남김 <브랜치>: <이유>` 다.
 //
+// 기록한 검증 워크트리(워크트리마다. 브랜치가 없을 때 「일하는 중」 앞에서, --run 과 상관없이):
+//     검증 하위 에이전트가 `orch worktree verify-add` 로 만든 워크트리는 lib/verify-records.ts 의 기록이 있다.
+//     하위 에이전트는 worker 가 아니라 worker 행이 없어, --run 의 「이 Run 의 워크트리가 아니다」 앞에서 본다.
+//     아래가 모두 참이면 `git worktree remove --force` 로 지우고 기록도 지운다(스펙 docs/features/verify-worktree/spec.md 의 DECISION1).
+//       - 기록의 at 에서 VERIFY_TTL_MS(6시간)가 지났다
+//       - 그 경로나 하위 폴더를 작업 디렉터리로 쓰는 프로세스가 없다
+//     같은 경로에 이 정리가 읽은 worker 행이나 띄우기 기록이 있으면 낡은 기록으로 보고 보통 판정을 따른다.
+//     커밋 안 된 변경은 막지 않는다. 검증은 의존성 설치와 빌드 산출물을 남기는 것이 보통이고 코드를 고치지 않는다.
+//     출력은 `검증 워크트리를 지울 것 <경로> (기록 <이름>)`, `검증 워크트리 삭제 …`, `남김 검증 워크트리 <경로> (기록 <이름>): <이유>` 다.
+//     워크트리가 사라진 기록은 저장소의 워크트리를 다 본 뒤 지운다. 줄은 `검증 워크트리 기록 정리 <이름>: 워크트리가 없다` 다
+//     (dry-run 은 `검증 워크트리 기록을 지울 것 <이름>`). Run 범위로 좁힌 정리(guardWorktrees)에서는 하지 않는다.
+//
+// 옛 검증 워크트리(워크트리마다. 기록 없는 브랜치 없는 워크트리):
+//     기록 도입 전에 하위 에이전트가 `git worktree add --detach worktrees/<저장소>/verify-<이름>` 으로 만든 것이다.
+//     만든 쪽과 사용 여부를 알 수 없어 지우지 않고 `옛 검증 워크트리 <경로>: …` 한 줄로 알린다(DECISION2, DECISION5).
+//     저장소 폴더 안에 있고, 폴더 이름이 `verify-` 로 시작하고, 띄우기 기록(lib/launched.ts)과 이 정리가 읽은 worker 행이 없을 때다.
+//     띄우기 기록이 있는 것은 아래 「검증 워크트리」(PR 전 검증 worker)다.
+//
 // 저장소 밖 detached 워크트리:
 //     worker 가 기준선 비교나 임시 검사로 저장소 밖(임시 폴더 같은 곳)에 만든 detached 워크트리는 끝나도
 //     `git worktree remove` 를 하지 않아 남는다. 브랜치가 없어 위 판정에 걸리지 않는다.
@@ -233,6 +251,9 @@ import { launchWaits } from '../../lib/launch-queue.ts'
 import { relaunchHoldAt } from '../../lib/relaunch-hold.ts'
 import { scriptCommand } from '../../lib/proc.ts'
 import { scriptPath } from '../../lib/commands.ts'
+import { VERIFY_TTL_MS, dropVerifyRecord, verifyRecordAt, verifyRecords } from '../../lib/verify-records.ts'
+import type { VerifyRecord } from '../../lib/verify-records.ts'
+import { existsSync } from 'node:fs'
 
 const REMOVE = scriptPath('remove-worktree')
 
@@ -357,6 +378,49 @@ async function sweepDetached(repo: string, path: string, args: Args, terminals: 
   }
 }
 
+// 기록한 검증 워크트리를 지운다. 조건은 머리 주석의 「기록한 검증 워크트리」 가 정한다
+function sweepRecordedVerify(repo: string, path: string, record: VerifyRecord, args: Args, log: Log, report: Report): void {
+  const tag = `기록 ${record.name}`
+  const keep = (reason: string) => {
+    log(`남김 검증 워크트리 ${path} (${tag}): ${reason}`)
+    report.skipped.push({ path, reason: `검증 워크트리: ${reason}` })
+  }
+  const at = Date.parse(record.at)
+  if (!Number.isFinite(at)) return keep(`만든 시각을 읽지 못했다(${record.at})`)
+  if (Date.now() - at < VERIFY_TTL_MS) return keep(`만든 지 6시간이 지나지 않았다(${record.at})`)
+  const pids = holderPids(path, REAL_HOST)
+  if (pids.length) return keep(`그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})`)
+  if (!args.apply) {
+    log(`검증 워크트리를 지울 것 ${path} (${tag})`)
+    return
+  }
+  const done = git(repo, 'worktree', 'remove', '--force', path)
+  if (done.code !== 0) return keep(`삭제 실패: ${done.err}`)
+  dropVerifyRecord(repo, record.name)
+  log(`검증 워크트리 삭제 ${path} (${tag})`)
+  report.removed.push(path)
+}
+
+// 기록 없는 옛 검증 워크트리인지. 조건은 머리 주석의 「옛 검증 워크트리」 가 정한다
+function legacyVerify(repo: string, path: string, mine: WorkerRow[]): boolean {
+  return basename(path).startsWith('verify-') && under(realPath(path), realPath(repo)) && mine.length === 0 && launchesAt(repo, path).length === 0
+}
+
+// 워크트리가 사라진 검증 워크트리 기록을 지운다(머리 주석의 「기록한 검증 워크트리」)
+function dropVanishedVerify(repo: string, args: Args, log: Log): void {
+  if (args.guardWorktrees?.get(repo)) return
+  const live = new Set(worktrees(repo).map(([path]) => realPath(path)))
+  for (const record of verifyRecords(repo)) {
+    if (live.has(record.path) || existsSync(record.path)) continue
+    if (!args.apply) {
+      log(`검증 워크트리 기록을 지울 것 ${record.name}`)
+      continue
+    }
+    dropVerifyRecord(repo, record.name)
+    log(`검증 워크트리 기록 정리 ${record.name}: 워크트리가 없다`)
+  }
+}
+
 // 「PR 없이 끝난 워크트리」 를 치우지 못하는 이유. 치워도 되면 null 이다. 조건은 머리 주석이 정한다.
 // dispatch 와 앞선 커밋, 화면은 lib/worker-state.ts 의 판정이 done 이어야 한다. own 은 코디네이터 것으로 확인한 터미널이다
 function noPrBlocker(s: Sweep, branch: string, path: string, mine: WorkerRow[], terminals: Terminal[], own: ReadonlySet<unknown>): string | null {
@@ -457,6 +521,16 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     return true
   }
   const mine = workersAt(workers, path, terminals)
+  // 머리 주석의 「기록한 검증 워크트리」 와 「옛 검증 워크트리」. 하위 에이전트가 만들어 worker 행이 없으므로 Run 범위 판정 앞에서 본다
+  if (!branch) {
+    const record = verifyRecordAt(repo, path)
+    // 기록이 남은 채 같은 경로를 worker 가 다시 쓰면 그 worker 의 판정을 따른다
+    if (record && mine.length === 0 && launchesAt(repo, path).length === 0) return sweepRecordedVerify(repo, path, record, args, log, report)
+    if (legacyVerify(repo, path, mine)) {
+      const reason = '생성 기록이 없어 지우지 않는다. 쓰지 않는 것을 확인했으면 git worktree remove 로 지운다'
+      return keep(reason, `옛 검증 워크트리 ${path}: ${reason}`)
+    }
+  }
   // --run 으로 맡긴 정리는 그 Run 의 워크트리만 본다. 남의 경로를 판정하려고 전체 Run 을 읽지 않는다.
   if (args.run && mine.length === 0) {
     if (branch && !protectedReason(repo, branch, args.base)) {
@@ -695,6 +769,7 @@ export async function cleanupWorktrees(ctx: StepContext, state: StepState): Prom
   const { repo, args, workers, terminals, log } = ctx
   const s: Sweep = { repo, args, workers, log, ...state }
   for (const [path, branch] of state.listed) await sweepWorktree(s, path, branch, terminals)
+  dropVanishedVerify(repo, args, log)
   const remaining = new Set(worktrees(repo).map(([, branch]) => branch))
   remaining.add(git(repo, 'branch', '--show-current').out)
   return { report: s.report, remaining }

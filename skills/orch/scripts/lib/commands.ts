@@ -207,7 +207,7 @@ const ROWS: Row[] = [
   { group: 'board', verb: 'auto-check', script: 'board/auto-check.ts', context: ['repo', 'run'], usage: 'orch board auto-check <항목>' },
   // config. 인자는 명령이 직접 풀어 -1 같은 값도 위치 인자로 받는다.
   ...[
-    ['show', '[<절>]'], ['get', '<경로>'], ['set', '<경로> <값> [<경로> <값>...] [--json]'], ['unset', '<경로>...'],
+    ['show', '[--all] [<절>]'], ['get', '<경로>'], ['set', '<경로> <값> [<경로> <값>...] [--json]'], ['unset', '<경로>...'],
   ].map(([verb, args]): Row => ({
     group: 'config', verb, script: 'config/orch-config.ts', prepend: [verb], context: ['repo'], usage: `orch config ${verb} ${args}`,
   })),
@@ -279,6 +279,9 @@ const ROWS: Row[] = [
   { group: 'status', verb: null, script: 'status/orch-status.ts', context: ['repo'], legacy: null, usage: 'orch status [--run <Run>]' },
   // ci. 저장소 문맥을 쓰지 않는다. 워크트리에서도 주 checkout 을 채워 지금 브랜치의 PR 과 worker 판별이 틀어진다(docs/features/orch-ci-log/design.md)
   { group: 'ci', verb: 'log', script: 'ci/ci-log.ts', usage: 'orch ci log [<PR> | <job 주소>] [--job <job 번호>] [--rerun [--max-wait <초>]]' },
+  // worktree. 검증 하위 에이전트의 워크트리(worktree/verify-worktree.ts). 정리는 cleanup sweep 이 맡는다
+  { group: 'worktree', verb: 'verify-add', script: 'worktree/verify-worktree.ts', prepend: ['add'], context: ['repo'], usage: 'orch worktree verify-add --name <이름> --sha <커밋>' },
+  { group: 'worktree', verb: 'verify-remove', script: 'worktree/verify-worktree.ts', prepend: ['remove'], context: ['repo'], usage: 'orch worktree verify-remove --name <이름>' },
   // slot
   { group: 'slot', verb: 'heavy', script: 'slot/heavy-slot.ts', passthrough: true, legacy: { name: 'heavy-slot', flags: [] }, usage: 'orch slot heavy -- <명령>' },
   { group: 'slot', verb: 'mem', script: 'slot/mem-gate.ts', passthrough: true, legacy: { name: 'mem-gate', flags: [] }, usage: 'orch slot mem -- <명령>' },

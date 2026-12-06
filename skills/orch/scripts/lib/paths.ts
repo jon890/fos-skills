@@ -8,6 +8,7 @@
 // 이름과 경로 (루트 기준):
 //   overlay      overlay.md         사람이 읽는 저장소 규칙
 //   config       config.json        명령이 읽는 저장소 값. 읽기는 lib/config.ts 가 맡는다
+//   reference    config.reference.jsonc  활성 설정 키의 기본값과 설명. orch 가 만들고 갱신한다(lib/config-reference.ts)
 //   specs        specs/             지시서와 spec-common.md. 옛 위치의 PR 본문 pr-<이름>.md 는 그 부모(루트)에 있다
 //   queue        queue/             머지 큐와 마무리 출력, pid
 //   state        state/             대기와 알림이 기억하는 것
@@ -42,6 +43,7 @@ const DEFAULT_ROOT = '.orch'
 export const NAMES: Readonly<Record<string, string>> = Object.freeze({
   overlay: 'overlay.md',
   config: 'config.json',
+  reference: 'config.reference.jsonc',
   specs: 'specs',
   queue: 'queue',
   state: 'state',
@@ -55,7 +57,7 @@ export const NAMES: Readonly<Record<string, string>> = Object.freeze({
 })
 
 // 폴더가 아니라 파일인 이름. ensure 가 그 부모 폴더만 만든다.
-export const FILES: ReadonlySet<string> = new Set(['overlay', 'config'])
+export const FILES: ReadonlySet<string> = new Set(['overlay', 'config', 'reference'])
 
 // (옛 경로, 새 경로). 옛 경로는 주 checkout 기준, 새 경로는 루트 기준이다. 앞의 쌍이 먼저 옮긴다.
 export const DEFAULT_MOVES: ReadonlyArray<readonly [string, string]> = [

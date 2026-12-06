@@ -39,9 +39,11 @@ export function makeFixture(): Fixture {
   const words = join(root, 'private-words.txt')
   writeFileSync(words, 'secretword\n')
   // 사용자 git 설정의 insteadOf 가 원격 주소를 바꾸지 않게 전역 설정을 끈다
-  const env: NodeJS.ProcessEnv = { ...process.env, ORCH_MULTI_MAC_POLICY: policy, ORCH_PRIVATE_WORDS: words, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
-  delete env.ORCH_DIR
-  delete env.ORCA_ENVIRONMENT
+  // 저장소 공개 여부 캐시가 실제 ~/.cache/orch 에 쌓이지 않게 머신 폴더도 임시 폴더로 둔다
+  const env: NodeJS.ProcessEnv = { ...process.env, ORCH_MULTI_MAC_POLICY: policy, ORCH_PRIVATE_WORDS: words, ORCH_MACHINE_DIR: join(root, 'machine'), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+  // 테스트를 돌린 세션의 변수를 물려받지 않는다. 래퍼는 ORCH_SESSION_CWD 를 먼저 보고, CLAUDECODE 로 에이전트를 판별하며,
+  // 세션 hook 은 CLAUDE_ENV_FILE 에 쓴다. 이 값이 필요한 테스트는 그 테스트 안에서 넣는다.
+  for (const key of ['ORCH_DIR', 'ORCA_ENVIRONMENT', 'ORCH_SESSION_CWD', 'CLAUDECODE', 'CLAUDE_ENV_FILE']) delete env[key]
   return { root, repo, outside, policy, words, env }
 }
 

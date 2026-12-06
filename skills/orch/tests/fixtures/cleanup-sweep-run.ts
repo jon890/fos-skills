@@ -2,11 +2,12 @@
 import * as fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { main, reportError } from '../../scripts/cleanup/cleanup-sweep.ts'
-import { statefulRun } from './cleanup-stateful-run.ts'
+import { asyncRun, statefulRun } from './cleanup-stateful-run.ts'
+import { withRunAsync } from '../../scripts/lib/proc.ts'
 export { statefulRun } from './cleanup-stateful-run.ts'
 
 if (import.meta.main || (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
-  main(process.argv.slice(2), statefulRun).then(
+  withRunAsync(asyncRun, () => main(process.argv.slice(2), statefulRun)).then(
     (code) => { process.exitCode = code },
     reportError,
   )

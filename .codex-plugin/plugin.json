@@ -25,6 +25,7 @@
     "./skills/review-fix",
     "./skills/spec",
     "./skills/technical-design",
+    "./skills/test-speed",
     "./skills/verify"
   ]
 }

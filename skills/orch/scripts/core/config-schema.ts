@@ -17,6 +17,7 @@
 //                    키와 규칙은 서로 독립으로 돈다(한 키가 틀려도 다른 키와 규칙은 돈다)
 //   knownPath(names) 경로가 아는 이름인지. known, unknown, removed
 //   RESTART_KEYS     바꾸면 상주 루프를 다시 띄워야 반영되는 키
+//   docOf, activeKeys 키의 설명과 기본값(아래 「키 설명과 기본값」). show --all 과 참고 파일이 읽는다
 //
 // 거절 이유는 zod 의 한국어 로케일(z.locales.ko())을 파싱마다 넘겨 만든다. 전역 z.config 는 부르지 않는다.
 //
@@ -24,9 +25,9 @@
 
 import * as z from 'zod'
 import { taskAdapterOf } from './task-adapters.ts'
-import { autoMergeConfig, LEGACY_REVIEW_KEYS, REVIEW_CONFIG_KEYS } from './auto-merge.ts'
+import { autoMergeConfig, DEFAULT_AUTO_MERGE, DEFAULT_BLOCKED_AFTER_SEC, DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC, DEFAULT_REVIEW_REQUEST_AFTER_SEC, LEGACY_REVIEW_KEYS, REVIEW_CONFIG_KEYS } from './auto-merge.ts'
 import { autoAdvanceOf } from './auto-advance.ts'
-import { waitEventsOf } from './wait-events.ts'
+import { DEFAULT_WAIT_EVENT_TIMEOUT_SEC, waitEventsOf } from './wait-events.ts'
 import {
   DOCKER_KEYS,
   HEAVY_KEYS,
@@ -38,29 +39,31 @@ import {
   REMOTE_KEYS,
   RETIRED_DRAFT_CI_EVENTS,
   SECTIONS,
+  SWEEP_RETENTION_DAYS,
   TEST_TIMES_KEYS,
 } from './config.ts'
 import type { Config, Section } from './config.ts'
 import { contractSettings } from './contracts.ts'
-import { dockerRules } from './docker.ts'
+import { DEFAULT_KEEP, dockerRules } from './docker.ts'
 import { compileHeavy } from './heavy.ts'
 import { integrationRules } from './integration-evidence.ts'
 import { isObject } from './json.ts'
-import { stallTicks } from './loop.ts'
-import { boardSettingsFromConfig } from './milestones.ts'
+import { DEFAULT_STALL_TICKS, DEFAULT_TICK_SEC, stallTicks } from './loop.ts'
+import { boardSettingsFromConfig, DEFAULT_DONE_AFTER, DEFAULT_STEP_LINES } from './milestones.ts'
+import { DEFAULT_IDLE_MIN } from './movement.ts'
 import { groupMap } from './overlap.ts'
 import { joined, sharedGroupsOf } from './refresh.ts'
 import { pyRegExp } from './regexp.ts'
 import { adrDirs } from './reservations.ts'
-import { remoteSettings } from './remote.ts'
-import { testTimesSettings } from './test-times.ts'
+import { REMOTE_SLOTS_DEFAULT, remoteSettings } from './remote.ts'
+import { DEFAULT_TEST_TIMES, testTimesSettings } from './test-times.ts'
 
 export type ProblemKind = 'structure' | 'unknown' | 'removed' | 'value' | 'pair'
 export type Problem = { path: string; reason: string; kind: ProblemKind }
 
 export type Check =
-  | { kind: 'zod'; schema: z.ZodType }
-  | { kind: 'core'; check: (value: unknown) => Problem[]; names?: readonly string[] | 'free' }
+  | { kind: 'zod'; schema: z.ZodType; doc: KeyDoc }
+  | { kind: 'core'; check: (value: unknown) => Problem[]; names?: readonly string[] | 'free'; doc: KeyDoc }
 
 export type Pair = { keys: readonly string[]; check: (body: Record<string, unknown>) => string | null }
 
@@ -140,6 +143,31 @@ function capturePattern(name: string, minGroups: number, mode: 'py-or-none' | 'j
   }, `${name} 는 정규식이어야 하고 캡처 묶음이 ${minGroups}개 이상이어야 한다${mode === 'py-or-none' ? '(null 이나 빈 문자열은 쓰지 않는다는 뜻이다)' : ''}`)
 }
 
+// ---- 키 설명과 기본값 ---------------------------------------------------------------------------------------
+//
+// 키마다 설명과 기본값을 검사와 함께 둔다. `orch config show --all` 과 참고 파일(lib/config-reference.ts)이 이 값을 읽는다.
+// 기본값은 그 키를 읽는 core 모듈의 이름 붙은 상수를 쓴다. core 밖(lib, 명령)이 읽는 키는 core 경계 때문에 import 하지 못해
+// 값을 여기 적고, skills/orch/tests/config-defaults.spec.ts 가 읽는 쪽 상수와 인자 기본값에 맞는지 본다.
+//   value     키를 생략했을 때 읽는 쪽이 쓰는 값
+//   none      기본 동작 자체가 없다. note 가 생략했을 때의 동작이다
+//   computed  저장소 정보나 실행 환경으로 정해진다. note 가 정하는 규칙이다
+// nullNote 는 null 을 받는 키에서 명시한 null 의 뜻이다(대부분 생략과 같다)
+// status 가 legacy 인 키는 호환 안내를 위해서만 받는다. 참고 파일에 넣지 않고, 값이 남아 있으면 show --all 이 note 의 조치를 보여 준다.
+
+export type DefaultInfo = { kind: 'value'; value: unknown } | { kind: 'none'; note: string } | { kind: 'computed'; note: string }
+export type FieldDoc = { text: string; default: DefaultInfo }
+export type KeyDoc = { text: string; default: DefaultInfo; status?: 'legacy'; fields?: Readonly<Record<string, FieldDoc>>; nullNote?: string }
+
+const value = (v: unknown): DefaultInfo => ({ kind: 'value', value: v })
+const none = (note: string): DefaultInfo => ({ kind: 'none', note })
+const computed = (note: string): DefaultInfo => ({ kind: 'computed', note })
+const doc = (text: string, def: DefaultInfo, fields?: Record<string, FieldDoc>): KeyDoc => (fields ? { text, default: def, fields } : { text, default: def })
+// null 을 받는 키. note 는 명시한 null 의 뜻이고, show --all 이 현재 값 뒤에 붙인다
+const SAME = '생략과 같다'
+const orNull = (info: KeyDoc, note = SAME): KeyDoc => ({ ...info, nullNote: note })
+const legacy = (text: string): KeyDoc => ({ text, default: none('읽지 않는다'), status: 'legacy' })
+const UNREAD = '읽는 코드가 없다. 지워도 동작이 같다'
+
 // ---- 기존 core 판정을 키 하나에 거는 꼴 -----------------------------------------------------------------------
 
 function asProblem(path: string, e: unknown): Problem[] {
@@ -147,11 +175,12 @@ function asProblem(path: string, e: unknown): Problem[] {
 }
 
 // config 를 받는 core 판정을 그 키 하나만 담은 설정으로 부른다. 판정이 절의 모르는 키를 먼저 막거나 첫 오류만 던져도 다른 키에 가리지 않는다
-function viaConfig(name: Section, key: string, judge: (config: Config) => unknown, names?: readonly string[] | 'free', fill: Record<string, unknown> = {}): Check {
+function viaConfig(name: Section, key: string, judge: (config: Config) => unknown, info: KeyDoc, names?: readonly string[] | 'free', fill: Record<string, unknown> = {}): Check {
   const path = `${name}.${key}`
   return {
     kind: 'core',
     names,
+    doc: info,
     check: (value) => {
       try {
         judge({ [name]: { ...fill, [key]: value } } as Config)
@@ -167,6 +196,13 @@ const REVIEW_ENTRY: Check = {
   kind: 'core',
   // 옛 문구 판정 키는 읽지 않지만 설정 오류로 막지 않는다. orch-doctor 가 LEGACY-REVIEW-KEY 로 지우라고 알린다
   names: [...REVIEW_CONFIG_KEYS, ...LEGACY_REVIEW_KEYS],
+  doc: doc('상주 루프의 자동 머지와 머지 전 검사가 확인할 독립 리뷰 조건', none('리뷰 조건을 보지 않는다'), {
+    review_checks: { text: '지금 HEAD 에서 success 여야 하는 리뷰 CI 체크 이름 목록', default: none('리뷰 체크를 보지 않는다') },
+    review_workflows: { text: '리뷰 체크 이름에서 그 체크를 내는 .github/workflows 파일 이름으로 가는 객체. 판정에는 쓰지 않는다', default: none('워크플로를 연결하지 않는다') },
+    trusted_bots: { text: '영수증으로 리뷰를 인정할 봇 목록({login, receipt_marker, reviewed_commit, request_comment})', default: none('봇 영수증을 보지 않는다') },
+    request_after_sec: { text: '믿는 봇에게 리뷰를 다시 요청하기까지 기다리는 초', default: value(DEFAULT_REVIEW_REQUEST_AFTER_SEC) },
+    gate_request_after_sec: { text: '머지 전 검사가 믿는 봇에게 리뷰를 다시 요청하기까지 기다리는 초', default: value(DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC) },
+  }),
   check: (value) => {
     try {
       autoMergeConfig({ queue: { auto_review: value } })
@@ -177,8 +213,8 @@ const REVIEW_ENTRY: Check = {
   },
 }
 
-function zodCheck(schema: z.ZodType): Check {
-  return { kind: 'zod', schema }
+function zodCheck(schema: z.ZodType, info: KeyDoc): Check {
+  return { kind: 'zod', schema, doc: info }
 }
 
 // ---- 키별 검사 --------------------------------------------------------------------------------------------
@@ -215,63 +251,117 @@ const requiredChecks = leaf((value) => {
 
 const inboxAdapter = z.record(z.string(), z.array(z.union([z.string(), z.number()])))
 
+const HEAVY_DOCS: Readonly<Record<string, KeyDoc>> = {
+  exclusive: doc('혼자 돌아야 하는 검사 명령을 가리키는 JS 정규식 목록', value([])),
+  normal: doc('일반 검사 명령을 가리키는 JS 정규식 목록. 어디에도 맞지 않는 명령도 일반이다', value([])),
+  light: doc('대기열을 거치지 않아도 되는 가벼운 명령의 JS 정규식 목록', value([])),
+  wait_idle: doc('자리를 잡기 전에 명령줄이 이 정규식에 맞는 프로세스가 끝나기를 기다린다', value([])),
+  slots: legacy('맥 공용 대기열은 자리 수를 맥 상태와 머신 설정으로 정해 이 값을 읽지 않는다. 지운다'),
+  weights: doc('정규식에서 그 명령이 쓰는 자리 수로 가는 객체. 맞지 않는 명령은 1 이다', value({})),
+  local_only: doc('macOS 전용 검사 명령의 JS 정규식 목록. 맞으면 remote.commands 에 맞아도 원격으로 보내지 않는다', value([])),
+}
+
+const REMOTE_DOCS: Readonly<Record<string, KeyDoc>> = {
+  host: doc('무거운 검사를 보낼 원격 호스트의 ssh 별칭. commands 와 함께 둔다', none('원격 실행이 꺼진다')),
+  commands: doc('원격으로 보낼 검사 명령의 JS 정규식 목록. host 와 함께 둔다', none('원격 실행이 꺼진다')),
+  when: doc('always 면 맥이 한가해도, busy 면 맥 상태가 닫혔을 때만 원격에서 돈다', value('always')),
+  slots: doc('그 호스트의 동시 실행 상한', value(REMOTE_SLOTS_DEFAULT)),
+  node: doc('원격에 필요한 node 버전. 앞자리부터 맞지 않으면 맥에서 돈다', none('버전을 보지 않는다')),
+  secrets: doc('원격 검사에 필요한 비밀값의 환경 변수 이름 목록. 값은 보내지 않고 orch doctor 준비 목록에만 쓴다', value([])),
+}
+
+const MIGRATIONS_DOCS: Readonly<Record<string, KeyDoc>> = {
+  dirs: doc('모듈 이름에서 SQL 마이그레이션 폴더로 가는 객체. 번호 예약과 자동 머지가 쓴다', none('마이그레이션을 보지 않는다')),
+  watch: doc('모듈 이름에서 추가로 감시할 폴더 목록으로 가는 객체(Java 마이그레이션)', value({})),
+  before: doc('모듈 이름에서 마이그레이션 PR 을 머지하기 전에 돌릴 명령으로 가는 객체', none('머지 전 명령을 붙이지 않는다')),
+  blocked_after_sec: doc('낮은 번호 마이그레이션에 막혀 기다린 시간이 이 초를 넘으면 MIGRATION-BLOCKED 를 낸다', value(DEFAULT_BLOCKED_AFTER_SEC)),
+}
+
+const TEST_TIMES_DOCS: Readonly<Record<string, KeyDoc>> = {
+  workflow: doc('테스트 시간 기록을 모을 .github/workflows 파일 이름', none('기록 단계가 꺼진다')),
+  branch: doc('기록을 모을 기준 브랜치', computed('저장소 기본 브랜치')),
+  artifact: doc('받을 결과 파일 artifact 이름의 glob', value(DEFAULT_TEST_TIMES.artifact)),
+  format: doc('결과 파일 형식. run-tests 나 junit', value(DEFAULT_TEST_TIMES.format)),
+  file_sec: doc('묶음 하나의 중앙값이 이 초를 넘으면 느림으로 알린다', value(DEFAULT_TEST_TIMES.fileSec)),
+  total_sec: doc('전체 중앙값이 이 초를 넘으면 느림으로 알린다', value(DEFAULT_TEST_TIMES.totalSec)),
+  slowdown_pct: doc('4주 전 중앙값보다 이 퍼센트 넘게 느려지면 알린다', value(DEFAULT_TEST_TIMES.slowdownPct)),
+  samples: doc('중앙값에 쓰는 최근 기록 수', value(DEFAULT_TEST_TIMES.samples)),
+  min_samples: doc('절대 기준 판단을 시작하는 기록 수. samples 이하', value(DEFAULT_TEST_TIMES.minSamples)),
+}
+
+const DOCKER_DOCS: Readonly<Record<string, KeyDoc>> = {
+  containers: doc('정리가 지울 임시 컨테이너 규칙 목록({label, name})', value([])),
+  images: doc(`정리가 지울 쌓인 이미지 규칙 목록({repository, keep}). keep 기본은 ${DEFAULT_KEEP}`, value([])),
+}
+
 export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = {
-  hooks: { timeouts: zodCheck(eventTimeouts) },
+  hooks: {
+    timeouts: zodCheck(eventTimeouts, doc('이벤트 이름에서 핸들러 시간 제한(초)으로 가는 객체', computed('이벤트마다 120초. before-merge, verify-merged, after-queue, after-deploy 는 1800초'))),
+  },
   queue: {
-    required: zodCheck(requiredChecks),
-    verify_merged_when: zodCheck(z.enum(['overlap', 'code', 'always'])),
-    docs_glob: zodCheck(stringOrList('queue.docs_glob')),
-    method: zodCheck(z.enum(['merge', 'squash', 'rebase'])),
-    up_to_date_when: zodCheck(z.enum(['always', 'overlap'])),
-    shared_paths: zodCheck(regexpSource('queue.shared_paths', '|')),
-    shared_groups: zodCheck(sharedGroups),
-    unit_prefix: zodCheck(nonEmptyText),
-    skipped_is_missing: zodCheck(z.unknown()),
-    update_docs_on_overlap: zodCheck(bool),
-    require_up_to_date: zodCheck(bool),
-    sweep_args: zodCheck(stringList),
-    unit_groups: zodCheck(unitGroups),
-    poll_min_sec: zodCheck(wholeSec),
-    poll_max_sec: zodCheck(wholeSec),
-    ci_expected_sec: zodCheck(wholeSec),
-    allow_no_checks: zodCheck(bool),
-    auto_merge: zodCheck(bool),
+    required: zodCheck(requiredChecks, doc('머지 전에 통과해야 하는 필수 CI 체크 이름', computed('GitHub 브랜치 보호와 규칙의 필수 체크'))),
+    verify_merged_when: zodCheck(z.enum(['overlap', 'code', 'always']), doc('합친 사본 검사를 언제 할지. overlap, code, always', value('overlap'))),
+    docs_glob: zodCheck(stringOrList('queue.docs_glob'), doc('검사 없이 머지할 문서 파일 glob', none('문서 PR 도 다른 PR 과 같게 검사한다'))),
+    method: zodCheck(z.enum(['merge', 'squash', 'rebase']), doc('머지 방식. merge, squash, rebase', value('merge'))),
+    up_to_date_when: zodCheck(z.enum(['always', 'overlap']), doc('base 최신화를 요구할 때. always 나 overlap(require_up_to_date 가 true 일 때)', value('always'))),
+    shared_paths: zodCheck(regexpSource('queue.shared_paths', '|'), doc('overlap 판정에서 모든 단위가 함께 쓰는 파일의 Python 정규식', none('공용 파일이 없다'))),
+    shared_groups: zodCheck(sharedGroups, doc('이름에서 정규식으로 가는 객체. PR 과 base 가 같은 묶음을 바꿨을 때만 겹침이다', none('묶음이 없다'))),
+    unit_prefix: zodCheck(nonEmptyText, doc('overlap 판정에서 폴더 하나를 단위로 보는 경로 접두', value('modules/'))),
+    skipped_is_missing: zodCheck(z.unknown(), legacy('읽지 않는 옛 키다. 지운다')),
+    update_docs_on_overlap: zodCheck(bool, doc('true 면 겹친 문서 PR 에 base 를 합친 뒤 필수 CI 로 확인한다', value(false))),
+    require_up_to_date: zodCheck(bool, doc('true 면 머지 전에 PR 이 base 최신을 품어야 한다', value(false))),
+    sweep_args: zodCheck(stringList, doc('머지 뒤 정리(cleanup-sweep)에 넘길 인자 목록', value([]))),
+    unit_groups: zodCheck(unitGroups, doc('한 단위로 셀 단위 이름의 목록의 목록', none('묶지 않는다'))),
+    poll_min_sec: zodCheck(wholeSec, doc('진행 중인 체크를 다시 보는 첫 간격(초). 두 배씩 늘린다', value(60))),
+    poll_max_sec: zodCheck(wholeSec, doc('체크를 다시 보는 간격의 상한(초)', value(300))),
+    ci_expected_sec: zodCheck(wholeSec, doc('이 저장소의 보통 PR CI 시간(초). 그 시각을 넘겨 자지 않는다', none('CI 시간을 가정하지 않는다'))),
+    allow_no_checks: zodCheck(bool, doc('true 면 CI 체크가 없는 HEAD 도 체크를 통과로 본다. CI 없는 저장소용', value(false))),
+    auto_merge: zodCheck(bool, doc('true 면 상주 루프가 머지할 수 있는 PR 을 스스로 머지 큐에 건다', value(DEFAULT_AUTO_MERGE))),
     auto_review: REVIEW_ENTRY,
-    hold_check: viaConfig('queue', 'hold_check', holdCheckOf),
-    integration_tests: viaConfig('queue', 'integration_tests', integrationRules),
+    hold_check: viaConfig('queue', 'hold_check', holdCheckOf, doc('PR 본문의 머지 보류 줄과 대조할 검사 이름', none('보류 검사를 따로 보지 않는다'))),
+    integration_tests: viaConfig('queue', 'integration_tests', integrationRules, doc('바뀐 모듈의 통합 테스트 기록을 확인하는 규칙 목록({paths, command, modules})', none('통합 테스트 기록을 보지 않는다'))),
   },
   pipeline: {
-    enabled: zodCheck(bool),
-    tick_sec: zodCheck(timer),
-    slow_sec: zodCheck(timer),
-    digest_sec: zodCheck(timer),
-    request_ack_sec: zodCheck(timer),
-    ready_slots: zodCheck(z.unknown()),
-    docs_merge: zodCheck(bool),
-    after_queue_interval_sec: zodCheck(z.number().min(0)),
-    ci_missing_after_sec: zodCheck(z.number().min(0)),
-    update_behind_drafts: zodCheck(bool),
-    authors: zodCheck(stringList),
-    stall_ticks: { kind: 'core', names: ['error', 'idle'], check: (value) => {
-      try {
-        stallTicks(value)
-        return []
-      } catch (e) {
-        return asProblem('pipeline.stall_ticks', e)
-      }
-    } },
-    stall_error_retries: zodCheck(z.number().int().min(0)),
-    idle_min: zodCheck(z.number().min(0)),
-    idle_exited: zodCheck(bool),
-    refresh_slots: zodCheck(z.number().int().min(0)),
-    refresh_worker_paths: zodCheck(regexpSource('pipeline.refresh_worker_paths', '|')),
+    enabled: zodCheck(bool, legacy(UNREAD)),
+    tick_sec: zodCheck(timer, doc('상주 루프의 틱 간격(초)', value(DEFAULT_TICK_SEC))),
+    slow_sec: zodCheck(timer, doc('느린 단계(보드 동기화, 정리)를 따로 도는 주기(초)', none('느린 단계도 틱마다 함께 돈다'))),
+    digest_sec: zodCheck(timer, doc('안내성 루프 알림을 DIGEST 하나로 모아 보내는 주기(초)', value(1800))),
+    request_ack_sec: zodCheck(timer, doc('받은 요청에 답이 없을 때 보낸 쪽에 알리기까지의 시간(초)', value(1800))),
+    ready_slots: zodCheck(z.unknown(), legacy('폐기된 draft CI 슬롯 키다. 지운다')),
+    docs_merge: zodCheck(bool, legacy(UNREAD)),
+    after_queue_interval_sec: zodCheck(z.number().min(0), legacy(UNREAD)),
+    ci_missing_after_sec: zodCheck(z.number().min(0), legacy(UNREAD)),
+    update_behind_drafts: zodCheck(bool, legacy(UNREAD)),
+    authors: zodCheck(stringList, doc('"내 PR" 로 볼 작성자 목록', computed('gh 의 현재 사용자'))),
+    stall_ticks: {
+      kind: 'core',
+      names: ['error', 'idle'],
+      doc: doc('같은 멈춤 화면을 몇 틱 보면 worker-stalled 를 낼지. 0 이면 그 상태를 보지 않는다', value({ ...DEFAULT_STALL_TICKS }), {
+        error: { text: '모델 오류로 멈춘 화면', default: value(DEFAULT_STALL_TICKS.error) },
+        idle: { text: '입력을 기다리는 화면', default: value(DEFAULT_STALL_TICKS.idle) },
+      }),
+      check: (value) => {
+        try {
+          stallTicks(value)
+          return []
+        } catch (e) {
+          return asProblem('pipeline.stall_ticks', e)
+        }
+      },
+    },
+    stall_error_retries: zodCheck(z.number().int().min(0), doc('worker-stalled 핸들러가 없을 때 오류로 멈춘 worker 에게 "계속 진행해" 를 보내는 최대 횟수', value(3))),
+    idle_min: zodCheck(z.number().min(0), doc('워크트리와 화면이 이 분 넘게 그대로면 멈춘 worker 로 본다. 0 이면 보지 않는다', value(DEFAULT_IDLE_MIN))),
+    idle_exited: zodCheck(bool, doc('프로세스가 끝난 열린 dispatch 를 멈춘 worker 로 볼지', value(true))),
+    refresh_slots: zodCheck(z.number().int().min(0), doc('머지 차례 전에 뒤처진 PR 에 base 를 미리 합치는 최신화의 동시 상한. 0 이면 끈다', value(0))),
+    refresh_worker_paths: zodCheck(regexpSource('pipeline.refresh_worker_paths', '|'), doc('최신화 때 이 정규식에 맞는 파일은 update-branch 대신 worker 에게 합치기를 보낸다', none('모두 update-branch 로 합친다'))),
   },
-  plugin: { auto_update: zodCheck(bool) },
+  plugin: { auto_update: zodCheck(bool, doc('상주 루프가 fos-skills 새 버전을 확인하고 이 머신의 설치본을 갱신할지', value(true))) },
   heavy: Object.fromEntries(
     HEAVY_KEYS.map((key) => [
       key,
       {
         kind: 'core',
+        doc: HEAVY_DOCS[key],
         check: (value: unknown) => {
           try {
             compileHeavy({ [key]: value })
@@ -284,91 +374,97 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     ]),
   ),
   migrations: Object.fromEntries(
-    MIGRATIONS_KEYS.map((key) => [key, viaConfig('migrations', key, autoMergeConfig, key === 'blocked_after_sec' ? undefined : 'free')]),
+    MIGRATIONS_KEYS.map((key) => [key, viaConfig('migrations', key, autoMergeConfig, MIGRATIONS_DOCS[key], key === 'blocked_after_sec' ? undefined : 'free')]),
   ),
-  adr: { dirs: viaConfig('adr', 'dirs', adrDirs, 'free') },
+  adr: { dirs: viaConfig('adr', 'dirs', adrDirs, doc('이름에서 ADR 폴더로 가는 객체. orch queue reserve --kind adr 가 번호를 예약한다', none('ADR 번호를 예약하지 않는다')), 'free') },
   contracts: {
     // 두 키는 함께 있어야 판정한다. 키별 검사는 짝 키에 통과하는 값을 채워 부르고, 짝은 짝 규칙이 본다
-    merge_command: viaConfig('contracts', 'merge_command', contractSettings, undefined, { paths: 'x' }),
-    paths: viaConfig('contracts', 'paths', contractSettings, undefined, { merge_command: 'x' }),
+    merge_command: viaConfig('contracts', 'merge_command', contractSettings, doc('계약 머리만 충돌한 PR 을 합치다 멈춘 워크트리에서 돌릴 명령. paths 와 함께 둔다', none('자동으로 합치지 않는다')), undefined, { paths: 'x' }),
+    paths: viaConfig('contracts', 'paths', contractSettings, doc('계약 파일의 Python 정규식. merge_command 와 함께 둔다', none('계약 파일이 없다')), undefined, { merge_command: 'x' }),
   },
   board: {
-    task: viaConfig('board', 'task', taskAdapterOf, ['adapter', 'web_url', 'project', 'url', 'name']),
-    steps: viaConfig('board', 'steps', boardSettingsFromConfig),
-    done_after: viaConfig('board', 'done_after', boardSettingsFromConfig),
-    task_line: viaConfig('board', 'task_line', boardSettingsFromConfig),
-    auto_advance: viaConfig('board', 'auto_advance', autoAdvanceOf),
-    wait_events: viaConfig('board', 'wait_events', waitEventsOf, 'free'),
+    task: viaConfig('board', 'task', taskAdapterOf, doc('보드 항목의 업무 번호를 맞추고 주소를 만드는 어댑터', none('업무 주소를 만들지 않는다'), {
+      adapter: { text: 'dooray 나 url-template', default: none('필수') },
+      web_url: { text: 'dooray 의 웹 주소', default: none('dooray 에서 필수') },
+      project: { text: 'dooray 의 기본 프로젝트', default: none('번호만 쓴다') },
+      url: { text: 'url-template 의 주소 틀({number} 포함)', default: none('url-template 에서 필수') },
+      name: { text: '칩에 보일 도구 이름', default: computed('어댑터 이름') },
+    }), ['adapter', 'web_url', 'project', 'url', 'name']),
+    steps: viaConfig('board', 'steps', boardSettingsFromConfig, doc('띄울 때 만드는 보드 마일스톤 단계. 지시서의 ## 보드 단계 절이 앞선다', value([...DEFAULT_STEP_LINES]))),
+    done_after: viaConfig('board', 'done_after', boardSettingsFromConfig, doc('마지막 PR 이 이 사건 단계에 닿으면 보드 항목을 done 으로 바꾼다. merge, deploy, release', value(DEFAULT_DONE_AFTER))),
+    task_line: viaConfig('board', 'task_line', boardSettingsFromConfig, doc('지시서에서 업무 번호(?<number>)와 제목(?<title>)을 읽는 정규식', computed('"두레이 업무: <프로젝트>/<번호>" 줄을 읽는 내장 정규식'))),
+    auto_advance: viaConfig('board', 'auto_advance', autoAdvanceOf, doc('false 면 STEP-READY 를 끄고 orch board auto-check 가 거절한다', value(true))),
+    wait_events: viaConfig('board', 'wait_events', waitEventsOf, doc(`사건 이름에서 {command, timeout_sec} 로 가는 객체. timeout_sec 기본은 ${DEFAULT_WAIT_EVENT_TIMEOUT_SEC}`, none('사건 대기 줄을 확인하지 않는다')), 'free'),
   },
-  review: { prepare: zodCheck(text) },
-  feedback: { reviewer: zodCheck(leaf(isFeedbackReviewer, 'feedback.reviewer 는 영문이나 숫자로 시작하고 영문, 숫자, 밑줄, 점, 콜론, 하이픈만 쓰는 문자열이어야 한다')) },
+  review: { prepare: zodCheck(text, doc('리뷰 worker 의 워크트리에서 한 번 돌릴 생성물 준비 명령', none('준비하지 않는다'))) },
+  feedback: { reviewer: zodCheck(leaf(isFeedbackReviewer, 'feedback.reviewer 는 영문이나 숫자로 시작하고 영문, 숫자, 밑줄, 점, 콜론, 하이픈만 쓰는 문자열이어야 한다'), doc('스킬 개선 후보의 판정을 맡는 이름', none('판정자를 정하지 않는다'))) },
   routing: {
-    review_author: zodCheck(nonEmptyText),
-    review_pattern: zodCheck(capturePattern('routing.review_pattern', 5, 'js')),
-    size_pattern: zodCheck(capturePattern('routing.size_pattern', 1, 'js')),
+    review_author: zodCheck(nonEmptyText, doc('첫 자동 리뷰를 남기는 GitHub 계정', none('첫 리뷰와 크기 등급을 기록하지 않는다'))),
+    review_pattern: zodCheck(capturePattern('routing.review_pattern', 5, 'js'), doc('첫 자동 리뷰 본문에서 P1~P5 지적 수를 읽는 JS 정규식', computed('P1~P5 머리의 Markdown 표를 읽는 내장 정규식'))),
+    size_pattern: zodCheck(capturePattern('routing.size_pattern', 1, 'js'), doc('리뷰 본문에서 크기 등급을 읽는 JS 정규식', none('등급을 읽지 않는다'))),
     // 리뷰 출처 목록. 읽는 쪽은 lib/routing-log.ts 의 reviewSources 다
     review_sources: zodCheck(z.array(z.strictObject({
       author: nonEmptyText, kind: z.enum(['table', 'badges']).optional(),
       pattern: capturePattern('routing.review_sources[].pattern', 5, 'js').optional(),
       size_pattern: capturePattern('routing.review_sources[].size_pattern', 1, 'js').optional(),
       clean_pattern: leaf((value) => typeof value === 'string' && validRegExp(value) === null, 'routing.review_sources[].clean_pattern 는 정규식이어야 한다').optional(),
-    }))),
-    usage_boost: zodCheck(z.unknown()), // 옛 설정 파일을 열어 키를 지울 수 있게 받는다.
+    })), doc('첫 리뷰를 읽을 출처 목록({author, kind, pattern, size_pattern, clean_pattern})', none('review_author 만 읽는다'))),
+    usage_boost: zodCheck(z.unknown(), legacy('읽지 않는 옛 키다. 지운다')), // 옛 설정 파일을 열어 키를 지울 수 있게 받는다.
   },
-  docker: Object.fromEntries(DOCKER_KEYS.map((key) => [key, viaConfig('docker', key, dockerRules)])),
+  docker: Object.fromEntries(DOCKER_KEYS.map((key) => [key, viaConfig('docker', key, dockerRules, DOCKER_DOCS[key])])),
   finish: {
-    repo: zodCheck(textOrNull),
-    gh_host: zodCheck(textOrNull),
-    base_branch: zodCheck(textOrNull),
-    board_id: zodCheck(textOrNull),
-    board_bin: zodCheck(textOrNull),
-    pid_file: zodCheck(textOrNull),
-    run: zodCheck(textOrNull),
-    deploy_workflow: zodCheck(textOrNull),
-    deploy_branch: zodCheck(textOrNull),
-    task_pattern: zodCheck(capturePattern('finish.task_pattern', 1, 'py-or-none')),
-    spec_task_pattern: zodCheck(capturePattern('finish.spec_task_pattern', 1, 'py-or-none')),
-    specs_dir: zodCheck(text),
-    board: zodCheck(text),
-    sweep_arg: zodCheck(z.array(z.string())),
-    complete: zodCheck(bool),
-    intermediate: zodCheck(bool),
-    merge_timeout: zodCheck(numberLike('finish.merge_timeout', 'positive')),
-    deploy_timeout: zodCheck(numberLike('finish.deploy_timeout', 'positive')),
-    poll_interval: zodCheck(numberLike('finish.poll_interval', 'positive', TIMER_MAX_SEC)),
-    worker_done_timeout: zodCheck(numberLike('finish.worker_done_timeout', 'nonnegative')),
+    repo: zodCheck(textOrNull, orNull(doc('마무리할 저장소 경로', computed('명령의 --repo 나 작업 폴더')))),
+    gh_host: zodCheck(textOrNull, orNull(doc('gh 에 줄 호스트. github.com 이 아닌 저장소에서만', computed('gh 의 기본 호스트')))),
+    base_branch: zodCheck(textOrNull, orNull(doc('머지 뒤 정리의 기준 브랜치', computed('origin/HEAD')))),
+    board_id: zodCheck(textOrNull, orNull(doc('마무리할 보드 항목 id', computed('PR 번호나 브랜치로 찾는다')))),
+    board_bin: zodCheck(textOrNull, orNull(doc('보드 명령', computed('플러그인의 work-board 명령')))),
+    pid_file: zodCheck(textOrNull, orNull(doc('마무리 프로세스의 PID 파일', none('PID 파일을 쓰지 않는다')))),
+    run: zodCheck(textOrNull, orNull(doc('worker 를 찾을 Orca Run id', computed('지금 등록된 Run')))),
+    deploy_workflow: zodCheck(textOrNull, orNull(doc('배포 워크플로 파일 이름. deploy_branch 와 함께 둔다', none('배포를 기다리지 않는다')))),
+    deploy_branch: zodCheck(textOrNull, orNull(doc('배포 워크플로가 도는 브랜치. deploy_workflow 와 함께 둔다', none('배포를 기다리지 않는다')))),
+    task_pattern: zodCheck(capturePattern('finish.task_pattern', 1, 'py-or-none'), orNull(doc('PR 제목에서 업무 번호를 뽑는 Python 정규식', none('업무 번호를 뽑지 않는다')))),
+    spec_task_pattern: zodCheck(capturePattern('finish.spec_task_pattern', 1, 'py-or-none'), orNull(doc('지시서의 줄에서 업무 번호를 뽑는 Python 정규식', none('남은 지시서를 찾지 않는다')))),
+    specs_dir: zodCheck(text, doc('지시서 폴더', computed('orch 루트의 specs/'))),
+    board: zodCheck(text, doc('보드 파일 경로', computed('Git 루트나 홈의 .orch/board.json'))),
+    sweep_arg: zodCheck(z.array(z.string()), doc('정리 명령에 넘길 인자 목록', value([]))),
+    complete: zodCheck(bool, doc('true 면 모든 PR 을 판정 없이 업무의 마지막 PR 로 본다', value(false))),
+    intermediate: zodCheck(bool, doc('true 면 모든 PR 을 판정 없이 업무의 중간 PR 로 본다', value(false))),
+    merge_timeout: zodCheck(numberLike('finish.merge_timeout', 'positive'), orNull(doc('머지 대기 한도(분)', value(180)))),
+    deploy_timeout: zodCheck(numberLike('finish.deploy_timeout', 'positive'), orNull(doc('배포 대기 한도(분)', value(120)))),
+    poll_interval: zodCheck(numberLike('finish.poll_interval', 'positive', TIMER_MAX_SEC), orNull(doc('확인 간격(초)', value(60)))),
+    worker_done_timeout: zodCheck(numberLike('finish.worker_done_timeout', 'nonnegative'), orNull(doc('머지 뒤 worker 의 dispatch 가 끝나기를 기다리는 한도(분). 0 이면 알리기만 한다', value(10)))),
   },
   cleanup: {
-    repo: zodCheck(textOrNull),
-    gh_host: zodCheck(textOrNull),
-    run: zodCheck(textOrNull),
-    orch_dir: zodCheck(textOrNull),
-    previews: zodCheck(textOrNull),
-    trash: zodCheck(textOrNull),
-    board: zodCheck(textOrNull),
-    data_ext: zodCheck(textOrNull),
-    state_days: zodCheck(numberLike('cleanup.state_days', 'nonnegative')),
-    gh_log_days: zodCheck(numberLike('cleanup.gh_log_days', 'nonnegative')),
-    handoff_days: zodCheck(numberLike('cleanup.handoff_days', 'nonnegative')),
-    specs_days: zodCheck(numberLike('cleanup.specs_days', 'nonnegative')),
-    queue_days: zodCheck(numberLike('cleanup.queue_days', 'nonnegative')),
-    folder_days: zodCheck(numberLike('cleanup.folder_days', 'nonnegative')),
-    data_days: zodCheck(numberLike('cleanup.data_days', 'nonnegative')),
-    apply: zodCheck(bool),
+    repo: zodCheck(textOrNull, orNull(doc('정리할 저장소', computed('명령의 --repo 나 작업 폴더')))),
+    gh_host: zodCheck(textOrNull, orNull(doc('GitHub 호스트', computed('gh 의 기본 호스트')))),
+    run: zodCheck(textOrNull, orNull(doc('Orca Run id', computed('지금 등록된 Run')))),
+    orch_dir: zodCheck(textOrNull, orNull(doc('orch 작업 폴더', computed('orch 루트')))),
+    previews: zodCheck(textOrNull, orNull(doc('함께 정리할 미리보기 폴더. null 이면 보지 않는다', computed('orch 루트의 previews/')), '미리보기 폴더를 보지 않는다')),
+    trash: zodCheck(textOrNull, orNull(doc('휴지통 폴더', computed('~/.Trash/orch-cleanup-<날짜>')))),
+    board: zodCheck(textOrNull, orNull(doc('보드 파일', computed('Git 루트나 홈의 .orch/board.json')))),
+    data_ext: zodCheck(textOrNull, orNull(doc('정리할 데이터 파일 확장자(쉼표로 잇는다)', value('csv,tsv')))),
+    state_days: zodCheck(numberLike('cleanup.state_days', 'nonnegative'), orNull(doc('상태 파일의 기준 일수', value(SWEEP_RETENTION_DAYS.state_days)))),
+    gh_log_days: zodCheck(numberLike('cleanup.gh_log_days', 'nonnegative'), orNull(doc('GitHub 조회 로그의 기준 일수', value(SWEEP_RETENTION_DAYS.gh_log_days)))),
+    handoff_days: zodCheck(numberLike('cleanup.handoff_days', 'nonnegative'), orNull(doc('handoff 파일의 기준 일수', value(SWEEP_RETENTION_DAYS.handoff_days)))),
+    specs_days: zodCheck(numberLike('cleanup.specs_days', 'nonnegative'), orNull(doc('지시서의 기준 일수', value(SWEEP_RETENTION_DAYS.specs_days)))),
+    queue_days: zodCheck(numberLike('cleanup.queue_days', 'nonnegative'), orNull(doc('큐 로그의 기준 일수', value(1)))),
+    folder_days: zodCheck(numberLike('cleanup.folder_days', 'nonnegative'), orNull(doc('orch 루트 아래 폴더의 기준 일수', value(3)))),
+    data_days: zodCheck(numberLike('cleanup.data_days', 'nonnegative'), orNull(doc('데이터 파일의 기준 일수', value(1)))),
+    apply: zodCheck(bool, doc('true 면 미리보기 없이 정리를 적용한다', value(false))),
   },
   worker: {
-    commit_check: zodCheck(bool),
-    readonly_tools: zodCheck(z.array(z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/))),
+    commit_check: zodCheck(bool, doc('worker 워크트리에 커밋 검사 훅(한국어, 비공개 낱말)을 걸지', value(true))),
+    readonly_tools: zodCheck(z.array(z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/)), doc('worker 가 읽기 전용 호출만 직접 할 수 있는 도구 이름 목록', value([]))),
     // 교대 등급에서 차례 대신 쓸 제공자. 읽는 쪽은 worker/launch-worker.ts 의 decideSettings 다
-    prefer_provider: zodCheck(z.enum(['claude', 'codex'])),
+    prefer_provider: zodCheck(z.enum(['claude', 'codex']), doc('교대 등급에서 차례 대신 쓸 제공자. claude 나 codex', none('차례대로 번갈아 쓴다'))),
   },
   // samples 와 min_samples 의 크기 비교는 짝 규칙이 본다. 키별 검사는 짝 키에 통과하는 값을 채워 부른다
-  test_times: Object.fromEntries(TEST_TIMES_KEYS.map((key) => [key, viaConfig('test_times', key, testTimesSettings, undefined,
+  test_times: Object.fromEntries(TEST_TIMES_KEYS.map((key) => [key, viaConfig('test_times', key, testTimesSettings, TEST_TIMES_DOCS[key], undefined,
     key === 'min_samples' ? { samples: Number.MAX_SAFE_INTEGER } : key === 'samples' ? { min_samples: 1 } : {})])),
   inbox: {
-    enabled: zodCheck(bool),
-    dooray: zodCheck(inboxAdapter),
-    slack: zodCheck(inboxAdapter),
+    enabled: zodCheck(bool, doc('false 면 이 저장소 보드의 알림을 끈다', value(true))),
+    dooray: zodCheck(inboxAdapter, doc('Dooray 알림 필터(excludeProjects, excludeChannels)', none('필터 없이 모두 보인다'))),
+    slack: zodCheck(inboxAdapter, doc('Slack 알림 필터', none('필터 없이 모두 보인다'))),
   },
   // 키마다 짝 키(host, commands)에 통과하는 값을 채워 core/remote.ts 의 remoteSettings 로 판정한다. 둘이 함께 있는지는 짝 규칙이 본다
   remote: Object.fromEntries(
@@ -376,6 +472,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
       key,
       {
         kind: 'core',
+        doc: REMOTE_DOCS[key],
         check: (value: unknown) => {
           try {
             remoteSettings({ host: 'h', commands: ['x'], [key]: value })
@@ -387,6 +484,16 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
       } satisfies Check,
     ]),
   ),
+}
+
+// 키의 설명과 기본값. 모르는 키면 undefined
+export function docOf(section: Section, key: string): KeyDoc | undefined {
+  return Object.hasOwn(KEYS[section], key) ? KEYS[section][key].doc : undefined
+}
+
+// 참고 파일과 show --all 이 보여 줄 활성 키. 절 순서는 SECTIONS, 키 순서는 KEYS 의 선언 순서다
+export function activeKeys(): { section: Section; key: string; doc: KeyDoc }[] {
+  return SECTIONS.flatMap((section) => Object.entries(KEYS[section]).filter(([, check]) => check.doc.status !== 'legacy').map(([key, check]) => ({ section, key, doc: check.doc })))
 }
 
 // ---- 짝 규칙 ----------------------------------------------------------------------------------------------

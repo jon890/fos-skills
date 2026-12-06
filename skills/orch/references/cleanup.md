@@ -485,6 +485,11 @@ orch cleanup worktree "$WORKTREE" --delete-branch
 squash 머지된 PR 이면 `--merged-head "$PR_HEAD"` 를 더한다. `cleanup-sweep.ts` 는 이 값을 스스로 넘긴다.
 리뷰 worker 의 워크트리처럼 PR head 에 detached 로 놓인 워크트리도 같은 명령으로 지운다. `--delete-branch` 는 PR 이 닫히고 그 리뷰가 끝났을 때 그 워크트리를 만든 `review/pr-<N>` 브랜치를 함께 지운다.
 
+**검증 하위 에이전트의 워크트리는 `orch worktree verify-remove --name <이름>` 으로 지운다.** `orch worktree verify-add` 가 만든 것이다([`verification.md`](verification.md) 의 「검증 하위 에이전트의 워크트리」).
+하위 에이전트가 끊겨 남긴 것은 `orch cleanup sweep` 이 만든 지 6시간이 지났고 그 경로를 작업 폴더로 쓰는 프로세스가 없으면 지운다.
+생성 기록이 없는 옛 `verify-*` detached 워크트리는 지우지 않고 정리 출력에 `옛 검증 워크트리 <경로>` 줄로 알린다. 쓰는 곳이 없는 것을 확인한 뒤 `git worktree remove` 로 지운다.
+조건과 출력 줄은 `scripts/cleanup/steps/worktrees.ts` 머리 주석의 「기록한 검증 워크트리」 와 「옛 검증 워크트리」 가 소유한다.
+
 - Orca 가 만든 워크트리를 `orca worktree rm` 으로 지울 때는 뒤에 `git -C "$REPO" worktree prune` 을 돌린다.
   디렉터리만 지우고 git 의 워크트리 기록이 남아, 그대로면 브랜치 삭제가 `used by worktree` 로 거절된다
 - **`orca worktree rm` 이 `ok` 를 돌려줘도 디렉터리는 뒤이어 지워진다.** 응답 직후의 `git worktree list` 에는 아직 남아 있다.
