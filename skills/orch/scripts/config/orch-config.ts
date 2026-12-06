@@ -1,35 +1,41 @@
 // orch config show/get/set/unset. 값 검사는 이 명령과 doctor 만 검사표를 동적으로 읽어 쓴다.
 // 짧은 출력도 JSON 과 CONFIG-SET/UNSET 을 그대로 낸다. 경고·거절·재시작 안내는 stderr 다.
 // -- 로 시작하는 값은 -- 뒤에 둔다. 그때 --json 은 -- 앞에 둔다.
-import { resolve } from 'node:path'
+import { mkdirSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 import { ConfigError, REMOVED_CONFIG_KEYS, SECTIONS } from '../core/config.ts'
 import { distinctPaths, getAt, parsePath, rejectedProblems, setAt, touched, unsetAt, within } from '../core/config-edit.ts'
 import { isObject, jsonEqual } from '../core/json.ts'
 import { readConfigFile, updateConfig } from '../lib/config.ts'
+import { loadMachineConfig, machineConfigPath } from '../lib/machine-config.ts'
+import { MACHINE_SECTIONS, machineKnown, machineProblems } from '../core/machine-config.ts'
 import { loopStatus } from '../lib/loop.ts'
 import { requireMigrated } from '../lib/paths.ts'
 
-const USAGE = '사용법: orch config show [<절>] | get <절.키> | set <절.키> <값> [<절.키> <값>...] [--json] | unset <경로>... [--repo <폴더>]\n-- 로 시작하는 값은 -- 뒤에 둔다. 그때 --json 은 -- 앞에 둔다.'
+const USAGE = '사용법: orch config show [<절>] | get <절.키> | set <절.키> <값> [<절.키> <값>...] [--json] | unset <경로>... [--repo <폴더> | --machine]\n--machine 은 저장소 대신 이 맥의 머신 설정(ORCH_MACHINE_CONFIG, 기본 ~/.config/orch/config.json)을 읽고 쓴다.\n-- 로 시작하는 값은 -- 뒤에 둔다. 그때 --json 은 -- 앞에 둔다.'
 const warn = (text: string) => process.stderr.write(`orch config: ${text}\n`)
 class UsageError extends Error {}
 
 function parse(args: string[]) {
   const [verb, ...rest] = args
   if (!['show', 'get', 'set', 'unset'].includes(verb)) throw new UsageError('동작은 show, get, set, unset 중 하나다')
-  let repo = process.cwd(), json = false, literal = false
+  let repo = process.cwd(), json = false, literal = false, machine = false, repoGiven = false
   const values: string[] = []
   for (let i = 0; i < rest.length; i++) {
     const word = rest[i]
     if (literal) values.push(word)
     else if (word === '--') literal = true
     else if (word === '--json' && verb === 'set') json = true
+    else if (word === '--machine') machine = true
     else if (word === '--repo' || word.startsWith('--repo=')) {
       const value = word === '--repo' ? rest[++i] : word.slice(7)
       if (!value || value.startsWith('--')) throw new UsageError('--repo 에 폴더를 준다')
       repo = resolve(value)
+      repoGiven = true
     } else if (word.startsWith('--')) throw new UsageError(`모르는 옵션이다: ${word}`)
     else values.push(word)
   }
+  if (machine && repoGiven) throw new UsageError('--machine 과 --repo 는 함께 쓰지 않는다')
   if (verb === 'show' ? values.length > 1 : verb === 'get' ? values.length !== 1 : verb === 'set' ? values.length < 2 || values.length % 2 !== 0 : values.length < 1) throw new UsageError('동작에 맞는 인자를 준다')
   const texts = verb === 'set' ? values.filter((_, i) => i % 2 === 0) : verb === 'show' ? [] : values
   let paths: string[][]
@@ -37,13 +43,66 @@ function parse(args: string[]) {
     paths = texts.map(text => parsePath(text, verb === 'unset' ? 1 : 2))
     distinctPaths(paths)
   } catch (error) { throw new UsageError((error as Error).message) }
-  return { verb, repo, json, values, paths }
+  return { verb, repo, json, values, paths, machine }
+}
+
+// --machine: 이 맥의 머신 설정. 검사는 core/machine-config.ts 가 한다. 상주 루프 재시작 안내는 내지 않는다(읽는 쪽이 부를 때마다 읽는다)
+function runMachine(verb: string, values: string[], paths: string[][], json: boolean): number {
+  const file = machineConfigPath()
+  if (verb === 'show' || verb === 'get') {
+    const raw = loadMachineConfig(file)
+    if (verb === 'show') {
+      const name = values[0]
+      if (name !== undefined && !MACHINE_SECTIONS.includes(name)) throw new ConfigError(`모르는 절이다: ${name}. ${MACHINE_SECTIONS.join(', ')} 중 하나다`)
+      const value = name === undefined ? raw : getAt(raw, [name])
+      console.log(JSON.stringify(value === undefined ? {} : value, null, 2))
+    } else {
+      const names = paths[0]
+      if (!machineKnown(names)) throw new ConfigError(`모르는 키: ${names.join('.')}`)
+      const value = getAt(raw, names)
+      if (value === undefined) throw new ConfigError(`머신 설정에 없다: ${names.join('.')}`)
+      console.log(JSON.stringify(value))
+    }
+    return 0
+  }
+  const changes: { names: string[]; old: unknown; value: unknown }[] = []
+  let created = false
+  mkdirSync(dirname(file), { recursive: true })
+  updateConfig(dirname(file), (raw, exists) => {
+    if (!isObject(raw)) throw new ConfigError('머신 설정의 최상위는 객체여야 한다')
+    const next = structuredClone(raw)
+    for (const [i, names] of paths.entries()) {
+      if (!machineKnown(names)) throw new ConfigError(`모르는 키: ${names.join('.')}`)
+      const old = getAt(raw, names)
+      if (verb === 'set') {
+        const text = values[i * 2 + 1]
+        let input: unknown = text
+        if (json || /^\d+$/.test(text)) {
+          try { input = JSON.parse(text) } catch (error) { throw new ConfigError(`값의 JSON 을 읽지 못했다: ${(error as Error).message}`) }
+        }
+        setAt(next, names, input)
+      } else unsetAt(next, names)
+      changes.push({ names, old, value: getAt(next, names) })
+    }
+    const problems = machineProblems(next)
+    if (problems.length > 0) throw new ConfigError(problems.join('\n'))
+    if (verb === 'unset' && changes.every(change => jsonEqual(change.old, change.value))) return
+    created = !exists
+    return next
+  }, { file })
+  for (const change of changes) {
+    const old = change.old === undefined ? '없음' : JSON.stringify(change.old)
+    console.log(verb === 'set' ? `CONFIG-SET ${change.names.join('.')} ${JSON.stringify(change.value)} (이전: ${old})` : `CONFIG-UNSET ${change.names.join('.')} (이전: ${old})`)
+  }
+  if (created) warn(`머신 설정 파일을 새로 만듦: ${file}`)
+  return 0
 }
 
 async function main(): Promise<number> {
   try {
     const options = parse(process.argv.slice(2))
     const { verb, repo, values, paths, json } = options
+    if (options.machine) return runMachine(verb, values, paths, json)
     if (!requireMigrated(repo, 'orch-config')) return 2
     let schema: typeof import('../core/config-schema.ts')
     try { schema = await import('../core/config-schema.ts') } catch (error) {

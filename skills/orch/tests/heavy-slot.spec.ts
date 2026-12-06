@@ -12,14 +12,14 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { classify, compileHeavy, Queue } from '../scripts/slot/heavy-slot.ts'
+import { classify, compileHeavy, findWatched, launchArgv, overrideNow, Queue, QOS_ARGS, weightOf } from '../scripts/slot/heavy-slot.ts'
 import { DEFAULT_HOLD_MAX_SEC, holdMaxSec, overHeld } from '../scripts/lib/heavy-hold.ts'
 import type { Heavy } from '../scripts/slot/heavy-slot.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/slot/heavy-slot.ts', import.meta.url))
 const NODE = process.execPath
-const CLEAR = ['HEAVY_SLOT_DIR', 'HEAVY_SLOT_HELD', 'HEAVY_SLOTS', 'HEAVY_EXCLUSIVE', 'HEAVY_POLL', 'HEAVY_IDLE_WAIT', 'MEM_GATE', 'ORCH_DIR']
+const CLEAR = ['HEAVY_SLOT_DIR', 'HEAVY_SLOT_HELD', 'HEAVY_SLOTS', 'HEAVY_EXCLUSIVE', 'HEAVY_POLL', 'HEAVY_IDLE_WAIT', 'HEAVY_STATE_WAIT', 'HEAVY_RAISE_SEC', 'MEM_GATE', 'ORCH_DIR', 'ORCH_MACHINE_DIR', 'ORCH_MACHINE_CONFIG', 'ORCH_CAPACITY_FORCE']
 const GIT_ENV = {
   ...GIT_ISOLATION,
   GIT_AUTHOR_NAME: 't',
@@ -49,10 +49,19 @@ const started: ChildProcess[] = []
 
 type Result = { code: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string }
 
+// 머신 폴더와 머신 설정은 늘 임시 폴더를 쓴다. 실제 ~/.cache/orch 와 ~/.config/orch 를 건드리지 않는다
 function baseEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, ...GIT_ENV }
   for (const key of CLEAR) delete env[key]
-  return { ...env, ...extra }
+  return { ...env, ORCH_MACHINE_DIR: join(tmp, 'machine'), ORCH_MACHINE_CONFIG: join(tmp, 'machine-config.json'), ...extra }
+}
+
+function machineSlots(): string {
+  return join(tmp, 'machine', 'heavy-slot')
+}
+
+function machineConfig(capacity: Record<string, number>): void {
+  writeFileSync(join(tmp, 'machine-config.json'), JSON.stringify({ capacity }))
 }
 
 function slotEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
@@ -282,22 +291,21 @@ describe('설정', () => {
     return marker
   }
 
-  test('자리 수는 명령 옵션, 환경 변수, 저장소 설정, 기본값 순으로 적용한다', async () => {
-    const cases: { count: number; settings: Record<string, unknown>; env: Record<string, string>; args: string[]; warning: string }[] = [
-      { count: 3, settings: {}, env: {}, args: [], warning: '' },
-      { count: 2, settings: { slots: 2 }, env: {}, args: [], warning: '' },
-      { count: 4, settings: { slots: 2 }, env: { HEAVY_SLOTS: '4' }, args: [], warning: 'HEAVY_SLOTS 값 4' },
-      { count: 5, settings: { slots: 2 }, env: { HEAVY_SLOTS: '4' }, args: ['--slots', '5'], warning: '--slots 값 5' },
+  test('고정 방식의 자리 수는 명령 옵션, 환경 변수, 기본값 순이고 저장소 heavy.slots 는 쓰지 않는다', async () => {
+    const cases: { count: number; settings: Record<string, unknown>; env: Record<string, string>; args: string[] }[] = [
+      { count: 3, settings: {}, env: {}, args: [] },
+      { count: 3, settings: { slots: 2 }, env: {}, args: [] },
+      { count: 4, settings: { slots: 2 }, env: { HEAVY_SLOTS: '4' }, args: [] },
+      { count: 5, settings: { slots: 2 }, env: { HEAVY_SLOTS: '4' }, args: ['--slots', '5'] },
     ]
-    for (const { count, settings, env, args, warning } of cases) {
+    for (const { count, settings, env, args } of cases) {
       config(tmp, settings)
       const existing = new Queue(slots, count)
       await existing.register(false)
       try {
         const result = await slot([...args, '--', 'true'], { env: slotEnv(env) })
-        assert.equal(result.code, 0, result.stderr)
-        if (warning) assert.ok(result.stderr.includes(warning), result.stderr)
-        else assert.equal(result.stderr, '')
+        assert.equal(result.code, 0, `${count}: ${result.stderr}`)
+        assert.equal(result.stderr, `heavy-slot: 맥 공용 대기열이 아닌 ${slots} 를 쓴다\n`)
       } finally {
         await existing.cleanup()
       }
@@ -616,7 +624,7 @@ describe('기본 대기열 폴더', () => {
   }
 
   function runSlot(extra: Record<string, string> = {}): Promise<Result> {
-    return slot(['--exclusive', '--', NODE, '-e', ''], { env: baseEnv({ MEM_GATE: gate, ...extra }), cwd: child })
+    return slot(['--exclusive', '--', NODE, '-e', ''], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: 'open', ...extra }), cwd: child })
   }
 
   beforeEach(() => {
@@ -627,10 +635,11 @@ describe('기본 대기열 폴더', () => {
     git('-C', repo, 'worktree', 'add', '-q', '-b', 'child', child)
   })
 
-  test('워크트리끼리 주 checkout 의 대기열을 쓰고 git 이 무시하게 한다', async () => {
+  test('기본은 맥 공용 폴더를 쓰고 저장소에는 아무것도 만들지 않는다', async () => {
     const r = await runSlot()
     assert.equal(r.code, 0, r.stderr)
-    assert.ok(existsSync(join(repo, '.orch/state/heavy-slot/queue.lock')))
+    assert.ok(existsSync(join(machineSlots(), 'queue.lock')))
+    assert.equal(existsSync(join(repo, '.orch')), false)
     assert.equal(existsSync(join(child, '.orch')), false)
     assert.equal(git('-C', repo, 'status', '--porcelain'), '')
     assert.equal(git('-C', child, 'status', '--porcelain'), '')
@@ -657,11 +666,11 @@ describe('기본 대기열 폴더', () => {
     assert.equal(done.code, 0, done.stderr)
   })
 
-  test('ORCH_DIR 가 기본 대기열 폴더의 루트를 바꾼다', async () => {
+  test('ORCH_DIR 는 기본 대기열 폴더를 바꾸지 않는다', async () => {
     const r = await runSlot({ ORCH_DIR: 'custom-orch' })
     assert.equal(r.code, 0, r.stderr)
-    assert.ok(existsSync(join(repo, 'custom-orch/state/heavy-slot/queue.lock')))
-    assert.equal(git('-C', repo, 'status', '--porcelain'), '')
+    assert.ok(existsSync(join(machineSlots(), 'queue.lock')))
+    assert.equal(existsSync(join(repo, 'custom-orch')), false)
   })
 
   test('명시한 slot 폴더가 ORCH_DIR 보다 앞선다', async () => {
@@ -672,15 +681,298 @@ describe('기본 대기열 폴더', () => {
     assert.equal(existsSync(join(repo, 'unused')), false)
   })
 
-  test('옮기기 전이면 기본 폴더는 거절하고 명시한 대기열은 받는다', async () => {
+  test('옛 orch 설정을 옮기기 전인 저장소도 맥 공용 폴더를 쓴다', async () => {
     mkdirSync(join(repo, '.omc/orch'), { recursive: true })
     writeFileSync(join(repo, '.omc/orch/old.json'), '{}')
-    let r = await runSlot()
-    assert.equal(r.code, 2, r.stderr)
-    assert.match(r.stderr, /옮기기 전/)
-    assert.equal(existsSync(join(repo, '.orch')), false)
-    r = await runSlot({ HEAVY_SLOT_DIR: join(tmp, 'shared') })
+    const r = await runSlot()
     assert.equal(r.code, 0, r.stderr)
+    assert.ok(existsSync(join(machineSlots(), 'queue.lock')))
+    assert.equal(existsSync(join(repo, '.orch')), false)
+  })
+})
+
+describe('맥 상태 방식의 자리 잡기', () => {
+  const T = 1_800_000_000_000
+  let now = T
+  const clock = () => now
+  // 살아 있는 pid 하나를 쓰고 alive 를 주입해 가짜 pid 들이 살아 있게 한다
+  function queue(pid: number, weight = 1, opts: { worktree?: string; slotMax?: number } = {}): Queue {
+    return new Queue(slots, 0, { pid, alive: () => true, now: clock, mode: 'machine', weight, slotMax: opts.slotMax ?? 4, raiseMs: 120_000, worktree: opts.worktree })
+  }
+  function allowance(): { capacity: number; raisedAt: number } {
+    const file = join(slots, 'allowance.state')
+    return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { capacity: 0, raisedAt: 0 }
+  }
+  beforeEach(() => {
+    now = T
+  })
+
+  test('닫힘이면 잡지 않고 busy 이며 허용량을 잡힌 무게 합으로 낮춘다', async () => {
+    const a = queue(101)
+    await a.register(false)
+    assert.deepEqual(await a.claimMachine(false), { ok: false, why: 'busy', head: true, stateOnly: true })
+    assert.equal(allowance().capacity, 0)
+  })
+
+  test('닫힘이면서 안전 상한에도 막혔으면 stateOnly 가 거짓이라 넘기기 시간에 넣지 않는다', async () => {
+    const holder = queue(100, 1, { slotMax: 1 })
+    const next = queue(101, 1, { slotMax: 1 })
+    await holder.register(false)
+    await next.register(false)
+    assert.equal((await holder.claimMachine(true)).ok, true)
+    now = T + 600_000
+    assert.deepEqual(await next.claimMachine(false), { ok: false, why: 'busy', head: true, stateOnly: false })
+  })
+
+  test('열림이면 맨 앞이 허용량을 늘려 잡고, 2분 안에는 더 늘리지 않으며, 지나면 늘린다', async () => {
+    const a = queue(101)
+    const b = queue(102)
+    await a.register(false)
+    await b.register(false)
+    assert.deepEqual(await a.claimMachine(true), { ok: true, head: true })
+    assert.deepEqual(allowance(), { capacity: 1, raisedAt: T })
+    now = T + 60_000
+    assert.deepEqual(await b.claimMachine(true), { ok: false, why: 'queue', head: true })
+    now = T + 120_000
+    assert.deepEqual(await b.claimMachine(true), { ok: true, head: true })
+    assert.equal(allowance().capacity, 2)
+  })
+
+  test('반납된 자리를 이어받는 것은 2분을 기다리지 않는다', async () => {
+    const a = queue(101)
+    const b = queue(102)
+    await a.register(false)
+    await b.register(false)
+    assert.equal((await a.claimMachine(true)).ok, true)
+    await a.cleanup()
+    assert.equal(allowance().capacity, 1, '기다리는 b 가 있어 허용량을 그대로 둔다')
+    assert.equal((await b.claimMachine(true)).ok, true)
+  })
+
+  test('기다림 없이 반납한 자리는 2분 동안 남아 다음 검사가 기다리지 않고, 지나면 줄어든다', async () => {
+    const a = queue(101)
+    await a.register(false)
+    assert.equal((await a.claimMachine(true)).ok, true)
+    await a.cleanup()
+    assert.deepEqual(allowance(), { capacity: 1, raisedAt: T, warmUntil: T + 120_000 })
+    now = T + 30_000
+    const b = queue(102)
+    await b.register(false)
+    assert.deepEqual(await b.claimMachine(true), { ok: true, head: true }, '이어받기는 2분을 기다리지 않는다')
+    await b.cleanup()
+    now = T + 30_000 + 120_000
+    const c = queue(103)
+    const d = queue(104)
+    await c.register(false)
+    await d.register(false)
+    assert.equal((await c.claimMachine(true)).ok, true, '기한이 지나도 raisedAt 에서 2분이 지나 늘릴 수 있다')
+    assert.deepEqual(await d.claimMachine(true), { ok: false, why: 'queue', head: true }, '남겨 둔 자리는 하나뿐이다')
+  })
+
+  test('같은 워크트리 규칙으로만 막힌 앞 검사는 뒤 검사의 늘리기를 막지 않는다', async () => {
+    const holder = queue(100, 1, { worktree: '/w/a' })
+    await holder.register(false)
+    assert.equal((await holder.claimMachine(true)).ok, true)
+    const same = queue(101, 1, { worktree: '/w/a' })
+    const other = queue(102, 1, { worktree: '/w/b' })
+    await same.register(false)
+    await other.register(false)
+    now = T + 120_000
+    assert.deepEqual(await same.claimMachine(true), { ok: false, why: 'queue', head: true })
+    assert.deepEqual(await other.claimMachine(true), { ok: true, head: true })
+  })
+
+  test('30분 넘기기는 닫힌 까닭이 cpu 일 때만 쓴다', () => {
+    assert.equal(overrideNow(true, 'cpu'), true)
+    assert.equal(overrideNow(true, 'memory'), false)
+    assert.equal(overrideNow(false, 'cpu'), false)
+  })
+
+  test('앞에 기다리는 무거운 검사를 뒤의 가벼운 검사가 앞지르지 않는다', async () => {
+    const holder = queue(100)
+    await holder.register(false)
+    assert.equal((await holder.claimMachine(true)).ok, true)
+    now = T + 120_000
+    const heavy = queue(101, 3)
+    const light = queue(102, 1)
+    await heavy.register(false)
+    await light.register(false)
+    now = T + 130_000
+    assert.deepEqual(await light.claimMachine(true), { ok: false, why: 'queue', head: false }, '뒤는 허용량을 늘리지 못한다')
+    now = T + 240_000
+    assert.deepEqual(await heavy.claimMachine(true), { ok: true, head: true })
+    assert.equal(allowance().capacity, 4)
+  })
+
+  test('안전 상한을 넘지 않고, exclusive 는 혼자 돈다', async () => {
+    const a = queue(101, 1, { slotMax: 1 })
+    const b = queue(102, 1, { slotMax: 1 })
+    await a.register(false)
+    await b.register(false)
+    assert.equal((await a.claimMachine(true)).ok, true)
+    now = T + 600_000
+    assert.deepEqual(await b.claimMachine(true), { ok: false, why: 'queue', head: true })
+    await a.cleanup()
+    await b.cleanup()
+    const c = queue(103)
+    const d = queue(104)
+    await c.register(true)
+    await d.register(false)
+    now = T + 900_000
+    assert.equal((await c.claimMachine(true)).ok, true)
+    assert.deepEqual(await d.claimMachine(true), { ok: false, why: 'queue', head: true })
+  })
+
+  test('override 면 닫힘이어도 잡는다', async () => {
+    const a = queue(101)
+    await a.register(false)
+    assert.equal((await a.claimMachine(false, true)).ok, true)
+  })
+
+  test('weightOf 는 맞는 무게 가운데 가장 큰 값이고 안전 상한으로 줄이며 경고한다', () => {
+    const heavy = compileHeavy({ weights: { gradlew: 2, playwright: 3 } })
+    assert.deepEqual(weightOf(['sh', '-c', './gradlew test && playwright test'], heavy, 4), { weight: 3 })
+    assert.deepEqual(weightOf(['true'], heavy, 4), { weight: 1 })
+    const capped = weightOf(['playwright'], heavy, 2)
+    assert.equal(capped.weight, 2)
+    assert.match(capped.warning ?? '', /무게 3 가 안전 상한 2 보다 커서 2 로 센다/)
+    assert.throws(() => compileHeavy({ weights: ['gradlew'] }), /heavy\.weights 는 정규식에서 양의 정수로 가는 객체/)
+    assert.throws(() => compileHeavy({ weights: { gradlew: 0 } }), /양의 안전한 정수/)
+  })
+})
+
+describe('맥 상태 방식의 실행', () => {
+  function gitRepo(name: string): string {
+    const dir = join(tmp, name)
+    const done = spawnSync('git', ['init', '-q', '-b', 'main', dir], { env: baseEnv(), encoding: 'utf8' })
+    assert.equal(done.status, 0, done.stderr)
+    return dir
+  }
+
+  test('두 저장소가 같은 맥 공용 폴더에 줄을 서고 안전 상한 1 이면 하나씩 돈다', async () => {
+    machineConfig({ slot_max: 1 })
+    const env = baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: 'open', HEAVY_POLL: '0.1', HEAVY_RAISE_SEC: '0' })
+    const marker = join(tmp, 'running')
+    const body = `mkdir ${JSON.stringify(marker)} || exit 9; sleep 1; rmdir ${JSON.stringify(marker)}`
+    const one = launch(['--', 'sh', '-c', body], { env, cwd: gitRepo('a') })
+    const two = launch(['--', 'sh', '-c', body], { env, cwd: gitRepo('b') })
+    await until(() => entries(machineSlots()).length === 2 || one.child.exitCode !== null, '두 등록')
+    const [r1, r2] = await Promise.all([one.done, two.done])
+    assert.equal(r1.code, 0, r1.stderr)
+    assert.equal(r2.code, 0, r2.stderr)
+  })
+
+  test('CPU 로 닫혔으면 30분 넘기기 뒤 돌고, 메모리로 닫혔으면 넘기지 않는다', async () => {
+    const cpu = await slot(['--', 'true'], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: 'cpu', HEAVY_POLL: '0.1', HEAVY_STATE_WAIT: '0.3' }) })
+    assert.equal(cpu.code, 0, cpu.stderr)
+    assert.match(cpu.stderr, /heavy-slot: 맥이 바쁘다\(CPU 여유 5%, 메모리 free 50%\)/)
+    assert.match(cpu.stderr, /맥 상태 대기가 0분을 넘어 CPU 기준을 넘긴다/)
+    const mem = launch(['--', 'true'], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: 'memory', HEAVY_POLL: '0.1', HEAVY_STATE_WAIT: '0.3' }) })
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    assert.equal(mem.child.exitCode, null, '메모리로 닫힌 동안은 기다린다')
+    mem.child.kill('SIGTERM')
+    const done = await mem.done
+    assert.equal(done.code, 143)
+    assert.doesNotMatch(done.stderr, /CPU 기준을 넘긴다/)
+    assert.deepEqual(entries(machineSlots()), [])
+  })
+
+  test('맥 공용 폴더에서 준 자리 수는 경고하고 쓰지 않는다', async () => {
+    const r = await slot(['--', 'true'], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: 'open', HEAVY_SLOTS: '2' }) })
+    assert.equal(r.code, 0, r.stderr)
+    assert.match(r.stderr, /맥 공용 대기열은 자리 수를 맥 상태와 안전 상한으로 정한다\. HEAVY_SLOTS 값 2 은 쓰지 않는다/)
+  })
+
+  test('heavy.weights 에 맞는 명령은 등록에 무게를 적는다', async () => {
+    config(tmp, { weights: { 'sleep': 2 } })
+    const env = baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: 'open' })
+    const run = launch(['--', 'sleep', '1'], { env })
+    await until(() => entries(machineSlots()).length === 1, '등록')
+    const row = JSON.parse(readFileSync(join(machineSlots(), entries(machineSlots())[0]), 'utf8'))
+    assert.equal(row.weight, 2)
+    const r = await run.done
+    assert.equal(r.code, 0, r.stderr)
+    config(tmp, { weights: { sleep: 0 } })
+    const bad = await slot(['--', 'true'], { env })
+    assert.equal(bad.code, 2)
+  })
+})
+
+describe('낮은 등급과 부른 쪽 감시', () => {
+  function pidIn(file: string): number {
+    return Number(readFileSync(file, 'utf8').trim())
+  }
+  const holdCommand = (pidFile: string, extra = '') => ['--', 'sh', '-c', `${extra}echo $$ > ${JSON.stringify(pidFile)}; exec sleep 30`]
+
+  test('launchArgv 는 darwin 이고 taskpolicy 가 있을 때만 앞에 붙인다', () => {
+    assert.deepEqual(launchArgv(['make'], 'darwin', '/usr/sbin/taskpolicy'), ['/usr/sbin/taskpolicy', ...QOS_ARGS, 'make'])
+    assert.deepEqual(QOS_ARGS, ['-c', 'utility'])
+    assert.deepEqual(launchArgv(['make'], 'linux', '/usr/sbin/taskpolicy'), ['make'])
+    assert.deepEqual(launchArgv(['make'], 'darwin', null), ['make'])
+  })
+
+  test('findWatched 는 가장 가까운 에이전트 조상, 없으면 orch 진입점의 부모를 고른다', () => {
+    const rows = (agent: string) => [
+      { pid: 10, ppid: 9, command: 'node heavy-slot.ts -- make' },
+      { pid: 9, ppid: 8, command: 'node /x/skills/orch/bin/orch.ts slot heavy -- make' },
+      { pid: 8, ppid: 7, command: '/bin/zsh -c orch slot heavy -- make' },
+      { pid: 7, ppid: 1, command: agent },
+    ]
+    assert.deepEqual(findWatched(rows('claude --plugin-dir x'), 10), { pid: 7, label: 'claude' })
+    assert.deepEqual(findWatched(rows('/usr/local/bin/codex exec'), 10), { pid: 7, label: 'codex' })
+    assert.deepEqual(findWatched(rows('node /opt/lib/node_modules/@anthropic-ai/claude-code/cli.js'), 10), { pid: 7, label: 'claude' })
+    assert.deepEqual(findWatched(rows('node --max-old-space-size=4096 /opt/lib/node_modules/@anthropic-ai/claude-code/cli.js'), 10), { pid: 7, label: 'claude' })
+    assert.deepEqual(findWatched(rows('/sbin/launchd-child'), 10), { pid: 8, label: 'orch 를 부른 프로세스' })
+    assert.equal(findWatched([{ pid: 10, ppid: 1, command: 'node heavy-slot.ts' }], 10), null)
+  })
+
+  test('heavy-slot 이 KILL 로 죽어도 지킴이가 명령을 끝낸다', async () => {
+    const pidFile = join(tmp, 'cmd.pid')
+    const run = launch(holdCommand(pidFile), { env: slotEnv({ ORCH_KILL_GRACE_SEC: '1' }) })
+    await until(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim() !== '', '명령 시작')
+    const cmd = pidIn(pidFile)
+    run.child.kill('SIGKILL')
+    await until(() => !isAlive(cmd), '명령이 끝남', 5000)
+  })
+
+  test('TERM 을 무시하는 명령도 유예 뒤 KILL 로 끝낸다', async () => {
+    const pidFile = join(tmp, 'cmd.pid')
+    const run = launch(holdCommand(pidFile, "trap '' TERM; "), { env: slotEnv({ ORCH_KILL_GRACE_SEC: '1' }) })
+    await until(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim() !== '', '명령 시작')
+    const cmd = pidIn(pidFile)
+    run.child.kill('SIGKILL')
+    await until(() => !isAlive(cmd), '명령이 끝남', 6000)
+  })
+
+  test('HUP 을 받으면 명령을 끝내고 129 로 끝나며 등록을 지운다', async () => {
+    const pidFile = join(tmp, 'cmd.pid')
+    const run = launch(holdCommand(pidFile), { env: slotEnv({ ORCH_KILL_GRACE_SEC: '1' }) })
+    await until(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim() !== '', '명령 시작')
+    const cmd = pidIn(pidFile)
+    run.child.kill('SIGHUP')
+    const done = await run.done
+    assert.equal(done.code, 129, done.stderr)
+    await until(() => !isAlive(cmd), '명령이 끝남', 5000)
+    assert.deepEqual(entries(), [])
+  })
+
+  test('부른 에이전트가 사라지면 명령을 끝내고 129 로 끝난다', { timeout: 30_000 }, async () => {
+    const pidFile = join(tmp, 'cmd.pid')
+    const outFile = join(tmp, 'slot.out')
+    const inner = [NODE, '--disable-warning=ExperimentalWarning', SCRIPT, ...holdCommand(pidFile)].map((word) => `'${word.replace(/'/g, `'\\''`)}'`).join(' ')
+    // 명령줄 첫 낱말이 claude 인 가짜 에이전트. 그 아래에서 heavy-slot 을 바로 띄운다
+    const agent = spawn('bash', ['-c', `exec -a claude bash -c ${JSON.stringify(`${inner} >${JSON.stringify(outFile)} 2>&1; echo $? >> ${JSON.stringify(outFile)}`)}`], {
+      env: slotEnv({ HEAVY_POLL: '0.2', ORCH_KILL_GRACE_SEC: '1' }),
+      cwd: tmp,
+      stdio: 'ignore',
+      detached: true,
+    })
+    started.push(agent)
+    await until(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim() !== '', '명령 시작', 15_000)
+    const cmd = pidIn(pidFile)
+    process.kill(agent.pid as number, 'SIGKILL')
+    await until(() => !isAlive(cmd), '명령이 끝남', 8000)
+    await until(() => entries().length === 0, '등록이 지워짐', 5000)
   })
 })
 
@@ -717,6 +1009,14 @@ describe('자리 보유 상한', () => {
     entry(11, { held: true, held_at: 0, command: 'x' })
     assert.deepEqual(overHeld(dir, 1800, 1_800_000, () => true), [])
     assert.deepEqual(overHeld(join(dir, 'missing'), 1800, 1_800_000, () => true), [])
+  })
+
+  test('worktrees 를 주면 그 워크트리의 등록만 낸다', () => {
+    const now = 10_000_000
+    writeFileSync(join(dir, '101.json'), JSON.stringify({ pid: 101, held: true, held_at: 0, command: 'a', worktree: '/repo/a' }))
+    writeFileSync(join(dir, '102.json'), JSON.stringify({ pid: 102, held: true, held_at: 0, command: 'b', worktree: '/other/b' }))
+    const got = overHeld(dir, 60, now, () => true, new Set(['/repo/a']))
+    assert.deepEqual(got.map((h) => h.pid), [101])
   })
 
   test('HEAVY_HOLD_MAX 가 양수가 아니면 기본 30분이다', () => {

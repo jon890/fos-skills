@@ -1,0 +1,66 @@
+// 머신 설정(lib/machine-config.ts)과 `orch config --machine` 을 실제 진입점과 임시 파일로 확인한다.
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { machineProblems } from '../scripts/core/machine-config.ts'
+import { loadMachineConfig } from '../scripts/lib/machine-config.ts'
+
+const root = fileURLToPath(new URL('../../..', import.meta.url))
+const entry = join(root, 'skills/orch/bin/orch.ts')
+let dir: string, repo: string, file: string, env: NodeJS.ProcessEnv
+beforeEach(() => {
+  dir = realpathSync(mkdtempSync(join(tmpdir(), 'machine-config-')))
+  repo = join(dir, 'repo')
+  mkdirSync(repo)
+  file = join(dir, 'conf', 'config.json')
+  env = { ...process.env, ORCH_SCRIPTS_DIR: join(root, 'skills/orch/scripts'), ORCH_MACHINE_CONFIG: file, CLAUDE_CONFIG_DIR: join(dir, 'claude'), ORCA: join(dir, 'no-orca'), GIT_CEILING_DIRECTORIES: dir }
+  for (const key of ['ORCH_DIR', 'ORCH_CONTEXT', 'ORCH_ENTRY_HOP', 'ORCH_OUTPUT', 'GH_HOST']) delete env[key]
+})
+afterEach(() => rmSync(dir, { recursive: true, force: true }))
+const run = (args: string[]) => spawnSync(process.execPath, [entry, 'config', ...args], { cwd: repo, env, encoding: 'utf8', timeout: 15000 })
+
+test('--machine set 과 get 은 머신 설정 파일을 쓰고 읽고, 저장소 설정은 만들지 않는다', () => {
+  const set = run(['set', 'capacity.slot_max', '2', '--machine'])
+  assert.equal(set.status, 0, set.stderr)
+  assert.match(set.stdout, /^CONFIG-SET capacity\.slot_max 2 \(이전: 없음\)$/m)
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { capacity: { slot_max: 2 } })
+  assert.equal(existsSync(join(repo, '.orch')), false)
+  const get = run(['get', 'capacity.slot_max', '--machine'])
+  assert.equal(get.status, 0, get.stderr)
+  assert.equal(get.stdout.trim(), '2')
+  const unset = run(['unset', 'capacity.slot_max', '--machine'])
+  assert.equal(unset.status, 0, unset.stderr)
+  assert.match(unset.stdout, /CONFIG-UNSET capacity\.slot_max \(이전: 2\)/)
+})
+
+test('--machine 은 양의 정수가 아닌 값과 모르는 키를 거절하고 파일을 바꾸지 않는다', () => {
+  for (const [args, reason] of [
+    [['set', 'capacity.slot_max', '0', '--machine'], /양의 정수/],
+    [['set', 'capacity.worker_max', 'many', '--machine'], /양의 정수/],
+    [['set', 'capacity.nope', '1', '--machine'], /모르는 키: capacity\.nope/],
+    [['set', 'heavy.slots', '1', '--machine'], /모르는 키: heavy\.slots/],
+  ] as const) {
+    const result = run([...args])
+    assert.equal(result.status, 1, `${args.join(' ')}\n${result.stderr}`)
+    assert.match(result.stderr, reason)
+    assert.equal(existsSync(file), false)
+  }
+})
+
+test('--machine 과 --repo 를 함께 주면 사용법 오류다', () => {
+  const result = run(['show', '--machine', '--repo', repo])
+  assert.equal(result.status, 2)
+  assert.match(result.stderr, /--machine 과 --repo 는 함께 쓰지 않는다/)
+})
+
+test('loadMachineConfig 는 없는 파일을 빈 설정으로, 틀린 값을 오류로 본다', () => {
+  assert.deepEqual(loadMachineConfig(file), {})
+  mkdirSync(join(dir, 'conf'), { recursive: true })
+  writeFileSync(file, JSON.stringify({ capacity: { slot_max: -1 } }))
+  assert.throws(() => loadMachineConfig(file), /capacity\.slot_max: 양의 정수여야 한다/)
+  assert.deepEqual(machineProblems({ other: {} }), ['other: 모르는 절이다. capacity 중 하나다'])
+})

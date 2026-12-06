@@ -1,0 +1,5 @@
+- `orch slot heavy` 가 기본으로 맥 공용 대기열(`~/.cache/orch/heavy-slot`)을 쓴다. 모든 저장소가 함께 줄을 서고, 저장소 설정의 `heavy.slots` 는 경고하고 쓰지 않는다.
+- 동시에 도는 검사 수를 맥 상태(CPU 여유와 메모리 free)와 안전 상한(`orch config set capacity.slot_max <n> --machine`, 기본 4)으로 늘리고 줄인다. 맥이 바쁘면 새 검사가 "맥이 바쁘다" 를 내고 기다린다.
+- `heavy.weights` 로 무거운 명령이 자리를 여러 개 쓰게 한다.
+- 검사를 utility 등급으로 돌리고, heavy-slot 이나 부른 에이전트가 사라지거나 HUP 을 받으면 검사를 끝내고 자리를 반납한다(종료 코드 129).
+- 플러그인을 갱신한 뒤 상주 루프를 다시 띄워야 루프의 자리 보유 알림이 맥 공용 폴더를 읽는다.

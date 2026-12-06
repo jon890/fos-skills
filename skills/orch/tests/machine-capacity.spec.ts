@@ -1,0 +1,101 @@
+// 맥 상태 판단(lib/machine-capacity.ts)을 주입한 표본으로 확인한다. 실제 맥 상태와 ~/.cache/orch 를 건드리지 않는다.
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, test } from 'node:test'
+import { cpuIdlePct, decide, observe } from '../scripts/lib/machine-capacity.ts'
+import type { State } from '../scripts/lib/machine-capacity.ts'
+
+const T0 = 1_800_000_000_000
+const open = (at = T0): State => ({ open: true, changedAt: at, reason: null, lastSampleAt: at })
+const closed = (at = T0): State => ({ open: false, changedAt: at, reason: 'cpu', lastSampleAt: at })
+const input = (cpu: number, mem: number, windowSec = 60, lastSampleAgeSec = 5) => ({ cpuIdlePct: cpu, memFreePct: mem, windowSec, lastSampleAgeSec })
+const LIMITS = { openCpu: 30, closeCpu: 15, mem: 35 }
+
+describe('decide', () => {
+  test('닫힘에서는 60초 창에서 CPU 30% 이상, 메모리 35% 이상일 때만 열린다', () => {
+    assert.equal(decide(closed(), input(40, 50), T0, LIMITS).open, true)
+    assert.equal(decide(closed(), input(40, 50, 30), T0, LIMITS).open, false, '짧은 창으로는 열지 않는다')
+    assert.equal(decide(closed(), input(25, 50), T0, LIMITS).open, false)
+    assert.equal(decide(closed(), input(40, 30), T0, LIMITS).reason, 'memory')
+  })
+  test('열림은 CPU 15% 와 30% 사이에서 유지되고, 15% 아래나 메모리 35% 아래면 닫힌다', () => {
+    assert.equal(decide(open(), input(20, 50), T0, LIMITS).open, true)
+    const cpu = decide(open(), input(10, 50), T0, LIMITS)
+    assert.deepEqual([cpu.open, cpu.reason], [false, 'cpu'])
+    const mem = decide(open(), input(60, 30), T0, LIMITS)
+    assert.deepEqual([mem.open, mem.reason], [false, 'memory'])
+  })
+  test('CPU 와 메모리가 둘 다 모자라면 까닭은 memory 다', () => {
+    assert.equal(decide(open(), input(5, 20), T0, LIMITS).reason, 'memory')
+    assert.equal(decide(closed(), input(5, 20), T0, LIMITS).reason, 'memory')
+  })
+  test('닫힘은 CPU 15% 와 30% 사이에서 유지된다', () => {
+    const next = decide(closed(), input(20, 50), T0, LIMITS)
+    assert.deepEqual([next.open, next.reason], [false, 'cpu'])
+  })
+  test('직전 상태가 없거나 마지막 표본이 2분보다 오래된 열림은 닫힘에서 다시 판단한다', () => {
+    assert.equal(decide(null, input(20, 50), T0, LIMITS).open, false)
+    assert.equal(decide(open(), input(20, 50, 60, 180), T0, LIMITS).open, false)
+    assert.equal(decide(open(), input(40, 50, 60, 180), T0, LIMITS).open, true)
+  })
+  test('상태가 바뀔 때만 changedAt 이 바뀐다', () => {
+    assert.equal(decide(open(T0 - 5000), input(20, 50), T0, LIMITS).changedAt, T0 - 5000)
+    assert.equal(decide(open(T0 - 5000), input(5, 50), T0, LIMITS).changedAt, T0)
+  })
+})
+
+test('cpuIdlePct 는 누적 시간 차이의 노는 비율이다', () => {
+  assert.equal(cpuIdlePct({ at: 0, boot: 1, busy: 100, idle: 100 }, { at: 1, boot: 1, busy: 175, idle: 125 }), 25)
+  assert.equal(cpuIdlePct({ at: 0, boot: 1, busy: 100, idle: 100 }, { at: 1, boot: 1, busy: 100, idle: 100 }), 0)
+})
+
+describe('observe', () => {
+  let dir: string
+  let busy: number
+  let idle: number
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'machine-capacity-'))
+    busy = 0
+    idle = 0
+  })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+  const deps = (boot = 100, mem = 60) => ({ dir, cpuTimes: () => ({ busy, idle }), memory: () => mem, boot: () => boot, load: () => 3, sleep: async () => {} })
+
+  test('60초 넘게 한가하면 열리고, 판단마다 기록이 남는다', async () => {
+    const first = await observe(T0, deps())
+    assert.equal(first.open, false, '첫 판단은 창이 짧아 닫힘이다')
+    busy += 600
+    idle += 400
+    const second = await observe(T0 + 61_000, deps())
+    assert.deepEqual([second.open, second.cpuIdlePct, second.windowSec], [true, 40, 60])
+    const lines = readFileSync(join(dir, 'log.jsonl'), 'utf8').trim().split('\n')
+    assert.equal(lines.length, 2)
+    assert.equal(JSON.parse(lines[1]).load1, 3)
+  })
+
+  test('부팅 시각이 바뀐 표본은 버린다', async () => {
+    await observe(T0, deps(100))
+    busy = 10
+    idle = 90
+    const after = await observe(T0 + 61_000, deps(200))
+    assert.equal(after.windowSec, 1, '이전 부팅의 표본과 비교하지 않는다')
+    assert.equal(after.open, false)
+  })
+
+  test('깨진 상태 파일은 지우고 닫힘에서 다시 시작한다', async () => {
+    writeFileSync(join(dir, 'state.json'), '{not json')
+    const got = await observe(T0, deps())
+    assert.equal(got.open, false)
+    assert.equal(JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8')).open, false)
+  })
+
+  test('메모리를 읽지 못하면 메모리 free 0 으로 보아 닫힌다', async () => {
+    await observe(T0, { ...deps(), memory: () => null })
+    busy += 100
+    idle += 900
+    const got = await observe(T0 + 61_000, { ...deps(), memory: () => null })
+    assert.deepEqual([got.open, got.reason, got.memFreePct], [false, 'memory', 0])
+  })
+})
