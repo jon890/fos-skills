@@ -1,13 +1,15 @@
 // PR 조회, 이벤트 입력과 큐 차례 기록.
 
 import type { FireContext } from '../../lib/events.ts'
+import { baseHead, fetchPrHead } from '../../lib/conflicts.ts'
+import { baseMergesOnly } from '../../lib/feature-evidence.ts'
 import { checkSnapshot, currentChecks, gh } from '../../lib/gh.ts'
 import type { RunResult } from '../../lib/proc.ts'
 import { TURN_PHASES, writeTurn, writeTurnAt } from '../../lib/queue-turn.ts'
 import type { StepContext } from './model.ts'
 import { HeadChanged } from './model.ts'
 import type { StepState } from './model.ts'
-import { chomp, nap } from './runtime.ts'
+import { chomp, nap, stop } from './runtime.ts'
 
 // PR 하나의 필드. 호출이 실패하면 ghRetries 번까지 다시 부르고, 그래도 실패하면 빈 문자열이다
 export async function field(stepContext: StepContext, state: StepState, n: string, jsonField: string, jq: string): Promise<string> {
@@ -17,6 +19,28 @@ export async function field(stepContext: StepContext, state: StepState, n: strin
     if (attempt >= state.ghRetries) return ''
     await nap(stepContext, state.ghRetrySeconds)
   }
+}
+
+export type GatePr = {
+  state: string; headRefOid: string; headRefName: string; baseRefName: string; mergeable: string; mergeCommit?: { oid?: string } | null
+}
+
+// 대기 앞뒤로 상태와 HEAD 를 같은 응답에서 읽는다. 공유 캐시는 쓰지 않는다.
+export async function gatePr(stepContext: StepContext, state: StepState, n: string): Promise<GatePr> {
+  const raw = await field(stepContext, state, n, 'state,headRefOid,headRefName,baseRefName,mergeable,mergeCommit', '.')
+  let pr: GatePr | undefined
+  try { pr = JSON.parse(raw) as GatePr } catch { /* 조회 실패는 아래에서 처리한다 */ }
+  if (!pr?.state) stop(`${n} PR 상태 조회 실패`)
+  return pr
+}
+
+// 두 GitHub 응답 사이에 들어온 새 커밋이 기준 브랜치 합치기뿐인지 Git 객체로 확인한다.
+export function followedBaseMerge(state: StepState, pr: GatePr): boolean {
+  const p = state.p
+  if (pr.headRefName !== p.branch || pr.baseRefName !== p.base || !/^[a-f0-9]{40}$/.test(pr.headRefOid)) return false
+  const base = baseHead(state.repoDir, p.base)
+  return base.ok && fetchPrHead(state.repoDir, { number: Number(p.n), headRefName: p.branch,
+    headRefOid: pr.headRefOid, isCrossRepository: p.cross }).ok && baseMergesOnly(state.repoDir, pr.headRefOid, p.ph, p.base)
 }
 
 // 지금 HEAD 의 체크 롤업. HEAD 가 바뀌면 체크를 해석하기 전에 HeadChanged 를 던져 머지 큐가 다시 시도하게 한다.

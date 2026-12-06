@@ -821,14 +821,14 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     assert.doesNotMatch(newPlan.stdout, /work\/plans\/existing/)
   })
 
-  test('PR 을 읽지 못하거나 이미 MERGED 이면 통과로 보지 않는다', async (t) => {
+  test('머지된 PR 은 머지 커밋을 내고 닫힌 PR 은 실패로 끝난다', async (t) => {
     const c = setup(t)
-    let r = await gate(c, { '1': pr({ state: 'MERGED' }) }, 0)
-    assert.equal(r.code, 1, both(r))
-    assert.match(r.stdout, /GATE-FAIL 1\n {2}이미 MERGED/)
-    r = await gate(c, { '1': pr({ state: 'CLOSED' }) }, 0)
-    assert.equal(r.code, 1, both(r))
-    assert.match(r.stdout, /GATE-FAIL 1\n {2}state=CLOSED/)
+    const merged = await gate(c, { '1': pr({ state: 'MERGED', mergeCommit: { oid: HEAD } }) }, 0)
+    assert.equal(merged.code, 0, both(merged))
+    assert.equal(merged.stdout, `GATE-MERGED ${HEAD}\n`)
+    const closed = await gate(c, { '1': pr({ state: 'CLOSED' }) }, 0)
+    assert.equal(closed.code, 1, both(closed))
+    assert.match(closed.stdout, /GATE-FAIL 1\n {2}state=CLOSED/)
   })
 
   test('설정 파일의 queue.required 를 머지 큐와 같은 길로 읽는다', async (t) => {

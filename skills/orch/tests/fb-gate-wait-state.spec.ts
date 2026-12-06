@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import type { TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { copyRepo, git, gitEnv } from '../../../modules/testkit/git.ts'
+import { tempDir } from '../../../modules/testkit/temp.ts'
+import { FAKE_GH, HAS_TOOLS, spawnDone, writeNodeBin } from './fixtures/merge-queue-fakes.ts'
+
+const SCRIPT = fileURLToPath(new URL('../scripts/queue/gate.ts', import.meta.url))
+const MERGE = 'b'.repeat(40)
+const PASSED = [{ name: 'Tests', status: 'COMPLETED', conclusion: 'SUCCESS', completedAt: '2020-01-01T00:00:00Z' }]
+const RUNNING = [{ name: 'Tests', status: 'IN_PROGRESS' }]
+const GH = FAKE_GH.replace('const jq =', `
+const fields = args[args.indexOf('--json') + 1]
+const checks = fields === 'statusCheckRollup,headRefOid'
+if (checks && state.transition) {
+  if (--state.transition.after === 0) {
+    Object.assign(state['1'], state.transition.pr)
+    delete state.transition
+  }
+  save()
+}
+if (state.error && (state.error.at === fields || args.includes(state.error.at))) {
+  const error = state.error
+  if (error.once) { delete state.error; save() }
+  fs.writeSync(2, error.stderr + '\\n')
+  process.exit(1)
+}
+if (args.includes('rate_limit')) {
+  say(JSON.stringify({resources: state.resources}))
+  process.exit(0)
+}
+const jq =`)
+
+function setup(t: TestContext) {
+  const tmp = tempDir('gate-wait-state-', t)
+  const { dir } = copyRepo(join(tmp, 'work'))
+  const head = git(dir, ['rev-parse', 'HEAD'])
+  const log = join(tmp, 'gh.log')
+  const state = join(tmp, 'state.json')
+  const env = gitEnv({ ...process.env, PATH: `${tmp}:${process.env.PATH}`, ORCH_DIR: undefined,
+    GH: writeNodeBin(tmp, 'gh', GH), FAKE_STATE: state, FAKE_LOG: log, MERGE_QUEUE_SLEEP_SCALE: '0' })
+  async function gate(fixture: Record<string, unknown>, flags: string[] = ['--wait'], threadsCmd = 'echo 0') {
+    writeFileSync(log, '')
+    writeFileSync(state, JSON.stringify({ ...fixture, '1': {
+      state: 'OPEN', headRefOid: head, headRefName: 'feat', baseRefName: 'main', mergeable: 'MERGEABLE',
+      isCrossRepository: false, url: 'https://github.com/test/repo/pull/1',
+      statusCheckRollup: RUNNING, ...fixture['1'] as object,
+    } }))
+    const result = await spawnDone([process.execPath, SCRIPT, '1', '--repo', dir, '--required', 'Tests', '--threads-cmd', threadsCmd, ...flags], { env })
+    return { ...result, calls: readFileSync(log, 'utf8') }
+  }
+  return { dir, gate }
+}
+
+test('CI 를 기다리는 중 머지되면 남은 머지 전 조건을 읽지 않는다', { skip: !HAS_TOOLS }, async (t) => {
+  const { gate } = setup(t)
+  const result = await gate({ transition: { after: 4, pr: { state: 'MERGED', mergeable: 'UNKNOWN', mergeCommit: { oid: MERGE }, statusCheckRollup: PASSED } } })
+  assert.equal(result.code, 0, result.stderr)
+  assert.equal(result.stdout, `GATE-MERGED ${MERGE}\n`)
+  assert.match(result.calls, /--json statusCheckRollup,headRefOid/)
+  assert.doesNotMatch(result.calls, /--json mergeable --jq|--json body --jq/)
+})
+
+test('기다릴 때 기준 브랜치 합치기만 따라가고 새 작업 커밋은 실패로 알린다', { skip: !HAS_TOOLS }, async (t) => {
+  const { dir, gate } = setup(t)
+  const commitFile = (name: string) => {
+    writeFileSync(join(dir, name), name)
+    git(dir, ['add', name])
+    git(dir, ['commit', '-m', name])
+  }
+  git(dir, ['branch', 'feat'])
+  commitFile('base.txt')
+  git(dir, ['push', 'origin', 'main'])
+  git(dir, ['switch', 'feat'])
+  git(dir, ['merge', '--no-ff', '--no-edit', 'main'])
+  const updated = git(dir, ['rev-parse', 'HEAD'])
+  const baseMerge = await gate({ transition: { after: 4, pr: { headRefOid: updated, statusCheckRollup: PASSED } } })
+  assert.equal(baseMerge.code, 0, baseMerge.stdout + baseMerge.stderr)
+  assert.match(baseMerge.stdout, /^GATE-OK 1$/m)
+
+  commitFile('feature.txt')
+  const pushed = git(dir, ['rev-parse', 'HEAD'])
+  const additionalWork = await gate({ transition: { after: 4, pr: { headRefOid: pushed, statusCheckRollup: PASSED } } })
+  assert.equal(additionalWork.code, 1, additionalWork.stdout + additionalWork.stderr)
+  assert.match(additionalWork.stdout, /^GATE-FAIL 1\n  검사 중 HEAD 가 바뀌었다/m)
+})
+
+test('충돌이면 CI 조회 전에 충돌 파일을 알린다', { skip: !HAS_TOOLS }, async (t) => {
+  const { dir, gate } = setup(t)
+  git(dir, ['branch', 'feat'])
+  for (const [branch, contents] of [['main', 'base'], ['feat', 'head']]) {
+    git(dir, ['switch', branch])
+    writeFileSync(join(dir, 'conflicting.txt'), contents)
+    git(dir, ['add', 'conflicting.txt'])
+    git(dir, ['commit', '-m', contents])
+  }
+  const head = git(dir, ['rev-parse', 'HEAD'])
+  git(dir, ['push', 'origin', 'main', 'feat'])
+  const result = await gate({ '1': { mergeable: 'CONFLICTING', headRefOid: head } })
+  assert.equal(result.code, 1, result.stderr)
+  assert.match(result.stdout, /^GATE-FAIL 1\n  .*충돌 파일: conflicting\.txt$/m)
+  assert.doesNotMatch(result.calls, /statusCheckRollup/)
+})
+
+test('GraphQL 한도는 초기화 시각을 내고 --wait 에서는 다시 조회한다', { skip: !HAS_TOOLS }, async (t) => {
+  const { gate } = setup(t)
+  const reset = Math.floor(Date.now() / 1000) + 90
+  const fixture = { '1': { statusCheckRollup: PASSED },
+    error: { at: 'statusCheckRollup,headRefOid', stderr: 'GraphQL: API rate limit already exceeded', once: true },
+    resources: { core: { remaining: 7, reset: reset + 10 }, graphql: { remaining: 0, reset } } }
+  const immediate = await gate(fixture, [])
+  assert.equal(immediate.code, 3, immediate.stderr)
+  assert.match(immediate.stdout, /^GATE-PENDING 1\n  GitHub API 한도 초과/)
+  assert.ok(immediate.stdout.includes(new Date(reset * 1000).toISOString()), immediate.stdout)
+  assert.doesNotMatch(immediate.stdout, /GATE-FAIL/)
+
+  const budget = await gate(fixture, ['--wait', '--max-wait', '10'])
+  assert.equal(budget.code, 3, budget.stderr)
+  assert.doesNotMatch(budget.stderr, /API-WAIT/)
+
+  const retry = await gate(fixture)
+  assert.equal(retry.code, 0, retry.stdout + retry.stderr)
+  assert.match(retry.stderr, /API-WAIT 1 GitHub API 한도 초과/)
+  assert.match(retry.stdout, /^GATE-OK 1$/m)
+})
+
+test('리뷰 스레드와 REST 의 한도 오류를 일반 조회 실패와 구분한다', { skip: !HAS_TOOLS }, async (t) => {
+  const { gate } = setup(t)
+  const passed = { '1': { statusCheckRollup: PASSED } }
+  const threads = await gate(passed, [], 'echo "gh: API rate limit already exceeded" >&2; exit 1')
+  assert.equal(threads.code, 3, threads.stdout + threads.stderr)
+  assert.match(threads.stdout, /^GATE-PENDING 1/m)
+
+  const rest = await gate({ ...passed, error: { at: 'repos/test/repo/pulls/1/files?per_page=100',
+    stderr: 'gh: secondary rate limit (HTTP 403)\nRetry-After: 120' } }, [])
+  assert.equal(rest.code, 3, rest.stdout + rest.stderr)
+  assert.match(rest.stdout, /^GATE-PENDING 1\n  .*초기화 시각/m)
+  assert.doesNotMatch(rest.calls, /rate_limit$/m)
+
+  const denied = await gate(passed, [], 'echo "gh: Resource not accessible (HTTP 403)" >&2; exit 1')
+  assert.equal(denied.code, 1, denied.stdout + denied.stderr)
+  assert.match(denied.stdout, /^GATE-FAIL 1\n  스레드 조회 실패/m)
+})
