@@ -3,6 +3,8 @@
 // 걸린 이유는 첫 이유에서 멈추지 않고 모두 모은다. 고친 뒤 다시 걸었을 때 다음 이유로 또 멈추는 일을 줄이려는 것이다.
 // PR 본문의 기능 완료 근거 블록은 판정에 쓰지 않는다. worker 가 적은 글이 아니라 이미 있는 사실만 본다(사용자 결정 2026-11-24).
 
+import { baseHead, fetchPrHead } from '../../lib/conflicts.ts'
+import { conflicts } from '../../lib/git.ts'
 import { checkReadiness } from '../../lib/merge-readiness.ts'
 import type { ConditionKind, PrTarget, ReadinessAsk, ReadOptions } from '../../lib/merge-readiness.ts'
 import { requiredChecks } from './checks.ts'
@@ -10,10 +12,11 @@ import type { Pr, StepContext } from './model.ts'
 import { Conflict, HeadChanged, Stop, WorkerFix } from './model.ts'
 import type { GateReason, StepState } from './model.ts'
 import { field } from './pr.ts'
+import type { GatePr } from './pr.ts'
 import { log, nap, out, stop } from './runtime.ts'
 
 // PR 하나의 값을 읽어 state.pr 과 필수 체크 목록을 채운다. 이미 MERGED 면 merged, OPEN 이 아니면 멈춘다
-export async function loadPr(stepContext: StepContext, state: StepState, n: string): Promise<'open' | 'merged'> {
+export async function loadPr(stepContext: StepContext, state: StepState, n: string, snapshot?: GatePr): Promise<'open' | 'merged'> {
   const o = state.o
   const p: Pr = (state.pr = {
     n,
@@ -35,7 +38,7 @@ export async function loadPr(stepContext: StepContext, state: StepState, n: stri
     url: '',
   })
 
-  const st = await field(stepContext, state, n, 'state', '.state')
+  const st = snapshot?.state ?? await field(stepContext, state, n, 'state', '.state')
   if (st === 'MERGED') {
     log(`${n} 이미 MERGED`)
     state.sweepBase = state.sweepBase || (await field(stepContext, state, n, 'baseRefName', '.baseRefName'))
@@ -44,8 +47,8 @@ export async function loadPr(stepContext: StepContext, state: StepState, n: stri
   if (st !== 'OPEN') stop(`${n} state=${st || '조회 실패'}`)
 
   // 검사 대상 HEAD 를 체크를 보기 전에 고정한다
-  p.ph = await field(stepContext, state, n, 'headRefOid', '.headRefOid')
-  p.branch = await field(stepContext, state, n, 'headRefName', '.headRefName')
+  p.ph = snapshot?.headRefOid ?? await field(stepContext, state, n, 'headRefOid', '.headRefOid')
+  p.branch = snapshot?.headRefName ?? await field(stepContext, state, n, 'headRefName', '.headRefName')
   const cross = await field(stepContext, state, n, 'isCrossRepository', '.isCrossRepository')
   if (!p.ph) stop(`${n} headRefOid 조회 실패`)
   if (!p.branch) stop(`${n} headRefName 조회 실패`)
@@ -71,7 +74,7 @@ export async function loadPr(stepContext: StepContext, state: StepState, n: stri
   } catch {
     stop(`${n} title, author, isDraft 조회 실패`)
   }
-  p.base = await field(stepContext, state, n, 'baseRefName', '.baseRefName')
+  p.base = snapshot?.baseRefName ?? await field(stepContext, state, n, 'baseRefName', '.baseRefName')
   if (!p.base) stop(`${n} baseRefName 조회 실패`)
   state.sweepBase = p.base
 
@@ -120,6 +123,20 @@ export async function askReadiness(stepContext: StepContext, state: StepState, a
 export function gateReasons(stepContext: StepContext, state: StepState, checks: 'none' | 'all') {
   const skip: ConditionKind[] = checks === 'none' ? ['ci'] : []
   return askReadiness(stepContext, state, { skip })
+}
+
+// GitHub 가 이미 충돌을 확인했으면 CI 를 기다리기 전에 Git 에서 파일 이름을 구한다.
+export function gateConflict(state: StepState): GateReason {
+  const p = state.p
+  const reason = `기준 브랜치 ${p.base} 와 충돌한다`
+  const base = baseHead(state.repoDir, p.base)
+  if (!base.ok) return { kind: 'conflict', stage: 'ready', text: `${reason}. 충돌 파일을 읽지 못했다: ${base.error}` }
+  const head = fetchPrHead(state.repoDir, { number: Number(p.n), headRefName: p.branch, headRefOid: p.ph, isCrossRepository: p.cross })
+  if (!head.ok) return { kind: 'conflict', stage: 'ready', text: `${reason}. 충돌 파일을 읽지 못했다: ${head.error}` }
+  const found = conflicts(state.repoDir, base.sha, p.ph)
+  const detail = !found.ok ? `충돌 파일을 읽지 못했다: ${found.error}`
+    : found.files.length > 0 ? `충돌 파일: ${found.files.join(', ')}` : '현재 기준 브랜치에서 충돌 파일을 찾지 못했다'
+  return { kind: 'conflict', stage: 'ready', text: `${reason}. ${detail}` }
 }
 
 // 큐 차례 시작과 실제 머지 직전에 draft 와 보류를 확인한다

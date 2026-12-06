@@ -10,6 +10,7 @@
 //
 // 머지 큐와 상주 루프는 이 모듈에서 필수 체크 규칙을 조회하고 core/checks.ts 에서 롤업을 판단한다.
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { currentChecks, judgeChecks } from '../core/checks.ts'
 import type { CiCheck } from '../core/checks.ts'
 import { ConfigError, loadConfig, PIPELINE_KEYS, QUEUE_KEYS, section } from './config.ts'
@@ -27,6 +28,52 @@ export type { CiCheck, CiState } from '../core/checks.ts'
 
 type GhOptions = { host?: string; cwd?: string; timeoutMs?: number; killSignal?: NodeJS.Signals; cache?: boolean; repoFromCwd?: boolean } & Pick<BudgetOptions, 'cacheKey' | 'ttlSeconds' | 'refresh'>
 const contexts = new Map<string, { root: string; origin: string; expires: number }>()
+const rateLimitErrors = new AsyncLocalStorage<boolean>()
+
+export class GhRateLimit extends Error {
+  readonly host: string
+  readonly resource: string
+  readonly resetAt: number | undefined
+  readonly secondary: boolean
+
+  constructor(host: string, resource: string, resetAt: number | undefined, secondary: boolean) {
+    super('GitHub API 한도 초과')
+    this.host = host
+    this.resource = resource
+    this.resetAt = resetAt
+    this.secondary = secondary
+  }
+}
+
+// 머지 전 검사만 조회 실패를 API 한도 대기로 바꾼다.
+export function withGhRateLimitErrors<T>(action: () => T): T {
+  return rateLimitErrors.run(true, action)
+}
+
+export function throwOnGhRateLimit(result: RunResult, host: string, resource: string, now = Date.now()): void {
+  if (!rateLimitErrors.getStore() || result.code === 0) return
+  const output = `${result.stderr}\n${result.stdout}`
+  const secondary = /\bsecondary rate limit\b/i.test(output)
+  if (!secondary && !/\b(?:API rate limit (?:already )?exceeded|RATE_LIMITED|HTTP 429)\b/i.test(output)) return
+  const header = (name: string) => output.match(new RegExp(`^${name}: *([^\\r\\n]+)`, 'im'))?.[1].trim()
+  const retry = header('retry-after')
+  const retryAt = retry && /^\d+$/.test(retry) ? now + Number(retry) * 1000 : Date.parse(retry ?? '')
+  const resetAt = header('x-ratelimit-remaining') === '0' ? Number(header('x-ratelimit-reset')) * 1000 : NaN
+  const deadlines = [retryAt, resetAt].filter((value) => Number.isFinite(new Date(value).getTime()) && value > now)
+  throw new GhRateLimit(host, header('x-ratelimit-resource') || resource, deadlines.length > 0 ? Math.max(...deadlines) : undefined, secondary)
+}
+
+export function rateLimitReset(limit: GhRateLimit, cwd: string, now = Date.now()): number | undefined {
+  if (limit.resetAt || limit.secondary) return limit.resetAt
+  // pr view 는 origin 의 SSH 별칭을 해석하지만 api --hostname 은 실제 호스트를 받는다.
+  const alias = !limit.host.includes('.') && /^[a-z\d][a-z\d-]*$/i.test(limit.host)
+    ? run(['ssh', '-G', limit.host], { cwd }).stdout.match(/^hostname (\S+)$/m)?.[1] : undefined
+  const got = ghJson<{ resources?: Record<string, { remaining?: number; reset?: number }> }>(
+    ['api', '--hostname', alias ?? limit.host, 'rate_limit'], { cwd, cache: false })
+  const resource = got.ok ? got.data?.resources?.[limit.resource] : undefined
+  const resetAt = Number(resource?.reset) * 1000
+  return resource?.remaining === 0 && Number.isFinite(new Date(resetAt).getTime()) && resetAt > now ? resetAt : undefined
+}
 
 export function ghBin(): string {
   return process.env.GH || 'gh'
@@ -54,11 +101,18 @@ export function gh(args: string[], opts: GhOptions = {}): RunResult {
     // 브랜치에서 PR 을 추론하는 호출은 다른 워크트리와 섞지 않는다.
     args[0] === 'pr' && ['view', 'checks'].includes(args[1]) && (!args[2] || args[2].startsWith('-')) ? repo : null]
   const env = { ...(opts.host ? { GH_HOST: opts.host } : {}), ...(opts.repoFromCwd ? { GH_REPO: undefined } : {}), ORCH_GH_BUDGET_PARENT: String(process.pid) }
-  return budgetGh(args, repo, identity, () => {
+  const host = networkHost(args, opts, context.origin)
+  const result = budgetGh(args, repo, identity, () => {
     const result = run([ghBin(), ...args], { cwd: opts.cwd, env, timeoutMs: opts.timeoutMs, killSignal: opts.killSignal })
-    recordGhNetworkResult(result, networkHost(args, opts, context.origin))
+    recordGhNetworkResult(result, host)
     return result
   }, { passthrough: opts.cache === false, cacheKey: opts.cacheKey, ttlSeconds: opts.ttlSeconds, refresh: opts.refresh })
+  if (rateLimitErrors.getStore() && result.code !== 0) {
+    const rest = args[0] === 'api' && !args.includes('graphql')
+    const resource = rest ? (args.some((arg) => arg.startsWith('search/')) ? 'search' : 'core') : 'graphql'
+    throwOnGhRateLimit(result, host, resource)
+  }
+  return result
 }
 
 export function ghJson<T>(args: string[], opts?: GhOptions): { ok: true; data: T } | { ok: false; error: string } {

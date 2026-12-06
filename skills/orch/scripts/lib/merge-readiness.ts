@@ -19,7 +19,7 @@ import { readBoard } from './board.ts'
 import { boardPath } from './board-file.ts'
 import { loadConfig } from './config.ts'
 import { acceptsVerifiedCommit } from './feature-evidence.ts'
-import { checkSnapshot, gh, ghJson, ghRepoVisibility } from './gh.ts'
+import { checkSnapshot, gh, ghJson, ghRepoVisibility, throwOnGhRateLimit } from './gh.ts'
 import { git as repoGit, mainCheckout } from './git.ts'
 import { orcaJson } from './orca.ts'
 import { oneLine } from './output.ts'
@@ -209,6 +209,7 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     const [o, r] = owner(c.target)
     const env = { PR: String(c.target.number), BRANCH: c.target.branch, OWNER: o, REPO: r, GH_HOST: c.target.host, ORCH_GH_CACHE: '0' }
     const threads = await runAsync(['bash', '-c', c.read.threadsCmd ?? ''], { env, timeoutMs: NO_LIMIT_MS })
+    throwOnGhRateLimit(threads, c.target.host, 'graphql')
     // 옛 명령은 스레드 명령의 stderr 를 받지 않고 그대로 흘렸다
     if (threads.stderr) process.stderr.write(threads.stderr)
     const count = threads.stdout.trim()
