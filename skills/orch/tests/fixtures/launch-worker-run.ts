@@ -11,12 +11,13 @@ import { main as specLine } from '../../scripts/spec/spec-line.ts'
 import { main as specLint } from '../../scripts/spec/spec-lint.ts'
 import { runAsync, scriptCommand, withRunAsync } from '../../scripts/lib/proc.ts'
 import type { RunResult } from '../../scripts/lib/proc.ts'
-import { createStatefulRun } from './stateful-run.ts'
+import { createStatefulAsyncRun, createStatefulRun } from './stateful-run.ts'
 import { resetEntry } from './entry-reset.ts'
 
-export const statefulRun = createStatefulRun({
-  resolveCommand: (argv, env) => argv[0] === env.ORCA ? argv[0] : undefined,
-})
+const fakeOrca = { resolveCommand: (argv: string[], env: NodeJS.ProcessEnv) => argv[0] === env.ORCA ? argv[0] : undefined }
+export const statefulRun = createStatefulRun(fakeOrca)
+// 같은 프로세스에서 평가하지 못한 orca 는 runAsync 로 실제로 띄운다(동기 실행으로 이벤트 루프를 멈추지 않는다)
+const statefulAsyncRun = createStatefulAsyncRun(fakeOrca)
 
 // 동기 main만 지원한다. 출력 수집은 await 없이 끝나고 예외가 나도 바로 복구한다.
 export function captureMain(main: (argv: string[]) => number, argv: string[]): RunResult {
@@ -41,7 +42,7 @@ const SPEC_LINT = fileURLToPath(new URL('../../scripts/spec/spec-lint.ts', impor
 
 export const asyncRun: typeof runAsync = async (argv, opts = {}) => {
   const env = { ...process.env, ...opts.env }
-  if (argv[0] === env.ORCA) return statefulRun(argv, opts)
+  if (argv[0] === env.ORCA) return statefulAsyncRun(argv, opts)
   for (const [script, main] of [[SPEC_LINE, specLine], [SPEC_LINT, specLint]] as const) {
     const command = scriptCommand(script, [])
     // spec 호출에는 실행 옵션이 없다. 별도 env/cwd/시간·출력 제한을 요구하면 실제 실행한다.

@@ -27,6 +27,7 @@ let emptyHome = ''
 // 명령이 실제 홈을 읽지 않게 HOME 을 빈 임시 폴더로 바꾼다.
 // check_references 는 홈의 .claude/plugins 를 끝까지 훑는다. 개발자 맥에서는 항목이 수십만 개라 한 번에 20초가 넘게 걸리고,
 // 결과도 그 맥에 깔린 플러그인에 따라 달라진다. 테스트가 HOME 을 직접 정했으면(homeEnv) 그대로 둔다.
+// HOME 이 없는 경우를 테스트하려면 run 대신 runCommand 를 직접 쓴다.
 function isolateHome(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   if (env.HOME !== undefined && env.HOME !== REAL_HOME) return env
   if (!emptyHome || !existsSync(emptyHome)) emptyHome = tempDir('hc-home-')

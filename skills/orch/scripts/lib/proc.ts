@@ -205,6 +205,7 @@ export function withRun<T>(runner: Runner, action: () => T): T {
 
 // runAsync 용 주입이다. withRun 과 같게 이 호출에서 시작한 비동기 흐름에만 적용한다.
 // 주입한 함수 안에서 다시 부른 runAsync 는 주입을 거치지 않고 실제 명령을 띄운다(주입한 함수가 모르는 명령을 넘기는 자리).
+// 주입한 함수는 stopChildren 뒤의 정지 확인을 하지 않고, 대기 한도는 결과의 timedOut 으로만 지킨다. 정지 신호와 시간 제한은 실제 실행으로 테스트한다.
 export function withRunAsync<T>(runner: AsyncRunner, action: () => T): T {
   return asyncRunners.run(runner, action)
 }
