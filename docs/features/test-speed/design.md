@@ -62,7 +62,7 @@
 - `failed` 의 파일은 `files` 에 넣지 않는다(스펙 DECISION13).
 - 로컬 줄은 `source: "local"` 이고 `machine` 에 실행을 시작할 때 잰 `lib/machine-capacity.ts` 의 `observe()` 결과(열림 여부, CPU 여유, 메모리 free)를 적는다. 끝난 뒤에 재면 방금 끝난 테스트 부하가 섞인다. 실행기는 orch 를 import 하지 않으므로 시작할 때 `orch test-times record --probe` 로 재고 그 JSON 을 끝의 `record` 에 넘긴다. 판단은 `source: "ci"` 만 본다.
 - 같은 `run` 은 두 번 쓰지 않는다. 끊긴 실행으로 건너뛴 `run` 도 `state/test-times-skipped.json` 에 8주 동안 기억해 다시 내려받지 않는다.
-- 로컬 기록은 인자 없는 전체 실행을 저장소 루트에서 돌 때만 남긴다. `--changed`, `--tsc-only`, `--shard`, 파일 인자, `--background` 실행은 남기지 않는다. 남기지 못해도(`orch` 없음, 끝 줄 없는 요약) 실행기는 한 줄만 알리고 테스트 결과와 종료 코드를 바꾸지 않는다.
+- 로컬 기록은 인자 없는 전체 실행을 저장소 루트에서 돌 때만 남긴다. `--changed`, `--tsc-only`, `--shard`, 파일 인자 실행은 남기지 않는다. `--background` 로 띄운 전체 실행은 띄운 자식이 같은 조건으로 남긴다. 남기지 못해도(`orch` 없음, 끝 줄 없는 요약) 실행기는 한 줄만 알리고 테스트 결과와 종료 코드를 바꾸지 않는다.
 
 ### 설정(`test_times` 절)
 
@@ -105,7 +105,7 @@
 - `gh run list --workflow <workflow> --branch <branch> --event push --status completed --limit 10 --json databaseId,headSha,conclusion,updatedAt` 로 새 실행을 찾는다. 기준 브랜치에 push 로 돈 실행만 본다. 이미 기록했거나 건너뛴 `run` 은 보지 않는다. 한 번 조회에서 오래된 것부터 3개까지만 내려받아 빠른 틱을 오래 막지 않고, 남은 실행은 다음 조회가 받는다. 결론이 `cancelled` 인 실행은 건너뛴다.
 - 끊긴 실행 판정(스펙 DECISION13): `gh run view <run> --json jobs` 에서 `cancelled`, `skipped`, `timed_out` 으로 끝난 job 이 있으면 끊긴 실행이다. 이 기준은 형식과 관계없다. `skipped` 도 끊긴 것으로 세므로 기준 브랜치에서 늘 건너뛰는 job 이 있는 workflow 는 기록이 쌓이지 않는다. 그런 저장소는 결과 파일만 올리는 workflow 를 따로 두고 그 이름을 `workflow` 로 설정한다. `run-tests` 형식은 여기에 더해 받은 summary 가운데 끝 줄이 없는 것이 있거나, 끝 줄의 `shard I/N` 가운데 빠진 몫이 있으면 끊긴 실행이다. `junit` 형식은 몫 표시가 없어 받은 결과 파일 수를 세지 못하므로, 실패한 shard 가 결과 파일을 올리지 못하면 남은 파일로 기록된다.
 - `gh run download <run> --pattern '<artifact>'` 로 받는다. 받은 artifact 가 없으면 끊긴 실행으로 본다. 조회나 내려받기 자체가 실패하면 끊긴 실행으로 적지 않고 다음 조회에 다시 한다.
-- `run download` 는 `lib/gh-budget.ts` 의 읽기 명령 목록에 없어 쓰기로 분류되고 저장소 gh 캐시를 비운다. 그래서 캐시를 거치지 않는 호출(`cache: false`)로 부른다. `run list`, `run view` 는 읽기라 캐시를 쓴다.
+- `run download` 는 결과를 캐시하지 않는 읽기로 `lib/gh-budget.ts` 의 `UNCACHED_READS` 에 올라 있어 저장소 gh 캐시를 비우지 않는다. 호출은 캐시를 거치지 않게(`cache: false`) 부른다. `run list`, `run view` 는 읽기라 캐시를 쓴다.
 - 조회는 30분에 한 번이다. 실패는 아래 "실패와 일관성" 대로 다음 조회에 다시 한다.
 
 ### CI workflow
