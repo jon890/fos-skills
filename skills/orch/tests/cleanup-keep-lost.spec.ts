@@ -149,6 +149,19 @@ describe('끊긴 worker 의 워크트리', () => {
   })
 })
 
+// PR 전 검증 worker 가 구현 커밋을 detached 로 읽은 워크트리(worktrees.ts 의 「검증 워크트리」). HEAD 는 원격에 있다
+function verifyWorktree(name: string): string {
+  const path = join(fx.wts, name)
+  git('-C', fx.repo, 'worktree', 'add', '-q', '--no-track', '-b', `verify/${name}`, path, 'origin/main')
+  git('-C', path, 'checkout', '-q', '--detach', 'origin/main')
+  const specs = join(fx.repo, '.orch/specs')
+  mkdirSync(specs, { recursive: true })
+  const spec = join(specs, `spec-verify-${name}.md`)
+  writeFileSync(spec, `# 인수 검증\n\nworker 역할: 검증\n보드 항목 id: ${name}\n브랜치: \`verify/${name}\`\n`)
+  recordLaunch(fx.repo, { dispatch: `ctx_${name}`, terminal: null, worktree: path, run: null, spec })
+  return path
+}
+
 // 2026-12-06 끊긴 worker 의 워크트리를 다시 띄우기 전에 정리가 지운 사고(fb-stage-line-error, fb-worker-default-ids)의 두 빈틈.
 // 확인은 종료 코드와 문구가 아니라 워크트리가 디스크에 남았는지로 본다
 describe('끊긴 worker 의 워크트리(PR 없음, 브랜치 없음)', () => {
@@ -169,16 +182,17 @@ describe('끊긴 worker 의 워크트리(PR 없음, 브랜치 없음)', () => {
     has(out, `남김 ${path}: 끊긴 worker ctx_exited, 다시 띄우거나 직접 정리한다`)
   })
 
+  test('PR 이 MERGED 면 process_exited 로 닫힌 worker 는 사람이 터미널을 닫은 것과 구분하지 못해 지금처럼 지운다', () => {
+    const path = mergedWorktree('feat-exited-merged')
+    rows(failedRow(path, 'process_exited', 'ctx_exited'))
+    const out = runSweep(['--run', 'run_x', '--apply'])
+    lacks(out, '끊긴 worker')
+    gone(path, out)
+  })
+
   test('끊긴 PR 전 검증 worker 의 detached 워크트리는 깨끗하고 HEAD 가 원격에 있어도 남긴다', () => {
     const name = 'vlost'
-    const path = join(fx.wts, name)
-    git('-C', fx.repo, 'worktree', 'add', '-q', '--no-track', '-b', `verify/${name}`, path, 'origin/main')
-    git('-C', path, 'checkout', '-q', '--detach', 'origin/main')
-    const specs = join(fx.repo, '.orch/specs')
-    mkdirSync(specs, { recursive: true })
-    const spec = join(specs, 'spec-verify-lost.md')
-    writeFileSync(spec, `# 인수 검증\n\nworker 역할: 검증\n보드 항목 id: ${name}\n브랜치: \`verify/${name}\`\n`)
-    recordLaunch(fx.repo, { dispatch: 'ctx_lost', terminal: null, worktree: path, run: null, spec })
+    const path = verifyWorktree(name)
     rows(lostRow(path))
     const out = runSweep(['--apply'])
     exists(path, out)
@@ -186,16 +200,30 @@ describe('끊긴 worker 의 워크트리(PR 없음, 브랜치 없음)', () => {
     assert.ok(branches().has(`verify/${name}`))
   })
 
+  test('PR 전 검증 worker 가 실패를 보고하거나 멈추거나 버려 닫혔으면 detached 워크트리를 지금처럼 지운다', () => {
+    for (const detail of ['settled', 'process_stopped', 'abandoned']) {
+      const name = `vend-${detail.replace('_', '-')}`
+      const path = verifyWorktree(name)
+      rows(failedRow(path, detail, `ctx_${name}`))
+      const out = runSweep(['--apply'])
+      gone(path, out)
+    }
+  })
+
+  test('끊긴 리뷰 worker 의 detached 워크트리도 남긴다', () => {
+    const path = join(fx.wts, 'rlost')
+    git('-C', fx.repo, 'worktree', 'add', '-q', '-b', 'review/pr-61', path, 'origin/main')
+    git('-C', path, 'checkout', '-q', '--detach', 'origin/main')
+    fx.prViews['61'] = { state: 'MERGED' }
+    rows(lostRow(path))
+    const out = runSweep(['--apply'])
+    exists(path, out)
+    has(out, `남김 ${path}: 끊긴 worker ctx_lost`)
+  })
+
   test('끊긴 검증 worker 도 --remove-kept 로 준 경로는 보통 규칙대로 지운다', () => {
     const name = 'vkept'
-    const path = join(fx.wts, name)
-    git('-C', fx.repo, 'worktree', 'add', '-q', '--no-track', '-b', `verify/${name}`, path, 'origin/main')
-    git('-C', path, 'checkout', '-q', '--detach', 'origin/main')
-    const specs = join(fx.repo, '.orch/specs')
-    mkdirSync(specs, { recursive: true })
-    const spec = join(specs, 'spec-verify-kept.md')
-    writeFileSync(spec, `# 인수 검증\n\nworker 역할: 검증\n보드 항목 id: ${name}\n브랜치: \`verify/${name}\`\n`)
-    recordLaunch(fx.repo, { dispatch: 'ctx_lost', terminal: null, worktree: path, run: null, spec })
+    const path = verifyWorktree(name)
     rows(lostRow(path))
     const out = runSweep(['--remove-kept', path, '--apply'])
     gone(path, out)

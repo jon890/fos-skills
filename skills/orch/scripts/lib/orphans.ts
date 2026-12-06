@@ -26,7 +26,7 @@ export const REAL_ORPHAN_HOST: OrphanHost = {
 
 export function orphansAt(dir: string, host: OrphanHost = REAL_ORPHAN_HOST): OrphanResult {
   const listed = host.ps()
-  if (listed.code !== 0) return { ok: false, error: `ps 종료 코드 ${listed.code}: ${listed.stderr.trim()}` }
+  if (listed.code !== 0) return { ok: false, error: `ps 종료 코드 ${listed.code}: ${firstLine(listed.stderr)}` }
   const commands = new Map<number, string>()
   for (const line of listed.stdout.split('\n')) {
     const m = /^\s*(\d+)\s+(\d+)\s+(\S.*)$/.exec(line)
@@ -34,8 +34,12 @@ export function orphansAt(dir: string, host: OrphanHost = REAL_ORPHAN_HOST): Orp
   }
   if (commands.size === 0) return { ok: true, orphans: [] }
   const read = host.lsof([...commands.keys()])
-  // lsof 는 목록의 pid 가운데 하나라도 없으면(그사이 끝남) 1 로 끝나지만 찾은 것은 낸다. 그 밖의 종료 코드는 믿지 않는다
-  if (read.code !== 0 && read.code !== 1) return { ok: false, error: `lsof 종료 코드 ${read.code}: ${read.stderr.trim()}` }
+  // lsof 는 목록의 pid 가운데 하나라도 없거나(그사이 끝남) 읽을 권한이 없으면(root 프로세스) 1 로 끝나지만 찾은 것은 낸다.
+  // 1 인데 프로세스 줄이 하나도 없고 오류 출력이 있으면 옵션 오류 같은 실패로 본다. 그 밖의 종료 코드도 믿지 않는다
+  const empty = !read.stdout.split('\n').some((line) => line.startsWith('p'))
+  if ((read.code !== 0 && read.code !== 1) || (read.code === 1 && empty && read.stderr.trim())) {
+    return { ok: false, error: `lsof 종료 코드 ${read.code}: ${firstLine(read.stderr)}` }
+  }
   const target = real(dir)
   const orphans: Orphan[] = []
   let pid: number | null = null
@@ -46,6 +50,11 @@ export function orphansAt(dir: string, host: OrphanHost = REAL_ORPHAN_HOST): Orp
     }
   }
   return { ok: true, orphans }
+}
+
+// 오류 출력의 첫 줄. 알림은 한 줄이라 여러 줄을 넣으면 깨진다
+function firstLine(text: string): string {
+  return (text.trim().split('\n')[0] ?? '').slice(0, 200)
 }
 
 // 명령줄이 길면 알림 한 줄을 덮으므로 자른다

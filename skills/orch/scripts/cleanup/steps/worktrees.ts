@@ -68,7 +68,8 @@
 //
 // 남기는 워크트리(정리 대상이어도 지우지 않는다. 스펙 docs/features/cleanup-keep-lost/spec.md):
 //     끊긴 worker  모든 Run 의 그 경로 worker 행(삭제 직전 소유 확인과 같은 행) 가운데 가장 최근 dispatch 가
-//                  lib/worker-state.ts 의 heldDispatch 다. 재부팅이나 Orca 재시작으로 끊긴 것(lost)과 끊김인지 모르는 failed(unknown)다.
+//                  lib/worker-state.ts 의 heldDispatch 다. 재부팅이나 Orca 재시작으로 끊긴 것, 에이전트 프로세스가 끝난 것(process_exited.
+//                  PR 이 MERGED 면 빼고)(lost)과 끊김인지 모르는 failed(unknown)다.
 //                  PR 이 MERGED 여도 워크트리, 터미널, 지시서를 지우지 않고 dispatch 도 반납하지 않는다. dry-run 에서도 지울 것으로 내지 않는다.
 //                  줄은 `남김 <경로>: 끊긴 worker <dispatch>, 다시 띄우거나 직접 정리한다` 다(unknown 은 「끊김인지 확인하지 못한 failed dispatch」).
 //                  `orch worker resume` 이나 새 dispatch 가 뜨면 가장 최근 행이 그것이라 다시 보통 규칙을 따른다.
@@ -109,6 +110,7 @@
 //       - 모든 Run 의 살아 있는 dispatch 지시서 가운데 같은 번호의 리뷰 지시서가 없다. 목록을 읽지 못하면 남긴다
 //       - 커밋 안 된 변경이 없다
 //       - 그 경로를 작업 디렉터리로 쓰는 프로세스가 없고, 그 경로에 Orca 터미널이 없다
+//       - 그 경로의 가장 최근 dispatch 가 끊기지 않았다(「남기는 워크트리」 의 끊긴 worker. 검증 워크트리도 같다)
 //     HEAD 가 원격에 있는지는 보지 않는다. 리뷰 워크트리의 HEAD 는 PR head 이고 `refs/pull/<N>/head` 는 원격 추적 브랜치가 아니다.
 //     출력은 `리뷰 워크트리를 지울 것 <경로> (#<N>)`, `리뷰 워크트리 삭제 <경로> (#<N>)`, `건너뜀 리뷰 워크트리 <경로> (#<N>): <이유>` 다.
 //     지운 뒤 reviews.ts 파일 맨 위 설명의 「리뷰 흔적」 이 그것을 만든 `review/pr-<N>` 브랜치를 PR 이 닫혔으면 지운다.
@@ -523,7 +525,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     const rows = workersAt(fresh, path, terminals)
     if (keepLiveDispatch(rows)) return
     // 머리 주석의 「남기는 워크트리」 의 끊긴 worker. 터미널을 닫거나 dispatch 를 반납하기 전에 본다
-    const held = forced ? null : heldDispatch(rows)
+    const held = forced ? null : heldDispatch(rows, { merged: m.pr?.state === 'MERGED' })
     if (held) return keep(heldReason(held), `남김 ${path}: ${heldReason(held)}`)
     if (args.run) args.foreign = await foreignHandles(args.run, async () => fresh)
     // 원래 user_owned 였던 예외와 기록한 터미널로 이어 쓴 external 터미널만 유지한다. owned 에서 새로 넘어간 터미널은 띄우기 기록이 있어도 닫지 않는다.

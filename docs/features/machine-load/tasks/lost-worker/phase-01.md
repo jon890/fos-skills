@@ -21,6 +21,7 @@
 ## 의도 메모
 
 - `process_exited` 를 lost 로 옮긴다. unknown 이 아니라 lost 인 이유는 Orca 의 "Agent process lost" 가 이 detail 이고 사람이 끈 것이 아니어서다.
+- PR 이 MERGED 인 경로에서는 `process_exited` 를 남기지 않는다. 사람이 터미널을 닫은 것과 구분하지 못해서다(독립 리뷰 2026-12-06, 보드의 `exitedAfterMerge` 와 같은 기준).
 - `unsuccessfulEnd` 는 그대로 둔다(지시서 보존 규칙).
 - 브랜치 없는 경로의 남김은 `--remove-kept` 로 넘어설 수 있게 브랜치 경로와 같게 둔다.
 

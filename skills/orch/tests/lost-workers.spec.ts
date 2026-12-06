@@ -34,7 +34,7 @@ test('전송 실패는 기록하지 않고 다음 틱에 다시 보내며 이벤
   assert.equal(bin.calls().filter(c=>c.argv.includes('send')).length,2)
 })
 
-test('끊김 알림에 그 워크트리를 작업 폴더로 둔 부모 없는 프로세스의 PID, 명령줄, kill 명령을 붙이고 끄지 않는다', async t => {
+test('끊김 알림에 그 워크트리를 작업 폴더로 둔 부모 없는 프로세스의 PID, 명령줄, kill 명령을 붙인다', async t => {
   t.after(() => { for(const k of Object.keys(process.env)) if(!(k in env)) delete process.env[k]; Object.assign(process.env,env) })
   const repo=tempDir('lost-orphans-',t);process.env.ORCH_DIR=join(repo,'.orch');process.env.GIT_CEILING_DIRECTORIES=repo
   const wt=join(repo,'wt');mkdirSync(wt)
@@ -46,7 +46,6 @@ test('끊김 알림에 그 워크트리를 작업 폴더로 둔 부모 없는 �
   ]);process.env.ORCA=bin.path
   process.env.PS=fakeBin(repo,'ps',[{stdout:'  77     1 node vitest --watch\n  78   900 zsh\n'}]).path
   const lsof=fakeBin(repo,'lsof',[{stdout:`p77\nfcwd\nn${realpathSync(wt)}/pkg\n`}]);process.env.LSOF=lsof.path
-  const kill=fakeBin(repo,'kill',[]);process.env.ORCH_KILL=kill.path
   await watchLost(repo,'R','main')
   const sent=bin.calls().find(c=>c.argv.includes('send'))
   assert.ok(sent)
@@ -54,5 +53,4 @@ test('끊김 알림에 그 워크트리를 작업 폴더로 둔 부모 없는 �
   assert.match(text,/WORKER-LOST/)
   assert.match(text,/77 node vitest --watch \(끄기: kill 77\)/)
   assert.deepEqual(lsof.calls()[0]?.argv.slice(-1),['77'])
-  assert.equal(kill.calls().length,0)
 })

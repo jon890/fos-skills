@@ -41,10 +41,18 @@ test('lsof 가 1 로 끝나도(그사이 끝난 pid) 찾은 것을 낸다. 부�
   assert.deepEqual(none.asked, [])
 })
 
-test('lsof 가 실패하면 빈 목록이 아니라 조회 실패로 내고, 알림 글에 그 이유를 적는다', () => {
-  const found = orphansAt('/nope', host('  10     1 node x', '', 2))
+test('lsof 가 실패하면 빈 목록이 아니라 조회 실패로 내고, 알림 글에 그 이유의 첫 줄만 적는다', () => {
+  const failing: OrphanHost = { ps: () => ({ code: 0, stdout: '  10     1 node x', stderr: '' }), lsof: () => ({ code: 2, stdout: '', stderr: 'boom\nsecond line' }) }
+  const found = orphansAt('/nope', failing)
   assert.equal(found.ok, false)
-  assert.match(orphanNote(found), /남은 프로세스 조회 실패: lsof 종료 코드 2: boom/)
+  const note = orphanNote(found)
+  assert.match(note, /남은 프로세스 조회 실패: lsof 종료 코드 2: boom$/)
+  assert.ok(!note.includes('\n'))
+})
+
+test('lsof 가 1 로 끝나고 프로세스 줄 없이 오류만 냈으면(옵션 오류 같은 것) 없음이 아니라 조회 실패다', () => {
+  const failing: OrphanHost = { ps: () => ({ code: 0, stdout: '  10     1 node x', stderr: '' }), lsof: () => ({ code: 1, stdout: '', stderr: 'lsof: unknown option' }) }
+  assert.deepEqual(orphansAt('/nope', failing), { ok: false, error: 'lsof 종료 코드 1: lsof: unknown option' })
 })
 
 test('알림 글은 PID, 명령줄, kill 명령을 적고 남은 프로세스가 없으면 비어 있다', () => {
