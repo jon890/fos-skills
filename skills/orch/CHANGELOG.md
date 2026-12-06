@@ -1,5 +1,10 @@
 # CHANGELOG: orch
 
+## 0.55.0 (2026-12-07)
+
+- `orch config show --all [<절>]` 이 모든 활성 설정 키의 현재 값, 기본값, 재정의 여부, 설명을 표로 보인다. 기본값과 같은 값을 적어 둔 키도 재정의로 표시하고, 옛 설정과 모르는 키는 조치를 함께 보인다.
+- orch 가 저장소의 `.orch/config.reference.jsonc` 에 활성 키의 기본값과 설명을 써 둔다. 플러그인이 갱신되면 그 저장소에서 orch 를 처음 부를 때 새 기본값으로 바꾸고, Git 변경에는 나타나지 않는다.
+
 ## 0.54.0 (2026-12-07)
 
 - 검증 하위 에이전트가 `orch worktree verify-add --name <이름> --sha <커밋>` 으로 워크트리를 만들고 `orch worktree verify-remove --name <이름>` 으로 지운다. 만든 기록이 orch 상태 폴더에 남는다.
