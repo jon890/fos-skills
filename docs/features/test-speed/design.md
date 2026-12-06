@@ -7,11 +7,11 @@
 | ID | 해결 방법 |
 | --- | --- |
 | REQ1 | PR2. CI 의 각 shard 가 실행기의 `summary.txt` 를 늘 artifact(`test-times-<shard>`)로 올린다. 상주 루프의 새 단계 `steps/test-times.ts` 가 기준 브랜치의 끝난 CI 실행을 찾아 artifact 를 받고, 모든 shard 가 끝까지 돈 실행만 저장소 orch 루트 `state/test-times.jsonl` 에 한 줄로 더한다. 로컬 전체 실행(인자 없음, shard 없음, 저장소 루트)은 실행기가 시작할 때 맥 상태를 재 두고, 끝에 `orch test-times record --source local` 을 불러 같은 파일에 `source: local` 과 그 맥 상태를 적는다. 환경 변수 `RUN_TESTS_NO_RECORD=1` 이면 기록하지 않는다 |
-| REQ2 | PR2. 판단은 순수 함수 `core/test-times.ts` 의 `judge` 가 한다. 루프 단계가 결과를 보드 항목 `test-speed-slow` 하나에 모은다. 항목이 없으면 `wait` 로 만들고, `wait` 면 목록을 바꾸고, `doing` 이면 맡은 쪽의 줄을 지키려고 건드리지 않으며, 닫혔으면 닫은 뒤의 기록만으로 다시 판단해 다시 연다(아래 "보드 항목과 알림") |
-| REQ3 | PR2. 같은 루프 단계가 주 1회 상위 10개를 `TEST-TIMES-WEEKLY` 알림으로 주 Run 에 보낸다. 보낸 시각은 `state/test-times-notified.json` 이 갖는다. 보드 항목은 만들지 않는다 |
+| REQ2 | PR2. 판단은 순수 함수 `core/test-times.ts` 의 `judge` 가 한다. 루프 단계가 결과를 보드 항목 `test-speed-slow` 하나에 모은다. 항목이 없으면 `wait` 로 만들고, `wait` 면 목록을 바꾸고, `doing` 처럼 `wait` 도 `done` 도 아닌 항목은 맡은 쪽의 줄을 지키려고 건드리지 않으며, 닫혔으면 닫은 뒤의 기록만으로 다시 판단해 다시 연다(아래 "보드 항목과 알림") |
+| REQ3 | PR2. 같은 루프 단계가 주 1회 상위 10개를 `TEST-TIMES-WEEKLY` 알림으로 주 Run 에 보낸다. 보낸 시각은 `state/test-times-notified.json` 의 `weekly_at` 이 갖는다. 보드 항목은 만들지 않는다 |
 | REQ4 | PR2. 저장소 설정의 새 절 `test_times` 가 기준값과 CI 위치를 갖는다. 키가 없으면 스펙 DECISION3 의 기본값을 쓴다. 절이 없으면 루프 단계가 아무것도 하지 않는다 |
 | REQ5 | PR3. 새 스킬 `skills/test-speed/` 가 찾기(기록 조회 명령), 원인 분류 표, 고치는 방법, 확인 기준을 갖는다. 도구별 차이(node 실행기, Gradle, Playwright)는 references 의 도구별 절로 나눈다 |
-| REQ6 | PR3. 스킬의 확인 기준 절이 REQ6 세 조건과 PR 본문 목록 형식을 정한다. 하위 명령별 자식 프로세스 확인이 남았는지는 이 저장소 전용 점검 명령으로 확인한다. 테스트 파일이 띄우는 스크립트 경로와 `bin/orch.ts <하위 명령>` 호출을 모아 `skills/orch/scripts/lib/commands.ts` 의 명령 표로 하위 명령에 대응시킨 뒤, 확인이 0 개인 하위 명령을 낸다. 다른 저장소는 references 의 도구별 절이 같은 기준을 손으로 세는 법을 준다 |
+| REQ6 | PR3. 스킬의 확인 기준 절이 REQ6 세 조건과 PR 본문 목록 형식을 정한다. 하위 명령별 자식 프로세스 확인이 남았는지는 이 저장소 전용 점검 명령 `scripts/check-subcommand-tests.ts` 로 확인한다. 테스트 파일이 띄우는 스크립트 경로와 `bin/orch.ts <하위 명령>` 호출을 정적으로 모아 `skills/orch/scripts/lib/commands.ts` 의 명령 표로 하위 명령에 대응시킨 뒤, 확인이 0 개인 하위 명령을 `ZERO` 줄로 낸다. 정적 분석이라 근사치이고 세는 규칙은 그 파일 머리 주석이 소유한다. 다른 저장소는 references 의 도구별 절이 같은 기준을 직접 세는 법을 준다 |
 | REQ7 | PR1. 실행기 `scripts/run-tests.ts` 에 `--changed`(기준은 `--base REF`, 기본 `origin/main`)를 더한다. 바뀐 파일을 import 관계와 경로 참조로 거슬러 영향받는 테스트를 고른다. 고르는 로직은 새 모듈 `scripts/test-select.ts` 가 갖는다 |
 | REQ8 | PR1. 공통 지시서 틀은 모든 저장소가 함께 쓰고 검증 줄은 `{{VERIFY_CMD}}` 자리표시자라 바꾸지 않는다(스펙 DECISION5). 이 저장소에 채워 둔 사본(orch 루트 `specs/spec-common.md`, git 밖)의 검증 줄 값은 `sync-common` 이 고치지 않으므로, PR1 머지 뒤 코디네이터가 그 줄을 `node scripts/run-tests.ts --changed` 로 직접 고친다. PR1 본문에 이 후속 일을 적고, 코디네이터는 고친 뒤 `orch spec lint` 로 사본을 확인한다. `docs/contributing.md` 의 검증 안내도 PR1 에서 같은 기준으로 바꾼다 |
 | REQ9 | PR2. 결과 파일 해석을 형식별 함수(`parseRunTestsSummary`, `parseJunit`)로 나눈다. 설정 `test_times.format` 이 `run-tests` 나 `junit` 을 고른다. 끊긴 실행 판정과 전체 시간의 뜻은 형식마다 아래 "CI 조회" 가 정한다 |
@@ -25,8 +25,8 @@
 - **기록과 판단(PR2)** 은 orch 가 소유한다. 층은 [orch 층 나누기](../orch-lib-layers/spec.md)를 따른다.
   - `core/test-times.ts`: 결과 파일 해석, 기록 줄의 꼴, 중앙값과 기준 판단, 주간 상위 목록. 파일과 네트워크를 만지지 않는다.
   - `lib/test-times.ts`: 기록 파일 읽기, 쓰기, 지우기(잠금은 orch 루트 파일 관례인 `modules/file-lock.ts` 의 `withFileLock`), CI 실행과 artifact 조회(`gh`), 보드 항목 고치기(`board.ts set`).
-  - `loop/steps/test-times.ts`: 틱마다 부르되 30분에 한 번만 조회하는 단계. 상주 루프 "틱" 목록의 14 뒤에 둔다.
-  - `test-times/test-times.ts`: 사람과 스킬이 부르는 CLI. `record` 는 결과 파일 하나를 기록에 더하고, `top [--limit N]` 은 최근 중앙값 상위 목록을 내고, `check` 는 `judge` 결과를 낼 뿐 보드와 알림은 건드리지 않는다(루프와 같은 판단을 사람이 미리 보는 용도). `lib/commands.ts` 의 명령 표와 orch 명령 문서에 행을 더한다.
+  - `loop/steps/test-times.ts`: 틱마다 부르되 30분에 한 번만 조회하는 단계. 상주 루프 머리 주석의 "틱" 목록 맨 끝에 둔다. 이 틱에 GitHub 연결이 끊겼으면 건너뛰고 다음 틱이 다시 한다.
+  - `test-times/orch-test-times.ts`: 사람과 스킬이 부르는 CLI. `record` 는 결과 파일을 기록에 더하고(`--source local` 은 실행기가, `--source ci --run-id` 는 사람이 부른다. `--probe` 는 맥 상태만 JSON 한 줄로 낸다), `top [--limit N]` 은 최근 중앙값 상위 목록을 내고, `check` 는 `judge` 결과를 낼 뿐 보드와 알림은 건드리지 않는다(루프와 같은 판단을 사람이 미리 보는 용도). `lib/commands.ts` 의 명령 표에 행을 더한다. `check` 가 낸 `TEST-TIMES-SLOW`, `TEST-TIMES-OK`, `TEST-TIMES-PENDING` 과 `top` 이 낸 `TEST-TIMES-NONE` 은 이 CLI 의 출력 줄이다.
 - **고치는 방법(PR3)** 은 새 스킬 `test-speed` 가 소유한다. 스킬은 기록을 `orch test-times top` 으로만 읽고 기록 파일의 꼴을 알지 않는다. orch 가 없는 저장소에서는 도구가 낸 결과 파일을 직접 받는 길을 references 에 둔다.
 
 의존 방향은 스킬 → orch CLI → `lib` → `core` 다. 실행기는 orch 가 있을 때만 `orch test-times record` 를 부르고, 없거나 실패해도 테스트 결과와 종료 코드를 바꾸지 않는다.
@@ -36,16 +36,19 @@
 ### 골라 돌리기(`run-tests.ts --changed [--base REF]`)
 
 - 바뀐 파일: `git merge-base HEAD <REF>`(기본 `origin/main`)부터 작업 트리까지의 변경과 추적하지 않는 새 파일이다.
-- 그래프: git 이 추적하는 `.ts`, `.js` 파일마다 아래 참조를 모아 "이 파일을 쓰는 파일" 역방향 그래프를 만든다.
+- 그래프: git 이 추적하거나 무시하지 않는 코드 파일(`.ts`, `.mts`, `.js`, `.mjs`, `.cjs`)마다 아래 참조를 모아 "이 파일을 쓰는 파일" 역방향 그래프를 만든다. TypeScript 로 파싱하지 않고 주석과 정규식 리터럴을 건너뛰며 문자열만 훑는다. 잘못 읽어 더 고르는 쪽은 괜찮고, 덜 고르는 쪽은 CI 가 받친다.
   - 정적 `import`, `export ... from`, 문자열 하나인 `import()`, `new URL('<상대경로>', import.meta.url)`.
   - 경로 참조: 문자열 리터럴이 저장소 루트나 그 파일 기준 상대경로로 존재하는 파일을 가리키면 참조로 센다. 테스트가 스크립트를 경로로 띄우거나 문서, fixture 를 읽는 경우다(스펙 DECISION14).
-  - `join(ROOT, 'skills', 'orch', ...)` 처럼 조각으로 나눈 경로는 같은 호출 안의 문자열 조각을 `/` 로 이어 한 번 더 확인한다. 그래도 놓친 참조(폴더를 통째로 훑는 문서 테스트처럼 파일을 이름으로 가리키지 않는 경우)는 CI 가 받친다.
-- 고르기: 바뀐 파일에서 역방향으로 닿는 `tests/**/*.spec.ts` 를 모은다. 바뀐 파일 자체가 테스트면 넣는다. 지운 파일은 옛 경로를 참조하던 파일을 지금 트리에서 찾는다.
-- 실행 설정: 바뀐 파일이 `package.json`, `package-lock.json`, `tsconfig*.json`, `scripts/run-tests.ts`, `scripts/run-tests-reporter.ts`, `scripts/test-select.ts` 가운데 하나면 전체를 돈다(스펙 DECISION4). 이 목록은 `test-select.ts` 의 상수가 소유한다.
+  - `join(ROOT, 'skills', 'orch', ...)` 처럼 조각으로 나눈 경로는 같은 호출 안의 문자열 조각을 `/` 로 이어 한 번 더 확인한다.
+  - 템플릿 문자열의 앞 고정 부분(`../scripts/${name}.ts` 의 `../scripts/`)은 폴더 참조다. 그 폴더 아래 파일이 바뀌면 고른다. 참조하는 파일의 조상 폴더(`..`, 저장소 루트)는 빼고 센다. 스킬 전체를 끌어오지 않게 하려는 것이다.
+  - `join(SCRIPTS_DIR, 'dooray-preview', 'generate.ts')` 처럼 앞 조각이 변수라 어디에도 맞지 않는 후보는 같은 패키지(`skills/<이름>/` 같은 폴더) 안에서 끝이 같은 파일로 맞춘다. 끝 맞추기와 폴더 참조는 `tests/` 아래 파일에서만 센다. 제품 모듈의 명령 표처럼 스크립트 이름을 늘어놓은 파일을 거치면 그 모듈을 import 하는 테스트가 모두 골라지기 때문이다(2026-12-06 측정: 문서 한 파일 변경에 272개).
+  - 그래도 놓친 참조(폴더를 통째로 훑는 문서 테스트처럼 파일을 이름으로 가리키지 않는 경우, 변수로 다른 스킬 폴더를 가리킨 뒤 조각을 붙이는 경로)는 CI 가 받친다.
+- 고르기: 바뀐 파일에서 역방향으로 닿는 `tests/**/*.spec.ts` 를 모은다. 바뀐 파일 자체가 테스트면 넣는다. 이름 바꾸기는 지우기와 더하기로 센다. 지운 파일은 옛 경로를 참조하던 파일을 지금 트리에서 찾는다.
+- 실행 설정: 바뀐 파일이 `package.json`, `package-lock.json`, `tsconfig*.json`, `scripts/run-tests.ts`, `scripts/run-tests-reporter.ts`, `scripts/test-select.ts` 가운데 하나면 전체를 돈다(스펙 DECISION4). 이 목록은 `test-select.ts` 의 `RUNTIME_FILES` 와 `tsconfig*.json` 패턴이 소유한다.
 - 플러그인 테스트: 바뀐 파일이 `.claude-plugin/` 아래이거나 `SKILL.md` 면 고른 테스트 수와 관계없이(0 개여도) `claude plugin test .` 를 같은 결과 폴더에서 한 단계로 돈다(스펙 DECISION21).
-- tsc: 바뀐 `.ts` 파일이 하나라도 있으면 돈다. 타입 오류는 import 그래프 밖으로도 번지기 때문이다.
+- tsc: 바뀐 `.ts` 파일이 하나라도 있으면(지운 것 포함) 돈다. 타입 오류는 import 그래프 밖으로도 번지기 때문이다.
 - 대기열: 전체를 돌거나, 플러그인 테스트를 돌거나, 고른 파일이 `SELECT_HEAVY_MIN`(기본 20, 설계 DECISION3) 이상이고 `HEAVY_SLOT_HELD` 가 없으면, 실행기가 같은 인자로 `orch slot heavy -- node scripts/run-tests.ts ...` 를 다시 띄우고 그 종료 코드를 낸다. orch 가 없으면 감싸라는 안내와 함께 2 로 끝난다.
-- 출력: 첫 줄에 `골라 돌리기: 바뀐 파일 N개, 고른 테스트 M개` 를 쓴다. 고른 테스트가 0 개이고 tsc 와 플러그인 테스트도 돌 일이 없으면 `골라 돌리기: 고른 테스트 0개, CI 에 맡긴다` 를 쓰고 0 으로 끝난다. 전체로 바꾸면 그 까닭(바뀐 실행 설정 파일)을 쓴다. `--changed --list` 는 돌리지 않고 고른 목록만 낸다.
+- 출력: 첫 줄에 `골라 돌리기: 바뀐 파일 N개, 고른 테스트 M개` 를 쓴다. 고른 테스트가 0 개이고 tsc 와 플러그인 테스트도 돌 일이 없으면 `골라 돌리기: 고른 테스트 0개, CI 에 맡긴다` 를 쓰고 0 으로 끝난다. 전체로 바꾸면 그 까닭(바뀐 실행 설정 파일)을 쓴다. `--changed --list` 는 돌리지 않고 고른 목록(tsc 와 플러그인 테스트가 돌 일이면 그 줄도)만 내며 대기열을 거치지 않는다. `--changed` 는 파일 인자, `--tsc-only`, `--shard` 와 함께 쓰지 않고(2), 기준을 찾지 못하면 2 로 끝난다.
 
 ### 기록 줄(`state/test-times.jsonl`)
 
@@ -59,6 +62,7 @@
 - `failed` 의 파일은 `files` 에 넣지 않는다(스펙 DECISION13).
 - 로컬 줄은 `source: "local"` 이고 `machine` 에 실행을 시작할 때 잰 `lib/machine-capacity.ts` 의 `observe()` 결과(열림 여부, CPU 여유, 메모리 free)를 적는다. 끝난 뒤에 재면 방금 끝난 테스트 부하가 섞인다. 실행기는 orch 를 import 하지 않으므로 시작할 때 `orch test-times record --probe` 로 재고 그 JSON 을 끝의 `record` 에 넘긴다. 판단은 `source: "ci"` 만 본다.
 - 같은 `run` 은 두 번 쓰지 않는다. 끊긴 실행으로 건너뛴 `run` 도 `state/test-times-skipped.json` 에 8주 동안 기억해 다시 내려받지 않는다.
+- 로컬 기록은 인자 없는 전체 실행을 저장소 루트에서 돌 때만 남긴다. `--changed`, `--tsc-only`, `--shard`, 파일 인자, `--background` 실행은 남기지 않는다. 남기지 못해도(`orch` 없음, 끝 줄 없는 요약) 실행기는 한 줄만 알리고 테스트 결과와 종료 코드를 바꾸지 않는다.
 
 ### 설정(`test_times` 절)
 
@@ -78,28 +82,29 @@
 - 최근: `source: ci` 줄을 시각 순으로 놓고 마지막 `samples` 개. 파일마다는 그 파일이 들어 있는 줄만 센다.
 - 4주 전: 지금보다 28일 이상 앞선 줄 가운데 가장 최근 `samples` 개.
 - 절대 기준: 최근 줄이 `min_samples` 이상이면 중앙값을 `file_sec`, `total_sec` 과 비교한다.
-- 느려짐: 4주 전 줄이 `samples` 개 모두 있을 때만 최근 중앙값이 4주 전 중앙값의 `1 + slowdown_pct/100` 배를 넘는지 본다.
-- 결과: `{ files: [{ path, medianSec, reasons }], total: { medianSec, reasons } | null }`. `reasons` 는 `file_sec`, `total_sec`, `slowdown` 이다.
+- 느려짐: 최근 줄이 `min_samples` 이상이고 4주 전 줄이 `samples` 개 모두 있을 때만 최근 중앙값이 4주 전 중앙값의 `1 + slowdown_pct/100` 배를 넘는지 본다.
+- 결과: `{ files: [{ path, medianSec, reasons }], total: { medianSec, reasons } | null, recent }`. `reasons` 는 `file_sec`, `total_sec`, `slowdown` 이고, `recent` 는 쓴 최근 기록 수다. 전체의 느려짐은 전체 시간끼리 비교한다.
 
 ### 보드 항목과 알림
 
 - 항목 id 는 `test-speed-slow` 하나다. 제목은 `느린 테스트 줄이기`, 하위 줄은 파일마다 `<경로> 중앙값 <초>s (<넘은 기준>)` 이고 첫 줄에 `test-speed 스킬로 원인을 분류하고 줄인다` 를 둔다.
 - 하위 줄에 전체 기준을 넘었으면 `전체 중앙값 <초>s (<넘은 기준>)` 한 줄을 파일 줄 앞에 둔다.
 - 결과가 비었으면 항목을 건드리지 않는다.
+- 보드 파일이 없으면 아무것도 하지 않는다.
 - 항목이 `wait` 면 결과가 달라질 때만 `set --detail` 로 목록을 바꾼다. 아직 아무도 맡지 않아 덮어써도 잃는 줄이 없다.
-- 항목이 `doing` 이면 건드리지 않는다. `set --detail` 은 하위 줄 전체를 바꿔 맡은 worker 의 단계 줄을 지우기 때문이다.
-- 항목이 닫혔으면(done) 닫은 시각 뒤의 CI 기록만으로 `judge` 를 다시 해, 그 기록이 `min_samples` 이상이고 여전히 넘을 때만 `wait` 로 다시 열고 목록을 새로 쓴다. 닫기 전의 느린 기록으로 닫자마자 다시 여는 일을 막는다. 스펙 DECISION19 의 "닫은 뒤에도 기준을 넘으면" 을 "닫은 뒤의 기록으로도 넘으면" 으로 읽은 것이다. 닫은 시각은 보드의 항목 갱신 시각을 쓴다.
-- 새로 만들거나 다시 열 때 주 Run 에 `TEST-TIMES-SLOW <파일 수>개, 항목 test-speed-slow` 를 한 번 보낸다.
-- 주간 알림: 마지막으로 보낸 지 7일이 지났으면 `TEST-TIMES-WEEKLY` 로 최근 중앙값 상위 10개와 끝에 마지막 로컬 전체 실행 한 줄(걸린 시간, 맥 열림 여부)을 보낸다(스펙 DECISION7, DECISION17). 기록이 없으면 보내지 않는다.
+- 항목이 `doing` 처럼 `wait` 도 `done` 도 아니면 건드리지 않는다. `set --detail` 은 하위 줄 전체를 바꿔 맡은 worker 의 단계 줄을 지우기 때문이다.
+- 항목이 닫혔으면(done) 닫은 시각 뒤의 CI 기록만으로 `judge` 를 다시 해, 그 기록이 `min_samples` 이상이고 여전히 넘을 때만 `wait` 로 다시 열고 목록을 새로 쓴다. 닫기 전의 느린 기록으로 닫자마자 다시 여는 일을 막는다. 스펙 DECISION19 의 "닫은 뒤에도 기준을 넘으면" 을 "닫은 뒤의 기록으로도 넘으면" 으로 읽은 것이다. 닫은 시각은 보드 항목의 단계 시각(`stepAt`, 없으면 `updatedAt`)을 쓴다. 이 시각은 `state/test-times-notified.json` 의 `closed_at` 에도 기억해, 닫은 항목을 보드에서 지운 뒤에도 그 시각 뒤 기록으로만 판단해 새로 만든다.
+- 새로 만들거나 다시 열 때 주 Run 에 `TEST-TIMES-SLOW <파일 수>개, 항목 test-speed-slow` 를 한 번 보낸다(전체 시간만 걸렸으면 `전체 시간, 항목 test-speed-slow`). 본문은 보내기 전에 `state/test-times-notified.json` 의 `slow_pending` 에 남기고 보낸 뒤 지워, 보내지 못하면 다음 조회가 다시 보낸다.
+- 주간 알림: 마지막으로 보낸 지(`weekly_at`) 7일이 지났으면 `TEST-TIMES-WEEKLY` 로 최근 중앙값 상위 10개와 끝에 마지막 로컬 전체 실행 한 줄(걸린 시간, 맥 열림 여부)을 보낸다(스펙 DECISION7, DECISION17). 기록이 없으면 보내지 않는다.
 - 스펙의 "보드 알림" 은 상주 루프가 주 Run 에 보내는 알림(`BOARD-AUTO` 와 같은 길, `lib/run-notice.ts` 의 `sendNotice`)으로 구현한다. 코디네이터가 받아 보드와 함께 사용자에게 보인다. 보드 창에 새 구역을 만들지 않는다.
 - `TEST-TIMES-WEEKLY` 는 안내성이라 모아 보내기 목록(`lib/notice-digest.ts` 의 `DIGEST_KINDS`)에 넣는다. `TEST-TIMES-SLOW` 는 일이 생긴 알림이라 바로 보낸다.
 - 알림 꼴과 기억 방법은 [기다리기](../../../skills/orch/references/waiting.md)의 알림 규칙을 따른다. 새 알림 이름 두 개를 그 표에 더한다.
 
 ### CI 조회
 
-- `gh run list --workflow <workflow> --branch <branch> --status completed --limit 10 --json databaseId,headSha,conclusion,updatedAt` 로 새 실행을 찾는다. 이미 기록했거나 건너뛴 `run` 과 결론이 `cancelled` 인 실행은 건너뛴다.
-- 끊긴 실행 판정(스펙 DECISION13): `gh run view <run> --json jobs` 에서 `cancelled`, `skipped`, `timed_out` 으로 끝난 job 이 있으면 끊긴 실행이다. 이 기준은 형식과 관계없다. `run-tests` 형식은 여기에 더해 받은 summary 가운데 끝 줄이 없는 것이 있으면 끊긴 실행이다.
-- `gh run download <run> --pattern '<artifact>'` 로 받는다. 받은 artifact 가 없으면 끊긴 실행으로 본다.
+- `gh run list --workflow <workflow> --branch <branch> --event push --status completed --limit 10 --json databaseId,headSha,conclusion,updatedAt` 로 새 실행을 찾는다. 기준 브랜치에 push 로 돈 실행만 본다. 이미 기록했거나 건너뛴 `run` 은 보지 않는다. 한 번 조회에서 오래된 것부터 3개까지만 내려받아 빠른 틱을 오래 막지 않고, 남은 실행은 다음 조회가 받는다. 결론이 `cancelled` 인 실행은 건너뛴다.
+- 끊긴 실행 판정(스펙 DECISION13): `gh run view <run> --json jobs` 에서 `cancelled`, `skipped`, `timed_out` 으로 끝난 job 이 있으면 끊긴 실행이다. 이 기준은 형식과 관계없다. `skipped` 도 끊긴 것으로 세므로 기준 브랜치에서 늘 건너뛰는 job 이 있는 workflow 는 기록이 쌓이지 않는다. 그런 저장소는 결과 파일만 올리는 workflow 를 따로 두고 그 이름을 `workflow` 로 설정한다. `run-tests` 형식은 여기에 더해 받은 summary 가운데 끝 줄이 없는 것이 있거나, 끝 줄의 `shard I/N` 가운데 빠진 몫이 있으면 끊긴 실행이다. `junit` 형식은 몫 표시가 없어 받은 결과 파일 수를 세지 못하므로, 실패한 shard 가 결과 파일을 올리지 못하면 남은 파일로 기록된다.
+- `gh run download <run> --pattern '<artifact>'` 로 받는다. 받은 artifact 가 없으면 끊긴 실행으로 본다. 조회나 내려받기 자체가 실패하면 끊긴 실행으로 적지 않고 다음 조회에 다시 한다.
 - `run download` 는 `lib/gh-budget.ts` 의 읽기 명령 목록에 없어 쓰기로 분류되고 저장소 gh 캐시를 비운다. 그래서 캐시를 거치지 않는 호출(`cache: false`)로 부른다. `run list`, `run view` 는 읽기라 캐시를 쓴다.
 - 조회는 30분에 한 번이다. 실패는 아래 "실패와 일관성" 대로 다음 조회에 다시 한다.
 
