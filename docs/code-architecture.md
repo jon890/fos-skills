@@ -12,10 +12,10 @@
 | 플러그인에 담는다 | `.claude-plugin/plugin.json` 의 `skills` 배열에 등록한 스킬 |
 | 팀에도 내보내는 원본을 스킬로 등록한다 | `export-only-skills/` 의 `content-preview` 와 `korean-check` ([ADR-034](adr/034-export-only-skills-registered.md)) |
 | 플러그인과 함께 복사되지만 스킬이 아니다 | `modules/`, `types/`, `scripts/`, `githooks/`, `docs/` |
-| 플러그인이 싣는 훅 | `skills/orch/hooks/hooks.json` 의 PreToolUse 훅. `plugin.json` 의 `hooks` 배열이 가리킨다([ADR-005](adr/005-plugin-hooks-under-skill.md)) |
+| 플러그인이 싣는 훅 | `skills/orch/hooks/hooks.json` 의 PreToolUse 훅과 `export-only-skills/korean-check/hooks/hooks.json` 의 PostToolUse 편집 훅(`korean-style-check.ts --hook`). `plugin.json` 의 `hooks` 배열이 가리킨다([ADR-005](adr/005-plugin-hooks-under-skill.md)) |
 | 플러그인이 싣는 mod | `extensions/work-board/hooks/hooks.json` 의 hooks 모듈. 작업 현황 창 `/board` 를 그린다. `hooks` 배열이 가리킨다([ADR-006](adr/006-work-board-in-plugin.md)) |
 | Codex 가 싣는 것 | `.codex-plugin/plugin.json` 의 `skills` 배열뿐이다. 훅과 mod 는 Claude Code 전용이라 싣지 않는다([ADR-007](adr/007-codex-manifest-without-hooks.md)) |
-| 플러그인이 설치하지 않는다 | 한국어 검사 `PostToolUse` 훅, `~/.claude/rules/` 의 규칙 파일, `~/.claude/scripts/` 의 링크 |
+| 플러그인이 설치하지 않는다 | `~/.claude/rules/` 의 규칙 파일, `~/.claude/scripts/` 의 링크 |
 
 플러그인은 통째로 설치된다. 스킬을 골라 설치하는 방법은 두지 않는다.
 
@@ -121,7 +121,7 @@
 | `~/.claude/scripts/korean-style-check.py`, `check-readability.py` 링크 | korean-check 3.0.0 에서 옛 이름 진입을 지웠다. 루트 `package.json` 의 `"type": "module"` 아래에서 확장자 `.py` 는 실행되지 않는다. 새 링크는 `.ts` 이름이다(`export-only-skills/korean-check/scripts/*.ts`) | 링크와 훅 설정을 `.ts` 이름으로 바꾼다 |
 | `~/.claude/scripts/browser-driver` 링크 | 새로 거는 링크는 체크아웃의 `skills/browser/browser-driver/browser_driver.ts` 이다. 옛 `tools/browser-driver/browser_driver.py` 진입은 browser 3.0.0 에서 지웠다 | 옛 링크는 `install` 로 다시 건다 |
 | `~/.claude/rules/korean-style.md` 링크 | 체크아웃의 `export-only-skills/korean-check/references/korean-style.md` | 그대로 둔다 |
-| `~/.claude/settings.json` 의 `PostToolUse` 훅 | `~/.claude/scripts/` 의 링크 | 그대로 둔다 |
+| `~/.claude/settings.json` 의 `PostToolUse` 훅 | `~/.claude/scripts/` 의 링크 | 플러그인이 같은 편집 훅을 걸므로 지운다. 두면 같은 알림이 두 번 온다 |
 | 전역 지침과 `~/.claude/references/` 가 적은 `~/.claude/skills/<스킬>/` 아래 경로 | 스킬 링크 | `~/personal/fos-skills/<스킬>/` 로 고친다 |
 | 다른 저장소의 오버레이와 스킬이 적은 `~/.claude/skills/<스킬>` 경로 | 스킬 링크 | 그 저장소에서 고친다. 고치기 전에는 그 스킬의 링크를 남긴다 |
 
@@ -161,12 +161,11 @@
 
 설치 테스트는 `claude plugin validate . --json` 이 오류와 경고 없이 통과하는지 확인한다.
 
-## 다음 차수
+## 한국어 편집 훅
 
-플러그인이 `PostToolUse` 훅을 넣어 설치만으로 한국어 검사가 켜지게 하는 일은 이번에 하지 않는다.
-플러그인 훅이 실제로 발화하는지는 세션을 띄워야 확인되는데 격리 환경에서 실측하지 못했다.
-그때까지 사외 머신에서 훅을 쓰려면 저장소를 clone 하고 `export-only-skills/korean-check/README.md` 의 링크를 건다.
-훅을 넣을 때는 훅 정의 파일을 git 훅이 있는 `githooks/` 와 다른 경로에 둔다. 배치는 [ADR-005](adr/005-plugin-hooks-under-skill.md) 가 정한다.
+플러그인은 `export-only-skills/korean-check/hooks/hooks.json` 으로 `korean-style-check.ts --hook` 을 `PostToolUse` 에 건다. 설치만으로 `.md` 편집 직후 한국어 검사가 켜진다.
+배치는 [ADR-005](adr/005-plugin-hooks-under-skill.md) 를 따른다. 훅은 편집을 막지 않고 바꾼 줄의 발견만 알린다. 알리는 범위는 korean-check 의 `references/markdown-readability.md` 가 소유한다.
+링크 설치만 쓰는 머신은 korean-check `README.md` 의 "훅 설정" 절을 따라 `settings.json` 에 건다.
 
 ## 저장소 실행 규칙
 

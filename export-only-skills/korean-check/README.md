@@ -92,19 +92,21 @@ ln -sfn "$CHECKOUT"/korean-check/references/korean-style.md ~/.claude/rules/kore
 
 ### 훅 설정
 
-Claude Code 는 `~/.claude/settings.json` 의 `hooks` 에 아래를 넣는다.
+fos-skills 플러그인으로 설치했으면 편집 훅이 이미 걸려 있다. 아래 설정을 더하지 않는다. 함께 걸면 같은 알림이 두 번 온다.
+
+링크 설치만 쓰면 Claude Code 의 `~/.claude/settings.json` 의 `hooks` 에 아래를 넣는다.
+`korean-style-check.ts --hook` 하나가 금지어와 가독성 검사(낫표, 가운뎃점, 엠대시, 물결표)를 함께 돌린다. 예전처럼 `check-readability.ts --hook` 을 따로 걸면 가독성 발견이 두 번 온다.
 
 ```json
 "PostToolUse": [{
   "matcher": "Edit|Write|MultiEdit",
   "hooks": [
-    { "type": "command", "command": "node ~/.claude/scripts/korean-style-check.ts --hook", "timeout": 15 },
-    { "type": "command", "command": "node ~/.claude/scripts/check-readability.ts --hook", "timeout": 15 }
+    { "type": "command", "command": "node ~/.claude/scripts/korean-style-check.ts --hook", "timeout": 15 }
   ]
 }]
 ```
 
-훅은 작업을 막지 않고 발견만 알린다. 훅이 놓치는 파일과 훅 모드의 동작은 `references/markdown-readability.md` 가 소유한다.
+훅은 작업을 막지 않고 발견만 알린다. 낫표와 가운뎃점 실패 아래에는 고쳐 쓴 줄을 보여 주는 `제안` 줄이 붙는다. 훅이 놓치는 파일과 훅 모드의 동작은 `references/markdown-readability.md` 가 소유한다.
 
 ## 함께 쓰는 스킬
 
