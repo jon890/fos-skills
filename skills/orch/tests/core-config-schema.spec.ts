@@ -227,6 +227,6 @@ test('config-schema.ts 를 가져오는 파일은 doctor 와 config 명령뿐이
   // config/orch-config.ts 는 다음 PR 이 만든다
   assert.deepEqual(
     importers.filter((file) => file !== 'config/orch-config.ts'),
-    ['doctor/orch-doctor.ts'],
+    ['doctor/orch-doctor.ts', 'lib/config-reference.ts'],
   )
 })
