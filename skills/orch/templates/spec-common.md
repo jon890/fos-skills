@@ -34,10 +34,7 @@
 - 믿는 봇이 없는 저장소에서 자동 리뷰 workflow 를 바꾸면 Ready 뒤 자동 리뷰를 기다리지 않고 코디네이터에게 독립 리뷰를 요청한다. <!-- orch-rule: review-workflow -->
   - 리뷰와 검증 요청은 `orch worker report --body` 로 보낸다. status 는 코디네이터에게 가지 않는다.
   - 결과는 `review-fix` 로 반영한다.
-- PR 리뷰는 `review-fix` 로 반영하고, P1·P2 를 고쳐 push 했을 때만 새 커밋에서 다시 리뷰받는다. <!-- orch-rule: review-once -->
-  - P3~P5 만 반영한 push 는 다시 리뷰받지 않는다.
-  - 재리뷰는 믿는 봇이면 3분 뒤 다시 요청하고, 리뷰 체크가 자동으로 다시 돌지 않으면 그 저장소의 재리뷰 방법(예: `/review` 댓글)을 부른다.
-  - `request_comment` 를 설정한 봇은 머지 전 검사가 리뷰 시작 표시를 기다린 뒤 같은 HEAD 에 한 번 요청한다.
+- PR 리뷰는 `review-fix` 로 반영하고, 그 스킬의 `references/finish.md` 에 있는 재리뷰 절에 따라 요청과 결과 확인을 마친다. <!-- orch-rule: review-once -->
   - 새 비차단 제안은 ask 없이 다음에 다룬다고 회신하고 resolve 한다.
   - 회신 기준은 `references/replying.md` 를 따른다.
 - 지시서에서 사람에게 머지를 맡긴 경우를 빼고, 코디네이터가 PR 을 머지할 때까지 이 worker 가 맡는다.

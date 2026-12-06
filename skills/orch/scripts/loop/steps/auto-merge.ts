@@ -45,6 +45,7 @@
 //          읽은 headRefOid 를 두 값에 붙여, 틱이 읽은 HEAD 와 다르면 `HEAD 가 바뀌었다` 로 기다린다.
 //          그 조회의 files 는 4 의 마이그레이션 판정에 쓴다.
 //        리뷰 판정 규칙은 core/auto-merge.ts 머리 주석의 「judgeReview」 가 소유한다. 리뷰 댓글의 문구는 보지 않는다.
+//        재리뷰 규칙은 review-fix 의 references/finish.md 「재리뷰」를 따른다. 앞 리뷰와 새 HEAD 의 영수증은 머지 전 검사와 같은 조건 표로 판정한다.
 //        영수증도 리뷰 체크 성공도 없어 멈추면(review-missing) unreviewed[<PR>@<HEAD>] 가 없을 때만 AUTO-MERGE-NO-REVIEW 를 그 PR 지시서의 Run 으로 쓰고 기록한다.
 //        text 는 `HEAD <앞 8자리> 에 <없는 것>이 없다. 봇 영수증이나 리뷰 체크가 이 HEAD 에 생기면 다음 틱이 건다` 다.
 //        리뷰가 결과 없이 실패한 PR 을 코디네이터가 알게 하려는 것이다.
