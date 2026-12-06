@@ -140,6 +140,24 @@ describe('작업에 배정하는 파일 위치', () => {
     if (document.format !== 'invalid') assert.deepEqual(specOutputPaths(document).map(finding => finding.line), [2])
     assert.doesNotThrow(() => specInstruction('/legacy.md', legacy, true))
   })
+
+  test('출력 위치에 쓰지 않는다는 부정문은 막지 않고 부정이 빠진 같은 문장은 막는다', () => {
+    const cases = [
+      ['- PR 본문은 pr-body-x.md 에 쓰지 않는다.', '- PR 본문은 pr-body-x.md 에 쓴다.'],
+      ['- 계획은 `.orch/data/foo/plan` 에 두지 않는다.', '- 계획은 `.orch/data/foo/plan` 에 둔다.'],
+      ['- PR 본문은 pr-body-x.md 에 쓰지 말라.', '- PR 본문은 pr-body-x.md 에 써라.'],
+      ['- 결과는 --output pr-body.md 로 쓰지 않는다.', '- 결과는 --output pr-body.md 로 쓴다.'],
+      ['- 임시 파일은 $TMPDIR 에 두지 않는다.', '- 임시 파일은 $TMPDIR 에 둔다.'],
+      ['- PR 본문 경로: pr-body-x.md 에 쓰지 않는다.', '- PR 본문 경로: pr-body-x.md'],
+      ['- PR 본문은 pr-body-x.md 에 쓰지 않는다. 대신 요약만 남긴다.', '- PR 본문은 pr-body-x.md 에 쓰지 않고 out.md 에 쓴다.'],
+      ['- 계획은 `.orch/data/a/plan` 에 두지 말고 그대로 읽는다.', '- PR 본문은 pr-body-x.md 에 쓰지 말고 notes/out.md 로 남긴다.'],
+    ]
+    for (const [negated, positive] of cases) {
+      assert.doesNotThrow(() => specInstruction('/spec.md', doc(HEAD, [...BODY, negated]), true), negated)
+      const input = doc(HEAD, [...BODY, positive])
+      assert.throws(() => specInstruction('/spec.md', input, true), new RegExp(`/spec.md:${input.split('\n').length}: 작업 경로`), positive)
+    }
+  })
 })
 
 describe('형식 구분', () => {
