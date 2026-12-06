@@ -257,6 +257,8 @@ export function judgeOrca(call: OrcaCall, ctx: Context): Verdict {
 const SHELLS: ReadonlySet<string> = new Set(['bash', 'sh', 'zsh', 'eval', 'xargs', 'source', '.'])
 const REMOTE_SHELLS: ReadonlySet<string> = new Set(['ssh', 'scp', 'sftp', 'rsync', 'mosh', 'curl', 'wget', 'nc', 'telnet'])
 const PREFIXES: ReadonlySet<string> = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', 'time', 'command', 'exec', 'nohup', 'sudo'])
+// 뒤의 낱말을 명령으로 실행하는 실행기. 옵션과 값을 건너뛴 뒤의 낱말이 실제 실행 파일이다
+const RUNNERS: ReadonlySet<string> = new Set(['env', 'timeout', 'gtimeout', 'nice', 'nohup', 'caffeinate', 'xargs', 'stdbuf', 'command', 'exec', 'sudo', 'time'])
 // 명령 안에서 바꾸면 두 맥 경계가 읽는 대상이나 파일이 바뀌는 변수
 const GUARDED_VARS: ReadonlySet<string> = new Set(['ORCA_ENVIRONMENT', 'ORCH_MULTI_MAC_POLICY', 'ORCH_PRIVATE_WORDS', 'ORCH_SESSION_CWD'])
 const REMOTE_MARK = /--(?:on|environment|host|pairing-code)\b|ORCA_ENVIRONMENT/
@@ -428,7 +430,10 @@ export function shellFindings(command: string, depth = 0): ShellFinding[] {
       if (name) out.push({ kind: 'deny', reason: `\`${name}\` 를 셸 변수로 두면 뒤 호출의 대상과 정책을 확인할 수 없다` })
       continue
     }
-    const at = words.findIndex((w, i) => i >= head && basename(w.text) === 'orca' && (!w.quoted || w.dynamic))
+    // 실행 위치의 낱말(조각 머리, 또는 env, timeout 같은 실행기 뒤)은 따옴표로 감싸도 실행 파일이다.
+    // 그 밖 자리의 따옴표 낱말(커밋 메시지의 'orca' 같은)은 인자라서 보지 않는다
+    const runner = RUNNERS.has(basename(first.text))
+    const at = words.findIndex((w, i) => i >= head && basename(w.text) === 'orca' && (i === head || runner || !w.quoted || w.dynamic))
     let found: ShellFinding | null = null
     if (at >= 0) {
       // env X=Y orca 처럼 앞에 둔 대입도 orca 의 환경이다
