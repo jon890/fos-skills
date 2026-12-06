@@ -15,11 +15,32 @@ import { CONDITIONAL_RULES, outsideFences, retiredRuleHint, ruleBodies, ruleIssu
 import { pathOf, requireMigrated } from '../lib/paths.ts'
 import { withFileLock } from '../../../../modules/file-lock.ts'
 
-// 표지를 붙이기 전 틀의 첫 줄. 사본에 이 첫 줄의 표지 없는 항목이 있으면 그 항목을 옛 항목으로 보고 바꾼다.
-// 지시서 YAML 전환(docs/features/spec-frontmatter/spec.md 의 REQ6)에서 새 형식 안내로 바뀐 항목이다
-export const LEGACY_HEADS: Readonly<Record<string, readonly string[]>> = {
-  'pr-permission': ['**PR 생성은 지시서의 `허락:` 줄이 허락한 경우에만 한다.**'],
-  'pr-body-path': ['PR 본문은 `orch paths tmp` 로 만든 폴더에 `pr-body-<워크트리 이름>.md` 로 쓰고, 허락 줄이 PR 을 허락했으면 그 파일로 PR 을 연다.'],
+// 표지를 붙이기 전 틀의 항목(5de00c3f 이전). 지시서 YAML 전환(docs/features/spec-frontmatter/spec.md 의 REQ6)에서 새 형식 안내로 바뀐 항목이다.
+// 사본에 이 첫 줄의 표지 없는 항목이 있고 하위 줄까지 옛 틀과 같으면(자리표시자는 채운 값) 새 틀 항목으로 바꾼다.
+// 저장소가 하위 줄을 바꾸거나 지우거나 더했으면 바꾸지 않고 수동 확인으로 남긴다. 어느 줄이 저장소의 뜻인지 알 수 없기 때문이다
+export const LEGACY_ITEMS: Readonly<Record<string, readonly string[]>> = {
+  'pr-permission': [
+    '- **PR 생성은 지시서의 `허락:` 줄이 허락한 경우에만 한다.**',
+    '  - 허락이 없으면 push 까지만 하고 `orch worker report --body` 로 알린다.',
+    '  - base 는 {{BASE}} 이고, 다른 PR 브랜치를 base 로 두지 않는다.',
+    '  - 제목과 본문은 {{PR_FORMAT}} 을 따른다.',
+    '  - 지시서가 정한 PR 만 연다.',
+  ],
+  'pr-body-path': [
+    '3. PR 본문은 `orch paths tmp` 로 만든 폴더에 `pr-body-<워크트리 이름>.md` 로 쓰고, 허락 줄이 PR 을 허락했으면 그 파일로 PR 을 연다.',
+    '   - 본문 파일은 PR 이 열릴 때까지 지우지 않는다.',
+    '   - PR 을 못 열거나 열지 않을 때만 본문을 `handoff/pending/<워크트리 이름>/` 에 두고 그 절대경로를 보고한다. 코디네이터는 worker 의 세션 임시 폴더를 열 수 없다.',
+    '   - PR 등록이 허락된 일이면 본문 미리보기는 만들지 않아도 된다.',
+  ],
+}
+
+// 사본 항목이 옛 틀 항목과 줄마다 같은가. 목록 번호와 기호는 저장소 문맥이라 첫 줄에서만 무시한다. 자리표시자는 한 줄 안에서만 채운 값에 맞춘다
+function sameLegacyItem(old: readonly string[], mine: string[]): boolean {
+  const rows = mine.filter((line) => line.trim())
+  const strip = (line: string) => line.replace(/^(?:[-*]|\d+\.)\s+/, '')
+  return rows.length === old.length && rows.every((line, index) => index === 0
+    ? sameBody(strip(old[0]), strip(line).trimEnd())
+    : sameBody(old[index], line.trimEnd()))
 }
 
 // 새 형식 지시서를 안내하는 표지. 사본에 모두 틀과 같은 본문(또는 keep)으로 있으면 그 저장소의 공통 지시서는 전환을 마친 것이다
@@ -35,8 +56,8 @@ export function frontmatterPending(copy: string, template: string): string[] {
   })
 }
 
-// 옛 첫 줄로 찾은 항목을 바꾼다. 첫 줄은 틀의 것으로 바꾸고, 하위 줄은 틀 순서대로 두되 사본에 같은 줄(자리표시자는 채운 값)이 있으면 사본 줄을 쓴다.
-// 틀에 없는 사본 하위 줄은 저장소가 더한 것이라 뒤에 남긴다. 자리표시자가 든 틀 줄이 사본에 없으면 null 이다(값을 추측하지 않는다)
+// 옛 틀과 같은 사본 항목을 새 틀 항목으로 바꾼다. 하위 줄은 틀 순서대로 두되 사본에 같은 줄(자리표시자는 채운 값)이 있으면 사본 줄을 쓴다.
+// 자리표시자가 든 틀 줄이 사본에 없으면 null 이다(값을 추측하지 않는다)
 function aliasReplacement(want: RuleBody, mineLines: string[]): string[] | null {
   const [wantHead, ...wantRest] = want.raw.replace(/\n+$/, '').split('\n')
   const prefix = mineLines[0].match(/^(?:[-*]|\d+\.)\s+/)?.[0]
@@ -52,7 +73,7 @@ function aliasReplacement(want: RuleBody, mineLines: string[]): string[] | null 
     } else if (/\{\{[^}]*\}\}/.test(line)) return null
     else subs.push(line)
   }
-  return [head, ...subs, ...rest.filter((_, index) => !used.has(index))]
+  return used.size === rest.length ? [head, ...subs] : null
 }
 
 // 목록 기호와 표지를 제외한 첫 줄로 옛 항목과 중복을 찾는다. 코드 예시는 제외한다.
@@ -243,23 +264,24 @@ function syncUniqueCommon(copy: string, template: string, repo: string, blockedH
         legacy = true
       }
     }
-    // 틀이 바꾼 옛 첫 줄의 항목. 첫 줄만 틀로 바꾸고 하위 줄은 사본 값을 지킨다(aliasReplacement)
-    if (!mine && LEGACY_HEADS[name]) {
-      const head = visible.findIndex((line) => /^(?:[-*]|\d+\.)\s+/.test(line)
-        && !/<!--\s*orch-rule:/.test(line) && LEGACY_HEADS[name].includes(ruleHead(line)))
+    // 틀이 바꾼 옛 항목. 옛 틀과 같으면 새 틀로 바꾸고 채운 자리표시자 값은 지킨다(aliasReplacement). 저장소가 바꾼 항목은 수동 확인이다
+    const legacyRows = LEGACY_ITEMS[name]
+    if (!mine && legacyRows) {
+      const oldHead = ruleHead(legacyRows[0])
+      const head = visible.findIndex((line) => /^(?:[-*]|\d+\.)\s+/.test(line) && !/<!--\s*orch-rule:/.test(line) && ruleHead(line) === oldHead)
       if (head >= 0) {
         const old = legacyItem(lines, head, name)
         const mineLines = lines.slice(old.head, old.end)
         const trailing = mineLines.toReversed().findIndex((line) => line.trim() !== '')
-        const replacement = aliasReplacement(want, mineLines)
+        const replacement = sameLegacyItem(legacyRows, mineLines) ? aliasReplacement(want, mineLines) : null
         if (!replacement) {
-          output.push(`SYNC-MANUAL ${name}: 옛 항목(${head + 1}줄)의 하위 줄에 틀의 자리표시자 값이 없다. 틀 항목으로 직접 바꾼다`)
+          output.push(`SYNC-MANUAL ${name}: 옛 항목(${head + 1}줄)을 저장소가 바꿨다. 틀 항목으로 직접 바꾸고, 저장소 문장을 지키려면 <!-- orch-rule: ${name} keep --> 을 붙인다`)
           manual = true
           continue
         }
         replacement.push(...Array(Math.max(0, trailing)).fill(''))
         edits.push({ head: old.head, end: old.end, lines: replacement })
-        output.push(`SYNC-UPDATE ${name}: 옛 첫 줄을 새 형식 안내로 바꾸고 하위 줄은 사본 값을 지킨다`, `@@ -${old.head + 1},${old.end - old.head} +${old.head + 1},${replacement.length} @@`,
+        output.push(`SYNC-UPDATE ${name}: 옛 틀 항목을 새 형식 안내로 바꾼다`, `@@ -${old.head + 1},${old.end - old.head} +${old.head + 1},${replacement.length} @@`,
           ...mineLines.map((line) => `-${line}`), ...replacement.map((line) => `+${line}`))
         continue
       }
