@@ -130,24 +130,31 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
   let records: Record<string, CheckRecord>
   mkdirSync(dirname(file), { recursive: true })
   records = withFileLock(file, () => readRecords(file), { waitMs: 15_000, staleMs: 10 * 60_000 })
+  const reset = new Set<string>()
   for (const item of items) {
     const id = String(item.id)
+    // 다른 저장소가 맡은 항목의 기록도 보드에 정의가 남은 동안은 지우지 않는다. 그 저장소의 멈춤과 알림 기록을 지키려는 것이다
+    for (const def of stepChecksOf(item as Record<string, unknown>)) live.add(`${prefix}${id}#${def.attachedAt}`)
     const owner = ownerOf(item as Record<string, unknown>)
     if (owner === 'other') continue
     const steps = boardSteps(bin(), id, board)
     if (steps === null) { result.errors.push(`단계 목록을 읽지 못했다: ${id}`); continue }
     for (const def of stepChecksOf(item as Record<string, unknown>)) {
       const key = `${prefix}${id}#${def.attachedAt}`
-      live.add(key)
       const step = steps.find((one) => one.number === def.step)
       if (!step) continue
-      const record = records[key] ?? emptyRecord()
+      let record = records[key] ?? emptyRecord()
       if (step.done) {
         const pr = followupStepPr(step.text)
         if (record.passed && record.followup === 'pending' && pr !== null) pendingFollowups.push({ key, pr })
         continue
       }
-      if (record.stopped || record.passed) continue
+      // 통과로 끝낸 단계를 사람이 다시 열었으면 처음부터 다시 센다. 그대로 두면 표시만 남고 아무도 돌리지 않는다
+      if (record.passed) {
+        record = records[key] = emptyRecord()
+        reset.add(key)
+      }
+      if (record.stopped) continue
       let refusal = owner === 'none' ? '확인할 저장소가 없다. 보드 파일이 저장소 밖에 있고 항목을 띄운 저장소도 없다' : checkDefProblem(def, nowMs())
       if (!refusal && def.body !== undefined && def.body !== stepBody(step.text)) refusal = `${def.step} 번 단계 글이 붙일 때와 다르다. 다시 붙인다: orch board check ${id} ${def.step} ...`
       let argv: string[] | null = null
@@ -162,6 +169,7 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
 
   const updates: Record<string, CheckRecord> = {}
   const record = (key: string) => (updates[key] ??= { ...(records[key] ?? emptyRecord()) })
+  for (const key of reset) record(key)
 
   // 1. 거절
   for (const target of targets.filter((one) => one.refusal)) {
@@ -179,7 +187,11 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
   // 2. 배포 보기
   let deploy: DeploySettings | null
   if (deps.deploy !== undefined) deploy = deps.deploy
-  else { try { deploy = boardSettings(repo).deploy } catch { deploy = null } }
+  else {
+    // 배포 설정을 읽지 못하면 머지를 배포로 잘못 보지 않게 그 틱은 배포를 보지 않는다
+    try { deploy = boardSettings(repo).deploy }
+    catch (e) { result.errors.push(`배포 설정을 읽지 못해 이번 틱은 배포를 보지 않았다: ${oneLine(e)}`); targets.forEach((one) => { if (one.argv) one.argv = null }); deploy = null }
+  }
   const cache = { runs: null as RunRow[] | null }
   const deployed = deps.deployed ?? ((merge: string) => deploy !== null && deployedNow(repo, merge, deploy, cache))
   const merged = deps.merged ?? defaultMerged(repo)
@@ -226,7 +238,7 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
     rec.lastOutput = output.slice(-OUTPUT_KEEP)
     if (checkPassed(code, done.stdout, target.def.expect)) {
       if (!stillOpen(board, target)) continue
-      const step = run(scriptCommand(bin(), ['step', target.id, String(target.number), '--auto', `check:${target.def.pr}`, '--file', board]))
+      const step = run(scriptCommand(bin(), ['step', target.id, String(target.number), '--exact', '--auto', `check:${target.def.pr}`, '--file', board]))
       if (step.code !== 0) { result.errors.push(`${label} 단계를 끝내지 못했다: ${step.stderr.trim() || `종료 코드 ${step.code}`}`); continue }
       rec.passed = true
       result.passed.push(label)
@@ -271,6 +283,8 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
       if (key.startsWith(prefix) && !live.has(key)) continue
       next[key] = value
     }
+    // 바뀐 것이 없으면 쓰지 않는다
+    if (JSON.stringify(next) === JSON.stringify(current) && existsSync(file)) return
     const tmp = `${file}.${process.pid}.tmp`
     writeFileSync(tmp, JSON.stringify({ checks: next }) + '\n')
     renameSync(tmp, file)

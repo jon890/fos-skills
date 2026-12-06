@@ -1,7 +1,7 @@
 // 배포 뒤 확인의 루프 실행(lib/step-checks.ts). 보드 파일과 보드 도구는 실제로 쓰고, 시계, 머지, 배포, 명령, 할 일 끝내기, 알림은 주입한다.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
@@ -14,6 +14,7 @@ import type { Followup } from '../scripts/core/followups.ts'
 type Json = Record<string, any>
 const T0 = Date.parse('2026-12-06T01:00:00.000Z')
 const MIN = 60_000
+const BOARD = join(import.meta.dirname, '../../../extensions/work-board/bin/board.ts')
 const STEP = '2. [wait] 배포 뒤 확인 (PR 12) · 화면 확인'
 
 function setup(t: TestContext) {
@@ -211,12 +212,38 @@ test('할 일 끝내기가 실패하면 다음 틱에 다시 부른다', async (
   assert.equal(c.runs.length, 1)
 })
 
-test('다른 저장소가 띄운 항목은 건너뛴다', async (t) => {
+test('다른 저장소가 띄운 항목은 건너뛰고, 그 저장소가 남긴 실행 기록은 지우지 않는다', async (t) => {
   const c = setup(t)
+  const key = `${realpathSync(c.board)}#a#${new Date(T0).toISOString()}`
+  writeFileSync(stepChecksFile(c.repo), JSON.stringify({ checks: { [key]: { stopped: true, notified: 'x' } } }))
   c.put(c.item({ workers: [{ worktree: 'w', role: 'impl', dispatch: 'ctx_other', status: 'done' }] }))
   await c.tick()
   assert.equal(c.runs.length, 0)
   assert.deepEqual(c.sent, [])
+  assert.equal(c.state()[key].stopped, true)
+})
+
+test('확인으로 끝낸 단계를 사람이 다시 열면 처음부터 다시 돌린다', async (t) => {
+  const c = setup(t)
+  await c.tick()
+  assert.equal(c.row().details[1].done, true)
+  const reopened = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', BOARD, 'step', 'a', '2', '--undo', '--file', c.board], { encoding: 'utf8' })
+  assert.equal(reopened.status, 0, reopened.stderr)
+  c.setReply(fail())
+  c.at(T0 + 2 * MIN)
+  await c.tick()
+  assert.equal(c.runs.length, 2)
+  const record = Object.values(c.state())[0] as Json
+  assert.equal(record.passed, false)
+})
+
+test('실제 실행은 셸 없이 인자 목록으로 한다', async (t) => {
+  const root = tempDir('step-checks-exec-', t)
+  const { runGroup } = await import('../scripts/lib/proc.ts')
+  const marker = join(root, 'touched')
+  const done = await runGroup([process.execPath, '-e', 'console.log(JSON.stringify(process.argv.slice(1)))', `a; touch ${marker}`, '$(id)'], { cwd: root, timeoutMs: 10_000 })
+  assert.deepEqual(JSON.parse(done.stdout), [`a; touch ${marker}`, '$(id)'])
+  assert.equal(existsSync(marker), false)
 })
 
 test('확인이 붙은 미러 줄의 할 일은 배포 뒤 할 일 알림에서 빠진다', () => {

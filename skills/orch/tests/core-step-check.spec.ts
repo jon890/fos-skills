@@ -88,6 +88,10 @@ test('등록한 도구는 인자를 보지 않지만, 셸 연결은 등록한 �
   // gh 를 도구 목록에 등록해도 gh 규칙이 앞선다(스펙 REQ13)
   for (const text of ['gh api x', 'gh api -X DELETE repos/o/r', 'gh pr merge 1']) assert.equal(checkCommand(text, ['gh']).ok, false, text)
   assert.equal(checkCommand('gh pr view 1', ['gh']).ok, true)
+  // 경로로 등록한 gh 도 gh 규칙이 앞선다
+  for (const text of ['/opt/homebrew/bin/gh api x', '/opt/homebrew/bin/gh pr merge 1']) assert.equal(checkCommand(text, ['/opt/homebrew/bin/gh']).ok, false, text)
+  // 묶은 짧은 옵션의 w 는 --web 이다
+  assert.equal(checkCommand('gh pr view 12 -cw', []).ok, false)
 })
 
 test('splitWords 는 붙은 따옴표를 한 낱말로 잇는다', () => {

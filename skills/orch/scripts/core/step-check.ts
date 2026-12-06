@@ -62,14 +62,16 @@ export function checkCommand(text: string, readonlyTools: readonly string[]): Ve
   if (!split.ok) return split
   const [tool, group, action] = split.words
   if (!tool) return { ok: false, reason: '빈 명령이다' }
-  if (tool !== 'gh') {
+  // 경로로 적은 gh(/opt/homebrew/bin/gh)도 gh 규칙으로 본다. 등록 도구로 지나가면 gh api 를 막지 못한다
+  if (tool.split('/').at(-1) !== 'gh') {
     return readonlyTools.includes(tool) ? { ok: true, argv: split.words } : { ok: false, reason: `등록한 읽기 전용 도구(worker.readonly_tools)도 gh 도 아니다: ${tool}` }
   }
   if (group === 'api') return { ok: false, reason: 'gh api 는 옵션으로 쓰기가 되어 돌리지 않는다' }
   if (!group || !Object.hasOwn(GH_READS, group) || !action || !GH_READS[group].includes(action)) {
     return { ok: false, reason: `gh 의 조회 하위 명령이 아니다: gh ${[group, action].filter(Boolean).join(' ')}. 받는 것: ${Object.entries(GH_READS).map(([one, actions]) => `${one} ${actions.join('|')}`).join(', ')}` }
   }
-  const blocked = split.words.find((word) => GH_BLOCKED_FLAGS.some((flag) => word === flag || word.startsWith(`${flag}=`)))
+  // 묶은 짧은 옵션(-cw)의 w 도 --web 이다
+  const blocked = split.words.find((word) => GH_BLOCKED_FLAGS.some((flag) => word === flag || word.startsWith(`${flag}=`)) || /^-[A-Za-z]*w[A-Za-z]*$/.test(word))
   if (blocked) return { ok: false, reason: `gh 의 ${blocked} 는 브라우저를 열거나 끝나지 않아 돌리지 않는다` }
   return { ok: true, argv: split.words }
 }

@@ -275,7 +275,10 @@ export async function finishFollowup(repo: string, pr: number, options: FinishOp
   const lines = [result === 'done' ? `FOLLOWUP-DONE #${pr}` : `FOLLOWUP-ALREADY #${pr}`]
   if (board.startsWith('실패:')) lines.push(`FOLLOWUP-BOARD-FAIL #${pr} ${board.slice('실패:'.length).trim()}`)
   if (options.noFinish) return { result, board, lines, ok: true }
-  const finish = await restartFinish(repo, pr, options.run, options.notMain, item)
+  // 마무리를 띄우다 던져도 목록은 이미 끝났으므로 앞선 결과 줄을 잃지 않게 실패 줄로 바꾼다
+  let finish: { ok: boolean; line: string }
+  try { finish = await restartFinish(repo, pr, options.run, options.notMain, item) }
+  catch (e) { finish = { ok: false, line: `FINISH-START-FAIL ${pr} ${(e as Error).message.replace(/\s+/g, ' ')}` } }
   return { result, board, lines: [...lines, finish.line], ok: finish.ok }
 }
 
