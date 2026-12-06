@@ -141,7 +141,7 @@ type ReadinessSnapshot = { pr: { number: number; head: string; base: string; dra
 | `baseMigrations` | base 의 모듈별 최고 마이그레이션 번호 | git fetch 와 ls-tree. 이 PR 이 더한 마이그레이션이 없으면 읽지 않는다 | light |
 | `mergeable` | `MERGEABLE`, `CONFLICTING`, 그 밖 | gh PR 조회. `UNKNOWN` 이면 20초 간격으로 네 번까지 다시 읽는다 | full |
 | `body` | PR 본문 | gh PR 조회(`body,headRefOid`), 캐시 없음 | full |
-| `integrationFiles` | 통합 테스트 규칙을 볼 바뀐 파일(옛 경로 포함) | REST. 규칙이 없으면 읽지 않는다 | full |
+| `integrationFiles` | 통합 테스트 규칙을 볼 바뀐 파일(옛 경로 포함) | REST. 3000개에 닿으면 `git diff --name-status -M origin/<base>...<head>`. 규칙이 없으면 읽지 않는다 | full |
 | `acceptedCommits` | 통합 테스트 기록의 커밋 가운데 지금 HEAD 로 인정되는 것 | core 의 `integrationCandidates(body, head, needs)` 가 확인이 필요한 커밋만 고르고 lib 가 그 커밋만 git 으로 확인한다(`acceptsVerifiedCommit`) | full |
 | `privateWords` | 본문, 댓글, 리뷰에서 찾은 위치와 읽지 못한 곳 | REST 세 곳. 목록이 비었거나 비공개 저장소면 읽지 않는다 | full |
 

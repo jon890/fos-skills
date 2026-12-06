@@ -26,7 +26,7 @@ import { oneLine } from './output.ts'
 import { commentRows, findingsText, mask, readPrivateWords, redactLine, repoVisibility, textFindings } from './private-words.ts'
 import { NO_LIMIT_MS, run, runAsync } from './proc.ts'
 import type { RunResult } from './proc.ts'
-import { completePullFiles } from './pr-files.ts'
+import { completePullFiles, diffNameStatusArgs, GITHUB_PR_FILES_MAX, parseDiffNameStatus } from './pr-files.ts'
 import { addedPaths } from './reservations.ts'
 import { declinedFindingIds, judgeTrustedBotReviews, loadBotReviewSnapshot } from './review-bot.ts'
 import { specReadError, specTargets } from './spec-targets.ts'
@@ -71,7 +71,10 @@ export const READ_ORDER: readonly FactName[] = [
 ]
 
 type PrFile = { filename: string; previous_filename: string | null; status: string | null }
-type ReadContext = { target: PrTarget; ask: ReadinessAsk; read: ReadOptions; policy: ReadinessPolicy; snapshot: ReadinessSnapshot; files?: PrFile[] | null }
+// filesCapped: API 가 3000개에서 잘렸고 git diff 로 전체를 구하지 못했다. 잘린 목록은 files 에 남기지 않는다.
+type ReadContext = { target: PrTarget; ask: ReadinessAsk; read: ReadOptions; policy: ReadinessPolicy; snapshot: ReadinessSnapshot; files?: PrFile[] | null; filesCapped?: boolean }
+
+const PLAN_FILES_ERROR = '계획 폴더 검사에 필요한 전체 PR 파일 목록을 읽지 못했다'
 
 const fail = (error: string, wait?: string): { ok: false; error: string; wait?: string } => (wait === undefined ? { ok: false, error } : { ok: false, error, wait })
 const nap = (read: ReadOptions, seconds: number): Promise<void> => (read.nap ?? ((s: number) => new Promise((resolve) => setTimeout(resolve, s * 1000))))(seconds)
@@ -157,19 +160,51 @@ function api(c: ReadContext, ...args: string[]): RunResult {
 
 function changedFiles(c: ReadContext): PrFile[] | null {
   if (c.files !== undefined) return c.files
+  const apiFiles = apiChangedFiles(c)
+  if (apiFiles === null) return c.files = null
+  if (apiFiles.length < GITHUB_PR_FILES_MAX) return c.files = apiFiles
+  // pulls files 는 3000개에서 잘린다. 같은 목록을 계획 폴더와 통합 테스트가 쓴다.
+  const full = diffChangedFiles(c)
+  if (full === null) {
+    c.filesCapped = true
+    return c.files = null
+  }
+  return c.files = full
+}
+
+function apiChangedFiles(c: ReadContext): PrFile[] | null {
   const [o, r] = owner(c.target)
   const done = api(c, `repos/${o}/${r}/pulls/${c.target.number}/files?per_page=100`, '--paginate', '--jq',
     '.[] | {filename, previous_filename, status} | @json')
-  if (done.code !== 0) return c.files = null
+  if (done.code !== 0) return null
   try {
     const files: unknown[] = done.stdout.split('\n').filter(Boolean).map((line) => JSON.parse(line))
     if (!files.every((file) => isObject(file) && typeof file.filename === 'string' &&
       (file.previous_filename === null || typeof file.previous_filename === 'string') &&
-      (file.status === null || typeof file.status === 'string'))) return c.files = null
-    return c.files = files as PrFile[]
+      (file.status === null || typeof file.status === 'string'))) return null
+    return files as PrFile[]
   } catch {
-    return c.files = null
+    return null
   }
+}
+
+// PR head 를 받은 뒤 origin/<base>...<head> 의 전체 목록. 명령이 실패하거나 상한보다 짧으면 null.
+// 짧은 diff 는 ref 가 달라 변경이 빠진 것이다. 그 목록으로 통과시키면 3000개 너머의 계획 폴더를 놓친다.
+function diffChangedFiles(c: ReadContext): PrFile[] | null {
+  const { repo, base, head, number, branch, cross } = c.target
+  const gitInRepo = (...args: string[]): RunResult => repoGit(repo, args, { timeoutMs: NO_LIMIT_MS })
+  if (gitInRepo('fetch', '-q', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`).code !== 0) return null
+  const hasHead = (): boolean => gitInRepo('cat-file', '-e', `${head}^{commit}`).code === 0
+  if (!hasHead()) {
+    const spec = cross ? `refs/pull/${number}/head` : branch
+    if (gitInRepo('fetch', '-q', 'origin', spec).code !== 0) return null
+  }
+  if (!hasHead()) return null
+  const diff = gitInRepo(...diffNameStatusArgs(base, head))
+  if (diff.code !== 0) return null
+  const parsed = parseDiffNameStatus(diff.stdout)
+  if (!parsed || parsed.length < GITHUB_PR_FILES_MAX) return null
+  return parsed
 }
 
 // 계획 폴더를 찾는 규칙은 plan 스킬의 planFolderCandidates 하나다. implementation 이 PR 전에 돌리는 plan_folders.ts 도 같은 함수를 쓴다.
@@ -277,9 +312,11 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     if (!got.ok) return fail('PR 본문 또는 HEAD 조회 실패')
     return { ok: true, value: typeof got.data?.body === 'string' ? got.data.body : '', head: String(got.data?.headRefOid ?? '') }
   },
-  // 바뀐 파일은 REST 로 끝까지 읽는다(gh pr view 의 files 는 100개까지다). 이름을 바꾼 파일은 옛 경로도 본다
+  // 바뀐 파일은 REST 로 끝까지 읽는다(gh pr view 의 files 는 100개까지다). 3000개에 닿으면 git diff 로 전체를 구한다.
+  // 이름을 바꾼 파일은 옛 경로도 본다. 잘린 목록은 쓰지 않는다.
   integrationFiles(c) {
     const files = changedFiles(c)
+    if (c.filesCapped) return fail(PLAN_FILES_ERROR)
     return files === null ? fail('통합 테스트 대상 파일 조회 실패')
       : { ok: true, value: files.flatMap((file) => file.previous_filename ? [file.filename, file.previous_filename] : [file.filename]) }
   },
@@ -287,7 +324,7 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     const files = changedFiles(c)
     // 같은 파일 목록을 읽지 못한 이유를 통합 테스트 조건이 냈으면 한 번만 알린다.
     if (files === null && c.snapshot.facts.integrationFiles?.ok === false) return { ok: true, value: [] }
-    if (files === null || files.length >= 3000) return fail('계획 폴더 검사에 필요한 전체 PR 파일 목록을 읽지 못했다')
+    if (files === null) return fail(PLAN_FILES_ERROR)
     const { repo, base } = c.target
     const candidates = await planCandidates(repo, files)
     if (candidates.length === 0) return { ok: true, value: [] }
