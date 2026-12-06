@@ -114,3 +114,63 @@ test('known 으로 준 읽기 함수는 그 값이 필요할 때 한 번만 불�
 test('스레드 기본 명령은 진입 폴더에서 review_threads.ts 로 정규화하지 않고 잇는다(옛 명령과 같은 글자)', () => {
   assert.equal(defaultThreadsCmd('/x/scripts/loop'), `node '/x/scripts/loop/../../../review-fix/scripts/review_threads.ts' list --count "$OWNER" "$REPO" "$PR"`)
 })
+
+function migrationRepo(t: Parameters<typeof tempDir>[1]): string {
+  const repo = setup(t)
+  // 앞 테스트가 ORCH_DIR 을 남기면 이 임시 저장소의 설정을 읽지 않는다
+  const previous = process.env.ORCH_DIR
+  delete process.env.ORCH_DIR
+  t.after(() => {
+    if (previous === undefined) delete process.env.ORCH_DIR
+    else process.env.ORCH_DIR = previous
+  })
+  mkdirSync(join(repo, '.orch'))
+  writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({ migrations: { dirs: { api: 'db/api' } } }))
+  return repo
+}
+
+function noteFiles(count: number): { path: string; changeType: string }[] {
+  return Array.from({ length: count }, (_, i) => ({ path: `notes/${i}.md`, changeType: 'ADDED' }))
+}
+
+test('PR 파일이 100개로 잘리면 101번째 마이그레이션을 다시 읽어 판정에 넣는다', async (t) => {
+  const repo = migrationRepo(t)
+  const capped = noteFiles(100)
+  const rest = [
+    ...capped.map((file) => ({ filename: file.path, status: 'added' })),
+    { filename: 'db/api/V9__hidden.sql', status: 'added' },
+  ]
+  const fake = fakeRun({
+    gh: [
+      { args: ['files,headRefOid'], stdout: `${JSON.stringify({ files: capped, headRefOid: HEAD })}\n` },
+      { args: ['--paginate', 'repos/o/r/pulls/7/files'], stdout: `${JSON.stringify(rest)}\n` },
+    ],
+    git: [
+      { args: ['fetch'], code: 0 },
+      { args: ['ls-tree'], stdout: 'db/api/V2__a.sql\n' },
+    ],
+  })
+  const got = await withRun(fake.run, () => checkReadiness(target(repo), { scope: 'light', only: ['migration'] }))
+  const files = got.snapshot.facts.files
+  assert.equal(files?.ok, true)
+  assert.equal(files?.ok && files.value.includes('db/api/V9__hidden.sql'), true)
+  assert.equal(got.snapshot.facts.baseMigrations?.ok, true)
+  assert.deepEqual(got.reasons, [])
+  assert.equal(ghCalls(fake.calls()).some((line) => line.includes('--paginate')), true)
+})
+
+test('PR 파일이 99개면 마이그레이션 파일 목록을 다시 읽지 않는다', async (t) => {
+  const repo = migrationRepo(t)
+  const capped = noteFiles(99)
+  const fake = fakeRun({
+    gh: [{ args: ['files,headRefOid'], stdout: `${JSON.stringify({ files: capped, headRefOid: HEAD })}\n` }],
+    git: [{ code: 1 }],
+  })
+  const got = await withRun(fake.run, () => checkReadiness(target(repo), { scope: 'light', only: ['migration'] }))
+  const files = got.snapshot.facts.files
+  assert.equal(files?.ok, true)
+  assert.equal(files?.ok && files.value.length, 99)
+  assert.equal(got.snapshot.facts.baseMigrations, undefined)
+  assert.deepEqual(got.reasons, [])
+  assert.equal(ghCalls(fake.calls()).some((line) => line.includes('--paginate')), false)
+})

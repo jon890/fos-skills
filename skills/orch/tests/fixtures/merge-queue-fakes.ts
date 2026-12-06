@@ -14,6 +14,7 @@ process.env.ORCH_PRIVATE_WORDS ??= '/dev/null'
 //   그리고 _behind, _behind_after_update, _api_fails, _rules, _rules_error, _view_fails, _remote_head, _base_head, _ls_remote_fails.
 //   쌓인 PR 칸: _based(`pr list --base` 가 내는 열린 PR 목록. `pr edit <n> --base` 가 그 PR 을 뺀다), _list_fails,
 //   _edit_fails, _user(`api user` 의 login. 기본 me), _visibility(`repo view --json visibility` 의 값. 기본 PUBLIC, _visibility_fails 면 1).
+//   _url(`repo view` 의 url. 기본 https://git.example.com/owner/repo). PR 의 files_rest 가 있으면 pulls/<n>/files 가 그 배열을 그대로 낸다.
 //   비공개 낱말 검사가 읽는 PR 의 글(REST): issue_comments, reviews_rest, review_comments(각 {id, body} 목록. 없으면 빈 목록), comments_fail.
 //   body_view_fails 면 머지 보류를 확인하는 본문 단독 조회가 실패한다.
 //   취소된 체크 판정: _head_runs(실행 목록), _runs, _jobs(id 별 응답), _reruns(다시 돌린 run id), PR 의 after_rerun(다시 돌린 뒤 롤업).
@@ -181,13 +182,14 @@ if (args[0] === 'api') {
     const at = args.indexOf('--jq')
     jq(at >= 0 ? args[at + 1] : '.', pr[key] ?? [])
   }
-  // 바뀐 파일 목록(REST pulls/<n>/files). pr.files 의 path 를 filename 으로 돌려준다
+  // 바뀐 파일 목록(REST pulls/<n>/files). files_rest 가 있으면 그 배열을 그대로 낸다. 없으면 pr.files 의 path 를 filename 으로 바꾼다
   const files = new RegExp('/pulls/([0-9]+)/files').exec(path)
   if (files) {
     const pr = state[files[1]]
     if (pr.files_fail) process.exit(1)
     const at = args.indexOf('--jq')
-    jq(at >= 0 ? args[at + 1] : '.', (pr.files ?? []).map((f) => ({ filename: f.path, status: f.status, ...(f.previous ? { previous_filename: f.previous } : {}) })))
+    const rows = pr.files_rest ?? (pr.files ?? []).map((f) => ({ filename: f.path, status: f.status, ...(f.previous ? { previous_filename: f.previous } : {}) }))
+    jq(at >= 0 ? args[at + 1] : '.', rows)
   }
   const rules = path.includes('/rules/branches/')
   if (rules && state._rules_error) {
@@ -199,7 +201,7 @@ if (args[0] === 'api') {
 }
 if (args[0] === 'repo' && args[1] === 'view') {
   if (state._visibility_fails) process.exit(1)
-  say(JSON.stringify({ visibility: state._visibility ?? 'PUBLIC' }))
+  say(JSON.stringify({ visibility: state._visibility ?? 'PUBLIC', url: state._url ?? 'https://git.example.com/owner/repo' }))
   process.exit(0)
 }
 if (args[0] === 'pr' && args[1] === 'view') {

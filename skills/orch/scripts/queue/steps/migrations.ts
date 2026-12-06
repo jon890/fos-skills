@@ -1,8 +1,10 @@
 // 코디네이터의 큐도 자동 머지와 같은 번호 순서와 base 최고 번호 검사를 쓴다.
+// files 가 100개면 lib/pr-files.ts 가 나머지를 다시 읽는다. 다시 읽지 못하면 그 PR 을 머지하지 않는다.
 import { autoMergeConfig, migrationOf, queueOrder, watchedDirs } from '../../lib/auto-merge.ts'
 import type { Migration, QueueItem } from '../../lib/auto-merge.ts'
 import { loadConfig } from '../../lib/config.ts'
 import { ghJson } from '../../lib/gh.ts'
+import { completePullFiles } from '../../lib/pr-files.ts'
 import { addedPaths } from '../../lib/reservations.ts'
 import { Usage } from './model.ts'
 import type { StepState } from './model.ts'
@@ -53,11 +55,15 @@ export function orderedMigrations(items: QueueItem[], manual: number[][]): { ord
 export function orderQueueMigrations(state: StepState): void {
   const dirs = migrationDirs(state.repoDir)
   if (!Object.keys(dirs).length) return
+  const slug = { current: null as { slug: string; host: string } | null }
   const items = state.o.items.map((item, i) => {
     const pr = Number(item.split(':')[0])
     const read = ghJson<{ files: unknown; state: string }>(['pr', 'view', String(pr), '--json', 'files,state', '--jq', '.'], { cwd: state.repoDir, cache: false })
     if (!read.ok) throw new Usage(`#${pr} 마이그레이션 파일을 읽지 못했다`)
-    return { pr, readyAt: new Date(i).toISOString(), migrations: read.data.state === 'MERGED' ? [] : migrations(read.data.files, dirs) }
+    if (read.data.state === 'MERGED') return { pr, readyAt: new Date(i).toISOString(), migrations: [] }
+    const completed = completePullFiles(state.repoDir, { number: pr, files: read.data.files }, slug)
+    if (!completed.ok) throw new Usage(`#${pr} 마이그레이션 파일을 읽지 못했다: ${completed.error}`)
+    return { pr, readyAt: new Date(i).toISOString(), migrations: migrations(completed.files, dirs) }
   })
   const result = orderedMigrations(items, state.o.chains.map((chain) => chain.map(Number)))
   const byPr = new Map(state.o.items.map((item) => [Number(item.split(':')[0]), item]))

@@ -157,6 +157,37 @@ test('migrations 설정이 없으면 입력 순서를 유지하고 파일 조회
   assert.doesNotMatch(c.log(), /--json files|ls-tree/)
 })
 
+function notes(count: number): { path: string; changeType: string }[] {
+  return Array.from({ length: count }, (_, i) => ({ path: `notes/${i}.md`, changeType: 'ADDED' }))
+}
+
+function restNotes(count: number): { filename: string; status: string }[] {
+  return [
+    ...Array.from({ length: count }, (_, i) => ({ filename: `notes/${i}.md`, status: 'added' })),
+    { filename: 'app/V3__hidden.sql', status: 'added' },
+  ]
+}
+
+test('PR 파일이 100개로 잘리고 101번째가 더 낮은 번호면 그 번호부터 머지한다', { skip: !HAS_TOOLS }, async (t) => {
+  const c = setup(t)
+  c.write({ 1: { ...c.pr(8), files: notes(100), files_rest: restNotes(100) }, 2: c.pr(8) })
+  const result = await c.run('2', '1')
+  assert.equal(result.code, 0, result.stdout + result.stderr)
+  assert.match(result.stdout, /QUEUE-ORDER 1 2/)
+  assert.deepEqual(c.log().match(/^pr merge \d+/gm), ['pr merge 1', 'pr merge 2'])
+  assert.match(c.log(), /pulls\/1\/files$/m)
+})
+
+test('PR 파일이 99개면 잘린 뒤 번호를 만들지 않고 파일 목록을 다시 읽지 않는다', { skip: !HAS_TOOLS }, async (t) => {
+  const c = setup(t)
+  c.write({ 1: { ...c.pr(8), files: notes(99), files_rest: restNotes(99) }, 2: c.pr(8) })
+  const result = await c.run('2', '1')
+  assert.equal(result.code, 0, result.stdout + result.stderr)
+  assert.doesNotMatch(result.stdout, /QUEUE-ORDER/)
+  assert.deepEqual(c.log().match(/^pr merge \d+/gm), ['pr merge 2', 'pr merge 1'])
+  assert.doesNotMatch(c.log(), /pulls\/1\/files$/m)
+})
+
 for (const entry of [[cli], [wrapper, '--no-finish']]) test(`${entry.length === 1 ? '직접 건 큐' : '루프가 쓰는 래퍼'}와 두 번째 큐는 겹쳐 돌지 않는다`, { skip: !HAS_TOOLS }, async (t) => {
   const c = setup(t, false)
   c.write({ 1: c.pr(7) })
