@@ -318,6 +318,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   const capacity = await admitLaunch(repo, {
     command: 'resume', resumeDispatch: dispatchId, spec: readLaunch(repo, dispatchId)?.spec ?? null,
     args: process.argv.slice(2), cwd: process.cwd(),
+    ...(target.kind === 'limited' && target.oldTerminal ? { replaceTerminal: target.oldTerminal } : {}),
   }).catch((error: unknown) => {
     rmSync(join(dir, LOCK), { force: true })
     throw error

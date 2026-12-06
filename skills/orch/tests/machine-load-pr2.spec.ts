@@ -109,3 +109,19 @@ test('이미 집계한 로컬 터미널에 후속 작업을 붙일 때는 자리
   process.env.ORCH_CAPACITY_FORCE = 'open'
   assert.match((await reserveWorker({ workers, reuseTerminal: 'term_other' }) as { reason: string }).reason, /상한 1\/1/)
 })
+
+test('기존 worker 가 닫힌 뒤에도 교체 예약이 같은 자리를 지킨다', async () => {
+  writeFileSync(process.env.ORCH_MACHINE_CONFIG!, JSON.stringify({ capacity: { worker_max: 1 } }))
+  const before = [row('old')]
+  const replacement = await reserveWorker({ workers: async () => before, replaceTerminal: 'term_old', now: () => now })
+  assert.ok('lease' in replacement && replacement.lease && replacement.replacing)
+  const duplicate = await reserveWorker({ workers: async () => before, replaceTerminal: 'term_old', now: () => now })
+  assert.deepEqual(duplicate, { reason: '같은 터미널을 다시 띄우는 중이다' })
+  assert.match((await check([]) as { reason: string }).reason, /상한 1\/1/)
+  replacement.lease.starting()
+  replacement.lease.identify('new')
+  replacement.lease.finish()
+  assert.match((await check([row('new')]) as { reason: string }).reason, /상한 1\/1/)
+  const vacant = await take()
+  vacant.finish()
+})

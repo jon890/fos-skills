@@ -17,6 +17,7 @@ export type LaunchRequest = {
   args: string[]
   cwd: string
   reuseTerminal?: string
+  replaceTerminal?: string
   resumeDispatch?: string
   relaunch?: { turn?: string; providerChanged?: true }
 }
@@ -113,18 +114,18 @@ export async function admitLaunch(
     rows.push(row)
     return { id: row.id, reason: waitingReason(repo, reason ?? '이 저장소에 먼저 등록된 요청이 있다') }
   }
-  if (!replay && !request.reuseTerminal && launchWaits(repo).some((row) => !row.outcome)) {
+  if (!replay && !request.reuseTerminal && !request.replaceTerminal && launchWaits(repo).some((row) => !row.outcome)) {
     const queued = await editLaunchWaits(repo, (rows) => check(rows, null))
     if (queued) return queued
   }
-  const admitted = await reserve({ reuseTerminal: request.reuseTerminal })
+  const admitted = await reserve({ reuseTerminal: request.reuseTerminal, replaceTerminal: request.replaceTerminal })
   if ('reason' in admitted) {
     const queued = await editLaunchWaits(repo, (rows) => check(rows, admitted.reason))
     if (queued) return queued
     throw new Error('대기 요청을 등록하지 못했다')
   }
   try {
-    if (!replay && (admitted.lease === null || !existsSync(join(pathOf('queue', repo), 'launch-wait.json')))) {
+    if (!replay && (admitted.lease === null || admitted.replacing || !existsSync(join(pathOf('queue', repo), 'launch-wait.json')))) {
       return { ...admitted, replayed: false }
     }
     const queued = await editLaunchWaits(repo, (rows) => check(rows, null))

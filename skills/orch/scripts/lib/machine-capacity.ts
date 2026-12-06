@@ -231,7 +231,7 @@ export function describe(o: Observed): string {
 const WORKER_GROWTH_MS = 120_000
 
 type WorkerAllowance = { count: number; raisedAt: number }
-type WorkerStart = { pid: number; identity: string; at: number; growth: boolean; startedAt: number | null; dispatch: string | null }
+type WorkerStart = { pid: number; identity: string; at: number; growth: boolean; startedAt: number | null; dispatch: string | null; replaces?: string }
 
 export type WorkerLease = {
   starting: () => void
@@ -260,8 +260,8 @@ function activeLocalWorkers(rows: WorkerRow[]): WorkerRow[] {
 }
 
 export async function reserveWorker(
-  deps: { observe?: typeof observe; workers?: typeof allWorkers; now?: () => number; reuseTerminal?: string } = {},
-): Promise<{ lease: WorkerLease | null } | { reason: string }> {
+  deps: { observe?: typeof observe; workers?: typeof allWorkers; now?: () => number; reuseTerminal?: string; replaceTerminal?: string } = {},
+): Promise<{ lease: WorkerLease | null; replacing?: true } | { reason: string }> {
   const workers = deps.workers ?? allWorkers
   if (deps.reuseTerminal) {
     try {
@@ -288,7 +288,9 @@ export async function reserveWorker(
       return { reason: error.message }
     }
     const now = (deps.now ?? Date.now)()
-    const active = new Set(activeLocalWorkers(rows).map((row) => row.agentTerminalHandle || row.dispatchId || row))
+    const activeRows = activeLocalWorkers(rows)
+    const active = new Set(activeRows.map((row) => row.agentTerminalHandle || row.dispatchId || row))
+    const terminals = new Set(activeRows.flatMap((row) => [...rowHandles(row)]))
     const listed = new Set(rows.map((row) => row.dispatchId))
     const allowanceFile = join(dir, 'allowance.json')
     const saved = readJson<WorkerAllowance>(allowanceFile)
@@ -296,6 +298,7 @@ export async function reserveWorker(
       ? saved : { count: 0, raisedAt: 0 }
     let pending = 0
     let preparingGrowth = false
+    const replacing = new Set<string>()
     for (const name of readdirSync(dir).filter((name) => name.startsWith('start-') && name.endsWith('.json'))) {
       const file = join(dir, name)
       const start = readJson<WorkerStart>(file)
@@ -309,7 +312,9 @@ export async function reserveWorker(
         allowance.raisedAt = Math.max(allowance.raisedAt, start.startedAt)
       }
       if (!visible && (running || now - Math.max(start.startedAt ?? 0, start.at) < WORKER_GROWTH_MS)) {
-        pending++
+        // 옛 에이전트가 살아 있는 동안 같은 자리를 두 번 세지 않는다. 옛 터미널이 닫히면 예약이 자리를 지킨다.
+        if (!start.replaces || !terminals.has(start.replaces)) pending++
+        if (start.replaces) replacing.add(start.replaces)
         preparingGrowth ||= start.growth && running && !start.dispatch
       } else {
         // 시각을 옮긴 뒤에 예약을 지워 재시도해도 2분 간격이 남는다.
@@ -318,16 +323,23 @@ export async function reserveWorker(
       }
     }
     const occupied = active.size + pending
-    if (occupied >= max) return { reason: `맥 전체 worker 상한 ${occupied}/${max}` }
+    const replaces = deps.replaceTerminal
+    if (replaces && replacing.has(replaces)) return { reason: '같은 터미널을 다시 띄우는 중이다' }
+    const replacement = replaces && terminals.has(replaces) ? replaces : undefined
+    if (occupied + (replacement ? 0 : 1) > max) return { reason: `맥 전체 worker 상한 ${occupied}/${max}` }
     const cooling = preparingGrowth || (allowance.raisedAt > 0 && now - allowance.raisedAt < WORKER_GROWTH_MS)
-    if (cooling && occupied >= allowance.count) return { reason: '맥 전체 worker 수를 늘린 뒤 2분을 기다린다' }
+    if (!replacement && cooling && occupied >= allowance.count) return { reason: '맥 전체 worker 수를 늘린 뒤 2분을 기다린다' }
     const file = join(dir, `start-${randomUUID()}.json`)
     const owner = identity(process.pid)
     if (!owner) throw new Error('띄우기 프로세스를 확인하지 못했다')
-    const start: WorkerStart = { pid: process.pid, identity: owner, at: now, growth: !cooling, startedAt: null, dispatch: null }
+    const start: WorkerStart = {
+      pid: process.pid, identity: owner, at: now, growth: !replacement && !cooling, startedAt: null, dispatch: null,
+      ...(replacement ? { replaces: replacement } : {}),
+    }
     if (start.growth) writeWorkerState(allowanceFile, { count: occupied + 1, raisedAt: now })
     writeWorkerState(file, start)
     return {
+      ...(replacement ? { replacing: true as const } : {}),
       lease: {
         starting() {
           start.startedAt ??= (deps.now ?? Date.now)()

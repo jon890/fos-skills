@@ -36,7 +36,11 @@ if (has('terminal', 'create')) {
   save()
 }
 fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(entry) + '\\n')
-if (has('run-list')) say({ runs: [] })
+if (has('run-list')) say({ runs: s.capacity ? [{ id: s.dispatch.runId }] : [] })
+else if (has('worker-list')) say({
+  scope: { source: 'flag' },
+  workers: s.dispatch.status === 'running' ? [{ dispatchId: s.dispatch.id, workerState: 'ready', agentTerminalHandle: 'term_old' }] : [],
+})
 else if (has('terminal', 'create')) say({ terminal: { handle: s.newHandle } })
 else if (has('terminal', 'list')) say({ terminals: s.terminals.map((t) => t.handle === s.newHandle && go ? { ...t, agentIdentity: s.newIdentity } : t) })
 else if (has('terminal', 'read')) {
@@ -144,6 +148,16 @@ test('맥이 닫히면 기존 dispatch 를 건드리지 않고 재개를 대기 
   const [waiting] = JSON.parse(readFileSync(join(repo, '.orch', 'queue', 'launch-wait.json'), 'utf8'))
   assert.equal(waiting.command, 'resume')
   assert.ok(waiting.args.includes('ctx_old'))
+})
+
+test('상한에 찬 사용 한도 worker 는 옛 터미널을 닫은 뒤 같은 자리에서 재개한다', () => {
+  setState((s) => { s.capacity = true })
+  writeFileSync(join(root, 'machine.json'), JSON.stringify({ capacity: { worker_max: 1 } }))
+  const r = run()
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.match(r.stdout, /^RESUMED ctx_new /m)
+  assert.equal(calls('terminal', 'close')[0].go, false)
+  assert.equal(calls('worker-start')[0].go, true)
 })
 
 // 새 터미널의 셸이 orch 를 못 찾는 조건: worker PATH 에 실행기가 없다. HOME 은 임시 폴더라 ~/.local/bin 사본이 있는지는 테스트가 정한다
