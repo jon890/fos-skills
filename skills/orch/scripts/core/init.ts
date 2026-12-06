@@ -12,6 +12,7 @@
 import { createHash } from 'node:crypto'
 import { REMOVED_CONFIG_KEYS, SECTIONS } from './config.ts'
 import type { Section } from './config.ts'
+import { distinctPaths } from './config-edit.ts'
 import { KEYS, PAIRS, problems } from './config-schema.ts'
 import type { Problem } from './config-schema.ts'
 import { isObject, jsonEqual } from './json.ts'
@@ -238,6 +239,8 @@ export type Plan = {
   base: string | null
   verify: string | null
   formatCommand: string | null
+  // 확인 파일에 적힌 기준 브랜치의 지금 값. 새 공통 지시서를 채울 때 고른 값이 없으면 쓴다
+  baseCurrent: unknown
   specValues: Record<string, string>
   skipped: string[]
   notes: string[]
@@ -248,13 +251,14 @@ const CHOICES: ReadonlyArray<Exclude<Choice, null>> = ['proposed', 'input', 'kee
 // 확인 파일을 읽어 적용할 계획을 만든다. 형식 오류는 errors 에 모은다
 export function planOf(input: unknown, where: { repo: string; orchRoot: string }): { plan: Plan; errors: string[] } {
   const errors: string[] = []
-  const plan: Plan = { changes: [], base: null, verify: null, formatCommand: null, specValues: {}, skipped: [], notes: [] }
+  const plan: Plan = { changes: [], base: null, verify: null, formatCommand: null, baseCurrent: null, specValues: {}, skipped: [], notes: [] }
   if (!isObject(input)) return { plan, errors: ['확인 파일의 최상위는 객체여야 한다'] }
   if (input.format !== CONFIRM_FORMAT) errors.push(`format 은 ${CONFIRM_FORMAT} 이어야 한다`)
   if (input.repo !== where.repo) errors.push(`확인 파일의 저장소(${String(input.repo)})가 지금 저장소(${where.repo})와 다르다`)
   if (input.orch_root !== where.orchRoot) errors.push(`확인 파일의 orch 루트(${String(input.orch_root)})가 지금 루트(${where.orchRoot})와 다르다`)
   if (!isObject(input.state) || typeof input.state.config !== 'string' || typeof input.state.spec !== 'string') errors.push('state 에 config 와 spec 지문이 있어야 한다')
   const required = isObject(input.required) ? input.required : {}
+  if (isObject(required.base_branch)) plan.baseCurrent = required.base_branch.current ?? null
   const titles: Record<ItemKey, string> = { base_branch: '기준 브랜치', required_checks: '필수 CI 체크', verify_command: '검증 명령' }
   for (const key of Object.keys(titles) as ItemKey[]) {
     const item = required[key]
@@ -268,7 +272,7 @@ export function planOf(input: unknown, where: { repo: string; orchRoot: string }
     const value = choice === 'proposed' ? item.proposed : item.value
     const current = item.current ?? undefined
     if (key === 'base_branch') {
-      if (typeof value !== 'string' || !/^[\w./-]+$/.test(value)) { errors.push('required.base_branch.value 는 브랜치 이름이어야 한다'); continue }
+      if (typeof value !== 'string' || !/^[\w./-]+$/.test(value) || value.startsWith('-') || value.includes('..') || value.endsWith('/') || value.endsWith('.lock')) { errors.push('required.base_branch.value 는 브랜치 이름이어야 한다'); continue }
       plan.base = value
       if (!(current === undefined && value === item.fallback) && value !== current) plan.changes.push({ op: 'set', path: 'finish.base_branch', value })
       if (item.fallback !== value) plan.notes.push(`worker 워크트리는 origin/HEAD(${String(item.fallback)}) 에서 만든다. git remote set-head origin ${value} 로 맞춘다`)
@@ -278,7 +282,7 @@ export function planOf(input: unknown, where: { repo: string; orchRoot: string }
       if (!names || names.length === 0 || !names.every((name) => typeof name === 'string' && name !== '')) { errors.push('required.required_checks.value 는 체크 이름 목록이어야 한다'); continue }
       if (!(current === undefined && jsonEqual(names, item.fallback)) && !jsonEqual(names, current)) plan.changes.push({ op: 'set', path: 'queue.required', value: names })
     } else {
-      if (typeof value !== 'string' || !value.trim() || /[\r\n]/.test(value)) { errors.push('required.verify_command.value 는 한 줄 명령이어야 한다'); continue }
+      if (typeof value !== 'string' || !value.trim() || /[\r\n`]/.test(value)) { errors.push('required.verify_command.value 는 백틱 없는 한 줄 명령이어야 한다(공통 지시서에서 백틱으로 감싼다)'); continue }
       plan.verify = value.trim()
     }
   }
@@ -292,9 +296,11 @@ export function planOf(input: unknown, where: { repo: string; orchRoot: string }
     }
     plan.changes.push(change.op === 'set' ? { op: 'set', path: change.path, value: change.value } : { op: 'unset', path: change.path })
   }
-  const paths = plan.changes.map((change) => change.path)
-  const twice = paths.filter((path, i) => paths.indexOf(path) !== i)
-  if (twice.length > 0) errors.push(`같은 경로를 두 번 바꾼다: ${[...new Set(twice)].join(', ')}`)
+  try {
+    distinctPaths(plan.changes.map((change) => change.path.split('.')))
+  } catch (e) {
+    errors.push((e as Error).message)
+  }
   if (input.spec_values !== undefined) {
     if (!isObject(input.spec_values) || !Object.values(input.spec_values).every((v) => typeof v === 'string' && !/[\r\n]/.test(v))) errors.push('spec_values 는 이름에서 한 줄 문자열로 가는 객체여야 한다')
     else {
@@ -328,7 +334,7 @@ export function renderProposal(proposal: Proposal): string {
     for (const c of proposal.cleanup) lines.push(`- ${c.path} = ${JSON.stringify(c.value)}: ${c.reason}`)
   }
   if (proposal.manual.length > 0) {
-    lines.push('', '## 직접 조치할 옛 설정', '')
+    lines.push('', '## 직접 조치할 옛 설정', '', '아래 키는 지우거나 바꾸지 않는다. 다른 설정 변경은 그대로 적용된다.')
     for (const m of proposal.manual) lines.push(`- ${m.path}: ${m.action}`)
   }
   if (proposal.configError || proposal.problems.length > 0) {

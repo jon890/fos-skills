@@ -147,3 +147,49 @@ test('선택이 필요한 항목에 proposed 를 주거나 형식이 틀린 확�
   assert.match(done.stdout, /INIT-INVALID required\.verify_command: 상태가 choose 라 proposed 를 받지 않는다/)
   assert.equal(spec(repo.dir), OLD_SPEC)
 })
+
+test('지운 옛 키가 남아 있어도 관계없는 설정 변경은 적용한다', () => {
+  const repo = makeRepo({}, { orch: { config: { queue: { before: 'backup.sh' } } } })
+  const file = draftWith(repo, '[]', (d) => { d.changes = [{ op: 'set', path: 'queue.method', value: 'squash' }] })
+  const done = initScript(repo, ['--apply', file])
+  assert.equal(done.status, 0, done.stdout + done.stderr)
+  assert.deepEqual(JSON.parse(config(repo.dir)!), { queue: { before: 'backup.sh', method: 'squash' } })
+})
+
+test('기준 브랜치를 유지하면 새 공통 지시서에 설정의 브랜치를 쓴다', () => {
+  const repo = makeRepo({}, { orch: { config: { finish: { base_branch: 'develop' } } } })
+  const file = draftWith(repo, '[]', (d) => {
+    d.required.base_branch.choice = 'keep'
+    d.required.verify_command.choice = 'input'
+    d.required.verify_command.value = 'make test'
+  })
+  assert.equal(initScript(repo, ['--apply', file]).status, 0)
+  const text = spec(repo.dir)!
+  assert.ok(text.includes('`origin/develop` 최신 위에'))
+  assert.ok(text.includes('base 는 develop 이고'))
+})
+
+test('CRLF 와 유니코드 줄 구분자가 든 지시서에서도 verify 줄만 바꾸고 줄바꿈을 지킨다', () => {
+  const text = '- 앞 줄 이어짐\r\n- 검증 명령(`old`)을 실제로 실행한다. <!-- orch-rule: verify -->\r\n- 검증 명령(`other`)을 돈다\r\n'
+  const repo = makeRepo({}, { orch: { spec: text } })
+  const file = draftWith(repo, '[]', (d) => { d.required.verify_command.choice = 'input'; d.required.verify_command.value = 'new' })
+  assert.equal(initScript(repo, ['--apply', file]).status, 0)
+  assert.equal(spec(repo.dir), text.replace('`old`', '`new`'))
+})
+
+test('백틱이 든 명령, 잘못된 브랜치 이름, 겹치는 변경 경로는 확인 파일 오류다', () => {
+  const repo = makeRepo({}, { orch: { config: {} } })
+  const file = draftWith(repo, '[]', (d) => {
+    d.required.verify_command.choice = 'input'
+    d.required.verify_command.value = 'echo `x`'
+    d.required.base_branch.choice = 'input'
+    d.required.base_branch.value = '-x'
+    d.changes = [{ op: 'set', path: 'queue.auto_review.review_checks', value: ['r'] }, { op: 'set', path: 'queue.auto_review', value: {} }]
+  })
+  const done = initScript(repo, ['--apply', file])
+  assert.equal(done.status, 2)
+  assert.match(done.stdout, /verify_command\.value 는 백틱 없는/)
+  assert.match(done.stdout, /base_branch\.value 는 브랜치 이름/)
+  assert.match(done.stdout, /겹치는 경로/)
+  assert.equal(config(repo.dir), '{}\n')
+})

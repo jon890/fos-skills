@@ -54,7 +54,9 @@ export function fillTemplate(template: string, values: Record<string, string | n
 
 // 기존 지시서의 검증 명령만 바꾼 본문. 바꿀 곳을 정하지 못하면 reason 이다
 export function withVerify(text: string, template: string, command: string): { text: string } | { reason: string } {
-  const lines = text.split('\n')
+  // 줄 번호는 ruleBodies 와 verifyCandidates 와 같은 규칙으로 센다. 원래 줄바꿈 문자는 그대로 다시 붙인다
+  const parts = text.split(/(\r\n|[\n\r\u2028\u2029])/)
+  const lines = parts.filter((_, i) => i % 2 === 0)
   const marked = ruleBodies(text).get('verify')
   let row: number
   let mark = ''
@@ -70,8 +72,8 @@ export function withVerify(text: string, template: string, command: string): { t
   }
   const next = withVerifyCommand(lines[row], command)
   if (next === null) return { reason: `${row + 1}줄의 verify 항목에 \`검증 명령(\`...\`)\` 자리가 없다. 명령을 백틱으로 감싸 다시 적용한다` }
-  lines[row] = next + mark
-  return { text: lines.join('\n') }
+  parts[row * 2] = next + mark
+  return { text: parts.join('') }
 }
 
 // 설정 변경을 검사해 다음 값을 만든다. 거절하면 reason 이다
@@ -92,10 +94,12 @@ export function nextConfig(raw: unknown, changes: Change[]): { next: Record<stri
     paths.push(names)
   }
   const before = problems(raw)
-  if (before.length > 0) {
-    const unrelated = paths.filter((names) => !before.some((problem) => touched(problem, [names], PAIRS)))
+  // 지운 키는 핸들러로 옮길 대상이라 위에서 따로 막는다. 그 키가 남아 있다고 관계없는 변경까지 막지 않는다
+  const errors = before.filter((problem) => problem.kind !== 'removed')
+  if (errors.length > 0) {
+    const unrelated = paths.filter((names) => !errors.some((problem) => touched(problem, [names], PAIRS)))
     if (unrelated.length > 0) {
-      return { reason: `설정에 오류가 있어(${before.map((p) => p.path).join(', ')}) 오류를 고치는 변경만 받는다. 받지 않은 변경: ${unrelated.map((n) => n.join('.')).join(', ')}` }
+      return { reason: `설정에 오류가 있어(${errors.map((p) => p.path).join(', ')}) 오류를 고치는 변경만 받는다. 받지 않은 변경: ${unrelated.map((n) => n.join('.')).join(', ')}` }
     }
   }
   const next = structuredClone(raw)
@@ -118,6 +122,8 @@ const read = (file: string): string | null => {
 
 export function applyPlan(repo: string, plan: Plan, opts: { state: { config: string; spec: string }; specFile: string; template: string; tracked: string[]; fallbackBase: string | null }): ApplyResult {
   const lines: string[] = []
+  // 설정 변경 줄은 updateConfig 가 파일을 바꾼 뒤에 낸다
+  const written: string[] = []
   let stale = false
   let failed = false
   const configFile = pathOf('config', repo)
@@ -184,7 +190,7 @@ export function applyPlan(repo: string, plan: Plan, opts: { state: { config: str
       writeSpec()
     }))
   } else {
-    // 설정 파일이 없고 바꿀 것도 없으면 orch 루트를 만들지 않으려고 updateConfig 를 거치지 않는다
+    // 설정 파일이 없고 바꿀 것도 없으면 빈 config.json 을 만들지 않으려고 updateConfig 를 거치지 않는다
     const work = (raw: unknown) => {
       let out: unknown
       underSpecLock(() => {
@@ -196,7 +202,7 @@ export function applyPlan(repo: string, plan: Plan, opts: { state: { config: str
             failed = true
           } else {
             out = next.next
-            for (const change of plan.changes) lines.push(`INIT-APPLIED config ${change.op === 'set' ? `set ${change.path} ${JSON.stringify(change.value)}` : `unset ${change.path}`} (이전: ${JSON.stringify(getAt(raw, change.path.split('.'))) ?? '없음'})`)
+            for (const change of plan.changes) written.push(`INIT-APPLIED config ${change.op === 'set' ? `set ${change.path} ${JSON.stringify(change.value)}` : `unset ${change.path}`} (이전: ${JSON.stringify(getAt(raw, change.path.split('.'))) ?? '없음'})`)
           }
         }
         writeSpec()
@@ -207,6 +213,7 @@ export function applyPlan(repo: string, plan: Plan, opts: { state: { config: str
     else {
       try {
         updateConfig(repo, (raw) => work(raw))
+        lines.push(...written)
       } catch (e) {
         if (!(e instanceof ConfigError)) throw e
         lines.push(`INIT-REJECTED config ${configFile}: ${e.message}`)

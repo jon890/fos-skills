@@ -9,8 +9,9 @@ import { isAbsolute, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { bundleRoot } from '../lib/bundle.ts'
-import { inside } from '../lib/fs.ts'
+import { inside, realPath } from '../lib/fs.ts'
 import { requireMigrated } from '../lib/paths.ts'
+import { LockTimeout } from '../../../../modules/file-lock.ts'
 
 const USAGE = '사용법: orch init [--repo DIR] [--json] [--out <확인 파일>] | orch init [--repo DIR] --apply <확인 파일>'
 const SCRIPTS = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -55,7 +56,8 @@ async function main(argv: string[]): Promise<number> {
     const proposal = core.propose(ev)
     if (values.out !== undefined) {
       const out = resolve(values.out)
-      if (inside(out, ev.workdir) || inside(out, ev.repo)) {
+      const real = realPath(out)
+      if ([ev.workdir, ev.repo, ev.orchRoot].some((root) => inside(out, root) || inside(real, realPath(root)))) {
         process.stderr.write(`orch init: 확인 파일 초안을 저장소 안(${out})에 쓰지 않는다. orch paths tmp 가 만든 폴더를 준다\n`)
         return 2
       }
@@ -81,13 +83,21 @@ async function main(argv: string[]): Promise<number> {
   }
   const apply = await import('../lib/init-apply.ts')
   const template = readFileSync(process.env.SPEC_TEMPLATE || join(bundleRoot(), 'templates', 'spec-common.md'), 'utf8')
-  const result = apply.applyPlan(ev.repo, plan, {
+  let result: ReturnType<typeof apply.applyPlan>
+  try {
+    result = apply.applyPlan(ev.repo, plan, {
     state: (input as { state: { config: string; spec: string } }).state,
     specFile: evidence.specCommonPath(ev.repo),
     template,
     tracked: evidence.trackedFiles(ev.workdir),
-    fallbackBase: ev.originBase,
-  })
+    // 기준 브랜치를 유지하거나 고르지 않았으면 설정의 값, 없으면 origin/HEAD 로 새 지시서를 채운다
+    fallbackBase: typeof plan.baseCurrent === 'string' && plan.baseCurrent ? plan.baseCurrent : ev.originBase,
+    })
+  } catch (e) {
+    if (!(e instanceof LockTimeout)) throw e
+    console.log(`INIT-BUSY 설정이나 공통 지시서를 다른 orch 명령이 쓰고 있다. 잠시 뒤 같은 명령을 다시 실행한다: ${e.message}`)
+    return 1
+  }
   if (result.stale) {
     console.log(`INIT-STALE 확인 파일을 만든 뒤 설정이나 공통 지시서가 바뀌어 아무것도 쓰지 않았다. 아래 새 제안을 다시 확인받는다`)
     process.stdout.write(core.renderProposal(core.propose(evidence.gatherEvidence(dir))))
