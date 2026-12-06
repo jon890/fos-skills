@@ -6,6 +6,7 @@
 //   2. 같은 이름의 파일에 표지가 없으면 사용자 파일로 보고 보존한다(kept-user). Git 이 추적하면 보존한다(kept-tracked)
 //   3. 표지의 지문이 지금 번들과 같으면 쓰지 않는다(unchanged)
 //   4. 임시 파일을 다 쓴 뒤 이름을 바꿔 교체한다(written). 실패하면 이전 파일이 그대로 남고 호출한 쪽이 이유를 알린다
+//   보존과 실패는 지문과 함께 state/config-reference.json 에 남겨 진입점이 같은 지문으로 생성기를 거듭 띄우지 않게 한다
 // 지문과 표지는 lib/config-reference-stamp.ts 가 정한다. 그 모듈은 zod 없이 진입점에서 돈다.
 import { randomUUID } from 'node:crypto'
 import { existsSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -19,7 +20,7 @@ import { withFileLock } from '../../../../modules/file-lock.ts'
 import { atomicWrite } from './fs.ts'
 import { git, mainCheckout } from './git.ts'
 import { ensure, ensureIgnored, orchDir, pathOf } from './paths.ts'
-import { readStamp, referenceStamp, stampLine } from './config-reference-stamp.ts'
+import { markHeld, readStamp, referenceStamp, stampLine } from './config-reference-stamp.ts'
 
 export type RefreshStatus = 'no-root' | 'kept-user' | 'kept-tracked' | 'unchanged' | 'written'
 
@@ -39,10 +40,10 @@ function keyLines(key: string, keyDoc: KeyDoc, comma: boolean): string[] {
 export function renderReference(stamp: { stamp: string; version: string }): string {
   const keys = activeKeys()
   const lines = [
+    stampLine(stamp),
     '// orch 설정 참고 파일이다. orch 가 설치된 플러그인의 기본값으로 만들고 갱신하므로 고치지 않는다.',
     '// 실제 설정(config.json)에는 기본값을 바꿀 키만 둔다. 값은 orch config set 으로 바꾸고, 지금 값과 출처는 orch config show --all 로 본다.',
     '// 주석으로 둔 키는 기본값이 없거나(없음) 저장소와 실행 환경에 따라 정해진다(계산).',
-    stampLine(stamp),
     '{',
   ]
   const sections = SECTIONS.filter((section) => keys.some((entry) => entry.section === section))
@@ -99,11 +100,20 @@ export function refreshReference(repo: string, opts: { scriptsDir: string; creat
   return withFileLock(pathOf('config', repo), () => {
     const found = readStamp(file)
     if (found.kind === 'foreign') return { status: 'kept-user' as const, file }
-    if (tracked(repo, file)) return { status: 'kept-tracked' as const, file }
     const stamp = referenceStamp(opts.scriptsDir)
+    if (tracked(repo, file)) {
+      markHeld(repo, stamp.stamp, 'kept')
+      return { status: 'kept-tracked' as const, file }
+    }
     if (found.kind === 'ours' && found.stamp === stamp.stamp) return { status: 'unchanged' as const, file }
     ensureIgnored(repo)
-    replace(file, renderReference(stamp), opts.rename ?? renameSync)
+    try {
+      replace(file, renderReference(stamp), opts.rename ?? renameSync)
+    } catch (e) {
+      markHeld(repo, stamp.stamp, 'failed')
+      throw e
+    }
+    markHeld(repo, stamp.stamp, null)
     return { status: 'written' as const, file }
   })
 }
@@ -118,7 +128,7 @@ export function keptMessage(status: RefreshStatus, file: string): string | null 
 // ---- orch config show --all 의 행 -------------------------------------------------------------------------------
 //
 // 절마다 검사표의 선언 순서로 키를 보인다. 옛 설정은 값이 있을 때만 행이 되고, 모르는 키와 지운 키도 값이 있으면 행이 된다.
-// 재정의 여부는 JSON 키가 있는지로 정한다. 기본값과 같은 값도 재정의다. 생략은 `(생략)`, 명시한 null 은 `null` 이다.
+// 재정의 여부는 JSON 키가 있는지로 정한다. 기본값과 같은 값도 재정의다. 생략은 `(생략)`, 명시한 null 은 `null` 뒤에 그 키의 null 뜻(nullNote)을 붙인다.
 // 키별 검사에서 틀린 값은 현재 값 뒤에 이유를 붙인다.
 export type ShowRow = { key: string; current: string; default: string; override: string; text: string }
 
@@ -146,7 +156,7 @@ export function showAllRows(raw: unknown, only?: Section): ShowRow[] {
       if (legacy && !has(key)) continue
       rows.push({
         key: `${section}.${key}`,
-        current: has(key) ? `${JSON.stringify(body[key])}${reason(key)}` : '(생략)',
+        current: has(key) ? `${JSON.stringify(body[key])}${body[key] === null && keyDoc.nullNote ? ` (${keyDoc.nullNote})` : ''}${reason(key)}` : '(생략)',
         default: legacy ? '-' : defaultText(keyDoc.default),
         override: has(key) ? (legacy ? '옛 설정' : '재정의') : '-',
         text: legacy ? keyDoc.text : `${keyDoc.text}${fieldDefaults(keyDoc)}`,

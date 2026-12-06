@@ -149,16 +149,20 @@ function capturePattern(name: string, minGroups: number, mode: 'py-or-none' | 'j
 //   value     키를 생략했을 때 읽는 쪽이 쓰는 값
 //   none      기본 동작 자체가 없다. note 가 생략했을 때의 동작이다
 //   computed  저장소 정보나 실행 환경으로 정해진다. note 가 정하는 규칙이다
+// nullNote 는 null 을 받는 키에서 명시한 null 의 뜻이다(대부분 생략과 같다)
 // status 가 legacy 인 키는 호환 안내를 위해서만 받는다. 참고 파일에 넣지 않고, 값이 남아 있으면 show --all 이 note 의 조치를 보여 준다.
 
 export type DefaultInfo = { kind: 'value'; value: unknown } | { kind: 'none'; note: string } | { kind: 'computed'; note: string }
 export type FieldDoc = { text: string; default: DefaultInfo }
-export type KeyDoc = { text: string; default: DefaultInfo; status?: 'legacy'; fields?: Readonly<Record<string, FieldDoc>> }
+export type KeyDoc = { text: string; default: DefaultInfo; status?: 'legacy'; fields?: Readonly<Record<string, FieldDoc>>; nullNote?: string }
 
 const value = (v: unknown): DefaultInfo => ({ kind: 'value', value: v })
 const none = (note: string): DefaultInfo => ({ kind: 'none', note })
 const computed = (note: string): DefaultInfo => ({ kind: 'computed', note })
 const doc = (text: string, def: DefaultInfo, fields?: Record<string, FieldDoc>): KeyDoc => (fields ? { text, default: def, fields } : { text, default: def })
+// null 을 받는 키. note 는 명시한 null 의 뜻이고, show --all 이 현재 값 뒤에 붙인다
+const SAME = '생략과 같다'
+const orNull = (info: KeyDoc, note = SAME): KeyDoc => ({ ...info, nullNote: note })
 const legacy = (text: string): KeyDoc => ({ text, default: none('읽지 않는다'), status: 'legacy' })
 const UNREAD = '읽는 코드가 없다. 지워도 동작이 같다'
 
@@ -397,43 +401,43 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
   },
   docker: Object.fromEntries(DOCKER_KEYS.map((key) => [key, viaConfig('docker', key, dockerRules, DOCKER_DOCS[key])])),
   finish: {
-    repo: zodCheck(textOrNull, doc('마무리할 저장소 경로', computed('명령의 --repo 나 작업 폴더'))),
-    gh_host: zodCheck(textOrNull, doc('gh 에 줄 호스트. github.com 이 아닌 저장소에서만', computed('gh 의 기본 호스트'))),
-    base_branch: zodCheck(textOrNull, doc('머지 뒤 정리의 기준 브랜치', computed('origin/HEAD'))),
-    board_id: zodCheck(textOrNull, doc('마무리할 보드 항목 id', computed('PR 번호나 브랜치로 찾는다'))),
-    board_bin: zodCheck(textOrNull, doc('보드 명령', computed('플러그인의 work-board 명령'))),
-    pid_file: zodCheck(textOrNull, doc('마무리 프로세스의 PID 파일', none('PID 파일을 쓰지 않는다'))),
-    run: zodCheck(textOrNull, doc('worker 를 찾을 Orca Run id', computed('지금 등록된 Run'))),
-    deploy_workflow: zodCheck(textOrNull, doc('배포 워크플로 파일 이름. deploy_branch 와 함께 둔다', none('배포를 기다리지 않는다'))),
-    deploy_branch: zodCheck(textOrNull, doc('배포 워크플로가 도는 브랜치. deploy_workflow 와 함께 둔다', none('배포를 기다리지 않는다'))),
-    task_pattern: zodCheck(capturePattern('finish.task_pattern', 1, 'py-or-none'), doc('PR 제목에서 업무 번호를 뽑는 Python 정규식', none('업무 번호를 뽑지 않는다'))),
-    spec_task_pattern: zodCheck(capturePattern('finish.spec_task_pattern', 1, 'py-or-none'), doc('지시서의 줄에서 업무 번호를 뽑는 Python 정규식', none('남은 지시서를 찾지 않는다'))),
+    repo: zodCheck(textOrNull, orNull(doc('마무리할 저장소 경로', computed('명령의 --repo 나 작업 폴더')))),
+    gh_host: zodCheck(textOrNull, orNull(doc('gh 에 줄 호스트. github.com 이 아닌 저장소에서만', computed('gh 의 기본 호스트')))),
+    base_branch: zodCheck(textOrNull, orNull(doc('머지 뒤 정리의 기준 브랜치', computed('origin/HEAD')))),
+    board_id: zodCheck(textOrNull, orNull(doc('마무리할 보드 항목 id', computed('PR 번호나 브랜치로 찾는다')))),
+    board_bin: zodCheck(textOrNull, orNull(doc('보드 명령', computed('플러그인의 work-board 명령')))),
+    pid_file: zodCheck(textOrNull, orNull(doc('마무리 프로세스의 PID 파일', none('PID 파일을 쓰지 않는다')))),
+    run: zodCheck(textOrNull, orNull(doc('worker 를 찾을 Orca Run id', computed('지금 등록된 Run')))),
+    deploy_workflow: zodCheck(textOrNull, orNull(doc('배포 워크플로 파일 이름. deploy_branch 와 함께 둔다', none('배포를 기다리지 않는다')))),
+    deploy_branch: zodCheck(textOrNull, orNull(doc('배포 워크플로가 도는 브랜치. deploy_workflow 와 함께 둔다', none('배포를 기다리지 않는다')))),
+    task_pattern: zodCheck(capturePattern('finish.task_pattern', 1, 'py-or-none'), orNull(doc('PR 제목에서 업무 번호를 뽑는 Python 정규식', none('업무 번호를 뽑지 않는다')))),
+    spec_task_pattern: zodCheck(capturePattern('finish.spec_task_pattern', 1, 'py-or-none'), orNull(doc('지시서의 줄에서 업무 번호를 뽑는 Python 정규식', none('남은 지시서를 찾지 않는다')))),
     specs_dir: zodCheck(text, doc('지시서 폴더', computed('orch 루트의 specs/'))),
     board: zodCheck(text, doc('보드 파일 경로', computed('Git 루트나 홈의 .orch/board.json'))),
     sweep_arg: zodCheck(z.array(z.string()), doc('정리 명령에 넘길 인자 목록', value([]))),
     complete: zodCheck(bool, doc('true 면 모든 PR 을 판정 없이 업무의 마지막 PR 로 본다', value(false))),
     intermediate: zodCheck(bool, doc('true 면 모든 PR 을 판정 없이 업무의 중간 PR 로 본다', value(false))),
-    merge_timeout: zodCheck(numberLike('finish.merge_timeout', 'positive'), doc('머지 대기 한도(분)', value(180))),
-    deploy_timeout: zodCheck(numberLike('finish.deploy_timeout', 'positive'), doc('배포 대기 한도(분)', value(120))),
-    poll_interval: zodCheck(numberLike('finish.poll_interval', 'positive', TIMER_MAX_SEC), doc('확인 간격(초)', value(60))),
-    worker_done_timeout: zodCheck(numberLike('finish.worker_done_timeout', 'nonnegative'), doc('머지 뒤 worker 의 dispatch 가 끝나기를 기다리는 한도(분). 0 이면 알리기만 한다', value(10))),
+    merge_timeout: zodCheck(numberLike('finish.merge_timeout', 'positive'), orNull(doc('머지 대기 한도(분)', value(180)))),
+    deploy_timeout: zodCheck(numberLike('finish.deploy_timeout', 'positive'), orNull(doc('배포 대기 한도(분)', value(120)))),
+    poll_interval: zodCheck(numberLike('finish.poll_interval', 'positive', TIMER_MAX_SEC), orNull(doc('확인 간격(초)', value(60)))),
+    worker_done_timeout: zodCheck(numberLike('finish.worker_done_timeout', 'nonnegative'), orNull(doc('머지 뒤 worker 의 dispatch 가 끝나기를 기다리는 한도(분). 0 이면 알리기만 한다', value(10)))),
   },
   cleanup: {
-    repo: zodCheck(textOrNull, doc('정리할 저장소', computed('명령의 --repo 나 작업 폴더'))),
-    gh_host: zodCheck(textOrNull, doc('GitHub 호스트', computed('gh 의 기본 호스트'))),
-    run: zodCheck(textOrNull, doc('Orca Run id', computed('지금 등록된 Run'))),
-    orch_dir: zodCheck(textOrNull, doc('orch 작업 폴더', computed('orch 루트'))),
-    previews: zodCheck(textOrNull, doc('함께 정리할 미리보기 폴더. null 이면 보지 않는다', computed('orch 루트의 previews/'))),
-    trash: zodCheck(textOrNull, doc('휴지통 폴더', computed('~/.Trash/orch-cleanup-<날짜>'))),
-    board: zodCheck(textOrNull, doc('보드 파일', computed('Git 루트나 홈의 .orch/board.json'))),
-    data_ext: zodCheck(textOrNull, doc('정리할 데이터 파일 확장자(쉼표로 잇는다)', value('csv,tsv'))),
-    state_days: zodCheck(numberLike('cleanup.state_days', 'nonnegative'), doc('상태 파일의 기준 일수', value(SWEEP_RETENTION_DAYS.state_days))),
-    gh_log_days: zodCheck(numberLike('cleanup.gh_log_days', 'nonnegative'), doc('GitHub 조회 로그의 기준 일수', value(SWEEP_RETENTION_DAYS.gh_log_days))),
-    handoff_days: zodCheck(numberLike('cleanup.handoff_days', 'nonnegative'), doc('handoff 파일의 기준 일수', value(SWEEP_RETENTION_DAYS.handoff_days))),
-    specs_days: zodCheck(numberLike('cleanup.specs_days', 'nonnegative'), doc('지시서의 기준 일수', value(SWEEP_RETENTION_DAYS.specs_days))),
-    queue_days: zodCheck(numberLike('cleanup.queue_days', 'nonnegative'), doc('큐 로그의 기준 일수', value(1))),
-    folder_days: zodCheck(numberLike('cleanup.folder_days', 'nonnegative'), doc('orch 루트 아래 폴더의 기준 일수', value(3))),
-    data_days: zodCheck(numberLike('cleanup.data_days', 'nonnegative'), doc('데이터 파일의 기준 일수', value(1))),
+    repo: zodCheck(textOrNull, orNull(doc('정리할 저장소', computed('명령의 --repo 나 작업 폴더')))),
+    gh_host: zodCheck(textOrNull, orNull(doc('GitHub 호스트', computed('gh 의 기본 호스트')))),
+    run: zodCheck(textOrNull, orNull(doc('Orca Run id', computed('지금 등록된 Run')))),
+    orch_dir: zodCheck(textOrNull, orNull(doc('orch 작업 폴더', computed('orch 루트')))),
+    previews: zodCheck(textOrNull, orNull(doc('함께 정리할 미리보기 폴더. null 이면 보지 않는다', computed('orch 루트의 previews/')), '미리보기 폴더를 보지 않는다')),
+    trash: zodCheck(textOrNull, orNull(doc('휴지통 폴더', computed('~/.Trash/orch-cleanup-<날짜>')))),
+    board: zodCheck(textOrNull, orNull(doc('보드 파일', computed('Git 루트나 홈의 .orch/board.json')))),
+    data_ext: zodCheck(textOrNull, orNull(doc('정리할 데이터 파일 확장자(쉼표로 잇는다)', value('csv,tsv')))),
+    state_days: zodCheck(numberLike('cleanup.state_days', 'nonnegative'), orNull(doc('상태 파일의 기준 일수', value(SWEEP_RETENTION_DAYS.state_days)))),
+    gh_log_days: zodCheck(numberLike('cleanup.gh_log_days', 'nonnegative'), orNull(doc('GitHub 조회 로그의 기준 일수', value(SWEEP_RETENTION_DAYS.gh_log_days)))),
+    handoff_days: zodCheck(numberLike('cleanup.handoff_days', 'nonnegative'), orNull(doc('handoff 파일의 기준 일수', value(SWEEP_RETENTION_DAYS.handoff_days)))),
+    specs_days: zodCheck(numberLike('cleanup.specs_days', 'nonnegative'), orNull(doc('지시서의 기준 일수', value(SWEEP_RETENTION_DAYS.specs_days)))),
+    queue_days: zodCheck(numberLike('cleanup.queue_days', 'nonnegative'), orNull(doc('큐 로그의 기준 일수', value(1)))),
+    folder_days: zodCheck(numberLike('cleanup.folder_days', 'nonnegative'), orNull(doc('orch 루트 아래 폴더의 기준 일수', value(3)))),
+    data_days: zodCheck(numberLike('cleanup.data_days', 'nonnegative'), orNull(doc('데이터 파일의 기준 일수', value(1)))),
     apply: zodCheck(bool, doc('true 면 미리보기 없이 정리를 적용한다', value(false))),
   },
   worker: {

@@ -8,7 +8,8 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { activeKeys, docOf, KEYS } from '../scripts/core/config-schema.ts'
 import type { DefaultInfo } from '../scripts/core/config-schema.ts'
-import { SECTIONS } from '../scripts/core/config.ts'
+import { allowNoChecksOf, SECTIONS } from '../scripts/core/config.ts'
+import { autoAdvanceOf } from '../scripts/core/auto-advance.ts'
 import { refreshSettings } from '../scripts/core/refresh.ts'
 import { EVENTS } from '../scripts/lib/events.ts'
 import { movementSettings } from '../scripts/lib/movement.ts'
@@ -97,4 +98,18 @@ test('명령 스크립트가 인라인으로 읽는 기본값은 검사표와 �
   const lifecycle = source('../scripts/loop/lifecycle.ts')
   assert.match(lifecycle, /plugin\.auto_update === false\) return/)
   assert.equal(valueOf('plugin', 'auto_update'), true)
+})
+
+test('null 을 받는 활성 키는 명시한 null 의 뜻을 적는다', () => {
+  for (const { section, key } of activeKeys()) {
+    const check = KEYS[section][key]
+    if (check.kind !== 'zod') continue
+    const accepts = check.schema.safeParse(null).success
+    assert.equal(Boolean(check.doc.nullNote), accepts, `${section}.${key}: null 을 ${accepts ? '받는데 뜻이 없다' : '받지 않는데 뜻이 있다'}`)
+  }
+})
+
+test('core 판정이 읽는 참거짓 키의 기본값은 빈 설정에서 판정이 내는 값과 같다', () => {
+  assert.equal(valueOf('queue', 'allow_no_checks'), allowNoChecksOf({}))
+  assert.equal(valueOf('board', 'auto_advance'), autoAdvanceOf({}))
 })

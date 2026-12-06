@@ -10,7 +10,7 @@ import { afterEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { activeKeys } from '../scripts/core/config-schema.ts'
 import { parseReference, refreshReference, renderReference } from '../scripts/lib/config-reference.ts'
-import { readStamp, referenceStamp, refreshInChild } from '../scripts/lib/config-reference-stamp.ts'
+import { readStamp, referenceStamp, refreshInChild, RETRY_MS } from '../scripts/lib/config-reference-stamp.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
 const SCRIPTS = fileURLToPath(new URL('../scripts', import.meta.url))
@@ -77,6 +77,9 @@ test('번들 지문이 바뀌면 새 지문으로 다시 쓴다', () => {
   const old = fakeBundle('1.0.0')
   assert.equal(refreshReference(repo, { scriptsDir: old }).status, 'written')
   assert.equal(refreshReference(repo, { scriptsDir: old }).status, 'unchanged')
+  const before = referenceStamp(old).stamp
+  writeFileSync(join(old, 'core', 'a.ts'), 'export const DEFAULT = 2\n')
+  assert.notEqual(referenceStamp(old).stamp, before, '같은 버전이어도 core 파일이 바뀌면 지문이 바뀐다')
   const next = fakeBundle('1.1.0')
   assert.notEqual(referenceStamp(old).stamp, referenceStamp(next).stamp)
   assert.equal(refreshReference(repo, { scriptsDir: next }).status, 'written')
@@ -165,6 +168,8 @@ test('진입점은 orch 루트가 있는 저장소에서 참고 파일을 만들
   assert.equal(machine.status, 0, machine.stderr)
   assert.ok(!existsSync(reference(plain)), '--machine 호출은 저장소 파일을 만들지 않는다')
   const repo = gitRepo()
+  const help = spawnSync(process.execPath, [BIN, 'config', 'show', '--help'], { cwd: repo, env, encoding: 'utf8' })
+  assert.ok(!existsSync(reference(repo)), `도움말 호출은 파일을 만들지 않는다: ${help.stderr}`)
   const shown = spawnSync(process.execPath, [BIN, 'config', 'show'], { cwd: repo, env, encoding: 'utf8' })
   assert.equal(shown.status, 0, shown.stderr)
   assert.ok(existsSync(reference(repo)), shown.stderr)
@@ -172,4 +177,55 @@ test('진입점은 orch 루트가 있는 저장소에서 참고 파일을 만들
   const none = spawnSync(process.execPath, [BIN, 'config', 'show'], { cwd: bare, env, encoding: 'utf8' })
   assert.equal(none.status, 0, none.stderr)
   assert.ok(!existsSync(join(bare, '.orch')), '루트가 없는 저장소에는 만들지 않는다')
+})
+
+const stub = (status: number, calls: string[][]) => ((_cmd: string, args: string[]) => {
+  calls.push(args)
+  return { status, error: undefined }
+}) as unknown as typeof spawnSync
+
+test('생성기가 실패하면 같은 지문으로 일정 시간 다시 띄우지 않고, 시간이 지나면 다시 시도한다', () => {
+  const repo = gitRepo()
+  const bundle = fakeBundle('1.0.0')
+  const calls: string[][] = []
+  const now = Date.now()
+  assert.equal(refreshInChild(repo, bundle, stub(1, calls), now), 'failed')
+  assert.equal(refreshInChild(repo, bundle, stub(1, calls), now + 1000), 'held')
+  assert.equal(calls.length, 1, '실패 직후에는 명령마다 생성기를 띄우지 않는다')
+  assert.equal(refreshInChild(repo, bundle, stub(0, calls), now + RETRY_MS + 1), 'spawned')
+  assert.equal(calls.length, 2)
+})
+
+test('Git 이 추적해 보존한 참고 파일은 번들이 바뀔 때까지 생성기를 다시 띄우지 않는다', () => {
+  const repo = gitRepo()
+  writeFileSync(reference(repo), renderReference({ stamp: 'old', version: '0' }))
+  execFileSync('git', ['add', '-f', '.orch/config.reference.jsonc'], { cwd: repo, env: { ...process.env, ...GIT_ISOLATION } })
+  const bundle = fakeBundle('1.0.0')
+  assert.equal(refreshReference(repo, { scriptsDir: bundle }).status, 'kept-tracked')
+  const calls: string[][] = []
+  assert.equal(refreshInChild(repo, bundle, stub(0, calls), Date.now() + 10 * RETRY_MS), 'held')
+  assert.equal(calls.length, 0)
+  assert.equal(refreshInChild(repo, fakeBundle('2.0.0'), stub(0, calls)), 'spawned', '번들이 바뀌면 다시 확인한다')
+})
+
+test('설치본은 낡은 참고 파일을 갱신하고, 체크아웃 번들은 orch 가 만든 파일을 덮어쓰지 않는다', () => {
+  const repo = gitRepo()
+  writeFileSync(reference(repo), renderReference({ stamp: 'old', version: '0' }))
+  const calls: string[][] = []
+  assert.equal(refreshInChild(repo, fakeBundle('1.0.0'), stub(0, calls)), 'spawned')
+  assert.equal(refreshInChild(repo, SCRIPTS, stub(0, calls)), 'current', '체크아웃은 있는 파일을 그대로 둔다')
+  assert.equal(calls.length, 1)
+})
+
+test('Git 저장소가 아닌 폴더는 .orch 가 있어도 참고 파일을 확인하지 않는다', () => {
+  const plain = realpathSync(mkdtempSync(join(tmpdir(), 'config-reference-plain-')))
+  cleanup.push(plain)
+  mkdirSync(join(plain, '.orch'))
+  const calls: string[][] = []
+  assert.equal(refreshInChild(plain, fakeBundle('1.0.0'), stub(0, calls)), 'no-root')
+  assert.equal(calls.length, 0)
+})
+
+test('표지는 참고 파일의 첫 줄에 있다', () => {
+  assert.match(renderReference({ stamp: 'abc', version: '1' }).split('\n')[0], /^\/\/ orch-config-reference stamp=abc /)
 })

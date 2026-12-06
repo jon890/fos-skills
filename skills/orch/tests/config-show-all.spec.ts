@@ -37,7 +37,7 @@ const row = (stdout: string, key: string) => {
 }
 
 test('show --all 은 다섯 열을 내고 생략, 기본값과 같은 명시 값, 없음, 계산되는 기본값을 구분한다', () => {
-  const repo = repoWith({ queue: { method: 'merge' }, finish: { base_branch: null } })
+  const repo = repoWith({ queue: { method: 'merge' }, finish: { base_branch: null }, cleanup: { previews: null } })
   const result = orch(repo, 'show', '--all')
   assert.equal(result.status, 0, result.stderr)
   assert.match(result.stdout, /^\| 설정 키 \| 현재 값 \| 기본값 \| 재정의 여부 \| 설명 \|$/m)
@@ -45,7 +45,8 @@ test('show --all 은 다섯 열을 내고 생략, 기본값과 같은 명시 값
   assert.deepEqual(row(result.stdout, 'queue.verify_merged_when').slice(0, 4), ['queue.verify_merged_when', '(생략)', '"overlap"', '-'])
   assert.match(row(result.stdout, 'queue.docs_glob')[2], /^없음\(/)
   assert.match(row(result.stdout, 'queue.required')[2], /^계산\(/)
-  assert.deepEqual(row(result.stdout, 'finish.base_branch').slice(1, 4), ['null', '계산(origin/HEAD)', '재정의'], '명시한 null 은 null 로 보인다')
+  assert.deepEqual(row(result.stdout, 'finish.base_branch').slice(1, 4), ['null (생략과 같다)', '계산(origin/HEAD)', '재정의'], '명시한 null 은 그 뜻과 함께 보인다')
+  assert.equal(row(result.stdout, 'cleanup.previews')[1], 'null (미리보기 폴더를 보지 않는다)')
   assert.ok(existsSync(join(repo, '.orch', 'config.reference.jsonc')), 'show --all 은 참고 파일도 맞춘다')
 })
 

@@ -7,16 +7,21 @@
 //   ours     표지가 있다. 지문이 같으면 다시 쓰지 않는다
 //   foreign  같은 이름의 파일에 표지가 없다. 사용자가 쓴 파일로 보고 보존한다
 //   missing  파일이 없다
-// 갱신(refreshInChild): orch 루트가 있을 때만 확인한다. 루트를 새로 만들지 않는다. 낡았거나 없으면 scripts/config/config-reference.ts 를 띄운다.
-//   생성기가 실패해도 부른 명령은 계속한다. 이유는 생성기가 stderr 에 낸다. 다음 호출이 다시 시도한다.
+// 갱신(refreshInChild): Git 저장소이고 orch 루트가 있을 때만 확인한다. 루트를 새로 만들지 않는다. 낡았거나 없으면 scripts/config/config-reference.ts 를 띄운다.
+//   체크아웃 번들(번들 루트에 .git)은 orch 가 만든 파일이 이미 있으면 바꾸지 않는다. 고치는 중인 체크아웃과 설치본이 같은 파일을 번갈아 다시 쓰지 않게 한다.
+//   생성기가 쓰지 않고 끝나면 <orch 루트>/state/config-reference.json 에 { stamp, reason, at } 을 남긴다. 같은 지문이면
+//   reason kept(Git 이 추적해 보존)는 번들이 바뀔 때까지, failed 는 RETRY_MS 동안 다시 띄우지 않는다. 명령마다 생성기를 띄워 느려지지 않게 하려는 것이다.
+//   생성기가 실패해도 부른 명령은 계속한다. 이유는 생성기가 stderr 에 낸다.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { NAMES, orchDir } from './paths.ts'
+import { mainCheckout } from './git.ts'
+import { NAMES, orchDir, pathOf } from './paths.ts'
 
 export const REFERENCE_MARK = 'orch-config-reference'
-const MARK_LINE = new RegExp(`^// ${REFERENCE_MARK} stamp=(\\S+)`, 'm')
+const MARK_LINE = new RegExp(`^// ${REFERENCE_MARK} stamp=(\\S+)`)
+export const RETRY_MS = 10 * 60_000
 
 function pluginVersion(bundle: string): string {
   try {
@@ -61,7 +66,7 @@ export function readStamp(file: string): { kind: 'missing' } | { kind: 'foreign'
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'missing' }
     throw e
   }
-  const match = MARK_LINE.exec(head)
+  const match = MARK_LINE.exec(head.split('\n')[0])
   return match ? { kind: 'ours', stamp: match[1] } : { kind: 'foreign' }
 }
 
@@ -69,14 +74,40 @@ export function stampLine(stamp: { stamp: string; version: string }): string {
   return `// ${REFERENCE_MARK} stamp=${stamp.stamp} version=${stamp.version}`
 }
 
-// 진입점과 상주 루프가 부른다. 던지지 않는다. 돌린 결과(확인만 했는지, 생성기를 띄웠는지)를 돌려준다
-export function refreshInChild(repo: string, scriptsDir: string, spawn: typeof spawnSync = spawnSync): 'no-root' | 'current' | 'foreign' | 'spawned' | 'failed' {
+type Held = { stamp: string; reason: 'kept' | 'failed'; at: number }
+const heldFile = (repo: string) => join(pathOf('state', repo), 'config-reference.json')
+
+// 생성기가 쓰지 않고 끝난 지문을 남기거나(reason) 지운다(null)
+export function markHeld(repo: string, stamp: string, reason: Held['reason'] | null, now = Date.now()): void {
+  const file = heldFile(repo)
+  if (reason === null) return rmSync(file, { force: true })
+  mkdirSync(pathOf('state', repo), { recursive: true })
+  writeFileSync(file, `${JSON.stringify({ stamp, reason, at: now })}\n`)
+}
+
+function held(repo: string, stamp: string, now: number): boolean {
   try {
+    const value = JSON.parse(readFileSync(heldFile(repo), 'utf8')) as Held
+    return value.stamp === stamp && (value.reason === 'kept' || now - value.at < RETRY_MS)
+  } catch {
+    return false
+  }
+}
+
+const isCheckout = (scriptsDir: string) => existsSync(join(resolve(scriptsDir, '..', '..', '..'), '.git'))
+
+// 진입점과 상주 루프가 부른다. 던지지 않는다. 돌린 결과(확인만 했는지, 생성기를 띄웠는지)를 돌려준다
+export function refreshInChild(repo: string, scriptsDir: string, spawn: typeof spawnSync = spawnSync, now = Date.now()): 'no-root' | 'current' | 'foreign' | 'held' | 'spawned' | 'failed' {
+  try {
+    if (!existsSync(join(mainCheckout(repo), '.git'))) return 'no-root'
     const root = orchDir(repo)
     if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) return 'no-root'
     const found = readStamp(join(root, NAMES.reference))
     if (found.kind === 'foreign') return 'foreign'
-    if (found.kind === 'ours' && found.stamp === referenceStamp(scriptsDir).stamp) return 'current'
+    if (found.kind === 'ours' && isCheckout(scriptsDir)) return 'current'
+    const stamp = referenceStamp(scriptsDir).stamp
+    if (found.kind === 'ours' && found.stamp === stamp) return 'current'
+    if (held(repo, stamp, now)) return 'held'
     const env = { ...process.env }
     delete env.ORCH_OUTPUT
     delete env.ORCH_CONTEXT
@@ -86,6 +117,7 @@ export function refreshInChild(repo: string, scriptsDir: string, spawn: typeof s
       timeout: 30_000,
     })
     if (result.error || result.status !== 0) {
+      markHeld(repo, stamp, 'failed', now)
       if (result.error) process.stderr.write(`orch: 설정 참고 파일을 갱신하지 못했다: ${result.error.message}. 다음 orch 실행에서 다시 시도한다\n`)
       return 'failed'
     }
