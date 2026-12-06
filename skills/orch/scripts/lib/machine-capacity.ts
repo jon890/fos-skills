@@ -40,7 +40,7 @@ import { locked } from './flock.ts'
 import { machineDir } from './machine.ts'
 import { workerMax } from './machine-config.ts'
 import { readMemory } from './memory.ts'
-import { allWorkers, LookupError } from './ownership.ts'
+import { allWorkers, LookupError, rowHandles, type WorkerRow } from './ownership.ts'
 import { identity } from './process.ts'
 import { acquireQueueLock, releaseQueueLock } from './queue-lock.ts'
 import { isLive } from './worker-state.ts'
@@ -249,9 +249,29 @@ function writeWorkerState(file: string, value: WorkerAllowance | WorkerStart): v
   }
 }
 
+function activeLocalWorkers(rows: WorkerRow[]): WorkerRow[] {
+  return rows.filter((row) => {
+    const projection = objectOr(row.projection)
+    const host = objectOr(projection.host)
+    if (host.kind && host.kind !== 'local') return false
+    const verdict = objectOr(projection.liveness).verdict
+    return verdict === 'live' || (verdict !== 'exited' && isLive(row))
+  })
+}
+
 export async function reserveWorker(
-  deps: { observe?: typeof observe; workers?: typeof allWorkers; now?: () => number } = {},
-): Promise<{ lease: WorkerLease } | { reason: string }> {
+  deps: { observe?: typeof observe; workers?: typeof allWorkers; now?: () => number; reuseTerminal?: string } = {},
+): Promise<{ lease: WorkerLease | null } | { reason: string }> {
+  const workers = deps.workers ?? allWorkers
+  if (deps.reuseTerminal) {
+    try {
+      const active = activeLocalWorkers(await workers())
+      if (active.some((row) => rowHandles(row).has(deps.reuseTerminal))) return { lease: null }
+    } catch (error) {
+      if (!(error instanceof LookupError)) throw error
+      return { reason: error.message }
+    }
+  }
   const max = workerMax()
   const observed = await (deps.observe ?? observe)()
   if (!observed.open) return { reason: describe(observed) }
@@ -262,20 +282,13 @@ export async function reserveWorker(
   if (!token) return { reason: '다른 worker 띄우기를 확인 중이다' }
   try {
     let rows
-    try { rows = await (deps.workers ?? allWorkers)() }
+    try { rows = await workers() }
     catch (error) {
       if (!(error instanceof LookupError)) throw error
       return { reason: error.message }
     }
     const now = (deps.now ?? Date.now)()
-    const activeRows = rows.filter((row) => {
-      const projection = objectOr(row.projection)
-      const host = objectOr(projection.host)
-      if (host.kind && host.kind !== 'local') return false
-      const verdict = objectOr(projection.liveness).verdict
-      return verdict === 'live' || (verdict !== 'exited' && isLive(row))
-    })
-    const active = new Set(activeRows.map((row) => row.agentTerminalHandle || row.dispatchId || row))
+    const active = new Set(activeLocalWorkers(rows).map((row) => row.agentTerminalHandle || row.dispatchId || row))
     const listed = new Set(rows.map((row) => row.dispatchId))
     const allowanceFile = join(dir, 'allowance.json')
     const saved = readJson<WorkerAllowance>(allowanceFile)

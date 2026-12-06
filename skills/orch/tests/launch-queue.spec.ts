@@ -6,6 +6,7 @@ import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 import { admitLaunch, dropLaunchWait, editLaunchWaits, launchWaits, WAIT_NOTICE_MS, type LaunchRequest } from '../scripts/lib/launch-queue.ts'
+import { reserveWorker } from '../scripts/lib/machine-capacity.ts'
 import { runAsync, scriptCommand } from '../scripts/lib/proc.ts'
 import { acquireQueueLock, releaseQueueLock } from '../scripts/lib/queue-lock.ts'
 import { retryLaunchWaits } from '../scripts/loop/steps/launch-queue.ts'
@@ -139,6 +140,16 @@ test('맥 잠금 경쟁은 대기 목록에 서고 같은 지시서를 다시 �
   }
 })
 
+test('새로 띄우기를 기다리는 요청이 있어도 활성 터미널에 후속 작업을 붙일 수 있다', async () => {
+  const first = await admitLaunch(repo, request('first'))
+  assert.ok('id' in first)
+  const continuation = await admitLaunch(repo, { ...request('continue'), reuseTerminal: 'term_live' }, (deps) =>
+    reserveWorker({ ...deps, workers: async () => [{ dispatchId: 'ctx_live', agentTerminalHandle: 'term_live', workerState: 'ready' }] }),
+  )
+  assert.deepEqual(continuation, { lease: null, replayed: false })
+  assert.deepEqual(launchWaits(repo).map((row) => row.id), [first.id])
+})
+
 test('루프 재시작 뒤 같은 PID 를 쓴 다른 프로세스는 앞 실행으로 보지 않는다', async () => {
   await admitLaunch(repo, request('stale'))
   await editLaunchWaits(repo, (rows) => Object.assign(rows[0], {
@@ -217,7 +228,7 @@ console.log(JSON.stringify({ ok: true, result }))
     ORCH_WORKER_CODEX_HOME: '',
     ORCA_CLAUDE_PROFILES: join(root, 'no-profiles'),
     PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH}`,
-  })
+  }
   const script = fileURLToPath(new URL('../scripts/worker/launch-worker.ts', import.meta.url))
   const args = ['--worktree', repo, '--spec', spec, '--run', 'run_a', '--',
     '--agent', 'claude', '--model', 'claude-opus-5-5', '--effort', 'medium']
@@ -231,7 +242,7 @@ console.log(JSON.stringify({ ok: true, result }))
   const scripts = fileURLToPath(new URL('../scripts', import.meta.url))
   const listed = await runAsync(scriptCommand(cli, ['worker', 'wait-list', '--repo', repo, '--json']), {
     cwd: repo, env: { ...fakeEnv, ORCH_SCRIPTS_DIR: scripts },
-  }
+  })
   assert.equal(listed.code, 0, listed.stdout + listed.stderr)
   assert.deepEqual(JSON.parse(listed.stdout), launchWaits(repo))
   const loop = fileURLToPath(new URL('../scripts/loop/orch-loop.ts', import.meta.url))

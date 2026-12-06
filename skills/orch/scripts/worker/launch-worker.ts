@@ -1234,13 +1234,14 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     const providerChanged = process.env.ORCH_RELAUNCH_PROVIDER_CHANGED === '1'
     const capacity = await admitLaunch(retryRepo, {
       command: 'launch', spec: realPath(a.spec), args: argv, cwd: process.cwd(),
+      ...(reusedTerminal ? { reuseTerminal: reusedTerminal } : {}),
       ...(turn || providerChanged ? { relaunch: { ...(turn ? { turn } : {}), ...(providerChanged ? { providerChanged } : {}) } } : {}),
     })
     if ('id' in capacity) {
       out(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}`)
       return 0
     }
-    admission.lease = capacity.lease
+    admission.lease = capacity.lease ?? undefined
     replayed = capacity.replayed
   }
   const reserved = await reserveNumbers(a, retryRepo, execute)

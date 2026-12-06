@@ -327,7 +327,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     emit(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}`)
     return 0
   }
-  admission.lease = capacity.lease
+  admission.lease = capacity.lease ?? undefined
   const started = Date.now()
   const deadline = started + timeoutMs
   const again = `${orchWord()} worker resume --dispatch ${shQuote(dispatchId)}`
@@ -375,7 +375,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     // 5. 출발 신호
     // 내용은 이번 실행의 nonce 다. 앞 실행의 고아 실행기는 이 go 로 출발하지 않는다
     stage = 'start-agent'
-    admission.lease.starting()
+    admission.lease?.starting()
     writeFileSync(join(dir, GO), nonce)
     // 6. 에이전트 준비
     const ready = await waitAgent(fresh, target.agent, deadline)
@@ -409,7 +409,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   }
   const result = objectOr(receipt.result)
   const newDispatch = text(objectOr(result.dispatch).id) || text(result.dispatchId) || text(objectOr(result.worker).dispatchId)
-  if (newDispatch) admission.lease.identify(newDispatch)
+  if (newDispatch) admission.lease?.identify(newDispatch)
   if (linked.code !== 0 || receipt.ok !== true || !newDispatch) {
     // receipt 의 잔여 자원과 request id 를 자르지 않는다(adopt-sessions, launch-worker 와 같다)
     const detail = `${linked.stdout} ${linked.stderr}`.trim().replace(/\s+/g, ' ')

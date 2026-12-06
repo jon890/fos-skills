@@ -56,7 +56,7 @@ if (joined.length) {
   process.exit(1)
 }
 if (state.main_guard && is('orchestration', 'run-list')) out({ runs: [{ id: 'main', coordinator_handle: 'tm' }] })
-if (is('orchestration', 'run-list')) out({ runs: [] })
+if (is('orchestration', 'run-list')) out({ runs: state.capacity_runs || [] })
 if (state.main_guard && is('orchestration', 'run-current')) out({ run: { id: 'other' } })
 if (state.main_guard && is('orchestration', 'send')) out({ message: { id: 'notice' } })
 if (is('account', 'list')) {
@@ -1599,6 +1599,21 @@ describe('띄우기', () => {
       const r = launch(['--worktree', worktree, '--', '--terminal', 'term_old'])
       assert.equal(r.code, 0, both(r))
       assert.equal(JSON.parse(readFileSync(recordOf('ctx_1'), 'utf8')).terminal, 'term_old')
+    })
+
+    test('기존 활성 터미널은 맥 상태가 닫히고 상한에 차도 이어 쓴다', () => {
+      env.ORCH_CAPACITY_FORCE = 'memory'
+      writeFileSync(env.ORCH_MACHINE_CONFIG!, JSON.stringify({ capacity: { worker_max: 1 } }))
+      state({
+        capacity_runs: [{ id: 'other_run' }],
+        workers: [{ dispatchId: 'ctx_old', workerState: 'ready', agentTerminalHandle: 'term_old' }],
+        next_ids: ['ctx_1'], terminals: [{ handle: 'term_old', worktreePath: worktree }],
+        dispatches: { ctx_1: shown('input_accepted') },
+      })
+      const r = launch(['--worktree', worktree, '--', '--terminal', 'term_old'])
+      assert.equal(r.code, 0, both(r))
+      assert.match(r.stdout, /^LAUNCHED ctx_1 /m)
+      assert.match(lines('orca orchestration worker-start')[0], /--terminal term_old/)
     })
 
     test('기록하지 못해도 LAUNCHED 와 종료 코드는 그대로다', () => {

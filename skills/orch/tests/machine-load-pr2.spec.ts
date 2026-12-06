@@ -35,6 +35,7 @@ const check = (rows: ReturnType<typeof row>[] = []) =>
 async function take(result = check()): Promise<WorkerLease> {
   const got = await result
   assert.ok('lease' in got, JSON.stringify(got))
+  assert.ok(got.lease)
   return got.lease
 }
 
@@ -97,4 +98,14 @@ test('프로세스가 사라진 시작 예약은 2분 뒤 회수한다', async (
   now += 120_000
   const next = await take()
   next.finish()
+})
+
+test('이미 집계한 로컬 터미널에 후속 작업을 붙일 때는 자리를 새로 쓰지 않는다', async () => {
+  writeFileSync(process.env.ORCH_MACHINE_CONFIG!, JSON.stringify({ capacity: { worker_max: 1 } }))
+  const workers = async () => [row('old')]
+  process.env.ORCH_CAPACITY_FORCE = 'memory'
+  assert.deepEqual(await reserveWorker({ workers, reuseTerminal: 'term_old' }), { lease: null })
+  assert.match((await reserveWorker({ workers, reuseTerminal: 'term_other' }) as { reason: string }).reason, /메모리/)
+  process.env.ORCH_CAPACITY_FORCE = 'open'
+  assert.match((await reserveWorker({ workers, reuseTerminal: 'term_other' }) as { reason: string }).reason, /상한 1\/1/)
 })
