@@ -1,0 +1,3 @@
+통과 scripts/tests/run-tests.spec.ts 30.0s
+통과 plugin test 20.0s
+결과: 통과 2, 실패 0, 전체 2, 걸린 시간 311.9s, shard 2/2

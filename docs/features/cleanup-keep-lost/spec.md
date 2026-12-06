@@ -22,6 +22,7 @@ Mac 재부팅이나 Orca 재시작으로 끊긴 worker 의 워크트리와 지�
 범위 밖:
 
 - 오류로 끝난 failed dispatch. 지금처럼 끝난 것으로 본다.
+  에이전트 프로세스가 끝나 닫힌 것(`process_exited`)은 2026-12-06 부터 오류가 아니라 끊김으로 본다([machine-load 스펙](../machine-load/spec.md) REQ10).
 - 끊긴 worker 를 자동으로 다시 띄우는 것.
 
 ## 요구사항과 인수 조건

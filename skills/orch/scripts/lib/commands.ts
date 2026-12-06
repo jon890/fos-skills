@@ -197,6 +197,9 @@ const ROWS: Row[] = [
   { group: 'board', verb: 'approval list', script: 'board/board-approval.ts', prepend: ['list'], context: ['repo'], usage: 'orch board approval list [--full]' },
   { group: 'board', verb: 'approval cancel', script: 'board/board-approval.ts', prepend: ['cancel'], context: ['repo'], usage: 'orch board approval cancel <id> [--reason <이유>]' },
   { group: 'board', verb: 'approval check', script: 'board/board-approval.ts', prepend: ['check'], context: ['repo'], usage: 'orch board approval check <id> [--version <버전>]' },
+  { group: 'board', verb: 'claim', script: 'board/board-claim.ts', prepend: ['claim'], context: ['repo'], usage: 'orch board claim <항목> [--check]' },
+  { group: 'board', verb: 'unclaim', script: 'board/board-claim.ts', prepend: ['unclaim'], context: ['repo'], usage: 'orch board unclaim <항목>' },
+  { group: 'board', verb: 'handoff', script: 'board/board-handoff.ts', context: ['repo', 'run'], usage: 'orch board handoff <항목> --on <환경> --summary <글> | orch board handoff --sync' },
   { group: 'board', verb: 'sync', script: 'board/board-sync.ts', context: ['repo'], legacy: { name: 'board-sync', flags: [] }, usage: 'orch board sync' },
   { group: 'board', verb: 'release', script: 'board/board-release.ts', context: ['repo'], legacy: { name: 'board-release', flags: [] }, usage: 'orch board release --pr <N>' },
   { group: 'board', verb: 'follow', script: 'board/board-follow.ts', context: ['repo', 'run'], usage: 'orch board follow [--dry-run] [--since <커밋>]' },
@@ -247,6 +250,10 @@ const ROWS: Row[] = [
       legacy: { name: 'study-candidates', flags: [verb] }, usage: `orch study ${verb}`,
     }),
   ),
+  // test-times. 테스트 시간 기록(lib/test-times.ts). record 는 로컬 전체 실행기(scripts/run-tests.ts)가 부른다
+  { group: 'test-times', verb: 'record', script: 'test-times/orch-test-times.ts', prepend: ['record'], context: ['repo'], usage: 'orch test-times record (--probe | --source local --summary <파일> [--machine <JSON>] | --source ci --run-id <ID> --summary <파일>… [--format run-tests|junit])' },
+  { group: 'test-times', verb: 'top', script: 'test-times/orch-test-times.ts', prepend: ['top'], context: ['repo'], usage: 'orch test-times top [--limit N]' },
+  { group: 'test-times', verb: 'check', script: 'test-times/orch-test-times.ts', prepend: ['check'], context: ['repo'], usage: 'orch test-times check' },
   // spec
   { group: 'spec', verb: 'lint', script: 'spec/spec-lint.ts', context: ['repo'], legacy: { name: 'spec-lint', flags: [] }, usage: 'orch spec lint' },
   { group: 'spec', verb: 'review', script: 'spec/review-spec.ts', positional: { flag: '--pr', repeat: false, required: true, what: 'PR 번호' }, context: ['repo', 'specs-dir'], usage: 'orch spec review <PR> [--out <파일>] [--impl-agent claude|codex] [--review-worker] [--force]' },

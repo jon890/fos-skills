@@ -35,8 +35,10 @@ import {
   isFeedbackReviewer,
   MIGRATIONS_KEYS,
   REMOVED_CONFIG_KEYS,
+  REMOTE_KEYS,
   RETIRED_DRAFT_CI_EVENTS,
   SECTIONS,
+  TEST_TIMES_KEYS,
 } from './config.ts'
 import type { Config, Section } from './config.ts'
 import { contractSettings } from './contracts.ts'
@@ -50,6 +52,8 @@ import { groupMap } from './overlap.ts'
 import { joined, sharedGroupsOf } from './refresh.ts'
 import { pyRegExp } from './regexp.ts'
 import { adrDirs } from './reservations.ts'
+import { remoteSettings } from './remote.ts'
+import { testTimesSettings } from './test-times.ts'
 
 export type ProblemKind = 'structure' | 'unknown' | 'removed' | 'value' | 'pair'
 export type Problem = { path: string; reason: string; kind: ProblemKind }
@@ -358,11 +362,31 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     // 교대 등급에서 차례 대신 쓸 제공자. 읽는 쪽은 worker/launch-worker.ts 의 decideSettings 다
     prefer_provider: zodCheck(z.enum(['claude', 'codex'])),
   },
+  // samples 와 min_samples 의 크기 비교는 짝 규칙이 본다. 키별 검사는 짝 키에 통과하는 값을 채워 부른다
+  test_times: Object.fromEntries(TEST_TIMES_KEYS.map((key) => [key, viaConfig('test_times', key, testTimesSettings, undefined,
+    key === 'min_samples' ? { samples: Number.MAX_SAFE_INTEGER } : key === 'samples' ? { min_samples: 1 } : {})])),
   inbox: {
     enabled: zodCheck(bool),
     dooray: zodCheck(inboxAdapter),
     slack: zodCheck(inboxAdapter),
   },
+  // 키마다 짝 키(host, commands)에 통과하는 값을 채워 core/remote.ts 의 remoteSettings 로 판정한다. 둘이 함께 있는지는 짝 규칙이 본다
+  remote: Object.fromEntries(
+    REMOTE_KEYS.map((key) => [
+      key,
+      {
+        kind: 'core',
+        check: (value: unknown) => {
+          try {
+            remoteSettings({ host: 'h', commands: ['x'], [key]: value })
+            return []
+          } catch (e) {
+            return asProblem(`remote.${key}`, e)
+          }
+        },
+      } satisfies Check,
+    ]),
+  ),
 }
 
 // ---- 짝 규칙 ----------------------------------------------------------------------------------------------
@@ -371,6 +395,12 @@ const present = (body: Record<string, unknown>, key: string) => body[key] !== un
 const filled = (body: Record<string, unknown>, key: string) => typeof body[key] === 'string' && body[key] !== ''
 
 export const PAIRS: Readonly<Partial<Record<Section, readonly Pair[]>>> = {
+  remote: [
+    {
+      keys: REMOTE_KEYS,
+      check: (body) => (Object.keys(body).length > 0 && (!present(body, 'host') || !present(body, 'commands')) ? 'remote 절을 두면 host 와 commands 가 함께 있어야 한다' : null),
+    },
+  ],
   contracts: [
     {
       keys: ['merge_command', 'paths'],
@@ -385,6 +415,16 @@ export const PAIRS: Readonly<Partial<Record<Section, readonly Pair[]>>> = {
     {
       keys: ['complete', 'intermediate'],
       check: (body) => (body.complete === true && body.intermediate === true ? 'complete 와 intermediate 는 함께 true 일 수 없다' : null),
+    },
+  ],
+  test_times: [
+    {
+      keys: ['samples', 'min_samples'],
+      check: (body) => {
+        const samples = (body.samples as number | undefined) ?? 5
+        const min = (body.min_samples as number | undefined) ?? 3
+        return min > samples ? `min_samples(${min}) 가 samples(${samples}) 보다 클 수 없다. 한쪽을 빼면 기본값 3, 5 와 비교한다` : null
+      },
     },
   ],
   queue: [

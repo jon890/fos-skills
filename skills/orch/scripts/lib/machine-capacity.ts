@@ -9,7 +9,7 @@
 //     load      판단에 쓰지 않는다. 기준을 다시 정할 근거로 기록에만 남긴다
 //
 // 판단(decide)
-//     닫힘에서 열림  창이 60초 이상이고 CPU 여유 OPEN_CPU(30) 이상이고 메모리 free MEM(35) 이상
+//     닫힘에서 열림  창이 60초 이상(또는 짧은 측정, 아래 observe)이고 CPU 여유 OPEN_CPU(30) 이상이고 메모리 free MEM(35) 이상
 //     열림에서 닫힘  CPU 여유 CLOSE_CPU(15) 미만(까닭 cpu)이거나 메모리 free MEM 미만(까닭 memory)
 //     그 밖          직전 상태를 유지한다. 닫힘을 유지할 때 까닭은 지금 값으로 다시 정한다
 //     까닭은 메모리를 먼저 본다. 둘 다 모자라면 memory 다
@@ -20,13 +20,15 @@
 //     samples.json  최근 3분 표본 [{ at, boot, busy, idle }]. 부팅 시각이 지금과 다른 표본은 버린다(재부팅하면 누적값이 처음부터 다시 센다)
 //     state.json    { open, changedAt, reason, lastSampleAt }
 //     last.json     직전 판단 { at, observed }. 3초 안에 다시 부르면 재지 않고 이것을 낸다
-//     log.jsonl     판단마다 { at, open, reason, cpuIdlePct, memFreePct, load1, windowSec } 한 줄. 하루 지난 줄은 한 시간에 한 번 지운다
+//     log.jsonl     판단마다 { at, open, reason, cpuIdlePct, memFreePct, load1, windowSec, shortCheck? } 한 줄. 하루 지난 줄은 한 시간에 한 번 지운다
 //     깨진 파일은 지우고 닫힘에서 다시 시작한다. 잘못 열리는 쪽보다 늦게 열리는 쪽이 안전하다
 //
 // 테스트: ORCH_CAPACITY_FORCE 가 open, cpu, memory 가운데 하나면 재지 않고 그 상태를 낸다(파일도 쓰지 않는다)
 //
 // observe(now, deps)
-//     표본이 하나뿐이면 잠금을 풀고 1초 뒤 하나를 더 잰다. 대기열 잠금(queue.lock) 안에서 부르지 않는다.
+//     남은 표본이 없으면(부르는 간격이 3분을 넘거나 첫 호출) 잠금을 풀고 5초씩 두 번 재서, 두 측정의 낮은 여유를 60초 창 대신 쓴다.
+//     상주 루프처럼 몇 분 간격으로만 불러도 열릴 수 있게 하려는 것이다. 이때 log.jsonl 줄에 shortCheck: true 가 붙는다.
+//     남은 표본이 있으면 짧은 측정 없이 60초 창을 기다린다. 대기열 잠금(queue.lock) 안에서 부르지 않는다.
 //     메모리를 읽지 못하면 메모리 free 를 0 으로 보아 닫힌다.
 // reserveWorker(deps)
 //     맥 전체 worker 상한과 증원 간격을 확인하고 Orca 목록에 반영되기 전까지 한 자리를 예약한다.
@@ -48,11 +50,14 @@ import { isLive } from './worker-state.ts'
 export type Reason = 'cpu' | 'memory' | null
 export type State = { open: boolean; changedAt: number; reason: Reason; lastSampleAt: number }
 export type Sample = { at: number; boot: number; busy: number; idle: number }
-export type Observed = { open: boolean; reason: Reason; cpuIdlePct: number; memFreePct: number; load1: number; windowSec: number }
+// shortCheck 는 60초 창 대신 짧은 두 번의 측정으로 판단했을 때만 true 로 붙는다
+export type Observed = { open: boolean; reason: Reason; cpuIdlePct: number; memFreePct: number; load1: number; windowSec: number; shortCheck?: true }
 
 export const WINDOW_SEC = 60
 export const STALE_SEC = 120
 const KEEP_SEC = 180
+// 남은 표본이 없을 때 한 번 재는 길이. 두 번 잰다
+const SHORT_MS = 5000
 const LOG_KEEP_MS = 24 * 3600 * 1000
 const LOG_PRUNE_MS = 3600 * 1000
 // 직전 판단을 다시 쓰는 시간. 검사 대기열은 5초마다 부른다
@@ -79,7 +84,8 @@ export function cpuIdlePct(older: Sample, newer: Sample): number {
   return total > 0 ? Math.max(0, Math.min(100, (idle / total) * 100)) : 0
 }
 
-export type Input = { cpuIdlePct: number; memFreePct: number; windowSec: number; lastSampleAgeSec: number }
+// shortCheck 가 true 면 60초 창 대신 짧은 두 번의 측정을 쓴 값이라 창 길이를 보지 않는다
+export type Input = { cpuIdlePct: number; memFreePct: number; windowSec: number; lastSampleAgeSec: number; shortCheck?: boolean }
 
 export function decide(prev: State | null, input: Input, now: number, limits = thresholds()): State {
   const wasOpen = prev !== null && input.lastSampleAgeSec <= STALE_SEC && prev.open
@@ -87,7 +93,7 @@ export function decide(prev: State | null, input: Input, now: number, limits = t
   const memLow = input.memFreePct < limits.mem
   let open = wasOpen
   if (wasOpen && (cpuLow || memLow)) open = false
-  else if (!wasOpen && input.windowSec >= WINDOW_SEC && input.cpuIdlePct >= limits.openCpu && !memLow) open = true
+  else if (!wasOpen && (input.windowSec >= WINDOW_SEC || input.shortCheck === true) && input.cpuIdlePct >= limits.openCpu && !memLow) open = true
   let reason: Reason = null
   // 메모리를 먼저 본다. 메모리로 닫혔으면 30분 넘기기(heavy-slot)가 건너뛰지 않는다
   if (!open) {
@@ -106,6 +112,8 @@ export type Deps = {
   boot?: () => number
   load?: () => number
   sleep?: (ms: number) => Promise<void>
+  // 짧은 측정의 표본 시각. 테스트가 대기 없이 시각만 옮길 때 넘긴다
+  clock?: () => number
 }
 
 function cpuTimes(): { busy: number; idle: number } {
@@ -174,25 +182,39 @@ export async function observe(now = Date.now(), deps: Deps = {}): Promise<Observ
   if (recent && typeof recent.at === 'number' && now >= recent.at && now - recent.at < REUSE_MS && recent.observed) return recent.observed
   let samples = await locked(lock, () => addSample(dir, take(now)))
   let at = now
+  let idlePct: number
+  let windowSec: number
+  let shortCheck = false
   if (samples.length < 2) {
-    await (deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))))(1000)
-    at = deps.sleep ? now + 1000 : Date.now()
-    samples = await locked(lock, () => addSample(dir, take(at)))
+    // 남은 표본이 없으면(부르는 간격이 3분을 넘거나 첫 호출) 60초 창을 만들 수 없다. 그 자리에서 5초씩 두 번 재서 창 대신 쓴다.
+    // 두 측정의 낮은 여유를 쓴다. 한 번만 한가해도 열리지 않게 하려는 것이다
+    const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+    const measured = [samples[0]]
+    for (let i = 1; i <= 2; i++) {
+      await sleep(SHORT_MS)
+      at = (deps.clock ?? Date.now)()
+      samples = await locked(lock, () => addSample(dir, take(at)))
+      measured.push(samples[samples.length - 1])
+    }
+    idlePct = Math.min(cpuIdlePct(measured[0], measured[1]), cpuIdlePct(measured[1], measured[2]))
+    windowSec = (measured[2].at - measured[0].at) / 1000
+    shortCheck = true
+  } else {
+    const newest = samples[samples.length - 1]
+    const windowed = samples.filter((s) => newest.at - s.at >= WINDOW_SEC * 1000)
+    const older = windowed.length > 0 ? windowed[windowed.length - 1] : samples[0]
+    windowSec = (newest.at - older.at) / 1000
+    idlePct = cpuIdlePct(older, newest)
   }
-  const newest = samples[samples.length - 1]
-  const windowed = samples.filter((s) => newest.at - s.at >= WINDOW_SEC * 1000)
-  const older = windowed.length > 0 ? windowed[windowed.length - 1] : samples[0]
-  const windowSec = (newest.at - older.at) / 1000
-  const idlePct = cpuIdlePct(older, newest)
   const memFreePct = (deps.memory ?? (() => readMemory()?.freePct ?? null))() ?? 0
   const load1 = (deps.load ?? (() => loadavg()[0]))()
   return locked(lock, () => {
     const stateFile = join(dir, 'state.json')
     const prev = validState(readJson(stateFile))
     const lastSampleAgeSec = prev ? (at - prev.lastSampleAt) / 1000 : Infinity
-    const next = decide(prev, { cpuIdlePct: idlePct, memFreePct, windowSec, lastSampleAgeSec }, at)
+    const next = decide(prev, { cpuIdlePct: idlePct, memFreePct, windowSec, lastSampleAgeSec, shortCheck }, at)
     writeFileSync(stateFile, JSON.stringify(next))
-    const observed: Observed = { open: next.open, reason: next.reason, cpuIdlePct: Math.round(idlePct), memFreePct, load1: Math.round(load1 * 10) / 10, windowSec: Math.round(windowSec) }
+    const observed: Observed = { open: next.open, reason: next.reason, cpuIdlePct: Math.round(idlePct), memFreePct, load1: Math.round(load1 * 10) / 10, windowSec: Math.round(windowSec), ...(shortCheck ? { shortCheck: true } : {}) }
     writeLog(dir, at, observed)
     writeFileSync(join(dir, 'last.json'), JSON.stringify({ at, observed }))
     return observed

@@ -1,10 +1,10 @@
 import { isObject } from './json.ts'
 
-export type Section = 'finish' | 'cleanup' | 'queue' | 'hooks' | 'pipeline' | 'plugin' | 'heavy' | 'migrations' | 'adr' | 'contracts' | 'board' | 'review' | 'docker' | 'routing' | 'inbox' | 'worker' | 'feedback'
+export type Section = 'finish' | 'cleanup' | 'queue' | 'hooks' | 'pipeline' | 'plugin' | 'heavy' | 'migrations' | 'adr' | 'contracts' | 'board' | 'review' | 'docker' | 'routing' | 'inbox' | 'worker' | 'feedback' | 'test_times' | 'remote'
 
 export type Config = Partial<Record<Section, Record<string, unknown>>>
 
-export const SECTIONS: readonly Section[] = ['finish', 'cleanup', 'queue', 'hooks', 'pipeline', 'plugin', 'heavy', 'migrations', 'adr', 'contracts', 'board', 'review', 'docker', 'routing', 'inbox', 'worker', 'feedback']
+export const SECTIONS: readonly Section[] = ['finish', 'cleanup', 'queue', 'hooks', 'pipeline', 'plugin', 'heavy', 'migrations', 'adr', 'contracts', 'board', 'review', 'docker', 'routing', 'inbox', 'worker', 'feedback', 'test_times', 'remote']
 
 export class ConfigError extends Error {}
 
@@ -72,7 +72,11 @@ export const PIPELINE_KEYS: readonly string[] = [
 export const PLUGIN_KEYS: readonly string[] = ['auto_update']
 
 // heavy 절의 아는 키. docs/data-schema.md 「config.json 에 더하는 절」 표의 heavy 행이다.
-export const HEAVY_KEYS: readonly string[] = ['exclusive', 'normal', 'light', 'wait_idle', 'slots', 'weights']
+export const HEAVY_KEYS: readonly string[] = ['exclusive', 'normal', 'light', 'wait_idle', 'slots', 'weights', 'local_only']
+
+// remote 절의 아는 키. docs/data-schema.md 「config.json 에 더하는 절」 표의 remote 행이다. 값의 판정은 core/remote.ts 의 remoteSettings 가 소유한다.
+// 무거운 검사를 저장소의 원격 호스트로 보낸다(slot/heavy-slot.ts, slot/remote-run.ts, docs/features/machine-load/spec.md REQ11)
+export const REMOTE_KEYS: readonly string[] = ['host', 'commands', 'when', 'slots', 'node', 'secrets']
 
 // migrations 절의 아는 키. docs/data-schema.md 「config.json 에 더하는 절」 표의 migrations 행이다. 상주 루프의 자동 머지(lib/auto-merge.ts)가 읽는다.
 export const MIGRATIONS_KEYS: readonly string[] = ['dirs', 'watch', 'before', 'blocked_after_sec']
@@ -95,6 +99,9 @@ export const REVIEW_KEYS: readonly string[] = ['prepare']
 export const ROUTING_KEYS: readonly string[] = ['review_author', 'review_pattern', 'size_pattern', 'review_sources', 'usage_boost']
 
 export const FEEDBACK_KEYS: readonly string[] = ['reviewer']
+
+// test_times 절의 아는 키. docs/data-schema.md 「config.json 에 더하는 절」 표의 test_times 행이다. 값의 판정은 core/test-times.ts 의 testTimesSettings 가 소유한다
+export const TEST_TIMES_KEYS: readonly string[] = ['workflow', 'branch', 'artifact', 'format', 'file_sec', 'total_sec', 'slowdown_pct', 'samples', 'min_samples']
 
 export function isFeedbackReviewer(value: unknown): value is string {
   return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(value)

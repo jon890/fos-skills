@@ -53,6 +53,7 @@
 //        gh pr list 의 files 는 PR 마다 100개에서 잘릴 수 있다. 한 PR 의 files 가 100개 이상이면
 //        lib/pr-files.ts 의 completePullFiles 가 `gh repo view --json url` 로 호스트와 owner/repo 를 읽고
 //        `gh api --hostname <호스트> --paginate repos/<owner>/<repo>/pulls/<번호>/files` 로 다시 읽는다.
+//        다시 읽은 목록이 3000개에서 잘리면 git diff 로 전체를 읽는다. 구하지 못하면 예약하지 않는다.
 //        자동 머지, 머지 전 검사, 머지 큐도 같은 함수를 쓴다.
 //        gh api 는 origin 을 보지 않아 호스트를 빼면 github.com 으로 간다. 다시 읽지 못하면 예약하지 않는다.
 //        모르는 번호를 피한 척 예약하면 겹친다. 정리 판정의 실패는 그 항목을 남길 뿐 실패가 아니다

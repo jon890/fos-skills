@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, test } from 'node:test'
-import { ADR_KEYS, BOARD_KEYS, CLEANUP_KEYS, CONTRACTS_KEYS, DOCKER_KEYS, FEEDBACK_KEYS, HEAVY_KEYS, HOOKS_KEYS, INBOX_KEYS, MIGRATIONS_KEYS, PIPELINE_KEYS, PLUGIN_KEYS, QUEUE_KEYS, REVIEW_KEYS, ROUTING_KEYS, SECTIONS, WORKER_KEYS } from '../scripts/core/config.ts'
+import { ADR_KEYS, BOARD_KEYS, CLEANUP_KEYS, CONTRACTS_KEYS, DOCKER_KEYS, FEEDBACK_KEYS, HEAVY_KEYS, HOOKS_KEYS, INBOX_KEYS, MIGRATIONS_KEYS, PIPELINE_KEYS, PLUGIN_KEYS, QUEUE_KEYS, REMOTE_KEYS, REVIEW_KEYS, ROUTING_KEYS, SECTIONS, TEST_TIMES_KEYS, WORKER_KEYS } from '../scripts/core/config.ts'
 import type { Section } from '../scripts/core/config.ts'
 import { KEYS, PAIRS, RESTART_KEYS, TIMER_MAX_SEC, knownPath, problems } from '../scripts/core/config-schema.ts'
 import type { Problem } from '../scripts/core/config-schema.ts'
@@ -31,6 +31,8 @@ const READER_KEYS: Record<Section, readonly string[]> = {
   routing: ROUTING_KEYS,
   inbox: INBOX_KEYS,
   worker: WORKER_KEYS,
+  remote: REMOTE_KEYS,
+  test_times: TEST_TIMES_KEYS,
 }
 
 const under = (problem: Problem, section: string, key: string) => problem.path === `${section}.${key}` || problem.path.startsWith(`${section}.${key}.`) || problem.path.startsWith(`${section}.${key}[`)
@@ -127,10 +129,11 @@ describe('짝 규칙', () => {
     { name: 'queue shared_groups 는 overlap 일 때만', section: 'queue', bad: { shared_groups: { m: '^a/' } }, good: { shared_groups: { m: '^a/' }, up_to_date_when: 'overlap', require_up_to_date: true }, path: 'queue.shared_groups' },
     { name: 'queue update_docs_on_overlap 에 docs_glob', section: 'queue', bad: { update_docs_on_overlap: true }, good: { update_docs_on_overlap: true, docs_glob: 'docs/**' }, path: 'queue.update_docs_on_overlap' },
     { name: 'queue poll_min_sec 가 poll_max_sec 이하', section: 'queue', bad: { poll_min_sec: 400 }, good: { poll_min_sec: 10, poll_max_sec: 20 }, path: 'queue.poll_min_sec' },
+    { name: 'test_times min_samples 가 samples 이하', section: 'test_times', bad: { min_samples: 6 }, good: { samples: 10, min_samples: 6 }, path: 'test_times.samples' },
+    { name: 'remote 는 host 와 commands 를 함께 둔다', section: 'remote', bad: { when: 'busy' }, good: { host: 'homeserver', commands: ['run-tests'] }, path: 'remote.host' },
   ]
-  test('여덟 규칙이 모두 PAIRS 에 있다', () => {
-    assert.equal(Object.values(PAIRS).flat().length, 8)
-    assert.equal(rules.length, 8)
+  test('모든 짝 규칙이 PAIRS 에 있고 사례가 하나씩 있다', () => {
+    assert.equal(Object.values(PAIRS).flat().length, rules.length)
   })
   for (const rule of rules) {
     test(rule.name, () => {

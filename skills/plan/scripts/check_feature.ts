@@ -19,6 +19,9 @@
 //   「답」 이 비었거나 미정·TBD·? 면 닫히지 않은 결정이다.
 //   「누가」 는 `사용자 YYYY-MM-DD`, `작성자`, `작성자(위임)`, `코디네이터 대리 YYYY-MM-DD` 중 하나다.
 //   사용자 날짜 뒤에는 괄호 설명을 붙일 수 있다. 요구사항·결정 행은 머리 행과 구분 줄부터 빈 줄 없이 이어 쓴다.
+// - 요구사항 표와 결정 표(기술 설계의 요구사항 연결 표와 결정 표 포함)에서 행의 칸 수가 그 표의 머리 행과 다르거나,
+//   한 줄에 `|| REQ1 |`, `|| DECISION1 |`(옛 `|| R1 |`, `|| D1 |`)가 있으면 그 줄 번호와 함께 실패한다.
+//   칸 안의 인라인 코드와 이스케이프한 `\|` 는 칸을 나누지 않는다. 코드 블록 안의 예시는 보지 않는다.
 // - 제목과 첫 `##` 절 사이에 `확인: YYYY-MM-DD` 줄(사용자 확인 날짜)이 있다. `--draft` 면 이 줄을 요구하지 않는다.
 //   `--plan` 과 함께 쓰면 계획이 가리킨 스펙에도 확인 줄을 요구한다. 확인 전에는 계획을 만들지 않는다.
 // - 옛 `## 미결정` 절은 결정 표로 바꾸라고 알린다.
@@ -129,9 +132,138 @@ export function* tableRows(body: string): Generator<string[]> {
 }
 
 function tableCells(line: string): string[] {
-  return stripChars(pyStrip(line), '|')
+  return cellsOf(line)
+}
+
+// 인라인 코드 안의 `|` 를 칸 구분으로 세지 않는다. 닫히지 않은 백틱은 코드가 아니라 글자로 본다.
+// 코드 밖의 `\|` 는 기존 분리와 같이 칸 구분이 아니다.
+function protectCodeSpanPipes(line: string): string {
+  let out = ''
+  let index = 0
+  while (index < line.length) {
+    if (line[index] === '\\' && index + 1 < line.length) {
+      out += line[index] + line[index + 1]
+      index += 2
+      continue
+    }
+    if (line[index] !== '`') {
+      out += line[index]
+      index += 1
+      continue
+    }
+    let width = 1
+    while (index + width < line.length && line[index + width] === '`') width += 1
+    const token = '`'.repeat(width)
+    let cursor = index + width
+    let closer = -1
+    while (cursor < line.length) {
+      if (line.startsWith(token, cursor) && line[cursor + width] !== '`') {
+        closer = cursor
+        break
+      }
+      if (line[cursor] === '`') {
+        while (cursor < line.length && line[cursor] === '`') cursor += 1
+        continue
+      }
+      cursor += 1
+    }
+    if (closer < 0) {
+      out += line[index]
+      index += 1
+      continue
+    }
+    out += line.slice(index, closer + width).replaceAll('|', '\u0001')
+    index = closer + width
+  }
+  return out
+}
+
+function cellsOf(line: string): string[] {
+  return stripChars(protectCodeSpanPipes(pyStrip(line)), '|')
     .split(SPLIT_CELLS)
-    .map((cell) => pyStrip(cell).replaceAll('\\|', '|'))
+    .map((cell) => pyStrip(cell).replaceAll('\u0001', '|').replaceAll('\\|', '|'))
+}
+
+function hasCellSeparator(line: string): boolean {
+  return SPLIT_CELLS.test(protectCodeSpanPipes(pyStrip(line)))
+}
+
+const GLUED_ROW = /\|\|\s*(?:DECISION|REQ|D|R)[1-9][0-9]*\s*\|/
+
+function gluedRow(line: string): string | null {
+  return GLUED_ROW.exec(protectCodeSpanPipes(line))?.[0] ?? null
+}
+
+const SPEC_SHAPE_SECTIONS = new Set(['요구사항과 인수 조건', '결정'])
+const DESIGN_SHAPE_SECTIONS = new Set(['요구사항 연결', '결정'])
+
+type ShapeRow = { lineNo: number; line: string; cells: string[] }
+
+function isDelimiter(cells: string[]): boolean {
+  return cells.length > 0 && cells.every((cell) => /^:?-+:?$/.test(cell))
+}
+
+// 같은 절에 표가 둘이면 각 표의 머리 행과 비교한다. 구분 줄 바로 앞 행이 머리 행이다.
+function problemsInGroup(rows: ShapeRow[]): string[] {
+  const problems: string[] = []
+  let headerCount: number | null = null
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]
+    const next = rows[i + 1]
+    if (isDelimiter(row.cells) && i > 0 && row.cells.length === rows[i - 1].cells.length) headerCount = row.cells.length
+    const isHeader = next !== undefined && isDelimiter(next.cells) && next.cells.length === row.cells.length
+    if (headerCount !== null && !isHeader && row.cells.length !== headerCount) {
+      problems.push(`${row.lineNo}행: 표 칸 수가 머리 행과 다르다(머리 ${headerCount}칸, 이 행 ${row.cells.length}칸)`)
+    }
+    const glued = gluedRow(row.line)
+    if (glued) problems.push(`${row.lineNo}행: 한 줄에 다음 표 행이 붙었다(${glued})`)
+  }
+  return problems
+}
+
+// 스펙의 요구사항 표와 결정 표, 기술 설계의 요구사항 연결 표와 결정 표를 본다. kind 가 inline 이면 스펙 안의 기술 설계 절만 본다.
+function tableShapeProblems(text: string, kind: 'spec' | 'design' | 'inline'): string[] {
+  const problems: string[] = []
+  let fence: string | null = null
+  let h2 = ''
+  let h3 = ''
+  let group: ShapeRow[] = []
+  const flush = () => {
+    problems.push(...problemsInGroup(group))
+    group = []
+  }
+  splitLines(text).forEach((line, index) => {
+    const marker = pyre(/^\s*(`{3,}|~{3,})/).exec(line)
+    if (marker) {
+      const token = marker[1]
+      if (fence === null) fence = token
+      else if (token[0] === fence[0] && token.length >= fence.length) fence = null
+      flush()
+      return
+    }
+    if (fence) return
+    if (line.startsWith('## ')) {
+      h2 = pyStrip(line.slice(3))
+      h3 = ''
+      flush()
+      return
+    }
+    if (line.startsWith('### ')) {
+      h3 = pyStrip(line.slice(4))
+      flush()
+      return
+    }
+    const watched = kind === 'spec' ? SPEC_SHAPE_SECTIONS.has(h2)
+      : kind === 'design' ? DESIGN_SHAPE_SECTIONS.has(h2)
+        : h2 === '기술 설계' && DESIGN_SHAPE_SECTIONS.has(h3)
+    if (!watched || !hasCellSeparator(line)) {
+      flush()
+      return
+    }
+    group.push({ lineNo: index + 1, line, cells: cellsOf(line) })
+  })
+  flush()
+  return problems
 }
 
 // 다른 표나 본문은 허용한다. 계약 ID 행은 같은 표의 머리 행과 구분 줄에 이어져야 한다.
@@ -318,6 +450,7 @@ export function checkSpec(text: string, draft = false, warnings?: string[], prox
   if (found.has('미결정') && !found.has('결정')) problems.push('옛 「미결정」 절을 「결정」 표로 바꾼다(spec 의 references/interview.md)')
   for (const name of SECTIONS) if (!found.get(name)) problems.push(`스펙의 필수 절이 없거나 비었다: ${name}`)
   const requirements = found.get('요구사항과 인수 조건') ?? ''
+  problems.push(...tableShapeProblems(text, 'spec'))
   problems.push(...badIdRows(requirements, REQ_LIKE, ID, 'REQ1', 'REQ9'), ...detachedIdRows(requirements, REQ_LIKE))
   for (const cells of tableRows(requirements)) {
     if (cells.length === 0 || !ID.test(cells[0])) continue
@@ -341,7 +474,10 @@ export function checkDesign(rawText: string, requirementIds: Set<string>, inline
     text = body.replace(/(?<![^\n])### /g, '## ')
   }
   const found = sections(text)
-  const problems = DESIGN_SECTIONS.filter((name) => !found.get(name)).map((name) => `기술 설계의 필수 절이 없거나 비었다: ${name}`)
+  const problems = [
+    ...tableShapeProblems(rawText, inline ? 'inline' : 'design'),
+    ...DESIGN_SECTIONS.filter((name) => !found.get(name)).map((name) => `기술 설계의 필수 절이 없거나 비었다: ${name}`),
+  ]
   const linked = new Set<string>()
   const requirements = found.get('요구사항 연결') ?? ''
   problems.push(...detachedIdRows(requirements, REQ_LIKE))

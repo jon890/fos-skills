@@ -1,0 +1,651 @@
+// 두 맥 협업의 경계를 정하는 공용 판정이다. Claude 의 PreToolUse 훅(hooks/block-cross-mac.ts)과
+// PATH 앞의 orca 래퍼(scripts/lib/multi-mac/orca-wrapper.ts)가 같은 판정을 쓴다. 설계: docs/features/multi-mac/design.md 「훅과 설정」.
+//
+// 설정 두 개:
+//   머신 정책   ~/.config/orch/multi-mac.json. 사용자가 관리한다. 홈은 os.userInfo() 로 정해 HOME 이나 작업 디렉터리로 바꾸지 못한다.
+//              ORCH_MULTI_MAC_POLICY 는 테스트만 쓴다. 훅은 명령 안에서 이 변수와 ORCH_PRIVATE_WORDS 를 바꾸는 호출을 막는다
+//   저장소 설정 <orch 루트>/multi-mac.json. 코디네이터가 이 저장소의 상대 하나를 머신 정책의 허용 값에서 골라 적는다
+//   스키마는 docs/data-schema.md 「사용자 설정 파일」 과 「orch 루트에 더하는 파일」 이 소유한다.
+//
+// 교차 맥 호출: orca 인자에 local 이 아닌 --on, --environment, --host environment:<값>, --pairing-code 가 있거나
+// 환경 변수 ORCA_ENVIRONMENT 가 local 이 아닌 값이다. 그 밖의 orca 호출은 판정하지 않고 통과한다.
+//
+// 교차 맥 호출은 아래를 모두 지킬 때만 통과한다. 처음 걸린 이유로 거부한다.
+//   1. 에이전트가 검증한 에이전트(VERIFIED_AGENTS)다. 판별하지 못한 실행 환경도 막는다
+//   2. 머신 정책을 읽었다. 없거나 깨졌으면 막는다
+//   3. 명령이 `orchestration send` 이고 원격 지정은 --on 하나다. 조회, 실행, reply 는 막는다
+//   4. 옵션이 SEND_OPTIONS 안에 있고 값이 글자 그대로다(변수, 명령 치환이 없다)
+//   5. 세션 작업 디렉터리의 origin 이 머신 정책의 허용 저장소이고, 소유자가 정책의 owner 이거나 공개 저장소다
+//   6. 저장소 설정의 상대가 머신 정책의 그 저장소 항목과 맞고, --on 이 그 상대의 이름 가운데 하나나 id, --to 가 등록 코디네이터다
+//   7. 제목과 본문에 비공개 낱말(lib/private-words.ts)이 없다
+
+import { spawnSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
+import { userInfo } from 'node:os'
+import { join } from 'node:path'
+import { mask as maskText, pieces, stripHeredocs } from '../../hooks/shell-text.ts'
+import { orchDir } from './paths.ts'
+import { matchedEntry, parseVisibility, readPrivateWords, repoVisibility, type Visibility } from './private-words.ts'
+
+export const VERIFIED_AGENTS: readonly string[] = ['claude']
+export const SEND_OPTIONS: ReadonlySet<string> = new Set(['--on', '--to', '--from', '--subject', '--body', '--type', '--priority', '--json', '--full'])
+const FLAG_ONLY: ReadonlySet<string> = new Set(['--json', '--full'])
+const REMOTE_OPTIONS: ReadonlySet<string> = new Set(['--on', '--environment', '--pairing-code'])
+
+export type Peer = { id: string; names: string[]; addresses: string[] }
+export type RepoRule = { repo: string; peer: string; coordinators: string[] }
+// self 는 이 맥. id 는 상대 맥이 peers[].id 로 적는 안정 환경 id, name 은 사람이 읽는 이름이다. 맡음과 인계(lib/claims.ts)만 쓰고 경계 판정은 쓰지 않는다
+export type SelfMac = { id: string; name: string }
+export type MachinePolicy = { version: 1; role: 'personal' | 'company'; owner: string; self?: SelfMac; peers: Peer[]; repos: RepoRule[] }
+export type RepoConfig = { version: 1; peer: { id: string; environment: string; coordinator: string } }
+export type Loaded<T> = { ok: true; value: T } | { ok: false; missing: boolean; error: string }
+
+export function machinePolicyPath(): string {
+  return process.env.ORCH_MULTI_MAC_POLICY || join(userInfo().homedir, '.config', 'orch', 'multi-mac.json')
+}
+
+export function repoConfigPath(cwd: string): string {
+  return join(orchDir(cwd), 'multi-mac.json')
+}
+
+const isText = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
+const isTextList = (v: unknown): v is string[] => Array.isArray(v) && v.every(isText)
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+export function machinePolicyProblems(data: unknown): string[] {
+  if (!isObj(data)) return ['최상위가 객체가 아니다']
+  const out: string[] = []
+  if (data.version !== 1) out.push('version 은 1 이다')
+  if (data.role !== 'personal' && data.role !== 'company') out.push('role 은 personal 이나 company 다')
+  if (!isText(data.owner)) out.push('owner 는 GitHub 소유자 이름이다')
+  if (data.self !== undefined && (!isObj(data.self) || !isText(data.self.id) || !isText(data.self.name))) out.push('self 는 id, name 을 둔다')
+  const peers = Array.isArray(data.peers) ? data.peers : null
+  if (!peers || peers.length === 0) out.push('peers 는 비지 않은 배열이다')
+  peers?.forEach((p, i) => {
+    if (!isObj(p) || !isText(p.id) || !isTextList(p.names) || !isTextList(p.addresses)) out.push(`peers[${i}] 는 id, names, addresses 를 둔다`)
+  })
+  const ids = new Set((peers ?? []).filter(isObj).map((p) => p.id))
+  if (!Array.isArray(data.repos)) out.push('repos 는 배열이다')
+  else data.repos.forEach((r, i) => {
+    if (!isObj(r) || !isText(r.repo) || !/^[\w.-]+\/[\w.-]+$/.test(r.repo) || !isText(r.peer) || !isTextList(r.coordinators) || r.coordinators.length === 0) {
+      out.push(`repos[${i}] 는 repo(owner/name), peer, coordinators 를 둔다`)
+    } else if (!ids.has(r.peer)) out.push(`repos[${i}].peer 가 peers 의 id 가 아니다`)
+  })
+  return out
+}
+
+export function repoConfigProblems(data: unknown): string[] {
+  if (!isObj(data)) return ['최상위가 객체가 아니다']
+  const out: string[] = []
+  if (data.version !== 1) out.push('version 은 1 이다')
+  const peer = data.peer
+  if (!isObj(peer) || !isText(peer.id) || !isText(peer.environment) || !isText(peer.coordinator)) out.push('peer 는 id, environment, coordinator 를 둔다')
+  return out
+}
+
+function loadJson<T>(file: string, problems: (data: unknown) => string[], label: string): Loaded<T> {
+  if (!existsSync(file)) return { ok: false, missing: true, error: `${label}(${file})이 없다` }
+  let data: unknown
+  try {
+    data = JSON.parse(readFileSync(file, 'utf8'))
+  } catch (e) {
+    return { ok: false, missing: false, error: `${label}(${file})을 읽지 못했다: ${(e as Error).message}` }
+  }
+  const found = problems(data)
+  if (found.length > 0) return { ok: false, missing: false, error: `${label}(${file})이 틀렸다: ${found.join('; ')}` }
+  return { ok: true, value: data as T }
+}
+
+export function loadMachinePolicy(file = machinePolicyPath()): Loaded<MachinePolicy> {
+  return loadJson(file, machinePolicyProblems, '머신 정책')
+}
+
+export function loadRepoConfig(file: string): Loaded<RepoConfig> {
+  return loadJson(file, repoConfigProblems, '저장소 설정')
+}
+
+// 원격 주소를 호스트와 소문자 owner/name 으로 나눈다. git@host:o/r.git, https://host/o/r(.git), ssh://git@host/o/r 꼴만 읽는다
+export function parseRemote(url: string): { host: string; repo: string } | null {
+  const m = /^(?:(?:[^@/:\s]+@)?([\w.-]+):(?!\/)|(?:https?|ssh|git):\/\/(?:[^@/]+@)?([\w.-]+)(?::\d+)?\/)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(url.trim())
+  return m ? { host: (m[1] ?? m[2]).toLowerCase(), repo: `${m[3]}/${m[4]}`.toLowerCase() } : null
+}
+
+export function parseGithubRemote(url: string): string | null {
+  const parsed = parseRemote(url)
+  return parsed && parsed.host === 'github.com' ? parsed.repo : null
+}
+
+// ssh 설정의 Host 별칭(예: github-personal)이면 `ssh -G` 가 낸 실제 hostname 으로 GitHub 인지 본다
+function sshHostname(alias: string): string | null {
+  if (!/^[\w.-]+$/.test(alias)) return null
+  const done = spawnSync('ssh', ['-G', alias], { encoding: 'utf8', timeout: 3_000 })
+  if (done.status !== 0) return null
+  const line = done.stdout.split('\n').find((l) => l.startsWith('hostname '))
+  return line ? line.slice('hostname '.length).trim().toLowerCase() : null
+}
+
+export function repoIdentity(cwd: string, resolveHost: (alias: string) => string | null = sshHostname): string | null {
+  const done = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd, encoding: 'utf8', timeout: 3_000 })
+  if (done.status !== 0) return null
+  const parsed = parseRemote(done.stdout)
+  if (!parsed) return null
+  const ssh = !/^(?:https?|git):\/\//.test(done.stdout.trim())
+  if (parsed.host === 'github.com' || (ssh && resolveHost(parsed.host) === 'github.com')) return parsed.repo
+  return null
+}
+
+// orca 인자 한 벌. word.dynamic 은 셸이 펼칠 변수나 명령 치환이 있었다는 뜻이다(훅만 안다. 래퍼에서는 늘 false)
+// plain 은 따옴표가 처음 나오기 전까지의 글자 수다(따옴표가 있는 낱말만). NAME="값" 이 대입인지 가리는 데 쓴다
+export type Word = { text: string; dynamic: boolean; quoted?: boolean; plain?: number }
+export type OrcaCall = {
+  positionals: string[]
+  options: Map<string, Word[]>
+  remote: { via: string; value: Word } | null
+  remotes: number
+  // 변수나 명령 치환이 위치 인자나 옵션 이름 자리에 있다. 펼친 뒤 원격 지정이 될 수 있다
+  uncertain: boolean
+}
+
+const isLocal = (w: Word) => !w.dynamic && w.text.trim().toLowerCase() === 'local'
+
+export function orcaCall(argv: Word[], env: Record<string, Word | undefined> = {}): OrcaCall {
+  const positionals: string[] = []
+  const options = new Map<string, Word[]>()
+  let uncertain = false
+  for (let i = 0; i < argv.length; i++) {
+    const w = argv[i]
+    if (!w.text.startsWith('-') || w.text === '-') {
+      if (w.dynamic) uncertain = true
+      positionals.push(w.text)
+      continue
+    }
+    if (w.dynamic && !w.text.includes('=')) uncertain = true
+    const eq = w.text.indexOf('=')
+    let name = w.text
+    let value: Word | null = null
+    if (eq > 0) {
+      name = w.text.slice(0, eq)
+      value = { text: w.text.slice(eq + 1), dynamic: w.dynamic }
+    } else if (!FLAG_ONLY.has(name) && i + 1 < argv.length && !argv[i + 1].text.startsWith('-')) {
+      value = argv[++i]
+    }
+    options.set(name, [...(options.get(name) ?? []), value ?? { text: '', dynamic: false }])
+  }
+  const found: Array<{ via: string; value: Word }> = []
+  for (const name of REMOTE_OPTIONS) for (const value of options.get(name) ?? []) if (!isLocal(value)) found.push({ via: name, value })
+  for (const value of options.get('--host') ?? []) {
+    if (value.dynamic || /^['"]?environment:/i.test(value.text)) found.push({ via: '--host', value: { text: value.text.replace(/^environment:/i, ''), dynamic: value.dynamic } })
+  }
+  const envValue = env.ORCA_ENVIRONMENT
+  if (envValue && envValue.text !== '' && !isLocal(envValue)) found.push({ via: 'ORCA_ENVIRONMENT', value: envValue })
+  return { positionals, options, remote: found[0] ?? null, remotes: found.length, uncertain }
+}
+
+export type Context = {
+  cwd: string
+  agent: string | null
+  policy?: Loaded<MachinePolicy>
+  repo?: string | null
+  repoConfig?: Loaded<RepoConfig>
+  visibility?: (cwd: string) => Visibility
+  privateWords?: Array<{ word: string; line: number }>
+}
+
+export type Verdict = { allow: true } | { allow: false; reason: string }
+
+const GUIDE = '두 맥 사이에는 등록한 상대 코디네이터에게 `orca orchestration send --on <상대 환경> --to <코디네이터>` 만 보낸다. 설정과 점검은 skills/orch/references/multi-mac.md 를 따른다'
+const deny = (why: string): Verdict => ({ allow: false, reason: `orch 두 맥 경계: ${why}. ${GUIDE}` })
+
+function single(call: OrcaCall, name: string): Word | null {
+  const values = call.options.get(name)
+  return values && values.length === 1 ? values[0] : null
+}
+
+// 훅의 10초 한도 안에 끝나도록 gh 조회를 5초로 끊는다. 결과는 lib/private-words.ts 의 기억을 함께 쓴다
+function quickVisibility(cwd: string): Visibility {
+  return repoVisibility(cwd, (dir) => {
+    const done = spawnSync(process.env.GH || 'gh', ['repo', 'view', '--json', 'visibility', '--jq', '.visibility'], { cwd: dir, encoding: 'utf8', timeout: 5_000 })
+    return done.status === 0 ? parseVisibility(done.stdout.trim()) : 'unknown'
+  })
+}
+
+export function judgeOrca(call: OrcaCall, ctx: Context): Verdict {
+  if (!call.remote && call.uncertain) return deny('orca 의 위치 인자나 옵션 이름 자리에 변수나 명령 치환이 있어 원격 지정인지 확인할 수 없다. 글자 그대로 적는다')
+  if (!call.remote) return { allow: true }
+  if (!ctx.agent || !VERIFIED_AGENTS.includes(ctx.agent)) return deny(`정식 경계를 확인한 에이전트(${VERIFIED_AGENTS.join(', ')})가 아닌 실행 환경(${ctx.agent ?? '판별 못 함'})의 교차 맥 호출이다`)
+  const policy = ctx.policy ?? loadMachinePolicy()
+  if (!policy.ok) return deny(`${policy.error}. 머신 정책이 없거나 틀리면 교차 맥 호출은 모두 닫힌다`)
+  const [group, action] = call.positionals
+  if (group !== 'orchestration' || action !== 'send') return deny(`상대 맥에는 \`orchestration send\` 만 보낸다. \`${call.positionals.slice(0, 2).join(' ')}\` 처럼 상대 맥의 터미널, 화면, 검색, 파일을 읽거나 실행하는 호출은 막는다`)
+  if (call.remotes !== 1 || call.remote.via !== '--on') return deny('교차 맥 send 의 대상은 `--on` 하나로만 지정한다')
+  if (call.positionals.length > 2) return deny(`교차 맥 send 에 위치 인자(${call.positionals.slice(2).join(' ')})를 더 적지 않는다`)
+  for (const [name, values] of call.options) {
+    if (!SEND_OPTIONS.has(name)) return deny(`교차 맥 send 에 \`${name}\` 은 쓰지 않는다. 쓸 수 있는 옵션: ${[...SEND_OPTIONS].join(', ')}`)
+    if (values.length > 1) return deny(`\`${name}\` 을 두 번 적었다`)
+    if (values[0].dynamic) return deny(`\`${name}\` 값에 변수나 명령 치환이 있어 보낼 내용을 확인할 수 없다. 값을 글자 그대로 적는다`)
+  }
+  const repo = ctx.repo === undefined ? repoIdentity(ctx.cwd) : ctx.repo
+  if (!repo) return deny('세션 작업 디렉터리의 origin 이 GitHub 저장소가 아니거나 읽지 못했다')
+  const rule = policy.value.repos.find((r) => r.repo.toLowerCase() === repo)
+  if (!rule) return deny(`이 세션의 저장소(${repo})는 머신 정책의 허용 저장소가 아니다`)
+  if (repo.split('/')[0] !== policy.value.owner.toLowerCase()) {
+    const visibility = (ctx.visibility ?? quickVisibility)(ctx.cwd)
+    if (visibility !== 'public') return deny(`${repo} 는 ${policy.value.owner} 소유가 아니고 공개 저장소로 확인되지 않았다(${visibility})`)
+  }
+  const config = ctx.repoConfig ?? loadRepoConfig(repoConfigPath(ctx.cwd))
+  if (!config.ok) return deny(config.error)
+  const want = config.value.peer
+  const peer = policy.value.peers.find((p) => p.id === want.id)
+  if (!peer || rule.peer !== want.id) return deny(`저장소 설정의 상대(${want.id})가 머신 정책의 ${repo} 상대가 아니다`)
+  if (!peer.names.includes(want.environment)) return deny(`저장소 설정의 환경 이름(${want.environment})이 머신 정책의 상대 이름 목록에 없다`)
+  if (!rule.coordinators.includes(want.coordinator)) return deny('저장소 설정의 코디네이터가 머신 정책의 허용 코디네이터가 아니다')
+  const on = call.remote.value.text
+  if (on !== peer.id && !peer.names.includes(on)) return deny(`\`--on ${on}\` 은 이 저장소에 등록한 상대 환경(${want.environment})이 아니다`)
+  const to = single(call, '--to')
+  if (!to || to.text !== want.coordinator) return deny('`--to` 가 이 저장소에 등록한 상대 코디네이터가 아니다')
+  const words = ctx.privateWords ?? readPrivateWords()
+  for (const name of ['--subject', '--body']) {
+    const text = single(call, name)?.text
+    if (text && matchedEntry(text, words) !== null) return deny(`\`${name}\` 에 비공개 낱말이 있다. 회사 자료는 보내지 않는다`)
+  }
+  return { allow: true }
+}
+
+// ---- Bash 명령에서 실제 호출 찾기(훅용) ----
+//
+// 명령 치환($(...), `...`)은 먼저 떼어 그 안을 같은 규칙으로 다시 판정하고, 바깥 글에서는 같은 길이의 변수 글자로 바꾼다.
+// 조각마다 따옴표로 감싸지 않은 낱말 가운데 basename 이 orca 인 첫 낱말을 orca 호출로 본다. 그 앞이 if, then, timeout,
+// env -u X 같은 무엇이어도 찾는다. 변수로 된 실행 경로(`"$DIR/orca"`)도 basename 이 orca 면 같다.
+// 실행 파일 자리가 변수라 무엇인지 모르는데 원격 지정 글자가 있으면 막는다.
+
+const SHELLS: ReadonlySet<string> = new Set(['bash', 'sh', 'zsh', 'eval', 'xargs', 'source', '.'])
+const REMOTE_SHELLS: ReadonlySet<string> = new Set(['ssh', 'scp', 'sftp', 'rsync', 'mosh', 'curl', 'wget', 'nc', 'telnet'])
+const PREFIXES: ReadonlySet<string> = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', 'time', 'command', 'exec', 'nohup', 'sudo'])
+// 뒤의 낱말을 명령으로 실행하는 실행기. 옵션과 값을 건너뛴 뒤의 낱말이 실제 실행 파일이다
+const RUNNERS: ReadonlySet<string> = new Set(['env', 'timeout', 'gtimeout', 'nice', 'nohup', 'caffeinate', 'xargs', 'stdbuf', 'command', 'exec', 'sudo', 'time'])
+// 명령 안에서 바꾸면 두 맥 경계가 읽는 대상이나 파일이 바뀌는 변수
+const GUARDED_VARS: ReadonlySet<string> = new Set(['ORCA_ENVIRONMENT', 'ORCH_MULTI_MAC_POLICY', 'ORCH_PRIVATE_WORDS', 'ORCH_SESSION_CWD'])
+const REMOTE_MARK = /--(?:on|environment|host|pairing-code)\b|ORCA_ENVIRONMENT/
+const ASSIGN = /^([A-Za-z_]\w*)=(.*)$/s
+// NAME=값 의 이름과 = 가 따옴표 밖에 있으면 대입이다. 값의 따옴표(NAME="값")는 상관없고, 'NAME=값' 은 글자 인자다
+const isAssign = (w: Word) => !w.quoted || w.text.indexOf('=') < (w.plain ?? 0)
+const MAX_DEPTH = 5
+
+// 조각 하나를 셸 낱말로 나눈다. 작은따옴표와 $'...' 는 글자 그대로, 큰따옴표와 따옴표 밖의 $ 와 ` 는 dynamic 이다.
+// quoted 는 낱말 어디든 따옴표나 역슬래시가 있었다는 뜻이다
+export function shellWords(text: string): Word[] {
+  const out: Word[] = []
+  let cur = ''
+  let dynamic = false
+  let quoted = false
+  let plain = 0
+  let started = false
+  let i = 0
+  const quote = () => {
+    if (!quoted) plain = cur.length
+    started = quoted = true
+  }
+  const push = () => {
+    if (started) out.push(quoted ? { text: cur, dynamic, quoted, plain } : { text: cur, dynamic, quoted })
+    cur = ''
+    dynamic = false
+    quoted = false
+    started = false
+  }
+  while (i < text.length) {
+    const c = text[i]
+    if (/\s/.test(c)) {
+      push()
+      i++
+    } else if (c === '$' && text[i + 1] === "'") {
+      const end = text.indexOf("'", i + 2)
+      quote()
+      cur += text.slice(i + 2, end < 0 ? text.length : end)
+      i = end < 0 ? text.length : end + 1
+    } else if (c === "'") {
+      const end = text.indexOf("'", i + 1)
+      quote()
+      cur += text.slice(i + 1, end < 0 ? text.length : end)
+      i = end < 0 ? text.length : end + 1
+    } else if (c === '"') {
+      i++
+      quote()
+      while (i < text.length && text[i] !== '"') {
+        if (text[i] === '\\' && i + 1 < text.length) {
+          cur += text[i + 1]
+          i += 2
+          continue
+        }
+        if (text[i] === '$' || text[i] === '`') dynamic = true
+        cur += text[i++]
+      }
+      i++
+    } else if (c === '\\' && i + 1 < text.length) {
+      quote()
+      cur += text[i + 1]
+      i += 2
+    } else {
+      if (c === '$' || c === '`') dynamic = true
+      cur += c
+      started = true
+      i++
+    }
+  }
+  push()
+  return out
+}
+
+// 명령 치환을 떼어 낸다. 작은따옴표 안은 건너뛴다. text 는 치환 자리를 같은 길이의 `$SSS..` 로 바꾼 글이다
+export function substitutions(text: string): { text: string; inner: string[] } {
+  const inner: string[] = []
+  let out = ''
+  let i = 0
+  let inDouble = false
+  while (i < text.length) {
+    const c = text[i]
+    if (c === "'" && !inDouble) {
+      const end = text.indexOf("'", i + 1)
+      const stop = end < 0 ? text.length : end + 1
+      out += text.slice(i, stop)
+      i = stop
+      continue
+    }
+    if (c === '\\') {
+      out += text.slice(i, i + 2)
+      i += 2
+      continue
+    }
+    // 낱말 머리의 # 부터 줄 끝까지는 주석이라 실행되지 않는다. 글자는 그대로 두고 치환을 꺼내지 않는다
+    if (c === '#' && !inDouble && (i === 0 || /\s/.test(text[i - 1]))) {
+      const nl = text.indexOf('\n', i)
+      const stop = nl < 0 ? text.length : nl
+      out += text.slice(i, stop)
+      i = stop
+      continue
+    }
+    if (c === '"') inDouble = !inDouble
+    let end = -1
+    let body = ''
+    // $(...) 와 프로세스 치환 <(...), >(...) 는 안의 명령을 실행한다
+    if ((c === '$' || (!inDouble && (c === '<' || c === '>'))) && text[i + 1] === '(') {
+      let depth = 0
+      for (let j = i + 1; j < text.length; j++) {
+        if (text[j] === '(') depth++
+        else if (text[j] === ')' && --depth === 0) {
+          end = j
+          break
+        }
+      }
+      if (end < 0) end = text.length - 1
+      body = text.slice(i + 2, end)
+    } else if (c === '`') {
+      end = text.indexOf('`', i + 1)
+      if (end < 0) end = text.length - 1
+      body = text.slice(i + 1, end)
+    }
+    if (end >= 0) {
+      inner.push(body)
+      out += '$' + 'S'.repeat(end - i)
+      i = end + 1
+      continue
+    }
+    out += c
+    i++
+  }
+  return { text: out, inner }
+}
+
+// 구분자를 인용하지 않은 heredoc(<<EOF, <<-EOF)의 본문들. 인용한 구분자(<<'EOF', <<"EOF")의 본문은 글자 그대로라 내지 않는다
+const HEREDOC_OPEN = /(?<![<\w])<<(?!<)-?\s*(['"]?)([A-Za-z_]\w*)\1/
+export function unquotedHeredocBodies(command: string): string[] {
+  const bodies: string[] = []
+  let end: string | null = null
+  let live = false
+  let lines: string[] = []
+  for (const line of command.replaceAll('\\\n', ' ').split('\n')) {
+    if (end !== null) {
+      if (line.trim() === end) {
+        if (live) bodies.push(lines.join('\n'))
+        end = null
+        lines = []
+      } else lines.push(line)
+      continue
+    }
+    const m = HEREDOC_OPEN.exec(line)
+    if (m) {
+      end = m[2]
+      live = m[1] === ''
+    }
+  }
+  if (end !== null && live) bodies.push(lines.join('\n'))
+  return bodies
+}
+
+export type ShellFinding =
+  | { kind: 'orca'; argv: Word[]; env: Record<string, Word> }
+  | { kind: 'deny'; reason: string }
+  | { kind: 'remote-shell'; program: string; argv: Word[] }
+
+const basename = (s: string) => s.slice(s.lastIndexOf('/') + 1)
+
+function guardedEnv(env: Record<string, Word>): string | null {
+  for (const name of GUARDED_VARS) {
+    const w = env[name]
+    if (!w) continue
+    // ORCA_ENVIRONMENT 는 orcaCall 이 대상으로 판정한다
+    if (name === 'ORCA_ENVIRONMENT') continue
+    return name
+  }
+  return null
+}
+
+export function shellFindings(command: string, depth = 0): ShellFinding[] {
+  if (depth > MAX_DEPTH) return [{ kind: 'deny', reason: '명령 치환이 너무 깊어 확인할 수 없다' }]
+  const subs = substitutions(stripHeredocs(command))
+  const out: ShellFinding[] = subs.inner.flatMap((inner) => shellFindings(inner, depth + 1))
+  // 구분자를 인용하지 않은 heredoc 본문은 셸이 명령 치환을 실행한다. 본문의 작은따옴표는 글자일 뿐이라 지우고 치환을 찾는다
+  for (const body of unquotedHeredocBodies(command)) {
+    out.push(...substitutions(body.replaceAll("'", ' ')).inner.flatMap((inner) => shellFindings(inner, depth + 1)))
+  }
+  const text = subs.text
+  const masked = maskText(text)
+  for (const { start, end } of pieces(masked)) {
+    // 괄호와 중괄호 묶음은 조각 머리와 꼬리에서 떼어 낸다
+    // 가린 글에서 공백이 된 자리(주석, 리다이렉션)는 원문에서도 지운다
+    const piece = text.slice(start, end).split('').map((c, k) => (masked[start + k] === ' ' ? ' ' : c)).join('')
+    const raw = piece.replace(/^[\s({]+/, '').replace(/[)}\s]+$/, '')
+    const words = shellWords(raw)
+    const env: Record<string, Word> = {}
+    let head = 0
+    while (head < words.length) {
+      const w = words[head]
+      const m = ASSIGN.exec(w.text)
+      // 명령 앞의 리다이렉션(>/dev/null, 2> err, <in)은 실행 파일이 아니다. 대상이 붙지 않았으면 다음 낱말도 건너뛴다
+      const redirect = !w.quoted && /^\d*(?:[<>]{1,2}|&>>?|[<>]&)/.exec(w.text)
+      if (redirect) {
+        if (redirect[0] === w.text) head++
+      } else if (m && isAssign(w)) env[m[1]] = { text: m[2], dynamic: w.dynamic }
+      else if (!PREFIXES.has(w.text)) break
+      head++
+    }
+    const first = words[head]
+    if (first && ['export', 'declare', 'typeset', 'readonly', 'read'].includes(first.text)) {
+      for (const w of words.slice(head + 1)) {
+        const m = ASSIGN.exec(w.text)
+        const name = m ? m[1] : w.text
+        if (!GUARDED_VARS.has(name)) continue
+        if (m && name === 'ORCA_ENVIRONMENT' && isLocal({ text: m[2], dynamic: w.dynamic })) continue
+        out.push({ kind: 'deny', reason: `\`${name}\` 를 셸 변수로 바꾸면 뒤 호출의 대상과 정책을 확인할 수 없다` })
+      }
+      continue
+    }
+    if (!first) {
+      const name = Object.keys(env).find((n) => GUARDED_VARS.has(n) && !(n === 'ORCA_ENVIRONMENT' && isLocal(env[n])))
+      if (name) out.push({ kind: 'deny', reason: `\`${name}\` 를 셸 변수로 두면 뒤 호출의 대상과 정책을 확인할 수 없다` })
+      continue
+    }
+    // 실행 위치의 낱말(조각 머리, 또는 env, timeout 같은 실행기 뒤)은 따옴표로 감싸도 실행 파일이다.
+    // 그 밖 자리의 따옴표 낱말(커밋 메시지의 'orca' 같은)은 인자라서 보지 않는다
+    const runner = RUNNERS.has(basename(first.text))
+    // printf, echo 같은 일반 명령의 인자로 든 orca 는 실행되지 않으므로 보지 않는다
+    const at = words.findIndex((w, i) => i >= head && basename(w.text) === 'orca' && (i === head || runner))
+    // 원격 셸도 조각 머리이거나 실행기(timeout 10 ssh ...) 뒤에 있으면 실제로 실행된다
+    const remoteAt = words.findIndex((w, i) => i >= head && REMOTE_SHELLS.has(basename(w.text)) && (i === head || runner))
+    let found: ShellFinding | null = null
+    // ssh <목적지> orca ... 는 목적지에서 orca 를 실행한다. 원격 셸이 orca 보다 앞이면 목적지를 먼저 검사하고,
+    // 뒤의 orca 인자도 같은 규칙으로 판정한다(상대가 아닌 서버로 가는 원격 호출도 닫힌 쪽으로 둔다)
+    if (remoteAt >= 0 && (at < 0 || remoteAt < at)) out.push({ kind: 'remote-shell', program: basename(words[remoteAt].text), argv: words.slice(remoteAt + 1) })
+    if (at >= 0) {
+      // env X=Y orca 처럼 앞에 둔 대입도 orca 의 환경이다
+      for (const w of words.slice(head, at)) {
+        const m = ASSIGN.exec(w.text)
+        if (m && isAssign(w)) env[m[1]] = { text: m[2], dynamic: w.dynamic }
+      }
+      found = { kind: 'orca', argv: words.slice(at + 1), env }
+    }
+    else if (remoteAt >= 0) continue
+    else if (first.dynamic && REMOTE_MARK.test(raw)) out.push({ kind: 'deny', reason: '실행 파일 자리가 변수나 명령 치환이라 orca 원격 호출인지 확인할 수 없다. 실행 파일 이름을 글자 그대로 적는다' })
+    else if (SHELLS.has(basename(first.text)) && /\borca\b/.test(raw) && REMOTE_MARK.test(raw)) {
+      out.push({ kind: 'deny', reason: `\`${basename(first.text)}\` 를 거친 orca 원격 호출은 인자를 확인할 수 없다. orca 를 직접 부른다` })
+    }
+    if (!found) continue
+    const guarded = guardedEnv(env)
+    if (guarded) out.push({ kind: 'deny', reason: `\`${guarded}\` 로 두 맥 경계가 읽는 대상이나 파일을 바꾸지 않는다` })
+    out.push(found)
+  }
+  return out
+}
+
+// 원격 셸 인자의 목적지(URL 의 호스트, user@host:경로 의 host)가 보호한 상대의 이름, id, 주소와 같은가. 정책이 없으면 볼 목록이 없다
+// 목적지가 변수나 명령 치환이면 펼친 값을 확인할 수 없어 DYNAMIC_TARGET 을 낸다. ssh 류는 첫 피연산자(목적지)와 scp, rsync 의
+// host:경로 꼴, curl 류는 URL 의 호스트 자리만 본다. 본문이나 헤더 값의 변수는 목적지가 아니라 보지 않는다
+export const DYNAMIC_TARGET = '<변수>'
+const SSH_VALUE_OPTS = new Set(['-b', '-c', '-D', '-E', '-e', '-F', '-I', '-i', '-J', '-L', '-l', '-m', '-O', '-o', '-p', '-P', '-Q', '-R', '-S', '-W', '-w'])
+
+function dynamicDestination(program: string, argv: Word[]): boolean {
+  if (program === 'curl' || program === 'wget') {
+    return argv.some((w) => w.dynamic && /^(?:[a-z]+:\/\/)?[^/\s]*\$/i.test(w.text) && (w.text.includes('://') || /^\$\{?\w+\}?$/.test(w.text)))
+  }
+  const operands: Word[] = []
+  for (let i = 0; i < argv.length; i++) {
+    const t = argv[i].text
+    if (t.startsWith('-')) {
+      if (SSH_VALUE_OPTS.has(t)) i++
+      continue
+    }
+    operands.push(argv[i])
+  }
+  if (program === 'scp' || program === 'rsync' || program === 'sftp') return operands.some((w) => w.dynamic && (/^\$/.test(w.text) || /\$[^:]*:/.test(w.text)))
+  return operands.length > 0 && operands[0].dynamic
+}
+
+// ssh 옵션이 실제 접속 호스트를 바꾸는 자리(-o HostName=, -o ProxyJump=, -o ProxyCommand=, -J)의 값들. 값이 변수면 DYNAMIC_TARGET
+const HOST_OPTIONS = /^(hostname|proxyjump|proxycommand|hostkeyalias)\s*[= ]\s*(.*)$/is
+function optionHosts(argv: Word[]): string[] {
+  const out: string[] = []
+  for (let i = 0; i < argv.length; i++) {
+    const t = argv[i].text
+    let value: Word | undefined
+    let jump = false
+    if (t === '-o' || t === '-J') {
+      value = argv[++i]
+      jump = t === '-J'
+    } else if (t.startsWith('-o') && t.length > 2) value = { text: t.slice(2), dynamic: argv[i].dynamic }
+    else if (t.startsWith('-J') && t.length > 2) {
+      value = { text: t.slice(2), dynamic: argv[i].dynamic }
+      jump = true
+    }
+    if (!value) continue
+    const m = jump ? ['', 'proxyjump', value.text] : HOST_OPTIONS.exec(value.text)
+    if (!m) continue
+    if (value.dynamic) out.push(DYNAMIC_TARGET)
+    // ProxyCommand 는 명령 글이라 낱말마다 본다. 그 밖은 쉼표로 이은 [user@]host[:port] 목록이다
+    const parts = m[1].toLowerCase() === 'proxycommand' ? m[2].split(/\s+/) : m[2].split(',')
+    for (const part of parts) out.push(part.replace(/^[^@]*@/, '').replace(/:\d+$/, '').replace(/^\[|\]$/g, ''))
+  }
+  return out
+}
+
+// 원격 셸 인자를 옵션(-F, -o, -J 처럼 ssh 설정을 바꾸는 것)과 접속 목적지 호스트로 나눈다.
+//   ssh, sftp, mosh, nc, telnet  옵션 값을 건너뛴 첫 피연산자가 목적지다. 그 뒤는 원격 명령과 인자라 보지 않는다
+//   scp, rsync                   host:경로 꼴의 피연산자마다 host 가 목적지다(:// 는 아니다)
+//   curl, wget                   URL 꼴 낱말의 호스트가 목적지다
+const SSH_CONFIG_OPTS = new Set(['-F', '-o', '-J'])
+export function destinations(program: string, argv: Word[]): { hosts: string[]; sshArgs: string[] } {
+  const hosts: string[] = []
+  const sshArgs: string[] = []
+  const operands: string[] = []
+  const stripUser = (s: string) => s.replace(/^[^@]*@/, '').replace(/^\[|\]$/g, '')
+  if (program === 'curl' || program === 'wget') {
+    for (const w of argv) {
+      if (w.text.startsWith('-') || /\s/.test(w.text)) continue
+      try {
+        hosts.push(new URL(w.text.includes('://') ? w.text : `http://${w.text}`).hostname)
+      } catch {
+        // URL 이 아니다
+      }
+    }
+    return { hosts, sshArgs }
+  }
+  for (let i = 0; i < argv.length; i++) {
+    const t = argv[i].text
+    if (t.startsWith('-')) {
+      if (SSH_CONFIG_OPTS.has(t) && i + 1 < argv.length) sshArgs.push(t, argv[i + 1].text)
+      else if (/^-[FoJ]./.test(t)) sshArgs.push(t)
+      if ((SSH_VALUE_OPTS.has(t) || t === '-P') && i + 1 < argv.length) i++
+      continue
+    }
+    operands.push(t)
+  }
+  if (program === 'scp' || program === 'rsync') {
+    for (const op of operands) {
+      const m = /^([^/:]+):/.exec(op)
+      if (m && !op.includes('://')) hosts.push(stripUser(m[1]))
+    }
+  } else if (operands.length > 0) hosts.push(stripUser(operands[0].split(':')[0]))
+  return { hosts, sshArgs }
+}
+
+// ssh 설정(Host 별칭, HostName, ProxyJump)과 명령의 -F, -o, -J 를 거친 실제 접속 호스트를 `ssh -G` 로 읽는다. 접속은 하지 않는다.
+// 읽지 못하면 빈 목록이다
+export function sshResolved(sshArgs: string[], host: string): string[] {
+  if (!host || host.startsWith('-')) return []
+  const done = spawnSync('ssh', ['-G', ...sshArgs, host], { encoding: 'utf8', timeout: 3_000 })
+  if (done.status !== 0) return []
+  return done.stdout.split('\n').flatMap((line) => {
+    const [key, ...rest] = line.trim().split(/\s+/)
+    if (key !== 'hostname' && key !== 'proxyjump') return []
+    return rest.join(' ').split(',').map((h) => h.replace(/^[^@]*@/, '').replace(/:\d+$/, ''))
+  })
+}
+
+const SSH_FAMILY = new Set(['ssh', 'scp', 'sftp', 'mosh', 'rsync'])
+
+export function remoteShellTarget(argv: Word[], policy: Loaded<MachinePolicy>, program = 'ssh', resolve: (sshArgs: string[], host: string) => string[] = sshResolved): string | null {
+  if (!policy.ok) return null
+  if (dynamicDestination(program, argv)) return DYNAMIC_TARGET
+  const marks = new Set(policy.value.peers.flatMap((p) => [p.id, ...p.names, ...p.addresses]).map((s) => s.toLowerCase()))
+  const viaOptions = SSH_FAMILY.has(program) ? optionHosts(argv) : []
+  if (viaOptions.includes(DYNAMIC_TARGET)) return DYNAMIC_TARGET
+  const { hosts, sshArgs } = destinations(program, argv)
+  const resolved = SSH_FAMILY.has(program) ? hosts.flatMap((host) => resolve(sshArgs, host)) : []
+  for (const host of [...viaOptions, ...hosts, ...resolved]) if (marks.has(host.toLowerCase())) return host.toLowerCase()
+  return null
+}
+
+export function judgeShell(command: string, ctx: Context): Verdict {
+  for (const found of shellFindings(command)) {
+    if (found.kind === 'deny') return deny(found.reason)
+    if (found.kind === 'remote-shell') {
+      const policy = ctx.policy ?? loadMachinePolicy()
+      ctx.policy = policy
+      const hit = remoteShellTarget(found.argv, policy, found.program)
+      if (hit === DYNAMIC_TARGET) return deny(`\`${found.program}\` 의 목적지가 변수나 명령 치환이라 보호한 상대 맥인지 확인할 수 없다. 목적지를 글자 그대로 적는다`)
+      if (hit) return deny(`\`${found.program}\` 로 보호한 상대 맥(${hit})에 접속하지 않는다`)
+      continue
+    }
+    const verdict = judgeOrca(orcaCall(found.argv, found.env), ctx)
+    if (!verdict.allow) return verdict
+  }
+  return { allow: true }
+}

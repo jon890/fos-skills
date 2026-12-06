@@ -25,6 +25,16 @@
 // 부른 쪽 감시: 등록 뒤 조상 가운데 가장 가까운 에이전트(claude, codex)를, 없으면 orch 진입점(bin/orch.ts)의 부모를 HEAVY_POLL 마다 본다(findWatched).
 //     사라지면 "heavy-slot: 부른 쪽(<이름> <pid>)이 사라져 끝낸다" 를 내고 HUP 을 받은 것처럼 끝낸다(129)
 //
+// 원격 실행(스펙 REQ11~REQ13, REQ16~REQ18, 설계 "원격 실행(PR4)"): 저장소 설정의 remote 절(core/remote.ts)이 있고 명령 조각 하나라도
+//     remote.commands 에 맞으며 heavy.local_only 에 맞지 않으면 원격 대상이다. remote 절이 없으면 원격 경로를 타지 않는다.
+//     설정은 ORCH_DIR 를 보지 않는 기본 orch 루트의 config.json 에서 읽는다. 호스트를 바꾸는 옵션과 환경 변수는 없다.
+//     when 이 always(기본)면 바로, busy 면 맥 상태가 닫혔을 때 원격으로 간다. 원격 검사는 맥 대기열의 자리와 맥 상태를 쓰지 않고
+//     머신 폴더 remote-slot/<실제 호스트>/ 의 대기열(자리 remote.slots, 기본 2. 등록마다 값이 다르면 가장 작은 값)에서 차례를 기다린다.
+//     실제 호스트는 `ssh -G` 의 hostname 이라 다른 별칭으로 같은 호스트를 써도 함께 센다. heavy.local_only 도 remote 와 같은 기본 자리 설정에서 읽는다.
+//     차례가 오면 설정을 다시 읽어 별칭이 같고 여전히 대상일 때만 slot/remote-run.ts 로 보낸다. 끝나면 "heavy-slot: 원격 <별칭>(<hostname>)에서 돌았다" 를 내고
+//     원격 검사의 종료 코드로 끝난다. 원격이 안 되거나(접속, 준비 실패, 도는 중 끊김) 설정이 바뀌었으면 이유를 내고, 처음 부른 시각의 순서로
+//     맥 대기열에 등록해 돈다. 한 번 안 된 검사는 다시 원격으로 보내지 않는다. 시도마다 기록은 remote-run.ts 머리 주석이 소유한다
+//
 // 사용: heavy-slot.ts [--exclusive] [--slot-dir DIR] [--slots N] -- 명령...
 //     옵션은 고유 접두로 줄여 쓸 수 있다. 첫 `--` 나 옵션이 아닌 첫 인자부터가 명령이다
 //
@@ -97,7 +107,10 @@ import { scriptPath } from '../lib/commands.ts'
 import { locked as lockedFile } from '../lib/flock.ts'
 import { describe, observe } from '../lib/machine-capacity.ts'
 import { slotMax } from '../lib/machine-config.ts'
-import { machineSlotDir } from '../lib/machine.ts'
+import { machineDir, machineSlotDir } from '../lib/machine.ts'
+import { remoteTarget } from '../core/remote.ts'
+import type { Remote, Target } from '../core/remote.ts'
+import { loadRemote, record, recordBase, runRemote, sshHostname } from './remote-run.ts'
 
 const USAGE = '사용법: heavy-slot.ts [--exclusive] [--slot-dir DIR] [--slots N] -- 명령...'
 const OPTION_NAMES = ['exclusive', 'slot-dir', 'slots', 'help']
@@ -106,7 +119,7 @@ const POLL_SEC = '5'
 
 export type Kind = 'exclusive' | 'normal' | 'light'
 type Row = { pid: number; ticket: number; exclusive: boolean; held: boolean; slots: number; weight?: number; worktree?: string; held_at?: number; command?: string }
-export type Mode = 'machine' | 'fixed'
+export type Mode = 'machine' | 'fixed' | 'remote'
 // 맥 상태 방식의 자리 잡기 결과. why 는 잡지 못한 까닭(queue 앞선 대기나 규칙, busy 맥 상태가 닫힘), head 는 내가 맨 앞인지
 // stateOnly 는 why 가 busy 일 때, 맥 상태만 아니면 지금 들어갈 수 있었는지다. 30분 넘기기는 이 시간만 센다(스펙 DECISION31)
 export type ClaimResult = { ok: boolean; why?: 'queue' | 'busy'; head: boolean; stateOnly?: boolean }
@@ -132,9 +145,15 @@ export function compileHeavy(body: Record<string, unknown>): Heavy {
   return compileHeavyWith(body, (message) => new Usage(message))
 }
 
+// 대기열 순서. 옛 heavy-slot.py 의 time.time_ns() 와 같은 단위(ns)다. 같은 폴더의 옛 등록과 순서를 비교한다.
+// 값이 2^53 을 넘어 double 로는 수백 ns 단위로만 갈린다. 같은 값이 되면 rows 가 pid 로 순서를 다시 정한다
+export function newTicket(): number {
+  return Math.round((performance.timeOrigin + performance.now()) * 1e6)
+}
+
 // 명령을 조각으로 나눈다. 옛 heavy-slot.py 의 classify 와 같은 꼴이다.
 // 공백뿐인 조각은 괄호를 떼기 전에 버린다. `()` 처럼 괄호를 뗀 뒤에야 비는 조각은 남는다(옛 classify 와 같다).
-function parts(argv: string[]): string[] {
+export function parts(argv: string[]): string[] {
   const body = (argv[0] === 'bash' || argv[0] === 'sh') && argv[1] === '-c' ? argv.slice(2).join(' ') : argv.join(' ')
   return body
     .split(/&&|\|\||;|\|/)
@@ -253,22 +272,25 @@ export class Queue {
     return rows.sort((a, b) => a.ticket - b.ticket || a.pid - b.pid)
   }
 
-  register(exclusive: boolean): Promise<void> {
+  // ticket 을 주면 그 순서로 등록한다. 원격이 안 돼 맥 대기열로 돌아올 때 처음 순서를 지키려는 것이다(스펙 REQ13)
+  register(exclusive: boolean, ticket = newTicket()): Promise<void> {
     return this.lock(() => {
       if (this.mode === 'fixed' && this.rows().some((row) => row.slots !== this.slots)) throw new Error('active queue uses a different HEAVY_SLOTS value')
-      // 옛 heavy-slot.py 의 time.time_ns() 와 같은 단위(ns)다. 같은 폴더의 옛 등록과 순서를 비교한다.
-      // 값이 2^53 을 넘어 double 로는 수백 ns 단위로만 갈린다. 같은 값이 되면 rows 가 pid 로 순서를 다시 정한다
-      const ticket = Math.round((performance.timeOrigin + performance.now()) * 1e6)
-      const row: Row = { pid: this.pid, ticket, exclusive, held: false, slots: this.mode === 'fixed' ? this.slots : 0, worktree: this.worktree }
+      const row: Row = { pid: this.pid, ticket, exclusive, held: false, slots: this.mode === 'machine' ? 0 : this.slots, worktree: this.worktree }
       if (this.mode === 'machine') row.weight = this.weight
       this.written = true
       writeFileSync(this.entry, JSON.stringify(row))
     })
   }
 
+  // 원격 대기열에서 마지막 claim 이 쓴 자리 수. 저장소마다 remote.slots 가 다르면 가장 작은 값이다(설계 DECISION12)
+  lastLimit = 0
+
   claim(): Promise<boolean> {
     return this.lock(() => {
       const rows = this.rows()
+      const limit = this.mode === 'remote' ? Math.min(...rows.map((row) => row.slots)) : this.slots
+      this.lastLimit = limit
       const own = rows.find((row) => row.pid === this.pid)
       if (!own) throw new Error(`queue entry is missing: ${this.entry}`)
       const held = rows.filter((row) => row.held)
@@ -280,7 +302,7 @@ export class Queue {
       if (own.worktree && [...held, ...ahead].some((row) => row.worktree === own.worktree)) return false
       const ready = own.exclusive
         ? held.length === 0 && ahead.length === 0
-        : !ahead.some((row) => row.exclusive) && ahead.length < this.slots - held.length
+        : !ahead.some((row) => row.exclusive) && ahead.length < limit - held.length
       if (ready) {
         own.held = true
         own.held_at = this.now()
@@ -385,6 +407,7 @@ export class Queue {
   // 반납한 자리는 raiseMs 동안 남겨 둔다(규칙 7). 그 안에 온 다음 검사는 수를 늘리지 않으므로 2분을 기다리지 않는다
   async cleanup(): Promise<void> {
     if (!this.written) return
+    this.written = false
     try {
       await this.lock(() => {
         const mine = this.readOwnWeight()
@@ -580,6 +603,12 @@ const GUARD = [
   '}',
 ].join(' ')
 
+// 지킴이로 감싼 명령줄. 원격 실행의 ssh 도 같은 지킴이 아래에서 돈다
+function guarded(argv: string[]): string[] {
+  const graceSec = String(Math.max(1, Math.ceil(killGraceMs() / 1000)))
+  return ['perl', '-e', GUARD, graceSec, ...argv]
+}
+
 function runChild(argv: string[], env: NodeJS.ProcessEnv, qos = false): Promise<number> {
   const found = resolveCommand(argv[0], env.PATH)
   if ('missing' in found) {
@@ -671,12 +700,86 @@ function watchCaller(pollMs: number): void {
   watchTimer.unref()
 }
 
-async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, command: string[]): Promise<number> {
+// 원격으로 보낼 검사. remote 는 등록할 때 읽은 설정이고, 보내기 직전에 cwd 의 설정을 다시 읽는다(스펙 REQ16)
+type RemotePlan = { remote: Remote; worktree: string; cwd: string }
+
+// 원격 실행을 한 번 시도한다(머리 주석의 "원격 실행"). 숫자면 그 종료 코드로 끝내고, fallback 이면 맥 대기열로 돌아간다
+async function tryRemote(plan: RemotePlan, command: string[], pollMs: number): Promise<number | 'fallback'> {
+  const alias = plan.remote.host
+  const hostname = sshHostname(alias)
+  const base = () => recordBase(plan.worktree, alias, hostname, command)
+  // 자리는 별칭이 가리키는 실제 호스트마다 센다. 다른 별칭으로 같은 호스트를 써도 상한을 함께 센다(스펙 REQ18)
+  const key = (hostname ?? alias).toLowerCase().replace(/[^a-z0-9._-]/g, '_')
+  const queue = new Queue(join(machineDir(), 'remote-slot', key), plan.remote.slots, { mode: 'remote', command: command.join(' ') })
+  try {
+    await queue.register(false)
+    let said = ''
+    for (;;) {
+      if (stopSignal) return stopCode()
+      if (await queue.claim()) break
+      if (stopSignal) return stopCode()
+      const line = `heavy-slot: 원격 ${alias} 차례를 기다린다(자리 ${queue.lastLimit}개)`
+      if (line !== said) process.stderr.write(`${line}\n`)
+      said = line
+      await pause(pollMs)
+    }
+    if (queue.lastLimit < plan.remote.slots) {
+      process.stderr.write(`heavy-slot: 경고: 원격 ${alias} 를 함께 쓰는 저장소의 remote.slots 가 달라 가장 작은 ${queue.lastLimit} 을 쓴다\n`)
+    }
+    let now: Remote | null = null
+    let localOnly: RegExp[] = []
+    try {
+      ;({ remote: now, localOnly } = loadRemote(plan.cwd))
+    } catch {
+      now = null
+    }
+    if (!now || now.host !== alias || !remoteTarget(parts(command), now, localOnly).remote) {
+      const reason = '기다리는 사이 저장소 설정의 remote 가 바뀌었다'
+      record(plan.worktree, { ...base(), result: 'mismatch', reason })
+      process.stderr.write(`heavy-slot: ${reason}. 원격 ${alias} 로 보내지 않고 맥에서 돈다\n`)
+      return 'fallback'
+    }
+    if (stopSignal) return stopCode()
+    const result = await runRemote(plan.worktree, now, command, (child) => {
+      running = child
+      // 띄우는 사이에 신호가 왔으면 onSignal 이 끌 프로세스가 없었다. 바로 끈다
+      if (stopSignal && child.pid !== undefined) killGroup(child.pid, 'SIGTERM')
+    }, guarded)
+    running = null
+    if (!stopSignal) clearTimeout(killTimer)
+    if (stopSignal) {
+      record(plan.worktree, { ...base(), result: 'stopped', reason: `신호 ${stopSignal}` })
+      return stopCode()
+    }
+    if (result.kind === 'result') {
+      record(plan.worktree, { ...base(), result: result.code === 0 ? 'passed' : 'failed', code: result.code })
+      process.stderr.write(`heavy-slot: 원격 ${alias}(${hostname ?? alias})에서 돌았다\n`)
+      return result.code
+    }
+    record(plan.worktree, { ...base(), result: 'unavailable', reason: result.reason })
+    process.stderr.write(`heavy-slot: 원격 ${alias} 가 안 돼 맥에서 돈다: ${result.reason}\n`)
+    return 'fallback'
+  } finally {
+    await queue.cleanup()
+  }
+}
+
+async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, command: string[], plan: RemotePlan | null): Promise<number> {
   const pollMs = seconds('HEAVY_POLL', POLL_SEC) * 1000
   const idleLimit = seconds('HEAVY_IDLE_WAIT', IDLE_WAIT_SEC)
   const stateLimitMs = seconds('HEAVY_STATE_WAIT', STATE_WAIT_SEC) * 1000
-  await queue.register(exclusive)
+  // 원격이 안 돼 돌아오면 이 순서로 맥 대기열에 선다(스펙 REQ13)
+  const ticket = newTicket()
   watchCaller(pollMs)
+  // 원격을 한 번 시도해 안 됐으면 이 검사는 다시 보내지 않고 맥에서 돈다
+  let remoteTried = false
+  if (plan && plan.remote.when === 'always') {
+    const got = await tryRemote(plan, command, pollMs)
+    if (got !== 'fallback') return got
+    remoteTried = true
+  }
+  if (stopSignal) return stopCode()
+  await queue.register(exclusive, ticket)
   let busyMs = 0
   let stateMs = 0
   let override = false
@@ -722,6 +825,16 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
     // 맥 상태는 queue.lock 밖에서 읽는다. 표본을 기다리는 동안 대기열 전체를 막지 않는다
     const observed = await observe()
     if (stopSignal) return stopCode()
+    // remote.when 이 busy 면 맥 상태가 닫혔을 때 맥 대기열 등록을 빼고 원격으로 간다. 자리를 잡으려 할 때마다 다시 본다(스펙 DECISION16, DECISION34)
+    if (plan && !remoteTried && plan.remote.when === 'busy' && !observed.open) {
+      await queue.cleanup()
+      const got = await tryRemote(plan, command, pollMs)
+      if (got !== 'fallback') return got
+      remoteTried = true
+      if (stopSignal) return stopCode()
+      await queue.register(exclusive, ticket)
+      continue
+    }
     const got = await queue.claimMachine(observed.open, overrideNow(override, observed.reason))
     if (got.ok) break
     if (stopSignal) return stopCode()
@@ -801,6 +914,18 @@ async function main(argv: string[]): Promise<number> {
   const top = git(cwd, ['rev-parse', '--show-toplevel'])
   const topDir = top.stdout.replace(/\n$/, '')
   const worktree = top.code === 0 && topDir ? real(topDir) : undefined
+  let remote: Remote | null = null
+  let localOnly: RegExp[] = []
+  try {
+    ;({ remote, localOnly } = loadRemote(cwd, (message) => new Usage(message)))
+  } catch (e) {
+    if (!(e instanceof ConfigError || e instanceof Usage)) throw e
+    process.stderr.write(`heavy-slot: ${e.message}\n`)
+    return 2
+  }
+  const target: Target = remoteTarget(parts(args.command), remote, localOnly)
+  if (!target.remote && target.why === 'local-only') process.stderr.write('heavy-slot: heavy.local_only 에 맞아 원격으로 보내지 않는다\n')
+  const plan: RemotePlan | null = target.remote && remote && worktree ? { remote, worktree, cwd } : null
   const queue = new Queue(dir, slots, {
     command: args.command.join(' '),
     worktree,
@@ -813,7 +938,7 @@ async function main(argv: string[]): Promise<number> {
   process.on('SIGTERM', onSignal)
   process.on('SIGHUP', onSignal)
   try {
-    return await waitAndRun(queue, exclusive, heavy, args.command)
+    return await waitAndRun(queue, exclusive, heavy, args.command, plan)
   } catch (e) {
     if (e instanceof Stopped) return stopCode()
     throw e

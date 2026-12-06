@@ -18,6 +18,7 @@ import { updateSchedules, visibleSchedules, sortSchedules, scheduleLine, schedul
 //      그 명령이 실패하면 주 checkout 에서 BOARD_PATHS 순서로 찾는다. 갱신은 플러그인의 bin/board.ts 가 한다.
 //      형식: { updatedAt: ISO 문자열, items: [{ id, title, status, priority?, owner?, pr?, worktree?, next?: {text, done}[], details?: {text, done}[], stepAt? }] }
 //      stepAt 은 board.ts 가 그 항목의 status, details, next 를 마지막으로 바꾼 시각이다. worker 없이 남은 단계의 경과 시간을 이 값으로 잰다.
+//      issue 칸이 있으면 업무 칩 뒤에 「[이슈 #N 맡은 쪽]」 칩을 그린다(claimChip). claim, handoff 칸은 orch board claim, handoff 가 쓴다.
 //      업무 칩은 표시 다음, 제목 앞에 있다. task-ref 는 글, task 는 링크이며 번호만 있으면 흐리게 보인다. 제목 안 번호는 바꾸지 않는다.
 //      worktree 는 그 항목을 맡은 worker 의 워크트리 이름이다. 창이 그 worker 상태를 항목 아래에 붙인다.
 //      workers 는 항목 아래 worker 줄 목록이다(docs/data-schema.md 「보드 항목의 worker 줄」). 창은 저장된 status 를 읽기만 하고 판정하지 않는다.
@@ -132,6 +133,14 @@ export function taskChip(item, tool) {
   const url = typeof item.task === 'string' && /^https?:\/\//.test(item.task) ? item.task : ''
   if (!ref && !url) return null
   return { tag: tool && tool.name || (url ? taskTag(url) : '업무'), label: ref, href: url }
+}
+// 이슈를 연결한 항목의 맡은 쪽 칩. claim 칸(orch board claim 이 쓴 표시 글)을 그리고 이슈로 연결한다.
+// 판정 전이라 claim 칸이 없으면 「확인 전」 으로 그린다. 이슈 칸이 없는 항목은 칩이 없다
+export function claimChip(item) {
+  const issue = typeof item.issue === 'string' && /^https:\/\/github\.com\//.test(item.issue) ? item.issue : ''
+  if (!issue) return null
+  const claim = typeof item.claim === 'string' && item.claim ? item.claim : '맡은 쪽 확인 전'
+  return { tag: '이슈 #' + issue.replace(/.*\//, ''), label: claim, href: issue }
 }
 let taskTool = { root: '', name: null }
 async function loadTaskTool($, force = false) {
@@ -2016,7 +2025,12 @@ export function register(on) {
     const prLink = (n) => tagged('pr-' + n, 'PR', repoUrl ? repoUrl + '/pull/' + n : '', '#' + n)
     const chipOf = (item, done) => {
       const chip = taskChip(item, taskTool)
-      return chip ? tagged('task', chip.tag, chip.href, chip.label, done) : null
+      const claim = claimChip(item)
+      const chips = [
+        ...(chip ? [tagged('task', chip.tag, chip.href, chip.label, done)] : []),
+        ...(claim ? [tagged('claim', claim.tag, claim.href, claim.label, done)] : []),
+      ]
+      return chips.length === 0 ? null : chips.length === 1 ? chips[0] : Box({ key: 'chips', flexDirection: 'row', columnGap: 1, children: chips })
     }
     const items = board && Array.isArray(board.items) ? board.items : []
     const rank = (item) => isBoardPriority(item.priority) ? item.priority : Number.MAX_SAFE_INTEGER + 1

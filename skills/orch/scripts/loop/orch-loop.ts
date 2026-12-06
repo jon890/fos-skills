@@ -112,6 +112,7 @@
 //     13. 답 없는 요청 알림. steps/requests.ts
 //     14. 배포 뒤 할 일 알림. steps/followups.ts
 //     15. worker 띄우기 대기 확인. steps/launch-queue.ts
+//     16. 테스트 시간 기록. steps/test-times.ts. 설정 test_times.workflow 가 있을 때만 30분에 한 번 CI 기록을 모은다
 //
 // 연결 실패: gh 전송 실패나 실행 시간 초과 뒤에는 같은 틱의 gh 호출을 건너뛴다.
 //     보드·정리의 로컬 작업과 질문 확인은 계속한다. LOOP-GH-OFFLINE 을 한 줄 남기고 다음 틱에서 다시 시도한다.
@@ -192,6 +193,7 @@ import { checkUnanswered } from './steps/unanswered.ts'
 import { notifyUnacked } from './steps/requests.ts'
 import { notifyOldWorkers } from './takeover.ts'
 import { notifyFollowups } from './steps/followups.ts'
+import { recordTestTimes } from './steps/test-times.ts'
 
 const USAGE = [
   '사용법: orch-loop.ts --repo DIR [--run ID] [--specs-dir DIR] (--start [--take-over [--confirmed TEXT]] | --stop [--all] [--force] | --status | --foreground) [--once]',
@@ -273,6 +275,7 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
     collect(state, await notifyUnacked(ctx, state))
     collect(state, await notifyFollowups(ctx, state))
     collect(state, await checkLaunchQueue(ctx, state))
+    collect(state, await recordTestTimes(ctx, state))
     const { errors, ci, stalls } = state
     const result: TickResult = { tick_at: iso(), errors, open_prs: openNumbers(state.prs), ...(ci ? { ci } : {}), ...(stalls ? { stalls } : {}) }
     reportNetwork()

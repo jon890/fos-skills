@@ -23,7 +23,7 @@
 | REQ14 | PR4. `orch doctor` 와 heavy-checks 문서가 원격 대상 저장소의 준비 목록(node 버전, lockfile 설치 명령, 비밀값 필요 여부, 별칭)을 낸다 |
 | REQ16 | PR4. 원격 호스트는 실행 직전에 저장소 설정을 다시 읽은 `remote.host` 하나뿐이다. 옵션과 환경 변수로 바꾸는 경로를 만들지 않는다 |
 | REQ17 | PR4. 저장소 orch 루트 `state/remote-runs.jsonl` 에 시도마다 한 줄을 더한다. 별칭이 가리키는 실제 호스트는 `ssh -G <별칭>` 의 hostname 으로 적는다(접속하지 않는다) |
-| REQ18 | PR4. 머신 폴더 `remote-slot/<별칭>/` 에 같은 대기열 구조를 두고 자리 수를 `remote.slots`(기본 2)로 고정한다. 맥 상태는 보지 않는다 |
+| REQ18 | PR4. 머신 폴더 `remote-slot/<실제 호스트>/`(별칭을 `ssh -G` 로 푼 hostname)에 같은 대기열 구조를 두고 자리 수를 `remote.slots`(기본 2)로 고정한다. 맥 상태는 보지 않는다 |
 
 ## 책임과 경계
 
@@ -44,7 +44,7 @@
 
 - 표본: `os.cpus()` 의 코어별 누적 시간 합(user, nice, sys, idle, irq), 시각, 부팅 시각(`Date.now()` 에서 `os.uptime()` 을 뺀 값을 초 단위로 내린 것). `os.cpus()` 는 macOS 커널 집계(host_processor_info)를 읽어 `top` 과 같은 출처다. `ps` 의 %CPU 합은 짧은 프로세스를 세지 않아 쓰지 않는다. 2026-12-06 에 같은 시간대의 `top` 과 비교해 노는 비율이 3~4%p 안에서 맞았다.
 - 저장: `capacity/samples.json` 에 최근 3분 표본을 둔다. 쓰기는 `capacity/lock` 잠금 아래에서 한다(heavy-slot 의 `locked` 를 `lib/flock.ts` 로 옮겨 함께 쓴다). 부팅 시각이 지금과 다른 표본은 버린다.
-- CPU 여유: 가장 새 표본과 60초 이상 앞선 표본 가운데 가장 새 것의 차이로 센다. 그런 표본이 없으면 가장 오래된 표본과 비교하되, 이 짧은 창으로는 닫힘으로만 바꾸고 열림으로는 바꾸지 않는다. 표본이 하나뿐이면 1초 뒤 하나를 더 잰다(잠금 밖에서).
+- CPU 여유: 가장 새 표본과 60초 이상 앞선 표본 가운데 가장 새 것의 차이로 센다. 그런 표본이 없으면 가장 오래된 표본과 비교하되, 이 짧은 창으로는 닫힘으로만 바꾸고 열림으로는 바꾸지 않는다. 남은 표본이 없으면(부르는 간격이 3분을 넘거나 첫 호출) 잠금 밖에서 5초씩 두 번 재고, 두 측정의 낮은 여유를 60초 창 대신 써서 열림도 판단한다. 상주 루프처럼 몇 분 간격으로만 불러도 한가한 맥이 열리게 하려는 것이다. 이때 `log.jsonl` 줄에 `shortCheck: true` 를 남긴다.
 - 메모리 free: macOS 는 `mem-gate.ts` 가 쓰는 `memory_pressure` 의 free percentage(한 번 0.01초)를 읽는 함수를 내보내 함께 쓴다. macOS 밖(테스트 CI)은 `os.freemem()` 을 `os.totalmem()` 으로 나눠 센다.
 - 상태: `capacity/state.json` 의 `{ open, changedAt, reason }`. 스펙의 "맥 상태 판단" 규칙으로 바꾼다. 파일이 없거나, 마지막 표본이 2분보다 오래됐으면 닫힘에서 다시 시작한다. 낡은 열림을 이어 가지 않게 하려는 것이다. `reason` 은 닫힌 까닭(`cpu` 나 `memory`)이다.
 - 기준값은 상수로 두고 테스트용 환경 변수(`ORCH_CAPACITY_*`)만 받는다. 사용자가 정한 값이라 설정 키로 열지 않는다.
@@ -98,7 +98,7 @@
 | `heavy` | `weights` | 새 키(PR1) |
 | `heavy` | `slots` | 고정 자리 수 대기열에서만 쓴다. 맥 공용 대기열에서는 경고하고 무시한다(PR1) |
 | `heavy` | `local_only` | 새 키(PR4). 원격으로 보내지 않을 명령 정규식 |
-| `remote` | `host`, `commands`, `when`, `slots` | 새 절(PR4). `when` 은 `always`(기본) 나 `busy` |
+| `remote` | `host`, `commands`, `when`, `slots`, `node`, `secrets` | 새 절(PR4). `when` 은 `always`(기본) 나 `busy`. `node`, `secrets` 는 준비 목록(REQ14)에 쓴다 |
 
 ### worker 대기 목록(PR2)
 
@@ -115,11 +115,21 @@
 
 `ps -axo pid=,ppid=,command=` 로 부모가 1 인 프로세스를 고르고, 그 pid 들만 `lsof -a -d cwd -Fpn -p <목록>` 으로 작업 폴더를 읽어 워크트리 아래인 것을 고른다. 루프는 끄지 않고 `WORKER-LOST` 알림 글에 붙인다.
 
+REQ10 의 `process_exited` 는 행만으로 사람이나 코디네이터가 터미널을 닫은 것과 구분하지 못한다(cleanup-keep-lost 설계의 실측 74건 가운데 68건이 `Terminal closed by operator request`).
+그래서 정리 도구는 PR 이 MERGED 인 경로에서는 `process_exited` 를 남기지 않는다. 보드가 머지 뒤 `process_exited` 를 done 으로 보는 기준(`core/board-workers.ts` 의 `exitedAfterMerge`)과 같다.
+머지 전 경로는 남기고, 하루가 지나면 doctor 의 `KEPT-LOST` 가 알린다. 브랜치 없는 워크트리(검증, 리뷰)도 같은 규칙으로 남긴다.
+
 ### 원격 실행(PR4)
 
-`slot/remote-run.ts` 가 git 추적 파일과 무시되지 않은 미추적 파일(`git ls-files -co --exclude-standard`)을 tar 로 묶어 `ssh <별칭> sh -s` 표준 입력으로 보낸다.
+`slot/remote-run.ts` 가 git 추적 파일과 무시되지 않은 미추적 파일(`git ls-files -co --exclude-standard`)을 tar 로 묶어 `ssh -o BatchMode=yes -T <별칭>` 의 표준 입력으로 보낸다. 원격 셸 본문은 표준 입력이 tar 라 `sh -c` 인자로 준다.
 원격 스크립트는 `mktemp -d` 에 풀고 trap 으로 지운다. 의존성은 `~/.cache/orch-remote/deps/<lockfile sha256>` 에 설치해 두고 링크로 쓴다. 준비 단계 실패는 종료 코드 70, 접속 실패는 255 로 "원격이 안 됨" 이다.
+끝 표시(DECISION11)에는 실행마다 만든 난수를 넣어 검사 출력이 표시를 흉내 내지 못하게 한다. 표시 줄은 화면에 내지 않는다.
 명령이 끝까지 돌면 그 종료 코드를 그대로 돌려주고, 출력 끝에 `heavy-slot: 원격 <별칭>(<hostname>)에서 돌았다` 를 낸다.
+
+heavy-slot 은 부른 시각의 순서 번호를 먼저 잡고, 원격이 안 되면 그 번호로 맥 대기열에 등록한다(REQ13). 한 번 안 된 검사는 다시 원격으로 보내지 않는다.
+`when: busy` 는 맥 대기열에 선 채 맥 상태를 볼 때마다 닫혔으면 등록을 빼고 원격으로 간다.
+설정은 `ORCH_DIR` 를 보지 않는 기본 orch 루트에서 읽는다. 환경 변수로 다른 설정 파일을 가리켜 호스트를 바꾸는 길을 막는다(REQ16).
+`remote.node` 와 `remote.secrets` 는 REQ14 준비 목록을 위해 둔다. `node` 는 원격 준비 단계에서도 확인하고, `secrets` 는 이름만 적어 doctor 가 목록에 낸다.
 
 ## 실패와 일관성
 

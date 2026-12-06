@@ -47,6 +47,26 @@ orch config set heavy.weights '{"gradlew": 2}' --json
 대기열이 돌리는 검사는 macOS 의 utility 등급으로 돈다. worker 셸은 이미 이 등급이라, 사람이 터미널에서 부른 검사도 같은 등급으로 맞춘다.
 검사는 지킴이 프로세스 아래에서 돈다. heavy-slot 이 강제로 끝나거나, 부른 에이전트(Claude, Codex)가 사라지거나, 터미널이 닫혀 HUP 을 받으면 검사를 끝내고 자리를 반납한다(종료 코드 129). 끊긴 worker 의 검사가 부모 없이 남지 않게 하려는 것이다.
 
+## 원격 실행
+
+저장소 설정에 `remote` 절을 두면 대상 명령을 그 저장소의 원격 호스트에서 돌려 맥 부하를 나눈다. 절이 없으면 원격으로 가지 않는다.
+호스트는 `remote.host` 의 ssh 별칭 하나뿐이다. 호출 옵션이나 환경 변수로 바꾸지 못하고, 되돌아가는 곳은 늘 맥이다. 회사 저장소에는 회사 장비의 별칭만 적는다.
+
+```bash
+orch config set remote.host homeserver remote.commands '["run-tests\\.ts"]' --json
+orch config set heavy.local_only '["playwright"]' --json
+```
+
+- 워크트리(추적 파일과 무시되지 않은 새 파일)를 묶어 보내고 원격 임시 폴더에서 돌린 뒤 지운다. 원격에는 lockfile 별 의존성 캐시만 남는다.
+- 기본은 맥이 한가해도 원격이다. `remote.when` 을 `busy` 로 두면 맥 상태가 닫혔을 때만 보낸다.
+- 원격 검사는 맥 대기열의 자리를 쓰지 않고 호스트마다 자리(`remote.slots`, 기본 2)를 따로 센다. 차면 `heavy-slot: 원격 <별칭> 차례를 기다린다` 를 낸다.
+- 끝나면 출력 끝에 `heavy-slot: 원격 <별칭>(<호스트>)에서 돌았다` 가 나오고, 종료 코드는 원격 검사의 것이다. 검사가 실패하면 맥에서 다시 돌리지 않는다.
+- 접속, 전송, node 버전, 의존성 설치가 실패하거나 도는 중 연결이 끊기면 이유를 내고 맥 대기열에서 처음 부른 순서로 돈다.
+- `heavy.local_only` 에 맞는 macOS 전용 검사는 원격 대상이어도 맥에서 돈다.
+
+시도마다 `<orch 루트>/state/remote-runs.jsonl` 에 저장소, 별칭, 실제 호스트, 명령, 결과가 남는다.
+`orch doctor` 는 별칭이 ssh 설정에 없으면 `REMOTE-ALIAS-MISSING` 을, 원격 인스턴스에 필요한 준비(접속, node, 의존성, 비밀값 이름)를 `REMOTE-READY` 목록으로 낸다. 그 목록으로 인스턴스를 맡은 저장소(홈서버는 fos-home-infra)의 메인 세션에 준비를 요청한다.
+
 ## 자리를 오래 쥔 검사
 
 자리를 잡은 시각을 등록에 남기고, 상한(기본 30분, `HEAVY_HOLD_MAX` 초)을 넘기면 상주 루프가 `HEAVY-SLOT-HELD` 로 코디네이터를 깨운다.
