@@ -121,7 +121,7 @@ orch board clear-done --all
 
 **자동 반영 되돌리기.** 보드 맞추기와 PR 마무리가 worker PR 머지를 반영하면(기능 단계, 마일스톤과 일반 항목의 머지, 사건 꼬리표의 머지) 그 반영이 바꾼 줄과 칸을 항목에 기록한다. 루프 보드 단계는 새 기록마다 주 Run 에 `BOARD-AUTO <id> merge PR #<N> <끝낸 단계> -> <더한 단계>, 되돌리기: orch board undo <id>` 를 한 번 보낸다. 잘못 반영했으면 `orch board undo <id>` 가 그 반영을 한 번에 되돌린다. 성공하면 `BOARD-UNDO <id> <종류> PR #<N>`, 반영 뒤 기록한 줄이나 칸이 다시 바뀌었거나 기록이 없으면 `BOARD-UNDO-REFUSED <id>: <이유>` 와 종료 코드 1 이다. 기록에 없는 줄의 변경은 되돌리기를 막지 않는다. 반영 다음 틱의 사람 차례 상태 맞추기(1시간 안)는 같은 반영으로 함께 되돌린다. 되돌린 PR 은 `auto-undone` 에 남아 보드 맞추기, PR 마무리, 압축 뒤 사건 목록이 다시 반영하거나 보이지 않는다. PR 없는 보고, 배포, 시각 대기, 끊김 줄 반영은 기록하지 않는다. 기록 규칙은 `extensions/work-board/references/behavior.md` 의 "자동 반영 기록과 되돌리기" 가 소유한다.
 
-**다른 세션 PR 연결.** 루프 보드 단계는 보드 맞추기 다음에 기준 브랜치를 fetch 해 새 머지 PR 을 찾는다. 만든 세션, Run, 사람인지를 가리지 않는다. 최종 변경 파일이 기능 폴더 아래에 있거나 커밋 가운데 하나가 그 기능의 계획 폴더(`tasks/<계획>/`)를 바꾼 PR, 본문에 `기능: docs/features/<기능>/` 줄이 있는 PR 을 그 폴더를 가리키는 doing, wait 항목(`feature-repo` 가 이 저장소)에 붙인다. 바꾼 파일로 정한 단계(spec.md 추가나 확인 줄은 spec, design.md, technical-design.md, spec.md 의 `## 기술 설계` 절은 technical-design, 계획 폴더를 지운 PR 과 본문 줄로만 찾은 PR 은 설계 문서를 함께 고쳐도 implementation 한 차수)가 첫 미완료 기능 단계와 같을 때만 `feature-advance --auto link:<PR>` 로 그 줄을 끝내고 다음 줄을 더한다. 항목마다 한 틱에 하나, 머지된 순서대로다. 연결도 위 되돌리기 기록을 남겨 `BOARD-AUTO <id> link ...` 알림과 `orch board undo` 를 그대로 쓴다.
+**다른 세션 PR 연결.** 루프 보드 단계는 보드 맞추기 다음에 기준 브랜치를 fetch 해 새 머지 PR 을 찾는다. 만든 세션, Run, 사람인지를 가리지 않는다. 최종 변경 파일이 기능 폴더 아래에 있거나 커밋 가운데 하나가 그 기능의 계획 폴더(`tasks/<계획>/`)를 바꾼 PR, 본문에 `기능: docs/features/<기능>/` 줄이 있는 PR 을 그 폴더를 가리키는 doing, wait 항목(`feature-repo` 가 이 저장소)에 붙인다. 바꾼 파일로 정한 단계(spec.md 추가나 확인 줄은 spec, design.md, technical-design.md, spec.md 의 `## 기술 설계` 절은 technical-design, 계획 폴더를 만들었다 지웠거나 지운 PR 과 본문 `기능:` 줄이 그 폴더를 가리키는 PR 은 설계 문서나 스펙을 함께 고쳐도 implementation 한 차수다. 파일로도 찾았어도 본문 줄이 그 폴더를 가리키면 이 단계 하나다)가 첫 미완료 기능 단계와 같을 때만 `feature-advance --auto link:<PR>` 로 그 줄을 끝내고 다음 줄을 더한다. 항목마다 한 틱에 하나, 머지된 순서대로다. 연결도 위 되돌리기 기록을 남겨 `BOARD-AUTO <id> link ...` 알림과 `orch board undo` 를 그대로 쓴다.
 판정이 둘 이상이거나, 첫 미완료 기능 단계와 다르거나, 같은 폴더 항목이 둘 이상이거나, 보드 명령이 거절하면 붙이지 않고 `BOARD-LINK-HOLD <id> PR #<N>: <이유>, 무시: orch board ignore <id> <N>` 을 PR 마다 한 번 보낸다. 첫 미완료 기능 단계가 바뀌면(항목이 둘이었으면 하나로 줄면) 다시 판정한다. `orch board ignore <항목> <PR>` 은 그 PR 을 다시 판정하지 않고 사건 목록에서도 뺀다. 판정할 파일이 없는 PR(계획만 더한 PR, 검증 기록이나 README 만 고친 PR)은 조용히 넘긴다. 보드 맞추기와 PR 마무리가 맡는 PR(worker 줄의 PR 이나 브랜치, 마무리 중인 PR, 요청 항목), 이미 반영했거나 되돌린 PR, 항목이 생기기 전에 머지된 PR 은 보지 않는다.
 `orch board follow [--dry-run] [--since <커밋>]` 은 같은 일을 한 번 돈다. `--dry-run` 은 보드와 기록을 쓰지 않고 판정 줄(`BOARD-FOLLOW <id> PR #<N> link <단계> -> <더한 단계>`, `held <이유> <판정 단계>/<첫 미완료 단계>`, `skip`)만 보이며, `--since` 는 지난 머지를 다시 본다. 기록은 `<orch 루트>/state/board-follow.json` 이고 판정 규칙은 `scripts/board/board-follow.ts` 와 `scripts/core/feature-link.ts` 머리 주석이 소유한다.
 
@@ -204,8 +204,12 @@ orch board check <항목> <번호> --clear
 ```
 
 - 루프는 `--pr` 의 머지 커밋 배포 성공(배포 설정이 없으면 머지)을 본 뒤, 보통 틱마다 명령을 셸 없이 돌린다. 종료 코드 0 이고 stdout 에 기대 글이 있으면 그 단계를 `--auto check:<N>` 로 끝낸다. 통과 알림은 따로 없고, 반영 알림(`BOARD-AUTO <id> check ...`)과 다음 단계 알림이 지금 규칙대로 나간다.
-- 첫 낱말은 gh 의 조회 하위 명령(`pr view|list|checks|diff`, `run view|list`, `release view|list`, `issue view|list`, `repo view`)이나 설정 `worker.readonly_tools` 의 도구여야 한다. `gh api`, `--web`, `--watch` 와 셸 연결(파이프, 세미콜론, `&`, 리다이렉트, 명령 치환)은 돌리지 않는다. 붙일 때 `CHECK-WARN` 으로, 돌릴 때 `STEP-CHECK-REFUSED <id> <번호>: <이유>` 로 한 번 알린다.
-- 등록 도구는 인자를 보지 않는다. 쓰기 하위 명령이 있는 도구를 `worker.readonly_tools` 에 등록하면 막지 못하므로 등록하지 않는다. 허용 규칙의 원본은 `scripts/core/step-check.ts` 다.
+- 명령은 작은따옴표, 큰따옴표, 공백으로만 나눈다. 백슬래시, 닫히지 않은 따옴표, 따옴표 밖의 파이프, 세미콜론, `&`, 리다이렉트, 명령 치환, 줄바꿈은 돌리지 않는다.
+- 첫 낱말에 `/` 가 있으면 그 경로가 `worker.readonly_tools` 에 정확히 있을 때만 다음 판정으로 간다. 이름만 gh 인 임의 실행 파일을 막는다.
+- 첫 낱말의 이름이 gh 가 아니면, 그 낱말이 등록 목록에 정확히 있을 때만 허용하고 인자는 보지 않는다. 쓰기 하위 명령이 있는 도구를 등록하면 막지 못하므로 등록하지 않는다.
+- 이름이 gh 이면 등록한 경로여도 조회 하위 명령(`pr view|list|checks|diff`, `run view|list`, `release view|list`, `issue view|list`, `repo view`)만 허용한다. `gh api`, `--web`, `-w`, 짧은 옵션에 `w` 가 묶인 것, `--watch` 는 거절한다. 등록 검사보다 이 규칙을 먼저 본다.
+- 거절은 붙일 때 `CHECK-WARN` 으로, 돌릴 때 `STEP-CHECK-REFUSED <id> <번호>: <이유>` 로 한 번 알린다. 허용 규칙의 원본은 `scripts/core/step-check.ts` 다.
+- 기다릴 PR 이 머지되지 않고 닫혔으면 `STEP-CHECK-FAIL` 을 한 번 보내고 멈춘다. 다른 PR 로 다시 붙인다.
 - 실패하면 배포를 본 때와 붙인 때 가운데 늦은 때부터 30분 동안 60초마다 다시 돌린다. 그래도 실패면 단계를 열어 둔 채 `STEP-CHECK-FAIL <id> <번호> PR #<N>: ...` 를 마지막 출력과 함께 한 번 보내고 멈춘다. 다시 붙이면 처음부터 센다.
 - 배포 뒤 할 일의 미러 줄(`배포 뒤 확인 (PR <N>) · ...`)에 붙이면, 붙은 동안 그 할 일은 `FOLLOWUP-READY` 에서 빠지고 통과하면 `orch followup done` 과 같은 경로로 할 일도 끝난다. 압축 뒤 사건 목록도 확인이 붙은 단계를 배포 사건에서 뺀다.
 - `orch board undo` 로 확인 통과를 되돌리면 단계가 다시 열리고 그 단계의 확인이 지워진다. 이미 끝낸 배포 뒤 할 일과 다시 띄운 마무리는 되돌리지 않는다.
