@@ -3,6 +3,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.6.1 (2026-12-06)
+
+- P1 이나 P2 지적을 고쳐 올린 커밋에서 재리뷰를 요청하고 결과를 확인하는 절차를 마무리 단계에 적었다
+
 ## 0.6.0 (2026-12-06)
 
 - 호환성: `reply` 와 `reply-batch` 에서 `--resolve` 를 쓸 때는 `--fix-commit` 에 수정 커밋 해시를 준다. 수정 커밋이 원격 PR head 에 포함돼야 스레드를 닫는다.
