@@ -38,7 +38,7 @@ export const KINDS = ['work', 'pr', 'review', 'verify'] as const
 
 const KO = { error: z.locales.ko().localeError }
 const text = z.string().trim().min(1)
-const BRANCH = /^(?!-)(?!.*\.\.)(?!.*@\{)(?!.*\.lock$)(?!.*\/$)[^\s`~^:?*[\\]+$/
+const BRANCH = /^(?!-)(?!.*(?:^|\/)\.)(?!.*\.\.)(?!.*@\{)(?!.*\.lock$)(?!.*\/$)[^\s`~^:?*[\\]+$/
 
 const SCHEMA = z.strictObject({
   version: z.literal(1),
