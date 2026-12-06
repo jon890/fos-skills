@@ -1609,21 +1609,33 @@ async function loadInstall($) {
   }
 }
 
+async function readNewerCacheVersion($, install, config) {
+  const installed = JSON.parse(await $.fs.read(config + '/plugins/installed_plugins.json'))
+  const rows = installed.plugins?.[install.key]
+  const candidate = Array.isArray(rows) ? rows.find(row => row && row.scope === install.scope && String(row.projectPath || '') === install.projectPath) : null
+  if (candidate && comparePluginVersions(candidate.version, candidate.version) === null && candidate.installPath) {
+    try {
+      const manifest = JSON.parse(await $.fs.read(candidate.installPath + '/.claude-plugin/plugin.json'))
+      candidate.version = manifest.version
+    } catch { /* 설치본을 읽지 못하면 다음 확인에서 다시 본다 */ }
+  }
+  return newerInstall(install, rows)
+}
+
 async function loadInstalledNewer($) {
   const install = plugin.install
-  const config = configDirOf($.plugin.root)
-  if (!config || !install || install.kind !== 'cache') return
+  if (!install || install.kind === 'tree') return
   try {
-    const installed = JSON.parse(await $.fs.read(config + '/plugins/installed_plugins.json'))
-    const rows = installed.plugins?.[install.key]
-    const candidate = Array.isArray(rows) ? rows.find(row => row && row.scope === install.scope && String(row.projectPath || '') === install.projectPath) : null
-    if (candidate && comparePluginVersions(candidate.version, candidate.version) === null && candidate.installPath) {
-      try {
-        const manifest = JSON.parse(await $.fs.read(candidate.installPath + '/.claude-plugin/plugin.json'))
-        candidate.version = manifest.version
-      } catch { /* 설치본을 읽지 못하면 다음 확인에서 다시 본다 */ }
+    let candidate
+    if (install.kind === 'directory') {
+      const manifest = JSON.parse(await $.fs.read(install.dir + '/.claude-plugin/plugin.json'))
+      candidate = comparePluginVersions(install.version, manifest.version) < 0 ? manifest.version : ''
+    } else {
+      const config = configDirOf($.plugin.root)
+      if (!config) return
+      candidate = await readNewerCacheVersion($, install, config)
     }
-    const newer = newerInstall(install, rows) === reloadQueuedVersion ? '' : newerInstall(install, rows)
+    const newer = candidate === reloadQueuedVersion ? '' : candidate
     if (newer !== plugin.installedNewer) {
       plugin.installedNewer = newer
       $.ui.invalidate('ui.render')
