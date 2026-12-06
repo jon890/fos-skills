@@ -97,11 +97,12 @@ function deferForJoins(stepContext: StepContext, state: StepState): void {
 }
 
 // 실패 줄. 어느 체크가 어떤 결론으로 실패했는지 이름을 붙인다. 예: `실패한 체크 1 개: size-label(CANCELLED)`
-async function failedLine(stepContext: StepContext, state: StepState, count: number): Promise<string> {
-  const checks = await queueChecks(stepContext, state)
+function failedLine(state: StepState, checks: Judged | null, count: number): string {
   const names = checks ? failedNames(checks.checks, state.o.allowFail) : ''
   return `실패한 체크 ${count} 개${names ? `: ${names}` : ''}`
 }
+
+type Judged = Awaited<ReturnType<typeof queueChecks>>
 
 const RERUN_NOTE = '단계 없이 취소된 필수 체크를 다시 돌렸다. 새 결과를 기다린다'
 
@@ -112,8 +113,8 @@ type JobInfo = { steps?: unknown }
 // 실행이 시작되기 전에 GitHub 장애 등으로 취소된 체크라 코드 실패가 아니다. 한 번은 실행의 run_attempt 가 1 일 때만으로 정한다.
 // 다시 돌린 실행이 아직 끝나지 않았으면 롤업이 옛 취소를 보여도 다시 부르지 않고 기다린다(참).
 // 다시 돌린 attempt 가 또 취소되거나, 다른 실패가 섞였거나, 실행과 job 을 읽지 못하면 거짓이고 부르는 쪽이 실패로 멈춘다
-async function rerunCancelled(stepContext: StepContext, state: StepState): Promise<boolean> {
-  const checks = await queueChecks(stepContext, state, true)
+// checks 는 부르는 쪽이 새로 읽은 판정이다. 조회를 더하지 않으려고 넘겨받는다
+function rerunCancelled(state: StepState, checks: Judged | null): boolean {
   if (!checks || checks.failed.length === 0) return false
   const allowFail = state.o.allowFail ?? []
   const failed = checks.checks.filter((check) => failedCheck(check) && !allowFail.includes(check.name))
@@ -186,11 +187,15 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
   let attempt = 0
   let notes = Math.floor(waited / WAIT_NOTE_SEC)
   for (;;) {
-    let f = (await queueChecks(stepContext, state, stepContext.waitLeft?.() === 0 || waited >= limit || (missingLimit > 0 && idle >= missingLimit)))?.failed.length
-    if (f !== 0) f = (await queueChecks(stepContext, state, true))?.failed.length
+    let judged = await queueChecks(stepContext, state, stepContext.waitLeft?.() === 0 || waited >= limit || (missingLimit > 0 && idle >= missingLimit))
+    let f = judged?.failed.length
+    if (f !== 0) {
+      judged = await queueChecks(stepContext, state, true)
+      f = judged?.failed.length
+    }
     if ((f ?? 0) !== 0) {
       // 단계 없이 취소된 필수 체크를 다시 돌렸으면 실패로 멈추지 않고 아래에서 새 결과를 기다린다
-      if (!(await rerunCancelled(stepContext, state))) throw new CheckStop(n, await failedLine(stepContext, state, f ?? 0))
+      if (!rerunCancelled(state, judged)) throw new CheckStop(n, failedLine(state, judged, f ?? 0))
     }
     const pending = (await queueChecks(stepContext, state))?.pending
     const checks = await queueChecks(stepContext, state)
@@ -257,8 +262,8 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
   const checks = await queueChecks(stepContext, state)
   const missing = checks?.missing.length
   if (checkpoint && checks?.failed.length) {
-    if (await rerunCancelled(stepContext, state)) throw new CheckPending(RERUN_NOTE)
-    throw new CheckStop(n, await failedLine(stepContext, state, checks.failed.length))
+    if (rerunCancelled(state, checks)) throw new CheckPending(RERUN_NOTE)
+    throw new CheckStop(n, failedLine(state, checks, checks.failed.length))
   }
   if (checkpoint && checkpoint.settle < settle && checks) {
     throw new CheckPending(pending === 0 && checks.state === 'passed' ? '체크가 통과했다. 새 체크가 붙는지 다시 확인한다'
