@@ -31,7 +31,8 @@ type Json = any
 
 export type Gh = (args: string[]) => [number, string, string]
 export type Entry = { tid: string; body: string }
-export type Options = { pr?: number; host: string; repo?: string; resolve: boolean; dryRun: boolean; withPending?: boolean }
+export type Options = { pr?: number; host: string; repo?: string; fixCommit?: string; dryRun: boolean; withPending?: boolean }
+export const COMMIT_SHA = /^[0-9a-f]{40}$/i
 
 const THREAD_QUERY = `
     query($id:ID!, $before:String) {
@@ -200,11 +201,12 @@ function matchingReplies(gh: Gh, entry: Entry, firstPage: Json): { posted: boole
   }
 }
 
-type Plan = { prId: string; prNumber: number; todo: Entry[]; skipped: string[]; skippedPending: number; unresolved: string[] }
+type Plan = { prId: string; prNumber: number; repo: string; todo: Entry[]; skipped: string[]; skippedPending: number; unresolved: string[] }
 
 function plan(gh: Gh, entries: Entry[], opts: Options): Plan {
   let prId = ''
   let prNumber = 0
+  let prRepo = ''
   const todo: Entry[] = []
   const skipped: string[] = []
   const unresolved: string[] = []
@@ -214,12 +216,13 @@ function plan(gh: Gh, entries: Entry[], opts: Options): Plan {
     if (!node || !node.pullRequest) throw new BadInput(`리뷰 스레드가 아니거나 찾을 수 없다: ${entry.tid}`)
     const url = URL.parse(node.pullRequest.url ?? '')
     const repo = url?.pathname.split('/').slice(1, 3).join('/').toLowerCase()
-    if (url?.host.toLowerCase() !== opts.host.toLowerCase() || (opts.repo && repo !== opts.repo.toLowerCase())) {
+    if (!repo || url?.host.toLowerCase() !== opts.host.toLowerCase() || (opts.repo && repo !== opts.repo.toLowerCase())) {
       throw new BadInput(`스레드 ${entry.tid} 는 지정한 호스트 또는 저장소의 PR 에 속하지 않는다`)
     }
     if (!prId) {
       prId = node.pullRequest.id
       prNumber = node.pullRequest.number
+      prRepo = repo
     } else if (node.pullRequest.id !== prId) {
       throw new BadInput(`스레드 ${entry.tid} 는 PR #${node.pullRequest.number} 의 것이다. 한 번에 한 PR 만 단다`)
     }
@@ -233,7 +236,19 @@ function plan(gh: Gh, entries: Entry[], opts: Options): Plan {
       todo.push(entry)
     }
   }
-  return { prId, prNumber, todo, skipped, skippedPending, unresolved }
+  return { prId, prNumber, repo: prRepo, todo, skipped, skippedPending, unresolved }
+}
+
+// PR 과 커밋을 같은 호스트의 API 로 대조한다. 로컬에 없는 원격 커밋도 확인한다.
+function checkFixCommit(gh: Gh, p: Plan, fixCommit: string): void {
+  const [headCode, headOut] = gh(['api', `repos/${p.repo}/pulls/${p.prNumber}`, '--jq', '.head.sha'])
+  const head = headOut.trim()
+  if (headCode === 0 && COMMIT_SHA.test(head)) {
+    if (head.toLowerCase() === fixCommit) return
+    const [code, status] = gh(['api', `repos/${p.repo}/compare/${fixCommit}...${head}`, '--jq', '.status'])
+    if (code === 0 && ['ahead', 'identical'].includes(status.trim())) return
+  }
+  throw new Failed(`수정 커밋 ${fixCommit} 이 PR #${p.prNumber} 의 원격 head 에 포함됐는지 확인하지 못했다. push 한 뒤 PR head 를 확인한다. 스레드는 닫지 않았다`)
 }
 
 function findPending(gh: Gh, prId: string): { id: string; comments: number; hasBody: boolean } | null {
@@ -251,7 +266,8 @@ export function replyAsReview(gh: Gh, entries: Entry[], opts: Options): number {
     // 원래 있던 pending 리뷰의 댓글 중 이번 map 에 없는 것. 리뷰를 내면 함께 나간다
     const others = pending ? Math.max(0, pending.comments - p.skippedPending) : 0
     const submit = p.todo.length > 0 || p.skippedPending > 0
-    const resolveIds = opts.resolve ? p.unresolved : []
+    const resolveIds = opts.fixCommit ? p.unresolved : []
+    if (opts.fixCommit && resolveIds.length) checkFixCommit(gh, p, opts.fixCommit)
     const mark = opts.dryRun ? '할 일: ' : ''
 
     const drafts: string[] = []
@@ -292,6 +308,8 @@ export function replyAsReview(gh: Gh, entries: Entry[], opts: Options): number {
       write(1, '새로 달 답글이 없어 리뷰를 내지 않는다\n')
     }
 
+    // 회신을 내는 동안 PR head 가 바뀔 수 있어 닫기 직전에 다시 확인한다.
+    if (opts.fixCommit && resolveIds.length && submit) checkFixCommit(gh, p, opts.fixCommit)
     let failed = 0
     for (const tid of resolveIds) {
       try {

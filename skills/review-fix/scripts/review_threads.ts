@@ -5,8 +5,8 @@
 //   node review_threads.ts list     <owner> <repo> <PR번호>   미해결 스레드만
 //   node review_threads.ts list-all <owner> <repo> <PR번호>   resolve 된 것까지
 //   node review_threads.ts list --count <owner> <repo> <PR번호>   미해결 스레드 수만 정수로 낸다
-//   node review_threads.ts reply-batch [--pr N] [--resolve] [--dry-run] [--with-pending] [--allow-refs] <map|->   답글을 리뷰 하나로 묶어 단다
-//   node review_threads.ts reply    [--pr N] [--resolve] [--dry-run] <THREAD_ID> <본문파일>   한 건짜리 reply-batch
+//   node review_threads.ts reply-batch [--pr N] [--resolve --fix-commit SHA] [--dry-run] [--with-pending] [--allow-refs] <map|->   답글을 리뷰 하나로 묶어 단다
+//   node review_threads.ts reply    [--pr N] [--resolve --fix-commit SHA] [--dry-run] <THREAD_ID> <본문파일>   한 건짜리 reply-batch
 //   node review_threads.ts show     <THREAD_ID>   스레드의 전체 본문과 댓글. `list` 의 head 는 120자에서 잘린다
 //   node review_threads.ts carried  <owner> <repo> <PR번호> [--marker 문구]   회신에 문구가 든 스레드
 //   node review_threads.ts resolve  <THREAD_ID> [<THREAD_ID> ...]
@@ -58,7 +58,7 @@
 import { readFileSync } from 'node:fs'
 import { HostError, resolveHost } from './gh_host.ts'
 import { capture, isMain, write } from './io.ts'
-import { checkBodies, loadMap, MapError, parseMap, replyAsReview, type Entry } from './review_reply.ts'
+import { checkBodies, COMMIT_SHA, loadMap, MapError, parseMap, replyAsReview, type Entry } from './review_reply.ts'
 import { normalizeNewlines, PY_SPACE, pyDecode, pyHead, pyInt, pyStr, pyStrip } from './kit/py.ts'
 
 const HEAD_LEN = 120
@@ -115,8 +115,8 @@ const USAGE = `사용법:
     review_threads.ts list     <owner> <repo> <PR번호>   미해결 스레드만
     review_threads.ts list-all <owner> <repo> <PR번호>   resolve 된 것까지
     review_threads.ts list --count <owner> <repo> <PR번호>   미해결 스레드 수만 정수로 낸다
-    review_threads.ts reply-batch [--pr N] [--resolve] [--dry-run] [--with-pending] [--allow-refs] <map|->   답글을 리뷰 하나로 묶어 단다
-    review_threads.ts reply    [--pr N] [--resolve] [--dry-run] <THREAD_ID> <본문파일>
+    review_threads.ts reply-batch [--pr N] [--resolve --fix-commit SHA] [--dry-run] [--with-pending] [--allow-refs] <map|->   답글을 리뷰 하나로 묶어 단다
+    review_threads.ts reply    [--pr N] [--resolve --fix-commit SHA] [--dry-run] <THREAD_ID> <본문파일>
     review_threads.ts show     <THREAD_ID>   스레드의 전체 본문과 댓글
     review_threads.ts carried  <owner> <repo> <PR번호> [--marker 문구]   회신에 문구가 든 스레드
     review_threads.ts resolve  <THREAD_ID> [<THREAD_ID> ...]
@@ -387,10 +387,24 @@ export function main(argv: string[]): number {
   }
   if (args.length < 1) return usage()
   const [cmd, ...rest] = args
+  let fixCommit: string | undefined
+  const commitAt = rest.indexOf('--fix-commit')
+  if (commitAt >= 0) {
+    fixCommit = rest[commitAt + 1]?.toLowerCase()
+    if (!resolveAfter || !fixCommit || !COMMIT_SHA.test(fixCommit)) {
+      write(2, '--fix-commit 에는 --resolve 와 함께 40자리 수정 커밋 SHA 를 준다\n')
+      return 2
+    }
+    rest.splice(commitAt, 2)
+  }
   // 답글 옵션을 다른 명령에서 조용히 버리면 `resolve --dry-run` 이 실제로 resolve 한다
   const replyOnly = resolveAfter || dryRun || withPending || allowRefs || pr !== undefined
   if (replyOnly && cmd !== 'reply' && cmd !== 'reply-batch') {
     write(2, `--pr, --resolve, --dry-run, --with-pending, --allow-refs 는 reply 와 reply-batch 에만 쓴다: ${cmd}\n`)
+    return 2
+  }
+  if (resolveAfter && !fixCommit) {
+    write(2, '--resolve 로 닫으려면 --fix-commit 에 push 한 수정 커밋 SHA 를 준다\n')
     return 2
   }
 
@@ -436,7 +450,7 @@ export function main(argv: string[]): number {
     return replyAsReview(
       ([api, endpoint, ...args]) => gh([api, endpoint, '--hostname', host, ...args], { GH_HOST: host }),
       entries,
-      { pr, host, repo, resolve: resolveAfter, dryRun, withPending },
+      { pr, host, repo, fixCommit, dryRun, withPending },
     )
   }
   if (cmd === 'carried') return rest.length === 3 ? cmdCarried(host, rest[0], rest[1], rest[2], marker) : usage()

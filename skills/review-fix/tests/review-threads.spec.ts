@@ -8,6 +8,8 @@ import { setup, threadsResponse, type Rule } from './helpers.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
 const COMMAND = ['node', join(import.meta.dirname, '..', 'scripts', 'review_threads.ts')]
+const FIX = 'a'.repeat(40)
+const HEAD = 'b'.repeat(40)
 // ──
 
 type S = ReturnType<typeof setup>
@@ -265,6 +267,8 @@ function replyRules(threads: Record<string, Thread>, opts: { pending?: { id: str
 // 부른 GraphQL 문서를 이름으로 줄인다. 답글과 resolve 는 스레드 ID 를 붙인다
 function steps(s: S): string[] {
   return s.gh.calls().map(({ argv }) => {
+    if (argv.includes('.head.sha')) return 'head'
+    if (argv.includes('.status')) return 'compare'
     const query = variable(argv, 'query') ?? ''
     const name = ['addPullRequestReviewThreadReply', 'addPullRequestReview(', 'submitPullRequestReview', 'deletePullRequestReview', 'resolveReviewThread', 'states:[PENDING]', 'comments(last:100,'].find((n) => query.includes(n)) ?? '?'
     const short = { 'addPullRequestReviewThreadReply': 'reply', 'addPullRequestReview(': 'add', 'submitPullRequestReview': 'submit', 'deletePullRequestReview': 'delete', 'resolveReviewThread': 'resolve', 'states:[PENDING]': 'pending', 'comments(last:100,': 'thread' }[name] ?? name
@@ -274,7 +278,7 @@ function steps(s: S): string[] {
 }
 
 function mutations(s: S): string[] {
-  return steps(s).filter((step) => !/^(thread|pending)/.test(step))
+  return steps(s).filter((step) => !/^(thread|pending|head|compare)/.test(step))
 }
 
 describe('reply-batch', () => {
@@ -477,17 +481,63 @@ describe('reply-batch', () => {
 
   test('--resolve 는 리뷰를 낸 뒤 미해결 스레드만 resolve 한다', (t) => {
     const s = setup(t)
-    s.gh.setRules(replyRules({ T1: {}, T2: { resolved: true } }))
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', '--resolve', s.write('m.json', JSON.stringify({ T1: 'a', T2: 'b' }))])
+    s.gh.setRules([
+      ...replyRules({ T1: {}, T2: { resolved: true } }),
+      { match: ['repos/o/r/pulls/7', '.head.sha'], stdout: HEAD },
+      { match: [`repos/o/r/compare/${FIX}...${HEAD}`, '.status'], stdout: 'ahead' },
+    ])
+    const done = rt(s, ['reply-batch', '--repo', 'o/r', '--resolve', '--fix-commit', FIX, s.write('m.json', JSON.stringify({ T1: 'a', T2: 'b' }))])
     assert.equal(done.code, 0, done.stderr)
-    assert.deepEqual(mutations(s), ['add', 'reply:T1', 'reply:T2', 'submit', 'resolve:T1'])
+    assert.deepEqual(steps(s).slice(-9), ['head', 'compare', 'add', 'reply:T1', 'reply:T2', 'submit', 'head', 'compare', 'resolve:T1'])
     assert.match(done.stdout, /T1 resolved=true\n$/)
+  })
+
+  test('수정 커밋을 생략하면 GitHub 에 요청하지 않는다', (t) => {
+    const s = setup(t)
+    const done = rt(s, ['reply-batch', '--repo', 'o/r', '--resolve', 'map.json'])
+    assert.equal(done.code, 2)
+    assert.match(done.stderr, /--fix-commit.*push/)
+    assert.equal(s.gh.calls().length, 0)
+  })
+
+  test('수정 커밋이 PR 에 없거나 원격 조회가 실패하면 답글도 닫기도 실행하지 않는다', (t) => {
+    const s = setup(t)
+    const map = s.write('map.json', JSON.stringify({ T1: 'a' }))
+    for (const result of [{ stdout: 'behind' }, { stdout: 'diverged' }, { code: 1 }]) {
+      s.gh.setRules([
+        ...replyRules({ T1: {} }),
+        { match: ['repos/o/r/pulls/7', '.head.sha'], stdout: HEAD },
+        { match: [`repos/o/r/compare/${FIX}...${HEAD}`, '.status'], ...result },
+      ])
+      const done = rt(s, ['reply-batch', '--repo', 'o/r', '--resolve', '--fix-commit', FIX, map])
+      assert.equal(done.code, 1, done.stderr)
+      assert.match(done.stderr, /push 한 뒤 PR head 를 확인/)
+      assert.deepEqual(mutations(s), [])
+    }
+  })
+
+  test('답글을 낸 사이 원격 head 에서 수정 커밋이 빠지면 스레드를 닫지 않는다', (t) => {
+    const s = setup(t)
+    const rules = replyRules({ T1: {} })
+    const afterSubmit = [...rules,
+      { match: ['.head.sha'], stdout: HEAD },
+      { match: [`repos/o/r/compare/${FIX}...${HEAD}`, '.status'], stdout: 'behind' },
+    ]
+    const submit = rules.find(rule => rule.match?.includes('submitPullRequestReview'))!
+    submit.exec = [process.execPath, '-e', 'require("node:fs").writeFileSync(process.argv[1], process.argv[2])',
+      join(s.root, 'bin', 'gh.rules.json'), JSON.stringify(afterSubmit)]
+    s.gh.setRules([...rules, { match: ['.head.sha'], stdout: FIX }])
+    const map = s.write('map.json', JSON.stringify({ T1: 'a' }))
+    const done = rt(s, ['reply-batch', '--repo', 'o/r', '--resolve', '--fix-commit', FIX, map])
+    assert.equal(done.code, 1, done.stderr)
+    assert.deepEqual(mutations(s), ['add', 'reply:T1', 'submit'])
+    assert.match(done.stderr, /스레드는 닫지 않았다/)
   })
 
   test('resolve 가 실패하면 답글은 그대로 두고 1', (t) => {
     const s = setup(t)
-    s.gh.setRules(replyRules({ T1: {} }, { fail: ['resolve:T1'] }))
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', '--resolve', s.write('m.json', JSON.stringify({ T1: 'a' }))])
+    s.gh.setRules([...replyRules({ T1: {} }, { fail: ['resolve:T1'] }), { match: ['.head.sha'], stdout: FIX }])
+    const done = rt(s, ['reply-batch', '--repo', 'o/r', '--resolve', '--fix-commit', FIX, s.write('m.json', JSON.stringify({ T1: 'a' }))])
     assert.equal(done.code, 1)
     assert.deepEqual(mutations(s), ['add', 'reply:T1', 'submit', 'resolve:T1'])
     assert.match(done.stderr, /답글은 모두 나갔다\. 같은 명령을 다시 돌리면/)
@@ -495,8 +545,8 @@ describe('reply-batch', () => {
 
   test('--dry-run 은 읽기만 하고 할 일을 낸다', (t) => {
     const s = setup(t)
-    s.gh.setRules(replyRules({ T1: {}, T2: { mine: [{ body: 'b', state: 'SUBMITTED' }] } }))
-    const done = rt(s, ['reply-batch', '--repo', 'o/r', '--dry-run', '--resolve', s.write('m.json', JSON.stringify({ T1: 'a', T2: 'b' }))])
+    s.gh.setRules([...replyRules({ T1: {}, T2: { mine: [{ body: 'b', state: 'SUBMITTED' }] } }), { match: ['.head.sha'], stdout: FIX }])
+    const done = rt(s, ['reply-batch', '--repo', 'o/r', '--dry-run', '--resolve', '--fix-commit', FIX, s.write('m.json', JSON.stringify({ T1: 'a', T2: 'b' }))])
     assert.equal(done.code, 0, done.stderr)
     assert.deepEqual(mutations(s), [])
     assert.equal(
@@ -649,7 +699,7 @@ describe('--repo 와 호스트', () => {
     for (const url of ['https://github.com/o/r/pull/7', 'https://ghe.example.com/x/y/pull/7']) {
       s.gh.setRules(replyRules({ T1: { url: 'https://ghe.example.com/o/r/pull/7' }, T2: { url } }))
       const before = s.gh.calls().length
-      const done = s.exec(COMMAND, ['reply-batch', '--repo', 'o/r', '--pr', '7', '--resolve', map], { GH_HOST: 'ghe.example.com' })
+      const done = s.exec(COMMAND, ['reply-batch', '--repo', 'o/r', '--pr', '7', '--resolve', '--fix-commit', FIX, map], { GH_HOST: 'ghe.example.com' })
       assert.equal(done.code, 2, done.stderr)
       const calls = s.gh.calls().slice(before)
       assert.equal(calls.length, 2)
