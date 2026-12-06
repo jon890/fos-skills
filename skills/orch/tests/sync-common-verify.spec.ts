@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { syncCommon, verifyCandidates } from '../scripts/spec/sync-common.ts'
+import { syncCommon, verifyCandidates, verifyCommandOf, withVerifyCommand } from '../scripts/spec/sync-common.ts'
 
 const TEMPLATE = fileURLToPath(new URL('../templates/spec-common.md', import.meta.url))
 const SCRIPT = fileURLToPath(new URL('../scripts/spec/sync-common.ts', import.meta.url))
@@ -73,4 +73,17 @@ test('--apply 는 지시서 잠금 안에서 쓰고 잠금 파일을 남기지 �
   assert.match(done.stdout, /SYNC-APPLIED/)
   assert.ok(readFileSync(file, 'utf8').includes('<!-- orch-rule: verify -->'))
   assert.equal(spawnSync('ls', [join(repo, '.orch', 'specs')], { encoding: 'utf8' }).stdout.trim(), 'spec-common.md')
+})
+
+test('다른 문장 뒤에 이어 쓴 검증 줄과 두 겹 백틱도 후보로 찾아 명령만 읽고 바꾼다', () => {
+  const joined = '- 끝까지 진행하고 판단이 필요한 것만 묻는다. 검증 명령(`pnpm test`)을 실제로 실행한다.'
+  const double = '- 검증 명령(``node --test `ls tests` ``)을 실제로 실행한다.'
+  assert.deepEqual(verifyCandidates(`${joined}\n- 백틱 없는 검증 명령(테스트)을 돈다.\n`), [0])
+  assert.equal(verifyCommandOf(joined), 'pnpm test')
+  assert.equal(verifyCommandOf(double), 'node --test `ls tests`')
+  assert.equal(withVerifyCommand(joined, 'pnpm -r test'), '- 끝까지 진행하고 판단이 필요한 것만 묻는다. 검증 명령(`pnpm -r test`)을 실제로 실행한다.')
+  assert.equal(withVerifyCommand(double, 'make `x`'), '- 검증 명령(``make `x```)을 실제로 실행한다.')
+  assert.equal(withVerifyCommand('- 테스트를 돈다.', 'x'), null)
+  const result = syncCommon(`### 검증\n\n${joined}\n- 다른 규칙 <!-- orch-rule: other -->\n`, template, repo)
+  assert.ok(result.text.includes(`${joined} <!-- orch-rule: verify keep -->`))
 })

@@ -91,15 +91,28 @@ export function untaggedDrift(copy: string, template: string): string[] {
   ]
 }
 
-// 검증 줄(틀의 verify 표지 항목)의 머리. 저장소가 명령을 채우고 뒤에 문장을 덧붙여도 앞부분은 같다.
-const VERIFY_HEAD = /^(?:[-*]|\d+\.)\s+검증 명령\(`[^`]*`\)/
+// 검증 줄(틀의 verify 표지 항목)의 명령. `검증 명령(` 바로 뒤의 백틱 묶음이다. 옛 사본은 다른 문장 뒤에 이어 쓰거나 백틱을 두 겹 쓰기도 한다.
+const VERIFY_COMMAND = /검증 명령\((`+)(.+?)(?<!`)\1(?!`)/
 
-// 표지 없는 최상위 목록 줄 가운데 검증 줄 후보의 줄 번호(0부터). 다른 표지 항목의 범위와 코드 예시는 제외한다.
+// 검증 줄의 명령. 없으면 null 이다
+export function verifyCommandOf(line: string): string | null {
+  return VERIFY_COMMAND.exec(line)?.[2].trim() ?? null
+}
+
+// 검증 줄의 명령만 바꾼 줄. 명령 자리가 없으면 null 이다
+export function withVerifyCommand(line: string, command: string): string | null {
+  const match = VERIFY_COMMAND.exec(line)
+  if (!match) return null
+  const ticks = command.includes('`') ? '``' : '`'
+  return line.slice(0, match.index) + `검증 명령(${ticks}${command}${ticks}` + line.slice(match.index + match[0].length)
+}
+
+// 표지 없는 최상위 목록 줄 가운데 검증 명령이 든 줄의 줄 번호(0부터). 다른 표지 항목의 범위와 코드 예시는 제외한다.
 // sync-common 의 이행과 orch init --apply 가 같은 규칙으로 기존 검증 줄을 찾는다.
 export function verifyCandidates(text: string): number[] {
   const lines = text.split(/\r\n|[\n\r\u2028\u2029]/)
   const spans = [...ruleBodies(text).values()]
-  return outsideFences(lines).flatMap((line, index) => VERIFY_HEAD.test(line) && !/<!--\s*orch-rule:/.test(line)
+  return outsideFences(lines).flatMap((line, index) => /^(?:[-*]|\d+\.)\s+/.test(line) && verifyCommandOf(line) !== null && !/<!--\s*orch-rule:/.test(line)
     && !spans.some((span) => index >= span.head && index < span.end) ? [index] : [])
 }
 
@@ -194,7 +207,7 @@ function syncUniqueCommon(copy: string, template: string, repo: string, blockedH
     if (!mine && name === 'verify') {
       const rows = verifyCandidates(copy)
       if (rows.length !== 1) {
-        output.push(`SYNC-MANUAL verify: 표지 없는 검증 줄(\`검증 명령(\`...\`)\` 으로 시작) 후보가 ${rows.length === 0 ? '없다' : `${rows.length}개다(${rows.map((row) => row + 1).join(', ')}줄)`}. 검증 줄 하나에 <!-- orch-rule: verify --> 를 붙인다`)
+        output.push(`SYNC-MANUAL verify: 백틱 명령이 든 표지 없는 검증 줄(\`검증 명령(\`...\`)\`) 후보가 ${rows.length === 0 ? '없다' : `${rows.length}개다(${rows.map((row) => row + 1).join(', ')}줄)`}. 검증 줄 하나에 <!-- orch-rule: verify --> 를 붙인다`)
         manual = true
         continue
       }
