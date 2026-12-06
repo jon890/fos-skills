@@ -68,8 +68,27 @@ export const inProcessTick: TickRunner = async (args) => {
 
 const tickRunner = (argv: string[]) => argv.includes('--once') ? inProcessTick : undefined
 
-// script-server.ts 가 같은 프로세스에서 부르는 진입점. --tick 처럼 프로세스 수명에 기대지 않는 호출만 넘긴다
-export const serve = (argv: string[]): Promise<number> => main(argv, statefulRun, SELF)
+// 호출 하나가 거는 프로세스 처리기. 서버에서는 프로세스가 끝나지 않아 호출이 끝날 때 떼어 낸다
+const PROCESS_EVENTS = ['exit', 'SIGTERM', 'SIGINT', 'SIGHUP', 'uncaughtException', 'unhandledRejection'] as const
+
+// script-server.ts 가 같은 프로세스에서 부르는 진입점. --tick 과 --foreground --once 처럼 프로세스 수명에 기대지 않는 호출만 넘긴다.
+// --foreground --once 는 틱도 이 프로세스에서 돌고(inProcessTick), 호출이 건 exit 처리기(잠금 풀기)를 프로세스가 끝날 때처럼 부른다.
+// 잠금과 loop.json 에는 서버의 pid 가 적힌다. 같은 pid 를 다시 쓰면 안 되는 잠금 테스트와 신호 테스트는 실제로 띄운다
+export const serve = async (argv: string[]): Promise<number> => {
+  const before = new Map(PROCESS_EVENTS.map((event) => [event, new Set(process.listeners(event))]))
+  try {
+    return await main(argv, statefulRun, SELF, tickRunner(argv))
+  } finally {
+    for (const event of PROCESS_EVENTS) {
+      for (const listener of process.listeners(event)) {
+        if (before.get(event)!.has(listener)) continue
+        process.removeListener(event, listener as (...args: unknown[]) => void)
+        if (event === 'exit') (listener as (code: number) => void)(0)
+      }
+    }
+    setLogFile(null)
+  }
+}
 
 if (import.meta.main || (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === SELF)) {
   const argv = process.argv.slice(2)
