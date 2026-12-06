@@ -97,6 +97,11 @@ describe('하위 명령 세기', () => {
     assert.deepEqual(forms(source), ['cycle status', 'demo del'])
   })
 
+  test('도우미 호출 결과를 담은 변수는 경로 변수로 보지 않는다', () => {
+    const source = "const read = cli('../scripts/demo/demo-edit.ts', ['set'])\nfunction cli(script, args) { return spawnSync(process.execPath, [script, ...args]) }\nassert.equal(read.code, 0)"
+    assert.deepEqual(forms(source), ['demo set'])
+  })
+
   test('스크립트를 부르지 않는 곳의 문자열은 앞 인자로 세지 않는다', () => {
     const source = [
       "const SCRIPT = '../scripts/demo/demo-edit.ts'",

@@ -276,7 +276,8 @@ class Source {
   // 대상이 쓰인 자리. 경로 리터럴이 `const X = …` 줄에 있으면 X 가 쓰인 자리이고, 아니면 리터럴 끝이다
   usages(lit: { start: number; end: number }): number[] {
     const lineStart = this.text.lastIndexOf('\n', lit.start) + 1
-    const bound = /\b(?:const|let|var)\s+(\w+)\s*=/.exec(this.text.slice(lineStart, lit.start))
+    // 오른쪽이 경로 리터럴이나 경로를 만드는 호출로 시작할 때만 경로를 담은 변수다. `const r = cli('x.ts')` 의 r 은 호출 결과다
+    const bound = /\b(?:const|let|var)\s+(\w+)\s*=(?:\s|(?:new\s+)?(?:fileURLToPath|join|resolve|pathToFileURL|URL)\s*\(|[\w.]+\s*,)*$/.exec(this.text.slice(lineStart, lit.start))
     if (!bound) return [lit.end]
     const name = bound[1]
     const out: number[] = []
