@@ -1,2 +1,0 @@
-- git 저장소 안에서 `orch config get --machine` 같은 맥 공용 설정 명령이 "--machine 과 --repo 는 함께 쓰지 않는다" 로 끝나던 문제를 고친다.
-- 진입점이 작업 폴더로 붙인 `--repo` 는 `--machine` 이면 무시하고, 사람이 `--repo` 를 직접 준 경우만 거절한다.
