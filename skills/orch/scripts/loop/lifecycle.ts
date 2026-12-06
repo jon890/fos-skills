@@ -85,6 +85,7 @@
 import { spawn } from 'node:child_process'
 import { closeSync, existsSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs'
 import { basename, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { isObject } from '../core/json.ts'
@@ -97,6 +98,7 @@ import { markStreakSent, watchStreak } from '../lib/notice-digest.ts'
 import { orcaJson } from '../lib/orca.ts'
 import { short } from '../lib/output.ts'
 import { makeParent, pathOf } from '../lib/paths.ts'
+import { refreshInChild } from '../lib/config-reference-stamp.ts'
 import { NO_LIMIT_MS, runAsync, scriptCommand, signalCode, STOP_GRACE_MS, stopChildren, stopping } from '../lib/proc.ts'
 import type { RunOptions, RunResult } from '../lib/proc.ts'
 import { alive } from '../lib/process.ts'
@@ -840,6 +842,8 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
     return 4
   }
   process.on('exit', () => releaseLock(lock))
+  // 플러그인 갱신으로 새 번들의 루프가 뜨면 진입점을 거치지 않는다. 이 번들의 기본값으로 설정 참고 파일을 맞춘다(실패해도 루프는 돈다)
+  refreshInChild(ctx.repo, fileURLToPath(new URL('..', import.meta.url)))
   // 새로 뜬 루프는 앞 루프가 마지막으로 살아 있던 때(alive_at)까지의 등록을 지운다. 끝난 세션의 Run 을 계속 맡지 않게 한다.
   // 그 뒤의 등록은 살아 있는 세션이 동시에 --start 한 것이라 남긴다. 앞 loop.json 이 없으면 지우지 않는다(머리 주석의 「Run」)
   const before = readLoop(ctx.repo)
