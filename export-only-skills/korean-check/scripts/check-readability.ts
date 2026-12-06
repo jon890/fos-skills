@@ -13,6 +13,13 @@
 // 발견 줄을 stdout 으로 출력한다. TILDE, DASH, QUOTE, DOT 은 실패 줄을 출력하고 종료 코드 1 로 끝난다. 경고만 있으면 0 이다.
 // 사용법 오류이거나 넘긴 경로에 파일이 없으면 2 로 끝난다.
 // --hook 은 편집 후 알림이므로 종료 코드 0 으로 발견과 고칠 방법을 전달한다.
+// 이 모드는 파일 전체를 알린다. 바꾼 줄만 알리는 편집 훅은 korean-style-check.ts --hook 이 이 검사기의 check 를 불러 맡는다.
+//
+// 실패한 QUOTE 와 DOT 줄 바로 아래에는 `<경로>:<줄>  제안 [<코드>] ...` 줄이 붙는다. 종료 코드에는 넣지 않는다.
+// QUOTE 는 낫표를 곧은 따옴표로 바꾼 줄을 그대로 쓸 수 있게 낸다.
+// DOT 은 쉼표로 바꾼 예만 낸다. "와/과" 나 목록이 맞는 줄이 많고, 양옆이 숫자인 가운뎃점(11·30)은 쉼표가 어색해 바꾸지 않는다.
+// 코드 스팬, 링크 주소, URL, 파일 경로, 한 줄 HTML 주석 안의 기호는 검사처럼 제안에서도 그대로 둔다.
+// 경고로 낮춘 에이전트 지침 문서에는 제안을 붙이지 않는다. 손대지 않은 줄까지 고치게 하지 않으려는 것이다.
 //
 // TILDE 는 취소선 오작동을 막는다. 경고 항목은 문맥을 보고 고칠지 판단한다.
 //
@@ -94,9 +101,75 @@ function symbolText(line: string): string {
   return line.replace(AUTOLINK, '').replace(BARE_URL, '').replace(FILE_PATH, '')
 }
 
-function checkSymbols(path: string, n: number, line: string, found: Finding[], warnOnly: boolean) {
+// raw 는 원문 줄이다. 실패한 QUOTE 와 DOT 에는 그 줄을 고쳐 쓴 제안을 붙인다. 경고로 낮춘 지침 문서에는 붙이지 않는다
+function checkSymbols(path: string, n: number, line: string, found: Finding[], warnOnly: boolean, raw: string) {
   const text = symbolText(line)
-  for (const { code, pattern, message } of SYMBOLS) if (pattern.test(text)) found.push({ path, line: n, code, message, ...(warnOnly ? { warn: true } : {}) })
+  for (const { code, pattern, message } of SYMBOLS) {
+    if (!pattern.test(text)) continue
+    const suggestion = warnOnly ? null : suggest(code, raw)
+    found.push({ path, line: n, code, message, ...(warnOnly ? { warn: true } : {}), ...(suggestion ? { suggestion } : {}) })
+  }
+}
+
+// 고쳐 쓴 줄에서 바꾸지 않을 자리. 코드 스팬, 링크 주소, 자동 링크, URL, 파일 경로, 한 줄 HTML 주석이다.
+// 검사가 이 자리의 기호를 보지 않으므로 고쳐 쓴 줄도 이 자리를 그대로 둔다
+const KEEP = [CODE_SPAN, /\]\([^)\n]*\)/g, AUTOLINK, BARE_URL, FILE_PATH, /<!--[^]*?-->/g]
+function keptMask(raw: string): boolean[] {
+  const mask = new Array<boolean>(raw.length).fill(false)
+  for (const pattern of KEEP) for (const m of raw.matchAll(pattern)) mask.fill(true, m.index, m.index + m[0].length)
+  return mask
+}
+
+const QUOTE_MARKS = /[「」『』]/
+const DOT_MARKS = /[·‧∙]/
+const DIGIT = /\p{Nd}/u
+
+// 낫표를 곧은 따옴표로 바꾼 줄. 바꿀 것이 없으면 원문 그대로다
+export function rewriteQuotes(raw: string): string {
+  const mask = keptMask(raw)
+  // 마스크는 UTF-16 위치라 코드 포인트로 나누지 않고 그 위치로 돈다. 바꿀 기호는 모두 한 칸짜리다
+  return raw.replace(/[「」『』]/g, (ch, i: number) => (mask[i] ? ch : '"'))
+}
+
+// 가운뎃점을 쉼표로 바꾼 줄. 양옆이 숫자인 가운뎃점(11·30 같은 날짜)은 쉼표가 어색할 수 있어 두고, 둔 개수를 함께 돌려준다
+export function rewriteDots(raw: string): { text: string; kept: number } {
+  const mask = keptMask(raw)
+  let out = ''
+  let kept = 0
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]
+    if (!DOT_MARKS.test(ch) || mask[i]) {
+      out += ch
+      continue
+    }
+    if (DIGIT.test(raw.slice(0, i).trimEnd().at(-1) ?? '') && DIGIT.test(raw.slice(i + 1).trimStart()[0] ?? '')) {
+      kept += 1
+      out += ch
+      continue
+    }
+    out = `${out.trimEnd()}, `
+    while (raw[i + 1] === ' ') i += 1
+  }
+  return { text: out, kept }
+}
+
+// 실패 줄 아래에 붙일 제안. 낫표는 그대로 써도 되는 줄을, 가운뎃점은 문맥을 보고 고를 예시만 낸다.
+// 가운뎃점은 "와/과" 로 잇거나 목록으로 나누는 편이 나은 줄이 많아 쉼표로 바꾼 줄을 그대로 쓰라고 하지 않는다
+function suggest(code: string, raw: string): string | null {
+  const line = raw.trimEnd()
+  if (code === 'QUOTE') {
+    const fixed = rewriteQuotes(line)
+    return fixed === line ? null : `고쳐 쓴 줄: ${fixed.trim()}`
+  }
+  if (code === 'DOT') {
+    // 같은 줄의 낫표도 실패라 함께 고친 줄을 보인다. 두 제안을 차례로 옮겨 쓰다 한쪽을 되돌리지 않게 한다
+    const quoted = rewriteQuotes(line)
+    const { text, kept } = rewriteDots(quoted)
+    const note = kept ? ` (숫자 사이 가운뎃점 ${kept}개는 두었다. 날짜면 "11월 30일" 처럼 풀어 쓴다)` : ''
+    if (text === quoted) return kept ? `숫자 사이 가운뎃점이다. 날짜면 "11월 30일" 처럼, 아니면 쉼표나 "와/과" 로 풀어 쓴다` : null
+    return `쉼표로 바꾼 예, "와/과" 나 목록이 맞으면 그쪽으로 고친다${note}: ${text.trim()}`
+  }
+  return null
 }
 
 // 기호 검사에서 코드, 주석, HTML 태그, 링크를 뺀 자리 표시. 링크 주소와 제목에 올 수 없는 NUL 이라 뺀 자리에서 링크가 새로 생기지 않고,
@@ -368,11 +441,19 @@ const USAGE = `사용법:
 `
 
 const FAILURES = new Set(['TILDE', 'DASH', 'QUOTE', 'DOT'])
-const isFailure = (f: Finding) => FAILURES.has(f.code) && !f.warn
+export const isFailure = (f: Finding) => FAILURES.has(f.code) && !f.warn
 const level = (f: Finding) => (isFailure(f) ? '실패' : '경고')
 const status = (found: Finding[]) => (found.some(isFailure) ? 1 : 0)
 
-export type Finding = { path: string; line: number; code: string; message: string; warn?: boolean }
+// suggestion 은 실패한 QUOTE, DOT 에 붙는 고쳐 쓴 줄이다. 출력에서는 발견 줄 바로 아래 `제안` 줄이 된다
+export type Finding = { path: string; line: number; code: string; message: string; warn?: boolean; suggestion?: string }
+
+// 발견 하나를 출력 줄로 바꾼다. 제안 줄도 `경로:줄` 로 시작해, 줄 번호로 발견을 나누는 check-diff.ts 와 편집 훅이 같은 줄로 묶는다.
+// 제안 줄은 실패도 경고도 아니라 종료 코드에 넣지 않는다
+export function findingRows(f: Finding, where = `${f.path}:${f.line}`): string[] {
+  const row = `${where}  ${level(f)} [${f.code}] ${f.message}`
+  return f.suggestion ? [row, `${where}  제안 [${f.code}] ${f.suggestion}`] : [row]
+}
 
 // 코드 스팬과 마크다운 링크를 지운다.
 //
@@ -445,7 +526,7 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
 
     // 표 행은 기호만 본다. 나머지 규칙은 이미 구조화된 표에 과적용된다.
     if (stripped.startsWith('|')) {
-      checkSymbols(path, n, visible, found, agentDoc)
+      checkSymbols(path, n, visible, found, agentDoc, raw)
       return
     }
 
@@ -455,7 +536,7 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
     if (!body) {
       flush()
       // 다른 규칙에는 빈 줄이어도 기호 검사용 글자는 남을 수 있다. 코드 자리 표시가 링크를 막은 경우다
-      checkSymbols(path, n, visible, found, agentDoc)
+      checkSymbols(path, n, visible, found, agentDoc, raw)
       return
     }
 
@@ -471,7 +552,7 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
       else found.push({ path, line: n, code: 'DASH', message: '평문의 엠대시: 콜론이나 접속사로 바꾼다' })
     }
 
-    checkSymbols(path, n, visible, found, agentDoc)
+    checkSymbols(path, n, visible, found, agentDoc, raw)
   })
 
   flush()
@@ -510,7 +591,7 @@ export function runHook(input: string): object | null {
   const found = check(target)
   if (!found.length) return null
 
-  const lines = found.map((f) => `${f.path}:${f.line}  ${level(f)} [${f.code}] ${f.message}`).join('\n')
+  const lines = found.flatMap((f) => findingRows(f)).join('\n')
   const context = '방금 편집한 파일에서 가독성 문제를 발견했다. 실패 항목은 고치고, 경고는 문맥을 보고 판단한다.\n' + lines
   return { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: context } }
 }
@@ -546,7 +627,7 @@ export async function main(argv: string[]): Promise<number> {
   if (argv[0] === '--text') {
     const text = argv.slice(1).join(' ')
     const found = checkLines('(문자열)', pySplitLines(normalizeNewlines(`${text}\n`)))
-    for (const f of found) write(1, `(문자열)  ${level(f)} [${f.code}] ${f.message}\n`)
+    for (const f of found) for (const row of findingRows(f, '(문자열)')) write(1, `${row}\n`)
     return status(found)
   }
 
@@ -568,7 +649,7 @@ export async function main(argv: string[]): Promise<number> {
     found.push(...check(path))
   }
 
-  for (const f of found) write(1, `${f.path}:${f.line}  ${level(f)} [${f.code}] ${f.message}\n`)
+  for (const f of found) for (const row of findingRows(f)) write(1, `${row}\n`)
 
   return missing ? 2 : status(found)
 }

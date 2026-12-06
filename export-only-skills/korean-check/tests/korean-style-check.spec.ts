@@ -418,7 +418,7 @@ describe('종료 코드와 옵션', () => {
 
 describe('훅 모드', () => {
   const hook = (payload: unknown, env?: NodeJS.ProcessEnv) => style(['--hook'], { input: typeof payload === 'string' ? payload : JSON.stringify(payload), env })
-  const intro = '한국어 표기 정책 점검 — 방금 편집한 파일에서 발견했다. 금지어는 지금 고치고, 경고는 문맥을 보고 판단한다.\n'
+  const intro = '한국어 표기 정책 점검 — 방금 편집한 파일에서 발견했다. 금지어와 실패는 지금 고치고(제안 줄이 있으면 참고한다), 경고는 문맥을 보고 판단한다.\n'
 
   test('발견이 있어도 0 이고 JSON 한 줄을 낸다', () => {
     const path = write(join(tempDir(), 'a.md'), '# 장애를 트리아지한다\n')
@@ -583,6 +583,43 @@ describe('훅 모드', () => {
       '기존 줄 발견 1건. 이번 변경이 아니라 고치지 않는다.',
     ])
     assert.ok(!done.stdout.includes('트리아지'))
+  })
+  // 편집 훅 하나로 가독성 검사기의 발견도 알린다. 바꾼 줄 범위와 기존 줄 건수는 금지어와 같다
+  const QUOTE_ROW = '실패 [QUOTE] 낫표: 따옴표("")나 백틱으로 바꾸거나 강조 없이 쓴다'
+  const DOT_ROW = '실패 [DOT] 가운뎃점: 쉼표나 "와/과"로 잇거나 목록으로 나눈다'
+  test('바꾼 줄의 낫표와 가운뎃점은 제안과 함께 알리고 기존 줄의 낫표는 제안 없이 건수에 한 번만 센다', () => {
+    const before = '기존 「낫표」 줄이다.\n깨끗한 줄이다.\n'
+    const path = committed(before, `${before}새 「설정」 과 설계·구현이다.\n`)
+    const done = hook({ tool_input: { file_path: path } }, GIT_ENV)
+    assert.equal(done.code, 0)
+    assert.deepEqual(rowsOf(done.stdout), [
+      `${path}:3  ${QUOTE_ROW}`,
+      `${path}:3  제안 [QUOTE] 고쳐 쓴 줄: 새 "설정" 과 설계·구현이다.`,
+      `${path}:3  ${DOT_ROW}`,
+      `${path}:3  제안 [DOT] 쉼표로 바꾼 예, "와/과" 나 목록이 맞으면 그쪽으로 고친다: 새 "설정" 과 설계, 구현이다.`,
+      '기존 줄 발견 1건. 이번 변경이 아니라 고치지 않는다.',
+    ])
+    assert.ok(!done.stdout.includes('낫표」'))
+  })
+  test('금지어 줄 다음에 가독성 실패가 오고 경고는 그 뒤다', () => {
+    const path = write(join(tempDir(), 'a.md'), '배포 + 검증을 한다.\n「설정」 을 트리아지한다.\n')
+    const rows = rowsOf(hook({ tool_input: { file_path: path } }).stdout)
+    assert.match(rows[0], /:2: 금지어 "트리아지"/)
+    assert.equal(rows[1], `${path}:2  ${QUOTE_ROW}`)
+    assert.match(rows[2], /:2  제안 \[QUOTE\]/)
+    assert.match(rows[3], /:1: 경고: 인라인/)
+    assert.equal(rows.length, 4)
+  })
+  test('에이전트 지침 문서의 낫표와 가운뎃점은 경고로 알리고 제안을 붙이지 않는다', () => {
+    const dir = tempDir()
+    const path = write(join(dir, 'references', 'guide.md'), '「설정」 과 설계·구현.\n')
+    const rows = rowsOf(hook({ tool_input: { file_path: path } }).stdout)
+    assert.deepEqual(rows, [`${path}:1  경고 [QUOTE] 낫표: 따옴표("")나 백틱으로 바꾸거나 강조 없이 쓴다`, `${path}:1  경고 [DOT] 가운뎃점: 쉼표나 "와/과"로 잇거나 목록으로 나눈다`])
+  })
+  test('낫표를 따옴표로 고친 줄과 코드 스팬 안의 낫표는 알리지 않는다', () => {
+    const path = write(join(tempDir(), 'a.md'), '"설정" 과 `「코드」` 를 본다.\n')
+    const done = hook({ tool_input: { file_path: path } })
+    assert.deepEqual([done.code, done.stdout], [0, ''])
   })
   test('코드 블록에 더한 금지어는 알리지 않고 커밋된 줄은 건수만 남긴다', () => {
     const before = '장애를 트리아지한다.\n'

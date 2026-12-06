@@ -10,7 +10,14 @@ import { describe, test } from 'node:test'
 import { READABILITY, SCRIPTS_DIR, cleanEnv, findingsByLine, lineOf, run, sampleFile, tempDir, write } from './helpers.ts'
 import { realpathSync, symlinkSync } from 'node:fs'
 
-const read = (args: string[], opts: { cwd?: string; input?: string } = {}) => run(READABILITY, { ...opts, args })
+// 실패한 QUOTE, DOT 아래 붙는 제안 줄은 「제안」 describe 가 따로 본다. 다른 사례는 발견 줄만 비교하도록 제안 줄을 뺀다
+const SUGGESTION = /^.*  제안 \[[A-Z]+\] .*\n/gm
+const readAll = (args: string[], opts: { cwd?: string; input?: string } = {}) => run(READABILITY, { ...opts, args })
+const read = (args: string[], opts: { cwd?: string; input?: string } = {}) => {
+  const done = readAll(args, opts)
+  // 훅 모드는 JSON 한 줄이라 줄 단위로 빼면 출력 전체가 사라진다
+  return args[0] === '--hook' ? done : { ...done, stdout: done.stdout.replace(SUGGESTION, '') }
+}
 const on = (text: string, name = 'a.md') => {
   const path = write(join(tempDir(), name), text)
   return { path, ...read([path]) }
@@ -469,6 +476,62 @@ describe('QUOTE, DOT', () => {
   test('엠대시 규칙은 그대로다: 목록과 표의 이름-설명 엠대시는 허용한다', () => {
     assertPassed('- 항목 — 설명\n\n| 이름 — 설명 | 값 |\n')
     assertCaught('검사기를 고쳤다 — 빠져 있었다.\n', 'DASH')
+  })
+})
+
+describe('제안', () => {
+  const all = (text: string, name = 'a.md') => {
+    const path = write(join(tempDir(), name), text)
+    return { path, ...readAll([path]) }
+  }
+
+  test('낫표 실패 아래에 따옴표로 바꾼 줄을 붙이고 종료 코드는 그대로다', () => {
+    const done = all('제목\n\n「설정」 을 먼저 본다.\n')
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `${done.path}:3  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:3  제안 [QUOTE] 고쳐 쓴 줄: "설정" 을 먼저 본다.\n`)
+  })
+  test('겹낫표, 목록, 표 행도 같은 줄 모양으로 고쳐 쓴다', () => {
+    const done = all('- 『문서』 를 본다.\n\n| 이름 | 「값」 |\n')
+    const rows = done.stdout.split('\n').filter((row) => row.includes('제안'))
+    assert.deepEqual(rows, [`${done.path}:1  제안 [QUOTE] 고쳐 쓴 줄: - "문서" 를 본다.`, `${done.path}:3  제안 [QUOTE] 고쳐 쓴 줄: | 이름 | "값" |`])
+  })
+  test('코드 스팬, 링크 주소, URL, 파일 경로 안의 기호는 고쳐 쓴 줄에서도 그대로 둔다', () => {
+    const done = all('「설정」 과 `「코드」` 와 [링크](https://x.y/「z」) 와 https://a.b/「c」 와 docs/「d」/e.md 를 본다.\n')
+    assert.ok(done.stdout.includes('제안 [QUOTE] 고쳐 쓴 줄: "설정" 과 `「코드」` 와 [링크](https://x.y/「z」) 와 https://a.b/「c」 와 docs/「d」/e.md 를 본다.'), done.stdout)
+  })
+  test('가운뎃점은 쉼표로 바꾼 예를 내고 둘레 공백을 정리한다', () => {
+    const done = all('설계·구현 ∙ 검증‧배포를 한다.\n')
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `${done.path}:1  실패 [DOT] ${MSG.DOT}\n${done.path}:1  제안 [DOT] 쉼표로 바꾼 예, "와/과" 나 목록이 맞으면 그쪽으로 고친다: 설계, 구현, 검증, 배포를 한다.\n`)
+  })
+  test('양옆이 숫자인 가운뎃점은 바꾸지 않고 둔 개수를 알린다', () => {
+    const mixed = all('설계·구현은 11·30 까지다.\n')
+    assert.ok(mixed.stdout.includes('제안 [DOT] 쉼표로 바꾼 예, "와/과" 나 목록이 맞으면 그쪽으로 고친다 (숫자 사이 가운뎃점 1개는 두었다. 날짜면 "11월 30일" 처럼 풀어 쓴다): 설계, 구현은 11·30 까지다.'), mixed.stdout)
+    const digits = all('마감은 11 · 30 이다.\n')
+    assert.ok(digits.stdout.includes(`${digits.path}:1  제안 [DOT] 숫자 사이 가운뎃점이다. 날짜면 "11월 30일" 처럼, 아니면 쉼표나 "와/과" 로 풀어 쓴다`), digits.stdout)
+  })
+  test('한 줄에 둘 다 있으면 가운뎃점 예시에 낫표도 고친 줄을 보인다', () => {
+    const done = all('「설정」 과 설계·구현.\n')
+    const rows = done.stdout.split('\n').filter((row) => row.includes('제안'))
+    assert.deepEqual(rows, [`${done.path}:1  제안 [QUOTE] 고쳐 쓴 줄: "설정" 과 설계·구현.`, `${done.path}:1  제안 [DOT] 쉼표로 바꾼 예, "와/과" 나 목록이 맞으면 그쪽으로 고친다: "설정" 과 설계, 구현.`])
+  })
+  test('경고로 낮춘 지침 문서와 걸리지 않은 줄에는 제안이 없다', () => {
+    const agent = all('「설정」 과 설계·구현.\n', 'SKILL.md')
+    assert.equal(agent.code, 0)
+    assert.ok(!agent.stdout.includes('제안'), agent.stdout)
+    const clean = all('"설정" 과 `「코드」` 를 본다.\n')
+    assert.deepEqual([clean.code, clean.stdout], [0, ''])
+  })
+  test('문자열 모드도 제안을 붙인다', () => {
+    const done = readAll(['--text', '「제목」 고침'])
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, `(문자열)  실패 [QUOTE] ${MSG.QUOTE}\n(문자열)  제안 [QUOTE] 고쳐 쓴 줄: "제목" 고침\n`)
+  })
+  test('훅 모드도 실패 줄 아래 제안을 붙인다', () => {
+    const path = write(join(tempDir(), 'a.md'), '「설정」 을 본다.\n')
+    const done = readAll(['--hook'], { input: JSON.stringify({ tool_input: { file_path: path } }) })
+    const rows = JSON.parse(done.stdout).hookSpecificOutput.additionalContext.split('\n').slice(1)
+    assert.deepEqual(rows, [`${path}:1  실패 [QUOTE] ${MSG.QUOTE}`, `${path}:1  제안 [QUOTE] 고쳐 쓴 줄: "설정" 을 본다.`])
   })
 })
 

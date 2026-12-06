@@ -1,0 +1,17 @@
+{
+  "description": "korean-check: Edit, Write, MultiEdit 로 고친 .md 에서 이번에 바꾼 줄의 금지어, 낫표, 가운뎃점 같은 발견을 알린다. 편집을 막지 않는다",
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --disable-warning=ExperimentalWarning \"${CLAUDE_PLUGIN_ROOT}/export-only-skills/korean-check/scripts/korean-style-check.ts\" --hook",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}
