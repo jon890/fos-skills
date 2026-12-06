@@ -437,6 +437,9 @@ export function shellFindings(command: string, depth = 0): ShellFinding[] {
     // 원격 셸도 조각 머리이거나 실행기(timeout 10 ssh ...) 뒤에 있으면 실제로 실행된다
     const remoteAt = words.findIndex((w, i) => i >= head && REMOTE_SHELLS.has(basename(w.text)) && (i === head || runner))
     let found: ShellFinding | null = null
+    // ssh <목적지> orca ... 는 목적지에서 orca 를 실행한다. 원격 셸이 orca 보다 앞이면 목적지를 먼저 검사하고,
+    // 뒤의 orca 인자도 같은 규칙으로 판정한다(상대가 아닌 서버로 가는 원격 호출도 닫힌 쪽으로 둔다)
+    if (remoteAt >= 0 && (at < 0 || remoteAt < at)) out.push({ kind: 'remote-shell', program: basename(words[remoteAt].text), argv: words.slice(remoteAt + 1) })
     if (at >= 0) {
       // env X=Y orca 처럼 앞에 둔 대입도 orca 의 환경이다
       for (const w of words.slice(head, at)) {
@@ -445,7 +448,7 @@ export function shellFindings(command: string, depth = 0): ShellFinding[] {
       }
       found = { kind: 'orca', argv: words.slice(at + 1), env }
     }
-    else if (remoteAt >= 0) found = { kind: 'remote-shell', program: basename(words[remoteAt].text), argv: words.slice(remoteAt + 1) }
+    else if (remoteAt >= 0) continue
     else if (first.dynamic && REMOTE_MARK.test(raw)) out.push({ kind: 'deny', reason: '실행 파일 자리가 변수나 명령 치환이라 orca 원격 호출인지 확인할 수 없다. 실행 파일 이름을 글자 그대로 적는다' })
     else if (SHELLS.has(basename(first.text)) && /\borca\b/.test(raw) && REMOTE_MARK.test(raw)) {
       out.push({ kind: 'deny', reason: `\`${basename(first.text)}\` 를 거친 orca 원격 호출은 인자를 확인할 수 없다. orca 를 직접 부른다` })
