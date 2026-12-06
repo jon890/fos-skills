@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -80,6 +80,41 @@ describe('orca 래퍼', () => {
     assert.deepEqual(done.stdout.split('\n').filter((l) => l.startsWith('FAIL')).map((l) => l.split(':')[0]), ['FAIL 정책 경로'])
     assert.match(done.stdout, /^OK 허용 판정/m)
     assert.match(done.stdout, /^OK 차단 판정/m)
+  })
+
+  test('설치 점검은 저장소 설정이 옛 이름 multi-mac.json 뿐이면 그 파일을 읽고 새 이름으로 옮기라고 FAIL 로 알린다', () => {
+    const fresh = join(fx.repo, '.orch', 'peer-boundary.json')
+    const old = join(fx.repo, '.orch', 'multi-mac.json')
+    renameSync(fresh, old)
+    try {
+      const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', CHECK, '--repo', fx.repo], {
+        env: { ...fx.env, PATH: pathValue, CLAUDECODE: '1' },
+        encoding: 'utf8',
+      })
+      assert.equal(done.status, 1, done.stdout + done.stderr)
+      assert.match(done.stdout, /^FAIL 저장소 설정 이름: 옛 이름 .*multi-mac\.json 을 읽었다\. peer-boundary\.json 로 이름을 옮긴다/m)
+      assert.match(done.stdout, /^OK 저장소 설정/m, '옛 이름이라도 내용은 읽어 판정을 이어 간다')
+      assert.match(done.stdout, /^OK 허용 판정/m)
+    } finally {
+      renameSync(old, fresh)
+    }
+  })
+
+  test('설치 점검은 저장소 설정의 새 이름과 옛 이름이 함께 있으면 새 이름만 읽고 옛 파일을 지우라고 FAIL 로 알린다', () => {
+    const old = join(fx.repo, '.orch', 'multi-mac.json')
+    // 옛 파일은 깨진 내용으로 두어, 새 이름만 읽는다는 것을 판정 결과로 확인한다
+    writeFileSync(old, '{broken')
+    try {
+      const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', CHECK, '--repo', fx.repo], {
+        env: { ...fx.env, PATH: pathValue, CLAUDECODE: '1' },
+        encoding: 'utf8',
+      })
+      assert.equal(done.status, 1, done.stdout + done.stderr)
+      assert.match(done.stdout, /^FAIL 저장소 설정 이름: 새 이름과 옛 이름이 함께 있어 새 이름만 읽는다\. 옛 파일 .*multi-mac\.json 를 지운다/m)
+      assert.match(done.stdout, /^OK 저장소 설정/m)
+    } finally {
+      rmSync(old, { force: true })
+    }
   })
 
   test('설치 점검은 래퍼가 PATH 에 없으면 FAIL 이다', () => {

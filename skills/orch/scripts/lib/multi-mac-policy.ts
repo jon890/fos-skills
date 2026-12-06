@@ -2,9 +2,11 @@
 // PATH 앞의 orca 래퍼(scripts/lib/multi-mac/orca-wrapper.ts)가 같은 판정을 쓴다. 설계: docs/features/multi-mac/design.md 「훅과 설정」.
 //
 // 설정 두 개:
-//   머신 정책   ~/.config/orch/multi-mac.json. 사용자가 관리한다. 홈은 os.userInfo() 로 정해 HOME 이나 작업 디렉터리로 바꾸지 못한다.
+//   머신 정책   ~/.config/orch/peer-boundary.json. 사용자가 관리한다. 홈은 os.userInfo() 로 정해 HOME 이나 작업 디렉터리로 바꾸지 못한다.
 //              ORCH_MULTI_MAC_POLICY 는 테스트만 쓴다. 훅은 명령 안에서 이 변수와 ORCH_PRIVATE_WORDS 를 바꾸는 호출을 막는다
-//   저장소 설정 <orch 루트>/multi-mac.json. 코디네이터가 이 저장소의 상대 하나를 머신 정책의 허용 값에서 골라 적는다
+//   저장소 설정 <orch 루트>/peer-boundary.json. 코디네이터가 이 저장소의 상대 하나를 머신 정책의 허용 값에서 골라 적는다
+//   두 파일 모두 옛 이름 multi-mac.json 을 이전 기간 동안 함께 읽는다. 새 이름이 있으면 새 이름만 읽고, 없을 때만 옛 이름을 읽는다(pickConfigFile).
+//   옛 이름을 읽었거나 두 이름이 함께 있으면 설치 점검(multi-mac/multi-mac-check.ts)이 FAIL 로 옮기거나 지우라고 알린다.
 //   스키마는 docs/data-schema.md 「사용자 설정 파일」 과 「orch 루트에 더하는 파일」 이 소유한다.
 //
 // 교차 맥 호출: orca 인자에 local 이 아닌 --on, --environment, --host environment:<값>, --pairing-code 가 있거나
@@ -40,12 +42,38 @@ export type MachinePolicy = { version: 1; role: 'personal' | 'company'; owner: s
 export type RepoConfig = { version: 1; peer: { id: string; environment: string; coordinator: string } }
 export type Loaded<T> = { ok: true; value: T } | { ok: false; missing: boolean; error: string }
 
+export const CONFIG_FILE = 'peer-boundary.json'
+export const LEGACY_CONFIG_FILE = 'multi-mac.json'
+
+// legacy: none 은 새 이름을 읽거나 어느 쪽도 없다, only-old 는 옛 이름만 있어 옛 이름을 읽는다, both 는 둘 다 있어 새 이름만 읽는다
+export type ConfigFile = { file: string; legacy: 'none' | 'only-old' | 'both'; old: string }
+
+export function pickConfigFile(dir: string): ConfigFile {
+  const file = join(dir, CONFIG_FILE)
+  const old = join(dir, LEGACY_CONFIG_FILE)
+  const hasNew = existsSync(file)
+  const hasOld = existsSync(old)
+  if (hasNew) return { file, legacy: hasOld ? 'both' : 'none', old }
+  return hasOld ? { file: old, legacy: 'only-old', old } : { file, legacy: 'none', old }
+}
+
+// home 인자는 테스트만 준다. 실제 호출은 os.userInfo() 의 홈을 써 HOME 으로 바꾸지 못한다
+export function machinePolicyFile(home = userInfo().homedir): ConfigFile {
+  const override = process.env.ORCH_MULTI_MAC_POLICY
+  if (override) return { file: override, legacy: 'none', old: override }
+  return pickConfigFile(join(home, '.config', 'orch'))
+}
+
 export function machinePolicyPath(): string {
-  return process.env.ORCH_MULTI_MAC_POLICY || join(userInfo().homedir, '.config', 'orch', 'multi-mac.json')
+  return machinePolicyFile().file
+}
+
+export function repoConfigFile(cwd: string): ConfigFile {
+  return pickConfigFile(orchDir(cwd))
 }
 
 export function repoConfigPath(cwd: string): string {
-  return join(orchDir(cwd), 'multi-mac.json')
+  return repoConfigFile(cwd).file
 }
 
 const isText = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
