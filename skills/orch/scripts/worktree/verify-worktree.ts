@@ -1,5 +1,5 @@
 // 검증 하위 에이전트가 PR 전 브랜치 head 를 볼 워크트리를 만들고 지운다. 스펙: docs/features/verify-worktree/spec.md.
-// 자리와 기록은 worktree/verify-records.ts 머리 주석이 소유한다. 끊겨 남은 것의 자동 정리는 cleanup/steps/worktrees.ts 의 「기록한 검증 워크트리」 다.
+// 자리와 기록은 lib/verify-records.ts 머리 주석이 소유한다. 끊겨 남은 것의 자동 정리는 cleanup/steps/worktrees.ts 의 「기록한 검증 워크트리」 다.
 //
 // 사용법:
 //     orch worktree verify-add --name <이름> --sha <커밋> [--repo DIR]
@@ -19,7 +19,7 @@ import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { real, realPath } from '../lib/fs.ts'
 import { git, mainCheckout, repoArgProblem } from '../lib/git.ts'
-import { dropVerifyRecord, readVerifyRecord, sessionId, verifyName, verifyPath, writeVerifyRecord } from './verify-records.ts'
+import { dropVerifyRecord, readVerifyRecord, sessionId, verifyName, verifyPath, writeVerifyRecord } from '../lib/verify-records.ts'
 
 const USAGE = `사용: orch worktree verify-add --name <이름> --sha <커밋> [--repo DIR]
       orch worktree verify-remove --name <이름> [--repo DIR]`

@@ -124,8 +124,8 @@
 //     출력은 `검증 워크트리를 지울 것 <경로> (<지시서 이름>)`, `검증 워크트리 삭제 …`, `건너뜀 검증 워크트리 <경로> (<지시서 이름>): <이유>`,
 //     `검증 브랜치 삭제 <브랜치>`, `검증 브랜치 남김 <브랜치>: <이유>` 다.
 //
-// 기록한 검증 워크트리 (워크트리마다. 브랜치가 없을 때 「일하는 중」 앞에서, --run 과 상관없이):
-//     검증 하위 에이전트가 `orch worktree verify-add` 로 만든 워크트리는 worktree/verify-records.ts 의 기록이 있다.
+// 기록한 검증 워크트리(워크트리마다. 브랜치가 없을 때 「일하는 중」 앞에서, --run 과 상관없이):
+//     검증 하위 에이전트가 `orch worktree verify-add` 로 만든 워크트리는 lib/verify-records.ts 의 기록이 있다.
 //     하위 에이전트는 worker 가 아니라 worker 행이 없어, --run 의 「이 Run 의 워크트리가 아니다」 앞에서 본다.
 //     아래가 모두 참이면 `git worktree remove --force` 로 지우고 기록도 지운다(스펙 docs/features/verify-worktree/spec.md 의 DECISION1).
 //       - 기록의 at 에서 VERIFY_TTL_MS(6시간)가 지났다
@@ -136,7 +136,7 @@
 //     워크트리가 사라진 기록은 저장소의 워크트리를 다 본 뒤 지운다. 줄은 `검증 워크트리 기록 정리 <이름>: 워크트리가 없다` 다
 //     (dry-run 은 `검증 워크트리 기록을 지울 것 <이름>`). Run 범위로 좁힌 정리(guardWorktrees)에서는 하지 않는다.
 //
-// 옛 검증 워크트리 (워크트리마다. 기록 없는 브랜치 없는 워크트리):
+// 옛 검증 워크트리(워크트리마다. 기록 없는 브랜치 없는 워크트리):
 //     기록 도입 전에 하위 에이전트가 `git worktree add --detach worktrees/<저장소>/verify-<이름>` 으로 만든 것이다.
 //     만든 쪽과 사용 여부를 알 수 없어 지우지 않고 `옛 검증 워크트리 <경로>: …` 한 줄로 알린다(DECISION2, DECISION5).
 //     저장소 폴더 안에 있고, 폴더 이름이 `verify-` 로 시작하고, 띄우기 기록(lib/launched.ts)과 이 정리가 읽은 worker 행이 없을 때다.
@@ -251,8 +251,8 @@ import { launchWaits } from '../../lib/launch-queue.ts'
 import { relaunchHoldAt } from '../../lib/relaunch-hold.ts'
 import { scriptCommand } from '../../lib/proc.ts'
 import { scriptPath } from '../../lib/commands.ts'
-import { VERIFY_TTL_MS, dropVerifyRecord, verifyRecordAt, verifyRecords } from '../../worktree/verify-records.ts'
-import type { VerifyRecord } from '../../worktree/verify-records.ts'
+import { VERIFY_TTL_MS, dropVerifyRecord, verifyRecordAt, verifyRecords } from '../../lib/verify-records.ts'
+import type { VerifyRecord } from '../../lib/verify-records.ts'
 import { existsSync } from 'node:fs'
 
 const REMOVE = scriptPath('remove-worktree')

@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { exists, fx, git, gone, has, lacks, runSweep } from './fixtures/cleanup-sweep.ts'
 import { recordLaunch } from '../scripts/lib/launched.ts'
-import { VERIFY_TTL_MS, readVerifyRecord, verifyPath, writeVerifyRecord } from '../scripts/worktree/verify-records.ts'
+import { VERIFY_TTL_MS, readVerifyRecord, verifyPath, writeVerifyRecord } from '../scripts/lib/verify-records.ts'
 
 const HOUR = 60 * 60 * 1000
 

@@ -6,8 +6,8 @@
 
 | ID | 해결 방법 |
 | --- | --- |
-| REQ1 | `worktree/verify-worktree.ts` 의 `add` 가 주 checkout 기준 `worktrees/<저장소>/verify-<이름>` 에 `git worktree add --detach` 로 만들고, `worktree/verify-records.ts` 가 기록을 쓴다. 출력은 `VERIFY-WORKTREE <경로>` 와 의존성 설치 안내 한 줄이다 |
-| REQ2 | 같은 스크립트의 `remove` 가 `git worktree remove --force` 로 지우고 기록을 지운다. HEAD 가 기록한 커밋에서 움직였으면 그 커밋을 잃지 않게 거부한다 |
+| REQ1 | `worktree/verify-worktree.ts` 의 `add` 가 주 checkout 기준 `worktrees/<저장소>/verify-<이름>` 에 `git worktree add --detach` 로 만들고, `lib/verify-records.ts` 가 기록을 쓴다. 출력은 `VERIFY-WORKTREE <경로>` 와 의존성 설치 안내 한 줄이다 |
+| REQ2 | 같은 스크립트의 `remove` 가 `git worktree remove --force` 로 지우고 기록을 지운다. 기록이 없거나 기록의 경로가 다르면 worker 의 워크트리일 수 있어 거부하고, HEAD 가 기록한 커밋에서 움직였으면 그 커밋을 잃지 않게 거부한다 |
 | REQ3 | `cleanup/steps/worktrees.ts` 의 `sweepWorktree` 가 브랜치 없는 워크트리에 기록이 있으면 Run 범위 판정보다 먼저 `sweepRecordedVerify` 로 보낸다. 6시간이 지났고 그 경로나 하위 폴더를 작업 폴더로 쓰는 프로세스가 없으면 지우고 기록도 지운다 |
 | REQ4 | 같은 자리에서 기록이 없고, 저장소 안에 있고, 폴더 이름이 `verify-` 로 시작하며, 띄우기 기록과 worker 행이 없는 detached 워크트리는 `옛 검증 워크트리 <경로>: …` 한 줄을 내고 남긴다 |
 | REQ5 | `references/verification.md` 에 하위 에이전트 지시 예시를, `templates/spec-verify.md` 에 하위 에이전트로 검증할 때 쓰는 명령 안내를 둔다 |
@@ -16,7 +16,7 @@
 
 | 모듈 | 책임 |
 | --- | --- |
-| `worktree/verify-records.ts` | 기록 파일 읽기, 쓰기, 지우기와 경로 계산. 6시간 값(`VERIFY_TTL_MS`)도 여기 둔다 |
+| `lib/verify-records.ts` | 기록 파일 읽기, 쓰기, 지우기와 경로 계산. 6시간 값(`VERIFY_TTL_MS`)도 여기 둔다 |
 | `worktree/verify-worktree.ts` | `orch worktree verify-add`, `verify-remove` 의 진입점 |
 | `cleanup/steps/worktrees.ts` | 기록이 있는 검증 워크트리의 자동 정리, 기록 없는 옛 검증 워크트리 알림, 워크트리가 사라진 기록 지우기 |
 
