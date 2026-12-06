@@ -1,4 +1,5 @@
-// 지시서의 `번호 예약:` 줄 읽기와, launch-worker 가 잡은 번호를 지시서에 적는 블록의 한 벌이다.
+// 지시서의 번호 예약 읽기와 결과 쓰기다. 새 형식은 프론트매터의 reserve.requests 와 reserve.results 를 쓴다.
+// 기존 형식은 번호 예약 줄을 읽고 결과 블록을 갱신한다.
 //
 // 요청 줄: `번호 예약: <종류> <모듈> <이름>`. 종류는 sql, java, adr 이다(orch queue reserve 의 --kind). 모듈은 migrations.dirs,
 //   migrations.watch, adr.dirs 의 이름이고 이름은 영문 설명이다(띄어 써도 된다). 목록 기호(-, *)와 굵은 글씨를 받는다. 줄마다 하나다.

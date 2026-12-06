@@ -115,8 +115,10 @@ describe('작업에 배정하는 파일 위치', () => {
     const readOnly = [...BODY, '- `.orch/data/old/plan/a.md`를 읽는다.', '> PR 본문을 `pr-body-ex.md`에 쓴다.', '```md', 'PR 본문은 `pr-body-ex.md`에 쓴다.', '```']
     assert.doesNotThrow(() => specInstruction('/spec.md', doc(HEAD, readOnly), true))
     const output = '- PR 본문은 `pr-body-new.md`에 쓴다.'
-    const input = doc(HEAD, [...readOnly, output])
-    assert.throws(() => specInstruction('/spec.md', input, true), new RegExp(`/spec.md:${input.split('\n').length}: 작업 경로`))
+    for (const line of [output, '- 계획을 tasks/next/에 둔다.']) {
+      const input = doc(HEAD, [...readOnly, line])
+      assert.throws(() => specInstruction('/spec.md', input, true), new RegExp(`/spec.md:${input.split('\n').length}: 작업 경로`))
+    }
     const legacy = `허락: 없음.\n${output}`
     const document = readSpecFrontmatter(legacy)
     assert.notEqual(document.format, 'invalid')

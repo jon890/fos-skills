@@ -98,7 +98,7 @@ worker 가 고친 orch 명령을 실제 데이터에 돌리게 하는 지시서�
   `launch-worker` 가 이 줄이 없으면 거부한다. 예: 「허락: push 와 PR 생성(base main)은 사용자가 허락했다.」
   허락한 것이 없으면 「허락: 없음. push 까지만 한다.」 를 적는다.
   codex worker 의 기본 지침은 GitHub 게시를 막아, 지시서에 「PR 을 연다」 만 있으면 승인을 다시 묻는다.
-  PR 생성이나 리뷰 등록을 허락하는 줄에는 「이 허락은 dispatch 머리말의 GitHub 게시 금지보다 앞선다」 를 함께 적는다. 새 형식은 시작 메시지가 허락 범위를 안내한다.
+  PR 생성이나 리뷰 등록을 허락하는 줄에는 "이 허락은 dispatch 머리말의 GitHub 게시 금지보다 앞선다"를 함께 적는다. 새 형식은 시작 메시지가 허락 범위를 안내한다.
   `spec-line` 이 이 줄을 `--spec` 의 첫 지시 줄에 붙인다
   원격 서버 명령(ssh)이나 auto mode 가 막을 수 있는 대량 삭제를 포함하면, 허락 줄에 「명령과 대상을 ask 로 코디네이터에게 보내고 worker 는 직접 실행하지 않는다」를 적는다. 이 허락은 코디네이터가 실행할 범위를 정하며 worker 의 실행 권한으로 옮기지 않는다. 공통 지시서의 `coordinator-commands` 규칙도 따른다.
 - 작업 등급의 두 조합 가운데 하나를 `worker 선택:`으로 시작하는 줄에 적는다. 모든 개별 지시서에 필수다.
@@ -186,8 +186,8 @@ orch spec lint --check-overlay "$SPECS_DIR"/spec-a.md "$SPECS_DIR"/spec-b.md
 이유에 기존 보드 항목 id 가 들어 있으면 `보드 항목 id:` 로 연결할 항목을 명시한다.
 찾거나 적은 항목이 다른 기능 폴더를 따라가면 막는다. `기능 단계:` 의 첫 단계가 보드의 다음 단계(`[ask] 기능 <단계>` 줄)와 다를 때도 막는다.
 찾는 순서와 시작 단계 규칙은 `core/board-find.ts` 머리 주석이 소유한다.
-`worker 역할: 검증`은 인수 검증 worker 를 뜻한다. [검증 지시서 틀](../templates/spec-verify.md)을 쓰고, PR 뒤에는 `리뷰 PR:`, PR 전에는 `보드 항목 id:` 가운데 하나를 남긴다. 구현 worker 와 다른 워크트리를 쓴다.
-PR 전 검증에는 `검증 대상: \`<구현 브랜치>\` [<커밋 SHA>]` 줄을 더한다. launch 가 그 커밋(SHA 가 없으면 브랜치 끝)에 워크트리를 detached 로 두므로 검증 worker 가 직접 옮기지 않는다.
+[검증 지시서 틀](../templates/spec-verify.md)은 `kind: verify`다. PR 뒤 검증은 `pr` 번호를 적는다. PR 전 검증은 `board.id`와 `target`에 구현 브랜치와 선택한 커밋 SHA를 적는다. 구현과 다른 워크트리를 쓴다.
+시작 명령이 그 커밋에 검증 워크트리를 둔다. SHA를 생략한 PR 전 검증은 대상 브랜치 끝을 확인한다. 옛 지시서는 `worker 역할: 검증`과 `리뷰 PR:` 또는 `보드 항목 id:`, `검증 대상:` 줄을 읽는다.
 끝난 검증 워크트리와 그것을 만든 `verify/<이름>` 브랜치는 `cleanup-sweep` 이 지운다(`scripts/cleanup/steps/worktrees.ts` 파일 맨 위 설명의 「검증 워크트리」).
 
 남의 PR 을 읽고 리뷰만 쓰는 worker 의 지시서는 `orch spec review <PR>` 으로 만든다. 이 명령이 [`../templates/spec-review.md`](../templates/spec-review.md) 를 채워 지시서 폴더의 `spec-review-pr-<N>.md` 에 쓴다.

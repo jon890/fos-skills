@@ -237,8 +237,8 @@ function legacyLines(body: string, bodyLine: number): Diagnostic[] {
 
 const MANAGED_PATH = /(?:\bpr[-_]?(?:body|description)[\w.-]*\.md\b|\bbody\.md\b|(?:^|[\s`"'(/])\.orch\/data\/|\bpaths root\s*\)["']?\/data\/|\bdocs\/features\/[^\s`"']+\/tasks\/|\$(?:\{TMPDIR\}|TMPDIR\b)|\bscratchpad(?:\/|\b)|\borch paths tmp\b)/i
 const WRITE_PATH = /(?:에|아래|안에|로)\s+(?:쓰|쓴|써|두|둔|넣|저장|작성|만들|기록|남기|생성)|(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|자료\s*폴더)\s*(?:파일\s*)?경로\s*(?:[:은는]|=)|(?:^|\s)(?:--out(?:put)?(?:-file)?|>>)\s+/i
-const OUTPUT_ITEM = /PR\s*본문|(?:일회성|임시)\s*파일|계획(?:서|\s*폴더)|자료\s*폴더/i
-const FILE_PATH = /(?:`|["'])(?:(?:[~./]|[^\s`"'<>]+\/)[^\r\n`"'<>]+|[^\s`"'<>]+\.[a-z]{1,6})(?:`|["'])/i
+const OUTPUT_ITEM = /PR\s*본문|(?:일회성|임시)\s*파일|계획|자료\s*폴더/i
+const FILE_PATH = /(?:`|["'])(?:(?:[~./]|[^\s`"'<>]+\/)[^\r\n`"'<>]+|[^\s`"'<>]+\.[a-z]{1,6})(?:`|["'])|(?:^|\s)(?:[~.]?\/|[\w.-]+\/)[^\s`"'<>]+/i
 
 // 출력할 자리를 지시한 줄만 검사한다. 예시와 기존 산출물을 읽는 줄은 그대로 통과한다.
 export function specOutputPaths(spec: Exclude<FrontmatterRead, { format: 'invalid' }>): Diagnostic[] {
