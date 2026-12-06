@@ -9,6 +9,7 @@ import { isObject, jsonEqual } from '../core/json.ts'
 import { readConfigFile, updateConfig } from '../lib/config.ts'
 import { loadMachineConfig, machineConfigPath } from '../lib/machine-config.ts'
 import { MACHINE_SECTIONS, machineKnown, machineProblems } from '../core/machine-config.ts'
+import { orchContext } from '../lib/bundle.ts'
 import { loopStatus } from '../lib/loop.ts'
 import { requireMigrated } from '../lib/paths.ts'
 
@@ -35,7 +36,9 @@ function parse(args: string[]) {
     } else if (word.startsWith('--')) throw new UsageError(`모르는 옵션이다: ${word}`)
     else values.push(word)
   }
-  if (machine && repoGiven) throw new UsageError('--machine 과 --repo 는 함께 쓰지 않는다')
+  // 진입점이 작업 폴더로 채운 --repo(ORCH_CONTEXT 의 repo=cwd)는 사람이 준 값이 아니라 --machine 이면 무시한다.
+  // 진입점은 사람이 --repo 를 주면 채우지 않으므로, 이 신호가 있으면 받은 --repo 는 모두 진입점이 붙인 것이다
+  if (machine && repoGiven && orchContext().repo !== 'cwd') throw new UsageError('--machine 과 --repo 는 함께 쓰지 않는다')
   if (verb === 'show' ? values.length > 1 : verb === 'get' ? values.length !== 1 : verb === 'set' ? values.length < 2 || values.length % 2 !== 0 : values.length < 1) throw new UsageError('동작에 맞는 인자를 준다')
   const texts = verb === 'set' ? values.filter((_, i) => i % 2 === 0) : verb === 'show' ? [] : values
   let paths: string[][]
