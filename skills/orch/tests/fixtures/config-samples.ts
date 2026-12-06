@@ -66,7 +66,7 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
     refresh_worker_paths: { good: ['^a/', ['^a/', '^b/']], bad: ['(', '', 5, []] },
   },
   plugin: { auto_update: flag },
-  heavy: { exclusive: regexList, normal: regexList, light: regexList, wait_idle: regexList, slots: { good: [1, 2, Number.MAX_SAFE_INTEGER], bad: [0, -1, 1.5, "2", null, Number.MAX_SAFE_INTEGER + 1] }, weights: { good: [{}, { gradlew: 2 }], bad: [['gradlew'], { gradlew: 0 }, { '(': 1 }, null] } },
+  heavy: { exclusive: regexList, normal: regexList, light: regexList, wait_idle: regexList, slots: { good: [1, 2, Number.MAX_SAFE_INTEGER], bad: [0, -1, 1.5, "2", null, Number.MAX_SAFE_INTEGER + 1] }, weights: { good: [{}, { gradlew: 2 }], bad: [['gradlew'], { gradlew: 0 }, { '(': 1 }, null] }, local_only: regexList },
   migrations: {
     dirs: { good: [{}, { core: 'src/main/resources/db' }], bad: ['x', { core: '' }, { core: 1 }] },
     watch: { good: [{}, { core: ['a', 'b'] }], bad: [{ core: 'a' }, { core: [''] }, 'x'] },
@@ -160,5 +160,13 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
     enabled: { good: [true, false], bad: ['false', 0, null] },
     dooray: inboxAdapter,
     slack: inboxAdapter,
+  },
+  remote: {
+    host: { good: ['homeserver', 'fos-ci.internal', 'h_1'], bad: ['', '-oProxyCommand=x', 'a b', 'user@host', 1, null] },
+    commands: { good: [['run-tests\\.ts'], ['a', 'b']], bad: [[], 'run-tests', [''], ['('], [1]] },
+    when: { good: ['always', 'busy'], bad: ['never', '', 1, null] },
+    slots: { good: [1, 2, 8], bad: [0, -1, 1.5, '2', null] },
+    node: { good: ['22', '22.12', '22.12.0'], bad: ['v22', '22.x', '', 22, null] },
+    secrets: { good: [[], ['GH_TOKEN', '_X1']], bad: ['GH_TOKEN', ['1A'], ['A-B'], [1], null] },
   },
 }
