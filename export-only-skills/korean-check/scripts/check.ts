@@ -11,6 +11,7 @@
 //                                          git diff 로 더한 줄의 발견만 판정한다.
 //                                          기준 기본값은 HEAD. 인자와 출력은 check-diff.ts 가 소유한다
 //   node check.ts --staged                 커밋 훅용. 스테이징한 .md 의 더한 줄만 판정하고 금지어마다 권장 표현을 붙인다.
+//                                          HEAD 의 .md 에 같은 줄이 있으면 옮기거나 복사한 줄로 보고 판정에서 뺀다.
 //                                          발견이 없으면 아무것도 내지 않는다. 동작과 출력은 check-diff.ts 가 소유한다
 //   node check.ts --where                  이 스킬 디렉터리 경로를 낸다
 //

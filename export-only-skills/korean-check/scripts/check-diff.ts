@@ -20,8 +20,13 @@
 //     --staged 커밋 훅에서 쓴다. git 인덱스에 스테이징한 .md 에서 HEAD 보다 더하거나 바꾼 줄의 발견만 낸다.
 //              작업 트리 파일이 아니라 스테이징된 내용을 읽는다. 스테이징한 뒤 고친 내용은 보지 않고,
 //              `git commit -a` 처럼 git 이 임시 인덱스(GIT_INDEX_FILE)를 쓰는 커밋에서도 커밋될 내용을 본다.
-//              새 파일과 첫 커밋(HEAD 없음)은 모든 줄이 대상이다. 이름만 바꾼 파일은 바뀐 줄만 본다(--base 모드는 모든 줄을 본다).
-//              문서를 옮기는 커밋이 손대지 않은 줄의 금지어로 막히지 않게 하려는 것이다.
+//              스테이징한 줄 가운데 HEAD 의 추적 중인 .md 에 앞뒤 공백까지 같은 줄이 이미 있으면
+//              옮기거나 복사한 줄로 보고 판정에서 뺀다. 그 줄의 발견은 따로 알리고 종료 코드에 넣지 않는다.
+//              줄 집합은 한 번만 만든다. 첫 커밋(HEAD 없음)은 집합이 없어 모든 줄이 대상이다.
+//              이름만 바꾼 파일은 바뀐 줄만 본다(--base 모드는 모든 줄을 본다). 손대지 않은 줄의 금지어로 막히지 않게 하려는 것이다.
+//              --base 에는 이 판정을 쓰지 않는다. 그 모드는 이번 diff 에서 더한 줄을 본다.
+//              다른 파일에 같은 줄이 있다고 빼면, 방금 쓴 문장도 어디엔가 같은 줄이 있으면 이번 변경에서 빠진다.
+//              막히던 곳은 커밋 훅이라 --staged 만 바꾼다.
 //              심볼릭 링크와 서브모듈 항목은 뺀다. 매핑 표를 가진 문서(규칙 파일 자신과 그 사본)도 뺀다. 그 표가 곧 금지어 목록이다.
 //              --base 나 파일 인자와 함께 주면 사용법 오류(2)다.
 //              git 에 저장된 내용을 그대로(필터와 인코딩 변환 없이) 임시 폴더에 같은 상대 경로로 풀어 두 검사기를 돌린다. 예외 파일(.claude/korean-check-allow.txt)은
@@ -34,7 +39,8 @@
 // 출력은 「이번 변경」 과 「기존 줄」 두 묶음이다. 기존 줄의 발견은 종료 코드에 넣지 않는다.
 // --staged 의 출력은 다르다. 더한 줄의 발견 줄만 내고(경로는 저장소 루트 기준), 그 뒤에 금지어마다
 // `권장 표현: "<금지어>" → <매핑 표의 권장 열>` 한 줄을 처음 나온 차례로 낸다. DB 문맥 패턴처럼 매핑 표에 행이 없는 발견은
-// 발견 줄에 고칠 말이 있어 권장 표현 줄이 없다. 발견이 없으면 아무것도 내지 않는다. 훅이 그대로 내보내도 조용하다.
+// 발견 줄에 고칠 말이 있어 권장 표현 줄이 없다. 옮기거나 복사한 줄의 발견은 그 아래에 따로 내고 종료 코드와 권장 표현에 넣지 않는다.
+// 이번 변경과 옮긴 줄 모두 발견이 없으면 아무것도 내지 않는다. 훅이 그대로 내보내도 조용하다.
 //
 // 종료 코드:
 //     0  이번 변경에 금지어와 가독성 실패(TILDE, DASH, QUOTE, DOT)가 없다. 경고와 기존 줄의 발견이 있어도 0 이다
@@ -52,7 +58,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { isMain, write } from './io.ts'
 import { loadAdvice, loadTerms, rulesPath } from './korean-style-check.ts'
-import { pySplitLines, pyStrCompare, pyStrip } from './kit/py.ts'
+import { normalizeNewlines, pyDecode, pySplitLines, pyStrCompare, pyStrip } from './kit/py.ts'
 
 const STYLE = join(import.meta.dirname, 'korean-style-check.ts')
 const READABILITY = join(import.meta.dirname, 'check-readability.ts')
@@ -348,6 +354,46 @@ function readBlobs(root: string, hashes: string[]): Buffer[] | null {
   return blobs
 }
 
+// HEAD 의 추적 중인 .md 줄. 첫 커밋이면 'no-head'. 읽지 못하면 null.
+// 줄 나눔은 검사기와 같다. 필터와 인코딩 변환을 타지 않은 blob 을 한 번에 읽는다.
+function headMarkdownLines(root: string): Set<string> | 'no-head' | null {
+  if (git(['rev-parse', '--verify', '--quiet', 'HEAD'], root).status !== 0) return 'no-head'
+  const listed = spawnSync('git', ['ls-tree', '-r', '-z', 'HEAD'], { cwd: root, encoding: 'utf8', maxBuffer: MAX_BUFFER })
+  if (listed.status !== 0) return null
+  const hashes: string[] = []
+  for (const rec of (listed.stdout ?? '').split('\0')) {
+    if (!rec) continue
+    const tab = rec.indexOf('\t')
+    if (tab < 0 || !rec.slice(tab + 1).endsWith('.md')) continue
+    const meta = /^100(?:644|755) blob ([0-9a-f]+)$/.exec(rec.slice(0, tab))
+    if (meta) hashes.push(meta[1])
+  }
+  const blobs = hashes.length ? readBlobs(root, hashes) : []
+  if (blobs === null) return null
+  const lines = new Set<string>()
+  for (const blob of blobs) {
+    try {
+      for (const line of pySplitLines(normalizeNewlines(pyDecode(blob)))) lines.add(line)
+    } catch {
+      // utf-8 이 아닌 문서는 검사기도 읽지 못한다. 줄 집합에서만 빠진다.
+    }
+  }
+  return lines
+}
+
+// blob 줄 가운데 known 과 앞뒤 공백까지 같은 줄의 번호. 디코드하지 못하면 null.
+function copiedLineNumbers(blob: Buffer, known: Set<string>): Set<number> | null {
+  try {
+    const found = new Set<number>()
+    pySplitLines(normalizeNewlines(pyDecode(blob))).forEach((line, index) => {
+      if (known.has(line)) found.add(index + 1)
+    })
+    return found
+  } catch {
+    return null
+  }
+}
+
 function sameFile(a: string, b: string): boolean {
   try {
     const x = statSync(a, { bigint: true })
@@ -411,28 +457,47 @@ function checkStaged(root: string): number {
     // 커밋될 내용과 달라지거나 풀지 못한다. git 은 저장소 루트에서 부르고 임시 폴더에서는 부르지 않는다
     const blobs = readBlobs(root, items.map((item) => regular.get(item.path) as string))
     if (blobs === null) return fail('스테이징된 내용을 읽지 못했다')
+    const blobOf = new Map<string, Buffer>()
     items.forEach((item, i) => {
       mkdirSync(dirname(join(tmp, item.path)), { recursive: true })
       writeFileSync(join(tmp, item.path), blobs[i])
+      blobOf.set(item.path, blobs[i])
     })
     items = items.filter((item) => !isRulesFile(join(tmp, item.path)))
     if (!items.length) return 0
     // 예외 파일 찾기는 .git 이 있는 폴더에서 멈춘다. 임시 폴더 밖으로 올라가지 않게 표시만 둔다
     mkdirSync(join(tmp, '.git'))
     const copied = new Set<string>()
+    let needsKnown = false
     for (const item of items) {
-      if (item.added) added.set(item.path, null) // null 은 모든 줄이 이번 변경이라는 뜻이다
-      else {
+      if (item.added) {
+        added.set(item.path, null) // null 은 모든 줄이 이번 변경이라는 뜻이다
+        needsKnown = true
+      } else {
         const lines = stagedLines(root, item)
         if (lines === null) return fail(`git diff 가 실패했다: ${item.path}`)
         added.set(item.path, lines)
+        if (lines.size) needsKnown = true
       }
       copyAllowFiles(root, tmp, item.path, copied)
+    }
+    const known = needsKnown ? headMarkdownLines(root) : new Set<string>()
+    if (known === null) return fail('HEAD 의 문서를 읽지 못했다')
+    const copiedLines = new Map<string, Set<number>>()
+    if (needsKnown && known !== 'no-head') {
+      for (const item of items) {
+        const scope = added.get(item.path)
+        if (scope !== null && scope !== undefined && scope.size === 0) continue
+        const nums = copiedLineNumbers(blobOf.get(item.path) as Buffer, known)
+        if (nums === null) return fail(`문서 줄을 읽지 못했다: ${item.path}`)
+        copiedLines.set(item.path, nums)
+      }
     }
 
     // 긴 경로부터 맞춰 본다. 한 경로가 다른 경로의 앞부분일 수 있다
     const paths = items.map((item) => item.path).sort((a, b) => b.length - a.length)
     const fresh: string[] = []
+    const moved: string[] = []
     for (const script of [STYLE, READABILITY]) {
       // 경로 앞에 ./ 를 붙여 넘긴다. - 로 시작하는 이름을 자식 검사기가 옵션으로 읽으면 그 커밋의 검사가 통째로 빠진다.
       // 발견 줄의 경로는 다시 저장소 루트 기준으로 되돌린다
@@ -445,15 +510,22 @@ function checkStaged(root: string): number {
         const found = findingOf(row, paths)
         if (!found) continue
         const scope = added.get(found.path)
-        if (scope === null || (scope as Set<number>).has(found.line)) fresh.push(row)
+        if (!(scope === null || (scope as Set<number>).has(found.line))) continue
+        if (copiedLines.get(found.path)?.has(found.line)) moved.push(row)
+        else fresh.push(row)
       }
     }
-    if (!fresh.length) return 0
+    if (!fresh.length && !moved.length) return 0
 
-    const terms = [...new Set(fresh.map((row) => BANNED_ROW.exec(row)?.[1]).filter((term): term is string => term !== undefined))]
-    const advice = terms.length ? loadAdvice(rules) : new Map<string, string>()
-    const hints = terms.filter((term) => advice.has(term)).map((term) => `권장 표현: "${term}" → ${advice.get(term)}`)
-    write(1, `${[...fresh, ...hints].join('\n')}\n`)
+    const parts: string[] = []
+    if (fresh.length) {
+      const terms = [...new Set(fresh.map((row) => BANNED_ROW.exec(row)?.[1]).filter((term): term is string => term !== undefined))]
+      const advice = terms.length ? loadAdvice(rules) : new Map<string, string>()
+      const hints = terms.filter((term) => advice.has(term)).map((term) => `권장 표현: "${term}" → ${advice.get(term)}`)
+      parts.push(...fresh, ...hints)
+    }
+    if (moved.length) parts.push('## 옮기거나 복사한 줄 (참고. 종료 코드에 넣지 않는다)', ...moved)
+    write(1, `${parts.join('\n')}\n`)
     return fresh.some(isFailure) ? 1 : 0
   } finally {
     rmSync(tmp, { recursive: true, force: true })
