@@ -17,13 +17,13 @@ node scripts/run-tests.ts skills/orch/tests/board-edit.spec.ts
 ## Gradle
 
 - 시간: `./gradlew test --profile` 이 `build/reports/profile/` 에 작업별 시간을 낸다. 테스트 클래스별 시간은 `build/test-results/test/*.xml` 의 JUnit XML 에서 `<testsuite name=… time=…>` 로 읽는다.
-- CI 기록: CI 가 JUnit XML 을 artifact 로 올리면 orch 설정 `test_times.format` 을 `junit` 으로 두고 `orch test-times top` 으로 본다. 올리지 않으면 그 저장소 메인 세션에 요청한다.
+- CI 기록: CI 가 JUnit XML 을 artifact 로 올리면 orch 설정 `test_times` 절에 `workflow`(CI workflow 파일 이름), `artifact`(artifact 이름 glob, 기본 `test-times-*`), `format: junit` 을 두고 `orch test-times top` 으로 본다. `workflow` 가 없으면 기록 단계가 꺼지고, artifact 이름이 기본값과 다르면 기록을 찾지 못한다. 키의 뜻은 `docs/data-schema.md` 의 설정 표가 갖는다. 올리지 않으면 그 저장소 메인 세션에 요청한다.
 - 확인 세기: 명령 전체를 띄우는 확인은 애플리케이션을 띄우는 테스트(`@SpringBootTest`, `MockMvc` 로 컨트롤러 전체를 부르는 테스트)다. 공개 엔드포인트나 CLI 명령마다 그런 테스트가 하나 남는지 `grep -rln "@SpringBootTest" src/test` 와 엔드포인트 목록을 대조해 직접 센다.
 
 ## Playwright
 
 - 시간: `npx playwright test --reporter=json` 의 `suites[].specs[].tests[].results[].duration` 이나 `--reporter=junit` 의 `<testsuite>` 시간을 spec 파일별로 더한다.
-- CI 기록: Gradle 과 같다. JUnit reporter 결과를 artifact 로 올리면 `test_times.format` 을 `junit` 으로 둔다.
+- CI 기록: Gradle 과 같다. JUnit reporter 결과를 artifact 로 올리고 `test_times` 절의 `workflow`, `artifact`, `format: junit` 을 맞춘다.
 - 확인 세기: 명령 전체를 띄우는 확인은 실제 화면을 여는 e2e 테스트다. 화면(라우트)마다 그 화면을 실제로 여는 spec 이 하나 남는지 `grep -rn "page.goto(" tests` 와 라우트 목록을 대조해 직접 센다. API 를 가로채 대역으로 바꾼 테스트도 화면은 연 것으로 센다.
 
 ## 기록이 없을 때 직접 재기
