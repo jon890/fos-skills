@@ -20,6 +20,7 @@
 //     forgetLaunch   기록을 지운다. 없어도 통과한다
 //     launchesAt     그 워크트리를 가리키는 기록 전부. 폴더가 없으면 빈 목록
 //     latestTaskLaunch  같은 Task 의 가장 최근 기록. 영구 이력 도입 전 ready Task 의 호환에 쓴다
+//     allLaunches    저장소의 기록 전부. 최신순
 
 import type { Generation } from './model-generation.ts'
 import type { ModelTurn } from './model-turn.ts'

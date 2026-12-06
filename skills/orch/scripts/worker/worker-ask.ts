@@ -1,14 +1,16 @@
 // 읽지 않은 메시지를 먼저 확인하고 코디네이터에게 질문을 보낸 뒤, 답을 기다리지 않고 끝난다.
 //
-// 사용: worker-ask.ts --from HANDLE (--question TEXT | --question-file FILE)
+// 사용: worker-ask.ts [--from HANDLE] (--question TEXT | --question-file FILE)
 //                    [--options CSV] [--run ID] [--force] [--decision] [--temp-ok] [--expires-at ISO]
 //       worker-ask.ts --check-answer TEXT (--question TEXT | --question-file FILE)
 // --question-file: 질문 본문을 파일에서 읽는다. 긴 결정 블록을 셸 인자로 붙이지 않고 파일 경로로 보내려는 것이다.
-// --question 과 함께 줄 수 없고, 파일이 없거나 비었으면 사용법 오류(2)다. --decision 이면 파일 내용의 첫 줄을 검사한다.
+// --question 과 함께 줄 수 없고, 파일이 없거나 비었으면 사용법 오류(2)다. --decision 이면 파일 내용을 아래 규칙으로 검사한다.
+// --from: 없으면 ORCA_TERMINAL_HANDLE 이고, 채웠다고 stderr 에 한 줄 알린다. 둘 다 없으면 사용법 오류(2)다.
 // 질문을 보내면 worker 는 턴을 끝낸다. 답이 오면 Orca 가 worker 를 깨우고, 깬 뒤 orca orchestration check 로 읽는다.
 // --decision: 사용자가 정할 결정 질문이다. 본문이 docs/data-schema.md 「사용자 결정 질문 형식」
 // (첫 줄 `결정:` 과 비지 않은 제목, `- ` 선택지 둘 이상, `권장:` 줄 하나)을 따르는지 보고, 어긋나면 묻지 않고 줄마다 stderr 에 낸다.
-// `결정:` 줄이 여럿이면 그 줄마다 블록을 나눠 블록마다 같은 규칙을 보고, 위반 줄 앞에 `결정 블록 N:` 을 붙인다.
+// 앞쪽 빈 줄은 건너뛰고 지운 채 보낸다. 첫 `결정:` 앞에 다른 줄이 있으면 그 줄을 알리고, `결정:` 줄이 없으면 첫 줄 규칙만 알린다.
+// 블록 검사는 늘 `결정:` 줄마다 나눠서 한다. 블록이 여럿이면 위반 줄 앞에 `결정 블록 N:` 을 붙인다.
 // 블록은 한 질문에 MAX_BLOCKS(4)개까지다. 사용자에게 묻는 구조화 질문 도구가 한 번에 4개까지라서, 넘으면 보내지 않고 2 로 끝나며
 // 「4개씩 나눠 질문마다 보낸다」 고 알린다. 앞 질문의 답이 온 뒤에 다음 질문을 보낸다.
 // 답 대조: 블록이 둘 이상인 결정 질문의 답은 블록 순서대로 `D1=<고른 답>` 한 줄씩이다. 바로 받은 답(`answer: `)은 이 명령이 줄을 세고,
@@ -84,10 +86,10 @@ function asked(id: string, output: string): void {
 }
 
 const USAGE = [
-  '사용법: orch worker ask --from HANDLE (--question TEXT | --question-file FILE)',
+  '사용법: orch worker ask [--from HANDLE] (--question TEXT | --question-file FILE)',
   '                        [--options CSV] [--run ID] [--force] [--decision] [--temp-ok] [--expires-at ISO]',
   '        orch worker ask --check-answer TEXT (--question TEXT | --question-file FILE)',
-  'HANDLE 은 dispatch 머리말의 --from 값이다. 질문을 전경에서 보내고 긴 본문은 --question-file 로 준다.',
+  'HANDLE 은 dispatch 머리말의 --from 값이고, 없으면 ORCA_TERMINAL_HANDLE 을 쓴다. 질문을 전경에서 보내고 긴 본문은 --question-file 로 준다.',
   '질문에 세션 임시 폴더 경로가 있으면 거절한다. 코디네이터가 읽을 파일은 "$(orch paths root)/handoff/" 에 두고, 기록용 경로면 --temp-ok 를 붙인다.',
   '사용자가 정할 결정에만 --decision 을 붙인다. 한 질문에 결정 블록을 최대 4개 담는다.',
   '  결정: 무엇을 정하는지 한 줄',
@@ -228,17 +230,18 @@ function decisionBlocks(lines: string[]): string[][] {
 
 function decisionProblems(question: string): string[] {
   const lines = questionLines(question)
-  const problems: string[] = []
-  if (lines.length === 0 || !lines[0].startsWith('결정:')) {
-    problems.push('첫 줄이 `결정:` 으로 시작해야 한다')
-    return problems.concat(blockProblems(lines))
-  }
+  const first = lines.findIndex((line) => line.startsWith('결정:'))
+  // `결정:` 줄이 없으면 블록이 없다. 본문 전체를 한 블록으로 보면 엉뚱한 선택지, 권장 오류가 함께 나온다
+  if (first < 0) return ['첫 줄이 `결정:` 으로 시작해야 한다']
+  // 빈 줄은 건너뛰고, 첫 `결정:` 앞에 남은 줄만 알린다
+  const problems = lines.slice(0, first).filter((line) => line !== '')
+    .map((line) => `첫 \`결정:\` 앞에 다른 줄이 있다. 지우거나 블록 안으로 옮긴다: ${line}`)
   // 결정 블록 여러 개를 한 질문으로 보낼 수 있다(spec 인터뷰). `결정:` 줄마다 블록을 나눠 각각 검사한다
   const blocks = decisionBlocks(lines)
   if (blocks.length > MAX_BLOCKS) {
     problems.push(`결정 블록이 ${blocks.length}개다. 한 질문에는 ${MAX_BLOCKS}개까지 담는다. ${MAX_BLOCKS}개씩 나눠 질문마다 보내고, 앞 질문의 답이 온 뒤 다음 질문을 보낸다`)
   }
-  if (blocks.length === 1) return blockProblems(blocks[0])
+  if (blocks.length === 1) return problems.concat(blockProblems(blocks[0]))
   blocks.forEach((block, i) => {
     for (const problem of blockProblems(block)) problems.push(`결정 블록 ${i + 1}: ${problem}`)
   })
@@ -334,11 +337,12 @@ async function main(argv: string[]): Promise<number> {
     process.stdout.write(`ANSWER-OK ${decisionBlocks(questionLines(question)).length}\n`)
     return 0
   }
-  const sender = values.from
+  const sender = values.from || process.env.ORCA_TERMINAL_HANDLE?.trim() || undefined
   if (sender === undefined) {
-    err(`${USAGE}\nworker-ask: --from 이 필요하다`)
+    err(`${USAGE}\nworker-ask: --from 이 필요하다. dispatch 머리말의 값을 쓰거나 ORCA_TERMINAL_HANDLE 이 있는 터미널에서 부른다`)
     return 2
   }
+  if (!values.from) err(`worker-ask: --from 을 ORCA_TERMINAL_HANDLE 로 채웠다: ${sender}`)
   if (values.resume) {
     err('worker-ask: --resume 은 없어졌다. 질문을 보낸 뒤 턴을 끝내면 Orca 가 답과 함께 깨운다. orch worker ask --help 에서 답을 확인하는 방법을 본다')
     return 2
@@ -363,6 +367,11 @@ async function main(argv: string[]): Promise<number> {
       for (const problem of problems) err(`worker-ask: --decision 형식 위반: ${problem}`)
       err(USAGE)
       return 2
+    }
+    // 보드는 첫 줄을 결정 제목으로 읽으므로 건너뛴 앞쪽 빈 줄은 보내지 않는다
+    // 검사(decisionProblems)와 같이 trim() 으로 빈 줄을 본다. 전각 공백만 있는 줄도 지운다
+    for (let m = LINE_BREAK.exec(question); m && question.slice(0, m.index).trim() === ''; m = LINE_BREAK.exec(question)) {
+      question = question.slice(m.index + m[0].length)
     }
   }
   const expires = values['expires-at']

@@ -67,6 +67,8 @@ function fake(askOut: string, askRc: number, opts: { checkOut?: string; sendRc?:
     FAKE_ASK_RC: String(askRc),
     FAKE_SEND_RC: String(opts.sendRc ?? 0),
   }
+  // --from 을 빼면 이 값으로 채운다. 테스트를 띄운 터미널의 값이 섞이지 않게 뺀다
+  delete env.ORCA_TERMINAL_HANDLE
 }
 
 function inbox(...messages: Json[]): Json {
@@ -232,10 +234,9 @@ describe('결정 질문 형식', () => {
 
   test('어긋난 규칙을 모두 한 줄씩 알린다', () => {
     fake('{"result":{"answer":"x"}}', 0)
-    const r = ask('--from', 'term_w', '--question', '배경: 첫 줄이 다르다\n- 하나\n권장: a\n권장: b', '--decision')
+    const r = ask('--from', 'term_w', '--question', '결정: 저장 형식\n- 하나\n권장: a\n권장: b', '--decision')
     assert.equal(r.code, 2, r.stderr)
     assert.deepEqual(r.stderr.split('\n').filter((line) => line.startsWith('worker-ask: --decision 형식 위반:')), [
-      'worker-ask: --decision 형식 위반: 첫 줄이 `결정:` 으로 시작해야 한다',
       'worker-ask: --decision 형식 위반: `- ` 로 시작하는 선택지 줄이 둘 이상이어야 한다(지금 1개)',
       'worker-ask: --decision 형식 위반: `권장:` 줄이 정확히 하나여야 한다(지금 2개)',
     ])
@@ -301,12 +302,12 @@ describe('--question-file', () => {
     assert.ok(r.calls.join('\n').includes(`[--question][${DECISION}]`), r.calls.join('\n'))
   })
 
-  test('--decision 이면 파일 내용의 첫 줄을 검사한다', () => {
+  test('--decision 이면 파일 내용의 첫 `결정:` 앞 줄을 검사한다', () => {
     fake('{"result":{"answer":"x"}}', 0)
     writeFileSync(file(), `배경: 첫 줄이 다르다\n${DECISION}\n`)
     const r = ask('--from', 'term_w', '--question-file', file(), '--decision')
     assert.equal(r.code, 2, r.stderr)
-    assert.ok(r.stderr.includes('첫 줄이 `결정:` 으로 시작해야 한다'), r.stderr)
+    assert.ok(r.stderr.includes('첫 `결정:` 앞에 다른 줄이 있다. 지우거나 블록 안으로 옮긴다: 배경: 첫 줄이 다르다'), r.stderr)
     assert.deepEqual(r.calls, [])
   })
 
