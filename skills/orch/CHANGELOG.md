@@ -1,5 +1,10 @@
 # CHANGELOG: orch
 
+## 0.47.0 (2026-12-06)
+
+- 맥이 바쁘거나 worker 상한에 차면 띄우기와 재개를 저장소 대기 목록에 넣고, 상주 루프가 순서대로 다시 시도한다. 갱신 뒤 상주 루프를 다시 띄운다.
+- `orch worker wait-list` 로 대기 요청을 보고 `orch worker wait-drop <id>` 로 뺀다.
+
 ## 0.46.2 (2026-12-06)
 
 - `orch worker report` 에 `--from`, `--task-id`, `--dispatch-id` 를 빼도 보낸다. 터미널은 `ORCA_TERMINAL_HANDLE`, dispatch 는 Orca 조회나 띄운 기록에서 채운다.
