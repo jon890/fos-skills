@@ -1,0 +1,5 @@
+<testsuites>
+<testsuite name="login.spec.ts" tests="2" failures="0" errors="0" time="20.5">
+<testcase name="logs in" classname="login.spec.ts" time="20.5"></testcase>
+</testsuite>
+</testsuites>

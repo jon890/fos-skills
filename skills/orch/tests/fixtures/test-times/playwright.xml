@@ -1,0 +1,11 @@
+<testsuites id="" name="" tests="3" failures="1" skipped="0" errors="0" time="61.2">
+<testsuite name="login.spec.ts" timestamp="2026-12-06T09:00:00.000Z" hostname="chromium" tests="2" failures="0" skipped="0" time="45.5" errors="0">
+<testcase name="logs in" classname="login.spec.ts" time="40.0"></testcase>
+<testcase name="logs out" classname="login.spec.ts" time="5.5"></testcase>
+</testsuite>
+<testsuite name="cart.spec.ts" timestamp="2026-12-06T09:00:00.000Z" hostname="chromium" tests="1" failures="0" skipped="0" time="15.7" errors="0">
+<testcase name="adds item" classname="cart.spec.ts" time="15.7">
+<failure message="expected 1" type="FAILURE">Error</failure>
+</testcase>
+</testsuite>
+</testsuites>

@@ -247,6 +247,10 @@ const ROWS: Row[] = [
       legacy: { name: 'study-candidates', flags: [verb] }, usage: `orch study ${verb}`,
     }),
   ),
+  // test-times. 테스트 시간 기록(lib/test-times.ts). record 는 로컬 전체 실행기(scripts/run-tests.ts)가 부른다
+  { group: 'test-times', verb: 'record', script: 'test-times/orch-test-times.ts', prepend: ['record'], context: ['repo'], usage: 'orch test-times record (--probe | --source local --summary <파일> [--machine <JSON>] | --source ci --run-id <ID> --summary <파일>… [--format run-tests|junit])' },
+  { group: 'test-times', verb: 'top', script: 'test-times/orch-test-times.ts', prepend: ['top'], context: ['repo'], usage: 'orch test-times top [--limit N]' },
+  { group: 'test-times', verb: 'check', script: 'test-times/orch-test-times.ts', prepend: ['check'], context: ['repo'], usage: 'orch test-times check' },
   // spec
   { group: 'spec', verb: 'lint', script: 'spec/spec-lint.ts', context: ['repo'], legacy: { name: 'spec-lint', flags: [] }, usage: 'orch spec lint' },
   { group: 'spec', verb: 'review', script: 'spec/review-spec.ts', positional: { flag: '--pr', repeat: false, required: true, what: 'PR 번호' }, context: ['repo', 'specs-dir'], usage: 'orch spec review <PR> [--out <파일>] [--impl-agent claude|codex] [--review-worker] [--force]' },

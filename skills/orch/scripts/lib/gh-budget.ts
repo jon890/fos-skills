@@ -23,6 +23,8 @@ function option(args: string[], ...names: string[]): string | undefined {
 }
 
 const READ_COMMANDS = new Set(['pr view', 'pr list', 'pr checks', 'run list', 'run view', 'repo view'])
+// GitHub 의 상태를 바꾸지 않지만 결과를 캐시하지 않는 명령. 쓰기로 세지 않아 저장소 gh 캐시를 비우지 않는다(lib/test-times.ts 의 artifact 내려받기)
+const UNCACHED_READS = new Set(['run download'])
 
 function defaultTtl(args: string[]): number {
   let seconds = 60
@@ -46,7 +48,7 @@ function defaultTtl(args: string[]): number {
 }
 
 function readOnly(args: string[]): boolean {
-  if (READ_COMMANDS.has(args.slice(0, 2).join(' '))) return true
+  if (READ_COMMANDS.has(args.slice(0, 2).join(' ')) || UNCACHED_READS.has(args.slice(0, 2).join(' '))) return true
   if (args[0] !== 'api') return false
   if (args.includes('graphql')) return defaultTtl(args) > 0
   const method = option(args, '-X', '--method')?.toUpperCase()
