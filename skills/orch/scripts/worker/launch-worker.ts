@@ -179,7 +179,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { registerBoard } from '../lib/board.ts'
+import { artifactBoardId, registerBoard } from '../lib/board.ts'
 import { expandArgs } from '../lib/args.ts'
 import { ConfigError, loadConfig, REVIEW_KEYS, section, WORKER_KEYS } from '../lib/config.ts'
 import { fire } from '../lib/events.ts'
@@ -222,10 +222,10 @@ import type { Candidate } from '../lib/spec.ts'
 import { reservedLine, reserveRequestsOf, withReservedBlock } from '../lib/spec-reserve.ts'
 import type { Reserved } from '../lib/spec-reserve.ts'
 import { noPrInstruction } from '../lib/completion.ts'
-import { autoStepNumberOf, boardIdOf, branchesOf, coordinatorCommandWarning, experimentOf, liveSpecPaths, SELECTION_FORMAT, selectionsOf, skipsPrReady } from '../lib/spec.ts'
+import { artifactInstruction, autoStepNumberOf, boardIdOf, branchesOf, coordinatorCommandWarning, experimentOf, liveSpecPaths, SELECTION_FORMAT, selectionsOf, skipsPrReady } from '../lib/spec.ts'
 import { recordStepLaunch } from '../lib/auto-advance.ts'
 import { workerSpecLine as copiedWorkerSpecLine } from '../lib/worker-spec-copy.ts'
-import { readSpecFrontmatter, specDiagnostics } from '../lib/spec-frontmatter.ts'
+import { readSpecFrontmatter, specDiagnostics, specOutputPaths } from '../lib/spec-frontmatter.ts'
 
 const USAGE = [
   '사용법: launch-worker.ts --spec FILE (--repo DIR --name NAME | --worktree DIR | --repo DIR --task ID)',
@@ -1120,6 +1120,13 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       for (const diagnostic of specDiagnostics(spec, a.spec)) err(diagnostic)
       return 5
     }
+    if (spec.format === 'frontmatter') {
+      const findings = specOutputPaths(spec)
+      if (findings.length) {
+        for (const { line, message } of findings) err(`${a.spec}:${line}: 작업 경로: ${message}`)
+        return 5
+      }
+    }
   }
   let retryDispatch: string | null = null
   let retryLaunch: ReturnType<typeof readLaunch> = null
@@ -1373,6 +1380,8 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     workerSpecLine += rules.line
     if (rules.warning) err(`경고: ${rules.warning}`)
   }
+  const artifacts = artifactInstruction(specText, repo, worktree, artifactBoardId(repo, specText, worktree, a.name))
+  if (artifacts) workerSpecLine += ` ${artifacts}`
   // 핸들러는 base 를 브랜치 이름으로 받는다. --base origin/main 으로 불러도 defaultBase 와 같은 꼴(main)로 넘긴다
   const ctx: FireContext = { repo, base: (a.base || defaultBase(repo) || '').replace(/^origin\//, ''), run: a.run || null }
   const branchOut = git(worktree, ['branch', '--show-current'])

@@ -51,6 +51,33 @@ export function readBoard(file: string): BoardItem[] {
   return items
 }
 
+function latest(items: BoardItem[]): BoardItem | undefined {
+  return items.reduce<BoardItem | undefined>((newest, item) =>
+    !newest || String(newest.stepAt ?? '').localeCompare(String(item.stepAt ?? '')) <= 0 ? item : newest,
+  undefined)
+}
+
+function newestWorktreeItem(items: BoardItem[], worktree: string): BoardItem | undefined {
+  return latest(items.filter((item) => item.worktree === worktree && !['done', 'decide'].includes(String(item.status)) && typeof item.id === 'string'))
+}
+
+export function artifactBoardId(repo: string, text: string, worktree: string, name = ''): string | null {
+  const document = readSpecFrontmatter(text)
+  if (document.format !== 'frontmatter' || document.meta.board.none) return null
+  const { id, new: fresh } = document.meta.board
+  if (id) return id
+  const fallback = fresh ? name || basename(worktree) : null
+  try {
+    const items = readBoard(boardPath(repo))
+    if (fresh) return newestWorktreeItem(items, basename(worktree))?.id ?? fallback
+    if (document.meta.pr === undefined) return null
+    const pr = String(document.meta.pr)
+    return latest(items.filter(item => item.status !== 'decide' && prNumbers(item.pr).has(pr)))?.id
+      ?? latest(items.filter(item => item.status !== 'decide' && prNumbers(item['merged-pr']).has(pr)))?.id ?? null
+  }
+  catch { return fallback }
+}
+
 // 띄우기 이력으로 공유 보드의 항목 주인을 찾는다. 워크트리 이름이 겹치거나 이력을 읽지 못하면 끊김 판정에서 남의 워크트리라고 단정하지 않는다.
 export function boardOwnership(repo: string, items: Record<string, unknown>[]): { ownItems: Set<string>; foreignWorktrees: Set<string> } {
   const ownItems = new Set<string>()
@@ -95,7 +122,6 @@ export function registerBoard(repo: string, spec: string, worktree: string, name
 class StaleBoardWrite extends Error {}
 
 function targetItem(items: BoardItem[], opts: { repo: string; worktree: string; branch: string; explicit?: string; freshOnly: boolean; reviewPr: number | null; verify: boolean; ref: string | null }): BoardItem | undefined {
-  const latest = (rows: BoardItem[]) => rows.map((row, index) => ({ row, index })).sort((a, b) => String(a.row.stepAt ?? '').localeCompare(String(b.row.stepAt ?? '')) || a.index - b.index).at(-1)?.row
   const same = latest(items.filter((item) => boardWorkerRows(item).some((row) => row.worktree === opts.worktree)))
   if (same || opts.freshOnly) return same
   const explicit = items.find((item) => item.id === opts.explicit)
@@ -133,7 +159,7 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
   let taskArgs = ref ? ['--fill', '--task-ref', ref, ...(url ? ['--task', url] : [])] : []
   if (ref && /\s/.test(ref)) { taskArgs = []; process.stderr.write('보드: 업무 번호에 공백이 있어 업무 칸을 채우지 않는다\n') }
   const bin = process.env.BOARD_BIN || BOARD_BIN
-  const heading = text.match(/^#\s+(.+)$/m)?.[1].trim()
+  const heading = document.format === 'frontmatter' ? document.title : text.match(/^#\s+(.+)$/m)?.[1].trim()
   const lines = (value: unknown): BoardDetail[] => (Array.isArray(value) ? value : value ? String(value).split('\n') : [])
   // 옛 문자열 줄은 앞에 완료 표시(✓)가 붙어 있어 떼고 본다
   const plain = (d: BoardDetail) => detailText(d).replace(LEAD_MARK, '')
@@ -202,12 +228,11 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
   // 찾지 못했거나 둘 이상이면 spec-lint 가 띄우기 전에 막고 --lint-ack 으로도 넘기지 못한다. 그래도 못 찾으면(보드 파일 밖에서 띄움 같은 것) 워크트리 이름으로 만든다.
   // `보드 항목: 새로` 도 같은 규칙이다. 같은 워크트리의 열린 항목이 없으면 --name, 그다음 워크트리 이름이 id 다
   const open = items.filter((row) => !['done', 'decide'].includes(String(row.status)) && typeof row.id === 'string')
-  const latest = (rows: BoardItem[]) => rows.map((row, index) => ({ row, index })).sort((a, b) => String(a.row.stepAt ?? '').localeCompare(String(b.row.stepAt ?? '')) || a.index - b.index).at(-1)?.row
   const findSame = () => {
     const found = findBoardItem(items, boardQuery(repo, text, wt, branch, { ref, task }))
     return 'item' in found ? found.item : undefined
   }
-  const same = explicit || reviewRole ? undefined : freshOnly ? latest(open.filter((row) => row.worktree === wt)) : findSame()
+  const same = explicit || reviewRole ? undefined : freshOnly ? newestWorktreeItem(open, wt) : findSame()
   const id = explicit || (same?.id as string | undefined) || name || basename(worktree)
   const title = specTitle(text, { items, explicit, task, id })
   const item = items.find((row) => row.id === id)

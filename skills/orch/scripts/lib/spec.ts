@@ -15,7 +15,7 @@ import { inside, isFile, realPath } from './fs.ts'
 import { orcaJson } from './orca.ts'
 import { parseFeatureStages } from '../core/feature-stages.ts'
 import { outsideFences } from './common-rules.ts'
-import { readSpecFrontmatter, specDiagnostics, type Permission } from './spec-frontmatter.ts'
+import { allows, readSpecFrontmatter, specDiagnostics, specOutputPaths, type Permission } from './spec-frontmatter.ts'
 import { specHold as legacySpecHold } from '../core/auto-merge.ts'
 
 export function specHold(text: string): string | null {
@@ -297,6 +297,10 @@ export function permissionsOf(text: string): string[] {
 export function specInstruction(file: string, text: string, required = false): string {
   const spec = readSpecFrontmatter(text)
   if (spec.format === 'invalid') throw new Error(specDiagnostics(spec, file).join('\n'))
+  if (spec.format === 'frontmatter') {
+    const paths = specOutputPaths(spec)
+    if (paths.length) throw new Error(paths.map(({ line, message }) => `${file}:${line}: 작업 경로: ${message}`).join('\n'))
+  }
   const permissions = permissionsOf(text)
   if (required && permissions.length === 0) throw new Error(`지시서에 \`허락:\` 줄이 없다: ${file}`)
   return [
@@ -305,6 +309,30 @@ export function specInstruction(file: string, text: string, required = false): s
     ...permissions,
     '못 읽으면 escalation 으로 알린다.',
   ].join(' ')
+}
+
+// 이름과 상대 위치를 시작 메시지에 싣고, 임시 폴더와 orch 루트는 worker 쪽에서 얻는다.
+export function artifactInstruction(text: string, repo: string, worktree: string, boardId: string | null): string {
+  const spec = readSpecFrontmatter(text)
+  if (spec.format !== 'frontmatter') return ''
+  const name = basename(worktree)
+  const result = ['파일 경로 안내. 일회성 파일은 작업 환경에서 `orch paths tmp`를 한 번 실행해 받은 고유 폴더에 둔다.']
+  if (allows(spec.meta, 'pr-create')) {
+    result.push(`PR 본문은 그 폴더의 \`pr-body-${name.replace(/[^\p{L}\p{N}_.-]/gu, '-')}\.md\`에 쓰고 PR을 열 때까지 보관한다.`)
+  }
+  const data = boardId && boardId !== '.' && boardId !== '..' && !/[/\\`\x00-\x1f\x7f]/.test(boardId) ? `data/${boardId}/` : null
+  if (data) {
+    result.push(`여러 날 다시 쓸 자료는 작업 환경의 \`orch paths root\` 아래 \`${data}\`에 둔다.`)
+  }
+  const feature = featureFolderOf(text, repo)
+  const stages = featureStagesOf(text) ?? []
+  if (spec.meta.loop.plan_handoff) {
+    if (data) result.push(`다음 작업에 넘길 계획은 그 아래 \`plan/${basename(spec.meta.branch ?? name)}/\`에 둔다.`)
+  } else if (feature && stages.some(({ name }) => name === 'implementation')) {
+    result.push(`같은 PR에서 쓸 계획은 워크트리의 \`${join(feature, 'tasks', basename(spec.meta.branch ?? name))}/\`에 둔다.`)
+    if (data) result.push(`넘겨받은 계획은 \`orch paths root\` 아래 \`${data}plan/\`에서 읽는다.`)
+  }
+  return result.join(' ')
 }
 
 // 허락 줄이 원격 접속(ssh, 홈서버 조회, 원격 조회)을 허락하는데 worker 선택이 codex 인 곳. 없으면 null 이다.

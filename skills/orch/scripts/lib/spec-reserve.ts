@@ -60,8 +60,13 @@ export function withReservedBlock(text: string, reserved: readonly Reserved[]): 
   const spec = readSpecFrontmatter(text)
   if (spec.format === 'invalid') throw new Error(specDiagnostics(spec).join('\n'))
   if (spec.format === 'frontmatter') {
-    if (!spec.meta.reserve || JSON.stringify(spec.meta.reserve.results ?? []) === JSON.stringify(reserved)) return text
-    return updateSpecFrontmatter(text, ['reserve', 'results'], reserved)
+    if (!spec.meta.reserve || reserved.length === 0) return text
+    const key = ({ kind, module, name }: ReserveRequest) => JSON.stringify([kind, module, name])
+    const results = new Map([...(spec.meta.reserve.results ?? []), ...reserved].map((result) => [key(result), result]))
+    const updated = [...results.values()]
+    return JSON.stringify(spec.meta.reserve.results ?? []) === JSON.stringify(updated)
+      ? text
+      : updateSpecFrontmatter(text, ['reserve', 'results'], updated)
   }
   const lines = blockless(text).split('\n')
   let last = -1

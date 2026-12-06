@@ -24,13 +24,14 @@
 //   줄은 \n 과 \r\n 으로만 나눈다. 기존 판독기는 U+2028 같은 문자도 줄 경계로 보지만 지시서에 쓰지 않아 줄 번호 기준을 하나로 둔다.
 //   코드 블록과 인용(`>`) 줄은 예시라 보지 않는다. 일반 문장 속의 허락이나 보류 낱말도 줄 머리가 아니면 보지 않는다.
 
-import { isAlias, isMap, isNode, isScalar, LineCounter, parseDocument, visit } from 'yaml'
+import { isAlias, isMap, isNode, isScalar, LineCounter, parseDocument, stringify, visit } from 'yaml'
 import type { Document, Node as YamlNode } from 'yaml'
 import * as z from 'zod'
 import { parseFeatureStagesWithError } from '../core/feature-stages.ts'
 import { HOLD_LINE } from '../core/auto-merge.ts'
 import { outsideFences } from './common-rules.ts'
 import { taskFirstLine } from '../core/text.ts'
+import { TEMP_PATH } from './temp-path.ts'
 
 export const PERMISSIONS = ['push', 'pr-create', 'ci-rerun', 'review-comment', 'pr-comment'] as const
 export type Permission = typeof PERMISSIONS[number]
@@ -64,7 +65,7 @@ const SCHEMA = z.strictObject({
     outside: text.optional(),
   }),
   board: z.strictObject({
-    id: text.optional(),
+    id: text.refine((id) => id !== '.' && id !== '..' && !/[/\\`\x00-\x1f\x7f]/.test(id), { error: '보드 항목 id 는 폴더 이름 한 마디다' }).optional(),
     new: z.literal(true).optional(),
     none: text.optional(),
     step: z.int().positive().optional(),
@@ -74,6 +75,7 @@ const SCHEMA = z.strictObject({
     new: z.literal(true).optional(),
     none: text.optional(),
     stages: text.optional(),
+    plan_handoff: z.literal(true).optional(),
   }),
   permissions: z.array(z.enum(PERMISSIONS)),
   pr_base: text.optional(),
@@ -113,12 +115,16 @@ function kindProblems(meta: SpecFrontmatter): Problem[] {
   }
   const one = (key: 'board' | 'loop', names: string[]) => {
     const set = names.filter((name) => (meta[key] as Record<string, unknown>)[name] !== undefined)
+    if (set.length === 0 && key === 'board' && meta.pr !== undefined && meta.kind !== 'work') return
     if (set.length !== 1) found.push({ path: [key], message: `\`${key}\` 에는 ${names.join(', ')} 가운데 하나만 적는다` })
   }
   one('board', ['id', 'new', 'none'])
   one('loop', ['spec', 'new', 'none'])
   if (meta.board.step !== undefined && meta.board.id === undefined) {
     found.push({ path: ['board', 'step'], message: '자동 진행 단계(`board.step`)에는 기존 보드 항목 `board.id` 가 필요하다' })
+  }
+  if (meta.loop.plan_handoff && (!meta.loop.spec || meta.board.none || (!meta.board.id && !meta.board.new))) {
+    found.push({ path: ['loop', 'plan_handoff'], message: '다음 작업에 넘길 계획에는 기능 스펙과 보드 항목이 필요하다' })
   }
   if (meta.loop.stages !== undefined) {
     const parsed = parseFeatureStagesWithError(meta.loop.stages)
@@ -229,6 +235,23 @@ function legacyLines(body: string, bodyLine: number): Diagnostic[] {
   return found.sort((a, b) => a.line - b.line)
 }
 
+const MANAGED_PATH = /(?:\bpr[-_]?(?:body|description)[\w.-]*\.md\b|\bbody\.md\b|(?:^|[\s`"'(/])\.orch\/data\/|\bpaths root\s*\)["']?\/data\/|\bdocs\/features\/[^\s`"']+\/tasks\/|\$(?:\{TMPDIR\}|TMPDIR\b)|\bscratchpad(?:\/|\b)|\borch paths tmp\b)/i
+const WRITE_PATH = /(?:에|아래|안에|로)\s+(?:쓰|쓴|써|두|둔|넣|저장|작성|만들|기록|남기|생성)|(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|자료\s*폴더)\s*(?:파일\s*)?경로\s*(?:[:은는]|=)|(?:^|\s)(?:--out(?:put)?(?:-file)?|>>)\s+/i
+const OUTPUT_ITEM = /PR\s*본문|(?:일회성|임시)\s*파일|계획(?:서|\s*폴더)|자료\s*폴더/i
+const FILE_PATH = /(?:`|["'])(?:(?:[~./]|[^\s`"'<>]+\/)[^\r\n`"'<>]+|[^\s`"'<>]+\.[a-z]{1,6})(?:`|["'])/i
+
+// 출력할 자리를 지시한 줄만 검사한다. 예시와 기존 산출물을 읽는 줄은 그대로 통과한다.
+export function specOutputPaths(spec: Exclude<FrontmatterRead, { format: 'invalid' }>): Diagnostic[] {
+  const body = spec.format === 'frontmatter' ? spec.body : spec.text
+  const start = spec.format === 'frontmatter' ? spec.bodyLine : 1
+  return outsideFences(body.split(/\r?\n/)).flatMap((line, index) => {
+    if (/^\s*(?:>|<!--)/.test(line) || !WRITE_PATH.test(line)) return []
+    const localTemp = [...line.matchAll(TEMP_PATH)].length > 0
+    if (!(MANAGED_PATH.test(line) || localTemp || (OUTPUT_ITEM.test(line) && FILE_PATH.test(line)))) return []
+    return [{ line: start + index, message: '출력 위치는 orch 가 시작 메시지에 안내한다. 지시서에는 만들 파일의 목적이나 이름만 적는다' }]
+  })
+}
+
 // 정수 칸(version, pr, board.step)은 10진 표기만 받는다. 1.0 은 스키마가 정수로 보고, 0x10 은 16 으로 읽혀 원문과 달라진다
 function plainInts(doc: Document, counter: LineCounter, source: string): Diagnostic[] {
   return [['version'], ['pr'], ['board', 'step']].flatMap((path) => {
@@ -298,6 +321,13 @@ export function readSpecFrontmatter(raw: string): FrontmatterRead {
 
 export function specDiagnostics(result: Extract<FrontmatterRead, { format: 'invalid' }>, file?: string): string[] {
   return result.errors.map(({ line, message }) => `${file ? `${file}:` : ''}${line}: 프론트매터: ${message}`)
+}
+
+export function writeSpecFrontmatter(meta: SpecFrontmatter, body: string): string {
+  const text = `---\n${stringify(meta, { lineWidth: 0 })}---\n${body}`
+  const checked = readSpecFrontmatter(text)
+  if (checked.format === 'invalid') throw new Error(specDiagnostics(checked).join('\n'))
+  return text
 }
 
 // 닫는 구분자와 본문은 원문 그대로 둔다. 갱신 결과를 같은 판독기로 확인한다.

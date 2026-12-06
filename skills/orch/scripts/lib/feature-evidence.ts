@@ -34,8 +34,9 @@ function withoutExamples(text: string): string {
 }
 
 function implementationRequested(text: string): boolean {
-  if (readSpecFrontmatter(text).format === 'frontmatter') {
-    return featureLoopRequested(text) && (featureStagesOf(text)?.some(({ name }) => name === 'implementation') ?? false)
+  const spec = readSpecFrontmatter(text)
+  if (spec.format === 'frontmatter') {
+    return !spec.meta.loop.plan_handoff && featureLoopRequested(text) && (featureStagesOf(text)?.some(({ name }) => name === 'implementation') ?? false)
   }
   const plain = withoutExamples(text)
   const planningOnly = /이 지시서는\s*계획까지만 맡는다/.test(plain) ||

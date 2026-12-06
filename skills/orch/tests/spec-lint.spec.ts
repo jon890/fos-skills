@@ -107,6 +107,27 @@ function lint(files: string[], over?: string, extra?: NodeJS.ProcessEnv): { code
   return { code: r.code, stdout: r.stdout }
 }
 
+test('같은 출력 경로 지시를 새 형식에서는 오류로, 옛 형식에서는 경고로 보여 준다', () => {
+  const handWritten = 'PR 본문을 `pr-body-manual.md`에 쓴다.'
+  const header = [
+    '---', 'version: 1', 'kind: work', 'branch: feat/path-check', `common: "${join(specs, 'spec-common.md')}"`,
+    'paths: [src/net/client.ts]', 'worker: {agent: codex, model: gpt-6.1-sol, effort: low, row: impl-planned, reason: 테스트}',
+    'board: {none: 테스트}', 'loop: {none: 테스트}', 'permissions: [pr-create]', '---',
+  ]
+  const body = ['# 경로 검사', '## 할 일', '> PR 본문을 `pr-body-example.md`에 쓴다.', '이전 `pr-body-old.md`를 읽는다.']
+  const fresh = write(join(specs, 'new.md'), [...header, ...body, handWritten].join('\n'))
+  const blocked = lint([fresh])
+  assert.equal(blocked.code, 1, blocked.stdout)
+  assert.match(blocked.stdout, new RegExp(`^new\\.md:${header.length + body.length + 1}: 작업 경로:`, 'm'))
+
+  const legacy = lint([spec('old', handWritten)])
+  assert.equal(legacy.code, 0, legacy.stdout)
+  assert.match(legacy.stdout, /^old\.md:1: 작업 경로:/m)
+  const readOnly = lint([write(join(specs, 'read.md'), [...header, ...body].join('\n'))])
+  assert.equal(readOnly.code, 0, readOnly.stdout)
+  assert.doesNotMatch(readOnly.stdout, /작업 경로:/)
+})
+
 function commitAsOrigin(): void {
   git('-C', repo, 'add', '-A')
   git('-C', repo, 'commit', '-q', '-m', 'base')

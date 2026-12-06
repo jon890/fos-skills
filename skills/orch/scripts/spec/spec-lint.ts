@@ -142,7 +142,7 @@ import { CONDITIONAL_RULES, outsideFences, retiredRuleHint, ruleBodies, ruleIssu
 import { specHold } from '../lib/auto-merge.ts'
 import { featureStageLineHead, ORDER, parseFeatureStagesWithError } from '../core/feature-stages.ts'
 import { featureSpecOf, featureSpecTarget, featureStageLine, taskFirstLine } from '../lib/spec.ts'
-import { readSpecFrontmatter, specDiagnostics, type FrontmatterRead } from '../lib/spec-frontmatter.ts'
+import { readSpecFrontmatter, specDiagnostics, specOutputPaths, type FrontmatterRead } from '../lib/spec-frontmatter.ts'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, normalize } from 'node:path'
@@ -476,7 +476,8 @@ const PR_DECISION_HINT = '허락 줄에서 PR 을 여는지 읽지 못했다. `P
   '둘 다 없으면 완료 판정이 준비됨 status 를 기다려 PR 없는 worker_done 을 DONE-SUSPECT 로 알린다'
 
 // PR 을 열지 않는 지시서(core/completion.ts 의 prDecisionOf 가 'no-pr')인데 완료 기준에 `완료:` 첫 줄 규칙이 없으면 그 허락 줄 번호
-function noPrDoneProblem({ text, lines }: Spec): number | null {
+function noPrDoneProblem({ text, lines, document }: Spec): number | null {
+  if (document.format === 'frontmatter' && document.meta.kind === 'review') return null
   const decided = prDecisionOf(text)
   if (decided.decision !== 'no-pr' || decided.line === null) return null
   const visible = outsideFences(lines)
@@ -796,6 +797,9 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
     if (document.format === 'legacy' && targets.has(spec.path)) {
       warnings.push(`${spec.name}:1: 전환: 줄 형식 지시서는 계속 읽는다. 새 지시서는 YAML 프론트매터를 쓴다`)
     }
+    const pathFindings = specOutputPaths(document).map(({ line, message }) => `${spec.name}:${line}: 작업 경로: ${message}`)
+    if (document.format === 'frontmatter' && targets.has(spec.path)) errors.push(...pathFindings)
+    else warnings.push(...pathFindings)
     if (targets.has(spec.path) && !launched.has(spec.path) && reviewPrOfSpec(text) === null && interimOf(text) === null) {
       const branch = launchBranch(text)
       if ('error' in branch) errors.push(`${spec.name}:${branch.no}: 브랜치: ${branch.error}`)
@@ -859,7 +863,9 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
         const path = m[1].replace(/[.,;:]+$/, '')
         warnings.push(`${spec.name}:${no}: 임시: \`${path}\` 는 ${inResume ? RESUME_TEMP_HINT : TEMP_HINT}`)
       }
-      for (const m of line.matchAll(BODY_NAME)) warnings.push(`${spec.name}:${no}: 본문: \`${m[1]}\` 는 ${BODY_HINT}`)
+      if (document.format === 'legacy') {
+        for (const m of line.matchAll(BODY_NAME)) warnings.push(`${spec.name}:${no}: 본문: \`${m[1]}\` 는 ${BODY_HINT}`)
+      }
       for (const m of line.matchAll(HANDOFF_PATH)) {
         const rest = m[1].replace(/[.,;:]+$/, '')
         const at = m.index ?? 0
@@ -872,7 +878,7 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
         if (!HANDOFF_FORM.test(rest)) errors.push(`${spec.name}:${no}: 인계: \`handoff/${rest}\` 는 \`pr-<번호>/\` 나 \`pending/<워크트리 이름>/\` 아래에만 둔다`)
         else if (ONE_TIME_FILE.test(rest)) errors.push(`${spec.name}:${no}: 인계: \`handoff/${rest}\` 는 한 번 쓰는 파일이라 세션 임시 폴더에 둔다`)
       }
-      if (boardId) {
+      if (boardId && document.format === 'legacy') {
         for (const m of line.matchAll(DATA_PATH)) {
           if (m[1] !== boardId && !/^<[^>]+>$/.test(m[1])) errors.push(`${spec.name}:${no}: 자료: \`data/${m[1]}\` 는 \`data/${boardId}/\` 로 둔다(보드 항목 id)`)
         }
@@ -970,7 +976,7 @@ export function main(argv: string[]): number {
       (remotes > 0 ? `, 원격 경고 ${remotes}건` : '') +
       (commonRefs > 0 ? `, 공통 참조 경고 ${commonRefs}건` : '') +
       (holds > 0 ? `, 머지 보류 경고 ${holds}건` : '')
-    const formatWarnings = warnings.filter((line) => line.includes(': 전환: ') || line.includes(': 프론트매터: ')).length
+    const formatWarnings = warnings.filter((line) => /: (?:전환|프론트매터|작업 경로): /.test(line)).length
     const paths = warnings.length - titles - commons - boards - dones - overlaps - temps - bodies - holds - remotes - commonRefs - formatWarnings
     process.stderr.write(`spec-lint: 막을 발견 ${errors.length}건, 경로 경고 ${paths}건${tail}\n`)
     return errors.length > 0 ? 1 : 0

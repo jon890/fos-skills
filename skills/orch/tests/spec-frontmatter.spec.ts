@@ -5,8 +5,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { allows, readSpecFrontmatter } from '../scripts/lib/spec-frontmatter.ts'
-import { boardIdOf, branchesOf, featureSpecOf, featureStagesOf, launchBranch, selectionsOf, specInstruction } from '../scripts/lib/spec.ts'
+import { allows, readSpecFrontmatter, specOutputPaths } from '../scripts/lib/spec-frontmatter.ts'
+import { artifactInstruction, boardIdOf, branchesOf, featureSpecOf, featureStagesOf, launchBranch, selectionsOf, specInstruction } from '../scripts/lib/spec.ts'
 import { prDecisionOf } from '../scripts/lib/completion.ts'
 import { reserveRequestsOf, withReservedBlock } from '../scripts/lib/spec-reserve.ts'
 import { specTargets } from '../scripts/lib/spec-targets.ts'
@@ -72,6 +72,7 @@ describe('명령에서 읽는 값', () => {
   test('YAML 보류는 머지 큐에 전달되고 잘못된 지시서는 조회 실패로 남는다', (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'spec-targets-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
+    writeFileSync(join(dir, 'spec-conflict.md'), doc())
     writeFileSync(join(dir, 'spec-hold.md'), doc([...HEAD, 'merge: { hold: 배포 확인 중 }']))
     writeFileSync(join(dir, 'spec-mixed.md'), doc(HEAD, [...BODY, '허락: PR 생성 허락']))
     const { targets, unreadable } = specTargets(dir, [{ run: 'run-1', specsDir: dir }])
@@ -91,6 +92,36 @@ describe('명령에서 읽는 값', () => {
     assert.equal(checked.format, 'frontmatter')
     if (checked.format === 'frontmatter') assert.deepEqual(checked.meta.reserve?.results, [reserved])
     assert.equal(withReservedBlock(updated, [reserved]), updated)
+    assert.equal(withReservedBlock(updated, []), updated)
+  })
+})
+
+describe('작업에 배정하는 파일 위치', () => {
+  test('같은 PR의 계획과 넘길 계획에 각각 저장 위치를 안내한다', () => {
+    const same = artifactInstruction(doc(), '/repo', '/worker/worktree-a', 'my-board')
+    assert.match(same, /orch paths tmp.*pr-body-worktree-a\.md/)
+    assert.match(same, /data\/my-board\//)
+    assert.match(same, /docs\/features\/spec-frontmatter\/tasks\/spec-frontmatter-reader\/\x60/)
+    const planOnly = withLine(HEAD, HEAD.indexOf('  stages: implementation 1/3 verify'), '  plan_handoff: true')
+    const shared = artifactInstruction(doc(planOnly), '/repo', '/other/worktree-b', 'my-board')
+    assert.match(shared, /orch paths tmp.*pr-body-worktree-b\.md/)
+    assert.match(shared, /data\/my-board\/.*다음 작업에 넘길 계획.*plan\/spec-frontmatter-reader\//)
+    assert.doesNotMatch(shared, /tasks\//)
+    const withoutBoard = HEAD.map(line => line.startsWith('  id:') ? '  none: 잠깐 확인' : line)
+    assert.doesNotMatch(artifactInstruction(doc(withoutBoard), '/repo', '/other/worktree-b', null), /data\//)
+  })
+
+  test('출력 위치를 직접 정하면 새 지시서만 막고 읽기와 예시는 허용한다', () => {
+    const readOnly = [...BODY, '- `.orch/data/old/plan/a.md`를 읽는다.', '> PR 본문을 `pr-body-ex.md`에 쓴다.', '```md', 'PR 본문은 `pr-body-ex.md`에 쓴다.', '```']
+    assert.doesNotThrow(() => specInstruction('/spec.md', doc(HEAD, readOnly), true))
+    const output = '- PR 본문은 `pr-body-new.md`에 쓴다.'
+    const input = doc(HEAD, [...readOnly, output])
+    assert.throws(() => specInstruction('/spec.md', input, true), new RegExp(`/spec.md:${input.split('\n').length}: 작업 경로`))
+    const legacy = `허락: 없음.\n${output}`
+    const document = readSpecFrontmatter(legacy)
+    assert.notEqual(document.format, 'invalid')
+    if (document.format !== 'invalid') assert.deepEqual(specOutputPaths(document).map(finding => finding.line), [2])
+    assert.doesNotThrow(() => specInstruction('/legacy.md', legacy, true))
   })
 })
 

@@ -45,14 +45,14 @@ import { pyStr, shQuote } from '../lib/py.ts'
 import { dismissQuestion } from '../lib/questions.ts'
 import { scriptPath } from '../lib/commands.ts'
 import { classify, screenLines } from '../lib/screen.ts'
-import { autoStepNumberOf, boardIdOf, branchesOf, selectionsOf, specInstruction } from '../lib/spec.ts'
+import { artifactInstruction, autoStepNumberOf, boardIdOf, branchesOf, selectionsOf, specInstruction } from '../lib/spec.ts'
 import { readSpecFrontmatter } from '../lib/spec-frontmatter.ts'
 import { recordStepLaunch } from '../lib/auto-advance.ts'
 import { selectionVerdict } from '../lib/selection.ts'
 import { readLaunch, recordLaunch } from '../lib/launched.ts'
 import type { Effective } from '../lib/launched.ts'
 import { recordHistory } from '../lib/launch-history.ts'
-import { registerBoard } from '../lib/board.ts'
+import { artifactBoardId, registerBoard } from '../lib/board.ts'
 import { fire } from '../lib/events.ts'
 import { defaultBase, mainCheckout } from '../lib/git.ts'
 import { senderOf, threadOf } from '../core/message-fields.ts'
@@ -573,6 +573,11 @@ async function main(argv: string[]): Promise<number> {
       const inherited = readLaunch(described.worktree || process.cwd(), a.dispatch)
       if ((described.settings.agent || inherited?.agent || inherited?.effective?.agent) === 'claude') {
         spec.line = copiedWorkerSpecLine(spec.line, a.spec, mainCheckout(described.worktree || process.cwd()), described.worktree, (message) => err(`경고: ${message}`))
+      }
+      if (described.worktree) {
+        const repo = mainCheckout(described.worktree)
+        const artifacts = artifactInstruction(spec.text, repo, described.worktree, artifactBoardId(repo, spec.text, described.worktree))
+        if (artifacts) spec.line += ` ${artifacts}`
       }
     }
     // 끝난 dispatch 라도 worker 가 보낸 question 과 escalation 이 남았으면 답을 단다. 깨울 worker 는 없다
