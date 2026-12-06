@@ -1,0 +1,146 @@
+// 맥 사이 인계의 로컬 기록과 메시지 꼴. 설계: docs/features/multi-mac/design.md 「인터페이스와 데이터」, 「실패와 일관성」.
+// 흐름은 board/board-handoff.ts 가 맡고, 이 파일은 기록의 읽기와 쓰기, 메시지 본문, 요약 검사를 갖는다.
+//
+// 기록: <orch 루트>/state/handoffs/<인계 번호>.json. 한 맥에서 보낸 인계와 받은 인계를 role 로 나눈다.
+//   보내는 쪽 state: recorded(기록만 남김, 넘김 댓글이나 전송이 끝나지 않았다) → sent(전송함) → done(원본을 내렸거나 내리지 않기로 했다)
+//   받는 쪽 state:   registered(보드에 올림) → claimed(맡음 댓글을 달았다) → replied(회신을 보냈다. 작업을 시작할 수 있다)
+//   messages 는 이 인계로 처리한 Orca 메시지 id 다. 같은 메시지를 두 번 처리하지 않는다.
+// 잠금: 같은 폴더의 .lock 하나를 보내기와 --sync 가 함께 잡는다(lib/flock.ts). 보드 쓰기는 이 잠금 안에서 board.ts 를 부른다.
+// 메시지: 제목 `[orch 인계] <번호>` 나 `[orch 인계 회신] <번호>`, 본문 첫 줄 `orch-handoff v1`, `키: 값` 줄, `---` 뒤 요약.
+//   다른 맥 회신에는 원래 메시지를 가리키는 칸이 없어 인계 번호를 제목과 본문에 함께 넣는다.
+
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathOf } from './paths.ts'
+import { matchedEntry, readPrivateWords } from './private-words.ts'
+
+export type Peer = { id: string; environment: string; coordinator: string }
+export type SendState = 'recorded' | 'sent' | 'done'
+export type ReceiveState = 'registered' | 'claimed' | 'replied'
+export type HandoffRecord = {
+  version: 1
+  id: string
+  role: 'send' | 'receive'
+  state: SendState | ReceiveState
+  issue: string
+  item: string
+  peer: Peer
+  branch: string
+  commit: string
+  summary: string
+  messages: string[]
+  note?: string
+  updatedAt: string
+}
+
+export const SUMMARY_MAX = 500
+export const SUBJECT = { request: '[orch 인계]', reply: '[orch 인계 회신]' } as const
+export type MessageKind = keyof typeof SUBJECT
+export type HandoffMessage = { kind: MessageKind; id: string; issue: string; branch: string; commit: string; from: string; to: string; summary: string }
+
+// 같은 폴더의 임시 파일을 rename 해 반쯤 쓴 기록을 남기지 않는다. 새 파일도 만든다
+function replaceFile(target: string, text: string): void {
+  const temporary = `${target}.${randomUUID()}.tmp`
+  try {
+    writeFileSync(temporary, text, { flag: 'wx' })
+    renameSync(temporary, target)
+  } finally {
+    rmSync(temporary, { force: true })
+  }
+}
+
+export function handoffDir(repo: string): string {
+  return join(pathOf('state', repo), 'handoffs')
+}
+
+export function lockFile(repo: string): string {
+  const dir = handoffDir(repo)
+  mkdirSync(dir, { recursive: true })
+  return join(dir, '.lock')
+}
+
+export function newHandoffId(now = new Date()): string {
+  const stamp = now.toISOString().replace(/[-:T]/g, '').slice(0, 14)
+  return `ho-${stamp}-${Math.random().toString(36).slice(2, 6)}`
+}
+
+const ID = /^ho-\d{14}-[a-z0-9]{1,8}$/
+
+export function readRecords(repo: string): HandoffRecord[] {
+  const dir = handoffDir(repo)
+  if (!existsSync(dir)) return []
+  return readdirSync(dir).filter((name) => ID.test(name.replace(/\.json$/, '')) && name.endsWith('.json')).map((name) => JSON.parse(readFileSync(join(dir, name), 'utf8')) as HandoffRecord)
+}
+
+export function readRecord(repo: string, id: string): HandoffRecord | null {
+  if (!ID.test(id)) return null
+  const file = join(handoffDir(repo), `${id}.json`)
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) as HandoffRecord : null
+}
+
+export function writeRecord(repo: string, record: HandoffRecord): void {
+  mkdirSync(handoffDir(repo), { recursive: true })
+  record.updatedAt = new Date().toISOString()
+  replaceFile(join(handoffDir(repo), `${record.id}.json`), JSON.stringify(record, null, 1) + '\n')
+}
+
+// 이 메시지 id 들을 이미 처리했다(인계와 맞지 않아 건너뛴 메시지도 다시 알리지 않으려고 둔다)
+export function readSeen(repo: string): Set<string> {
+  const file = join(handoffDir(repo), 'seen.json')
+  return new Set(existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) as string[] : [])
+}
+
+export function writeSeen(repo: string, seen: Set<string>): void {
+  mkdirSync(handoffDir(repo), { recursive: true })
+  replaceFile(join(handoffDir(repo), 'seen.json'), JSON.stringify([...seen].slice(-1000)) + '\n')
+}
+
+export const finished = (record: HandoffRecord): boolean => record.role === 'send' ? record.state === 'done' : record.state === 'replied'
+
+// worker 시작을 막는 이 항목의 끝나지 않은 인계 번호
+export function activeHandoff(repo: string, item: string, issue?: unknown): string | null {
+  const found = readRecords(repo).find((r) => !finished(r) && (r.item === item || (typeof issue === 'string' && issue !== '' && r.issue === issue)))
+  return found?.id ?? null
+}
+
+// 같은 이슈로 보내는 중인 인계. 재시도는 이 기록의 번호와 본문을 그대로 쓴다
+export function activeSend(repo: string, issue: string): HandoffRecord | null {
+  return readRecords(repo).find((r) => r.role === 'send' && r.state !== 'done' && r.issue === issue) ?? null
+}
+
+// 요약 검사. 한 문단 최대 500자, 코드와 파일 경로와 비공개 낱말이 없어야 한다. 문제가 없으면 null
+export function summaryProblem(summary: string, words = readPrivateWords()): string | null {
+  const text = summary.trim()
+  if (!text) return '인계 요약이 비었다'
+  if ([...text].length > SUMMARY_MAX) return `인계 요약은 ${SUMMARY_MAX}자 이하다(지금 ${[...text].length}자)`
+  if (/\n\s*\n/.test(text)) return '인계 요약은 한 문단이다'
+  if (/`|```/.test(text)) return '인계 요약에 코드를 넣지 않는다'
+  if (/(^|[\s(])(~\/|\.{1,2}\/|\/(?:Users|home|tmp|var|private|opt|etc)\/)/.test(text)) return '인계 요약에 파일 경로를 넣지 않는다. 자료는 GitHub 이슈와 브랜치에서 본다'
+  if (/^---$/m.test(text)) return '인계 요약에 --- 줄을 넣지 않는다'
+  if (matchedEntry(text, words) !== null) return '인계 요약에 비공개 낱말이 있다. 회사 자료는 보내지 않는다'
+  return null
+}
+
+export function formatMessage(m: HandoffMessage): { subject: string; body: string } {
+  const head = ['orch-handoff v1', `kind: ${m.kind}`, `id: ${m.id}`, `issue: ${m.issue}`, `branch: ${m.branch}`, `commit: ${m.commit}`, `from: ${m.from}`, `to: ${m.to}`]
+  return { subject: `${SUBJECT[m.kind]} ${m.id}`, body: [...head, '---', m.summary].join('\n') }
+}
+
+export function parseMessage(subject: string, body: string): HandoffMessage | null {
+  const m = /^\[orch 인계( 회신)?\] (ho-\S+)$/.exec(subject.trim())
+  if (!m) return null
+  const [head, ...rest] = body.split('\n---\n')
+  const lines = head.split('\n')
+  if (lines[0] !== 'orch-handoff v1') return null
+  const fields: Record<string, string> = {}
+  for (const line of lines.slice(1)) {
+    const kv = /^(\w+): (.*)$/.exec(line)
+    if (kv) fields[kv[1]] = kv[2].trim()
+  }
+  const kind = m[1] ? 'reply' : 'request'
+  if (fields.kind !== kind || fields.id !== m[2] || !ID.test(m[2])) return null
+  for (const key of ['issue', 'branch', 'commit', 'from', 'to']) if (!fields[key]) return null
+  if (!/^[0-9a-f]{40}$/.test(fields.commit)) return null
+  return { kind, id: m[2], issue: fields.issue, branch: fields.branch, commit: fields.commit, from: fields.from, to: fields.to, summary: rest.join('\n---\n') }
+}

@@ -2,26 +2,19 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { claimBody, claimText, judgeClaims, parseIssueUrl, parseMarker, type IssueComment, type Marker } from '../scripts/lib/claims.ts'
 import { claimChip } from '../../../extensions/work-board/hooks/register.js'
-import { fakeGhState } from './claims-fake-gh.ts'
+import { claimFixture, claimMarker, ISSUE, KEY, ME, PEER } from './claims-fake-gh.ts'
 import { POLICY } from './fixtures/multi-mac.ts'
 
-const FAKE_GH = fileURLToPath(new URL('./claims-fake-gh.ts', import.meta.url))
 const SCRIPT = fileURLToPath(new URL('../scripts/board/board-claim.ts', import.meta.url))
-const ISSUE = 'https://github.com/jon890/fos-skills/issues/7'
-const KEY = 'jon890/fos-skills#7'
-const ME = { id: 'env-me-1', name: '개인 맥' }
-const PEER = { id: 'env-peer-1', name: '회사 맥' }
 
 let seq = 1
 const comment = (login: string, marker: Marker): IssueComment => ({ id: seq++, login, body: claimBody(marker, login) })
-const claim = (login: string, mac: { id: string; name: string }, extra: Partial<Marker> = {}) => comment(login, { kind: 'claim', mac: mac.id, name: mac.name, ...extra })
+const claim = (login: string, mac: { id: string; name: string }, extra: Partial<Marker> = {}) => ({ ...claimMarker(login, mac, extra), id: seq++ })
 const writers = (login: string) => login !== 'outsider'
 
 describe('맡음 판정', () => {
@@ -93,35 +86,9 @@ describe('맡음 판정', () => {
 
 // ---- 명령 ----
 
-type Env = { root: string; repo: string; board: string; state: string; env: NodeJS.ProcessEnv }
 const roots: string[] = []
 after(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }) })
-
-function git(cwd: string, ...args: string[]): void {
-  const done = spawnSync('git', args, { cwd, encoding: 'utf8' })
-  assert.equal(done.status, 0, done.stderr)
-}
-
-function setup(comments: IssueComment[] = [], extra: Parameters<typeof fakeGhState>[1] = {}, item: Record<string, unknown> = {}): Env {
-  const root = mkdtempSync(join(tmpdir(), 'claims-'))
-  roots.push(root)
-  const repo = join(root, 'repo')
-  mkdirSync(join(repo, '.orch'), { recursive: true })
-  git(repo, 'init', '-q')
-  git(repo, 'remote', 'add', 'origin', 'git@github.com:jon890/fos-skills.git')
-  const board = join(repo, '.orch', 'board.json')
-  writeFileSync(board, JSON.stringify({ items: [{ id: 'feat-a', title: '기능 A', status: 'wait', issue: ISSUE, ...item }] }))
-  const state = join(root, 'gh-state.json')
-  writeFileSync(state, JSON.stringify(fakeGhState({ [KEY]: { comments } }, extra)))
-  const policy = join(root, 'multi-mac.json')
-  writeFileSync(policy, JSON.stringify({ ...POLICY, self: ME }))
-  const ghBin = join(root, 'gh')
-  writeFileSync(ghBin, `#!/bin/sh\nexec "${process.execPath}" --disable-warning=ExperimentalWarning "${FAKE_GH}" "$@"\n`)
-  chmodSync(ghBin, 0o755)
-  const env: NodeJS.ProcessEnv = { ...process.env, GH: ghBin, FAKE_GH_STATE: state, ORCH_MULTI_MAC_POLICY: policy, ORCH_OUTPUT: 'short' }
-  for (const key of ['ORCA_TERMINAL_HANDLE', 'BOARD_BIN', 'ORCH_DIR', 'FAKE_GH_LOGIN']) delete env[key]
-  return { root, repo, board, state, env }
-}
+const setup = (...args: Parameters<typeof claimFixture>) => { const e = claimFixture(...args); roots.push(e.root); return e }
 
 const runClaim = (e: Env, ...args: string[]) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, ...args, '--repo', e.repo, '--board', e.board], { cwd: e.repo, env: e.env, encoding: 'utf8' })
 const ghState = (e: Env) => JSON.parse(readFileSync(e.state, 'utf8'))

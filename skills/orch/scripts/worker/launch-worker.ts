@@ -179,7 +179,10 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { registerBoard } from '../lib/board.ts'
+import { readBoard, registerBoard } from '../lib/board.ts'
+import { boardPath } from '../lib/board-file.ts'
+import { startCheck } from '../lib/claims.ts'
+import { activeHandoff } from '../lib/handoff-records.ts'
 import { expandArgs } from '../lib/args.ts'
 import { ConfigError, loadConfig, REVIEW_KEYS, section, WORKER_KEYS } from '../lib/config.ts'
 import { fire } from '../lib/events.ts'
@@ -514,6 +517,21 @@ function loopSource(a: Args, specPath: string): string[] {
 
 // spec-lint 의 막을 발견 가운데 「보드」 줄. 막을 발견을 먼저 내고 경고를 뒤에 내므로, stderr 요약의 막을 발견 수만큼 앞줄만 본다.
 // 요약이 없으면(가짜 spec-lint) 모든 줄을 본다. 「보드」 경고(id 뒤 설명)는 막을 발견 뒤에 나와 세지 않는다
+// 지시서의 보드 항목이 이슈를 연결했으면 맡음을 판정한다. 시작을 막을 이유가 있으면 그 글, 없으면 null.
+// 보드를 읽지 못하거나 항목이 없으면 이슈를 알 수 없어 지금처럼 시작한다
+export function claimStartRefusal(repo: string, id: string | undefined): string | null {
+  if (!id) return null
+  let item: Record<string, unknown> | undefined
+  try {
+    item = readBoard(boardPath(repo)).find((row) => row.id === id) as Record<string, unknown> | undefined
+  } catch {
+    return null
+  }
+  if (!item?.issue) return null
+  const verdict = startCheck(repo, item, activeHandoff(repo, id, item.issue))
+  return verdict.ok ? null : verdict.reason
+}
+
 export function boardFindings(stdout: string, stderr: string): string[] {
   const rows = stdout.split('\n').filter((line) => line.trim())
   const count = stderr.match(/spec-lint: 막을 발견 (\d+)건/)?.[1]
@@ -1260,6 +1278,12 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   } catch (e) {
     err(`거부: ${(e as Error).message}`)
     return 2
+  }
+  // 이슈를 연결한 항목은 이 맥이 맡았을 때만 시작한다(lib/claims.ts, docs/features/multi-mac/design.md)
+  const claimRefusal = claimStartRefusal(a.repo || mainCheckout(realPath(a.worktree.replace(/^path:/, ''))), boardIdOf(specText)?.id)
+  if (claimRefusal) {
+    out(`CLAIM-REFUSED ${claimRefusal}`)
+    return 1
   }
   const created = !a.worktree
   let worktree: string
