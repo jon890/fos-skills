@@ -155,10 +155,16 @@ test('설정 worker.require_frontmatter 를 켜면 처음 띄우는 줄 형식 �
   assert.match(retried.stdout, /^legacy\.md:1: 전환: 줄 형식 지시서는 계속 읽는다/m, '띄운 기록이 있는 지시서는 경고만 낸다')
 })
 
-test('설정을 켠 저장소에서도 영구 띄우기 이력에 있는 줄 형식 지시서는 막지 않는다', () => {
+test('설정을 켠 저장소에서 영구 띄우기 이력은 지금 지시서 파일이 생긴 뒤의 행만 띄운 기록으로 본다', () => {
   const old = spec('history', '')
   write(join(repo, '.orch', 'config.json'), JSON.stringify({ worker: { require_frontmatter: true } }))
-  write(join(repo, '.orch', 'state', 'launch-history.jsonl'), JSON.stringify({ dispatch: 'ctx_h', at: '2026-12-01T00:00:00Z', worktree: join(tmp, 'wt'), spec: old }) + '\n')
+  const history = join(repo, '.orch', 'state', 'launch-history.jsonl')
+  write(history, JSON.stringify({ dispatch: 'ctx_old', at: '2020-01-01T00:00:00Z', worktree: join(tmp, 'wt'), spec: old }) + '\n')
+  const reused = run(['--repo', repo, old], undefined, true)
+  assert.equal(reused.code, 1, '정리한 옛 작업과 이름만 같은 새 지시서는 막는다')
+  assert.match(reused.stdout, /처음 띄우는 지시서/)
+
+  write(history, JSON.stringify({ dispatch: 'ctx_h', at: new Date(Date.now() + 1000).toISOString(), worktree: join(tmp, 'wt'), spec: old }) + '\n')
   const r = run(['--repo', repo, old], undefined, true)
   assert.equal(r.code, 0, r.stdout)
   assert.doesNotMatch(r.stdout, /처음 띄우는 지시서/)

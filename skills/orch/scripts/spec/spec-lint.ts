@@ -120,7 +120,8 @@
 //                 완료 판정이 준비됨 status 를 기다려 PR 없는 운영 worker 의 완료를 DONE-SUSPECT 로 알렸다. 경고이고 종료 코드에 넣지 않는다
 //     머지 보류   머지 조건 문장이 있는데 `머지 보류:` 줄이 없다. 완료 담당 문장과 코드 블록은 제외한다. 경고이고 종료 코드에 넣지 않는다
 //     전환        검사 대상이 줄 형식 지시서다. 경고이고 종료 코드에 넣지 않는다. 저장소 설정 worker.require_frontmatter 가 true 이고
-//                 --active 로 받지 않았고 이 지시서로 띄운 기록(lib/launched.ts, lib/launch-history.ts)도 없으면 오류다.
+//                 --active 로 받지 않았고 이 지시서로 띄운 기록(lib/launched.ts, 지금 파일이 생긴 뒤의 lib/launch-history.ts 행)도 없으면 오류다.
+//                 기록을 읽지 못하면 막지 않고 경고한다.
 //                 오류는 `orch spec migrate` 를 안내하고, launch-worker 의 --lint-ack 으로 넘기지 못한다(docs/features/spec-frontmatter/spec.md 의 REQ5)
 //     오버레이    (--check-overlay) 오버레이의 백틱 값과 config.json 의 문자열 값에서 읽은 상대 경로가 origin/<base> 에 없다.
 //                 명령(`bash scripts/verify.sh --fast`)이면 낱말마다 본다. `/` 가 든 확장자 있는 낱말만 경로로 본다.
@@ -146,7 +147,7 @@ import { specHold } from '../lib/auto-merge.ts'
 import { featureStageLineHead, ORDER, parseFeatureStagesWithError } from '../core/feature-stages.ts'
 import { featureSpecOf, featureSpecTarget, featureStageLine, taskFirstLine } from '../lib/spec.ts'
 import { readSpecFrontmatter, specDiagnostics, specOutputPaths, type FrontmatterRead } from '../lib/spec-frontmatter.ts'
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -774,11 +775,20 @@ function requiresFrontmatter(root: string, warnings: string[]): boolean {
   }
 }
 
-// 이 지시서로 띄운 기록(launched-workers 와 영구 이력)이 있는가. 재시도와 재시작처럼 진행 중인 작업은 옛 형식으로 끝낼 수 있다
-function launchedBefore(root: string, path: string): boolean {
+// 이 지시서로 띄운 기록(launched-workers 와 영구 이력)이 있는가. 재시도와 재시작처럼 진행 중인 작업은 옛 형식으로 끝낼 수 있다.
+// 지시서 이름은 워크트리 이름에서 오므로 정리한 옛 작업과 같은 경로를 다시 쓸 수 있다. 영구 이력은 지금 파일이 생긴 뒤의 행만 인정한다.
+// 기록을 읽지 못하면 막지 않고 경고로 남긴다(설정을 읽지 못할 때와 같다)
+function launchedBefore(root: string, path: string, warnings: string[]): boolean {
   const target = realPath(path)
-  const specs = [...allLaunches(root), ...launchHistory(root)].flatMap((launch) => launch.spec ? [launch.spec] : [])
-  return specs.some((spec) => spec === path || realPath(spec) === target)
+  const same = (spec: string | null | undefined) => !!spec && (spec === path || realPath(spec) === target)
+  try {
+    if (allLaunches(root).some((launch) => same(launch.spec))) return true
+    const born = statSync(path).birthtimeMs || 0
+    return launchHistory(root).some((launch) => same(launch.spec) && Date.parse(launch.at) >= born - 1000)
+  } catch (e) {
+    warnings.push(`설정: 띄운 기록을 읽지 못해 줄 형식 지시서를 막지 않는다: ${(e as Error).message}`)
+    return true
+  }
 }
 
 function lint(repo: Repo, specs: string[], overlay: string | null, active: string[], source: LoopSource, worktree = ''): { errors: string[]; warnings: string[] } {
@@ -820,7 +830,7 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
     }
     if (document.format === 'legacy' && targets.has(spec.path)) {
       required ??= requiresFrontmatter(repo.root, warnings)
-      if (required && !launched.has(spec.path) && !launchedBefore(repo.root, spec.path)) {
+      if (required && !launched.has(spec.path) && !launchedBefore(repo.root, spec.path, warnings)) {
         errors.push(`${spec.name}:1: 전환: 저장소 설정 worker.require_frontmatter 가 켜져 처음 띄우는 지시서는 YAML 프론트매터를 쓴다. \`orch spec migrate ${spec.path}\` 로 미리 본 뒤 --write 로 바꾼다`)
       } else warnings.push(`${spec.name}:1: 전환: 줄 형식 지시서는 계속 읽는다. 새 지시서는 YAML 프론트매터를 쓴다`)
     }
