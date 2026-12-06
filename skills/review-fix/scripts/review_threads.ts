@@ -170,10 +170,18 @@ function flagName(arg: string): string | undefined {
 }
 
 function unknownFlag(argv: string[]): string | undefined {
-  return argv.find((arg) => {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]
     const name = flagName(arg)
-    return name !== undefined && !KNOWN_FLAGS.has(name)
-  })
+    if (!name) continue
+    // `--marker '- 다음 PR'` 처럼 값이 하이픈으로 시작해도 그 값은 옵션이 아니다.
+    if (VALUE_FLAGS.has(name) && !arg.includes('=')) {
+      i += 1
+      continue
+    }
+    if (!KNOWN_FLAGS.has(name)) return arg
+  }
+  return undefined
 }
 
 function commandOf(argv: string[]): string | undefined {

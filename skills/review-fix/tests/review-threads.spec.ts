@@ -232,6 +232,15 @@ describe('carried', () => {
     assert.equal(rt(s, ['carried', 'o', 'r', '7', '--marker']).code, 2)
   })
 
+  test('--marker 값이 하이픈으로 시작해도 모르는 옵션으로 거절하지 않는다', (t) => {
+    const s = setup(t)
+    s.gh.setRules([{ match: ['graphql'], stdout: carriedResponse([['T1', false, ['- 다음 PR']]]) }])
+    const done = rt(s, ['carried', 'o', 'r', '7', '--marker', '- 다음 PR'])
+    assert.equal(done.code, 0, done.stderr)
+    assert.equal(JSON.parse(done.stdout).id, 'T1')
+    assert.ok(s.gh.calls().length > 0)
+  })
+
   test('스레드가 100건을 넘으면 첫 줄에 경고', (t) => {
     const s = setup(t)
     const data = JSON.parse(carriedResponse([['T1', false, ['다음 PR']]]))
