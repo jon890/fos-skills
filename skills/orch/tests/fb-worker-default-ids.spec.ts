@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
@@ -93,7 +93,7 @@ describe('worker report 가 빠진 값을 채운다', () => {
 
   test('Orca 조회가 실패하면 그 터미널의 띄운 기록 하나로 채운다', () => {
     record('ctx_1', 'task_1')
-    record('ctx_other', 'task_other', repo, 'term_other')
+    record('ctx_other', 'task_other', other, 'term_other')
     const r = report(['--from', TERM], { FAKE_CHECK_RC: '1', FAKE_CHECK_OUT: 'boom' })
     assert.equal(r.status, 0, r.stderr)
     assert.match(r.sent, /\[--task-id\]\[task_1\]\[--dispatch-id\]\[ctx_1\]/)
@@ -126,6 +126,23 @@ describe('worker report 가 빠진 값을 채운다', () => {
     assert.equal(r.status, 2)
     assert.equal(r.sent, '')
     assert.match(r.stderr, /다른 워크트리\(.*other\)의 것이다/)
+  })
+
+  test('같은 워크트리에 더 새 기록이 있으면 옛 터미널의 기록으로 채우지 않는다', () => {
+    record('ctx_old', 'task_1')
+    record('ctx_new', 'task_1', repo, 'term_new')
+    const past = new Date(Date.now() - 60_000)
+    utimesSync(join(tmp, 'orch', 'state', 'launched-workers', 'ctx_old.json'), past, past)
+    const r = report(['--from', TERM], { FAKE_CHECK_RC: '1', FAKE_CHECK_OUT: 'boom' })
+    assert.equal(r.status, 2)
+    assert.equal(r.sent, '')
+    assert.match(r.stderr, /새 dispatch ctx_new 가 같은 워크트리에 있다/)
+  })
+
+  test('준 --task-id 는 Task 를 모르는 Orca 후보에도 쓴다', () => {
+    const r = report(['--from', TERM, '--task-id', 'task_5'], { FAKE_CHECK_OUT: checkOut('ctx_5') })
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.sent, /\[--task-id\]\[task_5\]\[--dispatch-id\]\[ctx_5\]/)
   })
 
   test('터미널을 모르면 Orca 를 부르지 않고 2 다', () => {
@@ -170,6 +187,12 @@ describe('worker ask', () => {
     assert.deepEqual(violations(r.stderr), [])
     assert.ok(asked(r.log))
     assert.match(r.log, /\[--question\]\[결정: 저장 형식\n/, '보드가 첫 줄을 제목으로 읽게 앞쪽 빈 줄을 지운다')
+  })
+
+  test('전각 공백만 있는 앞 줄도 지우고 보낸다', () => {
+    const r = decide(`\u3000\n${BLOCK('저장 형식')}`)
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.log, /\[--question\]\[결정: 저장 형식\n/)
   })
 
   test('첫 결정 앞의 다른 줄만 알리고 블록 오류를 섞지 않는다', () => {

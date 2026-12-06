@@ -34,6 +34,7 @@ let result = {}
 if (group === 'orchestration' && command === 'worker-show') {
   result = { dispatch: { status: 'running' }, worker: { worktreeId: process.cwd() } }
 }
+if (group === 'orchestration' && command === 'check') result = { dispatchId: 'ctx_1' }
 if (command === 'send') {
   const lines = JSON.parse(fs.readFileSync(process.env.FAKE_BOARD, 'utf8')).items[0].details
   if (process.env.EXPECT_HOLD === '1' && !lines.some(line => !line.done && line.text.startsWith('머지 보류: 수정 요청 #42 '))) {
@@ -60,7 +61,10 @@ process.stdout.write(JSON.stringify({ ok: true, result }))
     return cli('worker-report.ts', ['--from', 'term_1', '--task-id', 'task_1', '--dispatch-id', dispatch, '--ready', '42', '--head', head],
       { FAKE_HEAD: remote, ...options })
   }
-  return { seed, send, ready, item: () => readBoard(board)[0] }
+  function readyFilled() {
+    return cli('worker-report.ts', ['--from', 'term_1', '--task-id', 'task_1', '--ready', '42', '--head', AFTER], { FAKE_HEAD: AFTER })
+  }
+  return { seed, send, ready, readyFilled, item: () => readBoard(board)[0] }
 }
 
 test('수정 요청은 전송 전에 대상 PR 만 보류하고, 바뀐 원격 head 로 준비 보고하면 그 보류만 끝낸다', t => {
@@ -83,6 +87,16 @@ test('수정 요청은 전송 전에 대상 PR 만 보류하고, 바뀐 원격 h
   assert.equal(ready.status, 0, ready.stderr)
   assert.equal(boardHold(c.item(), 42), MANUAL.text)
   assert.deepEqual((c.item().details as { done: boolean }[]).map(line => line.done), [true, false])
+})
+
+test('--dispatch-id 를 빼고 준비 보고해도 Orca 가 알려 준 dispatch 로 보류를 끝낸다', t => {
+  const c = setup(t)
+  const sent = c.send(['--fix-pr', '42'], { EXPECT_HOLD: '1' })
+  assert.equal(sent.status, 0, sent.stderr)
+  const ready = c.readyFilled()
+  assert.equal(ready.status, 0, ready.stderr)
+  assert.match(ready.stderr, /--dispatch-id ctx_1\(Orca 조회\)/)
+  assert.equal(boardHold(c.item(), 42), null)
 })
 
 test('일반 메시지는 보류를 만들지 않고, 다른 브랜치의 PR 에 대한 수정 요청은 전송하지 않는다', t => {
