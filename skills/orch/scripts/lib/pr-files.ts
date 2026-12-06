@@ -10,6 +10,47 @@ import { pullRequestFiles } from './reservations.ts'
 
 export const PR_FILES_CAP = 100
 
+// GitHub pulls files API 는 이 개수에서 잘린다. 그 개수면 호출자가 diffNameStatusArgs 로 전체를 구한다.
+// https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files
+export const GITHUB_PR_FILES_MAX = 3000
+
+export type NameStatusFile = { filename: string; previous_filename: string | null; status: string }
+
+const NAME_STATUS: Record<string, string> = { A: 'added', M: 'modified', D: 'removed', T: 'changed' }
+
+// `git diff --name-status -M` 출력. 한 줄이라도 읽지 못하면 null 이다. 빠뜨린 채 나머지로 통과하지 않으려는 것이다.
+// 인용된 경로(core.quotepath)는 통째로 거절한다. 따옴표를 벗겨 읽으면 경로가 달라질 수 있다.
+export function parseDiffNameStatus(text: string): NameStatusFile[] | null {
+  const files: NameStatusFile[] = []
+  for (const raw of text.split('\n')) {
+    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw
+    if (!line) continue
+    const tab = line.indexOf('\t')
+    if (tab <= 0) return null
+    const mark = line.slice(0, tab)
+    const rest = line.slice(tab + 1)
+    const renamed = /^[RC]\d*$/.exec(mark)
+    if (renamed) {
+      const cut = rest.indexOf('\t')
+      if (cut <= 0 || rest.indexOf('\t', cut + 1) !== -1) return null
+      const previous = rest.slice(0, cut)
+      const filename = rest.slice(cut + 1)
+      if (!filename || previous.startsWith('"') || filename.startsWith('"')) return null
+      files.push({ filename, previous_filename: previous, status: mark.startsWith('R') ? 'renamed' : 'copied' })
+      continue
+    }
+    const status = NAME_STATUS[mark]
+    if (!status || rest.includes('\t') || rest.startsWith('"')) return null
+    files.push({ filename: rest, previous_filename: null, status })
+  }
+  return files
+}
+
+// 계획 폴더 검사와 통합 테스트 파일 목록이 3000개 상한 너머를 같은 명령으로 읽는다.
+export function diffNameStatusArgs(base: string, head: string): string[] {
+  return ['diff', '--name-status', '-M', `origin/${base}...${head}`]
+}
+
 export type RepoSlug = { slug: string; host: string }
 
 function repositoryTarget(repo: string): { ok: true; slug: string; host: string } | { ok: false; error: string } {

@@ -8,6 +8,7 @@ import { tempDir } from '../../../modules/testkit/temp.ts'
 import { checkReadiness, defaultThreadsCmd } from '../scripts/lib/merge-readiness.ts'
 import type { PrTarget } from '../scripts/lib/merge-readiness.ts'
 import { withRun } from '../scripts/lib/proc.ts'
+import { diffNameStatusArgs, GITHUB_PR_FILES_MAX, parseDiffNameStatus } from '../scripts/lib/pr-files.ts'
 
 const HEAD = 'a'.repeat(40)
 process.env.ORCH_GH_CACHE = '0'
@@ -173,4 +174,171 @@ test('PR 파일이 99개면 마이그레이션 파일 목록을 다시 읽지 �
   assert.equal(got.snapshot.facts.baseMigrations, undefined)
   assert.deepEqual(got.reasons, [])
   assert.equal(ghCalls(fake.calls()).some((line) => line.includes('--paginate')), false)
+})
+
+const PLAN_FILES_ERROR = '계획 폴더 검사에 필요한 전체 PR 파일 목록을 읽지 못했다'
+const MIGRATION_FILES_ERROR = '마이그레이션 검사에 필요한 전체 PR 파일 목록을 읽지 못했다'
+const DIFF_ARG = `origin/main...${HEAD}`
+
+function capRepo(t: Parameters<typeof tempDir>[1]): string {
+  const repo = setup(t)
+  const previous = process.env.ORCH_DIR
+  delete process.env.ORCH_DIR
+  t.after(() => {
+    if (previous === undefined) delete process.env.ORCH_DIR
+    else process.env.ORCH_DIR = previous
+  })
+  mkdirSync(join(repo, '.orch'))
+  writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({
+    queue: { integration_tests: [{ paths: 'src/<모듈>/**', command: './gradlew :<모듈>:integrationTest' }] },
+  }))
+  return repo
+}
+
+function apiLines(count: number): string {
+  return Array.from({ length: count }, (_, i) => JSON.stringify({ filename: `notes/${i}.md`, previous_filename: null, status: 'modified' })).join('\n') + '\n'
+}
+
+function nameStatus(count: number, extra: string[] = []): string {
+  return [...Array.from({ length: count }, (_, i) => `M\tnotes/${i}.md`), ...extra].join('\n') + '\n'
+}
+
+function verifiedBody(): string {
+  return `## 검증\n- 통합 테스트 통과: billing | ./gradlew :billing:integrationTest | ${HEAD}\n`
+}
+
+function gitDiffs(fake: ReturnType<typeof fakeRun>): string[][] {
+  return fake.calls().filter((call) => call.argv.includes('diff')).map((call) => call.argv)
+}
+
+test('PR 파일이 3000개에 닿으면 git diff 의 전체 목록으로 계획 폴더와 통합 테스트 대상을 본다', async (t) => {
+  const repo = capRepo(t)
+  const fake = fakeRun({
+    gh: [
+      { args: ['body,headRefOid'], stdout: `${JSON.stringify({ body: verifiedBody(), headRefOid: HEAD })}\n` },
+      { args: ['--paginate', 'repos/o/r/pulls/7/files?per_page=100'], stdout: apiLines(GITHUB_PR_FILES_MAX) },
+    ],
+    git: [{ args: ['diff', '--name-status', '-M', DIFF_ARG], stdout: nameStatus(GITHUB_PR_FILES_MAX, ['R100\tsrc/billing/Old.ts\tsrc/billing/Extra.ts']) }],
+  })
+  const got = await withRun(fake.run, () => checkReadiness(target(repo), { scope: 'full', only: ['plan', 'evidence'] }, { retries: 1, nap: async () => {} }))
+  const files = got.snapshot.facts.integrationFiles
+  assert.equal(files?.ok, true)
+  assert.equal(files?.ok && files.value.includes('src/billing/Extra.ts'), true)
+  assert.equal(files?.ok && files.value.includes('src/billing/Old.ts'), true)
+  assert.equal(files?.ok && files.value.length, GITHUB_PR_FILES_MAX + 2)
+  assert.deepEqual(got.reasons, [])
+  assert.deepEqual(gitDiffs(fake).map((argv) => argv.filter((arg) => arg === DIFF_ARG)), [[DIFF_ARG]])
+})
+
+test('git diff 에만 있는 새 계획 폴더는 3000개 목록으로 막지 않고 알린다', async (t) => {
+  const repo = capRepo(t)
+  const fake = fakeRun({
+    gh: [
+      { args: ['body,headRefOid'], stdout: `${JSON.stringify({ body: '', headRefOid: HEAD })}\n` },
+      { args: ['--paginate', 'repos/o/r/pulls/7/files?per_page=100'], stdout: apiLines(GITHUB_PR_FILES_MAX) },
+    ],
+    git: [{ args: ['diff', '--name-status', '-M', DIFF_ARG], stdout: nameStatus(GITHUB_PR_FILES_MAX, ['A\ttasks/hidden-plan/note.md']) }],
+  })
+  const got = await withRun(fake.run, () => checkReadiness(target(repo), { scope: 'full', only: ['plan'] }, { retries: 1, nap: async () => {} }))
+  assert.deepEqual(got.reasons.map((reason) => reason.text), ['tasks/hidden-plan: 계획 폴더는 PR 에 넣지 않는다'])
+})
+
+test('3000개에서 git diff 를 구하지 못하면 잘린 목록으로 통합 테스트 기록을 통과시키지 않는다', async (t) => {
+  const repo = capRepo(t)
+  const fake = fakeRun({
+    gh: [
+      { args: ['body,headRefOid'], stdout: `${JSON.stringify({ body: verifiedBody(), headRefOid: HEAD })}\n` },
+      { args: ['--paginate', 'repos/o/r/pulls/7/files?per_page=100'], stdout: apiLines(GITHUB_PR_FILES_MAX) },
+    ],
+    git: [{ args: ['diff', '--name-status', '-M', DIFF_ARG], code: 1 }],
+  })
+  const got = await withRun(fake.run, () => checkReadiness(target(repo), { scope: 'full', only: ['plan', 'evidence'] }, { retries: 1, nap: async () => {} }))
+  assert.equal(got.snapshot.facts.integrationFiles?.ok, false)
+  assert.equal(got.snapshot.facts.newPlanDirs?.ok, true)
+  assert.deepEqual(got.reasons.map((reason) => [reason.kind, reason.text]), [['lookup', PLAN_FILES_ERROR]])
+})
+
+test('3000개보다 짧은 git diff 도 전체 목록을 구하지 못한 것으로 본다', async (t) => {
+  const repo = capRepo(t)
+  const fake = fakeRun({
+    gh: [{ args: ['--paginate', 'repos/o/r/pulls/7/files?per_page=100'], stdout: apiLines(GITHUB_PR_FILES_MAX) }],
+    git: [{ args: ['diff', '--name-status', '-M', DIFF_ARG], stdout: 'M\tnotes/0.md\n' }],
+  })
+  const got = await withRun(fake.run, () => checkReadiness(target(repo), { scope: 'full', only: ['plan'] }, { retries: 1, nap: async () => {} }))
+  assert.deepEqual(got.reasons.map((reason) => reason.text), [PLAN_FILES_ERROR])
+})
+
+test('PR 파일이 2999개면 git diff 로 다시 읽지 않는다', async (t) => {
+  const repo = capRepo(t)
+  const rows = JSON.parse(`[${apiLines(GITHUB_PR_FILES_MAX - 2).trim().split('\n').join(',')}]`) as { filename: string }[]
+  rows.push({ filename: 'src/billing/Extra.ts' })
+  const fake = fakeRun({
+    gh: [
+      { args: ['body,headRefOid'], stdout: `${JSON.stringify({ body: verifiedBody(), headRefOid: HEAD })}\n` },
+      { args: ['--paginate', 'repos/o/r/pulls/7/files?per_page=100'], stdout: rows.map((row) => JSON.stringify({ ...row, previous_filename: null, status: 'modified' })).join('\n') + '\n' },
+    ],
+    git: [{ code: 1 }],
+  })
+  const got = await withRun(fake.run, () => checkReadiness(target(repo), { scope: 'full', only: ['plan', 'evidence'] }, { retries: 1, nap: async () => {} }))
+  const files = got.snapshot.facts.integrationFiles
+  assert.equal(files?.ok, true)
+  assert.equal(files?.ok && files.value.includes('src/billing/Extra.ts'), true)
+  assert.deepEqual(got.reasons, [])
+  assert.deepEqual(gitDiffs(fake), [])
+})
+
+test('PR 파일이 3000개에 닿으면 git diff 에만 있는 마이그레이션을 판정에 넣는다', async (t) => {
+  const repo = migrationRepo(t)
+  const rest = JSON.parse(`[${apiLines(GITHUB_PR_FILES_MAX).trim().split('\n').join(',')}]`)
+  const fake = fakeRun({
+    gh: [
+      { args: ['files,headRefOid'], stdout: `${JSON.stringify({ files: noteFiles(100), headRefOid: HEAD })}\n` },
+      { args: ['--paginate', 'repos/o/r/pulls/7/files'], stdout: `${JSON.stringify(rest)}\n` },
+    ],
+    git: [
+      { args: ['fetch'], code: 0 },
+      { args: ['diff', '--name-status', '-M', DIFF_ARG], stdout: nameStatus(GITHUB_PR_FILES_MAX, ['A\tdb/api/V1__late.sql']) },
+      { args: ['ls-tree'], stdout: 'db/api/V2__a.sql\n' },
+    ],
+  })
+  const got = await withRun(fake.run, () => checkReadiness(target(repo), { scope: 'light', only: ['migration'] }, { retries: 1, nap: async () => {} }))
+  const files = got.snapshot.facts.files
+  assert.equal(files?.ok, true)
+  assert.equal(files?.ok && files.value.includes('db/api/V1__late.sql'), true)
+  assert.equal(got.reasons.some((reason) => reason.text.includes('api V1: base 최고 V2 이하')), true)
+  assert.deepEqual(gitDiffs(fake).map((argv) => argv.filter((arg) => arg === DIFF_ARG)), [[DIFF_ARG]])
+})
+
+test('3000개에서 git diff 를 구하지 못하면 잘린 목록으로 마이그레이션 검사를 통과시키지 않는다', async (t) => {
+  const repo = migrationRepo(t)
+  const rest = JSON.parse(`[${apiLines(GITHUB_PR_FILES_MAX).trim().split('\n').join(',')}]`)
+  const fake = fakeRun({
+    gh: [
+      { args: ['files,headRefOid'], stdout: `${JSON.stringify({ files: noteFiles(100), headRefOid: HEAD })}\n` },
+      { args: ['--paginate', 'repos/o/r/pulls/7/files'], stdout: `${JSON.stringify(rest)}\n` },
+    ],
+    git: [
+      { args: ['fetch'], code: 0 },
+      { args: ['diff', '--name-status', '-M', DIFF_ARG], code: 1 },
+    ],
+  })
+  const got = await withRun(fake.run, () => checkReadiness(target(repo), { scope: 'light', only: ['migration'] }, { retries: 1, nap: async () => {} }))
+  assert.equal(got.snapshot.facts.files?.ok, false)
+  assert.deepEqual(got.reasons.map((reason) => reason.text), [MIGRATION_FILES_ERROR])
+})
+
+test('git diff --name-status 는 이름 변경과 복사만 옛 경로를 남기고, 깨진 줄은 목록 전체를 거절한다', () => {
+  assert.deepEqual(parseDiffNameStatus('A\tsrc/a.ts\nD\told.ts\r\nM\tsrc/b.ts\nT\tsrc/c.ts\nR100\told/a.ts\tnew/a.ts\nC90\told/b.ts\tnew/b.ts\n'), [
+    { filename: 'src/a.ts', previous_filename: null, status: 'added' },
+    { filename: 'old.ts', previous_filename: null, status: 'removed' },
+    { filename: 'src/b.ts', previous_filename: null, status: 'modified' },
+    { filename: 'src/c.ts', previous_filename: null, status: 'changed' },
+    { filename: 'new/a.ts', previous_filename: 'old/a.ts', status: 'renamed' },
+    { filename: 'new/b.ts', previous_filename: 'old/b.ts', status: 'copied' },
+  ])
+  assert.deepEqual(parseDiffNameStatus(''), [])
+  assert.equal(parseDiffNameStatus('M\t"notes/a.md"\n'), null)
+  assert.equal(parseDiffNameStatus('M\tnotes/a.md\nX\tnope\n'), null)
+  assert.equal(parseDiffNameStatus('R100\tonly-one\n'), null)
+  assert.deepEqual(diffNameStatusArgs('main', HEAD), ['diff', '--name-status', '-M', DIFF_ARG])
 })
