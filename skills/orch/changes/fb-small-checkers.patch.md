@@ -1,0 +1,1 @@
+- `orch queue reserve --again` 의 `RESERVED` 줄 끝에 옛 번호를 그대로 쓰면 `same`, 번호가 바뀌면 `new <옛 번호>` 를 붙인다. 파일 이름을 바꿔야 하는지 출력만 보고 알 수 있다.

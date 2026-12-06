@@ -28,7 +28,7 @@
 //   write-index 는 --index 를 받아도 항상 색인을 생성한다. 부르는 쪽이 같은 인자 묶음을 넘길 수 있게 한다.
 //
 // 검사 대상: git 이 추적하거나, 추적하지 않았어도 무시하지 않는 .md 파일. 코드 블록(들여 쓴 펜스 포함)과 코드 스팬 안은 보지 않는다.
-//   각주 정의(`[^1]:`)는 링크가 아니다. 저장소 안 링크 대상은 대소문자까지 맞아야 한다.
+//   각주 정의(`[^1]:`)는 링크가 아니다. 저장소 안 링크 대상은 대소문자까지 맞아야 한다. 한글 조합형 차이는 NFC 로 맞춰 본다.
 //   앵커는 # 제목, setext 제목, <a id|name=...> 에서 만든다.
 //
 // ADR 파일: ADR 폴더와 그 하위 폴더에서 이름이 아래 꼴인 .md
@@ -50,6 +50,7 @@
 //   <폴더>/README.md:1: README_MISSING <파일>     README 가 같은 폴더의 이 문서를 링크하지 않는다
 //   <경로>:1: ADR_BACKLINK <식별자> ...           이 ADR 이 대체한 ADR(그쪽 `대체된 부분` 이 이 파일을 가리킨다)을 링크하지 않는다
 //   stderr `경고: <경로>:<줄>: AMBIGUOUS_ANCHOR <대상> ...`   같은 이름 제목이 둘 이상인 문서의 `#제목`, `#제목-1` 링크. 종료 코드에 세지 않는다
+//   stderr `경고: <경로>:<줄>: LINK_NOT_NFC <대상> ...`   링크 경로가 NFC 가 아니다. 대상 비교는 양쪽을 NFC 로 맞춰 하므로 BROKEN_LINK 와 따로 낸다. 종료 코드에 세지 않는다
 //   stderr `경고: <경로>:<줄>: ADR_TITLE_JOINED ...`   ADR 제목이 「~고,」 로 결정 둘을 이었을 수 있다
 //   stderr `경고: <경로>:<줄>: ADR_SUPERSEDED_REF <대상> ...`   대체된 ADR 을 링크한다. 대체한 ADR, 대체된 ADR, ADR 색인,
 //                                                 CHANGELOG.md, 계획서 폴더는 보지 않는다
@@ -639,6 +640,12 @@ function indexFor(repo: Repo, dir: string, metas: Map<string, AdrMeta>, opts: Op
 
 // ---------- 검사 ----------
 
+// 디렉터리 항목과 링크 조각을 둘 다 NFC 로 맞춰 비교한다. 대소문자는 그대로 가린다.
+// macOS 는 한글 파일 이름을 조합형(NFD)으로 돌려줄 수 있어, 원문 그대로 비교하면 같은 이름을 다른 이름으로 본다.
+export function hasEntry(names: Set<string>, part: string) {
+  return names.has(part.normalize("NFC"));
+}
+
 // 저장소 안 경로는 조각마다 실제 이름과 대소문자까지 맞춘다. macOS 는 대소문자를 가리지 않아
 // existsSync 만 보면 GitHub 에서 깨지는 링크를 통과시킨다. 저장소 밖은 existsSync 로 본다.
 function existsExact(repo: Repo, abs: string) {
@@ -650,13 +657,13 @@ function existsExact(repo: Repo, abs: string) {
     let names = repo.dirs.get(dir);
     if (!names) {
       try {
-        names = new Set(readdirSync(dir));
+        names = new Set(readdirSync(dir).map((name) => name.normalize("NFC")));
       } catch {
         names = new Set();
       }
       repo.dirs.set(dir, names);
     }
-    if (!names.has(part)) return false;
+    if (!hasEntry(names, part)) return false;
     dir = join(dir, part);
   }
   return true;
@@ -669,6 +676,7 @@ function checkLinks(repo: Repo, path: string, lines: string[], anchors: Map<stri
     if (!local) continue;
     const [file, anchor] = local;
     let targetPath = path;
+    if (file && file !== file.normalize("NFC")) warnings.push(`${path}:${link.line}: LINK_NOT_NFC ${link.target} (링크 경로가 조합형(NFD) 글자를 담았다. 완성형(NFC)으로 고쳐 쓴다)`);
     if (file) {
       const abs = resolve(repo.root, posix.dirname(path), file);
       targetPath = rel(repo.root, abs);

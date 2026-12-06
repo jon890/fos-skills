@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { anchorsOf, idPattern, joinedTitle, parseAdrName, renderIndex, slugify } from "../scripts/adr-docs.ts";
+import { anchorsOf, hasEntry, idPattern, joinedTitle, parseAdrName, renderIndex, slugify } from "../scripts/adr-docs.ts";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/adr-docs.ts", import.meta.url));
 const roots: string[] = [];
@@ -287,6 +287,36 @@ describe("Markdown 꼴", () => {
   test("대소문자가 다른 링크는 대소문자를 가리지 않는 파일 시스템에서도 깨진 링크다", () => {
     const root = repo({ "Guide.md": "# 가\n", "README.md": "[가이드](guide.md)\n" });
     assert.deepEqual(run(root, "check").out, ["README.md:1: BROKEN_LINK guide.md"]);
+  });
+
+  test("파일 이름 비교는 한글 조합형 차이를 NFC 로 맞추고 대소문자는 가린다", () => {
+    const nfd = "038-결정.md".normalize("NFD");
+    const names = new Set([nfd.normalize("NFC"), "Guide.md"]);
+    assert.equal(hasEntry(names, "038-결정.md"), true);
+    assert.equal(hasEntry(names, nfd), true);
+    assert.equal(hasEntry(names, "guide.md"), false);
+    assert.equal(hasEntry(names, "038-결론.md"), false);
+  });
+
+  test("조합형 이름의 파일을 완성형 링크로 가리키면 macOS 에서 깨진 링크가 아니다", { skip: process.platform !== "darwin" && "macOS 파일 시스템만 이름의 정규화 차이를 같은 파일로 연다" }, () => {
+    const name = "038-결정.md";
+    const root = repo({ "README.md": `[결정](docs/${name})\n`, [`docs/${name.normalize("NFD")}`]: "# 결정\n" });
+    const r = run(root, "check");
+    assert.deepEqual(r.out.filter((line) => line.includes("BROKEN_LINK")), []);
+    assert.doesNotMatch(r.err, /LINK_NOT_NFC/);
+  });
+
+  test("조합형 글자를 담은 링크는 LINK_NOT_NFC 로 따로 경고한다", () => {
+    const nfd = "038-결정.md".normalize("NFD");
+    const root = repo({ "README.md": `[결정](docs/${nfd})\n`, [`docs/${nfd}`]: "# 결정\n" });
+    const r = run(root, "check");
+    assert.deepEqual(r.out.filter((line) => line.includes("BROKEN_LINK")), []);
+    assert.match(r.err, /경고: README\.md:1: LINK_NOT_NFC docs\//);
+  });
+
+  test("완성형 링크는 LINK_NOT_NFC 경고를 내지 않는다", () => {
+    const root = repo({ "README.md": "[결정](docs/038-결정.md)\n", "docs/038-결정.md": "# 결정\n" });
+    assert.doesNotMatch(run(root, "check").err, /LINK_NOT_NFC/);
   });
 
   test("파이프로 받아도 큰 출력이 잘리지 않는다", () => {

@@ -86,7 +86,9 @@
 //     RENAME-NONE <사유>                    --rename 이 바꿀 파일을 정하지 못했거나 바꾸면 안 된다(옛 예약이나 파일이 없음, 다른 저장소나 브랜치, 기준 브랜치에 이미 있음, 새 이름이 이미 있음, git mv 실패). 아무것도 바꾸지 않았다. 종료 코드는 0 이다
 //     PRUNED <module> <label> <branch>      정리로 지운 항목마다. 아래 끝 줄보다 앞에 낸다
 //     RESERVED <module> <label> <path>      예약했다. path 는 저장소 루트 기준이다. 다시 준 예약이면 끝에 ` reused`,
-//                                           번호가 무효가 되어 새로 정했으면 ` renewed` 를 붙인다. --again 은 붙이지 않는다
+//                                           번호가 무효가 되어 새로 정했으면 ` renewed` 를 붙인다. --again 은 그 둘 대신
+//                                           다시 정한 옛 예약과 번호가 같으면 ` same`, 다르면 ` new <옛 번호>` 를 붙인다.
+//                                           옛 예약이 없거나 여럿이라 정하지 못했으면 붙이지 않는다
 //     PRUNED-INVALID <건너뛴 수>            --prune 이 형식이 틀린 예약을 파일에서 뺐다. 수는 두 파일의 합이다. PRUNE-DONE 바로 앞에 낸다.
 //                                           상주 루프는 예약 파일에 형식이 틀린 항목이 있으면 마이그레이션 PR 을 멈추므로,
 //                                           코디네이터가 --prune 으로 풀 수 있게 지울 항목이 없어도 다시 쓴다
@@ -131,6 +133,7 @@ const USAGE = [
   '--module 은 설정의 migrations.dirs(sql, 기본), migrations.watch(java), adr.dirs(adr) 에서 고른다.',
   '--name 은 영문 설명이다. Java 는 폴더의 파일명 형식(snake_case 또는 PascalCase)을 따른다. 후보 폴더가 여럿이면 --dir 로 고른다.',
   '0 RESERVED 면 그 경로를 쓴다. reused 는 같은 번호다. renewed 면 기존 파일과 번호를 인용한 곳을 함께 고친다. 설명만 바꾼 --again 은 예약이 하나이고 번호가 유효하면 번호를 유지한다.',
+  '--again 의 RESERVED 줄 끝 same 은 옛 번호 그대로, new <옛 번호> 는 번호가 바뀌어 파일 이름과 번호를 인용한 곳을 고쳐야 한다는 뜻이다.',
   '1 조회 실패 또는 4 잠금 오류면 한 번 다시 부른다. 다시 실패하거나 2 사용법 오류면 출력과 함께 ask 한다.',
   'RESERVED 줄이 없으면 파일을 만들지 않는다. 기준 브랜치를 합친 뒤 확인과 --again 사용은 references/spec-writing.md 를 본다.',
 ].join('\n')
@@ -591,7 +594,7 @@ async function main(argv: string[]): Promise<number> {
       return 0
     }
     const { reservation } = chosen
-    const suffix = chosen.reused ? ' reused' : chosen.renewed ? ' renewed' : ''
+    const suffix = chosen.reused ? ' reused' : chosen.renewed ? ' renewed' : target?.again ? againSuffix(previous, reservation) : ''
     say(`RESERVED ${reservation.module} ${reservation.label} ${reservation.path}${suffix}`)
     if (target?.rename) for (const line of renameForReservation(repo, target, reservation, previous)) say(line)
     return 0
@@ -599,6 +602,12 @@ async function main(argv: string[]): Promise<number> {
     // 5. 예외가 나도 내 잠금은 푼다
     releaseLock(lock)
   }
+}
+
+// --again 이 다시 정한 옛 예약과 번호가 같으면 same, 다르면 new <옛 번호>. 옛 예약을 정하지 못했으면 붙이지 않는다(머리 주석의 출력)
+function againSuffix(previous: Reservation | null, reservation: Reservation): string {
+  if (!previous) return ''
+  return previous.label === reservation.label ? ' same' : ` new ${previous.label}`
 }
 
 main(process.argv.slice(2)).then(
