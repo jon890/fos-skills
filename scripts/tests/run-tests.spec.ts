@@ -475,4 +475,27 @@ describe("reconcile", () => {
     assert.equal(lines[1], `test-times record --source local --summary ${join(out, "summary.txt")} --machine {"open":true,"reason":null,"cpuIdlePct":50,"memFreePct":50}`);
     assert.match(done.out, /로컬 기록: 남기지 못했다/);
   });
+
+  test("--background 로 띄운 전체 실행은 띄운 자식이 끝에 로컬 기록을 남긴다", async () => {
+    const root = gitRepo({ "tests/ok.spec.ts": PASS });
+    git(root, "add", "-A");
+    git(root, "commit", "-qm", "init");
+    const bin = tempDir("run-tests-orch-");
+    const calls = join(bin, "calls.txt");
+    write(bin, "orch", `#!/bin/sh\necho "$@" >> "${calls}"\nif [ "$3" = "--probe" ]; then echo '{"open":true,"reason":null,"cpuIdlePct":50,"memFreePct":50}'; fi\nexit 0\n`);
+    chmodSync(join(bin, "orch"), 0o755);
+    const out = join(root, "..", `${basename(root)}-out`);
+    roots.push(out);
+    const env = { FOS_TSC_DIR: fakeTsc(0), RUN_TESTS_NO_RECORD: undefined, PATH: `${bin}:${process.env.PATH}` };
+    const started = await runner(root, ["--background", "--out", out], env);
+    assert.equal(started.code, 0, started.out + started.err);
+    const done = await runner(root, ["--wait", out, "--max-wait", "60"], env);
+    assert.equal(done.code, 0, done.out + done.err);
+    // 자식은 끝 줄을 쓴 뒤 기록을 남긴다. --wait 가 끝 줄을 먼저 읽을 수 있어 기록 줄이 생길 때까지 기다린다.
+    const deadline = Date.now() + 10_000;
+    while (!(existsSync(calls) && readFileSync(calls, "utf8").includes("--source local")) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+    const lines = readFileSync(calls, "utf8").trim().split("\n");
+    assert.equal(lines[0], "test-times record --probe");
+    assert.equal(lines[1], `test-times record --source local --summary ${join(out, "summary.txt")} --machine {"open":true,"reason":null,"cpuIdlePct":50,"memFreePct":50}`);
+  });
 });
