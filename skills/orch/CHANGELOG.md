@@ -1,5 +1,13 @@
 # CHANGELOG: orch
 
+## 0.52.0 (2026-12-07)
+
+- 무거운 검사를 저장소별 원격 호스트에서 돌린다. 저장소 설정의 `remote` 절(`host`, `commands`, `when`, `slots`, `node`, `secrets`)이 원격 대상 명령과 ssh 별칭 하나를 정하고, 절이 없으면 지금처럼 맥에서만 돈다.
+- 원격 검사는 워크트리를 묶어 원격 임시 폴더에서 돌린 뒤 지우고, 호스트마다 자리(기본 2)를 따로 센다. 접속이나 원격 준비가 실패하면 맥 대기열에서 처음 순서로 돌고, 검사가 실패하면 그대로 실패로 끝난다.
+- `heavy.local_only` 에 맞는 macOS 전용 검사는 원격으로 보내지 않는다. 시도마다 `state/remote-runs.jsonl` 에 기록이 남는다.
+- `orch doctor` 가 ssh 설정에 없는 별칭(`REMOTE-ALIAS-MISSING`)과 원격 인스턴스 준비 목록(`REMOTE-READY`)을 낸다.
+- 호환성: `remote` 절과 `heavy.local_only` 를 모르는 옛 orch 번들은 설정 오류로 멈추므로 플러그인을 갱신한 뒤에 넣는다.
+
 ## 0.51.0 (2026-12-06)
 
 - 상주 루프가 설정 `test_times.workflow` 의 CI 실행에서 파일별 테스트 시간을 모아, 기준을 넘거나 4주 전보다 느려진 테스트를 보드 항목 `test-speed-slow` 에 모으고 `TEST-TIMES-SLOW` 로 알린다.
