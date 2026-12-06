@@ -59,6 +59,7 @@
 // 출력은 옛 Python 명령과 글자 단위로 같다. 객체는 키를 정렬한 여백 없는 JSON 이다(`gh --jq` 가 그렇게 낸다).
 
 import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { HostError, resolveHost } from './gh_host.ts'
 import { capture, isMain, write } from './io.ts'
@@ -190,9 +191,10 @@ function commandOf(argv: string[]): string | undefined {
 }
 
 // 설치본과 작업 트리는 스크립트에서 플러그인 루트까지 세 단계다.
+// new URL 의 상대 경로는 내보내는 스킬이 폴더 밖을 가리키는 것으로 검사에 걸린다.
 function scriptVersionLine(): string {
   try {
-    const manifest = fileURLToPath(new URL('../../../.claude-plugin/plugin.json', import.meta.url))
+    const manifest = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '.claude-plugin', 'plugin.json')
     const version = JSON.parse(readFileSync(manifest, 'utf8')).version
     if (typeof version === 'string' && version) return `review_threads.ts ${version}`
   } catch {
