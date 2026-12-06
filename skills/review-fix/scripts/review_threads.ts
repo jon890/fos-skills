@@ -21,7 +21,10 @@
 // 종료 코드:
 //   0  성공
 //   1  GitHub 호출 실패. `--count` 는 스레드가 한 번에 조회하는 수를 넘어도 1 이다
-//   2  사용법 오류. map 이 틀리거나 스레드가 없거나 다른 PR 의 것이면 아무것도 달지 않고 2 다
+//   2  사용법 오류. map 이 틀리거나 스레드가 없거나 다른 PR 의 것이면 아무것도 달지 않고 2 다.
+//      인자나 map 이 틀려 멈추면 stderr 첫 줄에 스크립트 이름과, 읽을 수 있으면 플러그인 버전을 낸다.
+//      이어서 그 명령이 받는 꼴과 바로 고쳐 부를 수 있는 예시를 낸다. map 꼴이 틀리면 JSON 과 TSV 예시를 둘 다 낸다.
+//      스레드를 읽은 뒤의 입력 오류는 이유를 먼저 내고, 같은 버전 줄과 예시를 뒤에 붙인다.
 //   3  reply, reply-batch 가 사용자 확인이 필요해 아무것도 달지 않고 멈췄다.
 //      본문에 재트리거 토큰이나 auto-link 가 있거나(확인 뒤 --allow-refs),
 //      내 pending 리뷰에 이번 답글이 아닌 초안 댓글이 있다(확인 뒤 --with-pending)
@@ -56,6 +59,7 @@
 // 출력은 옛 Python 명령과 글자 단위로 같다. 객체는 키를 정렬한 여백 없는 JSON 이다(`gh --jq` 가 그렇게 낸다).
 
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { HostError, resolveHost } from './gh_host.ts'
 import { capture, isMain, write } from './io.ts'
 import { checkBodies, COMMIT_SHA, loadMap, MapError, parseMap, replyAsReview, type Entry } from './review_reply.ts'
@@ -137,9 +141,79 @@ function gh(args: string[], env: Record<string, string> = {}): [number, string, 
   return [done.code, done.stdout, done.stderr]
 }
 
-function usage(code = 2): number {
-  write(2, USAGE)
-  return code
+const KNOWN_FLAGS = new Set(['--count', '--resolve', '--dry-run', '--with-pending', '--allow-refs', '--repo', '--marker', '--pr', '--fix-commit'])
+const VALUE_FLAGS = new Set(['--repo', '--marker', '--pr', '--fix-commit'])
+
+const CALL_EXAMPLES: Record<string, string> = {
+  'reply-batch': `받는 꼴: reply-batch 의 map 은 JSON 객체 {"THREAD_ID": "본문"} 이거나 줄마다 THREAD_ID<탭>본문파일 인 TSV 다. --pr, --resolve --fix-commit SHA, --dry-run, --with-pending, --allow-refs, --repo 를 받는다.
+예시: node review_threads.ts reply-batch --repo owner/repo --pr 1 map.json
+예시: node review_threads.ts reply-batch --repo owner/repo --pr 1 map.tsv`,
+  reply: `받는 꼴: reply 는 THREAD_ID 와 본문파일을 받는다. --pr, --resolve --fix-commit SHA, --dry-run, --repo 를 받는다.
+예시: node review_threads.ts reply --repo owner/repo --pr 1 THREAD_ID body.md`,
+  resolve: `받는 꼴: resolve 는 THREAD_ID 를 받는다. - 는 표준 입력에서 ID 를 읽는다.
+예시: node review_threads.ts resolve --repo owner/repo THREAD_ID`,
+  show: `받는 꼴: show 는 THREAD_ID 하나를 받는다.
+예시: node review_threads.ts show --repo owner/repo THREAD_ID`,
+  list: `받는 꼴: list 는 owner, repo, PR번호 를 받는다. --count 는 미해결 수만 낸다.
+예시: node review_threads.ts list owner repo 1`,
+  'list-all': `받는 꼴: list-all 은 owner, repo, PR번호 를 받는다.
+예시: node review_threads.ts list-all owner repo 1`,
+  carried: `받는 꼴: carried 는 owner, repo, PR번호 를 받는다. --marker 로 문구를 바꾼다.
+예시: node review_threads.ts carried owner repo 1`,
+}
+
+// `--repo=o/r` 처럼 값이 붙은 꼴은 이름만 본다. `-` 는 표준 입력이라 옵션이 아니다.
+function flagName(arg: string): string | undefined {
+  if (arg === '-' || !arg.startsWith('-')) return undefined
+  return arg.startsWith('--') ? arg.split('=')[0] : arg
+}
+
+function unknownFlag(argv: string[]): string | undefined {
+  return argv.find((arg) => {
+    const name = flagName(arg)
+    return name !== undefined && !KNOWN_FLAGS.has(name)
+  })
+}
+
+function commandOf(argv: string[]): string | undefined {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]
+    if (arg === '-') continue
+    const name = flagName(arg)
+    if (name) {
+      if (VALUE_FLAGS.has(name) && !arg.includes('=')) i += 1
+      continue
+    }
+    return arg
+  }
+  return undefined
+}
+
+// 설치본과 작업 트리는 스크립트에서 플러그인 루트까지 세 단계다.
+function scriptVersionLine(): string {
+  try {
+    const manifest = fileURLToPath(new URL('../../../.claude-plugin/plugin.json', import.meta.url))
+    const version = JSON.parse(readFileSync(manifest, 'utf8')).version
+    if (typeof version === 'string' && version) return `review_threads.ts ${version}`
+  } catch {
+    // 매니페스트가 없으면 이름만 낸다. 호출 예시는 그대로 붙인다.
+  }
+  return 'review_threads.ts'
+}
+
+function examplesFor(cmd: string | undefined): string {
+  const known = cmd ? CALL_EXAMPLES[cmd] : undefined
+  if (known) return known
+  return ['reply-batch', 'reply', 'resolve', 'show'].map((name) => CALL_EXAMPLES[name]).join('\n')
+}
+
+function failUsage(message: string, cmd?: string): number {
+  write(2, `${scriptVersionLine()}\n${message.trimEnd()}\n${examplesFor(cmd)}\n`)
+  return 2
+}
+
+function usage(cmd?: string): number {
+  return failUsage(USAGE, cmd)
 }
 
 function rstrip(text: string): string {
@@ -348,6 +422,8 @@ export function takeRepo(args: string[]): { rest: string[]; owner?: string; repo
 }
 
 export function main(argv: string[]): number {
+  const unknown = unknownFlag(argv)
+  if (unknown) return failUsage(`모르는 옵션: ${unknown}`, commandOf(argv))
   const countOnly = argv.includes('--count')
   const resolveAfter = argv.includes('--resolve')
   const dryRun = argv.includes('--dry-run')
@@ -364,13 +440,12 @@ export function main(argv: string[]): number {
     givenRepo = taken.repo
   } catch (error) {
     if (!(error instanceof BadRepo)) throw error
-    write(2, `${error.message}\n`)
-    return 2
+    return failUsage(error.message, commandOf(argv))
   }
   let marker = DEFAULT_MARKER
   const at = args.indexOf('--marker')
   if (at >= 0) {
-    if (at + 1 >= args.length) return usage()
+    if (at + 1 >= args.length) return usage(commandOf(args))
     marker = args[at + 1]
     args.splice(at, 2)
   }
@@ -378,10 +453,7 @@ export function main(argv: string[]): number {
   const prAt = args.findIndex((a) => a === '--pr' || a.startsWith('--pr='))
   if (prAt >= 0) {
     const value = args[prAt] === '--pr' ? args[prAt + 1] : args[prAt].slice('--pr='.length)
-    if (!value || !/^[0-9]+$/.test(value)) {
-      write(2, `--pr 는 PR 번호여야 한다: ${value ?? ''}\n`)
-      return 2
-    }
+    if (!value || !/^[0-9]+$/.test(value)) return failUsage(`--pr 는 PR 번호여야 한다: ${value ?? ''}`, commandOf(args))
     pr = Number(value)
     args.splice(prAt, args[prAt] === '--pr' ? 2 : 1)
   }
@@ -392,32 +464,26 @@ export function main(argv: string[]): number {
   if (commitAt >= 0) {
     fixCommit = rest[commitAt + 1]?.toLowerCase()
     if (!resolveAfter || !fixCommit || !COMMIT_SHA.test(fixCommit)) {
-      write(2, '--fix-commit 에는 --resolve 와 함께 40자리 수정 커밋 SHA 를 준다\n')
-      return 2
+      return failUsage('--fix-commit 에는 --resolve 와 함께 40자리 수정 커밋 SHA 를 준다', cmd)
     }
     rest.splice(commitAt, 2)
   }
   // 답글 옵션을 다른 명령에서 조용히 버리면 `resolve --dry-run` 이 실제로 resolve 한다
   const replyOnly = resolveAfter || dryRun || withPending || allowRefs || pr !== undefined
   if (replyOnly && cmd !== 'reply' && cmd !== 'reply-batch') {
-    write(2, `--pr, --resolve, --dry-run, --with-pending, --allow-refs 는 reply 와 reply-batch 에만 쓴다: ${cmd}\n`)
-    return 2
+    return failUsage(`--pr, --resolve, --dry-run, --with-pending, --allow-refs 는 reply 와 reply-batch 에만 쓴다: ${cmd}`, cmd)
   }
-  if (resolveAfter && !fixCommit) {
-    write(2, '--resolve 로 닫으려면 --fix-commit 에 push 한 수정 커밋 SHA 를 준다\n')
-    return 2
-  }
+  if (resolveAfter && !fixCommit) return failUsage('--resolve 로 닫으려면 --fix-commit 에 push 한 수정 커밋 SHA 를 준다', cmd)
 
   // map 이 틀리면 호스트를 찾기 전에 멈춘다. 아무것도 달지 않는다
   let entries: Entry[] = []
   if (cmd === 'reply' || cmd === 'reply-batch') {
-    if (rest.length !== (cmd === 'reply' ? 2 : 1)) return usage()
+    if (rest.length !== (cmd === 'reply' ? 2 : 1)) return usage(cmd)
     try {
       entries = cmd === 'reply' ? parseMap(`${rest[0]}\t${rest[1]}`, process.cwd()) : loadMap(rest[0], readStdin)
     } catch (error) {
       if (!(error instanceof MapError)) throw error
-      write(2, `${error.message}\n`)
-      return 2
+      return failUsage(error.message, cmd)
     }
     const hits = allowRefs ? [] : checkBodies(entries)
     if (hits.length) {
@@ -436,29 +502,31 @@ export function main(argv: string[]): number {
     host = resolveHost(givenOwner, givenRepo)
   } catch (error) {
     if (!(error instanceof HostError)) throw error
-    write(2, `${error.message}\n`)
-    return 2
+    return failUsage(error.message, cmd)
   }
 
   if (cmd === 'list' || cmd === 'list-all') {
-    if (rest.length !== 3) return usage()
+    if (rest.length !== 3) return usage(cmd)
     return cmdList(host, rest[0], rest[1], rest[2], cmd === 'list', countOnly)
   }
-  if (cmd === 'show') return rest.length === 1 ? cmdShow(host, rest[0]) : usage()
+  if (cmd === 'show') return rest.length === 1 ? cmdShow(host, rest[0]) : usage(cmd)
   if (cmd === 'reply' || cmd === 'reply-batch') {
     const repo = givenOwner && givenRepo ? `${givenOwner}/${givenRepo}` : undefined
-    return replyAsReview(
-      ([api, endpoint, ...args]) => gh([api, endpoint, '--hostname', host, ...args], { GH_HOST: host }),
+    const code = replyAsReview(
+      ([api, endpoint, ...callArgs]) => gh([api, endpoint, '--hostname', host, ...callArgs], { GH_HOST: host }),
       entries,
       { pr, host, repo, fixCommit, dryRun, withPending },
     )
+    // 이유는 review_reply 가 이미 냈다. 버전과 예시는 그 뒤에 붙인다.
+    if (code === 2) write(2, `${scriptVersionLine()}\n${examplesFor(cmd)}\n`)
+    return code
   }
-  if (cmd === 'carried') return rest.length === 3 ? cmdCarried(host, rest[0], rest[1], rest[2], marker) : usage()
+  if (cmd === 'carried') return rest.length === 3 ? cmdCarried(host, rest[0], rest[1], rest[2], marker) : usage(cmd)
   if (cmd === 'resolve') {
     const ids = splitThreadIds(rest)
-    return ids.length ? cmdResolve(host, ids) : usage()
+    return ids.length ? cmdResolve(host, ids) : usage(cmd)
   }
-  return usage()
+  return usage(cmd)
 }
 
 if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))
