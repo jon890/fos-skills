@@ -103,6 +103,8 @@ node scripts/export-to-team.ts --team-changes
 ```
 
 첫 대조는 `--first-review "$BASELINES"` 로 시작해요. `BASELINES` 는 스킬별 마지막 내보내기 때의 `skill`, `sourceCommit`, `teamCommit` 을 담은 JSON 배열 파일이에요.
+`teamCommit` 이 팀 main의 첫 부모 이력에 없으면, 그 커밋과 스킬 내용이 같은 머지 커밋부터 그 뒤의 팀 변경을 봐요.
+그런 머지 커밋이 없거나 스킬 내용이 다르면 조회를 멈추고, 대조에 쓸 머지 커밋을 직접 적어 다시 실행하라고 안내해요.
 대조를 마치면 원본 PR에 `upstream/team-skill-import.json` 을 함께 올려요. `teamCommit` 에 검토한 팀 main 커밋을, `reviewed` 배열의 각 항목에 `skill`, `disposition`, `reason` 을 적어요. 처리 결과는 `imported`(원본에 반영), `equivalent`(이미 같은 동작), `team-only`(팀 배포 전용) 중 하나예요. 팀 PR 주소와 사내 상세는 팀 저장소에 남겨요.
 `team-only` 항목에는 내보낼 때 보존할 파일의 스킬 기준 상대 경로를 `paths` 배열에 적어요. 팀 배포 방식이 유지되는 동안 다음 반영 기록에도 이 항목을 남겨요.
 

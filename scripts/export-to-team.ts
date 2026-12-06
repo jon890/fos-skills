@@ -5,6 +5,8 @@
 // node scripts/export-to-team.ts --source-ref <커밋>        해당 원본 커밋과 팀 작업 트리의 파일 차이
 // node scripts/export-to-team.ts --team-changes             최신 팀 main의 미반영 변경과 팀 PR
 // node scripts/export-to-team.ts --first-review <JSON>      스킬별 마지막 내보내기 뒤의 양쪽 차이
+//   팀 기준이 main 의 첫 부모 이력에 없으면 스킬 내용이 같은 편입 머지부터 본다.
+//   그런 머지가 없거나 내용이 다르면 종료 코드 2 로 안내하고, 최신 커밋의 변경처럼 출력하지 않는다.
 // node scripts/export-to-team.ts --apply                    승인된 원본 main을 깨끗한 팀 워크트리에 적용
 //
 // --apply 에 --source-ref 를 주면 원본 main에 머지된 그 커밋을 쓴다. 기본값은 origin/main이다.
