@@ -66,6 +66,9 @@
 //     그 명령은 만들지 않는다. 둘 이상이면 후보만 낸다. feature-repo 가 있으면 그 checkout 만 보고, 그 checkout 이 없으면 후보를 내지 않는다.
 //     finish.board 가 비어 있지 않은 문자열이면 그 파일만 본다. 없거나 빈 문자열이면 git 저장소의 기본 보드만 본다. 문자열이 아니면 건너뛴다.
 //     보드가 없거나 JSON 이 깨졌으면 내지 않는다. 경고라 종료 코드를 바꾸지 않는다.
+//     REMOTE-ALIAS-MISSING <별칭> 은 remote.host 의 별칭이 ssh 설정에 없을 때(`ssh -G` 의 hostname 이 별칭 그대로) 낸다.
+//     REMOTE-READY <별칭>(<hostname>) 은 remote 절이 있으면 원격 인스턴스 준비 목록(접속, node, 의존성, 비밀값, 대상 명령)을 들여 쓴 줄로 낸다.
+//     둘 다 접속하지 않고, 경고라 종료 코드를 바꾸지 않는다(remoteLines, 스펙 docs/features/machine-load/spec.md REQ14, REQ17).
 //     OLD-PREVIEWS <폴더> 는 옛 미리보기 폴더(.omc/previews)에 파일이 남았을 때 낸다. 미리보기 자리는 <orch 루트>/previews 이고
 //     `orch doctor migrate` 가 옮긴다. 경고라 종료 코드를 바꾸지 않는다.
 //
@@ -257,6 +260,8 @@ import { expandArgs } from '../lib/args.ts'
 import { isFeedbackReviewer, RETIRED_DRAFT_CI_EVENTS } from '../core/config.ts'
 import { isObject } from '../core/json.ts'
 import { LEGACY_REVIEW_KEYS } from '../core/auto-merge.ts'
+import { remoteSettings } from '../core/remote.ts'
+import { sshHostname } from '../slot/remote-run.ts'
 import { integrationNeeds, integrationRules } from '../core/integration-evidence.ts'
 import { COMMANDS, isGroup, LAUNCHER_MARK, legacyNames, orchWord, resolveLegacy, resolveNew, scriptIn, SCRIPTS_DIR } from '../lib/commands.ts'
 import { LEGACY_INBOX_FILTER, readConfigFile } from '../lib/config.ts'
@@ -526,6 +531,7 @@ function checkRepo(repo: string, schema: Schema | null, read: ReturnType<typeof 
   lines.push(...legacyInboxFilter(repo, config))
   lines.push(...missingAdrReservation(repo, config))
   lines.push(...legacyReviewKeys(config))
+  lines.push(...remoteLines(repo, config))
   if (Object.hasOwn(config.queue ?? {}, 'skipped_is_missing')) lines.push('DRAFT-CI-RETIRED queue.skipped_is_missing')
   if (Object.hasOwn(config.pipeline ?? {}, 'ready_slots')) lines.push('DRAFT-CI-RETIRED pipeline.ready_slots')
   const timeouts = config.hooks?.timeouts
@@ -534,6 +540,34 @@ function checkRepo(repo: string, schema: Schema | null, read: ReturnType<typeof 
       if (Object.hasOwn(timeouts, event)) lines.push(`DRAFT-CI-RETIRED hooks.timeouts.${event}`)
     }
   }
+  return lines
+}
+
+// 머리 주석의 REMOTE-ALIAS-MISSING 과 REMOTE-READY(스펙 docs/features/machine-load/spec.md REQ14, REQ17).
+// remote 절이 없거나 틀렸으면 내지 않는다(틀린 값은 INVALID-CONFIG 가 알린다). 별칭은 `ssh -G` 로만 풀고 접속하지 않는다
+export function remoteLines(repo: string, config: Config, hostnameOf: (alias: string) => string | null = sshHostname): string[] {
+  let remote: ReturnType<typeof remoteSettings>
+  try {
+    remote = isObject(config.remote) ? remoteSettings(config.remote) : null
+  } catch {
+    return []
+  }
+  if (!remote) return []
+  const alias = remote.host
+  const hostname = hostnameOf(alias)
+  const lines: string[] = []
+  if (hostname === null || hostname === alias) {
+    lines.push(`REMOTE-ALIAS-MISSING ${alias}: ssh 설정(~/.ssh/config)에 이 별칭이 없다. Host ${alias} 를 더하거나 remote.host 를 고친다. 그 전까지 원격 검사는 접속에 실패해 맥에서 돈다`)
+  }
+  const lock = existsSync(join(repo, 'package-lock.json'))
+  lines.push(
+    `REMOTE-READY ${alias}(${hostname ?? alias}) 원격 인스턴스 준비 목록. 인스턴스를 맡은 저장소의 메인 세션에 요청한다`,
+    `  접속: 이 맥에서 ssh -o BatchMode=yes ${alias} true 가 비밀번호 없이 된다. 원격에 sh, tar, mktemp, find 가 있다`,
+    `  node: ${remote.node ? `${remote.node} 로 시작하는 버전이 PATH 에 있다` : 'remote.node 가 없어 버전을 보지 않는다. PATH 에 node 가 있다'}`,
+    `  의존성: ${lock ? 'package-lock.json 으로 원격에서 npm ci --ignore-scripts 가 된다. 캐시는 원격 ~/.cache/orch-remote/deps/ 에 남는다' : '저장소 루트에 package-lock.json 이 없어 설치하지 않는다'}`,
+    `  비밀값: ${remote.secrets.length ? `${remote.secrets.join(', ')} 가 원격 환경에 있다(값은 보내지 않는다)` : 'remote.secrets 가 없어 필요 없다'}`,
+    `  대상 명령: ${remote.commands.map((pattern) => pattern.source).join(', ')} (when ${remote.when}, 자리 ${remote.slots})`,
+  )
   return lines
 }
 
