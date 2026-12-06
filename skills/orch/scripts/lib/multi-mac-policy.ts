@@ -563,21 +563,51 @@ function optionHosts(argv: Word[]): string[] {
   return out
 }
 
-// ssh 설정(Host 별칭, HostName, ProxyJump)과 명령의 옵션을 거친 실제 접속 호스트를 `ssh -G` 로 읽는다. 접속은 하지 않는다.
-// 원격 명령 자리(목적지 뒤)는 빼고 넘긴다. 읽지 못하면 빈 목록이다
-export function sshResolved(argv: Word[]): string[] {
-  const args: string[] = []
+// 원격 셸 인자를 옵션(-F, -o, -J 처럼 ssh 설정을 바꾸는 것)과 접속 목적지 호스트로 나눈다.
+//   ssh, sftp, mosh, nc, telnet  옵션 값을 건너뛴 첫 피연산자가 목적지다. 그 뒤는 원격 명령과 인자라 보지 않는다
+//   scp, rsync                   host:경로 꼴의 피연산자마다 host 가 목적지다(:// 는 아니다)
+//   curl, wget                   URL 꼴 낱말의 호스트가 목적지다
+const SSH_CONFIG_OPTS = new Set(['-F', '-o', '-J'])
+export function destinations(program: string, argv: Word[]): { hosts: string[]; sshArgs: string[] } {
+  const hosts: string[] = []
+  const sshArgs: string[] = []
+  const operands: string[] = []
+  const stripUser = (s: string) => s.replace(/^[^@]*@/, '').replace(/^\[|\]$/g, '')
+  if (program === 'curl' || program === 'wget') {
+    for (const w of argv) {
+      if (w.text.startsWith('-') || /\s/.test(w.text)) continue
+      try {
+        hosts.push(new URL(w.text.includes('://') ? w.text : `http://${w.text}`).hostname)
+      } catch {
+        // URL 이 아니다
+      }
+    }
+    return { hosts, sshArgs }
+  }
   for (let i = 0; i < argv.length; i++) {
     const t = argv[i].text
-    args.push(t)
     if (t.startsWith('-')) {
-      if (SSH_VALUE_OPTS.has(t) && i + 1 < argv.length) args.push(argv[++i].text)
+      if (SSH_CONFIG_OPTS.has(t) && i + 1 < argv.length) sshArgs.push(t, argv[i + 1].text)
+      else if (/^-[FoJ]./.test(t)) sshArgs.push(t)
+      if ((SSH_VALUE_OPTS.has(t) || t === '-P') && i + 1 < argv.length) i++
       continue
     }
-    break
+    operands.push(t)
   }
-  if (args.length === 0 || args[args.length - 1].startsWith('-')) return []
-  const done = spawnSync('ssh', ['-G', ...args], { encoding: 'utf8', timeout: 3_000 })
+  if (program === 'scp' || program === 'rsync') {
+    for (const op of operands) {
+      const m = /^([^/:]+):/.exec(op)
+      if (m && !op.includes('://')) hosts.push(stripUser(m[1]))
+    }
+  } else if (operands.length > 0) hosts.push(stripUser(operands[0].split(':')[0]))
+  return { hosts, sshArgs }
+}
+
+// ssh 설정(Host 별칭, HostName, ProxyJump)과 명령의 -F, -o, -J 를 거친 실제 접속 호스트를 `ssh -G` 로 읽는다. 접속은 하지 않는다.
+// 읽지 못하면 빈 목록이다
+export function sshResolved(sshArgs: string[], host: string): string[] {
+  if (!host || host.startsWith('-')) return []
+  const done = spawnSync('ssh', ['-G', ...sshArgs, host], { encoding: 'utf8', timeout: 3_000 })
   if (done.status !== 0) return []
   return done.stdout.split('\n').flatMap((line) => {
     const [key, ...rest] = line.trim().split(/\s+/)
@@ -586,27 +616,17 @@ export function sshResolved(argv: Word[]): string[] {
   })
 }
 
-export function remoteShellTarget(argv: Word[], policy: Loaded<MachinePolicy>, program = 'ssh', resolve: (argv: Word[]) => string[] = sshResolved): string | null {
+const SSH_FAMILY = new Set(['ssh', 'scp', 'sftp', 'mosh', 'rsync'])
+
+export function remoteShellTarget(argv: Word[], policy: Loaded<MachinePolicy>, program = 'ssh', resolve: (sshArgs: string[], host: string) => string[] = sshResolved): string | null {
   if (!policy.ok) return null
   if (dynamicDestination(program, argv)) return DYNAMIC_TARGET
   const marks = new Set(policy.value.peers.flatMap((p) => [p.id, ...p.names, ...p.addresses]).map((s) => s.toLowerCase()))
-  const viaOptions = ['ssh', 'scp', 'sftp', 'mosh'].includes(program) ? optionHosts(argv) : []
+  const viaOptions = SSH_FAMILY.has(program) ? optionHosts(argv) : []
   if (viaOptions.includes(DYNAMIC_TARGET)) return DYNAMIC_TARGET
-  const resolved = program === 'ssh' ? resolve(argv) : []
-  for (const host of [...viaOptions, ...resolved]) if (marks.has(host.toLowerCase())) return host.toLowerCase()
-  for (const w of argv) {
-    if (w.text.startsWith('-') || /\s/.test(w.text)) continue
-    let host = ''
-    if (w.text.includes('://')) {
-      try {
-        host = new URL(w.text).hostname
-      } catch {
-        continue
-      }
-    } else host = w.text.replace(/^[^@]*@/, '').split(':')[0]
-    host = host.replace(/^\[|\]$/g, '').toLowerCase()
-    if (marks.has(host)) return host
-  }
+  const { hosts, sshArgs } = destinations(program, argv)
+  const resolved = SSH_FAMILY.has(program) ? hosts.flatMap((host) => resolve(sshArgs, host)) : []
+  for (const host of [...viaOptions, ...hosts, ...resolved]) if (marks.has(host.toLowerCase())) return host.toLowerCase()
   return null
 }
 
