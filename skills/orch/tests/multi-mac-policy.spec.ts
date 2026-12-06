@@ -2,14 +2,16 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import {
   judgeOrca,
   judgeShell,
+  machinePolicyFile,
   machinePolicyProblems,
+  pickConfigFile,
   orcaCall,
   parseGithubRemote,
   parseRemote,
@@ -276,6 +278,42 @@ describe('multi-mac-policy 설정과 보조 함수', () => {
     assert.ok(repoConfigProblems({ version: 1, peer: { id: 'a' } }).length > 0)
     assert.deepEqual(machinePolicyProblems({ ...POLICY, self: { id: 'env-me-1', name: '이 맥' } }), [], 'self 칸은 선택이고 id, name 이 있으면 통과한다')
     assert.ok(machinePolicyProblems({ ...POLICY, self: { id: 'env-me-1' } }).some((p) => p.includes('self')), 'self 에 name 이 없으면 틀린 정책이다')
+  })
+
+  test('설정 파일은 새 이름 peer-boundary.json 을 먼저 읽고, 새 이름이 없을 때만 옛 이름 multi-mac.json 을 읽는다', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'peer-boundary-'))
+    try {
+      const fresh = join(dir, 'peer-boundary.json')
+      const old = join(dir, 'multi-mac.json')
+      assert.deepEqual(pickConfigFile(dir), { file: fresh, legacy: 'none', old }, '둘 다 없으면 새 이름을 가리켜 없다고 알린다')
+      writeFileSync(old, '{}')
+      assert.deepEqual(pickConfigFile(dir), { file: old, legacy: 'only-old', old }, '옛 이름만 있으면 옛 이름을 읽고 이전 대상으로 표시한다')
+      writeFileSync(fresh, '{}')
+      assert.deepEqual(pickConfigFile(dir), { file: fresh, legacy: 'both', old }, '둘 다 있으면 새 이름만 읽고 옛 파일을 지울 대상으로 표시한다')
+      rmSync(old)
+      assert.deepEqual(pickConfigFile(dir), { file: fresh, legacy: 'none', old }, '새 이름만 있으면 이전 안내가 없다')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('머신 정책은 홈의 .config/orch 에서 같은 순서로 고르고, 테스트용 ORCH_MULTI_MAC_POLICY 가 있으면 그 경로만 본다', () => {
+    const home = mkdtempSync(join(tmpdir(), 'peer-boundary-home-'))
+    const saved = process.env.ORCH_MULTI_MAC_POLICY
+    try {
+      delete process.env.ORCH_MULTI_MAC_POLICY
+      const dir = join(home, '.config', 'orch')
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'multi-mac.json'), '{}')
+      assert.equal(machinePolicyFile(home).file, join(dir, 'multi-mac.json'))
+      assert.equal(machinePolicyFile(home).legacy, 'only-old')
+      process.env.ORCH_MULTI_MAC_POLICY = '/tmp/p.json'
+      assert.deepEqual(machinePolicyFile(home), { file: '/tmp/p.json', legacy: 'none', old: '/tmp/p.json' })
+    } finally {
+      if (saved === undefined) delete process.env.ORCH_MULTI_MAC_POLICY
+      else process.env.ORCH_MULTI_MAC_POLICY = saved
+      rmSync(home, { recursive: true, force: true })
+    }
   })
 
   test('셸 낱말은 따옴표를 풀고 펼칠 글자를 표시한다', () => {

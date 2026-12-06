@@ -50,7 +50,7 @@ function world(): World {
     git(root, 'init', '-q', repo)
     git(repo, 'remote', 'add', 'origin', 'git@github.com:jon890/fos-skills.git')
     mkdirSync(join(repo, '.orch'))
-    writeFileSync(join(repo, '.orch', 'multi-mac.json'), JSON.stringify({ version: 1, peer: { id: peer.id, environment: peer.environment, coordinator: peer.coordinator } }))
+    writeFileSync(join(repo, '.orch', 'peer-boundary.json'), JSON.stringify({ version: 1, peer: { id: peer.id, environment: peer.environment, coordinator: peer.coordinator } }))
     const policy = join(root, `${name}-policy.json`)
     writeFileSync(policy, JSON.stringify({ ...POLICY, self: { id: self.id, name: self.name } }))
     const board = join(repo, '.orch', 'board.json')

@@ -1,0 +1,2 @@
+- 두 맥 협업의 머신 정책 `~/.config/orch/peer-boundary.json` 과 저장소 설정 `<orch 루트>/peer-boundary.json` 을 새 이름으로 읽는다. 옛 이름 `multi-mac.json` 은 새 이름이 없을 때만 읽는다.
+- 설치 점검(`multi-mac-check.ts`)이 옛 이름을 읽으면 새 이름으로 옮기라고, 두 이름이 함께 있으면 옛 파일을 지우라고 `FAIL` 로 알린다.

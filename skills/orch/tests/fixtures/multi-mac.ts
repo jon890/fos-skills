@@ -32,9 +32,9 @@ export function makeFixture(): Fixture {
     git(dir, 'init', '-q')
     git(dir, 'remote', 'add', 'origin', remote)
     mkdirSync(join(dir, '.orch'))
-    writeFileSync(join(dir, '.orch', 'multi-mac.json'), JSON.stringify(REPO_CONFIG))
+    writeFileSync(join(dir, '.orch', 'peer-boundary.json'), JSON.stringify(REPO_CONFIG))
   }
-  const policy = join(root, 'multi-mac.json')
+  const policy = join(root, 'peer-boundary.json')
   writeFileSync(policy, JSON.stringify(POLICY))
   const words = join(root, 'private-words.txt')
   writeFileSync(words, 'secretword\n')

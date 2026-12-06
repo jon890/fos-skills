@@ -54,7 +54,7 @@ export function claimFixture(comments: Array<{ id?: number; login: string; body:
     let id = 1
     writeFileSync(state, JSON.stringify(fakeGhState({ [KEY]: { comments: comments.map((c) => ({ id: c.id ?? id++, login: c.login, body: c.body })) } }, extra)))
   }
-  const policy = join(root, 'multi-mac.json')
+  const policy = join(root, 'peer-boundary.json')
   writeFileSync(policy, JSON.stringify({ ...POLICY, self: opts.self ?? ME }))
   const ghBin = join(root, 'gh')
   writeFileSync(ghBin, `#!/bin/sh\nexec "${process.execPath}" --disable-warning=ExperimentalWarning "${SELF_FILE}" "$@"\n`)
