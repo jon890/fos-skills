@@ -8,7 +8,7 @@ import { availableParallelism, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { changedAction, installMismatch, parseArgs, pickShard, reconcile, wait, writeNothingRun } from "../run-tests.ts";
+import { changedAction, installMismatch, parseArgs, pickShard, reconcile, shouldRecord, wait, writeNothingRun } from "../run-tests.ts";
 import type { Selection } from "../test-select.ts";
 
 const RUNNER = fileURLToPath(new URL("../run-tests.ts", import.meta.url));
@@ -73,7 +73,8 @@ type Done = { code: number | null; out: string; err: string; ms: number };
 function runner(cwd: string, args: string[], env: Record<string, string | undefined> = {}): Promise<Done> {
   return new Promise((resolve) => {
     const started = Date.now();
-    const child = spawn(process.execPath, [RUNNER, ...args], { cwd, env: { ...process.env, ...env } });
+    // 로컬 기록은 실제 orch 를 부르지 않게 기본으로 끈다. 기록을 보는 테스트만 env 로 켠다
+    const child = spawn(process.execPath, [RUNNER, ...args], { cwd, env: { ...process.env, RUN_TESTS_NO_RECORD: "1", ...env } });
     let out = "";
     let err = "";
     child.stdout.on("data", (chunk) => (out += chunk));
@@ -444,5 +445,34 @@ describe("reconcile", () => {
     assert.deepEqual(reconcile(files, all, 0, { code: null, signal: "SIGTERM" }, false), [{ ok: false, name: "node 단계", why: "신호 SIGTERM" }]);
     assert.deepEqual(reconcile(files, all, 1, { code: 1, signal: null }, false), []);
     assert.deepEqual(reconcile(files, all, 0, { code: 0, signal: null }, false), []);
+  });
+
+  test("인자 없는 전체 실행만 저장소 루트에서 로컬 기록을 남기고, 파일 인자나 shard, 골라 돌리기, RUN_TESTS_NO_RECORD 는 남기지 않는다", () => {
+    const root = gitRepo({ "t/a.spec.mjs": PASS });
+    const full = parseArgs([]);
+    assert.equal(shouldRecord(full, root, {}), true);
+    assert.equal(shouldRecord(full, root, { RUN_TESTS_NO_RECORD: "1" }), false);
+    assert.equal(shouldRecord(parseArgs(["--shard", "1/2"]), root, {}), false);
+    assert.equal(shouldRecord(parseArgs(["t/a.spec.mjs"]), root, {}), false);
+    assert.equal(shouldRecord(parseArgs(["--changed"]), root, {}), false);
+    assert.equal(shouldRecord(full, join(root, "t"), {}), false);
+  });
+
+  test("전체 실행은 시작할 때 orch 로 맥 상태를 재고 끝에 요약과 그 맥 상태로 로컬 기록을 남기며, orch 가 실패해도 종료 코드는 그대로다", async () => {
+    const root = gitRepo({ "tests/ok.spec.ts": PASS });
+    git(root, "add", "-A");
+    git(root, "commit", "-qm", "init");
+    const bin = tempDir("run-tests-orch-");
+    const calls = join(bin, "calls.txt");
+    write(bin, "orch", `#!/bin/sh\necho "$@" >> "${calls}"\nif [ "$3" = "--probe" ]; then echo '{"open":true,"reason":null,"cpuIdlePct":50,"memFreePct":50}'; exit 0; fi\nexit 1\n`);
+    chmodSync(join(bin, "orch"), 0o755);
+    const out = join(root, "..", `${basename(root)}-out`);
+    roots.push(out);
+    const done = await runner(root, ["--out", out], { FOS_TSC_DIR: fakeTsc(0), RUN_TESTS_NO_RECORD: undefined, PATH: `${bin}:${process.env.PATH}` });
+    assert.equal(done.code, 0, done.out + done.err);
+    const lines = readFileSync(calls, "utf8").trim().split("\n");
+    assert.equal(lines[0], "test-times record --probe");
+    assert.equal(lines[1], `test-times record --source local --summary ${join(out, "summary.txt")} --machine {"open":true,"reason":null,"cpuIdlePct":50,"memFreePct":50}`);
+    assert.match(done.out, /로컬 기록: 남기지 못했다/);
   });
 });
