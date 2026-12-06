@@ -108,7 +108,8 @@ export type Kind = 'exclusive' | 'normal' | 'light'
 type Row = { pid: number; ticket: number; exclusive: boolean; held: boolean; slots: number; weight?: number; worktree?: string; held_at?: number; command?: string }
 export type Mode = 'machine' | 'fixed'
 // 맥 상태 방식의 자리 잡기 결과. why 는 잡지 못한 까닭(queue 앞선 대기나 규칙, busy 맥 상태가 닫힘), head 는 내가 맨 앞인지
-export type ClaimResult = { ok: boolean; why?: 'queue' | 'busy'; head: boolean }
+// stateOnly 는 why 가 busy 일 때, 맥 상태만 아니면 지금 들어갈 수 있었는지다. 30분 넘기기는 이 시간만 센다(스펙 DECISION31)
+export type ClaimResult = { ok: boolean; why?: 'queue' | 'busy'; head: boolean; stateOnly?: boolean }
 // warmUntil: 기다림 없이 반납한 자리를 이 시각까지 남겨 둔다. 한 worker 가 검사를 차례로 돌릴 때 2분씩 기다리지 않게 한다(규칙 7)
 type Allowance = { capacity: number; raisedAt: number; warmUntil?: number }
 const RAISE_SEC = '120'
@@ -347,8 +348,14 @@ export class Queue {
       let allowance = this.readAllowance()
       const heldWeight = held.reduce((sum, row) => sum + this.weightOf(row), 0)
       if (!open && !override) {
+        // 맥 상태만 아니면 들어갈 수 있었는지. 안전 상한이나 늘리기 간격에도 막혔으면 넘기기 시간에 넣지 않는다
+        const mineIfOpen = this.weightOf(own)
+        const aheadIfOpen = aheadActive.reduce((sum, row) => sum + this.weightOf(row), 0)
+        const stateOnly =
+          heldWeight + aheadIfOpen + mineIfOpen <= Math.min(allowance.capacity, this.slotMax) ||
+          (head && this.now() - allowance.raisedAt >= this.raiseMs && heldWeight + mineIfOpen <= this.slotMax)
         if (allowance.capacity !== heldWeight || allowance.warmUntil !== undefined) this.writeAllowance({ capacity: heldWeight, raisedAt: allowance.raisedAt })
-        return { ok: false, why: 'busy', head }
+        return { ok: false, why: 'busy', head, stateOnly }
       }
       // 남겨 둔 자리의 기한이 지났으면 잡힌 무게 합으로 낮춘다
       if (allowance.warmUntil !== undefined && this.now() >= allowance.warmUntil) {
@@ -722,7 +729,7 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
     else say('heavy-slot: waiting')
     const started = Date.now()
     await pause(pollMs)
-    if (got.why === 'busy' && got.head && observed.reason === 'cpu') {
+    if (got.why === 'busy' && got.head && got.stateOnly && observed.reason === 'cpu') {
       stateMs += Date.now() - started
       if (!override && stateMs >= stateLimitMs) {
         override = true

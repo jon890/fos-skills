@@ -710,8 +710,18 @@ describe('맥 상태 방식의 자리 잡기', () => {
   test('닫힘이면 잡지 않고 busy 이며 허용량을 잡힌 무게 합으로 낮춘다', async () => {
     const a = queue(101)
     await a.register(false)
-    assert.deepEqual(await a.claimMachine(false), { ok: false, why: 'busy', head: true })
+    assert.deepEqual(await a.claimMachine(false), { ok: false, why: 'busy', head: true, stateOnly: true })
     assert.equal(allowance().capacity, 0)
+  })
+
+  test('닫힘이면서 안전 상한에도 막혔으면 stateOnly 가 거짓이라 넘기기 시간에 넣지 않는다', async () => {
+    const holder = queue(100, 1, { slotMax: 1 })
+    const next = queue(101, 1, { slotMax: 1 })
+    await holder.register(false)
+    await next.register(false)
+    assert.equal((await holder.claimMachine(true)).ok, true)
+    now = T + 600_000
+    assert.deepEqual(await next.claimMachine(false), { ok: false, why: 'busy', head: true, stateOnly: false })
   })
 
   test('열림이면 맨 앞이 허용량을 늘려 잡고, 2분 안에는 더 늘리지 않으며, 지나면 늘린다', async () => {
