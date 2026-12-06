@@ -1,0 +1,17 @@
+#!/usr/bin/env -S node --disable-warning=ExperimentalWarning
+// 두 맥 경계의 orca 래퍼다. SessionStart 훅(hooks/multi-mac-env.ts)이 이 폴더를 Bash 의 PATH 맨 앞에 둔다.
+// 판정과 진짜 orca 찾기는 orca-wrapper.ts 머리 주석이 소유한다.
+// 확장자가 없어 node 는 타입 문법을 지우지 않는다. 그래서 타입 문법 없이 import() 로 orca-wrapper.ts 를 부른다.
+const { realpathSync } = process.getBuiltinModule('node:fs')
+const { dirname, join } = process.getBuiltinModule('node:path')
+const { pathToFileURL } = process.getBuiltinModule('node:url')
+
+import(pathToFileURL(join(dirname(realpathSync(process.argv[1])), 'orca-wrapper.ts')).href).then(
+  (wrapper) => {
+    process.exitCode = wrapper.main(process.argv.slice(2))
+  },
+  (err) => {
+    process.stderr.write('orch 두 맥 경계: orca 래퍼를 읽지 못했다: ' + (err && err.message ? err.message : String(err)) + '\n')
+    process.exitCode = 126
+  },
+)
