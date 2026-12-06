@@ -1,4 +1,4 @@
-// verify_task 의 명령 경계 테스트: 신규 파일을 포함한 PR 줄 수 추정과 레포 설정의 「PR 줄 수 상한」.
+// verify_task 의 명령 경계 테스트: 신규 파일을 포함한 PR 줄 수 추정, 레포 설정의 「PR 줄 수 상한」 과 「패키지 클래스 상한」.
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -148,4 +148,44 @@ test('JS·TS 상수는 export, 타입 표기, 숫자 구분자를 받고 다른 
   assert.throws(() => number(repo.root, '`a.ts#a.b`'), /상수 이름이 아니다/)
   assert.throws(() => number(repo.root, '`../a.ts#MAX_LINES`'), /저장소 루트 아래 경로가 아니다/)
   assert.throws(() => number(repo.root, '`/etc/a.json#x`'), /저장소 루트 아래 경로가 아니다/)
+})
+
+function classRepo(rows: [string, string][]): Repo {
+  const repo = new Repo()
+  repo.file('.claude/plan-overlay.md', `# plan 레포 설정\n\n| 값 | 값 |\n| --- | --- |\n${rows.map(([k, v]) => `| ${k} | ${v} |`).join('\n')}\n`)
+  repo.file('docs/flow.md')
+  for (let n = 0; n < 3; n++) repo.file(`app/a/application/Old${n}.java`, 'class X {}\n')
+  repo.file('app/a/application/dto/Value.java', 'record V() {}\n')
+  return repo
+}
+
+const CLASS_ROWS: [string, string][] = [['패키지 클래스 상한', '`4`'], ['패키지 클래스 대상', '`app/**/application/*.java`']]
+
+test('신규 파일을 더한 패키지 바로 아래 클래스 수가 상한을 넘으면 경고한다', () => {
+  const repo = classRepo(CLASS_ROWS)
+  writePlan(repo, 'plan1-a', [{ entries: [['app/a/application/New0.java', '신규'], ['app/a/application/New1.java', '신규'], ['app/a/application/dto/Other.java', '신규']] }])
+  const found = verify(repo, ['plan1-a']).warnings.filter((w) => w.includes('패키지 클래스 상한'))
+  assert.equal(found.length, 1, found.join('\n'))
+  assert.match(found[0], /app\/a\/application 바로 아래 클래스 파일이 지금 3개에 계획의 신규 2개를 더하면 5개로 저장소의 패키지 클래스 상한\(4개, \.claude\/plan-overlay\.md\)을 넘는다/)
+  // 구현 후 검사는 보지 않는다
+  assert.ok(!verify(repo, ['plan1-a', '--audit']).warnings.some((w) => w.includes('패키지 클래스 상한')))
+})
+
+test('상한 안이거나 삭제로 줄면 경고하지 않고, 대상 밖 폴더는 세지 않는다', () => {
+  const repo = classRepo(CLASS_ROWS)
+  writePlan(repo, 'plan1-a', [{ entries: [['app/a/application/New0.java', '신규'], ['app/a/application/dto/A.java', '신규'], ['app/a/application/dto/B.java', '신규'], ['app/a/application/dto/C.java', '신규'], ['app/a/application/dto/D.java', '신규']] }])
+  assert.ok(!verify(repo, ['plan1-a']).warnings.some((w) => w.includes('패키지 클래스 상한')))
+  writePlan(repo, 'plan1-a', [{ entries: [['app/a/application/New0.java', '신규'], ['app/a/application/New1.java', '신규'], ['app/a/application/Old0.java', '삭제']] }])
+  assert.ok(!verify(repo, ['plan1-a']).warnings.some((w) => w.includes('패키지 클래스 상한')))
+})
+
+test('패키지 클래스 대상이 없거나 상한을 읽지 못하면 알리고 보지 않는다', () => {
+  const missing = classRepo([['패키지 클래스 상한', '`1`']])
+  writePlan(missing, 'plan1-a', [{ entries: [['app/a/application/New0.java', '신규']] }])
+  const r = verify(missing, ['plan1-a'])
+  assert.ok(r.warnings.some((w) => w.includes('「패키지 클래스 대상」 이 없어')), r.warnings.join('\n'))
+  assert.ok(!r.warnings.some((w) => w.includes('패키지 클래스 상한(')))
+  const broken = classRepo([['패키지 클래스 상한', '`abc`'], CLASS_ROWS[1]])
+  writePlan(broken, 'plan1-a', [{ entries: [['app/a/application/New0.java', '신규']] }])
+  assert.ok(verify(broken, ['plan1-a']).warnings.some((w) => w.includes('「패키지 클래스 상한」 을 읽지 못해')))
 })

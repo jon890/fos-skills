@@ -23,6 +23,7 @@
 // 상한에 가까운 수정 파일을 경고한다. 값의 형식은 references/monorepo.md 의 「스크립트가 직접 읽는 값」 이 소유한다.
 // 변경 파일 표로 PR 줄 수를 추정하고(신규 파일은 종류별 평균), 「PR 줄 수 상한」 이 있으면 운영 코드 추정이
 // 상한의 80% 를 넘을 때 경고, 상한을 넘을 때 위반으로 낸다. 계수와 근거는 references/plan-size.md 가 소유한다.
+// 「패키지 클래스 상한」 이 있으면 신규 파일을 더한 폴더별 클래스 파일 수가 상한을 넘을 때 경고한다.
 // `claude plugin test [dir]` 은 dir 아래의 `*.test.ts`, `*.test.tsx` 를 모두 실행하는 테스트 명령으로 본다.
 // 코드 변경에 테스트 파일이나 검증 스크립트 작업이 없으면 위반이다. phase 에 `**테스트 예외**: <사유>` 줄이 있으면 경고로 낮춘다.
 // 완료 표시는 요구하지 않는다. 계획의 수명은 references/plan-lifecycle.md 가 정한다.
@@ -1244,8 +1245,48 @@ function checkFileLength(path: string, entries: Set<string>, repo: string, limit
   }
 }
 
-// 레포 설정의 PR 변경 파일 상한, 파일 길이 상한, PR 줄 수 상한을 읽는다. 없으면 null, 읽지 못하면 경고를 남기고 null 이다
-function repoLimits(repo: string, planDir: string, warnings: string[]): [Limit | null, [number, string[], string] | null, Limit | null, string[]] {
+// 계획의 신규 파일을 더하면 패키지(폴더) 바로 아래 클래스 파일 수가 레포 설정의 상한을 넘을 때 경고한다. limit 은 [상한, glob 목록, 출처] 다.
+//
+// 저장소의 구조 테스트(ArchUnit 의 패키지 클래스 수 규칙 같은 것)는 구현 뒤에야 실패해 클래스를 다시 옮기게 된다.
+// 파일 하나를 클래스 하나로 센다. 지금 폴더에서 glob 에 맞는 파일 수에 신규 파일을 더하고 삭제 파일을 뺀다.
+// 파일 수는 클래스 수의 추정이라 위반이 아니라 경고로 낸다
+export function checkPackageSize(path: string, entries: Set<string>, repo: string, limit: [number, string[], string], warnings: string[]): void {
+  const [cap, globs, source] = limit
+  const target = (rel: string) => !isGlob(rel) && !omitted(rel) && lengthTarget(rel, globs)
+  const added = new Set<string>()
+  const removed = new Set<string>()
+  for (const entry of entries) {
+    const [rel, action] = entry.split('\0') as [string, string]
+    if (!target(rel)) continue
+    if (action.includes('신규') && !existsSync(`${repo}/${rel}`)) added.add(rel)
+    else if (action.includes('삭제') && existsSync(`${repo}/${rel}`)) removed.add(rel)
+  }
+  const dirs = new Map<string, string[]>()
+  for (const rel of added) {
+    const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : ''
+    if (!dirs.has(dir)) dirs.set(dir, [])
+    dirs.get(dir)!.push(rel)
+  }
+  for (const dir of [...dirs.keys()].sort(pyStrCompare)) {
+    let current: string[] = []
+    try {
+      current = readdirSync(`${repo}/${dir}`).map((name) => (dir ? `${dir}/${name}` : name)).filter((rel) => target(rel) && !isDirectory(`${repo}/${rel}`))
+    } catch {
+      // 아직 없는 폴더다
+    }
+    const now = current.length
+    const planned = dirs.get(dir)!.length
+    const gone = current.filter((rel) => removed.has(rel)).length
+    const total = now + planned - gone
+    if (total > cap) {
+      const minus = gone ? `를 더하고 삭제 ${gone}개를 빼면` : '를 더하면'
+      warnings.push(`${path} — ${dir || '.'} 바로 아래 클래스 파일이 지금 ${now}개에 계획의 신규 ${planned}개${minus} ${total}개로 저장소의 패키지 클래스 상한(${cap}개, ${source})을 넘는다. 값과 인터페이스를 하위 패키지로 옮기거나 클래스를 묶을지 계획에서 정한다`)
+    }
+  }
+}
+
+// 레포 설정의 PR 변경 파일 상한, 파일 길이 상한, PR 줄 수 상한, 패키지 클래스 상한을 읽는다. 없으면 null, 읽지 못하면 경고를 남기고 null 이다
+function repoLimits(repo: string, planDir: string, warnings: string[]): [Limit | null, [number, string[], string] | null, Limit | null, string[], [number, string[], string] | null] {
   const sub = overlayValues.targets(repo, [planDir])[0]
   const skills = ['plan']
   let files: Limit | null = null
@@ -1284,7 +1325,20 @@ function repoLimits(repo: string, planDir: string, warnings: string[]): [Limit |
     }
   }
   const [core] = overlayValues.lookup(repo, skills, 'PR 줄 수 운영 코드', sub)
-  return [files, length, lines, core ? overlayValues.codes(core) : []]
+  let classes: [number, string[], string] | null = null
+  ;[value, source] = overlayValues.lookup(repo, skills, '패키지 클래스 상한', sub)
+  if (value !== null) {
+    const [globs] = overlayValues.lookup(repo, skills, '패키지 클래스 대상', sub)
+    try {
+      const cap = overlayValues.number(repo, value)
+      if (globs) classes = [cap, overlayValues.codes(globs), source!]
+      else warnings.push(`${source} — 「패키지 클래스 대상」 이 없어 패키지 클래스 수를 보지 않는다. 상한을 적용할 클래스 파일 glob 을 함께 적는다`)
+    } catch (error) {
+      if (!(error instanceof ValueError)) throw error
+      warnings.push(`${source} — 「패키지 클래스 상한」 을 읽지 못해 패키지 클래스 수를 보지 않는다: ${error.message}`)
+    }
+  }
+  return [files, length, lines, core ? overlayValues.codes(core) : [], classes]
 }
 
 // 같은 접두사와 번호를 쓰는 다른 계획 디렉터리를 찾는다.
@@ -1974,7 +2028,7 @@ export function main(argv: string[]): number {
         if (isFile(verification) && !phases.includes(verification)) checkTestReferences(verification, section(readTextFile(verification), '인수 검증 계획'), testEntries, repo, testSink)
       }
       const planRel = `${tasksDir.replace(/\/+$/, '')}/${plan}`
-      const [fileLimit, lengthLimit, lineLimit, coreGlobs] = repoLimits(repo, planRel, warnings)
+      const [fileLimit, lengthLimit, lineLimit, coreGlobs, classLimit] = repoLimits(repo, planRel, warnings)
       const estimate = audit ? null : checkEstimatedSize(`${planDir}/index.json`, allEntries, repo, warnings, phaseEntries.map(([phase, , entries]) => [phase, entries]), coreGlobs)
       if (estimate && lineLimit) {
         const found = lineLimitFinding(`${planDir}/index.json`, estimate, ...lineLimit)
@@ -1987,6 +2041,7 @@ export function main(argv: string[]): number {
       }
       checkChangedFileCount(`${planDir}/index.json`, allFiles, warnings, fileLimit, phaseEntries.map(([phase, , rels]) => [phase, new Set(rels.map(([rel]) => rel))] as [string, Set<string>]), planRel)
       if (lengthLimit && !audit) checkFileLength(`${planDir}/index.json`, allEntries, repo, lengthLimit, warnings)
+      if (classLimit && !audit) checkPackageSize(`${planDir}/index.json`, allEntries, repo, classLimit, warnings)
       if (!audit) {
         checkCallers(phaseEntries, repo, tasksDir, warnings)
         checkImportedTests(phaseEntries, repo, tasksDir, warnings)
