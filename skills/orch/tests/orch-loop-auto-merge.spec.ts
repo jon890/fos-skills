@@ -190,13 +190,27 @@ function added(...paths: string[]): Json[] {
   return paths.map((path) => ({ path, changeType: 'ADDED', additions: 1, deletions: 0 }))
 }
 
-// 이번 실행의 gh 답. views 는 PR 마다의 pr view 답, open 은 마이그레이션을 보는 pr list 의 답, rules 는 저장소 규칙 API 의 답이다. failView 는 pr view 가 실패하는 PR 이다
-function github(rows: Json[], opts: { views?: Record<number, Json>; open?: Json[]; rules?: FakeRule; botReview?: FakeRule; failView?: number } = {}): void {
+function noteFiles(count: number): Json[] {
+  return Array.from({ length: count }, (_, i) => ({ path: `notes/${i}.md`, changeType: 'ADDED', additions: 1, deletions: 0 }))
+}
+
+function restFiles(count: number, hidden: string): string {
+  const rows = [
+    ...Array.from({ length: count }, (_, i) => ({ filename: `notes/${i}.md`, status: 'added' })),
+    { filename: hidden, status: 'added' },
+  ]
+  return `${JSON.stringify(rows)}\n`
+}
+
+// 이번 실행의 gh 답. views 는 PR 마다의 pr view 답, open 은 마이그레이션을 보는 pr list 의 답, rules 는 저장소 규칙 API 의 답이다. failView 는 pr view 가 실패하는 PR 이다.
+// extra 는 pr view 보다 앞에서 맞춘다. 잘린 파일 목록의 repo view 와 api --paginate 를 여기 둔다
+function github(rows: Json[], opts: { views?: Record<number, Json>; open?: Json[]; rules?: FakeRule; botReview?: FakeRule; failView?: number; extra?: FakeRule[] } = {}): void {
   gh.setRules([
     { args: ['pr', 'list', '--base'], stdout: '[]\n' },
     { args: ['pr', 'list', 'number,headRefName,baseRefName,files'], stdout: `${JSON.stringify(opts.open ?? [])}\n` },
     { args: ['pr', 'list'], stdout: `${JSON.stringify(rows)}\n` },
     ...(opts.failView ? [{ args: ['pr', 'view', String(opts.failView)], code: 1, stderr: 'HTTP 502\n' }] : []),
+    ...(opts.extra ?? []),
     // pr view 는 그 PR 의 목록 행과 같은 HEAD 와 롤업을 기본으로 낸다. 루프가 읽은 HEAD 를 틱의 HEAD 와 대조한다
     ...[...new Set([...rows.map((row) => String(row.number)), ...Object.keys(opts.views ?? {})])].map((n) => {
       const row = rows.find((one) => String(one.number) === n)
@@ -846,6 +860,74 @@ describe('마이그레이션', () => {
       /^api V4 이 #1 V3 을 \d+분 기다린다\. 막는 쪽 worker 가 \S+ queue reserve --again 으로 번호를 다시 받는다\. 막는 브랜치를 버렸으면 지운 뒤 \S+ queue reserve prune$/,
     )
     assert.deepEqual(events('AUTO-MERGE'), [])
+  })
+
+  const repoView: FakeRule = { args: ['repo', 'view', '--json', 'url'], stdout: '{"url":"https://github.com/o/r"}\n' }
+  const paginated = (hidden: string): FakeRule => ({ args: ['api', '--paginate', 'repos/o/r/pulls/1/files'], stdout: restFiles(100, hidden) })
+
+  test('다른 열린 PR 파일이 100개로 잘리고 101번째가 더 낮은 번호면 기다린다', () => {
+    config({ migrations: { dirs } })
+    spec('specs', 'spec-a.md', ['feat-1', 'feat-2'])
+    const capped = noteFiles(100)
+    const higher = added('db/api/V4__x.sql')
+    github([pr(1, { statusCheckRollup: pending() }), pr(2)], {
+      views: { 2: { files: higher } },
+      open: [
+        { number: 1, headRefName: 'feat-1', baseRefName: 'main', files: capped },
+        { number: 2, headRefName: 'feat-2', baseRefName: 'main', files: higher },
+      ],
+      extra: [repoView, paginated('db/api/V3__hidden.sql')],
+    })
+    const output = once()
+    assert.match(output, /AUTO-MERGE-WAIT #2/)
+    assert.deepEqual(events('AUTO-MERGE'), [])
+    assert.equal(gh.calls().some((call) => call.argv.includes('--paginate')), true)
+  })
+
+  test('다른 열린 PR 파일이 99개면 다시 읽지 않고 숨은 번호를 만들지 않는다', async () => {
+    config({ migrations: { dirs } })
+    spec('specs', 'spec-a.md', ['feat-1', 'feat-2'])
+    const capped = noteFiles(99)
+    const higher = added('db/api/V4__x.sql')
+    github([pr(1, { statusCheckRollup: pending() }), pr(2)], {
+      views: { 2: { files: higher } },
+      open: [
+        { number: 1, headRefName: 'feat-1', baseRefName: 'main', files: capped },
+        { number: 2, headRefName: 'feat-2', baseRefName: 'main', files: higher },
+      ],
+    })
+    once()
+    assert.deepEqual(await queued(), queueArgs('2'))
+    assert.equal(gh.calls().some((call) => call.argv.includes('--paginate')), false)
+  })
+
+  test('준비된 PR 파일이 100개로 잘리고 101번째가 base 이하 번호면 걸지 않는다', () => {
+    config({ migrations: { dirs } })
+    const capped = noteFiles(100)
+    github([pr(1)], {
+      views: { 1: { files: capped } },
+      open: [{ number: 1, headRefName: 'feat-1', baseRefName: 'main', files: capped }],
+      extra: [repoView, paginated('db/api/V1__hidden.sql')],
+    })
+    once()
+    assert.deepEqual(
+      events('MIGRATION-CLASH').map((row) => [row.pr, row.text]),
+      [[1, 'api V1: base 최고 V2 이하']],
+    )
+    assert.deepEqual(events('AUTO-MERGE'), [])
+    assert.equal(gh.calls().some((call) => call.argv.includes('--paginate')), true)
+  })
+
+  test('준비된 PR 파일이 99개면 다시 읽지 않고 건다', async () => {
+    config({ migrations: { dirs } })
+    const capped = noteFiles(99)
+    github([pr(1)], {
+      views: { 1: { files: capped } },
+      open: [{ number: 1, headRefName: 'feat-1', baseRefName: 'main', files: capped }],
+    })
+    once()
+    assert.deepEqual(await queued(), queueArgs('1'))
+    assert.equal(gh.calls().some((call) => call.argv.includes('--paginate')), false)
   })
 })
 

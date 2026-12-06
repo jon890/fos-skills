@@ -26,6 +26,7 @@ import { oneLine } from './output.ts'
 import { commentRows, findingsText, mask, readPrivateWords, redactLine, repoVisibility, textFindings } from './private-words.ts'
 import { NO_LIMIT_MS, run, runAsync } from './proc.ts'
 import type { RunResult } from './proc.ts'
+import { completePullFiles } from './pr-files.ts'
 import { addedPaths } from './reservations.ts'
 import { declinedFindingIds, judgeTrustedBotReviews, loadBotReviewSnapshot } from './review-bot.ts'
 import { specReadError, specTargets } from './spec-targets.ts'
@@ -304,10 +305,13 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
       fetchPrRefs(c.target) && acceptsVerifiedCommit(c.target.repo, c.target.head, commit, c.target.base, { rules }))
     return { ok: true, value: accepted }
   },
+  // gh pr view 의 files 는 100개까지다. 그 개수면 나머지를 다시 읽고, 실패하면 잘린 목록으로 통과시키지 않는다
   files(c) {
     const read = ghJson<{ files: unknown; headRefOid: unknown }>(['pr', 'view', String(c.target.number), '--json', 'files,headRefOid', '--jq', '.'], { cwd: c.target.repo, cache: false })
     if (!read.ok) return fail('마이그레이션 파일 조회 실패')
-    return { ok: true, value: addedPaths(read.data?.files), head: String(read.data?.headRefOid ?? '') }
+    const completed = completePullFiles(c.target.repo, { number: c.target.number, files: read.data?.files }, { current: { slug: c.target.slug, host: c.target.host } })
+    if (!completed.ok) return fail(completed.error)
+    return { ok: true, value: addedPaths(completed.files), head: String(read.data?.headRefOid ?? '') }
   },
   baseMigrations(c) {
     const base = c.target.base
