@@ -261,7 +261,7 @@ const DIRECT_OUTPUT = /(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|�
 const NAMED_PATH = /(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|자료\s*폴더)\s*(?:파일\s*)?경로\s*[:은는=]\s*(\S+)/i
 const EXPLICIT_DESTINATION = /(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|자료\s*폴더)\s*(?:파일\s*)?(?:경로\s*[:은는=]|(?:은|는)\s+)(\S+)|(?:^|\s)(?:--out(?:put)?(?:-file)?|>>)\s+(\S+)/gi
 
-// 쓰는 동사가 부정(`쓰지 않는다`, `두지 말라`)이면 출력 지정이 아니다. 세 판정 경로가 이 함수 하나로 부정을 본다
+// 쓰는 동사가 부정(`쓰지 않는다`, `두지 말라`)이면 출력 지정이 아니다. 출력 판정 경로가 모두 이 함수로 부정을 본다
 function negated(verb: string, after: string): boolean {
   return verb.endsWith('지') && /^\s*(?:않|말)/.test(after)
 }
@@ -272,6 +272,9 @@ function negatedAfterPath(after: string): boolean {
   return verb !== null && negated(verb[1], after.slice(verb[0].length))
 }
 
+// `A 에 쓰지 않고 B 에 쓴다` 의 앞 절. 지우고 판정해야 뒤 절이 앞 주어(`PR 본문은`)에 붙어 출력 지정으로 잡힌다
+const NEGATED_CLAUSE = /\S+\s*(?:아래에|안에|으로|에|로)\s+[\p{L}]+지\s+(?:않고|말고)[\s,]*/gu
+
 function specifiesOutput(line: string): boolean {
   const paths: string[] = []
   const visible = line.replace(QUOTED, (quoted, fence?: string) => {
@@ -280,7 +283,7 @@ function specifiesOutput(line: string): boolean {
     if (!PATH_VALUE.test(value)) return ' '
     paths.push(value)
     return `@${paths.length - 1}@`
-  })
+  }).replace(NEGATED_CLAUSE, '')
   const managed = (token: string, prefix = '') => {
     const ref = /^@(\d+)@$/.exec(token)
     const path = ref ? paths[Number(ref[1])] : token.replace(/[.,;]+$/, '')
@@ -291,7 +294,7 @@ function specifiesOutput(line: string): boolean {
   const directAfter = direct ? visible.slice(direct.index + direct[0].length) : ''
   if (direct && !negated(direct[1], directAfter) && !/^\s+(?:것을\s*)?(?:읽|참고|열)/.test(directAfter)) return true
   const named = NAMED_PATH.exec(visible)
-  if (named && managed(named[1])) return true
+  if (named && managed(named[1]) && !negatedAfterPath(visible.slice(named.index + named[0].length))) return true
   for (const match of visible.matchAll(DESTINATION)) {
     const verb = match[2]
     const after = visible.slice(match.index + match[0].length)

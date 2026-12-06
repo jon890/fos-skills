@@ -146,6 +146,11 @@ describe('작업에 배정하는 파일 위치', () => {
       ['- PR 본문은 pr-body-x.md 에 쓰지 않는다.', '- PR 본문은 pr-body-x.md 에 쓴다.'],
       ['- 계획은 `.orch/data/foo/plan` 에 두지 않는다.', '- 계획은 `.orch/data/foo/plan` 에 둔다.'],
       ['- PR 본문은 pr-body-x.md 에 쓰지 말라.', '- PR 본문은 pr-body-x.md 에 써라.'],
+      ['- 결과는 --output pr-body.md 로 쓰지 않는다.', '- 결과는 --output pr-body.md 로 쓴다.'],
+      ['- 임시 파일은 $TMPDIR 에 두지 않는다.', '- 임시 파일은 $TMPDIR 에 둔다.'],
+      ['- PR 본문 경로: pr-body-x.md 에 쓰지 않는다.', '- PR 본문 경로: pr-body-x.md'],
+      ['- PR 본문은 pr-body-x.md 에 쓰지 않는다. 대신 요약만 남긴다.', '- PR 본문은 pr-body-x.md 에 쓰지 않고 out.md 에 쓴다.'],
+      ['- 계획은 `.orch/data/a/plan` 에 두지 말고 그대로 읽는다.', '- PR 본문은 pr-body-x.md 에 쓰지 말고 notes/out.md 로 남긴다.'],
     ]
     for (const [negated, positive] of cases) {
       assert.doesNotThrow(() => specInstruction('/spec.md', doc(HEAD, [...BODY, negated]), true), negated)
