@@ -1,0 +1,19 @@
+{
+  "name": "migrate",
+  "description": "줄 형식 지시서를 YAML 로 바꾸는 도구, 새 시작의 YAML 요구 스위치, 공통 지시서 사본 전환",
+  "pr_scope": "기존 지시서 전환 도구와 저장소 설정으로 켜는 새 시작의 YAML 요구, 공통 지시서 사본의 새 형식 안내 전환을 완성한다.",
+  "deferred": [],
+  "status": "pending",
+  "created_at": "2026-12-07",
+  "spec": "docs/features/spec-frontmatter/spec.md",
+  "design": "docs/features/spec-frontmatter/design.md",
+  "verification_plan": "verification-plan.md",
+  "requirements": ["REQ5", "REQ6"],
+  "total_phases": 3,
+  "current_phase": 1,
+  "phases": [
+    { "number": 1, "file": "phase-01.md", "execution_profile": "standard", "requirements": ["REQ5"] },
+    { "number": 2, "file": "phase-02.md", "execution_profile": "standard", "requirements": ["REQ5"] },
+    { "number": 3, "file": "phase-03.md", "execution_profile": "standard", "requirements": ["REQ6"] }
+  ]
+}
