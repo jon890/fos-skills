@@ -1,0 +1,36 @@
+{
+  "name": "test-speed-skill",
+  "description": "느린 테스트를 찾아 원인을 나누고 동작을 지키며 가볍게 하는 test-speed 스킬과 하위 명령별 자식 프로세스 확인 점검 명령",
+  "pr_scope": "하위 명령별 자식 프로세스 확인 점검 명령(scripts/check-subcommand-tests.ts)과 test-speed 스킬 문서, 매니페스트와 목록 등록을 완성한다(설계의 PR3).",
+  "deferred": [],
+  "status": "pending",
+  "created_at": "2026-12-07",
+  "spec": "docs/features/test-speed/spec.md",
+  "design": "docs/features/test-speed/design.md",
+  "verification_plan": "verification-plan.md",
+  "requirements": [
+    "REQ5",
+    "REQ6"
+  ],
+  "total_phases": 2,
+  "current_phase": 1,
+  "phases": [
+    {
+      "number": 1,
+      "file": "phase-01.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ6"
+      ]
+    },
+    {
+      "number": 2,
+      "file": "phase-02.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ5",
+        "REQ6"
+      ]
+    }
+  ]
+}
