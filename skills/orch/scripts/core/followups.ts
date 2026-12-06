@@ -21,7 +21,6 @@
 //
 // 끝난 항목은 DONE_KEEP_DAYS(30일) 동안 남긴다. 그 안에 마무리를 다시 돌려도 후속 검증을 끝난 것으로 본다.
 
-import { stepSource } from '../../../../modules/work-board/item.ts'
 import { stepChecksOf } from './step-check.ts'
 
 export type FollowupDeploy = 'success' | 'none' | 'failure' | 'timeout'
@@ -101,6 +100,17 @@ export function followupStepPr(text: string): number | null {
   return match ? Number(match[1]) : null
 }
 
+// board.json 의 줄 값(문자열 또는 { text, done })을 앞 표시를 뗀 글과 끝냄으로 읽는다
+function boardLines(value: unknown): { text: string; done: boolean }[] {
+  const lines = Array.isArray(value) ? value : typeof value === 'string' ? value.split('\n') : []
+  return lines.flatMap((line) => {
+    if (line !== null && typeof line === 'object' && typeof (line as { text?: unknown }).text === 'string') return [{ text: String((line as { text: string }).text).replace(/^\s*(✓|\[[xX ]\]|▶|◇)\s*/, ''), done: (line as { done?: unknown }).done === true }]
+    if (typeof line !== 'string') return []
+    const mark = /^\s*(✓|\[[xX ]\]|▶|◇)\s*/.exec(line)
+    return [{ text: line.replace(/^\s*(✓|\[[xX ]\]|▶|◇)\s*/, ''), done: Boolean(mark && ['✓', '[x]', '[X]'].includes(mark[1])) }]
+  })
+}
+
 // 배포 뒤 확인이 붙은 열린 미러 줄의 PR. 보드 항목은 board.json 의 값 그대로 받는다
 export function checkedFollowupPrs(items: Record<string, unknown>[]): Set<number> {
   const prs = new Set<number>()
@@ -108,7 +118,8 @@ export function checkedFollowupPrs(items: Record<string, unknown>[]): Set<number
     if (item.status === 'done') continue
     const checks = new Set(stepChecksOf(item).map((one) => one.step))
     if (!checks.size) continue
-    for (const line of stepSource(item)[1]) {
+    // core 는 보드 모듈을 읽지 않아 details 와 next 를 모두 본다. 번호와 미러 글이 함께 맞아야 하므로 다른 줄을 잘못 잡지 않는다
+    for (const line of [item.details, item.next].flatMap(boardLines)) {
       const number = /^\s*(\d+)[.)]?\s/.exec(line.text)?.[1]
       const pr = followupStepPr(line.text)
       if (!line.done && number !== undefined && checks.has(Number(number)) && pr !== null) prs.add(pr)

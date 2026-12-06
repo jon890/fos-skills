@@ -1,4 +1,4 @@
-- `orch board check <항목> <번호> --run <명령> --expect <글> --pr <N>` 이 배포 뒤 확인을 단계에 붙인다. 루프가 돌리지 않을 명령이면 `CHECK-WARN` 으로 알리고 저장한다.
+- `orch board check <항목> <번호> --command <명령> --expect <글> --pr <N>` 이 배포 뒤 확인을 단계에 붙인다. 루프가 돌리지 않을 명령이면 `CHECK-WARN` 으로 알리고 저장한다.
 - 상주 루프가 PR 배포 뒤 확인 명령을 셸 없이 돌려, 통과하면 단계를 끝내고 배포 뒤 할 일도 끝낸다. 30분 동안 실패하면 `STEP-CHECK-FAIL` 을 한 번 보내고 멈춘다.
 - 확인이 붙은 미러 줄의 할 일은 `FOLLOWUP-READY` 와 압축 뒤 사건 목록의 배포 사건에서 빠진다.
 - `orch board show` 와 `list --full` 이 확인이 붙은 단계 줄에 확인 표시를 붙인다.

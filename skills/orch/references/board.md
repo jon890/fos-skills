@@ -199,7 +199,7 @@ orch board release --release "$RELEASE_PR"
 배포 뒤에 조회 한 번으로 닫히는 단계에는 코디네이터가 확인 명령을 붙인다. worker 는 보드를 고치지 않고 확인 방법을 보고에 적어 넘긴다.
 
 ```bash
-orch board check <항목> <번호> --run "gh release view v1.2.0" --expect "v1.2.0" --pr <N>
+orch board check <항목> <번호> --command "gh release view v1.2.0" --expect "v1.2.0" --pr <N>
 orch board check <항목> <번호> --clear
 ```
 

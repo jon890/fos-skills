@@ -184,7 +184,7 @@ const ROWS: Row[] = [
   ...[
     ['set', '<항목> [<상태>] [--title 제목] [--priority N|none]'], ['step', '<항목> <번호> done|undo|text [글] [--on 사건]|auto|ask|plain|wait [조건]'],
     ['add-step', '<항목> <글> [--on 사건]'], ['show', '<항목> [--json]'],
-    ['del', '<항목> [--force] | --done'], ['clear-done', '<항목> | --all'], ['undo', '<항목>'], ['ignore', '<항목> <PR>'], ['check', '<항목> <번호> --run <명령> --expect <글> --pr <N> | --clear'], ['get', '<항목> <칸>|step <번호> [--json]'], ['list', '[--status <상태,...>] [--json]'],
+    ['del', '<항목> [--force] | --done'], ['clear-done', '<항목> | --all'], ['undo', '<항목>'], ['ignore', '<항목> <PR>'], ['check', '<항목> <번호> --command <명령> --expect <글> --pr <N> | --clear'], ['get', '<항목> <칸>|step <번호> [--json]'], ['list', '[--status <상태,...>] [--json]'],
   ].map(([verb, args]): Row => ({
     group: 'board', verb, script: 'board/board-edit.ts', prepend: [verb], context: ['repo'], usage: `orch board ${verb} ${args}`,
   })),
