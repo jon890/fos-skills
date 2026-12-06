@@ -26,6 +26,29 @@ const sections = (out: string) => {
 }
 
 describe('이번 변경과 기존 줄', () => {
+  for (const tracked of [true, false]) {
+    test(`한글 파일명 자동 탐색 (${tracked ? '추적 중' : '새 파일'})`, () => {
+      const root = makeRepo()
+      git(root, 'config', 'core.quotePath', 'true')
+      const name = '한글 문서.md'
+      const file = join(root, name)
+      const clean = '문제 없는 문장이다.\n'
+      write(file, clean)
+      if (tracked) {
+        git(root, 'add', '--', name)
+        git(root, 'commit', '-qm', 'add document')
+      }
+      write(file, clean + '\n범위 1~2 와 3~4 다.\n')
+      const refused = diff(root)
+      assert.equal(refused.code, 1, refused.stdout + refused.stderr)
+      assert.ok(refused.stdout.includes(`${name}:3  실패 [TILDE]`), refused.stdout)
+
+      write(file, clean + '\n범위 1-2 와 3-4 다.\n')
+      const accepted = diff(root)
+      assert.equal(accepted.code, 0, accepted.stdout + accepted.stderr)
+    })
+  }
+
   test('더한 단락의 TILDE 는 실패이고 기존 단락의 TILDE 는 참고다', () => {
     const root = initRepo(tempDir())
     write(join(root, 'doc.md'), '기존 범위 1~2 와 3~4 다.\n')
