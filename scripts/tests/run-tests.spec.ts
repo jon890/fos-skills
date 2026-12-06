@@ -158,7 +158,7 @@ describe("run-tests", { concurrency: true }, () => {
     assert.match(bad.out, /^실패 tsc [\d.]+s \(종료 코드 1\) 로그: .+tsc\.log$/m);
   });
 
-  test("--with-tsc 는 git 저장소가 아니어도 준 파일과 tsc 를 함께 돈다", async () => {
+  test("--with-tsc 는 git 저장소가 아니어도 준 파일과 tsc 를 함께 돌고, 준 파일이 없으면 2 다", async () => {
     const root = tempDir();
     write(root, "t/a.spec.mjs", PASS);
     const done = await runner(root, ["--with-tsc", "t/a.spec.mjs"], { FOS_TSC_DIR: fakeTsc(0) });
@@ -167,6 +167,10 @@ describe("run-tests", { concurrency: true }, () => {
     assert.match(done.out, /^통과 tsc [\d.]+s$/m);
     const bad = await runner(root, ["--with-tsc", "t/a.spec.mjs"], { FOS_TSC_DIR: fakeTsc(1) });
     assert.equal(bad.code, 1, bad.out + bad.err);
+    // 대기열을 기다리는 사이 고른 파일이 사라지면 나머지만 돌고 통과로 끝내지 않는다
+    const gone = await runner(root, ["--with-tsc", "t/a.spec.mjs", "t/gone.spec.mjs"], { FOS_TSC_DIR: fakeTsc(0) });
+    assert.equal(gone.code, 2, gone.out + gone.err);
+    assert.match(gone.err, /고른 테스트 파일이 없다: t\/gone\.spec\.mjs/);
   });
 
   test("--tsc-only 는 테스트 파일이 없어도 돌고 파일 인자와 함께 주면 2 다", async () => {

@@ -56,7 +56,7 @@
 //   --changed         바뀐 파일이 영향을 주는 테스트만 돈다. 파일 인자, --tsc-only, --shard 와 함께 쓰지 않는다(2)
 //   --base REF        --changed 의 기준 (기본 origin/main). 찾지 못하면 2
 //   --list            --changed 와 함께 고른 목록만 낸다
-//   --with-tsc        파일 인자 실행에 tsc 를 더한다. --changed, --tsc-only, --shard 와 함께 쓰지 않는다(2)
+//   --with-tsc        파일 인자 실행에 tsc 를 더한다. --changed, --tsc-only, --shard 와 함께 쓰지 않는다(2). 준 파일이 없으면 2
 //   --with-plugin     파일 인자 실행에 `claude plugin test .` 를 더한다. --with-tsc 와 같은 제약이다
 //   --out DIR         결과 폴더 (기본: 임시 폴더 아래 새 폴더)
 //   --max-wait SEC    --wait 가 기다릴 최대 시간 (기본 540, Bash 도구의 600초 안)
@@ -466,7 +466,15 @@ async function run(opts: Options, cwd: string, preset?: Targets): Promise<number
   let targets: Targets;
   if (preset) targets = preset;
   else if (opts.tscOnly) targets = { node: [], tsc: true };
-  else if (opts.withTsc || opts.withPlugin) targets = { node: expand(opts.patterns, cwd).node, tsc: opts.withTsc, plugin: opts.withPlugin };
+  else if (opts.withTsc || opts.withPlugin) {
+    // 대기열로 다시 띄운 실행은 고른 목록을 받는다. 기다리는 사이 사라진 파일을 조용히 빼고 통과로 끝내지 않는다
+    const missing = opts.patterns.filter((p) => !/[*?[]/.test(p) && !existsSync(resolve(cwd, p)));
+    if (missing.length) {
+      console.error(`고른 테스트 파일이 없다: ${missing.join(" ")}. --changed 로 다시 고른다`);
+      return 2;
+    }
+    targets = { node: expand(opts.patterns, cwd).node, tsc: opts.withTsc, plugin: opts.withPlugin };
+  }
   else if (opts.patterns.length) targets = expand(opts.patterns, cwd);
   else {
     const found = discover(cwd);

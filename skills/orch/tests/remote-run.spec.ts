@@ -356,10 +356,10 @@ describe('원격으로 보내는 명령줄', () => {
     assert.match(file, /orch-remote-[^/]+\/check\.mjs$/, '원격 임시 폴더의 사본이 돌아야 한다')
     assert.match(cwd, /orch-remote-[^/]+$/)
     const sent = sentScript()
-    assert.ok(sent.includes("'node' 'check.mjs' '0'"), sent)
+    assert.ok(sent.includes("'node' './check.mjs' '0'"), sent)
     assert.ok(!sent.includes(NODE), `맥의 node 경로를 보냈다: ${sent}`)
     assert.ok(!sent.includes(repo), `맥의 워크트리 경로를 보냈다: ${sent}`)
-    assert.equal(records()[0].command, 'node check.mjs 0')
+    assert.equal(records()[0].command, 'node ./check.mjs 0')
   })
 
   test('하위 폴더에서 부르면 원격에서도 같은 하위 폴더에서 돈다', async () => {
@@ -389,16 +389,23 @@ describe('원격으로 보내는 명령줄', () => {
     assert.deepEqual(sshCalls(), [])
   })
 
-  test('remoteArgv 는 node 를 이름으로, 워크트리 안 절대경로를 작업 폴더 기준 상대 경로로 바꾸고, 밖이면 이유를 낸다', () => {
+  test('remoteArgv 는 node 를 이름으로, 워크트리 안 절대경로를 ./ 로 시작하는 상대 경로로 바꾸고, 워크트리 밖을 가리키면 이유를 낸다', () => {
     const wt = '/w/tree'
     assert.deepEqual(remoteArgv(['/opt/node/bin/node', '/w/tree/scripts/run-tests.ts', '--x=/w/tree/a', 'rel'], wt, wt, '/opt/node/bin/node'), {
-      argv: ['node', 'scripts/run-tests.ts', '--x=a', 'rel'],
+      argv: ['node', './scripts/run-tests.ts', '--x=./a', 'rel'],
       dir: '',
     })
     assert.deepEqual(remoteArgv(['node', '/w/tree/a.ts', '/w/tree/sub'], wt, '/w/tree/sub', '/x/node'), { argv: ['node', '../a.ts', '.'], dir: 'sub' })
     assert.match((remoteArgv(['node', 'a.ts', '--out', '/tmp/out'], wt, wt, '/x/node') as { reason: string }).reason, /\/tmp\/out/)
     assert.match((remoteArgv(['/usr/local/bin/python3', 'a.py'], wt, wt, '/x/node') as { reason: string }).reason, /python3/)
     assert.match((remoteArgv(['node', 'a.ts'], wt, '/elsewhere', '/x/node') as { reason: string }).reason, /\/elsewhere/)
+    // 첫 조각이 워크트리 안 스크립트면 ./ 가 붙어 원격 sh 가 PATH 에서 찾지 않는다. --import 값도 패키지 이름으로 읽히지 않는다
+    assert.deepEqual(remoteArgv(['/w/tree/check.sh'], wt, wt, '/x/node'), { argv: ['./check.sh'], dir: '' })
+    assert.deepEqual(remoteArgv(['node', '--import', '/w/tree/loader.mjs', 'a.ts'], wt, wt, '/x/node'), { argv: ['node', '--import', './loader.mjs', 'a.ts'], dir: '' })
+    // ../ 로 워크트리 안에 머물면 그대로, 밖으로 나가면 보내지 않는다. ..foo 는 워크트리 안 폴더 이름이다
+    assert.deepEqual(remoteArgv(['node', '../a.ts'], wt, '/w/tree/sub', '/x/node'), { argv: ['node', '../a.ts'], dir: 'sub' })
+    assert.match((remoteArgv(['node', '../../etc/a.ts'], wt, '/w/tree/sub', '/x/node') as { reason: string }).reason, /워크트리 밖/)
+    assert.deepEqual(remoteArgv(['node', '/w/tree/..foo/a.ts'], wt, wt, '/x/node'), { argv: ['node', './..foo/a.ts'], dir: '' })
   })
 })
 
@@ -455,7 +462,7 @@ describe('run-tests.ts 가 스스로 대기열을 거쳐 원격으로 갈 때', 
     assert.match(got.stdout, /^통과 tsc /m)
     assert.match(got.stderr, /heavy-slot: 원격 homeserver\(fake-homeserver\.example\)에서 돌았다/)
     const sent = sentScript()
-    assert.ok(sent.includes("'node' 'scripts/run-tests.ts' '--with-tsc' 'tests/ok.spec.ts'"), sent)
+    assert.ok(sent.includes("'node' './scripts/run-tests.ts' '--with-tsc' 'tests/ok.spec.ts'"), sent)
     assert.ok(!sent.includes(repo) && !sent.includes(NODE), sent)
     assert.equal(records()[0].result, 'passed')
   })

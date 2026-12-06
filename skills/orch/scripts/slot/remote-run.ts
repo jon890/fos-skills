@@ -6,7 +6,9 @@
 //     지워진 추적 파일은 뺀다. 커밋하지 않은 변경도 그대로 간다(스펙 DECISION16). tar 로 묶어 `ssh -o BatchMode=yes -T <별칭>` 의 표준 입력으로 보낸다.
 // 보내는 명령줄(remoteArgv): 맥에서만 맞는 경로를 원격에서 맞게 바꾼다. 바꿀 수 없으면 heavy-slot 이 원격으로 보내지 않고 맥에서 돌린다.
 //     첫 조각이 이 프로세스의 node(process.execPath)나 이름이 node 인 절대경로면 원격 PATH 의 `node` 로 바꾼다.
-//     워크트리 안 절대경로(`--x=/경로` 의 값 포함)는 작업 폴더 기준 상대 경로로 바꾼다. 워크트리 밖 절대경로가 하나라도 있으면 바꿀 수 없다.
+//     워크트리 안 절대경로(`--x=/경로` 의 값 포함)는 작업 폴더 기준 상대 경로(`./` 나 `../` 로 시작)로 바꾼다.
+//     워크트리 밖 절대경로나 `../` 로 워크트리 밖을 가리키는 상대 경로가 하나라도 있으면 바꿀 수 없다.
+//     node 로 보는 첫 조각은 이름이 정확히 node 인 것뿐이다. node24 같은 이름은 워크트리 밖 경로라 맥에서 돈다.
 //     작업 폴더가 워크트리의 하위 폴더면 원격에서도 같은 하위 폴더로 들어가 돈다. 작업 폴더가 워크트리 밖이면 바꿀 수 없다.
 // 원격 셸(remoteScript):
 //     1. `${TMPDIR:-/tmp}` 아래 하루 지난 `orch-remote-*` 폴더를 지운다(연결이 끊겨 trap 이 돌지 못한 것의 회수)
@@ -31,7 +33,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
-import { basename, isAbsolute, join, relative } from 'node:path'
+import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 import { loadConfig, section } from '../lib/config.ts'
 import { HEAVY_KEYS, REMOTE_KEYS } from '../core/config.ts'
 import { compileHeavy } from '../core/heavy.ts'
@@ -152,7 +154,7 @@ export function remoteArgv(
   }
   const inside = (target: string) => {
     const rel = relative(worktree, real(target))
-    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel)) ? rel : null
+    return rel === '' || (rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel)) ? rel : null
   }
   const dir = inside(cwd)
   if (dir === null) return { reason: `작업 폴더 ${cwd} 가 워크트리 밖이다` }
@@ -167,12 +169,16 @@ export function remoteArgv(
     const head = eq >= 0 ? arg.slice(0, eq + 1) : ''
     const value = eq >= 0 ? arg.slice(eq + 1) : arg
     if (!isAbsolute(value)) {
+      // ../ 로 워크트리 밖을 가리키는 상대 경로는 원격 임시 폴더 밖이라 뜻이 달라진다
+      if ((value === '..' || value.startsWith('../')) && inside(resolve(cwd, value)) === null) return { reason: `상대 경로 ${value} 가 워크트리 밖을 가리킨다` }
       out.push(arg)
       continue
     }
     const rel = inside(value)
     if (rel === null) return { reason: `맥 경로 ${value} 를 원격 경로로 바꿀 수 없다` }
-    out.push(head + (relative(here, join(worktree, rel)) || '.'))
+    // ./ 를 붙인다. 첫 조각이면 sh 가 PATH 에서 찾고, --import 값이면 node 가 패키지 이름으로 읽기 때문이다
+    const local = relative(here, join(worktree, rel)) || '.'
+    out.push(head + (local === '.' || local.startsWith('../') ? local : `./${local}`))
   }
   return { argv: out, dir }
 }
