@@ -1,1 +1,0 @@
-- 호환성: `reply` 와 `reply-batch` 에서 `--resolve` 를 쓸 때는 `--fix-commit` 에 수정 커밋 해시를 준다. 수정 커밋이 원격 PR head 에 포함돼야 스레드를 닫는다.
