@@ -47,7 +47,7 @@ orch 가 이미 `skills/orch/scripts/lib/args.ts`, `lib/py.ts` 로 같은 일을
 
 ### 공통 testkit
 
-테스트 helper(임시 git 저장소 템플릿, 가짜 실행 파일 재사용, 명령 실행)는 fos-test-speed 가 만드는 testkit 을 쓴다(스펙 DECISION5). 자리는 `modules/testkit/` 이다(사용자 2026-11-05).
+테스트 helper(임시 git 저장소 템플릿, 가짜 실행 파일 재사용, 명령 실행)는 fos-test-speed 가 만드는 testkit 을 쓴다(스펙 DECISION5). 자리는 `modules/testkit/` 이다(사용자 2026-11-05). testkit 의 결정은 지금 test-speed 스펙이 아니라 덮어쓰기 전 옛 버전(`git show 6c5a85d2^:docs/features/test-speed/spec.md`)에 있다.
 같은 경계가 테스트에도 걸린다. 팀 CI 는 내보낸 스킬의 `tests/` 를 팀 저장소 안에서 돈다. 그래서 내보내는 스킬의 테스트는 orch 의 `tests/fixtures/` 도, `modules/testkit/` 도 import 할 수 없다.
 
 - testkit 은 이 저장소의 테스트만 쓰고 팀에 넣지 않는다(사용자 2026-11-05). 복사본도 두지 않는다.

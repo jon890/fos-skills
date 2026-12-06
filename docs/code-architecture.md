@@ -39,7 +39,7 @@
 
 배치의 결정은 [ADR-021](adr/021-skill-directory-layout.md)이 소유한다. 스킬별 자산은 소유 스킬과 함께 이동한다.
 `skills/` 자동 탐색에 내보내기 전용 원본이 섞이지 않게 별도 루트로 둔다. 두 매니페스트의 설치 스킬 목록은 계속 일치시킨다.
-`modules/` 는 test-speed 스펙([`docs/features/test-speed/spec.md`](features/test-speed/spec.md)) DECISION7 이 정했다.
+`modules/` 는 옛 test-speed 스펙의 DECISION7 이 정했다. 지금 [test-speed 스펙](features/test-speed/spec.md)이 그 스펙을 덮어써서, 그 결정은 커밋 6c5a85d2 바로 앞 버전(`git show 6c5a85d2^:docs/features/test-speed/spec.md`)에 있다.
 
 ## 매니페스트
 

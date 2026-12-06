@@ -7,7 +7,7 @@
 이 저장소의 스크립트, 검사기, git 훅과 그 테스트가 TypeScript(Node 24) 한 언어로 돈다. Python 과 셸 파일은 남지 않는다.
 팀 저장소로 내보내는 스킬도 같은 런타임으로 돌고, 팀 문서가 Node 24 요구를 알린다.
 
-- 얻으려는 것(사용자 2026-11-04): 한 언어로 유지보수, 테스트와 실행 속도, python3 없는 환경 지원. 공통 testkit 은 `docs/features/test-speed/` 가 맡는다.
+- 얻으려는 것(사용자 2026-11-04): 한 언어로 유지보수, 테스트와 실행 속도, python3 없는 환경 지원. 공통 testkit 은 옛 test-speed 스펙(`git show 6c5a85d2^:docs/features/test-speed/spec.md`)이 맡았다.
 
 - 배경: 사용자 요청(2026-11-04) 「Python 도 모두 Node 환경으로 옮기고 sh 사용을 최대한 줄인다. 테스트 공통화와 함께 검토한다」.
 - orch, work-board, inbox 는 이미 TypeScript 다([ADR-040](../../adr/040-orch-typescript-runtime.md), [ADR-011](../../adr/011-node-24-minimum.md)). 이번 기능은 나머지를 옮긴다.
@@ -54,7 +54,7 @@
 - 스킬이 다른 저장소의 `.py`, `.sh` 를 감사하는 기능(`harness-cleanup` 의 스크립트 감사 등). 구현 언어만 바뀌고 감사 대상은 그대로다.
 - orch 가 저장소 핸들러로 받은 사용자 스크립트를 확장자로 띄우는 경로(`skills/orch/scripts/lib/proc.ts` 의 `scriptCommand`).
 - `tools/browser-driver` 의 위치를 정하는 일. 보드 `browser-driver-placement` 에서 사용자가 정했다(2026-11-05). 영역 10 이 `skills/browser/` 안으로 옮기고, 팀 사본 자리는 `tools/browser-driver` 로 둔다. 자세한 것은 설계 DECISION13 이다.
-- node 테스트의 속도 개선과 공통 testkit. `docs/features/test-speed/` 가 맡는다. 이 전환은 그 testkit 을 쓴다.
+- node 테스트의 속도 개선과 공통 testkit. 옛 test-speed 스펙(`git show 6c5a85d2^:docs/features/test-speed/spec.md`)이 맡았다. 이 전환은 그 testkit(`modules/testkit/`)을 쓴다.
 - 팀 저장소 자체의 Python(팀 스킬 `create-pr`, `weekly-report` 등과 팀 `scripts/`).
 
 ## 선행 조건과 순서
@@ -107,7 +107,7 @@
 
 | ID | 결정 | 답 | 누가 | 근거 |
 | --- | --- | --- | --- | --- |
-| DECISION1 | 얻으려는 것 | 한 언어로 유지보수, 테스트와 실행 속도, python3 없는 환경 지원 | 사용자 2026-11-04 | 1라운드 답. 공통 testkit 은 test-speed 가 맡는다 |
+| DECISION1 | 얻으려는 것 | 한 언어로 유지보수, 테스트와 실행 속도, python3 없는 환경 지원 | 사용자 2026-11-04 | 1라운드 답. 공통 testkit 은 옛 test-speed 스펙이 맡았다 |
 | DECISION2 | 남길 예외 | 없다. git 훅과 orch doctor 진입도 Node 로 옮긴다. Node 가 없거나 낮을 때 안내 없이 실패해도 된다 | 사용자 2026-11-04 | 1라운드 답 |
 | DECISION3 | 저장소 밖에서 이름을 박고 직접 실행하는 곳의 호환 | korean-check 훅 두 파일(`korean-style-check.py`, `check-readability.py`)과 `browser_driver.py` 는 한 major 동안 같은 이름의 node shebang JS 진입으로 둔다. 나머지는 `호환성:` 항목으로 알린다 | 사용자 2026-11-05 | 2026-11-04 에 정하고 2026-11-05 에 직접 실행하는 곳으로 좁혔다. 훅 실패는 작업을 막지 않아 깨져도 눈에 띄지 않는다 |
 | DECISION4 | `python3 x.py`, `bash x.sh` 로 부르는 옛 이름 | 얇은 진입을 두지 않는다. 다른 저장소의 호출은 그 영역 PR 이 머지될 때 orch worker 로 그 저장소에서 새 명령으로 고친다. 대상은 「다른 저장소의 옛 호출」 절 | 사용자 2026-11-05 | node 진입은 직접 실행에서만 돈다(2026-11-05 실험: 같은 파일을 `python3` 로 부르면 SyntaxError). 찾은 호출 여럿은 옛 배치 경로라 이미 깨져 있어 같이 바로잡힌다 |
@@ -118,7 +118,7 @@
 | DECISION9 | 언어 규칙의 자리와 지키는 법 | 새 ADR 과 저장소 테스트. `docs/code-architecture.md` 의 「실행 규칙」 을 저장소 전체로 넓힌다 | 사용자 2026-11-04 | 개인 지침이 「그 저장소가 쓰는 쪽」 을 따르라고 하므로 저장소 문서가 규칙을 가져야 한다 |
 | DECISION10 | 이행 중 팀에 급히 내보낼 수정 | 전환 첫 PR 직전 main 커밋에서 `team-export` 브랜치를 만든다. 급한 수정은 main 과 그 브랜치에 함께 넣고(그 영역을 이미 옮겼으면 브랜치에는 Python 으로 쓴다) `export-to-team.sh --apply --source-ref team-export` 로 내보낸다. 브랜치는 마지막 팀 PR 뒤에 지운다 | 사용자 2026-11-05 | 기존 `--source-ref` 를 그대로 쓰고, 원본이 하나라는 팀 규칙(팀 `CLAUDE.md` 「사본을 여기서 고치지 않는다」)을 지킨다 |
 | DECISION11 | 동작이 같다는 것을 보이는 방법 | 명령 경계 테스트를 먼저 `node:test` 로 써서 Python 구현에서 통과시키고, 같은 PR 의 다음 커밋에서 구현만 바꾼다. 옵션, stdout, 종료 코드를 같게 지키고, stderr 는 문서나 테스트가 읽는 문구만 지킨다 | 사용자 2026-11-04 | 같은 테스트가 두 구현에서 통과한다. JS 의 `\w` 는 한글을 잡지 않는 등 정규식 차이가 있어 정규식 중심 검사기는 문서 전체 비교를 더한다 |
-| DECISION12 | 테스트 실행기 | `node --test` 와 `node:test`. 의존성 0 을 지킨다 | 작성자 | 당시 [ADR-010](../../adr/superseded/010-orch-typescript.md), test-speed 스펙 DECISION1 |
+| DECISION12 | 테스트 실행기 | `node --test` 와 `node:test`. 의존성 0 을 지킨다 | 작성자 | 당시 [ADR-010](../../adr/superseded/010-orch-typescript.md), 옛 test-speed 스펙 DECISION1(`git show 6c5a85d2^:docs/features/test-speed/spec.md`) |
 | DECISION13 | git 훅 진입의 꼴 | 확장자 없는 node shebang JS 가 같은 이름의 `.ts` 를 `import()` 한다. 타입 문법은 `.ts` 에만 둔다 | 작성자 | git 은 확장자 없는 이름을 실행하고, node 는 확장자 없는 파일의 타입을 지우지 않는다. orch 가드 shim(`skills/orch/scripts/lib/guard/orca`)과 같은 꼴이다(2026-11-05 실험) |
 | DECISION14 | orch doctor 의 Node 버전 안내 | 새 진입을 두지 않는다. doctor 는 `orch doctor` 로 불리고 플러그인 `bin/orch` 실행기가 이미 `NODE-TOO-OLD` 를 낸다. 옛 진입 `orch-doctor.py`, `ts_shim.py` 는 orch-cli 의 옛 이름 정리 PR 이 지운다 | 작성자 | 2026-11-05 설계 검토에서 고쳤다(처음 답은 `.mjs` 진입). orch-cli 스펙 DECISION13 이 옛 이름을 끝내는 때를 소유한다. 사용자에게 보이는 출력은 바뀌지 않는다 |
 | DECISION15 | 명령마다 Node 버전 검사 | 하지 않는다. README 와 doctor 가 Node 24 요구를 알린다 | 작성자 | DECISION2. 낮은 Node 는 0 이 아닌 종료 코드와 오류로 끝나 조용히 지나가지 않는다 |
