@@ -53,6 +53,41 @@ import { pyJson, pyLen, pyReadText, pySplitLines, pyStrCompare, pyStrip, PY_SPAC
 // 검사 전에 이 낱말들을 줄에서 지우므로, 같은 줄에 맨 「시험」이 따로 있으면 그건 여전히 잡힌다.
 export const COMPOUND_ALLOW = ['시험적', '판이하', '줄이 선다', '줄이 서야', '판가름', '원천징수', '원천적', '원천 기술', '원천기술', '원천봉쇄', '실린더', '실어증', '잇자국']
 
+// experiment 뜻이라 허용하는 구. 매핑 표는 부분 문자열만 막아서, 금지어를 「시험」으로 두면 이 구도 걸리고
+// 이 구만 금지어로 두면 「시험을 돌린다」 같은 test 뜻은 빠진다. 표에 예외 열이 없어 여기서 지운다.
+// 바로 앞 글자가 한글이면 「재시험 기능」처럼 test 뜻이라 지우지 않는다.
+// 앞 낱말이 시험 종류면 「단위 시험 기능」도 test 뜻이라 지우지 않는다. 종류는 이 집합이 전부다.
+const SIHEOM_EXPERIMENT = ['시험 기능', '시험 운영']
+const SIHEOM_KIND = new Set(['단위', '통합', '회귀', '성능', '부하'])
+
+function previousToken(text: string, at: number): string {
+  const head = text.slice(0, at).trimEnd()
+  const cut = Math.max(head.lastIndexOf(' '), head.lastIndexOf('\t'))
+  return head.slice(cut + 1)
+}
+
+function maskExperimentSiheom(line: string): string {
+  let out = line
+  for (const phrase of SIHEOM_EXPERIMENT) {
+    let next = ''
+    let from = 0
+    while (from < out.length) {
+      const at = out.indexOf(phrase, from)
+      if (at < 0) {
+        next += out.slice(from)
+        break
+      }
+      const before = at > 0 ? out[at - 1] : ''
+      const keep = /[가-힣]/.test(before) || SIHEOM_KIND.has(previousToken(out, at))
+      next += out.slice(from, at)
+      if (keep) next += phrase
+      from = at + phrase.length
+    }
+    out = next
+  }
+  return out
+}
+
 // 저장소가 두는 예외 파일. 한 줄에 문자열 하나이고 `#` 으로 시작하는 줄과 빈 줄은 무시한다.
 // 금지어를 품은 고유명사(게임 콘텐츠 이름, 제품명, 인용한 원문 제목)는 이 스킬이 알 수 없어
 // 쓰는 저장소가 적는다. 줄에서 그 문자열을 지우고 검사하므로 문자열 밖의 금지어는 그대로 잡힌다.
@@ -373,6 +408,7 @@ export function scan(path: string, matchers: Matcher[]): [string[], string[]] {
     const plusLine = line.replace(CODE_SPAN, CODE_PLACEHOLDER) // + 판정은 코드 스팬 자리를 남긴다
     line = line.replace(CODE_SPAN, '') // 코드 스팬 제외
     for (const compound of allowed) line = line.replaceAll(compound, '') // 정당한 합성어와 저장소 예외 제외
+    line = maskExperimentSiheom(line) // experiment 뜻의 「시험 기능」, 「시험 운영」
 
     for (const [term, search] of matchers) {
       const match = search(line)

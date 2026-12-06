@@ -99,3 +99,5 @@ PR 제목, 사용자 보고, 리뷰처럼 사람이 읽는 글의 예시다. 에
 | 기계     | automated check | 자동 검사, CI |
 | 부품     | component   | 컴포넌트      |
 | 상류     | upstream    | upstream   |
+
+test 로 옮긴 `시험` 만 되돌린 것이다. experiment 뜻의 `시험 기능` 과 `시험 운영` 은 그대로 둔다.
