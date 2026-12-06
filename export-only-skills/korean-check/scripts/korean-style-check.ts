@@ -12,6 +12,7 @@
 //
 // 위반과 경고 줄을 stdout 으로 출력한다. 경고만 있으면 통과다.
 // 실패로 막는 것은 매핑 표의 금지어뿐이다. 문장 구성 규칙은 지침이라 경고로만 알린다.
+// --hook 은 예외로 check-readability.ts 의 발견(낫표, 가운뎃점, 엠대시, 물결표와 경고)도 함께 알린다. 편집 훅 하나로 두 검사기를 돌린다.
 // 검사에서 제외하는 것 — 렌더·표기 대상이 아니거나 이미 구조화된 형식이다.
 // YAML frontmatter, 코드 블록(```, 목록 안에 들여쓴 것 포함), 코드 스팬(`...`),
 // 표 행, 링크 정의 줄, 링크 대상 URL, 자동 링크 URL 이 여기 해당한다.
@@ -28,7 +29,9 @@
 // 편집 직후 자동 검사 (settings.json 은 머신 로컬이라 추적하지 않으므로 여기 남긴다).
 // 하네스 설정의 PostToolUse 훅에 `node <이 파일 경로> --hook` 을 걸면 .md 를 쓸 때마다 검사한다.
 // Claude Code 의 예시는 README.md 의 「훅 설정」이 소유한다.
-// --hook 은 파일을 통째로 검사한 뒤, git diff HEAD 에서 더하거나 바꾼 줄의 발견만 알린다.
+// --hook 은 파일을 통째로 검사한 뒤, git diff HEAD 에서 더하거나 바꾼 줄의 발견만 알린다. 가독성 발견도 같은 범위로 나눈다.
+// 가독성 실패에 붙는 제안 줄도 그 발견과 같은 줄로 묶이고, 건수에는 넣지 않는다.
+// 에이전트 지침 문서에서 낫표와 가운뎃점을 경고로 낮추는 규칙은 check-readability.ts 가 그대로 적용한다.
 // 손대지 않은 줄의 발견은 건수 한 줄로만 알린다. 추적하지 않는 파일은 모든 줄이 이번 변경이다.
 // git 저장소 밖이거나 diff 를 구하지 못하면 파일 전체를 알린다. 줄 범위는 check-diff.ts 의 --base HEAD 와 같다.
 // 상대 경로는 프로세스의 현재 폴더 기준으로 절대 경로로 바꾼 뒤 git 에 넘긴다. 작업 폴더만 바꾸고 원 경로를 넘기면 경로가 두 번 붙는다.
@@ -39,6 +42,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, realpathSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { check as checkReadability, findingRows, isFailure } from './check-readability.ts'
 import { isMain, readStdin, write } from './io.ts'
 import { pyJson, pyLen, pyReadText, pySplitLines, pyStrCompare, pyStrip, PY_SPACE } from './kit/py.ts'
 
@@ -463,9 +467,11 @@ function findingLine(path: string, row: string): number | null {
   return matched ? Number(matched[1]) : null
 }
 
+// 가독성 검사기의 제안 줄. 발견이 아니라서 건수에 넣지 않는다
+const SUGGESTION_ROW = /^\d+  제안 \[/
+
 // 이번 변경 줄의 발견만 남긴다. 나머지는 건수 한 줄이다. 보여줄 줄이 없으면 null.
-function hookRows(path: string, found: string[], warnings: string[]): string[] | null {
-  const rows = [...found, ...warnings]
+function hookRows(path: string, rows: string[]): string[] | null {
   if (!rows.length) return null
   const scope = changedLineScope(path)
   if (scope === null || scope === 'all') return rows
@@ -474,7 +480,7 @@ function hookRows(path: string, found: string[], warnings: string[]): string[] |
   for (const row of rows) {
     const line = findingLine(path, row)
     if (line !== null && scope.has(line)) fresh.push(row)
-    else oldCount += 1
+    else if (!SUGGESTION_ROW.test(row.slice(path.length + 1))) oldCount += 1
   }
   if (oldCount > 0) fresh.push(`기존 줄 발견 ${oldCount}건. 이번 변경이 아니라 고치지 않는다.`)
   return fresh.length ? fresh : null
@@ -498,10 +504,14 @@ export function runHook(input: string, rules: string, matchers: Matcher[]): obje
   if (isFile(rules) && sameFile(target, rules)) return null
 
   const [found, warnings] = scan(target, matchers)
-  const rows = hookRows(target, found, warnings)
+  // 가독성 실패는 금지어 뒤, 경고는 금지어 검사기의 경고 뒤에 둔다. 실패부터 읽히게 하려는 것이다
+  const readable = checkReadability(target)
+  const failed = readable.filter(isFailure)
+  const rest = readable.filter((f) => !failed.includes(f))
+  const rows = hookRows(target, [...found, ...failed.flatMap((f) => findingRows(f)), ...warnings, ...rest.flatMap((f) => findingRows(f))])
   if (!rows) return null
 
-  const context = '한국어 표기 정책 점검 — 방금 편집한 파일에서 발견했다. 금지어는 지금 고치고, 경고는 문맥을 보고 판단한다.\n' + rows.join('\n')
+  const context = '한국어 표기 정책 점검 — 방금 편집한 파일에서 발견했다. 금지어와 실패는 지금 고치고(제안 줄이 있으면 참고한다), 경고는 문맥을 보고 판단한다.\n' + rows.join('\n')
   return { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: context } }
 }
 
