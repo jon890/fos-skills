@@ -236,12 +236,13 @@ function legacyLines(body: string, bodyLine: number): Diagnostic[] {
 }
 
 const MANAGED_PATH = /^(?:pr[-_]?(?:body|description)[\w.-]*\.md|body\.md)$|(?:^|\/)\.orch\/data\/|\bpaths root\s*\)\/data\/|\bdocs\/features\/[^\s]+\/tasks\/|\$(?:\{TMPDIR\}|TMPDIR\b)|^scratchpad(?:\/|$)|^\$\(\s*orch paths tmp\s*\)/i
-const OUTPUT_ITEM = /PR\s*본문|(?:일회성|임시)\s*파일|계획(?:서|\s*폴더|을|은|는)|자료\s*폴더/i
-const PATH_VALUE = /^(?:(?:[~./]|[^\s]+\/)\S|[$](?:\{?TMPDIR|\(\s*orch paths (?:tmp|root)\s*\))|scratchpad$)|^[^\s]+\.[a-z0-9]{1,6}$/i
+const PATH_VALUE = /^(?:(?:[~./]|[^\s]+\/)\S*|[$](?:\{?TMPDIR|\(\s*orch paths (?:tmp|root)\s*\))|scratchpad$)|^[^\s]+\.[a-z0-9]{1,6}$/i
 const QUOTED = /(`+).*?\1|"[^"]*"|'[^']*'|“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』/g
 const DESTINATION = /(?:^|[\s(])(\S+?)\s*(?:아래에|안에|으로|에|로)\s+([\p{L}]+)/gu
-const WRITE_VERB = /^(?:쓰|쓴|써|두|둔|넣|저장|작성|만들|만든|기록|남기|남긴|생성)/
-const EXPLICIT_DESTINATION = /(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|자료\s*폴더)\s*(?:파일\s*)?경로\s*[:은는=]\s*(\S+)|(?:^|\s)(?:--out(?:put)?(?:-file)?|>>)\s+(\S+)/gi
+const WRITE_VERB = /^(?:쓰|쓴|써|두|넣|저장|작성|만들|만든|기록|남기|남긴|생성)/
+const OUTPUT_SUBJECT = /(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|자료\s*폴더)\s*(?:파일\s*)?(?:은|는|을|를|에|경로\s*[:은는=])\s*$/i
+const DIRECT_OUTPUT = /(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|자료\s*폴더)\s*(?:파일\s*)?(?:은|는|을|를)\s+\S+\s*(?:아래에|안에|으로|에|로)\s+((?:쓰|쓴|써|두|둔|넣|저장|작성|만들|만든|기록|남기|남긴|생성)[^\s]*)/i
+const EXPLICIT_DESTINATION = /(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|자료\s*폴더)\s*(?:파일\s*)?(?:경로\s*[:은는=]|(?:은|는)\s+)(\S+)|(?:^|\s)(?:--out(?:put)?(?:-file)?|>>)\s+(\S+)/gi
 
 function specifiesOutput(line: string): boolean {
   const paths: string[] = []
@@ -252,18 +253,26 @@ function specifiesOutput(line: string): boolean {
     paths.push(value)
     return `@${paths.length - 1}@`
   })
-  const managed = (token: string) => {
+  const managed = (token: string, prefix = '') => {
     const ref = /^@(\d+)@$/.exec(token)
     const path = ref ? paths[Number(ref[1])] : token.replace(/[.,;]+$/, '')
     if (!PATH_VALUE.test(path)) return false
-    return MANAGED_PATH.test(path) || [...path.matchAll(TEMP_PATH)].length > 0 || OUTPUT_ITEM.test(visible)
+    return MANAGED_PATH.test(path) || [...path.matchAll(TEMP_PATH)].length > 0 || OUTPUT_SUBJECT.test(prefix)
   }
+  const direct = DIRECT_OUTPUT.exec(visible)
+  const directAfter = direct ? visible.slice(direct.index + direct[0].length) : ''
+  if (direct && !(direct[1].endsWith('지') && /^\s*(?:않|말)/.test(directAfter)) && !/^\s+(?:것을\s*)?(?:읽|참고|열)/.test(directAfter)) return true
   for (const match of visible.matchAll(DESTINATION)) {
     const verb = match[2]
     const after = visible.slice(match.index + match[0].length)
-    if (WRITE_VERB.test(verb) && !(verb.endsWith('지') && /^\s+(?:않|말)/.test(after)) && managed(match[1])) return true
+    const before = visible.slice(0, match.index)
+    if (WRITE_VERB.test(verb) && !(verb.endsWith('지') && /^\s+(?:않|말)/.test(after)) && !/^\s+(?:것을\s*)?(?:읽|참고|열)/.test(after) && managed(match[1], before)) return true
   }
-  return [...visible.matchAll(EXPLICIT_DESTINATION)].some(match => managed(match[1] ?? match[2]))
+  return [...visible.matchAll(EXPLICIT_DESTINATION)].some((match) => {
+    const after = visible.slice(match.index + match[0].length)
+    if (/^\s*(?:에\s+둔\s+것을\s*)?(?:읽|참고|열)/.test(after)) return false
+    return managed(match[1] ?? match[2])
+  })
 }
 
 // 출력할 자리를 지시한 줄만 검사한다. 예시와 기존 산출물을 읽는 줄은 그대로 통과한다.

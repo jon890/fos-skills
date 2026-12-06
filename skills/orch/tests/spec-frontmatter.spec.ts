@@ -116,6 +116,11 @@ describe('작업에 배정하는 파일 위치', () => {
       ...BODY,
       '- `.orch/data/old/plan/a.md`를 읽는다.',
       '- `docs/features/x/tasks/plan1/`은 그대로 두고 결과를 검증한다.',
+      '- 기존 계획은 `docs/features/x/tasks/p/` 에 둔 것을 읽는다.',
+      '- 계획을 따라 재시도 코드를 `src/net/client.ts` 에 넣는다.',
+      '- 계획은 phase 순서로 진행하고 새 함수는 `lib/util.ts` 에 둔다.',
+      '- PR 본문에 적을 요약은 짧게 하고, 테스트는 `tests/a.spec.ts` 에 쓴다.',
+      '- PR 본문 요약을 쓰고 변경 내역은 `CHANGELOG.md` 에 기록한다.',
       '- `PR 본문은 $TMPDIR/body.md 에 쓴다`처럼 적지 않는다.',
       '- “PR 본문은 $TMPDIR/body.md 에 쓴다”처럼 적지 않는다.',
       '- PR 본문에 쓴다: 변경 요약과 `README.md` 링크.',
@@ -125,7 +130,7 @@ describe('작업에 배정하는 파일 위치', () => {
     ]
     assert.doesNotThrow(() => specInstruction('/spec.md', doc(HEAD, readOnly), true))
     const output = '- PR 본문은 `pr-body-new.md`에 쓴다.'
-    for (const line of [output, '- 계획을 tasks/next/에 둔다.', '- PR 본문을 `draft.md`로 만든다.', '- 자료 폴더는 `.orch/data/project/`에 남긴다.']) {
+    for (const line of [output, '- 계획을 tasks/next/에 둔다.', '- 계획은 tasks/next/ 에 둔다.', '- PR 본문은 `pr-body-new.md`에 쓴다.', '- PR 본문은 `$TMPDIR/pr.md`에 쓴다.', '- 자료 폴더는 `.orch/data/project/`에 남긴다.']) {
       const input = doc(HEAD, [...readOnly, line])
       assert.throws(() => specInstruction('/spec.md', input, true), new RegExp(`/spec.md:${input.split('\n').length}: 작업 경로`))
     }
