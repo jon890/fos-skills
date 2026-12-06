@@ -266,11 +266,14 @@ export async function reserveWorker(
       return { reason: error.message }
     }
     const now = (deps.now ?? Date.now)()
-    const known = rows.filter((row) => {
-      const host = objectOr(objectOr(row.projection).host)
-      return !host.kind || host.kind === 'local'
+    const activeRows = rows.filter((row) => {
+      const projection = objectOr(row.projection)
+      const host = objectOr(projection.host)
+      if (host.kind && host.kind !== 'local') return false
+      const verdict = objectOr(projection.liveness).verdict
+      return verdict === 'live' || (verdict !== 'exited' && isLive(row))
     })
-    const active = new Set(known.filter(isLive).map((row) => row.agentTerminalHandle || row.dispatchId || row))
+    const active = new Set(activeRows.map((row) => row.agentTerminalHandle || row.dispatchId || row))
     const listed = new Set(rows.map((row) => row.dispatchId))
     const allowanceFile = join(dir, 'allowance.json')
     const saved = readJson<WorkerAllowance>(allowanceFile)

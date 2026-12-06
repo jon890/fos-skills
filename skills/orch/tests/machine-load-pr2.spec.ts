@@ -74,3 +74,13 @@ test('동시 요청 중 하나만 늘리고 2분 전 빈 자리는 이어받는�
   const after = await take(check([row('started'), row('replacement')]))
   after.finish()
 })
+
+test('Orca 가 살아 있다고 확인한 로컬 에이전트의 상태를 우선한다', async () => {
+  writeFileSync(process.env.ORCH_MACHINE_CONFIG!, JSON.stringify({ capacity: { worker_max: 1 } }))
+  const aliveAfterDone = { ...row('idle', 'succeeded', 'completed'), projection: { liveness: { verdict: 'live' } } }
+  assert.match((await check([aliveAfterDone]) as { reason: string }).reason, /상한 1\/1/)
+  const stopped = { ...row('stopped'), projection: { liveness: { verdict: 'exited' } } }
+  const remote = { ...row('remote'), projection: { host: { kind: 'remote' }, liveness: { verdict: 'live' } } }
+  const local = await take(check([stopped, remote]))
+  local.finish()
+})
