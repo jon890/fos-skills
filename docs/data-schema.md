@@ -83,6 +83,8 @@ worker 가 `worker-ask` 로, 코디네이터가 사용자에게 묻는 결정 �
 
 키마다 기본값과 짧은 설명은 설정 검사표(`skills/orch/scripts/core/config-schema.ts`)가 소유한다. 저장소에서는 `orch config show --all` 로 현재 값, 기본값, 재정의 여부를 보고, orch 가 만들어 갱신하는 `.orch/config.reference.jsonc` 에서 활성 키의 기본값을 읽는다. 실제 설정에는 기본값을 바꿀 키만 둔다. 아래 표는 값의 계약(타입과 뜻)만 적는다.
 
+`orch init --apply` 는 확인 파일(`orch-init-confirm/1`)에서 사용자가 고른 재정의 값과 검증 명령만 이 파일과 공통 지시서에 쓴다. 확인 파일은 저장소 밖 임시 폴더에 두고, 형식은 [`skills/orch/references/onboarding.md`](../skills/orch/references/onboarding.md) 의 "확인 파일" 이 소유한다.
+
 | 절 | 키 | 타입 | 담는 것 |
 | --- | --- | --- | --- |
 | `queue` | `allow_no_checks` | bool | true 면 지금 HEAD 에 CI 체크가 없어도 머지 전 검사, 머지 큐, 상주 루프가 체크를 통과로 본다. 필수 체크 이름이 설정되어 있으면 해당 체크가 나타나야 한다. CI 가 없는 저장소는 플러그인을 갱신한 뒤 켠다 |

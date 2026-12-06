@@ -100,6 +100,9 @@ doctor·status 의 `LOOP-STALE` 은 루프가 스스로 다시 뜨기를 기다�
 `<repo-root>/.orch/overlay.md` 가 있으면 그 저장소의 worker 를 띄우기 전에 **먼저 읽고** 코어보다 우선한다.
 옛 위치(`.claude/orch-overlay.md`, `.claude/orch-finish.json`, `.omc/orch/`, `.omc/handoffs/specs/`)가 남아 있으면 먼저 옮긴다. 방법은 [`references/overlay.md`](references/overlay.md) 의 「옛 구조에서 옮기기」 가 소유한다.
 오버레이는 기준 브랜치, 검증 명령, 머지 전 명령, CI runner 장애 대응, 원격 접속 규칙, 마이그레이션 순서를 소유한다.
+
+**저장소에서 처음 쓰거나 설정을 다시 볼 때는 `orch init` 으로 시작한다.** 저장소를 읽어 기준 브랜치, 필수 CI 체크, 검증 명령의 근거와 제안, 정리 후보를 보이고, 설정과 공통 지시서는 쓰지 않는다.
+세 값과 고른 제안을 사용자에게 확인받은 뒤 확인 파일로 `orch init --apply <파일>` 한다. 절차와 확인 파일 형식은 [`references/onboarding.md`](references/onboarding.md) 가 소유한다.
 무엇을 적는지는 [`references/overlay.md`](references/overlay.md) 가 소유한다. 없으면 코어 기본값으로 동작한다.
 
 ## 실행 절차

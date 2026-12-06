@@ -217,7 +217,7 @@ test('루프를 다시 띄워야 반영되는 키', () => {
   assert.deepEqual([...RESTART_KEYS], ['board.task', 'pipeline.tick_sec', 'pipeline.slow_sec', 'finish.run', 'finish.specs_dir'])
 })
 
-test('config-schema.ts 를 가져오는 파일은 doctor 와 config 명령뿐이다(정적 import 와 동적 import 모두)', () => {
+test('config-schema.ts 를 가져오는 파일은 doctor, config, init 명령의 모듈뿐이다(정적 import 와 동적 import 모두)', () => {
   const scripts = join(dirname(fileURLToPath(import.meta.url)), '../scripts')
   const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(join(dir, entry.name)) : /\.ts$/.test(entry.name) ? [join(dir, entry.name)] : []))
   // from '…', import('…'), new URL('…', import.meta.url) 의 경로 문자열에 config-schema 가 든 파일
@@ -226,9 +226,12 @@ test('config-schema.ts 를 가져오는 파일은 doctor 와 config 명령뿐이
     .filter((file) => pattern.test(readFileSync(file, 'utf8')))
     .map((file) => relative(scripts, file).split(sep).join('/'))
     .sort()
-  // config/orch-config.ts 는 다음 PR 이 만든다
+  // config/orch-config.ts 는 다음 PR 이 만든다. core/init.ts 와 lib/init-apply.ts 는 orch init(init/orch-init.ts)이 동적으로만 읽는다
   assert.deepEqual(
     importers.filter((file) => file !== 'config/orch-config.ts'),
-    ['doctor/orch-doctor.ts', 'lib/config-reference.ts'],
+    ['core/init.ts', 'doctor/orch-doctor.ts', 'lib/config-reference.ts', 'lib/init-apply.ts'],
   )
+  const initModules = /(?:\bfrom\s*)(['"`])[^'"`\n]*(?:core\/init|init-apply|init-evidence)(?:\.ts)?\1/
+  assert.deepEqual(walk(scripts).filter((file) => initModules.test(readFileSync(file, 'utf8'))).map((file) => relative(scripts, file).split(sep).join('/')).sort(),
+    ['lib/init-apply.ts', 'lib/init-evidence.ts'], 'orch init 의 모듈은 서로만 정적으로 읽고 명령은 동적으로 읽는다')
 })

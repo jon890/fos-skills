@@ -211,6 +211,8 @@ const ROWS: Row[] = [
   ].map(([verb, args]): Row => ({
     group: 'config', verb, script: 'config/orch-config.ts', prepend: [verb], context: ['repo'], usage: `orch config ${verb} ${args}`,
   })),
+  // init. 저장소를 읽어 설정을 제안하고 확인 파일로 적용한다(docs/features/orch-onboarding)
+  { group: 'init', verb: null, script: 'init/orch-init.ts', context: ['repo'], legacy: null, usage: 'orch init [--json] [--out <확인 파일>] | orch init --apply <확인 파일>' },
   // routing
   { group: 'routing', verb: 'report', script: 'routing/routing-report.ts', context: ['repo'], usage: 'orch routing report [--repo DIR]... [--since YYYY-MM-DD] [--by-size | --compare] [--json | --full]' },
   // request(ADR-035). 보낸 Run 과 답한 Run 은 지금 코디네이터의 Run 이다

@@ -33,7 +33,7 @@
 
 ### 검증
 
-- 검증 명령(`{{VERIFY_CMD}}`)을 실제로 실행한다.
+- 검증 명령(`{{VERIFY_CMD}}`)을 실제로 실행한다. <!-- orch-rule: verify -->
 - 변경이 `orch config get queue.integration_tests` 의 규칙에 걸리면 해당 모듈의 테스트를 실행하고 현재 커밋의 결과를 PR 에 적는다. <!-- orch-rule: integration-evidence -->
   - 형식은 `skills/orch/references/verification.md` 를 따른다.
 
