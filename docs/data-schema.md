@@ -213,6 +213,7 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 | `state/requests/closing/R<n>/` | 요청의 외부 완료 후크부터 최종 저장까지 마무리 프로세스가 보유한다 | 같은 요청을 끝내거나 새 범위를 수락하는 명령이 겹치면 현재 마무리가 끝날 때까지 미룬다. 프로세스가 종료되면 다음 명령에서 회수한다 |
 | `feedback/<slug>.md` | 스킬 개선 후보 하나. `orch feedback add` 가 만들고 `orch feedback set` 이 상태를 고친다. 칸과 순서는 [후보 파일](../skills/orch/references/feedback-review.md#후보-파일)이 소유한다 | `orch feedback notify` 가 반영, 기각 결과를 원래 저장소에 알린 뒤 휴지통(`~/.Trash/orch-feedback/`)으로 옮긴다 |
 | `state/feedback-board-cache.json` | 보드의 `f` 개수가 읽는 마지막 `orch feedback collect` 결과. `at`(ms)과 보낼 알림 항목(`repo`, `slug`, `status`) 목록이다. 형식은 `lib/feedback-loop.ts` 가 소유한다 | collect 와 notify 가 덮어쓴다. 30분이 지난 값은 보드가 세지 않는다 |
+| `multi-mac.json` | 두 맥 협업에서 이 저장소의 상대 하나. `{"version": 1, "peer": {"id", "environment", "coordinator"}}`. `id` 는 상대 맥의 안정 환경 id, `environment` 는 지금 Orca 환경 이름, `coordinator` 는 상대 코디네이터 주소다. 세 값은 아래 머신 정책 `multi-mac.json` 의 허용 값에서 고른다. 두 맥 경계 훅과 orca 래퍼가 읽는다. 검사는 `skills/orch/scripts/lib/multi-mac-policy.ts` 가 소유한다 | 코디네이터가 상대를 바꿀 때 고친다. 명령이 지우지 않는다 |
 | `study/<slug>.md` | 공부 후보 하나. `orch study add` 가 만들고 `orch study set` 이 상태를 고친다. 형식과 상태 전이는 `lib/study.ts` 머리 주석이 소유한다 | 명령이 지우지 않는다 |
 
 ## 머신 폴더에 두는 파일
@@ -250,6 +251,7 @@ loop.json 의 restart_notices 는 보내지 못한 재시작 알림을 Run 에�
 | 경로 | 담는 것 | 읽는 곳 |
 | --- | --- | --- |
 | `~/.config/orch/config.json` | 이 맥 하나의 orch 설정(머신 설정). `ORCH_MACHINE_CONFIG` 로 바꾼다. 키는 아래 표이고 `orch config <동작> --machine` 이 읽고 쓴다. 키와 검사는 `skills/orch/scripts/core/machine-config.ts` 가 소유한다 | 맥 공용 검사 대기열(`slot/heavy-slot.ts`)과 worker 띄우기 |
+| `~/.config/orch/multi-mac.json` | 두 맥 협업의 머신 정책. 홈은 `os.userInfo()` 로 정해 `HOME` 이나 작업 디렉터리로 바꾸지 못한다. 키는 아래 "두 맥 머신 정책의 키" 표다 | 두 맥 경계 훅(`skills/orch/hooks/block-cross-mac.ts`), orca 래퍼(`skills/orch/scripts/guard/orca`)와 점검 명령. 테스트는 `ORCH_MULTI_MAC_POLICY` 로 경로를 바꾸고, 훅은 명령 안의 이 대입을 막으며 점검 명령은 이 변수가 있으면 FAIL 을 낸다. 없거나 틀리면 교차 맥 호출을 모두 막는다. 동작은 [`skills/orch/references/multi-mac.md`](../skills/orch/references/multi-mac.md) 가 소유한다 |
 | `~/.config/orch/private-words.txt` | 공개 저장소에 들어가면 안 되는 낱말 목록. 한 줄에 낱말 하나이고 앞뒤 빈칸은 뺀다. 빈 줄과 `#` 로 시작하는 줄은 건너뛴다. 대소문자를 가리지 않는 부분 문자열로 찾는다 | 공개 저장소의 worker 커밋 훅, `orch queue gate` 와 머지 큐, 루프의 보류 이유 가리기, `orch doctor`(없으면 `PRIVATE-WORDS-MISSING`). 없거나 비었으면 검사하지 않는다. 동작은 [비공개 낱말 검사 설계](features/private-leak-guard/design.md)가 소유한다 |
 
 머신 설정의 키:
@@ -258,3 +260,13 @@ loop.json 의 restart_notices 는 보내지 못한 재시작 알림을 Run 에�
 | --- | --- | --- | --- |
 | `capacity.slot_max` | 양의 안전한 정수 | 4 | 맥 공용 검사 대기열의 안전 상한. 맥 상태와 관계없이 동시에 도는 검사의 무게 합이 이 값을 넘지 않는다 |
 | `capacity.worker_max` | 양의 안전한 정수 | 10 | 맥 전체 worker 의 안전 상한(다음 PR 에서 worker 띄우기가 읽는다) |
+
+두 맥 머신 정책의 키:
+
+| 키 | 값 | 뜻 |
+| --- | --- | --- |
+| `version` | 1 | 형식 버전 |
+| `role` | `personal` 이나 `company` | 이 맥의 역할 |
+| `owner` | GitHub 소유자 이름 | 이 소유자의 저장소는 비공개여도 협업한다. 다른 소유자의 저장소는 공개일 때만 허용한다 |
+| `peers` | `[{"id", "names", "addresses"}]` | 보호할 상대 맥. `id` 는 안정 환경 id, `names` 는 지금과 예전 Orca 환경 이름, `addresses` 는 원격 셸에서 막을 주소와 호스트 별칭이다 |
+| `repos` | `[{"repo", "peer", "coordinators"}]` | 허용 저장소. `repo` 는 GitHub `owner/name`, `peer` 는 `peers` 의 `id`, `coordinators` 는 그 저장소에서 보낼 수 있는 상대 코디네이터 주소다 |
