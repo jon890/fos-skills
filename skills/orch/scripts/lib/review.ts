@@ -35,6 +35,7 @@ import { git } from './git.ts'
 import { launchesAt, readLaunch } from './launched.ts'
 import { launchHistory } from './launch-history.ts'
 import { allLiveSpecPaths, boardIdOf, workerRoleOf, LINE_BREAK } from './spec.ts'
+import { readSpecFrontmatter } from './spec-frontmatter.ts'
 import { boardWorkerRows, hasWorkRows } from '../core/board-workers.ts'
 import { prNumbers } from '../core/board.ts'
 
@@ -64,6 +65,9 @@ export function reviewPrOfSpecName(name: string): number | null {
 
 // 지시서 본문의 첫 `리뷰 PR:` 줄의 번호. 없으면 null
 export function reviewPrOfSpec(text: string): number | null {
+  const spec = readSpecFrontmatter(text)
+  if (spec.format === 'invalid') return null
+  if (spec.format === 'frontmatter') return ['review', 'verify'].includes(spec.meta.kind) ? spec.meta.pr ?? null : null
   for (const line of text.split(LINE_BREAK)) {
     const m = REVIEW_LINE.exec(line)
     if (m) return number(m[1])
@@ -73,6 +77,7 @@ export function reviewPrOfSpec(text: string): number | null {
 
 // 지시서 하나의 리뷰 PR 번호. 본문 줄을 이름보다 먼저 본다
 export function reviewPrOf(name: string, text: string | null): number | null {
+  if (text !== null && readSpecFrontmatter(text).format !== 'legacy') return reviewPrOfSpec(text)
   return (text === null ? null : reviewPrOfSpec(text)) ?? reviewPrOfSpecName(name)
 }
 
@@ -84,6 +89,12 @@ export function verifySpecOf(text: string | null): boolean {
 // 머리 주석의 「PR 전 검증」 의 `검증 대상:` 줄. 줄이 없으면 null, 꼴이 틀리면 Error 다
 export function verifyTargetOfSpec(text: string): { branch: string; head: string | null } | null {
   if (!verifySpecOf(text)) return null
+  const spec = readSpecFrontmatter(text)
+  if (spec.format === 'frontmatter') {
+    const value = TARGET_VALUE.exec(spec.meta.target ?? '')
+    if (!value || value[1].startsWith('-')) throw new Error('프론트매터의 target 에 검증할 브랜치와 필요한 커밋 SHA 를 적는다')
+    return { branch: value[1], head: value[2] ?? null }
+  }
   for (const line of text.split(/^##\s/m)[0].split(LINE_BREAK)) {
     const m = VERIFY_TARGET.exec(line)
     if (!m) continue

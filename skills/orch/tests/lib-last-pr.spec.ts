@@ -51,7 +51,7 @@ function judgePhrase(t: { after: (fn: () => void) => void }, body: string, taskL
   git(repo, 'checkout', '-q', '-b', 'work')
   const specDir = join(repo, '.orch', 'specs'); mkdirSync(specDir, { recursive: true })
   const task = taskLine ? '업무: PROJ-1\n' : ''
-  writeFileSync(join(specDir, 'spec-next.md'), `${task}브랜치: \`work\`\n${body}\n`)
+  writeFileSync(join(specDir, 'spec-next.md'), body.startsWith('---\n') ? body : `${task}브랜치: \`work\`\n${body}\n`)
   const fake = join(repo, 'gh')
   writeFileSync(fake, '#!/bin/sh\nprintf \'[]\\n\'\n'); chmodSync(fake, 0o755)
   const oldGh = process.env.GH, oldCache = process.env.ORCH_GH_CACHE
@@ -65,6 +65,13 @@ function judgePhrase(t: { after: (fn: () => void) => void }, body: string, taskL
     if (oldCache === undefined) delete process.env.ORCH_GH_CACHE; else process.env.ORCH_GH_CACHE = oldCache
   }
 }
+
+test('YAML 지시서를 읽지 못하면 마지막 PR인지 모른다고 보고한다', (t) => {
+  const verdict = judgePhrase(t, '---\nversion: 1\n')
+  assert.equal(verdict.last, null)
+  assert.equal(verdict.retry, true)
+  assert.match(verdict.reason, /spec-next\.md:1: 프론트매터/)
+})
 
 test('같은 브랜치 지시서를 남은 일로 보는 표현만 맞춘다', () => {
   const hits = [

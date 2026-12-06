@@ -143,6 +143,7 @@ function entrySetup(t: { after(fn: () => void): void }, { ignoreOrch = true } = 
   const bin = join(root, 'bin')
   mkdirSync(bin)
   writeNodeBin(bin, 'gh', FAKE_GH)
+  writeNodeBin(bin, 'orca', `process.stdout.write(JSON.stringify({ ok: true, result: { dispatchId: 'dispatch-ci' } }))`)
   const state = join(root, 'state.json')
   const calls = join(root, 'calls')
   writeFileSync(calls, '')
@@ -152,6 +153,8 @@ function entrySetup(t: { after(fn: () => void): void }, { ignoreOrch = true } = 
     const result = spawnSync(process.execPath, [entry, ...args], { cwd, encoding: 'utf8', env: { ...process.env,
       GH: join(bin, 'gh'), FAKE_STATE: state, FAKE_CALLS: calls, ORCH_GH_CACHE: '0', ORCH_CI_LOG_POLL_MS: '20',
       ORCH_DIR: join(root, 'orch'), ORCH_MACHINE_DIR: join(root, 'machine'), TMPDIR: join(root, 'tmp'), GH_REPO: '',
+      ORCA_TERMINAL_HANDLE: 'term-ci-worker',
+      ORCA: join(bin, 'orca'),
       ORCH_SCRIPTS_DIR: fileURLToPath(new URL('../scripts', import.meta.url)), ORCH_OUTPUT: '',
     } })
     return { ...result, lines: result.stdout.trim().split('\n') }
@@ -293,11 +296,54 @@ test('워크트리에서 부른 --rerun 은 명령 표를 거쳐도 GitHub 를 �
   c.setState({ pr: prWith([checkRun('A', 1, 10, 'COMPLETED', 'FAILURE')]), logs: { 10: FAILED_LOG } })
   const r = c.run(['ci', 'log', '--rerun'], tree, ORCH)
   assert.equal(r.status, 1, r.stderr)
-  assert.equal(r.stdout.trim(), 'REFUSED 허락 칸이 아직 없다. orch worker ask 로 코디네이터에게 요청한다')
+  assert.match(r.stdout, /^REFUSED .*ci-rerun.*orch worker ask/)
   assert.deepEqual(c.gotCalls(), [])
   const read = c.run(['ci', 'log', '7'], tree, ORCH)
   assert.equal(read.status, 0, read.stderr)
   assert.ok(read.lines.includes(`LOG ${join(realpathSync(tree), '.orch', 'scratch', 'ci-log', '10.log')}`), read.stdout)
+})
+
+test('CI 재실행이 허락된 워크트리는 자기 PR의 실패 작업만 다시 돌린다', t => {
+  const c = entrySetup(t)
+  const tree = join(c.root, 'tree')
+  assert.equal(c.g('worktree', 'add', '-q', '-b', 'w', tree).status, 0)
+  const spec = join(c.root, 'spec-ci.md')
+  const launches = join(c.root, 'orch', 'state', 'launched-workers')
+  mkdirSync(launches, { recursive: true })
+  writeFileSync(join(launches, 'dispatch-ci.json'), JSON.stringify({
+    dispatch: 'dispatch-ci', terminal: 'term-ci-worker', worktree: realpathSync(tree), branch: 'w', spec,
+  }))
+  function writeSpec(permissions: string) {
+    writeFileSync(spec, [
+      '---', 'version: 1', 'kind: work', 'branch: w', 'common: spec-common.md', 'paths: [test.ts]',
+      'worker: {agent: codex, model: gpt-6.2-sol, effort: low, row: impl-planned, reason: 구현}',
+      'board: {none: 검증용}', 'loop: {none: 테스트}', `permissions: ${permissions}`, '---', '# CI 검증',
+    ].join('\n'))
+  }
+  c.setState({
+    pr: { ...prWith([checkRun('Tests', 1, 10, 'COMPLETED', 'FAILURE')]), headRefName: 'w', isCrossRepository: false },
+    jobs: { 10: { run_attempt: 1 } }, runs: { 1: runOf(1, 'completed') }, logs: { 10: FAILED_LOG },
+  })
+  for (const permissions of ['[push, pr-create]', '[]']) {
+    writeSpec(permissions)
+    const denied = c.run(['--rerun'], tree)
+    assert.equal(denied.status, 1, denied.stderr)
+    assert.match(denied.stdout, /^REFUSED .*ci-rerun/)
+  }
+  writeFileSync(spec, '브랜치: `w`\n허락: push 와 실패한 CI 작업 재실행을 허락했다.\n')
+  const legacy = c.run(['--rerun'], tree)
+  assert.equal(legacy.status, 1, legacy.stderr)
+  assert.match(legacy.stdout, /^REFUSED .*ci-rerun/)
+  assert.deepEqual(c.gotCalls(), [])
+
+  writeSpec('[ci-rerun]')
+  assert.match(c.run(['8', '--rerun'], tree).stdout, /^REFUSED 이 워크트리/)
+  assert.match(c.run(['https://github.com/other/repo/actions/runs/1/job/10', '--rerun'], tree).stdout, /^REFUSED 이 작업 PR/)
+  assert.deepEqual(c.gotCalls().filter((line) => line.includes('POST')), [])
+
+  const r = c.run([jobUrlOf(1, 10), '--rerun'], tree)
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(c.gotCalls().filter((line) => line.includes('POST')), ['api -X POST --hostname github.com repos/o/r/actions/jobs/10/rerun'])
 })
 
 test('사용법 오류와 git 저장소 밖은 2 다', t => {

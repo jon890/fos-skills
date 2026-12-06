@@ -165,6 +165,16 @@ describe('deleteSpecs', () => {
     rmSync(join(root, '..'), { recursive: true, force: true })
   })
 
+  test('브랜치를 알 수 없는 잘못된 YAML 지시서는 정리 중에 휴지통에 옮기지 않는다', () => {
+    const file = join(specsDir, 'spec-broken.md')
+    touch(file, '---\nversion: 1\n')
+    const trash = join(root, '..', 'trash')
+    const outcome = deleteSpecs({ root, specs: [file], prBodies: [], live: new Set(), mode: { trash }, apply: true, log })
+    assert.deepEqual(outcome.removed, [])
+    assert.match(outcome.kept[0]?.reason ?? '', /프론트매터/)
+    assert.equal(existsSync(file), true)
+  })
+
   test('이름으로 고른 지시서와 PR 본문 가운데 살아 있는 지시서만 남기고 휴지통으로 옮긴다', () => {
     const { specs, prBodies } = specCandidates({ specsDir, name: 'a', branch: 'feat/a', prNumber: 7 })
     touch(join(specsDir, 'spec-a.md'))

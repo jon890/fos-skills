@@ -1,23 +1,26 @@
+---
+version: 1
+kind: verify
+pr: {{N}}
+branch: "verify/{{이름}}"
+common: "{{SPECS_DIR}}/spec-common.md"
+worker:
+  agent: "{{에이전트}}"
+  model: "{{모델}}"
+  effort: "{{effort}}"
+  row: review
+  reason: "{{선택한 이유}}"
+board: {}
+loop: {none: 독립 인수 검증}
+permissions: []
+---
 # {{기능 제목}} 인수 검증
 
-<!-- 인수 검증 전용 지시서다. PR 뒤 검증이면 리뷰 PR 줄을, PR 전 검증이면 보드 항목 id 줄을 남긴다. 둘 가운데 하나만 쓴다. -->
-<!-- 구현 브랜치는 make-worktree 가 거부한다. 구현 워크트리에서 띄우면 구현 줄을 덮으므로 검증 전용 브랜치와 워크트리를 쓴다. -->
+<!-- PR 전 검증은 pr을 빼고 target: "<구현 브랜치> <커밋 SHA>"와 board: {id: "<항목 id>"}를 쓴다. SHA를 생략하면 브랜치 끝을 검증한다. -->
+<!-- 검증 전용 브랜치와 워크트리를 쓴다. 허락받은 외부 쓰기가 있으면 permissions에 적는다. -->
 <!-- worker 대신 하위 에이전트로 검증하면 이 양식을 쓰지 않는다. 하위 에이전트는 `orch worktree verify-add --name <이름> --sha <커밋>` 으로 워크트리를 만들고 끝나면 `orch worktree verify-remove --name <이름>` 으로 지운다. 지시 예시는 references/verification.md 의 「검증 하위 에이전트의 워크트리」 다. -->
 
-공통 지시서 `{{SPECS_DIR}}/spec-common.md` 를 먼저 읽는다.
-
-worker 역할: 검증
-리뷰 PR: #{{N}}
-<!-- PR 전 검증이면 위 리뷰 PR 줄을 지우고 아래 두 줄의 주석을 푼다. 검증 대상의 SHA 를 비우면 브랜치 끝을 검증한다. -->
-<!-- 보드 항목 id: {{항목}} -->
-<!-- 검증 대상: `{{구현 브랜치}}` {{커밋 SHA}} -->
-브랜치: `verify/{{이름}}`
-허락: {{허락받은 검증 범위}}
-worker 선택: `{{에이전트}}` `{{모델}}` effort `{{effort}}`. 행: review. 이유: {{선택한 이유}}.
-
 ## 할 일
-
-루프 없이: 구현 결과의 독립 인수 검증이며 코드를 바꾸지 않는다.
 
 1. verify 스킬로 {{스펙 경로}}, {{설계 경로}}, {{계획 경로}}의 인수 검증 계획을 읽고 실행한다.
 2. 코드와 문서를 대조하고, 실제 실행 결과와 검증한 커밋을 남긴다. 코드를 고치거나 커밋하지 않는다.

@@ -43,6 +43,8 @@ import { makeParent, pathOf } from './paths.ts'
 import { runAsync, scriptCommand } from './proc.ts'
 import { LIVE_DISPATCH } from './workers.ts'
 import { scriptPath } from './commands.ts'
+import { readLaunch } from './launched.ts'
+import { allows, readSpecFrontmatter, specDiagnostics, writeSpecFrontmatter, type SpecFrontmatter } from './spec-frontmatter.ts'
 
 export type OpenPr = {
   number: number
@@ -182,18 +184,21 @@ function message(number: number, base: string, baseSha: string, files: string[])
   )
 }
 
-function followUp(repo: string, pr: OpenPr, base: string, baseSha: string, files: string[], file: string): void {
+function followUp(repo: string, pr: OpenPr, base: string, baseSha: string, files: string[], file: string, previous?: SpecFrontmatter): void {
   const common = join(pathOf('specs', repo), 'spec-common.md')
   const lines: string[] = []
-  if (existsSync(common)) lines.push(`먼저 공통 지시서 ${common} 를 읽는다.`, '')
-  else err(`notify-conflicts: 공통 지시서가 없어(${common}) 후속 지시서에 그 줄을 넣지 않는다`)
-  lines.push(
-    `# PR #${pr.number} 의 base 충돌 풀기`,
-    '',
+  if (!previous) {
+    if (existsSync(common)) lines.push(`먼저 공통 지시서 ${common} 를 읽는다.`, '')
+    else err(`notify-conflicts: 공통 지시서가 없어(${common}) 후속 지시서에 그 줄을 넣지 않는다`)
+  }
+  lines.push(`# PR #${pr.number} 의 base 충돌 풀기`, '')
+  if (!previous) lines.push(
     `브랜치: \`${pr.headRefName}\``,
     `${INTERIM}PR #${pr.number}`,
     '허락: push 는 허락됐다. PR 은 이미 있으므로 새로 열지 않는다',
     '',
+  )
+  lines.push(
     `PR #${pr.number}(${pr.url}) 이 base ${base}(${baseSha.slice(0, 8)}) 와 충돌한다. 같은 워크트리에서 이어 받는다.`,
     '',
     '## 할 일',
@@ -207,8 +212,22 @@ function followUp(repo: string, pr: OpenPr, base: string, baseSha: string, files
     '',
     ...files.map((name) => `- ${name}`),
   )
+  const body = `${lines.join('\n')}\n`
+  const text = previous ? writeSpecFrontmatter({
+    version: 1,
+    kind: 'pr',
+    branch: pr.headRefName,
+    pr: pr.number,
+    common: previous.common,
+    paths: files,
+    worker: previous.worker,
+    board: previous.board.none ? { none: previous.board.none } : {},
+    loop: { none: '이미 열린 PR 의 충돌을 해결한다' },
+    permissions: ['push'],
+    ...(previous.merge ? { merge: previous.merge } : {}),
+  }, body) : body
   makeParent(file, repo)
-  writeFileSync(file, `${lines.join('\n')}\n`, 'utf8')
+  writeFileSync(file, text, 'utf8')
 }
 
 function prInput(pr: OpenPr): Record<string, unknown> {
@@ -264,6 +283,18 @@ export async function resolveConflict(args: {
   const dispatch = String(row.dispatchId)
   const live = LIVE_DISPATCH.has(String(row.dispatchStatus))
   const worker: Worker = { task: row.taskId ?? null, dispatch, terminal: row.agentTerminalHandle ?? null, worktree: path, spec: null }
+  const source = readLaunch(repo, dispatch)?.spec
+  let previous: SpecFrontmatter | undefined
+  if (source && existsSync(source)) {
+    const spec = readSpecFrontmatter(readFileSync(source, 'utf8'))
+    if (spec.format === 'invalid') return orphaned(out, number, specDiagnostics(spec, source).join('; '), worker, dryRun)
+    if (spec.format === 'frontmatter') {
+      if (!allows(spec.meta, 'push') || spec.meta.branch !== pr.headRefName || (spec.meta.pr !== undefined && spec.meta.pr !== number)) {
+        return orphaned(out, number, '이 PR 브랜치의 push 허락을 지시서에서 확인하지 못했다', worker, dryRun)
+      }
+      previous = spec.meta
+    }
+  }
   const sendArgs = ['--dispatch', dispatch]
   if (live) {
     const body = message(number, base, baseSha, files)
@@ -278,7 +309,7 @@ export async function resolveConflict(args: {
       out(`  ${dispatch} 에 이어 쓸 것: ${worker.spec}`)
       return { kind: 'skip' }
     }
-    followUp(repo, pr, base, baseSha, files, worker.spec)
+    followUp(repo, pr, base, baseSha, files, worker.spec, previous)
     sendArgs.push('--spec', worker.spec)
   }
   if (run) sendArgs.push('--run', run)

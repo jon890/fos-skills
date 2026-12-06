@@ -45,13 +45,14 @@ import { pyStr, shQuote } from '../lib/py.ts'
 import { dismissQuestion } from '../lib/questions.ts'
 import { scriptPath } from '../lib/commands.ts'
 import { classify, screenLines } from '../lib/screen.ts'
-import { autoStepNumberOf, boardIdOf, branchesOf, permissionsOf, selectionsOf } from '../lib/spec.ts'
+import { artifactInstruction, autoStepNumberOf, boardIdOf, branchesOf, selectionsOf, specInstruction } from '../lib/spec.ts'
+import { readSpecFrontmatter } from '../lib/spec-frontmatter.ts'
 import { recordStepLaunch } from '../lib/auto-advance.ts'
 import { selectionVerdict } from '../lib/selection.ts'
 import { readLaunch, recordLaunch } from '../lib/launched.ts'
 import type { Effective } from '../lib/launched.ts'
 import { recordHistory } from '../lib/launch-history.ts'
-import { registerBoard } from '../lib/board.ts'
+import { artifactBoardId, registerBoard } from '../lib/board.ts'
 import { fire } from '../lib/events.ts'
 import { defaultBase, mainCheckout } from '../lib/git.ts'
 import { senderOf, threadOf } from '../core/message-fields.ts'
@@ -342,15 +343,15 @@ async function passThrough(argv: string[], timeoutMs: number): Promise<number> {
 // 후속 지시서는 같은 worker 의 설정을 이어 쓰므로 continuation 으로 검사한다. spec-line 과 같은 한 줄을 만든다.
 function followUpSpec(file: string, repo: string, note = ''): { text: string; line: string; title: string } {
   const text = readFileSync(file, 'utf8')
+  const instruction = specInstruction(real(file), text, true)
+  const spec = readSpecFrontmatter(text)
   autoStepNumberOf(text)
-  const permissions = permissionsOf(text)
   const errors = selectionVerdict(text, repo, { launch: true, retry: true, continuation: true })
-  if (!permissions.length) errors.unshift('지시서에 `허락:` 줄이 없다')
   if (errors.length) throw new Error(errors.join('; '))
   return {
     text,
-    line: [`지시서 ${real(file)} 를 끝까지 읽고 수행한다.`, ...permissions, '못 읽으면 escalation 으로 알린다.', ...(note ? [note] : [])].join(' '),
-    title: /^#\s+(.+)$/m.exec(text)?.[1] ?? '코디네이터 후속 지시',
+    line: note ? `${instruction} ${note}` : instruction,
+    title: (spec.format === 'frontmatter' ? spec.title : /^#\s+(.+)$/m.exec(text)?.[1]) ?? '코디네이터 후속 지시',
   }
 }
 
@@ -572,6 +573,11 @@ async function main(argv: string[]): Promise<number> {
       const inherited = readLaunch(described.worktree || process.cwd(), a.dispatch)
       if ((described.settings.agent || inherited?.agent || inherited?.effective?.agent) === 'claude') {
         spec.line = copiedWorkerSpecLine(spec.line, a.spec, mainCheckout(described.worktree || process.cwd()), described.worktree, (message) => err(`경고: ${message}`))
+      }
+      if (described.worktree) {
+        const repo = mainCheckout(described.worktree)
+        const artifacts = artifactInstruction(spec.text, repo, described.worktree, artifactBoardId(repo, spec.text, described.worktree))
+        if (artifacts) spec.line += ` ${artifacts}`
       }
     }
     // 끝난 dispatch 라도 worker 가 보낸 question 과 escalation 이 남았으면 답을 단다. 깨울 worker 는 없다

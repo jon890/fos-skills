@@ -14,11 +14,12 @@
 //     review 행은 이 두 조합 가운데 하나인지 검사하고, 생성기는 다른 제공자를 고른 이유를 줄에 남긴다.
 // 구현 worker: 영구 이력(lib/launch-history.ts)에서 브랜치가 PR head 인 행 가운데 가장 늦은 것이다. 리뷰 브랜치(`review/pr-N`)는 뺀다.
 
-import { basename } from 'node:path'
+import { basename, join } from 'node:path'
 import type { LaunchHistory } from './launch-history.ts'
 import { reviewPrOfBranch } from './review.ts'
 import { modelPolicies } from './selection.ts'
 import { readSelectionTable } from './limit-table.ts'
+import { readSpecFrontmatter, specDiagnostics } from './spec-frontmatter.ts'
 
 export type Implementer = { agent: string; model: string | null; effort: string | null; dispatch: string }
 export type Reviewer = { agent: string; model: string; effort: string; reason: string }
@@ -77,15 +78,18 @@ export type Fill = {
 export function fillReviewSpec(template: string, fill: Fill): string {
   const { number, title, url, specsDir, implementer, reviewer, branch = `review/pr-${fill.number}` } = fill
   const built = `${implementer.agent}${implementer.model ? ` ${implementer.model}` : ''}${implementer.effort ? ` effort ${implementer.effort}` : ''}`
+  const frontmatterTemplate = template.startsWith('---\n') || template.startsWith('---\r\n')
+  const field = (value: string) => frontmatterTemplate ? JSON.stringify(value) : value
   const values: Record<string, string> = {
     'PR 제목': title.replace(/\s+/g, ' ').trim(),
     N: String(number),
     SPECS_DIR: specsDir,
-    '리뷰 브랜치': branch,
-    에이전트: reviewer.agent,
-    모델: reviewer.model,
-    effort: reviewer.effort,
-    '구현한 제공자와 다른 제공자를 고른 이유': reviewer.reason.replace(/[.\s]+$/, ''),
+    '공통 지시서': field(join(specsDir, 'spec-common.md')),
+    '리뷰 브랜치': field(branch),
+    에이전트: field(reviewer.agent),
+    모델: field(reviewer.model),
+    effort: field(reviewer.effort),
+    '구현한 제공자와 다른 제공자를 고른 이유': field(reviewer.reason.replace(/[.\s]+$/, '')),
     '에이전트와 모델': built,
   }
   // 틀 위쪽의 안내 주석(복사해 채우라는 말)은 만든 지시서에 필요 없다
@@ -98,6 +102,8 @@ export function fillReviewSpec(template: string, fill: Fill): string {
   text = text.replace(/\{\{([^}]*)\}\}/g, (whole, name: string) => name.startsWith(`${FILL}:`) ? whole : name in values ? values[name] : whole)
   const left = [...text.matchAll(/\{\{([^}]*)\}\}/g)].map((m) => m[1]).filter((name) => !name.startsWith(`${FILL}:`))
   if (left.length) throw new Error(`틀에 채우지 못한 자리표시가 있다: ${[...new Set(left)].join(', ')}. 틀이 이 명령보다 새것이면 명령을 고친다`)
+  const document = readSpecFrontmatter(text)
+  if (document.format === 'invalid') throw new Error(specDiagnostics(document).join('\n'))
   return text
 }
 

@@ -27,7 +27,7 @@
 //     ALREADY <실행 주소>         이미 다시 돌린 실행이라 건너뛰었다
 //     WAITING <실행 주소>         한도 안에 끝나지 않아 다시 돌리지 않았다
 //     NEXT <명령>                 이어서 기다리려면 다시 부를 명령
-//     REFUSED <이유>              워크트리에서 부른 --rerun 을 거절했다
+//     REFUSED <이유>              워크트리에서 재실행 허락이나 작업 대상을 확인하지 못했다
 //     ERROR <무엇을 하다가> <원인>  (stderr) 조회, 로그 받기, 다시 돌리기 실패
 //
 // 종료 코드(겹치면 1 > 3 > 0):
@@ -38,7 +38,7 @@
 //
 // 환경 변수: GH(gh 실행 파일), ORCH_CI_LOG_POLL_MS(--rerun 의 조회 간격, 기본 15000. 테스트가 줄인다)
 
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -47,6 +47,9 @@ import { apiTarget, gh, ghJson, requiredNames } from '../lib/gh.ts'
 import { git, mainCheckout } from '../lib/git.ts'
 import { NO_LIMIT_MS } from '../lib/proc.ts'
 import { shQuote } from '../lib/py.ts'
+import { readLaunch } from '../lib/launched.ts'
+import { orcaJson } from '../lib/orca.ts'
+import { allows, readSpecFrontmatter, specDiagnostics } from '../lib/spec-frontmatter.ts'
 import { cleanLog, parseTarget, pickLines, splitChecks } from '../core/ci-log.ts'
 import type { FailedJob } from '../core/ci-log.ts'
 
@@ -58,14 +61,15 @@ const OPTIONS = {
 } as const
 
 const USAGE = 'orch ci log [<PR> | <job 주소>] [--job <job 번호>] [--rerun [--max-wait <초>]]'
-const REFUSED = '허락 칸이 아직 없다. orch worker ask 로 코디네이터에게 요청한다'
+const REFUSED = '지시서에서 ci-rerun 허락을 확인하지 못했다. orch worker ask 로 코디네이터에게 요청한다'
 const DEFAULT_MAX_WAIT_SEC = 540
 const DEFAULT_POLL_MS = 15_000
 
 type Job = { id: number; name: string; status: string; conclusion: string | null; run_id: number; run_attempt?: number; html_url: string }
 type Run = { status: string; run_attempt?: number; html_url: string }
-type Pr = { number: number; url: string; headRefOid: string; baseRefName: string; statusCheckRollup: unknown }
+type Pr = { number: number; url: string; headRefOid: string; baseRefName: string; headRefName?: string; isCrossRepository?: boolean; statusCheckRollup: unknown }
 type Where = { host: string; slug: string }
+type RerunScope = { dispatch: string; branch?: string; pr?: number }
 
 const out = (line: string) => process.stdout.write(line + '\n')
 const err = (line: string) => process.stderr.write(line + '\n')
@@ -84,6 +88,33 @@ function api<T>(where: Where, path: string, cwd: string) {
 
 function sleep(ms: number): void {
   if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+// 터미널의 현재 dispatch 와 시작 기록을 맞춘다. 대체된 실행의 허락은 쓰지 않는다.
+function workerRerunScope(repo: string, worktree: string): RerunScope | null {
+  const terminal = process.env.ORCA_TERMINAL_HANDLE?.trim()
+  if (!terminal) return null
+  try {
+    const active = orcaJson<{ dispatchId?: string }>(['orchestration', 'check', '--terminal', terminal, '--peek'], { timeoutMs: 15_000 })
+    if (!active.ok || typeof active.data?.dispatchId !== 'string') return null
+    const launch = readLaunch(repo, active.data.dispatchId)
+    if (!launch?.spec || launch.worktree !== worktree || launch.terminal !== terminal) return null
+    const spec = readSpecFrontmatter(readFileSync(launch.spec, 'utf8'))
+    if (spec.format === 'invalid') {
+      for (const diagnostic of specDiagnostics(spec, launch.spec)) err(diagnostic)
+      return null
+    }
+    if (spec.format !== 'frontmatter' || !allows(spec.meta, 'ci-rerun')) return null
+    if (spec.meta.kind === 'review' || spec.meta.kind === 'verify') {
+      return spec.meta.pr === undefined ? null : { dispatch: launch.dispatch, pr: spec.meta.pr }
+    }
+    const branch = spec.meta.branch
+    const current = git(worktree, ['branch', '--show-current'])
+    if (!branch || launch.branch !== branch || current.code !== 0 || current.stdout.trim() !== branch) return null
+    return { dispatch: launch.dispatch, branch, pr: spec.meta.pr }
+  } catch {
+    return null
+  }
 }
 
 // 전체 로그 자리. 작업 폴더의 .orch/scratch/ci-log 가 Git 이 무시하는 곳이면 거기, 아니면 시스템 임시 폴더다(설계 DECISION4)
@@ -114,7 +145,9 @@ function main(argv: string[]): number {
   if (shown.code !== 0 || !shown.stdout.trim()) return usage('git 저장소 안에서 부른다')
   const top = realpathSync(shown.stdout.trim())
   const main = mainCheckout(top)
-  if (values.rerun && top !== main) { out(`REFUSED ${REFUSED}`); return 1 }
+  const workerWrite = values.rerun && top !== main
+  const scope = workerWrite ? workerRerunScope(main, top) : null
+  if (workerWrite && !scope) { out(`REFUSED ${REFUSED}`); return 1 }
 
   let failed = false
   let waiting = false
@@ -128,15 +161,32 @@ function main(argv: string[]): number {
   let label: string
   let required: string[] | null = null
   const attempts = new Map<string, number>()
-  if (target.kind === 'branch' || target.kind === 'pr') {
-    const fields = 'number,url,headRefOid,baseRefName,statusCheckRollup'
-    const pr = ghJson<Pr>(['pr', 'view', ...(target.kind === 'pr' ? [target.number] : []), '--json', fields], { cwd: top, cache: false, repoFromCwd: true })
+  if (scope || target.kind === 'branch' || target.kind === 'pr') {
+    const fields = 'number,url,headRefOid,baseRefName,statusCheckRollup' + (scope ? ',headRefName,isCrossRepository' : '')
+    const number = target.kind === 'pr' ? target.number : scope?.pr?.toString()
+    if (scope?.pr && number && Number(number) !== scope.pr) {
+      out(`REFUSED 지시서에 연결된 PR #${scope.pr} 의 CI 작업만 다시 돌릴 수 있다`)
+      return 1
+    }
+    const pr = ghJson<Pr>(['pr', 'view', ...(number ? [number] : []), '--json', fields], { cwd: top, cache: false, repoFromCwd: true })
     if (!pr.ok) { fail('PR 조회', pr.error); return 1 }
+    if (scope && ((scope.branch !== undefined && pr.data.headRefName !== scope.branch) || pr.data.isCrossRepository !== false || (number && pr.data.number !== Number(number)))) {
+      out('REFUSED 이 워크트리의 작업 PR 을 확인하지 못했다')
+      return 1
+    }
     const at = apiTarget(pr.data.url)
     if (!at) { fail('PR 조회', `PR 주소를 읽지 못했다: ${pr.data.url}`); return 1 }
     where = at
     label = `#${pr.data.number}`
     ;({ failedJobs: jobs, external, pending } = splitChecks(pr.data.statusCheckRollup, pr.data.headRefOid, where.host, where.slug))
+    if (target.kind === 'job' || target.kind === 'job-id') {
+      jobs = jobs.filter(({ job, run }) => job === target.job &&
+        (target.kind === 'job-id' || (target.host === where.host && target.slug === where.slug && target.run === run)))
+      if (!jobs.length) { out('REFUSED 이 작업 PR 의 실패 job 을 가리키는지 확인한다'); return 1 }
+      label = `job ${target.job}`
+      external = []
+      pending = []
+    }
     try {
       const names = requiredNames(main, where.host, where.slug, pr.data.baseRefName)
       if (names.ok) required = names.names
@@ -188,7 +238,7 @@ function main(argv: string[]): number {
   if (values.rerun && jobs.length > 0) {
     const byRun = new Map<string, FailedJob[]>()
     for (const job of jobs) byRun.set(job.run, [...(byRun.get(job.run) ?? []), job])
-    const left = new Map<string, { url: string; jobs: FailedJob[] }>()
+    const left = new Map<string, { url: string; jobs: FailedJob[]; attempt: number }>()
     for (const [run, list] of byRun) {
       // 실패 job 들의 회차 가운데 가장 늦은 것. 하나라도 지금 회차에서 실패했으면 이미 다시 돌린 것이 아니다.
       // 다시 돌린 회차의 job 이 시작 전이면 롤업에 옛 회차의 실패 행이 남아 있어, 행 하나만 보면 행 차례에 따라 답이 갈린다
@@ -207,7 +257,7 @@ function main(argv: string[]): number {
       const info = api<Run>(where, `actions/runs/${run}`, top)
       if (!info.ok) { fail('실행 조회', info.error); continue }
       if (attempt < (info.data.run_attempt ?? 1)) { out(`ALREADY ${info.data.html_url}`); continue }
-      left.set(run, { url: info.data.html_url, jobs: list })
+      left.set(run, { url: info.data.html_url, jobs: list, attempt })
     }
     const deadline = started + maxWait * 1000
     const lastError = new Map<string, string>()
@@ -224,8 +274,20 @@ function main(argv: string[]): number {
         // 조회 실패 한 번으로 포기하지 않고 다음 조회에서 다시 본다. 한도까지 실패하면 오류로 끝낸다
         if (!info.ok) { lastError.set(run, info.error); continue }
         lastError.delete(run)
+        if (entry.attempt < (info.data.run_attempt ?? 1)) {
+          out(`ALREADY ${info.data.html_url}`)
+          left.delete(run)
+          continue
+        }
         if (info.data.status !== 'completed') continue
         left.delete(run)
+        if (scope) {
+          const current = workerRerunScope(main, top)
+          if (!current || current.dispatch !== scope.dispatch || current.branch !== scope.branch || current.pr !== scope.pr) {
+            out(`REFUSED ${REFUSED}`)
+            return 1
+          }
+        }
         const path = target.kind === 'job' || target.kind === 'job-id' ? `actions/jobs/${entry.jobs[0].job}/rerun` : `actions/runs/${run}/rerun-failed-jobs`
         const posted = gh(['api', '-X', 'POST', '--hostname', where.host, `repos/${where.slug}/${path}`], { cwd: top, cache: false, timeoutMs: NO_LIMIT_MS })
         if (posted.code !== 0) { fail('다시 돌리기', posted.stderr || posted.stdout); continue }

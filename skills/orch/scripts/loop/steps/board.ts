@@ -11,7 +11,7 @@ import { scriptPath } from '../../lib/commands.ts'
 import { isFile } from '../../lib/fs.ts'
 import { boardPath } from '../../lib/board-file.ts'
 import { runAsync, scriptCommand } from '../../lib/proc.ts'
-import { context, doneSteps, noPrInstruction, payload } from '../../lib/completion.ts'
+import { context, doneSteps, prDecisionOf, payload } from '../../lib/completion.ts'
 import { readFileSync } from 'node:fs'
 import { boardItemOfDispatch, reviewPrOfDispatch, reviewPrOfItem, reviewPrsByItem, reviewOriginsByItem, isReviewItem } from '../../lib/review.ts'
 import { launchHistory } from '../../lib/launch-history.ts'
@@ -118,7 +118,7 @@ export function workerSteps(repo: string, messages: Record<string, unknown>[]): 
     const spec = history?.get(id)?.spec
     let text = ''
     try { text = spec ? readFileSync(spec, 'utf8') : '' } catch { text = '' }
-    const noPr = Boolean(text) && noPrInstruction(text)
+    const noPr = Boolean(text) && prDecisionOf(text).decision === 'no-pr'
     const steps = doneSteps(message) ?? found[id]?.steps ?? null
     if (steps || noPr) found[id] = { steps, noPr }
   }

@@ -1,4 +1,4 @@
-// 지시서의 브랜치마다 Run 과 머지 보류 줄. 루프, 머지 전 검사, 머지 큐가 같은 지시서에서 보류를 읽는다. 같은 브랜치는 앞 Run 의 첫 지시서가 정한다.
+// 앞 Run 의 첫 지시서로 브랜치를 연결하고, 같은 브랜치의 후속 지시서도 보류를 확인한다.
 import { isAbsolute, join } from 'node:path'
 import { specHold } from './auto-merge.ts'
 import { loadConfig } from './config.ts'
@@ -29,7 +29,9 @@ export function specTargets(repo: string, runs?: SpecRun[]): { targets: Map<stri
     for (const path of listed.unreadable) unreadable.add(path)
     for (const spec of listed.files) {
       for (const branch of branchesOf(spec.text)) {
-        if (!targets.has(branch)) targets.set(branch, { run, text: spec.text, hold: specHold(spec.text) })
+        const current = targets.get(branch)
+        if (!current) targets.set(branch, { run, text: spec.text, hold: specHold(spec.text) })
+        else if (current.hold === null) current.hold = specHold(spec.text)
       }
     }
   }

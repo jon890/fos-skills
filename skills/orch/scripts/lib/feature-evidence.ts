@@ -11,12 +11,13 @@ import { integrationNeeds } from '../core/integration-evidence.ts'
 import type { IntegrationRule } from '../core/integration-evidence.ts'
 import { git } from './git.ts'
 import { pathOf } from './paths.ts'
-import { branchesOf, specsOnBranch, taskFirstLine } from './spec.ts'
+import { branchesOf, specsOnBranch, featureSpecOf, featureStagesOf } from './spec.ts'
+import { readSpecFrontmatter } from './spec-frontmatter.ts'
 import { readLaunch } from './launched.ts'
 import { worktreePaths } from './workers.ts'
 
 export function featureLoopRequested(text: string): boolean {
-  return /^루프를 쓴다\s*\(스펙\s*:/.test(taskFirstLine(text)?.text ?? '')
+  return featureSpecOf(text) !== null
 }
 
 function withoutExamples(text: string): string {
@@ -33,6 +34,10 @@ function withoutExamples(text: string): string {
 }
 
 function implementationRequested(text: string): boolean {
+  const spec = readSpecFrontmatter(text)
+  if (spec.format === 'frontmatter') {
+    return !spec.meta.loop.plan_handoff && featureLoopRequested(text) && (featureStagesOf(text)?.some(({ name }) => name === 'implementation') ?? false)
+  }
   const plain = withoutExamples(text)
   const planningOnly = /이 지시서는\s*계획까지만 맡는다/.test(plain) ||
     /구현과\s+PR\s*은\s+코디네이터가\s+(?:계획을\s+보고\s+)?새\s+지시서로/.test(plain)

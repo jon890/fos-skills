@@ -7,7 +7,7 @@
 //   - 옮기기는 휴지통뿐이다. 지시서 파일을 바로 지우는 모드는 없다. 잘못 옮겨도 되살릴 수 있다
 // 브랜치가 모두 머지됐다는 이유로 아직 일하는 worker 의 지시서를 지운 일이 있어, 부르는 쪽이 이 확인을 건너뛸 수 없게 했다.
 
-import { LINE_BREAK } from '../core/text.ts'
+import { LINE_BREAK, taskFirstLine as markdownTaskFirstLine } from '../core/text.ts'
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -15,6 +15,14 @@ import { inside, isFile, realPath } from './fs.ts'
 import { orcaJson } from './orca.ts'
 import { parseFeatureStages } from '../core/feature-stages.ts'
 import { outsideFences } from './common-rules.ts'
+import { allows, readSpecFrontmatter, specDiagnostics, specOutputPaths, type Permission } from './spec-frontmatter.ts'
+import { specHold as legacySpecHold } from '../core/auto-merge.ts'
+
+export function specHold(text: string): string | null {
+  const spec = readSpecFrontmatter(text)
+  if (spec.format === 'invalid') throw new Error(specDiagnostics(spec).join('\n'))
+  return spec.format === 'frontmatter' ? spec.meta.merge?.hold ?? null : legacySpecHold(text)
+}
 
 // 줄 머리의 `브랜치: \`x\``. 목록 기호(-, *)와 굵은 글씨(**브랜치:**, **브랜치**:)를 모두 받는다.
 // 어느 꼴이라도 놓치면 그 지시서가 지워지지 않거나 워크트리가 만들어지지 않는다.
@@ -41,6 +49,12 @@ export type Selection = { row: string | null; outsideReason: string | null; no: 
 export const SELECTION_FORMAT = 'worker 선택: `<에이전트>` `<모델>` effort `<effort>`. 행: <id>. 이유: <고른 이유>.'
 
 export function selectionsOf(text: string): Selection[] {
+  const spec = readSpecFrontmatter(text)
+  if (spec.format === 'invalid') return []
+  if (spec.format === 'frontmatter') {
+    const { agent, model, effort, row, outside } = spec.meta.worker
+    return [{ agent, model, effort, row, outsideReason: outside ?? null, no: spec.line(['worker']), problems: [] }]
+  }
   const found: Selection[] = []
   outsideFences(lines(text)).forEach((line, index) => {
     const m = SELECTION.exec(line)
@@ -76,13 +90,18 @@ function hasHumanMergeInstruction(visible: string[]): boolean {
 }
 
 export function assignsMergeToHuman(text: string): boolean {
+  const spec = readSpecFrontmatter(text)
+  if (spec.format === 'invalid') throw new Error(specDiagnostics(spec).join('\n'))
+  if (spec.format === 'frontmatter') return spec.meta.merge?.by === 'human'
   return hasHumanMergeInstruction(outsideFences(lines(text)))
 }
 
 // 리뷰 행, 독립된 「머지하지 않는다」 지시, 사람에게 머지를 맡긴 지시는 PR 준비 보고 없이 끝나는 작업이다.
 // 배경 설명 속 인용이나 공통 지시서의 「머지는 코디네이터가 한다」 는 면제 근거로 삼지 않는다.
 export function skipsPrReady(text: string): boolean {
-  const visible = outsideFences(lines(text))
+  const spec = readSpecFrontmatter(text)
+  if (spec.format === 'invalid') throw new Error(specDiagnostics(spec).join('\n'))
+  const visible = outsideFences(lines(spec.format === 'frontmatter' ? spec.body : text))
   let completionLevel = 0
   for (const line of visible) {
     const heading = /^\s*(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line)
@@ -93,6 +112,7 @@ export function skipsPrReady(text: string): boolean {
     // 완료 기준이 준비 보고를 요구하면 자동 제외보다 그 요구가 우선한다.
     if (completionLevel && line.includes('준비됨')) return false
   }
+  if (spec.format === 'frontmatter') return ['review', 'verify'].includes(spec.meta.kind) || spec.meta.merge?.by === 'human'
   return selectionsOf(visible.join('\n'))[0]?.row === 'review'
     || visible.some(line => /^머지하지 않는다(?:[.\s]|$)/.test(line.replace(LIST_PREFIX, '')))
     || hasHumanMergeInstruction(visible)
@@ -101,6 +121,7 @@ export function skipsPrReady(text: string): boolean {
 export type Experiment = { no: number; name: string; candidates: Candidate[]; problems: string[] }
 
 export function experimentOf(text: string): Experiment | null {
+  if (readSpecFrontmatter(text).format !== 'legacy') return null
   const found = outsideFences(lines(text)).flatMap((line, index) => {
     const m = /^\s*(?:[-*]\s+)?experiment:\s*(.*)$/.exec(line)
     return m ? [{ no: index + 1, body: m[1] }] : []
@@ -142,10 +163,18 @@ function branchLines(text: string): { no: number; branch: string | null }[] {
 }
 
 export function branchesOf(text: string): string[] {
+  const spec = readSpecFrontmatter(text)
+  if (spec.format === 'frontmatter') return spec.meta.branch ? [spec.meta.branch] : []
+  if (spec.format === 'invalid') return []
   return branchLines(text).flatMap(({ branch }) => branch === null ? [] : [branch])
 }
 
 export function launchBranch(text: string): { branch: string } | { no: number; error: string } {
+  const spec = readSpecFrontmatter(text)
+  if (spec.format === 'invalid') return { no: spec.errors[0].line, error: spec.errors[0].message }
+  if (spec.format === 'frontmatter') return spec.meta.branch
+    ? { branch: spec.meta.branch }
+    : { no: spec.line(['kind']), error: '워크트리를 만들 브랜치를 프론트매터의 `branch` 에 적는다' }
   const found = branchLines(text)
   if (found.length > 1) {
     const labels = found.map(({ no, branch }) => branch ?? `${no}줄(백틱 필요)`)
@@ -174,6 +203,9 @@ export function boardIdOfLine(line: string): { id: string; note: string } | null
 
 // 지시서의 첫 `보드 항목 id:` 줄. 없으면 null 이다
 export function boardIdOf(text: string): { id: string; note: string } | null {
+  const spec = readSpecFrontmatter(text)
+  if (spec.format === 'frontmatter') return spec.meta.board.id ? { id: spec.meta.board.id, note: '' } : null
+  if (spec.format === 'invalid') return null
   for (const line of lines(text)) {
     const found = boardIdOfLine(line)
     if (found) return found
@@ -184,11 +216,16 @@ export function boardIdOf(text: string): { id: string; note: string } | null {
 // 자동 단계를 맡는 실행만 명시한다. 본문에 든 예시는 실행 의도로 읽지 않는다.
 // 머리의 새 항목 요청. 본문 예시는 읽지 않는다(references/spec-writing.md).
 export function boardNewOf(text: string): boolean {
+  const spec = readSpecFrontmatter(text)
+  if (spec.format !== 'legacy') return spec.format === 'frontmatter' && spec.meta.board.new === true
   return /^\s*(?:[-*]\s*)?보드 항목\s*:\s*새로\s*$/m.test(text.split(/^##\s/m)[0])
 }
 
 // 머리의 `보드 항목 없음: <이유>`. 보드 항목 없이 띄운다는 뜻이다(references/spec-writing.md). 줄이 없으면 null, 이유가 비면 reason 이 빈 글이다
 export function boardNoneOf(text: string): { reason: string; line: number } | null {
+  const spec = readSpecFrontmatter(text)
+  if (spec.format === 'frontmatter') return spec.meta.board.none ? { reason: spec.meta.board.none, line: spec.line(['board', 'none']) } : null
+  if (spec.format === 'invalid') return null
   const head = text.split(/^##\s/m)[0].split('\n')
   for (const [index, line] of head.entries()) {
     const match = /^\s*(?:[-*]\s*)?보드 항목 없음\s*:(.*)$/.exec(line)
@@ -199,10 +236,15 @@ export function boardNoneOf(text: string): { reason: string; line: number } | nu
 
 // 머리의 검증 worker 역할. 나머지 역할은 띄우기가 정한다(references/spec-writing.md).
 export function workerRoleOf(text: string): 'verify' | null {
+  const spec = readSpecFrontmatter(text)
+  if (spec.format !== 'legacy') return spec.format === 'frontmatter' && spec.meta.kind === 'verify' ? 'verify' : null
   return /^\s*(?:[-*]\s*)?worker 역할\s*:\s*검증\s*$/m.test(text.split(/^##\s/m)[0]) ? 'verify' : null
 }
 
 export function autoStepNumberOf(text: string): number | null {
+  const spec = readSpecFrontmatter(text)
+  if (spec.format === 'frontmatter') return spec.meta.board.step ?? null
+  if (spec.format === 'invalid') throw new Error(specDiagnostics(spec).join('\n'))
   const head = text.split(/^##\s/m)[0]
   const matches = [...head.matchAll(/^\s*(?:[-*]\s*)?자동 진행 단계\s*:\s*(.*?)\s*$/gm)]
   if (!matches.length) return null
@@ -216,6 +258,8 @@ export function autoStepNumberOf(text: string): number | null {
 // 지시서 머리(첫 `## ` 제목 앞)의 `중간 과정:` 줄. 할 일 본문이 그 줄을 인용해도 잡지 않는다.
 // 줄이 없으면 null 이고, 값에 PR 번호(#N 을 먼저, 없으면 첫 숫자)가 없으면 pr 이 null 이다
 export function interimOf(text: string): { pr: string | null } | null {
+  const spec = readSpecFrontmatter(text)
+  if (spec.format !== 'legacy') return spec.format === 'frontmatter' && spec.meta.kind === 'pr' ? { pr: String(spec.meta.pr) } : null
   const head = text.split(/^##\s/m)[0]
   const value = head.match(/^\s*(?:[-*]\s*)?중간 과정\s*:\s*(.+)$/m)?.[1]
   if (value === undefined) return null
@@ -224,6 +268,21 @@ export function interimOf(text: string): { pr: string | null } | null {
 
 // 허락 줄의 문구. 마침표로 끝나지 않으면 붙인다. 첫 지시 줄에 문장으로 이어 붙이기 때문이다.
 export function permissionsOf(text: string): string[] {
+  const spec = readSpecFrontmatter(text)
+  if (spec.format === 'invalid') return []
+  if (spec.format === 'frontmatter') {
+    const { meta } = spec
+    const scope = meta.pr === undefined ? '이 작업의 PR 에' : `PR #${meta.pr} 에`
+    const phrases: Record<Permission, string> = {
+      push: '이 작업 브랜치의 push',
+      'pr-create': `이 작업의 PR 생성${meta.pr_base ? `(base ${meta.pr_base})` : ''}`,
+      'ci-rerun': '이 작업에서 실패한 CI 작업의 재실행',
+      'review-comment': `${scope} COMMENT 리뷰 등록과 리뷰 스레드 회신`,
+      'pr-comment': `${scope} 댓글 등록`,
+    }
+    if (!meta.permissions.length) return ['이 지시서에서 허락한 외부 쓰기 동작은 없다.']
+    return [`사용자가 다음 동작을 허락했다. ${meta.permissions.map((permission) => phrases[permission]).join(', ')}. 이 허락은 해당 동작에 한해 dispatch 머리말의 GitHub 게시 금지보다 앞선다.`]
+  }
   const found: string[] = []
   for (const line of lines(text)) {
     const m = PERMISSION.exec(line)
@@ -233,6 +292,47 @@ export function permissionsOf(text: string): string[] {
     }
   }
   return found
+}
+
+export function specInstruction(file: string, text: string, required = false): string {
+  const spec = readSpecFrontmatter(text)
+  if (spec.format === 'invalid') throw new Error(specDiagnostics(spec, file).join('\n'))
+  if (spec.format === 'frontmatter') {
+    const paths = specOutputPaths(spec)
+    if (paths.length) throw new Error(paths.map(({ line, message }) => `${file}:${line}: 작업 경로: ${message}`).join('\n'))
+  }
+  const permissions = permissionsOf(text)
+  if (required && permissions.length === 0) throw new Error(`지시서에 \`허락:\` 줄이 없다: ${file}`)
+  return [
+    `지시서 ${file} 를 끝까지 읽고 수행한다.`,
+    ...(spec.format === 'frontmatter' ? ['프론트매터의 common 이 가리키는 공통 지시서도 읽는다.'] : []),
+    ...permissions,
+    '못 읽으면 escalation 으로 알린다.',
+  ].join(' ')
+}
+
+// 이름과 상대 위치를 시작 메시지에 싣고, 임시 폴더와 orch 루트는 worker 쪽에서 얻는다.
+export function artifactInstruction(text: string, repo: string, worktree: string, boardId: string | null): string {
+  const spec = readSpecFrontmatter(text)
+  if (spec.format !== 'frontmatter') return ''
+  const name = basename(worktree)
+  const result = ['파일 경로 안내. 일회성 파일은 작업 환경에서 `orch paths tmp`를 한 번 실행해 받은 고유 폴더에 둔다.']
+  if (allows(spec.meta, 'pr-create')) {
+    result.push(`PR 본문은 그 폴더의 \`pr-body-${name.replace(/[^\p{L}\p{N}_.-]/gu, '-')}\.md\`에 쓰고 PR을 열 때까지 보관한다.`)
+  }
+  const data = boardId && boardId !== '.' && boardId !== '..' && !/[/\\`\x00-\x1f\x7f]/.test(boardId) ? `data/${boardId}/` : null
+  if (data) {
+    result.push(`여러 날 다시 쓸 자료는 작업 환경의 \`orch paths root\` 아래 \`${data}\`에 둔다.`)
+  }
+  const feature = featureFolderOf(text, repo)
+  const stages = featureStagesOf(text) ?? []
+  if (spec.meta.loop.plan_handoff) {
+    if (data) result.push(`다음 작업에 넘길 계획은 그 아래 \`plan/${basename(spec.meta.branch ?? name)}/\`에 둔다.`)
+  } else if (feature && stages.some(({ name }) => name === 'implementation')) {
+    result.push(`같은 PR에서 쓸 계획은 워크트리의 \`${join(feature, 'tasks', basename(spec.meta.branch ?? name))}/\`에 둔다.`)
+    if (data) result.push(`넘겨받은 계획은 \`orch paths root\` 아래 \`${data}plan/\`에서 읽는다.`)
+  }
+  return result.join(' ')
 }
 
 // 허락 줄이 원격 접속(ssh, 홈서버 조회, 원격 조회)을 허락하는데 worker 선택이 codex 인 곳. 없으면 null 이다.
@@ -582,6 +682,18 @@ export function deleteSpecs(opts: {
       keep(target, kind, 'orch 루트 밖이다')
       continue
     }
+    if (kind === 'spec') {
+      try {
+        const spec = readSpecFrontmatter(readFileSync(real, 'utf8'))
+        if (spec.format === 'invalid') {
+          keep(target, kind, specDiagnostics(spec).join('; '))
+          continue
+        }
+      } catch (error) {
+        keep(target, kind, (error as Error).message)
+        continue
+      }
+    }
     const rel = join(basename(root), relative(rootReal, real))
     if (!apply) {
       log(`${KIND[kind].object} 휴지통으로 옮길 것 ${target}`)
@@ -604,27 +716,15 @@ export function deleteSpecs(opts: {
 
 // launch 검사와 완료 근거가 같은 할 일 첫 줄을 읽는다. 예시 블록은 제외한다.
 export function taskFirstLine(text: string): { text: string; line: number } | null {
-  let fence = ''
-  const lines = text.split('\n').map((line) => {
-    const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1]
-    if (mark) {
-      if (!fence) fence = mark
-      else if (mark[0] === fence[0] && mark.length >= fence.length) fence = ''
-      return ''
-    }
-    return fence ? '' : line
-  })
-  const at = lines.findIndex((line) => /^##\s+할 일(?:\s.*)?$/.test(line))
-  if (at < 0) return null
-  let index = at + 1
-  while (index < lines.length && !lines[index].trim()) index++
-  const raw = index < lines.length && !/^#{1,6}\s/.test(lines[index]) ? lines[index] : ''
-  return { text: raw.trim().replace(/^(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, '').replaceAll('**', '').trim(), line: raw ? index + 1 : at + 1 }
+  return markdownTaskFirstLine(text)
 }
 
 export { LINE_BREAK } from '../core/text.ts'
 
 export function featureStageLine(text: string): { text: string; line: number } | null {
+  const spec = readSpecFrontmatter(text)
+  if (spec.format === 'frontmatter') return spec.meta.loop.stages ? { text: spec.meta.loop.stages, line: spec.line(['loop', 'stages']) } : null
+  if (spec.format === 'invalid') return null
   const visible = outsideFences(lines(text))
   for (const [index, line] of visible.entries()) {
     if (/^##\s/.test(line)) break
@@ -644,8 +744,15 @@ export function featureSpecTarget(first: string): string | null {
   return match ? match[1].trim().replace(/^`+|`+$/g, '').trim() : null
 }
 
+export function featureSpecOf(text: string): string | null {
+  const spec = readSpecFrontmatter(text)
+  if (spec.format === 'frontmatter') return spec.meta.loop.spec ?? (spec.meta.loop.new ? '새로 쓴다' : null)
+  if (spec.format === 'invalid') return null
+  return featureSpecTarget(taskFirstLine(text)?.text ?? '')
+}
+
 export function featureFolderOf(text: string, root: string): string | null {
-  const target = featureSpecTarget(taskFirstLine(text)?.text ?? '')
+  const target = featureSpecOf(text)
   if (!target || target === '새로 쓴다') return null
   const folder = relative(root, dirname(resolve(root, target)))
   return !folder || folder === '..' || folder.startsWith('../') || isAbsolute(folder) ? null : folder

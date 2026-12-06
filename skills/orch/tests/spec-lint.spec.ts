@@ -97,15 +97,43 @@ function overlay(text: string): string {
   return write(join(tmp, 'overlay.md'), `# orch 오버레이\n\n## spec-lint\n\n${text}`)
 }
 
-function run(args: string[], extra?: NodeJS.ProcessEnv): { code: number | null; stdout: string; stderr: string } {
+// 줄 형식 지시서마다 나오는 전환 경고 줄. 그 경고를 보는 테스트만 raw 로 받고, 나머지는 이 줄을 빼고 비교한다
+const TRANSITION = /^\S+:1: 전환: 줄 형식 지시서는 계속 읽는다\. 새 지시서는 YAML 프론트매터를 쓴다\n/gm
+
+function run(args: string[], extra?: NodeJS.ProcessEnv, raw = false): { code: number | null; stdout: string; stderr: string } {
   const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, ...args], { env: { ...ENV, ...extra }, encoding: 'utf8' })
-  return { code: done.status, stdout: done.stdout, stderr: done.stderr }
+  return { code: done.status, stdout: raw ? done.stdout : done.stdout.replace(TRANSITION, ''), stderr: done.stderr }
 }
 
 function lint(files: string[], over?: string, extra?: NodeJS.ProcessEnv): { code: number | null; stdout: string } {
   const r = run(['--repo', repo, ...(over ? ['--overlay', over] : []), ...files], extra)
   return { code: r.code, stdout: r.stdout }
 }
+
+test('같은 출력 경로 지시를 새 형식에서는 오류로, 옛 형식에서는 경고로 보여 준다', () => {
+  const handWritten = 'PR 본문을 `pr-body-manual.md`에 쓴다.'
+  const header = [
+    '---', 'version: 1', 'kind: work', 'branch: feat/path-check', `common: "${join(specs, 'spec-common.md')}"`,
+    'paths: [src/net/client.ts]', 'worker: {agent: codex, model: gpt-6.1-sol, effort: low, row: impl-planned, reason: 테스트}',
+    'board: {none: 테스트}', 'loop: {none: 테스트}', 'permissions: [pr-create]', '---',
+  ]
+  const body = ['# 경로 검사', '## 할 일', '> PR 본문을 `pr-body-example.md`에 쓴다.', '이전 `pr-body-old.md`를 읽는다.']
+  const fresh = write(join(specs, 'new.md'), [...header, ...body, handWritten].join('\n'))
+  const blocked = lint([fresh])
+  assert.equal(blocked.code, 1, blocked.stdout)
+  assert.match(blocked.stdout, new RegExp(`^new\\.md:${header.length + body.length + 1}: 작업 경로:`, 'm'))
+
+  const legacy = lint([spec('old', handWritten)])
+  assert.equal(legacy.code, 0, legacy.stdout)
+  assert.match(legacy.stdout, /^old\.md:1: 작업 경로:/m)
+  const transition = run(['--repo', repo, join(specs, 'old.md')], undefined, true)
+  assert.equal(transition.code, 0, transition.stdout)
+  assert.match(transition.stdout, /^old\.md:1: 전환: 줄 형식 지시서는 계속 읽는다/m, '검사 대상인 줄 형식 지시서에는 전환 경고가 붙어야 한다')
+  assert.doesNotMatch(blocked.stdout, /전환:/, '새 형식 지시서에는 전환 경고가 붙지 않는다')
+  const readOnly = lint([write(join(specs, 'read.md'), [...header, ...body].join('\n'))])
+  assert.equal(readOnly.code, 0, readOnly.stdout)
+  assert.doesNotMatch(readOnly.stdout, /작업 경로:/)
+})
 
 function commitAsOrigin(): void {
   git('-C', repo, 'add', '-A')
@@ -535,7 +563,7 @@ describe('지시서 검사', () => {
   test('틀 본문의 {{...}} 는 저장소가 채운 값에 맞춘다', () => {
     const template = write(join(tmp, 'template.md'), '- 검증은 `{{VERIFY_CMD}}` 로 한다. <!-- orch-rule: verify -->\n')
     const a = spec('spec-a', '담당: `src/a/**`')
-    const withTemplate = () => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, a], { env: { ...ENV, SPEC_TEMPLATE: template }, encoding: 'utf8' })
+    const withTemplate = () => run(['--repo', repo, a], { SPEC_TEMPLATE: template })
     write(join(specs, 'spec-common.md'), '- 검증은 `bash scripts/verify.sh` 로 한다. <!-- orch-rule: verify -->\n')
     assert.equal(withTemplate().stdout, '')
     write(join(specs, 'spec-common.md'), '- 검증은 건너뛴다. <!-- orch-rule: verify -->\n')
@@ -546,7 +574,7 @@ describe('지시서 검사', () => {
     const template = readFileSync(TEMPLATE, 'utf8')
     const old = '  command -v orch >/dev/null || orch() { _o="$(node -e \'x\')" || return 3; node "$_o" "$@"; }\n'
     const a = spec('spec-a', '담당: `src/a/**`')
-    const check = () => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, a], { env: { ...ENV, SPEC_TEMPLATE: TEMPLATE }, encoding: 'utf8' })
+    const check = () => run(['--repo', repo, a], { SPEC_TEMPLATE: TEMPLATE })
     write(join(specs, 'spec-common.md'), template)
     assert.equal(check().stdout, '')
     for (const rule of ['migration', 'worker-ask', 'feedback-add', 'study-candidates']) {
@@ -560,9 +588,7 @@ describe('지시서 검사', () => {
   test('공통 규칙의 머리 목록 기호만 무시하고 본문 변경은 경고한다', () => {
     const template = write(join(tmp, 'template.md'), '5. PR 준비를 알린다. <!-- orch-rule: ready-status -->\n  이어지는 설명은 그대로 둔다.\n')
     const a = spec('spec-a', '담당: `src/a/**`')
-    const check = () => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, a], {
-      env: { ...ENV, SPEC_TEMPLATE: template }, encoding: 'utf8',
-    })
+    const check = () => run(['--repo', repo, a], { SPEC_TEMPLATE: template })
     for (const prefix of ['- ', '* ', '27. ']) {
       write(join(specs, 'spec-common.md'), `${prefix}PR 준비를 알린다. <!-- orch-rule: ready-status -->\n  이어지는 설명은 그대로 둔다.\n`)
       assert.equal(check().stdout, '')

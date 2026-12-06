@@ -2,8 +2,7 @@
 
 <!-- 저장소마다 한 번 복사해 {{...}} 를 채운다. skills/<스킬>/references/ 와 skills/<스킬>/templates/ 는 해당 스킬 설치본에서 찾는다. -->
 <!-- 명령 인자와 오류 뒤 할 일은 각 명령의 --help 에서 확인한다. -->
-<!-- 지시서마다 `허락:` 줄, `worker 선택:` 줄, `## 할 일` 제목을 적는다. 형식은 skills/orch/references/spec-writing.md 의 「넣을 것」 이다. -->
-<!-- `## 할 일` 아래 첫 줄에 루프 선택을 적는다. 꼴은 skills/orch/references/feature-loop.md 의 「루프를 쓸지 정한다」 가 소유한다. -->
+<!-- 새 지시서는 YAML 프론트매터와 `## 할 일` 절을 쓴다. 양식과 기존 줄 형식의 호환 기준은 skills/orch/references/spec-writing.md 를 따른다. -->
 <!-- `orch-rule:` 표지는 지우지 않는다. 표지 줄과 그 아래 하위 bullet 이 한 규칙이다. 틀을 고치면 `orch spec sync-common` 으로 반영하고, 일부러 바꾼 항목은 표지 이름 뒤에 `keep` 을 붙인다. 자세한 규칙은 skills/orch/references/spec-writing.md 를 따른다. -->
 
 문서 경로의 `skills/<스킬>/` 는 해당 스킬의 설치 위치를 가리킨다.
@@ -11,7 +10,7 @@
 ### 작업 범위와 워크트리
 
 - 대상 저장소는 {{REPO}} 이고, 지정된 워크트리에서만 작업한다.
-  - 워크트리는 지시서의 `브랜치:` 이름으로 `origin/{{BASE}}` 최신 위에 만들어져 있다.
+  - 워크트리는 지시서가 정한 브랜치 이름으로 `origin/{{BASE}}` 최신 위에 만든다.
 - 브랜치 이름을 바꾸지 않고, push 는 `git push -u origin HEAD` 로 한다.
 - 먼저 {{READ_FIRST}} 를 읽는다.
 - 의존성은 워크트리 안에서 lockfile 로 설치한다.
@@ -30,7 +29,7 @@
   - 지침이 없으면 그 줄을 붙이지 않는다.
 - 확정된 변경은 코드와 책임 문서에 함께 반영한다.
   - 문서와 구현의 의미가 다르면 원인을 확인하고, 새 제품 결정만 spec 으로 돌려보낸다.
-- **번호 예약.** 번호가 붙는 마이그레이션과 ADR 은 지시서의 `orch-reserved` 경로에 만들고, 없으면 `orch queue reserve --kind` 가 낸 `RESERVED` 경로에 만든다. <!-- orch-rule: migration -->
+- **번호 예약.** 번호가 붙는 마이그레이션과 ADR은 지시서의 `reserve.results` 또는 기존 형식의 `orch-reserved` 경로에 만든다. 예약 결과가 없으면 `orch queue reserve --kind`가 낸 `RESERVED` 경로를 쓴다. <!-- orch-rule: migration -->
 
 ### 검증
 
@@ -40,7 +39,7 @@
 
 ### PR과 리뷰
 
-- **PR 생성은 지시서의 `허락:` 줄이 허락한 경우에만 한다.**
+- **PR 생성은 지시서가 허락한 경우에만 한다.** 새 지시서는 `permissions`의 `pr-create`, 기존 지시서는 `허락:` 줄을 본다.
   - 허락이 없으면 push 까지만 하고 `orch worker report --body` 로 알린다.
   - base 는 {{BASE}} 이고, 다른 PR 브랜치를 base 로 두지 않는다.
   - 제목과 본문은 {{PR_FORMAT}} 을 따른다.
@@ -56,6 +55,7 @@
 - 지시서에서 사람에게 머지를 맡긴 경우를 빼고, 코디네이터가 PR 을 머지할 때까지 이 worker 가 맡는다.
   - 준비됨을 보낸 뒤에도 CI 실패, 충돌, 리뷰를 지시를 기다리지 않고 직접 처리한다.
   - CI 실패 로그는 실행이 끝나기 전에도 `orch ci log [<PR>]` 로 본다. `gh run view --log-failed` 는 실행이 끝나야 준다.
+  - 새 지시서에 `ci-rerun` 허락이 있으면 현재 PR의 실패한 CI 작업을 `orch ci log --rerun`으로 다시 돌릴 수 있다.
   - 워크트리 권한 설정이 `gh pr merge` 를 막는다.
 - 기준 브랜치와 충돌하면 코디네이터가 보낸 후속 지시서대로 이 worker 가 푼다.
 
@@ -125,7 +125,8 @@
 
 1. 검증 명령을 돌려 통과를 확인한다.
 2. 원격 브랜치를 pull 한 뒤 `git push -u origin HEAD` 로 push 한다.
-3. PR 본문은 `orch paths tmp` 로 만든 폴더에 `pr-body-<워크트리 이름>.md` 로 쓰고, 허락 줄이 PR 을 허락했으면 그 파일로 PR 을 연다.
+3. PR 본문은 시작 메시지가 안내한 위치에 쓴다. 기존 지시서는 `orch paths tmp`로 만든 폴더의 `pr-body-<워크트리 이름>.md`에 쓴다.
+   - PR 생성이 허락됐으면 그 파일로 PR을 연다.
    - 본문 파일은 PR 이 열릴 때까지 지우지 않는다.
    - PR 을 못 열거나 열지 않을 때만 본문을 `handoff/pending/<워크트리 이름>/` 에 두고 그 절대경로를 보고한다. 코디네이터는 worker 의 세션 임시 폴더를 열 수 없다.
    - PR 등록이 허락된 일이면 본문 미리보기는 만들지 않아도 된다.

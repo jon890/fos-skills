@@ -28,6 +28,7 @@ import { orcaJson } from './orca.ts'
 import { FINISHED_DISPATCH } from './worker-state.ts'
 import { pyRegExp, pyStr } from './py.ts'
 import { branchesOf } from './spec.ts'
+import { readSpecFrontmatter, specDiagnostics } from './spec-frontmatter.ts'
 import { git } from './git.ts'
 
 const NUMBER_OK = /^[A-Za-z0-9._/-]+$/
@@ -119,7 +120,11 @@ export function readSpecFiles(dir: string): { files: { path: string; text: strin
   for (const name of names.filter((n) => n.startsWith('spec-') && n.endsWith('.md')).sort()) {
     const path = join(dir, name)
     try {
-      if (statSync(path).isFile()) files.push({ path, text: readFileSync(path, 'utf8') })
+      if (!statSync(path).isFile()) continue
+      const text = readFileSync(path, 'utf8')
+      const spec = readSpecFrontmatter(text)
+      if (spec.format === 'invalid') unreadable.push(...specDiagnostics(spec, path))
+      else files.push({ path, text })
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') unreadable.push(path)
     }
@@ -138,6 +143,8 @@ const LATER_PR_SENTENCE = /뒤\s*PR\s*은\s*코디네이터가\s*새\s*지시서
 const LATER_PR_SECTION = /^(?:#{1,6}[ \t]+|[-*][ \t]+)?참고:[ \t]*뒤[ \t]*PR[ \t]*$/
 
 export function specDeclaresFollowUp(text: string): boolean {
+  const spec = readSpecFrontmatter(text)
+  if (spec.format !== 'legacy') return spec.format === 'frontmatter' && spec.meta.follow_up === true
   if (FOLLOW_UP_PHRASE.test(text) || LATER_PR_SENTENCE.test(text)) return true
   return text.split(/\r?\n/).some((line) => LATER_PR_SECTION.test(line.trim()))
 }
@@ -175,7 +182,9 @@ export function judgeLastPr(repo: string, pr: MergedPr, rules: LastPrRules): Las
   const specs: string[] = []
   if (rules.specsDir) {
     const specPattern = rules.specTaskPattern as RegExp
-    for (const spec of specFiles(rules.specsDir)) {
+    const listed = readSpecFiles(rules.specsDir)
+    if (listed.unreadable.length > 0) return unknown(`지시서를 읽지 못했다: ${listed.unreadable.join(', ')}`, number, true)
+    for (const spec of listed.files) {
       const branches = branchesOf(spec.text)
       const sameBranchFollowUp = branches.includes(pr.branch) && specDeclaresFollowUp(spec.text)
       if (branches.includes(pr.branch) && !sameBranchFollowUp) continue

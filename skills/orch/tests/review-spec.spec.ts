@@ -11,7 +11,8 @@ import { BOT_SETTING } from './fixtures/codex-review.ts'
 import { recordHistory, type LaunchHistory } from '../scripts/lib/launch-history.ts'
 import { fillReviewSpec, implementerOf, reviewBranchFor, reviewerFor, unfilled } from '../scripts/lib/review-spec.ts'
 import { reviewPrOfSpec } from '../scripts/lib/review.ts'
-import { selectionsOf } from '../scripts/lib/spec.ts'
+import { branchesOf, selectionsOf } from '../scripts/lib/spec.ts'
+import { readSpecFrontmatter } from '../scripts/lib/spec-frontmatter.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/spec/review-spec.ts', import.meta.url))
 const LINT = fileURLToPath(new URL('../scripts/spec/spec-lint.ts', import.meta.url))
@@ -62,9 +63,15 @@ test('구현 worker 가 Claude 면 Codex 리뷰 지시서를 PR 번호·제목·
   assert.match(r.stdout, /^REVIEW-SPEC-FILL PR 이 하는 일 한 줄; 리뷰어가 특히 볼 곳과 이유$/m)
   const text = readFileSync(file(), 'utf8')
   assert.doesNotMatch(text, /비교:|^experiment:/m)
-  assert.match(text, /^# fix: 변경 조각 형식을 검사한다 리뷰 \(PR #262\)\n\n공통 지시서 `.*\/spec-common\.md` 를 먼저 읽는다\./)
+  const spec = readSpecFrontmatter(text)
+  assert.equal(spec.format, 'frontmatter')
+  if (spec.format === 'frontmatter') {
+    assert.equal(spec.title, 'fix: 변경 조각 형식을 검사한다 리뷰 (PR #262)')
+    assert.equal(spec.meta.common, join(specs, 'spec-common.md'))
+    assert.deepEqual(spec.meta.permissions, ['review-comment'])
+  }
   assert.equal(reviewPrOfSpec(text), 262)
-  assert.match(text, /^브랜치: `review\/pr-262`$/m)
+  assert.deepEqual(branchesOf(text), ['review/pr-262'])
   assert.match(text, /git fetch origin pull\/262\/head/)
   const [choice] = selectionsOf(text)
   assert.deepEqual([choice.agent, choice.model, choice.effort, choice.row, choice.problems], ['codex', 'gpt-6.2-sol', 'medium', 'review', []])
@@ -122,7 +129,7 @@ test('있는 파일은 --force 없이 덮지 않는다', () => {
   assert.equal(again.code, 1); assert.match(again.stdout, new RegExp(`^REVIEW-SPEC-EXISTS ${file()}$`))
   assert.equal(readFileSync(file(), 'utf8'), '채운 배경')
   assert.equal(make('262', '--force').code, 0)
-  assert.match(readFileSync(file(), 'utf8'), /리뷰 PR: #262/)
+  assert.equal(reviewPrOfSpec(readFileSync(file(), 'utf8')), 262)
 })
 test('닫힌 PR 은 경고하고, PR 을 읽지 못하거나 번호가 틀리면 실패한다', () => {
   recordHistory(repo, row('d1', 'fix/precommit', 'claude', '2026-11-10T00:00:00Z'))
@@ -146,7 +153,7 @@ test('틀에 「특히 볼 것」 절이 이미 있으면 하나만 둔다', () 
   assert.equal(fillReviewSpec(template, fill).match(/^## 특히 볼 것$/gm)?.length, 1)
 })
 
-const branchOf = (name: string) => /^브랜치: `(.*)`$/m.exec(readFileSync(join(specs, name), 'utf8'))?.[1]
+const branchOf = (name: string) => branchesOf(readFileSync(join(specs, name), 'utf8'))[0]
 // 커밋이 하나 있는 저장소의 ref 를 만든다. 로컬 브랜치와 원격 추적 브랜치를 흉내 낸다
 function ref(name: string): void {
   const identity = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com', GIT_CONFIG_GLOBAL: '/dev/null' }

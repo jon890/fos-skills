@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto'
 import { copyFileSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path'
+import { readSpecFrontmatter, updateSpecFrontmatter } from './spec-frontmatter.ts'
 
 const TEXT_EXTENSIONS = new Set(['.md', '.txt', '.json', '.yaml', '.yml', '.ts', '.tsx', '.js', '.py', '.sh'])
 // `/` 가 든 상대 경로로 적은 공통 지시서. 절대경로 안의 조각은 앞 글자가 `/` 라 잡지 않는다
@@ -38,6 +39,7 @@ export function copyWorkerSpec(spec: string, repo: string, worktree: string): st
       return destination
     }
     let contents = readFileSync(real, 'utf8')
+    const document = real === source ? readSpecFrontmatter(contents) : null
     // handoff 출력 경로는 그대로 둔다. 각 경로 낱말을 한 번씩 바꿔 접두사가 같은 경로를 건드리지 않는다.
     contents = contents.replace(/\/[^\s`'"<>()[\]]+/g, (token) => {
       const candidate = token.replace(/[.,;:]$/, '').replace(/(?:#.*|:\d+(?::\d+)?)$/, '')
@@ -56,6 +58,12 @@ export function copyWorkerSpec(spec: string, repo: string, worktree: string): st
       const target = [join(root, rel), join(sourceDir, rel), join(sourceDir, 'spec-common.md')].find(fileAt)
       return target ? lead + copy(target) : token
     })
+    if (document?.format === 'frontmatter') {
+      const ref = document.meta.common
+      const candidates = isAbsolute(ref) ? [ref] : [join(root, ref), join(sourceDir, ref)]
+      const target = candidates.filter(fileAt).map((file) => realpathSync(file)).find((file) => file !== real && (inside(file, root) || inside(file, sourceDir)))
+      if (target) contents = updateSpecFrontmatter(contents, ['common'], copy(target))
+    }
     writeFileSync(destination, contents)
     return destination
   }
