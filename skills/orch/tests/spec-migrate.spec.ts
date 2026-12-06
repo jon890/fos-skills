@@ -1,0 +1,189 @@
+// spec-migrate.ts 가 줄 형식 지시서를 같은 실행 값의 YAML 프론트매터 지시서로 바꾸는지 본다.
+// 바꾼 결과는 공용 판독기로 다시 읽어 옛 판독과 같은 브랜치, 보드, 보류, 머지 담당을 내야 한다.
+
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, before, describe, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { migrateSpec } from '../scripts/spec/spec-migrate.ts'
+import { readSpecFrontmatter } from '../scripts/lib/spec-frontmatter.ts'
+import { assignsMergeToHuman, boardIdOf, branchesOf, specHold } from '../scripts/lib/spec.ts'
+import { reserveRequestsOf } from '../scripts/lib/spec-reserve.ts'
+import { reviewPrOfSpec, verifyTargetOfSpec } from '../scripts/lib/review.ts'
+
+const SCRIPT = fileURLToPath(new URL('../scripts/spec/spec-migrate.ts', import.meta.url))
+
+const WORK = `기능 단계: implementation 2/3
+
+# 지시서 전환
+
+공통 지시서: /specs/spec-common.md 를 먼저 읽고 따른다.
+
+보드 항목 id: spec-frontmatter
+브랜치: \`feat/spec-migrate\`
+담당: \`skills/orch/scripts/spec/**\`, \`docs/x.md\`
+허락: push 와 PR 생성(base main)은 사용자가 허락했다.
+worker 선택: \`claude\` \`claude-opus-5-5\` effort \`medium\`. 행: impl-explore. 이유: 전환 도구를 만든다.
+머지 보류: 사용자 확인 대기
+
+## 할 일
+
+루프를 쓴다(스펙: docs/features/spec-frontmatter/spec.md)
+
+1. 도구를 만든다.
+
+\`\`\`
+브랜치: \`example/in-code\`
+\`\`\`
+`
+
+let tmp: string
+before(() => { tmp = realpathSync(mkdtempSync(join(tmpdir(), 'spec-migrate-'))) })
+after(() => rmSync(tmp, { recursive: true, force: true }))
+
+function run(file: string, ...args: string[]) {
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, file, ...args], { encoding: 'utf8' })
+  return { code: done.status, stdout: done.stdout, stderr: done.stderr }
+}
+
+describe('migrateSpec', () => {
+  test('일반 작업 지시서를 바꾸면 프론트매터로 읽히고 브랜치, 보드, 보류, 기능 단계가 옛 판독과 같다', () => {
+    const migrated = migrateSpec(WORK, { permissions: ['push', 'pr-create'] })
+    assert.deepEqual(migrated.problems, [])
+    const read = readSpecFrontmatter(migrated.text!)
+    assert.equal(read.format, 'frontmatter')
+    if (read.format !== 'frontmatter') return
+    assert.deepEqual(branchesOf(migrated.text!), branchesOf(WORK))
+    assert.deepEqual(boardIdOf(migrated.text!), boardIdOf(WORK))
+    assert.equal(specHold(migrated.text!), specHold(WORK))
+    assert.equal(read.meta.common, '/specs/spec-common.md')
+    assert.deepEqual(read.meta.paths, ['skills/orch/scripts/spec/**', 'docs/x.md'])
+    assert.deepEqual(read.meta.worker, { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium', row: 'impl-explore', reason: '전환 도구를 만든다' })
+    assert.deepEqual(read.meta.loop, { spec: 'docs/features/spec-frontmatter/spec.md', stages: 'implementation 2/3' })
+    assert.equal(read.meta.pr_base, 'main')
+    assert.equal(read.title, '지시서 전환')
+  })
+
+  test('본문에서 옛 실행 줄과 공통 지시서 줄은 지우고 코드 블록의 예시와 할 일은 남긴다', () => {
+    const migrated = migrateSpec(WORK, { permissions: [] })
+    const body = migrated.text!.split('---\n').slice(2).join('---\n')
+    const prose = body.split('```')[0]
+    assert.doesNotMatch(prose, /^(?:허락|브랜치|worker 선택|머지 보류|보드 항목 id|공통 지시서|기능 단계):/m)
+    assert.doesNotMatch(body, /^루프를 쓴다/m)
+    assert.match(body, /브랜치: `example\/in-code`/)
+    assert.match(body, /1\. 도구를 만든다\./)
+  })
+
+  test('허락을 주지 않으면 원문에서 추정한 동작을 쓰고 원문과 추정을 함께 알린다', () => {
+    const migrated = migrateSpec(WORK)
+    assert.deepEqual(migrated.meta.permissions, ['push', 'pr-create'])
+    assert.ok(migrated.notes.some((note) => note.startsWith('허락 원문: push 와 PR 생성')))
+  })
+
+  test('PR 생성 허락이 빠지면 base 를 옮기지 않는다', () => {
+    const migrated = migrateSpec(WORK, { permissions: ['push'] })
+    assert.equal(migrated.meta.pr_base, undefined)
+    assert.equal(readSpecFrontmatter(migrated.text!).format, 'frontmatter')
+  })
+
+  test('중간 과정 지시서는 kind pr 과 PR 번호로 바뀐다', () => {
+    const text = WORK.replace('보드 항목 id: spec-frontmatter', '보드 항목 id: spec-frontmatter\n중간 과정: #812 을 이어 맡는다')
+    const read = readSpecFrontmatter(migrateSpec(text, { permissions: ['push'] }).text!)
+    assert.equal(read.format === 'frontmatter' && read.meta.kind, 'pr')
+    assert.equal(read.format === 'frontmatter' && read.meta.pr, 812)
+  })
+
+  test('리뷰 PR 줄이 있는 리뷰 지시서는 보드 줄이 없어도 kind review 로 바뀌고 같은 PR 번호를 읽는다', () => {
+    const text = `# 리뷰\n\n공통 지시서: /specs/spec-common.md\n리뷰 PR: #900\nworker 선택: \`codex\` \`gpt-6\` effort \`high\`. 행: review. 이유: 리뷰한다.\n\n## 할 일\n\n루프 없이: 리뷰만 한다\n`
+    const migrated = migrateSpec(text, { permissions: ['review-comment'] })
+    assert.deepEqual(migrated.problems, [])
+    assert.equal(reviewPrOfSpec(migrated.text!), 900)
+    const read = readSpecFrontmatter(migrated.text!)
+    assert.equal(read.format === 'frontmatter' && read.meta.kind, 'review')
+  })
+
+  test('PR 전 검증 지시서는 kind verify 와 검증 대상 브랜치, 커밋으로 바뀐다', () => {
+    const text = `# 검증\n\nworker 역할: 검증\n검증 대상: \`feat/x\` abc1234\n보드 항목 id: x\n공통 지시서: /specs/spec-common.md\nworker 선택: \`claude\` \`claude-opus-5-5\` effort \`high\`. 행: verify. 이유: 검증한다.\n\n## 할 일\n\n루프 없이: 검증만 한다\n`
+    const migrated = migrateSpec(text, { permissions: [] })
+    assert.deepEqual(migrated.problems, [])
+    assert.deepEqual(verifyTargetOfSpec(migrated.text!), { branch: 'feat/x', head: 'abc1234' })
+  })
+
+  test('사람에게 머지를 맡긴 문장은 merge.by human 으로 옮긴다', () => {
+    const text = WORK.replace('머지 보류: 사용자 확인 대기', '머지는 사람이 한다.')
+    const migrated = migrateSpec(text, { permissions: [] })
+    assert.equal(assignsMergeToHuman(migrated.text!), true)
+    assert.equal(assignsMergeToHuman(text), true)
+  })
+
+  test('번호 예약 요청과 결과 블록은 reserve 로 옮기고 블록은 본문에서 지운다', () => {
+    const text = WORK.replace('머지 보류: 사용자 확인 대기', [
+      '번호 예약: sql core add user table',
+      '<!-- orch-reserved: launch-worker 가 잡은 번호다. 손으로 고치지 않는다 -->',
+      '잡아 준 번호(이 경로로 만들고 스스로 고르지 않는다):',
+      '- sql core add user table: V12 `db/V12__add_user_table.sql`',
+      '<!-- /orch-reserved -->',
+    ].join('\n'))
+    const migrated = migrateSpec(text, { permissions: [] })
+    assert.deepEqual(migrated.problems, [])
+    assert.deepEqual(reserveRequestsOf(migrated.text!).requests, [{ kind: 'sql', module: 'core', name: 'add user table' }])
+    const read = readSpecFrontmatter(migrated.text!)
+    assert.deepEqual(read.format === 'frontmatter' && read.meta.reserve?.results, [{ kind: 'sql', module: 'core', name: 'add user table', label: 'V12', path: 'db/V12__add_user_table.sql' }])
+    assert.doesNotMatch(migrated.text!, /orch-reserved/)
+  })
+
+  test('experiment 줄이 있으면 옮기지 않고 이유를 낸다', () => {
+    const text = WORK.replace('머지 보류: 사용자 확인 대기', 'experiment: cmp. 후보: `claude` `a` effort `low` / `codex` `b` effort `low`.')
+    const migrated = migrateSpec(text)
+    assert.equal(migrated.text, null)
+    assert.ok(migrated.problems.some((problem) => problem.includes('experiment')))
+  })
+
+  test('루프 선택이나 보드 줄이 없으면 무엇을 적을지 알려 주고 바꾸지 않는다', () => {
+    const text = WORK.replace('보드 항목 id: spec-frontmatter\n', '').replace('루프를 쓴다(스펙: docs/features/spec-frontmatter/spec.md)\n', '')
+    const migrated = migrateSpec(text)
+    assert.equal(migrated.text, null)
+    assert.ok(migrated.problems.some((problem) => problem.includes('보드 항목 줄이 없다')))
+    assert.ok(migrated.problems.some((problem) => problem.includes('루프 선택')))
+  })
+})
+
+describe('spec-migrate CLI', () => {
+  test('기본은 미리보기만 내고 파일을 바꾸지 않는다', () => {
+    const file = join(tmp, 'preview.md')
+    writeFileSync(file, WORK)
+    const done = run(file)
+    assert.equal(done.code, 0, done.stderr)
+    assert.match(done.stdout, /^MIGRATE-PREVIEW /)
+    assert.match(done.stdout, /branch: feat\/spec-migrate/)
+    assert.equal(readFileSync(file, 'utf8'), WORK)
+  })
+
+  test('허락 줄이 있는 지시서를 --permissions 없이 쓰려 하면 1 로 멈추고 추정 목록을 예로 보인다', () => {
+    const file = join(tmp, 'need-permissions.md')
+    writeFileSync(file, WORK)
+    const done = run(file, '--write')
+    assert.equal(done.code, 1)
+    assert.match(done.stdout, /--permissions push,pr-create/)
+    assert.equal(readFileSync(file, 'utf8'), WORK)
+  })
+
+  test('--permissions 와 --write 를 주면 파일을 새 형식으로 바꾸고 다시 돌리면 이미 새 형식이라고 알린다', () => {
+    const file = join(tmp, 'write.md')
+    writeFileSync(file, WORK)
+    const done = run(file, '--write', '--permissions', 'push,pr-create,ci-rerun')
+    assert.equal(done.code, 0, done.stdout + done.stderr)
+    const read = readSpecFrontmatter(readFileSync(file, 'utf8'))
+    assert.deepEqual(read.format === 'frontmatter' && read.meta.permissions, ['push', 'pr-create', 'ci-rerun'])
+    assert.match(run(file).stdout, /^MIGRATE-ALREADY /)
+  })
+
+  test('모르는 허락 이름은 사용법 오류 2 로 거절한다', () => {
+    const file = join(tmp, 'bad.md')
+    writeFileSync(file, WORK)
+    assert.equal(run(file, '--permissions', 'merge').code, 2)
+  })
+})
