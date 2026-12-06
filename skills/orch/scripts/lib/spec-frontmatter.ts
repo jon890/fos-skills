@@ -235,19 +235,43 @@ function legacyLines(body: string, bodyLine: number): Diagnostic[] {
   return found.sort((a, b) => a.line - b.line)
 }
 
-const MANAGED_PATH = /(?:\bpr[-_]?(?:body|description)[\w.-]*\.md\b|\bbody\.md\b|(?:^|[\s`"'(/])\.orch\/data\/|\bpaths root\s*\)["']?\/data\/|\bdocs\/features\/[^\s`"']+\/tasks\/|\$(?:\{TMPDIR\}|TMPDIR\b)|\bscratchpad(?:\/|\b)|\borch paths tmp\b)/i
-const WRITE_PATH = /(?:에|아래|안에|로)\s+(?:쓰|쓴|써|두|둔|넣|저장|작성|만들|기록|남기|생성)|(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|자료\s*폴더)\s*(?:파일\s*)?경로\s*(?:[:은는]|=)|(?:^|\s)(?:--out(?:put)?(?:-file)?|>>)\s+/i
-const OUTPUT_ITEM = /PR\s*본문|(?:일회성|임시)\s*파일|계획|자료\s*폴더/i
-const FILE_PATH = /(?:`|["'])(?:(?:[~./]|[^\s`"'<>]+\/)[^\r\n`"'<>]+|[^\s`"'<>]+\.[a-z]{1,6})(?:`|["'])|(?:^|\s)(?:[~.]?\/|[\w.-]+\/)[^\s`"'<>]+/i
+const MANAGED_PATH = /^(?:pr[-_]?(?:body|description)[\w.-]*\.md|body\.md)$|(?:^|\/)\.orch\/data\/|\bpaths root\s*\)\/data\/|\bdocs\/features\/[^\s]+\/tasks\/|\$(?:\{TMPDIR\}|TMPDIR\b)|^scratchpad(?:\/|$)|^\$\(\s*orch paths tmp\s*\)/i
+const OUTPUT_ITEM = /PR\s*본문|(?:일회성|임시)\s*파일|계획(?:서|\s*폴더|을|은|는)|자료\s*폴더/i
+const PATH_VALUE = /^(?:(?:[~./]|[^\s]+\/)\S|[$](?:\{?TMPDIR|\(\s*orch paths (?:tmp|root)\s*\))|scratchpad$)|^[^\s]+\.[a-z0-9]{1,6}$/i
+const QUOTED = /(`+).*?\1|"[^"]*"|'[^']*'|“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』/g
+const DESTINATION = /(?:^|[\s(])(\S+?)\s*(?:아래에|안에|으로|에|로)\s+([\p{L}]+)/gu
+const WRITE_VERB = /^(?:쓰|쓴|써|두|둔|넣|저장|작성|만들|만든|기록|남기|남긴|생성)/
+const EXPLICIT_DESTINATION = /(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|자료\s*폴더)\s*(?:파일\s*)?경로\s*[:은는=]\s*(\S+)|(?:^|\s)(?:--out(?:put)?(?:-file)?|>>)\s+(\S+)/gi
+
+function specifiesOutput(line: string): boolean {
+  const paths: string[] = []
+  const visible = line.replace(QUOTED, (quoted, fence?: string) => {
+    const edge = fence?.length ?? 1
+    const value = quoted.slice(edge, -edge).trim()
+    if (!PATH_VALUE.test(value)) return ' '
+    paths.push(value)
+    return `@${paths.length - 1}@`
+  })
+  const managed = (token: string) => {
+    const ref = /^@(\d+)@$/.exec(token)
+    const path = ref ? paths[Number(ref[1])] : token.replace(/[.,;]+$/, '')
+    if (!PATH_VALUE.test(path)) return false
+    return MANAGED_PATH.test(path) || [...path.matchAll(TEMP_PATH)].length > 0 || OUTPUT_ITEM.test(visible)
+  }
+  for (const match of visible.matchAll(DESTINATION)) {
+    const verb = match[2]
+    const after = visible.slice(match.index + match[0].length)
+    if (WRITE_VERB.test(verb) && !(verb.endsWith('지') && /^\s+(?:않|말)/.test(after)) && managed(match[1])) return true
+  }
+  return [...visible.matchAll(EXPLICIT_DESTINATION)].some(match => managed(match[1] ?? match[2]))
+}
 
 // 출력할 자리를 지시한 줄만 검사한다. 예시와 기존 산출물을 읽는 줄은 그대로 통과한다.
 export function specOutputPaths(spec: Exclude<FrontmatterRead, { format: 'invalid' }>): Diagnostic[] {
   const body = spec.format === 'frontmatter' ? spec.body : spec.text
   const start = spec.format === 'frontmatter' ? spec.bodyLine : 1
   return outsideFences(body.split(/\r?\n/)).flatMap((line, index) => {
-    if (/^\s*(?:>|<!--)/.test(line) || !WRITE_PATH.test(line)) return []
-    const localTemp = [...line.matchAll(TEMP_PATH)].length > 0
-    if (!(MANAGED_PATH.test(line) || localTemp || (OUTPUT_ITEM.test(line) && FILE_PATH.test(line)))) return []
+    if (/^\s*(?:>|<!--)/.test(line) || !specifiesOutput(line)) return []
     return [{ line: start + index, message: '출력 위치는 orch 가 시작 메시지에 안내한다. 지시서에는 만들 파일의 목적이나 이름만 적는다' }]
   })
 }

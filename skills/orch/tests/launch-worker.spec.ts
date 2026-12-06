@@ -1369,6 +1369,15 @@ describe('선택 정책과 영구 이력', () => {
 })
 
 describe('띄우기', () => {
+  function yamlLaunchSpec(task: string): string {
+    return [
+      '---', 'version: 1', 'kind: work', 'branch: feat/fake', `common: "${join(tmp, 'spec-common.md')}"`,
+      'paths: [src/fixture.ts]', 'worker: {agent: codex, model: m, effort: 기본, row: impl-planned, outside: 테스트 조합, reason: 테스트}',
+      'board: {id: work-board-id}', 'loop: {none: 테스트}', 'permissions: [pr-create]', 'pr_base: main',
+      '---', '# 시작 경로 확인', '## 할 일', task,
+    ].join('\n')
+  }
+
   test('새 워크트리를 만들고 첫 지시 줄에 허락을 싣는다', () => {
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     const r = launch(['--repo', tmp, '--name', 'feat', '--base', 'develop', '--run', 'run_x', '--', '--agent', 'codex', '--model', 'm'])
@@ -1382,18 +1391,27 @@ describe('띄우기', () => {
   })
 
   test('새 형식 지시서의 시작 메시지에 허락과 배정한 PR 본문 위치를 함께 싣는다', () => {
-    writeFileSync(spec, [
-      '---', 'version: 1', 'kind: work', 'branch: feat/fake', `common: "${join(tmp, 'spec-common.md')}"`,
-      'paths: [src/fixture.ts]', 'worker: {agent: codex, model: m, effort: 기본, row: impl-planned, outside: 테스트 조합, reason: 테스트}',
-      'board: {id: work-board-id}', 'loop: {none: 테스트}', 'permissions: [pr-create]', 'pr_base: main',
-      '---', '# 시작 경로 확인', '## 할 일', '검증한다.',
-    ].join('\n'))
+    writeFileSync(spec, yamlLaunchSpec('검증한다.'))
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     const r = launch(['--repo', tmp, '--name', 'feat', '--run', 'run_x', '--', '--agent', 'codex', '--model', 'm'])
     assert.equal(r.code, 0, both(r))
     const start = lines('orca orchestration worker-start')[0]
     assert.match(start, /사용자가 다음 동작을 허락했다\. 이 작업의 PR 생성\(base main\)/)
     assert.match(start, /orch paths tmp.*pr-body-new\.md.*data\/work-board-id\//)
+  })
+
+  test('올바르지 않은 YAML이나 직접 지정한 출력 경로는 워크트리를 만들기 전에 거절한다', () => {
+    for (const [body, message] of [
+      ['---\nversion: 1\n', /1: 프론트매터:.*닫는/],
+      [yamlLaunchSpec('PR 본문을 `pr-body-manual.md`에 쓴다.'), /\d+: 작업 경로:/],
+    ] as const) {
+      writeFileSync(spec, body)
+      const result = launch(['--repo', tmp, '--name', 'feat', '--lint-ack', '테스트', '--', ...CODEX])
+      assert.equal(result.code, 5, both(result))
+      assert.match(both(result), message)
+      assert.deepEqual(lines('make'), [])
+      assert.deepEqual(lines('orca orchestration worker-start'), [])
+    }
   })
 
   test('--resume-remote 를 워크트리 만들기에 넘긴다', () => {

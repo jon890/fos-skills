@@ -224,7 +224,7 @@ function followUp(repo: string, pr: OpenPr, base: string, baseSha: string, files
     board: previous.board.none ? { none: previous.board.none } : {},
     loop: { none: '이미 열린 PR 의 충돌을 해결한다' },
     permissions: ['push'],
-    ...(previous.merge?.by ? { merge: { by: previous.merge.by } } : {}),
+    ...(previous.merge ? { merge: previous.merge } : {}),
   }, body) : body
   makeParent(file, repo)
   writeFileSync(file, text, 'utf8')

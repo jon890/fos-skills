@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 
 import { copyRepo, gitEnv, templateRepo, type Repo } from '../../../modules/testkit/git.ts'
 import { notifiedKey } from '../scripts/lib/conflicts.ts'
+import { readSpecFrontmatter } from '../scripts/lib/spec-frontmatter.ts'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/queue/notify-conflicts.ts', import.meta.url))
@@ -369,6 +370,51 @@ describe('끝난 dispatch', () => {
     const path = setupConflict()
     workers({ id: 'ctx_old', status: 'completed', path })
     return path
+  }
+
+  function saveLaunchSpec(worktree: string, { branch = 'feat', permissions = '[push]', malformed = false } = {}) {
+    const common = commonSpec()
+    const spec = join(repo, '.orch/specs/spec-implementation.md')
+    const records = join(repo, '.orch/state/launched-workers')
+    mkdirSync(records, { recursive: true })
+    writeFileSync(join(records, 'ctx_old.json'), JSON.stringify({ dispatch: 'ctx_old', worktree, spec }))
+    writeFileSync(spec, malformed ? '---\nversion: 1\n' : [
+      '---', 'version: 1', 'kind: work', `branch: ${branch}`, `common: ${JSON.stringify(common)}`, 'paths: [a.txt]',
+      'worker: {agent: codex, model: gpt-6.2-sol, effort: low, row: impl-planned, reason: 테스트}',
+      'board: {id: feature}', 'loop: {none: 테스트}', `permissions: ${permissions}`,
+      'merge: {hold: 배포 대기}', '---', '# 충돌 해결 전 구현',
+    ].join('\n'))
+    return common
+  }
+
+  test('YAML로 시작한 충돌 작업에는 같은 워커와 머지 보류를 담은 YAML 후속 지시서를 넘긴다', () => {
+    const common = saveLaunchSpec(setupEnded())
+    const result = notify('--run', 'run_x')
+    const file = join(repo, '.orch/specs/spec-conflict-7.md')
+    assert.ok(existsSync(file), result.both)
+    const spec = readSpecFrontmatter(readFileSync(file, 'utf8'))
+    assert.equal(spec.format, 'frontmatter')
+    if (spec.format === 'frontmatter') {
+      assert.deepEqual([spec.meta.kind, spec.meta.pr, spec.meta.branch, spec.meta.common], ['pr', 7, 'feat', common])
+      assert.equal(spec.meta.worker.agent, 'codex')
+      assert.deepEqual(spec.meta.permissions, ['push'])
+      assert.equal(spec.meta.merge?.hold, '배포 대기')
+    }
+    assert.deepEqual(sent(), [['--dispatch', 'ctx_old', '--spec', file, '--run', 'run_x']])
+  })
+
+  for (const [label, options] of [
+    ['push 허락이 없는 경우', { permissions: '[pr-create]' }],
+    ['지시서의 브랜치가 다른 경우', { branch: 'other' }],
+    ['YAML이 잘못된 경우', { malformed: true }],
+  ] as const) {
+    test(`충돌 후속 지시를 보내지 않는다 (${label})`, () => {
+      saveLaunchSpec(setupEnded(), options)
+      const result = notify('--run', 'run_x')
+      assert.match(result.both, /CONFLICT-ORPHAN/)
+      assert.deepEqual(sent(), [])
+      assert.deepEqual(specFiles(), [])
+    })
   }
 
   test('후속 지시서를 써서 --body 없이 --spec 으로 보내고 resumed 로 pr-conflict 를 낸다', () => {

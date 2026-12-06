@@ -112,10 +112,20 @@ describe('작업에 배정하는 파일 위치', () => {
   })
 
   test('출력 위치를 직접 정하면 새 지시서만 막고 읽기와 예시는 허용한다', () => {
-    const readOnly = [...BODY, '- `.orch/data/old/plan/a.md`를 읽는다.', '> PR 본문을 `pr-body-ex.md`에 쓴다.', '```md', 'PR 본문은 `pr-body-ex.md`에 쓴다.', '```']
+    const readOnly = [
+      ...BODY,
+      '- `.orch/data/old/plan/a.md`를 읽는다.',
+      '- `docs/features/x/tasks/plan1/`은 그대로 두고 결과를 검증한다.',
+      '- `PR 본문은 $TMPDIR/body.md 에 쓴다`처럼 적지 않는다.',
+      '- “PR 본문은 $TMPDIR/body.md 에 쓴다”처럼 적지 않는다.',
+      '- PR 본문에 쓴다: 변경 요약과 `README.md` 링크.',
+      '- PR 본문은 `pr-body-now.md`에 쓰지 않는다.',
+      '> PR 본문을 `pr-body-ex.md`에 쓴다.',
+      '```md', 'PR 본문은 `pr-body-ex.md`에 쓴다.', '```',
+    ]
     assert.doesNotThrow(() => specInstruction('/spec.md', doc(HEAD, readOnly), true))
     const output = '- PR 본문은 `pr-body-new.md`에 쓴다.'
-    for (const line of [output, '- 계획을 tasks/next/에 둔다.']) {
+    for (const line of [output, '- 계획을 tasks/next/에 둔다.', '- PR 본문을 `draft.md`로 만든다.', '- 자료 폴더는 `.orch/data/project/`에 남긴다.']) {
       const input = doc(HEAD, [...readOnly, line])
       assert.throws(() => specInstruction('/spec.md', input, true), new RegExp(`/spec.md:${input.split('\n').length}: 작업 경로`))
     }

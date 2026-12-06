@@ -324,8 +324,16 @@ test('CI 재실행이 허락된 워크트리는 자기 PR의 실패 작업만 �
     pr: { ...prWith([checkRun('Tests', 1, 10, 'COMPLETED', 'FAILURE')]), headRefName: 'w', isCrossRepository: false },
     jobs: { 10: { run_attempt: 1 } }, runs: { 1: runOf(1, 'completed') }, logs: { 10: FAILED_LOG },
   })
-  writeSpec('[push, pr-create]')
-  assert.match(c.run(['--rerun'], tree).stdout, /^REFUSED .*ci-rerun/)
+  for (const permissions of ['[push, pr-create]', '[]']) {
+    writeSpec(permissions)
+    const denied = c.run(['--rerun'], tree)
+    assert.equal(denied.status, 1, denied.stderr)
+    assert.match(denied.stdout, /^REFUSED .*ci-rerun/)
+  }
+  writeFileSync(spec, '브랜치: `w`\n허락: push 와 실패한 CI 작업 재실행을 허락했다.\n')
+  const legacy = c.run(['--rerun'], tree)
+  assert.equal(legacy.status, 1, legacy.stderr)
+  assert.match(legacy.stdout, /^REFUSED .*ci-rerun/)
   assert.deepEqual(c.gotCalls(), [])
 
   writeSpec('[ci-rerun]')
