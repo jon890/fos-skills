@@ -151,6 +151,21 @@ test('루프 재시작 뒤 같은 PID 를 쓴 다른 프로세스는 앞 실행�
   assert.deepEqual(launchWaits(repo), [])
 })
 
+test('재시도 시간 상한에 닿으면 시작 여부를 확인하라고 알린다', async () => {
+  await admitLaunch(repo, request('slow'))
+  process.env.ORCH_CAPACITY_FORCE = 'open'
+  const notices: string[] = []
+  await retryLaunchWaits(repo, 'run_a', {
+    notify: (_run, kind) => { notices.push(kind); return { ok: true, id: 'sent' } },
+    replay: async () => {
+      await editLaunchWaits(repo, (rows) => { rows[0].claimedAt = Date.now() })
+      return { code: 124, stdout: '', stderr: '', timedOut: true }
+    },
+  })
+  assert.deepEqual(notices, ['LAUNCH-WAIT-UNKNOWN'])
+  assert.deepEqual(launchWaits(repo), [])
+})
+
 test('맥 상태 강제 전환에서 CLI가 대기하고 루프가 시작 경계까지 다시 진행한다', async () => {
   const fixture = (name: string, content: string) => {
     const file = join(root, name)

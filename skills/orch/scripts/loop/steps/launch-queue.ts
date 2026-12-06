@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { editLaunchWaits, launchClaimActive, launchWaits, REPLAY_ID, WAIT_NOTICE_MS, type LaunchWait } from '../../lib/launch-queue.ts'
 import { observe } from '../../lib/machine-capacity.ts'
 import { pathOf } from '../../lib/paths.ts'
-import { NO_LIMIT_MS, runAsync, scriptCommand } from '../../lib/proc.ts'
+import { runAsync, scriptCommand } from '../../lib/proc.ts'
 import { acquireQueueLock, releaseQueueLock } from '../../lib/queue-lock.ts'
 import { notifyRun } from '../../lib/run-notice.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
@@ -15,6 +15,12 @@ const workerScripts = {
   resume: fileURLToPath(new URL('../../worker/resume-worker.ts', import.meta.url)),
 }
 
+const RETRY_TIMEOUT_MS = 60 * 60_000
+const unknownOutcome = {
+  kind: 'LAUNCH-WAIT-UNKNOWN',
+  text: '앞 실행의 결과를 받지 못했다. worker 목록에서 시작 여부를 확인한다.',
+}
+
 function replay(row: LaunchWait) {
   return runAsync(scriptCommand(workerScripts[row.command], row.args), {
     cwd: row.cwd,
@@ -23,7 +29,7 @@ function replay(row: LaunchWait) {
       ORCH_RELAUNCH_TURN: row.relaunch?.turn,
       ORCH_RELAUNCH_PROVIDER_CHANGED: row.relaunch?.providerChanged ? '1' : undefined,
     },
-    timeoutMs: NO_LIMIT_MS, group: true,
+    timeoutMs: RETRY_TIMEOUT_MS, group: true,
   })
 }
 
@@ -66,7 +72,7 @@ export async function retryLaunchWaits(
     if (head.claimedAt !== undefined) {
       if (launchClaimActive(head)) return
       // 앞 실행이 이미 worker 를 띄웠을 수 있다. 자동으로 같은 요청을 다시 실행하지 않는다.
-      head.outcome = { kind: 'LAUNCH-WAIT-UNKNOWN', text: '앞 실행의 결과를 받지 못했다. worker 목록에서 시작 여부를 확인한다.' }
+      head.outcome = unknownOutcome
     } else {
       if (!(await (deps.observe ?? observe)()).open) return
       const result = await (deps.replay ?? replay)(head)
@@ -78,6 +84,7 @@ export async function retryLaunchWaits(
         kind: verdict ? 'LAUNCH-WAIT-STARTED' : 'LAUNCH-WAIT-FAILED',
         text: verdict ?? ([result.stdout.trim(), result.stderr.trim()].filter(Boolean).join('\n').slice(-4000) || `종료 코드 ${result.code}`),
       }
+      if (!verdict && result.timedOut && current.claimedAt !== undefined) head.outcome = unknownOutcome
     }
     await update(head.id, (entry) => { entry.outcome = head.outcome })
     await sendOutcome(head)
