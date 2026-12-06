@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { classify, compileHeavy, findWatched, launchArgv, Queue, QOS_ARGS, weightOf } from '../scripts/slot/heavy-slot.ts'
+import { classify, compileHeavy, findWatched, launchArgv, overrideNow, Queue, QOS_ARGS, weightOf } from '../scripts/slot/heavy-slot.ts'
 import { DEFAULT_HOLD_MAX_SEC, holdMaxSec, overHeld } from '../scripts/lib/heavy-hold.ts'
 import type { Heavy } from '../scripts/slot/heavy-slot.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
@@ -739,12 +739,43 @@ describe('맥 상태 방식의 자리 잡기', () => {
     assert.equal((await b.claimMachine(true)).ok, true)
   })
 
-  test('기다리는 등록이 없을 때 반납하면 허용량이 남은 잡힌 무게로 준다', async () => {
+  test('기다림 없이 반납한 자리는 2분 동안 남아 다음 검사가 기다리지 않고, 지나면 줄어든다', async () => {
     const a = queue(101)
     await a.register(false)
     assert.equal((await a.claimMachine(true)).ok, true)
     await a.cleanup()
-    assert.equal(allowance().capacity, 0)
+    assert.deepEqual(allowance(), { capacity: 1, raisedAt: T, warmUntil: T + 120_000 })
+    now = T + 30_000
+    const b = queue(102)
+    await b.register(false)
+    assert.deepEqual(await b.claimMachine(true), { ok: true, head: true }, '이어받기는 2분을 기다리지 않는다')
+    await b.cleanup()
+    now = T + 30_000 + 120_000
+    const c = queue(103)
+    const d = queue(104)
+    await c.register(false)
+    await d.register(false)
+    assert.equal((await c.claimMachine(true)).ok, true, '기한이 지나도 raisedAt 에서 2분이 지나 늘릴 수 있다')
+    assert.deepEqual(await d.claimMachine(true), { ok: false, why: 'queue', head: true }, '남겨 둔 자리는 하나뿐이다')
+  })
+
+  test('같은 워크트리 규칙으로만 막힌 앞 검사는 뒤 검사의 늘리기를 막지 않는다', async () => {
+    const holder = queue(100, 1, { worktree: '/w/a' })
+    await holder.register(false)
+    assert.equal((await holder.claimMachine(true)).ok, true)
+    const same = queue(101, 1, { worktree: '/w/a' })
+    const other = queue(102, 1, { worktree: '/w/b' })
+    await same.register(false)
+    await other.register(false)
+    now = T + 120_000
+    assert.deepEqual(await same.claimMachine(true), { ok: false, why: 'queue', head: true })
+    assert.deepEqual(await other.claimMachine(true), { ok: true, head: true })
+  })
+
+  test('30분 넘기기는 닫힌 까닭이 cpu 일 때만 쓴다', () => {
+    assert.equal(overrideNow(true, 'cpu'), true)
+    assert.equal(overrideNow(true, 'memory'), false)
+    assert.equal(overrideNow(false, 'cpu'), false)
   })
 
   test('앞에 기다리는 무거운 검사를 뒤의 가벼운 검사가 앞지르지 않는다', async () => {
@@ -880,6 +911,7 @@ describe('낮은 등급과 부른 쪽 감시', () => {
     assert.deepEqual(findWatched(rows('claude --plugin-dir x'), 10), { pid: 7, label: 'claude' })
     assert.deepEqual(findWatched(rows('/usr/local/bin/codex exec'), 10), { pid: 7, label: 'codex' })
     assert.deepEqual(findWatched(rows('node /opt/lib/node_modules/@anthropic-ai/claude-code/cli.js'), 10), { pid: 7, label: 'claude' })
+    assert.deepEqual(findWatched(rows('node --max-old-space-size=4096 /opt/lib/node_modules/@anthropic-ai/claude-code/cli.js'), 10), { pid: 7, label: 'claude' })
     assert.deepEqual(findWatched(rows('/sbin/launchd-child'), 10), { pid: 8, label: 'orch 를 부른 프로세스' })
     assert.equal(findWatched([{ pid: 10, ppid: 1, command: 'node heavy-slot.ts' }], 10), null)
   })

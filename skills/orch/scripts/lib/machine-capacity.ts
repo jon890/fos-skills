@@ -19,6 +19,7 @@
 // 파일(머신 폴더 lib/machine.ts 의 capacity/, 잠금 capacity/lock 아래에서만 쓴다)
 //     samples.json  최근 3분 표본 [{ at, boot, busy, idle }]. 부팅 시각이 지금과 다른 표본은 버린다(재부팅하면 누적값이 처음부터 다시 센다)
 //     state.json    { open, changedAt, reason, lastSampleAt }
+//     last.json     직전 판단 { at, observed }. 3초 안에 다시 부르면 재지 않고 이것을 낸다
 //     log.jsonl     판단마다 { at, open, reason, cpuIdlePct, memFreePct, load1, windowSec } 한 줄. 하루 지난 줄은 한 시간에 한 번 지운다
 //     깨진 파일은 지우고 닫힘에서 다시 시작한다. 잘못 열리는 쪽보다 늦게 열리는 쪽이 안전하다
 //
@@ -45,6 +46,8 @@ export const STALE_SEC = 120
 const KEEP_SEC = 180
 const LOG_KEEP_MS = 24 * 3600 * 1000
 const LOG_PRUNE_MS = 3600 * 1000
+// 직전 판단을 다시 쓰는 시간. 검사 대기열은 5초마다 부른다
+const REUSE_MS = 3000
 
 function threshold(name: string, fallback: number): number {
   const value = Number(process.env[name])
@@ -157,6 +160,9 @@ export async function observe(now = Date.now(), deps: Deps = {}): Promise<Observ
     const t = (deps.cpuTimes ?? cpuTimes)()
     return { at, boot: (deps.boot ?? (() => Math.floor((Date.now() - uptime() * 1000) / 10_000) * 10))(), busy: t.busy, idle: t.idle }
   }
+  // 대기 중인 검사 여럿이 짧은 간격으로 부르면 직전 판단을 그대로 쓴다. 기다리는 검사 수만큼 프로세스가 늘지 않게 한다
+  const recent = readJson<{ at: number; observed: Observed }>(join(dir, 'last.json'))
+  if (recent && typeof recent.at === 'number' && now >= recent.at && now - recent.at < REUSE_MS && recent.observed) return recent.observed
   let samples = await locked(lock, () => addSample(dir, take(now)))
   let at = now
   if (samples.length < 2) {
@@ -179,6 +185,7 @@ export async function observe(now = Date.now(), deps: Deps = {}): Promise<Observ
     writeFileSync(stateFile, JSON.stringify(next))
     const observed: Observed = { open: next.open, reason: next.reason, cpuIdlePct: Math.round(idlePct), memFreePct, load1: Math.round(load1 * 10) / 10, windowSec: Math.round(windowSec) }
     writeLog(dir, at, observed)
+    writeFileSync(join(dir, 'last.json'), JSON.stringify({ at, observed }))
     return observed
   })
 }
