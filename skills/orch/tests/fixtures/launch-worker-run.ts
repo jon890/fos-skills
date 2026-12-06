@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { main, reportError } from '../../scripts/worker/launch-worker.ts'
 import { main as specLine } from '../../scripts/spec/spec-line.ts'
 import { main as specLint } from '../../scripts/spec/spec-lint.ts'
-import { runAsync, scriptCommand } from '../../scripts/lib/proc.ts'
+import { runAsync, scriptCommand, withRunAsync } from '../../scripts/lib/proc.ts'
 import type { RunResult } from '../../scripts/lib/proc.ts'
 import { createStatefulRun } from './stateful-run.ts'
 import { resetEntry } from './entry-reset.ts'
@@ -55,7 +55,8 @@ export async function serve(argv: string[]): Promise<number> {
   resetEntry()
   // 실제 진입점처럼 main 이 던진 오류는 reportError 가 출력과 종료 코드로 바꾼다
   try {
-    return await main(argv, statefulRun, asyncRun)
+    // lib 이 runAsync 를 직접 부르는 Orca 조회(ownership.ts 등)도 가짜 orca 를 같은 프로세스에서 평가한다
+    return await withRunAsync(asyncRun, () => main(argv, statefulRun, asyncRun))
   } catch (error) {
     process.exitCode = undefined
     reportError(error)
@@ -64,7 +65,7 @@ export async function serve(argv: string[]): Promise<number> {
 }
 
 if (import.meta.main || (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
-  main(process.argv.slice(2), statefulRun, asyncRun).then(
+  withRunAsync(asyncRun, () => main(process.argv.slice(2), statefulRun, asyncRun)).then(
     (code) => { process.exitCode = code },
     reportError,
   )

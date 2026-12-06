@@ -10,8 +10,8 @@ import { Console } from 'node:console'
 import { createRequire } from 'node:module'
 import { isAbsolute } from 'node:path'
 import { Writable } from 'node:stream'
-import { runProcess } from '../../scripts/lib/proc.ts'
-import type { RunOptions, Runner } from '../../scripts/lib/proc.ts'
+import { runAsync, runProcess } from '../../scripts/lib/proc.ts'
+import type { AsyncRunner, RunOptions, RunResult, Runner } from '../../scripts/lib/proc.ts'
 
 const require = createRequire(import.meta.url)
 const bodies = new Map<string, Function>()
@@ -20,21 +20,33 @@ type Options = {
 }
 
 export function createStatefulRun(options: Options): Runner {
-  return (argv: string[], opts: RunOptions = {}) => {
+  const evaluate = createEvaluator(options)
+  return (argv: string[], opts: RunOptions = {}) => evaluate(argv, opts) ?? runProcess(argv, opts)
+}
+
+// runAsync 용(proc.ts 의 withRunAsync). 같은 프로세스에서 평가할 수 없는 명령은 runAsync 로 실제로 띄운다
+export function createStatefulAsyncRun(options: Options): AsyncRunner {
+  const evaluate = createEvaluator(options)
+  return async (argv: string[], opts: RunOptions = {}) => evaluate(argv, opts) ?? runAsync(argv, opts)
+}
+
+// 같은 프로세스에서 평가할 수 없으면 undefined 다
+function createEvaluator(options: Options): (argv: string[], opts: RunOptions) => RunResult | undefined {
+  return (argv: string[], opts: RunOptions) => {
     const env = { ...process.env, ...opts.env }
     for (const key of Object.keys(env)) if (env[key] === undefined) delete env[key]
     const command = options.resolveCommand(argv, env)
-    if (!command) return runProcess(argv, opts)
-    if (!isAbsolute(command)) return runProcess(argv, opts)
+    if (!command) return undefined
+    if (!isAbsolute(command)) return undefined
     let source: string
     try {
       fs.accessSync(command, fs.constants.X_OK)
       source = fs.readFileSync(command, 'utf8')
     } catch {
-      return runProcess(argv, opts)
+      return undefined
     }
     const shebang = source.split('\n', 1)[0]
-    if (shebang !== `#!${process.execPath}` && shebang !== '#!/usr/bin/env node') return runProcess(argv, opts)
+    if (shebang !== `#!${process.execPath}` && shebang !== '#!/usr/bin/env node') return undefined
     let stdout = ''
     let stderr = ''
     const exited = Symbol('fake-exit')

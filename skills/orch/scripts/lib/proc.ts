@@ -19,6 +19,9 @@
 //
 // scriptCommand 는 명령끼리 부를 때 확장자로 인터프리터를 고른다. 규칙은 그 함수 위 주석이 소유한다.
 //
+// 테스트는 withRun(run 용)과 withRunAsync(runAsync 용)로 실행 함수를 바꿔 넣는다. 가짜 orca 같은 동기 가짜를 같은 프로세스에서
+// 평가해 node 를 새로 띄우지 않게 하려는 것이다. lib 이 runAsync 를 직접 불러도(ownership.ts 의 Orca 조회) 주입을 거친다.
+//
 // runInherit 는 자식의 stdin, stdout, stderr 를 이 프로세스의 것으로 물려준다. 출력을 모으지 않아 자식이 쓰는 대로 바로 나간다.
 // 옛 명령이 subprocess.run 을 캡처 없이 부르던 자리(send-to-worker 의 nudge-worker, launch-worker)에 쓴다.
 // 진행 줄이 자식이 끝난 뒤에 몰려 나오면 코디네이터가 그동안 멈춘 것으로 본다.
@@ -171,7 +174,9 @@ function overflow(stdout: string, stderr: string, maxBuffer: number): RunResult 
 }
 
 export type Runner = (argv: string[], opts?: RunOptions) => RunResult
+export type AsyncRunner = (argv: string[], opts?: RunOptions) => Promise<RunResult>
 const runners = new AsyncLocalStorage<Runner>()
+const asyncRunners = new AsyncLocalStorage<AsyncRunner>()
 const deadlines = new AsyncLocalStorage<number>()
 
 export class RunDeadline extends Error {}
@@ -196,6 +201,12 @@ function deadlineTimeout(opts: RunOptions): number | undefined {
 // 주입한 실행 함수는 이 호출에서 시작한 비동기 흐름에만 적용한다.
 export function withRun<T>(runner: Runner, action: () => T): T {
   return runners.run(runner, action)
+}
+
+// runAsync 용 주입이다. withRun 과 같게 이 호출에서 시작한 비동기 흐름에만 적용한다.
+// 주입한 함수 안에서 다시 부른 runAsync 는 주입을 거치지 않고 실제 명령을 띄운다(주입한 함수가 모르는 명령을 넘기는 자리).
+export function withRunAsync<T>(runner: AsyncRunner, action: () => T): T {
+  return asyncRunners.run(runner, action)
 }
 
 export function run(argv: string[], opts: RunOptions = {}): RunResult {
@@ -235,7 +246,11 @@ export function runProcess(argv: string[], opts: RunOptions = {}): RunResult {
 
 export async function runAsync(argv: string[], opts: RunOptions = {}): Promise<RunResult> {
   const timeoutMs = deadlineTimeout(opts)
-  const result = await runAsyncProcess(argv, timeoutMs === undefined ? opts : { ...opts, timeoutMs, group: true }, timeoutMs !== undefined)
+  const next = timeoutMs === undefined ? opts : { ...opts, timeoutMs, group: true }
+  const injected = asyncRunners.getStore()
+  const result = injected
+    ? await asyncRunners.exit(() => injected(argv, next))
+    : await runAsyncProcess(argv, next, timeoutMs !== undefined)
   if (timeoutMs !== undefined && result.timedOut) throw new RunDeadline()
   return result
 }
