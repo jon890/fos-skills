@@ -59,7 +59,9 @@ export type AutoMergeConfig = {
   blockedAfterSec: number
 }
 
-const BLOCKED_AFTER_SEC = 3600
+// migrations.blocked_after_sec, queue.auto_merge 가 없을 때의 값. 설정 검사표(core/config-schema.ts)가 같은 상수로 기본값을 보여 준다
+export const DEFAULT_BLOCKED_AFTER_SEC = 3600
+export const DEFAULT_AUTO_MERGE = false
 export const REVIEW_CONFIG_KEYS: readonly string[] = ['trusted_bots', 'request_after_sec', 'gate_request_after_sec', 'review_checks', 'review_workflows']
 // 리뷰 댓글 문구로 판정하던 옛 키. 있어도 읽지 않고 orch-doctor 가 알린다(머리 주석의 「judgeReview」)
 export const LEGACY_REVIEW_KEYS: readonly string[] = ['pass', 'block', 'require', 'feature_head', 'fixed_after_block', 'fallback']
@@ -189,7 +191,7 @@ export function autoMergeConfig(config: Config): AutoMergeConfig {
   const queue = section<Record<string, unknown>>(config, 'queue', QUEUE_KEYS)
   const migrations = section<Record<string, unknown>>(config, 'migrations', MIGRATIONS_KEYS)
 
-  const enabled = queue.auto_merge ?? false
+  const enabled = queue.auto_merge ?? DEFAULT_AUTO_MERGE
   if (typeof enabled !== 'boolean') throw new ConfigError('설정 파일의 queue.auto_merge 는 true 나 false 여야 한다')
 
   const { review, ignored: ignoredReviewKeys } = queue.auto_review === undefined ? { review: null, ignored: [] } : reviewRule(queue.auto_review)
@@ -204,7 +206,7 @@ export function autoMergeConfig(config: Config): AutoMergeConfig {
 
   const before = migrations.before === undefined ? null : stringMap(migrations.before, 'migrations.before')
 
-  const blockedAfterSec = migrations.blocked_after_sec ?? BLOCKED_AFTER_SEC
+  const blockedAfterSec = migrations.blocked_after_sec ?? DEFAULT_BLOCKED_AFTER_SEC
   if (typeof blockedAfterSec !== 'number' || !Number.isFinite(blockedAfterSec) || blockedAfterSec <= 0) {
     throw new ConfigError('설정 파일의 migrations.blocked_after_sec 는 양수여야 한다')
   }

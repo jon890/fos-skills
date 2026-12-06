@@ -166,6 +166,24 @@ async function locate(argv: string[]): Promise<{ dir: string } | { code: number 
   return { dir: hopped ? OWN_SCRIPTS : record.scriptsDirOf(chosen.bundle) }
 }
 
+// 설정 참고 파일(<orch 루트>/config.reference.jsonc)을 고른 번들의 기본값에 맞춘다. 새 꼴 명령만 부른다.
+// --machine 호출은 저장소 파일을 다루지 않아 건너뛴다. 저장소는 명령의 --repo, 없으면 작업 폴더다.
+// orch 루트가 없는 저장소에는 만들지 않는다. 확인과 갱신 규칙은 그 번들의 lib/config-reference-stamp.ts 가 소유하고,
+// 그 파일이 없는 옛 번들이면 건너뛴다. 실패해도 명령은 그대로 돈다
+async function refreshReference(dir: string, args: string[]): Promise<void> {
+  if (args.includes('--machine')) return
+  const module = join(dir, 'lib', 'config-reference-stamp.ts')
+  if (!existsSync(module)) return
+  const at = args.findIndex((a) => a === '--repo' || a.startsWith('--repo='))
+  const given = at < 0 ? undefined : args[at] === '--repo' ? args[at + 1] : args[at].slice('--repo='.length)
+  try {
+    const stamp = (await import(pathToFileURL(module).href)) as { refreshInChild: (repo: string, scriptsDir: string) => unknown }
+    stamp.refreshInChild(given ? resolve(workDir(), given) : workDir(), dir)
+  } catch (e) {
+    err(`orch: 설정 참고 파일을 확인하지 못했다: ${(e as Error).message}`)
+  }
+}
+
 // 첫 `--` 앞의 `--full` 을 모두 뗀다. 있었는지를 함께 낸다
 function stripFull(args: string[]): { args: string[]; full: boolean } {
   const cut = args.indexOf('--')
@@ -254,6 +272,7 @@ async function main(argv: string[]): Promise<number> {
       return 2
     }
     if (filled.note) err(filled.note)
+    await refreshReference(dir, commands.beforeDashes(filled.args))
     const env = context.contextEnv(filled.sources)
     if (env) childEnv.ORCH_CONTEXT = env
     if (!resolved.command.passthrough) childEnv.ORCH_OUTPUT = stripped.full ? 'full' : 'short'
