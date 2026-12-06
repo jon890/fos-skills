@@ -1,0 +1,36 @@
+// SessionStart hook: orca 래퍼(scripts/guard/orca)를 Bash 의 PATH 맨 앞에 두고, 세션 작업 디렉터리를 ORCH_SESSION_CWD 로 적는다.
+//
+// Claude Code 는 SessionStart hook 이 CLAUDE_ENV_FILE 에 적은 export 줄을 이후 Bash 명령마다 먼저 읽는다.
+// 그래서 하위 스크립트가 평소처럼 `orca` 를 불러도 래퍼가 multi-mac-policy 로 인자를 판정한다.
+// 머신 정책이 없는 맥에도 둔다. PreToolUse 훅은 명령 글자만 보므로 펼친 뒤에야 보이는 원격 지정은 래퍼가 막는다.
+// 래퍼는 교차 맥이 아닌 호출을 정책 파일을 읽지 않고 넘긴다.
+// 이 hook 은 무엇이 실패해도 세션 시작을 막지 않는다.
+
+import { appendFileSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+export const GUARD_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'guard')
+
+const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`
+
+export function envLines(cwd: string | null, dir = GUARD_DIR): string {
+  const path = `case ":$PATH:" in *:${quote(dir)}:*) ;; *) export PATH=${quote(dir)}:"$PATH" ;; esac\n`
+  return cwd ? `${path}export ORCH_SESSION_CWD=${quote(cwd)}\n` : path
+}
+
+function sessionCwd(): string | null {
+  try {
+    const data = JSON.parse(readFileSync(0, 'utf8')) as { cwd?: unknown }
+    return typeof data.cwd === 'string' && data.cwd ? data.cwd : null
+  } catch {
+    return null
+  }
+}
+
+const target = process.env.CLAUDE_ENV_FILE
+try {
+  if (target) appendFileSync(target, envLines(sessionCwd()))
+} catch {
+  // 적지 못하면 PreToolUse 훅만 남는다. multi-mac-check 가 FAIL 로 알린다
+}

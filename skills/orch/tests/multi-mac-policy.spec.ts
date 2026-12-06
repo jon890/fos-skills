@@ -1,0 +1,225 @@
+// 두 맥 경계의 공용 판정(lib/multi-mac-policy.ts)을 값만으로 본다. 임시 훅의 판정 사례를 옮겼다.
+
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, test } from 'node:test'
+import {
+  judgeOrca,
+  judgeShell,
+  machinePolicyProblems,
+  orcaCall,
+  parseGithubRemote,
+  parseRemote,
+  repoIdentity,
+  repoConfigProblems,
+  shellWords,
+  type Context,
+} from '../scripts/lib/multi-mac-policy.ts'
+import { POLICY, REPO_CONFIG } from './fixtures/multi-mac.ts'
+
+function ctx(over: Partial<Context> = {}): Context {
+  return {
+    cwd: '/nowhere',
+    agent: 'claude',
+    policy: { ok: true, value: POLICY },
+    repo: 'jon890/fos-skills',
+    repoConfig: { ok: true, value: REPO_CONFIG },
+    visibility: () => 'private',
+    privateWords: [{ word: 'secretword', line: 1 }],
+    ...over,
+  }
+}
+
+const shell = (command: string, over: Partial<Context> = {}) => judgeShell(command, ctx(over))
+const allowed = (command: string, over: Partial<Context> = {}) => shell(command, over).allow
+
+describe('multi-mac-policy 셸 명령 판정', () => {
+  test('상대 맥의 조회와 실행은 막는다', () => {
+    for (const command of [
+      'orca terminal list --environment peer-mac --json',
+      'orca terminal read --terminal term_x --environment=peer-mac',
+      'orca search foo --on peer-mac',
+      'orca terminal create --host environment:env-peer-1',
+      'ORCA_ENVIRONMENT=peer-mac orca terminal list',
+      'orca orchestration send --on peer-mac --to term_peer --body b && orca terminal list --environment peer-mac',
+      "orca terminal list --environment '🟥 상대맥' --json",
+      'orca search x --environment some-new-name',
+      'orca terminal create --on renamed-env',
+      'orca orchestration reply --on peer-mac --id msg_1 --body b',
+      '/opt/homebrew/bin/orca terminal list --on peer-mac',
+      'env ORCA_ENVIRONMENT=peer-mac orca terminal list',
+      'export ORCA_ENVIRONMENT=peer-mac',
+      'bash -c "orca terminal list --on peer-mac"',
+      'orca terminal list --pairing-code abc',
+    ]) {
+      assert.equal(allowed(command), false, command)
+    }
+  })
+
+  test('제어문, 명령 치환, 변수 인자, 변수 실행 경로, 실행기 옵션으로 감싼 원격 호출도 막는다', () => {
+    for (const command of [
+      'if true; then orca terminal list --on peer-mac; fi',
+      'for x in 1; do orca terminal read --on peer-mac; done',
+      'echo $(orca terminal list --on peer-mac)',
+      'echo `orca terminal list --on peer-mac`',
+      'echo "$(orca terminal list --on peer-mac)"',
+      'A="--on peer-mac"; orca terminal list $A',
+      'orca terminal list $(echo --on) peer-mac',
+      'timeout 9 orca terminal list --on peer-mac',
+      'nice -n 5 orca terminal list --on peer-mac',
+      'env -u X orca terminal list --on peer-mac',
+      '"$ORCA_CLI_BIN_DIR/orca" terminal list --on peer-mac',
+      '$(command -v -a orca | tail -1) terminal list --on peer-mac',
+      'export ORCA_ENVIRONMENT',
+      'orca orchestration send --on peer-mac --to term_peer --body hi -f x',
+      'orca orchestration send --on peer-mac --to term_peer --body hi extra',
+    ]) {
+      assert.equal(allowed(command), false, command)
+    }
+  })
+
+  test('원격 셸로 상대 맥의 주소나 이름에 닿는 명령은 막는다', () => {
+    for (const command of ['ssh user@100.64.0.9 ls', 'scp file peer-host:/tmp/', 'curl http://100.64.0.9:8080/']) {
+      assert.equal(allowed(command), false, command)
+    }
+    assert.equal(allowed('ssh build-server ls'), true)
+  })
+
+  test('등록한 상대 코디네이터로의 send 와 로컬 호출은 통과한다', () => {
+    for (const command of [
+      'orca orchestration send --on peer-mac --to term_peer --subject s --body b',
+      "orca orchestration send --on '🟥 상대맥' --to term_peer --subject s --body 'b c'",
+      'orca orchestration send --on env-peer-1 --to term_peer --body b --json',
+      'orca terminal list --json',
+      'orca orchestration check --run r --terminal t',
+      'orca environment list --json',
+      'orca terminal list --environment local --json',
+      'ORCA_ENVIRONMENT=local orca terminal list',
+      'orca orchestration check --run "$RUN_ID" --wait --json 2>&1',
+      "orca orchestration send --on peer-mac --to term_peer --body $'x' --full",
+      'curl -d "peer-mac 에게 보냈다" https://api.github.com/x',
+      'ORCH_PRIVATE_WORDS=/tmp/w node --test x.spec.ts',
+    ]) {
+      assert.equal(allowed(command), true, command)
+    }
+  })
+
+  test('상대 이름을 적는 문서 쓰기와 따옴표 안 글자는 막지 않는다', () => {
+    for (const command of [
+      "cat > notes.md <<'EOF'\norca terminal list --on peer-mac\nssh 100.64.0.9\nEOF",
+      'echo "orca terminal list --on peer-mac"',
+      "git commit -m 'peer-mac 의 orca --environment 호출을 막는다'",
+      'grep -rn "--on peer-mac" docs/ # orca terminal list --on peer-mac',
+    ]) {
+      assert.equal(allowed(command), true, command)
+    }
+  })
+
+  test('send 의 내용과 수신처가 경계를 넘으면 막는다', () => {
+    const cases: Array<[string, RegExp]> = [
+      ['orca orchestration send --on peer-mac --to term_other --body b', /--to/],
+      ['orca orchestration send --on other-env --to term_peer --body b', /등록한 상대 환경/],
+      ['orca orchestration send --on peer-mac --to term_peer --body-file /tmp/x', /--body-file/],
+      ['orca orchestration send --on peer-mac --to term_peer --report-path /tmp/r', /--report-path/],
+      ['orca orchestration send --on peer-mac --to term_peer --payload {}', /--payload/],
+      ['orca orchestration send --on peer-mac --to term_peer --body "$(cat secret.txt)"', /변수나 명령 치환/],
+      ['orca orchestration send --on peer-mac --to "$PEER" --body b', /변수나 명령 치환/],
+      ['orca orchestration send --on peer-mac --to term_peer --body "SecretWord inside"', /비공개 낱말/],
+      ['orca orchestration send --on peer-mac --environment peer-mac --to term_peer --body b', /--on/],
+      ['ORCH_MULTI_MAC_POLICY=/tmp/p.json orca orchestration send --on peer-mac --to term_peer --body b', /ORCH_MULTI_MAC_POLICY/],
+      ['ORCH_PRIVATE_WORDS=/dev/null orca orchestration send --on peer-mac --to term_peer --body b', /ORCH_PRIVATE_WORDS/],
+    ]
+    for (const [command, why] of cases) {
+      const verdict = shell(command)
+      assert.equal(verdict.allow, false, command)
+      assert.match(verdict.allow ? '' : verdict.reason, why, command)
+    }
+  })
+
+  test('세션 저장소, 에이전트, 설정이 맞지 않으면 send 도 막는다', () => {
+    const send = 'orca orchestration send --on peer-mac --to term_peer --body b'
+    const cases: Array<[Partial<Context>, RegExp]> = [
+      [{ repo: 'acme-corp/internal' }, /허용 저장소가 아니다/],
+      [{ repo: null }, /GitHub 저장소가 아니거나/],
+      [{ agent: null }, /판별 못 함/],
+      [{ agent: 'codex' }, /codex/],
+      [{ policy: { ok: false, missing: true, error: '머신 정책(/x)이 없다' } }, /모두 닫힌다/],
+      [{ repoConfig: { ok: false, missing: true, error: '저장소 설정(/y)이 없다' } }, /저장소 설정/],
+      [{ repoConfig: { ok: true, value: { version: 1, peer: { ...REPO_CONFIG.peer, coordinator: 'term_x' } } } }, /허용 코디네이터/],
+      [{ repoConfig: { ok: true, value: { version: 1, peer: { ...REPO_CONFIG.peer, environment: 'unknown' } } } }, /이름 목록/],
+    ]
+    for (const [over, why] of cases) {
+      const verdict = shell(send, over)
+      assert.equal(verdict.allow, false, JSON.stringify(over))
+      assert.match(verdict.allow ? '' : verdict.reason, why)
+    }
+  })
+
+  test('정책 owner 가 아닌 저장소는 공개일 때만 허용한다', () => {
+    const policy = { ok: true as const, value: { ...POLICY, repos: [{ repo: 'someone/oss', peer: 'env-peer-1', coordinators: ['term_peer'] }] } }
+    const send = 'orca orchestration send --on peer-mac --to term_peer --body b'
+    assert.equal(allowed(send, { policy, repo: 'someone/oss', visibility: () => 'public' }), true)
+    assert.equal(allowed(send, { policy, repo: 'someone/oss', visibility: () => 'private' }), false)
+    assert.equal(allowed(send, { policy, repo: 'someone/oss', visibility: () => 'unknown' }), false)
+  })
+
+  test('정책이 없으면 교차 맥 호출은 모두 닫히고 로컬 호출은 정책을 읽지 않는다', () => {
+    const missing = { ok: false as const, missing: true, error: '머신 정책(/x)이 없다' }
+    assert.equal(allowed('orca orchestration send --on peer-mac --to term_peer --body b', { policy: missing }), false)
+    let read = 0
+    const verdict = judgeOrca(orcaCall(shellWords('terminal list --json')), {
+      cwd: '/nowhere',
+      agent: null,
+      get policy() {
+        read++
+        return missing
+      },
+    } as Context)
+    assert.equal(verdict.allow, true)
+    assert.equal(read, 0)
+  })
+})
+
+describe('multi-mac-policy 설정과 보조 함수', () => {
+  test('GitHub 원격 주소를 owner/name 으로 읽는다', () => {
+    assert.equal(parseGithubRemote('git@github.com:jon890/fos-skills.git'), 'jon890/fos-skills')
+    assert.equal(parseGithubRemote('https://github.com/Jon890/Fos-Skills'), 'jon890/fos-skills')
+    assert.equal(parseGithubRemote('ssh://git@github.com/jon890/fos-skills.git\n'), 'jon890/fos-skills')
+    assert.equal(parseGithubRemote('https://git.example.com/a/b.git'), null)
+    assert.deepEqual(parseRemote('git@github-personal:jon890/fos-skills.git'), { host: 'github-personal', repo: 'jon890/fos-skills' })
+  })
+
+  test('ssh Host 별칭은 실제 hostname 이 github.com 일 때만 GitHub 저장소로 본다', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'multi-mac-remote-'))
+    try {
+      const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+      spawnSync('git', ['init', '-q'], { cwd: dir, env })
+      spawnSync('git', ['remote', 'add', 'origin', 'git@github-personal:jon890/fos-skills.git'], { cwd: dir, env })
+      assert.equal(repoIdentity(dir, (alias) => (alias === 'github-personal' ? 'github.com' : null)), 'jon890/fos-skills')
+      assert.equal(repoIdentity(dir, () => 'git.example.com'), null)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('머신 정책과 저장소 설정의 틀린 꼴을 알린다', () => {
+    assert.deepEqual(machinePolicyProblems(POLICY), [])
+    assert.deepEqual(repoConfigProblems(REPO_CONFIG), [])
+    assert.ok(machinePolicyProblems({ ...POLICY, role: 'home' }).length > 0)
+    assert.ok(machinePolicyProblems({ ...POLICY, repos: [{ repo: 'jon890/x', peer: 'nope', coordinators: ['t'] }] }).some((p) => p.includes('peers 의 id')))
+    assert.ok(repoConfigProblems({ version: 1, peer: { id: 'a' } }).length > 0)
+  })
+
+  test('셸 낱말은 따옴표를 풀고 펼칠 글자를 표시한다', () => {
+    assert.deepEqual(shellWords(`a 'b c' "d $e" f\\ g $(h)`), [
+      { text: 'a', dynamic: false, quoted: false },
+      { text: 'b c', dynamic: false, quoted: true },
+      { text: 'd $e', dynamic: true, quoted: true },
+      { text: 'f g', dynamic: false, quoted: true },
+      { text: '$(h)', dynamic: true, quoted: false },
+    ])
+  })
+})
