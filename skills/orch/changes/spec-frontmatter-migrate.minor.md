@@ -1,4 +1,0 @@
-- `orch spec migrate <지시서>` 가 줄 형식 지시서를 같은 실행 값의 YAML 프론트매터 지시서로 바꾼다. 허락 줄이 있으면 `--permissions` 로 동작을 명시해야 쓴다.
-- 저장소 설정 `worker.require_frontmatter` 를 켜면 처음 띄우는 줄 형식 지시서의 시작을 막는다. 띄운 기록이 있는 지시서는 경고만 낸다.
-- `orch spec sync-common` 이 옛 틀 그대로인 PR 생성 허락과 PR 본문 위치 항목을 새 형식 안내로 바꾼다. 저장소가 바꾼 항목은 수동 확인으로 남긴다.
-- `orch spec sync-common` 의 마지막 줄 `SYNC-FRONTMATTER` 가 공통 지시서 사본의 전환 상태를 알린다.
