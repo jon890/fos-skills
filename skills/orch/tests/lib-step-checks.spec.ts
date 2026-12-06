@@ -216,6 +216,21 @@ test('할 일 끝내기가 실패하면 다음 틱에 다시 부른다', async (
   assert.equal(c.runs.length, 1)
 })
 
+test('마지막 단계의 통과로 끝난 decide 항목도 할 일 끝내기를 다시 부르고 기록을 지킨다', async (t) => {
+  const c = setup(t)
+  c.put(c.item({ status: 'decide', details: [{ text: STEP, done: false }] }))
+  c.setFinishOk(false)
+  await c.tick()
+  assert.equal(c.row().status, 'done')
+  assert.equal((Object.values(c.state())[0] as Json).followup, 'pending')
+  c.setFinishOk(true)
+  c.at(T0 + MIN)
+  await c.tick()
+  assert.deepEqual(c.finished, [12, 12])
+  assert.equal((Object.values(c.state())[0] as Json).followup, 'done')
+  assert.equal(c.runs.length, 1, '끝난 항목의 명령은 다시 돌리지 않는다')
+})
+
 test('다른 저장소가 띄운 항목은 건너뛰고, 그 저장소가 남긴 실행 기록은 지우지 않는다', async (t) => {
   const c = setup(t)
   const key = `${realpathSync(c.board)}#a#${new Date(T0).toISOString()}`

@@ -1,7 +1,7 @@
 // 배포 뒤 확인(docs/features/board-follow/design.md 「배포 뒤 확인」)의 루프 실행. 상주 루프의 보통 틱이 다음 단계 알림 바로 앞에서 부른다(loop/steps/step-checks.ts).
 // 명령 허용, 통과, 재시도 시간의 규칙은 core/step-check.ts 가 소유한다. 정의는 보드 항목의 checks 칸(board.ts 의 「배포 뒤 확인」)이다.
 //
-// 대상: 끝나지 않은 항목의 열린 단계에 붙은 정의. 맡는 저장소는 사건 대기와 같다(lib/wait-events.ts 의 itemOwners).
+// 대상: 끝나지 않은 항목의 열린 단계에 붙은 정의. 끝난 항목은 할 일 끝내기 재시도만 하고 기록을 지키며 명령은 돌리지 않는다. 맡는 저장소는 사건 대기와 같다(lib/wait-events.ts 의 itemOwners).
 //   다른 저장소가 맡는 항목은 건너뛴다. 맡을 저장소가 없으면(홈 보드) 돌리지 않고 한 번 알린다.
 // 판정 순서(정의마다):
 //   1. 정의가 잘못됐거나(core/step-check.ts 의 checkDefProblem), 단계 글이 붙일 때와 다르거나, 루프가 돌리지 않을 명령(checkCommand)이면
@@ -115,7 +115,8 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
   const board = boardPath(repo)
   const file = stepChecksFile(repo)
   if (!existsSync(board)) return result
-  const items = readBoard(board).filter((item) => item.status !== 'done' && stepChecksOf(item as Record<string, unknown>).length > 0)
+  // 끝난 항목도 읽는다. 마지막 단계의 통과로 항목이 done 이 되면(decide 항목) 할 일 끝내기 재시도와 기록이 남아야 한다. 명령은 돌리지 않는다
+  const items = readBoard(board).filter((item) => stepChecksOf(item as Record<string, unknown>).length > 0)
   if (!items.length && !existsSync(file)) return result
   const nowMs = () => (deps.now ?? Date.now)()
   const iso = () => new Date(nowMs()).toISOString()
@@ -150,6 +151,7 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
         if (record.passed && record.followup === 'pending' && pr !== null) pendingFollowups.push({ key, pr, id })
         continue
       }
+      if (item.status === 'done') continue
       // 통과로 끝낸 단계를 사람이 다시 열었으면 처음부터 다시 센다. 그대로 두면 표시만 남고 아무도 돌리지 않는다
       if (record.passed) {
         record = records[key] = emptyRecord()
