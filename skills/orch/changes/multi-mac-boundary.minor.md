@@ -1,0 +1,4 @@
+- 두 맥 경계 훅을 더한다. Claude 의 Bash 에서 `local` 이 아닌 `--on`, `--environment`, `--host environment:`, `--pairing-code`, `ORCA_ENVIRONMENT` 가 든 orca 호출은 허용 저장소의 세션에서 등록한 상대 코디네이터로 보내는 `orchestration send` 만 통과한다. 상대 맥의 이름이나 주소로 가는 `ssh` 같은 원격 셸도 막는다.
+- 호환성: 머신 정책 `~/.config/orch/multi-mac.json` 이 없는 맥에서는 원격 orca 호출(`--environment <서버>` 포함)을 모두 거부한다. 로컬 호출은 그대로다.
+- 세션 시작 때 orca 래퍼를 Bash 의 PATH 맨 앞에 두어 하위 스크립트와 orch 내부의 orca 호출도 같은 판정을 거친다. 로컬 호출은 정책을 읽지 않고 넘긴다.
+- `scripts/guard/multi-mac-check.ts` 로 정책, 저장소 설정, 래퍼 설치와 허용, 차단 판정을 점검한다. 설정과 확인 절차는 `references/multi-mac.md` 에 있다.
