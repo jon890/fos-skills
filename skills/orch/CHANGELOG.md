@@ -1,5 +1,11 @@
 # CHANGELOG: orch
 
+## 0.59.0 (2026-12-07)
+
+- 지시서 프론트매터에 모델 비교 실험을 담는 `experiment` 칸(`name`, `candidates`)을 더했다. 줄 형식 `experiment:` 줄과 같은 값으로 읽고, `orch spec migrate` 가 그 줄도 옮긴다. 새로 띄우는 지시서에서는 두 형식 모두 거절한다.
+- 비교 리뷰 틀(`templates/spec-compare-review.md`)을 YAML 프론트매터 형식으로 바꿨다. `worker.require_frontmatter` 를 켠 저장소에서도 숨긴 리뷰 지시서를 그대로 띄운다.
+- push 나 PR 생성을 허락하지 않은 `work` 지시서는 `paths` 없이 읽는다. 파일을 고치지 않는 리뷰 지시서에 담당 경로를 지어내지 않게 한다.
+
 ## 0.58.2 (2026-12-07)
 
 - 새 형식 지시서에 `PR 본문은 pr-body-x.md 에 쓰지 않는다.` 같은 부정문을 적어도 작업 경로 오류로 막지 않는다. 부정 뒤에 새 위치를 지정한 줄은 계속 막는다.
