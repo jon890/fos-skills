@@ -167,6 +167,87 @@ test('꼴이 틀린 REQ·DECISION ID 는 건너뛰지 않고 draft 와 확인 �
   }
 })
 
+function lineNo(text: string, needle: string): number {
+  const found = text.split('\n').findIndex((line) => line.includes(needle))
+  assert.ok(found >= 0, needle)
+  return found + 1
+}
+
+test('한 줄에 붙은 요구사항·결정 행과 머리 행과 다른 칸 수는 줄 번호와 함께 실패한다', () => {
+  const cases = [
+    VALID_REQ.replace(
+      '| DECISION2 | 반복 응답 | 200 | 작성자 | 기존 멱등 관례 |',
+      '| DECISION2 | 반복 응답 | 200 | 작성자 | 기존 멱등 관례 || DECISION3 | 추가 | 유지 | 작성자 | 근거 |',
+    ),
+    VALID_REQ.replace(
+      '| REQ2 | 멱등성 | 반복해도 부작용 없음 |',
+      '| REQ2 | 멱등성 | 반복해도 부작용 없음 || REQ3 | 추가 | 조건 |',
+    ),
+    VALID.replace(
+      '| D2 | 반복 응답 | 200 | 작성자 | 기존 멱등 관례 |',
+      '| D2 | 반복 응답 | 200 | 작성자 | 기존 멱등 관례 || D3 | 추가 | 유지 | 작성자 | 근거 |',
+    ),
+    VALID.replace(
+      '| R2 | 멱등성 | 반복해도 부작용 없음 |',
+      '| R2 | 멱등성 | 반복해도 부작용 없음 || R3 | 추가 | 조건 |',
+    ),
+  ]
+  for (const spec of cases) {
+    const r = check(feature(spec), SPEC, '--draft')
+    assert.equal(r.code, 1, r.stdout)
+    const line = spec.split('\n').find((row) => row.includes('||')) ?? ''
+    assert.match(r.stdout, new RegExp(`${lineNo(spec, '||')}행: 표 칸 수가 머리 행과 다르다`))
+    assert.match(r.stdout, new RegExp(`${lineNo(spec, '||')}행: 한 줄에 다음 표 행이 붙었다\\(${line.match(/\|\|\s*(?:DECISION|REQ|D|R)[1-9][0-9]*\s*\|/)?.[0].replace(/[|]/g, '\\|')}\\)`))
+  }
+  for (const [spec, needle] of [
+    [VALID_REQ.replace('| DECISION2 | 반복 응답 | 200 | 작성자 | 기존 멱등 관례 |', '| DECISION2 | 반복 응답 | 200 | 작성자 | 기존 멱등 관례 | 더 |'), '더 |'],
+    [VALID_REQ.replace('| REQ2 | 멱등성 | 반복해도 부작용 없음 |', '| REQ2 | 멱등성 |'), '멱등성 |'],
+  ] as const) {
+    const r = check(feature(spec), SPEC, '--draft')
+    assert.equal(r.code, 1, r.stdout)
+    assert.match(r.stdout, new RegExp(`${lineNo(spec, needle)}행: 표 칸 수가 머리 행과 다르다`))
+    assert.doesNotMatch(r.stdout, /한 줄에 다음 표 행이 붙었다/)
+  }
+})
+
+test('인라인 코드와 이스케이프한 파이프는 칸 수로 세지 않고 코드 블록의 붙은 행은 통과한다', () => {
+  const passes = [
+    VALID_REQ.replace('| REQ1 | 권한 | 타 사용자는 거부 |', '| REQ1 | `a|b` 권한 | 타 사용자는 `x|y` 거부 |'),
+    VALID_REQ.replace('| REQ1 | 권한 | 타 사용자는 거부 |', '| REQ1 | ``a|b`` 권한 | 타 사용자는 거부 |'),
+    VALID_REQ.replace('| REQ1 | 권한 | 타 사용자는 거부 |', '| REQ1 | a \\| b 권한 | 타 사용자는 거부 |'),
+    VALID_REQ.replace(
+      '| DECISION2 | 반복 응답 | 200 | 작성자 | 기존 멱등 관례 |',
+      '| DECISION2 | `|| DECISION9 |` 예시 | 200 | 작성자 | 기존 멱등 관례 |',
+    ),
+    VALID_REQ.replace(
+      '## 결정\n',
+      '## 결정\n```md\n| DECISION9 | 예시 | 예시 | 예시 | 예시 || DECISION8 | 예시 | 예시 | 예시 | 예시 |\n```\n',
+    ),
+  ]
+  for (const spec of passes) assert.equal(check(feature(spec), SPEC).code, 0, spec)
+
+  const design = DESIGN.replace('| REQ1 | 작업 모듈이 권한을 검사한다 |', '| REQ1 | `a|b` 를 검사한다 |')
+    .replace(
+      '| REQ2 | 조건부 상태 갱신을 사용한다 |',
+      '| REQ2 | 조건부 상태 갱신을 사용한다 || REQ3 | 다른 방법 |',
+    )
+  const requirement = check(designRepo(VALID_REQ, design), SPEC, '--design', DESIGN_PATH, '--draft')
+  assert.equal(requirement.code, 1, requirement.stdout)
+  assert.match(requirement.stdout, new RegExp(`${lineNo(design, '|| REQ3')}행: 한 줄에 다음 표 행이 붙었다`))
+
+  const decisions = '| ID | 결정 | 답 | 누가 | 근거 |\n| --- | --- | --- | --- | --- |\n| DECISION1 | 저장소 | 기존 DB | 작성자 | 관례 || DECISION2 | 추가 | 유지 | 작성자 | 근거 |'
+  const decisionDesign = DESIGN.replace('없음: 기존 구조를 유지한다.', decisions)
+  const decision = check(designRepo(VALID_REQ, decisionDesign), SPEC, '--design', DESIGN_PATH, '--draft')
+  assert.equal(decision.code, 1, decision.stdout)
+  assert.match(decision.stdout, new RegExp(`${lineNo(decisionDesign, '|| DECISION2')}행: 표 칸 수가 머리 행과 다르다`))
+
+  const nested = decisionDesign.split('\n').slice(1).map((row) => (row.startsWith('## ') ? `### ${row.slice(3)}` : row)).join('\n')
+  const inline = `${VALID_REQ}\n## 기술 설계\n${nested}`
+  const embedded = check(feature(inline), SPEC, '--design', SPEC, '--draft')
+  assert.equal(embedded.code, 1, embedded.stdout)
+  assert.match(embedded.stdout, new RegExp(`${lineNo(inline, '|| DECISION2')}행: 한 줄에 다음 표 행이 붙었다`))
+})
+
 test('올바른 스펙과 위임한 결정은 통과한다', () => {
   assert.equal(check(feature(), SPEC).code, 0)
   assert.equal(check(feature(VALID.replace('| 작성자 |', '| 작성자(위임) |')), SPEC).code, 0)
