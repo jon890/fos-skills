@@ -140,7 +140,7 @@ import { confirmProblem, splitLines } from '../lib/spec-confirm.ts'
 import { duplicateRuleHeads } from './sync-common.ts'
 import { CONDITIONAL_RULES, outsideFences, retiredRuleHint, ruleBodies, ruleIssues, sameBody, type RuleBody } from '../lib/common-rules.ts'
 import { specHold } from '../lib/auto-merge.ts'
-import { featureStageLineHead, parseFeatureStages } from '../core/feature-stages.ts'
+import { featureStageLineHead, ORDER, parseFeatureStagesWithError } from '../core/feature-stages.ts'
 import { featureSpecTarget, featureStageLine, taskFirstLine } from '../lib/spec.ts'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -674,8 +674,10 @@ function featureStageErrors(spec: Spec): string[] {
   const first = taskFirstLine(text)
   if (!first || featureSpecTarget(first.text) === null) return []
   const stage = featureStageLine(text)
-  if (stage && parseFeatureStages(stage.text)) return []
-  return [`${spec.name}:${stage?.line ?? first.line}: 단계: 지시서 머리에 \`기능 단계: implementation 1/1\` 처럼 PR 이 맡는 단계를 순서대로 적는다`]
+  const parsed = parseFeatureStagesWithError(stage?.text ?? '')
+  if ('stages' in parsed) return []
+  const invalid = parsed.invalidToken ? ` \`${parsed.invalidToken}\`에서 막혔다.` : ''
+  return [`${spec.name}:${stage?.line ?? first.line}: 단계:${invalid} 허용하는 단계 이름은 ${ORDER.join(', ')}이다. 지시서 머리에 PR이 맡는 단계를 순서대로 적고 공백으로 구분한다. 예) \`기능 단계: implementation 1/1 verify\``]
 }
 
 // 머리 주석의 「보드」 가운데 붙일 항목 찾기와 시작 단계 대조. 보드 파일을 읽지 못하면 보지 않는다
