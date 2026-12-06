@@ -1,4 +1,5 @@
-- `orch board claim <항목>` 으로 보드 항목에 연결한 GitHub 이슈를 맡는다. 이슈에 맡음 댓글과 담당자를 달고, 거의 동시에 맡아 진 쪽은 자기 댓글에 양보를 적고 실패한다. `--check` 는 댓글 없이 판정만 해 보드의 맡은 쪽 표시를 맞추고 차이를 알린다. `orch board unclaim <항목>` 은 놓음 댓글을 단다.
-- 이슈를 연결한 항목은 이 맥이 맡았고 넘기는 중이 아닐 때만 worker 를 띄운다. 맡은 쪽이 없거나 다른 쪽이 맡았거나 확인하지 못하면 `CLAIM-REFUSED` 로 멈춘다. 이슈 없는 항목은 그대로다.
-- `orch board handoff <항목> --on <환경> --summary <글>` 로 push 한 브랜치의 기능을 등록한 상대 맥에 넘긴다. `orch board handoff --sync` 가 받은편지함의 인계 요청과 회신을 처리해 받는 맥의 보드 등록, 맡음, 회신과 보내는 맥의 원본 정리를 이어 간다.
-- 호환성: 맡음과 인계는 머신 정책 `~/.config/orch/multi-mac.json` 에 `self`(이 맥의 id, name) 칸이 있어야 쓴다. 칸이 없어도 경계 판정은 그대로다.
+- `orch board claim <항목>` 이 보드 항목에 연결한 GitHub 이슈에 맡음 댓글과 담당자를 단다. 거의 동시에 맡아 진 쪽은 양보를 적고 실패한다. `--check` 는 판정만 해 보드 표시를 맞춘다.
+- `orch board unclaim <항목>` 은 놓음 댓글을 단다. 이슈를 연결한 항목은 이 맥이 맡았을 때만 worker 를 띄우고 아니면 `CLAIM-REFUSED` 로 멈춘다.
+- `orch board handoff <항목> --on <환경> --summary <글>` 이 push 한 브랜치의 기능을 등록한 상대 맥에 넘긴다.
+- `orch board handoff --sync` 가 인계 요청과 회신을 처리해 받는 맥의 등록, 맡음, 회신과 보내는 맥의 원본 정리를 이어 간다.
+- 호환성: 맡음과 인계는 머신 정책에 `self`(이 맥의 id, name) 칸이 있어야 쓴다. 없어도 경계 판정은 그대로다.
