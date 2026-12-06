@@ -74,6 +74,8 @@ describe('multi-mac-policy 셸 명령 판정', () => {
       '"$ORCA_CLI_BIN_DIR/orca" terminal list --on peer-mac',
       '$(command -v -a orca | tail -1) terminal list --on peer-mac',
       'export ORCA_ENVIRONMENT',
+      '>/dev/null /opt/homebrew/bin/orca terminal list --on peer-mac',
+      '2> err.log orca search x --on peer-mac',
       'cat <<EOF\n$(/opt/homebrew/bin/orca terminal list --on peer-mac)\nEOF',
       "cat > note.md <<-END\n'`orca search x --on peer-mac`'\nEND",
       'ORCA_ENVIRONMENT="peer-mac" /opt/homebrew/bin/orca terminal list',

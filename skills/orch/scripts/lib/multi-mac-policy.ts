@@ -448,7 +448,11 @@ export function shellFindings(command: string, depth = 0): ShellFinding[] {
     while (head < words.length) {
       const w = words[head]
       const m = ASSIGN.exec(w.text)
-      if (m && isAssign(w)) env[m[1]] = { text: m[2], dynamic: w.dynamic }
+      // 명령 앞의 리다이렉션(>/dev/null, 2> err, <in)은 실행 파일이 아니다. 대상이 붙지 않았으면 다음 낱말도 건너뛴다
+      const redirect = !w.quoted && /^\d*(?:[<>]{1,2}|&>>?|[<>]&)/.exec(w.text)
+      if (redirect) {
+        if (redirect[0] === w.text) head++
+      } else if (m && isAssign(w)) env[m[1]] = { text: m[2], dynamic: w.dynamic }
       else if (!PREFIXES.has(w.text)) break
       head++
     }
