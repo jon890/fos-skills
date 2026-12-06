@@ -174,10 +174,11 @@ afterEach(async () => {
   for (const child of spawned.splice(0)) {
     if (typeof child.pid === 'number' && child.exitCode === null && child.signalCode === null) killPid(child.pid)
   }
-  if (state && typeof state.pid === 'number' && state.pid !== process.pid && pidAlive(state.pid)) killPid(state.pid)
+  // 서버에서 돈 --foreground --once 는 loop.json 에 서버 pid 를 남긴다. 서버는 다음 테스트도 쓰므로 끄지 않는다
+  if (state && typeof state.pid === 'number' && state.pid !== process.pid && state.pid !== server.pid() && pidAlive(state.pid)) killPid(state.pid)
   const marked = pidsMatching(repo)
   for (const pid of marked) killPid(pid)
-  const watched = [...(state && typeof state.pid === 'number' ? [state.pid] : []), ...marked]
+  const watched = [...(state && typeof state.pid === 'number' && state.pid !== server.pid() ? [state.pid] : []), ...marked]
   await waitDead(watched, 2_000)
   rmSync(tmp, { recursive: true, force: true })
 })
@@ -260,12 +261,16 @@ function board(): void {
   write(join(repo, '.omc', 'board.json'), '{"items": []}\n')
 }
 
-// --tick 호출은 파일마다 하나 띄운 서버에서 돈다. 첫 --tick 과 preload, --start, --foreground 는 실제로 띄운다(수명, 잠금, 신호를 본다)
+// --tick 과 --foreground --once 호출은 파일마다 하나 띄운 서버에서 돈다. 호출마다 node 를 띄우고 루프 모듈을 읽는 시간을 줄인다.
+// 첫 --tick, preload, --start, 계속 도는 --foreground, real 을 준 --foreground --once 는 실제로 띄운다(수명, 잠금, 신호, 프로세스마다 새 모듈 상태를 본다).
+// 서버에서 돈 --once 는 loop.json 과 잠금에 서버 pid 를 남기고 모듈 상태를 다음 호출로 넘긴다. 아래 테스트는 real 을 쓴다.
+// 프로세스마다 새 메모리 상태를 기대하며 --once 를 여러 번 부르는 테스트, --once 뒤 같은 테스트에서 --start, --status, --stop 을 부르는 테스트.
 const server = scriptServer(FUNCTION_SCRIPT)
 let tickSpawned = false
 
-function loop(args: string[], extra: NodeJS.ProcessEnv = {}): Result {
-  if (args.includes('--tick') && !extra.NODE_OPTIONS && tickSpawned) {
+function loop(args: string[], extra: NodeJS.ProcessEnv = {}, real = false): Result {
+  const served = !real && !extra.NODE_OPTIONS && (args.includes('--tick') ? tickSpawned : args.includes('--foreground') && args.includes('--once'))
+  if (served) {
     const r = server.call(['--repo', repo, ...args], { env: { ...env, ...extra }, cwd: tmp })
     return { code: r.code, stdout: r.stdout, stderr: r.stderr }
   }
@@ -279,8 +284,8 @@ function loop(args: string[], extra: NodeJS.ProcessEnv = {}): Result {
   return { code: done.status, stdout: done.stdout, stderr: done.stderr }
 }
 
-function once(extra: NodeJS.ProcessEnv = {}, args: string[] = ['--run', 'r']): Result {
-  const r = loop([...args, '--foreground', '--once'], extra)
+function once(extra: NodeJS.ProcessEnv = {}, args: string[] = ['--run', 'r'], real = false): Result {
+  const r = loop([...args, '--foreground', '--once'], extra, real)
   assert.equal(r.code, 0, r.stdout + r.stderr)
   return r
 }
@@ -792,7 +797,8 @@ describe('정리와 보드 동기화', () => {
 
   test('finish.run, finish.specs_dir 를 정리에 넘기고 다른 finish 키가 있어도 돈다. loop.json 에 last_tick, alive_at 을 쓴다', () => {
     config({ finish: { run: 'run_cfg', specs_dir: 'specs/here', deploy_workflow: 'deploy.yml' } })
-    once({}, [])
+    // 끝난 뒤 루프 프로세스와 잠금이 남지 않는지 보므로 실제로 띄운다
+    once({}, [], true)
     assert.deepEqual(argsOf('sweep'), [['--repo', repo, '--kill-holders', '--remote-branches', '--apply', '--run', 'run_cfg', '--specs-dir', 'specs/here']])
     const state = loopState() ?? {}
     assert.equal(state.run, 'run_cfg')
@@ -1529,7 +1535,7 @@ describe('--start, --status, --stop', () => {
   test('살아 있는 루프의 잠금이 있으면 --foreground 도 4 다', async (t) => {
     const pid = await fakeLoop(t)
     write(orchFile('state', 'loop.lock'), String(pid))
-    const r = loop(['--run', 'r', '--foreground', '--once'])
+    const r = loop(['--run', 'r', '--foreground', '--once'], {}, true)
     assert.equal(r.code, 4, r.stdout + r.stderr)
     assert.equal(r.stdout.trim(), `LOOP-RUNNING ${pid} run=-`)
     assert.equal(argsOf('sweep').length, 0)
@@ -1539,7 +1545,7 @@ describe('--start, --status, --stop', () => {
     // 죽은 루프의 pid 를 다른 프로세스가 받은 경우다. sleep 의 명령줄에는 orch-loop 가 없다
     const other = await otherProcess()
     write(orchFile('state', 'loop.lock'), String(other))
-    const r = once()
+    const r = once({}, undefined, true)
     assert.doesNotMatch(r.stdout, /LOOP-RUNNING/)
     assert.equal(argsOf('sweep').length, 1)
     assert.ok(!existsSync(orchFile('state', 'loop.lock')), '잠금을 풀지 않았다')
@@ -1551,7 +1557,7 @@ describe('--start, --status, --stop', () => {
     // ps 가 성공하면 위 테스트처럼 회수되는 프로세스다
     const other = await otherProcess()
     write(orchFile('state', 'loop.lock'), String(other))
-    const r = loop(['--run', 'r', '--foreground', '--once'], failingPs())
+    const r = loop(['--run', 'r', '--foreground', '--once'], failingPs(), true)
     assert.equal(r.code, 4, r.stdout + r.stderr)
     assert.equal(r.stdout.trim(), `LOOP-RUNNING ${other} run=-`)
     assert.equal(argsOf('sweep').length, 0)
@@ -1570,7 +1576,7 @@ describe('--start, --status, --stop', () => {
   test('죽은 pid 의 잠금은 회수하고 돈다', () => {
     const done = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' })
     write(orchFile('state', 'loop.lock'), done.stdout)
-    once()
+    once({}, undefined, true)
     assert.equal(argsOf('sweep').length, 1)
     assert.ok(!existsSync(orchFile('state', 'loop.lock')))
   })
@@ -1854,7 +1860,7 @@ test('업무 CLI 실패 간격은 틱 프로세스를 다시 띄워도 이어진
   const cli = join(tmp, 'dooray')
   write(cli, '#!/usr/bin/env node\nconsole.error("offline"); process.exit(1)\n'); chmodSync(cli, 0o755)
   for (const tick of [1, 2]) {
-    const result = once({ DOORAY_BIN: cli })
+    const result = once({ DOORAY_BIN: cli }, undefined, true)
     assert.equal(result.code, 0, result.stdout + result.stderr)
   }
   const log = readFileSync(orchFile('state/loop.log'), 'utf8')
