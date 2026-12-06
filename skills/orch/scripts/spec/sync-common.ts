@@ -1,6 +1,6 @@
 // 공통 지시서의 표지 항목을 설치된 틀에 맞춘다. 기본은 항목별 diff, --apply 만 파일을 쓴다.
 // 사용법: orch spec sync-common [--repo DIR] [--specs-dir DIR] [--apply]
-// 틀과 첫 줄이 같은 표지 없는 항목은 갱신하고, 나머지 항목과 keep 표지는 보존한다. 자리표시자 값이 있는 낡은 항목은 추측하지 않고 수동 확인으로 남긴다.
+// 틀과 첫 줄이 같은 표지 없는 항목은 갱신하고(검증 줄은 표지만 붙인다), 나머지 항목과 keep 표지는 보존한다. 자리표시자 값이 있는 낡은 항목은 추측하지 않고 수동 확인으로 남긴다.
 // 출력: SYNC-ADD/UPDATE 뒤 항목 diff, SYNC-KEEP, SYNC-MANUAL, 정보 줄 SYNC-UNTAGGED-MISSING 과 SYNC-COPY-ONLY, SYNC-PREVIEW/APPLIED/UNCHANGED.
 // 종료 코드: 0 성공(미리보기 포함), 1 수동 확인 필요(안전한 항목은 적용), 2 인자 또는 파일 오류.
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
@@ -12,6 +12,7 @@ import { bundleRoot } from '../lib/bundle.ts'
 import { atomicWrite } from '../lib/fs.ts'
 import { CONDITIONAL_RULES, outsideFences, retiredRuleHint, ruleBodies, ruleIssues, ruleMarks, sameBody } from '../lib/common-rules.ts'
 import { pathOf, requireMigrated } from '../lib/paths.ts'
+import { withFileLock } from '../../../../modules/file-lock.ts'
 
 // 목록 기호와 표지를 제외한 첫 줄로 옛 항목과 중복을 찾는다. 코드 예시는 제외한다.
 function ruleHead(line: string): string {
@@ -88,6 +89,18 @@ export function untaggedDrift(copy: string, template: string): string[] {
     ...untaggedHeads(copy).filter(({ no, head }) => !filled.has(no) && !templatePatterns.some((pattern) => pattern.test(head)))
       .map(({ no, head }) => `SYNC-COPY-ONLY 사본 ${no}줄: ${head}`),
   ]
+}
+
+// 검증 줄(틀의 verify 표지 항목)의 머리. 저장소가 명령을 채우고 뒤에 문장을 덧붙여도 앞부분은 같다.
+const VERIFY_HEAD = /^(?:[-*]|\d+\.)\s+검증 명령\(`[^`]*`\)/
+
+// 표지 없는 최상위 목록 줄 가운데 검증 줄 후보의 줄 번호(0부터). 다른 표지 항목의 범위와 코드 예시는 제외한다.
+// sync-common 의 이행과 orch init --apply 가 같은 규칙으로 기존 검증 줄을 찾는다.
+export function verifyCandidates(text: string): number[] {
+  const lines = text.split(/\r\n|[\n\r\u2028\u2029]/)
+  const spans = [...ruleBodies(text).values()]
+  return outsideFences(lines).flatMap((line, index) => VERIFY_HEAD.test(line) && !/<!--\s*orch-rule:/.test(line)
+    && !spans.some((span) => index >= span.head && index < span.end) ? [index] : [])
 }
 
 export function syncCommon(copy: string, template: string, repo: string): { text: string; output: string[]; manual: boolean } {
@@ -175,6 +188,24 @@ function syncUniqueCommon(copy: string, template: string, repo: string, blockedH
         mine = legacyItem(lines, head, name, want.raw)
         legacy = true
       }
+    }
+    // 옛 사본의 검증 줄은 저장소 명령을 품어 틀과 첫 줄이 다르다. 후보가 하나면 표지만 붙이고 명령과 문장은 그대로 둔다.
+    // 틀과 문장까지 다르면 저장소가 덧붙인 문장을 지키도록 keep 을 붙인다. 후보가 없거나 여럿이면 고칠 곳을 알리고 쓰지 않는다.
+    if (!mine && name === 'verify') {
+      const rows = verifyCandidates(copy)
+      if (rows.length !== 1) {
+        output.push(`SYNC-MANUAL verify: 표지 없는 검증 줄(\`검증 명령(\`...\`)\` 으로 시작) 후보가 ${rows.length === 0 ? '없다' : `${rows.length}개다(${rows.map((row) => row + 1).join(', ')}줄)`}. 검증 줄 하나에 <!-- orch-rule: verify --> 를 붙인다`)
+        manual = true
+        continue
+      }
+      const [row] = rows
+      const probe = [...lines]
+      probe[row] += ' <!-- orch-rule: verify -->'
+      const same = sameBody(want.body, ruleBodies(probe.join('\n')).get('verify')!.body)
+      const marked = `${lines[row]} <!-- orch-rule: verify${same ? '' : ' keep'} -->`
+      edits.push({ head: row, end: row + 1, lines: [marked] })
+      output.push(`SYNC-UPDATE verify: 기존 검증 줄에 표지를 붙인다${same ? '' : '. 틀과 문장이 달라 keep 으로 저장소 문장을 지킨다'}`, `@@ -${row + 1},1 +${row + 1},1 @@`, `-${lines[row]}`, `+${marked}`)
+      continue
     }
     if (!mine && Object.hasOwn(CONDITIONAL_RULES, name) && !CONDITIONAL_RULES[name](repo)) continue
     if (mine?.keep) {
@@ -293,14 +324,18 @@ export function main(argv: string[]): number {
     const repo = resolve(values.repo ?? process.cwd())
     if (!requireMigrated(repo, 'sync-common', null)) return 2
     const file = join(resolve(values['specs-dir'] ?? pathOf('specs', repo)), 'spec-common.md')
-    const original = readFileSync(file, 'utf8')
     const template = readFileSync(process.env.SPEC_TEMPLATE || join(bundleRoot(), 'templates', 'spec-common.md'), 'utf8')
-    const result = syncCommon(original, template, repo)
-    for (const line of [...result.output, ...untaggedDrift(result.text, template)]) console.log(line)
-    const changed = result.text !== original
-    if (values.apply && changed) atomicWrite(realpathSync(file), result.text)
-    console.log(`SYNC-${changed ? values.apply ? 'APPLIED' : 'PREVIEW' : 'UNCHANGED'} ${file}`)
-    return result.manual ? 1 : 0
+    // 적용은 지시서 잠금 안에서 다시 읽고 쓴다. orch init --apply 가 같은 잠금으로 검증 줄을 고친다
+    const run = () => {
+      const original = readFileSync(file, 'utf8')
+      const result = syncCommon(original, template, repo)
+      for (const line of [...result.output, ...untaggedDrift(result.text, template)]) console.log(line)
+      const changed = result.text !== original
+      if (values.apply && changed) atomicWrite(realpathSync(file), result.text)
+      console.log(`SYNC-${changed ? values.apply ? 'APPLIED' : 'PREVIEW' : 'UNCHANGED'} ${file}`)
+      return result.manual ? 1 : 0
+    }
+    return values.apply ? withFileLock(realpathSync(file), run) : run()
   } catch (error) {
     console.error(`sync-common: ${(error as Error).message}`)
     return 2
