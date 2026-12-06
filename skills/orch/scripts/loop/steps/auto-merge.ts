@@ -44,6 +44,7 @@
 //        - PR 본문 보류와 리뷰 체크: gh pr view --json statusCheckRollup,files,body,headRefOid 한 번(캐시 없음)을 나눠 쓴다. 본문 보류도 redactLine 을 거친다.
 //          읽은 headRefOid 를 두 값에 붙여, 틱이 읽은 HEAD 와 다르면 `HEAD 가 바뀌었다` 로 기다린다.
 //          그 조회의 files 는 4 의 마이그레이션 판정에 쓴다. files 가 100개 이상이면 lib/pr-files.ts 가 REST 로 다시 읽는다.
+//          REST 가 3000개에서 잘리면 같은 함수가 git diff 로 전체를 읽는다. 구하지 못하면 잘린 목록으로 그 PR 을 넘긴다.
 //          다시 읽지 못하면 그 문구를 오류 이유로 남기고 그 PR 은 넘어간다.
 //        리뷰 판정 규칙은 core/auto-merge.ts 머리 주석의 「judgeReview」 가 소유한다. 리뷰 댓글의 문구는 보지 않는다.
 //        재리뷰 규칙은 review-fix 의 references/finish.md 「재리뷰」를 따른다. 앞 리뷰와 새 HEAD 의 영수증은 머지 전 검사와 같은 조건 표로 판정한다.
@@ -61,6 +62,7 @@
 //        PR 의 base 마다 git fetch --quiet origin <base> 와 모듈 폴더마다 git ls-tree -r --name-only origin/<base> 로 base 의 최고 번호를,
 //        gh pr list --state open --limit 200 --json number,headRefName,baseRefName,files 로 같은 base 의 열린 PR 의 번호와
 //        브랜치마다의 열린 PR 번호를 읽는다. 한 PR 의 files 가 100개 이상이면 3 과 같은 다시 읽기를 한다.
+//        다시 읽은 목록이 3000개에서 잘리면 git diff 로 전체를 읽는다. 구하지 못하면 잘린 목록으로 걸지 않는다.
 //        예약과 브랜치마다의 번호는 base 에 묶이지 않아 모든 base 에 같은 값을 쓴다.
 //        실패하면 오류 이유(예약은 `마이그레이션 예약을 읽지 못했다: <이유>`)로 남기고 마이그레이션이 있는 PR 은 이 틱에 걸지 않는다.
 //        잘린 파일 목록을 다시 읽지 못한 것도 같다. 뒤 파일의 번호를 놓친 채 높은 번호 PR 을 걸지 않으려는 것이다.
@@ -404,7 +406,13 @@ async function judgeTarget(
   const dirs = watchedDirs(ctx.autoMerge.dirs, ctx.autoMerge.watch)
   const basis = readiness.basis ?? 'queue.auto_review 없음'
   if (!view?.ok) return { migrations: addedMigrations(undefined, dirs), basis }
-  const completed = completePullFiles(ctx.repo, { number: pr.number, files: view.data.files }, { current: { slug: pr.slug, host: pr.host } })
+  const completed = completePullFiles(ctx.repo, {
+    number: pr.number,
+    files: view.data.files,
+    baseRefName: pr.base,
+    headRefOid: pr.head,
+    headRefName: pr.branch,
+  }, { current: { slug: pr.slug, host: pr.host } })
   if (!completed.ok) return { error: completed.error }
   return { migrations: addedMigrations(completed.files, dirs), basis }
 }

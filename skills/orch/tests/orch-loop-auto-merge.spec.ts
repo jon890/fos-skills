@@ -8,12 +8,13 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { GITHUB_PR_FILES_MAX } from '../scripts/lib/pr-files.ts'
 import { fakeBin } from './fixtures/fake-bin.ts'
 import type { FakeBin, FakeRule } from './fixtures/fake-bin.ts'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
@@ -233,6 +234,46 @@ function loop(extra: NodeJS.ProcessEnv = {}, targetRepo = repo, real = false): {
     timeout: 60_000,
   })
   return { status: done.status, output: done.stdout + done.stderr }
+}
+
+// 3000개 fixture. cat-file -e 는 성공하고, diff --name-status -M 만 가짜 출력을 낸다. 나머지 git 은 진짜다.
+function useDiffGit(diff: { stdout?: string; code?: number }): void {
+  const found = spawnSync('which', ['git'], { encoding: 'utf8', env })
+  assert.equal(found.status, 0, found.stderr)
+  const bin = join(tmp, 'bin')
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'git'), `#!/usr/bin/env node
+const { spawnSync } = require('node:child_process')
+const args = process.argv.slice(2)
+if (args.includes('diff') && args.includes('--name-status') && args.includes('-M')) {
+  const code = ${diff.code ?? 0}
+  if (code !== 0) process.exit(code)
+  process.stdout.write(${JSON.stringify(diff.stdout ?? '')})
+  process.exit(0)
+}
+if (args.includes('cat-file') && args.includes('-e')) process.exit(0)
+const done = spawnSync(${JSON.stringify(found.stdout.trim())}, args, { encoding: 'utf8' })
+if (done.stdout) process.stdout.write(done.stdout)
+if (done.stderr) process.stderr.write(done.stderr)
+process.exit(done.status === null ? 1 : done.status)
+`, { mode: 0o755 })
+  chmodSync(join(bin, 'git'), 0o755)
+  env.PATH = `${bin}${delimiter}${env.PATH ?? ''}`
+}
+
+function cappedRest(count: number): string {
+  return `${JSON.stringify(Array.from({ length: count }, (_, i) => ({ filename: `notes/${i}.md`, status: 'added' })))}\n`
+}
+
+function cappedDiff(count: number, extra: string): string {
+  return [...Array.from({ length: count }, (_, i) => `M\tnotes/${i}.md`), extra].join('\n') + '\n'
+}
+
+function refView(number: number, branch: string): FakeRule {
+  return {
+    args: ['pr', 'view', String(number), '--json', 'baseRefName,headRefOid,headRefName,isCrossRepository'],
+    stdout: `${JSON.stringify({ baseRefName: 'main', headRefOid: HEAD_A, headRefName: branch, isCrossRepository: false })}\n`,
+  }
 }
 
 function once(extra: NodeJS.ProcessEnv = {}, real = false): string {
@@ -928,6 +969,59 @@ describe('마이그레이션', () => {
     once()
     assert.deepEqual(await queued(), queueArgs('1'))
     assert.equal(gh.calls().some((call) => call.argv.includes('--paginate')), false)
+  })
+
+  test('다른 열린 PR 파일이 3000개에서 잘리고 diff 에만 더 낮은 번호가 있으면 기다린다', () => {
+    config({ migrations: { dirs } })
+    spec('specs', 'spec-a.md', ['feat-1', 'feat-2'])
+    const capped = noteFiles(100)
+    const higher = added('db/api/V4__x.sql')
+    useDiffGit({ stdout: cappedDiff(GITHUB_PR_FILES_MAX, 'A\tdb/api/V3__hidden.sql') })
+    github([pr(1, { statusCheckRollup: pending() }), pr(2)], {
+      views: { 2: { files: higher } },
+      open: [
+        { number: 1, headRefName: 'feat-1', baseRefName: 'main', files: capped },
+        { number: 2, headRefName: 'feat-2', baseRefName: 'main', files: higher },
+      ],
+      extra: [repoView, { args: ['api', '--paginate', 'repos/o/r/pulls/1/files'], stdout: cappedRest(GITHUB_PR_FILES_MAX) }, refView(1, 'feat-1')],
+    })
+    const output = once()
+    assert.match(output, /AUTO-MERGE-WAIT #2/)
+    assert.deepEqual(events('AUTO-MERGE'), [])
+  })
+
+  test('준비된 PR 파일이 3000개에서 잘리고 diff 에만 base 이하 번호가 있으면 걸지 않는다', () => {
+    config({ migrations: { dirs } })
+    const capped = noteFiles(100)
+    useDiffGit({ stdout: cappedDiff(GITHUB_PR_FILES_MAX, 'A\tdb/api/V1__hidden.sql') })
+    github([pr(1)], {
+      views: { 1: { files: capped } },
+      open: [{ number: 1, headRefName: 'feat-1', baseRefName: 'main', files: capped }],
+      extra: [repoView, { args: ['api', '--paginate', 'repos/o/r/pulls/1/files'], stdout: cappedRest(GITHUB_PR_FILES_MAX) }, refView(1, 'feat-1')],
+    })
+    once()
+    assert.deepEqual(
+      events('MIGRATION-CLASH').map((row) => [row.pr, row.text]),
+      [[1, 'api V1: base 최고 V2 이하']],
+    )
+    assert.deepEqual(events('AUTO-MERGE'), [])
+  })
+
+  test('준비된 PR 이 3000개에서 git diff 를 구하지 못하면 걸지 않는다', () => {
+    config({ migrations: { dirs } })
+    const capped = noteFiles(100)
+    useDiffGit({ code: 1 })
+    github([pr(1)], {
+      views: { 1: { files: capped } },
+      open: [{ number: 1, headRefName: 'feat-1', baseRefName: 'main', files: capped }],
+      extra: [repoView, { args: ['api', '--paginate', 'repos/o/r/pulls/1/files'], stdout: cappedRest(GITHUB_PR_FILES_MAX) }],
+    })
+    once()
+    assert.deepEqual(events('AUTO-MERGE'), [])
+    assert.deepEqual(queueCalls(), [])
+    const errors = events('WATCH-ERROR').filter((row) => String(row.text).startsWith('auto-merge: '))
+    assert.equal(errors.length, 1, JSON.stringify(events()))
+    assert.match(String(errors[0].text), /3000개에서 잘려/)
   })
 })
 

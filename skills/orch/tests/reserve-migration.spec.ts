@@ -11,6 +11,7 @@ import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { GITHUB_PR_FILES_MAX } from '../scripts/lib/pr-files.ts'
 import { fakeBin } from './fixtures/fake-bin.ts'
 import type { FakeBin, FakeRule } from './fixtures/fake-bin.ts'
 
@@ -76,6 +77,42 @@ function github(opts: { open?: Json[]; openRule?: FakeRule; heads?: Record<strin
 function prs(...rows: Json[]): FakeRule {
   return { stdout: `${JSON.stringify(rows)}\n` }
 }
+
+// 3000개 fixture. cat-file -e 는 성공하고, diff --name-status -M 만 가짜 출력을 낸다. 나머지 git 은 진짜다.
+function useDiffGit(diff: { stdout?: string; code?: number }): void {
+  const found = spawnSync('which', ['git'], { encoding: 'utf8', env })
+  assert.equal(found.status, 0, found.stderr)
+  const bin = join(tmp, 'bin')
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'git'), `#!/usr/bin/env node
+const { spawnSync } = require('node:child_process')
+const args = process.argv.slice(2)
+if (args.includes('diff') && args.includes('--name-status') && args.includes('-M')) {
+  const code = ${diff.code ?? 0}
+  if (code !== 0) process.exit(code)
+  process.stdout.write(${JSON.stringify(diff.stdout ?? '')})
+  process.exit(0)
+}
+if (args.includes('cat-file') && args.includes('-e')) process.exit(0)
+const done = spawnSync(${JSON.stringify(found.stdout.trim())}, args, { encoding: 'utf8' })
+if (done.stdout) process.stdout.write(done.stdout)
+if (done.stderr) process.stderr.write(done.stderr)
+process.exit(done.status === null ? 1 : done.status)
+`, { mode: 0o755 })
+  chmodSync(join(bin, 'git'), 0o755)
+  env.PATH = `${bin}${delimiter}${env.PATH ?? ''}`
+}
+
+function cappedRest(count: number): Json[] {
+  return Array.from({ length: count }, (_, i) => ({ filename: `notes/${i}.md`, status: 'added' }))
+}
+
+function cappedDiff(count: number, extra: string): string {
+  return [...Array.from({ length: count }, (_, i) => `M\tnotes/${i}.md`), extra].join('\n') + '\n'
+}
+
+const REF_VIEW = ['pr', 'view', '7', '--json', 'baseRefName,headRefOid,headRefName,isCrossRepository'] as const
+const REF_JSON = '{"baseRefName":"main","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","headRefName":"feat-b","isCrossRepository":false}\n'
 
 function reserve(args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}): Result {
   const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, ...args], {
@@ -590,6 +627,38 @@ describe('실패', () => {
     github({ open: [openPr(7, 'feat-b', ...filler)] })
     assert.equal(ok(reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a'])), 'RESERVED api V3 db/api/V3__add_index.sql\n')
     assert.equal(gh.calls().some((call) => call.argv.includes('api')), false)
+  })
+
+  test('열린 PR 파일이 3000개에서 잘리면 git diff 의 마이그레이션 번호를 피한다', () => {
+    const filler = Array.from({ length: 100 }, (_, i) => `notes/${i}.md`)
+    useDiffGit({ stdout: cappedDiff(GITHUB_PR_FILES_MAX, 'A\tdb/api/V9__hidden.sql') })
+    github({
+      open: [openPr(7, 'feat-b', ...filler)],
+      extra: [
+        { args: ['repo', 'view', '--json', 'url'], stdout: '{"url":"https://github.example/acme/repo"}\n' },
+        { args: ['api', '--hostname', 'github.example', '--paginate', 'repos/acme/repo/pulls/7/files'], stdout: `${JSON.stringify(cappedRest(GITHUB_PR_FILES_MAX))}\n` },
+        { args: [...REF_VIEW], stdout: REF_JSON },
+      ],
+    })
+    assert.equal(ok(reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a'])), 'RESERVED api V10 db/api/V10__add_index.sql\n')
+  })
+
+  test('3000개에서 git diff 를 구하지 못하면 예약하지 않는다', () => {
+    const filler = Array.from({ length: 100 }, (_, i) => `notes/${i}.md`)
+    useDiffGit({ code: 1 })
+    github({
+      open: [openPr(7, 'feat-b', ...filler)],
+      extra: [
+        { args: ['repo', 'view', '--json', 'url'], stdout: '{"url":"https://github.example/acme/repo"}\n' },
+        { args: ['api', '--hostname', 'github.example', '--paginate', 'repos/acme/repo/pulls/7/files'], stdout: `${JSON.stringify(cappedRest(GITHUB_PR_FILES_MAX))}\n` },
+        { args: [...REF_VIEW], stdout: REF_JSON },
+      ],
+    })
+    const done = reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a'])
+    assert.equal(done.status, 1, done.stdout + done.stderr)
+    assert.match(done.stdout, /^LOOKUP-FAIL /)
+    assert.match(done.stdout, /3000개에서 잘려/)
+    assert.equal(existsSync(stateFile('migration-reservations.json')), false)
   })
 
   test('열린 PR 이 199 개면 예약한다', () => {

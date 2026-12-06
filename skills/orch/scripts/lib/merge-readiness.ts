@@ -27,7 +27,7 @@ import { oneLine } from './output.ts'
 import { commentRows, findingsText, mask, readPrivateWords, redactLine, repoVisibility, textFindings } from './private-words.ts'
 import { NO_LIMIT_MS, run, runAsync } from './proc.ts'
 import type { RunResult } from './proc.ts'
-import { completePullFiles, diffNameStatusArgs, GITHUB_PR_FILES_MAX, parseDiffNameStatus } from './pr-files.ts'
+import { completePullFiles, GITHUB_PR_FILES_MAX, readDiffNameStatus } from './pr-files.ts'
 import { addedPaths, pullRequestFiles } from './reservations.ts'
 import { declinedFindingIds, judgeTrustedBotReviews, loadBotReviewSnapshot } from './review-bot.ts'
 import { specReadError, specTargets } from './spec-targets.ts'
@@ -192,21 +192,10 @@ function apiChangedFiles(c: ReadContext): PrFile[] | null {
 
 // PR head 를 받은 뒤 origin/<base>...<head> 의 전체 목록. 명령이 실패하거나 상한보다 짧으면 null.
 // 짧은 diff 는 ref 가 달라 변경이 빠진 것이다. 그 목록으로 통과시키면 3000개 너머의 계획 폴더를 놓친다.
+// 옛 경로(previous_filename)가 필요해 completePullFiles 가 아니라 readDiffNameStatus 를 쓴다.
 function diffChangedFiles(c: ReadContext): PrFile[] | null {
   const { repo, base, head, number, branch, cross } = c.target
-  const gitInRepo = (...args: string[]): RunResult => repoGit(repo, args, { timeoutMs: NO_LIMIT_MS })
-  if (gitInRepo('fetch', '-q', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`).code !== 0) return null
-  const hasHead = (): boolean => gitInRepo('cat-file', '-e', `${head}^{commit}`).code === 0
-  if (!hasHead()) {
-    const spec = cross ? `refs/pull/${number}/head` : branch
-    if (gitInRepo('fetch', '-q', 'origin', spec).code !== 0) return null
-  }
-  if (!hasHead()) return null
-  const diff = gitInRepo(...diffNameStatusArgs(base, head))
-  if (diff.code !== 0) return null
-  const parsed = parseDiffNameStatus(diff.stdout)
-  if (!parsed || parsed.length < GITHUB_PR_FILES_MAX) return null
-  return parsed
+  return readDiffNameStatus({ repo, base, head, branch, number, ...(cross === undefined ? {} : { cross }) })
 }
 
 // 계획 폴더를 찾는 규칙은 plan 스킬의 planFolderCandidates 하나다. implementation 이 PR 전에 돌리는 plan_folders.ts 도 같은 함수를 쓴다.
@@ -344,26 +333,31 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
       fetchPrRefs(c.target) && acceptsVerifiedCommit(c.target.repo, c.target.head, commit, c.target.base, { rules }))
     return { ok: true, value: accepted }
   },
-  // gh pr view 의 files 는 100개까지다. 그 개수면 나머지를 다시 읽는다.
-  // REST 도 3000개에서 잘린다. 그 개수면 git diff 의 전체를 보고, 구하지 못하면 잘린 목록으로 통과시키지 않는다.
+  // gh pr view 의 files 는 100개까지다. 그 개수면 completePullFiles 가 나머지를 다시 읽는다.
+  // REST 도 3000개에서 잘린다. 그 개수면 같은 함수가 git diff 로 전체를 읽고, 구하지 못하면 잘린 목록으로 통과시키지 않는다.
   files(c) {
     if (c.files && c.files.length >= GITHUB_PR_FILES_MAX) return { ok: true, value: addedPaths(pullRequestFiles(c.files)), head: c.target.head }
     if (c.filesCapped) return fail(MIGRATION_FILES_ERROR)
     const read = ghJson<{ files: unknown; headRefOid: unknown }>(['pr', 'view', String(c.target.number), '--json', 'files,headRefOid', '--jq', '.'], { cwd: c.target.repo, cache: false })
     if (!read.ok) return fail('마이그레이션 파일 조회 실패')
     const head = String(read.data?.headRefOid ?? '')
-    const completed = completePullFiles(c.target.repo, { number: c.target.number, files: read.data?.files }, { current: { slug: c.target.slug, host: c.target.host } })
-    if (!completed.ok) return fail(completed.error)
-    const listed = Array.isArray(completed.files) ? completed.files : []
-    if (listed.length < GITHUB_PR_FILES_MAX) return { ok: true, value: addedPaths(completed.files), head }
-    const full = diffChangedFiles(c)
-    if (!full || full.length < GITHUB_PR_FILES_MAX) {
-      c.filesCapped = true
-      if (c.files === undefined) c.files = null
-      return fail(MIGRATION_FILES_ERROR)
+    const row: Record<string, unknown> = {
+      number: c.target.number,
+      files: read.data?.files,
+      baseRefName: c.target.base,
+      headRefOid: c.target.head,
+      headRefName: c.target.branch,
     }
-    if (c.files === undefined) c.files = full
-    return { ok: true, value: addedPaths(pullRequestFiles(full)), head }
+    if (c.target.cross !== undefined) row.isCrossRepository = c.target.cross
+    const completed = completePullFiles(c.target.repo, row, { current: { slug: c.target.slug, host: c.target.host } })
+    if (!completed.ok) {
+      if (completed.capped) {
+        c.filesCapped = true
+        if (c.files === undefined) c.files = null
+      }
+      return fail(completed.capped ? MIGRATION_FILES_ERROR : completed.error)
+    }
+    return { ok: true, value: addedPaths(completed.files), head }
   },
   baseMigrations(c) {
     const base = c.target.base
