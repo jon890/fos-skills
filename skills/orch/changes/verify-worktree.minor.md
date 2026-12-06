@@ -1,2 +1,0 @@
-- 검증 하위 에이전트가 `orch worktree verify-add --name <이름> --sha <커밋>` 으로 워크트리를 만들고 `orch worktree verify-remove --name <이름>` 으로 지운다. 만든 기록이 orch 상태 폴더에 남는다.
-- 하위 에이전트가 끊겨 남긴 검증 워크트리는 `orch cleanup sweep` 이 만든 지 6시간이 지났고 쓰는 프로세스가 없으면 지운다. 기록 없는 옛 `verify-*` 워크트리는 지우지 않고 출력에 알린다.
