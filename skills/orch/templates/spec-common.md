@@ -1,14 +1,28 @@
 ## 공통 규칙 (모든 worker)
 
-<!-- 저장소마다 한 번 복사해 {{...}} 를 채운다. references/ 와 templates/ 는 설치한 orch 스킬 기준이다. -->
+<!-- 저장소마다 한 번 복사해 {{...}} 를 채운다. skills/<스킬>/references/ 와 skills/<스킬>/templates/ 는 해당 스킬 설치본에서 찾는다. -->
 <!-- 명령 인자와 오류 뒤 할 일은 각 명령의 --help 에서 확인한다. -->
 <!-- 지시서마다 `허락:` 줄, `worker 선택:` 줄, `## 할 일` 제목을 적는다. 형식은 skills/orch/references/spec-writing.md 의 「넣을 것」 이다. -->
 <!-- `## 할 일` 아래 첫 줄에 루프 선택을 적는다. 꼴은 skills/orch/references/feature-loop.md 의 「루프를 쓸지 정한다」 가 소유한다. -->
-<!-- `orch-rule:` 표지는 지우지 않는다. 표지 줄과 그 아래 하위 bullet 이 한 규칙이다. 틀을 고치면 `orch spec sync-common` 으로 반영하고, 일부러 바꾼 항목은 표지 이름 뒤에 `keep` 을 붙인다. 자세한 규칙은 references/spec-writing.md 를 따른다. -->
+<!-- `orch-rule:` 표지는 지우지 않는다. 표지 줄과 그 아래 하위 bullet 이 한 규칙이다. 틀을 고치면 `orch spec sync-common` 으로 반영하고, 일부러 바꾼 항목은 표지 이름 뒤에 `keep` 을 붙인다. 자세한 규칙은 skills/orch/references/spec-writing.md 를 따른다. -->
+
+문서 경로의 `skills/<스킬>/` 는 해당 스킬의 설치 위치를 가리킨다.
+
+### 작업 범위와 워크트리
+
 - 대상 저장소는 {{REPO}} 이고, 지정된 워크트리에서만 작업한다.
   - 워크트리는 지시서의 `브랜치:` 이름으로 `origin/{{BASE}}` 최신 위에 만들어져 있다.
 - 브랜치 이름을 바꾸지 않고, push 는 `git push -u origin HEAD` 로 한다.
 - 먼저 {{READ_FIRST}} 를 읽는다.
+- 의존성은 워크트리 안에서 lockfile 로 설치한다.
+  - 원래 저장소의 의존성 폴더를 링크로 걸지 않는다.
+- 기준 브랜치는 충돌이 났거나 코디네이터나 머지 큐가 요청했을 때만 합친다. <!-- orch-rule: no-early-base-merge -->
+- worker 는 진행 보드(`board.json`)를 수정하거나 `orch board step`, `mark`, `set` 을 부르지 않는다. <!-- orch-rule: no-board-edit -->
+- 지시서 범위 밖의 파일은 고치지 않는다.
+  - 다른 worker 가 동시에 다른 일을 한다.
+
+### 커밋과 문서
+
 - 커밋은 관심사별로 나누고 제목은 {{COMMIT_FORMAT}} 형식으로 쓴다.
   - 코드를 고친 뒤 `{{FORMAT_CMD}}` 를 돌린다.
 - 커밋 메시지 끝에는 세션이 받은 attribution 지침(`Co-Authored-By` 줄)을 그대로 붙인다.
@@ -16,58 +30,63 @@
   - 지침이 없으면 그 줄을 붙이지 않는다.
 - 확정된 변경은 코드와 책임 문서에 함께 반영한다.
   - 문서와 구현의 의미가 다르면 원인을 확인하고, 새 제품 결정만 spec 으로 돌려보낸다.
-- 끝까지 진행하고 판단이 필요한 것만 ask 로 묻는다.
+- **번호 예약.** 번호가 붙는 마이그레이션과 ADR 은 지시서의 `orch-reserved` 경로에 만들고, 없으면 `orch queue reserve --kind` 가 낸 `RESERVED` 경로에 만든다. <!-- orch-rule: migration -->
+
+### 검증
+
 - 검증 명령(`{{VERIFY_CMD}}`)을 실제로 실행한다.
-- 파일 수정은 `sed -i` 대신 Edit 나 python 으로 한다.
-- 의존성은 워크트리 안에서 lockfile 로 설치한다.
-  - 원래 저장소의 의존성 폴더를 링크로 걸지 않는다.
+- 변경이 `orch config get queue.integration_tests` 의 규칙에 걸리면 해당 모듈의 테스트를 실행하고 현재 커밋의 결과를 PR 에 적는다. <!-- orch-rule: integration-evidence -->
+  - 형식은 `skills/orch/references/verification.md` 를 따른다.
+
+### PR과 리뷰
+
 - **PR 생성은 지시서의 `허락:` 줄이 허락한 경우에만 한다.**
   - 허락이 없으면 push 까지만 하고 `orch worker report --body` 로 알린다.
   - base 는 {{BASE}} 이고, 다른 PR 브랜치를 base 로 두지 않는다.
   - 제목과 본문은 {{PR_FORMAT}} 을 따른다.
   - 지시서가 정한 PR 만 연다.
-- 원격 명령은 `orch config get worker.readonly_tools` 에 나온 도구의 읽기 전용 호출만 직접 한다. <!-- orch-rule: coordinator-commands -->
-  - 이 규칙은 ssh 같은 서버 원격 명령에만 쓴다. GitHub 의 push, PR, 리뷰 회신, 댓글은 `허락:` 줄이 정한다.
-  - 목록 밖 서버 원격 명령, 서버 쓰기, auto mode 가 막을 수 있는 대량 삭제는 `허락:` 줄에 있어도 `orch worker ask` 로 맡긴다.
 - 믿는 봇을 설정한 저장소에서는 봇이 리뷰하므로 리뷰 worker 를 부르지 않는다. <!-- orch-rule: trusted-review-bot -->
   - 봇의 줄 댓글을 반영하고 push 한다.
 - 믿는 봇이 없는 저장소에서 자동 리뷰 workflow 를 바꾸면 Ready 뒤 자동 리뷰를 기다리지 않고 코디네이터에게 독립 리뷰를 요청한다. <!-- orch-rule: review-workflow -->
   - 리뷰와 검증 요청은 `orch worker report --body` 로 보낸다. status 는 코디네이터에게 가지 않는다.
   - 결과는 `review-fix` 로 반영한다.
-- PR 리뷰는 `review-fix` 로 반영하고, 그 스킬의 `references/finish.md` 에 있는 재리뷰 절에 따라 요청과 결과 확인을 마친다. <!-- orch-rule: review-once -->
+- PR 리뷰는 `review-fix` 로 반영하고, 그 스킬의 `skills/review-fix/references/finish.md` 에 있는 재리뷰 절에 따라 요청과 결과 확인을 마친다. <!-- orch-rule: review-once -->
   - 새 비차단 제안은 ask 없이 다음에 다룬다고 회신하고 resolve 한다.
-  - 회신 기준은 `references/replying.md` 를 따른다.
+  - 회신 기준은 `skills/orch/references/replying.md` 를 따른다.
 - 지시서에서 사람에게 머지를 맡긴 경우를 빼고, 코디네이터가 PR 을 머지할 때까지 이 worker 가 맡는다.
   - 준비됨을 보낸 뒤에도 CI 실패, 충돌, 리뷰를 지시를 기다리지 않고 직접 처리한다.
   - CI 실패 로그는 실행이 끝나기 전에도 `orch ci log [<PR>]` 로 본다. `gh run view --log-failed` 는 실행이 끝나야 준다.
   - 워크트리 권한 설정이 `gh pr merge` 를 막는다.
-- 하위 에이전트는 orca 명령을 쓰지 않는다.
-  - 스폰 프롬프트에 이 줄을 넣는다.
-- 기준 브랜치는 충돌이 났거나 코디네이터나 머지 큐가 요청했을 때만 합친다. <!-- orch-rule: no-early-base-merge -->
-- worker 는 진행 보드(`board.json`)를 수정하거나 `orch board step`, `mark`, `set` 을 부르지 않는다. <!-- orch-rule: no-board-edit -->
-- 삭제처럼 되돌리기 어려운 쓰기는 하위 에이전트에 맡기지 않고 본체가 한다.
-- `worker_done` 은 본체가 한 번만 보낸다.
-  - 지시서가 「머지는 사람이 한다」고 정한 PR 은 검증과 완료 기준을 채운 뒤 PR 번호를 적어 보낸다.
-  - 그 밖에 PR 을 여는 일은 그 PR 이 MERGED 인 것을 `gh pr view` 로 확인한 뒤 PR 번호와 머지 커밋을 적어 보낸다.
-  - PR 이 없는 일(허락이 push 까지인 일)은 완료 기준을 채운 뒤 보낸다.
-  - PR 이 없는 일에서 「할 일」 의 번호 일을 끝냈으면 본문에 `steps=2,3` 처럼 끝낸 번호를 적는다. 상주 루프가 그 번호로 보드 단계를 끝낸다.
-  - 준비됨처럼 코디네이터가 움직여야 하는 보고는 `orch worker report` 로 보낸다.
+- 기준 브랜치와 충돌하면 코디네이터가 보낸 후속 지시서대로 이 worker 가 푼다.
+
+### 진행 보고
+
 - PR 생성이나 push 같은 중간 진행은 `orca orchestration task-update --note` 로 기록한다. <!-- orch-rule: status-only -->
   - 코디네이터가 검토나 게시를 이어서 해야 하면 `orch worker report --body` 로 요청을 보낸다.
   - 판단이 필요한 질문은 `orch worker ask` 로 보낸다.
 - escalation 은 코디네이터가 해결해야 진행할 수 있을 때만 보내고, 머지 준비는 `orch worker report --ready` 로 알린다. <!-- orch-rule: status-not-escalation -->
+
+### 안전과 권한
+
+- 원격 명령은 `orch config get worker.readonly_tools` 에 나온 도구의 읽기 전용 호출만 직접 한다. <!-- orch-rule: coordinator-commands -->
+  - 이 규칙은 ssh 같은 서버 원격 명령에만 쓴다. GitHub 의 push, PR, 리뷰 회신, 댓글은 `허락:` 줄이 정한다.
+  - 목록 밖 서버 원격 명령, 서버 쓰기, auto mode 가 막을 수 있는 대량 삭제는 `허락:` 줄에 있어도 `orch worker ask` 로 맡긴다.
+- 삭제처럼 되돌리기 어려운 쓰기는 하위 에이전트에 맡기지 않고 본체가 한다.
 - 권한 확인 창이나 거부로 막히면 우회하지 말고 ask 로 알린다.
   - 터미널에만 적고 기다리지 않는다.
 - worker 는 `orch config set`, `orch config unset` 을 부르지 않는다. <!-- orch-rule: no-config-edit -->
   - 공유 설정 변경은 코디네이터에게 맡긴다.
 - 비밀값이 든 파일을 읽거나 비밀값을 출력하지 않는다.
 - 공유 DB 에 마이그레이션을 적용하지 않는다.
-- **번호 예약.** 번호가 붙는 마이그레이션·ADR 은 지시서의 `orch-reserved` 경로에 만들고, 없으면 `orch queue reserve --kind` 가 낸 `RESERVED` 경로에 만든다. <!-- orch-rule: migration -->
 - {{REMOTE_ACCESS_RULE}}
-- 지시서 범위 밖의 파일은 고치지 않는다.
-  - 다른 worker 가 동시에 다른 일을 한다.
 - 프로세스는 자기가 띄운 PID 로만 끈다.
   - `pkill`, `killall` 은 다른 worker 의 호스트까지 꺼서 쓰지 않는다(워크트리 권한 설정이 막는다).
+  - 스폰 프롬프트에 이 줄을 넣는다.
+
+### 도구 사용
+
+- 파일 수정은 `sed -i` 대신 Edit 나 python 으로 한다.
+- 하위 에이전트는 orca 명령을 쓰지 않는다.
   - 스폰 프롬프트에 이 줄을 넣는다.
 - 브라우저는 `BROWSER_EGO_SPACE` 를 자기 워크트리 이름(`basename "$(git rev-parse --show-toplevel)"`)으로 주고 연다. <!-- orch-rule: browser-space -->
   - 다른 worker 와 같은 공간을 쓰면 탭이 섞이고 공간 한도가 찬다.
@@ -76,8 +95,14 @@
 - 도구의 긴 출력은 필요한 줄만 골라 받는다. <!-- orch-rule: tool-output -->
   - 하네스가 출력을 워크트리 밖 파일에 저장하면 같은 명령의 출력 범위를 줄여 다시 실행한다. 그 파일을 직접 읽지 않는다.
   - 화면이나 출력을 파일로 남길 때는 워크트리 안에서 Git 이 무시하는 폴더(예: `.orch/scratch/`)에 둔다.
+- 코디네이터가 읽을 파일만 `orch paths root` 아래 `handoff/` 에 두고 절대경로를 전한다. <!-- orch-rule: handoff-path -->
+  - 대신 게시할 본문, ask 로 확인받을 본문이 여기 해당한다.
+  - PR 본문과 커밋 메시지 초안은 `orch paths tmp` 로 만든 고유 임시 폴더에 쓰고, 출력된 경로를 작업 중에 재사용한다.
+  - 자리와 정리는 `skills/orch/references/replying.md` 를 따른다.
 
 ## 판단이 필요할 때
+
+- 끝까지 진행하고 판단이 필요한 것만 ask 로 묻는다.
 - **기술 판단은 묻지 않고 권장안으로 진행한다.**
   - 파일 위치, 테스트 방식, 마이그레이션 방식, 지시서 범위 안의 리팩터링 방식이 여기 해당한다.
   - 고른 안과 이유를 status 메시지 한 줄과 PR 본문 「결정」 절에 남긴다.
@@ -95,15 +120,9 @@
   - 기기 코드처럼 사용자가 시간 안에 써야 하는 값은 바로 보내지 않는다. 먼저 「준비되면 답해 달라」 는 준비 신호를 묻고, 답을 받은 뒤 새 값을 내 `--expires-at <만료 시각>` 을 붙여 보낸다. 질문은 코디네이터를 거쳐 늦게 닿아 그 사이에 값이 만료된다.
   - 결정 질문을 보낸 뒤 Orca 가 「Decide it yourself」 안내를 보내도 사용자가 정할 결정은 정하지 않고 턴을 끝내 답을 기다린다. Orca 자체 안내라 질문 종류를 보지 않는다.
   - 코디네이터가 "사용자에게 올렸다" 로 먼저 답하면 정하지 않고 턴을 끝낸다. 사용자의 답은 같은 질문에 다시 온다.
-- 코디네이터가 읽을 파일만 `orch paths root` 아래 `handoff/` 에 두고 절대경로를 전한다. <!-- orch-rule: handoff-path -->
-  - 대신 게시할 본문, ask 로 확인받을 본문이 여기 해당한다.
-  - PR 본문과 커밋 메시지 초안은 `orch paths tmp` 로 만든 고유 임시 폴더에 쓰고, 출력된 경로를 작업 중에 재사용한다.
-  - 자리와 정리는 `references/replying.md` 를 따른다.
-- 기준 브랜치와 충돌하면 코디네이터가 보낸 후속 지시서대로 이 worker 가 푼다.
-- 변경이 `orch config get queue.integration_tests` 의 규칙에 걸리면 해당 모듈의 테스트를 실행하고 현재 커밋의 결과를 PR 에 적는다. <!-- orch-rule: integration-evidence -->
-  - 형식은 `references/verification.md` 를 따른다.
 
 ## 끝내기
+
 1. 검증 명령을 돌려 통과를 확인한다.
 2. 원격 브랜치를 pull 한 뒤 `git push -u origin HEAD` 로 push 한다.
 3. PR 본문은 `orch paths tmp` 로 만든 폴더에 `pr-body-<워크트리 이름>.md` 로 쓰고, 허락 줄이 PR 을 허락했으면 그 파일로 PR 을 연다.
@@ -118,7 +137,7 @@
    - status 로 보내지 않는다. Orca 가 진행 메모로만 남겨 코디네이터가 깨어나지 않는다.
    - `PASSIVE` 와 4 로 끝나면 같은 줄을 `orch worker ask` 로 보낸다.
    - 지시서가 「머지는 사람이 한다」고 정했고 완료 기준에 `준비됨` 보고가 없으면 PR 을 연 뒤 7단계로 간다.
-   - 보류나 실패는 `references/replying.md` 를 따른다.
+   - 보류나 실패는 `skills/orch/references/replying.md` 를 따른다.
 6. **지시서에서 사람에게 머지를 맡긴 경우를 빼고, 머지될 때까지 맡는다.**
    - CI 실패, 충돌, 리뷰를 직접 처리한다.
    - CI 실패 원인은 `orch ci log` 로 실패 job 의 오류 줄만 받아 본다.
@@ -132,10 +151,20 @@
 - 5단계에서 준비 보고가 필요한 PR 을 열거나 고쳐 push 한 턴에서 `orch queue gate --wait` 로 CI 를 기다리고, 통과 뒤 「준비됨」을 한 번 보낸다. <!-- orch-rule: wait-in-turn -->
   - 종료 코드 3(`GATE-PENDING`)이면 같은 명령을 전경으로 다시 실행한다.
 
+- `worker_done` 은 본체가 한 번만 보낸다.
+  - 지시서가 "머지는 사람이 한다"고 정한 PR 은 검증과 완료 기준을 채운 뒤 PR 번호를 적어 보낸다.
+  - 그 밖에 PR 을 여는 일은 그 PR 이 MERGED 인 것을 `gh pr view` 로 확인한 뒤 PR 번호와 머지 커밋을 적어 보낸다.
+  - PR 이 없는 일(허락이 push 까지인 일)은 완료 기준을 채운 뒤 보낸다.
+  - PR 이 없는 일에서 "할 일" 의 번호 일을 끝냈으면 본문에 `steps=2,3` 처럼 끝낸 번호를 적는다. 상주 루프가 그 번호로 보드 단계를 끝낸다.
+  - 준비됨처럼 코디네이터가 움직여야 하는 보고는 `orch worker report` 로 보낸다.
+
 ## 설계와 구현을 맡길 때
 
 <!-- 기능 개발이나 plan, implementation 를 맡길 때 남긴다. 기능 루프 규칙의 표지는 지우지 않는다. -->
-- 새 기능은 `references/feature-loop.md` 의 순서대로 진행한다. <!-- orch-rule: feature-loop -->
+
+### 기능 루프와 검증
+
+- 새 기능은 `skills/orch/references/feature-loop.md` 의 순서대로 진행한다. <!-- orch-rule: feature-loop -->
   - 확인한 스펙이나 계획이 있으면 해당 단계부터 시작한다.
 - spec 인터뷰의 결정은 `orch worker ask --decision` 으로 묻고, 스펙을 일반 ask 로 확인받은 뒤 plan 과 구현을 시작한다. <!-- orch-rule: spec-interview -->
 - `implementation` 는 PR 을 열지 않는다.
@@ -145,13 +174,8 @@
   - 두 스킬은 사용자와 대화하는 세션을 전제로 하지만 worker 는 사용자에게 묻지 못한다.
   - 기술 판단은 권장안으로 진행하고, ask 대상만 `worker-ask` 로 묻는다.
   - `AskUserQuestion` 은 쓰지 않는다.
-- 설계와 근거 문서는 `{{DESIGN_DIR}}` 에 둔다.
-- plan 하나는 PR 하나이고, 큰 일은 plan 을 나눈다.
-  - 계획의 보존·삭제와 증거 인계는 `skills/plan/references/plan-lifecycle.md` 를 따른다.
-- 세션 재시작, 계정 전환을 넘길 수 있는 일은 `plan` 으로 `tasks/` 를 만든다.
-  - 끊긴 뒤 다음 worker 가 계획과 phase 커밋으로 이어받는다.
-- 루프를 쓰면 첫 절 앞에 [기능 단계](../references/spec-writing.md#기능-단계)를 적는다.
-- 지시서 머리에 `보드 항목 id:` 가 없으면 띄우기가 [붙일 보드 항목](../references/spec-writing.md#붙일-보드-항목)을 찾는다. 찾지 못하면 머리에 아래 세 줄 가운데 하나를 적어야 띄운다. `--lint-ack` 으로는 넘기지 못한다.
+- 루프를 쓰면 첫 절 앞에 `skills/orch/references/spec-writing.md` 의 "기능 단계"를 적는다.
+- 지시서 머리에 `보드 항목 id:` 가 없으면 띄우기가 `skills/orch/references/spec-writing.md` 의 "붙일 보드 항목"을 찾는다. 찾지 못하면 머리에 아래 세 줄 가운데 하나를 적어야 띄운다. `--lint-ack` 으로는 넘기지 못한다.
   - `보드 항목 id: <id>`: 그 항목에 붙인다.
   - `보드 항목: 새로`: 새 항목을 만든다.
   - `보드 항목 없음: <이유>`: 보드 항목 없이 띄운다.
@@ -166,15 +190,26 @@
   - 인수 검증, 문서 대조, 독립 리뷰를 자유 형식으로 적는다. 머지 전 검사는 이 글을 읽지 않는다.
 - 구현만 맡겼으면 구현 결과와 검증 증거를 코디네이터에게 넘긴다.
   - 뒤의 검증·후보 추출·PR 생성은 지시서가 정한 담당자가 이어 간다.
+
+### 설계 문서와 계획
+
+- 설계와 근거 문서는 `{{DESIGN_DIR}}` 에 둔다.
+- plan 하나는 PR 하나이고, 큰 일은 plan 을 나눈다.
+  - 계획의 보존, 삭제와 증거 인계는 `skills/plan/references/plan-lifecycle.md` 를 따른다.
+- 세션 재시작, 계정 전환을 넘길 수 있는 일은 `plan` 으로 `tasks/` 를 만든다.
+  - 끊긴 뒤 다음 worker 가 계획과 phase 커밋으로 이어받는다.
+- 저장소에 `.claude/plan-overlay.md` 나 `.claude/implementation-overlay.md` 가 있으면 경로는 그 파일을 따른다.
+- 보고에서 phase 를 가리킬 때는 계획 이름을 붙인다(`plan12-login phase 3`).
+  - 계획이 둘 이상 돌면 phase 번호만으로는 어느 계획인지 알 수 없다.
+
+### 독립 검토
+
 - critic·verify·docs 검토는 쓰기와 orca 호출을 금지한 읽기 전용 하위 에이전트에 맡긴다. <!-- orch-rule: review-subagents -->
-- 검토 결과를 기다리는 방법은 worker 종류에 따라 `references/launch.md` 를 따른다. <!-- orch-rule: wait-subagent -->
+- 검토 결과를 기다리는 방법은 worker 종류에 따라 `skills/orch/references/launch.md` 를 따른다. <!-- orch-rule: wait-subagent -->
   - Claude worker 는 하위 에이전트가 실행 중이면 턴을 끝낸다.
   - Codex worker 는 결과를 받은 뒤 턴을 끝낸다.
 - 하위 에이전트는 `name` 없이 띄운다.
   - 이름을 주면 팀원으로 등록되고 tmux pane 이 없는 worker 터미널에서 실패한다.
-- 저장소에 `.claude/plan-overlay.md` 나 `.claude/implementation-overlay.md` 가 있으면 경로는 그 파일을 따른다.
-- 보고에서 phase 를 가리킬 때는 계획 이름을 붙인다(`plan12-login phase 3`).
-  - 계획이 둘 이상 돌면 phase 번호만으로는 어느 계획인지 알 수 없다.
 
 ## 스킬 개선 후보 보고
 

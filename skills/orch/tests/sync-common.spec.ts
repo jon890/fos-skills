@@ -200,6 +200,41 @@ test('저장소가 바꾼 절 제목과 실제로 넣은 위치를 알린다', (
   assert.equal(syncCommon(result.text, template, repo).text, result.text)
 })
 
+test('하위 절 전체가 빠졌으면 상위 절 끝에 제목과 규칙을 함께 넣는다', () => {
+  const parent = '## 공통 규칙\n'
+  const child = '### 도구 사용\n'
+  const other = '## 끝내기\n\n' + rule('done', '완료')
+  const template = parent + '\n' + child + '\n' + rule('browser', '브라우저') + rule('output', '출력') + '\n' + other
+  const local = parent + '\n' + '### 저장소 규칙\n\n- 고유 항목\n\n'
+  const inserted = syncCommon(local + other, template, repo)
+  assert.match(inserted.text, /- 고유 항목\n+### 도구 사용\n\n- 브라우저.*\n\n- 출력.*\n\n## 끝내기/)
+  assert.equal(syncCommon(inserted.text, template, repo).text, inserted.text)
+
+  const absent = syncCommon(other, template, repo)
+  assert.match(absent.text, /## 공통 규칙\n\n### 도구 사용\n\n- 브라우저.*\n+- 출력/)
+  assert.equal(syncCommon(absent.text, template, repo).text, absent.text)
+
+  const duplicate = parent + '\n' + other + '\n' + parent
+  const ambiguous = syncCommon(duplicate, template, repo)
+  assert.equal(ambiguous.text, duplicate)
+  assert.equal(ambiguous.manual, true)
+  assert.match(ambiguous.output.join('\n'), /SYNC-MANUAL browser: 같은 상위 절 제목이 둘 이상이다/)
+})
+
+test('예전 사본의 절과 보존 규칙을 두고 표지 본문만 새 참조로 갱신한다', () => {
+  const template = readFileSync(TEMPLATE, 'utf8')
+  const old = template.replace(/^### .+\n\n/gm, '')
+    .replaceAll('`skills/orch/references/replying.md`', '`references/replying.md`')
+    .replace('<!-- orch-rule: no-board-edit -->', '<!-- orch-rule: no-board-edit keep -->')
+  const updated = syncCommon(old, template, repo)
+  assert.equal(updated.text, template.replace(/^### .+\n\n/gm, '')
+    .replace('<!-- orch-rule: no-board-edit -->', '<!-- orch-rule: no-board-edit keep -->'))
+  assert.equal(updated.manual, false)
+  assert.match(updated.output.join('\n'), /^SYNC-UPDATE review-once$/m)
+  assert.match(updated.output.join('\n'), /^SYNC-UPDATE handoff-path$/m)
+  assert.match(updated.output.join('\n'), /^SYNC-UPDATE ready-status$/m)
+})
+
 
 test('원자적 쓰기는 이름 변경 실패 때 원본을 지키고 임시 파일을 치우며 성공 때 권한을 유지한다', () => {
   const file = join(repo, 'common.md')

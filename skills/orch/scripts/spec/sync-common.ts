@@ -151,7 +151,12 @@ function syncUniqueCommon(copy: string, template: string, repo: string, blockedH
   let manual = false
   const addedSections = new Set<string>()
   const visible = outsideFences(lines)
-  const headings = visible.flatMap((line, index) => /^#{1,6}\s+/.test(line) ? [{ title: line.trim(), head: index }] : [])
+  const readHeadings = (rows: string[]) => rows.flatMap((line, head) => {
+    const match = /^(#{1,6})\s+/.exec(line)
+    return match ? [{ title: line.trim(), head, depth: match[1].length }] : []
+  })
+  const headings = readHeadings(visible)
+  const templateHeadings = readHeadings(outsideFences(template.split(/\r\n|[\n\r\u2028\u2029]/)))
   for (const name of existing.keys()) {
     const retired = retiredRuleHint(name, wanted)
     if (!retired) continue
@@ -209,9 +214,27 @@ function syncUniqueCommon(copy: string, template: string, repo: string, blockedH
       const next = peers.find(([key, rule]) => rule.head > want.head && existing.has(key) &&
         (!want.section || (section && existing.get(key)!.head > section.head && existing.get(key)!.head < sectionEnd)))
       head = end = next ? existing.get(next[0])!.head : sectionEnd
-      if (want.section && !section && !addedSections.has(want.section)) {
-        sectionPrefix = ['', want.section, '']
-        addedSections.add(want.section)
+      if (want.section && !section) {
+        const own = templateHeadings.findLast((heading) => heading.head < want.head)!
+        const parent = templateHeadings.findLast((heading) => heading.head < own.head && heading.depth < own.depth)
+        const parents = parent ? headings.filter((heading) => heading.title === parent.title) : []
+        if (parent && parents.length > 1) {
+          output.push(`SYNC-MANUAL ${name}: 같은 상위 절 제목이 둘 이상이다: ${parent.title}`)
+          manual = true
+          continue
+        }
+        if (parents.length === 1) {
+          const [existingParent] = parents
+          head = end = headings.find((heading) => heading.head > existingParent.head && heading.depth <= existingParent.depth)?.head ?? lines.length
+        }
+        if (!addedSections.has(want.section)) {
+          if (parent && parents.length === 0 && !addedSections.has(parent.title)) {
+            sectionPrefix.push('', parent.title)
+            addedSections.add(parent.title)
+          }
+          sectionPrefix.push('', want.section, '')
+          addedSections.add(want.section)
+        }
       }
       const title = section?.title ?? want.section ?? '절 제목 없음'
       output.push(`SYNC-LOCATION ${name}: ${title}, ${head + 1}줄 앞${next ? `, 표지 ${next[0]} 앞` : ''}`)
