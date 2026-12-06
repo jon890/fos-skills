@@ -98,7 +98,7 @@
 | `heavy` | `weights` | 새 키(PR1) |
 | `heavy` | `slots` | 고정 자리 수 대기열에서만 쓴다. 맥 공용 대기열에서는 경고하고 무시한다(PR1) |
 | `heavy` | `local_only` | 새 키(PR4). 원격으로 보내지 않을 명령 정규식 |
-| `remote` | `host`, `commands`, `when`, `slots` | 새 절(PR4). `when` 은 `always`(기본) 나 `busy` |
+| `remote` | `host`, `commands`, `when`, `slots`, `node`, `secrets` | 새 절(PR4). `when` 은 `always`(기본) 나 `busy`. `node`, `secrets` 는 준비 목록(REQ14)에 쓴다 |
 
 ### worker 대기 목록(PR2)
 
@@ -121,9 +121,15 @@ REQ10 의 `process_exited` 는 행만으로 사람이나 코디네이터가 터�
 
 ### 원격 실행(PR4)
 
-`slot/remote-run.ts` 가 git 추적 파일과 무시되지 않은 미추적 파일(`git ls-files -co --exclude-standard`)을 tar 로 묶어 `ssh <별칭> sh -s` 표준 입력으로 보낸다.
+`slot/remote-run.ts` 가 git 추적 파일과 무시되지 않은 미추적 파일(`git ls-files -co --exclude-standard`)을 tar 로 묶어 `ssh -o BatchMode=yes -T <별칭>` 의 표준 입력으로 보낸다. 원격 셸 본문은 표준 입력이 tar 라 `sh -c` 인자로 준다.
 원격 스크립트는 `mktemp -d` 에 풀고 trap 으로 지운다. 의존성은 `~/.cache/orch-remote/deps/<lockfile sha256>` 에 설치해 두고 링크로 쓴다. 준비 단계 실패는 종료 코드 70, 접속 실패는 255 로 "원격이 안 됨" 이다.
+끝 표시(DECISION11)에는 실행마다 만든 난수를 넣어 검사 출력이 표시를 흉내 내지 못하게 한다. 표시 줄은 화면에 내지 않는다.
 명령이 끝까지 돌면 그 종료 코드를 그대로 돌려주고, 출력 끝에 `heavy-slot: 원격 <별칭>(<hostname>)에서 돌았다` 를 낸다.
+
+heavy-slot 은 부른 시각의 순서 번호를 먼저 잡고, 원격이 안 되면 그 번호로 맥 대기열에 등록한다(REQ13). 한 번 안 된 검사는 다시 원격으로 보내지 않는다.
+`when: busy` 는 맥 대기열에 선 채 맥 상태를 볼 때마다 닫혔으면 등록을 빼고 원격으로 간다.
+설정은 `ORCH_DIR` 를 보지 않는 기본 orch 루트에서 읽는다. 환경 변수로 다른 설정 파일을 가리켜 호스트를 바꾸는 길을 막는다(REQ16).
+`remote.node` 와 `remote.secrets` 는 REQ14 준비 목록을 위해 둔다. `node` 는 원격 준비 단계에서도 확인하고, `secrets` 는 이름만 적어 doctor 가 목록에 낸다.
 
 ## 실패와 일관성
 
