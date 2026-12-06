@@ -175,7 +175,7 @@ test('올바른 스펙과 위임한 결정은 통과한다', () => {
 test('사용자 날짜 뒤 괄호 설명은 스펙과 설계에서 받고 미확정 결정은 막는다', () => {
   const annotated = VALID.replace('사용자 2026-11-02 |', '사용자 2026-11-02 (설계 리뷰 뒤) |')
   assert.equal(check(feature(annotated), SPEC).code, 0)
-  const design = DESIGN.replace('없음: 기존 구조를 유지한다.', '| DECISION1 | 저장소 | 기존 DB | 사용자 2026-11-02 (리뷰 뒤) | 합의 |')
+  const design = DESIGN.replace('없음: 기존 구조를 유지한다.', '| ID | 결정 | 답 | 누가 | 근거 |\n| --- | --- | --- | --- | --- |\n| DECISION1 | 저장소 | 기존 DB | 사용자 2026-11-02 (리뷰 뒤) | 합의 |')
   assert.equal(check(designRepo(VALID_REQ, design), SPEC, '--design', DESIGN_PATH).code, 0)
   for (const decider of ['사용자 대기', '사용자 2026-11-02 설명', '사용자 2026-11-02 ()', '작성자(임의)', '사용자 2026-11-02 (확인 대기)', '사용자 2026-11-02 (미정)', '사용자 2026-11-02 (TBD)', '사용자 2026-11-02 (tbd)']) {
     assert.equal(check(feature(VALID.replace('사용자 2026-11-02', decider)), SPEC).code, 1, decider)
@@ -311,7 +311,7 @@ test('연결하지 않은 요구사항, 모르는 ID, 빈 절, 열린 결정은 
     DESIGN.replace('| REQ2 | 조건부 상태 갱신을 사용한다 |', ''),
     DESIGN.replace('REQ2', 'REQ9'),
     DESIGN.replace('작업 모듈이 상태를 소유한다.', ''),
-    DESIGN.replace('없음: 기존 구조를 유지한다.', '| DECISION1 | 저장소 | TBD | 작성자 | 관례 |'),
+    DESIGN.replace('없음: 기존 구조를 유지한다.', '| ID | 결정 | 답 | 누가 | 근거 |\n| --- | --- | --- | --- | --- |\n| DECISION1 | 저장소 | TBD | 작성자 | 관례 |'),
   ]
   for (const design of cases) assert.equal(check(designRepo(VALID_REQ, design), SPEC, '--design', DESIGN_PATH).code, 1, design)
   assert.equal(check(designRepo(), SPEC, '--design', DESIGN_PATH).code, 0)
@@ -471,13 +471,12 @@ test('설계 양식 주석의 결정 표 예시를 검사기가 받는다', () =
   const designTemplate = join(ROOT, 'skills/technical-design/templates/design.md')
   if (!existsSync(specTemplate) || !existsSync(designTemplate)) return
   const design = readFileSync(designTemplate, 'utf8')
-  // 양식 주석 안의 표 줄을 꺼낸다. 머리 줄 다음에 구분 줄을 넣어 실제 표로 만든다
-  const commented = [...design.matchAll(/^<!-- (\|.*\|) -->$/gm)].map((m) => m[1])
-  const decision = commented.filter((row) => row.startsWith('| ID |') || row.startsWith('| DECISION'))
-  const adr = commented.filter((row) => !decision.includes(row))
-  assert.equal(decision.length, 2, '양식에 DECISION 표 머리와 예시 행이 있다')
-  assert.equal(adr.length, 2, '양식에 ADR 결정 기록 표 머리와 예시 행이 있다')
-  const table = (rows: string[]) => [rows[0], `|${' --- |'.repeat(rows[0].split('|').length - 2)}`, ...rows.slice(1)].join('\n')
+  const tables = [...design.matchAll(/(?:^<!-- \|.*\| -->\n)+/gm)]
+    .map(([block]) => block.replace(/^<!-- (\|.*\|) -->$/gm, '$1').trimEnd())
+  const decision = tables.find((table) => table.startsWith('| ID |'))
+  const adr = tables.find((table) => table.startsWith('| 결정 | 종류 |'))
+  assert.ok(decision, '양식에 DECISION 표가 있다')
+  assert.ok(adr, '양식에 ADR 결정 기록 표가 있다')
   const withDecision = (body: string) => design.replace(/## 결정\n[\s\S]*$/, `## 결정\n${body}\n`)
   const repo = new Repo('plan-template-decision-')
   repo.file('spec.md', readFileSync(specTemplate, 'utf8').replace(/^(# .*\n)/, '$1확인: 2026-11-02\n'))
@@ -485,12 +484,12 @@ test('설계 양식 주석의 결정 표 예시를 검사기가 받는다', () =
     repo.file('design.md', withDecision(body))
     return check(repo, 'spec.md', '--design', 'design.md')
   }
-  let r = run(table(decision))
+  let r = run(decision)
   assert.equal(r.code, 0, r.stdout)
-  r = run(`${table(adr)}\n\n${table(decision)}`)
+  r = run(`${adr}\n\n${decision}`)
   assert.equal(r.code, 0, r.stdout)
   // ADR 결정 기록 표만 있으면 결정 표를 대신하지 않는다고 알린다
-  r = run(table(adr))
+  r = run(adr)
   assert.equal(r.code, 1)
   assert.match(r.stdout, /ADR 결정 기록 표는 결정 표를 대신하지 않는다/)
 })
