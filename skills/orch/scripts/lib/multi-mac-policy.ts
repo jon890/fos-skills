@@ -355,7 +355,8 @@ export function substitutions(text: string): { text: string; inner: string[] } {
     if (c === '"') inDouble = !inDouble
     let end = -1
     let body = ''
-    if (c === '$' && text[i + 1] === '(') {
+    // $(...) 와 프로세스 치환 <(...), >(...) 는 안의 명령을 실행한다
+    if ((c === '$' || (!inDouble && (c === '<' || c === '>'))) && text[i + 1] === '(') {
       let depth = 0
       for (let j = i + 1; j < text.length; j++) {
         if (text[j] === '(') depth++
