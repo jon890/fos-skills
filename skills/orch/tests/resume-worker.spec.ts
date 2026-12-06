@@ -36,7 +36,12 @@ if (has('terminal', 'create')) {
   save()
 }
 fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(entry) + '\\n')
-if (has('terminal', 'create')) say({ terminal: { handle: s.newHandle } })
+if (has('run-list')) say({ runs: s.capacity ? [{ id: s.dispatch.runId }] : [] })
+else if (has('worker-list')) say({
+  scope: { source: 'flag' },
+  workers: s.dispatch.status === 'running' ? [{ dispatchId: s.dispatch.id, workerState: 'ready', agentTerminalHandle: 'term_old' }] : [],
+})
+else if (has('terminal', 'create')) say({ terminal: { handle: s.newHandle } })
 else if (has('terminal', 'list')) say({ terminals: s.terminals.map((t) => t.handle === s.newHandle && go ? { ...t, agentIdentity: s.newIdentity } : t) })
 else if (has('terminal', 'read')) {
   const h = val('--terminal')
@@ -69,6 +74,8 @@ if (args.includes('-E')) {
   process.stdout.write('  12 claude --plugin-dir ' + view + ' --permission-mode auto --model m HOME=/h ORCA_TERMINAL_HANDLE=term_old SECRET_TOKEN=x\\n')
 } else if (args.includes('-p') && args[args.indexOf('-p') + 1] === '12') {
   process.stdout.write('claude --plugin-dir ' + view + ' --permission-mode auto --model m\\n')
+} else {
+  process.exit(require('node:child_process').spawnSync('/bin/ps', args, { stdio: 'inherit' }).status ?? 1)
 }
 `
 
@@ -117,8 +124,10 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 
 function run(args: string[] = ['--dispatch', 'ctx_old'], extra: Record<string, string> = {}) {
+  rmSync(join(root, 'machine', 'worker-launch'), { recursive: true, force: true })
   return spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, ...args], {
     encoding: 'utf8', env: { ...process.env, ORCH_WORKER_CODEX_HOME: '', ORCA: join(bin, 'orca'), FAKE_STATE: stateFile, FAKE_LOG: logFile, FAKE_VIEW: view,
+      ORCH_MACHINE_DIR: join(root, 'machine'), ORCH_MACHINE_CONFIG: join(root, 'machine.json'), ORCH_CAPACITY_FORCE: 'open',
       CLAUDE_CONFIG_DIR: join(root, 'config'), ORCH_OUTPUT: '', ORCH_WORKER_PATH: workerPathWithOrch(root), PATH: `${bin}${delimiter}${dirname(process.execPath)}${delimiter}${process.env.PATH}`, ...extra },
   })
 }
@@ -130,6 +139,27 @@ function log(): Entry[] {
 const is = (e: Entry, ...words: string[]) => words.every((w) => e.args.includes(w))
 const calls = (...words: string[]) => log().filter((e) => is(e, ...words))
 const writes = () => log().filter((e) => is(e, 'terminal', 'create') || is(e, 'worker-abandon') || is(e, 'terminal', 'close') || is(e, 'worker-start'))
+
+test('맥이 닫히면 기존 dispatch 를 건드리지 않고 재개를 대기 목록에 둔다', () => {
+  const r = run(['--dispatch', 'ctx_old'], { ORCH_CAPACITY_FORCE: 'cpu' })
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.match(r.stdout, /^LAUNCH-QUEUED /m)
+  assert.deepEqual(writes(), [])
+  const [waiting] = JSON.parse(readFileSync(join(repo, '.orch', 'queue', 'launch-wait.json'), 'utf8'))
+  assert.equal(waiting.command, 'resume')
+  assert.ok(waiting.args.includes('ctx_old'))
+  assert.equal(waiting.worktree, worktree)
+})
+
+test('상한에 찬 사용 한도 worker 는 옛 터미널을 닫은 뒤 같은 자리에서 재개한다', () => {
+  setState((s) => { s.capacity = true })
+  writeFileSync(join(root, 'machine.json'), JSON.stringify({ capacity: { worker_max: 1 } }))
+  const r = run()
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.match(r.stdout, /^RESUMED ctx_new /m)
+  assert.equal(calls('terminal', 'close')[0].go, false)
+  assert.equal(calls('worker-start')[0].go, true)
+})
 
 // 새 터미널의 셸이 orch 를 못 찾는 조건: worker PATH 에 실행기가 없다. HOME 은 임시 폴더라 ~/.local/bin 사본이 있는지는 테스트가 정한다
 function withoutOrchOnPath(copy: boolean): Record<string, string> {
@@ -344,6 +374,7 @@ function runAsync(): Promise<{ code: number | null; stdout: string }> {
   return new Promise((done) => {
     const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, '--dispatch', 'ctx_old'], {
       env: { ...process.env, ORCH_WORKER_CODEX_HOME: '', ORCA: join(bin, 'orca'), FAKE_STATE: stateFile, FAKE_LOG: logFile, FAKE_VIEW: view,
+        ORCH_MACHINE_DIR: join(root, 'machine'), ORCH_MACHINE_CONFIG: join(root, 'machine.json'), ORCH_CAPACITY_FORCE: 'open',
         CLAUDE_CONFIG_DIR: join(root, 'config'), ORCH_OUTPUT: '', ORCH_WORKER_PATH: workerPathWithOrch(root), PATH: `${bin}${delimiter}${dirname(process.execPath)}${delimiter}${process.env.PATH}` },
     })
     let stdout = ''
@@ -356,6 +387,7 @@ test('죽은 잠금을 두 실행이 동시에 회수해도 새 터미널은 하
   setState((s) => { s.dispatch.status = 'failed'; s.tasks[0].status = 'ready'; s.terminals = [] })
   for (let round = 0; round < 3; round++) {
     rmSync(logFile, { force: true })
+    rmSync(join(root, 'machine', 'worker-launch'), { recursive: true, force: true })
     setState((s) => { s.dispatch.status = 'failed'; s.tasks[0].status = 'ready'; s.terminals = [] })
     // 끝난 프로세스의 pid 를 가진 낡은 잠금
     const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' }).stdout

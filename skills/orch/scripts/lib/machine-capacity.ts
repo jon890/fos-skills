@@ -28,13 +28,22 @@
 // observe(now, deps)
 //     표본이 하나뿐이면 잠금을 풀고 1초 뒤 하나를 더 잰다. 대기열 잠금(queue.lock) 안에서 부르지 않는다.
 //     메모리를 읽지 못하면 메모리 free 를 0 으로 보아 닫힌다.
+// reserveWorker(deps)
+//     맥 전체 worker 상한과 증원 간격을 확인하고 Orca 목록에 반영되기 전까지 한 자리를 예약한다.
 
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { cpus, loadavg, uptime } from 'node:os'
 import { join } from 'node:path'
+import { objectOr } from '../core/json.ts'
 import { locked } from './flock.ts'
 import { machineDir } from './machine.ts'
+import { workerMax } from './machine-config.ts'
 import { readMemory } from './memory.ts'
+import { allWorkers, LookupError, rowHandles, type WorkerRow } from './ownership.ts'
+import { identity } from './process.ts'
+import { acquireQueueLock, releaseQueueLock } from './queue-lock.ts'
+import { isLive } from './worker-state.ts'
 
 export type Reason = 'cpu' | 'memory' | null
 export type State = { open: boolean; changedAt: number; reason: Reason; lastSampleAt: number }
@@ -216,4 +225,141 @@ function writeLog(dir: string, at: number, observed: Observed): void {
 // 사람이 읽는 이유 줄의 숫자 부분
 export function describe(o: Observed): string {
   return `CPU 여유 ${o.cpuIdlePct}%, 메모리 free ${o.memFreePct}%`
+}
+
+// worker 는 검사와 다른 잠금과 시각을 쓴다. 시작 명령을 기다리는 동안에는 잠금 대신 예약 파일이 한 자리를 잡는다.
+const WORKER_GROWTH_MS = 120_000
+
+type WorkerAllowance = { count: number; raisedAt: number }
+type WorkerStart = { pid: number; identity: string; at: number; growth: boolean; startedAt: number | null; dispatch: string | null; replaces?: string }
+
+export type WorkerLease = {
+  starting: () => void
+  identify: (dispatch: string) => void
+  finish: () => void
+}
+
+function writeWorkerState(file: string, value: WorkerAllowance | WorkerStart): void {
+  const temp = `${file}.${randomUUID()}.tmp`
+  try {
+    writeFileSync(temp, JSON.stringify(value), { flag: 'wx', mode: 0o600 })
+    renameSync(temp, file)
+  } finally {
+    rmSync(temp, { force: true })
+  }
+}
+
+function activeLocalWorkers(rows: WorkerRow[]): WorkerRow[] {
+  return rows.filter((row) => {
+    const projection = objectOr(row.projection)
+    const host = objectOr(projection.host)
+    if (host.kind && host.kind !== 'local') return false
+    const verdict = objectOr(projection.liveness).verdict
+    return verdict === 'live' || (verdict !== 'exited' && isLive(row))
+  })
+}
+
+export async function reserveWorker(
+  deps: { observe?: typeof observe; workers?: typeof allWorkers; now?: () => number; reuseTerminal?: string; replaceTerminal?: string } = {},
+): Promise<{ lease: WorkerLease | null; replacing?: true } | { reason: string }> {
+  const workers = deps.workers ?? allWorkers
+  if (deps.reuseTerminal) {
+    try {
+      const active = activeLocalWorkers(await workers())
+      if (active.some((row) => rowHandles(row).has(deps.reuseTerminal))) return { lease: null }
+    } catch (error) {
+      if (!(error instanceof LookupError)) throw error
+      return { reason: error.message }
+    }
+  }
+  const max = workerMax()
+  const observed = await (deps.observe ?? observe)()
+  if (!observed.open) return { reason: describe(observed) }
+  const dir = join(machineDir(), 'worker-launch')
+  mkdirSync(dir, { recursive: true })
+  const lock = join(dir, 'launch.lock')
+  const token = acquireQueueLock(lock)
+  if (!token) return { reason: '다른 worker 띄우기를 확인 중이다' }
+  try {
+    let rows
+    try { rows = await workers() }
+    catch (error) {
+      if (!(error instanceof LookupError)) throw error
+      return { reason: error.message }
+    }
+    const now = (deps.now ?? Date.now)()
+    const activeRows = activeLocalWorkers(rows)
+    const active = new Set(activeRows.map((row) => row.agentTerminalHandle || row.dispatchId || row))
+    const terminals = new Set(activeRows.flatMap((row) => [...rowHandles(row)]))
+    const listed = new Set(rows.map((row) => row.dispatchId))
+    const allowanceFile = join(dir, 'allowance.json')
+    const saved = readJson<WorkerAllowance>(allowanceFile)
+    const allowance = saved && Number.isSafeInteger(saved.count) && Number.isFinite(saved.raisedAt) && saved.raisedAt <= now
+      ? saved : { count: 0, raisedAt: 0 }
+    let pending = 0
+    let preparingGrowth = false
+    const replacing = new Set<string>()
+    for (const name of readdirSync(dir).filter((name) => name.startsWith('start-') && name.endsWith('.json'))) {
+      const file = join(dir, name)
+      const start = readJson<WorkerStart>(file)
+      if (!start) {
+        rmSync(file, { force: true })
+        continue
+      }
+      const visible = start.dispatch !== null && listed.has(start.dispatch)
+      const running = typeof start.identity === 'string' && identity(start.pid) === start.identity
+      if (start.growth && start.startedAt !== null && start.startedAt <= now) {
+        allowance.raisedAt = Math.max(allowance.raisedAt, start.startedAt)
+      }
+      if (!visible && (running || now - Math.max(start.startedAt ?? 0, start.at) < WORKER_GROWTH_MS)) {
+        // 옛 에이전트가 살아 있는 동안 같은 자리를 두 번 세지 않는다. 옛 터미널이 닫히면 예약이 자리를 지킨다.
+        if (!start.replaces || !terminals.has(start.replaces)) pending++
+        if (start.replaces) replacing.add(start.replaces)
+        preparingGrowth ||= start.growth && running && !start.dispatch
+      } else {
+        // 시각을 옮긴 뒤에 예약을 지워 재시도해도 2분 간격이 남는다.
+        writeWorkerState(allowanceFile, allowance)
+        rmSync(file, { force: true })
+      }
+    }
+    const occupied = active.size + pending
+    const replaces = deps.replaceTerminal
+    if (replaces && replacing.has(replaces)) return { reason: '같은 터미널을 다시 띄우는 중이다' }
+    const replacement = replaces && terminals.has(replaces) ? replaces : undefined
+    if (occupied + (replacement ? 0 : 1) > max) return { reason: `맥 전체 worker 상한 ${occupied}/${max}` }
+    const cooling = preparingGrowth || (allowance.raisedAt > 0 && now - allowance.raisedAt < WORKER_GROWTH_MS)
+    if (!replacement && cooling && occupied >= allowance.count) return { reason: '맥 전체 worker 수를 늘린 뒤 2분을 기다린다' }
+    const file = join(dir, `start-${randomUUID()}.json`)
+    const owner = identity(process.pid)
+    if (!owner) throw new Error('띄우기 프로세스를 확인하지 못했다')
+    const start: WorkerStart = {
+      pid: process.pid, identity: owner, at: now, growth: !replacement && !cooling, startedAt: null, dispatch: null,
+      ...(replacement ? { replaces: replacement } : {}),
+    }
+    if (start.growth) writeWorkerState(allowanceFile, { count: occupied + 1, raisedAt: now })
+    writeWorkerState(file, start)
+    return {
+      ...(replacement ? { replacing: true as const } : {}),
+      lease: {
+        starting() {
+          start.startedAt ??= (deps.now ?? Date.now)()
+          writeWorkerState(file, start)
+        },
+        identify(dispatch) {
+          start.startedAt = (deps.now ?? Date.now)()
+          start.dispatch = dispatch
+          try { writeWorkerState(file, start) }
+          catch (e) { process.stderr.write(`worker 시작 식별자를 기록하지 못했다: ${(e as Error).message}\n`) }
+        },
+        finish() {
+          try {
+            if (start.startedAt === null) rmSync(file, { force: true })
+            else if (!start.dispatch) writeWorkerState(file, { ...start, at: (deps.now ?? Date.now)(), pid: 0 })
+          } catch (e) { process.stderr.write(`worker 시작 기록을 마치지 못했다: ${(e as Error).message}\n`) }
+        },
+      },
+    }
+  } finally {
+    releaseQueueLock(lock, token)
+  }
 }

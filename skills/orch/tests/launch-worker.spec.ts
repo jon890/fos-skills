@@ -56,6 +56,7 @@ if (joined.length) {
   process.exit(1)
 }
 if (state.main_guard && is('orchestration', 'run-list')) out({ runs: [{ id: 'main', coordinator_handle: 'tm' }] })
+if (is('orchestration', 'run-list')) out({ runs: state.capacity_runs || [] })
 if (state.main_guard && is('orchestration', 'run-current')) out({ run: { id: 'other' } })
 if (state.main_guard && is('orchestration', 'send')) out({ message: { id: 'notice' } })
 if (is('account', 'list')) {
@@ -105,7 +106,7 @@ if (is('orchestration', 'worker-show')) {
   out({ dispatch: d.dispatch, worker: Object.assign({}, d.worker || {}, { stage }), terminalResource: d.terminalResource || {} })
 }
 if (is('orchestration', 'worker-abandon')) out({})
-if (is('orchestration', 'worker-list')) out({ workers: state.workers || [], scope: { source: 'all' } })
+if (is('orchestration', 'worker-list')) out({ workers: state.workers || [], scope: { source: opt('--run') ? 'flag' : 'all' } })
 if (is('orchestration', 'task-list')) out({ tasks: state.tasks || [], scope: { source: 'all' } })
 process.exit(3)
 `
@@ -161,6 +162,8 @@ beforeEach(() => {
     ORCH_WORKER_CODEX_HOME: '',
     // 직접 고른 옛 세대 판정이 이 기계의 모델 감지 기록을 읽지 않게 한다
     ORCH_MACHINE_DIR: join(tmp, 'machine'),
+    ORCH_MACHINE_CONFIG: join(tmp, 'machine.json'),
+    ORCH_CAPACITY_FORCE: 'open',
     FAKE_STATE: stateFile,
     FAKE_LOG: log,
     MAKE_WORKTREE: make,
@@ -228,6 +231,8 @@ function fillSelection(args: string[]): void {
 
 function launch(args: string[], shell = 'bash', fill = true, script = FUNCTION_RUNNER): Launch {
   if (fill) fillSelection(args)
+  // 이 테스트의 호출은 각각 별도 띄우기다. 연속 시작의 제한은 머신 부하 테스트에서 본다
+  rmSync(join(env.ORCH_MACHINE_DIR!, 'worker-launch'), { recursive: true, force: true })
   if (script === FUNCTION_RUNNER && shell === 'bash') {
     const r = server.call(['--spec', spec, ...args], { env, cwd: process.cwd() })
     return { code: r.code, stdout: r.stdout, stderr: r.stderr }
@@ -1596,6 +1601,21 @@ describe('띄우기', () => {
       assert.equal(JSON.parse(readFileSync(recordOf('ctx_1'), 'utf8')).terminal, 'term_old')
     })
 
+    test('기존 활성 터미널은 맥 상태가 닫히고 상한에 차도 이어 쓴다', () => {
+      env.ORCH_CAPACITY_FORCE = 'memory'
+      writeFileSync(env.ORCH_MACHINE_CONFIG!, JSON.stringify({ capacity: { worker_max: 1 } }))
+      state({
+        capacity_runs: [{ id: 'other_run' }],
+        workers: [{ dispatchId: 'ctx_old', workerState: 'ready', agentTerminalHandle: 'term_old' }],
+        next_ids: ['ctx_1'], terminals: [{ handle: 'term_old', worktreePath: worktree }],
+        dispatches: { ctx_1: shown('input_accepted') },
+      })
+      const r = launch(['--worktree', worktree, '--', '--terminal', 'term_old'])
+      assert.equal(r.code, 0, both(r))
+      assert.match(r.stdout, /^LAUNCHED ctx_1 /m)
+      assert.match(lines('orca orchestration worker-start')[0], /--terminal term_old/)
+    })
+
     test('기록하지 못해도 LAUNCHED 와 종료 코드는 그대로다', () => {
       state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
       writeFileSync(join(worktree, '.orch'), '폴더가 아니라 파일이다')
@@ -1765,7 +1785,8 @@ describe('before-launch 와 worker-launched', () => {
     assert.deepEqual(order(), [
       'orca account list', 'orca orchestration worker-list', 'orca orchestration task-list', 'orca account list',
       // 워크트리를 만들기 전에 저장소가 Orca 에 등록됐는지 본다
-      'orca repo show', 'make --repo', 'orca worktree list', 'orca account list', 'orca orchestration worker-start', 'orca orchestration worker-show',
+      'orca repo show', 'orca orchestration run-list', 'orca terminal list',
+      'make --repo', 'orca worktree list', 'orca account list', 'orca orchestration worker-start', 'orca orchestration worker-show',
     ])
     assert.doesNotMatch(r.stdout, /HOOK-/)
   })
@@ -3542,6 +3563,7 @@ describe('번호 미리 잡기', () => {
   })
 
   test('예약의 사용법 오류, 틀린 줄, 브랜치 줄 없음은 worker 를 띄우기 전에 2 다', () => {
+    state({})
     writeFileSync(spec, SPEC)
     reserveFake('echo "모르는 모듈" >&2; exit 2')
     assert.equal(launch(['--worktree', worktree, '--', ...CLAUDE]).code, 2)

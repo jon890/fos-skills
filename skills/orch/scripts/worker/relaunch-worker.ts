@@ -444,6 +444,7 @@ async function relaunch(a: Args, t: Target, execute: typeof runAsync): Promise<n
     env: { ...env, ORCH_RELAUNCH_TURN: reservedTurn },
   })
   relay(launched)
+  if (launched.code === 0 && /^LAUNCH-QUEUED \S+/m.test(launched.stdout)) return 0
   const started = /^(?:LAUNCHED|STALLED-START|LAUNCH-WAITING-PERSON) (\S+)/m.exec(launched.stdout)
   if (started) {
     releaseRelaunch(t.repo, t.dispatch)

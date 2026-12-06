@@ -69,6 +69,7 @@ const [group, action, ...args] = process.argv.slice(2)
 const result = {}
 if (group === 'terminal' && action === 'list') result.terminals = []
 if (group === 'worktree' && action === 'list') result.worktrees = [{ path: process.env.TEST_WORKTREE }]
+if (group === 'orchestration' && action === 'run-list') result.runs = []
 if (group === 'orchestration' && action === 'worker-start') {
   require('node:fs').writeFileSync(process.env.TEST_START_LOG, JSON.stringify(args))
   result.dispatch = { id: 'ctx_test', taskId: 'task_test' }
@@ -83,6 +84,7 @@ console.log(JSON.stringify({ ok: true, result }))
     env: {
       ...process.env, HOME: root, SPEC_LINT: lint, ORCA: join(root, 'orca'), ORCA_ENVIRONMENT: environment,
       ORCA_PAIRING_CODE: undefined, ORCH_DIR: undefined, CODEX_BIN: join(root, 'no-codex'),
+      ORCH_MACHINE_DIR: join(root, 'machine'), ORCH_MACHINE_CONFIG: join(root, 'machine.json'), ORCH_CAPACITY_FORCE: 'open',
       ORCH_WORKER_CODEX_HOME: '', ORCA_CLAUDE_PROFILES: join(root, 'no-profiles'), ORCH_WORKER_PATH: workerPathWithOrch(root),
       SSH_AUTH_SOCK: socket, TEST_WORKTREE: worktree, TEST_START_LOG: log,
     },

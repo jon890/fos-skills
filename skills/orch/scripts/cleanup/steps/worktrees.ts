@@ -226,6 +226,7 @@ import { isObject } from '../../core/json.ts'
 import { liveReviewPrs, liveVerify, originBranch, reviewPrOf, reviewPrOfBranch, verifyOriginKept, verifySpecOf } from '../../lib/review.ts'
 import { blocker as ownershipBlocker, rowHandles } from '../../lib/ownership.ts'
 import { realPath } from '../../lib/fs.ts'
+import { launchWaits } from '../../lib/launch-queue.ts'
 import { relaunchHoldAt } from '../../lib/relaunch-hold.ts'
 import { scriptCommand } from '../../lib/proc.ts'
 import { scriptPath } from '../../lib/commands.ts'
@@ -429,6 +430,18 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     log(line)
     report.skipped.push({ path, reason })
   }
+  const keepQueuedWorktree = (): boolean => {
+    let reason: string
+    try {
+      const queued = launchWaits(repo).find((row) => !row.outcome && row.worktree === realPath(path))
+      if (!queued) return false
+      reason = `worker 띄우기 대기 중 (${queued.id})`
+    } catch (e) {
+      reason = `띄우기 대기 목록 조회 실패 (${(e as Error).message})`
+    }
+    keep(reason, `남김 ${path}: ${reason}`)
+    return true
+  }
   const keepDispatchLookupError = (e: unknown) => {
     const reason = 'dispatch 상태와 터미널 소유 상태 조회 실패'
     keep(reason, `남김 ${path}: ${reason} (${(e as Error).message})`)
@@ -454,6 +467,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   // 머리 주석의 「다시 띄우는 중」. 옛 dispatch 를 abandon 한 뒤 새 dispatch 가 뜨기 전에는 그 경로의 dispatch 가 모두 끝나 보인다. Run 범위 밖의 경로는 앞에서 이미 건너뛴다
   const hold = relaunchHoldAt(repo, path)
   if (hold) return keep('다시 띄우는 중', `남김 ${path}: 다시 띄우는 중(옛 dispatch ${hold.dispatch}, ${hold.at} 부터). orch worker relaunch 가 새 worker 를 띄우면 풀린다`)
+  if (keepQueuedWorktree()) return
   // 살아 있는 dispatch 의 워크트리는 소유 확인과 PR 조회 앞에서 건너뛴다. 워크트리가 많으면 그 조회가 정리 시간을 다 쓴다(머리 주석의 「일하는 중」)
   if (mine.some(isLive)) {
     const verdict = judge({ rows: mine, screens: readScreens(screenHandles(mine)) })
@@ -479,6 +493,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     }
     const owner = await ownershipBlocker(path, taken, async () => fresh)
     if (owner) return keep(owner, `남김: ${owner} (${path})`)
+    if (keepQueuedWorktree()) return
     return sweepDetached(repo, path, args, terminals, log, report)
   }
   const prot = protectedReason(repo, branch, args.base)
@@ -651,6 +666,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     report.skipped.push({ path, reason })
     return
   }
+  if (keepQueuedWorktree()) return
   const removeArgs = [path, '--delete-branch', ...(m.mergedHead ? ['--merged-head', m.mergedHead] : [])]
   if (args.notMain !== undefined) removeArgs.push('--not-main', args.notMain)
   // remove-worktree.ts 는 OMC session-end hook 이 끝나기를 ORCH_HOOK_WAIT 초(기본 180)까지 기다린다

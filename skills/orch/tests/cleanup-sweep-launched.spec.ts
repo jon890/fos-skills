@@ -305,6 +305,24 @@ describe('PR 없이 끝난 워크트리', () => {
     has(calls(), 'orca terminal close --terminal term_o')
   })
 
+  test('재개를 기다리는 깨끗한 워크트리는 시작 결과가 나올 때까지 남긴다', () => {
+    const path = worktree('resume-wait', { commits: 0, push: false })
+    ownTerminal(path, { status: 'failed', state: 'failed', detail: 'agent_readiness' })
+    const queue = join(fx.repo, '.orch', 'queue')
+    mkdirSync(queue, { recursive: true })
+    const file = join(queue, 'launch-wait.json')
+    const row = {
+      id: 'resume-wait', command: 'resume', spec: null, args: [], cwd: fx.repo, worktree: path,
+      registeredAt: Date.now(), notifiedAt: null,
+    }
+    writeFileSync(file, JSON.stringify([row]))
+    const pending = runSweep(['--run', 'run_x', '--apply'])
+    exists(path, pending)
+    has(pending, 'worker 띄우기 대기 중 (resume-wait)')
+    writeFileSync(file, JSON.stringify([{ ...row, outcome: { kind: 'LAUNCH-WAIT-FAILED', text: '시작 실패' } }]))
+    gone(path, runSweep(['--run', 'run_x', '--apply']))
+  })
+
   // 성공으로 끝나지 않은 dispatch(띄우기 실패, worker-stop 으로 멈춤, 실패 보고, 버림)는 같은 지시서로 다시 띄운다.
   // 성공으로 끝난(completed) dispatch 의 지시서만 휴지통으로 옮긴다
   const ends = [

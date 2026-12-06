@@ -111,6 +111,7 @@
 //     12. 모아 보내기와 완료 보고·끊긴 worker 확인. steps/reports.ts
 //     13. 답 없는 요청 알림. steps/requests.ts
 //     14. 배포 뒤 할 일 알림. steps/followups.ts
+//     15. worker 띄우기 대기 확인. steps/launch-queue.ts
 //
 // 연결 실패: gh 전송 실패나 실행 시간 초과 뒤에는 같은 틱의 gh 호출을 건너뛴다.
 //     보드·정리의 로컬 작업과 질문 확인은 계속한다. LOOP-GH-OFFLINE 을 한 줄 남기고 다음 틱에서 다시 시도한다.
@@ -185,6 +186,7 @@ import { iso, log, oneLine } from './steps/shared.ts'
 import { notifyStepReady } from './steps/step-ready.ts'
 import { runStepChecks } from './steps/step-checks.ts'
 import { checkStalls } from './steps/stalls.ts'
+import { checkLaunchQueue } from './steps/launch-queue.ts'
 import { fireTick } from './steps/tick-event.ts'
 import { checkUnanswered } from './steps/unanswered.ts'
 import { notifyUnacked } from './steps/requests.ts'
@@ -270,6 +272,7 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
     collect(state, await checkReports(ctx, state))
     collect(state, await notifyUnacked(ctx, state))
     collect(state, await notifyFollowups(ctx, state))
+    collect(state, await checkLaunchQueue(ctx, state))
     const { errors, ci, stalls } = state
     const result: TickResult = { tick_at: iso(), errors, open_prs: openNumbers(state.prs), ...(ci ? { ci } : {}), ...(stalls ? { stalls } : {}) }
     reportNetwork()

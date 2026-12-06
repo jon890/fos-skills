@@ -1,0 +1,2 @@
+- 맥이 바쁘거나 worker 상한에 차면 띄우기와 재개를 저장소 대기 목록에 넣고, 상주 루프가 순서대로 다시 시도한다. 갱신 뒤 상주 루프를 다시 띄운다.
+- `orch worker wait-list` 로 대기 요청을 보고 `orch worker wait-drop <id>` 로 뺀다.

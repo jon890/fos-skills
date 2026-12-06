@@ -9,7 +9,7 @@
 //                   주면 그 Run 의 worker 행이 없는 워크트리는 건너뛴다. 다른 Run 조회는 삭제 후보의 소유 확인에서만 한다.
 //     --specs-dir   지시서 폴더(저장소 기준 상대경로 또는 절대경로). worktree 이름과 같은
 //                   `<이름>.md` 와 `spec-<이름>.md` 를 지운다. 없으면 지시서는 건드리지 않는다.
-//                   살아 있는 dispatch 의 `--spec` 줄이 가리키는 지시서는 지우지 않는다(lib/spec.ts 의 liveSpecPaths).
+//                   살아 있는 dispatch 와 저장소별 worker 띄우기 대기 목록이 가리키는 지시서는 지우지 않는다.
 //                   그 목록을 읽지 못하면 이번 실행에서는 지시서와 PR 본문을 하나도 지우지 않는다.
 //                   같은 폴더의 부모(`<specs-dir>/..`)에 있는 그 PR 의 옛 위치 본문 파일 `pr-<이름>.md` 도 지운다(지금 PR 본문은 worker 세션 임시 폴더에 둔다).
 //                   이름은 worktree 이름, 브랜치의 `/` 를 `-` 로 바꾼 것, 브랜치의 첫 `/` 뒤, PR 번호다.
@@ -60,8 +60,9 @@ import { err } from './shared.ts'
 import { expandArgs } from '../../lib/args.ts'
 import { liveTerminals } from './terminals.ts'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { allLiveSpecPaths, liveSpecPaths } from '../../lib/spec.ts'
+import { launchWaits } from '../../lib/launch-queue.ts'
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { realPath } from '../../lib/fs.ts'
@@ -80,6 +81,17 @@ function parseFloatArg(text: string): number | null {
   if (!word) return null
   if (word[2].toLowerCase() === 'nan') return Number.NaN
   return word[1] === '-' ? -Infinity : Infinity
+}
+
+function queuedSpecPaths(repos: string[]): string[] | null {
+  try {
+    return repos.flatMap((repo) => launchWaits(repo).flatMap((row) =>
+      row.spec && !row.outcome ? [realPath(resolve(row.cwd, row.spec))] : [],
+    ))
+  } catch (e) {
+    err(`cleanup-sweep: 띄우기 대기 목록을 읽지 못해 지시서와 PR 본문을 남긴다: ${(e as Error).message}`)
+    return null
+  }
 }
 
 // 휴지통 폴더. 안 주면 handoff-cleanup.ts 와 같은 ~/.Trash/orch-cleanup-<날짜> 다
@@ -176,6 +188,9 @@ export async function prepareSession(argv: string[]): Promise<Session | { code: 
     return { code: 2 }
   }
   const specsDir = values['specs-dir'] || null
+  const queued = queuedSpecPaths(repos)
+  const protectQueued = (live: Set<string> | null): Set<string> | null =>
+    live === null || queued === null ? null : new Set([...live, ...queued])
   // 루프가 만든 임시 폴더는 같은 틱의 Run 정리끼리만 공유한다. 삭제 직전 forWorktree 는 여전히 새로 조회한다.
   const cacheDir = process.env.ORCH_SWEEP_CACHE
   const snapshot = workerSnapshot(cacheDir ? join(cacheDir, 'workers.json') : undefined)
@@ -194,7 +209,7 @@ export async function prepareSession(argv: string[]): Promise<Session | { code: 
     } catch { /* 틱 목록이 없으면 필요한 Run 을 직접 읽는다 */ }
   }
   let globalSpecs: Promise<Set<string> | null> | undefined
-  const allLiveSpecs = () => globalSpecs ??= (async () => {
+  const allLiveWorkerSpecs = () => globalSpecs ??= (async () => {
     const file = cacheDir ? join(cacheDir, 'specs.json') : null
     if (file) {
       try {
@@ -239,7 +254,7 @@ export async function prepareSession(argv: string[]): Promise<Session | { code: 
     allWorkers: snapshot.all,
     worktreeWorkers: snapshot.forWorktree,
     liveSpecs: new Set(),
-    allLiveSpecs,
+    allLiveSpecs: async () => protectQueued(await allLiveWorkerSpecs()),
   }
   let workers: WorkerRow[] = []
   let workersKnown = !run
@@ -254,7 +269,8 @@ export async function prepareSession(argv: string[]): Promise<Session | { code: 
     }
     // 전체 Run 조회는 삭제 후보의 소유 확인까지 미룬다. 그 전에는 자기 worker 의 handle 만 닫을 수 있다.
   }
-  args.liveSpecs = specsDir ? (workersKnown ? liveSpecPaths(run, run ? workers : undefined) : null) : new Set()
-  if (args.liveSpecs === null) err('cleanup-sweep: 살아 있는 dispatch 의 지시서 목록을 읽지 못해 지시서와 PR 본문은 지우지 않는다')
+  const live = specsDir && workersKnown ? liveSpecPaths(run, run ? workers : undefined) : null
+  args.liveSpecs = specsDir ? protectQueued(live) : new Set()
+  if (specsDir && live === null) err('cleanup-sweep: 살아 있는 dispatch 의 지시서 목록을 읽지 못해 지시서와 PR 본문은 지우지 않는다')
   return { repos, args, workers, terminals, log, brief, tally }
 }

@@ -24,6 +24,7 @@
 //     그 밖(정상 작업 중인 dispatch, 터미널이 열린 failed·abandoned, 구조화 worker, claude·codex 밖의 에이전트, 더 새 dispatch)은 거부한다.
 //
 // 출력 줄:
+//     LAUNCH-QUEUED <id> <이유>              맥 상태나 자리를 기다린다. 종료 코드 0
 //     RESUME-TARGET <dispatch> kind=<limited|restart|settled> task=<Task> worktree=<경로> agent=<claude|codex>
 //     RESUME-SCREEN 과 들여 쓴 줄          옛 터미널 화면 끝 20줄(limited 만). 닫기 전에 남긴다
 //     RESUME-SESSION <세션 id> home=<기록 폴더> terminal=<새 터미널>
@@ -58,6 +59,8 @@ import { orchWord } from '../lib/commands.ts'
 import { real } from '../lib/fs.ts'
 import { mainCheckout } from '../lib/git.ts'
 import { readLaunch, recordLaunch } from '../lib/launched.ts'
+import { admitLaunch } from '../lib/launch-queue.ts'
+import type { WorkerLease } from '../lib/machine-capacity.ts'
 import { relinkBoard } from '../lib/board-relink.ts'
 import { orca, orcaJson } from '../lib/orca.ts'
 import { emit } from '../lib/output.ts'
@@ -303,10 +306,7 @@ async function waitAgent(handle: string, agent: Agent, until: number): Promise<{
   }
 }
 
-async function resume(dispatchId: string, runFlag: string | undefined, repo: string, timeoutMs: number): Promise<number> {
-  const started = Date.now()
-  const deadline = started + timeoutMs
-  const again = `${orchWord()} worker resume --dispatch ${shQuote(dispatchId)}`
+async function resume(dispatchId: string, runFlag: string | undefined, repo: string, timeoutMs: number, admission: { lease?: WorkerLease }): Promise<number> {
   const target = judge(dispatchId, runFlag, repo)
   if (target.agent === 'codex') {
     const checked = checkLaunchSettings({ agent: target.agent, model: target.model, effort: target.effort })
@@ -315,6 +315,23 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   }
   const dir = join(ensure('state', repo), 'resume', dispatchId)
   lock(dir)
+  const capacity = await admitLaunch(repo, {
+    command: 'resume', resumeDispatch: dispatchId, spec: readLaunch(repo, dispatchId)?.spec ?? null,
+    args: process.argv.slice(2), cwd: process.cwd(), worktree: target.worktree,
+    ...(target.kind === 'limited' && target.oldTerminal ? { replaceTerminal: target.oldTerminal } : {}),
+  }).catch((error: unknown) => {
+    rmSync(join(dir, LOCK), { force: true })
+    throw error
+  })
+  if ('id' in capacity) {
+    rmSync(join(dir, LOCK), { force: true })
+    emit(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}`)
+    return 0
+  }
+  admission.lease = capacity.lease ?? undefined
+  const started = Date.now()
+  const deadline = started + timeoutMs
+  const again = `${orchWord()} worker resume --dispatch ${shQuote(dispatchId)}`
   emit(`RESUME-TARGET ${dispatchId} kind=${target.kind} task=${target.task} worktree=${target.worktree} agent=${target.agent}`)
   if (target.kind === 'limited') emit(['RESUME-SCREEN', ...target.screen.map((line) => `  ${line}`)].join('\n'), [], { fix: true })
   const pluginDir = target.kind === 'limited' && target.agent === 'claude' && target.oldTerminal ? oldPluginDir(target.oldTerminal) : null
@@ -359,6 +376,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     // 5. 출발 신호
     // 내용은 이번 실행의 nonce 다. 앞 실행의 고아 실행기는 이 go 로 출발하지 않는다
     stage = 'start-agent'
+    admission.lease?.starting()
     writeFileSync(join(dir, GO), nonce)
     // 6. 에이전트 준비
     const ready = await waitAgent(fresh, target.agent, deadline)
@@ -392,6 +410,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   }
   const result = objectOr(receipt.result)
   const newDispatch = text(objectOr(result.dispatch).id) || text(result.dispatchId) || text(objectOr(result.worker).dispatchId)
+  if (newDispatch) admission.lease?.identify(newDispatch)
   if (linked.code !== 0 || receipt.ok !== true || !newDispatch) {
     // receipt 의 잔여 자원과 request id 를 자르지 않는다(adopt-sessions, launch-worker 와 같다)
     const detail = `${linked.stdout} ${linked.stderr}`.trim().replace(/\s+/g, ' ')
@@ -446,8 +465,9 @@ async function main(): Promise<number> {
   if (!repo) { process.stderr.write('MAIN-TARGET-UNKNOWN 실제 worker 저장소를 확인하지 못했다\n'); return 1 }
   const mainGuard = guardWrite(repo, 'worker resume', values['not-main'], { dispatch: values.dispatch })
   if (mainGuard.code !== 0) return mainGuard.code
+  const admission: { lease?: WorkerLease } = {}
   try {
-    return await resume(dispatch, values.run, repo, timeoutMs)
+    return await resume(dispatch, values.run, repo, timeoutMs, admission)
   } catch (error) {
     if (!(error instanceof Fail)) {
       emit(`RESUME-FAIL target ${(error as Error).message}`)
@@ -457,6 +477,8 @@ async function main(): Promise<number> {
     emit(`RESUME-FAIL ${error.stage} ${error.message}`, [], { fix: true })
     emit(`NEXT ${error.next}`)
     return error.code
+  } finally {
+    admission.lease?.finish()
   }
 }
 

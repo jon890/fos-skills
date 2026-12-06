@@ -37,6 +37,7 @@ function opt(name) {
 const is = (a, b) => args[0] === a && args[1] === b
 if (is('account', 'list') && state.accounts?.[opt('--agent')]) out(state.accounts[opt('--agent')])
 if (is('worktree', 'list')) out({ worktrees: [{ path: state.worktree }] })
+if (is('orchestration', 'run-list')) out({ runs: [] })
 if (is('terminal', 'list')) out({ terminals: state.terminals })
 if (is('terminal', 'read')) out({ terminal: { tail: state.screen } })
 if (is('terminal', 'close')) {
@@ -147,6 +148,8 @@ beforeEach(() => {
     ORCH_WORKER_CODEX_HOME: '',
     // 감지 기록도 이 기계의 것을 읽지 않는다
     ORCH_MACHINE_DIR: join(tmp, 'machine'),
+    ORCH_MACHINE_CONFIG: join(tmp, 'machine.json'),
+    ORCH_CAPACITY_FORCE: 'open',
     FAKE_STATE: stateFile,
     FAKE_LOG: log,
     SPEC_LINT: join(binDir, 'spec-lint-ok.sh'),
@@ -188,6 +191,7 @@ function state(values: Record<string, unknown>): void {
 }
 
 function relaunch(extra: string[] = [], worker = ['--agent', 'claude', '--model', 'claude-opus-5-5', '--effort', 'medium']) {
+  rmSync(join(env.ORCH_MACHINE_DIR!, 'worker-launch'), { recursive: true, force: true })
   const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--dispatch', 'ctx_old', '--run', 'run_1', ...extra, '--', ...worker], { env, encoding: 'utf8', timeout: 60_000 })
   return { code: done.status, out: done.stdout + done.stderr, stdout: done.stdout }
 }
@@ -509,6 +513,32 @@ describe('다시 띄우기의 갈래', () => {
     assert.match(r.stdout, /^STALLED-START ctx_new/m)
     assert.doesNotMatch(r.stdout, /RELAUNCHED|RELAUNCH-FAIL/)
     assert.ok(!existsSync(holdFile()))
+  })
+
+  test('자식이 대기 목록에 서면 대기 결과를 내고 워크트리 보존 표시를 남긴다', () => {
+    writeSpec('claude', 'claude-opus-5-5', 'medium')
+    const r = relaunchFake('LAUNCH-QUEUED wait_id 맥 전체 worker 상한', 0)
+    assert.equal(r.code, 0, r.out)
+    assert.match(r.stdout, /^LAUNCH-QUEUED wait_id /m)
+    assert.doesNotMatch(r.stdout, /RELAUNCHED|RELAUNCH-FAIL/)
+    assert.ok(existsSync(holdFile()))
+  })
+
+  test('대기한 다시 띄우기가 시작되면 워크트리 보존 표시를 지운다', () => {
+    writeSpec('claude', 'claude-opus-5-5', 'medium')
+    env.ORCH_CAPACITY_FORCE = 'cpu'
+    const waiting = relaunch()
+    assert.equal(waiting.code, 0, waiting.out)
+    assert.match(waiting.stdout, /^LAUNCH-QUEUED /m)
+    assert.ok(existsSync(holdFile()))
+    const step = new URL('../scripts/loop/steps/launch-queue.ts', import.meta.url).href
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+      import { retryLaunchWaits } from ${JSON.stringify(step)}
+      await retryLaunchWaits(${JSON.stringify(repo)}, 'run_1', { notify: () => ({ ok: true, id: 'sent' }) })
+    `], { cwd: repo, encoding: 'utf8', timeout: 60_000, env: { ...env, ORCH_CAPACITY_FORCE: 'open' } })
+    assert.equal(result.status, 0, result.stdout + result.stderr)
+    assert.equal(existsSync(holdFile()), false)
+    assert.equal(touched(orcaCalls()).filter((line) => line.includes('worker-start')).length, 1)
   })
 
   test('자식이 첫 화면의 사람 대기로 끝나면 띄운 것으로 보고 표시를 지운다', () => {
