@@ -81,7 +81,7 @@ worker 가 고친 orch 명령을 실제 데이터에 돌리게 하는 지시서�
 줄 형식 지시서는 `orch spec migrate <지시서>` 로 바꾼다. 기본은 미리보기이고, 바꿀 프론트매터와 지울 줄을 보여 준다.
 허락 문장은 자연어라 미리보기가 원문과 추정한 동작 목록을 함께 낸다. 그 작업에 이미 허락한 동작을 확인한 뒤 `--write --permissions push,pr-create` 처럼 명시해 쓴다. 허락 줄의 조건(draft, force push 금지)은 본문에 `허락 원문` 줄로 남는다.
 옮긴 뒤 PR 준비 보고나 남은 PR 판정이 옛 판독과 달라지면 쓰지 않고 이유를 알린다.
-보드 항목 줄이나 루프 선택 줄이 없으면 먼저 적고 다시 돌린다. `experiment:` 줄은 프론트매터에 칸이 없어 옮기지 않는다.
+보드 항목 줄이나 루프 선택 줄이 없으면 먼저 적고 다시 돌린다. `experiment:` 줄은 프론트매터 `experiment` 칸(`name`, `candidates`)으로 옮긴다. 줄 형식이 틀렸으면 옮기지 않고 이유를 알린다.
 
 ### 새 작업에 YAML 을 요구한다
 
@@ -125,7 +125,7 @@ worker 가 고친 orch 명령을 실제 데이터에 돌리게 하는 지시서�
   기본 effort 는 `기본` 이라고 적는다. 에이전트·모델·effort 중 하나라도 행과 다르면 같은 줄에 `후보 밖: <이유>` 를 덧붙인다. 사용 한도 표로 바꾸는 경우도 같다.
   예: 「worker 선택: `codex` `gpt-6.1-sol` effort `low`. 행: impl-planned. 이유: 계획서가 수정 위치와 검증 명령을 정했다.」
   행과 worker 는 [`agent-selection.md`](agent-selection.md) 가 소유한다. 문서 수정의 내용과 난도로 행을 고르고 어려운 행은 그 까닭을 이유에 적는다.
-  새 지시서에 `비교:` 항목이나 `experiment:` 줄을 쓰면 `spec-lint` 와 `launch-worker` 가 거절한다. 선택 오류는 `--lint-ack` 으로 넘기지 못한다.
+  새 지시서에 `비교:` 항목이나 `experiment:` 줄(새 형식은 `experiment` 칸)을 쓰면 `spec-lint` 와 `launch-worker` 가 거절한다. 선택 오류는 `--lint-ack` 으로 넘기지 못한다.
   코드 블록과 인용의 예시는 검사하지 않는다. 비교 항목은 선택 줄에서 이유·후보 밖 이유가 시작되기 전의 항목 머리만 검사하고 이유 문장 속 낱말은 허용한다.
 
 - PR 을 열게 하면 「PR 본문 파일은 `orch paths tmp` 로 만든 고유 임시 폴더에 `pr-body-<워크트리 이름>.md` 처럼 작업 이름을 넣어 쓰고 PR 이 열릴 때까지 지우지 않는다. `pr-body.md` 같은 고정 이름은 다른 PR 의 본문과 섞여 `spec-lint` 가 `본문` 경고로 알린다. 경로는 status 나 `worker_done` 에 적는다」 도 적는다. 권한 거부로 worker 가 PR 을 못 열거나 열지 않으면 본문을 `handoff/pending/<워크트리 이름>/` 에 두고 그 절대경로를 보고하게 한다. 코디네이터는 worker 의 세션 임시 폴더를 열 수 없다. 저장소의 `.orch/` 에는 두지 않는다
