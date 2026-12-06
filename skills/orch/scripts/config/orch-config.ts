@@ -108,7 +108,7 @@ function runMachine(verb: string, values: string[], paths: string[][], json: boo
 // show --all 은 참고 파일도 지금 번들의 기본값에 맞춘다. orch 루트가 없으면 만들지 않는다. 실패해도 표는 이미 냈으므로 경고만 한다
 function refreshQuietly(reference: typeof import('../lib/config-reference.ts'), repo: string): void {
   try {
-    const result = reference.refreshReference(repo, { scriptsDir: fileURLToPath(new URL('..', import.meta.url)) })
+    const result = reference.refreshReference(repo, { scriptsDir: resolve(fileURLToPath(new URL('..', import.meta.url))) })
     const kept = reference.keptMessage(result.status, result.file)
     if (kept) warn(kept.replace(/^orch: /, ''))
   } catch (error) {
