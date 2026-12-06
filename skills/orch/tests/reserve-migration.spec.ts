@@ -188,7 +188,7 @@ describe('예약', () => {
     write(join(repo, oldPath), 'public class V4__OldTitle {}\n// V4__OldTitleExtra\n')
     assert.equal(
       ok(reserve(['--module', 'api', '--name', 'NewTitle', '--kind', 'java', '--branch', 'feat-a', '--again', '--rename'], { cwd: repo })),
-      `RESERVED api V4 ${newPath}\nRENAMED ${oldPath} ${newPath}\n`,
+      `RESERVED api V4 ${newPath} same\nRENAMED ${oldPath} ${newPath}\n`,
     )
     assert.equal(existsSync(join(repo, oldPath)), false)
     assert.equal(readFileSync(join(repo, newPath), 'utf8'), 'public class V4__NewTitle {}\n// V4__OldTitleExtra\n')
@@ -222,7 +222,7 @@ describe('예약', () => {
     assert.deepEqual(reservations(), first)
     // 다른 브랜치가 V5 를 예약한 뒤 --again 이면 자기 V4 를 버리고 V6 을 받는다
     assert.equal(ok(reserve(['--module', 'api', '--name', 'other', '--branch', 'feat-c'])), 'RESERVED api V5 db/api/V5__other.sql\n')
-    assert.equal(ok(reserve([...args, '--again'])), 'RESERVED api V6 db/api/V6__add_index.sql\n')
+    assert.equal(ok(reserve([...args, '--again'])), 'RESERVED api V6 db/api/V6__add_index.sql new V4\n')
     assert.deepEqual(
       reservations().map((r) => [r.branch, r.label]),
       [
@@ -681,7 +681,7 @@ describe('ADR 예약', () => {
     write(join(repo, oldPath), '# ADR-B31\n\nADR-B31-a.md, ADR-B310, ADR-B29, ADR\n')
     github({ open: [openPr(7, 'feat-b', 'docs/adr/ADR-B32-other.md'), openPr(8, 'feat-a', oldPath)] })
 
-    assert.equal(ok(reserve([...args, '--again', '--rename'], { cwd: repo })), `RESERVED root ADR-B33 ${newPath}\nRENAMED ${oldPath} ${newPath}\n`)
+    assert.equal(ok(reserve([...args, '--again', '--rename'], { cwd: repo })), `RESERVED root ADR-B33 ${newPath} new ADR-B31\nRENAMED ${oldPath} ${newPath}\n`)
     assert.equal(existsSync(join(repo, oldPath)), false)
     assert.equal(readFileSync(join(repo, newPath), 'utf8'), '# ADR-B33\n\nADR-B33-a.md, ADR-B310, ADR-B29, ADR\n')
     assert.deepEqual(adrReservations().map(({ version, label, path }) => [version, label, path]), [[[33], 'ADR-B33', newPath]])
@@ -744,7 +744,7 @@ describe('ADR 예약', () => {
     write(join(repo, oldPath), '# ADR-019 old\n')
     assert.equal(
       ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'new title', '--branch', 'feat-a', '--again', '--rename'], { cwd: repo })),
-      `RESERVED root ADR-019 ${newPath}\nRENAMED ${oldPath} ${newPath}\n`,
+      `RESERVED root ADR-019 ${newPath} same\nRENAMED ${oldPath} ${newPath}\n`,
     )
     assert.equal(existsSync(join(repo, oldPath)), false)
     assert.equal(readFileSync(join(repo, newPath), 'utf8'), '# ADR-019 old\n')
@@ -768,7 +768,7 @@ describe('ADR 예약', () => {
     write(join(repo, 'db', 'api', 'V3__add_index.sql'), 'create index i on t(c);\n')
     assert.equal(ok(reserve(['--module', 'api', '--name', 'other', '--branch', 'feat-c'], { cwd: repo })), 'RESERVED api V4 db/api/V4__other.sql\n')
     const done = reserve([...args, '--again', '--rename'], { cwd: repo })
-    assert.equal(ok(done), 'RESERVED api V5 db/api/V5__add_index.sql\nRENAMED db/api/V3__add_index.sql db/api/V5__add_index.sql\n')
+    assert.equal(ok(done), 'RESERVED api V5 db/api/V5__add_index.sql new V3\nRENAMED db/api/V3__add_index.sql db/api/V5__add_index.sql\n')
     assert.equal(existsSync(join(repo, 'db', 'api', 'V3__add_index.sql')), false)
     assert.equal(readFileSync(join(repo, 'db', 'api', 'V5__add_index.sql'), 'utf8'), 'create index i on t(c);\n')
     assert.equal(porcelain(['db/api/V3__add_index.sql', 'db/api/V5__add_index.sql'], repo), '?? db/api/V5__add_index.sql\n')
@@ -790,7 +790,7 @@ describe('ADR 예약', () => {
     git(['add', oldPath])
     git(['commit', '-q', '-m', 'migration'])
     assert.equal(ok(reserve(['--module', 'api', '--name', 'other', '--branch', 'feat-c'], { cwd: repo })), 'RESERVED api V4 db/api/V4__other.sql\n')
-    assert.equal(ok(reserve([...args, '--again', '--rename'], { cwd: repo })), `RESERVED api V5 ${newPath}\nRENAMED ${oldPath} ${newPath}\n`)
+    assert.equal(ok(reserve([...args, '--again', '--rename'], { cwd: repo })), `RESERVED api V5 ${newPath} new V3\nRENAMED ${oldPath} ${newPath}\n`)
     assert.equal(porcelain([oldPath, newPath], repo), `R  ${oldPath} -> ${newPath}\n`)
   })
 
@@ -811,7 +811,7 @@ describe('ADR 예약', () => {
     git(['commit', '-q', '-m', 'adr file'])
     github({ open: [openPr(7, 'feat-b', 'docs/adr/ADR-B32-other.md'), openPr(8, 'feat-a', oldPath)] })
 
-    assert.equal(ok(reserve([...args, '--again', '--rename'], { cwd: repo })), `RESERVED root ADR-B33 ${newPath}\nRENAMED ${oldPath} ${newPath}\n`)
+    assert.equal(ok(reserve([...args, '--again', '--rename'], { cwd: repo })), `RESERVED root ADR-B33 ${newPath} new ADR-B31\nRENAMED ${oldPath} ${newPath}\n`)
     const staged = spawnSync('git', ['show', `:${newPath}`], { cwd: repo, encoding: 'utf8', env })
     assert.equal(staged.status, 0, staged.stderr)
     assert.equal(staged.stdout, '# ADR-B33\n')
