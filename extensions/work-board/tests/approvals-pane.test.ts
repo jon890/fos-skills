@@ -23,6 +23,7 @@ async function start($, on, opts: { approvals?: string; selfResult?: { exitCode:
   const filled: string[] = []
   const toasts: string[] = []
   const statuses: string[] = []
+  const timers: unknown[] = []
   const state = { approvals: opts.approvals ?? file(entry({})) }
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -45,15 +46,43 @@ async function start($, on, opts: { approvals?: string; selfResult?: { exitCode:
   on('fs.exists', (_, e) => ({ value: e.path === APPROVALS }))
   on('fs.read', (_, e) => ({ value: e.path === APPROVALS ? state.approvals : '' }))
   on('clock.now', () => ({ value: NOW }))
-  on('clock.every', () => ({ value: undefined }))
-  on('clock.after', () => ({ value: undefined }))
+  on('clock.every', (_, e) => { timers.push(e); return { value: undefined } })
+  on('clock.after', (_, e) => { timers.push(e); return { value: undefined } })
   on('ui.status', (_, e) => { statuses.push(e.text); return { value: undefined } })
   on('ui.toast', (_, e) => { toasts.push(e.text); return { value: undefined } })
   on('prompt.fill', (_, e) => { filled.push(e.text); return { isFilled: true } })
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
-  return { calls, filled, toasts, statuses, state }
+  return { calls, filled, toasts, statuses, state, timers }
 }
 const presses = (calls: Calls) => calls.filter((c) => c.argv.includes('press')).map((c) => c.argv.slice(c.argv.findIndex((a) => a === 'press')))
+
+test('코디네이터만 상태 줄과 주기 조회를 시작한다', async ($, on) => {
+  const h = await start($, on, { approvals: file() })
+  await $.command.run({ command: 'board' })
+  expect(h.statuses.length).toBeGreaterThan(0)
+  expect(h.timers.length).toBeGreaterThan(0)
+  expect(h.calls.some(({ argv }) => argv.includes('run-current'))).toBe(true)
+  const scripts = ['worker-marks.ts', 'github.ts', 'inbox.ts']
+  const missing = () => scripts.filter((script) => !h.calls.some(({ argv }) => argv.some((arg) => arg.endsWith('/' + script))))
+  const until = Date.now() + 2000
+  while (missing().length > 0 && Date.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  expect(missing()).toEqual([])
+})
+
+test('worker 는 첫 판정만 하고 보드를 직접 열어도 실시간 조회를 시작하지 않는다', async ($, on) => {
+  const h = await start($, on, { approvals: file(), self: { terminal: 'term_w', worker: true } })
+  await $.command.run({ command: 'board' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /로컬 보드/ })).toBeTruthy()
+  await ui.unmount()
+  expect(h.statuses).toEqual([])
+  expect(h.timers).toEqual([])
+  expect(h.calls.filter(({ argv }) => argv.includes('self'))).toHaveLength(1)
+  expect(h.calls.filter(({ argv }) => argv[0] === 'orca' || argv[0] === 'gh' ||
+    argv.some((arg) => /\/(worker-marks|github|inbox|merge-queue)\.ts$/.test(arg)))).toEqual([])
+})
 
 test('열린 대기가 있으면 상자와 상태 줄에 보이고 24시간 넘은 대기의 시간은 노랑이다', async ($, on) => {
   const h = await start($, on, { approvals: file(entry({}), entry({ id: 'old', version: 4, createdAt: '2026-11-09T09:00:00+09:00' }), entry({ id: 'done', version: 5, state: 'approved' })) })

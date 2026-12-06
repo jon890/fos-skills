@@ -1245,11 +1245,13 @@ function github($, query) {
 // 그 메시지를 그리지 못하는 host(Orca 의 채팅 view 등)에서는 같은 원문 JSON 줄이 5초마다 쌓인다
 let sentStatus
 function refreshStatus($) {
-  const items = board && Array.isArray(board.items) ? board.items : []
-  const text = statusLine(items, live, inbox, { paused: networkPaused, prsAt: prsReadAt }, approvals.open.length)
-  if (sentStatus !== text) {
-    sentStatus = text
-    $.ui.status(text)
+  if (approvalSelf.worker !== true) {
+    const items = board && Array.isArray(board.items) ? board.items : []
+    const text = statusLine(items, live, inbox, { paused: networkPaused, prsAt: prsReadAt }, approvals.open.length)
+    if (sentStatus !== text) {
+      sentStatus = text
+      $.ui.status(text)
+    }
   }
   $.ui.invalidate('ui.render')
 }
@@ -1358,7 +1360,7 @@ async function loadFile($) {
 }
 
 async function loadLive($) {
-  if (liveBusy) return
+  if (approvalSelf.worker === true || liveBusy) return
   liveBusy = true
   const next = { at: 0, runId: '', workers: null, questions: null, prs: live.prs, marks: null, movement: null, queue: null, alertNotes: [], errors: {} }
   let asking = []
@@ -1448,6 +1450,7 @@ async function loadGithub($) {
 
 // isShown 은 다른 플러그인 창에 가려진 경우도 거른다. 표면이 없는 SDK 세션은 isPlaced 가 false 다.
 async function pollNetwork($, force = false) {
+  if (approvalSelf.worker === true) return
   let at
   try { at = await $.clock.now() } catch { return }
   let visible = false
@@ -1942,17 +1945,22 @@ function onPaneFocus($, e, next) {
 export function register(on) {
   on('session.start', async ($, e, next) => {
     try { schedules = (await $.state.get(SCHEDULES_REF)).value || [] } catch { schedules = [] }
+    await loadApprovalSelf($, false)
     await loadFile($)
     await loadApprovals($, true)
-    networkPoll.input(await $.clock.now())
-    $.clock.every(FILE_MS, () => loadFile($))
-    $.clock.every(FILE_MS, () => loadInstalledNewer($))
-    $.clock.every(FILE_MS, () => loadApprovals($))
-    $.clock.every(SELF_LIVE_MS, () => { if (approvals.open.length > 0 && approvalSelf.known) return loadApprovalSelf($, true) })
-    $.clock.every(FILE_MS, () => pollNetwork($))
-    $.clock.every(LIVE_MS, () => loadLive($))
-    loadLive($)
-    void loadInstall($).then(() => { $.clock.after(1000, () => loadInstalledNewer($)); return pollNetwork($, true) })
+    if (approvalSelf.worker !== true) {
+      networkPoll.input(await $.clock.now())
+      $.clock.every(FILE_MS, () => loadFile($))
+      $.clock.every(FILE_MS, () => loadInstalledNewer($))
+      $.clock.every(FILE_MS, () => loadApprovals($))
+      $.clock.every(SELF_LIVE_MS, () => {
+        if (approvalSelf.worker !== true && approvals.open.length > 0 && approvalSelf.known) return loadApprovalSelf($, true)
+      })
+      $.clock.every(FILE_MS, () => pollNetwork($))
+      $.clock.every(LIVE_MS, () => loadLive($))
+      loadLive($)
+      void loadInstall($).then(() => { $.clock.after(1000, () => loadInstalledNewer($)); return pollNetwork($, true) })
+    }
     await $.command.register({ name: 'board', description: '작업 현황 창 열기', immediate: true })
     return next(e)
   })
@@ -2538,16 +2546,18 @@ export function register(on) {
       : '읽는 중'
     // 머리 줄: 업데이트 시각 뒤에 플러그인 버전. 좁은 창에서는 버전이 다음 줄로 넘어간다
     const version = versionLabel(plugin.name || $.plugin.name, plugin.install, plugin.latest, plugin.error, plugin.installedNewer, plugin.installedNewer === plugin.reloadFailedVersion)
-    const headView = Box({
-      key: 'updated-at',
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      children: [
-        Text({ key: 'time', dimColor: true, children: [updateLabel + '  ·  '] }),
-        Text({ key: 'version', dimColor: version.dim, color: version.color, wrap: 'wrap',
-          children: [updating ? version.text + ' · 갱신 중' : version.text] }),
-      ],
-    })
+    const headView = approvalSelf.worker === true
+      ? Text({ dimColor: true, children: ['로컬 보드 · 다시 열면 갱신해요'] })
+      : Box({
+        key: 'updated-at',
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        children: [
+          Text({ key: 'time', dimColor: true, children: [updateLabel + '  ·  '] }),
+          Text({ key: 'version', dimColor: version.dim, color: version.color, wrap: 'wrap',
+            children: [updating ? version.text + ' · 갱신 중' : version.text] }),
+        ],
+      })
     return Box({
       flexDirection: 'column',
       gap: 1,
