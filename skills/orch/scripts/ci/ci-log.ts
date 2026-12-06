@@ -1,0 +1,231 @@
+// 실패한 CI job 의 로그를 실행이 끝나기 전에도 받아 실패 줄만 보이고, 주 checkout 에서는 실패 job 을 다시 돌린다.
+// 계약은 docs/features/orch-ci-log/spec.md, 동작과 출력 줄은 design.md 의 「인터페이스와 데이터」 와 「실패와 일관성」 이다.
+// 순수 함수(인자 풀기, 로그 정리, 줄 고르기, 롤업 나누기)는 core/ci-log.ts 에 있다.
+//
+// 사용법:
+//     ci-log.ts [<PR 번호> | <job 주소>] [--job <job 번호 | job 주소>] [--rerun [--max-wait <초>]]
+//
+//     인자가 없으면 작업 폴더의 지금 브랜치 PR 이다. PR 이면 지금 HEAD 실행의 실패 job 을 모두, job 이면 그 job 하나를 본다.
+//     job 번호는 PR 번호와 나눌 수 없어 --job 으로만 받는다.
+//     --rerun     실패 job 이 든 실행이 끝나기를 기다렸다가 다시 돌린다. PR 이면 그 실행의 실패 job 전부, job 이면 그 job 하나다.
+//                 주 checkout 에서만 쓴다. 워크트리(worker)에서 부르면 GitHub 를 부르기 전에 거절한다(스펙 REQ8, DECISION6).
+//                 실패 job 의 회차가 실행의 회차보다 작으면 이미 다시 돌린 것이라 건너뛴다.
+//     --max-wait  --rerun 이 기다리는 전체 한도(초). 기본 540. 넘으면 남은 실행을 WAITING 으로 알리고 3 으로 끝난다.
+//
+//     저장소 문맥과 --repo 는 받지 않는다. 명령 표의 저장소 문맥은 워크트리에서도 주 checkout 을 채워
+//     지금 브랜치의 PR, worker 판별, 로그 자리가 모두 틀어진다(설계 DECISION3). 모두 작업 폴더의 최상위 폴더로 정한다.
+//     gh 응답은 캐시하지 않는다. 대기 중 조회가 옛 상태를 읽고 큰 로그가 캐시에 쌓이기 때문이다.
+//
+// 출력(stdout):
+//     JOB <job 이름> <결론> <job 주소> [(필수 아님)]   실패 job 마다 머리 줄. 아래에 두 칸 들여 쓴 고른 줄이 온다
+//       (고를 줄이 없어 끝 <n>줄)                       고른 줄이 없을 때 끝 줄 앞에 한 줄
+//     LOG <파일>                 제어 문자를 지운 전체 로그. <최상위>/.orch/scratch/ci-log/<job>.log, Git 이 무시하지 않으면 시스템 임시 폴더
+//     EXTERNAL <이름> <주소>      Actions job 이 아닌 실패(외부 CI 의 커밋 상태, 다른 앱의 체크). 로그를 받지 않는다
+//     PENDING <이름>             아직 끝나지 않은 체크나 job
+//     NO-FAILED <대상> 진행 중 <n>  실패한 job 도 외부 실패도 없다
+//     RERUN <실행 주소> <job 이름, 쉼표로>   다시 돌리기를 요청했다
+//     ALREADY <실행 주소>         이미 다시 돌린 실행이라 건너뛰었다
+//     WAITING <실행 주소>         한도 안에 끝나지 않아 다시 돌리지 않았다
+//     NEXT <명령>                 이어서 기다리려면 다시 부를 명령
+//     REFUSED <이유>              워크트리에서 부른 --rerun 을 거절했다
+//     ERROR <무엇을 하다가> <원인>  (stderr) 조회, 로그 받기, 다시 돌리기 실패
+//
+// 종료 코드(겹치면 1 > 3 > 0):
+//     0  실패 로그나 외부 실패를 보였다. --rerun 이면 모든 대상을 다시 돌렸거나 이미 다시 돌린 것뿐이다
+//     1  조회, 로그 받기, 다시 돌리기 가운데 하나라도 실패했다. 워크트리에서 부른 --rerun 을 거절했다
+//     2  사용법 오류. git 저장소 밖에서 불렀다
+//     3  아직이다. 실패가 없다(NO-FAILED), 가리킨 job 이 진행 중이다, --rerun 의 대기 한도를 넘겼다
+//
+// 환경 변수: GH(gh 실행 파일), ORCH_CI_LOG_POLL_MS(--rerun 의 조회 간격, 기본 15000. 테스트가 줄인다)
+
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { parseArgs } from 'node:util'
+import { expandArgs } from '../lib/args.ts'
+import { apiTarget, gh, ghJson, requiredNames } from '../lib/gh.ts'
+import { git, mainCheckout } from '../lib/git.ts'
+import { NO_LIMIT_MS } from '../lib/proc.ts'
+import { shQuote } from '../lib/py.ts'
+import { cleanLog, parseTarget, pickLines, splitChecks } from '../core/ci-log.ts'
+import type { FailedJob } from '../core/ci-log.ts'
+
+const OPTIONS = {
+  job: { type: 'string' },
+  rerun: { type: 'boolean' },
+  'max-wait': { type: 'string' },
+  help: { type: 'boolean' },
+} as const
+
+const USAGE = 'orch ci log [<PR> | <job 주소>] [--job <job 번호>] [--rerun [--max-wait <초>]]'
+const REFUSED = '허락 칸이 아직 없다. orch worker ask 로 코디네이터에게 요청한다'
+const DEFAULT_MAX_WAIT_SEC = 540
+const DEFAULT_POLL_MS = 15_000
+
+type Job = { id: number; name: string; status: string; conclusion: string | null; run_id: number; run_attempt?: number; html_url: string }
+type Run = { status: string; run_attempt?: number; html_url: string }
+type Pr = { number: number; url: string; headRefOid: string; baseRefName: string; statusCheckRollup: unknown }
+type Where = { host: string; slug: string }
+
+const out = (line: string) => process.stdout.write(line + '\n')
+const err = (line: string) => process.stderr.write(line + '\n')
+const firstLine = (text: string) => text.trim().split('\n').at(-1)?.trim() || '원인 없음'
+
+function usage(reason: string): number {
+  err(`ci-log: ${reason}`)
+  err(`사용법: ${USAGE}`)
+  return 2
+}
+
+function api<T>(where: Where, path: string, cwd: string) {
+  return ghJson<T>(['api', '--hostname', where.host, `repos/${where.slug}/${path}`], { cwd, cache: false })
+}
+
+function sleep(ms: number): void {
+  if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+// 전체 로그 자리. 작업 폴더의 .orch/scratch/ci-log 가 Git 이 무시하는 곳이면 거기, 아니면 시스템 임시 폴더다(설계 DECISION4)
+function logDir(top: string): string {
+  const local = join(top, '.orch', 'scratch', 'ci-log')
+  return git(top, ['check-ignore', '-q', join(local, 'x.log')]).code === 0 ? local : join(tmpdir(), 'orch-ci-log')
+}
+
+function main(argv: string[]): number {
+  let parsed
+  try {
+    parsed = parseArgs({ args: expandArgs(argv, OPTIONS), options: OPTIONS, allowPositionals: true })
+  } catch (e) {
+    return usage((e as Error).message)
+  }
+  const { values, positionals } = parsed
+  if (values.help) { out(`사용법: ${USAGE}`); return 0 }
+  if (positionals.length > 1) return usage('위치 인자는 하나다')
+  const maxWait = values['max-wait'] === undefined ? DEFAULT_MAX_WAIT_SEC : Number(values['max-wait'])
+  if (!Number.isFinite(maxWait) || maxWait < 0) return usage(`--max-wait 는 0 이상의 초다: ${values['max-wait']}`)
+  if (values['max-wait'] !== undefined && !values.rerun) return usage('--max-wait 는 --rerun 과 함께 쓴다')
+  const target = parseTarget(positionals[0], values.job)
+  if (typeof target === 'string') return usage(target)
+
+  const shown = git(process.cwd(), ['rev-parse', '--show-toplevel'])
+  if (shown.code !== 0 || !shown.stdout.trim()) return usage('git 저장소 안에서 부른다')
+  const top = realpathSync(shown.stdout.trim())
+  const main = mainCheckout(top)
+  if (values.rerun && top !== main) { out(`REFUSED ${REFUSED}`); return 1 }
+
+  let failed = false
+  let waiting = false
+  const fail = (what: string, reason: string) => { failed = true; err(`ERROR ${what} ${firstLine(reason)}`) }
+
+  // 대상을 실패 job 목록으로 푼다
+  let where: Where
+  let jobs: FailedJob[] = []
+  let external: { name: string; url: string }[] = []
+  let pending: string[] = []
+  let label: string
+  let required: string[] | null = null
+  const attempts = new Map<string, number>()
+  if (target.kind === 'branch' || target.kind === 'pr') {
+    const fields = 'number,url,headRefOid,baseRefName,statusCheckRollup'
+    const pr = ghJson<Pr>(['pr', 'view', ...(target.kind === 'pr' ? [target.number] : []), '--json', fields], { cwd: top, cache: false, repoFromCwd: true })
+    if (!pr.ok) { fail('PR 조회', pr.error); return 1 }
+    const at = apiTarget(pr.data.url)
+    if (!at) { fail('PR 조회', `PR 주소를 읽지 못했다: ${pr.data.url}`); return 1 }
+    where = at
+    label = `#${pr.data.number}`
+    ;({ failedJobs: jobs, external, pending } = splitChecks(pr.data.statusCheckRollup, pr.data.headRefOid, where.host, where.slug))
+    try {
+      const names = requiredNames(main, where.host, where.slug, pr.data.baseRefName)
+      if (names.ok) required = names.names
+    } catch { /* 필수 여부를 모르면 표시만 뺀다 */ }
+  } else {
+    if (target.kind === 'job') where = { host: target.host, slug: target.slug }
+    else {
+      const repo = ghJson<{ url: string }>(['repo', 'view', '--json', 'url'], { cwd: top, cache: false, repoFromCwd: true })
+      const at = repo.ok ? apiTarget(repo.data.url) : null
+      if (!at) { fail('저장소 조회', repo.ok ? `저장소 주소를 읽지 못했다: ${repo.data.url}` : repo.error); return 1 }
+      where = at
+    }
+    const job = api<Job>(where, `actions/jobs/${target.job}`, top)
+    if (!job.ok) { fail('job 조회', job.error); return 1 }
+    label = `job ${job.data.id}`
+    attempts.set(String(job.data.id), job.data.run_attempt ?? 1)
+    if (job.data.status !== 'completed') pending = [job.data.name]
+    else if (['failure', 'cancelled', 'timed_out', 'startup_failure', 'action_required'].includes(job.data.conclusion ?? '')) {
+      jobs = [{ name: job.data.name, conclusion: (job.data.conclusion ?? '').toUpperCase(), url: job.data.html_url, run: String(job.data.run_id), job: String(job.data.id) }]
+    }
+  }
+
+  // 실패 job 마다 로그를 받아 고른 줄을 보인다
+  const dir = jobs.length > 0 ? logDir(top) : ''
+  for (const job of jobs) {
+    const optional = required && !required.includes(job.name) ? ' (필수 아님)' : ''
+    out(`JOB ${job.name} ${job.conclusion} ${job.url}${optional}`)
+    const got = gh(['api', '--allow-escape-sequences', '--hostname', where.host, `repos/${where.slug}/actions/jobs/${job.job}/logs`], { cwd: top, cache: false })
+    if (got.code !== 0) { fail('로그 받기', got.stderr || got.stdout); continue }
+    const clean = cleanLog(got.stdout)
+    const picked = pickLines(clean)
+    if (picked.tail) out(`  (고를 줄이 없어 끝 ${picked.lines.length}줄)`)
+    for (const line of picked.lines) out(`  ${line}`)
+    const file = join(dir, `${job.job}.log`)
+    try {
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(file, clean)
+      out(`LOG ${file}`)
+    } catch (e) { fail('로그 저장', (e as Error).message) }
+  }
+  for (const row of external) out(`EXTERNAL ${row.name} ${row.url}`)
+  for (const name of pending) out(`PENDING ${name}`)
+  if (jobs.length === 0 && external.length === 0) {
+    out(`NO-FAILED ${label} 진행 중 ${pending.length}`)
+    return failed ? 1 : 3
+  }
+
+  // --rerun: 실행마다 끝나기를 기다렸다가 다시 돌린다. 한도는 부른 때부터 잰 전체 시간이다
+  if (values.rerun && jobs.length > 0) {
+    const byRun = new Map<string, FailedJob[]>()
+    for (const job of jobs) byRun.set(job.run, [...(byRun.get(job.run) ?? []), job])
+    const left = new Map<string, { url: string; jobs: FailedJob[] }>()
+    for (const [run, list] of byRun) {
+      // 실패 job 의 회차. job 하나를 가리켰으면 이미 읽었고, PR 이면 실행마다 첫 실패 job 을 읽는다
+      let attempt = attempts.get(list[0].job)
+      if (attempt === undefined) {
+        const job = api<Job>(where, `actions/jobs/${list[0].job}`, top)
+        if (!job.ok) { fail('job 조회', job.error); continue }
+        attempt = job.data.run_attempt ?? 1
+      }
+      const info = api<Run>(where, `actions/runs/${run}`, top)
+      if (!info.ok) { fail('실행 조회', info.error); continue }
+      if (attempt < (info.data.run_attempt ?? 1)) { out(`ALREADY ${info.data.html_url}`); continue }
+      left.set(run, { url: info.data.html_url, jobs: list })
+    }
+    const deadline = Date.now() + maxWait * 1000
+    const poll = Number(process.env.ORCH_CI_LOG_POLL_MS) > 0 ? Number(process.env.ORCH_CI_LOG_POLL_MS) : DEFAULT_POLL_MS
+    let first = true
+    while (left.size > 0) {
+      if (!first) {
+        if (Date.now() >= deadline) break
+        sleep(Math.min(poll, deadline - Date.now()))
+      }
+      first = false
+      for (const [run, entry] of [...left]) {
+        const info = api<Run>(where, `actions/runs/${run}`, top)
+        if (!info.ok) { fail('실행 조회', info.error); left.delete(run); continue }
+        if (info.data.status !== 'completed') continue
+        left.delete(run)
+        const path = target.kind === 'job' || target.kind === 'job-id' ? `actions/jobs/${entry.jobs[0].job}/rerun` : `actions/runs/${run}/rerun-failed-jobs`
+        const posted = gh(['api', '-X', 'POST', '--hostname', where.host, `repos/${where.slug}/${path}`], { cwd: top, cache: false, timeoutMs: NO_LIMIT_MS })
+        if (posted.code !== 0) { fail('다시 돌리기', posted.stderr || posted.stdout); continue }
+        out(`RERUN ${entry.url} ${entry.jobs.map((job) => job.name).join(',')}`)
+      }
+    }
+    if (left.size > 0) {
+      waiting = true
+      for (const entry of left.values()) out(`WAITING ${entry.url}`)
+      out(`NEXT ${['orch', 'ci', 'log', ...argv].map((word) => /^[\w./:#=-]+$/u.test(word) ? word : shQuote(word)).join(' ')}`)
+    }
+  }
+  return failed ? 1 : waiting ? 3 : 0
+}
+
+process.exitCode = main(process.argv.slice(2))
