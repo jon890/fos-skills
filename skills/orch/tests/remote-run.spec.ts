@@ -90,6 +90,16 @@ function sentScript(): string {
   return line.slice("sh -c '".length, -1).replaceAll(`'\\''`, "'")
 }
 
+// node 가 없는 원격 PATH. /usr/bin 에 node 가 있는 호스트(Linux 패키지 설치)에서도 없는 것처럼 보이게
+// 앞자리에 둔 가짜 node 가 셸이 명령을 못 찾았을 때와 같은 127 로 끝난다
+function noNodePath(): string {
+  const bin = join(tmp, 'remote-no-node')
+  mkdirSync(bin, { recursive: true })
+  writeFileSync(join(bin, 'node'), '#!/bin/sh\necho "sh: node: not found" >&2\nexit 127\n')
+  chmodSync(join(bin, 'node'), 0o755)
+  return `${bin}:/usr/bin:/bin`
+}
+
 function records(): Record<string, unknown>[] {
   const file = join(repo, '.orch', 'state', 'remote-runs.jsonl')
   return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []
@@ -175,6 +185,40 @@ describe('원격으로 보낼지 정하기', () => {
 })
 
 describe('원격 실행 결과', () => {
+  test('원격 의존성 캐시가 없는 첫 실행에서 설치한 뒤에도 검사의 TMPDIR 이 살아 있고, 끝나면 지운다', async () => {
+    setConfig({ remote: REMOTE })
+    check('test -d "$TMPDIR" || { echo "TMPDIR 없음: $TMPDIR" >&2; exit 9; }\ntouch "$TMPDIR/x"\ntest -d node_modules || exit 8')
+    writeFileSync(join(repo, 'package.json'), '{}\n')
+    writeFileSync(join(repo, 'package-lock.json'), '{"lockfileVersion":3}\n')
+    // 가짜 npm: npm ci 대신 빈 node_modules 를 만든다
+    const bin = join(tmp, 'remote-npm')
+    mkdirSync(bin, { recursive: true })
+    writeFileSync(join(bin, 'npm'), '#!/bin/sh\nmkdir -p node_modules\n')
+    chmodSync(join(bin, 'npm'), 0o755)
+    const got = await slot(['--', './check.sh'], { FAKE_REMOTE_PATH: `${bin}:/usr/bin:/bin` })
+    assert.equal(got.code, 0, got.stderr)
+    assert.ok(existsSync(join(tmp, 'home', '.cache', 'orch-remote', 'deps')), '의존성 캐시를 만들었다')
+    assert.deepEqual(leftovers(), [])
+  })
+
+  test('원격 임시 폴더는 보낸 파일을 추적하는 git 저장소이고, 검사의 TMPDIR 은 워크트리 밖의 따로 지우는 폴더다', async () => {
+    setConfig({ remote: REMOTE })
+    check('git rev-parse --show-toplevel\ngit ls-files\necho "tmp=$TMPDIR"\ntouch "$TMPDIR/left"')
+    writeFileSync(join(repo, 'extra.txt'), 'x\n')
+    writeFileSync(join(repo, 'ignored.txt'), 'x\n')
+    const got = await slot(['--', './check.sh'])
+    assert.equal(got.code, 0, got.stderr)
+    const [here, top, ...rest] = got.stdout.trim().split('\n')
+    assert.equal(top, here, '원격 git 저장소의 루트가 푼 폴더다')
+    const files = rest.filter((line) => !line.startsWith('tmp='))
+    assert.ok(files.includes('check.sh') && files.includes('extra.txt'), files.join(','))
+    assert.ok(!files.includes('ignored.txt'), '무시 대상은 보내지 않아 추적되지 않는다')
+    const tmpLine = rest.find((line) => line.startsWith('tmp='))!.slice('tmp='.length)
+    assert.match(tmpLine, /orch-remote-/)
+    assert.ok(!tmpLine.startsWith(`${here}/`), `TMPDIR 이 워크트리 안이다: ${tmpLine}`)
+    assert.deepEqual(leftovers(), [])
+  })
+
   test('원격 임시 폴더에서 돌고 종료 코드와 호스트 줄을 맥에서 받으며, 끝나면 임시 폴더를 지운다', async () => {
     setConfig({ remote: REMOTE })
     check('cat extra.txt\ntest ! -e ignored.txt || echo ignored-sent\nexit 0')
@@ -373,7 +417,7 @@ describe('원격으로 보내는 명령줄', () => {
   test('원격 검사가 127 로 끝나면(원격에 node 가 없음) 그 코드로 끝나고 맥에서 다시 돌리지 않는다', async () => {
     setConfig({ remote: MJS })
     commitCheck()
-    const got = await slot(['--', NODE, join(repo, 'check.mjs')], { FAKE_REMOTE_PATH: '/usr/bin:/bin' })
+    const got = await slot(['--', NODE, join(repo, 'check.mjs')], { FAKE_REMOTE_PATH: noNodePath() })
     assert.equal(got.code, 127, got.stderr)
     assert.equal(got.stdout, '')
     assert.equal(records()[0].result, 'failed')
@@ -454,7 +498,7 @@ describe('run-tests.ts 가 스스로 대기열을 거쳐 원격으로 갈 때', 
     return `${bin}:/usr/bin:/bin`
   }
 
-  test('git 이 없는 원격 임시 폴더에서도 고른 테스트와 tsc 가 돌고, 맥 경로를 보내지 않는다', async () => {
+  test('원격 임시 폴더에서 고른 테스트와 tsc 가 돌고, 맥 경로를 보내지 않는다', async () => {
     const extra = setupRunTests(OK)
     const got = await runTests({ ...extra, FAKE_REMOTE_PATH: remotePath() })
     assert.equal(got.code, 0, got.stdout + got.stderr)
@@ -472,12 +516,18 @@ describe('run-tests.ts 가 스스로 대기열을 거쳐 원격으로 갈 때', 
     const got = await runTests({ ...extra, FAKE_REMOTE_PATH: remotePath() })
     assert.equal(got.code, 1, got.stdout + got.stderr)
     assert.match(got.stdout, /^실패 tests\/ok\.spec\.ts /m)
+    // 원격 결과 폴더는 지워지므로 실패 부분을 맥으로 받은 출력에 낸다. 끝 줄은 그대로 마지막이다
+    assert.match(got.stdout, /^원격 로그 node\.log: /m)
+    assert.match(got.stdout, /^✖ failing tests:$/m)
+    assert.match(got.stdout, /AssertionError \[ERR_ASSERTION\]: 1 == 2/)
+    assert.match(got.stdout.trimEnd().split('\n').at(-1)!, /^결과: 통과 1, 실패 1/)
+    assert.deepEqual(leftovers(), [])
     assert.equal(records()[0].result, 'failed')
   })
 
   test('원격에 node 가 없어 127 로 끝나면 바깥 run-tests.ts 도 127 로 끝난다', async () => {
     const extra = setupRunTests(OK)
-    const got = await runTests({ ...extra, FAKE_REMOTE_PATH: '/usr/bin:/bin' })
+    const got = await runTests({ ...extra, FAKE_REMOTE_PATH: noNodePath() })
     assert.equal(got.code, 127, got.stdout + got.stderr)
     assert.deepEqual(records().map((row) => [row.result, row.code]), [['failed', 127]])
   })
@@ -494,7 +544,9 @@ describe('원격 셸과 결과 해석', () => {
 
   test('원격 셸은 임시 폴더를 trap 으로 지우고 lockfile 이 있으면 의존성 캐시를 링크한다', () => {
     const body = remoteScript(['node', "it's.ts"], 'abc', { node: '22', lockHash: 'f00' })
-    assert.match(body, /trap 'rm -rf "\$d"' EXIT/)
+    assert.match(body, /trap 'rm -rf "\$d" \$\{rt:\+"\$rt"\}' EXIT/)
+    assert.match(body, /git -c init\.defaultBranch=main init -q && git -c core\.excludesFile=\/dev\/null add -A/)
+    assert.match(body, /TMPDIR=\$rt\nexport TMPDIR/)
     assert.match(body, /\.cache\/orch-remote\/deps\/f00/)
     assert.match(body, /npm ci --ignore-scripts/)
     assert.match(body, /'node' 'it'\\''s\.ts'/)
