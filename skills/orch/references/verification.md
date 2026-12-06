@@ -19,6 +19,22 @@ orch worker check "$WORKTREE" --spec "$SPEC_FILE"
 - 리뷰 지적이나 요구 문구를 옮긴 작업이면 diff 를 지적 원문과 한 줄씩 대조한다. 지적에 없는 조건이 생기거나 일부가 빠진 곳을 찾는다.
 - worker 가 「승인받았다」 고 적은 것은 근거가 아니다. 내가 보낸 승인만 승인이다
 
+## 검증 하위 에이전트의 워크트리
+
+PR 전 브랜치 head 를 하위 에이전트가 검증할 때는 워크트리를 `orch worktree verify-add` 로 만들고 `orch worktree verify-remove` 로 지운다.
+`git worktree add --detach` 를 직접 쓰지 않는다. 하위 에이전트가 중간에 끊기면 지우는 단계가 돌지 않는데, 이 명령이 남긴 기록이 있어야 정리가 6시간 뒤 지운다([`cleanup.md`](cleanup.md) 의 「워크트리 지우기」).
+하위 에이전트 지시에 아래를 넣는다. `<이름>` 은 PR 이나 브랜치를 알아볼 수 있는 짧은 이름, `<커밋>` 은 검증할 브랜치 head 의 SHA 다.
+
+```text
+검증할 워크트리는 직접 만들지 않고 아래 명령으로 만든다. 출력의 VERIFY-WORKTREE 줄의 경로에서 일한다.
+  orch worktree verify-add --name <이름> --sha <커밋>
+의존성은 그 워크트리 안에서 lockfile 로 설치한다. 작성자 워크트리의 node_modules 를 링크하거나 빌려 쓰지 않는다.
+코드를 고치거나 커밋하지 않는다. 끝나면 결과와 상관없이 워크트리 밖에서 아래 명령으로 지운다.
+  orch worktree verify-remove --name <이름>
+```
+
+`verify-remove` 는 HEAD 가 만든 커밋에서 움직였으면 커밋을 잃지 않게 거부한다. 명령의 출력과 종료 코드는 `scripts/worktree/verify-worktree.ts` 머리 주석이 소유한다.
+
 ## 차례로 머지할 때 최신 base 와 합쳐 다시 검사한다
 
 worker 는 충돌이 났거나 코디네이터나 큐가 요청했을 때 기준 브랜치를 합친다. 최종 최신화는 큐가 머지 직전에 하므로, worker 가 미리 합치면 CI 가 중복 실행될 수 있다.

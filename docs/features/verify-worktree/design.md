@@ -1,0 +1,40 @@
+# 검증 하위 에이전트의 워크트리 기술 설계
+
+스펙: [spec.md](spec.md)
+
+## 요구사항 연결
+
+| ID | 해결 방법 |
+| --- | --- |
+| REQ1 | `worktree/verify-worktree.ts` 의 `add` 가 주 checkout 기준 `worktrees/<저장소>/verify-<이름>` 에 `git worktree add --detach` 로 만들고, `lib/verify-records.ts` 가 기록을 쓴다. 출력은 `VERIFY-WORKTREE <경로>` 와 의존성 설치 안내 한 줄이다 |
+| REQ2 | 같은 스크립트의 `remove` 가 `git worktree remove --force` 로 지우고 기록을 지운다. 기록이 없거나 기록의 경로가 다르면 worker 의 워크트리일 수 있어 거부하고, HEAD 가 기록한 커밋에서 움직였으면 그 커밋을 잃지 않게 거부한다 |
+| REQ3 | `cleanup/steps/worktrees.ts` 의 `sweepWorktree` 가 브랜치 없는 워크트리에 기록이 있으면 Run 범위 판정보다 먼저 `sweepRecordedVerify` 로 보낸다. 6시간이 지났고 그 경로나 하위 폴더를 작업 폴더로 쓰는 프로세스가 없으면 지우고 기록도 지운다 |
+| REQ4 | 같은 자리에서 기록이 없고, 저장소 안에 있고, 폴더 이름이 `verify-` 로 시작하며, 띄우기 기록과 worker 행이 없는 detached 워크트리는 `옛 검증 워크트리 <경로>: …` 한 줄을 내고 남긴다 |
+| REQ5 | `references/verification.md` 에 하위 에이전트 지시 예시를, `templates/spec-verify.md` 에 하위 에이전트로 검증할 때 쓰는 명령 안내를 둔다 |
+
+## 책임과 경계
+
+| 모듈 | 책임 |
+| --- | --- |
+| `lib/verify-records.ts` | 기록 파일 읽기, 쓰기, 지우기와 경로 계산. 6시간 값(`VERIFY_TTL_MS`)도 여기 둔다 |
+| `worktree/verify-worktree.ts` | `orch worktree verify-add`, `verify-remove` 의 진입점 |
+| `cleanup/steps/worktrees.ts` | 기록이 있는 검증 워크트리의 자동 정리, 기록 없는 옛 검증 워크트리 알림, 워크트리가 사라진 기록 지우기 |
+
+## 기록
+
+자리: `<orch 루트>/state/verify-worktrees/<이름>.json`.
+내용: `{ name, path(실경로), sha, at(ISO 시각), session }`.
+`session` 은 만든 쪽 세션을 알아보는 값이다. `CLAUDE_CODE_SESSION_ID`, `ORCA_TERMINAL_HANDLE` 가운데 먼저 있는 것이고 없으면 null 이다.
+이름은 `[A-Za-z0-9._-]` 로만 쓰고 `.` 으로 시작하지 않는다. 파일 이름과 폴더 이름이 되기 때문이다.
+
+## 정리 순서
+
+`sweepWorktree` 는 `--run` 을 줬을 때 그 Run 의 worker 행이 없는 경로를 건너뛴다.
+검증 워크트리는 하위 에이전트가 만들어 worker 행이 없으므로, 기록 확인을 그 판정보다 앞에 둔다. 상주 루프가 `--run` 으로 돌리는 정리에서도 지워진다.
+정리 조건은 스펙의 결정대로 세 가지(기록, 6시간, 작업 폴더로 쓰는 프로세스 없음)만 본다. 커밋 안 된 변경은 막지 않는다. 검증은 의존성 설치와 빌드 산출물을 남기는 것이 보통이고 코드를 고치지 않기 때문이다.
+`--apply` 가 없으면 지울 것만 낸다.
+
+## 검증 전략
+
+`tests/verify-worktree.spec.ts` 가 임시 저장소에서 `add` 와 `remove` 를 실제로 돌려 디스크와 기록을 본다.
+`tests/cleanup-sweep-verify.spec.ts` 가 `fixtures/cleanup-sweep.ts` 로 정리를 돌려 기한 전, 기한 뒤, 하위 폴더를 쓰는 프로세스, 옛 워크트리, `--run` 범위를 본다.
