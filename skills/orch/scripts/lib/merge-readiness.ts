@@ -27,7 +27,7 @@ import { commentRows, findingsText, mask, readPrivateWords, redactLine, repoVisi
 import { NO_LIMIT_MS, run, runAsync } from './proc.ts'
 import type { RunResult } from './proc.ts'
 import { completePullFiles, diffNameStatusArgs, GITHUB_PR_FILES_MAX, parseDiffNameStatus } from './pr-files.ts'
-import { addedPaths } from './reservations.ts'
+import { addedPaths, pullRequestFiles } from './reservations.ts'
 import { declinedFindingIds, judgeTrustedBotReviews, loadBotReviewSnapshot } from './review-bot.ts'
 import { specReadError, specTargets } from './spec-targets.ts'
 import { APPROVAL_STATES, lookupWorkerTerminals } from './worker-terminal.ts'
@@ -75,6 +75,7 @@ type PrFile = { filename: string; previous_filename: string | null; status: stri
 type ReadContext = { target: PrTarget; ask: ReadinessAsk; read: ReadOptions; policy: ReadinessPolicy; snapshot: ReadinessSnapshot; files?: PrFile[] | null; filesCapped?: boolean }
 
 const PLAN_FILES_ERROR = '계획 폴더 검사에 필요한 전체 PR 파일 목록을 읽지 못했다'
+const MIGRATION_FILES_ERROR = '마이그레이션 검사에 필요한 전체 PR 파일 목록을 읽지 못했다'
 
 const fail = (error: string, wait?: string): { ok: false; error: string; wait?: string } => (wait === undefined ? { ok: false, error } : { ok: false, error, wait })
 const nap = (read: ReadOptions, seconds: number): Promise<void> => (read.nap ?? ((s: number) => new Promise((resolve) => setTimeout(resolve, s * 1000))))(seconds)
@@ -163,7 +164,7 @@ function changedFiles(c: ReadContext): PrFile[] | null {
   const apiFiles = apiChangedFiles(c)
   if (apiFiles === null) return c.files = null
   if (apiFiles.length < GITHUB_PR_FILES_MAX) return c.files = apiFiles
-  // pulls files 는 3000개에서 잘린다. 같은 목록을 계획 폴더와 통합 테스트가 쓴다.
+  // pulls files 는 3000개에서 잘린다. 같은 목록을 계획 폴더, 통합 테스트, 마이그레이션 검사가 쓴다.
   const full = diffChangedFiles(c)
   if (full === null) {
     c.filesCapped = true
@@ -342,13 +343,26 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
       fetchPrRefs(c.target) && acceptsVerifiedCommit(c.target.repo, c.target.head, commit, c.target.base, { rules }))
     return { ok: true, value: accepted }
   },
-  // gh pr view 의 files 는 100개까지다. 그 개수면 나머지를 다시 읽고, 실패하면 잘린 목록으로 통과시키지 않는다
+  // gh pr view 의 files 는 100개까지다. 그 개수면 나머지를 다시 읽는다.
+  // REST 도 3000개에서 잘린다. 그 개수면 git diff 의 전체를 보고, 구하지 못하면 잘린 목록으로 통과시키지 않는다.
   files(c) {
+    if (c.files && c.files.length >= GITHUB_PR_FILES_MAX) return { ok: true, value: addedPaths(pullRequestFiles(c.files)), head: c.target.head }
+    if (c.filesCapped) return fail(MIGRATION_FILES_ERROR)
     const read = ghJson<{ files: unknown; headRefOid: unknown }>(['pr', 'view', String(c.target.number), '--json', 'files,headRefOid', '--jq', '.'], { cwd: c.target.repo, cache: false })
     if (!read.ok) return fail('마이그레이션 파일 조회 실패')
+    const head = String(read.data?.headRefOid ?? '')
     const completed = completePullFiles(c.target.repo, { number: c.target.number, files: read.data?.files }, { current: { slug: c.target.slug, host: c.target.host } })
     if (!completed.ok) return fail(completed.error)
-    return { ok: true, value: addedPaths(completed.files), head: String(read.data?.headRefOid ?? '') }
+    const listed = Array.isArray(completed.files) ? completed.files : []
+    if (listed.length < GITHUB_PR_FILES_MAX) return { ok: true, value: addedPaths(completed.files), head }
+    const full = diffChangedFiles(c)
+    if (!full || full.length < GITHUB_PR_FILES_MAX) {
+      c.filesCapped = true
+      if (c.files === undefined) c.files = null
+      return fail(MIGRATION_FILES_ERROR)
+    }
+    if (c.files === undefined) c.files = full
+    return { ok: true, value: addedPaths(pullRequestFiles(full)), head }
   },
   baseMigrations(c) {
     const base = c.target.base

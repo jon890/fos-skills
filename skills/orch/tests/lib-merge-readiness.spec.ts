@@ -177,6 +177,7 @@ test('PR 파일이 99개면 마이그레이션 파일 목록을 다시 읽지 �
 })
 
 const PLAN_FILES_ERROR = '계획 폴더 검사에 필요한 전체 PR 파일 목록을 읽지 못했다'
+const MIGRATION_FILES_ERROR = '마이그레이션 검사에 필요한 전체 PR 파일 목록을 읽지 못했다'
 const DIFF_ARG = `origin/main...${HEAD}`
 
 function capRepo(t: Parameters<typeof tempDir>[1]): string {
@@ -284,6 +285,46 @@ test('PR 파일이 2999개면 git diff 로 다시 읽지 않는다', async (t) =
   assert.equal(files?.ok && files.value.includes('src/billing/Extra.ts'), true)
   assert.deepEqual(got.reasons, [])
   assert.deepEqual(gitDiffs(fake), [])
+})
+
+test('PR 파일이 3000개에 닿으면 git diff 에만 있는 마이그레이션을 판정에 넣는다', async (t) => {
+  const repo = migrationRepo(t)
+  const rest = JSON.parse(`[${apiLines(GITHUB_PR_FILES_MAX).trim().split('\n').join(',')}]`)
+  const fake = fakeRun({
+    gh: [
+      { args: ['files,headRefOid'], stdout: `${JSON.stringify({ files: noteFiles(100), headRefOid: HEAD })}\n` },
+      { args: ['--paginate', 'repos/o/r/pulls/7/files'], stdout: `${JSON.stringify(rest)}\n` },
+    ],
+    git: [
+      { args: ['fetch'], code: 0 },
+      { args: ['diff', '--name-status', '-M', DIFF_ARG], stdout: nameStatus(GITHUB_PR_FILES_MAX, ['A\tdb/api/V1__late.sql']) },
+      { args: ['ls-tree'], stdout: 'db/api/V2__a.sql\n' },
+    ],
+  })
+  const got = await withRun(fake.run, () => checkReadiness(target(repo), { scope: 'light', only: ['migration'] }, { retries: 1, nap: async () => {} }))
+  const files = got.snapshot.facts.files
+  assert.equal(files?.ok, true)
+  assert.equal(files?.ok && files.value.includes('db/api/V1__late.sql'), true)
+  assert.equal(got.reasons.some((reason) => reason.text.includes('api V1: base 최고 V2 이하')), true)
+  assert.deepEqual(gitDiffs(fake).map((argv) => argv.filter((arg) => arg === DIFF_ARG)), [[DIFF_ARG]])
+})
+
+test('3000개에서 git diff 를 구하지 못하면 잘린 목록으로 마이그레이션 검사를 통과시키지 않는다', async (t) => {
+  const repo = migrationRepo(t)
+  const rest = JSON.parse(`[${apiLines(GITHUB_PR_FILES_MAX).trim().split('\n').join(',')}]`)
+  const fake = fakeRun({
+    gh: [
+      { args: ['files,headRefOid'], stdout: `${JSON.stringify({ files: noteFiles(100), headRefOid: HEAD })}\n` },
+      { args: ['--paginate', 'repos/o/r/pulls/7/files'], stdout: `${JSON.stringify(rest)}\n` },
+    ],
+    git: [
+      { args: ['fetch'], code: 0 },
+      { args: ['diff', '--name-status', '-M', DIFF_ARG], code: 1 },
+    ],
+  })
+  const got = await withRun(fake.run, () => checkReadiness(target(repo), { scope: 'light', only: ['migration'] }, { retries: 1, nap: async () => {} }))
+  assert.equal(got.snapshot.facts.files?.ok, false)
+  assert.deepEqual(got.reasons.map((reason) => reason.text), [MIGRATION_FILES_ERROR])
 })
 
 test('git diff --name-status 는 이름 변경과 복사만 옛 경로를 남기고, 깨진 줄은 목록 전체를 거절한다', () => {
