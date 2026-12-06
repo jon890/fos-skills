@@ -78,6 +78,7 @@
 | | `orch paths <이름>`, `orch paths check` | `orch_paths` | 묶음 없이 한 단어 |
 | `status` | `orch status` | (새로) | 사람용 요약. 루프 상태, 멈춘 worker 와 단계, 보드 항목 수를 읽기만 한다(DECISION12) |
 | `slot` | `orch slot heavy -- <명령>`, `orch slot mem -- <명령>` | `heavy-slot`, `mem-gate` | 없음 |
+| `ci` | `orch ci log [<PR> \| <job 주소>] [--job <번호>] [--rerun]` | (새로) | 실패 job 로그를 실행이 끝나기 전에도 받는다. 저장소 문맥을 쓰지 않는다([orch-ci-log](../orch-ci-log/spec.md)) |
 
 ## 출력
 

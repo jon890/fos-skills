@@ -1,0 +1,2 @@
+- `orch ci log [<PR> | <job 주소>] [--job <job 번호>]` 가 실행이 끝나기 전에도 실패한 job 로그를 받아, 제어 문자를 지우고 실패 테스트와 오류 줄만 보인다. 전체 로그는 워크트리의 `.orch/scratch/ci-log/` 에 남긴다.
+- `orch ci log --rerun` 이 실패 job 이 든 실행이 끝나기를 기다렸다가(기본 9분, `--max-wait`) 실패 job 을 다시 돌린다. 지금은 주 checkout 에서만 쓰고 worker 워크트리에서는 거절한다.

@@ -1,0 +1,369 @@
+// orch ci log 의 순수 함수와 진입점. 진입점은 가짜 gh 와 임시 git 저장소로 돌린다.
+// 계약은 docs/features/orch-ci-log/spec.md 와 design.md 다.
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { writeNodeBin } from './fixtures/merge-queue-fakes.ts'
+import { cleanLog, parseTarget, pickLines, splitChecks } from '../scripts/core/ci-log.ts'
+
+const ESC = '\x1b'
+const CONTROL = /[\x00-\x08\x0b-\x1f\x7f]/u
+
+// 2026-12-06 에 받은 이 저장소의 실패 job 로그(실행 47610731812, Tests shard 2)를 줄였다. 색 코드와 시각 도장은 원래 꼴이다
+export const FAILED_LOG = [
+  `2026-12-06T04:58:10.1000000Z ${ESC}[36;1m##[group]Run node scripts/run-tests.ts --shard 2/2${ESC}[0m`,
+  '2026-12-06T04:58:10.2000000Z 결과 폴더: /home/runner/work/_temp/run-tests (node 파일 197개, 동시 4개, shard 2/2)',
+  '2026-12-06T05:02:33.1268928Z 통과 skills/orch/tests/lib-refresh.spec.ts 2.3s',
+  `2026-12-06T05:02:40.0000000Z ${ESC}[31m실패 skills/orch/tests/golden.spec.ts 22.1s (테스트 실패) 로그: /home/runner/work/_temp/run-tests/node.log${ESC}[0m`,
+  '2026-12-06T05:05:56.6650319Z 결과: 통과 196, 실패 1, 전체 197, 걸린 시간 445.6s',
+  '2026-12-06T05:05:56.6705894Z ##[error]Process completed with exit code 1.\r',
+  '2026-12-06T05:05:56.6776585Z ##[group]Run actions/upload-artifact@v4',
+].join('\n')
+
+export const PASSED_LOG = [
+  '2026-12-06T04:58:10.1000000Z ##[group]Run node scripts/run-tests.ts',
+  '2026-12-06T05:02:33.1268928Z 통과 skills/orch/tests/lib-refresh.spec.ts 2.3s',
+  '2026-12-06T05:05:56.6650319Z 결과: 통과 197, 실패 0, 전체 197, 걸린 시간 445.6s',
+  '2026-12-06T05:05:56.6776585Z ##[endgroup]',
+].join('\n')
+
+test('색 코드와 시각 도장, 제어 문자를 지운다', () => {
+  const clean = cleanLog(`${FAILED_LOG}\n${ESC}]0;title\x07bell\x07 ${ESC}(B끝\x00`)
+  assert.doesNotMatch(clean, CONTROL)
+  assert.ok(!clean.includes(ESC))
+  assert.match(clean, /^##\[group\]Run node/mu)
+  assert.ok(!/^\d{4}-\d{2}-\d{2}T/mu.test(clean))
+  assert.ok(clean.includes('bell 끝'))
+})
+
+test('실패 로그에서 실패 줄만 고른다', () => {
+  const picked = pickLines(cleanLog(FAILED_LOG))
+  assert.equal(picked.tail, false)
+  assert.deepEqual(picked.lines, [
+    '실패 skills/orch/tests/golden.spec.ts 22.1s (테스트 실패) 로그: /home/runner/work/_temp/run-tests/node.log',
+    '결과: 통과 196, 실패 1, 전체 197, 걸린 시간 445.6s',
+    '##[error]Process completed with exit code 1.',
+  ])
+})
+
+test('node:test, TypeScript, jest 의 실패 꼴을 고른다', () => {
+  const log = ['ok 1 - 통과', 'not ok 2 - 취소는 소유자만', '  ✖ 반복 취소 (3ms)', 'AssertionError [ERR_ASSERTION]: Expected values', 'src/a.ts(3,1): error TS2345: Argument', 'FAIL src/b.test.ts', '  ● 묶음 › 이름', 'Error: boom', '# fail 2', '# pass 1'].join('\n')
+  assert.deepEqual(pickLines(log).lines, ['not ok 2 - 취소는 소유자만', '  ✖ 반복 취소 (3ms)', 'AssertionError [ERR_ASSERTION]: Expected values', 'src/a.ts(3,1): error TS2345: Argument', 'FAIL src/b.test.ts', '  ● 묶음 › 이름', 'Error: boom', '# fail 2'])
+})
+
+test('통과 로그에서는 고를 줄이 없어 끝 줄만 낸다', () => {
+  const picked = pickLines(cleanLog(PASSED_LOG))
+  assert.equal(picked.tail, true)
+  assert.ok(!picked.lines.some((line) => /^실패 |##\[error\]/u.test(line)))
+})
+
+test('알려진 꼴이 없는 실패 로그는 끝 줄을 낸다', () => {
+  const log = Array.from({ length: 100 }, (_, i) => `줄 ${i}`).join('\n') + '\n\n'
+  const picked = pickLines(log, { tail: 40 })
+  assert.equal(picked.tail, true)
+  assert.equal(picked.lines.length, 40)
+  assert.equal(picked.lines[0], '줄 60')
+  assert.equal(picked.lines.at(-1), '줄 99')
+})
+
+test('고른 줄이 상한을 넘으면 남은 수 한 줄로 줄인다', () => {
+  const log = Array.from({ length: 70 }, (_, i) => `not ok ${i + 1} - t${i}`).join('\n')
+  const picked = pickLines(log)
+  assert.equal(picked.lines.length, 61)
+  assert.equal(picked.lines.at(-1), '… 10줄 더(LOG 파일)')
+})
+
+test('인자는 PR 번호, job 주소, --job 번호로 푼다', () => {
+  assert.deepEqual(parseTarget(undefined, undefined), { kind: 'branch' })
+  assert.deepEqual(parseTarget('812', undefined), { kind: 'pr', number: '812' })
+  assert.deepEqual(parseTarget('#812', undefined), { kind: 'pr', number: '812' })
+  assert.deepEqual(parseTarget('https://github.com/o/r/actions/runs/11/job/22', undefined), { kind: 'job', host: 'github.com', slug: 'o/r', run: '11', job: '22' })
+  assert.deepEqual(parseTarget(undefined, '22'), { kind: 'job-id', job: '22' })
+  assert.deepEqual(parseTarget(undefined, 'https://ghe.example.com/o/r/actions/runs/11/job/22'), { kind: 'job', host: 'ghe.example.com', slug: 'o/r', run: '11', job: '22' })
+  assert.equal(typeof parseTarget('812', '22'), 'string')
+  assert.equal(typeof parseTarget('https://github.com/o/r/pull/3', undefined), 'string')
+  assert.equal(typeof parseTarget(undefined, 'abc'), 'string')
+})
+
+test('롤업을 실패 job, 외부 실패, 진행 중으로 나눈다', () => {
+  const run = (id: number, job: number) => `https://github.com/o/r/actions/runs/${id}/job/${job}`
+  const rollup = [
+    { __typename: 'CheckRun', name: 'Tests shard 1', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: run(1, 10), workflowName: 'CI', startedAt: '2026-12-06T00:00:00Z' },
+    { __typename: 'CheckRun', name: 'Tests shard 2', status: 'IN_PROGRESS', conclusion: null, detailsUrl: run(1, 11), workflowName: 'CI', startedAt: '2026-12-06T00:00:00Z' },
+    { __typename: 'CheckRun', name: 'Lint', status: 'COMPLETED', conclusion: 'SUCCESS', detailsUrl: run(1, 12), workflowName: 'CI', startedAt: '2026-12-06T00:00:00Z' },
+    { __typename: 'StatusContext', context: 'jenkins', state: 'FAILURE', targetUrl: 'https://ci.example.com/7' },
+    { __typename: 'StatusContext', context: 'deploy-preview', state: 'PENDING', targetUrl: 'https://ci.example.com/8' },
+    { __typename: 'CheckRun', name: 'other-app', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'https://other.example.com/x', startedAt: '2026-12-06T00:00:00Z' },
+    { __typename: 'CheckRun', name: 'fork', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'https://github.com/x/y/actions/runs/5/job/6', startedAt: '2026-12-06T00:00:00Z' },
+  ]
+  assert.deepEqual(splitChecks(rollup, undefined, 'github.com', 'o/r'), {
+    failedJobs: [{ name: 'Tests shard 1', conclusion: 'FAILURE', url: run(1, 10), run: '1', job: '10' }],
+    external: [{ name: 'jenkins', url: 'https://ci.example.com/7' }, { name: 'other-app', url: 'https://other.example.com/x' }, { name: 'fork', url: 'https://github.com/x/y/actions/runs/5/job/6' }],
+    pending: ['Tests shard 2', 'deploy-preview'],
+  })
+})
+
+// ---------- 진입점 ----------
+// 가짜 gh 는 상태 파일의 응답을 돌려주고 받은 인자를 한 줄씩 남긴다. runs 의 응답은 목록이면 조회마다 다음 것을 쓴다
+const ENTRY = fileURLToPath(new URL('../scripts/ci/ci-log.ts', import.meta.url))
+const ORCH = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
+const FAKE_GH = `const fs=require('node:fs');const a=process.argv.slice(2);const S=process.env.FAKE_STATE;const s=JSON.parse(fs.readFileSync(S,'utf8'));
+fs.appendFileSync(process.env.FAKE_CALLS,a.join(' ')+'\\n');
+const say=(v)=>{fs.writeSync(1,typeof v==='string'?v:JSON.stringify(v));process.exit(0)};
+const no=(m)=>{fs.writeSync(2,m+'\\n');process.exit(1)};
+if(a[0]==='pr'&&a[1]==='view'){if(!s.pr)no('GraphQL: Could not resolve to a PullRequest');say(s.pr)}
+if(a[0]==='repo'&&a[1]==='view')say({url:'https://github.com/o/r'});
+if(a[0]==='api'){const p=a[a.length-1];
+ if(a.includes('POST')){if(s.postFail)no('HTTP 403');say('')}
+ let m=p.match(/actions\\/jobs\\/(\\d+)\\/logs$/);if(m){const l=(s.logs||{})[m[1]];if(l===undefined)no('HTTP 404');say(l)}
+ m=p.match(/actions\\/jobs\\/(\\d+)$/);if(m){const j=(s.jobs||{})[m[1]];if(!j)no('HTTP 404');say(j)}
+ m=p.match(/actions\\/runs\\/(\\d+)$/);if(m){let r=(s.runs||{})[m[1]];if(Array.isArray(r)){const k='n'+m[1];const n=s[k]||0;s[k]=n+1;fs.writeFileSync(S,JSON.stringify(s));r=r[Math.min(n,r.length-1)]}if(!r)no('HTTP 404');say(r)}
+}
+no('fake gh: 모르는 호출 '+a.join(' '))`
+
+const jobUrlOf = (run: number, job: number) => `https://github.com/o/r/actions/runs/${run}/job/${job}`
+const checkRun = (name: string, run: number, job: number, status: string, conclusion: string | null) =>
+  ({ __typename: 'CheckRun', name, status, conclusion, detailsUrl: jobUrlOf(run, job), workflowName: 'CI', startedAt: '2026-12-06T00:00:00Z' })
+const runOf = (id: number, status: string, attempt = 1) => ({ status, run_attempt: attempt, html_url: `https://github.com/o/r/actions/runs/${id}` })
+
+function entrySetup(t: { after(fn: () => void): void }, { ignoreOrch = true } = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'ci-log-')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const repo = join(root, 'repo')
+  mkdirSync(repo)
+  const g = (...args: string[]) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' })
+  g('init', '-q', '-b', 'main')
+  g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init')
+  if (ignoreOrch) writeFileSync(join(repo, '.git', 'info', 'exclude'), '/.orch/\n')
+  mkdirSync(join(root, 'tmp'))
+  const bin = join(root, 'bin')
+  mkdirSync(bin)
+  writeNodeBin(bin, 'gh', FAKE_GH)
+  const state = join(root, 'state.json')
+  const calls = join(root, 'calls')
+  writeFileSync(calls, '')
+  const setState = (value: unknown) => writeFileSync(state, JSON.stringify(value))
+  setState({})
+  const run = (args: string[], cwd = repo, entry = ENTRY) => {
+    const result = spawnSync(process.execPath, [entry, ...args], { cwd, encoding: 'utf8', env: { ...process.env,
+      GH: join(bin, 'gh'), FAKE_STATE: state, FAKE_CALLS: calls, ORCH_GH_CACHE: '0', ORCH_CI_LOG_POLL_MS: '20',
+      ORCH_DIR: join(root, 'orch'), ORCH_MACHINE_DIR: join(root, 'machine'), TMPDIR: join(root, 'tmp'), GH_REPO: '',
+      ORCH_SCRIPTS_DIR: fileURLToPath(new URL('../scripts', import.meta.url)), ORCH_OUTPUT: '',
+    } })
+    return { ...result, lines: result.stdout.trim().split('\n') }
+  }
+  // ORCH_DIR 의 설정 파일이 queue.required 를 준다
+  mkdirSync(join(root, 'orch'))
+  writeFileSync(join(root, 'orch', 'config.json'), JSON.stringify({ queue: { required: ['Lint'] } }))
+  const gotCalls = () => readFileSync(calls, 'utf8').trim().split('\n').filter(Boolean)
+  return { root, repo, run, setState, gotCalls, g }
+}
+
+const prWith = (rollup: unknown[]) => ({ number: 7, url: 'https://github.com/o/r/pull/7', headRefOid: 'abc', baseRefName: 'main', statusCheckRollup: rollup })
+
+test('실패 job 과 진행 중 job 이 섞인 PR 에서 실패 줄과 로그 파일을 보인다', t => {
+  const c = entrySetup(t)
+  c.setState({ pr: prWith([checkRun('Tests shard 2', 1, 10, 'COMPLETED', 'FAILURE'), checkRun('Tests shard 1', 1, 11, 'IN_PROGRESS', null), checkRun('Lint', 1, 12, 'COMPLETED', 'SUCCESS')]), logs: { 10: FAILED_LOG } })
+  const r = c.run(['7'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(r.lines[0], `JOB Tests shard 2 FAILURE ${jobUrlOf(1, 10)} (필수 아님)`)
+  assert.ok(r.lines.includes('  실패 skills/orch/tests/golden.spec.ts 22.1s (테스트 실패) 로그: /home/runner/work/_temp/run-tests/node.log'))
+  const file = join(c.repo, '.orch', 'scratch', 'ci-log', '10.log')
+  assert.ok(r.lines.includes(`LOG ${file}`))
+  assert.doesNotMatch(readFileSync(file, 'utf8'), CONTROL)
+  assert.doesNotMatch(r.stdout, CONTROL)
+  assert.ok(r.lines.includes('PENDING Tests shard 1'))
+  assert.ok(c.gotCalls().some((line) => line.includes('--allow-escape-sequences') && line.endsWith('repos/o/r/actions/jobs/10/logs')))
+})
+
+test('실패가 없으면 로그를 받지 않고 진행 중 체크와 함께 3 으로 끝난다', t => {
+  const c = entrySetup(t)
+  c.setState({ pr: prWith([checkRun('Tests', 1, 11, 'IN_PROGRESS', null), checkRun('Lint', 1, 12, 'COMPLETED', 'SUCCESS')]) })
+  const r = c.run([])
+  assert.equal(r.status, 3, r.stderr)
+  assert.deepEqual(r.lines, ['PENDING Tests', 'NO-FAILED #7 진행 중 1'])
+  assert.ok(!c.gotCalls().some((line) => line.includes('/logs')))
+})
+
+test('외부 CI 의 실패만 있으면 이름과 주소를 보이고 0 으로 끝난다', t => {
+  const c = entrySetup(t)
+  c.setState({ pr: prWith([{ __typename: 'StatusContext', context: 'jenkins', state: 'FAILURE', targetUrl: 'https://ci.example.com/7' }]) })
+  const r = c.run(['7'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(r.lines, ['EXTERNAL jenkins https://ci.example.com/7'])
+})
+
+test('조회가 실패하면 ERROR 를 stderr 에 내고 1 로 끝난다', t => {
+  const c = entrySetup(t)
+  const r = c.run(['999'])
+  assert.equal(r.status, 1)
+  assert.match(r.stderr, /^ERROR PR 조회 /mu)
+})
+
+test('로그 받기가 실패해도 다른 job 은 보이고 1 로 끝난다', t => {
+  const c = entrySetup(t)
+  c.setState({ pr: prWith([checkRun('A', 1, 10, 'COMPLETED', 'FAILURE'), checkRun('B', 1, 13, 'COMPLETED', 'FAILURE')]), logs: { 13: FAILED_LOG } })
+  const r = c.run(['7'])
+  assert.equal(r.status, 1)
+  assert.match(r.stderr, /^ERROR 로그 받기 /mu)
+  assert.ok(r.lines.some((line) => line.startsWith('JOB B ')))
+})
+
+test('Git 이 .orch 를 무시하지 않는 저장소는 로그를 시스템 임시 폴더에 쓴다', t => {
+  const c = entrySetup(t, { ignoreOrch: false })
+  c.setState({ pr: prWith([checkRun('A', 1, 10, 'COMPLETED', 'FAILURE')]), logs: { 10: FAILED_LOG } })
+  const r = c.run(['7'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.ok(r.lines.includes(`LOG ${join(c.root, 'tmp', 'orch-ci-log', '10.log')}`), r.stdout)
+  assert.ok(!existsSync(join(c.repo, '.orch')))
+})
+
+test('--job 으로 가리킨 job 이 진행 중이면 PENDING 과 3 이다', t => {
+  const c = entrySetup(t)
+  c.setState({ jobs: { 22: { id: 22, name: 'Tests', status: 'in_progress', conclusion: null, run_id: 2, run_attempt: 1, html_url: jobUrlOf(2, 22) } } })
+  const r = c.run(['--job', '22'])
+  assert.equal(r.status, 3, r.stderr)
+  assert.deepEqual(r.lines, ['PENDING Tests', 'NO-FAILED job 22 진행 중 1'])
+})
+
+test('--rerun 은 진행 중인 실행이 끝나기를 기다렸다가 한 번 다시 돌린다', t => {
+  const c = entrySetup(t)
+  c.setState({
+    pr: prWith([checkRun('A', 1, 10, 'COMPLETED', 'FAILURE'), checkRun('B', 1, 11, 'IN_PROGRESS', null)]),
+    logs: { 10: FAILED_LOG },
+    jobs: { 10: { id: 10, name: 'A', status: 'completed', conclusion: 'failure', run_id: 1, run_attempt: 1, html_url: jobUrlOf(1, 10) } },
+    runs: { 1: [runOf(1, 'in_progress'), runOf(1, 'in_progress'), runOf(1, 'completed')] },
+  })
+  const r = c.run(['7', '--rerun', '--max-wait', '30'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.ok(r.lines.includes('RERUN https://github.com/o/r/actions/runs/1 A'))
+  const posts = c.gotCalls().filter((line) => line.includes('POST'))
+  assert.deepEqual(posts, ['api -X POST --hostname github.com repos/o/r/actions/runs/1/rerun-failed-jobs'])
+})
+
+test('--rerun 은 이미 다시 돌린 실행을 건너뛴다', t => {
+  const c = entrySetup(t)
+  c.setState({
+    pr: prWith([checkRun('A', 1, 10, 'COMPLETED', 'FAILURE')]), logs: { 10: FAILED_LOG },
+    jobs: { 10: { id: 10, name: 'A', status: 'completed', conclusion: 'failure', run_id: 1, run_attempt: 1, html_url: jobUrlOf(1, 10) } },
+    runs: { 1: runOf(1, 'queued', 2) },
+  })
+  const r = c.run(['7', '--rerun'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.ok(r.lines.includes('ALREADY https://github.com/o/r/actions/runs/1'))
+  assert.ok(!c.gotCalls().some((line) => line.includes('POST')))
+})
+
+test('--rerun 의 한도를 넘긴 실행은 다시 돌리지 않고 끝난 실행만 돌린 뒤 3 으로 끝난다', t => {
+  const c = entrySetup(t)
+  c.setState({
+    pr: prWith([checkRun('A', 1, 10, 'COMPLETED', 'FAILURE'), checkRun('B', 2, 20, 'COMPLETED', 'FAILURE')]), logs: { 10: FAILED_LOG, 20: FAILED_LOG },
+    jobs: { 10: { id: 10, name: 'A', status: 'completed', conclusion: 'failure', run_id: 1, run_attempt: 1, html_url: jobUrlOf(1, 10) },
+      20: { id: 20, name: 'B', status: 'completed', conclusion: 'failure', run_id: 2, run_attempt: 1, html_url: jobUrlOf(2, 20) } },
+    runs: { 1: runOf(1, 'completed'), 2: runOf(2, 'in_progress') },
+  })
+  const r = c.run(['7', '--rerun', '--max-wait', '0'])
+  assert.equal(r.status, 3, r.stderr)
+  assert.ok(r.lines.includes('RERUN https://github.com/o/r/actions/runs/1 A'))
+  assert.ok(r.lines.includes('WAITING https://github.com/o/r/actions/runs/2'))
+  assert.ok(r.lines.includes('NEXT orch ci log 7 --rerun --max-wait 0'))
+  assert.deepEqual(c.gotCalls().filter((line) => line.includes('POST')), ['api -X POST --hostname github.com repos/o/r/actions/runs/1/rerun-failed-jobs'])
+})
+
+test('job 하나를 가리킨 --rerun 은 그 job 만 다시 돌린다', t => {
+  const c = entrySetup(t)
+  c.setState({
+    logs: { 22: FAILED_LOG }, runs: { 2: runOf(2, 'completed') },
+    jobs: { 22: { id: 22, name: 'Tests', status: 'completed', conclusion: 'failure', run_id: 2, run_attempt: 1, html_url: jobUrlOf(2, 22) } },
+  })
+  const r = c.run([jobUrlOf(2, 22), '--rerun'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(r.lines[0], `JOB Tests FAILURE ${jobUrlOf(2, 22)}`)
+  assert.deepEqual(c.gotCalls().filter((line) => line.includes('POST')), ['api -X POST --hostname github.com repos/o/r/actions/jobs/22/rerun'])
+})
+
+test('워크트리에서 부른 --rerun 은 명령 표를 거쳐도 GitHub 를 부르기 전에 거절한다', t => {
+  const c = entrySetup(t)
+  const tree = join(c.root, 'tree')
+  c.g('worktree', 'add', '-q', '-b', 'w', tree)
+  c.setState({ pr: prWith([checkRun('A', 1, 10, 'COMPLETED', 'FAILURE')]), logs: { 10: FAILED_LOG } })
+  const r = c.run(['ci', 'log', '--rerun'], tree, ORCH)
+  assert.equal(r.status, 1, r.stderr)
+  assert.equal(r.stdout.trim(), 'REFUSED 허락 칸이 아직 없다. orch worker ask 로 코디네이터에게 요청한다')
+  assert.deepEqual(c.gotCalls(), [])
+  const read = c.run(['ci', 'log', '7'], tree, ORCH)
+  assert.equal(read.status, 0, read.stderr)
+  assert.ok(read.lines.includes(`LOG ${join(realpathSync(tree), '.orch', 'scratch', 'ci-log', '10.log')}`), read.stdout)
+})
+
+test('사용법 오류와 git 저장소 밖은 2 다', t => {
+  const c = entrySetup(t)
+  assert.equal(c.run(['7', '--job', '1']).status, 2)
+  assert.equal(c.run(['7', '--max-wait', '5']).status, 2)
+  assert.equal(c.run(['7'], c.root).status, 2)
+})
+
+test('콜론 꼴 색 코드도 지운다', () => {
+  assert.equal(cleanLog(`${ESC}[38:5:196m빨강${ESC}[0m`), '빨강')
+})
+
+test('실행의 실패 job 가운데 하나라도 지금 회차에서 실패했으면 행 차례와 상관없이 다시 돌린다', t => {
+  for (const order of [['B', 'A'], ['A', 'B']]) {
+    const c = entrySetup(t)
+    const rows = { A: checkRun('A', 1, 10, 'COMPLETED', 'FAILURE'), B: checkRun('B', 1, 11, 'COMPLETED', 'FAILURE') }
+    c.setState({
+      pr: prWith(order.map((name) => rows[name as 'A' | 'B'])), logs: { 10: FAILED_LOG, 11: FAILED_LOG },
+      jobs: { 10: { id: 10, name: 'A', status: 'completed', conclusion: 'failure', run_id: 1, run_attempt: 2, html_url: jobUrlOf(1, 10) },
+        11: { id: 11, name: 'B', status: 'completed', conclusion: 'failure', run_id: 1, run_attempt: 1, html_url: jobUrlOf(1, 11) } },
+      runs: { 1: runOf(1, 'completed', 2) },
+    })
+    const r = c.run(['7', '--rerun'])
+    assert.equal(r.status, 0, r.stderr)
+    assert.ok(!r.lines.some((line) => line.startsWith('ALREADY')), order.join())
+    assert.equal(c.gotCalls().filter((line) => line.includes('POST')).length, 1, order.join())
+  }
+})
+
+test('job 을 가리킨 --rerun 도 이미 다시 돌린 실행은 건너뛴다', t => {
+  const c = entrySetup(t)
+  c.setState({
+    logs: { 22: FAILED_LOG }, runs: { 2: runOf(2, 'in_progress', 2) },
+    jobs: { 22: { id: 22, name: 'Tests', status: 'completed', conclusion: 'failure', run_id: 2, run_attempt: 1, html_url: jobUrlOf(2, 22) } },
+  })
+  const r = c.run(['--job', '22', '--rerun'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.ok(r.lines.includes('ALREADY https://github.com/o/r/actions/runs/2'))
+  assert.ok(!c.gotCalls().some((line) => line.includes('POST')))
+})
+
+test('--rerun 은 여러 번 조회한 뒤 한도에 걸리면 WAITING 과 따옴표 친 NEXT 로 3 이다', t => {
+  const c = entrySetup(t)
+  c.setState({
+    pr: prWith([checkRun('A', 1, 10, 'COMPLETED', 'FAILURE')]), logs: { 10: FAILED_LOG },
+    jobs: { 10: { id: 10, name: 'A', status: 'completed', conclusion: 'failure', run_id: 1, run_attempt: 1, html_url: jobUrlOf(1, 10) } },
+    runs: { 1: [runOf(1, 'in_progress')] },
+  })
+  const r = c.run(['#7', '--rerun', '--max-wait', '1'])
+  assert.equal(r.status, 3, r.stderr)
+  assert.ok(r.lines.includes('WAITING https://github.com/o/r/actions/runs/1'))
+  assert.ok(r.lines.includes("NEXT orch ci log '#7' --rerun --max-wait 1"), r.stdout)
+  // 회차 확인 한 번과 대기 안의 조회가 적어도 한 번이다. 몇 번 더 조회할지는 컴퓨터 부하에 달려 세지 않는다
+  assert.ok(c.gotCalls().filter((line) => line.endsWith('actions/runs/1')).length >= 2)
+  assert.ok(!c.gotCalls().some((line) => line.includes('POST')))
+})
+
+test('대기 중 실행 조회가 한 번 실패해도 다음 조회에서 이어 간다', t => {
+  const c = entrySetup(t)
+  c.setState({
+    pr: prWith([checkRun('A', 1, 10, 'COMPLETED', 'FAILURE')]), logs: { 10: FAILED_LOG },
+    jobs: { 10: { id: 10, name: 'A', status: 'completed', conclusion: 'failure', run_id: 1, run_attempt: 1, html_url: jobUrlOf(1, 10) } },
+    runs: { 1: [runOf(1, 'in_progress'), null, runOf(1, 'completed')] },
+  })
+  const r = c.run(['7', '--rerun', '--max-wait', '30'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.ok(r.lines.includes('RERUN https://github.com/o/r/actions/runs/1 A'))
+})
