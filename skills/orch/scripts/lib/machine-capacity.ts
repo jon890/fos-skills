@@ -112,6 +112,8 @@ export type Deps = {
   boot?: () => number
   load?: () => number
   sleep?: (ms: number) => Promise<void>
+  // 짧은 측정의 표본 시각. 테스트가 대기 없이 시각만 옮길 때 넘긴다
+  clock?: () => number
 }
 
 function cpuTimes(): { busy: number; idle: number } {
@@ -190,7 +192,7 @@ export async function observe(now = Date.now(), deps: Deps = {}): Promise<Observ
     const measured = [samples[0]]
     for (let i = 1; i <= 2; i++) {
       await sleep(SHORT_MS)
-      at = deps.sleep ? now + i * SHORT_MS : Date.now()
+      at = (deps.clock ?? Date.now)()
       samples = await locked(lock, () => addSample(dir, take(at)))
       measured.push(samples[samples.length - 1])
     }
