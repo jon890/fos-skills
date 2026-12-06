@@ -3,7 +3,7 @@
 //
 // 「명령 경계」 상수(IMPL)가 구현을 가린다. 테스트 사례는 이 상수만 보고 명령을 부르고, 구현을 바꿀 때 이 상수만 바꾼다.
 
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { runCommand } from '../../../modules/testkit/command.ts'
 import { git, gitEnv } from '../../../modules/testkit/git.ts'
@@ -20,9 +20,25 @@ export function command(name: string): string[] {
   return [...IMPL.argv, join(SCRIPTS_DIR, `${name}${IMPL.ext}`)]
 }
 
+// 테스트를 띄운 사람의 실제 홈이다. 이 값이 자식에 그대로 가면 바꿔 준다
+const REAL_HOME = process.env.HOME
+let emptyHome = ''
+
+// 명령이 실제 홈을 읽지 않게 HOME 을 빈 임시 폴더로 바꾼다.
+// check_references 는 홈의 .claude/plugins 를 끝까지 훑는다. 개발자 맥에서는 항목이 수십만 개라 한 번에 20초가 넘게 걸리고,
+// 결과도 그 맥에 깔린 플러그인에 따라 달라진다. 테스트가 HOME 을 직접 정했으면(homeEnv) 그대로 둔다.
+function isolateHome(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  if (env.HOME !== undefined && env.HOME !== REAL_HOME) return env
+  if (!emptyHome || !existsSync(emptyHome)) emptyHome = tempDir('hc-home-')
+  const isolated: NodeJS.ProcessEnv = { ...env, HOME: emptyHome }
+  // 실제 홈과 함께 물려받은 Claude 설정 폴더도 뺀다. 테스트가 따로 준 값은 둔다
+  if (isolated.CLAUDE_CONFIG_DIR !== undefined && isolated.CLAUDE_CONFIG_DIR === process.env.CLAUDE_CONFIG_DIR) delete isolated.CLAUDE_CONFIG_DIR
+  return isolated
+}
+
 export function run(name: string, args: string[] = [], opts: { cwd?: string; env?: NodeJS.ProcessEnv; input?: string } = {}): Result {
   const argv = command(name)
-  const done = runCommand([...argv, ...args], { cwd: opts.cwd, env: opts.env ?? gitEnv(), input: opts.input })
+  const done = runCommand([...argv, ...args], { cwd: opts.cwd, env: isolateHome(opts.env ?? gitEnv()), input: opts.input })
   return { code: done.code, stdout: done.stdout, stderr: done.stderr }
 }
 
