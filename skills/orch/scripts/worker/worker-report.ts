@@ -5,9 +5,10 @@
 // 빠진 터미널과 dispatch 값은 스스로 채운다(fillIds). 준 값은 그대로 쓴다.
 //   --from        없으면 ORCA_TERMINAL_HANDLE 이다.
 //   --dispatch-id Orca 에 그 터미널의 지금 dispatch 를 묻는다(`check --terminal <터미널> --peek`, 메시지를 읽음 처리하지 않는다).
-//                 조회가 실패하거나 dispatch 가 없으면 그 터미널의 띄운 기록(lib/launched.ts 의 launchesOn)에서 찾는다.
+//                 조회가 실패하거나 dispatch 가 없으면 그 터미널의 띄운 기록(lib/launched.ts 의 allLaunches)에서 찾는다.
+//                 같은 워크트리에 더 새 기록이 있으면 대체된 옛 dispatch 라 채우지 않고 2 다.
 //   --task-id     그 dispatch 의 띄운 기록, 없으면 Orca 가 알려 준 Run 의 worker-list 행에서 찾는다.
-//   준 값과 다른 후보는 뺀다. 후보가 없거나 둘 이상이면 보내지 않고 2 로 끝나며 찾은 후보를 알린다.
+//   준 값과 다른 후보는 뺀다(Task 를 모르는 후보는 --task-id 와 비교하지 않는다). 기록을 읽지 못해도 2 다. 후보가 없거나 둘 이상이면 보내지 않고 2 로 끝나며 찾은 후보를 알린다.
 //   띄운 기록의 워크트리가 지금 워크트리와 다르면 채우지 않고 2 다. resume 뒤 남은 옛 터미널 handle 로 다른 worker 의 dispatch 에 보내지 않으려는 것이다.
 //   채운 값은 stderr 에 한 줄로 알린다.
 // 왜 따로 두나: Orca 는 진행 중인 dispatch 가 자기 코디네이터에게 보낸 `--type status` 를 진행 메모로만 남기고 메일로 보내지 않는다.
@@ -27,7 +28,7 @@ import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { realPath } from '../lib/fs.ts'
 import { ghJson } from '../lib/gh.ts'
-import { launchesOn, readLaunch } from '../lib/launched.ts'
+import { allLaunches, readLaunch, type Launch } from '../lib/launched.ts'
 import { orcaBin, orcaJson, withFull } from '../lib/orca.ts'
 import { run } from '../lib/proc.ts'
 import { short } from '../lib/output.ts'
@@ -137,7 +138,10 @@ function fillIds(given: { from?: string; task?: string; dispatch?: string }): { 
 
   const repo = process.cwd()
   const here = worktreeHere()
-  const records = launchesOn(repo, from)
+  let launches: Launch[]
+  try { launches = allLaunches(repo) }
+  catch (e) { return { error: [missingLine, `worker-report: 띄운 기록을 읽지 못했다: ${(e as Error).message}`] } }
+  const records = launches.filter(l => l.terminal === from)
   const recordOf = (dispatch: string) => records.find(l => l.dispatch === dispatch) ?? readLaunch(repo, dispatch)
   let candidates: Candidate[]
   let source: string
@@ -152,7 +156,8 @@ function fillIds(given: { from?: string; task?: string; dispatch?: string }): { 
     source = '띄운 기록'
   }
   const found = candidates
-  candidates = candidates.filter(c => (!given.dispatch || c.dispatch === given.dispatch) && (!given.task || c.task === given.task))
+  // Task 를 모르는 후보는 준 --task-id 와 비교하지 않고 남긴다
+  candidates = candidates.filter(c => (!given.dispatch || c.dispatch === given.dispatch) && (!given.task || !c.task || c.task === given.task))
   const tail = (why: string): { error: string[] } => ({
     error: [missingLine, `worker-report: 터미널 ${from} 의 ${source}에서 ${why}`,
       ...(found.length ? [`worker-report: 찾은 후보: ${found.map(describe).join(', ')}`] : [])],
@@ -162,6 +167,13 @@ function fillIds(given: { from?: string; task?: string; dispatch?: string }): { 
   const pick = candidates[0]
   if (here && pick.worktree && realPath(pick.worktree) !== here) {
     return tail(`찾은 dispatch 가 다른 워크트리(${pick.worktree})의 것이다. 터미널 handle 이 옛 값일 수 있다`)
+  }
+  // 띄운 기록에서 골랐으면 같은 워크트리의 더 새 기록이 없어야 한다. 있으면 resume 등으로 대체된 옛 dispatch 다
+  if (!live && pick.worktree) {
+    const newest = launches.find(l => l.worktree === pick.worktree || realPath(l.worktree) === realPath(pick.worktree!))
+    if (newest && newest.dispatch !== pick.dispatch) {
+      return tail(`찾은 dispatch 보다 새 dispatch ${newest.dispatch} 가 같은 워크트리에 있다. 터미널 handle 이 옛 값일 수 있다`)
+    }
   }
   const task = given.task || pick.task
   if (!task) return tail(`dispatch ${pick.dispatch} 의 Task 를 찾지 못했다`)

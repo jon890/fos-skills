@@ -369,7 +369,10 @@ async function main(argv: string[]): Promise<number> {
       return 2
     }
     // 보드는 첫 줄을 결정 제목으로 읽으므로 건너뛴 앞쪽 빈 줄은 보내지 않는다
-    question = question.replace(new RegExp(`^(?:[ \\t]*(?:${LINE_BREAK.source}))+`, 'u'), '')
+    // 검사(decisionProblems)와 같이 trim() 으로 빈 줄을 본다. 전각 공백만 있는 줄도 지운다
+    for (let m = LINE_BREAK.exec(question); m && question.slice(0, m.index).trim() === ''; m = LINE_BREAK.exec(question)) {
+      question = question.slice(m.index + m[0].length)
+    }
   }
   const expires = values['expires-at']
   let deadline: number | null = null

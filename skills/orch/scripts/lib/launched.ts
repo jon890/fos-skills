@@ -21,7 +21,6 @@
 //     launchesAt     그 워크트리를 가리키는 기록 전부. 폴더가 없으면 빈 목록
 //     latestTaskLaunch  같은 Task 의 가장 최근 기록. 영구 이력 도입 전 ready Task 의 호환에 쓴다
 //     allLaunches    저장소의 기록 전부. 최신순
-//     launchesOn     그 터미널에서 띄운 기록. 최신순. worker report 가 빠진 Task 와 Dispatch 를 채울 때 쓴다
 
 import type { Generation } from './model-generation.ts'
 import type { ModelTurn } from './model-turn.ts'
@@ -149,9 +148,4 @@ export function allLaunches(repo: string): Launch[] {
     .map(name => ({ launch: readLaunch(repo, name.slice(0, -5)), at: statSync(join(dir, name), { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
     .sort((a, b) => b.at - a.at)
     .flatMap(row => row.launch ? [row.launch] : [])
-}
-
-// 그 터미널에서 띄운 기록. 최신순이다. 같은 터미널을 이어 쓰면 dispatch 마다 기록이 하나씩 생긴다
-export function launchesOn(repo: string, terminal: string): Launch[] {
-  return allLaunches(repo).filter(launch => launch.terminal === terminal)
 }

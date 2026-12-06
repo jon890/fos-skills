@@ -1,4 +1,5 @@
 - `orch worker report` 에 `--from`, `--task-id`, `--dispatch-id` 를 빼도 보낸다. 터미널은 `ORCA_TERMINAL_HANDLE`, dispatch 는 Orca 조회나 띄운 기록에서 채운다.
 - `orch worker report` 가 빠진 값을 못 찾거나 후보가 둘 이상이면 지금처럼 거절하고 찾은 후보를 보인다.
+- `orch worker report` 는 띄운 기록에서 찾은 dispatch 보다 같은 워크트리에 새 기록이 있으면 옛 dispatch 로 보고 채우지 않는다.
 - `orch worker ask` 도 `--from` 이 없으면 `ORCA_TERMINAL_HANDLE` 로 보낸다.
 - `orch worker ask --decision` 이 앞쪽 빈 줄을 건너뛰고, 첫 `결정:` 앞에 다른 줄이 있으면 그 줄만 알린다. 블록은 늘 나눠 검사한다.
