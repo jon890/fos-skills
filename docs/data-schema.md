@@ -118,7 +118,8 @@ worker 가 `worker-ask` 로, 코디네이터가 사용자에게 묻는 결정 �
 | `board` | `wait_events` | 사건 이름에서 `{command, timeout_sec}` 로 가는 객체. 이름은 `[a-z0-9][a-z0-9-]*` 32자 이하, `command` 는 비지 않은 문자열, `timeout_sec` 은 1 이상 600 이하의 정수다. 다른 키나 틀린 이름은 설정 오류다 | 없음(사건 대기 줄을 확인하지 않고 "설정에 이름이 없다" 로 한 번 알린다) | 상주 루프의 느린 틱이 `[wait: 사건 <이름>]` 줄을 맡은 저장소의 명령으로 확인한다. 0 이면 그 줄을 끝내고 `WAIT-EVENT` 를 보낸다. 판정은 `core/wait-events.ts`, 실행과 알림은 `lib/wait-events.ts` 머리 주석이 소유한다 |
 | `board` | `done_after` | `merge`, `deploy`, `release` 중 하나 | `merge` | 마지막 PR 이 이 사건 단계에 닿으면 보드 항목을 done 으로 바꾼다. 항목에 그 단계가 없으면 가장 늦은 사건 단계에서 바꾼다 |
 | `heavy` | `exclusive`, `normal`, `light` | 비지 않은 JS 정규식 문자열 목록(빈 목록 허용) | 빈 목록 | 무거운 검사 분류. 앞의 목록부터 맞춰 본다. 어디에도 맞지 않으면 `normal` 이다 |
-| `heavy` | `slots` | 양의 안전한 정수 | 3 | 동시에 실행할 일반 검사 수. `--slots` 또는 `HEAVY_SLOTS` 로 덮어쓸 수 있다 |
+| `heavy` | `slots` | 양의 안전한 정수 | 없음 | 읽지 않는다. 맥 공용 대기열은 자리 수를 맥 상태와 머신 설정의 `capacity.slot_max` 로 정하고, 남아 있으면 경고한다. 테스트용 고정 자리 수 대기열은 `--slots` 와 `HEAVY_SLOTS` 만 읽는다 |
+| `heavy` | `weights` | 정규식 문자열에서 양의 안전한 정수로 가는 객체 | 빈 객체(모든 명령의 무게 1) | 맥 공용 대기열에서 그 명령이 쓰는 자리 수. 조각 하나라도 맞는 값 가운데 가장 큰 값을 쓰고, 안전 상한보다 크면 안전 상한으로 줄인다. Gradle, Playwright 처럼 무거운 명령에 쓴다 |
 | `heavy` | `wait_idle` | 비지 않은 JS 정규식 문자열 목록(빈 목록 허용) | 빈 목록 | 자리를 잡기 전에, 명령줄이 이 정규식에 맞는 프로세스가 없을 때까지 기다린다. 이미지 빌드처럼 대기열 밖에서 도는 무거운 프로세스가 대상이다 |
 | `review` | `prepare` | bash 명령 문자열. 문자열이 아니면 사용법 오류다 | 없음(준비하지 않는다) | `launch-worker` 가 지시서에 `리뷰 PR: #<N>` 줄이 있는 리뷰 worker 의 워크트리를 PR head 에 둔 뒤 그 워크트리에서 한 번 돌리는 생성물 준비 명령. 실패해도 worker 는 뜬다. 차례와 환경 변수는 `launch-worker.ts` 머리 주석의 2-1 이 소유한다 |
 | `docker` | `containers`, `images` | 객체 목록. 컨테이너 규칙은 `label` 과 `name` 가운데 하나 이상, 이미지 규칙은 `repository` 와 `keep`(0 이상의 정수, 기본 1)이다. 모르는 키는 설정 오류다 | 절이 없으면 빈 규칙(지우지 않는다) | 정리가 지울 임시 컨테이너와 쌓인 이미지의 규칙. 칸의 뜻은 [마무리 설정 파일](../skills/orch/references/overlay.md#마무리-설정-파일)의 `docker` 행, 판정은 `core/docker.ts` 의 `dockerRules` 가 소유한다 |
@@ -229,6 +230,8 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 | `step-ready.json` | 다음 단계 알림 기록. 보드 파일마다 하나다. `boards` 의 보드 실경로 아래 `notices` 를 두고, 그 항목 id 아래 `step`(사건 꼬리표를 뗀 글), `mark`(auto/ask), `at`(ms), `again`(재알림에 쓴 한도 알림 시각 또는 null)을 둔다. 같은 보드를 보는 여러 저장소의 루프가 이 기록 하나를 나눠 써서 같은 단계를 한 번만 알린다. 보드의 기록이 없으면 그 저장소의 옛 `state/step-ready.json` 을 이어받는다. 형식은 `skills/orch/scripts/lib/step-ready.ts` 머리 주석이 소유한다 | 틱 자식이 옆 잠금 파일 안에서 읽고 옆 파일에 쓴 뒤 rename 한다. 같은 단계는 worker 가 떠도 유지하며 글 변경, 항목 완료 때 지운다. 보드 파일이 없어진 기록은 쓸 때 지운다 |
 | `board-auto-notified.json` | 자동 반영 알림을 보낸 기록. 열쇠는 `<보드 실경로>#<항목 id>` 이고 값은 `<종류>:<PR>@<at>` 이다. 적은 값과 다르면 새 반영이다. 보낸 뒤에 적는다. 형식은 `skills/orch/scripts/lib/board-auto-notice.ts` 머리 주석이 소유한다 | 보드에 없는 항목의 값은 쓸 때 지운다 |
 | `repo-visibility.json` | 저장소마다 기억한 GitHub 공개 여부 `{<공통 git 폴더의 실제 경로>: {visibility, at}}`. visibility 는 `public`, `private`, `unknown`(읽지 못함), at 은 ms 다. 비공개 낱말 검사(worker 훅, 머지 전 검사, doctor)가 쓴다. 옆 파일에 쓴 뒤 rename 한다. 형식과 기한은 `skills/orch/scripts/lib/private-words.ts` 머리 주석이 소유한다 | 지우지 않는다. 읽은 값은 1시간, `unknown` 은 10분이 지나면 다음 조회가 덮는다 |
+| `heavy-slot/` | 맥 공용 무거운 검사 대기열. 등록 `<pid>.json`(`weight` 칸 포함), 잠금 `queue.lock`, 허용량 `allowance.state`(`{capacity, raisedAt}`). 모든 저장소가 함께 쓴다. 형식과 규칙은 `skills/orch/scripts/slot/heavy-slot.ts` 머리 주석이 소유한다 | 끝난 pid 의 등록은 다음 검사가 회수한다. 허용량은 기다리는 검사가 없을 때 반납하면 줄어든다 |
+| `capacity/` | 맥 상태 판단의 기록. 잠금 `lock`, 최근 3분 표본 `samples.json`, 열림과 닫힘 상태 `state.json`, 판단마다 한 줄인 `log.jsonl`(CPU 여유, 메모리 free, 1분 load, 상태), 기록 정리 시각 `log-pruned`. 형식은 `skills/orch/scripts/lib/machine-capacity.ts` 머리 주석이 소유한다 | 표본은 3분, `log.jsonl` 은 하루가 지나면 지운다. 깨진 파일은 지우고 닫힘에서 다시 시작한다 |
 | `codex-latest.json` | `orch doctor` 가 읽은 Codex CLI 최신 버전 `{version, at}`(ms). `skills/orch/scripts/doctor/codex-version.ts` 가 쓴다 | 12시간이 지나면 다음 doctor 가 다시 읽어 덮는다 |
 
 루프 알림은 Orca 의 Run 메일함이 소유한다. `source: orch-loop`, `kind`, `pr` payload 로 구분한다. 종류는 알림을 내는 `skills/orch/scripts/loop/steps/` 의 단계 파일과 `loop/lifecycle.ts`, `loop/model-watch.ts` 가, 전송 실패 처리는 `lib/notice-transport.ts` 가 소유한다.
@@ -244,4 +247,12 @@ loop.json 의 restart_notices 는 보내지 못한 재시작 알림을 Run 에�
 
 | 경로 | 담는 것 | 읽는 곳 |
 | --- | --- | --- |
+| `~/.config/orch/config.json` | 이 맥 하나의 orch 설정(머신 설정). `ORCH_MACHINE_CONFIG` 로 바꾼다. 키는 아래 표이고 `orch config <동작> --machine` 이 읽고 쓴다. 키와 검사는 `skills/orch/scripts/core/machine-config.ts` 가 소유한다 | 맥 공용 검사 대기열(`slot/heavy-slot.ts`)과 worker 띄우기 |
 | `~/.config/orch/private-words.txt` | 공개 저장소에 들어가면 안 되는 낱말 목록. 한 줄에 낱말 하나이고 앞뒤 빈칸은 뺀다. 빈 줄과 `#` 로 시작하는 줄은 건너뛴다. 대소문자를 가리지 않는 부분 문자열로 찾는다 | 공개 저장소의 worker 커밋 훅, `orch queue gate` 와 머지 큐, 루프의 보류 이유 가리기, `orch doctor`(없으면 `PRIVATE-WORDS-MISSING`). 없거나 비었으면 검사하지 않는다. 동작은 [비공개 낱말 검사 설계](features/private-leak-guard/design.md)가 소유한다 |
+
+머신 설정의 키:
+
+| 키 | 값 | 기본 | 뜻 |
+| --- | --- | --- | --- |
+| `capacity.slot_max` | 양의 안전한 정수 | 4 | 맥 공용 검사 대기열의 안전 상한. 맥 상태와 관계없이 동시에 도는 검사의 무게 합이 이 값을 넘지 않는다 |
+| `capacity.worker_max` | 양의 안전한 정수 | 10 | 맥 전체 worker 의 안전 상한(다음 PR 에서 worker 띄우기가 읽는다) |
