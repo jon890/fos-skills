@@ -1,10 +1,10 @@
 import { isObject } from './json.ts'
 
-export type Section = 'finish' | 'cleanup' | 'queue' | 'hooks' | 'pipeline' | 'plugin' | 'heavy' | 'migrations' | 'adr' | 'contracts' | 'board' | 'review' | 'docker' | 'routing' | 'inbox' | 'worker' | 'feedback' | 'remote'
+export type Section = 'finish' | 'cleanup' | 'queue' | 'hooks' | 'pipeline' | 'plugin' | 'heavy' | 'migrations' | 'adr' | 'contracts' | 'board' | 'review' | 'docker' | 'routing' | 'inbox' | 'worker' | 'feedback' | 'test_times' | 'remote'
 
 export type Config = Partial<Record<Section, Record<string, unknown>>>
 
-export const SECTIONS: readonly Section[] = ['finish', 'cleanup', 'queue', 'hooks', 'pipeline', 'plugin', 'heavy', 'migrations', 'adr', 'contracts', 'board', 'review', 'docker', 'routing', 'inbox', 'worker', 'feedback', 'remote']
+export const SECTIONS: readonly Section[] = ['finish', 'cleanup', 'queue', 'hooks', 'pipeline', 'plugin', 'heavy', 'migrations', 'adr', 'contracts', 'board', 'review', 'docker', 'routing', 'inbox', 'worker', 'feedback', 'test_times', 'remote']
 
 export class ConfigError extends Error {}
 
@@ -99,6 +99,9 @@ export const REVIEW_KEYS: readonly string[] = ['prepare']
 export const ROUTING_KEYS: readonly string[] = ['review_author', 'review_pattern', 'size_pattern', 'review_sources', 'usage_boost']
 
 export const FEEDBACK_KEYS: readonly string[] = ['reviewer']
+
+// test_times 절의 아는 키. docs/data-schema.md 「config.json 에 더하는 절」 표의 test_times 행이다. 값의 판정은 core/test-times.ts 의 testTimesSettings 가 소유한다
+export const TEST_TIMES_KEYS: readonly string[] = ['workflow', 'branch', 'artifact', 'format', 'file_sec', 'total_sec', 'slowdown_pct', 'samples', 'min_samples']
 
 export function isFeedbackReviewer(value: unknown): value is string {
   return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(value)

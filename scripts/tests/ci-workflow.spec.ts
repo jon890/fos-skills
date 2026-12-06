@@ -47,3 +47,12 @@ test('npm ci 단계가 두 테스트 단계보다 앞에 있다', () => {
   assert.ok(at('Install npm dependencies') < at('Run plugin tests from repository root'))
   assert.ok(at('Install npm dependencies') < at('Run repository test runner'))
 })
+
+test('shard 마다 결과 요약을 test-times-<shard> artifact 로 실패해도 올려 상주 루프가 파일별 시간을 모은다', () => {
+  const upload = step('Upload test times')
+  assert.match(upload, /if: \$\{\{ !cancelled\(\) \}\}/)
+  assert.match(upload, /uses: actions\/upload-artifact@v\d+/)
+  assert.match(upload, /name: test-times-\$\{\{ matrix\.shard \}\}/)
+  assert.match(upload, /path: \$\{\{ runner\.temp \}\}\/run-tests\/summary\.txt/)
+  assert.match(upload, /retention-days: 14/)
+})

@@ -1,0 +1,5 @@
+통과 tsc 41.2s
+통과 skills/orch/tests/launch-worker.spec.ts 161.2s
+통과 skills/orch/tests/board.spec.ts 12.5s
+실패 skills/orch/tests/flaky.spec.ts 600.0s (시간 초과) 로그: /tmp/run-tests/node.log
+결과: 통과 3, 실패 1, 전체 4, 걸린 시간 400.5s, shard 1/2

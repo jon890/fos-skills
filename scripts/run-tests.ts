@@ -18,6 +18,12 @@
 //   전체, 플러그인 테스트, 고른 파일이 많을 때는 HEAVY_SLOT_HELD 가 없으면 `orch slot heavy -- <같은 명령>` 으로 스스로 다시 띄운다.
 //   --list 는 돌지 않고 고른 목록만 낸다(대기열도 거치지 않는다).
 //
+// 로컬 기록:
+//   인자 없는 전체 실행(--shard, --changed, 파일 인자 없음)을 저장소 루트에서 돌면, 시작할 때 `orch test-times record --probe` 로 맥 상태를 재 두고
+//   끝 줄을 쓴 뒤 `orch test-times record --source local --summary <요약> --machine <JSON>` 으로 기록에 더한다(docs/features/test-speed/design.md 「기록 줄」).
+//   끝난 뒤에 재면 방금 끝난 테스트 부하가 섞여 시작할 때 잰다. 이 실행기는 orch 를 import 하지 않는다.
+//   RUN_TESTS_NO_RECORD=1 이면 기록하지 않는다. orch 가 없거나 실패해도 테스트 결과와 종료 코드는 그대로다
+//
 // tsc:
 //   node 는 타입을 지우기만 해서 잘못된 속성 접근이 실행 때까지 드러나지 않는다. 저장소에 package.json 과
 //   node_modules 를 두지 않으므로(docs/code-architecture.md 「저장소 실행 규칙」 의 「의존」) TypeScript 는 저장소 밖
@@ -53,7 +59,7 @@
 //
 // 결과 폴더에는 단계별 로그와 summary.txt 를 쓴다. summary.txt 는 node 파일과 tsc 가 끝날 때마다
 // 한 줄씩 늘고(`통과 <이름> <초>s`, `실패 <이름> <초>s (<이유>) 로그: <로그>`), 모두 끝나면
-// `결과: 통과 P, 실패 F, 전체 T, 걸린 시간 Ss` 끝 줄을 쓴다.
+// `결과: 통과 P, 실패 F, 전체 T, 걸린 시간 Ss` 끝 줄을 쓴다. --shard 로 돌았으면 끝 줄 뒤에 `, shard I/N` 을 붙인다.
 //
 // 종료 코드
 //   0  모두 통과했다 (--background 는 띄우는 데 성공했다)
@@ -76,6 +82,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -113,6 +120,8 @@ type Options = {
   base: string;
   list: boolean;
   patterns: string[];
+  // 로컬 기록을 남길 실행인가(머리 주석의 「로컬 기록」). main 이 정한다
+  record?: boolean;
 };
 export type Targets = { node: string[]; tsc: boolean; plugin?: boolean };
 const DEFAULT_BASE = "origin/main";
@@ -487,16 +496,52 @@ async function run(opts: Options, cwd: string, preset?: Targets): Promise<number
     appendFileSync(summary, line + "\n");
     console.log(line);
   };
+  const machine = opts.record ? probeMachine(cwd) : null;
   const r: Runner = { cwd, out, timeout: opts.timeout, running, record };
   await Promise.all([
     targets.tsc ? tscPhase(r) : undefined,
     targets.node.length ? nodePhase(r, targets.node, opts.concurrency) : undefined,
     targets.plugin ? pluginPhase(r) : undefined,
   ]);
-  const end = `${END_PREFIX}통과 ${passed}, 실패 ${failed}, 전체 ${passed + failed}, 걸린 시간 ${seconds(started).toFixed(1)}s`;
+  // shard 로 돌았으면 끝 줄에 몫을 붙인다. 상주 루프가 모든 shard 의 요약을 받았는지 센다(skills/orch/scripts/lib/test-times.ts)
+  const end = `${END_PREFIX}통과 ${passed}, 실패 ${failed}, 전체 ${passed + failed}, 걸린 시간 ${seconds(started).toFixed(1)}s${opts.shard ? `, shard ${opts.shard.index}/${opts.shard.count}` : ""}`;
   appendFileSync(summary, end + "\n");
   console.log(end);
+  if (opts.record) recordLocal(cwd, summary, machine);
   return failed ? 1 : 0;
+}
+
+const ORCH_TIMEOUT_MS = 30_000;
+
+// 머리 주석의 「로컬 기록」. orch 가 없거나 실패하면 null 이다
+export function probeMachine(cwd: string): string | null {
+  const got = spawnSync("orch", ["test-times", "record", "--probe"], { cwd, encoding: "utf8", timeout: ORCH_TIMEOUT_MS, env: childEnv() });
+  if (got.error || got.status !== 0) return null;
+  const line = got.stdout.trim().split("\n").at(-1) ?? "";
+  try {
+    JSON.parse(line);
+    return line;
+  } catch {
+    return null;
+  }
+}
+
+function recordLocal(cwd: string, summary: string, machine: string | null) {
+  const args = ["test-times", "record", "--source", "local", "--summary", summary, ...(machine ? ["--machine", machine] : [])];
+  const got = spawnSync("orch", args, { cwd, encoding: "utf8", timeout: ORCH_TIMEOUT_MS, env: childEnv() });
+  if (got.error || got.status !== 0) console.log(`로컬 기록: 남기지 못했다(${got.error ? got.error.message : `종료 코드 ${got.status}`}). 테스트 결과는 그대로다`);
+}
+
+// 인자 없는 전체 실행을 저장소 루트에서 돌 때만 기록한다(머리 주석의 「로컬 기록」)
+export function shouldRecord(opts: Options, cwd: string, env: Record<string, string | undefined>): boolean {
+  if (env.RUN_TESTS_NO_RECORD === "1" || opts.changed || opts.tscOnly || opts.shard || opts.patterns.length || opts.background || opts.list) return false;
+  const top = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8" });
+  if (top.error || top.status !== 0) return false;
+  try {
+    return realpathSync(top.stdout.trim()) === realpathSync(cwd);
+  } catch {
+    return false;
+  }
 }
 
 export async function wait(dir: string, maxWait: number, pollMs = 2000): Promise<number> {
@@ -672,6 +717,7 @@ async function main(argv: string[]): Promise<number> {
   }
   if (opts.background) return background(argv, opts);
   if (opts.changed) return runChanged(argv, opts, process.cwd());
+  opts.record = shouldRecord(opts, process.cwd(), process.env);
   return run(opts, process.cwd());
 }
 

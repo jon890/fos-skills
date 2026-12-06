@@ -87,6 +87,17 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
     wait_events: { good: [{}, { 'dev-eval': { command: 'node x.ts' } }, { a1: { command: 'true', timeout_sec: 600 } }], bad: ['x', [], { Bad: { command: 'x' } }, { a: { command: '' } }, { a: { command: 'x', timeout_sec: 0 } }, { a: { command: 'x', timeout_sec: 601 } }, { a: { command: 'x', other: 1 } }] },
   },
   review: { prepare: { good: ['', 'make prepare'], bad: [1, null, ['x']] } },
+  test_times: {
+    workflow: { good: ['ci.yml', null], bad: [1, true] },
+    branch: { good: ['main'], bad: [1] },
+    artifact: { good: ['test-times-*'], bad: [1] },
+    format: { good: ['run-tests', 'junit'], bad: ['xml', 1] },
+    file_sec: { good: [120, 0.5], bad: [0, -1, '120'] },
+    total_sec: { good: [900], bad: [0, '900'] },
+    slowdown_pct: { good: [30], bad: [0, '30'] },
+    samples: { good: [5, 10], bad: [0, 1.5, '5'] },
+    min_samples: { good: [3, 1], bad: [0, 2.5] },
+  },
   feedback: { reviewer: { good: ['bot:feedback-bot', 'team.feedback-reviewer_1'], bad: ['', ' ', 'bot name', 'bot\n', 'bot\u001b', ':bot', 1, null] } },
   routing: {
     review_author: { good: ['review-bot'], bad: ['', 1] },

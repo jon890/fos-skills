@@ -1,5 +1,15 @@
 # CHANGELOG: orch
 
+## 0.51.0 (2026-12-06)
+
+- 상주 루프가 설정 `test_times.workflow` 의 CI 실행에서 파일별 테스트 시간을 모아, 기준을 넘거나 4주 전보다 느려진 테스트를 보드 항목 `test-speed-slow` 에 모으고 `TEST-TIMES-SLOW` 로 알린다.
+- 주 1회 느린 테스트 상위 10개를 `TEST-TIMES-WEEKLY` 로 보인다.
+- `orch test-times record`, `top`, `check` 로 기록을 더하고 상위 목록과 판단을 미리 본다. JUnit XML 결과 파일도 읽는다.
+
+## 0.50.1 (2026-12-06)
+
+- 맥 상태를 몇 분 간격으로만 물어도 한가하면 열림이 된다. 남은 표본으로 60초 창을 만들 수 없으면 5초씩 두 번 재서 판단하고, 그 판단은 log.jsonl 에 shortCheck 로 남는다.
+
 ## 0.50.0 (2026-12-06)
 
 - 두 맥 경계 훅을 더한다. 원격 지정이 든 orca 호출은 허용 저장소의 세션에서 등록한 상대 코디네이터로 보내는 `orchestration send` 만 통과한다.
