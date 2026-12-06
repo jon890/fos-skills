@@ -8,7 +8,7 @@
 | --- | --- |
 | REQ1 | `gh run view` 를 쓰지 않고 job 로그 API(`repos/<저장소>/actions/jobs/<job>/logs`)를 `gh api --allow-escape-sequences` 로 받는다. `gh api` 는 이 옵션 없이 제어 문자가 든 응답을 거절한다(2026-12-06 실측). 진행 중인 실행의 끝난 job 로그를 이 API 가 주는지는 verify 에서 실제 실행으로 확인한다 |
 | REQ2 | 순수 함수 `cleanLog` 가 색 코드와 그 밖의 제어 문자, 줄 머리의 GitHub 시각 도장을 지운다. `pickLines` 가 알려진 실패 꼴의 줄만 고른다. job 마다 `JOB <이름> <결론> <주소>` 머리 줄, 고른 줄, `LOG <파일>` 줄을 낸다 |
-| REQ3 | `pickLines` 가 고른 줄이 없으면 정리한 로그의 끝 40줄을 `TAIL` 표시와 함께 낸다 |
+| REQ3 | `pickLines` 가 고른 줄이 없거나 GitHub 의 끝맺음 줄(`##[error]Process completed with exit code N.`)뿐이면 정리한 로그의 끝 40줄을 `(고를 줄이 없어 끝 <n>줄)` 표시와 함께 낸다. 끝맺음 줄은 거의 모든 실패 job 에 있어 원인을 알려 주지 못한다 |
 | REQ4 | 지금 실행의 롤업에 실패 행이 없으면(외부 CI 의 실패도 없으면) `NO-FAILED` 줄과 진행 중인 체크마다 `PENDING <이름>` 줄을 내고 종료 코드 3 으로 끝난다 |
 | REQ5 | `gh` 호출이 실패하면 `ERROR <무엇을 하다가> <gh 의 첫 오류 줄>` 을 stderr 에 내고 종료 코드 1 로 끝난다 |
 | REQ6 | `--rerun` 은 실패 job 이 든 실행마다 `repos/<저장소>/actions/runs/<실행>` 의 status 가 completed 가 되기를 기다린다. 실패 job 의 `run_attempt`(jobs API)가 실행의 `run_attempt` 보다 작으면 이미 다시 돌린 것이라 건너뛴다. PR 을 가리켰으면 `runs/<실행>/rerun-failed-jobs`, job 을 가리켰으면 `jobs/<job>/rerun` 에 POST 하고 `RERUN <실행 주소> <job 이름들>` 을 낸다 |
@@ -17,16 +17,16 @@
 
 ## 책임과 경계
 
-새 묶음 `scripts/ci/` 에 두 파일을 둔다.
+순수 함수는 `scripts/core/`, 진입점은 새 묶음 `scripts/ci/` 에 둔다.
 
-- `scripts/ci/log-lines.ts`: 순수 함수만 둔다. 인자 해석(`parseTarget`), 로그 정리(`cleanLog`), 줄 고르기(`pickLines`), 롤업 행에서 실패, 진행 중, 외부 상태를 나누기(`splitChecks`)다. 파일과 프로세스를 건드리지 않아 표본 문자열로 테스트한다.
+- `scripts/core/ci-log.ts`: 순수 함수만 둔다. 인자 해석(`parseTarget`), 로그 정리(`cleanLog`), 줄 고르기(`pickLines`), 롤업 행에서 실패, 진행 중, 외부 상태를 나누기(`splitChecks`)다. 파일과 프로세스를 건드리지 않아 표본 문자열로 테스트한다.
 - `scripts/ci/ci-log.ts`: 진입점이다. `lib/gh.ts` 의 `gh`, `ghJson` 으로 조회와 다시 돌리기를 부르고, 로그 파일을 쓰고, 판정 줄과 종료 코드를 낸다.
 
 `lib/commands.ts` 에 `orch ci log` 행 하나를 더한다. 문맥은 쓰지 않는다. `repo` 문맥은 워크트리에서 불러도 주 checkout 을 채워(lib/context.ts), 지금 브랜치의 PR, worker 판별, 로그 자리를 모두 틀리게 만든다. 스크립트는 `--repo` 를 받지 않고 이 세 가지를 모두 작업 폴더의 저장소 루트로 정한다. 판정 규칙은 스크립트가 갖고 명령 표는 이름과 인자만 바꾼다는 기존 원칙을 따른다.
-지금 실행을 고르는 규칙은 `core/checks.ts` 의 `currentChecks` 를 그대로 쓴다(DECISION10). 행은 같은 파일의 `judgeChecks(...).checks` 로 `CiCheck` 꼴로 바꾸고 실패는 `failedCheck` 로 판정한다. 진행 중은 `CiCheck.status` 가 끝난 값(`COMPLETED`, `SUCCESS`, `FAILURE`, `ERROR`)이 아닌 것으로 본다. 같은 파일의 `pendingRow` 와 같은 뜻이고, 그 함수는 내보내지 않아 `log-lines.ts` 에 이 대응을 주석과 함께 둔다.
+지금 실행을 고르는 규칙은 `core/checks.ts` 의 `currentChecks` 를 그대로 쓴다(DECISION10). 행은 같은 파일의 `judgeChecks(...).checks` 로 `CiCheck` 꼴로 바꾸고 실패는 `failedCheck` 로 판정한다. 진행 중은 `CiCheck.status` 가 끝난 값(`COMPLETED`, `SUCCESS`, `FAILURE`, `ERROR`)이 아닌 것으로 본다. 같은 파일의 `pendingRow` 와 같은 뜻이고, 그 함수는 내보내지 않아 `core/ci-log.ts` 에 이 대응을 주석과 함께 둔다. status 가 없는 행은 `pendingRow` 처럼 끝난 것으로 본다.
 job 행은 주소의 호스트와 저장소가 PR 과 같고 경로가 `/<저장소>/actions/runs/<n>/job/<n>` 인 행이다(`baseWorkflowFailed` 와 같은 기준). 그 밖의 행은 Actions 가 아닌 앱의 체크나 커밋 상태라 외부 행으로 본다.
 
-`core/` 가 아니라 `scripts/ci/` 에 순수 함수를 두는 이유: 로그 줄 고르기는 이 명령만 쓰고, 다른 판정(머지 전 검사, 루프)이 읽을 일이 없다. 다른 명령이 쓰게 되면 그때 `core/` 로 옮긴다.
+순수 함수를 `core/` 에 두는 이유: 입력 값으로 결과를 정하는 함수는 `scripts/core/` 에 두는 것이 저장소 원칙이다([ADR-028](../../adr/028-orch-core-layer.md), [코드 구조](../../code-architecture.md)). 묶음 폴더에는 명령 표의 진입 스크립트만 둔다(`tests/script-folders.spec.ts`). 처음 설계는 `scripts/ci/` 에 두었고 계획 검토(2026-12-06)에서 바꿨다.
 
 ## 인터페이스와 데이터
 
@@ -52,6 +52,7 @@ EXTERNAL <이름> <주소>
 PENDING <이름>
 NO-FAILED <PR 번호> 진행 중 <개수>
 RERUN <실행 주소> <job 이름, 쉼표로>
+ALREADY <실행 주소>
 WAITING <실행 주소>
 NEXT <다시 부를 명령>
 ```
