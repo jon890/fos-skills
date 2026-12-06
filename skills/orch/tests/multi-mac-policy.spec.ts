@@ -88,7 +88,11 @@ describe('multi-mac-policy 셸 명령 판정', () => {
     for (const command of ['ssh user@100.64.0.9 ls', 'scp file peer-host:/tmp/', 'curl http://100.64.0.9:8080/']) {
       assert.equal(allowed(command), false, command)
     }
+    for (const command of ['timeout 10 ssh user@100.64.0.9 ls', 'env -u X ssh peer-host ls', 'nice -n 5 "/usr/bin/ssh" 100.64.0.9']) {
+      assert.equal(allowed(command), false, command)
+    }
     assert.equal(allowed('ssh build-server ls'), true)
+    assert.equal(allowed('timeout 10 ssh build-server ls'), true)
   })
 
   test('등록한 상대 코디네이터로의 send 와 로컬 호출은 통과한다', () => {
