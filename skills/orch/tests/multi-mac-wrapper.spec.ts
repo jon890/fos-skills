@@ -117,6 +117,26 @@ describe('orca 래퍼', () => {
     }
   })
 
+  test('저장소 설정의 새 이름이 깨졌으면 정상인 옛 이름으로 넘어가지 않고 저장소 설정을 FAIL 로 막는다', () => {
+    const fresh = join(fx.repo, '.orch', 'peer-boundary.json')
+    const old = join(fx.repo, '.orch', 'multi-mac.json')
+    const saved = readFileSync(fresh, 'utf8')
+    writeFileSync(old, saved)
+    writeFileSync(fresh, '{broken')
+    try {
+      const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', CHECK, '--repo', fx.repo], {
+        env: { ...fx.env, PATH: pathValue, CLAUDECODE: '1' },
+        encoding: 'utf8',
+      })
+      assert.match(done.stdout, /^FAIL 저장소 설정: .*peer-boundary\.json/m, done.stdout)
+      assert.doesNotMatch(done.stdout, /^OK 저장소 설정/m)
+      assert.doesNotMatch(done.stdout, /^OK 허용 판정/m)
+    } finally {
+      writeFileSync(fresh, saved)
+      rmSync(old, { force: true })
+    }
+  })
+
   test('설치 점검은 래퍼가 PATH 에 없으면 FAIL 이다', () => {
     const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', CHECK, '--repo', fx.repo], {
       env: { ...fx.env, PATH: `${join(fx.root, 'bin')}:${process.env.PATH}`, CLAUDECODE: '1' },
