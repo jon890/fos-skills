@@ -14,7 +14,7 @@
 //   `1: x` 처럼 문자열로 바뀌는 스칼라 키는 스키마가 모르는 키로 막는다.
 //   앵커만 있는 노드와 명시 태그는 yaml 옵션으로 오류가 되지 않아 노드를 돌며 막는다. 모르는 태그는 경고로만 나와 경고도 오류로 본다.
 //
-// 값 검사는 core/config-schema.ts 처럼 zod 의 strictObject 와 한국어 로케일을 쓴다. 키와 유형별 필수 값은 SCHEMA 와 kindProblems 가 소유한다.
+// 값 검사는 core/config-schema.ts 처럼 zod 의 strictObject 와 한국어 로케일을 쓴다. 키와 유형별 필수 값은 buildSchema 와 kindProblems 가 소유한다.
 //
 // 옛 실행 줄 검사
 //   새 형식 본문에 기존 판독기가 실행 값으로 읽는 줄이 있으면 invalid 다. 한 파일에 두 형식을 섞으면 명령마다 다른 값을 읽는다.
@@ -24,9 +24,10 @@
 //   줄은 \n 과 \r\n 으로만 나눈다. 기존 판독기는 U+2028 같은 문자도 줄 경계로 보지만 지시서에 쓰지 않아 줄 번호 기준을 하나로 둔다.
 //   코드 블록과 인용(`>`) 줄은 예시라 보지 않는다. 일반 문장 속의 허락이나 보류 낱말도 줄 머리가 아니면 보지 않는다.
 
-import { isAlias, isMap, isNode, isScalar, LineCounter, parseDocument, stringify, visit } from 'yaml'
-import type { Document, Node as YamlNode } from 'yaml'
-import * as z from 'zod'
+import { createRequire } from 'node:module'
+import type * as Yaml from 'yaml'
+import type { Document, LineCounter, Node as YamlNode } from 'yaml'
+import type * as Z from 'zod'
 import { parseFeatureStagesWithError } from '../core/feature-stages.ts'
 import { HOLD_LINE } from '../core/auto-merge.ts'
 import { outsideFences } from './common-rules.ts'
@@ -37,8 +38,18 @@ export const PERMISSIONS = ['push', 'pr-create', 'ci-rerun', 'review-comment', '
 export type Permission = typeof PERMISSIONS[number]
 export const KINDS = ['work', 'pr', 'review', 'verify'] as const
 
-const KO = { error: z.locales.ko().localeError }
-const text = z.string().trim().min(1)
+// yaml 과 zod 는 새 형식을 읽을 때만 불러온다. 옛 형식만 읽는 상주 루프와 상태 명령은 의존이 빠진 설치본에서도 돌아야 한다
+const load = createRequire(import.meta.url)
+let loaded: { yaml: typeof Yaml; schema: ReturnType<typeof buildSchema>; ko: Z.core.$ZodConfig['localeError'] } | undefined
+function deps() {
+  if (!loaded) {
+    const z = load('zod') as typeof Z
+    loaded = { yaml: load('yaml') as typeof Yaml, schema: buildSchema(z), ko: z.locales.ko().localeError }
+  }
+  return loaded
+}
+const yaml = () => deps().yaml
+
 // git check-ref-format --branch 이 받는 이름인지. 프로세스를 띄우지 않으려고 규칙을 옮겼다(git-check-ref-format(1)).
 // 마디가 비거나(앞뒤 /, //) . 으로 시작하거나 .lock 으로 끝나면 안 되고, 이름은 - 로 시작하거나 . 으로 끝나면 안 된다
 function validBranch(name: string): boolean {
@@ -47,50 +58,53 @@ function validBranch(name: string): boolean {
   return name.split('/').every((part) => part !== '' && !part.startsWith('.') && !part.endsWith('.lock'))
 }
 
-const SCHEMA = z.strictObject({
-  version: z.literal(1),
-  kind: z.enum(KINDS),
-  branch: z.string().refine(validBranch, { error: 'git 이 받지 않는 브랜치 이름이다' }).optional(),
-  common: text,
-  paths: z.array(text).min(1).optional(),
-  pr: z.int().positive().optional(),
-  // version 1.0, pr 0x10 처럼 정수로 바뀌는 다른 표기는 아래 plainInts 가 막는다
-  target: text.optional(),
-  worker: z.strictObject({
-    agent: text,
-    model: text,
-    effort: text,
-    row: z.string().regex(/^[a-z][a-z0-9-]*$/, { error: '행 id 는 영문 소문자, 숫자, - 로 쓴다' }),
-    reason: text,
-    outside: text.optional(),
-  }),
-  board: z.strictObject({
-    id: text.refine((id) => id !== '.' && id !== '..' && !/[/\\`\x00-\x1f\x7f]/.test(id), { error: '보드 항목 id 는 폴더 이름 한 마디다' }).optional(),
-    new: z.literal(true).optional(),
-    none: text.optional(),
-    step: z.int().positive().optional(),
-  }),
-  loop: z.strictObject({
-    spec: text.optional(),
-    new: z.literal(true).optional(),
-    none: text.optional(),
-    stages: text.optional(),
-    plan_handoff: z.literal(true).optional(),
-  }),
-  permissions: z.array(z.enum(PERMISSIONS)),
-  pr_base: text.optional(),
-  follow_up: z.literal(true).optional(),
-  merge: z.strictObject({
-    by: z.enum(['coordinator', 'human']).optional(),
-    hold: text.optional(),
-  }).optional(),
-  reserve: z.strictObject({
-    requests: z.array(z.strictObject({ kind: z.enum(['sql', 'java', 'adr']), module: text, name: text })).min(1),
-    results: z.array(z.strictObject({ kind: z.enum(['sql', 'java', 'adr']), module: text, name: text, label: text, path: text })).optional(),
-  }).optional(),
-})
+function buildSchema(z: typeof Z) {
+  const text = z.string().trim().min(1)
+  return z.strictObject({
+    version: z.literal(1),
+    kind: z.enum(KINDS),
+    branch: z.string().refine(validBranch, { error: 'git 이 받지 않는 브랜치 이름이다' }).optional(),
+    common: text,
+    paths: z.array(text).min(1).optional(),
+    pr: z.int().positive().optional(),
+    // version 1.0, pr 0x10 처럼 정수로 바뀌는 다른 표기는 아래 plainInts 가 막는다
+    target: text.optional(),
+    worker: z.strictObject({
+      agent: text,
+      model: text,
+      effort: text,
+      row: z.string().regex(/^[a-z][a-z0-9-]*$/, { error: '행 id 는 영문 소문자, 숫자, - 로 쓴다' }),
+      reason: text,
+      outside: text.optional(),
+    }),
+    board: z.strictObject({
+      id: text.refine((id) => id !== '.' && id !== '..' && !/[/\\`\x00-\x1f\x7f]/.test(id), { error: '보드 항목 id 는 폴더 이름 한 마디다' }).optional(),
+      new: z.literal(true).optional(),
+      none: text.optional(),
+      step: z.int().positive().optional(),
+    }),
+    loop: z.strictObject({
+      spec: text.optional(),
+      new: z.literal(true).optional(),
+      none: text.optional(),
+      stages: text.optional(),
+      plan_handoff: z.literal(true).optional(),
+    }),
+    permissions: z.array(z.enum(PERMISSIONS)),
+    pr_base: text.optional(),
+    follow_up: z.literal(true).optional(),
+    merge: z.strictObject({
+      by: z.enum(['coordinator', 'human']).optional(),
+      hold: text.optional(),
+    }).optional(),
+    reserve: z.strictObject({
+      requests: z.array(z.strictObject({ kind: z.enum(['sql', 'java', 'adr']), module: text, name: text })).min(1),
+      results: z.array(z.strictObject({ kind: z.enum(['sql', 'java', 'adr']), module: text, name: text, label: text, path: text })).optional(),
+    }).optional(),
+  })
+}
 
-export type SpecFrontmatter = z.infer<typeof SCHEMA>
+export type SpecFrontmatter = Z.infer<ReturnType<typeof buildSchema>>
 export type Diagnostic = { line: number; message: string }
 export type FrontmatterRead =
   | { format: 'legacy'; text: string }
@@ -154,6 +168,7 @@ function lineOf(counter: LineCounter, offset: number): number {
 // 경로가 가리키는 노드의 줄. 키가 없으면 가장 가까운 조상, 그것도 없으면 시작 구분자 줄(1)이다.
 // 모르는 키는 값이 아니라 키 노드의 줄을 준다
 function pathLine(doc: Document, counter: LineCounter, path: PropertyKey[], unknownKey?: string): number {
+  const { isMap, isNode, isScalar } = yaml()
   let node: unknown = doc.contents
   let line = isNode(node) && node.range ? lineOf(counter, node.range[0]) : 1
   for (const step of [...path, ...(unknownKey === undefined ? [] : [unknownKey])]) {
@@ -174,7 +189,7 @@ function pathLine(doc: Document, counter: LineCounter, path: PropertyKey[], unkn
   return line
 }
 
-function zodProblems(doc: Document, counter: LineCounter, issues: z.core.$ZodIssue[]): Diagnostic[] {
+function zodProblems(doc: Document, counter: LineCounter, issues: Z.core.$ZodIssue[]): Diagnostic[] {
   return issues.flatMap((issue) => {
     const where = issue.path.map(String).join('.')
     if (issue.code === 'unrecognized_keys') {
@@ -290,6 +305,7 @@ export function specOutputPaths(spec: Exclude<FrontmatterRead, { format: 'invali
 
 // 정수 칸(version, pr, board.step)은 10진 표기만 받는다. 1.0 은 스키마가 정수로 보고, 0x10 은 16 으로 읽혀 원문과 달라진다
 function plainInts(doc: Document, counter: LineCounter, source: string): Diagnostic[] {
+  const { isScalar } = yaml()
   return [['version'], ['pr'], ['board', 'step']].flatMap((path) => {
     const node = doc.getIn(path, true)
     if (!isScalar(node) || typeof node.value !== 'number' || !node.range) return []
@@ -319,6 +335,7 @@ export function readSpecFrontmatter(raw: string): FrontmatterRead {
   const { lines, close, yamlText } = parts
   if (close < 0) return { format: 'invalid', errors: [{ line: 1, message: '프론트매터를 닫는 `---` 줄이 없다' }] }
 
+  const { yaml: { LineCounter, parseDocument, visit, isAlias, isMap }, schema, ko } = deps()
   const counter = new LineCounter()
   const doc = parseDocument(yamlText, { version: '1.2', schema: 'core', uniqueKeys: true, stringKeys: true, merge: false, lineCounter: counter })
   const errors: Diagnostic[] = [...doc.errors, ...doc.warnings].map((error) => ({
@@ -341,7 +358,7 @@ export function readSpecFrontmatter(raw: string): FrontmatterRead {
   const bodyLine = close + 2
   const body = lines.slice(close + 1).join('\n')
   const value = doc.toJS({ maxAliasCount: 0 })
-  const parsed = SCHEMA.safeParse(value, KO)
+  const parsed = schema.safeParse(value, { error: ko })
   const problems = [
     ...plainInts(doc, counter, yamlText),
     ...(parsed.success
@@ -360,7 +377,7 @@ export function specDiagnostics(result: Extract<FrontmatterRead, { format: 'inva
 }
 
 export function writeSpecFrontmatter(meta: SpecFrontmatter, body: string): string {
-  const text = `---\n${stringify(meta, { lineWidth: 0 })}---\n${body}`
+  const text = `---\n${yaml().stringify(meta, { lineWidth: 0 })}---\n${body}`
   const checked = readSpecFrontmatter(text)
   if (checked.format === 'invalid') throw new Error(specDiagnostics(checked).join('\n'))
   return text
@@ -371,7 +388,7 @@ export function updateSpecFrontmatter(raw: string, path: string[], value: unknow
   const previous = readSpecFrontmatter(raw)
   const parts = frontmatterParts(raw)
   if (previous.format !== 'frontmatter' || !parts) throw new Error('유효한 프론트매터가 있는 지시서만 고칠 수 있다')
-  const doc = parseDocument(parts.yamlText)
+  const doc = yaml().parseDocument(parts.yamlText)
   doc.setIn(path, value)
   const newline = parts.lines[0].endsWith('\r') ? '\r\n' : '\n'
   const header = doc.toString({ lineWidth: 0 }).replaceAll('\n', newline)
