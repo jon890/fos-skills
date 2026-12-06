@@ -22,6 +22,7 @@ metadata:
 스크립트는 `orch <묶음> <동작> [인자]` 로 부른다. 묶음과 동작은 `orch --help` 가 보이고, 원본은 명령 표 `scripts/lib/commands.ts` 다.
 저장소(`--repo`), Run(`--run`), 지시서 폴더(`--specs-dir`), 대기의 루프 저장소(`--loop-repo`)는 주지 않으면 작업 폴더와 코디네이터 터미널에서 읽는다. 다른 저장소나 다른 Run 이면 그 값을 준다.
 설정을 보고 바꾸는 명령은 `orch config show`, `orch config get`, `orch config set`, `orch config unset` 이다. 코디네이터가 [`references/overlay.md`](references/overlay.md) 의 「설정 바꾸기」 를 따른다.
+`config.json` 에는 기본값을 바꿀 키만 둔다. 모든 키의 현재 값, 기본값, 재정의 여부는 `orch config show --all` 로 보고, 활성 키의 기본값과 설명은 orch 가 갱신하는 `.orch/config.reference.jsonc` 에서 읽는다.
 기본 출력은 판정 줄(대문자 낱말로 시작하는 줄)과 결과 데이터다. 설명과 진행 줄은 `--full` 로 본다. 명령마다의 줄은 각 스크립트 머리 주석의 「짧은 출력」 이 소유한다. 루프, worker, 보드는 `orch status` 로 한 번에 본다.
 `orch` 는 부를 때마다 설치 기록의 지금 설치된 번들을 골라 실행하므로, 갱신이나 프로필 전환 뒤에도 옛 번들을 부르지 않는다. PATH 에 없는 셸(Codex, 사람 셸)은 아래 첫 점검의 셸 함수를 쓰고, `orch doctor install-cli` 를 한 번 돌리면 `~/.local/bin/orch` 가 생긴다. worker 의 공통 지시서는 `orch …` 만 쓰므로 Claude 가 아닌 worker 를 띄울 때 `orch worker launch` 와 `orch worker resume` 이 worker 셸(로그인 셸)의 PATH 에 실행기와 node 가 있는지 먼저 보고, 못 찾으면 띄우지 않고 고칠 명령을 낸다.
 <!-- orch-compat -->

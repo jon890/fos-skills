@@ -3,7 +3,9 @@
 // -- 로 시작하는 값은 -- 뒤에 둔다. 그때 --json 은 -- 앞에 둔다.
 import { mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { ConfigError, REMOVED_CONFIG_KEYS, SECTIONS } from '../core/config.ts'
+import type { Section } from '../core/config.ts'
 import { distinctPaths, getAt, parsePath, rejectedProblems, setAt, touched, unsetAt, within } from '../core/config-edit.ts'
 import { isObject, jsonEqual } from '../core/json.ts'
 import { readConfigFile, updateConfig } from '../lib/config.ts'
@@ -12,14 +14,14 @@ import { MACHINE_SECTIONS, machineKnown, machineProblems } from '../core/machine
 import { loopStatus } from '../lib/loop.ts'
 import { requireMigrated } from '../lib/paths.ts'
 
-const USAGE = '사용법: orch config show [<절>] | get <절.키> | set <절.키> <값> [<절.키> <값>...] [--json] | unset <경로>... [--repo <폴더> | --machine]\n--machine 은 저장소 대신 이 맥의 머신 설정(ORCH_MACHINE_CONFIG, 기본 ~/.config/orch/config.json)을 읽고 쓴다.\n-- 로 시작하는 값은 -- 뒤에 둔다. 그때 --json 은 -- 앞에 둔다.'
+const USAGE = '사용법: orch config show [--all] [<절>] | get <절.키> | set <절.키> <값> [<절.키> <값>...] [--json] | unset <경로>... [--repo <폴더> | --machine]\n--machine 은 저장소 대신 이 맥의 머신 설정(ORCH_MACHINE_CONFIG, 기본 ~/.config/orch/config.json)을 읽고 쓴다.\nshow --all 은 저장소의 모든 활성 키를 설정 키, 현재 값, 기본값, 재정의 여부, 설명 열로 보인다.\n-- 로 시작하는 값은 -- 뒤에 둔다. 그때 --json 은 -- 앞에 둔다.'
 const warn = (text: string) => process.stderr.write(`orch config: ${text}\n`)
 class UsageError extends Error {}
 
 function parse(args: string[]) {
   const [verb, ...rest] = args
   if (!['show', 'get', 'set', 'unset'].includes(verb)) throw new UsageError('동작은 show, get, set, unset 중 하나다')
-  let repo = process.cwd(), json = false, literal = false, machine = false, repoGiven = false
+  let repo = process.cwd(), json = false, literal = false, machine = false, repoGiven = false, all = false
   const values: string[] = []
   for (let i = 0; i < rest.length; i++) {
     const word = rest[i]
@@ -27,6 +29,7 @@ function parse(args: string[]) {
     else if (word === '--') literal = true
     else if (word === '--json' && verb === 'set') json = true
     else if (word === '--machine') machine = true
+    else if (word === '--all' && verb === 'show') all = true
     else if (word === '--repo' || word.startsWith('--repo=')) {
       const value = word === '--repo' ? rest[++i] : word.slice(7)
       if (!value || value.startsWith('--')) throw new UsageError('--repo 에 폴더를 준다')
@@ -36,6 +39,7 @@ function parse(args: string[]) {
     else values.push(word)
   }
   if (machine && repoGiven) throw new UsageError('--machine 과 --repo 는 함께 쓰지 않는다')
+  if (machine && all) throw new UsageError('--all 은 저장소 설정에만 쓴다')
   if (verb === 'show' ? values.length > 1 : verb === 'get' ? values.length !== 1 : verb === 'set' ? values.length < 2 || values.length % 2 !== 0 : values.length < 1) throw new UsageError('동작에 맞는 인자를 준다')
   const texts = verb === 'set' ? values.filter((_, i) => i % 2 === 0) : verb === 'show' ? [] : values
   let paths: string[][]
@@ -43,7 +47,7 @@ function parse(args: string[]) {
     paths = texts.map(text => parsePath(text, verb === 'unset' ? 1 : 2))
     distinctPaths(paths)
   } catch (error) { throw new UsageError((error as Error).message) }
-  return { verb, repo, json, values, paths, machine }
+  return { verb, repo, json, values, paths, machine, all }
 }
 
 // --machine: 이 맥의 머신 설정. 검사는 core/machine-config.ts 가 한다. 상주 루프 재시작 안내는 내지 않는다(읽는 쪽이 부를 때마다 읽는다)
@@ -98,6 +102,17 @@ function runMachine(verb: string, values: string[], paths: string[][], json: boo
   return 0
 }
 
+// show --all 은 참고 파일도 지금 번들의 기본값에 맞춘다. orch 루트가 없으면 만들지 않는다. 실패해도 표는 이미 냈으므로 경고만 한다
+function refreshQuietly(reference: typeof import('../lib/config-reference.ts'), repo: string): void {
+  try {
+    const result = reference.refreshReference(repo, { scriptsDir: fileURLToPath(new URL('..', import.meta.url)) })
+    const kept = reference.keptMessage(result.status, result.file)
+    if (kept) warn(kept.replace(/^orch: /, ''))
+  } catch (error) {
+    warn(`설정 참고 파일을 갱신하지 못했다: ${(error as Error).message}. 다음 orch 실행에서 다시 시도한다`)
+  }
+}
+
 async function main(): Promise<number> {
   try {
     const options = parse(process.argv.slice(2))
@@ -120,6 +135,12 @@ async function main(): Promise<number> {
       if (verb === 'show') {
         const name = values[0]
         if (name !== undefined && !(SECTIONS as readonly string[]).includes(name)) throw new ConfigError(`모르는 절이다: ${name}. ${SECTIONS.join(', ')} 중 하나다`)
+        if (options.all) {
+          const reference = await import('../lib/config-reference.ts')
+          process.stdout.write(reference.showAllTable(reference.showAllRows(raw, name as Section | undefined)))
+          refreshQuietly(reference, repo)
+          return 0
+        }
         const value = name === undefined ? raw : getAt(raw, [name])
         console.log(JSON.stringify(value === undefined ? {} : value, null, 2))
       } else {

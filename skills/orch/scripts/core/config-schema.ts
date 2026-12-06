@@ -190,7 +190,7 @@ const REVIEW_ENTRY: Check = {
   kind: 'core',
   // 옛 문구 판정 키는 읽지 않지만 설정 오류로 막지 않는다. orch-doctor 가 LEGACY-REVIEW-KEY 로 지우라고 알린다
   names: [...REVIEW_CONFIG_KEYS, ...LEGACY_REVIEW_KEYS],
-  doc: doc('상주 루프의 자동 머지와 머지 전 검사가 확인할 독립 리뷰 조건이다', none('리뷰 조건을 보지 않는다'), {
+  doc: doc('상주 루프의 자동 머지와 머지 전 검사가 확인할 독립 리뷰 조건', none('리뷰 조건을 보지 않는다'), {
     review_checks: { text: '지금 HEAD 에서 success 여야 하는 리뷰 CI 체크 이름 목록', default: none('리뷰 체크를 보지 않는다') },
     review_workflows: { text: '리뷰 체크 이름에서 그 체크를 내는 .github/workflows 파일 이름으로 가는 객체. 판정에는 쓰지 않는다', default: none('워크플로를 연결하지 않는다') },
     trusted_bots: { text: '영수증으로 리뷰를 인정할 봇 목록({login, receipt_marker, reviewed_commit, request_comment})', default: none('봇 영수증을 보지 않는다') },
