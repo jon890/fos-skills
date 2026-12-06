@@ -1,0 +1,19 @@
+{
+  "name": "claim-handoff",
+  "description": "이슈의 맡음 댓글로 맡은 맥을 판정하고 맡음, 놓음, 넘김과 맥 사이 인계를 만든다",
+  "pr_scope": "맡음 판정과 맡음, 놓음 명령, 보드의 맡은 쪽 표시, worker 시작 전 확인, orch board handoff 의 송신과 수신 처리를 완성한다.",
+  "deferred": [],
+  "status": "pending",
+  "created_at": "2026-12-06",
+  "spec": "docs/features/multi-mac/spec.md",
+  "design": "docs/features/multi-mac/design.md",
+  "verification_plan": "verification-plan.md",
+  "requirements": ["REQ2", "REQ3", "REQ5"],
+  "total_phases": 3,
+  "current_phase": 1,
+  "phases": [
+    { "number": 1, "file": "phase-01.md", "execution_profile": "standard", "requirements": ["REQ2"] },
+    { "number": 2, "file": "phase-02.md", "execution_profile": "standard", "requirements": ["REQ5"] },
+    { "number": 3, "file": "phase-03.md", "execution_profile": "standard", "requirements": ["REQ3"] }
+  ]
+}
