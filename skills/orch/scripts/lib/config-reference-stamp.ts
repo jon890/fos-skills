@@ -32,8 +32,10 @@ function pluginVersion(bundle: string): string {
   }
 }
 
-// scriptsDir 는 번들의 skills/orch/scripts 다
-export function referenceStamp(scriptsDir: string): { stamp: string; version: string } {
+// scriptsDir 는 번들의 skills/orch/scripts 다. 끝 슬래시나 상대 경로로 받아도 같은 지문이 나오도록 먼저 정규화한다.
+// 해시에 넣는 파일 이름은 이 폴더 기준이라, 호출처마다 경로 모양이 다르면 같은 번들이 다른 지문이 되어 참고 파일을 번갈아 다시 쓴다
+export function referenceStamp(given: string): { stamp: string; version: string } {
+  const scriptsDir = resolve(given)
   const bundle = resolve(scriptsDir, '..', '..', '..')
   const version = pluginVersion(bundle)
   const hash = createHash('sha256').update(version)

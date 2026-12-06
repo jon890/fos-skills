@@ -217,6 +217,19 @@ test('설치본은 낡은 참고 파일을 갱신하고, 체크아웃 번들은 
   assert.equal(calls.length, 1)
 })
 
+test('show --all 처럼 끝에 슬래시가 붙은 번들 경로와 진입점의 경로를 번갈아 써도 같은 지문으로 보고 다시 쓰지 않는다', () => {
+  const repo = gitRepo()
+  const bundle = fakeBundle('1.0.0')
+  const slashed = `${bundle}/`
+  assert.equal(referenceStamp(slashed).stamp, referenceStamp(bundle).stamp, '경로 끝 슬래시는 지문을 바꾸지 않는다')
+  assert.equal(refreshReference(repo, { scriptsDir: slashed }).status, 'written')
+  const calls: string[][] = []
+  assert.equal(refreshInChild(repo, bundle, stub(0, calls)), 'current', '진입점은 show --all 이 쓴 파일을 낡았다고 보지 않는다')
+  assert.equal(calls.length, 0)
+  assert.equal(refreshReference(repo, { scriptsDir: slashed }).status, 'unchanged')
+  assert.equal(refreshReference(repo, { scriptsDir: bundle }).status, 'unchanged')
+})
+
 test('Git 저장소가 아닌 폴더는 .orch 가 있어도 참고 파일을 확인하지 않는다', () => {
   const plain = realpathSync(mkdtempSync(join(tmpdir(), 'config-reference-plain-')))
   cleanup.push(plain)
