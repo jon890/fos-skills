@@ -4,6 +4,7 @@
 // pr-conflict 핸들러는 작업 폴더의 .orch/hooks/ 에 두고 stdin 을 파일에 적게 해서 받은 입력을 본다.
 // 필수 체크는 config.json 의 queue.required 로 주고 롤업은 비워, CI 감시가 규칙 API 를 부르거나 알리지 않게 한다.
 // 테스트 진입점(fixtures/orch-loop-run.ts)은 --once 의 틱 자식을 같은 프로세스에서 돌린다. 생존 타이머 테스트는 orch-loop.ts 를 띄워 실제 틱 자식을 본다.
+// 부모 루프는 파일마다 하나 띄운 서버에서 돈다. loop.json 과 잠금에 서버 pid 가 적히고 모듈 상태가 다음 테스트로 넘어가므로, pid, 잠금, 새 프로세스 상태를 보는 테스트는 실제로 띄운다.
 
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
@@ -16,6 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { notifiedKey } from '../scripts/lib/conflicts.ts'
 import { loopStatus } from '../scripts/lib/loop.ts'
 import { fakeBin } from './fixtures/fake-bin.ts'
+import { scriptServer } from './fixtures/script-server.ts'
 import type { FakeBin } from './fixtures/fake-bin.ts'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
 import { loopRepo } from './fixtures/orch-loop-repo.ts'
@@ -206,7 +208,15 @@ function setupConflict(status: string): string {
   return feat.path
 }
 
+// --foreground --once 는 파일마다 하나 띄운 서버에서 돈다. 호출마다 node 를 띄우고 루프 모듈을 읽는 시간을 줄인다.
+// --tick 은 틱 자식 하나의 진입점 계약(마지막 줄의 결과 JSON)을 보므로 fixture 진입점을 새 프로세스로 띄운다
+const server = scriptServer(FUNCTION_SCRIPT)
+
 function loop(args: string[], extra: NodeJS.ProcessEnv = {}) {
+  if (args.includes('--foreground') && args.includes('--once')) {
+    const r = server.call(['--repo', repo, '--run', 'r', ...args], { env: { ...env, ...extra }, cwd: tmp })
+    return { code: r.code, stdout: r.stdout, stderr: r.stderr }
+  }
   const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', FUNCTION_SCRIPT, '--repo', repo, '--run', 'r', ...args], {
     env: { ...env, ...extra },
     cwd: tmp,

@@ -3,6 +3,7 @@
 // 가짜 ps 는 ps-lines.txt 의 줄만 낸다. 머지 큐의 차례 기록은 테스트가 .orch/state/queue-turn/ 에 직접 둔다.
 // 필수 체크는 config.json 의 queue.required 로 주어 CI 감시가 규칙 API 를 부르지 않게 한다.
 // 테스트 진입점(fixtures/orch-loop-run.ts)은 --once 의 틱 자식을 같은 프로세스에서 돌린다. 첫 테스트의 첫 틱만 orch-loop.ts 를 띄워 실제 틱 자식을 본다.
+// 부모 루프는 파일마다 하나 띄운 서버에서 돈다. loop.json 과 잠금에 서버 pid 가 적히고 모듈 상태가 다음 테스트로 넘어가므로, pid, 잠금, 새 프로세스 상태를 보는 테스트는 실제로 띄운다.
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -12,6 +13,7 @@ import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { fakeBin } from './fixtures/fake-bin.ts'
+import { scriptServer } from './fixtures/script-server.ts'
 import type { FakeBin, FakeRule } from './fixtures/fake-bin.ts'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
 import { loopRepo } from './fixtures/orch-loop-repo.ts'
@@ -194,9 +196,18 @@ function workers(rows: { id: string; status: string; path: string }[]): void {
   writeFileSync(join(tmp, 'orca.json'), JSON.stringify({ workers: list }))
 }
 
+// 파일마다 하나 띄운 서버에서 --foreground --once 를 돈다. 호출마다 node 를 띄우고 루프 모듈을 읽는 시간을 줄인다
+const server = scriptServer(FUNCTION_SCRIPT)
+
 // real 이면 orch-loop.ts 를 띄워 틱 자식도 새 프로세스로 돈다
 function once(real = false): string {
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', real ? SCRIPT : FUNCTION_SCRIPT, '--repo', repo, '--run', 'r', '--foreground', '--once'], {
+  const args = ['--repo', repo, '--run', 'r', '--foreground', '--once']
+  if (!real) {
+    const r = server.call(args, { env, cwd: tmp })
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    return r.stdout + r.stderr
+  }
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, ...args], {
     env,
     cwd: tmp,
     encoding: 'utf8',
