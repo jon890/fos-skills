@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { featureMergePlan, featurePlanProblem, featureStageOfLine, featureStageText, isFeatureItem, nextFeatureStage, parseFeatureStages } from '../scripts/core/feature-stages.ts'
+import { featureMergePlan, featurePlanProblem, openFeatureStageLine, featureStageOfLine, featureStageText, isFeatureItem, nextFeatureStage, parseFeatureStages } from '../scripts/core/feature-stages.ts'
 import { featureFolderOf, featureStageLine } from '../scripts/lib/spec.ts'
 
 test('보드 기능 단계의 설명은 단계 판정에 쓰지 않는다', () => {
@@ -60,4 +60,22 @@ test('머지 뒤 후속 단계는 보드 번호가 아닌 worker가 맡은 순�
   const plan = featureMergePlan(item, steps, '77', [])
   assert.deepEqual(plan?.done, [2, 1])
   assert.equal(plan?.add, '[ask] 기능 docs-consolidate')
+})
+
+test('다음 단계를 맡은 열린 줄이 미리 있으면 단계 줄을 더하지 않는다', () => {
+  const plan = (texts: string[], owned: string) => {
+    const steps = texts.map((text, i) => ({ number: i + 1, done: false, text }))
+    return featureMergePlan({ id: 'a', feature: 'docs/features/a', workers: [{ worktree: 'wt', pr: 77, 'feature-steps': owned }] }, steps, '77', [])
+  }
+  const prewritten = ['1. 기능 technical-design', '2. 기능 implementation 1/4', '3. 기능 implementation 2/4', '4. 기능 implementation 3/4']
+  // 미리 적은 1/4 가 1/1 을, 2/4 가 2/4 를 맡는다([ask] 표시와 설명이 달라도 같은 단계다)
+  assert.equal(plan(prewritten, '1')?.add, null)
+  assert.equal(plan(prewritten, '2')?.add, null)
+  assert.equal(plan(['1. 기능 implementation 1/4', '2. [ask] 기능 implementation 3/4: 남은 화면'], '1')?.add, null)
+  // 미리 적은 줄이 없거나 차수가 앞이거나 이미 끝났으면 지금처럼 더한다
+  assert.equal(plan(['1. 기능 technical-design', '2. 수동 확인'], '1')?.add, '[ask] 기능 implementation 1/1')
+  assert.equal(plan(['1. 기능 implementation 2/4', '2. 기능 implementation 1/4'], '1')?.add, '[ask] 기능 implementation 3/4')
+  const finished = plan(['1. 기능 implementation 1/4', '2. 기능 verify'], '1')
+  assert.equal(finished?.add, '[ask] 기능 implementation 2/4')
+  assert.equal(openFeatureStageLine([{ text: '2. 기능 implementation 2/4', done: true }], { name: 'implementation', part: 2, total: 4 }), undefined)
 })
