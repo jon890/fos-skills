@@ -1,5 +1,26 @@
 # CHANGELOG: orch
 
+## 0.54.0 (2026-12-07)
+
+- 검증 하위 에이전트가 `orch worktree verify-add --name <이름> --sha <커밋>` 으로 워크트리를 만들고 `orch worktree verify-remove --name <이름>` 으로 지운다. 만든 기록이 orch 상태 폴더에 남는다.
+- 하위 에이전트가 끊겨 남긴 검증 워크트리는 `orch cleanup sweep` 이 만든 지 6시간이 지났고 쓰는 프로세스가 없으면 지운다. 기록 없는 옛 `verify-*` 워크트리는 지우지 않고 출력에 알린다.
+
+## 0.53.0 (2026-12-07)
+
+- `orch board claim <항목>` 이 보드 항목에 연결한 GitHub 이슈에 맡음 댓글과 담당자를 단다. 거의 동시에 맡아 진 쪽은 양보를 적고 실패한다. `--check` 는 판정만 해 보드 표시를 맞춘다.
+- `orch board unclaim <항목>` 은 놓음 댓글을 단다. 이슈를 연결한 항목은 이 맥이 맡았을 때만 worker 를 띄우고 아니면 `CLAIM-REFUSED` 로 멈춘다.
+- `orch board handoff <항목> --on <환경> --summary <글>` 이 push 한 브랜치의 기능을 등록한 상대 맥에 넘긴다.
+- `orch board handoff --sync` 가 인계 요청과 회신을 처리해 받는 맥의 등록, 맡음, 회신과 보내는 맥의 원본 정리를 이어 간다.
+- 호환성: 맡음과 인계는 머신 정책에 `self`(이 맥의 id, name) 칸이 있어야 쓴다. 없어도 경계 판정은 그대로다.
+
+## 0.52.0 (2026-12-07)
+
+- 무거운 검사를 저장소별 원격 호스트에서 돌린다. 저장소 설정의 `remote` 절(`host`, `commands`, `when`, `slots`, `node`, `secrets`)이 원격 대상 명령과 ssh 별칭 하나를 정하고, 절이 없으면 지금처럼 맥에서만 돈다.
+- 원격 검사는 워크트리를 묶어 원격 임시 폴더에서 돌린 뒤 지우고, 호스트마다 자리(기본 2)를 따로 센다. 접속이나 원격 준비가 실패하면 맥 대기열에서 처음 순서로 돌고, 검사가 실패하면 그대로 실패로 끝난다.
+- `heavy.local_only` 에 맞는 macOS 전용 검사는 원격으로 보내지 않는다. 시도마다 `state/remote-runs.jsonl` 에 기록이 남는다.
+- `orch doctor` 가 ssh 설정에 없는 별칭(`REMOTE-ALIAS-MISSING`)과 원격 인스턴스 준비 목록(`REMOTE-READY`)을 낸다.
+- 호환성: `remote` 절과 `heavy.local_only` 를 모르는 옛 orch 번들은 설정 오류로 멈추므로 플러그인을 갱신한 뒤에 넣는다.
+
 ## 0.51.0 (2026-12-06)
 
 - 상주 루프가 설정 `test_times.workflow` 의 CI 실행에서 파일별 테스트 시간을 모아, 기준을 넘거나 4주 전보다 느려진 테스트를 보드 항목 `test-speed-slow` 에 모으고 `TEST-TIMES-SLOW` 로 알린다.

@@ -2,6 +2,7 @@
 
 <!-- 인수 검증 전용 지시서다. PR 뒤 검증이면 리뷰 PR 줄을, PR 전 검증이면 보드 항목 id 줄을 남긴다. 둘 가운데 하나만 쓴다. -->
 <!-- 구현 브랜치는 make-worktree 가 거부한다. 구현 워크트리에서 띄우면 구현 줄을 덮으므로 검증 전용 브랜치와 워크트리를 쓴다. -->
+<!-- worker 대신 하위 에이전트로 검증하면 이 양식을 쓰지 않는다. 하위 에이전트는 `orch worktree verify-add --name <이름> --sha <커밋>` 으로 워크트리를 만들고 끝나면 `orch worktree verify-remove --name <이름>` 으로 지운다. 지시 예시는 references/verification.md 의 「검증 하위 에이전트의 워크트리」 다. -->
 
 공통 지시서 `{{SPECS_DIR}}/spec-common.md` 를 먼저 읽는다.
 

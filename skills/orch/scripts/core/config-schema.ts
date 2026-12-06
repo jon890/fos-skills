@@ -36,6 +36,7 @@ import {
   isFeedbackReviewer,
   MIGRATIONS_KEYS,
   REMOVED_CONFIG_KEYS,
+  REMOTE_KEYS,
   RETIRED_DRAFT_CI_EVENTS,
   SECTIONS,
   SWEEP_RETENTION_DAYS,
@@ -54,6 +55,7 @@ import { groupMap } from './overlap.ts'
 import { joined, sharedGroupsOf } from './refresh.ts'
 import { pyRegExp } from './regexp.ts'
 import { adrDirs } from './reservations.ts'
+import { REMOTE_SLOTS_DEFAULT, remoteSettings } from './remote.ts'
 import { DEFAULT_TEST_TIMES, testTimesSettings } from './test-times.ts'
 
 export type ProblemKind = 'structure' | 'unknown' | 'removed' | 'value' | 'pair'
@@ -256,6 +258,16 @@ const HEAVY_DOCS: Readonly<Record<string, KeyDoc>> = {
   wait_idle: doc('자리를 잡기 전에 명령줄이 이 정규식에 맞는 프로세스가 끝나기를 기다린다', value([])),
   slots: legacy('맥 공용 대기열은 자리 수를 맥 상태와 머신 설정으로 정해 이 값을 읽지 않는다. 지운다'),
   weights: doc('정규식에서 그 명령이 쓰는 자리 수로 가는 객체. 맞지 않는 명령은 1 이다', value({})),
+  local_only: doc('macOS 전용 검사 명령의 JS 정규식 목록. 맞으면 remote.commands 에 맞아도 원격으로 보내지 않는다', value([])),
+}
+
+const REMOTE_DOCS: Readonly<Record<string, KeyDoc>> = {
+  host: doc('무거운 검사를 보낼 원격 호스트의 ssh 별칭. commands 와 함께 둔다', none('원격 실행이 꺼진다')),
+  commands: doc('원격으로 보낼 검사 명령의 JS 정규식 목록. host 와 함께 둔다', none('원격 실행이 꺼진다')),
+  when: doc('always 면 맥이 한가해도, busy 면 맥 상태가 닫혔을 때만 원격에서 돈다', value('always')),
+  slots: doc('그 호스트의 동시 실행 상한', value(REMOTE_SLOTS_DEFAULT)),
+  node: doc('원격에 필요한 node 버전. 앞자리부터 맞지 않으면 맥에서 돈다', none('버전을 보지 않는다')),
+  secrets: doc('원격 검사에 필요한 비밀값의 환경 변수 이름 목록. 값은 보내지 않고 orch doctor 준비 목록에만 쓴다', value([])),
 }
 
 const MIGRATIONS_DOCS: Readonly<Record<string, KeyDoc>> = {
@@ -454,6 +466,24 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     dooray: zodCheck(inboxAdapter, doc('Dooray 알림 필터(excludeProjects, excludeChannels)', none('필터 없이 모두 보인다'))),
     slack: zodCheck(inboxAdapter, doc('Slack 알림 필터', none('필터 없이 모두 보인다'))),
   },
+  // 키마다 짝 키(host, commands)에 통과하는 값을 채워 core/remote.ts 의 remoteSettings 로 판정한다. 둘이 함께 있는지는 짝 규칙이 본다
+  remote: Object.fromEntries(
+    REMOTE_KEYS.map((key) => [
+      key,
+      {
+        kind: 'core',
+        doc: REMOTE_DOCS[key],
+        check: (value: unknown) => {
+          try {
+            remoteSettings({ host: 'h', commands: ['x'], [key]: value })
+            return []
+          } catch (e) {
+            return asProblem(`remote.${key}`, e)
+          }
+        },
+      } satisfies Check,
+    ]),
+  ),
 }
 
 // 키의 설명과 기본값. 모르는 키면 undefined
@@ -472,6 +502,12 @@ const present = (body: Record<string, unknown>, key: string) => body[key] !== un
 const filled = (body: Record<string, unknown>, key: string) => typeof body[key] === 'string' && body[key] !== ''
 
 export const PAIRS: Readonly<Partial<Record<Section, readonly Pair[]>>> = {
+  remote: [
+    {
+      keys: REMOTE_KEYS,
+      check: (body) => (Object.keys(body).length > 0 && (!present(body, 'host') || !present(body, 'commands')) ? 'remote 절을 두면 host 와 commands 가 함께 있어야 한다' : null),
+    },
+  ],
   contracts: [
     {
       keys: ['merge_command', 'paths'],

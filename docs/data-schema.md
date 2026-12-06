@@ -122,6 +122,13 @@ worker 가 `worker-ask` 로, 코디네이터가 사용자에게 묻는 결정 �
 | `heavy` | `exclusive`, `normal`, `light` | 비지 않은 JS 정규식 문자열 목록(빈 목록 허용) | 무거운 검사 분류. 앞의 목록부터 맞춰 본다. 어디에도 맞지 않으면 `normal` 이다 |
 | `heavy` | `slots` | 양의 안전한 정수 | 읽지 않는다. 맥 공용 대기열은 자리 수를 맥 상태와 머신 설정의 `capacity.slot_max` 로 정하고, 남아 있으면 경고한다. 테스트용 고정 자리 수 대기열은 `--slots` 와 `HEAVY_SLOTS` 만 읽는다 |
 | `heavy` | `weights` | 정규식 문자열에서 양의 안전한 정수로 가는 객체 | 맥 공용 대기열에서 그 명령이 쓰는 자리 수. 조각 하나라도 맞는 값 가운데 가장 큰 값을 쓰고, 안전 상한보다 크면 안전 상한으로 줄인다. Gradle, Playwright 처럼 무거운 명령에 쓴다 |
+| `heavy` | `local_only` | 비지 않은 JS 정규식 문자열 목록(빈 목록 허용) | macOS 전용 검사. 조각 하나라도 맞으면 `remote.commands` 에 맞아도 원격으로 보내지 않고 맥 대기열에서 돈다 |
+| `remote` | `host` | ssh 별칭 하나. 영문이나 숫자로 시작하고 영문, 숫자, 밑줄, 점, 하이픈만 쓴다. `commands` 와 함께 둔다 | 이 저장소의 무거운 검사를 보낼 원격 호스트. 이 별칭이 허용 목록이고, 호출 옵션이나 환경 변수로 바꿀 수 없다. 보내기 직전에 `ORCH_DIR` 를 보지 않는 기본 자리의 설정을 다시 읽어 확인한다. 동작은 `skills/orch/scripts/slot/heavy-slot.ts` 머리 주석의 "원격 실행" 이 소유한다 |
+| `remote` | `commands` | 비지 않은 JS 정규식 문자열의 비지 않은 목록 | 원격 대상 명령. 명령 조각 하나라도 맞으면 대상이다 |
+| `remote` | `when` | `always` 나 `busy` | `always` 는 맥이 한가해도 원격에서, `busy` 는 맥 상태가 닫혔을 때만 원격에서 돈다 |
+| `remote` | `slots` | 양의 정수 | 그 호스트의 동시 실행 상한. 같은 호스트를 쓰는 저장소끼리 값이 다르면 그 호스트 대기열의 등록 가운데 가장 작은 값을 쓴다 |
+| `remote` | `node` | `22` 나 `22.12` 같은 버전 문자열 | 원격 node 버전. 앞자리부터 맞지 않으면 원격 준비 실패로 보고 맥에서 돈다 |
+| `remote` | `secrets` | 환경 변수 이름 문자열 목록 | 원격 검사에 필요한 비밀값의 이름. 값은 보내지 않는다. `orch doctor` 의 준비 목록에만 쓴다 |
 | `heavy` | `wait_idle` | 비지 않은 JS 정규식 문자열 목록(빈 목록 허용) | 자리를 잡기 전에, 명령줄이 이 정규식에 맞는 프로세스가 없을 때까지 기다린다. 이미지 빌드처럼 대기열 밖에서 도는 무거운 프로세스가 대상이다 |
 | `review` | `prepare` | bash 명령 문자열. 문자열이 아니면 사용법 오류다 | `launch-worker` 가 지시서에 `리뷰 PR: #<N>` 줄이 있는 리뷰 worker 의 워크트리를 PR head 에 둔 뒤 그 워크트리에서 한 번 돌리는 생성물 준비 명령. 실패해도 worker 는 뜬다. 차례와 환경 변수는 `launch-worker.ts` 머리 주석의 2-1 이 소유한다 |
 | `docker` | `containers`, `images` | 객체 목록. 컨테이너 규칙은 `label` 과 `name` 가운데 하나 이상, 이미지 규칙은 `repository` 와 `keep`(0 이상의 정수, 기본 1)이다. 모르는 키는 설정 오류다 | 정리가 지울 임시 컨테이너와 쌓인 이미지의 규칙. 칸의 뜻은 [마무리 설정 파일](../skills/orch/references/overlay.md#마무리-설정-파일)의 `docker` 행, 판정은 `core/docker.ts` 의 `dockerRules` 가 소유한다 |
@@ -164,6 +171,9 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 | `feature-final-report` | PR 없이 기능의 마지막 단계를 끝낸 worker 의 dispatch id |
 | `request-from` | `orch request` 로 받은 요청 항목의 보낸 저장소 이름. 같은 저장소 안의 요청이면 생략한다. 창이 제목 앞 `[<이름> 요청]` 으로 그린다 |
 | `request-to` | 보낸 쪽 요청 항목의 받는 저장소 이름. 창이 제목 앞 `[<이름> 에 보낸 요청]` 으로 그린다 |
+| `issue` | 기능의 GitHub 이슈 주소(`https://github.com/<owner>/<repo>/issues/<번호>`). 두 맥 협업의 맡음 판정과 인계가 읽는다. 없으면 맡음 확인 없이 지금처럼 동작한다 |
+| `claim` | 이슈 판정으로 쓴 맡은 쪽 표시 글(`맡음: <계정> / <맥 이름>`, `넘기는 중: <보내는 맥> → <받는 맥>`, `맡은 쪽 없음`). `orch board claim` 과 인계가 쓰고 창이 `issue` 와 함께 칩으로 그린다. 판정은 `skills/orch/scripts/lib/claims.ts` 가 소유한다 |
+| `handoff` | 끝나지 않은 맥 사이 인계 번호(`ho-<시각>-<글자>`). 보내는 맥은 원본을 내릴 때까지, 받는 맥은 회신할 때까지 둔다. `board.ts del --if-handoff` 가 이 값이 같을 때만 지운다. 기록은 `state/handoffs/` |
 | `createdAt` | 항목을 만든 시각. `set` 으로 새 항목을 만들 때와 `worker-add` 가 항목을 만들 때 남긴다. 다른 세션 PR 연결은 이 시각, 없으면 가장 이른 worker 줄의 `at`, 없으면 연결 기록에 남긴 처음 본 시각보다 먼저 머지된 PR 을 기록하지 않는다. 형식은 `extensions/work-board/bin/board.ts` 머리 주석이 소유한다 |
 | `auto-undo` | 마지막 자동 반영 하나. `kind` 는 `merge`, `link`, `check` 이고 `pr`, `at`, `before`, `after` 를 둔다. `set` 으로 쓰지 못하고 창에 그리지 않는다. 규칙은 `extensions/work-board/references/behavior.md` 의 자동 반영 기록과 되돌리기 절이 소유한다 |
 | `auto-undone` | 되돌린 머지와 연결의 PR 번호 목록. 확인 통과를 되돌린 경우는 넣지 않고, 다시 연 단계의 `checks` 정의를 지운다 |
@@ -201,8 +211,11 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 | --- | --- | --- |
 | `config.reference.jsonc` | 활성 설정 키의 기본값과 설명을 주석과 함께 담은 JSONC. orch 가 설치된 번들로 만들고, 새 번들로 저장소에서 orch 를 처음 부를 때 갱신한다. 머리 줄의 `orch-config-reference stamp=` 표지로 번들을 구분하고, 표지가 없는 같은 이름 파일과 Git 이 추적하는 파일은 보존한다. 저장소의 실제 값은 쓰지 않는다. 만드는 규칙은 `skills/orch/scripts/lib/config-reference.ts` 머리 주석이 소유한다 | 지우지 않는다. 지우면 다음 orch 실행이 다시 만든다 |
 | `queue/launch-wait.json` | 저장소의 worker 띄우기 대기 목록. 인자와 등록 순서, 알림 결과는 [worker 대기 목록 설계](features/machine-load/design.md#worker-대기-목록pr2) 를 따른다 | 상주 루프가 결과를 알린 뒤 뺀다. 대기 중이거나 결과 알림만 남은 항목은 `orch worker wait-drop <id>` 로 뺀다 |
+| `state/remote-runs.jsonl` | 원격 실행 시도 기록. 한 줄에 `{at, repo, worktree, host, hostname, command, result, code?, reason?}` 하나다. `result` 는 `passed`, `failed`, `unavailable`, `mismatch`, `stopped` 다. 형식은 `skills/orch/scripts/slot/remote-run.ts` 머리 주석이 소유한다. `ORCH_DIR` 를 보지 않는 기본 orch 루트에 쓴다 | 지우지 않는다. 회사 코드가 어디로 갔는지 나중에 확인하는 근거다 |
 | `state/approvals.json` | 승인 대기. 저장 꼴과 상태는 [승인 설계의 저장 꼴](features/board-approval/design.md#저장-꼴)이 소유한다. 잠금 안에서 옆 파일에 쓰고 이름을 바꾼다 | 쓰기마다 끝난 지 7일이 지난 기록을 지운다. 열린 기록과 마지막 버전 번호는 남긴다 |
 | `state/approvals.json.lock` | 승인 파일 잠금. [보드 쓰기 잠금](adr/029-board-write-lock.md)의 `withFileLock` 규약을 쓴다 | 쓰기를 끝내면 푼다. 30초 넘은 잠금은 넘겨받는다 |
+| `state/handoffs/<인계 번호>.json` | 맥 사이 인계 기록 하나. `role`(send, receive), `state`(보내는 쪽 recorded, sent, done, 받는 쪽 registered, claimed, replied), `issue`, `item`(이 맥의 보드 항목 id), `peer`(`id`, `environment`, `coordinator`), `branch`, `commit`, `summary`, `messages`(처리한 Orca 메시지 id), `note`, `updatedAt`. 형식은 `skills/orch/scripts/lib/handoff-records.ts` 가 소유한다. 같은 폴더의 `.lock` 을 잡고 옆 파일에 쓴 뒤 이름을 바꾼다 | 끝난 기록도 남겨 같은 인계가 다시 와도 회신만 보낸다. 지우는 명령은 아직 없다 |
+| `state/handoffs/seen.json` | `orch board handoff --sync` 가 처리를 끝낸 인계 메시지 id 목록 | 최근 1000개만 남긴다 |
 | `state/auto-merge.json` | 상주 루프의 자동 머지 기록. `ready`(PR 번호에서 `{"head", "at"}` 로. 그 HEAD 에서 준비를 처음 본 시각), `tried`(`<PR>@<HEAD>` 에서 건 시각으로. 같은 HEAD 는 다시 걸지 않는다. 큐가 `QUEUE-DUP` 나 `QUEUE-CLAIM-FAIL` 로 걸지 못하고 끝났으면 그때 건 PR 의 항목을 지워 다시 건다), `clashes`(`<PR>@<HEAD>` 에서 알린 `MIGRATION-CLASH` 이유로), `unreviewed`(`<PR>@<HEAD>` 에서 `AUTO-MERGE-NO-REVIEW` 를 쓴 시각으로. 같은 HEAD 는 다시 알리지 않는다), `blocked`(PR 번호에서 `{"head", "since", "fired"}` 로), `queue`(루프가 건 큐 하나. `{"pid", "log", "run", "prs", "at", "announced"}` 또는 null. `announced` 가 false 면 시작 알림을 다시 보낸다. 옛 기록에는 없다. `log` 는 아래 `state/auto-merge/` 의 파일이다), `joins`(그 큐가 도는 동안 넘긴 PR 마다 `{"pid", "log", "run", "pr", "head", "at"}`. `pid` 는 `merge-with-finish --join` 프로세스다. 옛 기록에는 없다). 틱 자식이 옆 파일에 쓰고 rename 한다 | 닫히거나 머지된 PR 의 항목은 틱이 뺀다. `blocked` 는 그 틱의 걸 후보에서 빠진 PR 의 항목도 지운다. `queue` 는 그 pid 가 끝난 것을 본 틱이 `AUTO-MERGE-END` 를 쓰고 비운다. `joins` 의 항목도 그 pid 가 끝난 것을 본 틱이 `AUTO-MERGE-END` 를 쓰고 지운다. 머지하지 못했으면 그 PR 의 `tried` 도 지운다 |
 | `state/hook-update-limit.json` | before-merge 핸들러의 base 합치기 요청이 한도를 넘어 머지 큐가 보류한 PR. PR 번호에서 `{"head", "at", "reason"}` 로 간다(보류할 때의 HEAD, 시각, 핸들러의 마지막 이유). 누가 큐를 걸었든 머지 큐가 쓰고, 상주 루프가 자동 머지와 최신화 판정에 읽기만 한다. head 가 지금 HEAD 와 다르면 새 push 로 보고 무시한다. 형식은 `lib/hook-update-limit.ts` 가 소유한다 | 머지 큐가 그 PR 을 머지하면 항목을 지운다. 닫힌 PR 의 항목은 남는다. 한도 보류는 드물고 항목이 작아 정리 규칙을 두지 않는다 |
 | `state/queue-turn/<pid>.json` | 머지 큐 하나의 차례 기록. `pid`, `prs`(남은 PR. 차례 PR 이 맨 앞이다), `pr`(차례 PR 또는 null), `phase`(단계 이름. 끝나면 `끝`), `since`(그 단계를 시작한 시각), `held`(이번 실행에서 뺀 PR 과 이유 `[{"pr", "reason"}]`). 누가 큐를 걸었든 머지 큐가 쓴다. 상주 루프가 `AUTO-MERGE-HELD`, `QUEUE-DROPPED` 줄과 최신화 판정에 읽는다. 형식과 단계 이름은 `lib/queue-turn.ts` 가 소유한다 | 머지 큐는 지우지 않는다. pid 의 명령줄이 머지 큐가 아니게 된 뒤의 틱이 `held` 를 루프 로그에 옮기고 지운다 |
@@ -240,6 +253,7 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 | `board-auto-notified.json` | 자동 반영 알림을 보낸 기록. 열쇠는 `<보드 실경로>#<항목 id>` 이고 값은 `<종류>:<PR>@<at>` 이다. 적은 값과 다르면 새 반영이다. 보낸 뒤에 적는다. 형식은 `skills/orch/scripts/lib/board-auto-notice.ts` 머리 주석이 소유한다 | 보드에 없는 항목의 값은 쓸 때 지운다 |
 | `repo-visibility.json` | 저장소마다 기억한 GitHub 공개 여부 `{<공통 git 폴더의 실제 경로>: {visibility, at}}`. visibility 는 `public`, `private`, `unknown`(읽지 못함), at 은 ms 다. 비공개 낱말 검사(worker 훅, 머지 전 검사, doctor)가 쓴다. 옆 파일에 쓴 뒤 rename 한다. 형식과 기한은 `skills/orch/scripts/lib/private-words.ts` 머리 주석이 소유한다 | 지우지 않는다. 읽은 값은 1시간, `unknown` 은 10분이 지나면 다음 조회가 덮는다 |
 | `heavy-slot/` | 맥 공용 무거운 검사 대기열. 등록 `<pid>.json`(`weight` 칸 포함), 잠금 `queue.lock`, 허용량 `allowance.state`(`{capacity, raisedAt}`). 모든 저장소가 함께 쓴다. 형식과 규칙은 `skills/orch/scripts/slot/heavy-slot.ts` 머리 주석이 소유한다 | 끝난 pid 의 등록은 다음 검사가 회수한다. 허용량은 기다리는 검사가 없을 때 반납하면 줄어든다 |
+| `remote-slot/<호스트>/` | 원격 호스트별 검사 대기열. 폴더 이름은 별칭이 `ssh -G` 에서 가리키는 실제 호스트(소문자)다. 등록 `<pid>.json`(`slots` 칸이 그 저장소의 `remote.slots`), 잠금 `queue.lock`. 같은 호스트를 쓰는 저장소가 다른 별칭을 써도 함께 쓴다. 맥 상태를 보지 않는다 | 끝난 pid 의 등록은 다음 검사가 회수한다 |
 | `capacity/` | 맥 상태 판단의 기록. 잠금 `lock`, 최근 3분 표본 `samples.json`, 열림과 닫힘 상태 `state.json`, 판단마다 한 줄인 `log.jsonl`(CPU 여유, 메모리 free, 1분 load, 상태), 기록 정리 시각 `log-pruned`. 형식은 `skills/orch/scripts/lib/machine-capacity.ts` 머리 주석이 소유한다 | 표본은 3분, `log.jsonl` 은 하루가 지나면 지운다. 깨진 파일은 지우고 닫힘에서 다시 시작한다 |
 | `worker-launch/` | 모든 저장소가 공유하는 worker 띄우기 잠금, 마지막 증원 `allowance.json`, Orca 목록에 반영되기 전 자리 예약 `start-*.json` | 다음 요청이 확인한 시작이나 시한이 지난 기록을 회수한다 |
 | `codex-latest.json` | `orch doctor` 가 읽은 Codex CLI 최신 버전 `{version, at}`(ms). `skills/orch/scripts/doctor/codex-version.ts` 가 쓴다 | 12시간이 지나면 다음 doctor 가 다시 읽어 덮는다 |
@@ -275,5 +289,6 @@ loop.json 의 restart_notices 는 보내지 못한 재시작 알림을 Run 에�
 | `version` | 1 | 형식 버전 |
 | `role` | `personal` 이나 `company` | 이 맥의 역할 |
 | `owner` | GitHub 소유자 이름 | 이 소유자의 저장소는 비공개여도 협업한다. 다른 소유자의 저장소는 공개일 때만 허용한다 |
+| `self` | `{"id", "name"}`, 선택 | 이 맥. `id` 는 상대 맥이 `peers[].id` 로 적는 안정 환경 id, `name` 은 맡음 댓글과 보드에 보일 이름이다. 맡음과 인계에만 쓰고, 없으면 그 명령이 설정 안내를 낸다. 경계 판정은 이 칸을 읽지 않는다 |
 | `peers` | `[{"id", "names", "addresses"}]` | 보호할 상대 맥. `id` 는 안정 환경 id, `names` 는 지금과 예전 Orca 환경 이름, `addresses` 는 원격 셸에서 막을 주소와 호스트 별칭이다 |
 | `repos` | `[{"repo", "peer", "coordinators"}]` | 허용 저장소. `repo` 는 GitHub `owner/name`, `peer` 는 `peers` 의 `id`, `coordinators` 는 그 저장소에서 보낼 수 있는 상대 코디네이터 주소다 |

@@ -12,7 +12,9 @@
 //   --todo-steps 1=3,2=4 는 PR 없는 지시서의 「할 일」 번호와 그 단계 번호의 짝이다. worker_done 의 steps= 를 단계 번호로 옮길 때 쓴다. 주지 않으면 그대로 둔다.
 //   --stages 는 앞 PR 이 열린 채 새 브랜치로 붙은 후속 줄의 머지 단계 번호(merge=M, 옛 항목은 pr=N,merge=M)다. 같은 줄을 다시 쓸 때 주지 않으면 그대로 둔다.
 //   대표 칸은 가장 최근의 작업 중 구현·후속 줄이다. 리뷰·검증 줄은 대표가 되지 않는다. 줄 필드는 docs/data-schema.md 를 따른다.
-//   board.ts set <id> [<status>] [--title T] [--owner O] [--pr P] [--next N] [--worktree W] [--branch B] [--task URL] [--task-ref REF] [--fill] [--if-task-ref REF] [--progress N/M] [--stages S] [--priority N|none] [--request-from R] [--request-to R] [--detail D ...]
+//   board.ts set <id> [<status>] [--title T] [--owner O] [--pr P] [--next N] [--worktree W] [--branch B] [--task URL] [--task-ref REF] [--fill] [--if-task-ref REF] [--progress N/M] [--stages S] [--priority N|none] [--request-from R] [--request-to R] [--issue URL] [--claim 글] [--handoff 번호] [--detail D ...]
+//   (--issue 는 기능의 GitHub 이슈 주소, --claim 은 맡은 쪽 표시 글, --handoff 는 진행 중인 맥 사이 인계 번호다. orch board claim, handoff 가 쓴다)
+//   board.ts del <id> --if-handoff 번호 는 그 항목의 handoff 칸이 번호와 같을 때만 지운다
 //   --branch 와 --merged-pr 은 orch 가 브랜치와 처리한 머지 PR 을 기억하는 칸이다.
 //   --stages 는 orch 가 사건과 단계 번호의 짝(「pr=1,merge=2,deploy=3,release=4」)을 기억하는 칸이다. 사건은 pr, merge, deploy, release 다
 //   --pr 과 --merged-pr 은 「#555」 와 「555」 를 같게 숫자 555 로 저장한다. 여럿(「#492, #495」)은 「492, 495」 문자열이다
@@ -121,6 +123,8 @@ const ROW_STAGES = /^\s*(?:pr=\d+\s*,\s*)?merge=\d+\s*$/
 const PR_FIELDS: ReadonlySet<string> = new Set(['pr', 'merged-pr'])
 // 번호 하나와 구분자만 든 값. 「#492, #495」 「492/495」 를 받는다
 const PR_LIST = /^\s*#?\d+(?:\s*[,/ ]\s*#?\d+)*\s*$/
+// 보드 항목의 이슈 링크(issue 칸). 두 맥 협업의 맡음 판정이 이 이슈를 읽는다(skills/orch/scripts/lib/claims.ts)
+const ISSUE_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[1-9]\d*$/
 const COMMANDS = ['undo', 'step-check', 'set', 'detail-edit', 'detail-add', 'step', 'steps', 'mark', 'del', 'list', 'step-edit', 'step-add', 'step-mark', 'view', 'get', 'item', 'items', 'del-done', 'clear-done', 'worker-add', 'worker-end', 'worker-set', 'worker-link', 'feature-advance']
 const ROLES = ['impl', 'follow', 'review', 'verify']
 const MARKS = ['auto', 'ask', 'wait', 'plain']
@@ -130,7 +134,7 @@ const AUTO_FLAG = /^(merge|link|check):([1-9]\d*)$/
 const AUTO_EXTEND_MS = 60 * 60 * 1000
 const USAGE =
   '사용법: board.ts {set,detail-edit,detail-add,step,steps,mark,del,list,step-edit,step-add,step-mark,view,get,item,items,del-done,clear-done,worker-add,worker-end,worker-set,worker-link,feature-advance,undo,step-check} [id] [status] [--undo] [--title T] [--owner O] [--pr P] [--worktree W] [--branch B] ' +
-  '[--dispatch D] [--keep-current ROLE] [--keep-dispatch D] [--clear] [--exact] [--all] [--except ID,ID] [--if-rev REV] [--create-only] [--event "PR 사건"] [--task URL] [--task-ref REF] [--fill] [--if-task-ref REF] [--progress N/M] [--stages S] [--priority N|none] [--request-from R] [--request-to R] [--detail D] [--next N] [--auto K:N] [--auto-extend K:N] [--run C] [--expect E] [--file F]'
+  '[--dispatch D] [--keep-current ROLE] [--keep-dispatch D] [--clear] [--exact] [--all] [--except ID,ID] [--if-rev REV] [--create-only] [--event "PR 사건"] [--task URL] [--task-ref REF] [--fill] [--if-task-ref REF] [--progress N/M] [--stages S] [--priority N|none] [--request-from R] [--request-to R] [--issue URL] [--claim 글] [--handoff 번호] [--if-handoff 번호] [--detail D] [--next N] [--auto K:N] [--auto-extend K:N] [--run C] [--expect E] [--file F]'
 // --help 가 내는 글. 사용법 줄 뒤에 머리 설명을 붙인다
 const HELP = `${USAGE}
 쓰기 잠금: <보드 파일>.lock, 5초 대기, 30초 뒤 넘겨받기. list, steps, view, get, item, items 는 잠그지 않는다.
@@ -164,7 +168,8 @@ const HELP = `${USAGE}
   board.ts view <id> (읽기 전용 JSON: id, status, was, progress, rev, priority?, lines)
   set, step --exact 는 엄격 검사 뒤 결과 JSON 을 낸다. step 결과에는 number 도 있다.
   set --if-rev REV 는 읽은 뒤 줄이 바뀌면 저장을 거절한다.
-  board.ts set <id> [<status>] [--title T] [--owner O] [--pr P] [--next N] [--worktree W] [--branch B] [--task URL] [--task-ref REF] [--fill] [--if-task-ref REF] [--progress N/M] [--stages S] [--priority N|none] [--request-from R] [--request-to R] [--detail D ...]
+  board.ts set <id> [<status>] [--title T] [--owner O] [--pr P] [--next N] [--worktree W] [--branch B] [--task URL] [--task-ref REF] [--fill] [--if-task-ref REF] [--progress N/M] [--stages S] [--priority N|none] [--request-from R] [--request-to R] [--issue URL] [--claim 글] [--handoff 번호] [--detail D ...]
+  (--issue 는 GitHub 이슈 주소, --claim 은 맡은 쪽 표시, --handoff 는 맥 사이 인계 번호다. del --if-handoff 번호 는 그 번호일 때만 지운다)
   --priority 는 양의 정수다. none 을 주면 지운다.
   (--stages 는 사건과 단계 번호의 짝이다. 「pr=1,merge=2,deploy=3,release=4」. orch 가 쓴다)
   (--worktree 는 그 항목을 맡은 worker 의 워크트리 이름이다. 창이 그 worker 상태를 항목 아래에 붙인다)
@@ -379,6 +384,7 @@ type Args = {
   report?: string
   featureReport?: boolean
   ifRev?: string
+  ifHandoff?: string
   createOnly?: boolean
   event?: string
   condition?: string
@@ -425,6 +431,10 @@ function parse(argv: string[]): Args | 'help' {
     'feature-repo': { type: 'string' },
     'request-from': { type: 'string' },
     'request-to': { type: 'string' },
+    issue: { type: 'string' },
+    claim: { type: 'string' },
+    handoff: { type: 'string' },
+    'if-handoff': { type: 'string' },
     'feature-steps': { type: 'string' },
     'todo-steps': { type: 'string' },
     'feature-stage': { type: 'string', multiple: true },
@@ -492,6 +502,7 @@ function parse(argv: string[]): Args | 'help' {
   if (values.auto !== undefined && values['auto-extend'] !== undefined) throw new Error('--auto 와 --auto-extend 는 함께 쓰지 않는다')
   if (autoValue !== undefined && (!AUTO_FLAG.test(autoValue) || ['undo', 'del', 'del-done', 'clear-done', 'list', 'steps', 'view', 'get', 'item', 'items'].includes(cmd))) throw new Error('--auto, --auto-extend 는 쓰기 명령에 <merge|link|check>:<PR> 로 준다')
   if (cmd === 'undo' && !id) throw new Error('undo 에는 id 가 필요하다')
+  if (values['if-handoff'] !== undefined && (cmd !== 'del' || values.exact)) throw new Error('--if-handoff 는 del 에만 쓴다')
   if (values['if-rev'] !== undefined && !['set', 'feature-advance'].includes(cmd)) throw new Error('--if-rev 는 set, feature-advance 에만 쓴다')
   if (values.event !== undefined && !['step-edit', 'step-add'].includes(cmd)) throw new Error('--event 는 step-edit, step-add 에만 쓴다')
   if (cmd === 'get') {
@@ -506,7 +517,7 @@ function parse(argv: string[]): Args | 'help' {
   const fields: Args['fields'] = {}
   for (const key of FIELDS) if (values[key] !== undefined) fields[key] = values[key]
   const auto = autoValue === undefined ? undefined : { kind: AUTO_FLAG.exec(autoValue)![1], pr: AUTO_FLAG.exec(autoValue)![2], extend: values['auto-extend'] !== undefined }
-  return { auto, cmd, id, status: values.status ?? status, text, featureSteps: values['feature-steps'], todoSteps: values['todo-steps'], featureStages: values['feature-stage'], advanceDone: values.done, advanceAdd: values.add, advanceFinal: values.final, report: values.report, featureReport: values['feature-report'], dispatch: values.dispatch, keepCurrent: values['keep-current'], keepDispatch: values['keep-dispatch'], clear: values.clear, run: values.run, expect: values.expect, fill: values.fill, ifTaskRef: values['if-task-ref'], undo: values.undo ?? false, exact: values.exact ?? false, all: values.all ?? false, except: values.except?.split(',').map((one) => one.trim()).filter(Boolean), ifRev: values['if-rev'], createOnly: values['create-only'], event: values.event, condition, fields, priority: values.priority, detail: values.detail, next: values.next, file: values.file }
+  return { auto, cmd, id, status: values.status ?? status, text, featureSteps: values['feature-steps'], todoSteps: values['todo-steps'], featureStages: values['feature-stage'], advanceDone: values.done, advanceAdd: values.add, advanceFinal: values.final, report: values.report, featureReport: values['feature-report'], dispatch: values.dispatch, keepCurrent: values['keep-current'], keepDispatch: values['keep-dispatch'], clear: values.clear, run: values.run, expect: values.expect, fill: values.fill, ifTaskRef: values['if-task-ref'], undo: values.undo ?? false, exact: values.exact ?? false, all: values.all ?? false, except: values.except?.split(',').map((one) => one.trim()).filter(Boolean), ifRev: values['if-rev'], ifHandoff: values['if-handoff'], createOnly: values['create-only'], event: values.event, condition, fields, priority: values.priority, detail: values.detail, next: values.next, file: values.file }
 }
 
 // pr 칸과 merged-pr 칸의 저장 값. PR 번호 하나면 숫자, 여럿이면 「492, 495」 문자열이다. PR 번호만 든 값이 아니면 그대로 둔다
@@ -554,7 +565,7 @@ function checkMark(check: StepCheck): string {
 }
 function itemObject(item: Item) {
   const result: Record<string, unknown> = {}
-  for (const key of ['id', 'title', 'status', 'owner', 'pr', 'merged-pr', 'branch', 'worktree', 'task', 'task-ref', 'stages', 'feature', 'feature-repo', 'request-from', 'request-to', 'feature-final-pr', 'feature-final-report', 'createdAt', 'stepAt', 'workers', 'checks']) {
+  for (const key of ['id', 'title', 'status', 'owner', 'pr', 'merged-pr', 'branch', 'worktree', 'task', 'task-ref', 'stages', 'feature', 'feature-repo', 'request-from', 'request-to', 'issue', 'claim', 'handoff', 'feature-final-pr', 'feature-final-report', 'createdAt', 'stepAt', 'workers', 'checks']) {
     if (key in item) result[key] = item[key]
   }
   if (isBoardPriority(item.priority)) result.priority = item.priority
@@ -1324,6 +1335,12 @@ function apply(a: Args, board: Board): boolean | View | { deleted: unknown[] } |
     return { deleted: [item.id] }
   }
   if (a.cmd === 'del') {
+    if (a.ifHandoff !== undefined) {
+      // 인계 정리: 확인한 인계 번호가 그대로인 항목만 지운다. 그 사이 다시 만든 항목은 남긴다
+      const item = find(board, id)
+      if (!item) throw new Refused(`항목이 없다: ${id}`)
+      if (item.handoff !== a.ifHandoff) throw new Refused(`${id} 의 인계 번호가 ${a.ifHandoff} 가 아니라 지우지 않았다(지금 ${typeof item.handoff === 'string' && item.handoff ? item.handoff : '없음'})`)
+    }
     board.items = board.items.filter((item) => item.id !== id)
     return true
   }
@@ -1348,6 +1365,8 @@ function apply(a: Args, board: Board): boolean | View | { deleted: unknown[] } |
   if (/\s/.test(a.fields['task-ref'] ?? '')) throw new Refused(`--task-ref 에는 공백을 쓰지 않는다: ${a.fields['task-ref']}`)
   const task = a.fields.task
   if (task && !/^https?:\/\//.test(task)) throw new Refused(`--task 는 http 나 https 로 시작하는 주소다: ${task}`)
+  const issue = a.fields.issue
+  if (issue && !ISSUE_URL.test(issue)) throw new Refused(`--issue 는 https://github.com/<owner>/<repo>/issues/<번호> 꼴이다: ${issue}`)
   const rawPriority = a.priority
   if (rawPriority === 'none') delete item.priority
   else if (rawPriority !== undefined) {

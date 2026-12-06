@@ -197,6 +197,9 @@ const ROWS: Row[] = [
   { group: 'board', verb: 'approval list', script: 'board/board-approval.ts', prepend: ['list'], context: ['repo'], usage: 'orch board approval list [--full]' },
   { group: 'board', verb: 'approval cancel', script: 'board/board-approval.ts', prepend: ['cancel'], context: ['repo'], usage: 'orch board approval cancel <id> [--reason <이유>]' },
   { group: 'board', verb: 'approval check', script: 'board/board-approval.ts', prepend: ['check'], context: ['repo'], usage: 'orch board approval check <id> [--version <버전>]' },
+  { group: 'board', verb: 'claim', script: 'board/board-claim.ts', prepend: ['claim'], context: ['repo'], usage: 'orch board claim <항목> [--check]' },
+  { group: 'board', verb: 'unclaim', script: 'board/board-claim.ts', prepend: ['unclaim'], context: ['repo'], usage: 'orch board unclaim <항목>' },
+  { group: 'board', verb: 'handoff', script: 'board/board-handoff.ts', context: ['repo', 'run'], usage: 'orch board handoff <항목> --on <환경> --summary <글> | orch board handoff --sync' },
   { group: 'board', verb: 'sync', script: 'board/board-sync.ts', context: ['repo'], legacy: { name: 'board-sync', flags: [] }, usage: 'orch board sync' },
   { group: 'board', verb: 'release', script: 'board/board-release.ts', context: ['repo'], legacy: { name: 'board-release', flags: [] }, usage: 'orch board release --pr <N>' },
   { group: 'board', verb: 'follow', script: 'board/board-follow.ts', context: ['repo', 'run'], usage: 'orch board follow [--dry-run] [--since <커밋>]' },
@@ -276,6 +279,9 @@ const ROWS: Row[] = [
   { group: 'status', verb: null, script: 'status/orch-status.ts', context: ['repo'], legacy: null, usage: 'orch status [--run <Run>]' },
   // ci. 저장소 문맥을 쓰지 않는다. 워크트리에서도 주 checkout 을 채워 지금 브랜치의 PR 과 worker 판별이 틀어진다(docs/features/orch-ci-log/design.md)
   { group: 'ci', verb: 'log', script: 'ci/ci-log.ts', usage: 'orch ci log [<PR> | <job 주소>] [--job <job 번호>] [--rerun [--max-wait <초>]]' },
+  // worktree. 검증 하위 에이전트의 워크트리(worktree/verify-worktree.ts). 정리는 cleanup sweep 이 맡는다
+  { group: 'worktree', verb: 'verify-add', script: 'worktree/verify-worktree.ts', prepend: ['add'], context: ['repo'], usage: 'orch worktree verify-add --name <이름> --sha <커밋>' },
+  { group: 'worktree', verb: 'verify-remove', script: 'worktree/verify-worktree.ts', prepend: ['remove'], context: ['repo'], usage: 'orch worktree verify-remove --name <이름>' },
   // slot
   { group: 'slot', verb: 'heavy', script: 'slot/heavy-slot.ts', passthrough: true, legacy: { name: 'heavy-slot', flags: [] }, usage: 'orch slot heavy -- <명령>' },
   { group: 'slot', verb: 'mem', script: 'slot/mem-gate.ts', passthrough: true, legacy: { name: 'mem-gate', flags: [] }, usage: 'orch slot mem -- <명령>' },

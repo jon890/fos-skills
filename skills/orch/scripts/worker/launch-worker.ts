@@ -179,7 +179,11 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { registerBoard } from '../lib/board.ts'
+import { readBoard, registerBoard } from '../lib/board.ts'
+import { boardPath } from '../lib/board-file.ts'
+import { startCheck, syncClaim } from '../lib/claims.ts'
+import { locked } from '../lib/flock.ts'
+import { activeHandoff, lockFile } from '../lib/handoff-records.ts'
 import { expandArgs } from '../lib/args.ts'
 import { ConfigError, loadConfig, REVIEW_KEYS, section, WORKER_KEYS } from '../lib/config.ts'
 import { fire } from '../lib/events.ts'
@@ -512,8 +516,43 @@ function loopSource(a: Args, specPath: string): string[] {
   return branch ? ['--spec-ref', `origin/${branch}`] : []
 }
 
+// 지시서의 보드 항목이 이슈를 연결했으면 맡음을 판정하고 보드의 맡은 쪽 표시를 이슈에 맞춘다. 시작을 막을 이유가 있으면 그 글, 없으면 null.
+// 인계 송신과 같은 잠금(lib/handoff-records.ts 의 lockFile) 안에서 판정한다. 보드를 읽지 못하면 이슈를 알 수 없어 경고하고 지금처럼 시작한다
+export async function claimStartRefusal(repo: string, id: string | undefined): Promise<string | null> {
+  if (!id) return null
+  const board = boardPath(repo)
+  const read = () => readBoard(board).find((row) => row.id === id) as Record<string, unknown> | undefined
+  let item: Record<string, unknown> | undefined
+  try {
+    item = read()
+  } catch (e) {
+    err(`경고: 보드를 읽지 못해 맡음 확인 없이 시작한다: ${(e as Error).message}`)
+    return null
+  }
+  if (!item?.issue) return null
+  return locked(lockFile(repo), () => {
+    const now = read() ?? item!
+    let active: string | null
+    try {
+      active = activeHandoff(repo, id, now.issue)
+    } catch (e) {
+      return `${id} 의 인계 기록을 읽지 못해 시작하지 않는다: ${(e as Error).message}`
+    }
+    const verdict = startCheck(repo, now, active)
+    if (verdict.state) {
+      try {
+        for (const line of syncClaim(board, id, now, verdict.state)) out(line)
+      } catch (e) {
+        err(`경고: ${(e as Error).message}`)
+      }
+    }
+    return verdict.ok ? null : verdict.reason
+  })
+}
+
 // spec-lint 의 막을 발견 가운데 「보드」 줄. 막을 발견을 먼저 내고 경고를 뒤에 내므로, stderr 요약의 막을 발견 수만큼 앞줄만 본다.
 // 요약이 없으면(가짜 spec-lint) 모든 줄을 본다. 「보드」 경고(id 뒤 설명)는 막을 발견 뒤에 나와 세지 않는다
+
 export function boardFindings(stdout: string, stderr: string): string[] {
   const rows = stdout.split('\n').filter((line) => line.trim())
   const count = stderr.match(/spec-lint: 막을 발견 (\d+)건/)?.[1]
@@ -1212,6 +1251,13 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     if (alternation) out(`LAUNCH-EFFECTIVE ${JSON.stringify({ ...candidateOf(passthru), alternation, ...(limitOverride ? { candidateOverride: limitOverride } : {}), ...(generation ? { generation } : {}) })}`)
     out('PREFLIGHT-OK')
     return 0
+  }
+
+  // 이슈를 연결한 항목은 이 맥이 맡았을 때만 시작한다(lib/claims.ts, docs/features/multi-mac/design.md). 실행 자리와 번호 예약 전에 본다
+  const claimRefusal = await claimStartRefusal(a.repo || mainCheckout(realPath(a.worktree.replace(/^path:/, ''))), boardIdOf(readFileSync(a.spec, 'utf8'))?.id)
+  if (claimRefusal) {
+    out(`CLAIM-REFUSED ${claimRefusal}`)
+    return 1
   }
 
   // 머리 주석의 「1-1-1」. 번호 예약과 워크트리를 만들기 전에 본다
