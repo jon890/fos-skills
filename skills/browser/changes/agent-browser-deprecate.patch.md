@@ -1,1 +1,0 @@
-- agent-browser 백엔드를 더 이상 관리하지 않는다고 표시한다. 고르면 stderr 에 경고를 내고, doctor 와 README 와 설정 예시에 같은 표시를 붙이고 ego lite 를 권한다.
