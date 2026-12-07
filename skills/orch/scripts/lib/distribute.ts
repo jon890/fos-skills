@@ -1,0 +1,455 @@
+// 이 맥에서 오래 기다린 기능을 다른 인스턴스의 코디네이터에게 넘긴다. 상주 루프의 분배 단계(loop/steps/distribute.ts)가 틱마다 부른다.
+// 설계: docs/features/instance-distribution/design.md 「대기 목록과 분배 판단」, 「넘김 장부」, 「다시 보내기와 기록 잠금」. 판단은 core/distribute.ts 가 한다.
+//
+// distributeTick 의 순서
+//   1. 넘김 장부 끝내기(closeLedgerRows). 분배를 끈 저장소의 루프도 한다. 머신에서 CHECK_MS 에 한 번만 돈다.
+//   2. 분배 설정을 읽는다. 저장소 설정 distribute.enabled 가 참이 아니면 여기서 끝낸다. 설정이 틀리면 그 절만 쓰지 않고 이유를 한 번 알린다.
+//   3. 받은편지함의 인계를 처리한다(board-handoff 의 --sync 와 같은 함수). 받은 기능과 원본 정리를 알린다.
+//   4. 루프가 넘긴 인계(auto)에 회신이 없으면 30분 뒤 한 번 다시 보내고, 다시 30분 뒤 한 번 알린다.
+//   5. 장부를 새로 만든 뒤 처음이면 이 저장소의 보낸 기록으로 줄을 다시 만든다.
+//   6. 대기 목록 재시도 잠금(launch-wait-replay.lock)을 잡고, 대기 시간을 넘긴 기능을 등록 순서로 본다. 한 틱에 한 기능만 넘긴다.
+//      넘기지 못한 이유는 대기 항목의 distributeNote 에 적고, 이유(첫 낱말)가 바뀌었을 때만 알린다.
+// 넘기는 순서: 장부에 예약 → 이슈가 없으면 만들고 맡는다 → 인계 송신 → 인계 기록이 남았으면 그 기능의 대기 항목을 지운다.
+//   기록이 남기 전에 실패하면 예약을 지우고 대기 항목을 둔다. 기록이 남은 뒤의 실패는 4 의 다시 보내기가 이어 간다.
+// 잠금 순서: 대기 목록 재시도 잠금 → 저장소 인계 잠금 → 머신 장부 잠금. 장부 잠금을 쥔 채로 GitHub 나 다른 잠금을 부르지 않는다.
+// 돌려주는 값은 주 Run 에 보낼 알림(kind 와 글)이다. 보내기는 단계가 한다.
+//   DISTRIBUTED <항목> <인스턴스 id> <인계 번호>, DISTRIBUTE-HELD <항목|대기 id> <이유 낱말> <글>, DISTRIBUTE-CONFIG <글>,
+//   DISTRIBUTE-RESENT <항목> <인계 번호>, DISTRIBUTE-NO-REPLY <항목> <인계 번호> <글>, HANDOFF-RECEIVED/HANDOFF-DONE(인계 명령의 줄 그대로)
+
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { captured, handoffCommit, handoffEnv, Refused, sendHandoff, syncHandoffs, type Env } from '../board/board-handoff.ts'
+import { boardWorkerRows } from '../core/board-workers.ts'
+import {
+  candidates, decided, dueFeatures, eligibility, hasDesignSection, pickInstance, repoDistribute, retryAction, specConfirmed, summaryHead, summaryText,
+  type Facts, type Instance, type MachineDistribute, type Refusal, type Waiting,
+} from '../core/distribute.ts'
+import { specGoal } from '../core/issue-text.ts'
+import { boardPath } from './board-file.ts'
+import { readBoard } from './board.ts'
+import { claimContext, ClaimError, parseIssueUrl, readClaims, sameSide } from './claims.ts'
+import { readConfigFile } from './config.ts'
+import { locked } from './flock.ts'
+import { gh } from './gh.ts'
+import { git } from './git.ts'
+import { dropReservation, editLedger, endByHandoff, openCounts, openRow, openRows, readLedger, recordSend, RESERVE_STALE_MS, type EndReason, type LedgerRow } from './handoff-ledger.ts'
+import { activeHandoff, lockFile, readRecord, readRecords, recordedAtOf, SUMMARY_MAX, summaryProblem, writeRecord, type HandoffRecord } from './handoff-records.ts'
+import { ensureIssueForDistribution, featureRepoOf, repoKey } from './issues.ts'
+import { dropLaunchWaitsOfItem, editLaunchWaits, launchWaits } from './launch-queue.ts'
+import { distributeSettings } from './machine-config.ts'
+import { agentOf } from './multi-mac/orca-wrapper.ts'
+import { allowedPeers, judgeOrca, loadMachinePolicy, loadRepoConfig, orcaCall, repoConfigPath, repoIdentity, type RepoPeer } from './multi-mac-policy.ts'
+import { ensure, pathOf } from './paths.ts'
+import { acquireQueueLock, releaseQueueLock } from './queue-lock.ts'
+import { defaultBranch } from './test-times.ts'
+
+export type Notice = { kind: string; text: string }
+export type Deps = { now?: () => number }
+
+// 머신에서 장부 끝내기 조회를 하는 가장 짧은 간격. 저장소 여럿의 루프가 같은 틱에 겹쳐 조회하지 않게 한다
+export const CHECK_MS = 60_000
+
+const words = (...xs: string[]) => xs.map((text) => ({ text, dynamic: false }))
+const oneLine = (e: unknown) => String(e instanceof Error ? e.message : e).replace(/\s*\n\s*/g, ' ').trim()
+
+// ---- 저장소마다 기억하는 값 ----------------------------------------------------------------------------
+
+// <state>/distribute.json = { configNote?: 마지막으로 알린 설정 문제, ledger?: 줄을 다시 만든 장부의 id }
+type Memo = { configNote?: string; ledger?: string }
+
+function memoFile(repo: string): string {
+  return join(pathOf('state', repo), 'distribute.json')
+}
+
+function readMemo(repo: string): Memo {
+  try {
+    const data = JSON.parse(readFileSync(memoFile(repo), 'utf8')) as Memo
+    return data && typeof data === 'object' ? data : {}
+  } catch {
+    return {}
+  }
+}
+
+function writeMemo(repo: string, patch: Memo): void {
+  ensure('state', repo)
+  writeFileSync(memoFile(repo), JSON.stringify({ ...readMemo(repo), ...patch }) + '\n')
+}
+
+// ---- 설정 -----------------------------------------------------------------------------------------------
+
+export type Plan =
+  | { state: 'off' }
+  | { state: 'problem'; text: string }
+  | { state: 'on'; machine: MachineDistribute; list: Instance[]; dropped: Array<{ id: string; why: string }>; peers: RepoPeer[] }
+
+// 분배 설정과 경계 설정을 읽어 후보 인스턴스를 정한다. 틀린 설정은 problem 으로 돌려준다(그 절만 쓰지 않는다)
+export function distributePlan(repo: string): Plan {
+  const file = readConfigFile(repo)
+  if (file.error) return { state: 'off' }
+  const body = file.value && typeof file.value === 'object' ? (file.value as Record<string, unknown>).distribute : undefined
+  const mine = repoDistribute(body)
+  if (mine.problems.length > 0) return { state: 'problem', text: `저장소 설정이 틀려 분배하지 않는다: ${mine.problems.join('; ')}` }
+  if (!mine.value.enabled) return { state: 'off' }
+  let machine: MachineDistribute
+  try {
+    machine = distributeSettings()
+  } catch (e) {
+    return { state: 'problem', text: `머신 설정의 distribute 절이 틀려 분배하지 않는다: ${oneLine(e)}` }
+  }
+  if (machine.instances.length === 0) return { state: 'problem', text: '머신 설정 distribute.instances 가 비어 분배하지 않는다. orch config --machine 으로 넘길 인스턴스를 적는다' }
+  const policy = loadMachinePolicy()
+  if (!policy.ok) return { state: 'problem', text: `머신 정책을 읽지 못해 분배하지 않는다: ${policy.error}` }
+  const config = loadRepoConfig(repoConfigPath(repo))
+  if (!config.ok) return { state: 'problem', text: `저장소 경계 설정을 읽지 못해 분배하지 않는다: ${config.error}` }
+  const identity = repoIdentity(repo)
+  if (!identity) return { state: 'problem', text: 'origin 이 GitHub 저장소가 아니라 분배하지 않는다' }
+  const picked = candidates({ machine: machine.instances, picked: mine.value.instances, allowed: allowedPeers(policy.value, identity), registered: config.value.peers.map((p) => p.id) })
+  // 경계 판정을 먼저 불러 본다. 거절하는 상대는 후보에서 빼고 그 이유를 그대로 알린다
+  const ctx = { cwd: repo, agent: agentOf(process.env), policy, repoConfig: config }
+  const list: Instance[] = []
+  for (const row of picked.list) {
+    const peer = config.value.peers.find((p) => p.id === row.id)!
+    const verdict = judgeOrca(orcaCall(words('orchestration', 'send', '--on', peer.environment, '--to', peer.coordinator, '--subject', '분배', '--body', '분배')), ctx)
+    if (verdict.allow) list.push(row)
+    else picked.dropped.push({ id: row.id, why: verdict.reason })
+  }
+  return { state: 'on', machine, list, dropped: picked.dropped, peers: config.value.peers }
+}
+
+// ---- 넘김 장부 끝내기 ------------------------------------------------------------------------------------
+
+function issueClosed(repo: string, url: string): boolean | null {
+  const issue = parseIssueUrl(url)
+  if (!issue) return null
+  const done = gh(['api', `repos/${issue.repo}/issues/${issue.number}`], { cwd: repo })
+  if (done.code !== 0) return null
+  try {
+    return (JSON.parse(done.stdout) as { state?: unknown }).state === 'closed'
+  } catch {
+    return null
+  }
+}
+
+function records(repo: string): HandoffRecord[] | null {
+  if (!existsSync(repo)) return null
+  try {
+    return readRecords(repo)
+  } catch {
+    return null
+  }
+}
+
+// 끝나지 않은 줄을 본다. 이슈가 닫혔거나, 기능이 되돌아왔거나, 인계 기록이 사라졌으면 끝낸다. 오래된 예약은 지운다. 끝낸 줄 수를 돌려준다
+export function closeLedgerRows(now: number): number {
+  const before = readLedger()
+  if (openRows(before).length === 0) return 0
+  if (before.checkedAt && now - Date.parse(before.checkedAt) < CHECK_MS) return 0
+  // 다른 저장소의 루프가 먼저 잡았으면 건너뛴다. 조회는 잠금 밖에서 한다
+  const mine = editLedger((ledger) => {
+    if (ledger.checkedAt && now - Date.parse(ledger.checkedAt) < CHECK_MS) return false
+    ledger.checkedAt = new Date(now).toISOString()
+    return true
+  })
+  if (!mine) return 0
+  const ends: Array<{ handoff: string; reason: EndReason }> = []
+  const stale: LedgerRow[] = []
+  for (const row of openRows(readLedger())) {
+    const list = records(row.repo)
+    if (list === null) continue
+    if (!row.handoff) {
+      const hasRecord = list.some((r) => r.role === 'send' && r.item === row.item && r.state !== 'done')
+      if (!hasRecord && now - Date.parse(row.recordedAt) >= RESERVE_STALE_MS) stale.push(row)
+      continue
+    }
+    const record = list.find((r) => r.id === row.handoff)
+    if (!record) ends.push({ handoff: row.handoff, reason: 'record-gone' })
+    else if (list.some((r) => r.role === 'receive' && r.returned && r.issue === record.issue && recordedAtOf(r) > Date.parse(row.recordedAt))) ends.push({ handoff: row.handoff, reason: 'returned' })
+    else if (row.issue && issueClosed(row.repo, row.issue) === true) ends.push({ handoff: row.handoff, reason: 'issue-closed' })
+  }
+  for (const end of ends) endByHandoff(end.handoff, end.reason, new Date(now))
+  if (stale.length > 0) {
+    editLedger((ledger) => {
+      for (const gone of stale) {
+        const at = ledger.rows.findIndex((r) => !r.endedAt && !r.handoff && r.repo === gone.repo && r.item === gone.item)
+        if (at >= 0) ledger.rows.splice(at, 1)
+      }
+    })
+  }
+  return ends.length + stale.length
+}
+
+// 장부를 잃고 새로 만든 뒤 처음이면 이 저장소의 보낸 기록으로 줄을 다시 만든다. 이미 끝난 기능은 다음 끝내기 조회가 이슈 상태로 다시 끝낸다
+export function rebuildLedger(repo: string): void {
+  const sends = readRecords(repo).filter((r) => r.role === 'send' && r.state !== 'preparing' && r.issue)
+  const ledger = readLedger()
+  const memo = readMemo(repo)
+  const fresh = !ledger.id || memo.ledger !== ledger.id
+  for (const record of sends) {
+    // 끝나지 않은 인계는 늘 맞춘다. 회신까지 끝난 인계는 장부가 바뀌었을 때만 다시 넣는다
+    if (record.state === 'done' && !fresh) continue
+    if (ledger.rows.some((row) => row.handoff === record.id)) continue
+    recordSend({ instance: record.peer.id, repo: repoKey(repo), item: record.item, issue: record.issue, handoff: record.id, recordedAt: new Date(recordedAtOf(record)).toISOString() })
+  }
+  const id = readLedger().id
+  if (id && memo.ledger !== id) writeMemo(repo, { ledger: id })
+}
+
+// ---- 인계 이어 가기 --------------------------------------------------------------------------------------
+
+async function syncInbox(env: Env, run: string, notices: Notice[], log: (line: string) => void): Promise<void> {
+  const done = await locked(lockFile(env.repo), () => captured(() => syncHandoffs(env, run)))
+  for (const line of done.lines) {
+    log(line)
+    const at = line.indexOf(' ')
+    const kind = at > 0 ? line.slice(0, at) : line
+    if (kind === 'HANDOFF-RECEIVED' || kind === 'HANDOFF-DONE') notices.push({ kind, text: line.slice(at + 1) })
+  }
+}
+
+// 루프가 넘긴 인계에 회신이 없으면 한 번 다시 보내고, 그래도 없으면 한 번 알린다. 시각 칸은 저장소 인계 잠금 안에서 다시 읽고 고친다
+async function retrySends(env: Env, now: number, notices: Notice[], log: (line: string) => void): Promise<void> {
+  const time = (value: string | undefined) => (value ? Date.parse(value) : null)
+  const due = (record: HandoffRecord) => record.role !== 'send' || record.state === 'preparing' ? null
+    : retryAction({ auto: record.auto === true, done: record.state === 'done', recordedAt: recordedAtOf(record), retriedAt: time(record.retriedAt), noticedAt: time(record.noticedAt) }, now)
+  for (const seen of readRecords(env.repo)) {
+    if (!due(seen)) continue
+    await locked(lockFile(env.repo), () => {
+      const record = readRecord(env.repo, seen.id)
+      const action = record ? due(record) : null
+      if (!record || !action) return
+      const stamp = new Date(now).toISOString()
+      if (action === 'notice') {
+        record.noticedAt = stamp
+        writeRecord(env.repo, record)
+        notices.push({ kind: 'DISTRIBUTE-NO-REPLY', text: `${record.item} ${record.id} ${record.peer.environment} 가 다시 보낸 인계에도 회신하지 않았다. 자동으로 풀지 않는다. 상대 코디네이터를 확인한다` })
+        return
+      }
+      record.retriedAt = stamp
+      writeRecord(env.repo, record)
+      try {
+        const sent = captured(() => sendHandoff(env, record.item, record.peer.id, undefined, { auto: true }))
+        for (const line of sent.lines) log(line)
+        const failed = sent.lines.find((line) => line.startsWith('HANDOFF-REFUSED '))
+        notices.push({ kind: 'DISTRIBUTE-RESENT', text: `${record.item} ${record.id}${failed ? ` 다시 보내지 못했다: ${failed.slice('HANDOFF-REFUSED '.length)}` : ' 회신이 없어 같은 인계를 다시 보냈다'}` })
+      } catch (e) {
+        if (!(e instanceof Refused) && !(e instanceof ClaimError)) throw e
+        notices.push({ kind: 'DISTRIBUTE-RESENT', text: `${record.item} ${record.id} 다시 보내지 못했다: ${oneLine(e)}` })
+      }
+    })
+  }
+}
+
+// ---- 기다리는 기능 넘기기 --------------------------------------------------------------------------------
+
+type Item = Record<string, unknown>
+
+function dirty(repo: string, item: Item, waiting: Waiting): boolean {
+  const paths = new Set<string>()
+  for (const row of boardWorkerRows(item)) paths.add(row.worktree)
+  for (const row of waiting.rows) if (row.worktree) paths.add(row.worktree)
+  for (const dir of paths) {
+    if (!existsSync(dir)) continue
+    const status = git(dir, ['status', '--porcelain'])
+    if (status.code !== 0 || status.stdout.trim()) return true
+  }
+  return false
+}
+
+function factsOf(repo: string, id: string, item: Item, waiting: Waiting): Facts {
+  const issue = typeof item.issue === 'string' && item.issue ? item.issue : null
+  let holder: Facts['holder'] = 'none'
+  if (issue) {
+    const ctx = claimContext(repo, issue)
+    const { state } = readClaims(ctx)
+    holder = state.pending ? 'other' : !state.holder ? 'none' : sameSide(state.holder, { login: ctx.login, mac: ctx.self.id }) ? 'self' : 'other'
+  }
+  return {
+    working: boardWorkerRows(item).some((row) => row.status === 'working'),
+    dirty: dirty(repo, item, waiting),
+    received: issue ? readRecords(repo).filter((r) => r.role === 'receive' && r.issue === issue).map((r) => ({ returned: r.returned === true, at: recordedAtOf(r) })) : [],
+    holder,
+    handoff: activeHandoff(repo, id, issue ?? undefined),
+  }
+}
+
+// 기준 브랜치의 기능 스펙. 로컬 워크트리의 문서는 보지 않는다. 받는 쪽도 같은 기준 브랜치에서 읽기 때문이다
+function baseSpec(repo: string, item: Item): { text: string | null; hasDesign: boolean } {
+  const folder = typeof item.feature === 'string' ? item.feature.replace(/\/+$/, '') : ''
+  if (!folder) return { text: null, hasDesign: false }
+  const featureRepo = featureRepoOf(repo, item)
+  const base = `origin/${defaultBranch(featureRepo)}`
+  const spec = git(featureRepo, ['show', `${base}:${folder}/spec.md`])
+  if (spec.code !== 0) return { text: null, hasDesign: false }
+  const design = git(featureRepo, ['cat-file', '-e', `${base}:${folder}/design.md`])
+  return { text: spec.stdout, hasDesign: design.code === 0 || hasDesignSection(spec.stdout) }
+}
+
+// 세기, 고르기, 예약을 머신 공용 잠금 안에서 한다. 두 저장소의 루프가 같은 인스턴스를 함께 골라도 상한을 넘지 않는다.
+// 같은 기능의 예약이 남아 있으면 그 인스턴스를 그대로 쓴다(이슈를 만든 뒤 송신 전에 멈춘 틱을 이어 간다)
+export function reserveInstance(list: Instance[], key: string, item: string, isDecided: boolean, now: number): { instance: Instance } | Refusal {
+  return editLedger((ledger) => {
+    const mine = openRow(ledger, key, item)
+    if (mine?.handoff) return { reason: 'handoff', text: `넘김 장부에 인계 ${mine.handoff} 가 끝나지 않았다` }
+    if (mine) {
+      const same = list.find((row) => row.id === mine.instance)
+      if (same) return { instance: same }
+      ledger.rows.splice(ledger.rows.indexOf(mine), 1)
+    }
+    const choice = pickInstance(list, openCounts(ledger), isDecided)
+    if ('instance' in choice) ledger.rows.push({ instance: choice.instance.id, repo: key, item, recordedAt: new Date(now).toISOString() })
+    return choice
+  })
+}
+
+type Attempt = { sent: true; notice: Notice } | { sent: false; refusal: Refusal }
+
+async function handOver(env: Env, plan: Extract<Plan, { state: 'on' }>, waiting: Waiting, now: number, log: (line: string) => void): Promise<Attempt> {
+  const repo = env.repo
+  const held = (reason: string, text: string): Attempt => ({ sent: false, refusal: { reason, text } })
+  const id = waiting.item
+  const item = id ? readBoard(env.board).find((row) => row.id === id) as Item | undefined : undefined
+  if (!id || !item) return { sent: false, refusal: eligibility({ ...waiting, item: null }, { working: false, dirty: false, received: [], holder: 'none', handoff: null })! }
+  let facts: Facts
+  try {
+    facts = factsOf(repo, id, item, waiting)
+  } catch (e) {
+    return held('issue', `이슈의 맡은 쪽을 확인하지 못했다: ${oneLine(e)}`)
+  }
+  const refusal = eligibility(waiting, facts)
+  if (refusal) return { sent: false, refusal }
+  try {
+    handoffCommit(repo, typeof item.branch === 'string' ? item.branch : '')
+  } catch (e) {
+    if (!(e instanceof Refused) && !(e instanceof ClaimError)) throw e
+    return held('unpushed', oneLine(e))
+  }
+  // 기준 브랜치의 스펙은 요약의 목표 문장과, 사람 없는 인스턴스가 받을 수 있는지(REQ18)에 쓴다
+  const spec = baseSpec(repo, item)
+  const stage = waiting.rows.find((row) => row.stage)?.stage ?? null
+  const isDecided = plan.list.some((row) => row.unattended) && decided({ stage, specConfirmed: spec.text !== null && specConfirmed(spec.text), hasDesign: spec.hasDesign })
+  const key = repoKey(repo)
+  const picked = reserveInstance(plan.list, key, id, isDecided, now)
+  if (!('instance' in picked)) return { sent: false, refusal: picked }
+  const instance = picked.instance
+  let recorded = false
+  try {
+    const issue = await ensureIssueForDistribution(repo, id)
+    for (const line of issue.lines) log(line)
+    if (!issue.ok || !issue.issue) return held('issue', issue.lines.join(' | ') || '이슈를 만들거나 맡지 못했다')
+    editLedger((ledger) => {
+      const row = openRow(ledger, key, id)
+      if (row) row.issue = issue.issue!
+    })
+    const head = summaryHead(Math.floor((now - waiting.registeredAt) / 60_000), stage)
+    const full = summaryText(head, spec.text ? specGoal(spec.text) : null, SUMMARY_MAX)
+    const summary = summaryProblem(full) ? head : full
+    const sent = await locked(lockFile(repo), () => captured(() => sendHandoff(env, id, instance.id, summary, { auto: true })))
+    for (const line of sent.lines) log(line)
+    recorded = sent.value.id !== null
+    const failed = sent.lines.find((line) => line.startsWith('HANDOFF-REFUSED '))
+    await dropLaunchWaitsOfItem(repo, id)
+    return { sent: true, notice: { kind: 'DISTRIBUTED', text: `${id} ${instance.id} ${sent.value.id}${failed ? ` 보내지 못해 30분 뒤 다시 보낸다: ${failed.slice('HANDOFF-REFUSED '.length)}` : ''}` } }
+  } catch (e) {
+    if (!(e instanceof Refused) && !(e instanceof ClaimError)) throw e
+    return held('handoff', `인계를 보내지 못했다: ${oneLine(e)}`)
+  } finally {
+    // 인계 기록이 남기 전에 끝났으면 예약을 지운다. 인계 번호가 채워진 줄은 지워지지 않는다
+    if (!recorded) dropReservation(key, id)
+  }
+}
+
+async function distributeWaiting(env: Env, plan: Extract<Plan, { state: 'on' }>, now: number, notices: Notice[], log: (line: string) => void): Promise<void> {
+  const repo = env.repo
+  if (launchWaits(repo).length === 0) return
+  // 대기 목록 재시도와 같은 잠금이다. 판단부터 대기 항목 삭제까지 쥐어, launch-queue 단계가 같은 항목을 동시에 띄우지 않는다
+  const lock = join(ensure('queue', repo), 'launch-wait-replay.lock')
+  const token = acquireQueueLock(lock)
+  if (!token) return
+  try {
+    for (const waiting of dueFeatures(launchWaits(repo), now, plan.machine.waitMin)) {
+      const attempt = await handOver(env, plan, waiting, now, log)
+      if (attempt.sent) {
+        notices.push(attempt.notice)
+        return
+      }
+      const { reason, text } = attempt.refusal
+      const note = `${reason} ${text}`
+      const ids = new Set(waiting.rows.map((row) => row.id))
+      const changed = waiting.rows.some((row) => (row.distributeNote ?? '').split(' ')[0] !== reason)
+      await editLaunchWaits(repo, (rows) => {
+        for (const row of rows) if (ids.has(row.id)) row.distributeNote = note
+      })
+      if (changed) notices.push({ kind: 'DISTRIBUTE-HELD', text: `${waiting.item ?? waiting.rows[0].id} ${note}` })
+    }
+  } finally {
+    releaseQueueLock(lock, token)
+  }
+}
+
+// ---- 틱 --------------------------------------------------------------------------------------------------
+
+export async function distributeTick(repo: string, run: string, deps: Deps = {}, log: (line: string) => void = () => {}): Promise<Notice[]> {
+  const now = (deps.now ?? Date.now)()
+  const notices: Notice[] = []
+  closeLedgerRows(now)
+  const plan = distributePlan(repo)
+  // 같은 설정 문제는 한 번만 알린다. 문제가 풀리면 기억을 지워 다음 문제를 다시 알린다
+  const memo = readMemo(repo)
+  const dropped = plan.state === 'on' ? plan.dropped.map((row) => `${row.id}: ${row.why}`).join(' | ') : ''
+  const configNote = plan.state === 'problem' ? plan.text : dropped ? `후보에서 뺀 인스턴스가 있다. ${dropped}` : ''
+  if ((memo.configNote ?? '') !== configNote) {
+    writeMemo(repo, { configNote })
+    if (configNote) notices.push({ kind: 'DISTRIBUTE-CONFIG', text: configNote })
+  }
+  if (plan.state !== 'on') return notices
+  let env: Env
+  try {
+    env = handoffEnv(repo, boardPath(repo))
+  } catch (e) {
+    if (!(e instanceof Refused) && !(e instanceof ClaimError)) throw e
+    notices.push({ kind: 'DISTRIBUTE-CONFIG', text: oneLine(e) })
+    return notices
+  }
+  await syncInbox(env, run, notices, log)
+  await retrySends(env, now, notices, log)
+  rebuildLedger(repo)
+  await distributeWaiting(env, plan, now, notices, log)
+  return notices
+}
+
+// ---- 상태 -------------------------------------------------------------------------------------------------
+
+export type InstanceStatus = { id: string; open: number; max: number | null; rows: Array<LedgerRow & { replied: boolean | null }> }
+
+// 인스턴스마다 넘겨 두고 끝나지 않은 기능. 머신 설정에 없는 인스턴스로 넘긴 기능도 보인다(max 는 null)
+export function distributeStatus(): { instances: InstanceStatus[]; problem: string | null } {
+  let machine: Instance[] = []
+  let problem: string | null = null
+  try {
+    machine = distributeSettings().instances
+  } catch (e) {
+    problem = oneLine(e)
+  }
+  const rows = openRows(readLedger())
+  const ids = [...new Set([...machine.map((row) => row.id), ...rows.map((row) => row.instance)])]
+  const replied = (row: LedgerRow): boolean | null => {
+    if (!row.handoff) return false
+    const list = records(row.repo)
+    const record = list?.find((r) => r.id === row.handoff)
+    return record ? record.state === 'done' : null
+  }
+  return {
+    problem,
+    instances: ids.map((id) => {
+      const own = rows.filter((row) => row.instance === id)
+      return { id, open: own.length, max: machine.find((row) => row.id === id)?.max ?? null, rows: own.map((row) => ({ ...row, replied: replied(row) })) }
+    }),
+  }
+}
+
+// orch status 의 DISTRIBUTE 줄에 쓰는 글. 넘겨 둔 기능이 없으면 빈 문자열이다
+export function distributeSummary(): string {
+  const { instances } = distributeStatus()
+  const busy = instances.filter((row) => row.open > 0)
+  return busy.map((row) => `${row.id} ${row.open}/${row.max ?? '?'}`).join(', ')
+}

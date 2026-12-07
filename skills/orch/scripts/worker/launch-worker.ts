@@ -182,6 +182,7 @@ import { parseArgs } from 'node:util'
 import { artifactBoardId, readBoard, registerBoard } from '../lib/board.ts'
 import { boardPath } from '../lib/board-file.ts'
 import { startCheck, syncClaim } from '../lib/claims.ts'
+import { featureStageText } from '../core/feature-stages.ts'
 import { issueLine } from '../core/issue-text.ts'
 import { launchIssueInput, linkPreparedIssue, prepareIssue, type Prepared } from '../lib/issues.ts'
 import { locked } from '../lib/flock.ts'
@@ -226,7 +227,7 @@ import type { Candidate } from '../lib/spec.ts'
 import { reservedLine, reserveRequestsOf, withReservedBlock } from '../lib/spec-reserve.ts'
 import type { Reserved } from '../lib/spec-reserve.ts'
 import { noPrInstruction } from '../lib/completion.ts'
-import { artifactInstruction, autoStepNumberOf, boardIdOf, branchesOf, coordinatorCommandWarning, experimentOf, liveSpecPaths, SELECTION_FORMAT, selectionsOf, skipsPrReady } from '../lib/spec.ts'
+import { artifactInstruction, autoStepNumberOf, boardIdOf, branchesOf, coordinatorCommandWarning, experimentOf, featureStagesOf, liveSpecPaths, SELECTION_FORMAT, selectionsOf, skipsPrReady } from '../lib/spec.ts'
 import { recordStepLaunch } from '../lib/auto-advance.ts'
 import { workerSpecLine as copiedWorkerSpecLine } from '../lib/worker-spec-copy.ts'
 import { readSpecFrontmatter, specDiagnostics, specOutputPaths } from '../lib/spec-frontmatter.ts'
@@ -530,7 +531,15 @@ export async function claimStartRefusal(repo: string, id: string | undefined): P
     err(`경고: 보드를 읽지 못해 맡음 확인 없이 시작한다: ${(e as Error).message}`)
     return null
   }
-  if (!item?.issue) return null
+  if (!item?.issue) {
+    // 이슈가 없는 항목도 인계 준비 표시(preparing)는 있을 수 있다. 표시가 있는 동안 새 작업을 시작하지 않는다
+    try {
+      const active = activeHandoff(repo, id)
+      return active ? `${id} 는 맥 사이 인계(${active})를 준비하는 중이라 새 작업을 보류한다. 거두려면 orch board handoff ${id} --prepare --cancel` : null
+    } catch (e) {
+      return `${id} 의 인계 기록을 읽지 못해 시작하지 않는다: ${(e as Error).message}`
+    }
+  }
   return locked(lockFile(repo), () => {
     const now = read() ?? item!
     let active: string | null
@@ -1292,8 +1301,13 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     : !process.env.ORCA_PAIRING_CODE && (!process.env.ORCA_ENVIRONMENT || process.env.ORCA_ENVIRONMENT === 'local')
   let replayed = false
   if (local) {
+    // 분배(lib/distribute.ts)가 기다리는 기능을 알아보게 보드 항목과 첫 기능 단계를 함께 적는다. 읽지 못하면 적지 않는다(분배하지 않는다)
+    const waitItem = preparedIssue.item ?? boardIdOf(readFileSync(a.spec, 'utf8'))?.id
+    const waitStage = (() => { try { return featureStagesOf(readFileSync(a.spec, 'utf8'))?.[0] } catch { return undefined } })()
     const capacity = await admitLaunch(retryRepo, {
       command: 'launch', spec: realPath(a.spec), args: argv, cwd: process.cwd(),
+      ...(waitItem ? { item: waitItem } : {}),
+      ...(waitStage ? { stage: featureStageText(waitStage) } : {}),
       ...(a.worktree ? { worktree: realPath(a.worktree.replace(/^path:/, '')) } : {}),
       ...(reusedTerminal ? { reuseTerminal: reusedTerminal } : {}),
     })

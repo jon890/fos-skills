@@ -63,6 +63,22 @@ describe('worker 시작 전 맡음 확인', () => {
     assert.match((await refusal([claimMarker('jon890', ME)], { fail: ['/comments'] })).reason ?? '', /확인하지 못해 시작하지 않는다/)
   })
 
+  test('이슈가 없는 항목도 인계 준비 표시가 있으면 보류하고, 표시가 없으면 맡음 확인 없이 시작한다', async () => {
+    const e = claimFixture([], {}, { issue: undefined })
+    roots.push(e.root)
+    const saved = { ...process.env }
+    Object.assign(process.env, e.env)
+    delete process.env.ORCH_DIR
+    try {
+      assert.equal(await claimStartRefusal(e.repo, 'feat-a'), null)
+      writeRecord(e.repo, { version: 1, id: 'ho-20261207000000-abcd', role: 'send', state: 'preparing', issue: '', item: 'feat-a', peer: { id: PEER.id, environment: 'peer-mac', coordinator: 'term_peer' }, branch: '', commit: '', summary: '', messages: [], updatedAt: '' })
+      assert.match(await claimStartRefusal(e.repo, 'feat-a') ?? '', /인계\(ho-20261207000000-abcd\)를 준비하는 중이라 새 작업을 보류한다/)
+    } finally {
+      for (const key of Object.keys(process.env)) delete process.env[key]
+      Object.assign(process.env, saved)
+    }
+  })
+
   test('끝나지 않은 인계 기록이 있으면 이 맥이 맡았어도 보류한다', async () => {
     const e = claimFixture([claimMarker('jon890', ME)])
     roots.push(e.root)

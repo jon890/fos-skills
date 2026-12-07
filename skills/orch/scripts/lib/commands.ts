@@ -200,7 +200,7 @@ const ROWS: Row[] = [
   { group: 'board', verb: 'claim', script: 'board/board-claim.ts', prepend: ['claim'], context: ['repo'], usage: 'orch board claim <항목> [--check]' },
   { group: 'board', verb: 'unclaim', script: 'board/board-claim.ts', prepend: ['unclaim'], context: ['repo'], usage: 'orch board unclaim <항목>' },
   { group: 'board', verb: 'issue', script: 'board/board-issue.ts', context: ['repo'], usage: 'orch board issue <항목> [--attach <번호 또는 주소>]' },
-  { group: 'board', verb: 'handoff', script: 'board/board-handoff.ts', context: ['repo', 'run'], usage: 'orch board handoff <항목> --on <환경> --summary <글> | orch board handoff --sync' },
+  { group: 'board', verb: 'handoff', script: 'board/board-handoff.ts', context: ['repo', 'run'], usage: 'orch board handoff <항목> --on <환경> (--summary <글> | --prepare [--cancel]) | orch board handoff --sync' },
   { group: 'board', verb: 'sync', script: 'board/board-sync.ts', context: ['repo'], legacy: { name: 'board-sync', flags: [] }, usage: 'orch board sync' },
   { group: 'board', verb: 'release', script: 'board/board-release.ts', context: ['repo'], legacy: { name: 'board-release', flags: [] }, usage: 'orch board release --pr <N>' },
   { group: 'board', verb: 'follow', script: 'board/board-follow.ts', context: ['repo', 'run'], usage: 'orch board follow [--dry-run] [--since <커밋>]' },
@@ -257,6 +257,8 @@ const ROWS: Row[] = [
   { group: 'test-times', verb: 'record', script: 'test-times/orch-test-times.ts', prepend: ['record'], context: ['repo'], usage: 'orch test-times record (--probe | --source local --summary <파일> [--machine <JSON>] | --source ci --run-id <ID> --summary <파일>… [--format run-tests|junit])' },
   { group: 'test-times', verb: 'top', script: 'test-times/orch-test-times.ts', prepend: ['top'], context: ['repo'], usage: 'orch test-times top [--limit N]' },
   { group: 'test-times', verb: 'check', script: 'test-times/orch-test-times.ts', prepend: ['check'], context: ['repo'], usage: 'orch test-times check' },
+  // distribute. 다른 인스턴스로 넘겨 둔 기능(lib/distribute.ts). 넘기기 자체는 상주 루프가 한다
+  { group: 'distribute', verb: 'status', script: 'distribute/distribute-status.ts', legacy: null, usage: 'orch distribute status [--json]' },
   // spec
   { group: 'spec', verb: 'lint', script: 'spec/spec-lint.ts', context: ['repo'], legacy: { name: 'spec-lint', flags: [] }, usage: 'orch spec lint' },
   { group: 'spec', verb: 'review', script: 'spec/review-spec.ts', positional: { flag: '--pr', repeat: false, required: true, what: 'PR 번호' }, context: ['repo', 'specs-dir'], usage: 'orch spec review <PR> [--out <파일>] [--impl-agent claude|codex] [--review-worker] [--force]' },

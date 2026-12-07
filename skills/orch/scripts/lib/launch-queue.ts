@@ -1,6 +1,8 @@
 // 저장소마다 띄우기 요청을 등록 순서대로 보존한다. 목록 쓰기와 루프 재시도는 서로 다른 잠금을 쓴다.
 // 다시 시도하는 요청(REPLAY_ID)은 앞에 결과 없는 항목이 모두 다른 실행에 선점됐을 때만 띄운다. 루프가 한 틱에 여러 건을 차례로 띄울 수 있게 하려는 것이다.
 // 뜨지 못한 이유는 그 항목의 lastTry 에 남겨 맥 공용 차례 등록부(lib/launch-turn.ts)와 30분 대기 알림이 쓴다.
+// 분배(lib/distribute.ts)가 읽는 칸: item 은 띄우기가 찾은 보드 항목 id, stage 는 지시서의 첫 기능 단계다. 둘 다 없을 수 있다.
+//   distributeNote 는 분배 단계가 넘기지 못한 이유(core/distribute.ts 머리 주석의 낱말로 시작)를 적어, 이유가 바뀔 때만 알리는 데 쓴다.
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -23,6 +25,8 @@ export type LaunchRequest = {
   reuseTerminal?: string
   replaceTerminal?: string
   resumeDispatch?: string
+  item?: string
+  stage?: string
 }
 
 export type LaunchWait = LaunchRequest & {
@@ -34,6 +38,7 @@ export type LaunchWait = LaunchRequest & {
   claimedIdentity?: string
   outcome?: { kind: string; text: string }
   lastTry?: LastTry
+  distributeNote?: string
 }
 
 function list(file: string): LaunchWait[] {
@@ -43,6 +48,8 @@ function list(file: string): LaunchWait[] {
       row && typeof row.id === 'string' && (row.command === 'launch' || row.command === 'resume') &&
       typeof row.cwd === 'string' && Array.isArray(row.args) && row.args.every((arg: unknown) => typeof arg === 'string') &&
       (row.worktree === undefined || typeof row.worktree === 'string') &&
+      (row.item === undefined || typeof row.item === 'string') && (row.stage === undefined || typeof row.stage === 'string') &&
+      (row.distributeNote === undefined || typeof row.distributeNote === 'string') &&
       (row.spec === null || typeof row.spec === 'string') && Number.isFinite(row.registeredAt))) {
       throw new Error('띄우기 대기 목록 형식이 틀렸다')
     }
@@ -188,5 +195,19 @@ export async function dropLaunchWait(repo: string, id: string): Promise<boolean>
     if (at < 0) return false
     rows.splice(at, 1)
     return true
+  })
+}
+
+// 분배가 넘긴 기능의 대기 항목을 한 번에 지운다. 결과가 붙었거나 선점된 항목은 띄우기 쪽이 다루므로 두고, 지운 수를 돌려준다
+export async function dropLaunchWaitsOfItem(repo: string, item: string): Promise<number> {
+  return editLaunchWaits(repo, (rows) => {
+    let dropped = 0
+    for (let at = rows.length - 1; at >= 0; at--) {
+      const row = rows[at]
+      if (row.item !== item || row.outcome || row.claimedAt !== undefined) continue
+      rows.splice(at, 1)
+      dropped++
+    }
+    return dropped
   })
 }

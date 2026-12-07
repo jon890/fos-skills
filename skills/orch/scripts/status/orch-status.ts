@@ -23,6 +23,7 @@
 //     SKIP-WORKERS <Run> <이유>                       그 Run 의 worker 목록을 읽지 못했다
 //     BOARD doing=<수> decide=<수>                    보드 파일이 없으면 둘 다 0 이다
 //     SKIP-BOARD <이유>                               보드를 읽지 못했다
+//     DISTRIBUTE <넘김 인스턴스 id 수/상한, …>         이 맥이 다른 인스턴스로 넘겨 두고 끝나지 않은 기능이 있을 때만 낸다. 기능 목록은 orch distribute status
 //     SKIP-STAGES <이유>                              멈춘 단계를 판정하지 못했다
 //     STALLED …, STAGE …                              멈춘 worker 와 worker 없이 멈춘 보드 단계. 꼴은 stalled-workers 와 같다(lib/movement.ts 의 workerLine, stageLine)
 //
@@ -37,6 +38,7 @@ import { expandArgs } from '../lib/args.ts'
 import { followupLine, openFollowups } from '../core/followups.ts'
 import { loadFollowups } from '../lib/followups.ts'
 import { readBoard } from '../lib/board.ts'
+import { distributeSummary } from '../lib/distribute.ts'
 import { ConfigError, loadConfig, section } from '../lib/config.ts'
 import { FINISH_KEYS } from '../lib/finish-options.ts'
 import { real } from '../lib/fs.ts'
@@ -159,6 +161,11 @@ function main(argv: string[]): number {
     failed = true
     out(`SKIP-BOARD ${(e as Error).message.replace(/\s+/g, ' ')}`)
   }
+  // 넘김 장부는 잃어도 되는 값이라 읽지 못해도 실패로 보지 않는다
+  try {
+    const handed = distributeSummary()
+    if (handed) out(`DISTRIBUTE ${handed}`)
+  } catch { /* 장부나 머신 설정을 읽지 못했다 */ }
   for (const v of workers.verdicts) if (v.reason) out(workerLine(v))
   try {
     for (const s of collectStages(repo, workers.live, settings, now)) out(stageLine(s))
