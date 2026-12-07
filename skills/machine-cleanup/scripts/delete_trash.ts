@@ -64,7 +64,7 @@ export function recheck(item: Json, base: string): string | null {
   const id = entryId(path)
   if (id === null) return '이미 없다'
   if (id.dev !== item.dev || id.ino !== item.ino) return '조사 때와 다른 항목이다(같은 이름으로 다른 항목이 들어왔다)'
-  if (id.mtime_ms !== item.mtime_ms || id.birthtime_ms !== item.birthtime_ms) return '조사 뒤 항목이 바뀌었다(수정 시각이나 생성 시각이 다르다)'
+  if (id.mtime_ms !== item.mtime_ms || id.birthtime_ns !== item.birthtime_ns) return '조사 뒤 항목이 바뀌었다(수정 시각이나 생성 시각이 다르다)'
   return null
 }
 
@@ -99,7 +99,7 @@ export function main(argv: string[]): number {
     items = data.items
     // 삭제 전에 모든 항목을 검사한다. 하나라도 틀리면 아무것도 지우지 않고 입력 오류로 끝낸다
     const finite = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
-    if (typeof base !== 'string' || !Array.isArray(items) || items.some((i) => i === null || typeof i !== 'object' || typeof i.name !== 'string' || typeof i.dev !== 'string' || typeof i.ino !== 'string' || !finite(i.mtime_ms) || !finite(i.birthtime_ms) || (i.size_bytes !== undefined && i.size_bytes !== null && !finite(i.size_bytes)))) {
+    if (typeof base !== 'string' || !Array.isArray(items) || items.some((i) => i === null || typeof i !== 'object' || typeof i.name !== 'string' || typeof i.dev !== 'string' || typeof i.ino !== 'string' || !finite(i.mtime_ms) || typeof i.birthtime_ns !== 'string' || (i.size_bytes !== undefined && i.size_bytes !== null && !finite(i.size_bytes)))) {
       throw new Error('survey_system.ts --trash-json-out 형식이 아니다')
     }
     const bad = checkBase(base)

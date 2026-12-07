@@ -13,7 +13,7 @@ function setup() {
   // 조사 목록의 식별 값. survey_system.ts 가 쓰는 값과 같은 꼴이다
   const id = (path: string) => {
     const st = lstatSync(path, { bigint: true })
-    return { dev: String(st.dev), ino: String(st.ino), mtime_ms: Number(st.mtimeMs), birthtime_ms: Number(st.birthtimeMs) }
+    return { dev: String(st.dev), ino: String(st.ino), mtime_ms: Number(st.mtimeMs), birthtime_ns: String(st.birthtimeNs) }
   }
   // 휴지통 맨 위 항목 하나(파일)와 조사 목록의 항목
   const file = (name: string, body = 'x') => write(join(trash, name), body)
@@ -80,12 +80,15 @@ describe('지우기 직전 재확인', () => {
     const it = item('a.txt')
     // 복원한 뒤 같은 이름으로 다른 파일을 넣고 수정 시각을 원본에 맞춘다
     rmSync(path)
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30) // 커널 시각 해상도(수 ms)보다 길게 쉰다
     file('a.txt', 'another file')
     utimesSync(path, (it.mtime_ms + 0.5) / 1000, (it.mtime_ms + 0.5) / 1000) // 밀리초 한가운데로 맞춰 반올림 오차를 피한다
     assert.equal(id(path).mtime_ms, it.mtime_ms, '수정 시각은 같게 맞췄다')
     const done = run([it], ['--apply'])
     assert.equal(done.code, 0, done.stderr)
-    assert.ok(done.stdout.includes(`[유지]     1K  ${join(trash, 'a.txt')}  조사 때와 다른 항목이다`), done.stdout)
+    // 파일 시스템이 지운 inode 를 곧바로 다시 쓰면(리눅스 ext4 등) 생성 시각이 다른 것으로 가린다
+    assert.ok(done.stdout.includes('[유지]'), done.stdout)
+    assert.ok(done.stdout.includes('조사 때와 다른 항목이다') || done.stdout.includes('조사 뒤 항목이 바뀌었다'), done.stdout)
     assert.ok(existsSync(path), '승인받지 않은 파일은 지우지 않는다')
   })
 

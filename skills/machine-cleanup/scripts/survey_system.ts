@@ -420,14 +420,14 @@ export function isOrchCopy(name: string): boolean {
 }
 
 // dev, ino 는 같은 이름으로 복원하거나 복사한 다른 항목을 가르는 값이다. 수정 시각은 복사본이 원본 값을 그대로 가질 수 있어 항목의 동일성을 보장하지 않는다
-export type EntryId = { dev: string; ino: string; mtime_ms: number; birthtime_ms: number }
+export type EntryId = { dev: string; ino: string; mtime_ms: number; birthtime_ns: string }
 export type TrashItem = { name: string; size_bytes: number | null } & EntryId
 
 // 항목 자체(링크면 링크)의 식별 값을 돌려준다. 읽지 못하면 null 이다. delete_trash.ts 가 같은 값으로 재확인한다
 export function entryId(path: string): EntryId | null {
   try {
     const st = lstatSync(path, { bigint: true })
-    return { dev: String(st.dev), ino: String(st.ino), mtime_ms: Number(st.mtimeMs), birthtime_ms: Number(st.birthtimeMs) }
+    return { dev: String(st.dev), ino: String(st.ino), mtime_ms: Number(st.mtimeMs), birthtime_ns: String(st.birthtimeNs) }
   } catch {
     return null
   }
