@@ -27,6 +27,7 @@ const saved: Record<string, string | undefined> = {}
 const BANNED = '결과를 스윕한다.\n'
 const WARNED = '배포 + 검증을 쓴다.\n'
 const CLEAN = '문제 없는 문장이다.\n'
+const DOTTED = '가·나 를 쓴다.\n'
 
 let tmp: string
 let proj: string
@@ -226,6 +227,31 @@ describe('커밋 거절과 통과', () => {
     const text = commit(wt, 'a.txt', BANNED, 'text')
     assert.equal(text.status, 0, text.stderr)
     assert.equal(text.stderr, '')
+  })
+
+  test('저장소의 korean-check 제외 목록에 적은 폴더의 문서는 가운뎃점이 있어도 커밋된다', () => {
+    put(join(wt, '.claude', 'korean-check-exclude.txt'), '# 외부 사본\nvendor/pkg/\n')
+    const r = commit(wt, 'vendor/pkg/a.md', DOTTED, 'vendor')
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.stderr, '')
+    assert.deepEqual(subjects(wt), ['vendor', 'init'])
+  })
+
+  test('제외 목록 밖의 문서에 가운뎃점이 있으면 목록이 있어도 커밋하지 않는다', () => {
+    put(join(wt, '.claude', 'korean-check-exclude.txt'), 'vendor/pkg/\n')
+    const r = commit(wt, 'docs/a.md', DOTTED)
+    assert.notEqual(r.status, 0, r.stderr)
+    assert.match(r.stderr, /docs\/a\.md:1  실패 \[DOT\]/)
+    assert.match(r.stderr, /커밋하지 않았다/)
+    assert.deepEqual(subjects(wt), ['init'])
+  })
+
+  test('제외 목록에 잘못된 항목이 있으면 문서를 빼지 않고 원인을 알리며 커밋하지 않는다', () => {
+    put(join(wt, '.claude', 'korean-check-exclude.txt'), '../vendor/\n')
+    const r = commit(wt, 'vendor/pkg/a.md', CLEAN)
+    assert.notEqual(r.status, 0, r.stderr)
+    assert.match(r.stderr, /저장소 기준 파일이나 디렉터리 경로를 쓴다/)
+    assert.deepEqual(subjects(wt), ['init'])
   })
 
   test('git commit -a 로 스테이징한 내용도 본다', () => {
