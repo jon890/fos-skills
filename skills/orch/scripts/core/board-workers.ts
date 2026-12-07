@@ -1,4 +1,5 @@
 import { objectOr } from './json.ts'
+import { isWorkerReportStep } from './board.ts'
 import { lostWorkers, LIVE_STATUSES, LOST_WORKER_STATES, type Json } from './lost-workers.ts'
 export type WorkerRole = 'impl' | 'follow' | 'review' | 'verify'
 export type WorkerRow = {
@@ -80,6 +81,7 @@ export function workerEnds(rows: Json[], reported: ReadonlySet<string>, watched:
 // 같은 Task 에 더 새 dispatch(newerDispatches)가 있으면 그 dispatch 의 상태로 판정한다. resume 한 worker 가 성공하면 옛 dispatch 의 줄도 done 이 된다.
 //   done    그 dispatch 가 worker_done 을 보냈거나 outcome 이 succeeded 다
 //   working 그 dispatch 가 아직 열려 있고(pending·dispatched·running) workerEnds 가 끝으로 보지 않는다
+//   done    같은 Task 가 다른 워크트리에서 더 새 dispatch 를 띄웠다(supersededLost). 그 Task 는 새 worker 가 맡아 옛 줄에 남은 일이 없다
 // 그 밖(행이 없거나 지금도 끝난 상태)은 넣지 않아 줄을 그대로 둔다. 진짜 끊긴 worker 는 workerEnds 가 계속 lost 로 보므로 되살아나지 않는다
 export function workerRevivals(rows: Json[], reported: ReadonlySet<string>, lost: ReadonlySet<string>): Record<string, 'working' | 'done'> {
   const newer = newerDispatches(rows, lost)
@@ -92,7 +94,50 @@ export function workerRevivals(rows: Json[], reported: ReadonlySet<string>, lost
     if (ends[target] === 'done') revivals[id] = 'done'
     else if (ends[target] === undefined && LIVE_STATUSES.has(status.get(target) ?? '')) revivals[id] = 'working'
   }
+  for (const id of supersededLost(rows, lost)) revivals[id] ??= 'done'
   return revivals
+}
+
+// 끊김 줄의 dispatch 가운데 같은 Task 의 최신 dispatch 가 다른 워크트리에서 뜬 것. worker-list 는 Run 마다 최신 dispatch 를 먼저 낸다.
+// 같은 Task 와 같은 워크트리의 새 dispatch 는 newerDispatches 가 맡아 새 dispatch 의 상태를 따르므로 여기서 빼낸다
+export function supersededLost(rows: Json[], lost: ReadonlySet<string>): Set<string> {
+  const newest = new Map<string, string>()
+  for (const row of rows) if (row.taskId && row.dispatchId && !newest.has(String(row.taskId))) newest.set(String(row.taskId), String(row.dispatchId))
+  const sameSlot = newerDispatches(rows, lost)
+  const found = new Set<string>()
+  for (const row of rows) {
+    const id = String(row.dispatchId ?? '')
+    if (!lost.has(id) || !row.taskId || sameSlot.has(id)) continue
+    const latest = newest.get(String(row.taskId))
+    if (latest && latest !== id) found.add(id)
+  }
+  return found
+}
+
+// 끊김 줄 가운데 같은 워크트리에 더 늦게 적힌 다른 dispatch 의 줄이 있는 것(항목을 가리지 않는다). 그 워크트리는 새 worker 가 맡았다.
+// 시각을 읽지 못한 줄은 비교하지 않는다. Orca 행 없이 보드 줄의 at 만 본다
+export function supersededOnWorktree(items: Record<string, unknown>[]): Set<WorkerRow> {
+  const rows = items.flatMap((item) => boardWorkerRows(item))
+  const time = (row: WorkerRow): number => Date.parse(String(row.at ?? ''))
+  const found = new Set<WorkerRow>()
+  for (const row of rows) {
+    if (row.status !== 'lost' || Number.isNaN(time(row))) continue
+    if (rows.some((other) => other !== row && other.worktree === row.worktree && other.dispatch !== row.dispatch && time(other) > time(row))) found.add(row)
+  }
+  return found
+}
+
+// 항목이 PR 없는 보고(보고 받기 단계)를 아직 기다리는지. 끊김 줄을 끝남으로 접으면 board-sync 가 그 단계를 보고를 받은 것으로 끝내 항목이 닫히므로,
+// 이런 항목의 끊김 줄은 자동으로 접지 않고 worker-dismiss 도 거절한다. 끝낸 단계(done 이 true 인 단계)는 기다리지 않는 것으로 본다
+export function awaitsWorkerReport(item: Record<string, unknown>): boolean {
+  if (item.status === 'done' || !Array.isArray(item.details)) return false
+  return item.details.some((detail: unknown) => typeof detail === 'string' ? isWorkerReportStep(detail)
+    : detail !== null && typeof detail === 'object' && (detail as { done?: unknown }).done !== true && isWorkerReportStep(String((detail as { text?: unknown }).text ?? '')))
+}
+
+// 워크트리가 없어진 끊김 줄에 다시 띄울 일이 남았는지. 줄의 브랜치나 PR 번호로 열린 PR 이 있으면 남은 것으로 본다
+export function hasOpenPr(row: WorkerRow, open: { number: number; headRefName: string }[]): boolean {
+  return open.some((pr) => (Boolean(row.branch) && pr.headRefName === row.branch) || (typeof row.pr === 'number' && pr.number === row.pr))
 }
 
 // 머지 뒤 완료 보고 없이 프로세스가 끝난 worker 의 줄. 작업 중이나 끊김 줄 가운데 줄의 PR 이 머지됐고(항목의 merged-pr 에 있거나,

@@ -353,6 +353,49 @@ test('워크트리가 없어진 끊김 줄은 working 으로 되살리지 않고
   assert.deepEqual((r.board.a.workers as Json[]).map((row) => row.status), ['lost', 'working', 'done'])
 })
 
+test('되살림이 없는 끊김 줄은 워크트리가 없어졌고 열린 PR 이 없을 때만 done 으로 접는다', () => {
+  const git = (...args: string[]) => {
+    const r = spawnSync('git', ['-C', tmp, ...args], { encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+  }
+  git('init', '-q')
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'init')
+  const lost = (worktree: string, dispatch: string, extra = {}) => worker('impl', worktree, dispatch, { status: 'lost', endedAt: '2026-01-01T00:10:00+09:00', ...extra })
+  const items = [{ id: 'a', status: 'doing', details: ['1. 남음'], workers: [
+    lost('gone-closed', 'd1', { branch: 'feat/closed' }),
+    lost('gone-open-branch', 'd2', { branch: 'feat/open' }),
+    lost('gone-open-pr', 'd3', { branch: 'feat/renamed', pr: 7 }),
+    lost(basename(tmp), 'd4', { branch: 'feat/closed' }),
+  ] }]
+  const r = sync(items, ['--open-prs', JSON.stringify([{ number: 7, headRefName: 'feat/other', title: 'x' }, { number: 8, headRefName: 'feat/open', title: 'y' }])])
+  assert.equal(r.code, 0, r.result.stderr)
+  // 워크트리가 남은 줄(d4)과 열린 PR 이 있는 줄(d2 브랜치, d3 PR 번호)은 다시 띄울 일이 남았을 수 있어 끊김으로 둔다
+  assert.deepEqual((r.board.a.workers as Json[]).map((row) => [row.dispatch, row.status]), [['d1', 'done'], ['d2', 'lost'], ['d3', 'lost'], ['d4', 'lost']])
+  assert.equal(r.board.a.status, 'doing')
+  // 보고 받기 단계를 기다리는 항목의 줄은 접지 않는다. 접으면 보고를 받은 것으로 단계가 끝나 항목이 닫힌다
+  const waiting = sync([{ ...items[0], details: [step('1. 보고 받기(worker_done)', false)] }], ['--open-prs', '[]'])
+  assert.equal(waiting.code, 0, waiting.result.stderr)
+  assert.deepEqual((waiting.board.a.workers as Json[]).map((row) => row.status), ['lost', 'lost', 'lost', 'lost'])
+  assert.equal(waiting.board.a.status, 'doing')
+  // 루프가 목록을 주지 않으면 직접 조회한다. 가짜 gh 의 열린 목록이 비었으면 워크트리가 없어진 줄은 모두 접힌다
+  const fetched = sync(items)
+  assert.equal(fetched.code, 0, fetched.result.stderr)
+  assert.deepEqual((fetched.board.a.workers as Json[]).map((row) => row.status), ['done', 'done', 'done', 'lost'])
+})
+
+test('같은 워크트리에 더 늦게 적힌 다른 dispatch 의 줄이 있으면 옛 끊김 줄은 워크트리가 남아도 done 으로 접는다', () => {
+  const r = sync([
+    { id: 'a', status: 'doing', details: ['1. 남음'], workers: [worker('impl', 'w1', 'd-old', { status: 'lost', at: '2026-11-23T10:00:00+09:00', endedAt: '2026-11-23T11:00:00+09:00' })] },
+    { id: 'b', status: 'doing', details: ['1. 남음'], workers: [worker('impl', 'w1', 'd-new', { at: '2026-12-01T10:00:00+09:00' })] },
+    // 더 늦은 줄이 없는 끊김 줄은 그대로 둔다
+    { id: 'c', status: 'doing', details: ['1. 남음'], workers: [worker('impl', 'w2', 'd-alone', { status: 'lost', at: '2026-11-23T10:00:00+09:00', endedAt: '2026-11-23T11:00:00+09:00' })] },
+  ])
+  assert.equal(r.code, 0, r.result.stderr)
+  assert.equal((r.board.a.workers as Json[])[0].status, 'done')
+  assert.equal((r.board.b.workers as Json[])[0].status, 'working')
+  assert.equal((r.board.c.workers as Json[])[0].status, 'lost')
+})
+
 // 보드를 나눠 쓰는 두 저장소의 루프가 같은 틱에 차례로 돈다. 한쪽은 되살리고 다른 쪽은 자기 git 목록에 없는 워크트리를 보게 된다(2026-11-17 fos-assistant, fos-agents).
 // 저장소 둘은 각자 git 목록과 띄우기 이력을 갖는다. 이력은 ORCH_DIR 로 저장소마다 나눈다
 function repoWith(dir: string, own: string[], worktrees: string[] = []): { repo: string; env: Record<string, string> } {

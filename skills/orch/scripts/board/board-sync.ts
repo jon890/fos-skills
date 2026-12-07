@@ -1,6 +1,6 @@
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { loopCaller } from '../lib/main-guard-context.ts'
-import { boardWorkerRows, rowsReviewPr } from '../core/board-workers.ts'
+import { awaitsWorkerReport, boardWorkerRows, hasOpenPr, rowsReviewPr, supersededOnWorktree } from '../core/board-workers.ts'
 // --worker-ends 는 루프 내부용이다. 끝난 worker 의 dispatch 와 done|lost 객체를 받아 작업 중 줄을 끝낸다.
 // --worker-steps 도 루프 내부용이다. 성공한 worker_done 의 dispatch 와 { steps: 끝낸 단계 번호 목록|null, noPr: PR 없는 지시서인지 } 객체를 받는다.
 //     그 dispatch 의 구현·후속 줄이 있는 항목에서 적힌 번호의 단계를 끝낸다. 사건 단계(stages 와 줄 stages 의 번호, 줄 앞 [merge] 표시, 줄 끝 (#N merge) 꼬리표)는 사건이 끝내므로 건드리지 않는다.
@@ -9,7 +9,8 @@ import { boardWorkerRows, rowsReviewPr } from '../core/board-workers.ts'
 //     보고는 그 항목의 가장 최근 구현·후속 줄(지금 담당자)의 것만 받는다. 다시 연 항목에서 앞 담당자의 옛 보고가 새 단계를 끝내지 않게 한다.
 //     리뷰·검증 항목과 기능 항목(기능 단계 줄은 feature-advance 가 맡는다)과 done 항목은 보지 않는다
 // --worker-revivals 도 루프 내부용이다. 끊김으로 적힌 줄의 dispatch 와 working|done 객체를 받아 줄을 되살린다(끊김 표시는 한 번 본 순간 상태로 굳지 않는다).
-//     done 은 그 dispatch 나 같은 Task 의 더 새 dispatch 가 성공한 줄과, 줄의 PR 이 머지된 뒤 process_exited 로 끝난 줄이다. 판정은 루프(core/board-workers.ts)가 한다.
+//     done 은 그 dispatch 나 같은 Task 의 더 새 dispatch 가 성공한 줄과, 줄의 PR 이 머지된 뒤 process_exited 로 끝난 줄, 같은 Task 가 다른 워크트리에서 새로 뜬 줄이다. 판정은 루프(core/board-workers.ts)가 한다.
+//   되살림이 없는 끊김 줄은 같은 워크트리에 더 늦은 다른 dispatch 의 줄이 있거나, 워크트리가 없어졌고 열린 PR 이 없으면 done 으로 고친다.
 // 리뷰 항목은 최초 띄우기 이력으로 정한다. 구현 이력·줄·PR 이 있는 항목은 리뷰 종료로 닫지 않는다.
 // 보드(board.json)에서 PR 이 머지된 항목의 단계와 상태를 맞춘다.
 //
@@ -461,6 +462,19 @@ export function main(argv: string[]): number {
   let notifiedChanged = false
   const now = Date.now()
   const requestItems = deliveryRequestItems(mainCheckout(repo))
+  // 같은 워크트리에 더 늦게 적힌 다른 dispatch 의 줄이 있는 끊김 줄. 항목마다 고치기 전에 보드 전체로 한 번 정한다
+  const supersededRows = supersededOnWorktree(items)
+  // 끊김 줄 정리가 보는 열린 PR 목록. 루프가 준 목록이 없으면 한 번 조회하고, 조회에 실패하면 null 이라 워크트리 기준으로 끝내지 않는다
+  let openLookup: Pr[] | null | undefined
+  const openPrsKnown = (): Pr[] | null => {
+    if (open !== null) return open
+    if (openLookup === undefined) {
+      const got = ghJson<Pr[]>(['pr', 'list', '--state', 'open', '--limit', '200', '--json', 'number,headRefName,title'], { cwd: repo })
+      openLookup = got.ok && Array.isArray(got.data) ? got.data : null
+      if (openLookup !== null) open = openLookup
+    }
+    return openLookup
+  }
   itemsLoop:
   for (const item of items) {
     const id = String(item.id)
@@ -489,6 +503,21 @@ export function main(argv: string[]): number {
       if (revival === 'done') cmds.push(['worker-end', id, 'done', '--dispatch', row.dispatch!, ...(!item.worktree || item.worktree === row.worktree ? ['--clear'] : [])])
       row.status = revival
       row.endedAt = revival === 'done' ? new Date().toISOString() : null
+    }
+    // 되살림 판정이 없는 끊김 줄 가운데 다시 띄울 일이 없는 줄을 끝남으로 고친다(받은 요청 96). 같은 워크트리에 더 늦게 적힌 다른 dispatch 의 줄이 있거나,
+    // 워크트리가 정리돼 없어졌고 그 줄의 브랜치와 PR 번호로 열린 PR 이 없는 줄이다. 열린 PR 목록을 읽지 못했으면 워크트리 기준은 보지 않는다.
+    // Orca 가 아직 열려 있다고 본 줄(되살림 working 인데 워크트리가 없어 건너뛴 줄)과 보고 받기 단계를 기다리는 항목의 줄은 건드리지 않는다.
+    // 보고를 기다리는 항목에서 줄을 done 으로 접으면 보고를 받은 것으로 단계가 끝나 항목이 닫힌다
+    for (const row of awaitsWorkerReport(item) ? [] : workerRows.filter((row) => row.status === 'lost' && !(row.dispatch && Object.hasOwn(workerRevivals, row.dispatch)))) {
+      if (!supersededRows.has(row)) {
+        if (!gone(row.worktree)) continue
+        const known = openPrsKnown()
+        if (known === null || hasOpenPr(row, known)) continue
+      }
+      cmds.push(['worker-add', id, row.role, '--worktree', row.worktree, ...(row.dispatch ? ['--dispatch', row.dispatch] : [])])
+      cmds.push(['worker-end', id, 'done', ...(row.dispatch ? ['--dispatch', row.dispatch] : ['--worktree', row.worktree]), ...(!item.worktree || item.worktree === row.worktree ? ['--clear'] : [])])
+      row.status = 'done'
+      row.endedAt = new Date().toISOString()
     }
     for (const row of workerRows.filter((row) => row.status === 'working')) {
       const end = row.dispatch && Object.hasOwn(workerEnds, row.dispatch) ? workerEnds[row.dispatch] : null
@@ -660,11 +689,8 @@ export function main(argv: string[]): number {
       // 그 브랜치의 가장 최근 머지가 merged-pr 에 들었으면 이미 반영한 머지라 다시 연결하지 않는다. 더 옛 머지도 보지 않는다.
       // 찾으면 항목 pr 칸 목록에 더하고, row 가 있으면 그 줄의 pr 도 적는다. 이번 틱의 뒤 판정이 쓰도록 항목 값도 바꾼다
       const link = (target: string, row: WorkerRow | undefined, keepBranch: boolean): void => {
-        if (open === null) {
-          const got = ghJson<Pr[]>(['pr', 'list', '--state', 'open', '--limit', '200', '--json', 'number,headRefName,title'], { cwd: repo })
-          open = got.ok && Array.isArray(got.data) ? got.data : []
-        }
-        let found: Pr | undefined = open.find((pr) => pr.headRefName === target)
+        // 조회에 실패하면 열린 PR 이 없는 것으로 보고 머지된 PR 만 찾는다
+        let found: Pr | undefined = (openPrsKnown() ?? []).find((pr) => pr.headRefName === target)
         if (!found) {
           const got = ghJson<Pr[]>(['pr', 'list', '--state', 'merged', '--head', target, '--limit', '100', '--json', 'number,headRefName,state,title'], { cwd: repo })
           if (got.ok && Array.isArray(got.data)) found = got.data.find((pr) => pr.headRefName === target && pr.state === 'MERGED')
