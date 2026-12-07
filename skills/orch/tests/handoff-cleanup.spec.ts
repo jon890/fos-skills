@@ -455,6 +455,20 @@ describe('handoff-cleanup', () => {
     for (const rel of ['.orch/scratch/new.csv', '.orch/bin/lookup.csv', '.orch/scratch/notes.txt']) assert.equal(existsSync(join(repo, rel)), true, rel)
   })
 
+  test('끝나지 않은 보드 항목 이름으로 시작하는 .orch 바로 아래 파일은 기한이 지나도 남기고 끝난 항목과 이름이 다른 파일은 옮긴다', () => {
+    const report = make('.orch/item-doing-report.md', '조사 보고서', 9)
+    const exact = make('.orch/item-doing.csv', 'a,b\n', 9)
+    const finished = make('.orch/item-done-report.md', '끝난 일의 보고서', 9)
+    const other = make('.orch/loose-report.md', '이름이 맞는 항목이 없다', 9)
+    const dry = ok(['--data-ext', 'csv,md', '--folder-days', '100'])
+    assert.match(dry.stdout, /후보 \.orch\/item-done-report\.md/)
+    assert.match(dry.stderr, /남긴다 \.orch\/item-doing-report\.md: 보드 항목 item-doing 가 아직 끝나지 않았다/)
+    ok(['--apply', '--data-ext', 'csv,md', '--folder-days', '100'])
+    for (const file of [report, exact]) assert.equal(existsSync(file), true, file)
+    for (const rel of ['.orch/item-done-report.md', '.orch/loose-report.md']) assert.equal(existsSync(join(trash, rel)), true, rel)
+    for (const file of [finished, other]) assert.equal(existsSync(file), false, file)
+  })
+
   test('관리 폴더 안의 오래된 csv 는 남기고 일반 폴더의 csv 는 옮긴다', () => {
     const protectedFiles = ['study', 'feedback', 'state', 'hooks', 'queue', 'specs', 'bin', 'data'].map((name) =>
       make(`.orch/${name}/old.csv`, '후보 데이터', 9))

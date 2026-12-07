@@ -31,6 +31,8 @@
 //       (cleanup/steps/state.ts 의 sweepPreviews)
 //     - <orch> 아래 --data-ext 확장자 파일(기본 csv, tsv) 중 --data-days 일 넘게 지난 것. orch 관리 폴더와 handoff 안은 뺀다
 //       (DB 에서 뽑은 원본은 쓰고 나서 지운다)
+//     - 위 폴더와 파일은 이름이 끝나지 않은 보드 항목(status 가 done 이 아닌 항목)의 id 와 같거나 `<id>-`, `<id>.`, `<id>_` 로 시작하면
+//       기한이 지나도 남긴다(`남긴다 <상대경로>: 보드 항목 <id> 가 아직 끝나지 않았다`, stderr). 그 항목의 발표 자료와 조사 보고서를 지키려는 것이다
 //
 // Run 범위(--run 을 줄 때. ADR-012 가 들였고 지금 Run 규칙은 ADR-035):
 //     그 Run 의 Task 가 쓴 지시서(`orca orchestration task-list --run <Run>` 의 spec 이 가리키는 경로)와 그 지시서의 PR 본문만 옮긴다.
@@ -83,7 +85,7 @@ import { CLEANUP_KEYS, ConfigError, loadConfig, section } from '../lib/config.ts
 import { isFile, realPath } from '../lib/fs.ts'
 import { mainCheckout } from '../lib/git.ts'
 import { ghJson } from '../lib/gh.ts'
-import { handoffCandidates, PREVIEW_GRACE_MS, previewNamesHeld } from '../lib/folder-retention.ts'
+import { handoffCandidates, liveItemOf, PREVIEW_GRACE_MS, previewNamesHeld } from '../lib/folder-retention.ts'
 import { readApprovals } from '../lib/approvals.ts'
 import { lookupOf } from './steps/prs.ts'
 import { lsofOpenedBy, QUEUE_DAYS, queueLogCandidates } from '../lib/queue-logs.ts'
@@ -426,10 +428,18 @@ function candidates(args: Args, repo: string, orch: string, previews: string | n
     }
     if (inUse) for (const n of listDir(previews)) if (n !== '.keep' && !inUse.has(n)) entries.push({ entry: join(previews, n), root: previews })
   }
+  // 끝나지 않은 보드 항목이 주인인 이름은 보드 파일에 적혀 있지 않아도 남긴다(옛 보드 꼴 등으로 이름 검색이 놓친 경우)
+  const keptByLiveItem = (target: string): boolean => {
+    const id = statuses === null ? null : liveItemOf(basename(target), statuses)
+    if (id !== null) err(`남긴다 ${join(basename(dirname(target)), basename(target))}: 보드 항목 ${id} 가 아직 끝나지 않았다`)
+    return id !== null
+  }
   const keep = new Map<string, Set<string>>()
   for (const root of [orch, previews]) if (root) keep.set(root, keepNames(root))
   for (const { entry, root } of entries) {
-    if (isOld(mtimeSec(entry), now, args.folderDays) && !referenced(basename(entry), boardText, keep.get(root) as Set<string>)) push(entry, root)
+    if (!isOld(mtimeSec(entry), now, args.folderDays) || referenced(basename(entry), boardText, keep.get(root) as Set<string>)) continue
+    if (keptByLiveItem(entry)) continue
+    push(entry, root)
   }
 
   // handoff 의 끝난 산출물. 판정은 lib/folder-retention.ts 가 소유한다(정기 정리와 같은 규칙).
@@ -455,7 +465,7 @@ function candidates(args: Args, repo: string, orch: string, previews: string | n
   }
 
   if (isDir(orch)) {
-    for (const file of dataFiles(orch, args.dataExt)) if (isOld(mtimeSec(file), now, args.dataDays)) push(file, orch)
+    for (const file of dataFiles(orch, args.dataExt)) if (isOld(mtimeSec(file), now, args.dataDays) && !keptByLiveItem(file)) push(file, orch)
   }
   return { targets: dropNested([...found, ...finished]), specs: new Set(finished), live, prBodies }
 }

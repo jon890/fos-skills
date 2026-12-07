@@ -172,6 +172,15 @@ test('같은 PR 의 두 번째와 세 번째 리뷰 지시서는 파일 이름�
   // 리뷰 지시서 이름 규칙(lib/review.ts)이 읽는 브랜치 꼴이다
   assert.equal(reviewPrOfSpec(readFileSync(join(specs, 'spec-review-pr-262-3.md'), 'utf8')), 262)
 })
+test('첫 리뷰 지시서의 범위는 전체 diff 이고 꼬리가 있는 재리뷰 지시서는 앞 지적의 반영 여부와 그 뒤 바뀐 줄로 줄인다', () => {
+  recordHistory(repo, row('d1', 'fix/precommit', 'claude', '2026-11-10T00:00:00Z'))
+  for (const name of ['spec-review-pr-262.md', 'spec-review-pr-262-2.md']) assert.equal(make('262', '--out', join(specs, name)).code, 0)
+  const scope = (name: string) => /^## 범위\n\n([\s\S]*?)\n\n## /m.exec(readFileSync(join(specs, name), 'utf8'))?.[1]
+  assert.equal(scope('spec-review-pr-262.md'), 'PR 의 전체 diff 를 본다.')
+  assert.match(scope('spec-review-pr-262-2.md')!, /^재리뷰다\. 앞 리뷰의 지적이 반영됐는지와, 그 리뷰 뒤 바뀐 줄만 본다\./)
+  assert.match(scope('spec-review-pr-262-2.md')!, /전체를 다시 보는 재리뷰는 코디네이터가 이 절을 바꿔 고를 때만 한다/)
+  assert.equal(readFileSync(join(specs, 'spec-review-pr-262-2.md'), 'utf8').includes('{{리뷰 범위}}'), false)
+})
 test('꼬리 꼴이 아니거나 번호가 PR 과 다른 파일 이름은 기본 브랜치를 쓴다', () => {
   assert.equal(reviewBranchFor(262, '/x/spec-review-pr-262.md'), 'review/pr-262')
   assert.equal(reviewBranchFor(262, '/x/spec-review-pr-262-r2.md'), 'review/pr-262-r2')

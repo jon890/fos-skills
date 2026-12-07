@@ -7,7 +7,7 @@ import { SWEEP_RETENTION_DAYS } from '../../core/config.ts'
 import { isObject } from '../../core/json.ts'
 import { CLEANUP_KEYS, ConfigError, loadConfig, section } from '../../lib/config.ts'
 import { realPath } from '../../lib/fs.ts'
-import { approvalPreviewCandidates, PREVIEW_GRACE_MS, dataCandidates, handoffCandidates, moveRetained, reasonText } from '../../lib/folder-retention.ts'
+import { approvalPreviewCandidates, PREVIEW_GRACE_MS, dataCandidates, handoffCandidates, liveItemOf, moveRetained, reasonText } from '../../lib/folder-retention.ts'
 import type { RetentionCandidate } from '../../lib/folder-retention.ts'
 import { readApprovals } from '../../lib/approvals.ts'
 import { boardPath } from '../../lib/board-file.ts'
@@ -132,24 +132,32 @@ function sweepHandoff(ctx: StepContext, state: StepState, now: number, handoffDa
   }
 }
 
+// 보드 파일의 항목 id 와 상태. 보드 파일이 없으면 빈 Map(지킬 항목이 없다)이고, 읽지 못하면 null 이다
+function boardStatuses(repo: string): { statuses: Map<string, unknown> | null; error: string | null } {
+  try {
+    const board: unknown = JSON.parse(readFileSync(boardPath(repo), 'utf8'))
+    const items = isObject(board) && Array.isArray(board.items) ? board.items : null
+    if (!items) return { statuses: null, error: 'items 목록이 없다' }
+    return { statuses: new Map(items.flatMap((item) => (isObject(item) && typeof item.id === 'string' ? [[item.id, item.status ?? null] as [string, unknown]] : []))), error: null }
+  } catch (e) {
+    return { statuses: null, error: (e as Error).message }
+  }
+}
+
 // data/<보드 항목 id>/ 는 보드에 그 항목이 없고 handoff_days 일 넘게 바뀌지 않았으면 옮긴다. 보드를 읽지 못하면 남긴다
 function sweepData(ctx: StepContext, now: number, handoffDays: number): void {
   const { repo, log } = ctx
   const dir = join(orchDir(repo), 'data')
   if (!directory(dir)) return
-  let boardIds: Set<string> | null = null
-  try {
-    const board: unknown = JSON.parse(readFileSync(boardPath(repo), 'utf8'))
-    const items = isObject(board) && Array.isArray(board.items) ? board.items : null
-    if (items) boardIds = new Set(items.flatMap((item) => (isObject(item) && typeof item.id === 'string' ? [item.id] : [])))
-  } catch (e) {
-    log(`data 폴더는 남긴다: 보드를 읽지 못했다 (${(e as Error).message})`)
-  }
-  trashRetained(ctx, dataCandidates(dir, { now, days: handoffDays, boardIds }), 'data 자료', 'data 자료를', 'data', handoffDays)
+  const { statuses, error } = boardStatuses(repo)
+  if (error !== null) log(`data 폴더는 남긴다: 보드를 읽지 못했다 (${error})`)
+  trashRetained(ctx, dataCandidates(dir, { now, days: handoffDays, boardIds: statuses ? new Set(statuses.keys()) : null }), 'data 자료', 'data 자료를', 'data', handoffDays)
 }
 
 // previews/<이름>/ 가운데 가리키는 승인 카드가 모두 닫힌 폴더(lib/folder-retention.ts 의 approvalPreviewCandidates).
 // 승인 파일을 읽지 못하면 남긴다. 카드가 없는 미리보기는 보지 않는다(orch cleanup handoff 가 폴더 기한으로 본다)
+// 끝나지 않은 보드 항목(done 이 아닌 항목)이 주인인 폴더는 카드가 모두 닫혀도 남긴다. 보드 파일을 읽지 못하면 모두 남기고,
+// 보드 파일이 없으면 지킬 항목이 없어 카드 판정만 따른다
 function sweepPreviews(ctx: StepContext, now: number): void {
   const { repo, log } = ctx
   const dir = pathOf('previews', repo)
@@ -162,7 +170,20 @@ function sweepPreviews(ctx: StepContext, now: number): void {
     log(`미리보기는 남긴다: 승인 파일을 읽지 못했다 (${(e as Error).message})`)
     return
   }
-  trashRetained(ctx, approvalPreviewCandidates(dir, entries, { now, graceMs: PREVIEW_GRACE_MS }), '미리보기', '미리보기를', 'previews', 0)
+  const candidates = approvalPreviewCandidates(dir, entries, { now, graceMs: PREVIEW_GRACE_MS })
+  if (candidates.length === 0) return
+  const board = boardStatuses(repo)
+  const statuses = board.error !== null && !existsSync(boardPath(repo)) ? new Map<string, unknown>() : board.statuses
+  if (!statuses) {
+    log(`미리보기는 남긴다: 보드를 읽지 못했다 (${board.error})`)
+    return
+  }
+  const movable = candidates.filter((candidate) => {
+    const id = liveItemOf(candidate.rel, statuses)
+    if (id !== null) log(`미리보기를 남긴다 ${candidate.path}: 보드 항목 ${id} 가 아직 끝나지 않았다(${String(statuses.get(id) ?? '상태 없음')})`)
+    return id === null
+  })
+  trashRetained(ctx, movable, '미리보기', '미리보기를', 'previews', 0)
 }
 
 async function sweepRetention(ctx: StepContext, state: StepState): Promise<void> {

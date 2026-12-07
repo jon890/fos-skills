@@ -9,6 +9,9 @@
 // 리뷰 브랜치: 지시서의 `브랜치:` 줄이다. 기본은 `review/pr-<N>` 이고, 지시서 파일 이름이 `spec-review-pr-<N>-<꼬리>.md` 꼴이면(같은 PR 을
 //     다시 리뷰한다) `review/pr-<N>-<꼬리>` 다. 같은 이름의 브랜치가 있으면 launch 가 워크트리를 만들지 못해 띄우지 못한다(reviewBranchFor).
 //
+// 리뷰 범위: 「범위」 절의 `{{리뷰 범위}}` 다. 첫 리뷰는 PR 전체 diff 다. 같은 PR 을 다시 리뷰하는 지시서(파일 이름에 꼬리가 있다)는 기본으로
+//     앞 리뷰의 지적이 반영됐는지와 그 뒤 바뀐 줄만 본다. 회차마다 전체를 다시 보면 지적을 반영할 때마다 다른 줄에서 새 지적이 나와
+//     머지가 밀린다(PR 다섯 개, 사흘 지연). 전체 재리뷰는 코디네이터가 지시서의 그 줄을 바꿔 고를 때만 한다.
 // 리뷰 제공자: 구현 worker 가 claude 면 codex, codex 면 claude 다. 둘 밖의 제공자는 고르지 않는다(--impl-agent 로 알려 준다).
 //     모델과 effort 는 agent-selection.md 의 `review` 행(구현한 쪽과 다른 제공자의 모델, medium)을 따른다.
 //     review 행은 이 두 조합 가운데 하나인지 검사하고, 생성기는 다른 제공자를 고른 이유를 줄에 남긴다.
@@ -63,6 +66,19 @@ export function reviewBranchFor(number: number, file: string): string {
   return m && Number(m[1]) === number ? `review/pr-${number}-${m[2]}` : `review/pr-${number}`
 }
 
+// 같은 PR 의 두 번째 이후 리뷰 지시서인지(파일 이름에 꼬리가 있다)
+export function isRereviewFile(number: number, file: string): boolean {
+  const m = TAILED_SPEC.exec(basename(file))
+  return m !== null && Number(m[1]) === number
+}
+
+export const FIRST_REVIEW_SCOPE = 'PR 의 전체 diff 를 본다.'
+export const REREVIEW_SCOPE = [
+  '재리뷰다. 앞 리뷰의 지적이 반영됐는지와, 그 리뷰 뒤 바뀐 줄만 본다. 바뀌지 않은 줄에서 새 지적을 찾지 않는다.',
+  '앞 리뷰가 본 HEAD 는 그 리뷰의 `commit_id` 다. `git diff <그 HEAD>..<준비된 HEAD>` 로 바뀐 줄을 본다.',
+  '전체를 다시 보는 재리뷰는 코디네이터가 이 절을 바꿔 고를 때만 한다.',
+].join('\n')
+
 const BACKGROUND_LINE = /^- \{\{PR 이 하는 일 한 줄과 링크\}\}$/m
 const TASK_HEADING = /^## 할 일[ \t]*$/m
 const SEE_HEADING = /^## 특히 볼 것[ \t]*$/m
@@ -71,12 +87,14 @@ const COMMENT_LINE = /^<!--.*-->[ \t]*\n/gm
 export type Fill = {
   number: number; title: string; url: string; specsDir: string
   branch?: string
+  // 같은 PR 의 두 번째 이후 리뷰면 true. 「범위」 절이 앞 지적과 그 뒤 바뀐 줄로 줄어든다
+  rereview?: boolean
   implementer: Implementer; reviewer: Reviewer
 }
 
 // 틀의 `{{...}}` 를 채운다. 알 수 없는 자리표시가 남으면 던진다
 export function fillReviewSpec(template: string, fill: Fill): string {
-  const { number, title, url, specsDir, implementer, reviewer, branch = `review/pr-${fill.number}` } = fill
+  const { number, title, url, specsDir, implementer, reviewer, rereview = false, branch = `review/pr-${fill.number}` } = fill
   const built = `${implementer.agent}${implementer.model ? ` ${implementer.model}` : ''}${implementer.effort ? ` effort ${implementer.effort}` : ''}`
   const frontmatterTemplate = template.startsWith('---\n') || template.startsWith('---\r\n')
   const field = (value: string) => frontmatterTemplate ? JSON.stringify(value) : value
@@ -91,6 +109,7 @@ export function fillReviewSpec(template: string, fill: Fill): string {
     effort: field(reviewer.effort),
     '구현한 제공자와 다른 제공자를 고른 이유': field(reviewer.reason.replace(/[.\s]+$/, '')),
     '에이전트와 모델': built,
+    '리뷰 범위': rereview ? REREVIEW_SCOPE : FIRST_REVIEW_SCOPE,
   }
   // 틀 위쪽의 안내 주석(복사해 채우라는 말)은 만든 지시서에 필요 없다
   let text = template.replace(COMMENT_LINE, '').replace(/^(# [^\n]*)\n\n+/, '$1\n\n')
