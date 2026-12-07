@@ -1,6 +1,6 @@
 # 알림함 리액션 기술 설계
 
-> 이 기능은 플러그인에서 빠져 팀 비서로 넘어갔다(2026-12-07). [설정과 상태 파일](../work-inbox/config.md)
+> 2026-12-07 알림함 제거 전의 설계 기록이다. 설정과 상태 파일은 [알림함 설정](../work-inbox/config.md)에 남아 있다.
 
 ## 요구사항 연결
 
@@ -19,7 +19,7 @@
 
 ## 책임과 경계
 
-`Adapter`(지운 `skills/inbox/scripts/lib/model.ts`, 제거됨) 에 선택 동작 `react(item, emoji, { confirmed })` 를 더한다. adapter 는 지원하는 항목인지 확인하고, 확인받은 호출만 실행한다. 공통 CLI 는 상태 확인, 미리보기, 성공 상태 저장을 맡는다.
+당시 `Adapter`에는 선택 동작 `react(item, emoji, { confirmed })`를 뒀다. adapter 는 지원하는 항목인지 확인하고, 확인받은 호출만 실행한다. 공통 CLI 는 상태 확인, 미리보기, 성공 상태 저장을 맡는다.
 
 ## 인터페이스와 데이터
 
