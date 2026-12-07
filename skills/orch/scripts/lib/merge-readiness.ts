@@ -12,13 +12,14 @@ import { isUserDecision } from '../core/decisions.ts'
 import { withoutFollowUpTurn } from '../core/follow-up-turn.ts'
 import { integrationRules } from '../core/integration-evidence.ts'
 import { isObject } from '../core/json.ts'
-import { acceptedCandidates, judgeReadiness } from '../core/merge-readiness.ts'
+import { acceptedCandidates, judgeReadiness, prIssueOf } from '../core/merge-readiness.ts'
 import type { DeclinedBotDecision, Fact, FactName, Facts, Reason, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from '../core/merge-readiness.ts'
 import { payloadOf, recipientOf, senderOf, threadOf } from '../core/message-fields.ts'
 import { dispatchOf } from '../core/questions.ts'
 import { readBoard } from './board.ts'
 import { boardPath } from './board-file.ts'
 import { loadConfig } from './config.ts'
+import { readIssues } from './issues.ts'
 import { acceptsVerifiedCommit } from './feature-evidence.ts'
 import { checkSnapshot, gh, ghJson, ghRepoVisibility, throwOnGhRateLimit } from './gh.ts'
 import { git as repoGit, mainCheckout } from './git.ts'
@@ -68,7 +69,7 @@ export type Readiness = { reasons: Reason[]; notes: string[]; summary: string; b
 // 값을 읽는 순서. core 가 여럿을 달라고 하면 이 순서로 앞의 것부터 하나씩 읽는다
 export const READ_ORDER: readonly FactName[] = [
   'checks', 'threads', 'mergeable', 'reviewRollup', 'receipts', 'body', 'integrationFiles', 'acceptedCommits', 'newPlanDirs',
-  'files', 'baseMigrations', 'privateWords', 'holdBody', 'specHold', 'boardItems',
+  'files', 'baseMigrations', 'privateWords', 'holdBody', 'specHold', 'boardItems', 'issueLink',
 ]
 
 type PrFile = { filename: string; previous_filename: string | null; status: string | null }
@@ -410,6 +411,24 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
   },
   boardItems(c) {
     return readReadinessBoard(c.target.repo)
+  },
+  // 보드 항목의 이슈, 이슈 기록의 연결 시각, PR 을 만든 시각. 기록을 읽지 못하거나 PR 시각을 읽지 못하면 막는다
+  issueLink(c) {
+    const items = c.snapshot.facts.boardItems
+    const found = items?.ok ? prIssueOf(items.value, c.snapshot.pr) : null
+    if (!found) return fail('PR 의 보드 항목에 이슈가 없는데 이슈 참조를 물었다')
+    const { id, issue } = found
+    let linkedAt: string | null = null
+    try {
+      const rec = readIssues(c.target.repo).items[id]
+      linkedAt = rec?.issue === issue ? rec.linkedAt : null
+    } catch (error) {
+      return fail(`이슈 기록을 읽지 못했다: ${oneLine((error as Error).message)}`)
+    }
+    const got = gh(['pr', 'view', String(c.target.number), '--json', 'createdAt', '--jq', '.createdAt'], { cwd: c.read.ghRepo ?? c.target.repo, cache: false })
+    const created = got.stdout.trim()
+    if (got.code !== 0 || !Number.isFinite(Date.parse(created))) return fail('PR 을 만든 시각을 읽지 못했다')
+    return { ok: true, value: { issue, linkedAt, prCreatedAt: created } }
   },
 }
 

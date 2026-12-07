@@ -1,11 +1,15 @@
 #!/usr/bin/env node
-// 맡음과 인계 테스트(claims*.spec.ts, handoff*.spec.ts)의 대역 gh. 이슈 댓글, 협업자 권한, 담당자, 이슈 제목만 흉내 낸다.
+// 맡음과 인계 테스트(claims*.spec.ts, handoff*.spec.ts)와 이슈 추적 테스트(issues*.spec.ts, launch-issue.spec.ts)의 대역 gh.
+// 이슈 댓글, 협업자 권한, 담당자, 이슈 제목과 상태, 이슈 만들기와 닫기와 목록, 저장소 사실, 스펙 내용, Project 넣기를 흉내 낸다.
 // 상태는 FAKE_GH_STATE 의 JSON 파일이고, 로그인 계정은 FAKE_GH_LOGIN(없으면 상태의 login)이다. 두 맥이 같은 파일을 함께 쓴다.
 // 상태: { login, nextId, permissions: {계정: 권한}, fail: [인자에 든 글], inject: [{ login, body }], issues: { "o/r#1": { title, comments, assignees } }, calls: [] }
 //   fail 의 글이 인자에 있으면 종료 코드 1 이다. inject 는 다음 댓글 달기 바로 앞에 끼워 넣는 댓글이다(거의 동시의 맡음).
+//   repos: { "o/r": { visibility, owner, default_branch } }, files: { "o/r:<브랜치>:<경로>": 글 }, projects: [넣은 주소],
+//   loseCreate: 참이면 다음 이슈 만들기는 이슈를 만든 뒤 실패를 돌려준다(응답 놓침). 없는 저장소의 repos/<slug> 는 404 다.
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,8 +18,9 @@ import { claimBody, type Marker } from '../scripts/lib/claims.ts'
 import { POLICY } from './fixtures/multi-mac.ts'
 
 type Comment = { id: number; login: string; body: string }
-type Issue = { title: string; comments: Comment[]; assignees: string[] }
-type State = { login: string; nextId: number; permissions: Record<string, string>; fail?: string[]; inject?: Array<{ login: string; body: string }>; issues: Record<string, Issue>; calls?: string[] }
+type Issue = { title: string; comments: Comment[]; assignees: string[]; body?: string; state?: string; author?: string; created?: string }
+type RepoFacts = { visibility: string; owner: string; default_branch: string }
+type State = { login: string; nextId: number; permissions: Record<string, string>; fail?: string[]; inject?: Array<{ login: string; body: string }>; issues: Record<string, Issue>; calls?: string[]; repos?: Record<string, RepoFacts>; files?: Record<string, string>; projects?: string[]; loseCreate?: boolean }
 
 export function fakeGhState(issues: Record<string, Partial<Issue>>, extra: Partial<State> = {}): State {
   const full: Record<string, Issue> = {}
@@ -71,8 +76,33 @@ function main(argv: string[]): number {
   const login = process.env.FAKE_GH_LOGIN || state.login
   state.calls = [...(state.calls ?? []), `${login}: ${argv.join(' ')}`]
   save()
-  if (argv[0] !== 'api') return fail('대역 gh 는 api 만 안다')
   if ((state.fail ?? []).some((text) => argv.join(' ').includes(text))) return fail('대역 gh 실패')
+  const out0 = (text: string) => { process.stdout.write(text + '\n'); return 0 }
+  const flag = (name: string) => argv[argv.indexOf(name) + 1]
+  if (argv[0] === 'issue' && argv[1] === 'create') {
+    const slug = flag('--repo')
+    const number = Math.max(0, ...Object.keys(state.issues).filter((key) => key.startsWith(`${slug}#`)).map((key) => Number(key.split('#')[1]))) + 1
+    state.issues[`${slug}#${number}`] = { title: flag('--title'), body: flag('--body'), comments: [], assignees: [], state: 'open', author: login, created: new Date().toISOString() }
+    const lose = state.loseCreate === true
+    state.loseCreate = false
+    save()
+    return lose ? fail('대역 gh: 응답을 놓쳤다') : out0(`https://github.com/${slug}/issues/${number}`)
+  }
+  if (argv[0] === 'issue' && argv[1] === 'close') {
+    const m = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(argv[2])
+    const issue = m ? state.issues[`${m[1]}#${m[2]}`] : undefined
+    if (!issue) return fail('이슈 없음')
+    issue.state = 'closed'
+    ;(issue as Issue & { reason?: string }).reason = flag('--reason')
+    save()
+    return 0
+  }
+  if (argv[0] === 'project' && argv[1] === 'item-add') {
+    state.projects = [...(state.projects ?? []), `${flag('--owner')}/${argv[2]} ${flag('--url')}`]
+    save()
+    return out0('{"id":"item"}')
+  }
+  if (argv[0] !== 'api') return fail('대역 gh 는 api, issue create/close, project item-add 만 안다')
   const rest = argv.slice(1)
   let method = 'GET'
   const fields: Record<string, string> = {}
@@ -89,6 +119,26 @@ function main(argv: string[]): number {
   const path = words[0]
   const out = (text: string) => { process.stdout.write(text + '\n'); return 0 }
   if (path === 'user') return out(login)
+  const jq = rest.includes('--jq') ? rest[rest.indexOf('--jq') + 1] : null
+  const [route, query = ''] = path.split('?')
+  let r = /^repos\/([^/]+\/[^/]+)$/.exec(route)
+  if (r) {
+    const facts = state.repos?.[r[1]]
+    return facts ? out(JSON.stringify({ visibility: facts.visibility, owner: { login: facts.owner }, default_branch: facts.default_branch })) : fail('gh: Not Found (HTTP 404)')
+  }
+  r = /^repos\/([^/]+\/[^/]+)\/contents\/(.+)$/.exec(route)
+  if (r) {
+    const ref = new URLSearchParams(query).get('ref') ?? 'main'
+    const text = state.files?.[`${r[1]}:${ref}:${r[2]}`]
+    if (text === undefined) return fail('gh: Not Found (HTTP 404)')
+    return out(JSON.stringify({ content: Buffer.from(text).toString('base64'), sha: createHash('sha1').update(text).digest('hex') }))
+  }
+  r = /^repos\/([^/]+\/[^/]+)\/issues$/.exec(route)
+  if (r && method === 'GET') {
+    const params = new URLSearchParams(query)
+    const rows = Object.entries(state.issues).filter(([key, issue]) => key.startsWith(`${r![1]}#`) && (!params.get('creator') || issue.author === params.get('creator')))
+    return out(rows.map(([key, issue]) => JSON.stringify({ html_url: `https://github.com/${r![1]}/issues/${key.split('#')[1]}`, body: issue.body ?? '' })).join('\n'))
+  }
   let m = /^repos\/([^/]+\/[^/]+)\/collaborators\/([^/]+)\/permission$/.exec(path)
   if (m) return state.permissions[m[2]] ? out(state.permissions[m[2]]) : fail('gh: Not Found (HTTP 404)')
   m = /^repos\/([^/]+\/[^/]+)\/issues\/comments\/(\d+)$/.exec(path)
@@ -103,7 +153,7 @@ function main(argv: string[]): number {
   if (!m) return fail(`모르는 경로: ${path}`)
   const issue = state.issues[`${m[1]}#${m[2]}`]
   if (!issue) return fail('이슈 없음')
-  if (!m[3]) return out(issue.title)
+  if (!m[3]) return jq === '.title' ? out(issue.title) : out(JSON.stringify({ number: Number(m[2]), title: issue.title, state: issue.state ?? 'open', body: issue.body ?? '' }))
   if (m[3] === '/assignees') {
     const who = fields['assignees[]']
     issue.assignees = method === 'DELETE' ? issue.assignees.filter((a) => a !== who) : [...new Set([...issue.assignees, who])]

@@ -1,0 +1,121 @@
+// 기능 이슈의 글과 판단(core/issue-text.ts)과 설정 issues 절의 검사를 본다.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { closeDecision, issueBody, issueLine, issueRef, issueToken, prIssueProblems, repoAllowed, specGoal, specIssueLine, specTitle, specUrl, type CloseInput } from '../scripts/core/issue-text.ts'
+import { problems } from '../scripts/core/config-schema.ts'
+
+const SPEC = '# 기능 단위의 일을 이슈로 추적한다\n\n확인: 2026-12-06\n\n## 목표\n\n첫 문장이다. 둘째 문장이다. 셋째 문장은 빠진다.\n\n## 범위\n\n범위 글\n'
+const ISSUE = 'https://github.com/jon890/fos-skills/issues/7'
+
+test('스펙 제목은 첫 # 줄이고 frontmatter 가 있으면 title 을 쓴다', () => {
+  assert.equal(specTitle(SPEC), '기능 단위의 일을 이슈로 추적한다')
+  assert.equal(specTitle('---\ntitle: "공개용 제목"\n---\n# 다른 제목\n'), '공개용 제목')
+  assert.equal(specTitle('제목 없음\n'), null)
+})
+
+test('목표는 목표 절 첫 문단의 앞 두 문장이다', () => {
+  assert.equal(specGoal(SPEC), '첫 문장이다. 둘째 문장이다.')
+  assert.equal(specGoal('# 제목\n\n## 목표\n\n한 문장뿐이다\n'), '한 문장뿐이다')
+})
+
+test('목표 절이 없거나 빈 스펙은 목표가 없다', () => {
+  assert.equal(specGoal('# 제목\n\n## 범위\n\n글\n'), null)
+  assert.equal(specGoal('# 제목\n\n## 목표\n\n## 범위\n'), null)
+})
+
+test('이슈 본문은 목표, 스펙 링크, 토큰 표지이고 표지에서 토큰을 다시 읽는다', () => {
+  const link = specUrl('jon890/fos-skills', 'main', 'docs/features/issue-tracking/')
+  assert.equal(link, 'https://github.com/jon890/fos-skills/blob/main/docs/features/issue-tracking/spec.md')
+  const body = issueBody('목표다.', link, 'tok-1')
+  assert.equal(body, `목표다.\n\n스펙: ${link}\n\n<!-- orch-issue tok-1 -->`)
+  assert.equal(issueToken(body), 'tok-1')
+  assert.equal(issueToken('표지 없음'), null)
+})
+
+test('공개 저장소와 내 소유 비공개 저장소에만 이슈를 만든다', () => {
+  assert.deepEqual(repoAllowed({ visibility: 'public', owner: 'someone' }, 'jon890'), { ok: true })
+  assert.deepEqual(repoAllowed({ visibility: 'private', owner: 'Jon890' }, 'jon890'), { ok: true })
+  const other = repoAllowed({ visibility: 'private', owner: 'company' }, 'jon890')
+  assert.equal(other.ok, false)
+  assert.equal(!other.ok && other.kind, 'permanent')
+})
+
+test('공개 여부를 읽지 못하면 이번에는 만들지 않고 다음에 다시 판단한다', () => {
+  const unknown = repoAllowed({ visibility: 'unknown', owner: null }, 'jon890')
+  assert.equal(!unknown.ok && unknown.kind, 'temporary')
+})
+
+const base: CloseInput = { boardOk: true, item: null, missing: 0, lastStatus: 'doing', mergedPrs: '12', finalPr: null, handedOff: false }
+
+test('항목이 done 이면 머지된 PR 목록과 함께 완료로 닫는다', () => {
+  assert.deepEqual(closeDecision({ ...base, item: { id: 'a', status: 'done', 'merged-pr': '15, 12' } }), { action: 'close-completed', prs: ['12', '15'] })
+})
+
+test('중간 PR 이 머지돼도 항목이 doing 이면 닫지 않고 기록만 고친다', () => {
+  assert.deepEqual(closeDecision({ ...base, item: { id: 'a', status: 'doing', 'merged-pr': '12', 'feature-final-pr': '15' } }),
+    { action: 'update', lastStatus: 'doing', mergedPrs: '12', finalPr: '15' })
+})
+
+test('보드를 읽지 못한 틱에는 아무것도 하지 않는다', () => {
+  assert.deepEqual(closeDecision({ ...base, boardOk: false, missing: 5 }), { action: 'none' })
+})
+
+test('항목이 한 틱만 없으면 기다리고 두 틱 연속 없을 때 계획 안 함으로 닫는다', () => {
+  assert.deepEqual(closeDecision(base), { action: 'wait', missing: 1 })
+  assert.deepEqual(closeDecision({ ...base, missing: 1 }), { action: 'close-not-planned' })
+})
+
+test('인계로 내린 항목은 닫지 않는다', () => {
+  assert.deepEqual(closeDecision({ ...base, missing: 1, handedOff: true }), { action: 'handed-off' })
+})
+
+test('마지막 PR 이 머지된 것을 본 뒤 지운 항목은 완료로 닫는다', () => {
+  assert.deepEqual(closeDecision({ ...base, missing: 1, mergedPrs: '12, 15', finalPr: '15' }), { action: 'close-completed', prs: ['12', '15'] })
+  assert.deepEqual(closeDecision({ ...base, missing: 1, lastStatus: 'done', mergedPrs: '12' }), { action: 'close-completed', prs: ['12'] })
+})
+
+test('PR 본문에 이슈 주소나 같은 번호 참조가 있으면 통과한다', () => {
+  assert.deepEqual(prIssueProblems(`이슈: ${ISSUE}\n`, ISSUE, { exempt: false }), [])
+  assert.deepEqual(prIssueProblems('관련: #7\n', ISSUE, { exempt: false }), [])
+  assert.deepEqual(prIssueProblems('관련: jon890/fos-skills#7\n', ISSUE, { exempt: false }), [])
+})
+
+test('다른 번호의 #N 은 이슈 링크로 치지 않는다', () => {
+  assert.equal(prIssueProblems('관련: #8, #70\n', ISSUE, { exempt: false }).length, 1)
+})
+
+test('닫는 낱말로 이슈를 가리키면 막는다', () => {
+  for (const body of ['Closes #7', 'fixes: ' + ISSUE, 'RESOLVED jon890/fos-skills#7']) {
+    const found = prIssueProblems(body, ISSUE, { exempt: false })
+    assert.equal(found.length, 1, body)
+    assert.match(found[0], /닫는 낱말/)
+  }
+  assert.deepEqual(prIssueProblems('closes #8\n이슈: ' + ISSUE, ISSUE, { exempt: false }), [])
+})
+
+test('이슈보다 먼저 연 PR 은 링크가 없어도 되지만 닫는 낱말은 막는다', () => {
+  assert.deepEqual(prIssueProblems('본문\n', ISSUE, { exempt: true }), [])
+  assert.equal(prIssueProblems('fix #7', ISSUE, { exempt: true }).length, 1)
+})
+
+test('지시서 머리의 이슈 줄은 번호나 주소로 읽고 본문의 같은 줄은 읽지 않는다', () => {
+  assert.equal(specIssueLine('# 제목\n\n이슈: 7\n\n## 할 일\n'), '7')
+  assert.equal(specIssueLine('# 제목\n\n## 할 일\n이슈: 9\n'), null)
+  assert.equal(issueRef('7', 'jon890/fos-skills')?.url, ISSUE)
+  assert.equal(issueRef('#7', 'jon890/fos-skills')?.url, ISSUE)
+  assert.equal(issueRef(ISSUE, 'other/repo')?.repo, 'jon890/fos-skills')
+  assert.equal(issueRef('abc', 'jon890/fos-skills'), null)
+  assert.match(issueLine(ISSUE), /^이슈: https:\/\/github\.com\/jon890\/fos-skills\/issues\/7\. .*닫는 낱말을 쓰지 않는다$/)
+})
+
+test('설정 issues.enabled 는 bool 이고 issues.project 는 owner/번호 꼴이다', () => {
+  assert.deepEqual(problems({ issues: { enabled: true, project: 'jon890/3' } }), [])
+  assert.ok(problems({ issues: { enabled: 'yes' } }).some((p) => p.path.startsWith('issues.enabled')))
+  assert.ok(problems({ issues: { project: 'jon890' } }).some((p) => p.path.startsWith('issues.project')))
+  assert.ok(problems({ issues: { unknown: 1 } }).length > 0)
+})
+
+test('목표 문장 안의 소수점과 제품 이름의 마침표 앞 글자를 잃지 않는다', () => {
+  assert.equal(specGoal('# 제목\n\n## 목표\n\n응답을 0.5초 안에 보낸다. 실패를 알린다. 셋째다.\n'), '응답을 0.5초 안에 보낸다. 실패를 알린다.')
+  assert.equal(specGoal('# 제목\n\n## 목표\n\nNode.js 기반 실행기를 만든다.\n'), 'Node.js 기반 실행기를 만든다.')
+})

@@ -359,3 +359,50 @@ test('git diff --name-status 는 이름 변경과 복사만 옛 경로를 남기
   assert.deepEqual(parseDiffNameStatus('M\t문서/안내.md\n'), [{ filename: '문서/안내.md', previous_filename: null, status: 'modified' }])
   assert.deepEqual(diffNameStatusArgs('main', HEAD), ['-c', 'core.quotepath=off', 'diff', '--name-status', '-M', DIFF_ARG])
 })
+
+// 기능 이슈 참조의 값 읽기(docs/features/issue-tracking/design.md 의 "PR 본문의 이슈 참조")
+function issueRepo(t: Parameters<typeof tempDir>[1], linkedAt: string | null): string {
+  const repo = setup(t)
+  // 앞 테스트가 남긴 ORCH_DIR 이 있으면 이 임시 저장소의 설정과 이슈 기록을 읽지 않는다
+  const previous = process.env.ORCH_DIR
+  delete process.env.ORCH_DIR
+  t.after(() => { if (previous !== undefined) process.env.ORCH_DIR = previous })
+  const board = join(repo, 'board.json')
+  mkdirSync(join(repo, '.orch', 'state'), { recursive: true })
+  writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({ finish: { board } }))
+  writeFileSync(board, JSON.stringify({ items: [{ id: 'feat-a', status: 'doing', pr: '7', issue: 'https://github.com/o/r/issues/3' }] }))
+  if (linkedAt) writeFileSync(join(repo, '.orch', 'state', 'issues.json'), JSON.stringify({ baseline: {}, items: { 'feat-a': { issue: 'https://github.com/o/r/issues/3', linkedAt } } }))
+  return repo
+}
+
+test('이슈 참조 값은 보드 항목의 이슈, 이슈 기록의 연결 시각, PR 을 만든 시각을 읽는다', async (t) => {
+  const repo = issueRepo(t, '2026-12-07T00:00:00Z')
+  const fake = fakeRun({ gh: [
+    { args: ['--jq', '.createdAt'], stdout: '2026-12-06T00:00:00Z\n' },
+    { args: ['--json', 'body,headRefOid'], stdout: JSON.stringify({ body: '본문', headRefOid: HEAD }) },
+  ], git: [{ code: 1 }] })
+  const got = await withRun(fake.run, () => checkReadiness(target(repo), { scope: 'light', only: ['issue'] }))
+  assert.deepEqual(got.snapshot.facts.issueLink, { ok: true, value: { issue: 'https://github.com/o/r/issues/3', linkedAt: '2026-12-07T00:00:00Z', prCreatedAt: '2026-12-06T00:00:00Z' } })
+  assert.deepEqual(got.reasons, [], '이슈보다 먼저 연 PR 은 링크가 없어도 통과한다')
+})
+
+test('PR 을 만든 시각을 읽지 못하면 이슈 참조를 조회 실패로 막는다', async (t) => {
+  const repo = issueRepo(t, null)
+  const fake = fakeRun({ gh: [
+    { args: ['--jq', '.createdAt'], code: 1, stderr: 'boom' },
+    { args: ['--json', 'body,headRefOid'], stdout: JSON.stringify({ body: '이슈: https://github.com/o/r/issues/3', headRefOid: HEAD }) },
+  ], git: [{ code: 1 }] })
+  const got = await withRun(fake.run, () => checkReadiness(target(repo), { scope: 'light', only: ['issue'] }))
+  assert.deepEqual(got.reasons.map((r) => [r.kind, r.text]), [['lookup', 'PR 을 만든 시각을 읽지 못했다']])
+})
+
+test('이슈 기록이 없으면 연결 시각이 없어 링크가 빠진 본문을 막는다', async (t) => {
+  const repo = issueRepo(t, null)
+  const fake = fakeRun({ gh: [
+    { args: ['--jq', '.createdAt'], stdout: '2026-12-06T00:00:00Z\n' },
+    { args: ['--json', 'body,headRefOid'], stdout: JSON.stringify({ body: '본문', headRefOid: HEAD }) },
+  ], git: [{ code: 1 }] })
+  const got = await withRun(fake.run, () => checkReadiness(target(repo), { scope: 'light', only: ['issue'] }))
+  assert.equal(got.reasons.length, 1)
+  assert.match(got.reasons[0].text, /이슈 링크가 없다/)
+})

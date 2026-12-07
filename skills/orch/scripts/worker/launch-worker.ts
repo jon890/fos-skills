@@ -183,6 +183,8 @@ import { parseArgs } from 'node:util'
 import { artifactBoardId, readBoard, registerBoard } from '../lib/board.ts'
 import { boardPath } from '../lib/board-file.ts'
 import { startCheck, syncClaim } from '../lib/claims.ts'
+import { issueLine } from '../core/issue-text.ts'
+import { launchIssueInput, linkPreparedIssue, prepareIssue, type Prepared } from '../lib/issues.ts'
 import { locked } from '../lib/flock.ts'
 import { activeHandoff, lockFile } from '../lib/handoff-records.ts'
 import { expandArgs } from '../lib/args.ts'
@@ -1289,8 +1291,27 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     return 0
   }
 
+  // 기능 이슈를 worker 시작 전에 만들거나 지시서의 이슈 줄로 붙이고 맡는다(lib/issues.ts, docs/features/issue-tracking/design.md 의 "띄우기의 순서").
+  // 자동 만들기의 실패와 건너뜀은 알리고 지금처럼 띄운다. 맡음 거절과 지시서가 고른 이슈의 붙이기 실패만 멈춘다
+  const issueRepo = a.repo || mainCheckout(realPath(a.worktree.replace(/^path:/, '')))
+  let preparedIssue: Prepared = { ok: true, lines: [], issue: null, key: null }
+  const issueInput = launchIssueInput(issueRepo, readFileSync(a.spec, 'utf8'))
+  try {
+    preparedIssue = await prepareIssue(issueRepo, issueInput)
+  } catch (e) {
+    // 지시서가 고른 이슈는 붙이지 못하면 멈춘다. 자동 만들기의 실패는 알리고 띄운다
+    if (issueInput.ref) preparedIssue = { ok: false, lines: [`ISSUE-ATTACH-REFUSED ${issueInput.item ?? issueInput.ref}: ${(e as Error).message}`], issue: null, key: null }
+    else err(`경고: 기능 이슈를 준비하지 못했다: ${(e as Error).message}`)
+  }
+  for (const line of preparedIssue.lines) out(line)
+  if (!preparedIssue.ok) {
+    if (!preparedIssue.lines.some((line) => line.startsWith('CLAIM-REFUSED '))) out(`CLAIM-REFUSED 지시서의 이슈를 붙이지 못해 시작하지 않는다. 이슈 줄을 고치거나 지운 뒤 다시 띄운다`)
+    return 1
+  }
+
   // 이슈를 연결한 항목은 이 맥이 맡았을 때만 시작한다(lib/claims.ts, docs/features/multi-mac/design.md). 실행 자리와 번호 예약 전에 본다
-  const claimRefusal = await claimStartRefusal(a.repo || mainCheckout(realPath(a.worktree.replace(/^path:/, ''))), boardIdOf(readFileSync(a.spec, 'utf8'))?.id)
+  // 지시서에 id 가 없어도 이슈 준비가 같은 기능 폴더로 찾은 항목이면 그 항목으로 본다
+  const claimRefusal = await claimStartRefusal(issueRepo, preparedIssue.item ?? boardIdOf(readFileSync(a.spec, 'utf8'))?.id)
   if (claimRefusal) {
     out(`CLAIM-REFUSED ${claimRefusal}`)
     return 1
@@ -1432,6 +1453,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   }
   let workerSpecLine = specLine.stdout.trim()
   if (sshInstruction) workerSpecLine += ` ${sshInstruction}`
+  if (preparedIssue.issue) workerSpecLine += ` ${issueLine(preparedIssue.issue)}`
   if (passValue(passthru, '--agent') === 'claude' || (reusedTerminal && priorSelection?.agent === 'claude')) {
     workerSpecLine = copiedWorkerSpecLine(workerSpecLine, a.spec, repo, worktree, (message) => err(`경고: ${message}`))
   }
@@ -1667,6 +1689,14 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     try {
       const attached = registerBoard(repo, a.spec, worktree, a.name, common.branch || '', dispatch)
       if (attached?.attached) out(`BOARD-ATTACH ${attached.item} ${attached.role}`)
+      // worker 시작 전에 준비한 이슈를 보드 칸에 적는다. 실패하면 다음 루프 틱이 같은 일을 한다
+      if (attached && preparedIssue.key) {
+        try {
+          for (const line of await linkPreparedIssue(repo, attached.item, preparedIssue.key)) out(line)
+        } catch (e) {
+          err(`launch-worker: 기능 이슈를 보드에 연결하지 못했다: ${(e as Error).message}. 다음 루프 틱이 다시 한다`)
+        }
+      }
     } catch (e) {
       err(`launch-worker: 보드를 갱신하지 못했다: ${(e as Error).message}`)
     }

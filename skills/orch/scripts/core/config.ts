@@ -1,10 +1,10 @@
 import { isObject } from './json.ts'
 
-export type Section = 'finish' | 'cleanup' | 'queue' | 'hooks' | 'pipeline' | 'plugin' | 'heavy' | 'migrations' | 'adr' | 'contracts' | 'board' | 'review' | 'docker' | 'routing' | 'inbox' | 'worker' | 'feedback' | 'test_times' | 'remote'
+export type Section = 'finish' | 'cleanup' | 'queue' | 'hooks' | 'pipeline' | 'plugin' | 'heavy' | 'migrations' | 'adr' | 'contracts' | 'board' | 'review' | 'docker' | 'routing' | 'inbox' | 'worker' | 'feedback' | 'test_times' | 'remote' | 'issues'
 
 export type Config = Partial<Record<Section, Record<string, unknown>>>
 
-export const SECTIONS: readonly Section[] = ['finish', 'cleanup', 'queue', 'hooks', 'pipeline', 'plugin', 'heavy', 'migrations', 'adr', 'contracts', 'board', 'review', 'docker', 'routing', 'inbox', 'worker', 'feedback', 'test_times', 'remote']
+export const SECTIONS: readonly Section[] = ['finish', 'cleanup', 'queue', 'hooks', 'pipeline', 'plugin', 'heavy', 'migrations', 'adr', 'contracts', 'board', 'review', 'docker', 'routing', 'inbox', 'worker', 'feedback', 'test_times', 'remote', 'issues']
 
 export class ConfigError extends Error {}
 
@@ -110,6 +110,9 @@ export function isFeedbackReviewer(value: unknown): value is string {
 // 팀 비서가 읽는 알림 필터다. orch는 기존 설정과 호환되도록 이 절을 검사한다.
 // enabled 는 false 로 그 저장소의 알림을 끄고, 나머지는 adapter 이름이다. adapter 를 더하면 이 목록에도 더한다
 export const INBOX_KEYS: readonly string[] = ['enabled', 'dooray', 'slack']
+
+// issues 절의 아는 키. 기능 이슈 추적(lib/issues.ts)이 읽는다. docs/data-schema.md 「config.json 에 더하는 절」 표의 issues 행이다
+export const ISSUES_KEYS: readonly string[] = ['enabled', 'project']
 
 // worker 절의 아는 키. docs/data-schema.md 「config.json 에 더하는 절」 표의 worker 행이다. launch-worker 가 worker 를 띄울 때 읽는다.
 // commit_check 가 false 면 그 저장소의 worker 워크트리에 한국어 커밋 검사를 걸지 않는다(lib/commit-check.ts)

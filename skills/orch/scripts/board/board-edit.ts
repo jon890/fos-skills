@@ -21,7 +21,8 @@ import { parseArgs } from 'node:util'
 import { taskAdapter } from '../lib/task-adapters.ts'
 import { normalizeRef } from '../core/task-adapters.ts'
 import { expandArgs } from '../lib/args.ts'
-import { BOARD_BIN, GET_FIELDS, itemTitle } from '../lib/board.ts'
+import { BOARD_BIN, GET_FIELDS, itemTitle, readBoard } from '../lib/board.ts'
+import { noteDeleting } from '../lib/issues.ts'
 import { boardPath } from '../lib/board-file.ts'
 import { fullAsked } from '../lib/output.ts'
 import { NO_LIMIT_MS, run, scriptCommand } from '../lib/proc.ts'
@@ -93,7 +94,7 @@ function ignoreLink(repo: string, id: string, pr: string): number {
   return 0
 }
 
-function main(argv: string[]): number {
+async function main(argv: string[]): Promise<number> {
   let parsed
   try {
     parsed = parseArgs({ args: expandArgs(argv, OPTIONS, ['priority']), options: OPTIONS, allowPositionals: true })
@@ -185,6 +186,16 @@ function main(argv: string[]): number {
     if (values.all && held.size) command.push('--except', [...held].join(','))
   }
   command.push(...trailing)
+  // 이슈를 연결한 항목은 지우기 전에 상태와 머지된 PR 을 이슈 기록에 남긴다. 틱 사이에 done 이 되고 바로 지운 항목도 루프가 완료로 닫는다(lib/issues.ts)
+  if (verb === 'del') {
+    try {
+      const repo = values.repo ?? process.cwd()
+      const items = readBoard(boardPath(repo, values.board)) as Record<string, unknown>[]
+      for (const item of items.filter((row) => (values.done ? row.status === 'done' : row.id === id) && typeof row.issue === 'string' && row.issue)) await noteDeleting(repo, item)
+    } catch (e) {
+      process.stderr.write(`경고: 이슈 기록에 지우는 항목의 상태를 남기지 못했다: ${(e as Error).message}\n`)
+    }
+  }
   const result = run(scriptCommand(process.env.BOARD_BIN || BOARD_BIN, command), { timeoutMs: NO_LIMIT_MS })
   if (verb === 'check') {
     process.stderr.write(result.stderr)
@@ -280,4 +291,4 @@ function clearDone(repo: string, stdout: string): number {
   return 0
 }
 
-process.exitCode = main(process.argv.slice(2))
+process.exitCode = await main(process.argv.slice(2))

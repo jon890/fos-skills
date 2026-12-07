@@ -120,7 +120,7 @@
 - 지시서 머리(첫 `## ` 앞)의 `이슈: <번호 또는 주소>` 줄은 위 띄우기 순서의 1에서 처리한다. 번호만 쓰면 기능 폴더 저장소의 이슈로 본다.
 - `orch board issue <항목> --attach <번호 또는 주소>` 는 진행 중인 항목에 붙인다.
 - 둘 다 `attachIssue` 를 부른다. 이슈 저장소가 기능 폴더 저장소와 같고, 위 "만들 수 있는 저장소" 의 공개 여부와 소유자 조건을 채우고, 이슈가 열려 있어야 한다. `issues.enabled` 는 보지 않는다. 사람이 명시적으로 고른 연결이기 때문이다.
-- 맡음 댓글을 먼저 단다. `claimIssue` 가 거절하면 보드에 적지 않고 지금 맡은 쪽을 알린다(스펙 결정 18). 띄우기에서는 worker 를 시작하지 않는다. 같은 쪽이 이미 맡았으면 댓글 없이 넘어간다.
+- 맡음 댓글을 먼저 단다. `claimIssue` 가 거절하면 보드에 적지 않고 지금 맡은 쪽을 알린다(스펙 결정 18). 띄우기에서는 worker 를 시작하지 않는다. 지시서의 `이슈:` 줄을 붙이지 못한 다른 이유(닫힌 이슈, 다른 저장소)도 띄우기를 멈춘다. 사람이 고른 연결이 빠진 채 진행하지 않는다. 같은 쪽이 이미 맡았으면 댓글 없이 넘어간다.
 - 이미 다른 이슈가 적힌 항목이면 거절한다. 이슈를 바꾸는 일은 이번 범위 밖이다.
 - 붙인 이슈는 이 기능이 만든 이슈와 같이 닫기와 Project 넣기의 대상이다. Project 에 이미 들어 있으면 `item-add` 가 같은 항목을 돌려준다.
 
@@ -198,7 +198,7 @@
 | 명령 | 하는 일 | 출력 |
 | --- | --- | --- |
 | `orch board issue <항목>` | `ensureIssue` 를 한 번 부른다. 이슈가 이미 있고 Project 넣기가 실패했으면 다시 넣는다. 건너뜀 기록과 관계없이 다시 판단한다 | `ISSUE-CREATED <항목> <주소>`, `ISSUE-SKIP <항목>: <이유>`, `ISSUE-LEAK <항목>: <위치>`, `ISSUE-PROJECT-ADDED <항목>` |
-| `orch board issue <항목> --attach <번호 또는 주소>` | `attachIssue` | `ISSUE-ATTACHED <항목> <주소>`, 맡음 거절이면 `CLAIM-REFUSED` 와 종료 코드 1 |
+| `orch board issue <항목> --attach <번호 또는 주소>` | `attachIssue` | `ISSUE-ATTACHED <항목> <주소>`, 맡음 거절이면 `CLAIM-REFUSED`, 닫힌 이슈와 다른 저장소 이슈와 대상이 아닌 저장소는 `ISSUE-ATTACH-REFUSED <항목>: <이유>` 이고 종료 코드 1 |
 | 상주 루프 이슈 단계 | `syncIssues` | 위 줄과 `ISSUE-CLOSED`, `ISSUE-CLOSE-HOLD`, `ISSUE-PROJECT-FAIL <항목>: <이유>` 를 주 Run 에 보낸다 |
 
 명령은 [명령 등록표](../../../skills/orch/scripts/lib/commands.ts)의 보드 묶음에 `issue` 동작으로 더하고 `board/board-issue.ts` 가 받는다. 출력 꼴은 `lib/issues.ts` 머리 주석이 소유한다.
