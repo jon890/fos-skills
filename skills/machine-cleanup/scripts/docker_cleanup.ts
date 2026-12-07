@@ -4,12 +4,12 @@
 // 사용법:
 //   docker_cleanup.ts --runtime ID [--apply] RUNTIMES_JSON builder-prune
 //   docker_cleanup.ts --runtime ID [--apply] RUNTIMES_JSON rmi REF [REF ...]
-//   docker_cleanup.ts --runtime ID [--apply] --images-json FILE --class 미사용 RUNTIMES_JSON rmi
+//   docker_cleanup.ts --runtime ID [--apply] --images-json FILE --class 미사용 [--class '확인 필요(최근 생성)'] RUNTIMES_JSON rmi
 //
 // 옵션은 위치 인자(RUNTIMES_JSON, 동작, REF) 앞에 둔다. 위치 인자는 이어진 덩어리 하나만 받는다.
 // RUNTIMES_JSON 은 `container_runtimes.ts --json-out FILE` 이 쓴 파일이고 ID 는 그 파일의 런타임 id 다. REF 는 `docker_images.ts` 줄 끝의 `rmi=` 값이다.
 // --images-json FILE 은 `survey_docker.ts` 가 쓴 이미지 조사 파일(`docker_images.ts --json-out`)이다. REF 대신 그 파일에서 --class 분류의 `rmi` 값을 모두 지운다.
-// --class 는 `미사용` 이나 `확인 필요(최근 생성)` 이다. `사용 중` 은 받지 않는다. 파일의 context 가 그 런타임의 context 와 다르면 입력 오류다.
+// --class 는 `미사용` 이나 `확인 필요(최근 생성)` 이고, 거듭 주면 분류를 모두 합쳐 한 번에 지운다. `사용 중` 은 받지 않는다. 파일의 context 가 그 런타임의 context 와 다르면 입력 오류다.
 // 그 분류의 이미지가 없으면 아무것도 보내지 않고 0 으로 끝난다.
 // 명령은 그 런타임의 context 를 지정해(`docker --context <context> ...`) 보낸다. 사용자의 현재 context 설정은 바꾸지 않는다.
 // 이 맥 밖의 엔진에는 보내지 않는다(`delete_volumes.ts` 와 같다). 조사 파일에서 이 맥 안의 런타임이 아니거나, 지금 context 의 엔드포인트를 읽어
@@ -50,6 +50,7 @@ options:
   --apply
   --images-json IMAGES_JSON
   --class {미사용,확인 필요(최근 생성)}
+                        거듭 주면 분류를 모두 지운다
 `
 
 const ENTRY: Entry = {
@@ -61,7 +62,7 @@ const ENTRY: Entry = {
       { name: 'runtime', value: true, required: true },
       { name: 'apply', value: false },
       { name: 'images-json', value: true },
-      { name: 'class', value: true, choices: ['미사용', '확인 필요(최근 생성)'] },
+      { name: 'class', value: true, choices: ['미사용', '확인 필요(최근 생성)'], append: true },
     ],
     positionals: [{ name: 'runtimes_json', nargs: 1 }, { name: 'action', nargs: 1 }, { name: 'refs', nargs: '*' }],
   },
@@ -121,7 +122,8 @@ export function main(argv: string[]): number {
   const apply = args.options.apply === true
   const id = args.options.runtime as string
   const imagesJson = args.options['images-json'] as string | undefined
-  const cls = args.options.class as string | undefined
+  const classes = [...new Set((args.options.class as string[] | undefined) ?? [])]
+  const cls = classes.length ? classes.join(', ') : undefined
   if (!ACTIONS.includes(action)) {
     write(2, `입력 오류: 동작은 ${ACTIONS.join(', ')} 중 하나다(받은 값 ${action})\n`)
     return 2
@@ -159,7 +161,7 @@ export function main(argv: string[]): number {
       write(2, `입력 오류: 이미지 조사 파일의 context(${survey.context ?? '없음'})가 런타임 ${rt.id} 의 context(${rt.context ?? '없음'})와 다르다\n`)
       return 2
     }
-    picked = survey.images.filter((i) => i.class === cls)
+    picked = survey.images.filter((i) => classes.includes(i.class))
     refs = picked.map((i) => i.rmi)
   }
   const bad = refs.find((r) => r.startsWith('-'))

@@ -150,6 +150,30 @@ describe('이미지 조사 파일로 rmi', () => {
     assert.deepEqual(sent(), [['--context', 'desktop-linux', 'rmi', 'mine:dev']])
   })
 
+  test('--class 를 거듭 주면 두 분류를 한 번에 지운다', () => {
+    const { runOpts, imagesFile, sent } = withFile()
+    const opts = ['--images-json', imagesFile, '--class', '미사용', '--class', '확인 필요(최근 생성)']
+    const dry = runOpts('docker-desktop', opts, ['rmi'])
+    assert.equal(dry.code, 0, dry.stderr)
+    assert.ok(dry.stdout.includes('대상: 이미지 조사 파일의 미사용, 확인 필요(최근 생성) 3개, 합계 최대 2.5GB'), dry.stdout)
+    assert.deepEqual(sent(), [])
+    const done = runOpts('docker-desktop', ['--apply', ...opts], ['rmi'])
+    assert.equal(done.code, 0, done.stderr)
+    assert.deepEqual(sent(), [
+      ['--context', 'desktop-linux', 'rmi', 'old:1.0'],
+      ['--context', 'desktop-linux', 'rmi', 'mine:dev'],
+      ['--context', 'desktop-linux', 'rmi', 'd'.repeat(12)],
+    ])
+  })
+
+  test('--class 를 거듭 줄 때 `사용 중` 이 하나라도 섞이면 2 이고 docker 를 부르지 않는다', () => {
+    const { runOpts, imagesFile, docker } = withFile()
+    const done = runOpts('docker-desktop', ['--apply', '--images-json', imagesFile, '--class', '미사용', '--class', '사용 중'], ['rmi'])
+    assert.equal(done.code, 2, done.stderr)
+    assert.ok(done.stderr.includes('invalid choice'), done.stderr)
+    assert.deepEqual(docker.calls(), [])
+  })
+
   test('그 분류의 이미지가 없으면 docker 를 부르지 않고 0 이다', () => {
     const { runFile, docker } = withFile('desktop-linux', [IMAGES[0]])
     const done = runFile('docker-desktop', '미사용', ['--apply'])

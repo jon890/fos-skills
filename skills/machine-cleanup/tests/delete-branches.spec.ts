@@ -52,6 +52,29 @@ describe('dry-run', () => {
   })
 })
 
+describe('--branch', () => {
+  test('지정한 이름의 브랜치만 처리하고 조사에 없는 이름은 유지로 알린다', () => {
+    const { repo, a, b, br, run, row } = setup()
+    repo.git('branch', 'other', a)
+    const branches = [br('merged', a, D), br('other', a, D), br('feature', b, D)]
+    const dry = run(branches, ['--branch', 'merged', '--branch', 'ghost'])
+    assert.equal(dry.code, 0, dry.stderr)
+    assert.equal(dry.stdout, `## dry-run (변경 없음, 실제 삭제는 --apply)\n${row('삭제 예정', 'merged', '-d')}\n[유지] -  ghost  조사 JSON 에 없다(후보가 아니거나 다른 워크트리가 체크아웃 중이다)\n\n## 합계\n   1  삭제 예정\n   1  유지\n`)
+    const done = run(branches, ['--apply', '--branch', 'merged'])
+    assert.equal(done.code, 0, done.stderr)
+    assert.ok(!repo.has('merged'), '지정한 브랜치는 지운다')
+    assert.ok(repo.has('other') && repo.has('feature'), '지정하지 않은 후보는 남는다')
+  })
+
+  test('--branch 가 없으면 모든 후보를 처리한다', () => {
+    const { repo, a, br, run } = setup()
+    repo.git('branch', 'other', a)
+    const done = run([br('merged', a, D), br('other', a, D)], ['--apply'])
+    assert.equal(done.code, 0, done.stderr)
+    assert.ok(!repo.has('merged') && !repo.has('other'))
+  })
+})
+
 describe('--apply', () => {
   test('조사 뒤 끝 커밋이 바뀐 삭제 후보는 -d 가 통과할 브랜치여도 지우지 않는다', () => {
     const { repo, a, b, br, run, row } = setup()

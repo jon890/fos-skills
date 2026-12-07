@@ -115,7 +115,7 @@ node "$SKILL_DIR/scripts/delete_volumes.ts" "$VOLUMES" --apply --kind other   # 
 ```
 - 이미지는 `scripts/docker_images.ts` 가 사용 중, 미사용, 최근 생성으로 나눈다(`survey_docker.ts` 가 런타임마다 돌린다).
 - `survey_docker.ts` 는 런타임마다 이미지 조사 결과도 `images-<런타임 id 조각>-<해시>.json` 에 쓰고 `이미지 조사 파일:` 경로로 알린다.
-  승인받은 분류(대개 `미사용`)를 통째로 지울 때는 이 파일과 분류를 `docker_cleanup.ts rmi` 에 넘긴다. 사용자에게 보인 목록과 지우는 목록이 한 번의 조사에서 나온다. 출력의 `rmi=` 값을 옮겨 적지 않는다.
+  승인받은 분류(대개 `미사용`)를 통째로 지울 때는 이 파일과 분류를 `docker_cleanup.ts rmi` 에 넘긴다. 두 분류를 함께 승인받았으면 `--class` 를 거듭 준다. 사용자에게 보인 목록과 지우는 목록이 한 번의 조사에서 나온다. 출력의 `rmi=` 값을 옮겨 적지 않는다.
   파일의 context 가 `--runtime` 의 context 와 다르면 입력 오류로 거부한다. `사용 중` 분류는 받지 않는다.
 - 분류 가운데 일부만 승인받았으면 그 이미지 줄 끝의 `rmi=` 값을 REF 로 넘긴다. `docker rmi` 는 이미지마다 따로 불린다. 옵션은 위치 인자 앞에 둔다. 값을 고르는 규칙은 `docker_images.ts` 머리 주석이 소유한다.
 - 둘 다 dry-run 으로 먼저 보인 뒤 승인한 것만 `--apply` 로 지운다.
@@ -128,6 +128,7 @@ node "$SKILL_DIR/scripts/delete_volumes.ts" "$VOLUMES" --apply --kind other   # 
 ```bash
 node "$SKILL_DIR/scripts/docker_cleanup.ts" --runtime "$RUNTIME" --images-json "$IMAGES" --class 미사용 "$RUNTIMES" rmi            # dry-run
 node "$SKILL_DIR/scripts/docker_cleanup.ts" --runtime "$RUNTIME" --apply --images-json "$IMAGES" --class 미사용 "$RUNTIMES" rmi
+node "$SKILL_DIR/scripts/docker_cleanup.ts" --runtime "$RUNTIME" --apply --images-json "$IMAGES" --class 미사용 --class '확인 필요(최근 생성)' "$RUNTIMES" rmi   # 두 분류를 한 번에
 node "$SKILL_DIR/scripts/docker_cleanup.ts" --runtime "$RUNTIME" --apply "$RUNTIMES" rmi "$REF"           # 일부만 승인받았을 때
 node "$SKILL_DIR/scripts/docker_cleanup.ts" --runtime "$RUNTIME" --apply "$RUNTIMES" builder-prune
 ```
