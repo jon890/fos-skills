@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { boardWorkerRows, exitedAfterMerge, hasWorkRows, lostDispatches, newerDispatches, rowsReviewPr, workingDispatches, workerEnds, workerRevivals } from '../scripts/core/board-workers.ts'
+import { endCountsAsReport, foldLostCommands, awaitsWorkerReport, boardWorkerRows, exitedAfterMerge, hasOpenPr, hasWorkRows, lostDispatches, newerDispatches, rowsReviewPr, supersededLost, supersededOnWorktree, workingDispatches, workerEnds, workerRevivals, type WorkerRow } from '../scripts/core/board-workers.ts'
 
 test('worker 줄의 구조, 작업 역할과 최근 리뷰 PR 을 읽는다', () => {
   assert.deepEqual(boardWorkerRows({ workers: [null, 1, {}, { worktree: 'w' }] }), [{ worktree: 'w' }])
@@ -62,7 +62,7 @@ test('resume 이 같은 Task 와 워크트리에 연 더 새 dispatch 의 상태
     { dispatchId: 'old_live', taskId: 't2', resource: at('/w2'), dispatchStatus: 'failed', projection: { outcome: 'failed' } },
     { dispatchId: 'new_dead', taskId: 't3', resource: at('/w3'), dispatchStatus: 'failed', projection: { outcome: 'failed' } },
     { dispatchId: 'old_dead', taskId: 't3', resource: at('/w3'), dispatchStatus: 'failed', projection: { outcome: 'failed' } },
-    // 같은 Task 라도 다른 워크트리의 새 dispatch 는 따르지 않는다
+    // 같은 Task 라도 다른 워크트리의 새 dispatch 의 상태는 따르지 않는다. Task 를 새 worker 가 맡았으므로 옛 줄은 대체(superseded)다
     { dispatchId: 'elsewhere', taskId: 't4', resource: at('/other'), dispatchStatus: 'completed', projection: { outcome: 'succeeded' } },
     { dispatchId: 'old_alone', taskId: 't4', resource: at('/w4'), dispatchStatus: 'failed', projection: { outcome: 'failed' } },
     { dispatchId: 'new_reported', taskId: 't5', resource: at('/w5'), dispatchStatus: 'running' },
@@ -70,7 +70,7 @@ test('resume 이 같은 Task 와 워크트리에 연 더 새 dispatch 의 상태
   ]
   const ids = new Set(['old_ok', 'old_live', 'old_dead', 'old_alone', 'old_reported', 'new_ok'])
   assert.deepEqual(Object.fromEntries(newerDispatches(rows, ids)), { old_ok: 'new_ok', old_live: 'new_live', old_dead: 'new_dead', old_reported: 'new_reported' })
-  assert.deepEqual(workerRevivals(rows, new Set(['new_reported']), ids), { old_ok: 'done', old_live: 'working', old_reported: 'done', new_ok: 'done' })
+  assert.deepEqual(workerRevivals(rows, new Set(['new_reported']), ids), { old_ok: 'done', old_live: 'working', old_reported: 'done', new_ok: 'done', old_alone: 'superseded' })
   // 되살린 줄이 다음 틱에 옛 dispatch 의 failed 로 다시 끊김이 되지 않는다
   assert.deepEqual(workerEnds(rows, new Set(['new_reported']), ids), { old_ok: 'done', old_dead: 'lost', old_alone: 'lost', old_reported: 'done', new_ok: 'done' })
 })
@@ -86,4 +86,94 @@ test('줄의 PR 이 머지된 뒤 process_exited 로 끝난 dispatch 만 완료�
     { id: 'c', status: 'doing', pr: '30', workers: [row('open', 30)] },
   ]
   assert.deepEqual([...exitedAfterMerge(items, rows)].sort(), ['done-item', 'merged'])
+})
+
+test('같은 Task 의 최신 dispatch 가 다른 워크트리에 뜬 끊김 줄만 대체된 것으로 본다', () => {
+  const at = (worktree: string) => ({ worktreeId: `ws::${worktree}` })
+  // worker-list 는 최신 dispatch 를 먼저 낸다
+  const rows = [
+    { dispatchId: 'moved_new', taskId: 't1', resource: at('/w-new'), dispatchStatus: 'failed' },
+    { dispatchId: 'moved_old', taskId: 't1', resource: at('/w-old'), dispatchStatus: 'failed' },
+    // 같은 워크트리의 새 dispatch 는 newerDispatches 가 맡아 그 상태를 따른다
+    { dispatchId: 'slot_new', taskId: 't2', resource: at('/w2'), dispatchStatus: 'failed' },
+    { dispatchId: 'slot_old', taskId: 't2', resource: at('/w2'), dispatchStatus: 'failed' },
+    // Task 의 최신 dispatch 자신은 대체되지 않았다
+    { dispatchId: 'latest', taskId: 't3', resource: at('/w3'), dispatchStatus: 'failed' },
+    { dispatchId: 'older', taskId: 't3', resource: at('/w3b'), dispatchStatus: 'failed' },
+    // Task 가 없는 행은 보지 않는다
+    { dispatchId: 'no_task', resource: at('/w4'), dispatchStatus: 'failed' },
+  ]
+  const lost = new Set(['moved_old', 'slot_old', 'latest', 'no_task'])
+  assert.deepEqual([...supersededLost(rows, lost)], ['moved_old'])
+  // 같은 워크트리의 새 dispatch 도 끊겼으면 옛 줄은 끊김으로 남는다
+  assert.deepEqual(workerRevivals(rows, new Set(), lost), { moved_old: 'superseded' })
+})
+
+test('같은 워크트리에 더 늦게 적힌 다른 dispatch 의 줄이 있는 끊김 줄만 대체된 것으로 본다', () => {
+  const row = (dispatch: string | null, worktree: string, at: string, status = 'lost') => ({ role: 'impl', dispatch, worktree, branch: null, pr: null, status, at, endedAt: null })
+  const old = row('d-old', 'w1', '2026-11-23T10:00:00+09:00')
+  const newer = row('d-new', 'w1', '2026-12-01T10:00:00+09:00', 'working')
+  const alone = row('d-alone', 'w2', '2026-11-23T10:00:00+09:00')
+  const earlierElse = row('d-before', 'w2', '2026-11-01T10:00:00+09:00', 'done')
+  const noTime = row('d-notime', 'w3', 'unknown')
+  const laterOnW3 = row('d-w3', 'w3', '2026-12-01T10:00:00+09:00')
+  // 같은 dispatch 의 줄은 다른 항목에 있어도 대체로 보지 않는다
+  const sameDispatch = row('d-same', 'w4', '2026-11-23T10:00:00+09:00')
+  const sameDispatchLater = row('d-same', 'w4', '2026-12-01T10:00:00+09:00', 'done')
+  const items = [
+    { id: 'a', workers: [old, alone, noTime, sameDispatch] },
+    // 다른 항목의 줄도 본다. 시각 형식이 달라도 시각으로 비교한다
+    { id: 'b', workers: [{ ...newer, at: '2026-12-01T01:00:00Z' }, earlierElse, laterOnW3, sameDispatchLater] },
+  ]
+  const found = supersededOnWorktree(items)
+  assert.deepEqual([...found].map((r) => r.dispatch), ['d-old'])
+})
+
+test('워크트리가 없어진 끊김 줄은 브랜치나 PR 번호로 열린 PR 이 있을 때만 다시 띄울 일이 남은 것으로 본다', () => {
+  const row = (branch: string | null, pr: number | null) => ({ role: 'impl', dispatch: 'd', worktree: 'w', branch, pr, status: 'lost', at: '', endedAt: null }) as WorkerRow
+  const open = [{ number: 7, headRefName: 'feat/open' }]
+  assert.equal(hasOpenPr(row('feat/open', null), open), true)
+  assert.equal(hasOpenPr(row(null, 7), open), true)
+  assert.equal(hasOpenPr(row('feat/closed', 8), open), false)
+  assert.equal(hasOpenPr(row(null, null), open), false)
+  assert.equal(hasOpenPr(row('', null), [{ number: 1, headRefName: '' }]), false)
+})
+
+test('보고 받기 단계가 끝나지 않은 열린 항목만 보고를 기다리는 것으로 본다', () => {
+  const report = '1. 보고 받기(worker_done)'
+  assert.equal(awaitsWorkerReport({ status: 'doing', details: [{ text: report, done: false }] }), true)
+  assert.equal(awaitsWorkerReport({ status: 'doing', details: [report] }), true)
+  assert.equal(awaitsWorkerReport({ status: 'doing', details: [{ text: report, done: true }] }), false)
+  assert.equal(awaitsWorkerReport({ status: 'done', details: [{ text: report, done: false }] }), false)
+  assert.equal(awaitsWorkerReport({ status: 'doing', details: [{ text: '1. 구현', done: false }, null] }), false)
+  assert.equal(awaitsWorkerReport({ status: 'doing' }), false)
+})
+
+test('보고 받기 단계 대기 항목, 기능 단계 보고 대기 줄, 리뷰와 검증 줄은 접으면 보고로 세어지는 줄로 본다', () => {
+  const row = (extra = {}) => ({ role: 'impl', dispatch: 'd', worktree: 'w', branch: null, pr: null, status: 'lost', at: '', endedAt: null, ...extra }) as WorkerRow
+  assert.equal(endCountsAsReport({ status: 'doing', details: ['1. 보고 받기(worker_done)'] }, row()), true)
+  assert.equal(endCountsAsReport({ status: 'doing', details: ['1. 기능 spec'] }, row({ 'feature-report': 'pending' })), true)
+  assert.equal(endCountsAsReport({ status: 'doing', details: ['1. 기능 spec'] }, row({ 'feature-report': 'done' })), false)
+  assert.equal(endCountsAsReport({ status: 'doing', details: ['1. 구현'] }, row()), false)
+  // 리뷰와 검증 줄의 끝남은 리뷰 완료로 세어진다
+  assert.equal(endCountsAsReport({ status: 'doing', details: ['1. 리뷰'] }, row({ role: 'review' })), true)
+  assert.equal(endCountsAsReport({ status: 'doing', details: ['1. 검증'] }, row({ role: 'verify' })), true)
+  assert.equal(endCountsAsReport({ status: 'doing', details: ['1. 후속'] }, row({ role: 'follow' })), false)
+})
+
+test('끊김 줄을 접는 명령은 대표 칸이 다른 워크트리면 원래 대표 칸으로 되돌리고, 비었거나 이 줄이면 비운다', () => {
+  const row = { role: 'impl', dispatch: 'd-old', worktree: 'old', branch: 'feat/old', pr: null, status: 'lost', at: '', endedAt: null } as WorkerRow & { dispatch: string }
+  assert.deepEqual(foldLostCommands('x', { worktree: 'current', branch: 'feat/current' }, row), [
+    ['worker-add', 'x', 'impl', '--worktree', 'old', '--dispatch', 'd-old'],
+    ['worker-end', 'x', 'done', '--dispatch', 'd-old'],
+    ['set', 'x', '--worktree', 'current', '--branch', 'feat/current'],
+  ])
+  // 대표 브랜치가 없었으면 빈 값으로 지운다
+  assert.deepEqual(foldLostCommands('x', { worktree: 'current' }, row).at(-1), ['set', 'x', '--worktree', 'current', '--branch', ''])
+  for (const item of [{}, { worktree: 'old', branch: 'feat/old' }]) {
+    assert.deepEqual(foldLostCommands('x', item, row), [
+      ['worker-add', 'x', 'impl', '--worktree', 'old', '--dispatch', 'd-old'],
+      ['worker-end', 'x', 'done', '--dispatch', 'd-old', '--clear'],
+    ])
+  }
 })

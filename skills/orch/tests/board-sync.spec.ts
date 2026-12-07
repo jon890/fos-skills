@@ -20,7 +20,7 @@ const server = scriptServer(fileURLToPath(new URL('./fixtures/board-sync-run.ts'
 
 // 배포 확인의 조회: \`pr view N --json mergeCommit\` 은 state['merge:N'], \`run list\` 는 state.runs 를 낸다.
 // 마지막 PR 판정의 조회: \`pr view N --json title,headRefName\` 은 state['info:N'], 열린 PR 목록(\`--json number,title\`)은 state.open,
-// \`--head B\` 목록은 state.list 에서 그 브랜치의 행만 낸다
+// \`--head B\` 목록은 state.list 에서 그 브랜치의 행만 낸다. 그 밖의 목록은 state.list 이고 state.listFails 면 목록 조회가 모두 실패한다
 const FAKE_GH = `const fs = require('node:fs')
 const state = JSON.parse(fs.readFileSync('state.json', 'utf8'))
 const args = process.argv.slice(2)
@@ -40,6 +40,7 @@ else if (args[1] === 'view' && args.includes('mergeCommit')) {
 } else if (args[1] === 'view' && args.includes('files')) say(state['files:' + args[2]] || {})
 else if (args[0] === 'pr' && args[1] === 'view' && args[2] in state) say(state[args[2]])
 else if (args[1] === 'list' && args.includes('number,title,headRefName')) say(state.open || [])
+else if (args[1] === 'list' && state.listFails) process.exit(1)
 else if (args[1] === 'list' && head !== null) say((state.list || []).filter((pr) => pr.headRefName === head))
 else if (args[1] === 'list') say(state.list || [])
 else process.exit(1)
@@ -353,6 +354,99 @@ test('워크트리가 없어진 끊김 줄은 working 으로 되살리지 않고
   assert.deepEqual((r.board.a.workers as Json[]).map((row) => row.status), ['lost', 'working', 'done'])
 })
 
+test('되살림이 없는 끊김 줄은 워크트리가 없어졌고 열린 PR 이 없을 때만 done 으로 접는다', () => {
+  const git = (...args: string[]) => {
+    const r = spawnSync('git', ['-C', tmp, ...args], { encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+  }
+  git('init', '-q')
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'init')
+  const lost = (worktree: string, dispatch: string, extra = {}) => worker('impl', worktree, dispatch, { status: 'lost', endedAt: '2026-01-01T00:10:00+09:00', ...extra })
+  const items = [{ id: 'a', status: 'doing', details: ['1. 남음'], workers: [
+    lost('gone-closed', 'd1', { branch: 'feat/closed' }),
+    lost('gone-open-branch', 'd2', { branch: 'feat/open' }),
+    lost('gone-open-pr', 'd3', { branch: 'feat/renamed', pr: 7 }),
+    lost(basename(tmp), 'd4', { branch: 'feat/closed' }),
+  ] }]
+  // 열린 PR 은 작성자를 가리지 않는 목록(가짜 gh 의 state.list)에서 찾는다. 루프가 주는 내 PR 목록(--open-prs)은 비어 있어도 쓰지 않는다
+  states = { list: [{ number: 7, headRefName: 'feat/other', title: 'x' }, { number: 8, headRefName: 'feat/open', title: 'y' }] }
+  const r = sync(items, ['--open-prs', '[]'])
+  assert.equal(r.code, 0, r.result.stderr)
+  // 워크트리가 남은 줄(d4)과 열린 PR 이 있는 줄(d2 브랜치, d3 PR 번호)은 다시 띄울 일이 남았을 수 있어 끊김으로 둔다
+  assert.deepEqual((r.board.a.workers as Json[]).map((row) => [row.dispatch, row.status]), [['d1', 'done'], ['d2', 'lost'], ['d3', 'lost'], ['d4', 'lost']])
+  assert.equal(r.board.a.status, 'doing')
+  // 보고 받기 단계를 기다리는 항목의 줄은 접지 않는다. 접으면 보고를 받은 것으로 단계가 끝나 항목이 닫힌다
+  const waiting = sync([{ ...items[0], details: [step('1. 보고 받기(worker_done)', false)] }], ['--open-prs', '[]'])
+  assert.equal(waiting.code, 0, waiting.result.stderr)
+  assert.deepEqual((waiting.board.a.workers as Json[]).map((row) => row.status), ['lost', 'lost', 'lost', 'lost'])
+  assert.equal(waiting.board.a.status, 'doing')
+  // 열린 PR 목록 조회에 실패하면 워크트리 기준으로 접지 않는다
+  states = { listFails: true }
+  const failed = sync(items)
+  assert.equal(failed.code, 0, failed.result.stderr)
+  assert.deepEqual((failed.board.a.workers as Json[]).map((row) => row.status), ['lost', 'lost', 'lost', 'lost'])
+  // 열린 PR 이 하나도 없으면 워크트리가 없어진 줄은 모두 접힌다
+  states = {}
+  const fetched = sync(items, ['--open-prs', JSON.stringify([{ number: 8, headRefName: 'feat/open', title: 'y' }])])
+  assert.equal(fetched.code, 0, fetched.result.stderr)
+  assert.deepEqual((fetched.board.a.workers as Json[]).map((row) => row.status), ['done', 'done', 'done', 'lost'])
+})
+
+test('같은 워크트리에 더 늦게 적힌 다른 dispatch 의 줄이 있으면 옛 끊김 줄은 워크트리가 남아도 done 으로 접는다', () => {
+  const r = sync([
+    { id: 'a', status: 'doing', details: ['1. 남음'], workers: [worker('impl', 'w1', 'd-old', { status: 'lost', at: '2026-11-23T10:00:00+09:00', endedAt: '2026-11-23T11:00:00+09:00' })] },
+    { id: 'b', status: 'doing', details: ['1. 남음'], workers: [worker('impl', 'w1', 'd-new', { at: '2026-12-01T10:00:00+09:00' })] },
+    // 같은 워크트리를 다른 항목이 재사용해도 리뷰 줄은 접지 않는다. 접으면 리뷰 완료로 세어진다
+    { id: 'review-pr-7-r2', status: 'doing', stepAt: '2026-01-01T00:00:00Z', details: ['1. 리뷰'], workers: [worker('review', 'w1', 'd-review', { pr: 7, status: 'lost', at: '2026-11-20T10:00:00+09:00', endedAt: '2026-11-23T11:00:00+09:00' })] },
+    // 더 늦은 줄이 없는 끊김 줄은 그대로 둔다
+    { id: 'c', status: 'doing', details: ['1. 남음'], workers: [worker('impl', 'w2', 'd-alone', { status: 'lost', at: '2026-11-23T10:00:00+09:00', endedAt: '2026-11-23T11:00:00+09:00' })] },
+  ])
+  assert.equal(r.code, 0, r.result.stderr)
+  assert.equal((r.board.a.workers as Json[])[0].status, 'done')
+  assert.equal((r.board.b.workers as Json[])[0].status, 'working')
+  assert.equal((r.board.c.workers as Json[])[0].status, 'lost')
+  assert.equal((r.board['review-pr-7-r2'].workers as Json[])[0].status, 'lost')
+})
+
+test('같은 Task 가 다른 워크트리로 넘어가 대체된 끊김 줄은 done 으로 접되, 보고 대기 줄과 리뷰 줄은 끊김으로 둬 항목을 닫지 않는다', () => {
+  const lost = (worktree: string, dispatch: string, extra = {}) => worker('impl', worktree, dispatch, { status: 'lost', endedAt: '2026-01-01T00:10:00+09:00', ...extra })
+  const r = sync([
+    { id: 'plain', status: 'doing', details: ['1. 남음'], workers: [lost('w1', 'd1')] },
+    { id: 'report', status: 'doing', details: [step('1. 보고 받기(worker_done)', false)], workers: [lost('w2', 'd2')] },
+    { id: 'feature', status: 'doing', details: ['1. 남음'], workers: [lost('w3', 'd3', { 'feature-report': 'pending' })] },
+    // 리뷰 줄의 끝남은 리뷰 완료로 세어지므로 대체돼도 접지 않는다. 항목 닫기는 기존 리뷰 규칙(마지막 줄이 끊긴 리뷰 항목)이 정한다
+    { id: 'review-pr-7-r2', status: 'doing', stepAt: '2026-01-01T00:00:00Z', details: ['1. 리뷰'], workers: [worker('review', 'w4', 'd4', { pr: 7, status: 'lost', endedAt: '2026-01-02T00:00:00Z' })] },
+  ], ['--worker-revivals', '{"d1":"superseded","d2":"superseded","d3":"superseded","d4":"superseded"}'])
+  assert.equal(r.code, 0, r.result.stderr)
+  assert.equal((r.board.plain.workers as Json[])[0].status, 'done')
+  assert.equal((r.board.report.workers as Json[])[0].status, 'lost')
+  assert.equal(r.board.report.status, 'doing')
+  assert.deepEqual(r.board.report.details, [step('1. 보고 받기(worker_done)', false)])
+  assert.equal((r.board.feature.workers as Json[])[0].status, 'lost')
+  assert.equal((r.board['review-pr-7-r2'].workers as Json[])[0].status, 'lost')
+})
+
+test('기능 단계 보고를 기다리는 줄과 dispatch 없는 끊김 줄은 워크트리가 없어지고 열린 PR 이 없어도 접지 않고, 접은 줄은 배정 시각을 지킨다', () => {
+  const git = (...args: string[]) => {
+    const r = spawnSync('git', ['-C', tmp, ...args], { encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+  }
+  git('init', '-q')
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'init')
+  const r = sync([{ id: 'a', status: 'doing', details: ['1. 남음'], workers: [
+    worker('impl', 'gone-feature', 'd1', { status: 'lost', 'feature-report': 'pending', endedAt: '2026-01-01T00:10:00+09:00' }),
+    worker('impl', 'gone-plain', 'd2', { status: 'lost', endedAt: '2026-01-01T00:10:00+09:00' }),
+    // dispatch 가 없는 줄은 접으면 배정 시각이 지금으로 덮여 최신 담당 줄로 보이므로 그대로 둔다
+    { ...worker('impl', 'gone-nodispatch', '', { status: 'lost', at: '2025-12-01T00:00:00+09:00', endedAt: '2026-01-01T00:10:00+09:00' }), dispatch: null },
+  ] }], ['--open-prs', '[]'])
+  assert.equal(r.code, 0, r.result.stderr)
+  const rows = r.board.a.workers as Json[]
+  assert.deepEqual(rows.map((row) => row.status), ['lost', 'done', 'lost'])
+  assert.equal(rows[2].at, '2025-12-01T00:00:00+09:00')
+  // 접은 줄은 배정 시각을 그대로 지킨다
+  assert.equal(rows[1].at, '2026-01-01')
+})
+
 // 보드를 나눠 쓰는 두 저장소의 루프가 같은 틱에 차례로 돈다. 한쪽은 되살리고 다른 쪽은 자기 git 목록에 없는 워크트리를 보게 된다(2026-11-17 fos-assistant, fos-agents).
 // 저장소 둘은 각자 git 목록과 띄우기 이력을 갖는다. 이력은 ORCH_DIR 로 저장소마다 나눈다
 function repoWith(dir: string, own: string[], worktrees: string[] = []): { repo: string; env: Record<string, string> } {
@@ -475,7 +569,7 @@ test('다른 저장소의 구현 줄만 있는 항목은 대표 브랜치로도 
   assert.equal(load().a.pr, undefined)
 })
 
-test('--worker-revivals 는 dispatch 와 working|done 객체만 받는다', () => {
+test('--worker-revivals 는 dispatch 와 working|done|superseded 객체만 받는다', () => {
   writeFileSync(board, JSON.stringify({ items: [] }))
   for (const value of ['[]', 'null', '{"d":"lost"}', '{broken']) assert.equal(run(['--board', board, '--repo', tmp, '--worker-revivals', value]).code, 2)
 })

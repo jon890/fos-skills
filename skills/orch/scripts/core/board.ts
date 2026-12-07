@@ -8,11 +8,8 @@ export type { BoardDetail, BoardItem, BoardStep } from './board-details.ts'
 
 // CI 고침, 리뷰 반영, 충돌 해결처럼 기존 PR 을 마무리하는 지시서의 줄 머리. 단계 줄이 아니라 진행률에 세지 않는다
 export const INTERIM = '중간 과정: '
-export const WORKER_REPORT_STEP = '보고 받기(worker_done)'
-
-export function isWorkerReportStep(text: string): boolean {
-  return /^\d+[.)]?\s+(.+)$/.exec(text)?.[1] === WORKER_REPORT_STEP
-}
+// 보고 받기 단계 판정은 core/board-workers.ts 도 쓰므로 import 가 없는 board-details.ts 에 두고 여기서 다시 낸다
+export { WORKER_REPORT_STEP, isWorkerReportStep } from './board-details.ts'
 
 // 이미 반영한 PR. merged-pr 와 되돌린 PR(auto-undone)을 합친다. 되돌린 PR 을 다시 반영하지 않으려는 것이다(board.ts 의 「자동 반영 기록」)
 export function reflectedPrs(item: Record<string, unknown>): Set<string> {

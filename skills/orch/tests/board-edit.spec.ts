@@ -356,6 +356,51 @@ test('orch board undo 는 마지막 자동 반영을 되돌리고, 되돌릴 것
   assert.equal(refused.code, 1)
   assert.match(refused.out, /^BOARD-UNDO-REFUSED x: 되돌릴 자동 반영이 없다/)
 })
+test('orch board worker-dismiss 는 끊김 줄만 끝남으로 접고, 끊김이 아닌 줄과 없는 줄, dispatch 없는 줄, 보고로 세어지는 줄은 거절한다', () => {
+  const row = (worktree: string, dispatch: string | null, status: string) => ({ role: 'impl', dispatch, worktree, branch: 'feat/a', pr: null, status, at: '2026-11-23T10:00:00+09:00', endedAt: status === 'working' ? null : '2026-11-23T11:00:00+09:00' })
+  save([
+    item({ worktree: 'w-live', workers: [row('w-lost', 'd-lost', 'lost'), row('w-nodispatch', null, 'lost'), row('w-live', 'd-live', 'working'), row('w-done', 'd-done', 'done'), { ...row('w-feature', 'd-feature', 'lost'), 'feature-report': 'pending' }, { ...row('w-review', 'd-review', 'lost'), role: 'review' }] }),
+    { id: 'report', status: 'doing', title: '보고', details: [{ text: '1. 보고 받기(worker_done)', done: false }], workers: [row('w-report', 'd-report', 'lost')] },
+  ])
+  // dispatch 로 고르면 그 줄만 끝남이 되고, 대표 칸은 다른 작업 중 줄의 워크트리로 남는다
+  ok(['worker-dismiss', 'x', 'd-lost'], 'BOARD-DISMISS x w-lost d-lost')
+  const saved = JSON.parse(readFileSync(file, 'utf8')).items[0]
+  assert.deepEqual(saved.workers.map((r: { worktree: string; status: string }) => [r.worktree, r.status]), [['w-lost', 'done'], ['w-nodispatch', 'lost'], ['w-live', 'working'], ['w-done', 'done'], ['w-feature', 'lost'], ['w-review', 'lost']])
+  assert.equal(saved.worktree, 'w-live')
+  assert.equal(saved.status, 'doing')
+  const before = readFileSync(file, 'utf8')
+  for (const [args, reason] of [
+    [['worker-dismiss', 'x', 'd-live'], /^BOARD-DISMISS-REFUSED x: w-live 줄은 끊김이 아니다\(working\)/],
+    [['worker-dismiss', 'x', 'w-done'], /^BOARD-DISMISS-REFUSED x: w-done 줄은 끊김이 아니다\(done\)/],
+    // dispatch 가 없는 줄은 접으면 보드 명령이 배정 시각을 덮어 최신 담당 줄로 보이므로 거절한다
+    [['worker-dismiss', 'x', 'w-nodispatch'], /^BOARD-DISMISS-REFUSED x: w-nodispatch 줄에 dispatch 가 없어/],
+    [['worker-dismiss', 'x', 'nothing'], /^BOARD-DISMISS-REFUSED x: nothing 의 worker 줄이 없다/],
+    [['worker-dismiss', 'none', 'd-lost'], /^BOARD-DISMISS-REFUSED none: 항목이 없다/],
+    [['worker-dismiss', 'report', 'd-report'], /^BOARD-DISMISS-REFUSED report: 접으면 보고나 리뷰 완료로 세어지는 줄이다/],
+    [['worker-dismiss', 'x', 'w-feature'], /^BOARD-DISMISS-REFUSED x: 접으면 보고나 리뷰 완료로 세어지는 줄이다/],
+    [['worker-dismiss', 'x', 'w-review'], /^BOARD-DISMISS-REFUSED x: 접으면 보고나 리뷰 완료로 세어지는 줄이다/],
+  ] as const) {
+    const result = orch([...args])
+    assert.equal(result.code, 1, JSON.stringify(result))
+    assert.match(result.out, reason)
+  }
+  assert.equal(readFileSync(file, 'utf8'), before)
+  for (const args of [['worker-dismiss', 'x'], ['worker-dismiss', 'x', 'd-lost', 'extra'], ['worker-dismiss', 'x', 'd-lost', '--json']]) refused(args, /사용법/, 2)
+})
+
+test('orch board worker-dismiss 는 작업 중 줄이 없어도 항목의 대표 워크트리와 브랜치를 옛 줄로 바꾸지 않는다', () => {
+  save([item({ worktree: 'current', branch: 'feat/current', workers: [
+    { role: 'impl', dispatch: 'd-old', worktree: 'old', branch: 'feat/old', pr: null, status: 'lost', at: '2026-11-23T10:00:00+09:00', endedAt: '2026-11-23T11:00:00+09:00' },
+    { role: 'impl', dispatch: 'd-current', worktree: 'current', branch: 'feat/current', pr: null, status: 'done', at: '2026-12-01T10:00:00+09:00', endedAt: '2026-12-01T11:00:00+09:00' },
+  ] })])
+  ok(['worker-dismiss', 'x', 'd-old'], 'BOARD-DISMISS x old d-old')
+  const saved = JSON.parse(readFileSync(file, 'utf8')).items[0]
+  assert.equal(saved.worktree, 'current')
+  assert.equal(saved.branch, 'feat/current')
+  assert.equal(saved.workers[0].status, 'done')
+  assert.equal(saved.workers[0].at, '2026-11-23T10:00:00+09:00')
+})
+
 test('orch board check 는 배포 뒤 확인을 붙이고 show 와 list --full 에 보이며, 루프가 돌리지 않을 명령은 경고하고 저장한다', () => {
   mkdirSync(join(repo, '.orch'), { recursive: true })
   writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ worker: { readonly_tools: ['curl'] } }))
