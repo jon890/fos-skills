@@ -787,6 +787,16 @@ describe("--changed-since", () => {
     assert.equal(r.code, 1);
   });
 
+  test("ADR 이름을 바꿔 후보 경로가 달라져도 원래 있던 링크 없는 식별자는 PR 밖 위반이다", () => {
+    const root = repo({ "docs/adr/001-a.md": adr("ADR-001", "가"), "guide.md": "ADR-001 을 따른다.\n" });
+    git(root, "checkout", "-qb", "feature");
+    git(root, "mv", "docs/adr/001-a.md", "docs/adr/001-renamed.md");
+    write(root, { "guide.md": "# 안내\n\nADR-001 을 따른다.\n" });
+    const r = run(root, "check", "--changed-since", "main");
+    assert.deepEqual(r.out, ["PR 밖 위반:", "guide.md:3: ADR_UNLINKED ADR-001 → 후보: docs/adr/001-renamed.md"]);
+    assert.equal(r.code, 0);
+  });
+
   test("원래 있던 깨진 링크를 한 번 더 적으면 늘어난 하나가 새 위반이다", () => {
     const root = repo({ "guide.md": "[옛 링크](none.md)\n" });
     git(root, "checkout", "-qb", "feature");

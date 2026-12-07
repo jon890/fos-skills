@@ -951,8 +951,10 @@ export function isChanged(v: Violation, changes: Changes) {
 // 파일 안 한 줄에 묶인 위반이다. 파일을 고쳤다고 원래 있던 이 위반까지 PR 몫으로 세지 않는다.
 const BASELINE_CODES = new Set(["BROKEN_LINK", "BROKEN_ANCHOR", "ADR_UNLINKED"]);
 
+// ADR_UNLINKED 의 메시지 뒤쪽 후보 경로는 ADR 이름이 바뀌면 달라지므로 식별자만 비교한다.
 export function baselineKey(v: Violation) {
-  return `${v.path}\0${v.code}\0${v.message}`;
+  const target = v.code === "ADR_UNLINKED" ? v.message.split(" ")[0] : v.message;
+  return `${v.path}\0${v.code}\0${target}`;
 }
 
 // 기준 쪽 위반 수만큼 같은 열쇠의 위반을 원래 있던 것으로 본다. 같은 깨진 링크를 하나 더 적으면 남는 하나가 새 위반이다.
