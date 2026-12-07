@@ -123,3 +123,12 @@ test('항목 id 와 기능 폴더가 없는 지시서의 이슈 줄도 검증해
   const refused = await inEnv(f, () => prepareIssue(f.repo, { item: null, featureRepo: f.repo, folder: null, ref: 'https://github.com/other/repo/issues/3' }))
   assert.equal(refused.ok, false)
 })
+
+test('항목 id 없이 이미 이슈가 있는 기능을 이어 띄우면 그 이슈를 다시 쓰고 새로 만들지 않는다', async () => {
+  const f = issueFixture({ gh: { issues: { [`${SLUG}#7`]: { title: '이슈', comments: [], assignees: [], state: 'open' } } } })
+  writeFileSync(f.board, JSON.stringify({ items: [{ ...boardItems(f)[0], issue: URL7 }] }))
+  const prepared = await inEnv(f, () => prepareIssue(f.repo, input(f, { item: null })))
+  assert.equal(prepared.ok, true)
+  assert.equal(prepared.issue, URL7)
+  assert.equal(creates(f).length, 0)
+})

@@ -523,7 +523,10 @@ export async function prepareIssue(repo: string, input: LaunchInput): Promise<Pr
   // 지시서가 항목 id 를 정하지 않았으면 같은 기능 폴더의 열린 항목을 찾는다. 설정을 켜기 전부터 있던 항목을 새 항목으로 보지 않게 한다
   if (!input.item && input.folder) {
     const read = readBoardItems(repo)
-    const found = read.ok ? findFeatureItem(repo, read.items.filter((row) => !['done', 'decide'].includes(String(row.status))), { feature: { repo: repoKey(input.featureRepo), folder: input.folder.replace(/\/+$/, '') } } as IssueRecord) : undefined
+    // 이슈 유무와 관계없이 같은 기능의 항목을 찾는다. 이슈가 있으면 아래에서 그 이슈를 다시 쓴다
+    const folder = input.folder.replace(/\/+$/, '')
+    const key = repoKey(input.featureRepo)
+    const found = read.ok ? read.items.find((row) => !['done', 'decide'].includes(String(row.status)) && row.feature === folder && repoKey(featureRepoOf(repo, row)) === key) : undefined
     if (found && typeof found.id === 'string') input = { ...input, item: found.id }
   }
   // 항목 id 도 기능 폴더도 없으면 지시서의 이슈 줄로 임시 열쇠를 만들고, 보드 항목이 생기면 linkPreparedIssue 가 옮긴다
