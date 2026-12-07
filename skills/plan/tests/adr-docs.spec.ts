@@ -797,6 +797,19 @@ describe("--changed-since", () => {
     assert.equal(r.code, 0);
   });
 
+  test("같은 날짜의 다른 날짜형 ADR 식별자로 바꿔 적으면 새 위반이다", () => {
+    const root = repo({
+      "docs/adr/ADR-20261007-alpha.md": "## ADR-20261007 / alpha: 가\n\n- **status**: `accepted`\n",
+      "docs/adr/ADR-20261007-beta.md": "## ADR-20261007 / beta: 나\n\n- **status**: `accepted`\n",
+      "guide.md": "ADR-20261007 / alpha 를 따른다.\n",
+    });
+    git(root, "checkout", "-qb", "feature");
+    write(root, { "guide.md": "ADR-20261007 / beta 를 따른다.\n" });
+    const r = run(root, "check", "--changed-since", "main");
+    assert.match(r.out[0], /^guide\.md:1: ADR_UNLINKED ADR-20261007 \/ beta /);
+    assert.equal(r.code, 1);
+  });
+
   test("원래 있던 깨진 링크를 한 번 더 적으면 늘어난 하나가 새 위반이다", () => {
     const root = repo({ "guide.md": "[옛 링크](none.md)\n" });
     git(root, "checkout", "-qb", "feature");

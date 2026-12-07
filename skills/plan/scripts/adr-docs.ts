@@ -952,8 +952,9 @@ export function isChanged(v: Violation, changes: Changes) {
 const BASELINE_CODES = new Set(["BROKEN_LINK", "BROKEN_ANCHOR", "ADR_UNLINKED"]);
 
 // ADR_UNLINKED 의 메시지 뒤쪽 후보 경로는 ADR 이름이 바뀌면 달라지므로 식별자만 비교한다.
+// 날짜형 식별자(`ADR-20261007 / alpha`)는 공백을 품으므로 `→` 앞까지 자른다.
 export function baselineKey(v: Violation) {
-  const target = v.code === "ADR_UNLINKED" ? v.message.split(" ")[0] : v.message;
+  const target = v.code === "ADR_UNLINKED" ? v.message.split(" → ")[0] : v.message;
   return `${v.path}\0${v.code}\0${target}`;
 }
 
