@@ -31,7 +31,7 @@ PR 순서와 단위처럼 사용자가 정할 것은 spec 인터뷰가 묻고 �
 
 한 줄은 `index.json` 의 `deferred` 에 적고, 저장소에 목표 표나 할 일 목록이 있으면 거기에도 옮긴다.
 `deferred` 가 가리키는 일은 그 PR 이 머지된 뒤 `plan` 을 다시 열어 계획한다.
-구현을 맡길 때 plan 하나와 worker 하나의 대응은 [orch](../../orch/SKILL.md) 가 소유한다.
+코디네이터 세션이 worker 에게 구현을 맡길 때 plan 하나는 worker 하나다. 뒤 plan 은 앞 PR 이 머지된 뒤 코디네이터가 새 지시서로 새 worker 에게 맡기고, 앞 worker 가 이어 맡지 않는다.
 
 ## 검사 기준
 

@@ -112,7 +112,7 @@ spec, technical-design, review-fix, docs-audit 는 `$PLAN_SKILL_DIR/scripts/adr-
 - `$ADR_DIRS` 는 검사와 색인 생성에 공통으로 쓰는 폴더 인자다. 「ADR 폴더」 의 인라인 코드마다 `--adr-dir <값>` 을 넣는다. 이 값이 없으면 `--adr-dir` 을 생략한다(기본 `docs/adr`).
 - 「ADR 대체 배치」 가 `archive/` 폴더라면 `$ADR_DIRS` 에 끝의 `/` 를 뺀 이름을 `--archive-dir-name archive` 로 더한다. 「폴더 없음」 이면 `--flat` 을 더한다.
 - `$ADR_ARGS` 는 보관 폴더 인자를 포함한 `$ADR_DIRS` 에서 시작한다. 「ADR 색인 생성」 이 「한다」 면 `--index generated` 를 더한다.
-- `$BASE` 는 orch 지시서의 base 브랜치(`origin/<base>`)다. review-fix 는 그 PR 의 base 브랜치다. 둘 다 없으면 `git symbolic-ref --short refs/remotes/origin/HEAD` 다.
+- `$BASE` 는 작업 지시서의 base 브랜치(`origin/<base>`)다. review-fix 는 그 PR 의 base 브랜치다. 둘 다 없으면 `git symbolic-ref --short refs/remotes/origin/HEAD` 다.
 - `$ADR_DIRS`, `$ADR_ARGS` 는 인자 목록을 가리키는 표기다. 문자열 변수 하나에 담아 펼치지 않고 인자를 하나씩 적는다. zsh 는 변수를 낱말로 나누지 않아 인자 하나로 넘어간다. `*` 가 든 값은 셸이 먼저 풀지 않게 따옴표로 감싼다(`--adr-dir 'modules/*/docs/adr'`).
 
 ```bash
@@ -146,7 +146,7 @@ node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE" $ADR_AR
 | 계약 검증 규칙 | plan | 저장소 루트 기준 JSON 파일 경로 | `` `.claude/contract-checks.json` `` | `verify_task.ts` 의 phase 검증 명령 검사 |
 | 느린 e2e | plan | 저장소 루트 기준 glob 을 인라인 코드로 나열한다 | `` `web/browser/**/*.spec.ts` `tests/service_test.py` `` | `verify_task.ts` 의 중간 phase 테스트 실행 대조. 없으면 아래 기본값을 쓴다 |
 | 통합 테스트 표지 | plan | 표지를 인라인 코드로 나열한다 | `` `@IntegrationTest` `` | `verify_task.ts` 의 일반 Gradle test 필터 경고 |
-| 테스트 실행기 | plan | 저장소 테스트 실행 명령의 접두를 인라인 코드로 적는다. 접두 뒤 인자는 실행 범위 경로이고, 생략하면 전체 테스트를 실행한다 | `` `orch slot heavy -- node tools/verify/check/local-test-run.ts` 뒤의 인자 `` | `verify_task.ts`. 선언된 접두가 phase 의 검증 명령과 일치하면 테스트 실행기로 인정하고 경로 인자로 테스트 범위를 대조한다 |
+| 테스트 실행기 | plan | 저장소 테스트 실행 명령의 접두를 인라인 코드로 적는다. 접두 뒤 인자는 실행 범위 경로이고, 생략하면 전체 테스트를 실행한다 | `` `<도구> slot heavy -- node tools/verify/check/local-test-run.ts` 뒤의 인자 `` | `verify_task.ts`. 선언된 접두가 phase 의 검증 명령과 일치하면 테스트 실행기로 인정하고 경로 인자로 테스트 범위를 대조한다 |
 
 크기 기준은 원본 설정 파일이 따로 있으면 `<JSON 파일>#<키>` 로 가리킨다. 숫자를 오버레이에 옮겨 적으면 원본만 바뀌었을 때 두 값이 어긋난다.
 「PR 변경 파일 상한」 이 있으면 저장소의 크기 측정처럼 계획 폴더만 빼고 변경 파일을 모두 센다.
