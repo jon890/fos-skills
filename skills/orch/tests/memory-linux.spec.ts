@@ -59,3 +59,12 @@ test('상한을 넘겨 쓴 cgroup 은 여유 0 이고, meminfo 를 읽지 못하
   assert.equal(linuxFreePct(fixture({ 'proc/self/cgroup': `0::/${OWN}\n` })), null)
   assert.equal(linuxFreePct(fixture({ 'proc/meminfo': 'MemTotal: 100 kB\n' })), null, 'MemAvailable 이 없으면 읽지 못한 것이다')
 })
+
+test('cgroup 이 쓴 양에서 비울 수 있는 파일 캐시(inactive_file)를 뺀다', () => {
+  // 상한 8 GiB 에 7 GiB 를 썼지만 5 GiB 는 파일 캐시다. 실제로 쓴 것은 2 GiB 라 여유는 75% 이고, 장비 여유(59%)가 더 작다
+  const stat = { [`sys/fs/cgroup/${OWN}/memory.stat`]: `anon ${2 * GIB}\ninactive_file ${5 * GIB}\nactive_file 0\n` }
+  const root = fixture({ 'proc/meminfo': MEMINFO, 'proc/self/cgroup': `0::/${OWN}\n`, ...group(OWN, String(8 * GIB), 7 * GIB), ...stat })
+  assert.equal(linuxFreePct(root), 59)
+  const tight = fixture({ 'proc/meminfo': MEMINFO, 'proc/self/cgroup': `0::/${OWN}\n`, ...group(OWN, String(8 * GIB), 7 * GIB), [`sys/fs/cgroup/${OWN}/memory.stat`]: `inactive_file ${1 * GIB}\n` })
+  assert.equal(linuxFreePct(tight), 25, '캐시를 빼고도 6 GiB 를 썼으면 여유는 25% 다')
+})

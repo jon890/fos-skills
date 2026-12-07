@@ -1,4 +1,4 @@
-// macOS 메모리에 여유가 생길 때까지 기다린 뒤 명령을 실행한다.
+// 메모리에 여유가 생길 때까지 기다린 뒤 명령을 실행한다.
 //
 // 사용: mem-gate.ts [-- 명령...]
 //     `--` 로 시작하지 않는 인자는 보지 않는다. `--help` 나 `-h` 하나만 주면 이 사용법을 낸다
@@ -10,7 +10,8 @@
 //     아니면 free 가 MIN_FREE_PCT(35) 이상이고 swap 사용량이 MAX_SWAP_MB(10240) 이하일 때 통과한다.
 //       free 가 35% 와 37% 사이면 swap 이 10GB 를 넘는 동안 기다린다. 35% 아래면 swap 과 관계없이 기다린다
 //     MAX_WAIT(3600초) 동안 통과하지 못하면 명령을 실행하지 않고 끝낸다. POLL(30초) 마다 다시 본다
-//     free 는 `memory_pressure` 의 free percentage, swap 은 `sysctl -n vm.swapusage` 의 used 다
+//     macOS 의 free 는 `memory_pressure` 의 free percentage, swap 은 `sysctl -n vm.swapusage` 의 used 다
+//     Linux 의 free 는 장비 전체와 cgroup 상한 가운데 작은 여유이고 swap 은 0 으로 본다. 읽는 방법은 lib/memory.ts 가 소유한다
 //     기다릴 때는 PATH 의 sleep 을 부른다
 //
 // 통과하면 stderr 에 `mem-gate: ok free=<n>% swap=<n>MB` 를 내고, 명령이 있으면 이 프로세스를 그 명령으로 바꾼다.
@@ -22,7 +23,7 @@ import { writeSync } from 'node:fs'
 import { readMemory } from '../lib/memory.ts'
 import { execCommand, NO_LIMIT_MS, run } from '../lib/proc.ts'
 
-const HELP = `macOS 메모리에 여유가 생길 때까지 기다린 뒤 명령을 실행한다.
+const HELP = `메모리에 여유가 생길 때까지 기다린 뒤 명령을 실행한다.
 
 사용: mem-gate.ts [-- 명령...]
 기본값: EASY_FREE_PCT=37, MIN_FREE_PCT=35, MAX_SWAP_MB=10240,
@@ -58,7 +59,7 @@ function main(argv: string[]): number {
   const [easy, minimum, maximum, limit, poll] = DEFAULTS.map(([name, fallback]) => integer(name, fallback))
   let waited = 0
   for (;;) {
-    const memory = readMemory('darwin')
+    const memory = readMemory()
     if (!memory) {
       say('mem-gate: memory probe failed')
       return 1

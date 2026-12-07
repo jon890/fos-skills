@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/slot/mem-gate.ts', import.meta.url))
-const KEYS = ['EASY_FREE_PCT', 'MIN_FREE_PCT', 'MAX_SWAP_MB', 'MAX_WAIT', 'POLL']
+const KEYS = ['EASY_FREE_PCT', 'MIN_FREE_PCT', 'MAX_SWAP_MB', 'MAX_WAIT', 'POLL', 'ORCH_MEMORY_PLATFORM', 'ORCH_MEMORY_ROOT']
 
 let tmp: string
 let bin: string
@@ -24,7 +24,8 @@ function tool(name: string, body: string): void {
 function env(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}` }
   for (const key of KEYS) delete out[key]
-  return { ...out, ...extra }
+  // 가짜 memory_pressure 와 sysctl 을 읽게 플랫폼을 macOS 로 고정한다. Linux 테스트는 extra 로 바꾼다
+  return { ...out, ORCH_MEMORY_PLATFORM: 'darwin', ...extra }
 }
 
 function sleeps(): number {
@@ -58,6 +59,21 @@ beforeEach(() => {
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
 describe('mem-gate', () => {
+  test('Linux 에서는 /proc 과 cgroup 상한의 여유를 읽어 통과하거나 기다린다', () => {
+    const root = join(tmp, 'root')
+    mkdirSync(join(root, 'proc'), { recursive: true })
+    const meminfo = (available: number) => writeFileSync(join(root, 'proc/meminfo'), `MemTotal: 1000 kB\nMemAvailable: ${available} kB\n`)
+    meminfo(600)
+    const linux = { ORCH_MEMORY_PLATFORM: 'linux', ORCH_MEMORY_ROOT: root }
+    const ok = gate([1], 0, [], linux)
+    assert.equal(ok.code, 0, ok.stderr)
+    assert.ok(ok.stderr.includes('mem-gate: ok free=60% swap=0MB'), ok.stderr)
+    meminfo(200)
+    const low = gate([99], 0, [], { ...linux, MAX_WAIT: '1' })
+    assert.equal(low.code, 1, low.stderr)
+    assert.ok(low.stderr.includes('mem-gate: timeout free=20% swap=0MB'), low.stderr)
+  })
+
   test('free 가 EASY_FREE_PCT 이상이면 swap 이 커도 통과한다', () => {
     const r = gate([40], 30000)
     assert.deepEqual([r.code, r.sleeps], [0, 0], r.stderr)
