@@ -99,7 +99,7 @@ PR 본문과 Dooray 업무 본문은 짧아도 정형 양식이라 이 층을 �
 
 ## 훅에 걸기
 
-fos-skills 플러그인은 `hooks/hooks.json` 으로 편집 훅(`korean-style-check.ts --hook`)을 기본으로 건다. 링크 설치에서 거는 방법은 `README.md` 가 소유한다.
+플러그인에 편집 훅(`korean-style-check.ts --hook`)이 들어 있으면 `hooks/hooks.json` 이 기본으로 건다. 링크 설치에서 거는 방법은 `README.md` 가 소유한다.
 훅 모드의 동작은 `references/markdown-readability.md` 가 소유한다.
 
 **훅 알림과 검사기 실패에 붙은 `제안` 줄은 고칠 때 참고한다.**
