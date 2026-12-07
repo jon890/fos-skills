@@ -52,10 +52,10 @@ test('하이픈 테스트 이름과 모듈 이름 판정', () => {
 })
 
 test('픽스처 경로와 glob 은 실행 대상 테스트가 아니다', () => {
-  for (const rel of ['skills/orch/tests/fixtures/**', 'tests/fixtures/*', './tests/fixtures/test_*.py', 'tests/fixture/test_*.py', 'tests/__fixtures__/test_sample.py', 'tests/__fixtures__/**', 'tests/fixtures/test_sample.py', 'tests/fixtures', 'tests/fixtures/']) {
+  for (const rel of ['skills/gate/tests/fixtures/**', 'tests/fixtures/*', './tests/fixtures/test_*.py', 'tests/fixture/test_*.py', 'tests/__fixtures__/test_sample.py', 'tests/__fixtures__/**', 'tests/fixtures/test_sample.py', 'tests/fixtures', 'tests/fixtures/']) {
     assert.equal(runnableTest(rel), false, rel)
   }
-  for (const rel of ['tests/test_*.py', 'skills/orch/tests/*.spec.ts', 'tests/**', 'tests/test_sample.py', 'tests/', 'src/test/', 'src/fixture/tests/test_sample.py', 'src/__fixtures__/tests/test_sample.py', 'src/fixtures/tests/test_sample.py']) {
+  for (const rel of ['tests/test_*.py', 'skills/gate/tests/*.spec.ts', 'tests/**', 'tests/test_sample.py', 'tests/', 'src/test/', 'src/fixture/tests/test_sample.py', 'src/__fixtures__/tests/test_sample.py', 'src/fixtures/tests/test_sample.py']) {
     assert.equal(runnableTest(rel), true, rel)
   }
 })
@@ -129,13 +129,13 @@ test('unwrap 은 실행기 접두어와 그 옵션을 벗긴다', () => {
   assert.deepEqual(unwrap(['uv']), ['uv'])
 })
 
-test('slotInner 는 orch slot 감싸기의 안쪽 명령을 낸다', () => {
-  assert.deepEqual(slotInner(['orch', 'slot', 'heavy', '--', './gradlew', 'test']), ['./gradlew', 'test'])
-  assert.deepEqual(slotInner(['orch', 'slot', 'heavy', '--exclusive', '--', 'npx', 'jest']), ['npx', 'jest'])
-  assert.deepEqual(slotInner(['orch', 'slot', 'mem', '--', 'pytest']), ['pytest'])
+test('slotInner 는 무거운 검사 감싸기의 안쪽 명령을 낸다', () => {
+  assert.deepEqual(slotInner(['gatekeeper', 'slot', 'heavy', '--', './gradlew', 'test']), ['./gradlew', 'test'])
+  assert.deepEqual(slotInner(['gatekeeper', 'slot', 'heavy', '--exclusive', '--', 'npx', 'jest']), ['npx', 'jest'])
+  assert.deepEqual(slotInner(['gatekeeper', 'slot', 'mem', '--', 'pytest']), ['pytest'])
   assert.deepEqual(slotInner(['heavy-slot', '--', 'pytest']), ['pytest'])
-  assert.equal(slotInner(['orch', 'slot', 'heavy']), null)
-  assert.equal(slotInner(['orch', 'slot', 'heavy', '--']), null)
+  assert.equal(slotInner(['gatekeeper', 'slot', 'heavy']), null)
+  assert.equal(slotInner(['gatekeeper', 'slot', 'heavy', '--']), null)
   assert.equal(slotInner(['pytest']), null)
   assert.deepEqual(slotInner(['/opt/bin/gatekeeper', 'slot', 'heavy', '--', 'pytest']), ['pytest'])
   assert.equal(slotInner(['echo', 'slot', 'heavy', '--', 'pytest']), null)

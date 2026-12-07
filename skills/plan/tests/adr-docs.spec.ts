@@ -214,9 +214,9 @@ describe("docs-audit 문서 구조 검사", () => {
       "docs/node_modules/note.md": "[초안](/draft.md)\n",
       "docs/k8s-in-action/note.md": "[초안](/draft.md)\n",
       "vendor/note.md": "[초안](/draft.md)\n",
-      ".gitignore": ".orch/\n",
+      ".gitignore": ".board/\n",
     });
-    write(root, { ".orch/state.md": "[초안](/draft.md)\n", "draft.md": "# 커밋 전 초안\n" });
+    write(root, { ".board/state.md": "[초안](/draft.md)\n", "draft.md": "# 커밋 전 초안\n" });
     assert.deepEqual(run(root, "check", "--docs-audit").out, [
       "README.md:1: README_MISSING draft.md",
       "draft.md:1: ORPHAN_DOC 다른 문서에서 이 문서로 오는 링크가 없다",
