@@ -25,6 +25,7 @@ import { parseArgs } from 'node:util'
 import { boardPath } from '../lib/board-file.ts'
 import { BOARD_BIN, readBoard } from '../lib/board.ts'
 import { assignee, claimContext, claimIssue, claimText, ClaimError, handOverIssue, issueTitle, parseIssueUrl, readClaims, sameSide, selfMac, type ClaimContext } from '../lib/claims.ts'
+import { senderOf } from '../core/message-fields.ts'
 import { locked } from '../lib/flock.ts'
 import { git } from '../lib/git.ts'
 import {
@@ -293,7 +294,7 @@ function skip(messageId: string, why: string): Outcome {
   return 'done'
 }
 
-type InboxMessage = { id: string; subject?: string; body?: string; from_handle?: string; sequence?: number }
+type InboxMessage = { id: string; subject?: string; body?: string; from_handle?: string; sequence?: number; [key: string]: unknown }
 
 function sync(env: Env, runId: string): number {
   const inbox = orcaJson<{ messages?: InboxMessage[] }>(['orchestration', 'inbox', '--terminal', `run:${runId}`, '--limit', '500'])
@@ -305,11 +306,13 @@ function sync(env: Env, runId: string): number {
   for (const row of messages) {
     if (seen.has(row.id) || !/^\[orch 인계/.test(row.subject ?? '')) continue
     const m = parseMessage(row.subject ?? '', row.body ?? '')
+    const from = senderOf(row)
+    const sender = remoteSender(from)
     let outcome: Outcome
     try {
       if (!m) outcome = skip(row.id, '인계 메시지의 꼴이 틀렸다')
-      else if (!remoteSender(row.from_handle)) outcome = skip(row.id, `보낸 쪽(${row.from_handle ?? '없음'})이 다른 맥에서 온 메시지가 아니다`)
-      else if (remoteSender(row.from_handle)!.terminal !== env.peer.coordinator) outcome = skip(row.id, `보낸 쪽(${row.from_handle})이 이 저장소에 등록한 상대 코디네이터가 아니다`)
+      else if (!sender) outcome = skip(row.id, `보낸 쪽(${from || '없음'})이 다른 맥에서 온 메시지가 아니다`)
+      else if (sender.terminal !== env.peer.coordinator) outcome = skip(row.id, `보낸 쪽(${from})이 이 저장소에 등록한 상대 코디네이터가 아니다`)
       else {
         touched.add(m.id)
         outcome = m.kind === 'request' ? receiveRequest(env, m, row.id) : finishSend(env, m, row.id)

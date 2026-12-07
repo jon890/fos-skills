@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { judgeClaims, parseMarker } from '../scripts/lib/claims.ts'
-import { formatMessage, parseMessage, readRecords, summaryProblem } from '../scripts/lib/handoff-records.ts'
+import { formatMessage, parseMessage, readRecords, remoteSender, summaryProblem } from '../scripts/lib/handoff-records.ts'
 import { claimMarker, fakeGhState, git, ISSUE, KEY } from './claims-fake-gh.ts'
 import { POLICY } from './fixtures/multi-mac.ts'
 
@@ -261,7 +261,7 @@ describe('맥 사이 인계', () => {
     writeFileSync(w.box, JSON.stringify(mail))
     const done = syncB(w)
     ok(done)
-    assert.match(String(done.stdout), /HANDOFF-SKIP msg_1 보낸 쪽\(term_stranger on DEVICE-A\)/)
+    assert.match(String(done.stdout), /HANDOFF-SKIP msg_1 보낸 쪽\(term_stranger on DEVICE-A\)이 이 저장소에 등록한 상대 코디네이터가 아니다/)
     assert.equal(items(w.b).length, 0)
   })
 
@@ -285,6 +285,13 @@ describe('인계 메시지와 요약', () => {
     assert.equal(subject, '[orch 인계] ho-20261206000000-abcd')
     assert.deepEqual(parseMessage(subject, body), m)
     assert.equal(parseMessage('[orch 인계 회신] ho-20261206000000-abcd', body), null, '제목과 본문의 종류가 다르면 버린다')
+  })
+
+  test('다른 맥 메시지의 보낸 쪽을 터미널과 장치 이름으로 나누고, 접미어가 없거나 꼴이 틀리면 로컬로 본다', () => {
+    assert.deepEqual(remoteSender('term_615 on work-mac-01'), { terminal: 'term_615', device: 'work-mac-01' })
+    assert.deepEqual(remoteSender("term_x on Kim's MacBook Pro"), { terminal: 'term_x', device: "Kim's MacBook Pro" }, '장치 이름의 공백은 장치 이름에 남긴다')
+    assert.deepEqual(remoteSender('term_x on a on b'), { terminal: 'term_x', device: 'a on b' })
+    for (const local of ['term_x', '', undefined, ' term_x on A', 'term_x  on A', 'term_x on ']) assert.equal(remoteSender(local), null, `로컬 꼴: ${JSON.stringify(local)}`)
   })
 
   test('요약은 한 문단 500자 이하이고 코드, 경로, 비공개 낱말을 넣지 않는다', () => {
