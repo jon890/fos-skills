@@ -8,15 +8,81 @@
   "spec": "docs/features/issue-tracking/spec.md",
   "design": "docs/features/issue-tracking/design.md",
   "verification_plan": "verification-plan.md",
-  "requirements": ["REQ1", "REQ2", "REQ3", "REQ4", "REQ5", "REQ6", "REQ7", "REQ8", "REQ9", "REQ10"],
+  "requirements": [
+    "REQ1",
+    "REQ2",
+    "REQ3",
+    "REQ4",
+    "REQ5",
+    "REQ6",
+    "REQ7",
+    "REQ8",
+    "REQ9",
+    "REQ10"
+  ],
   "total_phases": 6,
   "current_phase": 1,
   "phases": [
-    { "number": 1, "file": "phase-01.md", "execution_profile": "standard", "requirements": ["REQ2", "REQ3", "REQ6"] },
-    { "number": 2, "file": "phase-02.md", "execution_profile": "standard", "requirements": ["REQ1", "REQ2", "REQ3", "REQ4", "REQ7", "REQ8", "REQ9"] },
-    { "number": 3, "file": "phase-03.md", "execution_profile": "standard", "requirements": ["REQ1", "REQ5", "REQ10"] },
-    { "number": 4, "file": "phase-04.md", "execution_profile": "standard", "requirements": ["REQ1", "REQ6", "REQ8"] },
-    { "number": 5, "file": "phase-05.md", "execution_profile": "standard", "requirements": ["REQ6"] },
-    { "number": 6, "file": "phase-06.md", "execution_profile": "standard", "requirements": ["REQ1", "REQ4", "REQ8"] }
+    {
+      "number": 1,
+      "file": "phase-01.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ2",
+        "REQ3",
+        "REQ6"
+      ]
+    },
+    {
+      "number": 2,
+      "file": "phase-02.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ1",
+        "REQ2",
+        "REQ3",
+        "REQ7",
+        "REQ9"
+      ]
+    },
+    {
+      "number": 3,
+      "file": "phase-03.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ2",
+        "REQ4",
+        "REQ7",
+        "REQ8"
+      ]
+    },
+    {
+      "number": 4,
+      "file": "phase-04.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ1",
+        "REQ5",
+        "REQ10"
+      ]
+    },
+    {
+      "number": 5,
+      "file": "phase-05.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ1",
+        "REQ6",
+        "REQ8"
+      ]
+    },
+    {
+      "number": 6,
+      "file": "phase-06.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ6"
+      ]
+    }
   ]
 }
