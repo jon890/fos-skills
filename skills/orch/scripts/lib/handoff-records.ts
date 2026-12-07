@@ -2,9 +2,14 @@
 // 흐름은 board/board-handoff.ts 가 맡고, 이 파일은 기록의 읽기와 쓰기, 메시지 본문, 요약 검사를 갖는다.
 //
 // 기록: <orch 루트>/state/handoffs/<인계 번호>.json. 한 맥에서 보낸 인계와 받은 인계를 role 로 나눈다.
-//   보내는 쪽 state: recorded(기록만 남김, 넘김 댓글이나 전송이 끝나지 않았다) → sent(전송함) → done(원본을 내렸거나 내리지 않기로 했다)
+//   보내는 쪽 state: preparing(인계 준비 표시. 이슈 댓글과 메시지를 보내지 않았다) → recorded(기록만 남김, 넘김 댓글이나 전송이 끝나지 않았다)
+//                    → sent(전송함) → done(원본을 내렸거나 내리지 않기로 했다). preparing 은 `--prepare` 로만 만들고 `--prepare --cancel` 로만 지운다
 //   받는 쪽 state:   registered(보드에 올림) → claimed(맡음 댓글을 달았다) → replied(회신을 보냈다. 작업을 시작할 수 있다)
 //   messages 는 이 인계로 처리한 Orca 메시지 id 다. 같은 메시지를 두 번 처리하지 않는다.
+//   recordedAt 은 기록을 처음 만든 시각이다(없는 옛 기록은 updatedAt 으로 읽는다). 준비 표시에서 이어 간 기록은 송신을 시작한 시각이다.
+//   auto 는 상주 루프가 넘긴 인계다. 루프는 auto 인 기록만 다시 보내고(retriedAt), 그래도 회신이 없으면 한 번 알린다(noticedAt).
+//   branch 와 commit 이 빈 문자열이면 브랜치 없는 인계다. 메시지에는 `-` 로 적는다.
+//   returned 는 받은 기록에만 있다. 이 맥이 넘겼던 이슈가 되돌아왔다는 뜻이다(docs/features/instance-distribution/design.md).
 // 잠금: 같은 폴더의 .lock 하나를 보내기와 --sync 가 함께 잡는다(lib/flock.ts). 보드 쓰기는 이 잠금 안에서 board.ts 를 부른다.
 // 메시지: 제목 `[orch 인계] <번호>` 나 `[orch 인계 회신] <번호>`, 본문 첫 줄 `orch-handoff v1`, `키: 값` 줄, `---` 뒤 요약.
 //   다른 맥 회신에는 원래 메시지를 가리키는 칸이 없어 인계 번호를 제목과 본문에 함께 넣는다.
@@ -19,7 +24,7 @@ import { pathOf } from './paths.ts'
 import { matchedEntry, readPrivateWords } from './private-words.ts'
 
 export type Peer = { id: string; environment: string; coordinator: string }
-export type SendState = 'recorded' | 'sent' | 'done'
+export type SendState = 'preparing' | 'recorded' | 'sent' | 'done'
 export type ReceiveState = 'registered' | 'claimed' | 'replied'
 export type HandoffRecord = {
   version: 1
@@ -34,7 +39,19 @@ export type HandoffRecord = {
   summary: string
   messages: string[]
   note?: string
+  recordedAt?: string
+  retriedAt?: string
+  noticedAt?: string
+  auto?: boolean
+  returned?: boolean
   updatedAt: string
+}
+
+export const NO_BRANCH = '-'
+
+// 기록을 처음 만든 시각(ms). 옛 기록은 updatedAt 으로 읽는다
+export function recordedAtOf(record: HandoffRecord): number {
+  return Date.parse(record.recordedAt ?? record.updatedAt)
 }
 
 export const SUMMARY_MAX = 500
@@ -91,6 +108,7 @@ export function readRecord(repo: string, id: string): HandoffRecord | null {
 export function writeRecord(repo: string, record: HandoffRecord): void {
   mkdirSync(handoffDir(repo), { recursive: true })
   record.updatedAt = new Date().toISOString()
+  record.recordedAt ??= record.updatedAt
   replaceFile(join(handoffDir(repo), `${record.id}.json`), JSON.stringify(record, null, 1) + '\n')
 }
 
@@ -113,9 +131,13 @@ export function activeHandoff(repo: string, item: string, issue?: unknown): stri
   return found?.id ?? null
 }
 
-// 같은 이슈로 보내는 중인 인계. 재시도는 이 기록의 번호와 본문을 그대로 쓴다
-export function activeSend(repo: string, issue: string): HandoffRecord | null {
-  return readRecords(repo).find((r) => r.role === 'send' && r.state !== 'done' && r.issue === issue) ?? null
+// 같은 이슈로 보내는 중인 인계. 재시도는 이 기록의 번호와 본문을 그대로 쓴다. 준비 표시(preparing)는 이슈가 아직 없을 수 있어 항목으로도 찾는다
+export function activeSend(repo: string, issue: string, item?: string): HandoffRecord | null {
+  return readRecords(repo).find((r) => r.role === 'send' && r.state !== 'done' && ((issue !== '' && r.issue === issue) || (r.state === 'preparing' && item !== undefined && r.item === item))) ?? null
+}
+
+export function removeRecord(repo: string, id: string): void {
+  if (ID.test(id)) rmSync(join(handoffDir(repo), `${id}.json`), { force: true })
 }
 
 // 요약 검사. 한 문단 최대 500자, 코드와 파일 경로와 비공개 낱말이 없어야 한다. 문제가 없으면 null
@@ -132,7 +154,7 @@ export function summaryProblem(summary: string, words = readPrivateWords()): str
 }
 
 export function formatMessage(m: HandoffMessage): { subject: string; body: string } {
-  const head = ['orch-handoff v1', `kind: ${m.kind}`, `id: ${m.id}`, `issue: ${m.issue}`, `branch: ${m.branch}`, `commit: ${m.commit}`, `from: ${m.from}`, `to: ${m.to}`]
+  const head = ['orch-handoff v1', `kind: ${m.kind}`, `id: ${m.id}`, `issue: ${m.issue}`, `branch: ${m.branch || NO_BRANCH}`, `commit: ${m.commit || NO_BRANCH}`, `from: ${m.from}`, `to: ${m.to}`]
   return { subject: `${SUBJECT[m.kind]} ${m.id}`, body: [...head, '---', m.summary].join('\n') }
 }
 
@@ -150,6 +172,8 @@ export function parseMessage(subject: string, body: string): HandoffMessage | nu
   const kind = m[1] ? 'reply' : 'request'
   if (fields.kind !== kind || fields.id !== m[2] || !ID.test(m[2])) return null
   for (const key of ['issue', 'branch', 'commit', 'from', 'to']) if (!fields[key]) return null
-  if (!/^[0-9a-f]{40}$/.test(fields.commit)) return null
-  return { kind, id: m[2], issue: fields.issue, branch: fields.branch, commit: fields.commit, from: fields.from, to: fields.to, summary: rest.join('\n---\n') }
+  // 브랜치 없는 인계는 branch 와 commit 이 함께 `-` 다. 읽은 값은 빈 문자열로 둔다
+  const branchless = fields.branch === NO_BRANCH && fields.commit === NO_BRANCH
+  if (!branchless && !/^[0-9a-f]{40}$/.test(fields.commit)) return null
+  return { kind, id: m[2], issue: fields.issue, branch: branchless ? '' : fields.branch, commit: branchless ? '' : fields.commit, from: fields.from, to: fields.to, summary: rest.join('\n---\n') }
 }
