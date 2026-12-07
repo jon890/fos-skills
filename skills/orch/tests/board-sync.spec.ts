@@ -396,6 +396,8 @@ test('같은 워크트리에 더 늦게 적힌 다른 dispatch 의 줄이 있으
   const r = sync([
     { id: 'a', status: 'doing', details: ['1. 남음'], workers: [worker('impl', 'w1', 'd-old', { status: 'lost', at: '2026-11-23T10:00:00+09:00', endedAt: '2026-11-23T11:00:00+09:00' })] },
     { id: 'b', status: 'doing', details: ['1. 남음'], workers: [worker('impl', 'w1', 'd-new', { at: '2026-12-01T10:00:00+09:00' })] },
+    // 같은 워크트리를 다른 항목이 재사용해도 리뷰 줄은 접지 않는다. 접으면 리뷰 완료로 세어진다
+    { id: 'review-pr-7-r2', status: 'doing', stepAt: '2026-01-01T00:00:00Z', details: ['1. 리뷰'], workers: [worker('review', 'w1', 'd-review', { pr: 7, status: 'lost', at: '2026-11-20T10:00:00+09:00', endedAt: '2026-11-23T11:00:00+09:00' })] },
     // 더 늦은 줄이 없는 끊김 줄은 그대로 둔다
     { id: 'c', status: 'doing', details: ['1. 남음'], workers: [worker('impl', 'w2', 'd-alone', { status: 'lost', at: '2026-11-23T10:00:00+09:00', endedAt: '2026-11-23T11:00:00+09:00' })] },
   ])
@@ -403,21 +405,25 @@ test('같은 워크트리에 더 늦게 적힌 다른 dispatch 의 줄이 있으
   assert.equal((r.board.a.workers as Json[])[0].status, 'done')
   assert.equal((r.board.b.workers as Json[])[0].status, 'working')
   assert.equal((r.board.c.workers as Json[])[0].status, 'lost')
+  assert.equal((r.board['review-pr-7-r2'].workers as Json[])[0].status, 'lost')
 })
 
-test('같은 Task 가 다른 워크트리로 넘어가 대체된 끊김 줄은 done 으로 접되, 보고를 기다리는 줄은 끊김으로 둬 항목을 닫지 않는다', () => {
+test('같은 Task 가 다른 워크트리로 넘어가 대체된 끊김 줄은 done 으로 접되, 보고 대기 줄과 리뷰 줄은 끊김으로 둬 항목을 닫지 않는다', () => {
   const lost = (worktree: string, dispatch: string, extra = {}) => worker('impl', worktree, dispatch, { status: 'lost', endedAt: '2026-01-01T00:10:00+09:00', ...extra })
   const r = sync([
     { id: 'plain', status: 'doing', details: ['1. 남음'], workers: [lost('w1', 'd1')] },
     { id: 'report', status: 'doing', details: [step('1. 보고 받기(worker_done)', false)], workers: [lost('w2', 'd2')] },
     { id: 'feature', status: 'doing', details: ['1. 남음'], workers: [lost('w3', 'd3', { 'feature-report': 'pending' })] },
-  ], ['--worker-revivals', '{"d1":"superseded","d2":"superseded","d3":"superseded"}'])
+    // 리뷰 줄의 끝남은 리뷰 완료로 세어지므로 대체돼도 접지 않는다. 항목 닫기는 기존 리뷰 규칙(마지막 줄이 끊긴 리뷰 항목)이 정한다
+    { id: 'review-pr-7-r2', status: 'doing', stepAt: '2026-01-01T00:00:00Z', details: ['1. 리뷰'], workers: [worker('review', 'w4', 'd4', { pr: 7, status: 'lost', endedAt: '2026-01-02T00:00:00Z' })] },
+  ], ['--worker-revivals', '{"d1":"superseded","d2":"superseded","d3":"superseded","d4":"superseded"}'])
   assert.equal(r.code, 0, r.result.stderr)
   assert.equal((r.board.plain.workers as Json[])[0].status, 'done')
   assert.equal((r.board.report.workers as Json[])[0].status, 'lost')
   assert.equal(r.board.report.status, 'doing')
   assert.deepEqual(r.board.report.details, [step('1. 보고 받기(worker_done)', false)])
   assert.equal((r.board.feature.workers as Json[])[0].status, 'lost')
+  assert.equal((r.board['review-pr-7-r2'].workers as Json[])[0].status, 'lost')
 })
 
 test('기능 단계 보고를 기다리는 줄과 dispatch 없는 끊김 줄은 워크트리가 없어지고 열린 PR 이 없어도 접지 않고, 접은 줄은 배정 시각을 지킨다', () => {

@@ -1,6 +1,6 @@
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { loopCaller } from '../lib/main-guard-context.ts'
-import { awaitsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, supersededOnWorktree, type Revival } from '../core/board-workers.ts'
+import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, supersededOnWorktree, type Revival } from '../core/board-workers.ts'
 // --worker-ends 는 루프 내부용이다. 끝난 worker 의 dispatch 와 done|lost 객체를 받아 작업 중 줄을 끝낸다.
 // --worker-steps 도 루프 내부용이다. 성공한 worker_done 의 dispatch 와 { steps: 끝낸 단계 번호 목록|null, noPr: PR 없는 지시서인지 } 객체를 받는다.
 //     그 dispatch 의 구현·후속 줄이 있는 항목에서 적힌 번호의 단계를 끝낸다. 사건 단계(stages 와 줄 stages 의 번호, 줄 앞 [merge] 표시, 줄 끝 (#N merge) 꼬리표)는 사건이 끝내므로 건드리지 않는다.
@@ -10,7 +10,7 @@ import { awaitsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, supersededOnWor
 //     리뷰·검증 항목과 기능 항목(기능 단계 줄은 feature-advance 가 맡는다)과 done 항목은 보지 않는다
 // --worker-revivals 도 루프 내부용이다. 끊김으로 적힌 줄의 dispatch 와 working|done 객체를 받아 줄을 되살린다(끊김 표시는 한 번 본 순간 상태로 굳지 않는다).
 //     done 은 그 dispatch 나 같은 Task 의 더 새 dispatch 가 성공한 줄과, 줄의 PR 이 머지된 뒤 process_exited 로 끝난 줄이다.
-//     superseded 는 같은 Task 가 다른 워크트리에서 새로 뜬 줄이다. done 으로 접되 보고를 기다리는 줄은 끊김으로 둔다. 판정은 루프(core/board-workers.ts)가 한다.
+//     superseded 는 같은 Task 가 다른 워크트리에서 새로 뜬 줄이다. done 으로 접되 끝남이 보고로 세어지는 줄은 끊김으로 둔다. 판정은 루프(core/board-workers.ts)가 한다.
 //   되살림이 없는 끊김 줄은 같은 워크트리에 더 늦은 다른 dispatch 의 줄이 있거나, 워크트리가 없어졌고 열린 PR 이 없으면 done 으로 고친다.
 // 리뷰 항목은 최초 띄우기 이력으로 정한다. 구현 이력·줄·PR 이 있는 항목은 리뷰 종료로 닫지 않는다.
 // 보드(board.json)에서 PR 이 머지된 항목의 단계와 상태를 맞춘다.
@@ -507,8 +507,8 @@ export function main(argv: string[]): number {
     // 닫힌 항목에는 작업 중으로 되살리지 않고 성공으로 끝난 것만 고친다. 고친 줄은 이번 틱의 뒤 판정이 같은 값으로 보게 메모리 값도 바꾼다
     for (const row of workerRows.filter((row) => row.status === 'lost' && row.dispatch && Object.hasOwn(workerRevivals, row.dispatch))) {
       const revival = workerRevivals[row.dispatch!]
-      // 대체돼 접는 줄은 성공 보고가 아니다. 보고를 기다리는 줄을 접으면 보고 단계가 끝나 항목이 닫히므로 끊김으로 둔다
-      if (revival === 'superseded' && awaitsReport(item, row)) continue
+      // 대체돼 접는 줄은 성공 보고가 아니다. 끝남이 보고나 리뷰 완료로 세어지는 줄은 접으면 단계나 항목이 닫히므로 끊김으로 둔다
+      if (revival === 'superseded' && endCountsAsReport(item, row)) continue
       if (revival === 'working' && item.status === 'done') continue
       if (revival === 'working' && gone(row.worktree)) continue
       cmds.push(['worker-add', id, row.role, '--worktree', row.worktree, '--dispatch', row.dispatch!])
@@ -520,11 +520,11 @@ export function main(argv: string[]): number {
     }
     // 되살림 판정이 없는 끊김 줄 가운데 다시 띄울 일이 없는 줄을 끝남으로 고친다(받은 요청 96). 같은 워크트리에 더 늦게 적힌 다른 dispatch 의 줄이 있거나,
     // 워크트리가 정리돼 없어졌고 그 줄의 브랜치와 PR 번호로 열린 PR 이 없는 줄이다. 열린 PR 목록을 읽지 못했으면 워크트리 기준은 보지 않는다.
-    // Orca 가 판정한 줄(되살림이 있는 줄)과 보고를 기다리는 줄(awaitsReport)은 건드리지 않는다.
-    // 보고 받기 단계나 기능 단계 보고를 기다리는 줄을 done 으로 접으면 보고를 받은 것으로 단계가 끝난다
+    // Orca 가 판정한 줄(되살림이 있는 줄)과 끝남이 보고로 세어지는 줄(endCountsAsReport: 보고 대기, 리뷰, 검증)은 건드리지 않는다.
+    // 그런 줄을 done 으로 접으면 보고나 리뷰를 받은 것으로 단계와 항목이 끝난다
     // dispatch 가 없는 줄도 건드리지 않는다. 보드 명령 worker-add 가 dispatch 없이 부르면 새 배정으로 보고 줄의 at 을 지금으로 덮어,
     // 접힌 옛 줄이 최신 담당 줄로 보여 다른 worker 의 완료 보고를 가린다
-    for (const row of workerRows.filter((row) => row.status === 'lost' && row.dispatch && !Object.hasOwn(workerRevivals, row.dispatch) && !awaitsReport(item, row))) {
+    for (const row of workerRows.filter((row) => row.status === 'lost' && row.dispatch && !Object.hasOwn(workerRevivals, row.dispatch) && !endCountsAsReport(item, row))) {
       if (!supersededRows.has(row)) {
         if (!gone(row.worktree)) continue
         const known = allOpenPrs()

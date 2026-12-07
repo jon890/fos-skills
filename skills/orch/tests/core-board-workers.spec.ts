@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { awaitsReport, awaitsWorkerReport, boardWorkerRows, exitedAfterMerge, hasOpenPr, hasWorkRows, lostDispatches, newerDispatches, rowsReviewPr, supersededLost, supersededOnWorktree, workingDispatches, workerEnds, workerRevivals, type WorkerRow } from '../scripts/core/board-workers.ts'
+import { endCountsAsReport, awaitsWorkerReport, boardWorkerRows, exitedAfterMerge, hasOpenPr, hasWorkRows, lostDispatches, newerDispatches, rowsReviewPr, supersededLost, supersededOnWorktree, workingDispatches, workerEnds, workerRevivals, type WorkerRow } from '../scripts/core/board-workers.ts'
 
 test('worker 줄의 구조, 작업 역할과 최근 리뷰 PR 을 읽는다', () => {
   assert.deepEqual(boardWorkerRows({ workers: [null, 1, {}, { worktree: 'w' }] }), [{ worktree: 'w' }])
@@ -149,10 +149,14 @@ test('보고 받기 단계가 끝나지 않은 열린 항목만 보고를 기다
   assert.equal(awaitsWorkerReport({ status: 'doing' }), false)
 })
 
-test('보고 받기 단계를 기다리는 항목이나 기능 단계 보고를 기다리는 줄은 접으면 안 되는 줄로 본다', () => {
+test('보고 받기 단계 대기 항목, 기능 단계 보고 대기 줄, 리뷰와 검증 줄은 접으면 보고로 세어지는 줄로 본다', () => {
   const row = (extra = {}) => ({ role: 'impl', dispatch: 'd', worktree: 'w', branch: null, pr: null, status: 'lost', at: '', endedAt: null, ...extra }) as WorkerRow
-  assert.equal(awaitsReport({ status: 'doing', details: ['1. 보고 받기(worker_done)'] }, row()), true)
-  assert.equal(awaitsReport({ status: 'doing', details: ['1. 기능 spec'] }, row({ 'feature-report': 'pending' })), true)
-  assert.equal(awaitsReport({ status: 'doing', details: ['1. 기능 spec'] }, row({ 'feature-report': 'done' })), false)
-  assert.equal(awaitsReport({ status: 'doing', details: ['1. 구현'] }, row()), false)
+  assert.equal(endCountsAsReport({ status: 'doing', details: ['1. 보고 받기(worker_done)'] }, row()), true)
+  assert.equal(endCountsAsReport({ status: 'doing', details: ['1. 기능 spec'] }, row({ 'feature-report': 'pending' })), true)
+  assert.equal(endCountsAsReport({ status: 'doing', details: ['1. 기능 spec'] }, row({ 'feature-report': 'done' })), false)
+  assert.equal(endCountsAsReport({ status: 'doing', details: ['1. 구현'] }, row()), false)
+  // 리뷰와 검증 줄의 끝남은 리뷰 완료로 세어진다
+  assert.equal(endCountsAsReport({ status: 'doing', details: ['1. 리뷰'] }, row({ role: 'review' })), true)
+  assert.equal(endCountsAsReport({ status: 'doing', details: ['1. 검증'] }, row({ role: 'verify' })), true)
+  assert.equal(endCountsAsReport({ status: 'doing', details: ['1. 후속'] }, row({ role: 'follow' })), false)
 })
