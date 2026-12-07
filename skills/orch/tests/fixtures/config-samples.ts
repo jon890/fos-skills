@@ -154,7 +154,7 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
   worker: {
     commit_check: { good: [true, false], bad: ['false', 0, null] },
     readonly_tools: { good: [[], ['service-inspect', 'logs_read', 'status.v2']], bad: ['service-inspect', [''], ['  '], ['ssh host'], ['--flag'], ['bin/tool'], [1], null] },
-    prefer_provider: { good: ['claude', 'codex'], bad: ['grok', '', 'Claude', 1, null] },
+    prefer_provider: { good: ['claude', 'codex', 'grok', 0, null], bad: [] },
     require_frontmatter: { good: [true, false], bad: ['true', 1, null] },
   },
   inbox: {

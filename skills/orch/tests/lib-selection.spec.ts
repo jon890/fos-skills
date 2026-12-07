@@ -3,7 +3,7 @@ import { readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { candidateOverrideOf, modelPolicies, modelRowIds, selectionVerdict } from '../scripts/lib/selection.ts'
+import { candidateOverrideOf, modelPolicies, modelRowIds, riskyGrokChoice, selectionVerdict } from '../scripts/lib/selection.ts'
 import { readLaunch, recordLaunch } from '../scripts/lib/launched.ts'
 
 let repo: string
@@ -12,27 +12,70 @@ afterEach(() => { rmSync(repo, { recursive: true, force: true }) })
 const source = readFileSync(join(import.meta.dirname, '..', 'references', 'agent-selection.md'), 'utf8')
 const sol = 'worker 선택: `codex` `gpt-6.1-sol` effort `low`. 행: impl-planned. 이유: 계획서가 수정 위치를 정했다.'
 
-test('REQ4, REQ8: 모델 표의 등급마다 적힌 두 모델과 effort 가 실행 조합과 같다', () => {
+test('REQ2: 모델 표의 행마다 적힌 후보 조합을 표 순서대로 읽고 그 조합은 이유만으로 통과한다', () => {
   const policies = modelPolicies(source)
   const section = source.split('\n## 모델\n')[1].split('\n#')[0]
-  const rows = [...section.matchAll(/^\| `([^`]+)` \|[^|]+\| `([^`]+)` \|[^|]+\| (.*?) \|$/gm)]
+  const rows = [...section.matchAll(/^\| `([^`]+)` \|[^|]+\| (.*?) \|[^|]+\|$/gm)]
   assert.ok(rows.length > 0)
   assert.deepEqual(rows.map(([, id]) => id), [...policies.keys()])
-  for (const [, id, grade, display] of rows) {
+  for (const [, id, display] of rows) {
     const policy = policies.get(id)!
-    assert.equal(policy.grade, grade, id)
-    assert.equal(policy.alternates, id !== 'review' && id !== 'security-review', id)
-    const published = display.split(' / ').map(pair => pair.replaceAll('`', ''))
-    assert.equal(published.length, 2, id)
-    assert.deepEqual(policy.workers.map(w => `${w.model} ${w.effort}`).sort(),
-      published.filter(pair => id !== 'security-review' || pair.startsWith('claude-')).sort(), id)
+    assert.deepEqual(policy.workers.map(w => `${w.agent} ${w.model} ${w.effort}`), display.split(' / ').map(c => c.replaceAll('`', '')), id)
     for (const worker of policy.workers) {
       const text = `worker 선택: \`${worker.agent}\` \`${worker.model}\` effort \`${worker.effort}\`. 행: ${id}. 이유: 해당 작업.`
       assert.deepEqual(selectionVerdict(text, repo), [], id)
       assert.equal(candidateOverrideOf(`${text} 후보 밖: 복사한 이유.`), null)
     }
   }
+  assert.deepEqual(policies.get('security-review')!.workers.map(w => w.agent), ['claude'])
   assert.doesNotMatch(source, /기본 후보에서 뺀 모델/)
+})
+
+const grok = (row: string) => `worker 선택: \`grok\` \`grok-4.7\` effort \`high\`. 행: ${row}. 이유: 작은 일이다.`
+
+test('REQ3: small-fix, simple-apply, review 행은 Grok grok-4.7 high 를 후보 밖 이유 없이 받는다', () => {
+  for (const row of ['small-fix', 'simple-apply', 'review']) {
+    assert.deepEqual(selectionVerdict(grok(row), repo), [], row)
+    assert.deepEqual(selectionVerdict(grok(row), repo, { launch: true }), [], row)
+    assert.equal(candidateOverrideOf(`${grok(row)} 후보 밖: 복사한 이유.`), null)
+    // effort 나 모델이 다르면 후보가 아니다
+    assert.match(selectionVerdict(grok(row).replace('`high`', '`medium`'), repo).join(), /후보 밖: <이유>/)
+    assert.match(selectionVerdict(grok(row).replace('grok-4.7', 'grok-4.8'), repo).join(), /후보 밖: <이유>/)
+  }
+})
+
+test('REQ4: 구현, 설계, 보안 리뷰, 화면 판정 행은 후보 밖 이유 없는 Grok 을 거절하고 이유가 있으면 받는다', () => {
+  for (const row of ['impl-planned', 'impl-explore', 'impl-hard', 'design', 'hard-design', 'security-review', 'visual']) {
+    assert.match(selectionVerdict(grok(row), repo).join(), /후보 밖: <이유>/, row)
+    assert.deepEqual(selectionVerdict(`${grok(row)} 후보 밖: 사용자 지정.`, repo), [], row)
+    assert.equal(candidateOverrideOf(`${grok(row)} 후보 밖: 사용자 지정.`)?.agent, 'grok')
+  }
+})
+
+test('DECISION8: 같은 선택을 YAML 프론트매터와 옛 줄 형식으로 적으면 같은 판정이 나온다', () => {
+  const yaml = (agent: string, model: string, effort: string, row: string) => ['---', 'version: 1', 'kind: work', 'branch: feat/x',
+    'common: .orch/specs/spec-common.md', 'paths:', '  - skills/orch/x.ts', 'worker:', `  agent: ${agent}`, `  model: ${model}`, `  effort: ${effort}`,
+    `  row: ${row}`, '  reason: 작은 일이다', 'board:', '  id: x', 'loop:', '  spec: docs/features/x/spec.md', '  stages: implementation 1/1',
+    'permissions: [push]', '---', '# 제목', ''].join('\n')
+  for (const [row, expectOk] of [['small-fix', true], ['impl-planned', false]] as const) {
+    const fromYaml = selectionVerdict(yaml('grok', 'grok-4.7', 'high', row), repo)
+    const fromLine = selectionVerdict(grok(row), repo)
+    assert.equal(fromYaml.length === 0, expectOk, fromYaml.join())
+    assert.deepEqual(fromYaml, fromLine)
+  }
+})
+
+test('REQ5: Grok 을 고른 지시서 본문의 결제와 잠금 낱말은 첫 줄 번호와 낱말을 찾고 코드 블록과 다른 제공자는 보지 않는다', () => {
+  const head = grok('small-fix')
+  assert.deepEqual(riskyGrokChoice([head, '허락: push 를 사용자가 허락했다.', '연락처 화면을 고친다.', '결제 실패 화면의 문구를 고친다.', 'Lock 순서'].join('\n')), { no: 4, word: '결제' })
+  assert.deepEqual(riskyGrokChoice([head, '분산락을 건다.'].join('\n')), { no: 2, word: '락' })
+  assert.deepEqual(riskyGrokChoice([head, 'Fix the DEADLOCK in worker.'].join('\n')), { no: 2, word: 'DEADLOCK' })
+  for (const word of ['환불', '정산', '잠금', '교착', '트랜잭션', 'payment', 'refunds', 'mutex', 'transaction']) {
+    assert.equal(riskyGrokChoice(`${head}\n${word} 경로를 본다.`)?.word, word, word)
+  }
+  // 낱말 경계 밖, 코드 블록 안, 허락 같은 다른 낱말의 일부는 보지 않는다
+  assert.equal(riskyGrokChoice([head, 'blocker 와 clocks 를 본다. package-lock.json 은 그대로다.', '```', 'payment()', '```'].join('\n')), null)
+  assert.equal(riskyGrokChoice([sol, '결제 경로를 고친다.'].join('\n')), null)
 })
 
 test('에이전트·모델·effort 가 하나만 달라도 lint 와 launch 모두 이유를 요구한다', () => {
@@ -121,19 +164,15 @@ test('누락·중복·알 수 없는 행·읽지 못한 표는 예외 이유로�
   assert.match(model, /행에는 작업 종류 id/)
 })
 
-test('표의 값 변경은 검사에 반영되고 빈 값·알 수 없는 등급은 읽지 못한 행으로 거절한다', () => {
+test('표의 값 변경은 검사에 반영되고 빈 값이나 모르는 꼴의 후보는 읽지 못한 행으로 거절한다', () => {
   const file = join(repo, 'table.md')
-  const table = ['## 모델', '| `impl-planned` | 구현 | `opus` | `medium` | 표시 |',
-    '### 사용 한도에 걸렸을 때', '| `gpt-6.1-sol` `medium` | Claude Opus 5.5 `medium` | 없음 | `opus` |',
-    '### 다음 절', '| `ignored` | 설명 | `x` | `low` | 표시 |'].join('\n')
+  const table = ['## 모델', '| `impl-planned` | 구현 | `codex` `gpt-6.1-sol` `medium` | 기준 |',
+    '### 다음 절', '| `ignored` | 설명 | `codex` `gpt-6.1-sol` `low` | 기준 |'].join('\n')
   writeFileSync(file, table)
   assert.deepEqual(modelRowIds(table), ['impl-planned'])
   assert.deepEqual(selectionVerdict(sol.replace('`low`', '`medium`'), repo, { table: file }), [])
-  const single = table.replace('Claude Opus 5.5 `medium`', '없음')
-  assert.equal(modelPolicies(single).get('impl-planned')?.alternates, false)
-  writeFileSync(file, single)
-  assert.deepEqual(selectionVerdict(sol.replace('`low`', '`medium`'), repo, { table: file }), [])
-  for (const broken of [table.replace('`medium`', ''), table.replace('`opus`', '`unknown`')]) {
+  assert.match(selectionVerdict(sol, repo, { table: file }).join(), /후보 밖/)
+  for (const broken of [table.replace(' `medium`', ''), table.replace('`codex`', '`unknown`'), table.replace('`medium` |', '`medium` / 깨진 칸 |')]) {
     writeFileSync(file, broken)
     assert.match(selectionVerdict(`${sol} 후보 밖: 지정.`, repo, { table: file }).join(), /worker 를 읽지 못했다/)
   }

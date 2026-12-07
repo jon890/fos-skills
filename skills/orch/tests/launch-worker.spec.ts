@@ -488,7 +488,7 @@ describe('worker 선택 줄 대조', () => {
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     const r = launch(['--worktree', worktree, '--'], 'bash', false)
     assert.equal(r.code, 0, both(r))
-    // impl-hard 는 교대 행이라 실제 시작 조합은 차례가 정한다. 채운 값은 알림 줄로 본다
+    // 채운 값은 알림 줄로 본다
     assert.match(r.stderr, /값으로 띄운다: --agent claude --model claude-fable-5-2$/m)
   })
 
@@ -609,98 +609,54 @@ describe('시작 전 모델 한도', () => {
     return line ? JSON.parse(line.slice('LAUNCH-EFFECTIVE '.length)).candidateOverride : undefined
   }
 
-  test('REQ1, REQ4, REQ5: 두 조합을 허용하고 직접 지정한 중간 실행은 차례를 쓰지 않는다', () => {
+  test('REQ1: 같은 지시서를 두 번 띄워도 지시서의 조합으로 뜨고 같은 행의 다른 후보를 인자로 주면 거부한다', () => {
     const claude = ['--agent', 'claude', '--model', 'claude-opus-5-5', '--effort', 'medium']
     const selected = PLANNED.replace('`codex` `gpt-6.2-sol`', '`claude` `claude-opus-5-5`')
     const next_ids = ['ctx_1', 'ctx_2', 'ctx_3']
     state({ next_ids, dispatches: Object.fromEntries(next_ids.map(id => [id, shown('input_accepted')])) })
-    for (const [text, args, expectedWarnings] of [
-      [selected, SOL, []],
-      [selected + ' 후보 밖: 사용자 지정.', claude, []],
-      [selected, SOL, ['경고: 교대 차례에 따라 요청한 제공자 codex 대신 claude 로 띄운다']],
-    ] as const) {
-      writeFileSync(spec, text)
-      const r = launch(['--worktree', worktree, '--', ...args], 'bash', false)
-      assert.equal(r.code, 0, both(r))
-      const warnings = r.stderr.match(/^경고: 교대 차례.*$/gm) ?? []
-      assert.deepEqual(warnings, expectedWarnings)
-    }
-    const history = launchHistory(worktree)
-    assert.deepEqual(history.map(h => [h.agent, h.effective?.alternation?.reason]), [
-      ['codex', '번갈아: opus 차례'], ['claude', undefined], ['claude', '번갈아: opus 차례'],
-    ])
-    assert.deepEqual(readLaunch(worktree, 'ctx_3')?.effective?.alternation, history[2].effective?.alternation)
-  })
-
-  test('worker.prefer_provider 가 있으면 차례를 쓰지 않고 그 제공자로 띄우며, 후보 밖과 설정 삭제는 지금처럼 동작한다', () => {
-    const claude = ['--agent', 'claude', '--model', 'claude-opus-5-5', '--effort', 'medium']
-    const selected = PLANNED.replace('`codex` `gpt-6.2-sol`', '`claude` `claude-opus-5-5`')
-    const config = join(worktree, '.orch', 'config.json')
-    mkdirSync(dirname(config), { recursive: true })
-    const next_ids = ['ctx_1', 'ctx_2', 'ctx_3', 'ctx_4', 'ctx_5']
-    state({ next_ids, dispatches: Object.fromEntries(next_ids.map(id => [id, shown('input_accepted')])) })
-    const effectiveOf = (r: Launch) => JSON.parse(r.stdout.split('\n').find(line => line.startsWith('LAUNCH-EFFECTIVE '))!.slice('LAUNCH-EFFECTIVE '.length))
-    // 걸리는 표본: 지시서는 claude 인데 설정이 codex 다. 두 번 띄워도 차례와 관계없이 codex 다
-    writeFileSync(config, JSON.stringify({ worker: { prefer_provider: 'codex' } }))
+    writeFileSync(spec, selected)
     for (const _ of [1, 2]) {
-      writeFileSync(spec, selected)
       const r = launch(['--worktree', worktree, '--', ...claude], 'bash', false)
       assert.equal(r.code, 0, both(r))
-      assert.match(r.stderr, /^경고: 설정 worker\.prefer_provider 에 따라 요청한 제공자 claude 대신 codex 로 띄운다\. 설정을 지우면 다시 교대한다$/m)
-      assert.equal(effectiveOf(r).alternation.reason, '선호 제공자: worker.prefer_provider codex')
+      assert.doesNotMatch(r.stderr + r.stdout, /교대|alternation/)
     }
-    // 걸리지 않는 표본: 설정과 지시서가 같으면 경고가 없다
-    writeFileSync(spec, PLANNED)
-    const same = launch(['--worktree', worktree, '--', ...SOL], 'bash', false)
-    assert.equal(same.code, 0, both(same))
-    assert.doesNotMatch(same.stderr, /prefer_provider/)
-    // 후보 밖은 교대가 없어 설정보다 먼저다
-    writeFileSync(spec, selected + ' 후보 밖: 사용자 지정.')
-    const pinned = launch(['--worktree', worktree, '--', ...claude], 'bash', false)
-    assert.equal(pinned.code, 0, both(pinned))
-    assert.doesNotMatch(pinned.stderr, /prefer_provider/)
-    // 설정을 지우면 다시 교대한다. 설정이 차례를 쓰지 않았으므로 첫 차례(codex)부터다
-    rmSync(config)
-    writeFileSync(spec, selected)
-    const back = launch(['--worktree', worktree, '--', ...claude], 'bash', false)
-    assert.equal(back.code, 0, both(back))
-    assert.equal(effectiveOf(back).alternation.reason, '번갈아: opus 차례')
-    assert.deepEqual(launchHistory(worktree).map(h => h.agent), ['codex', 'codex', 'codex', 'claude', 'codex'])
+    // 같은 행의 후보(codex sol medium)라도 지시서와 다르면 거부한다
+    const other = launch(['--worktree', worktree, '--', ...SOL], 'bash', false)
+    assert.equal(other.code, 1, both(other))
+    assert.match(other.stderr, /`worker 선택:` 과 띄우는 값이 다르다: --agent codex, 지시서 claude/)
+    const history = launchHistory(worktree)
+    assert.deepEqual(history.map(h => [h.agent, h.effective?.alternation]), [['claude', undefined], ['claude', undefined]])
+    assert.equal(existsSync(join(env.ORCH_MACHINE_DIR!, 'model-turns.json')), false)
   })
 
-  test('worker.prefer_provider 에 모르는 제공자를 적으면 설정 오류로 멈춘다', () => {
-    mkdirSync(join(worktree, '.orch'), { recursive: true })
-    writeFileSync(join(worktree, '.orch', 'config.json'), JSON.stringify({ worker: { prefer_provider: 'grok' } }))
-    writeFileSync(spec, PLANNED)
-    state(once)
-    const r = launch(['--worktree', worktree, '--', ...SOL], 'bash', false)
-    assert.equal(r.code, 2, both(r))
-    assert.match(r.stderr, /worker\.prefer_provider/)
-    assert.deepEqual(lines('orca orchestration worker-start'), [])
-  })
+  for (const value of ['codex', 'grok']) {
+    test(`REQ6: 옛 설정 worker.prefer_provider(${value}) 가 남아 있으면 지우라는 경고 한 줄만 내고 지시서의 제공자로 띄운다`, () => {
+      const claude = ['--agent', 'claude', '--model', 'claude-opus-5-5', '--effort', 'medium']
+      mkdirSync(join(worktree, '.orch'), { recursive: true })
+      writeFileSync(join(worktree, '.orch', 'config.json'), JSON.stringify({ worker: { prefer_provider: value } }))
+      writeFileSync(spec, PLANNED.replace('`codex` `gpt-6.2-sol`', '`claude` `claude-opus-5-5`'))
+      state(once)
+      const r = launch(['--worktree', worktree, '--', ...claude], 'bash', false)
+      assert.equal(r.code, 0, both(r))
+      assert.deepEqual(r.stderr.match(/^경고: .*prefer_provider.*$/gm), ['경고: worker.prefer_provider 는 없어졌다. 지시서의 worker 선택으로 띄운다. 저장소 설정에서 이 키를 지운다'])
+      assert.match(started(), /--agent claude --model opus --effort medium/)
+    })
+  }
 
-  test('선택 인자를 빼고 띄워도 교대 차례를 따르고 LAUNCH-EFFECTIVE 와 기록에 요청 값을 남긴다', () => {
+  test('REQ1: 선택 인자를 빼고 띄워도 지시서의 조합으로 뜨고 기록에 교대 이유가 남지 않는다', () => {
     const selected = PLANNED.replace('`codex` `gpt-6.2-sol`', '`claude` `claude-opus-5-5`')
-    const requested = { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }
     const next_ids = ['ctx_1', 'ctx_2']
     state({ next_ids, dispatches: Object.fromEntries(next_ids.map(id => [id, shown('input_accepted')])) })
     writeFileSync(spec, selected)
-    const effective: unknown[] = []
     for (const _ of next_ids) {
       const r = launch(['--worktree', worktree], 'bash', false)
       assert.equal(r.code, 0, both(r))
       assert.match(r.stderr, /값으로 띄운다: --agent claude --model claude-opus-5-5 --effort medium/)
-      const line = r.stdout.split('\n').find(line => line.startsWith('LAUNCH-EFFECTIVE '))!
-      effective.push(JSON.parse(line.slice('LAUNCH-EFFECTIVE '.length)).alternation)
     }
-    const history = launchHistory(worktree)
-    assert.deepEqual(history.map(h => [h.agent, h.effective?.alternation?.reason, h.effective?.alternation?.from]), [
-      ['codex', '번갈아: opus 차례', requested], ['claude', '번갈아: opus 차례', requested],
-    ])
-    assert.deepEqual(effective, history.map(h => h.effective?.alternation))
+    assert.deepEqual(launchHistory(worktree).map(h => [h.agent, h.effective?.alternation]), [['claude', undefined], ['claude', undefined]])
   })
 
-  test('REQ3: 차례 모델이 소진되면 짝으로 시작하고 다음 사전 검사에서 건너뛴 차례가 다시 나오지 않는다', () => {
+  test('REQ1: 지시서 모델이 소진되면 한도 표의 같은 등급으로 시작하고 사전 검사에 교대 기록이 없다', () => {
     const { account } = codex(100)
     state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0) } })
     writeFileSync(spec, PLANNED)
@@ -710,12 +666,22 @@ describe('시작 전 모델 한도', () => {
     assert.match(override(r)?.reason, /^한도: gpt-6\.2-sol /)
     const next = launch(['--repo', worktree, '--task', 'task_1', '--preflight', '--', ...SOL], 'bash', false)
     assert.equal(next.code, 0, both(next))
-    assert.match(next.stdout, /^LAUNCH-EFFECTIVE .*"alternation":\{"grade":"opus","agent":"claude"/m)
+    assert.doesNotMatch(next.stdout, /alternation/)
     assert.match(next.stdout, /^PREFLIGHT-OK$/m)
     assert.equal(lines('orca orchestration worker-start').length, 1)
   })
 
-  test('다른 제공자에 여유가 더 많아도 차례의 모델을 유지한다', () => {
+  test('REQ3, REQ8: small-fix 행의 Grok 은 후보 밖 이유 없이 Grok 으로 뜨고 한도를 읽지 못했다는 줄을 한 번 낸다', () => {
+    writeFileSync(spec, '# 일\n허락: push\nworker 선택: `grok` `grok-4.7` effort `high`. 행: small-fix. 이유: 정해진 작은 수정.')
+    state(once)
+    const r = launch(['--worktree', worktree], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(started(), /--agent grok --model grok-4\.7 --effort high/)
+    assert.deepEqual(r.stdout.match(/^USAGE-UNKNOWN grok .*$/gm), ['USAGE-UNKNOWN grok 한도 조회를 아직 지원하지 않는다'])
+    assert.equal(override(r), undefined)
+  })
+
+  test('다른 제공자에 여유가 더 많아도 지시서의 모델을 유지한다', () => {
     const { account } = codex(99.9)
     state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0) } })
     writeFileSync(spec, PLANNED)
@@ -881,16 +847,13 @@ describe('시작 전 모델 한도', () => {
     const r = launch(['--repo', worktree, '--task', 'task_1', '--', ...SOL], 'bash', false)
     assert.equal(r.code, 0, both(r))
     assert.match(started(), /--task task_1 .*--agent claude --model opus --effort medium/)
-    assert.equal(readLaunch(worktree, 'ctx_1')?.effective?.alternation?.agent, 'codex')
-    const turns = join(env.ORCH_MACHINE_DIR!, 'model-turns.json')
-    const before = readFileSync(turns, 'utf8')
+    assert.match(readLaunch(worktree, 'ctx_1')?.effective?.candidateOverride?.reason ?? '', /^한도:/)
     resetLog()
     state(once)
     const reused = launch(['--worktree', worktree, '--', '--terminal', 'term_old'], 'bash', false)
     assert.equal(reused.code, 0, both(reused))
     assert.deepEqual(lines('orca account list'), [])
-    assert.equal(readFileSync(turns, 'utf8'), before)
-    assert.equal(readLaunch(worktree, 'ctx_1')?.agent, 'codex')
+    assert.equal(existsSync(join(env.ORCH_MACHINE_DIR!, 'model-turns.json')), false)
   })
 })
 
@@ -1025,8 +988,6 @@ describe('모델 세대', () => {
 
   test('Claude 는 계열 이름으로 띄우고 worker 세션 기록의 실제 모델 ID 를 기록에 남긴다', () => {
     writeFileSync(spec, FABLE)
-    mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
-    writeFileSync(join(env.ORCH_MACHINE_DIR!, 'model-turns.json'), '{"fable":"claude"}')
     const home = join(tmp, 'claude-home')
     env.CLAUDE_CONFIG_DIR = home
     env.LAUNCH_MODEL_WAIT = '1'
@@ -1054,8 +1015,6 @@ describe('모델 세대', () => {
 
   test('Claude 세션 기록을 읽지 못하면 modelId 는 null 이고 기록의 model 은 표의 모델 ID 다', () => {
     writeFileSync(spec, FABLE)
-    mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
-    writeFileSync(join(env.ORCH_MACHINE_DIR!, 'model-turns.json'), '{"fable":"claude"}')
     env.CLAUDE_CONFIG_DIR = join(tmp, 'empty-home')
     env.LAUNCH_MODEL_WAIT = '0.5'
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
@@ -1067,8 +1026,6 @@ describe('모델 세대', () => {
 
   test('지시서가 처음부터 계열 이름이어도 실제 모델 ID 와 지시서의 할 일·파일 수를 이력에 남긴다', () => {
     writeFileSync(spec, '# 일\n허락: push\n- **worker 선택:** `claude` `fable` effort `기본`. 행: impl-hard. 이유: 어렵다.\n\n## 할 일\n\n1. `lib/a.ts` 를 고친다\n2. `docs/b.md` 와 `lib/a.ts:3` 을 맞춘다\n')
-    mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
-    writeFileSync(join(env.ORCH_MACHINE_DIR!, 'model-turns.json'), '{"fable":"claude"}')
     const home = join(tmp, 'claude-home-family')
     env.CLAUDE_CONFIG_DIR = home
     env.LAUNCH_MODEL_WAIT = '1'
@@ -1091,8 +1048,6 @@ describe('모델 세대', () => {
 
   test('다시 띄운 이어 맡기기는 까닭과 앞 dispatch 를 이력에 남기고 한쪽만 주면 사용법 오류다', () => {
     writeFileSync(spec, FABLE)
-    mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
-    writeFileSync(join(env.ORCH_MACHINE_DIR!, 'model-turns.json'), '{"fable":"claude"}')
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     const r = launch(['--worktree', worktree, '--origin', 'returned', '--continued-from', 'ctx_prev', '--', '--agent', 'claude', '--model', 'claude-fable-5-2'], 'bash', false)
     assert.equal(r.code, 0, both(r))
@@ -1128,8 +1083,7 @@ describe('선택 정책과 영구 이력', () => {
     const r = launch(['--worktree', worktree, '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', 'medium'], 'bash', false)
     assert.equal(r.code, 0, both(r))
     const record = JSON.parse(readFileSync(join(worktree, '.orch/state/launched-workers/ctx_1.json'), 'utf8'))
-    const alternation = { grade: 'opus', agent: 'codex', reason: '번갈아: opus 차례', from: effective }
-    assert.deepEqual([record.agent, record.model, record.effort, record.effective, record.experiment], ['codex', 'gpt-6.1-sol', 'medium', { ...effective, alternation }, null])
+    assert.deepEqual([record.agent, record.model, record.effort, record.effective, record.experiment], ['codex', 'gpt-6.1-sol', 'medium', effective, null])
     assert.deepEqual(history()[0].effective, record.effective)
     assert.equal(history()[0].row, 'impl-explore')
     assert.equal(history()[0].title, '선택 검사')
@@ -1142,8 +1096,9 @@ describe('선택 정책과 영구 이력', () => {
     const r = launch(['--worktree', worktree, '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', 'medium'], 'bash', false)
     assert.equal(r.code, 0, both(r))
     assert.equal(history()[0].row, 'impl-explore')
-    assert.equal(history()[0].effective.agent, 'codex')
-    assert.equal(history()[0].effective.alternation.reason, '번갈아: opus 차례')
+    // receipt 에 실행 설정이 없으면 effective 는 비우고 요청한 값만 남긴다
+    assert.equal(history()[0].agent, 'codex')
+    assert.equal(history()[0].effective, null)
   })
 
   test('옛 experiment 지시서는 같은 터미널에서 이어 쓰고 이전 이력을 보존한다', () => {

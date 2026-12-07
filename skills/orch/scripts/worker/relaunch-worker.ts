@@ -64,7 +64,6 @@ import { screenLines } from '../lib/screen.ts'
 import { selectionsOf } from '../lib/spec.ts'
 import { readSpecFrontmatter, specDiagnostics } from '../lib/spec-frontmatter.ts'
 import { leftTerminals, selectionReject, uncommitted } from './launch-worker.ts'
-import { parseModelTurn } from '../lib/model-turn.ts'
 
 type Json = Record<string, unknown>
 
@@ -122,7 +121,6 @@ type Target = {
   repo: string
   spec: string
   shown: Json
-  previousAgent: string | null
   previous: { agent: string | null; model: string | null; effort: string | null; spec: string | null }
 }
 
@@ -160,7 +158,6 @@ function target(dispatch: string, run: string, repoArg: string | null): Target {
   const requested = recorded.effective?.alternation?.from ?? recorded.effective?.candidateOverride?.from ?? recorded
   return {
     dispatch, run, task, status, terminal, worktree, repo, spec, shown,
-    previousAgent: recorded.effective?.agent ?? recorded.agent ?? null,
     previous: { agent: requested.agent ?? null, model: requested.model ?? null, effort: requested.effort ?? null, spec: recorded.spec ?? null },
   }
 }
@@ -340,12 +337,7 @@ function relay(result: { stdout: string; stderr: string }): void {
 
 async function relaunch(a: Args, t: Target, execute: typeof runAsync): Promise<number> {
   const launcher = process.env.LAUNCH_WORKER || scriptPath('launch-worker')
-  const requestedAgent = passValue(a.passthru, '--agent')
-  const env = {
-    ...shortEnv(),
-    ORCH_RELAUNCH_PROVIDER_CHANGED: requestedAgent && t.previousAgent && requestedAgent !== t.previousAgent ? '1' : '',
-  }
-  let reservedTurn = ''
+  const env = shortEnv()
   try {
     out(`RELAUNCH-TARGET ${t.dispatch} task=${t.task} status=${t.status} worktree=${t.worktree} spec=${t.spec}`)
     limitCheck(t, a.workingAck)
@@ -370,21 +362,13 @@ async function relaunch(a: Args, t: Target, execute: typeof runAsync): Promise<n
     }
     // 6-1. 옛 dispatch 로 이력을 찾게 --retry-of 를 준다. 띄우지 않으므로 Task 상태와 상관없다
     const pre = await execute(scriptCommand(launcher, [...childArgs(a, t, true), '--preflight', '--', ...a.passthru]), {
-      timeoutMs: LAUNCH_MS, env: { ...env, ORCH_RELAUNCH_TURN: '' },
+      timeoutMs: LAUNCH_MS, env,
     })
     if (pre.code !== 0 || !/^PREFLIGHT-OK$/m.test(pre.stdout)) {
       relay(pre)
       const modelRefusal = /^(?:거부:|REFUSED) (MODEL-(?:UNAVAILABLE|OUTDATED).*|EFFORT-UNAVAILABLE.*|같은 등급에서 사용 한도가 남은 모델이 없다)$/m.exec(pre.stdout + '\n' + pre.stderr)
       if (modelRefusal) throw new Refused(modelRefusal[1])
       throw new Refused(`launch-worker 의 띄우기 전 검사가 종료 코드 ${pre.code} 로 멈췄다. 위 거부를 고친 뒤 같은 명령을 다시 부른다`)
-    }
-    const line = /^LAUNCH-EFFECTIVE (.+)$/m.exec(pre.stdout)?.[1]
-    if (line) {
-      const turn = JSON.parse(line).alternation
-      if (turn) {
-        reservedTurn = `${turn.grade} ${turn.agent}`
-        if (!parseModelTurn(reservedTurn)) throw new Refused('띄우기 전 검사에서 모델 차례를 읽지 못했다')
-      }
     }
   } catch (e) {
     return refused(e)
@@ -448,7 +432,7 @@ async function relaunch(a: Args, t: Target, execute: typeof runAsync): Promise<n
   if (a.dirtyAck) args.push('--dirty-ack', a.dirtyAck)
   const launched = await execute(scriptCommand(launcher, [...args, '--', ...a.passthru]), {
     timeoutMs: Number(a.watch ?? 90) * 1000 + LAUNCH_MS,
-    env: { ...env, ORCH_RELAUNCH_TURN: reservedTurn },
+    env,
   })
   relay(launched)
   if (launched.code === 0 && /^LAUNCH-QUEUED \S+/m.test(launched.stdout)) return 0

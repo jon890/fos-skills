@@ -53,11 +53,11 @@ test('worker 는 조회 도구 이름 목록을 그대로 확인할 수 있다',
   refused(['set', 'worker.readonly_tools', '["ssh host"]', '--json'], /worker\.readonly_tools/)
 })
 
-test('worker.prefer_provider 는 claude 나 codex 만 저장한다', () => {
-  put({})
-  ok(['set', 'worker.prefer_provider', 'codex'])
+test('REQ6: 옛 키 worker.prefer_provider 가 남은 설정도 읽히고 unset 으로 지울 수 있다', () => {
+  put({ worker: { prefer_provider: 'codex' } })
   assert.equal(JSON.parse(ok(['get', 'worker.prefer_provider']).stdout), 'codex')
-  refused(['set', 'worker.prefer_provider', 'grok'], /worker\.prefer_provider/)
+  ok(['unset', 'worker.prefer_provider'])
+  assert.deepEqual(get(), {})
 })
 
 test('heavy.slots 는 양의 안전한 정수만 저장한다', () => {

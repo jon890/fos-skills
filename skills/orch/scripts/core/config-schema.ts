@@ -455,8 +455,8 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
   worker: {
     commit_check: zodCheck(bool, doc('worker 워크트리에 커밋 검사 훅(한국어, 비공개 낱말)을 걸지', value(true))),
     readonly_tools: zodCheck(z.array(z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/)), doc('worker 가 읽기 전용 호출만 직접 할 수 있는 도구 이름 목록', value([]))),
-    // 교대 등급에서 차례 대신 쓸 제공자. 읽는 쪽은 worker/launch-worker.ts 의 decideSettings 다
-    prefer_provider: zodCheck(z.enum(['claude', 'codex']), doc('교대 등급에서 차례 대신 쓸 제공자. claude 나 codex', none('차례대로 번갈아 쓴다'))),
+    // 교대를 없애며 읽지 않는 옛 키다. 값이 남아 있으면 launch-worker 의 decideSettings 가 지우라고 한 줄 알린다(worker-model-choice 스펙 REQ6)
+    prefer_provider: zodCheck(z.unknown(), legacy('교대가 없어져 읽지 않는 옛 키다. 지운다')), // 옛 설정 파일을 열어 키를 지울 수 있게 받는다.
     // 읽는 쪽은 spec/spec-lint.ts 다. 켜면 띄운 기록이 없는 줄 형식 지시서의 시작을 막는다(docs/features/spec-frontmatter/spec.md 의 REQ5)
     require_frontmatter: zodCheck(bool, doc('true 면 처음 띄우는 지시서에 YAML 프론트매터를 요구한다. 이미 띄운 기록이 있는 줄 형식 지시서는 경고만 낸다', value(false))),
   },
