@@ -1,0 +1,1 @@
+- 커밋 훅의 `--staged` 검사가 저장소의 `.claude/korean-check-exclude.txt` 에 적은 경로를 뺀다. 파일을 직접 넘기는 검사는 목록을 보지 않는다.

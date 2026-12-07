@@ -28,6 +28,8 @@
 //              다른 파일에 같은 줄이 있다고 빼면, 방금 쓴 문장도 어디엔가 같은 줄이 있으면 이번 변경에서 빠진다.
 //              막히던 곳은 커밋 훅이라 --staged 만 바꾼다.
 //              심볼릭 링크와 서브모듈 항목은 뺀다. 매핑 표를 가진 문서(규칙 파일 자신과 그 사본)도 뺀다. 그 표가 곧 금지어 목록이다.
+//              저장소 루트의 제외 목록(.claude/korean-check-exclude.txt, 형식은 scripts/exclude.ts)에 든 경로는 보지 않는다.
+//              목록은 작업 트리의 것을 읽는다. 잘못된 항목이 있으면 돌지 못함(2)이다. --base 와 파일 인자 모드는 목록을 보지 않는다.
 //              --base 나 파일 인자와 함께 주면 사용법 오류(2)다.
 //              git 에 저장된 내용을 그대로(필터와 인코딩 변환 없이) 임시 폴더에 같은 상대 경로로 풀어 두 검사기를 돌린다. 예외 파일(.claude/korean-check-allow.txt)은
 //              대상 파일의 폴더에서 저장소 루트까지 있는 것을 임시 폴더의 같은 자리에 복사해 평소와 같은 규칙으로 읽힌다.
@@ -56,6 +58,7 @@ import { spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
+import { ExclusionError, isExcluded, readExclusions } from './exclude.ts'
 import { isMain, write } from './io.ts'
 import { loadAdvice, loadTerms, rulesPath } from './korean-style-check.ts'
 import { normalizeNewlines, pyDecode, pySplitLines, pyStrCompare, pyStrip } from './kit/py.ts'
@@ -442,7 +445,14 @@ function findingOf(row: string, paths: string[]): { path: string; line: number }
 
 // --staged 의 본체. 머리 주석의 「--staged」 가 동작을 소유한다
 function checkStaged(root: string): number {
-  const listed = stagedMarkdown(root)
+  let exclusions: string[]
+  try {
+    exclusions = readExclusions(root)
+  } catch (e) {
+    if (e instanceof ExclusionError) return fail(e.message)
+    throw e
+  }
+  const listed = stagedMarkdown(root)?.filter((item) => !isExcluded(item.path, exclusions)) ?? null
   if (listed === null) return fail('스테이징된 파일을 읽지 못했다')
   const regular = regularEntries(root, listed.map((item) => item.path))
   if (regular === null) return fail('스테이징된 파일의 종류를 읽지 못했다')
