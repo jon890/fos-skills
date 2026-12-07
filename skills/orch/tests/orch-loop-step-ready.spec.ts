@@ -224,6 +224,19 @@ test('한도 확인은 보드 설정 없이 제공자를 읽어 한 시간 뒤 �
   assert.equal(notices().length, 2)
 })
 
+test('Grok worker 가 주간 한도 화면에서 멈추면 한 시간 뒤 grok 한도 확인을 보낸다', t => {
+  const c = setup(t)
+  c.config({ board: { auto_advance: false } })
+  c.fake({ workers: [worker({ projection: { provider: { id: 'grok' } } })], screen: 'You hit your weekly limit' })
+  c.tick()
+  c.fake({})
+  const notices = () => readFileSync(c.calls, 'utf8').trim().split('\n').map(line => JSON.parse(line) as string[])
+    .filter(args => args[1] === 'send' && args[args.indexOf('--subject') + 1].startsWith('LIMIT-CHECK'))
+  c.tick(NOW + 60 * MIN)
+  assert.equal(notices().length, 1)
+  assert.match(notices()[0][notices()[0].indexOf('--body') + 1], /^grok:/)
+})
+
 test('한도 확인 전송이 실패해도 같은 틱의 다음 단계 알림을 보내고 확인 알림은 재시도한다', t => {
   const c = setup(t)
   c.fake({ workers: [worker({ projection: { provider: { id: 'claude' } } })], screen: "You've hit your usage limit" })
