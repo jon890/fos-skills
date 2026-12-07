@@ -41,9 +41,10 @@ PR2 는 [이슈 추적](../issue-tracking/design.md)의 `lib/issues.ts`(이슈 �
 | `lib/handoff-ledger.ts`(PR2, 새 모듈) | 머신 폴더의 넘김 장부와 그 잠금을 소유한다. `lib/distribute.ts` 와 `board-handoff.ts` 가 함께 부르고, 이 모듈은 둘을 부르지 않는다 |
 | `loop/steps/distribute.ts`(PR2, 새 단계) | 빠른 틱의 `launch-queue` 단계 뒤에서 `--sync` 와 분배 판단을 한 번씩 부르고 알림을 주 Run 에 보낸다 |
 | `distribute/distribute-status.ts`(PR2, 새 명령), `lib/commands.ts` | `orch distribute status` 의 출력과 명령 등록 |
-| `board/board-handoff.ts`, `lib/handoff-records.ts`(PR2, PR3) | 송신 함수를 내보내고(루프가 부른다), 브랜치 없는 인계, 상대 여럿, 기록의 시각 칸, `--return` 을 더한다. 인계 순서와 맡음 판정은 바꾸지 않는다 |
+| `board/board-handoff.ts`, `lib/handoff-records.ts`(PR2, PR3) | 송신 함수를 내보내고(루프가 부른다), 브랜치 없는 인계, 상대 여럿, 기록의 시각 칸, 인계 준비 표시(`--prepare`), `--return` 을 더한다. 인계 순서와 맡음 판정은 바꾸지 않는다 |
 | `lib/multi-mac-policy.ts`(PR2) | 저장소 경계 설정의 상대를 목록으로 넓히고 머신 정책의 같은 저장소 규칙 여럿을 받는다. 판정 규칙(send 하나만, 회사 저장소 막음, 비공개 낱말)은 그대로다 |
 | `lib/launch-queue.ts`, `worker/launch-worker.ts`(PR2) | 대기 항목에 기능의 보드 항목 id(`item`), 기능 단계(`stage`), 분배를 거른 이유(`distributeNote`)를 더하고, 기능 단위로 항목을 빼는 함수를 둔다 |
+| `loop/completion-watch.ts`, 끊긴 worker 이어 띄우기, `loop/steps/launch-queue.ts`(PR2) | 그 항목에 끝나지 않은 인계 기록이 있으면 되돌리기와 다시 띄우기를 하지 않는다 |
 | `core/machine-config.ts`, `lib/machine-config.ts`(PR2, PR3) | 머신 설정의 `distribute` 절(PR2)과 `machine` 절(PR3). 절 단위로 읽어 한 절의 오류가 다른 절을 막지 않게 한다 |
 | `core/config.ts` 의 `SECTIONS`(PR2) | 저장소 설정 `distribute` 절. 모르는 절은 사용법 오류라 먼저 등록한다 |
 | `lib/issues.ts`(PR2, 이슈 추적이 소유) | 분배용 진입점 `ensureIssueForDistribution` 하나를 더한다 |
@@ -179,6 +180,16 @@ REQ18 의 단계 조건은 기준 브랜치(`origin/<기본 브랜치>`)의 기�
 | 비공개 낱말 목록이 없으면 만들지 않음, 걸리면 위치만 알림 | 그렇다 | 같다 |
 | 맡음 댓글, 보드 `issue` 칸, 이슈 기록 | 쓴다 | 같다 |
 
+### 인계 준비 표시(PR2)
+
+사람이 기능을 다른 인스턴스로 옮길 때는 일하는 worker 를 먼저 끝내야 한다(인계는 일하는 worker 가 있으면 거절한다). 그런데 worker 가 push 하고 완료 보고를 보내면 상주 루프(`loop/completion-watch.ts` 의 되돌리기)가 "PR 을 열기 전에 완료 보고가 왔다" 로 보고 같은 워크트리에 다시 띄운다. 2026-12-07 다른 저장소에서 다섯 번 관찰했다. 사용자가 이 문제를 PR2 범위에 넣었다(2026-12-07).
+
+- 새 동작 `orch board handoff <항목> --on <환경> --prepare` 가 인계 기록을 새 송신 상태 `preparing` 으로 만든다. 이슈 댓글과 메시지는 보내지 않고, 보드 handoff 칸에 인계 번호를 적는다.
+- 코디네이터는 표시를 단 뒤 worker 에게 커밋과 push, 완료 보고를 지시하거나 `stopWorker` 로 닫는다. 이어서 `--summary` 를 붙인 같은 명령이 `preparing` 기록을 이어 받아 지금의 송신 순서(기록, 넘김 댓글, 전송)로 간다.
+- 되돌리기와 다시 띄우기는 그 항목에 끝나지 않은 인계 기록(`preparing` 포함)이 있으면 하지 않는다. 대상은 완료 보고 뒤 되돌리기(`completion-watch.ts`), 끊긴 worker 이어 띄우기, 대기 목록 재시도다. 띄우기(`launch-worker.ts`)는 이미 `activeHandoff` 로 막는다. 되돌리지 않았을 때는 "인계 준비 중이라 되돌리지 않았다" 를 주 Run 에 한 번 알린다.
+- `--prepare --cancel` 은 `preparing` 상태의 기록만 지워 표시를 거둔다. 전송한 뒤의 기록은 지금처럼 자동으로 풀지 않는다.
+- 자동 분배는 일하는 worker 가 없는 기능만 넘기므로 이 표시를 거치지 않는다. 장부와 상한도 `preparing` 을 세지 않는다. 아직 다른 인스턴스로 보내지 않았기 때문이다.
+
 ### 홈서버 코디네이터(PR3)
 
 머신 설정에 `machine` 절을 더한다. `machine.unattended`(참, 거짓, 기본 거짓)는 홈서버에서만 참으로 둔다.
@@ -251,6 +262,7 @@ Linux 에서는 `lib/memory.ts` 가 `/proc/meminfo` 의 `MemAvailable / MemTotal
 | REQ1, REQ2, REQ4 | `core/distribute.ts` 를 표 기반 단위 테스트로 본다. 대기 시간 직전과 직후, 순서와 상한, 저장소 순서와 머신 순서, 넘길 수 없는 이유마다 한 줄씩 둔다. 두 저장소 루프가 같은 상대를 동시에 고르는 경우를 임시 머신 폴더 하나로 재현해 상한을 넘지 않는지 본다 |
 | REQ3 | 임시 머신 정책과 저장소 설정으로 허용되지 않은 저장소, 정책에 없는 id, 분배 꺼짐에서 인계를 부르지 않는지 본다. 머신 설정의 `distribute` 절이 틀려도 `workerMax()` 가 도는지 본다. 경계 판정 테스트(`multi-mac-policy.spec.ts`)에 상대 여럿과 옛 꼴을 더한다 |
 | REQ5, REQ7, REQ8 | `handoff-transfer.spec.ts` 의 두 상태 폴더와 가짜 Orca 로 루프 단계를 시계를 바꿔 가며 돌린다. 받는 쪽 `--sync`, `recorded` 에서 멈춘 기록의 재시도, 30분 다시 보내기, 60분 알림, 사람이 보낸 인계는 다시 보내지 않음, 이슈 닫힘과 되돌아옴의 세기 감소, 사람이 넘긴 기록 세기를 본다. 교차 송신에 필요한 환경 변수가 없는 루프의 송신이 거부되고 알림이 가는지도 본다 |
+| 인계 준비 표시 | `completion-watch` 테스트에 `preparing` 기록이 있는 항목의 완료 보고를 넣어 되돌리지 않고 한 번 알리는지, 표시가 없으면 지금처럼 되돌리는지 본다. `--prepare` 뒤 `--summary` 가 같은 번호로 이어 가는지, `--cancel` 이 `preparing` 만 지우는지, 장부가 `preparing` 을 세지 않는지 본다 |
 | REQ6 | 가짜 `gh` 로 분배 진입점의 제목과 본문(스펙 있음, 없음, 목표 절 없음), 비공개 낱말에 걸린 제목, 낱말 목록 없음, 브랜치 없는 인계의 송수신을 본다 |
 | REQ18 | 기준 브랜치에 확인한 스펙과 설계가 있는 임시 저장소와 없는 저장소로 사람 없는 인스턴스를 건너뛰는지, 되돌아온 기능이 되돌아온 뒤 등록한 띄우기부터 다시 넘어가는지 본다 |
 | REQ12, REQ13 | 임시 git 저장소와 가짜 원격으로 `--return` 의 worker 멈춤 뒤 송신, 진행 중 커밋, 비공개 낱말에 걸린 변경, 낱말 목록 없음, 되돌림 메시지와 원래 맥의 `returned` 표시를 본다. 머지는 기존 머지 전 검사 테스트가 맡는다 |
@@ -263,6 +275,7 @@ Linux 에서는 `lib/memory.ts` 가 `/proc/meminfo` 의 `MemAvailable / MemTotal
 | 기능 | 고칠 파일과 내용 | PR |
 | --- | --- | --- |
 | 두 맥 협업 | [design.md](../multi-mac/design.md) "인터페이스와 데이터" 의 "브랜치 없이 이슈만 다시 배정하는 동작은 이 인계에 포함되지 않는다" 를 브랜치 없는 인계로 고치고, 저장소 설정의 상대를 목록으로 적는다. `skills/orch/references/multi-mac.md` 에 분배를 켠 저장소의 루프 `--sync` 와 상대 여럿을 적는다 | PR2 |
+| 두 맥 협업 | [design.md](../multi-mac/design.md) "실패와 일관성" 의 시작과 송신 행에 송신 상태 `preparing` 과 되돌리기 금지를 더하고, `references/multi-mac.md` "맡음과 인계" 에 `--prepare` 순서를 적는다 | PR2 |
 | 두 맥 협업 | 상대 코디네이터를 알아보는 방법(DECISION16)을 [design.md](../multi-mac/design.md) "훅과 설정" 과 `references/multi-mac.md` "설정" 에 반영한다 | PR3 |
 | 이슈 추적 | [design.md](../issue-tracking/design.md) 에 분배 진입점(위 표)과, 받은 인계로 맡은 이슈를 연결 상태로 기록하는 규칙을 더한다 | PR2 |
 | 맥 전체 부하 | `skills/orch/references/heavy-checks.md` "원격 실행" 에 Gradle 과 브라우저 준비를 더하고, `local_only` 예시의 `playwright` 를 화면 비교 검사 예로 바꾼다. 대기 목록 항목의 새 칸은 `lib/launch-queue.ts` 머리 주석에 적는다 | PR1, PR2 |
@@ -292,4 +305,5 @@ Linux 에서는 `lib/memory.ts` 가 `/proc/meminfo` 의 `MemAvailable / MemTotal
 | DECISION18 | 자동 다시 보내기 대상 | 루프가 넘긴 인계만 | 작성자 | 사람이 보낸 인계는 두 맥 스펙 DECISION8 대로 사람이 다시 시도한다 |
 | DECISION20 | 장치 대조 | 머신 정책의 상대에 `devices` 칸을 더하고 `match: "environment"` 규칙은 Orca 보낸 쪽의 장치 이름을 이 칸과 대조한다 | 작성자 | Orca 가 적는 장치 이름과 환경 이름이 같다는 근거가 없다. 칸을 따로 두면 실측한 값을 그대로 적는다 |
 | DECISION21 | 주소 변경 알림의 방향 | 사람 없는 인스턴스만이 아니라 끝나지 않은 넘김이나 받은 기록이 있는 모든 쪽이 보낸다. 홈서버 정책도 맥을 환경으로 알아본다 | 작성자 | DECISION16 의 사용자 답을 반대 방향에도 적용한 것이다. 맥 코디네이터의 터미널이 바뀌면 홈서버의 회신과 되돌림이 끊기는데 홈서버에는 고칠 사람이 없다 |
+| DECISION22 | 인계하려고 닫은 worker 를 되살리지 않는 표시 | 인계 기록의 새 송신 상태 `preparing` 을 `--prepare` 로 먼저 만들고, 되돌리기와 다시 띄우기가 끝나지 않은 인계 기록을 보면 멈춘다 | 작성자 | 범위는 사용자가 PR2 에 넣었다(2026-12-07). 띄우기는 이미 같은 기록(`activeHandoff`)으로 보류하므로 같은 데이터를 쓰면 판정 자리가 하나다. 완료 보고 본문의 글로 판단하면 worker 가 쓰는 문장에 기대게 된다. 기록은 저장소 상태 폴더에 남아 루프가 다시 떠도 유지된다 |
 | DECISION19 | 되돌아온 기능을 다시 넘기는 때 | 되돌아온 뒤 새로 등록한 띄우기부터 | 작성자 | 코디네이터는 사용자 답을 받은 뒤에 다시 띄우므로 그 등록이 질문이 닫혔다는 표시다. 새 명령이나 상태 칸을 만들지 않는다 |
