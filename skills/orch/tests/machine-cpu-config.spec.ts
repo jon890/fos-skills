@@ -9,6 +9,7 @@ import { machineProblems } from '../scripts/core/machine-config.ts'
 import { machineConfigLines } from '../scripts/doctor/orch-doctor.ts'
 import { admitLaunch, editLaunchWaits, launchWaits, type LaunchRequest } from '../scripts/lib/launch-queue.ts'
 import { earlierWaiter, publishWaiting, TURN_STALE_MS } from '../scripts/lib/launch-turn.ts'
+import { slotMax, workerMax } from '../scripts/lib/machine-config.ts'
 import { reserveWorker, thresholds } from '../scripts/lib/machine-capacity.ts'
 
 let root: string
@@ -79,6 +80,17 @@ test('닫힘이 열림 이상이면 설정 오류로 알리고 설정 값 대신
   assert.deepEqual([value.openCpu, value.closeCpu], [30, 15])
   assert.match(text, /^INVALID-CONFIG .*닫힘 기준\(20\)은 열림 기준\(20\)보다 작아야 한다/)
   assert.equal(captureStderr(() => thresholds()).text, '', '같은 오류는 다시 알리지 않는다')
+})
+
+test('CPU 기준이 짝 규칙을 어겨도 worker 띄우기와 검사 자리 수는 상한 설정을 계속 읽는다', async () => {
+  write({ open_cpu: 20, close_cpu: 20, worker_max: 1, slot_max: 2 })
+  assert.equal(slotMax(), 2)
+  assert.equal(workerMax(), 1)
+  const full = await reserve([row('old')])
+  assert.match((full as { reason: string }).reason, /상한 1\/1/)
+  const free = await reserve([])
+  assert.ok('lease' in free && free.lease, JSON.stringify(free))
+  free.lease.finish()
 })
 
 test('열림만 설정해도 기본 닫힘(15) 이하로 내리면 오류다', () => {

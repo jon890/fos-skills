@@ -29,7 +29,17 @@ export function machineKnown(names: string[]): boolean {
   return key === undefined || KEYS[section].includes(key)
 }
 
+// 파일 전체의 문제: 값 검사와 열림, 닫힘 CPU 기준의 짝 규칙. 쓰는 쪽(`orch config set`)과 `orch doctor` 가 쓴다
 export function machineProblems(raw: unknown): string[] {
+  const found = machineValueProblems(raw)
+  const capacity = isObject(raw) && isObject(raw.capacity) ? raw.capacity : {}
+  const pair = capacityPairProblem(capacity.open_cpu, capacity.close_cpu)
+  return pair ? [...found, pair] : found
+}
+
+// 값 하나하나의 문제만 모은다. 읽는 쪽(lib/machine-config.ts 의 loadMachineConfig)이 쓴다.
+// 짝 규칙은 CPU 기준을 읽는 쪽만 보고 기본값으로 돌아가게 한다. 상한 설정까지 못 읽게 만들지 않으려는 것이다
+export function machineValueProblems(raw: unknown): string[] {
   if (!isObject(raw)) return ['(최상위): 객체여야 한다']
   const found: string[] = []
   for (const [section, body] of Object.entries(raw)) {
@@ -48,9 +58,6 @@ export function machineProblems(raw: unknown): string[] {
       } else if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) found.push(`${section}.${key}: 양의 정수여야 한다`)
     }
   }
-  const capacity = isObject(raw.capacity) ? raw.capacity : {}
-  const pair = capacityPairProblem(capacity.open_cpu, capacity.close_cpu)
-  if (pair) found.push(pair)
   return found
 }
 
