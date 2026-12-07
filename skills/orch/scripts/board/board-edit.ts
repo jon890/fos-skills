@@ -12,6 +12,9 @@
 // check 는 배포 뒤 확인(board.ts 의 「배포 뒤 확인」)을 단계에 붙이고(--command 를 board.ts 의 --run 으로 넘긴다. --run 은 orch 의 Run 문맥 이름이라 쓰지 않는다) BOARD-CHECK <항목> <번호> PR #<N> 을, --clear 로 떼면 BOARD-CHECK-CLEAR <항목> <번호> 를 낸다.
 //   붙이기 전에 설정 worker.readonly_tools 로 core/step-check.ts 의 checkCommand 를 불러, 루프가 돌리지 않을 명령이면 CHECK-WARN <항목> <번호>: <이유> 를 stderr 에 내고 저장은 한다.
 //   show 와 list --full 은 확인이 붙은 단계 줄 끝에 `  [확인: <명령> → <기대 출력>]` 을 붙인다.
+// worker-dismiss 는 코디네이터가 다시 띄울 일이 없다고 확인한 끊김(lost) 줄 하나를 끝남(done)으로 접고 BOARD-DISMISS <항목> <워크트리> [<dispatch>] 를 낸다.
+//   줄은 워크트리 이름이나 dispatch 로 고른다. 없는 항목이나 줄, 끊김이 아닌 줄, 보고 받기 단계가 열린 항목의 줄은 BOARD-DISMISS-REFUSED <항목>: <이유> 와 종료 코드 1 이다.
+//   루프의 끊김 줄 정리(board-sync.ts)가 접지 못한 줄(워크트리가 남았거나 열린 PR 이 있는 줄)을 사람이 확인한 뒤 접는 데 쓴다.
 // ignore 는 다른 세션 PR 연결 기록(lib/board-follow-state.ts)에서 그 PR 을 ignored 로 두고 BOARD-IGNORE <항목> PR #<N> 을 낸다. 보드는 쓰지 않는다.
 // 진입점의 --full 은 모든 줄도 낸다. 종료 코드: 0 성공, 1 거절, 2 사용법·설정 오류.
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
@@ -30,6 +33,7 @@ import { readApprovals } from '../lib/approvals.ts'
 import { appendStepLaunch, stepLaunches } from '../lib/step-launches.ts'
 import { hideEventTag } from '../../../../extensions/work-board/hooks/event-tags.js'
 import { checkCommand } from '../core/step-check.ts'
+import { awaitsWorkerReport, boardWorkerRows } from '../core/board-workers.ts'
 import { readonlyTools } from '../lib/step-checks.ts'
 
 const USAGE = `사용법:
@@ -49,6 +53,7 @@ const USAGE = `사용법:
   orch board clear-done <항목>
   orch board clear-done --all
   orch board undo <항목> (루프가 마지막으로 자동 반영한 것을 되돌린다. 반영 뒤 그 줄이나 칸이 바뀌었으면 거절한다)
+  orch board worker-dismiss <항목> <워크트리 또는 dispatch> (다시 띄울 일이 없는 끊김 worker 줄을 끝남으로 접는다. 끊김이 아닌 줄은 거절한다)
   orch board ignore <항목> <PR> (다른 세션 PR 연결이 그 PR 을 그 항목에 붙이지 않고 알림과 사건 목록에서도 뺀다)
   orch board check <항목> <번호> --command "<명령>" --expect "<기대 출력>" --pr <N> (루프가 PR 배포 뒤 명령을 돌려 통과하면 단계를 끝낸다)
   orch board check <항목> <번호> --clear (붙인 확인을 뗀다)
@@ -94,6 +99,37 @@ function ignoreLink(repo: string, id: string, pr: string): number {
   return 0
 }
 
+// 끊김 줄 하나를 끝남으로 접는다. 보드 명령의 worker-end 는 작업 중 줄만 끝내므로 worker-add 로 줄을 다시 연 뒤 끝낸다(board-sync.ts 의 끊김 줄 정리와 같은 순서).
+// worker-add 가 대표 칸을 이 줄의 워크트리로 바꾸므로, 대표가 비었거나 이 줄이었을 때만 끝내며 비운다
+function dismissLost(file: string, id: string, target: string): number {
+  const refuse = (reason: string): number => { console.log(`BOARD-DISMISS-REFUSED ${id}: ${reason}`); return 1 }
+  let items: Record<string, unknown>[]
+  try { items = readBoard(file) as Record<string, unknown>[] }
+  catch (e) { process.stderr.write(`보드를 읽지 못했다: ${file}: ${(e as Error).message}\n`); return 2 }
+  const item = items.find((row) => String(row.id) === id)
+  if (!item) return refuse('항목이 없다')
+  const rows = boardWorkerRows(item).filter((row) => row.worktree === target || row.dispatch === target)
+  if (rows.length === 0) return refuse(`${target} 의 worker 줄이 없다`)
+  if (rows.length > 1) return refuse(`${target} 에 맞는 worker 줄이 여럿이다. 워크트리 이름이나 dispatch 하나로 고른다`)
+  const row = rows[0]
+  if (row.status !== 'lost') return refuse(`${row.worktree} 줄은 끊김이 아니다(${row.status})`)
+  if (awaitsWorkerReport(item)) return refuse('보고 받기 단계가 열려 있다. 줄을 접으면 보고를 받은 것으로 단계가 끝나 항목이 닫히므로 단계를 먼저 고친다')
+  const bin = process.env.BOARD_BIN || BOARD_BIN
+  const commands = [
+    ['worker-add', id, row.role, '--worktree', row.worktree, ...(row.dispatch ? ['--dispatch', row.dispatch] : [])],
+    ['worker-end', id, 'done', ...(row.dispatch ? ['--dispatch', row.dispatch] : ['--worktree', row.worktree]), ...(!item.worktree || item.worktree === row.worktree ? ['--clear'] : [])],
+  ]
+  for (const command of commands) {
+    const result = run(scriptCommand(bin, [...command, '--file', file]), { timeoutMs: NO_LIMIT_MS })
+    if (result.code !== 0) {
+      process.stderr.write(result.stderr)
+      return result.code || 1
+    }
+  }
+  console.log(`BOARD-DISMISS ${id} ${row.worktree}${row.dispatch ? ` ${row.dispatch}` : ''}`)
+  return 0
+}
+
 async function main(argv: string[]): Promise<number> {
   let parsed
   try {
@@ -122,6 +158,16 @@ async function main(argv: string[]): Promise<number> {
     const mainGuard = guardWrite(repo, 'board ignore', values['not-main'])
     if (mainGuard.code !== 0) return mainGuard.code
     return ignoreLink(repo, id, third.replace('#', ''))
+  }
+  if (verb === 'worker-dismiss') {
+    if (args.length !== 3 || !third.trim() || values.json || values.status !== undefined || values.on !== undefined) return usage()
+    const repo = values.repo ?? process.cwd()
+    let file: string
+    try { file = boardPath(repo, values.board) }
+    catch (e) { process.stderr.write(`${(e as Error).message}\n`); return 2 }
+    const mainGuard = guardWrite(boardRepo(repo, file), 'board worker-dismiss', values['not-main'])
+    if (mainGuard.code !== 0) return mainGuard.code
+    return dismissLost(file, id, third.trim())
   }
   if (verb === 'del' && args.length === 2 && !values.done) command = values.force ? ['del', id, '--exact'] : ['del-done', id]
   else if (verb === 'del' && args.length === 1 && values.done && !values.force) command = ['del-done', '--all']
