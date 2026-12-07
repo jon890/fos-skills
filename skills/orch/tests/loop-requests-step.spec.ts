@@ -215,3 +215,10 @@ test('같은 분에 같은 이유로 다시 보류해도 보드의 마지막 요
   assert.equal(answerRequest(repo, 1, 'hold', '검토 중', 'rB', at).ok, true)
   assert.match(JSON.parse(readFileSync(boardFile, 'utf8')).items[0].details.at(-1).text, /요청 보류: 검토 중$/)
 })
+
+test('Run 없는 세션이 보낸 요청은 답 없음 알림을 보내지 않고 알린 것으로만 표시한다', async () => {
+  const file = record({ created_at: new Date(Date.now() - 31 * 60_000).toISOString(), from: { repo, run: null, terminal: null } })
+  assert.deepEqual((await notifyUnacked(ctx(), state)).errors, {})
+  assert.equal(sends().length, 0)
+  assert.ok(JSON.parse(readFileSync(file, 'utf8')).ack_notice_at)
+})
