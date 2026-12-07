@@ -164,9 +164,11 @@ function scopeVersion(raw?: string): number {
   return value
 }
 
-function receiverMain(repo: string): void {
+// readOnly 면 Run 에 묶이지 않은 세션도 지나간다. Run 없는 송신자가 답을 조회하는 길이다(보낸 요청의 상태 확인)
+function receiverMain(repo: string, readOnly = false): void {
   const { main, caller } = callerIsMain(repo)
   if (caller.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-CALLER-UNKNOWN', caller.error)
+  if (readOnly && caller.run === null) return
   if (main.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-UNKNOWN', main.error)
   if (main.kind !== 'main' || caller.run !== main.run) throw new RequestFailure(1, 'NOT-MAIN', '받는 저장소의 메인에서 호출한다')
 }
@@ -241,7 +243,7 @@ function get(values: Values): number {
   if (to === undefined) {
     if (number === null || deliveryId !== undefined || run !== undefined || rawVersion !== undefined) throw new Usage('받는 쪽 조회는 --repo 와 --id 를 준다')
     const repo = checkout(repoArg, 'repo')
-    receiverMain(repo)
+    receiverMain(repo, true)
     const record = readRequestStrict(repo, number)
     if (record?.repo !== repo) throw new RequestFailure(3, 'REQUEST-UNKNOWN', '요청을 찾을 수 없다')
     return json({ ...requestResponse(record), title: record.title, body: record.body, applied_scope_version: record.applied_scope_version ?? 1 })

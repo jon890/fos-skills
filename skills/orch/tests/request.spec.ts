@@ -355,6 +355,16 @@ test('orch request send 는 Run 에 묶이지 않은 셸에서도 --run 없이 �
   assert.equal(record(receiver, 'R1').from.run, null)
 })
 
+test('Run 없는 송신자는 안내된 request get 으로 받는 저장소의 답과 이유를 읽는다', () => {
+  orca({ runs: [{ id: 'rB', coordinator_handle: 'tB' }], terminals: [{ handle: 'tB', agentIdentity: 'claude', connected: true }], no_run: true })
+  assert.equal(cli(['send', '--to', receiver, '--title', '로그인 고침', '--body', '본문']).status, 0)
+  assert.equal(request(['reject', '--id', 'R1', '--reason', '이미 하는 일', '--repo', receiver]).code, 0)
+  const got = machine(['get', '--repo', receiver, '--id', 'R1', '--json'])
+  assert.equal(got.code, 0, got.stderr)
+  assert.equal(got.value.state, 'rejected')
+  assert.equal(got.value.reason, '이미 하는 일')
+})
+
 test('다른 저장소의 메인에게 요청 번호를 붙여 보내고 양쪽 보드에 항목을 만든다', () => {
   const r = send()
   assert.equal(r.code, 0, r.lines.join('\n') + r.stderr)
