@@ -53,7 +53,9 @@ function err(line: string): void {
   process.stderr.write(`${line}\n`)
 }
 
-// 출력의 마지막 JSON 객체의 result(없으면 객체 자체)
+// 출력의 마지막 JSON 객체의 result(없으면 객체 자체).
+// orca --json 은 JSON 을 stdout 에 낸다. 부르는 쪽은 stdout 만 넘긴다.
+// stderr 를 합치면 옛 설치본 경고(lib/bundle.ts 의 STALE-BUNDLE) 한 줄만 섞여도 메시지 ID 를 놓쳐 PASSIVE 로 끝난다(2026-12-07 실측)
 function load(text: string): Json {
   for (const candidate of [text, ...text.split('\n').reverse()]) {
     try {
@@ -66,9 +68,9 @@ function load(text: string): Json {
   return {}
 }
 
-// 진행 메모로만 남았는가. Orca 는 recordedOnTask 와 「NOT delivered as mail」 안내를 낸다
-function isPassive(output: string): boolean {
-  const result = load(output)
+// 진행 메모로만 남았는가. Orca 는 stdout JSON 의 recordedOnTask 와 「NOT delivered as mail」 안내를 낸다
+function isPassive(stdout: string, output: string): boolean {
+  const result = load(stdout)
   return 'recordedOnTask' in result || /NOT delivered as mail|passive progress note/i.test(output)
 }
 
@@ -267,12 +269,12 @@ function main(argv: string[]): number {
     err('worker-report: send 가 실패했다')
     return 2
   }
-  if (isPassive(output)) {
+  if (isPassive(sent.stdout, output)) {
     process.stdout.write(short() ? 'PASSIVE\n' : `PASSIVE\n${output}\n`)
     err('worker-report: Orca 가 진행 메모로만 남겨 코디네이터에게 가지 않았다. orch worker ask 로 같은 내용을 묻는다')
     return 4
   }
-  const id = sentIdOf(output)
+  const id = sentIdOf(sent.stdout)
   if (!id) {
     process.stdout.write(short() ? 'PASSIVE\n' : `PASSIVE\n${output}\n`)
     err('worker-report: 응답에 메시지 ID 가 없어 메일로 갔는지 알 수 없다. orch worker ask 로 같은 내용을 묻는다')

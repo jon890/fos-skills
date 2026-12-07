@@ -8,14 +8,40 @@
 // 실제 두 맥 사이의 허용과 차단은 이 점검이 OK 인 뒤 코디네이터가 skills/orch/references/multi-mac.md 「양쪽 맥 확인」 대로 한다.
 
 import { readFileSync, realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CONFIG_FILE, judgeOrca, judgeShell, loadMachinePolicy, loadRepoConfig, machinePolicyFile, orcaCall, repoConfigFile, repoIdentity, type ConfigFile } from '../multi-mac-policy.ts'
 import { agentOf, realOrca } from './orca-wrapper.ts'
 import { readPrivateWords } from '../private-words.ts'
+import { canonical, selectBundle } from '../install-record.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const HOOKS_JSON = resolve(HERE, '..', '..', '..', 'hooks', 'hooks.json')
+// 래퍼 폴더(<번들>/skills/orch/scripts/lib/multi-mac)에서 번들 루트까지 다섯 단계다
+const bundleOfGuard = (dir: string) => resolve(dir, '..', '..', '..', '..', '..')
+
+function versionOf(bundle: string): string | null {
+  try {
+    const value: unknown = JSON.parse(readFileSync(join(bundle, '.claude-plugin', 'plugin.json'), 'utf8')).version
+    return typeof value === 'string' && value.trim() ? value : null
+  } catch {
+    return null
+  }
+}
+
+// 맨 앞 래퍼가 지금 설치본의 래퍼인지 본다. 같으면 null, 다르면 까닭을 낸다.
+// 옛 버전 래퍼는 옛 정책 파일 이름을 읽어 교차 맥 send 를 막는다(2026-12-07 실측). 그래서 래퍼 꼴만 보지 않고 버전을 대조한다.
+// 프로필마다 설치 경로가 달라질 수 있어 버전을 먼저 보고, 버전을 읽지 못하면 경로로 본다
+export function wrapperMismatch(wrapperDir: string, env: NodeJS.ProcessEnv): string | null {
+  const own = bundleOfGuard(HERE)
+  const chosen = selectBundle(env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), own)
+  const current = 'error' in chosen ? own : chosen.bundle
+  const wrapper = bundleOfGuard(wrapperDir)
+  const [have, want] = [versionOf(wrapper), versionOf(current)]
+  if (have !== null && want !== null) return have === want ? null : `맨 앞 래퍼의 버전 ${have} 가 지금 설치본 ${want} 와 다르다(${wrapperDir})`
+  return canonical(wrapper) === canonical(current) ? null : `맨 앞 래퍼가 지금 설치본(${current})의 래퍼가 아니다(${wrapperDir})`
+}
 
 type Line = { ok: boolean; name: string; detail: string }
 
@@ -71,7 +97,18 @@ export function check(repoDir: string, env: NodeJS.ProcessEnv = process.env): Li
   // 설치된 플러그인 버전마다 경로가 달라 이 파일의 폴더가 아니라 래퍼 폴더 꼴로 본다
   const first = firstOrca(env.PATH ?? '')
   const wrapped = first !== null && dirname(first).endsWith(join('skills', 'orch', 'scripts', 'lib', 'multi-mac'))
-  add(wrapped, 'PATH 의 orca', first === null ? 'PATH 에 orca 가 없다' : wrapped ? `래퍼가 맨 앞이다(${first})` : `맨 앞 orca 가 래퍼가 아니다(${first}). 머신 정책을 둔 뒤 새 세션에서 다시 확인한다`)
+  const stale = wrapped ? wrapperMismatch(dirname(first), env) : null
+  add(
+    wrapped && stale === null,
+    'PATH 의 orca',
+    first === null
+      ? 'PATH 에 orca 가 없다'
+      : !wrapped
+        ? `맨 앞 orca 가 래퍼가 아니다(${first}). 머신 정책을 둔 뒤 새 세션에서 다시 확인한다`
+        : stale !== null
+          ? `${stale}. 새 세션을 열면 SessionStart 훅이 옛 래퍼를 PATH 에서 뺀다`
+          : `지금 설치본의 래퍼가 맨 앞이다(${first})`,
+  )
   const real = realOrca(env.PATH ?? '')
   add(real !== null, '진짜 orca', real ?? 'PATH 에서 래퍼가 아닌 orca 를 찾지 못했다')
   if (!policy.ok) return out

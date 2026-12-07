@@ -13,7 +13,7 @@ const SHA = 'b'.repeat(40)
 // send 는 인자를 한 줄로 기록하고 FAKE_SEND_OUT 을 낸다
 const FAKE_ORCA = `#!/usr/bin/env bash
 for a in "$@"; do printf '[%s]' "$a" >> "$FAKE_LOG"; done; echo >> "$FAKE_LOG"
-echo "$FAKE_SEND_OUT"; exit "\${FAKE_SEND_RC:-0}"
+echo "$FAKE_SEND_OUT"; printf '%s\\n' "\${FAKE_SEND_STDERR:-}" >&2; exit "\${FAKE_SEND_RC:-0}"
 `
 const FAKE_GH = `#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "$FAKE_GH_LOG"
@@ -140,6 +140,13 @@ describe('worker-report', () => {
     assert.equal(r.status, 0, r.stderr)
     assert.match(r.log, new RegExp(`\\[--subject\\]\\[준비됨 #42, head ${SHA}\\]`))
     assert.match(r.log, /HOLD: 리뷰 대기\]/)
+  })
+
+  test('옛 설치본 경고가 stderr 에 섞이고 JSON 이 여러 줄이어도 메시지 ID 를 읽어 REPORTED 와 0 이다', () => {
+    const pretty = JSON.stringify({ ok: true, result: { message: { id: 'msg_r' } } }, null, 2)
+    const r = report(['--ready', '42', '--head', SHA], pretty, 0, undefined, { FAKE_SEND_STDERR: 'STALE-BUNDLE orch: /cache/0.201.0 는 현재 설치본과 다르다' })
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stdout, /^REPORTED msg_r/)
   })
 
   test('진행 메모로만 남은 응답은 PASSIVE 와 4 다', () => {

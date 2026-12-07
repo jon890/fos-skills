@@ -19,7 +19,7 @@ case "$2" in
     n=$(($(cat "$FAKE_DIR/ask-n" 2>/dev/null || echo 0) + 1)); echo "$n" > "$FAKE_DIR/ask-n"
     if [ -f "$FAKE_DIR/ask$n.out" ]; then cat "$FAKE_DIR/ask$n.out"; echo; exit "$(cat "$FAKE_DIR/ask$n.rc" 2>/dev/null || echo 0)"; fi
     [ -n "\${FAKE_IGNORE_TERM:-}" ] && trap '' TERM
-    sleep "\${FAKE_ASK_SLEEP:-0}"; cat "$FAKE_DIR/ask.out"; echo; exit "$FAKE_ASK_RC" ;;
+    sleep "\${FAKE_ASK_SLEEP:-0}"; cat "$FAKE_DIR/ask.out"; echo; printf '%s\\n' "\${FAKE_ASK_STDERR:-}" >&2; exit "$FAKE_ASK_RC" ;;
   check)
     n=$(($(cat "$FAKE_DIR/n" 2>/dev/null || echo 0) + 1)); echo "$n" > "$FAKE_DIR/n"
     f="$FAKE_DIR/check$n.json"; [ -f "$f" ] || f="$FAKE_DIR/check.json"; cat "$f"; echo ;;
@@ -142,6 +142,21 @@ describe('묻고 답 받기', () => {
 
 describe('질문만 보내고 끝나기', () => {
   const askCalls = (r: Result) => r.calls.filter((c) => c.includes('[ask]'))
+
+  test('옛 설치본 경고가 stderr 에 섞이고 JSON 이 여러 줄이어도 질문 ID 를 읽어 ASKED 와 0 이고 ask 를 한 번만 부른다', () => {
+    fake(JSON.stringify({ ok: true, result: { messageId: 'msg_q', pending: true } }, null, 2), 0)
+    env.FAKE_ASK_STDERR = 'STALE-BUNDLE orch: /cache/0.201.0 는 현재 설치본과 다르다. 현재 진입점: /cache/0.218.0/skills/orch/bin/orch.ts'
+    const r = ask('--from', 'term_w', '--question', '이대로 갈까')
+    assert.equal(r.code, 0, r.stderr)
+    assert.equal(firstLine(r.stdout), 'ASKED msg_q')
+    assert.equal(askCalls(r).length, 1)
+  })
+
+  test('옛 설치본 경고가 stderr 에 섞여도 여러 줄 JSON 의 답을 읽는다', () => {
+    fake(JSON.stringify({ result: { answer: '경고가 있어도 읽는다' } }, null, 2), 0)
+    env.FAKE_ASK_STDERR = 'STALE-BUNDLE orch: /cache/0.201.0 는 현재 설치본과 다르다'
+    assert.equal(firstLine(ask('--from', 'term_w', '--question', 'q').stdout), 'answer: 경고가 있어도 읽는다')
+  })
 
   test('pending 과 질문 ID 를 내면 ASKED 와 0 이고 ask 를 한 번만 부른다', () => {
     fake('{"ok":true,"result":{"messageId":"msg_q","pending":true,"next":"End your turn"}}', 0)
