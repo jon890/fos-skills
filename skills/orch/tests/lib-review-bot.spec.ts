@@ -192,6 +192,55 @@ test('마지막 봇 리뷰의 줄 댓글 배지로 P1·P2 를 보고 앞 커밋�
   assert.ok(judge({ comments: [receipt(HEAD)], reviewThreads: [p3OnHead] }).ok)
 })
 
+// 다른 저장소의 PR: P2 지적 뒤 기준 브랜치를 합친 커밋을 봇이 리뷰했고, 그 뒤에 고친 커밋을 push 하고 스레드를 답글과 함께 닫았다.
+// PR 커밋은 지적(FOUND) → 기준 브랜치 병합(MERGE) → 고친 커밋(FIX) → P3 만 고친 커밋(LATER) 순서다
+const FOUND = 'c'.repeat(40)
+const MERGE = 'd'.repeat(40)
+const FIX = 'e'.repeat(40)
+const LATER = 'f'.repeat(40)
+const ME = { __typename: 'User', login: 'me' }
+const fixedThread = (replyCommit: string | null) => ({
+  isResolved: true,
+  comments: { nodes: [{ author: BOT, createdAt: FOUND_AT, body: '![P2 Badge] 지적', originalCommit: { oid: FOUND } }] },
+  replies: { nodes: [
+    { author: BOT, pullRequestReview: { commit: { oid: FOUND } } },
+    { author: ME, pullRequestReview: { commit: replyCommit === null ? null : { oid: replyCommit } } },
+  ] },
+})
+const judgeAt = (head: string, rows: Partial<BotReviewData>) =>
+  judgeTrustedBotReviews(head, { reviews: [], comments: [], reviewThreads: [], commits: [FOUND, MERGE, FIX, LATER], ...rows }, trustedBots!)
+
+test('P2 를 고친 커밋보다 앞 커밋(기준 브랜치 병합)의 영수증은 인정하지 않고 재리뷰를 기다린다', () => {
+  const data = { reviews: [], comments: [receipt(MERGE)], reviewThreads: [fixedThread(FIX)], commits: [FOUND, MERGE, FIX, LATER] }
+  assert.deepEqual(judgeAt(FIX, data), {
+    ok: false, wait: `${BOT.login} 봇의 P1·P2 지적을 고친 커밋을 아직 리뷰받지 않았다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다`,
+  })
+  // 머지 전 검사 --wait 는 고친 커밋의 재리뷰를 요청하고 기다린다
+  assert.equal(botRereviewAwaited(FIX, data, trustedBots!), true)
+})
+
+test('P2 를 고친 커밋의 영수증은 그 뒤 P3 만 고친 커밋에도 인정한다', () => {
+  const got = judgeAt(LATER, { comments: [receipt(MERGE), receipt(FIX, REREVIEWED_AT)], reviewThreads: [fixedThread(FIX)] })
+  assert.ok(got.ok && got.receipts[0].earlier === true && FIX.startsWith(got.receipts[0].commit ?? '-'))
+})
+
+test('답글 커밋을 모르면 지금 HEAD 의 영수증만 인정한다', () => {
+  for (const reply of [null, '9'.repeat(40)]) {
+    assert.equal(judgeAt(LATER, { comments: [receipt(FIX)], reviewThreads: [fixedThread(reply)] }).ok, false, String(reply))
+    assert.ok(judgeAt(LATER, { comments: [receipt(FIX), receipt(LATER, REREVIEWED_AT)], reviewThreads: [fixedThread(reply)] }).ok, String(reply))
+  }
+})
+
+test('답글 없이 닫은 스레드와 봇 답글만 있는 스레드는 지적 커밋 뒤의 영수증이면 인정한다', () => {
+  const thread = fixedThread(FIX)
+  const silent = { ...thread, replies: { nodes: [thread.replies.nodes[0]] } }
+  const { replies: _replies, ...noReplies } = thread
+  for (const one of [silent, noReplies]) {
+    const got = judgeAt(FIX, { comments: [receipt(MERGE)], reviewThreads: [one] })
+    assert.ok(got.ok && got.receipts[0].earlier === true)
+  }
+})
+
 test('지금 HEAD 에서 봇 리뷰가 도는 중이면 앞 커밋의 리뷰를 인정하지 않고 기다린다', () => {
   const running = { author: BOT, state: 'PENDING', submittedAt: null, body: '', commit: { oid: HEAD } }
   assert.deepEqual(judge({ comments: [receipt(OLD)], reviews: [running] }), { ok: false, pending: true, wait: `${BOT.login} 봇이 현재 HEAD 를 리뷰하는 중이다` })
