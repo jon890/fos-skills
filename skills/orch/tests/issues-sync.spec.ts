@@ -179,3 +179,13 @@ test('설정도 기록도 이슈 칸도 없는 저장소에서는 GitHub 를 부
   assert.deepEqual(ghState(f).calls, [])
   patchGh(f, {})
 })
+
+test('완료 닫기가 실패한 뒤 다시 닫을 때 머지된 PR 목록 댓글을 또 달지 않는다', async () => {
+  const f = linked()
+  setBoard(f, [item(f, { status: 'done', 'merged-pr': '12' })])
+  patchGh(f, { fail: ['issue close'] })
+  assert.match((await tick(f)).join('\n'), /ISSUE-ERROR feat-a: 이슈를 닫지 못했다/)
+  patchGh(f, { fail: [] })
+  assert.deepEqual(await tick(f), [`ISSUE-CLOSED feat-a ${URL1} completed`])
+  assert.equal(issue1(f).comments.filter((c) => c.body.startsWith('머지된 PR')).length, 1)
+})

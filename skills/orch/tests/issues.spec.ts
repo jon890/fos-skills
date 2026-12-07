@@ -156,3 +156,14 @@ test('닫힌 이슈와 다른 저장소의 이슈는 붙이지 않는다', () =>
   assert.match(boardIssue(f, 'feat-a', '--attach', 'https://github.com/other/repo/issues/3').stdout, /ISSUE-ATTACH-REFUSED feat-a: 이슈 저장소\(other\/repo\)가 기능 폴더 저장소/)
   assert.equal(boardItems(f)[0].issue, undefined)
 })
+
+test('만들기 응답을 놓친 뒤 찾기가 한 번 실패해도 다음 시도는 같은 토큰으로 찾아 이슈를 하나만 남긴다', () => {
+  const f = issueFixture({ gh: { loseCreate: true } })
+  boardIssue(f, 'feat-a')
+  patchGh(f, { fail: ['creator='] })
+  assert.match(boardIssue(f, 'feat-a').stdout, /앞서 만든 이슈를 찾지 못했다/)
+  assert.equal(issueRecords(f).items['feat-a'].state, 'creating')
+  patchGh(f, { fail: [] })
+  assert.match(boardIssue(f, 'feat-a').stdout, new RegExp(`ISSUE-CREATED feat-a ${URL1}`))
+  assert.equal(creates(f).length, 1)
+})

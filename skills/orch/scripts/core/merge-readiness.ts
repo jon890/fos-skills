@@ -346,14 +346,14 @@ export const CONDITIONS: readonly Condition[] = [
 ]
 
 // PR 의 보드 항목에 연결한 이슈 주소. 항목이 없거나 이슈가 없으면 null
-export function prIssueOf(items: readonly BoardItem[], pr: ReadinessPr): string | null {
+export function prIssueOf(items: readonly BoardItem[], pr: ReadinessPr): { id: string; issue: string } | null {
   const ids = new Set(matchBoardItems(items, String(pr.number), pr.branch, null)?.ids ?? [])
   const found = items.find((item) => ids.has(boardId(item)) && typeof item.issue === 'string' && item.issue)
-  return found ? String(found.issue) : null
+  return found ? { id: boardId(found), issue: String(found.issue) } : null
 }
 
 function prIssue(ctx: Ctx): string | null {
-  return prIssueOf(value(ctx, 'boardItems') ?? [], ctx.pr)
+  return prIssueOf(value(ctx, 'boardItems') ?? [], ctx.pr)?.issue ?? null
 }
 
 function evidenceCandidates(ctx: Ctx): string[] {

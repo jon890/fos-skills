@@ -415,12 +415,12 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
   // 보드 항목의 이슈, 이슈 기록의 연결 시각, PR 을 만든 시각. 기록을 읽지 못하거나 PR 시각을 읽지 못하면 막는다
   issueLink(c) {
     const items = c.snapshot.facts.boardItems
-    const issue = items?.ok ? prIssueOf(items.value, c.snapshot.pr) : null
-    if (!issue) return fail('PR 의 보드 항목에 이슈가 없는데 이슈 참조를 물었다')
-    const id = items?.ok ? items.value.find((item) => item.issue === issue)?.id : undefined
+    const found = items?.ok ? prIssueOf(items.value, c.snapshot.pr) : null
+    if (!found) return fail('PR 의 보드 항목에 이슈가 없는데 이슈 참조를 물었다')
+    const { id, issue } = found
     let linkedAt: string | null = null
     try {
-      const rec = readIssues(c.target.repo).items[String(id)]
+      const rec = readIssues(c.target.repo).items[id]
       linkedAt = rec?.issue === issue ? rec.linkedAt : null
     } catch (error) {
       return fail(`이슈 기록을 읽지 못했다: ${oneLine((error as Error).message)}`)

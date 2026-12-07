@@ -209,10 +209,11 @@ async function main(): Promise<number> {
     if (issueChange) {
       const issues = await import('../lib/issues.ts')
       const enabled = issueChange.names.length === 1 ? getAt(issueChange.value, ['enabled']) : issueChange.value
-      if (enabled === true) {
+      const before = issueChange.names.length === 1 ? getAt(issueChange.old, ['enabled']) : issueChange.old
+      if (enabled === true && before !== true) {
         const count = await issues.recordBaseline(repo)
         warn(`지금 있는 기능 항목 ${count}개는 기존 항목으로 보고 이슈를 자동으로 만들지 않는다. 필요하면 orch board issue <항목> 로 만든다`)
-      } else await issues.dropBaseline(repo)
+      } else if (enabled !== true) await issues.dropBaseline(repo)
     }
     const restart = schema.RESTART_KEYS.filter(key => changes.some(change => change.changed && within(key, change.names.join('.'))))
     if (restart.length > 0) {

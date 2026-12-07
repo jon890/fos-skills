@@ -1295,10 +1295,13 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   // 자동 만들기의 실패와 건너뜀은 알리고 지금처럼 띄운다. 맡음 거절과 지시서가 고른 이슈의 붙이기 실패만 멈춘다
   const issueRepo = a.repo || mainCheckout(realPath(a.worktree.replace(/^path:/, '')))
   let preparedIssue: Prepared = { ok: true, lines: [], issue: null, key: null }
+  const issueInput = launchIssueInput(issueRepo, readFileSync(a.spec, 'utf8'))
   try {
-    preparedIssue = await prepareIssue(issueRepo, launchIssueInput(issueRepo, readFileSync(a.spec, 'utf8')))
+    preparedIssue = await prepareIssue(issueRepo, issueInput)
   } catch (e) {
-    err(`경고: 기능 이슈를 준비하지 못했다: ${(e as Error).message}`)
+    // 지시서가 고른 이슈는 붙이지 못하면 멈춘다. 자동 만들기의 실패는 알리고 띄운다
+    if (issueInput.ref) preparedIssue = { ok: false, lines: [`ISSUE-ATTACH-REFUSED ${issueInput.item ?? issueInput.ref}: ${(e as Error).message}`], issue: null, key: null }
+    else err(`경고: 기능 이슈를 준비하지 못했다: ${(e as Error).message}`)
   }
   for (const line of preparedIssue.lines) out(line)
   if (!preparedIssue.ok) {

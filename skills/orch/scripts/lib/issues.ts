@@ -59,6 +59,8 @@ export type IssueRecord = {
   request: number | null
   linkedAt: string | null
   orphanNotified?: boolean
+  // 완료 닫기의 PR 목록 댓글을 이미 달았다. 닫기가 실패해 다시 할 때 댓글을 또 달지 않는다
+  closeCommented?: boolean
   createdAt: string
   updatedAt: string
 }
@@ -187,11 +189,13 @@ export async function dropBaseline(repo: string): Promise<void> {
 }
 
 // 설정을 명령 밖에서 켜 baseline 이 없으면 지금 목록을 남기고 안내 줄을 낸다. 잠금 안에서 부른다
-function baselineOf(repo: string, data: IssuesData, featureRepo: string): { list: string[]; line: string | null } {
+function baselineOf(repo: string, data: IssuesData, featureRepo: string): { list: string[] | null; line: string | null } {
   const key = repoKey(featureRepo)
   if (data.baseline[key]) return { list: data.baseline[key], line: null }
+  // 보드를 읽지 못하면 남기지 않는다. 빈 목록을 남기면 기존 항목이 모두 새 항목이 된다
   const read = readBoardItems(repo)
-  const list = read.ok ? featureItemIds(read.items, featureRepo) : []
+  if (!read.ok) return { list: null, line: null }
+  const list = featureItemIds(read.items, featureRepo)
   data.baseline[key] = list
   writeIssues(repo, data)
   return { list, line: `ISSUE-BASELINE ${key}: 설정을 명령 밖에서 켜서 지금 있는 기능 항목 ${list.length}개를 기존 항목으로 본다. 빠진 새 항목은 orch board issue 로 만든다` }
@@ -273,7 +277,8 @@ type Ctx = { repo: string; data: IssuesData; key: string; label: string; feature
 function skip(ctx: Ctx, rec: IssueRecord, reason: Reason, line: string, force: boolean): Outcome {
   const changed = rec.reason?.text !== reason.text
   rec.reason = reason
-  if (!rec.issue) rec.state = 'skipped'
+  // 만들기를 부른 뒤(creating 과 토큰)에는 상태를 남겨 다음 시도가 같은 토큰으로 먼저 찾는다
+  if (!rec.issue && !(rec.state === 'creating' && rec.token)) rec.state = 'skipped'
   save(ctx.repo, ctx.data, ctx.key, rec)
   if (changed || force) ctx.lines.push(line)
   return { ok: false, lines: ctx.lines, issue: rec.issue }
@@ -387,7 +392,7 @@ function ensureLocked(repo: string, input: EnsureInput, cfg: IssuesConfig, label
   if (!force && input.item && !rec.issue) {
     const base = baselineOf(repo, data, input.featureRepo)
     if (base.line) ctx.lines.push(base.line)
-    if (base.list.includes(input.item)) return { ok: false, lines: ctx.lines, issue: null }
+    if (!base.list || base.list.includes(input.item)) return { ok: false, lines: ctx.lines, issue: null }
   }
   const m = machine()
   if (!m.ok) return skip(ctx, rec, { text: m.reason, reason: m.reason, kind: 'temporary' }, skipLine(label, m.reason), force)
@@ -579,7 +584,7 @@ function holdOf(featureRepo: string, url: string, self: SelfMac): string | null 
   return null
 }
 
-function closeIssue(featureRepo: string, url: string, reason: 'completed' | 'not planned', comment: string | null): { ok: true; already: boolean } | { ok: false; reason: string } {
+function closeIssue(featureRepo: string, url: string, reason: 'completed' | 'not planned', comment: string | null, commented: () => void): { ok: true; already: boolean } | { ok: false; reason: string } {
   const issue = parseIssueUrl(url)!
   const state = issueState(featureRepo, issue.repo, issue.number)
   if (!state.ok) return state
@@ -587,6 +592,7 @@ function closeIssue(featureRepo: string, url: string, reason: 'completed' | 'not
   if (comment) {
     const posted = gh(['api', `repos/${issue.repo}/issues/${issue.number}/comments`, '-f', `body=${comment}`, '--jq', '.id'], { cwd: featureRepo, cache: false, timeoutMs: NO_LIMIT_MS })
     if (posted.code !== 0) return { ok: false, reason: `댓글을 달지 못했다: ${firstLine(posted.stderr || posted.stdout)}` }
+    commented()
   }
   const done = gh(['issue', 'close', url, '--reason', reason], { cwd: featureRepo, cache: false, timeoutMs: NO_LIMIT_MS })
   return done.code === 0 ? { ok: true, already: false } : { ok: false, reason: `이슈를 닫지 못했다: ${firstLine(done.stderr || done.stdout)}` }
@@ -722,7 +728,10 @@ async function syncOne(repo: string, key: string, board: BoardRead): Promise<str
         }
         if (hold) return reasonOnce(repo, data, key, rec, `ISSUE-CLOSE-HOLD ${label}: ${hold}`)
         const completed = decision.action === 'close-completed'
-        const closed = closeIssue(featureRepo, rec.issue, completed ? 'completed' : 'not planned', completed ? mergedComment(decision.prs) : null)
+        const closed = closeIssue(featureRepo, rec.issue, completed ? 'completed' : 'not planned', completed && !rec.closeCommented ? mergedComment(decision.prs) : null, () => {
+          rec.closeCommented = true
+          save(repo, data, key, rec)
+        })
         if (!closed.ok) return reasonOnce(repo, data, key, rec, `ISSUE-ERROR ${label}: ${closed.reason}`)
         rec.state = 'closed'
         rec.reason = null
