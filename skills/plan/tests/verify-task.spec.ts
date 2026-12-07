@@ -110,7 +110,7 @@ test('픽스처 glob 은 별도 테스트 명령이 필요 없다', () => {
 })
 
 test('plan 오버레이가 선언한 테스트 실행기의 전체 실행과 경로 선택을 인정한다', () => {
-  const prefix = 'orch slot heavy -- node tools/verify/check/local-test-run.ts'
+  const prefix = 'gatekeeper slot heavy -- node tools/verify/check/local-test-run.ts'
   const overlay = `# plan 레포 설정\n\n## 저장소 배치\n| 값 | 값 |\n| --- | --- |\n| 테스트 실행기 | \`${prefix}\` 뒤의 인자 |\n`
   const entries: Entry[] = [['src/app.ts', '수정'], ['tests/app.test.ts', '수정']]
   const files = { 'tools/verify/check/local-test-run.ts': '', 'tests/app.test.ts': '', '.claude/plan-overlay.md': overlay }
@@ -118,7 +118,7 @@ test('plan 오버레이가 선언한 테스트 실행기의 전체 실행과 경
     const result = inspect('### 1. `src/app.ts` 수정\n### 2. `tests/app.test.ts` 실행', command, entries, { files })
     assert.deepEqual(result.violations, [], `${command}\n${result.stdout}`)
   }
-  const wrong = inspect('### 1. `src/app.ts` 수정\n### 2. `tests/app.test.ts` 실행', 'orch slot light -- node tools/verify/check/local-test-run.ts tests/app.test.ts', entries, { files })
+  const wrong = inspect('### 1. `src/app.ts` 수정\n### 2. `tests/app.test.ts` 실행', 'gatekeeper slot light -- node tools/verify/check/local-test-run.ts tests/app.test.ts', entries, { files })
   assert.ok(has(wrong.warnings, '테스트 실행 여부를 판정하지 못한'), wrong.stdout)
 })
 
@@ -173,13 +173,13 @@ test('확장자 없는 자바 클래스 이름도 테스트 작업으로 받는�
   assert.deepEqual(r.violations, [])
 })
 
-test('orch slot 으로 감싼 검증 명령은 안쪽 명령으로 판정한다', () => {
+test('gatekeeper slot 으로 감싼 검증 명령은 안쪽 명령으로 판정한다', () => {
   const entries: [string, string][] = [['src/App.java', '수정'], ['src/test/java/AppTest.java', '수정']]
   const title = '### 1. `AppTest` 에 실패 입력 추가'
-  assert.deepEqual(inspect(title, 'HEAVY_SLOTS=2 orch slot heavy -- ./gradlew test --tests X', entries).violations, [])
-  assert.deepEqual(inspect(title, 'orch slot heavy --exclusive -- ./gradlew test', entries).violations, [])
-  assert.ok(has(inspect(title, 'orch slot heavy --exclusive -- echo ./gradlew test', entries).violations, '검증 절에 테스트 실행 명령이 없다'))
-  assert.ok(has(inspect(title, 'orch slot heavy -- ./gradlew build -x test', entries).violations, '검증 절에 테스트 실행 명령이 없다'))
+  assert.deepEqual(inspect(title, 'HEAVY_SLOTS=2 gatekeeper slot heavy -- ./gradlew test --tests X', entries).violations, [])
+  assert.deepEqual(inspect(title, 'gatekeeper slot heavy --exclusive -- ./gradlew test', entries).violations, [])
+  assert.ok(has(inspect(title, 'gatekeeper slot heavy --exclusive -- echo ./gradlew test', entries).violations, '검증 절에 테스트 실행 명령이 없다'))
+  assert.ok(has(inspect(title, 'gatekeeper slot heavy -- ./gradlew build -x test', entries).violations, '검증 절에 테스트 실행 명령이 없다'))
 })
 
 test('테스트 선언 앞의 코드 블록은 무시한다', () => {
@@ -428,7 +428,7 @@ test('저장소 테스트 실행기의 인자 파일·폴더로 작업 항목의
     const r = inspect(work, command, entries, { files })
     assert.ok(!has(r.violations, NOT_RUN), `${command}\n${r.violations.join('\n')}`)
   }
-  for (const command of ['node scripts/run-tests.ts skills/plan/tests/other.spec.ts', 'node scripts/run-tests.ts skills/orch/tests']) {
+  for (const command of ['node scripts/run-tests.ts skills/plan/tests/other.spec.ts', 'node scripts/run-tests.ts skills/gate/tests']) {
     assert.ok(has(inspect(work, command, entries, { files }).violations, NOT_RUN), command)
   }
 })

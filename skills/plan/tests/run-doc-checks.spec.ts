@@ -88,7 +88,7 @@ test('옵션: 고유 접두와 사용법 오류', () => {
   assert.equal(r.run(DOC_CHECKS, ['--sk', 'spec']).code, 0)
   assert.ok(ran(r, 'abbreviated'))
   assert.equal(r.run(DOC_CHECKS, []).code, 2)
-  assert.equal(r.run(DOC_CHECKS, ['--skill', 'orch']).code, 2)
+  assert.equal(r.run(DOC_CHECKS, ['--skill', 'unknown']).code, 2)
   assert.equal(r.run(DOC_CHECKS, ['--skill']).code, 2)
   assert.equal(r.run(DOC_CHECKS, ['docs/a.md', '--skill', 'spec', 'docs/b.md']).code, 2)
   assert.equal(r.run(DOC_CHECKS, ['--help']).code, 0)

@@ -34,4 +34,3 @@
 - `verify`: 스펙과 구현의 일치 확인
 - `implementation`, `review-fix`: 반복될 실패를 후보로 적는다. 규칙 파일로 옮기는 일은 이 스킬이 한다
 - `docs-audit`: 일반 문서 감사
-- `orch`: 실행 시점과 별도 PR 조율

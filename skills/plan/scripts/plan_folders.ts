@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // 이 브랜치가 기준 브랜치에 없는 계획 폴더를 더했는지 PR 을 만들기 전에 알린다.
 //
-// orch 의 머지 전 검사는 PR 이 더한 계획 폴더를 막는다(skills/orch/scripts/core/merge-readiness.ts 의 plan 조건).
-// 계획 폴더를 찾는 규칙은 이 파일의 planFolderCandidates 하나이고, 머지 전 검사(skills/orch/scripts/lib/merge-readiness.ts)도 이 함수를 쓴다.
+// 코디네이터 도구의 머지 전 검사는 PR 이 더한 계획 폴더를 막는다.
+// 계획 폴더를 찾는 규칙은 이 파일의 planFolderCandidates 하나이고, 그 머지 전 검사도 이 함수를 쓴다.
 // 그래서 이 검사가 0 으로 끝나면 머지 전 검사도 같은 이유로 막지 않는다. 계획을 둘 자리와 지우는 때는 references/plan-lifecycle.md 가 소유한다.
 //
 // 사용법:
