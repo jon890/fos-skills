@@ -20,7 +20,7 @@ const server = scriptServer(fileURLToPath(new URL('./fixtures/board-sync-run.ts'
 
 // 배포 확인의 조회: \`pr view N --json mergeCommit\` 은 state['merge:N'], \`run list\` 는 state.runs 를 낸다.
 // 마지막 PR 판정의 조회: \`pr view N --json title,headRefName\` 은 state['info:N'], 열린 PR 목록(\`--json number,title\`)은 state.open,
-// \`--head B\` 목록은 state.list 에서 그 브랜치의 행만 낸다
+// \`--head B\` 목록은 state.list 에서 그 브랜치의 행만 낸다. 그 밖의 목록은 state.list 이고 state.listFails 면 목록 조회가 모두 실패한다
 const FAKE_GH = `const fs = require('node:fs')
 const state = JSON.parse(fs.readFileSync('state.json', 'utf8'))
 const args = process.argv.slice(2)
@@ -40,6 +40,7 @@ else if (args[1] === 'view' && args.includes('mergeCommit')) {
 } else if (args[1] === 'view' && args.includes('files')) say(state['files:' + args[2]] || {})
 else if (args[0] === 'pr' && args[1] === 'view' && args[2] in state) say(state[args[2]])
 else if (args[1] === 'list' && args.includes('number,title,headRefName')) say(state.open || [])
+else if (args[1] === 'list' && state.listFails) process.exit(1)
 else if (args[1] === 'list' && head !== null) say((state.list || []).filter((pr) => pr.headRefName === head))
 else if (args[1] === 'list') say(state.list || [])
 else process.exit(1)
@@ -367,7 +368,9 @@ test('되살림이 없는 끊김 줄은 워크트리가 없어졌고 열린 PR �
     lost('gone-open-pr', 'd3', { branch: 'feat/renamed', pr: 7 }),
     lost(basename(tmp), 'd4', { branch: 'feat/closed' }),
   ] }]
-  const r = sync(items, ['--open-prs', JSON.stringify([{ number: 7, headRefName: 'feat/other', title: 'x' }, { number: 8, headRefName: 'feat/open', title: 'y' }])])
+  // 열린 PR 은 작성자를 가리지 않는 목록(가짜 gh 의 state.list)에서 찾는다. 루프가 주는 내 PR 목록(--open-prs)은 비어 있어도 쓰지 않는다
+  states = { list: [{ number: 7, headRefName: 'feat/other', title: 'x' }, { number: 8, headRefName: 'feat/open', title: 'y' }] }
+  const r = sync(items, ['--open-prs', '[]'])
   assert.equal(r.code, 0, r.result.stderr)
   // 워크트리가 남은 줄(d4)과 열린 PR 이 있는 줄(d2 브랜치, d3 PR 번호)은 다시 띄울 일이 남았을 수 있어 끊김으로 둔다
   assert.deepEqual((r.board.a.workers as Json[]).map((row) => [row.dispatch, row.status]), [['d1', 'done'], ['d2', 'lost'], ['d3', 'lost'], ['d4', 'lost']])
@@ -377,8 +380,14 @@ test('되살림이 없는 끊김 줄은 워크트리가 없어졌고 열린 PR �
   assert.equal(waiting.code, 0, waiting.result.stderr)
   assert.deepEqual((waiting.board.a.workers as Json[]).map((row) => row.status), ['lost', 'lost', 'lost', 'lost'])
   assert.equal(waiting.board.a.status, 'doing')
-  // 루프가 목록을 주지 않으면 직접 조회한다. 가짜 gh 의 열린 목록이 비었으면 워크트리가 없어진 줄은 모두 접힌다
-  const fetched = sync(items)
+  // 열린 PR 목록 조회에 실패하면 워크트리 기준으로 접지 않는다
+  states = { listFails: true }
+  const failed = sync(items)
+  assert.equal(failed.code, 0, failed.result.stderr)
+  assert.deepEqual((failed.board.a.workers as Json[]).map((row) => row.status), ['lost', 'lost', 'lost', 'lost'])
+  // 열린 PR 이 하나도 없으면 워크트리가 없어진 줄은 모두 접힌다
+  states = {}
+  const fetched = sync(items, ['--open-prs', JSON.stringify([{ number: 8, headRefName: 'feat/open', title: 'y' }])])
   assert.equal(fetched.code, 0, fetched.result.stderr)
   assert.deepEqual((fetched.board.a.workers as Json[]).map((row) => row.status), ['done', 'done', 'done', 'lost'])
 })

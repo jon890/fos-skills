@@ -465,7 +465,7 @@ export function main(argv: string[]): number {
   const requestItems = deliveryRequestItems(mainCheckout(repo))
   // 같은 워크트리에 더 늦게 적힌 다른 dispatch 의 줄이 있는 끊김 줄. 항목마다 고치기 전에 보드 전체로 한 번 정한다
   const supersededRows = supersededOnWorktree(items)
-  // 끊김 줄 정리가 보는 열린 PR 목록. 루프가 준 목록이 없으면 한 번 조회하고, 조회에 실패하면 null 이라 워크트리 기준으로 끝내지 않는다
+  // 이 저장소의 열린 PR 목록. 루프가 준 목록이 없으면 한 번 조회하고, 조회에 실패하면 null 이다
   let openLookup: Pr[] | null | undefined
   const openPrsKnown = (): Pr[] | null => {
     if (open !== null) return open
@@ -475,6 +475,16 @@ export function main(argv: string[]): number {
       if (openLookup !== null) open = openLookup
     }
     return openLookup
+  }
+  // 끊김 줄 정리가 보는 열린 PR 목록. 루프가 주는 목록은 설정한 작성자의 PR 만 담아 남의 PR 을 리뷰하던 줄을 잘못 접으므로 쓰지 않고,
+  // 작성자를 가리지 않고 한 번 조회한다. 조회에 실패하면 null 이라 워크트리 기준으로 접지 않는다
+  let allOpenLookup: Pr[] | null | undefined
+  const allOpenPrs = (): Pr[] | null => {
+    if (allOpenLookup === undefined) {
+      const got = ghJson<Pr[]>(['pr', 'list', '--state', 'open', '--limit', '500', '--json', 'number,headRefName,title'], { cwd: repo })
+      allOpenLookup = got.ok && Array.isArray(got.data) ? got.data : null
+    }
+    return allOpenLookup
   }
   itemsLoop:
   for (const item of items) {
@@ -517,7 +527,7 @@ export function main(argv: string[]): number {
     for (const row of workerRows.filter((row) => row.status === 'lost' && row.dispatch && !Object.hasOwn(workerRevivals, row.dispatch) && !awaitsReport(item, row))) {
       if (!supersededRows.has(row)) {
         if (!gone(row.worktree)) continue
-        const known = openPrsKnown()
+        const known = allOpenPrs()
         if (known === null || hasOpenPr(row, known)) continue
       }
       cmds.push(['worker-add', id, row.role, '--worktree', row.worktree, '--dispatch', row.dispatch!])
