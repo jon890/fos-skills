@@ -108,6 +108,29 @@ describe('block-git-after-cd', () => {
     }
   })
 
+  test('&& 체인 안의 파이프는 cd 실패 때 함께 건너뛰므로 통과한다', () => {
+    for (const command of [
+      'cd /tmp && python3 x.py 2>&1 | tail -1 && git push',
+      'cd /r && npm test | tee log && git commit -m x',
+      'cd /r && make |& tail -5 && git push',
+      'cd /r && a | b | c && git rebase origin/main',
+    ]) {
+      assert.equal(decide(HOOK, command), 'pass', command)
+    }
+  })
+
+  test('cd 가 파이프에 물리거나 파이프 뒤에 ; 나 || 가 오면 거부한다', () => {
+    for (const command of [
+      'cd /r | cat && git push',
+      'echo x | cd /r && git commit -m x',
+      'cd /r && a | tail -1; git push',
+      'cd /r && a | tail -1 || git reset --hard',
+      'cd /r && a | tail -1\ngit push',
+    ]) {
+      assert.equal(decide(HOOK, command), 'deny', command)
+    }
+  })
+
   test('명령 치환 heredoc 본문의 인용·cd·push 문구는 명령이 아니다', () => {
     const command = 'git commit -m "$(cat <<\'EOF\'\n제목\n\n"인용" 후\norca orchestration check --wait &\ncd x; git push\nEOF\n)"'
     assert.equal(decide(HOOK, command), 'pass')
