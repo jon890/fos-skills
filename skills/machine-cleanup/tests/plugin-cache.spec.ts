@@ -60,6 +60,22 @@ describe('survey_plugin_cache', () => {
     assert.equal(items()[0].size_bytes, 100)
   })
 
+  test('캐시가 plugins/cache 가 없는 실제 경로를 가리키는 링크이면 그 실제 경로로 실행 중인 버전도 남긴다', () => {
+    const { box, version, record, running, survey, items } = setup()
+    const shared = join(box.root, 'shared-cache')
+    mkdirSync(shared)
+    const cacheLink = join(box.home, '.claude', 'plugins', 'cache')
+    rmSync(cacheLink, { recursive: true })
+    symlinkSync(shared, cacheLink)
+    version('mkt/tool/1.0.0')
+    version('mkt/tool/2.0.0')
+    record({ 'tool@mkt': '2.0.0' })
+    running([`  9 node ${realpathSync(shared)}/mkt/tool/1.0.0/run.js`])
+    const done = survey()
+    assert.equal(done.code, 0, done.stderr)
+    assert.deepEqual(items(), [])
+  })
+
   test('설치 기록이 없는 플러그인은 버전 폴더가 모두 후보이고 그 사실을 표시한다', () => {
     const { version, record, survey, items } = setup()
     version('mkt/gone/0.1.0')

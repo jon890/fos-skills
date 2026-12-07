@@ -6,7 +6,7 @@
 //
 // 「쓰는 버전」 은 두 가지다. 둘 중 하나라도 가리키면 정리 후보에 넣지 않는다.
 //   1. 설치 기록: 각 `<plugins>/installed_plugins.json` 의 installPath 와 `<플러그인>@<마켓>` 의 version
-//   2. 실행 중 프로세스: `ps -axww` 명령줄에 나온 `plugins/cache/<마켓>/<플러그인>/<버전>`
+//   2. 실행 중 프로세스: `ps -axww` 명령줄에 나온 `plugins/cache/<마켓>/<플러그인>/<버전>`, 또는 찾은 캐시의 실제 경로나 링크 경로 아래의 `<마켓>/<플러그인>/<버전>`
 // 경로 앞부분(어느 프로필 링크를 거쳤는지)은 보지 않고 `<마켓>/<플러그인>/<버전>` 만 맞춘다. 캐시가 여럿이면 모두에서 지킨다(덜 지우는 쪽).
 // 버전 이름이 다른 버전을 가리키는 링크이면 그 링크가 가리키는 폴더도 지킨다.
 // 설치 기록 파일을 읽지 못하거나 ps 가 실패하면 던진다. 쓰는 버전을 모르면 후보를 만들지 않는다.
@@ -92,14 +92,20 @@ export function installedKeys(files: string[], read: (path: string) => string): 
   return keys
 }
 
-// `ps -axww -o pid=,command=` 출력에서 키마다 쓰는 PID 를 모은다
-export function runningKeys(psOutput: string): Map<string, number[]> {
+const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+// `ps -axww -o pid=,command=` 출력에서 키마다 쓰는 PID 를 모은다.
+// prefixes 는 찾은 캐시의 실제 경로와 링크 경로다. 캐시가 `plugins/cache` 가 없는 경로로 연결돼 있어도 그 경로로 실행한 프로세스를 잡는다
+export function runningKeys(psOutput: string, prefixes: string[] = []): Map<string, number[]> {
+  const extra = prefixes.map((p) => new RegExp(`${escapeRe(p.replace(/\/+$/, ''))}/([^/\\s'"]+)/([^/\\s'"]+)/([^/\\s'"]+)`, 'g'))
   const out = new Map<string, number[]>()
   for (const line of pySplitLines(psOutput)) {
     const [pidText, command] = splitWhitespace(line, 1)
     const pid = Number(pidText)
     if (!command || !Number.isInteger(pid)) continue
-    for (const key of new Set(cacheKeys(command))) out.set(key, [...(out.get(key) ?? []), pid])
+    const keys = new Set(cacheKeys(command))
+    for (const re of extra) for (const m of command.matchAll(re)) keys.add(`${m[1]}/${m[2]}/${m[3]}`)
+    for (const key of keys) out.set(key, [...(out.get(key) ?? []), pid])
   }
   return out
 }

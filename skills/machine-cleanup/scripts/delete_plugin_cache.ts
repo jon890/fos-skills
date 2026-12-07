@@ -100,11 +100,12 @@ export function main(argv: string[]): number {
 
   // 지우기 직전에 다시 읽는다. 조사 뒤 설치하거나 띄운 버전을 지키기 위해서다
   const roots = pluginRoots()
-  const cacheDirs = pluginCaches(roots).map((c) => c.dir)
+  const found = pluginCaches(roots)
+  const cacheDirs = found.map((c) => c.dir)
   let guarded: Set<string>
   try {
     const installed = installedKeys(recordFiles(roots), (p) => readFileSync(p, 'utf8'))
-    const running = runningKeys(readPs())
+    const running = runningKeys(readPs(), found.flatMap((c) => [c.dir, ...c.links]))
     guarded = protectedPaths(cacheDirs, [...installed, ...running.keys()])
   } catch (error) {
     write(2, `${(error as Error).message}\n쓰는 버전을 확인하지 못해 아무것도 지우지 않았다\n`)
