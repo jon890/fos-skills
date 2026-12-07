@@ -1,4 +1,0 @@
-- 머신 설정에 `capacity.open_cpu`, `capacity.close_cpu`(CPU 여유 열림과 닫힘 기준)를 더했다. 환경 변수, 설정, 기본값 순서로 읽고 닫힘이 열림 이상이면 설정 오류로 알린다
-- 머신 설정에 `capacity.grow_interval_sec`(worker 증원 간격)를 더했다. 없으면 120초다
-- 여러 저장소가 worker 띄우기를 기다리면 등록 시각이 이른 요청에 차례를 준다
-- `orch doctor` 가 머신 설정의 문제를 `INVALID-CONFIG` 로 알린다
