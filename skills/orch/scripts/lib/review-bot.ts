@@ -192,8 +192,10 @@ export function botReviewInProgress(head: string, data: BotReviewData, bot: Trus
 }
 
 export function botReviewStarted(head: string, data: BotReviewData, bot: TrustedReviewBot): boolean {
-  return botReviewInProgress(head, data, bot) || codexReviewState(head, data, bot) !== null ||
-    data.reviews.some((review) => fromBot(review.author, bot) && review.commit?.oid === head)
+  return botReviewRunning(head, data, bot) || codexReviewState(head, data, bot) !== null ||
+    data.reviews.some((review) => fromBot(review.author, bot) && review.commit?.oid === head) ||
+    // PR 본문의 👀 만으로는 지적을 고친 새 HEAD 에서 리뷰를 시작했는지 알 수 없다.
+    (botReviewInProgress(head, data, bot) && !botRereviewAwaited(head, data, [bot]))
 }
 
 function timelineCommit(item: ReviewTimelineItem): string | undefined {

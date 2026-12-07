@@ -613,6 +613,24 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
       const before = 'b'.repeat(40)
       const fixed = { comments: [receipt(before)], reviewThreads: [finding(1, before)], commits: [before, HEAD] }
 
+      test('앞 리뷰의 눈 표시가 남아 있어도 고친 HEAD 에 대기 전에 한 번만 재리뷰를 요청한다', async (t) => {
+        const c = setup(t)
+        trusted(c, true)
+        c.env.ORCH_OUTPUT = 'short'
+        const flags = ['--wait', '--max-wait', '180']
+        const state = { '1': pr({ reviews: [], comments: [], bot_review: { ...fixed, reactionGroups: eyes } }) }
+        const first = await gate(c, state, 0, flags)
+        assert.equal(first.code, 3, both(first))
+        assert.match(first.stdout, /^BOT-REVIEW-REQUEST #1 aaaaaaaa\nREVIEW-WAIT 1 /m)
+
+        const saved = JSON.parse(readFileSync(join(c.tmp, 'state.json'), 'utf8'))
+        assert.equal(saved['1'].bot_review.comments.at(-1).body, `@example review\n\n<!-- orch-bot-review-request:${HEAD} -->`)
+        const second = await gate(c, saved, 0, flags)
+        assert.equal(second.code, 3, both(second))
+        assert.doesNotMatch(second.stdout, /BOT-REVIEW-REQUEST/)
+        assert.equal(readFileSync(c.env.FAKE_LOG!, 'utf8').split('\n').filter((line) => line.includes(' -X POST ')).length, 1)
+      })
+
       test('지적 뒤 새 커밋이면 그 HEAD 의 영수증이 생길 때까지 기다린 뒤 통과한다', async (t) => {
         const c = setup(t)
         trusted(c)
@@ -638,11 +656,12 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
 
       test('지적 뒤 새 커밋이 없으면 기다리지 않고 곧바로 GATE-FAIL 이다', async (t) => {
         const c = setup(t)
-        trusted(c)
+        trusted(c, true)
         const r = await gate(c, { '1': pr({ reviews: [], comments: [], bot_review: { comments: [], reviewThreads: [finding(1, HEAD)], commits: [before, HEAD] } }) }, 0, ['--wait'])
         assert.equal(r.code, 1, both(r))
         assert.match(gateReason(r), /지적을 남겼다/)
         assert.doesNotMatch(r.stdout, /REVIEW-WAIT|GATE-PENDING/)
+        assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), / -X POST /)
       })
     })
 

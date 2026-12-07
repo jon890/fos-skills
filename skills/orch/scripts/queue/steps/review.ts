@@ -38,14 +38,15 @@ export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[
   read: () => Promise<T>, gate?: { remember: (progress: ReviewWaitResult) => void; waitLimit: string }): Promise<T & ReviewWaitResult> {
   const review = autoMergeConfig(loadConfig(state.repoDir)).review
   const bots = review?.trustedBots ?? []
-  const requestAt = gate && bots.some((bot) => bot.requestComment) ? review?.gateRequestAfterSec ?? DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC : Infinity
+  const canRequest = Boolean(gate) && bots.some((bot) => bot.requestComment)
+  const initialRequestAt = review?.gateRequestAfterSec ?? DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC
   const limit = Math.min(Number(state.o.reviewTimeout) * 60, gate ? Infinity : DEFAULT_MAX_WAIT)
   let readiness = first
   if (bots.length === 0 || limit === 0) return readiness
   let waited = state.gateWait.review
   let attempt = 0
   let notes = Math.floor(waited / WAIT_NOTE_SEC)
-  let requestChecked = false
+  let requestChecked: 'wait' | 'rereview' | undefined
   for (;;) {
     refuseWhenStopping(state.p.n)
     const status = reviewWaitState(state, readiness.reasons, bots, Boolean(gate))
@@ -57,17 +58,20 @@ export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[
     const waitLimit = gate && (status === 'rereview' ? `${waitingFor} 대기 중이다. ${gate.waitLimit}` : gate.waitLimit)
     if (gate) gate.remember({ ...readiness, pending: waitLimit, resume: true })
     const left = stepContext.waitLeft?.() ?? Infinity
-    if (!requestChecked && waited >= requestAt && left > 0) {
+    let untilRequest = Infinity
+    if (canRequest && !requestChecked) untilRequest = initialRequestAt - waited
+    if (canRequest && status === 'rereview' && requestChecked !== 'rereview') untilRequest = 0
+    if (untilRequest <= 0 && left > 0) {
       const p = state.p
       const result = requestBotReview(state.repoDir, { host: p.apiHost, slug: `${p.owner}/${p.repo}`, number: p.n }, p.ph, bots, 'gate')
-      requestChecked = true
+      requestChecked = status
       if (result.kind === 'posted') log(`BOT-REVIEW-REQUEST #${p.n} ${p.ph.slice(0, 8)}`)
       if (result.kind === 'failed') process.stderr.write(`경고: #${p.n} ${result.reason}\n`)
     }
     if (waited >= limit) return { ...readiness, pending: `${waitingFor}를 ${state.o.reviewTimeout}분 기다렸지만 끝나지 않았다` }
     if (left === 0) return gate ? { ...readiness, pending: waitLimit, resume: true } : readiness
     const seconds = Math.min(queuePollSeconds(attempt++, Number(state.o.pollMinSec), Number(state.o.pollMaxSec)),
-      limit - waited, left, requestChecked ? Infinity : requestAt - waited)
+      limit - waited, left, untilRequest > 0 ? untilRequest : Infinity)
     await nap(stepContext, seconds)
     waited += seconds
     state.gateWait.review = waited
