@@ -111,3 +111,15 @@ test('항목에 이미 연결된 이슈와 다른 이슈를 지시서에 적으�
   assert.equal(other.ok, false)
   assert.match(other.lines.join('\n'), /이미 다른 이슈/)
 })
+
+test('항목 id 와 기능 폴더가 없는 지시서의 이슈 줄도 검증해 붙이고 보드 항목이 생기면 연결한다', async () => {
+  const f = issueFixture({ items: [], gh: { issues: { [`${SLUG}#7`]: { title: '있던 이슈', comments: [], assignees: [], state: 'open' } } } })
+  const prepared = await inEnv(f, () => prepareIssue(f.repo, { item: null, featureRepo: f.repo, folder: null, ref: '7' }))
+  assert.equal(prepared.ok, true, prepared.lines.join('\n'))
+  assert.equal(prepared.issue, URL7)
+  writeFileSync(f.board, JSON.stringify({ items: [{ id: 'spec-new', title: '새 기능', status: 'doing', details: ['1. 기능 spec'] }] }))
+  await inEnv(f, () => linkPreparedIssue(f.repo, 'spec-new', prepared.key))
+  assert.equal(boardItems(f)[0].issue, URL7)
+  const refused = await inEnv(f, () => prepareIssue(f.repo, { item: null, featureRepo: f.repo, folder: null, ref: 'https://github.com/other/repo/issues/3' }))
+  assert.equal(refused.ok, false)
+})

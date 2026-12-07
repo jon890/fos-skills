@@ -526,8 +526,8 @@ export async function prepareIssue(repo: string, input: LaunchInput): Promise<Pr
     const found = read.ok ? findFeatureItem(repo, read.items.filter((row) => !['done', 'decide'].includes(String(row.status))), { feature: { repo: repoKey(input.featureRepo), folder: input.folder.replace(/\/+$/, '') } } as IssueRecord) : undefined
     if (found && typeof found.id === 'string') input = { ...input, item: found.id }
   }
-  const key = input.item ?? (input.folder ? featureKey(input.featureRepo, input.folder) : null)
-  if (!key) return { ok: true, lines: [], issue: null, key: null }
+  // 항목 id 도 기능 폴더도 없으면 지시서의 이슈 줄로 임시 열쇠를 만들고, 보드 항목이 생기면 linkPreparedIssue 가 옮긴다
+  const key = input.item ?? (input.folder ? featureKey(input.featureRepo, input.folder) : `issue:${repoKey(input.featureRepo)}#${input.ref}`)
   if (input.item) {
     const item = boardItem(repo, input.item)
     if (typeof item?.issue === 'string' && item.issue) {

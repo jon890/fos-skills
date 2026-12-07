@@ -4,7 +4,7 @@
 // 사용법:
 //     board-issue.ts <항목> [--attach <번호 또는 주소>] [--repo DIR]
 //
-//     <항목>           이슈가 없으면 만들고 맡는다. 건너뜀 기록과 설정을 켤 때의 기존 항목 목록을 보지 않고 다시 판단한다.
+//     <항목>           이슈가 없으면 만들고 맡는다. 보드에 기록이 없는 이슈가 있으면 만들지 않고 그 이슈를 붙인다(--attach 와 같다). 건너뜀 기록과 설정을 켤 때의 기존 항목 목록을 보지 않고 다시 판단한다.
 //                      이미 이슈가 있고 Project 넣기가 실패했으면 다시 넣는다. 이미 연결돼 있으면 ISSUE-LINKED <항목> <주소> 를 낸다
 //     --attach <값>    이미 있는 이슈를 붙인다. 번호만 쓰면 기능 폴더 저장소의 이슈다. issues.enabled 는 보지 않는다
 //
@@ -15,7 +15,7 @@ import { parseArgs } from 'node:util'
 import { isFeatureItem } from '../core/feature-stages.ts'
 import { boardPath } from '../lib/board-file.ts'
 import { readBoard } from '../lib/board.ts'
-import { attachIssue, ensureIssue, featureRepoOf } from '../lib/issues.ts'
+import { attachIssue, ensureIssue, featureRepoOf, readIssues } from '../lib/issues.ts'
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 
 const USAGE = '사용법: board-issue.ts <항목> [--attach <번호 또는 주소>] [--repo DIR]'
@@ -50,8 +50,11 @@ async function main(argv: string[]): Promise<number> {
     }
     const featureRepo = featureRepoOf(repo, item)
     const folder = typeof item.feature === 'string' ? item.feature : undefined
-    if (values.attach !== undefined) {
-      const done = await attachIssue(repo, { item: id, featureRepo, ref: values.attach, folder })
+    // 보드에 이미 이슈가 있으면(인계로 받은 항목 등) 새로 만들지 않고 그 이슈를 검증해 기록에 붙인다
+    const recorded = readIssues(repo).items[id]
+    const existing = typeof item.issue === 'string' && item.issue && recorded?.issue !== item.issue ? item.issue : undefined
+    if (values.attach !== undefined || existing) {
+      const done = await attachIssue(repo, { item: id, featureRepo, ref: values.attach ?? existing!, folder })
       for (const line of done.lines) process.stdout.write(line + '\n')
       return done.ok ? 0 : 1
     }

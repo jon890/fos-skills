@@ -1,6 +1,7 @@
 // 기능 이슈 만들기와 붙이기(lib/issues.ts)를 orch board issue 명령과 대역 gh 로 본다. 스펙: docs/features/issue-tracking/spec.md
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { claimMarker, PEER } from './claims-fake-gh.ts'
@@ -166,4 +167,15 @@ test('만들기 응답을 놓친 뒤 찾기가 한 번 실패해도 다음 시�
   patchGh(f, { fail: [] })
   assert.match(boardIssue(f, 'feat-a').stdout, new RegExp(`ISSUE-CREATED feat-a ${URL1}`))
   assert.equal(creates(f).length, 1)
+})
+
+test('보드에 이미 이슈가 있고 기록이 없는 항목은 새 이슈를 만들지 않고 그 이슈를 붙인다', () => {
+  const url7 = `https://github.com/${SLUG}/issues/7`
+  const f = issueFixture({ gh: { issues: { [`${SLUG}#7`]: { title: '받은 이슈', comments: [], assignees: [], state: 'open' } } } })
+  writeFileSync(f.board, JSON.stringify({ items: [{ ...boardItems(f)[0], issue: url7 }] }))
+  const done = boardIssue(f, 'feat-a')
+  assert.equal(done.code, 0, done.stdout)
+  assert.match(done.stdout, new RegExp(`ISSUE-ATTACHED feat-a ${url7}`))
+  assert.equal(creates(f).length, 0)
+  assert.equal(boardItems(f)[0].issue, url7)
 })
