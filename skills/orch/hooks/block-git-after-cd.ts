@@ -6,8 +6,10 @@
 // 판정:
 //     git 쓰기 명령은 `git [-c 키=값 ...] merge|commit|push|reset|rebase` 다(`merge-base` 같은 읽기 명령은 아니다).
 //     `git -C 경로 ...` 는 cd 와 무관해 통과한다.
-//     명령을 `;`, 줄바꿈, `&&`, `||`, `|`, `&` 로 나눠 차례로 본다. `cd`(또는 `pushd`)를 만난 뒤 git 쓰기까지 사이의 연결이 모두 `&&` 면 통과한다.
+//     명령을 `;`, 줄바꿈, `&&`, `||`, `|`, `&` 로 나눠 차례로 본다. `cd`(또는 `pushd`)를 만난 뒤 git 쓰기까지 사이의 연결이 모두 `&&` 나 `|` 면 통과한다.
 //     사이에 `;`, 줄바꿈, `||`, `&` 가 하나라도 있으면 거부한다.
+//     `|` 는 `&&` 보다 먼저 묶여 `cd X && a | b && git push` 의 cd 가 실패하면 파이프와 git 쓰기가 함께 건너뛰어진다.
+//     다만 cd 자체가 파이프에 물리면(`cd X | a`, `a | cd X`) cd 는 subshell 에서 돌아 cwd 가 바뀌지 않으므로 거부한다.
 //
 // 오탐을 피하는 기준:
 //     - 따옴표 안, heredoc 본문, 주석은 보지 않는다. 커밋 메시지에 든 `cd x;` 나 `git push` 문구는 명령이 아니다
@@ -30,6 +32,7 @@ const ERREXIT = /^\s*set\s+(?:-[a-zA-Z]*e[a-zA-Z]*|-o\s+errexit)\b/
 // `|| { echo 실패; exit 1; }` 는 `|| exit` 와 같다
 const BRACE_GUARD = /\|\|\s*\{[^{}]*\b(?:exit|return)\b[^{}]*\}/g
 const SUBSHELL = /\$?\(([^()]*)\)/
+const PIPE = new Set(['|', '|&'])
 
 const REASON =
   'orch: `cd X;` 나 줄바꿈 뒤에 git 쓰기 명령(merge, commit, push, reset, rebase)을 두지 않는다. ' +
@@ -42,18 +45,25 @@ function unsafeFlat(input: string): boolean {
   let afterCd = false
   let unsafe = false
   let errexit = false
+  // cd 바로 뒤 조각이면 참이다. 그 조각이 `|` 로 이어지면 cd 가 파이프에 물린 것이다
+  let justCd = false
   for (const { join, start, end } of pieces(text)) {
     const segment = text.slice(start, end)
+    const cdPiped = justCd
+    justCd = false
     if (afterCd && join === '||' && GUARD.test(segment) && !unsafe) {
       // `cd X || exit` 뒤에는 cd 가 성공했거나 이미 멈췄다
       afterCd = false
       continue
     }
-    if (afterCd && join !== null && join !== '&&') unsafe = true
+    const chained = join === '&&' || (join !== null && PIPE.has(join) && !cdPiped)
+    if (afterCd && join !== null && !chained) unsafe = true
     if (ERREXIT.test(segment)) errexit = true
     if (CD.test(segment)) {
       afterCd = !errexit
-      unsafe = false
+      // `a | cd X` 의 cd 는 subshell 에서 돌아 cwd 를 바꾸지 않는다
+      unsafe = join !== null && PIPE.has(join)
+      justCd = true
       continue
     }
     if (afterCd && unsafe && GIT_WRITE.test(segment)) return true
