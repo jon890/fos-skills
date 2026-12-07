@@ -22,6 +22,7 @@ import type { FakeBin } from './fixtures/fake-bin.ts'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
 import { loopRepo } from './fixtures/orch-loop-repo.ts'
 import { queuedNotices } from './fixtures/queued-notices.ts'
+import { REPO_CONFIG } from './fixtures/multi-mac.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/loop/orch-loop.ts', import.meta.url))
@@ -369,6 +370,30 @@ describe('끝난 dispatch', () => {
 })
 
 describe('이어 쓰지 못함', () => {
+  test('상대 맥 설정이 있으면 띄운 기록이 없는 PR 의 충돌은 로그에만 남긴다', () => {
+    const worktree = setupConflict('running')
+    git(repo, 'worktree', 'remove', '--force', worktree)
+    write(orchFile('peer-boundary.json'), JSON.stringify(REPO_CONFIG))
+    const r = loop(['--foreground', '--once'])
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.match(r.stdout, /PEER-PR-SKIP #7 feat /)
+    assert.deepEqual(events(), [])
+    assert.deepEqual(hookInputs(), [])
+    assert.deepEqual(record(), {})
+  })
+
+  test('이 맥에서 띄웠던 PR 은 워크트리가 없어도 충돌을 알린다', () => {
+    const worktree = setupConflict('running')
+    git(repo, 'worktree', 'remove', '--force', worktree)
+    write(orchFile('peer-boundary.json'), JSON.stringify(REPO_CONFIG))
+    write(orchFile('state', 'launch-history.jsonl'), JSON.stringify({
+      dispatch: 'd1', at: new Date().toISOString(), branch: 'feat', worktree,
+    }) + '\n')
+    once()
+    assert.deepEqual(events().map(row => [row.kind, row.pr]), [['CONFLICT-ORPHAN', 7]])
+    assert.deepEqual(record(), { [featKey()]: 'orphan' })
+  })
+
   test('send-to-worker 가 3 이면 CONFLICT-ORPHAN 한 줄을 쓰고 orphan 으로 기록한다', () => {
     setupConflict('running')
     send({ code: 3 })

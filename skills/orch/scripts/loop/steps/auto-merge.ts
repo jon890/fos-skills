@@ -28,6 +28,7 @@
 //        끝 줄이 JOIN-MERGED 가 아니면 넘길 때 둔 tried 를 지워 다음 틱이 다시 판정한다. 큐가 받지 않았거나 큐가 끝난 PR 은 새 큐로 건다.
 //        넘김은 큐를 확인하기 전에 본다. 큐가 끝난 틱에 그 큐에 넘긴 PR 을 같은 틱에 다시 판정하게 하려는 것이다
 //     3. 대상: Run id 와 지시서 폴더가 둘 다 있는 Run 의 지시서(lib/last-pr.ts 의 specFiles)의 `브랜치:` 줄에 든 내 열린 PR 이다.
+//        상대 맥 설정이 있으면 이 맥이 맡은 PR 만 판정한다.
 //        같은 브랜치는 앞 Run 의 것이다. Run id 가 없는 칸은 큐의 --run 과 알림의 Run 을 정할 수 없어 보지 않는다.
 //        보드 파일이 있으면 한 번 읽는다. 읽지 못하면 `보드를 읽지 못했다: <이유>` 로 걸지 않는다. 보류 표시를 놓친 채 걸지 않으려는 것이다.
 //        판정은 lib/merge-readiness.ts 의 checkReadiness(light, auto, stopAtFirst, skip: migration)다. 조건, 순서, 대기 문구는
@@ -492,7 +493,7 @@ function launchDetached(argv: string[], cwd: string, fd: number): Promise<{ ok: 
 }
 
 // 자동 머지(머리 주석의 「자동 머지」). 결과는 errors.auto-merge 에 둘 이유다. 기록은 단계가 끝나거나 예외로 끝날 때 쓴다
-async function autoMerge(ctx: Context, mine: OwnPr[], names: Map<number, string[]> | undefined, stale: Set<number>, runs: TickRun[]): Promise<string | null> {
+async function autoMerge(ctx: StepContext, mine: OwnPr[], names: Map<number, string[]> | undefined, stale: Set<number>, runs: TickRun[]): Promise<string | null> {
   const file = autoMergeFile(ctx.repo)
   const state = readAutoMerge(file)
   const errors = new Set<string>()
@@ -562,7 +563,7 @@ async function joinRunning(ctx: Context, state: AutoMergeState, queue: QueueReco
 }
 
 async function autoMergeStep(
-  ctx: Context,
+  ctx: StepContext,
   mine: OwnPr[],
   names: Map<number, string[]> | undefined,
   stale: Set<number>,
@@ -622,6 +623,7 @@ async function autoMergeStep(
   for (const pr of mine) {
     const target = targets.get(pr.branch)
     if (!target) continue
+    if (ctx.skipPeerPr(pr.number, pr.branch)) continue
     // 넘길 수 있는 PR 만 판정한다. 큐의 Run 이 아니거나 큐에 들었거나 이미 넘긴 PR 은 큐가 끝난 뒤에 본다
     if (joining && (target.run !== joining.run || joining.prs.includes(pr.number) || state.joins.some((j) => j.pr === pr.number))) continue
     const hold = target.hold === null ? null : redactLine(target.hold, words, '지시서', target.text)
