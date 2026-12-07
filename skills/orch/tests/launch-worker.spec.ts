@@ -744,6 +744,17 @@ describe('시작 전 모델 한도', () => {
     assert.match(override(r)?.reason, /^한도: grok-4\.7 주간 100%/)
   })
 
+  test('REQ9: simple-apply 의 Grok 이 소진되면 행의 첫 후보 Claude Haiku 를 그 칸의 effort 기본(--effort 없음)으로 띄운다', () => {
+    grok(100)
+    writeFileSync(spec, GROK_SMALL.replace('small-fix', 'simple-apply'))
+    state(once)
+    const r = launch(['--worktree', worktree], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(started(), /--agent claude --model (?:haiku|claude-haiku-5-5)(?! --effort)/)
+    assert.doesNotMatch(started(), /--effort/)
+    assert.equal(override(r)?.effort, null)
+  })
+
   test('REQ9: Grok 과 행의 다른 후보가 모두 소진되면 Task 를 만들기 전에 풀리는 시각을 알리고 멈춘다', () => {
     grok(100)
     const { account } = codex(100)

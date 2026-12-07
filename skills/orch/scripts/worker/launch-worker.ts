@@ -735,13 +735,15 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
   let rest: () => Iterable<Prepared> = function* () { for (const c of alternatives()) if (!hooksPending(c)) yield c }
   let hookReason: string | null = null
   if (hooksPending(initial)) {
-    const others = [...rest()]
+    // Grok 은 한도 대체에서만 후보다(worker-model-choice 설계). hook 대기로는 Grok 으로 바꾸지 않고, 한도 판정의 다음 후보로만 남긴다
+    const all = [...rest()]
+    const others = all.filter(c => c.agent !== 'grok')
     const home = codexHome('codex')?.home ?? '~/.codex'
     const pendingText = pendingSummary(hookTrust!.pending)
     const advice = `사람이 CODEX_HOME="${home}" codex 를 한 번 열어 「Hooks need review」 에서 hook 을 검토하고 신뢰를 고르면 다시 codex 로 띄운다`
     if (others.length === 0) return reject(`Codex 계정 홈의 hook 이 신뢰를 기다려(${pendingText}) codex 가 시작 화면에서 멈춘다. 같은 등급에 다른 제공자가 없다. ${advice}`, 1)
     ;[start] = others
-    rest = () => others.slice(1)
+    rest = () => all.filter(c => c !== start)
     hookReason = `Codex hook 신뢰 대기: ${pendingText}`
     warnings.push(`Codex 계정 홈의 hook 이 신뢰를 기다려(${pendingText}) 같은 등급 ${start.agent} ${start.model ?? ''} 로 바꿨다. ${advice}`.replace(/ {2,}/g, ' '))
   }
@@ -757,7 +759,9 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
   }, now)
   if ('blocked' in choice) {
     notices.push(...refusalLines(choice.blocked))
-    return reject(initial.agent === 'grok' ? `Grok 과 행 ${selection.row} 의 다른 후보 모두 사용 한도가 남지 않았다` : '같은 등급에서 사용 한도가 남은 모델이 없다', 1)
+    const grokChecked = choice.blocked.some(entry => entry.model.startsWith('grok'))
+    return reject(initial.agent === 'grok' ? `Grok 과 행 ${selection.row} 의 다른 후보 모두 사용 한도가 남지 않았다`
+      : grokChecked ? '같은 등급과 행의 Grok 후보에서 사용 한도가 남은 모델이 없다' : '같은 등급에서 사용 한도가 남은 모델이 없다', 1)
   }
   const { chosen, reason } = choice
   const { agent, model, effort, generation } = chosen
