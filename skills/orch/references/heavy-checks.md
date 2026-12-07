@@ -25,6 +25,16 @@ fos-skills 의 `node scripts/run-tests.ts --changed` 는 전체로 바뀌거나,
 orch config set capacity.slot_max 3 --machine
 ```
 
+CPU 여유 기준(열림 30, 닫힘 15)과 worker 를 늘리는 간격(기본 120초)도 이 맥의 설정으로 바꾼다. 사양이 큰 맥에서 다른 프로세스가 CPU 를 늘 점유하면 기본 기준에 걸려 대기열이 오래 멈춘다.
+닫힘 기준은 열림 기준보다 작아야 한다. 환경 변수 `ORCH_CAPACITY_OPEN_CPU`, `ORCH_CAPACITY_CLOSE_CPU` 는 설정보다 앞선다.
+
+```bash
+orch config set capacity.open_cpu 20 capacity.close_cpu 10 --machine
+orch config set capacity.grow_interval_sec 60 --machine
+```
+
+여러 저장소가 worker 띄우기를 기다리면 등록 시각이 이른 요청이 먼저 뜬다. 나중에 등록한 저장소의 루프는 양보한다.
+
 판단 규칙과 기록 파일은 `lib/machine-capacity.ts` 머리 주석이 소유한다. 저장소 설정의 `heavy.slots`, `--slots`, `HEAVY_SLOTS` 는 맥 공용 대기열에서 경고하고 쓰지 않는다.
 자리가 남아도 같은 Git 워크트리의 검사는 하나씩 실행한다. 하위 폴더에서 호출해도 같은 워크트리로 센다.
 
