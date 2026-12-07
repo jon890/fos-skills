@@ -68,7 +68,7 @@ orch request get --repo <대상> --id <번호> --json
 | --- | --- |
 | `id`, `delivery_id` | 받는 저장소의 요청 번호와 전송 ID. 옛 요청의 전송 ID는 null |
 | `state`, `reason` | `sent`, `accepted`, `held`, `rejected`, `done`, `failed` 중 현재 상태와 이유 |
-| `response_version`, `changed` | 생성 시 버전은 1이고 상태, 이유, 전달, 보드, 범위 또는 결과가 바뀌면 오른다. 전체 응답에는 `changed: true`가 붙는다 |
+| `response_version`, `changed` | 생성 시 버전은 1이고 상태, 이유, 전달, 보드, 범위 또는 결과가 바뀌면 오른다. 생성, 전달, 보드 반영마다 오르므로 첫 응답이 3일 수 있다. 값은 이전에 받은 값보다 큰지로만 비교한다. 전체 응답에는 `changed: true`가 붙는다 |
 | `delivery_state`, `board` | 메인 알림이 확인되거나 메인이 답했으면 `delivered`, 아직이면 `pending`. `board.to`와 `board.from`은 항목 ID이며, 같은 보드를 쓰면 `from`은 null이다. `board.pending`은 반영을 기다리는 쪽의 목록이다 |
 | `result` | `merged_prs`에 머지된 PR 주소, `deployment`에 `success`, `not_required`, `unknown` 중 하나, `summary`에 결과 요약 또는 null을 담는다. 기록된 결과가 없으면 `result`가 null이다 |
 | `scope_version`, `scope_body`, `scope_proposals` | 현재 범위 버전과 본문, 변경 제안 목록이다. 처음에는 1, 최초 본문, 빈 목록이다. 제안마다 `proposal_id`, 기준 `scope_version`, 새 범위 `body`, `decision`(`pending`, `accepted`, `rejected`), `reason`을 담는다 |
@@ -77,7 +77,7 @@ orch request get --repo <대상> --id <번호> --json
 
 표준 출력에는 JSON 객체 하나를 쓴다. 경고와 진단은 표준 오류로 받는다. 성공은 0, 전송이나 조회 실패는 1, 잘못된 인자는 2, 요청 없음이나 메인 부재 또는 상태 충돌은 3이다. 오류 객체에는 `code`, `reason`과 해당 요청이 이미 있을 때 `id`가 들어간다.
 
-원본을 기록한 뒤 메인 알림이 실패하면 `REQUEST-SEND-FAIL`에 번호가 들어간다. 그 번호나 전송 ID로 다시 조회한다. 보드 쓰기만 실패하면 응답은 성공이고 `board.pending`에 남는다. 대상 루프가 보드와 미발송 알림을 다시 처리한다. 답의 알림이 실패해도 메인의 답은 기록되며, 답 명령에 `REQUEST-NOTIFY-PENDING`이 표시된다. 알림은 조회 신호로 쓰고 최신 응답 버전을 확인한다.
+원본을 기록한 뒤 메인 알림이 실패하면 `REQUEST-SEND-FAIL`에 번호가 들어간다. 그 번호나 전송 ID로 다시 조회한다. 알림 실패 뒤 같은 ID로 다시 보내면 기존 번호만 돌아오고, `delivery_state`는 대상 루프가 알림을 다시 보낼 때까지 `pending`이다. 보드 쓰기만 실패하면 응답은 성공이고 `board.pending`에 남는다. 대상 루프가 보드와 미발송 알림을 다시 처리한다. 답의 알림이 실패해도 메인의 답은 기록되며, 답 명령에 `REQUEST-NOTIFY-PENDING`이 표시된다. 알림은 조회 신호로 쓰고 최신 응답 버전을 확인한다.
 
 ## 승인한 범위 변경 전달하기
 
@@ -106,6 +106,15 @@ orch request fail <n> --reason "<이유>"
 ```
 
 전송 ID가 있는 요청의 직접 완료는 `done <번호> --scope-version <버전> --result-file <JSON>`을 쓴다. 위 표의 결과 객체를 파일에 담고 PR이 없으면 요약을 쓴다. PR이 있으면 마무리가 기록한 머지와 배포 결과를 사용한다. `fail <번호> --reason <이유>`에는 확인한 범위 버전과 결과 파일을 각각 붙일 수 있다. 배포 성공을 확인할 수 없으면 `unknown`을 쓴다. 두 명령에서 `--json`을 주면 전체 JSON 응답을 받는다.
+
+`done`에서 `--scope-version`을 빼면 사용 오류(`REQUEST-USAGE`, 종료 코드 2)다. 완료를 거절하면 종료 코드 3과 아래 코드를 받는다.
+
+| 코드 | 뜻과 할 일 |
+| --- | --- |
+| `REQUEST-SCOPE-VERSION-MISMATCH` | 준 범위 버전이 현재 범위 버전과 다르다. 그 사이 새 범위를 수락했다. `get`으로 `scope_version`을 다시 확인한다 |
+| `REQUEST-SCOPE-NOT-APPLIED` | 현재 범위를 계획에 반영했다고 아직 표시하지 않았다. 반영한 뒤 `mark-scope-applied`를 부르고 다시 끝낸다 |
+| `REQUEST-RESULT-REQUIRED` | `done`에 결과가 없거나, 결과에 머지된 PR도 요약도 없다 |
+| `REQUEST-RESULT-UNCONFIRMED` | 결과의 PR 목록이나 배포 상태가 마무리가 기록한 근거와 다르다. `done`에서는 배포가 `unknown`이거나, 배포가 필요한 저장소에서 PR이 있는데 배포가 `success`가 아니어도 이 코드다. 확인하지 못했으면 `fail`로 결과와 이유를 남긴다 |
 
 `finish-pr`은 중간 PR부터 머지 근거를 기록한다. 마지막 PR을 마무리할 때 남은 단계와 배포, 범위 적용을 함께 확인한다. 필요한 배포가 미확인이거나 최신 범위의 적용이 남았으면 이를 확인한 뒤 마무리를 다시 실행한다. 최종 완료를 처리하는 중에 범위를 수락하거나 별도로 끝내려 하면 `REQUEST-FINISHING`을 받는다. 마무리가 끝난 뒤 요청 상태를 다시 조회한다.
 

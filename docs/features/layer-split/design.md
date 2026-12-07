@@ -55,7 +55,7 @@
 | `orch request answer-scope <번호> --repo <대상> --proposal-id <ID> --decision <accept 또는 reject> --reason <이유> [--run <대상 Run>] --json` | 현재 메인이 제안에 답한다. 동일한 답의 재시도는 기존 결과로 끝난다. 이미 결정된 제안에 다른 답은 거절한다 |
 | `orch request mark-scope-applied <번호> --repo <대상> --scope-version <버전>` | 현재 메인이 계획과 남은 단계에 반영한 범위를 기록하고 전체 JSON 응답을 받는다 |
 
-기계용 응답은 stdout에 JSON 객체 하나를 쓰고 경고와 진단은 stderr에 쓴다. 성공은 0, 조회나 전송 오류는 1, 잘못된 인자는 2, 없는 요청이나 상태 충돌은 3이다. 오류 객체에는 `code`, `reason`을 담고 기록이 이미 있으면 `id`도 담는다. 식별자 없이 호출하는 기존 전송과 기존 응답 명령은 현재 텍스트 출력과 종료 코드를 이어 쓴다. 새 옵션이 기존 축약 인자의 해석을 바꾸지 않는지 함께 검사한다.
+기계용 응답은 stdout에 JSON 객체 하나를 쓰고 경고와 진단은 stderr에 쓴다. 성공은 0, 조회나 전송 오류는 1, 잘못된 인자는 2, 없는 요청이나 상태 충돌은 3이다. 완료 거절 코드는 `REQUEST-SCOPE-VERSION-MISMATCH`(확인한 범위 버전이 현재와 다름), `REQUEST-SCOPE-NOT-APPLIED`(현재 범위 반영 표시 전), `REQUEST-RESULT-REQUIRED`(결과 또는 PR과 요약이 없음), `REQUEST-RESULT-UNCONFIRMED`(결과가 기록한 머지나 배포 근거와 다름)다. `done`에서 범위 버전이 빠지면 잘못된 인자(2)다. 오류 객체에는 `code`, `reason`을 담고 기록이 이미 있으면 `id`도 담는다. 식별자 없이 호출하는 기존 전송과 기존 응답 명령은 현재 텍스트 출력과 종료 코드를 이어 쓴다. 새 옵션이 기존 축약 인자의 해석을 바꾸지 않는지 함께 검사한다.
 
 ### 조회 결과
 
@@ -63,7 +63,7 @@
 | --- | --- |
 | `id`, `delivery_id` | 받는 저장소의 `R<n>`과 송신자가 정한 ID. 옛 요청의 `delivery_id`는 null |
 | `state`, `reason` | `sent`, `accepted`, `held`, `rejected`, `done`, `failed`와 이유. `held`, `rejected`, `failed`에는 이유가 필요하다 |
-| `response_version` | 요청별로 증가하는 정수. 생성 시 1. 상태, 결과, 전달과 보드 반영 상태 또는 범위 제안과 결정이 바뀌면 올린다. 같은 값의 재시도는 버전을 올리지 않는다 |
+| `response_version` | 요청별로 증가하는 정수. 생성 시 1. 상태, 결과, 전달과 보드 반영 상태 또는 범위 제안과 결정이 바뀌면 올린다. 같은 값의 재시도는 버전을 올리지 않는다. 첫 응답이 전달과 보드 반영까지 마쳐 3일 수 있으므로 소비자는 더 큰지로만 비교한다 |
 | `delivery_state`, `board` | `delivery_state`는 `pending` 또는 `delivered`. `board`는 `to`, `from` 항목 ID와 아직 만들지 못한 쪽을 나타내는 `pending` 목록을 담는다. `from`은 보드를 공유할 때 null이다 |
 | `result` | 결과가 있으면 `merged_prs`(머지된 관련 PR의 URL 배열), `deployment`(`success`, `not_required`, `unknown`), `summary`(문자열 또는 null). 결과가 없으면 null. PR 없이 완료하면 `merged_prs`는 빈 배열이고 요약은 필수다 |
 | `scope_version`, `scope_body` | 최초 범위는 1과 처음 승인한 본문이다. 수락한 변경에서 버전을 올리고 본문을 승인된 새 범위로 갱신한다 |

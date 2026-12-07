@@ -19,11 +19,11 @@
 
 ## 책임과 경계
 
-[`Adapter`](../../../skills/inbox/scripts/lib/model.ts) 에 선택 동작 `react(item, emoji, { confirmed })` 를 더한다. adapter 는 지원하는 항목인지 확인하고, 확인받은 호출만 실행한다. 공통 CLI 는 상태 확인, 미리보기, 성공 상태 저장을 맡는다.
+`Adapter`(지운 `skills/inbox/scripts/lib/model.ts`, 제거됨) 에 선택 동작 `react(item, emoji, { confirmed })` 를 더한다. adapter 는 지원하는 항목인지 확인하고, 확인받은 호출만 실행한다. 공통 CLI 는 상태 확인, 미리보기, 성공 상태 저장을 맡는다.
 
 ## 인터페이스와 데이터
 
-`react <id> [--emoji <이름>] [--yes]` 를 추가한다. [사람 단위 설정](../../../skills/inbox/references/config.md)의 `reactionEmoji` 는 문자열이며 기본값은 `+1` 이다. 이모지 이름의 유효성은 dooray-cli 가 판단한다. 답함 표시는 기존 보드의 상태와 새 알림 수 계산을 따른다.
+`react <id> [--emoji <이름>] [--yes]` 를 추가한다. [사람 단위 설정](../work-inbox/config.md)의 `reactionEmoji` 는 문자열이며 기본값은 `+1` 이다. 이모지 이름의 유효성은 dooray-cli 가 판단한다. 답함 표시는 기존 보드의 상태와 새 알림 수 계산을 따른다.
 
 ## 실패와 일관성
 

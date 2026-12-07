@@ -463,7 +463,7 @@ export function requestNotice(target: string, kind: string, record: RequestRecor
 
 export type AnswerResult =
   | { ok: true; record: RequestRecord; target: string | null; boards: BoardOutcome[]; skipped?: string; pending?: string }
-  | { ok: false; code: 1 | 3; line: string }
+  | { ok: false; code: 1 | 2 | 3; line: string }
 
 // 받은 메인의 답(스펙 REQ6, REQ7). 기존 요청은 메시지를 먼저 보내고 연동 요청은 답과 미발송 알림을 먼저 쓴다.
 // 예외: 받을 곳이 확실히 없으면(replyPlan 의 unreachable) 보내지 않고 기록과 보드를 쓴 뒤 skipped 에 이유를 남긴다
@@ -778,6 +778,8 @@ function completionRefusal(record: RequestRecord, reason: string): Extract<Answe
 
 function scopeCompletionProblem(record: RequestRecord, expected: number | undefined, done: boolean) {
   const current = record.scope_version ?? 1
+  // 빠진 인자는 버전 불일치가 아니라 사용 오류다. 명령은 종료 코드 2 와 REQUEST-USAGE 로 알린다
+  if (done && expected === undefined) return { ok: false as const, code: 2 as const, line: `REQUEST-USAGE ${record.id} done 에는 확인한 범위 버전(--scope-version)이 필요하다` }
   if ((done || expected !== undefined) && current !== expected) return completionRefusal(record, 'REQUEST-SCOPE-VERSION-MISMATCH')
   if (done && !canFinishScope(current, record.applied_scope_version ?? 1, expected)) return completionRefusal(record, 'REQUEST-SCOPE-NOT-APPLIED')
   return null
