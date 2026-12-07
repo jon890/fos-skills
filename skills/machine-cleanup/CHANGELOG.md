@@ -2,6 +2,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.6.0 (2026-12-07)
+
+- 플러그인 캐시의 옛 버전 폴더를 조사하고, 설치 기록에도 없고 실행 중 프로세스도 쓰지 않는 버전과 실패한 설치의 임시 폴더를 승인 뒤 지운다(`survey_plugin_cache.ts`, `delete_plugin_cache.ts`).
+
 ## 0.5.0 (2026-12-07)
 
 - `docker_cleanup.ts` 의 `--class` 를 거듭 받는다. `--class 미사용 --class '확인 필요(최근 생성)'` 로 두 분류를 한 번에 지운다
