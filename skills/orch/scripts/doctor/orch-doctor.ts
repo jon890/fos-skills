@@ -67,7 +67,7 @@
 //     finish.board 가 비어 있지 않은 문자열이면 그 파일만 본다. 없거나 빈 문자열이면 git 저장소의 기본 보드만 본다. 문자열이 아니면 건너뛴다.
 //     보드가 없거나 JSON 이 깨졌으면 내지 않는다. 경고라 종료 코드를 바꾸지 않는다.
 //     REMOTE-ALIAS-MISSING <별칭> 은 remote.host 의 별칭이 ssh 설정에 없을 때(`ssh -G` 의 hostname 이 별칭 그대로) 낸다.
-//     REMOTE-READY <별칭>(<hostname>) 은 remote 절이 있으면 원격 인스턴스 준비 목록(접속, node, 의존성, 비밀값, 대상 명령)을 들여 쓴 줄로 낸다.
+//     REMOTE-READY <별칭>(<hostname>) 은 remote 절이 있으면 원격 인스턴스 준비 목록(접속, node, 의존성, 비밀값, 대상 명령, JDK, 브라우저, Gradle 저장소면 Gradle 캐시)을 들여 쓴 줄로 낸다.
 //     둘 다 접속하지 않고, 경고라 종료 코드를 바꾸지 않는다(remoteLines, 스펙 docs/features/machine-load/spec.md REQ14, REQ17).
 //     OLD-PREVIEWS <폴더> 는 옛 미리보기 폴더(.omc/previews)에 파일이 남았을 때 낸다. 미리보기 자리는 <orch 루트>/previews 이고
 //     `orch doctor migrate` 가 옮긴다. 경고라 종료 코드를 바꾸지 않는다.
@@ -569,7 +569,13 @@ export function remoteLines(repo: string, config: Config, hostnameOf: (alias: st
     `  의존성: ${lock ? 'package-lock.json 으로 원격에서 npm ci --ignore-scripts 가 된다. 캐시는 원격 ~/.cache/orch-remote/deps/ 에 남는다' : '저장소 루트에 package-lock.json 이 없어 설치하지 않는다'}`,
     `  비밀값: ${remote.secrets.length ? `${remote.secrets.join(', ')} 가 원격 환경에 있다(값은 보내지 않는다)` : 'remote.secrets 가 없어 필요 없다'}`,
     `  대상 명령: ${remote.commands.map((pattern) => pattern.source).join(', ')} (when ${remote.when}, 자리 ${remote.slots})`,
+    // 아래 셋은 docs/features/instance-distribution/spec.md REQ10 이 더했다
+    `  JDK: ${remote.jdk ? `주 버전 ${remote.jdk} 의 java 가 JAVA_HOME 이나 PATH 에 있다` : 'remote.jdk 가 없어 JDK 버전을 보지 않는다'}`,
+    `  브라우저: ${remote.browsers.length ? `${remote.browsers.join(', ')} 가 의존성의 Playwright 리비전대로 ~/.cache/ms-playwright 에 있고 시스템 라이브러리가 있다(npx playwright install --with-deps ${remote.browsers.join(' ')})` : 'remote.browsers 가 없어 브라우저를 보지 않는다'}`,
   )
+  if (existsSync(join(repo, 'gradlew'))) {
+    lines.push('  Gradle: 원격 ~/.cache/orch-remote/gradle/ 에 빌드 설정별 캐시가 남는다(14일 안 쓰면 지운다). 사설 저장소를 쓰면 원격 계정의 ~/.gradle/gradle.properties 에 자격 증명이 있다')
+  }
   return lines
 }
 
