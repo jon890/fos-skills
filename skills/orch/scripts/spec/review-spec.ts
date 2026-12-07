@@ -11,6 +11,7 @@
 //
 // 채우는 것(lib/review-spec.ts 가 소유): PR 번호, 제목, `리뷰 PR:`·`브랜치: review/pr-<N>[-<꼬리>]` 줄, 공통 지시서 경로,
 //     구현 worker 의 제공자와 다른 제공자의 `worker 선택:` 줄. 구현 worker 는 영구 이력에서 브랜치가 PR head 인 가장 늦은 행이다.
+//     「범위」 절은 첫 리뷰면 PR 전체 diff, 파일 이름에 꼬리가 있는 재리뷰면 앞 지적의 반영 여부와 그 뒤 바뀐 줄이다. 전체 재리뷰는 코디네이터가 그 절을 고쳐 고른다.
 // 남기는 것: 「배경」 의 첫 줄과 「특히 볼 것」 절의 `{{채울 것: …}}` 자리표시 둘. 코디네이터가 채운다. 남아 있으면 spec-lint 가 `채움` 경고를 낸다.
 // 만든 지시서는 `orch spec lint` 가 막지 않는다(리뷰 지시서라 루프 검사를 하지 않고, review 행의 정해진 worker 를 쓴다).
 //
@@ -37,7 +38,7 @@ import { git, mainCheckout } from '../lib/git.ts'
 import { launchHistory } from '../lib/launch-history.ts'
 import { oneLine } from '../lib/output.ts'
 import { pathOf } from '../lib/paths.ts'
-import { fillReviewSpec, implementerOf, reviewBranchFor, reviewerFor, unfilled } from '../lib/review-spec.ts'
+import { fillReviewSpec, implementerOf, isRereviewFile, reviewBranchFor, reviewerFor, unfilled } from '../lib/review-spec.ts'
 
 const USAGE = '사용법: orch spec review <PR> [--repo DIR] [--specs-dir DIR] [--out FILE] [--impl-agent claude|codex] [--review-worker] [--force]'
 
@@ -125,7 +126,7 @@ export function main(argv: string[]): number {
   let text: string
   try {
     const template = readFileSync(process.env.SPEC_REVIEW_TEMPLATE || join(bundleRoot(), 'templates', 'spec-review.md'), 'utf8')
-    text = fillReviewSpec(template, { number: pr.number, title: pr.title, url: pr.url, specsDir, branch, implementer, reviewer })
+    text = fillReviewSpec(template, { number: pr.number, title: pr.title, url: pr.url, specsDir, branch, rereview: isRereviewFile(pr.number, file), implementer, reviewer })
   } catch (e) {
     return fail((e as Error).message)
   }
