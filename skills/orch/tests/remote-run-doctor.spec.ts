@@ -41,3 +41,32 @@ test('별칭이 풀리면 준비 목록만 내고, node 버전, lockfile 설치,
   assert.match(text, /GH_TOKEN 가 원격 환경에 있다/)
   assert.match(text, /대상 명령: run-tests\\\.ts \(when always, 자리 3\)/)
 })
+
+// docs/features/instance-distribution/spec.md REQ10
+test('remote.jdk 와 remote.browsers 를 두면 준비 목록에 JDK 주 버전과 브라우저 이름을 낸다', () => {
+  const config = { remote: { host: 'homeserver', commands: ['gradlew'], jdk: '21', browsers: ['chromium', 'firefox'] } }
+  const text = remoteLines(repo, config, () => '192.168.0.10').join('\n')
+  assert.match(text, /\n {2}JDK: 주 버전 21 의 java 가 JAVA_HOME 이나 PATH 에 있다/)
+  assert.match(text, /\n {2}브라우저: chromium, firefox 가 의존성의 Playwright 리비전대로/)
+  assert.match(text, /npx playwright install --with-deps chromium firefox/)
+})
+
+test('remote.jdk 와 remote.browsers 가 없으면 보지 않는다고 내고, gradlew 가 없으면 Gradle 줄을 내지 않는다', () => {
+  const text = remoteLines(repo, { remote: { host: 'homeserver', commands: ['x'] } }, () => '192.168.0.10').join('\n')
+  assert.match(text, /JDK: remote\.jdk 가 없어 JDK 버전을 보지 않는다/)
+  assert.match(text, /브라우저: remote\.browsers 가 없어 브라우저를 보지 않는다/)
+  assert.doesNotMatch(text, /Gradle:/)
+})
+
+test('저장소 루트에 gradlew 가 있으면 Gradle 캐시와 사설 저장소 자격 증명 줄을 낸다', () => {
+  writeFileSync(join(repo, 'gradlew'), '#!/bin/sh\n')
+  const text = remoteLines(repo, { remote: { host: 'homeserver', commands: ['gradlew'], jdk: '17' } }, () => '192.168.0.10').join('\n')
+  assert.match(text, /Gradle: 원격 ~\/\.cache\/orch-remote\/gradle\/ 에 빌드 설정별 캐시가 남는다/)
+  assert.match(text, /~\/\.gradle\/gradle\.properties/)
+})
+
+test('remote.jdk 나 remote.browsers 가 틀리면 준비 목록을 내지 않는다(INVALID-CONFIG 가 알린다)', () => {
+  for (const bad of [{ jdk: 21 }, { jdk: '1.8' }, { jdk: 'abc' }, { browsers: 'chromium' }, { browsers: ['Chromium'] }, { browsers: ['chromium;rm'] }]) {
+    assert.deepEqual(remoteLines(repo, { remote: { host: 'homeserver', commands: ['x'], ...bad } }, () => 'h'), [], JSON.stringify(bad))
+  }
+})

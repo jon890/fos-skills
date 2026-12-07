@@ -21,11 +21,23 @@
 //        원격에 git 이 없으면 준비 실패다
 //     4. 설정의 remote.node 가 있으면 원격 `node --version` 을 앞자리부터 맞춰 본다
 //     5. 워크트리 루트에 package-lock.json 이 있으면 `~/.cache/orch-remote/deps/<lockfile sha256>` 에 `npm ci --ignore-scripts` 로 한 번 설치해 두고
-//        node_modules 를 링크로 건다. 원격에 남는 것은 이 의존성 캐시뿐이다(스펙 REQ11)
+//        node_modules 를 링크로 건다. 원격에 남는 것은 이 의존성 캐시와 아래 Gradle 캐시뿐이다(스펙 REQ11)
+//     아래 5-1~5-3 은 docs/features/instance-distribution/spec.md REQ9, 설계 design.md "무거운 검사 원격 실행 넓히기(PR1)" 와 DECISION1~3 이다.
+//     5-1. 설정의 remote.jdk 가 있으면 `${JAVA_HOME:+$JAVA_HOME/bin/}java -version` 의 주 버전(1.8 은 8)이 같아야 한다
+//     5-2. 워크트리 루트에 gradlew 가 있으면 Gradle 저장소다. 맥이 빌드 설정 파일(gradleHash)의 sha256 을 만들어 보내고,
+//          원격은 `~/.cache/orch-remote/gradle/<해시>` 를 GRADLE_USER_HOME 으로 쓴다. 래퍼 배포판과 의존성이 여기 남는다.
+//          폴더의 사용 표시 파일(.orch-last-used)을 쓸 때마다 고친다. 표시가 14일 지난 해시 폴더는 준비 단계 맨 앞(2 다음)에서 지운다.
+//          원격 계정의 ~/.gradle/gradle.properties(사설 저장소 자격 증명)가 있으면 해시 폴더에 링크로 건다. 맥에서는 보내지 않는다.
+//          데몬을 끄고(GRADLE_OPTS 의 -Dorg.gradle.daemon=false) JVM 임시 폴더를 검사 TMPDIR 로 돌린다(JAVA_TOOL_OPTIONS 의 -Djava.io.tmpdir).
+//          동시 실행은 Gradle 의 캐시 잠금에 맡긴다
+//     5-3. 설정의 remote.browsers 가 있으면 링크한 의존성의 playwright-core/browsers.json 이 정한 리비전 폴더
+//          (`<이름의 - 를 _ 로>-<리비전>`, revisionOverrides 의 리비전도 후보)가 브라우저 캐시(PLAYWRIGHT_BROWSERS_PATH,
+//          없으면 ${XDG_CACHE_HOME:-~/.cache}/ms-playwright, macOS 는 ~/Library/Caches/ms-playwright)에 있어야 한다.
+//          내려받지 않는다. playwright-core 가 없어도 준비 실패다
 //     6. 작업 폴더가 하위 폴더면 그리로 들어간다
 //     7. 명령을 돌리기 직전과 끝난 뒤 표준 오류에 끝 표시 `orch-remote: <난수> start`, `orch-remote: <난수> exit <코드>` 를 낸다.
 //        난수는 실행마다 만들어 검사 출력이 표시를 흉내 내지 못한다. 명령에는 HEAVY_SLOT_HELD=remote 를 물려 원격 안의 대기열 호출을 건너뛴다
-//     1~6 의 실패는 종료 코드 70 이다.
+//     1~6 의 실패는 종료 코드 70 이다. 이유는 표준 오류에 `heavy-slot: ` 으로 시작하는 줄로 낸다.
 // 결과(설계 DECISION11): 끝 표시가 있으면 그 코드가 검사 결과다(kind result). 맥에서 다시 돌리지 않는다(스펙 DECISION11).
 //     끝 표시가 없으면 원격이 안 된 것이다(kind unavailable). 이유는 접속 실패(ssh 255), 원격 준비 실패(70), 도는 중 연결 끊김(시작 표시만 있음) 순이다.
 //     끝 표시 줄은 화면에 내지 않고, 나머지 표준 오류와 표준 출력은 그대로 흘려보낸다.
@@ -51,6 +63,8 @@ import { pathOf } from '../lib/paths.ts'
 export const SSH_FAILED = 255
 export const SETUP_FAILED = 70
 const STALE_MINUTES = 24 * 60
+// Gradle 해시 캐시를 지우는 기준(설계 DECISION1). find -mtime 의 일 수다
+export const GRADLE_STALE_DAYS = 14
 // 연결이 조용히 끊겨도(호스트 전원, 네트워크 변경) 1분 안에 255 로 끝나 맥으로 되돌아오게 한다(스펙 REQ13)
 export const SSH_OPTIONS = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4', '-T']
 
@@ -81,8 +95,11 @@ export function loadRemote(repo: string, badRegex?: (message: string) => Error):
 }
 
 // 원격 셸 본문. lockHash 는 package-lock.json 의 sha256(없으면 null)이다
+// gradleHash 는 Gradle 빌드 설정의 sha256(Gradle 저장소가 아니면 null)이다
 // dir 는 워크트리 기준 하위 폴더(없으면 빈 문자열)다
-export function remoteScript(argv: string[], nonce: string, opts: { node?: string; lockHash: string | null; dir?: string }): string {
+export type ScriptOptions = { node?: string; jdk?: string; browsers?: string[]; lockHash: string | null; gradleHash?: string | null; dir?: string }
+
+export function remoteScript(argv: string[], nonce: string, opts: ScriptOptions): string {
   const lines = [
     `n=${shq(nonce)}`,
     'base="${TMPDIR:-/tmp}"',
@@ -100,6 +117,7 @@ export function remoteScript(argv: string[], nonce: string, opts: { node?: strin
     `command -v git >/dev/null 2>&1 || { echo "heavy-slot: 원격에 git 이 없다" >&2; exit ${SETUP_FAILED}; }`,
     `{ git -c init.defaultBranch=main init -q && git -c core.excludesFile=/dev/null add -A; } || { echo "heavy-slot: 원격 임시 폴더에 git 저장소를 만들지 못했다" >&2; exit ${SETUP_FAILED}; }`,
   ]
+  lines.push(gradleSweepLine())
   if (opts.node) {
     const want = shq(opts.node)
     lines.push(
@@ -122,6 +140,7 @@ export function remoteScript(argv: string[], nonce: string, opts: { node?: strin
       `ln -s "$c/node_modules" node_modules || exit ${SETUP_FAILED}`,
     )
   }
+  lines.push(...jdkLines(opts.jdk), ...gradleLines(opts.gradleHash ?? null), ...browserLines(opts.browsers ?? []))
   // 검사는 따로 프로세스 그룹(set -m)으로 띄우고 wait 로 기다린다. 그래야 신호 처리가 바로 돌아 검사 그룹을 끈다.
   // ssh -T 는 연결이 끊겨도 HUP 을 보내지 않으므로, 감시 루프가 처음 부모(sshd 쪽)가 사라지면 검사 그룹을 끈다
   if (opts.dir) lines.push(`cd ${shq(opts.dir)} || exit ${SETUP_FAILED}`)
@@ -149,6 +168,104 @@ export function remoteScript(argv: string[], nonce: string, opts: { node?: strin
     'exit "$code"',
   )
   return lines.join('\n')
+}
+
+const fail = (message: string) => `{ echo ${shq(`heavy-slot: ${message}`)} >&2; exit ${SETUP_FAILED}; }`
+
+// 5-1. 원격 java 의 주 버전. `openjdk version "21.0.2"` 는 21, `java version "1.8.0_392"` 는 8 이다
+function jdkLines(jdk: string | undefined): string[] {
+  if (!jdk) return []
+  return [
+    `jv=$("\${JAVA_HOME:+$JAVA_HOME/bin/}java" -version 2>&1) || ${fail(`원격에 java 가 없다(JAVA_HOME 이나 PATH). 설정의 remote.jdk 는 ${jdk} 다`)}`,
+    String.raw`jv=$(printf '%s\n' "$jv" | sed -n 's/.* version "\([^"]*\)".*/\1/p' | head -n 1)`,
+    'case "$jv" in 1.*) jm=${jv#1.}; jm=${jm%%[!0-9]*};; *) jm=${jv%%[!0-9]*};; esac',
+    `[ "$jm" = ${shq(jdk)} ] || { echo "heavy-slot: 원격 JDK \${jv:-버전을 읽지 못함} 가 설정의 remote.jdk ${jdk} 와 다르다" >&2; exit ${SETUP_FAILED}; }`,
+  ]
+}
+
+// 준비 단계 맨 앞에서 사용 표시가 14일 지난 Gradle 해시 폴더를 지운다(설계 DECISION1). Gradle 저장소가 아닌 검사도 지운다.
+// find -mtime +N 은 지난 일수를 내림해 N 보다 커야 맞으므로 14일 지난 것을 고르려고 13 을 쓴다.
+// 지우기 직전에 표시의 나이를 다시 봐, 그 사이 다른 검사가 같은 폴더를 쓰기 시작했으면 지우지 않는다
+export function gradleSweepLine(): string {
+  const days = GRADLE_STALE_DAYS - 1
+  const recheck = `[ -n "$(find "$1" -mtime +${days} 2>/dev/null)" ] && rm -rf "\${1%/*}"`
+  return `find "$HOME/.cache/orch-remote/gradle" -mindepth 2 -maxdepth 2 -name .orch-last-used -mtime +${days} -exec sh -c ${shq(recheck)} _ {} \\; 2>/dev/null`
+}
+
+// 5-2. Gradle 해시 캐시와 데몬 끄기, JVM 임시 폴더
+function gradleLines(hash: string | null): string[] {
+  if (!hash) return []
+  return [
+    'gu="$HOME/.cache/orch-remote/gradle"',
+    `g="$gu/${hash}"`,
+    `{ mkdir -p "$g" && touch "$g/.orch-last-used"; } || ${fail('원격 Gradle 캐시 폴더를 만들지 못했다')}`,
+    '[ -f "$HOME/.gradle/gradle.properties" ] && [ ! -e "$g/gradle.properties" ] && ln -s "$HOME/.gradle/gradle.properties" "$g/gradle.properties" 2>/dev/null',
+    'GRADLE_USER_HOME=$g',
+    'GRADLE_OPTS="${GRADLE_OPTS:+$GRADLE_OPTS }-Dorg.gradle.daemon=false"',
+    'JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-Djava.io.tmpdir=$rt"',
+    'export GRADLE_USER_HOME GRADLE_OPTS JAVA_TOOL_OPTIONS',
+  ]
+}
+
+// 5-3. Playwright 브라우저 리비전 폴더. browsers.json 은 node 로 읽는다(node 가 없으면 준비 실패)
+// 리비전 후보는 revision 과 플랫폼별 revisionOverrides 의 값이다. 원격 플랫폼 이름을 셸에서 Playwright 와 똑같이 셈하지 않으므로
+// 후보 폴더 가운데 하나라도 있으면 준비된 것으로 본다. 맞지 않는 리비전이면 검사 실패로 보고된다
+// browsers.json 은 표준 입력으로 받는다. 모듈을 불러오지 않아 저장소의 런타임 정책 검사(import 목록)에 걸리지 않는다
+const BROWSER_DIR_JS = [
+  "let text = ''",
+  "process.stdin.setEncoding('utf8')",
+  'process.stdin.on(\'data\', (chunk) => { text += chunk })',
+  "process.stdin.on('end', () => {",
+  '  const name = process.argv[1]',
+  '  const found = (JSON.parse(text).browsers || []).find((b) => b.name === name)',
+  '  if (!found || !found.revision) process.exit(3)',
+  '  const revs = [found.revision, ...Object.values(found.revisionOverrides || {})]',
+  "  process.stdout.write([...new Set(revs)].map((r) => found.name.replace(/-/g, '_') + '-' + r).join('\\n'))",
+  '})',
+].join('\n')
+
+function browserLines(browsers: string[]): string[] {
+  if (browsers.length === 0) return []
+  return [
+    'pj=node_modules/playwright-core/browsers.json',
+    `[ -f "$pj" ] || ${fail('원격 의존성에 playwright-core 가 없어 브라우저 리비전을 알 수 없다(package-lock.json 에 playwright 가 있어야 한다)')}`,
+    'case "${PLAYWRIGHT_BROWSERS_PATH:-}" in',
+    '  0) pb=node_modules/playwright-core/.local-browsers;;',
+    '  "") if [ "$(uname -s)" = Darwin ]; then pb="$HOME/Library/Caches/ms-playwright"; else pb="${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright"; fi;;',
+    '  *) pb=$PLAYWRIGHT_BROWSERS_PATH;;',
+    'esac',
+    `command -v node >/dev/null 2>&1 || ${fail('원격에 node 가 없어 브라우저 리비전을 읽지 못한다')}`,
+    `for b in ${browsers.map(shq).join(' ')}; do`,
+    `  bd=$(node -e ${shq(BROWSER_DIR_JS)} "$b" <"$pj") || { echo "heavy-slot: playwright-core 의 browsers.json 에서 브라우저 $b 의 리비전을 읽지 못했다" >&2; exit ${SETUP_FAILED}; }`,
+    '  ok=',
+    '  for x in $bd; do [ -d "$pb/$x" ] && ok=1; done',
+    `  [ -n "$ok" ] || { echo "heavy-slot: 원격 브라우저 캐시 $pb 에 "$bd" 가 없다(npx playwright install $b 로 준비한다)" >&2; exit ${SETUP_FAILED}; }`,
+    'done',
+  ]
+}
+
+// Gradle 저장소(워크트리 루트에 gradlew)면 빌드 설정 파일의 경로와 내용으로 만든 sha256, 아니면 null.
+// files 는 보낼 파일 목록(packList)이다. 빌드 설정 파일은 모든 *.gradle, *.gradle.kts, gradle.properties 와
+// gradle/libs.versions.toml, gradle/wrapper/gradle-wrapper.properties 다
+export function gradleHash(worktree: string, files: string[]): string | null {
+  if (!files.includes('gradlew')) return null
+  const picked = files
+    .filter((name) => {
+      const base = basename(name)
+      return base.endsWith('.gradle') || base.endsWith('.gradle.kts') || base === 'gradle.properties' || name === 'gradle/libs.versions.toml' || name === 'gradle/wrapper/gradle-wrapper.properties'
+    })
+    .sort()
+  const hash = createHash('sha256')
+  for (const name of picked) {
+    hash.update(`${name}\0`)
+    try {
+      hash.update(readFileSync(join(worktree, name)))
+    } catch {
+      // 링크가 깨졌거나 폴더면 경로만 넣는다
+    }
+    hash.update('\0')
+  }
+  return hash.digest('hex')
 }
 
 // 원격으로 보낼 명령줄(머리 주석의 "보내는 명령줄"). worktree 는 실체 경로다. 바꿀 수 없으면 reason 을 낸다
@@ -200,7 +317,7 @@ export function remoteArgv(
 export function judge(sshCode: number, started: boolean, exitCode: number | null): RunResult {
   if (exitCode !== null) return { kind: 'result', code: exitCode }
   if (sshCode === SSH_FAILED && !started) return { kind: 'unavailable', reason: '접속하지 못했다(ssh 종료 코드 255)' }
-  if (sshCode === SETUP_FAILED && !started) return { kind: 'unavailable', reason: '원격 준비(임시 폴더, 전송, git 저장소, node 버전, 의존성 설치)가 실패했다(종료 코드 70)' }
+  if (sshCode === SETUP_FAILED && !started) return { kind: 'unavailable', reason: '원격 준비(임시 폴더, 전송, git 저장소, node 버전, 의존성 설치, JDK, Gradle 캐시, 브라우저)가 실패했다(종료 코드 70)' }
   if (started) return { kind: 'unavailable', reason: `검사가 도는 중 연결이 끊겼다(ssh 종료 코드 ${sshCode})` }
   return { kind: 'unavailable', reason: `검사를 시작하지 못했다(ssh 종료 코드 ${sshCode})` }
 }
@@ -274,13 +391,22 @@ export function runRemote(
   guard: (argv: string[]) => string[] = (inner) => inner,
 ): Promise<RunResult> {
   let body: Buffer
+  let files: string[]
   try {
-    body = pack(worktree, packList(worktree))
+    files = packList(worktree)
+    body = pack(worktree, files)
   } catch (e) {
     return Promise.resolve({ kind: 'unavailable', reason: (e as Error).message })
   }
   const nonce = randomBytes(12).toString('hex')
-  const script = remoteScript(argv, nonce, { node: remote.node, lockHash: lockHash(worktree), dir })
+  const script = remoteScript(argv, nonce, {
+    node: remote.node,
+    jdk: remote.jdk,
+    browsers: remote.browsers,
+    lockHash: lockHash(worktree),
+    gradleHash: gradleHash(worktree, files),
+    dir,
+  })
   const marker = `orch-remote: ${nonce} `
   return new Promise((resolve) => {
     const [cmd, ...args] = guard(['ssh', ...SSH_OPTIONS, remote.host, `sh -c ${shq(script)}`])

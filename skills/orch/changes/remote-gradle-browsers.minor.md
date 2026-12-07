@@ -1,0 +1,4 @@
+- 원격 검사가 Gradle 저장소(루트에 `gradlew`)를 다룬다. 빌드 설정 해시별 `GRADLE_USER_HOME` 캐시를 쓰고 14일 쓰지 않은 캐시를 지운다
+- 원격 Gradle 은 데몬을 끄고 JVM 임시 파일을 검사 임시 폴더에 둔다
+- 저장소 설정 `remote.jdk` 와 `remote.browsers` 를 더한다. JDK 주 버전이 다르거나 Playwright 리비전 폴더가 없으면 원격 준비 실패로 맥에서 돈다
+- `orch doctor` 의 `REMOTE-READY` 목록이 JDK, 브라우저 줄과 Gradle 캐시 줄을 낸다

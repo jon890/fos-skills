@@ -132,6 +132,8 @@ worker 가 `worker-ask` 로, 코디네이터가 사용자에게 묻는 결정 �
 | `remote` | `slots` | 양의 정수 | 그 호스트의 동시 실행 상한. 같은 호스트를 쓰는 저장소끼리 값이 다르면 그 호스트 대기열의 등록 가운데 가장 작은 값을 쓴다 |
 | `remote` | `node` | `22` 나 `22.12` 같은 버전 문자열 | 원격 node 버전. 앞자리부터 맞지 않으면 원격 준비 실패로 보고 맥에서 돈다 |
 | `remote` | `secrets` | 환경 변수 이름 문자열 목록 | 원격 검사에 필요한 비밀값의 이름. 값은 보내지 않는다. `orch doctor` 의 준비 목록에만 쓴다 |
+| `remote` | `jdk` | `21` 같은 JDK 주 버전 문자열(양의 정수) | 원격 JDK 주 버전. `JAVA_HOME` 의 java, 없으면 PATH 의 java 의 `-version` 주 버전(`1.8` 은 8)이 다르거나 java 가 없으면 원격 준비 실패로 보고 맥에서 돈다. `orch doctor` 준비 목록에 낸다 |
+| `remote` | `browsers` | `chromium` 같은 Playwright 브라우저 이름 목록(영문 소문자로 시작하고 영문 소문자, 숫자, 하이픈) | 의존성의 `playwright-core/browsers.json` 이 정한 리비전 폴더가 원격 브라우저 캐시에 없으면 원격 준비 실패로 보고 맥에서 돈다. 내려받지 않는다. `orch doctor` 준비 목록에 낸다 |
 | `heavy` | `wait_idle` | 비지 않은 JS 정규식 문자열 목록(빈 목록 허용) | 자리를 잡기 전에, 명령줄이 이 정규식에 맞는 프로세스가 없을 때까지 기다린다. 이미지 빌드처럼 대기열 밖에서 도는 무거운 프로세스가 대상이다 |
 | `review` | `prepare` | bash 명령 문자열. 문자열이 아니면 사용법 오류다 | `launch-worker` 가 지시서에 `리뷰 PR: #<N>` 줄이 있는 리뷰 worker 의 워크트리를 PR head 에 둔 뒤 그 워크트리에서 한 번 돌리는 생성물 준비 명령. 실패해도 worker 는 뜬다. 차례와 환경 변수는 `launch-worker.ts` 머리 주석의 2-1 이 소유한다 |
 | `docker` | `containers`, `images` | 객체 목록. 컨테이너 규칙은 `label` 과 `name` 가운데 하나 이상, 이미지 규칙은 `repository` 와 `keep`(0 이상의 정수, 기본 1)이다. 모르는 키는 설정 오류다 | 정리가 지울 임시 컨테이너와 쌓인 이미지의 규칙. 칸의 뜻은 [마무리 설정 파일](../skills/orch/references/overlay.md#마무리-설정-파일)의 `docker` 행, 판정은 `core/docker.ts` 의 `dockerRules` 가 소유한다 |

@@ -173,5 +173,7 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
     slots: { good: [1, 2, 8], bad: [0, -1, 1.5, '2', null] },
     node: { good: ['22', '22.12', '22.12.0'], bad: ['v22', '22.x', '', 22, null] },
     secrets: { good: [[], ['GH_TOKEN', '_X1']], bad: ['GH_TOKEN', ['1A'], ['A-B'], [1], null] },
+    jdk: { good: ['21', '8', '17'], bad: [21, '1.8', '21.0', 'abc', '0', '', null] },
+    browsers: { good: [[], ['chromium'], ['chromium', 'firefox', 'chromium-headless-shell']], bad: ['chromium', ['Chromium'], ['chromium;rm'], [1], null] },
   },
 }

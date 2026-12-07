@@ -268,6 +268,8 @@ const REMOTE_DOCS: Readonly<Record<string, KeyDoc>> = {
   slots: doc('그 호스트의 동시 실행 상한', value(REMOTE_SLOTS_DEFAULT)),
   node: doc('원격에 필요한 node 버전. 앞자리부터 맞지 않으면 맥에서 돈다', none('버전을 보지 않는다')),
   secrets: doc('원격 검사에 필요한 비밀값의 환경 변수 이름 목록. 값은 보내지 않고 orch doctor 준비 목록에만 쓴다', value([])),
+  jdk: doc('원격에 필요한 JDK 주 버전(21 처럼). 원격 java 의 주 버전이 다르거나 java 가 없으면 맥에서 돈다', none('JDK 버전을 보지 않는다')),
+  browsers: doc('원격에 필요한 Playwright 브라우저 이름 목록. 의존성의 playwright-core 가 정한 리비전이 원격에 없으면 맥에서 돈다', value([])),
 }
 
 const MIGRATIONS_DOCS: Readonly<Record<string, KeyDoc>> = {

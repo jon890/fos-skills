@@ -9,6 +9,10 @@
 //   slots     그 호스트의 동시 실행 상한. 양의 정수, 기본 2
 //   node      원격에 필요한 node 버전. `22` 나 `22.12` 처럼 앞자리부터 맞춘다. 없으면 버전을 보지 않는다
 //   secrets   원격 검사에 필요한 환경 변수 이름 목록. 값은 보내지 않는다. 준비 목록(orch doctor)에만 쓴다
+//   jdk       원격에 필요한 JDK 주 버전(`21` 처럼 숫자 하나). 원격 `java -version` 의 주 버전과 같아야 한다. 없으면 보지 않는다
+//   browsers  원격에 필요한 Playwright 브라우저 이름 목록(`["chromium"]`). 영문 소문자로 시작하고 영문 소문자, 숫자, 하이픈만 쓴다.
+//             의존성 캐시의 playwright-core 가 정한 리비전 폴더가 원격 브라우저 캐시에 있어야 한다. 없으면 보지 않는다
+//   jdk, browsers 는 docs/features/instance-distribution/spec.md REQ9, REQ10 이 더했다.
 //
 // 절이 없거나 빈 객체면 null(원격 실행 꺼짐)이다. 키가 하나라도 있으면 host 와 commands 가 있어야 한다.
 // core 경계: core 안의 상대 모듈만 import 한다.
@@ -16,17 +20,19 @@
 import { ConfigError } from './config.ts'
 
 export type RemoteWhen = 'always' | 'busy'
-export type Remote = { host: string; commands: RegExp[]; when: RemoteWhen; slots: number; node?: string; secrets: string[] }
+export type Remote = { host: string; commands: RegExp[]; when: RemoteWhen; slots: number; node?: string; secrets: string[]; jdk?: string; browsers: string[] }
 
 export const REMOTE_SLOTS_DEFAULT = 2
 export const ALIAS_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/
 const NODE_RE = /^\d+(\.\d+){0,2}$/
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
+const JDK_RE = /^[1-9]\d*$/
+const BROWSER_RE = /^[a-z][a-z0-9-]*$/
 
 // remote 절을 판정한다. 틀리면 ConfigError, 정규식이 틀리면 badRegex 가 만든 오류다
 export function remoteSettings(body: Record<string, unknown>, badRegex: (message: string) => Error = (message) => new ConfigError(message)): Remote | null {
   if (Object.keys(body).length === 0) return null
-  const { host, commands, when, slots, node, secrets } = body
+  const { host, commands, when, slots, node, secrets, jdk, browsers } = body
   if (typeof host !== 'string' || !ALIAS_RE.test(host)) {
     throw new ConfigError('설정 파일의 remote.host 는 ssh 별칭 하나여야 한다(영문이나 숫자로 시작하고 영문, 숫자, 밑줄, 점, 하이픈만 쓴다)')
   }
@@ -50,6 +56,12 @@ export function remoteSettings(body: Record<string, unknown>, badRegex: (message
   if (secrets !== undefined && (!Array.isArray(secrets) || !secrets.every((item) => typeof item === 'string' && ENV_NAME_RE.test(item)))) {
     throw new ConfigError('설정 파일의 remote.secrets 는 환경 변수 이름 문자열의 목록이어야 한다')
   }
+  if (jdk !== undefined && (typeof jdk !== 'string' || !JDK_RE.test(jdk))) {
+    throw new ConfigError('설정 파일의 remote.jdk 는 21 같은 JDK 주 버전 문자열이어야 한다')
+  }
+  if (browsers !== undefined && (!Array.isArray(browsers) || !browsers.every((item) => typeof item === 'string' && BROWSER_RE.test(item)))) {
+    throw new ConfigError('설정 파일의 remote.browsers 는 chromium 같은 Playwright 브라우저 이름 문자열의 목록이어야 한다')
+  }
   return {
     host,
     commands: compiled,
@@ -57,6 +69,8 @@ export function remoteSettings(body: Record<string, unknown>, badRegex: (message
     slots: (slots as number | undefined) ?? REMOTE_SLOTS_DEFAULT,
     ...(node !== undefined ? { node: node as string } : {}),
     secrets: (secrets as string[] | undefined) ?? [],
+    ...(jdk !== undefined ? { jdk: jdk as string } : {}),
+    browsers: [...new Set((browsers as string[] | undefined) ?? [])],
   }
 }
 
