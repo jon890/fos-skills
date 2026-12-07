@@ -1,2 +1,0 @@
-- 다른 저장소의 일은 worker 를 직접 띄우지 않고 그 저장소 메인 세션에 `orch request send` 로 요청한다고 SKILL.md 에 적는다.
-- 결정을 다 닫은 spec 과 technical-design 의 PR 은 사용자 승인을 기다리지 않고 머지한다는 규칙을 `references/feature-loop.md` 에 둔다.
