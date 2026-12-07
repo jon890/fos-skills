@@ -463,6 +463,11 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
   // samples 와 min_samples 의 크기 비교는 짝 규칙이 본다. 키별 검사는 짝 키에 통과하는 값을 채워 부른다
   test_times: Object.fromEntries(TEST_TIMES_KEYS.map((key) => [key, viaConfig('test_times', key, testTimesSettings, TEST_TIMES_DOCS[key], undefined,
     key === 'min_samples' ? { samples: Number.MAX_SAFE_INTEGER } : key === 'samples' ? { min_samples: 1 } : {})])),
+  // 읽는 쪽은 lib/issues.ts 다(docs/features/issue-tracking/design.md 의 "저장소 설정")
+  issues: {
+    enabled: zodCheck(bool, doc('true 면 이 저장소의 새 기능 항목에 GitHub 이슈를 만든다. 켜는 순간의 기능 항목은 빼고 만든다', value(false))),
+    project: zodCheck(z.string().regex(/^[\w.-]+\/[1-9]\d*$/, 'issues.project 는 <owner>/<번호> 꼴이다'), doc('새 이슈를 넣을 GitHub Project. <owner>/<번호>', none('Project 에 넣지 않는다'))),
+  },
   inbox: {
     enabled: zodCheck(bool, doc('false 면 이 저장소 보드의 알림을 끈다', value(true))),
     dooray: zodCheck(inboxAdapter, doc('Dooray 알림 필터(excludeProjects, excludeChannels)', none('필터 없이 모두 보인다'))),
