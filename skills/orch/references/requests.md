@@ -107,12 +107,13 @@ orch request fail <n> --reason "<이유>"
 
 전송 ID가 있는 요청의 직접 완료는 `done <번호> --scope-version <버전> --result-file <JSON>`을 쓴다. 위 표의 결과 객체를 파일에 담고 PR이 없으면 요약을 쓴다. PR이 있으면 마무리가 기록한 머지와 배포 결과를 사용한다. `fail <번호> --reason <이유>`에는 확인한 범위 버전과 결과 파일을 각각 붙일 수 있다. 배포 성공을 확인할 수 없으면 `unknown`을 쓴다. 두 명령에서 `--json`을 주면 전체 JSON 응답을 받는다.
 
-`done`에서 `--scope-version`을 빼면 사용 오류(`REQUEST-USAGE`, 종료 코드 2)다. 완료를 거절하면 종료 코드 3과 아래 코드를 받는다.
+전송 ID가 있는 요청의 `done`에서 `--scope-version`을 빼면 사용 오류(`REQUEST-USAGE`, 종료 코드 2)다. 완료 조건을 충족하지 못하면 종료 코드 3과 아래 코드를 받는다.
 
 | 코드 | 뜻과 할 일 |
 | --- | --- |
 | `REQUEST-SCOPE-VERSION-MISMATCH` | 준 범위 버전이 현재 범위 버전과 다르다. 그 사이 새 범위를 수락했다. `get`으로 `scope_version`을 다시 확인한다 |
 | `REQUEST-SCOPE-NOT-APPLIED` | 현재 범위를 계획에 반영했다고 아직 표시하지 않았다. 반영한 뒤 `mark-scope-applied`를 부르고 다시 끝낸다 |
+| `REQUEST-WORK-REMAINING` | 연결된 PR, 작업자, 단계와 후속 작업을 확인한 결과 완료를 확정할 수 없다. 보드와 PR 마무리 상태를 확인한다 |
 | `REQUEST-RESULT-REQUIRED` | `done`에 결과가 없거나, 결과에 머지된 PR도 요약도 없다 |
 | `REQUEST-RESULT-UNCONFIRMED` | 결과의 PR 목록이나 배포 상태가 마무리가 기록한 근거와 다르다. `done`에서는 배포가 `unknown`이거나, 배포가 필요한 저장소에서 PR이 있는데 배포가 `success`가 아니어도 이 코드다. 확인하지 못했으면 `fail`로 결과와 이유를 남긴다 |
 
