@@ -19,7 +19,7 @@
 //        그 안에 온 검사는 이어받기라 기다리지 않고, 기한이 지나면 잡힌 무게 합으로 낮춘다. 같은 워크트리 규칙으로만 막힌 앞 검사는 맨 앞과 앞 무게에서 뺀다
 // 무게: heavy.weights({ 정규식: 양의 정수 })에 맞는 조각의 가장 큰 값, 없으면 1. 안전 상한을 넘으면 줄이고 경고한다
 //
-// 실행: 명령을 띄우기 전에 PATH 에서 풀어 없으면 127, 실행할 수 없으면 126 을 직접 낸다. macOS 면 `taskpolicy -c utility`(QOS_ARGS)로 감싼다.
+// 실행: 명령을 띄우기 전에 PATH 에서 풀어 없으면 127, 실행할 수 없으면 126 을 직접 낸다. macOS 면 `taskpolicy -c utility`(QOS_ARGS), Linux 면 `nice -n 10`(NICE_ARGS)으로 감싼다.
 //     명령은 perl 지킴이(GUARD)의 자식으로 새 세션에서 돈다. 지킴이는 heavy-slot 이 쥔 fd 3 파이프가 닫히면(heavy-slot 이 KILL 로 죽어도)
 //     그룹에 TERM, 유예 뒤 KILL 을 보낸다. 지킴이는 명령의 종료 코드(신호면 128+번호)로 끝난다
 // 부른 쪽 감시: 등록 뒤 조상 가운데 가장 가까운 에이전트(claude, codex)를, 없으면 orch 진입점(bin/orch.ts)의 부모를 HEAVY_POLL 마다 본다(findWatched).
@@ -553,13 +553,16 @@ function pause(ms: number): Promise<void> {
 }
 
 // 명령을 새 세션(그룹)으로 띄우고 끝날 때까지 기다린다. 표준 입출력은 물려준다.
-// 대기열이 돌리는 명령의 실행 등급(스펙 DECISION6, 설계 DECISION3). macOS 의 taskpolicy 로 붙인다
+// 대기열이 돌리는 명령의 실행 등급(스펙 DECISION6, 설계 DECISION3). macOS 는 taskpolicy, Linux 는 nice 로 붙인다
 export const QOS_ARGS = ['-c', 'utility']
+export const NICE_ARGS = ['-n', '10']
 const TASKPOLICY = '/usr/sbin/taskpolicy'
 
-// darwin 이고 taskpolicy 가 있으면 명령 앞에 붙인다. 순수 함수라 테스트가 플랫폼을 바꿔 본다
-export function launchArgv(argv: string[], platform: NodeJS.Platform, taskpolicy: string | null): string[] {
-  return platform === 'darwin' && taskpolicy ? [taskpolicy, ...QOS_ARGS, ...argv] : argv
+// darwin 이고 taskpolicy 가 있으면, linux 이고 nice 가 있으면 명령 앞에 붙인다. 순수 함수라 테스트가 플랫폼을 바꿔 본다
+export function launchArgv(argv: string[], platform: NodeJS.Platform, taskpolicy: string | null, nice: string | null = null): string[] {
+  if (platform === 'darwin' && taskpolicy) return [taskpolicy, ...QOS_ARGS, ...argv]
+  if (platform === 'linux' && nice) return [nice, ...NICE_ARGS, ...argv]
+  return argv
 }
 
 // 명령 실행 파일을 PATH 에서 푼다. taskpolicy 와 지킴이가 없는 명령을 다른 코드로 내므로 띄우기 전에 heavy-slot 이 본다
@@ -621,7 +624,8 @@ function runChild(argv: string[], env: NodeJS.ProcessEnv, qos = false): Promise<
     process.stderr.write(`heavy-slot: command is not executable: ${argv[0]}\n`)
     return Promise.resolve(126)
   }
-  const target = qos ? launchArgv(argv, process.platform, existsSync(TASKPOLICY) ? TASKPOLICY : null) : argv
+  const nice = process.platform === 'linux' ? resolveCommand('nice', env.PATH) : null
+  const target = qos ? launchArgv(argv, process.platform, existsSync(TASKPOLICY) ? TASKPOLICY : null, nice && 'path' in nice ? nice.path : null) : argv
   const graceSec = String(Math.max(1, Math.ceil(killGraceMs() / 1000)))
   return new Promise((resolve) => {
     const child = spawn('perl', ['-e', GUARD, graceSec, ...target], { stdio: ['inherit', 'inherit', 'inherit', 'pipe'], detached: true, env })

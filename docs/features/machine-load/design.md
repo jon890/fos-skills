@@ -45,7 +45,7 @@
 - 표본: `os.cpus()` 의 코어별 누적 시간 합(user, nice, sys, idle, irq), 시각, 부팅 시각(`Date.now()` 에서 `os.uptime()` 을 뺀 값을 초 단위로 내린 것). `os.cpus()` 는 macOS 커널 집계(host_processor_info)를 읽어 `top` 과 같은 출처다. `ps` 의 %CPU 합은 짧은 프로세스를 세지 않아 쓰지 않는다. 2026-12-06 에 같은 시간대의 `top` 과 비교해 노는 비율이 3~4%p 안에서 맞았다.
 - 저장: `capacity/samples.json` 에 최근 3분 표본을 둔다. 쓰기는 `capacity/lock` 잠금 아래에서 한다(heavy-slot 의 `locked` 를 `lib/flock.ts` 로 옮겨 함께 쓴다). 부팅 시각이 지금과 다른 표본은 버린다.
 - CPU 여유: 가장 새 표본과 60초 이상 앞선 표본 가운데 가장 새 것의 차이로 센다. 그런 표본이 없으면 가장 오래된 표본과 비교하되, 이 짧은 창으로는 닫힘으로만 바꾸고 열림으로는 바꾸지 않는다. 남은 표본이 없으면(부르는 간격이 3분을 넘거나 첫 호출) 잠금 밖에서 5초씩 두 번 재고, 두 측정의 낮은 여유를 60초 창 대신 써서 열림도 판단한다. 상주 루프처럼 몇 분 간격으로만 불러도 한가한 맥이 열리게 하려는 것이다. 이때 `log.jsonl` 줄에 `shortCheck: true` 를 남긴다.
-- 메모리 free: macOS 는 `mem-gate.ts` 가 쓰는 `memory_pressure` 의 free percentage(한 번 0.01초)를 읽는 함수를 내보내 함께 쓴다. macOS 밖(테스트 CI)은 `os.freemem()` 을 `os.totalmem()` 으로 나눠 센다.
+- 메모리 free: macOS 는 `mem-gate.ts` 가 쓰는 `memory_pressure` 의 free percentage(한 번 0.01초)를 읽는 함수를 내보내 함께 쓴다. Linux 는 `/proc/meminfo` 의 `MemAvailable / MemTotal` 과 자기 cgroup 부터 루트까지의 메모리 상한에 남은 비율 가운데 가장 작은 값을 쓴다([여러 인스턴스 설계 DECISION14](../instance-distribution/design.md#결정)). 그 밖의 플랫폼과 `/proc/meminfo` 를 읽지 못한 Linux 는 `os.freemem()` 을 `os.totalmem()` 으로 나눠 센다.
 - 상태: `capacity/state.json` 의 `{ open, changedAt, reason }`. 스펙의 "맥 상태 판단" 규칙으로 바꾼다. 파일이 없거나, 마지막 표본이 2분보다 오래됐으면 닫힘에서 다시 시작한다. 낡은 열림을 이어 가지 않게 하려는 것이다. `reason` 은 닫힌 까닭(`cpu` 나 `memory`)이다.
 - 기준값은 상수로 두고 테스트용 환경 변수(`ORCH_CAPACITY_*`)만 받는다. 사용자가 정한 값이라 설정 키로 열지 않는다.
 - 판단할 때마다 `capacity/log.jsonl` 에 시각, CPU 여유, 메모리 free, 1분 load, 상태를 한 줄 더하고 하루 지난 줄은 지운다. load 는 판단에 쓰지 않고 기준을 다시 정할 근거로만 남긴다.
@@ -75,7 +75,7 @@
   7. 반납할 때 기다리는 등록이 없으면 `capacity` 를 남은 잡힌 무게와 방금 반납한 무게의 합으로 낮추고, 그 자리를 2분(`warmUntil`) 동안 남긴다. 그 안에 온 검사는 이어받기라 기다리지 않는다. 기한이 지나면 잡힌 무게 합으로 낮춘다. 한 worker 가 검사를 차례로 돌릴 때 매번 2분을 기다리지 않으면서, 한가한 동안 높은 허용량이 남아 나중에 한꺼번에 들어가지 않게 한다.
   8. 같은 워크트리 규칙으로만 막힌 앞 검사는 맨 앞과 앞 무게에서 뺀다. 그 검사가 다른 저장소 검사의 늘리기를 막지 않게 한다.
 - 무게: `heavy.weights` 는 `{ "<정규식>": <양의 정수> }` 다. 조각 하나라도 맞으면 그 값들 가운데 가장 큰 값을 쓴다. `slot_max` 보다 크면 `slot_max` 로 줄이고 경고한다.
-- 낮은 등급 실행: 명령 경로를 먼저 풀어 없으면 127, 실행할 수 없으면 126 을 heavy-slot 이 직접 낸다. 그 뒤 `taskpolicy <등급 인자>` 를 앞에 붙여 띄운다. `taskpolicy` 는 없는 명령에 66 을 내기 때문이다. macOS 가 아니거나 `taskpolicy` 가 없으면 붙이지 않는다. 등급 인자는 DECISION3 이 정한다.
+- 낮은 등급 실행: 명령 경로를 먼저 풀어 없으면 127, 실행할 수 없으면 126 을 heavy-slot 이 직접 낸다. 그 뒤 `taskpolicy <등급 인자>` 를 앞에 붙여 띄운다. `taskpolicy` 는 없는 명령에 66 을 내기 때문이다. macOS 가 아니거나 `taskpolicy` 가 없으면 붙이지 않는다. 등급 인자는 DECISION3 이 정한다. Linux 는 `nice` 가 PATH 에 있으면 `nice -n 10` 을 붙인다([여러 인스턴스 설계 DECISION14](../instance-distribution/design.md#결정)).
 - 부른 쪽 감시는 두 겹으로 막는다.
   - 지킴이: 명령을 떼어 낸 세션의 첫 프로세스로 perl 지킴이를 띄우고, 지킴이가 명령을 자식으로 띄운다. 지킴이는 heavy-slot 과 표준 입력 파이프로 이어지고, 파이프가 닫히면(heavy-slot 이 SIGKILL 을 포함해 어떤 이유로든 죽으면) 자기 그룹에 TERM, 유예 뒤 KILL 을 보낸다. 대기열 잠금 도우미의 표준 입력 닫힘 방식과 같다.
   - 조상 감시: 시작할 때 `ps -axo pid=,ppid=,command=` 한 번으로 조상을 따라가 가장 가까운 에이전트 프로세스(실행 파일 이름이 `claude` 나 `codex` 이거나, node 의 첫 인자 경로에 `claude-code` 나 `@openai/codex` 가 든 것)를 적는다. 없으면 orch 진입점(`orch.ts`)과 그 런처 위의 첫 프로세스를 적는다. `HEAVY_POLL` 마다 `process.kill(pid, 0)` 으로 보고, 사라졌으면 지금의 신호 처리와 같은 절차로 명령 그룹을 끄고 반납한 뒤 `heavy-slot: 부른 쪽(<pid>)이 사라져 끝낸다` 를 내고 129 로 끝낸다.
@@ -86,7 +86,7 @@
 | 키 | 값 | 기본 | 뜻 |
 | --- | --- | --- | --- |
 | `capacity.slot_max` | 양의 정수 | 4 | 맥 공용 검사 대기열의 안전 상한(PR1) |
-| `capacity.worker_max` | 양의 정수 | 10 | 맥 전체 worker 안전 상한(PR2) |
+| `capacity.worker_max` | 양의 정수 | 10. 머신 설정 `machine.unattended` 가 참이면 3 | 맥 전체 worker 안전 상한(PR2) |
 | `capacity.open_cpu`, `capacity.close_cpu` | 0 이상 100 이하의 수 | 30, 15 | CPU 여유 열림과 닫힘 기준. 환경 변수, 이 키, 기본값 순서로 읽는다. 닫힘이 열림 이상이면 설정 오류다 |
 | `capacity.grow_interval_sec` | 양의 정수 | 120 | 맥 전체 worker 증원 간격(초) |
 
