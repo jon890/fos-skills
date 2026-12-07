@@ -326,6 +326,7 @@ function answer(action: RequestAction, values: Values, machine: boolean): number
     scopeVersion: version, result: resultFile, deploymentRequired: Boolean(config.deploy_workflow || config.deploy_branch),
   })
   if (!result.ok) {
+    if (result.code === 2) throw new Usage(result.line.split(' ').slice(2).join(' '))
     if (machine) throw new RequestFailure(result.code, result.line.split(' ')[0], result.line, requestId(number))
     out(result.line)
     return result.code

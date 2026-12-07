@@ -321,6 +321,20 @@ test('배포가 미확인인 연동 요청은 성공 대신 결과와 실패 이
   assert.deepEqual(failed.result, result)
 })
 
+test('연동 요청의 done 에서 범위 버전을 빼면 버전 불일치가 아니라 사용 오류(종료 코드 2)로 알리고 요청은 그대로 둔다', () => {
+  assert.equal(machine(sendArgs()).code, 0)
+  const file = join(tmp, 'result.json')
+  writeFileSync(file, JSON.stringify({ merged_prs: [], deployment: 'not_required', summary: '설정 위치를 확인했다' }))
+  const missing = machine(['done', 'R1', '--repo', receiver, '--result-file', file, '--json'])
+  assert.equal(missing.code, 2)
+  assert.equal(missing.value.code, 'REQUEST-USAGE')
+  assert.match(missing.value.reason, /--scope-version/)
+  const text = request(['done', '--id', 'R1', '--repo', receiver, '--result-file', file])
+  assert.equal(text.code, 2, text.lines.join('\n') + text.stderr)
+  assert.match(text.stderr, /--scope-version/)
+  assert.equal(machine(getArgs(['--id', 'R1'])).value.state, 'sent')
+})
+
 test('Run 없는 세션도 요청을 보내고, 답 알림 대신 받는 저장소 요청 목록에서 확인하라고 알린다', () => {
   const r = request(['send', '--to', receiver, '--title', '로그인 고침', '--body', '본문', '--repo', sender])
   assert.equal(r.code, 0, r.lines.join('\n') + r.stderr)
