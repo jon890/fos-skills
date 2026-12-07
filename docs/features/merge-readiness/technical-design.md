@@ -177,6 +177,7 @@ type ReadinessSnapshot = { pr: { number: number; head: string; base: string; dra
 | 11 | 4 | `conflict`, `mergeable` | conflict, mergeable | ready | full | 지금 문구 그대로 | 없음 |
 | 12 | 6 | `evidence` | evidence | ready | full | 지금 문구 그대로 | 없음 |
 | 13 | 8 | `private` | private | ready | full | 지금 문구 그대로 | 없음 |
+| 15 | 15 | `issue-ref` | issue | ready | light | `PR 본문이 닫는 낱말(...)로 이슈 <주소> 를 가리킨다...` 나 `PR 본문에 연결한 이슈 링크가 없다...`([기능 이슈 추적](../issue-tracking/design.md#pr-본문의-이슈-참조)) | `이슈 참조: <문구>` |
 
 - `head` 는 표의 조건이 아니다. HEAD 가 붙은 값이 snapshot 에 들어올 때마다 core 가 먼저 보고, 다르면 조건을 더 보지 않는다. 문구는 `검사 중 HEAD 가 바뀌었다 checked=<8자리> now=<8자리>` 이고 `wait` 는 `HEAD 가 바뀌었다` 다.
 - 리뷰 설정이 없으면 9번은 보지 않는다. 8번은 그때만 걸린다.

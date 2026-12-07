@@ -326,7 +326,7 @@ export const CONDITIONS: readonly Condition[] = [
       if (!prIssue(ctx)) return {}
       const link = value(ctx, 'issueLink') as Facts['issueLink']
       const exempt = link.linkedAt !== null && Date.parse(link.prCreatedAt) < Date.parse(link.linkedAt)
-      return { reasons: prIssueProblems(value(ctx, 'body') ?? '', link.issue, { exempt }).map((text) => reason(this, 'issue-ref', text)) }
+      return { reasons: prIssueProblems(value(ctx, 'body') ?? '', link.issue, { exempt }).map((text) => reason(this, 'issue-ref', text, 'issue', `이슈 참조: ${text}`)) }
     },
   },
   {
