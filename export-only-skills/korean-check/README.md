@@ -92,7 +92,7 @@ ln -sfn "$CHECKOUT"/korean-check/references/korean-style.md ~/.claude/rules/kore
 
 ### 훅 설정
 
-fos-skills 플러그인으로 설치했으면 편집 훅이 이미 걸려 있다. 아래 설정을 더하지 않는다. 함께 걸면 같은 알림이 두 번 온다.
+플러그인에 편집 훅이 들어 있으면 이미 걸려 있다. 아래 설정을 더하지 않는다. 함께 걸면 같은 알림이 두 번 온다.
 
 링크 설치만 쓰면 Claude Code 의 `~/.claude/settings.json` 의 `hooks` 에 아래를 넣는다.
 `korean-style-check.ts --hook` 하나가 금지어와 가독성 검사(낫표, 가운뎃점, 엠대시, 물결표)를 함께 돌린다. 예전처럼 `check-readability.ts --hook` 을 따로 걸면 가독성 발견이 두 번 온다.
