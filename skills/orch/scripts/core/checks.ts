@@ -38,8 +38,11 @@ export function cancelledOnly(failed: readonly CiCheck[]): boolean {
 }
 
 // gh 는 commits(last:1) 의 롤업을 낸다. HEAD 와 같은 응답에서 읽고 도중의 push 는 호출자가 막는다.
-// 같은 워크플로와 이름의 더 늦게 시작한 실행이 확인되면 이전 실행을 뺀다. 시각을 모르면 실패를 숨기지 않는다.
-export function currentChecks(rollup: unknown, head?: string): Record<string, unknown>[] {
+// 같은 워크플로와 이름의 더 새 실행이 확인되면 이전 실행을 뺀다. 시각을 모르면 실패를 숨기지 않는다.
+// runs(headRuns 의 실행 목록)를 주면 새 실행에 밀려 취소된 실행의 체크는 다른 행을 빼지 못한다. 그 실행의 always() 후속 job 은
+// 새 실행의 job 보다 늦게 시작해, 시작 시각만 보면 새 실행의 결과를 빼고 앞 실행의 실패를 남긴다. 그 행은 supersedeCancelled 가 다시 판정한다.
+// 앞 run 을 재실행하면 실행 결론이 새 attempt 의 것이라 cancelled 가 아니고, 시작 시각으로 고른다.
+export function currentChecks(rollup: unknown, head?: string, runs: readonly HeadRun[] = []): Record<string, unknown>[] {
   const rows = (Array.isArray(rollup) ? rollup : []).filter(
     (row): row is Record<string, unknown> => typeof row === 'object' && row !== null && !Array.isArray(row),
   ).filter((row) => !head || !field(row, 'headSha') || field(row, 'headSha') === head)
@@ -58,14 +61,16 @@ export function currentChecks(rollup: unknown, head?: string): Record<string, un
     const value = field(row, 'startedAt') ?? ''
     return value.startsWith('0001-') ? Number.NaN : Date.parse(value)
   }
+  const superseded = (row: Record<string, unknown>): boolean => cancelledRow(row, runs) && newerRuns(row, runs).length > 0
   return rows.filter((row) => !rows.some((newer) =>
     sameSource(row, newer) && !!checkName(row) && checkName(newer) === checkName(row) &&
-    started(newer) > started(row),
+    started(newer) > started(row) && !superseded(newer),
   ))
 }
 
-// 같은 HEAD 의 Actions 워크플로 실행이다. GET repos/<slug>/actions/runs?head_sha=<HEAD> 의 workflow_runs 에서 읽는다
-export type HeadRun = { id: number; workflowId: number; status: string }
+// 같은 HEAD 의 Actions 워크플로 실행이다. GET repos/<slug>/actions/runs?head_sha=<HEAD> 의 workflow_runs 에서 읽는다.
+// conclusion 은 실행의 결론(cancelled 같은 소문자 값)이다. 아직 끝나지 않았으면 null 이고 읽지 않았으면 없다
+export type HeadRun = { id: number; workflowId: number; status: string; conclusion?: string | null }
 type JsonRead = (args: string[], opts?: { cwd?: string; cacheKey?: string; ttlSeconds?: () => number; refresh?: boolean }) =>
   { ok: true; data: unknown } | { ok: false; error: string }
 
@@ -75,10 +80,12 @@ export function actionsIds(url: string | null): { run: number; job: number | nul
   return match ? { run: Number(match[1]), job: match[2] ? Number(match[2]) : null } : null
 }
 
-// 롤업에 취소된 Actions 체크가 있는가. 있을 때만 실행 목록을 읽어 조회를 아낀다
+// 롤업에 취소되거나 실패한 Actions 체크가 있는가. 있을 때만 실행 목록을 읽어 조회를 아낀다.
+// 실패한 체크도 본다. 새 실행에 밀려 취소된 실행의 always() 후속 job 은 CANCELLED 가 아니라 FAILURE 로 끝난다
 export function hasCancelled(rows: unknown): boolean {
   return Array.isArray(rows) && rows.some((row) => typeof row === 'object' && row !== null &&
-    (row as Record<string, unknown>).conclusion === 'CANCELLED' && actionsIds(field(row as Record<string, unknown>, 'detailsUrl')) !== null)
+    FAILED_CONCLUSIONS.includes(field(row as Record<string, unknown>, 'conclusion') ?? '') &&
+    actionsIds(field(row as Record<string, unknown>, 'detailsUrl')) !== null)
 }
 
 // 같은 HEAD 의 워크플로 실행 목록. 읽지 못하면 null 이고 부르는 쪽은 취소를 그대로 실패로 센다
@@ -90,16 +97,29 @@ export function headRuns(read: JsonRead, cwd: string, host: string, slug: string
   if (!Array.isArray(list)) return null
   return list.flatMap((run: Record<string, unknown>) =>
     Number.isSafeInteger(run.id) && Number.isSafeInteger(run.workflow_id)
-      ? [{ id: Number(run.id), workflowId: Number(run.workflow_id), status: typeof run.status === 'string' ? run.status : '' }]
+      ? [{
+        id: Number(run.id), workflowId: Number(run.workflow_id), status: typeof run.status === 'string' ? run.status : '',
+        conclusion: typeof run.conclusion === 'string' ? run.conclusion : null,
+      }]
       : [])
+}
+
+// 이 체크가 속한 실행. Actions 체크가 아니거나 실행 목록에 없으면 undefined 다
+function ownRun(row: Record<string, unknown>, runs: readonly HeadRun[]): HeadRun | undefined {
+  const ids = actionsIds(field(row, 'detailsUrl'))
+  return ids ? runs.find((run) => run.id === ids.run) : undefined
 }
 
 // 이 취소 체크와 같은 워크플로의 더 새 실행. 실행 목록에 자기 run 이 없으면 빈 목록이다
 function newerRuns(row: Record<string, unknown>, runs: readonly HeadRun[]): HeadRun[] {
-  const ids = actionsIds(field(row, 'detailsUrl'))
-  const own = ids ? runs.find((run) => run.id === ids.run) : undefined
+  const own = ownRun(row, runs)
   if (!own) return []
   return runs.filter((run) => run.workflowId === own.workflowId && run.id > own.id)
+}
+
+// 체크 자체가 취소됐거나, 체크가 속한 실행이 취소됐는가. 취소된 실행의 always() 후속 job 은 체크 결론이 FAILURE 라도 실행 결론은 cancelled 다
+function cancelledRow(row: Record<string, unknown>, runs: readonly HeadRun[]): boolean {
+  return field(row, 'conclusion') === 'CANCELLED' || ownRun(row, runs)?.conclusion === 'cancelled'
 }
 
 function seenRunIds(rows: readonly Record<string, unknown>[]): Set<number> {
@@ -115,11 +135,12 @@ function seenRunIds(rows: readonly Record<string, unknown>[]): Set<number> {
 export function rollupMissesCompletedRun(rows: readonly Record<string, unknown>[], runs: readonly HeadRun[]): boolean {
   if (runs.length === 0) return false
   const seen = seenRunIds(rows)
-  return rows.some((row) => field(row, 'conclusion') === 'CANCELLED' &&
+  return rows.some((row) => cancelledRow(row, runs) &&
     newerRuns(row, runs).some((run) => run.status === 'completed' && !seen.has(run.id)))
 }
 
 // 취소된 Actions 체크가 같은 워크플로의 더 새 실행(run id 가 더 큰 실행)에 밀렸으면 실패로 세지 않는다.
+// 실행이 취소됐으면 그 실행의 체크는 결론과 관계없이 같은 판정을 받는다. always() 후속 job 의 FAILURE 도 새 실행 결과로 대신한다.
 // 새 실행은 동시 실행 제한으로 대기하는 동안 체크 행이 아직 없고, `matrix` 체크는 취소되면 이름이 펼쳐지지 않아 이름으로는 짝을 찾지 못한다.
 // 새 실행이 아직 끝나지 않았거나, 끝났는데도 그 체크가 롤업에 없으면 진행 중으로 바꿔 기다린다.
 // 끝났고 그 체크가 롤업에 있을 때만 뺀다. 끝난 상태만 보고 빼면 롤업이 앞선 동안 실패를 놓친다.
@@ -127,7 +148,7 @@ export function supersedeCancelled(rows: readonly Record<string, unknown>[], run
   if (runs.length === 0) return [...rows]
   const seen = seenRunIds(rows)
   return rows.flatMap((row) => {
-    if (field(row, 'conclusion') !== 'CANCELLED') return [row]
+    if (!cancelledRow(row, runs)) return [row]
     const newer = newerRuns(row, runs)
     if (newer.length === 0) return [row]
     const waiting = newer.some((run) => run.status !== 'completed' || !seen.has(run.id))
@@ -179,7 +200,7 @@ export function judgeChecks(rows: readonly Record<string, unknown>[], options: C
 // runs 는 headRuns 의 실행 목록이다. 주면 새 실행에 밀려 취소된 체크를 supersedeCancelled 로 다시 판정한다
 export function ciState(rollup: unknown, required: readonly string[], head?: string, allowNoChecks = false,
   runs: readonly HeadRun[] = []): CiState {
-  const rows = supersedeCancelled(currentChecks(rollup, head), runs)
+  const rows = supersedeCancelled(currentChecks(rollup, head, runs), runs)
   const { state, checks } = judgeChecks(rows, { required, allowNoChecks })
   return { state, checks }
 }
@@ -187,7 +208,7 @@ export function ciState(rollup: unknown, required: readonly string[], head?: str
 // 루프의 최신화는 필수 체크만 본다. 필수 체크 이름이 비면 나타난 체크를 모두 본다.
 export function requiredCiState(rollup: unknown, required: readonly string[], head?: string, allowNoChecks = false,
   runs: readonly HeadRun[] = []): CiState['state'] {
-  const rows = supersedeCancelled(currentChecks(rollup, head), runs)
+  const rows = supersedeCancelled(currentChecks(rollup, head, runs), runs)
   const wanted = new Set(required)
   const selected = wanted.size === 0 ? rows : rows.filter((row) => wanted.has(checkName(row) ?? ''))
   return judgeChecks(selected, { required, allowNoChecks }).state

@@ -1,5 +1,6 @@
 // PR 조회, 이벤트 입력과 큐 차례 기록.
 
+import type { HeadRun } from '../../core/checks.ts'
 import type { FireContext } from '../../lib/events.ts'
 import { baseHead, fetchPrHead } from '../../lib/conflicts.ts'
 import { baseMergesOnly } from '../../lib/feature-evidence.ts'
@@ -44,7 +45,8 @@ export function followedBaseMerge(state: StepState, pr: GatePr): boolean {
 }
 
 // 지금 HEAD 의 체크 롤업. HEAD 가 바뀌면 체크를 해석하기 전에 HeadChanged 를 던져 머지 큐가 다시 시도하게 한다.
-export async function checkRows(stepContext: StepContext, state: StepState, fresh = false): Promise<Record<string, unknown>[] | null> {
+// runs 를 주면 새 실행에 밀려 취소된 실행의 체크가 같은 이름의 다른 행을 빼지 못한다(core/checks.ts 의 currentChecks)
+export async function checkRows(stepContext: StepContext, state: StepState, fresh = false, runs: readonly HeadRun[] = []): Promise<Record<string, unknown>[] | null> {
   const { n, ph } = state.p
   for (let attempt = 1; ; attempt++) {
     const got = checkSnapshot(state.o.repo, n, ph, fresh, state.requiredChecks)
@@ -52,7 +54,7 @@ export async function checkRows(stepContext: StepContext, state: StepState, fres
       const pr = got.data
       if (pr === null) return null
       if (!pr.headRefOid || pr.headRefOid !== ph) throw new HeadChanged(`${n} 검사 중 HEAD 가 바뀌었다 checked=${ph.slice(0, 8)} now=${pr.headRefOid?.slice(0, 8) || '?'}`)
-      return currentChecks(pr.statusCheckRollup, pr.headRefOid)
+      return currentChecks(pr.statusCheckRollup, pr.headRefOid, runs)
     }
     if (attempt >= state.ghRetries) return null
     await nap(stepContext, state.ghRetrySeconds)

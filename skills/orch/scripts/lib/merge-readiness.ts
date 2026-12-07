@@ -235,12 +235,12 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
           const again = checkSnapshot(read.ghRepo ?? target.repo, String(target.number), target.head, true, c.policy.required)
           if (again.ok && again.data) {
             const freshHead = again.data.headRefOid || head
-            rows = currentChecks(again.data.statusCheckRollup, freshHead)
             runs = headRuns(ghJson, read.ghRepo ?? target.repo, target.host, target.slug, freshHead, true) ?? runs
+            rows = currentChecks(again.data.statusCheckRollup, freshHead, runs)
             return { ok: true, value: supersedeCancelled(rows, runs), head: freshHead }
           }
         }
-        return { ok: true, value: runs ? supersedeCancelled(rows, runs) : rows, head }
+        return { ok: true, value: runs ? supersedeCancelled(currentChecks(pr.statusCheckRollup, head, runs), runs) : rows, head }
       }
       if (attempt >= (read.retries ?? 3)) return fail('체크 조회 실패')
       await nap(read, read.retrySeconds ?? 10)

@@ -78,20 +78,88 @@ test('새 실행이 없거나 다른 워크플로의 새 실행뿐이면 취소�
   assert.deepEqual(supersedeCancelled([unknown], newer), [unknown])
 })
 
-test('롤업에 Actions 취소가 있을 때만 실행 목록을 읽는다', () => {
+// 다른 저장소의 PR: 본문 수정과 push 가 겹쳐 같은 HEAD 에서 머지 보류 워크플로가 두 번 돌았고, 앞 실행은 동시 실행 제한으로 취소됐다.
+// 앞 실행의 always() 후속 job 은 체크 결론이 FAILURE 지만 실행 결론은 cancelled 다
+test('취소된 실행의 always() 후속 job 실패는 새 실행이 끝나 롤업에 있으면 뺀다', () => {
+  const HOLD = 435358081
+  // 취소 뒤에 시작한 후속 job 이 새 실행의 job 보다 늦게 시작해, 시작 시각으로 고르면 실패 행이 남는다
+  const rollup = [
+    row('merge-hold', '머지 보류', 'FAILURE', 47642880987, 1, '2026-12-04T07:40:10Z'),
+    row('merge-hold', '머지 보류', 'SUCCESS', 47642880990, 2, '2026-12-04T07:39:50Z'),
+  ]
+  const runs: HeadRun[] = [
+    { id: 47642880987, workflowId: HOLD, status: 'completed', conclusion: 'cancelled' },
+    { id: 47642880990, workflowId: HOLD, status: 'completed', conclusion: 'success' },
+  ]
+  // 실행 목록이 없으면 시작 시각으로 골라 앞 실행의 실패가 남는다
+  assert.equal(ciState(rollup, ['merge-hold'], HEAD).state, 'failed')
+  const judged = ciState(rollup, ['merge-hold'], HEAD, false, runs)
+  assert.equal(judged.state, 'passed')
+  assert.deepEqual(judged.checks.map((check) => check.url), [url(47642880990, 2)])
+})
+
+// PR 리뷰: run 10 과 run 11 이 돈 뒤 run 10 을 재실행했다. 재실행의 실행 결론은 새 attempt 의 것이라 cancelled 가 아니다
+test('앞 run 을 재실행해 실패했으면 run id 가 작아도 그 실패를 숨기지 않는다', () => {
+  const HOLD = 435358081
+  const rollup = [
+    row('merge-hold', '머지 보류', 'FAILURE', 10, 3, '2026-12-04T07:50:00Z'),
+    row('merge-hold', '머지 보류', 'SUCCESS', 11, 2, '2026-12-04T07:39:50Z'),
+  ]
+  const runs: HeadRun[] = [
+    { id: 10, workflowId: HOLD, status: 'completed', conclusion: 'failure' },
+    { id: 11, workflowId: HOLD, status: 'completed', conclusion: 'success' },
+  ]
+  const judged = ciState(rollup, ['merge-hold'], HEAD, false, runs)
+  assert.equal(judged.state, 'failed')
+  assert.deepEqual(judged.checks.map((check) => check.url), [url(10, 3)])
+  // 재실행이 진행 중이면 기다린다
+  const running = [{ ...rollup[0], status: 'IN_PROGRESS', conclusion: null }, rollup[1]]
+  const inProgress: HeadRun[] = [{ ...runs[0], status: 'in_progress', conclusion: null }, runs[1]]
+  assert.equal(ciState(running, ['merge-hold'], HEAD, false, inProgress).state, 'pending')
+})
+
+test('취소된 실행의 후속 job 실패는 새 실행이 아직 끝나지 않았으면 실패 대신 기다린다', () => {
+  const HOLD = 435358081
+  const failure = row('merge-hold', '머지 보류', 'FAILURE', 10, 1)
+  const runs: HeadRun[] = [
+    { id: 10, workflowId: HOLD, status: 'completed', conclusion: 'cancelled' },
+    { id: 11, workflowId: HOLD, status: 'in_progress', conclusion: null },
+  ]
+  assert.equal(rollupMissesCompletedRun([failure], runs), false)
+  const judged = ciState([failure], ['merge-hold'], HEAD, false, runs)
+  assert.equal(judged.state, 'pending')
+  assert.equal(judged.checks[0]?.status, 'QUEUED')
+})
+
+test('실행이 취소되지 않았거나 같은 워크플로의 새 실행이 없으면 후속 job 실패를 그대로 실패로 센다', () => {
+  const HOLD = 435358081
+  const failure = row('merge-hold', '머지 보류', 'FAILURE', 10, 1)
+  // 실행 자체가 failure 로 끝났다. 새 실행이 있어도 코드 실패일 수 있어 빼지 않는다
+  const failedRun: HeadRun[] = [{ id: 10, workflowId: HOLD, status: 'completed', conclusion: 'failure' }, { id: 11, workflowId: HOLD, status: 'completed', conclusion: 'success' }]
+  assert.equal(ciState([failure], ['merge-hold'], HEAD, false, failedRun).state, 'failed')
+  // 실행은 취소됐지만 밀어낸 새 실행이 없다(사람이 취소했거나 장애)
+  const alone: HeadRun[] = [{ id: 10, workflowId: HOLD, status: 'completed', conclusion: 'cancelled' }, { id: 12, workflowId: CI, status: 'completed', conclusion: 'success' }]
+  assert.equal(ciState([failure], ['merge-hold'], HEAD, false, alone).state, 'failed')
+})
+
+test('롤업에 Actions 취소나 실패가 있을 때만 실행 목록을 읽는다', () => {
   assert.equal(hasCancelled([row('unit', 'CI', 'SUCCESS', 1, 1)]), false)
   assert.equal(hasCancelled([{ context: 'ci/legacy', state: 'ERROR', conclusion: 'CANCELLED' }]), false)
   assert.equal(hasCancelled([row('unit', 'CI', 'CANCELLED', 1, 1)]), true)
+  assert.equal(hasCancelled([row('merge-hold', '머지 보류', 'FAILURE', 1, 1)]), true)
   assert.equal(hasCancelled(null), false)
 })
 
-test('실행 목록을 읽어 run, workflow, status 만 남기고 읽지 못하면 null 이다', () => {
+test('실행 목록을 읽어 run, workflow, status, conclusion 만 남기고 읽지 못하면 null 이다', () => {
   const calls: string[][] = []
   const read = (args: string[]) => {
     calls.push(args)
-    return { ok: true as const, data: { workflow_runs: [{ id: 2, workflow_id: 9, status: 'queued', name: 'CI' }, { id: 'x' }] } }
+    return { ok: true as const, data: { workflow_runs: [{ id: 2, workflow_id: 9, status: 'queued', name: 'CI' }, { id: 3, workflow_id: 9, status: 'completed', conclusion: 'cancelled' }, { id: 'x' }] } }
   }
-  assert.deepEqual(headRuns(read, '/repo', 'github.com', 'o/r', HEAD), [{ id: 2, workflowId: 9, status: 'queued' }])
+  assert.deepEqual(headRuns(read, '/repo', 'github.com', 'o/r', HEAD), [
+    { id: 2, workflowId: 9, status: 'queued', conclusion: null },
+    { id: 3, workflowId: 9, status: 'completed', conclusion: 'cancelled' },
+  ])
   assert.deepEqual(calls[0], ['api', '--hostname', 'github.com', `repos/o/r/actions/runs?head_sha=${HEAD}&per_page=100`])
   assert.equal(headRuns(() => ({ ok: false, error: 'boom' }), '/repo', 'github.com', 'o/r', HEAD), null)
   assert.equal(headRuns(() => ({ ok: true, data: {} }), '/repo', 'github.com', 'o/r', HEAD), null)
