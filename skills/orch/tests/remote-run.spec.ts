@@ -7,20 +7,20 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { Queue } from '../scripts/slot/heavy-slot.ts'
-import { judge, remoteArgv, remoteScript } from '../scripts/slot/remote-run.ts'
+import { gradleHash, judge, packList, remoteArgv, remoteScript } from '../scripts/slot/remote-run.ts'
 import { remoteSettings, remoteTarget } from '../scripts/core/remote.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/slot/heavy-slot.ts', import.meta.url))
 const NODE = process.execPath
 const RUN_TESTS_FILES = ['run-tests.ts', 'run-tests-reporter.ts', 'test-select.ts', 'is-main.ts'].map((name) => fileURLToPath(new URL(`../../../scripts/${name}`, import.meta.url)))
-const CLEAR = ['FAKE_REMOTE_PATH', 'HEAVY_SLOT_DIR', 'HEAVY_SLOT_HELD', 'HEAVY_SLOTS', 'HEAVY_EXCLUSIVE', 'HEAVY_POLL', 'HEAVY_IDLE_WAIT', 'HEAVY_STATE_WAIT', 'HEAVY_RAISE_SEC', 'MEM_GATE', 'ORCH_DIR', 'ORCH_MACHINE_DIR', 'ORCH_MACHINE_CONFIG', 'ORCH_CAPACITY_FORCE', 'FAKE_SSH_MODE']
+const CLEAR = ['JAVA_HOME', 'JAVA_TOOL_OPTIONS', 'GRADLE_OPTS', 'GRADLE_USER_HOME', 'PLAYWRIGHT_BROWSERS_PATH', 'FAKE_REMOTE_PATH', 'HEAVY_SLOT_DIR', 'HEAVY_SLOT_HELD', 'HEAVY_SLOTS', 'HEAVY_EXCLUSIVE', 'HEAVY_POLL', 'HEAVY_IDLE_WAIT', 'HEAVY_STATE_WAIT', 'HEAVY_RAISE_SEC', 'MEM_GATE', 'ORCH_DIR', 'ORCH_MACHINE_DIR', 'ORCH_MACHINE_CONFIG', 'ORCH_CAPACITY_FORCE', 'FAKE_SSH_MODE']
 const GIT_ENV = { ...GIT_ISOLATION, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' }
 
 const FAKE_SSH = `#!/bin/sh
@@ -552,5 +552,158 @@ describe('원격 셸과 결과 해석', () => {
     assert.match(body, /'node' 'it'\\''s\.ts'/)
     assert.doesNotMatch(remoteScript(['x'], 'abc', { lockHash: null }), /npm ci|node --version/)
     assert.match(remoteScript(['x'], 'abc', { lockHash: null, dir: "a b/c'd" }), /cd 'a b\/c'\\''d' \|\| exit 70\n/)
+  })
+})
+
+// docs/features/instance-distribution/spec.md REQ9, 설계 design.md "무거운 검사 원격 실행 넓히기(PR1)" 와 DECISION1~3
+describe('Gradle 과 브라우저 검사의 원격 준비', () => {
+  const NODE_DIR = dirname(process.execPath)
+
+  // 가짜 java. java -version 처럼 표준 오류에 버전 줄을 낸다
+  function fakeJava(name: string, version: string): string {
+    const home = join(tmp, name)
+    mkdirSync(join(home, 'bin'), { recursive: true })
+    writeFileSync(join(home, 'bin', 'java'), `#!/bin/sh\necho 'openjdk version "${version}" 2024-01-16' >&2\n`)
+    chmodSync(join(home, 'bin', 'java'), 0o755)
+    return home
+  }
+
+  // 가짜 npm. npm ci 대신 playwright-core/browsers.json 이 든 node_modules 를 만든다
+  function playwrightDeps(revision: string): string {
+    writeFileSync(join(repo, 'package.json'), '{}\n')
+    writeFileSync(join(repo, 'package-lock.json'), `{"lockfileVersion":3,"r":"${revision}"}\n`)
+    const bin = join(tmp, 'remote-npm')
+    mkdirSync(bin, { recursive: true })
+    const json = JSON.stringify({ browsers: [{ name: 'chromium', revision }, { name: 'chromium-headless-shell', revision }] })
+    writeFileSync(join(bin, 'npm'), `#!/bin/sh\nmkdir -p node_modules/playwright-core\nprintf '%s' '${json}' > node_modules/playwright-core/browsers.json\n`)
+    chmodSync(join(bin, 'npm'), 0o755)
+    return `${bin}:${NODE_DIR}:/usr/bin:/bin`
+  }
+
+  function gradleRepo(): void {
+    writeFileSync(join(repo, 'gradlew'), '#!/bin/sh\n')
+    chmodSync(join(repo, 'gradlew'), 0o755)
+    writeFileSync(join(repo, 'build.gradle.kts'), 'plugins { java }\n')
+    check('echo "GUH=$GRADLE_USER_HOME"\necho "GOPTS=$GRADLE_OPTS"\necho "JTO=$JAVA_TOOL_OPTIONS"\necho "TMP=$TMPDIR"\ntest -L "$GRADLE_USER_HOME/gradle.properties" && echo linked\nexit 0')
+  }
+
+  test('JAVA_HOME 의 JDK 주 버전이 remote.jdk 와 같으면 원격에서 돌고, 다르면 원격 준비 실패로 맥에서 돈다', async () => {
+    setConfig({ remote: { ...REMOTE, jdk: '21' } })
+    const ok = await slot(['--', './check.sh'], { JAVA_HOME: fakeJava('jdk21', '21.0.2') })
+    assert.equal(ok.code, 0, ok.stderr)
+    assert.match(ok.stdout, /orch-remote-/)
+    const bad = await slot(['--', './check.sh'], { JAVA_HOME: fakeJava('jdk17', '17.0.9') })
+    assert.equal(bad.code, 0, bad.stderr)
+    assert.equal(bad.stdout.trim(), repo)
+    assert.match(bad.stderr, /원격 JDK 17\.0\.9 가 설정의 remote\.jdk 21 와 다르다/)
+    assert.match(bad.stderr, /안 돼 맥에서 돈다: 원격 준비\(.*JDK/)
+    assert.equal(records().at(-1)?.result, 'unavailable')
+    assert.deepEqual(leftovers(), [])
+  })
+
+  test('JAVA_HOME 이 없으면 PATH 의 java 를 보고, 1.8 형식은 주 버전 8 로 읽는다', async () => {
+    setConfig({ remote: { ...REMOTE, jdk: '8' } })
+    const remotePath = `${join(fakeJava('jdk8', '1.8.0_392'), 'bin')}:/usr/bin:/bin`
+    const got = await slot(['--', './check.sh'], { JAVA_HOME: '', FAKE_REMOTE_PATH: remotePath })
+    assert.equal(got.code, 0, got.stderr)
+    assert.match(got.stdout, /orch-remote-/)
+  })
+
+  test('원격에 java 가 없으면 원격 준비 실패로 맥에서 돈다', async () => {
+    setConfig({ remote: { ...REMOTE, jdk: '21' } })
+    mkdirSync(join(tmp, 'empty-jdk'), { recursive: true })
+    const got = await slot(['--', './check.sh'], { JAVA_HOME: join(tmp, 'empty-jdk') })
+    assert.equal(got.stdout.trim(), repo, got.stderr)
+    assert.match(got.stderr, /원격에 java 가 없다\(JAVA_HOME 이나 PATH\)/)
+  })
+
+  test('의존성의 Playwright 리비전 폴더가 브라우저 캐시에 있으면 원격에서 돌고, 없으면 내려받지 않고 맥에서 돈다', async () => {
+    setConfig({ remote: { ...REMOTE, browsers: ['chromium', 'chromium-headless-shell'] } })
+    const remotePath = playwrightDeps('1148')
+    const cache = join(tmp, 'pw-cache')
+    mkdirSync(join(cache, 'chromium-1148'), { recursive: true })
+    const missing = await slot(['--', './check.sh'], { FAKE_REMOTE_PATH: remotePath, PLAYWRIGHT_BROWSERS_PATH: cache })
+    assert.equal(missing.stdout.trim(), repo, missing.stderr)
+    assert.match(missing.stderr, /원격 브라우저 캐시 .* 에 chromium_headless_shell-1148 가 없다/)
+    mkdirSync(join(cache, 'chromium_headless_shell-1148'), { recursive: true })
+    const ready = await slot(['--', './check.sh'], { FAKE_REMOTE_PATH: remotePath, PLAYWRIGHT_BROWSERS_PATH: cache })
+    assert.equal(ready.code, 0, ready.stderr)
+    assert.match(ready.stdout, /orch-remote-/)
+    assert.deepEqual(leftovers(), [])
+  })
+
+  test('옛 리비전 폴더만 있거나 의존성에 playwright-core 가 없으면 원격 준비 실패다', async () => {
+    setConfig({ remote: { ...REMOTE, browsers: ['chromium'] } })
+    const cache = join(tmp, 'pw-cache')
+    mkdirSync(join(cache, 'chromium-1000'), { recursive: true })
+    const old = await slot(['--', './check.sh'], { FAKE_REMOTE_PATH: playwrightDeps('1148'), PLAYWRIGHT_BROWSERS_PATH: cache })
+    assert.equal(old.stdout.trim(), repo, old.stderr)
+    assert.match(old.stderr, /chromium-1148 가 없다/)
+    rmSync(join(repo, 'package-lock.json'))
+    const noDeps = await slot(['--', './check.sh'], { PLAYWRIGHT_BROWSERS_PATH: cache })
+    assert.equal(noDeps.stdout.trim(), repo, noDeps.stderr)
+    assert.match(noDeps.stderr, /playwright-core 가 없어/)
+  })
+
+  test('Gradle 저장소는 빌드 설정 해시별 GRADLE_USER_HOME, 데몬 끔, 검사 TMPDIR 의 JVM 임시 폴더로 돌고, 원격 계정의 gradle.properties 를 링크한다', async () => {
+    setConfig({ remote: REMOTE })
+    gradleRepo()
+    mkdirSync(join(tmp, 'home', '.gradle'), { recursive: true })
+    writeFileSync(join(tmp, 'home', '.gradle', 'gradle.properties'), 'repoUser=x\n')
+    const got = await slot(['--', './check.sh'], { GRADLE_OPTS: '-Xmx1g', JAVA_TOOL_OPTIONS: '' })
+    assert.equal(got.code, 0, got.stderr)
+    const hash = gradleHash(repo, packList(repo))
+    assert.ok(hash)
+    const guh = join(tmp, 'home', '.cache', 'orch-remote', 'gradle', hash)
+    assert.match(got.stdout, new RegExp(`GUH=${guh}\n`))
+    assert.match(got.stdout, /GOPTS=-Xmx1g -Dorg\.gradle\.daemon=false\n/)
+    const tmpLine = got.stdout.match(/TMP=(.*)\n/)?.[1] ?? ''
+    assert.match(tmpLine, /orch-remote-/)
+    assert.match(got.stdout, new RegExp(`JTO=-Djava\\.io\\.tmpdir=${tmpLine}\n`))
+    assert.match(got.stdout, /linked/)
+    assert.ok(existsSync(join(guh, '.orch-last-used')), '사용 표시를 남긴다')
+    assert.deepEqual(leftovers(), [], '보낸 작업 폴더는 지운다')
+  })
+
+  test('사용 표시가 14일 지난 다른 해시의 Gradle 캐시는 지우고, 최근 것과 표시 없는 폴더는 남긴다', async () => {
+    setConfig({ remote: REMOTE })
+    gradleRepo()
+    const root = join(tmp, 'home', '.cache', 'orch-remote', 'gradle')
+    for (const name of ['old', 'recent', 'nomark']) mkdirSync(join(root, name), { recursive: true })
+    writeFileSync(join(root, 'old', '.orch-last-used'), '')
+    writeFileSync(join(root, 'recent', '.orch-last-used'), '')
+    const old = new Date(Date.now() - 15 * 24 * 3600 * 1000)
+    utimesSync(join(root, 'old', '.orch-last-used'), old, old)
+    const got = await slot(['--', './check.sh'])
+    assert.equal(got.code, 0, got.stderr)
+    assert.equal(existsSync(join(root, 'old')), false)
+    assert.ok(existsSync(join(root, 'recent')))
+    assert.ok(existsSync(join(root, 'nomark')))
+  })
+
+  test('gradleHash 는 gradlew 가 없으면 null 이고, 빌드 설정이 바뀔 때만 바뀐다', () => {
+    const files = ['gradlew', 'build.gradle', 'app/build.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'src/Main.java']
+    for (const name of files) {
+      mkdirSync(dirname(join(repo, name)), { recursive: true })
+      writeFileSync(join(repo, name), `${name}\n`)
+    }
+    assert.equal(gradleHash(repo, files.filter((name) => name !== 'gradlew')), null)
+    const first = gradleHash(repo, files)
+    writeFileSync(join(repo, 'src/Main.java'), 'changed\n')
+    assert.equal(gradleHash(repo, files), first, '소스 변경은 해시를 바꾸지 않는다')
+    for (const name of files.slice(1, -1)) {
+      const before = gradleHash(repo, files)
+      writeFileSync(join(repo, name), 'changed\n')
+      assert.notEqual(gradleHash(repo, files), before, `${name} 변경은 해시를 바꾼다`)
+    }
+  })
+
+  test('jdk, browsers, Gradle 이 없으면 원격 셸에 그 준비를 넣지 않는다', () => {
+    const body = remoteScript(['x'], 'abc', { lockHash: null })
+    assert.doesNotMatch(body, /java|GRADLE_USER_HOME|playwright/)
+    const full = remoteScript(['x'], 'abc', { lockHash: 'f', jdk: '21', browsers: ['chromium'], gradleHash: 'h1' })
+    assert.match(full, /\.cache\/orch-remote\/gradle"\ng="\$gu\/h1"/)
+    assert.match(full, /-mtime \+14 /)
+    assert.ok(full.indexOf('playwright-core') < full.indexOf('orch-remote: %s start'), '준비는 시작 표시 앞에 둔다')
   })
 })
