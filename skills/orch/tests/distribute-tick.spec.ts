@@ -277,6 +277,19 @@ describe('기다린 기능을 다른 인스턴스로 넘긴다', () => {
     enqueue(w.a, 'w1', 'feat-a', 0, { worktree })
     assert.match(tick(w.a, 15).notices[0].text, /^feat-a dirty /)
   })
+
+  test('끝난 worker 가 다른 브랜치의 워크트리에 커밋하지 않은 변경을 남겼으면 넘기지 않는다. 보드는 워크트리를 폴더 이름으로만 적는다', () => {
+    const w = world()
+    const worktree = join(w.root, 'wt-old')
+    gitA(w, w.a.repo, 'worktree', 'add', '-q', '-b', 'feat/old', worktree)
+    writeFileSync(join(worktree, 'dirty.txt'), 'x')
+    setItems(w.a, [{ ...items(w.a)[0], workers: [{ worktree: 'wt-old', branch: 'feat/old', role: 'impl', status: 'done' }] }])
+    enqueue(w.a, 'w1', 'feat-a')
+    const held = tick(w.a, 15)
+    assert.deepEqual(kinds(held), ['DISTRIBUTE-HELD'])
+    assert.match(held.notices[0].text, /^feat-a dirty /)
+    assert.equal(box(w).length, 0)
+  })
 })
 
 describe('분배 설정과 경계', () => {

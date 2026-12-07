@@ -17,7 +17,7 @@
 //   DISTRIBUTE-RESENT <항목> <인계 번호>, DISTRIBUTE-NO-REPLY <항목> <인계 번호> <글>, HANDOFF-RECEIVED/HANDOFF-DONE(인계 명령의 줄 그대로)
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, isAbsolute, join } from 'node:path'
 import { captured, handoffCommit, handoffEnv, Refused, sendHandoff, syncHandoffs, type Env } from '../board/board-handoff.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
 import {
@@ -244,10 +244,28 @@ async function retrySends(env: Env, now: number, notices: Notice[], log: (line: 
 
 type Item = Record<string, unknown>
 
+// 그 기능이 쓴 워크트리에 커밋하지 않은 변경이 있는지. 보드 worker 줄은 워크트리를 폴더 이름으로만 적으므로(lib/board.ts)
+// 저장소의 git 워크트리 목록에서 이름이나 브랜치가 같은 실제 경로를 찾아 본다. 끝난 worker 가 쓴 다른 브랜치의 워크트리도 본다
 function dirty(repo: string, item: Item, waiting: Waiting): boolean {
+  const names = new Set<string>()
+  const branches = new Set<string>()
+  if (typeof item.branch === 'string' && item.branch) branches.add(item.branch)
+  for (const row of boardWorkerRows(item)) {
+    names.add(basename(row.worktree))
+    if (row.branch) branches.add(row.branch)
+  }
+  for (const row of waiting.rows) if (row.worktree) names.add(basename(row.worktree))
   const paths = new Set<string>()
-  for (const row of boardWorkerRows(item)) paths.add(row.worktree)
-  for (const row of waiting.rows) if (row.worktree) paths.add(row.worktree)
+  for (const row of waiting.rows) if (row.worktree && isAbsolute(row.worktree)) paths.add(row.worktree)
+  const listed = git(repo, ['worktree', 'list', '--porcelain'])
+  // 목록을 읽지 못하면 변경이 없다고 볼 근거가 없다
+  if (listed.code !== 0) return names.size > 0 || branches.size > 0
+  for (const block of listed.stdout.split('\n\n')) {
+    const dir = /^worktree (.+)$/m.exec(block)?.[1]
+    if (!dir) continue
+    const branch = /^branch refs\/heads\/(.+)$/m.exec(block)?.[1]
+    if (names.has(basename(dir)) || (branch && branches.has(branch))) paths.add(dir)
+  }
   for (const dir of paths) {
     if (!existsSync(dir)) continue
     const status = git(dir, ['status', '--porcelain'])
