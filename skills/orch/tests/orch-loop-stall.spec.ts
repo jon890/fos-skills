@@ -956,6 +956,7 @@ test('Grok 의 주간 한도 선택창(You hit your weekly limit)도 한도 멈�
   assert.equal(limitedScreen(grok), true)
   assert.equal(structuredScreen({ worker: { stage: 'input_accepted', lastError: 'You hit your weekly limit' } }).limited, true)
   assert.equal(limitedScreen(['you hit the target']), false)
+  assert.equal(limitedScreen(['retry when you hit your rate limit']), false)
 })
 
 test('한도 알림 파일 쓰기가 실패해도 틱은 끝나고 다음 틱에 다시 알린다', () => {
