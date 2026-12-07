@@ -91,11 +91,31 @@ test('취소된 실행의 always() 후속 job 실패는 새 실행이 끝나 롤
     { id: 47642880987, workflowId: HOLD, status: 'completed', conclusion: 'cancelled' },
     { id: 47642880990, workflowId: HOLD, status: 'completed', conclusion: 'success' },
   ]
-  // 같은 이름이면 run id 가 큰 새 실행의 행만 남는다. 실행 목록을 읽지 못해도 같다
-  assert.deepEqual(ciState(rollup, ['merge-hold'], HEAD).checks.map((check) => check.url), [url(47642880990, 2)])
+  // 실행 목록이 없으면 시작 시각으로 골라 앞 실행의 실패가 남는다
+  assert.equal(ciState(rollup, ['merge-hold'], HEAD).state, 'failed')
   const judged = ciState(rollup, ['merge-hold'], HEAD, false, runs)
   assert.equal(judged.state, 'passed')
   assert.deepEqual(judged.checks.map((check) => check.url), [url(47642880990, 2)])
+})
+
+// PR 리뷰: run 10 과 run 11 이 돈 뒤 run 10 을 재실행했다. 재실행의 실행 결론은 새 attempt 의 것이라 cancelled 가 아니다
+test('앞 run 을 재실행해 실패했으면 run id 가 작아도 그 실패를 숨기지 않는다', () => {
+  const HOLD = 435358081
+  const rollup = [
+    row('merge-hold', '머지 보류', 'FAILURE', 10, 3, '2026-12-04T07:50:00Z'),
+    row('merge-hold', '머지 보류', 'SUCCESS', 11, 2, '2026-12-04T07:39:50Z'),
+  ]
+  const runs: HeadRun[] = [
+    { id: 10, workflowId: HOLD, status: 'completed', conclusion: 'failure' },
+    { id: 11, workflowId: HOLD, status: 'completed', conclusion: 'success' },
+  ]
+  const judged = ciState(rollup, ['merge-hold'], HEAD, false, runs)
+  assert.equal(judged.state, 'failed')
+  assert.deepEqual(judged.checks.map((check) => check.url), [url(10, 3)])
+  // 재실행이 진행 중이면 기다린다
+  const running = [{ ...rollup[0], status: 'IN_PROGRESS', conclusion: null }, rollup[1]]
+  const inProgress: HeadRun[] = [{ ...runs[0], status: 'in_progress', conclusion: null }, runs[1]]
+  assert.equal(ciState(running, ['merge-hold'], HEAD, false, inProgress).state, 'pending')
 })
 
 test('취소된 실행의 후속 job 실패는 새 실행이 아직 끝나지 않았으면 실패 대신 기다린다', () => {

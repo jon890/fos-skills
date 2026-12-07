@@ -39,9 +39,10 @@ export function cancelledOnly(failed: readonly CiCheck[]): boolean {
 
 // gh 는 commits(last:1) 의 롤업을 낸다. HEAD 와 같은 응답에서 읽고 도중의 push 는 호출자가 막는다.
 // 같은 워크플로와 이름의 더 새 실행이 확인되면 이전 실행을 뺀다. 시각을 모르면 실패를 숨기지 않는다.
-// 둘 다 Actions 체크이고 run 이 다르면 run id 가 큰 쪽이 새 실행이다. 새 실행에 밀려 취소된 실행의 always() 후속 job 은
-// 새 실행의 job 보다 늦게 시작하므로 시작 시각으로 고르면 앞 실행의 실패가 남는다. 같은 run 의 재실행은 시작 시각으로 고른다.
-export function currentChecks(rollup: unknown, head?: string): Record<string, unknown>[] {
+// runs(headRuns 의 실행 목록)를 주면 새 실행에 밀려 취소된 실행의 체크는 다른 행을 빼지 못한다. 그 실행의 always() 후속 job 은
+// 새 실행의 job 보다 늦게 시작해, 시작 시각만 보면 새 실행의 결과를 빼고 앞 실행의 실패를 남긴다. 그 행은 supersedeCancelled 가 다시 판정한다.
+// 앞 run 을 재실행하면 실행 결론이 새 attempt 의 것이라 cancelled 가 아니고, 시작 시각으로 고른다.
+export function currentChecks(rollup: unknown, head?: string, runs: readonly HeadRun[] = []): Record<string, unknown>[] {
   const rows = (Array.isArray(rollup) ? rollup : []).filter(
     (row): row is Record<string, unknown> => typeof row === 'object' && row !== null && !Array.isArray(row),
   ).filter((row) => !head || !field(row, 'headSha') || field(row, 'headSha') === head)
@@ -60,13 +61,10 @@ export function currentChecks(rollup: unknown, head?: string): Record<string, un
     const value = field(row, 'startedAt') ?? ''
     return value.startsWith('0001-') ? Number.NaN : Date.parse(value)
   }
-  const isNewer = (newer: Record<string, unknown>, row: Record<string, unknown>): boolean => {
-    const left = actionsIds(field(row, 'detailsUrl'))?.run, right = actionsIds(field(newer, 'detailsUrl'))?.run
-    if (left !== undefined && right !== undefined && left !== right) return right > left
-    return started(newer) > started(row)
-  }
+  const superseded = (row: Record<string, unknown>): boolean => cancelledRow(row, runs) && newerRuns(row, runs).length > 0
   return rows.filter((row) => !rows.some((newer) =>
-    sameSource(row, newer) && !!checkName(row) && checkName(newer) === checkName(row) && isNewer(newer, row),
+    sameSource(row, newer) && !!checkName(row) && checkName(newer) === checkName(row) &&
+    started(newer) > started(row) && !superseded(newer),
   ))
 }
 
@@ -202,7 +200,7 @@ export function judgeChecks(rows: readonly Record<string, unknown>[], options: C
 // runs 는 headRuns 의 실행 목록이다. 주면 새 실행에 밀려 취소된 체크를 supersedeCancelled 로 다시 판정한다
 export function ciState(rollup: unknown, required: readonly string[], head?: string, allowNoChecks = false,
   runs: readonly HeadRun[] = []): CiState {
-  const rows = supersedeCancelled(currentChecks(rollup, head), runs)
+  const rows = supersedeCancelled(currentChecks(rollup, head, runs), runs)
   const { state, checks } = judgeChecks(rows, { required, allowNoChecks })
   return { state, checks }
 }
@@ -210,7 +208,7 @@ export function ciState(rollup: unknown, required: readonly string[], head?: str
 // 루프의 최신화는 필수 체크만 본다. 필수 체크 이름이 비면 나타난 체크를 모두 본다.
 export function requiredCiState(rollup: unknown, required: readonly string[], head?: string, allowNoChecks = false,
   runs: readonly HeadRun[] = []): CiState['state'] {
-  const rows = supersedeCancelled(currentChecks(rollup, head), runs)
+  const rows = supersedeCancelled(currentChecks(rollup, head, runs), runs)
   const wanted = new Set(required)
   const selected = wanted.size === 0 ? rows : rows.filter((row) => wanted.has(checkName(row) ?? ''))
   return judgeChecks(selected, { required, allowNoChecks }).state

@@ -53,7 +53,7 @@ export async function queueChecks(stepContext: StepContext, state: StepState, fr
         runs = headRuns(ghJson, state.o.repo, p.apiHost, slug, p.ph, true) ?? runs
       }
     }
-    if (runs) rows = supersedeCancelled(rows, runs)
+    if (runs) rows = supersedeCancelled(await checkRows(stepContext, state, false, runs) ?? rows, runs)
   }
   return judgeChecks(rows, {
     required: state.requiredChecks,
