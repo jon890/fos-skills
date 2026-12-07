@@ -417,7 +417,8 @@ describe('mise 와 스냅샷', () => {
         const trash = join(b.home, '.Trash')
         write(join(trash, 'photo.png'), 'x')
         write(join(trash, '.DS_Store'), 'y')
-        b.fake('du', [duSize(trash, 3), duDirs(trash, [[3, join(trash, 'photo.png')], [0, join(trash, '.DS_Store')], [3, trash]])])
+        // 휴지통 바로 아래 일반 파일의 행은 du -a 를 줄 때만 나온다
+        b.fake('du', [duSize(trash, 3), { args: ['-a', '-d1', trash], stdout: `3\t${join(trash, 'photo.png')}\n0\t${join(trash, '.DS_Store')}\n3\t${trash}\n` }])
       },
     })
     const trash = join(home, '.Trash')
@@ -429,7 +430,8 @@ describe('mise 와 스냅샷', () => {
     assert.equal(data.base, trash)
     assert.deepEqual(data.items.map((i: any) => i.name), ['.DS_Store', 'photo.png'])
     assert.equal(data.items[1].size_bytes, 3 * 1024)
-    assert.equal(data.items[1].mtime_ms, Math.floor(lstatSync(join(trash, 'photo.png')).mtimeMs))
+    const st = lstatSync(join(trash, 'photo.png'), { bigint: true })
+    assert.deepEqual({ dev: data.items[1].dev, ino: data.items[1].ino, mtime_ms: data.items[1].mtime_ms, birthtime_ms: data.items[1].birthtime_ms }, { dev: String(st.dev), ino: String(st.ino), mtime_ms: Number(st.mtimeMs), birthtime_ms: Number(st.birthtimeMs) })
   })
 
   test('--trash-json-out 이 없으면 목록 파일을 쓰지 않는다', () => {

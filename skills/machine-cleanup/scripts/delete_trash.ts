@@ -9,7 +9,7 @@
 // 지우기 직전에 항목마다 다시 확인하고, 하나라도 다르면 남기고 이유를 낸다.
 //   1. 목록의 기준 폴더가 이 맥의 `~/.Trash` 이고, 항목 이름이 그 폴더 바로 아래를 가리킨다(`/` 나 `..` 가 든 이름은 거부)
 //   2. 항목이 아직 있다(없으면 이미 비워진 것이라 건너뛴다)
-//   3. 항목의 수정 시각이 조사 때와 같다(같은 이름으로 다른 것이 다시 들어왔으면 남긴다)
+//   3. 항목의 dev, ino, 수정 시각, 생성 시각이 조사 때와 같다(같은 이름과 수정 시각을 가진 다른 항목이 다시 들어왔어도 남긴다)
 // --apply 가 없으면 아무것도 바꾸지 않고 무엇을 할지만 보인다.
 //
 // 종료 코드: 0 실패 없음, 1 실패가 하나라도 있음, 2 입력 오류.
@@ -19,7 +19,7 @@ import { readArgs, type Entry } from './cli.ts'
 import { isMain, readInput, rjust, rstrip, write } from './io.ts'
 import { pyStrCompare } from './kit/py.ts'
 import { abspath, basename, dirname, expanduser, loadJson, osErrorMessage, osJoin } from './pylike.ts'
-import { entryMtimeMs, humanKb } from './survey_system.ts'
+import { entryId, humanKb } from './survey_system.ts'
 
 const USAGE = `usage: delete_trash.ts [-h] [--apply] trash_json
 `
@@ -61,9 +61,10 @@ export function recheck(item: Json, base: string): string | null {
   if (name === '' || name === '.' || name === '..' || name.includes('/') || name.includes('\0')) return '항목 이름이 휴지통 바로 아래를 가리키지 않는다'
   const path = osJoin(base, name)
   if (dirname(abspath(path)) !== abspath(base)) return '휴지통 바로 아래가 아니다'
-  const mtime = entryMtimeMs(path)
-  if (mtime === null) return '이미 없다'
-  if (mtime !== item.mtime_ms) return '조사 뒤 수정 시각이 바뀌었다(같은 이름으로 다른 항목이 들어왔다)'
+  const id = entryId(path)
+  if (id === null) return '이미 없다'
+  if (id.dev !== item.dev || id.ino !== item.ino) return '조사 때와 다른 항목이다(같은 이름으로 다른 항목이 들어왔다)'
+  if (id.mtime_ms !== item.mtime_ms || id.birthtime_ms !== item.birthtime_ms) return '조사 뒤 항목이 바뀌었다(수정 시각이나 생성 시각이 다르다)'
   return null
 }
 
@@ -98,7 +99,7 @@ export function main(argv: string[]): number {
     items = data.items
     // 삭제 전에 모든 항목을 검사한다. 하나라도 틀리면 아무것도 지우지 않고 입력 오류로 끝낸다
     const finite = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
-    if (typeof base !== 'string' || !Array.isArray(items) || items.some((i) => i === null || typeof i !== 'object' || typeof i.name !== 'string' || !finite(i.mtime_ms) || (i.size_bytes !== undefined && i.size_bytes !== null && !finite(i.size_bytes)))) {
+    if (typeof base !== 'string' || !Array.isArray(items) || items.some((i) => i === null || typeof i !== 'object' || typeof i.name !== 'string' || typeof i.dev !== 'string' || typeof i.ino !== 'string' || !finite(i.mtime_ms) || !finite(i.birthtime_ms) || (i.size_bytes !== undefined && i.size_bytes !== null && !finite(i.size_bytes)))) {
       throw new Error('survey_system.ts --trash-json-out 형식이 아니다')
     }
     const bad = checkBase(base)

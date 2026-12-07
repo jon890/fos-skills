@@ -1,7 +1,7 @@
 // delete_trash 의 명령 경계 테스트. 임시 홈의 .Trash 안 항목만 지운다.
 
 import assert from 'node:assert/strict'
-import { existsSync, lstatSync, mkdirSync, symlinkSync, utimesSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, rmSync, symlinkSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { Sandbox, write } from './helpers.ts'
@@ -10,13 +10,17 @@ function setup() {
   const box = new Sandbox()
   const trash = join(box.home, '.Trash')
   mkdirSync(trash, { recursive: true })
-  const mtime = (path: string) => Math.floor(lstatSync(path).mtimeMs)
+  // 조사 목록의 식별 값. survey_system.ts 가 쓰는 값과 같은 꼴이다
+  const id = (path: string) => {
+    const st = lstatSync(path, { bigint: true })
+    return { dev: String(st.dev), ino: String(st.ino), mtime_ms: Number(st.mtimeMs), birthtime_ms: Number(st.birthtimeMs) }
+  }
   // 휴지통 맨 위 항목 하나(파일)와 조사 목록의 항목
   const file = (name: string, body = 'x') => write(join(trash, name), body)
-  const item = (name: string, size = 1024) => ({ name, size_bytes: size, mtime_ms: mtime(join(trash, name)) })
+  const item = (name: string, size = 1024) => ({ name, size_bytes: size, ...id(join(trash, name)) })
   const input = (items: object[], base = trash) => write(join(box.root, 't.json'), JSON.stringify({ base, items }))
   const run = (items: object[], args: string[] = [], base = trash) => box.run('delete_trash', [input(items, base), ...args])
-  return { box, trash, file, item, input, run, mtime }
+  return { box, trash, file, item, input, run, id }
 }
 
 describe('dry-run 과 --apply', () => {
@@ -66,8 +70,23 @@ describe('지우기 직전 재확인', () => {
     utimesSync(path, later, later)
     const done = run([it], ['--apply'])
     assert.equal(done.code, 0, done.stderr)
-    assert.ok(done.stdout.includes(`[유지]     1K  ${join(trash, 'a.txt')}  조사 뒤 수정 시각이 바뀌었다`), done.stdout)
+    assert.ok(done.stdout.includes(`[유지]     1K  ${join(trash, 'a.txt')}  조사 뒤 항목이 바뀌었다`), done.stdout)
     assert.ok(existsSync(path))
+  })
+
+  test('같은 이름과 수정 시각을 가진 다른 파일이 들어와도 inode 가 다르면 남긴다', () => {
+    const { trash, file, item, run, id } = setup()
+    const path = file('a.txt', 'original')
+    const it = item('a.txt')
+    // 복원한 뒤 같은 이름으로 다른 파일을 넣고 수정 시각을 원본에 맞춘다
+    rmSync(path)
+    file('a.txt', 'another file')
+    utimesSync(path, (it.mtime_ms + 0.5) / 1000, (it.mtime_ms + 0.5) / 1000) // 밀리초 한가운데로 맞춰 반올림 오차를 피한다
+    assert.equal(id(path).mtime_ms, it.mtime_ms, '수정 시각은 같게 맞췄다')
+    const done = run([it], ['--apply'])
+    assert.equal(done.code, 0, done.stderr)
+    assert.ok(done.stdout.includes(`[유지]     1K  ${join(trash, 'a.txt')}  조사 때와 다른 항목이다`), done.stdout)
+    assert.ok(existsSync(path), '승인받지 않은 파일은 지우지 않는다')
   })
 
   test('이미 없는 항목은 유지로 알리고 실패로 세지 않는다', () => {
@@ -82,11 +101,11 @@ describe('지우기 직전 재확인', () => {
   })
 
   test('휴지통 바로 아래가 아닌 이름은 지우지 않고 남긴다', () => {
-    const { box, trash, file, run } = setup()
+    const { box, trash, file, run, id } = setup()
     const outside = write(join(box.home, 'precious.txt'), 'p')
     file('ok.txt')
     for (const name of ['../precious.txt', 'sub/../../precious.txt', '..', '.', '']) {
-      const done = run([{ name, size_bytes: 1, mtime_ms: lstatSync(outside).mtimeMs }], ['--apply'])
+      const done = run([{ name, size_bytes: 1, ...id(outside) }], ['--apply'])
       assert.equal(done.code, 0, `${name}: ${done.stderr}`)
       assert.ok(done.stdout.includes('[유지]'), `${name}: ${done.stdout}`)
       assert.ok(existsSync(outside) && existsSync(trash), name)
@@ -111,7 +130,7 @@ describe('입력 검사', () => {
   test('형식이 틀리면 2 이고 아무것도 지우지 않는다', () => {
     const { box, trash, file, item, run } = setup()
     const path = file('a.txt')
-    const cases: object[][] = [[{ name: 1, mtime_ms: 1 }], [{ name: 'a.txt' }], [item('a.txt'), { name: 'b.txt', mtime_ms: 'x' }]]
+    const cases: object[][] = [[{ name: 1, mtime_ms: 1 }], [{ name: 'a.txt' }], [item('a.txt'), { name: 'b.txt', mtime_ms: 'x' }], [{ ...item('a.txt'), ino: undefined }]]
     for (const items of cases) {
       const done = run(items, ['--apply'])
       assert.equal(done.code, 2, done.stderr)

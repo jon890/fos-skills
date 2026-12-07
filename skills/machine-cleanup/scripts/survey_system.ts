@@ -5,7 +5,7 @@
 // 걸리는 시간: du 때문에 1분에서 5분. 홈 디렉터리가 클수록 오래 걸린다.
 // 종료 코드: 0 조사 완료. 개별 항목이 없거나 실패해도 건너뛰고 0 으로 끝난다.
 //
-// --trash-json-out FILE 은 「로컬 스냅샷과 휴지통」 절이 본 `~/.Trash` 맨 위 항목 목록(이름, 크기, 수정 시각)을 `delete_trash.ts` 입력 형식으로 쓴다.
+// --trash-json-out FILE 은 「로컬 스냅샷과 휴지통」 절이 본 `~/.Trash` 맨 위 항목 목록(이름, 크기, dev, ino, 수정 시각, 생성 시각)을 `delete_trash.ts` 입력 형식으로 쓴다.
 // 승인 뒤에 휴지통에 들어온 항목을 함께 지우지 않도록, 지우는 쪽은 이 목록에 있는 항목만 지운다.
 //
 // 컨테이너 런타임(Docker Desktop, Colima, OrbStack 등)은 런타임마다 context 가 다르므로 `container_runtimes.ts` 가 따로 조사한다.
@@ -419,26 +419,29 @@ export function isOrchCopy(name: string): boolean {
   return name === 'orch-feedback' || name.startsWith('orch-cleanup-') || name.startsWith('orch-study-')
 }
 
-export type TrashItem = { name: string; size_bytes: number | null; mtime_ms: number }
+// dev, ino 는 같은 이름으로 복원하거나 복사한 다른 항목을 가르는 값이다. 수정 시각은 복사본이 원본 값을 그대로 가질 수 있어 항목의 동일성을 보장하지 않는다
+export type EntryId = { dev: string; ino: string; mtime_ms: number; birthtime_ms: number }
+export type TrashItem = { name: string; size_bytes: number | null } & EntryId
 
-// 항목 자체(링크면 링크)의 수정 시각을 밀리초 정수로 돌려준다. 읽지 못하면 null 이다. delete_trash.ts 가 같은 값으로 재확인한다
-export function entryMtimeMs(path: string): number | null {
+// 항목 자체(링크면 링크)의 식별 값을 돌려준다. 읽지 못하면 null 이다. delete_trash.ts 가 같은 값으로 재확인한다
+export function entryId(path: string): EntryId | null {
   try {
-    return Math.floor(lstatSync(path).mtimeMs)
+    const st = lstatSync(path, { bigint: true })
+    return { dev: String(st.dev), ino: String(st.ino), mtime_ms: Number(st.mtimeMs), birthtime_ms: Number(st.birthtimeMs) }
   } catch {
     return null
   }
 }
 
-// 휴지통 맨 위 항목마다 이름, 크기(바이트), 수정 시각을 모은다. 수정 시각을 읽지 못한 항목은 목록에 넣지 않는다
+// 휴지통 맨 위 항목마다 이름, 크기(바이트), 식별 값(dev, ino, 수정 시각, 생성 시각)을 모은다. 식별 값을 읽지 못한 항목은 목록에 넣지 않는다
 export function trashItems(trash: string, names: string[], sizesKb: Map<string, number>): TrashItem[] {
   const items: TrashItem[] = []
   for (const name of names) {
     const path = osJoin(trash, name)
-    const mtime = entryMtimeMs(path)
-    if (mtime === null) continue
+    const id = entryId(path)
+    if (id === null) continue
     const kb = sizesKb.get(path)
-    items.push({ name, size_bytes: kb === undefined ? null : kb * 1024, mtime_ms: mtime })
+    items.push({ name, size_bytes: kb === undefined ? null : kb * 1024, ...id })
   }
   return items
 }
@@ -461,7 +464,8 @@ function surveyTrash(jsonOut?: string): void {
   write(1, `맨 위 항목 ${names.length}개\n`)
   if (jsonOut) {
     const sizes = new Map<string, number>()
-    for (const [kb, p] of duKb(['-d1', trash])) if (p !== trash) sizes.set(p, kb)
+    // -a 가 없으면 휴지통 바로 아래의 일반 파일은 행이 나오지 않아 크기가 빠진다
+    for (const [kb, p] of duKb(['-a', '-d1', trash])) if (p !== trash) sizes.set(p, kb)
     const items = trashItems(trash, names, sizes)
     try {
       writeFileSync(jsonOut, dumpJson({ base: trash, created: new PyFloat(pyTime()), items }))
