@@ -1,3 +1,0 @@
-- 연동 요청의 `done` 에서 `--scope-version` 을 빼면 버전 불일치(3) 대신 사용 오류(`REQUEST-USAGE`, 2)로 알린다.
-- `orch doctor` 의 `OLD-INBOX-FILTER` 안내문을 지운 inbox 스킬 기준 문구 대신 팀 비서가 설정을 읽는 순서로 고친다.
-- `references/requests.md` 에 완료 거절 코드의 뜻과 응답 버전 비교, 재전송 뒤 전달 상태를 적는다.

@@ -1,5 +1,11 @@
 # CHANGELOG: orch
 
+## 0.66.7 (2026-12-07)
+
+- 연동 요청의 `done` 에서 `--scope-version` 을 빼면 버전 불일치(3) 대신 사용 오류(`REQUEST-USAGE`, 2)로 알린다.
+- `orch doctor` 의 `OLD-INBOX-FILTER` 안내문을 지운 inbox 스킬 기준 문구 대신 팀 비서가 설정을 읽는 순서로 고친다.
+- `references/requests.md` 에 완료 거절 코드의 뜻과 응답 버전 비교, 재전송 뒤 전달 상태를 적는다.
+
 ## 0.66.6 (2026-12-07)
 
 - worker 커밋 검사가 대상 저장소의 korean-check 제외 목록에 적은 외부 사본을 막지 않는다. 목록 밖 문서는 그대로 막는다.
