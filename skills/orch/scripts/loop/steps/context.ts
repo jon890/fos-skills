@@ -25,6 +25,7 @@ import type { LoopState } from '../../lib/loop.ts'
 import { movementSettings } from '../../lib/movement.ts'
 import type { MovementSettings } from '../../lib/movement.ts'
 import { DEFAULT_DIGEST_SEC } from '../../lib/notice-digest.ts'
+import { peerPrFilter } from '../pr-ownership.ts'
 import { poll } from '../../lib/questions.ts'
 import { DEFAULT_STALL_ERROR_RETRIES } from '../../lib/stall-retry.ts'
 import { refreshSettings } from '../../lib/refresh.ts'
@@ -143,6 +144,7 @@ export type StepContext = Context & {
   previous: Record<string, unknown>
   // 틱 안에서 한 번만 읽는 워크트리 목록과 Run 마다의 worker 행. CI 감시부터 최신화까지 함께 쓴다
   lookup: Lookup
+  skipPeerPr: ReturnType<typeof peerPrFilter>
   // 질문 확인과 완료 보고가 함께 쓰는 이번 틱의 worker_done 목록.
   completions: Map<string, Record<string, any>[]>
 }
@@ -186,7 +188,7 @@ export function stepContext(config: Context, n: number, kind: StepContext['kind'
   const before = loaded?.errors
   const previous = isObject(before) ? before : {}
   const runs = tickRuns(config)
-  return { ...config, tick: n, kind, runs, primary: runs[0].run, loaded, previous, lookup: { runs, rows: new Map() }, completions: new Map() }
+  return { ...config, tick: n, kind, runs, primary: runs[0].run, loaded, previous, lookup: { runs, rows: new Map() }, skipPeerPr: peerPrFilter(config.repo), completions: new Map() }
 }
 
 export function initialState(): StepState {

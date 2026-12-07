@@ -90,6 +90,7 @@ describe('스크립트 폴더', () => {
       'loop/self-update.ts': 'orch-loop 의 부모가 옛 번들 판정과 다시 뜨기에 쓰는 모듈이다. 직접 실행하지 않는다',
       'loop/takeover.ts': 'orch-loop --start 의 메인 넘겨받기가 쓰는 worker 옮기기 모듈이다. 직접 실행하지 않는다',
       'loop/model-watch.ts': 'orch-loop 부모가 하루 한 번 새 모델과 새 세대를 보는 모듈이다. 직접 실행하지 않는다',
+      'loop/pr-ownership.ts': '충돌 알림과 자동 머지 단계가 같은 PR 담당 판정을 쓰도록 한다. 직접 실행하지 않는다',
       'doctor/codex-version.ts': 'orch-doctor 가 낡은 Codex CLI 를 판정할 때 부르는 모듈이다. 직접 실행하지 않는다',
       'doctor/codex-orca-args.ts': 'orch-doctor 가 Orca 의 Codex 기본 인자를 판정할 때 부르는 모듈이다. 직접 실행하지 않는다',
       'doctor/migrate-board.ts': 'migrate-orch-dir 이 보드와 공유 설정을 옮길 때 부르는 모듈이다. 직접 실행하지 않는다',

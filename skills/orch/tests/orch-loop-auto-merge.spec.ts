@@ -16,12 +16,15 @@ import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { GITHUB_PR_FILES_MAX } from '../scripts/lib/pr-files.ts'
+import { claimBody } from '../scripts/lib/claims.ts'
+import { writeRecord } from '../scripts/lib/handoff-records.ts'
 import { fakeBin } from './fixtures/fake-bin.ts'
 import type { FakeBin, FakeRule } from './fixtures/fake-bin.ts'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
 import { scriptServer } from './fixtures/script-server.ts'
 import { loopRepo } from './fixtures/orch-loop-repo.ts'
 import { queuedNotices } from './fixtures/queued-notices.ts'
+import { POLICY, REPO_CONFIG } from './fixtures/multi-mac.ts'
 import { BOT, BOT_SETTING, receipt } from './fixtures/codex-review.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/loop/orch-loop.ts', import.meta.url))
@@ -342,6 +345,43 @@ function autoMergeState(): Json {
 }
 
 describe('대상 고르기', () => {
+  test('상대 맥 설정이 있으면 띄우거나 맡은 PR 만 자동 머지에 건다', async () => {
+    spec('specs', 'spec-a.md', ['feat-1', 'feat-2', 'feat-3', 'feat-4', 'feat-5'])
+    write(orchFile('peer-boundary.json'), JSON.stringify(REPO_CONFIG))
+    const self = { id: 'local', name: 'local-mac' }
+    const policy = join(tmp, 'machine-policy.json')
+    write(policy, JSON.stringify({ ...POLICY, self }))
+    write(orchFile('state', 'launched-workers', 'ctx_local.json'), JSON.stringify({
+      dispatch: 'ctx_local', worktree: join(tmp, 'local'), branch: 'feat-1',
+    }))
+    write(orchFile('state', 'launched-workers', 'ctx_sent.json'), JSON.stringify({
+      dispatch: 'ctx_sent', worktree: join(tmp, 'sent'), branch: 'feat-4',
+    }))
+    const handoff = {
+      version: 1 as const, issue: 'https://github.com/o/r/issues/10', item: 'item',
+      peer: REPO_CONFIG.peers[0], commit: HEAD_A, summary: '', messages: [], updatedAt: '',
+    }
+    writeRecord(repo, { ...handoff, id: 'ho-20261208000000-in', branch: 'feat-3', role: 'receive', state: 'replied' })
+    writeRecord(repo, { ...handoff, id: 'ho-20261208000001-out', branch: 'feat-4', role: 'send', state: 'done' })
+    write(orchFile('board.json'), JSON.stringify({ items: [
+      { id: 'claimed', status: 'doing', branch: 'feat-5', issue: 'https://github.com/o/r/issues/15' },
+    ] }))
+    const claim = { id: 1, login: 'me', body: claimBody({ kind: 'claim', mac: self.id }, 'me') }
+    github([pr(1), pr(2), pr(3), pr(4), pr(5)], {
+      views: { 5: { body: 'Refs #15' } },
+      extra: [
+        { args: ['api', 'repos/o/r/issues/15/comments'], stdout: JSON.stringify(claim) + '\n' },
+        { args: ['api', 'repos/o/r/collaborators/me/permission'], stdout: 'write\n' },
+        { args: ['pr', 'view', '5', 'createdAt'], stdout: '2026-12-08T00:00:00Z\n' },
+      ],
+    })
+
+    const output = once({ ORCH_MULTI_MAC_POLICY: policy })
+    const args = await queued()
+    assert.deepEqual(args.slice(queueArgs().length).sort(), ['1', '3', '5'], output)
+    assert.deepEqual(output.match(/PEER-PR-SKIP #[0-9]+/g), ['PEER-PR-SKIP #2', 'PEER-PR-SKIP #4'])
+  })
+
   test('체크 없는 PR 은 저장소 설정을 켰을 때 자동 머지 큐에 들어간다', async () => {
     github([pr(1, { statusCheckRollup: [] })], { rules: { stdout: '[]\n' } })
     assert.match(once({}, true), /AUTO-MERGE-WAIT #1 CI pending/)
