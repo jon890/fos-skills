@@ -78,7 +78,6 @@ flowchart TD
 | [`orch`](skills/orch/README.md) | 일을 worker 여럿에게 맡기고 PR 머지와 정리까지 맡길 때 |
 | [`pr-review`](skills/pr-review/README.md) | 남의 PR 에 리뷰를 쓰고 등록할 때 |
 | [`review-fix`](skills/review-fix/README.md) | 내 PR 에 달린 리뷰를 코드에 반영할 때 |
-| [`inbox`](skills/inbox/README.md) | 업무 도구에서 나를 태그한 알림에 답할 때 |
 | [`docs-audit`](skills/docs-audit/README.md) | 저장소 문서가 코드와 맞는지 점검할 때 |
 | [`harness-cleanup`](skills/harness-cleanup/README.md) | CLAUDE.md 와 스킬 같은 에이전트 지침을 정리할 때 |
 | [`machine-cleanup`](skills/machine-cleanup/README.md) | 맥과 홈서버의 디스크와 메모리 상태를 확인하고 오래된 파일, 세션, 브랜치를 정리할 때 |
