@@ -112,14 +112,14 @@ export async function retryLaunchWaits(
     return verdict || current.claimedAt !== undefined ? 'started' : 'failed'
   }
   // 띄운 실행이 자리를 받을 때까지(선점하거나 끝날 때까지) 기다린다
-  const launch = async (row: LaunchWait, running: Promise<Attempt>[]): Promise<Attempt> => {
+  const launch = async (row: LaunchWait, running: Map<string, Promise<Attempt>>): Promise<Attempt> => {
     let done: Attempt | null = null
     const task = (deps.replay ?? replay)(row).then((result) => finish(row, result)).then((attempt) => { done = attempt; return attempt })
     for (;;) {
       if (done !== null) return done
       const current = launchWaits(repo).find((entry) => entry.id === row.id)
       if (current?.claimedAt !== undefined) {
-        running.push(task)
+        running.set(row.id, task)
         return 'started'
       }
       // 실제 타이머로 기다린다. 주입한 sleep 이 바로 끝나면 이 반복이 다른 작업을 굶긴다
@@ -127,7 +127,8 @@ export async function retryLaunchWaits(
     }
   }
   const retry = async () => {
-    const running: Promise<Attempt>[] = []
+    // 이번 틱에 띄워 결과를 기다리는 실행. 항목 id 로 찾는다
+    const running = new Map<string, Promise<Attempt>>()
     const started = (deps.now ?? Date.now)()
     try {
       // 앞 건이 자리를 썼으면 다음 건 전에 증원 간격을 기다린다. 실패는 자리를 쓰지 않아 바로 다음 건을 본다
@@ -137,7 +138,14 @@ export async function retryLaunchWaits(
         // 앞 실행이 끊겨 선점만 남은 항목은 이미 worker 를 띄웠을 수 있다. 자동으로 같은 요청을 다시 실행하지 않는다
         const lost = rows.find((row) => !row.outcome && row.claimedAt !== undefined && !launchClaimActive(row))
         if (lost) {
-          await settle(lost, unknownOutcome)
+          // 이번 틱에 띄운 실행이면 프로세스는 끝났어도 결과 처리가 남았을 수 있다. 그 결과를 기다린다
+          const tracked = running.get(lost.id)
+          if (tracked) {
+            await tracked
+            running.delete(lost.id)
+          } else {
+            await settle(lost, unknownOutcome)
+          }
           continue
         }
         const next = nextLaunchWait(rows)
@@ -159,7 +167,7 @@ export async function retryLaunchWaits(
         pace = attempt === 'started'
       }
     } finally {
-      await Promise.all(running)
+      await Promise.all(running.values())
     }
   }
   try {

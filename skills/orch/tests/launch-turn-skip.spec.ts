@@ -212,3 +212,29 @@ test('30분 대기 알림은 막는 것을 적는다', async () => {
   assert.match(notices[0], new RegExp(`^LAUNCH-WAIT-LONG worker 띄우기 대기 30분 ${a.id} .*\\n막는 것: CPU 여유`))
   assert.match(notices[1], new RegExp(`\\n막는 것: 이 저장소에 먼저 등록한 요청 ${a.id}\\(마지막 이유: CPU 여유`))
 })
+
+test('이번 틱에 띄운 실행은 프로세스가 끝나고 결과 처리가 남았어도 유실로 보지 않고 결과를 알린다', async () => {
+  process.env.ORCH_CAPACITY_FORCE = 'cpu'
+  const a = await admitLaunch(repo, request('a'))
+  const b = await admitLaunch(repo, request('b'))
+  assert.ok('id' in a && 'id' in b)
+  process.env.ORCH_CAPACITY_FORCE = 'open'
+  const notices: string[] = []
+  await retryLaunchWaits(repo, 'run_a', {
+    sleep: async () => {},
+    notify: (_run: string, kind: string, text: string) => { notices.push(`${kind} ${text}`); return { ok: true as const, id: 'sent' } },
+    replay: async (row: LaunchWait) => {
+      if (row.id !== a.id) return { code: 0, stdout: `LAUNCH-QUEUED ${row.id} 맥 전체 worker 상한 1/1`, stderr: '', timedOut: false }
+      // 끝난 프로세스의 선점처럼 남긴다. 결과는 선점을 본 루프가 다음 항목을 보는 동안 늦게 온다
+      await editLaunchWaits(repo, (rows) => {
+        rows[0].claimedAt = Date.now()
+        rows[0].claimedBy = 999_999_999
+        rows[0].claimedIdentity = '끝난 재시도'
+      })
+      await new Promise((resolve) => setTimeout(resolve, 700))
+      return { code: 0, stdout: 'LAUNCHED ctx_a /worktree', stderr: '', timedOut: false }
+    },
+  })
+  assert.ok(notices.some((line) => line.startsWith(`LAUNCH-WAIT-STARTED ${a.id} `)), notices.join('\n'))
+  assert.ok(!notices.some((line) => line.startsWith('LAUNCH-WAIT-UNKNOWN')), notices.join('\n'))
+})
