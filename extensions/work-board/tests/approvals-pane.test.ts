@@ -62,13 +62,15 @@ test('코디네이터만 상태 줄과 주기 조회를 시작한다', async ($,
   expect(h.statuses.length).toBeGreaterThan(0)
   expect(h.timers.length).toBeGreaterThan(0)
   expect(h.calls.some(({ argv }) => argv.includes('run-current'))).toBe(true)
-  const scripts = ['worker-marks.ts', 'github.ts', 'inbox.ts']
+  const scripts = ['worker-marks.ts', 'github.ts', 'feedback-count.ts']
   const missing = () => scripts.filter((script) => !h.calls.some(({ argv }) => argv.some((arg) => arg.endsWith('/' + script))))
   const until = Date.now() + 2000
   while (missing().length > 0 && Date.now() < until) {
     await new Promise((resolve) => setTimeout(resolve, 20))
   }
   expect(missing()).toEqual([])
+  // 두레이 알림은 팀 비서가 맡는다. 주기 조회를 모두 돈 뒤에도 보드는 알림 CLI(inbox.ts)를 부르지 않는다
+  expect(h.calls.filter(({ argv }) => argv.some((arg) => arg.endsWith('/inbox/scripts/inbox.ts')))).toEqual([])
 })
 
 test('worker 는 첫 판정만 하고 보드를 직접 열어도 실시간 조회를 시작하지 않는다', async ($, on) => {

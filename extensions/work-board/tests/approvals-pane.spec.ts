@@ -63,13 +63,12 @@ test('pressToast: 예전 화면의 버튼은 스펙 문구로, 나머지는 이�
   assert.equal(pressToast('코디네이터가 거뒀어요'), '코디네이터가 거뒀어요')
 })
 
-test('statusLine: 「승인 n」 은 알림 다음 결정 필요 앞에 붙고 0 이거나 인자가 없으면 없다', () => {
+test('statusLine: 「승인 n」 은 맨 앞, 결정 필요 앞에 붙고 0 이거나 인자가 없으면 없다', () => {
   const live = { questions: 2, workers: [], prs: null, errors: {} }
-  const inbox = { enabled: true, items: [{ state: 'new' }], fetchedAt: '2026-11-10T00:00:00Z' }
-  const line = statusLine([], live, inbox, null, 3)
-  assert.ok(line.indexOf('알림 1') < line.indexOf('승인 3') && line.indexOf('승인 3') < line.indexOf('결정 필요 2'), line)
-  assert.ok(!statusLine([], live, inbox, null, 0).includes('승인'))
-  assert.equal(statusLine([], live, inbox), statusLine([], live, inbox, null, 0))
+  const line = statusLine([], live, null, 3)
+  assert.ok(line.startsWith('승인 3') && line.indexOf('승인 3') < line.indexOf('결정 필요 2'), line)
+  assert.ok(!statusLine([], live, null, 0).includes('승인'))
+  assert.equal(statusLine([], live), statusLine([], live, null, 0))
 })
 
 test('approvalSelfArgs: 전체 조회가 한 번 성공하기 전에는 live 를 줘도 --live 를 붙이지 않는다', () => {
