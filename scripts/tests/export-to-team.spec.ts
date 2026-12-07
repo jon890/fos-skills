@@ -6,7 +6,7 @@ import { runCommand } from '../../modules/testkit/command.ts'
 import { git, gitEnv } from '../../modules/testkit/git.ts'
 import { tempDir } from '../../modules/testkit/temp.ts'
 import { sharedSkills } from '../export-lists.ts'
-import { EXPORT_RECORD, IMPORT_RECORD } from '../lib/team-skill-content.ts'
+import { EXPORT_RECORD, fileContent, hashSnapshot, IMPORT_RECORD, type Snapshot } from '../lib/team-skill-content.ts'
 import { copyFromRepo, REPO_ROOT } from './boundary.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
@@ -244,6 +244,54 @@ describe('export-to-team 원본과 어긋남', () => {
 })
 
 describe('export-to-team 이 내보내지 않는 파일과 권한', () => {
+  test('원본의 한국어 편집 훅은 팀 사본에 들어가지 않는다', (t) => {
+    const e = setup(t)
+    nestSources(e)
+    const hook = 'export-only-skills/korean-check/hooks/hooks.json'
+    copyFromRepo(e.repo, [hook])
+    publishSource(e)
+
+    const preview = run(e)
+    assert.equal(preview.code, 1, preview.stdout + preview.stderr)
+    assert.doesNotMatch(preview.stdout, /hooks\/hooks\.json/)
+    apply(e)
+
+    assert.ok(existsSync(join(e.team, 'skills/korean-check/NOTE.md')))
+    assert.ok(!existsSync(join(e.team, 'skills/korean-check/hooks')))
+    assert.equal(read(join(e.repo, hook)), read(join(REPO_ROOT, hook)))
+  })
+
+  test('훅을 포함한 기존 갱신 기록으로도 다음 내보내기를 할 수 있다', (t) => {
+    const e = setup(t)
+    nestSources(e)
+    const hook = 'korean-check/hooks/hooks.json'
+    copyFromRepo(e.repo, [`export-only-skills/${hook}`])
+    const sourceCommit = publishSource(e)
+    const teamBase = git(e.team, ['rev-parse', 'HEAD'])
+    const legacy: Snapshot = new Map()
+    for (const [file, content] of [
+      ...sharedNames.map((name) => [`${name}/NOTE.md`, 'committed\n']),
+      [hook, read(join(e.repo, 'export-only-skills', hook))],
+    ]) {
+      write(join(e.team, 'skills', file), content)
+      legacy.set(file, fileContent(file, Buffer.from(content), false))
+    }
+    write(join(e.team, EXPORT_RECORD), JSON.stringify({
+      sourceCommit, teamBase, beforeHash: hashSnapshot(new Map()), afterHash: hashSnapshot(legacy),
+    }))
+    publishTeam(e)
+
+    const reported = run(e, '--team-changes')
+    assert.equal(reported.code, 0, reported.stdout + reported.stderr)
+    const preview = run(e)
+    assert.equal(preview.code, 1, preview.stdout + preview.stderr)
+    assert.ok(preview.stdout.includes(`남음   skills/${hook}`), preview.stdout)
+    apply(e)
+    assert.ok(!existsSync(join(e.team, 'skills', hook)))
+    publishTeam(e)
+    assert.equal(run(e, '--team-changes').code, 0)
+  })
+
   test('개인 자산, 빌드 부산물, 런타임 상태는 내보내지 않는다', (t) => {
     const e = setup(t)
     for (const rel of ['references/work-writing-persona.md', '__pycache__/a.pyc', 'x.pyc', '.omc/s.json', '.orch/s.json', '.DS_Store', 'sub/.git/HEAD']) {

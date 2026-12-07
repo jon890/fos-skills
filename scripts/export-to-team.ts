@@ -98,12 +98,12 @@ function rendered(pairs: Pair[], sourceFile: string, rel: string, raw: Buffer): 
   return Buffer.from(result.join(''), 'utf8')
 }
 
-function walkFiles(base: string): string[] {
+function walkFiles(base: string, side: 'source' | 'team'): string[] {
   const found: string[] = []
   const visit = (dir: string, rel: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const sub = rel ? `${rel}/${entry.name}` : entry.name
-      if (excluded(sub)) continue
+      if (excluded(sub, side)) continue
       if (entry.isDirectory()) visit(join(dir, entry.name), sub)
       else if (entry.isFile()) found.push(sub)
       else throw new ExportError(`스킬에 일반 파일이 아닌 경로가 있다: ${join(base, sub)}`)
@@ -143,7 +143,7 @@ function sourceSnapshot(sha?: string, skill?: string): Snapshot {
     for (const [root, target] of pairs) {
       const dir = join(REPO_DIR, root)
       if (!lstatSync(dir).isDirectory()) throw new ExportError(`원본 스킬 경로가 디렉터리가 아니다: ${root}`)
-      for (const rel of walkFiles(dir)) {
+      for (const rel of walkFiles(dir, 'source')) {
         const path = join(dir, rel)
         const key = `${posix.basename(target)}/${rel}`
         files.set(key, fileContent(key, rendered(pairs, `${root}/${rel}`, rel, readFileSync(path)), Boolean(statSync(path).mode & 0o100)))
@@ -169,7 +169,7 @@ function previewTeam(team: string): Snapshot {
       dir = canonical
     }
     if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) throw new ExportError(`팀 스킬 경로가 디렉터리가 아니다: skills/${name}`)
-    for (const rel of walkFiles(dir)) {
+    for (const rel of walkFiles(dir, 'team')) {
       const path = join(dir, rel)
       const key = `${name}/${rel}`
       files.set(key, fileContent(key, readFileSync(path), Boolean(statSync(path).mode & 0o100)))
