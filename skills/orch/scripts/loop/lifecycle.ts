@@ -661,7 +661,7 @@ async function launch(ctx: Context, entrypoint: string, renew = true, rejoin = f
   return 1
 }
 
-// 루프를 띄운 코디네이터 터미널을 진행 중인 기능이 걸린 상대 인스턴스에 알린다(lib/address-notice.ts). 같은 터미널로는 다시 보내지 않는다.
+// 루프를 띄운 코디네이터 터미널을 진행 중인 기능이 걸린 상대 인스턴스에 알린다(lib/address-notice.ts). 같은 상대에게 같은 터미널로는 다시 보내지 않는다.
 // 사람 없는 인스턴스에서는 다시 떴다는 알림이다. 실패해도 루프 시작은 성공이고, 보내지 못한 상대는 분배 단계가 틱마다 다시 보낸다
 function announceAddress(repo: string): void {
   try {

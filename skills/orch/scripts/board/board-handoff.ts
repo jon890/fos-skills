@@ -32,6 +32,7 @@
 //   그 상대의 회신은 기록에 적힌 코디네이터 주소와 지금 주소가 달라도 받는다. 그 밖의 상대는 지금처럼 터미널 주소로 대조한다.
 // 주소 변경: --sync 는 `[orch 주소 변경]` 메시지도 처리한다. 환경으로 알아보는 상대의 장치에서 왔으면 저장소 경계 설정의 그 상대 coordinator 와
 //   끝나지 않은 인계 기록의 peer.coordinator 를 새 값으로 바꾼다. 머신 정책은 바꾸지 않는다. 보내는 쪽은 lib/address-notice.ts 다.
+//   그 상대의 장치에서 온 인계 요청과 회신도 보낸 터미널이 설정의 주소와 다르면 같은 방법으로 바꾼다(걸린 기능 없이 다시 뜬 상대는 주소 변경을 보내지 않는다).
 // --sync: 코디네이터 Run 의 받은편지함을 읽기만 한다(읽음 처리는 코디네이터의 일반 흐름). 인계 제목의 메시지만 본다.
 //   보낸 쪽은 다른 맥 꼴(`<handle> on <장치 이름>`)이고 handle 이 등록한 상대 코디네이터여야 한다(lib/handoff-records.ts remoteSender).
 //   요청: 저장소, 받는 맥, 보낸 코디네이터, 브랜치 끝을 확인하고 같은 이슈의 항목을 이어 쓰거나 새로 올린 뒤 맡음 댓글을 달고 회신한다.
@@ -526,20 +527,27 @@ function applyAddress(env: Env, subject: string, body: string, from: string, mes
   const peer = peerOfSender(env, sender)
   if (!peer || !env.devices.has(peer.id)) return skip(messageId, `보낸 쪽(${from})이 환경으로 알아보는 상대(머신 정책 match: "environment")가 아니라 주소를 바꾸지 않는다`)
   if (m.from !== peer.id || m.to !== env.selfId) return skip(messageId, '주소 변경의 보낸 맥이나 받는 맥이 등록한 값과 다르다')
-  const before = peer.coordinator
-  if (before === m.coordinator) return 'done'
-  if (!setRepoCoordinator(env.repo, peer.id, m.coordinator)) {
+  if (!adoptAddress(env, peer, m.coordinator)) {
     say(`HANDOFF-WAIT ${messageId} 저장소 경계 설정의 ${peer.id} 주소를 바꾸지 못했다. 다음 --sync 에서 다시 본다`)
     return 'retry'
   }
-  peer.coordinator = m.coordinator
+  return 'done'
+}
+
+// 환경으로 알아보는 상대의 코디네이터 주소를 새 값으로 바꾼다. 저장소 경계 설정과 그 상대의 끝나지 않은 인계 기록을 함께 바꾼다.
+// 같은 값이면 아무것도 하지 않는다. 설정을 쓰지 못하면 false 다
+function adoptAddress(env: Env, peer: Peer, coordinator: string): boolean {
+  const before = peer.coordinator
+  if (before === coordinator) return true
+  if (!setRepoCoordinator(env.repo, peer.id, coordinator)) return false
+  peer.coordinator = coordinator
   for (const record of readRecords(env.repo)) {
-    if (finished(record) || record.peer.id !== peer.id || record.peer.coordinator === m.coordinator) continue
-    record.peer = { ...record.peer, coordinator: m.coordinator }
+    if (finished(record) || record.peer.id !== peer.id || record.peer.coordinator === coordinator) continue
+    record.peer = { ...record.peer, coordinator }
     writeRecord(env.repo, record)
   }
-  say(`HANDOFF-ADDRESS ${peer.id} ${before} ${m.coordinator}`)
-  return 'done'
+  say(`HANDOFF-ADDRESS ${peer.id} ${before} ${coordinator}`)
+  return true
 }
 
 // 되돌림 실패 알림. 이 맥이 넘긴 인계의 상대가 보낸 것만 알린다
@@ -582,6 +590,8 @@ export function syncHandoffs(env: Env, runId: string): number {
         if (!peer) outcome = skip(row.id, `보낸 쪽(${from})이 이 저장소에 등록한 상대 코디네이터가 아니다`)
         else {
           touched.add(m.id)
+          // 환경으로 알아보는 상대가 새 터미널에서 보냈으면 그 주소로 맞춘다. 걸린 기능 없이 다시 뜬 상대는 주소 변경을 보내지 않으므로 여기서 따라간다
+          if (env.devices.has(peer.id) && /^term_[\w-]+$/.test(sender.terminal) && m.from === peer.id && m.to === env.selfId && !adoptAddress(env, peer, sender.terminal)) throw new Error(`저장소 경계 설정의 ${peer.id} 주소를 바꾸지 못했다. 다음 --sync 에서 다시 본다`)
           outcome = m.kind === 'request' ? receiveRequest({ ...env, peer }, m, row.id) : finishSend({ ...env, peer }, m, row.id)
         }
       }

@@ -221,7 +221,7 @@
 //     UNATTENDED                                 머신 설정 machine.unattended 가 참이다. 이 세션의 코디네이터는 references/unattended.md 를 따른다. 종료 코드에는 영향이 없다
 //     UNATTENDED-NO-WORDS <경로>                 사람 없는 인스턴스인데 비공개 낱말 목록이 없다. 되돌림(--return)의 push 와 인계 요약, 이슈 만들기를 하지 않는다. 종료 코드에는 영향이 없다
 //     PEER-DEVICE-UNKNOWN <장치 이름>            이 저장소에 환경으로 알아보는 상대(머신 정책 match: "environment")가 있는데, --run 의 받은편지함에 머신 정책의 어느 상대
-//                                               devices 에도 없는 장치가 보낸 orch 메시지가 있다. 상대의 장치 이름이면 머신 정책의 그 상대 devices 에 적는다. 종료 코드에는 영향이 없다
+//                                               devices 에도 없는 장치가 보낸 orch 메시지가 있다. 터미널 주소로 대조하는 상대가 그 주소에서 보낸 메시지는 세지 않는다. 상대의 장치 이름이면 머신 정책의 그 상대 devices 에 적는다. 종료 코드에는 영향이 없다
 //     DISTRIBUTE-INSTANCE-SKIPPED <id> <이유>    분배 후보에서 뺀 인스턴스. 머신 설정에 없거나, 머신 정책이 이 저장소에 허용하지 않았거나, 저장소 경계 설정에 등록하지 않았다. 종료 코드에는 영향이 없다
 //     PRIVATE-WORDS-MISSING <목록 경로>           공개 저장소인데 비공개 낱말 목록이 없거나 비었다. 다음 줄에 목록 형식이 온다
 //     FEEDBACK-OPEN <개수> <폴더>                 이 저장소 몫 또는 fos-skills 의 core 몫 개선 후보가 있다
@@ -297,7 +297,7 @@ import { missingRowKeys, workerRows, worktreePaths } from '../lib/workers.ts'
 import { orcaJson } from '../lib/orca.ts'
 import { senderOf } from '../core/message-fields.ts'
 import { remoteSender } from '../lib/handoff-records.ts'
-import { environmentPeers, loadMachinePolicy, machinePolicyPath, repoIdentity } from '../lib/multi-mac-policy.ts'
+import { environmentPeers, loadMachinePolicy, loadRepoConfig, machinePolicyPath, repoConfigPath, repoIdentity } from '../lib/multi-mac-policy.ts'
 import { adoptHint } from '../lib/sessions.ts'
 import { heldDispatch, heldSince, isLive, judge, readScreens, screenHandles } from '../lib/worker-state.ts'
 import { emit } from '../lib/output.ts'
@@ -791,7 +791,11 @@ export function unattendedLines(): string[] {
 export function peerDeviceLines(repo: string, runId: string | null): string[] {
   if (!runId) return []
   const policy = loadMachinePolicy()
-  if (!policy.ok || environmentPeers(policy, repoIdentity(repo)).size === 0) return []
+  const byEnvironment = policy.ok ? environmentPeers(policy, repoIdentity(repo)) : new Map<string, string[]>()
+  if (!policy.ok || byEnvironment.size === 0) return []
+  // 터미널 주소로 대조하는 상대는 devices 를 적지 않는다. 그 주소에서 온 메시지는 --sync 가 처리하므로 세지 않는다
+  const config = loadRepoConfig(repoConfigPath(repo))
+  const addressed = new Set(config.ok ? config.value.peers.filter((peer) => !byEnvironment.has(peer.id)).map((peer) => peer.coordinator) : [])
   const inbox = orcaJson<{ messages?: Array<Record<string, unknown>> }>(['orchestration', 'inbox', '--terminal', `run:${runId}`, '--limit', '500'])
   if (!inbox.ok) return []
   const known = new Set(policy.value.peers.flatMap((peer) => peer.devices ?? []))
@@ -799,7 +803,7 @@ export function peerDeviceLines(repo: string, runId: string | null): string[] {
   for (const row of inbox.data.messages ?? []) {
     if (!String(row.subject ?? '').startsWith('[orch ')) continue
     const sender = remoteSender(senderOf(row))
-    if (sender && !known.has(sender.device)) unknown.add(sender.device)
+    if (sender && !known.has(sender.device) && !addressed.has(sender.terminal)) unknown.add(sender.device)
   }
   return [...unknown].flatMap((device) => [
     `PEER-DEVICE-UNKNOWN ${device}`,

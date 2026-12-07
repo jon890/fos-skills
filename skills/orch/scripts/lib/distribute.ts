@@ -450,7 +450,7 @@ export async function distributeTick(repo: string, run: string, deps: Deps = {},
     return notices
   }
   await syncInbox(env, run, notices, log)
-  // 코디네이터 터미널이 바뀌었는데 시작 때 보내지 못한 상대가 있으면 다시 보낸다. 실패 줄은 같은 이유를 틱마다 알리지 않게 기록에만 남긴다
+  // 지금 코디네이터 터미널을 아직 알리지 않은 상대(시작 때 보내지 못했거나 그 뒤에 기능이 걸린 상대)에게 알린다. 실패 줄은 같은 이유를 틱마다 알리지 않게 기록에만 남긴다
   for (const line of notifyAddress(repo, process.env.ORCA_TERMINAL_HANDLE, (url) => issueClosed(repo, url))) {
     log(line)
     if (line.startsWith('ADDRESS-NOTICE ')) notices.push({ kind: 'ADDRESS-NOTICE', text: `${line.slice('ADDRESS-NOTICE '.length)} 이 저장소의 새 코디네이터 터미널을 상대 인스턴스에 알렸다` })

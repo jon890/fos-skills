@@ -430,8 +430,21 @@ describe('환경으로 알아보는 상대와 주소 변경', () => {
     const received = syncB(w, { FAKE_ORCA_SELF: 'term_b_new' })
     ok(received)
     assert.match(String(received.stdout), /^HANDOFF-RECEIVED issue-7 /m, '등록한 주소와 다른 터미널에서 온 요청도 장치가 맞으면 받는다')
+    // 걸린 기능 없이 다시 뜬 상대는 주소 변경을 보내지 않는다. 받은 메시지의 보낸 터미널로 주소를 맞춰 회신이 새 터미널로 간다
+    assert.match(String(received.stdout), /^HANDOFF-ADDRESS env-a term_aaaa term_a_new$/m)
+    assert.equal(peerConfig(w.b).peers?.[0].coordinator, 'term_a_new')
+    assert.equal(rawBox(w).messages.at(-1)!.target, 'term_a_new', '회신은 요청을 보낸 새 터미널로 간다')
     const done = syncA(w)
     assert.match(String(done.stdout), /^HANDOFF-DONE feat-a /m, '기록에 적힌 주소와 다른 터미널의 회신도 받는다')
+    assert.match(String(done.stdout), /^HANDOFF-ADDRESS env-b term_bbbb term_b_new$/m, '회신을 보낸 새 터미널로 상대 주소를 맞춘다')
+  })
+
+  test('터미널 주소로 등록한 상대는 다른 터미널에서 보낸 메시지로 주소를 바꾸지 않는다', () => {
+    const w = world()
+    ok(send(w, { FAKE_ORCA_SELF: 'term_a_new' }))
+    const skipped = syncB(w)
+    assert.match(String(skipped.stdout), /^HANDOFF-SKIP msg_1 /m)
+    assert.equal(peerConfig(w.b).peer?.coordinator, A.coordinator)
   })
 
   test('장치 이름이 머신 정책의 devices 에 없는 메시지는 처리하지 않는다', () => {
@@ -461,6 +474,16 @@ describe('환경으로 알아보는 상대와 주소 변경', () => {
     byEnvironment(known)
     ok(send(known))
     assert.deepEqual(lines(known.b), [], '등록한 장치의 메시지는 알리지 않는다')
+    // 한 저장소에 환경으로 알아보는 상대와 터미널 주소로 대조하는 상대가 함께 있다. 주소로 대조하는 상대는 devices 가 없다
+    const mixed = world()
+    const policy = JSON.parse(readFileSync(mixed.b.env.ORCH_MULTI_MAC_POLICY!, 'utf8'))
+    writeFileSync(mixed.b.env.ORCH_MULTI_MAC_POLICY!, JSON.stringify({
+      ...policy,
+      peers: [...policy.peers, { id: 'env-h', names: ['home'], addresses: [], devices: ['DEVICE-H'] }],
+      repos: [...policy.repos, { repo: 'jon890/fos-skills', peer: 'env-h', match: 'environment' }],
+    }))
+    ok(send(mixed))
+    assert.deepEqual(lines(mixed.b), [], '터미널 주소로 대조하는 상대가 그 주소에서 보낸 메시지는 알리지 않는다')
   })
 
   test('주소 변경 메시지는 저장소 경계 설정과 끝나지 않은 인계 기록의 주소만 바꾸고 머신 정책은 그대로 둔다', () => {
@@ -526,8 +549,21 @@ describe('환경으로 알아보는 상대와 주소 변경', () => {
     assert.match(String(failed.stdout), /^ADDRESS-NOTICE-FAIL env-a /m)
     const retried = notifyAddress(w.b, 'term_b_2')
     assert.equal(String(retried.stdout).trim(), 'ADDRESS-NOTICE env-a term_b_2')
+    assert.equal(String(notifyAddress(w.b, 'term_b_2').stdout), '', '알린 뒤에는 같은 터미널로 다시 보내지 않는다')
     const closed = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', ADDRESS_DRIVER, w.b.repo, 'term_b_3', 'closed'], { cwd: w.b.repo, env: w.b.env, encoding: 'utf8' })
     assert.equal(String(closed.stdout), '', '받은 기능의 이슈가 닫혔으면 알리지 않는다')
+  })
+
+  test('걸린 기능 없이 다시 뜬 뒤에 기능을 넘겨받으면 같은 터미널이어도 그때 새 주소를 알린다', () => {
+    const w = world()
+    byEnvironment(w)
+    assert.equal(String(notifyAddress(w.b, 'term_b_new').stdout), '', '다시 뜬 때에는 걸린 기능이 없어 보내지 않는다')
+    ok(send(w))
+    ok(syncB(w))
+    const later = notifyAddress(w.b, 'term_b_new', { FAKE_ORCA_SELF: 'term_b_new' })
+    assert.equal(String(later.stdout).trim(), 'ADDRESS-NOTICE env-a term_b_new', '터미널은 그대로지만 이 상대에게는 아직 알리지 않았다')
+    assert.equal(String(notifyAddress(w.b, 'term_b_new').stdout), '')
+    assert.match(String(syncA(w).stdout), /^HANDOFF-ADDRESS env-b term_bbbb term_b_new$/m)
   })
 })
 
@@ -585,6 +621,35 @@ describe('넘겨받은 기능을 원래 맥으로 되돌린다', () => {
     const w = handedOver()
     ok(giveBack(w, '--question', 'secretword 계정을 어느 것으로 쓸지 정해야 한다'))
     assert.match(rawBox(w).messages.at(-1)!.body, /---\n사용자 결정이 필요해 되돌린다\. 질문은 홈서버 세션에서 본다\.$/)
+  })
+
+  test('워크트리는 깨끗하고 push 하지 않은 커밋만 있으면 진행 중 커밋 없이 그 커밋을 push 하고 되돌린다', () => {
+    const w = handedOver()
+    const done = spawnSync('git', ['commit', '-q', '--allow-empty', '-m', 'home work'], { cwd: w.wtB, env: w.b.env, encoding: 'utf8' })
+    assert.equal(done.status, 0, done.stderr)
+    const back = giveBack(w)
+    ok(back)
+    assert.doesNotMatch(String(back.stdout), /HANDOFF-WIP/)
+    assert.match(String(back.stdout), /^HANDOFF-SENT issue-7 ho-\S+ mac-a$/m)
+    assert.equal(remoteLog(w), 'home work')
+  })
+
+  test('push 가 거절되면 되돌리지 않고 넘긴 맥에 push 실패를 알리며, 준비 표시는 남긴다', () => {
+    const w = handedOver()
+    // 그 사이 GitHub 브랜치에 다른 커밋이 올라가 이 워크트리의 push 가 거절된다
+    for (const args of [['commit', '-q', '--allow-empty', '-m', 'other'], ['push', '-q', 'origin', 'feat/x']]) {
+      const done = spawnSync('git', args, { cwd: w.worktree, env: w.a.env, encoding: 'utf8' })
+      assert.equal(done.status, 0, done.stderr)
+    }
+    writeFileSync(join(w.wtB, 'half.txt'), '하던 일\n')
+    const back = giveBack(w)
+    assert.equal(back.status, 1)
+    assert.match(String(back.stdout), /^HANDOFF-RETURN-FAILED issue-7 ho-\S+ /m)
+    assert.equal(remoteLog(w), 'other', 'GitHub 브랜치는 그대로다')
+    const notice = rawBox(w).messages.at(-1)!
+    assert.match(notice.subject, /^\[orch 되돌림 실패\] ho-/)
+    assert.match(notice.body, /^reason: push$/m)
+    assert.equal(readRecords(w.b.repo).find((r) => r.role === 'send')?.state, 'preparing')
   })
 
   test('진행 중 변경이 비공개 낱말 검사에 걸리면 push 하지 않고 넘긴 맥에 걸렸다는 사실만 알린다', () => {
