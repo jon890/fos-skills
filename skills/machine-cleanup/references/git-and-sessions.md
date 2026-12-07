@@ -4,7 +4,7 @@
 실행할 목록은 1단계에서 `survey_git.ts --json-out "$SURVEY"` 로 이미 남겼다. 항목마다 `repo`, 브랜치 이름, 끝 커밋 전체 해시 `tip`, 분류 `class` 가 있다.
 텍스트 출력은 사람이 읽는 용도다. 텍스트와 JSON 이 한 번의 조사에서 나오므로 사용자에게 보인 목록과 실행 목록이 같다. 따로 `--json` 으로 다시 돌리면 그 사이 결과가 바뀔 수 있다. 맨 끝 `## 합계` 줄이 저장소 줄(`## 경로`)과 같은 모양이라 줄 단위로 파싱하면 저장소로 잘못 잡힌다.
 
-`$REPO` 는 저장소 경로, `$WT` 는 워크트리 경로, `$BR`, `$BR2` 는 브랜치 이름, `$BASE` 는 조사 JSON 의 `base`, `$SURVEY` 는 조사 JSON 을 저장한 파일, `$PIDS` 는 사용자가 지정한 PID 다.
+`$REPO` 는 저장소 경로, `$WT` 는 워크트리 경로, `$BR`, `$BR2` 는 브랜치 이름(`$REPO2` 는 그 브랜치의 저장소 경로), `$BASE` 는 조사 JSON 의 `base`, `$SURVEY` 는 조사 JSON 을 저장한 파일, `$PIDS` 는 사용자가 지정한 PID 다.
 
 ## 에이전트 세션
 
@@ -62,21 +62,21 @@ git -C "$REPO" worktree remove "$WT"
 ### 워크트리를 지운 뒤 남는 브랜치
 
 워크트리 묶음을 승인받을 때 그 워크트리의 브랜치까지 같은 승인 범위로 묻는다(3단계 질문에 적는다). 브랜치를 따로 승인받으려고 다시 묻지 않는다.
-워크트리를 지운 직후 `survey_git.ts` 를 새 파일 `$SURVEY2` 로 다시 돌리고, 지운 워크트리의 브랜치(1단계 조사의 `브랜치=` 값) 가운데 `삭제 후보(-d)` 로 올라온 것만 `--branch` 로 골라 지운다.
+워크트리를 지운 직후 `survey_git.ts` 를 새 파일 `$SURVEY2` 로 다시 돌리고, 지운 워크트리의 브랜치(1단계 조사의 `브랜치=` 값) 가운데 `삭제 후보(-d)` 로 올라온 것만 `--branch "${REPO}:${BR}"` 로 골라 지운다.
 `삭제 후보(-d)` 는 그 브랜치가 기준 브랜치에 이미 포함된 것이라 원격에 없는 커밋이 0 이다. 다른 분류(`PR 머지됨(-D)`, `PR 확인 필요(-D)`)나 후보에 오르지 않은 이름은 이 승인으로 지우지 않고 아래 「브랜치」 절차로 따로 묻는다.
-`--branch` 를 빼면 워크트리와 상관없는 다른 머지된 브랜치까지 지우므로 승인 범위를 넘는다. 이름은 거듭 줄 수 있다.
+`--branch` 를 빼면 워크트리와 상관없는 다른 머지된 브랜치까지 지우므로 승인 범위를 넘는다. 저장소 경로를 함께 줘서, 다른 저장소에 같은 이름의 머지된 브랜치가 있어도 승인받은 저장소의 것만 지운다. 거듭 줄 수 있다.
 
 ```bash
 node "$SKILL_DIR/scripts/survey_git.ts" --json-out "$SURVEY2"
-node "$SKILL_DIR/scripts/delete_branches.ts" "$SURVEY2" --only merged --branch "$BR" --branch "$BR2"           # dry-run
-node "$SKILL_DIR/scripts/delete_branches.ts" "$SURVEY2" --only merged --branch "$BR" --branch "$BR2" --apply
+node "$SKILL_DIR/scripts/delete_branches.ts" "$SURVEY2" --only merged --branch "${REPO}:${BR}" --branch "${REPO2}:${BR2}"           # dry-run
+node "$SKILL_DIR/scripts/delete_branches.ts" "$SURVEY2" --only merged --branch "${REPO}:${BR}" --branch "${REPO2}:${BR2}" --apply
 ```
 
 ## 브랜치
 
 실행은 `scripts/delete_branches.ts` 가 한다. 입력은 `survey_git.ts --json-out` 으로 저장한 파일이다.
 기본은 dry-run 이라 아무것도 바꾸지 않고, 브랜치마다 무엇을 할지(삭제 예정, 유지와 이유, 건드리지 않음)만 보인다. 사용자 승인 뒤에 `--apply` 를 붙여 돈다.
-`--only` 로 지울 분류를, `--branch` 로 지울 이름을 고른다(이름은 거듭 줄 수 있다). `merged`(삭제 후보 `-d`, 기본)와 `pr-merged`(PR 머지됨 `-D`)가 있고, 승인받은 묶음에 맞춰 고른다.
+`--only` 로 지울 분류를, `--branch REPO:NAME` 으로 지울 저장소와 이름을 고른다(거듭 줄 수 있다). `merged`(삭제 후보 `-d`, 기본)와 `pr-merged`(PR 머지됨 `-D`)가 있고, 승인받은 묶음에 맞춰 고른다.
 브랜치마다 결과를 내고 실패가 하나라도 있으면 종료 코드가 1 이다. 원격 브랜치는 이 스킬에서 지우지 않는다.
 
 ```bash

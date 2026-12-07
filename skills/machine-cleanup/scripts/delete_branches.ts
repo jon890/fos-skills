@@ -2,15 +2,17 @@
 // `survey_git.ts --json` 결과의 로컬 브랜치를 지운다. 기본은 dry-run 이다.
 //
 // 사용법:
-//   delete_branches.ts SURVEY_JSON [--only merged pr-merged ...] [--branch NAME ...] [--apply]
+//   delete_branches.ts SURVEY_JSON [--only merged pr-merged ...] [--branch REPO:NAME ...] [--apply]
 //
 // SURVEY_JSON 은 `survey_git.ts --json` 을 저장한 파일이고, `-` 이면 표준 입력을 읽는다.
 // --only 로 지울 분류를 고른다. 기본은 merged 다.
 //   merged     "삭제 후보(-d)". 브랜치가 이미 없거나 지금 끝 커밋이 조사 JSON 의 tip 과 다르면 `유지` 로 보인다. 같으면 `git branch -d` 를 쓰고, `not fully merged` 로 거절되면
 //              조사 JSON 의 tip 과 `git rev-parse` 가 같고 `merge-base --is-ancestor <브랜치> <base>` 가 0 일 때만 -D 를 쓴다.
 //   pr-merged  "PR 머지됨(-D)". 실행 직전 `git rev-parse` 가 조사 JSON 의 tip 과 같을 때만 -D 를 쓴다.
-// --branch NAME 은 그 이름의 브랜치만 처리한다(거듭 줄 수 있다). 워크트리를 지운 뒤 그 워크트리가 체크아웃했던 브랜치만 같은 승인 범위로 지울 때 쓴다.
-//   조사 JSON 에 없는 이름(아직 다른 워크트리가 체크아웃 중이거나 후보가 아니다)은 `유지` 로 이유와 함께 보인다. 이름이 같은 브랜치는 저장소가 달라도 모두 고른다.
+// --branch REPO:NAME 은 그 저장소의 그 브랜치만 처리한다(거듭 줄 수 있다). 워크트리를 지운 뒤 그 워크트리가 체크아웃했던 브랜치만 같은 승인 범위로 지울 때 쓴다.
+//   REPO 는 조사 JSON 의 `repo` 경로와 같은 저장소 경로다. 브랜치 이름에는 `:` 가 못 들어가므로 마지막 `:` 앞이 저장소, 뒤가 브랜치다.
+//   저장소를 함께 받는 것은 다른 저장소에 같은 이름의 머지된 브랜치가 있어도 승인받지 않은 쪽을 지우지 않기 위해서다.
+//   조사 JSON 에 없는 쌍(아직 다른 워크트리가 체크아웃 중이거나 후보가 아니다)은 `유지` 로 이유와 함께 보인다. 형식이 틀리면 종료 코드 2 다.
 // 그 밖의 분류와 `gh 확인 실패`(pr_state 가 error) 는 건드리지 않는다. 원격 브랜치는 지우지 않는다.
 // --apply 가 없으면 아무것도 바꾸지 않고 무엇을 할지만 보인다.
 //
@@ -19,11 +21,11 @@
 import { readArgs, type Entry } from './cli.ts'
 import { gitRun, isMain, readInput, rstrip, write } from './io.ts'
 import { pyHead, pyStrCompare } from './kit/py.ts'
-import { loadJson } from './pylike.ts'
+import { abspath, loadJson } from './pylike.ts'
 
 const USAGE = `usage: delete_branches.ts [-h]
                           [--only {merged,pr-merged} [{merged,pr-merged} ...]]
-                          [--branch NAME] [--apply]
+                          [--branch REPO:NAME] [--apply]
                           survey_json
 `
 
@@ -37,7 +39,7 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --only {merged,pr-merged} [{merged,pr-merged} ...]
-  --branch NAME         그 이름의 브랜치만 처리한다. 거듭 줄 수 있다
+  --branch REPO:NAME    그 저장소의 그 브랜치만 처리한다. 거듭 줄 수 있다
   --apply
 `
 
@@ -105,19 +107,27 @@ export function processBranch(repo: string, base: string, br: Json, only: string
   return result(repo, name, done.code === 0 ? '삭제' : '실패', done.code === 0 ? '-d 거절 뒤 -D (tip 일치, base 에 포함)' : done.stderr.trim())
 }
 
-// names 가 있으면 그 이름의 브랜치만 처리하고, 조사 JSON 에서 찾지 못한 이름은 `유지` 로 알린다
-export function run(survey: Json[], only: string[], apply: boolean, names?: string[]): Result[] {
+// `REPO:NAME` 을 [저장소, 브랜치] 로 쪼갠다. 마지막 `:` 에서 가른다. 형식이 틀리면 null 이다
+export function parseBranchArg(text: string): [string, string] | null {
+  const at = text.lastIndexOf(':')
+  if (at <= 0 || at === text.length - 1) return null
+  return [text.slice(0, at), text.slice(at + 1)]
+}
+
+// pairs 가 있으면 그 [저장소, 브랜치] 쌍만 처리하고, 조사 JSON 에서 찾지 못한 쌍은 `유지` 로 알린다
+export function run(survey: Json[], only: string[], apply: boolean, pairs?: [string, string][]): Result[] {
   const results: Result[] = []
-  const wanted = names ? new Set(names) : null
+  const key = (repo: string, name: string) => `${abspath(repo)}\0${name}`
+  const wanted = pairs ? new Set(pairs.map(([r, n]) => key(r, n))) : null
   const seen = new Set<string>()
   for (const repo of survey) {
     for (const br of repo.branches) {
-      if (wanted && !wanted.has(br.name)) continue
-      seen.add(br.name)
+      if (wanted && !wanted.has(key(repo.repo, br.name))) continue
+      seen.add(key(repo.repo, br.name))
       results.push(processBranch(repo.repo, repo.base, br, only, apply))
     }
   }
-  if (wanted) for (const name of wanted) if (!seen.has(name)) results.push(result('-', name, '유지', '조사 JSON 에 없다(후보가 아니거나 다른 워크트리가 체크아웃 중이다)'))
+  if (pairs) for (const [r, n] of pairs) if (!seen.has(key(r, n))) results.push(result(r, n, '유지', '조사 JSON 에 없다(후보가 아니거나 다른 워크트리가 체크아웃 중이다)'))
   return results
 }
 
@@ -126,7 +136,13 @@ export function main(argv: string[]): number {
   if (typeof args === 'number') return args
   const only = (args.options.only as string[] | undefined) ?? ['merged']
   const apply = args.options.apply === true
-  const names = args.options.branch as string[] | undefined
+  const branchArgs = args.options.branch as string[] | undefined
+  const pairs = branchArgs?.map((text) => ({ text, pair: parseBranchArg(text) }))
+  const badPair = pairs?.find((p) => p.pair === null)
+  if (badPair) {
+    write(2, `입력 오류: --branch 는 REPO:NAME 꼴이다(저장소 경로, 콜론, 브랜치 이름 순서)(받은 값 ${badPair.text})\n`)
+    return 2
+  }
   let survey: Json[]
   try {
     const loaded = loadJson(readInput(args.positionals.survey_json as string))
@@ -138,7 +154,7 @@ export function main(argv: string[]): number {
   }
 
   write(1, apply ? '## 실행\n' : '## dry-run (변경 없음, 실제 삭제는 --apply)\n')
-  const results = run(survey, only, apply, names)
+  const results = run(survey, only, apply, pairs?.map((p) => p.pair!))
   for (const r of results) write(1, `${rstrip(`[${r.status}] ${r.repo}  ${r.branch}  ${r.detail}`)}\n`)
   const counts = new Map<string, number>()
   for (const r of results) counts.set(r.status, (counts.get(r.status) ?? 0) + 1)

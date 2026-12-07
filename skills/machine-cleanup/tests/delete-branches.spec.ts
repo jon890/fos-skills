@@ -53,17 +53,42 @@ describe('dry-run', () => {
 })
 
 describe('--branch', () => {
-  test('지정한 이름의 브랜치만 처리하고 조사에 없는 이름은 유지로 알린다', () => {
+  test('지정한 저장소와 이름의 브랜치만 처리하고 조사에 없는 쌍은 유지로 알린다', () => {
     const { repo, a, b, br, run, row } = setup()
     repo.git('branch', 'other', a)
     const branches = [br('merged', a, D), br('other', a, D), br('feature', b, D)]
-    const dry = run(branches, ['--branch', 'merged', '--branch', 'ghost'])
+    const dry = run(branches, ['--branch', `${repo.dir}:merged`, '--branch', `${repo.dir}:ghost`])
     assert.equal(dry.code, 0, dry.stderr)
-    assert.equal(dry.stdout, `## dry-run (변경 없음, 실제 삭제는 --apply)\n${row('삭제 예정', 'merged', '-d')}\n[유지] -  ghost  조사 JSON 에 없다(후보가 아니거나 다른 워크트리가 체크아웃 중이다)\n\n## 합계\n   1  삭제 예정\n   1  유지\n`)
-    const done = run(branches, ['--apply', '--branch', 'merged'])
+    assert.equal(dry.stdout, `## dry-run (변경 없음, 실제 삭제는 --apply)\n${row('삭제 예정', 'merged', '-d')}\n${row('유지', 'ghost', '조사 JSON 에 없다(후보가 아니거나 다른 워크트리가 체크아웃 중이다)')}\n\n## 합계\n   1  삭제 예정\n   1  유지\n`)
+    const done = run(branches, ['--apply', '--branch', `${repo.dir}:merged`])
     assert.equal(done.code, 0, done.stderr)
     assert.ok(!repo.has('merged'), '지정한 브랜치는 지운다')
     assert.ok(repo.has('other') && repo.has('feature'), '지정하지 않은 후보는 남는다')
+  })
+
+  test('다른 저장소에 같은 이름의 후보가 있어도 지정하지 않은 저장소는 건드리지 않는다', () => {
+    const { box, repo, a, br } = setup()
+    const second = new Repo(join(box.root, 'repo2'))
+    const a2 = second.commit('A')
+    second.git('branch', 'merged', a2)
+    const file = write(join(box.root, 'two.json'), JSON.stringify([
+      { repo: repo.dir, base: BASE, branches: [br('merged', a, D)] },
+      { repo: second.dir, base: 'main', branches: [br('merged', a2, D)] },
+    ]))
+    const done = box.run('delete_branches', [file, '--apply', '--branch', `${repo.dir}:merged`])
+    assert.equal(done.code, 0, done.stderr)
+    assert.ok(!repo.has('merged'), '지정한 저장소의 브랜치는 지운다')
+    assert.ok(second.has('merged'), '이름이 같아도 지정하지 않은 저장소의 브랜치는 남는다')
+  })
+
+  test('REPO:NAME 꼴이 아니면 2 이고 아무것도 지우지 않는다', () => {
+    const { repo, a, br, run } = setup()
+    for (const value of ['merged', `${repo.dir}:`, ':merged']) {
+      const done = run([br('merged', a, D)], ['--apply', '--branch', value])
+      assert.equal(done.code, 2, `${value}: ${done.stderr}`)
+      assert.ok(done.stderr.includes('REPO:NAME 꼴이다'), done.stderr)
+      assert.ok(repo.has('merged'))
+    }
   })
 
   test('--branch 가 없으면 모든 후보를 처리한다', () => {
