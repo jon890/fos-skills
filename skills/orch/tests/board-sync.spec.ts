@@ -411,7 +411,7 @@ test('같은 Task 가 다른 워크트리로 넘어가 대체된 끊김 줄은 d
   assert.equal((r.board.feature.workers as Json[])[0].status, 'lost')
 })
 
-test('기능 단계 보고를 기다리는 끊김 줄은 워크트리가 없어지고 열린 PR 이 없어도 접지 않는다', () => {
+test('기능 단계 보고를 기다리는 줄과 dispatch 없는 끊김 줄은 워크트리가 없어지고 열린 PR 이 없어도 접지 않고, 접은 줄은 배정 시각을 지킨다', () => {
   const git = (...args: string[]) => {
     const r = spawnSync('git', ['-C', tmp, ...args], { encoding: 'utf8' })
     assert.equal(r.status, 0, r.stderr)
@@ -421,9 +421,15 @@ test('기능 단계 보고를 기다리는 끊김 줄은 워크트리가 없어�
   const r = sync([{ id: 'a', status: 'doing', details: ['1. 남음'], workers: [
     worker('impl', 'gone-feature', 'd1', { status: 'lost', 'feature-report': 'pending', endedAt: '2026-01-01T00:10:00+09:00' }),
     worker('impl', 'gone-plain', 'd2', { status: 'lost', endedAt: '2026-01-01T00:10:00+09:00' }),
+    // dispatch 가 없는 줄은 접으면 배정 시각이 지금으로 덮여 최신 담당 줄로 보이므로 그대로 둔다
+    { ...worker('impl', 'gone-nodispatch', '', { status: 'lost', at: '2025-12-01T00:00:00+09:00', endedAt: '2026-01-01T00:10:00+09:00' }), dispatch: null },
   ] }], ['--open-prs', '[]'])
   assert.equal(r.code, 0, r.result.stderr)
-  assert.deepEqual((r.board.a.workers as Json[]).map((row) => row.status), ['lost', 'done'])
+  const rows = r.board.a.workers as Json[]
+  assert.deepEqual(rows.map((row) => row.status), ['lost', 'done', 'lost'])
+  assert.equal(rows[2].at, '2025-12-01T00:00:00+09:00')
+  // 접은 줄은 배정 시각을 그대로 지킨다
+  assert.equal(rows[1].at, '2026-01-01')
 })
 
 // 보드를 나눠 쓰는 두 저장소의 루프가 같은 틱에 차례로 돈다. 한쪽은 되살리고 다른 쪽은 자기 git 목록에 없는 워크트리를 보게 된다(2026-11-17 fos-assistant, fos-agents).

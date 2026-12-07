@@ -512,14 +512,16 @@ export function main(argv: string[]): number {
     // 워크트리가 정리돼 없어졌고 그 줄의 브랜치와 PR 번호로 열린 PR 이 없는 줄이다. 열린 PR 목록을 읽지 못했으면 워크트리 기준은 보지 않는다.
     // Orca 가 판정한 줄(되살림이 있는 줄)과 보고를 기다리는 줄(awaitsReport)은 건드리지 않는다.
     // 보고 받기 단계나 기능 단계 보고를 기다리는 줄을 done 으로 접으면 보고를 받은 것으로 단계가 끝난다
-    for (const row of workerRows.filter((row) => row.status === 'lost' && !(row.dispatch && Object.hasOwn(workerRevivals, row.dispatch)) && !awaitsReport(item, row))) {
+    // dispatch 가 없는 줄도 건드리지 않는다. 보드 명령 worker-add 가 dispatch 없이 부르면 새 배정으로 보고 줄의 at 을 지금으로 덮어,
+    // 접힌 옛 줄이 최신 담당 줄로 보여 다른 worker 의 완료 보고를 가린다
+    for (const row of workerRows.filter((row) => row.status === 'lost' && row.dispatch && !Object.hasOwn(workerRevivals, row.dispatch) && !awaitsReport(item, row))) {
       if (!supersededRows.has(row)) {
         if (!gone(row.worktree)) continue
         const known = openPrsKnown()
         if (known === null || hasOpenPr(row, known)) continue
       }
-      cmds.push(['worker-add', id, row.role, '--worktree', row.worktree, ...(row.dispatch ? ['--dispatch', row.dispatch] : [])])
-      cmds.push(['worker-end', id, 'done', ...(row.dispatch ? ['--dispatch', row.dispatch] : ['--worktree', row.worktree]), ...(!item.worktree || item.worktree === row.worktree ? ['--clear'] : [])])
+      cmds.push(['worker-add', id, row.role, '--worktree', row.worktree, '--dispatch', row.dispatch!])
+      cmds.push(['worker-end', id, 'done', '--dispatch', row.dispatch!, ...(!item.worktree || item.worktree === row.worktree ? ['--clear'] : [])])
       row.status = 'done'
       row.endedAt = new Date().toISOString()
     }
