@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { locked } from './flock.ts'
+import { publishWaiting } from './launch-turn.ts'
 import { loopStatus } from './loop.ts'
 import { reserveWorker, type WorkerLease } from './machine-capacity.ts'
 import { ensure, pathOf } from './paths.ts'
@@ -65,6 +66,12 @@ function waitingReason(repo: string, reason: string): string {
     `${reason}. 상주 루프가 꺼져 있으면 자동으로 다시 띄우지 못한다. orch loop status 로 확인하고 다시 시작한다`
 }
 
+// 이 저장소에서 차례를 아직 못 받은 가장 이른 요청의 등록 시각을 맥 공용 등록부에 적는다. 없으면 지운다
+export function publishLaunchTurn(repo: string, rows: LaunchWait[], now = Date.now()): void {
+  const waiting = rows.filter((row) => !row.outcome && row.claimedAt === undefined)
+  publishWaiting(repo, waiting.length === 0 ? null : Math.min(...waiting.map((row) => row.registeredAt)), now)
+}
+
 export async function editLaunchWaits<T>(repo: string, edit: (rows: LaunchWait[]) => T): Promise<T> {
   const dir = ensure('queue', repo)
   const file = join(dir, 'launch-wait.json')
@@ -73,6 +80,7 @@ export async function editLaunchWaits<T>(repo: string, edit: (rows: LaunchWait[]
     const before = JSON.stringify(rows)
     const result = edit(rows)
     const after = JSON.stringify(rows)
+    publishLaunchTurn(repo, rows)
     if (before !== after) {
       const temp = join(dir, `launch-wait-${randomUUID()}.tmp`)
       try {
@@ -93,6 +101,8 @@ export async function admitLaunch(
 ): Promise<{ lease: WorkerLease | null; replayed: boolean } | { id: string; reason: string }> {
   const replay = process.env[REPLAY_ID]
   delete process.env[REPLAY_ID]
+  // 차례는 등록 시각 순이다. 다시 시도하는 요청은 등록했던 시각을, 새 요청은 지금을 쓴다
+  const turn = { repo, registeredAt: (replay ? launchWaits(repo).find((row) => row.id === replay)?.registeredAt : undefined) ?? Date.now() }
   const check = (rows: LaunchWait[], reason: string | null) => {
     const head = rows.find((row) => !row.outcome)
     if (replay) {
@@ -120,7 +130,7 @@ export async function admitLaunch(
     const queued = await editLaunchWaits(repo, (rows) => check(rows, null))
     if (queued) return queued
   }
-  const admitted = await reserve({ reuseTerminal: request.reuseTerminal, replaceTerminal: request.replaceTerminal })
+  const admitted = await reserve({ reuseTerminal: request.reuseTerminal, replaceTerminal: request.replaceTerminal, turn })
   if ('reason' in admitted) {
     const queued = await editLaunchWaits(repo, (rows) => check(rows, admitted.reason))
     if (queued) return queued

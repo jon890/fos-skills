@@ -1,7 +1,7 @@
 // 주 Run 이 자기 저장소의 대기 목록 맨 앞을 다시 시도하고 지연과 결과를 알린다.
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { editLaunchWaits, launchClaimActive, launchWaits, REPLAY_ID, WAIT_NOTICE_MS, type LaunchWait } from '../../lib/launch-queue.ts'
+import { editLaunchWaits, launchClaimActive, launchWaits, publishLaunchTurn, REPLAY_ID, WAIT_NOTICE_MS, type LaunchWait } from '../../lib/launch-queue.ts'
 import { observe } from '../../lib/machine-capacity.ts'
 import { pathOf } from '../../lib/paths.ts'
 import { runAsync, scriptCommand } from '../../lib/proc.ts'
@@ -38,7 +38,10 @@ export async function retryLaunchWaits(
   run: string,
   deps: { replay?: typeof replay; observe?: typeof observe; notify?: typeof notifyRun; now?: () => number } = {},
 ): Promise<void> {
-  if (launchWaits(repo).length === 0) return
+  const waits = launchWaits(repo)
+  // 틱마다 등록부의 시각을 갱신해 이 루프가 살아 있음을 알린다. 비었으면 지운다
+  publishLaunchTurn(repo, waits, (deps.now ?? Date.now)())
+  if (waits.length === 0) return
   const lock = join(pathOf('queue', repo), 'launch-wait-replay.lock')
   const held = acquireQueueLock(lock)
   if (!held) return

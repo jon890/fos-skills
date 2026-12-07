@@ -200,7 +200,7 @@
 //     MISSING <문서>:<줄> <경로>                 문서가 부르는 스크립트가 없다
 //     OK-SCRIPTS <개수>                          문서가 부르는 스크립트가 모두 있다
 //     UNKNOWN-HOOK <파일>                        이벤트 이름이 아닌 핸들러 파일
-//     INVALID-CONFIG <경로> <이유>                설정 파일의 문제 하나. 깨진 JSON(경로 config.json), 모르는 절·키, 틀린 값, 짝 규칙 위반, 삭제한 옛 설정 칸(이유에 고칠 명령이 든다)
+//     INVALID-CONFIG <경로> <이유>                설정 파일의 문제 하나. 깨진 JSON(경로 config.json), 모르는 절·키, 틀린 값, 짝 규칙 위반, 삭제한 옛 설정 칸(이유에 고칠 명령이 든다). 머신 설정(~/.config/orch/config.json)의 문제도 같은 꼴이다. 경로 자리에 그 파일 경로를 쓴다(예: 닫힘 CPU 기준이 열림 이상)
 //     INTEGRATION-MODULE-NOT-FOUND <설정 경로> <모듈>  해당 규칙의 paths 에 맞는 추적 파일이 없는 모듈이다. 종료 코드에는 영향이 없다
 //     CLI-DEPS-MISSING <이유>                    설정 검사표가 쓰는 의존(zod)을 불러오지 못했다. 설정 검사만 건너뛴다. 플러그인을 다시 설치하거나 플러그인 폴더에서 npm ci 를 돈다. 종료 코드에는 영향이 없다
 //     LEGACY-REVIEW-KEY queue.auto_review.<키> ...  읽지 않는 옛 리뷰 문구 판정 키다. 지우는 명령을 붙인다. 종료 코드에는 영향이 없다
@@ -259,6 +259,8 @@ import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { isFeedbackReviewer, RETIRED_DRAFT_CI_EVENTS } from '../core/config.ts'
 import { isObject } from '../core/json.ts'
+import { machineProblems } from '../core/machine-config.ts'
+import { machineConfigPath } from '../lib/machine-config.ts'
 import { LEGACY_REVIEW_KEYS } from '../core/auto-merge.ts'
 import { remoteSettings } from '../core/remote.ts'
 import { sshHostname } from '../slot/remote-run.ts'
@@ -733,6 +735,18 @@ function missingIntegrationModules(repo: string, config: Config): string[] {
     }
   }
   return lines
+}
+
+// 머신 설정 파일의 문제를 INVALID-CONFIG <파일 경로> <이유> 로 낸다. 파일이 없으면 아무것도 내지 않는다. 읽는 쪽은 틀린 설정을 쓰지 않고 기본값으로 돌아간다
+export function machineConfigLines(file = machineConfigPath()): string[] {
+  if (!existsSync(file)) return []
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(readFileSync(file, 'utf8'))
+  } catch (e) {
+    return [`INVALID-CONFIG ${file} ${(e as Error).message.replace(/\s*\n\s*/g, ' ')}`]
+  }
+  return machineProblems(parsed).map((problem) => `INVALID-CONFIG ${file} ${problem.replace(/\s*\n\s*/g, ' ')}`)
 }
 
 // 머리 주석의 「비공개 낱말 목록 판정」. lookup 은 테스트가 공개 여부를 바꾸는 자리다
@@ -1230,7 +1244,7 @@ async function executeMain(argv: string[]): Promise<number> {
   const { lines: installLines } = checkInstallPaths(configDir)
   const { schema, problem: schemaProblem } = await loadSchema()
   const config = readConfigFile(repo)
-  const repoLines = [...(schemaProblem ? [`CLI-DEPS-MISSING ${schemaProblem}`] : []), ...checkRepo(repo, schema, config), ...shellSshAgentLines(), ...mainDoctorLines(repo), ...privateWordsLines(repo), ...checkFeedback(repo, config.value), ...checkQueueStuck(repo), ...checkStudy(repo), ...checkCalls(repo), ...fragmentDoctorLines(fragmentDir)]
+  const repoLines = [...(schemaProblem ? [`CLI-DEPS-MISSING ${schemaProblem}`] : []), ...checkRepo(repo, schema, config), ...shellSshAgentLines(), ...mainDoctorLines(repo), ...privateWordsLines(repo), ...machineConfigLines(), ...checkFeedback(repo, config.value), ...checkQueueStuck(repo), ...checkStudy(repo), ...checkCalls(repo), ...fragmentDoctorLines(fragmentDir)]
   const hookDir = join(pathOf('hooks', repo))
   if (existsSync(hookDir)) {
     for (const name of readdirSync(hookDir)) {

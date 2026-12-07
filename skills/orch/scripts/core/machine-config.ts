@@ -3,15 +3,23 @@
 //
 //   capacity.slot_max    맥 공용 검사 대기열의 안전 상한(양의 안전한 정수, 기본 DEFAULT_SLOT_MAX)
 //   capacity.worker_max  맥 전체 worker 안전 상한(양의 안전한 정수, 기본 DEFAULT_WORKER_MAX)
+//   capacity.open_cpu    닫힌 맥이 열리는 CPU 여유 비율(0~100 의 수, 기본 DEFAULT_OPEN_CPU)
+//   capacity.close_cpu   열린 맥이 닫히는 CPU 여유 비율(0~100 의 수, 기본 DEFAULT_CLOSE_CPU). 열림 기준보다 작아야 한다
+//   capacity.grow_interval_sec  맥 전체 worker 수를 늘린 뒤 다음 증원까지 기다리는 초(양의 안전한 정수, 기본 DEFAULT_GROW_INTERVAL_SEC)
 //
 // machineProblems 는 파일 전체의 문제를 `<경로>: <이유>` 글로 모은다. 던지지 않는다.
 
 import { isObject } from './json.ts'
 
 export const MACHINE_SECTIONS: readonly string[] = ['capacity']
-export const CAPACITY_KEYS: readonly string[] = ['slot_max', 'worker_max']
+export const CAPACITY_KEYS: readonly string[] = ['slot_max', 'worker_max', 'open_cpu', 'close_cpu', 'grow_interval_sec']
 export const DEFAULT_SLOT_MAX = 4
 export const DEFAULT_WORKER_MAX = 10
+export const DEFAULT_OPEN_CPU = 30
+export const DEFAULT_CLOSE_CPU = 15
+export const DEFAULT_GROW_INTERVAL_SEC = 120
+// 0~100 의 수를 받는 키. 나머지는 양의 안전한 정수다
+const PERCENT_KEYS: readonly string[] = ['open_cpu', 'close_cpu']
 
 const KEYS: Record<string, readonly string[]> = { capacity: CAPACITY_KEYS }
 
@@ -21,7 +29,17 @@ export function machineKnown(names: string[]): boolean {
   return key === undefined || KEYS[section].includes(key)
 }
 
+// 파일 전체의 문제: 값 검사와 열림, 닫힘 CPU 기준의 짝 규칙. 쓰는 쪽(`orch config set`)과 `orch doctor` 가 쓴다
 export function machineProblems(raw: unknown): string[] {
+  const found = machineValueProblems(raw)
+  const capacity = isObject(raw) && isObject(raw.capacity) ? raw.capacity : {}
+  const pair = capacityPairProblem(capacity.open_cpu, capacity.close_cpu)
+  return pair ? [...found, pair] : found
+}
+
+// 값 하나하나의 문제만 모은다. 읽는 쪽(lib/machine-config.ts 의 loadMachineConfig)이 쓴다.
+// 짝 규칙은 CPU 기준을 읽는 쪽만 보고 기본값으로 돌아가게 한다. 상한 설정까지 못 읽게 만들지 않으려는 것이다
+export function machineValueProblems(raw: unknown): string[] {
   if (!isObject(raw)) return ['(최상위): 객체여야 한다']
   const found: string[] = []
   for (const [section, body] of Object.entries(raw)) {
@@ -35,8 +53,20 @@ export function machineProblems(raw: unknown): string[] {
     }
     for (const [key, value] of Object.entries(body)) {
       if (!KEYS[section].includes(key)) found.push(`${section}.${key}: 모르는 키다. ${KEYS[section].join(', ')} 중 하나다`)
-      else if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) found.push(`${section}.${key}: 양의 정수여야 한다`)
+      else if (section === 'capacity' && PERCENT_KEYS.includes(key)) {
+        if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 100) found.push(`${section}.${key}: 0 이상 100 이하의 수여야 한다`)
+      } else if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) found.push(`${section}.${key}: 양의 정수여야 한다`)
     }
   }
   return found
+}
+
+// 열림 기준과 닫힘 기준의 짝 규칙. 한쪽만 적혀 있으면 다른 쪽은 기본값으로 비교한다.
+// 둘 다 적히지 않았거나 값 자체가 틀린 것은 여기서 보지 않는다(값 검사가 따로 알린다)
+export function capacityPairProblem(open: unknown, close: unknown): string | null {
+  if (open === undefined && close === undefined) return null
+  const o = open === undefined ? DEFAULT_OPEN_CPU : open
+  const c = close === undefined ? DEFAULT_CLOSE_CPU : close
+  if (typeof o !== 'number' || typeof c !== 'number' || !Number.isFinite(o) || !Number.isFinite(c)) return null
+  return c >= o ? `capacity.close_cpu: 닫힘 기준(${c})은 열림 기준(${o})보다 작아야 한다. 안 적은 쪽은 기본값(열림 ${DEFAULT_OPEN_CPU}, 닫힘 ${DEFAULT_CLOSE_CPU})으로 본다` : null
 }

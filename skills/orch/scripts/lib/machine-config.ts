@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { ConfigError } from '../core/config.ts'
-import { DEFAULT_SLOT_MAX, DEFAULT_WORKER_MAX, machineProblems } from '../core/machine-config.ts'
+import { capacityPairProblem, DEFAULT_GROW_INTERVAL_SEC, DEFAULT_SLOT_MAX, DEFAULT_WORKER_MAX, machineValueProblems } from '../core/machine-config.ts'
 import { isObject } from '../core/json.ts'
 
 export function machineConfigPath(): string {
@@ -23,7 +23,7 @@ export function loadMachineConfig(file = machineConfigPath()): Record<string, Re
   } catch (e) {
     throw new ConfigError(`머신 설정을 읽지 못했다: ${file}: ${(e as Error).message}`)
   }
-  const problems = machineProblems(parsed)
+  const problems = machineValueProblems(parsed)
   if (problems.length > 0) throw new ConfigError(`머신 설정 ${file} 이 틀렸다: ${problems.join('; ')}`)
   return parsed as Record<string, Record<string, unknown>>
 }
@@ -40,4 +40,18 @@ export function slotMax(): number {
 
 export function workerMax(): number {
   return capacity('worker_max', DEFAULT_WORKER_MAX)
+}
+
+// 맥 전체 worker 수를 늘린 뒤 다음 증원까지 기다리는 초
+export function growIntervalSec(): number {
+  return capacity('grow_interval_sec', DEFAULT_GROW_INTERVAL_SEC)
+}
+
+// 머신 설정의 CPU 여유 기준. 없으면 undefined 다. 파일이 틀렸거나 닫힘이 열림 이상이면 ConfigError 를 던진다
+export function cpuLimits(): { open: number | undefined; close: number | undefined } {
+  const open = capacity('open_cpu', Number.NaN)
+  const close = capacity('close_cpu', Number.NaN)
+  const pair = capacityPairProblem(Number.isNaN(open) ? undefined : open, Number.isNaN(close) ? undefined : close)
+  if (pair) throw new ConfigError(`머신 설정 ${machineConfigPath()} 이 틀렸다: ${pair}`)
+  return { open: Number.isNaN(open) ? undefined : open, close: Number.isNaN(close) ? undefined : close }
 }

@@ -87,6 +87,8 @@
 | --- | --- | --- | --- |
 | `capacity.slot_max` | 양의 정수 | 4 | 맥 공용 검사 대기열의 안전 상한(PR1) |
 | `capacity.worker_max` | 양의 정수 | 10 | 맥 전체 worker 안전 상한(PR2) |
+| `capacity.open_cpu`, `capacity.close_cpu` | 0 이상 100 이하의 수 | 30, 15 | CPU 여유 열림과 닫힘 기준. 환경 변수, 이 키, 기본값 순서로 읽는다. 닫힘이 열림 이상이면 설정 오류다 |
+| `capacity.grow_interval_sec` | 양의 정수 | 120 | 맥 전체 worker 증원 간격(초) |
 
 `orch config` 에 `--machine` 을 더해 이 파일을 읽고 쓴다. 저장소 설정과 같은 검사표 방식(`core/config.ts` 의 `SECTIONS`)으로 `MACHINE_SECTIONS` 를 둔다.
 원본 표는 `docs/data-schema.md` 의 새 절 "머신 설정" 이 갖는다.
