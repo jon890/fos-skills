@@ -353,7 +353,7 @@ describe('agent-browser', () => {
     assert.equal(box.run(['url', 'x']).code, 0)
     const bad = backend(t, 'agent-browser', [{ stdout: '정상\n✗ 실패했다\n' }])
     const done = bad.box.run(['url', 'x'])
-    assert.deepEqual([done.code, done.stderr], [1, '정상\n✗ 실패했다\n'])
+    assert.deepEqual([done.code, done.stderr], [1, `경고: agent-browser 백엔드는 더 이상 관리하지 않음. ego lite(https://lite.ego.app/)로 옮기길 권한다.\n정상\n✗ 실패했다\n`])
   })
 
   test('출력의 줄 경계는 splitlines 가 본다', (t) => {

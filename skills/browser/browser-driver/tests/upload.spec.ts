@@ -63,13 +63,14 @@ test('agent-browser 는 요청한 세션에 파일을 넘기고 백엔드 실패
   const args = ['upload', 'session-a', '#pick', file]
   const done = box.run(args, { AGENT_BROWSER_SESSION: 'session-b' })
 
-  assert.deepEqual(done, { code: 0, stdout: '', stderr: '' })
+  const deprecation = '경고: agent-browser 백엔드는 더 이상 관리하지 않음. ego lite(https://lite.ego.app/)로 옮기길 권한다.\n'
+  assert.deepEqual(done, { code: 0, stdout: '', stderr: deprecation })
   assert.deepEqual(backend.calls().map((call) => call.argv), [
     ['--session', 'session-a', 'upload', '--', '#pick', file],
   ])
 
   backend.setRules([{ code: 1, stderr: 'invalid file input' }])
-  assert.deepEqual(box.run(args), { code: 1, stdout: '', stderr: 'invalid file input\n' })
+  assert.deepEqual(box.run(args), { code: 1, stdout: '', stderr: `${deprecation}invalid file input\n` })
 })
 
 test('상위 폴더의 링크 뒤에 .. 가 있어도 실제 파일을 가리킨다', (t) => {
