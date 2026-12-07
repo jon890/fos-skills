@@ -44,7 +44,7 @@ test('닫힘과 전체 worker 조회 실패 때 자리를 주지 않는다', asy
   assert.match((await check() as { reason: string }).reason, /메모리/)
   process.env.ORCH_CAPACITY_FORCE = 'open'
   const failure = await reserveWorker({ workers: async () => { throw new LookupError('Run 조회 실패') } })
-  assert.deepEqual(failure, { reason: 'Run 조회 실패' })
+  assert.deepEqual(failure, { reason: 'Run 조회 실패', cause: 'other' })
 })
 
 test('살아 있는 worker와 목록에 나타나기 전 시작 예약을 합쳐 머신 상한을 지킨다', async () => {
@@ -116,7 +116,7 @@ test('기존 worker 가 닫힌 뒤에도 교체 예약이 같은 자리를 지�
   const replacement = await reserveWorker({ workers: async () => before, replaceTerminal: 'term_old', now: () => now })
   assert.ok('lease' in replacement && replacement.lease && replacement.replacing)
   const duplicate = await reserveWorker({ workers: async () => before, replaceTerminal: 'term_old', now: () => now })
-  assert.deepEqual(duplicate, { reason: '같은 터미널을 다시 띄우는 중이다' })
+  assert.deepEqual(duplicate, { reason: '같은 터미널을 다시 띄우는 중이다', cause: 'other' })
   assert.match((await check([]) as { reason: string }).reason, /상한 1\/1/)
   replacement.lease.starting()
   replacement.lease.identify('new')

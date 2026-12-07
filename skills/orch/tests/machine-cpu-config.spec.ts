@@ -147,7 +147,7 @@ test('간격 설정이 없으면 2분 전에는 늘리지 않는다', async () =
 })
 
 test('다른 저장소에서 먼저 등록한 요청이 있으면 나중에 등록한 요청은 양보한다', async () => {
-  publishWaiting('/repo/a', now - 10_000, now)
+  publishWaiting('/repo/a', { id: 'a1', registeredAt: now - 10_000 }, now)
   const later = await reserve([], { turn: { repo: '/repo/b', registeredAt: now - 5_000 } })
   assert.match((later as { reason: string }).reason, /먼저 등록한 띄우기 요청/)
   const earlier = await reserve([], { turn: { repo: '/repo/a', registeredAt: now - 10_000 } })
@@ -156,15 +156,15 @@ test('다른 저장소에서 먼저 등록한 요청이 있으면 나중에 등�
 })
 
 test('차례 등록부는 같은 저장소와 낡은 항목을 무시하고 시각이 같으면 저장소 경로 순이다', () => {
-  publishWaiting('/repo/a', 100, now)
-  assert.equal(earlierWaiter({ repo: '/repo/a', registeredAt: 200 }, now), null)
-  assert.equal(earlierWaiter({ repo: '/repo/b', registeredAt: 200 }, now + TURN_STALE_MS)?.repo, '/repo/a')
-  assert.equal(earlierWaiter({ repo: '/repo/b', registeredAt: 200 }, now + TURN_STALE_MS + 1), null, '그 저장소의 루프가 죽었으면 기다리지 않는다')
-  publishWaiting('/repo/a', 100, now)
-  assert.equal(earlierWaiter({ repo: '/repo/b', registeredAt: 100 }, now)?.repo, '/repo/a')
-  assert.equal(earlierWaiter({ repo: '/repo/0', registeredAt: 100 }, now), null)
+  publishWaiting('/repo/a', { id: 'a1', registeredAt: now - 100 }, now)
+  assert.equal(earlierWaiter({ repo: '/repo/a', registeredAt: now }, now), null)
+  publishWaiting('/repo/a', { id: 'a1', registeredAt: now, lastTry: { at: now, reason: '맥 전체 worker 상한 3/3', cause: 'max' } }, now)
+  assert.equal(earlierWaiter({ repo: '/repo/b', registeredAt: now + 1 }, now + TURN_STALE_MS)?.repo, '/repo/a')
+  assert.equal(earlierWaiter({ repo: '/repo/b', registeredAt: now + 1 }, now + TURN_STALE_MS + 1), null, '그 저장소의 루프가 죽었으면 기다리지 않는다')
+  assert.equal(earlierWaiter({ repo: '/repo/b', registeredAt: now }, now)?.repo, '/repo/a')
+  assert.equal(earlierWaiter({ repo: '/repo/0', registeredAt: now }, now), null)
   publishWaiting('/repo/a', null)
-  assert.equal(earlierWaiter({ repo: '/repo/b', registeredAt: 200 }, now), null)
+  assert.equal(earlierWaiter({ repo: '/repo/b', registeredAt: now + 1 }, now), null)
 })
 
 test('두 저장소가 기다리면 먼저 등록한 저장소의 요청이 먼저 뜨고, 뜬 뒤에는 다음 요청이 차례를 받는다', async () => {

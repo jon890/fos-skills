@@ -1,10 +1,17 @@
-// 주 Run 이 자기 저장소의 대기 목록 맨 앞을 다시 시도하고 지연과 결과를 알린다.
+// 주 Run 이 자기 저장소의 대기 목록을 등록 순서대로 다시 시도하고 지연과 결과를 알린다.
+//
+// 한 틱에 여러 건  맥이 열려 있는 동안 맨 앞부터 차례로 띄운다(받은 요청 99). 한 건이 자리를 받으면(선점되거나 끝나면) 증원 간격
+//                  (머신 설정 capacity.grow_interval_sec)을 기다린 뒤 맥 상태를 다시 보고 다음 건을 띄운다. 맥이 닫히거나, 다시 대기로 끝나거나
+//                  (상한, 증원 간격, 다른 저장소의 차례), BATCH_MS 가 지나면 새로 띄우기를 멈춘다. 띄운 실행은 모두 끝날 때까지 기다려 결과를 알린다.
+// 시도 기록        맥이 닫혀 시도하지 못해도 맨 앞 항목의 lastTry 를 고쳐 맥 공용 차례 등록부(lib/launch-turn.ts)에 이 저장소가 차례를 기다림을 알린다.
+// 30분 알림        LAUNCH-WAIT-LONG 둘째 줄에 막는 것(이 저장소의 앞 요청이나 마지막으로 뜨지 못한 이유)을 적는다.
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { editLaunchWaits, launchClaimActive, launchWaits, publishLaunchTurn, REPLAY_ID, WAIT_NOTICE_MS, type LaunchWait } from '../../lib/launch-queue.ts'
-import { observe } from '../../lib/machine-capacity.ts'
+import { editLaunchWaits, launchClaimActive, launchWaits, nextLaunchWait, publishLaunchTurn, REPLAY_ID, WAIT_NOTICE_MS, type LaunchWait } from '../../lib/launch-queue.ts'
+import { describe, observe } from '../../lib/machine-capacity.ts'
+import { growIntervalSec } from '../../lib/machine-config.ts'
 import { pathOf } from '../../lib/paths.ts'
-import { runAsync, scriptCommand } from '../../lib/proc.ts'
+import { runAsync, scriptCommand, type RunResult } from '../../lib/proc.ts'
 import { acquireQueueLock, releaseQueueLock } from '../../lib/queue-lock.ts'
 import { notifyRun } from '../../lib/run-notice.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
@@ -16,6 +23,10 @@ const workerScripts = {
 }
 
 const RETRY_TIMEOUT_MS = 60 * 60_000
+// 한 틱에서 새로 띄우기를 시작하는 시간. 지나면 남은 항목은 다음 틱에 띄운다
+const BATCH_MS = 5 * 60_000
+// 띄운 실행이 자리를 받았는지(선점했는지) 대기 목록을 다시 읽는 간격
+const CLAIM_POLL_MS = 500
 const unknownOutcome = {
   kind: 'LAUNCH-WAIT-UNKNOWN',
   text: '앞 실행의 결과를 받지 못했다. worker 목록에서 시작 여부를 확인한다.',
@@ -31,10 +42,23 @@ function replay(row: LaunchWait) {
   })
 }
 
+type Attempt = 'started' | 'failed' | 'queued'
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+// 30분 알림의 둘째 줄. 같은 저장소의 앞 요청이 먼저면 그것을, 아니면 마지막으로 뜨지 못한 이유를 적는다
+function blocker(row: LaunchWait, rows: LaunchWait[]): string {
+  const ahead = rows.find((entry) => !entry.outcome)
+  if (ahead && ahead.id !== row.id) {
+    return `막는 것: 이 저장소에 먼저 등록한 요청 ${ahead.id}${ahead.lastTry ? `(마지막 이유: ${ahead.lastTry.reason})` : ''}`
+  }
+  return row.lastTry ? `막는 것: ${row.lastTry.reason}` : '막는 것: 아직 시도하지 않았다(맥이 열린 틱이 없었다)'
+}
+
 export async function retryLaunchWaits(
   repo: string,
   run: string,
-  deps: { replay?: typeof replay; observe?: typeof observe; notify?: typeof notifyRun; now?: () => number } = {},
+  deps: { replay?: typeof replay; observe?: typeof observe; notify?: typeof notifyRun; now?: () => number; sleep?: (ms: number) => Promise<void> } = {},
 ): Promise<void> {
   const waits = launchWaits(repo)
   // 틱마다 등록부의 시각을 갱신해 이 루프가 살아 있음을 알린다. 비었으면 지운다
@@ -44,6 +68,7 @@ export async function retryLaunchWaits(
   const held = acquireQueueLock(lock)
   if (!held) return
   const now = (deps.now ?? Date.now)()
+  const sleep = deps.sleep ?? pause
   const failures: string[] = []
   const notify = (kind: string, content: string): boolean => {
     try {
@@ -67,39 +92,87 @@ export async function retryLaunchWaits(
       if (at >= 0) rows.splice(at, 1)
     })
   }
-  const retryHead = async () => {
-    const head = launchWaits(repo).find((row) => !row.outcome)
-    if (!head) return
-    if (head.claimedAt !== undefined) {
-      if (launchClaimActive(head)) return
-      // 앞 실행이 이미 worker 를 띄웠을 수 있다. 자동으로 같은 요청을 다시 실행하지 않는다.
-      head.outcome = unknownOutcome
-    } else {
-      if (!(await (deps.observe ?? observe)()).open) return
-      const result = await (deps.replay ?? replay)(head)
-      if (result.code === 0 && result.stdout.split('\n').some((line) => line.startsWith(`LAUNCH-QUEUED ${head.id} `))) return
-      const current = launchWaits(repo).find((row) => row.id === head.id)
-      if (!current || launchClaimActive(current)) return
-      const verdict = result.stdout.split('\n').find((line) => /^(?:LAUNCHED|RESUMED|LAUNCH-WAITING-PERSON|STALLED-START) /.test(line))
-      head.outcome = {
-        kind: verdict ? 'LAUNCH-WAIT-STARTED' : 'LAUNCH-WAIT-FAILED',
-        text: verdict ?? ([result.stdout.trim(), result.stderr.trim()].filter(Boolean).join('\n').slice(-4000) || `종료 코드 ${result.code}`),
-      }
-      if (!verdict && result.timedOut && current.claimedAt !== undefined) head.outcome = unknownOutcome
+  const settle = async (row: LaunchWait, outcome: NonNullable<LaunchWait['outcome']>) => {
+    row.outcome = outcome
+    await update(row.id, (entry) => { entry.outcome = outcome })
+    await sendOutcome(row)
+  }
+  // 한 건의 실행 결과를 기록한다. queued 는 다시 대기로 끝남, failed 는 자리를 쓰지 않고 실패함이다
+  const finish = async (row: LaunchWait, result: RunResult): Promise<Attempt> => {
+    if (result.code === 0 && result.stdout.split('\n').some((line) => line.startsWith(`LAUNCH-QUEUED ${row.id} `))) return 'queued'
+    const current = launchWaits(repo).find((entry) => entry.id === row.id)
+    if (!current || launchClaimActive(current)) return 'started'
+    const verdict = result.stdout.split('\n').find((line) => /^(?:LAUNCHED|RESUMED|LAUNCH-WAITING-PERSON|STALLED-START) /.test(line))
+    let outcome = {
+      kind: verdict ? 'LAUNCH-WAIT-STARTED' : 'LAUNCH-WAIT-FAILED',
+      text: verdict ?? ([result.stdout.trim(), result.stderr.trim()].filter(Boolean).join('\n').slice(-4000) || `종료 코드 ${result.code}`),
     }
-    await update(head.id, (entry) => { entry.outcome = head.outcome })
-    await sendOutcome(head)
+    if (!verdict && result.timedOut && current.claimedAt !== undefined) outcome = unknownOutcome
+    await settle(row, outcome)
+    return verdict || current.claimedAt !== undefined ? 'started' : 'failed'
+  }
+  // 띄운 실행이 자리를 받을 때까지(선점하거나 끝날 때까지) 기다린다
+  const launch = async (row: LaunchWait, running: Promise<Attempt>[]): Promise<Attempt> => {
+    let done: Attempt | null = null
+    const task = (deps.replay ?? replay)(row).then((result) => finish(row, result)).then((attempt) => { done = attempt; return attempt })
+    for (;;) {
+      if (done !== null) return done
+      const current = launchWaits(repo).find((entry) => entry.id === row.id)
+      if (current?.claimedAt !== undefined) {
+        running.push(task)
+        return 'started'
+      }
+      // 실제 타이머로 기다린다. 주입한 sleep 이 바로 끝나면 이 반복이 다른 작업을 굶긴다
+      await Promise.race([task, pause(CLAIM_POLL_MS)])
+    }
+  }
+  const retry = async () => {
+    const running: Promise<Attempt>[] = []
+    const started = (deps.now ?? Date.now)()
+    try {
+      // 앞 건이 자리를 썼으면 다음 건 전에 증원 간격을 기다린다. 실패는 자리를 쓰지 않아 바로 다음 건을 본다
+      let pace = false
+      for (let first = true; ; first = false) {
+        const rows = launchWaits(repo)
+        // 앞 실행이 끊겨 선점만 남은 항목은 이미 worker 를 띄웠을 수 있다. 자동으로 같은 요청을 다시 실행하지 않는다
+        const lost = rows.find((row) => !row.outcome && row.claimedAt !== undefined && !launchClaimActive(row))
+        if (lost) {
+          await settle(lost, unknownOutcome)
+          continue
+        }
+        const next = nextLaunchWait(rows)
+        if (!next) return
+        if (!first && (deps.now ?? Date.now)() - started >= BATCH_MS) return
+        if (pace) {
+          await sleep(growIntervalSec() * 1000)
+          pace = false
+          continue
+        }
+        const observed = await (deps.observe ?? observe)()
+        if (!observed.open) {
+          // 시도하지 못했어도 이 저장소가 차례를 기다리고 있음을 등록부에 남긴다
+          await update(next.id, (entry) => { entry.lastTry = { at: (deps.now ?? Date.now)(), reason: describe(observed), cause: 'closed' } })
+          return
+        }
+        const attempt = await launch(next, running)
+        if (attempt === 'queued') return
+        pace = attempt === 'started'
+      }
+    } finally {
+      await Promise.all(running)
+    }
   }
   try {
-    for (const row of launchWaits(repo)) {
+    const rows = launchWaits(repo)
+    for (const row of rows) {
       if (row.outcome) {
         await sendOutcome(row)
       } else if (row.notifiedAt === null && row.claimedAt === undefined && now - row.registeredAt >= WAIT_NOTICE_MS &&
-          notify('LAUNCH-WAIT-LONG', `worker 띄우기 대기 30분 ${row.id} ${row.spec ?? row.command}`)) {
+          notify('LAUNCH-WAIT-LONG', `worker 띄우기 대기 30분 ${row.id} ${row.spec ?? row.command}\n${blocker(row, rows)}`)) {
         await update(row.id, (entry) => { entry.notifiedAt = now })
       }
     }
-    await retryHead()
+    await retry()
     if (failures.length) throw new Error(failures.join(' | '))
   } finally {
     releaseQueueLock(lock, held)
