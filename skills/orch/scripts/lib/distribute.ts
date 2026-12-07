@@ -2,7 +2,7 @@
 // 설계: docs/features/instance-distribution/design.md 「대기 목록과 분배 판단」, 「넘김 장부」, 「다시 보내기와 기록 잠금」. 판단은 core/distribute.ts 가 한다.
 //
 // distributeTick 의 순서
-//   1. 넘김 장부 끝내기(closeLedgerRows). 분배를 끈 저장소의 루프도 한다. 머신에서 CHECK_MS 에 한 번만 돈다.
+//   1. 넘김 장부 끝내기(closeLedgerRows). 분배를 끈 저장소의 루프도 한다. 인계 기록으로 보는 판단은 그 저장소의 루프만 하고, 이슈 조회는 머신에서 CHECK_MS 에 한 번만 돈다.
 //   2. 분배 설정을 읽는다. 저장소 설정 distribute.enabled 가 참이 아니면 여기서 끝낸다. 설정이 틀리면 그 절만 쓰지 않고 이유를 한 번 알린다.
 //   3. 받은편지함의 인계를 처리한다(board-handoff 의 --sync 와 같은 함수). 받은 기능과 원본 정리를 알린다.
 //   4. 루프가 넘긴 인계(auto)에 회신이 없으면 30분 뒤 한 번 다시 보내고, 다시 30분 뒤 한 번 알린다.
@@ -139,38 +139,49 @@ function records(repo: string): HandoffRecord[] | null {
   }
 }
 
-// 끝나지 않은 줄을 본다. 이슈가 닫혔거나, 기능이 되돌아왔거나, 인계 기록이 사라졌으면 끝낸다. 오래된 예약은 지운다. 끝낸 줄 수를 돌려준다
-export function closeLedgerRows(now: number): number {
+// 끝나지 않은 줄을 본다. 끝낸 줄 수를 돌려준다.
+//   이 저장소의 줄: 인계 기록으로 본다. 기능이 되돌아왔거나 인계 기록이 사라졌으면 끝내고, 오래된 예약은 지운다. 파일만 읽으므로 틱마다 한다.
+//     다른 저장소의 줄은 기록으로 판단하지 않는다. 저장소마다 orch 폴더(ORCH_DIR)가 다를 수 있어 이 프로세스로는 그 저장소의 기록을 찾지 못할 수 있다
+//   모든 저장소의 줄: 이슈가 닫혔으면 끝낸다. GitHub 조회라 맥 전체에서 CHECK_MS 에 한 번만 한다
+export function closeLedgerRows(now: number, repo?: string): number {
   const before = readLedger()
   if (openRows(before).length === 0) return 0
-  if (before.checkedAt && now - Date.parse(before.checkedAt) < CHECK_MS) return 0
-  // 다른 저장소의 루프가 먼저 잡았으면 건너뛴다. 조회는 잠금 밖에서 한다
-  const mine = editLedger((ledger) => {
+  const ends: Array<{ handoff: string; reason: EndReason }> = []
+  const stale: LedgerRow[] = []
+  const key = repo ? repoKey(repo) : null
+  const list = repo && key ? records(repo) : null
+  if (key && list) {
+    for (const row of openRows(before)) {
+      if (row.repo !== key) continue
+      if (!row.handoff) {
+        const hasRecord = list.some((r) => r.role === 'send' && r.item === row.item && r.state !== 'done')
+        if (!hasRecord && now - Date.parse(row.recordedAt) >= RESERVE_STALE_MS) stale.push({ ...row })
+        continue
+      }
+      const record = list.find((r) => r.id === row.handoff)
+      if (!record) ends.push({ handoff: row.handoff, reason: 'record-gone' })
+      else if (list.some((r) => r.role === 'receive' && r.returned && r.issue === record.issue && recordedAtOf(r) > Date.parse(row.recordedAt))) ends.push({ handoff: row.handoff, reason: 'returned' })
+    }
+  }
+  // 다른 저장소의 루프가 먼저 잡았으면 이슈 조회는 건너뛴다. 조회는 잠금 밖에서 한다
+  const due = !before.checkedAt || now - Date.parse(before.checkedAt) >= CHECK_MS
+  const mine = due && editLedger((ledger) => {
     if (ledger.checkedAt && now - Date.parse(ledger.checkedAt) < CHECK_MS) return false
     ledger.checkedAt = new Date(now).toISOString()
     return true
   })
-  if (!mine) return 0
-  const ends: Array<{ handoff: string; reason: EndReason }> = []
-  const stale: LedgerRow[] = []
-  for (const row of openRows(readLedger())) {
-    const list = records(row.repo)
-    if (list === null) continue
-    if (!row.handoff) {
-      const hasRecord = list.some((r) => r.role === 'send' && r.item === row.item && r.state !== 'done')
-      if (!hasRecord && now - Date.parse(row.recordedAt) >= RESERVE_STALE_MS) stale.push({ ...row })
-      continue
+  if (mine) {
+    const ended = new Set(ends.map((end) => end.handoff))
+    for (const row of openRows(readLedger())) {
+      if (!row.handoff || !row.issue || ended.has(row.handoff) || !existsSync(row.repo)) continue
+      if (issueClosed(row.repo, row.issue) === true) ends.push({ handoff: row.handoff, reason: 'issue-closed' })
     }
-    const record = list.find((r) => r.id === row.handoff)
-    if (!record) ends.push({ handoff: row.handoff, reason: 'record-gone' })
-    else if (list.some((r) => r.role === 'receive' && r.returned && r.issue === record.issue && recordedAtOf(r) > Date.parse(row.recordedAt))) ends.push({ handoff: row.handoff, reason: 'returned' })
-    else if (row.issue && issueClosed(row.repo, row.issue) === true) ends.push({ handoff: row.handoff, reason: 'issue-closed' })
   }
   for (const end of ends) endByHandoff(end.handoff, end.reason, new Date(now))
   if (stale.length > 0) {
     editLedger((ledger) => {
       for (const gone of stale) {
-        // 조회하는 사이 원래 저장소의 루프가 이 예약을 이어 쓰면 시각이 새로 적힌다. 모을 때 본 그 예약일 때만 지운다
+        // 조회하는 사이 이 예약을 이어 쓰면 시각이 새로 적힌다. 모을 때 본 그 예약일 때만 지운다
         const at = ledger.rows.findIndex((r) => !r.endedAt && !r.handoff && r.repo === gone.repo && r.item === gone.item && r.recordedAt === gone.recordedAt)
         if (at >= 0) ledger.rows.splice(at, 1)
       }
@@ -416,7 +427,7 @@ async function distributeWaiting(env: Env, plan: Extract<Plan, { state: 'on' }>,
 export async function distributeTick(repo: string, run: string, deps: Deps = {}, log: (line: string) => void = () => {}): Promise<Notice[]> {
   const now = (deps.now ?? Date.now)()
   const notices: Notice[] = []
-  closeLedgerRows(now)
+  closeLedgerRows(now, repo)
   const plan = distributePlan(repo)
   // 같은 설정 문제는 한 번만 알린다. 문제가 풀리면 기억을 지워 다음 문제를 다시 알린다
   const memo = readMemo(repo)

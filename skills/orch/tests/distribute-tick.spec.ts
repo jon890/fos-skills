@@ -234,6 +234,18 @@ describe('기다린 기능을 다른 인스턴스로 넘긴다', () => {
     assert.equal(ledger(w.a).length, 2)
   })
 
+  test('다른 저장소가 넘긴 기능의 장부 줄은 이 저장소의 인계 기록에 없어도 끝내지 않는다', () => {
+    const w = world()
+    mkdirSync(join(w.a.machine, 'distribute'), { recursive: true })
+    const at = new Date(T0 - 60 * MIN).toISOString()
+    writeFileSync(join(w.a.machine, 'distribute', 'ledger.json'), JSON.stringify({ id: 'g1', rows: [
+      { instance: B.id, repo: w.b.repo, item: 'other-a', handoff: 'ho-other', recordedAt: at },
+      { instance: B.id, repo: w.b.repo, item: 'other-b', recordedAt: at },
+    ] }))
+    tick(w.a, 15)
+    assert.deepEqual(ledger(w.a).map((row) => [row.item, row.endedAt ?? null]), [['other-a', null], ['other-b', null]])
+  })
+
   test('죽은 프로세스가 오래전에 남긴 장부 잠금은 회수하고 예약한다', () => {
     const w = world()
     const dir = join(String(w.a.env.ORCH_MACHINE_DIR), 'distribute')
