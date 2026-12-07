@@ -8,7 +8,7 @@ import { availableParallelism, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { changedAction, installMismatch, parseArgs, pickShard, reconcile, shouldRecord, wait, wrappedArgs, writeNothingRun } from "../run-tests.ts";
+import { changedAction, installMismatch, parseArgs, pickShard, reconcile, remoteLog, shouldRecord, wait, wrappedArgs, writeNothingRun } from "../run-tests.ts";
 import type { Selection } from "../test-select.ts";
 
 const RUNNER = fileURLToPath(new URL("../run-tests.ts", import.meta.url));
@@ -459,6 +459,25 @@ describe("의존 설치 확인", () => {
     const root = tempDir();
     write(root, "package-lock.json", JSON.stringify({ packages: { "node_modules/a/node_modules/b": { version: "1.0.0" } } }));
     assert.equal(installMismatch(root), "b");
+  });
+});
+
+describe("remoteLog", () => {
+  test("원격 실패 로그는 spec 출력의 failing tests 부분부터 내고, 그 부분이 없으면 끝 줄들을 상한까지 내며, 못 읽으면 이유를 낸다", () => {
+    const dir = mkdtempSync(join(tmpdir(), "remote-log-"));
+    try {
+      const spec = join(dir, "node.log");
+      writeFileSync(spec, "▶ 앞부분\n✔ ok\n✖ failing tests:\n\ntest at a.spec.ts:1:1\n✖ no\n");
+      const got = remoteLog(spec);
+      assert.match(got[0], /^원격 로그 node\.log: /);
+      assert.deepEqual(got.slice(1), ["✖ failing tests:", "", "test at a.spec.ts:1:1", "✖ no"]);
+      const tsc = join(dir, "tsc.log");
+      writeFileSync(tsc, "a\nb\nc\n");
+      assert.deepEqual(remoteLog(tsc, 2).slice(1), ["b", "c"]);
+      assert.match(remoteLog(join(dir, "none.log"))[0], /^원격 로그 none\.log: 읽지 못했다/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

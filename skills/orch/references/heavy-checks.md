@@ -53,7 +53,7 @@ orch config set heavy.weights '{"gradlew": 2}' --json
 호스트는 `remote.host` 의 ssh 별칭 하나뿐이다. 호출 옵션이나 환경 변수로 바꾸지 못하고, 되돌아가는 곳은 늘 맥이다. 회사 저장소에는 회사 장비의 별칭만 적는다.
 
 ```bash
-orch config set remote.host homeserver remote.commands '["run-tests\\.ts"]' --json
+orch config set remote.host '"homeserver"' remote.commands '["run-tests\\.ts"]' --json
 orch config set heavy.local_only '["playwright"]' --json
 ```
 
@@ -63,7 +63,8 @@ orch config set heavy.local_only '["playwright"]' --json
 - 끝나면 출력 끝에 `heavy-slot: 원격 <별칭>(<호스트>)에서 돌았다` 가 나오고, 종료 코드는 원격 검사의 것이다. 검사가 실패하면 맥에서 다시 돌리지 않는다.
 - 접속, 전송, node 버전, 의존성 설치가 실패하거나 도는 중 연결이 끊기면 이유를 내고 맥 대기열에서 처음 부른 순서로 돈다.
 - 보내는 명령줄의 맥 node 경로는 원격 PATH 의 `node` 로, 워크트리 안 절대경로는 작업 폴더 기준 상대 경로로 바꾼다. 워크트리 밖 절대경로(예: `--out /var/...`)가 있으면 원격으로 보내지 않고 맥에서 돈다.
-- 원격 임시 폴더에는 `.git` 이 없다. `run-tests.ts --changed` 는 대기열로 다시 띄울 때 고른 목록을 인자로 넘겨 원격에서도 같은 것을 돈다.
+- 원격 임시 폴더에는 보낸 파일을 추적하는 git 저장소를 새로 만든다(커밋과 기준 브랜치는 없다). `git ls-files` 를 보는 검사는 맥과 같게 돌고, `run-tests.ts --changed` 는 대기열로 다시 띄울 때 고른 목록을 인자로 넘겨 원격에서도 같은 것을 돈다.
+- 원격 검사의 `TMPDIR` 은 끝나면 함께 지우는 원격 임시 폴더다. 원격에서 돈 `run-tests.ts` 가 실패하면 실패한 테스트의 로그를 `원격 로그 <파일>:` 아래에 내므로 맥 출력에서 원인을 본다.
 - `heavy.local_only` 에 맞는 macOS 전용 검사는 원격 대상이어도 맥에서 돈다.
 
 시도마다 `<orch 루트>/state/remote-runs.jsonl` 에 저장소, 별칭, 실제 호스트, 명령, 결과가 남는다.

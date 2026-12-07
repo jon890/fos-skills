@@ -12,14 +12,20 @@
 //     작업 폴더가 워크트리의 하위 폴더면 원격에서도 같은 하위 폴더로 들어가 돈다. 작업 폴더가 워크트리 밖이면 바꿀 수 없다.
 // 원격 셸(remoteScript):
 //     1. `${TMPDIR:-/tmp}` 아래 하루 지난 `orch-remote-*` 폴더를 지운다(연결이 끊겨 trap 이 돌지 못한 것의 회수)
-//     2. `mktemp -d` 로 `orch-remote-XXXXXX` 를 만들고 trap 으로 끝나면(실패, 중단 포함) 지운다. 풀고 들어간다
-//     3. 설정의 remote.node 가 있으면 원격 `node --version` 을 앞자리부터 맞춰 본다
-//     4. 워크트리 루트에 package-lock.json 이 있으면 `~/.cache/orch-remote/deps/<lockfile sha256>` 에 `npm ci --ignore-scripts` 로 한 번 설치해 두고
+//     2. `mktemp -d` 로 `orch-remote-XXXXXX` 를 둘 만든다. 하나는 워크트리를 풀 폴더, 하나는 검사의 TMPDIR 이다.
+//        trap 으로 끝나면(실패, 중단 포함) 둘 다 지운다. 검사가 임시 폴더에 남긴 결과(run-tests.ts 의 결과 폴더 등)도 원격에 남지 않는다.
+//        TMPDIR 를 워크트리 안에 두지 않는 것은 검사가 `git ls-files --others` 로 임시 파일을 저장소 파일로 읽지 않게 하려는 것이다
+//     3. 푼 폴더에서 `git init` 과 `git add -A` 로 새 저장소를 만든다. 추적 목록이 보낸 파일(맥의 `git ls-files -co --exclude-standard`)과 같아져
+//        `git ls-files` 와 `.git` 을 보는 검사가 맥과 같게 돈다. 원격 사용자의 전역 ignore 는 보지 않는다. 커밋은 만들지 않는다.
+//        한계: 맥에서 무시 대상인데 `git add -f` 로 추적한 파일은 보내지만 원격에서는 추적하지 않는다. 맥에서 물려받은 GIT_DIR 류 환경 변수는 지운다.
+//        원격에 git 이 없으면 준비 실패다
+//     4. 설정의 remote.node 가 있으면 원격 `node --version` 을 앞자리부터 맞춰 본다
+//     5. 워크트리 루트에 package-lock.json 이 있으면 `~/.cache/orch-remote/deps/<lockfile sha256>` 에 `npm ci --ignore-scripts` 로 한 번 설치해 두고
 //        node_modules 를 링크로 건다. 원격에 남는 것은 이 의존성 캐시뿐이다(스펙 REQ11)
-//     5. 작업 폴더가 하위 폴더면 그리로 들어간다
-//     6. 명령을 돌리기 직전과 끝난 뒤 표준 오류에 끝 표시 `orch-remote: <난수> start`, `orch-remote: <난수> exit <코드>` 를 낸다.
+//     6. 작업 폴더가 하위 폴더면 그리로 들어간다
+//     7. 명령을 돌리기 직전과 끝난 뒤 표준 오류에 끝 표시 `orch-remote: <난수> start`, `orch-remote: <난수> exit <코드>` 를 낸다.
 //        난수는 실행마다 만들어 검사 출력이 표시를 흉내 내지 못한다. 명령에는 HEAVY_SLOT_HELD=remote 를 물려 원격 안의 대기열 호출을 건너뛴다
-//     1~5 의 실패는 종료 코드 70 이다.
+//     1~6 의 실패는 종료 코드 70 이다.
 // 결과(설계 DECISION11): 끝 표시가 있으면 그 코드가 검사 결과다(kind result). 맥에서 다시 돌리지 않는다(스펙 DECISION11).
 //     끝 표시가 없으면 원격이 안 된 것이다(kind unavailable). 이유는 접속 실패(ssh 255), 원격 준비 실패(70), 도는 중 연결 끊김(시작 표시만 있음) 순이다.
 //     끝 표시 줄은 화면에 내지 않고, 나머지 표준 오류와 표준 출력은 그대로 흘려보낸다.
@@ -82,12 +88,17 @@ export function remoteScript(argv: string[], nonce: string, opts: { node?: strin
     'base="${TMPDIR:-/tmp}"',
     `find "$base" -maxdepth 1 -type d -name 'orch-remote-*' -mmin +${STALE_MINUTES} -exec rm -rf {} + 2>/dev/null`,
     `d=$(mktemp -d "$base/orch-remote-XXXXXX") || exit ${SETUP_FAILED}`,
-    `trap 'rm -rf "$d"' EXIT`,
+    'rt=',
+    `trap 'rm -rf "$d" \${rt:+"$rt"}' EXIT`,
     `trap 'exit 129' HUP`,
     `trap 'exit 130' INT`,
     `trap 'exit 143' TERM`,
+    `rt=$(mktemp -d "$base/orch-remote-XXXXXX") || exit ${SETUP_FAILED}`,
     `tar -xf - -C "$d" || exit ${SETUP_FAILED}`,
     `cd "$d" || exit ${SETUP_FAILED}`,
+    'unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR GIT_PREFIX',
+    `command -v git >/dev/null 2>&1 || { echo "heavy-slot: 원격에 git 이 없다" >&2; exit ${SETUP_FAILED}; }`,
+    `{ git -c init.defaultBranch=main init -q && git -c core.excludesFile=/dev/null add -A; } || { echo "heavy-slot: 원격 임시 폴더에 git 저장소를 만들지 못했다" >&2; exit ${SETUP_FAILED}; }`,
   ]
   if (opts.node) {
     const want = shq(opts.node)
@@ -117,6 +128,8 @@ export function remoteScript(argv: string[], nonce: string, opts: { node?: strin
   const stop = (code: number) => `'kill -TERM -"$p" 2>/dev/null; exit ${code}'`
   lines.push(
     'export HEAVY_SLOT_HELD=remote',
+    'TMPDIR=$rt',
+    'export TMPDIR',
     'pp=$PPID',
     `printf 'orch-remote: %s start\\n' "$n" >&2`,
     'set -m',
@@ -187,7 +200,7 @@ export function remoteArgv(
 export function judge(sshCode: number, started: boolean, exitCode: number | null): RunResult {
   if (exitCode !== null) return { kind: 'result', code: exitCode }
   if (sshCode === SSH_FAILED && !started) return { kind: 'unavailable', reason: '접속하지 못했다(ssh 종료 코드 255)' }
-  if (sshCode === SETUP_FAILED && !started) return { kind: 'unavailable', reason: '원격 준비(임시 폴더, 전송, node 버전, 의존성 설치)가 실패했다(종료 코드 70)' }
+  if (sshCode === SETUP_FAILED && !started) return { kind: 'unavailable', reason: '원격 준비(임시 폴더, 전송, git 저장소, node 버전, 의존성 설치)가 실패했다(종료 코드 70)' }
   if (started) return { kind: 'unavailable', reason: `검사가 도는 중 연결이 끊겼다(ssh 종료 코드 ${sshCode})` }
   return { kind: 'unavailable', reason: `검사를 시작하지 못했다(ssh 종료 코드 ${sshCode})` }
 }
