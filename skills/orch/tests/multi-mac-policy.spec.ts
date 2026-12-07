@@ -9,6 +9,7 @@ import { describe, test } from 'node:test'
 import {
   judgeOrca,
   judgeShell,
+  loadRepoConfig,
   machinePolicyFile,
   machinePolicyProblems,
   pickConfigFile,
@@ -213,8 +214,8 @@ describe('multi-mac-policy 셸 명령 판정', () => {
       [{ agent: 'codex' }, /codex/],
       [{ policy: { ok: false, missing: true, error: '머신 정책(/x)이 없다' } }, /모두 닫힌다/],
       [{ repoConfig: { ok: false, missing: true, error: '저장소 설정(/y)이 없다' } }, /저장소 설정/],
-      [{ repoConfig: { ok: true, value: { version: 1, peer: { ...REPO_CONFIG.peer, coordinator: 'term_x' } } } }, /허용 코디네이터/],
-      [{ repoConfig: { ok: true, value: { version: 1, peer: { ...REPO_CONFIG.peer, environment: 'unknown' } } } }, /이름 목록/],
+      [{ repoConfig: { ok: true, value: { version: 1, peers: [{ ...REPO_CONFIG.peers[0], coordinator: 'term_x' }] } } }, /허용 코디네이터/],
+      [{ repoConfig: { ok: true, value: { version: 1, peers: [{ ...REPO_CONFIG.peers[0], environment: 'unknown' }] } } }, /이름 목록/],
     ]
     for (const [over, why] of cases) {
       const verdict = shell(send, over)
@@ -270,12 +271,48 @@ describe('multi-mac-policy 설정과 보조 함수', () => {
     }
   })
 
+  test('저장소가 상대 여럿을 등록하면 --on 이 가리키는 상대의 규칙으로 판정한다', () => {
+    const policy = {
+      ...POLICY,
+      peers: [...POLICY.peers, { id: 'env-home-1', names: ['home-server'], addresses: ['100.64.0.20'] }],
+      repos: [...POLICY.repos, { repo: 'jon890/fos-skills', peer: 'env-home-1', coordinators: ['term_home'] }],
+    }
+    const repoConfig = { ok: true as const, value: { version: 1 as const, peers: [...REPO_CONFIG.peers, { id: 'env-home-1', environment: 'home-server', coordinator: 'term_home' }] } }
+    const over = { policy: { ok: true as const, value: policy }, repoConfig }
+    assert.equal(allowed('orca orchestration send --on peer-mac --to term_peer --body b', over), true, '첫 상대로 가는 send 는 통과한다')
+    assert.equal(allowed('orca orchestration send --on home-server --to term_home --body b', over), true, '둘째 상대로 가는 send 도 통과한다')
+    const crossed = shell('orca orchestration send --on home-server --to term_peer --body b', over)
+    assert.equal(crossed.allow, false, '다른 상대의 코디네이터 주소로는 보내지 못한다')
+    const unknown = shell('orca orchestration send --on other-mac --to term_home --body b', over)
+    assert.match(unknown.allow ? '' : unknown.reason, /등록한 상대 환경\(peer-mac, home-server\)/)
+    const listed = shell('orca terminal list --environment home-server --json', over)
+    assert.equal(listed.allow, false, '상대가 여럿이어도 조회는 막는다')
+    const notAllowed = shell('orca orchestration send --on home-server --to term_home --body b', { repoConfig })
+    assert.match(notAllowed.allow ? '' : notAllowed.reason, /머신 정책의 jon890\/fos-skills 상대가 아니다/, '머신 정책이 허용하지 않은 상대는 저장소 설정에 있어도 막는다')
+  })
+
+  test('상대 하나만 적은 옛 저장소 설정은 한 개짜리 목록으로 읽는다', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'peer-old-'))
+    try {
+      const file = join(dir, 'peer-boundary.json')
+      writeFileSync(file, JSON.stringify({ version: 1, peer: REPO_CONFIG.peers[0] }))
+      const loaded = loadRepoConfig(file)
+      assert.deepEqual(loaded.ok && loaded.value, REPO_CONFIG)
+      writeFileSync(file, JSON.stringify({ version: 1, peer: REPO_CONFIG.peers[0], peers: REPO_CONFIG.peers }))
+      assert.equal(loadRepoConfig(file).ok, false, '두 꼴을 함께 적으면 읽지 않는다')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   test('머신 정책과 저장소 설정의 틀린 꼴을 알린다', () => {
     assert.deepEqual(machinePolicyProblems(POLICY), [])
     assert.deepEqual(repoConfigProblems(REPO_CONFIG), [])
     assert.ok(machinePolicyProblems({ ...POLICY, role: 'home' }).length > 0)
     assert.ok(machinePolicyProblems({ ...POLICY, repos: [{ repo: 'jon890/x', peer: 'nope', coordinators: ['t'] }] }).some((p) => p.includes('peers 의 id')))
     assert.ok(repoConfigProblems({ version: 1, peer: { id: 'a' } }).length > 0)
+    assert.ok(repoConfigProblems({ version: 1, peers: [] }).some((p) => p.includes('비지 않은')), '빈 상대 목록은 틀린 설정이다')
+    assert.ok(repoConfigProblems({ version: 1, peers: [REPO_CONFIG.peers[0], REPO_CONFIG.peers[0]] }).some((p) => p.includes('같은 id')), '같은 상대를 두 번 적으면 틀린 설정이다')
     assert.deepEqual(machinePolicyProblems({ ...POLICY, self: { id: 'env-me-1', name: '이 맥' } }), [], 'self 칸은 선택이고 id, name 이 있으면 통과한다')
     assert.ok(machinePolicyProblems({ ...POLICY, self: { id: 'env-me-1' } }).some((p) => p.includes('self')), 'self 에 name 이 없으면 틀린 정책이다')
   })

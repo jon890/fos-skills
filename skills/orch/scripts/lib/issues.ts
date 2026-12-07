@@ -466,6 +466,97 @@ function ensureLocked(repo: string, input: EnsureInput, cfg: IssuesConfig, label
   return finish(ctx, rec, m, cfg, force)
 }
 
+// 분배용 진입점(docs/features/instance-distribution/design.md 「이슈 자동 만들기」). 상주 루프가 기능을 다른 인스턴스로 넘기기 전에 부른다.
+// ensureIssue 와 다른 점: issues.enabled 와 켜기 전 항목(baseline)을 보지 않고, 제목은 보드 항목 제목이며, 스펙이나 목표 절이 없으면 제목만으로 만든다.
+// 공개 저장소이거나 소유자 저장소인지, 비공개 낱말 검사, 맡음 댓글, 보드 issue 칸, 이슈 기록은 같다. 이미 이슈가 있는 항목은 맡음과 연결만 맞춘다.
+// 건너뜀 이유는 기록에 남기지 않는다. 같은 이유를 다시 알리지 않는 일은 부르는 쪽(lib/distribute.ts)이 대기 항목의 distributeNote 로 한다
+export async function ensureIssueForDistribution(repo: string, itemId: string): Promise<Outcome> {
+  return withIssueLock(repo, () => distributionLocked(repo, itemId))
+}
+
+function distributionLocked(repo: string, itemId: string): Outcome {
+  const fail = (line: string): Outcome => ({ ok: false, lines: [line], issue: null })
+  const item = boardItem(repo, itemId)
+  if (!item) return fail(skipLine(itemId, '보드에 항목이 없다'))
+  const data = readIssues(repo)
+  const featureRepo = featureRepoOf(repo, item)
+  const folder = typeof item.feature === 'string' ? item.feature.replace(/\/+$/, '') : ''
+  const cfg = issuesConfig(featureRepo)
+  const ctx: Ctx = { repo, data, key: itemId, label: itemId, featureRepo, board: true, lines: [] }
+  const m = machine()
+  if (!m.ok) return fail(skipLine(itemId, m.reason))
+  const found = takeRecord(data, itemId, { item: itemId, featureRepo, folder })
+  const boardIssue = typeof item.issue === 'string' && item.issue ? item.issue : null
+  if (found?.state === 'closed') return fail(skipLine(itemId, `이슈 ${found.issue} 가 이미 닫혔다`))
+  // 이미 이슈가 있으면 맡음, 보드 칸, 기록만 맞춘다
+  const known = boardIssue ?? found?.issue ?? null
+  if (known) {
+    const target = parseIssueUrl(known)
+    if (!target) return fail(skipLine(itemId, `이슈 주소가 틀렸다: ${known}`))
+    // 맡음 댓글과 담당자는 GitHub 에 쓰는 일이다. 다른 저장소의 이슈나 만들 수 없는 저장소의 이슈에는 쓰지 않는다(attachLocked 와 같은 확인)
+    const here = repoIdentity(featureRepo)
+    if (!here) return fail(skipLine(itemId, 'origin 이 GitHub 저장소가 아니다'))
+    if (target.repo.toLowerCase() !== here.toLowerCase()) return fail(skipLine(itemId, `이슈 저장소(${target.repo})가 기능 폴더 저장소(${here})와 다르다`))
+    const permitted = repoAllowed(ghRepoFacts(featureRepo, here), m.owner)
+    if (!permitted.ok) return fail(skipLine(itemId, permitted.reason))
+    const rec: IssueRecord = { ...(found ?? freshRecord(itemId, folder ? { repo: repoKey(featureRepo), folder } : null)), issue: known }
+    if (rec.state === 'creating' || rec.state === 'skipped') rec.state = 'prepared'
+    return finish(ctx, rec, m, cfg, true)
+  }
+  const title = typeof item.title === 'string' ? item.title.trim() : ''
+  if (!title) return fail(skipLine(itemId, '보드 항목에 제목이 없다'))
+  const slug = repoIdentity(featureRepo)
+  if (!slug) return fail(skipLine(itemId, 'origin 이 GitHub 저장소가 아니다'))
+  const facts = ghRepoFacts(featureRepo, slug)
+  const allowed = repoAllowed(facts, m.owner)
+  if (!allowed.ok) return fail(skipLine(itemId, allowed.reason))
+  const words = readPrivateWords()
+  if (words.length === 0) return fail(skipLine(itemId, '비공개 낱말 목록이 없다. ~/.config/orch/private-words.txt 를 채운 뒤 다시 넘긴다'))
+  const rec = found ?? freshRecord(itemId, folder ? { repo: repoKey(featureRepo), folder } : null)
+  const token = rec.state === 'creating' && rec.token ? rec.token : randomUUID().slice(0, 12)
+  // 스펙과 목표 절이 있으면 이슈 추적과 같은 본문, 없으면 제목만이다
+  let body = `<!-- orch-issue ${token} -->`
+  if (folder && facts.defaultBranch) {
+    const spec = readSpec(featureRepo, slug, facts.defaultBranch, folder)
+    if (spec.status === 'error') return fail(skipLine(itemId, spec.reason))
+    const goal = spec.status === 'ok' ? specGoal(spec.text) : null
+    if (spec.status === 'ok') rec.specSha = spec.sha
+    if (goal) body = issueBody(goal, specUrl(slug, facts.defaultBranch, folder), token)
+  }
+  const leaks = textFindings(title, words, '제목').length > 0
+  const bodyLines = textFindings(body, words, '본문').map((f) => Number(/(\d+)번째/.exec(f.where)?.[1]))
+  if (leaks || bodyLines.length > 0) return fail(`ISSUE-LEAK ${itemId}: ${leakText(leaks, bodyLines)}`)
+  let login: string
+  try {
+    login = currentLogin(featureRepo)
+  } catch (e) {
+    return fail(skipLine(itemId, (e as Error).message))
+  }
+  // 응답을 놓친 앞 시도가 있으면 토큰으로 먼저 찾는다
+  if (rec.state === 'creating' && rec.token) {
+    const existing = findByToken(featureRepo, slug, login, rec.createdAt, rec.token)
+    if (existing === 'error') return fail(skipLine(itemId, '앞서 만든 이슈를 찾지 못했다. 다음에 다시 찾는다'))
+    if (existing) {
+      rec.issue = existing
+      rec.state = 'prepared'
+      save(repo, data, itemId, rec)
+      ctx.lines.push(`ISSUE-CREATED ${itemId} ${existing}`)
+      return finish(ctx, rec, m, cfg, true)
+    }
+  }
+  rec.state = 'creating'
+  rec.token = token
+  rec.reason = null
+  save(repo, data, itemId, rec)
+  const created = createIssue(featureRepo, slug, title, body)
+  if (!created.ok) return fail(skipLine(itemId, created.reason))
+  rec.issue = created.url
+  rec.state = 'prepared'
+  save(repo, data, itemId, rec)
+  ctx.lines.push(`ISSUE-CREATED ${itemId} ${created.url}`)
+  return finish(ctx, rec, m, cfg, true)
+}
+
 export type AttachInput = { item: string | null; featureRepo: string; ref: string; board?: boolean; key?: string; folder?: string }
 
 // 이미 있는 이슈를 붙인다(설계 "이미 있는 이슈 붙이기"). issues.enabled 는 보지 않는다
@@ -586,7 +677,7 @@ export async function linkPreparedIssue(repo: string, item: string, key: string 
 
 function handedOff(repo: string, item: string, issue: string): boolean {
   try {
-    return readRecords(repo).some((r) => r.role === 'send' && (r.item === item || r.issue === issue))
+    return readRecords(repo).some((r) => r.role === 'send' && r.state !== 'preparing' && (r.item === item || r.issue === issue))
   } catch {
     return false
   }
@@ -645,38 +736,42 @@ export async function syncIssues(repo: string): Promise<string[]> {
 }
 
 async function adopt(repo: string, item: Record<string, unknown>): Promise<string[]> {
+  return withIssueLock(repo, () => adoptLinkedIssue(repo, item))
+}
+
+// 보드 항목에 적힌 이슈를 이슈 기록에 연결 상태(linked)로 더한다. 이미 이슈가 있는 기록이면 아무것도 하지 않는다.
+// 이슈 잠금(withIssueLock, 인계 잠금과 같은 파일) 안에서 부른다. 받은 인계의 --sync(board/board-handoff.ts)도 맡은 뒤 부른다
+export function adoptLinkedIssue(repo: string, item: Record<string, unknown>): string[] {
   const id = String(item.id)
   const url = String(item.issue)
   const featureRepo = featureRepoOf(repo, item)
-  return withIssueLock(repo, () => {
-    const data = readIssues(repo)
-    if (data.items[id]?.issue) return []
-    const rec = freshRecord(id, typeof item.feature === 'string' ? { repo: repoKey(featureRepo), folder: item.feature } : null)
-    rec.issue = url
-    const slug = repoIdentity(featureRepo)
-    const target = parseIssueUrl(url)
-    const m = machine()
-    if (!m.ok) return []
-    let problem: string | null = null
-    if (!slug || !target || target.repo.toLowerCase() !== slug.toLowerCase()) problem = '이슈 저장소가 기능 폴더 저장소와 다르다'
-    else {
-      const allowed = repoAllowed(ghRepoFacts(featureRepo, slug), m.owner)
-      if (!allowed.ok && allowed.kind === 'temporary') return []
-      if (!allowed.ok) problem = allowed.reason
-    }
-    if (problem) {
-      rec.state = 'skipped'
-      rec.reason = { text: problem, reason: problem, kind: 'permanent', retry: 'never' }
-      save(repo, data, id, rec)
-      return [`ISSUE-SKIP ${id}: 보드의 이슈 ${url} 를 닫기와 댓글 대상에서 뺀다(${problem})`]
-    }
-    rec.state = 'linked'
-    rec.linkedAt = new Date().toISOString()
-    rec.lastStatus = typeof item.status === 'string' ? item.status : null
-    rec.project = 'none'
+  const data = readIssues(repo)
+  if (data.items[id]?.issue) return []
+  const rec = freshRecord(id, typeof item.feature === 'string' ? { repo: repoKey(featureRepo), folder: item.feature } : null)
+  rec.issue = url
+  const slug = repoIdentity(featureRepo)
+  const target = parseIssueUrl(url)
+  const m = machine()
+  if (!m.ok) return []
+  let problem: string | null = null
+  if (!slug || !target || target.repo.toLowerCase() !== slug.toLowerCase()) problem = '이슈 저장소가 기능 폴더 저장소와 다르다'
+  else {
+    const allowed = repoAllowed(ghRepoFacts(featureRepo, slug), m.owner)
+    if (!allowed.ok && allowed.kind === 'temporary') return []
+    if (!allowed.ok) problem = allowed.reason
+  }
+  if (problem) {
+    rec.state = 'skipped'
+    rec.reason = { text: problem, reason: problem, kind: 'permanent', retry: 'never' }
     save(repo, data, id, rec)
-    return []
-  })
+    return [`ISSUE-SKIP ${id}: 보드의 이슈 ${url} 를 닫기와 댓글 대상에서 뺀다(${problem})`]
+  }
+  rec.state = 'linked'
+  rec.linkedAt = new Date().toISOString()
+  rec.lastStatus = typeof item.status === 'string' ? item.status : null
+  rec.project = 'none'
+  save(repo, data, id, rec)
+  return []
 }
 
 async function syncOne(repo: string, key: string, board: BoardRead): Promise<string[]> {

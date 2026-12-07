@@ -8,6 +8,7 @@ import { fakeBin, type FakeBin } from './fixtures/fake-bin.ts'
 import { watchCompletions } from '../scripts/loop/completion-watch.ts'
 import { mergeNotice } from '../scripts/core/merge-notice.ts'
 import { forgetLaunch, recordLaunch } from '../scripts/lib/launched.ts'
+import { writeRecord } from '../scripts/lib/handoff-records.ts'
 import { recordHistory } from '../scripts/lib/launch-history.ts'
 import { skipsPrReady } from '../scripts/lib/spec.ts'
 import { noPrInstruction } from '../scripts/core/completion.ts'
@@ -279,6 +280,29 @@ test('PR 을 열기 전에 온 근거 없는 완료는 같은 워크트리의 wo
   assert.deepEqual(state().returned, ['d1', 'branch:feat/x']); assert.deepEqual(state().suspects, [])
   assert.match(notices()[0].argv.join(' '), /feat\/x 의 PR 을 열기 전에 완료 보고가 와.*새 dispatch d2/)
   assert.ok(!existsSync(join(repo, '.orch', 'state', 'continue-stops.json')), '멈춘 worker 이어 보내기 횟수는 세지 않는다')
+})
+test('인계 준비 표시가 있는 기능의 완료 보고는 worker 에게 되돌리지 않고 한 번만 알린다', async () => {
+  const sent = bounceSetup({ open: false })
+  writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ finish: { board: 'chosen.json' } }))
+  writeFileSync(join(repo, 'chosen.json'), JSON.stringify({ items: [{ id: 'feat-x', title: '넘길 기능', status: 'wait', branch: 'feat/x', workers: [{ role: 'impl', dispatch: 'd1', worktree: repo, branch: 'feat/x', status: 'done' }] }] }))
+  writeRecord(repo, { version: 1, id: 'ho-20261207000000-abcd', role: 'send', state: 'preparing', issue: '', item: 'feat-x', peer: { id: 'env-b', environment: 'mac-b', coordinator: 'term_b' }, branch: 'feat/x', commit: '', summary: '', messages: [], updatedAt: '' })
+  bounceRules([done('d1')]); await watchCompletions(repo, 'R', 'main')
+  assert.deepEqual(kinds(), ['DONE-HANDOFF'])
+  assert.deepEqual(sent(), [], '같은 워크트리에 worker 를 다시 띄우지 않는다')
+  assert.match(notices()[0].argv.join(' '), /d1 feat-x 은 인계 준비 중이라\(ho-20261207000000-abcd\) 되돌리지 않았다/)
+  assert.deepEqual(state().returned ?? [], [])
+  bounceRules([done('d1'), done('again', 'd1', '2026-11-10T00:02:00Z')]); await watchCompletions(repo, 'R', 'main')
+  assert.deepEqual(kinds(), ['DONE-HANDOFF'], '같은 dispatch 는 다시 알리지 않는다')
+  assert.deepEqual(sent(), [])
+})
+test('끝난 인계 기록만 있는 기능의 완료 보고는 지금처럼 되돌린다', async () => {
+  const sent = bounceSetup({ open: false })
+  writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ finish: { board: 'chosen.json' } }))
+  writeFileSync(join(repo, 'chosen.json'), JSON.stringify({ items: [{ id: 'feat-x', title: '기능', status: 'wait', branch: 'feat/x' }] }))
+  writeRecord(repo, { version: 1, id: 'ho-20261207000000-abcd', role: 'send', state: 'done', issue: '', item: 'feat-x', peer: { id: 'env-b', environment: 'mac-b', coordinator: 'term_b' }, branch: 'feat/x', commit: '', summary: '', messages: [], updatedAt: '' })
+  bounceRules([done('d1')]); await watchCompletions(repo, 'R', 'main')
+  assert.deepEqual(kinds(), ['DONE-RETURNED'])
+  assert.equal(sent().length, 1)
 })
 test('PR 없이 한 번 되돌린 브랜치의 worker 가 또 PR 없이 끝내면 이유와 수동 명령을 DONE-SUSPECT 로 알린다', async () => {
   const sent = bounceSetup({ open: false })

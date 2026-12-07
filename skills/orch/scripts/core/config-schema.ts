@@ -470,6 +470,11 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     enabled: zodCheck(bool, doc('true 면 이 저장소의 새 기능 항목에 GitHub 이슈를 만든다. 켜는 순간의 기능 항목은 빼고 만든다', value(false))),
     project: zodCheck(z.string().regex(/^[\w.-]+\/[1-9]\d*$/, 'issues.project 는 <owner>/<번호> 꼴이다'), doc('새 이슈를 넣을 GitHub Project. <owner>/<번호>', none('Project 에 넣지 않는다'))),
   },
+  // 읽는 쪽은 lib/distribute.ts 다(docs/features/instance-distribution/design.md 의 「분배 설정」). 인스턴스의 상한과 대기 시간은 머신 설정이 둔다
+  distribute: {
+    enabled: zodCheck(bool, doc('true 면 이 맥에서 오래 기다린 기능을 다른 인스턴스로 넘긴다', value(false))),
+    instances: zodCheck(z.array(z.string().min(1)).refine((ids) => new Set(ids).size === ids.length, 'distribute.instances 에 같은 id 가 두 번 있다'), doc('넘길 인스턴스 id 와 순서. 머신 설정 distribute.instances 의 id 다', none('머신 설정의 인스턴스를 그 순서대로 쓴다'))),
+  },
   inbox: {
     enabled: zodCheck(bool, doc('false 면 이 저장소 보드의 알림을 끈다', value(true))),
     dooray: zodCheck(inboxAdapter, doc('Dooray 알림 필터(excludeProjects, excludeChannels)', none('필터 없이 모두 보인다'))),

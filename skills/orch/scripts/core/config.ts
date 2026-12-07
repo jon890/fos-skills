@@ -1,10 +1,10 @@
 import { isObject } from './json.ts'
 
-export type Section = 'finish' | 'cleanup' | 'queue' | 'hooks' | 'pipeline' | 'plugin' | 'heavy' | 'migrations' | 'adr' | 'contracts' | 'board' | 'review' | 'docker' | 'routing' | 'inbox' | 'worker' | 'feedback' | 'test_times' | 'remote' | 'issues'
+export type Section = 'finish' | 'cleanup' | 'queue' | 'hooks' | 'pipeline' | 'plugin' | 'heavy' | 'migrations' | 'adr' | 'contracts' | 'board' | 'review' | 'docker' | 'routing' | 'inbox' | 'worker' | 'feedback' | 'test_times' | 'remote' | 'issues' | 'distribute'
 
 export type Config = Partial<Record<Section, Record<string, unknown>>>
 
-export const SECTIONS: readonly Section[] = ['finish', 'cleanup', 'queue', 'hooks', 'pipeline', 'plugin', 'heavy', 'migrations', 'adr', 'contracts', 'board', 'review', 'docker', 'routing', 'inbox', 'worker', 'feedback', 'test_times', 'remote', 'issues']
+export const SECTIONS: readonly Section[] = ['finish', 'cleanup', 'queue', 'hooks', 'pipeline', 'plugin', 'heavy', 'migrations', 'adr', 'contracts', 'board', 'review', 'docker', 'routing', 'inbox', 'worker', 'feedback', 'test_times', 'remote', 'issues', 'distribute']
 
 export class ConfigError extends Error {}
 
@@ -113,6 +113,10 @@ export const INBOX_KEYS: readonly string[] = ['enabled', 'dooray', 'slack']
 
 // issues 절의 아는 키. 기능 이슈 추적(lib/issues.ts)이 읽는다. docs/data-schema.md 「config.json 에 더하는 절」 표의 issues 행이다
 export const ISSUES_KEYS: readonly string[] = ['enabled', 'project']
+
+// distribute 절의 아는 키. 기다리는 기능을 다른 인스턴스로 넘긴다(lib/distribute.ts). docs/data-schema.md 「config.json 에 더하는 절」 표의 distribute 행이다.
+// 값의 판정은 core/distribute.ts 의 repoDistribute 가 소유한다
+export const DISTRIBUTE_KEYS: readonly string[] = ['enabled', 'instances']
 
 // worker 절의 아는 키. docs/data-schema.md 「config.json 에 더하는 절」 표의 worker 행이다. launch-worker 가 worker 를 띄울 때 읽는다.
 // commit_check 가 false 면 그 저장소의 worker 워크트리에 한국어 커밋 검사를 걸지 않는다(lib/commit-check.ts)

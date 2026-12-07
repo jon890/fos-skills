@@ -113,6 +113,7 @@
 //     13. 답 없는 요청 알림. steps/requests.ts
 //     14. 배포 뒤 할 일 알림. steps/followups.ts
 //     15. worker 띄우기 대기 확인. steps/launch-queue.ts
+//     15-1. 기다리는 기능 분배. steps/distribute.ts. 대기 목록 재시도가 띄우지 못하고 남긴 기능을 다른 인스턴스로 넘긴다
 //     16. 테스트 시간 기록. steps/test-times.ts. 설정 test_times.workflow 가 있을 때만 30분에 한 번 CI 기록을 모은다
 //
 // 연결 실패: gh 전송 실패나 실행 시간 초과 뒤에는 같은 틱의 gh 호출을 건너뛴다.
@@ -173,6 +174,7 @@ import { settleConflicts } from './steps/conflicts.ts'
 import { context, initialState, stepContext } from './steps/context.ts'
 import type { Context, StepResult, StepState, TickResult } from './steps/context.ts'
 import { fillTaskLinks } from './steps/task-links.ts'
+import { distributeStep } from './steps/distribute.ts'
 import { syncIssueStep } from './steps/issues.ts'
 import { checkWaitEventLines } from './steps/wait-events.ts'
 import { notifyPendingDecisions } from './steps/decisions.ts'
@@ -278,6 +280,7 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
     collect(state, await notifyUnacked(ctx, state))
     collect(state, await notifyFollowups(ctx, state))
     collect(state, await checkLaunchQueue(ctx, state))
+    if (!ghTickOffline()) collect(state, await distributeStep(ctx, state))
     collect(state, await recordTestTimes(ctx, state))
     const { errors, ci, stalls } = state
     const result: TickResult = { tick_at: iso(), errors, open_prs: openNumbers(state.prs), ...(ci ? { ci } : {}), ...(stalls ? { stalls } : {}) }

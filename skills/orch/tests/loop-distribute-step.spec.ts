@@ -1,0 +1,52 @@
+// 상주 루프의 분배 단계(loop/steps/distribute.ts)가 분배 결과를 주 Run 에 알리고 실패를 오류 줄로 남기는지 본다. 분배 자체는 distribute-tick.spec.ts 가 본다.
+import assert from 'node:assert/strict'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, beforeEach, test } from 'node:test'
+import { tempDir } from '../../../modules/testkit/temp.ts'
+import { fakeBin, type FakeBin } from './fixtures/fake-bin.ts'
+import { distributeStep } from '../scripts/loop/steps/distribute.ts'
+import type { StepContext, StepState } from '../scripts/loop/steps/context.ts'
+
+let repo: string, bin: FakeBin
+const saved = { ...process.env }
+beforeEach((t) => {
+  repo = tempDir('loop-distribute-', t)
+  process.env.ORCH_DIR = join(repo, '.orch')
+  process.env.ORCH_MACHINE_DIR = join(repo, 'machine')
+  process.env.GIT_CEILING_DIRECTORIES = repo
+  mkdirSync(join(repo, '.orch', 'state'), { recursive: true })
+  bin = fakeBin(repo, 'orca', [{ args: ['send'], stdout: JSON.stringify({ ok: true, result: { message: { id: 'notice' } } }) }])
+  process.env.ORCA = bin.path
+})
+afterEach(() => { for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]; Object.assign(process.env, saved) })
+
+const ctx = (primary: string | null, previous: Record<string, string | null> = {}) => ({ repo, primary, previous }) as unknown as StepContext
+const subjects = () => bin.calls().filter((c) => c.argv.includes('send')).map((c) => c.argv[c.argv.indexOf('--subject') + 1])
+
+test('분배 단계는 넘긴 기능과 넘기지 못한 이유를 주 Run 에 알린다', async () => {
+  const seen: string[] = []
+  const result = await distributeStep(ctx('run_main'), {} as StepState, {
+    tick: async (target, run) => {
+      seen.push(`${target} ${run}`)
+      return [{ kind: 'DISTRIBUTED', text: 'feat-a env-b ho-1' }, { kind: 'DISTRIBUTE-HELD', text: 'feat-b full 후보가 모두 찼다' }]
+    },
+  })
+  assert.deepEqual(seen, [`${repo} run_main`])
+  assert.deepEqual(result.errors, {})
+  assert.equal(subjects().length, 2)
+  assert.match(subjects()[0], /^DISTRIBUTED /)
+  assert.match(subjects()[1], /^DISTRIBUTE-HELD /)
+})
+
+test('주 Run 이 없는 루프는 분배 단계를 돌지 않는다', async () => {
+  const result = await distributeStep(ctx(null), {} as StepState, { tick: async () => assert.fail('주 Run 없이 분배를 부르면 안 된다') })
+  assert.deepEqual(result, {})
+})
+
+test('분배가 실패하면 출처 distribute 의 오류로 남기고 다음 틱이 성공하면 푼다', async () => {
+  const failed = await distributeStep(ctx('run_main'), {} as StepState, { tick: async () => { throw new Error('넘김 장부 잠금을 잡지 못했다') } })
+  assert.deepEqual(Object.keys(failed.errors ?? {}), ['distribute@run_main'])
+  const cleared = await distributeStep(ctx('run_main', { 'distribute@run_main': '넘김 장부 잠금을 잡지 못했다' }), {} as StepState, { tick: async () => [] })
+  assert.deepEqual(cleared.errors, { 'distribute@run_main': null })
+})

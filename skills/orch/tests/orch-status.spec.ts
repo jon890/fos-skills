@@ -40,6 +40,8 @@ beforeEach(() => {
   chmodSync(join(tmp, 'orca'), 0o755)
   env = { ...process.env, PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`, ORCA: join(tmp, 'orca'), FAKE_DIR: tmp, GIT_CEILING_DIRECTORIES: tmp }
   for (const key of ['ORCH_DIR', 'NODE_OPTIONS', 'ORCH_OUTPUT', 'ORCH_SCRIPTS_DIR']) delete env[key]
+  // 넘김 장부는 머신 폴더에 있다. 이 맥의 실제 장부를 읽지 않게 임시 폴더로 돌린다
+  env.ORCH_MACHINE_DIR = join(tmp, 'machine')
   assert.equal(spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: repo, env }).status, 0)
 })
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
@@ -104,6 +106,21 @@ describe('orch status', () => {
     assert.match(r.lines[0], new RegExp(`^LOOP-ALIVE ${process.pid} runs=r1,r2 last_tick=\\S+ bundle=-$`))
     assert.deepEqual(r.lines.slice(1), ['MAIN r1 terminal=term_c1', 'RUN r1 workers=2 stalled=1', 'RUN r2 workers=0 stalled=0', 'BOARD doing=2 decide=1', 'STALLED\td1\tidle\t45\twt-old\tr1'])
     assert.deepEqual(snapshot(), before)
+  })
+
+  test('다른 인스턴스로 넘겨 두고 끝나지 않은 기능이 있으면 DISTRIBUTE 줄에 인스턴스마다의 수를 낸다. 끝난 줄은 세지 않는다', () => {
+    scene()
+    const at = new Date().toISOString()
+    mkdirSync(join(tmp, 'machine', 'distribute'), { recursive: true })
+    writeFileSync(join(tmp, 'machine', 'distribute', 'ledger.json'), JSON.stringify({ id: 'g1', rows: [
+      { instance: 'env-b', repo: '/r1', item: 'a', issue: 'u1', handoff: 'h1', recordedAt: at },
+      { instance: 'env-b', repo: '/r2', item: 'b', issue: 'u2', handoff: 'h2', recordedAt: at },
+      { instance: 'env-b', repo: '/r2', item: 'c', issue: 'u3', handoff: 'h3', recordedAt: at, endedAt: at, endReason: 'issue-closed' },
+    ] }))
+    const r = status()
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    const line = r.lines.find((l) => l.startsWith('DISTRIBUTE '))
+    assert.match(String(line), /^DISTRIBUTE env-b 2\/(\d+|\?)$/)
   })
 
   test('끝나지 않은 배포 뒤 할 일이 있으면 개수와 항목마다 한 줄을 낸다. 끝난 항목은 내지 않는다', () => {

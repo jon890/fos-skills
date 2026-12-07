@@ -217,6 +217,8 @@
 //     WORKER-STATE <dispatch> <상태> <근거>       --run 의 살아 있는 dispatch 가운데 user_owned 로 표시된 것의 판정(위 「worker 판정」)
 //     SKIP-WORKERS <이유>                         worker 판정을 하지 못했다
 //     KEPT-LOST <경로> <dispatch> <끊긴 시각>      끊긴 worker 로 남긴 워크트리가 하루 넘게 있다(위 「남긴 끊긴 worker 판정」). 다음 줄에 직접 정리 명령이 온다
+//     DISTRIBUTE-CONFIG <이유>                   분배를 켠 저장소인데 분배 설정이나 경계 설정이 틀려 넘기지 못한다. 종료 코드에는 영향이 없다
+//     DISTRIBUTE-INSTANCE-SKIPPED <id> <이유>    분배 후보에서 뺀 인스턴스. 머신 설정에 없거나, 머신 정책이 이 저장소에 허용하지 않았거나, 저장소 경계 설정에 등록하지 않았다. 종료 코드에는 영향이 없다
 //     PRIVATE-WORDS-MISSING <목록 경로>           공개 저장소인데 비공개 낱말 목록이 없거나 비었다. 다음 줄에 목록 형식이 온다
 //     FEEDBACK-OPEN <개수> <폴더>                 이 저장소 몫 또는 fos-skills 의 core 몫 개선 후보가 있다
 //     FEEDBACK-OPEN-DELEGATED <개수> reviewer=<담당>  위임된 스킬 개선 후보가 있다
@@ -239,7 +241,7 @@
 // 짧은 출력(진입점의 orch doctor, lib/output.ts): 판정 줄과 그 뒤 들여 쓴 고칠 줄(고칠 명령, 새 꼴, 명령)만 낸다. `  안내:` 줄은 --full 이다.
 //
 // 종료 코드:
-//     0  STALE, MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, OLD-INBOX-FILTER, LEGACY-REVIEW-KEY, DRAFT-CI-RETIRED, RETIRED-TEXT, PRIVATE-WORDS-MISSING, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, QUEUE-STUCK, BOARD-FEATURE-MISSING, STUDY-OPEN, ORCA-SHAPE, CODEX-OUTDATED, CODEX-HOOK-TRUST-ARG-MISSING, HOOK-*(HOOK-FAIL 포함), CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER 줄은 있을 수 있다)
+//     0  STALE, MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, OLD-INBOX-FILTER, LEGACY-REVIEW-KEY, DRAFT-CI-RETIRED, RETIRED-TEXT, PRIVATE-WORDS-MISSING, DISTRIBUTE-CONFIG, DISTRIBUTE-INSTANCE-SKIPPED, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, QUEUE-STUCK, BOARD-FEATURE-MISSING, STUDY-OPEN, ORCA-SHAPE, CODEX-OUTDATED, CODEX-HOOK-TRUST-ARG-MISSING, HOOK-*(HOOK-FAIL 포함), CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER 줄은 있을 수 있다)
 //     1  STALE, MISSING, UNANSWERED 나 INVALID-CONFIG 가 있다
 //     2  사용법 오류
 //
@@ -267,6 +269,7 @@ import { sshHostname } from '../slot/remote-run.ts'
 import { integrationNeeds, integrationRules } from '../core/integration-evidence.ts'
 import { COMMANDS, isGroup, LAUNCHER_MARK, legacyNames, orchWord, resolveLegacy, resolveNew, scriptIn, SCRIPTS_DIR } from '../lib/commands.ts'
 import { LEGACY_INBOX_FILTER, readConfigFile } from '../lib/config.ts'
+import { distributePlan } from '../lib/distribute.ts'
 import type { Config } from '../lib/config.ts'
 import { fire, unknownHandlers } from '../lib/events.ts'
 import { isFile, real, realPath } from '../lib/fs.ts'
@@ -753,6 +756,20 @@ export function machineConfigLines(file = machineConfigPath()): string[] {
     return [`INVALID-CONFIG ${file} ${(e as Error).message.replace(/\s*\n\s*/g, ' ')}`]
   }
   return machineProblems(parsed).map((problem) => `INVALID-CONFIG ${file} ${problem.replace(/\s*\n\s*/g, ' ')}`)
+}
+
+// 분배를 켠 저장소(설정 distribute.enabled)의 분배 설정 문제와 후보에서 빠진 인스턴스를 낸다. 끈 저장소는 아무것도 내지 않는다.
+// 상주 루프도 같은 판정(lib/distribute.ts 의 distributePlan)으로 그 인스턴스를 빼고 한 번 알린다
+export function distributeLines(repo: string): string[] {
+  let plan: ReturnType<typeof distributePlan>
+  try {
+    plan = distributePlan(repo)
+  } catch (e) {
+    return [`DISTRIBUTE-CONFIG ${(e as Error).message.replace(/\s*\n\s*/g, ' ')}`]
+  }
+  if (plan.state === 'off') return []
+  if (plan.state === 'problem') return [`DISTRIBUTE-CONFIG ${plan.text}`]
+  return plan.dropped.map((row) => `DISTRIBUTE-INSTANCE-SKIPPED ${row.id} ${row.why.replace(/\s*\n\s*/g, ' ')}`)
 }
 
 // 머리 주석의 「비공개 낱말 목록 판정」. lookup 은 테스트가 공개 여부를 바꾸는 자리다
@@ -1250,7 +1267,7 @@ async function executeMain(argv: string[]): Promise<number> {
   const { lines: installLines } = checkInstallPaths(configDir)
   const { schema, problem: schemaProblem } = await loadSchema()
   const config = readConfigFile(repo)
-  const repoLines = [...(schemaProblem ? [`CLI-DEPS-MISSING ${schemaProblem}`] : []), ...checkRepo(repo, schema, config), ...shellSshAgentLines(), ...mainDoctorLines(repo), ...privateWordsLines(repo), ...machineConfigLines(), ...checkFeedback(repo, config.value), ...checkQueueStuck(repo), ...checkStudy(repo), ...checkCalls(repo), ...fragmentDoctorLines(fragmentDir)]
+  const repoLines = [...(schemaProblem ? [`CLI-DEPS-MISSING ${schemaProblem}`] : []), ...checkRepo(repo, schema, config), ...shellSshAgentLines(), ...mainDoctorLines(repo), ...privateWordsLines(repo), ...machineConfigLines(), ...distributeLines(repo), ...checkFeedback(repo, config.value), ...checkQueueStuck(repo), ...checkStudy(repo), ...checkCalls(repo), ...fragmentDoctorLines(fragmentDir)]
   const hookDir = join(pathOf('hooks', repo))
   if (existsSync(hookDir)) {
     for (const name of readdirSync(hookDir)) {

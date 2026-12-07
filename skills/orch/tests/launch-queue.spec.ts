@@ -5,7 +5,8 @@ import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
-import { admitLaunch, dropLaunchWait, editLaunchWaits, launchWaits, WAIT_NOTICE_MS, type LaunchRequest } from '../scripts/lib/launch-queue.ts'
+import { writeRecord } from '../scripts/lib/handoff-records.ts'
+import { admitLaunch, dropLaunchWait, dropLaunchWaitsOfItem, editLaunchWaits, launchWaits, WAIT_NOTICE_MS, type LaunchRequest } from '../scripts/lib/launch-queue.ts'
 import { reserveWorker } from '../scripts/lib/machine-capacity.ts'
 import { runAsync, scriptCommand } from '../scripts/lib/proc.ts'
 import { acquireQueueLock, releaseQueueLock } from '../scripts/lib/queue-lock.ts'
@@ -264,5 +265,42 @@ console.log(JSON.stringify({ ok: true, result }))
   assert.equal(started.args[started.args.indexOf('--run') + 1], 'run_a')
   assert.equal(started.args[started.args.indexOf('--worktree') + 1], `path:${repo}`)
   assert.equal(JSON.parse(notice).kind, 'LAUNCH-WAIT-FAILED')
+  assert.deepEqual(launchWaits(repo), [])
+})
+
+test('대기 항목은 보드 항목과 기능 단계를 함께 보존하고, 기능 단위로 한 번에 지운다', async () => {
+  const a1 = await admitLaunch(repo, { ...request('a1'), item: 'feat-a', stage: 'implementation 1/2' })
+  const b1 = await admitLaunch(repo, { ...request('b1'), item: 'feat-b' })
+  const a2 = await admitLaunch(repo, { ...request('a2'), item: 'feat-a' })
+  assert.ok('id' in a1 && 'id' in b1 && 'id' in a2)
+  assert.deepEqual(launchWaits(repo).map((row) => [row.item, row.stage]), [['feat-a', 'implementation 1/2'], ['feat-b', undefined], ['feat-a', undefined]])
+  // 결과가 붙은 항목은 띄우기 쪽이 알리고 지운다
+  await editLaunchWaits(repo, (rows) => { rows[2].outcome = { kind: 'LAUNCH-WAIT-FAILED', text: 'x' } })
+  assert.equal(await dropLaunchWaitsOfItem(repo, 'feat-a'), 1)
+  assert.deepEqual(launchWaits(repo).map((row) => row.id), [b1.id, a2.id])
+})
+
+test('인계 준비 표시가 있는 기능의 대기 항목은 다시 띄우지 않고 한 번 알린 뒤 목록에서 뺀다', async () => {
+  const held = await admitLaunch(repo, { ...request('held'), item: 'feat-a' })
+  const free = await admitLaunch(repo, { ...request('free'), item: 'feat-b' })
+  assert.ok('id' in held && 'id' in free)
+  mkdirSync(join(repo, '.orch'), { recursive: true })
+  writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({ finish: { board: 'board.json' } }))
+  writeFileSync(join(repo, 'board.json'), JSON.stringify({ items: [{ id: 'feat-a', title: '넘길 기능', status: 'wait' }, { id: 'feat-b', title: '남는 기능', status: 'wait' }] }))
+  writeRecord(repo, { version: 1, id: 'ho-20261207000000-abcd', role: 'send', state: 'preparing', issue: '', item: 'feat-a', peer: { id: 'env-b', environment: 'mac-b', coordinator: 'term_b' }, branch: '', commit: '', summary: '', messages: [], updatedAt: '' })
+  process.env.ORCH_CAPACITY_FORCE = 'open'
+  const notices: string[] = []
+  const calls: string[] = []
+  await retryLaunchWaits(repo, 'run_a', {
+    notify: (_run: string, kind: string, text: string) => { notices.push(`${kind} ${text}`); return { ok: true as const, id: 'sent' } },
+    sleep: async () => {},
+    replay: async (row: ReturnType<typeof launchWaits>[number]) => {
+      calls.push(row.id)
+      return { code: 0, stdout: 'LAUNCHED ctx_started /worktree', stderr: '', timedOut: false }
+    },
+  })
+  assert.deepEqual(calls, [free.id], '표시가 없는 기능만 띄운다')
+  assert.equal(notices.filter((line) => line.startsWith('LAUNCH-WAIT-HANDOFF ')).length, 1)
+  assert.match(notices.find((line) => line.startsWith('LAUNCH-WAIT-HANDOFF '))!, /feat-a 은 인계 준비 중이라\(ho-20261207000000-abcd\) 다시 띄우지 않았다/)
   assert.deepEqual(launchWaits(repo), [])
 })

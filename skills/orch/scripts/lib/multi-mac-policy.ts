@@ -4,7 +4,8 @@
 // 설정 두 개:
 //   머신 정책   ~/.config/orch/peer-boundary.json. 사용자가 관리한다. 홈은 os.userInfo() 로 정해 HOME 이나 작업 디렉터리로 바꾸지 못한다.
 //              ORCH_MULTI_MAC_POLICY 는 테스트만 쓴다. 훅은 명령 안에서 이 변수와 ORCH_PRIVATE_WORDS 를 바꾸는 호출을 막는다
-//   저장소 설정 <orch 루트>/peer-boundary.json. 코디네이터가 이 저장소의 상대 하나를 머신 정책의 허용 값에서 골라 적는다
+//   저장소 설정 <orch 루트>/peer-boundary.json. 코디네이터가 이 저장소의 상대를 머신 정책의 허용 값에서 골라 `peers` 목록에 적는다.
+//              상대 하나만 적던 옛 꼴(`peer`)은 한 개짜리 목록으로 읽는다. 머신 정책의 repos 는 같은 저장소의 규칙을 상대마다 한 줄씩 둔다
 //   두 파일 모두 옛 이름 multi-mac.json 을 이전 기간 동안 함께 읽는다. 새 이름이 있으면 새 이름만 읽고, 없을 때만 옛 이름을 읽는다(pickConfigFile).
 //   옛 이름을 읽었거나 두 이름이 함께 있으면 설치 점검(multi-mac/multi-mac-check.ts)이 FAIL 로 옮기거나 지우라고 알린다.
 //   스키마는 docs/data-schema.md 「사용자 설정 파일」 과 「orch 루트에 더하는 파일」 이 소유한다.
@@ -18,7 +19,7 @@
 //   3. 명령이 `orchestration send` 이고 원격 지정은 --on 하나다. 조회, 실행, reply 는 막는다
 //   4. 옵션이 SEND_OPTIONS 안에 있고 값이 글자 그대로다(변수, 명령 치환이 없다)
 //   5. 세션 작업 디렉터리의 origin 이 머신 정책의 허용 저장소이고, 소유자가 정책의 owner 이거나 공개 저장소다
-//   6. 저장소 설정의 상대가 머신 정책의 그 저장소 항목과 맞고, --on 이 그 상대의 이름 가운데 하나나 id, --to 가 등록 코디네이터다
+//   6. --on 이 가리키는 저장소 설정의 상대가 머신 정책의 그 저장소 항목과 맞고, --on 이 그 상대의 이름 가운데 하나나 id, --to 가 그 상대의 등록 코디네이터다
 //   7. 제목과 본문에 비공개 낱말(lib/private-words.ts)이 없다
 
 import { spawnSync } from 'node:child_process'
@@ -39,7 +40,8 @@ export type RepoRule = { repo: string; peer: string; coordinators: string[] }
 // self 는 이 맥. id 는 상대 맥이 peers[].id 로 적는 안정 환경 id, name 은 사람이 읽는 이름이다. 맡음과 인계(lib/claims.ts)만 쓰고 경계 판정은 쓰지 않는다
 export type SelfMac = { id: string; name: string }
 export type MachinePolicy = { version: 1; role: 'personal' | 'company'; owner: string; self?: SelfMac; peers: Peer[]; repos: RepoRule[] }
-export type RepoConfig = { version: 1; peer: { id: string; environment: string; coordinator: string } }
+export type RepoPeer = { id: string; environment: string; coordinator: string }
+export type RepoConfig = { version: 1; peers: RepoPeer[] }
 export type Loaded<T> = { ok: true; value: T } | { ok: false; missing: boolean; error: string }
 
 export const CONFIG_FILE = 'peer-boundary.json'
@@ -106,9 +108,22 @@ export function repoConfigProblems(data: unknown): string[] {
   if (!isObj(data)) return ['최상위가 객체가 아니다']
   const out: string[] = []
   if (data.version !== 1) out.push('version 은 1 이다')
-  const peer = data.peer
-  if (!isObj(peer) || !isText(peer.id) || !isText(peer.environment) || !isText(peer.coordinator)) out.push('peer 는 id, environment, coordinator 를 둔다')
+  const isPeer = (peer: unknown) => isObj(peer) && isText(peer.id) && isText(peer.environment) && isText(peer.coordinator)
+  if (data.peers !== undefined) {
+    if (data.peer !== undefined) out.push('peers 와 옛 꼴 peer 를 함께 두지 않는다')
+    if (!Array.isArray(data.peers) || data.peers.length === 0) out.push('peers 는 비지 않은 배열이다')
+    else {
+      data.peers.forEach((peer, i) => { if (!isPeer(peer)) out.push(`peers[${i}] 는 id, environment, coordinator 를 둔다`) })
+      const ids = data.peers.filter(isObj).map((peer) => peer.id)
+      if (new Set(ids).size !== ids.length) out.push('peers 에 같은 id 가 두 번 있다')
+    }
+  } else if (!isPeer(data.peer)) out.push('peers 는 id, environment, coordinator 를 둔 상대의 목록이다')
   return out
+}
+
+// 옛 꼴 `peer` 하나는 한 개짜리 목록으로 읽는다. 쓰는 쪽은 새 꼴만 쓴다
+function normalizeRepoConfig(data: { version: 1; peers?: RepoPeer[]; peer?: RepoPeer }): RepoConfig {
+  return { version: 1, peers: data.peers ?? [data.peer!] }
 }
 
 function loadJson<T>(file: string, problems: (data: unknown) => string[], label: string): Loaded<T> {
@@ -129,7 +144,13 @@ export function loadMachinePolicy(file = machinePolicyPath()): Loaded<MachinePol
 }
 
 export function loadRepoConfig(file: string): Loaded<RepoConfig> {
-  return loadJson(file, repoConfigProblems, '저장소 설정')
+  const loaded = loadJson<{ version: 1; peers?: RepoPeer[]; peer?: RepoPeer }>(file, repoConfigProblems, '저장소 설정')
+  return loaded.ok ? { ok: true, value: normalizeRepoConfig(loaded.value) } : loaded
+}
+
+// 머신 정책이 이 저장소에 허용한 상대 id. 저장소 규칙이 없으면 빈 목록이다
+export function allowedPeers(policy: MachinePolicy, repo: string): string[] {
+  return policy.repos.filter((r) => r.repo.toLowerCase() === repo.toLowerCase()).map((r) => r.peer)
 }
 
 // 원격 주소를 호스트와 소문자 owner/name 으로 나눈다. git@host:o/r.git, https://host/o/r(.git), ssh://git@host/o/r 꼴만 읽는다
@@ -254,20 +275,24 @@ export function judgeOrca(call: OrcaCall, ctx: Context): Verdict {
   }
   const repo = ctx.repo === undefined ? repoIdentity(ctx.cwd) : ctx.repo
   if (!repo) return deny('세션 작업 디렉터리의 origin 이 GitHub 저장소가 아니거나 읽지 못했다')
-  const rule = policy.value.repos.find((r) => r.repo.toLowerCase() === repo)
-  if (!rule) return deny(`이 세션의 저장소(${repo})는 머신 정책의 허용 저장소가 아니다`)
+  const rules = policy.value.repos.filter((r) => r.repo.toLowerCase() === repo)
+  if (rules.length === 0) return deny(`이 세션의 저장소(${repo})는 머신 정책의 허용 저장소가 아니다`)
   if (repo.split('/')[0] !== policy.value.owner.toLowerCase()) {
     const visibility = (ctx.visibility ?? quickVisibility)(ctx.cwd)
     if (visibility !== 'public') return deny(`${repo} 는 ${policy.value.owner} 소유가 아니고 공개 저장소로 확인되지 않았다(${visibility})`)
   }
   const config = ctx.repoConfig ?? loadRepoConfig(repoConfigPath(ctx.cwd))
   if (!config.ok) return deny(config.error)
-  const want = config.value.peer
+  const on = call.remote.value.text
+  const named = (candidate: RepoPeer) => on === candidate.id || on === candidate.environment || policy.value.peers.find((p) => p.id === candidate.id)?.names.includes(on) === true
+  // 상대가 하나면 그 상대로 판정해 틀린 자리를 알린다. 여럿이면 --on 이 가리키는 상대를 고른다
+  const want = config.value.peers.length === 1 ? config.value.peers[0] : config.value.peers.find(named)
+  if (!want) return deny(`\`--on ${on}\` 은 이 저장소에 등록한 상대 환경(${config.value.peers.map((p) => p.environment).join(', ')})이 아니다`)
   const peer = policy.value.peers.find((p) => p.id === want.id)
-  if (!peer || rule.peer !== want.id) return deny(`저장소 설정의 상대(${want.id})가 머신 정책의 ${repo} 상대가 아니다`)
+  const rule = rules.find((r) => r.peer === want.id)
+  if (!peer || !rule) return deny(`저장소 설정의 상대(${want.id})가 머신 정책의 ${repo} 상대가 아니다`)
   if (!peer.names.includes(want.environment)) return deny(`저장소 설정의 환경 이름(${want.environment})이 머신 정책의 상대 이름 목록에 없다`)
   if (!rule.coordinators.includes(want.coordinator)) return deny('저장소 설정의 코디네이터가 머신 정책의 허용 코디네이터가 아니다')
-  const on = call.remote.value.text
   if (on !== peer.id && !peer.names.includes(on)) return deny(`\`--on ${on}\` 은 이 저장소에 등록한 상대 환경(${want.environment})이 아니다`)
   const to = single(call, '--to')
   if (!to || to.text !== want.coordinator) return deny('`--to` 가 이 저장소에 등록한 상대 코디네이터가 아니다')
