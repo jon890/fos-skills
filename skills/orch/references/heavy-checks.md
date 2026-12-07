@@ -53,7 +53,7 @@ orch config set heavy.weights '{"gradlew": 2}' --json
 호스트는 `remote.host` 의 ssh 별칭 하나뿐이다. 호출 옵션이나 환경 변수로 바꾸지 못하고, 되돌아가는 곳은 늘 맥이다. 회사 저장소에는 회사 장비의 별칭만 적는다.
 
 ```bash
-orch config set remote.host homeserver remote.commands '["run-tests\\.ts"]' --json
+orch config set remote.host '"homeserver"' remote.commands '["run-tests\\.ts"]' --json
 orch config set heavy.local_only '["playwright"]' --json
 ```
 
