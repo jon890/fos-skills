@@ -2,34 +2,53 @@
 // 파일: ORCH_MACHINE_CONFIG, 없으면 ~/.config/orch/config.json. 머신 폴더(lib/machine.ts, ~/.cache/orch)는 잃어도 되는 값만 두는 곳이라
 // 사용자가 정한 값은 여기 둔다. 키와 검사는 core/machine-config.ts 가 소유하고, 쓰기는 `orch config --machine` 이 한다.
 //
-// loadMachineConfig 는 파일이 없으면 {} 이고, 깨졌거나 검사에 걸리면 ConfigError 를 던진다.
+// loadMachineConfig 는 파일이 없으면 {} 이고, 깨졌거나 검사에 걸리면 ConfigError 를 던진다. `orch config --machine` 이 쓴다.
+// 값을 읽는 쪽은 loadMachineSection 으로 자기 절만 검사한다. distribute 절이 틀려도 capacity 를 읽는 쪽(workerMax 등)은 그대로 돈다.
 
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { ConfigError } from '../core/config.ts'
-import { capacityPairProblem, DEFAULT_GROW_INTERVAL_SEC, DEFAULT_SLOT_MAX, DEFAULT_WORKER_MAX, machineValueProblems } from '../core/machine-config.ts'
+import { machineDistribute, type MachineDistribute } from '../core/distribute.ts'
+import { capacityPairProblem, DEFAULT_GROW_INTERVAL_SEC, DEFAULT_SLOT_MAX, DEFAULT_WORKER_MAX, machineSectionProblems, machineValueProblems } from '../core/machine-config.ts'
 import { isObject } from '../core/json.ts'
 
 export function machineConfigPath(): string {
   return process.env.ORCH_MACHINE_CONFIG || join(homedir(), '.config', 'orch', 'config.json')
 }
 
-export function loadMachineConfig(file = machineConfigPath()): Record<string, Record<string, unknown>> {
-  if (!existsSync(file)) return {}
-  let parsed: unknown
+function parse(file: string): unknown {
   try {
-    parsed = JSON.parse(readFileSync(file, 'utf8'))
+    return JSON.parse(readFileSync(file, 'utf8'))
   } catch (e) {
     throw new ConfigError(`머신 설정을 읽지 못했다: ${file}: ${(e as Error).message}`)
   }
+}
+
+export function loadMachineConfig(file = machineConfigPath()): Record<string, Record<string, unknown>> {
+  if (!existsSync(file)) return {}
+  const parsed = parse(file)
   const problems = machineValueProblems(parsed)
   if (problems.length > 0) throw new ConfigError(`머신 설정 ${file} 이 틀렸다: ${problems.join('; ')}`)
   return parsed as Record<string, Record<string, unknown>>
 }
 
+// 절 하나만 검사해 읽는다. 다른 절의 문제는 보지 않는다. 그 절이 없으면 undefined 다
+export function loadMachineSection(section: string, file = machineConfigPath()): unknown {
+  if (!existsSync(file)) return undefined
+  const parsed = parse(file)
+  const problems = machineSectionProblems(parsed, section)
+  if (problems.length > 0) throw new ConfigError(`머신 설정 ${file} 이 틀렸다: ${problems.join('; ')}`)
+  return (parsed as Record<string, unknown>)[section]
+}
+
+// 머신 설정의 분배 절. 틀리면 ConfigError 를 던진다. 부르는 쪽(lib/distribute.ts)이 그 절만 쓰지 않고 이유를 알린다
+export function distributeSettings(): MachineDistribute {
+  return machineDistribute(loadMachineSection('distribute'))
+}
+
 function capacity(key: string, fallback: number): number {
-  const body = loadMachineConfig().capacity
+  const body = loadMachineSection('capacity')
   const value = isObject(body) ? body[key] : undefined
   return typeof value === 'number' ? value : fallback
 }

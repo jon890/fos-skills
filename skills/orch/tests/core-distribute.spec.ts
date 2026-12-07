@@ -1,0 +1,184 @@
+// 분배 판단(core/distribute.ts)을 표로 본다. 파일과 네트워크 없이 값만 넣는다.
+// 스펙: docs/features/instance-distribution/spec.md 의 REQ1(대기 시간), REQ2(순서와 상한), REQ3(설정), REQ4(넘길 수 없는 기능), REQ7(다시 보내기), REQ18(사람 없는 인스턴스).
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import {
+  candidates, decided, DEFAULT_INSTANCE_MAX, DEFAULT_WAIT_MIN, dueFeatures, eligibility, hasDesignSection, machineDistribute, machineDistributeProblems, pickInstance, repoDistribute,
+  RETRY_MS, retryAction, specConfirmed, summaryHead, summaryText, type Facts, type Instance, type WaitRow, type Waiting,
+} from '../scripts/core/distribute.ts'
+
+const MIN = 60_000
+const NOW = 1_800_000_000_000
+const row = (id: string, minutesAgo: number, extra: Partial<WaitRow> = {}): WaitRow => ({ id, command: 'launch', args: ['--spec', `${id}.md`], registeredAt: NOW - minutesAgo * MIN, item: 'feat-a', ...extra })
+const waiting = (rows: WaitRow[], item: string | null = 'feat-a'): Waiting => ({ item, rows, registeredAt: Math.min(...rows.map((r) => r.registeredAt)) })
+const FREE: Facts = { working: false, dirty: false, received: [], holder: 'self', handoff: null }
+const inst = (id: string, max = 2, unattended = false): Instance => ({ id, max, unattended })
+
+describe('분배 설정', () => {
+  test('머신 설정의 distribute 절은 인스턴스 목록과 대기 분을 검사한다', () => {
+    assert.deepEqual(machineDistributeProblems({ instances: [{ id: 'env-b', max: 3, unattended: true }], wait_min: 5 }), [])
+    const cases: Array<[unknown, RegExp]> = [
+      ['x', /distribute: 객체여야 한다/],
+      [{ instances: 'env-b' }, /distribute\.instances: 배열이어야 한다/],
+      [{ instances: [{ max: 1 }] }, /instances\[0\]: id/],
+      [{ instances: [{ id: 'a' }, { id: 'a' }] }, /같은 id\(a\)가 두 번/],
+      [{ instances: [{ id: 'a', max: 0 }] }, /instances\[0\]\.max: 양의 정수/],
+      [{ instances: [{ id: 'a', unattended: 'yes' }] }, /unattended: true 나 false/],
+      [{ instances: [{ id: 'a', limit: 1 }] }, /instances\[0\]\.limit: 모르는 키/],
+      [{ wait_min: 0 }, /wait_min: 양의 정수/],
+      [{ wait: 1 }, /distribute\.wait: 모르는 키/],
+    ]
+    for (const [body, reason] of cases) assert.match(machineDistributeProblems(body).join('\n'), reason, JSON.stringify(body))
+  })
+
+  test('머신 설정에 적지 않은 값은 인스턴스 상한 2, 대기 10분이고 절이 없으면 인스턴스가 없다', () => {
+    assert.deepEqual(machineDistribute(undefined), { instances: [], waitMin: DEFAULT_WAIT_MIN })
+    assert.deepEqual(machineDistribute({ instances: [{ id: 'env-b' }, { id: 'env-h', max: 1, unattended: true }], wait_min: 3 }), {
+      instances: [{ id: 'env-b', max: DEFAULT_INSTANCE_MAX, unattended: false }, { id: 'env-h', max: 1, unattended: true }], waitMin: 3,
+    })
+    assert.equal(DEFAULT_INSTANCE_MAX, 2)
+    assert.equal(DEFAULT_WAIT_MIN, 10)
+  })
+
+  test('저장소 설정은 켜야만 분배하고 틀린 절은 꺼진 것으로 읽는다', () => {
+    assert.deepEqual(repoDistribute(undefined), { value: { enabled: false, instances: null }, problems: [] })
+    assert.deepEqual(repoDistribute({}).value, { enabled: false, instances: null })
+    assert.deepEqual(repoDistribute({ enabled: true, instances: ['env-h', 'env-b'] }).value, { enabled: true, instances: ['env-h', 'env-b'] })
+    for (const body of ['on', { enabled: 'true' }, { enabled: true, instances: ['a', 'a'] }, { enabled: true, instances: 'a' }]) {
+      const read = repoDistribute(body)
+      assert.equal(read.value.enabled, false, JSON.stringify(body))
+      assert.ok(read.problems.length > 0, JSON.stringify(body))
+    }
+  })
+
+  test('후보는 저장소가 고른 순서, 없으면 머신 설정 순서이고 경계가 허용하고 등록한 상대만 남는다', () => {
+    const machine = [inst('env-b'), inst('env-h'), inst('env-x')]
+    const all = { allowed: ['env-b', 'env-h', 'env-x'], registered: ['env-b', 'env-h', 'env-x'] }
+    assert.deepEqual(candidates({ machine, picked: null, ...all }).list.map((r) => r.id), ['env-b', 'env-h', 'env-x'], '머신 설정 순서')
+    assert.deepEqual(candidates({ machine, picked: ['env-h', 'env-b'], ...all }).list.map((r) => r.id), ['env-h', 'env-b'], '저장소 설정 순서')
+    const cut = candidates({ machine, picked: ['env-b', 'env-h', 'env-x', 'env-none'], allowed: ['env-b', 'env-x'], registered: ['env-b', 'env-h'] })
+    assert.deepEqual(cut.list.map((r) => r.id), ['env-b'])
+    assert.deepEqual(cut.dropped.map((r) => `${r.id} ${r.why}`), [
+      'env-h 머신 정책이 이 저장소에 허용한 상대가 아니다',
+      'env-x 저장소 경계 설정에 등록한 상대가 아니다',
+      'env-none 머신 설정 distribute.instances 에 없다',
+    ])
+  })
+})
+
+describe('기다린 기능 고르기', () => {
+  test('등록한 지 10분이 되기 직전에는 넘기지 않고 10분이 되면 넘길 기능으로 본다', () => {
+    const rows = [row('w1', 0)]
+    rows[0].registeredAt = NOW - 10 * MIN + 1
+    assert.deepEqual(dueFeatures(rows, NOW, 10), [])
+    rows[0].registeredAt = NOW - 10 * MIN
+    assert.deepEqual(dueFeatures(rows, NOW, 10).map((w) => w.item), ['feat-a'])
+  })
+
+  test('같은 기능의 띄우기는 하나로 묶고 가장 이른 등록 시각으로 본다. 결과가 붙었거나 선점된 항목은 뺀다', () => {
+    const rows = [
+      row('late', 2, { item: 'feat-b' }), row('b-old', 30, { item: 'feat-b' }),
+      row('a', 20), row('done', 50, { item: 'feat-c', outcome: { kind: 'x', text: 'y' } }), row('claimed', 50, { item: 'feat-d', claimedAt: NOW }),
+      row('free', 40, { item: undefined }),
+    ]
+    const due = dueFeatures(rows, NOW, 10)
+    assert.deepEqual(due.map((w) => `${w.item ?? '-'}:${w.rows.map((r) => r.id).join('+')}`), ['-:free', 'feat-b:late+b-old', 'feat-a:a'], '등록 순서. 보드 항목이 없는 띄우기는 한 줄짜리 묶음이다')
+  })
+
+  const refusals: Array<[string, Waiting, Facts, string | null]> = [
+    ['넘길 수 있는 새 띄우기', waiting([row('w', 20)]), FREE, null],
+    ['보드 항목을 찾지 못한 띄우기', waiting([row('w', 20, { item: undefined })], null), FREE, 'no-item'],
+    ['이어 띄우기(resume)', waiting([row('w', 20, { command: 'resume' })]), FREE, 'not-new'],
+    ['터미널을 다시 쓰는 띄우기', waiting([row('w', 20, { reuseTerminal: 'term_1' })]), FREE, 'not-new'],
+    ['터미널을 바꿔 쓰는 띄우기', waiting([row('w', 20, { replaceTerminal: 'term_1' })]), FREE, 'not-new'],
+    ['앞 dispatch 를 잇는 띄우기', waiting([row('w', 20, { args: ['--spec', 'a.md', '--retry-of', 'ctx_1'] })]), FREE, 'not-new'],
+    ['묶음에 이어 띄우기가 하나라도 있다', waiting([row('w', 20), row('r', 15, { resumeDispatch: 'ctx_1' })]), FREE, 'not-new'],
+    ['끝나지 않은 인계가 있다', waiting([row('w', 20)]), { ...FREE, handoff: 'ho-1' }, 'handoff'],
+    ['이 맥에서 일하는 worker 가 있다', waiting([row('w', 20)]), { ...FREE, working: true }, 'working'],
+    ['워크트리에 커밋하지 않은 변경이 있다', waiting([row('w', 20)]), { ...FREE, dirty: true }, 'dirty'],
+    ['다른 인스턴스에서 넘겨받은 기능', waiting([row('w', 20)]), { ...FREE, received: [{ returned: false, at: NOW - 60 * MIN }] }, 'received'],
+    ['되돌아오기 전에 등록한 띄우기', waiting([row('w', 20)]), { ...FREE, received: [{ returned: true, at: NOW - 5 * MIN }] }, 'received'],
+    ['되돌아온 뒤 등록한 띄우기는 다시 넘긴다', waiting([row('w', 20)]), { ...FREE, received: [{ returned: true, at: NOW - 30 * MIN }] }, null],
+    ['이슈를 다른 인스턴스가 맡았다', waiting([row('w', 20)]), { ...FREE, holder: 'other' }, 'not-ours'],
+    ['이슈가 아직 없는 기능', waiting([row('w', 20)]), { ...FREE, holder: 'none' }, null],
+  ]
+  for (const [name, input, facts, reason] of refusals) {
+    test(`넘길 수 있는 기능인지: ${name} → ${reason ?? '넘긴다'}`, () => {
+      assert.equal(eligibility(input, facts)?.reason ?? null, reason)
+    })
+  }
+})
+
+describe('인스턴스 고르기', () => {
+  test('순서대로 보고 상한이 남은 첫 인스턴스를 고른다', () => {
+    const list = [inst('env-b', 2), inst('env-h', 1)]
+    const id = (counts: Record<string, number>) => { const got = pickInstance(list, counts, true); return 'instance' in got ? got.instance.id : got.reason }
+    assert.equal(id({}), 'env-b')
+    assert.equal(id({ 'env-b': 1 }), 'env-b', '상한 2 가운데 하나가 남았다')
+    assert.equal(id({ 'env-b': 2 }), 'env-h', '첫 인스턴스가 차면 다음을 본다')
+    assert.equal(id({ 'env-b': 2, 'env-h': 1 }), 'full', '모두 차면 넘기지 않는다')
+    assert.equal(id({ 'env-b': 5, 'env-h': 0 }), 'env-h', '상한을 넘은 수도 찬 것으로 본다')
+  })
+
+  test('후보가 없으면 no-candidate, 모두 찼으면 인스턴스마다 수와 상한을 적는다', () => {
+    const none = pickInstance([], {}, true)
+    assert.equal('reason' in none && none.reason, 'no-candidate')
+    const full = pickInstance([inst('env-b', 1)], { 'env-b': 1 }, true)
+    assert.match('text' in full ? full.text : '', /env-b 1\/1/)
+  })
+
+  test('사람 없는 인스턴스는 결정이 끝난 기능만 받고, 아니면 다음 인스턴스를 본다', () => {
+    const list = [inst('env-h', 2, true), inst('env-b', 2)]
+    const id = (counts: Record<string, number>, isDecided: boolean) => { const got = pickInstance(list, counts, isDecided); return 'instance' in got ? got.instance.id : got.reason }
+    assert.equal(id({}, true), 'env-h')
+    assert.equal(id({}, false), 'env-b', '결정이 끝나지 않은 기능은 사람이 있는 다음 인스턴스로 간다')
+    assert.equal(id({ 'env-b': 2 }, false), 'needs-decision', '남은 후보가 사람 없는 인스턴스뿐이면 넘기지 않는다')
+    assert.equal(id({ 'env-b': 2, 'env-h': 2 }, false), 'full')
+  })
+
+  test('결정이 끝난 기능은 확인한 스펙과 기술 설계가 있고 다음 단계가 구현이나 검증이다', () => {
+    const ok = { specConfirmed: true, hasDesign: true }
+    assert.equal(decided({ stage: 'implementation 2/3', ...ok }), true)
+    assert.equal(decided({ stage: 'verify', ...ok }), true)
+    assert.equal(decided({ stage: 'technical-design', ...ok }), false)
+    assert.equal(decided({ stage: 'spec', ...ok }), false)
+    assert.equal(decided({ stage: null, ...ok }), false, '단계를 모르는 띄우기는 결정이 끝났다고 보지 않는다')
+    assert.equal(decided({ stage: 'implementation 1/1', specConfirmed: false, hasDesign: true }), false)
+    assert.equal(decided({ stage: 'implementation 1/1', specConfirmed: true, hasDesign: false }), false)
+  })
+
+  test('스펙의 확인 줄과 기술 설계 절을 읽는다', () => {
+    assert.equal(specConfirmed('# 제목\n\n확인: 2026-12-07 사용자\n'), true)
+    assert.equal(specConfirmed('# 제목\n\n확인:\n'), false)
+    assert.equal(specConfirmed('# 제목\n\n본문에 확인: 이라고 적었다\n'), false)
+    assert.equal(hasDesignSection('## 목표\n\n## 기술 설계\n\n내용\n'), true)
+    assert.equal(hasDesignSection('## 목표\n\n### 기술 설계 메모\n'), false)
+  })
+})
+
+describe('인계 요약과 다시 보내기', () => {
+  test('요약은 고정 문장 뒤에 목표 문장을 붙이고 500자에서 자른다', () => {
+    const head = summaryHead(12, 'implementation 2/3')
+    assert.equal(head, '자동 인계: 이 맥 대기 12분. 다음 단계 implementation 2/3.')
+    assert.equal(summaryHead(10, null), '자동 인계: 이 맥 대기 10분. 다음 단계 미정.')
+    assert.equal(summaryText(head, null, 500), head)
+    assert.equal(summaryText(head, '목표 첫 문장이다.\n둘째 문장이다.', 500), `${head} 목표 첫 문장이다. 둘째 문장이다.`)
+    assert.equal([...summaryText(head, '가'.repeat(600), 500)].length, 500)
+  })
+
+  const base = { auto: true, done: false, recordedAt: NOW, retriedAt: null, noticedAt: null }
+  const retries: Array<[string, Parameters<typeof retryAction>[0], number, ReturnType<typeof retryAction>]> = [
+    ['보낸 지 30분이 되기 직전', base, NOW + RETRY_MS - 1, null],
+    ['보낸 지 30분', base, NOW + RETRY_MS, 'resend'],
+    ['다시 보낸 지 30분이 되기 직전', { ...base, retriedAt: NOW + RETRY_MS }, NOW + 2 * RETRY_MS - 1, null],
+    ['다시 보낸 지 30분', { ...base, retriedAt: NOW + RETRY_MS }, NOW + 2 * RETRY_MS, 'notice'],
+    ['이미 알린 인계', { ...base, retriedAt: NOW + RETRY_MS, noticedAt: NOW + 2 * RETRY_MS }, NOW + 10 * RETRY_MS, null],
+    ['회신을 받은 인계', { ...base, done: true }, NOW + 10 * RETRY_MS, null],
+    ['사람이 직접 보낸 인계', { ...base, auto: false }, NOW + 10 * RETRY_MS, null],
+  ]
+  for (const [name, record, now, action] of retries) {
+    test(`회신이 없는 인계의 다음 행동: ${name} → ${action ?? '기다린다'}`, () => {
+      assert.equal(retryAction(record, now), action)
+    })
+  }
+})

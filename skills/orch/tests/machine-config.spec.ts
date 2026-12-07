@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { machineProblems } from '../scripts/core/machine-config.ts'
-import { loadMachineConfig } from '../scripts/lib/machine-config.ts'
+import { distributeSettings, loadMachineConfig, workerMax } from '../scripts/lib/machine-config.ts'
 
 const root = fileURLToPath(new URL('../../..', import.meta.url))
 const entry = join(root, 'skills/orch/bin/orch.ts')
@@ -87,5 +87,30 @@ test('loadMachineConfig 는 없는 파일을 빈 설정으로, 틀린 값을 오
   mkdirSync(join(dir, 'conf'), { recursive: true })
   writeFileSync(file, JSON.stringify({ capacity: { slot_max: -1 } }))
   assert.throws(() => loadMachineConfig(file), /capacity\.slot_max: 양의 정수여야 한다/)
-  assert.deepEqual(machineProblems({ other: {} }), ['other: 모르는 절이다. capacity 중 하나다'])
+  assert.deepEqual(machineProblems({ other: {} }), ['other: 모르는 절이다. capacity, distribute 중 하나다'])
+})
+
+test('머신 설정의 distribute 절이 틀려도 worker 상한은 그대로 읽고, 분배 설정을 읽는 쪽만 오류를 받는다', (t) => {
+  mkdirSync(join(dir, 'conf'), { recursive: true })
+  writeFileSync(file, JSON.stringify({ capacity: { worker_max: 5 }, distribute: { instances: 'env-b' } }))
+  const saved = process.env.ORCH_MACHINE_CONFIG
+  process.env.ORCH_MACHINE_CONFIG = file
+  t.after(() => { if (saved === undefined) delete process.env.ORCH_MACHINE_CONFIG; else process.env.ORCH_MACHINE_CONFIG = saved })
+  assert.equal(workerMax(), 5)
+  assert.throws(() => distributeSettings(), /distribute\.instances: 배열이어야 한다/)
+  assert.throws(() => loadMachineConfig(file), /distribute\.instances/, '파일 전체 검사(orch config --machine)는 지금처럼 알린다')
+  writeFileSync(file, JSON.stringify({ capacity: { worker_max: 5 }, distribute: { instances: [{ id: 'env-b' }], wait_min: 3 } }))
+  assert.deepEqual(distributeSettings(), { instances: [{ id: 'env-b', max: 2, unattended: false }], waitMin: 3 })
+})
+
+test('--machine set 은 distribute 절의 인스턴스 목록을 JSON 으로 받고 틀린 값은 거절한다', () => {
+  const set = run(['set', 'distribute.instances', '[{"id":"env-b","max":1}]', '--json', '--machine'])
+  assert.equal(set.status, 0, set.stderr)
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { distribute: { instances: [{ id: 'env-b', max: 1 }] } })
+  const wait = run(['set', 'distribute.wait_min', '15', '--machine'])
+  assert.equal(wait.status, 0, wait.stderr)
+  const bad = run(['set', 'distribute.instances', '[{"id":"env-b","max":0}]', '--json', '--machine'])
+  assert.equal(bad.status, 1)
+  assert.match(bad.stderr, /distribute\.instances\[0\]\.max: 양의 정수여야 한다/)
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).distribute, { instances: [{ id: 'env-b', max: 1 }], wait_min: 15 })
 })

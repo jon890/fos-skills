@@ -6,12 +6,15 @@
 //   capacity.open_cpu    닫힌 맥이 열리는 CPU 여유 비율(0~100 의 수, 기본 DEFAULT_OPEN_CPU)
 //   capacity.close_cpu   열린 맥이 닫히는 CPU 여유 비율(0~100 의 수, 기본 DEFAULT_CLOSE_CPU). 열림 기준보다 작아야 한다
 //   capacity.grow_interval_sec  맥 전체 worker 수를 늘린 뒤 다음 증원까지 기다리는 초(양의 안전한 정수, 기본 DEFAULT_GROW_INTERVAL_SEC)
+//   distribute.instances, distribute.wait_min  기다리는 기능을 넘길 인스턴스와 대기 시간. 검사와 기본값은 core/distribute.ts 가 소유한다
 //
 // machineProblems 는 파일 전체의 문제를 `<경로>: <이유>` 글로 모은다. 던지지 않는다.
+// 읽는 쪽은 절마다 따로 본다(machineSectionProblems). 한 절의 문제가 다른 절을 읽지 못하게 만들지 않는다.
 
+import { DISTRIBUTE_MACHINE_KEYS, machineDistributeProblems } from './distribute.ts'
 import { isObject } from './json.ts'
 
-export const MACHINE_SECTIONS: readonly string[] = ['capacity']
+export const MACHINE_SECTIONS: readonly string[] = ['capacity', 'distribute']
 export const CAPACITY_KEYS: readonly string[] = ['slot_max', 'worker_max', 'open_cpu', 'close_cpu', 'grow_interval_sec']
 export const DEFAULT_SLOT_MAX = 4
 export const DEFAULT_WORKER_MAX = 10
@@ -21,7 +24,7 @@ export const DEFAULT_GROW_INTERVAL_SEC = 120
 // 0~100 의 수를 받는 키. 나머지는 양의 안전한 정수다
 const PERCENT_KEYS: readonly string[] = ['open_cpu', 'close_cpu']
 
-const KEYS: Record<string, readonly string[]> = { capacity: CAPACITY_KEYS }
+const KEYS: Record<string, readonly string[]> = { capacity: CAPACITY_KEYS, distribute: DISTRIBUTE_MACHINE_KEYS }
 
 export function machineKnown(names: string[]): boolean {
   const [section, key] = names
@@ -41,15 +44,24 @@ export function machineProblems(raw: unknown): string[] {
 // 짝 규칙은 CPU 기준을 읽는 쪽만 보고 기본값으로 돌아가게 한다. 상한 설정까지 못 읽게 만들지 않으려는 것이다
 export function machineValueProblems(raw: unknown): string[] {
   if (!isObject(raw)) return ['(최상위): 객체여야 한다']
+  return Object.keys(raw).flatMap((section) => machineSectionProblems(raw, section))
+}
+
+// 절 하나의 값 문제. 읽는 쪽이 자기 절만 검사한다
+export function machineSectionProblems(raw: unknown, section: string): string[] {
+  if (!isObject(raw)) return ['(최상위): 객체여야 한다']
   const found: string[] = []
-  for (const [section, body] of Object.entries(raw)) {
+  if (!Object.hasOwn(raw, section)) return found
+  const body = raw[section]
+  {
     if (!Object.hasOwn(KEYS, section)) {
       found.push(`${section}: 모르는 절이다. ${MACHINE_SECTIONS.join(', ')} 중 하나다`)
-      continue
+      return found
     }
+    if (section === 'distribute') return machineDistributeProblems(body)
     if (!isObject(body)) {
       found.push(`${section}: 객체여야 한다`)
-      continue
+      return found
     }
     for (const [key, value] of Object.entries(body)) {
       if (!KEYS[section].includes(key)) found.push(`${section}.${key}: 모르는 키다. ${KEYS[section].join(', ')} 중 하나다`)
