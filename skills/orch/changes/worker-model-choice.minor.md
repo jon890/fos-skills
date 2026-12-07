@@ -2,4 +2,4 @@
 - 모델 표의 행마다 후보 목록(`에이전트` `모델` `effort`)을 두고, `small-fix`, `simple-apply`, `review` 행에 `grok` `grok-4.7` `high` 를 넣는다. 다른 행은 후보 밖 이유가 있어야 Grok 을 받는다
 - Grok 을 고른 지시서 본문에 결제나 잠금 낱말이 있으면 `spec-lint` 가 `Grok` 경고 한 줄을 낸다. 띄우기는 막지 않는다
 - Grok 을 띄울 때 `USAGE-UNKNOWN grok <이유>` 한 줄을 낸다. Grok 한도 조회는 아직 하지 않는다. 옛 설정 `worker.prefer_provider` 는 읽지 않는다. 값이 남아 있으면 띄우기를 막지 않고 지우라는 경고 한 줄을 낸다
-- `orch spec review` 가 Grok 이 만든 PR 도 받아 review 행의 Grok 이 아닌 첫 후보로 리뷰 지시서를 만든다. `--impl-agent grok` 도 받는다
+- 리뷰 지시서 자동 생성이 Grok 이 만든 PR 도 받아 review 행의 Grok 이 아닌 첫 후보로 리뷰 지시서를 만든다. `--impl-agent grok` 도 받는다
