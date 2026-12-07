@@ -125,7 +125,7 @@ export function parseCli(argv: string[], spec: Spec): Parsed {
     }
     if (values) options[option.name] = option.extend ? [...((options[option.name] as string[] | undefined) ?? []), ...values] : values
     const given = options[option.name]
-    const checked = values ?? (typeof given === 'string' ? [given] : [])
+    const checked = values ?? (typeof given === 'string' ? [given] : option.append && Array.isArray(given) ? given.slice(-1) : [])
     for (const text of checked) {
       if (option.int) {
         try {

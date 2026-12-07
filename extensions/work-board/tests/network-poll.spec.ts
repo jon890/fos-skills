@@ -77,7 +77,7 @@ test('실패해도 자동 재시도는 주기를 지키고, 다른 종류의 조
   let other = 0
   const tasks = [
     { key: 'prs', every: PR_MS, read: async () => { attempts++; throw Error('offline') } },
-    { key: 'inbox', every: 60_000, read: async () => { other++ } },
+    { key: 'feedback', every: 60_000, read: async () => { other++ } },
   ]
   poll.input(0)
   await assert.rejects(poll.poll(0, true, tasks), /offline/)
@@ -88,17 +88,14 @@ test('실패해도 자동 재시도는 주기를 지키고, 다른 종류의 조
   assert.equal(attempts, 2)
 })
 
-test('조회가 멈춘 상태 줄은 PR·CI와 알림의 확인 시각을 따로 보이고 활성 상태에서는 숨긴다', () => {
+test('조회가 멈춘 상태 줄은 PR·CI 의 확인 시각을 보이고 활성 상태에서는 숨긴다', () => {
   const prsAt = '2026-11-05T04:05:00.000Z'
-  const fetchedAt = '2026-11-05T04:09:00.000Z'
   const state = { prs: [{ fail: 1 }], at: Date.parse('2026-11-05T05:00:00.000Z') }
-  const inbox = { enabled: true, newCount: 2, items: [], fetchedAt }
-  const line = statusLine([], state, inbox, { paused: true, prsAt })
-  assert.ok(line.includes('알림 2 (' + clockOf(fetchedAt) + ' 기준 · 조회 쉼)'))
+  const line = statusLine([], state, { paused: true, prsAt })
   assert.ok(line.includes('PR 1(CI 실패 1) (' + clockOf(prsAt) + ' 기준 · 조회 쉼)'))
   assert.ok(!line.includes(clockOf('2026-11-05T05:00:00.000Z')), '로컬 상태를 읽은 시각과 구분한다')
-  assert.equal(statusLine([], state, inbox, { paused: false, prsAt }), '알림 2 · PR 1(CI 실패 1)   /board')
-  assert.equal(statusLine([], { prs: [] }, null, { paused: true }), 'PR 0 (조회 쉼)   /board')
+  assert.equal(statusLine([], state, { paused: false, prsAt }), 'PR 1(CI 실패 1)   /board')
+  assert.equal(statusLine([], { prs: [] }, { paused: true }), 'PR 0 (조회 쉼)   /board')
 })
 
 // 실제 register 의 타이머와 입력 이벤트를 연결한다. 외부 서비스는 모의 process.run 만 받는다.

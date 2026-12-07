@@ -135,7 +135,7 @@ export function parseIndex(path: string): Index {
 // `origin/main` 으로 준 기준 브랜치를 `main` 으로 맞춘다.
 //
 // 이후 코드가 `origin/${base}` 를 직접 만들어 쓴다. 접두사가 남으면 `origin/origin/main` 을 fetch 하다
-// 종료 코드 2 로 끝난다. orch 의 띄우기 안내가 `origin/<base>` 를 쓰라고 해서 같은 값을 여기에 넘기기 쉽다.
+// 종료 코드 2 로 끝난다. 코디네이터의 띄우기 안내가 `origin/<base>` 를 쓰라고 해서 같은 값을 여기에 넘기기 쉽다.
 export function normalizeBase(base: string | null | undefined): string | null | undefined {
   if (!base) return base
   for (const prefix of ['refs/remotes/origin/', 'refs/heads/', 'origin/']) {

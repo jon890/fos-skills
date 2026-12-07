@@ -6,7 +6,7 @@
 import { lstatSync, readdirSync } from 'node:fs'
 import { readFirstLines } from '../io.ts'
 import { pyHead, pySplitLines, pyStrCompare } from '../kit/py.ts'
-import { basename, exists, expanduser, isDir, isSymlink, loadJson, mtimeSeconds, osJoin, parsePyFloat, parsePyInt, pyFixed, pyRound, pyTime, splitWhitespace, walk } from '../pylike.ts'
+import { basename, exists, expanduser, isDir, isSymlink, loadJson, mtimeSeconds, osJoin, parsePyFloat, parsePyInt, pyFixed, pyResolve, pyRound, pyTime, splitWhitespace, walk } from '../pylike.ts'
 
 const AGENT_NAMES = ['claude', 'codex']
 const HELPER_PREFIX_LEN = 150
@@ -138,6 +138,20 @@ export function expandLogDirs(patterns: string[]): string[] {
     else if (isDir(expanded)) out.push(expanded)
   }
   return out
+}
+
+// 같은 실제 경로(realpath)를 가리키는 폴더를 한 묶음으로 합친다. 묶음의 대표는 실제 경로와 같은 폴더이고, 없으면 먼저 나온 폴더다.
+// links 는 대표가 아닌 나머지 폴더(심볼릭 링크로 같은 곳을 가리킨다)이고, 입력 순서를 지킨다
+export function groupByRealpath(dirs: string[]): { dir: string; links: string[] }[] {
+  const groups = new Map<string, string[]>()
+  for (const dir of dirs) {
+    const real = pyResolve(dir)
+    groups.set(real, [...(groups.get(real) ?? []), dir])
+  }
+  return [...groups].map(([real, members]) => {
+    const dir = members.includes(real) ? real : members[0]
+    return { dir, links: members.filter((m) => m !== dir) }
+  })
 }
 
 // Claude 대화 기록 폴더. CLAUDE_CONFIG_DIR 이 있으면 그 아래 projects 다

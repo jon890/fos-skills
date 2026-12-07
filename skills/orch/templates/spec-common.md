@@ -50,6 +50,7 @@
   - 리뷰와 검증 요청은 `orch worker report --body` 로 보낸다. status 는 코디네이터에게 가지 않는다.
   - 결과는 `review-fix` 로 반영한다.
 - PR 리뷰는 `review-fix` 로 반영하고, 그 스킬의 `skills/review-fix/references/finish.md` 에 있는 재리뷰 절에 따라 요청과 결과 확인을 마친다. <!-- orch-rule: review-once -->
+  - 재리뷰의 기본 범위는 앞 지적의 반영 여부와 그 뒤 바뀐 줄이다. 재리뷰를 요청하는 댓글에도 이 범위를 적는다. 전체를 다시 보는 재리뷰는 코디네이터가 지시서에 고를 때만 한다.
   - 새 비차단 제안은 ask 없이 다음에 다룬다고 회신하고 resolve 한다.
   - 회신 기준은 `skills/orch/references/replying.md` 를 따른다.
 - 지시서에서 사람에게 머지를 맡긴 경우를 빼고, 코디네이터가 PR 을 머지할 때까지 이 worker 가 맡는다.

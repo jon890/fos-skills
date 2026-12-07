@@ -107,7 +107,7 @@ export function isFeedbackReviewer(value: unknown): value is string {
   return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(value)
 }
 
-// inbox 절의 아는 키. 알림 필터이고 inbox 스킬(skills/inbox/scripts/inbox.ts)이 읽는다. docs/data-schema.md 「config.json 에 더하는 절」 표의 inbox 행이다.
+// 팀 비서가 읽는 알림 필터다. orch는 기존 설정과 호환되도록 이 절을 검사한다.
 // enabled 는 false 로 그 저장소의 알림을 끄고, 나머지는 adapter 이름이다. adapter 를 더하면 이 목록에도 더한다
 export const INBOX_KEYS: readonly string[] = ['enabled', 'dooray', 'slack']
 
@@ -156,7 +156,7 @@ export const SWEEP_RETENTION_DAYS = { state_days: 3, gh_log_days: 1, handoff_day
 export const SWEEP_RETENTION_KEYS = Object.keys(SWEEP_RETENTION_DAYS)
 export const CLEANUP_KEYS: readonly string[] = ['repo', 'gh_host', 'run', 'orch_dir', 'previews', 'board', 'trash', 'queue_days', 'folder_days', 'data_days', 'data_ext', 'apply', ...SWEEP_RETENTION_KEYS]
 
-// 옛 알림 필터 파일(<orch 루트>/config/notification.json)의 orch 루트 기준 상대 경로. 한 major 동안 inbox 가 함께 읽고 다음 major 에 지운다
+// 옛 알림 필터 파일(<orch 루트>/config/notification.json)의 orch 루트 기준 상대 경로. 새 설정으로 옮기는 방법을 doctor 가 안내한다
 export const LEGACY_INBOX_FILTER = 'config/notification.json'
 
 // event 는 그 키가 하던 일을 옮겨 받을 핸들러의 이벤트 이름이다(<orch 루트>/hooks/<event>.ts).

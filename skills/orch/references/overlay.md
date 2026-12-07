@@ -69,7 +69,7 @@ orch config unset contracts.merge_command contracts.paths
 | 절 | 키 | 담는 것 |
 | --- | --- | --- |
 | `routing` | `review_author`, `review_pattern`, `size_pattern`, `review_sources` | PR 관측값을 읽을 자동 리뷰 계정과 본문 형식. 형식은 [데이터 스키마](../../../docs/data-schema.md#configjson-에-더하는-절)가 소유한다 |
-| `inbox` | `enabled`, `dooray`, `slack` | inbox 스킬의 저장소별 알림 필터. 꼴은 `skills/inbox/references/config.md` 「저장소 필터」 와 [데이터 스키마](../../../docs/data-schema.md#configjson-에-더하는-절)가 소유한다 |
+| `inbox` | `enabled`, `dooray`, `slack` | 팀 비서가 읽는 [저장소별 알림 필터](../../../docs/features/work-inbox/config.md#저장소-필터). 설정 검사는 [데이터 스키마](../../../docs/data-schema.md#configjson-에-더하는-절)가 소유한다 |
 | `finish` | `gh_host` | 문자열이나 null. gh 에 줄 호스트. github.com 이 아닌 저장소에서만 |
 | `finish` | `repo`, `run`, `pid_file` | 문자열이나 null. 저장소 경로, worker 를 찾을 Orca Run id, 마무리 프로세스 PID 파일 |
 | `finish` | `base_branch` | 문자열이나 null. `cleanup-sweep.ts` 의 기준 브랜치. 없으면 origin/HEAD |
@@ -236,7 +236,7 @@ orch 의 파일은 주 checkout 의 `.orch/` 아래에 둔다. 워크트리에�
 | --- | --- | --- | --- |
 | 세션 임시 폴더 | 한 번 쓰고 끝나는 파일(PR 본문 초안, 조사 결과). 사용자가 볼 미리보기는 `previews/` 에 둔다 | 자유 | OS 가 지운다 |
 | `handoff/` | 코디네이터가 읽어야 하는 것만(대신 게시할 본문, ask 로 확인받을 본문) | `pr-<번호>/`, `pending/<워크트리 이름>/` 두 꼴만 | `pr-<번호>/` 는 그 PR 이 머지되거나 닫히면 바로. `pending/` 은 그 워크트리가 없어지고 `cleanup.handoff_days`(기본 3)일 뒤. 두 꼴 밖의 이름은 이름에 든 PR 이 닫혔으면 바로, 아니면 같은 기한 뒤 |
-| `previews/` | 사용자가 볼 미리보기(승인 카드, content-preview 본문, `/report` 보고서) | 승인 카드는 `previews/<보드 항목 id>/`, 그 밖에는 자유 | 승인 카드가 가리키는 폴더는 그 폴더 안을 가리키는 카드가 모두 쓰였거나(확인 통과) 거둬졌거나 다른 카드로 바뀌고 30분이 지난 뒤 다음 정기 정리 때. 열린 카드나 확인 전인 카드가 그 폴더 안 어디든 가리키면 남긴다. 카드가 없는 미리보기는 `orch cleanup handoff` 가 `cleanup.folder_days`(기본 3)일 뒤 옮긴다. 이 기한 정리도 아직 쓰는 카드와 닫힌 지 30분이 안 된 카드의 미리보기는 남기고, 승인 파일을 읽지 못하면 미리보기를 보지 않는다 |
+| `previews/` | 사용자가 볼 미리보기(승인 카드, content-preview 본문, `/report` 보고서) | 승인 카드는 `previews/<보드 항목 id>/`, 그 밖에는 자유 | 승인 카드가 가리키는 폴더는 그 폴더 안을 가리키는 카드가 모두 쓰였거나(확인 통과) 거둬졌거나 다른 카드로 바뀌고 30분이 지난 뒤 다음 정기 정리 때. 열린 카드나 확인 전인 카드가 그 폴더 안 어디든 가리키면 남긴다. 폴더 이름이 끝나지 않은 보드 항목(done 이 아닌 항목)의 id 와 같으면 카드가 모두 닫혀도 남기고, 보드를 읽지 못해도 남긴다. 카드가 없는 미리보기는 `orch cleanup handoff` 가 `cleanup.folder_days`(기본 3)일 뒤 옮긴다. 이 기한 정리도 아직 쓰는 카드와 닫힌 지 30분이 안 된 카드의 미리보기는 남기고, 승인 파일을 읽지 못하면 미리보기를 보지 않는다 |
 | `data/` | 여러 날 다시 돌리는 검증 도구와 그 기준값(모델 비교 자료 포함) | `data/<보드 항목 id>/` | 보드에 그 이름의 항목이 없고(`orch board del`, `del --done` 포함) `cleanup.handoff_days` 일 넘게 바뀌지 않았을 때. 보드 항목 id 가 아닌 이름의 폴더도 같다. 폴더가 아닌 파일은 `cleanup.handoff_days` 일 뒤 |
 | `queue/` | 머지 큐와 마무리 출력(`finish-<PR>.out`, `.pid`) | 지금 이름 규칙 | 든 PR 이 모두 머지되거나 닫히고 그 큐나 마무리가 끝났으면 `cleanup.queue_days`(기본 1)일 뒤. 열린 PR 과 실행 중인 것은 남긴다 |
 | `state/` | 상주 루프와 정리가 기억하는 것 | 지금 이름 규칙 | 띄우기 기록, 마무리 표시, GitHub 조회 로그만 기한 뒤. 대상과 기한은 [정리](cleanup.md#정리)의 보존 기한 표 |
@@ -355,7 +355,7 @@ orch config set board.wait_events --json '{"dev-eval":{"command":"node scripts/d
 
 ### 알림 필터 설정
 
-`inbox` 절도 새 번들을 설치한 뒤에만 넣는다. 옛 번들에서는 상주 루프가 틱마다 실패한다. 옛 자리 `config/notification.json` 의 내용을 그대로 `inbox` 절에 옮기고 옛 파일을 지운다. `orch doctor --repo` 가 옛 파일을 찾으면 `OLD-INBOX-FILTER` 로 알린다.
+`inbox` 절은 팀 비서가 읽는다. orch는 기존 저장소 설정과 호환되도록 계속 검사한다. 옛 자리 `config/notification.json` 의 내용을 그대로 `inbox` 절에 옮기고 옛 파일을 지운다. `orch doctor --repo` 가 옛 파일을 찾으면 `OLD-INBOX-FILTER` 로 알린다.
 
 ### 자동 머지 리뷰 조건
 

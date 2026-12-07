@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { chmodSync, existsSync, mkdirSync, utimesSync, readFileSync, writeFileSync, symlinkSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, rmSync, utimesSync, readFileSync, writeFileSync, symlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { type Row, branches, calls, exists, fx, git, gone, has, lacks, runSweep, runSweepFull, save, squashMerge, worktree } from './fixtures/cleanup-sweep.ts'
@@ -704,6 +704,44 @@ describe('상태 파일 보존 기한', () => {
     const out = runSweep(['--apply', '--trash', trash])
     exists(openBody, out)
     gone(closedBody, out)
+  })
+
+  test('승인 카드가 모두 닫혀도 끝나지 않은 보드 항목의 미리보기 폴더는 남기고 끝난 항목의 것은 휴지통으로 옮긴다', () => {
+    const trash = join(fx.tmp, 'trash')
+    writeFileSync(join(fx.repo, 'board.json'), JSON.stringify({ items: [
+      { id: 'item-doing', status: 'doing' }, { id: 'item-wait', status: 'wait' }, { id: 'item-finished', status: 'done' },
+    ] }))
+    file('config.json', JSON.stringify({ finish: { board: 'board.json' } }))
+    const doing = file('previews/item-doing/deck.html', '<p>', 0)
+    const waiting = file('previews/item-wait/deck.pptx', 'x', 0)
+    const finished = file('previews/item-finished/deck.html', '<p>', 0)
+    const unlisted = file('previews/item-removed/deck.html', '<p>', 0)
+    const entries = [
+      card(1, 'item-doing', 'used', doing, 120),
+      card(2, 'item-wait', 'used', waiting, 120),
+      card(3, 'item-finished', 'used', finished, 120),
+      card(4, 'item-removed', 'used', unlisted, 120),
+    ]
+    file('state/approvals.json', JSON.stringify({ seq: entries.length, entries }), 0)
+    const out = runSweep(['--apply', '--trash', trash])
+    for (const target of [doing, waiting]) exists(target, out)
+    gone(finished, out)
+    gone(unlisted, out)
+    has(out, '보드 항목 item-doing 가 아직 끝나지 않았다(doing)')
+    assert.ok(existsSync(join(trash, 'previews/item-finished/deck.html')))
+    assert.ok(existsSync(join(trash, 'previews/item-removed/deck.html')))
+  })
+
+  test('보드 파일을 읽지 못하면 닫힌 카드의 미리보기도 남기고 보드 파일이 없으면 카드 판정만 따른다', () => {
+    const closed = file('previews/item-doing/deck.html', '<p>', 0)
+    file('state/approvals.json', JSON.stringify({ seq: 1, entries: [card(1, 'item-doing', 'used', closed, 120)] }), 0)
+    file('config.json', JSON.stringify({ finish: { board: 'board.json' } }))
+    writeFileSync(join(fx.repo, 'board.json'), '{')
+    const broken = runSweep(['--apply', '--trash', join(fx.tmp, 'trash')])
+    exists(closed, broken)
+    has(broken, '미리보기는 남긴다: 보드를 읽지 못했다')
+    rmSync(join(fx.repo, 'board.json'))
+    gone(closed, runSweep(['--apply', '--trash', join(fx.tmp, 'trash')]))
   })
 
   test('승인 파일을 읽지 못하면 미리보기를 남긴다', () => {

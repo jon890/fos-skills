@@ -19,6 +19,8 @@
 //     graceMs 가 지났으면 `approval-closed`. 열린 카드, 눌렀지만 아직 확인 전인 카드, 고쳐 달라는 카드가 그 폴더 안 어디든 가리키면 남긴다.
 //     확인을 통과한 직후에는 코디네이터가 그 폴더의 본문으로 등록하므로 바로 옮기지 않는다. 그 밖의 경로(세션 임시 폴더 등)는 보지 않는다.
 //     폴더 기한 정리(orch cleanup handoff)도 previewNamesHeld 가 낸 이름을 같은 규칙(같은 대기 시간 포함)으로 남긴다
+//     끝나지 않은 보드 항목이 주인인 폴더는 카드가 모두 닫혔어도 옮기지 않는다(liveItemOf). 카드 하나가 승인돼도 그 항목의
+//     발표 자료나 보고서는 아직 쓰는 중일 수 있다(2026-12-07 doing 항목의 previews/<항목 id>/ 가 승인 카드가 닫힌 뒤 옮겨졌다)
 // 폴더는 안의 가장 늦은 수정 시각으로 본다. 심볼릭 링크와 파일·폴더가 아닌 것은 건드리지 않는다.
 
 import { cpSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs'
@@ -183,6 +185,18 @@ export function approvalPreviewCandidates(dir: string, entries: readonly Approva
     const path = join(dir, name)
     return kind(path) === 'dir' ? [{ path, rel: name, reason: 'approval-closed' as const, pr: null }] : []
   })
+}
+
+// 이름의 주인인 끝나지 않은 보드 항목의 id. 없으면 null 이다.
+// 주인은 이름이 항목 id 와 같거나 `<id>-…`, `<id>.…`, `<id>_…` 로 시작하는 항목이다(`<id>-report.md` 같은 보고서 이름).
+// 상태가 done 이면 끝난 항목이다. 그 밖의 상태(doing, wait, todo 등)와 상태 칸이 비어 있는 항목은 살아 있다고 본다.
+// 이름이 어느 항목과도 맞지 않으면 null 이다. 그때는 다른 판정이 옮길지 정한다
+export function liveItemOf(name: string, statuses: ReadonlyMap<unknown, unknown>): string | null {
+  for (const [id, status] of statuses) {
+    if (typeof id !== 'string' || !id || status === 'done') continue
+    if (name === id || (name.startsWith(id) && /^[-._]/.test(name.slice(id.length)))) return id
+  }
+  return null
 }
 
 function taken(path: string): boolean {

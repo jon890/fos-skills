@@ -141,7 +141,7 @@ test('parseCli 는 argparse 의 옵션 해석을 따른다', () => {
   assert.match(usage(['--skill', 'spec', '--tasks-dir', '-x']) ?? '', /expected one argument/)
   assert.match(usage(['--skill', 'spec', '--audit=1']) ?? '', /ignored explicit argument '1'/)
   assert.match(usage(['x']) ?? '', /required: --skill/)
-  assert.match(usage(['--skill', 'orch']) ?? '', /invalid choice/)
+  assert.match(usage(['--skill', 'unknown']) ?? '', /invalid choice/)
   assert.match(usage(['--skill', 'spec', '--s']) ?? '', /ambiguous option: --s could match --staged, --skill/)
   assert.match(usage(['-hx']) ?? '', /ignored explicit argument 'x'/)
 })

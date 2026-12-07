@@ -221,7 +221,7 @@ orch config unset <경로>...
 | cleanup | `repo`, `gh_host`, `run`, `orch_dir`, `previews`, `trash`, `board`, `data_ext` | 문자열이나 null | `cleanup/handoff-cleanup.ts` 434~439행 |
 | cleanup | `queue_days`, `folder_days`, `data_days` | null, 또는 0 이상의 수나 그렇게 읽히는 문자열 | `handoff-cleanup.ts` 409-414, 452-454행. 0 은 바로 정리한다는 뜻으로 쓴다 |
 | cleanup | `apply` | 참거짓 | `handoff-cleanup.ts` 441행 |
-| inbox | `enabled` | 참거짓 | `skills/inbox/scripts/lib/view.ts` 21~23행은 `false` 만 끈다. 글자 `"false"` 가 켠 것으로 읽히지 않게 막는다 |
+| inbox | `enabled` | 참거짓 | [알림 필터](../work-inbox/config.md#저장소-필터)는 `false` 만 끈다. 글자 `"false"` 가 켠 것으로 읽히지 않게 막는다 |
 | inbox | `dooray`, `slack` | 객체. 이름은 마음대로이고 값은 문자열이나 수의 목록 | `view.ts` 45~54행은 목록 값만 쓰고 항목을 `String()` 으로 바꾼다 |
 
 ### 짝 규칙

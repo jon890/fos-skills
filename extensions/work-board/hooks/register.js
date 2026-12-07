@@ -1,7 +1,6 @@
 import { boardApprovalReader } from '../../../skills/orch/scripts/lib/board-queries/board-approval-view.ts'
 import { readBoardWorkers } from '../../../skills/orch/scripts/lib/board-queries/board-worker-list.ts'
 import { hasStopReportId, isQuestionCandidate, stopReason as stopReasonOf } from '../../../skills/orch/scripts/lib/board-queries/board-question-alerts.ts'
-import { muteKey, muteLabel, muteTarget } from '../../../skills/inbox/scripts/lib/mute.ts'
 import { BOARD_PATHS } from '../../../modules/work-board/locations.ts'
 import { isBoardPriority } from '../../../modules/work-board/priority.ts'
 import { compareFosPluginVersions } from '../../../modules/kit/fos-plugin-version.ts'
@@ -36,8 +35,7 @@ import { updateSchedules, visibleSchedules, sortSchedules, scheduleLine, schedul
 //   2. 실제 상태: orca orchestration(이 세션이 묶인 run 의 worker 와 답을 기다리는 질문)과 gh(열린 PR, CI).
 //      결정 필요 상자에는 worker 의 question 과 worker 가 직접 보낸 escalation 만 넣는다. Orca 자동 알림(autoAlertKind)은 빼고,
 //      그 worker 의 줄에 상태로 붙인다(docs/features/board-decision-box/spec.md).
-//   3. 업무 알림: 같은 플러그인의 skills/inbox/scripts/inbox.ts board 출력. 받기와 저장소 필터는 inbox 가 하고 창은 그리기만 한다.
-//      inbox 설정이 없으면 출력이 {"enabled": false} 라 알림 상자와 단축키를 그리지 않는다.
+//   3. 두레이 업무 알림은 읽지 않는다. 팀 비서가 맡는다(docs/features/layer-split/design.md 의 REQ1).
 //   3-1. 머지 줄: 같은 플러그인의 bin/merge-queue.ts 출력. orch 설정, 상태 파일과 루프 로그에서 PR 마다 머지 가능 여부와 대기 이유를 읽고
 //        gh 는 부르지 않는다. 열린 PR 상자의 PR 아래 한 줄로 붙인다. 큐를 쓰지 않는 저장소에서는 붙이지 않는다.
 //   3-2. 승인 대기: 훅의 파일 API 로 읽고 orch 가 해석한 열린 대기. 「승인 대기」 상자와 상태 줄의 「승인 n」 을 그리고,
@@ -160,16 +158,12 @@ const COMMAND_TIMEOUT_MS = 20000
 const GITHUB_TIMEOUT_MS = 90000
 // bin/worker-marks.ts 는 worker 목록을 다시 읽고 워크트리마다 파일을 훑는다
 const MARKS_TIMEOUT_MS = 30000
-// inbox.ts 는 1분마다 부른다. 주기가 지난 출처의 받기는 inbox.ts 가 각각 띄운다.
-const INBOX_MS = 60000
 const FEEDBACK_MS = 5 * 60 * 1000
 // main 의 최신 커밋은 세션 시작, /board 열 때, 활성 상태에서 이 주기, 갱신 직후에 읽는다(D2).
 const VERSION_MS = 30 * 60 * 1000
 const VERSION_TIMEOUT_MS = 10000
 // claude plugin update 는 저장소를 받아 캐시에 복사한다
 const UPDATE_TIMEOUT_MS = 180000
-// 알림 상자에 번호를 붙여 보이는 항목 수. 숫자 단축키 1~9 와 맞춘다
-const INBOX_ROWS = 9
 const QUESTION_HISTORY_LIMIT = 100 // Orca check --all/--peek 의 고정 상한
 const REPLY_LIMIT = 200
 const SELF_LIVE_MS = 60000 // 승인 대기가 있을 때 worker 터미널인지 다시 읽는 주기
@@ -204,23 +198,8 @@ const networkPoll = createNetworkPoll()
 let networkPaused = true
 let prsReadAt = ''
 
-// 업무 알림. inbox.ts board --json 의 출력이다. 읽지 못하면 inboxError 에 이유를 두고 직전 값을 그린다
-let inbox = null
-let inboxError = ''
-let inboxBusy = false
 let feedbackCount = 0
 let feedbackBusy = false
-// 이 세션에서 알림함이 켜진 것을 본 적이 있는지. 설정이 없는 사용자에게 node 실패를 오류 상자로 보이지 않으려는 것이다(R6)
-let inboxSeen = false
-// x: 켜져 있으면 숫자 단축키가 답변 요청문 대신 그 알림을 넘긴다. 넘기거나 다시 x 를 누르면 꺼진다
-let dismissMode = false
-let dismissBusy = false
-let muteSelection = null
-let muteBusy = false
-// z 로 되돌릴 알림 id. 이 세션에서 창이 넘긴 것만 쌓는다
-const dismissUndo = []
-// 넘김과 되돌리기마다 올린다. 그 전에 시작한 알림 읽기의 결과는 넘긴 항목을 되살리므로 버린다
-let inboxGeneration = 0
 
 let approvals = { open: [], error: '' }
 let readApprovalView = null
@@ -890,79 +869,6 @@ export function decideCount(items) {
   }, 0)
 }
 
-// ---- 업무 알림 ----
-
-export const INBOX_KIND_LABELS = { mention: '멘션', assigned: '담당', cc: '참조' }
-const INBOX_SOURCE_LABELS = { 'dooray:task': '두레이 업무', 'dooray:messenger': '두레이 메신저', 'dooray:auth': '두레이 인증', inbox: '알림함', filter: '알림 필터' }
-
-// inbox.ts board --json 출력을 읽는다. 형식이 다르면 던진다
-export function parseInbox(stdout) {
-  const value = JSON.parse(stdout)
-  if (!value || typeof value !== 'object' || typeof value.enabled !== 'boolean') throw new Error('inbox.ts 출력에 enabled 가 없어요')
-  if (value.enabled && !Array.isArray(value.items)) throw new Error('inbox.ts 출력에 items 가 없어요')
-  return value
-}
-
-// 오류 출처(「dooray:messenger」)를 사람이 읽는 이름으로
-export function inboxSourceLabel(source) {
-  return INBOX_SOURCE_LABELS[source] || source
-}
-
-// 항목 앞 머리말. 두레이 메신저는 「메신저」, 두레이 업무는 「두레이」, 다른 adapter 는 그 이름이다
-export function inboxTag(item) {
-  if (item.adapter === 'dooray') return item.source === 'messenger' ? '메신저' : '두레이'
-  return item.adapter
-}
-
-// 알림 상자를 그릴지. 켜진 출력이 있거나, 켜진 것을 본 뒤 명령이 실패했을 때만 그린다
-export function inboxBoxVisible(state, error, seen) {
-  return inboxSummary(state).show || Boolean(error && seen)
-}
-
-// 상자 머리 「알림 n」 과 그릴지. 설정이 없으면(enabled false) 그리지 않는다
-export function inboxSummary(state) {
-  if (!state || !state.enabled) return { show: false, newCount: 0 }
-  return { show: true, newCount: Number(state.newCount) || 0 }
-}
-
-// 알림 상자에 그릴 항목과 숨긴 「답함」 수. 답한 알림은 목록에서 빼고 수만 보인다
-export function inboxRows(items) {
-  const rows = Array.isArray(items) ? items : []
-  return { shown: rows.filter((item) => item.state !== 'answered'), answered: rows.filter((item) => item.state === 'answered').length }
-}
-
-// 항목 하나를 살피는 요청문. 숫자 단축키가 입력란에 채운다
-export function replyPrompt(item) {
-  const who = (item.from && (item.from.name || item.from.id)) || '보낸 사람'
-  return [
-    '업무 알림 ' + item.id + ' 을 살펴 줘. (' + item.title + ', ' + who + '의 ' + (INBOX_KIND_LABELS[item.kind] || item.kind) + ')',
-    '1. fos-skills 플러그인의 inbox 스킬 절차를 따라 inbox.ts context ' + item.id + ' 로 본문과 앞 대화를 읽어 줘. 사람은 이름으로 풀린 값만 써.',
-    '2. inbox 스킬의 기준으로 답장, 리액션, 넘김 중 권장 동작과 이유를 보여 줘.',
-    '3. 내가 고른 동작을 inbox 스킬 절차대로 진행해 줘. 답장이나 리액션은 미리보기를 보여 주고 내 확인을 받아 줘. 확인 전에는 등록하지 마.',
-  ].join('\n')
-}
-
-// 넘긴 항목을 뺀 알림 상태. 다음 읽기를 기다리지 않고 상자에서 바로 지운다
-export function withoutItems(state, ids) {
-  if (!state || !Array.isArray(state.items)) return state
-  const gone = new Set(ids)
-  const removedNew = state.items.filter((item) => gone.has(item.id) && item.state === 'new').length
-  return { ...state, items: state.items.filter((item) => !gone.has(item.id)), newCount: Math.max(0, (Number(state.newCount) || 0) - removedNew) }
-}
-
-// inbox.ts dismiss 명령. 보드는 inbox 와 같은 넘김 기록(dismissed.json)을 쓴다
-export function dismissArgv(script, id, undo = false) {
-  return ['node', '--disable-warning=ExperimentalWarning', script, 'dismiss', id, ...(undo ? ['--undo'] : [])]
-}
-
-// 새 알림을 모두 훑는 요청문. i 가 입력란에 채운다
-export const INBOX_PROMPT = [
-  '업무 알림함의 새 항목을 훑어 줘.',
-  '1. fos-skills 플러그인의 inbox 스킬 절차를 따라 이 저장소의 보드 기준으로 inbox.ts board --repo <이 저장소의 주 checkout> 를 읽어 줘.',
-  '2. 새 항목마다 inbox 스킬의 기준으로 답장, 리액션, 넘김 중 권장 동작과 이유를 보여 줘.',
-  '3. 내가 고른 동작을 inbox 스킬 절차대로 진행해 줘. 답장이나 리액션은 미리보기를 보여 주고 내 확인을 받아 줘. 확인 전에는 등록하지 마.',
-].join('\n')
-
 // ---- 항목 상태 확인 ----
 
 // 제목 줄을 눌러 상태 확인 요청문을 채울 수 있는 항목. 진행 중과 대기 모두다
@@ -1165,8 +1071,8 @@ export function updateVisible(install, latest) {
   return Boolean(updateCommand(install)) && versionState(install, latest) !== 'latest'
 }
 
-// 상태 줄 한 줄. 실제 상태와 수동 항목을 함께 센다. 새 업무 알림이 있으면 맨 앞에 「알림 n」 을 붙인다
-export function statusLine(items, state, inboxState = null, freshness = null, approvalCount = 0) {
+// 상태 줄 한 줄. 실제 상태와 수동 항목을 함께 센다
+export function statusLine(items, state, freshness = null, approvalCount = 0) {
   const count = (status) => items.filter((item) => item.status === status).length
   const pausedLabel = (at) => {
     if (!freshness?.paused) return ''
@@ -1174,8 +1080,6 @@ export function statusLine(items, state, inboxState = null, freshness = null, ap
     return ' (' + (stamp ? stamp + ' 기준 · ' : '') + '조회 쉼)'
   }
   const parts = []
-  const alerts = inboxSummary(inboxState).newCount
-  if (alerts > 0) parts.push('알림 ' + alerts + pausedLabel(inboxState?.fetchedAt))
   if (approvalCount > 0) parts.push('승인 ' + approvalCount)
   const decide = decideCount(items) + (Array.isArray(state.questions) ? state.questions.length : state.questions || 0)
   if (state.errors && state.errors.questions) parts.push('결정 필요 확인 불가')
@@ -1256,7 +1160,7 @@ let sentStatus
 function refreshStatus($) {
   if (approvalSelf.worker !== true) {
     const items = board && Array.isArray(board.items) ? board.items : []
-    const text = statusLine(items, live, inbox, { paused: networkPaused, prsAt: prsReadAt }, approvals.open.length)
+    const text = statusLine(items, live, { paused: networkPaused, prsAt: prsReadAt }, approvals.open.length)
     if (sentStatus !== text) {
       sentStatus = text
       $.ui.status(text)
@@ -1473,7 +1377,6 @@ async function pollNetwork($, force = false) {
   }
   return networkPoll.poll(at, visible, [
     { key: 'prs', every: PR_MS, read: () => loadGithub($) },
-    { key: 'inbox', every: INBOX_MS, read: () => loadInbox($) },
     { key: 'feedback', every: FEEDBACK_MS, read: () => loadFeedbackCount($) },
     { key: 'version', every: VERSION_MS, read: () => loadLatest($) },
   ], force, () => $.clock.now())
@@ -1493,91 +1396,6 @@ async function loadFeedbackCount($) {
   }
   finally { feedbackBusy = false }
   $.ui.invalidate('ui.render')
-}
-
-// 업무 알림을 읽는다. 받기와 필터는 inbox.ts 가 하고, 여기서는 주 checkout 경로만 넘긴다
-async function loadInbox($) {
-  if (inboxBusy) return
-  inboxBusy = true
-  const generation = inboxGeneration
-  let stale = false
-  try {
-    const root = (await boardRoot($)) || (await startFolder($))
-    const script = $.plugin.root + '/skills/inbox/scripts/inbox.ts'
-    const value = parseInbox(await run($, ['node', '--disable-warning=ExperimentalWarning', script, 'board', '--repo', root, '--json']))
-    stale = generation !== inboxGeneration
-    if (!stale) {
-      inbox = value
-      if (inbox.enabled) inboxSeen = true
-      inboxError = ''
-    }
-  } catch (failure) {
-    stale = generation !== inboxGeneration
-    if (!stale) inboxError = String(failure.message || failure)
-  } finally {
-    inboxBusy = false
-  }
-  if (stale) return loadInbox($)
-  refreshStatus($)
-}
-
-// x 다음 숫자: 알림을 넘긴다. inbox.ts dismiss 를 불러 같은 넘김 기록에 적고, 상자에서 바로 뺀 뒤 z 로 되돌릴 수 있게 쌓는다
-export async function dismissInbox($, id) {
-  dismissMode = false
-  if (dismissBusy) return $.ui.invalidate('ui.render')
-  dismissBusy = true
-  try {
-    await run($, dismissArgv($.plugin.root + '/skills/inbox/scripts/inbox.ts', id))
-    inboxGeneration++
-    inbox = withoutItems(inbox, [id])
-    dismissUndo.push(id)
-    $.ui.toast('알림을 넘겼어요. z 를 누르면 되돌려요')
-  } catch (failure) {
-    $.ui.toast('알림 넘기기 실패: ' + String(failure.message || failure))
-  } finally {
-    dismissBusy = false
-  }
-  refreshStatus($)
-}
-
-// z: 이 세션에서 마지막으로 넘긴 알림을 되돌린다. 되돌린 항목은 다시 읽어 상자에 그린다
-export async function undoDismiss($) {
-  const id = dismissUndo[dismissUndo.length - 1]
-  if (dismissBusy || !id) return
-  dismissBusy = true
-  try {
-    await run($, dismissArgv($.plugin.root + '/skills/inbox/scripts/inbox.ts', id, true))
-    inboxGeneration++
-    dismissUndo.pop()
-    $.ui.toast('넘김을 되돌렸어요')
-  } catch (failure) {
-    $.ui.toast('넘김 되돌리기 실패: ' + String(failure.message || failure))
-  } finally {
-    dismissBusy = false
-  }
-  await loadInbox($)
-}
-
-async function confirmInboxMute($, id, { key, value }) {
-  if (muteSelection !== id || muteBusy) return
-  muteBusy = true
-  try {
-    const root = (await boardRoot($)) || (await startFolder($))
-    const script = $.plugin.root + '/skills/inbox/scripts/inbox.ts'
-    await run($, ['node', '--disable-warning=ExperimentalWarning', script, 'mute', id, '--repo', root, '--yes'])
-    inboxGeneration++
-    const ids = inbox?.items.filter((item) => muteKey(item) === key && item.scope.includes(value)).map((item) => item.id) ?? []
-    inbox = withoutItems(inbox, ids)
-    muteSelection = null
-    $.ui.toast('이 보드에서 ' + muteLabel(key) + ' 알림을 숨겼어요')
-    refreshStatus($)
-    await loadInbox($)
-  } catch (failure) {
-    $.ui.toast('알림 숨기기 실패: ' + String(failure.message || failure))
-  } finally {
-    muteBusy = false
-    $.ui.invalidate('ui.render')
-  }
 }
 
 // known_marketplaces.json 을 읽는다. 설정 폴더는 CLAUDE_CONFIG_DIR, 없으면 ~/.claude 다. 읽지 못하면 null
@@ -1866,17 +1684,6 @@ async function approveApproval($, entry, event) {
   await pressApproval($, entry, 'approve', '', (event && event.origin && event.origin.kind) || approvalOrigin)
 }
 
-function ago(at) {
-  const time = typeof at === 'number' ? at : Date.parse(at || '')
-  if (!time) return '-'
-  const minutes = Math.max(0, Math.round((now - time) / 60000))
-  if (minutes < 1) return '방금'
-  if (minutes < 60) return minutes + '분 전'
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return hours + '시간 전'
-  return Math.floor(hours / 24) + '일 전'
-}
-
 // ---- 훅 ----
 
 // 「오늘 시작」, 「정할 것 묻기」, 「오늘 마무리」 버튼이 입력란에 채우는 요청문. 사용자가 Enter 를 눌러 보낸다.
@@ -1987,8 +1794,6 @@ export function register(on) {
   })
 
   on('command.run', { command: 'board' }, async ($) => {
-    dismissMode = false
-    muteSelection = null
     folded.clear()
     await loadFile($)
     await loadApprovals($, true)
@@ -2095,7 +1900,6 @@ export function register(on) {
         key: 'fold-' + item.id + '-' + kind,
         plain: true,
         onPress: () => {
-          if (dismissMode) return
           const id = item.id + ':' + kind
           if (!folded.delete(id)) folded.add(id)
           $.ui.invalidate('ui.render')
@@ -2155,7 +1959,6 @@ export function register(on) {
         ? Text({ key: 'title', dimColor: done, strikethrough: done, bold: !done, wrap: 'wrap', children: title })
         : Button({ key: 'check-' + item.id, plain: true,
           onPress: () => {
-            if (dismissMode) return
             fillPrompt($, itemPrompt(item, worker, live.prs))
             $.ui.invalidate('ui.render')
           },
@@ -2364,77 +2167,6 @@ export function register(on) {
       ...approvals.open.map(approvalRow),
     ])]
 
-    // 업무 알림: inbox 설정이 있을 때만 그린다. 새 항목 먼저, 앞 INBOX_ROWS 개에 숫자 단축키를 붙인다
-    const alerts = inboxSummary(inbox)
-    const { shown: inboxItems, answered: answeredCount } = inboxRows(alerts.show ? inbox.items : [])
-    const clock = clockOf
-    const inboxRow = (item, index) => {
-      const answered = item.state === 'answered'
-      const target = muteTarget(item)
-      const meta = [item.from && (item.from.name || item.from.id), INBOX_KIND_LABELS[item.kind] || item.kind, answered ? '답함' : ago(item.at)]
-        .filter(Boolean).join(' · ')
-      const label = (answered ? '✓ ' : '● ') + (item.title || item.id)
-      return Box({
-        key: 'inbox-' + item.id,
-        flexDirection: 'column',
-        children: [
-          Box({
-            flexDirection: 'row',
-            columnGap: 1,
-            flexWrap: 'wrap',
-            children: [
-              index < INBOX_ROWS
-                ? Button({ key: 'inbox-reply-' + item.id, hotkey: String(index + 1), plain: true, dimColor: answered,
-                  onPress: () => {
-                    if (muteBusy) return
-                    if (dismissMode) void dismissInbox($, item.id)
-                    else fillPrompt($, replyPrompt(item))
-                  },
-                  children: [
-                    Text({ key: 'label', bold: !answered, dimColor: answered, color: dismissMode ? 'red' : undefined, children: [label] }),
-                  ] })
-                : Text({ bold: !answered, dimColor: answered, children: ['   ' + label] }),
-              tagged('tag', inboxTag(item), item.url || '', ''),
-              Text({ dimColor: true, children: [meta] }),
-              ...(!dismissMode && target ? [Button({
-                key: 'inbox-mute-' + item.id,
-                label: '이 ' + muteLabel(target.key) + ' 숨기기',
-                plain: true,
-                onPress: () => {
-                  if (muteBusy || dismissMode) return
-                  muteSelection = muteSelection === item.id ? null : item.id
-                  $.ui.invalidate('ui.render')
-                },
-              })] : []),
-            ],
-          }),
-          ...(!answered && item.excerpt ? [indent('excerpt', 5, Text({ dimColor: true, wrap: 'truncate', children: ['「' + item.excerpt + '」'] }))] : []),
-          ...(target && muteSelection === item.id ? [
-            Text({ key: 'mute-name', wrap: 'wrap', children: ['이 보드에서 ' + muteLabel(target.key) + ' 「' + target.name + '」 알림을 숨겨요.'] }),
-            Button({
-              key: 'inbox-mute-confirm',
-              label: '이 ' + muteLabel(target.key) + ' 알리지 않기',
-              hotkey: 'y',
-              plain: true,
-              onPress: () => { void confirmInboxMute($, item.id, target) },
-            }),
-          ] : []),
-        ],
-      })
-    }
-    const inboxErrors = [...Object.entries((alerts.show && inbox.errors) || {}), ...(inboxError ? [['inbox', inboxError]] : [])]
-    const inboxView = !inboxBoxVisible(inbox, inboxError, inboxSeen) ? [] : [box('inbox', 'green',
-      '알림  ' + alerts.newCount + (inbox && inbox.fetchedAt ? '  ·  ' + clock(inbox.fetchedAt) + ' 확인' : ''), [
-        ...inboxErrors.map(([source, message]) => Text({ key: 'ie-' + source, color: 'red', wrap: 'wrap',
-          children: [inboxSourceLabel(source) + ' 확인 불가: ' + message] })),
-        ...(alerts.show && inbox.unclassified > 0 ? [dim('iu', '미분류 알림 ' + inbox.unclassified + ' · 기본 보드에서 봐요')] : []),
-        ...(alerts.show && dismissMode ? [Text({ key: 'idm', color: 'red', wrap: 'wrap',
-          children: ['넘길 알림의 번호를 누르세요. 넘긴 알림은 답하지 않음으로 남고 z 로 되돌려요. 그만두려면 x'] })] : []),
-        ...(alerts.show && inboxItems.length === 0 ? [dim('i0', answeredCount > 0 ? '이 보드의 새 알림이 없어요' : '이 보드의 알림이 없어요')] : []),
-        ...inboxItems.map(inboxRow),
-        ...(answeredCount > 0 ? [dim('ia', '답함 ' + answeredCount)] : []),
-      ])]
-
     // worker: 이 세션이 묶인 run 에서 일하는 worker 중 어느 항목에도 붙지 않은 것
     const loose = unmappedWorkers(items, live.workers)
     const mapped = Array.isArray(live.workers) && Array.isArray(loose) ? live.workers.length - loose.length : 0
@@ -2534,7 +2266,6 @@ export function register(on) {
           key: 'fold-' + id,
           plain: true,
           onPress: () => {
-            if (dismissMode) return
             if (!folded.delete(id)) folded.add(id)
             $.ui.invalidate('ui.render')
           },
@@ -2627,32 +2358,6 @@ export function register(on) {
                 plain: true,
                 onPress: () => { fillPrompt($, FEEDBACK_PROMPT) },
               })] : []),
-              ...(alerts.show ? [Button({
-                key: 'inbox-all',
-                label: '알림 답변',
-                hotkey: 'i',
-                plain: true,
-                onPress: () => { fillPrompt($, INBOX_PROMPT) },
-              })] : []),
-              ...(alerts.show && (inboxItems.length > 0 || dismissMode) ? [Button({
-                key: 'inbox-dismiss',
-                label: dismissMode ? '넘기기 그만' : '알림 넘기기',
-                hotkey: 'x',
-                plain: true,
-                onPress: () => {
-                  if (muteBusy) return
-                  muteSelection = null
-                  dismissMode = !dismissMode
-                  $.ui.invalidate('ui.render')
-                },
-              })] : []),
-              ...(alerts.show && dismissUndo.length > 0 ? [Button({
-                key: 'inbox-undo',
-                label: '넘김 되돌리기',
-                hotkey: 'z',
-                plain: true,
-                onPress: () => { void undoDismiss($) },
-              })] : []),
               Button({
                 key: 'pr-author',
                 label: 'PR 작성자: ' + (authorFilter ? '@' + authorFilter : '전체'),
@@ -2677,7 +2382,6 @@ export function register(on) {
         ...(nothing ? [dim('none', '보여 줄 작업이 없어요. orca run 이나 열린 PR, ' + (boardFile.path || BOARD_PATHS[0]) + ' 중 하나가 있어야 해요.')] : []),
         ...approvalView,
         ...decideView,
-        ...inboxView,
         ...workerView,
         ...prView,
         ...scheduleView,

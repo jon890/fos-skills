@@ -25,4 +25,3 @@
 
 - `implementation`: 구현과 수정
 - `docs-consolidate`: 검증 뒤 문서 대조와 공통 후보 추출
-- `orch`: 결과에 따른 다음 단계

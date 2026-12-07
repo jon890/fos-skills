@@ -469,201 +469,24 @@ for (const [name, boardAt, liveAt] of [
   })
 }
 
-// 업무 알림 상자. inbox.ts board --json 의 출력을 가짜 process.run 이 돌려준다
-const INBOX_ITEMS = [
-  { id: 'dooray:task:comment:c1', adapter: 'dooray', source: 'task', kind: 'mention', title: '어드민개발/81 어드민 권한 정리',
-    url: 'https://example.dooray.com/project/tasks/p81', scope: [], from: { id: '1', name: '김철수' }, at: '2026-10-22T09:53:00+09:00',
-    excerpt: '운영 계정도 같은 권한이 필요한지', target: {}, state: 'new' },
-  { id: 'dooray:task:post:p342', adapter: 'dooray', source: 'task', kind: 'assigned', title: 'EXAMPLE-PROJECT/342 배포 일정 조율',
-    url: '', scope: [], from: { id: '2', name: '이영희' }, at: '2026-10-22T09:00:00+09:00', excerpt: '', target: {}, state: 'new' },
-  { id: 'dooray:messenger:ch:l1', adapter: 'dooray', source: 'messenger', kind: 'mention', title: '예시 개발방',
-    url: '', scope: [], from: { id: '3', name: '박민수' }, at: '2026-10-22T08:00:00+09:00', excerpt: '리뷰 부탁해요', target: {}, state: 'answered' },
-]
-const inboxOutput = (value) => (argv) => String(argv[2] || '').endsWith('/inbox/scripts/inbox.ts')
-  ? { exitCode: 0, stdout: JSON.stringify(value), stderr: '' }
-  : { exitCode: 1, stdout: '', stderr: '없음' }
-
-test('알림 상자는 새 알림 수, 항목 줄, 출처별 오류, 미분류 수를 보인다', async ($, on) => {
-  await start($, on, inboxOutput({ enabled: true, fetchedAt: '2026-10-22T10:03:00+09:00', newCount: 2, unclassified: 4, isDefault: false,
-    errors: { 'dooray:messenger': '429' }, items: INBOX_ITEMS }))
+// 두레이 업무 알림은 팀 비서가 맡는다(docs/features/layer-split/design.md 의 REQ1).
+test("보드를 열면 예전 알림 명령 호출, 알림 상자와 알림 키가 없다", async ($, on) => {
+  const calls = []
+  await start($, on, (argv) => {
+    calls.push(argv)
+    return { exitCode: 1, stdout: "", stderr: "없음" }
+  })
+  await $.command.run({ command: 'board' })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  // 시각은 실행 환경의 시간대로 그린다(CI 는 UTC)
-  expect(await ui.find({ type: 'Text', text: /^알림  2  ·  \d{2}:03 확인$/ })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /두레이 메신저 확인 불가: 429/ })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /미분류 알림 4/ })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /김철수 · 멘션 · 12분 전/ })).toBeTruthy()
-  // 답한 알림은 목록에서 빼고 수만 흐리게 보인다
-  expect(await ui.find({ type: 'Text', text: /박민수 · 멘션/ })).toBeFalsy()
-  expect(await ui.find({ type: 'Button', key: 'inbox-reply-dooray:messenger:ch:l1' })).toBeFalsy()
-  expect(await ui.find({ type: 'Text', text: /^답함 1$/ })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /「운영 계정도 같은 권한이 필요한지」/ })).toBeTruthy()
-  expect((await ui.find({ type: 'Button', key: 'inbox-reply-dooray:task:comment:c1' })).props.hotkey).toBe('1')
-  expect((await ui.find({ type: 'Button', key: 'inbox-all' })).props.hotkey).toBe('i')
-  await ui.unmount()
-})
-
-test('알림 설정이 없으면 알림 상자와 i 단축키를 그리지 않는다', async ($, on) => {
-  await start($, on, inboxOutput({ enabled: false }))
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(calls.filter((argv) => argv.some((arg) => String(arg).endsWith('/inbox/scripts/inbox.ts')))).toEqual([])
   expect(await ui.find({ type: 'Text', text: /^알림  / })).toBeFalsy()
-  expect(await ui.find({ type: 'Button', key: 'inbox-all' })).toBeFalsy()
-  await ui.unmount()
-})
-
-test('숫자 단축키는 그 항목의 답변 요청문을 입력란에 채운다', async ($, on) => {
-  const filled = []
-  on('prompt.fill', (_, e) => {
-    filled.push(e.text)
-    return { isFilled: true }
-  })
-  on('ui.toast', () => ({ value: undefined }))
-  await start($, on, inboxOutput({ enabled: true, fetchedAt: null, newCount: 2, unclassified: 0, isDefault: true, errors: {}, items: INBOX_ITEMS }))
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await ui.press({ key: 'inbox-reply-dooray:task:post:p342' })
-  expect(filled).toHaveLength(1)
-  expect(filled[0]).toContain('inbox.ts context dooray:task:post:p342')
-  expect(filled[0]).toContain('확인 전에는 등록하지 마')
-  await ui.unmount()
-})
-
-// x 를 누르면 숫자 단축키가 답변 요청문 대신 그 알림을 넘긴다. 넘긴 알림은 바로 빠지고 z 로 되돌린다
-test('x 다음 숫자는 알림을 inbox.ts dismiss 로 넘기고 z 는 되돌린다', async ($, on) => {
-  const filled = []
-  const toasts = []
-  const calls = []
-  on('prompt.fill', (_, e) => {
-    filled.push(e.text)
-    return { isFilled: true }
-  })
-  on('ui.toast', (_, e) => {
-    toasts.push(e.text)
-    return { value: undefined }
-  })
-  const dismissed = new Set()
-  await start($, on, (argv) => {
-    if (!String(argv[2] || '').endsWith('/inbox/scripts/inbox.ts')) return { exitCode: 1, stdout: '', stderr: '없음' }
-    calls.push(argv.slice(3))
-    if (argv[3] === 'dismiss') {
-      if (argv.includes('--undo')) dismissed.delete(argv[4])
-      else dismissed.add(argv[4])
-      return { exitCode: 0, stdout: '', stderr: '' }
-    }
-    const items = INBOX_ITEMS.filter((item) => !dismissed.has(item.id))
-    return { exitCode: 0, stderr: '', stdout: JSON.stringify({ enabled: true, fetchedAt: null, unclassified: 0, isDefault: true, errors: {},
-      newCount: items.filter((item) => item.state === 'new').length, items }) }
-  })
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ type: 'Button', key: 'inbox-dismiss' })).props.hotkey).toBe('x')
-  expect(await ui.find({ type: 'Button', key: 'inbox-undo' })).toBeFalsy()
-
-  await ui.press({ key: 'inbox-dismiss' })
-  expect(await ui.find({ type: 'Text', text: /넘길 알림의 번호를 누르세요/ })).toBeTruthy()
-  await ui.press({ key: 'inbox-reply-dooray:task:comment:c1' })
-  expect(filled).toEqual([])
-  expect(calls).toContainEqual(['dismiss', 'dooray:task:comment:c1'])
-  expect(await ui.find({ type: 'Button', key: 'inbox-reply-dooray:task:comment:c1' })).toBeFalsy()
-  expect(await ui.find({ type: 'Text', text: /^알림  1/ })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /넘길 알림의 번호를 누르세요/ })).toBeFalsy()
-  expect((await ui.find({ type: 'Button', key: 'inbox-reply-dooray:task:post:p342' })).props.hotkey).toBe('1')
-  expect(toasts.join('\n')).toContain('z 를 누르면')
-
-  // 넘기기 모드는 한 번 넘기면 꺼진다. 다시 누르면 답변 요청문을 채운다
-  await ui.press({ key: 'inbox-reply-dooray:task:post:p342' })
-  expect(filled).toHaveLength(1)
-
-  expect((await ui.find({ type: 'Button', key: 'inbox-undo' })).props.hotkey).toBe('z')
-  await ui.press({ key: 'inbox-undo' })
-  expect(calls).toContainEqual(['dismiss', 'dooray:task:comment:c1', '--undo'])
-  expect(await ui.find({ type: 'Button', key: 'inbox-reply-dooray:task:comment:c1' })).toBeTruthy()
-  expect(await ui.find({ type: 'Button', key: 'inbox-undo' })).toBeFalsy()
-  await ui.unmount()
-})
-
-test('넘기기에 실패하면 알림을 남기고 이유를 toast 로 보인다', async ($, on) => {
-  const toasts = []
-  on('ui.toast', (_, e) => {
-    toasts.push(e.text)
-    return { value: undefined }
-  })
-  await start($, on, (argv) => !String(argv[2] || '').endsWith('/inbox/scripts/inbox.ts')
-    ? { exitCode: 1, stdout: '', stderr: '없음' }
-    : argv[3] === 'dismiss'
-      ? { exitCode: 1, stdout: '', stderr: '쓰기 실패' }
-      : { exitCode: 0, stderr: '', stdout: JSON.stringify({ enabled: true, fetchedAt: null, newCount: 2, unclassified: 0, isDefault: true, errors: {}, items: INBOX_ITEMS }) })
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await ui.press({ key: 'inbox-dismiss' })
-  await ui.press({ key: 'inbox-reply-dooray:task:comment:c1' })
-  expect(toasts.join('\n')).toContain('알림 넘기기 실패: 쓰기 실패')
-  expect(await ui.find({ type: 'Button', key: 'inbox-reply-dooray:task:comment:c1' })).toBeTruthy()
-  expect(await ui.find({ type: 'Button', key: 'inbox-undo' })).toBeFalsy()
-  await ui.unmount()
-})
-
-test('알림 줄에서 숨길 이름을 확인하고 확정하면 같은 출처의 알림과 건수가 갱신된다', async ($, on) => {
-  const task = { ...INBOX_ITEMS[0], scope: ['p1', '개발'], scopeName: '어드민 개발' }
-  const sameProject = { ...task, id: 'dooray:task:comment:c2' }
-  const channel = { ...INBOX_ITEMS[2], scope: ['c1', '예시 개발방'], state: 'new' }
-  const calls = []
-  const noTarget = INBOX_ITEMS[1]
-  let items = [task, sameProject, channel, noTarget]
-  await start($, on, (argv) => {
-    if (!String(argv[2] || '').endsWith('/inbox/scripts/inbox.ts')) return { exitCode: 1, stdout: '', stderr: '없음' }
-    if (argv[3] === 'mute') {
-      calls.push(argv.slice(3))
-      items = items.filter((item) => !item.scope.includes('p1'))
-      return { exitCode: 0, stdout: '', stderr: '' }
-    }
-    return { exitCode: 0, stderr: '', stdout: JSON.stringify({ enabled: true, newCount: items.length, items }) }
-  })
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  const taskButton = 'inbox-mute-' + task.id
-  const channelButton = 'inbox-mute-' + channel.id
-  const confirmation = async (id) => {
-    const row = await ui.find({ type: 'Box', key: 'inbox-' + id })
-    return (row.children as Drawn[]).filter((child) => child.type === 'Text').map(textOf)
+  expect(await ui.find({ type: 'Text', text: /어드민 권한 정리/ })).toBeFalsy()
+  const buttons = await ui.findAll({ type: 'Button' })
+  for (const key of ['inbox-all', 'inbox-dismiss', 'inbox-undo', 'inbox-reply-dooray:task:comment:c1', 'inbox-mute-dooray:task:comment:c1']) {
+    expect(await ui.find({ type: 'Button', key })).toBeFalsy()
   }
-  expect(await ui.find({ type: 'Button', key: 'inbox-mute' })).toBeFalsy()
-  expect(await ui.find({ type: 'Button', key: 'inbox-mute-' + noTarget.id })).toBeFalsy()
-  expect((await ui.find({ type: 'Button', key: taskButton })).props.label).toBe('이 프로젝트 숨기기')
-  expect((await ui.find({ type: 'Button', key: channelButton })).props.label).toBe('이 대화방 숨기기')
-  expect((await ui.find({ type: 'Button', key: channelButton })).props.hotkey).toBeUndefined()
-
-  await ui.press({ key: channelButton })
-  expect(await confirmation(channel.id)).toContain('이 보드에서 대화방 「예시 개발방」 알림을 숨겨요.')
-  await ui.press({ key: channelButton })
-  expect(await ui.find({ type: 'Button', key: 'inbox-mute-confirm' })).toBeFalsy()
-  expect(calls).toEqual([])
-
-  await ui.press({ key: channelButton })
-  await ui.press({ key: 'inbox-dismiss' })
-  expect(await ui.find({ type: 'Button', key: channelButton })).toBeFalsy()
-  expect(await ui.find({ type: 'Button', key: 'inbox-mute-confirm' })).toBeFalsy()
-  await ui.press({ key: 'inbox-dismiss' })
-
-  await ui.press({ key: channelButton })
-  await ui.press({ key: taskButton })
-  expect(await confirmation(channel.id)).toEqual([])
-  expect(await confirmation(task.id)).toContain('이 보드에서 프로젝트 「어드민 개발」 알림을 숨겨요.')
-  expect((await ui.find({ type: 'Button', key: 'inbox-mute-confirm' })).props.hotkey).toBe('y')
-  expect(calls).toEqual([])
-  await ui.press({ key: 'inbox-mute-confirm' })
-  expect(calls).toHaveLength(1)
-  expect(calls[0].slice(0, 3)).toEqual(['mute', task.id, '--repo'])
-  expect(calls[0][4]).toBe('--yes')
-  expect(await ui.find({ type: 'Button', key: 'inbox-reply-' + task.id })).toBeFalsy()
-  expect(await ui.find({ type: 'Button', key: 'inbox-reply-' + sameProject.id })).toBeFalsy()
-  expect(await ui.find({ type: 'Button', key: 'inbox-reply-' + channel.id })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /^알림  2/ })).toBeTruthy()
-  expect(await ui.find({ type: 'Button', key: 'inbox-undo' })).toBeFalsy()
-  await ui.unmount()
-})
-
-test('알림함이 켜진 적 없이 inbox 명령이 실패하면 알림 상자를 그리지 않는다 (R6)', async ($, on) => {
-  await start($, on, (argv) => String(argv[2] || '').endsWith('/inbox/scripts/inbox.ts')
-    ? { exitCode: 1, stdout: '', stderr: 'node 를 찾지 못했다' }
-    : { exitCode: 1, stdout: '', stderr: '없음' })
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', text: /알림함 확인 불가/ })).toBeFalsy()
+  const hotkeys = buttons.map((button) => button.props.hotkey).filter(Boolean)
+  for (const key of ['i', 'x', 'z', 'y']) expect(hotkeys).not.toContain(key)
   await ui.unmount()
 })
 
@@ -748,22 +571,6 @@ test('대기 항목의 제목 줄은 9개를 넘어도 눌리고 재개 요청�
   await pressDrawn(ui, 'fold-w-done')
   await ui.press({ key: 'check-w' })
   expect(filled[2]).toContain('대기 사유를 다시 확인하고 조사를 재개해 줘')
-  await ui.unmount()
-})
-
-test('넘기기(x) 모드에서는 항목 제목 줄을 눌러도 요청문을 채우지 않는다 (REQ5)', async ($, on) => {
-  const filled = []
-  on('prompt.fill', (_, e) => {
-    filled.push(e.text)
-    return { isFilled: true }
-  })
-  on('ui.toast', () => ({ value: undefined }))
-  await start($, on, inboxOutput({ enabled: true, fetchedAt: null, newCount: 2, unclassified: 0, isDefault: true, errors: {}, items: INBOX_ITEMS }))
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await ui.press({ key: 'inbox-dismiss' })
-  await ui.press({ key: 'check-a' })
-  expect(filled).toEqual([])
-  expect(await ui.find({ type: 'Text', text: /넘길 알림의 번호를 누르세요/ })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -1060,20 +867,6 @@ test('줄이 없는 요약은 단추가 아니고, 단계가 없는 항목에는
   expect(await folds(ui)).toEqual([])
   // 요약 수는 progress 값에서 나므로 글은 그대로 보인다
   expect(await ui.find({ type: 'Text', text: /✓.7개/ })).toBeTruthy()
-  await ui.unmount()
-})
-
-test('넘기기(x) 모드에서는 요약 단추를 눌러도 펼쳐지지 않는다 (REQ5)', async ($, on) => {
-  on('prompt.fill', () => ({ isFilled: true }))
-  on('ui.toast', () => ({ value: undefined }))
-  await start($, on, (argv) => String(argv[2] || '').endsWith('/inbox/scripts/inbox.ts')
-    ? { exitCode: 0, stderr: '', stdout: JSON.stringify({ enabled: true, fetchedAt: null, newCount: 2, unclassified: 0, isDefault: true, errors: {}, items: INBOX_ITEMS }) }
-    : liveWorkers(argv), FOLD_BOARD())
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await ui.press({ key: 'inbox-dismiss' })
-  await ui.press({ key: 'fold-a-todo' })
-  await ui.press({ key: 'fold-a-workers' })
-  expect((await foldTexts(ui, 'a')).map((line) => line.split(':')[0])).toEqual(['steps', 'wd'])
   await ui.unmount()
 })
 
