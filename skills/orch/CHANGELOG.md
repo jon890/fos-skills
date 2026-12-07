@@ -1,5 +1,11 @@
 # CHANGELOG: orch
 
+## 0.65.0 (2026-12-07)
+
+- 보드의 끊긴 worker 줄 가운데 다시 띄울 일이 없는 줄을 상주 루프가 끝남으로 고친다. 같은 Task 가 다른 워크트리에서 새로 떴거나, 같은 워크트리에 더 늦게 적힌 다른 dispatch 의 줄이 있거나, 워크트리가 정리돼 없어졌고 열린 PR 도 없는 줄이 대상이다
+- 워크트리가 남았거나 열린 PR 이 있는 줄, 보고 받기(worker_done) 단계가 열린 항목의 줄, 기능 단계 보고를 기다리는 줄, 리뷰와 검증 줄, dispatch 가 없는 줄은 지금처럼 끊김으로 둔다
+- `orch board worker-dismiss <항목> <워크트리 또는 dispatch>` 로 코디네이터가 확인한 끊김 줄을 끝남 묶음에 접는다. 끊김이 아닌 줄은 거절한다
+
 ## 0.64.2 (2026-12-07)
 
 - `orch worker ask` 와 `orch worker report` 가 orca 출력의 JSON 을 stdout 에서만 읽는다
