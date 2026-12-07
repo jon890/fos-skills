@@ -347,11 +347,13 @@ export const CONDITIONS: readonly Condition[] = [
 
 // PR 의 보드 항목에 연결한 이슈 주소. 항목이 없거나 이슈가 없으면 null
 export function prIssueOf(items: readonly BoardItem[], pr: ReadinessPr): { id: string; issue: string } | null {
-  const ids = new Set(matchBoardItems(items, String(pr.number), pr.branch, null)?.ids ?? [])
-  // 여러 저장소가 보드를 함께 쓰면 같은 PR 번호가 겹친다. 이슈는 기능 폴더 저장소의 것이므로 PR 저장소의 이슈만 고른다
+  // 여러 저장소가 보드를 함께 쓰면 같은 PR 번호가 겹친다. 이슈는 기능 폴더 저장소의 것이므로 다른 저장소 이슈가 붙은 항목을
+  // 먼저 빼고 PR 과 브랜치로 찾는다. 그래야 다른 저장소의 번호 일치 항목이 이 저장소 항목의 브랜치 찾기를 가리지 않는다
   const slug = pr.repository?.replace(/^[^/]+\//, '').toLowerCase()
   const sameRepo = (url: string) => !slug || url.toLowerCase().startsWith(`https://github.com/${slug}/issues/`)
-  const found = items.find((item) => ids.has(boardId(item)) && typeof item.issue === 'string' && item.issue && sameRepo(item.issue))
+  const scoped = items.filter((item) => !(typeof item.issue === 'string' && item.issue && !sameRepo(item.issue)))
+  const ids = new Set(matchBoardItems(scoped, String(pr.number), pr.branch, null)?.ids ?? [])
+  const found = scoped.find((item) => ids.has(boardId(item)) && typeof item.issue === 'string' && item.issue)
   return found ? { id: boardId(found), issue: String(found.issue) } : null
 }
 

@@ -366,3 +366,12 @@ test('여러 저장소가 보드를 함께 써 PR 번호가 겹치면 PR 저장�
   const judged = judgeReadiness(snap({ boardItems: onlyOther, body: undefined }, pr), policy, { scope: 'light' })
   assert.ok(!judged.need.includes('issueLink'), '다른 저장소의 이슈는 요구하지 않는다')
 })
+
+test('다른 저장소 항목이 같은 PR 번호를 가져도 브랜치로 이 저장소 항목의 이슈를 찾는다', () => {
+  const shared = { ok: true as const, value: [
+    { id: 'other-a', status: 'doing', pr: '7', issue: 'https://github.com/other/repo/issues/1' },
+    { id: 'feat-a', status: 'doing', branch: 'feat/x', issue: ISSUE_URL },
+  ] }
+  const judged = judgeReadiness(snap({ boardItems: shared, body: undefined }, { repository: 'github.com/jon890/fos-skills' }), policy, { scope: 'light' })
+  assert.ok(judged.need.includes('issueLink'))
+})
