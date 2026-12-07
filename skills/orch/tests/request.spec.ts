@@ -328,6 +328,7 @@ test('연동 요청의 done 에서 범위 버전을 빼면 버전 불일치가 �
   const missing = machine(['done', 'R1', '--repo', receiver, '--result-file', file, '--json'])
   assert.equal(missing.code, 2)
   assert.equal(missing.value.code, 'REQUEST-USAGE')
+  assert.equal(missing.value.id, 'R1')
   assert.match(missing.value.reason, /--scope-version/)
   const text = request(['done', '--id', 'R1', '--repo', receiver, '--result-file', file])
   assert.equal(text.code, 2, text.lines.join('\n') + text.stderr)

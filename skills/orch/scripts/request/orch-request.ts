@@ -72,11 +72,11 @@ const FULL_USAGE = [
 
 class Usage extends Error {}
 class RequestFailure extends Error {
-  readonly status: 1 | 3
+  readonly status: 1 | 2 | 3
   readonly code: string
   readonly id?: string
 
-  constructor(status: 1 | 3, code: string, reason: string, id?: string) {
+  constructor(status: 1 | 2 | 3, code: string, reason: string, id?: string) {
     super(reason)
     this.status = status
     this.code = code
@@ -326,7 +326,12 @@ function answer(action: RequestAction, values: Values, machine: boolean): number
     scopeVersion: version, result: resultFile, deploymentRequired: Boolean(config.deploy_workflow || config.deploy_branch),
   })
   if (!result.ok) {
-    if (result.code === 2) throw new Usage(result.line.split(' ').slice(2).join(' '))
+    if (result.code === 2) {
+      const reason = result.line.split(' ').slice(2).join(' ')
+      // 기계용 오류는 기록이 있으면 id 를 담는다(references/requests.md)
+      if (machine) throw new RequestFailure(2, 'REQUEST-USAGE', reason, requestId(number))
+      throw new Usage(reason)
+    }
     if (machine) throw new RequestFailure(result.code, result.line.split(' ')[0], result.line, requestId(number))
     out(result.line)
     return result.code
