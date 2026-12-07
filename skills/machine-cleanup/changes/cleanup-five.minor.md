@@ -1,0 +1,5 @@
+- `docker_cleanup.ts` 의 `--class` 를 거듭 받는다. `--class 미사용 --class '확인 필요(최근 생성)'` 로 두 분류를 한 번에 지운다
+- 휴지통 비우기가 조사 때 본 항목만 지운다. `survey_system.ts --trash-json-out` 이 목록을 남기고 새 `delete_trash.ts` 가 그 목록만 dry-run 과 `--apply` 로 지운다
+- `survey_sessions.ts` 의 대화 기록 크기를 실제 경로 기준으로 합친다. 같은 곳을 가리키는 심볼릭 링크는 한 줄로 보이고 링크 경로를 적는다
+- `delete_branches.ts` 에 `--branch NAME` 을 더하고, 워크트리를 지운 뒤 그 브랜치를 같은 승인으로 지우는 절차를 `git-and-sessions.md` 에 적었다
+- 후보별 고정 등급 대신, 기준에 없는 후보는 마지막 사용 시각, 쓰는 프로세스, 되살릴 수 있는지, 지우면 사라지는 것을 직접 확인해 승인 질문에 적게 했다
