@@ -53,8 +53,9 @@ export function main(argv: string[]): number {
   let installed: Set<string>
   let running: Map<string, number[]>
   try {
-    installed = installedKeys(files, (p) => readFileSync(p, 'utf8'))
-    running = runningKeys(readPs(), caches.flatMap((c) => [c.dir, ...c.links]))
+    const prefixes = caches.flatMap((c) => [c.dir, ...c.links])
+    installed = installedKeys(files, (p) => readFileSync(p, 'utf8'), prefixes)
+    running = runningKeys(readPs(), prefixes)
   } catch (error) {
     write(2, `${(error as Error).message}\n쓰는 버전을 확인하지 못해 정리 후보를 만들지 않았다\n`)
     return 1

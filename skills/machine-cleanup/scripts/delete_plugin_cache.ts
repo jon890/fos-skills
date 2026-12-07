@@ -11,6 +11,7 @@
 //   2. 폴더가 아직 있고 링크가 아니다(없으면 이미 지워진 것이라 건너뛴다)
 //   3. 폴더의 dev, ino, 생성 시각이 조사 때와 같다
 //   4. 지금 설치 기록이 가리키지 않고, 지금 실행 중인 프로세스도 쓰지 않는다(조사 뒤 그 버전을 쓰는 프로세스가 새로 생겼으면 남긴다)
+//   5. 임시 폴더는 지금도 한 시간 넘게 바뀌지 않았다(조사 뒤 설치가 다시 쓰기 시작했으면 남긴다)
 // 설치 기록이나 프로세스 목록을 읽지 못하면 아무것도 지우지 않는다. --apply 가 없으면 무엇을 할지만 보인다.
 //
 // 종료 코드: 0 실패 없음, 1 실패가 하나라도 있거나 쓰는 버전을 확인하지 못함, 2 입력 오류.
@@ -19,8 +20,8 @@ import { readFileSync, rmSync } from 'node:fs'
 import { readArgs, type Entry } from './cli.ts'
 import { isMain, readInput, rjust, write } from './io.ts'
 import { pyStrCompare } from './kit/py.ts'
-import { isSymlink, loadJson, osErrorMessage, osJoin, pyResolve } from './pylike.ts'
-import { installedKeys, plainName, pluginCaches, pluginRoots, protectedPaths, readPs, recordFiles, runningKeys } from './lib/plugin_cache.ts'
+import { isSymlink, loadJson, osErrorMessage, osJoin, pyResolve, pyTime } from './pylike.ts'
+import { installedKeys, plainName, recentTmp, sizeAndLatest, pluginCaches, pluginRoots, protectedPaths, readPs, recordFiles, runningKeys } from './lib/plugin_cache.ts'
 import { human } from './lib/session_survey.ts'
 import { entryId } from './survey_system.ts'
 
@@ -64,6 +65,7 @@ export function recheck(item: Json, caches: Set<string>, guarded: Set<string>): 
   if (isSymlink(path) || pyResolve(path) !== path) return '링크이거나 링크를 거친 경로다'
   if (id.dev !== item.dev || id.ino !== item.ino || id.birthtime_ns !== item.birthtime_ns) return '조사 때와 다른 폴더다(같은 이름으로 다시 만들어졌다)'
   if (guarded.has(path)) return '지금 설치 기록이 가리키거나 실행 중 프로세스가 쓴다'
+  if (item.kind === 'tmp' && recentTmp(sizeAndLatest(path)[1], pyTime())) return '임시 폴더가 최근에 바뀌어 설치 중일 수 있다'
   return null
 }
 
@@ -104,8 +106,9 @@ export function main(argv: string[]): number {
   const cacheDirs = found.map((c) => c.dir)
   let guarded: Set<string>
   try {
-    const installed = installedKeys(recordFiles(roots), (p) => readFileSync(p, 'utf8'))
-    const running = runningKeys(readPs(), found.flatMap((c) => [c.dir, ...c.links]))
+    const prefixes = found.flatMap((c) => [c.dir, ...c.links])
+    const installed = installedKeys(recordFiles(roots), (p) => readFileSync(p, 'utf8'), prefixes)
+    const running = runningKeys(readPs(), prefixes)
     guarded = protectedPaths(cacheDirs, [...installed, ...running.keys()])
   } catch (error) {
     write(2, `${(error as Error).message}\n쓰는 버전을 확인하지 못해 아무것도 지우지 않았다\n`)

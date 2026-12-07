@@ -76,6 +76,20 @@ describe('survey_plugin_cache', () => {
     assert.deepEqual(items(), [])
   })
 
+  test('설치 기록의 installPath 가 plugins/cache 가 없는 캐시 실제 경로이고 version 이 없어도 그 설치본을 남긴다', () => {
+    const { box, plugins, version, survey, items } = setup()
+    const shared = join(box.root, 'shared-cache')
+    mkdirSync(shared)
+    const cacheLink = join(plugins, 'cache')
+    rmSync(cacheLink, { recursive: true })
+    symlinkSync(shared, cacheLink)
+    version('mkt/tool/1.0.0')
+    write(join(plugins, 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'tool@mkt': [{ scope: 'user', installPath: `${realpathSync(shared)}/mkt/tool/1.0.0` }] } }))
+    const done = survey()
+    assert.equal(done.code, 0, done.stderr)
+    assert.deepEqual(items(), [])
+  })
+
   test('설치 기록이 없는 플러그인은 버전 폴더가 모두 후보이고 그 사실을 표시한다', () => {
     const { version, record, survey, items } = setup()
     version('mkt/gone/0.1.0')
@@ -190,6 +204,20 @@ describe('delete_plugin_cache', () => {
     record({ 'tool@mkt': '1.0.0' })
     assert.equal(del(['--apply']).code, 0)
     assert.ok(existsSync(old))
+  })
+
+  test('조사 뒤 오래된 임시 폴더에 설치가 다시 쓰기 시작하면 지우지 않고 남긴다', () => {
+    const { cache, version, record, survey, del, items } = setup()
+    version('mkt/tool/1.0.0')
+    const tmp = version('mkt/tool/1.1.0.tmp~dddd')
+    record({ 'tool@mkt': '1.0.0' })
+    assert.equal(survey().code, 0)
+    assert.equal(items().length, 1)
+    write(join(cache, 'mkt/tool/1.1.0.tmp~dddd', 'file.bin'), 'fresh')
+    const done = del(['--apply'])
+    assert.equal(done.code, 0, done.stderr)
+    assert.ok(existsSync(tmp))
+    assert.ok(done.stdout.includes('임시 폴더가 최근에 바뀌어 설치 중일 수 있다'), done.stdout)
   })
 
   test('같은 이름으로 다시 만들어진 폴더는 조사 때와 달라 남긴다', () => {

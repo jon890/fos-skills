@@ -6,7 +6,8 @@
 //
 // 「쓰는 버전」 은 두 가지다. 둘 중 하나라도 가리키면 정리 후보에 넣지 않는다.
 //   1. 설치 기록: 각 `<plugins>/installed_plugins.json` 의 installPath 와 `<플러그인>@<마켓>` 의 version
-//   2. 실행 중 프로세스: `ps -axww` 명령줄에 나온 `plugins/cache/<마켓>/<플러그인>/<버전>`, 또는 찾은 캐시의 실제 경로나 링크 경로 아래의 `<마켓>/<플러그인>/<버전>`
+//   2. 실행 중 프로세스: `ps -axww` 명령줄
+// 두 곳 모두 `plugins/cache/<마켓>/<플러그인>/<버전>` 이나, 찾은 캐시의 실제 경로나 링크 경로 아래의 `<마켓>/<플러그인>/<버전>` 을 찾는다.
 // 경로 앞부분(어느 프로필 링크를 거쳤는지)은 보지 않고 `<마켓>/<플러그인>/<버전>` 만 맞춘다. 캐시가 여럿이면 모두에서 지킨다(덜 지우는 쪽).
 // 버전 이름이 다른 버전을 가리키는 링크이면 그 링크가 가리키는 폴더도 지킨다.
 // 설치 기록 파일을 읽지 못하거나 ps 가 실패하면 던진다. 쓰는 버전을 모르면 후보를 만들지 않는다.
@@ -53,13 +54,21 @@ export function recordFiles(roots: string[]): string[] {
   return [...seen].sort(pyStrCompare)
 }
 
-// 텍스트 안의 `plugins/cache/<마켓>/<플러그인>/<버전>` 을 `<마켓>/<플러그인>/<버전>` 키로 모은다
-export function cacheKeys(text: string): string[] {
-  return [...text.matchAll(CACHE_KEY)].map((m) => `${m[1]}/${m[2]}/${m[3]}`)
+const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+// 텍스트 안의 `plugins/cache/<마켓>/<플러그인>/<버전>` 을 `<마켓>/<플러그인>/<버전>` 키로 모은다.
+// prefixes 는 찾은 캐시의 실제 경로와 링크 경로다. 캐시가 `plugins/cache` 가 없는 경로로 연결돼 있어도 그 경로 아래를 잡는다
+export function cacheKeys(text: string, prefixes: string[] = []): string[] {
+  const keys = [...text.matchAll(CACHE_KEY)].map((m) => `${m[1]}/${m[2]}/${m[3]}`)
+  for (const prefix of prefixes) {
+    const re = new RegExp(`${escapeRe(prefix.replace(/\/+$/, ''))}/([^/\\s'"]+)/([^/\\s'"]+)/([^/\\s'"]+)`, 'g')
+    for (const m of text.matchAll(re)) keys.push(`${m[1]}/${m[2]}/${m[3]}`)
+  }
+  return [...new Set(keys)]
 }
 
 // 설치 기록 본문에서 가리키는 버전 키를 모은다. 형식이 아니면 던진다
-export function recordKeys(text: string): Set<string> {
+export function recordKeys(text: string, prefixes: string[] = []): Set<string> {
   const data = loadJson(text) as Record<string, unknown> | null
   const plugins = data && typeof data === 'object' && !Array.isArray(data) ? data.plugins : undefined
   if (!plugins || typeof plugins !== 'object' || Array.isArray(plugins)) throw new Error('installed_plugins.json 형식이 아니다(plugins 가 없다)')
@@ -70,7 +79,7 @@ export function recordKeys(text: string): Set<string> {
     for (const rec of list) {
       if (!rec || typeof rec !== 'object') continue
       const { installPath, version } = rec as Record<string, unknown>
-      if (typeof installPath === 'string') for (const key of cacheKeys(installPath)) keys.add(key)
+      if (typeof installPath === 'string') for (const key of cacheKeys(installPath, prefixes)) keys.add(key)
       if (at > 0 && typeof version === 'string' && version) keys.add(`${id.slice(at + 1)}/${id.slice(0, at)}/${version}`)
     }
   }
@@ -78,12 +87,12 @@ export function recordKeys(text: string): Set<string> {
 }
 
 // 설치 기록 파일들이 가리키는 키. 하나라도 읽지 못하면 던진다
-export function installedKeys(files: string[], read: (path: string) => string): Set<string> {
+export function installedKeys(files: string[], read: (path: string) => string, prefixes: string[] = []): Set<string> {
   const keys = new Set<string>()
   for (const file of files) {
     let found: Set<string>
     try {
-      found = recordKeys(read(file))
+      found = recordKeys(read(file), prefixes)
     } catch (error) {
       throw new Error(`설치 기록을 읽지 못했다: ${file}: ${(error as Error).message}`)
     }
@@ -92,20 +101,15 @@ export function installedKeys(files: string[], read: (path: string) => string): 
   return keys
 }
 
-const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-
 // `ps -axww -o pid=,command=` 출력에서 키마다 쓰는 PID 를 모은다.
-// prefixes 는 찾은 캐시의 실제 경로와 링크 경로다. 캐시가 `plugins/cache` 가 없는 경로로 연결돼 있어도 그 경로로 실행한 프로세스를 잡는다
+// prefixes 는 cacheKeys 와 같다
 export function runningKeys(psOutput: string, prefixes: string[] = []): Map<string, number[]> {
-  const extra = prefixes.map((p) => new RegExp(`${escapeRe(p.replace(/\/+$/, ''))}/([^/\\s'"]+)/([^/\\s'"]+)/([^/\\s'"]+)`, 'g'))
   const out = new Map<string, number[]>()
   for (const line of pySplitLines(psOutput)) {
     const [pidText, command] = splitWhitespace(line, 1)
     const pid = Number(pidText)
     if (!command || !Number.isInteger(pid)) continue
-    const keys = new Set(cacheKeys(command))
-    for (const re of extra) for (const m of command.matchAll(re)) keys.add(`${m[1]}/${m[2]}/${m[3]}`)
-    for (const key of keys) out.set(key, [...(out.get(key) ?? []), pid])
+    for (const key of cacheKeys(command, prefixes)) out.set(key, [...(out.get(key) ?? []), pid])
   }
   return out
 }
@@ -160,6 +164,16 @@ const mtimeOf = (path: string): number | null => {
   }
 }
 
+// 폴더 크기와 가장 늦은 수정 시각. 빈 폴더는 파일 시각이 없어 폴더 자체의 수정 시각도 함께 본다. 방금 만든 빈 임시 폴더를 오래된 것으로 보지 않기 위해서다
+export function sizeAndLatest(path: string): [number, number | null] {
+  const [size, newest] = folderStats(path)
+  const own = mtimeOf(path)
+  return [size, newest === null ? own : own === null ? newest : Math.max(newest, own)]
+}
+
+// 임시 폴더가 최근에 바뀌어 설치 중일 수 있는가. 시각을 하나도 읽지 못해도 그렇게 본다
+export const recentTmp = (latest: number | null, now: number): boolean => latest === null || now - latest < TMP_MIN_AGE_SEC
+
 // 캐시 한 곳의 버전 폴더, 임시 폴더, 링크 버전을 모은다. 링크인 마켓, 플러그인 폴더는 따라가지 않는다
 export function scanCache(cache: string): CacheEntry[] {
   const out: CacheEntry[] = []
@@ -177,10 +191,7 @@ export function scanCache(cache: string): CacheEntry[] {
           continue
         }
         if (!isDir(path)) continue
-        // 빈 폴더는 파일 시각이 없어 폴더 자체의 수정 시각도 함께 본다. 방금 만든 빈 임시 폴더를 오래된 것으로 보지 않기 위해서다
-        const [size, newest] = folderStats(path)
-        const own = mtimeOf(path)
-        const latest = newest === null ? own : own === null ? newest : Math.max(newest, own)
+        const [size, latest] = sizeAndLatest(path)
         out.push({ ...base, kind: name.includes(TMP_MARK) ? 'tmp' : 'version', size_bytes: size, newest_mtime: latest })
       }
     }
@@ -192,8 +203,7 @@ export function scanCache(cache: string): CacheEntry[] {
 export function isCandidate(entry: CacheEntry, guarded: Set<string>, now: number = pyTime()): boolean {
   if (entry.kind === 'link') return false
   if (guarded.has(pyResolve(entry.path))) return false
-  // 시각을 하나도 읽지 못한 임시 폴더는 설치 중인지 알 수 없어 넣지 않는다
-  if (entry.kind === 'tmp' && (entry.newest_mtime === null || now - entry.newest_mtime < TMP_MIN_AGE_SEC)) return false
+  if (entry.kind === 'tmp' && recentTmp(entry.newest_mtime, now)) return false
   return true
 }
 
