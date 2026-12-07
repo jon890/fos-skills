@@ -8,6 +8,9 @@
 // 잠금: 같은 폴더의 .lock 하나를 보내기와 --sync 가 함께 잡는다(lib/flock.ts). 보드 쓰기는 이 잠금 안에서 board.ts 를 부른다.
 // 메시지: 제목 `[orch 인계] <번호>` 나 `[orch 인계 회신] <번호>`, 본문 첫 줄 `orch-handoff v1`, `키: 값` 줄, `---` 뒤 요약.
 //   다른 맥 회신에는 원래 메시지를 가리키는 칸이 없어 인계 번호를 제목과 본문에 함께 넣는다.
+// 보낸 쪽: Orca 는 다른 맥에서 온 메시지의 from_handle 을 `<터미널 handle> on <보낸 맥 장치 이름>` 으로 적는다(2026-12-07 실측).
+//   원격 여부나 환경 id 를 따로 적는 칸은 없다. remoteSender 가 이 꼴을 나누고, 접미어가 없는 값은 로컬 메시지로 본다.
+//   로컬 send 의 --from 도 같은 문자열을 그대로 받으므로 이 확인은 위조를 막지 못한다. 요청은 claimIssue 가 이 맥으로 넘긴 댓글을, 회신은 finishSend 가 받는 맥의 맡음을 이슈에서 다시 확인한다.
 
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -35,6 +38,12 @@ export type HandoffRecord = {
 }
 
 export const SUMMARY_MAX = 500
+
+// 다른 맥에서 온 메시지의 보낸 쪽을 터미널 handle 과 장치 이름으로 나눈다. 로컬 메시지 꼴이면 null 이다
+export function remoteSender(fromHandle: string | undefined): { terminal: string; device: string } | null {
+  const found = /^(\S+) on (\S.*)$/.exec(fromHandle ?? '')
+  return found ? { terminal: found[1], device: found[2].trim() } : null
+}
 export const SUBJECT = { request: '[orch 인계]', reply: '[orch 인계 회신]' } as const
 export type MessageKind = keyof typeof SUBJECT
 export type HandoffMessage = { kind: MessageKind; id: string; issue: string; branch: string; commit: string; from: string; to: string; summary: string }

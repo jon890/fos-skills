@@ -9,15 +9,16 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { judgeClaims, parseMarker } from '../scripts/lib/claims.ts'
-import { formatMessage, parseMessage, readRecords, summaryProblem } from '../scripts/lib/handoff-records.ts'
+import { formatMessage, parseMessage, readRecords, remoteSender, summaryProblem } from '../scripts/lib/handoff-records.ts'
 import { claimMarker, fakeGhState, git, ISSUE, KEY } from './claims-fake-gh.ts'
 import { POLICY } from './fixtures/multi-mac.ts'
 
 const FAKE_GH = fileURLToPath(new URL('./claims-fake-gh.ts', import.meta.url))
 const FAKE_ORCA = fileURLToPath(new URL('./handoff-fake-orca.ts', import.meta.url))
 const SCRIPT = fileURLToPath(new URL('../scripts/board/board-handoff.ts', import.meta.url))
-const A = { id: 'env-a', name: '개인 맥', environment: 'mac-a', coordinator: 'run:run_a' }
-const B = { id: 'env-b', name: '회사 맥', environment: 'mac-b', coordinator: 'run:run_b' }
+// coordinator 는 실제처럼 터미널 handle, device 는 Orca 가 다른 맥 메시지의 보낸 쪽 뒤에 붙이는 장치 이름이다
+const A = { id: 'env-a', name: '개인 맥', environment: 'mac-a', coordinator: 'term_aaaa', device: 'DEVICE-A' }
+const B = { id: 'env-b', name: '회사 맥', environment: 'mac-b', coordinator: 'term_bbbb', device: 'DEVICE-B' }
 const SUMMARY = '맡음 판정과 보드 표시를 끝냈다. 다음은 인계 명령의 실패 처리다.'
 
 const roots: string[] = []
@@ -56,7 +57,7 @@ function world(): World {
     const board = join(repo, '.orch', 'board.json')
     writeFileSync(board, JSON.stringify({ items: [] }))
     const env: NodeJS.ProcessEnv = {
-      ...process.env, GH: ghBin, ORCA: orcaBin, FAKE_GH_STATE: gh, FAKE_ORCA_BOX: box, FAKE_ORCA_ENV: self.environment, FAKE_ORCA_SELF: self.coordinator,
+      ...process.env, GH: ghBin, ORCA: orcaBin, FAKE_GH_STATE: gh, FAKE_ORCA_BOX: box, FAKE_ORCA_ENV: self.environment, FAKE_ORCA_SELF: self.coordinator, FAKE_ORCA_DEVICE: self.device,
       ORCH_MULTI_MAC_POLICY: policy, ORCH_OUTPUT: 'short', ORCH_PRIVATE_WORDS: join(root, 'words.txt'), GIT_SSH_COMMAND: ssh,
       GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com',
     }
@@ -233,7 +234,7 @@ describe('맥 사이 인계', () => {
     // 받는 맥이 맡음 없이 회신만 보낸 것처럼 우편함에 회신을 넣는다
     const { subject, body } = formatMessage({ kind: 'reply', id: record.id, issue: ISSUE, branch: 'feat/x', commit: record.commit, from: B.id, to: A.id, summary: '' })
     const mail = JSON.parse(readFileSync(w.box, 'utf8'))
-    mail.messages.push({ id: 'msg_x', to: A.environment, from_handle: B.coordinator, subject, body, sequence: 99 })
+    mail.messages.push({ id: 'msg_x', to: A.environment, from_handle: `${B.coordinator} on ${B.device}`, subject, body, sequence: 99 })
     writeFileSync(w.box, JSON.stringify(mail))
     const done = syncA(w)
     ok(done)
@@ -256,11 +257,23 @@ describe('맥 사이 인계', () => {
     const w = world()
     ok(send(w))
     const mail = JSON.parse(readFileSync(w.box, 'utf8'))
-    mail.messages[0].from_handle = 'run:stranger'
+    mail.messages[0].from_handle = `term_stranger on ${A.device}`
     writeFileSync(w.box, JSON.stringify(mail))
     const done = syncB(w)
     ok(done)
-    assert.match(String(done.stdout), /HANDOFF-SKIP msg_1 보낸 쪽\(run:stranger\)/)
+    assert.match(String(done.stdout), /HANDOFF-SKIP msg_1 보낸 쪽\(term_stranger on DEVICE-A\)이 이 저장소에 등록한 상대 코디네이터가 아니다/)
+    assert.equal(items(w.b).length, 0)
+  })
+
+  test('보낸 쪽이 등록한 코디네이터 handle 과 같아도 다른 맥 표시가 없으면 로컬 메시지로 보고 처리하지 않는다', () => {
+    const w = world()
+    ok(send(w))
+    const mail = JSON.parse(readFileSync(w.box, 'utf8'))
+    mail.messages[0].from_handle = A.coordinator
+    writeFileSync(w.box, JSON.stringify(mail))
+    const done = syncB(w)
+    ok(done)
+    assert.match(String(done.stdout), /HANDOFF-SKIP msg_1 보낸 쪽\(term_aaaa\)이 다른 맥에서 온 메시지가 아니다/)
     assert.equal(items(w.b).length, 0)
   })
 })
@@ -272,6 +285,13 @@ describe('인계 메시지와 요약', () => {
     assert.equal(subject, '[orch 인계] ho-20261206000000-abcd')
     assert.deepEqual(parseMessage(subject, body), m)
     assert.equal(parseMessage('[orch 인계 회신] ho-20261206000000-abcd', body), null, '제목과 본문의 종류가 다르면 버린다')
+  })
+
+  test('다른 맥 메시지의 보낸 쪽을 터미널과 장치 이름으로 나누고, 접미어가 없거나 꼴이 틀리면 로컬로 본다', () => {
+    assert.deepEqual(remoteSender('term_615 on work-mac-01'), { terminal: 'term_615', device: 'work-mac-01' })
+    assert.deepEqual(remoteSender("term_x on Kim's MacBook Pro"), { terminal: 'term_x', device: "Kim's MacBook Pro" }, '장치 이름의 공백은 장치 이름에 남긴다')
+    assert.deepEqual(remoteSender('term_x on a on b'), { terminal: 'term_x', device: 'a on b' })
+    for (const local of ['term_x', '', undefined, ' term_x on A', 'term_x  on A', 'term_x on ']) assert.equal(remoteSender(local), null, `로컬 꼴: ${JSON.stringify(local)}`)
   })
 
   test('요약은 한 문단 500자 이하이고 코드, 경로, 비공개 낱말을 넣지 않는다', () => {
