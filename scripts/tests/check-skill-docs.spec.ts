@@ -7,12 +7,12 @@ import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { runCommand } from '../../modules/testkit/command.ts'
 import { tempDir } from '../../modules/testkit/temp.ts'
-import { checkChangelog, checkReadme, MAX_BULLET_CHARS, MAX_VERSION_BULLETS } from '../check-skill-docs.ts'
+import { checkChangelog, checkReadme, checkReadmeSymbols, MAX_BULLET_CHARS, MAX_VERSION_BULLETS } from '../check-skill-docs.ts'
 import { copyFromRepo, REPO_ROOT } from './boundary.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
 const COMMAND = ['node', 'scripts/check-skill-docs.ts']
-const FILES = ['scripts/check-skill-docs.ts', 'scripts/is-main.ts', 'scripts/skill_changes.ts', 'scripts/skill_paths.ts', 'modules/kit/args.ts', 'modules/kit/py.ts']
+const FILES = ['scripts/check-skill-docs.ts', 'scripts/is-main.ts', 'scripts/skill_changes.ts', 'scripts/skill_paths.ts', 'modules/kit/args.ts', 'modules/kit/py.ts', 'export-only-skills/korean-check/scripts/check-readability.ts', 'export-only-skills/korean-check/scripts/io.ts', 'export-only-skills/korean-check/scripts/kit/py.ts']
 // ──
 
 const README = (name: string) =>
@@ -104,6 +104,25 @@ describe('check-skill-docs 명령', () => {
     assert.equal(done.stdout, 'extensions/board/changes/x.patch.md: `호환성:` 항목은 `.minor.md` 조각에 적는다\n')
   })
 
+  test('README 의 가운뎃점과 낫표는 실패로 막고 코드 블록 안은 보지 않는다', (t) => {
+    const root = fixture(t)
+    write(root, 'skills/demo/README.md', README('demo').replace('- 상황', '- 구현·검증 흐름을 「한 번에」 본다').replace('## 코드 블록 안의 제목은 절이 아니다', '코드 블록의 예시 · 「그대로」'))
+    const done = check(root)
+    assert.equal(done.code, 1, done.stderr)
+    assert.equal(
+      done.stdout,
+      ['demo/README.md: 7행 [QUOTE] 낫표: 따옴표(\"\")나 백틱으로 바꾸거나 강조 없이 쓴다', 'demo/README.md: 7행 [DOT] 가운뎃점: 쉼표나 \"와/과\"로 잇거나 목록으로 나눈다', ''].join('\n'),
+    )
+  })
+
+  test('스킬 폴더 아래 폴더의 README 도 같은 기호를 막는다', (t) => {
+    const root = fixture(t)
+    write(root, 'skills/demo/driver/README.md', '# driver\n\n출력·진단을 낸다.\n')
+    const done = check(root)
+    assert.equal(done.code, 1, done.stderr)
+    assert.match(done.stdout, /^demo\/driver\/README\.md: 3행 \[DOT\] /)
+  })
+
   test('README 가 없거나 없는 스킬 이름이면 1 이다', (t) => {
     const root = fixture(t)
     assert.equal(check(root, ['missing']).code, 1)
@@ -125,6 +144,16 @@ describe('checkReadme', () => {
   test('파일 구성 절', () => assert.ok(checkReadme('demo', readme + '\n## 구성\n\n- `SKILL.md`\n').some((p) => p.includes('`## 구성`'))))
   test('첫 문단 없음', () => assert.ok(checkReadme('demo', readme.replace('반복하던 수고를 덜어 준다.\n', '')).some((p) => p.includes('첫 문단'))))
   test('제목이 다름', () => assert.ok(checkReadme('other', readme).length > 0))
+})
+
+describe('checkReadmeSymbols', () => {
+  test('기호가 없으면 통과한다', () => assert.deepEqual(checkReadmeSymbols(README('demo')), []))
+  test('에이전트 지침 폴더 안에 있어도 README 는 경고로 낮추지 않는다', () => {
+    const problems = checkReadmeSymbols('# demo\n\n구현·검증을 본다.\n')
+    assert.equal(problems.length, 1)
+    assert.match(problems[0], /^3행 \[DOT\]/)
+  })
+  test('인라인 코드와 코드 블록 안의 기호는 보지 않는다', () => assert.deepEqual(checkReadmeSymbols('# demo\n\n`구현·검증` 과\n\n```text\n「예시」 · 표시\n```\n'), []))
 })
 
 describe('checkChangelog', () => {

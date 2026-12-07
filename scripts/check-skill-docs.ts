@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // 스킬 README 와 CHANGELOG 가 docs/contributing.md 의 「스킬 README」, 「버전과 변경 이력」 형식을 따르는지 검사한다.
+// README 는 사람이 읽는 글이라 낫표와 가운뎃점 같은 AI 기호도 실패로 막는다(korean-check 의 check-readability.ts 와 같은 판정).
 //
 // 사용: node scripts/check-skill-docs.ts [스킬 이름 ...]
 // 저장소는 이 파일의 상위 폴더다. 인자가 없으면 SKILL.md 가 있는 모든 디렉터리(옛 배치의 저장소 루트 포함)와
@@ -10,9 +11,10 @@
 // 종료 코드: 0 위반 없음, 1 위반이 있거나 스킬·README·CHANGELOG 를 읽지 못했다
 
 import { join } from 'node:path'
-import { PY_SPACE, pyHead, pyInt, pyLen, pyReadText, pySplitLines, pyStrCompare, pyStrip } from '../modules/kit/py.ts'
+import { PY_SPACE, normalizeNewlines, pyHead, pyInt, pyLen, pyReadText, pySplitLines, pyStrCompare, pyStrip } from '../modules/kit/py.ts'
+import { checkLines, isFailure } from '../export-only-skills/korean-check/scripts/check-readability.ts'
 import { checkChanges } from './skill_changes.ts'
-import { skillDirs, sourcePath } from './skill_paths.ts'
+import { isFile, skillDirs, sortedChildren, sourcePath } from './skill_paths.ts'
 import { isMainModule } from './is-main.ts'
 
 const ROOT = join(import.meta.dirname, '..')
@@ -65,6 +67,21 @@ export function checkReadme(name: string, text: string): string[] {
   return problems
 }
 
+// README 본문의 AI 기호(낫표, 가운뎃점, 엠대시, 물결표) 실패 목록. 코드 블록과 인라인 코드 안은 보지 않는다.
+// README 는 에이전트 지침 문서가 아니므로 경로와 상관없이 늘 실패로 판정한다. 폴더 이름이 references 나 .claude 인 곳에 둔 저장소도 같은 결과를 낸다.
+export function checkReadmeSymbols(text: string): string[] {
+  const lines = pySplitLines(normalizeNewlines(text))
+  return checkLines('README.md', lines, false).filter(isFailure).map((finding) => `${finding.line}행 [${finding.code}] ${finding.message}`)
+}
+
+// 스킬 폴더의 README.md 와 한 단계 아래 폴더의 README.md 를 (스킬 기준 상대 경로) 로 돌려준다
+function readmeFiles(skillDir: string): string[] {
+  const nested = sortedChildren(skillDir)
+    .filter((child) => isFile(join(child, 'README.md')))
+    .map((child) => `${child.slice(skillDir.length + 1)}/README.md`)
+  return ['README.md', ...nested]
+}
+
 export function checkChangelog(name: string, text: string, skillVersion: string): string[] {
   const problems: string[] = []
   if (!firstLineIs(text, `# CHANGELOG: ${name}`)) problems.push(`첫 줄이 \`# CHANGELOG: ${name}\` 이 아니다`)
@@ -107,6 +124,7 @@ export function checkSkill(name: string, root: string = ROOT): string[] {
   const changelog = pyReadText(join(skillDir, 'CHANGELOG.md'))
   return [
     ...checkReadme(name, readme).map((problem) => `${name}/README.md: ${problem}`),
+    ...readmeFiles(skillDir).flatMap((file) => checkReadmeSymbols(pyReadText(join(skillDir, file))).map((problem) => `${name}/${file}: ${problem}`)),
     ...checkChangelog(name, changelog, match ? match[1] : '').map((problem) => `${name}/CHANGELOG.md: ${problem}`),
   ]
 }
