@@ -26,12 +26,13 @@
 //     5-1. 설정의 remote.jdk 가 있으면 `${JAVA_HOME:+$JAVA_HOME/bin/}java -version` 의 주 버전(1.8 은 8)이 같아야 한다
 //     5-2. 워크트리 루트에 gradlew 가 있으면 Gradle 저장소다. 맥이 빌드 설정 파일(gradleHash)의 sha256 을 만들어 보내고,
 //          원격은 `~/.cache/orch-remote/gradle/<해시>` 를 GRADLE_USER_HOME 으로 쓴다. 래퍼 배포판과 의존성이 여기 남는다.
-//          폴더의 사용 표시 파일(.orch-last-used)을 쓸 때마다 고치고, 표시가 14일 지난 다른 해시 폴더는 지운다.
+//          폴더의 사용 표시 파일(.orch-last-used)을 쓸 때마다 고친다. 표시가 14일 지난 해시 폴더는 준비 단계 맨 앞(2 다음)에서 지운다.
 //          원격 계정의 ~/.gradle/gradle.properties(사설 저장소 자격 증명)가 있으면 해시 폴더에 링크로 건다. 맥에서는 보내지 않는다.
 //          데몬을 끄고(GRADLE_OPTS 의 -Dorg.gradle.daemon=false) JVM 임시 폴더를 검사 TMPDIR 로 돌린다(JAVA_TOOL_OPTIONS 의 -Djava.io.tmpdir).
 //          동시 실행은 Gradle 의 캐시 잠금에 맡긴다
 //     5-3. 설정의 remote.browsers 가 있으면 링크한 의존성의 playwright-core/browsers.json 이 정한 리비전 폴더
-//          (`<이름의 - 를 _ 로>-<리비전>`)가 브라우저 캐시(PLAYWRIGHT_BROWSERS_PATH, 없으면 ~/.cache/ms-playwright, macOS 는 ~/Library/Caches/ms-playwright)에 있어야 한다.
+//          (`<이름의 - 를 _ 로>-<리비전>`, revisionOverrides 의 리비전도 후보)가 브라우저 캐시(PLAYWRIGHT_BROWSERS_PATH,
+//          없으면 ${XDG_CACHE_HOME:-~/.cache}/ms-playwright, macOS 는 ~/Library/Caches/ms-playwright)에 있어야 한다.
 //          내려받지 않는다. playwright-core 가 없어도 준비 실패다
 //     6. 작업 폴더가 하위 폴더면 그리로 들어간다
 //     7. 명령을 돌리기 직전과 끝난 뒤 표준 오류에 끝 표시 `orch-remote: <난수> start`, `orch-remote: <난수> exit <코드>` 를 낸다.
@@ -116,6 +117,7 @@ export function remoteScript(argv: string[], nonce: string, opts: ScriptOptions)
     `command -v git >/dev/null 2>&1 || { echo "heavy-slot: 원격에 git 이 없다" >&2; exit ${SETUP_FAILED}; }`,
     `{ git -c init.defaultBranch=main init -q && git -c core.excludesFile=/dev/null add -A; } || { echo "heavy-slot: 원격 임시 폴더에 git 저장소를 만들지 못했다" >&2; exit ${SETUP_FAILED}; }`,
   ]
+  lines.push(gradleSweepLine())
   if (opts.node) {
     const want = shq(opts.node)
     lines.push(
@@ -181,6 +183,15 @@ function jdkLines(jdk: string | undefined): string[] {
   ]
 }
 
+// 준비 단계 맨 앞에서 사용 표시가 14일 지난 Gradle 해시 폴더를 지운다(설계 DECISION1). Gradle 저장소가 아닌 검사도 지운다.
+// find -mtime +N 은 지난 일수를 내림해 N 보다 커야 맞으므로 14일 지난 것을 고르려고 13 을 쓴다.
+// 지우기 직전에 표시의 나이를 다시 봐, 그 사이 다른 검사가 같은 폴더를 쓰기 시작했으면 지우지 않는다
+export function gradleSweepLine(): string {
+  const days = GRADLE_STALE_DAYS - 1
+  const recheck = `[ -n "$(find "$1" -mtime +${days} 2>/dev/null)" ] && rm -rf "\${1%/*}"`
+  return `find "$HOME/.cache/orch-remote/gradle" -mindepth 2 -maxdepth 2 -name .orch-last-used -mtime +${days} -exec sh -c ${shq(recheck)} _ {} \\; 2>/dev/null`
+}
+
 // 5-2. Gradle 해시 캐시와 데몬 끄기, JVM 임시 폴더
 function gradleLines(hash: string | null): string[] {
   if (!hash) return []
@@ -188,7 +199,6 @@ function gradleLines(hash: string | null): string[] {
     'gu="$HOME/.cache/orch-remote/gradle"',
     `g="$gu/${hash}"`,
     `{ mkdir -p "$g" && touch "$g/.orch-last-used"; } || ${fail('원격 Gradle 캐시 폴더를 만들지 못했다')}`,
-    `find "$gu" -mindepth 2 -maxdepth 2 -name .orch-last-used -mtime +${GRADLE_STALE_DAYS} -exec sh -c 'rm -rf "\${1%/*}"' _ {} \\; 2>/dev/null`,
     '[ -f "$HOME/.gradle/gradle.properties" ] && [ ! -e "$g/gradle.properties" ] && ln -s "$HOME/.gradle/gradle.properties" "$g/gradle.properties" 2>/dev/null',
     'GRADLE_USER_HOME=$g',
     'GRADLE_OPTS="${GRADLE_OPTS:+$GRADLE_OPTS }-Dorg.gradle.daemon=false"',
@@ -198,12 +208,15 @@ function gradleLines(hash: string | null): string[] {
 }
 
 // 5-3. Playwright 브라우저 리비전 폴더. browsers.json 은 node 로 읽는다(node 가 없으면 준비 실패)
+// 리비전 후보는 revision 과 플랫폼별 revisionOverrides 의 값이다. 원격 플랫폼 이름을 셸에서 Playwright 와 똑같이 셈하지 않으므로
+// 후보 폴더 가운데 하나라도 있으면 준비된 것으로 본다. 맞지 않는 리비전이면 검사 실패로 보고된다
 const BROWSER_DIR_JS = [
   "const fs = require('fs')",
   'const [file, name] = process.argv.slice(1)',
   "const found = (JSON.parse(fs.readFileSync(file, 'utf8')).browsers || []).find((b) => b.name === name)",
   'if (!found || !found.revision) process.exit(3)',
-  "process.stdout.write(found.name.replace(/-/g, '_') + '-' + found.revision)",
+  "const revs = [found.revision, ...Object.values(found.revisionOverrides || {})]",
+  "process.stdout.write([...new Set(revs)].map((r) => found.name.replace(/-/g, '_') + '-' + r).join('\\n'))",
 ].join('; ')
 
 function browserLines(browsers: string[]): string[] {
@@ -213,12 +226,15 @@ function browserLines(browsers: string[]): string[] {
     `[ -f "$pj" ] || ${fail('원격 의존성에 playwright-core 가 없어 브라우저 리비전을 알 수 없다(package-lock.json 에 playwright 가 있어야 한다)')}`,
     'case "${PLAYWRIGHT_BROWSERS_PATH:-}" in',
     '  0) pb=node_modules/playwright-core/.local-browsers;;',
-    '  "") if [ "$(uname -s)" = Darwin ]; then pb="$HOME/Library/Caches/ms-playwright"; else pb="$HOME/.cache/ms-playwright"; fi;;',
+    '  "") if [ "$(uname -s)" = Darwin ]; then pb="$HOME/Library/Caches/ms-playwright"; else pb="${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright"; fi;;',
     '  *) pb=$PLAYWRIGHT_BROWSERS_PATH;;',
     'esac',
+    `command -v node >/dev/null 2>&1 || ${fail('원격에 node 가 없어 브라우저 리비전을 읽지 못한다')}`,
     `for b in ${browsers.map(shq).join(' ')}; do`,
-    `  bd=$(node -e ${shq(BROWSER_DIR_JS)} "$pj" "$b") || { echo "heavy-slot: playwright-core 의 browsers.json 에 브라우저 $b 가 없다" >&2; exit ${SETUP_FAILED}; }`,
-    `  [ -d "$pb/$bd" ] || { echo "heavy-slot: 원격 브라우저 캐시 $pb 에 $bd 가 없다(npx playwright install $b 로 준비한다)" >&2; exit ${SETUP_FAILED}; }`,
+    `  bd=$(node -e ${shq(BROWSER_DIR_JS)} "$pj" "$b") || { echo "heavy-slot: playwright-core 의 browsers.json 에서 브라우저 $b 의 리비전을 읽지 못했다" >&2; exit ${SETUP_FAILED}; }`,
+    '  ok=',
+    '  for x in $bd; do [ -d "$pb/$x" ] && ok=1; done',
+    `  [ -n "$ok" ] || { echo "heavy-slot: 원격 브라우저 캐시 $pb 에 "$bd" 가 없다(npx playwright install $b 로 준비한다)" >&2; exit ${SETUP_FAILED}; }`,
     'done',
   ]
 }

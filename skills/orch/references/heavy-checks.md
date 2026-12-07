@@ -73,8 +73,10 @@ orch config set heavy.local_only '["test:visual"]' --json
 - 끝나면 출력 끝에 `heavy-slot: 원격 <별칭>(<호스트>)에서 돌았다` 가 나오고, 종료 코드는 원격 검사의 것이다. 검사가 실패하면 맥에서 다시 돌리지 않는다.
 - 접속, 전송, node 버전, 의존성 설치, JDK, 브라우저 준비가 실패하거나 도는 중 연결이 끊기면 이유를 내고 맥 대기열에서 처음 부른 순서로 돈다.
 - `remote.jdk`(예: `"21"`)를 두면 원격 `java -version` 의 주 버전이 같아야 한다. `JAVA_HOME` 이 있으면 그 java 를, 없으면 PATH 의 java 를 본다.
-- 워크트리 루트에 `gradlew` 가 있으면 Gradle 저장소로 본다. 원격은 빌드 설정 파일 해시별 `~/.cache/orch-remote/gradle/<해시>` 를 `GRADLE_USER_HOME` 으로 쓰고, 14일 쓰지 않은 해시 폴더는 지운다. 데몬은 끄고 JVM 임시 파일은 검사 `TMPDIR` 에 둔다. 사설 저장소 자격 증명은 원격 계정의 `~/.gradle/gradle.properties` 를 링크로 쓰고 맥에서 보내지 않는다. `build/` 는 보내지 않아 원격은 늘 처음부터 빌드하고, 맥은 콘솔 출력과 종료 코드만 받는다.
-- `remote.browsers`(예: `["chromium"]`)를 두면 의존성의 `playwright-core` 가 정한 리비전 폴더가 원격 브라우저 캐시(`PLAYWRIGHT_BROWSERS_PATH`, 없으면 `~/.cache/ms-playwright`)에 있어야 한다. 내려받지 않으므로 준비는 원격 인스턴스를 맡은 저장소에 요청한다.
+- 워크트리 루트에 `gradlew` 가 있으면 Gradle 저장소로 본다. 원격은 빌드 설정 파일 해시별 `~/.cache/orch-remote/gradle/<해시>` 를 `GRADLE_USER_HOME` 으로 쓴다. 14일 쓰지 않은 해시 폴더는 원격 검사마다 준비 맨 앞에서 지운다. 데몬은 끄고 JVM 임시 파일은 검사 `TMPDIR` 에 둔다. 사설 저장소 자격 증명은 원격 계정의 `~/.gradle/gradle.properties` 를 링크로 쓰고 맥에서 보내지 않는다. `build/` 는 보내지 않아 원격은 늘 처음부터 빌드하고, 맥은 콘솔 출력과 종료 코드만 받는다.
+- `remote.browsers`(예: `["chromium", "chromium-headless-shell"]`)를 두면 의존성의 `playwright-core` 가 정한 리비전 폴더가 원격 브라우저 캐시에 있어야 한다. 캐시는 `PLAYWRIGHT_BROWSERS_PATH`, 없으면 Linux 는 `${XDG_CACHE_HOME:-~/.cache}/ms-playwright` 다. 내려받지 않으므로 준비는 원격 인스턴스를 맡은 저장소에 요청한다.
+  - headless 로 도는 Chromium 검사는 Playwright 1.49 부터 `chromium-headless-shell` 을 쓴다. 함께 적지 않으면 준비는 통과하고 검사가 실패로 보고된다.
+  - 플랫폼별 리비전(`revisionOverrides`)이 있는 브라우저는 후보 리비전 폴더 가운데 하나만 있어도 준비된 것으로 본다.
 - 보내는 명령줄의 맥 node 경로는 원격 PATH 의 `node` 로, 워크트리 안 절대경로는 작업 폴더 기준 상대 경로로 바꾼다. 워크트리 밖 절대경로(예: `--out /var/...`)가 있으면 원격으로 보내지 않고 맥에서 돈다.
 - 원격 임시 폴더에는 보낸 파일을 추적하는 git 저장소를 새로 만든다(커밋과 기준 브랜치는 없다). `git ls-files` 를 보는 검사는 맥과 같게 돌고, `run-tests.ts --changed` 는 대기열로 다시 띄울 때 고른 목록을 인자로 넘겨 원격에서도 같은 것을 돈다.
 - 원격 검사의 `TMPDIR` 은 끝나면 함께 지우는 원격 임시 폴더다. 원격에서 돈 `run-tests.ts` 가 실패하면 실패한 테스트의 로그를 `원격 로그 <파일>:` 아래에 내므로 맥 출력에서 원인을 본다.

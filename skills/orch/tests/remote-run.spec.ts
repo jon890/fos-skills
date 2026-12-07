@@ -20,7 +20,7 @@ import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 const SCRIPT = fileURLToPath(new URL('../scripts/slot/heavy-slot.ts', import.meta.url))
 const NODE = process.execPath
 const RUN_TESTS_FILES = ['run-tests.ts', 'run-tests-reporter.ts', 'test-select.ts', 'is-main.ts'].map((name) => fileURLToPath(new URL(`../../../scripts/${name}`, import.meta.url)))
-const CLEAR = ['JAVA_HOME', 'JAVA_TOOL_OPTIONS', 'GRADLE_OPTS', 'GRADLE_USER_HOME', 'PLAYWRIGHT_BROWSERS_PATH', 'FAKE_REMOTE_PATH', 'HEAVY_SLOT_DIR', 'HEAVY_SLOT_HELD', 'HEAVY_SLOTS', 'HEAVY_EXCLUSIVE', 'HEAVY_POLL', 'HEAVY_IDLE_WAIT', 'HEAVY_STATE_WAIT', 'HEAVY_RAISE_SEC', 'MEM_GATE', 'ORCH_DIR', 'ORCH_MACHINE_DIR', 'ORCH_MACHINE_CONFIG', 'ORCH_CAPACITY_FORCE', 'FAKE_SSH_MODE']
+const CLEAR = ['XDG_CACHE_HOME', 'JAVA_HOME', 'JAVA_TOOL_OPTIONS', 'GRADLE_OPTS', 'GRADLE_USER_HOME', 'PLAYWRIGHT_BROWSERS_PATH', 'FAKE_REMOTE_PATH', 'HEAVY_SLOT_DIR', 'HEAVY_SLOT_HELD', 'HEAVY_SLOTS', 'HEAVY_EXCLUSIVE', 'HEAVY_POLL', 'HEAVY_IDLE_WAIT', 'HEAVY_STATE_WAIT', 'HEAVY_RAISE_SEC', 'MEM_GATE', 'ORCH_DIR', 'ORCH_MACHINE_DIR', 'ORCH_MACHINE_CONFIG', 'ORCH_CAPACITY_FORCE', 'FAKE_SSH_MODE']
 const GIT_ENV = { ...GIT_ISOLATION, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' }
 
 const FAKE_SSH = `#!/bin/sh
@@ -560,21 +560,21 @@ describe('Gradle 과 브라우저 검사의 원격 준비', () => {
   const NODE_DIR = dirname(process.execPath)
 
   // 가짜 java. java -version 처럼 표준 오류에 버전 줄을 낸다
-  function fakeJava(name: string, version: string): string {
+  function fakeJava(name: string, version: string, before = ''): string {
     const home = join(tmp, name)
     mkdirSync(join(home, 'bin'), { recursive: true })
-    writeFileSync(join(home, 'bin', 'java'), `#!/bin/sh\necho 'openjdk version "${version}" 2024-01-16' >&2\n`)
+    writeFileSync(join(home, 'bin', 'java'), `#!/bin/sh\n${before ? `echo '${before}' >&2\n` : ''}echo 'openjdk version "${version}" 2024-01-16' >&2\n`)
     chmodSync(join(home, 'bin', 'java'), 0o755)
     return home
   }
 
   // 가짜 npm. npm ci 대신 playwright-core/browsers.json 이 든 node_modules 를 만든다
-  function playwrightDeps(revision: string): string {
+  function playwrightDeps(revision: string, overrides: Record<string, string> = {}): string {
     writeFileSync(join(repo, 'package.json'), '{}\n')
-    writeFileSync(join(repo, 'package-lock.json'), `{"lockfileVersion":3,"r":"${revision}"}\n`)
+    writeFileSync(join(repo, 'package-lock.json'), `{"lockfileVersion":3,"r":"${revision}","o":${JSON.stringify(overrides)}}\n`)
     const bin = join(tmp, 'remote-npm')
     mkdirSync(bin, { recursive: true })
-    const json = JSON.stringify({ browsers: [{ name: 'chromium', revision }, { name: 'chromium-headless-shell', revision }] })
+    const json = JSON.stringify({ browsers: [{ name: 'chromium', revision }, { name: 'chromium-headless-shell', revision }, { name: 'webkit', revision, revisionOverrides: overrides }] })
     writeFileSync(join(bin, 'npm'), `#!/bin/sh\nmkdir -p node_modules/playwright-core\nprintf '%s' '${json}' > node_modules/playwright-core/browsers.json\n`)
     chmodSync(join(bin, 'npm'), 0o755)
     return `${bin}:${NODE_DIR}:/usr/bin:/bin`
@@ -609,6 +609,17 @@ describe('Gradle 과 브라우저 검사의 원격 준비', () => {
     assert.match(got.stdout, /orch-remote-/)
   })
 
+  test('-ea 버전과 앞에 붙은 Picked up 줄을 읽고, PATH 의 java 버전이 다르면 맥에서 돈다', async () => {
+    setConfig({ remote: { ...REMOTE, jdk: '21' } })
+    const ea = await slot(['--', './check.sh'], { JAVA_HOME: fakeJava('jdk21ea', '21-ea', 'Picked up JAVA_TOOL_OPTIONS: -Dx=1') })
+    assert.equal(ea.code, 0, ea.stderr)
+    assert.match(ea.stdout, /orch-remote-/)
+    const remotePath = `${join(fakeJava('jdk11', '11.0.1'), 'bin')}:/usr/bin:/bin`
+    const bad = await slot(['--', './check.sh'], { JAVA_HOME: '', FAKE_REMOTE_PATH: remotePath })
+    assert.equal(bad.stdout.trim(), repo, bad.stderr)
+    assert.match(bad.stderr, /원격 JDK 11\.0\.1 가 설정의 remote\.jdk 21 와 다르다/)
+  })
+
   test('원격에 java 가 없으면 원격 준비 실패로 맥에서 돈다', async () => {
     setConfig({ remote: { ...REMOTE, jdk: '21' } })
     mkdirSync(join(tmp, 'empty-jdk'), { recursive: true })
@@ -630,6 +641,36 @@ describe('Gradle 과 브라우저 검사의 원격 준비', () => {
     assert.equal(ready.code, 0, ready.stderr)
     assert.match(ready.stdout, /orch-remote-/)
     assert.deepEqual(leftovers(), [])
+  })
+
+  test('PLAYWRIGHT_BROWSERS_PATH 가 없으면 Playwright 의 기본 캐시(Linux 는 XDG_CACHE_HOME, macOS 는 ~/Library/Caches)를 본다', async () => {
+    setConfig({ remote: { ...REMOTE, browsers: ['chromium'] } })
+    const xdg = join(tmp, 'xdg')
+    const cache = process.platform === 'darwin' ? join(tmp, 'home', 'Library', 'Caches', 'ms-playwright') : join(xdg, 'ms-playwright')
+    mkdirSync(join(cache, 'chromium-1148'), { recursive: true })
+    const got = await slot(['--', './check.sh'], { FAKE_REMOTE_PATH: playwrightDeps('1148'), XDG_CACHE_HOME: xdg })
+    assert.equal(got.code, 0, got.stderr)
+    assert.match(got.stdout, /orch-remote-/)
+  })
+
+  test('플랫폼별 revisionOverrides 의 리비전 폴더만 있어도 준비된 것으로 본다', async () => {
+    setConfig({ remote: { ...REMOTE, browsers: ['webkit'] } })
+    const cache = join(tmp, 'pw-cache')
+    mkdirSync(join(cache, 'webkit-2000'), { recursive: true })
+    const got = await slot(['--', './check.sh'], { FAKE_REMOTE_PATH: playwrightDeps('1148', { 'ubuntu20.04-x64': '2000' }), PLAYWRIGHT_BROWSERS_PATH: cache })
+    assert.equal(got.code, 0, got.stderr)
+    assert.match(got.stdout, /orch-remote-/)
+  })
+
+  test('원격 node 가 돌지 못하면 브라우저 리비전을 읽지 못했다는 이유로 맥에서 돈다', async () => {
+    setConfig({ remote: { ...REMOTE, browsers: ['chromium'] } })
+    const remotePath = playwrightDeps('1148')
+    // 의존성 캐시를 먼저 채운 뒤 node 없는 PATH 로 다시 부른다
+    await slot(['--', './check.sh'], { FAKE_REMOTE_PATH: remotePath, PLAYWRIGHT_BROWSERS_PATH: join(tmp, 'none') })
+    const got = await slot(['--', './check.sh'], { FAKE_REMOTE_PATH: noNodePath(), PLAYWRIGHT_BROWSERS_PATH: join(tmp, 'none') })
+    assert.equal(got.stdout.trim(), repo, got.stderr)
+    // PATH 에 node 가 아예 없으면 command -v 검사가, 있어도 돌지 못하면 node -e 가 잡는다. 둘 다 리비전을 읽지 못한다고 낸다
+    assert.match(got.stderr, /브라우저 (chromium 의 )?리비전을 읽지 못/)
   })
 
   test('옛 리비전 폴더만 있거나 의존성에 playwright-core 가 없으면 원격 준비 실패다', async () => {
@@ -665,17 +706,19 @@ describe('Gradle 과 브라우저 검사의 원격 준비', () => {
     assert.deepEqual(leftovers(), [], '보낸 작업 폴더는 지운다')
   })
 
-  test('사용 표시가 14일 지난 다른 해시의 Gradle 캐시는 지우고, 최근 것과 표시 없는 폴더는 남긴다', async () => {
+  test('사용 표시가 14일 지난 Gradle 캐시는 Gradle 저장소가 아닌 검사도 준비 맨 앞에서 지우고, 13일 된 것과 표시 없는 폴더는 남긴다', async () => {
     setConfig({ remote: REMOTE })
-    gradleRepo()
     const root = join(tmp, 'home', '.cache', 'orch-remote', 'gradle')
+    const ages: Record<string, number> = { old: 14 * 24 + 1, recent: 13 * 24 }
     for (const name of ['old', 'recent', 'nomark']) mkdirSync(join(root, name), { recursive: true })
-    writeFileSync(join(root, 'old', '.orch-last-used'), '')
-    writeFileSync(join(root, 'recent', '.orch-last-used'), '')
-    const old = new Date(Date.now() - 15 * 24 * 3600 * 1000)
-    utimesSync(join(root, 'old', '.orch-last-used'), old, old)
+    for (const [name, hours] of Object.entries(ages)) {
+      writeFileSync(join(root, name, '.orch-last-used'), '')
+      const at = new Date(Date.now() - hours * 3600 * 1000)
+      utimesSync(join(root, name, '.orch-last-used'), at, at)
+    }
     const got = await slot(['--', './check.sh'])
     assert.equal(got.code, 0, got.stderr)
+    assert.match(got.stdout, /orch-remote-/)
     assert.equal(existsSync(join(root, 'old')), false)
     assert.ok(existsSync(join(root, 'recent')))
     assert.ok(existsSync(join(root, 'nomark')))
@@ -701,9 +744,11 @@ describe('Gradle 과 브라우저 검사의 원격 준비', () => {
   test('jdk, browsers, Gradle 이 없으면 원격 셸에 그 준비를 넣지 않는다', () => {
     const body = remoteScript(['x'], 'abc', { lockHash: null })
     assert.doesNotMatch(body, /java|GRADLE_USER_HOME|playwright/)
+    assert.match(body, /orch-remote\/gradle" -mindepth 2/, 'Gradle 저장소가 아니어도 오래된 캐시는 지운다')
     const full = remoteScript(['x'], 'abc', { lockHash: 'f', jdk: '21', browsers: ['chromium'], gradleHash: 'h1' })
     assert.match(full, /\.cache\/orch-remote\/gradle"\ng="\$gu\/h1"/)
-    assert.match(full, /-mtime \+14 /)
+    assert.match(full, /-mtime \+13 /)
+    assert.ok(full.indexOf('.orch-last-used -mtime') < full.indexOf('npm ci'), '오래된 캐시 지우기는 준비 맨 앞에 둔다')
     assert.ok(full.indexOf('playwright-core') < full.indexOf('orch-remote: %s start'), '준비는 시작 표시 앞에 둔다')
   })
 })
