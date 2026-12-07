@@ -4,7 +4,7 @@ description: |
   Orca orchestration 으로 worker 를 띄워 PR 머지와 정리까지 끝내는 코디네이터 절차다.
   "/orch", "worker 띄워", "worker 로 맡겨", "병렬로 맡겨", "코디네이터", "머지 큐",
   "worker_done 확인", "PR 머지하고 정리" 같은 요청이면 이 스킬을 쓴다.
-  다른 저장소의 파일을 고치고 커밋해야 할 때도 이 스킬로 worker 에게 맡긴다.
+  다른 저장소의 일은 worker 를 직접 띄우지 않고 그 저장소 메인 세션에 `orch request send` 로 요청한다.
   orca 명령 문법과 lifecycle 은 Orca 의 `orchestration` 스킬이 소유한다.
 metadata:
   version: "0.60.5"
@@ -67,7 +67,7 @@ doctor·status 의 `LOOP-STALE` 은 루프가 스스로 다시 뜨기를 기다�
 
 | 상황 | 방식 |
 | --- | --- |
-| 현재 세션이 연 저장소가 아닌 곳의 파일을 고치고 커밋, 푸시해야 한다 | 이 스킬로 worker 를 띄운다 |
+| 현재 세션이 연 저장소가 아닌 곳의 파일을 고치고 커밋, 푸시해야 한다 | worker 를 직접 띄우거나 그 일을 내 보드에 올리지 않고, 그 저장소 메인 세션에 `orch request send --to <저장소>` 로 요청한다. 받은 메인 세션이 worker 에게 맡긴다. Run 이 없는 세션(홈 폴더 세션 등)도 보낼 수 있고, 답은 받는 저장소의 `orch request list` 와 `orch request get` 으로 확인한다([`references/requests.md`](references/requests.md)) |
 | 다른 저장소를 조회하거나 로그를 보거나 이미 있는 스크립트를 실행한다 | 현재 세션에서 직접 한다 |
 | 현재 저장소 안의 독립적이고 큰 작업이다(구현, PR, 머지까지 가는 일) | 이 스킬로 worker 를 띄운다 |
 | 결과만 받으면 되는 짧은 조사, 판정, 리뷰 | 하위 에이전트를 쓴다 |
@@ -83,6 +83,7 @@ doctor·status 의 `LOOP-STALE` 은 루프가 스스로 다시 뜨기를 기다�
 - **사용자 요청을 바로 worker 에게 넘기지 않는다.** 코드와 운영 상태로 사실을 먼저 확인하고, 사용자가 정할 것은 배경과 권장안을 붙여 묻고 나서 맡긴다.
   요청 문장 그대로 넘기면 worker 가 사실과 다른 전제로 구현하거나, 사용자가 정해야 할 것을 worker 가 대신 정한다
 - **사용자가 정할 질문은 코디네이터가 대신 답하지 않는다.** 권장안을 붙여 사용자에게 올리고 고른 답을 worker 에게 보낸다. 형식과 검사 규칙은 저장소의 `../../docs/data-schema.md` 「사용자 결정 질문 형식」 이 소유한다
+- **다른 저장소의 일은 그 저장소의 메인 세션에만 지시한다(사용자 결정 2026-11-21).** 내가 worker 를 띄우거나 그 일을 내 보드에 올리지 않고 `orch request send --to <저장소>` 로 요청한다. 받은 메인 세션이 `orch` 로 worker 에게 맡긴다. 그 저장소에 메인이 없으면(`REQUEST-NO-MAIN`) 보내지 못하므로 사용자에게 알린다
 - **worker 는 모두 코디네이터가 띄운다.** worker 는 다시 worker 를 띄우지 못한다(`nested_worker_depth_exceeded`).
   일을 나눠야 하면 worker 에게는 계획서와 worktree 준비까지만 맡긴다. 소계획마다 `ready: <plan> <worktree 절대경로> <지시서 절대경로>` 를 `orch worker report --body` 로 받아 코디네이터가 띄운다
 - **worker 는 PR 이 머지될 때까지 맡는다.** 준비됨 뒤에도 CI 실패, 충돌, 리뷰를 worker 가 직접 처리하고(기준 브랜치는 충돌이나 요청이 있을 때만 합친다) PR 을 여는 일은 `worker_done` 을 MERGED 뒤에 보내고, 지시서 하나의 완료 기준은 PR 하나의 MERGED 다. PR 을 열지 않는 예외는 [`references/spec-writing.md`](references/spec-writing.md) 의 「넣을 것」 이 정한다. 계획이 PR 여럿이면 지시서는 PR1 만 맡고, 앞 PR 이 머지되면 코디네이터가 다음 지시서를 써 새 worker 를 띄운다(worker 하나가 PR 여럿을 이어 맡지 않는다)

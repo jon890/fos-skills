@@ -23,7 +23,11 @@ const fs = require('node:fs')
 const argv = process.argv.slice(2)
 const st = JSON.parse(fs.readFileSync(process.env.FAKE_DIR + '/orca.json', 'utf8'))
 const say = (v) => process.stdout.write(JSON.stringify(v) + '\\n')
-if (argv[1] === 'run-current') say({ ok: true, result: { run: { id: st.caller || 'rB' } } })
+if (argv[1] === 'run-current') {
+  // no_run 이면 Run 에 묶이지 않은 셸처럼 현재 Run 이 없다고 답한다
+  if (st.no_run) { say({ ok: false, error: { code: 'run_not_found', message: 'no current run' } }); process.exitCode = 1 }
+  else say({ ok: true, result: { run: { id: st.caller || 'rB' } } })
+}
 else if (argv[1] === 'run-list') {
   // run_list_ok 가 있으면 그 횟수만 답하고 그 뒤로는 실패한다. 쓰기 제한의 메인 조회는 통과시키고 답 대상 조회만 실패시킬 때 쓴다
   const count = fs.existsSync(process.env.FAKE_DIR + '/run-list.count') ? Number(fs.readFileSync(process.env.FAKE_DIR + '/run-list.count', 'utf8')) : 0
@@ -317,14 +321,48 @@ test('배포가 미확인인 연동 요청은 성공 대신 결과와 실패 이
   assert.deepEqual(failed.result, result)
 })
 
-test('--run 없이 부르면 보내지 않고 Run 을 만들고 루프에 묶는 다음 명령을 알린다', () => {
+test('Run 없는 세션도 요청을 보내고, 답 알림 대신 받는 저장소 요청 목록에서 확인하라고 알린다', () => {
   const r = request(['send', '--to', receiver, '--title', '로그인 고침', '--body', '본문', '--repo', sender])
-  assert.equal(r.code, 2, r.lines.join('\n') + r.stderr)
-  assert.match(r.stderr, /send 는 보낸 Run\(--run\)이 필요하다/)
-  assert.match(r.stderr, /run-create --objective/)
-  assert.ok(r.stderr.includes(`loop start --run <만든 Run> --repo ${sender}`), r.stderr)
-  assert.match(r.stderr, /request send <같은 인자> --run <만든 Run>/)
-  assert.deepEqual(sends(), [])
+  assert.equal(r.code, 0, r.lines.join('\n') + r.stderr)
+  assert.equal(r.lines[0], `REQUEST-SENT R1 repo=${receiver} main=rB`)
+  assert.ok(r.lines[1].includes('Run 이 없어 답 알림은 오지 않는다'), r.lines.join('\n'))
+  assert.ok(r.lines[1].includes(`request list --repo ${receiver}`), r.lines.join('\n'))
+  assert.ok(r.lines[1].includes('request get'), r.lines.join('\n'))
+  assert.equal(record(receiver, 'R1').from.run, null)
+  const notice = sends().find((argv) => argv.some((a) => a.startsWith('새 요청 · ')))
+  assert.ok(notice?.some((a) => a.includes('Run 없는 세션')), JSON.stringify(notice))
+  assert.match(JSON.stringify(board(receiver)[0]), /Run 없는 세션/)
+})
+
+test('Run 없는 세션이 보낸 요청에 메인이 답하면 알림은 보내지 않고 상태만 바꾼다', () => {
+  request(['send', '--to', receiver, '--title', '로그인 고침', '--body', '본문', '--repo', sender])
+  const before = sends().length
+  const r = request(['accept', '--id', 'R1', '--repo', receiver])
+  assert.equal(r.code, 0, r.lines.join('\n') + r.stderr)
+  assert.ok(r.lines[0].startsWith('REQUEST-NOTIFY-SKIP R1 '), r.lines.join('\n'))
+  assert.ok(r.lines[0].includes('request get'), r.lines.join('\n'))
+  assert.equal(r.lines[1], 'REQUEST-ACCEPTED R1 to=-')
+  assert.equal(sends().length, before)
+  assert.equal(record(receiver, 'R1').state, 'accepted')
+  assert.equal(request(['list', '--repo', receiver]).lines[0], 'REQUEST R1 accepted from=sender 로그인 고침')
+})
+
+test('orch request send 는 Run 에 묶이지 않은 셸에서도 --run 없이 보낸다', () => {
+  orca({ runs: [{ id: 'rB', coordinator_handle: 'tB' }], terminals: [{ handle: 'tB', agentIdentity: 'claude', connected: true }], no_run: true })
+  const r = cli(['send', '--to', receiver, '--title', '로그인 고침', '--body', '본문'])
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.match(r.stdout, /REQUEST-SENT R1 /)
+  assert.equal(record(receiver, 'R1').from.run, null)
+})
+
+test('Run 없는 송신자는 안내된 request get 으로 받는 저장소의 답과 이유를 읽는다', () => {
+  orca({ runs: [{ id: 'rB', coordinator_handle: 'tB' }], terminals: [{ handle: 'tB', agentIdentity: 'claude', connected: true }], no_run: true })
+  assert.equal(cli(['send', '--to', receiver, '--title', '로그인 고침', '--body', '본문']).status, 0)
+  assert.equal(request(['reject', '--id', 'R1', '--reason', '이미 하는 일', '--repo', receiver]).code, 0)
+  const got = machine(['get', '--repo', receiver, '--id', 'R1', '--json'])
+  assert.equal(got.code, 0, got.stderr)
+  assert.equal(got.value.state, 'rejected')
+  assert.equal(got.value.reason, '이미 하는 일')
 })
 
 test('다른 저장소의 메인에게 요청 번호를 붙여 보내고 양쪽 보드에 항목을 만든다', () => {
@@ -554,10 +592,6 @@ test('보드 줄 규칙에 걸리는 이유(기다림 문장, 줄 안의 ✓)는
   const line = texts.find((text) => text.includes('요청 보류'))
   assert.ok(line, JSON.stringify(texts))
   assert.match(line!, /요청 보류$/)
-})
-
-test('보낸 Run 없이 보내면 사용법 오류다', () => {
-  assert.equal(request(['send', '--to', receiver, '--title', 't', '--body', 'b', '--repo', sender]).code, 2)
 })
 
 // 2026-11-20 오탐: 긴 이유를 붙인 done 이 요청은 끝냈지만 보드 줄 쓰기에서 BOARD-FAIL(단계 줄 본문은 80자 안이다)로 실패했다

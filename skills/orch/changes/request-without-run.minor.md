@@ -1,0 +1,1 @@
+- Run 에 묶이지 않은 세션도 `orch request send` 로 요청을 보낸다. 답 알림은 없으니 받는 저장소의 `orch request list` 와 `get` 으로 확인하라고 출력한다.

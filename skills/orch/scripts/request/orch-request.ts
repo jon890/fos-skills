@@ -10,7 +10,8 @@
 //     송신 조회는 --to 와 --run 을 붙이고 --delivery-id 로도 찾는다. --after-version 은 해당 버전 뒤의 변경을 조회한다.
 //     연동 계약과 종료 코드는 references/requests.md 를 따른다.
 //
-//     기존 send    --run 이 없으면 Run 을 만들고 루프에 묶는 다음 명령(lib/run-guidance.ts)을 붙여 2.
+//     기존 send    --run 이 없으면(Run 없는 세션) from.run 을 null 로 기록해 그대로 보낸다. 답 알림을 받을 Run 이 없으므로
+//             REQUEST-SENT 줄 뒤에 받는 저장소의 요청 목록(list, get)으로 확인하라는 줄을 더한다. 연동 send(--json)는 여전히 --run 이 필요하다.
 //             --to 가 있는 경로면 그 경로의 주 checkout 이다. 경로가 아니거나 없으면 마지막 이름 조각이다.
 //             슬래시가 있는 없는 경로도 그렇다. 지운 경로나 잘못 쓴 경로는 그 이름의 다른 저장소로 갈 수 있다.
 //             보낸 저장소 주 checkout 의 부모 아래 같은 이름 폴더와, Orca 에 등록된 같은 이름 경로를 찾는다
@@ -47,7 +48,6 @@ import { FINISH_KEYS } from '../lib/finish-options.ts'
 import { mainCheckout, repoArgProblem } from '../lib/git.ts'
 import { findMain, resolveReceiver } from '../lib/main-coordinator.ts'
 import { shQuote } from '../lib/py.ts'
-import { missingRun } from '../lib/run-guidance.ts'
 import {
   allocateNumber, answerRequest, boardLines, listRequests, newRecord, openRequest, parseRequestId, readDelivery, readRequestStrict,
   changeRequestScope, registerDelivery, repoName, requestId, requestNotice, requestResponse, requestText, retryDelivery, validResult,
@@ -164,9 +164,11 @@ function scopeVersion(raw?: string): number {
   return value
 }
 
-function receiverMain(repo: string): void {
+// readOnly 면 Run 에 묶이지 않은 세션도 지나간다. Run 없는 송신자가 답을 조회하는 길이다(보낸 요청의 상태 확인)
+function receiverMain(repo: string, readOnly = false): void {
   const { main, caller } = callerIsMain(repo)
   if (caller.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-CALLER-UNKNOWN', caller.error)
+  if (readOnly && caller.run === null) return
   if (main.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-UNKNOWN', main.error)
   if (main.kind !== 'main' || caller.run !== main.run) throw new RequestFailure(1, 'NOT-MAIN', '받는 저장소의 메인에서 호출한다')
 }
@@ -241,7 +243,7 @@ function get(values: Values): number {
   if (to === undefined) {
     if (number === null || deliveryId !== undefined || run !== undefined || rawVersion !== undefined) throw new Usage('받는 쪽 조회는 --repo 와 --id 를 준다')
     const repo = checkout(repoArg, 'repo')
-    receiverMain(repo)
+    receiverMain(repo, true)
     const record = readRequestStrict(repo, number)
     if (record?.repo !== repo) throw new RequestFailure(3, 'REQUEST-UNKNOWN', '요청을 찾을 수 없다')
     return json({ ...requestResponse(record), title: record.title, body: record.body, applied_scope_version: record.applied_scope_version ?? 1 })
@@ -262,14 +264,9 @@ function get(values: Values): number {
 function send(values: Values): number {
   const to = values.to as string | undefined
   const title = values.title as string | undefined
-  const fromRun = values.run as string | undefined
+  // Run 이 없는 세션(홈 폴더 세션 등)도 보낼 수 있다. 이때는 답 알림을 받을 Run 이 없어 from.run 을 null 로 기록한다
+  const fromRun = (values.run as string | undefined) || null
   if (!to || !title || !oneLine(title)) throw new Usage('send 는 --to 와 --title 을 준다')
-  if (!fromRun) {
-    // 답은 보낸 Run 으로 온다. Run 이 없는 세션에 그 Run 을 만들고 루프에 묶는 명령을 알린다(lib/run-guidance.ts)
-    const repo = mainCheckout(resolve((values.repo as string | undefined) ?? process.cwd()))
-    const next = missingRun(repo, `${orchWord()} request send <같은 인자>`).map((line) => `  ${line}`)
-    throw new Usage(['send 는 보낸 Run(--run)이 필요하다. Run 에 묶인 코디네이터 터미널에서 부른다', ...next].join('\n'))
-  }
   const body = bodyOf(values)
   const fromRepo = mainCheckout(resolve((values.repo as string | undefined) ?? process.cwd()))
   const toRepo = receiverRepo(to, fromRepo)
@@ -297,6 +294,9 @@ function send(values: Values): number {
     return 1
   }
   out(`REQUEST-SENT ${record.id} repo=${toRepo} main=${main.run}`)
+  if (fromRun === null) {
+    out(`  보낸 세션에 Run 이 없어 답 알림은 오지 않는다. 받는 저장소의 요청 목록에서 확인한다: ${orchWord()} request list --repo ${shQuote(toRepo)}, ${orchWord()} request get --repo ${shQuote(toRepo)} --id ${record.number} --json`)
+  }
   for (const line of boardLines(opened.boards)) out(line)
   return 0
 }
@@ -336,7 +336,7 @@ function answer(action: RequestAction, values: Values, machine: boolean): number
   }
   if (result.skipped) out(`REQUEST-NOTIFY-SKIP ${result.record.id} ${result.skipped}`)
   if (result.pending) out(`REQUEST-NOTIFY-PENDING ${result.record.id} ${oneLine(result.pending)}`)
-  out(`REQUEST-${result.record.state.toUpperCase()} ${result.record.id} to=${result.target}`)
+  out(`REQUEST-${result.record.state.toUpperCase()} ${result.record.id} to=${result.target ?? '-'}`)
   for (const line of boardLines(result.boards)) out(line)
   return 0
 }
