@@ -78,7 +78,7 @@ export function workerFor(rows: Json[], path: string): Json | null {
 
 // 보드 worker 줄 하나의 worker 를 멈춘다. Orca 터미널을 닫고 보드 줄을 끝난 상태(done)로 바꾼다.
 // 터미널을 닫지 못했는데 dispatch 가 살아 있으면 보드를 고치지 않고 실패를 돌려준다. 일하는 worker 를 둔 채 끝났다고 적지 않으려는 것이다.
-// worker-list 에 그 dispatch 가 없거나 이미 끝났으면 보드 줄만 끝낸다. run 이 없으면 부른 터미널에 묶인 Run 의 목록을 본다(lib/orca.ts 머리 주석)
+// 살아 있는 dispatch 에 터미널이 아직 없을 때도 실패다. worker-list 에 그 dispatch 가 없거나 이미 끝났으면 보드 줄만 끝낸다. run 이 없으면 부른 터미널에 묶인 Run 의 목록을 본다(lib/orca.ts 머리 주석)
 export function stopWorker(input: { board: string; item: string; row: { dispatch: string | null; worktree: string }; run?: string | null }): { ok: true; closed: string | null } | { ok: false; error: string } {
   let closed: string | null = null
   if (input.row.dispatch) {
@@ -90,6 +90,9 @@ export function stopWorker(input: { board: string; item: string; row: { dispatch
       const done = closeTerminal(handle, { mode: 'result' })
       if (done.ok) closed = handle
       else if (LIVE_DISPATCH.has(String(found.dispatchStatus))) return { ok: false, error: `worker 터미널 ${handle} 을 닫지 못했다: ${done.error}` }
+    } else if (found && LIVE_DISPATCH.has(String(found.dispatchStatus))) {
+      // 터미널이 아직 붙지 않은 dispatch(pending, dispatched)는 닫을 곳이 없다. 뒤에 실행될 수 있어 멈춘 것으로 보지 않는다
+      return { ok: false, error: `dispatch ${input.row.dispatch} 가 살아 있는데(${String(found.dispatchStatus)}) 닫을 터미널이 없다` }
     }
   }
   const target = input.row.dispatch ? ['--dispatch', input.row.dispatch] : ['--worktree', input.row.worktree]

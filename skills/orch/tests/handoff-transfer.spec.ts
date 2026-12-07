@@ -623,6 +623,17 @@ describe('넘겨받은 기능을 원래 맥으로 되돌린다', () => {
     assert.match(rawBox(w).messages.at(-1)!.body, /---\n사용자 결정이 필요해 되돌린다\. 질문은 홈서버 세션에서 본다\.$/)
   })
 
+  test('살아 있는 dispatch 에 닫을 터미널이 아직 없으면 멈춘 것으로 보지 않고 되돌림을 멈춘다', () => {
+    const w = handedOver()
+    writeFileSync(w.box, JSON.stringify({ ...rawBox(w), workers: [{ dispatchId: 'ctx_1', dispatchStatus: 'dispatched', agentTerminalHandle: null }] }))
+    const back = giveBack(w)
+    assert.equal(back.status, 1)
+    assert.match(String(back.stdout), /^HANDOFF-REFUSED .*worker\(wt-b\)를 멈추지 못했다: dispatch ctx_1 가 살아 있는데\(dispatched\) 닫을 터미널이 없다/m)
+    assert.doesNotMatch(String(back.stdout), /HANDOFF-STOPPED|HANDOFF-SENT/)
+    assert.equal((items(w.b)[0].workers as Array<{ status: string }>)[0].status, 'working', '보드 worker 줄은 그대로다')
+    assert.equal(readRecords(w.b.repo).find((r) => r.role === 'send')?.state, 'preparing', '준비 표시는 남는다')
+  })
+
   test('워크트리는 깨끗하고 push 하지 않은 커밋만 있으면 진행 중 커밋 없이 그 커밋을 push 하고 되돌린다', () => {
     const w = handedOver()
     const done = spawnSync('git', ['commit', '-q', '--allow-empty', '-m', 'home work'], { cwd: w.wtB, env: w.b.env, encoding: 'utf8' })
