@@ -5,9 +5,11 @@
 //                  BATCH_MS 가 지나면 새로 띄우기를 멈춘다. 잠금 경쟁과 증원 간격은 기한 안에서 남은 시간을 기다렸다가 다시 시도한다.
 //                  띄운 실행은 모두 끝날 때까지 기다려 결과를 알린다.
 // 시도 기록        맥이 닫혀 시도하지 못해도 맨 앞 항목의 lastTry 를 고쳐 맥 공용 차례 등록부(lib/launch-turn.ts)에 이 저장소가 차례를 기다림을 알린다.
+// 인계 중인 기능    그 기능에 끝나지 않은 맥 사이 인계 기록(준비 표시 포함)이 있으면 띄우지 않고 LAUNCH-WAIT-HANDOFF 로 끝낸다(lib/handoff-hold.ts).
 // 30분 알림        LAUNCH-WAIT-LONG 둘째 줄에 막는 것(이 저장소의 앞 요청이나 마지막으로 뜨지 못한 이유)을 적는다.
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { handoffHold } from '../../lib/handoff-hold.ts'
 import { editLaunchWaits, launchClaimActive, launchWaits, nextLaunchWait, publishLaunchTurn, REPLAY_ID, WAIT_NOTICE_MS, type LaunchWait } from '../../lib/launch-queue.ts'
 import { TURN_BUSY_MS } from '../../lib/launch-turn.ts'
 import { describe, observe } from '../../lib/machine-capacity.ts'
@@ -164,6 +166,12 @@ export async function retryLaunchWaits(
           // 시도하지 못했어도 이 저장소가 차례를 기다리고 있음을 등록부에 남긴다
           await update(next.id, (entry) => { entry.lastTry = { at: clock(), reason: describe(observed), cause: 'closed' } })
           return
+        }
+        // 인계하려고 표시했거나 넘기는 중인 기능은 다시 띄우지 않는다. 결과를 한 번 알리고 대기 목록에서 뺀다
+        const hold = handoffHold(repo, { item: next.item, worktree: next.worktree })
+        if (hold) {
+          await settle(next, { kind: 'LAUNCH-WAIT-HANDOFF', text: `${hold.item} 은 인계 준비 중이라(${hold.handoff}) 다시 띄우지 않았다. 인계를 거둔 뒤 다시 띄운다` })
+          continue
         }
         const attempt = await launch(next, running)
         if (attempt === 'queued') {

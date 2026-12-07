@@ -8,6 +8,7 @@
 //   이어 맡기지 못하면 이유와 `orch worker continue --dispatch <id>` 를 DONE-SUSPECT 에 적는다. 전송 기록은 되돌린 직후에 남겨 다음 틱이 다시 보내지 않는다.
 // PR 을 열기 전에 온 완료 보고: 근거 없는 worker_done 인데 브랜치에 열린 PR 도, 띄운 뒤 머지된 PR 도 없으면 같은 워크트리의 worker 에게
 //   한 번 되돌리고 DONE-RETURNED 를 알린다(사용자 결정 2026-12-05). 같은 브랜치는 한 번만 되돌린다(state 의 returned: `branch:<브랜치>`).
+//   그 기능에 끝나지 않은 맥 사이 인계 기록(준비 표시 포함)이 있으면 되돌리지 않고 DONE-HANDOFF 를 한 번 알린다(lib/handoff-hold.ts).
 //   두 번째나 전송 실패는 DONE-SUSPECT 에 이유와 수동 명령을 적는다. 실패 보고, PR 없는 작업, 리뷰 worker, 사람이 머지하는 지시서는 되돌리지 않는다.
 // 리뷰 dispatch 는 띄우기 기록이 지워져도 영구 이력의 spec 으로 알아본다(lib/review.ts).
 // 다른 저장소의 dispatch: 한 Run 에 저장소마다 루프가 있으면 모든 루프가 같은 worker_done 을 읽는다. 이 저장소에 띄우기 기록이 없고
@@ -38,6 +39,7 @@ import { git, mainCheckout } from '../lib/git.ts'
 import { fire } from '../lib/events.ts'
 import { notifyRun } from '../lib/run-notice.ts'
 import { continueWorker, openPrOf } from '../lib/continue-worker.ts'
+import { handoffHold } from '../lib/handoff-hold.ts'
 import { dispatchRepo } from '../lib/main-guard.ts'
 import { assignsMergeToHuman, branchesOf } from '../lib/spec.ts'
 
@@ -231,7 +233,15 @@ export async function watchCompletions(repo: string, run: string, base: string, 
           // 지시서를 확인하지 못하면 기존 절차를 따른다.
         }
       }
-      if (shouldReturn && !seen.suspects.includes(dispatch) && !seen.returned?.includes(dispatch)) {
+      // 인계하려고 표시했거나 넘기는 중인 기능의 worker 는 되돌리지 않는다(lib/handoff-hold.ts). 알림은 한 번만 보낸다
+      const hold = shouldReturn && !seen.suspects.includes(dispatch) && !seen.returned?.includes(dispatch)
+        ? handoffHold(repo, { worktree: launch?.worktree, dispatch, branch: launch?.branch ?? (typeof pr?.branch === 'string' ? pr.branch : null) }) : null
+      if (hold) {
+        const sent = notifyRun(run, 'DONE-HANDOFF', `${dispatch} ${hold.item} 은 인계 준비 중이라(${hold.handoff}) 되돌리지 않았다. 인계를 거두려면 orch board handoff ${hold.item} --prepare --cancel 뒤 orch worker continue --dispatch ${dispatch}`)
+        if (!sent.ok) throw new Error(`NOTICE-FAIL DONE-HANDOFF ${sent.error}`)
+        seen.suspects.push(dispatch)
+        notice = ''
+      } else if (shouldReturn && !seen.suspects.includes(dispatch) && !seen.returned?.includes(dispatch)) {
         const exclude = (seen.returned ?? []).flatMap(key => /^pr:(\d+)$/.exec(key)?.[1] ?? []).map(Number)
         const excludeBranches = (seen.returned ?? []).flatMap(key => /^branch:(.+)$/.exec(key)?.[1] ?? [])
         // PR 을 열지 않는 지시서(허락 줄의 `PR 은 열지 않는다`)는 보고 형식만 틀려도 근거 없는 완료가 된다. PR 을 열라는 글로 되돌리지 않는다
