@@ -3,7 +3,7 @@
 //   설정 issues.enabled true, 낱말 목록 한 줄(secret-word), self 가 있는 머신 정책.
 
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { claimFixture, type ClaimFixture } from './claims-fake-gh.ts'
@@ -80,3 +80,8 @@ export function orch(f: ClaimFixture, script: string, args: string[], env: NodeJ
 export const boardIssue = (f: ClaimFixture, ...args: string[]) => orch(f, 'board/board-issue.ts', [...args, '--repo', f.repo])
 
 export const creates = (f: ClaimFixture): string[] => ghState(f).calls.filter((call) => call.includes(' issue create '))
+
+// 설정을 켠 뒤 올린 항목처럼 기존 항목 목록을 비워 둔다
+export function emptyBaseline(f: ClaimFixture): void {
+  writeFileSync(join(f.repo, '.orch', 'state', 'issues.json'), JSON.stringify({ baseline: { [realpathSync(f.repo)]: [] }, items: {} }))
+}

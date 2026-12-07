@@ -20,6 +20,8 @@ import { workerPathWithOrch } from './fixtures/worker-orch.ts'
 import { scriptServer } from './fixtures/script-server.ts'
 import { FAKE_CODEX_HOOKS_BODY } from './fixtures/fake-codex-hooks.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+import { claimMarker, ME, PEER } from './claims-fake-gh.ts'
+import { boardItems, creates, issueFixture, patchGh, type IssueFixture } from './issues-fixture.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/worker/launch-worker.ts', import.meta.url))
 const FUNCTION_RUNNER = fileURLToPath(new URL('./fixtures/launch-worker-run.ts', import.meta.url))
@@ -3678,5 +3680,74 @@ describe('grokRules', () => {
     mkdirSync(home)
     writeFileSync(join(home, 'config.toml'), '[paths]\nextra_rule_dirs = ["~/.agents"]\n')
     assert.deepEqual(grokRules(worktree, home), { line: '', warning: null })
+  })
+})
+
+describe('기능 이슈(docs/features/issue-tracking)', () => {
+  let f: IssueFixture
+  let wt: string
+
+  // 이슈 fixture 의 저장소에서 띄운다. 대역 gh, 머신 정책, 낱말 목록은 fixture 값을 쓰고 Orca 는 이 파일의 가짜다
+  beforeEach(() => {
+    f = issueFixture()
+    const git = (...args: string[]) => assert.equal(spawnSync('git', args, { env }).status, 0, args.join(' '))
+    git('-C', f.repo, 'commit', '-q', '--allow-empty', '-m', 'init')
+    wt = join(tmp, 'issuewt')
+    const make = join(tmp, 'make-issue-worktree.sh')
+    writeFileSync(make, `echo "make $*" >> "$FAKE_LOG"\ngit -C ${f.repo} worktree add -q -b feature/issue ${wt} >/dev/null 2>&1 || exit 1\necho ${wt}\n`)
+    for (const key of ['GH', 'FAKE_GH_STATE', 'ORCH_MULTI_MAC_POLICY', 'ORCH_PRIVATE_WORDS', 'ORCH_GH_CACHE']) env[key] = f.env[key]
+    env.MAKE_WORKTREE = make
+    env.FAKE_WT_DEFAULT = `${wt}`
+    env.GIT_CEILING_DIRECTORIES = tmp + delimiter + f.root
+    // 설정을 켠 뒤 올린 항목이라 기존 항목 목록은 비어 있다
+    mkdirSync(join(f.repo, '.orch', 'state'), { recursive: true })
+    writeFileSync(join(f.repo, '.orch', 'state', 'issues.json'), JSON.stringify({ baseline: { [realpathSync(f.repo)]: [] }, items: {} }))
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+  })
+  afterEach(() => rmSync(f.root, { recursive: true, force: true }))
+
+  function issueSpec(head = ''): void {
+    writeFileSync(spec, `# 기능 A 설계\n\n보드 항목 id: feat-a\n${head}허락: push 와 draft PR 생성은 사용자가 허락했다.\n\n## 할 일\n\n루프를 쓴다(스펙: docs/features/a/spec.md)\n`)
+  }
+  const launchIssue = () => launch(['--repo', f.repo, '--name', 'issue', '--', ...CLAUDE])
+  const startSpec = () => lines('orca orchestration worker-start').join('\n')
+
+  test('설계부터 시작하는 첫 worker 의 지시서 줄에 이슈 안내가 있고 이슈는 worker 시작 전에 만들어져 보드에 연결된다', () => {
+    issueSpec()
+    const r = launchIssue()
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stdout, /^ISSUE-CREATED feat-a https:\/\/github\.com\/jon890\/fos-skills\/issues\/1$/m)
+    assert.match(startSpec(), /이슈: https:\/\/github\.com\/jon890\/fos-skills\/issues\/1\. PR 본문에 이 줄을 그대로 두고/)
+    assert.equal(boardItems(f).find((row) => row.id === 'feat-a')?.issue, 'https://github.com/jon890/fos-skills/issues/1')
+  })
+
+  test('지시서의 이슈 줄이 가리키는 이슈를 다른 쪽이 맡았으면 worker 를 시작하지 않는다', () => {
+    patchGh(f, { issues: { 'jon890/fos-skills#7': { title: '있던 이슈', comments: [{ id: 1, ...claimMarker('jon890', PEER) }], assignees: [], state: 'open' } } })
+    issueSpec('이슈: 7\n')
+    const r = launchIssue()
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stdout, /^CLAIM-REFUSED feat-a 이미 맡은 쪽이 있다/m)
+    assert.equal(startSpec(), '')
+    assert.equal(creates(f).length, 0)
+  })
+
+  test('닫힌 이슈를 적은 이슈 줄은 띄우기를 멈춘다', () => {
+    patchGh(f, { issues: { 'jon890/fos-skills#7': { title: '닫힌 이슈', comments: [], assignees: [], state: 'closed' } } })
+    issueSpec('이슈: 7\n')
+    const r = launchIssue()
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stdout, /ISSUE-ATTACH-REFUSED feat-a: .*닫혀 있다/)
+    assert.equal(startSpec(), '')
+  })
+
+  test('이미 이슈가 있는 항목에 뒤 단계 worker 를 띄우면 지시서 줄에 그 이슈 안내가 들어간다', () => {
+    const url = 'https://github.com/jon890/fos-skills/issues/7'
+    patchGh(f, { issues: { 'jon890/fos-skills#7': { title: '이슈', comments: [{ id: 1, ...claimMarker('jon890', ME) }], assignees: [], state: 'open' } } })
+    writeFileSync(f.board, JSON.stringify({ items: [{ ...boardItems(f)[0], issue: url }] }))
+    issueSpec()
+    const r = launchIssue()
+    assert.equal(r.code, 0, both(r))
+    assert.match(startSpec(), /이슈: https:\/\/github\.com\/jon890\/fos-skills\/issues\/7\./)
+    assert.equal(creates(f).length, 0)
   })
 })

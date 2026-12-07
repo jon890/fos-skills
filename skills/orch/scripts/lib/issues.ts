@@ -24,7 +24,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isFeatureItem } from '../core/feature-stages.ts'
-import { closeDecision, issueBody, issueRef, issueToken, leakText, mergedComment, repoAllowed, specGoal, specTitle, specUrl, type Skip } from '../core/issue-text.ts'
+import { closeDecision, issueBody, issueRef, issueToken, leakText, mergedComment, repoAllowed, specGoal, specIssueLine, specTitle, specUrl, type Skip } from '../core/issue-text.ts'
 import { BOARD_BIN, boardPath } from './board-file.ts'
 import { readBoard } from './board.ts'
 import { claimIssue, claimText, currentLogin, parseIssueUrl, readClaims, sameSide, syncClaim, type ClaimContext } from './claims.ts'
@@ -39,6 +39,7 @@ import { pathOf } from './paths.ts'
 import { readPrivateWords, textFindings } from './private-words.ts'
 import { NO_LIMIT_MS, run, scriptCommand } from './proc.ts'
 import { linkRequestIssue, requestOfItem } from './requests.ts'
+import { boardIdOf, featureFolderOf } from './spec.ts'
 
 export type IssueState = 'creating' | 'prepared' | 'linked' | 'skipped' | 'closed' | 'handed-off'
 export type Reason = Skip & { text: string; retry?: 'spec' | 'words' | 'never' }
@@ -502,9 +503,23 @@ function attachLocked(repo: string, input: AttachInput): Outcome {
 
 export type Prepared = { ok: boolean; lines: string[]; issue: string | null; key: string | null }
 
+export type LaunchInput = { item: string | null; featureRepo: string; folder: string | null; ref: string | null }
+
+// 띄우는 지시서에서 이슈 준비의 입력을 읽는다. 기능 폴더는 확인한 스펙으로 시작하는 루프(`루프를 쓴다(스펙: <경로>)`)일 때만 있다
+export function launchIssueInput(repo: string, text: string): LaunchInput {
+  const featureRepo = mainCheckout(repo)
+  return { item: boardIdOf(text)?.id ?? null, featureRepo, folder: featureFolderOf(text, featureRepo), ref: specIssueLine(text) }
+}
+
 // worker 시작 전. 지시서 머리의 이슈 줄이 있으면 붙이고, 없으면 만든다. 보드에는 적지 않는다(설계 "띄우기의 순서")
-export async function prepareIssue(repo: string, input: { item: string | null; featureRepo: string; folder: string | null; ref: string | null }): Promise<Prepared> {
+export async function prepareIssue(repo: string, input: LaunchInput): Promise<Prepared> {
   if (!input.folder && !input.ref) return { ok: true, lines: [], issue: null, key: null }
+  // 지시서가 항목 id 를 정하지 않았으면 같은 기능 폴더의 열린 항목을 찾는다. 설정을 켜기 전부터 있던 항목을 새 항목으로 보지 않게 한다
+  if (!input.item && input.folder) {
+    const read = readBoardItems(repo)
+    const found = read.ok ? findFeatureItem(repo, read.items.filter((row) => !['done', 'decide'].includes(String(row.status))), { feature: { repo: repoKey(input.featureRepo), folder: input.folder.replace(/\/+$/, '') } } as IssueRecord) : undefined
+    if (found && typeof found.id === 'string') input = { ...input, item: found.id }
+  }
   const key = input.item ?? (input.folder ? featureKey(input.featureRepo, input.folder) : null)
   if (!key) return { ok: true, lines: [], issue: null, key: null }
   if (input.item) {

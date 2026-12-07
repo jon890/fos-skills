@@ -1,0 +1,102 @@
+// 띄우기의 이슈 준비와 연결(lib/issues.ts 의 launchIssueInput, prepareIssue, linkPreparedIssue)을 대역 gh 로 본다.
+// 띄우기 main 을 통째로 돌리는 사례는 launch-worker.spec.ts 의 "기능 이슈" 가 본다. 스펙: docs/features/issue-tracking/spec.md REQ1, REQ8
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { launchIssueInput, linkPreparedIssue, prepareIssue, type LaunchInput } from '../scripts/lib/issues.ts'
+import { claimMarker, PEER } from './claims-fake-gh.ts'
+import { boardItems, creates, emptyBaseline, FOLDER, ghState, issueFixture, issueRecords, SLUG, type IssueFixture } from './issues-fixture.ts'
+
+const URL1 = `https://github.com/${SLUG}/issues/1`
+const URL7 = `https://github.com/${SLUG}/issues/7`
+
+async function inEnv<T>(f: IssueFixture, fn: () => Promise<T>): Promise<T> {
+  const saved = { ...process.env }
+  Object.assign(process.env, f.env)
+  try {
+    return await fn()
+  } finally {
+    process.env = saved
+  }
+}
+
+const input = (f: IssueFixture, extra: Partial<LaunchInput> = {}): LaunchInput => ({ item: 'feat-a', featureRepo: f.repo, folder: FOLDER, ref: null, ...extra })
+
+test('지시서에서 보드 항목 id, 기능 폴더, 이슈 줄을 읽는다', () => {
+  const f = issueFixture()
+  const text = `# 일\n\n보드 항목 id: feat-a\n이슈: 7\n\n## 할 일\n\n루프를 쓴다(스펙: ${FOLDER}/spec.md)\n`
+  const read = launchIssueInput(f.repo, text)
+  assert.equal(read.item, 'feat-a')
+  assert.equal(read.folder, FOLDER)
+  assert.equal(read.ref, '7')
+  assert.equal(launchIssueInput(f.repo, '# 일\n\n## 할 일\n\n루프를 쓴다(스펙: 새로 쓴다)\n').folder, null)
+})
+
+test('worker 시작 전 준비는 이슈를 만들고 맡되 보드에 적지 않고, 연결 뒤에 보드 칸을 채운다', async () => {
+  const f = issueFixture()
+  emptyBaseline(f)
+  const prepared = await inEnv(f, () => prepareIssue(f.repo, input(f)))
+  assert.equal(prepared.ok, true, prepared.lines.join('\n'))
+  assert.equal(prepared.issue, URL1)
+  assert.equal(issueRecords(f).items['feat-a'].state, 'prepared')
+  assert.equal(boardItems(f)[0].issue, undefined)
+  assert.match(ghState(f).issues[`${SLUG}#1`].comments[0].body, /"kind":"claim"/)
+  await inEnv(f, () => linkPreparedIssue(f.repo, 'feat-a', prepared.key))
+  assert.equal(boardItems(f)[0].issue, URL1)
+  assert.equal(issueRecords(f).items['feat-a'].state, 'linked')
+})
+
+test('같은 지시서로 다시 준비하면 새 이슈를 만들지 않고 그 이슈를 다시 쓴다', async () => {
+  const f = issueFixture()
+  emptyBaseline(f)
+  await inEnv(f, () => prepareIssue(f.repo, input(f)))
+  const again = await inEnv(f, () => prepareIssue(f.repo, input(f)))
+  assert.equal(again.issue, URL1)
+  assert.equal(creates(f).length, 1)
+})
+
+test('지시서의 이슈 줄로 붙이면 새 이슈를 만들지 않고 맡음 댓글을 단다', async () => {
+  const f = issueFixture({ gh: { issues: { [`${SLUG}#7`]: { title: '있던 이슈', comments: [], assignees: [], state: 'open' } } } })
+  const prepared = await inEnv(f, () => prepareIssue(f.repo, input(f, { ref: '7' })))
+  assert.equal(prepared.ok, true, prepared.lines.join('\n'))
+  assert.equal(prepared.issue, URL7)
+  assert.equal(creates(f).length, 0)
+  assert.equal(ghState(f).issues[`${SLUG}#7`].comments.length, 1)
+})
+
+test('지시서의 이슈 줄을 다른 쪽이 맡았으면 준비가 거절되고 보드는 그대로다', async () => {
+  const f = issueFixture({ gh: { issues: { [`${SLUG}#7`]: { title: '있던 이슈', comments: [{ id: 1, ...claimMarker('jon890', PEER) }], assignees: [], state: 'open' } } } })
+  const prepared = await inEnv(f, () => prepareIssue(f.repo, input(f, { ref: '7' })))
+  assert.equal(prepared.ok, false)
+  assert.ok(prepared.lines.some((line) => line.startsWith('CLAIM-REFUSED feat-a ')), prepared.lines.join('\n'))
+  assert.equal(boardItems(f)[0].issue, undefined)
+})
+
+test('다른 저장소의 이슈를 적은 이슈 줄은 준비가 거절된다', async () => {
+  const f = issueFixture()
+  const prepared = await inEnv(f, () => prepareIssue(f.repo, input(f, { ref: 'https://github.com/other/repo/issues/3' })))
+  assert.equal(prepared.ok, false)
+  assert.match(prepared.lines.join('\n'), /ISSUE-ATTACH-REFUSED feat-a: 이슈 저장소\(other\/repo\)/)
+})
+
+test('스펙이 기본 브랜치에 아직 없으면 띄울 때 만들지 않고 기록도 남기지 않는다', async () => {
+  const f = issueFixture({ spec: null })
+  const prepared = await inEnv(f, () => prepareIssue(f.repo, input(f)))
+  assert.equal(prepared.ok, true)
+  assert.equal(prepared.issue, null)
+  assert.deepEqual(issueRecords(f).items, {})
+  assert.equal(creates(f).length, 0)
+})
+
+test('지시서가 항목 id 를 정하지 않으면 같은 기능 폴더의 열린 항목으로 보고 설정 전 항목에는 만들지 않는다', async () => {
+  const f = issueFixture()
+  const prepared = await inEnv(f, () => prepareIssue(f.repo, input(f, { item: null })))
+  assert.ok(prepared.lines.some((line) => line.startsWith('ISSUE-BASELINE ')), prepared.lines.join('\n'))
+  assert.equal(prepared.issue, null)
+  assert.equal(creates(f).length, 0)
+})
+
+test('설정을 켠 직후 첫 띄우기에서도 새 항목에 이슈가 생긴다', async () => {
+  const f = issueFixture({ items: [] })
+  const prepared = await inEnv(f, () => prepareIssue(f.repo, input(f, { item: 'feat-new' })))
+  assert.equal(prepared.issue, URL1)
+})
