@@ -49,7 +49,9 @@
 
 2026-12-07에 Grok Build 1.0.104로 확인했다. `grok usage --help`는 세션 ID를 생략하면 요금제 한도를 조회하고, `--json`을 주면 JSON으로 출력한다고 안내한다. `grok usage --json`은 기본 상태와 별도 소켓의 백그라운드 서비스 실행 중 모두 종료 코드 1과 `Run /usage inside grok instead` 안내를 반환했다. 대화형 `/usage`에서는 모델 호출 없이 주간 한도 사용률 100%와 `Resets: December 8, 10:01` 표시를 확인했다. [Grok Build 공식 문서](https://docs.grok.com/build/overview)
 
-둘째 PR은 먼저 worker가 실제로 사용할 로컬 Grok 실행 환경에서 `grok usage --json`이 성공하는 조건과 응답을 확보한다. 계정 내용과 실측 수치를 제거한 예시를 테스트에 두고, 사용률 또는 소진 표시와 초기화 시각을 응답 의미에 맞춰 `LimitWindow`로 변환한다. 위 실측으로 확인하지 못한 JSON 키나 시간 단위는 응답을 확보한 뒤 정한다. `/usage` 화면은 사람이 재확인할 때 쓴다. 콘솔에 보이는 현지 시각이나 세션 토큰 사용량으로 시작 전 한도를 추정하면 다른 결과가 나올 수 있다.
+Grok CLI 2.0.6 통합판의 공개 실측에는 `status: "ok"`, `period: "weekly"`, 백분율 숫자 `usedPercent`, 시간대가 있는 `resetsAt`이 나왔다. 판독기는 확인된 성공 응답의 기간과 사용률을 `LimitWindow`의 `label`과 `used`로 옮기고, 초기화 시각을 epoch 밀리초로 바꾼다. 필요한 값이 빠졌거나 유효하지 않으면 미확인으로 처리한다. [통합판 성공 응답](https://github.com/stablyai/orca/issues/54210#issuecomment-7324780551)
+
+둘째 PR은 worker가 사용할 실제 실행 환경에서 `grok usage --json`의 성공을 재현한다. 계정 내용과 실측 수치를 제거한 응답 예시를 테스트에 둔다. `/usage` 화면은 사람이 재확인할 때 쓴다. 콘솔에 보이는 현지 시각이나 세션 토큰 사용량으로 시작 전 한도를 추정하면 다른 결과가 나올 수 있다.
 
 ## 실패와 일관성
 
