@@ -9,13 +9,15 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { judgeClaims, parseMarker } from '../scripts/lib/claims.ts'
-import { formatMessage, parseMessage, readRecords, remoteSender, summaryProblem } from '../scripts/lib/handoff-records.ts'
+import { formatAddress, formatMessage, formatReturnFailed, parseAddress, parseMessage, parseReturnFailed, readRecords, remoteSender, summaryProblem } from '../scripts/lib/handoff-records.ts'
 import { claimMarker, fakeGhState, git, ISSUE, KEY } from './claims-fake-gh.ts'
 import { POLICY } from './fixtures/multi-mac.ts'
 
 const FAKE_GH = fileURLToPath(new URL('./claims-fake-gh.ts', import.meta.url))
 const FAKE_ORCA = fileURLToPath(new URL('./handoff-fake-orca.ts', import.meta.url))
 const SCRIPT = fileURLToPath(new URL('../scripts/board/board-handoff.ts', import.meta.url))
+const ADDRESS_DRIVER = fileURLToPath(new URL('./address-notice-driver.ts', import.meta.url))
+const BOARD = fileURLToPath(new URL('../../../extensions/work-board/bin/board.ts', import.meta.url))
 // coordinator 는 실제처럼 터미널 handle, device 는 Orca 가 다른 맥 메시지의 보낸 쪽 뒤에 붙이는 장치 이름이다
 const A = { id: 'env-a', name: '개인 맥', environment: 'mac-a', coordinator: 'term_aaaa', device: 'DEVICE-A' }
 const B = { id: 'env-b', name: '회사 맥', environment: 'mac-b', coordinator: 'term_bbbb', device: 'DEVICE-B' }
@@ -61,6 +63,8 @@ function world(): World {
       ORCH_MULTI_MAC_POLICY: policy, ORCH_OUTPUT: 'short', ORCH_PRIVATE_WORDS: join(root, 'words.txt'), GIT_SSH_COMMAND: ssh,
       // 넘김 장부는 머신 폴더에 쓴다. 맥마다 따로 둔다
       ORCH_MACHINE_DIR: join(root, `${name}-machine`),
+      // 이 PC 의 실제 머신 설정을 읽지 않게 한다. 사람 없는 인스턴스 테스트만 이 파일을 쓴다
+      ORCH_MACHINE_CONFIG: join(root, `${name}-machine-config.json`),
       GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com',
     }
     for (const key of ['ORCA_TERMINAL_HANDLE', 'BOARD_BIN', 'ORCH_DIR', 'FAKE_GH_LOGIN', 'FAKE_ORCA_FAIL', 'GIT_DIR']) delete env[key]
@@ -400,7 +404,264 @@ describe('분배에 쓰는 인계 확장', () => {
   })
 })
 
+// 두 맥이 서로를 환경과 장치 이름으로 알아보게 머신 정책을 바꾼다(match: "environment")
+function byEnvironment(w: World): void {
+  const policy = (self: typeof A, peer: typeof A) => ({
+    version: 1, role: 'personal', owner: 'jon890', self: { id: self.id, name: self.name },
+    peers: [{ id: peer.id, names: [peer.environment], addresses: [], devices: [peer.device] }],
+    repos: [{ repo: 'jon890/fos-skills', peer: peer.id, match: 'environment' }],
+  })
+  writeFileSync(w.a.env.ORCH_MULTI_MAC_POLICY!, JSON.stringify(policy(A, B)))
+  writeFileSync(w.b.env.ORCH_MULTI_MAC_POLICY!, JSON.stringify(policy(B, A)))
+}
+
+const rawBox = (w: World) => JSON.parse(readFileSync(w.box, 'utf8')) as { next: number; messages: Array<{ id: string; to: string; target?: string; subject: string; body: string }>; workers?: unknown[]; closed?: string[] }
+const peerConfig = (mac: Mac) => JSON.parse(readFileSync(join(mac.repo, '.orch', 'peer-boundary.json'), 'utf8')) as { peers?: Array<{ id: string; coordinator: string }>; peer?: { coordinator: string } }
+const orcaSend = (mac: Mac, on: string, to: string, text: { subject: string; body: string }, extra: NodeJS.ProcessEnv = {}) =>
+  spawnSync(mac.env.ORCA!, ['orchestration', 'send', '--on', on, '--to', to, '--subject', text.subject, '--body', text.body, '--json'], { env: { ...mac.env, ...extra }, encoding: 'utf8' })
+const notifyAddress = (mac: Mac, terminal: string, extra: NodeJS.ProcessEnv = {}) =>
+  spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', ADDRESS_DRIVER, mac.repo, terminal], { cwd: mac.repo, env: { ...mac.env, ...extra }, encoding: 'utf8' })
+
+describe('환경으로 알아보는 상대와 주소 변경', () => {
+  test('세션이 다시 떠 터미널이 바뀐 상대의 인계와 회신을 장치 이름으로 알아보고 받는다', () => {
+    const w = world()
+    byEnvironment(w)
+    ok(send(w, { FAKE_ORCA_SELF: 'term_a_new' }))
+    const received = syncB(w, { FAKE_ORCA_SELF: 'term_b_new' })
+    ok(received)
+    assert.match(String(received.stdout), /^HANDOFF-RECEIVED issue-7 /m, '등록한 주소와 다른 터미널에서 온 요청도 장치가 맞으면 받는다')
+    const done = syncA(w)
+    assert.match(String(done.stdout), /^HANDOFF-DONE feat-a /m, '기록에 적힌 주소와 다른 터미널의 회신도 받는다')
+  })
+
+  test('장치 이름이 머신 정책의 devices 에 없는 메시지는 처리하지 않는다', () => {
+    const w = world()
+    byEnvironment(w)
+    ok(send(w, { FAKE_ORCA_DEVICE: 'OTHER-DEVICE' }))
+    const skipped = syncB(w)
+    ok(skipped)
+    assert.match(String(skipped.stdout), /^HANDOFF-SKIP msg_1 보낸 쪽\(term_aaaa on OTHER-DEVICE\)이 이 저장소에 등록한 상대 코디네이터가 아니다$/m)
+    assert.equal(items(w.b).length, 0)
+  })
+
+  test('doctor 는 환경으로 알아보는 상대가 있는 저장소의 받은편지함에서 등록되지 않은 장치 이름을 알린다', () => {
+    const doctor = fileURLToPath(new URL('../scripts/doctor/orch-doctor.ts', import.meta.url))
+    const lines = (mac: Mac) => {
+      const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e',
+        `import { peerDeviceLines } from ${JSON.stringify(doctor)}\nfor (const line of peerDeviceLines(${JSON.stringify(mac.repo)}, 'run_b')) console.log(line)`], { cwd: mac.repo, env: mac.env, encoding: 'utf8' })
+      assert.equal(done.status, 0, done.stderr)
+      return done.stdout.trim().split('\n').filter(Boolean)
+    }
+    const w = world()
+    ok(send(w, { FAKE_ORCA_DEVICE: 'OTHER-DEVICE' }))
+    assert.deepEqual(lines(w.b), [], '터미널 주소로만 대조하는 저장소는 받은편지함을 보지 않는다')
+    byEnvironment(w)
+    assert.equal(lines(w.b)[0], 'PEER-DEVICE-UNKNOWN OTHER-DEVICE')
+    const known = world()
+    byEnvironment(known)
+    ok(send(known))
+    assert.deepEqual(lines(known.b), [], '등록한 장치의 메시지는 알리지 않는다')
+  })
+
+  test('주소 변경 메시지는 저장소 경계 설정과 끝나지 않은 인계 기록의 주소만 바꾸고 머신 정책은 그대로 둔다', () => {
+    const w = world()
+    byEnvironment(w)
+    ok(send(w))
+    const policyBefore = readFileSync(w.a.env.ORCH_MULTI_MAC_POLICY!, 'utf8')
+    // 받는 쪽(B) 코디네이터가 다시 떠 새 터미널을 알린다
+    ok(orcaSend(w.b, A.environment, A.coordinator, formatAddress({ from: B.id, to: A.id, coordinator: 'term_b_new' }), { FAKE_ORCA_SELF: 'term_b_new' }))
+    const changed = syncA(w)
+    ok(changed)
+    assert.match(String(changed.stdout), /^HANDOFF-ADDRESS env-b term_bbbb term_b_new$/m)
+    assert.equal(peerConfig(w.a).peers?.[0].coordinator, 'term_b_new', '저장소 경계 설정의 주소가 바뀐다')
+    assert.equal(readFileSync(w.a.env.ORCH_MULTI_MAC_POLICY!, 'utf8'), policyBefore, '머신 정책은 바뀌지 않는다')
+    assert.equal(readRecords(w.a.repo)[0].peer.coordinator, 'term_b_new', '끝나지 않은 인계 기록의 주소도 바뀐다')
+    // 회신이 없어 같은 인계를 다시 보내면 새 주소로 간다
+    ok(send(w))
+    assert.equal(rawBox(w).messages.at(-1)!.target, 'term_b_new')
+    ok(syncB(w, { FAKE_ORCA_SELF: 'term_b_new' }))
+    assert.match(String(syncA(w).stdout), /^HANDOFF-DONE feat-a /m, '새 주소의 상대가 보낸 회신으로 인계가 끝난다')
+    // 같은 주소 변경을 다시 받아도 바뀌는 것이 없다
+    ok(orcaSend(w.b, A.environment, A.coordinator, formatAddress({ from: B.id, to: A.id, coordinator: 'term_b_new' }), { FAKE_ORCA_SELF: 'term_b_new' }))
+    assert.doesNotMatch(String(syncA(w).stdout), /HANDOFF-ADDRESS/)
+  })
+
+  test('터미널 주소로 등록한 상대(coordinators 규칙)의 주소 변경 메시지는 받지 않는다', () => {
+    const w = world()
+    ok(orcaSend(w.b, A.environment, A.coordinator, formatAddress({ from: B.id, to: A.id, coordinator: 'term_b_new' })))
+    const skipped = syncA(w)
+    ok(skipped)
+    assert.match(String(skipped.stdout), /^HANDOFF-SKIP msg_1 .*환경으로 알아보는 상대.*가 아니라 주소를 바꾸지 않는다$/m)
+    assert.equal(peerConfig(w.a).peer?.coordinator, B.coordinator)
+  })
+
+  test('코디네이터 터미널이 바뀌면 넘긴 쪽과 받은 쪽 모두 진행 중인 기능의 상대에게 한 번만 알린다', () => {
+    const w = world()
+    byEnvironment(w)
+    ok(send(w))
+    ok(syncB(w))
+    // 받은 쪽(홈서버 자리)이 다시 떴다. 받은 기능의 이슈가 열려 있어 넘긴 맥에 알린다
+    const fromB = notifyAddress(w.b, 'term_b_new', { FAKE_ORCA_SELF: 'term_b_new' })
+    ok(fromB)
+    assert.equal(String(fromB.stdout).trim(), 'ADDRESS-NOTICE env-a term_b_new')
+    assert.equal(String(notifyAddress(w.b, 'term_b_new').stdout), '', '같은 터미널로는 다시 보내지 않는다')
+    // 넘긴 쪽도 넘김 장부에 끝나지 않은 줄이 있어 받은 쪽에 알린다
+    const fromA = notifyAddress(w.a, 'term_a_new', { FAKE_ORCA_SELF: 'term_a_new' })
+    assert.equal(String(fromA.stdout).trim(), 'ADDRESS-NOTICE env-b term_a_new')
+    const subjects = rawBox(w).messages.map((m) => m.subject)
+    assert.deepEqual(subjects.filter((x) => x.startsWith('[orch 주소 변경]')), ['[orch 주소 변경] env-b', '[orch 주소 변경] env-a'])
+    ok(syncA(w))
+    ok(syncB(w))
+    assert.equal(peerConfig(w.a).peers?.[0].coordinator, 'term_b_new')
+    assert.equal(peerConfig(w.b).peers?.[0].coordinator, 'term_a_new')
+  })
+
+  test('주소 변경을 보내지 못한 상대는 기억해 두고 다음에 다시 보내며, 진행 중인 기능이 없으면 보내지 않는다', () => {
+    const w = world()
+    byEnvironment(w)
+    assert.equal(String(notifyAddress(w.b, 'term_b_new').stdout), '', '받은 기능이 없으면 알릴 상대가 없다')
+    ok(send(w))
+    ok(syncB(w))
+    const failed = notifyAddress(w.b, 'term_b_2', { FAKE_ORCA_FAIL: '1' })
+    assert.match(String(failed.stdout), /^ADDRESS-NOTICE-FAIL env-a /m)
+    const retried = notifyAddress(w.b, 'term_b_2')
+    assert.equal(String(retried.stdout).trim(), 'ADDRESS-NOTICE env-a term_b_2')
+    const closed = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', ADDRESS_DRIVER, w.b.repo, 'term_b_3', 'closed'], { cwd: w.b.repo, env: w.b.env, encoding: 'utf8' })
+    assert.equal(String(closed.stdout), '', '받은 기능의 이슈가 닫혔으면 알리지 않는다')
+  })
+})
+
+describe('넘겨받은 기능을 원래 맥으로 되돌린다', () => {
+  // A 가 B 로 넘기고 양쪽이 받기를 마친 뒤, B 에 그 브랜치의 워크트리와 일하는 worker 를 둔다. B 는 사람 없는 인스턴스다
+  function handedOver(): World & { wtB: string } {
+    const w = world()
+    ok(send(w))
+    ok(syncB(w))
+    ok(syncA(w))
+    const wtB = join(w.root, 'wt-b')
+    const run = (cwd: string, ...args: string[]) => {
+      const done = spawnSync('git', args, { cwd, env: w.b.env, encoding: 'utf8' })
+      assert.equal(done.status, 0, done.stderr)
+    }
+    run(w.b.repo, 'fetch', '-q', 'origin', 'feat/x')
+    run(w.b.repo, 'worktree', 'add', '-q', '-b', 'feat/x', wtB, 'FETCH_HEAD')
+    const added = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', BOARD, 'worker-add', 'issue-7', 'impl', '--worktree', 'wt-b', '--branch', 'feat/x', '--dispatch', 'ctx_1', '--file', w.b.board], { env: w.b.env, encoding: 'utf8' })
+    assert.equal(added.status, 0, added.stderr)
+    const raw = rawBox(w)
+    writeFileSync(w.box, JSON.stringify({ ...raw, workers: [{ dispatchId: 'ctx_1', dispatchStatus: 'running', agentTerminalHandle: 'term_worker' }] }))
+    writeFileSync(w.b.env.ORCH_MACHINE_CONFIG!, JSON.stringify({ machine: { unattended: true } }))
+    return { ...w, wtB }
+  }
+  const giveBack = (w: World, ...args: string[]) => handoff(w.b, 'issue-7', '--return', ...args)
+  const remoteLog = (w: World) => spawnSync('git', ['log', '-1', '--format=%s', 'FETCH_HEAD'], { cwd: (spawnSync('git', ['fetch', '-q', 'origin', 'feat/x'], { cwd: w.a.repo, env: w.a.env }), w.a.repo), env: w.a.env, encoding: 'utf8' }).stdout.trim()
+  const ledger = (mac: Mac) => JSON.parse(readFileSync(join(mac.env.ORCH_MACHINE_DIR!, 'distribute', 'ledger.json'), 'utf8')).rows as Array<{ endReason?: string }>
+
+  test('worker 를 멈추고 하던 변경을 진행 중 커밋으로 push 한 뒤 넘긴 맥으로 보내고, 넘긴 맥은 되돌아온 기능으로 적는다', () => {
+    const w = handedOver()
+    writeFileSync(join(w.wtB, 'half.txt'), '하던 일\n')
+    const back = giveBack(w, '--question', '캐시 만료 시간을 얼마로 둘지 정해야 한다')
+    ok(back)
+    const out = String(back.stdout)
+    assert.match(out, /^HANDOFF-STOPPED issue-7 wt-b$/m)
+    assert.match(out, /^HANDOFF-WIP issue-7 [0-9a-f]+$/m)
+    assert.match(out, /^HANDOFF-SENT issue-7 ho-\S+ mac-a$/m)
+    assert.deepEqual(rawBox(w).closed, ['term_worker'], 'worker 터미널을 닫는다')
+    const row = (items(w.b)[0].workers as Array<{ status: string }>)[0]
+    assert.equal(row.status, 'done', '보드 worker 줄을 끝난 상태로 바꾼다')
+    assert.equal(remoteLog(w), 'wip: issue-7 원래 맥으로 되돌림', '진행 중 커밋이 GitHub 브랜치에 있다')
+    const request = rawBox(w).messages.at(-1)!
+    assert.equal(request.to, A.environment)
+    assert.match(request.body, /---\n사용자 결정이 필요해 되돌린다\. 캐시 만료 시간을 얼마로 둘지 정해야 한다$/)
+
+    const received = syncA(w)
+    ok(received)
+    assert.match(String(received.stdout), /^HANDOFF-RECEIVED issue-7 /m)
+    assert.equal(readRecords(w.a.repo).find((r) => r.role === 'receive')?.returned, true, '넘긴 맥의 받은 기록에 되돌아왔다고 적는다')
+    assert.equal(ledger(w.a)[0].endReason, 'returned', '넘김 장부의 줄을 끝내 상한에서 뺀다')
+    assert.match(String(syncB(w).stdout), /^HANDOFF-DONE issue-7 /m)
+  })
+
+  test('질문 요지가 요약 검사에 걸리면 고정 문장으로 바꿔 보낸다', () => {
+    const w = handedOver()
+    ok(giveBack(w, '--question', 'secretword 계정을 어느 것으로 쓸지 정해야 한다'))
+    assert.match(rawBox(w).messages.at(-1)!.body, /---\n사용자 결정이 필요해 되돌린다\. 질문은 홈서버 세션에서 본다\.$/)
+  })
+
+  test('진행 중 변경이 비공개 낱말 검사에 걸리면 push 하지 않고 넘긴 맥에 걸렸다는 사실만 알린다', () => {
+    const w = handedOver()
+    writeFileSync(join(w.wtB, 'half.txt'), 'secretword 설정\n')
+    const back = giveBack(w)
+    assert.equal(back.status, 1)
+    assert.match(String(back.stdout), /^HANDOFF-RETURN-FAILED issue-7 ho-\S+ 진행 중 변경이 비공개 낱말 검사에 걸려 push 하지 않았다: /m)
+    assert.equal(remoteLog(w), 'work', 'GitHub 브랜치는 그대로다')
+    assert.equal(readFileSync(join(w.wtB, 'half.txt'), 'utf8'), 'secretword 설정\n', '워크트리의 변경은 그대로 둔다')
+    const notice = rawBox(w).messages.at(-1)!
+    assert.match(notice.subject, /^\[orch 되돌림 실패\] ho-/)
+    assert.doesNotMatch(notice.body, /secretword|half\.txt/, '걸린 글과 파일 이름은 보내지 않는다')
+    assert.equal(readRecords(w.b.repo).find((r) => r.role === 'send')?.state, 'preparing', '준비 표시가 남아 루프가 멈춘 worker 를 되살리지 않는다')
+    const told = syncA(w)
+    assert.match(String(told.stdout), /^HANDOFF-RETURN-FAILED feat-a ho-\S+ mac-b 가 되돌리지 못했다: 진행 중 변경이 비공개 낱말 검사에 걸려 push 하지 않았다/m)
+    // 걸린 글을 고친 뒤 같은 명령을 다시 부르면 이어 간다
+    writeFileSync(join(w.wtB, 'half.txt'), '고친 설정\n')
+    const again = giveBack(w)
+    ok(again)
+    assert.match(String(again.stdout), /^HANDOFF-SENT issue-7 /m)
+  })
+
+  test('사람 없는 인스턴스에 비공개 낱말 목록이 없으면 worker 를 멈추지 않고 push 와 인계도 하지 않는다', () => {
+    const w = handedOver()
+    writeFileSync(join(w.wtB, 'half.txt'), '하던 일\n')
+    const back = handoff({ ...w.b, env: { ...w.b.env, ORCH_PRIVATE_WORDS: join(w.root, 'no-words.txt') } }, 'issue-7', '--return')
+    assert.equal(back.status, 1)
+    assert.match(String(back.stdout), /^HANDOFF-RETURN-FAILED issue-7 ho-\S+ 비공개 낱말 목록이 없어 push 하지 않았다$/m)
+    assert.equal(rawBox(w).closed, undefined)
+    assert.equal(remoteLog(w), 'work')
+    assert.match(rawBox(w).messages.at(-1)!.subject, /^\[orch 되돌림 실패\] /)
+  })
+
+  test('넘겨받은 기능이 아니면 되돌리지 않는다', () => {
+    const w = world()
+    const refused = handoff(w.a, 'feat-a', '--return')
+    assert.equal(refused.status, 1)
+    assert.match(String(refused.stdout), /^HANDOFF-REFUSED feat-a 는 넘겨받은 기능이 아니다/m)
+  })
+
+  test('일하는 worker 의 터미널을 닫지 못하면 보드를 고치지 않고 멈추고, 다시 부르면 이어 간다', () => {
+    const w = handedOver()
+    const stuck = handoff({ ...w.b, env: { ...w.b.env, FAKE_ORCA_CLOSE_FAIL: '1' } }, 'issue-7', '--return')
+    assert.equal(stuck.status, 1)
+    assert.match(String(stuck.stdout), /^HANDOFF-REFUSED issue-7 의 worker\(wt-b\)를 멈추지 못했다: /m)
+    assert.equal((items(w.b)[0].workers as Array<{ status: string }>)[0].status, 'working', '일하는 worker 를 끝났다고 적지 않는다')
+    assert.equal(rawBox(w).messages.some((m) => m.to === A.environment && m.subject.startsWith('[orch 인계]')), false, '되돌림 요청을 보내지 않는다')
+    const again = giveBack(w)
+    ok(again)
+    assert.match(String(again.stdout), /^HANDOFF-SENT issue-7 /m)
+  })
+
+  test('worker 목록에 그 dispatch 가 없으면 보드 줄만 끝내고 이어 간다', () => {
+    const w = handedOver()
+    writeFileSync(w.box, JSON.stringify({ ...rawBox(w), workers: [] }))
+    const back = giveBack(w)
+    ok(back)
+    assert.match(String(back.stdout), /^HANDOFF-STOPPED issue-7 wt-b$/m)
+    assert.equal(rawBox(w).closed, undefined)
+  })
+})
+
 describe('인계 메시지와 요약', () => {
+  test('주소 변경과 되돌림 실패 메시지 꼴을 쓰고 다시 읽으며, 틀린 꼴은 버린다', () => {
+    const address = { from: 'env-b', to: 'env-a', coordinator: 'term_new-1' }
+    const a = formatAddress(address)
+    assert.equal(a.subject, '[orch 주소 변경] env-b')
+    assert.deepEqual(parseAddress(a.subject, a.body), address)
+    assert.equal(parseAddress(a.subject, a.body.replace('term_new-1', 'run:abc')), null, '터미널 handle 이 아닌 주소는 받지 않는다')
+    assert.equal(parseAddress('[orch 주소 변경] env-c', a.body), null, '제목과 본문의 보낸 맥이 다르면 버린다')
+    const failed = { id: 'ho-20261206000000-abcd', from: 'env-b', to: 'env-a', reason: 'private-words' as const }
+    const f = formatReturnFailed(failed)
+    assert.deepEqual(parseReturnFailed(f.subject, f.body), failed)
+    assert.equal(parseReturnFailed(f.subject, f.body.replace('private-words', '아무 글')), null, '정해 둔 이유 낱말만 받는다')
+  })
+
   test('메시지 꼴을 쓰고 다시 읽는다', () => {
     const m = { kind: 'request' as const, id: 'ho-20261206000000-abcd', issue: ISSUE, branch: 'feat/x', commit: 'a'.repeat(40), from: A.id, to: B.id, summary: SUMMARY }
     const { subject, body } = formatMessage(m)

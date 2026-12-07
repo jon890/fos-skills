@@ -200,7 +200,7 @@ const ROWS: Row[] = [
   { group: 'board', verb: 'claim', script: 'board/board-claim.ts', prepend: ['claim'], context: ['repo'], usage: 'orch board claim <항목> [--check]' },
   { group: 'board', verb: 'unclaim', script: 'board/board-claim.ts', prepend: ['unclaim'], context: ['repo'], usage: 'orch board unclaim <항목>' },
   { group: 'board', verb: 'issue', script: 'board/board-issue.ts', context: ['repo'], usage: 'orch board issue <항목> [--attach <번호 또는 주소>]' },
-  { group: 'board', verb: 'handoff', script: 'board/board-handoff.ts', context: ['repo', 'run'], usage: 'orch board handoff <항목> --on <환경> (--summary <글> | --prepare [--cancel]) | orch board handoff --sync' },
+  { group: 'board', verb: 'handoff', script: 'board/board-handoff.ts', context: ['repo', 'run'], usage: 'orch board handoff <항목> --on <환경> (--summary <글> | --prepare [--cancel]) | orch board handoff <항목> --return [--question <글>] | orch board handoff --sync' },
   { group: 'board', verb: 'sync', script: 'board/board-sync.ts', context: ['repo'], legacy: { name: 'board-sync', flags: [] }, usage: 'orch board sync' },
   { group: 'board', verb: 'release', script: 'board/board-release.ts', context: ['repo'], legacy: { name: 'board-release', flags: [] }, usage: 'orch board release --pr <N>' },
   { group: 'board', verb: 'follow', script: 'board/board-follow.ts', context: ['repo', 'run'], usage: 'orch board follow [--dry-run] [--since <커밋>]' },

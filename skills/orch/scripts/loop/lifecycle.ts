@@ -91,6 +91,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { isObject } from '../core/json.ts'
 import { bundleVersion, currentBundle, ownBundle } from '../lib/bundle.ts'
 import { envMs } from '../lib/env.ts'
+import { notifyAddress } from '../lib/address-notice.ts'
+import { issueClosed } from '../lib/distribute.ts'
 import { reclaim } from '../lib/events.ts'
 import { DEFAULT_ALIVE_SEC, slowTickLimitMs, isLoopProcess, isRegistered, lockFile, loopStatus, readLoop, registeredRuns, registerRun, unregisterRun, writeLoop } from '../lib/loop.ts'
 import type { LoopState } from '../lib/loop.ts'
@@ -633,6 +635,7 @@ async function launch(ctx: Context, entrypoint: string, renew = true, rejoin = f
     if (pid !== undefined && state && Number(state.pid) === pid) {
       log(`LOOP-STARTED ${pid} run=${state.run || '-'}`)
       if (!state.run) noRunWarning(ctx.repo)
+      announceAddress(ctx.repo)
       return 0
     }
     if (exited === 4) {
@@ -656,6 +659,16 @@ async function launch(ctx: Context, entrypoint: string, renew = true, rejoin = f
   }
   log(`LOOP-START-FAIL ${startWaitMs() / 1000}초 안에 loop.json 에 pid ${pid ?? '-'} 를 쓰지 않아 끝냈다`)
   return 1
+}
+
+// 루프를 띄운 코디네이터 터미널을 진행 중인 기능이 걸린 상대 인스턴스에 알린다(lib/address-notice.ts). 같은 터미널로는 다시 보내지 않는다.
+// 사람 없는 인스턴스에서는 다시 떴다는 알림이다. 실패해도 루프 시작은 성공이고, 보내지 못한 상대는 분배 단계가 틱마다 다시 보낸다
+function announceAddress(repo: string): void {
+  try {
+    for (const line of notifyAddress(repo, process.env.ORCA_TERMINAL_HANDLE, (url) => issueClosed(repo, url))) log(line)
+  } catch (e) {
+    log(`ADDRESS-NOTICE-FAIL ${oneLine(e).slice(0, 200)}`)
+  }
 }
 
 // orch-loop.ts 머리 주석의 --stop. run 을 주면 그 Run 만 빼고, 남은 Run 이 없을 때만 루프를 멈춘다

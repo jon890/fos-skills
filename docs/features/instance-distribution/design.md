@@ -51,7 +51,8 @@ PR2 는 [이슈 추적](../issue-tracking/design.md)의 `lib/issues.ts`(이슈 �
 | `lib/memory.ts`, `slot/heavy-slot.ts`(PR3) | Linux 메모리 읽기와 낮은 실행 등급(`nice`) |
 | `lib/multi-mac-policy.ts`, `board/board-handoff.ts`(PR3) | 머신 정책 규칙의 `match: "environment"` 판정과, 다시 떴다는 메시지로 저장소 경계 설정의 주소를 바꾸는 일 |
 | `lib/workers.ts`(PR3) | `--return` 이 쓰는 worker 멈추기 함수(`stopWorker`). Orca 터미널을 닫고(`lib/orca.ts` 의 `terminal close`) 보드 worker 줄을 끝난 상태로 바꾼다 |
-| `loop/lifecycle.ts`(PR3) | 다시 떴다는 알림 |
+| `loop/lifecycle.ts`, `lib/address-notice.ts`(PR3) | 다시 떴다는 알림. 루프 띄우기가 부르고, 알릴 상대와 송신, 보내지 못한 상대의 기억은 `lib/address-notice.ts` 가 소유한다 |
+| `doctor/orch-doctor.ts`(PR3) | 사람 없는 인스턴스 표시(`UNATTENDED`)와 등록되지 않은 장치 이름(`PEER-DEVICE-UNKNOWN`) 알림 |
 
 의존 방향은 `loop/steps/distribute.ts` 에서 `lib/distribute.ts`, 그다음 `core/distribute.ts` 와 기존 `board-handoff`, `issues`, `launch-queue`, `multi-mac-policy` 쪽이다. `core/distribute.ts` 는 core 안의 모듈만 부른다.
 상대 인스턴스의 상태, worker 수, 보드는 읽지 않는다(스펙 DECISION5). 이 맥이 아는 값은 자기 인계 기록, 넘김 장부와 GitHub 이슈뿐이다.
@@ -199,11 +200,13 @@ REQ18 의 단계 조건은 기준 브랜치(`origin/<기본 브랜치>`)의 기�
 - 참이면 코디네이터 안내(`references/unattended.md`, 새 문서)가 사용자 결정 질문을 받는 즉시 `--return` 을 부르게 한다. 사용자가 그 전에 홈서버 세션에 직접 답했으면 부르지 않는다.
 - 참이면 비공개 낱말 목록(`~/.config/orch/private-words.txt`)이 없을 때 `--return` 의 push, 인계 요약, 이슈 만들기를 모두 하지 않는다.
 
-`orch board handoff <항목> --return` 은 아래 순서다. 받은 인계 기록이 없으면 거절한다.
+`orch board handoff <항목> --return [--question <질문 요지>]` 은 아래 순서다. 받은 인계 기록이 없으면 거절한다.
 
-1. 그 항목의 worker 를 `stopWorker` 로 멈추고 보드 worker 줄을 끝난 상태로 바꾼다. 송신은 일하는 worker 가 있으면 거절하므로 이 순서를 지킨다.
-2. 워크트리에 변경이 있으면 `wip: <항목> 원래 맥으로 되돌림` 커밋을 만든다. 커밋 메시지와 바뀐 줄을 비공개 낱말 검사(`lib/private-words.ts`)에 넣고 걸리면 push 하지 않고 원래 맥에 걸렸다는 사실만 보낸다.
-3. push 한 뒤 받은 인계 기록의 상대(원래 맥)로 기존 송신 함수를 부른다. 요약은 고정 문장 `사용자 결정이 필요해 되돌린다.` 뒤에 질문 요지를 붙인다. 요지가 검사에 걸리면 `질문은 홈서버 세션에서 본다.` 로 바꾼다. 사용자는 맥 Orca 화면에서 홈서버 세션을 볼 수 있다.
+1. 인계 준비 표시(`preparing`)를 먼저 남긴 뒤 그 항목의 worker 를 `stopWorker` 로 멈추고 보드 worker 줄을 끝난 상태로 바꾼다. 송신은 일하는 worker 가 있으면 거절하므로 이 순서를 지킨다. 준비 표시는 멈춘 worker 를 상주 루프가 되살리지 않게 하고, 뒤 단계가 실패해도 남는다.
+2. 워크트리에 변경이 있으면 `wip: <항목> 원래 맥으로 되돌림` 커밋을 만든다. 커밋 메시지, 파일 이름, 바뀐 줄을 비공개 낱말 검사(`lib/private-words.ts`)에 넣고 걸리면 push 하지 않고 원래 맥에 걸렸다는 사실만 보낸다. 검사는 이 명령이 했고 진행 중 변경은 저장소의 커밋 훅을 통과하지 못할 수 있어 훅 없이(`--no-verify`) 커밋한다.
+3. push 한 뒤 받은 인계 기록의 상대(원래 맥)로 기존 송신 함수를 부른다. 요약은 고정 문장 `사용자 결정이 필요해 되돌린다.` 뒤에 `--question` 의 질문 요지를 붙인다. 요지가 검사에 걸리면 `질문은 홈서버 세션에서 본다.` 로 바꾼다. 사용자는 맥 Orca 화면에서 홈서버 세션을 볼 수 있다.
+
+실패를 알리는 메시지는 제목 `[orch 되돌림 실패] <받은 인계 번호>` 이고 본문에는 이유 낱말(낱말 목록 없음, 검사에 걸림, 커밋 실패, push 실패) 하나만 적는다. 걸린 글과 파일 이름은 보내지 않는다. 원래 맥의 `--sync` 가 `HANDOFF-RETURN-FAILED` 줄로 주 Run 에 알린다. 사람 없는 인스턴스에 낱말 목록이 없으면 worker 를 멈추기 전에 이 메시지만 보내고 끝낸다.
 4. 받는 원래 맥의 `--sync` 는 보낸 기록이 있는 이슈의 인계를 받으면 받은 기록에 `returned: true` 를 적고, 넘김 장부의 그 줄을 `returned` 로 끝낸다.
 
 상대를 알아보는 방법은 DECISION16 이다. 머신 정책의 저장소 규칙에 `coordinators` 대신 `match: "environment"` 를 둘 수 있게 한다. 홈서버 쪽 정책도 맥을 같은 방식으로 적는다. 맥 코디네이터도 `--resume` 같은 일로 터미널이 바뀌는데 홈서버에는 고칠 사람이 없기 때문이다.
@@ -215,7 +218,7 @@ REQ18 의 단계 조건은 기준 브랜치(`origin/<기본 브랜치>`)의 기�
 - 보낸 쪽 표시는 같은 장치의 로컬 송신으로 흉내 낼 수 있다. 위조한 주소 변경은 보낼 곳을 엉뚱한 터미널로 바꿀 수 있지만 상대 환경과 경계 판정은 그대로다. 바뀐 주소로 보낸 인계는 회신을 받을 때까지 기존 무응답 규칙(30분 다시 보내기와 알림)으로 다루고, 주소가 바뀔 때마다 주 Run 에 알려 사람이 알아챌 수 있게 한다.
 - `coordinators` 를 적은 기존 규칙은 지금처럼 터미널 주소로 대조한다.
 
-주소 변경 알림은 `loop/lifecycle.ts` 가 보낸다. 알릴 상대는 진행 중인 기능이 걸린 상대다. 받은 쪽은 받은 기록 가운데 이슈가 열려 있고 되돌려 보내지 않은 기능의 보낸 쪽이고(받은 기록은 회신 직후 끝난 것으로 보므로 기록 상태로는 정하지 않는다), 보낸 쪽은 장부의 끝나지 않은 줄의 인스턴스다. 이슈 상태는 장부 끝내기와 같은 묶음 조회를 쓴다. 루프가 시작할 때와 주 Run 의 코디네이터 터미널이 바뀐 것을 볼 때(`restartForHandle` 과 같은 자리), 이 상대마다 `[orch 주소 변경]` 메시지를 `send --on` 으로 보낸다. 홈서버에서는 이것이 스펙 REQ16 의 다시 떴다는 알림이다. 마지막으로 알린 코디네이터 터미널을 `state/address-notice.json` 에 적어 같은 값으로는 다시 보내지 않는다.
+주소 변경 알림은 `loop/lifecycle.ts` 가 보낸다. 알릴 상대는 진행 중인 기능이 걸린 상대다. 받은 쪽은 받은 기록 가운데 이슈가 열려 있고 되돌려 보내지 않은 기능의 보낸 쪽이고(받은 기록은 회신 직후 끝난 것으로 보므로 기록 상태로는 정하지 않는다), 보낸 쪽은 장부의 끝나지 않은 줄의 인스턴스다. 이슈 상태는 장부 끝내기와 같은 묶음 조회를 쓴다. 루프가 시작할 때와 주 Run 의 코디네이터 터미널이 바뀐 것을 볼 때(`restartForHandle` 과 같은 자리), 이 상대마다 `[orch 주소 변경]` 메시지를 `send --on` 으로 보낸다. 홈서버에서는 이것이 스펙 REQ16 의 다시 떴다는 알림이다. 마지막으로 알린 코디네이터 터미널을 `state/address-notice.json` 에 적어 같은 값으로는 다시 보내지 않는다. 보내지 못한 상대도 같은 파일에 적어 두고 분배 단계가 틱마다 그 상대에게만 다시 보낸다. 상대를 정하는 일과 송신은 `lib/address-notice.ts` 가 맡고 `loop/lifecycle.ts` 의 루프 띄우기가 부른다.
 
 Linux 에서는 `lib/memory.ts` 가 `/proc/meminfo` 의 `MemAvailable / MemTotal` 을 free 비율로 쓴다. 자기 cgroup 부터 루트까지 올라가며 `memory.max` 가 숫자인 그룹마다 `(max - current) / max` 를 구하고, 이 값들과 장비 비율 가운데 가장 작은 값을 쓴다. 부모 그룹을 다른 프로세스와 함께 쓰면 자기 그룹보다 부모의 여유가 작을 수 있기 때문이다. CPU 여유는 지금처럼 `os.cpus()` 라 장비 전체로 잰다. 검사 실행 등급은 macOS 의 `taskpolicy` 대신 `nice -n 10` 을 붙인다.
 

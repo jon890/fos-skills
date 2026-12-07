@@ -60,6 +60,7 @@ doctor·status 의 `LOOP-STALE` 은 루프가 스스로 다시 뜨기를 기다�
 ## 기능 단위 개발
 
 기능 요청 또는 스펙을 받으면 [기능 단위 개발 루프](references/feature-loop.md)를 읽고 단계를 조율한다.
+`orch doctor` 가 `UNATTENDED` 줄을 내는 인스턴스(머신 설정 `machine.unattended`)의 코디네이터는 [사람 없는 인스턴스의 코디네이터](references/unattended.md)를 먼저 읽는다. 사용자 결정 질문이 생기면 기다리지 않고 넘긴 맥으로 되돌린다.
 제품 결정은 spec, 구조와 책임은 technical-design, 작업 분해는 plan, 구현은 implementation, 독립 검증은 verify, 후보 추출은 docs-consolidate 가 맡는다.
 기존 worker·머지 큐를 사용한다. 이 스킬은 각 단계의 내용을 다시 소유하지 않는다.
 

@@ -15,6 +15,11 @@
 //   다른 맥 회신에는 원래 메시지를 가리키는 칸이 없어 인계 번호를 제목과 본문에 함께 넣는다.
 // 보낸 쪽: Orca 는 다른 맥에서 온 메시지의 from_handle 을 `<터미널 handle> on <보낸 맥 장치 이름>` 으로 적는다(2026-12-07 실측).
 //   원격 여부나 환경 id 를 따로 적는 칸은 없다. remoteSender 가 이 꼴을 나누고, 접미어가 없는 값은 로컬 메시지로 본다.
+// 주소 변경: 제목 `[orch 주소 변경] <보낸 맥 id>`, 본문 첫 줄 `orch-address v1`, `from`, `to`, `coordinator`(새 코디네이터 터미널) 줄.
+//   코디네이터 세션이 다시 떠 터미널이 바뀐 쪽이 진행 중인 기능이 걸린 상대에게 보낸다(lib/address-notice.ts). 받는 쪽 --sync 는 환경과 장치로 알아보는 상대
+//   (머신 정책 `match: "environment"`)의 것만 받아 저장소 경계 설정의 그 상대 coordinator 와 끝나지 않은 기록의 peer.coordinator 를 바꾼다.
+// 되돌림 실패: 제목 `[orch 되돌림 실패] <받은 인계 번호>`, 본문 첫 줄 `orch-return v1`, `id`, `from`, `to`, `reason` 줄.
+//   `--return` 이 진행 중 커밋이나 push 를 하지 못했을 때 원래 맥에 실패했다는 사실만 보낸다. reason 은 RETURN_REASONS 의 낱말이고 사용자 글을 넣지 않는다.
 //   로컬 send 의 --from 도 같은 문자열을 그대로 받으므로 이 확인은 위조를 막지 못한다. 요청은 claimIssue 가 이 맥으로 넘긴 댓글을, 회신은 finishSend 가 받는 맥의 맡음을 이슈에서 다시 확인한다.
 
 import { randomUUID } from 'node:crypto'
@@ -176,4 +181,55 @@ export function parseMessage(subject: string, body: string): HandoffMessage | nu
   const branchless = fields.branch === NO_BRANCH && fields.commit === NO_BRANCH
   if (!branchless && !/^[0-9a-f]{40}$/.test(fields.commit)) return null
   return { kind, id: m[2], issue: fields.issue, branch: branchless ? '' : fields.branch, commit: branchless ? '' : fields.commit, from: fields.from, to: fields.to, summary: rest.join('\n---\n') }
+}
+
+// ---- 주소 변경과 되돌림 실패 메시지 ----
+
+export const ADDRESS_SUBJECT = '[orch 주소 변경]'
+export type AddressMessage = { from: string; to: string; coordinator: string }
+const TERMINAL = /^term_[\w-]+$/
+
+function fieldsOf(body: string, first: string): Record<string, string> | null {
+  const lines = body.split('\n')
+  if (lines[0] !== first) return null
+  const fields: Record<string, string> = {}
+  for (const line of lines.slice(1)) {
+    const kv = /^(\w+): (.*)$/.exec(line)
+    if (kv) fields[kv[1]] = kv[2].trim()
+  }
+  return fields
+}
+
+export function formatAddress(m: AddressMessage): { subject: string; body: string } {
+  return { subject: `${ADDRESS_SUBJECT} ${m.from}`, body: ['orch-address v1', `from: ${m.from}`, `to: ${m.to}`, `coordinator: ${m.coordinator}`].join('\n') }
+}
+
+export function parseAddress(subject: string, body: string): AddressMessage | null {
+  if (!subject.trim().startsWith(`${ADDRESS_SUBJECT} `)) return null
+  const fields = fieldsOf(body, 'orch-address v1')
+  if (!fields || !fields.from || !fields.to || !TERMINAL.test(fields.coordinator ?? '')) return null
+  if (subject.trim() !== `${ADDRESS_SUBJECT} ${fields.from}`) return null
+  return { from: fields.from, to: fields.to, coordinator: fields.coordinator }
+}
+
+export const RETURN_FAILED_SUBJECT = '[orch 되돌림 실패]'
+export const RETURN_REASONS = {
+  'no-word-list': '비공개 낱말 목록이 없어 push 하지 않았다',
+  'private-words': '진행 중 변경이 비공개 낱말 검사에 걸려 push 하지 않았다',
+  commit: '진행 중 커밋을 만들지 못했다',
+  push: '진행 중 커밋을 push 하지 못했다',
+} as const
+export type ReturnReason = keyof typeof RETURN_REASONS
+export type ReturnFailedMessage = { id: string; from: string; to: string; reason: ReturnReason }
+
+export function formatReturnFailed(m: ReturnFailedMessage): { subject: string; body: string } {
+  return { subject: `${RETURN_FAILED_SUBJECT} ${m.id}`, body: ['orch-return v1', `id: ${m.id}`, `from: ${m.from}`, `to: ${m.to}`, `reason: ${m.reason}`].join('\n') }
+}
+
+export function parseReturnFailed(subject: string, body: string): ReturnFailedMessage | null {
+  if (!subject.trim().startsWith(`${RETURN_FAILED_SUBJECT} `)) return null
+  const fields = fieldsOf(body, 'orch-return v1')
+  if (!fields || !ID.test(fields.id ?? '') || subject.trim() !== `${RETURN_FAILED_SUBJECT} ${fields.id}` || !fields.from || !fields.to) return null
+  if (!Object.hasOwn(RETURN_REASONS, fields.reason ?? '')) return null
+  return { id: fields.id, from: fields.from, to: fields.to, reason: fields.reason as ReturnReason }
 }

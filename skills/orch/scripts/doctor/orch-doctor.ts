@@ -218,6 +218,10 @@
 //     SKIP-WORKERS <이유>                         worker 판정을 하지 못했다
 //     KEPT-LOST <경로> <dispatch> <끊긴 시각>      끊긴 worker 로 남긴 워크트리가 하루 넘게 있다(위 「남긴 끊긴 worker 판정」). 다음 줄에 직접 정리 명령이 온다
 //     DISTRIBUTE-CONFIG <이유>                   분배를 켠 저장소인데 분배 설정이나 경계 설정이 틀려 넘기지 못한다. 종료 코드에는 영향이 없다
+//     UNATTENDED                                 머신 설정 machine.unattended 가 참이다. 이 세션의 코디네이터는 references/unattended.md 를 따른다. 종료 코드에는 영향이 없다
+//     UNATTENDED-NO-WORDS <경로>                 사람 없는 인스턴스인데 비공개 낱말 목록이 없다. 되돌림(--return)의 push 와 인계 요약, 이슈 만들기를 하지 않는다. 종료 코드에는 영향이 없다
+//     PEER-DEVICE-UNKNOWN <장치 이름>            이 저장소에 환경으로 알아보는 상대(머신 정책 match: "environment")가 있는데, --run 의 받은편지함에 머신 정책의 어느 상대
+//                                               devices 에도 없는 장치가 보낸 orch 메시지가 있다. 상대의 장치 이름이면 머신 정책의 그 상대 devices 에 적는다. 종료 코드에는 영향이 없다
 //     DISTRIBUTE-INSTANCE-SKIPPED <id> <이유>    분배 후보에서 뺀 인스턴스. 머신 설정에 없거나, 머신 정책이 이 저장소에 허용하지 않았거나, 저장소 경계 설정에 등록하지 않았다. 종료 코드에는 영향이 없다
 //     PRIVATE-WORDS-MISSING <목록 경로>           공개 저장소인데 비공개 낱말 목록이 없거나 비었다. 다음 줄에 목록 형식이 온다
 //     FEEDBACK-OPEN <개수> <폴더>                 이 저장소 몫 또는 fos-skills 의 core 몫 개선 후보가 있다
@@ -262,7 +266,7 @@ import { expandArgs } from '../lib/args.ts'
 import { isFeedbackReviewer, RETIRED_DRAFT_CI_EVENTS } from '../core/config.ts'
 import { isObject } from '../core/json.ts'
 import { machineProblems } from '../core/machine-config.ts'
-import { machineConfigPath } from '../lib/machine-config.ts'
+import { machineConfigPath, unattended } from '../lib/machine-config.ts'
 import { LEGACY_REVIEW_KEYS } from '../core/auto-merge.ts'
 import { remoteSettings } from '../core/remote.ts'
 import { sshHostname } from '../slot/remote-run.ts'
@@ -291,6 +295,9 @@ import { ageSeconds, closedReason, snapshot } from '../lib/questions.ts'
 import { waiterPids as findWaiters } from '../lib/waiters.ts'
 import { missingRowKeys, workerRows, worktreePaths } from '../lib/workers.ts'
 import { orcaJson } from '../lib/orca.ts'
+import { senderOf } from '../core/message-fields.ts'
+import { remoteSender } from '../lib/handoff-records.ts'
+import { environmentPeers, loadMachinePolicy, machinePolicyPath, repoIdentity } from '../lib/multi-mac-policy.ts'
 import { adoptHint } from '../lib/sessions.ts'
 import { heldDispatch, heldSince, isLive, judge, readScreens, screenHandles } from '../lib/worker-state.ts'
 import { emit } from '../lib/output.ts'
@@ -770,6 +777,34 @@ export function distributeLines(repo: string): string[] {
   if (plan.state === 'off') return []
   if (plan.state === 'problem') return [`DISTRIBUTE-CONFIG ${plan.text}`]
   return plan.dropped.map((row) => `DISTRIBUTE-INSTANCE-SKIPPED ${row.id} ${row.why.replace(/\s*\n\s*/g, ' ')}`)
+}
+
+// 머리 주석의 UNATTENDED, UNATTENDED-NO-WORDS
+export function unattendedLines(): string[] {
+  if (!unattended()) return []
+  const lines = ['UNATTENDED 이 머신은 사람이 없는 인스턴스다. 사용자 결정 질문이 생기면 skills/orch/references/unattended.md 대로 넘긴 맥으로 되돌린다']
+  if (readPrivateWords().length === 0) lines.push(`UNATTENDED-NO-WORDS ${privateWordsPath()}`, '  비공개 낱말 목록이 없어 되돌림의 push 와 인계 요약, 이슈 만들기를 하지 않는다. 넘긴 맥의 목록과 같은 내용으로 둔다')
+  return lines
+}
+
+// 머리 주석의 PEER-DEVICE-UNKNOWN. 환경으로 알아보는 상대가 없는 저장소는 받은편지함을 읽지 않는다
+export function peerDeviceLines(repo: string, runId: string | null): string[] {
+  if (!runId) return []
+  const policy = loadMachinePolicy()
+  if (!policy.ok || environmentPeers(policy, repoIdentity(repo)).size === 0) return []
+  const inbox = orcaJson<{ messages?: Array<Record<string, unknown>> }>(['orchestration', 'inbox', '--terminal', `run:${runId}`, '--limit', '500'])
+  if (!inbox.ok) return []
+  const known = new Set(policy.value.peers.flatMap((peer) => peer.devices ?? []))
+  const unknown = new Set<string>()
+  for (const row of inbox.data.messages ?? []) {
+    if (!String(row.subject ?? '').startsWith('[orch ')) continue
+    const sender = remoteSender(senderOf(row))
+    if (sender && !known.has(sender.device)) unknown.add(sender.device)
+  }
+  return [...unknown].flatMap((device) => [
+    `PEER-DEVICE-UNKNOWN ${device}`,
+    `  이 장치가 보낸 인계 메시지는 처리하지 않는다. 상대 인스턴스의 장치 이름이면 머신 정책(${machinePolicyPath()})의 그 상대 devices 에 적는다`,
+  ])
 }
 
 // 머리 주석의 「비공개 낱말 목록 판정」. lookup 은 테스트가 공개 여부를 바꾸는 자리다
@@ -1267,7 +1302,7 @@ async function executeMain(argv: string[]): Promise<number> {
   const { lines: installLines } = checkInstallPaths(configDir)
   const { schema, problem: schemaProblem } = await loadSchema()
   const config = readConfigFile(repo)
-  const repoLines = [...(schemaProblem ? [`CLI-DEPS-MISSING ${schemaProblem}`] : []), ...checkRepo(repo, schema, config), ...shellSshAgentLines(), ...mainDoctorLines(repo), ...privateWordsLines(repo), ...machineConfigLines(), ...distributeLines(repo), ...checkFeedback(repo, config.value), ...checkQueueStuck(repo), ...checkStudy(repo), ...checkCalls(repo), ...fragmentDoctorLines(fragmentDir)]
+  const repoLines = [...(schemaProblem ? [`CLI-DEPS-MISSING ${schemaProblem}`] : []), ...checkRepo(repo, schema, config), ...shellSshAgentLines(), ...mainDoctorLines(repo), ...privateWordsLines(repo), ...machineConfigLines(), ...distributeLines(repo), ...unattendedLines(), ...peerDeviceLines(repo, runId), ...checkFeedback(repo, config.value), ...checkQueueStuck(repo), ...checkStudy(repo), ...checkCalls(repo), ...fragmentDoctorLines(fragmentDir)]
   const hookDir = join(pathOf('hooks', repo))
   if (existsSync(hookDir)) {
     for (const name of readdirSync(hookDir)) {
