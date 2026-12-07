@@ -146,7 +146,7 @@ function boardItem(repo: string, id: string): Record<string, unknown> | undefine
 function boardSetIssue(repo: string, id: string, url: string): void {
   const bin = process.env.BOARD_BIN || BOARD_BIN
   const done = run(scriptCommand(bin, ['set', id, '--issue', url, '--file', boardPath(repo)]), { timeoutMs: NO_LIMIT_MS })
-  if (done.code !== 0) throw new Error(`보드 ${id} 에 이슈를 적지 못했다: ${(done.stderr || done.stdout).trim()}`)
+  if (done.code !== 0) throw new Error(`보드 ${id} 에 이슈를 적지 못했다: ${firstLine(done.stderr || done.stdout)}`)
 }
 
 // 항목의 기능 폴더 저장소. feature-repo 칸, 없으면 보드의 저장소다
@@ -296,15 +296,16 @@ function finish(ctx: Ctx, rec: IssueRecord, m: Extract<Machine, { ok: true }>, c
     ctx.lines.push(`CLAIM-REFUSED ${ctx.label} ${claim.reason}`)
     return { ok: false, lines: ctx.lines, issue: url }
   }
-  rec.reason = null
   if (!ctx.board || !rec.item) {
     rec.state = 'prepared'
+    rec.reason = null
     save(ctx.repo, ctx.data, ctx.key, rec)
     return { ok: true, lines: ctx.lines, issue: url }
   }
   const item = boardItem(ctx.repo, rec.item)
   if (!item) {
     rec.state = 'prepared'
+    rec.reason = null
     save(ctx.repo, ctx.data, ctx.key, rec)
     return { ok: true, lines: ctx.lines, issue: url }
   }
@@ -316,6 +317,7 @@ function finish(ctx: Ctx, rec: IssueRecord, m: Extract<Machine, { ok: true }>, c
     return skip(ctx, rec, { text: (e as Error).message, reason: (e as Error).message, kind: 'temporary' }, `ISSUE-ERROR ${ctx.label}: ${(e as Error).message}`, force)
   }
   rec.state = 'linked'
+  rec.reason = null
   rec.linkedAt ??= new Date().toISOString()
   rec.lastStatus = typeof item.status === 'string' ? item.status : null
   if (rec.project === null || (force && rec.project === 'failed')) projectStep(ctx, rec, cfg)
