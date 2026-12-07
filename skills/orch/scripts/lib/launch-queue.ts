@@ -119,10 +119,18 @@ export async function admitLaunch(
   const check = (rows: LaunchWait[], reason: string | null, cause: WaitCause = 'other') => {
     const head = rows.find((row) => !row.outcome)
     if (replay) {
-      const target = nextLaunchWait(rows)
-      if (target?.id !== replay || target.command !== request.command || JSON.stringify(target.args) !== JSON.stringify(request.args)) {
+      const own = rows.find((row) => row.id === replay)
+      if (!own || own.outcome || own.claimedAt !== undefined ||
+          own.command !== request.command || JSON.stringify(own.args) !== JSON.stringify(request.args)) {
         throw new Error(`대기 목록의 ${replay} 항목을 띄울 수 없다`)
       }
+      // 앞 항목이 아직 띄울 차례를 넘기지 않았다. 앞 실행이 끝나 결과를 정리하는 중일 수 있어 실패로 끝내지 않고 다시 대기한다
+      if (nextLaunchWait(rows)?.id !== replay) {
+        const ahead = '이 저장소의 앞 요청이 끝나 결과를 정리하는 중이다'
+        own.lastTry = { at: Date.now(), reason: reason ?? ahead, cause: reason ? cause : 'busy' }
+        return { id: replay, reason: reason ?? ahead }
+      }
+      const target = own
       if (reason) {
         target.lastTry = { at: Date.now(), reason, cause }
         return { id: replay, reason }

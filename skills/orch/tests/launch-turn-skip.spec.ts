@@ -93,7 +93,7 @@ test('준비 중인 증원은 증원 간격 동안만 다음 증원을 막는다
   first.lease.finish()
 })
 
-test('앞 항목이 살아 있는 실행에 선점됐으면 다음 항목을 다시 시도할 수 있고, 선점되지 않았으면 못 한다', async () => {
+test('앞 항목이 살아 있는 실행에 선점됐으면 다음 항목을 다시 시도할 수 있고, 선점되지 않았으면 다시 대기한다', async () => {
   process.env.ORCH_CAPACITY_FORCE = 'cpu'
   const a = await admitLaunch(repo, request('a'))
   const b = await admitLaunch(repo, request('b'))
@@ -101,7 +101,9 @@ test('앞 항목이 살아 있는 실행에 선점됐으면 다음 항목을 다
   process.env.ORCH_CAPACITY_FORCE = 'open'
   assert.equal(nextLaunchWait(launchWaits(repo))?.id, a.id)
   process.env.ORCH_LAUNCH_WAIT_ID = b.id
-  await assert.rejects(admitLaunch(repo, request('b'), async () => ({ lease: null })), /띄울 수 없다/)
+  const early = await admitLaunch(repo, request('b'), async () => ({ lease: null }))
+  assert.ok('reason' in early && /앞 요청/.test(early.reason), JSON.stringify(early))
+  assert.equal(launchWaits(repo)[1].claimedAt, undefined)
   await editLaunchWaits(repo, (rows) => {
     rows[0].claimedAt = now
     rows[0].claimedBy = process.pid
@@ -237,4 +239,26 @@ test('이번 틱에 띄운 실행은 프로세스가 끝나고 결과 처리가 
   })
   assert.ok(notices.some((line) => line.startsWith(`LAUNCH-WAIT-STARTED ${a.id} `)), notices.join('\n'))
   assert.ok(!notices.some((line) => line.startsWith('LAUNCH-WAIT-UNKNOWN')), notices.join('\n'))
+})
+
+test('다음 항목을 띄우는 사이 앞 실행이 끝나 선점만 남으면 다음 항목은 실패하지 않고 다시 대기한다', async () => {
+  process.env.ORCH_CAPACITY_FORCE = 'cpu'
+  const a = await admitLaunch(repo, request('a'))
+  const b = await admitLaunch(repo, request('b'))
+  assert.ok('id' in a && 'id' in b)
+  process.env.ORCH_CAPACITY_FORCE = 'open'
+  await editLaunchWaits(repo, (rows) => {
+    rows[0].claimedAt = now
+    rows[0].claimedBy = process.pid
+    rows[0].claimedIdentity = identity(process.pid) ?? undefined
+  })
+  process.env.ORCH_LAUNCH_WAIT_ID = b.id
+  const result = await admitLaunch(repo, request('b'), async () => {
+    // 자리를 확인하는 사이 앞 실행이 끝났다. 결과 정리 전이라 선점만 남는다
+    await editLaunchWaits(repo, (rows) => { rows[0].claimedIdentity = '끝난 재시도' })
+    return { lease: null }
+  })
+  assert.ok('reason' in result && result.id === b.id, JSON.stringify(result))
+  const row = launchWaits(repo).find((entry) => entry.id === b.id)
+  assert.deepEqual([row?.claimedAt, row?.outcome, row?.lastTry?.cause], [undefined, undefined, 'busy'])
 })
