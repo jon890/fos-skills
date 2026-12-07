@@ -22,7 +22,11 @@
 //   --changed-since REF `git diff --name-status REF...HEAD` 와 작업 트리 변경(미추적 포함)을 바뀐 파일로 본다.
 //                       바뀐 파일의 위반을 먼저 내고 나머지는 `PR 밖 위반:` 줄 뒤에 낸다. 종료 코드는 바뀐 쪽만 센다.
 //                       색인·중복 위반은 그 ADR 폴더 안 파일이 하나라도 바뀌었으면, 깨진 링크·앵커는 링크 대상이
-//                       지워졌거나 옮겨졌거나 바뀌었으면 바뀐 쪽으로 센다
+//                       지워졌거나 옮겨졌거나 바뀌었으면 바뀐 쪽으로 센다.
+//                       BROKEN_LINK, BROKEN_ANCHOR, ADR_UNLINKED 는 REF 와 HEAD 의 merge-base 를 임시 워크트리로 꺼내
+//                       같은 검사를 돌리고, 경로·코드·대상이 같은 위반이 거기 있었으면 그 수만큼 `PR 밖 위반:` 으로 보낸다.
+//                       줄 번호는 비교하지 않는다. 링크 대상을 지워 새로 깨진 링크는 기준 쪽에 없으므로 바뀐 쪽이다.
+//                       임시 워크트리는 서브모듈을 초기화하지 않으므로 서브모듈 안을 가리키는 깨진 링크·앵커는 비교에서 뺀다
 //   --scope PATH        결과를 그 경로 아래 문서로 좁힌다. 링크 대상은 범위 밖이어도 찾는다
 //   --docs-audit       docs-audit 오버레이에서 고아 문서와 README 누락 검사를 켰는지 읽는다
 //   write-index 는 --index 를 받아도 항상 색인을 생성한다. 부르는 쪽이 같은 인자 묶음을 넘길 수 있게 한다.
@@ -75,7 +79,8 @@
 //   2  실행하지 못했다. 인자 오류, git 저장소 밖, 기준 ref 를 읽지 못함, 읽기·쓰기 실패, write-index 할 폴더가 없음
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { searchOrder } from "./overlay_paths.ts";
@@ -944,6 +949,64 @@ export function isChanged(v: Violation, changes: Changes) {
   return false;
 }
 
+// 파일 안 한 줄에 묶인 위반이다. 파일을 고쳤다고 원래 있던 이 위반까지 PR 몫으로 세지 않는다.
+const BASELINE_CODES = new Set(["BROKEN_LINK", "BROKEN_ANCHOR", "ADR_UNLINKED"]);
+
+// ADR_UNLINKED 의 메시지 뒤쪽 후보 경로는 ADR 이름이 바뀌면 달라지므로 식별자만 비교한다.
+// 날짜형 식별자(`ADR-20261007 / alpha`)는 공백을 품으므로 `→` 앞까지 자른다.
+export function baselineKey(v: Violation) {
+  const target = v.code === "ADR_UNLINKED" ? v.message.split(" → ")[0] : v.message;
+  return `${v.path}\0${v.code}\0${target}`;
+}
+
+// 기준 쪽 위반 수만큼 같은 열쇠의 위반을 원래 있던 것으로 본다. 같은 깨진 링크를 하나 더 적으면 남는 하나가 새 위반이다.
+export function splitPreexisting(mine: Violation[], base: Violation[]) {
+  const left = new Map<string, number>();
+  for (const v of base) if (BASELINE_CODES.has(v.code)) left.set(baselineKey(v), (left.get(baselineKey(v)) ?? 0) + 1);
+  const fresh: Violation[] = [];
+  const preexisting: Violation[] = [];
+  for (const v of mine) {
+    const n = BASELINE_CODES.has(v.code) ? (left.get(baselineKey(v)) ?? 0) : 0;
+    if (n > 0) {
+      left.set(baselineKey(v), n - 1);
+      preexisting.push(v);
+    } else fresh.push(v);
+  }
+  return { fresh, preexisting };
+}
+
+// git ls-tree -r -z 출력에서 서브모듈(gitlink, 모드 160000) 경로를 고른다.
+export function submodulePaths(text: string): string[] {
+  return text
+    .split("\0")
+    .filter((entry) => entry.startsWith("160000 "))
+    .map((entry) => entry.slice(entry.indexOf("\t") + 1));
+}
+
+function insideAny(path: string, dirs: string[]) {
+  return dirs.some((d) => path === d || path.startsWith(`${d}/`));
+}
+
+// merge-base 를 임시 워크트리로 꺼내 같은 검사를 돌린다. 범위와 docs-audit 구조 검사는 비교 대상이 아니라 끈다.
+function baselineViolations(root: string, ref: string, opts: Options): Violation[] {
+  const base = git(root, ["merge-base", ref, "HEAD"]);
+  if (base === null) throw new UsageError(`기준 ref 와 HEAD 의 merge-base 를 찾지 못했다: ${ref}`);
+  const dir = join(realpathSync(mkdtempSync(join(tmpdir(), "adr-docs-base-"))), "tree");
+  // 저장소 훅이 임시 워크트리에서 돌지 않게 끈다
+  const added = git(root, ["-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", "-q", dir, base.trim()]);
+  if (added === null) throw new Error(`기준 쪽 워크트리를 만들지 못했다: ${base.trim()}`);
+  try {
+    const found = collectViolations(dir, { ...opts, changedSince: undefined, scope: undefined, docsAudit: false }).violations;
+    // 임시 워크트리는 서브모듈을 초기화하지 않아 그 안을 가리키는 링크가 기준 쪽에서도 깨진다. 원래 있던 위반으로 보지 않는다
+    const subs = submodulePaths(git(root, ["ls-tree", "-r", "-z", base.trim()]) ?? "");
+    return found.filter((v) => !(v.target && (v.code === "BROKEN_LINK" || v.code === "BROKEN_ANCHOR") && insideAny(v.target, subs)));
+  } finally {
+    git(root, ["worktree", "remove", "--force", dir]);
+    rmSync(resolve(dir, ".."), { recursive: true, force: true });
+    git(root, ["worktree", "prune"]);
+  }
+}
+
 function format(v: Violation) {
   return `${v.path}:${v.line}: ${v.code} ${v.message}`;
 }
@@ -1010,13 +1073,14 @@ function checkDocumentStructure(repo: Repo, scope: string | undefined): Violatio
 
 export type CheckResult = { lines: string[]; failed: boolean; checked: number; adrDirs: number; notice: string[]; warnings: string[] };
 
-export function runCheck(root: string, opts: Options): CheckResult {
+type Collected = { violations: Violation[]; warnings: string[]; notice: string[]; checked: number; adrDirs: number };
+
+function collectViolations(root: string, opts: Options, changes: Changes | null = null): Collected {
   const repo = loadRepo(root, opts.adrDirs);
   const notice: string[] = [];
   if (repo.adrDirs.length === 0) notice.push(`ADR 폴더를 찾지 못해 ADR 검사를 건너뛴다: ${opts.adrDirs.join(", ")}`);
   const scope = opts.scope === undefined ? undefined : rel(root, resolve(process.cwd(), opts.scope)) || ".";
   if (scope !== undefined && !existsSync(join(root, scope))) throw new UsageError(`범위를 찾을 수 없다: ${opts.scope}`);
-  const changes = opts.changedSince ? changesSince(root, opts.changedSince) : null;
 
   const kinds = new Set(repo.adrs.map((a) => a.kind));
   const pattern = idPattern(kinds);
@@ -1047,13 +1111,20 @@ export function runCheck(root: string, opts: Options): CheckResult {
   }
   if (opts.docsAudit) violations.push(...checkDocumentStructure(repo, scope));
   violations.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.line - b.line));
+  return { violations, warnings, notice, checked, adrDirs: repo.adrDirs.length };
+}
 
-  if (!changes) return { lines: violations.map(format), failed: violations.length > 0, checked, adrDirs: repo.adrDirs.length, notice, warnings };
-  const mine = violations.filter((v) => isChanged(v, changes));
+export function runCheck(root: string, opts: Options): CheckResult {
+  const changes = opts.changedSince ? changesSince(root, opts.changedSince) : null;
+  const { violations, warnings, notice, checked, adrDirs } = collectViolations(root, opts, changes);
+  if (!changes || !opts.changedSince) return { lines: violations.map(format), failed: violations.length > 0, checked, adrDirs, notice, warnings };
+  let mine = violations.filter((v) => isChanged(v, changes));
+  // 기준 쪽 검사는 비교할 위반이 있을 때만 돌린다. 저장소 전체를 한 번 더 꺼내야 해서 느리다
+  if (mine.some((v) => BASELINE_CODES.has(v.code))) mine = splitPreexisting(mine, baselineViolations(root, opts.changedSince, opts)).fresh;
   const others = violations.filter((v) => !mine.includes(v));
   const lines = mine.map(format);
   if (others.length) lines.push("PR 밖 위반:", ...others.map(format));
-  return { lines, failed: mine.length > 0, checked, adrDirs: repo.adrDirs.length, notice, warnings };
+  return { lines, failed: mine.length > 0, checked, adrDirs, notice, warnings };
 }
 
 export function runWriteIndex(root: string, opts: Options): string[] {
