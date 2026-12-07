@@ -35,7 +35,7 @@
 //     맥 전체 worker 상한과 증원 간격(머신 설정 capacity.grow_interval_sec, 기본 120초)을 확인하고 Orca 목록에 반영되기 전까지 한 자리를 예약한다.
 //     증원 간격은 증원 예약을 잡은 시각(시작했으면 시작 시각)부터 센다. 준비가 길어도 간격이 지나면 다음 증원을 받는다(받은 요청 99).
 //     여러 저장소가 기다리면 등록 시각이 이른 요청에 차례를 준다(lib/launch-turn.ts). 다른 저장소의 더 이른 요청이 기다리면 이 요청은 양보한다.
-//     띄우지 못하면 { reason, cause } 를 낸다. cause 는 lib/launch-turn.ts 의 WaitCause 다
+//     띄우지 못하면 { reason, cause } 를 낸다. 잠금 경쟁이나 증원 간격이면 다시 시도할 시각도 낸다.
 
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -277,6 +277,7 @@ export function describe(o: Observed): string {
 // worker 는 검사와 다른 잠금과 시각을 쓴다. 시작 명령을 기다리는 동안에는 잠금 대신 예약 파일이 한 자리를 잡는다.
 // WORKER_START_MS 는 시작 예약이 Orca 목록에 보이기를 기다리는 시간이다. 증원 간격(머신 설정 capacity.grow_interval_sec, 기본 120초)과 따로 둔다.
 const WORKER_START_MS = 120_000
+const LAUNCH_LOCK_RETRY_MS = 2000
 
 type WorkerAllowance = { count: number; raisedAt: number }
 type WorkerStart = { pid: number; identity: string; at: number; growth: boolean; startedAt: number | null; dispatch: string | null; replaces?: string }
@@ -314,8 +315,9 @@ function growWait(sec: number): string {
 
 export async function reserveWorker(
   deps: { observe?: typeof observe; workers?: typeof allWorkers; now?: () => number; reuseTerminal?: string; replaceTerminal?: string; turn?: { repo: string; registeredAt: number } } = {},
-): Promise<{ lease: WorkerLease | null; replacing?: true } | { reason: string; cause: WaitCause }> {
+): Promise<{ lease: WorkerLease | null; replacing?: true } | { reason: string; cause: WaitCause; retryAt?: number }> {
   const workers = deps.workers ?? allWorkers
+  const clock = deps.now ?? Date.now
   if (deps.reuseTerminal) {
     try {
       const active = activeLocalWorkers(await workers())
@@ -328,11 +330,15 @@ export async function reserveWorker(
   const max = workerMax()
   const observed = await (deps.observe ?? observe)()
   if (!observed.open) return { reason: describe(observed), cause: 'closed' }
+  // 일반 요청은 양보 여부를 먼저 확인해 다른 저장소의 잠금 경쟁을 줄인다.
+  // 교체는 실제로 이어 쓸 자리가 있는지 Orca 목록을 확인한 뒤 차례를 정한다.
+  const ahead = !deps.replaceTerminal && deps.turn ? earlierWaiter(deps.turn, clock()) : null
+  if (ahead) return { reason: describeWaiter(ahead), cause: 'turn' }
   const dir = join(machineDir(), 'worker-launch')
   mkdirSync(dir, { recursive: true })
   const lock = join(dir, 'launch.lock')
   const token = acquireQueueLock(lock)
-  if (!token) return { reason: '다른 worker 띄우기를 확인 중이다', cause: 'busy' }
+  if (!token) return { reason: '다른 worker 띄우기를 확인 중이다', cause: 'busy', retryAt: clock() + LAUNCH_LOCK_RETRY_MS }
   try {
     let rows
     try { rows = await workers() }
@@ -340,7 +346,7 @@ export async function reserveWorker(
       if (!(error instanceof LookupError)) throw error
       return { reason: error.message, cause: 'other' }
     }
-    const now = (deps.now ?? Date.now)()
+    const now = clock()
     const activeRows = activeLocalWorkers(rows)
     const active = new Set(activeRows.map((row) => row.agentTerminalHandle || row.dispatchId || row))
     const terminals = new Set(activeRows.flatMap((row) => [...rowHandles(row)]))
@@ -379,11 +385,14 @@ export async function reserveWorker(
     const replacement = replaces && terminals.has(replaces) ? replaces : undefined
     if (occupied + (replacement ? 0 : 1) > max) return { reason: `맥 전체 worker 상한 ${occupied}/${max}`, cause: 'max' }
     const growSec = growIntervalSec()
-    const cooling = allowance.raisedAt > 0 && now - allowance.raisedAt < growSec * 1000
-    if (!replacement && cooling && occupied >= allowance.count) return { reason: `맥 전체 worker 수를 늘린 뒤 ${growWait(growSec)} 기다린다`, cause: 'cooling' }
-    // 증원은 차례가 있다. 다른 저장소에서 더 먼저 등록한 요청이 기다리면 그쪽 루프가 다음 틱에 띄우도록 양보한다
+    // Orca 목록을 읽는 동안 더 먼저 등록한 요청이 생겼을 수 있다.
     const earlier = !replacement && deps.turn ? earlierWaiter(deps.turn, now) : null
     if (earlier) return { reason: describeWaiter(earlier), cause: 'turn' }
+    const growAt = allowance.raisedAt + growSec * 1000
+    const cooling = allowance.raisedAt > 0 && now < growAt
+    if (!replacement && cooling && occupied >= allowance.count) {
+      return { reason: `맥 전체 worker 수를 늘린 뒤 ${growWait(growSec)} 기다린다`, cause: 'cooling', retryAt: growAt }
+    }
     const file = join(dir, `start-${randomUUID()}.json`)
     const owner = identity(process.pid)
     if (!owner) throw new Error('띄우기 프로세스를 확인하지 못했다')
@@ -397,11 +406,11 @@ export async function reserveWorker(
       ...(replacement ? { replacing: true as const } : {}),
       lease: {
         starting() {
-          start.startedAt ??= (deps.now ?? Date.now)()
+          start.startedAt ??= clock()
           writeWorkerState(file, start)
         },
         identify(dispatch) {
-          start.startedAt = (deps.now ?? Date.now)()
+          start.startedAt = clock()
           start.dispatch = dispatch
           try { writeWorkerState(file, start) }
           catch (e) { process.stderr.write(`worker 시작 식별자를 기록하지 못했다: ${(e as Error).message}\n`) }
@@ -409,7 +418,7 @@ export async function reserveWorker(
         finish() {
           try {
             if (start.startedAt === null) rmSync(file, { force: true })
-            else if (!start.dispatch) writeWorkerState(file, { ...start, at: (deps.now ?? Date.now)(), pid: 0 })
+            else if (!start.dispatch) writeWorkerState(file, { ...start, at: clock(), pid: 0 })
           } catch (e) { process.stderr.write(`worker 시작 기록을 마치지 못했다: ${(e as Error).message}\n`) }
         },
       },

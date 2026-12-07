@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { locked } from './flock.ts'
-import { publishWaiting, type LastTry, type WaitCause } from './launch-turn.ts'
+import { publishWaiting, type LastTry } from './launch-turn.ts'
 import { loopStatus } from './loop.ts'
 import { reserveWorker, type WorkerLease } from './machine-capacity.ts'
 import { ensure, pathOf } from './paths.ts'
@@ -107,6 +107,12 @@ export async function editLaunchWaits<T>(repo: string, edit: (rows: LaunchWait[]
   })
 }
 
+function recordTry(row: LaunchWait, failure: Pick<LastTry, 'reason' | 'cause' | 'retryAt'>): void {
+  const at = Date.now()
+  const lockBusy = failure.cause === 'busy' && failure.retryAt !== undefined
+  row.lastTry = { ...failure, at, ...(lockBusy ? { busySince: row.lastTry?.busySince ?? at } : {}) }
+}
+
 export async function admitLaunch(
   repo: string,
   request: LaunchRequest,
@@ -116,7 +122,7 @@ export async function admitLaunch(
   delete process.env[REPLAY_ID]
   // 차례는 등록 시각 순이다. 다시 시도하는 요청은 등록했던 시각을, 새 요청은 지금을 쓴다
   const turn = { repo, registeredAt: (replay ? launchWaits(repo).find((row) => row.id === replay)?.registeredAt : undefined) ?? Date.now() }
-  const check = (rows: LaunchWait[], reason: string | null, cause: WaitCause = 'other') => {
+  const check = (rows: LaunchWait[], failure?: Pick<LastTry, 'reason' | 'cause' | 'retryAt'>) => {
     const head = rows.find((row) => !row.outcome)
     if (replay) {
       const own = rows.find((row) => row.id === replay)
@@ -127,39 +133,38 @@ export async function admitLaunch(
       // 앞 항목이 아직 띄울 차례를 넘기지 않았다. 앞 실행이 끝나 결과를 정리하는 중일 수 있어 실패로 끝내지 않고 다시 대기한다
       if (nextLaunchWait(rows)?.id !== replay) {
         const ahead = '이 저장소의 앞 요청이 끝나 결과를 정리하는 중이다'
-        own.lastTry = { at: Date.now(), reason: reason ?? ahead, cause: reason ? cause : 'busy' }
-        return { id: replay, reason: reason ?? ahead }
+        recordTry(own, failure ?? { reason: ahead, cause: 'busy' })
+        return { id: replay, reason: failure?.reason ?? ahead }
       }
-      const target = own
-      if (reason) {
-        target.lastTry = { at: Date.now(), reason, cause }
-        return { id: replay, reason }
+      if (failure) {
+        recordTry(own, failure)
+        return { id: replay, reason: failure.reason }
       }
       const owner = identity(process.pid)
       if (!owner) throw new Error('재시도 프로세스를 확인하지 못했다')
-      target.claimedAt = Date.now()
-      target.claimedBy = process.pid
-      target.claimedIdentity = owner
+      own.claimedAt = Date.now()
+      own.claimedBy = process.pid
+      own.claimedIdentity = owner
       return null
     }
-    if (!reason && !head) return null
+    if (!failure && !head) return null
     const same = rows.find((row) => !row.outcome && row.command === request.command &&
       (request.command === 'launch' ? row.spec === request.spec : row.resumeDispatch === request.resumeDispatch))
     if (same) return { id: same.id, reason: waitingReason(repo, '이미 같은 요청을 등록했다') }
     const row: LaunchWait = {
       ...request, id: randomUUID(), registeredAt: Date.now(), notifiedAt: null,
-      ...(reason ? { lastTry: { at: Date.now(), reason, cause } } : {}),
     }
+    if (failure) recordTry(row, failure)
     rows.push(row)
-    return { id: row.id, reason: waitingReason(repo, reason ?? '이 저장소에 먼저 등록된 요청이 있다') }
+    return { id: row.id, reason: waitingReason(repo, failure?.reason ?? '이 저장소에 먼저 등록된 요청이 있다') }
   }
   if (!replay && !request.reuseTerminal && !request.replaceTerminal && launchWaits(repo).some((row) => !row.outcome)) {
-    const queued = await editLaunchWaits(repo, (rows) => check(rows, null))
+    const queued = await editLaunchWaits(repo, (rows) => check(rows))
     if (queued) return queued
   }
   const admitted = await reserve({ reuseTerminal: request.reuseTerminal, replaceTerminal: request.replaceTerminal, turn })
   if ('reason' in admitted) {
-    const queued = await editLaunchWaits(repo, (rows) => check(rows, admitted.reason, admitted.cause))
+    const queued = await editLaunchWaits(repo, (rows) => check(rows, admitted))
     if (queued) return queued
     throw new Error('대기 요청을 등록하지 못했다')
   }
@@ -167,7 +172,7 @@ export async function admitLaunch(
     if (!replay && (admitted.lease === null || admitted.replacing || !existsSync(join(pathOf('queue', repo), 'launch-wait.json')))) {
       return { ...admitted, replayed: false }
     }
-    const queued = await editLaunchWaits(repo, (rows) => check(rows, null))
+    const queued = await editLaunchWaits(repo, (rows) => check(rows))
     if (!queued) return { ...admitted, replayed: Boolean(replay) }
     admitted.lease?.finish()
     return queued
