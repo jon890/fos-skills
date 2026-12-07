@@ -1959,7 +1959,7 @@ export function register(on) {
         ? Text({ key: 'title', dimColor: done, strikethrough: done, bold: !done, wrap: 'wrap', children: title })
         : Button({ key: 'check-' + item.id, plain: true,
           onPress: () => {
-              fillPrompt($, itemPrompt(item, worker, live.prs))
+            fillPrompt($, itemPrompt(item, worker, live.prs))
             $.ui.invalidate('ui.render')
           },
           children: [Text({ key: 'title', bold: true, wrap: 'wrap', children: title })] })
@@ -2266,7 +2266,7 @@ export function register(on) {
           key: 'fold-' + id,
           plain: true,
           onPress: () => {
-              if (!folded.delete(id)) folded.add(id)
+            if (!folded.delete(id)) folded.add(id)
             $.ui.invalidate('ui.render')
           },
           children: [Text({ wrap: 'wrap', ...(scheduleSoon(row, scheduleNow) ? { color: 'yellow', bold: true } : {}),
