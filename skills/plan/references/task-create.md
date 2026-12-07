@@ -22,7 +22,7 @@ task 를 쓰기 전에 스펙의 인수 조건(스펙 없는 계획이면 사용
 명시한 기존 계획 경로나 오버레이 경로는 그대로 사용하고 일괄 이동하지 않는다. 기존 계획의 ID 도 일괄 변환하지 않는다.
 각 worker 는 자기 계획 폴더만 갱신한다. spec/design 은 의미가 실제로 바뀔 때만 고치고, 기능 전체 진행용 index 는 만들지 않는다.
 인계에는 저장소 상대경로인 계획 전체 경로를 남긴다.
-계획 폴더는 PR 을 머지하기 전에 지워야 한다. 남아 있으면 orch 머지 전 검사가 막는다. 계획을 다음 PR 의 worker 에게 넘겨야 할 때만 저장소 밖 orch 데이터 폴더에 둔다. 자리와 검사 명령은 [`plan-lifecycle.md`](plan-lifecycle.md) 의 「계획 폴더의 자리와 머지 전 검사」 이 정한다.
+계획 폴더는 PR 을 머지하기 전에 지워야 한다. 남아 있으면 코디네이터의 머지 전 검사가 막는다. 계획을 다음 PR 의 worker 에게 넘겨야 할 때만 저장소 밖 코디네이터 데이터 폴더에 둔다. 자리와 검사 명령은 [`plan-lifecycle.md`](plan-lifecycle.md) 의 「계획 폴더의 자리와 머지 전 검사」 이 정한다.
 
 ## 기존 계획과 기능 없는 작업의 번호
 
@@ -180,7 +180,7 @@ push, 배포, 원격 호스트 접속이 있어야 끝나는 검증은 plan 디�
 검증 명령이 `<도구> slot heavy|mem [옵션] -- <명령>` 이나 `heavy-slot|mem-gate [옵션] -- <명령>` 형식이면 검사기는 `--` 뒤의 명령을 본다.
 다른 형식은 `PLAN_COMMAND_WRAPPERS` 에 쉼표로 나눈 명령 접두로 더한다. 예를 들어 `PLAN_COMMAND_WRAPPERS="queue run,throttle"` 로 설정한다.
 
-implementation 은 이 목록을 verify 에 인계한다. orch 가 기록을 보존하고 [계획 수명 규칙](plan-lifecycle.md)에 따라 마감한다.
+implementation 은 이 목록을 verify 에 인계한다. 다음 단계를 정하는 쪽이 기록을 보존하고 [계획 수명 규칙](plan-lifecycle.md)에 따라 마감한다.
 
 ```markdown
 # 원격 검증

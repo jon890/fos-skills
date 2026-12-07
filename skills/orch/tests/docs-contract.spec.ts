@@ -39,18 +39,20 @@ test('보드 안내는 파일 직접 수정 대신 등록된 상태·단계 명�
   assert.ok(!doc.includes('`board.ts set/step/mark`'))
 })
 
-test('content-preview 와 spec 의 사용자 확인은 replying.md 「보드 승인」 을 가리킨다', () => {
+// 공용 스킬은 팀 저장소로 내보내므로 orch 이름을 쓰지 않는다. 보드 승인은 orch 가 소유하고 공용 스킬은 외부 승인 도구와 채팅만 안내한다.
+test('보드 승인은 orch 가 소유하고 content-preview 와 spec 은 orch 를 부르지 않는다', () => {
   assert.ok(read('references', 'replying.md').split('\n').includes('## 보드 승인'), 'replying.md 에 「보드 승인」 절이 없다')
-  const pointer = '`references/replying.md` 「보드 승인」'
+  const owner = read('SKILL.md')
+  for (const word of ['`orch board approval add`', '(`post`)', '(`spec`)']) assert.ok(owner.includes(word), `orch SKILL.md 가 보드 승인의 ${word} 를 소유하지 않는다`)
   const callers: [string, string, string][] = [
     ['content-preview', join(ORCH, '..', '..', 'export-only-skills', 'content-preview', 'SKILL.md'), '`--kind post`'],
-    ['spec', join(ORCH, '..', 'spec', 'SKILL.md'), 'orch board approval add <id> --kind spec'],
+    ['spec', join(ORCH, '..', 'spec', 'SKILL.md'), '`--kind spec`'],
   ]
   for (const [name, file, kind] of callers) {
     const doc = readFileSync(file, 'utf8')
-    assert.ok(doc.includes(pointer), `${name} SKILL.md 가 「보드 승인」 을 가리키지 않는다`)
     assert.ok(doc.includes(kind), `${name} SKILL.md 에 승인 종류를 나타내는 ${kind} 가 없다`)
-    assert.ok(doc.includes('orch 없이 쓰면 지금처럼 채팅으로 확인'), `${name} SKILL.md 에 orch 없는 환경의 채팅 확인 갈래가 없다`)
+    assert.ok(doc.includes('환경변수가 없으면 지금처럼 채팅으로 확인받는다'), `${name} SKILL.md 에 도구가 없는 환경의 채팅 확인 갈래가 없다`)
+    assert.ok(!/\borch\b/.test(doc), `${name} SKILL.md 가 orch 이름을 쓴다`)
   }
 })
 

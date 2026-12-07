@@ -4,7 +4,7 @@
 이 문서의 `$SKILL_DIR` 은 implementation 번들 루트다.
 
 - 계획에 결함이 있으면 구현 전에 찾아낸다.
-- plan 하나는 PR 하나다. PR 하나에 들어가지 않는 크기면 구현 전에 plan 을 나누게 돌려보낸다(기준은 `plan` 의 `plan-size.md` 가 소유한다). `orch` worker 가 이 스킬을 돌 때도 그 PR 이 머지되면 끝낸다. 뒤 plan 은 코디네이터가 새 worker 로 띄운다.
+- plan 하나는 PR 하나다. PR 하나에 들어가지 않는 크기면 구현 전에 plan 을 나누게 돌려보낸다(기준은 `plan` 의 `plan-size.md` 가 소유한다). 코디네이터가 띄운 worker 가 이 스킬을 돌 때도 그 PR 이 머지되면 끝낸다. 뒤 plan 은 코디네이터가 새 worker 로 띄운다.
 - 구현된 코드가 계획한 것과 같아야 한다.
 - 코드가 `docs/` 에 적힌 결정과 어긋나지 않아야 한다.
 - 남기는 코드와 문서가 계획서를 번호로 가리키지 않아야 한다. 계획 수명은 [공통 규칙](../../plan/references/plan-lifecycle.md)을 따른다.
@@ -89,7 +89,7 @@ node "$SKILL_DIR/scripts/plan_precheck.ts" "$PLAN" --repo "$REPO" \
 | 2 | 출력한 원인을 해소하고 다시 돌린다. `gh` 인증 실패와 `index.json` 부재가 여기 해당한다 |
 
 브랜치 이름이 task 디렉터리 이름과 다르면 `--branch` 로 넘긴다.
-이미 만들어진 작업 공간과 브랜치 위에서 시작했으면(예: orch 의 `launch-worker` 가 지시서의 `브랜치:` 이름으로 worker 마다 브랜치를 미리 만든다) 그 브랜치를 plan 브랜치로 쓰고 `--branch <그 이름>` 으로 넘긴다.
+이미 만들어진 작업 공간과 브랜치 위에서 시작했으면(예: 코디네이터가 지시서의 `브랜치:` 이름으로 worker 마다 브랜치를 미리 만든다) 그 브랜치를 plan 브랜치로 쓰고 `--branch <그 이름>` 으로 넘긴다.
 모노레포에서 루트 `docs/` 도 기획 문서로 쓰면 `--docs-dir` 를 한 번 더 준다.
 
 ### 2. 작업 공간 준비

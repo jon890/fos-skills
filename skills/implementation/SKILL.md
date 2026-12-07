@@ -3,7 +3,7 @@ name: implementation
 description: |
   plan 이 만든 기능 계획을 구현하고 개발 테스트 결과를 넘긴다.
   "task 실행해줘", "phase 실행", "agent team 으로 빌드", "implementation" 요청에 쓴다.
-  독립 리뷰와 인수 검증은 verify 가 맡고, 기능 계획의 PR 과 머지 정리는 orch 가 조율한다.
+  독립 리뷰와 인수 검증은 verify 가 맡고, 기능 계획의 PR 과 머지와 정리는 이 스킬을 부른 쪽이 정한다.
   스펙 없는 계획은 리뷰와 PR 까지 맡는다.
 metadata:
   version: "0.10.8"
@@ -37,7 +37,7 @@ plan 의 index.json 을 먼저 읽는다. `spec` 필드가 없는 계획과 task
    처음 구현할 때는 기본 verify_task 검사를 쓴다. 일부 phase 가 이미 구현됐거나 verify 에서 돌아왔으면
    `--audit` 로 계획을 검사하고 기존 커밋과 `current_phase` 를 대조해 남은 phase 또는 지적받은 부분만 이어 간다.
    완료한 phase 를 처음부터 다시 실행하지 않는다. 각 phase 커밋에 다음 phase 를 `current_phase` 로 기록하고,
-   모든 phase 구현 뒤에는 그 값을 유지한 채 인계에 구현 완료를 적는다. 최종 completed/계획서 정리는 orch 가 맡는다.
+   모든 phase 구현 뒤에는 그 값을 유지한 채 인계에 구현 완료를 적는다. 최종 completed/계획서 정리는 이 스킬을 부른 쪽이 맡는다.
 2. 스펙·설계와 phase 를 함께 읽는다. [팀원 위임 계약](references/team-spawn.md)에 따라 하위 에이전트가 있으면 executor 에게 phase 를 맡기고, 없으면 주 에이전트가 같은 계약으로 순차 구현한다.
    [executor 계약](references/role-executor.md)과 [실행 등급](references/executor-routing.md)을 따른다.
    plan 의 critic 결과를 실행 형태의 근거로 받으며, 없으면 구현 전에 plan 에서 검토하게 한다.
@@ -96,4 +96,4 @@ plan / 인수 검증 계획: <경로>, 요구사항: <ID 목록>
 기능 계획에서는 코드 리뷰, 인수 검증, 공통화, PR 생성, 작업 공간 삭제를 이 단계에 묶지 않는다. 스펙 없는 계획은 [그 절차](references/no-spec-workflow.md)가 리뷰와 PR 까지 맡는다.
 실패하면 이유와 돌아갈 단계를 회신한다. 코디네이터의 완료 보고 규칙을 따른다.
 하위 에이전트 사용 여부와 실제 위임이나 순차 실행 경로를 보고한다. 독립 검토의 미실행을 자기 점검으로 통과 처리하지 않는다.
-orch worker 는 이 결과를 중간 진행으로 보내고 검증·PR·머지까지 orch 의 지시를 따른다.
+코디네이터가 띄운 worker 는 이 결과를 중간 진행으로 보내고 검증·PR·머지까지 코디네이터의 지시를 따른다.

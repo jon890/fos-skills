@@ -60,7 +60,7 @@ PRD 가 필요하고 기존 양식이 없을 때만 [제품 요구사항 양식]
 다음 라운드부터는 결정을 한 번에 최대 4개씩, 선택지와 영향, 권장과 이유를 붙여 묻는다.
 질문 형식, 라운드 상한, 「그만 묻고 진행」 출구는 [인터뷰 절차](references/interview.md)가 정한다.
 
-**사용자에게 직접 묻지 못하는 세션(orch worker)이면** 같은 문서의 「직접 묻지 못할 때」 를 따른다.
+**사용자에게 직접 묻지 못하는 세션(코디네이터가 띄운 worker)이면** 같은 문서의 「직접 묻지 못할 때」 를 따른다.
 
 ## 4. 모호함 0 판정
 
@@ -88,7 +88,7 @@ spec 은 ADR 을 쓰지 않으므로 색인은 만들지 않는다. 링크 없�
 도구 출력은 화면에서 접혀 사용자가 못 볼 수 있어 본문에 넣는다.
 dispatch 로 일을 받은 worker 는 [코디네이터를 통해 확인받는다](references/interview.md#직접-묻지-못할-때).
 그 밖에 `AI_SDT_APPROVAL_CMD` 가 설정돼 있으면 `content-preview` 의 `references/external-approval.md` 에 따라 `--kind spec` 으로 승인 대기를 올린다.
-환경변수가 없는 orch 코디네이터는 채팅 확인 대신 `orch board approval add <id> --kind spec --title <제목> --preview <스펙 경로>` 로 승인 대기를 올리고 채팅에도 한 줄 알린다. 종류별 값과 신호 처리는 orch 스킬의 `references/replying.md` 「보드 승인」 이 소유한다. orch 없이 쓰면 지금처럼 채팅으로 확인받는다.
+환경변수가 없으면 지금처럼 채팅으로 확인받는다.
 고칠 점이 나오면 고치고 다시 보인다. 확인을 받으면 스펙 제목 아래 `확인: YYYY-MM-DD` 줄을 적고 `--draft` 없이 검사한다.
 
 ```bash
