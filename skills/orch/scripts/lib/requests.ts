@@ -45,7 +45,7 @@ export type RequestRecord = {
   body: string
   state: RequestState
   reason: string | null
-  from: { repo: string; run: string; terminal: string | null }
+  from: { repo: string; run: string | null; terminal: string | null }
   to_run: string
   created_at: string
   updated_at: string
@@ -120,7 +120,7 @@ function allocateLocked(repo: string, file: string, last?: number): number {
 function valid(value: unknown): value is RequestRecord {
   const r = value as RequestRecord
   return !!r && typeof r.id === 'string' && typeof r.number === 'number' && typeof r.title === 'string' && REQUEST_STATES.includes(r.state)
-    && !!r.from && typeof r.from.repo === 'string' && typeof r.from.run === 'string'
+    && !!r.from && typeof r.from.repo === 'string' && (r.from.run === null || typeof r.from.run === 'string')
 }
 
 function validHistory(value: unknown): value is RequestHistory {
@@ -283,11 +283,16 @@ function historyLine(h: RequestHistory): string {
   return lineProblem(line) ? head : line
 }
 
+// Run 이 없는 세션이 보낸 요청은 from.run 이 null 이다. 답 알림을 받을 Run 이 없어 답은 받는 저장소의 요청 목록(orch request get)에서 확인한다
+export function runLabel(record: Pick<RequestRecord, 'from'>): string {
+  return record.from.run === null ? 'Run 없는 세션' : `Run ${record.from.run}`
+}
+
 export function requestText(record: RequestRecord): string {
   const word = orchWord()
   const repo = shQuote(record.repo)
   return [
-    `${repoName(record.from.repo)} 의 Run ${record.from.run} 이 ${repoName(record.repo)} 에 새 요청을 보냈다(${requestLabel(record)}): 「${record.title}」`,
+    `${repoName(record.from.repo)} 의 ${runLabel(record)} 이 ${repoName(record.repo)} 에 새 요청을 보냈다(${requestLabel(record)}): 「${record.title}」`,
     '',
     record.body,
     '',
@@ -311,7 +316,7 @@ function readItem(stdout: string): RequestBoardItem {
 }
 
 function receiverBoardHead(record: RequestRecord): string {
-  if (record.delivery_id === undefined) return `보낸 곳: ${repoName(record.from.repo)} Run ${record.from.run}`
+  if (record.delivery_id === undefined) return `보낸 곳: ${repoName(record.from.repo)} ${runLabel(record)}`
   return `보낸 곳: ${record.from.repo} Run ${record.from.run} → ${record.repo}`
 }
 
@@ -396,13 +401,15 @@ function updateResponse(record: RequestRecord, changes: Partial<RequestRecord>):
 }
 
 // 답을 보낼 Run(스펙 REQ8). 보낸 Run 이 살아 있는지 읽지 못하면 살아 있는 것으로 본다. 메시지는 Run 메일함에 남는다
-export function replyRunOf(record: RequestRecord): string {
+export function replyRunOf(record: RequestRecord): string | null {
   return replyPlan(record).target
 }
 
 // 답 대상과, 받을 곳이 확실히 없을 때의 이유. 보낸 Run 이 죽은 것이 확실하고(runAlive 가 false) 보낸 저장소에 메인도 없을 때만
 // unreachable 을 채운다. Orca 조회가 실패해 모르면 null 이다
-export function replyPlan(record: RequestRecord): { target: string; unreachable: string | null } {
+// 보낸 세션에 Run 이 없으면 알릴 곳이 없으므로 target 이 null 이고 unreachable 에 이유를 둔다
+export function replyPlan(record: RequestRecord): { target: string; unreachable: null } | { target: string | null; unreachable: string } {
+  if (record.from.run === null) return { target: null, unreachable: `${repoName(record.from.repo)} 의 보낸 세션에 Run 이 없어 답 알림을 보내지 않는다. 받는 저장소의 요청 목록(orch request get)에서 확인한다` }
   const alive = runAlive(record.from.run)
   if (alive !== false) return { target: record.from.run, unreachable: null }
   const main = findMain(record.from.repo)
@@ -455,7 +462,7 @@ export function requestNotice(target: string, kind: string, record: RequestRecor
 }
 
 export type AnswerResult =
-  | { ok: true; record: RequestRecord; target: string; boards: BoardOutcome[]; skipped?: string; pending?: string }
+  | { ok: true; record: RequestRecord; target: string | null; boards: BoardOutcome[]; skipped?: string; pending?: string }
   | { ok: false; code: 1 | 3; line: string }
 
 // 받은 메인의 답(스펙 REQ6, REQ7). 기존 요청은 메시지를 먼저 보내고 연동 요청은 답과 미발송 알림을 먼저 쓴다.
@@ -602,7 +609,7 @@ export function openRequest(record: RequestRecord, notify: () => { ok: true } | 
   })
 }
 
-type DeliveryInput = Pick<RequestRecord, 'repo' | 'title' | 'body' | 'from'> & { deliveryId: string }
+type DeliveryInput = Pick<RequestRecord, 'repo' | 'title' | 'body'> & { from: RequestRecord['from'] & { run: string }; deliveryId: string }
 
 // seq.json 잠금에서 식별자 조회부터 원본 기록까지 끝낸다. 외부 반영은 번호 잠금을 놓은 뒤 요청 잠금에서 한다.
 export function registerDelivery(input: DeliveryInput, mainRun: () => string): { kind: 'existing' | 'conflict' | 'created'; record: RequestRecord } {

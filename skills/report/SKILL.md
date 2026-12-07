@@ -7,7 +7,7 @@ description: |
   청중 앞에서 넘기며 말하는 발표는 `presentation`, 외부에 게시할 글은 `content-preview`, 혼자 읽는 설명과 보고서는 `report` 가 맡는다.
   웹 조사는 하지 않는다. 조사가 필요하면 조사를 먼저 하고 그 결과를 넘긴다.
 metadata:
-  version: "0.3.2"
+  version: "0.3.3"
 ---
 
 # report
@@ -113,10 +113,12 @@ node "$SKILL_DIR/scripts/check-report.ts" --korean "$OUT"
 ## 5. 띄우고 알리기
 
 ```bash
-open "$OUT"
+if command -v preview-refresh >/dev/null; then preview-refresh "$OUT"; else open "$OUT"; fi
 ```
 
-`open` 이 실패하면(원격 셸, 화면 없음) 다시 시도하지 않고 경로만 알린다.
+이미 띄운 보고서를 고친 뒤에는 새 탭을 만들지 않고 열린 탭을 새로 고친다. `preview-refresh` 는 같은 파일의 열린 탭이 있으면 그 탭을 새로 고치고, 열린 탭이 없을 때만 새로 연다(사용자 결정). 이 명령이 없는 환경에서만 `open` 으로 연다.
+
+띄우기가 실패하면(원격 셸, 화면 없음) 다시 시도하지 않고 경로만 알린다.
 
 응답에는 아래 정보를 쓴다. 의미 점검에서 반영하지 않은 발견이 있으면 그 내용과 이유를 한 줄로 덧붙인다.
 그림을 만들지 못한 Mermaid 블록이 있으면 해당 흐름도와 코드로 남긴 이유를 덧붙인다.

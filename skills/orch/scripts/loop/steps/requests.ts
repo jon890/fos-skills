@@ -36,6 +36,12 @@ export async function notifyUnacked(ctx: StepContext, _state: StepState): Promis
       if (record.delivery_state === 'pending') continue
       if (!ackOverdue(record.state, record.created_at, record.ack_notice_at, now, ctx.requestAckSec)) continue
       const target = replyRunOf(record)
+      if (target === null) {
+        // 보낸 세션에 Run 이 없으면 알릴 곳이 없다. 다음 틱에 다시 계산하지 않도록 알린 것으로 표시한다
+        markAckNoticed(ctx.repo, record.number, new Date(now).toISOString())
+        log(`REQUEST-NO-ACK ${record.id} to=- 보낸 세션에 Run 이 없어 알리지 않는다`)
+        continue
+      }
       const minutes = Math.floor((now - Date.parse(record.created_at)) / 60_000)
       const text = `${repoName(record.repo)} 에 보낸 ${requestLabel(record)}(「${record.title}」)이 ${minutes}분째 받음·보류·거절 답이 없다. 받은 당시 메인 Run: ${record.to_run}. 다시 보낼지 정한다`
       const sent = requestNotice(target, 'REQUEST-NO-ACK', record, text)

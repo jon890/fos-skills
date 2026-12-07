@@ -2,7 +2,7 @@
 
 import { mkdirSync, renameSync, symlinkSync, unlinkSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { BACKENDS, EGO_INSTALL_URL, resolveBackendName } from './backends/index.ts'
+import { BACKENDS, DEPRECATED_BACKENDS, DEPRECATED_MARK, EGO_INSTALL_URL, resolveBackendName } from './backends/index.ts'
 import { COMMANDS } from './commands.ts'
 import { configPath, configResolution } from './config.ts'
 import { EXIT_USAGE, UsageError } from './errors.ts'
@@ -23,13 +23,14 @@ export function cmdDoctor(): number {
   print('백엔드')
   for (const [name, backend] of BACKENDS) {
     const path = which(backend.binary)
+    const deprecated = DEPRECATED_BACKENDS.has(name) ? `  (${DEPRECATED_MARK}, ego lite 를 권한다)` : ''
     if (!path) {
-      print(`  ✗ ${name.padEnd(14)} 설치 안 됨`)
+      print(`  ✗ ${name.padEnd(14)} 설치 안 됨${deprecated}`)
       continue
     }
     const note = backend.prepareNote()
     const mark = backend.verified ? '✓' : '!'
-    print(`  ${mark} ${name.padEnd(14)} ${path}`)
+    print(`  ${mark} ${name.padEnd(14)} ${path}${deprecated}`)
     if (note) {
       // 백엔드가 줄을 나눠 오면 그대로 나눠 낸다. ego 의 프로필 해석처럼
       // 한 줄로 이으면 묻히는 판정이 있다.

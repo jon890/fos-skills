@@ -225,24 +225,30 @@ describe('사용법 오류', () => {
     assert.match(r.error, /--run <Run> 이 필요하다/)
   })
 
-  test('request send 의 run 을 채우지 못하면 Run 을 만들고 루프에 묶는 다음 명령을 저장소 값으로 알린다', () => {
+  test('request send 는 run 을 채우지 못해도 오류 없이 --run 을 비운 채 넘어간다', () => {
     delete process.env.FAKE_RUN
-    const r = fill(['request', 'send', '--to', 'x', '--title', 't', '--body', 'b'], worktree)
+    const r = filled(['request', 'send', '--to', 'x', '--title', 't', '--body', 'b'], worktree)
+    assert.ok(!r.args.includes('--run'), r.args.join(' '))
+  })
+
+  test('wait 의 run 을 채우지 못하면 Run 을 만들고 루프에 묶는 다음 명령을 저장소 값으로 알린다', () => {
+    delete process.env.FAKE_RUN
+    const r = fill(['wait'], worktree)
     assert.ok('error' in r)
     assert.match(r.error, /--run <Run> 이 필요하다/)
     assert.match(r.error, /orca orchestration run-create --objective "<목표 한 문장>"/)
     assert.ok(r.error.includes(`loop start --run <만든 Run> --repo ${main}`), r.error)
-    assert.match(r.error, /request send <같은 인자> --run <만든 Run>/)
+    assert.match(r.error, /wait <같은 인자> --run <만든 Run>/)
     assert.doesNotMatch(r.error, /등록된 Run/)
   })
 
   test('이 저장소 루프에 등록된 Run 이 있으면 그 Run 으로 다시 부르는 명령을 앞에 둔다', () => {
     delete process.env.FAKE_RUN
     registerRun(main, 'run_reg', null)
-    const r = fill(['request', 'send', '--to', 'x', '--title', 't', '--body', 'b'], worktree)
+    const r = fill(['wait'], worktree)
     assert.ok('error' in r)
     const lines = r.error.split('\n')
-    assert.match(lines[1], /등록된 Run\(run_reg\).*request send <같은 인자> --run run_reg$/)
+    assert.match(lines[1], /등록된 Run\(run_reg\).*wait <같은 인자> --run run_reg$/)
     assert.match(lines[2], /run-create/)
   })
 

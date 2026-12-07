@@ -216,9 +216,9 @@ const ROWS: Row[] = [
   { group: 'init', verb: null, script: 'init/orch-init.ts', context: ['repo'], legacy: null, usage: 'orch init [--json] [--out <확인 파일>] | orch init --apply <확인 파일>' },
   // routing
   { group: 'routing', verb: 'report', script: 'routing/routing-report.ts', context: ['repo'], usage: 'orch routing report [--repo DIR]... [--since YYYY-MM-DD] [--by-size | --compare] [--json | --full]' },
-  // request(ADR-035). 보낸 Run 과 답한 Run 은 지금 코디네이터의 Run 이다
+  // request(ADR-035). 보낸 Run 과 답한 Run 은 지금 코디네이터의 Run 이다. send 는 Run 이 없는 세션도 보낼 수 있다(답 알림만 없다)
   {
-    group: 'request', verb: 'send', script: 'request/orch-request.ts', prepend: ['send'], context: ['repo', 'run'], required: ['run'], runFrom: 'run-current', legacy: null,
+    group: 'request', verb: 'send', script: 'request/orch-request.ts', prepend: ['send'], context: ['repo', 'run'], required: [], runFrom: 'run-current', legacy: null,
     skip: a => hasRequestJsonArgs(a) ? ['repo', 'run'] : [],
     usage: 'orch request send --to <경로 또는 이름> --title <제목> (--body <글> | --body-file <파일>) [--delivery-id <ID> --repo <원본> --run <Run> --json]',
   },

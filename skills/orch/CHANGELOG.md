@@ -1,5 +1,14 @@
 # CHANGELOG: orch
 
+## 0.61.1 (2026-12-07)
+
+- 다른 저장소의 일은 worker 를 직접 띄우지 않고 그 저장소 메인 세션에 `orch request send` 로 요청한다고 SKILL.md 에 적는다.
+- 결정을 다 닫은 spec 과 technical-design 의 PR 은 사용자 승인을 기다리지 않고 머지한다는 규칙을 `references/feature-loop.md` 에 둔다.
+
+## 0.61.0 (2026-12-07)
+
+- Run 에 묶이지 않은 세션도 `orch request send` 로 요청을 보낸다. 답 알림은 없으니 받는 저장소의 `orch request list` 와 `get` 으로 확인하라고 출력한다.
+
 ## 0.60.5 (2026-12-07)
 
 - 머신 설정에 `capacity.open_cpu`, `capacity.close_cpu`(CPU 여유 열림과 닫힘 기준)를 더했다. 환경 변수, 설정, 기본값 순서로 읽고 닫힘이 열림 이상이면 설정 오류로 알린다

@@ -3,6 +3,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.3.3 (2026-12-07)
+
+- 이미 띄운 보고서를 고친 뒤에는 `preview-refresh` 로 열린 탭을 새로 고치고, 열린 탭이 없을 때만 새로 연다. 이 명령이 없는 환경에서만 `open` 을 쓴다.
+
 ## 0.3.2 (2026-12-03)
 
 - 보고서를 저장소의 `.orch/previews/` 에 만든다. orch 가 미리보기 폴더를 관리하고 정리하기 때문이다.
