@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
@@ -223,15 +223,27 @@ describe('기다린 기능을 다른 인스턴스로 넘긴다', () => {
 
   test('두 저장소의 루프가 같은 인스턴스를 동시에 골라도 상한을 넘겨 예약하지 않는다', async () => {
     const w = world()
-    const picks = await Promise.all(['repo-1', 'repo-2', 'repo-3', 'repo-4'].map((key) => new Promise<string>((resolve, reject) => {
+    const picks = await Promise.all(['repo-1', 'repo-2', 'repo-3', 'repo-4', 'repo-5', 'repo-6'].map((key) => new Promise<string>((resolve, reject) => {
       const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', DRIVER, 'reserve', key, 'feat-a', '2'], { env: w.a.env })
       let out = ''
       child.stdout.on('data', (chunk) => { out += String(chunk) })
       child.on('error', reject)
       child.on('close', () => resolve(out.trim()))
     })))
-    assert.deepEqual(picks.sort(), ['env-b', 'env-b', 'full', 'full'])
+    assert.deepEqual(picks.sort(), ['env-b', 'env-b', 'full', 'full', 'full', 'full'])
     assert.equal(ledger(w.a).length, 2)
+  })
+
+  test('죽은 프로세스가 오래전에 남긴 장부 잠금은 회수하고 예약한다', () => {
+    const w = world()
+    const dir = join(String(w.a.env.ORCH_MACHINE_DIR), 'distribute')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'lock'), JSON.stringify({ pid: 999_999, identity: 'gone', token: 't' }))
+    const old = (Date.now() - 60_000) / 1000
+    utimesSync(join(dir, 'lock'), old, old)
+    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', DRIVER, 'reserve', 'repo-1', 'feat-a', '2'], { env: w.a.env, encoding: 'utf8' })
+    assert.equal(done.stdout.trim(), 'env-b', done.stderr)
+    assert.equal(ledger(w.a).length, 1)
   })
 
   const refusals: Array<[string, (w: World) => void, RegExp]> = [
@@ -241,6 +253,7 @@ describe('기다린 기능을 다른 인스턴스로 넘긴다', () => {
     ['이어 띄우는 요청', (w) => { writeFileSync(waitFile(w.a), JSON.stringify(waits(w.a).map((row) => ({ ...row, command: 'resume', resumeDispatch: 'ctx_1' })))) }, /^feat-a not-new /],
     ['보드 항목을 찾지 못한 띄우기', (w) => { writeFileSync(waitFile(w.a), JSON.stringify(waits(w.a).map(({ item: _item, ...row }) => row))) }, /^w1 no-item /],
     ['인계 준비 표시가 있는 기능', (w) => { assert.equal(node(w.a, HANDOFF, ['feat-a', '--on', B.environment, '--prepare', '--repo', w.a.repo, '--board', w.a.board]).status, 0) }, /^feat-a handoff /],
+    ['기능 폴더가 다른 저장소에 있는 기능', (w) => setItems(w.a, [{ ...items(w.a)[0], 'feature-repo': w.b.repo }]), /^feat-a other-repo /],
   ]
   for (const [name, arrange, expected] of refusals) {
     test(`넘길 수 없는 기능은 넘기지 않고 이유를 한 번 알린다: ${name}`, () => {

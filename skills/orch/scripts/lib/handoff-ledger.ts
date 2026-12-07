@@ -9,15 +9,19 @@
 //   endReason: issue-closed(이슈가 닫혔다), returned(기능이 이 맥으로 되돌아왔다), record-gone(인계 기록이 사라졌다)
 // 잠금: <머신 폴더>/distribute/lock. 쓰기는 이 잠금 안에서 다시 읽고 고친 뒤 옆 파일에 쓰고 이름을 바꾼다.
 //   저장소 인계 잠금(lib/handoff-records.ts 의 lockFile) 안의 동기 함수에서도 부르므로 기다리는 잠금을 동기로 잡는다.
+//   쥔 쪽이 수 밀리초 만에 풀고 끝나는 잠금이라, 만든 지 LOCK_STALE_MS 가 안 된 잠금은 쥔 프로세스가 죽었는지 보지 않고 기다린다.
+//   방금 푼 잠금을 죽은 잠금으로 읽고 그 자리에 새로 생긴 남의 잠금을 떼어 내는 경합을 막으려는 것이다. 쓰기 직전에도 잠금을 아직 쥐었는지 다시 본다.
 //   이 잠금을 쥔 채로 저장소 인계 잠금이나 GitHub 호출을 하지 않는다(순서는 늘 저장소 잠금 → 머신 잠금이다).
 // 머신 폴더는 잃어도 되는 값을 두는 곳이다. 장부가 사라지면 각 저장소 루프가 끝나지 않은 보낸 기록으로 줄을 다시 만든다(lib/distribute.ts 의 rebuildLedger).
 // 이 모듈은 lib/distribute.ts 와 board/board-handoff.ts 가 함께 부르고, 둘을 부르지 않는다.
 
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import { machineDir } from './machine.ts'
-import { acquireQueueLock, releaseQueueLock } from './queue-lock.ts'
+import { reclaim } from './events.ts'
+import { identity } from './process.ts'
+import { ownsQueueLock, releaseQueueLock } from './queue-lock.ts'
 
 export type EndReason = 'issue-closed' | 'returned' | 'record-gone'
 export type LedgerRow = {
@@ -34,6 +38,8 @@ export type Ledger = { id: string; rows: LedgerRow[]; checkedAt?: string }
 
 export const RESERVE_STALE_MS = 10 * 60_000
 const LOCK_WAIT_MS = 30_000
+// 장부 고치기는 수 밀리초다. 이보다 오래된 잠금만 쥔 프로세스가 죽었는지 보고 회수한다
+const LOCK_STALE_MS = 10_000
 // 끝난 줄은 이만큼만 남긴다. 상태 명령이 최근에 끝난 기능을 보여 주는 데만 쓴다
 const ENDED_KEEP = 50
 
@@ -79,28 +85,64 @@ function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
 
-// 머신 공용 잠금 안에서 장부를 읽고 고친다. edit 이 false 를 돌려주면 쓰지 않는다
+// 기다리지 않고 한 번 잡는다. 잡지 못하면 null 이다
+function acquireLedgerLock(lock: string): string | null {
+  const own = identity(process.pid)
+  if (!own) throw new Error('현재 프로세스 정보를 읽지 못했다')
+  const token = JSON.stringify({ pid: process.pid, identity: own, token: randomUUID() })
+  for (;;) {
+    let fd: number
+    try { fd = openSync(lock, 'wx') }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      let age: number
+      let seen: string
+      try {
+        age = Date.now() - statSync(lock).mtimeMs
+        seen = readFileSync(lock, 'utf8')
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue
+        throw e
+      }
+      if (age < LOCK_STALE_MS) return null
+      let saved: { pid?: unknown; identity?: unknown } | null = null
+      try { saved = JSON.parse(seen) } catch { /* 깨진 내용은 죽은 잠금으로 본다 */ }
+      if (saved && Number.isInteger(saved.pid) && Number(saved.pid) > 0 && typeof saved.identity === 'string' && identity(Number(saved.pid)) === saved.identity) return null
+      if (reclaim(lock, seen) === 'retry') continue
+      return null
+    }
+    try { writeSync(fd, token) }
+    finally { closeSync(fd) }
+    return token
+  }
+}
+
+// 머신 공용 잠금 안에서 장부를 읽고 고친다. edit 이 장부를 바꾸지 않으면 쓰지 않는다.
+// 쓰기 직전에 잠금을 잃었으면(다른 실행이 회수했다) 쓰지 않고 처음부터 다시 한다. 그래서 edit 은 장부만 고치고 다른 일을 하지 않는다
 export function editLedger<T>(edit: (ledger: Ledger) => T): T {
   mkdirSync(ledgerDir(), { recursive: true })
   const lock = join(ledgerDir(), 'lock')
   const deadline = Date.now() + LOCK_WAIT_MS
-  let token = acquireQueueLock(lock)
-  while (!token) {
-    if (Date.now() >= deadline) throw new Error(`넘김 장부 잠금을 ${LOCK_WAIT_MS / 1000}초 안에 잡지 못했다: ${lock}`)
-    sleepSync(50)
-    token = acquireQueueLock(lock)
-  }
-  try {
-    const ledger = readLedger()
-    const before = JSON.stringify(ledger)
-    const result = edit(ledger)
-    if (JSON.stringify(ledger) !== before) {
-      if (!ledger.id) ledger.id = randomUUID()
-      writeLedger(ledger)
+  for (;;) {
+    let token = acquireLedgerLock(lock)
+    while (!token) {
+      if (Date.now() >= deadline) throw new Error(`넘김 장부 잠금을 ${LOCK_WAIT_MS / 1000}초 안에 잡지 못했다: ${lock}`)
+      sleepSync(50)
+      token = acquireLedgerLock(lock)
     }
-    return result
-  } finally {
-    releaseQueueLock(lock, token)
+    try {
+      const ledger = readLedger()
+      const before = JSON.stringify(ledger)
+      const result = edit(ledger)
+      if (JSON.stringify(ledger) !== before) {
+        if (!ownsQueueLock(lock, token)) continue
+        if (!ledger.id) ledger.id = randomUUID()
+        writeLedger(ledger)
+      }
+      return result
+    } finally {
+      releaseQueueLock(lock, token)
+    }
   }
 }
 

@@ -122,7 +122,7 @@ doctor 의 `REMOTE-READY` 목록은 기존 줄(접속, node, 의존성, 비밀�
 
 1. `orch board handoff --sync --run <주 Run>` 을 부른다. 받은 인계, 회신, 원본 정리가 여기서 이어진다. 받은 기능이 생기면 주 Run 에 알린다.
 2. 대기 목록에서 결과(`outcome`)도 선점(`claimedAt`)도 없는 항목을 `item` 으로 묶고, 묶음의 가장 이른 `registeredAt` 이 `wait_min` 을 넘긴 기능을 등록 순서로 본다. 한 틱에 한 기능만 넘긴다.
-3. `core/distribute.ts` 의 `eligibility` 가 넘길 수 있는지 정한다. 모두 `launch` 요청이고(`resume`, `reuseTerminal`, `replaceTerminal`, `relaunch` 가 있으면 `not-new`), 그 기능에 이 맥에서 일하는 worker 가 없고(`working`), 기능 워크트리가 깨끗해야 한다(`dirty`). 그 이슈에 받은 기록이 있으면 끝났는지와 관계없이 `received` 다(스펙 DECISION27). 받은 기록은 회신을 보내면 끝난 것으로 보므로 끝나지 않은 기록만 보면 받은 기능이 곧 다시 넘어간다. 예외는 이 맥이 넘겼다가 되돌아온 기능이다. 그 받은 기록에는 `returned: true` 가 붙고, 되돌아온 뒤 등록한 띄우기만 다시 넘길 수 있다. 코디네이터는 사용자 답을 받은 뒤에 다시 띄우므로 그 등록이 질문이 닫혔다는 표시다. 이슈의 지금 맡은 쪽이 다른 인스턴스면 `not-ours` 다.
+3. `core/distribute.ts` 의 `eligibility` 가 넘길 수 있는지 정한다. 모두 `launch` 요청이고(명령이 `launch` 가 아니거나 `reuseTerminal`, `replaceTerminal`, `resumeDispatch` 칸이나 `--terminal`, `--resume-remote`, `--retry-of`, `--task` 인자가 있으면 `not-new`), 그 기능에 끝나지 않은 인계가 없고(`handoff`), 그 기능에 이 맥에서 일하는 worker 가 없고(`working`), 기능 워크트리가 깨끗해야 한다(`dirty`). 그 이슈에 받은 기록이 있으면 끝났는지와 관계없이 `received` 다(스펙 DECISION27). 받은 기록은 회신을 보내면 끝난 것으로 보므로 끝나지 않은 기록만 보면 받은 기능이 곧 다시 넘어간다. 예외는 이 맥이 넘겼다가 되돌아온 기능이다. 그 받은 기록에는 `returned: true` 가 붙고, 되돌아온 뒤 등록한 띄우기만 다시 넘길 수 있다. 코디네이터는 사용자 답을 받은 뒤에 다시 띄우므로 그 등록이 질문이 닫혔다는 표시다. 이슈의 지금 맡은 쪽이 다른 인스턴스면 `not-ours` 다.
 4. 머신 공용 잠금(`<머신 폴더>/distribute/lock`) 안에서 넘김 장부를 읽고, `pickInstance` 가 후보를 순서대로 보며 상한(`max`)이 남은 첫 인스턴스를 고른다. 없으면 `full` 이다. `unattended` 인스턴스에는 단계 조건(REQ18)을 더하고, 맞지 않으면 다음 후보를 보며 모두 안 되면 `needs-decision` 이다.
 5. 넘기지 못하면 이유를 대기 항목의 `distributeNote` 에 적고, 이유가 바뀌었을 때만 주 Run 에 한 번 알린다.
 6. 고르면 장부에 그 기능을 먼저 적고 잠금을 푼다. 이슈가 없으면 `ensureIssueForDistribution` 으로 만들고 맡는다. 이어서 인계를 보낸다. 인계 기록이 남으면 그 기능의 대기 항목을 한 번에 지우고 "어느 기능을 어느 인스턴스로" 를 주 Run 에 알린다. 인계 기록이 남기 전에 실패하면 장부에서 지우고 대기 항목을 둔다.
@@ -142,7 +142,7 @@ REQ18 의 단계 조건은 기준 브랜치(`origin/<기본 브랜치>`)의 기�
 - 끝내기는 분배 여부와 관계없이 돈다. 장부에 줄이 있는 맥의 상주 루프는 어느 저장소의 루프든 틱마다 머신 공용 잠금을 한 번 잡고, 장부 전체의 끝나지 않은 줄의 이슈 상태를 묶어 조회한다(`gh` 공유 캐시, 저장소당 한 번). 닫혔으면 `issue-closed` 로 적는다. 같은 이슈의 `returned` 받은 기록이 그 줄의 `recordedAt` 뒤에 만들어졌으면(`--sync` 가 적는다) `returned` 로 적는다. 앞 회차에서 되돌아온 기록은 다시 넘긴 새 줄을 끝내지 않는다. 다른 저장소의 루프가 먼저 했으면 그 틱은 건너뛴다.
 - 머신 폴더는 잃어도 되는 값을 두는 곳이다. 장부가 사라지면 각 저장소 루프가 끝나지 않은 보낸 기록(상태와 관계없이 `endedAt` 판단 전)으로 줄을 다시 만들고, 다음 끝내기 조회가 이슈 상태로 끝난 줄을 다시 적는다.
 
-`orch distribute status` 는 인스턴스마다 `<id> <끝나지 않은 수>/<상한>` 줄과 그 아래 기능 줄(저장소, 항목, 이슈, 보낸 시각, 회신 여부)을 낸다. 인스턴스가 없으면 `DISTRIBUTE-NONE`, 머신 설정이 틀렸으면 `DISTRIBUTE-CONFIG` 줄을 낸다. `orch status` 의 `DISTRIBUTE` 줄은 같은 장부에서 인스턴스마다의 수를 한 줄로 낸다.
+`orch distribute status` 는 인스턴스마다 `DISTRIBUTE <id> <끝나지 않은 수>/<상한>` 줄(머신 설정에 없는 인스턴스의 상한은 `?`)과 그 아래 기능 줄(저장소, 항목, 이슈, 보낸 시각, 회신 여부)을 낸다. 인스턴스가 없으면 `DISTRIBUTE-NONE`, 머신 설정이 틀렸으면 `DISTRIBUTE-CONFIG` 줄을 낸다. `orch status` 의 `DISTRIBUTE` 줄은 같은 장부에서 인스턴스마다의 수를 한 줄로 낸다.
 
 ### 브랜치 없는 인계(PR2)
 

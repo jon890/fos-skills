@@ -292,7 +292,11 @@ export function reserveInstance(list: Instance[], key: string, item: string, isD
     if (mine?.handoff) return { reason: 'handoff', text: `넘김 장부에 인계 ${mine.handoff} 가 끝나지 않았다` }
     if (mine) {
       const same = list.find((row) => row.id === mine.instance)
-      if (same) return { instance: same }
+      // 이어 쓰는 예약은 시각을 새로 적는다. 다른 저장소 루프의 끝내기가 오래된 예약으로 보고 지우지 않게 한다
+      if (same) {
+        mine.recordedAt = new Date(now).toISOString()
+        return { instance: same }
+      }
       ledger.rows.splice(ledger.rows.indexOf(mine), 1)
     }
     const choice = pickInstance(list, openCounts(ledger), isDecided)
@@ -309,6 +313,8 @@ async function handOver(env: Env, plan: Extract<Plan, { state: 'on' }>, waiting:
   const id = waiting.item
   const item = id ? readBoard(env.board).find((row) => row.id === id) as Item | undefined : undefined
   if (!id || !item) return { sent: false, refusal: eligibility({ ...waiting, item: null }, { working: false, dirty: false, received: [], holder: 'none', handoff: null })! }
+  // 인계는 이 저장소의 origin 에 있는 이슈만 넘긴다. 기능 폴더가 다른 저장소면 이슈를 만들기 전에 멈춘다
+  if (repoKey(featureRepoOf(repo, item)) !== repoKey(repo)) return held('other-repo', '기능 폴더가 다른 저장소에 있어 넘기지 않는다. 그 저장소의 코디네이터가 넘긴다')
   let facts: Facts
   try {
     facts = factsOf(repo, id, item, waiting)
@@ -321,7 +327,7 @@ async function handOver(env: Env, plan: Extract<Plan, { state: 'on' }>, waiting:
     handoffCommit(repo, typeof item.branch === 'string' ? item.branch : '')
   } catch (e) {
     if (!(e instanceof Refused) && !(e instanceof ClaimError)) throw e
-    return held('unpushed', oneLine(e))
+    return held(e instanceof Refused ? 'unpushed' : 'remote', oneLine(e))
   }
   // 기준 브랜치의 스펙은 요약의 목표 문장과, 사람 없는 인스턴스가 받을 수 있는지(REQ18)에 쓴다
   const spec = baseSpec(repo, item)

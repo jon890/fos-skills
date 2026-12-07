@@ -164,6 +164,8 @@ export function sendHandoff(env: Env, itemId: string, on: string, summary: strin
   const ctx = claimContext(env.repo, item.issue)
   let record = activeSend(env.repo, item.issue, itemId)
   if (record && record.peer.id !== peer.id) throw new Refused(`같은 이슈의 인계 ${record.id} 가 다른 상대(${record.peer.environment})로 진행 중이다`)
+  // 사람이 단 준비 표시는 사람이 보낸다. 루프의 자격 판단과 송신 사이에 생긴 표시를 루프가 가져가지 않는다
+  if (opts.auto && record?.state === 'preparing') throw new Refused(`${itemId} 에 사람이 단 인계 준비 표시 ${record.id} 가 있어 루프가 넘기지 않는다`)
   if (record && record.state !== 'preparing') {
     if (summary !== undefined && summary.trim() !== record.summary) say(`HANDOFF-WAIT ${record.id} 앞 인계의 본문으로 다시 보낸다`)
   } else {
