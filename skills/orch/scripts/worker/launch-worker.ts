@@ -1310,7 +1310,8 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   }
 
   // 이슈를 연결한 항목은 이 맥이 맡았을 때만 시작한다(lib/claims.ts, docs/features/multi-mac/design.md). 실행 자리와 번호 예약 전에 본다
-  const claimRefusal = await claimStartRefusal(issueRepo, boardIdOf(readFileSync(a.spec, 'utf8'))?.id)
+  // 지시서에 id 가 없어도 이슈 준비가 같은 기능 폴더로 찾은 항목이면 그 항목으로 본다
+  const claimRefusal = await claimStartRefusal(issueRepo, preparedIssue.item ?? boardIdOf(readFileSync(a.spec, 'utf8'))?.id)
   if (claimRefusal) {
     out(`CLAIM-REFUSED ${claimRefusal}`)
     return 1

@@ -507,7 +507,8 @@ function attachLocked(repo: string, input: AttachInput): Outcome {
 
 // ---- 띄우기 ----
 
-export type Prepared = { ok: boolean; lines: string[]; issue: string | null; key: string | null }
+// item 은 준비가 정한 보드 항목 id 다(지시서의 id 나 같은 기능 폴더로 찾은 항목). 띄우기가 시작 전 맡음 검사에 쓴다
+export type Prepared = { ok: boolean; lines: string[]; issue: string | null; key: string | null; item?: string | null }
 
 export type LaunchInput = { item: string | null; featureRepo: string; folder: string | null; ref: string | null }
 
@@ -519,7 +520,7 @@ export function launchIssueInput(repo: string, text: string): LaunchInput {
 
 // worker 시작 전. 지시서 머리의 이슈 줄이 있으면 붙이고, 없으면 만든다. 보드에는 적지 않는다(설계 "띄우기의 순서")
 export async function prepareIssue(repo: string, input: LaunchInput): Promise<Prepared> {
-  if (!input.folder && !input.ref) return { ok: true, lines: [], issue: null, key: null }
+  if (!input.folder && !input.ref) return { ok: true, lines: [], issue: null, key: null, item: input.item }
   // 지시서가 항목 id 를 정하지 않았으면 같은 기능 폴더의 열린 항목을 찾는다. 설정을 켜기 전부터 있던 항목을 새 항목으로 보지 않게 한다
   if (!input.item && input.folder) {
     const read = readBoardItems(repo)
@@ -538,19 +539,19 @@ export async function prepareIssue(repo: string, input: LaunchInput): Promise<Pr
       const slug = input.ref ? repoIdentity(input.featureRepo) : null
       const wanted = input.ref && slug ? issueRef(input.ref, slug) : null
       if (input.ref && wanted?.url.toLowerCase() !== item.issue.toLowerCase()) {
-        return { ok: false, lines: [`ISSUE-ATTACH-REFUSED ${input.item}: 항목에 이미 다른 이슈(${item.issue})가 연결돼 있어 지시서의 이슈(${input.ref})를 붙이지 않는다`], issue: null, key: null }
+        return { ok: false, lines: [`ISSUE-ATTACH-REFUSED ${input.item}: 항목에 이미 다른 이슈(${item.issue})가 연결돼 있어 지시서의 이슈(${input.ref})를 붙이지 않는다`], issue: null, key: null, item: input.item }
       }
-      return { ok: true, lines: [], issue: item.issue, key: null }
+      return { ok: true, lines: [], issue: item.issue, key: null, item: input.item }
     }
   }
   if (input.ref) {
     const done = await attachIssue(repo, { item: input.item, featureRepo: input.featureRepo, ref: input.ref, board: false, key, folder: input.folder ?? undefined })
-    return { ...done, key }
+    return { ...done, key, item: input.item }
   }
   const done = await ensureIssue(repo, { item: input.item, featureRepo: input.featureRepo, folder: input.folder!, board: false, key })
   // 자동 만들기의 실패와 건너뜀은 띄우기를 막지 않는다. 맡음 거절만 막는다
   const refused = done.lines.some((line) => line.startsWith('CLAIM-REFUSED '))
-  return { ok: !refused, lines: done.lines, issue: done.issue, key }
+  return { ok: !refused, lines: done.lines, issue: done.issue, key, item: input.item }
 }
 
 // worker 시작과 보드 연결 뒤. prepared 기록을 항목 id 로 옮기고 보드 칸을 적는다

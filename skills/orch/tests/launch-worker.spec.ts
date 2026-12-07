@@ -3740,6 +3740,17 @@ describe('기능 이슈(docs/features/issue-tracking)', () => {
     assert.equal(startSpec(), '')
   })
 
+  test('지시서에 항목 id 가 없어도 같은 기능의 항목을 다른 맥이 맡았으면 worker 를 시작하지 않는다', () => {
+    const url = 'https://github.com/jon890/fos-skills/issues/7'
+    patchGh(f, { issues: { 'jon890/fos-skills#7': { title: '이슈', comments: [{ id: 1, ...claimMarker('jon890', PEER) }], assignees: [], state: 'open' } } })
+    writeFileSync(f.board, JSON.stringify({ items: [{ ...boardItems(f)[0], issue: url }] }))
+    writeFileSync(spec, '# 기능 A 설계\n\n허락: push 와 draft PR 생성은 사용자가 허락했다.\n\n## 할 일\n\n루프를 쓴다(스펙: docs/features/a/spec.md)\n')
+    const r = launchIssue()
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stdout, /CLAIM-REFUSED feat-a 의 이슈/)
+    assert.equal(startSpec(), '')
+  })
+
   test('이미 이슈가 있는 항목에 뒤 단계 worker 를 띄우면 지시서 줄에 그 이슈 안내가 들어간다', () => {
     const url = 'https://github.com/jon890/fos-skills/issues/7'
     patchGh(f, { issues: { 'jon890/fos-skills#7': { title: '이슈', comments: [{ id: 1, ...claimMarker('jon890', ME) }], assignees: [], state: 'open' } } })
