@@ -1,5 +1,12 @@
 # CHANGELOG: orch
 
+## 0.66.0 (2026-12-07)
+
+- 원격 검사가 Gradle 저장소(루트에 `gradlew`)를 다룬다. 빌드 설정 해시별 `GRADLE_USER_HOME` 캐시를 쓰고 14일 쓰지 않은 캐시를 지운다
+- 원격 Gradle 은 데몬을 끄고 JVM 임시 파일을 검사 임시 폴더에 둔다
+- 저장소 설정 `remote.jdk` 와 `remote.browsers` 를 더한다. JDK 주 버전이 다르거나 Playwright 리비전 폴더가 없으면 원격 준비 실패로 맥에서 돈다
+- `orch doctor` 의 `REMOTE-READY` 목록이 JDK, 브라우저 줄과 Gradle 캐시 줄을 낸다
+
 ## 0.65.0 (2026-12-07)
 
 - 보드의 끊긴 worker 줄 가운데 다시 띄울 일이 없는 줄을 상주 루프가 끝남으로 고친다. 같은 Task 가 다른 워크트리에서 새로 떴거나, 같은 워크트리에 더 늦게 적힌 다른 dispatch 의 줄이 있거나, 워크트리가 정리돼 없어졌고 열린 PR 도 없는 줄이 대상이다
