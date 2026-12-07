@@ -1,9 +1,9 @@
 # orch
 
-기능 스펙부터 구현·독립 검증·문서 정리까지 단계가 이어지도록 전체 개발 루프를 조율한다.
+기능 스펙부터 구현, 독립 검증, 문서 정리까지 단계가 이어지도록 전체 개발 루프를 조율한다.
 각 스킬의 결과를 받아 다음 단계로 넘기고, 구현 결함은 구현으로 계약 누락은 스펙으로 돌려보낸다.
 세부 절차는 [기능 단위 개발 루프](references/feature-loop.md)가 소유한다.
-worker 의 실행·알림·머지·정리는 이 흐름을 지원한다.
+worker 의 실행, 알림, 머지, 정리는 이 흐름을 지원한다.
 코디네이터 세션이 Orca worker 를 띄워 PR 이 머지될 때까지 맡기고, worker 가 보고한 완료를 diff 와 검사로 다시 확인한 뒤 머지 큐로 머지한다.
 머지가 끝나면 워크트리, 로컬과 원격 브랜치, worker 터미널, 끝난 지시서를 지우고 배포 성공을 기다린 뒤 업무와 진행 보드를 마무리한다.
 진행 보드는 worker 를 띄울 때 항목을 만들고, 루프가 PR 연결과 머지를 반영하며 결정이 바뀌면 코디네이터를 깨운다. [갱신 담당 표](references/board.md#갱신-담당)에서 자동 반영과 코디네이터가 할 일을 볼 수 있다.
@@ -19,7 +19,7 @@ PR 생성은 사용자가 미리 허락한 경우에만 worker 에게 맡기고,
 
 ## 이럴 때 쓴다
 
-- 기능 요청이나 스펙을 구현·검증·문서 정리까지 이어서 완료하고 싶다
+- 기능 요청이나 스펙을 구현, 검증, 문서 정리까지 이어서 완료하고 싶다
 - 지금 연 저장소가 아닌 곳의 파일을 고치고 커밋해야 한다
 - 현재 저장소에서 구현부터 PR, 머지까지 가는 독립적이고 큰 작업이 있다
 - 여러 작업을 worker 여럿에게 나눠 맡기고, Orca 화면에서 어느 worker 가 어느 워크트리에서 무엇을 하는지 보고 싶다
@@ -114,7 +114,7 @@ PR 생성은 사용자가 미리 허락한 경우에만 worker 에게 맡기고,
 | 설정 | 바뀌는 동작 |
 | --- | --- |
 | `finish.deploy_workflow`, `deploy_branch` | 머지 뒤 `develop` 의 dev 배포가 성공할 때까지 기다린 다음 업무와 보드를 마무리한다 |
-| `queue.auto_merge`, `auto_review` | 필수 체크가 통과하고, 미해결 스레드가 없고, 지금 HEAD 에 리뷰 체크(`review_checks`) success 나 믿는 봇의 영수증이 있는 PR 을 상주 루프가 스스로 머지 큐에 건다. 리뷰 댓글의 문구로는 정하지 않는다. 리뷰 결과가 없으면 걸지 않고 `AUTO-MERGE-NO-REVIEW` 로 알린다. 설정 예시는 [`references/overlay.md`](references/overlay.md) 의 「자동 머지 리뷰 조건」 에 있다 |
+| `queue.auto_merge`, `auto_review` | 필수 체크가 통과하고, 미해결 스레드가 없고, 지금 HEAD 에 리뷰 체크(`review_checks`) success 나 믿는 봇의 영수증이 있는 PR 을 상주 루프가 스스로 머지 큐에 건다. 리뷰 댓글의 문구로는 정하지 않는다. 리뷰 결과가 없으면 걸지 않고 `AUTO-MERGE-NO-REVIEW` 로 알린다. 설정 예시는 [`references/overlay.md`](references/overlay.md) 의 "자동 머지 리뷰 조건" 에 있다 |
 | `queue.up_to_date_when: overlap` | 앞 PR 과 바꾼 모듈이 겹치지 않으면 base 를 다시 합치지 않고 바로 머지한다. `shared_paths` 를 건드린 PR 은 늘 겹친 것으로 본다 |
 | `pipeline.refresh_slots` | 상주 루프가 뒤처진 PR 에 base 를 머지 차례 전에 미리 합쳐 CI 를 함께 돌린다. 값은 동시에 도는 최신화의 상한이라 CI runner 수보다 작게 둔다. 머지는 머지 큐가 하나씩 한다 |
 | `migrations.dirs`, `before` | 마이그레이션이 든 PR 은 번호 순서를 지켜 머지하고, 머지 직전에 그 모듈의 DB 를 백업한다 |
@@ -156,7 +156,7 @@ PR 생성은 사용자가 미리 허락한 경우에만 worker 에게 맡기고,
 
 ## 코드 구조와 동작 보존 검사
 
-입력 값으로 결과를 정하는 함수는 `scripts/core/`, 파일·프로세스·외부 명령을 다루는 함수는 `scripts/lib/` 와 명령 파일에 둔다.
+입력 값으로 결과를 정하는 함수는 `scripts/core/`, 파일, 프로세스, 외부 명령을 다루는 함수는 `scripts/lib/` 와 명령 파일에 둔다.
 기존 lib import 경로는 계속 쓸 수 있다. 선택 이유는 [ADR-028](../../docs/adr/028-orch-core-layer.md), 허용 의존과 금지 접근은 [경계 검사](tests/core-boundary.spec.ts)가 소유한다.
 
 구조를 고친 뒤에는 바꾼 함수의 테스트와 함께 아래 검사를 실행한다. `core-values.spec.ts` 는 가짜 실행 파일 없이 값만으로 확인한다.
@@ -166,7 +166,7 @@ node scripts/run-tests.ts skills/orch/tests/core-boundary.spec.ts skills/orch/te
 node skills/orch/tests/fixtures/golden-run.ts
 ```
 
-명령은 저장소 루트에서 실행한다. 고정 입력 실행기는 임시 폴더에서 루프 틱·머지 큐·정리를 실행하고 출력과 종료 뒤 상태를 기록과 비교한다.
+명령은 저장소 루트에서 실행한다. 고정 입력 실행기는 임시 폴더에서 루프 틱, 머지 큐, 정리를 실행하고 출력과 종료 뒤 상태를 기록과 비교한다.
 시계와 캐시 식별자는 실행 전에 고정하고, 비교할 때는 임시 경로와 pid 만 바꾼다. 기록은 `tests/golden/` 에 있다.
 루프 틱이 Run 마다 번갈아 도는 순서는 `tests/loop-order/` 기록이 따로 본다. `node skills/orch/tests/fixtures/loop-order-run.ts` 로 비교한다.
 `--record` 는 새 기준을 만들 때만 쓴다. 구조만 고치는 PR 은 기존 기록과 테스트 기대값을 유지한다.

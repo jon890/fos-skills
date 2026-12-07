@@ -21,6 +21,9 @@ const FILES = [
   'scripts/skill_paths.ts',
   'modules/kit/args.ts',
   'modules/kit/py.ts',
+  'export-only-skills/korean-check/scripts/check-readability.ts',
+  'export-only-skills/korean-check/scripts/io.ts',
+  'export-only-skills/korean-check/scripts/kit/py.ts',
 ]
 // ──
 
