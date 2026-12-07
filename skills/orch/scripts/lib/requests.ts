@@ -65,6 +65,8 @@ export type RequestRecord = {
   pending_replies?: RequestHistory[]
   // 마무리의 자동 완료를 보내지 못했을 때 남긴다. 루프의 steps/requests.ts 가 다음 틱에 다시 보낸다
   pending_done?: { reason: string; at: string } | null
+  // 이 요청으로 올린 기능 항목의 GitHub 이슈 주소(lib/issues.ts). 요청 조회와 응답이 보인다
+  issue?: string
 }
 
 export const SOURCE = 'orch-request'
@@ -176,6 +178,7 @@ export function readRequestStrict(repo: string, number: number): RequestRecord |
     || typeof r.board?.to !== 'string' || !(r.board.from === null || typeof r.board.from === 'string')
     || (r.board.pending !== undefined && (!Array.isArray(r.board.pending) || r.board.pending.some(s => s !== 'to' && s !== 'from')))
     || (r.response_version !== undefined && (!Number.isSafeInteger(r.response_version) || r.response_version < 1))
+    || (r.issue !== undefined && (typeof r.issue !== 'string' || !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[1-9]\d*$/.test(r.issue)))
     || (r.result !== undefined && !validResult(r.result))
     || (r.pr_evidence !== undefined && (!Array.isArray(r.pr_evidence) || !r.pr_evidence.every(validEvidence)))
     || (r.scope_version !== undefined && !isVersion(r.scope_version))
@@ -221,6 +224,7 @@ export function requestResponse(record: RequestRecord) {
     delivery_state: record.delivery_state ?? 'delivered', board: { to: record.board.to, from: record.board.from, pending: record.board.pending ?? [] },
     result: record.result ?? null, scope_version: record.scope_version ?? 1,
     scope_body: record.scope_body ?? record.body, scope_proposals: record.scope_proposals ?? [],
+    issue: record.issue ?? null,
   }
 }
 
@@ -287,6 +291,7 @@ export function requestText(record: RequestRecord): string {
     '',
     record.body,
     '',
+    ...(record.issue ? [`이슈: ${record.issue}`, ''] : []),
     `답(받음·보류·거절 가운데 하나): ${word} request accept ${record.number} --repo ${repo} | ${word} request hold ${record.number} --reason "<이유>" --repo ${repo} | ${word} request reject ${record.number} --reason "<이유>" --repo ${repo}`,
     `끝낼 때: 이 요청의 보드 항목을 확인한 뒤 worker 지시서에 \`보드 항목 id: ${record.board.to}\` 를 두면 마지막 PR 마무리가 완료를 보낸다. 그 밖은 ${word} request done ${record.number} --repo ${repo}${record.delivery_id === undefined ? '' : ' --scope-version <버전> --result-file <JSON>'} 나 ${word} request fail ${record.number} --reason "<이유>" --repo ${repo}`,
   ].join('\n')
@@ -561,6 +566,16 @@ export function markPendingDone(repo: string, number: number, reason: string, no
     const record = readRequest(repo, number)
     if (!record || isClosed(record.state)) return
     writeRequest({ ...record, pending_done: { reason, at: now } })
+  }, { waitMs: 60_000, staleMs: 180_000 })
+}
+
+// 요청으로 올린 기능 항목의 이슈를 적는다(lib/issues.ts). 같은 주소면 바꾸지 않는다. 응답이 바뀌므로 response_version 을 올린다
+export function linkRequestIssue(repo: string, number: number, url: string): void {
+  makeParent(recordFile(repo, number), repo)
+  withFileLock(recordFile(repo, number), () => {
+    const record = readRequest(repo, number)
+    if (!record || record.issue === url) return
+    writeRequest({ ...record, issue: url, response_version: (record.response_version ?? 1) + 1 })
   }, { waitMs: 60_000, staleMs: 180_000 })
 }
 
