@@ -30,7 +30,10 @@ function forbiddenPatterns(root: string, shared: string[]): { name: string; patt
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     const edge = name.includes('-') ? '[\\w-]' : '\\w'
     return { name, pattern: new RegExp(anywhere ? `(?<!${edge})${escaped}(?!${edge})` : `\`${escaped}\``) }
-  }).concat([{ name: '.orch', pattern: /\.orch\b/ }])
+  }).concat([
+    { name: '.orch', pattern: /\.orch\b/ },
+    { name: 'CLAUDE_PLUGIN_ROOT', pattern: /\bCLAUDE_PLUGIN_ROOT\b/ },
+  ])
 }
 
 function filesOf(dir: string, rel = ''): string[] {

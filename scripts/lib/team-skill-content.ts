@@ -36,7 +36,7 @@ export function ancestor(repo: string, before: string, after: string): boolean {
 
 export function excluded(rel: string): boolean {
   const parts = rel.split('/')
-  return rel === 'references/work-writing-persona.md' || rel === 'CHANGELOG.md' || parts[0] === 'changes' ||
+  return rel === 'references/work-writing-persona.md' || rel === 'CHANGELOG.md' || parts[0] === 'changes' || parts[0] === 'hooks' ||
     parts.some((part) => ['__pycache__', '.git', '.omc', '.orch', '.DS_Store'].includes(part)) || /\.py[co]$/.test(rel)
 }
 

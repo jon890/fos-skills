@@ -244,6 +244,23 @@ describe('export-to-team 원본과 어긋남', () => {
 })
 
 describe('export-to-team 이 내보내지 않는 파일과 권한', () => {
+  test('원본의 한국어 편집 훅은 팀 사본에 들어가지 않는다', (t) => {
+    const e = setup(t)
+    nestSources(e)
+    const hook = 'export-only-skills/korean-check/hooks/hooks.json'
+    copyFromRepo(e.repo, [hook])
+    publishSource(e)
+
+    const preview = run(e)
+    assert.equal(preview.code, 1, preview.stdout + preview.stderr)
+    assert.doesNotMatch(preview.stdout, /hooks\/hooks\.json/)
+    apply(e)
+
+    assert.ok(existsSync(join(e.team, 'skills/korean-check/NOTE.md')))
+    assert.ok(!existsSync(join(e.team, 'skills/korean-check/hooks')))
+    assert.equal(read(join(e.repo, hook)), read(join(REPO_ROOT, hook)))
+  })
+
   test('개인 자산, 빌드 부산물, 런타임 상태는 내보내지 않는다', (t) => {
     const e = setup(t)
     for (const rel of ['references/work-writing-persona.md', '__pycache__/a.pyc', 'x.pyc', '.omc/s.json', '.orch/s.json', '.DS_Store', 'sub/.git/HEAD']) {
