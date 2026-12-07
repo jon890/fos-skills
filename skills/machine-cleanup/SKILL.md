@@ -62,7 +62,7 @@ node "$SKILL_DIR/scripts/overlay_path.ts"
 ## 1. 조사
 
 `$SKILL_DIR` 은 이 스킬 번들 경로이고, `$SURVEY`, `$ORPHANS` 는 브랜치, 워크트리가 사라진 대화 기록 조사 JSON 을 저장할 파일 경로다.
-`$RUNTIMES` 는 컨테이너 런타임 조사 JSON 을 저장할 파일 경로이고, `$DOCKER_DIR` 은 런타임별 이미지·volume 조사 파일을 둘 폴더다. `$TRASH` 는 휴지통 목록 JSON 을 저장할 파일 경로다. 아래 조사 스크립트는 모두 읽기 전용이고 cwd 는 어디든 된다.
+`$RUNTIMES` 는 컨테이너 런타임 조사 JSON 을 저장할 파일 경로이고, `$DOCKER_DIR` 은 런타임별 이미지·volume 조사 파일을 둘 폴더다. `$TRASH` 는 휴지통 목록 JSON 을 저장할 파일 경로다. `$PLUGINS` 는 플러그인 캐시 후보 JSON 을 저장할 파일 경로다. 아래 조사 스크립트는 모두 읽기 전용이고 cwd 는 어디든 된다.
 `survey_system.ts` 는 `du` 때문에 1분에서 5분 걸리므로 백그라운드로 돌리고, 나머지를 그동안 돌린다.
 
 ```bash
@@ -72,6 +72,7 @@ node "$SKILL_DIR/scripts/survey_docker.ts" "$RUNTIMES" --out-dir "$DOCKER_DIR"
 node "$SKILL_DIR/scripts/survey_sessions.ts" --json-out "$ORPHANS"
 node "$SKILL_DIR/scripts/survey_git.ts" --json-out "$SURVEY"
 node "$SKILL_DIR/scripts/survey_gradle.ts"
+node "$SKILL_DIR/scripts/survey_plugin_cache.ts" --json-out "$PLUGINS"
 ```
 
 - `survey_git.ts` 는 기본으로 `git fetch --prune` 과 머지된 PR 조회를 한다. 묻지 않고 켠 채로 돈다. 승인 뒤에 옵션을 바꿔 다시 돌리면 후보가 새로 나와 승인을 다시 받아야 하기 때문이다. 옵션은 스크립트 머리 주석이 소유한다.
@@ -82,6 +83,7 @@ node "$SKILL_DIR/scripts/survey_gradle.ts"
   한 런타임의 조사가 실패해도 나머지를 계속하고 종료 코드 1 로 끝난다. 실패한 런타임은 조사하지 않았다고 적는다.
   `docker_volumes.ts` 의 옵션(`--peek all`, `--json-out`)과 후보 기준은 머리 주석이 소유한다. 이미지와 volume 모두 조사 파일(`이미지 조사 파일:`, `volume 조사 파일:`)을 남기므로, 사용자에게 보인 목록과 지울 목록이 한 번의 조사에서 나온다. 따로 `--json` 을 돌리지 않는다.
 - **꺼진 런타임을 건너뛰고 끝내지 않는다.** 꺼진 채로 건너뛴 실제 세션에서 켜 보니 전체 확보량의 절반이 Docker 에서 나왔다(실측은 `references/runtimes.md`). `container_runtimes.ts` 가 꺼진 런타임의 VM 디스크 크기와 켜는 명령을 보이므로 3단계에서 런타임마다 켜서 조사할지 묻는다.
+- `survey_plugin_cache.ts` 는 Claude 플러그인 캐시의 버전 폴더를 플러그인마다 보이고, 설치 기록에도 없고 실행 중 프로세스도 쓰지 않는 버전과 `*.tmp~*` 폴더를 후보로 남긴다. 등급과 명령은 `targets.md` 의 「플러그인 캐시」 가 소유한다.
 - 정리 전 수치는 `survey_system.ts` 첫 절의 디스크 여유, 스왑 사용량, `memory_pressure` 의 여유 비율이다.
   5단계에서 같은 값을 다시 읽으므로 지금 적어 둔다.
 - `$RUNTIMES` 파일은 5단계에서 런타임별 디스크 파일 정리 전 크기의 기준이 된다. 정리하는 동안 같은 경로로 `container_runtimes.ts` 를 다시 돌리지 않는다.
@@ -109,7 +111,7 @@ node "$SKILL_DIR/scripts/survey_gradle.ts"
 
 승인한 묶음의 명령만 돌리고, 명령마다 종료 코드와 확보량을 기록한다.
 세션, 브랜치, 워크트리 정리는 `references/git-and-sessions.md` 의 절차를 따른다.
-브랜치 삭제와 `PR 확인 필요(-D)` 판정은 `references/git-and-sessions.md`, 익명 volume 과 워크트리가 사라진 대화 기록 삭제는 `references/targets.md` 가 절차를 소유한다. 둘 다 1단계의 `--json-out` 파일을 입력으로 받아 dry-run 으로 먼저 보인 뒤, 승인한 묶음만 `--apply` 로 돈다.
+브랜치 삭제와 `PR 확인 필요(-D)` 판정은 `references/git-and-sessions.md`, 익명 volume, 워크트리가 사라진 대화 기록, 플러그인 캐시 삭제는 `references/targets.md` 가 절차를 소유한다. 둘 다 1단계의 `--json-out` 파일을 입력으로 받아 dry-run 으로 먼저 보인 뒤, 승인한 묶음만 `--apply` 로 돈다.
 reference 가 처리 절차를 정한 거절(`branch -d` 의 `not fully merged`)을 빼고는, 명령이 실패하면 멈추고 원인을 보고한다.
 
 **승인한 꺼진 런타임을 켠다.** `$RUNTIME` 은 `$RUNTIMES` 파일의 런타임 id 다. 켜는 명령은 런타임마다 하나이고 `references/runtimes.md` 가 소유한다.
