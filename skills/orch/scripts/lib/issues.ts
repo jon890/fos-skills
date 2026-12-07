@@ -629,7 +629,8 @@ export async function syncIssues(repo: string): Promise<string[]> {
   // 2. 보드에만 있는 이슈 칸의 기록 더하기
   const known = readIssues(repo)
   for (const item of items) {
-    if (typeof item.id !== 'string' || typeof item.issue !== 'string' || !item.issue || known.items[item.id]) continue
+    // 기록이 있어도 이슈가 없는 기록(건너뜀)이면 보드에 사람이 적은 이슈를 가져온다
+    if (typeof item.id !== 'string' || typeof item.issue !== 'string' || !item.issue || known.items[item.id]?.issue) continue
     lines.push(...await adopt(repo, item))
   }
   // 3. prepared 연결과 닫기
@@ -644,7 +645,7 @@ async function adopt(repo: string, item: Record<string, unknown>): Promise<strin
   const featureRepo = featureRepoOf(repo, item)
   return withIssueLock(repo, () => {
     const data = readIssues(repo)
-    if (data.items[id]) return []
+    if (data.items[id]?.issue) return []
     const rec = freshRecord(id, typeof item.feature === 'string' ? { repo: repoKey(featureRepo), folder: item.feature } : null)
     rec.issue = url
     const slug = repoIdentity(featureRepo)

@@ -197,3 +197,14 @@ test('보드 파일이 사라지면 항목이 지워진 것으로 보지 않고 
   assert.deepEqual(await tick(f), [])
   assert.equal(issue1(f).state, 'open')
 })
+
+test('만들기를 건너뛴 항목에 사람이 보드로 이슈를 적으면 루프가 그 이슈를 가져와 닫기 대상으로 삼는다', async () => {
+  const url7 = `https://github.com/${SLUG}/issues/7`
+  const f = issueFixture({ words: null, gh: { issues: { [`${SLUG}#7`]: { title: '사람이 붙인 이슈', comments: [], assignees: [], state: 'open' } } } })
+  boardIssue(f, 'feat-a')
+  assert.equal(issueRecords(f).items['feat-a'].state, 'skipped')
+  setBoard(f, [item(f, { issue: url7 })])
+  await tick(f)
+  assert.equal(issueRecords(f).items['feat-a'].issue, url7)
+  assert.equal(issueRecords(f).items['feat-a'].state, 'linked')
+})
