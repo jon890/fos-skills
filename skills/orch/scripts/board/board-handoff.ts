@@ -10,6 +10,7 @@
 //   인계 기록을 남기고 넘김 댓글을 단 뒤 보드 handoff 칸에 인계 번호를 적고 `orchestration send --on` 으로 요청을 보낸다.
 //   같은 이슈로 끝나지 않은 인계가 있으면 그 번호와 본문으로 다시 보낸다(재시도). 자동 해제와 취소는 하지 않는다.
 // --sync: 코디네이터 Run 의 받은편지함을 읽기만 한다(읽음 처리는 코디네이터의 일반 흐름). 인계 제목의 메시지만 본다.
+//   보낸 쪽은 다른 맥 꼴(`<handle> on <장치 이름>`)이고 handle 이 등록한 상대 코디네이터여야 한다(lib/handoff-records.ts remoteSender).
 //   요청: 저장소, 받는 맥, 보낸 코디네이터, 브랜치 끝을 확인하고 같은 이슈의 항목을 이어 쓰거나 새로 올린 뒤 맡음 댓글을 달고 회신한다.
 //     맡지 못하면 항목을 작업 대기로 두고 이유를 알린다. 같은 인계가 다시 오면 항목을 더하지 않고 기존 상태의 회신을 보낸다.
 //   회신: 보낸 코디네이터가 지금 등록한 상대이고 수신 맥이 맡은 쪽으로 보이면 인계 번호가 그대로인 원본 항목만 내린다.
@@ -27,7 +28,7 @@ import { assignee, claimContext, claimIssue, claimText, ClaimError, handOverIssu
 import { locked } from '../lib/flock.ts'
 import { git } from '../lib/git.ts'
 import {
-  activeSend, finished, formatMessage, lockFile, newHandoffId, parseMessage, readRecord, readRecords, readSeen, summaryProblem, writeRecord, writeSeen,
+  activeSend, finished, formatMessage, lockFile, newHandoffId, parseMessage, readRecord, readRecords, readSeen, remoteSender, summaryProblem, writeRecord, writeSeen,
   type HandoffMessage, type HandoffRecord, type Peer,
 } from '../lib/handoff-records.ts'
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
@@ -307,7 +308,8 @@ function sync(env: Env, runId: string): number {
     let outcome: Outcome
     try {
       if (!m) outcome = skip(row.id, '인계 메시지의 꼴이 틀렸다')
-      else if (row.from_handle !== env.peer.coordinator) outcome = skip(row.id, `보낸 쪽(${row.from_handle ?? '없음'})이 이 저장소에 등록한 상대 코디네이터가 아니다`)
+      else if (!remoteSender(row.from_handle)) outcome = skip(row.id, `보낸 쪽(${row.from_handle ?? '없음'})이 다른 맥에서 온 메시지가 아니다`)
+      else if (remoteSender(row.from_handle)!.terminal !== env.peer.coordinator) outcome = skip(row.id, `보낸 쪽(${row.from_handle})이 이 저장소에 등록한 상대 코디네이터가 아니다`)
       else {
         touched.add(m.id)
         outcome = m.kind === 'request' ? receiveRequest(env, m, row.id) : finishSend(env, m, row.id)
