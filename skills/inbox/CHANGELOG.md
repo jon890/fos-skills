@@ -3,6 +3,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.3.1 (2026-12-07)
+
+- README 의 낫표와 가운뎃점을 따옴표와 쉼표로 고쳤다
+
 ## 0.3.0 (2026-12-03)
 
 - 답변 끝의 AI 작성 표기를 업무 댓글과 메신저로 나눠 설정한다. `signature` 에 `{ "task": "", "messenger": "…" }` 를 쓴다.

@@ -3,6 +3,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.6.3 (2026-12-07)
+
+- README 의 낫표와 가운뎃점을 따옴표와 쉼표로 고쳤다
+
 ## 0.6.2 (2026-12-07)
 
 - 사용법 오류에 플러그인 버전과 그 명령의 호출 예시를 낸다. map 꼴이 틀리면 JSON 예시와 TSV 예시를 함께 낸다.
