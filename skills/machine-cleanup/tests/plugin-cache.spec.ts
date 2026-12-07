@@ -20,10 +20,11 @@ function setup() {
     symlinkSync(plugins, join(home, 'plugins'))
   }
   const real = realpathSync(cache)
-  // 버전 폴더 하나. 파일 크기는 bytes 이고 수정 시각은 일주일 전이다
+  // 버전 폴더 하나. 파일 크기는 bytes 이고 파일과 폴더의 수정 시각은 일주일 전이다
   const version = (key: string, bytes = 100) => {
     const file = write(join(cache, key, 'file.bin'), 'x'.repeat(bytes))
     utimesSync(file, OLD, OLD)
+    utimesSync(join(cache, key), OLD, OLD)
     return join(real, key)
   }
   const record = (entries: Record<string, string>) => {
@@ -92,6 +93,16 @@ describe('survey_plugin_cache', () => {
     assert.equal(done.code, 0, done.stderr)
     assert.deepEqual(items().map((i) => [i.path, i.kind]), [[join(real, 'mkt/tool/0.9.0.tmp~aaaa'), 'tmp']])
     assert.ok(done.stdout.includes('(임시 폴더 1개 포함)'), done.stdout)
+  })
+
+  test('방금 만든 빈 임시 폴더는 파일 시각이 없어도 설치 중일 수 있어 뺀다', () => {
+    const { cache, version, record, survey, items } = setup()
+    version('mkt/tool/1.0.0')
+    mkdirSync(join(cache, 'mkt/tool/1.1.0.tmp~cccc'))
+    record({ 'tool@mkt': '1.0.0' })
+    const done = survey()
+    assert.equal(done.code, 0, done.stderr)
+    assert.deepEqual(items(), [])
   })
 
   test('설치 기록을 읽지 못하면 종료 코드 1 이고 후보 파일을 쓰지 않는다', () => {

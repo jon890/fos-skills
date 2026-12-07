@@ -11,10 +11,10 @@
 // 버전 이름이 다른 버전을 가리키는 링크이면 그 링크가 가리키는 폴더도 지킨다.
 // 설치 기록 파일을 읽지 못하거나 ps 가 실패하면 던진다. 쓰는 버전을 모르면 후보를 만들지 않는다.
 
-import { readdirSync } from 'node:fs'
+import { lstatSync, readdirSync } from 'node:fs'
 import { runText } from '../io.ts'
 import { pySplitLines, pyStrCompare } from '../kit/py.ts'
-import { exists, expanduser, isDir, isSymlink, loadJson, osJoin, pyResolve, pyTime, splitWhitespace } from '../pylike.ts'
+import { exists, expanduser, isDir, isSymlink, loadJson, mtimeSeconds, osJoin, pyResolve, pyTime, splitWhitespace } from '../pylike.ts'
 import { entryId } from '../survey_system.ts'
 import { expandLogDirs, folderStats, groupByRealpath } from './session_survey.ts'
 
@@ -146,6 +146,14 @@ const subdirs = (dir: string): string[] => {
   }
 }
 
+const mtimeOf = (path: string): number | null => {
+  try {
+    return mtimeSeconds(lstatSync(path, { bigint: true }))
+  } catch {
+    return null
+  }
+}
+
 // 캐시 한 곳의 버전 폴더, 임시 폴더, 링크 버전을 모은다. 링크인 마켓, 플러그인 폴더는 따라가지 않는다
 export function scanCache(cache: string): CacheEntry[] {
   const out: CacheEntry[] = []
@@ -163,8 +171,11 @@ export function scanCache(cache: string): CacheEntry[] {
           continue
         }
         if (!isDir(path)) continue
+        // 빈 폴더는 파일 시각이 없어 폴더 자체의 수정 시각도 함께 본다. 방금 만든 빈 임시 폴더를 오래된 것으로 보지 않기 위해서다
         const [size, newest] = folderStats(path)
-        out.push({ ...base, kind: name.includes(TMP_MARK) ? 'tmp' : 'version', size_bytes: size, newest_mtime: newest })
+        const own = mtimeOf(path)
+        const latest = newest === null ? own : own === null ? newest : Math.max(newest, own)
+        out.push({ ...base, kind: name.includes(TMP_MARK) ? 'tmp' : 'version', size_bytes: size, newest_mtime: latest })
       }
     }
   }
@@ -175,7 +186,8 @@ export function scanCache(cache: string): CacheEntry[] {
 export function isCandidate(entry: CacheEntry, guarded: Set<string>, now: number = pyTime()): boolean {
   if (entry.kind === 'link') return false
   if (guarded.has(pyResolve(entry.path))) return false
-  if (entry.kind === 'tmp' && entry.newest_mtime !== null && now - entry.newest_mtime < TMP_MIN_AGE_SEC) return false
+  // 시각을 하나도 읽지 못한 임시 폴더는 설치 중인지 알 수 없어 넣지 않는다
+  if (entry.kind === 'tmp' && (entry.newest_mtime === null || now - entry.newest_mtime < TMP_MIN_AGE_SEC)) return false
   return true
 }
 
