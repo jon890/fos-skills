@@ -10,13 +10,15 @@
 // 「워크트리가 사라진 대화 기록」 절은 Claude 기록 폴더(`~/.claude/projects`, `CLAUDE_CONFIG_DIR` 이 있으면 그 `projects`)의
 // 하위 폴더 가운데, 안의 `.jsonl` 을 이름순으로 열어 앞 50줄에서 처음 나온 `cwd` 경로가 이미 없는 폴더를 센다.
 // `cwd` 를 읽지 못한 폴더는 후보에 넣지 않는다. 경과일은 폴더 안 파일의 가장 늦은 수정 시각으로 잰다.
+// 「대화 기록」 절은 폴더를 실제 경로(realpath) 기준으로 합친다. 다른 폴더가 같은 곳을 가리키는 심볼릭 링크면 한 줄로 보이고
+// 링크 경로를 줄 끝에 적는다(합치지 않으면 같은 크기가 링크 수만큼 거듭 보인다). `--json` 의 logs 항목에는 링크가 있을 때만 `links` 목록이 붙는다.
 // --json-out 은 이 후보를 `delete_sessions.ts` 입력 형식으로 파일에 쓴다.
 
 import { writeFileSync } from 'node:fs'
 import { readArgs, type Entry } from './cli.ts'
 import { isMain, ljust, rjust, runText, write } from './io.ts'
 import { dumpJson, isDir, osErrorMessage, parsePyFloat, parsePyInt, PyFloat, pyFixed, pyG, pyTime } from './pylike.ts'
-import { ancestors, claudeProjectsDir, dirSizes, expandLogDirs, findOrphanSessions, groupHelpers, HELPER_MIN_COUNT, human, isAgent, ORPHAN_EXAMPLES, orphanBuckets, parseLsofCwd, parsePs } from './lib/session_survey.ts'
+import { ancestors, claudeProjectsDir, dirSizes, expandLogDirs, findOrphanSessions, groupByRealpath, groupHelpers, HELPER_MIN_COUNT, human, isAgent, ORPHAN_EXAMPLES, orphanBuckets, parseLsofCwd, parsePs } from './lib/session_survey.ts'
 
 // 판정 함수는 홈서버 조사와 함께 쓰려고 lib/session_survey.ts 로 옮겼다. 예전 import 를 깨지 않으려고 다시 내보낸다
 export { ancestors, claudeProjectsDir, dirSizes, findOrphanSessions, folderStats, groupHelpers, human, isAgent, orphanBuckets, parseEtime, parseLsofCwd, parsePs, readCwd, type Orphan, type PsRow } from './lib/session_survey.ts'
@@ -75,9 +77,10 @@ export function main(argv: string[]): number {
   if (sessions.length) cwds = parseLsofCwd(run(['lsof', '-a', '-p', sessions.map((r) => r.pid).join(','), '-d', 'cwd', '-Fpn']))
   const detailed = sessions.map((r) => ({ ...r, cwd: cwds.get(r.pid) ?? '?', protected: protectedPids.has(r.pid), old: r.hours >= minAgeHours }))
   const helpers = groupHelpers(rows)
-  const logs = expandLogDirs(LOG_DIRS).map((dir) => {
+  // 다른 폴더가 같은 곳을 가리키는 심볼릭 링크면 한 줄로 합친다. links 는 링크가 있을 때만 낸다
+  const logs = groupByRealpath(expandLogDirs(LOG_DIRS)).map(({ dir, links }) => {
     const [total, old] = dirSizes(dir, logAgeDays)
-    return { dir, total, older_than_days: old }
+    return { dir, total, older_than_days: old, ...(links.length ? { links } : {}) }
   })
 
   const projects = claudeProjectsDir()
@@ -108,7 +111,10 @@ export function main(argv: string[]): number {
   for (const g of helpers) write(1, `${rjust(String(g.count), 4)}개 ${rjust(human(g.rss_kb * 1024), 9)}  ${g.command}\n`)
   if (helpers.length === 0) write(1, '없음\n')
   write(1, `\n## 대화 기록 (오래된 기준 ${logAgeDays}일)\n`)
-  for (const item of logs) write(1, `${rjust(human(item.total), 9)} 중 오래된 것 ${rjust(human(item.older_than_days), 9)}  ${item.dir}\n`)
+  for (const item of logs) {
+    const links = item.links ? `  (심볼릭 링크 ${item.links.length}개가 같은 곳을 가리킴, 크기는 한 번만 셌다: ${item.links.join(', ')})` : ''
+    write(1, `${rjust(human(item.total), 9)} 중 오래된 것 ${rjust(human(item.older_than_days), 9)}  ${item.dir}${links}\n`)
+  }
   if (logs.length === 0) write(1, '없음\n')
   write(1, `\n## 워크트리가 사라진 대화 기록 (${projects})\n`)
   if (orphans.length === 0) write(1, '없음\n')

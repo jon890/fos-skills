@@ -129,6 +129,46 @@ describe('반복 helper 와 대화 기록', () => {
     assert.ok(out.includes(`${human9('2.0KB')} 중 오래된 것 ${human9('2.0KB')}  ${join(box.home, '.codex/sessions')}\n`) || out.includes(`${join(box.home, '.codex/sessions')}\n`))
   })
 
+  test('다른 폴더가 같은 곳을 가리키는 심볼릭 링크면 한 줄로 합치고 링크라고 표시한다', () => {
+    const { box, run } = setup()
+    write(join(box.home, '.codex/sessions/s.jsonl'), 'c'.repeat(2048))
+    for (const name of ['a', 'b']) {
+      const home = join(box.home, `Library/Application Support/orca/codex-accounts/${name}/home`)
+      mkdirSync(home, { recursive: true })
+      symlinkSync(join(box.home, '.codex/sessions'), join(home, 'sessions'))
+    }
+    const real = join(box.home, '.codex/sessions')
+    const linkA = join(box.home, 'Library/Application Support/orca/codex-accounts/a/home/sessions')
+    const linkB = join(box.home, 'Library/Application Support/orca/codex-accounts/b/home/sessions')
+    const out = run().stdout
+    const rows = out.split('\n').filter((l) => l.includes('중 오래된 것'))
+    assert.equal(rows.length, 1, out)
+    assert.equal(rows[0], `${human9('2.0KB')} 중 오래된 것 ${human9('0.0B')}  ${real}  (심볼릭 링크 2개가 같은 곳을 가리킴, 크기는 한 번만 셌다: ${linkA}, ${linkB})`)
+    const json = JSON.parse(run(['--json']).stdout)
+    assert.deepEqual(json.logs, [{ dir: real, total: 2048, older_than_days: 0, links: [linkA, linkB] }])
+  })
+
+  test('링크가 없으면 줄 끝에 링크 표시와 JSON 의 links 가 붙지 않는다', () => {
+    const { box, run } = setup()
+    write(join(box.home, '.codex/sessions/s.jsonl'), 'c')
+    assert.ok(!run().stdout.includes('심볼릭 링크'))
+    assert.deepEqual(JSON.parse(run(['--json']).stdout).logs.map((l: object) => Object.keys(l)), [['dir', 'total', 'older_than_days']])
+  })
+
+  test('링크만 있고 실제 경로가 목록에 없으면 먼저 나온 링크를 대표로 쓴다', () => {
+    const { box, run } = setup()
+    const target = join(box.root, 'elsewhere')
+    write(join(target, 's.jsonl'), 'c'.repeat(100))
+    const links = ['a', 'b'].map((name) => {
+      const home = join(box.home, `Library/Application Support/orca/codex-accounts/${name}/home`)
+      mkdirSync(home, { recursive: true })
+      symlinkSync(target, join(home, 'sessions'))
+      return join(home, 'sessions')
+    })
+    const json = JSON.parse(run(['--json']).stdout)
+    assert.deepEqual(json.logs, [{ dir: links[0], total: 100, older_than_days: 0, links: [links[1]] }])
+  })
+
   test('Orca 계정의 codex sessions 도 이름순으로 센다', () => {
     const { box, run } = setup()
     for (const name of ['b', 'a']) write(join(box.home, `Library/Application Support/orca/codex-accounts/${name}/home/sessions/s.jsonl`), 'x')

@@ -62,11 +62,11 @@ node "$SKILL_DIR/scripts/overlay_path.ts"
 ## 1. 조사
 
 `$SKILL_DIR` 은 이 스킬 번들 경로이고, `$SURVEY`, `$ORPHANS` 는 브랜치, 워크트리가 사라진 대화 기록 조사 JSON 을 저장할 파일 경로다.
-`$RUNTIMES` 는 컨테이너 런타임 조사 JSON 을 저장할 파일 경로이고, `$DOCKER_DIR` 은 런타임별 이미지·volume 조사 파일을 둘 폴더다. 아래 조사 스크립트는 모두 읽기 전용이고 cwd 는 어디든 된다.
+`$RUNTIMES` 는 컨테이너 런타임 조사 JSON 을 저장할 파일 경로이고, `$DOCKER_DIR` 은 런타임별 이미지·volume 조사 파일을 둘 폴더다. `$TRASH` 는 휴지통 목록 JSON 을 저장할 파일 경로다. 아래 조사 스크립트는 모두 읽기 전용이고 cwd 는 어디든 된다.
 `survey_system.ts` 는 `du` 때문에 1분에서 5분 걸리므로 백그라운드로 돌리고, 나머지를 그동안 돌린다.
 
 ```bash
-node "$SKILL_DIR/scripts/survey_system.ts"
+node "$SKILL_DIR/scripts/survey_system.ts" --trash-json-out "$TRASH"
 node "$SKILL_DIR/scripts/container_runtimes.ts" --json-out "$RUNTIMES"
 node "$SKILL_DIR/scripts/survey_docker.ts" "$RUNTIMES" --out-dir "$DOCKER_DIR"
 node "$SKILL_DIR/scripts/survey_sessions.ts" --json-out "$ORPHANS"
@@ -75,7 +75,7 @@ node "$SKILL_DIR/scripts/survey_gradle.ts"
 ```
 
 - `survey_git.ts` 는 기본으로 `git fetch --prune` 과 머지된 PR 조회를 한다. 묻지 않고 켠 채로 돈다. 승인 뒤에 옵션을 바꿔 다시 돌리면 후보가 새로 나와 승인을 다시 받아야 하기 때문이다. 옵션은 스크립트 머리 주석이 소유한다.
-- `survey_system.ts` 는 기본 절 말고 설치 대기 업데이트가 든 updater 캐시, `~/.cache` 의 큰 하위 디렉터리, Codex 이전 버전, Cursor snapshots, `mise prune --dry-run` 후보(버전별 크기와 실행중 표시)를 절로 보인다. 등급과 지우는 조건은 `targets.md` 가 소유한다.
+- `survey_system.ts` 는 기본 절 말고 설치 대기 업데이트가 든 updater 캐시, `~/.cache` 의 큰 하위 디렉터리, Codex 이전 버전, Cursor snapshots, `mise prune --dry-run` 후보(버전별 크기와 실행중 표시)를 절로 보인다. 등급과 지우는 조건은 `targets.md` 가 소유한다. 휴지통 절은 `--trash-json-out` 으로 맨 위 항목 목록을 남기고, 4단계는 그 목록의 항목만 지운다.
 - `container_runtimes.ts` 는 설치된 컨테이너 런타임을 모두 감지해 런타임마다 이름, 켜짐 여부, docker context, VM 디스크 파일 경로와 점유 크기를 보인다. 어떤 런타임을 직접 지원하고 런타임마다 무엇이 다른지는 `references/runtimes.md` 의 표 한곳이 소유한다. 이 스킬의 문서와 절차는 런타임 이름을 쓰지 않고 그 표를 가리킨다.
   표에 없는 이 맥의 엔진은 「알 수 없는 런타임」 이고, ssh·tcp 엔드포인트는 크기만 보이는 「이 맥 밖의 엔진」 이다. 맥 밖의 엔진은 승인 묶음과 삭제에 넣지 않는다.
 - `survey_docker.ts` 는 켜진 런타임마다 context 를 지정해 이미지(`docker_images.ts`)와 volume(`docker_volumes.ts --peek all --json-out`)을 따로 조사한다. 같은 소켓을 가리키는 context 는 런타임 하나로 합쳐 한 번만 본다. 사용자의 현재 docker context 는 바꾸지 않는다.
@@ -89,7 +89,7 @@ node "$SKILL_DIR/scripts/survey_gradle.ts"
 ## 2. 후보 분류
 
 조사 결과의 후보마다 크기와 등급을 붙인다. 등급의 근거와 명령은 `references/targets.md` 가 소유한다.
-`targets.md` 에 없는 후보는 "확인 필요"로 둔다.
+`targets.md` 에 없는 후보는 "확인 필요"로 두고, 마지막 사용 시각, 그 경로를 쓰는 프로세스, 다시 받거나 되살릴 수 있는지, 지우면 사라지는 것(로그인 정보 등)을 직접 확인해 3단계 승인 질문에 근거로 적는다.
 
 ## 3. 승인
 
@@ -98,6 +98,7 @@ node "$SKILL_DIR/scripts/survey_gradle.ts"
 각 선택지에 확보 예상량과 되돌릴 수 있는지를 적는다.
 
 묶음 예: 안전한 도구 캐시, Docker 정리(켜진 런타임마다 따로 한 묶음, 이름에 런타임 id 를 붙인다), 「켜서 조사하기」(꺼진 런타임마다 따로 한 묶음, 런타임 id 와 VM 디스크 크기를 적는다), Gradle 미사용 버전, 머지된 워크트리와 브랜치, 오래된 대화 기록, 사용자가 직접 닫을 세션.
+워크트리 묶음의 질문에는 「워크트리를 지운 뒤 그 브랜치가 기준 브랜치에 포함되고 원격에 없는 커밋이 0 이면 같은 승인으로 브랜치도 지운다」 를 적는다(`references/git-and-sessions.md`).
 
 홈서버의 승인 묶음은 `references/homeserver.md` 의 「3. 승인」 이 정한다. Hermes 세션은 출처별 묶음으로 묻고, 사람이 다시 이어 쓰는 채팅 출처(discord)는 권장 묶음에서 뺀다.
 

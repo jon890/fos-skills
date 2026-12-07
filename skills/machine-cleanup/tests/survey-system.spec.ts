@@ -2,7 +2,7 @@
 // PATH 에는 가짜 폴더만 두므로 이 머신의 docker, mise, brew 가 섞이지 않는다.
 
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, symlinkSync, utimesSync } from 'node:fs'
+import { chmodSync, lstatSync, mkdirSync, readFileSync, symlinkSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import type { FakeRule } from '../../../modules/testkit/fake-bin.ts'
@@ -409,6 +409,35 @@ describe('mise 와 스냅샷', () => {
 
   test('휴지통이 없으면 없다고만 낸다', () => {
     assert.equal(section(setup().run().stdout, '로컬 스냅샷과 휴지통'), 'Snapshots for disk /:\ncom.apple.TimeMachine.2026-11-08-094100.local\n~/.Trash 없음\n')
+  })
+
+  test('--trash-json-out 은 휴지통 맨 위 항목의 이름, 크기, 수정 시각을 목록 파일로 쓴다', () => {
+    const { box, home } = setup({
+      extra: (b) => {
+        const trash = join(b.home, '.Trash')
+        write(join(trash, 'photo.png'), 'x')
+        write(join(trash, '.DS_Store'), 'y')
+        // 휴지통 바로 아래 일반 파일의 행은 du -a 를 줄 때만 나온다
+        b.fake('du', [duSize(trash, 3), { args: ['-a', '-d1', trash], stdout: `3\t${join(trash, 'photo.png')}\n0\t${join(trash, '.DS_Store')}\n3\t${trash}\n` }])
+      },
+    })
+    const trash = join(home, '.Trash')
+    const out = join(box.root, 'trash.json')
+    const done = box.run('survey_system', ['--trash-json-out', out], { env: box.env() })
+    assert.equal(done.code, 0, done.stderr)
+    assert.ok(done.stdout.includes(`휴지통 목록 2개를 ${out} 에 썼다\n`), done.stdout)
+    const data = JSON.parse(readFileSync(out, 'utf8'))
+    assert.equal(data.base, trash)
+    assert.deepEqual(data.items.map((i: any) => i.name), ['.DS_Store', 'photo.png'])
+    assert.equal(data.items[1].size_bytes, 3 * 1024)
+    const st = lstatSync(join(trash, 'photo.png'), { bigint: true })
+    assert.deepEqual({ dev: data.items[1].dev, ino: data.items[1].ino, mtime_ms: data.items[1].mtime_ms, birthtime_ns: data.items[1].birthtime_ns }, { dev: String(st.dev), ino: String(st.ino), mtime_ms: Number(st.mtimeMs), birthtime_ns: String(st.birthtimeNs) })
+  })
+
+  test('--trash-json-out 이 없으면 목록 파일을 쓰지 않는다', () => {
+    const { box } = setup({ extra: (b) => mkdirSync(join(b.home, '.Trash'), { recursive: true }) })
+    const done = box.run('survey_system', [], { env: box.env() })
+    assert.ok(!done.stdout.includes('휴지통 목록'), done.stdout)
   })
 
   test('인자를 받지 않는다', () => {
