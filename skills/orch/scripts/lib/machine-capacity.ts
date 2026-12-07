@@ -14,7 +14,8 @@
 //     그 밖          직전 상태를 유지한다. 닫힘을 유지할 때 까닭은 지금 값으로 다시 정한다
 //     까닭은 메모리를 먼저 본다. 둘 다 모자라면 memory 다
 //     직전 상태가 없거나 마지막 표본이 2분보다 오래됐으면 직전 상태를 닫힘으로 본다. 낡은 열림을 이어 가지 않는다
-//     기준값은 사용자가 정한 상수다. 테스트만 ORCH_CAPACITY_OPEN_CPU, ORCH_CAPACITY_CLOSE_CPU, ORCH_CAPACITY_MEM 으로 바꾼다
+//     CPU 기준은 환경 변수 ORCH_CAPACITY_OPEN_CPU, ORCH_CAPACITY_CLOSE_CPU, 머신 설정 capacity.open_cpu, capacity.close_cpu, 위 상수 순서로 읽는다.
+//     머신 설정이 틀렸으면(닫힘이 열림 이상인 경우 포함) 한 번 알리고 설정 값 대신 상수를 쓴다. 메모리 기준은 테스트만 ORCH_CAPACITY_MEM 으로 바꾼다
 //
 // 파일(머신 폴더 lib/machine.ts 의 capacity/, 잠금 capacity/lock 아래에서만 쓴다)
 //     samples.json  최근 3분 표본 [{ at, boot, busy, idle }]. 부팅 시각이 지금과 다른 표본은 버린다(재부팅하면 누적값이 처음부터 다시 센다)
@@ -31,7 +32,8 @@
 //     남은 표본이 있으면 짧은 측정 없이 60초 창을 기다린다. 대기열 잠금(queue.lock) 안에서 부르지 않는다.
 //     메모리를 읽지 못하면 메모리 free 를 0 으로 보아 닫힌다.
 // reserveWorker(deps)
-//     맥 전체 worker 상한과 증원 간격을 확인하고 Orca 목록에 반영되기 전까지 한 자리를 예약한다.
+//     맥 전체 worker 상한과 증원 간격(머신 설정 capacity.grow_interval_sec, 기본 120초)을 확인하고 Orca 목록에 반영되기 전까지 한 자리를 예약한다.
+//     여러 저장소가 기다리면 등록 시각이 이른 요청에 차례를 준다(lib/launch-turn.ts). 다른 저장소의 더 이른 요청이 기다리면 이 요청은 양보한다.
 
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -40,7 +42,10 @@ import { join } from 'node:path'
 import { objectOr } from '../core/json.ts'
 import { locked } from './flock.ts'
 import { machineDir } from './machine.ts'
-import { workerMax } from './machine-config.ts'
+import { ConfigError } from '../core/config.ts'
+import { DEFAULT_CLOSE_CPU, DEFAULT_OPEN_CPU } from '../core/machine-config.ts'
+import { earlierWaiter } from './launch-turn.ts'
+import { cpuLimits, growIntervalSec, workerMax } from './machine-config.ts'
 import { readMemory } from './memory.ts'
 import { allWorkers, LookupError, rowHandles, type WorkerRow } from './ownership.ts'
 import { identity } from './process.ts'
@@ -68,10 +73,28 @@ function threshold(name: string, fallback: number): number {
   return process.env[name] !== undefined && Number.isFinite(value) ? value : fallback
 }
 
+// 머신 설정이 틀렸을 때 프로세스마다 한 번만 알린다. 판단은 5초마다 불려 매번 내면 화면이 찬다
+let warnedConfig: string | null = null
+
+// 머신 설정의 CPU 기준. 설정 파일이 틀렸으면 알리고 둘 다 상수로 둔다(한쪽만 쓰면 짝 규칙이 깨질 수 있다)
+function configCpu(): { open: number | undefined; close: number | undefined } {
+  try {
+    return cpuLimits()
+  } catch (e) {
+    if (!(e instanceof ConfigError)) throw e
+    if (warnedConfig !== e.message) {
+      warnedConfig = e.message
+      process.stderr.write(`INVALID-CONFIG ${e.message}. CPU 기준은 기본값(열림 ${DEFAULT_OPEN_CPU}, 닫힘 ${DEFAULT_CLOSE_CPU})을 쓴다\n`)
+    }
+    return { open: undefined, close: undefined }
+  }
+}
+
 export function thresholds() {
+  const config = configCpu()
   return {
-    openCpu: threshold('ORCH_CAPACITY_OPEN_CPU', 30),
-    closeCpu: threshold('ORCH_CAPACITY_CLOSE_CPU', 15),
+    openCpu: threshold('ORCH_CAPACITY_OPEN_CPU', config.open ?? DEFAULT_OPEN_CPU),
+    closeCpu: threshold('ORCH_CAPACITY_CLOSE_CPU', config.close ?? DEFAULT_CLOSE_CPU),
     mem: threshold('ORCH_CAPACITY_MEM', 35),
   }
 }
@@ -250,7 +273,8 @@ export function describe(o: Observed): string {
 }
 
 // worker 는 검사와 다른 잠금과 시각을 쓴다. 시작 명령을 기다리는 동안에는 잠금 대신 예약 파일이 한 자리를 잡는다.
-const WORKER_GROWTH_MS = 120_000
+// WORKER_START_MS 는 시작 예약이 Orca 목록에 보이기를 기다리는 시간이다. 증원 간격(머신 설정 capacity.grow_interval_sec, 기본 120초)과 따로 둔다.
+const WORKER_START_MS = 120_000
 
 type WorkerAllowance = { count: number; raisedAt: number }
 type WorkerStart = { pid: number; identity: string; at: number; growth: boolean; startedAt: number | null; dispatch: string | null; replaces?: string }
@@ -281,8 +305,13 @@ function activeLocalWorkers(rows: WorkerRow[]): WorkerRow[] {
   })
 }
 
+// 사람이 읽는 간격과 조사. 60 의 배수면 분으로 쓴다
+function growWait(sec: number): string {
+  return sec % 60 === 0 ? `${sec / 60}분을` : `${sec}초를`
+}
+
 export async function reserveWorker(
-  deps: { observe?: typeof observe; workers?: typeof allWorkers; now?: () => number; reuseTerminal?: string; replaceTerminal?: string } = {},
+  deps: { observe?: typeof observe; workers?: typeof allWorkers; now?: () => number; reuseTerminal?: string; replaceTerminal?: string; turn?: { repo: string; registeredAt: number } } = {},
 ): Promise<{ lease: WorkerLease | null; replacing?: true } | { reason: string }> {
   const workers = deps.workers ?? allWorkers
   if (deps.reuseTerminal) {
@@ -333,7 +362,7 @@ export async function reserveWorker(
       if (start.growth && start.startedAt !== null && start.startedAt <= now) {
         allowance.raisedAt = Math.max(allowance.raisedAt, start.startedAt)
       }
-      if (!visible && (running || now - Math.max(start.startedAt ?? 0, start.at) < WORKER_GROWTH_MS)) {
+      if (!visible && (running || now - Math.max(start.startedAt ?? 0, start.at) < WORKER_START_MS)) {
         // 옛 에이전트가 살아 있는 동안 같은 자리를 두 번 세지 않는다. 옛 터미널이 닫히면 예약이 자리를 지킨다.
         if (!start.replaces || !terminals.has(start.replaces)) pending++
         if (start.replaces) replacing.add(start.replaces)
@@ -349,8 +378,12 @@ export async function reserveWorker(
     if (replaces && replacing.has(replaces)) return { reason: '같은 터미널을 다시 띄우는 중이다' }
     const replacement = replaces && terminals.has(replaces) ? replaces : undefined
     if (occupied + (replacement ? 0 : 1) > max) return { reason: `맥 전체 worker 상한 ${occupied}/${max}` }
-    const cooling = preparingGrowth || (allowance.raisedAt > 0 && now - allowance.raisedAt < WORKER_GROWTH_MS)
-    if (!replacement && cooling && occupied >= allowance.count) return { reason: '맥 전체 worker 수를 늘린 뒤 2분을 기다린다' }
+    const growSec = growIntervalSec()
+    const cooling = preparingGrowth || (allowance.raisedAt > 0 && now - allowance.raisedAt < growSec * 1000)
+    if (!replacement && cooling && occupied >= allowance.count) return { reason: `맥 전체 worker 수를 늘린 뒤 ${growWait(growSec)} 기다린다` }
+    // 증원은 차례가 있다. 다른 저장소에서 더 먼저 등록한 요청이 기다리면 그쪽 루프가 다음 틱에 띄우도록 양보한다
+    const earlier = !replacement && deps.turn ? earlierWaiter(deps.turn, now) : null
+    if (earlier) return { reason: `다른 저장소에서 먼저 등록한 띄우기 요청(${new Date(earlier.registeredAt).toISOString()})이 차례를 기다린다` }
     const file = join(dir, `start-${randomUUID()}.json`)
     const owner = identity(process.pid)
     if (!owner) throw new Error('띄우기 프로세스를 확인하지 못했다')

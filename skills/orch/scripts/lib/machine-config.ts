@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { ConfigError } from '../core/config.ts'
-import { DEFAULT_SLOT_MAX, DEFAULT_WORKER_MAX, machineProblems } from '../core/machine-config.ts'
+import { DEFAULT_GROW_INTERVAL_SEC, DEFAULT_SLOT_MAX, DEFAULT_WORKER_MAX, machineProblems } from '../core/machine-config.ts'
 import { isObject } from '../core/json.ts'
 
 export function machineConfigPath(): string {
@@ -40,4 +40,16 @@ export function slotMax(): number {
 
 export function workerMax(): number {
   return capacity('worker_max', DEFAULT_WORKER_MAX)
+}
+
+// 맥 전체 worker 수를 늘린 뒤 다음 증원까지 기다리는 초
+export function growIntervalSec(): number {
+  return capacity('grow_interval_sec', DEFAULT_GROW_INTERVAL_SEC)
+}
+
+// 머신 설정의 CPU 여유 기준. 없으면 undefined 다. 파일이 틀렸으면(짝 규칙 위반 포함) ConfigError 를 던진다
+export function cpuLimits(): { open: number | undefined; close: number | undefined } {
+  const open = capacity('open_cpu', Number.NaN)
+  const close = capacity('close_cpu', Number.NaN)
+  return { open: Number.isNaN(open) ? undefined : open, close: Number.isNaN(close) ? undefined : close }
 }
