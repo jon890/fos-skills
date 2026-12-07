@@ -96,6 +96,8 @@ ln -s "$BROWSER_CONFIG" ~/.claude/browser.config.json
 
 ## 백엔드마다 갈리는 것
 
+**`agent-browser` 는 더 이상 관리하지 않는다.** 아래 동작 차이는 참고용이고 새로 고치지 않는다. ego lite(`https://lite.ego.app/`)를 쓴다.
+
 **핸들의 의미가 다르다.** `orca` 는 탭의 page id 를, `agent-browser` 는 세션 이름을,
 `ego` 는 `<spaceId>:<pageLabel>` 을 돌려준다.
 드라이버는 이 값을 그대로 넘기기만 하므로 어느 쪽이든 같이 동작한다.
@@ -134,7 +136,7 @@ ln -s "$BROWSER_CONFIG" ~/.claude/browser.config.json
 | --- | --- | --- |
 | ego | 지원 | 지원 |
 | orca | 지원 | 미지원 |
-| agent-browser | 지원 | 미지원 |
+| agent-browser (더 이상 관리하지 않음) | 지원 | 미지원 |
 | cmux | 지원 (`set-input-files` 를 제공하는 버전) | 미지원 |
 
 **ego 의 업데이트 알림(`[ego-browser:notice]`)은 반환값에서 떼어 stderr 로 보낸다.**
@@ -243,8 +245,10 @@ ego 는 그 줄을 반환값 뒤에 줄바꿈 없이 붙이므로 그대로 두�
 - 실패를 종료 코드 1 로 알린다. 다만 브라우저 서비스에 붙지 못하면 종료 코드 0 으로 끝난다 (실측).
   그래서 드라이버는 모든 명령이 끝에 남기는 표식이 있는지도 본다. 표식이 없으면 실패로 판정한다.
 
-`agent-browser`
+`agent-browser` (더 이상 관리하지 않음)
 
+- 더 이상 관리하지 않는다. 코드는 남겨 두고 동작도 그대로지만 고장이 나도 고치지 않는다. ego lite(`https://lite.ego.app/`)를 쓴다.
+  고른 백엔드가 되면 stderr 에 경고 한 줄을 내고, `doctor` 의 백엔드 줄에도 같은 표시가 붙는다.
 - SSO 가 필요한 시스템은 설정에 `cdpPort` 를 적어야 한다. 상세는 `doctor` 가 낸다.
 - 조건 대기 명령이 없어서 드라이버가 `eval` 안의 폴링으로 대신한다.
 
