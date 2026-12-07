@@ -17,9 +17,10 @@ import { failedNames, judgeChecks } from './checks.ts'
 import { integrationCandidates, integrationNeeds, integrationProblems } from './integration-evidence.ts'
 import type { IntegrationRule } from './integration-evidence.ts'
 import { reviewCheckPassed } from './review-checks.ts'
+import { prIssueProblems } from './issue-text.ts'
 
 // 조건의 종류. 호출부는 이 값으로 only, skip 을 고르고 머지 큐는 이유의 종류로 보류 방식을 고른다
-export type ConditionKind = 'draft' | 'ci' | 'attempted' | 'threads' | 'conflict' | 'review' | 'evidence' | 'migration' | 'private' | 'hold' | 'plan'
+export type ConditionKind = 'draft' | 'ci' | 'attempted' | 'threads' | 'conflict' | 'review' | 'evidence' | 'migration' | 'private' | 'hold' | 'plan' | 'issue'
 // 이유의 종류. 조건의 종류에 mergeable(충돌 판정 불가), lookup(조회 실패), head(판단 중 HEAD 변경)를 더한다
 export type ReasonKind = ConditionKind | 'mergeable' | 'lookup' | 'head'
 // ready 는 「준비됨을 알려도 되나」, merge 는 「지금 머지해도 되나」 단계다. merge 단계에서 막는 조건은 ready 단계 조건을 모두 포함한다
@@ -60,6 +61,9 @@ export type Facts = {
   specHold: string | null
   // 보드 항목 목록
   boardItems: BoardItem[]
+  // PR 의 보드 항목에 연결한 이슈(docs/features/issue-tracking/design.md 의 "PR 본문의 이슈 참조").
+  // linkedAt 은 이슈 기록이 보드에 적은 시각(없으면 null), prCreatedAt 은 PR 을 만든 시각이다
+  issueLink: { issue: string; linkedAt: string | null; prCreatedAt: string }
 }
 export type FactName = keyof Facts
 export type FactValues = { [K in FactName]?: Fact<Facts[K]> }
@@ -315,6 +319,17 @@ export const CONDITIONS: readonly Condition[] = [
     },
   },
   {
+    // 이슈를 연결한 항목의 PR 은 본문에 그 이슈 링크가 있어야 하고 닫는 낱말로 가리키면 안 된다. 사람이 넘기는 허용이 없다(닫는 낱말을 넘기면 머지가 이슈를 닫는다)
+    id: 'issue-ref', kind: 'issue', stage: 'ready', scope: 'light', evaluate: 15, output: 15,
+    needs: (ctx) => chain(ctx, ['boardItems'], () => (prIssue(ctx) ? ['body', 'issueLink'] : [])),
+    judge(ctx) {
+      if (!prIssue(ctx)) return {}
+      const link = value(ctx, 'issueLink') as Facts['issueLink']
+      const exempt = link.linkedAt !== null && Date.parse(link.prCreatedAt) < Date.parse(link.linkedAt)
+      return { reasons: prIssueProblems(value(ctx, 'body') ?? '', link.issue, { exempt }).map((text) => reason(this, 'issue-ref', text)) }
+    },
+  },
+  {
     id: 'private', kind: 'private', stage: 'ready', scope: 'full', evaluate: 13, output: 8,
     active: (ctx) => ctx.policy.privateWords,
     // 본문은 있으면 함께 본다. 읽지 못했으면 댓글만 본다(본문의 조회 실패는 evidence 자리에 한 번 낸다)
@@ -329,6 +344,17 @@ export const CONDITIONS: readonly Condition[] = [
     },
   },
 ]
+
+// PR 의 보드 항목에 연결한 이슈 주소. 항목이 없거나 이슈가 없으면 null
+export function prIssueOf(items: readonly BoardItem[], pr: ReadinessPr): string | null {
+  const ids = new Set(matchBoardItems(items, String(pr.number), pr.branch, null)?.ids ?? [])
+  const found = items.find((item) => ids.has(boardId(item)) && typeof item.issue === 'string' && item.issue)
+  return found ? String(found.issue) : null
+}
+
+function prIssue(ctx: Ctx): string | null {
+  return prIssueOf(value(ctx, 'boardItems') ?? [], ctx.pr)
+}
 
 function evidenceCandidates(ctx: Ctx): string[] {
   const needs = integrationNeeds(value(ctx, 'integrationFiles') ?? [], ctx.policy.integrationRules)

@@ -310,3 +310,47 @@ test('조건 표의 대기 문구는 고정 목록과 같고 work-board 의 WAIT
   assert.deepEqual(shown, ['PR 본문 보류: 이유', 'HEAD 가 바뀌었다'])
   for (const wait of shown) assert.equal(waitText(wait), wait)
 })
+
+// 기능 이슈 참조(docs/features/issue-tracking/design.md 의 "PR 본문의 이슈 참조")
+const ISSUE_URL = 'https://github.com/jon890/fos-skills/issues/7'
+const issueBoard = { ok: true as const, value: [{ id: 'feat-a', status: 'doing', pr: '7', issue: ISSUE_URL }] }
+const link = (extra: Partial<{ linkedAt: string | null; prCreatedAt: string }> = {}) => ({ ok: true as const, value: { issue: ISSUE_URL, linkedAt: '2026-12-07T00:00:00Z', prCreatedAt: '2026-12-07T01:00:00Z', ...extra } })
+const issueTexts = (body: string, extra: Parameters<typeof link>[0] = {}) => texts(snap({ boardItems: issueBoard, body: { ok: true, value: body, head: HEAD }, issueLink: link(extra) }))
+
+test('이슈를 연결한 항목의 PR 본문에 닫는 낱말이 있으면 준비됨을 막는다', () => {
+  const judged = judgeReadiness(snap({ boardItems: issueBoard, body: { ok: true, value: `Closes #7\n이슈: ${ISSUE_URL}`, head: HEAD }, issueLink: link() }), policy, full)
+  assert.equal(judged.reasons.length, 1)
+  assert.equal(judged.reasons[0].code, 'issue-ref')
+  assert.equal(judged.reasons[0].stage, 'ready')
+  assert.match(judged.reasons[0].text, /닫는 낱말/)
+  assert.equal(blocksReady(judged), true)
+})
+
+test('이슈를 연결한 항목의 PR 본문에 이슈 링크가 없거나 다른 번호만 있으면 막는다', () => {
+  assert.match(issueTexts('본문').join('\n'), /이슈 링크가 없다/)
+  assert.match(issueTexts('관련: #8').join('\n'), /이슈 링크가 없다/)
+})
+
+test('이슈 링크가 바른 PR 본문은 통과한다', () => {
+  assert.deepEqual(issueTexts(`이슈: ${ISSUE_URL}\n`), [])
+  assert.deepEqual(issueTexts('관련 #7'), [])
+})
+
+test('이슈보다 먼저 연 PR 은 링크가 없어도 되지만 닫는 낱말은 막는다', () => {
+  assert.deepEqual(issueTexts('스펙 PR', { prCreatedAt: '2026-12-06T00:00:00Z' }), [])
+  assert.equal(issueTexts('fixes #7', { prCreatedAt: '2026-12-06T00:00:00Z' }).length, 1)
+})
+
+test('이슈가 없는 항목의 PR 은 본문과 이슈 연결 값을 달라고 하지 않는다', () => {
+  const bare: ReadinessSnapshot = { pr: snap().pr, facts: { ...clean, body: undefined, boardItems: { ok: true, value: [{ id: 'feat-a', status: 'doing', pr: '7' }] } } }
+  const judged = judgeReadiness(bare, policy, { scope: 'light' })
+  assert.ok(!judged.need.includes('issueLink'))
+  assert.ok(!judged.need.includes('body'))
+  const withIssue: ReadinessSnapshot = { pr: snap().pr, facts: { ...clean, body: undefined, boardItems: issueBoard } }
+  assert.ok(judgeReadiness(withIssue, policy, { scope: 'light' }).need.includes('issueLink'))
+})
+
+test('이슈 기록이나 PR 생성 시각을 읽지 못하면 조회 실패로 막는다', () => {
+  const judged = judgeReadiness(snap({ boardItems: issueBoard, body: { ok: true, value: `이슈: ${ISSUE_URL}`, head: HEAD }, issueLink: { ok: false, error: 'PR 을 만든 시각을 읽지 못했다' } }), policy, full)
+  assert.deepEqual(judged.reasons.map((r) => [r.kind, r.text]), [['lookup', 'PR 을 만든 시각을 읽지 못했다']])
+})
