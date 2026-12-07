@@ -34,9 +34,11 @@ export function ancestor(repo: string, before: string, after: string): boolean {
   throw new ExportError(`커밋의 선후 관계를 확인하지 못했다: ${before} ${after}`)
 }
 
-export function excluded(rel: string): boolean {
+export function excluded(rel: string, side: 'source' | 'team' = 'source'): boolean {
   const parts = rel.split('/')
-  return rel === 'references/work-writing-persona.md' || rel === 'CHANGELOG.md' || parts[0] === 'changes' || parts[0] === 'hooks' ||
+  // 팀의 기존 갱신 기록은 훅을 포함한 스냅샷으로 검증한다.
+  return (side === 'source' && parts[0] === 'hooks') ||
+    rel === 'references/work-writing-persona.md' || rel === 'CHANGELOG.md' || parts[0] === 'changes' ||
     parts.some((part) => ['__pycache__', '.git', '.omc', '.orch', '.DS_Store'].includes(part)) || /\.py[co]$/.test(rel)
 }
 
@@ -177,7 +179,7 @@ export function teamReader(repo: string, skills: string[]) {
       for (const [path, entry] of tree) {
         if (!path.startsWith(`${target}/`)) continue
         const rel = path.slice(target.length + 1)
-        if (excluded(rel)) continue
+        if (excluded(rel, 'team')) continue
         if (!['100644', '100755'].includes(entry.mode)) throw new ExportError(`팀 스킬에 일반 파일이 아닌 경로가 있다: ${path}`)
         selected.set(`${skills[index]}/${rel}`, entry)
       }
