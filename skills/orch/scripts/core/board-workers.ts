@@ -1,5 +1,5 @@
 import { objectOr } from './json.ts'
-import { isWorkerReportStep } from './board.ts'
+import { isWorkerReportStep } from './board-details.ts'
 import { lostWorkers, LIVE_STATUSES, LOST_WORKER_STATES, type Json } from './lost-workers.ts'
 export type WorkerRole = 'impl' | 'follow' | 'review' | 'verify'
 export type WorkerRow = {

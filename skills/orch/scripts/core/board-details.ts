@@ -35,3 +35,10 @@ export function withNote(details: BoardDetail[], note: string | null): BoardDeta
   const kept = details.filter((d) => !detailText(d).startsWith(NOTE))
   return note ? [...kept, note] : kept
 }
+
+// PR 없는 보고를 기다리는 단계의 글. core/board.ts 가 다시 낸다
+export const WORKER_REPORT_STEP = '보고 받기(worker_done)'
+
+export function isWorkerReportStep(text: string): boolean {
+  return /^\d+[.)]?\s+(.+)$/.exec(text)?.[1] === WORKER_REPORT_STEP
+}
