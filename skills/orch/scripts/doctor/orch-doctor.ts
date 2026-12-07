@@ -789,8 +789,8 @@ function legacyInboxFilter(repo: string, config: Config): string[] {
   const legacy = join(orchDir(repo), LEGACY_INBOX_FILTER)
   if (!existsSync(legacy)) return []
   const target = pathOf('config', repo)
-  if (config.inbox) return [`OLD-INBOX-FILTER ${legacy} 는 ${target} 의 inbox 절이 있어 읽히지 않는다. 지운다`]
-  return [`OLD-INBOX-FILTER ${legacy} 의 내용을 ${target} 의 "inbox" 절로 옮긴다(옮긴 뒤 옛 파일을 지운다). 새 번들을 설치한 뒤에만 옮긴다. 옛 파일 읽기는 inbox 의 다음 major 에 없어진다`]
+  if (config.inbox) return [`OLD-INBOX-FILTER ${legacy} 는 ${target} 의 inbox 절이 있어 팀 비서가 읽지 않는다. 지운다`]
+  return [`OLD-INBOX-FILTER ${legacy} 의 내용을 ${target} 의 "inbox" 절로 옮기고 옛 파일을 지운다. 팀 비서는 inbox 절이 없을 때만 옛 파일을 읽는다`]
 }
 
 function checkFeedback(repo: string, config: unknown): string[] {
