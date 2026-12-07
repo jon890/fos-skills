@@ -94,7 +94,7 @@ test('PR 줄 판정은 끝난 줄을 선택해 세고 근거 괄호의 번호는
   assert.equal(unmatchedMerge({ stages: 'pr=2,merge=8' }, steps, '700'), false)
   assert.equal(unmatchedMerge({ stages: 'pr=8,merge=9' }, steps, '700'), true)
   const tagged = [{ number: 1, done: true, text: '1. 완료 (#665 merge)' }, { number: 2, done: false, text: '2. 확인' }]
-  assert.equal(unmatchedResolved(tagged, '665', [{ pr: '665', done: true }]), true)
-  assert.equal(unmatchedResolved(tagged, '700', [{ pr: '665', done: true }]), false)
+  assert.equal(unmatchedResolved(tagged, '665', [{ pr: '665', event: 'merge', done: true }]), true)
+  assert.equal(unmatchedResolved(tagged, '700', [{ pr: '665', event: 'merge', done: true }]), false)
   assert.equal(unmatchedResolved([], '700'), true)
 })

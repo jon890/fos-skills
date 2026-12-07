@@ -11,9 +11,9 @@ import { notifyRun } from './run-notice.ts'
 
 export type Entry = { at: string; notified: string | null }
 type Store = { items: Record<string, Record<string, Entry>> }
-const eventReferences = (steps: BoardStep[]) => steps.flatMap((step) => {
+export const eventReferences = (steps: BoardStep[]) => steps.flatMap((step) => {
   const tag = parseEventTag(step.text)
-  return tag ? [{ pr: tag.pr, done: step.done }] : []
+  return tag ? [{ ...tag, done: step.done }] : []
 })
 export function unmatchedResolved(steps: BoardStep[], pr: string): boolean { return resolved(steps, pr, eventReferences(steps)) }
 export const unmatchedLine = (id: string, pr: string): string => `BOARD-UNMATCHED ${id} PR #${pr}`

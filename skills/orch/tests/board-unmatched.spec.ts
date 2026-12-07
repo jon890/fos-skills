@@ -40,6 +40,26 @@ test('재기록·재시작 뒤 중복 전송을 막고 실패·Run 없음 뒤에
   assert.equal(attempts, 2)
 })
 
+test('머지 꼬리표가 모두 끝나면 배포 단계가 남아도 후속 머지는 알리지 않는다', (t) => {
+  const repo = fixture(t)
+  const steps = [{ number: 1, done: true, text: '1. 머지 (#69 merge)' }, { number: 2, done: false, text: '2. 배포 (#69 deploy)' }]
+  assert.equal(recordUnmatched(repo, { id: 'a' }, steps, '70'), null)
+  assert.deepEqual(unmatchedRecords(repo), {})
+})
+
+test('다른 PR 의 머지 꼬리표가 아직 열려 있으면 못 맞춘 머지를 알린다', (t) => {
+  const repo = fixture(t)
+  const steps = [{ number: 1, done: true, text: '1. 첫 머지 (#69 merge)' }, { number: 2, done: false, text: '2. 둘째 머지 (#71 merge)' }]
+  assert.equal(recordUnmatched(repo, { id: 'a' }, steps, '70'), 'BOARD-UNMATCHED a PR #70')
+  assert.equal(recordUnmatched(repo, { id: 'a' }, steps, '71'), null)
+})
+
+test('머지 꼬리표가 없으면 배포 꼬리표만 끝나도 못 맞춘 머지를 알린다', (t) => {
+  const repo = fixture(t)
+  const steps = [...pending, { number: 2, done: true, text: '2. 배포 (#69 deploy)' }]
+  assert.equal(recordUnmatched(repo, { id: 'a' }, steps, '70'), 'BOARD-UNMATCHED a PR #70')
+})
+
 test('사라진 항목·끝난 단계·해당 PR 의 끝난 꼬리표만 기록을 지운다', (t) => {
   const repo = fixture(t)
   for (const id of ['gone', 'all', 'tag', 'failed']) for (const pr of ['70', '71']) recordUnmatched(repo, { id }, pending, pr)

@@ -62,11 +62,16 @@ export function intermediateCommands(id: string, details: BoardDetail[], steps: 
 }
 
 // 이미 끝난 줄도 참조로 센다. 꼬리표가 있으면 글의 번호보다 꼬리표 사건을 우선한다.
-export type BoardEventReference = { pr: string; done: boolean }
+export type BoardEventReference = { pr: string; event: string; done: boolean }
+
+export function mergeTagsComplete(tagged: BoardEventReference[]): boolean {
+  const merges = tagged.filter((step) => step.event === 'merge')
+  return merges.length > 0 && merges.every((step) => step.done)
+}
 
 export function unmatchedMerge(item: Record<string, unknown>, steps: BoardStep[], pr: string, tagged: BoardEventReference[] = []): boolean {
   if (item.status === 'done' || steps.every((step) => step.done)) return false
-  if (tagged.length > 0) return !tagged.some((step) => step.pr === pr)
+  if (tagged.length > 0) return !mergeTagsComplete(tagged) && !tagged.some((step) => step.pr === pr)
   const stages = stagesOf(item)
   if (stages) return !steps.some((step) => step.number === stages.pr || step.number === stages.merge)
   return prSteps(steps, pr, true).length === 0

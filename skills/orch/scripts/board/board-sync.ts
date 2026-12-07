@@ -105,10 +105,10 @@ import { endCountsAsReport, boardWorkerRows, foldLostCommands, hasOpenPr, rowsRe
 import { reviewPrOfItem, reviewPrsByItem, reviewOriginsByItem, isReviewItem } from '../lib/review.ts'
 import { loadNotified, saveNotified, staleKey, textRev } from '../lib/board-stale.ts'
 import { prTaskRef } from '../lib/board.ts'
-import { recordUnmatched, unmatchedRecords, pruneUnmatched } from '../lib/board-unmatched.ts'
+import { eventReferences, recordUnmatched, unmatchedRecords, pruneUnmatched } from '../lib/board-unmatched.ts'
 import { boardOwnership, readBoard } from '../lib/board.ts'
 import type { BoardItem, BoardStep } from '../core/board.ts'
-import { autoExtendable, isWorkerReportStep, reflectedPrs, withAuto } from '../core/board.ts'
+import { autoExtendable, isWorkerReportStep, mergeTagsComplete, reflectedPrs, withAuto } from '../core/board.ts'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -458,6 +458,10 @@ export function main(argv: string[]): number {
     if (!tagStates.has(num)) tagStates.set(num, prState(num, repo))
     return tagStates.get(num) ?? null
   }
+  const mergedPrForBranch = (branch: string): Pr | undefined => {
+    const got = ghJson<Pr[]>(['pr', 'list', '--state', 'merged', '--head', branch, '--limit', '100', '--json', 'number,headRefName,state,title'], { cwd: repo })
+    return got.ok && Array.isArray(got.data) ? got.data.find((pr) => pr.headRefName === branch && pr.state === 'MERGED') : undefined
+  }
   const changed: string[] = []
   const notified = loadNotified(repo)
   let notifiedChanged = false
@@ -498,8 +502,6 @@ export function main(argv: string[]): number {
     let reflected: { pr: string; steps: BoardStep[] } | null = null
     // 이번 틱에 반영하는 worker PR 머지. 있으면 명령 묶음 전체에 되돌리기 표시를 붙인다
     let autoPr: string | null = null
-    // 다른 저장소 줄의 PR 번호. 이 틱이 pr 칸을 다시 쓸 때 지우지 않고 남긴다
-    let foreignPrs = new Set<string>()
     // 끝난 worker 의 워크트리가 정리됐으면 칸을 비운다. done 항목도 본다
     const workerRows = boardWorkerRows(item)
     const missing = new Set<string>()
@@ -560,6 +562,16 @@ export function main(argv: string[]): number {
       err(`board-sync: 단계 목록을 읽지 못했다: ${id}`)
       return 1
     }
+    // 여러 저장소가 항목을 나눠 쓰면 이 저장소 줄에 연결된 PR 만 판정한다. 다른 저장소의 번호는 pr 칸을 다시 써도 남긴다.
+    const foreignRow = (row: WorkerRow): boolean => foreignWorktrees.has(row.worktree)
+    const localRows = workerRows.filter((row) => !foreignRow(row))
+    const localPrs = new Set(localRows.flatMap((row) => [...prNumbers(row.pr)]))
+    const foreignPrs = new Set(workerRows.filter(foreignRow).flatMap((row) => [...prNumbers(row.pr)]).filter((one) => !localPrs.has(one)))
+    const repBranch = branches.get(String(item.worktree)) || String(item.branch || '')
+    const work = (row: WorkerRow): boolean => row.role === 'follow' || row.role === 'impl'
+    const baseRow = localRows.filter((row) => work(row) && !row.stages && !row['feature-steps'] && !row['feature-report']).sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? ''))).at(-1)
+    const baseBranch = baseRow ? branches.get(baseRow.worktree) || baseRow.branch || ''
+      : workerRows.some((row) => row.stages || row['feature-steps'] || row['feature-report'] || (work(row) && foreignRow(row))) ? '' : repBranch
     // 시각 대기는 첫 미완료 여부와 무관하게 그 줄만 끝낸다. 상태는 바꾸지 않는다.
     if (item.status !== 'done' && JSON.stringify([item.details, item.next]).includes('[wait:')) {
       const steps = boardSteps(boardBin, id, board)
@@ -652,6 +664,26 @@ export function main(argv: string[]): number {
       }
     }
     if (!finish && !reviewDone && !review && !reportStep && !featureReporter && tagged.length > 0) {
+      const references = eventReferences(tagged)
+      if (!feature && !requestItems.has(id) && mergeTagsComplete(references)) {
+        const prs = [...prNumbers(item.pr)]
+        const reflected = reflectedPrs(item)
+        const related = new Set(references.map((step) => step.pr))
+        const candidate = (pr: string): boolean => !foreignPrs.has(pr) && !reflected.has(pr) && !related.has(pr)
+        const pending = prs.filter(candidate)
+        const followUps = pending.filter((pr) => stateFor(pr) === 'MERGED')
+        if (pending.length === 0 && baseBranch) {
+          const latest = mergedPrForBranch(baseBranch)
+          if (latest && candidate(String(latest.number))) followUps.push(String(latest.number))
+        }
+        const finished = followUps.filter((pr) => !pidFileAlive(join(pathOf('queue', repo), `finish-${pr}.pid`)))
+        if (finished.length > 0) {
+          const remaining = prs.filter((pr) => !finished.includes(pr)).join(', ')
+          const merged = [...prNumbers(item['merged-pr']), ...finished].join(', ')
+          // 단계 반영이 없으므로 되돌리기 기록과 자동 반영 알림을 만들지 않는다.
+          cmds.push(['set', id, '--pr', remaining, '--merged-pr', merged, '--if-rev', linesRev(item)])
+        }
+      }
       // 꼬리표가 있는 수동 항목은 사건별로만 끝낸다. 다른 단계나 항목 상태는 바꾸지 않는다.
       for (const step of tagged.filter((step) => !step.done)) {
         const tag = parseEventTag(step.text)!
@@ -688,15 +720,7 @@ export function main(argv: string[]): number {
     }
     if (!finish && !reviewDone && !review && !reportStep && !featureReporter && (feature || tagged.length === 0) && !SKIP_STATUS.has(String(item.status))) {
       const stages = stagesOf(item)
-      const repBranch = branches.get(String(item.worktree)) || String(item.branch || '')
       const rows = workerRows
-      // 여러 저장소의 worker 가 한 항목을 나눠 쓰면 PR 번호는 저장소마다 따로 매겨진다. 이 저장소의 PR 은 이 저장소가 띄운 줄에만 잇고,
-      // 다른 저장소 줄의 PR 번호는 이 저장소 기준으로 조회하지 않는다. 연결 키는 (줄의 저장소, PR 번호)다.
-      // 브랜치 이름만 보고 다른 저장소 줄에 붙였다(2026-11-23 OCR, 세 저장소가 같은 브랜치 이름)
-      const foreignRow = (row: WorkerRow): boolean => foreignWorktrees.has(row.worktree)
-      const localRows = rows.filter((row) => !foreignRow(row))
-      const localPrs = new Set(localRows.flatMap((row) => [...prNumbers(row.pr)]))
-      foreignPrs = new Set(rows.filter(foreignRow).flatMap((row) => [...prNumbers(row.pr)]).filter((one) => !localPrs.has(one)))
       const ownPrs = (): string[] => [...prNumbers(item.pr)].filter((one) => !foreignPrs.has(one))
       // 다른 저장소 줄의 PR 이 pr 칸에 남아 있으면(그 저장소가 아직 머지를 반영하지 않았으면) 조회하지 않고 항목 완료를 막는 PR 로 본다
       const foreignPending = [...prNumbers(item.pr)].filter((one) => foreignPrs.has(one) && !prNumbers(item['merged-pr']).has(one))
@@ -707,8 +731,7 @@ export function main(argv: string[]): number {
         // 조회에 실패하면 열린 PR 이 없는 것으로 보고 머지된 PR 만 찾는다
         let found: Pr | undefined = (openPrsKnown() ?? []).find((pr) => pr.headRefName === target)
         if (!found) {
-          const got = ghJson<Pr[]>(['pr', 'list', '--state', 'merged', '--head', target, '--limit', '100', '--json', 'number,headRefName,state,title'], { cwd: repo })
-          if (got.ok && Array.isArray(got.data)) found = got.data.find((pr) => pr.headRefName === target && pr.state === 'MERGED')
+          found = mergedPrForBranch(target)
           if (found && reflectedPrs(item).has(String(found.number))) found = undefined
         }
         if (!found || (ownPrs().includes(String(found.number)) && !row?.['feature-steps'])) return
@@ -735,10 +758,7 @@ export function main(argv: string[]): number {
       // 항목 stages 묶음의 PR 은 pr 칸에 묶음 없는 PR 이 하나도 없을 때 잇는다. 브랜치는 stages 가 없는 가장 최근 구현·후속 줄의 것이고, 그런 줄이 없으면 대표 브랜치다.
       // 다른 저장소 줄의 PR 은 세지 않고 그 줄을 고르지 않는다. 다른 저장소의 구현·후속 줄만 있으면 대표 브랜치로도 잇지 않는다
       if (!ownPrs().some((one) => !hasPrGroup(item, one) && !hasFeaturePr(item, one))) {
-        const work = (one: WorkerRow): boolean => one.role === 'follow' || one.role === 'impl'
-        const baseRow = localRows.filter((one) => work(one) && !one.stages && !one['feature-steps'] && !one['feature-report']).sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? ''))).at(-1)
-        const target = baseRow ? branches.get(baseRow.worktree) || baseRow.branch || '' : rows.some((one) => one.stages || one['feature-steps'] || one['feature-report'] || (work(one) && foreignRow(one))) ? '' : repBranch
-        if (target) link(target, baseRow, target === repBranch)
+        if (baseBranch) link(baseBranch, baseRow, baseBranch === repBranch)
       }
       const branch = repBranch
       // 「PR 머지」 한 줄 묶음은 이은 PR 번호를 그 줄에 적는다(core/milestones.ts 의 prMergeEdits)

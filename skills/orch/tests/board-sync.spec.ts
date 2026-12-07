@@ -1295,6 +1295,30 @@ test('이미 끝난 사건 단계가 있는 둘째 PR 은 수동 단계가 남�
   assert.doesNotMatch(r.result.stdout, /BOARD-UNMATCHED/)
 })
 
+test('머지 꼬리표가 모두 끝나면 후속 머지만 기록하고 열린 PR 과 남은 단계는 보존한다', () => {
+  states['8'] = 'MERGED'
+  states['9'] = 'OPEN'
+  const details = [step('1. 머지 (#7 merge)', true), step('2. 배포 (#7 deploy)', false), step('3. 수동 확인', false)]
+  const item = { id: 'm', status: 'doing', pr: '7, 8, 9', 'merged-pr': '7', details }
+  const r = sync([item])
+  assert.equal(r.code, 0, r.result.stderr)
+  assert.deepEqual(r.board.m, { ...item, pr: '7, 9', 'merged-pr': '7, 8' })
+  assert.doesNotMatch(r.result.stdout, /BOARD-UNMATCHED/)
+  const again = run(['--board', board, '--repo', tmp])
+  assert.equal(again.code, 0, again.stderr)
+  assert.deepEqual(load().m, r.board.m)
+})
+
+test('보드에 PR 번호가 없어도 맡은 브랜치에서 후속 머지를 찾아 기록한다', () => {
+  states.list = [{ number: 8, headRefName: 'feat/a', state: 'MERGED' }]
+  const details = [step('1. 머지 (#7 merge)', true), step('2. 수동 확인', false)]
+  const item = { id: 'm', status: 'doing', branch: 'feat/a', details }
+  const r = sync([item])
+  assert.equal(r.code, 0, r.result.stderr)
+  assert.deepEqual(r.board.m, { ...item, 'merged-pr': 8 })
+  assert.doesNotMatch(r.result.stdout, /BOARD-UNMATCHED/)
+})
+
 test('앞 사건 근거의 PR 이 머지되어도 다음 자동 단계는 남긴다', () => {
   states['665'] = 'MERGED'
   const r = sync([{ id: 'a', status: 'doing', pr: '665', details: ['1. PR #665 구현', '2. [auto] PR4 (앞 사건: #665 merge)'] }])

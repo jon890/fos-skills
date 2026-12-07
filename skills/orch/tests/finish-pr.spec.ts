@@ -1288,6 +1288,17 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
     assert.equal(row.status, 'doing')
   })
 
+  test('머지 꼬리표 단계가 끝난 항목의 후속 PR 마무리는 못 맞춘 머지를 기록하지 않는다', async (t) => {
+    const c = setup(t)
+    const file = join(c.tmp, 'board.json')
+    const row = { id: 'a', status: 'doing', pr: '#77', details: [{ text: '1. 첫 머지 (#76 merge)', done: true }, '2. 수동 확인'] }
+    writeFileSync(file, JSON.stringify({ items: [row] }))
+    const r = await c.finish(['--complete', '--board', file])
+    assert.equal(r.code, 0, both(r))
+    assert.doesNotMatch(r.stdout, /BOARD-UNMATCHED/)
+    assert.equal(existsSync(join(c.repo, '.orch/state/board-unmatched.json')), false)
+  })
+
   for (const kind of ['legacy', 'tagged', 'milestone', 'second', 'done-reference']) {
     test(`못 맞춘 머지 기록: ${kind}`, async (t) => {
       const c = setup(t)
