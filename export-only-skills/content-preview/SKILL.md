@@ -35,7 +35,7 @@ description: |
 | 3 | 표기 검사 | 표기 검사기와 고침 지시 검사기가 종료 코드 0 으로 끝났다 | `scripts/style-check.ts`, `scripts/leak-check.ts` |
 | 4 | 검토 | 의미 점검의 통과 조건을 채웠다. 짧은 글이면 건너뛴 것을 알렸다 | [`../korean-check/references/review-axes.md`](../korean-check/references/review-axes.md) |
 | 5 | 미리보기 | 표기 검사를 통과한 본문으로 미리보기 HTML 을 만들었다. 사용자가 보는 워크트리의 탭에 새 본문이 떠 있다. dispatch 워커는 새 본문으로 `$PREVIEW_DIR/preview.html` 을 생성했다 | `scripts/show-preview.ts` |
-| 6 | 등록 | 사용자가 읽고 응답한 다음 턴이다. 이 본문의 등록을 사용자가 미리 승인했으면 그 승인이 대화에 있다. 외부 승인 도구나 orch 보드를 썼으면 그 승인을 대조했다 | |
+| 6 | 등록 | 사용자가 읽고 응답한 다음 턴이다. 이 본문의 등록을 사용자가 미리 승인했으면 그 승인이 대화에 있다. 외부 승인 도구로 받았으면 그 승인을 대조했다 | |
 
 이 세션이 에이전트 조율 도구의 dispatch 로 일을 받았으면 5단계와 6단계는 「보는 사람이 없는 세션에서 등록할 때」 를 따른다.
 
@@ -219,7 +219,7 @@ ORCA_WORKTREE="path:$HOME/projects/MyRepo" node "$SKILL_DIR/scripts/show-preview
 
 dispatch 로 일을 받은 worker 는 아래 「보는 사람이 없는 세션에서 등록할 때」 를 따른다.
 사용자가 이번 본문 등록을 미리 승인하지 않았고 `AI_SDT_APPROVAL_CMD` 가 설정돼 있으면 [외부 승인 도구 계약](references/external-approval.md)에 따라 `--kind post` 로 승인 대기를 올린다.
-환경변수가 없으면 기본 승인 절차를 따른다. orch 코디네이터는 orch 스킬의 `references/replying.md` 「보드 승인」 에 따라 승인 대기를 올린다. orch 없이 쓰면 지금처럼 채팅으로 확인받는다.
+환경변수가 없으면 지금처럼 채팅으로 확인받는다.
 
 #### 사용자가 이번 본문의 등록을 미리 승인했을 때
 
