@@ -1,0 +1,269 @@
+// survey_plugin_cache 와 delete_plugin_cache 의 명령 경계 테스트. 임시 홈의 플러그인 캐시만 쓰고, ps 는 가짜다.
+
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, test } from 'node:test'
+import { Sandbox, write } from './helpers.ts'
+
+const OLD = Date.now() / 1000 - 7 * 86400
+
+function setup() {
+  const box = new Sandbox()
+  const plugins = join(box.home, '.claude', 'plugins')
+  const cache = join(plugins, 'cache')
+  mkdirSync(cache, { recursive: true })
+  // Orca 프로필 두 개가 같은 plugins 폴더를 가리키는 링크다
+  for (const id of ['p1', 'p2']) {
+    const home = join(box.home, 'Library', 'Application Support', 'orca', 'claude-profiles', id, 'home')
+    mkdirSync(home, { recursive: true })
+    symlinkSync(plugins, join(home, 'plugins'))
+  }
+  const real = realpathSync(cache)
+  // 버전 폴더 하나. 파일 크기는 bytes 이고 파일과 폴더의 수정 시각은 일주일 전이다
+  const version = (key: string, bytes = 100) => {
+    const file = write(join(cache, key, 'file.bin'), 'x'.repeat(bytes))
+    utimesSync(file, OLD, OLD)
+    utimesSync(join(cache, key), OLD, OLD)
+    return join(real, key)
+  }
+  const record = (entries: Record<string, string>) => {
+    const pluginsMap: Record<string, object[]> = {}
+    for (const [id, ver] of Object.entries(entries)) {
+      const [name, mkt] = id.split('@')
+      pluginsMap[id] = [{ scope: 'user', installPath: join(box.home, 'Library/Application Support/orca/claude-profiles/p1/home/plugins/cache', mkt, name, ver), version: ver }]
+    }
+    write(join(plugins, 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: pluginsMap }))
+  }
+  const ps = box.fake('ps', [{ stdout: '' }])
+  const running = (lines: string[]) => ps.setRules([{ stdout: lines.map((l) => `${l}\n`).join('') }])
+  const out = join(box.root, 'cache.json')
+  const survey = (args: string[] = []) => box.run('survey_plugin_cache', ['--json-out', out, ...args])
+  const items = (): any[] => JSON.parse(readFileSync(out, 'utf8')).items
+  const del = (args: string[] = [], input = out) => box.run('delete_plugin_cache', [input, ...args])
+  return { box, plugins, cache, real, version, record, running, ps, out, survey, items, del }
+}
+
+describe('survey_plugin_cache', () => {
+  test('프로필 링크로 같은 캐시를 가리키면 한 번만 세고, 설치 기록 버전과 실행 중 버전을 빼고 나머지를 후보로 쓴다', () => {
+    const { real, version, record, running, survey, items } = setup()
+    version('mkt/tool/1.0.0')
+    version('mkt/tool/1.1.0')
+    version('mkt/tool/1.2.0')
+    record({ 'tool@mkt': '1.2.0' })
+    running(['  101 node /x/orca/claude-profiles/p2/home/plugins/cache/mkt/tool/1.1.0/hooks/run.js'])
+    const done = survey()
+    assert.equal(done.code, 0, done.stderr)
+    assert.ok(done.stdout.includes('(링크 2개가 같은 곳을 가리킴, 크기는 한 번만 셌다)'), done.stdout)
+    assert.ok(done.stdout.includes('설치 기록: 1.2.0  실행 중(PID 수): 1.1.0(1)'), done.stdout)
+    assert.deepEqual(items().map((i) => i.path), [join(real, 'mkt/tool/1.0.0')])
+    assert.equal(items()[0].size_bytes, 100)
+  })
+
+  test('캐시가 plugins/cache 가 없는 실제 경로를 가리키는 링크이면 그 실제 경로로 실행 중인 버전도 남긴다', () => {
+    const { box, version, record, running, survey, items } = setup()
+    const shared = join(box.root, 'shared-cache')
+    mkdirSync(shared)
+    const cacheLink = join(box.home, '.claude', 'plugins', 'cache')
+    rmSync(cacheLink, { recursive: true })
+    symlinkSync(shared, cacheLink)
+    version('mkt/tool/1.0.0')
+    version('mkt/tool/2.0.0')
+    record({ 'tool@mkt': '2.0.0' })
+    running([`  9 node ${realpathSync(shared)}/mkt/tool/1.0.0/run.js`])
+    const done = survey()
+    assert.equal(done.code, 0, done.stderr)
+    assert.deepEqual(items(), [])
+  })
+
+  test('설치 기록의 installPath 가 plugins/cache 가 없는 캐시 실제 경로이고 version 이 없어도 그 설치본을 남긴다', () => {
+    const { box, plugins, version, survey, items } = setup()
+    const shared = join(box.root, 'shared-cache')
+    mkdirSync(shared)
+    const cacheLink = join(plugins, 'cache')
+    rmSync(cacheLink, { recursive: true })
+    symlinkSync(shared, cacheLink)
+    version('mkt/tool/1.0.0')
+    write(join(plugins, 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'tool@mkt': [{ scope: 'user', installPath: `${realpathSync(shared)}/mkt/tool/1.0.0` }] } }))
+    const done = survey()
+    assert.equal(done.code, 0, done.stderr)
+    assert.deepEqual(items(), [])
+  })
+
+  test('설치 기록이 없는 플러그인은 버전 폴더가 모두 후보이고 그 사실을 표시한다', () => {
+    const { version, record, survey, items } = setup()
+    version('mkt/gone/0.1.0')
+    record({})
+    const done = survey()
+    assert.equal(done.code, 0, done.stderr)
+    assert.ok(done.stdout.includes('(설치 기록이 없어 플러그인의 버전 폴더가 모두 후보다)'), done.stdout)
+    assert.equal(items().length, 1)
+  })
+
+  test('링크 버전은 후보에 넣지 않고, 실행 중 프로세스가 링크 이름을 쓰면 링크가 가리키는 폴더도 남긴다', () => {
+    const { cache, version, record, running, survey, items } = setup()
+    version('mkt/tool/2.0.0')
+    version('mkt/tool/3.0.0')
+    symlinkSync('2.0.0', join(cache, 'mkt/tool/1.9.0'))
+    record({ 'tool@mkt': '3.0.0' })
+    running(['  7 node /h/.claude/plugins/cache/mkt/tool/1.9.0/x.js'])
+    const done = survey()
+    assert.equal(done.code, 0, done.stderr)
+    assert.ok(done.stdout.includes('2개, 링크 1개'), done.stdout)
+    assert.deepEqual(items(), [])
+  })
+
+  test('실패한 설치의 임시 폴더는 오래됐으면 후보이고, 최근에 바뀌었으면 설치 중일 수 있어 뺀다', () => {
+    const { cache, real, version, record, survey, items } = setup()
+    version('mkt/tool/1.0.0')
+    version('mkt/tool/0.9.0.tmp~aaaa')
+    write(join(cache, 'mkt/tool/1.1.0.tmp~bbbb', 'file.bin'), 'new')
+    record({ 'tool@mkt': '1.0.0' })
+    const done = survey()
+    assert.equal(done.code, 0, done.stderr)
+    assert.deepEqual(items().map((i) => [i.path, i.kind]), [[join(real, 'mkt/tool/0.9.0.tmp~aaaa'), 'tmp']])
+    assert.ok(done.stdout.includes('(임시 폴더 1개 포함)'), done.stdout)
+  })
+
+  test('방금 만든 빈 임시 폴더는 파일 시각이 없어도 설치 중일 수 있어 뺀다', () => {
+    const { cache, version, record, survey, items } = setup()
+    version('mkt/tool/1.0.0')
+    mkdirSync(join(cache, 'mkt/tool/1.1.0.tmp~cccc'))
+    record({ 'tool@mkt': '1.0.0' })
+    const done = survey()
+    assert.equal(done.code, 0, done.stderr)
+    assert.deepEqual(items(), [])
+  })
+
+  test('설치 기록을 읽지 못하면 종료 코드 1 이고 후보 파일을 쓰지 않는다', () => {
+    const { plugins, version, survey, out } = setup()
+    version('mkt/tool/1.0.0')
+    write(join(plugins, 'installed_plugins.json'), '{broken')
+    const done = survey()
+    assert.equal(done.code, 1)
+    assert.ok(done.stderr.includes('쓰는 버전을 확인하지 못해 정리 후보를 만들지 않았다'), done.stderr)
+    assert.ok(!existsSync(out))
+  })
+
+  test('ps 가 실패하면 종료 코드 1 이고 후보 파일을 쓰지 않는다', () => {
+    const { version, record, ps, survey, out } = setup()
+    version('mkt/tool/1.0.0')
+    record({})
+    ps.setRules([{ code: 1, stderr: 'boom' }])
+    const done = survey()
+    assert.equal(done.code, 1)
+    assert.ok(!existsSync(out))
+  })
+})
+
+describe('delete_plugin_cache', () => {
+  test('dry-run 은 지우지 않고 삭제 예정만 보인다', () => {
+    const { version, record, survey, del } = setup()
+    const old = version('mkt/tool/1.0.0')
+    version('mkt/tool/2.0.0')
+    record({ 'tool@mkt': '2.0.0' })
+    assert.equal(survey().code, 0)
+    const done = del()
+    assert.equal(done.code, 0, done.stderr)
+    assert.ok(done.stdout.startsWith('## dry-run (변경 없음, 실제 삭제는 --apply)\n'), done.stdout)
+    assert.ok(done.stdout.includes(`[삭제 예정]`) && done.stdout.includes(old), done.stdout)
+    assert.ok(existsSync(old))
+  })
+
+  test('--apply 는 조사 목록의 폴더만 지우고, 조사 뒤 생긴 버전 폴더는 남긴다', () => {
+    const { version, record, survey, del } = setup()
+    const old = version('mkt/tool/1.0.0')
+    const kept = version('mkt/tool/2.0.0')
+    record({ 'tool@mkt': '2.0.0' })
+    assert.equal(survey().code, 0)
+    const late = version('mkt/tool/0.5.0')
+    const done = del(['--apply'])
+    assert.equal(done.code, 0, done.stderr)
+    assert.ok(!existsSync(old))
+    assert.ok(existsSync(kept) && existsSync(late))
+    assert.ok(done.stdout.includes('\n## 합계\n   1개'), done.stdout)
+  })
+
+  test('조사 뒤 그 버전을 쓰는 프로세스가 새로 생기면 지우지 않고 남긴다', () => {
+    const { version, record, running, survey, del } = setup()
+    const old = version('mkt/tool/1.0.0')
+    record({})
+    assert.equal(survey().code, 0)
+    running(['  55 claude --plugin-dir /h/.claude/plugins/cache/mkt/tool/1.0.0'])
+    const done = del(['--apply'])
+    assert.equal(done.code, 0, done.stderr)
+    assert.ok(existsSync(old))
+    assert.ok(done.stdout.includes('[유지]') && done.stdout.includes('지금 설치 기록이 가리키거나 실행 중 프로세스가 쓴다'), done.stdout)
+  })
+
+  test('조사 뒤 설치 기록이 그 버전을 가리키면 지우지 않고 남긴다', () => {
+    const { version, record, survey, del } = setup()
+    const old = version('mkt/tool/1.0.0')
+    record({})
+    assert.equal(survey().code, 0)
+    record({ 'tool@mkt': '1.0.0' })
+    assert.equal(del(['--apply']).code, 0)
+    assert.ok(existsSync(old))
+  })
+
+  test('조사 뒤 오래된 임시 폴더에 설치가 다시 쓰기 시작하면 지우지 않고 남긴다', () => {
+    const { cache, version, record, survey, del, items } = setup()
+    version('mkt/tool/1.0.0')
+    const tmp = version('mkt/tool/1.1.0.tmp~dddd')
+    record({ 'tool@mkt': '1.0.0' })
+    assert.equal(survey().code, 0)
+    assert.equal(items().length, 1)
+    write(join(cache, 'mkt/tool/1.1.0.tmp~dddd', 'file.bin'), 'fresh')
+    const done = del(['--apply'])
+    assert.equal(done.code, 0, done.stderr)
+    assert.ok(existsSync(tmp))
+    assert.ok(done.stdout.includes('임시 폴더가 최근에 바뀌어 설치 중일 수 있다'), done.stdout)
+  })
+
+  test('같은 이름으로 다시 만들어진 폴더는 조사 때와 달라 남긴다', () => {
+    const { version, record, survey, del } = setup()
+    const old = version('mkt/tool/1.0.0')
+    record({})
+    assert.equal(survey().code, 0)
+    rmSync(old, { recursive: true })
+    version('mkt/tool/1.0.0')
+    const done = del(['--apply'])
+    assert.equal(done.code, 0, done.stderr)
+    assert.ok(existsSync(old))
+    assert.ok(done.stdout.includes('조사 때와 다른 폴더다'), done.stdout)
+  })
+
+  test('목록의 경로를 캐시 밖으로 바꾸면 지우지 않는다', () => {
+    const { box, version, record, survey, del, items, out } = setup()
+    version('mkt/tool/1.0.0')
+    record({})
+    assert.equal(survey().code, 0)
+    const outside = write(join(box.root, 'outside', 'keep.txt'), 'k')
+    const [item] = items()
+    write(out, JSON.stringify({ items: [{ ...item, path: join(box.root, 'outside') }] }))
+    const done = del(['--apply'])
+    assert.equal(done.code, 0, done.stderr)
+    assert.ok(existsSync(outside))
+    assert.ok(done.stdout.includes('캐시의 <마켓>/<플러그인>/<이름> 을 가리키지 않는다'), done.stdout)
+  })
+
+  test('지우기 직전에 ps 가 실패하면 아무것도 지우지 않고 종료 코드 1 이다', () => {
+    const { version, record, ps, survey, del } = setup()
+    const old = version('mkt/tool/1.0.0')
+    record({})
+    assert.equal(survey().code, 0)
+    ps.setRules([{ code: 1 }])
+    const done = del(['--apply'])
+    assert.equal(done.code, 1)
+    assert.ok(existsSync(old))
+    assert.ok(done.stderr.includes('아무것도 지우지 않았다'), done.stderr)
+  })
+
+  test('조사 파일 형식이 아니면 종료 코드 2 다', () => {
+    const { box, del } = setup()
+    const bad = write(join(box.root, 'bad.json'), JSON.stringify({ items: [{ path: 1 }] }))
+    const done = del([], bad)
+    assert.equal(done.code, 2)
+    assert.ok(done.stderr.includes('형식이 아니다'), done.stderr)
+  })
+})

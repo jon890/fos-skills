@@ -1,0 +1,1 @@
+- 플러그인 캐시의 옛 버전 폴더를 조사하고, 설치 기록에도 없고 실행 중 프로세스도 쓰지 않는 버전과 실패한 설치의 임시 폴더를 승인 뒤 지운다(`survey_plugin_cache.ts`, `delete_plugin_cache.ts`).

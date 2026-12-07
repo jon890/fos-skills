@@ -197,6 +197,27 @@ node "$SKILL_DIR/scripts/delete_sessions.ts" "$ORPHANS" --older-than-days "$DAYS
 node "$SKILL_DIR/scripts/delete_sessions.ts" "$ORPHANS" --older-than-days "$DAYS" --apply
 ```
 
+## 플러그인 캐시
+
+| 대상 | 등급 | 정리 |
+| --- | --- | --- |
+| `~/.claude/plugins/cache` 의 옛 버전 폴더와 `*.tmp~*` 폴더 | 확인 필요 | 설치 기록에도 없고 실행 중 프로세스도 쓰지 않는 버전 폴더, 실패한 설치가 남긴 임시 폴더다. 지워도 플러그인 갱신이 필요한 버전을 다시 받는다. 명령은 아래 「플러그인 캐시 명령」 |
+| 설치 기록이 가리키는 버전, 실행 중 프로세스가 쓰는 버전 | 유지 | 상주 루프, 훅, 오래 켜 둔 세션이 옛 버전 경로로 돌고 있다. 지우면 그 프로세스가 스크립트를 찾지 못한다 |
+
+## 플러그인 캐시 명령
+
+`$PLUGINS` 는 `survey_plugin_cache.ts --json-out` 이 쓴 후보 목록 파일이다.
+조사는 플러그인마다 버전 폴더 수와 크기, 설치 기록이 가리키는 버전, 실행 중 프로세스가 쓰는 버전과 PID 수를 보인다. Orca 프로필의 캐시는 같은 곳을 가리키는 링크라 실제 경로 기준으로 한 번만 센다. 무엇을 「쓰는 버전」 으로 치는지는 `scripts/lib/plugin_cache.ts` 머리 주석이 소유한다.
+승인 질문에는 플러그인별 후보 개수와 크기, 남기는 버전(설치 기록과 실행 중)을 근거로 적는다. 설치 기록이 없어 버전 폴더가 모두 후보인 플러그인은 조사 출력이 따로 표시하니 그 이름을 적는다.
+`delete_plugin_cache.ts` 는 지우기 직전에 설치 기록과 프로세스 목록을 다시 읽는다. 조사 뒤 그 버전을 쓰는 프로세스가 생겼거나, 폴더가 다시 만들어졌거나, 경로가 캐시의 `<마켓>/<플러그인>/<버전>` 이 아니면 남긴다.
+설치 기록이나 프로세스 목록을 읽지 못하면 조사와 삭제 모두 종료 코드 1 로 멈추고 아무것도 지우지 않는다. 기본은 dry-run 이고 `--apply` 일 때만 지운다.
+
+```bash
+node "$SKILL_DIR/scripts/survey_plugin_cache.ts" --json-out "$PLUGINS"
+node "$SKILL_DIR/scripts/delete_plugin_cache.ts" "$PLUGINS"             # dry-run
+node "$SKILL_DIR/scripts/delete_plugin_cache.ts" "$PLUGINS" --apply
+```
+
 ## 반복 helper 명령
 
 `$PATTERN` 은 `survey_sessions.ts` 가 보인 명령줄의 일부다. 종료 뒤 남은 개수가 0 인지 확인한다.
