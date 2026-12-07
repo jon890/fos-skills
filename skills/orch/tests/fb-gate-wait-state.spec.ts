@@ -12,6 +12,7 @@ const SCRIPT = fileURLToPath(new URL('../scripts/queue/gate.ts', import.meta.url
 const MERGE = 'b'.repeat(40)
 const PASSED = [{ name: 'Tests', status: 'COMPLETED', conclusion: 'SUCCESS', completedAt: '2020-01-01T00:00:00Z' }]
 const RUNNING = [{ name: 'Tests', status: 'IN_PROGRESS' }]
+const PR_STATE = 'state,headRefOid,headRefName,baseRefName,mergeable,mergeCommit'
 const GH = FAKE_GH.replace('const jq =', `
 const fields = args[args.indexOf('--json') + 1]
 const checks = fields === 'statusCheckRollup,headRefOid'
@@ -104,6 +105,47 @@ test('충돌이면 CI 조회 전에 충돌 파일을 알린다', { skip: !HAS_TO
   assert.match(result.stdout, /^GATE-FAIL 1\n  .*충돌 파일: conflicting\.txt$/m)
   assert.doesNotMatch(result.calls, /statusCheckRollup/)
 })
+
+test('PR 상태를 읽는 중 연결이 끊기면 재실행 안내와 종료 코드 3을 낸다', { skip: !HAS_TOOLS }, async (t) => {
+  const { gate } = setup(t)
+  for (const stderr of [
+    'Post "https://api.github.com/graphql": dial tcp: i/o timeout',
+    'Post "https://api.github.com/graphql": dial tcp: lookup api.github.com: no such host',
+    'gh: connection reset',
+  ]) {
+    const result = await gate({ error: { at: PR_STATE, stderr } }, [])
+    assert.equal(result.code, 3, result.stdout + result.stderr)
+    assert.match(result.stdout, /^GATE-PENDING 1\n  GitHub 에 연결하지 못했다\. 같은 명령을 전경으로 다시 실행한다/m)
+    assert.doesNotMatch(result.stderr, /NETWORK-WAIT/)
+  }
+})
+
+test('대기 중 연결이 돌아오면 검사를 끝내고 장애가 계속되면 전체 한도에서 멈춘다', { skip: !HAS_TOOLS }, async (t) => {
+  const { gate } = setup(t)
+  const error = { at: PR_STATE, stderr: 'Post "https://api.github.com/graphql": dial tcp: i/o timeout' }
+  const recovered = await gate({ '1': { statusCheckRollup: PASSED }, error: { ...error, once: true } })
+  assert.equal(recovered.code, 0, recovered.stdout + recovered.stderr)
+  assert.match(recovered.stdout, /^GATE-OK 1$/m)
+  assert.match(recovered.stderr, /NETWORK-WAIT 1/)
+
+  const offline = await gate({ error }, ['--wait', '--max-wait', '15', '--poll-min-sec', '10', '--poll-max-sec', '10'])
+  assert.equal(offline.code, 3, offline.stdout + offline.stderr)
+  assert.match(offline.stdout, /^GATE-PENDING 1\n  GitHub 에 연결하지 못했다/m)
+  assert.equal(offline.calls.split('\n').filter((line) => line.includes(PR_STATE)).length, 2)
+})
+
+for (const [label, stderr] of [
+  ['권한이 없는', 'gh: Resource not accessible (HTTP 403)'],
+  ['존재하지 않는', 'GraphQL: Could not resolve to a PullRequest with the number of 1.'],
+]) {
+  test(`${label} PR 조회는 대기 없이 종료 코드 1로 끝낸다`, { skip: !HAS_TOOLS }, async (t) => {
+    const { gate } = setup(t)
+    const result = await gate({ error: { at: PR_STATE, stderr } })
+    assert.equal(result.code, 1, result.stdout + result.stderr)
+    assert.match(result.stdout, /^GATE-FAIL 1\n  PR 상태 조회 실패/m)
+    assert.doesNotMatch(result.stderr, /NETWORK-WAIT/)
+  })
+}
 
 test('GraphQL 한도는 초기화 시각을 내고 --wait 에서는 다시 조회한다', { skip: !HAS_TOOLS }, async (t) => {
   const { gate } = setup(t)

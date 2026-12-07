@@ -26,6 +26,7 @@
 // 기다리기 전에 이미 충돌한 PR 을 만나면 충돌 파일을 내고 멈춘다. 기다리는 동안 PR 이 머지되면 GATE-MERGED 다.
 // 앞 HEAD 에 기준 브랜치를 합친 새 HEAD 는 새 체크와 리뷰를 기다린다. 그 밖의 HEAD 변경은 GATE-FAIL 이다.
 // GitHub API 한도에 걸리면 GATE-PENDING 과 초기화 시각을 낸다. --wait 는 전체 한도 안에서 초기화 뒤 다시 조회한다.
+// GitHub 에 연결하지 못하면 GATE-PENDING 과 재실행 안내를 낸다. --wait 는 전체 한도 안에서 조회를 다시 시도한다.
 //
 // 봇 리뷰 대기(--wait):
 //   걸린 이유가 모두 리뷰 조건(kind review)이고 그 가운데 하나라도 아래면 기다린다. 다른 이유가 함께 있으면 바로 GATE-FAIL 이다.
@@ -58,9 +59,9 @@
 //   GATE-MERGED <머지 커밋>
 //                 이미 머지된 PR 의 판정을 마친다
 //   GATE-FAIL <PR>
-//     <이유>        걸린 이유를 한 줄씩. PR 을 읽지 못하거나 닫혔어도 GATE-FAIL 이다
+//     <이유>        걸린 이유를 한 줄씩. PR 이 닫혔거나 권한 부족 등으로 조회가 거절됐어도 GATE-FAIL 이다
 //   GATE-PENDING <PR>
-//     <이유>        전체 대기나 봇 리뷰 대기 한도 안에 끝나지 않았거나 GitHub API 한도에 걸렸다.
+//     <이유>        전체 대기나 봇 리뷰 대기 한도에 도달했거나 GitHub 연결 실패 또는 API 한도 초과가 발생했다.
 //                 같은 명령을 전경으로 다시 실행한다. 전체 한도에서 멈췄다면 같은 HEAD 의 대기를 이어 간다.
 // 종료 코드: 0 통과 또는 머지 완료, 1 걸림(조회 실패 포함), 2 사용법 오류(설정 파일 오류 포함), 3 대기 중(GATE-PENDING)
 // PR 을 열거나 고쳐 push 한 턴에서 --wait 로 검사한다. GATE-OK 뒤 orch worker report --ready 로 알린다.
@@ -75,7 +76,7 @@ import { fileURLToPath } from 'node:url'
 import { autoMergeConfig } from '../core/auto-merge.ts'
 import { allowNoChecksOf } from '../core/config.ts'
 import { ConfigError, loadConfig } from '../lib/config.ts'
-import { GhRateLimit, rateLimitReset, withGhRateLimitErrors } from '../lib/gh.ts'
+import { GhOffline, GhRateLimit, rateLimitReset, withGhRetryableErrors } from '../lib/gh.ts'
 import { repoArgProblem } from '../lib/git.ts'
 import { withOwnerLock } from '../lib/owner-lock.ts'
 import { makeParent, pathOf } from '../lib/paths.ts'
@@ -224,11 +225,22 @@ async function gate(stepContext: StepContext, state: StepState, n: string): Prom
     }
   }
   const inspectWithRetry = async (): Promise<GateResult> => {
-    for (let retries = 0; ; retries++) {
+    let networkRetries = 0
+    let rateLimitRetries = 0
+    for (;;) {
       try {
-        return await withGhRateLimitErrors(inspect)
+        return await withGhRetryableErrors(inspect)
       } catch (error) {
         if (error instanceof GateMerged) return { reasons: [], notes: [], merged: error.message }
+        if (error instanceof GhOffline) {
+          const pending = 'GitHub 에 연결하지 못했다. 같은 명령을 전경으로 다시 실행한다'
+          last = { reasons: [], notes: [], pending, resume: Boolean(file) }
+          const seconds = queuePollSeconds(networkRetries++, Number(state.o.pollMinSec), Number(state.o.pollMaxSec))
+          if (!state.o.wait || seconds >= (stepContext.waitLeft?.() ?? 0)) return last
+          process.stderr.write(`NETWORK-WAIT ${n} GitHub 에 연결하지 못했다. ${seconds}초 뒤 다시 조회한다\n`)
+          await nap(stepContext, seconds)
+          continue
+        }
         if (!(error instanceof GhRateLimit)) throw error
         const now = Date.now()
         let reset: number | undefined
@@ -237,7 +249,8 @@ async function gate(stepContext: StepContext, state: StepState, n: string): Prom
         } catch (probeError) {
           if (!(probeError instanceof RunDeadline)) throw probeError
         }
-        const retryAt = reset ?? now + Math.min(60 * 2 ** retries, 900) * 1000
+        const retryAt = reset ?? now + Math.min(60 * 2 ** rateLimitRetries, 900) * 1000
+        rateLimitRetries++
         const when = new Date(retryAt).toISOString()
         const pending = reset ? `GitHub API 한도 초과. 초기화 시각 ${when}`
           : `GitHub API 한도 초과. 초기화 시각을 읽지 못했다. ${when} 이후 다시 시도한다`
