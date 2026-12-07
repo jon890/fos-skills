@@ -26,14 +26,14 @@
 | `driver/errors.ts` | 예외와 종료 코드 |
 | `driver/shell.ts` | 백엔드 프로세스 호출과 반환값 정규화 |
 | `driver/io.ts` | 출력과 직접 실행 판정 |
-| `driver/runtime.ts` | 명령 호출별 환경·출력·실행 함수. 생략하면 실제 CLI 동작을 쓴다 |
-| `driver/pylike.ts` | 옛 구현이 쓰던 표준 라이브러리 동작(JSON 읽기·쓰기, `float`, 경로, `which`)을 같은 결과로 내는 도구. 스킬과 함께 내보낼 수 있도록 폴더 안에 둔다 |
+| `driver/runtime.ts` | 명령 호출별 환경, 출력, 실행 함수. 생략하면 실제 CLI 동작을 쓴다 |
+| `driver/pylike.ts` | 옛 구현이 쓰던 표준 라이브러리 동작(JSON 읽기, 쓰기, `float`, 경로, `which`)을 같은 결과로 내는 도구. 스킬과 함께 내보낼 수 있도록 폴더 안에 둔다 |
 | `driver/admin.ts` | `doctor`, `install` |
 | `driver/backends/index.ts` | 백엔드 목록과 선택 규칙 |
 | `driver/backends/base.ts` | 백엔드 공통 계약 |
 | `driver/backends/ego.ts`, `orca.ts`, `agent_browser.ts`, `cmux.ts` | 백엔드 하나씩 |
 | `browser.config.example.json` | 설정 예시 |
-| `tests/` | `node:test` 함수 테스트와 대표 CLI 대조. 동기 가짜는 같은 본문을 함수로 평가하고 비동기 ego 스크립트는 실제 자식으로 실행한다. 가짜 백엔드와 임시 폴더만 쓰고 실제 브라우저를 열지 않는다. `fixtures/` 는 옛 구현이 낸 스크립트·도움말·진단 출력이다. 저장소 루트에서 `node scripts/run-tests.ts 'skills/browser/browser-driver/tests/*.spec.ts'` 로 돈다 |
+| `tests/` | `node:test` 함수 테스트와 대표 CLI 대조. 동기 가짜는 같은 본문을 함수로 평가하고 비동기 ego 스크립트는 실제 자식으로 실행한다. 가짜 백엔드와 임시 폴더만 쓰고 실제 브라우저를 열지 않는다. `fixtures/` 는 옛 구현이 낸 스크립트, 도움말, 진단 출력이다. 저장소 루트에서 `node scripts/run-tests.ts 'skills/browser/browser-driver/tests/*.spec.ts'` 로 돈다 |
 
 진입점만 실행 파일이다(`#!/usr/bin/env node`). 심링크로 불려도 Node 가 모듈 경로를 실체로 풀어 옆의 `driver` 폴더를 찾는다.
 드라이버는 browser 스킬과 함께 내보낸다. 폴더 밖을 import 하지 않는다.
@@ -83,7 +83,7 @@ ln -s "$BROWSER_CONFIG" ~/.claude/browser.config.json
 ## 백엔드 선택
 
 1. 환경변수 `BROWSER_DRIVER`
-2. 설정 파일의 `driver` (경로는 위 「설정 파일」)
+2. 설정 파일의 `driver` (경로는 위 "설정 파일")
 3. 자동 감지. 순서와 그 이유는 `driver/backends/index.ts` 의 `DETECT_ORDER` 가 소유한다
 
 **용도가 갈리면 부르는 쪽이 백엔드를 고정한다.** 자동 감지는 쓸 수 있는 것을 고르는 규칙이고
@@ -155,7 +155,7 @@ ego 는 그 줄을 반환값 뒤에 줄바꿈 없이 붙이므로 그대로 두�
 
 - `orca wait --load` 는 이미 로드된 페이지에서도 항상 시간이 초과되어 드라이버가 쓰지 않는다.
 - `click`, `fill`, `select` 는 CSS 선택자가 아니라 화면 요소 참조를 받는다. 동적 폼과 화면에 나타나지 않는 요소, 다른 요소에 가려진 화면은 `js` 로 직접 조작한다.
-- 탭은 셸의 작업 디렉토리가 속한 워크트리에 만들어진다. 아래 「탭이 열리는 워크트리」 를 본다.
+- 탭은 셸의 작업 디렉토리가 속한 워크트리에 만들어진다. 아래 "탭이 열리는 워크트리" 를 본다.
 
 `ego`
 
