@@ -2,13 +2,16 @@
 // 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
 
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { setup, threadsResponse, type Rule } from './helpers.ts'
 
-const PLUGIN_VERSION = JSON.parse(readFileSync(join(import.meta.dirname, '../../..', '.claude-plugin/plugin.json'), 'utf8')).version as string
-const VERSION_LINE = new RegExp(`^review_threads\\.ts ${PLUGIN_VERSION.replace(/[.]/g, '\\.')}\\n`)
+const PLUGIN_MANIFEST = join(import.meta.dirname, '../../..', '.claude-plugin/plugin.json')
+const PLUGIN_VERSION = existsSync(PLUGIN_MANIFEST)
+  ? (JSON.parse(readFileSync(PLUGIN_MANIFEST, 'utf8')).version as string | undefined)
+  : undefined
+const USAGE_HEADER = PLUGIN_VERSION ? `review_threads.ts ${PLUGIN_VERSION}` : 'review_threads.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
 const COMMAND = ['node', join(import.meta.dirname, '..', 'scripts', 'review_threads.ts')]
@@ -609,7 +612,7 @@ describe('reply-batch', () => {
       const done = rt(s, ['reply-batch', '--repo', 'o/r', s.write('m.txt', text)])
       assert.equal(done.code, 2, text)
       assert.match(done.stderr, message)
-      assert.match(done.stderr, VERSION_LINE)
+      assert.equal(done.stderr.split('\n')[0], USAGE_HEADER)
       assert.match(done.stderr, /예시: node review_threads\.ts reply-batch --repo owner\/repo --pr 1 map\.json/)
       assert.match(done.stderr, /예시: node review_threads\.ts reply-batch --repo owner\/repo --pr 1 map\.tsv/)
     }
@@ -757,7 +760,7 @@ describe('사용법', () => {
     for (const args of [[], ['frob']]) {
       const done = rt(s, args)
       assert.deepEqual([done.code, done.stdout], [2, ''])
-      assert.match(done.stderr, VERSION_LINE)
+      assert.equal(done.stderr.split('\n')[0], USAGE_HEADER)
       assert.match(done.stderr, /list/)
       assert.match(done.stderr, /예시: node review_threads\.ts reply-batch /)
       assert.match(done.stderr, /예시: node review_threads\.ts reply /)
@@ -778,7 +781,7 @@ describe('사용법', () => {
       const done = rt(s, args)
       assert.equal(done.code, 2, args.join(' '))
       assert.equal(done.stdout, '')
-      assert.match(done.stderr, VERSION_LINE)
+      assert.equal(done.stderr.split('\n')[0], USAGE_HEADER)
       assert.match(done.stderr, /모르는 옵션: --nope/)
       assert.match(done.stderr, example)
     }
@@ -800,7 +803,7 @@ describe('사용법', () => {
       const done = rt(s, args)
       assert.equal(done.code, 2, args.join(' '))
       assert.equal(done.stdout, '')
-      assert.match(done.stderr, VERSION_LINE)
+      assert.equal(done.stderr.split('\n')[0], USAGE_HEADER)
       assert.match(done.stderr, example)
     }
     const batch = rt(s, ['reply-batch'])
