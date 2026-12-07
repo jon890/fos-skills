@@ -25,7 +25,8 @@
 //                       지워졌거나 옮겨졌거나 바뀌었으면 바뀐 쪽으로 센다.
 //                       BROKEN_LINK, BROKEN_ANCHOR, ADR_UNLINKED 는 REF 와 HEAD 의 merge-base 를 임시 워크트리로 꺼내
 //                       같은 검사를 돌리고, 경로·코드·대상이 같은 위반이 거기 있었으면 그 수만큼 `PR 밖 위반:` 으로 보낸다.
-//                       줄 번호는 비교하지 않는다. 링크 대상을 지워 새로 깨진 링크는 기준 쪽에 없으므로 바뀐 쪽이다
+//                       줄 번호는 비교하지 않는다. 링크 대상을 지워 새로 깨진 링크는 기준 쪽에 없으므로 바뀐 쪽이다.
+//                       임시 워크트리는 서브모듈을 초기화하지 않으므로 서브모듈 안을 가리키는 깨진 링크·앵커는 비교에서 뺀다
 //   --scope PATH        결과를 그 경로 아래 문서로 좁힌다. 링크 대상은 범위 밖이어도 찾는다
 //   --docs-audit       docs-audit 오버레이에서 고아 문서와 README 누락 검사를 켰는지 읽는다
 //   write-index 는 --index 를 받아도 항상 색인을 생성한다. 부르는 쪽이 같은 인자 묶음을 넘길 수 있게 한다.
@@ -974,6 +975,18 @@ export function splitPreexisting(mine: Violation[], base: Violation[]) {
   return { fresh, preexisting };
 }
 
+// git ls-tree -r -z 출력에서 서브모듈(gitlink, 모드 160000) 경로를 고른다.
+export function submodulePaths(text: string): string[] {
+  return text
+    .split("\0")
+    .filter((entry) => entry.startsWith("160000 "))
+    .map((entry) => entry.slice(entry.indexOf("\t") + 1));
+}
+
+function insideAny(path: string, dirs: string[]) {
+  return dirs.some((d) => path === d || path.startsWith(`${d}/`));
+}
+
 // merge-base 를 임시 워크트리로 꺼내 같은 검사를 돌린다. 범위와 docs-audit 구조 검사는 비교 대상이 아니라 끈다.
 function baselineViolations(root: string, ref: string, opts: Options): Violation[] {
   const base = git(root, ["merge-base", ref, "HEAD"]);
@@ -983,7 +996,10 @@ function baselineViolations(root: string, ref: string, opts: Options): Violation
   const added = git(root, ["-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", "-q", dir, base.trim()]);
   if (added === null) throw new Error(`기준 쪽 워크트리를 만들지 못했다: ${base.trim()}`);
   try {
-    return collectViolations(dir, { ...opts, changedSince: undefined, scope: undefined, docsAudit: false }).violations;
+    const found = collectViolations(dir, { ...opts, changedSince: undefined, scope: undefined, docsAudit: false }).violations;
+    // 임시 워크트리는 서브모듈을 초기화하지 않아 그 안을 가리키는 링크가 기준 쪽에서도 깨진다. 원래 있던 위반으로 보지 않는다
+    const subs = submodulePaths(git(root, ["ls-tree", "-r", "-z", base.trim()]) ?? "");
+    return found.filter((v) => !(v.target && (v.code === "BROKEN_LINK" || v.code === "BROKEN_ANCHOR") && insideAny(v.target, subs)));
   } finally {
     git(root, ["worktree", "remove", "--force", dir]);
     rmSync(resolve(dir, ".."), { recursive: true, force: true });

@@ -810,6 +810,22 @@ describe("--changed-since", () => {
     assert.equal(r.code, 1);
   });
 
+  test("서브모듈을 빼서 새로 깨진 서브모듈 안 링크는 기준 쪽 임시 워크트리에서 깨져 보여도 새 위반이다", () => {
+    const sub = repo({ "target.md": "# 대상\n" });
+    const root = repo({ "guide.md": "# 안내\n" });
+    git(root, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "vendor");
+    write(root, { "guide.md": "# 안내\n\n[대상](vendor/target.md)\n" });
+    git(root, "add", "-A");
+    git(root, "commit", "-qm", "submodule");
+    assert.equal(run(root, "check").code, 0);
+    git(root, "checkout", "-qb", "feature");
+    git(root, "rm", "-q", "vendor");
+    write(root, { "guide.md": "# 안내\n\n고친 줄.\n[대상](vendor/target.md)\n" });
+    const r = run(root, "check", "--changed-since", "main");
+    assert.deepEqual(r.out, ["guide.md:4: BROKEN_LINK vendor/target.md"]);
+    assert.equal(r.code, 1);
+  });
+
   test("원래 있던 깨진 링크를 한 번 더 적으면 늘어난 하나가 새 위반이다", () => {
     const root = repo({ "guide.md": "[옛 링크](none.md)\n" });
     git(root, "checkout", "-qb", "feature");
