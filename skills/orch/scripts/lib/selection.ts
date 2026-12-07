@@ -54,7 +54,11 @@ function sameWorker(a: Candidate, b: Candidate): boolean {
 const RISKY = /(결제|환불|정산|잠금|(?<![허연탈하쾌맥누수단폭급추일낙])락|교착|트랜잭션)|(?<![A-Za-z0-9_.-])(payments?|refunds?|locks?|mutex(?:es)?|deadlocks?|transactions?)(?![A-Za-z0-9_])/i
 export function riskyGrokChoice(text: string): { no: number; word: string } | null {
   const [selection] = selectionsOf(text)
-  if (selection?.agent !== 'grok') return null
+  return selection?.agent === 'grok' ? riskyWord(text) : null
+}
+
+// 지시서 본문의 첫 결제나 잠금 낱말. 한도 대체로 Grok 이 정해졌을 때 launch 도 같은 탐지를 쓴다(worker-model-choice 스펙 REQ9)
+export function riskyWord(text: string): { no: number; word: string } | null {
   const spec = readSpecFrontmatter(text)
   const body = spec.format === 'frontmatter' ? spec.body : text
   const offset = spec.format === 'frontmatter' ? spec.bodyLine : 1
