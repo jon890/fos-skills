@@ -49,8 +49,9 @@ function sameWorker(a: Candidate, b: Candidate): boolean {
 }
 
 // Grok 을 고른 지시서의 결제와 잠금 낱말(스펙 DECISION17). 코드 블록 밖 본문에서 첫 낱말의 파일 줄 번호와 낱말이다. Grok 이 아니거나 없으면 null 이다.
-// 한국어는 조사나 합성어가 붙어도 찾는다. `락` 은 허락, 연락, 탈락, 하락, 쾌락의 일부일 때 뺀다. 영어는 대소문자를 무시하고 낱말 경계에서 찾는다
-const RISKY = /(결제|환불|정산|잠금|(?<![허연탈하쾌])락|교착|트랜잭션)|(?<![A-Za-z0-9_]|package-)(payments?|refunds?|locks?|mutex(?:es)?|deadlocks?|transactions?)(?![A-Za-z0-9_])/i
+// 한국어는 조사나 합성어가 붙어도 찾는다. `락` 은 허락, 연락, 맥락, 누락 같은 다른 낱말의 끝 글자일 때 뺀다.
+// 영어는 대소문자를 무시하고 낱말 경계에서 찾는다. `.` 나 `-` 바로 뒤는 파일 이름(yarn.lock, package-lock.json, pnpm-lock.yaml)으로 보고 뺀다
+const RISKY = /(결제|환불|정산|잠금|(?<![허연탈하쾌맥누수단폭급추일낙])락|교착|트랜잭션)|(?<![A-Za-z0-9_.-])(payments?|refunds?|locks?|mutex(?:es)?|deadlocks?|transactions?)(?![A-Za-z0-9_])/i
 export function riskyGrokChoice(text: string): { no: number; word: string } | null {
   const [selection] = selectionsOf(text)
   if (selection?.agent !== 'grok') return null

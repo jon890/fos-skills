@@ -74,7 +74,8 @@ test('REQ5: Grok 을 고른 지시서 본문의 결제와 잠금 낱말은 첫 �
     assert.equal(riskyGrokChoice(`${head}\n${word} 경로를 본다.`)?.word, word, word)
   }
   // 낱말 경계 밖, 코드 블록 안, 허락 같은 다른 낱말의 일부는 보지 않는다
-  assert.equal(riskyGrokChoice([head, 'blocker 와 clocks 를 본다. package-lock.json 은 그대로다.', '```', 'payment()', '```'].join('\n')), null)
+  assert.equal(riskyGrokChoice([head, 'blocker 와 clocks 를 본다. package-lock.json, yarn.lock, Cargo.lock, pnpm-lock.yaml 은 그대로다.', '```', 'payment()', '```'].join('\n')), null)
+  assert.equal(riskyGrokChoice([head, '맥락과 누락, 수락, 단락, 급락을 본다.'].join('\n')), null)
   assert.equal(riskyGrokChoice([sol, '결제 경로를 고친다.'].join('\n')), null)
 })
 
