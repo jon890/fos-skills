@@ -224,7 +224,7 @@ export function requestResponse(record: RequestRecord) {
     delivery_state: record.delivery_state ?? 'delivered', board: { to: record.board.to, from: record.board.from, pending: record.board.pending ?? [] },
     result: record.result ?? null, scope_version: record.scope_version ?? 1,
     scope_body: record.scope_body ?? record.body, scope_proposals: record.scope_proposals ?? [],
-    issue: record.issue ?? null,
+    ...(record.issue ? { issue: record.issue } : {}),
   }
 }
 
