@@ -52,7 +52,8 @@ async function main(argv: string[]): Promise<number> {
     const folder = typeof item.feature === 'string' ? item.feature : undefined
     // 보드에 이미 이슈가 있으면(인계로 받은 항목 등) 새로 만들지 않고 그 이슈를 검증해 기록에 붙인다
     const recorded = readIssues(repo).items[id]
-    const existing = typeof item.issue === 'string' && item.issue && recorded?.issue !== item.issue ? item.issue : undefined
+    // 기록이 없거나 다른 이슈이거나 연결되지 않은 기록이면 붙이기 검증(같은 저장소, 소유자, 열린 이슈, 맡음)을 거친다
+    const existing = typeof item.issue === 'string' && item.issue && (recorded?.issue !== item.issue || recorded.state !== 'linked') ? item.issue : undefined
     if (values.attach !== undefined || existing) {
       const done = await attachIssue(repo, { item: id, featureRepo, ref: values.attach ?? existing!, folder })
       for (const line of done.lines) process.stdout.write(line + '\n')

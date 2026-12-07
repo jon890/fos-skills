@@ -208,3 +208,15 @@ test('만들기를 건너뛴 항목에 사람이 보드로 이슈를 적으면 �
   assert.equal(issueRecords(f).items['feat-a'].issue, url7)
   assert.equal(issueRecords(f).items['feat-a'].state, 'linked')
 })
+
+test('다른 저장소 이슈라 제외한 항목은 orch board issue 로도 검증 없이 연결하지 않는다', async () => {
+  const other = 'https://github.com/other/repo/issues/3'
+  const f = issueFixture()
+  setBoard(f, [item(f, { issue: other })])
+  const lines = await tick(f)
+  assert.ok(lines.some((line) => line.startsWith('ISSUE-SKIP feat-a: 보드의 이슈')), lines.join('\n'))
+  const done = boardIssue(f, 'feat-a')
+  assert.equal(done.code, 1)
+  assert.match(done.stdout, /ISSUE-ATTACH-REFUSED feat-a: 이슈 저장소\(other\/repo\)/)
+  assert.equal(issueRecords(f).items['feat-a'].state, 'skipped')
+})

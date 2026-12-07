@@ -398,6 +398,7 @@ function ensureLocked(repo: string, input: EnsureInput, cfg: IssuesConfig, label
   const m = machine()
   if (!m.ok) return skip(ctx, rec, { text: m.reason, reason: m.reason, kind: 'temporary' }, skipLine(label, m.reason), force)
   // 이미 만든 이슈가 있으면(creating 응답을 받았거나 prepared) 남은 단계만 한다
+  if (rec.issue && rec.state === 'skipped') return skip(ctx, rec, rec.reason ?? { text: '대상이 아닌 이슈다', reason: '', kind: 'permanent', retry: 'never' }, skipLine(label, `이슈 ${rec.issue} 는 대상에서 뺐다(${rec.reason?.text ?? '대상이 아닌 이슈'}). 같은 저장소의 이슈를 --attach 로 붙인다`), force)
   if (rec.issue) return finish(ctx, rec, m, cfg, force)
   const permanent = rec.state === 'skipped' && rec.reason?.kind === 'permanent' && !force
   if (permanent && rec.reason?.retry === 'never') return { ok: false, lines: ctx.lines, issue: null }
