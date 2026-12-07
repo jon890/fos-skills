@@ -1,6 +1,6 @@
 // 옛 Python 명령과 같은 글자를 내는 변환이다. 출력 줄과 저장 파일의 바이트 꼴을 옛 명령과 맞춰, 그것을 읽는 쪽이 깨지지 않게 한다.
-// pyStr, pyJson, shQuote, shSplit 의 원본은 orch 의 skills/orch/scripts/lib/py.ts 이고, 같은 입력에 같은 글자를 내는지
-// scripts/tests/kit-copies.spec.ts 가 본다. 함수의 뜻은 그 파일 머리 주석이 소유한다. orch 의 pyRegExp 는 옮기지 않는다
+// pyStr, pyJson, shQuote, shSplit 은 코디네이터 도구가 먼저 둔 lib/py.ts 의 같은 이름 함수이고, 같은 입력에 같은 글자를 내는지
+// 원본 저장소의 scripts/tests/kit-copies.spec.ts 가 본다. 함수의 뜻은 그 파일 머리 주석이 소유한다. 그 파일의 pyRegExp 는 옮기지 않는다
 // (docs/features/node-runtime/design.md 「공통 꼴 모듈 kit」).
 //
 // 이 파일에만 있는 것:
