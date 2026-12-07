@@ -6,7 +6,7 @@ description: |
   독립 리뷰와 인수 검증은 verify 가 맡고, 기능 계획의 PR 과 머지와 정리는 이 스킬을 부른 쪽이 정한다.
   스펙 없는 계획은 리뷰와 PR 까지 맡는다.
 metadata:
-  version: "0.10.10"
+  version: "0.10.11"
 ---
 # implementation
 
