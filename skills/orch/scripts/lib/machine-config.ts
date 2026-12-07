@@ -4,13 +4,14 @@
 //
 // loadMachineConfig 는 파일이 없으면 {} 이고, 깨졌거나 검사에 걸리면 ConfigError 를 던진다. `orch config --machine` 이 쓴다.
 // 값을 읽는 쪽은 loadMachineSection 으로 자기 절만 검사한다. distribute 절이 틀려도 capacity 를 읽는 쪽(workerMax 등)은 그대로 돈다.
+// machine.unattended 는 unattended() 로 읽는다.
 
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { ConfigError } from '../core/config.ts'
 import { machineDistribute, type MachineDistribute } from '../core/distribute.ts'
-import { capacityPairProblem, DEFAULT_GROW_INTERVAL_SEC, DEFAULT_SLOT_MAX, DEFAULT_WORKER_MAX, machineSectionProblems, machineValueProblems } from '../core/machine-config.ts'
+import { capacityPairProblem, DEFAULT_GROW_INTERVAL_SEC, DEFAULT_SLOT_MAX, DEFAULT_UNATTENDED_WORKER_MAX, DEFAULT_WORKER_MAX, machineSectionProblems, machineValueProblems } from '../core/machine-config.ts'
 import { isObject } from '../core/json.ts'
 
 export function machineConfigPath(): string {
@@ -57,8 +58,20 @@ export function slotMax(): number {
   return capacity('slot_max', DEFAULT_SLOT_MAX)
 }
 
+// 이 머신이 사람이 없는 인스턴스(홈서버)인지. machine 절이 틀리면 그 절만 쓰지 않아 거짓이다(doctor 가 INVALID-CONFIG 로 알린다)
+export function unattended(): boolean {
+  try {
+    const body = loadMachineSection('machine')
+    return isObject(body) && body.unattended === true
+  } catch (e) {
+    if (e instanceof ConfigError) return false
+    throw e
+  }
+}
+
+// 설정에 값이 있으면 그 값이다. 없으면 사람이 없는 인스턴스는 DEFAULT_UNATTENDED_WORKER_MAX, 그 밖은 DEFAULT_WORKER_MAX 다
 export function workerMax(): number {
-  return capacity('worker_max', DEFAULT_WORKER_MAX)
+  return capacity('worker_max', unattended() ? DEFAULT_UNATTENDED_WORKER_MAX : DEFAULT_WORKER_MAX)
 }
 
 // 맥 전체 worker 수를 늘린 뒤 다음 증원까지 기다리는 초

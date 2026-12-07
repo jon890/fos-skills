@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { machineProblems } from '../scripts/core/machine-config.ts'
-import { distributeSettings, loadMachineConfig, workerMax } from '../scripts/lib/machine-config.ts'
+import { distributeSettings, loadMachineConfig, unattended, workerMax } from '../scripts/lib/machine-config.ts'
 
 const root = fileURLToPath(new URL('../../..', import.meta.url))
 const entry = join(root, 'skills/orch/bin/orch.ts')
@@ -87,7 +87,7 @@ test('loadMachineConfig 는 없는 파일을 빈 설정으로, 틀린 값을 오
   mkdirSync(join(dir, 'conf'), { recursive: true })
   writeFileSync(file, JSON.stringify({ capacity: { slot_max: -1 } }))
   assert.throws(() => loadMachineConfig(file), /capacity\.slot_max: 양의 정수여야 한다/)
-  assert.deepEqual(machineProblems({ other: {} }), ['other: 모르는 절이다. capacity, distribute 중 하나다'])
+  assert.deepEqual(machineProblems({ other: {} }), ['other: 모르는 절이다. capacity, distribute, machine 중 하나다'])
 })
 
 test('머신 설정의 distribute 절이 틀려도 worker 상한은 그대로 읽고, 분배 설정을 읽는 쪽만 오류를 받는다', (t) => {
@@ -113,4 +113,32 @@ test('--machine set 은 distribute 절의 인스턴스 목록을 JSON 으로 받
   assert.equal(bad.status, 1)
   assert.match(bad.stderr, /distribute\.instances\[0\]\.max: 양의 정수여야 한다/)
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).distribute, { instances: [{ id: 'env-b', max: 1 }], wait_min: 15 })
+})
+
+test('사람 없는 인스턴스로 적은 머신은 worker 상한 기본값이 3 이고, 설정에 적은 값이 있으면 그 값을 쓴다', (t) => {
+  mkdirSync(join(dir, 'conf'), { recursive: true })
+  const saved = process.env.ORCH_MACHINE_CONFIG
+  process.env.ORCH_MACHINE_CONFIG = file
+  t.after(() => { if (saved === undefined) delete process.env.ORCH_MACHINE_CONFIG; else process.env.ORCH_MACHINE_CONFIG = saved })
+  writeFileSync(file, JSON.stringify({}))
+  assert.equal(unattended(), false)
+  assert.equal(workerMax(), 10, '기본은 사람이 있는 맥이다')
+  writeFileSync(file, JSON.stringify({ machine: { unattended: true } }))
+  assert.equal(unattended(), true)
+  assert.equal(workerMax(), 3)
+  writeFileSync(file, JSON.stringify({ machine: { unattended: true }, capacity: { worker_max: 6 } }))
+  assert.equal(workerMax(), 6)
+  writeFileSync(file, JSON.stringify({ machine: { unattended: 'yes' }, capacity: { worker_max: 6 } }))
+  assert.equal(unattended(), false, 'machine 절이 틀리면 그 절만 쓰지 않는다')
+  assert.equal(workerMax(), 6, 'machine 절이 틀려도 capacity 는 그대로 읽는다')
+  assert.deepEqual(machineProblems({ machine: { unattended: 'yes', other: 1 } }), ['machine.unattended: true 나 false 여야 한다', 'machine.other: 모르는 키다. unattended 중 하나다'])
+})
+
+test('--machine set 은 machine.unattended 를 참, 거짓으로 받고 다른 값은 거절한다', () => {
+  const set = run(['set', 'machine.unattended', 'true', '--machine'])
+  assert.equal(set.status, 0, set.stderr)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).machine.unattended, true)
+  const bad = run(['set', 'machine.unattended', 'maybe', '--machine'])
+  assert.equal(bad.status, 1)
+  assert.match(bad.stderr, /machine\.unattended: true 나 false 여야 한다/)
 })
