@@ -33,7 +33,7 @@ import { readApprovals } from '../lib/approvals.ts'
 import { appendStepLaunch, stepLaunches } from '../lib/step-launches.ts'
 import { hideEventTag } from '../../../../extensions/work-board/hooks/event-tags.js'
 import { checkCommand } from '../core/step-check.ts'
-import { endCountsAsReport, boardWorkerRows } from '../core/board-workers.ts'
+import { endCountsAsReport, boardWorkerRows, foldLostCommands } from '../core/board-workers.ts'
 import { readonlyTools } from '../lib/step-checks.ts'
 
 const USAGE = `사용법:
@@ -99,8 +99,7 @@ function ignoreLink(repo: string, id: string, pr: string): number {
   return 0
 }
 
-// 끊김 줄 하나를 끝남으로 접는다. 보드 명령의 worker-end 는 작업 중 줄만 끝내므로 worker-add 로 줄을 다시 연 뒤 끝낸다(board-sync.ts 의 끊김 줄 정리와 같은 순서).
-// worker-add 가 대표 칸을 이 줄의 워크트리로 바꾸므로, 대표가 비었거나 이 줄이었을 때만 끝내며 비운다
+// 끊김 줄 하나를 끝남으로 접는다. 보드 명령 순서는 board-sync.ts 의 끊김 줄 정리와 같은 foldLostCommands 다
 function dismissLost(file: string, id: string, target: string): number {
   const refuse = (reason: string): number => { console.log(`BOARD-DISMISS-REFUSED ${id}: ${reason}`); return 1 }
   let items: Record<string, unknown>[]
@@ -117,11 +116,7 @@ function dismissLost(file: string, id: string, target: string): number {
   if (!row.dispatch) return refuse(`${row.worktree} 줄에 dispatch 가 없어 배정 시각을 지키며 접을 수 없다`)
   if (endCountsAsReport(item, row)) return refuse('접으면 보고나 리뷰 완료로 세어지는 줄이다(보고 받기 단계, 기능 단계 보고, 리뷰나 검증 줄). 단계나 항목을 먼저 고친다')
   const bin = process.env.BOARD_BIN || BOARD_BIN
-  const commands = [
-    ['worker-add', id, row.role, '--worktree', row.worktree, '--dispatch', row.dispatch],
-    ['worker-end', id, 'done', '--dispatch', row.dispatch, ...(!item.worktree || item.worktree === row.worktree ? ['--clear'] : [])],
-  ]
-  for (const command of commands) {
+  for (const command of foldLostCommands(id, item, { ...row, dispatch: row.dispatch })) {
     const result = run(scriptCommand(bin, [...command, '--file', file]), { timeoutMs: NO_LIMIT_MS })
     if (result.code !== 0) {
       process.stderr.write(result.stderr)

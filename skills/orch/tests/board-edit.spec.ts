@@ -388,6 +388,19 @@ test('orch board worker-dismiss 는 끊김 줄만 끝남으로 접고, 끊김이
   for (const args of [['worker-dismiss', 'x'], ['worker-dismiss', 'x', 'd-lost', 'extra'], ['worker-dismiss', 'x', 'd-lost', '--json']]) refused(args, /사용법/, 2)
 })
 
+test('orch board worker-dismiss 는 작업 중 줄이 없어도 항목의 대표 워크트리와 브랜치를 옛 줄로 바꾸지 않는다', () => {
+  save([item({ worktree: 'current', branch: 'feat/current', workers: [
+    { role: 'impl', dispatch: 'd-old', worktree: 'old', branch: 'feat/old', pr: null, status: 'lost', at: '2026-11-23T10:00:00+09:00', endedAt: '2026-11-23T11:00:00+09:00' },
+    { role: 'impl', dispatch: 'd-current', worktree: 'current', branch: 'feat/current', pr: null, status: 'done', at: '2026-12-01T10:00:00+09:00', endedAt: '2026-12-01T11:00:00+09:00' },
+  ] })])
+  ok(['worker-dismiss', 'x', 'd-old'], 'BOARD-DISMISS x old d-old')
+  const saved = JSON.parse(readFileSync(file, 'utf8')).items[0]
+  assert.equal(saved.worktree, 'current')
+  assert.equal(saved.branch, 'feat/current')
+  assert.equal(saved.workers[0].status, 'done')
+  assert.equal(saved.workers[0].at, '2026-11-23T10:00:00+09:00')
+})
+
 test('orch board check 는 배포 뒤 확인을 붙이고 show 와 list --full 에 보이며, 루프가 돌리지 않을 명령은 경고하고 저장한다', () => {
   mkdirSync(join(repo, '.orch'), { recursive: true })
   writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ worker: { readonly_tools: ['curl'] } }))

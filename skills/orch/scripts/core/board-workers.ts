@@ -145,6 +145,19 @@ export function endCountsAsReport(item: Record<string, unknown>, row: WorkerRow)
   return awaitsWorkerReport(item) || row['feature-report'] === 'pending' || row.role === 'review' || row.role === 'verify'
 }
 
+// 끊김 줄 하나를 끝남(done)으로 접는 보드 명령. 보드 명령의 worker-end 는 작업 중 줄만 끝내므로 worker-add 로 같은 dispatch 를 다시 연 뒤 끝낸다
+// (같은 dispatch 라 줄의 at 은 그대로다). worker-add 는 항목의 대표 칸(worktree, branch)을 이 줄로 덮으므로,
+// 대표가 비었거나 이 줄이었으면 끝내며 비우고(--clear), 다른 워크트리였으면 원래 대표 칸으로 되돌린다
+export function foldLostCommands(id: string, item: Record<string, unknown>, row: WorkerRow & { dispatch: string }): string[][] {
+  const representative = typeof item.worktree === 'string' ? item.worktree : ''
+  const own = !representative || representative === row.worktree
+  return [
+    ['worker-add', id, row.role, '--worktree', row.worktree, '--dispatch', row.dispatch],
+    ['worker-end', id, 'done', '--dispatch', row.dispatch, ...(own ? ['--clear'] : [])],
+    ...(own ? [] : [['set', id, '--worktree', representative, '--branch', typeof item.branch === 'string' ? item.branch : '']]),
+  ]
+}
+
 // 워크트리가 없어진 끊김 줄에 다시 띄울 일이 남았는지. 줄의 브랜치나 PR 번호로 열린 PR 이 있으면 남은 것으로 본다
 export function hasOpenPr(row: WorkerRow, open: { number: number; headRefName: string }[]): boolean {
   return open.some((pr) => (Boolean(row.branch) && pr.headRefName === row.branch) || (typeof row.pr === 'number' && pr.number === row.pr))

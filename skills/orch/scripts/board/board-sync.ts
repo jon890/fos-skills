@@ -1,6 +1,6 @@
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { loopCaller } from '../lib/main-guard-context.ts'
-import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, supersededOnWorktree, type Revival } from '../core/board-workers.ts'
+import { endCountsAsReport, boardWorkerRows, foldLostCommands, hasOpenPr, rowsReviewPr, supersededOnWorktree, type Revival } from '../core/board-workers.ts'
 // --worker-ends 는 루프 내부용이다. 끝난 worker 의 dispatch 와 done|lost 객체를 받아 작업 중 줄을 끝낸다.
 // --worker-steps 도 루프 내부용이다. 성공한 worker_done 의 dispatch 와 { steps: 끝낸 단계 번호 목록|null, noPr: PR 없는 지시서인지 } 객체를 받는다.
 //     그 dispatch 의 구현·후속 줄이 있는 항목에서 적힌 번호의 단계를 끝낸다. 사건 단계(stages 와 줄 stages 의 번호, 줄 앞 [merge] 표시, 줄 끝 (#N merge) 꼬리표)는 사건이 끝내므로 건드리지 않는다.
@@ -511,10 +511,10 @@ export function main(argv: string[]): number {
       if (revival === 'superseded' && endCountsAsReport(item, row)) continue
       if (revival === 'working' && item.status === 'done') continue
       if (revival === 'working' && gone(row.worktree)) continue
-      cmds.push(['worker-add', id, row.role, '--worktree', row.worktree, '--dispatch', row.dispatch!])
-      // worker-add 가 대표 칸을 이 줄의 워크트리로 되돌려 놓는다. 대표가 원래 비었거나 이 줄이었을 때만 끝낸 뒤 비운다
       const ended = revival !== 'working'
-      if (ended) cmds.push(['worker-end', id, 'done', '--dispatch', row.dispatch!, ...(!item.worktree || item.worktree === row.worktree ? ['--clear'] : [])])
+      // 끝남으로 고치는 줄은 대표 칸을 지키며 접는다(foldLostCommands). 작업 중으로 되살리는 줄은 worker-add 가 대표 칸을 이 줄로 옮긴다
+      if (ended) cmds.push(...foldLostCommands(id, item, row as WorkerRow & { dispatch: string }))
+      else cmds.push(['worker-add', id, row.role, '--worktree', row.worktree, '--dispatch', row.dispatch!])
       row.status = ended ? 'done' : 'working'
       row.endedAt = ended ? new Date().toISOString() : null
     }
@@ -530,8 +530,7 @@ export function main(argv: string[]): number {
         const known = allOpenPrs()
         if (known === null || hasOpenPr(row, known)) continue
       }
-      cmds.push(['worker-add', id, row.role, '--worktree', row.worktree, '--dispatch', row.dispatch!])
-      cmds.push(['worker-end', id, 'done', '--dispatch', row.dispatch!, ...(!item.worktree || item.worktree === row.worktree ? ['--clear'] : [])])
+      cmds.push(...foldLostCommands(id, item, row as WorkerRow & { dispatch: string }))
       row.status = 'done'
       row.endedAt = new Date().toISOString()
     }
