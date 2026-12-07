@@ -179,7 +179,8 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { artifactBoardId, readBoard, registerBoard } from '../lib/board.ts'
+import { artifactBoardId, boardQuery, readBoard, registerBoard } from '../lib/board.ts'
+import { findBoardItem } from '../core/board-find.ts'
 import { boardPath } from '../lib/board-file.ts'
 import { startCheck, syncClaim } from '../lib/claims.ts'
 import { featureStageText } from '../core/feature-stages.ts'
@@ -1302,7 +1303,16 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   let replayed = false
   if (local) {
     // 분배(lib/distribute.ts)가 기다리는 기능을 알아보게 보드 항목과 첫 기능 단계를 함께 적는다. 읽지 못하면 적지 않는다(분배하지 않는다)
-    const waitItem = preparedIssue.item ?? boardIdOf(readFileSync(a.spec, 'utf8'))?.id
+    // 지시서에 항목 id 가 없으면 띄울 때의 보드 등록(registerBoard)과 같은 찾기로 기존 항목을 찾는다. 하나로 정해지지 않으면 적지 않는다
+    const waitItem = preparedIssue.item ?? boardIdOf(readFileSync(a.spec, 'utf8'))?.id ?? (() => {
+      try {
+        const text = readFileSync(a.spec, 'utf8')
+        const board = boardPath(retryRepo)
+        if (!existsSync(board)) return undefined
+        const found = findBoardItem(readBoard(board), boardQuery(retryRepo, text, a.worktree ? basename(a.worktree.replace(/^path:/, '')) : ''))
+        return 'item' in found && typeof found.item.id === 'string' ? found.item.id : undefined
+      } catch { return undefined }
+    })()
     const waitStage = (() => { try { return featureStagesOf(readFileSync(a.spec, 'utf8'))?.[0] } catch { return undefined } })()
     const capacity = await admitLaunch(retryRepo, {
       command: 'launch', spec: realPath(a.spec), args: argv, cwd: process.cwd(),

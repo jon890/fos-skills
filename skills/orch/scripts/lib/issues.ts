@@ -491,7 +491,14 @@ function distributionLocked(repo: string, itemId: string): Outcome {
   // 이미 이슈가 있으면 맡음, 보드 칸, 기록만 맞춘다
   const known = boardIssue ?? found?.issue ?? null
   if (known) {
-    if (!parseIssueUrl(known)) return fail(skipLine(itemId, `이슈 주소가 틀렸다: ${known}`))
+    const target = parseIssueUrl(known)
+    if (!target) return fail(skipLine(itemId, `이슈 주소가 틀렸다: ${known}`))
+    // 맡음 댓글과 담당자는 GitHub 에 쓰는 일이다. 다른 저장소의 이슈나 만들 수 없는 저장소의 이슈에는 쓰지 않는다(attachLocked 와 같은 확인)
+    const here = repoIdentity(featureRepo)
+    if (!here) return fail(skipLine(itemId, 'origin 이 GitHub 저장소가 아니다'))
+    if (target.repo.toLowerCase() !== here.toLowerCase()) return fail(skipLine(itemId, `이슈 저장소(${target.repo})가 기능 폴더 저장소(${here})와 다르다`))
+    const permitted = repoAllowed(ghRepoFacts(featureRepo, here), m.owner)
+    if (!permitted.ok) return fail(skipLine(itemId, permitted.reason))
     const rec: IssueRecord = { ...(found ?? freshRecord(itemId, folder ? { repo: repoKey(featureRepo), folder } : null)), issue: known }
     if (rec.state === 'creating' || rec.state === 'skipped') rec.state = 'prepared'
     return finish(ctx, rec, m, cfg, true)

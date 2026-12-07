@@ -554,6 +554,22 @@ describe('다시 띄우기의 갈래', () => {
     assert.ok(row.args.includes('--retry-of') || row.args.includes('--task'), '다시 띄우기는 분배가 새 띄우기로 보지 않는 인자를 갖는다')
   })
 
+  test('지시서에 항목 id 가 없어도 브랜치가 같은 기존 보드 항목을 대기 항목에 적는다', () => {
+    writeSpec('claude', 'claude-opus-5-5', 'medium')
+    const configFile = join(repo, '.orch', 'config.json')
+    const config = existsSync(configFile) ? JSON.parse(readFileSync(configFile, 'utf8')) : {}
+    const board = join(tmp, 'board.json')
+    mkdirSync(join(repo, '.orch'), { recursive: true })
+    writeFileSync(configFile, JSON.stringify({ ...config, finish: { ...(config.finish ?? {}), board } }))
+    writeFileSync(board, JSON.stringify({ items: [{ id: 'feat-b', title: '기능 B', status: 'wait', branch: 'feat/a' }] }))
+    env.ORCH_CAPACITY_FORCE = 'cpu'
+    const waiting = relaunch()
+    assert.equal(waiting.code, 0, waiting.out)
+    assert.match(waiting.stdout, /^LAUNCH-QUEUED /m)
+    const [row] = JSON.parse(readFileSync(join(repo, '.orch', 'queue', 'launch-wait.json'), 'utf8'))
+    assert.equal(row.item, 'feat-b')
+  })
+
   test('자식이 첫 화면의 사람 대기로 끝나면 띄운 것으로 보고 표시를 지운다', () => {
     writeSpec('claude', 'claude-opus-5-5', 'medium')
     const r = relaunchFake('LAUNCH-WAITING-PERSON ctx_new term_new /wt agent-trust-workspace', 1)
