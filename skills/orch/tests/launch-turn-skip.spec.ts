@@ -6,9 +6,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { admitLaunch, editLaunchWaits, launchWaits, nextLaunchWait, WAIT_NOTICE_MS, type LaunchRequest, type LaunchWait } from '../scripts/lib/launch-queue.ts'
-import { earlierWaiter, publishWaiting, TURN_IDLE_MS, type Waiting } from '../scripts/lib/launch-turn.ts'
+import { earlierWaiter, publishWaiting, TURN_BUSY_MS, TURN_IDLE_MS, type Waiting } from '../scripts/lib/launch-turn.ts'
 import { reserveWorker } from '../scripts/lib/machine-capacity.ts'
 import { identity } from '../scripts/lib/process.ts'
+import { acquireQueueLock, releaseQueueLock } from '../scripts/lib/queue-lock.ts'
 import { retryLaunchWaits } from '../scripts/loop/steps/launch-queue.ts'
 
 let root: string
@@ -75,6 +76,143 @@ test('양보 이유에 막는 요청의 저장소, id, 마지막 이유를 적�
   assert.match(result.reason, /\/repo\/a/)
   assert.match(result.reason, / a1\(/)
   assert.match(result.reason, /마지막 이유: 맥 전체 worker 상한 3\/3/)
+})
+
+test('다른 실행이 맥 잠금을 쥐었어도 뒤 요청은 먼저 양보하고 앞 요청은 같은 틱에 다시 시도한다', async (t) => {
+  t.mock.method(Date, 'now', () => now)
+  process.env.ORCH_CAPACITY_FORCE = 'cpu'
+  const first = request('first')
+  const queued = await admitLaunch(repo, first)
+  assert.ok('id' in queued)
+  const registeredAt = launchWaits(repo)[0].registeredAt
+  process.env.ORCH_CAPACITY_FORCE = 'open'
+
+  const lock = join(process.env.ORCH_MACHINE_DIR!, 'worker-launch', 'launch.lock')
+  const token = acquireQueueLock(lock)
+  assert.ok(token)
+  try {
+    const later = await reserveWorker({
+      workers: async () => assert.fail('뒤 요청은 Orca 목록을 읽으면 안 된다'),
+      turn: { repo: '/repo/later', registeredAt: registeredAt + 1 },
+    })
+    assert.ok('reason' in later)
+    assert.equal(later.cause, 'turn')
+
+    let calls = 0
+    const sleeps: number[] = []
+    await retryLaunchWaits(repo, 'run_a', {
+      // 실제 잠금 경쟁으로 재등록한 뒤에만 잠금을 풀어 다음 재시도가 통과하게 한다.
+      sleep: async (ms) => {
+        sleeps.push(ms)
+        assert.equal(launchWaits(repo)[0].lastTry?.cause, 'busy')
+        releaseQueueLock(lock, token)
+        now += ms
+      },
+      notify: () => ({ ok: true, id: 'sent' }),
+      replay: async (row) => {
+        calls++
+        process.env.ORCH_LAUNCH_WAIT_ID = row.id
+        const result = await admitLaunch(repo, first, (deps) => reserveWorker({ ...deps, workers: async () => [] }))
+        if ('id' in result) return { code: 0, stdout: `LAUNCH-QUEUED ${result.id} ${result.reason}`, stderr: '', timedOut: false }
+        result.lease?.finish()
+        // 자식 프로세스는 결과를 반환할 때 이미 끝난 상태다.
+        await editLaunchWaits(repo, (rows) => { rows[0].claimedIdentity = '끝난 재시도' })
+        return { code: 0, stdout: 'LAUNCHED ctx_first /worktree', stderr: '', timedOut: false }
+      },
+    })
+    assert.equal(calls, 2)
+    assert.deepEqual(sleeps, [2000])
+    assert.deepEqual(launchWaits(repo), [])
+  } finally {
+    releaseQueueLock(lock, token)
+  }
+})
+
+test('Orca 목록을 읽는 사이 앞 요청이 등록부에 보이면 자리를 예약하기 전에 양보한다', async () => {
+  const result = await reserveWorker({
+    now: () => now,
+    turn: { repo: '/repo/b', registeredAt: now },
+    workers: async () => {
+      publishWaiting('/repo/a', { id: 'a1', registeredAt: now - 1000 }, now)
+      return []
+    },
+  })
+  assert.ok('reason' in result)
+  assert.equal(result.cause, 'turn')
+})
+
+test('같은 앞 요청이 맥 잠금을 계속 못 얻으면 다른 저장소가 시도하고, 맥이 닫히면 앞 차례를 지킨다', async (t) => {
+  t.mock.method(Date, 'now', () => now)
+  process.env.ORCH_CAPACITY_FORCE = 'cpu'
+  const first = request('first')
+  const queued = await admitLaunch(repo, first)
+  assert.ok('id' in queued)
+  const later = { repo: '/repo/later', registeredAt: now + 1 }
+  process.env.ORCH_CAPACITY_FORCE = 'open'
+  const lock = join(process.env.ORCH_MACHINE_DIR!, 'worker-launch', 'launch.lock')
+  const token = acquireQueueLock(lock)
+  assert.ok(token)
+  const retry = async () => {
+    process.env.ORCH_LAUNCH_WAIT_ID = queued.id
+    const result = await admitLaunch(repo, first, (deps) => reserveWorker({ ...deps, workers: async () => [] }))
+    assert.ok('id' in result)
+    return launchWaits(repo)[0].lastTry
+  }
+  const started = now
+  try {
+    assert.equal((await retry())?.busySince, started)
+    now += TURN_BUSY_MS - 1
+    assert.equal((await retry())?.busySince, started)
+    assert.equal(earlierWaiter(later, now)?.id, queued.id)
+    now++
+    assert.equal(earlierWaiter(later, now), null)
+  } finally {
+    releaseQueueLock(lock, token)
+  }
+  const allowed = await reserveWorker({ turn: later, workers: async () => [] })
+  assert.ok('lease' in allowed && allowed.lease)
+  allowed.lease.finish()
+
+  process.env.ORCH_CAPACITY_FORCE = 'cpu'
+  await retryLaunchWaits(repo, 'run_a', {
+    replay: async () => assert.fail('맥이 닫혔으면 띄우기를 시도하지 않는다'),
+    sleep: async () => assert.fail('맥이 닫혔으면 같은 틱에 다시 시도하지 않는다'),
+  })
+  assert.equal(launchWaits(repo)[0].lastTry?.busySince, undefined)
+  assert.equal(earlierWaiter(later, now)?.cause, 'closed')
+})
+
+test('증원 간격으로 대기하면 다음 틱 전에 남은 시간만 기다렸다가 시도한다', async (t) => {
+  t.mock.method(Date, 'now', () => now)
+  writeFileSync(process.env.ORCH_MACHINE_CONFIG!, JSON.stringify({ capacity: { grow_interval_sec: 10 } }))
+  const growth = await reserveWorker({ workers: async () => [] })
+  assert.ok('lease' in growth && growth.lease)
+  try {
+    now += 3000
+    const second = request('second')
+    const queued = await admitLaunch(repo, second, (deps) => reserveWorker({ ...deps, workers: async () => [] }))
+    assert.ok('id' in queued)
+    const sleeps: number[] = []
+    let attempts = 0
+    await retryLaunchWaits(repo, 'run_a', {
+      sleep: async (ms) => { sleeps.push(ms); now += ms },
+      notify: () => ({ ok: true, id: 'sent' }),
+      replay: async (row) => {
+        attempts++
+        process.env.ORCH_LAUNCH_WAIT_ID = row.id
+        const result = await admitLaunch(repo, second, (deps) => reserveWorker({ ...deps, workers: async () => [] }))
+        if ('id' in result) return { code: 0, stdout: `LAUNCH-QUEUED ${result.id} ${result.reason}`, stderr: '', timedOut: false }
+        result.lease?.finish()
+        await editLaunchWaits(repo, (rows) => { rows[0].claimedIdentity = '끝난 재시도' })
+        return { code: 0, stdout: 'LAUNCHED ctx_second /worktree', stderr: '', timedOut: false }
+      },
+    })
+    assert.equal(attempts, 2)
+    assert.deepEqual(sleeps, [7000])
+    assert.deepEqual(launchWaits(repo), [])
+  } finally {
+    growth.lease.finish()
+  }
 })
 
 test('준비 중인 증원은 증원 간격 동안만 다음 증원을 막는다', async () => {

@@ -2,12 +2,14 @@
 //
 // 한 틱에 여러 건  맥이 열려 있는 동안 맨 앞부터 차례로 띄운다(받은 요청 99). 한 건이 자리를 받으면(선점되거나 끝나면) 증원 간격
 //                  (머신 설정 capacity.grow_interval_sec)을 기다린 뒤 맥 상태를 다시 보고 다음 건을 띄운다. 맥이 닫히거나, 다시 대기로 끝나거나
-//                  (상한, 증원 간격, 다른 저장소의 차례), BATCH_MS 가 지나면 새로 띄우기를 멈춘다. 띄운 실행은 모두 끝날 때까지 기다려 결과를 알린다.
+//                  BATCH_MS 가 지나면 새로 띄우기를 멈춘다. 잠금 경쟁과 증원 간격은 기한 안에서 남은 시간을 기다렸다가 다시 시도한다.
+//                  띄운 실행은 모두 끝날 때까지 기다려 결과를 알린다.
 // 시도 기록        맥이 닫혀 시도하지 못해도 맨 앞 항목의 lastTry 를 고쳐 맥 공용 차례 등록부(lib/launch-turn.ts)에 이 저장소가 차례를 기다림을 알린다.
 // 30분 알림        LAUNCH-WAIT-LONG 둘째 줄에 막는 것(이 저장소의 앞 요청이나 마지막으로 뜨지 못한 이유)을 적는다.
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { editLaunchWaits, launchClaimActive, launchWaits, nextLaunchWait, publishLaunchTurn, REPLAY_ID, WAIT_NOTICE_MS, type LaunchWait } from '../../lib/launch-queue.ts'
+import { TURN_BUSY_MS } from '../../lib/launch-turn.ts'
 import { describe, observe } from '../../lib/machine-capacity.ts'
 import { growIntervalSec } from '../../lib/machine-config.ts'
 import { pathOf } from '../../lib/paths.ts'
@@ -60,14 +62,15 @@ export async function retryLaunchWaits(
   run: string,
   deps: { replay?: typeof replay; observe?: typeof observe; notify?: typeof notifyRun; now?: () => number; sleep?: (ms: number) => Promise<void> } = {},
 ): Promise<void> {
+  const clock = deps.now ?? Date.now
   const waits = launchWaits(repo)
   // 틱마다 등록부의 시각을 갱신해 이 루프가 살아 있음을 알린다. 비었으면 지운다
-  publishLaunchTurn(repo, waits, (deps.now ?? Date.now)())
+  publishLaunchTurn(repo, waits, clock())
   if (waits.length === 0) return
   const lock = join(pathOf('queue', repo), 'launch-wait-replay.lock')
   const held = acquireQueueLock(lock)
   if (!held) return
-  const now = (deps.now ?? Date.now)()
+  const now = clock()
   const sleep = deps.sleep ?? pause
   const failures: string[] = []
   const notify = (kind: string, content: string): boolean => {
@@ -129,7 +132,7 @@ export async function retryLaunchWaits(
   const retry = async () => {
     // 이번 틱에 띄워 결과를 기다리는 실행. 항목 id 로 찾는다
     const running = new Map<string, Promise<Attempt>>()
-    const started = (deps.now ?? Date.now)()
+    const deadline = clock() + BATCH_MS
     try {
       // 앞 건이 자리를 썼으면 다음 건 전에 증원 간격을 기다린다. 실패는 자리를 쓰지 않아 바로 다음 건을 본다
       let pace = false
@@ -150,7 +153,7 @@ export async function retryLaunchWaits(
         }
         const next = nextLaunchWait(rows)
         if (!next) return
-        if (!first && (deps.now ?? Date.now)() - started >= BATCH_MS) return
+        if (!first && clock() >= deadline) return
         if (pace) {
           await sleep(growIntervalSec() * 1000)
           pace = false
@@ -159,11 +162,17 @@ export async function retryLaunchWaits(
         const observed = await (deps.observe ?? observe)()
         if (!observed.open) {
           // 시도하지 못했어도 이 저장소가 차례를 기다리고 있음을 등록부에 남긴다
-          await update(next.id, (entry) => { entry.lastTry = { at: (deps.now ?? Date.now)(), reason: describe(observed), cause: 'closed' } })
+          await update(next.id, (entry) => { entry.lastTry = { at: clock(), reason: describe(observed), cause: 'closed' } })
           return
         }
         const attempt = await launch(next, running)
-        if (attempt === 'queued') return
+        if (attempt === 'queued') {
+          const lastTry = launchWaits(repo).find((row) => row.id === next.id)?.lastTry
+          if (!lastTry || lastTry.retryAt === undefined || lastTry.retryAt >= deadline) return
+          if (lastTry.busySince !== undefined && lastTry.retryAt >= lastTry.busySince + TURN_BUSY_MS) return
+          await sleep(Math.max(0, lastTry.retryAt - clock()))
+          continue
+        }
         pace = attempt === 'started'
       }
     } finally {
