@@ -295,7 +295,7 @@ loop.json 의 restart_notices 는 보내지 못한 재시작 알림을 Run 에�
 | `capacity.open_cpu` | 0 이상 100 이하의 수 | 30 | 닫힌 맥이 열리는 CPU 여유 비율(%). 환경 변수 `ORCH_CAPACITY_OPEN_CPU`, 이 키, 기본값 순서로 읽는다. 최근 1분 동안 노는 CPU 가 이 값 이상이어야 검사 대기열과 worker 띄우기가 열린다 |
 | `capacity.close_cpu` | 0 이상 100 이하의 수 | 15 | 열린 맥이 닫히는 CPU 여유 비율(%). 환경 변수 `ORCH_CAPACITY_CLOSE_CPU`, 이 키, 기본값 순서로 읽는다. 열림 기준(`capacity.open_cpu`)보다 작아야 한다. 같거나 크면 `orch config set` 이 거절하고, 파일을 직접 고쳐 그렇게 되면 읽는 쪽이 한 번 알리고 두 기준 모두 기본값을 쓴다. `orch doctor` 는 `INVALID-CONFIG <파일 경로> <이유>` 로 알린다. 한쪽만 적으면 다른 쪽은 기본값으로 비교한다 |
 | `capacity.grow_interval_sec` | 양의 안전한 정수 | 120 | 맥 전체 worker 수를 늘리는 띄우기 하나 뒤 다음 증원까지 기다리는 초. worker 띄우기가 읽는다. 검사 대기열의 증원 간격은 이 키와 관계없이 2분이다 |
-| `distribute.instances` | `[{"id", "max", "unattended"}]` | 없음(분배하지 않음) | 기다리는 기능을 넘길 인스턴스. 적은 순서가 우선순위다. `id` 는 머신 정책의 `peers[].id`, `max` 는 그 인스턴스로 넘겨 두고 끝나지 않은 기능 수의 상한(양의 안전한 정수, 기본 2), `unattended` 는 사람이 없는 인스턴스인지(기본 false)다. 사람이 없는 인스턴스에는 확인한 스펙과 기술 설계가 기준 브랜치에 있고 다음 단계가 구현이나 검증인 기능만 넘긴다. `orch config set distribute.instances '<JSON>' --json --machine` 으로 적는다 |
+| `distribute.instances` | `[{"id", "max", "unattended"}]` | 없음(넘기지 않고 받기만 함) | 기다리는 기능을 넘길 인스턴스. 적은 순서가 우선순위다. `id` 는 머신 정책의 `peers[].id`, `max` 는 그 인스턴스로 넘겨 두고 끝나지 않은 기능 수의 상한(양의 안전한 정수, 기본 2), `unattended` 는 사람이 없는 인스턴스인지(기본 false)다. 사람이 없는 인스턴스에는 확인한 스펙과 기술 설계가 기준 브랜치에 있고 다음 단계가 구현이나 검증인 기능만 넘긴다. `orch config set distribute.instances '<JSON>' --json --machine` 으로 적는다 |
 | `distribute.wait_min` | 양의 안전한 정수 | 10 | 대기 목록에 등록한 때부터 넘기기까지 기다리는 분 |
 
 두 맥 머신 정책의 키:

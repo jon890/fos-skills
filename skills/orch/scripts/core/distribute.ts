@@ -57,7 +57,7 @@ export function machineDistributeProblems(body: unknown): string[] {
   return found
 }
 
-// 검사를 지난 머신 설정 distribute 절을 읽는다. 절이 없으면 인스턴스가 없다(분배 꺼짐)
+// 검사를 지난 머신 설정 distribute 절을 읽는다. 절이 없으면 인스턴스가 없다. 그 머신은 넘기지 않고 받기만 한다
 export function machineDistribute(body: unknown): MachineDistribute {
   const section = isObject(body) ? body : {}
   const rows = Array.isArray(section.instances) ? section.instances as Array<Record<string, unknown>> : []
@@ -163,15 +163,10 @@ export function eligibility(waiting: Waiting, facts: Facts): Refusal | null {
   return null
 }
 
-// 사람 없는 인스턴스가 받을 수 있는 기능인지(스펙 REQ18). 첫 미완료 단계가 구현이나 검증이고, 기준 브랜치에 확인한 스펙과 기술 설계가 있어야 한다
+// 사람 없는 인스턴스가 받을 수 있는 기능인지(스펙 REQ18). 스펙 확인 여부는 부르는 쪽이 지시서 검사와 같은 판정(lib/spec-confirm.ts)으로 정한다. 첫 미완료 단계가 구현이나 검증이고, 기준 브랜치에 확인한 스펙과 기술 설계가 있어야 한다
 export function decided(input: { stage: string | null; specConfirmed: boolean; hasDesign: boolean }): boolean {
   const stage = (input.stage ?? '').trim().split(/\s+/)[0]
   return (stage === 'implementation' || stage === 'verify') && input.specConfirmed && input.hasDesign
-}
-
-// 스펙에 사용자 확인 줄(`확인: <날짜>`)이 있는지
-export function specConfirmed(spec: string): boolean {
-  return /^확인:\s*\S/m.test(spec)
 }
 
 // 스펙 안에 기술 설계 절이 있는지(같은 폴더의 design.md 가 없을 때 본다)

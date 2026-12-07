@@ -453,6 +453,19 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     assert.equal(box(w).filter((m) => m.to === A.environment && m.subject.startsWith('[orch 인계] ')).length, 0)
   })
 
+  test('넘길 인스턴스를 적지 않은 받기 전용 인스턴스도 받은 기능을 보드에 올리고, 자기 대기 기능은 넘기지 않는다', () => {
+    const w = world()
+    writeFileSync(join(w.b.repo, '.orch', 'config.json'), JSON.stringify({ distribute: { enabled: true } }))
+    writeFileSync(w.b.machineConfig, JSON.stringify({}))
+    enqueue(w.a, 'w1', 'feat-a')
+    tick(w.a, 10)
+    const received = tick(w.b, 11)
+    assert.deepEqual(kinds(received), ['HANDOFF-RECEIVED'])
+    assert.equal(items(w.b)[0].id, 'issue-7')
+    enqueue(w.b, 'b1', 'issue-7', 12)
+    assert.deepEqual(tick(w.b, 40).notices, [])
+  })
+
   test('되돌아온 기능은 되돌아온 뒤 새로 등록한 띄우기부터 다시 넘긴다', () => {
     const w = world()
     enqueue(w.a, 'w1', 'feat-a')
@@ -496,6 +509,11 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     const undecided = tick(w.a, 10)
     assert.deepEqual(kinds(undecided), ['DISTRIBUTE-HELD'])
     assert.match(undecided.notices[0].text, /^feat-a needs-decision /)
+    // 날짜 없는 확인 줄과 설계만 있으면 확인한 스펙이 아니다
+    commit({ 'spec.md': '# 기능 A\n\n확인:\n\n## 목표\n\n목표 첫 문장이다. 둘째 문장이다.\n', 'design.md': '# 기술 설계\n' }, 'empty confirm')
+    assert.deepEqual(tick(w.a, 10.5).notices, [], '이유가 같으면 다시 알리지 않는다')
+    assert.equal(box(w).length, 0)
+    gitA(w, w.a.repo, 'rm', '-q', join(FOLDER, 'design.md'))
     // 확인한 스펙만 있고 기술 설계가 없다
     commit({ 'spec.md': '# 기능 A\n\n확인: 2026-12-07\n\n## 목표\n\n목표 첫 문장이다. 둘째 문장이다.\n' }, 'confirm')
     assert.deepEqual(tick(w.a, 11).notices, [], '이유가 같으면 다시 알리지 않는다')

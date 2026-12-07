@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
   candidates, decided, DEFAULT_INSTANCE_MAX, DEFAULT_WAIT_MIN, dueFeatures, eligibility, hasDesignSection, machineDistribute, machineDistributeProblems, pickInstance, repoDistribute,
-  RETRY_MS, retryAction, specConfirmed, summaryHead, summaryText, type Facts, type Instance, type WaitRow, type Waiting,
+  RETRY_MS, retryAction, summaryHead, summaryText, type Facts, type Instance, type WaitRow, type Waiting,
 } from '../scripts/core/distribute.ts'
 
 const MIN = 60_000
@@ -147,10 +147,7 @@ describe('인스턴스 고르기', () => {
     assert.equal(decided({ stage: 'implementation 1/1', specConfirmed: true, hasDesign: false }), false)
   })
 
-  test('스펙의 확인 줄과 기술 설계 절을 읽는다', () => {
-    assert.equal(specConfirmed('# 제목\n\n확인: 2026-12-07 사용자\n'), true)
-    assert.equal(specConfirmed('# 제목\n\n확인:\n'), false)
-    assert.equal(specConfirmed('# 제목\n\n본문에 확인: 이라고 적었다\n'), false)
+  test('스펙 안의 기술 설계 절을 읽는다', () => {
     assert.equal(hasDesignSection('## 목표\n\n## 기술 설계\n\n내용\n'), true)
     assert.equal(hasDesignSection('## 목표\n\n### 기술 설계 메모\n'), false)
   })

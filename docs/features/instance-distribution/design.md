@@ -83,7 +83,7 @@ doctor 의 `REMOTE-READY` 목록은 기존 줄(접속, node, 의존성, 비밀�
 
 | 키 | 값 | 기본 |
 | --- | --- | --- |
-| `distribute.instances` | `[{ "id": "<peers[].id>", "max": 2, "unattended": false }]` 순서가 곧 우선순위다. `unattended` 는 REQ18 의 단계 조건에 쓴다 | 없음(분배 꺼짐) |
+| `distribute.instances` | `[{ "id": "<peers[].id>", "max": 2, "unattended": false }]` 순서가 곧 우선순위다. `unattended` 는 REQ18 의 단계 조건에 쓴다 | 없음. 이 머신은 넘기지 않고, 분배를 켠 저장소에서 받은 인계 처리만 한다 |
 | `distribute.wait_min` | 양의 정수(분) | 10 |
 
 `id` 는 머신 정책 `~/.config/orch/peer-boundary.json` 의 `peers[].id` 다. 정책에 없는 id 는 doctor 가 알리고 후보에서 뺀다.

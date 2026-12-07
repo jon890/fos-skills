@@ -21,7 +21,7 @@ import { join } from 'node:path'
 import { captured, handoffCommit, handoffEnv, Refused, sendHandoff, syncHandoffs, type Env } from '../board/board-handoff.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
 import {
-  candidates, decided, dueFeatures, eligibility, hasDesignSection, pickInstance, repoDistribute, retryAction, specConfirmed, summaryHead, summaryText,
+  candidates, decided, dueFeatures, eligibility, hasDesignSection, pickInstance, repoDistribute, retryAction, summaryHead, summaryText,
   type Facts, type Instance, type MachineDistribute, type Refusal, type Waiting,
 } from '../core/distribute.ts'
 import { specGoal } from '../core/issue-text.ts'
@@ -41,6 +41,7 @@ import { agentOf } from './multi-mac/orca-wrapper.ts'
 import { allowedPeers, judgeOrca, loadMachinePolicy, loadRepoConfig, orcaCall, repoConfigPath, repoIdentity, type RepoPeer } from './multi-mac-policy.ts'
 import { ensure, pathOf } from './paths.ts'
 import { acquireQueueLock, releaseQueueLock } from './queue-lock.ts'
+import { confirmProblem } from './spec-confirm.ts'
 import { defaultBranch } from './test-times.ts'
 
 export type Notice = { kind: string; text: string }
@@ -96,7 +97,6 @@ export function distributePlan(repo: string): Plan {
   } catch (e) {
     return { state: 'problem', text: `머신 설정의 distribute 절이 틀려 분배하지 않는다: ${oneLine(e)}` }
   }
-  if (machine.instances.length === 0) return { state: 'problem', text: '머신 설정 distribute.instances 가 비어 분배하지 않는다. orch config --machine 으로 넘길 인스턴스를 적는다' }
   const policy = loadMachinePolicy()
   if (!policy.ok) return { state: 'problem', text: `머신 정책을 읽지 못해 분배하지 않는다: ${policy.error}` }
   const config = loadRepoConfig(repoConfigPath(repo))
@@ -158,7 +158,7 @@ export function closeLedgerRows(now: number): number {
     if (list === null) continue
     if (!row.handoff) {
       const hasRecord = list.some((r) => r.role === 'send' && r.item === row.item && r.state !== 'done')
-      if (!hasRecord && now - Date.parse(row.recordedAt) >= RESERVE_STALE_MS) stale.push(row)
+      if (!hasRecord && now - Date.parse(row.recordedAt) >= RESERVE_STALE_MS) stale.push({ ...row })
       continue
     }
     const record = list.find((r) => r.id === row.handoff)
@@ -170,7 +170,8 @@ export function closeLedgerRows(now: number): number {
   if (stale.length > 0) {
     editLedger((ledger) => {
       for (const gone of stale) {
-        const at = ledger.rows.findIndex((r) => !r.endedAt && !r.handoff && r.repo === gone.repo && r.item === gone.item)
+        // 조회하는 사이 원래 저장소의 루프가 이 예약을 이어 쓰면 시각이 새로 적힌다. 모을 때 본 그 예약일 때만 지운다
+        const at = ledger.rows.findIndex((r) => !r.endedAt && !r.handoff && r.repo === gone.repo && r.item === gone.item && r.recordedAt === gone.recordedAt)
         if (at >= 0) ledger.rows.splice(at, 1)
       }
     })
@@ -332,7 +333,7 @@ async function handOver(env: Env, plan: Extract<Plan, { state: 'on' }>, waiting:
   // 기준 브랜치의 스펙은 요약의 목표 문장과, 사람 없는 인스턴스가 받을 수 있는지(REQ18)에 쓴다
   const spec = baseSpec(repo, item)
   const stage = waiting.rows.find((row) => row.stage)?.stage ?? null
-  const isDecided = plan.list.some((row) => row.unattended) && decided({ stage, specConfirmed: spec.text !== null && specConfirmed(spec.text), hasDesign: spec.hasDesign })
+  const isDecided = plan.list.some((row) => row.unattended) && decided({ stage, specConfirmed: spec.text !== null && confirmProblem(spec.text) === null, hasDesign: spec.hasDesign })
   const key = repoKey(repo)
   const picked = reserveInstance(plan.list, key, id, isDecided, now)
   if (!('instance' in picked)) return { sent: false, refusal: picked }
@@ -419,7 +420,8 @@ export async function distributeTick(repo: string, run: string, deps: Deps = {},
   await syncInbox(env, run, notices, log)
   await retrySends(env, now, notices, log)
   rebuildLedger(repo)
-  await distributeWaiting(env, plan, now, notices, log)
+  // 넘길 인스턴스를 적지 않은 머신은 받기만 한다. 받은 인계 처리와 장부 맞추기까지만 한다
+  if (plan.machine.instances.length > 0) await distributeWaiting(env, plan, now, notices, log)
   return notices
 }
 
