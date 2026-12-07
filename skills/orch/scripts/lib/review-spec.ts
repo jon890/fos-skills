@@ -12,9 +12,9 @@
 // 리뷰 범위: 「범위」 절의 `{{리뷰 범위}}` 다. 첫 리뷰는 PR 전체 diff 다. 같은 PR 을 다시 리뷰하는 지시서(파일 이름에 꼬리가 있다)는 기본으로
 //     앞 리뷰의 지적이 반영됐는지와 그 뒤 바뀐 줄만 본다. 회차마다 전체를 다시 보면 지적을 반영할 때마다 다른 줄에서 새 지적이 나와
 //     머지가 밀린다(PR 다섯 개, 사흘 지연). 전체 재리뷰는 코디네이터가 지시서의 그 줄을 바꿔 고를 때만 한다.
-// 리뷰 제공자: 구현 worker 가 claude 면 codex, codex 면 claude 다. 둘 밖의 제공자는 고르지 않는다(--impl-agent 로 알려 준다).
-//     모델과 effort 는 agent-selection.md 의 `review` 행(구현한 쪽과 다른 제공자의 모델, medium)을 따른다.
-//     review 행은 이 두 조합 가운데 하나인지 검사하고, 생성기는 다른 제공자를 고른 이유를 줄에 남긴다.
+// 리뷰 제공자: 구현 worker 가 claude 면 codex, codex 면 claude 다. grok 이면 review 행 후보 가운데 grok 이 아닌 첫 후보다.
+//     자동 생성은 grok 을 고르지 않는다(스펙 DECISION12, DECISION18). 그 밖의 제공자는 고르지 않는다(--impl-agent 로 알려 준다).
+//     모델과 effort 는 agent-selection.md 의 `review` 행에서 고른 후보의 값이고, 생성기는 고른 이유를 줄에 남긴다.
 // 구현 worker: 영구 이력(lib/launch-history.ts)에서 브랜치가 PR head 인 행 가운데 가장 늦은 것이다. 리뷰 브랜치(`review/pr-N`)는 뺀다.
 
 import { basename, join } from 'node:path'
@@ -40,21 +40,28 @@ export function implementerOf(history: LaunchHistory[], branch: string): { found
   return { found: known.at(-1) ?? null, agents: [...new Set(known.map((row) => row.agent))] }
 }
 
-// 구현 제공자와 다른 제공자의 리뷰 worker. 고를 수 없으면 null 이다.
-// 모델과 effort 는 모델 표(agent-selection.md)의 review 행에서 읽는다. 표가 새 세대로 바뀌면 리뷰 지시서도 따라간다. 표를 읽지 못하면 아래 기본값이다
+// 구현 제공자와 다른 제공자의 리뷰 worker. 고를 수 없으면 null 이다(머리 주석의 「리뷰 제공자」).
+// 모델과 effort 는 모델 표(agent-selection.md)의 review 행 후보에서 읽는다. 표가 새 세대로 바뀌면 리뷰 지시서도 따라간다. 표를 읽지 못하면 아래 기본값이다
+const NAMES: Record<string, string> = { claude: 'Claude', codex: 'Codex', grok: 'Grok' }
+const FALLBACK: Record<string, { model: string; effort: string }> = {
+  claude: { model: 'claude-sonnet-5-5', effort: 'high' }, codex: { model: 'gpt-6.2-sol', effort: 'medium' },
+}
 export function reviewerFor(agent: string, table: string | null = null): Reviewer | null {
-  const other = agent === 'claude' ? 'codex' : agent === 'codex' ? 'claude' : null
-  if (!other) return null
-  let row: { agent: string | null; model: string | null; effort: string | null } | undefined
+  if (!Object.hasOwn(NAMES, agent)) return null
+  let workers: { agent: string | null; model: string | null; effort: string | null }[] = []
   try {
-    row = modelPolicies(table ?? readSelectionTable()).get('review')?.workers.find(w => w.agent === other)
+    workers = modelPolicies(table ?? readSelectionTable()).get('review')?.workers ?? []
   } catch { /* 표를 읽지 못하면 기본값을 쓴다 */ }
-  const fallback = other === 'codex' ? { model: 'gpt-6.2-sol', effort: 'medium' } : { model: 'claude-sonnet-5-5', effort: 'medium' }
+  // 자동 생성은 Grok 을 고르지 않는다. Grok 이 만든 PR 은 행의 Grok 이 아닌 첫 후보다
+  const opposite = agent === 'claude' ? 'codex' : agent === 'codex' ? 'claude' : null
+  const row = workers.find(w => w.agent !== 'grok' && w.agent !== agent && (opposite === null || w.agent === opposite))
+  const other = row?.agent ?? opposite ?? 'claude'
+  const fallback = FALLBACK[other]
   const model = row?.model ?? fallback.model
   const effort = row?.effort ?? fallback.effort
-  const reason = other === 'codex'
-    ? '구현 worker 가 Claude 라 다른 제공자인 Codex 로 고른다. review 행은 구현한 쪽과 다른 제공자의 모델을 medium 으로 쓴다'
-    : '구현 worker 가 Codex 라 다른 제공자인 Claude 로 고른다. review 행은 구현한 쪽과 다른 제공자의 모델을 medium 으로 쓴다'
+  const reason = agent === 'grok'
+    ? `구현 worker 가 Grok 이라 review 행 후보 가운데 Grok 이 아닌 첫 후보인 ${NAMES[other]} 로 고른다`
+    : `구현 worker 가 ${NAMES[agent]} 라 다른 제공자인 ${NAMES[other]} 로 고른다. review 행의 ${NAMES[other]} 후보 ${model} effort ${effort} 를 쓴다`
   return { agent: other, model, effort, reason }
 }
 
