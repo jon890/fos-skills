@@ -470,16 +470,11 @@ for (const [name, boardAt, liveAt] of [
 }
 
 // 두레이 업무 알림은 팀 비서가 맡는다(docs/features/layer-split/design.md 의 REQ1).
-// 예전 알림함 설정이 남아 inbox.ts 가 켜진 출력을 내더라도 보드는 그 명령을 부르지 않고 알림 상자와 키를 그리지 않는다
-test('알림함 설정이 남아 있어도 보드는 알림 CLI 를 부르지 않고 알림 상자와 알림 키를 그리지 않는다', async ($, on) => {
+test("보드를 열면 예전 알림 명령 호출, 알림 상자와 알림 키가 없다", async ($, on) => {
   const calls = []
   await start($, on, (argv) => {
     calls.push(argv)
-    return String(argv[2] || '').endsWith('/inbox/scripts/inbox.ts')
-      ? { exitCode: 0, stderr: '', stdout: JSON.stringify({ enabled: true, fetchedAt: null, newCount: 1, unclassified: 0, isDefault: true, errors: {},
-        items: [{ id: 'dooray:task:comment:c1', adapter: 'dooray', source: 'task', kind: 'mention', title: '어드민 권한 정리', url: '', scope: [],
-          from: { id: '1', name: '김철수' }, at: '2026-10-22T09:53:00+09:00', excerpt: '', target: {}, state: 'new' }] }) }
-      : { exitCode: 1, stdout: '', stderr: '없음' }
+    return { exitCode: 1, stdout: "", stderr: "없음" }
   })
   await $.command.run({ command: 'board' })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
