@@ -2,6 +2,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.8.0 (2026-12-07)
+
+- 커밋 훅의 `--staged` 검사가 저장소의 `.claude/korean-check-exclude.txt` 에 적은 경로를 뺀다. 파일을 직접 넘기는 검사는 목록을 보지 않는다.
+
 ## 0.7.3 (2026-12-07)
 
 - README 의 훅 설정 안내와 kit 복사본의 머리 주석에서 개인 플러그인과 도구 이름을 뺀다.
