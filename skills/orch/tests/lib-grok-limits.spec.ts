@@ -76,6 +76,9 @@ test('REQ8: 공식 명령을 불러 성공 응답을 읽고, 실패 종료와 �
 test('REQ8: 실행 파일은 GROK_BIN, 없으면 Orca 가 설치한 가장 높은 버전의 grok 을 쓴다', t => {
   const dir = { path: tempDir('grok-bin-', t) }
   delete process.env.GROK_BIN
+  const savedPath = process.env.PATH
+  t.after(() => { process.env.PATH = savedPath })
+  process.env.PATH = ''
   assert.equal(grokBin(dir.path), 'grok')
   const runtimes = join(dir.path, 'Library', 'Application Support', 'orca', 'agent-runtimes', 'grok')
   for (const version of ['1.0.104', '2.0.6', '1.10.0']) {
@@ -83,6 +86,12 @@ test('REQ8: 실행 파일은 GROK_BIN, 없으면 Orca 가 설치한 가장 높�
     writeFileSync(join(runtimes, version, 'bin', 'grok'), '')
   }
   assert.equal(grokBin(dir.path), join(runtimes, '2.0.6', 'bin', 'grok'))
+  // PATH 에 grok 이 있으면 Orca 의 설치본보다 먼저 쓴다
+  const own = join(dir.path, 'own-bin')
+  mkdirSync(own)
+  fakeGrok(own, 'exit 0')
+  process.env.PATH = own
+  assert.equal(grokBin(dir.path), join(own, 'grok'))
   process.env.GROK_BIN = '/fixed/grok'
   assert.equal(grokBin(dir.path), '/fixed/grok')
 })

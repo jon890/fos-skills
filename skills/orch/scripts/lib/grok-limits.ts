@@ -2,10 +2,11 @@
 // 성공 응답의 꼴(Grok CLI 2.0.6 통합판 공개 실측): {"status":"ok","period":"weekly","usedPercent":26.11,"resetsAt":"2026-12-06T14:10:02Z",...}
 // Grok Build 1.0.104 는 같은 명령이 종료 코드 1 과 `Run /usage inside grok instead` 안내만 낸다(2026-12-07 실측). 이때는 한도 미확인이다.
 // 실행 파일: GROK_BIN(테스트와 고정용) → PATH 의 grok → Orca 가 설치한 agent-runtimes/grok 의 가장 높은 버전.
+// PATH 를 먼저 보는 것은 사용자가 따로 깐 통합판이 요금제 한도를 내고, Orca 의 옛 판은 내지 못할 수 있어서다.
 // 실패 이유에는 명령 출력 원문을 넣지 않는다(계정 정보가 섞일 수 있다).
-import { existsSync, readdirSync } from 'node:fs'
+import { accessSync, constants, existsSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { isObject } from '../core/json.ts'
 import type { LimitEvidence } from '../core/model-limits.ts'
 import { run } from './proc.ts'
@@ -25,10 +26,21 @@ function newerFirst(a: string, b: string): number {
   return 0
 }
 
-// Orca 가 grok 을 PATH 밖(agent-runtimes)에 두므로 그 자리도 본다. 찾지 못하면 PATH 의 이름 `grok` 을 쓴다(없으면 127 로 미확인)
+function onPath(name: string): string | null {
+  for (const dir of (process.env.PATH ?? '').split(delimiter)) {
+    if (!dir) continue
+    const file = join(dir, name)
+    try { accessSync(file, constants.X_OK); return file } catch { /* 다음 폴더 */ }
+  }
+  return null
+}
+
+// Orca 가 grok 을 PATH 밖(agent-runtimes)에 두므로 PATH 에 없으면 그 자리도 본다. 둘 다 없으면 이름 `grok` 을 쓴다(127 로 미확인)
 export function grokBin(home = homedir()): string {
   const fixed = process.env.GROK_BIN
   if (fixed !== undefined) return fixed
+  const found = onPath('grok')
+  if (found) return found
   const runtimes = join(home, 'Library', 'Application Support', 'orca', 'agent-runtimes', 'grok')
   try {
     for (const version of readdirSync(runtimes).sort(newerFirst)) {
