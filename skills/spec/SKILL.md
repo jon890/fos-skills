@@ -99,6 +99,7 @@ node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE" $ADR_AR
 ```
 
 스펙 경로와 결정 요약을 technical-design 이나 이 스킬을 부른 쪽에 넘긴다. 구현은 시작하지 않는다.
+결정을 다 닫은 스펙의 PR 은 사용자가 다시 읽고 승인하기를 기다리지 않고 머지한다. draft 로 붙잡지 않는다(사용자 결정 2026-11-26).
 
 ## 완료 기준
 
