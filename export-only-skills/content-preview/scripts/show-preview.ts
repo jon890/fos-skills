@@ -69,8 +69,8 @@ function logicalCwd(): string {
 }
 
 // 스킬 번들 위치에서 위로 올라가며 플러그인 래퍼와 스킬 안의 드라이버를 찾는다.
-// 스킬 번들도 이 저장소는 export-only-skills/content-preview/scripts, 팀 사본은 skills/content-preview/scripts 라
-// 거리가 한 단 다르다. 고정 상대경로로는 둘 다 맞출 수 없다 (실측).
+// 스킬 번들에서 래퍼나 browser 스킬까지의 거리는 저장소마다 스킬을 놓는 깊이에 따라 다르다.
+// 고정 상대경로로는 모든 배치를 맞출 수 없다 (실측).
 // 스킬 디렉터리가 심링크라 논리 경로로는 저장소 밖으로 나가므로 실체 경로를 잡는다.
 function findBundledDriver(): string | null {
   let dir = realpathSync(import.meta.dirname)

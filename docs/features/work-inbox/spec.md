@@ -104,7 +104,7 @@ Slack adapter 를 더하면 adapter 파일 하나와 등록 줄 하나, 필터 �
 
 | 파일 | 단위 | 내용 |
 | --- | --- | --- |
-| `${XDG_CONFIG_HOME:-~/.config}/fos-skills/inbox.json` | 사람 | 켤 adapter, [출처별 받기 주기](../../../skills/inbox/references/config.md), `days`(기본 7), `signature`, `defaultBoard`(주 checkout 경로), adapter 별 값(두레이 웹 주소 등). 없으면 기능이 꺼진다 |
+| `${XDG_CONFIG_HOME:-~/.config}/fos-skills/inbox.json` | 사람 | 켤 adapter, [출처별 받기 주기](config.md), `days`(기본 7), `signature`, `defaultBoard`(주 checkout 경로), adapter 별 값(두레이 웹 주소 등). 없으면 기능이 꺼진다 |
 | `${XDG_STATE_HOME:-~/.local/state}/fos-skills/inbox/` | 사람 | 받은 항목 캐시와 받은 시각, 넘김 기록, 이름 캐시, 필터를 가진 저장소 목록 |
 | `<orch 폴더>/config.json` 의 `inbox` 절 | 저장소 | adapter 별 키 아래 볼 범위. 두레이는 `projects`(id 나 코드)와 `channels`(id 나 이름), Slack 은 `channels` |
 

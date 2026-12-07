@@ -5,9 +5,10 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
+import { isExcluded, readExclusions } from '../scripts/exclude.ts'
 import { loadAdvice } from '../scripts/korean-style-check.ts'
 import { GIT_ENV, RULES, SCRIPTS_DIR, STYLE, cleanEnv, findingsByLine, git, initRepo, lineOf, run, sampleFile, tempDir, write } from './helpers.ts'
 
@@ -667,20 +668,11 @@ describe('링크로 부르기', () => {
 
 // 추적 문서에서 과거 이력과 저장소가 지정한 외부 사본만 제외한다.
 // .claude/korean-check-exclude.txt 는 저장소 기준 파일 경로나 / 로 끝나는 디렉터리를 받는다
+// 목록 해석은 scripts/exclude.ts 가 맡는다. 커밋 훅(check-diff.ts --staged)도 같은 함수를 쓴다
 function repositoryMarkdownFiles(root: string): string[] {
-  const config = join(root, '.claude', 'korean-check-exclude.txt')
-  const exclusions: string[] = []
-  if (existsSync(config)) {
-    readFileSync(config, 'utf8').split('\n').forEach((line, i) => {
-      const entry = line.trim()
-      if (!entry || entry.startsWith('#')) return
-      const parts = entry.replace(/\/+$/, '').split('/')
-      if (parts.some((part) => ['', '.', '..'].includes(part)) || /[*?[\]\\]/.test(entry)) throw new Error(`${config}:${i + 1}: 저장소 기준 파일이나 디렉터리 경로를 쓴다: ${entry}`)
-      exclusions.push(entry)
-    })
-  }
+  const exclusions = readExclusions(root)
   const tracked = git(root, 'ls-files', '-z', '--', '*.md').split('\0')
-  return tracked.filter((name) => name && name.split('/').at(-1) !== 'CHANGELOG.md' && !exclusions.some((entry) => (entry.endsWith('/') ? name.startsWith(entry) : name === entry)))
+  return tracked.filter((name) => name && name.split('/').at(-1) !== 'CHANGELOG.md' && !isExcluded(name, exclusions))
 }
 
 describe('저장소 제외 목록', () => {

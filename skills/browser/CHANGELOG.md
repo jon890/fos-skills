@@ -2,6 +2,11 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.5.7 (2026-12-07)
+
+- browser-driver README 의 테스트 실행 안내를 저장소 배치와 상관없는 문장으로 고친다.
+- 미리보기 설정 경로 테스트가 스킬을 한 폴더에 모은 배치에서도 content-preview 를 찾아 건너뛰지 않게 한다.
+
 ## 0.5.6 (2026-12-07)
 
 - README 의 스킬 선택 표와 pylike.ts 머리 주석에서 개인 스킬 이름을 뺀다.

@@ -387,9 +387,12 @@ describe('프로필 설정 안내', () => {
 })
 
 describe('미리보기의 설정 경로 조회', () => {
+  // content-preview 는 이 저장소에서는 다른 스킬 루트에, 팀 저장소처럼 스킬을 한 폴더에 모은 배치에서는 browser 의 형제에 놓인다.
+  // DRIVER_DIR 는 <스킬 루트>/browser/browser-driver 이므로 두 단 올라가면 스킬 루트다.
+  const SKILLS_ROOT = join(DRIVER_DIR, '..', '..')
   const CANDIDATES = [
-    join(DRIVER_DIR, '..', '..', '..', 'export-only-skills', 'content-preview', 'scripts', 'show-preview.ts'),
-    join(DRIVER_DIR, '..', '..', 'skills', 'content-preview', 'scripts', 'show-preview.ts'),
+    join(SKILLS_ROOT, 'content-preview', 'scripts', 'show-preview.ts'),
+    join(SKILLS_ROOT, '..', 'export-only-skills', 'content-preview', 'scripts', 'show-preview.ts'),
   ]
   const SHOW_PREVIEW = CANDIDATES.find((p) => existsSync(p))
 

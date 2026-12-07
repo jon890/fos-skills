@@ -33,7 +33,7 @@
 | `driver/backends/base.ts` | 백엔드 공통 계약 |
 | `driver/backends/ego.ts`, `orca.ts`, `agent_browser.ts`, `cmux.ts` | 백엔드 하나씩 |
 | `browser.config.example.json` | 설정 예시 |
-| `tests/` | `node:test` 함수 테스트와 대표 CLI 대조. 동기 가짜는 같은 본문을 함수로 평가하고 비동기 ego 스크립트는 실제 자식으로 실행한다. 가짜 백엔드와 임시 폴더만 쓰고 실제 브라우저를 열지 않는다. `fixtures/` 는 옛 구현이 낸 스크립트, 도움말, 진단 출력이다. 저장소 루트에서 `node scripts/run-tests.ts 'skills/browser/browser-driver/tests/*.spec.ts'` 로 돈다 |
+| `tests/` | `node:test` 함수 테스트와 대표 CLI 대조. 동기 가짜는 같은 본문을 함수로 평가하고 비동기 ego 스크립트는 실제 자식으로 실행한다. 가짜 백엔드와 임시 폴더만 쓰고 실제 브라우저를 열지 않는다. `fixtures/` 는 옛 구현이 낸 스크립트, 도움말, 진단 출력이다. Node 내장 `node:test` 만 쓰므로 스킬이 놓인 저장소의 테스트 실행 명령에 이 폴더의 `*.spec.ts` 를 넘겨 돌린다 |
 
 진입점만 실행 파일이다(`#!/usr/bin/env node`). 심링크로 불려도 Node 가 모듈 경로를 실체로 풀어 옆의 `driver` 폴더를 찾는다.
 드라이버는 browser 스킬과 함께 내보낸다. 폴더 밖을 import 하지 않는다.

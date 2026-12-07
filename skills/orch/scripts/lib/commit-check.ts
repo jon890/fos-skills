@@ -10,7 +10,8 @@
 //         package.json            {"type":"module"}. 검사기 사본(.ts)이 대상 저장소 package.json 의 type 을 따라가지 않게 한다.
 //                                 없으면 type 이 commonjs 인 저장소에서 검사기가 문법 오류로 죽는다
 //         <훅 이름>               HOOK_NAMES 마다 dispatch.mjs 를 가리키는 심볼릭 링크
-//         korean-check/scripts    같은 번들의 export-only-skills/korean-check/scripts 사본
+//         korean-check/scripts    같은 번들의 export-only-skills/korean-check/scripts 사본. --staged 는 대상 저장소 루트의
+//                                 .claude/korean-check-exclude.txt 에 적은 경로를 검사에서 뺀다(형식은 그 사본의 exclude.ts)
 //         korean-check/references 같은 번들의 references 사본. 폴더째 복사해 검사기가 읽는 파일이 늘어도 이 목록을 고치지 않는다
 //         private-words.ts        비공개 낱말 검사기(이 폴더의 lib/private-words.ts 사본). Node 내장 모듈만 써서 혼자 돈다
 //     검사기를 번들 경로로 가리키지 않고 복사한다. 플러그인 설치 경로에는 버전이 들어 있어 갱신하면 없어지고,
