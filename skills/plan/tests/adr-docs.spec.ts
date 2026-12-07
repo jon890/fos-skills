@@ -754,6 +754,56 @@ describe("--changed-since", () => {
     assert.equal(r.code, 1);
   });
 
+  test("바뀐 파일에 원래 있던 깨진 링크와 ADR 식별자는 PR 밖 위반이고 새로 적은 깨진 링크만 실패한다", () => {
+    const root = repo({
+      "docs/adr/001-a.md": adr("ADR-001", "가"),
+      "guide.md": "# 안내\n\n[옛 링크](none.md)\n[옛 앵커](#없는-제목)\nADR-001 을 따른다.\n",
+    });
+    git(root, "checkout", "-qb", "feature");
+    write(root, { "guide.md": "# 안내\n\n한 줄을 더했다.\n\n[옛 링크](none.md)\n[옛 앵커](#없는-제목)\nADR-001 을 따른다.\n" });
+    let r = run(root, "check", "--changed-since", "main");
+    assert.deepEqual(r.out, [
+      "PR 밖 위반:",
+      "guide.md:5: BROKEN_LINK none.md",
+      "guide.md:6: BROKEN_ANCHOR #없는-제목",
+      "guide.md:7: ADR_UNLINKED ADR-001 → 후보: docs/adr/001-a.md",
+    ]);
+    assert.equal(r.code, 0);
+
+    write(root, { "guide.md": "# 안내\n\n[새 링크](missing.md)\n\n[옛 링크](none.md)\n[옛 앵커](#없는-제목)\nADR-001 을 따른다.\n" });
+    r = run(root, "check", "--changed-since", "main");
+    assert.equal(r.out[0], "guide.md:3: BROKEN_LINK missing.md");
+    assert.equal(r.out[1], "PR 밖 위반:");
+    assert.equal(r.code, 1);
+  });
+
+  test("링크 대상을 지워 새로 깨진 링크는 그 문서를 함께 고쳤어도 새 위반이다", () => {
+    const root = repo({ "target.md": "# 대상\n", "guide.md": "# 안내\n\n[대상](target.md)\n[옛 링크](none.md)\n" });
+    git(root, "checkout", "-qb", "feature");
+    rmSync(join(root, "target.md"));
+    write(root, { "guide.md": "# 안내\n\n고친 줄.\n[대상](target.md)\n[옛 링크](none.md)\n" });
+    const r = run(root, "check", "--changed-since", "main");
+    assert.deepEqual(r.out, ["guide.md:4: BROKEN_LINK target.md", "PR 밖 위반:", "guide.md:5: BROKEN_LINK none.md"]);
+    assert.equal(r.code, 1);
+  });
+
+  test("원래 있던 깨진 링크를 한 번 더 적으면 늘어난 하나가 새 위반이다", () => {
+    const root = repo({ "guide.md": "[옛 링크](none.md)\n" });
+    git(root, "checkout", "-qb", "feature");
+    write(root, { "guide.md": "[옛 링크](none.md)\n[또](none.md)\n" });
+    const r = run(root, "check", "--changed-since", "main");
+    assert.deepEqual(r.out, ["guide.md:2: BROKEN_LINK none.md", "PR 밖 위반:", "guide.md:1: BROKEN_LINK none.md"]);
+    assert.equal(r.code, 1);
+  });
+
+  test("기준 쪽 검사에 쓴 임시 워크트리를 남기지 않는다", () => {
+    const root = repo({ "guide.md": "[옛 링크](none.md)\n" });
+    git(root, "checkout", "-qb", "feature");
+    write(root, { "guide.md": "# 고침\n[옛 링크](none.md)\n" });
+    assert.equal(run(root, "check", "--changed-since", "main").code, 0);
+    assert.equal(git(root, "worktree", "list").trim().split("\n").length, 1);
+  });
+
   test("읽지 못하는 ref 는 2 다", () => {
     const root = repo({ "README.md": "# 가\n" });
     assert.equal(run(root, "check", "--changed-since", "no-such-ref").code, 2);
