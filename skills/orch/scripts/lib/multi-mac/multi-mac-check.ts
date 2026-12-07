@@ -120,12 +120,16 @@ export function check(repoDir: string, env: NodeJS.ProcessEnv = process.env): Li
   const configNotice = legacyNotice(configFile)
   if (configNotice) add(false, '저장소 설정 이름', configNotice)
   const config = loadRepoConfig(configFile.file)
-  add(config.ok, '저장소 설정', config.ok ? `${repo ?? '?'} 의 상대 ${config.value.peer.environment}` : config.error)
+  add(config.ok, '저장소 설정', config.ok ? `${repo ?? '?'} 의 상대 ${config.value.peers.map((p) => p.environment).join(', ')}` : config.error)
   if (!config.ok) return out
-  const { environment, coordinator } = config.value.peer
   const ctx = { cwd: repoDir, agent: 'claude', policy, repoConfig: config }
-  const allowed = judgeOrca(orcaCall(words('orchestration', 'send', '--on', environment, '--to', coordinator, '--subject', '점검', '--body', '점검')), ctx)
-  add(allowed.allow, '허용 판정', allowed.allow ? '등록한 상대 코디네이터로 가는 send 를 통과시킨다' : allowed.reason)
+  // 등록한 상대마다 그 코디네이터로 가는 send 가 통과하는지 본다
+  const refused = config.value.peers.flatMap((p) => {
+    const verdict = judgeOrca(orcaCall(words('orchestration', 'send', '--on', p.environment, '--to', p.coordinator, '--subject', '점검', '--body', '점검')), ctx)
+    return verdict.allow ? [] : [`${p.environment}: ${verdict.reason}`]
+  })
+  add(refused.length === 0, '허용 판정', refused.length === 0 ? '등록한 상대 코디네이터로 가는 send 를 통과시킨다' : refused.join(' | '))
+  const { environment } = config.value.peers[0]
   const blocked = [
     ['terminal list', judgeOrca(orcaCall(words('terminal', 'list', '--environment', environment, '--json')), ctx)],
     ['미등록 수신처', judgeOrca(orcaCall(words('orchestration', 'send', '--on', environment, '--to', 'term_unregistered', '--body', '점검')), ctx)],

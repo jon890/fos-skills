@@ -14,7 +14,7 @@ export const POLICY: MachinePolicy = {
   peers: [{ id: 'env-peer-1', names: ['peer-mac', '🟥 상대맥'], addresses: ['100.64.0.9', 'peer-host'] }],
   repos: [{ repo: 'jon890/fos-skills', peer: 'env-peer-1', coordinators: ['term_peer'] }],
 }
-export const REPO_CONFIG: RepoConfig = { version: 1, peer: { id: 'env-peer-1', environment: 'peer-mac', coordinator: 'term_peer' } }
+export const REPO_CONFIG: RepoConfig = { version: 1, peers: [{ id: 'env-peer-1', environment: 'peer-mac', coordinator: 'term_peer' }] }
 
 export type Fixture = { root: string; repo: string; outside: string; policy: string; words: string; env: NodeJS.ProcessEnv }
 
