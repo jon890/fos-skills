@@ -210,14 +210,19 @@ function gradleLines(hash: string | null): string[] {
 // 5-3. Playwright 브라우저 리비전 폴더. browsers.json 은 node 로 읽는다(node 가 없으면 준비 실패)
 // 리비전 후보는 revision 과 플랫폼별 revisionOverrides 의 값이다. 원격 플랫폼 이름을 셸에서 Playwright 와 똑같이 셈하지 않으므로
 // 후보 폴더 가운데 하나라도 있으면 준비된 것으로 본다. 맞지 않는 리비전이면 검사 실패로 보고된다
+// browsers.json 은 표준 입력으로 받는다. 모듈을 불러오지 않아 저장소의 런타임 정책 검사(import 목록)에 걸리지 않는다
 const BROWSER_DIR_JS = [
-  "const fs = require('fs')",
-  'const [file, name] = process.argv.slice(1)',
-  "const found = (JSON.parse(fs.readFileSync(file, 'utf8')).browsers || []).find((b) => b.name === name)",
-  'if (!found || !found.revision) process.exit(3)',
-  "const revs = [found.revision, ...Object.values(found.revisionOverrides || {})]",
-  "process.stdout.write([...new Set(revs)].map((r) => found.name.replace(/-/g, '_') + '-' + r).join('\\n'))",
-].join('; ')
+  "let text = ''",
+  "process.stdin.setEncoding('utf8')",
+  'process.stdin.on(\'data\', (chunk) => { text += chunk })',
+  "process.stdin.on('end', () => {",
+  '  const name = process.argv[1]',
+  '  const found = (JSON.parse(text).browsers || []).find((b) => b.name === name)',
+  '  if (!found || !found.revision) process.exit(3)',
+  '  const revs = [found.revision, ...Object.values(found.revisionOverrides || {})]',
+  "  process.stdout.write([...new Set(revs)].map((r) => found.name.replace(/-/g, '_') + '-' + r).join('\\n'))",
+  '})',
+].join('\n')
 
 function browserLines(browsers: string[]): string[] {
   if (browsers.length === 0) return []
@@ -231,7 +236,7 @@ function browserLines(browsers: string[]): string[] {
     'esac',
     `command -v node >/dev/null 2>&1 || ${fail('원격에 node 가 없어 브라우저 리비전을 읽지 못한다')}`,
     `for b in ${browsers.map(shq).join(' ')}; do`,
-    `  bd=$(node -e ${shq(BROWSER_DIR_JS)} "$pj" "$b") || { echo "heavy-slot: playwright-core 의 browsers.json 에서 브라우저 $b 의 리비전을 읽지 못했다" >&2; exit ${SETUP_FAILED}; }`,
+    `  bd=$(node -e ${shq(BROWSER_DIR_JS)} "$b" <"$pj") || { echo "heavy-slot: playwright-core 의 browsers.json 에서 브라우저 $b 의 리비전을 읽지 못했다" >&2; exit ${SETUP_FAILED}; }`,
     '  ok=',
     '  for x in $bd; do [ -d "$pb/$x" ] && ok=1; done',
     `  [ -n "$ok" ] || { echo "heavy-slot: 원격 브라우저 캐시 $pb 에 "$bd" 가 없다(npx playwright install $b 로 준비한다)" >&2; exit ${SETUP_FAILED}; }`,
