@@ -2,6 +2,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.7.2 (2026-12-07)
+
+- 편집 훅 안내에서 개인 플러그인 이름을 뺀다.
+
 ## 0.7.1 (2026-12-07)
 
 - 금지어 `시험` 은 test 를 옮긴 말만 막는다. experiment 뜻의 `시험 기능` 과 `시험 운영` 은 통과한다.
