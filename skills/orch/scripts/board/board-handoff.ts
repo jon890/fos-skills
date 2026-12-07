@@ -27,6 +27,7 @@
 //      걸리면 커밋하지 않는다. 검사는 여기서 했고 진행 중 변경은 저장소 훅을 통과하지 못할 수 있어 `--no-verify` 로 커밋한다.
 //   5. 브랜치를 push 하고 받은 인계 기록의 상대(원래 맥)로 송신한다. 요약은 `사용자 결정이 필요해 되돌린다.` 뒤에 --question 의 질문 요지를 붙이고,
 //      요지가 요약 검사에 걸리면 `질문은 홈서버 세션에서 본다.` 로 바꾼다.
+//      항목의 worker 줄에 대표 브랜치와 다른 브랜치가 있으면 그 브랜치도 4 처럼 커밋해 push 하고 요약 끝에 `함께 push 한 브랜치: …` 를 붙인다.
 //   4, 5 의 커밋, 검사, push 가 실패하면 워크트리와 준비 표시를 그대로 두고 원래 맥에 `[orch 되돌림 실패]` 메시지로 실패 이유 낱말만 보낸다.
 // 상대 알아보기: 머신 정책의 저장소 규칙이 `match: "environment"` 인 상대는 보낸 쪽 터미널이 아니라 장치 이름(peers[].devices)으로 알아본다.
 //   그 상대의 회신은 기록에 적힌 코디네이터 주소와 지금 주소가 달라도 받는다. 그 밖의 상대는 지금처럼 터미널 주소로 대조한다.
@@ -351,11 +352,18 @@ export function returnHandoff(env: Env, itemId: string, question: string | undef
     if (!stopped.ok) throw new Refused(`${itemId} 의 worker(${String(row.worktree)})를 멈추지 못했다: ${stopped.error}. 준비 표시는 남겼다. 같은 명령으로 다시 한다`)
     say(`HANDOFF-STOPPED ${itemId} ${String(row.worktree)}`)
   }
-  const failed = pushWork(env, itemId, typeof item.branch === 'string' ? item.branch : '')
-  if (failed) return fail(failed.reason, failed.detail)
+  // 한 항목에 브랜치가 다른 worker(구현과 후속)가 함께 있을 수 있다. 인계 메시지는 대표 브랜치 하나만 전하므로 나머지도 push 하고 요약에 이름을 적는다.
+  // 다시 부를 때는 worker 줄이 이미 끝난 상태라 일하는 줄만이 아니라 모든 줄의 브랜치를 본다
+  const main = typeof item.branch === 'string' ? item.branch : ''
+  const others = [...new Set((Array.isArray(item.workers) ? item.workers as Array<Record<string, unknown>> : []).map((r) => (typeof r.branch === 'string' ? r.branch : '')))].filter((b) => b && b !== main)
+  for (const branch of [main, ...others]) {
+    const failed = pushWork(env, itemId, branch)
+    if (failed) return fail(failed.reason, failed.detail)
+  }
   const gist = (question ?? '').replace(/\s+/g, ' ').trim()
-  const full = gist ? `${RETURN_HEAD} ${gist}` : RETURN_HEAD
-  return sendHandoff(env, itemId, peer.id, summaryProblem(full) ? `${RETURN_HEAD} ${RETURN_FALLBACK}` : full).code
+  const also = others.length > 0 ? ` 함께 push 한 브랜치: ${others.join(', ')}.` : ''
+  const candidates = [`${gist ? `${RETURN_HEAD} ${gist}` : RETURN_HEAD}${also}`, `${RETURN_HEAD} ${RETURN_FALLBACK}${also}`, `${RETURN_HEAD} ${RETURN_FALLBACK}`]
+  return sendHandoff(env, itemId, peer.id, candidates.find((text) => !summaryProblem(text)) ?? candidates[2]).code
 }
 
 // ---- 수신 ----

@@ -623,6 +623,28 @@ describe('넘겨받은 기능을 원래 맥으로 되돌린다', () => {
     assert.match(rawBox(w).messages.at(-1)!.body, /---\n사용자 결정이 필요해 되돌린다\. 질문은 홈서버 세션에서 본다\.$/)
   })
 
+  test('항목에 브랜치가 다른 worker 가 함께 있으면 그 브랜치의 변경도 push 하고 요약에 브랜치 이름을 적는다', () => {
+    const w = handedOver()
+    const wtFollow = join(w.root, 'wt-follow')
+    const made = spawnSync('git', ['worktree', 'add', '-q', '-b', 'feat/x-follow', wtFollow, 'feat/x'], { cwd: w.b.repo, env: w.b.env, encoding: 'utf8' })
+    assert.equal(made.status, 0, made.stderr)
+    const added = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', BOARD, 'worker-add', 'issue-7', 'follow', '--worktree', 'wt-follow', '--branch', 'feat/x-follow', '--file', w.b.board], { env: w.b.env, encoding: 'utf8' })
+    assert.equal(added.status, 0, added.stderr)
+    writeFileSync(join(w.wtB, 'unfinished.txt'), '구현 worker 가 하던 일\n')
+    writeFileSync(join(wtFollow, 'follow.txt'), '후속 worker 가 하던 일\n')
+    const back = giveBack(w)
+    ok(back)
+    assert.equal(String(back.stdout).split('\n').filter((line) => line.startsWith('HANDOFF-WIP ')).length, 2, String(back.stdout))
+    assert.equal(remoteLog(w), 'wip: issue-7 원래 맥으로 되돌림')
+    const follow = spawnSync('git', ['ls-remote', 'origin', 'refs/heads/feat/x-follow'], { cwd: w.a.repo, env: w.a.env, encoding: 'utf8' })
+    assert.match(follow.stdout, /refs\/heads\/feat\/x-follow/, '다른 브랜치도 GitHub 에 있다')
+    assert.equal(spawnSync('git', ['status', '--porcelain'], { cwd: wtFollow, env: w.b.env, encoding: 'utf8' }).stdout, '', '커밋하지 않은 변경이 남지 않는다')
+    // 보드는 나중에 더한 worker 의 브랜치를 항목의 대표 브랜치로 둔다. 인계 메시지는 대표 브랜치를 전하고 나머지는 요약에 적는다
+    const request = rawBox(w).messages.at(-1)!.body
+    assert.match(request, /^branch: feat\/x-follow$/m)
+    assert.match(request, /사용자 결정이 필요해 되돌린다\. 함께 push 한 브랜치: feat\/x\.$/)
+  })
+
   test('살아 있는 dispatch 에 닫을 터미널이 아직 없으면 멈춘 것으로 보지 않고 되돌림을 멈춘다', () => {
     const w = handedOver()
     writeFileSync(w.box, JSON.stringify({ ...rawBox(w), workers: [{ dispatchId: 'ctx_1', dispatchStatus: 'dispatched', agentTerminalHandle: null }] }))
