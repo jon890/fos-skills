@@ -520,7 +520,11 @@ export function launchIssueInput(repo: string, text: string): LaunchInput {
 
 // worker 시작 전. 지시서 머리의 이슈 줄이 있으면 붙이고, 없으면 만든다. 보드에는 적지 않는다(설계 "띄우기의 순서")
 export async function prepareIssue(repo: string, input: LaunchInput): Promise<Prepared> {
-  if (!input.folder && !input.ref) return { ok: true, lines: [], issue: null, key: null, item: input.item }
+  // 기능 폴더도 이슈 줄도 없는 후속 지시서라도 항목에 이미 이슈가 있으면 worker 안내에 쓴다
+  if (!input.folder && !input.ref) {
+    const linked = input.item ? boardItem(repo, input.item)?.issue : undefined
+    return { ok: true, lines: [], issue: typeof linked === 'string' && linked ? linked : null, key: null, item: input.item }
+  }
   // 지시서가 항목 id 를 정하지 않았으면 같은 기능 폴더의 열린 항목을 찾는다. 설정을 켜기 전부터 있던 항목을 새 항목으로 보지 않게 한다
   if (!input.item && input.folder) {
     const read = readBoardItems(repo)

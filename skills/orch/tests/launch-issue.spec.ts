@@ -132,3 +132,12 @@ test('항목 id 없이 이미 이슈가 있는 기능을 이어 띄우면 그 �
   assert.equal(prepared.issue, URL7)
   assert.equal(creates(f).length, 0)
 })
+
+test('기능 폴더 없이 후속 worker 를 띄워도 항목에 이미 있는 이슈를 worker 안내에 쓴다', async () => {
+  const f = issueFixture()
+  writeFileSync(f.board, JSON.stringify({ items: [{ ...boardItems(f)[0], issue: URL7 }] }))
+  const prepared = await inEnv(f, () => prepareIssue(f.repo, input(f, { folder: null })))
+  assert.equal(prepared.ok, true)
+  assert.equal(prepared.issue, URL7)
+  assert.equal(creates(f).length, 0)
+})

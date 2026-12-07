@@ -55,8 +55,8 @@ export function specGoal(text: string): string | null {
   }
   const joined = paragraph.join(' ').trim()
   if (!joined) return null
-  const sentences = joined.match(/[^.?!]+[.?!]+(?=\s|$)|[^.?!]+$/g) ?? [joined]
-  return sentences.slice(0, 2).map((one) => one.trim()).join(' ')
+  // 마침표 뒤에 빈칸이 있을 때만 문장을 나눈다. 0.5초, Node.js 처럼 문장 안의 마침표 앞 글자를 잃지 않는다
+  return joined.split(/(?<=[.?!])\s+/).slice(0, 2).map((one) => one.trim()).join(' ')
 }
 
 export function specUrl(slug: string, branch: string, folder: string): string {

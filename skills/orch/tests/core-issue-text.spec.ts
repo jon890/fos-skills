@@ -114,3 +114,8 @@ test('설정 issues.enabled 는 bool 이고 issues.project 는 owner/번호 꼴�
   assert.ok(problems({ issues: { project: 'jon890' } }).some((p) => p.path.startsWith('issues.project')))
   assert.ok(problems({ issues: { unknown: 1 } }).length > 0)
 })
+
+test('목표 문장 안의 소수점과 제품 이름의 마침표 앞 글자를 잃지 않는다', () => {
+  assert.equal(specGoal('# 제목\n\n## 목표\n\n응답을 0.5초 안에 보낸다. 실패를 알린다. 셋째다.\n'), '응답을 0.5초 안에 보낸다. 실패를 알린다.')
+  assert.equal(specGoal('# 제목\n\n## 목표\n\nNode.js 기반 실행기를 만든다.\n'), 'Node.js 기반 실행기를 만든다.')
+})
