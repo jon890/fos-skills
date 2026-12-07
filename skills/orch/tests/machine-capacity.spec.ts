@@ -60,13 +60,21 @@ describe('observe', () => {
   let dir: string
   let busy: number
   let idle: number
+  let oldConfig: string | undefined
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'machine-capacity-'))
+    // 이 맥의 머신 설정(capacity.open_cpu 등)을 읽지 않고 기본 기준으로 판단한다
+    oldConfig = process.env.ORCH_MACHINE_CONFIG
+    process.env.ORCH_MACHINE_CONFIG = join(dir, 'machine.json')
     busy = 0
     idle = 0
     clock = 0
   })
-  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+  afterEach(() => {
+    if (oldConfig === undefined) delete process.env.ORCH_MACHINE_CONFIG
+    else process.env.ORCH_MACHINE_CONFIG = oldConfig
+    rmSync(dir, { recursive: true, force: true })
+  })
   let clock: number
   const deps = (boot = 100, mem = 60) => ({
     dir, cpuTimes: () => ({ busy, idle }), memory: () => mem, boot: () => boot, load: () => 3,

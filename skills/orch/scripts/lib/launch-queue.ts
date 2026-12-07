@@ -1,9 +1,11 @@
 // 저장소마다 띄우기 요청을 등록 순서대로 보존한다. 목록 쓰기와 루프 재시도는 서로 다른 잠금을 쓴다.
+// 다시 시도하는 요청(REPLAY_ID)은 앞에 결과 없는 항목이 모두 다른 실행에 선점됐을 때만 띄운다. 루프가 한 틱에 여러 건을 차례로 띄울 수 있게 하려는 것이다.
+// 뜨지 못한 이유는 그 항목의 lastTry 에 남겨 맥 공용 차례 등록부(lib/launch-turn.ts)와 30분 대기 알림이 쓴다.
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { locked } from './flock.ts'
-import { publishWaiting } from './launch-turn.ts'
+import { publishWaiting, type LastTry, type WaitCause } from './launch-turn.ts'
 import { loopStatus } from './loop.ts'
 import { reserveWorker, type WorkerLease } from './machine-capacity.ts'
 import { ensure, pathOf } from './paths.ts'
@@ -31,6 +33,7 @@ export type LaunchWait = LaunchRequest & {
   claimedBy?: number
   claimedIdentity?: string
   outcome?: { kind: string; text: string }
+  lastTry?: LastTry
 }
 
 function list(file: string): LaunchWait[] {
@@ -65,10 +68,21 @@ function waitingReason(repo: string, reason: string): string {
     `${reason}. 상주 루프가 꺼져 있으면 자동으로 다시 띄우지 못한다. orch loop status 로 확인하고 다시 시작한다`
 }
 
-// 이 저장소에서 차례를 아직 못 받은 가장 이른 요청의 등록 시각을 맥 공용 등록부에 적는다. 없으면 지운다
+// 이 저장소에서 차례를 아직 못 받은 가장 이른 요청을 맥 공용 등록부에 적는다. 없으면 지운다
 export function publishLaunchTurn(repo: string, rows: LaunchWait[], now = Date.now()): void {
   const waiting = rows.filter((row) => !row.outcome && row.claimedAt === undefined)
-  publishWaiting(repo, waiting.length === 0 ? null : Math.min(...waiting.map((row) => row.registeredAt)), now)
+  const head = waiting.reduce<LaunchWait | null>((best, row) => best === null || row.registeredAt < best.registeredAt ? row : best, null)
+  publishWaiting(repo, head && { id: head.id, registeredAt: head.registeredAt, ...(head.lastTry ? { lastTry: head.lastTry } : {}) }, now)
+}
+
+// 다시 시도할 수 있는 항목. 앞에 결과 없는 항목이 모두 살아 있는 실행에 선점됐을 때만 그 뒤를 띄운다
+export function nextLaunchWait(rows: LaunchWait[]): LaunchWait | undefined {
+  for (const row of rows) {
+    if (row.outcome) continue
+    if (row.claimedAt === undefined) return row
+    if (!launchClaimActive(row)) return undefined
+  }
+  return undefined
 }
 
 export async function editLaunchWaits<T>(repo: string, edit: (rows: LaunchWait[]) => T): Promise<T> {
@@ -102,26 +116,40 @@ export async function admitLaunch(
   delete process.env[REPLAY_ID]
   // 차례는 등록 시각 순이다. 다시 시도하는 요청은 등록했던 시각을, 새 요청은 지금을 쓴다
   const turn = { repo, registeredAt: (replay ? launchWaits(repo).find((row) => row.id === replay)?.registeredAt : undefined) ?? Date.now() }
-  const check = (rows: LaunchWait[], reason: string | null) => {
+  const check = (rows: LaunchWait[], reason: string | null, cause: WaitCause = 'other') => {
     const head = rows.find((row) => !row.outcome)
     if (replay) {
-      if (head?.id !== replay || head.claimedAt !== undefined ||
-          head.command !== request.command || JSON.stringify(head.args) !== JSON.stringify(request.args)) {
+      const own = rows.find((row) => row.id === replay)
+      if (!own || own.outcome || own.claimedAt !== undefined ||
+          own.command !== request.command || JSON.stringify(own.args) !== JSON.stringify(request.args)) {
         throw new Error(`대기 목록의 ${replay} 항목을 띄울 수 없다`)
       }
-      if (reason) return { id: replay, reason }
+      // 앞 항목이 아직 띄울 차례를 넘기지 않았다. 앞 실행이 끝나 결과를 정리하는 중일 수 있어 실패로 끝내지 않고 다시 대기한다
+      if (nextLaunchWait(rows)?.id !== replay) {
+        const ahead = '이 저장소의 앞 요청이 끝나 결과를 정리하는 중이다'
+        own.lastTry = { at: Date.now(), reason: reason ?? ahead, cause: reason ? cause : 'busy' }
+        return { id: replay, reason: reason ?? ahead }
+      }
+      const target = own
+      if (reason) {
+        target.lastTry = { at: Date.now(), reason, cause }
+        return { id: replay, reason }
+      }
       const owner = identity(process.pid)
       if (!owner) throw new Error('재시도 프로세스를 확인하지 못했다')
-      head.claimedAt = Date.now()
-      head.claimedBy = process.pid
-      head.claimedIdentity = owner
+      target.claimedAt = Date.now()
+      target.claimedBy = process.pid
+      target.claimedIdentity = owner
       return null
     }
     if (!reason && !head) return null
     const same = rows.find((row) => !row.outcome && row.command === request.command &&
       (request.command === 'launch' ? row.spec === request.spec : row.resumeDispatch === request.resumeDispatch))
     if (same) return { id: same.id, reason: waitingReason(repo, '이미 같은 요청을 등록했다') }
-    const row: LaunchWait = { ...request, id: randomUUID(), registeredAt: Date.now(), notifiedAt: null }
+    const row: LaunchWait = {
+      ...request, id: randomUUID(), registeredAt: Date.now(), notifiedAt: null,
+      ...(reason ? { lastTry: { at: Date.now(), reason, cause } } : {}),
+    }
     rows.push(row)
     return { id: row.id, reason: waitingReason(repo, reason ?? '이 저장소에 먼저 등록된 요청이 있다') }
   }
@@ -131,7 +159,7 @@ export async function admitLaunch(
   }
   const admitted = await reserve({ reuseTerminal: request.reuseTerminal, replaceTerminal: request.replaceTerminal, turn })
   if ('reason' in admitted) {
-    const queued = await editLaunchWaits(repo, (rows) => check(rows, admitted.reason))
+    const queued = await editLaunchWaits(repo, (rows) => check(rows, admitted.reason, admitted.cause))
     if (queued) return queued
     throw new Error('대기 요청을 등록하지 못했다')
   }

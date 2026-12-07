@@ -33,7 +33,9 @@
 //     메모리를 읽지 못하면 메모리 free 를 0 으로 보아 닫힌다.
 // reserveWorker(deps)
 //     맥 전체 worker 상한과 증원 간격(머신 설정 capacity.grow_interval_sec, 기본 120초)을 확인하고 Orca 목록에 반영되기 전까지 한 자리를 예약한다.
+//     증원 간격은 증원 예약을 잡은 시각(시작했으면 시작 시각)부터 센다. 준비가 길어도 간격이 지나면 다음 증원을 받는다(받은 요청 99).
 //     여러 저장소가 기다리면 등록 시각이 이른 요청에 차례를 준다(lib/launch-turn.ts). 다른 저장소의 더 이른 요청이 기다리면 이 요청은 양보한다.
+//     띄우지 못하면 { reason, cause } 를 낸다. cause 는 lib/launch-turn.ts 의 WaitCause 다
 
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -44,7 +46,7 @@ import { locked } from './flock.ts'
 import { machineDir } from './machine.ts'
 import { ConfigError } from '../core/config.ts'
 import { DEFAULT_CLOSE_CPU, DEFAULT_OPEN_CPU } from '../core/machine-config.ts'
-import { earlierWaiter } from './launch-turn.ts'
+import { describeWaiter, earlierWaiter, type WaitCause } from './launch-turn.ts'
 import { cpuLimits, growIntervalSec, workerMax } from './machine-config.ts'
 import { readMemory } from './memory.ts'
 import { allWorkers, LookupError, rowHandles, type WorkerRow } from './ownership.ts'
@@ -312,7 +314,7 @@ function growWait(sec: number): string {
 
 export async function reserveWorker(
   deps: { observe?: typeof observe; workers?: typeof allWorkers; now?: () => number; reuseTerminal?: string; replaceTerminal?: string; turn?: { repo: string; registeredAt: number } } = {},
-): Promise<{ lease: WorkerLease | null; replacing?: true } | { reason: string }> {
+): Promise<{ lease: WorkerLease | null; replacing?: true } | { reason: string; cause: WaitCause }> {
   const workers = deps.workers ?? allWorkers
   if (deps.reuseTerminal) {
     try {
@@ -320,23 +322,23 @@ export async function reserveWorker(
       if (active.some((row) => rowHandles(row).has(deps.reuseTerminal))) return { lease: null }
     } catch (error) {
       if (!(error instanceof LookupError)) throw error
-      return { reason: error.message }
+      return { reason: error.message, cause: 'other' }
     }
   }
   const max = workerMax()
   const observed = await (deps.observe ?? observe)()
-  if (!observed.open) return { reason: describe(observed) }
+  if (!observed.open) return { reason: describe(observed), cause: 'closed' }
   const dir = join(machineDir(), 'worker-launch')
   mkdirSync(dir, { recursive: true })
   const lock = join(dir, 'launch.lock')
   const token = acquireQueueLock(lock)
-  if (!token) return { reason: '다른 worker 띄우기를 확인 중이다' }
+  if (!token) return { reason: '다른 worker 띄우기를 확인 중이다', cause: 'busy' }
   try {
     let rows
     try { rows = await workers() }
     catch (error) {
       if (!(error instanceof LookupError)) throw error
-      return { reason: error.message }
+      return { reason: error.message, cause: 'other' }
     }
     const now = (deps.now ?? Date.now)()
     const activeRows = activeLocalWorkers(rows)
@@ -348,7 +350,6 @@ export async function reserveWorker(
     const allowance = saved && Number.isSafeInteger(saved.count) && Number.isFinite(saved.raisedAt) && saved.raisedAt <= now
       ? saved : { count: 0, raisedAt: 0 }
     let pending = 0
-    let preparingGrowth = false
     const replacing = new Set<string>()
     for (const name of readdirSync(dir).filter((name) => name.startsWith('start-') && name.endsWith('.json'))) {
       const file = join(dir, name)
@@ -359,14 +360,13 @@ export async function reserveWorker(
       }
       const visible = start.dispatch !== null && listed.has(start.dispatch)
       const running = typeof start.identity === 'string' && identity(start.pid) === start.identity
-      if (start.growth && start.startedAt !== null && start.startedAt <= now) {
-        allowance.raisedAt = Math.max(allowance.raisedAt, start.startedAt)
-      }
+      // 증원 간격은 예약을 잡은 시각부터 센다. 시작했으면 시작 시각이 더 늦다. 준비 중인 증원이 다른 모든 증원을 끝까지 막지 않게 한다
+      const raisedAt = start.startedAt ?? start.at
+      if (start.growth && raisedAt <= now) allowance.raisedAt = Math.max(allowance.raisedAt, raisedAt)
       if (!visible && (running || now - Math.max(start.startedAt ?? 0, start.at) < WORKER_START_MS)) {
         // 옛 에이전트가 살아 있는 동안 같은 자리를 두 번 세지 않는다. 옛 터미널이 닫히면 예약이 자리를 지킨다.
         if (!start.replaces || !terminals.has(start.replaces)) pending++
         if (start.replaces) replacing.add(start.replaces)
-        preparingGrowth ||= start.growth && running && !start.dispatch
       } else {
         // 시각을 옮긴 뒤에 예약을 지워 재시도해도 2분 간격이 남는다.
         writeWorkerState(allowanceFile, allowance)
@@ -375,15 +375,15 @@ export async function reserveWorker(
     }
     const occupied = active.size + pending
     const replaces = deps.replaceTerminal
-    if (replaces && replacing.has(replaces)) return { reason: '같은 터미널을 다시 띄우는 중이다' }
+    if (replaces && replacing.has(replaces)) return { reason: '같은 터미널을 다시 띄우는 중이다', cause: 'other' }
     const replacement = replaces && terminals.has(replaces) ? replaces : undefined
-    if (occupied + (replacement ? 0 : 1) > max) return { reason: `맥 전체 worker 상한 ${occupied}/${max}` }
+    if (occupied + (replacement ? 0 : 1) > max) return { reason: `맥 전체 worker 상한 ${occupied}/${max}`, cause: 'max' }
     const growSec = growIntervalSec()
-    const cooling = preparingGrowth || (allowance.raisedAt > 0 && now - allowance.raisedAt < growSec * 1000)
-    if (!replacement && cooling && occupied >= allowance.count) return { reason: `맥 전체 worker 수를 늘린 뒤 ${growWait(growSec)} 기다린다` }
+    const cooling = allowance.raisedAt > 0 && now - allowance.raisedAt < growSec * 1000
+    if (!replacement && cooling && occupied >= allowance.count) return { reason: `맥 전체 worker 수를 늘린 뒤 ${growWait(growSec)} 기다린다`, cause: 'cooling' }
     // 증원은 차례가 있다. 다른 저장소에서 더 먼저 등록한 요청이 기다리면 그쪽 루프가 다음 틱에 띄우도록 양보한다
     const earlier = !replacement && deps.turn ? earlierWaiter(deps.turn, now) : null
-    if (earlier) return { reason: `다른 저장소에서 먼저 등록한 띄우기 요청(${new Date(earlier.registeredAt).toISOString()})이 차례를 기다린다` }
+    if (earlier) return { reason: describeWaiter(earlier), cause: 'turn' }
     const file = join(dir, `start-${randomUUID()}.json`)
     const owner = identity(process.pid)
     if (!owner) throw new Error('띄우기 프로세스를 확인하지 못했다')

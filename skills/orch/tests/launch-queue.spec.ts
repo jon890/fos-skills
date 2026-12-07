@@ -40,7 +40,7 @@ const request = (name: string): LaunchRequest => ({
   command: 'launch', spec: join(repo, `${name}.md`), args: ['--spec', `${name}.md`, '--name', name], cwd: repo,
 })
 
-test('30분 경과는 한 번 알리고 열리면 자기 저장소 첫 항목만 다시 시도한다', async () => {
+test('30분 경과는 한 번 알리고 열리면 자기 저장소 항목만 등록 순서대로 다시 시도한다', async () => {
   const first = await admitLaunch(repo, request('first'))
   const second = await admitLaunch(repo, request('second'))
   const third = await admitLaunch(other, request('third'))
@@ -52,9 +52,9 @@ test('30분 경과는 한 번 알리고 열리면 자기 저장소 첫 항목만
   const deps = {
     now: () => now,
     notify: (_run: string, kind: string, text: string) => { notices.push(`${kind} ${text}`); return { ok: true as const, id: 'sent' } },
+    sleep: async () => {},
     replay: async (row: ReturnType<typeof launchWaits>[number]) => {
       calls.push(row.id)
-      assert.deepEqual(row.args, request('first').args)
       return { code: 0, stdout: 'LAUNCHED ctx_started /worktree', stderr: '', timedOut: false }
     },
   }
@@ -65,9 +65,9 @@ test('30분 경과는 한 번 알리고 열리면 자기 저장소 첫 항목만
   assert.match(notices[0], /^LAUNCH-WAIT-LONG /)
   process.env.ORCH_CAPACITY_FORCE = 'open'
   await retryLaunchWaits(repo, 'run_a', deps)
-  assert.deepEqual(calls, [first.id])
+  assert.deepEqual(calls, [first.id, second.id])
   assert.match(notices[1], /^LAUNCH-WAIT-STARTED /)
-  assert.deepEqual(launchWaits(repo).map((row) => row.id), [second.id])
+  assert.deepEqual(launchWaits(repo), [])
   assert.equal(launchWaits(other)[0].id, third.id)
   assert.equal(await dropLaunchWait(other, third.id), true)
   assert.deepEqual(launchWaits(other), [])
@@ -105,6 +105,7 @@ test('지연과 결과 알림에 실패해도 다음 요청을 띄우고 결과�
   const calls: string[] = []
   const deps = {
     now: () => now,
+    sleep: async () => {},
     notify: (_run: string, kind: string) => kind === 'LAUNCH-WAIT-STARTED'
       ? { ok: true as const, id: 'sent' } : { ok: false as const, error: '메일 실패' },
     replay: async (row: ReturnType<typeof launchWaits>[number]) => {
