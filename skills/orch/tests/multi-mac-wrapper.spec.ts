@@ -154,18 +154,51 @@ describe('orca 래퍼', () => {
   })
 
   test('PATH 에 다른 버전의 래퍼가 함께 있어도 서로를 부르지 않고 진짜 orca 로 간다', () => {
-    // 다른 버전의 플러그인 설치본을 흉내 내어 래퍼가 import 하는 폴더를 통째로 복사한다
-    const other = join(fx.root, 'cache', 'fos-skills', '0.1.0')
-    for (const dir of ['skills/orch/scripts', 'skills/orch/hooks', 'modules']) cpSync(join(ROOT, dir), join(other, dir), { recursive: true })
+    const other = otherBundle('0.1.0')
     rmSync(log, { force: true })
     const done = spawnSync('orca', ['terminal', 'list'], {
       cwd: fx.repo,
-      env: { ...fx.env, PATH: `${join(other, 'skills/orch/scripts/lib/multi-mac')}:${pathValue}`, CLAUDECODE: '1' },
+      env: { ...fx.env, PATH: `${other}:${pathValue}`, CLAUDECODE: '1' },
       encoding: 'utf8',
       timeout: 30_000,
     })
     assert.equal(done.status, 7, done.stderr)
     assert.equal(readFileSync(log, 'utf8').trim(), 'terminal list')
+  })
+
+  // 다른 버전의 플러그인 설치본을 흉내 낸다. 래퍼가 import 하는 폴더와 버전을 적은 plugin.json 을 복사한다
+  function otherBundle(version: string): string {
+    const other = join(fx.root, 'cache', 'fos-skills', version)
+    for (const dir of ['skills/orch/scripts', 'skills/orch/hooks', 'modules']) cpSync(join(ROOT, dir), join(other, dir), { recursive: true })
+    mkdirSync(join(other, '.claude-plugin'), { recursive: true })
+    writeFileSync(join(other, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'fos-skills', version }))
+    return join(other, 'skills/orch/scripts/lib/multi-mac')
+  }
+
+  test('설치 점검은 맨 앞 래퍼가 지금 설치본과 다른 버전이면 PATH 의 orca 를 FAIL 로 알린다', () => {
+    const old = otherBundle('0.0.1')
+    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', CHECK, '--repo', fx.repo], {
+      env: { ...fx.env, PATH: `${old}:${pathValue}`, CLAUDECODE: '1' },
+      encoding: 'utf8',
+    })
+    assert.equal(done.status, 1, done.stdout + done.stderr)
+    assert.match(done.stdout, /^FAIL PATH 의 orca: 맨 앞 래퍼의 버전 0\.0\.1 가 지금 설치본 .* 와 다르다/m)
+  })
+
+  test('세션 시작 hook 이 적은 줄은 PATH 에 남은 다른 버전의 래퍼 폴더를 모두 빼고 지금 버전 하나만 맨 앞에 둔다', () => {
+    const envFile = join(fx.root, 'claude-env-stale')
+    rmSync(envFile, { force: true })
+    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', ENV_HOOK], {
+      input: JSON.stringify({ hook_event_name: 'SessionStart', cwd: fx.repo }),
+      env: { ...fx.env, CLAUDE_ENV_FILE: envFile },
+      encoding: 'utf8',
+    })
+    assert.equal(done.status, 0, done.stderr)
+    const stale = '/cache/0.206.0/skills/orch/scripts/lib/multi-mac:/cache/0.197.1/skills/orch/scripts/lib/multi-mac/'
+    for (const shell of ['sh', 'bash']) {
+      const sourced = spawnSync(shell, ['-c', `. '${envFile}'; printf '%s' "$PATH"`], { env: { PATH: `${stale}:/usr/bin:/a b:/bin` }, encoding: 'utf8' })
+      assert.equal(sourced.stdout, `${GUARD}:/usr/bin:/a b:/bin`, shell)
+    }
   })
 
   test('세션 시작 hook 은 래퍼 폴더를 PATH 앞에, 세션 디렉터리를 ORCH_SESSION_CWD 로 적는다', () => {
