@@ -1,0 +1,2 @@
+- `orch worker ask` 와 `orch worker report` 가 orca 출력의 JSON 을 stdout 에서만 읽는다
+- stderr 에 옛 설치본 경고 한 줄이 섞여도 메시지 ID 를 놓치지 않아, 같은 질문을 다시 보내거나 준비됨 보고가 `PASSIVE` 로 끝나지 않는다

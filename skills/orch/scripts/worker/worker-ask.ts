@@ -124,6 +124,8 @@ const LINE_BREAK = /\r\n|[\n\r\u000b\u000c\u001c-\u001e\u0085\u2028\u2029]/u
 type Json = Record<string, unknown>
 
 // 출력 전체, 그다음 마지막 줄부터 차례로 JSON 객체를 찾는다. 그 result 를 낸다(없으면 객체 자체).
+// orca --json 은 성공과 실패 모두 JSON 을 stdout 에 낸다. 부르는 쪽은 stdout 만 넘긴다.
+// stderr 를 합치면 옛 설치본 경고(lib/bundle.ts 의 STALE-BUNDLE) 한 줄만 섞여도 질문 ID 를 놓쳐 같은 질문을 다시 보내게 된다(2026-12-07 실측)
 function load(text: string): Json {
   const lines = text.split(LINE_BREAK)
   for (const candidate of [text, ...lines.reverse()]) {
@@ -173,9 +175,9 @@ function sentIdOf(output: string): string {
   return String(objectOr(result.message, null)?.id || result.messageId || result.id || '').trim()
 }
 
-// 실패한 ask 의 오류 코드. JSON 의 error.code, 없으면 글 속의 알려진 코드 낱말이다. 못 읽으면 빈 문자열이다
-function errorCodeOf(output: string): string {
-  const code = objectOr(load(output).error, null)?.code
+// 실패한 ask 의 오류 코드. stdout JSON 의 error.code, 없으면 stdout 과 stderr 글 속의 알려진 코드 낱말이다. 못 읽으면 빈 문자열이다
+function errorCodeOf(stdout: string, output: string): string {
+  const code = objectOr(load(stdout).error, null)?.code
   if (typeof code === 'string' && code) return code
   const word = /\b(?:remote_)?runtime_busy\b|\bruntime_rpc_queue_overloaded\b|\bdispatch_(?:inactive|not_found)\b/.exec(output)
   if (word) return word[0]
@@ -416,7 +418,7 @@ async function main(argv: string[]): Promise<number> {
     // 동기 run 은 TERM 을 무시하는 자식을 끝까지 기다린다(lib/proc.ts). runAsync 는 유예 뒤 KILL 을 보내 시간 초과로 돌아온다
     const done = await runAsync([orca, ...withFull(askArgs)], { timeoutMs: limitMs })
     const output = done.stdout + done.stderr
-    const messageId = messageIdOf(output)
+    const messageId = messageIdOf(done.stdout)
     // 끊은 ask 는 질문을 이미 보냈을 수 있다. 아래 실패 경로(Run 메일함으로 대신 보내기)로 가지 않게 시간 초과를 먼저 본다.
     // run 이 끊으면 출력이 비어 코드 없는 실패로 보이기 때문이다
     if (done.timedOut) err(`worker-ask: ask 가 ${limitMs}ms 안에 끝나지 않아 끊었다`)
@@ -431,7 +433,7 @@ async function main(argv: string[]): Promise<number> {
       return 2
     }
     if (done.code === 0) {
-      const answer = answerOf(output)
+      const answer = answerOf(done.stdout)
       if (answer) {
         answered(answer, output)
         const missing = values.decision ? missingAnswers(question, answer) : []
@@ -447,7 +449,7 @@ async function main(argv: string[]): Promise<number> {
       err('worker-ask: ask 가 답도 질문 ID 도 내지 않았다. 질문이 코디네이터에 닿았는지 알 수 없어 실패로 끝낸다')
       return 2
     }
-    const code = errorCodeOf(output)
+    const code = errorCodeOf(done.stdout, output)
     if (BUSY_CODES.has(code)) {
       if (busy < BUSY_TRIES) {
         const delay = BUSY_MS * 2 ** busy
