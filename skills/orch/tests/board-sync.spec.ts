@@ -396,6 +396,36 @@ test('같은 워크트리에 더 늦게 적힌 다른 dispatch 의 줄이 있으
   assert.equal((r.board.c.workers as Json[])[0].status, 'lost')
 })
 
+test('같은 Task 가 다른 워크트리로 넘어가 대체된 끊김 줄은 done 으로 접되, 보고를 기다리는 줄은 끊김으로 둬 항목을 닫지 않는다', () => {
+  const lost = (worktree: string, dispatch: string, extra = {}) => worker('impl', worktree, dispatch, { status: 'lost', endedAt: '2026-01-01T00:10:00+09:00', ...extra })
+  const r = sync([
+    { id: 'plain', status: 'doing', details: ['1. 남음'], workers: [lost('w1', 'd1')] },
+    { id: 'report', status: 'doing', details: [step('1. 보고 받기(worker_done)', false)], workers: [lost('w2', 'd2')] },
+    { id: 'feature', status: 'doing', details: ['1. 남음'], workers: [lost('w3', 'd3', { 'feature-report': 'pending' })] },
+  ], ['--worker-revivals', '{"d1":"superseded","d2":"superseded","d3":"superseded"}'])
+  assert.equal(r.code, 0, r.result.stderr)
+  assert.equal((r.board.plain.workers as Json[])[0].status, 'done')
+  assert.equal((r.board.report.workers as Json[])[0].status, 'lost')
+  assert.equal(r.board.report.status, 'doing')
+  assert.deepEqual(r.board.report.details, [step('1. 보고 받기(worker_done)', false)])
+  assert.equal((r.board.feature.workers as Json[])[0].status, 'lost')
+})
+
+test('기능 단계 보고를 기다리는 끊김 줄은 워크트리가 없어지고 열린 PR 이 없어도 접지 않는다', () => {
+  const git = (...args: string[]) => {
+    const r = spawnSync('git', ['-C', tmp, ...args], { encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+  }
+  git('init', '-q')
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'init')
+  const r = sync([{ id: 'a', status: 'doing', details: ['1. 남음'], workers: [
+    worker('impl', 'gone-feature', 'd1', { status: 'lost', 'feature-report': 'pending', endedAt: '2026-01-01T00:10:00+09:00' }),
+    worker('impl', 'gone-plain', 'd2', { status: 'lost', endedAt: '2026-01-01T00:10:00+09:00' }),
+  ] }], ['--open-prs', '[]'])
+  assert.equal(r.code, 0, r.result.stderr)
+  assert.deepEqual((r.board.a.workers as Json[]).map((row) => row.status), ['lost', 'done'])
+})
+
 // 보드를 나눠 쓰는 두 저장소의 루프가 같은 틱에 차례로 돈다. 한쪽은 되살리고 다른 쪽은 자기 git 목록에 없는 워크트리를 보게 된다(2026-11-17 fos-assistant, fos-agents).
 // 저장소 둘은 각자 git 목록과 띄우기 이력을 갖는다. 이력은 ORCH_DIR 로 저장소마다 나눈다
 function repoWith(dir: string, own: string[], worktrees: string[] = []): { repo: string; env: Record<string, string> } {
@@ -518,7 +548,7 @@ test('다른 저장소의 구현 줄만 있는 항목은 대표 브랜치로도 
   assert.equal(load().a.pr, undefined)
 })
 
-test('--worker-revivals 는 dispatch 와 working|done 객체만 받는다', () => {
+test('--worker-revivals 는 dispatch 와 working|done|superseded 객체만 받는다', () => {
   writeFileSync(board, JSON.stringify({ items: [] }))
   for (const value of ['[]', 'null', '{"d":"lost"}', '{broken']) assert.equal(run(['--board', board, '--repo', tmp, '--worker-revivals', value]).code, 2)
 })

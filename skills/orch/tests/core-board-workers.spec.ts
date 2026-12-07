@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { awaitsWorkerReport, boardWorkerRows, exitedAfterMerge, hasOpenPr, hasWorkRows, lostDispatches, newerDispatches, rowsReviewPr, supersededLost, supersededOnWorktree, workingDispatches, workerEnds, workerRevivals, type WorkerRow } from '../scripts/core/board-workers.ts'
+import { awaitsReport, awaitsWorkerReport, boardWorkerRows, exitedAfterMerge, hasOpenPr, hasWorkRows, lostDispatches, newerDispatches, rowsReviewPr, supersededLost, supersededOnWorktree, workingDispatches, workerEnds, workerRevivals, type WorkerRow } from '../scripts/core/board-workers.ts'
 
 test('worker 줄의 구조, 작업 역할과 최근 리뷰 PR 을 읽는다', () => {
   assert.deepEqual(boardWorkerRows({ workers: [null, 1, {}, { worktree: 'w' }] }), [{ worktree: 'w' }])
@@ -62,7 +62,7 @@ test('resume 이 같은 Task 와 워크트리에 연 더 새 dispatch 의 상태
     { dispatchId: 'old_live', taskId: 't2', resource: at('/w2'), dispatchStatus: 'failed', projection: { outcome: 'failed' } },
     { dispatchId: 'new_dead', taskId: 't3', resource: at('/w3'), dispatchStatus: 'failed', projection: { outcome: 'failed' } },
     { dispatchId: 'old_dead', taskId: 't3', resource: at('/w3'), dispatchStatus: 'failed', projection: { outcome: 'failed' } },
-    // 같은 Task 라도 다른 워크트리의 새 dispatch 의 상태는 따르지 않는다. Task 를 새 worker 가 맡았으므로 옛 줄은 done 이다
+    // 같은 Task 라도 다른 워크트리의 새 dispatch 의 상태는 따르지 않는다. Task 를 새 worker 가 맡았으므로 옛 줄은 대체(superseded)다
     { dispatchId: 'elsewhere', taskId: 't4', resource: at('/other'), dispatchStatus: 'completed', projection: { outcome: 'succeeded' } },
     { dispatchId: 'old_alone', taskId: 't4', resource: at('/w4'), dispatchStatus: 'failed', projection: { outcome: 'failed' } },
     { dispatchId: 'new_reported', taskId: 't5', resource: at('/w5'), dispatchStatus: 'running' },
@@ -70,7 +70,7 @@ test('resume 이 같은 Task 와 워크트리에 연 더 새 dispatch 의 상태
   ]
   const ids = new Set(['old_ok', 'old_live', 'old_dead', 'old_alone', 'old_reported', 'new_ok'])
   assert.deepEqual(Object.fromEntries(newerDispatches(rows, ids)), { old_ok: 'new_ok', old_live: 'new_live', old_dead: 'new_dead', old_reported: 'new_reported' })
-  assert.deepEqual(workerRevivals(rows, new Set(['new_reported']), ids), { old_ok: 'done', old_live: 'working', old_reported: 'done', new_ok: 'done', old_alone: 'done' })
+  assert.deepEqual(workerRevivals(rows, new Set(['new_reported']), ids), { old_ok: 'done', old_live: 'working', old_reported: 'done', new_ok: 'done', old_alone: 'superseded' })
   // 되살린 줄이 다음 틱에 옛 dispatch 의 failed 로 다시 끊김이 되지 않는다
   assert.deepEqual(workerEnds(rows, new Set(['new_reported']), ids), { old_ok: 'done', old_dead: 'lost', old_alone: 'lost', old_reported: 'done', new_ok: 'done' })
 })
@@ -106,7 +106,7 @@ test('같은 Task 의 최신 dispatch 가 다른 워크트리에 뜬 끊김 줄�
   const lost = new Set(['moved_old', 'slot_old', 'latest', 'no_task'])
   assert.deepEqual([...supersededLost(rows, lost)], ['moved_old'])
   // 같은 워크트리의 새 dispatch 도 끊겼으면 옛 줄은 끊김으로 남는다
-  assert.deepEqual(workerRevivals(rows, new Set(), lost), { moved_old: 'done' })
+  assert.deepEqual(workerRevivals(rows, new Set(), lost), { moved_old: 'superseded' })
 })
 
 test('같은 워크트리에 더 늦게 적힌 다른 dispatch 의 줄이 있는 끊김 줄만 대체된 것으로 본다', () => {
@@ -147,4 +147,12 @@ test('보고 받기 단계가 끝나지 않은 열린 항목만 보고를 기다
   assert.equal(awaitsWorkerReport({ status: 'done', details: [{ text: report, done: false }] }), false)
   assert.equal(awaitsWorkerReport({ status: 'doing', details: [{ text: '1. 구현', done: false }, null] }), false)
   assert.equal(awaitsWorkerReport({ status: 'doing' }), false)
+})
+
+test('보고 받기 단계를 기다리는 항목이나 기능 단계 보고를 기다리는 줄은 접으면 안 되는 줄로 본다', () => {
+  const row = (extra = {}) => ({ role: 'impl', dispatch: 'd', worktree: 'w', branch: null, pr: null, status: 'lost', at: '', endedAt: null, ...extra }) as WorkerRow
+  assert.equal(awaitsReport({ status: 'doing', details: ['1. 보고 받기(worker_done)'] }, row()), true)
+  assert.equal(awaitsReport({ status: 'doing', details: ['1. 기능 spec'] }, row({ 'feature-report': 'pending' })), true)
+  assert.equal(awaitsReport({ status: 'doing', details: ['1. 기능 spec'] }, row({ 'feature-report': 'done' })), false)
+  assert.equal(awaitsReport({ status: 'doing', details: ['1. 구현'] }, row()), false)
 })

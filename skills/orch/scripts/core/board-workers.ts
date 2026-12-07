@@ -81,20 +81,22 @@ export function workerEnds(rows: Json[], reported: ReadonlySet<string>, watched:
 // 같은 Task 에 더 새 dispatch(newerDispatches)가 있으면 그 dispatch 의 상태로 판정한다. resume 한 worker 가 성공하면 옛 dispatch 의 줄도 done 이 된다.
 //   done    그 dispatch 가 worker_done 을 보냈거나 outcome 이 succeeded 다
 //   working 그 dispatch 가 아직 열려 있고(pending·dispatched·running) workerEnds 가 끝으로 보지 않는다
-//   done    같은 Task 가 다른 워크트리에서 더 새 dispatch 를 띄웠다(supersededLost). 그 Task 는 새 worker 가 맡아 옛 줄에 남은 일이 없다
+//   superseded 같은 Task 가 다른 워크트리에서 더 새 dispatch 를 띄웠다(supersededLost). 그 Task 는 새 worker 가 맡아 옛 줄에 남은 일이 없다.
+//              성공 보고가 아니므로 board-sync 는 보고를 기다리는 줄(awaitsReport)이면 접지 않는다
 // 그 밖(행이 없거나 지금도 끝난 상태)은 넣지 않아 줄을 그대로 둔다. 진짜 끊긴 worker 는 workerEnds 가 계속 lost 로 보므로 되살아나지 않는다
-export function workerRevivals(rows: Json[], reported: ReadonlySet<string>, lost: ReadonlySet<string>): Record<string, 'working' | 'done'> {
+export type Revival = 'working' | 'done' | 'superseded'
+export function workerRevivals(rows: Json[], reported: ReadonlySet<string>, lost: ReadonlySet<string>): Record<string, Revival> {
   const newer = newerDispatches(rows, lost)
   const judged = new Set([...lost, ...newer.values()])
   const ends = ownEnds(rows, reported, judged)
   const status = new Map(rows.filter((row) => judged.has(String(row.dispatchId ?? ''))).map((row) => [String(row.dispatchId), String(row.dispatchStatus)]))
-  const revivals: Record<string, 'working' | 'done'> = {}
+  const revivals: Record<string, Revival> = {}
   for (const id of lost) {
     const target = reported.has(id) ? id : newer.get(id) ?? id
     if (ends[target] === 'done') revivals[id] = 'done'
     else if (ends[target] === undefined && LIVE_STATUSES.has(status.get(target) ?? '')) revivals[id] = 'working'
   }
-  for (const id of supersededLost(rows, lost)) revivals[id] ??= 'done'
+  for (const id of supersededLost(rows, lost)) revivals[id] ??= 'superseded'
   return revivals
 }
 
@@ -133,6 +135,12 @@ export function awaitsWorkerReport(item: Record<string, unknown>): boolean {
   if (item.status === 'done' || !Array.isArray(item.details)) return false
   return item.details.some((detail: unknown) => typeof detail === 'string' ? isWorkerReportStep(detail)
     : detail !== null && typeof detail === 'object' && (detail as { done?: unknown }).done !== true && isWorkerReportStep(String((detail as { text?: unknown }).text ?? '')))
+}
+
+// 끊김 줄을 끝남으로 접으면 보고를 받은 것으로 처리되는지. 항목이 보고 받기 단계를 기다리거나 줄이 기능 단계 보고(feature-report pending)를 기다리면
+// board-sync 가 그 끝남을 성공 보고로 보고 단계를 끝낸다. 이런 줄은 자동으로 접지 않고 worker-dismiss 도 거절한다
+export function awaitsReport(item: Record<string, unknown>, row: WorkerRow): boolean {
+  return awaitsWorkerReport(item) || row['feature-report'] === 'pending'
 }
 
 // 워크트리가 없어진 끊김 줄에 다시 띄울 일이 남았는지. 줄의 브랜치나 PR 번호로 열린 PR 이 있으면 남은 것으로 본다

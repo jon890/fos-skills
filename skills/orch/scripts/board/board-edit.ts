@@ -13,7 +13,7 @@
 //   붙이기 전에 설정 worker.readonly_tools 로 core/step-check.ts 의 checkCommand 를 불러, 루프가 돌리지 않을 명령이면 CHECK-WARN <항목> <번호>: <이유> 를 stderr 에 내고 저장은 한다.
 //   show 와 list --full 은 확인이 붙은 단계 줄 끝에 `  [확인: <명령> → <기대 출력>]` 을 붙인다.
 // worker-dismiss 는 코디네이터가 다시 띄울 일이 없다고 확인한 끊김(lost) 줄 하나를 끝남(done)으로 접고 BOARD-DISMISS <항목> <워크트리> [<dispatch>] 를 낸다.
-//   줄은 워크트리 이름이나 dispatch 로 고른다. 없는 항목이나 줄, 끊김이 아닌 줄, 보고 받기 단계가 열린 항목의 줄은 BOARD-DISMISS-REFUSED <항목>: <이유> 와 종료 코드 1 이다.
+//   줄은 워크트리 이름이나 dispatch 로 고른다. 없는 항목이나 줄, 끊김이 아닌 줄, 보고를 기다리는 줄(보고 받기 단계, 기능 단계 보고)은 BOARD-DISMISS-REFUSED <항목>: <이유> 와 종료 코드 1 이다.
 //   루프의 끊김 줄 정리(board-sync.ts)가 접지 못한 줄(워크트리가 남았거나 열린 PR 이 있는 줄)을 사람이 확인한 뒤 접는 데 쓴다.
 // ignore 는 다른 세션 PR 연결 기록(lib/board-follow-state.ts)에서 그 PR 을 ignored 로 두고 BOARD-IGNORE <항목> PR #<N> 을 낸다. 보드는 쓰지 않는다.
 // 진입점의 --full 은 모든 줄도 낸다. 종료 코드: 0 성공, 1 거절, 2 사용법·설정 오류.
@@ -33,7 +33,7 @@ import { readApprovals } from '../lib/approvals.ts'
 import { appendStepLaunch, stepLaunches } from '../lib/step-launches.ts'
 import { hideEventTag } from '../../../../extensions/work-board/hooks/event-tags.js'
 import { checkCommand } from '../core/step-check.ts'
-import { awaitsWorkerReport, boardWorkerRows } from '../core/board-workers.ts'
+import { awaitsReport, boardWorkerRows } from '../core/board-workers.ts'
 import { readonlyTools } from '../lib/step-checks.ts'
 
 const USAGE = `사용법:
@@ -113,7 +113,7 @@ function dismissLost(file: string, id: string, target: string): number {
   if (rows.length > 1) return refuse(`${target} 에 맞는 worker 줄이 여럿이다. 워크트리 이름이나 dispatch 하나로 고른다`)
   const row = rows[0]
   if (row.status !== 'lost') return refuse(`${row.worktree} 줄은 끊김이 아니다(${row.status})`)
-  if (awaitsWorkerReport(item)) return refuse('보고 받기 단계가 열려 있다. 줄을 접으면 보고를 받은 것으로 단계가 끝나 항목이 닫히므로 단계를 먼저 고친다')
+  if (awaitsReport(item, row)) return refuse('보고를 기다리는 줄이다(보고 받기 단계나 기능 단계 보고). 줄을 접으면 보고를 받은 것으로 단계가 끝나므로 단계를 먼저 고친다')
   const bin = process.env.BOARD_BIN || BOARD_BIN
   const commands = [
     ['worker-add', id, row.role, '--worktree', row.worktree, ...(row.dispatch ? ['--dispatch', row.dispatch] : [])],

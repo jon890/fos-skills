@@ -1,6 +1,6 @@
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { loopCaller } from '../lib/main-guard-context.ts'
-import { awaitsWorkerReport, boardWorkerRows, hasOpenPr, rowsReviewPr, supersededOnWorktree } from '../core/board-workers.ts'
+import { awaitsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, supersededOnWorktree, type Revival } from '../core/board-workers.ts'
 // --worker-ends 는 루프 내부용이다. 끝난 worker 의 dispatch 와 done|lost 객체를 받아 작업 중 줄을 끝낸다.
 // --worker-steps 도 루프 내부용이다. 성공한 worker_done 의 dispatch 와 { steps: 끝낸 단계 번호 목록|null, noPr: PR 없는 지시서인지 } 객체를 받는다.
 //     그 dispatch 의 구현·후속 줄이 있는 항목에서 적힌 번호의 단계를 끝낸다. 사건 단계(stages 와 줄 stages 의 번호, 줄 앞 [merge] 표시, 줄 끝 (#N merge) 꼬리표)는 사건이 끝내므로 건드리지 않는다.
@@ -9,7 +9,8 @@ import { awaitsWorkerReport, boardWorkerRows, hasOpenPr, rowsReviewPr, supersede
 //     보고는 그 항목의 가장 최근 구현·후속 줄(지금 담당자)의 것만 받는다. 다시 연 항목에서 앞 담당자의 옛 보고가 새 단계를 끝내지 않게 한다.
 //     리뷰·검증 항목과 기능 항목(기능 단계 줄은 feature-advance 가 맡는다)과 done 항목은 보지 않는다
 // --worker-revivals 도 루프 내부용이다. 끊김으로 적힌 줄의 dispatch 와 working|done 객체를 받아 줄을 되살린다(끊김 표시는 한 번 본 순간 상태로 굳지 않는다).
-//     done 은 그 dispatch 나 같은 Task 의 더 새 dispatch 가 성공한 줄과, 줄의 PR 이 머지된 뒤 process_exited 로 끝난 줄, 같은 Task 가 다른 워크트리에서 새로 뜬 줄이다. 판정은 루프(core/board-workers.ts)가 한다.
+//     done 은 그 dispatch 나 같은 Task 의 더 새 dispatch 가 성공한 줄과, 줄의 PR 이 머지된 뒤 process_exited 로 끝난 줄이다.
+//     superseded 는 같은 Task 가 다른 워크트리에서 새로 뜬 줄이다. done 으로 접되 보고를 기다리는 줄은 끊김으로 둔다. 판정은 루프(core/board-workers.ts)가 한다.
 //   되살림이 없는 끊김 줄은 같은 워크트리에 더 늦은 다른 dispatch 의 줄이 있거나, 워크트리가 없어졌고 열린 PR 이 없으면 done 으로 고친다.
 // 리뷰 항목은 최초 띄우기 이력으로 정한다. 구현 이력·줄·PR 이 있는 항목은 리뷰 종료로 닫지 않는다.
 // 보드(board.json)에서 PR 이 머지된 항목의 단계와 상태를 맞춘다.
@@ -362,11 +363,11 @@ export function main(argv: string[]): number {
     err(`board-sync: --worker-ends: ${(e as Error).message}`)
     return 2
   }
-  let workerRevivals: Record<string, 'working' | 'done'>
+  let workerRevivals: Record<string, Revival>
   try {
     const parsed: unknown = JSON.parse(values['worker-revivals'] ?? '{}')
-    if (!isRecord(parsed) || !Object.values(parsed).every((value) => value === 'working' || value === 'done')) throw new Error('dispatch 와 working|done 객체가 아니다')
-    workerRevivals = parsed as Record<string, 'working' | 'done'>
+    if (!isRecord(parsed) || !Object.values(parsed).every((value) => value === 'working' || value === 'done' || value === 'superseded')) throw new Error('dispatch 와 working|done|superseded 객체가 아니다')
+    workerRevivals = parsed as Record<string, Revival>
   } catch (e) {
     err(`board-sync: --worker-revivals: ${(e as Error).message}`)
     return 2
@@ -496,19 +497,22 @@ export function main(argv: string[]): number {
     // 닫힌 항목에는 작업 중으로 되살리지 않고 성공으로 끝난 것만 고친다. 고친 줄은 이번 틱의 뒤 판정이 같은 값으로 보게 메모리 값도 바꾼다
     for (const row of workerRows.filter((row) => row.status === 'lost' && row.dispatch && Object.hasOwn(workerRevivals, row.dispatch))) {
       const revival = workerRevivals[row.dispatch!]
+      // 대체돼 접는 줄은 성공 보고가 아니다. 보고를 기다리는 줄을 접으면 보고 단계가 끝나 항목이 닫히므로 끊김으로 둔다
+      if (revival === 'superseded' && awaitsReport(item, row)) continue
       if (revival === 'working' && item.status === 'done') continue
       if (revival === 'working' && gone(row.worktree)) continue
       cmds.push(['worker-add', id, row.role, '--worktree', row.worktree, '--dispatch', row.dispatch!])
       // worker-add 가 대표 칸을 이 줄의 워크트리로 되돌려 놓는다. 대표가 원래 비었거나 이 줄이었을 때만 끝낸 뒤 비운다
-      if (revival === 'done') cmds.push(['worker-end', id, 'done', '--dispatch', row.dispatch!, ...(!item.worktree || item.worktree === row.worktree ? ['--clear'] : [])])
-      row.status = revival
-      row.endedAt = revival === 'done' ? new Date().toISOString() : null
+      const ended = revival !== 'working'
+      if (ended) cmds.push(['worker-end', id, 'done', '--dispatch', row.dispatch!, ...(!item.worktree || item.worktree === row.worktree ? ['--clear'] : [])])
+      row.status = ended ? 'done' : 'working'
+      row.endedAt = ended ? new Date().toISOString() : null
     }
     // 되살림 판정이 없는 끊김 줄 가운데 다시 띄울 일이 없는 줄을 끝남으로 고친다(받은 요청 96). 같은 워크트리에 더 늦게 적힌 다른 dispatch 의 줄이 있거나,
     // 워크트리가 정리돼 없어졌고 그 줄의 브랜치와 PR 번호로 열린 PR 이 없는 줄이다. 열린 PR 목록을 읽지 못했으면 워크트리 기준은 보지 않는다.
-    // Orca 가 아직 열려 있다고 본 줄(되살림 working 인데 워크트리가 없어 건너뛴 줄)과 보고 받기 단계를 기다리는 항목의 줄은 건드리지 않는다.
-    // 보고를 기다리는 항목에서 줄을 done 으로 접으면 보고를 받은 것으로 단계가 끝나 항목이 닫힌다
-    for (const row of awaitsWorkerReport(item) ? [] : workerRows.filter((row) => row.status === 'lost' && !(row.dispatch && Object.hasOwn(workerRevivals, row.dispatch)))) {
+    // Orca 가 판정한 줄(되살림이 있는 줄)과 보고를 기다리는 줄(awaitsReport)은 건드리지 않는다.
+    // 보고 받기 단계나 기능 단계 보고를 기다리는 줄을 done 으로 접으면 보고를 받은 것으로 단계가 끝난다
+    for (const row of workerRows.filter((row) => row.status === 'lost' && !(row.dispatch && Object.hasOwn(workerRevivals, row.dispatch)) && !awaitsReport(item, row))) {
       if (!supersededRows.has(row)) {
         if (!gone(row.worktree)) continue
         const known = openPrsKnown()
