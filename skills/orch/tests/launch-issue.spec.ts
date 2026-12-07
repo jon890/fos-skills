@@ -1,6 +1,7 @@
 // 띄우기의 이슈 준비와 연결(lib/issues.ts 의 launchIssueInput, prepareIssue, linkPreparedIssue)을 대역 gh 로 본다.
 // 띄우기 main 을 통째로 돌리는 사례는 launch-worker.spec.ts 의 "기능 이슈" 가 본다. 스펙: docs/features/issue-tracking/spec.md REQ1, REQ8
 import assert from 'node:assert/strict'
+import { writeFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { launchIssueInput, linkPreparedIssue, prepareIssue, type LaunchInput } from '../scripts/lib/issues.ts'
 import { claimMarker, PEER } from './claims-fake-gh.ts'
@@ -99,4 +100,14 @@ test('설정을 켠 직후 첫 띄우기에서도 새 항목에 이슈가 생긴
   const f = issueFixture({ items: [] })
   const prepared = await inEnv(f, () => prepareIssue(f.repo, input(f, { item: 'feat-new' })))
   assert.equal(prepared.issue, URL1)
+})
+
+test('항목에 이미 연결된 이슈와 다른 이슈를 지시서에 적으면 준비가 거절된다', async () => {
+  const f = issueFixture()
+  writeFileSync(f.board, JSON.stringify({ items: [{ ...boardItems(f)[0], issue: URL7 }] }))
+  const same = await inEnv(f, () => prepareIssue(f.repo, input(f, { ref: '7' })))
+  assert.equal(same.ok, true)
+  const other = await inEnv(f, () => prepareIssue(f.repo, input(f, { ref: '8' })))
+  assert.equal(other.ok, false)
+  assert.match(other.lines.join('\n'), /이미 다른 이슈/)
 })

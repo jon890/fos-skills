@@ -131,9 +131,10 @@ export function issuesConfig(featureRepo: string): IssuesConfig {
 
 type BoardRead = { ok: true; items: Record<string, unknown>[] } | { ok: false; error: string }
 
-function readBoardItems(repo: string): BoardRead {
+// missingOk 가 거짓이면 보드 파일이 없는 것도 읽기 실패로 본다. 닫기는 파일이 사라진 보드를 빈 보드로 읽지 않는다
+function readBoardItems(repo: string, missingOk = true): BoardRead {
   const file = boardPath(repo)
-  if (!existsSync(file)) return { ok: true, items: [] }
+  if (!existsSync(file)) return missingOk ? { ok: true, items: [] } : { ok: false, error: `보드 파일이 없다: ${file}` }
   try {
     return { ok: true, items: readBoard(file) }
   } catch (e) {
@@ -529,7 +530,15 @@ export async function prepareIssue(repo: string, input: LaunchInput): Promise<Pr
   if (!key) return { ok: true, lines: [], issue: null, key: null }
   if (input.item) {
     const item = boardItem(repo, input.item)
-    if (typeof item?.issue === 'string' && item.issue) return { ok: true, lines: [], issue: item.issue, key: null }
+    if (typeof item?.issue === 'string' && item.issue) {
+      // 지시서가 다른 이슈를 적었으면 기존 연결을 바꾸지 않고 시작을 거절한다
+      const slug = input.ref ? repoIdentity(input.featureRepo) : null
+      const wanted = input.ref && slug ? issueRef(input.ref, slug) : null
+      if (input.ref && wanted?.url.toLowerCase() !== item.issue.toLowerCase()) {
+        return { ok: false, lines: [`ISSUE-ATTACH-REFUSED ${input.item}: 항목에 이미 다른 이슈(${item.issue})가 연결돼 있어 지시서의 이슈(${input.ref})를 붙이지 않는다`], issue: null, key: null }
+      }
+      return { ok: true, lines: [], issue: item.issue, key: null }
+    }
   }
   if (input.ref) {
     const done = await attachIssue(repo, { item: input.item, featureRepo: input.featureRepo, ref: input.ref, board: false, key, folder: input.folder ?? undefined })
@@ -602,7 +611,7 @@ function closeIssue(featureRepo: string, url: string, reason: 'completed' | 'not
 // 설정이 켜진 저장소도, 기록도, 이슈 칸이 있는 항목도 없으면 GitHub 를 부르지 않는다
 export async function syncIssues(repo: string): Promise<string[]> {
   const lines: string[] = []
-  const board = readBoardItems(repo)
+  const board = readBoardItems(repo, false)
   const items = board.ok ? board.items : []
   // 1. 만들기
   for (const item of items) {

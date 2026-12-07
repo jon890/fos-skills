@@ -1,6 +1,6 @@
 // 상주 루프의 이슈 단계(lib/issues.ts 의 syncIssues)가 만들고, 연결하고, 닫는 일을 대역 gh 로 본다. 스펙: docs/features/issue-tracking/spec.md REQ1, REQ5, REQ10
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { claimBody } from '../scripts/lib/claims.ts'
@@ -188,4 +188,12 @@ test('완료 닫기가 실패한 뒤 다시 닫을 때 머지된 PR 목록 댓�
   patchGh(f, { fail: [] })
   assert.deepEqual(await tick(f), [`ISSUE-CLOSED feat-a ${URL1} completed`])
   assert.equal(issue1(f).comments.filter((c) => c.body.startsWith('머지된 PR')).length, 1)
+})
+
+test('보드 파일이 사라지면 항목이 지워진 것으로 보지 않고 이슈를 닫지 않는다', async () => {
+  const f = linked()
+  rmSync(f.board)
+  await tick(f)
+  assert.deepEqual(await tick(f), [])
+  assert.equal(issue1(f).state, 'open')
 })
