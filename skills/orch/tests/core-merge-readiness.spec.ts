@@ -354,3 +354,15 @@ test('이슈 기록이나 PR 생성 시각을 읽지 못하면 조회 실패로 
   const judged = judgeReadiness(snap({ boardItems: issueBoard, body: { ok: true, value: `이슈: ${ISSUE_URL}`, head: HEAD }, issueLink: { ok: false, error: 'PR 을 만든 시각을 읽지 못했다' } }), policy, full)
   assert.deepEqual(judged.reasons.map((r) => [r.kind, r.text]), [['lookup', 'PR 을 만든 시각을 읽지 못했다']])
 })
+
+test('여러 저장소가 보드를 함께 써 PR 번호가 겹치면 PR 저장소의 이슈만 요구한다', () => {
+  const shared = { ok: true as const, value: [
+    { id: 'other-a', status: 'doing', pr: '7', issue: 'https://github.com/other/repo/issues/1' },
+    { id: 'feat-a', status: 'doing', pr: '7', issue: ISSUE_URL },
+  ] }
+  const pr = { repository: 'github.com/jon890/fos-skills' }
+  assert.deepEqual(texts(snap({ boardItems: shared, body: { ok: true, value: `이슈: ${ISSUE_URL}`, head: HEAD }, issueLink: link() }, pr)), [])
+  const onlyOther = { ok: true as const, value: [shared.value[0]] }
+  const judged = judgeReadiness(snap({ boardItems: onlyOther, body: undefined }, pr), policy, { scope: 'light' })
+  assert.ok(!judged.need.includes('issueLink'), '다른 저장소의 이슈는 요구하지 않는다')
+})

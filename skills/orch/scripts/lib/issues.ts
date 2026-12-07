@@ -382,10 +382,10 @@ function ensureLocked(repo: string, input: EnsureInput, cfg: IssuesConfig, label
   const ctx: Ctx = { repo, data, key, label, featureRepo: input.featureRepo, board: input.board !== false, lines: [] }
   const found = takeRecord(data, key, input)
   if (found && found.issue && ['linked', 'closed', 'handed-off'].includes(found.state)) {
-    if (force && found.state === 'linked' && found.project === 'failed') {
-      projectStep(ctx, found, cfg)
-      save(repo, data, key, found)
-    }
+    if (force && found.state === 'linked' && found.project === 'failed') projectStep(ctx, found, cfg)
+    // 요청 기록 쓰기가 앞서 실패했으면 다시 한다
+    if (found.state === 'linked') linkRequest(ctx, found)
+    save(repo, data, key, found)
     return { ok: true, lines: ctx.lines, issue: found.issue }
   }
   const rec = found ?? freshRecord(input.item, { repo: repoKey(input.featureRepo), folder: input.folder })
@@ -709,6 +709,13 @@ async function syncOne(repo: string, key: string, board: BoardRead): Promise<str
       case 'none':
         return []
       case 'update': {
+        // 요청 기록 쓰기가 앞서 실패했으면 틱마다 다시 한다. 같은 실패는 한 번만 알린다
+        if (rec.request === null && rec.item) {
+          const ctx: Ctx = { repo, data, key, label, featureRepo, board: true, lines: [] }
+          linkRequest(ctx, rec)
+          if (rec.request !== null) save(repo, data, key, rec)
+          else if (ctx.lines.length > 0) return reasonOnce(repo, data, key, rec, ctx.lines[0])
+        }
         const changed = rec.lastStatus !== decision.lastStatus || rec.mergedPrs !== decision.mergedPrs || rec.finalPr !== decision.finalPr || rec.missing !== 0 || rec.state !== 'linked'
         if (!changed) return []
         Object.assign(rec, { lastStatus: decision.lastStatus, mergedPrs: decision.mergedPrs, finalPr: decision.finalPr, missing: 0, state: 'linked' })

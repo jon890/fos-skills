@@ -1,6 +1,7 @@
 // orch board issue 의 요청 연결, 기능 항목이 아닌 항목, 설정을 켤 때의 기존 항목 목록을 본다. 스펙: docs/features/issue-tracking/spec.md REQ2, REQ4
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { newRecord, readRequest, requestResponse, requestText, writeRequest } from '../scripts/lib/requests.ts'
 import { boardIssue, boardItems, creates, FOLDER, ghState, issueFixture, issueRecords, orch, SLUG } from './issues-fixture.ts'
@@ -89,4 +90,21 @@ test('설정 파일을 직접 고쳐 켜면 처음 다루는 쪽이 기존 항�
   }
   assert.equal(ghState(f).calls.filter((call) => call.includes('issue create')).length, 0)
   assert.equal(boardIssue(f, 'feat-a').code, 0, '기존 항목은 orch board issue 로 만든다')
+})
+
+test('요청 기록 쓰기가 한 번 실패해도 다시 부른 명령이 요청에 이슈를 적는다', () => {
+  const f = issueFixture()
+  const number = withRequest(f, 'feat-a')
+  const dir = join(f.repo, '.orch', 'state', 'requests')
+  chmodSync(dir, 0o555)
+  try {
+    const first = boardIssue(f, 'feat-a')
+    assert.match(first.stdout, /ISSUE-ERROR feat-a: 요청 기록에 이슈를 적지 못했다/)
+    assert.equal(boardItems(f)[0].issue, URL1, '요청 기록 실패와 관계없이 이슈와 항목은 연결된다')
+  } finally {
+    chmodSync(dir, 0o755)
+  }
+  assert.equal(readRequest(f.repo, number)!.issue, undefined)
+  boardIssue(f, 'feat-a')
+  assert.equal(readRequest(f.repo, number)!.issue, URL1)
 })
