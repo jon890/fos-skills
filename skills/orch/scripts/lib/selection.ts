@@ -1,15 +1,20 @@
 // 지침 표와 지시서의 선택 계약. lint 와 launch 차례 0 이 같은 검사를 쓴다.
+// 모델 표(references/agent-selection.md 「모델」)의 행마다 후보 칸에 `에이전트` `모델` `effort` 조합을 ` / ` 로 나눠 적는다.
+// 지시서의 조합이 그 행의 후보이면 이유만으로, 아니면 `후보 밖:` 이유가 있어야 받는다. launch 는 지시서의 조합 그대로 띄운다(교대 없음).
 import { selectionsOf, type Candidate } from './spec.ts'
 import type { CandidateOverride } from './launched.ts'
 import { outsideFences } from './common-rules.ts'
 import { readSpecFrontmatter } from './spec-frontmatter.ts'
 import { sameFamily } from './model-generation.ts'
-import { gradeCandidates, readSelectionTable } from './limit-table.ts'
+import { readSelectionTable } from './limit-table.ts'
 import { LINE_BREAK } from '../core/text.ts'
 
-type ModelPolicy = { grade: string | null; workers: Candidate[]; alternates: boolean }
+type ModelPolicy = { workers: Candidate[] }
 
-// 행의 등급과 effort, 한도 표의 모델 쌍을 함께 읽는다.
+const EFFORT = '기본|low|medium|high|xhigh|max|ultra'
+const CANDIDATE = new RegExp(`^\`(claude|codex|grok)\` \`([a-z][a-z0-9.-]*)\` \`(${EFFORT})\`$`)
+
+// 행의 후보 칸을 표 순서대로 읽는다. 조합 하나라도 꼴이 틀리면 그 행은 후보를 읽지 못한 것(빈 목록)이다
 export function modelPolicies(table: string): Map<string, ModelPolicy> {
   const lines = table.split('\n')
   const start = lines.indexOf('## 모델')
@@ -17,20 +22,13 @@ export function modelPolicies(table: string): Map<string, ModelPolicy> {
   const rest = lines.slice(start + 1)
   const end = rest.findIndex(line => /^#{1,6} /.test(line))
   const policies = new Map<string, ModelPolicy>()
-  const grades = gradeCandidates(table)
   for (const line of end === -1 ? rest : rest.slice(0, end)) {
     const cells = line.split('|').slice(1, -1).map(cell => cell.trim())
     const id = /^`([a-z][a-z0-9-]*)`$/.exec(cells[0] ?? '')?.[1]
     if (!id) continue
-    const grade = cells[2]?.match(/^`([a-z][a-z0-9-]*)`$/)?.[1] ?? null
-    const effort = cells[3]?.match(/^`(기본|low|medium|high|xhigh|max|ultra)`$/)?.[1]
-    const candidates = grade ? grades.get(grade) : undefined
-    // 이 표의 두 모델 칸에 적힌 effort 가 행의 값보다 먼저다. 같은 등급을 쓰는 행끼리 한 모델의 effort 만 다르게 둘 수 있다
-    const shown = new Map([...(cells[4] ?? '').matchAll(/`([a-z][a-z0-9.-]*)` `(기본|low|medium|high|xhigh|max|ultra)`/g)].map(([, model, e]) => [model, e]))
-    const workers = cells.length === 5 && effort && candidates ? candidates
-      .filter(worker => id !== 'security-review' || worker.agent === 'claude')
-      .map(worker => ({ ...worker, effort: worker.effort ?? shown.get(worker.model!) ?? effort })) : []
-    policies.set(id, { grade, workers, alternates: workers.length === 2 && id !== 'review' })
+    const parsed = cells.length === 4 ? cells[2].split(/\s+\/\s+/).map(piece => CANDIDATE.exec(piece.trim())) : []
+    const workers = parsed.length && parsed.every(m => m) ? parsed.map(m => ({ agent: m![1], model: m![2], effort: m![3] })) : []
+    policies.set(id, { workers })
   }
   return policies
 }
@@ -44,20 +42,28 @@ function readModelPolicies(file?: string): Map<string, ModelPolicy> {
   return modelPolicies(readSelectionTable(file))
 }
 
-// 모델은 같은 계열이면 세대가 달라도 같은 worker 로 본다. 띄울 때 launch-worker 가 그 계열의 최신 세대로 바꾼다(lib/model-generation.ts)
+// 모델은 같은 계열이면 세대가 달라도 같은 worker 로 본다. 띄울 때 launch-worker 가 그 계열의 최신 세대로 바꾼다(lib/model-generation.ts).
+// 계열을 모르는 모델(grok 같은 것)은 모델 ID 가 같아야 한다
 function sameWorker(a: Candidate, b: Candidate): boolean {
   return a.agent === b.agent && sameFamily(a.model, b.model) && a.effort === b.effort
 }
 
-export function turnPolicy(selection: ReturnType<typeof selectionsOf>[number], continuation: boolean): ModelPolicy | null {
-  if (selection.outsideReason) return null
-  const policy = readModelPolicies().get(selection.row ?? '')
-  return policy?.alternates && (continuation || policy.workers.some(worker => sameWorker(worker, selection))) ? policy : null
-}
-
-export function acceptsTurnCandidate(policy: ModelPolicy, candidate: Candidate): boolean {
-  const selected = { ...candidate, effort: candidate.effort ?? '기본' }
-  return candidate.effort !== '기본' && policy.workers.some(worker => sameWorker(worker, selected))
+// Grok 을 고른 지시서의 결제와 잠금 낱말(스펙 DECISION17). 코드 블록 밖 본문에서 첫 낱말의 파일 줄 번호와 낱말이다. Grok 이 아니거나 없으면 null 이다.
+// 한국어는 조사나 합성어가 붙어도 찾는다. `락` 은 허락, 연락, 맥락, 누락 같은 다른 낱말의 끝 글자일 때 뺀다.
+// 영어는 대소문자를 무시하고 낱말 경계에서 찾는다. `.` 나 `-` 바로 뒤는 파일 이름(yarn.lock, package-lock.json, pnpm-lock.yaml)으로 보고 뺀다
+const RISKY = /(결제|환불|정산|잠금|(?<![허연탈하쾌맥누수단폭급추일낙])락|교착|트랜잭션)|(?<![A-Za-z0-9_.-])(payments?|refunds?|locks?|mutex(?:es)?|deadlocks?|transactions?)(?![A-Za-z0-9_])/i
+export function riskyGrokChoice(text: string): { no: number; word: string } | null {
+  const [selection] = selectionsOf(text)
+  if (selection?.agent !== 'grok') return null
+  const spec = readSpecFrontmatter(text)
+  const body = spec.format === 'frontmatter' ? spec.body : text
+  const offset = spec.format === 'frontmatter' ? spec.bodyLine : 1
+  const lines = outsideFences(body.split(LINE_BREAK))
+  for (const [index, line] of lines.entries()) {
+    const m = RISKY.exec(line)
+    if (m) return { no: offset + index, word: m[1] ?? m[2] }
+  }
+  return null
 }
 
 export function candidateOverrideOf(text: string): CandidateOverride | null {

@@ -23,14 +23,14 @@
 //     allLaunches    저장소의 기록 전부. 최신순
 
 import type { Generation } from './model-generation.ts'
-import type { ModelTurn } from './model-turn.ts'
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { realPath } from './fs.ts'
 import { ensure, pathOf } from './paths.ts'
 
 export type CandidateOverride = { row: string | null; agent: string | null; model: string | null; effort: string | null; reason: string; effortLimit?: string | null; from?: { agent: string | null; model: string | null; effort: string | null; outsideReason?: string } }
-export type Alternation = ModelTurn & { reason: string; from: NonNullable<CandidateOverride['from']> }
+// 옛 교대(model-alternation)가 남긴 기록. 새 띄우기는 쓰지 않고, 앞서 띄운 worker 의 이어하기와 재시도가 처음 선택을 찾을 때만 읽는다
+export type Alternation = { grade: string; agent: 'claude' | 'codex'; reason: string; from: NonNullable<CandidateOverride['from']> }
 // generation 은 띄울 때 바꾼 모델 세대(lib/model-generation.ts), modelId 는 Claude 를 계열 이름으로 띄웠을 때 세션 기록에서 읽은 실제 모델 ID 다
 export type Effective = { agent?: string | null; model?: string | null; effort?: string | null; candidateOverride?: CandidateOverride; alternation?: Alternation; generation?: Generation; modelId?: string | null }
 export type MainGuardStamp = { version: 1; main: string | null; caller_repo: string; target_repo: string }

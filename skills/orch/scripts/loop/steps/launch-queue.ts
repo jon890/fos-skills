@@ -26,8 +26,6 @@ function replay(row: LaunchWait) {
     cwd: row.cwd,
     env: {
       [REPLAY_ID]: row.id, ORCH_OUTPUT: 'short',
-      ORCH_RELAUNCH_TURN: row.relaunch?.turn,
-      ORCH_RELAUNCH_PROVIDER_CHANGED: row.relaunch?.providerChanged ? '1' : undefined,
     },
     timeoutMs: RETRY_TIMEOUT_MS, group: true,
   })

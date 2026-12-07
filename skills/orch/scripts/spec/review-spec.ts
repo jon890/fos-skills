@@ -1,5 +1,5 @@
 // 리뷰 worker 지시서를 PR 번호로 만든다. templates/spec-review.md 를 PR 메타데이터로 채워 지시서 폴더에 쓴다.
-// 사용법: orch spec review <PR> [--repo DIR] [--specs-dir DIR] [--out FILE] [--impl-agent claude|codex] [--review-worker] [--force]
+// 사용법: orch spec review <PR> [--repo DIR] [--specs-dir DIR] [--out FILE] [--impl-agent claude|codex|grok] [--review-worker] [--force]
 //
 //     <PR>           리뷰할 PR 번호(`#12` 도 받는다)
 //     --specs-dir    지시서 폴더. 주지 않으면 진입점이 설정(finish.specs_dir)이나 기본 폴더로 채운다
@@ -40,7 +40,7 @@ import { oneLine } from '../lib/output.ts'
 import { pathOf } from '../lib/paths.ts'
 import { fillReviewSpec, implementerOf, isRereviewFile, reviewBranchFor, reviewerFor, unfilled } from '../lib/review-spec.ts'
 
-const USAGE = '사용법: orch spec review <PR> [--repo DIR] [--specs-dir DIR] [--out FILE] [--impl-agent claude|codex] [--review-worker] [--force]'
+const USAGE = '사용법: orch spec review <PR> [--repo DIR] [--specs-dir DIR] [--out FILE] [--impl-agent claude|codex|grok] [--review-worker] [--force]'
 
 // 같은 이름의 브랜치가 이미 있는 곳. 로컬 브랜치(워크트리에 체크아웃된 것 포함)와 원격 추적 브랜치(마지막 fetch 기준, 네트워크는 부르지 않는다)를 본다. 없으면 null 이다
 function branchTaken(repo: string, branch: string): string | null {
@@ -80,8 +80,8 @@ export function main(argv: string[]): number {
     process.stderr.write(`${USAGE}\nreview-spec: PR 번호 하나를 준다\n`)
     return 2
   }
-  if (values['impl-agent'] && !['claude', 'codex'].includes(values['impl-agent'])) {
-    process.stderr.write(`${USAGE}\nreview-spec: --impl-agent 는 claude 나 codex 다\n`)
+  if (values['impl-agent'] && !['claude', 'codex', 'grok'].includes(values['impl-agent'])) {
+    process.stderr.write(`${USAGE}\nreview-spec: --impl-agent 는 claude, codex, grok 가운데 하나다\n`)
     return 2
   }
   const fail = (reason: string): number => {
@@ -107,7 +107,7 @@ export function main(argv: string[]): number {
 
   const history = implementerOf(launchHistory(repo), pr.headRefName)
   const agent = values['impl-agent'] ?? history.found?.agent
-  if (!agent) return fail(`구현 worker 를 이력에서 찾지 못했다(브랜치 ${pr.headRefName}). --impl-agent claude|codex 로 구현한 제공자를 알려 준다`)
+  if (!agent) return fail(`구현 worker 를 이력에서 찾지 못했다(브랜치 ${pr.headRefName}). --impl-agent claude|codex|grok 로 구현한 제공자를 알려 준다`)
   const reviewer = reviewerFor(agent)
   if (!reviewer) return fail(`구현 worker 의 제공자 ${agent} 는 다른 제공자를 정할 수 없다. 지시서를 직접 쓴다`)
   const implementer = values['impl-agent'] && values['impl-agent'] !== history.found?.agent
@@ -136,7 +136,7 @@ export function main(argv: string[]): number {
   process.stdout.write(`REVIEW-SPEC-WORKER impl=${implementer.agent}${implementer.model ? `/${implementer.model}` : ''} review=${reviewer.agent}/${reviewer.model}/${reviewer.effort}\n`)
   process.stdout.write(`REVIEW-SPEC-FILL ${unfilled(text).join('; ')}\n`)
   if (pr.state !== 'OPEN') process.stdout.write(`REVIEW-SPEC-WARN PR #${pr.number} 의 상태가 ${pr.state} 다\n`)
-  if (!values['impl-agent'] && history.agents.length > 1) process.stdout.write(`REVIEW-SPEC-WARN 구현 이력의 제공자가 둘 이상이다(${history.agents.join(', ')}). 가장 늦은 ${agent} 의 반대로 골랐다\n`)
+  if (!values['impl-agent'] && history.agents.length > 1) process.stdout.write(`REVIEW-SPEC-WARN 구현 이력의 제공자가 둘 이상이다(${history.agents.join(', ')}). 가장 늦은 ${agent} 를 기준으로 골랐다\n`)
   return 0
 }
 

@@ -499,6 +499,30 @@ describe('지시서 검사', () => {
     }
   })
 
+  test('REQ5: Grok 을 고른 지시서 본문에 결제나 잠금 낱말이 있으면 첫 줄에 Grok 경고 한 줄을 내고 막지는 않는다', () => {
+    const spec = (agent: string, body: string) => [
+      '# 작은 수정',
+      '허락: push 와 PR 생성을 사용자가 허락했다.',
+      agent === 'grok'
+        ? 'worker 선택: `grok` `grok-4.7` effort `high`. 행: small-fix. 이유: 정해진 작은 수정.'
+        : 'worker 선택: `codex` `gpt-6.1-sol` effort `low`. 행: small-fix. 이유: 정해진 작은 수정.',
+      BRANCH,
+      NO_LOOP,
+      body,
+      '',
+    ].join('\n')
+    const risky = write(join(specs, 'spec-grok.md'), spec('grok', '결제 취소 뒤 잠금 해제 순서를 고친다.\n환불도 본다.'))
+    const r = run(['--repo', repo, risky])
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.equal(r.stdout.match(/: Grok: /g)?.length, 1, r.stdout)
+    assert.match(r.stdout, /spec-grok\.md:7: Grok: 본문의 `결제` 는 결제나 잠금 경로의 일로 보인다/)
+    assert.match(r.stderr, /Grok 경고 1건/)
+    // 낱말이 코드 블록 안에만 있거나 Grok 이 아니면 조용하다
+    const fenced = write(join(specs, 'spec-grok-fenced.md'), spec('grok', '```\npayment.lock()\n```'))
+    const codex = write(join(specs, 'spec-codex.md'), spec('codex', '결제 취소 뒤 잠금 해제 순서를 고친다.'))
+    for (const file of [fenced, codex]) assert.doesNotMatch(run(['--repo', repo, file]).stdout, /Grok:/, file)
+  })
+
   test('허락 줄이 ssh 나 홈서버 조회를 허락하고 codex 를 고르면 원격 경고를 낸다', () => {
     const header = (permission: string, agent: string) => [
       '# 원격',

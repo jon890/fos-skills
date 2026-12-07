@@ -27,19 +27,18 @@
 //     --run            worker-start 와 다시 띄우기에 줄 Run. 없으면 코디네이터에 묶인 Run 이다
 //     --no-pr      PR 없는 작업으로 기록해 완료 근거 경고를 생략한다
 //     --preflight      --task 와 함께 준다. 차례 0~1-1(선택, 모델, Claude 프로필, orch PATH, `허락:` 줄, orch 폴더 이전, worker.commit_check 설정, spec-lint)만 하고
-//                      통과하면 `PREFLIGHT-OK` 와 0, 걸리면 같은 거부와 종료 코드로 끝난다. 교대 차례를 잡으면 `LAUNCH-EFFECTIVE` 에 실행 후보도 낸다.
-//                      orch worker relaunch 는 abandon 전에 이 차례를 받아 최종 시작에 이어 쓴다. 번호 예약, 워크트리 확인, before-launch 는 하지 않는다.
+//                      통과하면 `PREFLIGHT-OK` 와 0, 걸리면 같은 거부와 종료 코드로 끝난다. 번호 예약, 워크트리 확인, before-launch 는 하지 않는다.
 //     --watch          띄운 뒤 worker-show 의 단계를 볼 초. 기본 90. 0 이면 보지 않는다
 //     WORKER_ARGS      worker-start 에 그대로 넘긴다(--agent, --model, --effort, --terminal 같은 것). 생략하면 지시서의 `worker 선택:` 값이다.
 //                      --terminal 은 --agent, --model, --effort 와 함께 쓰지 못한다
 //
 // 차례:
-//     0. 선택 인자가 모두 없으면 fillSelectionDefaults 가 지시서 값을 넣는다. 넣은 값은 직접 준 값과 같게 이어하기 판단, 교대, 기록을 거친다.
+//     0. 선택 인자가 모두 없으면 fillSelectionDefaults 가 지시서 값을 넣는다. 넣은 값은 직접 준 값과 같게 이어하기 판단과 기록을 거친다.
 //        selectionVerdict 로 지시서의 행별 worker 와 후보 밖 이유를 검사한다. 새 지시서의 비교 칸과 experiment 줄은 거절한다.
-//        새 실행은 agent/model/effort 도 대조한다. 교대하는 행은 두 조합을 받는다. 같은 지시서·설정의 이어하기는 옛 형식을 허용한다.
-//     0-0. 등급의 차례로 모델을 고르고 세대를 정한다. 사용 한도가 소진됐으면 같은 등급의 짝으로 바꾼다. 고정 선택은 기존 한도 표를 따른다.
-//        저장소 설정 worker.prefer_provider(claude, codex)가 있고 그 등급 후보에 있으면 차례를 쓰지 않고 그 제공자를 먼저 고른다.
-//        alternation.reason 이 `선호 제공자: worker.prefer_provider <제공자>` 이고, 지시서와 제공자가 다르면 경고 한 줄을 낸다. `후보 밖:` 은 교대가 없어 설정보다 먼저다
+//        새 실행은 agent/model/effort 도 대조한다. 지시서와 다른 조합은 같은 행의 후보라도 거부한다. 같은 지시서·설정의 이어하기는 옛 형식을 허용한다.
+//     0-0. 지시서의 조합 그대로 세대를 정한다(교대 없음, worker-model-choice 스펙 REQ1). 사용 한도가 소진됐으면 한도 표의 같은 등급 대응으로 바꾼다.
+//        옛 저장소 설정 worker.prefer_provider 가 남아 있으면 띄우기를 막지 않고 지우라는 경고 한 줄을 낸다. 제공자는 바꾸지 않는다.
+//        Grok 은 한도를 아직 읽지 못해 `USAGE-UNKNOWN grok <이유>` 한 줄을 내고 그대로 띄운다.
 //        모든 후보가 소진됐으면 워크트리와 Task 를 만들기 전에 초기화 시각을 안내하고 멈춘다. 자료가 없으면 USAGE-UNKNOWN 을 내고 이용을 허용한다.
 //        직접 고른 모델(후보 밖:)에도 한도 검사를 한다. 세대 고정 규칙은 원래 모델에만 적용한다.
 //        codex 후보는 그 계정 홈에서 `codex app-server` 의 hooks/list 로 신뢰를 기다리는 hook(untrusted, modified)이 있는지 본다(lib/codex-hook-trust.ts).
@@ -198,7 +197,7 @@ import { checkLaunchSettings } from '../lib/model-check.ts'
 import { claudeGeneration, codexGeneration, parseModel, pinnedCheck, readCodexModels, sameFamily, type Generation, type WorkerHome } from '../lib/model-generation.ts'
 import { claudeModelOf } from '../lib/session-tokens.ts'
 import { defaultBase, git, mainCheckout } from '../lib/git.ts'
-import { launchesAt, latestTaskLaunch, readLaunch, recordLaunch, type Alternation, type CandidateOverride, type Effective } from '../lib/launched.ts'
+import { launchesAt, latestTaskLaunch, readLaunch, recordLaunch, type CandidateOverride, type Effective } from '../lib/launched.ts'
 import { closeTerminal, orca, orcaBin, repoRegistered, repoVisibility, repoVisibilityActions, withFull } from '../lib/orca.ts'
 import { writeReviewLaunch } from '../lib/review-launch.ts'
 import { requireMigrated } from '../lib/paths.ts'
@@ -215,9 +214,7 @@ import { configureShellSshAgent, configureSshAgent } from '../lib/ssh-agent.ts'
 import { checkWorkerOrch } from '../lib/worker-path.ts'
 import { reviewPrOfSpec, verifyTargetOfSpec } from '../lib/review.ts'
 import { latestTerminal, launchHistory, recordHistory, specCounts } from '../lib/launch-history.ts'
-import { acceptsTurnCandidate, candidateOverrideOf, pinnedSelection, selectionVerdict, turnPolicy } from '../lib/selection.ts'
-import { parseModelTurn, takeModelTurn, type ModelTurn } from '../lib/model-turn.ts'
-import type { Provider } from '../lib/worker-account.ts'
+import { candidateOverrideOf, pinnedSelection, selectionVerdict } from '../lib/selection.ts'
 import { limitRowOf, readSelectionTable } from '../lib/limit-table.ts'
 import { launchLimits } from '../lib/launch-limits.ts'
 import { admitLaunch } from '../lib/launch-queue.ts'
@@ -637,8 +634,6 @@ export function selectionReject(specPath: string, passthru: string[], repo: stri
   const verdict = selectionVerdict(text, repo, { launch: true, retry, continuation })
   if (verdict.length) return `${verdict.join('; ')}. 형식: ${SELECTION_FORMAT}`
   const [selection] = selectionsOf(text)
-  const policy = turnPolicy(selection, continuation)
-  if (policy && acceptsTurnCandidate(policy, candidateOf(passthru))) return null
   const mismatched: string[] = []
   for (const [name, want] of [['--agent', selection.agent], ['--model', selection.model], ['--effort', selection.effort === '기본' ? null : selection.effort]] as const) {
     const given = passValue(passthru, name)
@@ -653,7 +648,6 @@ export type Decided = {
   warnings: string[]
   notices: string[]
   limitOverride: CandidateOverride | null
-  alternation: Alternation | null
   generation: Generation | null
   accountsChanged: () => boolean
 }
@@ -663,11 +657,11 @@ function candidateOf(args: string[]): Candidate {
 }
 
 // 원래 지시서는 그대로 두고 시작 인자 사본에서 후보를 비교한다. 최종 후보가 정해지면 인자를 바꾼다.
-export function decideSettings(specPath: string, passthru: string[], repo: string, opts: { retry: boolean; continuation: boolean; turn?: ModelTurn | null; providerChanged?: boolean }): Decided {
+export function decideSettings(specPath: string, passthru: string[], repo: string, opts: { retry: boolean; continuation: boolean }): Decided {
   const warnings: string[] = []
   const notices: string[] = []
   const remote = remoteSelectorOf(passthru) !== null
-  const result: Decided = { reject: null, warnings, notices, limitOverride: null, alternation: null, generation: null, accountsChanged: () => false }
+  const result: Decided = { reject: null, warnings, notices, limitOverride: null, generation: null, accountsChanged: () => false }
   if (passthru.includes('--terminal')) return result
   function reject(text: string, code: number): Decided {
     return { ...result, reject: { text, code } }
@@ -680,33 +674,11 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
   const [selection] = selectionsOf(text)
   const requested = candidateOf(passthru)
   if (!selection) return result
-  const policy = turnPolicy(selection, opts.continuation)
-  let ordered: Candidate[] | null = null
-  if (policy?.grade && reviewPrOfSpec(text) === null) {
-    const requestedInGrade = acceptsTurnCandidate(policy, requested)
-    const workers = policy.workers.map(worker => requestedInGrade && worker.agent === requested.agent
-      ? requested : { ...worker, effort: worker.effort === '기본' ? null : worker.effort })
-    const preferred = preferredProvider(repo)
-    if (opts.providerChanged) {
-      ordered = [requested, ...workers.filter(worker => worker.agent !== requested.agent)]
-    } else if (preferred && workers.some(worker => worker.agent === preferred)) {
-      // 설정한 선호 제공자가 차례보다 먼저다. 차례는 쓰지 않아, 설정을 지우면 멈춘 자리에서 다시 교대한다
-      result.alternation = { grade: policy.grade, agent: preferred, reason: `선호 제공자: worker.prefer_provider ${preferred}`, from: requested }
-      ordered = [...workers.filter(worker => worker.agent === preferred), ...workers.filter(worker => worker.agent !== preferred)]
-    } else {
-      if (preferred) warnings.push(`설정 worker.prefer_provider 의 ${preferred} 가 행 ${selection.row} 의 후보에 없어 교대 차례로 띄운다`)
-      try {
-        const turn = opts.turn?.grade === policy.grade ? opts.turn : takeModelTurn(policy.grade)
-        result.alternation = { ...turn, reason: `번갈아: ${turn.grade} 차례`, from: requested }
-        const [first, second] = workers
-        ordered = first.agent === turn.agent ? [first, second] : [second, first]
-      } catch (e) {
-        return reject(`모델 차례를 저장하지 못했다: ${(e as Error).message}`, 1)
-      }
-    }
-  }
   if (Object.hasOwn(loadConfig(repo).routing ?? {}, 'usage_boost')) {
     warnings.push('routing.usage_boost 는 없어졌다. 저장소 설정에서 이 키를 지운다')
+  }
+  if (Object.hasOwn(loadConfig(repo).worker ?? {}, 'prefer_provider')) {
+    warnings.push('worker.prefer_provider 는 없어졌다. 지시서의 worker 선택으로 띄운다. 저장소 설정에서 이 키를 지운다')
   }
 
   const now = Date.now()
@@ -724,16 +696,12 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
     if (pin.kind === 'outdated') return reject(pin.message, 4)
     if (pin.kind === 'none' && pin.warning) warnings.push(pin.warning)
     initial = { ...requested, generation: pin.kind === 'kept' ? pin.generation : null }
-  } else if (remote && (ordered?.[0] ?? requested).agent === 'codex') {
+  } else if (remote && requested.agent === 'codex') {
     warnings.push('원격 worker 라 이 머신의 Codex 모델 목록으로 세대를 바꾸지 않는다')
-    initial = { ...(ordered?.[0] ?? requested), generation: null }
-  } else initial = prepare(ordered?.[0] ?? requested)
+    initial = { ...requested, generation: null }
+  } else initial = prepare(requested)
 
   function* alternatives(): Generator<Prepared> {
-    if (ordered) {
-      for (const worker of ordered.slice(1)) yield prepare(worker)
-      return
-    }
     let table: string
     try { table = readSelectionTable() } catch { return }
     for (const row of limitRowOf(table, initial)?.same ?? []) {
@@ -769,6 +737,11 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
   }
   const unknown = new Set<string>()
   const choice = chooseWithinLimits(start, rest, ({ agent, model }) => {
+    // Grok 한도 조회는 둘째 PR 이 붙인다(worker-model-choice 설계). 그 전에는 읽지 못한 한도로 알리고 그대로 띄운다
+    if (agent === 'grok' && !unknown.has(agent)) {
+      notices.push('USAGE-UNKNOWN grok 한도 조회를 아직 지원하지 않는다')
+      unknown.add(agent)
+    }
     if ((agent !== 'codex' && agent !== 'claude') || !model) return { windows: [] }
     const evidence = usage.read(agent, model)
     if (evidence.unknown && !unknown.has(agent)) {
@@ -784,11 +757,6 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
   const { chosen, reason } = choice
   const { agent, model, effort, generation } = chosen
   result.generation = generation
-  if (ordered && ordered[0].agent !== requested.agent && agent !== requested.agent) {
-    warnings.push(result.alternation?.reason.startsWith('선호 제공자')
-      ? `설정 worker.prefer_provider 에 따라 요청한 제공자 ${requested.agent} 대신 ${agent} 로 띄운다. 설정을 지우면 다시 교대한다`
-      : `교대 차례에 따라 요청한 제공자 ${requested.agent} 대신 ${agent} 로 띄운다`)
-  }
   if (reason || hookReason) {
     result.limitOverride = {
       row: selection.row, agent, model, effort, reason: reason ?? hookReason!, from: {
@@ -988,14 +956,6 @@ function parse(argv: string[]): Args | 'help' {
     preflight: values.preflight as boolean,
     passthru,
   }
-}
-
-// 교대 등급에서 차례 대신 쓸 제공자(config.json 의 worker.prefer_provider). 없으면 null 이다
-function preferredProvider(repo: string): Provider | null {
-  const value = section<{ prefer_provider?: unknown }>(loadConfig(repo), 'worker', WORKER_KEYS).prefer_provider
-  if (value === undefined || value === null) return null
-  if (value !== 'claude' && value !== 'codex') throw new ConfigError('설정 파일의 worker.prefer_provider 는 claude 나 codex 여야 한다')
-  return value
 }
 
 // 저장소가 한국어 커밋 검사를 켜 두었는가. config.json 의 worker.commit_check 가 false 일 때만 끈다. 없으면 켜짐이다
@@ -1225,9 +1185,9 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     return 1
   }
   const originalArgs = [...passthru]
-  const decide = (turn = parseModelTurn(process.env.ORCH_RELAUNCH_TURN ?? '')) => {
+  const decide = () => {
     passthru.splice(0, passthru.length, ...originalArgs)
-    return decideSettings(a.spec, passthru, retryRepo, { retry: !!a.task, continuation, turn, providerChanged: process.env.ORCH_RELAUNCH_PROVIDER_CHANGED === '1' })
+    return decideSettings(a.spec, passthru, retryRepo, { retry: !!a.task, continuation })
   }
   const firstDecision = decide()
   let decided = firstDecision
@@ -1271,7 +1231,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   if (gate.stop !== null) return gate.stop
   // 번호와 워크트리를 만들기 직전에 다시 조회한다. 준비 중 계정이 바뀌었으면 새 계정으로 한도를 읽는다.
   if (decided.reject || decided.accountsChanged()) {
-    decided = decide(firstDecision.alternation)
+    decided = decide()
     if (decided.accountsChanged()) {
       const message = '거부: Orca 의 선택 계정이 검사 중 계속 바뀌었다. 선택한 뒤 다시 띄운다'
       if (short()) out(message)
@@ -1281,12 +1241,11 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   }
   const decisionStop = reportDecision()
   if (decisionStop !== null) return decisionStop
-  const { limitOverride, alternation, generation } = decided
+  const { limitOverride, generation } = decided
   if (decided !== firstDecision && !launchEnvironmentReady(passthru, remoteSelector, projectDirs)) return 1
   const checkPath = !passthru.includes('--terminal') && passValue(passthru, '--agent') !== 'claude'
   // --preflight 는 0~1-1 의 거부만 보고 끝낸다. 지시서, 워크트리, Orca 를 바꾸지 않는다(relaunch-worker 가 옛 worker 를 abandon 하기 전에 부른다)
   if (a.preflight) {
-    if (alternation) out(`LAUNCH-EFFECTIVE ${JSON.stringify({ ...candidateOf(passthru), alternation, ...(limitOverride ? { candidateOverride: limitOverride } : {}), ...(generation ? { generation } : {}) })}`)
     out('PREFLIGHT-OK')
     return 0
   }
@@ -1333,13 +1292,10 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     : !process.env.ORCA_PAIRING_CODE && (!process.env.ORCA_ENVIRONMENT || process.env.ORCA_ENVIRONMENT === 'local')
   let replayed = false
   if (local) {
-    const turn = process.env.ORCH_RELAUNCH_TURN
-    const providerChanged = process.env.ORCH_RELAUNCH_PROVIDER_CHANGED === '1'
     const capacity = await admitLaunch(retryRepo, {
       command: 'launch', spec: realPath(a.spec), args: argv, cwd: process.cwd(),
       ...(a.worktree ? { worktree: realPath(a.worktree.replace(/^path:/, '')) } : {}),
       ...(reusedTerminal ? { reuseTerminal: reusedTerminal } : {}),
-      ...(turn || providerChanged ? { relaunch: { ...(turn ? { turn } : {}), ...(providerChanged ? { providerChanged } : {}) } } : {}),
     })
     if ('id' in capacity) {
       out(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}`)
@@ -1538,13 +1494,13 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       }
       out(result.stdout + result.stderr)
       // 짧은 출력은 worker-start JSON 을 내지 않는다. 코디네이터가 고른 값과 대조하는 launch.effective 만 판정 줄로 남긴다(references/launch.md 「띄운 직후 확인」)
-      if (result.code === 0 && (candidateOverride || alternation || generation)) {
+      if (result.code === 0 && (candidateOverride || generation)) {
         let effective = {}
         try {
           const value = JSON.parse(result.stdout)?.result?.launch?.effective
           if (value && typeof value === 'object' && !Array.isArray(value)) effective = value
         } catch { /* receipt 가 손상돼도 후보 밖 이유는 남긴다 */ }
-        out(`LAUNCH-EFFECTIVE ${JSON.stringify({ ...(limitOverride || alternation ? candidateOf(passthru) : {}), ...effective, ...(candidateOverride ? { candidateOverride } : {}), ...(alternation ? { alternation } : {}), ...(generation ? { generation } : {}) })}`)
+        out(`LAUNCH-EFFECTIVE ${JSON.stringify({ ...(limitOverride ? candidateOf(passthru) : {}), ...effective, ...(candidateOverride ? { candidateOverride } : {}), ...(generation ? { generation } : {}) })}`)
       } else if (short() && result.code === 0) out(`LAUNCH-EFFECTIVE ${jget(result.stdout, 'launch.effective') || '-'}`)
       // 실패한 시작의 receipt(failedStage, 남은 자원, request id)는 다시 불러 볼 수 없다. 다시 부르면 Task 가 하나 더 생긴다.
       // 그래서 짧은 출력에서도 receipt 전체를 한 줄로 남긴다
@@ -1635,7 +1591,6 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       if (value && typeof value === 'object' && !Array.isArray(value)) effective = value
     } catch { /* receipt 를 읽지 못하면 실행 설정은 null 로 기록한다 */ }
     if (candidateOverride) effective = { ...(limitOverride ? candidateOf(passthru) : {}), ...effective, candidateOverride }
-    if (alternation) effective = { ...candidateOf(passthru), ...effective, alternation }
     // Claude 를 계열 이름으로 띄웠으면 worker 세션 기록에서 실제 모델 ID 를 읽어 남긴다(머리 주석의 「0-0-1」).
     // 세대를 바꾼 띄우기뿐 아니라 지시서가 처음부터 계열 이름(`--model opus`)이거나 모델을 주지 않은 띄우기도 읽는다.
     // 예전에는 세대를 바꾼 때만 읽어 계열 이름으로 띄운 기록의 모델이 `opus` 로 남고 가격을 찾지 못했다(2026-11-28)

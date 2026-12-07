@@ -166,9 +166,13 @@ export function claudeGeneration(slug: string): Generation | null {
 
 export type StaleRow = { row: string; from: string; to: string }
 
-// 등급 표는 모델과 effort를 같은 칸에 쓴다. 기본 브랜치에 옛 표가 남아 있으면 두 칸에서 읽는다.
+// 후보 표(4칸)는 `codex` `모델` `effort` 조합을 후보 칸에 쓴다. 기본 브랜치에 옛 등급 표(5칸)가 남아 있으면 그 꼴로 읽는다.
 function occurrences(line: string): { slug: string; effort: string | null }[] {
   const cells = line.split('|').slice(1, -1).map(cell => cell.trim())
+  if (cells.length === 4) {
+    return [...cells[2].matchAll(/`codex` `(gpt-[^`]+)` `([^`]+)`/g)]
+      .map(([, slug, effort]) => ({ slug, effort: effort === '기본' ? null : effort }))
+  }
   if (cells.length !== 5) return []
   if (cells[0] === '`security-review`') return []
   if (!cells[2].includes('`codex`')) {

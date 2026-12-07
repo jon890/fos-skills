@@ -67,6 +67,9 @@
 //     원격        `허락:` 줄이 ssh, 홈서버 조회, 원격 조회를 허락하는데 `worker 선택:` 의 에이전트가 codex 다(lib/spec.ts 의 remoteWithCodex).
 //                 Codex worker 는 ssh 가 권한 거부로 막혀 코디네이터가 대신 조회해야 했다. claude 로 고르라고 알린다.
 //                 --active 로만 넘긴 지시서는 보지 않는다. 경고이고 종료 코드에 넣지 않는다. launch-worker 가 이 출력을 그대로 보인다
+//     Grok        `worker 선택:` 의 에이전트가 grok 인데 코드 블록 밖 본문에 결제나 잠금 낱말이 있다(lib/selection.ts 의 riskyGrokChoice).
+//                 결제 경로 작은 수정에서 Grok 이 잠금 순서 교착을 놓쳤다(worker-model-choice 스펙 REQ5). 첫 낱말의 줄에 한 줄만 낸다.
+//                 --active 로만 넘긴 지시서는 보지 않는다. 경고이고 종료 코드에 넣지 않는다. 띄우기는 막지 않는다
 //     공통        지시서 폴더의 spec-common.md 에 틀(skills/orch/templates/spec-common.md)의 `<!-- orch-rule: <이름> -->` 표지가 빠졌거나,
 //                 표지가 붙은 규칙의 본문이 틀과 다르다.
 //                 표지는 빠지면 worker 가 옛 방식으로 움직이는 규칙(완료 보고 시점, 질문 경로, 개선 후보 보고 같은 것)을 가리킨다.
@@ -133,7 +136,7 @@
 //
 // 짧은 출력(진입점의 orch spec lint, lib/output.ts): 막을 발견은 `SPEC-ERROR <줄>`, 경고는 `SPEC-WARN <줄>` 이다. stderr 의 요약은 그대로다.
 // 종료 코드:
-//     0  막을 발견이 없다(경로, 공통, 임시, 제목, 보드, 완료, 완료 보고, PR 여부, 머지 보류, 원격 경고는 있을 수 있다)
+//     0  막을 발견이 없다(경로, 공통, 임시, 제목, 보드, 완료, 완료 보고, PR 여부, 머지 보류, 원격, Grok 경고는 있을 수 있다)
 //     1  겹침, 코디네이터, 소유, 없음, 금지, 선택, 루프, 단계, 보드(id 설명 경고 제외), 전환(설정을 켠 저장소의 새 지시서), 오버레이 중 하나 이상
 //     2  사용법 오류, 또는 저장소, 지시서, origin/<base>, config.json 을 읽지 못했다.
 //        --overlay 없이 orch 작업 폴더를 옮기기 전에 돌려도 2 다(lib/paths.ts 머리 주석의 「옛 구조」)
@@ -167,7 +170,7 @@ import { findBoardItem, similarItems, startStageProblem } from '../core/board-fi
 import { adoptsAskStage, stepSource } from '../../../../modules/work-board/item.ts'
 import { autoStepNumberOf, boardIdOf, boardNewOf, boardNoneOf, boardIdOfLine, featureStagesOf, interimOf, launchBranch, remoteWithCodex, SELECTION_FORMAT, selectionsOf } from '../lib/spec.ts'
 import { bundleRoot } from '../lib/bundle.ts'
-import { selectionVerdict } from '../lib/selection.ts'
+import { riskyGrokChoice, selectionVerdict } from '../lib/selection.ts'
 import { short } from '../lib/output.ts'
 import { TEMP_PATH } from '../lib/temp-path.ts'
 
@@ -240,6 +243,7 @@ function quotedOrchHandoff(line: string, at: number): boolean {
 }
 const DATA_PATH = /(?:\.orch|paths root\)"?)\/data\/((?:<[^>\n]*>|[^\s`'"()/<])+)/g
 const TEMP_HINT = '임시 폴더라 세션이 끝나거나 재부팅하면 사라진다. 내용을 지시서 본문에 옮기거나 저장소나 orch 폴더에 둔다'
+const GROK_HINT = '결제와 잠금 경로의 일에는 Grok 을 고르지 않는다. 그 행의 Codex 나 Claude 후보로 바꾼다(references/agent-selection.md)'
 const REMOTE_HINT = 'Codex worker 는 ssh 가 권한 거부로 막힌다. 원격 조회가 필요한 일은 worker 선택을 claude 로 바꾸고 후보 밖 이유를 적는다(references/agent-selection.md)'
 // 공통 지시서의 백틱 안 낱말 가운데 디스크에서 확인할 절대경로와 홈 경로. 자리표시와 변수, glob 이 든 낱말은 뺀다
 // 홈 경로나 파일시스템 뿌리로 시작하는 것만 본다. `/v1/runs`, `/orch` 같은 API 주소와 명령 이름을 빼려는 것이다
@@ -851,6 +855,8 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
     if (targets.has(spec.path) && !launched.has(spec.path)) warnings.push(...commonRefWarnings(spec))
     const remote = targets.has(spec.path) ? remoteWithCodex(text) : null
     if (remote) warnings.push(`${spec.name}:${remote.no}: 원격: 허락 줄의 \`${remote.phrase}\` 와 codex 선택이 함께 있다. ${REMOTE_HINT}`)
+    const risky = targets.has(spec.path) ? riskyGrokChoice(text) : null
+    if (risky) warnings.push(`${spec.name}:${risky.no}: Grok: 본문의 \`${risky.word}\` 는 결제나 잠금 경로의 일로 보인다. ${GROK_HINT}`)
     if (!(document.format === 'frontmatter' ? document.title || document.meta.board.id : spec.lines.some((line) => /^#\s+\S/.test(line) || field(line, '보드 항목 id') !== null))) {
       warnings.push(`${spec.name}:1: 제목: ${TITLE_HINT}`)
     }
@@ -1002,6 +1008,7 @@ export function main(argv: string[]): number {
     const bodies = warnings.filter((line) => line.includes(': 본문: ')).length
     const remotes = warnings.filter((line) => line.includes(': 원격: ')).length
     const commonRefs = warnings.filter((line) => line.includes(': 공통 참조: ')).length
+    const groks = warnings.filter((line) => line.includes(': Grok: ')).length
     const tail =
       (overlaps > 0 ? `, 겹침 경고 ${overlaps}건` : '') +
       (titles > 0 ? `, 제목 경고 ${titles}건` : '') +
@@ -1012,9 +1019,10 @@ export function main(argv: string[]): number {
       (bodies > 0 ? `, 본문 경고 ${bodies}건` : '') +
       (remotes > 0 ? `, 원격 경고 ${remotes}건` : '') +
       (commonRefs > 0 ? `, 공통 참조 경고 ${commonRefs}건` : '') +
+      (groks > 0 ? `, Grok 경고 ${groks}건` : '') +
       (holds > 0 ? `, 머지 보류 경고 ${holds}건` : '')
     const formatWarnings = warnings.filter((line) => /: (?:전환|프론트매터|작업 경로): /.test(line)).length
-    const paths = warnings.length - titles - commons - boards - dones - overlaps - temps - bodies - holds - remotes - commonRefs - formatWarnings
+    const paths = warnings.length - titles - commons - boards - dones - overlaps - temps - bodies - holds - remotes - commonRefs - groks - formatWarnings
     process.stderr.write(`spec-lint: 막을 발견 ${errors.length}건, 경로 경고 ${paths}건${tail}\n`)
     return errors.length > 0 ? 1 : 0
   } catch (e) {

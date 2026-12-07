@@ -318,19 +318,20 @@ describe('띄우기 전 확인', () => {
     assert.equal(r.code, 0, r.out)
   })
 
-  test('REQ7: 다시 띄우기는 사전 검사에서 받은 차례를 실제 시작에도 쓴다', () => {
+  test('REQ1: 다시 띄우기는 옛 교대 차례 파일이 남아 있어도 지시서의 조합으로 띄우고 차례 파일을 건드리지 않는다', () => {
     writeSpec('codex', 'gpt-6.2-sol', 'medium')
     mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
     const file = join(env.ORCH_MACHINE_DIR!, 'model-turns.json')
     writeFileSync(file, '{"opus":"claude"}')
     const r = relaunch([], ['--agent', 'codex', '--model', 'gpt-6.2-sol', '--effort', 'medium'])
     assert.equal(r.code, 0, r.out)
-    assert.ok(orcaCalls().some(line => /worker-start .*--agent claude --model opus/.test(line)), r.out)
-    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { opus: 'codex' })
+    assert.ok(orcaCalls().some(line => /worker-start .*--agent codex --model gpt-6\.2-sol --effort medium/.test(line)), r.out)
+    assert.equal(readFileSync(file, 'utf8'), '{"opus":"claude"}')
+    assert.equal(readLaunch(repo, 'ctx_new')?.effective?.alternation, undefined)
   })
 
   for (const used of [0, 100]) {
-    test(`직전 실행과 제공자가 다르면 차례를 쓰지 않고 요청 모델의 한도를 먼저 본다: 사용률 ${used}`, () => {
+    test(`옛 교대 기록이 있는 dispatch 를 다시 띄우면 지시서 조합의 한도를 보고 바닥났을 때만 같은 등급으로 바꾼다: 사용률 ${used}`, () => {
       writeSpec('codex', 'gpt-6.2-sol', 'medium')
       recordLaunch(repo, {
         dispatch: 'ctx_old', task: 'task_1', terminal: 'term_old', worktree: wt, run: 'run_1', spec,

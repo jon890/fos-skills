@@ -21,7 +21,6 @@ export type LaunchRequest = {
   reuseTerminal?: string
   replaceTerminal?: string
   resumeDispatch?: string
-  relaunch?: { turn?: string; providerChanged?: true }
 }
 
 export type LaunchWait = LaunchRequest & {

@@ -112,6 +112,13 @@ describe('낡은 표 행', () => {
     assert.equal(codexGeneration('gpt-6.2-sol', 'medium', list)?.to, 'gpt-6.3-sol')
   })
 
+  test('기본 브랜치에 남은 옛 등급 표(5칸)도 새 후보 표와 같은 행을 낸다', () => {
+    const old = ['## 모델', '| id | 성격 | 등급 | 행의 effort | 등급의 두 모델과 effort |', '| --- | --- | --- | --- | --- |',
+      '| `impl-explore` | 탐색 | `opus` | `medium` | `gpt-6.2-sol` `medium` / `claude-opus-5-5` `medium` |'].join('\n')
+    const next = [...TODAY, model('gpt-6.3-sol', 'Fast, go-to model.')]
+    assert.deepEqual(staleRows(old, next), [{ row: 'impl-explore', from: 'gpt-6.2-sol', to: 'gpt-6.3-sol' }])
+  })
+
   test('Previous generation 으로 표시된 더 높은 세대로는 올리지 않는다', () => {
     const list = [model('gpt-6.4-sol', 'Current.', ['medium']), model('gpt-6.3-sol', 'Previous generation model.', ['low']), model('gpt-6.2-sol', 'Previous generation model.', ['low', 'medium'])]
     const rows = staleRows(TABLE, list)

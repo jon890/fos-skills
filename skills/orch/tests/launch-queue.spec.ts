@@ -201,7 +201,7 @@ test('맥 상태 강제 전환에서 CLI가 대기하고 루프가 시작 경계
 const [, , group, verb] = process.argv
 if (verb === 'worker-start') {
   require('node:fs').writeFileSync(${JSON.stringify(reached)}, JSON.stringify({
-    args: process.argv.slice(2), turn: process.env.ORCH_RELAUNCH_TURN, changed: process.env.ORCH_RELAUNCH_PROVIDER_CHANGED,
+    args: process.argv.slice(2),
   }))
   console.log(JSON.stringify({ ok: false, error: { code: 'fixture_stop', message: 'fixture_stop' } }))
   process.exit(1)
@@ -233,7 +233,7 @@ console.log(JSON.stringify({ ok: true, result }))
   const args = ['--worktree', repo, '--spec', spec, '--run', 'run_a', '--',
     '--agent', 'claude', '--model', 'claude-opus-5-5', '--effort', 'medium']
   const first = await runAsync(scriptCommand(script, args), {
-    cwd: repo, env: { ...fakeEnv, ORCH_RELAUNCH_TURN: 'saved-turn', ORCH_RELAUNCH_PROVIDER_CHANGED: '1' },
+    cwd: repo, env: fakeEnv,
   })
   assert.equal(first.code, 0, first.stdout + first.stderr)
   assert.match(first.stdout, /^LAUNCH-QUEUED /m)
@@ -259,11 +259,9 @@ console.log(JSON.stringify({ ok: true, result }))
   const opened = await tick(2)
   const notice = existsSync(notified) ? readFileSync(notified, 'utf8') : ''
   assert.ok(existsSync(reached), [opened, notice, JSON.stringify(launchWaits(repo))].join('\n'))
-  const started = JSON.parse(readFileSync(reached, 'utf8')) as { args: string[]; turn: string; changed: string }
+  const started = JSON.parse(readFileSync(reached, 'utf8')) as { args: string[] }
   assert.equal(started.args[started.args.indexOf('--run') + 1], 'run_a')
   assert.equal(started.args[started.args.indexOf('--worktree') + 1], `path:${repo}`)
-  assert.equal(started.turn, 'saved-turn')
-  assert.equal(started.changed, '1')
   assert.equal(JSON.parse(notice).kind, 'LAUNCH-WAIT-FAILED')
   assert.deepEqual(launchWaits(repo), [])
 })
