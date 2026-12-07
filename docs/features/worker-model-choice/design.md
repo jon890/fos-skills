@@ -51,6 +51,8 @@
 
 Grok CLI 2.0.6 통합판의 공개 실측에는 `status: "ok"`, `period: "weekly"`, 백분율 숫자 `usedPercent`, 시간대가 있는 `resetsAt`이 나왔다. 판독기는 확인된 성공 응답의 기간과 사용률을 `LimitWindow`의 `label`과 `used`로 옮기고, 초기화 시각을 epoch 밀리초로 바꾼다. 필요한 값이 빠졌거나 유효하지 않으면 미확인으로 처리한다. [통합판 성공 응답](https://github.com/stablyai/orca/issues/54210#issuecomment-7324780551)
 
+둘째 PR 구현 중(2026-12-07) worker 실행 환경에서 다시 확인했다. Orca가 설치한 Grok Build 1.0.104(`agent-runtimes/grok/1.0.104`)는 백그라운드 서비스가 없는 상태에서 같은 종료 코드 1과 안내를 냈다. 판독기는 이 응답을 `USAGE-UNKNOWN grok grok usage 가 요금제 한도를 내지 않았다(종료 코드 1)`로 처리하고, 통합판의 성공 응답 꼴은 테스트의 가짜 명령으로 검증한다.
+
 둘째 PR은 worker가 사용할 실제 실행 환경에서 `grok usage --json`의 성공을 재현한다. 계정 내용과 실측 수치를 제거한 응답 예시를 테스트에 둔다. `/usage` 화면은 사람이 재확인할 때 쓴다. 콘솔에 보이는 현지 시각이나 세션 토큰 사용량으로 시작 전 한도를 추정하면 다른 결과가 나올 수 있다.
 
 ## 실패와 일관성
