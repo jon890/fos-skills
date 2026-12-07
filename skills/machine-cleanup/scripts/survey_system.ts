@@ -1,22 +1,25 @@
 #!/usr/bin/env node
 // macOS 개발 머신의 디스크, 메모리, 스왑, 큰 디렉터리, 도구 캐시를 조사한다. 읽기 전용이다.
 //
-// 사용법: survey_system.ts
+// 사용법: survey_system.ts [--trash-json-out FILE]
 // 걸리는 시간: du 때문에 1분에서 5분. 홈 디렉터리가 클수록 오래 걸린다.
 // 종료 코드: 0 조사 완료. 개별 항목이 없거나 실패해도 건너뛰고 0 으로 끝난다.
+//
+// --trash-json-out FILE 은 「로컬 스냅샷과 휴지통」 절이 본 `~/.Trash` 맨 위 항목 목록(이름, 크기, 수정 시각)을 `delete_trash.ts` 입력 형식으로 쓴다.
+// 승인 뒤에 휴지통에 들어온 항목을 함께 지우지 않도록, 지우는 쪽은 이 목록에 있는 항목만 지운다.
 //
 // 컨테이너 런타임(Docker Desktop, Colima, OrbStack 등)은 런타임마다 context 가 다르므로 `container_runtimes.ts` 가 따로 조사한다.
 //
 // 큰 디렉터리는 `du -xkd1` 한 번으로 하위 항목을 모두 읽는다. 셸 glob 을 쓰지 않으므로
 // 점으로 시작하는 디렉터리가 없어도 다른 항목이 빠지지 않는다.
 
-import { lstatSync, readdirSync } from 'node:fs'
+import { lstatSync, readdirSync, writeFileSync } from 'node:fs'
 import { readArgs, type Entry } from './cli.ts'
 import { isMain, rjust, runText, which, write } from './io.ts'
 import { PY_SPACE, pySplitLines, pyStrCompare, pyStrip } from './kit/py.ts'
-import { basename, exists, expanduser, formatLocal, isDir, isSymlink, mtimeSeconds, osJoin, parsePyInt, pyFixed, pyFloorDiv, pyResolve, pyTime, splitWhitespace, walk } from './pylike.ts'
+import { basename, dumpJson, exists, expanduser, formatLocal, isDir, isSymlink, mtimeSeconds, osErrorMessage, osJoin, parsePyInt, pyFixed, pyFloorDiv, PyFloat, pyResolve, pyTime, splitWhitespace, walk } from './pylike.ts'
 
-const USAGE = `usage: survey_system.ts [-h]
+const USAGE = `usage: survey_system.ts [-h] [--trash-json-out FILE]
 `
 
 // argparse 가 만든 도움말(80칸)과 같다. 옵션 이름 대신 파일 이름이 .ts 다
@@ -24,10 +27,12 @@ const HELP = `${USAGE}
 macOS 개발 머신의 디스크, 메모리, 스왑, 큰 디렉터리, 도구 캐시를 조사한다. 읽기 전용이다.
 
 options:
-  -h, --help  show this help message and exit
+  -h, --help            show this help message and exit
+  --trash-json-out FILE
+                        ~/.Trash 맨 위 항목 목록을 delete_trash.ts 입력으로 쓴다
 `
 
-const ENTRY: Entry = { prog: 'survey_system.ts', usage: USAGE, help: HELP, spec: { options: [], positionals: [] } }
+const ENTRY: Entry = { prog: 'survey_system.ts', usage: USAGE, help: HELP, spec: { options: [{ name: 'trash-json-out', value: true }], positionals: [] } }
 
 const HOME = expanduser('~')
 const DU_TIMEOUT = 600
@@ -414,8 +419,32 @@ export function isOrchCopy(name: string): boolean {
   return name === 'orch-feedback' || name.startsWith('orch-cleanup-') || name.startsWith('orch-study-')
 }
 
-// 휴지통 크기 아래에 맨 위 항목 수와 orch 사본 폴더마다 크기, 마지막 수정 시각을 보인다
-function surveyTrash(): void {
+export type TrashItem = { name: string; size_bytes: number | null; mtime_ms: number }
+
+// 항목 자체(링크면 링크)의 수정 시각을 밀리초 정수로 돌려준다. 읽지 못하면 null 이다. delete_trash.ts 가 같은 값으로 재확인한다
+export function entryMtimeMs(path: string): number | null {
+  try {
+    return Math.floor(lstatSync(path).mtimeMs)
+  } catch {
+    return null
+  }
+}
+
+// 휴지통 맨 위 항목마다 이름, 크기(바이트), 수정 시각을 모은다. 수정 시각을 읽지 못한 항목은 목록에 넣지 않는다
+export function trashItems(trash: string, names: string[], sizesKb: Map<string, number>): TrashItem[] {
+  const items: TrashItem[] = []
+  for (const name of names) {
+    const path = osJoin(trash, name)
+    const mtime = entryMtimeMs(path)
+    if (mtime === null) continue
+    const kb = sizesKb.get(path)
+    items.push({ name, size_bytes: kb === undefined ? null : kb * 1024, mtime_ms: mtime })
+  }
+  return items
+}
+
+// 휴지통 크기 아래에 맨 위 항목 수와 orch 사본 폴더마다 크기, 마지막 수정 시각을 보인다. jsonOut 이 있으면 맨 위 항목 목록을 그 파일에 쓴다
+function surveyTrash(jsonOut?: string): void {
   const trash = osJoin(HOME, '.Trash')
   if (!isDir(trash)) {
     write(1, '~/.Trash 없음\n')
@@ -430,6 +459,17 @@ function surveyTrash(): void {
     return
   }
   write(1, `맨 위 항목 ${names.length}개\n`)
+  if (jsonOut) {
+    const sizes = new Map<string, number>()
+    for (const [kb, p] of duKb(['-d1', trash])) if (p !== trash) sizes.set(p, kb)
+    const items = trashItems(trash, names, sizes)
+    try {
+      writeFileSync(jsonOut, dumpJson({ base: trash, created: new PyFloat(pyTime()), items }))
+      write(1, `휴지통 목록 ${items.length}개를 ${jsonOut} 에 썼다\n`)
+    } catch (error) {
+      write(1, `--trash-json-out 을 쓸 수 없다: ${osErrorMessage(error, jsonOut)}\n`)
+    }
+  }
   const copies = names.filter(isOrchCopy)
   if (copies.length === 0) return
   write(1, 'orch 사본 폴더. 지우면 정리한 지시서와 개선 후보 원본을 되살릴 수 없다\n')
@@ -443,16 +483,17 @@ function surveyTrash(): void {
   }
 }
 
-function surveySnapshots(): void {
+function surveySnapshots(trashJsonOut?: string): void {
   section('로컬 스냅샷과 휴지통')
   write(1, run(['tmutil', 'listlocalsnapshots', '/']) || '')
-  surveyTrash()
+  surveyTrash(trashJsonOut)
 }
 
 export function main(argv: string[]): number {
   const args = readArgs(argv, ENTRY)
   if (typeof args === 'number') return args
-  for (const step of [surveyDisk, surveyMemory, surveyRss, surveyBigDirs, surveyToolCaches, surveyUpdaters, surveyDotCache, surveyCodexReleases, surveyCursorSnapshots, surveyMisePrune, surveySnapshots]) step()
+  for (const step of [surveyDisk, surveyMemory, surveyRss, surveyBigDirs, surveyToolCaches, surveyUpdaters, surveyDotCache, surveyCodexReleases, surveyCursorSnapshots, surveyMisePrune]) step()
+  surveySnapshots(args.options['trash-json-out'] as string | undefined)
   return 0
 }
 

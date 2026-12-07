@@ -48,7 +48,17 @@ rm -rf "${DIR:?}"
 
 | 경로 | 등급 | 정리 |
 | --- | --- | --- |
-| `~/.Trash` | 확인 필요 | 승인 질문에 「로컬 스냅샷과 휴지통」 절의 크기와 맨 위 항목 수를 적고, 승인 뒤 `find ~/.Trash -mindepth 1 -maxdepth 1 -exec rm -rf {} +` 로 비운다. 되돌릴 수 없고 사용자가 안의 내용을 모를 수 있다. 절이 orch 사본 폴더(`orch-cleanup-*`, `orch-feedback`, `orch-study-*`)를 보이면 폴더마다 크기와 마지막 수정 시각을 함께 적고, 지우면 정리한 지시서와 개선 후보 원본을 되살릴 수 없다고 알린다 |
+| `~/.Trash` | 확인 필요 | 승인 질문에 「로컬 스냅샷과 휴지통」 절의 크기와 맨 위 항목 수를 적고, 승인 뒤 조사 때 남긴 목록의 항목만 `delete_trash.ts` 로 지운다(아래 명령). 되돌릴 수 없고 사용자가 안의 내용을 모를 수 있다. 절이 orch 사본 폴더(`orch-cleanup-*`, `orch-feedback`, `orch-study-*`)를 보이면 폴더마다 크기와 마지막 수정 시각을 함께 적고, 지우면 정리한 지시서와 개선 후보 원본을 되살릴 수 없다고 알린다 |
+
+`$TRASH` 는 `survey_system.ts --trash-json-out "$TRASH"` 가 쓴 목록 파일이다. 사용자가 승인한 것은 조사 때 본 항목이라, 승인 뒤에 휴지통에 들어온 항목은 지우지 않는다(`find ~/.Trash ... -exec rm` 으로 통째로 비우면 조사 14개, 지울 때 17개처럼 본 적 없는 항목까지 지운다).
+`delete_trash.ts` 는 지우기 직전에 항목마다 기준 폴더가 이 맥의 `~/.Trash` 바로 아래인지, 항목이 아직 있는지, 수정 시각이 조사 때와 같은지 다시 확인하고 하나라도 다르면 남긴다. 목록에 없어 건드리지 않은 항목은 개수를 보인다.
+기본은 dry-run 이고 `--apply` 일 때만 지운다. 실패가 있으면 종료 코드가 1 이다.
+
+```bash
+node "$SKILL_DIR/scripts/survey_system.ts" --trash-json-out "$TRASH"
+node "$SKILL_DIR/scripts/delete_trash.ts" "$TRASH"             # dry-run
+node "$SKILL_DIR/scripts/delete_trash.ts" "$TRASH" --apply
+```
 
 ## 도구 캐시 명령
 
