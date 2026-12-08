@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { tempDir } from '../../../modules/testkit/temp.ts'
 import { autoMergeConfig } from '../scripts/core/auto-merge.ts'
 import type { Config } from '../scripts/core/config.ts'
+import { pathOf } from '../scripts/lib/paths.ts'
+import { botReviewRequested, type BotReviewData } from '../scripts/lib/review-bot.ts'
+import { requestBotReview } from '../scripts/lib/review-request.ts'
 import { context, initialState, stepContext } from '../scripts/loop/steps/context.ts'
 import { requestMissingBotReviews } from '../scripts/loop/steps/review-request.ts'
 import type { OwnPr } from '../scripts/loop/steps/shared.ts'
@@ -17,6 +21,15 @@ const REVIEW = { pass: 'PASS', block: 'BLOCK', trusted_bots: [{ ...BOT_SETTING, 
 const PR: OwnPr = {
   number: 12, head: HEAD, branch: 'fix/example', author: 'worker', draft: false,
   base: 'main', title: 'example', url: 'https://github.test/o/r/pull/12', host: 'github.test', slug: 'o/r', rollup: [],
+}
+
+const requestMarker = { author: null, body: `${COMMAND}\n\n<!-- orch-bot-review-request:${HEAD} -->` }
+
+function botState(status: string, { head = HEAD, updatedAt = '2026-01-01T00:03:00Z' } = {}) {
+  return {
+    id: 'summary', author: BOT, createdAt: '2026-01-01T00:00:00Z', updatedAt,
+    body: `<!-- codex-review-state:v1 ${JSON.stringify({ code_review: { commit_sha: head, status } })} -->`,
+  }
 }
 
 function setup(t: TestContext, config: Config = { queue: { auto_review: REVIEW } }) {
@@ -42,8 +55,67 @@ function setup(t: TestContext, config: Config = { queue: { auto_review: REVIEW }
   }
   const tick = (now: number, pr = PR) => requestMissingBotReviews(ctx, { ...initialState(), prs: { ok: true, mine: [pr] } }, now)
   const posts = () => fake.calls().filter(({ argv }) => argv.includes('POST'))
-  return { fake, tick, snapshot, posts }
+  const bots = ctx.autoMerge.review?.trustedBots ?? []
+  const gateRequest = () => requestBotReview(repo, PR, HEAD, bots, 'gate')
+  const clearRequests = () => rmSync(join(pathOf('state', repo), 'bot-review-requests'), { recursive: true })
+  return { fake, tick, snapshot, posts, gateRequest, clearRequests, bots }
 }
+
+test('루프가 요청한 리뷰 실행이 실패하면 머지 전 검사와 루프가 같은 커밋에 한 번만 더 요청한다', (t) => {
+  const { tick, snapshot, posts, gateRequest } = setup(t)
+  snapshot()
+  tick(0)
+  tick(180_000)
+  snapshot(HEAD, [botState('failed')])
+  assert.equal(gateRequest().kind, 'posted')
+  assert.match(posts()[1].argv.at(-1) ?? '', /orch-bot-review-retry:/)
+  assert.equal(tick(360_000).errors?.['review-request'], null)
+  assert.equal(gateRequest().kind, 'already')
+  assert.equal(posts().length, 2)
+})
+
+test('재요청 뒤 요약 댓글이 다시 실행 실패로 갱신되면 이유를 한 줄로 알린다', (t) => {
+  const { tick, snapshot, posts, gateRequest } = setup(t)
+  snapshot(HEAD, [requestMarker, botState('failed')])
+  tick(0)
+  tick(180_000)
+  assert.equal(posts().length, 1)
+  snapshot(HEAD, [requestMarker, botState('failed', { updatedAt: '2026-01-01T00:05:00Z' })])
+  const reason = '#12 chatgpt-codex-connector 봇의 현재 커밋 리뷰가 재요청 뒤에도 실행에 실패했다'
+  assert.equal(tick(360_000).errors?.['review-request'], reason)
+  assert.deepEqual(gateRequest(), { kind: 'exhausted', reason: reason.slice(4) })
+  assert.equal(posts().length, 1)
+})
+
+test('로컬 기록이 없어도 재요청 댓글을 읽어 앞선 실패는 기다리고 새 실패만 알린다', (t) => {
+  const { snapshot, posts, gateRequest, clearRequests, bots } = setup(t)
+  const firstFailure = botState('failed')
+  snapshot(HEAD, [requestMarker, firstFailure])
+  assert.equal(gateRequest().kind, 'posted')
+  const retry = { ...requestMarker, createdAt: '2026-01-01T00:04:00Z', body: posts()[0].argv.at(-1)!.slice('body='.length) }
+  clearRequests()
+  const data: BotReviewData = { comments: [retry, firstFailure], reviews: [], reviewThreads: [] }
+  assert.equal(botReviewRequested(HEAD, data, bots[0]), true)
+  snapshot(HEAD, data.comments)
+  assert.equal(gateRequest().kind, 'already')
+  snapshot(HEAD, [retry, botState('failed', { updatedAt: '2026-01-01T00:05:00Z' })])
+  assert.equal(gateRequest().kind, 'exhausted')
+  assert.equal(posts().length, 1)
+})
+
+test('결과를 기다리거나 다른 커밋이 실패했거나 현재 커밋이 성공했으면 다시 요청하지 않는다', (t) => {
+  const { tick, snapshot, posts, gateRequest } = setup(t)
+  tick(0)
+  for (const [index, summary] of [
+    botState('in_progress'), botState('failed', { head: NEXT }), botState('completed'),
+    { ...botState('failed'), author: { ...BOT, __typename: 'User' } },
+  ].entries()) {
+    snapshot(HEAD, [requestMarker, summary])
+    tick(180_000 * (index + 1))
+    assert.equal(gateRequest().kind, 'already')
+  }
+  assert.equal(posts().length, 0)
+})
 
 test('기본 3분이 지나면 현재 HEAD 에 한 번 요청하고 push 뒤 새 HEAD 를 다시 기다린다', (t) => {
   const { fake, tick, snapshot, posts } = setup(t)

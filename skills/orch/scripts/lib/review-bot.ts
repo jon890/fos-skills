@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto'
 import type { ReviewNote, TrustedReviewBot } from '../core/auto-merge.ts'
 import { isObject } from '../core/json.ts'
 import { ghJson } from './gh.ts'
 
 export type ReviewTarget = { host: string; slug: string; number: string | number }
 type Actor = { __typename: string; login: string } | null
-type Comment = { id?: string; author: Actor; body: string; createdAt: string }
+type Comment = { id?: string; author: Actor; body: string; createdAt: string; updatedAt?: string }
 type Review = { id?: string; author: Actor; body: string; submittedAt: string | null; state: string; commit: { oid: string } | null; comments?: { totalCount: number } }
 // originalCommit 은 줄 댓글을 단 커밋이다. 지적이 인정하려는 리뷰의 커밋과 같거나 뒤인지 보는 데 쓴다
 type ThreadComment = Pick<Comment, 'id' | 'author' | 'createdAt'> & {
@@ -38,7 +39,7 @@ query($owner:String!, $repo:String!, $number:Int!,
       isDraft
       comments(first:50, after:$commentsAfter) @include(if:$readComments) {
         pageInfo { hasNextPage endCursor }
-        nodes { id author { __typename login } body createdAt }
+        nodes { id author { __typename login } body createdAt updatedAt }
       }
       reviews(first:50, after:$reviewsAfter) @include(if:$readReviews) {
         pageInfo { hasNextPage endCursor }
@@ -155,11 +156,15 @@ export function hasCurrentBotReceipt(head: string, data: BotReviewData, bot: Tru
 
 const CODEX_LOGIN = 'chatgpt-codex-connector'
 const RUNNING_STATUSES = ['in_progress', 'running', 'pending', 'queued']
+export const REVIEW_RETRY_PREFIX = '<!-- orch-bot-review-retry:'
+export const REVIEW_BASELINE_PREFIX = '<!-- orch-bot-review-baseline:'
 
 // Codex 요약 댓글의 codex-review-state 가 지금 HEAD 를 어디까지 리뷰했는가. 그 HEAD 의 상태가 없으면 null 이다
-function codexReviewState(head: string, data: BotReviewData, bot: TrustedReviewBot): 'running' | 'finished' | null {
+function codexReviewState(head: string, data: BotReviewData, bot: TrustedReviewBot): {
+  status: 'running' | 'finished' | 'failed'; comment: Comment
+} | null {
   if (bot.login !== CODEX_LOGIN) return null
-  let found: 'running' | 'finished' | null = null
+  let found: ReturnType<typeof codexReviewState> = null
   for (const comment of data.comments) {
     if (!fromBot(comment.author, bot)) continue
     const state = /^<!-- codex-review-state:v1 (.+) -->$/m.exec(comment.body)?.[1]
@@ -167,8 +172,10 @@ function codexReviewState(head: string, data: BotReviewData, bot: TrustedReviewB
     try {
       const review = JSON.parse(state)?.code_review
       if (review?.commit_sha !== head) continue
-      if (RUNNING_STATUSES.includes(review.status)) return 'running'
-      found = 'finished'
+      const at = comment.updatedAt ?? comment.createdAt
+      if (found && at < (found.comment.updatedAt ?? found.comment.createdAt)) continue
+      const status = RUNNING_STATUSES.includes(review.status) ? 'running' : review.status === 'failed' ? 'failed' : 'finished'
+      found = { status, comment }
     } catch {
       continue
     }
@@ -176,10 +183,20 @@ function codexReviewState(head: string, data: BotReviewData, bot: TrustedReviewB
   return found
 }
 
+function failureOf(comment: Comment): { fingerprint: string; at: string } {
+  const at = comment.updatedAt ?? comment.createdAt
+  return { fingerprint: createHash('sha256').update(JSON.stringify([comment.id, at, comment.body])).digest('hex'), at }
+}
+
+export function failedBotReview(head: string, data: BotReviewData, bot: TrustedReviewBot): ReturnType<typeof failureOf> | undefined {
+  const state = codexReviewState(head, data, bot)
+  return state?.status === 'failed' ? failureOf(state.comment) : undefined
+}
+
 // 현재 HEAD 의 대기 중인 요청이나 진행 표시가 있으면 새 요청도 기다린다. Codex 는 PR 요약 댓글을 갱신해 진행 상태를 알린다.
 export function botReviewRunning(head: string, data: BotReviewData, bot: TrustedReviewBot): boolean {
   if (data.reviews.some((review) => fromBot(review.author, bot) && review.state === 'PENDING' && review.commit?.oid === head)) return true
-  return codexReviewState(head, data, bot) === 'running' || botReviewRequested(head, data, bot)
+  return codexReviewState(head, data, bot)?.status === 'running' || botReviewRequested(head, data, bot)
 }
 
 // 머지 전 검사 --wait 가 봇 리뷰를 더 기다릴지 보는 진행 표시. botReviewRunning 에 더해, 봇이 PR 본문에 👀(EYES) 리액션을 달았고
@@ -206,10 +223,20 @@ function timelineCommit(item: ReviewTimelineItem): string | undefined {
 
 // orch 요청 댓글은 HEAD 를 직접 적는다. 일반 댓글과 GitHub 리뷰 요청은 PR 타임라인에서 그 HEAD 가 들어온 뒤에 있어야 한다.
 export function botReviewRequested(head: string, data: BotReviewData, bot: TrustedReviewBot): boolean {
-  const finished = hasCurrentBotReceipt(head, data, bot) || codexReviewState(head, data, bot) === 'finished' ||
+  const summary = codexReviewState(head, data, bot)
+  const finished = hasCurrentBotReceipt(head, data, bot) || summary?.status === 'finished' ||
     data.reviews.some((review) => fromBot(review.author, bot) && review.commit?.oid === head &&
       review.state !== 'PENDING' && review.state !== 'DISMISSED')
   if (finished) return false
+
+  if (summary?.status === 'failed') {
+    const { fingerprint } = failureOf(summary.comment)
+    return data.comments.some((comment) => {
+      const [command, ...lines] = comment.body.trim().split(/\r?\n/)
+      return command.trim() === bot.requestComment && lines.includes(`<!-- orch-bot-review-request:${head} -->`) &&
+        [REVIEW_RETRY_PREFIX, REVIEW_BASELINE_PREFIX].some((prefix) => lines.includes(`${prefix}${fingerprint} -->`))
+    })
+  }
 
   const timeline = data.timelineItems ?? []
   const headAt = timeline.findLastIndex((item) => timelineCommit(item) === head)
