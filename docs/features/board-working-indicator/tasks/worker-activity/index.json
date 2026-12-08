@@ -1,0 +1,42 @@
+{
+  "name": "worker-activity",
+  "description": "보드 항목과 단계에 워커 활동과 터미널 연결 표시",
+  "pr_scope": "기존 보드의 항목과 단계에 워커 활동, 답변 대기, 터미널 열기와 상대 시각을 표시한다.",
+  "deferred": [
+    {
+      "what": "머지 큐의 직접 차례와 구조화된 PR 줄에 작업 중 및 답변 대기 표시를 연결한다.",
+      "why": "현재 기준 브랜치에는 구조화된 PR 줄을 만드는 기능이 없어 앞 PR과 뒤 PR을 함께 검증할 수 없다.",
+      "after": "워커 활동 PR과 구조화된 PR 줄 구현이 머지된 뒤 기존 형식의 큐 차례도 함께 검증한다."
+    }
+  ],
+  "status": "pending",
+  "created_at": "2026-12-08",
+  "spec": "docs/features/board-working-indicator/spec.md",
+  "design": "docs/features/board-working-indicator/design.md",
+  "verification_plan": "phase-01.md",
+  "requirements": [
+    "REQ1",
+    "REQ2",
+    "REQ3",
+    "REQ4",
+    "REQ5",
+    "REQ6"
+  ],
+  "total_phases": 1,
+  "current_phase": 1,
+  "phases": [
+    {
+      "number": 1,
+      "file": "phase-01.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ1",
+        "REQ2",
+        "REQ3",
+        "REQ4",
+        "REQ5",
+        "REQ6"
+      ]
+    }
+  ]
+}
