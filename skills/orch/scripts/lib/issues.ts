@@ -662,6 +662,11 @@ function attachLocked(repo: string, input: AttachInput): Outcome {
   return result
 }
 
+function hasTaskWork(featureRepo: string, item: Record<string, unknown> | undefined, old: IssueRecord | undefined, refs?: string[]): boolean {
+  if (old?.taskRef || (old?.source === 'task' && old.state === 'prepared')) return true
+  return taskIssueRef(item?.task, refs ?? [], '') !== null && issuesConfig(featureRepo).linkFromTask
+}
+
 // null 은 업무 참조가 없어서 기존 생성 경로를 계속 쓸 수 있다는 뜻이다.
 function attachFromTask(repo: string, input: Omit<AttachInput, 'ref'>, refs?: string[]): Outcome | null {
   const data = readIssues(repo)
@@ -739,8 +744,8 @@ export async function prepareIssue(repo: string, input: LaunchInput): Promise<Pr
   const key = input.item ?? (input.taskRef?.length && input.specFile
     ? JSON.stringify(['spec', repoKey(input.featureRepo), realPath(input.specFile)])
     : input.folder ? featureKey(input.featureRepo, input.folder) : `issue:${repoKey(input.featureRepo)}#${input.ref}`)
+  const item = input.item ? boardItem(repo, input.item) : undefined
   if (input.item) {
-    const item = boardItem(repo, input.item)
     if (item) input = { ...input, featureRepo: featureRepoOf(repo, item) }
     if (typeof item?.issue === 'string' && item.issue) {
       // 지시서가 다른 이슈를 적었으면 기존 연결을 바꾸지 않고 시작을 거절한다
@@ -756,12 +761,14 @@ export async function prepareIssue(repo: string, input: LaunchInput): Promise<Pr
     const done = await attachIssue(repo, { item: input.item, featureRepo: input.featureRepo, ref: input.ref, board: false, key, folder: input.folder ?? undefined })
     return { ...done, key, item: input.item }
   }
-  const task = await withIssueLock(repo, () => attachFromTask(repo, {
-    item: input.item, featureRepo: input.featureRepo, board: false, key, folder: input.folder ?? undefined,
-  }, input.taskRef))
-  if (task) return { ...task, ok: true, key, item: input.item }
   const known = readIssues(repo).items[key]
   if (known?.issue && known.state === 'linked') return { ok: true, lines: [], issue: known.issue, key: null, item: input.item }
+  if (hasTaskWork(input.featureRepo, item, known, input.taskRef)) {
+    const task = await withIssueLock(repo, () => attachFromTask(repo, {
+      item: input.item, featureRepo: input.featureRepo, board: false, key, folder: input.folder ?? undefined,
+    }, input.taskRef))
+    if (task) return { ...task, ok: true, key, item: input.item }
+  }
   if (!input.folder) return { ok: true, lines: [], issue: null, key: null, item: input.item }
   const done = await ensureIssue(repo, { item: input.item, featureRepo: input.featureRepo, folder: input.folder!, board: false, key })
   // 자동 만들기의 실패와 건너뜀은 띄우기를 막지 않는다. 맡음 거절만 막는다
@@ -812,6 +819,7 @@ export async function syncIssues(repo: string): Promise<string[]> {
     if (!rec.issue || (rec.state !== 'prepared' && rec.state !== 'creating')) continue
     lines.push(...await withIssueLock(repo, () => syncPrepared(repo, key)))
   }
+  const known = readIssues(repo)
   for (const item of board.items) {
     if (typeof item.id !== 'string') continue
     const id = item.id
@@ -831,13 +839,16 @@ export async function syncIssues(repo: string): Promise<string[]> {
       }))
       continue
     }
-    const linked = await withIssueLock(repo, () => attachFromTask(repo, { item: id, featureRepo, folder }))
+    const linked = hasTaskWork(featureRepo, item, known.items[id])
+      ? await withIssueLock(repo, () => attachFromTask(repo, { item: id, featureRepo, folder }))
+      : null
     if (linked) lines.push(...linked.lines)
     else if (folder && !issueCreationBlockedByStatus(item.status) && issuesConfig(featureRepo).enabled) {
       lines.push(...(await ensureIssue(repo, { item: id, featureRepo, folder })).lines)
     }
   }
 
+  if (!Object.values(readIssues(repo).items).some((rec) => rec.state === 'linked' || rec.state === 'handed-off')) return lines
   const observed = await withIssueLock(repo, () => observeItems(repo))
   lines.push(...observed.lines)
   for (const key of observed.keys) lines.push(...await withIssueLock(repo, () => closeSharedIssue(repo, key)))
