@@ -18,7 +18,7 @@ import { NO_LIMIT_MS, run } from './proc.ts'
 import type { RunResult } from './proc.ts'
 import { budgetGh } from './gh-budget.ts'
 import type { BudgetOptions } from './gh-budget.ts'
-import { ghTickOffline, recordGhNetworkResult } from './gh-tick.ts'
+import { ghTickOffline, ghTransportFailed, recordGhNetworkResult } from './gh-tick.ts'
 import { git, mainCheckout } from './git.ts'
 import type { Visibility } from './private-words.ts'
 import { parseVisibility } from './private-words.ts'
@@ -28,7 +28,9 @@ export type { CiCheck, CiState } from '../core/checks.ts'
 
 type GhOptions = { host?: string; cwd?: string; timeoutMs?: number; killSignal?: NodeJS.Signals; cache?: boolean; repoFromCwd?: boolean } & Pick<BudgetOptions, 'cacheKey' | 'ttlSeconds' | 'refresh'>
 const contexts = new Map<string, { root: string; origin: string; expires: number }>()
-const rateLimitErrors = new AsyncLocalStorage<boolean>()
+const retryableErrors = new AsyncLocalStorage<boolean>()
+
+export class GhOffline extends Error {}
 
 export class GhRateLimit extends Error {
   readonly host: string
@@ -45,13 +47,13 @@ export class GhRateLimit extends Error {
   }
 }
 
-// 머지 전 검사만 조회 실패를 API 한도 대기로 바꾼다.
-export function withGhRateLimitErrors<T>(action: () => T): T {
-  return rateLimitErrors.run(true, action)
+// 머지 전 검사만 GitHub 연결 실패와 API 한도에 걸렸을 때 기다린다.
+export function withGhRetryableErrors<T>(action: () => T): T {
+  return retryableErrors.run(true, action)
 }
 
 export function throwOnGhRateLimit(result: RunResult, host: string, resource: string, now = Date.now()): void {
-  if (!rateLimitErrors.getStore() || result.code === 0) return
+  if (!retryableErrors.getStore() || result.code === 0) return
   const output = `${result.stderr}\n${result.stdout}`
   const secondary = /\bsecondary rate limit\b/i.test(output)
   if (!secondary && !/\b(?:API rate limit (?:already )?exceeded|RATE_LIMITED|HTTP 429)\b/i.test(output)) return
@@ -107,7 +109,8 @@ export function gh(args: string[], opts: GhOptions = {}): RunResult {
     recordGhNetworkResult(result, host)
     return result
   }, { passthrough: opts.cache === false, cacheKey: opts.cacheKey, ttlSeconds: opts.ttlSeconds, refresh: opts.refresh })
-  if (rateLimitErrors.getStore() && result.code !== 0) {
+  if (retryableErrors.getStore() && result.code !== 0) {
+    if (ghTransportFailed(result)) throw new GhOffline()
     const rest = args[0] === 'api' && !args.includes('graphql')
     const resource = rest ? (args.some((arg) => arg.startsWith('search/')) ? 'search' : 'core') : 'graphql'
     throwOnGhRateLimit(result, host, resource)
