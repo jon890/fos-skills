@@ -49,6 +49,22 @@
 명령줄의 `PR번호:명령` 형식은 그대로 둔다. 그 PR 하나에만 붙이는 일회성 명령이라 핸들러로 옮기지 않는다. `before-merge` 핸들러 다음에 돈다. 입력의 `has_pr_command`는 빈 `PR:`도 true다.
 `queue.before`에서 만든 핸들러만 이 값이 true면 기본 명령을 건너뛰어 기존 대체 동작을 지킨다. 수동 핸들러는 항상 실행한다.
 
+## Grok 요금제 한도
+
+`grok usage --json` 에서 유효한 한도를 얻지 못하면 로컬 로그인으로 결제 API 를 조회한다.
+
+| 항목 | 읽는 값 |
+| --- | --- |
+| 로그인 파일 | `$GROK_HOME/auth.json`. `GROK_HOME` 이 비어 있으면 `~/.grok/auth.json` |
+| 로그인 항목 | `https://auth.x.ai` 또는 `https://auth.x.ai::` 로 시작하는 항목의 `key`, `user_id`, `expires_at`. 만료까지 5분 이상 남은 로그인을 사용한다 |
+| 결제 API | 기본 주소 `https://cli-chat-proxy.grok.com/v1`. `GROK_CLI_CHAT_PROXY_BASE_URL` 로 바꿀 수 있다 |
+| 요청 | `GET /billing?format=credits` 를 먼저 호출한다. 주간 사용률이 없으면 `GET /billing` 을 호출한다. 요청당 10초까지 기다린다 |
+| 헤더 | `Authorization: Bearer <key>`, `X-XAI-Token-Auth: xai-grok-cli`, `Accept: application/json`, `x-userid: <user_id>` |
+| 주간 사용률 | `config.creditUsagePercent` 를 사용한다. 초기화는 `config.currentPeriod.end`, 없으면 `config.billingPeriodEnd`. 두 사용률이 모두 없으면 응답의 주간 기간이 결제 기간과 일치할 때 0% 로 본다 |
+| 월간 사용률 | `config.used.val` 을 양수인 `config.monthlyLimit.val` 로 나눈 백분율. 초기화는 `config.currentPeriod.end`, 없으면 `config.billingPeriodEnd` |
+
+초기화 시각은 epoch 밀리초로 바꾼다. 조회에 실패하거나 HTTP 401 또는 403 을 받으면 `USAGE-UNKNOWN` 에 이유만 남긴다.
+
 ## 사용자 결정 질문 형식
 
 worker 가 `worker-ask` 로, 코디네이터가 사용자에게 묻는 결정 질문의 본문 형식이다. 보드가 이 형식을 읽어 결정 필요 항목을 그린다.

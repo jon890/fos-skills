@@ -173,8 +173,9 @@ beforeEach(() => {
     SPEC_LINT: join(binDir, 'spec-lint-ok.sh'),
     // 실제 Orca 프로필에 기대지 않게 없는 폴더로 고정한다(Orca 없음이라 프로필 판정을 건너뛴다). 판정은 「claude 프로필 준비 판정」 에서 본다
     ORCA_CLAUDE_PROFILES: join(tmp, 'no-profiles'),
-    // 실제 grok 의 요금제 한도를 부르지 않게 없는 실행 파일로 고정한다(한도 미확인). 판독은 lib-grok-limits.spec.ts 가 본다
+    // 실제 Grok 명령과 결제 API 를 부르지 않도록 실행 파일과 인증 경로를 격리한다
     GROK_BIN: join(tmp, 'no-grok'),
+    GROK_HOME: join(tmp, 'no-grok-home'),
     // 이 기계의 셸 설정에 기대지 않게 worker 셸의 PATH 를 고정한다. 판정은 「worker 셸의 orch 판정」 에서 본다
     ORCH_WORKER_PATH: workerPathWithOrch(tmp),
     LAUNCH_POLL: '0',
@@ -679,7 +680,7 @@ describe('시작 전 모델 한도', () => {
     const r = launch(['--worktree', worktree], 'bash', false)
     assert.equal(r.code, 0, both(r))
     assert.match(started(), /--agent grok --model grok-4\.7 --effort high/)
-    assert.deepEqual(r.stdout.match(/^USAGE-UNKNOWN grok .*$/gm), ['USAGE-UNKNOWN grok grok 실행 파일을 찾지 못했다'])
+    assert.deepEqual(r.stdout.match(/^USAGE-UNKNOWN grok .*$/gm), ['USAGE-UNKNOWN grok grok 실행 파일을 찾지 못했다. Grok 결제 인증 파일을 읽지 못했다'])
     assert.equal(override(r), undefined)
   })
 
@@ -715,7 +716,7 @@ describe('시작 전 모델 한도', () => {
     const r = launch(['--worktree', worktree], 'bash', false)
     assert.equal(r.code, 0, both(r))
     assert.match(started(), /--agent grok/)
-    assert.deepEqual(r.stdout.match(/^USAGE-UNKNOWN grok .*$/gm), ['USAGE-UNKNOWN grok grok usage 가 요금제 한도를 내지 않았다(종료 코드 1)'])
+    assert.deepEqual(r.stdout.match(/^USAGE-UNKNOWN grok .*$/gm), ['USAGE-UNKNOWN grok grok usage 가 요금제 한도를 내지 않았다(종료 코드 1). Grok 결제 인증 파일을 읽지 못했다'])
     assert.doesNotMatch(r.stdout, /Run \/usage/)
   })
 
