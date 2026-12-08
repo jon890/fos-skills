@@ -46,7 +46,8 @@ export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[
   let waited = state.gateWait.review
   let attempt = 0
   let notes = Math.floor(waited / WAIT_NOTE_SEC)
-  let requestChecked: 'wait' | 'rereview' | undefined
+  let requestChecked = false
+  let requestError: string | undefined
   for (;;) {
     refuseWhenStopping(state.p.n)
     const status = reviewWaitState(state, readiness.reasons, bots, Boolean(gate))
@@ -60,13 +61,19 @@ export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[
     const left = stepContext.waitLeft?.() ?? Infinity
     let untilRequest = Infinity
     if (canRequest && !requestChecked) untilRequest = initialRequestAt - waited
-    if (canRequest && status === 'rereview' && requestChecked !== 'rereview') untilRequest = 0
+    if (canRequest && (status === 'rereview' || requestChecked)) untilRequest = 0
     if (untilRequest <= 0 && left > 0) {
       const p = state.p
       const result = requestBotReview(state.repoDir, { host: p.apiHost, slug: `${p.owner}/${p.repo}`, number: p.n }, p.ph, bots, 'gate')
-      requestChecked = status
+      requestChecked = true
       if (result.kind === 'posted') log(`BOT-REVIEW-REQUEST #${p.n} ${p.ph.slice(0, 8)}`)
-      if (result.kind === 'failed') process.stderr.write(`경고: #${p.n} ${result.reason}\n`)
+      if (result.kind === 'exhausted') {
+        process.stderr.write(`경고: #${p.n} ${result.reason}\n`)
+        return readiness
+      }
+      const error = result.kind === 'failed' ? result.reason : undefined
+      if (error && error !== requestError) process.stderr.write(`경고: #${p.n} ${error}\n`)
+      requestError = error
     }
     if (waited >= limit) return { ...readiness, pending: `${waitingFor}를 ${state.o.reviewTimeout}분 기다렸지만 끝나지 않았다` }
     if (left === 0) return gate ? { ...readiness, pending: waitLimit, resume: true } : readiness
