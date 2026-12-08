@@ -646,7 +646,7 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
     has(r.stdout, 'task_pattern 이 없다')
     has(r.stdout, '보드 req-1 done')
     has(r.stdout, 'REQUEST-OPEN R1 마지막 PR 인지 판정하지 못했다')
-    has(r.stdout, 'orch request done R1')
+    has(r.stdout, 'request done R1 --reason <결과>')
     lacks(r.stdout, 'REQUEST-DONE')
     assert.equal(lastLine(r), 'FINISH-DONE')
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].status, 'done')
