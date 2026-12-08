@@ -9,6 +9,7 @@
 // 질문을 보내면 worker 는 턴을 끝낸다. 답이 오면 Orca 가 worker 를 깨우고, 깬 뒤 orca orchestration check 로 읽는다.
 // --decision: 사용자가 정할 결정 질문이다. 본문이 docs/data-schema.md 「사용자 결정 질문 형식」
 // (첫 줄 `결정:` 과 비지 않은 제목, `- ` 선택지 둘 이상, `권장:` 줄 하나)을 따르는지 보고, 어긋나면 묻지 않고 줄마다 stderr 에 낸다.
+// `종류: 화면` 이 있는 블록은 `시안:` 에 실제 파일의 절대경로가 있어야 한다.
 // 앞쪽 빈 줄은 건너뛰고 지운 채 보낸다. 첫 `결정:` 앞에 다른 줄이 있으면 그 줄을 알리고, `결정:` 줄이 없으면 첫 줄 규칙만 알린다.
 // 블록 검사는 늘 `결정:` 줄마다 나눠서 한다. 블록이 여럿이면 위반 줄 앞에 `결정 블록 N:` 을 붙인다.
 // 블록은 한 질문에 MAX_BLOCKS(4)개까지다. 사용자에게 묻는 구조화 질문 도구가 한 번에 4개까지라서, 넘으면 보내지 않고 2 로 끝나며
@@ -63,7 +64,7 @@
 
 import { objectOr } from '../core/json.ts'
 import { appendFileSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { orcaBin, withFull } from '../lib/orca.ts'
@@ -98,6 +99,7 @@ const USAGE = [
   '  - 선택지 이름: 고르면 생기는 결과',
   '  - 선택지 이름: 고르면 생기는 결과',
   '  권장: 선택지 이름. 이유',
+  '화면 결정은 블록에 `종류: 화면` 과 `시안: <HTML 파일 절대경로>` 를 한 줄씩 넣는다.',
   '기기 코드처럼 시간 안에 써야 하는 값은 바로 보내지 않는다. 먼저 「준비되면 답해 달라」 는 준비 신호를 묻고,',
   '답을 받은 뒤 새 값을 내 --expires-at <만료 시각, ISO 8601> 을 붙여 보낸다. 질문 끝에 `만료:` 줄이 붙고, 지난 시각이면 보내지 않는다.',
   '0 ASKED 또는 3 SENT-RUN 이면 턴을 끝낸다. Orca 가 깨우면 orca orchestration check 로 답을 읽는다.',
@@ -257,6 +259,15 @@ function blockProblems(lines: string[]): string[] {
   if (choices < 2) problems.push(`\`- \` 로 시작하는 선택지 줄이 둘 이상이어야 한다(지금 ${choices}개)`)
   const advice = lines.filter((line) => line.startsWith('권장:')).length
   if (advice !== 1) problems.push(`\`권장:\` 줄이 정확히 하나여야 한다(지금 ${advice}개)`)
+  if (lines.some((line) => /^종류:\s*화면$/.test(line))) {
+    const previews = lines.filter((line) => line.startsWith('시안:'))
+    const preview = previews[0]?.slice('시안:'.length).trim() ?? ''
+    if (previews.length !== 1 || !isAbsolute(preview)) {
+      problems.push('화면 결정에는 HTML 파일의 절대경로를 담은 `시안:` 줄이 하나 있어야 한다')
+    } else if (!isFile(preview)) {
+      problems.push(`시안 파일을 찾을 수 없다: ${preview}`)
+    }
+  }
   return problems
 }
 
