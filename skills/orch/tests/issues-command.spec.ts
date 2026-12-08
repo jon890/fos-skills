@@ -46,9 +46,13 @@ test('요청을 받기만 한 항목은 기능 항목이 아니라 이슈가 생
   assert.equal(creates(f).length, 0)
 })
 
-test('설정을 켜는 명령은 그 순간의 기능 항목을 기존 항목으로 남기고 끄면 지운다', () => {
+test('이슈 추적을 켜라는 안내의 명령을 실행하면 기존 항목을 기록하고, 설정을 끄면 기록을 지운다', () => {
   const f = issueFixture({ config: {} })
-  const on = orch(f, 'config/orch-config.ts', ['set', 'issues.enabled', 'true', '--json', '--repo', f.repo])
+  const skipped = boardIssue(f, 'feat-a')
+  assert.equal(skipped.code, 1, skipped.stdout)
+  const command = skipped.stdout.match(/orch config (set issues\.enabled .+?) 로 켠다/)
+  assert.ok(command, skipped.stdout)
+  const on = orch(f, 'config/orch-config.ts', [...command[1].split(' '), '--repo', f.repo])
   assert.equal(on.code, 0, on.stderr)
   assert.match(on.stderr, /기능 항목 1개는 기존 항목으로 보고/)
   const key = Object.keys(issueRecords(f).baseline)[0]

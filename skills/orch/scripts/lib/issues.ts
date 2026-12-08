@@ -167,7 +167,7 @@ export function featureItemIds(items: Record<string, unknown>[], featureRepo: st
 
 // ---- 기존 항목 목록(baseline) ----
 
-// orch config set issues.enabled true 가 부른다. 그 순간의 기능 항목을 기존 항목으로 남긴다
+// orch config set issues.enabled true --json 가 부른다. 그 순간의 기능 항목을 기존 항목으로 남긴다
 export async function recordBaseline(repo: string): Promise<number> {
   return withIssueLock(repo, () => {
     const read = readBoardItems(repo)
@@ -389,7 +389,7 @@ function ensureLocked(repo: string, input: EnsureInput, cfg: IssuesConfig, label
     return { ok: true, lines: ctx.lines, issue: found.issue }
   }
   const rec = found ?? freshRecord(input.item, { repo: repoKey(input.featureRepo), folder: input.folder })
-  if (!cfg.enabled) return skip(ctx, rec, { text: '설정 issues.enabled 가 꺼져 있다', reason: '', kind: 'permanent', retry: 'never' }, skipLine(label, '설정 issues.enabled 가 꺼져 있다. orch config set issues.enabled true 로 켠다'), force)
+  if (!cfg.enabled) return skip(ctx, rec, { text: '설정 issues.enabled 가 꺼져 있다', reason: '', kind: 'permanent', retry: 'never' }, skipLine(label, '설정 issues.enabled 가 꺼져 있다. orch config set issues.enabled true --json 로 켠다'), force)
   if (!force && input.item && !rec.issue) {
     const base = baselineOf(repo, data, input.featureRepo)
     if (base.line) ctx.lines.push(base.line)
