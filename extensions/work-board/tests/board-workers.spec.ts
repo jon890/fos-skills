@@ -3,6 +3,28 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { tempBoard, run, write, item } from './board-run.ts'
 
+test('기능 저장소가 비어 있는 옛 항목에도 worker를 붙이고 저장소를 채운다', () => {
+  const b = tempBoard()
+  try {
+    const feature = 'docs/features/a'
+    const add = (worktree: string, repo: string, folder = feature) => run(b.file, [
+      'worker-add', 'a', 'impl', '--worktree', worktree, '--feature-stage', '기능 verify',
+      '--feature', folder, '--feature-repo', repo,
+    ])
+    for (const featureRepo of [undefined, '']) {
+      write(b.file, { id: 'a', status: 'doing', feature, 'feature-repo': featureRepo })
+      const result = add('w', '/repo')
+      assert.equal(result.code, 0, result.stderr)
+      assert.equal(item(b.file, 'a')['feature-repo'], '/repo')
+      assert.equal((item(b.file, 'a').workers as Record<string, unknown>[])[0].worktree, 'w')
+    }
+    const before = readFileSync(b.file, 'utf8')
+    assert.match(add('w2', '/other').stderr, /다른 기능이 연결돼 있다/)
+    assert.match(add('w2', '/repo', 'docs/features/b').stderr, /다른 기능이 연결돼 있다/)
+    assert.equal(readFileSync(b.file, 'utf8'), before)
+  } finally { b.cleanup() }
+})
+
 test('worker 줄의 추가, 재시도, 끝남과 대표 칸', () => {
   const b = tempBoard()
   try {

@@ -86,8 +86,8 @@ function priorityText(priority: number | undefined): string {
   return priority === undefined ? '' : ` 우선순위 ${priority}`
 }
 
-function featurePath(repo: string, board: string, id: string, folder: string): string {
-  if (folder === '') return ''
+function featureFields(repo: string, board: string, id: string, folder: string): string[] {
+  if (folder === '') return ['--feature=']
   let item: Record<string, unknown> = {}
   try { item = readBoard(board).find((row) => row.id === id) ?? {} }
   catch (e) {
@@ -98,7 +98,9 @@ function featurePath(repo: string, board: string, id: string, folder: string): s
     const root = realpathSync(checkout)
     const target = realpathSync(resolve(root, folder))
     const path = relative(root, target)
-    if (path && path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path) && statSync(target).isDirectory()) return path
+    if (path && path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path) && statSync(target).isDirectory()) {
+      return [`--feature=${path}`, `--feature-repo=${root}`]
+    }
   } catch (e) {
     if (!['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e
   }
@@ -243,7 +245,7 @@ async function main(argv: string[]): Promise<number> {
     if (mainGuard.code !== 0) return mainGuard.code
   }
   if (values.feature !== undefined) {
-    try { command.push(`--feature=${featurePath(repo, file, id, values.feature)}`) }
+    try { command.push(...featureFields(repo, file, id, values.feature)) }
     catch (e) { process.stderr.write(`${(e as Error).message}\n`); return 1 }
   }
   if (verb === 'clear-done') {

@@ -128,13 +128,14 @@ test('set 으로 우선순위를 정하거나 지우고 show 와 list 에서 읽
   assert.ok(!('priority' in JSON.parse(orch(['show', 'x', '--json']).out)))
 })
 
-test('기능 폴더를 적고 다른 폴더로 바꾸거나 빈 값으로 지울 수 있다', () => {
+test('기능 폴더와 저장소를 함께 적고 폴더를 바꾸거나 지울 수 있다', () => {
   const folder = 'docs/features/a'
   const other = 'docs/features/b'
   mkdirSync(join(repo, folder), { recursive: true })
   mkdirSync(join(repo, other), { recursive: true })
   ok(['set', 'x', 'wait', '--title', '기능', '--feature', folder], 'BOARD-SET x wait')
   ok(['get', 'x', 'feature'], folder)
+  assert.equal(JSON.parse(orch(['show', 'x', '--json']).out)['feature-repo'], repo)
   ok(['set', 'x', '--feature', join(repo, other)], 'BOARD-SET x wait')
   ok(['get', 'x', 'feature'], other)
   ok(['set', 'x', '--feature', ''], 'BOARD-SET x wait')
@@ -153,6 +154,7 @@ test('항목이 가리키는 저장소에 있는 폴더만 기록하고 틀린 �
   save([item({ 'feature-repo': checkout })])
   ok(['set', 'x', '--feature', folder], 'BOARD-SET x doing')
   ok(['get', 'x', 'feature'], folder)
+  assert.equal(JSON.parse(orch(['show', 'x', '--json']).out)['feature-repo'], checkout)
   for (const invalid of ['missing', 'file.md', '../only-here', 'outside']) {
     refused(['set', 'x', 'done', '--feature', invalid], /--feature 에는 기능 저장소 안에 있는 폴더/)
   }

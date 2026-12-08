@@ -45,14 +45,18 @@ export function nextFeatureStage(covered: FeatureStage[]): FeatureStage | null {
   return name === 'implementation' ? { name, part: 1, total: 1 } : name ? { name } : null
 }
 
-// 보드 단계 줄에서 `: 설명` 앞까지. 단계 번호와 [ask] 표시를 보존한다.
+const STEP_PREFIX = /^\s*\d+[.)]?\s+(?:\[(?:auto|ask|wait(?::\s*[^\s\]\r\n][^\]\r\n]*)?)\](?=\s|$)\s*)?/
+
+// 보드 단계 줄에서 본문의 `: 설명` 앞까지. 단계 번호와 진행 표시를 보존한다.
 export function featureStageLineHead(text: string): string {
-  return text.split(':', 1)[0].trimEnd()
+  const prefix = STEP_PREFIX.exec(text)?.[0] ?? ''
+  return (prefix + text.slice(prefix.length).split(':', 1)[0]).trimEnd()
 }
 
 // 보드 단계 줄(`3. [ask] 기능 implementation 1/2`)의 기능 단계. 기능 단계 줄이 아니면 undefined 다
 export function featureStageOfLine(text: string): FeatureStage | undefined {
-  const match = /^\s*\d+[.)]?\s+(?:\[ask\]\s+)?기능 (.+)$/.exec(featureStageLineHead(text))
+  const prefix = STEP_PREFIX.exec(text)?.[0]
+  const match = prefix && /^기능 (.+)$/.exec(text.slice(prefix.length).split(':', 1)[0])
   const parsed = match ? parseFeatureStages(match[1]) : null
   return parsed?.length === 1 ? parsed[0] : undefined
 }

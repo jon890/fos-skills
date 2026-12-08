@@ -1058,10 +1058,11 @@ function apply(a: Args, board: Board): boolean | View | { deleted: unknown[] } |
       if (a.fields.branch !== undefined) row.branch = a.fields.branch
       if (a.fields.stages !== undefined) row.stages = a.fields.stages.replace(/\s+/g, '')
       if (a.featureStages) {
-        if (item.feature && a.fields.feature && (item.feature !== a.fields.feature || item['feature-repo'] !== a.fields['feature-repo'])) {
+        const featureRepo = item['feature-repo']
+        if (item.feature && a.fields.feature && (item.feature !== a.fields.feature || (featureRepo && featureRepo !== a.fields['feature-repo']))) {
           throw new Refused(`보드 항목에 다른 기능이 연결돼 있다: ${id}`)
         }
-        if (!item.feature && a.fields.feature && a.fields['feature-repo']) {
+        if ((!item.feature || !featureRepo) && a.fields.feature && a.fields['feature-repo']) {
           item.feature = a.fields.feature
           item['feature-repo'] = a.fields['feature-repo']
         }
