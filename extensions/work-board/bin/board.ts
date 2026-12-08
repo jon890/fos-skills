@@ -1345,7 +1345,9 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
         const toRow = hasPrRows(item) && a.featureStages.every(laterStage)
         if (hasPrRows(item) && !toRow && a.featureStages.some(laterStage)) throw new Refused(`PR 줄이 있는 항목은 설계 단계와 구현 이후 단계를 한 worker 에 함께 맡기지 않는다: ${id}`)
         if (toRow) {
-          const picked = pickRow(item, { number: a.prRow === undefined ? undefined : Number(a.prRow), pr: a.rowPr === undefined ? undefined : Number(a.rowPr), repo: a.repo,
+          // --row-pr 이 없으면 worker 의 PR(--pr 의 번호 하나)이 이미 걸린 줄을 찾는다. 배정과 실제 PR 연결이 다른 줄을 가리키지 않게 한다
+          const ownPr = /^#?[1-9]\d*$/.test(String(a.fields.pr ?? '').trim()) ? Number(String(a.fields.pr).replace('#', '')) : undefined
+          const picked = pickRow(item, { number: a.prRow === undefined ? undefined : Number(a.prRow), pr: a.rowPr === undefined ? ownPr : Number(a.rowPr), repo: a.repo,
             keep: changedBranch ? undefined : row['pr-row'] })
           if (typeof picked === 'string') throw new Refused(`${picked}: ${id}`)
           if (rowMerged(picked)) throw new Refused(`PR 줄 ${rowLabel(picked) || picked.name} 은 이미 머지됐다: ${id}`)

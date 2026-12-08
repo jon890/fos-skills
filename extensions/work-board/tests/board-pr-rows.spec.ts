@@ -327,3 +327,15 @@ test('PR 줄 명령의 잘못된 인자는 사용법 오류다', () => withBoard
   refused(file, ['feature-advance', 'a', '--pr', '77', '--done', '2', '--status', 'doing', '--if-rev', view(file).rev, '--pr-rows', '[]', '--design', 'c1'], /비지 않은 목록/)
   refused(file, ['pr-row', 'a', '1', '--progress', 'x'], /PR 줄이 없는 항목이다/)
 }))
+
+test('worker 를 띄울 때 준 PR 이 이미 다른 줄에 걸려 있으면 그 줄에 배정하고, 줄 번호와 어긋나면 거절한다', () => withBoard((file) => {
+  applyDesign(file)
+  impl(file, 'w2', '기능 implementation 2/3', ['--pr-row', '2'])
+  ok(file, ['worker-link', 'a', '--worktree', 'w2', '--pr', '102'])
+  const follow = run(file, ['worker-add', 'a', 'follow', '--worktree', 'w9', '--branch', 'b-w9', '--dispatch', 'd-w9', '--feature-stage', '기능 implementation 2/3', '--pr', '102'])
+  assert.equal(follow.code, 0, follow.stderr)
+  assert.equal(JSON.parse(follow.stdout)['pr-row'].id, 'r2')
+  const clash = run(file, ['worker-add', 'a', 'follow', '--worktree', 'w8', '--branch', 'b-w8', '--dispatch', 'd-w8', '--feature-stage', '기능 implementation 1/3', '--pr', '102', '--pr-row', '1'])
+  assert.equal(clash.code, 1, clash.stdout)
+  assert.match(clash.stderr, /PR 줄 PR1 과 PR #102 가 걸린 줄 PR2 이 다르다/)
+}))
