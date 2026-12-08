@@ -14,6 +14,7 @@
 //                                 .claude/korean-check-exclude.txt 에 적은 경로를 검사에서 뺀다(형식은 그 사본의 exclude.ts)
 //         korean-check/references 같은 번들의 references 사본. 폴더째 복사해 검사기가 읽는 파일이 늘어도 이 목록을 고치지 않는다
 //         private-words.ts        비공개 낱말 검사기(이 폴더의 lib/private-words.ts 사본). Node 내장 모듈만 써서 혼자 돈다
+//         plan/                  새 계획 폴더 검사기와 그 검사기가 읽는 모듈 사본
 //     검사기를 번들 경로로 가리키지 않고 복사한다. 플러그인 설치 경로에는 버전이 들어 있어 갱신하면 없어지고,
 //     끊긴 경로의 훅은 git 이 없는 훅으로 보고 조용히 지나간다. 사본은 다시 띄울 때(launch-worker --worktree) 새로 만든다.
 //
@@ -65,6 +66,8 @@ const HOOKS_DIR = 'orch-hooks'
 const BUNDLE = join(import.meta.dirname, '..', '..', '..', '..')
 const CHECKER = join(BUNDLE, 'export-only-skills', 'korean-check')
 const DISPATCH = join(BUNDLE, 'skills', 'orch', 'githooks', 'dispatch.mjs')
+const PLAN_SCRIPTS = join(BUNDLE, 'skills', 'plan', 'scripts')
+const PLAN_FILES = ['plan_folders.ts', 'io.ts', 'overlay_paths.ts', 'overlay_values.ts', 'cli.ts', 'pylike.ts', 'kit/py.ts']
 const PRIVATE_WORDS = join(import.meta.dirname, 'private-words.ts')
 
 // 이 함수가 둔 값의 꼴인가. 연결된 워크트리의 git 관리 폴더(<공통 git 폴더>/worktrees/<id>) 아래의 훅 폴더다
@@ -111,6 +114,9 @@ export function installCommitCheck(worktree: string, source: { checker?: string;
     cpSync(join(checker, 'scripts'), join(fresh, 'korean-check', 'scripts'), { recursive: true })
     cpSync(join(checker, 'references'), join(fresh, 'korean-check', 'references'), { recursive: true })
     copyFileSync(PRIVATE_WORDS, join(fresh, 'private-words.ts'))
+    const plan = join(fresh, 'plan')
+    mkdirSync(join(plan, 'kit'), { recursive: true })
+    for (const file of PLAN_FILES) copyFileSync(join(PLAN_SCRIPTS, file), join(plan, file))
     for (const name of HOOK_NAMES) symlinkSync('dispatch.mjs', join(fresh, name))
     // 옛 폴더를 지우는 동안 훅 폴더가 없으면 git 이 훅을 부르지 않는다. 옆 이름으로 옮긴 뒤 바꿔 넣어 그 틈을 이름 바꾸기 두 번 사이로 줄인다
     rmSync(old, { recursive: true, force: true })
