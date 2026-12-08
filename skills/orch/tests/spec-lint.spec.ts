@@ -549,6 +549,8 @@ describe('지시서 검사', () => {
       // 원격 조회를 막거나, 원격 낱말이 있어도 조회·접속이 아닌 허락이다
       ...['홈서버에는 접속하지 않는다.', 'ssh 는 쓰지 않는다.', '원격 조회는 하지 않는다.', '홈서버 저장소 문서 수정을 허락했다.', 'git push(SSH remote)를 허락했다.', '홈서버 접속, 배포는 하지 않는다.', '홈서버 접속, 로그 조회, 배포는 하지 않는다.', '홈서버 접속, 배포는 하지 않는다, PR 생성을 허락했다.', '원격 조회는 코디네이터가 하고 worker 는 하지 않는다.']
         .map((permission, at) => write(join(specs, `spec-deny-${at}.md`), header(permission, 'codex'))),
+      write(join(specs, 'spec-deny-object.md'), header('홈서버 접속, 로그 조회를 금지한다.', 'codex')),
+      write(join(specs, 'spec-deny-no-particle.md'), header('홈서버 접속, 배포 금지.', 'codex')),
     ]
     for (const file of quiet) {
       const r = run(['--repo', repo, file])

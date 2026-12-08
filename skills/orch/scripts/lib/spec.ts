@@ -349,7 +349,7 @@ export function artifactInstruction(text: string, repo: string, worktree: string
 const REMOTE = /\bssh\b|홈\s*서버|원격/i
 const ACCESS = /조회|접속|명령|읽기|읽어|실행|들어가|확인/
 const DENY = /않|말고|금지|없이|못/
-const SHARED_DENIAL = /^(?!단\s|다만\s).*?(?:은|는)\s*(?:하지\s*않|금지)/
+const SHARED_DENIAL = /^(?!단\s|다만\s).*?(?:[은는을를]\s*|\s+)(?:하지\s*않|금지)/
 const LISTED_ACCESS = /(?:조회|접속|명령|읽기|실행|확인)\s*$/
 
 export function remoteWithCodex(text: string): { no: number; phrase: string } | null {
