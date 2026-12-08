@@ -15,6 +15,12 @@ type WorkerRow = {
   state?: string
   terminal?: string
   workspace?: string
+  projection?: {
+    host?: { id?: string }
+    stage?: { activity?: string }
+    evidence?: { liveStatus?: string }
+    liveness?: { verdict?: string }
+  }
 }
 
 // 일하는 dispatch 인가. 옛 모양은 dispatchStatus, structured 모드의 새 모양은 outcome 과 state 로 본다.
@@ -32,11 +38,15 @@ function boardWorkers(workers: readonly unknown[]) {
     .map((w) => {
       const tree = (w.resource && w.resource.worktreeId) || w.workspace || ''
       const path = tree.includes('::') ? (tree.split('::').pop() ?? '') : tree
+      const projection = w.projection
+      const fresh = projection?.evidence?.liveStatus === 'fresh' && projection.liveness?.verdict === 'live'
       return {
         id: w.dispatchId,
         terminal: w.agentTerminalHandle || w.terminal || '',
         state: w.workerState || (w.dispatchStatus === undefined ? w.state : '') || '',
         worktree: path.split('/').filter(Boolean).pop() || '',
+        ...(fresh && typeof projection.stage?.activity === 'string' ? { activity: projection.stage.activity } : {}),
+        ...(typeof projection?.host?.id === 'string' && projection.host.id ? { host: projection.host.id } : {}),
       }
     })
 }

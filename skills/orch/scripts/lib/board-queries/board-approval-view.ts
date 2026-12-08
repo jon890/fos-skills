@@ -3,7 +3,7 @@
 import type { Approval } from '../../core/approvals.ts'
 
 type BoardApproval = Pick<Approval, 'id' | 'version' | 'kind' | 'title' | 'createdAt' |
-  'terminal' | 'item' | 'step' | 'then' | 'real' | 'command'> & { preview: { path: string } | null }
+  'terminal' | 'item' | 'step' | 'then' | 'real' | 'command'> & { preview: { path: string } | null; run?: string }
 type ApprovalView = { open: BoardApproval[]; error?: never } | { open?: never; error: string }
 
 function openApprovals(source: string): ApprovalView {
@@ -19,8 +19,9 @@ function openApprovals(source: string): ApprovalView {
   const open = data.entries
     .filter((e): e is Approval => e && e.state === 'open' && typeof e.id === 'string' && Number.isInteger(e.version) && typeof e.title === 'string')
     .sort((a, b) => a.version - b.version)
-    .map(({ id, version, kind, title, createdAt, terminal, item, step, then, real, command, preview }) => ({
+    .map(({ id, version, kind, title, createdAt, run, terminal, item, step, then, real, command, preview }) => ({
       id, version, kind, title, createdAt, terminal, item, step, then, real, command,
+      ...(id.startsWith('decision-') && typeof run === 'string' ? { run } : {}),
       preview: preview && { path: preview.path },
     }))
   return { open }

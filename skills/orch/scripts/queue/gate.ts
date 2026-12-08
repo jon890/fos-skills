@@ -85,6 +85,7 @@ import { RunDeadline, withRun, withRunDeadline } from '../lib/proc.ts'
 import { queuePollSeconds } from '../lib/gh-budget.ts'
 import { queueDefaults } from '../lib/queue-defaults.ts'
 import { activeReviewRuns } from '../lib/review-runs.ts'
+import { recordGateWait } from '../lib/gate-activity.ts'
 import type { ReviewWaitResult } from './steps/review.ts'
 import { DEFAULT_MAX_WAIT, waitReview } from './steps/review.ts'
 import { WAIT_NOTE_SEC, waitChecks } from './steps/checks.ts'
@@ -210,7 +211,12 @@ async function gate(stepContext: StepContext, state: StepState, n: string): Prom
     }
     for (;;) {
       try {
-        return await waitGate(stepContext, state, remember)
+        stepContext.recordWait = () => recordGateWait(state.repoDir, n, process.env.ORCA_TERMINAL_HANDLE || '')
+        try {
+          return await waitGate(stepContext, state, remember)
+        } finally {
+          delete stepContext.recordWait
+        }
       } catch (error) {
         if (!(error instanceof HeadChanged)) throw error
         const current = await gatePr(stepContext, state, n)
