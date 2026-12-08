@@ -1,4 +1,0 @@
-- Grok 을 고른 지시서를 띄울 때 `grok usage --json` 으로 요금제 한도를 읽는다. 읽지 못하면 막지 않고 `USAGE-UNKNOWN grok <이유>` 한 줄을 낸다
-- 한도가 바닥나면 Grok 과 그 행의 Codex, Claude 후보가 서로 대신 뜬다. 순서는 모델 표의 후보 순서이고 effort 는 그 후보 칸의 값이다. 결제나 잠금 낱말이 있는 지시서가 한도 때문에 Grok 으로 바뀌면 경고 한 줄을 낸다
-- Grok 의 주간 한도 화면(`You hit your weekly limit`)을 한도 멈춤으로 알아본다. relaunch, 루프의 한도 알림과 한 시간마다 오는 한도 확인에 Grok 도 들어간다
-- resume 이 받지 않는 Grok worker 의 한도 알림과 `orch worker adopt` 는 resume 대신 제공자나 모델을 바꿔 relaunch 하라고 안내한다
