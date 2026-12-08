@@ -667,6 +667,21 @@ describe('넘겨받은 기능을 원래 맥으로 되돌린다', () => {
     assert.equal(remoteLog(w), 'home work')
   })
 
+  test('worker 가 이미 커밋해 둔 push 전 커밋도 비공개 낱말 검사에 걸리면 push 하지 않는다', () => {
+    const w = handedOver()
+    writeFileSync(join(w.wtB, 'config.txt'), 'secretword 설정\n')
+    for (const args of [['add', '-A'], ['commit', '-q', '--no-verify', '-m', 'worker commit']]) {
+      const done = spawnSync('git', args, { cwd: w.wtB, env: w.b.env, encoding: 'utf8' })
+      assert.equal(done.status, 0, done.stderr)
+    }
+    const back = giveBack(w)
+    assert.equal(back.status, 1)
+    assert.match(String(back.stdout), /^HANDOFF-RETURN-FAILED issue-7 ho-\S+ 진행 중 변경이 비공개 낱말 검사에 걸려 push 하지 않았다: /m)
+    assert.equal(remoteLog(w), 'work', '워크트리가 깨끗해도 걸린 커밋은 GitHub 에 올리지 않는다')
+    assert.match(rawBox(w).messages.at(-1)!.body, /^reason: private-words$/m)
+    assert.doesNotMatch(rawBox(w).messages.at(-1)!.body, /secretword|config\.txt/)
+  })
+
   test('push 가 거절되면 되돌리지 않고 넘긴 맥에 push 실패를 알리며, 준비 표시는 남긴다', () => {
     const w = handedOver()
     // 그 사이 GitHub 브랜치에 다른 커밋이 올라가 이 워크트리의 push 가 거절된다

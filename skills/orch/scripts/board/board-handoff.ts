@@ -28,6 +28,7 @@
 //   5. 브랜치를 push 하고 받은 인계 기록의 상대(원래 맥)로 송신한다. 요약은 `사용자 결정이 필요해 되돌린다.` 뒤에 --question 의 질문 요지를 붙이고,
 //      요지가 요약 검사에 걸리면 `질문은 홈서버 세션에서 본다.` 로 바꾼다.
 //      항목의 worker 줄에 대표 브랜치와 다른 브랜치가 있으면 그 브랜치도 4 처럼 커밋해 push 하고 요약 끝에 `함께 push 한 브랜치: …` 를 붙인다.
+//      push 하기 전에 origin 에 없는 커밋 전부(worker 가 이미 만든 커밋 포함)의 메시지, 파일 이름, 더한 줄을 비공개 낱말 검사에 넣는다.
 //   4, 5 의 커밋, 검사, push 가 실패하면 워크트리와 준비 표시를 그대로 두고 원래 맥에 `[orch 되돌림 실패]` 메시지로 실패 이유 낱말만 보낸다.
 // 상대 알아보기: 머신 정책의 저장소 규칙이 `match: "environment"` 인 상대는 보낸 쪽 터미널이 아니라 장치 이름(peers[].devices)으로 알아본다.
 //   그 상대의 회신은 기록에 적힌 코디네이터 주소와 지금 주소가 달라도 받는다. 그 밖의 상대는 지금처럼 터미널 주소로 대조한다.
@@ -51,6 +52,7 @@
 //   HANDOFF-ADDRESS <상대 id> <옛 주소> <새 주소>.
 // 종료 코드: 0 성공(--sync 는 기다리는 일이 있어도 0), 1 송신을 거절했거나 보내지 못했다, 2 사용법 오류
 
+import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { boardPath } from '../lib/board-file.ts'
@@ -292,6 +294,21 @@ function worktreeOf(repo: string, branch: string): string | null {
   return (block && /^worktree (.+)$/m.exec(block)?.[1]) || null
 }
 
+// local 에는 있고 origin 에는 없는 커밋의 메시지, 파일 이름, 더한 줄을 비공개 낱말 검사에 넣는다. 읽지 못하면 null 이다.
+// origin 에 없는 커밋은 GitHub 브랜치의 끝(remote. 로컬에 그 커밋이 있을 때)과 origin 의 원격 추적 브랜치에서 닿지 않는 커밋이다.
+// 머지 커밋은 첫 부모와의 차이를 본다. 기준 브랜치를 머지했으면 그 내용도 검사에 들어가지만 이미 공개된 글이라 걸리지 않는다
+function unpushedFindings(cwd: string, local: string, remote: string | null): Array<{ where: string; entry: number }> | null {
+  const known = remote && git(cwd, ['cat-file', '-e', `${remote}^{commit}`]).code === 0 ? [remote] : []
+  const range = [local, '--not', ...known, '--remotes=origin']
+  const read = (args: string[]) => spawnSync('git', ['-c', 'core.quotePath=false', 'log', ...args, ...range], { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
+  const messages = read(['--format=%B'])
+  const names = read(['--format=', '--name-only', '-z', '--no-renames', '--diff-filter=ACMT', '--diff-merges=first-parent'])
+  const diff = read(['--format=', '-p', '-U0', '--text', '--no-textconv', '--no-color', '--no-ext-diff', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', '--diff-merges=first-parent'])
+  if (messages.status !== 0 || names.status !== 0 || diff.status !== 0) return null
+  const words = readPrivateWords()
+  return [...messageFindings(messages.stdout, words), ...nameFindings([...new Set(names.stdout.split(/[\0\n]/).filter(Boolean))], words), ...diffFindings(diff.stdout, words)]
+}
+
 // 진행 중인 변경을 커밋하고 브랜치를 push 한다. 실패하면 원래 맥에 보낼 이유 낱말과 이 맥에 보일 글을 돌려준다
 function pushWork(env: Env, itemId: string, branch: string): { reason: ReturnReason; detail: string } | null {
   if (!branch) return null
@@ -319,7 +336,12 @@ function pushWork(env: Env, itemId: string, branch: string): { reason: ReturnRea
   }
   const local = git(path ?? env.repo, ['rev-parse', '--verify', '--quiet', path ? 'HEAD' : `refs/heads/${branch}`])
   if (local.code !== 0) return null
-  if (remoteHead(env.repo, branch) === local.stdout.trim()) return null
+  const remote = remoteHead(env.repo, branch)
+  if (remote === local.stdout.trim()) return null
+  // 이번 push 로 공개될 커밋(worker 가 이미 만든 커밋 포함)을 모두 검사한다. 커밋 훅이 없었거나 그 뒤 목록이 바뀌었을 수 있다
+  const found = unpushedFindings(path ?? env.repo, local.stdout.trim(), remote)
+  if (found === null) return { reason: 'commit', detail: 'push 할 커밋을 읽지 못했다' }
+  if (found.length > 0) return { reason: 'private-words', detail: found.map((f) => `${f.where}(목록 ${f.entry}번째 줄)`).join(', ') }
   const pushed = git(path ?? env.repo, ['push', '-q', 'origin', `${path ? 'HEAD' : `refs/heads/${branch}`}:refs/heads/${branch}`])
   return pushed.code === 0 ? null : { reason: 'push', detail: pushed.stderr.trim().replace(/\s*\n\s*/g, ' ') }
 }
