@@ -24,7 +24,8 @@
 //          공개 저장소에 값이 새는 비용이 커밋을 다시 하는 비용보다 크다(스펙 DECISION5 와 같은 판단).
 //        - pre-commit 은 머지가 진행 중(MERGE_HEAD)일 때만 보지 않는다. 그때 스테이징된 줄은 다른 브랜치에서 온 것이다.
 //          리베이스, cherry-pick, revert 중에는 본다. 충돌을 풀며 새로 쓴 줄과 edit 단계의 amend 도 검사받게 하려는 것이다.
-//     3. 모든 훅 이름에서 저장소가 원래 쓰던 훅을 같은 인자와 표준 입출력으로 부르고 그 종료 코드로 끝난다.
+//     3. pre-push 면 로컬에 받아 둔 origin 기준 브랜치와 HEAD 를 비교해 새 계획 폴더를 stderr 에 알린다. push 는 계속한다.
+//     4. 모든 훅 이름에서 저장소가 원래 쓰던 훅을 같은 인자와 표준 입출력으로 부르고 그 종료 코드로 끝난다.
 //        git 은 core.hooksPath 가 있으면 원래 폴더를 보지 않으므로 여기서 이어 부른다.
 //        - 원래 훅 폴더: `git config --show-scope --get-all core.hooksPath` 에서 범위가 system, global, local 인 마지막 값이다.
 //          워크트리 범위(이 훅 폴더를 가리킨다)와 명령줄 범위는 뺀다. 상대 경로는 작업 디렉터리(워크트리 최상위) 기준이다.
@@ -157,6 +158,20 @@ function privateCheck() {
   return privateBroken('비공개 낱말 검사기가 돌지 못했다', report || done.error?.message || '')
 }
 
+function warnPlanFolders() {
+  const checker = join(HOOKS, 'plan', 'plan_folders.ts')
+  const prefix = 'refs/remotes/origin/'
+  const remoteHead = git(['symbolic-ref', '--quiet', `${prefix}HEAD`])
+  const base = remoteHead?.startsWith(prefix) ? remoteHead.slice(prefix.length) : 'main'
+  // 표준 입력은 원래 pre-push 훅에 남긴다. 비교에는 로컬 ref 를 써서 네트워크 호출을 더하지 않는다.
+  const done = spawnSync(process.execPath, [checker, '--base', base, '--no-fetch'], { encoding: 'utf8', timeout: 10_000 })
+  if (done.status === 0) return
+  const detail = (done.status === 1 && done.stdout ? done.stdout : done.error?.message || done.stderr || done.signal || '').trim()
+  const label = done.status === 1 && done.stdout ? '새 계획 폴더가 있다' : '계획 폴더를 검사하지 못했다'
+  say(`orch push 경고: ${label}`)
+  if (detail) say(detail)
+}
+
 function originalHooksDir() {
   const scoped = spawnSync('git', ['config', '--show-scope', '--type=path', '--get-all', 'core.hooksPath'], { encoding: 'utf8' })
   let value = ''
@@ -207,6 +222,7 @@ function forward() {
 function ownChecks() {
   if (NAME === 'pre-commit') return koreanCheck() || privateCheck()
   if (NAME === 'commit-msg') return privateCheck()
+  if (NAME === 'pre-push') warnPlanFolders()
   return 0
 }
 

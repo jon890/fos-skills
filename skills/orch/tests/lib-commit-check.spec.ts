@@ -427,6 +427,41 @@ describe('원래 훅 이어 부르기', () => {
     assert.equal(readFileSync(ran, 'utf8'), 'ran\n')
   })
 
+  test('새 계획 폴더가 남으면 경고하고 push 는 성공한다', () => {
+    const remote = join(tmp, 'remote.git')
+    assert.equal(g(proj, 'clone', '-q', '--bare', proj, remote).status, 0)
+    assert.equal(g(wt, 'remote', 'add', 'origin', remote).status, 0)
+    assert.equal(g(wt, 'fetch', '-q', 'origin').status, 0)
+    assert.equal(installCommitCheck(wt).status, 'set')
+    assert.equal(commit(wt, 'tasks/new-plan/plan.md', CLEAN).status, 0)
+
+    // 오래된 사본이 남아 있어도 다시 설치하면 번들의 검사기로 교체한다.
+    put(join(gitDir(wt), 'orch-hooks', 'plan', 'plan_folders.ts'), 'process.exitCode = 0\n')
+    assert.equal(installCommitCheck(wt).status, 'set')
+    const r = g(wt, 'push', 'origin', 'HEAD')
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stderr, /orch push 경고: 새 계획 폴더가 있다/)
+    assert.match(r.stderr, /tasks\/new-plan: 계획 폴더는 PR 에 넣지 않는다/)
+    assert.doesNotMatch(r.stdout, /new-plan/)
+  })
+
+  test('기준 브랜치에 이미 있던 계획 폴더에 파일을 더해도 경고 없이 push 한다', () => {
+    assert.equal(commit(proj, 'tasks/existing/plan.md', CLEAN).status, 0)
+    assert.equal(g(proj, 'branch', '-m', 'develop').status, 0)
+    assert.equal(g(wt, 'merge', '--ff-only', 'develop').status, 0)
+    const remote = join(tmp, 'remote.git')
+    assert.equal(g(proj, 'clone', '-q', '--bare', proj, remote).status, 0)
+    assert.equal(g(wt, 'remote', 'add', 'origin', remote).status, 0)
+    assert.equal(g(wt, 'fetch', '-q', 'origin').status, 0)
+    assert.equal(g(wt, 'remote', 'set-head', 'origin', 'develop').status, 0)
+    assert.equal(installCommitCheck(wt).status, 'set')
+    assert.equal(commit(wt, 'tasks/existing/check.md', CLEAN).status, 0)
+
+    const r = g(wt, 'push', 'origin', 'HEAD')
+    assert.equal(r.status, 0, r.stderr)
+    assert.doesNotMatch(r.stderr, /orch push 경고|계획 폴더 없음/)
+  })
+
   test('pre-push 의 인자와 표준 입력이 원래 훅에 닿는다', () => {
     assert.equal(installCommitCheck(wt).status, 'set')
     const got = join(tmp, 'ran-pre-push')
