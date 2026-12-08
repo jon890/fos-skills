@@ -17,6 +17,7 @@ import { scriptServer } from './fixtures/script-server.ts'
 import type { FakeBin, FakeRule } from './fixtures/fake-bin.ts'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
 import { loopRepo } from './fixtures/orch-loop-repo.ts'
+import { writeRecord } from '../scripts/lib/handoff-records.ts'
 import { REPO_CONFIG } from './fixtures/multi-mac.ts'
 import { queuedNotices } from './fixtures/queued-notices.ts'
 
@@ -258,14 +259,35 @@ describe('여러 Run', () => {
 
 describe('알림 한 번', () => {
   test('상대 맥 PR 의 CI 실패 상태는 남기고 worker 메시지와 알림과 이벤트는 보내지 않는다', () => {
+    worker(1, 'running')
     write(orchFile('peer-boundary.json'), JSON.stringify(REPO_CONFIG))
     github([pr(1, [check('test', 'FAILURE')])])
     once()
 
-    assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: 'failed' } })
+    assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: 'failed', peerSkipped: true } })
     assert.deepEqual(sends(), [])
     assert.deepEqual(events().filter((event) => event.kind === 'CI-FAILED'), [])
     assert.deepEqual(received('ci-failed'), [])
+  })
+
+  test('실패한 상대 맥 PR을 인계받으면 같은 HEAD의 실패를 한 번 알린다', () => {
+    worker(1, 'running')
+    write(orchFile('peer-boundary.json'), JSON.stringify(REPO_CONFIG))
+    github([pr(1, [check('test', 'FAILURE')])])
+    once()
+
+    writeRecord(repo, {
+      version: 1, id: 'ho-20261208000000-in', role: 'receive', state: 'claimed',
+      issue: 'https://github.com/o/r/issues/10', item: 'item', peer: REPO_CONFIG.peers[0],
+      branch: 'feat-1', commit: HEAD_A, summary: '', messages: [], updatedAt: '',
+    })
+    once()
+    once()
+
+    assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: 'failed' } })
+    assert.equal(sends().length, 1)
+    assert.deepEqual(events().filter((event) => event.kind === 'CI-FAILED').map((event) => event.pr), [1])
+    assert.equal(received('ci-failed').length, 1)
   })
 
   test('같은 HEAD 의 실패를 두 틱 연속 보면 ci-failed 와 CI-FAILED 는 한 번이다', () => {
