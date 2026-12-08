@@ -2044,6 +2044,21 @@ test('PR 줄에 배정된 worker 의 브랜치에 열린 PR 은 그 줄에 걸�
   assert.equal((merged.board.a['auto-undo'] as Json).pr, '101')
 })
 
+test('PR 줄 worker 의 PR 을 처음 찾았을 때 이미 머지돼 있어도 항목을 끝내지 않고, 다음 실행에서 그 줄만 머지됨으로 바꾼다', () => {
+  const item = boardWithRows()
+  item.workers = [...(item.workers as Json[]), { ...worker('impl', 'w1', 'd1', { branch: 'feat/save' }), 'pr-row': 'r1' }]
+  states['101'] = 'MERGED'
+  states.list = [{ number: 101, headRefName: 'feat/save', state: 'MERGED' }]
+  const first = sync([item])
+  assert.equal(first.code, 0, first.result.stderr)
+  assert.equal(first.board.a.status, 'doing')
+  assert.deepEqual(rowsOf(first.board.a)[0].prs.map((pr) => pr.number), [101])
+  const second = sync([first.board.a])
+  assert.equal(second.code, 0, second.result.stderr)
+  assert.deepEqual(rowsOf(second.board.a).map((row) => row.status), ['머지됨', '계획 전'])
+  assert.equal(second.board.a.status, 'doing')
+})
+
 test('마지막 PR 줄의 PR 이 머지되면 항목이 done 이 된다', () => {
   const item = boardWithRows()
   const rows = rowsOf(item)

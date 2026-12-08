@@ -727,6 +727,8 @@ export function main(argv: string[]): number {
       // PR 잇기. 열린 PR 목록에서 그 브랜치의 PR 을 찾고, 없으면 그 브랜치의 가장 최근 머지 PR 을 찾는다.
       // 그 브랜치의 가장 최근 머지가 merged-pr 에 들었으면 이미 반영한 머지라 다시 연결하지 않는다. 더 옛 머지도 보지 않는다.
       // 찾으면 항목 pr 칸 목록에 더하고, row 가 있으면 그 줄의 pr 도 적는다. 이번 틱의 뒤 판정이 쓰도록 항목 값도 바꾼다
+      // 이번 틱에 PR 줄의 worker 에 처음 연결한 PR. 줄에 걸리는 것은 보드 명령이 저장한 뒤라, 이미 머지된 PR 이어도 머지 반영은 다음 틱의 줄 머지 경로에 맡긴다
+      const rowLinked = new Set<string>()
       const link = (target: string, row: WorkerRow | undefined, keepBranch: boolean): void => {
         // 조회에 실패하면 열린 PR 이 없는 것으로 보고 머지된 PR 만 찾는다
         let found: Pr | undefined = (openPrsKnown() ?? []).find((pr) => pr.headRefName === target)
@@ -746,6 +748,7 @@ export function main(argv: string[]): number {
           cmds.push(['worker-link', id, '--worktree', row.worktree, '--pr', number])
           if (rest.length > 0) cmds.push(['set', id, ...rest])
           row.pr = Number(number)
+          if (row['pr-row']) rowLinked.add(number)
         } else cmds.push(['set', id, '--pr', list, ...rest])
       }
       // 단계 묶음이 있는 후속 줄은 줄의 브랜치로 자기 PR 을 잇는다
@@ -785,7 +788,7 @@ export function main(argv: string[]): number {
         hold = true
         out(`board-sync: ${id} 는 PR ${num} 의 마무리(finish-pr)가 돌고 있어 그쪽에 맡긴다`)
         brief(`BOARD ${id} finishing PR ${num}`)
-      } else if (feature && reflectedNow.has(num)) {
+      } else if (feature && (reflectedNow.has(num) || (merged && rowLinked.has(num)))) {
         hold = true
       } else if (merged && !hold && hasFeaturePr(item, num)) {
         const steps = boardSteps(boardBin, id, board)
