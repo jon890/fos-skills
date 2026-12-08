@@ -1455,6 +1455,9 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
           if (a.fields.pr === undefined && (changedBranch || (row['pr-row'] !== undefined && row['pr-row'] !== picked.id))) row.pr = null
           row['pr-row'] = picked.id
           delete row['pr-row-lost']
+          // 설계 worker 의 워크트리를 다시 쓰면 앞 기능 단계 연결을 지운다. 남기면 이 줄의 PR 머지를 끝난 설계 단계의 PR 로 읽어 줄이 끝나지 않는다
+          delete row['feature-steps']
+          delete row['feature-report']
           assigned = picked
           // 줄 번호로 배정하면서 준 worker 의 PR 도 같은 저장에서 그 줄에 건다. 걸지 않으면 머지돼도 줄이 끝나지 않는다
           if (a.prRow !== undefined && typeof row.pr === 'number') addRowPr(picked, a.repo ?? '', row.pr)
