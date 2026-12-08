@@ -8,6 +8,7 @@
 //     같은 워크플로의 base 최신 실행도 실패하면 worker 에게 보내지 않고 CI-FAILED 에 `<base> 도 실패` 를 쓴다. 조회는 공유 캐시를 쓴다.
 //     항목의 required 는 필수 체크만으로 정한 상태(lib/gh.ts 의 requiredCiState)이고 state 와 다를 때만 둔다. 최신화가 쓰고 알림은 보지 않는다.
 //     loop.json 의 ci[<PR>] 와 HEAD 와 상태가 같으면 머지 보류에 따른 알림 변화만 본다. 다르면 새 값을 결과의 ci 에 담고, passed 로 바뀌었으면 ci-passed 를,
+//     상대 맥 담당 PR 의 실패는 상태만 저장한다.
 //     failed 로 바뀌었으면 그 PR 의 worker 에게 보내고 Run 에 Orca 메시지로 CI-FAILED 를 쓴 뒤 ci-failed 를 낸다(입력은 lib/events.ts 머리 주석의
 //     「이벤트별 필드」). 같은 HEAD 에서 다시 돌린 체크가 통과로 바뀌면 ci-passed 를 낸다. 새 HEAD 는 새로 판정한다.
 //     처음 본 PR(이전 값이 없는 PR)은 지금 상태를 한 번 알린다. 루프를 처음 띄운 때 이미 실패해 있던 PR 도 알리려는 의도다.
@@ -112,7 +113,7 @@ function runOfPr(ctx: Context, pr: OwnPr, lookup: Lookup): string | null {
 // CI 감시(머리 주석의 「CI 감시」). ci 는 결과 줄에 담을 값, error 는 errors.ci 에 둘 이유다
 // stale 은 규칙을 읽지 못해 이전 판정을 옮긴 PR 이다. 자동 머지가 걸지 않게 한다. names 는 판정한 PR 의 필수 체크 이름이다
 async function watchCi(
-  ctx: Context,
+  ctx: StepContext,
   mine: OwnPr[],
   previous: Record<string, CiEntry>,
   lookup: Lookup,
@@ -158,6 +159,7 @@ async function watchCi(
       log(`CI-PASSED #${pr.number} ${pr.head.slice(0, 8)}`)
       await fireCi('ci-passed', ctx, pr, judged.checks, names.names, runOfPr(ctx, pr, lookup))
     } else if (entry.state === 'failed') {
+      if (ctx.skipPeerPr(pr.number, pr.branch)) continue
       const failedChecks = judged.checks.filter(failedCheck)
       const failed = failuresForNotice(ctx, pr, failedChecks)
       if (failedChecks.length > 0 && failed.length === 0) {
