@@ -347,3 +347,14 @@ test('줄에 배정하면서 준 worker 의 PR 은 같은 저장에서 그 줄�
   assert.deepEqual(rows(file)[0].prs, [{ repo: '/repo', number: 101 }])
   assert.equal(JSON.parse(ok(file, ['pr-row-merge', 'a', '--pr', '101', '--repo', '/repo']).stdout)['pr-row'].merged[0].id, 'r1')
 }))
+
+test('PR 줄에 배정됐던 워크트리로 재설계 worker 를 띄우면 옛 줄 배정이 풀려 재설계 PR 이 구현 줄에 걸리지 않는다', () => withBoard((file) => {
+  applyDesign(file)
+  impl(file, 'w1', '기능 implementation 1/3')
+  const redesign = impl(file, 'w1', '기능 technical-design')
+  assert.equal(redesign.code, 0, redesign.stderr)
+  const worker = (item(file, 'a').workers as Record<string, unknown>[]).find((one) => one.worktree === 'w1')!
+  assert.equal(worker['pr-row'], undefined)
+  ok(file, ['worker-link', 'a', '--worktree', 'w1', '--pr', '201', '--repo', '/repo'])
+  assert.deepEqual(rows(file)[0].prs, [])
+}))

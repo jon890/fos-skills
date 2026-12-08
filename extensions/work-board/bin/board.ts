@@ -1360,6 +1360,10 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
           item.status = 'doing'
           delete item['feature-final-pr']
           delete item['feature-final-report']
+        } else if (row['pr-row']) {
+          // 단계 줄로 일하는 worker(재설계 등)로 바뀌면 옛 PR 줄 배정을 푼다. 남으면 이 worker 의 PR 이 옛 줄에 걸린다
+          delete row['pr-row']
+          delete row['pr-row-lost']
         }
         const [source, lines] = stepSource(item)
         const byNumber = new Map(lines.map((line) => [parseStep(line)?.[0], line]))
