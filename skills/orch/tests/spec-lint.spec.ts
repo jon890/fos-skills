@@ -1249,6 +1249,26 @@ describe('붙일 보드 항목', () => {
     assert.deepEqual(findings(r.stdout), ['ahead.md:5: 보드: 항목 feature-a 의 다음 단계는 technical-design 인데 지시서는 implementation 1/1 부터 시작한다'])
   })
 
+  test('PR 줄이 있는 항목은 구현 단계와 재설계 지시서를 받고, 없는 PR 줄 번호와 머지된 줄은 띄우기 전에 막는다', () => {
+    const a = feature('a', true)
+    const row = (id: string, number: number, name: string, merged = false) => ({ id, number, name, requirements: [], after: [], status: merged ? '머지됨' : '계획 전', prs: merged ? [{ repo: '', number: 90 + number, merged: true }] : [] })
+    board([{ id: 'feature-a', status: 'doing', feature: 'docs/features/a', 'feature-repo': repo,
+      details: [{ text: '1. 기능 technical-design', done: true }, { text: '2. [ask] 기능 implementation 1/1', done: false }],
+      'pr-rows': [row('r1', 1, '저장', true), row('r2', 2, '화면')] }])
+    const loop = `루프를 쓴다(스펙: ${a})`
+    const ok = lint([boardSpec('impl-two', '보드 항목 id: feature-a\n기능 단계: implementation 2/2 verify\nPR 줄: 2', loop), boardSpec('redesign', '보드 항목 id: feature-a\n기능 단계: technical-design', loop)])
+    assert.deepEqual(findings(ok.stdout), [])
+    const bad = lint([boardSpec('none', '보드 항목 id: feature-a\n기능 단계: implementation 2/2\nPR 줄: 9', loop),
+      boardSpec('merged', '보드 항목 id: feature-a\n기능 단계: implementation 1/2\nPR 줄: 1', loop),
+      boardSpec('word', '보드 항목 id: feature-a\n기능 단계: implementation 2/2\nPR 줄: 화면', loop)])
+    assert.equal(bad.code, 1, bad.stdout)
+    assert.deepEqual(findings(bad.stdout), [
+      'none.md:6: 보드: 항목 feature-a 에 PR 줄 9 가 없다. 있는 줄: 1 저장, 2 화면',
+      'merged.md:6: 보드: 항목 feature-a 의 PR 줄 1 저장 은 이미 머지됐다',
+      'word.md:6: 보드: `PR 줄:` 에는 PR 줄 번호 하나를 적는다: 화면',
+    ])
+  })
+
   test('설계 머지 뒤의 구현 자리 줄 1/1 은 구현 PR 이 여럿인 1/n 지시서를 받는다', () => {
     const a = feature('a', true)
     board([{ id: 'feature-a', status: 'doing', feature: 'docs/features/a', 'feature-repo': repo,

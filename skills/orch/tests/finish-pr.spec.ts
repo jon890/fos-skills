@@ -164,6 +164,11 @@ before(() => {
   const git = (...args: string[]) => templateGit(prepared.dir, args, gitEnv())
   const init = git('rev-parse', 'HEAD')
   git('checkout', '-q', '-b', 'feat/x')
+  // PR 나눔 표가 있는 설계 문서. 이 기능 폴더(docs/features/rows)를 따라가는 항목의 테스트만 읽는다
+  mkdirSync(join(prepared.dir, 'docs/features/rows'), { recursive: true })
+  writeFileSync(join(prepared.dir, 'docs/features/rows/spec.md'), ['# 기능', '', '## 요구사항과 인수 조건', '', '| ID | 요구사항 | 인수 조건 |', '| --- | --- | --- |', '| REQ1 | 저장 | 저장된다 |', '| REQ2 | 화면 | 보인다 |', ''].join('\n'))
+  writeFileSync(join(prepared.dir, 'docs/features/rows/design.md'), ['# 설계', '', '## PR 나눔', '', '| 번호 | 이름 | 맡는 요구사항 | 앞 PR |', '| --- | --- | --- | --- |', '| 1 | 저장 | REQ1 | - |', '| 2 | 화면 | REQ2 | 1 |', ''].join('\n'))
+  git('add', 'docs/features/rows')
   git('commit', '-q', '--allow-empty', '-m', 'work')
   git('push', '-q', '-u', 'origin', 'feat/x')
   git('checkout', '-q', 'main')
@@ -1962,6 +1967,35 @@ test('설계 PR 의 마무리는 업무를 닫지 않고 다음 단계를 한 �
   assert.equal(replay.code, 0, both(replay))
   assert.equal(inputs(event).at(-1)?.last_of_task, false)
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].status, 'doing')
+})
+
+test('PR 나눔 표가 있는 설계 PR 의 마무리는 PR 줄을 만들고, PR 줄에 걸린 PR 의 마무리는 그 줄을 머지됨으로 바꾼다', async (t) => {
+  const c = setup(t)
+  const file = join(c.tmp, 'board.json')
+  writeFileSync(file, JSON.stringify({ items: [{
+    id: 'a', status: 'doing', worktree: 'wt', branch: 'feat/x', feature: 'docs/features/rows', pr: 77,
+    workers: [{ worktree: 'wt', branch: 'feat/x', role: 'impl', pr: 77, status: 'done', 'feature-steps': '1' }],
+    details: [{ text: '1. 기능 technical-design', done: false }],
+  }] }))
+  const designed = await c.finish(['--complete', '--board', file])
+  assert.equal(designed.code, 0, both(designed))
+  assert.match(designed.stdout, /^BOARD-PR-ROWS a created PR1 저장, PR2 화면$/m)
+  const [made] = JSON.parse(readFileSync(file, 'utf8')).items
+  assert.deepEqual(made['pr-rows'].map((row: { number: number; name: string; status: string }) => [row.number, row.name, row.status]), [[1, '저장', '계획 전'], [2, '화면', '차례 전']])
+  assert.deepEqual(made.details, [{ text: '1. 기능 technical-design', done: true }])
+  assert.equal(made.status, 'doing')
+  // 같은 PR 번호를 PR 줄의 구현 PR 로 다시 쓴다(테스트의 머지된 PR 은 하나다). 줄에 걸린 PR 이 머지되면 그 줄만 머지됨이 된다
+  writeFileSync(file, JSON.stringify({ items: [{
+    ...made, pr: 77, 'merged-pr': undefined, 'auto-undo': undefined,
+    'pr-rows': made['pr-rows'].map((row: { id: string; prs: unknown[] }) => row.id === 'r1' ? { ...row, prs: [{ repo: '', number: 77 }] } : row),
+    workers: [{ worktree: 'wt', branch: 'feat/x', role: 'impl', pr: 77, status: 'done', 'pr-row': 'r1' }],
+  }] }))
+  const merged = await c.finish(['--complete', '--board', file])
+  assert.equal(merged.code, 0, both(merged))
+  const [row] = JSON.parse(readFileSync(file, 'utf8')).items
+  assert.deepEqual(row['pr-rows'].map((one: { status: string }) => one.status), ['머지됨', '계획 전'])
+  assert.equal(row.status, 'doing')
+  assert.equal(row['merged-pr'], 77)
 })
 
 test('마무리의 기능 머지 반영은 되돌리기 기록을 남기고, 되돌린 PR 로 다시 돈 마무리는 보드를 고치지 않고 업무를 닫지 않는다', async (t) => {

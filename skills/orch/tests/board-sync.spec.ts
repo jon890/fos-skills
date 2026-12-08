@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
@@ -88,6 +88,26 @@ function run(args: string[], opts: { env?: Record<string, string>; spawn?: boole
   const argv = [process.execPath, '--disable-warning=ExperimentalWarning', SCRIPT]
   const done = spawnSync(argv[0], [...argv.slice(1), ...args], { env, cwd: tmp, encoding: 'utf8' })
   return { code: done.status, stdout: done.stdout, stderr: done.stderr }
+}
+
+// 설계 머지의 머지 커밋을 만든다. 보드 맞추기가 그 커밋의 설계 문서에서 PR 나눔 표를 읽는다(lib/design-table.ts).
+// files 는 { 경로: 글 } 이고, 비우면 설계 문서가 없는 커밋이라 표가 없는 것으로 읽힌다
+function mergeCommit(pr: string, files: Record<string, string> = {}): string {
+  const git = (...args: string[]) => {
+    const r = spawnSync('git', ['-C', tmp, ...args], { encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout.trim()
+  }
+  if (!existsSync(join(tmp, '.git'))) git('init', '-q')
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(tmp, file)), { recursive: true })
+    writeFileSync(join(tmp, file), text)
+    git('add', file)
+  }
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', `merge ${pr}`)
+  const oid = git('rev-parse', 'HEAD')
+  states[`merge:${pr}`] = { mergeCommit: { oid } }
+  return oid
 }
 
 // 보드를 쓰고 동기화한 뒤 종료 코드와 id 별 항목을 낸다
@@ -1590,6 +1610,7 @@ test('지운 목표 집계 옵션은 사용법 오류로 거절한다', () => {
 
 test('설계 PR 머지를 반영하고 같은 틱을 다시 돌려도 다음 단계는 하나다', () => {
   states['77'] = 'MERGED'
+  mergeCommit('77')
   const item = { id: 'a', status: 'doing', feature: 'docs/features/a', 'feature-repo': tmp, pr: 77,
     workers: [{ worktree: 'old', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
     details: [step('1. 기능 technical-design', false)] }
@@ -1607,6 +1628,7 @@ test('설계 PR 머지를 반영하고 같은 틱을 다시 돌려도 다음 단
 
 test('설계 PR 머지 반영은 되돌리기 기록을 남기고, 되돌린 PR 은 다음 동기화에서 다시 반영하지 않는다', () => {
   states['77'] = 'MERGED'
+  mergeCommit('77')
   const item = { id: 'a', status: 'doing', feature: 'docs/features/a', 'feature-repo': tmp, pr: 77,
     workers: [{ worktree: 'old', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
     details: [step('1. 기능 technical-design', false)] }
@@ -1630,6 +1652,7 @@ test('설계 PR 머지 반영은 되돌리기 기록을 남기고, 되돌린 PR 
 
 test('반영 다음 틱의 상태 맞추기는 같은 기록에 들어가 되돌리기가 반영 전 상태로 돌린다', () => {
   states['77'] = 'MERGED'
+  mergeCommit('77')
   const item = { id: 'a', status: 'doing', feature: 'docs/features/a', 'feature-repo': tmp, pr: 77,
     workers: [{ worktree: 'old', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
     details: [step('1. 기능 technical-design', false)] }
@@ -1678,6 +1701,7 @@ test('한 틱에 머지 사건 PR 이 둘이면 하나만 반영하고 다음 �
 
 test('기능 단계를 확인하지 못한 항목만 건너뛰고 경고를 낸 뒤 다른 항목은 반영한다', () => {
   states['77'] = 'MERGED'
+  mergeCommit('77')
   states['78'] = 'MERGED'
   const good = { id: 'a', status: 'doing', feature: 'docs/features/a', pr: 77,
     workers: [{ worktree: 'old-a', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
@@ -1921,6 +1945,7 @@ describe('사람 차례만 남은 항목', () => {
 
   test('기능 머지 틱은 doing 으로 남고, 다음 틱에 사람 차례만 남으면 wait 가 된다', () => {
     states['77'] = 'MERGED'
+    mergeCommit('77')
     const item = { id: 'a', status: 'doing', feature: 'docs/features/a', 'feature-repo': tmp, pr: 77,
       workers: [{ worktree: 'old', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
       details: [step('1. 기능 technical-design', false)] }
@@ -1934,4 +1959,103 @@ describe('사람 차례만 남은 항목', () => {
     assert.equal(again.board.a.status, 'wait')
     assert.deepEqual(again.board.a.details, expected)
   })
+})
+
+// 여기부터 PR 줄(docs/features/board-feature-pr-rows 의 REQ2, REQ6). 설계 머지의 PR 나눔 표로 줄을 만들고 줄의 PR 머지를 반영한다
+const ROW_SPEC = ['# 기능', '', '## 요구사항과 인수 조건', '', '| ID | 요구사항 | 인수 조건 |', '| --- | --- | --- |', '| REQ1 | 저장 | 저장된다 |', '| REQ2 | 화면 | 보인다 |', ''].join('\n')
+const rowDesign = (...rows: string[]) => ['# 설계', '', '## PR 나눔', '', '| 번호 | 이름 | 맡는 요구사항 | 앞 PR |', '| --- | --- | --- | --- |', ...rows, ''].join('\n')
+const designWorkerItem = () => ({ id: 'a', status: 'doing', feature: 'docs/features/a', 'feature-repo': tmp, pr: 77,
+  workers: [{ worktree: 'old', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
+  details: [step('1. 기능 technical-design', false)] })
+const rowsOf = (item: Json) => (item['pr-rows'] ?? []) as { id: string; number: number | null; name: string; status: string; prs: { number: number; merged?: boolean }[] }[]
+// 설계 PR #77 이 머지돼 PR 줄 둘(저장, 화면)이 생긴 보드
+function boardWithRows(): Json {
+  states['77'] = 'MERGED'
+  mergeCommit('77', { 'docs/features/a/spec.md': ROW_SPEC, 'docs/features/a/design.md': rowDesign('| 1 | 저장 | REQ1 | - |', '| 2 | 화면 | REQ2 | 1 |') })
+  const got = sync([designWorkerItem()])
+  assert.equal(got.code, 0, got.result.stderr)
+  return got.board.a
+}
+
+test('PR 나눔 표가 있는 설계 PR 이 머지되면 표의 PR 마다 줄이 생기고 구현 단계 줄은 따로 생기지 않는다', () => {
+  states['77'] = 'MERGED'
+  const commit = mergeCommit('77', { 'docs/features/a/spec.md': ROW_SPEC, 'docs/features/a/design.md': rowDesign('| 1 | 저장 | REQ1 | - |', '| 2 | 화면 | REQ2 | 1 |') })
+  const got = sync([designWorkerItem()])
+  assert.equal(got.code, 0, got.result.stderr)
+  assert.match(got.result.stdout, /^BOARD-PR-ROWS a created PR1 저장, PR2 화면$/m)
+  assert.deepEqual(rowsOf(got.board.a).map((row) => [row.number, row.name, row.status]), [[1, '저장', '계획 전'], [2, '화면', '차례 전']])
+  assert.deepEqual(got.board.a.details, [step('1. 기능 technical-design', true)])
+  assert.equal(got.board.a['pr-rows-design'], commit)
+  assert.equal(got.board.a['merged-pr'], 77)
+  assert.equal(got.board.a.status, 'doing')
+  // 같은 머지를 다시 봐도 줄을 두 번 만들지 않는다
+  const again = run(['--board', board, '--repo', tmp])
+  assert.equal(again.code, 0, again.stderr)
+  assert.equal(rowsOf(load().a).length, 2)
+})
+
+test('표가 하나짜리여도 PR 줄 하나가 생기고, 표가 없는 설계는 예전처럼 구현 단계 줄이 생긴다', () => {
+  states['77'] = 'MERGED'
+  mergeCommit('77', { 'docs/features/a/spec.md': ROW_SPEC, 'docs/features/a/design.md': rowDesign('| 1 | 전체 | REQ1, REQ2 | - |') })
+  const one = sync([designWorkerItem()])
+  assert.deepEqual(rowsOf(one.board.a).map((row) => row.name), ['전체'])
+  states['78'] = 'MERGED'
+  mergeCommit('78', { 'docs/features/b/spec.md': ROW_SPEC, 'docs/features/b/design.md': '# 설계\n\n## 검증 전략\n\n본다.\n' })
+  const none = sync([{ ...designWorkerItem(), id: 'b', feature: 'docs/features/b', pr: 78, workers: [{ worktree: 'old', role: 'impl', pr: 78, 'feature-steps': '1', status: 'done' }] }])
+  assert.equal(none.board.b['pr-rows'], undefined)
+  assert.deepEqual(none.board.b.details, [step('1. 기능 technical-design', true), step('2. [ask] 기능 implementation 1/1', false)])
+})
+
+test('PR 나눔 표가 깨졌거나 머지 커밋을 읽지 못하면 그 항목만 건너뛰고 이유를 알리며, 고친 뒤 다시 읽는다', () => {
+  states['77'] = 'MERGED'
+  mergeCommit('77', { 'docs/features/a/spec.md': ROW_SPEC, 'docs/features/a/design.md': rowDesign('| 1 | 저장 | REQ9 | - |') })
+  const broken = sync([designWorkerItem()])
+  assert.equal(broken.code, 0, broken.result.stderr)
+  assert.match(broken.result.stdout, /^BOARD-SYNC-SKIP a design-invalid: PR #77 의 설계 문서에서 PR 나눔 표를 읽지 못했다/m)
+  assert.deepEqual(broken.board.a.details, [step('1. 기능 technical-design', false)])
+  assert.equal(broken.board.a['pr-rows'], undefined)
+  // 머지 커밋 조회가 실패한 틱
+  delete states['merge:77']
+  const unreadable = sync([designWorkerItem()])
+  assert.match(unreadable.result.stdout, /^BOARD-SYNC-SKIP a design-unreadable: PR #77 의 머지 커밋을 조회하지 못했다/m)
+  assert.equal(unreadable.board.a['pr-rows'], undefined)
+  // 다음 틱에 정상으로 읽으면 줄이 생긴다
+  mergeCommit('77', { 'docs/features/a/design.md': rowDesign('| 1 | 저장 | REQ1, REQ2 | - |') })
+  const fixed = sync([designWorkerItem()])
+  assert.deepEqual(rowsOf(fixed.board.a).map((row) => row.name), ['저장'])
+})
+
+test('PR 줄에 배정된 worker 의 브랜치에 열린 PR 은 그 줄에 걸리고, 머지되면 줄이 머지됨이 되고 다음 줄의 차례가 온다', () => {
+  const item = boardWithRows()
+  item.workers = [...(item.workers as Json[]), { ...worker('impl', 'w1', 'd1', { branch: 'feat/save' }), 'pr-row': 'r1' }]
+  states['101'] = 'OPEN'
+  states.list = [{ number: 101, headRefName: 'feat/save', state: 'OPEN' }]
+  const linked = sync([item], ['--open-prs', JSON.stringify([{ number: 101, headRefName: 'feat/save', title: 'x' }])])
+  assert.equal(linked.code, 0, linked.result.stderr)
+  assert.deepEqual(rowsOf(linked.board.a)[0].prs.map((pr) => pr.number), [101])
+  states['101'] = 'MERGED'
+  states.list = []
+  const merged = sync([linked.board.a])
+  assert.equal(merged.code, 0, merged.result.stderr)
+  const rows = rowsOf(merged.board.a)
+  assert.deepEqual(rows.map((row) => row.status), ['머지됨', '계획 전'])
+  assert.equal(merged.board.a['merged-pr'], '77, 101')
+  assert.equal(merged.board.a.status, 'doing')
+  assert.equal((merged.board.a['auto-undo'] as Json).pr, '101')
+})
+
+test('마지막 PR 줄의 PR 이 머지되면 항목이 done 이 된다', () => {
+  const item = boardWithRows()
+  const rows = rowsOf(item)
+  rows[0].prs = [{ number: 101, merged: true }]
+  rows[0].status = '머지됨'
+  rows[1].prs = [{ number: 102 }]
+  item.pr = 102
+  item['merged-pr'] = '77, 101'
+  item.workers = [...(item.workers as Json[]), { ...worker('impl', 'w2', 'd2', { branch: 'feat/view', pr: 102, status: 'done' }), 'pr-row': 'r2' }]
+  states['102'] = 'MERGED'
+  const got = sync([item])
+  assert.equal(got.code, 0, got.result.stderr)
+  assert.deepEqual(rowsOf(got.board.a).map((row) => row.status), ['머지됨', '머지됨'])
+  assert.equal(got.board.a.status, 'done')
 })

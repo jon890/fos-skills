@@ -11,7 +11,8 @@ import { isObject } from '../core/json.ts'
 import { makeParent, pathOf } from './paths.ts'
 
 export type LinkState = 'pending' | 'held' | 'skipped' | 'ignored' | 'linked'
-export type LinkRecord = { state: LinkState; mergedAt: string; stages: string[]; reason?: string; detail?: string; stage?: string | null; notified: string | null }
+// commit 은 그 PR 의 머지 커밋이다. 설계 머지의 PR 나눔 표를 이 커밋에서 읽는다(옛 기록에는 없다)
+export type LinkRecord = { state: LinkState; mergedAt: string; commit?: string; stages: string[]; reason?: string; detail?: string; stage?: string | null; notified: string | null }
 export type FollowState = { cursor: string | null; since: Record<string, string>; prs: Record<string, Record<string, LinkRecord>> }
 
 export const followStateFile = (repo: string): string => join(pathOf('state', repo), 'board-follow.json')

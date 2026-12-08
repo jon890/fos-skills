@@ -406,3 +406,39 @@ test('요청 항목에는 첫 작업 지시서에 맞는 단계만 추가하고 
   assert.deepEqual(report.details.map((line: { text: string }) => line.text), ['요청 기록', '1. 요청 확인'])
   assert.equal(report.workers[0]['todo-steps'], '1=1')
 })
+
+// PR 줄이 있는 기능 항목에 구현 worker 를 띄우면 단계 줄이 아니라 PR 줄에 붙는다(docs/features/board-feature-pr-rows 의 REQ6)
+const prRow = (id: string, number: number, name: string, after: string[] = []) => ({ id, number, name, requirements: [], after, status: after.length ? '차례 전' : '계획 전', prs: [] })
+const rowsBoard = () => board(base({ pr: undefined, feature: 'docs/features/a', 'feature-repo': repo, details: [{ text: '1. 기능 technical-design', done: true }],
+  'pr-rows': [prRow('r1', 1, '저장'), prRow('r2', 2, '화면', ['r1'])] }))
+
+test('지시서가 PR 줄 번호를 정하지 않으면 가장 앞 미머지 줄에 붙고 붙은 줄을 돌려준다', () => {
+  rowsBoard()
+  const got = launch('보드 항목 id: a\n기능 단계: implementation 1/2 verify\n## 할 일\n루프를 쓴다(스펙: docs/features/a/spec.md)')
+  assert.deepEqual(got?.prRow, { number: 1, name: '저장' })
+  const [item] = items()
+  assert.equal(item.workers.at(-1)['pr-row'], 'r1')
+  assert.equal(item.workers.at(-1)['feature-steps'], undefined)
+  // 구현 단계 줄을 만들지 않는다
+  assert.equal(item.details.length, 1)
+  assert.equal(item['pr-rows'][0].status, '작업 중')
+})
+
+test('지시서의 PR 줄 번호가 있으면 그 줄에 붙고, 없는 번호면 보드 줄을 쓰지 않고 이유를 알린다', () => {
+  rowsBoard()
+  const got = launch('보드 항목 id: a\n기능 단계: implementation 2/2\nPR 줄: 2\n## 할 일\n루프를 쓴다(스펙: docs/features/a/spec.md)')
+  assert.deepEqual(got?.prRow, { number: 2, name: '화면' })
+  assert.equal(items()[0].workers.at(-1)['pr-row'], 'r2')
+  rowsBoard()
+  assert.throws(() => launch('보드 항목 id: a\n기능 단계: implementation 2/2\nPR 줄: 9\n## 할 일\n루프를 쓴다(스펙: docs/features/a/spec.md)'), /PR 줄 9 가 없다\. 있는 줄: 1 저장, 2 화면/)
+  assert.equal(items()[0].workers.length, 1)
+})
+
+test('재설계 지시서는 PR 줄이 있는 항목에 새 설계 단계 줄을 만들어 맡는다', () => {
+  rowsBoard()
+  const got = launch('보드 항목 id: a\n기능 단계: technical-design\n## 할 일\n루프를 쓴다(스펙: docs/features/a/spec.md)')
+  assert.equal(got?.prRow, undefined)
+  const [item] = items()
+  assert.deepEqual(item.details.at(-1), { text: '2. 기능 technical-design', done: false })
+  assert.equal(item.workers.at(-1)['feature-steps'], '2')
+})

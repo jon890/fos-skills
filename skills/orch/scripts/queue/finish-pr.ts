@@ -152,7 +152,7 @@ import { expandArgs } from '../lib/args.ts'
 import { markFinishStarted } from '../lib/finish-marks.ts'
 import { recordUnmatched } from '../lib/board-unmatched.ts'
 import { featureMergePlan, isFeatureItem } from '../core/feature-stages.ts'
-import { featureAdvance, hasFeaturePr } from '../lib/feature-advance.ts'
+import { advanceProblem, featureAdvance, hasFeaturePr, rowChangeLines, type FeatureAdvance } from '../lib/feature-advance.ts'
 import { prNumbers, prSteps, NOTE, detailText, reflectedPrs } from '../core/board.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
 import { hasEventTags, findBoardItems, intermediateCommands, noteLine, readBoard, BOARD_BIN, guardedCommands, linesRev, staleBoardWrite } from '../lib/board.ts'
@@ -647,6 +647,8 @@ function board(args: Args, repo: string, argv: string[], auto = false): boolean 
   const cmd = scriptCommand(args.boardBin, [...argv, ...(auto ? autoFlag(args) : []), '--file', boardPath(repo, args.board)])
   const done = run(cmd, { cwd: repo, timeoutMs: RUN_TIMEOUT_MS })
   if (done.code !== 0) log(`보드 명령이 실패했다: ${done.stderr.trim()}`)
+  // PR 나눔 표를 적용했으면 생긴 줄과 남긴 줄을 알린다
+  else for (const line of rowChangeLines(argv[1] ?? '', done.stdout)) out(line)
   return done.code === 0
 }
 
@@ -881,7 +883,7 @@ async function finish(args: Args, repo: string): Promise<number> {
   }
 
   let alreadyReflected = false
-  let advance: ReturnType<typeof featureAdvance> = null
+  let advance: FeatureAdvance | null = null
   const candidate = (() => {
     try {
       const root = mainCheckout(repo)
@@ -899,7 +901,7 @@ async function finish(args: Args, repo: string): Promise<number> {
   })()
   if (undone) last = false
   if (candidate && isFeatureItem(candidate) && !undone) {
-    const unlinked = item && boardWorkerRows(candidate).find((row) => row['feature-steps'] && !row['feature-report'] && !row.pr &&
+    const unlinked = item && boardWorkerRows(candidate).find((row) => (row['feature-steps'] || row['pr-row']) && !row['feature-report'] && !row.pr &&
       (('row' in item && row.worktree === item.row) || row.branch === branch))
     if (unlinked && !hasFeaturePr(candidate, args.pr) && !linkRowPr(args, repo, candidate.id, unlinked.worktree)) {
       return fail(`보드 ${candidate.id} 에 PR ${args.pr} 를 잇지 못했다`)
@@ -912,8 +914,11 @@ async function finish(args: Args, repo: string): Promise<number> {
       if (alreadyReflected) {
         last &&= String(row['feature-final-pr']) === args.pr || featureMergePlan(row, got.steps, args.pr, [])?.lastStage === true
       } else {
-        advance = featureAdvance(repo, row, got.steps, args.pr)
-        if (!advance) return fail(`보드 ${candidate.id} 의 기능 단계를 확인하지 못했다`)
+        const planned = featureAdvance(repo, row, got.steps, args.pr)
+        if (!planned) return fail(`보드 ${candidate.id} 의 기능 단계를 확인하지 못했다`)
+        // 설계 표가 깨졌거나 머지 커밋을 읽지 못했다. 고치거나 다시 실행하면 문서를 다시 읽는다
+        if (advanceProblem(planned)) return fail(`보드 ${candidate.id} 에 PR ${args.pr} 의 PR 나눔 표를 반영하지 못했다. ${planned.problem}`)
+        advance = planned
         last &&= advance.lastStage
       }
     }

@@ -1,7 +1,7 @@
 // 다른 세션 PR 의 기능 폴더와 단계 판정(core/feature-link.ts). 파일 목록과 본문만 넣는 표 테스트다
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { bodyFolders, featureFolders, featureLinkArgs, linkStages, linkVerdict, type LinkInput } from '../scripts/core/feature-link.ts'
+import { bodyFolders, featureFolders, featureLinkArgs, linkStages, linkVerdict, redesignArgs, type LinkInput } from '../scripts/core/feature-link.ts'
 
 const F = 'docs/features/demo'
 const input = (part: Partial<LinkInput>): LinkInput => ({ finalFiles: [], commitFiles: [], body: '', ...part })
@@ -78,4 +78,23 @@ test('연결 쓰기는 feature-advance 한 번에 되돌리기 표시를 붙인�
     ['feature-advance', 'a', '--pr', '12', '--done', '2', '--status', 'doing', '--add', '[ask] 기능 verify', '--if-rev', 'rev', '--auto', 'link:12'])
   assert.deepEqual(featureLinkArgs('a', '12', { done: [5], add: null, status: 'done', lastStage: true }, 'rev').slice(6),
     ['--status', 'done', '--final', '--if-rev', 'rev', '--auto', 'link:12'])
+})
+
+test('PR 줄이 있는 항목은 설계 단계가 끝난 뒤의 설계 머지를 재설계로 판정하고, 구현 머지는 배정 없이 붙이지 않는다', () => {
+  const done = steps(['기능 spec', true], ['기능 technical-design', true])
+  assert.deepEqual(linkVerdict(['technical-design'], done, true), { kind: 'redesign' })
+  // PR 줄이 없는 항목은 예전처럼 보류다
+  assert.deepEqual(linkVerdict(['technical-design'], done), { kind: 'hold', reason: 'stage-mismatch', stages: ['technical-design'], current: null })
+  // 열린 설계 단계가 있으면 그 단계를 끝내는 연결이다
+  assert.equal(linkVerdict(['technical-design'], steps(['기능 technical-design', false]), true).kind, 'link')
+  assert.deepEqual(linkVerdict(['implementation'], done, true), { kind: 'hold', reason: 'stage-mismatch', stages: ['implementation'], current: null })
+})
+
+test('설계 머지에 PR 나눔 표가 있으면 다음 단계 줄 대신 표를 같은 명령에 넣고, 재설계는 표만 다시 맞춘다', () => {
+  const table = { rows: [{ number: 1, name: '저장', requirements: ['REQ1'], predecessors: [] }], commit: 'c1' }
+  const plan = { done: [2], add: '[ask] 기능 implementation 1/1', status: 'doing' as const, lastStage: false }
+  assert.deepEqual(featureLinkArgs('a', '11', plan, 'rev', table),
+    ['feature-advance', 'a', '--pr', '11', '--done', '2', '--status', 'doing', '--if-rev', 'rev', '--pr-rows', JSON.stringify(table.rows), '--design', 'c1', '--auto', 'link:11'])
+  assert.deepEqual(redesignArgs('a', '13', table, 'c0'),
+    ['pr-rows-apply', 'a', '--pr-rows', JSON.stringify(table.rows), '--design', 'c1', '--pr', '13', '--if-design', 'c0', '--auto', 'link:13'])
 })

@@ -129,7 +129,7 @@ import { pidFileAlive } from '../lib/process.ts'
 import type { LastPrRules, LastPrVerdict } from '../lib/last-pr.ts'
 import { worktreePaths } from '../lib/workers.ts'
 import type { WorkerRow } from '../core/board-workers.ts'
-import { featureAdvance, hasFeaturePr } from '../lib/feature-advance.ts'
+import { advanceProblem, featureAdvance, hasFeaturePr, rowChangeLines } from '../lib/feature-advance.ts'
 import { featurePlanProblem, finalFeatureStageFinished, isFeatureItem } from '../core/feature-stages.ts'
 import { gh, ghJson } from '../lib/gh.ts'
 import { boardPath } from '../lib/board-file.ts'
@@ -177,8 +177,8 @@ function err(line: string): void {
 
 // 기능 단계를 확인하지 못한 항목은 이번 틱에 고치지 않고 건너뛴다. 다른 항목은 계속 반영한다.
 // 경고 줄은 루프 로그에만 남는다(loop/steps/board.ts 의 relay). 원인은 고치지 않고 featurePlanProblem 의 꼬리표로 알린다
-function skipItem(id: string, item: BoardItem, steps: BoardStep[], source: string | { report: string }): void {
-  out(`BOARD-SYNC-SKIP ${id} ${featurePlanProblem(item, steps, source) ?? 'unknown: 기능 단계를 확인하지 못했다'}`)
+function skipItem(id: string, item: BoardItem, steps: BoardStep[], source: string | { report: string }, problem?: string): void {
+  out(`BOARD-SYNC-SKIP ${id} ${problem ?? featurePlanProblem(item, steps, source) ?? 'unknown: 기능 단계를 확인하지 못했다'}`)
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -609,7 +609,7 @@ export function main(argv: string[]): number {
       if (steps === null) { err(`board-sync: 단계 목록을 읽지 못했다: ${id}`); return 1 }
       const source = { report: featureReporter.dispatch! }
       const plan = featureAdvance(repo, { ...item, id }, steps, source)
-      if (!plan) { skipItem(id, { ...item, id }, steps, source); continue itemsLoop }
+      if (!plan || advanceProblem(plan)) { skipItem(id, { ...item, id }, steps, source, plan?.problem); continue itemsLoop }
       cmds.push(plan.args)
       finish = plan.status === 'done'
       hold = true
@@ -750,7 +750,7 @@ export function main(argv: string[]): number {
       }
       // 단계 묶음이 있는 후속 줄은 줄의 브랜치로 자기 PR 을 잇는다
       if (stages || feature) {
-        for (const row of localRows.filter((one) => (one.stages || one['feature-steps']) && !one['feature-report'] && (one.role === 'follow' || one.role === 'impl') && !prNumbers(one.pr).size)) {
+        for (const row of localRows.filter((one) => (one.stages || one['feature-steps'] || one['pr-row']) && !one['feature-report'] && (one.role === 'follow' || one.role === 'impl') && !prNumbers(one.pr).size)) {
           const target = branches.get(row.worktree) || row.branch || ''
           if (target) link(target, row, false)
         }
@@ -791,7 +791,8 @@ export function main(argv: string[]): number {
         const steps = boardSteps(boardBin, id, board)
         if (steps === null) { err(`board-sync: 단계 목록을 읽지 못했다: ${id}`); return 1 }
         const plan = featureAdvance(repo, { ...item, id }, steps, num)
-        if (!plan) { skipItem(id, { ...item, id }, steps, num); continue itemsLoop }
+        // 설계 표가 깨졌거나 머지 커밋을 읽지 못하면 이 항목만 건너뛰고 다음 틱에 다시 읽는다
+        if (!plan || advanceProblem(plan)) { skipItem(id, { ...item, id }, steps, num, plan?.problem); continue itemsLoop }
         if (plan.featureUnknown) {
           const notice = `BOARD ${id} feature-unknown`
           if (short()) brief(notice)
@@ -1018,6 +1019,8 @@ export function main(argv: string[]): number {
         err(`board-sync: 보드 명령이 실패했다: ${id}`)
         return 1
       }
+      // PR 나눔 표를 적용했으면 생긴 줄과 남긴 줄을 로그에 남긴다
+      for (const line of rowChangeLines(id, done.stdout)) out(line)
     }
     if (reflected && !finish) {
       const line = recordUnmatched(repo, item, reflected.steps, reflected.pr)

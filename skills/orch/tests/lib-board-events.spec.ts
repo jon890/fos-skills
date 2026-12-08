@@ -234,3 +234,13 @@ test('시간 예산을 넘기면 외부 조회 전에 EventsTimeout 을 던진�
   writeFileSync(join(repo, '.orch', 'board.json'), JSON.stringify({ items: [{ id: 'a', status: 'doing', details: ['1. PR #10 머지'] }] }))
   assert.throws(() => unreflectedEvents(repo, { deadline: Date.now() - 1 }), EventsTimeout)
 })
+
+test('PR 줄에 걸린 PR 이 머지됐는데 줄이 아직 머지 전이면 반영 안 된 머지로 내고, 숨긴 구현 단계 줄은 단계로 세지 않는다', () => {
+  const row = (id: string, number: number, prs: { repo: string; number: number; merged?: boolean }[]) => ({ id, number, name: `줄${number}`, requirements: [], after: [], status: '계획 전', prs })
+  const events = collectEvents(sources([
+    { id: 'rows', status: 'doing', details: ['✓ 1. 기능 technical-design', '2. [ask] 기능 implementation 1/1'],
+      'pr-rows': [row('r1', 1, [{ repo: REPO, number: 10 }]), row('r2', 2, [{ repo: '', number: 99 }]), row('r3', 3, [{ repo: '/other', number: 11 }]), row('r4', 4, [{ repo: '', number: 12, merged: true }])] },
+  ]))
+  // 10 은 머지됐고 줄이 머지 전이다. 99 는 아직 열려 있고, 11 은 다른 저장소의 PR 이고, 12 는 이미 머지로 적었다
+  assert.deepEqual(events.map((e) => [e.item, e.kind, e.text, e.fix]), [['rows', 'merge', 'PR #10 머지(PR 줄)', 'orch loop status (루프가 꺼졌으면 orch loop start)']])
+})

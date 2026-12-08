@@ -22,6 +22,8 @@ export type LinkPlan = { done: number[]; add: string | null; status: 'doing' | '
 export type HoldReason = 'ambiguous' | 'stage-mismatch' | 'many-items' | 'refused'
 export type LinkVerdict =
   | { kind: 'link'; stage: StageName; plan: LinkPlan }
+  // PR 줄이 있는 항목의 PR 나눔을 고친 설계 머지. 단계 줄은 그대로 두고 표만 다시 맞춘다
+  | { kind: 'redesign' }
   | { kind: 'hold'; reason: HoldReason; stages: StageName[]; current: string | null }
   | { kind: 'skip' }
 
@@ -110,11 +112,13 @@ export function firstOpenFeatureStep(steps: BoardStep[]): { step: BoardStep; sta
 export const stageLabel = (stage: FeatureStage | null | undefined): string | null =>
   stage ? (stage.name === 'implementation' ? `implementation ${stage.part}/${stage.total}` : stage.name) : null
 
-export function linkVerdict(stages: StageName[], steps: BoardStep[]): LinkVerdict {
+// hasRows 는 항목에 PR 줄이 있는가다. 그런 항목은 설계 단계 줄이 끝난 뒤에도 설계 문서만 고친 머지를 재설계로 받는다
+export function linkVerdict(stages: StageName[], steps: BoardStep[], hasRows = false): LinkVerdict {
   if (!stages.length) return { kind: 'skip' }
   const first = firstOpenFeatureStep(steps)
   const current = stageLabel(first?.stage)
   if (stages.length > 1) return { kind: 'hold', reason: 'ambiguous', stages, current }
+  if (hasRows && stages[0] === 'technical-design' && first?.stage.name !== 'technical-design') return { kind: 'redesign' }
   if (!first || first.stage.name !== stages[0]) return { kind: 'hold', reason: 'stage-mismatch', stages, current }
   return { kind: 'link', stage: stages[0], plan: advanceLines(steps, [first.step], [first.stage]) }
 }
@@ -127,7 +131,17 @@ export const holdText: Record<HoldReason, string> = {
 }
 
 // 연결 쓰기 인자. 기존 보드 명령 feature-advance 한 번이고, 되돌리기 기록을 남기도록 --auto link:<PR> 를 붙인다
-export function featureLinkArgs(id: string, pr: string, plan: LinkPlan, rev: string): string[] {
+// table 은 설계 머지의 PR 나눔 표다. 주면 다음 단계 줄을 더하지 않고 같은 명령으로 PR 줄을 만든다
+export function featureLinkArgs(id: string, pr: string, plan: LinkPlan, rev: string, table?: { rows: unknown[]; commit: string }): string[] {
+  if (table) {
+    return ['feature-advance', id, '--pr', pr, '--done', plan.done.join(','), '--status', 'doing', '--if-rev', rev,
+      '--pr-rows', JSON.stringify(table.rows), '--design', table.commit, '--auto', `link:${pr}`]
+  }
   return ['feature-advance', id, '--pr', pr, '--done', plan.done.join(','), '--status', plan.status,
     ...(plan.add ? ['--add', plan.add] : []), ...(plan.lastStage ? ['--final'] : []), '--if-rev', rev, '--auto', `link:${pr}`]
+}
+
+// 재설계 머지의 쓰기 인자. applied 는 읽을 때 항목에 적용돼 있던 설계 커밋이다(없으면 빈 글)
+export function redesignArgs(id: string, pr: string, table: { rows: unknown[]; commit: string }, applied: string): string[] {
+  return ['pr-rows-apply', id, '--pr-rows', JSON.stringify(table.rows), '--design', table.commit, '--pr', pr, '--if-design', applied, '--auto', `link:${pr}`]
 }

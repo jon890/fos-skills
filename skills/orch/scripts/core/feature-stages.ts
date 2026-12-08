@@ -138,6 +138,8 @@ export function featureMergePlan(item: BoardItem, steps: BoardStep[], source: st
   const specs = [...new Set(files.filter((file) => /^docs\/features\/[^/]+\/spec\.md$/.test(file)))]
   return {
     ...advanceLines(steps, covered, stages),
+    // 설계 단계를 끝내는 머지인가. PR 나눔 표를 읽을지 정한다(lib/feature-advance.ts)
+    design: stages.some((stage) => stage.name === 'technical-design'),
     feature: discover && specs.length === 1 ? specs[0].slice(0, -'/spec.md'.length) : null,
     featureUnknown: discover && specs.length !== 1,
   }
