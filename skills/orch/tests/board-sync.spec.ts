@@ -2084,6 +2084,22 @@ test('표에서 줄이 빠져 배정이 풀린 worker 의 PR 이 머지돼도 �
   assert.match(got.result.stdout, /^BOARD-SYNC-SKIP a pr-row-unlinked: 머지된 PR #101 /m)
 })
 
+test('어느 줄에도 걸리지 않은 머지 PR 이 앞에 있어도 PR 줄에 걸린 뒤 PR 의 머지는 반영하고, 걸리지 않은 PR 은 계속 알린다', () => {
+  const item = boardWithRows()
+  const rows = rowsOf(item)
+  rows[0].prs = [{ number: 102 }]
+  item.pr = '101, 102'
+  item.workers = [...(item.workers as Json[]), { ...worker('impl', 'w0', 'd0', { branch: 'feat/old', pr: 101, status: 'done' }), 'pr-row-lost': true },
+    { ...worker('impl', 'w1', 'd1', { branch: 'feat/save', pr: 102, status: 'done' }), 'pr-row': 'r1' }]
+  states['101'] = 'MERGED'
+  states['102'] = 'MERGED'
+  const got = sync([item])
+  assert.equal(got.code, 0, got.result.stderr)
+  assert.deepEqual(rowsOf(got.board.a).map((row) => row.status), ['머지됨', '계획 전'])
+  assert.match(got.result.stdout, /BOARD-SYNC-SKIP a pr-row-unlinked: 머지된 PR #101/)
+  assert.equal(got.board.a.status, 'doing')
+})
+
 test('마지막 PR 줄의 PR 이 머지되면 항목이 done 이 된다', () => {
   const item = boardWithRows()
   const rows = rowsOf(item)

@@ -777,8 +777,11 @@ export function main(argv: string[]): number {
       const reflectedNow = reflectedPrs(item)
       const pending = numbers.filter((one) => !reflectedNow.has(one) && states.get(one) === 'MERGED')
       // 반영할 PR: 머지됐고 아직 반영하지 않은 가장 작은 번호, 없으면 이미 반영한 마지막 PR(배포 대기), 없으면 첫 PR
+      // PR 줄이 있는 항목에서 어느 줄에도 걸리지 않은 머지 PR 은 반영할 PR 로 고르지 않는다. 걸린 PR 이 뒤에 있으면 그 머지가 매 틱 밀린다
+      const unlinkedMerged = hasPrRows(item) ? pending.filter((one) => !hasFeaturePr(item, one)) : []
+      const reflectable = pending.filter((one) => !unlinkedMerged.includes(one))
       const num = numbers.length > 0
-        ? pending[0] ?? numbers.find((one) => reflectedNow.has(one) && states.get(one) === 'MERGED') ?? numbers[0]
+        ? reflectable[0] ?? pending[0] ?? numbers.find((one) => reflectedNow.has(one) && states.get(one) === 'MERGED') ?? numbers[0]
         : prNumber(ownNumbers.join(', '))
       const state = numbers.length > 0 ? states.get(num) ?? null : stateFor(num)
       const unreadable = numbers.some((one) => states.get(one) === null)
@@ -786,6 +789,9 @@ export function main(argv: string[]): number {
       const merged = state === 'MERGED'
       details = old.filter((d) => !textOf(d).startsWith(LEGACY_AUTO))
       if (unreadable && numbers.length > 1) hold = true
+      const unlinkedNotice = (one: string): void => out(`BOARD-SYNC-SKIP ${id} pr-row-unlinked: 머지된 PR #${one} 이 어느 PR 줄에도 걸려 있지 않다. orch board pr-row ${id} <번호> --assign <워크트리> 로 줄에 배정한다`)
+      // 걸린 PR 을 반영하는 틱에도 걸리지 않은 PR 은 계속 알린다
+      for (const one of unlinkedMerged) if (one !== num) unlinkedNotice(one)
       if (merged && (requestItems.has(id) || pidFileAlive(join(pathOf('queue', repo), `finish-${num}.pid`)))) {
         // 마무리가 배포를 확인한 뒤 판정과 표시(PR!, PR~)로 이 항목을 고친다. 여기서 먼저 고치면 그 표시를 덮는다
         hold = true
@@ -796,7 +802,7 @@ export function main(argv: string[]): number {
       } else if (merged && hasPrRows(item) && !hasFeaturePr(item, num)) {
         // PR 줄이 있는 항목은 줄의 머지로만 끝난다. 어느 줄에도 걸리지 않은 PR(표에서 줄이 빠져 배정이 풀린 worker 의 PR)의 머지로는 항목을 닫지 않는다
         hold = true
-        out(`BOARD-SYNC-SKIP ${id} pr-row-unlinked: 머지된 PR #${num} 이 어느 PR 줄에도 걸려 있지 않다. orch board pr-row ${id} <번호> --assign <워크트리> 로 줄에 배정한다`)
+        unlinkedNotice(num)
       } else if (merged && !hold && hasFeaturePr(item, num)) {
         const steps = boardSteps(boardBin, id, board)
         if (steps === null) { err(`board-sync: 단계 목록을 읽지 못했다: ${id}`); return 1 }
