@@ -222,12 +222,54 @@ describe('없어진 옵션', () => {
 })
 
 describe('결정 질문 형식', () => {
-  test('형식을 따르면 본문 전체를 묻는다', () => {
+  test('화면 표지가 없는 결정은 시안 없이도 본문 전체를 묻는다', () => {
     fake('{"result":{"answer":"둔다"}}', 0)
     const r = ask('--from', 'term_w', '--question', DECISION, '--decision')
     assert.deepEqual([r.code, firstLine(r.stdout)], [0, 'answer: 둔다'])
     // 로그는 줄 단위라 여러 줄 본문이 나뉜다. 이어 붙여 본문 전체가 ask 로 갔는지 본다
     assert.ok(r.calls.join('\n').includes(`[--question][${DECISION}]`), r.calls.join('\n'))
+  })
+
+  const screenDecision = '결정: 배지 위치\n종류: 화면\n- 제목 옆\n- 오른쪽 끝\n권장: 제목 옆'
+
+  test('화면 결정은 실제 시안의 절대경로를 질문과 함께 보낸다', () => {
+    fake('{"result":{"answer":"제목 옆"}}', 0)
+    const preview = join(tmp, 'badge preview.html')
+    writeFileSync(preview, '<!doctype html><meta charset="utf-8"><title>배지 시안</title>')
+    // 테스트 시안은 임시 폴더에 만들고, 여기서는 시안 검사만 본다
+    const question = `${screenDecision}\n시안: ${preview}`
+    const r = ask('--from', 'term_w', '--question', question, '--decision', '--temp-ok')
+    assert.deepEqual([r.code, firstLine(r.stdout)], [0, 'answer: 제목 옆'])
+    assert.ok(r.calls.join('\n').includes(`[--question][${question}]`))
+  })
+
+  test('앞 결정의 시안 경로가 있어도 시안이 빠진 화면 결정은 막는다', () => {
+    fake('{"result":{"answer":"x"}}', 0)
+    const question = `${DECISION}\n시안: /handoff/other.html\n${screenDecision}`
+    const r = ask('--from', 'term_w', '--question', question, '--decision')
+    assert.equal(r.code, 2, r.stderr)
+    assert.match(r.stderr, /결정 블록 2: 화면 결정에는 HTML 파일의 절대경로를 담은/)
+    assert.deepEqual(r.calls, [])
+  })
+
+  test('화면 결정의 시안 경로가 비었거나 상대경로면 질문을 막는다', () => {
+    fake('{"result":{"answer":"x"}}', 0)
+    for (const preview of ['', 'handoff/preview.html']) {
+      const r = ask('--from', 'term_w', '--question', `${screenDecision}\n시안: ${preview}`, '--decision')
+      assert.equal(r.code, 2, r.stderr)
+      assert.match(r.stderr, /HTML 파일의 절대경로/)
+      assert.deepEqual(r.calls, [])
+    }
+  })
+
+  test('화면 결정의 시안 경로가 없는 파일이나 폴더를 가리키면 질문을 막는다', () => {
+    fake('{"result":{"answer":"x"}}', 0)
+    for (const preview of [join(tmp, 'missing.html'), tmp]) {
+      const r = ask('--from', 'term_w', '--question', `${screenDecision}\n시안: ${preview}`, '--decision', '--temp-ok')
+      assert.equal(r.code, 2, r.stderr)
+      assert.ok(r.stderr.includes(`시안 파일을 찾을 수 없다: ${preview}`), r.stderr)
+      assert.deepEqual(r.calls, [])
+    }
   })
 
   test('권장 줄이 없으면 묻지 않고 2 다', () => {
