@@ -127,7 +127,7 @@ import { dirname } from 'node:path'
 import { parseArgs } from 'node:util'
 import { LockTimeout, withFileLock, type Lock } from '../../../modules/file-lock.ts'
 import { FIELDS, GET_FIELDS, LEAD_MARK, adoptsAskStage, stepSource, fieldText, itemTitle, linesRev, normalizeLine, normalizeLines, prRowsRev, type Line } from '../../../modules/work-board/item.ts'
-import { OPEN_ORDER, addRowPr, applyTable, handLineRow, hasPrRows, hiddenStageLine, laterStage, mergeRowPr, pickRow, prRowsOf, rowCore, rowLabel, rowMerged, rowText, rowViews, rowsItemDone, rowsOfPr, rowsProgress, settleRows, type PrRow, type TableRow } from '../../../modules/work-board/pr-rows.ts'
+import { OPEN_ORDER, addRowPr, applyTable, handLineRow, hasPrRows, hiddenStageLine, laterStage, mergeRowPr, pickRow, prRowsOf, rowCore, rowLabel, rowMerged, rowText, rowViews, rowsItemDone, rowsOfPr, rowsProgress, setWorkerRow, settleRows, type PrRow, type RowMove, type TableRow } from '../../../modules/work-board/pr-rows.ts'
 import { defaultBoardPath } from '../../../modules/work-board/path.ts'
 import { isBoardPriority } from '../../../modules/work-board/priority.ts'
 import { featureStageLineHead, featureStageOfLine, openFeatureStageLine } from '../../../skills/orch/scripts/core/feature-stages.ts'
@@ -970,8 +970,7 @@ function restoreAuto(item: Item, before: Snap): void {
       else if (row) row['feature-report'] = value
     } else if (key.startsWith('pr-row@')) {
       const row = workerRowsOf(item).find((one) => one.worktree === key.slice('pr-row@'.length))
-      if (row && value === null) delete row['pr-row']
-      else if (row) { row['pr-row'] = value; delete row['pr-row-lost'] }
+      if (row) setWorkerRow(row, { via: 'restore', rowId: value === null ? null : String(value) })
     }
   }
   restoreRows(item, before)
@@ -1036,8 +1035,7 @@ function restoreRows(item: Item, before: Snap): void {
   const left = new Set(rows.map((row) => row.id))
   for (const worker of workerRowsOf(item)) {
     if (typeof worker['pr-row'] !== 'string' || left.has(worker['pr-row'])) continue
-    delete worker['pr-row']
-    worker['pr-row-lost'] = true
+    setWorkerRow(worker, { via: 'release', lost: true })
   }
   settleRows(item)
 }
@@ -1265,9 +1263,7 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
       const text = rowText(row)
       item['pr-rows'] = prRowsOf(item).filter((one) => one.id !== row.id)
       for (const worker of workerRowsOf(item)) {
-        if (worker['pr-row'] !== row.id) continue
-        delete worker['pr-row']
-        worker['pr-row-lost'] = true
+        if (worker['pr-row'] === row.id) setWorkerRow(worker, { via: 'release', lost: true })
       }
       settleRows(item)
       return { 'pr-row': { ...briefRow(row), text, dropped: true } }
@@ -1291,16 +1287,7 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
     if (a.assign !== undefined) {
       const worker = workerRowsOf(item).find((one) => one.worktree === a.assign)
       if (!worker) throw new Refused(`worker 줄이 없다: ${id} ${a.assign}`)
-      worker['pr-row'] = row.id
-      delete worker['pr-row-lost']
-      delete worker['feature-steps']
-      // 보고 표시가 남으면 보드 맞추기가 이 worker 를 PR 없는 보고로 계속 읽어 항목의 PR 머지를 반영하지 못한다
-      delete worker['feature-report']
-      const linked = Number(String(worker.pr ?? '').replace(/\D/g, ''))
-      // 이미 머지를 반영한 PR 은 앞 작업의 것이다. 새 줄에 걸면 다시 반영되지 않아 그 줄이 끝나지 않으므로 worker 의 PR 칸을 비운다
-      const reflected: string[] = String(item['merged-pr'] ?? '').match(/\d+/g) ?? []
-      if (Number.isInteger(linked) && linked > 0 && reflected.includes(String(linked))) worker.pr = null
-      else if (Number.isInteger(linked) && linked > 0) addRowPr(row, a.repo ?? '', linked)
+      setWorkerRow(worker, { via: 'assign', row, repo: a.repo ?? '', merged: String(item['merged-pr'] ?? '').match(/\d+/g) ?? [] })
     }
     settleRows(item)
     return { 'pr-row': { ...briefRow(row), text: rowText(row) } }
@@ -1347,6 +1334,7 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
     const rows = (Array.isArray(item.workers) ? item.workers : []) as Worker[]
     const work = (row: Worker) => ['impl', 'follow'].includes(row.role)
     let assigned: PrRow | undefined
+    let move: RowMove | undefined
     if (a.cmd === 'worker-add') {
       if (!('workers' in item) && a.keepCurrent && typeof item.worktree === 'string' && item.worktree.trim()) {
         const working = Boolean(item.worktree && a.keepDispatch)
@@ -1384,19 +1372,15 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
             keep: changedBranch ? undefined : row['pr-row'] })
           if (typeof picked === 'string') throw new Refused(`${picked}: ${id}`)
           if (rowMerged(picked)) throw new Refused(`PR 줄 ${rowLabel(picked) || picked.name} 은 이미 머지됐다: ${id}`)
-          if (row['pr-row'] !== picked.id || changedBranch) row.pr = null
-          row['pr-row'] = picked.id
-          delete row['pr-row-lost']
-          delete row['feature-steps']
-          delete row['feature-report']
+          // 배정과 옛 값 정리는 이번에 준 PR 을 적은 뒤 setWorkerRow 가 한다
           assigned = picked
+          move = { via: 'stage', row: picked, repo: a.repo ?? '', changedBranch, givenPr: a.fields.pr !== undefined }
           item.status = 'doing'
           delete item['feature-final-pr']
           delete item['feature-final-report']
         } else if (row['pr-row']) {
           // 단계 줄로 일하는 worker(재설계 등)로 바뀌면 옛 PR 줄 배정을 푼다. 남으면 이 worker 의 PR 이 옛 줄에 걸린다
-          delete row['pr-row']
-          delete row['pr-row-lost']
+          setWorkerRow(row, { via: 'release', lost: false })
         }
         const [source, lines] = stepSource(item)
         const byNumber = new Map(lines.map((line) => [parseStep(line)?.[0], line]))
@@ -1448,8 +1432,6 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
         }
       }
       if (a.fields.pr !== undefined) row.pr = prValue(a.fields.pr)
-      // 줄에 배정하면서 준 worker 의 PR 은 같은 저장에서 그 줄에 건다. 뒤의 PR 연결은 PR 칸이 찬 worker 를 건너뛴다
-      if (a.featureStages && assigned && typeof row.pr === 'number') addRowPr(assigned, a.repo ?? '', row.pr)
       // 리뷰, 검증, 후속 줄은 줄 번호를 줬거나 대상 PR 이 한 줄에 걸려 있을 때만 그 줄에 붙인다
       if (!a.featureStages && hasPrRows(item)) {
         const target = a.rowPr ?? (/^#?[1-9]\d*$/.test(a.fields.pr ?? '') ? a.fields.pr!.replace('#', '') : undefined)
@@ -1457,18 +1439,12 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
         if (a.prRow !== undefined || linked.length === 1) {
           const picked = pickRow(item, { number: a.prRow === undefined ? undefined : Number(a.prRow), pr: target === undefined ? undefined : Number(target), repo: a.repo })
           if (typeof picked === 'string') throw new Refused(`${picked}: ${id}`)
-          // 워크트리를 새 브랜치나 다른 줄에 다시 쓰면 앞 작업의 PR 을 지운다. 남기면 이미 머지된 PR 이 새 줄에 미머지로 걸린다
-          if (a.fields.pr === undefined && (changedBranch || (row['pr-row'] !== undefined && row['pr-row'] !== picked.id))) row.pr = null
-          row['pr-row'] = picked.id
-          delete row['pr-row-lost']
-          // 설계 worker 의 워크트리를 다시 쓰면 앞 기능 단계 연결을 지운다. 남기면 이 줄의 PR 머지를 끝난 설계 단계의 PR 로 읽어 줄이 끝나지 않는다
-          delete row['feature-steps']
-          delete row['feature-report']
           assigned = picked
-          // 줄 번호로 배정하면서 준 worker 의 PR 도 같은 저장에서 그 줄에 건다. 걸지 않으면 머지돼도 줄이 끝나지 않는다
-          if (a.prRow !== undefined && typeof row.pr === 'number') addRowPr(picked, a.repo ?? '', row.pr)
+          move = { via: 'worker', row: picked, repo: a.repo ?? '', changedBranch, givenPr: a.fields.pr !== undefined, byNumber: a.prRow !== undefined }
         }
       }
+      // 줄 배정과 옛 PR, 옛 기능 단계 연결, 보고 표시의 정리, 줄의 PR 연결을 한곳에서 한다. 준 PR 은 같은 저장에서 그 줄에 걸린다
+      if (move) setWorkerRow(row, move)
       if (!row['feature-steps'] && a.featureSteps) row['feature-steps'] = a.featureSteps
       // 지시서 「할 일」 번호와 보드 단계 번호의 짝. 새 단계를 만든 띄우기만 주고, 주지 않으면(같은 일의 재시도) 그대로 둔다
       if (a.todoSteps) row['todo-steps'] = a.todoSteps

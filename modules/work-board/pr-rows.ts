@@ -182,9 +182,8 @@ export function applyTable(item: Item, table: TableRow[], commit: string): { cre
   const unassigned: string[] = []
   for (const worker of workerRows(item)) {
     if (typeof worker['pr-row'] !== 'string' || !gone.has(worker['pr-row'])) continue
-    delete worker['pr-row']
     // 배정이 풀린 워커는 표시를 남긴다. 그 워커의 이후 PR 을 다른 줄에 추측해 붙이지 않고, 다시 배정하라는 알림의 근거로 쓴다
-    worker['pr-row-lost'] = true
+    setWorkerRow(worker, { via: 'release', lost: true })
     unassigned.push(String(worker.worktree ?? ''))
   }
   settleRows(item)
@@ -207,6 +206,54 @@ export function addRowPr(row: PrRow, repo: string, number: number): boolean {
   if (!found) { row.prs.push({ repo, number }); return true }
   if (!found.repo && repo) { found.repo = repo; return true }
   return false
+}
+
+// worker 줄을 PR 줄에 배정하거나 푸는 경로. 경로마다 옛 PR 을 지우는 때와 줄에 거는 PR 이 달라 여기 모은다
+export type RowMove =
+  // worker-add --feature-stage 가 구현 이후 단계를 줄에 배정한다. 이번에 PR 을 주지 않았고 줄이 바뀌었거나(배정이 없던 worker 포함) 브랜치가 바뀌면 옛 PR 을 지운다
+  | { via: 'stage'; row: PrRow; repo: string; changedBranch: boolean; givenPr: boolean }
+  // 단계 없는 worker-add 가 줄 번호나 대상 PR 로 배정한다. 이번에 PR 을 주지 않았고 다른 줄에서 옮겼거나 브랜치가 바뀌면 옛 PR 을 지운다. 줄 번호로 배정했을 때만 PR 을 건다
+  | { via: 'worker'; row: PrRow; repo: string; changedBranch: boolean; givenPr: boolean; byNumber: boolean }
+  // pr-row --assign. 항목이 이미 머지를 반영한 PR(merged)은 앞 작업의 것이라 지우고, 남은 PR 은 줄에 건다
+  | { via: 'assign'; row: PrRow; repo: string; merged: readonly string[] }
+  // undo 가 기록한 배정으로 돌린다. 기능 단계 연결, 보고 표시, PR 은 기록이 따로 돌린다
+  | { via: 'restore'; rowId: string | null }
+  // 배정을 푼다. 줄이 사라졌으면 lost 로 표시를 남기고, 단계 줄로 일하는 worker 로 바뀌었으면 표시도 지운다
+  | { via: 'release'; lost: boolean }
+
+// worker 줄을 PR 줄에 배정하거나 푼다. 옛 PR, 옛 기능 단계 연결, 보고 표시, 배정 풀림 표시의 정리와 줄의 PR 연결은 이 함수만 한다.
+// 정리가 빠지면 머지된 PR 이 새 줄에 걸리거나, 끝난 단계의 PR 로 읽혀 줄이 끝나지 않는다
+export function setWorkerRow(worker: WorkerRow, move: RowMove): void {
+  if (move.via === 'release') {
+    delete worker['pr-row']
+    if (move.lost) worker['pr-row-lost'] = true
+    else delete worker['pr-row-lost']
+    return
+  }
+  if (move.via === 'restore') {
+    if (move.rowId === null) { delete worker['pr-row']; return }
+    worker['pr-row'] = move.rowId
+    delete worker['pr-row-lost']
+    return
+  }
+  const { row } = move
+  const old = worker['pr-row']
+  const own = Number(String(worker.pr ?? '').replace(/\D/g, ''))
+  const ownPr = Number.isInteger(own) && own > 0
+  const drop = move.via === 'stage' ? !move.givenPr && (old !== row.id || move.changedBranch)
+    : move.via === 'worker' ? !move.givenPr && (move.changedBranch || (old !== undefined && old !== row.id))
+    : ownPr && move.merged.includes(String(own))
+  if (drop) worker.pr = null
+  worker['pr-row'] = row.id
+  delete worker['pr-row-lost']
+  // 기능 단계 연결과 보고 표시가 남으면 이 줄의 PR 머지를 끝난 단계의 PR 이나 PR 없는 보고로 읽어 줄이 끝나지 않는다
+  delete worker['feature-steps']
+  delete worker['feature-report']
+  // worker-add 는 PR 칸이 번호 하나일 때만, pr-row --assign 은 PR 칸의 숫자를 모아 읽는다
+  const link = move.via === 'stage' ? typeof worker.pr === 'number'
+    : move.via === 'worker' ? move.byNumber && typeof worker.pr === 'number'
+    : ownPr && !drop
+  if (link) addRowPr(row, move.repo, move.via === 'assign' ? own : worker.pr as number)
 }
 
 // 그 PR 의 머지를 줄에 적는다. 걸린 줄이 없으면 빈 목록이다
