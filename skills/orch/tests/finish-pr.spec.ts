@@ -608,14 +608,15 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
     assert.ok(saved.pending_done, JSON.stringify(saved))
   })
 
-  test('PR 로 찾은 요청 항목을 마지막 PR 이 닫으면 요청 완료를 보낸다', async (t) => {
+  test('마지막 PR 로 판정하고 보드 항목을 닫으면 요청 완료를 보낸다', async (t) => {
     const c = setup(t)
     const record = requestScene(c)
     const file = join(c.tmp, 'board.json')
     writeFileSync(file, JSON.stringify({ items: [{ id: 'req-1', status: 'doing', title: '요청 R1: 로그인', pr: '#77', details: ['1. PR #77'] }] }))
     c.state.orca = { runs: [{ id: 'run_from', coordinator_handle: 'term_f' }], terminals: [{ handle: 'term_f', agentIdentity: 'claude', connected: true }] }
-    const r = await c.finish([...COMPLETE, '--board', file])
+    const r = await c.finish(['--task-pattern', PATTERN, '--board', file])
     assert.equal(r.code, 0, both(r))
+    has(r.stdout, '마지막 PR 판정: 마지막')
     has(r.stdout, 'REQUEST-DONE R1 to=run_from')
     assert.equal(JSON.parse(readFileSync(record, 'utf8')).state, 'done')
   })
@@ -634,7 +635,7 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
     assert.equal(starting(c.calls(), 'orca orchestration send').length, 0, c.calls().join('\n'))
   })
 
-  test('PR 로 찾은 요청 항목을 마지막 PR 을 판정하지 못해도 닫으면 요청 완료를 보낸다', async (t) => {
+  test('마지막 PR 인지 판정하지 못해도 보드는 닫고 요청은 열어 둔다', async (t) => {
     const c = setup(t)
     const record = requestScene(c)
     const file = join(c.tmp, 'board.json')
@@ -644,6 +645,26 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
     assert.equal(r.code, 0, both(r))
     has(r.stdout, 'task_pattern 이 없다')
     has(r.stdout, '보드 req-1 done')
+    has(r.stdout, 'REQUEST-OPEN R1 마지막 PR 인지 판정하지 못했다')
+    has(r.stdout, 'orch request done R1')
+    lacks(r.stdout, 'REQUEST-DONE')
+    assert.equal(lastLine(r), 'FINISH-DONE')
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].status, 'done')
+    const saved = JSON.parse(readFileSync(record, 'utf8'))
+    assert.equal(saved.state, 'accepted')
+    assert.equal(saved.pending_done, undefined)
+    assert.equal(starting(c.calls(), 'orca orchestration send').length, 0, c.calls().join('\n'))
+  })
+
+  test('마지막 PR 을 직접 지정하고 보드 항목을 닫으면 요청 완료를 보낸다', async (t) => {
+    const c = setup(t)
+    const record = requestScene(c)
+    const file = join(c.tmp, 'board.json')
+    writeFileSync(file, JSON.stringify({ items: [{ id: 'req-1', status: 'doing', title: '요청 R1: 로그인', pr: '#77', details: ['1. PR #77'] }] }))
+    c.state.orca = { runs: [{ id: 'run_from', coordinator_handle: 'term_f' }], terminals: [{ handle: 'term_f', agentIdentity: 'claude', connected: true }] }
+    const r = await c.finish(['--complete', '--board', file])
+    assert.equal(r.code, 0, both(r))
+    has(r.stdout, '마지막 PR 판정: 마지막(--complete 로 지정)')
     has(r.stdout, 'REQUEST-DONE R1 to=run_from')
     assert.equal(JSON.parse(readFileSync(record, 'utf8')).state, 'done')
   })

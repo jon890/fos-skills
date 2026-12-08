@@ -88,6 +88,8 @@ orch queue stop --pid <pid>
 단 보드 항목은 예외다. 단계가 모두 끝났고 열린 PR, 작업 중 worker, 남은 일 줄이 없으면 닫는다(gh 조회 실패는 제외). 업무 번호 규칙(`task_pattern`)이 없는 저장소의 PR 하나짜리 일이 머지 뒤에도 열려 있지 않게 하려는 것이다. 조건은 `scripts/lib/last-pr.ts` 의 `closeUnjudged` 가 소유하고 보드 동기화와 마무리가 함께 쓴다.
 보드 동기화(`board-sync.ts`)도 머지를 본 틱에 같은 판정을 쓴다. 그 PR 의 마무리가 돌고 있으면 보드 동기화는 그 항목을 마무리에 맡긴다([`board.md`](board.md)).
 
+마지막 PR 인지 판정하지 못한 채 보드 항목이 닫히면 받은 요청은 열린 상태로 두고 `REQUEST-OPEN` 줄을 낸다. 코디네이터가 결과를 확인해 `orch request done` 의 `--reason` 에 적어 요청을 닫는다. 마지막 PR 로 판정했거나 `!` 로 지정했고 보드 항목이 닫혔으면 요청 완료를 자동으로 보낸다.
+
 ```json
 {
   "finish": {

@@ -81,10 +81,10 @@
 //
 //     업무 완료는 hooks/after-deploy.ts 가 이벤트의 last_of_task 와 deploy 를 보고 처리한다.
 //
-// 요청 완료(ADR-035): 마지막 PR 이거나 기능 단계 진행으로 항목을 닫았거나 마지막 PR 을 판정하지 못했어도 이번 마무리가 항목을 닫으면,
+// 요청 완료(ADR-035): 마지막 PR 이거나 기능 단계 진행으로 항목을 닫으면,
 //     FINISH-DONE 직전에 받은 요청의 항목인지 확인한다(lib/requests.ts 의 requestOfItem). 항목을 닫았으면 요청을 done 으로 바꾸고
 //     답 대상에 완료를 보낸다(lib/requests.ts 의 answerRequest). REQUEST-DONE <번호> to=<Run> 을 낸다.
-//     마지막 PR 이어도 항목이 열려 있으면 REQUEST-OPEN <번호> 줄만 낸다.
+//     마지막 PR 이어도 항목이 열려 있거나, 마지막 PR 인지 판정하지 못한 채 항목을 닫으면 REQUEST-OPEN <번호> 줄만 낸다.
 //     이미 끝난 요청은 건드리지 않는다. 보내지 못하면 REQUEST-DONE-FAIL <번호> <이유> 를 내고 기록에 pending_done 을 남긴다.
 //     루프의 steps/requests.ts 가 다음 틱에 다시 보낸다. 마무리는 그대로 FINISH-DONE 이다
 //
@@ -1005,7 +1005,7 @@ async function finish(args: Args, repo: string): Promise<number> {
     const closedByFeatureAdvance = closed && advance !== null
     const closedWithoutVerdict = closed && !verdict.known && !advance && !alreadyReflected
     if (!managed && problems.length === 0 && item && (last || closedByFeatureAdvance || closedWithoutVerdict)) {
-      completeRequest(repo, item.id, args.pr, args.run ?? null, closed)
+      completeRequest(repo, item.id, args.pr, args.run ?? null, closed, closedWithoutVerdict)
     }
     return closed && problems.length === 0
   }
@@ -1065,10 +1065,14 @@ async function finish(args: Args, repo: string): Promise<number> {
 }
 
 // 요청의 자동 완료(머리 주석의 「요청 완료」). 실패해도 마무리는 FINISH-DONE 이다. 답을 직접 보낼 명령을 남긴다
-function completeRequest(repo: string, itemId: string, pr: number | string, run: string | null, closed: boolean): void {
+function completeRequest(repo: string, itemId: string, pr: number | string, run: string | null, closed: boolean, closedWithoutVerdict: boolean): void {
   let request
   try { request = requestOfItem(repo, itemId) } catch (e) { out(`REQUEST-DONE-FAIL ${itemId} 요청 기록을 읽지 못했다: ${oneLine((e as Error).message)}`); return }
   if (!request || ['rejected', 'done', 'failed'].includes(request.state)) return
+  if (closedWithoutVerdict) {
+    out(`REQUEST-OPEN ${request.id} 마지막 PR 인지 판정하지 못했다. 결과를 적어 ${orchWord()} request done ${request.id} --reason <결과> 로 닫는다`)
+    return
+  }
   if (!closed) {
     out(`REQUEST-OPEN ${request.id} 보드 ${itemId} 가 끝나지 않아 완료를 보내지 않았다`)
     return
