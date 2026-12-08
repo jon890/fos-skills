@@ -2088,3 +2088,25 @@ test('마지막 PR 줄의 PR 이 머지되면 항목이 done 이 된다', () => 
   assert.deepEqual(rowsOf(got.board.a).map((row) => row.status), ['머지됨', '머지됨'])
   assert.equal(got.board.a.status, 'done')
 })
+
+test('마지막 PR 줄이 머지될 때 일반 단계가 남아 있으면 doing 으로 두고, 그 단계를 끝낸 뒤 다시 맞추면 done 이 된다', () => {
+  const item = boardWithRows()
+  const rows = rowsOf(item)
+  rows[0].prs = [{ number: 101, merged: true }]
+  rows[0].status = '머지됨'
+  rows[1].prs = [{ number: 102 }]
+  item.pr = 102
+  item['merged-pr'] = '77, 101'
+  item.details = [...(item.details as Json[]), step('2. 배포 뒤 수동 확인', false)]
+  item.workers = [...(item.workers as Json[]), { ...worker('impl', 'w2', 'd2', { branch: 'feat/view', pr: 102, status: 'done' }), 'pr-row': 'r2' }]
+  states['102'] = 'MERGED'
+  const merged = sync([item])
+  assert.equal(merged.code, 0, merged.result.stderr)
+  assert.deepEqual(rowsOf(merged.board.a).map((row) => row.status), ['머지됨', '머지됨'])
+  assert.equal(merged.board.a.status, 'doing')
+  const left = merged.board.a
+  left.details = (left.details as Json[]).map((one) => ({ ...one, done: true }))
+  const got = sync([left])
+  assert.equal(got.code, 0, got.result.stderr)
+  assert.equal(got.board.a.status, 'done')
+})

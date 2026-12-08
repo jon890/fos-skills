@@ -1,4 +1,4 @@
-import { hasPrRows } from '../../../../modules/work-board/pr-rows.ts'
+import { hasPrRows, rowsItemDone } from '../../../../modules/work-board/pr-rows.ts'
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { loopCaller } from '../lib/main-guard-context.ts'
 import { endCountsAsReport, boardWorkerRows, foldLostCommands, hasOpenPr, rowsReviewPr, supersededOnWorktree, type Revival } from '../core/board-workers.ts'
@@ -924,7 +924,9 @@ export function main(argv: string[]): number {
             err(`board-sync: 단계 목록을 읽지 못했다: ${id}`)
             return 1
           }
-          if (steps.length > 0 && steps.every((one) => one.done) && (!feature || finalFeatureStageFinished(item, steps))) {
+          // PR 줄이 있는 항목은 줄이 모두 머지된 것이 마지막 단계가 끝난 것이다. 마지막 줄이 머지될 때 남아 있던 일반 단계를 나중에 끝내면 여기서 닫는다
+          const stageFinished = hasPrRows(item) ? rowsItemDone(item, 0) : finalFeatureStageFinished(item, steps)
+          if (steps.length > 0 && steps.every((one) => one.done) && (!feature || stageFinished)) {
             finish = true
             out(`board-sync: ${id} 는 단계를 모두 끝냈고 열린 PR, 워크트리, 남은 일 줄이 없어 done 으로 바꾼다`)
             after.push(['set', id, 'done', '--worktree', '', ...(feature ? ['--if-rev', linesRev(item)] : [])])
