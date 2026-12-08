@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { featureMergePlan, featurePlanProblem, openFeatureStageLine, featureStageOfLine, featureStageText, isFeatureItem, nextFeatureStage, parseFeatureStages } from '../scripts/core/feature-stages.ts'
+import { featureMergePlan, featurePlanProblem, openFeatureStageLine, featureStageLineHead, featureStageOfLine, featureStageText, isFeatureItem, nextFeatureStage, parseFeatureStages } from '../scripts/core/feature-stages.ts'
 import { featureFolderOf, featureStageLine } from '../scripts/lib/spec.ts'
 
 test('보드 기능 단계의 설명은 단계 판정에 쓰지 않는다', () => {
@@ -8,6 +8,15 @@ test('보드 기능 단계의 설명은 단계 판정에 쓰지 않는다', () =
   assert.deepEqual(featureStageOfLine('3. [ask] 기능 implementation 1/2 : 확인 범위: 기존 응답'), { name: 'implementation', part: 1, total: 2 })
   assert.equal(featureStageOfLine('3. 기능 implementation 3/2: 기존 응답 확인'), undefined)
   assert.equal(parseFeatureStages('implementation 1/2: 기존 응답 확인'), null)
+})
+
+test('진행 표시와 대기 조건에 콜론이 있어도 기능 단계를 읽는다', () => {
+  for (const mark of ['[auto]', '[ask]', '[wait]', '[wait: 사용자 답변 10:30]']) {
+    const head = `5. ${mark} 기능 verify`
+    const line = `${head}: 화면 확인`
+    assert.equal(featureStageLineHead(line), head)
+    assert.deepEqual(featureStageOfLine(line), { name: 'verify' }, mark)
+  }
 })
 
 test('지시서의 기능 단계는 순서와 구현 차수를 검사한다', () => {
@@ -72,6 +81,8 @@ test('다음 단계를 맡은 열린 줄이 미리 있으면 단계 줄을 더�
   assert.equal(plan(prewritten, '1')?.add, null)
   assert.equal(plan(prewritten, '2')?.add, null)
   assert.equal(plan(['1. 기능 implementation 1/4', '2. [ask] 기능 implementation 3/4: 남은 화면'], '1')?.add, null)
+  assert.equal(plan(['1. 기능 implementation 2/3', '2. [auto] 기능 implementation 3/3'], '1')?.add, null)
+  assert.equal(plan(['1. 기능 implementation 3/3', '2. [wait: 사용자] 기능 verify'], '1')?.add, null)
   // 미리 적은 줄이 없거나 차수가 앞이거나 이미 끝났으면 지금처럼 더한다
   assert.equal(plan(['1. 기능 technical-design', '2. 수동 확인'], '1')?.add, '[ask] 기능 implementation 1/1')
   assert.equal(plan(['1. 기능 implementation 2/4', '2. 기능 implementation 1/4'], '1')?.add, '[ask] 기능 implementation 3/4')
