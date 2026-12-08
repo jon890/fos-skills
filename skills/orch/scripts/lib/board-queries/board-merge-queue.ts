@@ -18,6 +18,7 @@
 //
 // 출력(stdout 한 줄 JSON):
 //     {"enabled": b, "running": b, "prs": {"<PR>": QueueRow}, "error": null | "<읽지 못한 이유>"}
+//     직접 확인한 차례가 있으면 activePrs 에 그 PR 번호들을 담는다. 로그에서 추정한 차례는 여기에 담지 않는다.
 //     QueueRow = {"place": "turn"|"queued"|"ready"|"out", "rank": n|null, "reason": string|null, "at": ISO|null}
 //     turn 은 지금 차례(rank 1), queued 는 큐 안에서 기다리는 PR(rank 2 부터), ready 는 판정을 통과한 큐 밖 PR(reason null),
 //     out 은 큐 밖에서 기다리는 PR 이다. 어디에도 없는 PR 은 넣지 않고, 창은 그 PR 에 줄을 붙이지 않는다.
@@ -30,31 +31,18 @@ import { join } from 'node:path'
 import { loadConfig } from '../config.ts'
 import { real } from '../fs.ts'
 import { pathOf } from '../paths.ts'
+import { parseTurn, TURN_PHASES, type QueueTurn } from '../queue-turn.ts'
 
 export type QueueRow = { place: 'turn' | 'queued' | 'ready' | 'out'; rank: number | null; reason: string | null; at: string | null }
-export type QueueView = { enabled: boolean; running: boolean; prs: Record<string, QueueRow>; error: string | null }
+export type QueueView = { enabled: boolean; running: boolean; prs: Record<string, QueueRow>; error: string | null; activePrs?: number[] }
 
-type Turn = { pid: number; prs: number[]; pr: number | null; phase: string; since: string }
+type Turn = Omit<QueueTurn, 'held'>
 type Queue = { pid: number; log: string; prs: number[]; at: string }
 
 // loop.log 는 1MiB 에서 loop.log.1 로 넘어간다(orch-loop.ts 의 LOG_LIMIT). 둘을 합쳐 이 크기의 뒷부분만 읽는다
 const LOG_TAIL_BYTES = 2 * 1_048_576
 
 const isInt = (v: unknown): v is number => Number.isInteger(v)
-
-function parseTurn(text: string): Turn | null {
-  let raw: unknown
-  try {
-    raw = JSON.parse(text)
-  } catch {
-    return null
-  }
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
-  const row = raw as Record<string, unknown>
-  if (!isInt(row.pid) || !Array.isArray(row.prs) || !row.prs.every(isInt)) return null
-  if (!(row.pr === null || isInt(row.pr)) || typeof row.phase !== 'string' || typeof row.since !== 'string') return null
-  return { pid: row.pid, prs: row.prs as number[], pr: row.pr as number | null, phase: row.phase, since: row.since }
-}
 
 function parseQueue(text: string): Queue | null {
   let raw: unknown
@@ -184,6 +172,7 @@ export function readView(state: string, isQueue: (pid: number, marker: string) =
   if (!existsSync(state) || !statSync(state).isDirectory()) return { enabled: autoMerge, running: false, prs: {}, error: `orch 상태 폴더가 없다: ${state}` }
   let queued: Record<string, QueueRow> = {}
   let running = false
+  const activePrs = new Set<number>()
   const turnDir = join(state, 'queue-turn')
   const names = existsSync(turnDir) ? readdirSync(turnDir).filter((n) => /^\d+\.json$/.test(n)).sort() : []
   for (const name of names) {
@@ -195,6 +184,7 @@ export function readView(state: string, isQueue: (pid: number, marker: string) =
     }
     if (!turn || `${turn.pid}.json` !== name || !isQueue(turn.pid, 'merge_queue.')) continue
     running = true
+    if (turn.pr !== null && turn.pr > 0 && turn.phase !== TURN_PHASES.end) activePrs.add(turn.pr)
     // 큐가 둘이면 앞 파일의 순서를 둔다
     queued = { ...turnRows(turn), ...queued }
   }
@@ -212,7 +202,8 @@ export function readView(state: string, isQueue: (pid: number, marker: string) =
       queued = queueRows(queue, logText)
     }
   }
-  if (!autoMerge) return { enabled: running, running, prs: queued, error: null }
+  const activity = activePrs.size > 0 ? { activePrs: [...activePrs] } : {}
+  if (!autoMerge) return { enabled: running, running, prs: queued, error: null, ...activity }
   let waits: Record<string, QueueRow> = {}
   let error: string | null = null
   try {
@@ -220,7 +211,7 @@ export function readView(state: string, isQueue: (pid: number, marker: string) =
   } catch (e) {
     error = `루프 로그를 읽지 못했다: ${(e as Error).message}`
   }
-  return { enabled: true, running, prs: { ...waits, ...queued }, error }
+  return { enabled: true, running, prs: { ...waits, ...queued }, error, ...activity }
 }
 
 export function readBoardMergeQueue(directory: string): QueueView {

@@ -34,10 +34,9 @@ import { ConfigError, section, BOARD_KEYS } from './config.ts'
 import type { Config } from './config.ts'
 import { FINISH_KEYS } from './finish-options.ts'
 import { boardWorkerRows } from './board-workers.ts'
+import { stagesOf, STAGE_KINDS, type StageKind, type Stages } from '../../../../modules/work-board/pr-stages.ts'
 
-export const STAGE_KINDS = ['pr', 'merge', 'deploy', 'release'] as const
-export type StageKind = (typeof STAGE_KINDS)[number]
-export type Stages = Partial<Record<StageKind, number>>
+export { stagesOf, STAGE_KINDS, type StageKind, type Stages }
 export type MilestoneStep = { kind: StageKind | null; text: string }
 export type BoardSettings = {
   steps: MilestoneStep[] | null
@@ -62,7 +61,6 @@ export const DEFAULT_DONE_AFTER: StageKind = 'merge'
 // done_after 로 고를 수 있는 사건. pr 은 머지 전이라 업무를 끝낸 것으로 볼 수 없다
 const DONE_KINDS: readonly StageKind[] = ['merge', 'deploy', 'release']
 const TAG = /^\s*\[([A-Za-z]+)\]\s*/
-const STAGES = /^\s*(?:(?:pr|merge|deploy|release)=\d+)(?:\s*,\s*(?:pr|merge|deploy|release)=\d+)*\s*$/
 
 function order(kind: StageKind): number {
   return STAGE_KINDS.indexOf(kind)
@@ -154,18 +152,6 @@ export function milestoneLines(steps: MilestoneStep[], start = 1): { details: st
 // stages 칸의 글. 사건 순서로 쓴다. 빈 stages 는 빈 문자열이다
 export function stagesText(stages: Stages): string {
   return STAGE_KINDS.flatMap((kind) => (stages[kind] === undefined ? [] : [`${kind}=${stages[kind]}`])).join(',')
-}
-
-// 항목의 stages 칸. 없거나 형식이 틀리거나 비었으면 null 이다(옛 단계 항목)
-export function stagesOf(item: BoardItem | Record<string, unknown>): Stages | null {
-  const value = item.stages
-  if (typeof value !== 'string' || !STAGES.test(value)) return null
-  const stages: Stages = {}
-  for (const part of value.split(',')) {
-    const [kind, number] = part.trim().split('=')
-    stages[kind as StageKind] = Number(number)
-  }
-  return Object.keys(stages).length > 0 ? stages : null
 }
 
 // worker 줄의 stages(`pr=3,merge=4`). 앞 PR 이 열린 채 새 브랜치로 붙은 후속 줄만 갖는다. merge 가 없으면 null 이다.

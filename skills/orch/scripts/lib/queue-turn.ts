@@ -72,7 +72,7 @@ export function clearTurn(repo: string, pid: number): void {
   rmSync(turnFile(repo, pid), { force: true })
 }
 
-function parseTurn(text: string): QueueTurn | null {
+export function parseTurn(text: string): QueueTurn | null {
   let raw: unknown
   try {
     raw = JSON.parse(text)

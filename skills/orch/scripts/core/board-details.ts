@@ -1,11 +1,6 @@
-export type BoardItem = Record<string, unknown> & { id: string }
+export { prNumbers } from '../../../../modules/work-board/pr-stages.ts'
 
-// 보드 항목의 pr 칸(`#492`, `492, 495`, `492/495`)에 든 PR 번호들. 글자에 붙은 숫자(`#492 (v2)` 의 `2`)는 읽지 않는다.
-// 옮기기 전 Python 의 \w 가 한글도 글자로 보았으므로 유니코드 글자와 숫자를 글자로 센다
-export function prNumbers(field: unknown): Set<string> {
-  const text = !field ? '' : typeof field === 'string' ? field : JSON.stringify(field)
-  return new Set([...text.matchAll(/(?<![\p{L}\p{N}_])#?(\d+)(?![\p{L}\p{N}_])/gu)].map((m) => m[1]))
-}
+export type BoardItem = Record<string, unknown> & { id: string }
 
 // 중간 PR 판정이 하위 항목에 남기는 줄의 머리. 단계 줄이 아니라 진행률에 세지 않는다
 export const NOTE = '남은 일: '

@@ -760,7 +760,9 @@ export function parseQueueView(stdout) {
     || !value.prs || typeof value.prs !== 'object') {
     throw new Error('머지 큐 출력 형식이 달라요')
   }
-  return { enabled: value.enabled, running: value.running, prs: value.prs, error: value.error || null }
+  const activePrs = value.running && Array.isArray(value.activePrs)
+    ? value.activePrs.filter((n) => Number.isSafeInteger(n) && n > 0) : []
+  return { enabled: value.enabled, running: value.running, prs: value.prs, error: value.error || null, activePrs }
 }
 
 // 루프의 AUTO-MERGE-WAIT 이유(skills/orch/scripts/loop/orch-loop.ts 의 judgeTarget, lib/auto-merge.ts 의 judgeReview)를 사람이 읽는 말로.
@@ -2073,7 +2075,9 @@ export function register(on) {
       // worker 줄. 머리 주석의 workers 설명이 규칙이다. 완료 항목은 작업 중 줄만 그린다(옛 항목의 줄 하나는 그리지 않는다)
       const allRows = workerRowsFor(item, live.workers)
       const working = allRows.filter((row) => row.status === 'working' && !(done && row.legacy))
-      const activity = boardActivity(working, rows.map((row) => ({ ...row, number: parseStep(row.text)?.number })), activityInput)
+      const activity = boardActivity(done ? working : allRows,
+        rows.map((row) => ({ ...row, number: parseStep(row.text)?.number })), activityInput,
+        done ? undefined : { item, activePrs: live.queue?.activePrs || [] })
       // 제목 버튼의 요청문에는 대표 줄(작업 중 구현·후속 줄 가운데 worktree 칸과 같은 것)의 worker 하나를 넘긴다
       const lead = working.find((row) => (row.role === 'impl' || row.role === 'follow') && row.worktree === item.worktree)
       const worker = (lead && lead.live) || workerFor(item, live.workers)
