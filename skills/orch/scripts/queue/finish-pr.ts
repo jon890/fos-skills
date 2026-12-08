@@ -155,6 +155,7 @@ import { featureMergePlan, isFeatureItem } from '../core/feature-stages.ts'
 import { advanceProblem, featureAdvance, hasFeaturePr, rowChangeLines, type FeatureAdvance } from '../lib/feature-advance.ts'
 import { prNumbers, prSteps, NOTE, detailText, reflectedPrs } from '../core/board.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
+import { hasPrRows } from '../../../../modules/work-board/pr-rows.ts'
 import { hasEventTags, findBoardItems, intermediateCommands, noteLine, readBoard, BOARD_BIN, guardedCommands, linesRev, staleBoardWrite } from '../lib/board.ts'
 import type { BoardDetail, BoardStep } from '../lib/board.ts'
 import { conflictSpecFiles } from '../lib/conflicts.ts'
@@ -905,6 +906,10 @@ async function finish(args: Args, repo: string): Promise<number> {
       (('row' in item && row.worktree === item.row) || row.branch === branch))
     if (unlinked && !hasFeaturePr(candidate, args.pr) && !linkRowPr(args, repo, candidate.id, unlinked.worktree)) {
       return fail(`보드 ${candidate.id} 에 PR ${args.pr} 를 잇지 못했다`)
+    }
+    // PR 줄이 있는 항목은 줄의 머지로만 끝난다. 어느 줄에도 걸리지 않은 PR(표에서 줄이 빠져 배정이 풀린 worker 의 PR)로는 아래 일반 완료 경로로 내려가지 않는다
+    if (!unlinked && hasPrRows(candidate) && !hasFeaturePr(candidate, args.pr) && !reflectedPrs(candidate).has(args.pr)) {
+      return fail(`보드 ${candidate.id} 의 어느 PR 줄에도 PR ${args.pr} 가 걸려 있지 않다. ${orchWord()} board pr-row ${candidate.id} <번호> --assign <워크트리> 로 줄에 배정한 뒤 다시 실행한다`)
     }
     if (unlinked || hasFeaturePr(candidate, args.pr) || reflectedPrs(candidate).has(args.pr)) {
       const got = boardRow(args, repo, candidate.id)

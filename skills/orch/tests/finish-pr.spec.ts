@@ -1998,6 +1998,26 @@ test('PR 나눔 표가 있는 설계 PR 의 마무리는 PR 줄을 만들고, PR
   assert.equal(row['merged-pr'], 77)
 })
 
+test('PR 줄이 있는 항목에서 어느 줄에도 걸리지 않은 PR 의 마무리는 항목을 끝내지 않고 줄에 배정하라고 알린다', async (t) => {
+  const c = setup(t)
+  const file = join(c.tmp, 'board.json')
+  // 재설계로 표에서 줄이 빠져 배정이 풀린 worker 의 PR 이다. 설계 단계는 끝났고 남은 PR 줄에는 PR 이 없다
+  const before = {
+    id: 'a', status: 'doing', worktree: 'wt', branch: 'feat/x', feature: 'docs/features/rows', pr: 77,
+    'pr-rows-design': 'docs/features/rows/design.md',
+    'pr-rows': [{ id: 'r1', number: 1, name: '저장', requirements: 'REQ1', after: '', prs: [], status: '계획 전' }],
+    workers: [{ worktree: 'wt', branch: 'feat/x', role: 'impl', pr: 77, status: 'done', 'pr-row-lost': '화면' }],
+    details: [{ text: '1. 기능 technical-design', done: true }],
+  }
+  writeFileSync(file, JSON.stringify({ items: [before] }))
+  const done = await c.finish(['--complete', '--board', file])
+  assert.notEqual(done.code, 0, both(done))
+  assert.match(both(done), /어느 PR 줄에도 PR 77 가 걸려 있지 않다.*board pr-row a <번호> --assign <워크트리>/)
+  const [row] = JSON.parse(readFileSync(file, 'utf8')).items
+  assert.equal(row.status, 'doing')
+  assert.deepEqual(row['pr-rows'], before['pr-rows'])
+})
+
 test('마무리의 기능 머지 반영은 되돌리기 기록을 남기고, 되돌린 PR 로 다시 돈 마무리는 보드를 고치지 않고 업무를 닫지 않는다', async (t) => {
   const c = setup(t)
   const file = join(c.tmp, 'board.json')
