@@ -37,6 +37,7 @@ export type HandoffRecord = {
   role: 'send' | 'receive'
   state: SendState | ReceiveState
   issue: string
+  issueSource?: 'task'
   item: string
   peer: Peer
   branch: string
@@ -68,7 +69,7 @@ export function remoteSender(fromHandle: string | undefined): { terminal: string
 }
 export const SUBJECT = { request: '[orch 인계]', reply: '[orch 인계 회신]' } as const
 export type MessageKind = keyof typeof SUBJECT
-export type HandoffMessage = { kind: MessageKind; id: string; issue: string; branch: string; commit: string; from: string; to: string; summary: string }
+export type HandoffMessage = { kind: MessageKind; id: string; issue: string; issueSource?: 'task'; branch: string; commit: string; from: string; to: string; summary: string }
 
 // 같은 폴더의 임시 파일을 rename 해 반쯤 쓴 기록을 남기지 않는다. 새 파일도 만든다
 function replaceFile(target: string, text: string): void {
@@ -160,6 +161,7 @@ export function summaryProblem(summary: string, words = readPrivateWords()): str
 
 export function formatMessage(m: HandoffMessage): { subject: string; body: string } {
   const head = ['orch-handoff v1', `kind: ${m.kind}`, `id: ${m.id}`, `issue: ${m.issue}`, `branch: ${m.branch || NO_BRANCH}`, `commit: ${m.commit || NO_BRANCH}`, `from: ${m.from}`, `to: ${m.to}`]
+  if (m.issueSource === 'task') head.push('issue_source: task')
   return { subject: `${SUBJECT[m.kind]} ${m.id}`, body: [...head, '---', m.summary].join('\n') }
 }
 
@@ -180,7 +182,7 @@ export function parseMessage(subject: string, body: string): HandoffMessage | nu
   // 브랜치 없는 인계는 branch 와 commit 이 함께 `-` 다. 읽은 값은 빈 문자열로 둔다
   const branchless = fields.branch === NO_BRANCH && fields.commit === NO_BRANCH
   if (!branchless && !/^[0-9a-f]{40}$/.test(fields.commit)) return null
-  return { kind, id: m[2], issue: fields.issue, branch: branchless ? '' : fields.branch, commit: branchless ? '' : fields.commit, from: fields.from, to: fields.to, summary: rest.join('\n---\n') }
+  return { kind, id: m[2], issue: fields.issue, branch: branchless ? '' : fields.branch, commit: branchless ? '' : fields.commit, from: fields.from, to: fields.to, summary: rest.join('\n---\n'), ...(fields.issue_source === 'task' ? { issueSource: 'task' as const } : {}) }
 }
 
 // ---- 주소 변경과 되돌림 실패 메시지 ----

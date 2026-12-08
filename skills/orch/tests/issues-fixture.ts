@@ -18,7 +18,7 @@ export type IssueFixture = ClaimFixture & { config: string; words: string }
 export type IssueOptions = {
   config?: Record<string, unknown> | null
   words?: string[] | null
-  repo?: { visibility: string; owner: string; default_branch: string } | null
+  repo?: { visibility: string; owner: string; ownerType?: string; default_branch: string } | null
   spec?: string | null
   items?: Array<Record<string, unknown>>
   gh?: Record<string, unknown>
@@ -51,7 +51,7 @@ export function issueFixture(opts: IssueOptions = {}): IssueFixture {
   return { ...f, config, words }
 }
 
-export function ghState(f: ClaimFixture): { calls: string[]; issues: Record<string, { title: string; body?: string; state?: string; comments: Array<{ body: string }>; assignees: string[]; reason?: string }>; projects?: string[] } {
+export function ghState(f: ClaimFixture): { calls: string[]; issues: Record<string, { title: string; body?: string; state?: string; comments: Array<{ id: number; login: string; body: string }>; assignees: string[]; reason?: string }>; projects?: string[] } {
   return JSON.parse(readFileSync(f.state, 'utf8'))
 }
 
@@ -63,11 +63,11 @@ export function boardItems(f: ClaimFixture): Array<Record<string, unknown>> {
   return JSON.parse(readFileSync(f.board, 'utf8')).items
 }
 
-export function issueRecords(f: ClaimFixture): { baseline: Record<string, string[]>; items: Record<string, Record<string, unknown>> } {
+export function issueRecords(f: ClaimFixture): { baseline: Record<string, string[]>; items: Record<string, Record<string, unknown>>; closures: Record<string, Record<string, unknown>> } {
   try {
     return JSON.parse(readFileSync(join(f.repo, '.orch', 'state', 'issues.json'), 'utf8'))
   } catch {
-    return { baseline: {}, items: {} }
+    return { baseline: {}, items: {}, closures: {} }
   }
 }
 

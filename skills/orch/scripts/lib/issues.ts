@@ -1,10 +1,11 @@
 // 기능 항목의 GitHub 이슈를 만들고, 붙이고, 닫는다. 설계: docs/features/issue-tracking/design.md. 판단은 core/issue-text.ts 가 한다.
 // 맡음은 lib/claims.ts, 보드 쓰기는 work-board 의 board.ts set --issue, 요청 기록은 lib/requests.ts 를 부른다.
 //
-// 기록: <orch 루트>/state/issues.json = { baseline: { <저장소 실경로>: [기능 항목 id] }, items: { <열쇠>: IssueRecord } }
-//   열쇠는 보드 항목 id 다. 띄우기에서 id 를 정하지 못한 기록만 `feature:<저장소 실경로>#<기능 폴더>` 이고, 항목 id 를 알게 되면 옮긴다.
+// 기록: <orch 루트>/state/issues.json 의 baseline 은 저장소별 기존 항목 목록, items 는 항목별 연결과 상태다.
+//   items 의 열쇠는 항목 id 다. 등록 전에는 기능 폴더나 지시서 원본으로 구분하고 id 를 알게 되면 옮긴다.
 //   state: creating(토큰을 적고 만들기를 불렀다) → prepared(이슈가 있고 보드에 아직 적지 않았다) → linked(보드에 적었다)
-//          → closed(닫았거나 이미 닫혀 있었다). handed-off 는 인계로 내린 항목, skipped 는 만들지 않기로 한 항목이다.
+//   handed-off 는 인계로 내린 항목, skipped 는 연결을 보류한 항목이다. 옛 closed 와 closeCommented 는 읽을 때 closures 로 옮긴다.
+//   closures 는 소문자로 맞춘 owner/repo#번호별 닫기 사유와 상태, 완료 댓글의 표지와 작성자, 마지막 보류 이유를 보존한다.
 //   reason: skipped 와 실패의 이유. kind 가 temporary 면 다음에 다시 판단하고, permanent 면 retry 가 정한 때(spec: 스펙 sha 가 바뀜,
 //          words: 낱말 목록이 생김, never)만 다시 판단한다. 같은 이유는 다시 알리지 않는다.
 //   그 밖의 칸(lastStatus, mergedPrs, finalPr, missing, project, request, linkedAt, createdAt, updatedAt)은 설계 "이슈 기록" 표와 같다.
@@ -24,10 +25,10 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isFeatureItem } from '../core/feature-stages.ts'
-import { closeDecision, issueBody, issueRef, issueToken, leakText, mergedComment, repoAllowed, specGoal, specIssueLine, specTitle, specUrl, type Skip } from '../core/issue-text.ts'
+import { closeDecision, issueBody, issueKey, issueRef, issueToken, leakText, mergedComment, mergedPrNumbers, repoAllowed, sharedCloseDecision, specGoal, specIssueLine, specTaskRefs, specTitle, specUrl, taskIssueRef, taskRepoAllowed, type Skip } from '../core/issue-text.ts'
 import { BOARD_BIN, boardPath } from './board-file.ts'
 import { readBoard } from './board.ts'
-import { claimIssue, claimText, currentLogin, parseIssueUrl, readClaims, sameSide, syncClaim, type ClaimContext } from './claims.ts'
+import { claimIssue, claimText, currentLogin, parseIssueUrl, permissionReader, readClaims, sameSide, syncClaim, type ClaimContext } from './claims.ts'
 import { ConfigError, loadConfig } from './config.ts'
 import { locked } from './flock.ts'
 import { realPath } from './fs.ts'
@@ -47,6 +48,9 @@ export type IssueRecord = {
   item: string | null
   feature: { repo: string; folder: string } | null
   issue: string | null
+  source?: 'task' | 'explicit'
+  repo?: string
+  taskRef?: string[]
   token: string | null
   state: IssueState
   reason: Reason | null
@@ -64,7 +68,15 @@ export type IssueRecord = {
   createdAt: string
   updatedAt: string
 }
-export type IssuesData = { baseline: Record<string, string[]>; items: Record<string, IssueRecord> }
+type Closure = {
+  closed?: boolean
+  reason?: 'completed' | 'not planned'
+  comment?: { token: string; login: string; id?: number }
+  legacyComment?: boolean
+  legacyBodies?: string[]
+  hold?: string
+}
+export type IssuesData = { baseline: Record<string, string[]>; items: Record<string, IssueRecord>; closures: Record<string, Closure> }
 export type Outcome = { ok: boolean; lines: string[]; issue: string | null }
 
 const ORPHAN_MS = 24 * 60 * 60 * 1000
@@ -77,10 +89,30 @@ export function issuesFile(repo: string): string {
 
 export function readIssues(repo: string): IssuesData {
   const file = issuesFile(repo)
-  if (!existsSync(file)) return { baseline: {}, items: {} }
+  if (!existsSync(file)) return { baseline: {}, items: {}, closures: {} }
   const data = JSON.parse(readFileSync(file, 'utf8')) as Partial<IssuesData>
   if (!data || typeof data !== 'object') throw new Error(`이슈 기록이 객체가 아니다: ${file}`)
-  return { baseline: data.baseline ?? {}, items: data.items ?? {} }
+  const result: IssuesData = { baseline: data.baseline ?? {}, items: data.items ?? {}, closures: data.closures ?? {} }
+  for (const rec of Object.values(result.items)) {
+    const key = issueKey(rec.issue)
+    if (!key) continue
+    rec.source ??= 'explicit'
+    if (rec.state !== 'closed' && !rec.closeCommented) continue
+    const closure = result.closures[key] ??= {}
+    if (rec.state === 'closed') {
+      closure.closed = true
+      rec.state = 'linked'
+    }
+    if (rec.closeCommented && !closure.comment) {
+      closure.legacyComment = true
+      if (rec.mergedPrs) {
+        const body = mergedComment(mergedPrNumbers(rec.mergedPrs))
+        closure.legacyBodies = [...new Set([...(closure.legacyBodies ?? []), body])]
+      }
+    }
+    delete rec.closeCommented
+  }
+  return result
 }
 
 export function writeIssues(repo: string, data: IssuesData): void {
@@ -108,6 +140,7 @@ function freshRecord(item: string | null, feature: IssueRecord['feature']): Issu
 }
 
 function save(repo: string, data: IssuesData, key: string, rec: IssueRecord): void {
+  if (rec.issue) rec.source ??= 'explicit'
   rec.updatedAt = new Date().toISOString()
   data.items[key] = rec
   writeIssues(repo, data)
@@ -115,18 +148,18 @@ function save(repo: string, data: IssuesData, key: string, rec: IssueRecord): vo
 
 // ---- 설정과 보드 ----
 
-export type IssuesConfig = { enabled: boolean; project: { owner: string; number: string } | null }
+export type IssuesConfig = { enabled: boolean; linkFromTask: boolean; project: { owner: string; number: string } | null }
 
 export function issuesConfig(featureRepo: string): IssuesConfig {
   let section: Record<string, unknown> | undefined
   try {
     section = loadConfig(featureRepo).issues
   } catch (e) {
-    if (e instanceof ConfigError) return { enabled: false, project: null }
+    if (e instanceof ConfigError) return { enabled: false, linkFromTask: false, project: null }
     throw e
   }
   const project = typeof section?.project === 'string' ? /^([\w.-]+)\/([1-9]\d*)$/.exec(section.project) : null
-  return { enabled: section?.enabled === true, project: project ? { owner: project[1], number: project[2] } : null }
+  return { enabled: section?.enabled === true, linkFromTask: section?.link_from_task === true, project: project ? { owner: project[1], number: project[2] } : null }
 }
 
 type BoardRead = { ok: true; items: Record<string, unknown>[] } | { ok: false; error: string }
@@ -263,7 +296,7 @@ function issueState(cwd: string, slug: string, number: number): { ok: true; stat
   try {
     const data = JSON.parse(done.stdout) as { state?: unknown; pull_request?: unknown }
     if (data.pull_request) return { ok: false, reason: '이슈가 아니라 PR 이다' }
-    return typeof data.state === 'string' ? { ok: true, state: data.state } : { ok: false, reason: '이슈 상태를 읽지 못했다' }
+    return data.state === 'open' || data.state === 'closed' ? { ok: true, state: data.state } : { ok: false, reason: '이슈 상태를 읽지 못했다' }
   } catch {
     return { ok: false, reason: '이슈 응답이 JSON 이 아니다' }
   }
@@ -303,6 +336,7 @@ function finish(ctx: Ctx, rec: IssueRecord, m: Extract<Machine, { ok: true }>, c
     return skip(ctx, rec, { text: `맡음을 확인하지 못했다: ${(e as Error).message}`, reason: (e as Error).message, kind: 'temporary' }, skipLine(ctx.label, `맡음을 확인하지 못했다: ${(e as Error).message}`), force)
   }
   if (!claim.ok) {
+    if (rec.source === 'task') return skip(ctx, rec, { text: claim.reason, reason: claim.reason, kind: 'temporary' }, skipLine(ctx.label, claim.reason), false)
     save(ctx.repo, ctx.data, ctx.key, rec)
     ctx.lines.push(`CLAIM-REFUSED ${ctx.label} ${claim.reason}`)
     return { ok: false, lines: ctx.lines, issue: url }
@@ -320,14 +354,18 @@ function finish(ctx: Ctx, rec: IssueRecord, m: Extract<Machine, { ok: true }>, c
     save(ctx.repo, ctx.data, ctx.key, rec)
     return { ok: true, lines: ctx.lines, issue: url }
   }
+  if (item.issue && issueKey(item.issue) !== issueKey(url)) {
+    return skip(ctx, rec, { text: '보드에 다른 이슈가 연결돼 있다', reason: '', kind: 'temporary' }, skipLine(ctx.label, '보드에 다른 이슈가 연결돼 있다'), force)
+  }
   try {
-    if (item.issue !== url) boardSetIssue(ctx.repo, rec.item, url)
+    if (!item.issue) boardSetIssue(ctx.repo, rec.item, url)
     syncClaim(boardPath(ctx.repo), rec.item, { ...item, issue: url }, claim.state)
   } catch (e) {
     rec.state = 'prepared'
     return skip(ctx, rec, { text: (e as Error).message, reason: (e as Error).message, kind: 'temporary' }, `ISSUE-ERROR ${ctx.label}: ${(e as Error).message}`, force)
   }
   rec.state = 'linked'
+  delete rec.taskRef
   rec.reason = null
   rec.linkedAt ??= new Date().toISOString()
   rec.lastStatus = typeof item.status === 'string' ? item.status : null
@@ -393,6 +431,9 @@ function ensureLocked(repo: string, input: EnsureInput, cfg: IssuesConfig, label
     return { ok: true, lines: ctx.lines, issue: found.issue }
   }
   const rec = found ?? freshRecord(input.item, { repo: repoKey(input.featureRepo), folder: input.folder })
+  if (rec.source === 'task' && rec.state === 'prepared' && rec.issue) {
+    return { ok: false, lines: [], issue: null }
+  }
   if (!cfg.enabled) return skip(ctx, rec, { text: '설정 issues.enabled 가 꺼져 있다', reason: '', kind: 'permanent', retry: 'never' }, skipLine(label, '설정 issues.enabled 가 꺼져 있다. orch config set issues.enabled true --json 로 켠다'), force)
   if (!force && input.item && !rec.issue) {
     const base = baselineOf(repo, data, input.featureRepo)
@@ -491,9 +532,12 @@ function distributionLocked(repo: string, itemId: string): Outcome {
   if (!m.ok) return fail(skipLine(itemId, m.reason))
   const found = takeRecord(data, itemId, { item: itemId, featureRepo, folder })
   const boardIssue = typeof item.issue === 'string' && item.issue ? item.issue : null
-  if (found?.state === 'closed') return fail(skipLine(itemId, `이슈 ${found.issue} 가 이미 닫혔다`))
+  if (found?.issue && data.closures[issueKey(found.issue) ?? '']?.closed) return fail(skipLine(itemId, `이슈 ${found.issue} 가 이미 닫혔다`))
   // 이미 이슈가 있으면 맡음, 보드 칸, 기록만 맞춘다
   const known = boardIssue ?? found?.issue ?? null
+  if (!boardIssue && (found?.source === 'task' || found?.taskRef)) {
+    return attachFromTask(repo, { item: itemId, featureRepo, folder }) ?? fail(skipLine(itemId, '업무의 이슈 연결을 먼저 확인한다'))
+  }
   if (known) {
     const target = parseIssueUrl(known)
     if (!target) return fail(skipLine(itemId, `이슈 주소가 틀렸다: ${known}`))
@@ -561,7 +605,7 @@ function distributionLocked(repo: string, itemId: string): Outcome {
   return finish(ctx, rec, m, cfg, true)
 }
 
-export type AttachInput = { item: string | null; featureRepo: string; ref: string; board?: boolean; key?: string; folder?: string }
+export type AttachInput = { item: string | null; featureRepo: string; ref: string; board?: boolean; key?: string; folder?: string; source?: 'task' }
 
 // 이미 있는 이슈를 붙인다(설계 "이미 있는 이슈 붙이기"). issues.enabled 는 보지 않는다
 export async function attachIssue(repo: string, input: AttachInput): Promise<Outcome> {
@@ -574,6 +618,8 @@ function attachLocked(repo: string, input: AttachInput): Outcome {
   const label = input.item ?? key
   const ctx: Ctx = { repo, data, key, label, featureRepo: input.featureRepo, board: input.board !== false, lines: [] }
   const refuse = (reason: string): Outcome => ({ ok: false, lines: [`ISSUE-ATTACH-REFUSED ${label}: ${reason}`], issue: null })
+  const cfg = issuesConfig(input.featureRepo)
+  if (input.source === 'task' && !cfg.linkFromTask) return refuse('설정 issues.link_from_task 가 꺼져 있다')
   const m = machine()
   if (!m.ok) return refuse(m.reason)
   const slug = repoIdentity(input.featureRepo)
@@ -581,7 +627,8 @@ function attachLocked(repo: string, input: AttachInput): Outcome {
   const target = issueRef(input.ref, slug)
   if (!target) return refuse(`이슈 번호나 주소를 읽지 못했다: ${input.ref}`)
   if (target.repo.toLowerCase() !== slug.toLowerCase()) return refuse(`이슈 저장소(${target.repo})가 기능 폴더 저장소(${slug})와 다르다`)
-  const allowed = repoAllowed(ghRepoFacts(input.featureRepo, slug), m.owner)
+  const facts = ghRepoFacts(input.featureRepo, slug)
+  const allowed = input.source === 'task' ? taskRepoAllowed(facts, m.owner) : repoAllowed(facts, m.owner)
   if (!allowed.ok) return refuse(allowed.reason)
   if (ctx.board && input.item) {
     const item = boardItem(repo, input.item)
@@ -591,14 +638,77 @@ function attachLocked(repo: string, input: AttachInput): Outcome {
   const state = issueState(input.featureRepo, slug, target.number)
   if (!state.ok) return refuse(state.reason)
   if (state.state !== 'open') return refuse(`이슈 ${target.url} 가 닫혀 있다`)
+  if (input.source === 'task') {
+    try {
+      const issue = parseIssueUrl(target.url)!
+      if (!permissionReader({ cwd: input.featureRepo, issue })(currentLogin(input.featureRepo))) return refuse('이슈를 쓸 권한이 없다')
+    } catch (e) {
+      return refuse(`이슈를 쓸 권한을 확인하지 못했다: ${(e as Error).message}`)
+    }
+  }
   const old = takeRecord(data, key, { item: input.item, featureRepo: input.featureRepo, folder: input.folder ?? '' })
-  if (old?.issue && old.issue !== target.url && old.state !== 'skipped') return refuse(`이미 다른 이슈(${old.issue})를 기록한 항목이다`)
-  const rec: IssueRecord = old ? { ...old, issue: target.url, token: null, reason: null } : { ...freshRecord(input.item, input.folder ? { repo: repoKey(input.featureRepo), folder: input.folder } : null), issue: target.url }
+  const overridesPendingTask = !input.source && old?.source === 'task' && !old.linkedAt
+  if (old?.issue && issueKey(old.issue) !== issueKey(target.url) && old.state !== 'skipped' && !overridesPendingTask) return refuse(`이미 다른 이슈(${old.issue})를 기록한 항목이다`)
+  const rec = old ?? freshRecord(input.item, input.folder ? { repo: repoKey(input.featureRepo), folder: input.folder } : null)
+  rec.issue = target.url
+  rec.token = null
+  rec.repo = repoKey(input.featureRepo)
+  rec.source = rec.linkedAt ? rec.source ?? 'explicit' : input.source ?? 'explicit'
+  if (rec.source === 'explicit') delete rec.taskRef
   rec.state = 'prepared'
   save(repo, data, key, rec)
-  const result = finish(ctx, rec, m, issuesConfig(input.featureRepo), true)
+  const result = finish(ctx, rec, m, cfg, input.source !== 'task')
   if (result.ok) result.lines.unshift(`ISSUE-ATTACHED ${label} ${target.url}`)
   return result
+}
+
+// null 은 업무 참조가 없어서 기존 생성 경로를 계속 쓸 수 있다는 뜻이다.
+function attachFromTask(repo: string, input: Omit<AttachInput, 'ref'>, refs?: string[]): Outcome | null {
+  const data = readIssues(repo)
+  const key = input.key ?? input.item!
+  const old = data.items[key]
+  const board = input.item ? readBoardItems(repo) : null
+  const item = board?.ok ? board.items.find((row) => row.id === input.item) : undefined
+  if (item?.issue || (old?.issue && old.state === 'linked')) return null
+  const taskRef = refs ?? old?.taskRef ?? []
+  const featureRepo = item ? featureRepoOf(repo, item) : input.featureRepo
+  const cfg = issuesConfig(featureRepo)
+  if (!cfg.linkFromTask) {
+    // 꺼진 동안에는 이미 남긴 업무 연결 준비도 생성으로 바꾸지 않는다.
+    return old?.source === 'task' || old?.taskRef ? { ok: false, lines: [], issue: null } : null
+  }
+  if (!taskIssueRef(item?.task, taskRef, '')) {
+    if (old?.taskRef) {
+      delete old.taskRef
+      save(repo, data, key, old)
+    }
+    return old?.source === 'task' && old.issue ? { ok: false, lines: [], issue: null } : null
+  }
+  const slug = repoIdentity(featureRepo)
+  const candidate = taskIssueRef(item?.task, taskRef, slug ?? '')!
+  const rec = old ?? freshRecord(input.item, input.folder ? { repo: repoKey(featureRepo), folder: input.folder } : null)
+  rec.repo = repoKey(featureRepo)
+  rec.taskRef = taskRef
+  const previous = rec.reason?.text
+  save(repo, data, key, rec)
+  const reason = board && !board.ok ? '보드 업무 칸을 확인하지 못했다' : slug ? candidate.reason : 'origin 이 GitHub 저장소가 아니다'
+  if (!reason && candidate.target) {
+    const outcome = attachLocked(repo, { ...input, featureRepo, key, ref: candidate.target.url, source: 'task' })
+    if (outcome.ok) return outcome
+    const line = outcome.lines[0]?.replace(/^ISSUE-(?:ATTACH-REFUSED|SKIP|ERROR) .*?: /, '')
+    if (!line) return { ok: false, lines: [], issue: null }
+    return taskHold(line)
+  }
+  return taskHold(reason ?? '업무의 이슈 번호나 주소를 읽지 못했다')
+
+  function taskHold(reason: string): Outcome {
+    const fresh = readIssues(repo)
+    const record = fresh.items[key]
+    record.reason = { text: reason, reason, kind: 'temporary' }
+    if (!record.issue) record.state = 'skipped'
+    save(repo, fresh, key, record)
+    return { ok: false, lines: previous === reason ? [] : [skipLine(input.item ?? key, reason)], issue: null }
+  }
 }
 
 // ---- 띄우기 ----
@@ -606,21 +716,17 @@ function attachLocked(repo: string, input: AttachInput): Outcome {
 // item 은 준비가 정한 보드 항목 id 다(지시서의 id 나 같은 기능 폴더로 찾은 항목). 띄우기가 시작 전 맡음 검사에 쓴다
 export type Prepared = { ok: boolean; lines: string[]; issue: string | null; key: string | null; item?: string | null }
 
-export type LaunchInput = { item: string | null; featureRepo: string; folder: string | null; ref: string | null }
+export type LaunchInput = { item: string | null; featureRepo: string; folder: string | null; ref: string | null; taskRef?: string[]; specFile?: string }
 
 // 띄우는 지시서에서 이슈 준비의 입력을 읽는다. 기능 폴더는 확인한 스펙으로 시작하는 루프(`루프를 쓴다(스펙: <경로>)`)일 때만 있다
-export function launchIssueInput(repo: string, text: string): LaunchInput {
+export function launchIssueInput(repo: string, text: string, specFile?: string): LaunchInput {
   const featureRepo = mainCheckout(repo)
-  return { item: boardIdOf(text)?.id ?? null, featureRepo, folder: featureFolderOf(text, featureRepo), ref: specIssueLine(text) }
+  const taskRef = specTaskRefs(text)
+  return { item: boardIdOf(text)?.id ?? null, featureRepo, folder: featureFolderOf(text, featureRepo), ref: specIssueLine(text), ...(taskRef.length ? { taskRef, specFile } : {}) }
 }
 
 // worker 시작 전. 지시서 머리의 이슈 줄이 있으면 붙이고, 없으면 만든다. 보드에는 적지 않는다(설계 "띄우기의 순서")
 export async function prepareIssue(repo: string, input: LaunchInput): Promise<Prepared> {
-  // 기능 폴더도 이슈 줄도 없는 후속 지시서라도 항목에 이미 이슈가 있으면 worker 안내에 쓴다
-  if (!input.folder && !input.ref) {
-    const linked = input.item ? boardItem(repo, input.item)?.issue : undefined
-    return { ok: true, lines: [], issue: typeof linked === 'string' && linked ? linked : null, key: null, item: input.item }
-  }
   // 지시서가 항목 id 를 정하지 않았으면 같은 기능 폴더의 열린 항목을 찾는다. 설정을 켜기 전부터 있던 항목을 새 항목으로 보지 않게 한다
   if (!input.item && input.folder) {
     const read = readBoardItems(repo)
@@ -630,10 +736,12 @@ export async function prepareIssue(repo: string, input: LaunchInput): Promise<Pr
     const found = read.ok ? read.items.find((row) => !issueCreationBlockedByStatus(row.status) && row.feature === folder && repoKey(featureRepoOf(repo, row)) === key) : undefined
     if (found && typeof found.id === 'string') input = { ...input, item: found.id }
   }
-  // 항목 id 도 기능 폴더도 없으면 지시서의 이슈 줄로 임시 열쇠를 만들고, 보드 항목이 생기면 linkPreparedIssue 가 옮긴다
-  const key = input.item ?? (input.folder ? featureKey(input.featureRepo, input.folder) : `issue:${repoKey(input.featureRepo)}#${input.ref}`)
+  const key = input.item ?? (input.taskRef?.length && input.specFile
+    ? JSON.stringify(['spec', repoKey(input.featureRepo), realPath(input.specFile)])
+    : input.folder ? featureKey(input.featureRepo, input.folder) : `issue:${repoKey(input.featureRepo)}#${input.ref}`)
   if (input.item) {
     const item = boardItem(repo, input.item)
+    if (item) input = { ...input, featureRepo: featureRepoOf(repo, item) }
     if (typeof item?.issue === 'string' && item.issue) {
       // 지시서가 다른 이슈를 적었으면 기존 연결을 바꾸지 않고 시작을 거절한다
       const slug = input.ref ? repoIdentity(input.featureRepo) : null
@@ -648,6 +756,13 @@ export async function prepareIssue(repo: string, input: LaunchInput): Promise<Pr
     const done = await attachIssue(repo, { item: input.item, featureRepo: input.featureRepo, ref: input.ref, board: false, key, folder: input.folder ?? undefined })
     return { ...done, key, item: input.item }
   }
+  const task = await withIssueLock(repo, () => attachFromTask(repo, {
+    item: input.item, featureRepo: input.featureRepo, board: false, key, folder: input.folder ?? undefined,
+  }, input.taskRef))
+  if (task) return { ...task, ok: true, key, item: input.item }
+  const known = readIssues(repo).items[key]
+  if (known?.issue && known.state === 'linked') return { ok: true, lines: [], issue: known.issue, key: null, item: input.item }
+  if (!input.folder) return { ok: true, lines: [], issue: null, key: null, item: input.item }
   const done = await ensureIssue(repo, { item: input.item, featureRepo: input.featureRepo, folder: input.folder!, board: false, key })
   // 자동 만들기의 실패와 건너뜀은 띄우기를 막지 않는다. 맡음 거절만 막는다
   const refused = done.lines.some((line) => line.startsWith('CLAIM-REFUSED '))
@@ -660,13 +775,18 @@ export async function linkPreparedIssue(repo: string, item: string, key: string 
   return withIssueLock(repo, () => {
     const data = readIssues(repo)
     const rec = data.items[key]
-    if (!rec?.issue || rec.state !== 'prepared') return []
+    if (!rec || (rec.state !== 'prepared' && !rec.taskRef)) return []
     if (key !== item) {
-      if (data.items[item]?.issue && data.items[item].issue !== rec.issue) return [`ISSUE-ERROR ${item}: 이미 다른 이슈를 기록한 항목이라 ${rec.issue} 를 연결하지 않았다`]
+      if (data.items[item]?.issue && issueKey(data.items[item].issue) !== issueKey(rec.issue)) return [`ISSUE-ERROR ${item}: 이미 다른 이슈를 기록한 항목이라 ${rec.issue} 를 연결하지 않았다`]
       delete data.items[key]
     }
     rec.item = item
-    const featureRepo = rec.feature?.repo ?? mainCheckout(repo)
+    const featureRepo = rec.repo ?? rec.feature?.repo ?? mainCheckout(repo)
+    if (rec.taskRef || rec.source === 'task') {
+      save(repo, data, item, rec)
+      return attachFromTask(repo, { item, featureRepo, folder: rec.feature?.folder })?.lines ?? []
+    }
+    if (!rec.issue) return []
     const m = machine()
     const ctx: Ctx = { repo, data, key: item, label: item, featureRepo, board: true, lines: [] }
     if (!m.ok) {
@@ -679,80 +799,69 @@ export async function linkPreparedIssue(repo: string, item: string, key: string 
 
 // ---- 상주 루프 ----
 
-function handedOff(repo: string, item: string, issue: string): boolean {
-  try {
-    return readRecords(repo).some((r) => r.role === 'send' && r.state !== 'preparing' && (r.item === item || r.issue === issue))
-  } catch {
-    return false
-  }
+function featureRepoOfRecord(repo: string, rec: IssueRecord, item?: Record<string, unknown>): string {
+  return rec.repo ?? rec.feature?.repo ?? (item ? featureRepoOf(repo, item) : mainCheckout(repo))
 }
 
-// 다른 맥이 맡았거나 넘기는 중이면 그 표시 글. 이 맥이거나 맡은 쪽이 없으면 null
-function holdOf(featureRepo: string, url: string, self: SelfMac): string | null {
-  const issue = parseIssueUrl(url)!
-  const login = currentLogin(featureRepo)
-  const { state } = readClaims({ cwd: featureRepo, issue })
-  if (state.pending) return claimText(state)
-  if (state.holder && !sameSide(state.holder, { login, mac: self.id })) return claimText(state)
-  return null
-}
-
-function closeIssue(featureRepo: string, url: string, reason: 'completed' | 'not planned', comment: string | null, commented: () => void): { ok: true; already: boolean } | { ok: false; reason: string } {
-  const issue = parseIssueUrl(url)!
-  const state = issueState(featureRepo, issue.repo, issue.number)
-  if (!state.ok) return state
-  if (state.state === 'closed') return { ok: true, already: true }
-  if (comment) {
-    const posted = gh(['api', `repos/${issue.repo}/issues/${issue.number}/comments`, '-f', `body=${comment}`, '--jq', '.id'], { cwd: featureRepo, cache: false, timeoutMs: NO_LIMIT_MS })
-    if (posted.code !== 0) return { ok: false, reason: `댓글을 달지 못했다: ${firstLine(posted.stderr || posted.stdout)}` }
-    commented()
-  }
-  const done = gh(['issue', 'close', url, '--reason', reason], { cwd: featureRepo, cache: false, timeoutMs: NO_LIMIT_MS })
-  return done.code === 0 ? { ok: true, already: false } : { ok: false, reason: `이슈를 닫지 못했다: ${firstLine(done.stderr || done.stdout)}` }
-}
-
-// 틱마다 한 번. 새 기능 항목에 이슈를 만들고, prepared 기록을 연결하고, 보드와 기록을 비교해 닫는다. 알림 줄을 돌려준다.
-// 설정이 켜진 저장소도, 기록도, 이슈 칸이 있는 항목도 없으면 GitHub 를 부르지 않는다
+// 연결을 모두 확인한 뒤에 닫기를 판단한다. 먼저 끝난 항목이 같은 이슈의 새 연결을 앞지르지 않는다.
 export async function syncIssues(repo: string): Promise<string[]> {
-  const lines: string[] = []
   const board = readBoardItems(repo, false)
-  const items = board.ok ? board.items : []
-  // 1. 만들기
-  for (const item of items) {
-    if (typeof item.id !== 'string' || (item.issue !== undefined && item.issue !== '') || issueCreationBlockedByStatus(item.status)) continue
-    if (typeof item.feature !== 'string' || !item.feature) continue
+  if (!board.ok) return []
+  const lines: string[] = []
+  for (const [key, rec] of Object.entries(readIssues(repo).items)) {
+    if (!rec.issue || (rec.state !== 'prepared' && rec.state !== 'creating')) continue
+    lines.push(...await withIssueLock(repo, () => syncPrepared(repo, key)))
+  }
+  for (const item of board.items) {
+    if (typeof item.id !== 'string') continue
+    const id = item.id
     const featureRepo = featureRepoOf(repo, item)
-    if (!issuesConfig(featureRepo).enabled) continue
-    const done = await ensureIssue(repo, { item: item.id, featureRepo, folder: item.feature })
-    lines.push(...done.lines)
+    const folder = typeof item.feature === 'string' ? item.feature : undefined
+    if (item.issue) {
+      lines.push(...await withIssueLock(repo, () => {
+        const fresh = boardItem(repo, id)
+        if (!fresh?.issue) return []
+        try {
+          const fromTask = readRecords(repo).some((record) => record.role === 'receive' && record.issueSource === 'task' &&
+            record.item === id && issueKey(record.issue) === issueKey(fresh.issue))
+          return adoptLinkedIssue(repo, fresh, fromTask ? 'task' : undefined)
+        } catch {
+          return [`ISSUE-ERROR ${id}: 이슈 연결 기록이나 인계 기록을 확인하지 못했다`]
+        }
+      }))
+      continue
+    }
+    const linked = await withIssueLock(repo, () => attachFromTask(repo, { item: id, featureRepo, folder }))
+    if (linked) lines.push(...linked.lines)
+    else if (folder && !issueCreationBlockedByStatus(item.status) && issuesConfig(featureRepo).enabled) {
+      lines.push(...(await ensureIssue(repo, { item: id, featureRepo, folder })).lines)
+    }
   }
-  // 2. 보드에만 있는 이슈 칸의 기록 더하기
-  const known = readIssues(repo)
-  for (const item of items) {
-    // 기록이 있어도 이슈가 없는 기록(건너뜀)이면 보드에 사람이 적은 이슈를 가져온다
-    if (typeof item.id !== 'string' || typeof item.issue !== 'string' || !item.issue || known.items[item.id]?.issue) continue
-    lines.push(...await adopt(repo, item))
-  }
-  // 3. prepared 연결과 닫기
-  const keys = Object.keys(readIssues(repo).items)
-  for (const key of keys) lines.push(...await syncOne(repo, key, board))
+
+  const observed = await withIssueLock(repo, () => observeItems(repo))
+  lines.push(...observed.lines)
+  for (const key of observed.keys) lines.push(...await withIssueLock(repo, () => closeSharedIssue(repo, key)))
   return lines
 }
 
-async function adopt(repo: string, item: Record<string, unknown>): Promise<string[]> {
-  return withIssueLock(repo, () => adoptLinkedIssue(repo, item))
-}
-
-// 보드 항목에 적힌 이슈를 이슈 기록에 연결 상태(linked)로 더한다. 이미 이슈가 있는 기록이면 아무것도 하지 않는다.
-// 이슈 잠금(withIssueLock, 인계 잠금과 같은 파일) 안에서 부른다. 받은 인계의 --sync(board/board-handoff.ts)도 맡은 뒤 부른다
-export function adoptLinkedIssue(repo: string, item: Record<string, unknown>): string[] {
+// 이슈 잠금 안에서 부른다. 인계에서 건너온 업무 참조는 보드에 이미 있더라도 그 출처를 보존한다.
+export function adoptLinkedIssue(repo: string, item: Record<string, unknown>, source?: 'task'): string[] {
   const id = String(item.id)
   const url = String(item.issue)
   const featureRepo = featureRepoOf(repo, item)
   const data = readIssues(repo)
-  if (data.items[id]?.issue) return []
+  const old = data.items[id]
+  if (old?.issue) {
+    if (source === 'task' && old.source !== 'task' && issueKey(old.issue) === issueKey(url)) {
+      old.source = 'task'
+      save(repo, data, id, old)
+    }
+    return []
+  }
   const rec = freshRecord(id, typeof item.feature === 'string' ? { repo: repoKey(featureRepo), folder: item.feature } : null)
   rec.issue = url
+  rec.repo = repoKey(featureRepo)
+  rec.source = source ?? 'explicit'
   const slug = repoIdentity(featureRepo)
   const target = parseIssueUrl(url)
   const m = machine()
@@ -778,101 +887,233 @@ export function adoptLinkedIssue(repo: string, item: Record<string, unknown>): s
   return []
 }
 
-async function syncOne(repo: string, key: string, board: BoardRead): Promise<string[]> {
-  return withIssueLock(repo, () => {
-    const data = readIssues(repo)
-    const rec = data.items[key]
-    if (!rec?.issue) return []
-    const featureRepo = rec.feature?.repo ?? mainCheckout(repo)
-    const label = rec.item ?? key
-    // prepared: 보드 항목이 생겼으면 연결하고, 24시간이 지나도 없으면 한 번 알린다
-    if (rec.state === 'prepared' || rec.state === 'creating') {
-      if (!board.ok) return []
-      const item = rec.item ? board.items.find((row) => row.id === rec.item) : findFeatureItem(repo, board.items, rec)
-      if (item) {
-        const id = String(item.id)
-        if (key !== id) {
-          if (data.items[id]) return []
-          delete data.items[key]
-        }
-        rec.item = id
-        const m = machine()
-        if (!m.ok) return []
-        const ctx: Ctx = { repo, data, key: id, label: id, featureRepo, board: true, lines: [] }
-        return finish(ctx, rec, m, issuesConfig(featureRepo), false).lines
-      }
-      if (!rec.orphanNotified && Date.now() - Date.parse(rec.createdAt) > ORPHAN_MS) {
-        rec.orphanNotified = true
-        save(repo, data, key, rec)
-        return [`ISSUE-ORPHAN ${rec.issue}: 연결할 보드 항목이 없다. 다시 띄우거나 orch board issue <항목> --attach 로 붙인다`]
-      }
-      return []
+function syncPrepared(repo: string, key: string): string[] {
+  const data = readIssues(repo)
+  const rec = data.items[key]
+  if (!rec?.issue || (rec.state !== 'prepared' && rec.state !== 'creating')) return []
+  const board = readBoardItems(repo, false)
+  if (!board.ok) return []
+  const item = rec.item ? board.items.find((row) => row.id === rec.item) : key.startsWith('["spec",') ? undefined : findFeatureItem(repo, board.items, rec)
+  if (item) {
+    // 업무 연결은 아래 보드 순회에서 지시서 후보와 현재 업무를 다시 비교한다.
+    const id = String(item.id)
+    if (key !== id) {
+      if (data.items[id]) return []
+      delete data.items[key]
     }
-    if (rec.state !== 'linked' && rec.state !== 'handed-off') return []
-    const item = board.ok && rec.item ? board.items.find((row) => row.id === rec.item) ?? null : null
-    const decision = closeDecision({
-      boardOk: board.ok, item, missing: rec.missing, lastStatus: rec.lastStatus, mergedPrs: rec.mergedPrs, finalPr: rec.finalPr,
-      handedOff: !item && rec.item ? handedOff(repo, rec.item, rec.issue) : false,
-    })
-    switch (decision.action) {
-      case 'none':
-        return []
-      case 'update': {
-        // 요청 기록 쓰기가 앞서 실패했으면 틱마다 다시 한다. 같은 실패는 한 번만 알린다
-        if (rec.request === null && rec.item) {
-          const ctx: Ctx = { repo, data, key, label, featureRepo, board: true, lines: [] }
-          linkRequest(ctx, rec)
-          if (rec.request !== null) save(repo, data, key, rec)
-          else if (ctx.lines.length > 0) return reasonOnce(repo, data, key, rec, ctx.lines[0])
-        }
-        const changed = rec.lastStatus !== decision.lastStatus || rec.mergedPrs !== decision.mergedPrs || rec.finalPr !== decision.finalPr || rec.missing !== 0 || rec.state !== 'linked'
-        if (!changed) return []
-        Object.assign(rec, { lastStatus: decision.lastStatus, mergedPrs: decision.mergedPrs, finalPr: decision.finalPr, missing: 0, state: 'linked' })
-        save(repo, data, key, rec)
-        return []
-      }
-      case 'wait':
-        rec.missing = decision.missing
-        save(repo, data, key, rec)
-        return []
-      case 'handed-off':
-        if (rec.state !== 'handed-off') {
-          rec.state = 'handed-off'
-          save(repo, data, key, rec)
-        }
-        return []
-      default: {
-        if (rec.state === 'handed-off' && !item) return []
-        const m = machine()
-        if (!m.ok) return []
-        let hold: string | null
-        try {
-          hold = holdOf(featureRepo, rec.issue, m.self)
-        } catch (e) {
-          return reasonOnce(repo, data, key, rec, `ISSUE-ERROR ${label}: 맡음을 확인하지 못해 닫지 않았다: ${(e as Error).message}`)
-        }
-        if (hold) return reasonOnce(repo, data, key, rec, `ISSUE-CLOSE-HOLD ${label}: ${hold}`)
-        const completed = decision.action === 'close-completed'
-        const closed = closeIssue(featureRepo, rec.issue, completed ? 'completed' : 'not planned', completed && !rec.closeCommented ? mergedComment(decision.prs) : null, () => {
-          rec.closeCommented = true
-          save(repo, data, key, rec)
-        })
-        if (!closed.ok) return reasonOnce(repo, data, key, rec, `ISSUE-ERROR ${label}: ${closed.reason}`)
-        rec.state = 'closed'
-        rec.reason = null
-        save(repo, data, key, rec)
-        if (closed.already) return []
-        return [`ISSUE-CLOSED ${label} ${rec.issue} ${completed ? 'completed' : 'not-planned'}`]
-      }
+    rec.item = id
+    const featureRepo = featureRepoOfRecord(repo, rec, item)
+    if (rec.source === 'task') {
+      save(repo, data, id, rec)
+      return item.issue && issueKey(item.issue) === issueKey(rec.issue)
+        ? attachLocked(repo, { item: id, featureRepo, ref: rec.issue, source: 'task' }).lines : []
     }
-  })
+    const m = machine()
+    if (!m.ok) return []
+    const ctx: Ctx = { repo, data, key: id, label: id, featureRepo, board: true, lines: [] }
+    return finish(ctx, rec, m, issuesConfig(featureRepo), false).lines
+  }
+  if (!rec.orphanNotified && Date.now() - Date.parse(rec.createdAt) > ORPHAN_MS) {
+    rec.orphanNotified = true
+    save(repo, data, key, rec)
+    return [`ISSUE-ORPHAN ${rec.issue}: 연결할 보드 항목이 없다. 다시 띄우거나 orch board issue <항목> --attach 로 붙인다`]
+  }
+  return []
 }
 
-function reasonOnce(repo: string, data: IssuesData, key: string, rec: IssueRecord, line: string): string[] {
-  if (rec.reason?.text === line) return []
-  rec.reason = { text: line, reason: line, kind: 'temporary' }
-  save(repo, data, key, rec)
-  return [line]
+function recordsOf(board: Record<string, unknown>[]): Map<unknown, Record<string, unknown>> {
+  return new Map(board.map((row) => [row.id, row]))
+}
+
+function closeBoardSnapshot(items: Record<string, unknown>[]): string {
+  return JSON.stringify(items.map((item) => [
+    item.id, item.issue, item.task, item.status, item['feature-repo'], item['merged-pr'], item['feature-final-pr'],
+  ]))
+}
+
+function field(value: unknown): string | null {
+  return value === undefined || value === null || value === '' ? null : String(value)
+}
+
+function observeItems(repo: string): { keys: string[]; lines: string[] } {
+  const board = readBoardItems(repo, false)
+  if (!board.ok) return { keys: [], lines: [] }
+  let handoffs: ReturnType<typeof readRecords>
+  try {
+    handoffs = readRecords(repo)
+  } catch {
+    return { keys: [], lines: [] }
+  }
+  const items = recordsOf(board.items)
+  const data = readIssues(repo)
+  const keys = new Set<string>()
+  const lines: string[] = []
+  for (const [key, rec] of Object.entries(data.items)) {
+    const issue = issueKey(rec.issue)
+    if (!issue || (rec.state !== 'linked' && rec.state !== 'handed-off')) continue
+    if (!data.closures[issue]?.closed) keys.add(issue)
+    const item = items.get(rec.item)
+    if (item && issueKey(item.issue) === issue) {
+      const featureRepo = featureRepoOfRecord(repo, rec, item)
+      if (!rec.repo && repoIdentity(featureRepo)?.toLowerCase() === parseIssueUrl(rec.issue)?.repo.toLowerCase()) rec.repo = repoKey(featureRepo)
+      Object.assign(rec, { lastStatus: field(item.status), mergedPrs: field(item['merged-pr']), finalPr: field(item['feature-final-pr']), missing: 0, state: 'linked' })
+      if (rec.request === null && rec.item) {
+        const ctx: Ctx = { repo, data, key, label: rec.item, featureRepo, board: true, lines: [] }
+        linkRequest(ctx, rec)
+        if (ctx.lines.length && rec.reason?.text !== ctx.lines[0]) {
+          rec.reason = { text: ctx.lines[0], reason: ctx.lines[0], kind: 'temporary' }
+          lines.push(...ctx.lines)
+        }
+      }
+    } else if (!item) {
+      if (handoffs.some((r) => r.role === 'send' && r.state !== 'preparing' && r.item === rec.item && issueKey(r.issue) === issue)) {
+        rec.state = 'handed-off'
+      } else {
+        rec.missing = Math.min(rec.missing + 1, 2)
+      }
+    }
+  }
+  if (Object.values(data.items).some((rec) => rec.state === 'linked' || rec.state === 'handed-off')) writeIssues(repo, data)
+  return { keys: [...keys], lines }
+}
+
+function closeSharedIssue(repo: string, key: string): string[] {
+  const data = readIssues(repo)
+  const closure = data.closures[key] ??= {}
+  if (closure.closed) return []
+  const board = readBoardItems(repo, false)
+  if (!board.ok) return []
+  const items = recordsOf(board.items)
+  const records = Object.values(data.items).filter((rec) => issueKey(rec.issue) === key)
+  if (records.some((rec) => rec.state !== 'linked')) return []
+  // 보드에만 남은 연결과, 아직 붙이지 못했지만 대상을 알 수 있는 업무 참조도 함께 기다린다.
+  for (const row of board.items) {
+    const rec = typeof row.id === 'string' ? data.items[row.id] : undefined
+    if (row.issue) {
+      if (issueKey(row.issue) === key && (!rec || issueKey(rec.issue) !== key)) return []
+      continue
+    }
+    const featureRepo = featureRepoOf(repo, row)
+    if (taskIssueRef(row.task, rec?.taskRef ?? [], '') && issuesConfig(featureRepo).linkFromTask) {
+      const slug = repoIdentity(featureRepo) ?? ''
+      if (taskIssueRef(row.task, rec?.taskRef ?? [], slug)?.candidates.some((candidate) => issueKey(candidate.url) === key)) return []
+    }
+  }
+  for (const rec of Object.values(data.items)) {
+    if (!rec.item && rec.taskRef && rec.repo && issuesConfig(rec.repo).linkFromTask) {
+      const slug = repoIdentity(rec.repo)
+      if (slug && taskIssueRef(null, rec.taskRef, slug)?.candidates.some((candidate) => issueKey(candidate.url) === key)) return []
+    }
+  }
+  const decision = sharedCloseDecision(records.map((rec) => {
+    const item = items.get(rec.item) ?? null
+    if ((item && issueKey(item.issue) !== key) || (!item && rec.missing < 2)) return { action: 'none' }
+    return closeDecision({
+      boardOk: true, item, missing: rec.missing, lastStatus: rec.lastStatus, mergedPrs: rec.mergedPrs, finalPr: rec.finalPr, handedOff: false,
+    })
+  }))
+  if (!decision) return []
+  const label = records[0].item ?? key
+  const url = records[0].issue!
+  const issue = parseIssueUrl(url)!
+  const featureRepo = featureRepoOfRecord(repo, records[0], items.get(records[0].item))
+  const hold = (reason: string, kind = 'ISSUE-CLOSE-HOLD'): string[] => {
+    const line = `${kind} ${label}: ${reason}`
+    if (closure.hold === line) return []
+    closure.hold = line
+    writeIssues(repo, data)
+    return [line]
+  }
+  const m = machine()
+  if (!m.ok) return hold(m.reason)
+  const taskRepos = new Set<string>()
+  for (const rec of records) {
+    const item = items.get(rec.item)
+    const rowRepo = featureRepoOfRecord(repo, rec, item)
+    if (repoIdentity(rowRepo)?.toLowerCase() !== issue.repo.toLowerCase() ||
+        (item && repoKey(featureRepoOf(repo, item)) !== repoKey(rowRepo))) return hold('이슈에 연결한 항목의 저장소를 확인하지 못했다')
+    if (rec.source === 'task') taskRepos.add(rowRepo)
+  }
+  const taskLinkDisabled = () => [...taskRepos].some((repo) => !issuesConfig(repo).linkFromTask)
+  const disabledReason = '설정 issues.link_from_task 가 꺼져 있다'
+  if (taskLinkDisabled()) return hold(disabledReason)
+  const facts = ghRepoFacts(featureRepo, issue.repo)
+  const allowed = taskRepos.size ? taskRepoAllowed(facts, m.owner) : repoAllowed(facts, m.owner)
+  if (!allowed.ok) return hold(allowed.reason)
+  const state = issueState(featureRepo, issue.repo, issue.number)
+  if (!state.ok) return hold(state.reason, 'ISSUE-ERROR')
+  if (state.state === 'closed') {
+    closure.closed = true
+    delete closure.hold
+    writeIssues(repo, data)
+    return []
+  }
+
+  const cwd = featureRepo
+  const context = { cwd, issue }
+  const apiOptions = { cwd, cache: false, timeoutMs: NO_LIMIT_MS }
+  const snapshot = closeBoardSnapshot(board.items)
+  const boardUnchanged = () => {
+    const fresh = readBoardItems(repo, false)
+    return fresh.ok && closeBoardSnapshot(fresh.items) === snapshot
+  }
+  try {
+    const login = currentLogin(cwd)
+    if (!permissionReader(context)(login)) return hold('이슈를 쓸 권한이 없다')
+    const { state: ownership, comments } = readClaims(context)
+    if (ownership.pending || (ownership.holder && !sameSide(ownership.holder, { login, mac: m.self.id }))) return hold(claimText(ownership))
+    if (taskLinkDisabled()) return hold(disabledReason)
+    const previous = closure.comment
+    if (decision.reason === 'completed') {
+      const body = mergedComment(decision.prs)
+      const path = `repos/${issue.repo}/issues/${issue.number}/comments`
+      const marker = previous ?? { token: randomUUID(), login }
+      const stamp = `<!-- orch-issue-close ${marker.token} -->`
+      const desired = `${body}\n\n${stamp}`
+      if (marker.login.toLowerCase() !== login.toLowerCase()) return hold('완료 댓글을 쓴 계정과 지금 계정이 다르다')
+      const authored = comments.filter((comment) => comment.login.toLowerCase() === login.toLowerCase())
+      const found = authored.filter((comment) => closure.legacyComment
+        ? comment.body === body || closure.legacyBodies?.includes(comment.body)
+        : comment.body.split('\n').at(-1) === stamp)
+      if ((previous || closure.legacyComment) && found.length !== 1) return hold('기존 완료 댓글을 한 건으로 확인하지 못했다')
+      if (!boardUnchanged()) return []
+      if (found.length === 1) {
+        marker.id = found[0].id
+        if (found[0].body !== desired) {
+          const updated = gh(['api', '-X', 'PATCH', `repos/${issue.repo}/issues/comments/${marker.id}`, '-f', `body=${desired}`], apiOptions)
+          if (updated.code !== 0) return hold('완료 댓글을 고치지 못했다', 'ISSUE-ERROR')
+        }
+      } else {
+        closure.comment = marker
+        writeIssues(repo, data)
+        const posted = gh(['api', path, '-f', `body=${desired}`, '--jq', '.id'], apiOptions)
+        const id = Number(posted.stdout.trim())
+        if (posted.code !== 0 || !Number.isSafeInteger(id) || id <= 0) return hold('완료 댓글의 작성 결과를 확인하지 못했다', 'ISSUE-ERROR')
+        marker.id = id
+      }
+      closure.comment = marker
+      delete closure.legacyComment
+      delete closure.legacyBodies
+      writeIssues(repo, data)
+    } else if (previous && !previous.id) {
+      const stamp = `<!-- orch-issue-close ${previous.token} -->`
+      const found = comments.filter((comment) => comment.login.toLowerCase() === previous.login.toLowerCase() && comment.body.split('\n').at(-1) === stamp)
+      if (found.length !== 1) return hold('기존 완료 댓글을 한 건으로 확인하지 못했다')
+      previous.id = found[0].id
+    }
+    if (!boardUnchanged()) return []
+    if (taskLinkDisabled()) return hold(disabledReason)
+    closure.reason = decision.reason
+    writeIssues(repo, data)
+    const done = gh(['issue', 'close', url, '--reason', decision.reason], apiOptions)
+    if (done.code !== 0) return hold(`이슈를 닫지 못했다: ${firstLine(done.stderr || done.stdout)}`, 'ISSUE-ERROR')
+    closure.closed = true
+    delete closure.hold
+    writeIssues(repo, data)
+    return [`ISSUE-CLOSED ${label} ${url} ${decision.reason.replace(' ', '-')}`]
+  } catch (e) {
+    return hold(`이슈를 닫을 수 있는지 확인하지 못했다: ${(e as Error).message}`, 'ISSUE-ERROR')
+  }
 }
 
 function findFeatureItem(repo: string, items: Record<string, unknown>[], rec: IssueRecord): Record<string, unknown> | undefined {
@@ -888,7 +1129,7 @@ export async function noteDeleting(repo: string, item: Record<string, unknown>):
   await withIssueLock(repo, () => {
     const data = readIssues(repo)
     const rec = data.items[id]
-    if (!rec || rec.issue !== item.issue) return
+    if (!rec || issueKey(rec.issue) !== issueKey(item.issue)) return
     rec.lastStatus = typeof item.status === 'string' ? item.status : rec.lastStatus
     rec.mergedPrs = item['merged-pr'] === undefined ? rec.mergedPrs : String(item['merged-pr'])
     rec.finalPr = item['feature-final-pr'] === undefined ? rec.finalPr : String(item['feature-final-pr'])

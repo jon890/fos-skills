@@ -18,9 +18,9 @@ import { claimBody, type Marker } from '../scripts/lib/claims.ts'
 import { POLICY } from './fixtures/multi-mac.ts'
 
 type Comment = { id: number; login: string; body: string }
-type Issue = { title: string; comments: Comment[]; assignees: string[]; body?: string; state?: string; author?: string; created?: string }
-type RepoFacts = { visibility: string; owner: string; default_branch: string }
-type State = { login: string; nextId: number; permissions: Record<string, string>; fail?: string[]; inject?: Array<{ login: string; body: string }>; issues: Record<string, Issue>; calls?: string[]; repos?: Record<string, RepoFacts>; files?: Record<string, string>; projects?: string[]; loseCreate?: boolean }
+type Issue = { title: string; comments: Comment[]; assignees: string[]; body?: string; state?: string; author?: string; created?: string; pull_request?: object }
+type RepoFacts = { visibility: string; owner: string; ownerType?: string; default_branch: string }
+type State = { login: string; nextId: number; permissions: Record<string, string>; fail?: string[]; inject?: Array<{ login: string; body: string }>; issues: Record<string, Issue>; calls?: string[]; repos?: Record<string, RepoFacts>; files?: Record<string, string>; projects?: string[]; loseCreate?: boolean; loseCompletionComment?: boolean }
 
 export function fakeGhState(issues: Record<string, Partial<Issue>>, extra: Partial<State> = {}): State {
   const full: Record<string, Issue> = {}
@@ -90,7 +90,7 @@ function main(argv: string[]): number {
   }
   if (argv[0] === 'issue' && argv[1] === 'close') {
     const m = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(argv[2])
-    const issue = m ? state.issues[`${m[1]}#${m[2]}`] : undefined
+    const issue = m ? state.issues[`${m[1].toLowerCase()}#${m[2]}`] : undefined
     if (!issue) return fail('이슈 없음')
     issue.state = 'closed'
     ;(issue as Issue & { reason?: string }).reason = flag('--reason')
@@ -123,8 +123,8 @@ function main(argv: string[]): number {
   const [route, query = ''] = path.split('?')
   let r = /^repos\/([^/]+\/[^/]+)$/.exec(route)
   if (r) {
-    const facts = state.repos?.[r[1]]
-    return facts ? out(JSON.stringify({ visibility: facts.visibility, owner: { login: facts.owner }, default_branch: facts.default_branch })) : fail('gh: Not Found (HTTP 404)')
+    const facts = state.repos?.[r[1].toLowerCase()]
+    return facts ? out(JSON.stringify({ visibility: facts.visibility, owner: { login: facts.owner, type: facts.ownerType ?? 'User' }, default_branch: facts.default_branch })) : fail('gh: Not Found (HTTP 404)')
   }
   r = /^repos\/([^/]+\/[^/]+)\/contents\/(.+)$/.exec(route)
   if (r) {
@@ -151,9 +151,9 @@ function main(argv: string[]): number {
   }
   m = /^repos\/([^/]+\/[^/]+)\/issues\/(\d+)(\/comments|\/assignees)?$/.exec(path)
   if (!m) return fail(`모르는 경로: ${path}`)
-  const issue = state.issues[`${m[1]}#${m[2]}`]
+  const issue = state.issues[`${m[1].toLowerCase()}#${m[2]}`]
   if (!issue) return fail('이슈 없음')
-  if (!m[3]) return jq === '.title' ? out(issue.title) : out(JSON.stringify({ number: Number(m[2]), title: issue.title, state: issue.state ?? 'open', body: issue.body ?? '' }))
+  if (!m[3]) return jq === '.title' ? out(issue.title) : out(JSON.stringify({ number: Number(m[2]), title: issue.title, state: issue.state ?? 'open', body: issue.body ?? '', pull_request: issue.pull_request }))
   if (m[3] === '/assignees') {
     const who = fields['assignees[]']
     issue.assignees = method === 'DELETE' ? issue.assignees.filter((a) => a !== who) : [...new Set([...issue.assignees, who])]
@@ -165,8 +165,10 @@ function main(argv: string[]): number {
     state.inject = []
     const id = state.nextId++
     issue.comments.push({ id, login, body: fields.body })
+    const lose = state.loseCompletionComment === true && fields.body.includes('<!-- orch-issue-close ')
+    if (lose) state.loseCompletionComment = false
     save()
-    return out(String(id))
+    return lose ? fail('대역 gh: 댓글 작성 응답을 놓쳤다') : out(String(id))
   }
   return out(issue.comments.map((c) => JSON.stringify(c)).join('\n'))
 }

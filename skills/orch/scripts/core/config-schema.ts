@@ -468,6 +468,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
   // 읽는 쪽은 lib/issues.ts 다(docs/features/issue-tracking/design.md 의 "저장소 설정")
   issues: {
     enabled: zodCheck(bool, doc('true 면 이 저장소의 새 기능 항목에 GitHub 이슈를 만든다. 켜는 순간의 기능 항목은 빼고 만든다', value(false))),
+    link_from_task: zodCheck(bool, doc('true 면 업무에 적힌 같은 저장소의 이슈를 연결하고 완료 시 닫는다', value(false))),
     project: zodCheck(z.string().regex(/^[\w.-]+\/[1-9]\d*$/, 'issues.project 는 <owner>/<번호> 꼴이다'), doc('새 이슈를 넣을 GitHub Project. <owner>/<번호>', none('Project 에 넣지 않는다'))),
   },
   // 읽는 쪽은 lib/distribute.ts 다(docs/features/instance-distribution/design.md 의 「분배 설정」). 인스턴스의 상한과 대기 시간은 머신 설정이 둔다

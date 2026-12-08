@@ -137,16 +137,17 @@ export function ghRepoVisibility(cwd: string): Visibility {
 
 // 저장소의 공개 여부, 소유자, 기본 브랜치를 `gh api repos/<slug>` 한 번으로 읽는다. 공유 캐시를 쓴다. 읽지 못하면 visibility 가 unknown 이다.
 // 기능 이슈를 만들 수 있는 저장소인지 정할 때 쓴다(lib/issues.ts)
-export type RepoFacts = { visibility: Visibility; owner: string | null; defaultBranch: string | null }
+export type RepoFacts = { visibility: Visibility; owner: string | null; ownerType: string | null; defaultBranch: string | null }
 export function ghRepoFacts(cwd: string, slug: string): RepoFacts {
-  const got = ghJson<{ visibility?: unknown; private?: unknown; owner?: { login?: unknown }; default_branch?: unknown }>(['api', `repos/${slug}`], { cwd })
-  if (!got.ok || !got.data || typeof got.data !== 'object') return { visibility: 'unknown', owner: null, defaultBranch: null }
+  const got = ghJson<{ visibility?: unknown; private?: unknown; owner?: { login?: unknown; type?: unknown }; default_branch?: unknown }>(['api', `repos/${slug}`], { cwd })
+  if (!got.ok || !got.data || typeof got.data !== 'object') return { visibility: 'unknown', owner: null, ownerType: null, defaultBranch: null }
   const data = got.data
   const word = typeof data.visibility === 'string' ? data.visibility.toUpperCase() : null
   const visibility: Visibility = word ? parseVisibility(word) : typeof data.private === 'boolean' ? (data.private ? 'private' : 'public') : 'unknown'
   return {
     visibility,
     owner: typeof data.owner?.login === 'string' ? data.owner.login : null,
+    ownerType: typeof data.owner?.type === 'string' ? data.owner.type : null,
     defaultBranch: typeof data.default_branch === 'string' && data.default_branch ? data.default_branch : null,
   }
 }
