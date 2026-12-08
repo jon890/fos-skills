@@ -30,7 +30,7 @@
 - 같은 지시서는 몇 번을 띄워도 같은 조합으로 뜬다. 다시 띄우기와 재시도도 지시서의 조합으로 뜬다. 바꾸려면 지시서의 worker 선택을 고친다.
 - **결제와 잠금 경로의 일에는 Grok 을 고르지 않는다.** 다른 저장소의 결제 경로 작은 수정에서 Grok 이 잠금 순서 교착을 놓쳤다(2026-12-07).
   - Grok 을 고른 지시서의 코드 블록 밖 본문에 결제나 잠금 낱말(결제, 환불, 정산, 잠금, 락, 교착, 트랜잭션, payment, refund, lock, mutex, deadlock, transaction)이 있으면 `spec-lint` 가 `Grok` 경고 한 줄을 낸다. 띄우기는 막지 않는다.
-- Grok 은 띄우기 전에 `grok usage --json` 으로 요금제 한도를 읽는다. 읽지 못하면 `USAGE-UNKNOWN grok <이유>` 한 줄을 내고 그대로 띄운다. 한도가 바닥났을 때의 대체 순서는 아래 [사용 한도에 걸렸을 때](#사용-한도에-걸렸을-때)를 따른다.
+- Grok 은 띄우기 전에 요금제 한도를 읽는다. 조회와 대체 순서는 아래 [사용 한도에 걸렸을 때](#사용-한도에-걸렸을-때)를 따른다.
 - 옛 설정 `worker.prefer_provider` 는 없어졌다. 값이 남아 있으면 띄우기를 막지 않고 지우라는 경고 한 줄을 낸다.
 - Opus 의 high 이상에 별도 근거를 요구하지 않고 ultra 도 따로 금지하지 않는다. 행과 다르면 모두 후보 밖 이유 하나로 다룬다.
 - 기본 effort 는 `기본` 이라고 적고 실행 옵션 `--effort` 는 생략한다. 숫자 단계의 effort 와 같은 값으로 취급하지 않는다.
@@ -84,7 +84,7 @@ Grok 과 다른 모델은 서로 대체한다. 행 후보로 바꿀 때 effort �
 - Codex 나 Claude 가 바닥나면 위 표의 같은 등급 대응을 먼저 보고, 그 행에 Grok 후보가 있으면 마지막에 Grok 을 본다.
 - 결제나 잠금 낱말이 있는 지시서도 한도 때문이면 Grok 으로 대체한다. 이때 경고 한 줄을 내고, 대체 사실은 `candidateOverride` 기록에 남는다.
 
-- Claude 는 선택 프로필의 상태 줄 사용량 캐시를, Codex 는 선택 계정의 세션 기록을, Grok 은 `grok usage --json` 의 요금제 한도를 읽는다. Grok 실행 파일은 `GROK_BIN`, PATH 의 `grok`, Orca 가 설치한 `agent-runtimes/grok` 순서로 찾는다. Grok Build 1.0 처럼 이 명령이 요금제 한도를 내지 않으면 미확인이다. 자료의 계정을 확인할 수 없거나 모델에 적용할 값이 없으면 `USAGE-UNKNOWN <제공자> <이유>` 한 줄을 내고 그 후보를 이용한다.
+- Claude 는 선택 프로필의 상태 줄 사용량 캐시를, Codex 는 선택 계정의 세션 기록을 읽는다. Grok 은 `grok usage --json` 을 먼저 시도하고 한도가 없으면 로컬 로그인으로 [결제 API](../../../docs/data-schema.md#grok-요금제-한도)를 조회한다. 실행 파일은 `GROK_BIN`, PATH 의 `grok`, Orca 가 설치한 `agent-runtimes/grok` 순서로 찾는다. 계정을 확인할 수 없거나 모델에 적용할 값이 없으면 `USAGE-UNKNOWN <제공자> <이유>` 한 줄을 내고 그 후보를 이용한다.
 - 바꿔 띄울 때는 `LAUNCH-EFFECTIVE` 와 실행 이력의 `candidateOverride` 에 처음 선택, 실제 실행 설정, 한도 사유를 남긴다. 한도로 바뀐 리뷰 제공자가 구현 제공자와 같으면 리뷰 요약에 `같은 제공자 리뷰(한도)` 를 붙인다.
 - 직접 고른 모델과 새로 띄우는 `--task` 재시도, `orch worker relaunch` 도 확인한다. `--terminal` 이어 쓰기와 `orch worker resume` 은 같은 세션을 이어 쓴다.
 - `routing.usage_boost` 가 설정에 남아 있으면 지우라고 한 줄 안내한다.
