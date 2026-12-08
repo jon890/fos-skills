@@ -1,6 +1,7 @@
 // 맥 사이 인계(board/board-handoff.ts)를 두 임시 저장소, 대역 gh, 가짜 orca CLI 로 끝까지 본다.
 // 두 저장소의 origin 은 git@github.com:jon890/fos-skills.git 이고, 가짜 ssh 가 같은 임시 bare 저장소로 이어 준다.
 
+import { recordLaunch } from '../scripts/lib/launched.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -661,6 +662,16 @@ describe('넘겨받은 기능을 원래 맥으로 되돌린다', () => {
     const request = rawBox(w).messages.at(-1)!.body
     assert.match(request, /^branch: feat\/x-follow$/m)
     assert.match(request, /사용자 결정이 필요해 되돌린다\. 함께 push 한 브랜치: feat\/x\.$/)
+  })
+
+  test('worker 를 띄운 Run 이 지금 Run 과 달라도 띄우기 기록의 Run 에서 찾아 터미널을 닫는다', () => {
+    const w = handedOver()
+    recordLaunch(w.b.repo, { dispatch: 'ctx_1', terminal: null, worktree: w.wtB, run: 'run_old' })
+    writeFileSync(w.box, JSON.stringify({ ...rawBox(w), workers: [{ run: 'run_old', dispatchId: 'ctx_1', dispatchStatus: 'running', agentTerminalHandle: 'term_worker' }] }))
+    const back = giveBack(w, '--run', 'run_new')
+    ok(back)
+    assert.deepEqual(rawBox(w).closed, ['term_worker'], '다른 Run 의 worker 터미널도 닫는다')
+    assert.match(String(back.stdout), /^HANDOFF-SENT issue-7 /m)
   })
 
   test('살아 있는 dispatch 에 닫을 터미널이 아직 없으면 멈춘 것으로 보지 않고 되돌림을 멈춘다', () => {

@@ -60,6 +60,7 @@ import { BOARD_BIN, readBoard } from '../lib/board.ts'
 import { assignee, claimContext, claimIssue, claimText, ClaimError, handOverIssue, issueTitle, parseIssueUrl, readClaims, sameSide, selfMac, type ClaimContext } from '../lib/claims.ts'
 import { senderOf } from '../core/message-fields.ts'
 import { locked } from '../lib/flock.ts'
+import { readLaunch } from '../lib/launched.ts'
 import { git } from '../lib/git.ts'
 import { endByHandoff, recordSend } from '../lib/handoff-ledger.ts'
 import {
@@ -370,7 +371,9 @@ export function returnHandoff(env: Env, itemId: string, question: string | undef
   if (unattended() && readPrivateWords().length === 0) return fail('no-word-list', '')
   if (!sending) prepareHandoff(env, itemId, peer.id, false)
   for (const row of (Array.isArray(item.workers) ? item.workers as Array<Record<string, unknown>> : []).filter((r) => r.status === 'working')) {
-    const stopped = stopWorker({ board: env.board, item: itemId, row: { dispatch: typeof row.dispatch === 'string' ? row.dispatch : null, worktree: String(row.worktree) }, run: runId })
+    const dispatch = typeof row.dispatch === 'string' ? row.dispatch : null
+    // worker-list 는 Run 하나만 낸다. 코디네이터가 다시 떠 Run 이 바뀌었을 수 있어 그 worker 를 띄운 Run 으로 찾는다
+    const stopped = stopWorker({ board: env.board, item: itemId, row: { dispatch, worktree: String(row.worktree) }, run: (dispatch ? readLaunch(env.repo, dispatch)?.run : null) ?? runId })
     if (!stopped.ok) throw new Refused(`${itemId} 의 worker(${String(row.worktree)})를 멈추지 못했다: ${stopped.error}. 준비 표시는 남겼다. 같은 명령으로 다시 한다`)
     say(`HANDOFF-STOPPED ${itemId} ${String(row.worktree)}`)
   }
