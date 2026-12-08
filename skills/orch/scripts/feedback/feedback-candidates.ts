@@ -17,6 +17,7 @@ const USAGE = [
   '        orch feedback set --slug 이름 --status "후보 | 채택 #PR | 기각(이유) | 보류(이유)" [--target "core 스킬 | 이 저장소"] [--repo DIR]',
   '        orch feedback migrate [--apply] [--trash DIR] [--repo DIR]',
   '        orch feedback collect',
+  '          각 후보 줄의 마지막 두 칸은 slug 와 후보 파일의 절대경로다.',
   '        orch feedback notify [--trash DIR]',
   '후보 파일은 add 와 set 으로만 기록하고 고친다. 파일에 직접 글을 덧붙이지 않는다.',
   '--slug 는 영문 소문자, 숫자, 하이픈으로 짓는다. 다른 저장소에서도 생기면 --target 은 "core 스킬", 이 저장소에 한정되면 "이 저장소" 다.',
@@ -64,7 +65,7 @@ function main(): number {
           const rows = collected.rows.filter(row => row.group === group)
           if (!rows.length) continue
           process.stdout.write(`[${group}]\n`)
-          for (const row of rows) process.stdout.write(`${row.repo.name}\t${targetOf(row.candidate)}\t${row.candidate.values.상태}\t${row.candidate.title}${row.version ? `\t${row.version}` : ''}${row.detail ? `\t${row.detail}` : ''}\n`)
+          for (const row of rows) process.stdout.write(`${row.repo.name}\t${targetOf(row.candidate)}\t${row.candidate.values.상태}\t${row.candidate.title}${row.version ? `\t${row.version}` : ''}${row.detail ? `\t${row.detail}` : ''}\t${row.candidate.slug}\t${resolve(row.candidate.file)}\n`)
         }
         for (const error of collected.errors) process.stdout.write(`READ-FAIL ${error}\n`)
       } else {

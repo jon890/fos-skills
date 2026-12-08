@@ -24,6 +24,31 @@ function runAt(cwd: string, ...args: string[]) {
 function run(...args: string[]) { return runAt(repo, ...args) }
 const fields = ['--slug', 'a', '--title', '필수 칸이 빠진 메모를 저장했다', '--target', 'core 스킬', '--skill', 'orch', '--file', 'skills/orch/SKILL.md', '--situation', '후보를 적다가', '--problem', '칸이 빠져 다시 조사했다', '--want', '필수 칸을 검사한다', '--evidence', '로그:12', '--significance', '조사를 줄인다', '--nontrivial', '수기 양식의 반복 문제다', '--structural', '명령이 검사한다']
 
+test('다른 저장소의 후보를 모을 때 기존 칸 뒤에 후보 이름과 절대경로를 붙인다', () => {
+  const other = join(repo, 'other repo')
+  mkdirSync(other)
+  const added = runAt(other, 'add', ...fields)
+  assert.equal(added.status, 0, added.stderr)
+  const duplicate = runAt(other, 'add', ...fields.map((value, index) => index === 1 ? 'duplicate' : value))
+  assert.equal(duplicate.status, 0, duplicate.stderr)
+  const updated = runAt(other, 'set', '--slug', 'duplicate', '--status', '기각(중복: a)')
+  assert.equal(updated.status, 0, updated.stderr)
+
+  const orca = join(repo, 'orca-stub')
+  const repos = [{ path: repo, displayName: 'fos-skills' }, { path: other, displayName: 'sample' }]
+  writeFileSync(orca, `#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({ok:true,result:{repos:${JSON.stringify(repos)}}}))\n`, { mode: 0o755 })
+  const env = { ...process.env, ORCA: orca }
+  delete env.ORCH_DIR
+  const result = spawnSync(process.execPath, [SCRIPT, 'collect'], { cwd: repo, env, encoding: 'utf8' })
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(result.stdout.trimEnd().split('\n').map(line => line.split('\t')), [
+    ['[판정할 core 후보]'],
+    ['sample', 'core 스킬', '후보', fields[3], 'a', join(other, '.orch', 'feedback', 'a.md')],
+    ['[버전 대기]'],
+    ['sample', 'core 스킬', '기각(중복: a)', fields[3], '대표 후보 a의 반영 대기', 'duplicate', join(other, '.orch', 'feedback', 'duplicate.md')],
+  ])
+})
+
 test('필수 옵션은 하나씩 빠지거나 비면 사용법 오류이고 파일을 만들지 않는다', () => {
   for (let i = 0; i < fields.length; i += 2) {
     const args = fields.filter((_, index) => index !== i && index !== i + 1)
