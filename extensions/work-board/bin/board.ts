@@ -1454,6 +1454,8 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
           row['pr-row'] = picked.id
           delete row['pr-row-lost']
           assigned = picked
+          // 줄 번호로 배정하면서 준 worker 의 PR 도 같은 저장에서 그 줄에 건다. 걸지 않으면 머지돼도 줄이 끝나지 않는다
+          if (a.prRow !== undefined && typeof row.pr === 'number') addRowPr(picked, a.repo ?? '', row.pr)
         }
       }
       if (!row['feature-steps'] && a.featureSteps) row['feature-steps'] = a.featureSteps

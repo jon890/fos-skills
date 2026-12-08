@@ -203,6 +203,14 @@ test('PR 나눔 표가 바뀌면 이름이 같은 줄은 워커와 PR 을 가진
   assert.match(JSON.parse(ok(file, ['pr-row', 'a', '--row-id', 'r2', '--progress', '닫을지 확인']).stdout)['pr-row'].text, /화면 #102 · 닫을지 확인/)
 }))
 
+test('단계 없는 후속 worker 를 줄 번호로 배정하면서 준 PR 은 그 줄에 걸린다', () => withBoard((file) => {
+  applyDesign(file)
+  ok(file, ['worker-add', 'a', 'follow', '--worktree', 'f1', '--branch', 'bf', '--dispatch', 'df', '--pr', '101', '--pr-row', '1'])
+  const worker = (item(file, 'a').workers as Record<string, unknown>[]).find((one) => one.worktree === 'f1')!
+  assert.equal(worker['pr-row'], 'r1')
+  assert.deepEqual(rows(file).find((row) => row.id === 'r1')!.prs.map((pr) => pr.number), [101])
+}))
+
 test('표에서 빠진 줄은 --drop 으로 치우고 배정된 worker 의 배정을 풀며, 표에 있는 줄과 머지된 PR 이 걸린 줄은 거절한다', () => withBoard((file) => {
   applyDesign(file)
   impl(file, 'w2', '기능 implementation 2/3', ['--pr-row', '2'])
