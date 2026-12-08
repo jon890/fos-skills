@@ -165,10 +165,11 @@ function pending(): Json[] {
   return [{ __typename: 'CheckRun', name: 'test', status: 'IN_PROGRESS', conclusion: null }]
 }
 
-function prs(...rows: { number: number; name: string; head: string; rollup?: Json[]; draft?: boolean }[]): void {
+function prs(...rows: { number: number; name: string; head: string; rollup?: Json[]; draft?: boolean; body?: string }[]): void {
   const list = rows.map((row) => ({
     number: row.number,
     title: `PR ${row.number}`,
+    body: row.body ?? '',
     headRefName: row.name,
     headRefOid: row.head,
     isCrossRepository: false,
@@ -285,6 +286,20 @@ describe('update-branch', () => {
     config({}, { up_to_date_when: 'always' })
     once()
     assert.deepEqual(updates(), [[7, web.head]])
+  })
+
+  test('본문에 머지 보류 줄이 있으면 최신화를 미루고 보류 줄을 지우면 최신화한다', () => {
+    const a = branch('feat-7', { 'modules/api/A.java': 'api\n' })
+    advanceMain({ 'contracts/a.yaml': 'b\n' })
+    const row = { number: 7, name: 'feat-7', head: a.head }
+    prs({ ...row, body: '변경 설명\n- **머지 보류:** 확인 중' })
+    assert.deepEqual(lines(once(), 'REFRESH-WAIT'), ['REFRESH-WAIT #7 머지 보류 중'])
+    assert.deepEqual(updates(), [])
+    assert.deepEqual(records(), {})
+
+    prs(row)
+    once()
+    assert.deepEqual(updates(), [[7, a.head]])
   })
 
   test('CI 가 passed 가 아니거나 draft 면 걸지 않고, CI 는 REFRESH-WAIT 로 남긴다', () => {

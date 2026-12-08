@@ -8,7 +8,7 @@ import { reporter } from './errors.ts'
 import { oneLine } from './shared.ts'
 import type { OwnPr, Prs } from './shared.ts'
 
-const PR_FIELDS = 'number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup'
+const PR_FIELDS = 'number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body'
 
 export function openPrs(repo: string, foreignConfig?: Config): Prs {
   const got = ghJson<unknown>(['pr', 'list', '--state', 'open', '--limit', '200', '--json', PR_FIELDS], { cwd: repo, cache: false, repoFromCwd: foreignConfig !== undefined })
@@ -33,6 +33,7 @@ export function openPrs(repo: string, foreignConfig?: Config): Prs {
     mine.push({
       number: pr.number as number,
       title: typeof pr.title === 'string' ? pr.title : null,
+      body: text(pr.body),
       branch: text(pr.headRefName),
       head: text(pr.headRefOid),
       author: login,

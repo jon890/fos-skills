@@ -42,7 +42,7 @@ function localBranches(repo: string): (branch: string) => boolean {
   }
 }
 
-// 자동 머지와 충돌 단계가 이번 틱의 판정과 로그를 공유한다.
+// CI 감시와 자동 머지, 충돌 단계가 이번 틱의 판정과 로그를 공유한다.
 export function peerPrFilter(repo: string): (pr: number, branch: string) => boolean {
   let isLocal: ReturnType<typeof localBranches> | undefined
   const byBranch = new Map<string, boolean>()
