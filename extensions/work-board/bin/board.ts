@@ -1297,7 +1297,10 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
       // 보고 표시가 남으면 보드 맞추기가 이 worker 를 PR 없는 보고로 계속 읽어 항목의 PR 머지를 반영하지 못한다
       delete worker['feature-report']
       const linked = Number(String(worker.pr ?? '').replace(/\D/g, ''))
-      if (Number.isInteger(linked) && linked > 0) addRowPr(row, a.repo ?? '', linked)
+      // 이미 머지를 반영한 PR 은 앞 작업의 것이다. 새 줄에 걸면 다시 반영되지 않아 그 줄이 끝나지 않으므로 worker 의 PR 칸을 비운다
+      const reflected: string[] = String(item['merged-pr'] ?? '').match(/\d+/g) ?? []
+      if (Number.isInteger(linked) && linked > 0 && reflected.includes(String(linked))) worker.pr = null
+      else if (Number.isInteger(linked) && linked > 0) addRowPr(row, a.repo ?? '', linked)
     }
     settleRows(item)
     return { 'pr-row': { ...briefRow(row), text: rowText(row) } }

@@ -240,6 +240,16 @@ test('PR 없는 보고를 맡았던 worker 를 pr-row --assign 으로 줄에 배
   assert.deepEqual([worker['pr-row'], worker['feature-steps'], worker['feature-report']], ['r1', undefined, undefined])
 }))
 
+test('머지를 반영한 PR 이 남은 worker 를 pr-row --assign 으로 다른 줄에 옮기면 그 PR 을 새 줄에 걸지 않고 worker 의 PR 칸을 비운다', () => withBoard((file) => {
+  applyDesign(file)
+  const saved = item(file, 'a')
+  write(file, { ...saved, 'merged-pr': '77, 101', workers: [...(saved.workers as unknown[]), { worktree: 'w', role: 'impl', status: 'working', dispatch: 'dw', pr: 101, 'pr-row': 'r1' }] })
+  ok(file, ['pr-row', 'a', '2', '--assign', 'w'])
+  const worker = (item(file, 'a').workers as Record<string, unknown>[]).find((one) => one.worktree === 'w')!
+  assert.deepEqual([worker['pr-row'], worker.pr ?? null], ['r2', null])
+  assert.deepEqual(rows(file).find((row) => row.id === 'r2')!.prs, [])
+}))
+
 test('표에서 빠진 줄은 --drop 으로 치우고 배정된 worker 의 배정을 풀며, 표에 있는 줄과 머지된 PR 이 걸린 줄은 거절한다', () => withBoard((file) => {
   applyDesign(file)
   impl(file, 'w2', '기능 implementation 2/3', ['--pr-row', '2'])
