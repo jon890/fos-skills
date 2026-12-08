@@ -1026,6 +1026,13 @@ function restoreRows(item: Item, before: Snap): void {
   const rows = [...order.flatMap((id) => current.get(id) ?? []), ...[...current.values()].filter((row) => !order.includes(row.id))]
   if (rows.length) item['pr-rows'] = rows
   else delete item['pr-rows']
+  // 반영 뒤 지워지는 줄에 배정된 워커가 있으면 배정을 풀고 표시를 남긴다. 없는 줄을 가리키는 배정이 남으면 그 워커의 PR 을 줄에 걸지 못한다
+  const left = new Set(rows.map((row) => row.id))
+  for (const worker of workerRowsOf(item)) {
+    if (typeof worker['pr-row'] !== 'string' || left.has(worker['pr-row'])) continue
+    delete worker['pr-row']
+    worker['pr-row-lost'] = true
+  }
   settleRows(item)
 }
 

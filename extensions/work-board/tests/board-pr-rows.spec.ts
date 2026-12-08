@@ -252,6 +252,20 @@ test('설계 머지의 자동 반영을 되돌리면 PR 줄이 사라지고, 줄
   assert.equal((undone.details as { done: boolean }[])[1].done, false)
 }))
 
+test('설계 머지 반영 뒤 PR 줄에 배정된 worker 가 있으면 되돌릴 때 그 배정을 풀고 배정 풀림 표시를 남긴다', () => withBoard((file) => {
+  applyDesign(file, ['--auto', 'merge:77'])
+  const added = impl(file, 'w1', '기능 implementation 1/3')
+  assert.equal(added.code, 0, added.stderr)
+  const before = (item(file, 'a').workers as Record<string, unknown>[]).find((row) => row.worktree === 'w1')!
+  assert.equal(typeof before['pr-row'], 'string')
+  ok(file, ['undo', 'a'])
+  const undone = item(file, 'a')
+  assert.equal(undone['pr-rows'], undefined)
+  const after = (undone.workers as Record<string, unknown>[]).find((row) => row.worktree === 'w1')!
+  assert.equal(after['pr-row'], undefined)
+  assert.equal(after['pr-row-lost'], true)
+}))
+
 test('줄 머지의 자동 반영을 되돌리면 문구와 PR 이 머지 전으로 돌아가고, 반영 뒤 줄을 고쳤으면 거절한다', () => withBoard((file) => {
   applyDesign(file)
   impl(file, 'w1', '기능 implementation 1/3')
