@@ -7,7 +7,7 @@
 //
 // 스펙 검사:
 // - 필수 절: 목표, 범위, 요구사항과 인수 조건, 결정. 새 형식은 REQ1/DECISION1, 기존 R1/D1 은 읽기 호환이다.
-// - --design 은 책임·경계·데이터·일관성·검증 전략과 모든 요구사항의 연결을 검사한다.
+// - --design 은 필수 절과 모든 요구사항의 연결을 검사하고, PR 나눔 표가 있으면 스펙과 대조한다.
 // - verification_plan 이 있으면 그 파일(또는 phase 의 인수 검증 계획 절)과 PR 요구사항 연결을 검사한다.
 //   경로는 계획 폴더 기준이다. --require-verification 은 새 계획의 누락도 막고, 기본값은 기존 계획을 그대로 읽는다.
 // - 계획에 prerequisite_for(선행 PR 인 이유)가 있으면 requirements 가 비어도 통과한다. 스펙과 설계 연결은 그대로 검사하고,
@@ -32,10 +32,12 @@
 //
 // 옵션은 argparse 처럼 긴 옵션의 고유한 접두(--dra)와 `--옵션=값` 을 받는다. 모르는 옵션은 사용법 오류(2)다.
 
-import { isAbsolutePath, pyre, isRelativeTo, lstripPy, pathParent, posixJoin, pyPath, pyResolve, stripChars } from './pylike.ts'
+import { isAbsolutePath, pyre, isRelativeTo, lstripPy, pathParent, posixJoin, pyPath, pyResolve } from './pylike.ts'
 import { isExpected, isMain, readTextFile as readText, ValueError, write } from './io.ts'
 import { type Spec, parseCli, UsageError } from './cli.ts'
 import { pySplitLines, pyStrCompare, pyStrip } from './kit/py.ts'
+import { cellsOf, hasCellSeparator, protectCodeSpanPipes, sections, SPLIT_CELLS } from './kit/markdown-tables.ts'
+import { parseDesignPrRows } from './kit/design-pr-rows.ts'
 
 const SECTIONS = ['목표', '범위', '요구사항과 인수 조건', '결정']
 const DESIGN_SECTIONS = ['요구사항 연결', '책임과 경계', '인터페이스와 데이터', '실패와 일관성', '검증 전략', '결정']
@@ -49,7 +51,6 @@ const PROXY_DECIDER = /^코디네이터 대리 (\d{4}-\d{2}-\d{2})$/
 const OPEN_ANSWERS = new Set(['', '미정', 'tbd', '?', '-'])
 const CONFIRMED = pyre(/^확인:\s*(\p{Nd}{4}-\p{Nd}{2}-\p{Nd}{2})\s*$/u)
 const NO_DECISION = pyre(/^-?\s*없음:\s*\S[^\n]*$/)
-const SPLIT_CELLS = /(?<!\\)\|/
 const SOURCE_PATH = /(?<![\p{L}\p{N}_/])src\/|(?<![\p{L}\p{N}_.-])[\p{L}\p{N}_.-]+\.(?:[cm]?[jt]sx?|java|kt|kts|py|go|rs|rb|cs|cpp|c|h|css|scss|vue|svelte|sql)(?![\p{L}\p{N}_.-])/u
 const SOURCE_LINE = /(?<![\p{L}\p{N}_])(?:[0-9]+(?:\s*[-~–]\s*[0-9]+)?\s*(?:번째\s*)?(?:번\s*)?줄|[Ll]ines?\s+[0-9]+|#L[0-9]+)(?![\p{N}_])/u
 const CODE_COUNT = /(?<![\p{L}\p{N}_,.])[0-9]+(?:,[0-9]{3})*\s*(?:곳|개\s*(?:의\s*)?(?:소스\s*)?파일|파일)/gu
@@ -95,33 +96,7 @@ const SPEC: Spec = {
   positionals: [{ name: 'spec', nargs: 1 }],
 }
 
-// 코드 예시 안의 제목과 표는 계약으로 읽지 않는다. 첫 `##` 앞은 빈 이름('')의 머리로 모은다
-export function sections(text: string): Map<string, string> {
-  const result = new Map<string, string[]>([['', []]])
-  let current = ''
-  let fence: string | null = null
-  for (const line of splitLines(text)) {
-    const marker = pyre(/^\s*(`{3,}|~{3,})/).exec(line)
-    if (marker) {
-      const token = marker[1]
-      if (fence === null) {
-        fence = token
-        result.get(current)!.push('')
-      } else if (token[0] === fence[0] && token.length >= fence.length) fence = null
-      continue
-    }
-    if (fence) continue
-    if (line.startsWith('## ')) {
-      current = pyStrip(line.slice(3))
-      const previous = result.get(current)
-      if (previous) previous.push('')
-      else result.set(current, [])
-    } else {
-      result.get(current)!.push(line)
-    }
-  }
-  return new Map([...result].map(([name, lines]) => [name, pyStrip(lines.join('\n'))]))
-}
+export { sections }
 
 const splitLines = (text: string) => pySplitLines(text)
 
@@ -133,59 +108,6 @@ export function* tableRows(body: string): Generator<string[]> {
 
 function tableCells(line: string): string[] {
   return cellsOf(line)
-}
-
-// 인라인 코드 안의 `|` 를 칸 구분으로 세지 않는다. 닫히지 않은 백틱은 코드가 아니라 글자로 본다.
-// 코드 밖의 `\|` 는 기존 분리와 같이 칸 구분이 아니다.
-function protectCodeSpanPipes(line: string): string {
-  let out = ''
-  let index = 0
-  while (index < line.length) {
-    if (line[index] === '\\' && index + 1 < line.length) {
-      out += line[index] + line[index + 1]
-      index += 2
-      continue
-    }
-    if (line[index] !== '`') {
-      out += line[index]
-      index += 1
-      continue
-    }
-    let width = 1
-    while (index + width < line.length && line[index + width] === '`') width += 1
-    const token = '`'.repeat(width)
-    let cursor = index + width
-    let closer = -1
-    while (cursor < line.length) {
-      if (line.startsWith(token, cursor) && line[cursor + width] !== '`') {
-        closer = cursor
-        break
-      }
-      if (line[cursor] === '`') {
-        while (cursor < line.length && line[cursor] === '`') cursor += 1
-        continue
-      }
-      cursor += 1
-    }
-    if (closer < 0) {
-      out += line[index]
-      index += 1
-      continue
-    }
-    out += line.slice(index, closer + width).replaceAll('|', '\u0001')
-    index = closer + width
-  }
-  return out
-}
-
-function cellsOf(line: string): string[] {
-  return stripChars(protectCodeSpanPipes(pyStrip(line)), '|')
-    .split(SPLIT_CELLS)
-    .map((cell) => pyStrip(cell).replaceAll('\u0001', '|').replaceAll('\\|', '|'))
-}
-
-function hasCellSeparator(line: string): boolean {
-  return SPLIT_CELLS.test(protectCodeSpanPipes(pyStrip(line)))
 }
 
 const GLUED_ROW = /\|\|\s*(?:DECISION|REQ|D|R)[1-9][0-9]*\s*\|/
@@ -478,6 +400,8 @@ export function checkDesign(rawText: string, requirementIds: Set<string>, inline
     ...tableShapeProblems(rawText, inline ? 'inline' : 'design'),
     ...DESIGN_SECTIONS.filter((name) => !found.get(name)).map((name) => `기술 설계의 필수 절이 없거나 비었다: ${name}`),
   ]
+  const prRows = parseDesignPrRows(found.get('PR 나눔'), requirementIds)
+  if (prRows.kind === 'invalid') problems.push(...prRows.problems)
   const linked = new Set<string>()
   const requirements = found.get('요구사항 연결') ?? ''
   problems.push(...detachedIdRows(requirements, REQ_LIKE))
