@@ -69,6 +69,7 @@
 //        지시서에 보드 항목 id 가 없는데 붙일 항목을 찾지 못해도(spec-lint 의 「보드」) 같은 5 다. --worktree 면 그 워크트리를 --worktree 로 넘긴다
 //        「보드」 발견은 --lint-ack 이 있어도 5 로 멈춘다. 넘기면 워크트리 이름으로 따로 항목이 생겨, 지시서 머리의 `보드 항목 id:`, `보드 항목: 새로`, `보드 항목 없음: <이유>` 가운데 하나로 고친다
 //        저장소 설정 worker.require_frontmatter 를 켠 뒤 처음 띄우는 줄 형식 지시서(spec-lint 의 「전환」 막을 발견)도 --lint-ack 으로 넘기지 못하고 5 다
+//        「원격」 발견도 --lint-ack 으로 넘기지 못하고 5 로 멈춘다.
 //        SPEC_LINT 로 spec-lint 를 바꾼다
 //     1-1-1. 저장소(주 checkout)가 Orca 에 등록됐는지 `orca repo show` 로 본다(lib/orca.ts 의 repoRegistered). repo_not_found 면 번호 예약과
 //        워크트리를 만들기 전에 `orca repo add --path <저장소>` 를 안내하고 1 로 멈춘다. 등록되지 않은 저장소의 워크트리는 Orca 가 알아보지 못해
@@ -166,7 +167,7 @@
 // 종료 코드: 0 LAUNCHED, LAUNCH-QUEUED, 1 STALLED-START, LAUNCH-WAITING-PERSON, 거부, 실행 실패, before-launch 가 막음, 리뷰 PR head 를 받거나 꺼내지 못함, 2 사용법 오류, orch 폴더 미이전, 설정 파일 오류,
 //            3 --terminal 의 터미널이 에이전트를 인식하지 못함(agent_unconfigured),
 //            4 --agent 에 없는 --model, 그 모델이 지원하지 않는 --effort, `후보 밖:` 으로 고른 낡은 세대(MODEL-OUTDATED)(worktree 를 만들기 전에 멈춘다),
-//            5 spec-lint 가 막을 발견을 냈고 --lint-ack 이 없거나, 「보드」 발견을 냈다(worktree 를 만들기 전에 멈춘다)
+//            5 spec-lint 가 막을 발견을 냈고 --lint-ack 이 없거나, 넘길 수 없는 발견을 냈다(worktree 를 만들기 전에 멈춘다)
 //
 // 환경 변수: ORCA, SPEC_LINE, MAKE_WORKTREE 로 실행 도구를 바꾼다. ORCA_CLAUDE_PROFILES 로 0-2 의 프로필 폴더를 바꾼다. ORCH_WORKER_PATH 는 0-3 이 보는 worker 셸의 PATH 를 정하고, ORCH_WORKER_SHELL 은 그 셸을 정한다. 도구는 확장자로 인터프리터를 고른다(lib/proc.ts 의 scriptCommand).
 //            확인 간격(초)은 LAUNCH_POLL=5, LAUNCH_WT_WAIT=30, LAUNCH_WT_POLL=2, LAUNCH_MODEL_WAIT=60 이 기본값이다. 소수도 받는다.
@@ -610,6 +611,10 @@ async function lintGate(a: Args, continuation: boolean, execute: typeof runAsync
   }
   if (transitionFindings(done.stdout, done.stderr).length > 0) {
     err(`거부: 저장소 설정 worker.require_frontmatter 가 켜져 처음 띄우는 줄 형식 지시서는 --lint-ack 으로도 넘기지 못한다. \`orch spec migrate <지시서>\` 로 YAML 프론트매터로 바꾼 뒤 띄운다${a.lintAck === null ? '' : `(받은 --lint-ack: ${a.lintAck})`}`)
+    return { stop: 5, acked: null }
+  }
+  if (blockingFindings(done.stdout, done.stderr, ': 원격: ').length > 0) {
+    err('거부: 원격 조회를 허락한 Codex 지시서는 --lint-ack 으로도 넘기지 못한다.')
     return { stop: 5, acked: null }
   }
   if (a.lintAck === null) {

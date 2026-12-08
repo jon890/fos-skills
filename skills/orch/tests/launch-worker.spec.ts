@@ -3185,6 +3185,19 @@ describe('spec-lint 검사', () => {
     assert.deepEqual(lines('orca orchestration worker-start'), [])
   })
 
+  test('다른 발견을 넘길 이유가 있어도 원격 조회를 허락한 Codex 지시서는 띄우지 않는다', () => {
+    const file = join(tmp, 'spec-lint-remote.sh')
+    writeFileSync(file, `#!/bin/sh\necho "spec.md:3: 겹침: 담당 경로가 겹친다"\necho "spec.md:2: 원격: 허락 줄에 원격 조회가 있다"\necho "spec-lint: 막을 발견 2건, 경로 경고 0건" >&2\nexit 1\n`)
+    chmodSync(file, 0o755)
+    env.SPEC_LINT = file
+    const r = launch(['--repo', tmp, '--name', 'x', '--lint-ack', '겹침은 의도했다', '--', ...CODEX])
+    assert.equal(r.code, 5, both(r))
+    assert.match(r.stderr, /원격 조회를 허락한 Codex 지시서는 --lint-ack 으로도 넘기지 못한다/)
+    assert.doesNotMatch(r.stdout, /^lint-ack:/m)
+    assert.deepEqual(lines('make '), [])
+    assert.deepEqual(lines('orca orchestration worker-start'), [])
+  })
+
   test('설정을 켠 저장소에서 처음 띄우는 줄 형식 지시서(「전환」 발견)는 --lint-ack 으로도 넘기지 못하고 전환 도구를 안내한다', () => {
     const file = join(tmp, 'spec-lint-transition.sh')
     writeFileSync(file, `#!/bin/sh\necho "spec.md:1: 전환: 저장소 설정 worker.require_frontmatter 가 켜져 처음 띄우는 지시서는 YAML 프론트매터를 쓴다"\necho "spec-lint: 막을 발견 1건, 경로 경고 0건" >&2\nexit 1\n`)

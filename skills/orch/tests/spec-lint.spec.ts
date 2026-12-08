@@ -523,7 +523,7 @@ describe('지시서 검사', () => {
     for (const file of [fenced, codex]) assert.doesNotMatch(run(['--repo', repo, file]).stdout, /Grok:/, file)
   })
 
-  test('허락 줄이 ssh 나 홈서버 조회를 허락하고 codex 를 고르면 원격 경고를 낸다', () => {
+  test('원격 조회를 허락하고 Codex 를 고른 지시서는 실행을 막고 Claude 선택을 안내한다', () => {
     const header = (permission: string, agent: string) => [
       '# 원격',
       `허락: ${permission}`,
@@ -534,22 +534,27 @@ describe('지시서 검사', () => {
       NO_LOOP,
       '',
     ].join('\n')
-    for (const permission of ['`ssh homeserver` 읽기 전용 조회를 허락했다.', '홈서버 조회를 허락했다.', '원격 조회와 PR 생성을 허락했다.']) {
+    for (const permission of ['`ssh homeserver` 읽기 전용 조회를 허락했다.', '홈서버 조회를 허락했다.', '원격 조회와 PR 생성을 허락했다.', '홈서버 접속을 허락했다, 배포는 하지 않는다.', '홈서버 접속하고 배포는 하지 않는다.', '홈서버 접속, 다만 배포는 하지 않는다.', '홈서버 접속은 하지 않는다. 원격 조회를 허락했다.']) {
       const file = write(join(specs, 'spec-remote.md'), header(permission, 'codex'))
       const r = run(['--repo', repo, file])
-      assert.equal(r.code, 0, r.stdout)
+      assert.equal(r.code, 1, r.stdout)
       assert.match(r.stdout, /spec-remote\.md:2: 원격: .*codex.*claude/, permission)
-      assert.match(r.stderr, /원격 경고 1건/)
+      assert.match(r.stdout, /이유: 후보 밖: 원격 조회/)
+      assert.match(r.stderr, /막을 발견 1건/)
     }
     // claude 를 골랐거나, 허락 줄이 아닌 곳에서 ssh 를 말하거나, 이미 띄운 지시서면 조용하다
     const quiet = [
       write(join(specs, 'spec-claude.md'), header('`ssh homeserver` 조회를 허락했다.', 'claude')),
       write(join(specs, 'spec-elsewhere.md'), header('PR 생성을 허락했다.', 'codex').replace('## 할 일', 'ssh 키는 건드리지 않는다.\n## 할 일')),
       // 원격 조회를 막거나, 원격 낱말이 있어도 조회·접속이 아닌 허락이다
-      ...['홈서버에는 접속하지 않는다.', 'ssh 는 쓰지 않는다.', '원격 조회는 하지 않는다.', '홈서버 저장소(fos-home-infra) 문서 수정을 허락했다.', 'git push(SSH remote)를 허락했다.']
+      ...['홈서버에는 접속하지 않는다.', 'ssh 는 쓰지 않는다.', '원격 조회는 하지 않는다.', '홈서버 저장소 문서 수정을 허락했다.', 'git push(SSH remote)를 허락했다.', '홈서버 접속, 배포는 하지 않는다.', '홈서버 접속, 로그 조회, 배포는 하지 않는다.', '홈서버 접속, 배포는 하지 않는다, PR 생성을 허락했다.', '원격 조회는 코디네이터가 하고 worker 는 하지 않는다.']
         .map((permission, at) => write(join(specs, `spec-deny-${at}.md`), header(permission, 'codex'))),
     ]
-    for (const file of quiet) assert.doesNotMatch(run(['--repo', repo, file]).stdout, /원격:/, file)
+    for (const file of quiet) {
+      const r = run(['--repo', repo, file])
+      assert.equal(r.code, 0, r.stdout)
+      assert.doesNotMatch(r.stdout, /원격:/, file)
+    }
     const active = write(join(specs, 'spec-active.md'), header('`ssh homeserver` 조회를 허락했다.', 'codex'))
     assert.doesNotMatch(run(['--repo', repo, '--active', active, quiet[0]]).stdout, /원격:/)
   })
