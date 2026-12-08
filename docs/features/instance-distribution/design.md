@@ -170,7 +170,7 @@ REQ18 의 단계 조건은 기준 브랜치(`origin/<기본 브랜치>`)의 기�
 
 ### 이슈 자동 만들기(PR2)
 
-`lib/issues.ts` 에 `ensureIssueForDistribution(item)` 을 더한다. 이슈 추적의 `ensureIssue` 와 다른 점은 아래뿐이다.
+`lib/issues.ts` 의 `ensureIssueForDistribution(repo, itemId)` 를 부른다. 이슈 추적의 `ensureIssue` 와 만들기 조건을 비교하면 다음과 같다.
 
 | 검사 | 이슈 추적 `ensureIssue` | 분배 진입점 |
 | --- | --- | --- |
