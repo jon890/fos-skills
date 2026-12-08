@@ -1411,6 +1411,8 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
         }
       }
       if (a.fields.pr !== undefined) row.pr = prValue(a.fields.pr)
+      // 줄에 배정하면서 준 worker 의 PR 은 같은 저장에서 그 줄에 건다. 뒤의 PR 연결은 PR 칸이 찬 worker 를 건너뛴다
+      if (a.featureStages && assigned && typeof row.pr === 'number') addRowPr(assigned, a.repo ?? '', row.pr)
       // 리뷰, 검증, 후속 줄은 줄 번호를 줬거나 대상 PR 이 한 줄에 걸려 있을 때만 그 줄에 붙인다
       if (!a.featureStages && hasPrRows(item)) {
         const target = a.rowPr ?? (/^#?[1-9]\d*$/.test(a.fields.pr ?? '') ? a.fields.pr!.replace('#', '') : undefined)

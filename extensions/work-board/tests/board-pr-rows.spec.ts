@@ -339,3 +339,11 @@ test('worker 를 띄울 때 준 PR 이 이미 다른 줄에 걸려 있으면 그
   assert.equal(clash.code, 1, clash.stdout)
   assert.match(clash.stderr, /PR 줄 PR1 과 PR #102 가 걸린 줄 PR2 이 다르다/)
 }))
+
+test('줄에 배정하면서 준 worker 의 PR 은 같은 저장에서 그 줄에 걸린다', () => withBoard((file) => {
+  applyDesign(file)
+  const added = impl(file, 'w1', '기능 implementation 1/3', ['--pr', '101', '--repo', '/repo'])
+  assert.equal(added.code, 0, added.stderr)
+  assert.deepEqual(rows(file)[0].prs, [{ repo: '/repo', number: 101 }])
+  assert.equal(JSON.parse(ok(file, ['pr-row-merge', 'a', '--pr', '101', '--repo', '/repo']).stdout)['pr-row'].merged[0].id, 'r1')
+}))
