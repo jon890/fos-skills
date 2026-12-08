@@ -14,10 +14,15 @@ export type IssueAddress = { repo: string; number: number; url: string }
 export function parseIssueAddress(url: unknown): IssueAddress | null {
   if (typeof url !== 'string') return null
   const m = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/([1-9]\d*)$/.exec(url.trim())
-  return m ? { repo: m[1], number: Number(m[2]), url: url.trim() } : null
+  return m && Number.isSafeInteger(Number(m[2])) ? { repo: m[1], number: Number(m[2]), url: url.trim() } : null
 }
 
 const sameRepo = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
+
+export function issueKey(url: unknown): string | null {
+  const issue = parseIssueAddress(url)
+  return issue ? `${issue.repo.toLowerCase()}#${issue.number}` : null
+}
 
 // `이슈: 7` 이나 `이슈: <주소>` 의 값을 주소로 바꾼다. 번호만 쓰면 slug 저장소의 이슈다
 export function issueRef(value: string, slug: string): IssueAddress | null {
@@ -81,6 +86,12 @@ export function repoAllowed(facts: { visibility: Visibility; owner: string | nul
   return { ok: false, reason: `비공개 저장소이고 소유자(${facts.owner ?? '모름'})가 머신 정책의 owner(${policyOwner})가 아니다`, kind: 'permanent' }
 }
 
+export function taskRepoAllowed(facts: Parameters<typeof repoAllowed>[0] & { ownerType: string | null }, policyOwner: string) {
+  const allowed = repoAllowed(facts, policyOwner)
+  if (!allowed.ok || facts.visibility === 'public' || facts.ownerType === 'User') return allowed
+  return { ok: false as const, reason: '비공개 저장소의 개인 소유 여부를 확인하지 못했다' }
+}
+
 // lib 가 textFindings 로 찾은 위치(`이슈 본문 3번째 줄`)를 ISSUE-LEAK 줄의 위치 글로 바꾼다
 export function leakText(titleHit: boolean, bodyLines: number[]): string {
   return [...(titleHit ? ['제목'] : []), ...bodyLines.map((n) => `본문 ${n}번째 줄`)].join(', ')
@@ -110,7 +121,7 @@ export type CloseDecision =
 
 const text = (value: unknown): string | null => (value === undefined || value === null || value === '' ? null : String(value))
 
-function prList(merged: string | null): string[] {
+export function mergedPrNumbers(merged: string | null): string[] {
   return [...prNumbers(merged ?? '')].sort((a, b) => Number(a) - Number(b))
 }
 
@@ -118,17 +129,24 @@ function prList(merged: string | null): string[] {
 export function closeDecision(input: CloseInput): CloseDecision {
   if (!input.boardOk) return { action: 'none' }
   if (input.item) {
-    if (input.item.status === 'done') return { action: 'close-completed', prs: prList(text(input.item['merged-pr'])) }
+    if (input.item.status === 'done') return { action: 'close-completed', prs: mergedPrNumbers(text(input.item['merged-pr'])) }
     return { action: 'update', lastStatus: text(input.item.status), mergedPrs: text(input.item['merged-pr']), finalPr: text(input.item['feature-final-pr']) }
   }
   if (input.missing < 1) return { action: 'wait', missing: input.missing + 1 }
   if (input.handedOff) return { action: 'handed-off' }
   const finished = input.lastStatus === 'done' || (input.finalPr !== null && prNumbers(input.mergedPrs ?? '').has(input.finalPr))
-  return finished ? { action: 'close-completed', prs: prList(input.mergedPrs) } : { action: 'close-not-planned' }
+  return finished ? { action: 'close-completed', prs: mergedPrNumbers(input.mergedPrs) } : { action: 'close-not-planned' }
 }
 
 export function mergedComment(prs: string[]): string {
   return prs.length > 0 ? `머지된 PR: ${prs.map((pr) => `#${pr}`).join(', ')}` : '머지된 PR: 없음'
+}
+
+export function sharedCloseDecision(decisions: CloseDecision[]): { reason: 'completed' | 'not planned'; prs: string[] } | null {
+  if (decisions.length === 0 || decisions.some(({ action }) => action !== 'close-completed' && action !== 'close-not-planned')) return null
+  if (decisions.some(({ action }) => action === 'close-not-planned')) return { reason: 'not planned', prs: [] }
+  const prs = new Set(decisions.flatMap((decision) => decision.action === 'close-completed' ? decision.prs : []))
+  return { reason: 'completed', prs: [...prs].sort((a, b) => Number(a) - Number(b)) }
 }
 
 // ---- PR 본문 ----
@@ -163,4 +181,31 @@ export function specIssueLine(text: string): string | null {
     if (m) return m[1]
   }
   return null
+}
+
+const looksLikeIssue = (value: string): boolean => /github\.com[/:][^\s]*\/issues\b/i.test(value)
+
+export function specTaskRefs(text: string): string[] {
+  const refs: string[] = []
+  for (const line of text.split(/\r?\n/)) {
+    if (/^##\s/.test(line)) break
+    const value = /^업무:\s*(.*?)\s*$/.exec(line.trim())?.[1]
+    if (value && (value.startsWith('#') || looksLikeIssue(value))) refs.push(value)
+  }
+  return refs
+}
+
+export function taskIssueRef(task: unknown, specRefs: string[], slug: string) {
+  const boardRef = typeof task === 'string' && looksLikeIssue(task) ? task : null
+  if (boardRef === null && specRefs.length === 0) return null
+  const board = boardRef === null ? null : parseIssueAddress(boardRef)
+  const spec = specRefs.map((ref) => /^#[1-9]\d*$/.test(ref) ? issueRef(ref, slug) : parseIssueAddress(ref))
+  const candidates = [board, ...spec].filter((ref): ref is IssueAddress => ref !== null)
+  const target = candidates[0]
+  let reason: string | null = null
+  if (specRefs.length > 1) reason = '지시서 업무 줄에 이슈 참조가 여러 개다'
+  else if (!target || (boardRef !== null && !board) || spec.includes(null)) reason = '업무의 이슈 번호나 주소를 읽지 못했다'
+  else if (candidates.some((ref) => !sameRepo(ref.repo, slug))) reason = '업무의 이슈가 다른 저장소에 있다'
+  else if (candidates.some((ref) => ref.number !== target.number)) reason = '보드 업무와 지시서 업무가 서로 다른 이슈를 가리킨다'
+  return { target: reason ? null : target, candidates, reason }
 }

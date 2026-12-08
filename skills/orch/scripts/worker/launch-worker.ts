@@ -1278,7 +1278,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   // 자동 만들기의 실패와 건너뜀은 알리고 지금처럼 띄운다. 맡음 거절과 지시서가 고른 이슈의 붙이기 실패만 멈춘다
   const issueRepo = a.repo || mainCheckout(realPath(a.worktree.replace(/^path:/, '')))
   let preparedIssue: Prepared = { ok: true, lines: [], issue: null, key: null }
-  const issueInput = launchIssueInput(issueRepo, readFileSync(a.spec, 'utf8'))
+  const issueInput = launchIssueInput(issueRepo, readFileSync(a.spec, 'utf8'), a.spec)
   try {
     preparedIssue = await prepareIssue(issueRepo, issueInput)
   } catch (e) {

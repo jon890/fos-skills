@@ -32,6 +32,12 @@ test('지시서에서 보드 항목 id, 기능 폴더, 이슈 줄을 읽는다',
   assert.equal(launchIssueInput(f.repo, '# 일\n\n## 할 일\n\n루프를 쓴다(스펙: 새로 쓴다)\n').folder, null)
 })
 
+test('지시서 머리의 업무 번호와 주소만 이슈 후보로 읽는다', () => {
+  const f = issueFixture()
+  const text = `# 일\n업무: #7\n업무: ${URL7}\n업무: https://example.com/task/7\n## 할 일\n업무: #9\n`
+  assert.deepEqual(launchIssueInput(f.repo, text).taskRef, ['#7', URL7])
+})
+
 test('worker 시작 전 준비는 이슈를 만들고 맡되 보드에 적지 않고, 연결 뒤에 보드 칸을 채운다', async () => {
   const f = issueFixture()
   emptyBaseline(f)

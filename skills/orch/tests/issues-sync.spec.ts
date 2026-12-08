@@ -1,24 +1,28 @@
 // 상주 루프의 이슈 단계(lib/issues.ts 의 syncIssues)가 만들고, 연결하고, 닫는 일을 대역 gh 로 본다. 스펙: docs/features/issue-tracking/spec.md REQ1, REQ5, REQ10
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { promisify } from 'node:util'
 import { claimBody } from '../scripts/lib/claims.ts'
-import { featureKey, prepareIssue, syncIssues } from '../scripts/lib/issues.ts'
+import { featureKey, launchIssueInput, linkPreparedIssue, prepareIssue, syncIssues } from '../scripts/lib/issues.ts'
 import { ME, PEER } from './claims-fake-gh.ts'
 import { boardIssue, boardItems, creates, emptyBaseline, FOLDER, ghState, issueFixture, issueRecords, orch, patchGh, SLUG, type IssueFixture } from './issues-fixture.ts'
 
 const URL1 = `https://github.com/${SLUG}/issues/1`
 
-async function tick(f: IssueFixture): Promise<string[]> {
+async function inFixture<T>(f: IssueFixture, callback: () => Promise<T>): Promise<T> {
   const saved = { ...process.env }
   Object.assign(process.env, f.env)
   try {
-    return await syncIssues(f.repo)
+    return await callback()
   } finally {
     process.env = saved
   }
 }
+
+const tick = (f: IssueFixture) => inFixture(f, () => syncIssues(f.repo))
 
 function setBoard(f: IssueFixture, items: Array<Record<string, unknown>>): void {
   writeFileSync(f.board, JSON.stringify({ items }))
@@ -51,7 +55,7 @@ test('항목이 done 이 되면 머지된 PR 목록 댓글을 달고 이슈를 �
   assert.deepEqual(lines, [`ISSUE-CLOSED feat-a ${URL1} completed`])
   assert.equal(issue1(f).state, 'closed')
   assert.equal(issue1(f).reason, 'completed')
-  assert.equal(issue1(f).comments.at(-1)?.body, '머지된 PR: #12, #15')
+  assert.match(issue1(f).comments.at(-1)!.body, /^머지된 PR: #12, #15\n\n<!-- orch-issue-close /)
   assert.deepEqual(await tick(f), [], '닫은 이슈는 다시 닫지 않는다')
 })
 
@@ -82,6 +86,30 @@ test('인계로 내린 항목의 이슈는 닫지 않는다', async () => {
   assert.deepEqual(await tick(f), [])
   assert.equal(issue1(f).state, 'open')
   assert.equal(issueRecords(f).items['feat-a'].state, 'handed-off')
+})
+
+test('인계한 일이 새 항목으로 되돌아오면 맡은 뒤 이전 머지 기록까지 모아 닫는다', async () => {
+  const f = linked()
+  setBoard(f, [item(f, { 'merged-pr': '12' })])
+  await tick(f)
+  const dir = join(f.repo, '.orch', 'state', 'handoffs')
+  mkdirSync(dir, { recursive: true })
+  const sent = { version: 1, id: 'ho-20261207000000-ab', role: 'send', state: 'done', issue: URL1, item: 'feat-a',
+    peer: { id: PEER.id }, recordedAt: '2026-12-07T00:00:00.000Z' }
+  writeFileSync(join(dir, `${sent.id}.json`), JSON.stringify(sent))
+  setBoard(f, [])
+  await tick(f)
+  assert.equal(issue1(f).state, 'open')
+  const received = { ...sent, id: 'ho-20261208000000-ab', role: 'receive', state: 'registered', item: 'issue-1',
+    returned: true, recordedAt: '2026-12-08T00:00:00.000Z' }
+  const receivedFile = join(dir, `${received.id}.json`)
+  writeFileSync(receivedFile, JSON.stringify(received))
+  setBoard(f, [{ id: received.item, title: '되돌아온 작업', issue: URL1, status: 'done', 'merged-pr': '15' }])
+  await tick(f)
+  assert.equal(issue1(f).state, 'open')
+  writeFileSync(receivedFile, JSON.stringify({ ...received, state: 'claimed' }))
+  assert.match((await tick(f)).join('\n'), /ISSUE-CLOSED .* completed/)
+  assert.match(issue1(f).comments.at(-1)!.body, /^머지된 PR: #12, #15\n/)
 })
 
 test('다른 맥이 맡았거나 넘기는 중인 이슈는 항목이 사라져도 닫지 않고 알린다', async () => {
@@ -230,4 +258,261 @@ test('다른 저장소 이슈라 제외한 항목은 orch board issue 로도 검
   assert.equal(done.code, 1)
   assert.match(done.stdout, /ISSUE-ATTACH-REFUSED feat-a: 이슈 저장소\(other\/repo\)/)
   assert.equal(issueRecords(f).items['feat-a'].state, 'skipped')
+})
+
+const URL7 = `https://github.com/${SLUG}/issues/7`
+const taskSettings = { issues: { link_from_task: true } }
+const open7 = { [`${SLUG}#7`]: { title: '기존 이슈', comments: [], assignees: [], state: 'open' } }
+const writes = (f: IssueFixture) => ghState(f).calls.filter((call) => /issue close| -f | -X /.test(call))
+const completionComments = (f: IssueFixture) => issue1(f).comments.filter((comment) => comment.body.startsWith('머지된 PR:'))
+
+test('대소문자가 다른 이슈 주소를 같은 연결로 묶고 모든 항목의 PR을 한 댓글에 모은다', async () => {
+  const f = linked()
+  const otherCase = URL1.replace(SLUG, SLUG.toUpperCase())
+  const second = { id: 'feat-b', title: '후속 항목', status: 'doing', issue: otherCase }
+  setBoard(f, [item(f, { status: 'done', 'merged-pr': '12, 15' }), second])
+  await tick(f)
+  assert.equal(issue1(f).state, 'open')
+  assert.deepEqual(completionComments(f), [])
+  setBoard(f, [item(f), { ...second, status: 'done', 'merged-pr': '2, 12' }])
+  await tick(f)
+  assert.equal(issue1(f).state, 'closed')
+  assert.deepEqual(completionComments(f).map(({ body }) => body.split('\n')[0]), ['머지된 PR: #2, #12, #15'])
+  assert.equal(Object.keys(issueRecords(f).closures).length, 1)
+})
+
+test('완료 없이 지운 항목이 있으면 남은 항목이 끝난 뒤 계획 안 함으로 닫는다', async () => {
+  const f = linked()
+  const second = { id: 'feat-b', title: '후속 항목', status: 'doing', issue: URL1 }
+  setBoard(f, [item(f), second])
+  await tick(f)
+  setBoard(f, [item(f)])
+  await tick(f)
+  await tick(f)
+  assert.equal(issue1(f).state, 'open')
+  setBoard(f, [item(f, { status: 'done', 'merged-pr': '12' })])
+  assert.match((await tick(f)).join('\n'), /ISSUE-CLOSED .* not-planned/)
+  assert.equal(issue1(f).reason, 'not planned')
+  assert.equal(completionComments(f).length, 0)
+})
+
+test('완료 댓글 응답을 잃고 PR 목록이 바뀌면 같은 댓글을 고쳐 닫는다', async () => {
+  const f = linked()
+  setBoard(f, [item(f, { status: 'done', 'merged-pr': '12' })])
+  patchGh(f, { loseCompletionComment: true })
+  await tick(f)
+  assert.equal(issue1(f).state, 'open')
+  assert.equal(completionComments(f).length, 1)
+  setBoard(f, [item(f, { 'merged-pr': '12, 15' })])
+  await tick(f)
+  assert.equal(issue1(f).state, 'closed')
+  assert.deepEqual(completionComments(f).map(({ body }) => body.split('\n')[0]), ['머지된 PR: #12, #15'])
+})
+
+test('완료 댓글 작성이 실패하고 조회로도 찾을 수 없으면 닫기와 재작성을 보류한다', async () => {
+  const f = linked()
+  setBoard(f, [item(f, { status: 'done' })])
+  patchGh(f, { fail: ['body=머지된 PR'] })
+  await tick(f)
+  patchGh(f, { fail: [] })
+  const calls = writes(f).length
+  await tick(f)
+  assert.equal(issue1(f).state, 'open')
+  assert.equal(writes(f).length, calls)
+})
+
+test('같은 보드를 두 프로세스에서 마무리해도 완료 댓글과 닫기 호출은 한 건씩이다', async () => {
+  const f = linked()
+  setBoard(f, [item(f, { status: 'done', 'merged-pr': '12' })])
+  const run = promisify(execFile)
+  const moduleUrl = new URL('../scripts/lib/issues.ts', import.meta.url).href
+  const args = ['--input-type=module', '--eval', `import { syncIssues } from ${JSON.stringify(moduleUrl)}; await syncIssues(process.cwd())`]
+  await Promise.all([run(process.execPath, args, { cwd: f.repo, env: f.env }), run(process.execPath, args, { cwd: f.repo, env: f.env })])
+  assert.equal(completionComments(f).length, 1)
+  assert.equal(writes(f).filter((call) => call.includes('issue close')).length, 1)
+})
+
+test('과거에 댓글을 단 기록은 기존 댓글을 이어 쓰고 종료 기록은 새 쓰기를 막는다', async () => {
+  const f = linked()
+  const file = join(f.repo, '.orch', 'state', 'issues.json')
+  const legacy = issueRecords(f)
+  delete (legacy as Partial<typeof legacy>).closures
+  Object.assign(legacy.items['feat-a'], { closeCommented: true, mergedPrs: '12' })
+  delete legacy.items['feat-a'].source
+  writeFileSync(file, JSON.stringify(legacy))
+  const state = ghState(f)
+  state.issues[`${SLUG}#1`].comments.push({ id: 3, login: 'jon890', body: '머지된 PR: #12' })
+  patchGh(f, { issues: state.issues })
+  setBoard(f, [item(f, { status: 'done', 'merged-pr': '12, 15' })])
+  await tick(f)
+  assert.equal(issue1(f).state, 'closed')
+  assert.equal(completionComments(f).length, 1)
+  assert.match(completionComments(f)[0].body, /^머지된 PR: #12, #15\n/)
+  assert.equal(issueRecords(f).items['feat-a'].source, 'explicit')
+
+  const oldClosed = issueRecords(f)
+  delete (oldClosed as Partial<typeof oldClosed>).closures
+  oldClosed.items['feat-a'].state = 'closed'
+  writeFileSync(file, JSON.stringify(oldClosed))
+  const reopened = ghState(f)
+  reopened.issues[`${SLUG}#1`].state = 'open'
+  patchGh(f, { issues: reopened.issues })
+  const calls = writes(f).length
+  await tick(f)
+  assert.equal(writes(f).length, calls)
+  assert.equal(issueRecords(f).closures[`${SLUG}#1`].closed, true)
+})
+
+test('업무 주소를 기능 폴더 없이 연결하고 설정을 끄면 같은 이슈의 명시 연결도 닫지 않는다', async () => {
+  const f = issueFixture({ config: taskSettings, gh: { issues: open7 }, items: [
+    { id: 'from-task', title: '업무 연결', status: 'wait', task: URL7 },
+    { id: 'explicit', title: '명시 연결', status: 'doing', issue: URL7 },
+  ] })
+  await tick(f)
+  assert.deepEqual(boardItems(f).map((row) => row.issue), [URL7, URL7])
+  assert.equal(issueRecords(f).items['from-task'].source, 'task')
+  assert.equal(issueRecords(f).items.explicit.source, 'explicit')
+  writeFileSync(f.config, JSON.stringify({ issues: { link_from_task: false } }))
+  setBoard(f, boardItems(f).map((row) => ({ ...row, status: 'done' })))
+  const calls = writes(f).length
+  assert.match((await tick(f)).join('\n'), /ISSUE-CLOSE-HOLD.*link_from_task/)
+  assert.equal(writes(f).length, calls)
+  assert.equal(issueRecords(f).items['from-task'].source, 'task')
+})
+
+test('지시서 업무 번호가 같은 두 지시서는 각각 준비하고 기존 명시 연결을 우선한다', async () => {
+  const f = issueFixture({ config: taskSettings, gh: { issues: open7 }, items: [
+    { id: 'existing', title: '이미 연결한 항목', status: 'doing', issue: URL1, task: URL7 },
+  ] })
+  const prepare = (file: string, extra = '') => prepareIssue(f.repo, launchIssueInput(f.repo, `${extra}업무: #7\n## 할 일\n`, join(f.root, file)))
+  await inFixture(f, async () => {
+    const first = await prepare('one.md')
+    const second = await prepare('two.md')
+    assert.equal(first.issue, URL7)
+    assert.equal(second.issue, URL7)
+    assert.notEqual(first.key, second.key)
+    const existing = await prepare('existing.md', '보드 항목 id: existing\n')
+    assert.equal(existing.issue, URL1)
+    setBoard(f, [
+      { id: 'one', title: '첫 항목', status: 'wait' },
+      { id: 'two', title: '둘째 항목', status: 'wait' },
+    ])
+    await linkPreparedIssue(f.repo, 'one', first.key)
+    await linkPreparedIssue(f.repo, 'two', second.key)
+  })
+  assert.deepEqual(boardItems(f).map((row) => row.issue), [URL7, URL7])
+  assert.deepEqual(Object.values(issueRecords(f).items).map((row) => row.source), ['task', 'task'])
+})
+
+test('보류한 지시서 업무 후보가 보드 등록 뒤 남아 권한을 되찾으면 다시 연결된다', async () => {
+  const f = issueFixture({ config: taskSettings, gh: { issues: open7, permissions: { jon890: 'read' } }, items: [] })
+  await inFixture(f, async () => {
+    const input = launchIssueInput(f.repo, '업무: #7\n## 할 일\n', join(f.root, 'retry.md'))
+    const pending = await prepareIssue(f.repo, input)
+    assert.equal(pending.ok, true)
+    assert.equal(pending.issue, null)
+    setBoard(f, [{ id: 'later', title: '나중에 연결', status: 'wait', task: URL7 }])
+    await linkPreparedIssue(f.repo, 'later', pending.key)
+  })
+  assert.deepEqual(writes(f), [])
+  assert.deepEqual(issueRecords(f).items.later.taskRef, ['#7'])
+  writeFileSync(f.config, '{}')
+  await tick(f)
+  assert.deepEqual(writes(f), [])
+  writeFileSync(f.config, JSON.stringify(taskSettings))
+  patchGh(f, { permissions: { jon890: 'admin' } })
+  await tick(f)
+  assert.equal(boardItems(f)[0].issue, URL7)
+  assert.equal(issueRecords(f).items.later.taskRef, undefined)
+})
+
+test('설정이 기본값이면 업무 참조를 읽기 위한 GitHub 호출도 하지 않는다', async () => {
+  const f = issueFixture({ config: {}, items: [{ id: 'task', title: '업무', status: 'doing', task: URL7 }] })
+  await tick(f)
+  assert.deepEqual(ghState(f).calls, [])
+  assert.equal(boardItems(f)[0].issue, undefined)
+})
+
+for (const [name, task, gh, repo] of [
+  ['잘못된 주소', URL7 + '/extra', { issues: open7 }, undefined],
+  ['다른 저장소 주소', 'https://github.com/someone/other/issues/7', { issues: open7 }, undefined],
+  ['닫힌 이슈', URL7, { issues: { [`${SLUG}#7`]: { ...open7[`${SLUG}#7`], state: 'closed' } } }, undefined],
+  ['PR 응답', URL7, { issues: { [`${SLUG}#7`]: { ...open7[`${SLUG}#7`], pull_request: {} } } }, undefined],
+  ['상태 조회 실패', URL7, { issues: {} }, undefined],
+  ['권한 조회 실패', URL7, { issues: open7, fail: ['/permission'] }, undefined],
+  ['머신 정책의 소유자 이름과 같은 조직의 비공개 저장소', URL7, { issues: open7 }, { visibility: 'private', owner: 'jon890', ownerType: 'Organization', default_branch: 'main' }],
+] as const) {
+  test(`${name}이면 업무 기록의 연결을 보류하고 GitHub에 쓰지 않는다`, async () => {
+    const f = issueFixture({ config: { issues: { enabled: true, link_from_task: true } }, gh, repo,
+      items: [{ id: 'feat-a', title: '업무', status: 'doing', task, feature: FOLDER }] })
+    assert.match((await tick(f)).join('\n'), /ISSUE-SKIP feat-a/)
+    assert.equal(boardItems(f)[0].issue, undefined)
+    assert.deepEqual(writes(f), [])
+    assert.deepEqual(creates(f), [])
+    assert.deepEqual(await tick(f), [])
+  })
+}
+
+test('지시서와 보드가 다른 이슈를 가리키면 새 이슈 생성 없이 보류한다', async () => {
+  const f = issueFixture({ config: { issues: { enabled: true, link_from_task: true } }, gh: { issues: open7 },
+    items: [{ id: 'feat-a', title: '업무', status: 'doing', task: URL7, feature: FOLDER }] })
+  const input = launchIssueInput(f.repo, '보드 항목 id: feat-a\n업무: #8\n## 할 일\n')
+  const result = await inFixture(f, () => prepareIssue(f.repo, input))
+  assert.equal(result.ok, true)
+  assert.match(result.lines.join('\n'), /서로 다른 이슈/)
+  await tick(f)
+  assert.deepEqual(writes(f), [])
+  assert.deepEqual(creates(f), [])
+})
+
+test('새 업무 연결의 권한 확인이 실패하면 기존의 완료 항목도 이슈를 닫지 않는다', async () => {
+  const f = linked()
+  writeFileSync(f.config, JSON.stringify(taskSettings))
+  setBoard(f, [item(f, { status: 'done' }), { id: 'next', title: '추가 작업', status: 'wait', task: URL1 }])
+  patchGh(f, { fail: ['/permission'] })
+  const before = writes(f).length
+  await tick(f)
+  assert.equal(issue1(f).state, 'open')
+  assert.equal(writes(f).length, before)
+  patchGh(f, { fail: [] })
+  await tick(f)
+  assert.equal(boardItems(f)[1].issue, URL1)
+  assert.equal(issue1(f).state, 'open')
+})
+
+test('완료 항목만 있어도 쓰기 권한이나 이슈 상태를 읽지 못하면 댓글도 달지 않는다', async () => {
+  const f = linked()
+  setBoard(f, [item(f, { status: 'done' })])
+  const before = writes(f).length
+  for (const endpoint of ['/permission', `repos/${SLUG}/issues/1`]) {
+    patchGh(f, { fail: [endpoint] })
+    assert.match((await tick(f)).join('\n'), /ISSUE-ERROR feat-a/)
+    assert.equal(issue1(f).state, 'open')
+    assert.equal(writes(f).length, before)
+  }
+})
+
+test('보드의 이슈가 기록과 달라지면 두 이슈 모두 닫지 않는다', async () => {
+  const f = linked()
+  setBoard(f, [
+    item(f, { status: 'done', issue: URL7 }),
+    { id: 'explicit', title: '다른 연결', status: 'done', issue: URL7 },
+  ])
+  patchGh(f, { issues: { ...ghState(f).issues, ...open7 } })
+  const before = writes(f).length
+  await tick(f)
+  assert.equal(issue1(f).state, 'open')
+  assert.equal(ghState(f).issues[`${SLUG}#7`].state, 'open')
+  assert.equal(writes(f).length, before)
+})
+
+test('인계에서 받은 업무 연결은 설정이 꺼진 받는 보드에서도 자동으로 닫지 않는다', async () => {
+  const f = issueFixture({ config: {}, gh: { issues: open7 },
+    items: [{ id: 'inbound', title: '받은 업무', status: 'done', issue: URL7 }] })
+  const dir = join(f.repo, '.orch', 'state', 'handoffs')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'ho-20261207000000-ab.json'), JSON.stringify({ version: 1, id: 'ho-20261207000000-ab', role: 'receive', state: 'claimed', item: 'inbound', issue: URL7, issueSource: 'task' }))
+  assert.match((await tick(f)).join('\n'), /ISSUE-CLOSE-HOLD.*link_from_task/)
+  assert.equal(issueRecords(f).items.inbound.source, 'task')
+  assert.deepEqual(writes(f), [])
 })

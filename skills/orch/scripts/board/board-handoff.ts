@@ -68,7 +68,8 @@ import {
   remoteSender, removeRecord, RETURN_FAILED_SUBJECT, RETURN_REASONS, summaryProblem, writeRecord, writeSeen,
   type HandoffMessage, type HandoffRecord, type Peer, type ReturnReason,
 } from '../lib/handoff-records.ts'
-import { adoptLinkedIssue, repoKey } from '../lib/issues.ts'
+import { adoptLinkedIssue, readIssues, repoKey } from '../lib/issues.ts'
+import { issueKey } from '../core/issue-text.ts'
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { unattended } from '../lib/machine-config.ts'
 import { environmentPeers, loadMachinePolicy, loadRepoConfig, repoConfigPath, repoIdentity, setRepoCoordinator } from '../lib/multi-mac-policy.ts'
@@ -216,9 +217,12 @@ export function sendHandoff(env: Env, itemId: string, on: string, summary: strin
     const { state } = readClaims(ctx)
     if (state.pending || !sameSide(state.holder, { login: ctx.login, mac: ctx.self.id })) throw new Refused(`이 맥이 맡은 이슈가 아니다(${claimText(state)})`)
     // 준비 표시(preparing)가 있으면 그 번호를 이어 쓴다. 다시 보내기의 30분은 송신을 시작한 지금부터 센다
+    const link = readIssues(env.repo).items[itemId]
+    const fromTask = link?.source === 'task' && issueKey(link.issue) === issueKey(item.issue)
     record = {
       version: 1, id: record?.id ?? newHandoffId(), role: 'send', state: 'recorded', issue: item.issue, item: itemId, peer, branch: target.branch, commit: target.commit,
       summary: summary.trim(), messages: [], recordedAt: new Date().toISOString(), ...(opts.auto ? { auto: true } : {}), updatedAt: '',
+      ...(fromTask ? { issueSource: 'task' } : {}),
     }
     writeRecord(env.repo, record)
   }
@@ -241,7 +245,7 @@ function deliver(env: Env, record: HandoffRecord, itemId: string, ctx: ClaimCont
   const over = taken ? { ok: true as const, state: now } : handOverIssue(ctx, { id: env.peer.id, name: env.peer.environment }, record.id)
   if (!over.ok) throw new Refused(`넘김 댓글을 달지 못했다: ${over.reason}. 인계 기록 ${record.id} 는 남았다`)
   boardSet(env, [itemId, '--handoff', record.id, '--claim', claimText(over.state)])
-  const sent = sendMessage(env, { kind: 'request', id: record.id, issue: record.issue, branch: record.branch, commit: record.commit, from: env.selfId, to: env.peer.id, summary: record.summary })
+  const sent = sendMessage(env, { kind: 'request', id: record.id, issue: record.issue, issueSource: record.issueSource, branch: record.branch, commit: record.commit, from: env.selfId, to: env.peer.id, summary: record.summary })
   if (!sent.ok) {
     say(`HANDOFF-REFUSED 인계 ${record.id} 를 보내지 못했다: ${sent.error}. 원본과 기록은 남았다. 같은 명령으로 다시 보낸다`)
     return 1
@@ -442,8 +446,8 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
   }
   const itemId = existing ? String(existing.id) : freeItemId(env, `issue-${issue.number}`)
   // 이 맥이 넘겼던 이슈가 돌아왔다. 받은 기록에 적고 넘김 장부의 그 줄을 끝낸다(되돌아온 기능은 상한에서 뺀다)
-  const sentBefore = readRecords(env.repo).filter((r) => r.role === 'send' && r.state !== 'preparing' && r.issue === m.issue)
-  record = { version: 1, id: m.id, role: 'receive', state: 'registered', issue: m.issue, item: itemId, peer: env.peer, branch: m.branch, commit: m.commit, summary: m.summary, messages: [messageId], ...(sentBefore.length > 0 ? { returned: true } : {}), updatedAt: '' }
+  const sentBefore = readRecords(env.repo).filter((r) => r.role === 'send' && r.state !== 'preparing' && issueKey(r.issue) === issueKey(m.issue))
+  record = { version: 1, id: m.id, role: 'receive', state: 'registered', issue: m.issue, issueSource: m.issueSource, item: itemId, peer: env.peer, branch: m.branch, commit: m.commit, summary: m.summary, messages: [messageId], ...(sentBefore.length > 0 ? { returned: true } : {}), updatedAt: '' }
   // 보드 항목을 먼저 올린 뒤 기록을 남긴다. 항목 없이 기록만 남아 맡음까지 가는 일을 막는다
   ensureItem(env, record)
   writeRecord(env.repo, record)
@@ -490,7 +494,7 @@ function continueReceive(env: Env, record: HandoffRecord): Outcome {
   // 받은 이슈를 이슈 기록에 연결 상태로 적는다. 이 맥의 항목이 끝날 때 이슈 추적의 닫기 규칙이 닫는다. 실패는 다음 루프 틱의 이슈 동기화가 다시 한다
   try {
     const item = findItem(env, record.item)
-    if (item) for (const line of adoptLinkedIssue(env.repo, item)) say(line)
+    if (item) for (const line of adoptLinkedIssue(env.repo, item, record.issueSource)) say(line)
   } catch (e) {
     say(`HANDOFF-WAIT ${record.item} 이슈 기록에 연결하지 못했다: ${(e as Error).message}. 다음 이슈 동기화가 다시 한다`)
   }
