@@ -1852,8 +1852,17 @@ function onPaneFocus($, e, next) {
   return e.origin?.kind === 'person' ? recordInput($, e, next) : next(e)
 }
 
+async function loadMotionSetting($) {
+  try {
+    motionEnabled = await $.env.get('ORCH_BOARD_REDUCED_MOTION') !== '1'
+  } catch {
+    motionEnabled = false
+  }
+}
+
 export function register(on) {
   on('session.start', async ($, e, next) => {
+    await loadMotionSetting($)
     try { schedules = (await $.state.get(SCHEDULES_REF)).value || [] } catch { schedules = [] }
     await loadApprovalSelf($, false)
     await loadFile($)
@@ -1877,10 +1886,7 @@ export function register(on) {
 
   on('command.run', { command: 'board' }, async ($) => {
     folded.clear()
-    motionEnabled = false
-    try {
-      motionEnabled = await $.env.get('ORCH_BOARD_REDUCED_MOTION') !== '1'
-    } catch { /* 설정을 읽지 못한 화면에는 고정 장식을 쓴다 */ }
+    await loadMotionSetting($)
     await loadFile($)
     await loadApprovals($, true)
     networkPoll.input(await $.clock.now())

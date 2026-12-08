@@ -23,7 +23,7 @@ const ok = (value: unknown) => ({ value: { exitCode: 0, stderr: '', stdout: JSON
 const text = (value: string) => ({ value: { exitCode: 0, stderr: '', stdout: value } })
 const failure = { value: { exitCode: 1, stderr: '터미널이 닫혔어요', stdout: '' } }
 
-async function start($, on, motion = false, board = BOARD, startSession = true) {
+async function start($, on, motion = false, board = BOARD, { startSession = true, openBoard = true } = {}) {
   const state = { question: true, answered: true, approved: false, done: false, broken: false, closed: false,
     queue: 'direct' as 'direct' | 'inferred' | 'failed' }
   const toasts: string[] = []
@@ -81,7 +81,7 @@ async function start($, on, motion = false, board = BOARD, startSession = true) 
     return failure
   })
   if (startSession) await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
-  await $.command.run({ command: 'board' })
+  if (openBoard) await $.command.run({ command: 'board' })
   return { state, toasts, switches, calls, frames, scheduled: () => frames.length }
 }
 
@@ -126,7 +126,7 @@ test('접힌 좁은 보드에서 실제 활동과 답변 대기를 구분하고 
 })
 
 test('세션 시작 훅 없이 연 대화형 보드에서 작업 중 표시가 순서대로 움직인다', async ($, on) => {
-  const { frames, calls } = await start($, on, true, BOARD, false)
+  const { frames, calls } = await start($, on, true, BOARD, { startSession: false })
   expect(frames).toHaveLength(0)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const badge = (mark: string) => ui.find({ type: 'Text', text: mark + ' 작업 중' })
@@ -146,6 +146,26 @@ test('세션 시작 훅 없이 연 대화형 보드에서 작업 중 표시가 �
 
 test('움직임을 줄이는 설정에서는 작업 중 표시를 고정하고 프레임을 예약하지 않는다', async ($, on) => {
   const { frames } = await start($, on)
+  const ui = await $.ui.mount(PANE)
+  expect(await waitFor(() => ui.find({ type: 'Text', text: '● 작업 중' }), Boolean)).toBeTruthy()
+  expect(frames).toHaveLength(0)
+  await ui.unmount()
+})
+
+test('모듈을 다시 불러온 뒤 열려 있던 창에서도 작업 중 표시가 다음 프레임으로 바뀐다', async ($, on) => {
+  // 새 모듈에서 세션 시작만 실행하고, 이미 열려 있던 보드의 렌더 요청을 보낸다.
+  const { frames } = await start($, on, true, BOARD, { openBoard: false })
+  const ui = await $.ui.mount(PANE)
+  const badge = (mark: string) => ui.find({ type: 'Text', text: mark + ' 작업 중' })
+  expect(await waitFor(() => badge('·'), Boolean)).toBeTruthy()
+  expect(frames).toHaveLength(1)
+  frames[0]()
+  expect(await waitFor(() => badge('✢'), Boolean)).toBeTruthy()
+  await ui.unmount()
+})
+
+test('ORCH_BOARD_REDUCED_MOTION=1이면 모듈을 다시 불러온 뒤에도 작업 중 표시를 고정한다', async ($, on) => {
+  const { frames } = await start($, on, false, BOARD, { openBoard: false })
   const ui = await $.ui.mount(PANE)
   expect(await waitFor(() => ui.find({ type: 'Text', text: '● 작업 중' }), Boolean)).toBeTruthy()
   expect(frames).toHaveLength(0)
