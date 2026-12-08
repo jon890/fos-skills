@@ -1,1 +1,0 @@
-- `orch feedback collect` 에서 후보마다 slug 와 파일의 절대경로를 함께 보여 준다.
