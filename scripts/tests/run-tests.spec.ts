@@ -324,18 +324,24 @@ test('release', async () => { while (!existsSync(${JSON.stringify(release)})) aw
     assert.equal(parseArgs(["--changed"], 4).base, "origin/main");
   });
 
-  test("--changed --list 를 임시 저장소에서 부르면 첫 줄이 골라 돌리기 요약이고 다음 줄부터 고른 테스트와 tsc 다", async () => {
+  test("--changed --list 는 스크립트를 참조한 테스트와 폴더의 실행 정책 검사와 tsc 를 함께 보여 준다", async () => {
     const root = gitRepo({
-      "a/lib.ts": "export const x = 1;\n",
-      "a/tests/lib.spec.ts": 'import "../lib.ts";\n',
+      "skills/a/scripts/lib.ts": "export const x = 1;\n",
+      "skills/a/tests/lib.spec.ts": 'import "../scripts/lib.ts";\n',
+      "scripts/tests/runtime-policy.spec.ts": PASS,
       "b/tests/other.spec.ts": PASS,
     });
     git(root, "add", "-A");
     git(root, "commit", "-qm", "init");
-    write(root, "a/lib.ts", "export const x = 2;\n");
+    write(root, "skills/a/scripts/lib.ts", "export const x = 2;\n");
     const done = await runner(root, ["--changed", "--list", "--base", "HEAD"]);
     assert.equal(done.code, 0, done.out + done.err);
-    assert.deepEqual(done.out.trim().split("\n"), ["골라 돌리기: 바뀐 파일 1개, 고른 테스트 1개", "a/tests/lib.spec.ts", "tsc"]);
+    assert.deepEqual(done.out.trim().split("\n"), [
+      "골라 돌리기: 바뀐 파일 1개, 고른 테스트 2개",
+      "scripts/tests/runtime-policy.spec.ts",
+      "skills/a/tests/lib.spec.ts",
+      "tsc",
+    ]);
   });
 
   test("부모 환경에 NODE_TEST_CONTEXT 가 있어도 요약 줄이 나온다", async () => {

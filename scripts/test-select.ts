@@ -23,6 +23,7 @@
 //
 // 고르기:
 //   바뀐 파일에서 역방향으로 닿는 tests/ 아래 *.spec.ts 를 모은다. 바뀐 파일 자체가 테스트면 넣는다.
+//   폴더를 훑는 검사는 STRUCTURAL_CHECKS 에 등록된 경로가 바뀌면 함께 고른다.
 //   실행 설정(RUNTIME_FILES)이 바뀌었거나 그래프 계산이 실패하면 전체를 돈다. 고르기 실패가 통과로 보이지 않게 하려는 것이다.
 //   tsc 는 바뀐 .ts 파일이 하나라도 있으면 돈다(지운 것 포함). 타입 오류는 import 그래프 밖으로도 번진다.
 //   플러그인 테스트(claude plugin test .)는 `.claude-plugin/` 아래나 SKILL.md 가 바뀌었을 때만 돈다(스펙 DECISION21).
@@ -41,6 +42,15 @@ export const RUNTIME_FILES = [
   "scripts/test-select.ts",
 ];
 const RUNTIME_PATTERN = /^tsconfig[^/]*\.json$/;
+
+// 파일 이름을 직접 참조하지 않는 검사를 바뀐 경로로 고른다.
+const STRUCTURAL_CHECKS = [
+  { path: /^skills\/[^/]+\/scripts\/.+\.ts$/, tests: ["scripts/tests/runtime-policy.spec.ts"] },
+  { path: /^skills\/orch\/scripts\/core\/.+\.ts$/, tests: ["skills/orch/tests/core-boundary.spec.ts"] },
+  { path: /^skills\/orch\/scripts\/loop\//, tests: ["skills/orch/tests/loop-steps.spec.ts", "skills/orch/tests/script-folders.spec.ts"] },
+  // 내보내는 스킬 목록에 맞는지는 검사 자체가 판단한다.
+  { path: /^(?:skills|export-only-skills)\/[^/]+\/.+\.md$/, tests: ["scripts/tests/exported-neutral-wording.spec.ts"] },
+];
 
 // 고른 파일이 이 수 이상이면 대기열을 거친다(설계 DECISION3, 2026-12-06 실측 파일 평균 19초).
 export const SELECT_HEAVY_MIN = 20;
@@ -332,7 +342,13 @@ export function select(input: SelectInput): Selection {
   try {
     const code = known.filter((file) => CODE_FILE.test(file));
     const graph = buildGraph(code, read, [...known, ...changes.deleted]);
-    picked = reach(graph, all, new Set(tests));
+    const available = new Set(tests);
+    const selected = new Set(reach(graph, all, available));
+    for (const check of STRUCTURAL_CHECKS) {
+      if (!all.some((file) => check.path.test(file))) continue;
+      for (const test of check.tests) if (available.has(test)) selected.add(test);
+    }
+    picked = [...selected].sort();
   } catch (error) {
     return { full: true, reason: `영향 계산이 실패했다(${(error as Error).message})`, changed: all.length, tests, tsc: true, plugin };
   }

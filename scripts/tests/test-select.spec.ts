@@ -252,6 +252,44 @@ describe("select", { concurrency: true }, () => {
   });
 });
 
+describe("폴더를 훑는 검사 선택", () => {
+  const runtime = "scripts/tests/runtime-policy.spec.ts";
+  const core = "skills/orch/tests/core-boundary.spec.ts";
+  const steps = "skills/orch/tests/loop-steps.spec.ts";
+  const folders = "skills/orch/tests/script-folders.spec.ts";
+  const wording = "scripts/tests/exported-neutral-wording.spec.ts";
+  const dependency = "skills/orch/tests/sample.spec.ts";
+  const tests = [wording, folders, steps, core, runtime, dependency];
+  const cases = [
+    { name: "스킬 진입 스크립트를 고치면 실행 정책을 검사한다", changed: ["skills/plan/scripts/plan.ts"], expected: [runtime] },
+    { name: "스킬에 중첩 스크립트를 추가하면 실행 정책을 검사한다", changed: ["skills/plan/scripts/lib/nested/new.ts"], expected: [runtime] },
+    { name: "orch 코어 스크립트를 지우면 실행 정책과 코어 경계를 검사한다", deleted: ["skills/orch/scripts/core/old.ts"], expected: [runtime, core] },
+    { name: "루프 단계를 옮기면 실행 정책과 단계 순서와 파일 배치를 검사한다", changed: ["skills/orch/scripts/loop/steps/new.ts"], deleted: ["skills/orch/scripts/loop/steps/old.ts"], expected: [runtime, steps, folders] },
+    { name: "내보내는 스킬의 문서를 고치면 중립 문구를 검사한다", changed: ["skills/plan/references/guide.md"], expected: [wording] },
+    { name: "내보내기 전용 스킬의 문서를 지워도 중립 문구를 검사한다", deleted: ["export-only-skills/korean-check/README.md"], expected: [wording] },
+    { name: "이름이 비슷해도 검사 경로 밖의 파일이면 구조 검사를 고르지 않는다", changed: ["docs/guide.md", "skills/orch/scripts/loop-backup/README.txt", "skills/orch/scripts/core-backup/README.txt", "skills/plan/references/example.ts"], expected: [] },
+  ];
+  for (const { name, changed = [], deleted = [], expected } of cases) {
+    test(name, () => {
+      const s = select({ changes: { changed, deleted }, known: [...tests, ...changed], tests, read: () => "" });
+      assert.equal(s.full, false);
+      assert.deepEqual(s.tests, expected);
+    });
+  }
+
+  test("구조 검사와 직접 참조한 테스트를 함께 고르고 같은 검사는 한 번만 넣는다", () => {
+    const changed = "skills/orch/scripts/core/sample.ts";
+    const available = [dependency, core];
+    const s = select({
+      changes: { changed: [changed], deleted: [] },
+      known: [...available, changed],
+      tests: available,
+      read: (file) => available.includes(file) ? 'import "../scripts/core/sample.ts";' : "",
+    });
+    assert.deepEqual(s.tests, [core, dependency]);
+  });
+});
+
 describe("needsHeavy", () => {
   const base: Selection = { full: false, changed: 1, tests: [], tsc: false, plugin: false };
   test("전체, 플러그인 테스트, 고른 수가 기준 이상이면 대기열을 거친다", () => {
