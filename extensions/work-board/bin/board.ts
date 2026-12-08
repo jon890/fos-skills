@@ -1451,6 +1451,8 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
         if (a.prRow !== undefined || linked.length === 1) {
           const picked = pickRow(item, { number: a.prRow === undefined ? undefined : Number(a.prRow), pr: target === undefined ? undefined : Number(target), repo: a.repo })
           if (typeof picked === 'string') throw new Refused(`${picked}: ${id}`)
+          // 워크트리를 새 브랜치나 다른 줄에 다시 쓰면 앞 작업의 PR 을 지운다. 남기면 이미 머지된 PR 이 새 줄에 미머지로 걸린다
+          if (a.fields.pr === undefined && (changedBranch || (row['pr-row'] !== undefined && row['pr-row'] !== picked.id))) row.pr = null
           row['pr-row'] = picked.id
           delete row['pr-row-lost']
           assigned = picked

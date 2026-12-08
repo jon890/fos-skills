@@ -211,6 +211,15 @@ test('단계 없는 후속 worker 를 줄 번호로 배정하면서 준 PR 은 �
   assert.deepEqual(rows(file).find((row) => row.id === 'r1')!.prs.map((pr) => pr.number), [101])
 }))
 
+test('PR 줄에 배정했던 워크트리를 새 브랜치로 다른 줄에 다시 쓰면 앞 작업의 PR 을 새 줄에 걸지 않는다', () => withBoard((file) => {
+  applyDesign(file)
+  ok(file, ['worker-add', 'a', 'follow', '--worktree', 'f1', '--branch', 'bf', '--dispatch', 'df', '--pr', '101', '--pr-row', '1'])
+  ok(file, ['worker-add', 'a', 'follow', '--worktree', 'f1', '--branch', 'bf-new', '--dispatch', 'df2', '--pr-row', '2'])
+  const worker = (item(file, 'a').workers as Record<string, unknown>[]).find((one) => one.worktree === 'f1')!
+  assert.deepEqual([worker['pr-row'], worker.pr ?? null], ['r2', null])
+  assert.deepEqual(rows(file).map((row) => row.prs.map((pr) => pr.number)), [[101], [], []])
+}))
+
 test('표에서 빠진 줄은 --drop 으로 치우고 배정된 worker 의 배정을 풀며, 표에 있는 줄과 머지된 PR 이 걸린 줄은 거절한다', () => withBoard((file) => {
   applyDesign(file)
   impl(file, 'w2', '기능 implementation 2/3', ['--pr-row', '2'])
