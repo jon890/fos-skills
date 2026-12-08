@@ -530,6 +530,60 @@ test('phase 안의 검증 계획과 필드 없는 옛 계획을 받는다', () =
   assert.equal(checkVerification(repo, old, true).code, 1)
 })
 
+const PR_ROWS_HEADER = '## PR 나눔\n\n| 번호 | 이름 | 맡는 요구사항 | 앞 PR |\n| --- | --- | --- | --- |\n'
+
+function checkPrRows(rows: string, heading = PR_ROWS_HEADER): Result {
+  const repo = feature(VALID_REQ)
+  repo.file(DESIGN_PATH, DESIGN + '\n' + heading + rows)
+  return check(repo, SPEC, '--design', DESIGN_PATH)
+}
+
+test('PR 나눔 절이 없는 기존 설계는 통과한다', () => {
+  const result = checkPrRows('', '')
+  assert.equal(result.code, 0, result.stdout)
+})
+
+test('스펙의 모든 요구사항을 한 PR에 맡기면 통과한다', () => {
+  const result = checkPrRows('| 1 | 작업 취소 | REQ1, REQ2 | - |\n')
+  assert.equal(result.code, 0, result.stdout)
+})
+
+test('한 요구사항을 여러 PR이 나누고 앞 PR을 쉼표로 이으면 통과한다', () => {
+  const result = checkPrRows(
+    '| 1 | 권한 확인 | REQ1 | - |\n' +
+    '| 2 | 취소 API | REQ1 | 1 |\n' +
+    '| 3 | 이력 저장 | REQ2 | 1, 2 |\n\n의존 관계를 본문에서 설명한다.\n',
+  )
+  assert.equal(result.code, 0, result.stdout)
+})
+
+for (const [scenario, row, message] of [
+  ['번호가 건너뛰면', '| 3 | 이력 저장 | REQ2 | 1 |', /2번째 행 번호는 2/],
+  ['스펙에 없는 요구사항이 들어가면', '| 2 | 이력 저장 | REQ2, REQ99 | 1 |', /스펙에 없는 요구사항.*REQ99/],
+  ['스펙의 요구사항을 빠뜨리면', '| 2 | 권한 필터 | REQ1 | 1 |', /맡기지 않은 요구사항.*REQ2/],
+  ['이름 양끝의 공백을 지웠을 때 이름이 같으면', '| 2 |  권한 확인  | REQ2 | 1 |', /이름이 중복/],
+  ['자기 번호를 앞 PR로 적으면', '| 2 | 이력 저장 | REQ2 | 2 |', /자기보다 앞 번호/],
+  ['나중 번호를 앞 PR로 적으면', '| 2 | 이력 저장 | REQ2 | 1, 3 |', /자기보다 앞 번호/],
+  ['앞 PR 칸을 비우면', '| 2 | 이력 저장 | REQ2 |  |', /자기보다 앞 번호/],
+  ['표의 칸을 빠뜨리면', '| 2 | 이력 저장 | REQ2 |', /4칸이어야 한다/],
+  ['표 사이에 빈 줄을 넣으면', '\n| 2 | 이력 저장 | REQ2 | 1 |', /표 행은 빈 줄 없이/],
+] as const) {
+  test(`PR 나눔 표에서 ${scenario} 문서 검사가 실패한다`, () => {
+    const result = checkPrRows(`| 1 | 권한 확인 | REQ1 | - |\n${row}\n`)
+    assert.equal(result.code, 1)
+    assert.match(result.stdout, message)
+  })
+}
+
+test('PR 나눔 절의 표 머리글이 잘못되거나 본문 행이 없으면 실패한다', () => {
+  const wrongHeader = checkPrRows('| 1 | 작업 취소 | REQ1, REQ2 | - |', PR_ROWS_HEADER.replace('앞 PR', '선행'))
+  assert.equal(wrongHeader.code, 1)
+  assert.match(wrongHeader.stdout, /순서의 표가 필요하다/)
+  const noRows = checkPrRows('')
+  assert.equal(noRows.code, 1)
+  assert.match(noRows.stdout, /한 행 이상/)
+})
+
 test('스펙과 설계 양식은 실제 사용자 확인을 요구한다', () => {
   const specTemplate = join(ROOT, 'skills/spec/templates/spec.md')
   const designTemplate = join(ROOT, 'skills/technical-design/templates/design.md')
