@@ -23,8 +23,9 @@ const ok = (value: unknown) => ({ value: { exitCode: 0, stderr: '', stdout: JSON
 const text = (value: string) => ({ value: { exitCode: 0, stderr: '', stdout: value } })
 const failure = { value: { exitCode: 1, stderr: '터미널이 닫혔어요', stdout: '' } }
 
-async function start($, on, motion = false) {
-  const state = { question: true, answered: true, approved: false, done: false, broken: false, closed: false }
+async function start($, on, motion = false, board = BOARD) {
+  const state = { question: true, answered: true, approved: false, done: false, broken: false, closed: false,
+    queue: 'direct' as 'direct' | 'inferred' | 'failed' }
   const toasts: string[] = []
   const switches: string[][] = []
   const calls: string[][] = []
@@ -48,7 +49,7 @@ async function start($, on, motion = false) {
   on('fs.exists', (_, e) => ({ value: e.path === APPROVALS || e.path === '/repo/.omc/board.json' }))
   on('fs.read', (_, e) => ({ value: e.path === APPROVALS ? JSON.stringify({ entries: [{
     id: 'decision-q', state: state.approved ? 'approved' : 'open', version: 1, title: '결정 확인', kind: 'spec', run: 'run',
-  }] }) : BOARD }))
+  }] }) : board }))
   on('process.run', (_, e) => {
     const argv = e.argv
     calls.push(argv)
@@ -57,6 +58,11 @@ async function start($, on, motion = false) {
     if (argv[2]?.endsWith('/board-queries/board-approvals.ts')) return text(APPROVALS)
     if (argv[2]?.endsWith('/bin/approvals.ts')) return ok({ worker: false })
     if (argv[2]?.endsWith('/bin/gate-activity.ts')) return ok([])
+    if (argv[2]?.endsWith('/bin/merge-queue.ts')) return state.queue === 'failed' ? failure : ok({
+      enabled: true, running: true, error: null,
+      prs: { 41: { place: 'turn', reason: '체크 대기' }, 42: { place: 'turn', reason: '머지' }, 43: { place: 'queued', rank: 2 } },
+      ...(state.queue === 'direct' ? { activePrs: [41, 42] } : {}),
+    })
     if (argv.includes('run-current')) return ok({ result: { run: { id: 'run' } } })
     if (argv.includes('worker-list')) return state.broken ? failure : ok({ result: { workers: ['spec', 'dev', 'check', 'idle'].map((id) => ({
       dispatchId: id, dispatchStatus: 'dispatched', workerState: 'ready', agentTerminalHandle: 'term_' + id,
@@ -148,5 +154,43 @@ test('사용자가 답하면 두 단계가 함께 일하고 워커 조회가 끊
   await $.command.run({ command: 'board' })
   expect(visibleText(await waitFor(item, (node) => !visibleText(node).includes('작업 중')))).not.toContain('작업 중')
   expect(await ui.find({ type: 'Button', key: 'terminal-open-a-w-0' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('직접 확인한 머지 차례만 접힌 보드에 보이고 다음 조회에서 확인하지 못하면 사라진다', async ($, on) => {
+  const [first] = JSON.parse(BOARD).items
+  const queueItem = (id: string, pr: number) => ({
+    id, title: id, pr, status: 'doing', stages: 'merge=2', details: ['1. 준비', '2. 머지', '3. 확인'],
+  })
+  const board = JSON.stringify({ items: [
+    { ...first, pr: 41, stages: 'merge=2' }, queueItem('workerless', 42), queueItem('waiting', 43),
+  ] })
+  const { state, scheduled } = await start($, on, false, board)
+  const ui = await $.ui.mount(PANE)
+  const item = (id: string) => ui.find({ type: 'Box', key: 'item-' + id })
+  const workerless = () => item('workerless')
+  const direct = await waitFor(workerless, (node) => visibleText(node).includes('작업 중'))
+  expect(visibleText(direct.children.find((child) => child.props.key === 'head'))).toContain('● 작업 중')
+  expect(visibleText(direct).match(/머지/g)).toHaveLength(1)
+  expect(visibleText(await ui.find({ type: 'Box', key: 'workerless-activity-1' }))).toContain('머지● 작업 중')
+  expect(visibleText(await item('waiting'))).not.toContain('작업 중')
+  expect(visibleText(await item('a'))).toContain('개발답 기다림')
+  expect(await ui.find({ type: 'Button', key: 'terminal-open-a-activity-1' })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'terminal-open-a-w-0' })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'terminal-open-workerless-activity-1' })).toBeUndefined()
+  expect(scheduled()).toBe(0)
+
+  state.queue = 'inferred'
+  await $.command.run({ command: 'board' })
+  expect(visibleText(await waitFor(workerless, (node) => !visibleText(node).includes('작업 중')))).not.toContain('작업 중')
+  expect(await ui.find({ type: 'Button', key: 'terminal-open-a-activity-1' })).toBeTruthy()
+
+  state.queue = 'direct'
+  state.broken = true
+  await $.command.run({ command: 'board' })
+  expect(visibleText(await waitFor(workerless, (node) => visibleText(node).includes('작업 중')))).toContain('작업 중')
+  state.queue = 'failed'
+  await $.command.run({ command: 'board' })
+  expect(visibleText(await waitFor(workerless, (node) => !visibleText(node).includes('작업 중')))).not.toContain('작업 중')
   await ui.unmount()
 })

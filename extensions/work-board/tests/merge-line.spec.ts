@@ -56,5 +56,5 @@ test('루프의 대기 이유를 사람이 읽는 말로 옮기고, 모르는 �
 test('출력에 enabled 가 없으면 형식 오류로 던진다', () => {
   assert.throws(() => parseQueueView(JSON.stringify({ running: false, prs: {}, error: null })), /형식이 달라요/)
   assert.deepEqual(parseQueueView(JSON.stringify({ enabled: true, running: false, prs: {}, error: null })),
-    { enabled: true, running: false, prs: {}, error: null })
+    { enabled: true, running: false, prs: {}, error: null, activePrs: [] })
 })

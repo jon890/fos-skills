@@ -1,8 +1,12 @@
+import { prNumbers, stagesOf } from '../../skills/orch/scripts/core/board-pr-stages.ts'
+
 type Worker = { id?: string; worktree: string; terminal: string; host?: string; activity?: string }
 type Terminal = { host: string; handle: string; lastOutputAt: number | null }
-type WorkerRow = { status: string; dispatch?: string | null; worktree: string; at?: string; 'feature-steps'?: string; 'todo-steps'?: string }
+type PrStages = { pr?: unknown; stages?: unknown }
+type WorkerRow = PrStages & { status: string; dispatch?: string | null; worktree: string; at?: string; 'feature-steps'?: string; 'todo-steps'?: string }
 type Step = { number?: number | null; state: string; counted: boolean }
 type WorkerActivity = { working: boolean; answering: boolean; terminal: Terminal | undefined; relativeTime: string }
+type StepActivity = { workers: Map<Worker, WorkerActivity>; answering: boolean; queue?: true }
 
 function assignedWorker(row: WorkerRow, workers: readonly Worker[]): Worker | undefined {
   if (row.dispatch) return workers.find((worker) => worker.id === row.dispatch)
@@ -14,8 +18,42 @@ function assignedStep(row: WorkerRow, steps: readonly Step[]): number | undefine
   const feature = (row['feature-steps'] || '').split(',')
   const todo = (row['todo-steps'] || '').split(',').map((pair) => pair.split('=')[1] || '')
   const numbers = new Set([...feature, ...todo].filter((n) => /^[1-9]\d*$/.test(n)).map(Number))
+  return uniquePendingStep(steps, numbers)
+}
+
+function uniquePendingStep(steps: readonly Step[], numbers: ReadonlySet<number>): number | undefined {
   const candidates = steps.flatMap((step, index) => step.counted && step.state !== 'done' && numbers.has(step.number ?? 0) ? [index] : [])
   return candidates.length === 1 ? candidates[0] : undefined
+}
+
+function queueActivity(item: PrStages, rows: readonly WorkerRow[], steps: readonly Step[], activePrs: readonly number[]) {
+  const itemPrs = prNumbers(item.pr)
+  const workerPrs = new Map<string, Set<number>>()
+  for (const row of rows) {
+    const merge = stagesOf(row)?.merge
+    for (const pr of prNumbers(row.pr)) {
+      const candidates = workerPrs.get(pr) ?? new Set<number>()
+      if (merge !== undefined && merge > 0) candidates.add(merge)
+      workerPrs.set(pr, candidates)
+    }
+  }
+  // 항목의 pr에는 후속 PR도 쌓인다. 자체 머지 단계가 있는 PR을 빼고 항목 단계의 주인을 찾는다.
+  const basePrs = [...itemPrs].filter((pr) => !workerPrs.get(pr)?.size)
+  const baseMerge = stagesOf(item)?.merge
+  const activeSteps = new Set<number>()
+  let active = false
+  for (const number of activePrs) {
+    const pr = String(number)
+    const candidates = workerPrs.get(pr)
+    if (!itemPrs.has(pr) && !candidates) continue
+    active = true
+    const merge = candidates?.size === 1 ? candidates.values().next().value
+      : !candidates?.size && basePrs.length === 1 && basePrs[0] === pr ? baseMerge : undefined
+    if (merge === undefined || merge <= 0) continue
+    const step = uniquePendingStep(steps, new Set([merge]))
+    if (step !== undefined) activeSteps.add(step)
+  }
+  return { active, steps: activeSteps }
 }
 
 export function answeringDispatches(
@@ -52,9 +90,10 @@ export function boardActivity(
     gateWaits: ReadonlySet<string> | null
     now: number
   },
+  queue?: { item: PrStages; activePrs: readonly number[] },
 ) {
   const byWorker = new Map<WorkerRow, WorkerActivity>()
-  const byStep = new Map<number, { workers: Map<Worker, WorkerActivity>; answering: boolean }>()
+  const byStep = new Map<number, StepActivity>()
   for (const row of rows) {
     if (row.status !== 'working') continue
     const worker = assignedWorker(row, input.workers)
@@ -75,13 +114,18 @@ export function boardActivity(
     step.answering ||= answering
     byStep.set(index, step)
   }
+  const merge = queue?.activePrs.length ? queueActivity(queue.item, rows, steps, queue.activePrs) : undefined
+  for (const index of merge?.steps ?? []) {
+    const step = byStep.get(index) || { workers: new Map<Worker, WorkerActivity>(), answering: false }
+    byStep.set(index, { ...step, queue: true })
+  }
   return {
-    active: [...byWorker.values()].some((value) => value.working),
+    active: merge?.active === true || [...byWorker.values()].some((value) => value.working),
     workers: byWorker,
     steps: new Map([...byStep].map(([index, step]) => [index, {
-      working: step.workers.size > 0,
+      working: step.queue === true || step.workers.size > 0,
       answering: step.answering,
-      terminal: step.workers.size === 1 ? step.workers.values().next().value?.terminal : undefined,
+      terminal: !step.queue && step.workers.size === 1 ? step.workers.values().next().value?.terminal : undefined,
     }])),
   }
 }

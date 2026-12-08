@@ -94,3 +94,54 @@ test('같은 Run의 열린 결정과 Gate 대기가 해제되면 현재 활동�
   assert.equal(noTerminals.active, true)
   assert.equal(noTerminals.steps.get(1)?.terminal, undefined)
 })
+
+test('워커가 없어도 차례 PR의 항목 제목과 지정한 머지 단계가 작업 중으로 보인다', () => {
+  const item = { pr: '#41', stages: 'pr=1,merge=3' }
+  const queue = { item, activePrs: [41] }
+  const noWorkerData = { ...input, workers: [], answering: null }
+  const view = boardActivity([], steps, noWorkerData, queue)
+  assert.equal(view.active, true)
+  assert.deepEqual([...view.steps], [[2, { working: true, answering: false, terminal: undefined }]])
+  assert.equal(boardActivity([], steps, noWorkerData, { ...queue, activePrs: [] }).active, false)
+  assert.equal(boardActivity([], steps, noWorkerData, { ...queue, activePrs: [42] }).active, false)
+})
+
+test('끝난 후속 워커의 PR도 자기 머지 단계에 붙고 앞 PR은 항목의 머지 단계에 붙는다', () => {
+  const item = { pr: '#41, #42', stages: 'merge=2' }
+  const follow = row('a', { status: 'done', pr: 42, stages: 'merge=3' })
+  for (const [pr, index] of [[41, 1], [42, 2]]) {
+    const view = boardActivity([follow], steps, input, { item, activePrs: [pr] })
+    assert.equal(view.active, true)
+    assert.deepEqual([...view.steps.keys()], [index])
+  }
+  const view = boardActivity([follow], steps, input, { item: {}, activePrs: [42] })
+  assert.deepEqual([...view.steps.keys()], [2])
+})
+
+test('머지 단계가 완료됐거나 현재 PR의 단계를 특정할 수 없으면 제목만 표시한다', () => {
+  const follow = row('a', { status: 'done', pr: 42, stages: 'merge=3' })
+  const other = row('b', { status: 'done', pr: 42, stages: 'merge=2' })
+  const cases = [
+    { item: { pr: 42, stages: 'merge=1' }, rows: [] },
+    { item: { pr: 42, stages: 'pr=2' }, rows: [] },
+    { item: { pr: 42, stages: 'merge=4' }, rows: [] },
+    { item: { pr: '41, #42', stages: 'merge=2' }, rows: [] },
+    { item: {}, rows: [follow, other] },
+  ]
+  for (const { item, rows } of cases) {
+    const view = boardActivity(rows, steps, input, { item, activePrs: [42] })
+    assert.equal(view.active, true)
+    assert.equal(view.steps.size, 0)
+  }
+})
+
+test('큐와 워커가 같은 단계에 있으면 단계 단추만 숨기고 다른 단계의 답 기다림은 유지한다', () => {
+  const rows = [row('a', { 'feature-steps': '2' }), row('b', { 'feature-steps': '3' })]
+  const view = boardActivity(rows, steps, { ...input, answering: new Set(['b']) }, {
+    item: { pr: 41, stages: 'merge=2' }, activePrs: [41],
+  })
+  assert.deepEqual(view.steps.get(1), { working: true, answering: false, terminal: undefined })
+  assert.deepEqual(view.steps.get(2), { working: false, answering: true, terminal: undefined })
+  assert.equal(view.workers.get(rows[0])?.terminal?.handle, 'term_a')
+  assert.equal(view.workers.get(rows[1])?.terminal?.handle, 'term_b')
+})

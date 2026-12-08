@@ -104,6 +104,7 @@ test('살아 있는 차례 기록이 루프의 큐 기록보다 앞서고, 큐 �
   const view = readView(state, (pid) => alive.has(pid), true)
   assert.equal(view.running, true)
   assert.equal(view.error, null)
+  assert.deepEqual(view.activePrs, [10])
   assert.deepEqual(view.prs['10'], { place: 'turn', rank: 1, reason: '체크 대기', at: 'S' })
   assert.deepEqual(view.prs['14'], { place: 'queued', rank: 2, reason: '#10 차례 대기', at: 'S' })
   assert.equal(view.prs['11'].place, 'out')
@@ -122,6 +123,7 @@ test('차례 기록이 없으면 루프가 건 큐를 쓰고, 그 큐의 명령�
     12: { place: 'turn', rank: 1, reason: '차례 시작', at: 'A' },
     13: { place: 'queued', rank: 2, reason: '#12 차례 대기', at: 'A' },
   })
+  assert.equal(view.activePrs, undefined)
   // 큐 프로세스가 끝났으면 도는 큐가 없다
   assert.deepEqual(readView(state, () => false, true), { enabled: true, running: false, prs: {}, error: null })
 })
@@ -139,6 +141,28 @@ test('자동 머지가 꺼져도 코디네이터가 건 큐의 차례 기록이 
   const view = readView(state, (pid, marker) => pid === 99 && marker === 'merge_queue.', false)
   assert.equal(view.enabled, true)
   assert.deepEqual(Object.keys(view.prs).sort(), ['20', '21'])
+  assert.deepEqual(view.activePrs, [20])
+})
+
+test('차례 시작 전과 끝 단계에는 살아 있는 큐라도 작업 중인 PR이 없다', () => {
+  mkdirSync(join(state, 'queue-turn'))
+  const file = join(state, 'queue-turn', '99.json')
+  for (const [pr, phase] of [[null, '차례 시작'], [20, '끝']]) {
+    writeFileSync(file, JSON.stringify({ pid: 99, prs: [20, 21], pr, phase, since: 'S' }))
+    const view = readView(state, () => true, false)
+    assert.equal(view.running, true)
+    assert.equal(view.activePrs, undefined)
+  }
+})
+
+test('큐 프로세스가 종료되거나 차례 파일을 읽을 수 없으면 다음 조회에서 활동이 사라진다', () => {
+  mkdirSync(join(state, 'queue-turn'))
+  const file = join(state, 'queue-turn', '99.json')
+  writeFileSync(file, JSON.stringify({ pid: 99, prs: [20, 21], pr: 20, phase: '체크 대기', since: 'S' }))
+  assert.deepEqual(readView(state, () => true, false).activePrs, [20])
+  assert.equal(readView(state, () => false, false).activePrs, undefined)
+  writeFileSync(file, '{')
+  assert.equal(readView(state, () => true, false).activePrs, undefined)
 })
 
 test('설정의 queue.auto_merge 가 true 일 때만 켜진 것으로 보고, 설정이 없거나 깨졌으면 꺼진 것으로 본다', () => {
