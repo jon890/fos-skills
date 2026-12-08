@@ -173,6 +173,8 @@ beforeEach(() => {
     SPEC_LINT: join(binDir, 'spec-lint-ok.sh'),
     // 실제 Orca 프로필에 기대지 않게 없는 폴더로 고정한다(Orca 없음이라 프로필 판정을 건너뛴다). 판정은 「claude 프로필 준비 판정」 에서 본다
     ORCA_CLAUDE_PROFILES: join(tmp, 'no-profiles'),
+    // 실제 grok 의 요금제 한도를 부르지 않게 없는 실행 파일로 고정한다(한도 미확인). 판독은 lib-grok-limits.spec.ts 가 본다
+    GROK_BIN: join(tmp, 'no-grok'),
     // 이 기계의 셸 설정에 기대지 않게 worker 셸의 PATH 를 고정한다. 판정은 「worker 셸의 orch 판정」 에서 본다
     ORCH_WORKER_PATH: workerPathWithOrch(tmp),
     LAUNCH_POLL: '0',
@@ -671,14 +673,127 @@ describe('시작 전 모델 한도', () => {
     assert.equal(lines('orca orchestration worker-start').length, 1)
   })
 
-  test('REQ3, REQ8: small-fix 행의 Grok 은 후보 밖 이유 없이 Grok 으로 뜨고 한도를 읽지 못했다는 줄을 한 번 낸다', () => {
-    writeFileSync(spec, '# 일\n허락: push\nworker 선택: `grok` `grok-4.7` effort `high`. 행: small-fix. 이유: 정해진 작은 수정.')
+  test('REQ3, REQ8: small-fix 행의 Grok 은 후보 밖 이유 없이 Grok 으로 뜨고 한도를 읽지 못하면 이유 한 줄을 낸다', () => {
+    writeFileSync(spec, GROK_SMALL)
     state(once)
     const r = launch(['--worktree', worktree], 'bash', false)
     assert.equal(r.code, 0, both(r))
     assert.match(started(), /--agent grok --model grok-4\.7 --effort high/)
-    assert.deepEqual(r.stdout.match(/^USAGE-UNKNOWN grok .*$/gm), ['USAGE-UNKNOWN grok 한도 조회를 아직 지원하지 않는다'])
+    assert.deepEqual(r.stdout.match(/^USAGE-UNKNOWN grok .*$/gm), ['USAGE-UNKNOWN grok grok 실행 파일을 찾지 못했다'])
     assert.equal(override(r), undefined)
+  })
+
+  // 가짜 `grok usage --json`. used 가 null 이면 Grok Build 1.0 처럼 요금제 한도를 내지 않고 1 로 끝난다
+  const GROK_SMALL = '# 일\n허락: push\nworker 선택: `grok` `grok-4.7` effort `high`. 행: small-fix. 이유: 정해진 작은 수정.'
+  const CODEX_SMALL = '# 일\n허락: push\n결제 승인 화면의 문구를 고친다.\nworker 선택: `codex` `gpt-6.2-sol` effort `low`. 행: small-fix. 이유: 정해진 작은 수정.'
+  function grok(used: number | null) {
+    const reset = new Date(Date.now() + 3_600_000).toISOString()
+    const body = used === null ? 'echo "Run /usage inside grok instead" >&2; exit 1'
+      : `echo '${JSON.stringify({ status: 'ok', period: 'weekly', usedPercent: used, resetsAt: reset })}'`
+    env.GROK_BIN = join(tmp, 'fake-grok')
+    writeFileSync(env.GROK_BIN, `#!/bin/sh\necho "grok $*" >> "$FAKE_LOG"\n${body}\n`)
+    chmodSync(env.GROK_BIN, 0o755)
+    return reset
+  }
+
+  test('REQ8: Grok 한도가 남아 있으면 요금제 한도를 한 번 읽고 Grok 으로 띄운다', () => {
+    grok(99.9)
+    writeFileSync(spec, GROK_SMALL)
+    state(once)
+    const r = launch(['--worktree', worktree], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(started(), /--agent grok --model grok-4\.7 --effort high/)
+    assert.doesNotMatch(r.stdout, /USAGE-UNKNOWN grok/)
+    assert.equal(lines('grok usage --json').length, 1)
+    assert.equal(override(r), undefined)
+  })
+
+  test('REQ8: Grok 이 요금제 한도를 내지 않으면(Grok Build 1.0) 종료 코드를 이유로 USAGE-UNKNOWN 을 내고 Grok 으로 띄운다', () => {
+    grok(null)
+    writeFileSync(spec, GROK_SMALL)
+    state(once)
+    const r = launch(['--worktree', worktree], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(started(), /--agent grok/)
+    assert.deepEqual(r.stdout.match(/^USAGE-UNKNOWN grok .*$/gm), ['USAGE-UNKNOWN grok grok usage 가 요금제 한도를 내지 않았다(종료 코드 1)'])
+    assert.doesNotMatch(r.stdout, /Run \/usage/)
+  })
+
+  test('REQ8, REQ9: Grok 이 소진되면 small-fix 행의 첫 비Grok 후보를 그 칸의 effort 로 띄우고 한도 이유를 기록한다', () => {
+    const reset = grok(100)
+    writeFileSync(spec, GROK_SMALL)
+    state(once)
+    const r = launch(['--worktree', worktree], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(started(), /--agent codex --model gpt-6\.2-sol --effort low/)
+    assert.deepEqual(override(r), {
+      row: 'small-fix', agent: 'codex', model: 'gpt-6.2-sol', effort: 'low',
+      from: { agent: 'grok', model: 'grok-4.7', effort: 'high' }, reason: `한도: grok-4.7 주간 100%, ${reset}`,
+    })
+    assert.deepEqual(launchHistory(worktree).at(-1)?.effective?.candidateOverride?.from?.agent, 'grok')
+  })
+
+  test('REQ9: Grok 과 행의 Codex 가 소진되면 표 순서의 다음 후보인 Claude 를 그 칸의 effort 로 띄운다', () => {
+    grok(100)
+    const { account } = codex(100)
+    state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0) } })
+    writeFileSync(spec, GROK_SMALL)
+    const r = launch(['--worktree', worktree], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(started(), /--agent claude --model opus --effort medium/)
+    assert.match(override(r)?.reason, /^한도: grok-4\.7 주간 100%/)
+  })
+
+  test('REQ9: simple-apply 의 Grok 이 소진되면 행의 첫 후보 Claude Haiku 를 그 칸의 effort 기본(--effort 없음)으로 띄운다', () => {
+    grok(100)
+    writeFileSync(spec, GROK_SMALL.replace('small-fix', 'simple-apply'))
+    state(once)
+    const r = launch(['--worktree', worktree], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(started(), /--agent claude --model (?:haiku|claude-haiku-5-5)(?! --effort)/)
+    assert.doesNotMatch(started(), /--effort/)
+    assert.equal(override(r)?.effort, null)
+  })
+
+  test('REQ9: Grok 과 행의 다른 후보가 모두 소진되면 Task 를 만들기 전에 풀리는 시각을 알리고 멈춘다', () => {
+    grok(100)
+    const { account } = codex(100)
+    state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100) } })
+    env.ORCH_OUTPUT = 'short'
+    writeFileSync(spec, GROK_SMALL)
+    const r = launch(['--worktree', worktree], 'bash', false)
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stdout, /^REFUSED Grok 과 행 small-fix 의 다른 후보 모두 사용 한도가 남지 않았다/m)
+    assert.match(r.stdout, /^USAGE-LIMIT 한도: grok-4\.7 주간/m)
+    assert.match(r.stdout, /^USAGE-RESET /m)
+    assert.equal(started(), '')
+  })
+
+  test('REQ9: Codex 와 같은 등급 Claude 가 소진되면 행의 Grok 으로 대체하고 결제 낱말 경고와 기록을 남긴다', () => {
+    grok(10)
+    const { account } = codex(100)
+    state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100) } })
+    writeFileSync(spec, CODEX_SMALL)
+    const r = launch(['--worktree', worktree], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(started(), /--agent grok --model grok-4\.7 --effort high/)
+    assert.deepEqual(r.stderr.match(/^경고: 한도 때문에 Grok .*$/gm), ['경고: 한도 때문에 Grok 으로 대체했다. 지시서 3번 줄에 결제나 잠금 낱말(결제)이 있다. 다른 제공자의 리뷰로 결과를 확인한다'])
+    const recorded = override(r)
+    assert.equal(recorded?.agent, 'grok')
+    assert.deepEqual(recorded?.from, { agent: 'codex', model: 'gpt-6.2-sol', effort: 'low' })
+    assert.match(recorded?.reason, /^한도: gpt-6\.2-sol /)
+  })
+
+  test('REQ9: Grok 으로 대체하지 않으면 결제 낱말이 있어도 한도 경고를 내지 않는다', () => {
+    grok(10)
+    const { account } = codex(100)
+    state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0) } })
+    writeFileSync(spec, CODEX_SMALL)
+    const r = launch(['--worktree', worktree], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(started(), /--agent claude/)
+    assert.doesNotMatch(r.stderr, /한도 때문에 Grok/)
+    assert.deepEqual(lines('grok usage --json'), [])
   })
 
   test('다른 제공자에 여유가 더 많아도 지시서의 모델을 유지한다', () => {

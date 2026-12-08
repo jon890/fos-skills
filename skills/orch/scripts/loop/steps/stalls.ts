@@ -113,13 +113,14 @@ async function watchStalls(
       // 사용 한도는 설정과 관계없이 dispatch 생애에 한 번 알린다. 회복한 화면에서도 기록을 유지한다.
       let limitedNotified = previous[dispatch]?.limitedNotified === true
       if (limited && !limitedNotified) {
-        // 터미널 worker 는 계정을 바꾼 뒤 resume 으로 같은 세션을 잇는다. 구조화 worker 는 터미널이 없어 resume 대상이 아니다
-        const text = isStructured(terminal, row.startOptions)
+        // 터미널 worker 는 계정을 바꾼 뒤 resume 으로 같은 세션을 잇는다. 구조화 worker 는 터미널이 없고, Grok 같은 다른 제공자는 resume 이 받지 않아 resume 대상이 아니다
+        const projection = isObject(row.projection) ? row.projection : {}
+        const provider = isObject(projection.provider) && typeof projection.provider.id === 'string' ? projection.provider.id.trim() : ''
+        const resumable = !isStructured(terminal, row.startOptions) && (!provider || provider === 'claude' || provider === 'codex')
+        const text = !resumable
           ? `사용 한도 ${dispatch} ${terminal}: references/agent-selection.md 의 「사용 한도에 걸렸을 때」에 따라 제공자나 모델을 바꿔 이어받는다`
           : `사용 한도 ${dispatch} ${terminal}: 사용자에게 계정 전환을 요청하고, 바꾼 뒤 ${orchWord()} worker resume --dispatch ${shQuote(dispatch)}. resume 이 실패하면 출력의 NEXT 를 먼저 따르고, 바꿀 계정이 없거나 그래도 안 되면 references/agent-selection.md 의 「사용 한도에 걸렸을 때」`
         try {
-          const projection = isObject(row.projection) ? row.projection : {}
-          const provider = isObject(projection.provider) && typeof projection.provider.id === 'string' ? projection.provider.id.trim() : ''
           sendNotice('WORKER-LIMITED', null, text, run)
           limitedNotified = true
           if (provider) {

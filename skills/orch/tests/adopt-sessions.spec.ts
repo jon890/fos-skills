@@ -199,6 +199,21 @@ test('살아 있는 dispatch 의 화면이 사용 한도 안내면 LIMITED 와 �
   }
   assert.ok(!orca.calls().some((c) => c.argv.includes('worker-abandon') || c.argv.includes('close') || (c.argv.includes('worker-start') && !c.argv.includes('--help'))))
 })
+test('Grok worker 가 주간 한도 화면에서 멈추면 resume 대신 제공자나 모델을 바꿔 relaunch 할 명령을 낸다', () => {
+  const live = { agentTerminalHandle: 'term_live', dispatchStatus: 'running', dispatchId: 'ctx_live', taskId: 'task_live', runId: 'run_a',
+    resource: { worktreeId: `ws::${worktree}`, terminalHandle: 'term_live' }, projection: { provider: { id: 'grok', model: 'grok-4.7' } } }
+  orca.setRules([
+    { args: ['worker-list'], stdout: envelope({ scope: { source: 'all' }, workers: [live] }) },
+    { args: ['terminal', 'read', '--terminal', 'term_live'], stdout: envelope({ terminal: { source: 'screen', tail: ['  You hit your weekly limit', '  ❯ 1. Upgrade tier', '    2. Buy more credits', '    3. Try Again'] } }) },
+    ...rules,
+  ])
+  const r = run()
+  assert.equal(r.status, 0, r.stderr)
+  const out = r.stdout.split('\n')
+  const at = out.indexOf(`LIMITED term_live dispatch=ctx_live task=task_live run=run_a branch=feat/old`)
+  assert.ok(at >= 0, r.stdout)
+  assert.equal(out[at + 1], `  ${orchWord(PATH)} worker relaunch --dispatch ctx_live -- --agent <에이전트> --model <모델> --effort <effort>`)
+})
 test('Task 가 ready 이고 마지막 dispatch 가 failed 면 RESTART 와 --retry-of 없는 명령을 낸다', () => {
   const failed = { agentTerminalHandle: 'term_gone', dispatchStatus: 'failed', dispatchId: 'ctx_f2', taskId: 'task_r', runId: 'run_a',
     resource: { worktreeId: `ws::${worktree}` }, projection: { provider: { id: 'codex', model: 'gpt-6.1-sol' } } }

@@ -950,6 +950,15 @@ test('한도 안내가 남아 있어도 작업 중인 화면은 한도 멈춤이
   assert.equal(limitedScreen(['테스트가 통과했다']), false)
 })
 
+test('Grok 의 주간 한도 선택창(You hit your weekly limit)도 한도 멈춤으로 본다', async () => {
+  const { limitedScreen, structuredScreen } = await import('../scripts/lib/sessions.ts')
+  const grok = ['  You hit your weekly limit', '  Weekly limit left: 0%', '  ❯ 1. Upgrade tier', '    2. Buy more credits', '    3. Try Again']
+  assert.equal(limitedScreen(grok), true)
+  assert.equal(structuredScreen({ worker: { stage: 'input_accepted', lastError: 'You hit your weekly limit' } }).limited, true)
+  assert.equal(limitedScreen(['you hit the target']), false)
+  assert.equal(limitedScreen(['retry when you hit your rate limit']), false)
+})
+
 test('한도 알림 파일 쓰기가 실패해도 틱은 끝나고 다음 틱에 다시 알린다', () => {
   register('A', '2026-01-01T00:00:00Z')
   orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: 'Your workspace is out of credits' } })

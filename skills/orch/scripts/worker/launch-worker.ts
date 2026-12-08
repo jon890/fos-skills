@@ -38,7 +38,9 @@
 //        새 실행은 agent/model/effort 도 대조한다. 지시서와 다른 조합은 같은 행의 후보라도 거부한다. 같은 지시서·설정의 이어하기는 옛 형식을 허용한다.
 //     0-0. 지시서의 조합 그대로 세대를 정한다(교대 없음, worker-model-choice 스펙 REQ1). 사용 한도가 소진됐으면 한도 표의 같은 등급 대응으로 바꾼다.
 //        옛 저장소 설정 worker.prefer_provider 가 남아 있으면 띄우기를 막지 않고 지우라는 경고 한 줄을 낸다. 제공자는 바꾸지 않는다.
-//        Grok 은 한도를 아직 읽지 못해 `USAGE-UNKNOWN grok <이유>` 한 줄을 내고 그대로 띄운다.
+//        Grok 은 `grok usage --json` 의 요금제 한도를 읽는다(lib/grok-limits.ts). 읽지 못하면 `USAGE-UNKNOWN grok <이유>` 한 줄을 내고 그대로 띄운다.
+//        Grok 이 소진되면 지시서 행의 Grok 이 아닌 후보를 표 순서로, Codex 나 Claude 가 소진되면 한도 표의 같은 등급 대응 뒤에 그 행의 Grok 후보를 본다.
+//        행 후보로 바꿀 때 effort 는 그 후보 칸의 값이다. 한도로 Grok 이 정해졌는데 지시서 본문에 결제나 잠금 낱말이 있으면 경고 한 줄을 낸다(멈추지 않는다).
 //        모든 후보가 소진됐으면 워크트리와 Task 를 만들기 전에 초기화 시각을 안내하고 멈춘다. 자료가 없으면 USAGE-UNKNOWN 을 내고 이용을 허용한다.
 //        직접 고른 모델(후보 밖:)에도 한도 검사를 한다. 세대 고정 규칙은 원래 모델에만 적용한다.
 //        codex 후보는 그 계정 홈에서 `codex app-server` 의 hooks/list 로 신뢰를 기다리는 hook(untrusted, modified)이 있는지 본다(lib/codex-hook-trust.ts).
@@ -216,7 +218,7 @@ import { configureShellSshAgent, configureSshAgent } from '../lib/ssh-agent.ts'
 import { checkWorkerOrch } from '../lib/worker-path.ts'
 import { reviewPrOfSpec, verifyTargetOfSpec } from '../lib/review.ts'
 import { latestTerminal, launchHistory, recordHistory, specCounts } from '../lib/launch-history.ts'
-import { candidateOverrideOf, pinnedSelection, selectionVerdict } from '../lib/selection.ts'
+import { candidateOverrideOf, modelPolicies, pinnedSelection, riskyWord, selectionVerdict } from '../lib/selection.ts'
 import { limitRowOf, readSelectionTable } from '../lib/limit-table.ts'
 import { launchLimits } from '../lib/launch-limits.ts'
 import { admitLaunch } from '../lib/launch-queue.ts'
@@ -711,12 +713,20 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
     initial = { ...requested, generation: null }
   } else initial = prepare(requested)
 
+  // 한도 대체 후보(worker-model-choice 스펙 REQ9). 행 후보는 모델 표의 순서와 그 칸의 effort 를 쓴다
   function* alternatives(): Generator<Prepared> {
     let table: string
     try { table = readSelectionTable() } catch { return }
-    for (const row of limitRowOf(table, initial)?.same ?? []) {
-      yield prepare({ ...row, effort: row.effort ?? requested.effort })
+    const row = modelPolicies(table).get(selection.row ?? '')?.workers ?? []
+    const fromRow = (worker: Candidate) => prepare({ ...worker, effort: worker.effort === '기본' ? null : worker.effort })
+    if (initial.agent === 'grok') {
+      for (const worker of row) if (worker.agent !== 'grok') yield fromRow(worker)
+      return
     }
+    for (const entry of limitRowOf(table, initial)?.same ?? []) {
+      yield prepare({ ...entry, effort: entry.effort ?? requested.effort })
+    }
+    for (const worker of row) if (worker.agent === 'grok') yield fromRow(worker)
   }
   // Codex 는 신뢰를 기다리는 hook 이 있으면 시작 화면에서 멈춘다. 믿을 출처의 hook 은 먼저 신뢰로 기록하고(lib/codex-hook-trust.ts 의 keepHookTrust),
   // 그래도 남으면 codex 후보를 빼고 같은 등급의 다른 제공자로 띄운다
@@ -735,24 +745,21 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
   let rest: () => Iterable<Prepared> = function* () { for (const c of alternatives()) if (!hooksPending(c)) yield c }
   let hookReason: string | null = null
   if (hooksPending(initial)) {
-    const others = [...rest()]
+    // Grok 은 한도 대체에서만 후보다(worker-model-choice 설계). hook 대기로는 Grok 으로 바꾸지 않고, 한도 판정의 다음 후보로만 남긴다
+    const all = [...rest()]
+    const others = all.filter(c => c.agent !== 'grok')
     const home = codexHome('codex')?.home ?? '~/.codex'
     const pendingText = pendingSummary(hookTrust!.pending)
     const advice = `사람이 CODEX_HOME="${home}" codex 를 한 번 열어 「Hooks need review」 에서 hook 을 검토하고 신뢰를 고르면 다시 codex 로 띄운다`
     if (others.length === 0) return reject(`Codex 계정 홈의 hook 이 신뢰를 기다려(${pendingText}) codex 가 시작 화면에서 멈춘다. 같은 등급에 다른 제공자가 없다. ${advice}`, 1)
     ;[start] = others
-    rest = () => others.slice(1)
+    rest = () => all.filter(c => c !== start)
     hookReason = `Codex hook 신뢰 대기: ${pendingText}`
     warnings.push(`Codex 계정 홈의 hook 이 신뢰를 기다려(${pendingText}) 같은 등급 ${start.agent} ${start.model ?? ''} 로 바꿨다. ${advice}`.replace(/ {2,}/g, ' '))
   }
   const unknown = new Set<string>()
   const choice = chooseWithinLimits(start, rest, ({ agent, model }) => {
-    // Grok 한도 조회는 둘째 PR 이 붙인다(worker-model-choice 설계). 그 전에는 읽지 못한 한도로 알리고 그대로 띄운다
-    if (agent === 'grok' && !unknown.has(agent)) {
-      notices.push('USAGE-UNKNOWN grok 한도 조회를 아직 지원하지 않는다')
-      unknown.add(agent)
-    }
-    if ((agent !== 'codex' && agent !== 'claude') || !model) return { windows: [] }
+    if ((agent !== 'codex' && agent !== 'claude' && agent !== 'grok') || !model) return { windows: [] }
     const evidence = usage.read(agent, model)
     if (evidence.unknown && !unknown.has(agent)) {
       notices.push(`USAGE-UNKNOWN ${agent} ${evidence.unknown}`)
@@ -762,10 +769,17 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
   }, now)
   if ('blocked' in choice) {
     notices.push(...refusalLines(choice.blocked))
-    return reject('같은 등급에서 사용 한도가 남은 모델이 없다', 1)
+    const grokChecked = choice.blocked.some(entry => entry.model.startsWith('grok'))
+    return reject(initial.agent === 'grok' ? `Grok 과 행 ${selection.row} 의 다른 후보 모두 사용 한도가 남지 않았다`
+      : grokChecked ? '같은 등급과 행의 Grok 후보에서 사용 한도가 남은 모델이 없다' : '같은 등급에서 사용 한도가 남은 모델이 없다', 1)
   }
   const { chosen, reason } = choice
   const { agent, model, effort, generation } = chosen
+  // 결제나 잠금 경로의 일도 한도 때문에 멈추지 않고 Grok 으로 대체한다(스펙 DECISION21). 대체 사실은 이 경고와 candidateOverride 기록으로 보인다
+  const risky = reason && agent === 'grok' && requested.agent !== 'grok' ? riskyWord(text) : null
+  if (risky) {
+    warnings.push(`한도 때문에 Grok 으로 대체했다. 지시서 ${risky.no}번 줄에 결제나 잠금 낱말(${risky.word})이 있다. 다른 제공자의 리뷰로 결과를 확인한다`)
+  }
   result.generation = generation
   if (reason || hookReason) {
     result.limitOverride = {

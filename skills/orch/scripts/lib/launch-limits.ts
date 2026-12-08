@@ -2,13 +2,16 @@ import { jsonEqual } from '../core/json.ts'
 import type { LimitEvidence } from '../core/model-limits.ts'
 import { readClaudeLimits } from './claude-limits.ts'
 import { readCodexLimits } from './codex-limits.ts'
+import { readGrokLimits } from './grok-limits.ts'
 import { selectedClaudeAccount, selectedCodexAccount, type ClaudeAccount, type CodexAccount, type Provider } from './worker-account.ts'
 
 type Accounts = { claude?: ClaudeAccount | null; codex?: CodexAccount }
+// 한도를 읽는 제공자. Grok 은 Orca 계정 목록이 없어 공식 명령의 요금제 한도를 읽는다(lib/grok-limits.ts)
+export type LimitProvider = Provider | 'grok'
 
 export function launchLimits(remote: boolean, now: number) {
   const accounts: Accounts = {}
-  const readers = new Map<Provider, (model: string) => LimitEvidence>()
+  const readers = new Map<LimitProvider, (model: string) => LimitEvidence>()
   function codexAccount(): CodexAccount {
     return accounts.codex ??= selectedCodexAccount()
   }
@@ -17,9 +20,14 @@ export function launchLimits(remote: boolean, now: number) {
     return accounts.claude ?? null
   }
 
-  function reader(provider: Provider): (model: string) => LimitEvidence {
+  function reader(provider: LimitProvider): (model: string) => LimitEvidence {
     const unknown = (reason: string) => () => ({ windows: [], unknown: reason })
     if (remote) return unknown('원격 worker 의 선택 계정을 확인할 수 없다')
+    if (provider === 'grok') {
+      // 요금제 한도는 모델과 관계없이 하나라 한 판정에서 한 번만 부른다
+      const evidence = readGrokLimits()
+      return () => evidence
+    }
     if (provider === 'claude') {
       const account = claudeAccount()
       return account ? readClaudeLimits(account) : unknown('Orca 의 선택 프로필을 확인하지 못했다')
@@ -33,7 +41,7 @@ export function launchLimits(remote: boolean, now: number) {
       const fixed = process.env.ORCH_WORKER_CODEX_HOME
       return fixed === undefined ? codexAccount() : { home: fixed || null, failure: null }
     },
-    read(provider: Provider, model: string): LimitEvidence {
+    read(provider: LimitProvider, model: string): LimitEvidence {
       let resolve = readers.get(provider)
       if (!resolve) {
         resolve = reader(provider)
