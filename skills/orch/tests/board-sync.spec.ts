@@ -2044,6 +2044,17 @@ test('PR 줄에 배정된 worker 의 브랜치에 열린 PR 은 그 줄에 걸�
   assert.equal((merged.board.a['auto-undo'] as Json).pr, '101')
 })
 
+test('항목의 pr 칸에 먼저 적힌 PR 도 PR 줄에 배정된 worker 의 브랜치 것이면 그 줄에 걸린다', () => {
+  const item = boardWithRows()
+  item.pr = 101
+  item.workers = [...(item.workers as Json[]), { ...worker('impl', 'w1', 'd1', { branch: 'feat/save' }), 'pr-row': 'r1' }]
+  states['101'] = 'OPEN'
+  states.list = [{ number: 101, headRefName: 'feat/save', state: 'OPEN' }]
+  const linked = sync([item], ['--open-prs', JSON.stringify([{ number: 101, headRefName: 'feat/save', title: 'x' }])])
+  assert.equal(linked.code, 0, linked.result.stderr)
+  assert.deepEqual(rowsOf(linked.board.a)[0].prs.map((pr) => pr.number), [101])
+})
+
 test('PR 줄 worker 의 PR 을 처음 찾았을 때 이미 머지돼 있어도 항목을 끝내지 않고, 다음 실행에서 그 줄만 머지됨으로 바꾼다', () => {
   const item = boardWithRows()
   item.workers = [...(item.workers as Json[]), { ...worker('impl', 'w1', 'd1', { branch: 'feat/save' }), 'pr-row': 'r1' }]

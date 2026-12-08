@@ -737,7 +737,9 @@ export function main(argv: string[]): number {
           found = mergedPrForBranch(target)
           if (found && reflectedPrs(item).has(String(found.number))) found = undefined
         }
-        if (!found || (ownPrs().includes(String(found.number)) && !row?.['feature-steps'])) return
+        // 항목 pr 칸에 이미 있는 번호라도 기능 단계를 맡은 줄과, PR 줄을 맡았는데 아직 이 PR 이 없는 worker 줄에는 걸어야 한다. 빠지면 머지돼도 그 단계나 줄이 끝나지 않는다
+        if (!found || (ownPrs().includes(String(found.number)) && !row?.['feature-steps'] &&
+          !(row?.['pr-row'] && !prNumbers(row.pr).has(String(found.number))))) return
         const number = String(found.number)
         const list = [...new Set([...prNumbers(item.pr), number])].join(', ')
         item.pr = list
