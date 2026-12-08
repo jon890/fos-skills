@@ -42,7 +42,7 @@ test('스펙 PR 에서 기능 폴더 하나를 찾고 다른 단계는 그대로
   assert.equal(featureMergePlan(item, steps, '78', []), null)
   assert.deepEqual(featureMergePlan(item, steps, '77', ['docs/features/a/spec.md']), {
     done: [1], status: 'doing', lastStage: false, add: '[ask] 기능 technical-design',
-    feature: 'docs/features/a', featureUnknown: false,
+    feature: 'docs/features/a', featureUnknown: false, design: false,
   })
   assert.equal(featureMergePlan(item, steps, '77', ['docs/features/a/spec.md', 'docs/features/b/spec.md'])?.featureUnknown, true)
 })

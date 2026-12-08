@@ -457,3 +457,25 @@ test('orch board check 는 배포 뒤 확인을 붙이고 show 와 list --full �
     assert.equal(orch(args).code, 2, args.join(' '))
   }
 })
+
+test('orch board pr-row 는 PR 줄의 진행 문구와 기다림을 따로 고치고 빈 글로 지우며, worker 를 그 줄에 배정한다', () => {
+  const row = (id: string, number: number | null, name: string, extra: Record<string, unknown> = {}) => ({ id, number, name, requirements: [], after: [], status: '계획 전', prs: [], ...extra })
+  save([item({ workers: [{ worktree: 'w1', status: 'working', dispatch: 'd1', pr: '#31', 'pr-row-lost': true }],
+    'pr-rows': [row('r1', 1, '저장'), row('r2', 2, '화면', { after: ['r1'], status: '차례 전', wait: 'PR1 머지' }), row('r9', null, '옛 줄', { was: 3, status: '리뷰 대기', open: { status: '리뷰 대기' }, prs: [{ repo: '', number: 102 }] })] })])
+  ok(['pr-row', 'x', '1', '--progress', '토큰 저장 구현 끝'], 'BOARD-PR-ROW x PR1 저장 · 토큰 저장 구현 끝')
+  ok(['pr-row', 'x', '1', '--wait', '배포 뒤 확인'], 'BOARD-PR-ROW x PR1 저장 · 토큰 저장 구현 끝 · 기다림: 배포 뒤 확인')
+  // 한 칸만 지우면 다른 칸은 남는다
+  ok(['pr-row', 'x', '1', '--progress', ''], 'BOARD-PR-ROW x PR1 저장 · 계획 전 · 기다림: 배포 뒤 확인')
+  ok(['pr-row', 'x', '--row-id', 'r9', '--wait', '닫을지 확인'], 'BOARD-PR-ROW x 옛 줄 #102 · 리뷰 대기 · 기다림: 닫을지 확인')
+  // 배정하면 worker 의 PR 이 줄에 걸리고 배정이 풀렸다는 표시가 지워진다
+  ok(['pr-row', 'x', '1', '--wait', '', '--assign', 'w1'], 'BOARD-PR-ROW x PR1 저장 #31 · 작업 중')
+  const saved = JSON.parse(readFileSync(file, 'utf8')).items[0]
+  assert.deepEqual([saved.workers[0]['pr-row'], saved.workers[0]['pr-row-lost']], ['r1', undefined])
+  refused(['pr-row', 'x', '7', '--wait', '없는 줄'], /PR 줄/)
+  // 표에서 빠진 줄의 PR 을 닫은 뒤에는 그 줄을 치운다. 표에 있는 줄은 치우지 않는다
+  refused(['pr-row', 'x', '1', '--drop'], /사용법|row-id/, 2)
+  ok(['pr-row', 'x', '--row-id', 'r9', '--drop'], 'BOARD-PR-ROW x dropped 옛 줄 #102 · 리뷰 대기 · 기다림: 닫을지 확인')
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).items[0]['pr-rows'].map((one: { id: string }) => one.id), ['r1', 'r2'])
+  refused(['pr-row', 'x', '1'], /사용법/, 2)
+  refused(['step', 'x', '9', 'done', '--wait', '다른 명령'], /사용법/, 2)
+})

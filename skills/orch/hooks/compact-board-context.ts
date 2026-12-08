@@ -4,7 +4,7 @@
 // 훅은 보드와 상태 파일을 쓰지 않는다.
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { stepRows, waitReasons } from '../../../extensions/work-board/hooks/register.js'
+import { openPrRowTexts, stepRows, waitReasons } from '../../../extensions/work-board/hooks/register.js'
 import { parseStepMark } from '../../../extensions/work-board/hooks/step-marks.js'
 import { prNumbers, type BoardItem } from '../scripts/core/board.ts'
 import { boardWorkerRows } from '../scripts/core/board-workers.ts'
@@ -49,7 +49,8 @@ function limited<T>(items: T[], max: number, render: (item: T) => string, more =
 
 function boardLine(item: BoardItem): string {
   const rows = stepRows(item) as { text: string; step: boolean; state: string }[]
-  const steps = rows.filter(row => row.step && row.state !== 'done').map(row => row.text)
+  // PR 줄이 있는 항목은 끝나지 않은 PR 줄을 화면과 같은 글로 함께 낸다
+  const steps = [...rows.filter(row => row.step && row.state !== 'done').map(row => row.text), ...(openPrRowTexts(item) as string[])]
   const conditions = steps.flatMap(step => {
     const mark = parseStepMark(step)
     return mark?.condition ? [mark.condition] : []

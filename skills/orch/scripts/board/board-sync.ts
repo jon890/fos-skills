@@ -1,3 +1,4 @@
+import { hasPrRows, rowsItemDone } from '../../../../modules/work-board/pr-rows.ts'
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { loopCaller } from '../lib/main-guard-context.ts'
 import { endCountsAsReport, boardWorkerRows, foldLostCommands, hasOpenPr, rowsReviewPr, supersededOnWorktree, type Revival } from '../core/board-workers.ts'
@@ -129,7 +130,7 @@ import { pidFileAlive } from '../lib/process.ts'
 import type { LastPrRules, LastPrVerdict } from '../lib/last-pr.ts'
 import { worktreePaths } from '../lib/workers.ts'
 import type { WorkerRow } from '../core/board-workers.ts'
-import { featureAdvance, hasFeaturePr } from '../lib/feature-advance.ts'
+import { advanceProblem, featureAdvance, hasFeaturePr, rowChangeLines } from '../lib/feature-advance.ts'
 import { featurePlanProblem, finalFeatureStageFinished, isFeatureItem } from '../core/feature-stages.ts'
 import { gh, ghJson } from '../lib/gh.ts'
 import { boardPath } from '../lib/board-file.ts'
@@ -177,8 +178,8 @@ function err(line: string): void {
 
 // 기능 단계를 확인하지 못한 항목은 이번 틱에 고치지 않고 건너뛴다. 다른 항목은 계속 반영한다.
 // 경고 줄은 루프 로그에만 남는다(loop/steps/board.ts 의 relay). 원인은 고치지 않고 featurePlanProblem 의 꼬리표로 알린다
-function skipItem(id: string, item: BoardItem, steps: BoardStep[], source: string | { report: string }): void {
-  out(`BOARD-SYNC-SKIP ${id} ${featurePlanProblem(item, steps, source) ?? 'unknown: 기능 단계를 확인하지 못했다'}`)
+function skipItem(id: string, item: BoardItem, steps: BoardStep[], source: string | { report: string }, problem?: string): void {
+  out(`BOARD-SYNC-SKIP ${id} ${problem ?? featurePlanProblem(item, steps, source) ?? 'unknown: 기능 단계를 확인하지 못했다'}`)
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -609,7 +610,7 @@ export function main(argv: string[]): number {
       if (steps === null) { err(`board-sync: 단계 목록을 읽지 못했다: ${id}`); return 1 }
       const source = { report: featureReporter.dispatch! }
       const plan = featureAdvance(repo, { ...item, id }, steps, source)
-      if (!plan) { skipItem(id, { ...item, id }, steps, source); continue itemsLoop }
+      if (!plan || advanceProblem(plan)) { skipItem(id, { ...item, id }, steps, source, plan?.problem); continue itemsLoop }
       cmds.push(plan.args)
       finish = plan.status === 'done'
       hold = true
@@ -727,6 +728,8 @@ export function main(argv: string[]): number {
       // PR 잇기. 열린 PR 목록에서 그 브랜치의 PR 을 찾고, 없으면 그 브랜치의 가장 최근 머지 PR 을 찾는다.
       // 그 브랜치의 가장 최근 머지가 merged-pr 에 들었으면 이미 반영한 머지라 다시 연결하지 않는다. 더 옛 머지도 보지 않는다.
       // 찾으면 항목 pr 칸 목록에 더하고, row 가 있으면 그 줄의 pr 도 적는다. 이번 틱의 뒤 판정이 쓰도록 항목 값도 바꾼다
+      // 이번 틱에 PR 줄의 worker 에 처음 연결한 PR. 줄에 걸리는 것은 보드 명령이 저장한 뒤라, 이미 머지된 PR 이어도 머지 반영은 다음 틱의 줄 머지 경로에 맡긴다
+      const rowLinked = new Set<string>()
       const link = (target: string, row: WorkerRow | undefined, keepBranch: boolean): void => {
         // 조회에 실패하면 열린 PR 이 없는 것으로 보고 머지된 PR 만 찾는다
         let found: Pr | undefined = (openPrsKnown() ?? []).find((pr) => pr.headRefName === target)
@@ -734,7 +737,9 @@ export function main(argv: string[]): number {
           found = mergedPrForBranch(target)
           if (found && reflectedPrs(item).has(String(found.number))) found = undefined
         }
-        if (!found || (ownPrs().includes(String(found.number)) && !row?.['feature-steps'])) return
+        // 항목 pr 칸에 이미 있는 번호라도 기능 단계를 맡은 줄과, PR 줄을 맡았는데 아직 이 PR 이 없는 worker 줄에는 걸어야 한다. 빠지면 머지돼도 그 단계나 줄이 끝나지 않는다
+        if (!found || (ownPrs().includes(String(found.number)) && !row?.['feature-steps'] &&
+          !(row?.['pr-row'] && !prNumbers(row.pr).has(String(found.number))))) return
         const number = String(found.number)
         const list = [...new Set([...prNumbers(item.pr), number])].join(', ')
         item.pr = list
@@ -746,11 +751,12 @@ export function main(argv: string[]): number {
           cmds.push(['worker-link', id, '--worktree', row.worktree, '--pr', number])
           if (rest.length > 0) cmds.push(['set', id, ...rest])
           row.pr = Number(number)
+          if (row['pr-row']) rowLinked.add(number)
         } else cmds.push(['set', id, '--pr', list, ...rest])
       }
       // 단계 묶음이 있는 후속 줄은 줄의 브랜치로 자기 PR 을 잇는다
       if (stages || feature) {
-        for (const row of localRows.filter((one) => (one.stages || one['feature-steps']) && !one['feature-report'] && (one.role === 'follow' || one.role === 'impl') && !prNumbers(one.pr).size)) {
+        for (const row of localRows.filter((one) => (one.stages || one['feature-steps'] || one['pr-row']) && !one['feature-report'] && (one.role === 'follow' || one.role === 'impl') && !prNumbers(one.pr).size)) {
           const target = branches.get(row.worktree) || row.branch || ''
           if (target) link(target, row, false)
         }
@@ -771,8 +777,11 @@ export function main(argv: string[]): number {
       const reflectedNow = reflectedPrs(item)
       const pending = numbers.filter((one) => !reflectedNow.has(one) && states.get(one) === 'MERGED')
       // 반영할 PR: 머지됐고 아직 반영하지 않은 가장 작은 번호, 없으면 이미 반영한 마지막 PR(배포 대기), 없으면 첫 PR
+      // PR 줄이 있는 항목에서 어느 줄에도 걸리지 않은 머지 PR 은 반영할 PR 로 고르지 않는다. 걸린 PR 이 뒤에 있으면 그 머지가 매 틱 밀린다
+      const unlinkedMerged = hasPrRows(item) ? pending.filter((one) => !hasFeaturePr(item, one)) : []
+      const reflectable = pending.filter((one) => !unlinkedMerged.includes(one))
       const num = numbers.length > 0
-        ? pending[0] ?? numbers.find((one) => reflectedNow.has(one) && states.get(one) === 'MERGED') ?? numbers[0]
+        ? reflectable[0] ?? pending[0] ?? numbers.find((one) => reflectedNow.has(one) && states.get(one) === 'MERGED') ?? numbers[0]
         : prNumber(ownNumbers.join(', '))
       const state = numbers.length > 0 ? states.get(num) ?? null : stateFor(num)
       const unreadable = numbers.some((one) => states.get(one) === null)
@@ -780,18 +789,26 @@ export function main(argv: string[]): number {
       const merged = state === 'MERGED'
       details = old.filter((d) => !textOf(d).startsWith(LEGACY_AUTO))
       if (unreadable && numbers.length > 1) hold = true
+      const unlinkedNotice = (one: string): void => out(`BOARD-SYNC-SKIP ${id} pr-row-unlinked: 머지된 PR #${one} 이 어느 PR 줄에도 걸려 있지 않다. orch board pr-row ${id} <번호> --assign <워크트리> 로 줄에 배정한다`)
+      // 걸린 PR 을 반영하는 틱에도 걸리지 않은 PR 은 계속 알린다
+      for (const one of unlinkedMerged) if (one !== num) unlinkedNotice(one)
       if (merged && (requestItems.has(id) || pidFileAlive(join(pathOf('queue', repo), `finish-${num}.pid`)))) {
         // 마무리가 배포를 확인한 뒤 판정과 표시(PR!, PR~)로 이 항목을 고친다. 여기서 먼저 고치면 그 표시를 덮는다
         hold = true
         out(`board-sync: ${id} 는 PR ${num} 의 마무리(finish-pr)가 돌고 있어 그쪽에 맡긴다`)
         brief(`BOARD ${id} finishing PR ${num}`)
-      } else if (feature && reflectedNow.has(num)) {
+      } else if (feature && (reflectedNow.has(num) || (merged && rowLinked.has(num)))) {
         hold = true
+      } else if (merged && hasPrRows(item) && !hasFeaturePr(item, num)) {
+        // PR 줄이 있는 항목은 줄의 머지로만 끝난다. 어느 줄에도 걸리지 않은 PR(표에서 줄이 빠져 배정이 풀린 worker 의 PR)의 머지로는 항목을 닫지 않는다
+        hold = true
+        unlinkedNotice(num)
       } else if (merged && !hold && hasFeaturePr(item, num)) {
         const steps = boardSteps(boardBin, id, board)
         if (steps === null) { err(`board-sync: 단계 목록을 읽지 못했다: ${id}`); return 1 }
         const plan = featureAdvance(repo, { ...item, id }, steps, num)
-        if (!plan) { skipItem(id, { ...item, id }, steps, num); continue itemsLoop }
+        // 설계 표가 깨졌거나 머지 커밋을 읽지 못하면 이 항목만 건너뛰고 다음 틱에 다시 읽는다
+        if (!plan || advanceProblem(plan)) { skipItem(id, { ...item, id }, steps, num, plan?.problem); continue itemsLoop }
         if (plan.featureUnknown) {
           const notice = `BOARD ${id} feature-unknown`
           if (short()) brief(notice)
@@ -915,7 +932,9 @@ export function main(argv: string[]): number {
             err(`board-sync: 단계 목록을 읽지 못했다: ${id}`)
             return 1
           }
-          if (steps.length > 0 && steps.every((one) => one.done) && (!feature || finalFeatureStageFinished(item, steps))) {
+          // PR 줄이 있는 항목은 줄이 모두 머지된 것이 마지막 단계가 끝난 것이다. 마지막 줄이 머지될 때 남아 있던 일반 단계를 나중에 끝내면 여기서 닫는다
+          const stageFinished = hasPrRows(item) ? rowsItemDone(item, 0) : finalFeatureStageFinished(item, steps)
+          if (steps.length > 0 && steps.every((one) => one.done) && (!feature || stageFinished)) {
             finish = true
             out(`board-sync: ${id} 는 단계를 모두 끝냈고 열린 PR, 워크트리, 남은 일 줄이 없어 done 으로 바꾼다`)
             after.push(['set', id, 'done', '--worktree', '', ...(feature ? ['--if-rev', linesRev(item)] : [])])
@@ -1018,6 +1037,8 @@ export function main(argv: string[]): number {
         err(`board-sync: 보드 명령이 실패했다: ${id}`)
         return 1
       }
+      // PR 나눔 표를 적용했으면 생긴 줄과 남긴 줄을 로그에 남긴다
+      for (const line of rowChangeLines(id, done.stdout)) out(line)
     }
     if (reflected && !finish) {
       const line = recordUnmatched(repo, item, reflected.steps, reflected.pr)

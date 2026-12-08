@@ -112,3 +112,18 @@ test('비슷한 열린 항목은 제목, 브랜치의 낱말 겹침이 많은 �
   assert.deepEqual(ids, ['two', 'new', 'old'])
   assert.deepEqual(similarItems(items, { title: '', branch: 'fix/x' }), [])
 })
+
+test('PR 줄이 있는 항목은 미머지 줄이 있으면 구현 단계를 받고, 단계 줄이 모두 끝났어도 재설계를 받는다', () => {
+  const done = [{ text: '1. 기능 spec', done: true }, { text: '2. 기능 technical-design', done: true }]
+  const opts = { id: 'f', newSpec: false, hasDesign: true, adopts: () => false }
+  // PR 줄이 없으면 단계 줄이 모두 끝난 항목에 새 단계를 띄우지 못한다
+  assert.match(startStageProblem(done, { name: 'implementation', part: 2, total: 3 }, opts)!, /기능 단계 줄이 모두 끝났고/)
+  assert.equal(startStageProblem(done, { name: 'implementation', part: 2, total: 3 }, { ...opts, rows: { open: 2 } }), null)
+  assert.equal(startStageProblem(done, { name: 'verify' }, { ...opts, rows: { open: 1 } }), null)
+  assert.match(startStageProblem(done, { name: 'implementation', part: 3, total: 3 }, { ...opts, rows: { open: 0 } })!, /항목 f 의 PR 줄이 모두 머지됐다/)
+  assert.equal(startStageProblem(done, { name: 'technical-design' }, { ...opts, rows: { open: 0 } }), null)
+  assert.match(startStageProblem(done, { name: 'technical-design' }, opts)!, /기능 단계 줄이 모두 끝났고/)
+  // 재설계가 진행 중이어도 다른 PR 줄의 구현은 띄울 수 있다
+  const redesign = [...done, { text: '3. 기능 technical-design', done: false }]
+  assert.equal(startStageProblem(redesign, { name: 'implementation', part: 2, total: 3 }, { ...opts, rows: { open: 1 } }), null)
+})

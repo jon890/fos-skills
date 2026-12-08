@@ -112,11 +112,16 @@ function stageLines(steps: { text: string; done: boolean }[]): StageLine[] {
 //     단 `[ask] 기능 implementation 1/1` 은 구현 PR 수를 모를 때의 자리 줄이라 implementation 1/n 을 받는다
 //   - `[ask]` 없이 끝나지 않은 기능 단계 줄이 있으면 그 단계를 다시 띄우는 것으로 보고 그 단계만 받는다
 //   - 기능 단계 줄이 모두 끝났으면 막는다
+//   - PR 줄이 있는 항목(opts.rows)은 구현 이후 단계를 단계 줄이 아니라 PR 줄로 진행한다. 미머지 줄이 있으면 구현 이후 단계를 받고,
+//     단계 줄이 모두 끝났어도 PR 나눔을 고치는 재설계(technical-design)를 받는다. steps 에는 숨긴 구현 이후 단계 줄을 뺀 줄을 준다
 //   - 기능 단계 줄이 없으면 새 스펙(`스펙: 새로 쓴다`)은 spec, 확인된 스펙은 technical-design, 설계가 있으면 implementation 1/n 도 받는다
 // adopts 는 보드 명령의 worker-add 가 [ask] 줄을 이어받는 판정이다(modules/work-board/item.ts 의 adoptsAskStage). core 는 core 밖을 읽지 않아 부르는 쪽이 넘긴다
 export type AdoptsAskStage = (stage: string, lineText: string) => boolean
-export function startStageProblem(steps: { text: string; done: boolean }[], first: FeatureStage, opts: { id: string; newSpec: boolean; hasDesign: boolean; adopts: AdoptsAskStage }): string | null {
+export function startStageProblem(steps: { text: string; done: boolean }[], first: FeatureStage, opts: { id: string; newSpec: boolean; hasDesign: boolean; adopts: AdoptsAskStage; rows?: { open: number } | null }): string | null {
   const want = featureStageText(first)
+  if (opts.rows && first.name !== 'spec' && first.name !== 'technical-design') {
+    return opts.rows.open > 0 ? null : `항목 ${opts.id} 의 PR 줄이 모두 머지됐다. 설계의 PR 나눔 표에 PR 을 더해 머지한 뒤 띄우거나 \`보드 항목 id:\` 로 다른 항목을 고른다`
+  }
   const lines = stageLines(steps)
   const open = lines.filter((line) => !line.done)
   const asked = open.filter((line) => line.ask)
@@ -127,6 +132,7 @@ export function startStageProblem(steps: { text: string; done: boolean }[], firs
     const ok = asked.length > 0 ? asked.some((line) => opts.adopts(`기능 ${want}`, line.text)) : texts.includes(want)
     return ok ? null : `항목 ${opts.id} 의 다음 단계는 ${texts.join(', ')} 인데 지시서는 ${want} 부터 시작한다`
   }
+  if (lines.length > 0 && opts.rows && first.name === 'technical-design') return null
   if (lines.length > 0) return `항목 ${opts.id} 의 기능 단계 줄이 모두 끝났고 다음 단계 줄이 없다. 단계 줄을 정리하거나 \`보드 항목 id:\` 로 다른 항목을 고른다`
   if (opts.newSpec) return first.name === 'spec' ? null : `항목 ${opts.id} 의 다음 단계는 spec 인데 지시서는 ${want} 부터 시작한다`
   if (first.name === 'technical-design' || (opts.hasDesign && first.name === 'implementation' && first.part === 1)) return null

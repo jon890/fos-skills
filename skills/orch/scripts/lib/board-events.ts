@@ -18,6 +18,7 @@
 // 시간 예산: deadline(Date.now() 기준 시각)을 주면 외부 조회 앞마다 넘었는지 보고 EventsTimeout 을 던진다.
 import { existsSync, readFileSync } from 'node:fs'
 import { stepSource } from '../../../../modules/work-board/item.ts'
+import { hiddenStageLine, prRowsOf } from '../../../../modules/work-board/pr-rows.ts'
 import { parseStep } from '../../../../extensions/work-board/hooks/register.js'
 import { parseEventTag, stageTag } from '../../../../extensions/work-board/hooks/event-tags.js'
 import { prNumbers, prSteps, isWorkerReportStep, type BoardItem, type BoardStep } from '../core/board.ts'
@@ -76,7 +77,8 @@ export const EVENTS_COMMAND = '`orch board events`'
 function stepsOf(item: BoardItem): BoardStep[] {
   const [, lines] = stepSource(item)
   return lines.flatMap((line) => {
-    const step = parseStep(line) as { number: number; done: boolean } | null
+    // PR 줄이 있는 항목의 구현 이후 단계 줄은 보드가 단계로 세지 않는다
+    const step = hiddenStageLine(item, line.text) ? null : parseStep(line) as { number: number; done: boolean } | null
     return step ? [{ number: step.number, done: step.done, text: line.text }] : []
   })
 }
@@ -113,6 +115,8 @@ export function collectEvents(src: EventSources): BoardEvent[] {
   // 머지: PR 마다 그 PR 을 가리키는 열린 단계 번호
   const pointing = new Map<BoardItem, Map<string, number[]>>()
   const deploySteps = new Map<BoardItem, { step: BoardStep; prs: string[]; all: boolean }[]>()
+  // PR 줄에 걸렸고 아직 머지로 적지 않은 PR
+  const rowPrs = new Map<BoardItem, string[]>()
   const wanted = new Set<string>()
   for (const item of items) {
     const steps = stepsOf(item)
@@ -154,6 +158,9 @@ export function collectEvents(src: EventSources): BoardEvent[] {
     }
     for (const pr of map.keys()) wanted.add(pr)
     pointing.set(item, map)
+    const linked = [...new Set(prRowsOf(item).flatMap((row) => row.prs.filter((pr) => !pr.merged && (!pr.repo || pr.repo === src.repo)).map((pr) => String(pr.number))))]
+      .filter((pr) => !foreign.has(pr) && !reflected.has(pr) && !undone.has(pr) && !map.has(pr))
+    if (linked.length) { rowPrs.set(item, linked); for (const pr of linked) wanted.add(pr) }
 
     // 배포 단계: 꼬리표 `(#N deploy)`, 글의 `[deploy]`, 그리고 worker 등록이 글에서 표시를 빼고 stages 칸에 둔 번호(eventKinds)다
     const kinds = eventKinds(item)
@@ -181,6 +188,13 @@ export function collectEvents(src: EventSources): BoardEvent[] {
       const info = merged.get(pr)
       if (!info || handedOff(item, pr)) continue
       events.push({ item: item.id, kind: 'merge', pr, at: info.mergedAt, text: `PR #${pr} 머지`, fix: stepFix(item.id, Math.min(...numbers)) })
+    }
+  }
+  for (const [item, prs] of rowPrs) {
+    for (const pr of prs) {
+      const info = merged.get(pr)
+      if (!info || handedOff(item, pr)) continue
+      events.push({ item: item.id, kind: 'merge', pr, at: info.mergedAt, text: `PR #${pr} 머지(PR 줄)`, fix: 'orch loop status (루프가 꺼졌으면 orch loop start)' })
     }
   }
   // 다른 세션 PR 연결 기록

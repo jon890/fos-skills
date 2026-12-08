@@ -193,6 +193,8 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 | `feature` | 저장소 기준 기능 폴더 경로. 스펙 PR 에서 기능 폴더를 확인하기 전에는 생략한다 |
 | `feature-repo` | 기능 폴더가 속한 저장소의 주 checkout 실경로. `feature` 와 함께 쓴다 |
 | `feature-final-pr` | 기능의 마지막 단계를 머지한 PR 번호. 끝난 단계 줄을 정리한 뒤에도 남은 단계가 끝나면 항목을 닫는 데 쓴다 |
+| `pr-rows` | 기능 항목의 PR 줄 목록. 설계의 "PR 나눔" 표로 만든다. 줄은 고정 `id`, 표 순번 `number`(표에서 빠진 줄은 `null` 이고 옛 순번은 `was`), `name`, `requirements`, 앞 줄의 id 목록 `after`, 자동 `status` 와 기본 기다림 `wait`, 코디네이터가 적은 `progress`(문구와 적을 때의 상태)와 `wait-note`, 마지막으로 성공한 열린 PR 조회 값 `open`, 결정 대기 `decision`, 걸린 실제 PR 목록 `prs`(`repo`, `number`, `merged`)를 둔다. `set` 으로 쓰지 못한다. 형식은 `extensions/work-board/bin/board.ts` 머리 주석의 "PR 줄" 이 소유한다 |
+| `pr-rows-design` | PR 줄에 마지막으로 적용한 설계 PR 의 머지 커밋. 같은 설계를 두 번 적용하지 않고 더 새 설계만 적용하는 데 쓴다 |
 | `feature-final-report` | PR 없이 기능의 마지막 단계를 끝낸 worker 의 dispatch id |
 | `request-from` | `orch request` 로 받은 요청 항목의 보낸 저장소 이름. 같은 저장소 안의 요청이면 생략한다. 창이 제목 앞 `[<이름> 요청]` 으로 그린다 |
 | `request-to` | 보낸 쪽 요청 항목의 받는 저장소 이름. 창이 제목 앞 `[<이름> 에 보낸 요청]` 으로 그린다 |
@@ -218,6 +220,8 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 | `todo-steps` | `1=3,2=4`. PR 없는 지시서로 단계를 만든 줄만 갖는다. 지시서 "할 일" 번호와 보드 단계 번호의 짝이고, 루프가 `worker_done` 의 `steps=` 를 단계 번호로 옮길 때 쓴다. 끝난 단계 지우기가 번호를 다시 매기면 함께 바꾼다 |
 | `stages` | `merge=M`(기본 "PR 머지" 한 줄) 또는 옛 두 줄 항목의 `pr=N,merge=M`. 앞 PR 이 열린 채 새 브랜치로 붙은 후속 줄만 갖는다. 그 PR 의 단계 번호이고 없으면 칸이 없다. 끝난 단계 지우기(`orch board clear-done`)가 끝난 PR 단계를 지우면 `merge=M` 만 남고, merge 단계까지 지우면 칸을 지운다 |
 | `feature-steps` | 이 PR 이 맡은 기능 단계 번호를 쉼표로 이은 값. 끝난 단계를 지우면 남은 번호를 다시 매긴다 |
+| `pr-row` | 이 worker 가 배정된 PR 줄의 id. 이 줄의 worker 가 연 PR 은 그 PR 줄에 걸린다 |
+| `pr-row-lost` | 배정된 PR 줄이 새 "PR 나눔" 표에서 없어져 배정이 풀렸다는 표시. 다시 배정하면 지운다 |
 | `feature-report` | PR 없이 맡은 기능 단계의 성공 보고 반영 상태. `pending` 은 반영 전이고 `done` 은 반영 후다 |
 | `status` | `working`, `done`, `lost`(보고 없이 끊김) |
 | `at` | 더하거나 다시 띄운 시각 |

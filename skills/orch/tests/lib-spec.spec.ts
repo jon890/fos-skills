@@ -1,4 +1,4 @@
-import { autoStepNumberOf, boardNewOf, workerRoleOf } from '../scripts/lib/spec.ts'
+import { autoStepNumberOf, boardNewOf, prRowLine, prRowOf, workerRoleOf } from '../scripts/lib/spec.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -522,4 +522,14 @@ test('지시서 머리의 새 보드 항목과 검증 역할만 읽는다', () =
   assert.equal(workerRoleOf('worker 역할: 검증'), 'verify')
   assert.equal(workerRoleOf('worker 역할: 리뷰'), null)
   assert.equal(workerRoleOf('## 할 일\nworker 역할: 검증'), null)
+})
+
+test('지시서 머리의 PR 줄 번호를 읽고, 할 일 절 아래와 코드 예시 안의 줄은 읽지 않는다', () => {
+  assert.equal(prRowOf('# 제목\n보드 항목 id: a\nPR 줄: 2\n## 할 일\n한다'), 2)
+  assert.equal(prRowOf('# 제목\n- PR 줄: `3`\n## 할 일\n한다'), 3)
+  assert.equal(prRowOf('# 제목\n## 할 일\nPR 줄: 2'), null)
+  assert.equal(prRowOf('# 제목\n```\nPR 줄: 2\n```\n## 할 일\n한다'), null)
+  // 번호가 아닌 값은 번호로 읽지 않고 줄 위치만 알려 spec-lint 가 막게 한다
+  assert.equal(prRowOf('# 제목\nPR 줄: 화면\n## 할 일\n한다'), null)
+  assert.deepEqual(prRowLine('# 제목\nPR 줄: 화면\n## 할 일\n한다'), { text: '화면', line: 2 })
 })

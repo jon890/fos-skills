@@ -101,6 +101,7 @@
 //     6. 멈춤 확인. steps/stalls.ts
 //     6-1. 움직임 확인. steps/movement.ts
 //     6-2a. 배포 뒤 확인. steps/step-checks.ts. 통과로 끝난 단계의 다음 단계 알림이 같은 틱에 나가게 다음 단계 알림 바로 앞에 둔다
+//     6-2b. PR 줄의 자동 상태. steps/pr-rows.ts. 보드 PR 줄에 걸린 열린 PR 의 CI, 리뷰 판정과 결정 대기를 줄에 적는다. 차례 알림이 그 결과를 보게 바로 앞에 둔다
 //     6-2. 다음 단계 알림. steps/step-ready.ts
 //     7. tick 이벤트. steps/tick-event.ts
 //     8. 자동 머지. steps/auto-merge.ts
@@ -189,6 +190,7 @@ import { requestMissingBotReviews } from './steps/review-request.ts'
 import { checkReports } from './steps/reports.ts'
 import { iso, log, oneLine } from './steps/shared.ts'
 import { notifyStepReady } from './steps/step-ready.ts'
+import { syncPrRows } from './steps/pr-rows.ts'
 import { runStepChecks } from './steps/step-checks.ts'
 import { checkStalls } from './steps/stalls.ts'
 import { checkLaunchQueue } from './steps/launch-queue.ts'
@@ -268,6 +270,8 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
     collect(state, await checkStalls(ctx, state))
     collect(state, await checkMovement(ctx, state))
     collect(state, await runStepChecks(ctx, state))
+    // PR 줄의 자동 상태는 CI 감시가 읽은 필수 체크 이름을 쓰고, 차례 알림이 그 결과를 본다
+    if (!ghTickOffline()) collect(state, await syncPrRows(ctx, state))
     collect(state, await notifyStepReady(ctx, state))
     collect(state, await fireTick(ctx, state))
     if (!ghTickOffline()) collect(state, await runAutoMerge(ctx, state))

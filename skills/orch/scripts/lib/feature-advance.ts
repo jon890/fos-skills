@@ -1,27 +1,104 @@
-import { linesRev } from '../../../../modules/work-board/item.ts'
+// 머지한 PR 이나 PR 없는 보고를 기능 항목에 반영할 보드 명령을 정한다. 보드 맞추기, PR 마무리가 함께 쓴다.
+//   - 기능 단계 worker 줄(feature-steps)이 맡은 PR 은 기존대로 단계를 끝낸다(feature-advance)
+//   - 그 단계가 설계 단계면 머지 커밋의 「PR 나눔」 표를 읽어 같은 명령에 PR 줄 생성을 담는다(--pr-rows, --design)
+//     표가 깨졌거나 머지 커밋을 읽지 못하면 { problem } 을 돌려준다. 부르는 쪽이 이유를 알리고 다음 실행에서 다시 읽는다
+//   - PR 줄에 걸린 PR 은 줄 머지로 반영한다(pr-row-merge)
+// 계약은 docs/features/board-feature-pr-rows/design.md 의 「머지 반영」 이 소유한다
+
+import { linesRev, prRowsRev } from '../../../../modules/work-board/item.ts'
+import { applyTable, hasPrRows, mergeRowPr, rowsItemDone, rowsOfPr } from '../../../../modules/work-board/pr-rows.ts'
 import { featureMergePlan, isFeatureItem } from '../core/feature-stages.ts'
 import { prNumbers, type BoardItem, type BoardStep } from '../core/board.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
+import { designNewer, designTable } from './design-table.ts'
 import { ghJson } from './gh.ts'
 import { mainCheckout } from './git.ts'
 
-export function featureAdvance(repo: string, item: BoardItem, steps: BoardStep[], source: string | { report: string }) {
+export type FeatureAdvance = {
+  args: string[]
+  done: number[]
+  add: string | null
+  status: 'doing' | 'done'
+  lastStage: boolean
+  feature: string | null
+  featureUnknown: boolean
+  // 이 반영이 PR 줄을 만들거나 맞추는가, 줄 머지인가
+  rows?: 'apply' | 'merge'
+}
+export type AdvanceProblem = { problem: string }
+
+export const advanceProblem = (plan: FeatureAdvance | AdvanceProblem | null): plan is AdvanceProblem => plan !== null && 'problem' in plan
+
+// 줄이 모두 머지됐고 남는 단계가 없으면 done 이다. closing 은 이번 반영이 끝낼 단계 번호다
+function rowsStatus(item: Record<string, unknown>, steps: BoardStep[], closing: number[]): 'doing' | 'done' {
+  return rowsItemDone(item, steps.filter((step) => !step.done && !closing.includes(step.number)).length) ? 'done' : 'doing'
+}
+
+export function featureAdvance(repo: string, item: BoardItem, steps: BoardStep[], source: string | { report: string }): FeatureAdvance | AdvanceProblem | null {
   const pr = typeof source === 'string' ? source : null
   if (!isFeatureItem(item) || (pr && prNumbers(item['merged-pr']).has(pr))) return null
   const plan = featureMergePlan(item, steps, source, [])
-  if (!plan) return null
+  if (!plan) return pr ? rowMerge(repo, item, steps, pr) : null
   const files = pr && plan.featureUnknown ? ghJson<{ files?: { path: string; additions?: number }[] }>(
     ['pr', 'view', pr, '--json', 'files'], { cwd: repo },
   ) : null
   const resolved = files?.ok && Array.isArray(files.data.files)
     ? featureMergePlan(item, steps, source, files.data.files.filter((file) => file.additions !== 0).map((file) => file.path))! : plan
-  const args = ['feature-advance', item.id, ...(typeof source === 'string' ? ['--pr', source] : ['--report', source.report]), '--done', resolved.done.join(','), '--status', resolved.status,
-    ...(resolved.add ? ['--add', resolved.add] : []), ...(resolved.lastStage ? ['--final'] : []),
-    ...(resolved.feature ? ['--feature', resolved.feature, '--feature-repo', mainCheckout(repo)] : []),
-    '--if-rev', linesRev(item)]
+  const head = ['feature-advance', item.id, ...(typeof source === 'string' ? ['--pr', source] : ['--report', source.report]), '--done', resolved.done.join(',')]
+  const tail = [...(resolved.feature ? ['--feature', resolved.feature, '--feature-repo', mainCheckout(repo)] : []), '--if-rev', linesRev(item)]
+  const feature = typeof item.feature === 'string' && item.feature ? item.feature : resolved.feature
+  if (pr && resolved.design && feature) {
+    const table = designTable(repo, pr, feature)
+    if (table.kind === 'unreadable') return { problem: `design-unreadable: ${table.reason}` }
+    if (table.kind === 'invalid') return { problem: `design-invalid: PR #${pr} 의 설계 문서에서 PR 나눔 표를 읽지 못했다. ${table.problems[0] ?? ''}`.trim() }
+    // 이미 적용한 설계보다 옛 커밋의 표는 적용하지 않고 단계만 끝낸다
+    if (table.kind === 'valid' && designNewer(repo, item['pr-rows-design'], table.commit)) {
+      const next = structuredClone(item) as Record<string, unknown>
+      applyTable(next, table.rows, table.commit)
+      const status = rowsStatus(next, steps, resolved.done)
+      return { ...resolved, add: null, status, lastStage: status === 'done', rows: 'apply',
+        args: [...head, '--status', status, ...tail, '--pr-rows', JSON.stringify(table.rows), '--design', table.commit, '--if-pr-rev', prRowsRev(item)] }
+    }
+  }
+  if (hasPrRows(item)) {
+    // PR 줄이 있는 항목은 구현 이후 단계 줄을 더하지 않고, 끝낼지는 줄로 정한다
+    const status = rowsStatus(item, steps, resolved.done)
+    return { ...resolved, add: null, status, lastStage: status === 'done', args: [...head, '--status', status, ...tail, '--if-pr-rev', prRowsRev(item)] }
+  }
+  const args = [...head, '--status', resolved.status, ...(resolved.add ? ['--add', resolved.add] : []), ...(resolved.lastStage ? ['--final'] : []), ...tail]
   return { ...resolved, args }
 }
 
+// PR 줄에 걸린 PR 의 머지
+function rowMerge(repo: string, item: BoardItem, steps: BoardStep[], pr: string): FeatureAdvance | null {
+  const root = mainCheckout(repo)
+  if (rowsOfPr(item, root, Number(pr)).length === 0) return null
+  const next = structuredClone(item) as Record<string, unknown>
+  mergeRowPr(next, root, Number(pr))
+  const status = rowsStatus(next, steps, [])
+  return { done: [], add: null, status, lastStage: status === 'done', feature: null, featureUnknown: false, rows: 'merge',
+    args: ['pr-row-merge', item.id, '--pr', pr, '--repo', root, '--if-pr-rev', prRowsRev(item)] }
+}
+
+// 표를 적용한 보드 명령의 결과(stdout 의 JSON)에서 코디네이터가 볼 줄을 만든다. 표 적용이 아닌 명령의 결과에는 빈 목록이다.
+// 표에서 빠졌지만 열린 PR 이 걸려 남긴 줄과 배정이 풀린 worker 는 루프의 차례 알림 단계가 보드에서 다시 읽어 코디네이터 세션으로 보낸다
+export function rowChangeLines(id: string, stdout: string): string[] {
+  type Brief = { number: number | null; name: string; prs: number[] }
+  let change: { created?: Brief[]; kept?: Brief[]; removed?: Brief[]; unassigned?: string[] } | undefined
+  try { change = JSON.parse(stdout.trim().split('\n').at(-1) || '{}')['pr-rows'] } catch { return [] }
+  if (!change || typeof change !== 'object') return []
+  const label = (row: Brief) => `${row.number === null ? '' : `PR${row.number} `}${row.name}`
+  return [
+    ...(change.created?.length ? [`BOARD-PR-ROWS ${id} created ${change.created.map(label).join(', ')}`] : []),
+    ...(change.removed?.length ? [`BOARD-PR-ROWS ${id} removed ${change.removed.map((row) => row.name).join(', ')}`] : []),
+    ...(change.kept ?? []).map((row) => `BOARD-PR-ROW-KEPT ${id} ${row.name} ${row.prs.map((pr) => `#${pr}`).join(', ')}`),
+    ...(change.unassigned ?? []).map((worktree) => `BOARD-PR-ROW-UNASSIGNED ${id} ${worktree}`),
+  ]
+}
+
+// worker 줄이 그 PR 을 기능 단계나 PR 줄로 맡았는가
 export function hasFeaturePr(item: Record<string, unknown>, pr: string): boolean {
-  return isFeatureItem(item) && boardWorkerRows(item).some((row) => String(row.pr) === pr && row['feature-steps'] && !row['feature-report'])
+  if (!isFeatureItem(item)) return false
+  if (boardWorkerRows(item).some((row) => String(row.pr) === pr && row['feature-steps'] && !row['feature-report'])) return true
+  return rowsOfPr(item, '', Number(pr)).length > 0
 }

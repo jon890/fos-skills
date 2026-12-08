@@ -752,6 +752,24 @@ export function featureStageLine(text: string): { text: string; line: number } |
   return null
 }
 
+// 지시서 머리의 `PR 줄: <번호>`. 구현 worker 가 붙을 보드 PR 줄을 정한다(docs/features/board-feature-pr-rows 의 REQ6).
+// 첫 `## ` 앞에서만 읽고 코드 예시 안은 읽지 않는다. 줄이 없으면 null 이다
+export function prRowLine(text: string): { text: string; line: number } | null {
+  const visible = outsideFences(lines(text))
+  for (const [index, line] of visible.entries()) {
+    if (/^##\s/.test(line)) break
+    const match = /^\s*(?:[-*]\s+)?PR 줄\s*:\s*(.*)$/.exec(line)
+    if (match) return { text: match[1].trim().replace(/^`+|`+$/g, ''), line: index + 1 }
+  }
+  return null
+}
+
+// `PR 줄:` 의 번호. 줄이 없거나 1 이상의 정수가 아니면 null 이다(형식 오류는 spec-lint 가 띄우기 전에 막는다)
+export function prRowOf(text: string): number | null {
+  const found = prRowLine(text)
+  return found && /^[1-9]\d*$/.test(found.text) ? Number(found.text) : null
+}
+
 export function featureStagesOf(text: string) {
   const stage = featureStageLine(text)
   return stage ? parseFeatureStages(stage.text) : null

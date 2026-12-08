@@ -3384,6 +3384,25 @@ describe('spec-lint 검사', () => {
       assert.doesNotMatch(r.stderr, /루프:/)
     })
 
+    test('PR 줄이 있는 기능 항목에 구현 worker 를 띄우면 붙은 PR 줄을 출력한다', () => {
+      const row = (id: string, number: number, name: string, after: string[] = []) => ({ id, number, name, requirements: [], after, status: after.length ? '차례 전' : '계획 전', prs: [] })
+      mkdirSync(join(proj, '.omc'), { recursive: true })
+      writeFileSync(join(proj, '.omc', 'board.json'), JSON.stringify({ items: [{ id: 'feat-a', title: '기능', status: 'doing', feature: 'docs/features/a', 'feature-repo': realpathSync(proj),
+        details: [{ text: '1. 기능 technical-design', done: true }], 'pr-rows': [row('r1', 1, '저장'), row('r2', 2, '화면', ['r1'])] }] }))
+      // 번호를 정하지 않으면 가장 앞 미머지 줄에 붙고 그 줄이 출력에 보인다
+      writeFileSync(spec, '# 일\n허락: push 는 허락했다.\n보드 항목 id: feat-a\n기능 단계: implementation 1/2\n브랜치: `feat/x`\n## 할 일\n루프를 쓴다(스펙: docs/features/a/spec.md). plan 부터 한다\n')
+      const r = launch(['--repo', proj, '--name', 'x', '--base', 'main', '--', ...CLAUDE])
+      assert.equal(r.code, 0, both(r))
+      assert.match(r.stdout, /^BOARD-PR-ROW feat-a PR1 저장$/m)
+      // 없는 줄 번호는 워크트리를 만들기 전에 막는다
+      resetLog()
+      writeFileSync(spec, '# 일\n허락: push 는 허락했다.\n보드 항목 id: feat-a\n기능 단계: implementation 2/2\nPR 줄: 9\n브랜치: `feat/y`\n## 할 일\n루프를 쓴다(스펙: docs/features/a/spec.md). plan 부터 한다\n')
+      const none = launch(['--repo', proj, '--name', 'y', '--base', 'main', '--', ...CLAUDE])
+      assert.equal(none.code, 5, both(none))
+      assert.match(none.stderr, /보드: 항목 feat-a 에 PR 줄 9 가 없다\. 있는 줄: 1 저장, 2 화면/)
+      assert.deepEqual(lines('orca orchestration worker-start'), [])
+    })
+
     test('`루프 없이: <이유>` 와 `스펙: 새로 쓴다` 도 띄운다', () => {
       for (const first of ['루프 없이: 오타만 고친다', '루프를 쓴다(스펙: 새로 쓴다)']) {
         resetLog()

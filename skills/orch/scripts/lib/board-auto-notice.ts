@@ -2,6 +2,7 @@
 //
 // 보드 항목의 되돌리기 기록(auto-undo, board.ts 의 「자동 반영 기록」)마다 주 Run 에 한 번 알린다.
 //   BOARD-AUTO <id> <종류> PR #<N> <끝낸 단계> -> <더한 단계>, 되돌리기: orch board undo <id>
+// PR 줄이 있는 항목은 머지됨이 된 줄(`PR1 저장`)을 끝낸 단계 자리에, 새로 생긴 줄을 더한 단계 자리에 함께 적는다.
 // 끝낸 단계는 before 에서 끝나지 않았고 after 에서 끝난 줄, 더한 단계는 before 에 없던 줄이다. 여럿이면 `; ` 로 붙이고 없으면 `-` 다.
 // 알림은 보드의 기록에서 만든다. 그래서 board-sync 가 쓴 기록이든 루프 밖의 finish-pr 이 쓴 기록이든 다음 틱에 같은 꼴로 알린다.
 // 맡는 저장소: lib/wait-events.ts 의 waitLines 와 같다. dispatch 있는 worker 줄이 있으면 그 dispatch 를 띄운 저장소, 없으면 보드 파일이 든 저장소다.
@@ -40,6 +41,19 @@ export function autoNoticeLine(id: string, record: AutoRecord): string {
     return isLine(was) && isLine(now) && !was.done && now.done ? [now.text] : []
   })
   const added = numbers.flatMap((key) => (before[key] === null || before[key] === undefined) && isLine(after[key]) ? [(after[key] as Line).text] : [])
+  // PR 줄(되돌리기 기록의 칸 `pr-row:<줄 id>`)도 같은 자리에 적는다. 머지됨이 된 줄은 끝낸 쪽, 새로 생긴 줄은 더한 쪽이다
+  const rowsBefore = record.before?.fields ?? {}
+  const rowsAfter = record.after?.fields ?? {}
+  // 기록에는 줄의 고정 값만 남는다(modules/work-board/pr-rows.ts 의 rowCore). 걸린 PR 이 모두 머지됐으면 머지된 줄이다
+  const merged = (row: Record<string, unknown>) => Array.isArray(row.prs) && row.prs.length > 0 && row.prs.every((pr) => isObject(pr) && pr.merged === true)
+  const label = (row: Record<string, unknown>) => `${typeof row.number === 'number' ? `PR${row.number} ` : ''}${String(row.name ?? '')}`
+  for (const key of Object.keys(rowsAfter).filter((one) => one.startsWith('pr-row:'))) {
+    const was = rowsBefore[key]
+    const now = rowsAfter[key]
+    if (!isObject(now)) continue
+    if (!isObject(was)) added.push(label(now))
+    else if (merged(now) && !merged(was)) closed.push(label(now))
+  }
   const list = (texts: string[]) => texts.join('; ') || '-'
   return `BOARD-AUTO ${id} ${record.kind} PR #${record.pr} ${list(closed)} -> ${list(added)}, 되돌리기: orch board undo ${id}`
 }

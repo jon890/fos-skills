@@ -74,3 +74,15 @@ test('다른 저장소가 띄운 worker 의 항목은 알리지 않는다', () =
   assert.deepEqual(notifyAuto(repo, board, 'run-1', r.send), [])
   assert.equal(r.sent.length, 0)
 })
+
+test('PR 줄의 머지 반영 알림은 머지됨이 된 줄을, 설계 머지 반영 알림은 새로 생긴 줄을 함께 적는다', () => {
+  const row = (number: number, name: string, status: string) => ({ number, name, prs: status === '계획 전' || status === '차례 전' ? [] : [{ repo: '', number: 100 + number, merged: status === '머지됨' }] })
+  assert.equal(autoNoticeLine('a', { kind: 'merge', pr: '101', at: 't',
+    before: { lines: {}, fields: { 'pr-row:r1': row(1, '저장', '리뷰 대기'), 'pr-row:r2': row(2, '화면', '차례 전') } },
+    after: { lines: {}, fields: { 'pr-row:r1': row(1, '저장', '머지됨'), 'pr-row:r2': row(2, '화면', '계획 전') } } }),
+  'BOARD-AUTO a merge PR #101 PR1 저장 -> -, 되돌리기: orch board undo a')
+  assert.equal(autoNoticeLine('a', { kind: 'merge', pr: '77', at: 't',
+    before: { lines: { 2: { text: '2. 기능 technical-design', done: false } }, fields: { 'pr-row:r1': null, 'pr-row:r2': null } },
+    after: { lines: { 2: { text: '2. 기능 technical-design', done: true } }, fields: { 'pr-row:r1': row(1, '저장', '계획 전'), 'pr-row:r2': row(2, '화면', '차례 전') } } }),
+  'BOARD-AUTO a merge PR #77 2. 기능 technical-design -> PR1 저장; PR2 화면, 되돌리기: orch board undo a')
+})

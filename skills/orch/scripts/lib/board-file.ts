@@ -11,8 +11,9 @@ import { mainCheckout } from './git.ts'
 export const BOARD_BIN = fileURLToPath(new URL('../../../../extensions/work-board/bin/board.ts', import.meta.url))
 
 export function staleBoardWrite(command: string[], result: { code: number; stderr: string }): boolean {
-  return command.includes('--if-rev') && result.code === 1 &&
-    result.stderr.split('\n').some((line) => line.endsWith(`읽은 뒤 ${command[1]} 의 줄이 바뀌어 저장하지 않았다. 다시 읽어 판정한다`))
+  // PR 줄 지문(--if-pr-rev)과 설계 반영(--if-design)이 어긋난 거절도 같은 뜻이다
+  return ['--if-rev', '--if-pr-rev', '--if-design'].some((flag) => command.includes(flag)) && result.code === 1 &&
+    result.stderr.split('\n').some((line) => [' 의 줄이', ' 의 PR 줄이', ' 의 설계 반영이'].some((what) => line.endsWith(`읽은 뒤 ${command[1]}${what} 바뀌어 저장하지 않았다. 다시 읽어 판정한다`)))
 }
 
 export function boardPath(repo: string, explicit?: string | null): string {

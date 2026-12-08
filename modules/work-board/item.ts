@@ -1,5 +1,6 @@
 // 보드 항목을 읽는 orch 와 항목을 편집하는 board.ts 가 같은 형식과 줄 지문을 쓴다.
 import { createHash } from 'node:crypto'
+import { rowsRevText } from './pr-rows.ts'
 
 export const LEAD_MARK = /^\s*(✓|\[[xX ]\]|▶|◇)\s*/
 export const FIELDS = ['title', 'owner', 'pr', 'worktree', 'branch', 'merged-pr', 'task', 'task-ref', 'progress', 'stages', 'feature', 'feature-repo', 'request-from', 'request-to', 'issue', 'claim', 'handoff'] as const
@@ -35,6 +36,11 @@ export function normalizeLines(value: unknown): Line[] {
 export function linesRev(item: Record<string, unknown> | undefined): string {
   const lists = ['details', 'next'].map((key) => item && key in item ? normalizeLines(item[key]).map(({ text, done }) => [text, done]) : [])
   return createHash('sha1').update(JSON.stringify(lists)).digest('hex').slice(0, 12)
+}
+
+// PR 줄의 지문. linesRev 는 일반 줄만 보므로 PR 줄, 적용한 설계 커밋, 워커 배정이 바뀌었는지는 이 값으로 본다
+export function prRowsRev(item: Record<string, unknown> | undefined): string {
+  return createHash('sha1').update(rowsRevText(item)).digest('hex').slice(0, 12)
 }
 
 export function fieldText(value: unknown): string | null {

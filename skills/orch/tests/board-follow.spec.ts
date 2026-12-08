@@ -329,3 +329,60 @@ test('기술 설계 절 바로 뒤의 다른 절만 지운 PR 은 기술 설계�
   s.merge(181, [[[`${FEATURE}/spec.md`, '# 데모\n\n확인: 2026-12-05\n\n## 기술 설계\n\n모듈 A\n\n']]])
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #181 skip', 'BOARD-FOLLOW-DONE 0'])
 })
+
+// 여기부터 PR 줄(docs/features/board-feature-pr-rows 의 REQ2, REQ8). 다른 세션에서 머지한 설계 PR 의 PR 나눔 표를 머지 커밋에서 읽는다
+const ROW_SPEC = ['# 기능', '', '## 요구사항과 인수 조건', '', '| ID | 요구사항 | 인수 조건 |', '| --- | --- | --- |', '| REQ1 | 저장 | 저장된다 |', '| REQ2 | 화면 | 보인다 |', ''].join('\n')
+const rowDesign = (...rows: string[]) => ['# 설계', '', '## PR 나눔', '', '| 번호 | 이름 | 맡는 요구사항 | 앞 PR |', '| --- | --- | --- | --- |', ...rows, ''].join('\n')
+type RowOf = { id: string; number: number | null; was?: number; name: string; status: string; prs: { number: number }[] }
+const rowsOf = (item: Record<string, unknown>) => (item['pr-rows'] ?? []) as RowOf[]
+
+test('다른 세션에서 머지한 설계 PR 에 PR 나눔 표가 있으면 PR 줄이 생기고, 같은 머지를 다시 봐도 한 번만 만든다', (t) => {
+  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  s.direct('스펙', [[`${FEATURE}/spec.md`, ROW_SPEC]])
+  s.tick()
+  s.merge(11, [[[`${FEATURE}/design.md`, rowDesign('| 1 | 저장 | REQ1 | - |', '| 2 | 화면 | REQ2 | 1 |')]]])
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #11 link technical-design -> pr-rows', 'BOARD-PR-ROWS feat created PR1 저장, PR2 화면', 'BOARD-FOLLOW-DONE 1'])
+  assert.deepEqual(rowsOf(s.item('feat')).map((row) => [row.number, row.name, row.status]), [[1, '저장', '계획 전'], [2, '화면', '차례 전']])
+  assert.deepEqual(s.steps('feat'), ['✓ 1. 기능 spec', '✓ 2. [ask] 기능 technical-design'])
+  assert.equal(String(s.item('feat')['merged-pr']), '11')
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW-DONE 0'])
+  assert.equal(rowsOf(s.item('feat')).length, 2)
+  // 자동 반영을 되돌리면 줄이 사라진다
+  const undone = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', editCli, '--repo', s.repo, '--board', s.board, 'undo', 'feat'], { encoding: 'utf8' })
+  assert.equal(undone.status, 0, undone.stderr)
+  assert.equal(s.item('feat')['pr-rows'], undefined)
+})
+
+test('PR 줄이 있는 항목의 PR 나눔을 고친 설계 PR 이 머지되면 이름으로 줄을 맞추고, 열린 PR 이 걸린 빠진 줄은 남겨 알린다', (t) => {
+  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  s.direct('스펙', [[`${FEATURE}/spec.md`, ROW_SPEC]])
+  s.tick()
+  s.merge(11, [[[`${FEATURE}/design.md`, rowDesign('| 1 | 저장 | REQ1 | - |', '| 2 | 화면 | REQ2 | 1 |')]]])
+  s.tick()
+  // 화면 줄에 열린 PR 이 걸렸다
+  const board = JSON.parse(readFileSync(s.board, 'utf8'))
+  board.items[0]['pr-rows'][1].prs = [{ repo: '', number: 102 }]
+  writeFileSync(s.board, JSON.stringify(board))
+  s.merge(13, [[[`${FEATURE}/design.md`, rowDesign('| 1 | 검색 | REQ2 | - |', '| 2 | 저장 | REQ1 | 1 |')]]])
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #13 link pr-rows', 'BOARD-PR-ROWS feat created PR1 검색', 'BOARD-PR-ROW-KEPT feat 화면 #102', 'BOARD-FOLLOW-DONE 1'])
+  assert.deepEqual(rowsOf(s.item('feat')).map((row) => [row.id, row.number, row.was ?? null, row.name]), [['r3', 1, null, '검색'], ['r1', 2, null, '저장'], ['r2', null, 2, '화면']])
+  assert.equal(String(s.item('feat')['merged-pr']), '11, 13')
+  // 설계 문서만 고쳤고 표는 그대로인 머지는 같은 표를 다시 맞출 뿐 줄을 바꾸지 않는다
+  s.merge(14, [[[`${FEATURE}/design.md`, `${rowDesign('| 1 | 검색 | REQ2 | - |', '| 2 | 저장 | REQ1 | 1 |')}\n보충 설명.\n`]]])
+  s.tick()
+  assert.deepEqual(rowsOf(s.item('feat')).map((row) => row.id), ['r3', 'r1', 'r2'])
+  assert.deepEqual(s.sent, [])
+})
+
+test('설계 PR 의 PR 나눔 표가 깨졌으면 줄을 만들지 않고 보류로 한 번 알린다', (t) => {
+  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  s.direct('스펙', [[`${FEATURE}/spec.md`, ROW_SPEC]])
+  s.tick()
+  s.merge(11, [[[`${FEATURE}/design.md`, rowDesign('| 1 | 저장 | REQ9 | - |')]]])
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #11 held refused technical-design/technical-design', 'BOARD-FOLLOW-DONE 0'])
+  assert.equal(s.item('feat')['pr-rows'], undefined)
+  assert.equal(s.sent.length, 1)
+  assert.match(s.sent[0], /BOARD-LINK-HOLD feat PR #11: .*PR 나눔 표를 읽지 못했다/)
+  s.tick()
+  assert.equal(s.sent.length, 1)
+})

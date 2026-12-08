@@ -11,6 +11,7 @@ import type { TaskAdapter } from '../core/task-adapters.ts'
 import { taskAdapter } from './task-adapters.ts'
 import { INTERIM, prNumbers, NOTE, detailText, detailArgs, WORKER_REPORT_STEP } from '../core/board.ts'
 import { linesRev } from '../../../../modules/work-board/item.ts'
+import { hasPrRows } from '../../../../modules/work-board/pr-rows.ts'
 import type { BoardItem, BoardDetail, BoardStep } from '../core/board.ts'
 import { parseEventTag } from '../../../../extensions/work-board/hooks/event-tags.js'
 import { existsSync, readFileSync } from 'node:fs'
@@ -26,7 +27,7 @@ import { loadConfig } from './config.ts'
 import { BOARD_BIN, boardPath, staleBoardWrite } from './board-file.ts'
 import { NO_LIMIT_MS, run, scriptCommand } from './proc.ts'
 import { findBoardItem, hasTask, type BoardQuery } from '../core/board-find.ts'
-import { boardIdOf, boardNewOf, boardNoneOf, branchesOf, featureFolderOf, featureSpecOf, featureStagesOf, workerRoleOf, interimOf } from './spec.ts'
+import { boardIdOf, boardNewOf, boardNoneOf, branchesOf, featureFolderOf, featureSpecOf, featureStagesOf, prRowOf, workerRoleOf, interimOf } from './spec.ts'
 import { readSpecFrontmatter, specDiagnostics } from './spec-frontmatter.ts'
 import { noPrInstruction } from './completion.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
@@ -110,7 +111,8 @@ const LEAD_MARK = /^\s*(?:✓|\[[xX ]\]|▶|◇)\s*/
 // 기존 항목의 대표 칸은 worker-add 가 잠금 안에서 쓰고, 실패할 때만 set 으로 돌아간다.
 // 앞 PR 이 열린 마일스톤 항목에 새 브랜치의 후속 worker 가 붙으면 머지 단계(단계 정의에 [pr] 이 있으면 PR·머지 두 단계)를 다음 번호로 더하고(step-add, 글 뒤에 `(<워크트리>)`),
 // 그 번호를 후속 줄의 stages 로 적는다(worker-add --stages). 순서는 단계 더하기, worker-add, set 이다. 규칙은 core/milestones.ts 의 「PR 묶음」 이다.
-export type BoardAttach = { item: string; role: WorkerRole; attached: boolean }
+// prRow 는 worker 줄이 붙은 PR 줄이다(PR 줄이 있는 기능 항목일 때). number 가 null 이면 표에서 빠진 줄이다
+export type BoardAttach = { item: string; role: WorkerRole; attached: boolean; prRow?: { number: number | null; name: string } }
 export function registerBoard(repo: string, spec: string, worktree: string, name: string, branch: string, dispatch = ''): BoardAttach | null {
   const remembered: { value?: BoardAttach } = {}
   for (let attempt = 0; ; attempt++) {
@@ -182,10 +184,19 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
     const working = (listed && !listed.ok) || (row && isLive(row) && !workerEnds([row], new Set(), new Set([prior!.dispatch]))[prior!.dispatch])
     return ['--keep-current', role, ...(working ? ['--keep-dispatch', prior!.dispatch] : [])]
   }
-  function add(item: BoardItem | undefined, id: string, role: WorkerRole, stages = '', todo = ''): boolean {
-    const args = ['worker-add', id, role, '--worktree', wt, ...branchArgs, ...(dispatch ? ['--dispatch', dispatch] : []), ...(reviewPr ? ['--pr', String(reviewPr)] : []), ...(stages ? ['--stages', stages] : []), ...(todo ? ['--todo-steps', todo] : []), ...(item ? keepArgs(item) : [])]
+  // 보드 명령이 worker 줄을 PR 줄에 배정했으면 결과에 그 줄을 남긴다
+  function noteRow(stdout: string): void {
+    try {
+      const row = JSON.parse(stdout.trim().split('\n').at(-1) || '{}')['pr-row']
+      if (row && typeof row.name === 'string' && remembered.value) remembered.value.prRow = { number: typeof row.number === 'number' ? row.number : null, name: row.name }
+    } catch { /* 결과 JSON 이 없는 명령이다 */ }
+  }
+  // rowPr 은 이 worker 가 이어서 다루는 PR 이다. 그 PR 이 걸린 PR 줄의 배정을 유지한다
+  function add(item: BoardItem | undefined, id: string, role: WorkerRole, stages = '', todo = '', rowPr = ''): boolean {
+    const args = ['worker-add', id, role, '--worktree', wt, ...branchArgs, ...(dispatch ? ['--dispatch', dispatch] : []), ...(reviewPr ? ['--pr', String(reviewPr)] : []), ...(stages ? ['--stages', stages] : []), ...(todo ? ['--todo-steps', todo] : []), ...(item ? keepArgs(item) : []),
+      ...(rowPr && hasPrRows(item) ? ['--row-pr', rowPr] : [])]
     const done = run(scriptCommand(bin, [...args, '--file', file]), { timeoutMs: NO_LIMIT_MS })
-    if (done.code === 0) return true
+    if (done.code === 0) { noteRow(done.stdout); return true }
     process.stderr.write(`보드: worker 줄을 쓰지 못했다: ${done.stderr.trim() || done.code}\n`)
     if (remembered.value) remembered.value.attached = false
     return false
@@ -213,7 +224,7 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
     }
     const kept = lines(found[0].details).filter((d) => !plain(d).startsWith(INTERIM))
     const r = result(found[0], found[0].id, 'follow')
-    const added = add(found[0], found[0].id, r.role)
+    const added = add(found[0], found[0].id, r.role, '', '', interim.pr ?? '')
     write(['set', found[0].id, ...(added ? [] : ['--worktree', wt, ...branchArgs]), ...detailArgs([...kept, INTERIM + (heading || basename(spec))]), ...taskArgs, '--if-rev', linesRev(found[0])])
     return r
   }
@@ -239,6 +250,7 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
   const r = result(item, id, reviewRole ?? (item ? 'follow' : 'impl'))
   const reportOnly = noPrInstruction(text)
   const featureStages = !reviewRole && featureSpecOf(text) !== null ? featureStagesOf(text) : null
+  const prRow = prRowOf(text)
   if (featureStages) {
     const root = mainCheckout(repo)
     const feature = featureFolderOf(text, root)
@@ -246,7 +258,9 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
       ...(dispatch ? ['--dispatch', dispatch] : []), ...(reportOnly ? ['--feature-report'] : []), ...(item ? keepArgs(item) : []),
       ...(feature ? ['--feature', feature, '--feature-repo', root] : []),
       ...taskArgs.filter((arg, index) => index !== 0 || arg !== '--fill'),
-      ...featureStages.flatMap((stage) => ['--feature-stage', `기능 ${featureStageText(stage)}`])])
+      ...featureStages.flatMap((stage) => ['--feature-stage', `기능 ${featureStageText(stage)}`]),
+      // 지시서의 `PR 줄:` 번호. 없으면 보드 명령이 가장 앞 미머지 줄을 고른다
+      ...(prRow !== null && hasPrRows(item) ? ['--pr-row', String(prRow)] : [])])
     return r
   }
   // 지시서 절이 있으면 설정을 읽지 않는다. 기존 항목은 단계를 바꾸지 않아 다시 열 때만 단계를 만든다
@@ -344,6 +358,7 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
     const done = run(scriptCommand(bin, [...args, '--file', file]), { timeoutMs: NO_LIMIT_MS })
     if (staleBoardWrite(args, done) || (args.includes('--create-only') && /이미 있는 항목이다/.test(done.stderr))) throw new StaleBoardWrite(done.stderr)
     if (done.code !== 0) throw new Error(done.stderr || `보드 명령 종료 코드 ${done.code}`)
+    noteRow(done.stdout)
   }
 }
 

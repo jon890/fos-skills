@@ -1,4 +1,6 @@
 // 6-2. 다음 단계 알림. movement 설정과 무관하게 돌며 전송 성공만 보드별 알림 기록(lib/step-ready.ts)에 남긴다.
+// PR 줄이 있는 항목은 앞 PR 이 모두 머지돼 차례가 된 미머지 줄마다 `STEP-READY <항목> ask PR<번호> <이름>` 을 보낸다.
+// 표에서 빠졌지만 열린 PR 이 걸려 남긴 줄은 `BOARD-PR-ROW-KEPT`, 배정된 줄이 없어진 worker 는 `BOARD-PR-ROW-UNASSIGNED` 로 알린다.
 // 같은 보드를 여러 저장소의 루프가 봐도 기록이 하나라 같은 단계는 한 번만 알린다.
 // 한도 확인 알림은 보드 유무·자동 진행 설정과 무관하게 머신 기록으로 보낸다.
 // 한도 알림의 새 전이는 보드 유무·자동 진행 설정과 관계없이 머신 파일에 남긴다.
@@ -36,11 +38,13 @@ export async function notifyStepReady(ctx: StepContext, state: StepState): Promi
     const steps = boardReadySteps(ctx.repo, known ? liveSteps(rows) : null, ctx.lookup.paths, prs)
     withBoardNotices(ctx.repo, boardPath(ctx.repo), (previous) => {
       const result = readyNotices(previous, steps, now, workerLimitedAt())
-      for (const { id, notice } of result.fire) {
-        const subject = `STEP-READY ${id} ${notice.mark} ${notice.step}`
+      for (const { id, key, kind, notice } of result.fire) {
+        // PR 줄 알림(차례가 된 줄, 표에서 빠져 남긴 줄, 배정이 풀린 worker)은 기록의 열쇠가 줄마다 따로다
+        const text = kind === 'STEP-READY' ? `${id} ${notice.mark} ${notice.step}` : `${id} ${notice.step}`
+        const subject = `${kind} ${text}`
         try {
-          sendNotice('STEP-READY', null, `${id} ${notice.mark} ${notice.step}`, ctx.primary, ctx.repo, false, { subject })
-          result.records[id] = notice
+          sendNotice(kind, null, text, ctx.primary, ctx.repo, false, { subject })
+          result.records[key] = notice
           log(subject)
         } catch (error) { failed.push(oneLine(error)) }
       }

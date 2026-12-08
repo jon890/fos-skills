@@ -26,14 +26,16 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { linesRev } from '../../../../modules/work-board/item.ts'
-import { featureFolders, featureLinkArgs, firstOpenFeatureStep, holdText, linkStages, linkVerdict, normalizeFolder, stageLabel,
+import { designNewer, designTable } from '../lib/design-table.ts'
+import { hasPrRows } from '../../../../modules/work-board/pr-rows.ts'
+import { featureFolders, featureLinkArgs, firstOpenFeatureStep, holdText, linkStages, linkVerdict, normalizeFolder, redesignArgs, stageLabel,
   type FileChange, type HoldReason, type LinkInput, type SpecChange, type StageName } from '../core/feature-link.ts'
 import { prNumbers, type BoardItem, type BoardStep } from '../core/board.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
 import { BOARD_BIN, boardSteps, readBoard } from '../lib/board.ts'
 import { boardPath } from '../lib/board-file.ts'
 import { peekFollowState, setRecord, updateFollowState, type FollowState, type LinkRecord } from '../lib/board-follow-state.ts'
-import { hasFeaturePr } from '../lib/feature-advance.ts'
+import { hasFeaturePr, rowChangeLines } from '../lib/feature-advance.ts'
 import { ghJson } from '../lib/gh.ts'
 import { defaultBase, git, mainCheckout } from '../lib/git.ts'
 import { pathOf } from '../lib/paths.ts'
@@ -291,8 +293,8 @@ export function followTick(options: FollowOptions): number {
           const created = createdAt(item, state) ?? (dryRun ? null : Date.parse(stamp))
           if (created !== null && Date.parse(pr.mergedAt) < created) continue
           const record: LinkRecord = !stages.length ? { state: 'skipped', mergedAt: pr.mergedAt, stages, notified: null }
-            : owners.length > 1 ? { state: 'held', reason: 'many-items', mergedAt: pr.mergedAt, stages, stage: null, notified: null }
-            : { state: 'pending', mergedAt: pr.mergedAt, stages, notified: null }
+            : owners.length > 1 ? { state: 'held', reason: 'many-items', mergedAt: pr.mergedAt, commit: pr.commit, stages, stage: null, notified: null }
+            : { state: 'pending', mergedAt: pr.mergedAt, commit: pr.commit, stages, notified: null }
           found.push({ id: item.id, pr: pr.number, record })
           if (record.state === 'skipped') out(`BOARD-FOLLOW ${item.id} PR #${pr.number} skip`)
         }
@@ -343,14 +345,40 @@ export function followTick(options: FollowOptions): number {
       for (const [pr, record] of pending) {
         // 기록한 뒤 마무리가 시작됐으면 배포를 기다리는 동안 그쪽이 항목을 맡는다. 머지 순서를 지키려고 이 항목은 다음 틱으로 미룬다
         if (handedOff(root, item, pr, requests)) { out(`BOARD-FOLLOW ${item.id} PR #${pr} wait handed-off`); break }
-        const verdict = owners > 1 ? { kind: 'hold' as const, reason: 'many-items' as HoldReason, current: currentStage } : linkVerdict(record.stages as StageName[], steps)
+        const verdict = owners > 1 ? { kind: 'hold' as const, reason: 'many-items' as HoldReason, current: currentStage } : linkVerdict(record.stages as StageName[], steps, hasPrRows(item))
         if (verdict.kind === 'skip') { record.state = 'skipped'; continue }
         if (verdict.kind === 'hold') {
           Object.assign(record, { state: 'held', reason: verdict.reason, stage: verdict.current })
           out(`BOARD-FOLLOW ${item.id} PR #${pr} held ${verdict.reason} ${record.stages.join('+') || '-'}/${verdict.current ?? '-'}`)
           continue
         }
-        out(`BOARD-FOLLOW ${item.id} PR #${pr} link ${verdict.stage}${verdict.plan.add ? ` -> ${verdict.plan.add.replace(/^\[ask\] 기능 /, '')}` : ''}`)
+        // 설계 머지는 머지 커밋의 PR 나눔 표를 읽는다. 읽지 못하면 다음 틱에 다시 읽고, 표가 깨졌으면 보류로 알린다
+        let table: { rows: unknown[]; commit: string } | undefined
+        if (verdict.kind === 'redesign' || verdict.stage === 'technical-design') {
+          const read = designTable(root, pr, String(item.feature), record.commit)
+          if (read.kind === 'unreadable') { process.stderr.write(`board-follow: ${read.reason}. PR #${pr} 를 다음 틱에 다시 읽는다\n`); break }
+          if (read.kind === 'invalid') {
+            Object.assign(record, { state: 'held', reason: 'refused', detail: `PR 나눔 표를 읽지 못했다. ${read.problems[0] ?? ''}`.trim(), stage: currentStage })
+            out(`BOARD-FOLLOW ${item.id} PR #${pr} held refused ${record.stages.join('+') || '-'}/${currentStage ?? '-'}`)
+            continue
+          }
+          // 이미 적용한 설계보다 옛 커밋의 표는 적용하지 않는다
+          if (read.kind === 'valid' && designNewer(root, item['pr-rows-design'], read.commit)) table = { rows: read.rows, commit: read.commit }
+        }
+        if (verdict.kind === 'redesign') {
+          // 표가 없거나 옛 커밋이면 이미 적용한 표를 유지한다
+          if (!table) { record.state = 'skipped'; out(`BOARD-FOLLOW ${item.id} PR #${pr} skip`); continue }
+          out(`BOARD-FOLLOW ${item.id} PR #${pr} link pr-rows`)
+          if (dryRun) { linked++; continue }
+          const wrote = run(scriptCommand(process.env.BOARD_BIN || BOARD_BIN, [...redesignArgs(item.id, pr, table, String(item['pr-rows-design'] ?? '')), '--file', board]), { killSignal: 'SIGKILL' })
+          const why = (wrote.stderr || wrote.stdout).trim().split('\n')[0]
+          if (wrote.code === 0) { record.state = 'linked'; linked++; for (const line of rowChangeLines(item.id, wrote.stdout)) out(line); break }
+          if (/바뀌어 저장하지 않았다/.test(why)) { process.stderr.write(`board-follow: ${item.id} 의 PR 줄이 바뀌어 PR #${pr} 를 다음 틱에 다시 판정한다\n`); break }
+          Object.assign(record, { state: 'held', reason: 'refused', detail: why, stage: currentStage })
+          out(`BOARD-FOLLOW ${item.id} PR #${pr} held refused ${record.stages.join('+') || '-'}/${currentStage ?? '-'}`)
+          break
+        }
+        out(`BOARD-FOLLOW ${item.id} PR #${pr} link ${verdict.stage}${table ? ' -> pr-rows' : verdict.plan.add ? ` -> ${verdict.plan.add.replace(/^\[ask\] 기능 /, '')}` : ''}`)
         if (dryRun) {
           // 판정을 이어서 보이려고 반영한 셈 친다
           linked++
@@ -359,9 +387,9 @@ export function followTick(options: FollowOptions): number {
           if (verdict.plan.add) steps = [...steps, { number: Math.max(0, ...steps.map((step) => step.number)) + 1, done: false, text: `${Math.max(0, ...steps.map((step) => step.number)) + 1}. ${verdict.plan.add}` }]
           continue
         }
-        const wrote = run(scriptCommand(process.env.BOARD_BIN || BOARD_BIN, [...featureLinkArgs(item.id, pr, verdict.plan, rev), '--file', board]), { killSignal: 'SIGKILL' })
+        const wrote = run(scriptCommand(process.env.BOARD_BIN || BOARD_BIN, [...featureLinkArgs(item.id, pr, verdict.plan, rev, table), '--file', board]), { killSignal: 'SIGKILL' })
         const why = (wrote.stderr || wrote.stdout).trim().split('\n')[0]
-        if (wrote.code === 0) { record.state = 'linked'; linked++; break }
+        if (wrote.code === 0) { record.state = 'linked'; linked++; for (const line of rowChangeLines(item.id, wrote.stdout)) out(line); break }
         // 줄 지문이 바뀌었으면 다음 틱에 다시 판정한다. 그 밖의 거절은 같은 PR 이 뒤 머지를 막지 않게 보류로 두고 한 번 알린다
         if (/줄이 바뀌어/.test(why)) { process.stderr.write(`board-follow: ${item.id} 의 줄이 바뀌어 PR #${pr} 를 다음 틱에 다시 판정한다\n`); break }
         Object.assign(record, { state: 'held', reason: 'refused', detail: why, stage: currentStage })

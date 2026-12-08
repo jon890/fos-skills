@@ -1,29 +1,32 @@
 // 다음 단계 알림의 중복과 사용 한도 뒤 재알림을 판단한다. 입출력은 호출자가 맡는다.
 export const LIMITED_PAUSE_MS = 30 * 60_000
 export type ReadyNotice = { step: string; mark: 'auto' | 'ask'; at: number; again: number | null }
-export type ReadyStep = { id: string; active: boolean; done: boolean; step: string | null; mark: 'auto' | 'ask' | 'wait' | null; busy: boolean | null; launched: boolean }
+// key 는 알림 기록의 열쇠다. 없으면 항목 id 다. 한 항목에서 여러 알림이 나가는 PR 줄은 `<항목>#<줄 id>` 를 쓴다.
+// kind 는 알림 종류다. 없으면 STEP-READY 다
+export type ReadyStep = { id: string; key?: string; kind?: string; active: boolean; done: boolean; step: string | null; mark: 'auto' | 'ask' | 'wait' | null; busy: boolean | null; launched: boolean }
 
 export function readyNotices(previous: Record<string, ReadyNotice>, steps: ReadyStep[], now: number, limitedAt: number | null): {
-  records: Record<string, ReadyNotice>; fire: Array<{ id: string; notice: ReadyNotice }>
+  records: Record<string, ReadyNotice>; fire: Array<{ id: string; key: string; kind: string; notice: ReadyNotice }>
 } {
   const records: Record<string, ReadyNotice> = {}
-  const fire: Array<{ id: string; notice: ReadyNotice }> = []
+  const fire: Array<{ id: string; key: string; kind: string; notice: ReadyNotice }> = []
   for (const row of steps) {
-    const before = previous[row.id]
+    const key = row.key ?? row.id
+    const before = previous[key]
     if (row.done) continue
     // 목록을 읽지 못한 auto 는 앞 기록도 바꾸지 않는다.
     if (row.mark === 'auto' && row.busy === null) {
-      if (before) records[row.id] = before
+      if (before) records[key] = before
       continue
     }
-    if (before && before.step === row.step) records[row.id] = before
+    if (before && before.step === row.step) records[key] = before
     if (!row.active || !row.step || (row.mark !== 'auto' && row.mark !== 'ask')) continue
     if (row.mark === 'auto' && row.busy) continue
     const same = before?.step === row.step
     const again = same && row.mark === 'auto' && !row.launched && limitedAt !== null &&
       now - limitedAt >= LIMITED_PAUSE_MS && before.at < limitedAt + LIMITED_PAUSE_MS && before.again !== limitedAt
     if (same && !again) continue
-    fire.push({ id: row.id, notice: { step: row.step, mark: row.mark, at: now, again: again ? limitedAt : null } })
+    fire.push({ id: row.id, key, kind: row.kind ?? 'STEP-READY', notice: { step: row.step, mark: row.mark, at: now, again: again ? limitedAt : null } })
   }
   // fire 는 아직 전송 전이다. 호출자는 성공한 알림만 records 에 넣는다.
   return { records, fire }

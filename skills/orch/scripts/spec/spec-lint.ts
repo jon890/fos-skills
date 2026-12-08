@@ -148,7 +148,7 @@ import { duplicateRuleHeads } from './sync-common.ts'
 import { CONDITIONAL_RULES, outsideFences, retiredRuleHint, ruleBodies, ruleIssues, sameBody, type RuleBody } from '../lib/common-rules.ts'
 import { specHold } from '../lib/auto-merge.ts'
 import { featureStageLineHead, ORDER, parseFeatureStagesWithError } from '../core/feature-stages.ts'
-import { featureSpecOf, featureSpecTarget, featureStageLine, taskFirstLine } from '../lib/spec.ts'
+import { featureSpecOf, featureSpecTarget, featureStageLine, prRowLine, taskFirstLine } from '../lib/spec.ts'
 import { readSpecFrontmatter, specDiagnostics, specOutputPaths, type FrontmatterRead } from '../lib/spec-frontmatter.ts'
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -168,6 +168,7 @@ import { boardPath } from '../lib/board-file.ts'
 import { boardQuery, readBoard } from '../lib/board.ts'
 import { findBoardItem, similarItems, startStageProblem } from '../core/board-find.ts'
 import { adoptsAskStage, stepSource } from '../../../../modules/work-board/item.ts'
+import { hiddenStageLine, prRowsOf, rowMerged } from '../../../../modules/work-board/pr-rows.ts'
 import { autoStepNumberOf, boardIdOf, boardNewOf, boardNoneOf, boardIdOfLine, featureStagesOf, interimOf, launchBranch, remoteWithCodex, SELECTION_FORMAT, selectionsOf } from '../lib/spec.ts'
 import { bundleRoot } from '../lib/bundle.ts'
 import { riskyGrokChoice, selectionVerdict } from '../lib/selection.ts'
@@ -762,11 +763,26 @@ function boardErrors(spec: Spec, repoRoot: string, source: LoopSource, worktree:
   const id = item?.id ?? given!.id
   const designAt = target && target !== LOOP_NEW ? `${dirname(target)}/design.md` : null
   const hasDesign = !!designAt && !('why' in readLoopSpec(repoRoot, source, designAt))
-  const problem = startStageProblem(item ? stepSource(item)[1] : [], stages[0], {
+  const rows = prRowsOf(item)
+  // PR 줄이 있는 항목은 숨긴 구현 이후 단계 줄을 빼고 본다
+  const stepLines = item ? stepSource(item)[1].filter((line) => !hiddenStageLine(item, line.text)) : []
+  const problem = startStageProblem(stepLines, stages[0], {
     id, newSpec: target === LOOP_NEW, hasDesign,
     adopts: (stage, line) => adoptsAskStage(stage, featureStageLineHead(line)),
+    rows: rows.length > 0 ? { open: rows.filter((row) => !rowMerged(row)).length } : null,
   })
-  return problem ? [`${at(featureStageLine(text)?.line ?? 1)}${problem}`] : []
+  const problems = problem ? [`${at(featureStageLine(text)?.line ?? 1)}${problem}`] : []
+  // `PR 줄:` 은 있는 줄의 번호여야 한다. 띄운 뒤 보드 명령이 거절하면 worker 가 보드 줄 없이 뜬다
+  const rowLine = prRowLine(text)
+  if (rowLine) {
+    const listed = rows.filter((row) => row.number !== null).map((row) => `${row.number} ${row.name}`).join(', ')
+    const picked = rows.find((row) => String(row.number) === rowLine.text)
+    if (!/^[1-9]\d*$/.test(rowLine.text)) problems.push(`${at(rowLine.line)}\`PR 줄:\` 에는 PR 줄 번호 하나를 적는다: ${rowLine.text || '빈 값'}`)
+    else if (rows.length === 0) problems.push(`${at(rowLine.line)}항목 ${id} 에 PR 줄이 없다. PR 줄은 PR 나눔 표가 있는 설계 PR 이 머지될 때 생긴다`)
+    else if (!picked) problems.push(`${at(rowLine.line)}항목 ${id} 에 PR 줄 ${rowLine.text} 가 없다. 있는 줄: ${listed}`)
+    else if (rowMerged(picked)) problems.push(`${at(rowLine.line)}항목 ${id} 의 PR 줄 ${rowLine.text} ${picked.name} 은 이미 머지됐다`)
+  }
+  return problems
 }
 
 // 머리 주석의 「전환」. 설정 worker.require_frontmatter 가 켜졌는지. 설정을 읽지 못하면 막지 않고 경고로 남긴다

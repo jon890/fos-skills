@@ -1,0 +1,5 @@
+- 설계 PR 이 머지되면 "PR 나눔" 표의 PR 마다 보드 항목에 PR 줄이 생기고, 구현 PR 이 머지되면 그 줄만 머지됨으로 바뀐다
+- 루프가 틱마다 열린 PR 의 CI, 리뷰 판정과 결정 대기를 PR 줄의 상태로 맞추고, 차례가 된 줄을 `STEP-READY` 로 알린다
+- `orch board pr-row` 로 PR 줄의 진행 문구와 기다림을 적고 worker 를 줄에 배정한다
+- 지시서 머리의 `PR 줄: <번호>` 로 구현 worker 가 맡을 줄을 정한다
+- PR 나눔이 바뀌어 남긴 줄과 배정이 풀린 worker 를 알리고, 남긴 줄은 PR 을 닫은 뒤 `orch board pr-row --row-id <줄 id> --drop` 으로 치운다
