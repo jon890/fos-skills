@@ -6,6 +6,7 @@
 //     자리: 기록 가운데 lib/refresh.ts 의 inFlight 가 참인 것의 수가 쓴 자리다. 이번 틱에 건 것도 더한다.
 //     대상은 내 열린 PR 가운데 번호 순으로, draft 가 아니고 base 가 기준 브랜치(충돌 처리와 같다)이고 충돌하지 않는 같은 저장소의 PR 이다.
 //     충돌 찾기가 읽은 HEAD 와 열린 PR 조회의 HEAD 가 다르면 이 틱에는 넘어간다. PR 마다 아래를 차례로 보고, 처음 걸린 곳에서 그 PR 을 넘긴다.
+//     PR 본문에 머지 보류 줄이 있으면 `REFRESH-WAIT #<PR> 머지 보류 중` 을 쓰고 넘어간다.
 //     1. 기록에 그 PR 의 같은 base SHA 가 있으면 넘어간다. 같은 (PR, base SHA) 에는 두 번 걸지 않는다
 //     2. lib/refresh.ts 의 forkFiles 와 verdict 로 판정한다. 최신이거나 머지 큐가 바로 머지할 PR 은 조용히 넘어간다
 //     3. 아래는 `REFRESH-WAIT #<PR> <이유>(<판정 이유>)` 를 로그에 쓰고 넘어간다.
@@ -32,6 +33,7 @@
 //     충돌 처리(pr-conflict)와 메시지와 기록을 합치지 않는다. 충돌한 PR 은 충돌 찾기의 clean 에 없어 이 단계에 오지 않는다.
 //     오류 이유는 `; ` 로 이어 errors 의 refresh 에 둔다(errors.ts 머리 주석의 「오류 줄 억제」)
 
+import { prHold } from '../../core/auto-merge.ts'
 import { scriptPath } from '../../lib/commands.ts'
 import { SEND_MS } from '../../lib/conflicts.ts'
 import type { Found } from '../../lib/conflicts.ts'
@@ -96,6 +98,10 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
     // 충돌한 PR 과 다른 base 의 PR 은 충돌 찾기의 clean 에 없다. 충돌은 충돌 처리가 맡는다
     if (pr.draft || pr.base !== base || !seen || seen.isCrossRepository) continue
     if (seen.headRefOid !== pr.head) continue
+    if (prHold(pr.body) !== null) {
+      wait(pr, '머지 보류 중')
+      continue
+    }
     const record = records[String(pr.number)]
     if (record && record.base === found.baseSha) continue
     const got = forkFiles(ctx.repo, found.baseSha, pr.head)

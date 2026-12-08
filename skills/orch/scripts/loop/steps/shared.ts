@@ -71,6 +71,7 @@ export function lines(text: string): string[] {
 export type OwnPr = {
   number: number
   title: string | null
+  body: string
   branch: string
   head: string
   author: string
