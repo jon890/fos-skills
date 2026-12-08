@@ -1,5 +1,5 @@
 // 보드 상태와 단계 명령. 검사와 저장은 board.ts 에 맡기고 결과 JSON 을 짧게 보인다.
-// 사용법: orch board set <항목> [<상태>] [--title <제목>] [--task <주소>] [--task-ref <번호>] [--priority N|none] | step <항목> <번호> done|undo|text "<글>"|auto|ask|plain|wait ["<조건>"]
+// 사용법: orch board set <항목> [<상태>] [--title <제목>] [--task <주소>] [--task-ref <번호>] [--priority N|none] [--feature <폴더>] | step <항목> <번호> done|undo|text "<글>"|auto|ask|plain|wait ["<조건>"]
 //         orch board add-step <항목> "<글>" | show <항목>
 //         orch board clear-done <항목> | clear-done --all (끝난 단계를 지우고 남은 단계를 1번부터 다시 매긴다. 번호를 쓰는 기록은 아래 clearDone 이 맞춘다)
 // 공통: --repo DIR, --board FILE. text/add-step: --on "<PR> <사건>".
@@ -17,6 +17,8 @@
 //   루프의 끊김 줄 정리(board-sync.ts)가 접지 못한 줄(워크트리가 남았거나 열린 PR 이 있는 줄)을 사람이 확인한 뒤 접는 데 쓴다.
 // ignore 는 다른 세션 PR 연결 기록(lib/board-follow-state.ts)에서 그 PR 을 ignored 로 두고 BOARD-IGNORE <항목> PR #<N> 을 낸다. 보드는 쓰지 않는다.
 // 진입점의 --full 은 모든 줄도 낸다. 종료 코드: 0 성공, 1 거절, 2 사용법·설정 오류.
+import { realpathSync, statSync } from 'node:fs'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { unmatchedRecords, unmatchedLine, unmatchedResolved } from '../lib/board-unmatched.ts'
 import { setRecord, updateFollowState } from '../lib/board-follow-state.ts'
@@ -25,7 +27,7 @@ import { taskAdapter } from '../lib/task-adapters.ts'
 import { normalizeRef } from '../core/task-adapters.ts'
 import { expandArgs } from '../lib/args.ts'
 import { BOARD_BIN, GET_FIELDS, itemTitle, readBoard } from '../lib/board.ts'
-import { noteDeleting } from '../lib/issues.ts'
+import { featureRepoOf, noteDeleting } from '../lib/issues.ts'
 import { boardPath } from '../lib/board-file.ts'
 import { fullAsked } from '../lib/output.ts'
 import { NO_LIMIT_MS, run, scriptCommand } from '../lib/proc.ts'
@@ -37,8 +39,9 @@ import { endCountsAsReport, boardWorkerRows, foldLostCommands } from '../core/bo
 import { readonlyTools } from '../lib/step-checks.ts'
 
 const USAGE = `사용법:
-  orch board set <항목> [<상태>] [--title <제목>] [--task <주소>] [--task-ref <번호>] [--priority N|none]
+  orch board set <항목> [<상태>] [--title <제목>] [--task <주소>] [--task-ref <번호>] [--priority N|none] [--feature <폴더>]
     (--title 은 없는 항목을 만든다. 새 항목은 wait 로 만들고 add-step 으로 단계를 더한 뒤 doing 으로 바꾼다)
+    (--feature '' 는 기능 폴더 칸을 지운다)
   orch board step <항목> <번호> done|undo
   orch board step <항목> <번호> text "<글>" [--on "<PR> <pr|merge|deploy|release>"]
   orch board step <항목> <번호> auto|ask|plain
@@ -60,7 +63,7 @@ const USAGE = `사용법:
   공통: [--repo <폴더>] [--board <파일>] [--full]
   - 로 시작하는 글은 그대로 받지 않는다. "10. - 하위 항목"처럼 단계 번호를 앞에 붙인다.`
 const OPTIONS = { ...MAIN_GUARD_OPTIONS,
-  task: { type: 'string' }, 'task-ref': { type: 'string' }, priority: { type: 'string' }, title: { type: 'string' },
+  task: { type: 'string' }, 'task-ref': { type: 'string' }, priority: { type: 'string' }, title: { type: 'string' }, feature: { type: 'string' },
   repo: { type: 'string' }, board: { type: 'string' }, on: { type: 'string' },
   command: { type: 'string' }, expect: { type: 'string' }, pr: { type: 'string' }, clear: { type: 'boolean' },
   json: { type: 'boolean' }, status: { type: 'string' }, done: { type: 'boolean' }, force: { type: 'boolean' }, all: { type: 'boolean' },
@@ -81,6 +84,25 @@ function lineOut(line: View['lines'][number]): string {
 
 function priorityText(priority: number | undefined): string {
   return priority === undefined ? '' : ` 우선순위 ${priority}`
+}
+
+function featurePath(repo: string, board: string, id: string, folder: string): string {
+  if (folder === '') return ''
+  let item: Record<string, unknown> = {}
+  try { item = readBoard(board).find((row) => row.id === id) ?? {} }
+  catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+  }
+  const checkout = featureRepoOf(repo, item)
+  try {
+    const root = realpathSync(checkout)
+    const target = realpathSync(resolve(root, folder))
+    const path = relative(root, target)
+    if (path && path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path) && statSync(target).isDirectory()) return path
+  } catch (e) {
+    if (!['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e
+  }
+  throw new Error(`--feature 에는 기능 저장소 안에 있는 폴더를 준다: ${folder}`)
 }
 
 // 연결 기록(lib/board-follow-state.ts)의 그 PR 을 ignored 로 둔다. 아직 본 적 없는 PR 이면 미리 적어 나중에도 붙이지 않는다. 보드는 쓰지 않는다
@@ -141,7 +163,7 @@ async function main(argv: string[]): Promise<number> {
   let command: string[]
   let trailing: string[] = []
   const usage = () => { process.stderr.write(`${USAGE}\n`); return 2 }
-  const hasFieldEdit = [values.task, values['task-ref'], values.priority, values.title].some((value) => value !== undefined)
+  const hasFieldEdit = [values.task, values['task-ref'], values.priority, values.title, values.feature].some((value) => value !== undefined)
   if (hasFieldEdit && verb !== 'set') return usage()
   if ([values.command, values.expect, values.pr, values.clear].some((value) => value !== undefined) && verb !== 'check') return usage()
   if ((values.done || values.force) && verb !== 'del') return usage()
@@ -211,11 +233,18 @@ async function main(argv: string[]): Promise<number> {
     else return usage()
   } else return usage()
   if (values.on !== undefined) command.push('--event', values.on)
-  try { command.push('--file', boardPath(values.repo ?? process.cwd(), values.board)) }
+  const repo = values.repo ?? process.cwd()
+  let file: string
+  try { file = boardPath(repo, values.board) }
   catch (e) { process.stderr.write(`${(e as Error).message}\n`); return 2 }
+  command.push('--file', file)
   if (!['show', 'get', 'list'].includes(verb)) {
-    const mainGuard = guardWrite(boardRepo(values.repo ?? process.cwd(), command[command.indexOf('--file') + 1]), 'board ' + verb, values['not-main'])
+    const mainGuard = guardWrite(boardRepo(repo, file), 'board ' + verb, values['not-main'])
     if (mainGuard.code !== 0) return mainGuard.code
+  }
+  if (values.feature !== undefined) {
+    try { command.push(`--feature=${featurePath(repo, file, id, values.feature)}`) }
+    catch (e) { process.stderr.write(`${(e as Error).message}\n`); return 1 }
   }
   if (verb === 'clear-done') {
     // 열린 단계 승인은 id 와 칸에 단계 번호를 담는다(step-<항목>-<번호>). 번호를 다시 매기면 다른 단계를 가리키므로 그 항목은 고치지 않는다

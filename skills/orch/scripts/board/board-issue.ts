@@ -12,10 +12,9 @@
 
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { isFeatureItem } from '../core/feature-stages.ts'
 import { boardPath } from '../lib/board-file.ts'
 import { readBoard } from '../lib/board.ts'
-import { attachIssue, ensureIssue, featureRepoOf, readIssues } from '../lib/issues.ts'
+import { attachIssue, ensureIssue, featureRepoOf, issueCreationBlockedByStatus, readIssues } from '../lib/issues.ts'
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 
 const USAGE = '사용법: board-issue.ts <항목> [--attach <번호 또는 주소>] [--repo DIR]'
@@ -59,8 +58,12 @@ async function main(argv: string[]): Promise<number> {
       for (const line of done.lines) process.stdout.write(line + '\n')
       return done.ok ? 0 : 1
     }
-    if (!folder || !isFeatureItem(item)) {
-      process.stdout.write(`ISSUE-SKIP ${id}: 기능 항목이 아니다(기능 폴더 칸이 없다). 이미 있는 이슈는 --attach 로 붙인다\n`)
+    if (issueCreationBlockedByStatus(item.status)) {
+      process.stdout.write(`ISSUE-SKIP ${id}: 항목 상태가 ${item.status} 이면 새 이슈를 만들지 않는다\n`)
+      return 1
+    }
+    if (!folder) {
+      process.stdout.write(`ISSUE-SKIP ${id}: 기능 항목이 아니다(기능 폴더 칸이 없다). orch board set ${id} --feature <폴더> 로 채운다. 이미 있는 이슈는 --attach 로 붙인다\n`)
       return 1
     }
     const done = await ensureIssue(repo, { item: id, featureRepo, folder, force: true })

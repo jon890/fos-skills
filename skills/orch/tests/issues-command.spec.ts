@@ -1,6 +1,6 @@
 // orch board issue 의 요청 연결, 기능 항목이 아닌 항목, 설정을 켤 때의 기존 항목 목록을 본다. 스펙: docs/features/issue-tracking/spec.md REQ2, REQ4
 import assert from 'node:assert/strict'
-import { chmodSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { newRecord, readRequest, requestResponse, requestText, writeRequest } from '../scripts/lib/requests.ts'
@@ -45,6 +45,40 @@ test('요청을 받기만 한 항목은 기능 항목이 아니라 이슈가 생
   }
   assert.equal(creates(f).length, 0)
 })
+
+test('기능 폴더가 빠졌다는 안내를 따라 보드에 폴더를 적으면 이슈를 만들 수 있다', () => {
+  const f = issueFixture({ items: [{ id: 'feat-a', title: '기능 A', status: 'wait' }] })
+  const skipped = boardIssue(f, 'feat-a')
+  assert.equal(skipped.code, 1)
+  assert.match(skipped.stdout, /기능 폴더 칸이 없다.*orch board set feat-a --feature <폴더>/)
+  assert.equal(creates(f).length, 0)
+
+  mkdirSync(join(f.repo, FOLDER), { recursive: true })
+  const set = orch(f, 'board/board-edit.ts', ['set', 'feat-a', '--feature', FOLDER, '--repo', f.repo])
+  assert.equal(set.code, 0, set.stderr)
+  const created = boardIssue(f, 'feat-a')
+  assert.equal(created.code, 0, created.stdout)
+  assert.equal(boardItems(f)[0].issue, URL1)
+  assert.equal(creates(f).length, 1)
+})
+
+for (const status of ['done', 'decide']) {
+  test(`상태가 ${status} 인 항목은 수동으로 새 이슈를 만들 수 없어도 기존 이슈를 붙일 수 있다`, () => {
+    const f = issueFixture({
+      items: [{ id: 'feat-a', title: '기능 A', status, feature: FOLDER }],
+      gh: { issues: { [`${SLUG}#7`]: { title: '있던 이슈', comments: [], assignees: [], state: 'open' } } },
+    })
+    const skipped = boardIssue(f, 'feat-a')
+    assert.equal(skipped.code, 1)
+    assert.match(skipped.stdout, new RegExp(`^ISSUE-SKIP feat-a: .*\\b${status}\\b`))
+    assert.deepEqual(ghState(f).calls, [])
+
+    const attached = boardIssue(f, 'feat-a', '--attach', '7')
+    assert.equal(attached.code, 0, attached.stdout)
+    assert.equal(boardItems(f)[0].issue, `https://github.com/${SLUG}/issues/7`)
+    assert.equal(creates(f).length, 0)
+  })
+}
 
 test('이슈 추적을 켜라는 안내의 명령을 실행하면 기존 항목을 기록하고, 설정을 끄면 기록을 지운다', () => {
   const f = issueFixture({ config: {} })

@@ -1,7 +1,7 @@
 // 실제 orch 진입점과 board.ts 를 임시 저장소에서 함께 실행한다.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
@@ -126,6 +126,37 @@ test('set 으로 우선순위를 정하거나 지우고 show 와 list 에서 읽
   ok(['set', 'x', '--priority', 'none'], 'BOARD-SET x wait')
   ok(['list'], 'BOARD x wait 1/2 작업')
   assert.ok(!('priority' in JSON.parse(orch(['show', 'x', '--json']).out)))
+})
+
+test('기능 폴더를 적고 다른 폴더로 바꾸거나 빈 값으로 지울 수 있다', () => {
+  const folder = 'docs/features/a'
+  const other = 'docs/features/b'
+  mkdirSync(join(repo, folder), { recursive: true })
+  mkdirSync(join(repo, other), { recursive: true })
+  ok(['set', 'x', 'wait', '--title', '기능', '--feature', folder], 'BOARD-SET x wait')
+  ok(['get', 'x', 'feature'], folder)
+  ok(['set', 'x', '--feature', join(repo, other)], 'BOARD-SET x wait')
+  ok(['get', 'x', 'feature'], other)
+  ok(['set', 'x', '--feature', ''], 'BOARD-SET x wait')
+  const result = orch(['get', 'x', 'feature'])
+  assert.equal(result.code, 4, result.err)
+  assert.equal(result.out, '')
+})
+
+test('항목이 가리키는 저장소에 있는 폴더만 기록하고 틀린 경로는 보드를 그대로 둔다', () => {
+  const checkout = join(repo, 'other')
+  const folder = 'docs/features/a'
+  mkdirSync(join(checkout, folder), { recursive: true })
+  mkdirSync(join(repo, 'only-here'))
+  writeFileSync(join(checkout, 'file.md'), '')
+  symlinkSync(join(repo, 'only-here'), join(checkout, 'outside'))
+  save([item({ 'feature-repo': checkout })])
+  ok(['set', 'x', '--feature', folder], 'BOARD-SET x doing')
+  ok(['get', 'x', 'feature'], folder)
+  for (const invalid of ['missing', 'file.md', '../only-here', 'outside']) {
+    refused(['set', 'x', 'done', '--feature', invalid], /--feature 에는 기능 저장소 안에 있는 폴더/)
+  }
+  refused(['show', 'x', '--feature', folder], /사용법/, 2)
 })
 
 test('step 은 번호로 끝내기·되돌리기·글 수정을 하고 자동 상태 전환을 보인다', () => {

@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { claimBody } from '../scripts/lib/claims.ts'
 import { featureKey, prepareIssue, syncIssues } from '../scripts/lib/issues.ts'
 import { ME, PEER } from './claims-fake-gh.ts'
-import { boardIssue, boardItems, creates, FOLDER, ghState, issueFixture, issueRecords, orch, patchGh, SLUG, type IssueFixture } from './issues-fixture.ts'
+import { boardIssue, boardItems, creates, emptyBaseline, FOLDER, ghState, issueFixture, issueRecords, orch, patchGh, SLUG, type IssueFixture } from './issues-fixture.ts'
 
 const URL1 = `https://github.com/${SLUG}/issues/1`
 
@@ -32,6 +32,17 @@ function linked(): IssueFixture {
 
 const item = (f: IssueFixture, extra: Record<string, unknown> = {}) => ({ ...boardItems(f)[0], ...extra })
 const issue1 = (f: IssueFixture) => ghState(f).issues[`${SLUG}#1`]
+
+test('상주 루프는 완료와 결정 대기 항목을 건너뛰고 진행 대기 항목에 이슈를 만든다', async () => {
+  const f = issueFixture({ items: ['done', 'decide', 'wait'].map((status) => ({
+    id: `feature-${status}`, title: '기능 A', status, feature: FOLDER,
+  })) })
+  emptyBaseline(f)
+  const lines = await tick(f)
+  assert.ok(lines.includes(`ISSUE-CREATED feature-wait ${URL1}`), lines.join('\n'))
+  assert.deepEqual(boardItems(f).map(({ issue }) => issue), [undefined, undefined, URL1])
+  assert.equal(creates(f).length, 1)
+})
 
 test('항목이 done 이 되면 머지된 PR 목록 댓글을 달고 이슈를 완료로 닫는다', async () => {
   const f = linked()

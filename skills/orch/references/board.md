@@ -71,6 +71,8 @@ id 없는 지시서가 붙을 항목을 찾지 못하면 띄우기 전에 막는
 ```text
 orch board set <항목> <decide|doing|wait|done> [--title "<제목>"]
 orch board set <항목> --priority <양의 정수|none>
+orch board set <항목> --feature "<폴더>"
+orch board set <항목> --feature ''
 orch board step <항목> <번호> done|undo
 orch board step <항목> <번호> text "<번호를 포함한 줄 전체>" [--on "<PR> <사건>"]
 orch board step <항목> <번호> auto|ask|plain
@@ -126,7 +128,9 @@ orch board clear-done --all
 
 머지를 반영하는 보드 맞추기와 PR 마무리는 같은 규칙으로 보드 명령 `board.ts feature-advance` 한 번만 부른다. 줄 끝내기, 줄 더하기, 항목 상태, `pr` 와 `merged-pr` 칸이 한 잠금 안에서 함께 저장되거나 함께 저장되지 않는다. 읽은 뒤 줄이 바뀌었으면 `--if-rev` 가 달라 저장하지 않고 다음 틱이나 재시도에서 다시 읽는다. 이미 `merged-pr` 에 있는 PR 이면 아무것도 하지 않는다. 사람이 직접 부르는 명령이 아니다. 보드 자동 진행 알림이 켜져 있으면 `STEP-READY` 로 코디네이터에게 다음 차례를 알린다. 마지막 단계가 머지되고 미완료 단계 줄이 없으면 항목을 닫는다. PR 없이 진행하는 단계는 담당 worker 의 성공 보고를 받아 끝낸다.
 
-없는 feature 경로는 `orch doctor` 가 `BOARD-FEATURE-MISSING <항목> <경로>` 로 알린다. 기능 id 는 경로의 마지막 폴더 이름이다. 같은 id 폴더가 `docs/features` 아래 다른 곳에 하나면 후보 경로를 보인다. feature 경로를 바꾸는 `orch board set` 옵션은 없다. 둘 이상이면 후보만 보인다. `feature-repo` 가 있으면 그 checkout 만 보고, checkout 이 없으면 후보를 내지 않는다. done 항목과 goal 항목은 알리지 않는다. 경고라 종료 코드를 바꾸지 않는다. 출력 계약은 `scripts/doctor/orch-doctor.ts` 머리 주석이 소유한다.
+`orch board set <항목> --feature "<폴더>"` 는 `feature-repo` 가 가리키는 저장소에서 폴더를 확인하고 저장소 기준 상대 경로를 적는다. 그 칸이 없으면 명령의 주 체크아웃을 사용한다. `--feature ''` 로 기능 폴더 경로를 지운다.
+
+없는 feature 경로는 `orch doctor` 가 `BOARD-FEATURE-MISSING <항목> <경로>` 로 알린다. 기능 id 는 경로의 마지막 폴더 이름이다. 같은 id 폴더가 `docs/features` 아래 다른 곳에 있으면 후보 경로를 보인다. `feature-repo` 가 있으면 그 checkout 만 보고, checkout 이 없으면 후보를 내지 않는다. done 항목과 goal 항목은 알리지 않는다. 경고라 종료 코드를 바꾸지 않는다. 출력 계약은 `scripts/doctor/orch-doctor.ts` 머리 주석이 소유한다.
 
 보드 맞추기가 한 항목의 기능 단계를 확인하지 못하면(맡은 worker 줄이 없거나, 줄이 맡은 단계 번호와 기능 단계 줄의 수가 다르면) 그 항목만 건너뛰고 `BOARD-SYNC-SKIP <id> <꼬리표>: <설명>` 경고를 루프 로그에 남긴다. 같은 틱의 다른 항목은 그대로 반영하고 종료 코드는 0 이다. 원인은 고치지 않으므로 경고가 틱마다 되풀이되면 코디네이터가 그 항목의 줄을 고친다. 꼬리표는 `core/feature-stages.ts` 의 `featurePlanProblem` 이 정한다. 머지 마무리(`finish-pr.ts`)는 같은 경우에 지금처럼 실패로 끝난다.
 
@@ -142,7 +146,7 @@ orch board clear-done --all
 
 - 확인한 스펙으로 설계부터 띄우면 worker 시작 전에 이슈를 만든다. 스펙 인터뷰부터 시작한 항목은 스펙 PR 이 머지된 뒤 상주 루프가 만든다.
 - 이슈 제목과 본문은 스펙 제목, 목표 절의 앞 두 문장, 스펙 링크다. 비공개 낱말 검사에 걸리거나 목록이 없으면 만들지 않고 `ISSUE-LEAK`, `ISSUE-SKIP` 으로 알린다.
-- `orch board issue <항목>` 으로 새 이슈를 만들려면 보드에 기능 폴더가 적혀 있어야 한다. 이 명령으로 실패한 Project 추가도 다시 시도한다.
+- 새 이슈를 만들 때 수동 명령과 상주 루프는 완료(`done`)나 결정 대기(`decide`) 항목을 건너뛴다. `orch board issue <항목>` 이 기능 폴더가 없다고 알리면 `orch board set <항목> --feature "<폴더>"` 로 채우고 다시 부른다. 진행 중인 항목의 Project 추가가 실패했을 때도 이 명령으로 다시 시도한다.
 - `orch board issue <항목> --attach <번호 또는 주소>` 는 이미 있는 이슈를 붙인다. 지시서 머리의 `이슈: <번호 또는 주소>` 줄도 띄울 때 같은 일을 한다.
 - 항목이 done 이 되면 상주 루프가 머지된 PR 목록 댓글을 달고 이슈를 닫는다. 완료 없이 지운 항목은 "계획 안 함" 으로 닫고 `ISSUE-CLOSED` 로 알린다. 인계로 내린 항목과 다른 맥이 맡은 이슈는 닫지 않는다.
 

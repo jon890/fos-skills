@@ -158,6 +158,10 @@ export function featureRepoOf(repo: string, item: Record<string, unknown>): stri
   return typeof item['feature-repo'] === 'string' && item['feature-repo'] ? item['feature-repo'] : mainCheckout(repo)
 }
 
+export function issueCreationBlockedByStatus(status: unknown): boolean {
+  return status === 'done' || status === 'decide'
+}
+
 // 그 저장소의 기능 항목 id. 다른 저장소의 기능 폴더 항목은 뺀다
 export function featureItemIds(items: Record<string, unknown>[], featureRepo: string): string[] {
   const key = repoKey(featureRepo)
@@ -623,7 +627,7 @@ export async function prepareIssue(repo: string, input: LaunchInput): Promise<Pr
     // 이슈 유무와 관계없이 같은 기능의 항목을 찾는다. 이슈가 있으면 아래에서 그 이슈를 다시 쓴다
     const folder = input.folder.replace(/\/+$/, '')
     const key = repoKey(input.featureRepo)
-    const found = read.ok ? read.items.find((row) => !['done', 'decide'].includes(String(row.status)) && row.feature === folder && repoKey(featureRepoOf(repo, row)) === key) : undefined
+    const found = read.ok ? read.items.find((row) => !issueCreationBlockedByStatus(row.status) && row.feature === folder && repoKey(featureRepoOf(repo, row)) === key) : undefined
     if (found && typeof found.id === 'string') input = { ...input, item: found.id }
   }
   // 항목 id 도 기능 폴더도 없으면 지시서의 이슈 줄로 임시 열쇠를 만들고, 보드 항목이 생기면 linkPreparedIssue 가 옮긴다
@@ -715,8 +719,8 @@ export async function syncIssues(repo: string): Promise<string[]> {
   const items = board.ok ? board.items : []
   // 1. 만들기
   for (const item of items) {
-    if (typeof item.id !== 'string' || (item.issue !== undefined && item.issue !== '') || ['done', 'decide'].includes(String(item.status))) continue
-    if (!isFeatureItem(item) || typeof item.feature !== 'string' || !item.feature) continue
+    if (typeof item.id !== 'string' || (item.issue !== undefined && item.issue !== '') || issueCreationBlockedByStatus(item.status)) continue
+    if (typeof item.feature !== 'string' || !item.feature) continue
     const featureRepo = featureRepoOf(repo, item)
     if (!issuesConfig(featureRepo).enabled) continue
     const done = await ensureIssue(repo, { item: item.id, featureRepo, folder: item.feature })
