@@ -439,6 +439,24 @@ describe('환경으로 알아보는 상대와 주소 변경', () => {
     assert.match(String(done.stdout), /^HANDOFF-ADDRESS env-b term_bbbb term_b_new$/m, '회신을 보낸 새 터미널로 상대 주소를 맞춘다')
   })
 
+  test('다음 동기화로 미뤄진 옛 터미널의 요청이 그 뒤에 받은 새 주소를 되돌리지 않는다', () => {
+    const w = world()
+    byEnvironment(w)
+    ok(send(w, { FAKE_ORCA_SELF: 'term_a_old' }))
+    // 요청을 보낸 뒤 GitHub 브랜치가 앞으로 가 받는 쪽이 요청을 다음 동기화로 미룬다
+    for (const args of [['commit', '-q', '--allow-empty', '-m', 'more'], ['push', '-q', 'origin', 'feat/x']]) {
+      const done = spawnSync('git', args, { cwd: w.worktree, env: w.a.env, encoding: 'utf8' })
+      assert.equal(done.status, 0, done.stderr)
+    }
+    ok(orcaSend(w.a, B.environment, B.coordinator, formatAddress({ from: A.id, to: B.id, coordinator: 'term_a_new' }), { FAKE_ORCA_SELF: 'term_a_new' }))
+    const first = syncB(w)
+    assert.match(String(first.stdout), /^HANDOFF-WAIT /m)
+    assert.equal(peerConfig(w.b).peers?.[0].coordinator, 'term_a_new')
+    const second = syncB(w)
+    assert.doesNotMatch(String(second.stdout), /HANDOFF-ADDRESS/)
+    assert.equal(peerConfig(w.b).peers?.[0].coordinator, 'term_a_new', '옛 요청을 다시 처리해도 새 주소가 남는다')
+  })
+
   test('터미널 주소로 등록한 상대는 다른 터미널에서 보낸 메시지로 주소를 바꾸지 않는다', () => {
     const w = world()
     ok(send(w, { FAKE_ORCA_SELF: 'term_a_new' }))

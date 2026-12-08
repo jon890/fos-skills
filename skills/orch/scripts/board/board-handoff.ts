@@ -603,6 +603,13 @@ export function syncHandoffs(env: Env, runId: string): number {
   const messages = [...(inbox.data.messages ?? [])].sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0))
   let handled = 0
   const touched = new Set<string>()
+  // 상대마다 받은편지함에서 가장 나중에 온 orch 메시지의 순서. 다음 --sync 로 미룬 옛 요청이 그 뒤에 받은 새 주소를 옛 터미널로 되돌리지 않게 한다
+  const newest = new Map<string, number>()
+  for (const row of messages) {
+    const sender = /^\[orch /.test(row.subject ?? '') ? remoteSender(senderOf(row)) : null
+    const peer = sender ? peerOfSender(env, sender) : undefined
+    if (peer) newest.set(peer.id, Math.max(newest.get(peer.id) ?? 0, row.sequence ?? 0))
+  }
   for (const row of messages) {
     const subject = row.subject ?? ''
     const special = subject.startsWith(ADDRESS_SUBJECT) ? applyAddress : subject.startsWith(RETURN_FAILED_SUBJECT) ? returnFailed : null
@@ -620,8 +627,8 @@ export function syncHandoffs(env: Env, runId: string): number {
         if (!peer) outcome = skip(row.id, `보낸 쪽(${from})이 이 저장소에 등록한 상대 코디네이터가 아니다`)
         else {
           touched.add(m.id)
-          // 환경으로 알아보는 상대가 새 터미널에서 보냈으면 그 주소로 맞춘다. 걸린 기능 없이 다시 뜬 상대는 주소 변경을 보내지 않으므로 여기서 따라간다
-          if (env.devices.has(peer.id) && /^term_[\w-]+$/.test(sender.terminal) && m.from === peer.id && m.to === env.selfId && !adoptAddress(env, peer, sender.terminal)) throw new Error(`저장소 경계 설정의 ${peer.id} 주소를 바꾸지 못했다. 다음 --sync 에서 다시 본다`)
+          // 환경으로 알아보는 상대가 새 터미널에서 보냈으면 그 주소로 맞춘다. 걸린 기능 없이 다시 뜬 상대는 주소 변경을 보내지 않으므로 여기서 따라간다. 그 상대가 보낸 가장 나중 메시지일 때만 맞춘다
+          if (env.devices.has(peer.id) && (row.sequence ?? 0) >= (newest.get(peer.id) ?? 0) && /^term_[\w-]+$/.test(sender.terminal) && m.from === peer.id && m.to === env.selfId && !adoptAddress(env, peer, sender.terminal)) throw new Error(`저장소 경계 설정의 ${peer.id} 주소를 바꾸지 못했다. 다음 --sync 에서 다시 본다`)
           outcome = m.kind === 'request' ? receiveRequest({ ...env, peer }, m, row.id) : finishSend({ ...env, peer }, m, row.id)
         }
       }
