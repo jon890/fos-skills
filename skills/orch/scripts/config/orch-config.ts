@@ -84,7 +84,7 @@ function runMachine(verb: string, values: string[], paths: string[][], json: boo
       if (verb === 'set') {
         const text = values[i * 2 + 1]
         let input: unknown = text
-        if (json || /^\d+$/.test(text)) {
+        if (json || /^\d+$/.test(text) || text === 'true' || text === 'false') {
           try { input = JSON.parse(text) } catch (error) { throw new ConfigError(`값의 JSON 을 읽지 못했다: ${(error as Error).message}`) }
         }
         setAt(next, names, input)

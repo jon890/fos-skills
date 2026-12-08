@@ -4,7 +4,8 @@
 // distributeTick 의 순서
 //   1. 넘김 장부 끝내기(closeLedgerRows). 분배를 끈 저장소의 루프도 한다. 인계 기록으로 보는 판단은 그 저장소의 루프만 하고, 이슈 조회는 머신에서 CHECK_MS 에 한 번만 돈다.
 //   2. 분배 설정을 읽는다. 저장소 설정 distribute.enabled 가 참이 아니면 여기서 끝낸다. 설정이 틀리면 그 절만 쓰지 않고 이유를 한 번 알린다.
-//   3. 받은편지함의 인계를 처리한다(board-handoff 의 --sync 와 같은 함수). 받은 기능과 원본 정리를 알린다.
+//   3. 받은편지함의 인계를 처리한다(board-handoff 의 --sync 와 같은 함수). 받은 기능과 원본 정리, 상대의 주소 변경과 되돌림 실패를 알린다.
+//      이어서 이 저장소의 코디네이터 터미널이 바뀐 것을 아직 받지 못한 상대에게 알린다(lib/address-notice.ts).
 //   4. 루프가 넘긴 인계(auto)에 회신이 없으면 30분 뒤 한 번 다시 보내고, 다시 30분 뒤 한 번 알린다.
 //   5. 장부를 새로 만든 뒤 처음이면 이 저장소의 보낸 기록으로 줄을 다시 만든다.
 //   6. 대기 목록 재시도 잠금(launch-wait-replay.lock)을 잡고, 대기 시간을 넘긴 기능을 등록 순서로 본다. 한 틱에 한 기능만 넘긴다.
@@ -14,7 +15,8 @@
 // 잠금 순서: 대기 목록 재시도 잠금 → 저장소 인계 잠금 → 머신 장부 잠금. 장부 잠금을 쥔 채로 GitHub 나 다른 잠금을 부르지 않는다.
 // 돌려주는 값은 주 Run 에 보낼 알림(kind 와 글)이다. 보내기는 단계가 한다.
 //   DISTRIBUTED <항목> <인스턴스 id> <인계 번호>, DISTRIBUTE-HELD <항목|대기 id> <이유 낱말> <글>, DISTRIBUTE-CONFIG <글>,
-//   DISTRIBUTE-RESENT <항목> <인계 번호>, DISTRIBUTE-NO-REPLY <항목> <인계 번호> <글>, HANDOFF-RECEIVED/HANDOFF-DONE(인계 명령의 줄 그대로)
+//   DISTRIBUTE-RESENT <항목> <인계 번호>, DISTRIBUTE-NO-REPLY <항목> <인계 번호> <글>,
+//   HANDOFF-RECEIVED/HANDOFF-DONE/HANDOFF-ADDRESS/HANDOFF-RETURN-FAILED(인계 명령의 줄 그대로), ADDRESS-NOTICE <글>(lib/address-notice.ts)
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, isAbsolute, join } from 'node:path'
@@ -25,6 +27,7 @@ import {
   type Facts, type Instance, type MachineDistribute, type Refusal, type Waiting,
 } from '../core/distribute.ts'
 import { specGoal } from '../core/issue-text.ts'
+import { notifyAddress } from './address-notice.ts'
 import { boardPath } from './board-file.ts'
 import { readBoard } from './board.ts'
 import { claimContext, ClaimError, parseIssueUrl, readClaims, sameSide } from './claims.ts'
@@ -118,7 +121,7 @@ export function distributePlan(repo: string): Plan {
 
 // ---- 넘김 장부 끝내기 ------------------------------------------------------------------------------------
 
-function issueClosed(repo: string, url: string): boolean | null {
+export function issueClosed(repo: string, url: string): boolean | null {
   const issue = parseIssueUrl(url)
   if (!issue) return null
   const done = gh(['api', `repos/${issue.repo}/issues/${issue.number}`], { cwd: repo })
@@ -214,7 +217,7 @@ async function syncInbox(env: Env, run: string, notices: Notice[], log: (line: s
     log(line)
     const at = line.indexOf(' ')
     const kind = at > 0 ? line.slice(0, at) : line
-    if (kind === 'HANDOFF-RECEIVED' || kind === 'HANDOFF-DONE') notices.push({ kind, text: line.slice(at + 1) })
+    if (kind === 'HANDOFF-RECEIVED' || kind === 'HANDOFF-DONE' || kind === 'HANDOFF-ADDRESS' || kind === 'HANDOFF-RETURN-FAILED') notices.push({ kind, text: line.slice(at + 1) })
   }
 }
 
@@ -447,6 +450,11 @@ export async function distributeTick(repo: string, run: string, deps: Deps = {},
     return notices
   }
   await syncInbox(env, run, notices, log)
+  // 지금 코디네이터 터미널을 아직 알리지 않은 상대(시작 때 보내지 못했거나 그 뒤에 기능이 걸린 상대)에게 알린다. 실패 줄은 같은 이유를 틱마다 알리지 않게 기록에만 남긴다
+  for (const line of notifyAddress(repo, process.env.ORCA_TERMINAL_HANDLE, (url) => issueClosed(repo, url))) {
+    log(line)
+    if (line.startsWith('ADDRESS-NOTICE ')) notices.push({ kind: 'ADDRESS-NOTICE', text: `${line.slice('ADDRESS-NOTICE '.length)} 이 저장소의 새 코디네이터 터미널을 상대 인스턴스에 알렸다` })
+  }
   await retrySends(env, now, notices, log)
   rebuildLedger(repo)
   // 넘길 인스턴스를 적지 않은 머신은 받기만 한다. 받은 인계 처리와 장부 맞추기까지만 한다

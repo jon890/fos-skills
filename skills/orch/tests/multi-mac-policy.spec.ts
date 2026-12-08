@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -11,6 +11,7 @@ import {
   judgeShell,
   loadRepoConfig,
   machinePolicyFile,
+  environmentPeers,
   machinePolicyProblems,
   pickConfigFile,
   orcaCall,
@@ -18,6 +19,7 @@ import {
   parseRemote,
   repoIdentity,
   repoConfigProblems,
+  setRepoCoordinator,
   shellWords,
   type Context,
 } from '../scripts/lib/multi-mac-policy.ts'
@@ -289,6 +291,58 @@ describe('multi-mac-policy 설정과 보조 함수', () => {
     assert.equal(listed.allow, false, '상대가 여럿이어도 조회는 막는다')
     const notAllowed = shell('orca orchestration send --on home-server --to term_home --body b', { repoConfig })
     assert.match(notAllowed.allow ? '' : notAllowed.reason, /머신 정책의 jon890\/fos-skills 상대가 아니다/, '머신 정책이 허용하지 않은 상대는 저장소 설정에 있어도 막는다')
+  })
+
+  test('환경으로 알아보는 상대(match: environment)는 저장소 설정에 지금 적힌 코디네이터 주소로 보내면 통과한다', () => {
+    const policy = {
+      ...POLICY,
+      peers: [...POLICY.peers, { id: 'env-home-1', names: ['home-server'], addresses: ['100.64.0.20'], devices: ['home-device'] }],
+      repos: [...POLICY.repos, { repo: 'jon890/fos-skills', peer: 'env-home-1', match: 'environment' as const }],
+    }
+    assert.deepEqual(machinePolicyProblems(policy), [])
+    // 홈서버 코디네이터가 다시 떠 저장소 설정의 주소가 머신 정책에 없는 새 터미널로 바뀌었다
+    const repoConfig = { ok: true as const, value: { version: 1 as const, peers: [...REPO_CONFIG.peers, { id: 'env-home-1', environment: 'home-server', coordinator: 'term_restarted' }] } }
+    const over = { policy: { ok: true as const, value: policy }, repoConfig }
+    assert.equal(allowed('orca orchestration send --on home-server --to term_restarted --body b', over), true)
+    assert.equal(allowed('orca orchestration send --on home-server --to term_other --body b', over), false, '저장소 설정에 적힌 주소가 아니면 막는다')
+    assert.equal(allowed('orca orchestration send --on home-server --to term_restarted --body secretword', over), false, '비공개 낱말 검사는 그대로다')
+    assert.equal(allowed('orca terminal list --environment home-server --json', over), false, '조회는 그대로 막는다')
+    assert.equal(allowed('orca orchestration send --on home-server --to term_restarted --body b', { ...over, repo: 'acme-corp/internal' }), false, '허용하지 않은 저장소의 세션은 그대로 막는다')
+    // 터미널 주소로 등록한 상대(coordinators 규칙)는 지금처럼 정책의 주소 목록과 대조한다
+    const moved = { ok: true as const, value: { version: 1 as const, peers: [{ id: 'env-peer-1', environment: 'peer-mac', coordinator: 'term_restarted' }] } }
+    assert.equal(allowed('orca orchestration send --on peer-mac --to term_restarted --body b', { ...over, repoConfig: moved }), false)
+    assert.deepEqual([...environmentPeers({ ok: true, value: policy }, 'jon890/fos-skills')], [['env-home-1', ['home-device']]])
+    assert.equal(environmentPeers({ ok: true, value: policy }, 'jon890/other').size, 0)
+  })
+
+  test('match: environment 규칙은 상대의 장치 이름을 요구하고 coordinators 와 함께 두지 못한다', () => {
+    const peer = { id: 'env-home-1', names: ['home-server'], addresses: [] as string[] }
+    const rule = { repo: 'jon890/fos-skills', peer: 'env-home-1', match: 'environment' }
+    assert.ok(machinePolicyProblems({ ...POLICY, peers: [peer], repos: [rule] }).some((p) => p.includes('devices')), '장치 이름이 없으면 틀린 정책이다')
+    assert.ok(machinePolicyProblems({ ...POLICY, peers: [{ ...peer, devices: ['d'] }], repos: [{ ...rule, coordinators: ['term_x'] }] }).some((p) => p.includes('함께 두지 않는다')))
+    assert.ok(machinePolicyProblems({ ...POLICY, peers: [{ ...peer, devices: ['d'] }], repos: [{ ...rule, match: 'device' }] }).some((p) => p.includes('"environment"')))
+    assert.ok(machinePolicyProblems({ ...POLICY, peers: [{ ...peer, devices: 'd' }], repos: [] }).some((p) => p.includes('devices')))
+  })
+
+  test('주소 변경은 저장소 설정의 그 상대 코디네이터만 새 꼴로 바꿔 쓴다', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'peer-address-'))
+    try {
+      mkdirSync(join(dir, '.orch'))
+      const file = join(dir, '.orch', 'peer-boundary.json')
+      writeFileSync(file, JSON.stringify({ version: 1, peer: REPO_CONFIG.peers[0] }))
+      const saved = process.env.ORCH_DIR
+      delete process.env.ORCH_DIR
+      try {
+        assert.equal(setRepoCoordinator(dir, 'env-peer-1', 'term_new'), true)
+        assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { version: 1, peers: [{ ...REPO_CONFIG.peers[0], coordinator: 'term_new' }] })
+        assert.equal(setRepoCoordinator(dir, 'env-peer-1', 'term_new'), false, '같은 값이면 쓰지 않는다')
+        assert.equal(setRepoCoordinator(dir, 'env-none', 'term_new'), false, '등록하지 않은 상대는 바꾸지 않는다')
+      } finally {
+        if (saved !== undefined) process.env.ORCH_DIR = saved
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   test('상대 하나만 적은 옛 저장소 설정은 한 개짜리 목록으로 읽는다', () => {

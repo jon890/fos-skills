@@ -911,6 +911,12 @@ describe('낮은 등급과 부른 쪽 감시', () => {
     assert.deepEqual(launchArgv(['make'], 'darwin', null), ['make'])
   })
 
+  test('launchArgv 는 linux 이고 nice 가 있으면 nice -n 10 을 앞에 붙인다', () => {
+    assert.deepEqual(launchArgv(['make'], 'linux', null, '/usr/bin/nice'), ['/usr/bin/nice', '-n', '10', 'make'])
+    assert.deepEqual(launchArgv(['make'], 'linux', null, null), ['make'], 'nice 가 없으면 그대로 돌린다')
+    assert.deepEqual(launchArgv(['make'], 'darwin', '/usr/sbin/taskpolicy', '/usr/bin/nice'), ['/usr/sbin/taskpolicy', ...QOS_ARGS, 'make'], 'macOS 는 지금처럼 taskpolicy 다')
+  })
+
   test('findWatched 는 가장 가까운 에이전트 조상, 없으면 orch 진입점의 부모를 고른다', () => {
     const rows = (agent: string) => [
       { pid: 10, ppid: 9, command: 'node heavy-slot.ts -- make' },

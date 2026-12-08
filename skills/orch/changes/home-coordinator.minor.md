@@ -1,0 +1,4 @@
+- 머신 설정 `machine.unattended` 를 참으로 두면 사람 없는 인스턴스(홈서버)로 돈다. worker 상한 기본값이 3 이 되고, 코디네이터는 `references/unattended.md` 를 따른다.
+- `orch board handoff <항목> --return` 이 넘겨받은 기능을 넘긴 맥으로 되돌린다. 일하는 worker 를 멈추고 하던 변경을 진행 중 커밋으로 push 한 뒤 인계하며, 비공개 낱말 검사에 걸리면 push 하지 않고 사실만 알린다.
+- 머신 정책의 저장소 규칙에 `match: "environment"` 와 상대의 `devices` 를 두면 상대를 터미널 주소 대신 환경과 장치 이름으로 알아본다. 코디네이터 터미널이 바뀌면 `[orch 주소 변경]` 메시지로 저장소 경계 설정의 주소가 스스로 바뀐다.
+- Linux 에서 메모리 여유를 `/proc/meminfo` 와 cgroup 메모리 상한으로 읽고, 검사 대기열의 명령을 `nice -n 10` 으로 돌린다.
