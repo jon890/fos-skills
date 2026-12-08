@@ -1294,6 +1294,8 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
       worker['pr-row'] = row.id
       delete worker['pr-row-lost']
       delete worker['feature-steps']
+      // 보고 표시가 남으면 보드 맞추기가 이 worker 를 PR 없는 보고로 계속 읽어 항목의 PR 머지를 반영하지 못한다
+      delete worker['feature-report']
       const linked = Number(String(worker.pr ?? '').replace(/\D/g, ''))
       if (Number.isInteger(linked) && linked > 0) addRowPr(row, a.repo ?? '', linked)
     }
