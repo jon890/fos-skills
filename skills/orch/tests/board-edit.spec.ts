@@ -470,6 +470,10 @@ test('orch board pr-row 는 PR 줄의 진행 문구와 기다림을 따로 고�
   const saved = JSON.parse(readFileSync(file, 'utf8')).items[0]
   assert.deepEqual([saved.workers[0]['pr-row'], saved.workers[0]['pr-row-lost']], ['r1', undefined])
   refused(['pr-row', 'x', '7', '--wait', '없는 줄'], /PR 줄/)
+  // 표에서 빠진 줄의 PR 을 닫은 뒤에는 그 줄을 치운다. 표에 있는 줄은 치우지 않는다
+  refused(['pr-row', 'x', '1', '--drop'], /사용법|row-id/, 2)
+  ok(['pr-row', 'x', '--row-id', 'r9', '--drop'], 'BOARD-PR-ROW x dropped 옛 줄 #102 · 리뷰 대기 · 기다림: 닫을지 확인')
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).items[0]['pr-rows'].map((one: { id: string }) => one.id), ['r1', 'r2'])
   refused(['pr-row', 'x', '1'], /사용법/, 2)
   refused(['step', 'x', '9', 'done', '--wait', '다른 명령'], /사용법/, 2)
 })

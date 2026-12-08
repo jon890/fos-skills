@@ -59,7 +59,7 @@
 //   표시의 꼴은 hooks/step-marks.js 가 소유한다. 조건은 wait 에만 줄 수 있다.
 //   board.ts undo <id>   (그 항목의 마지막 자동 반영 하나를 되돌린다. 아래 「자동 반영 기록」)
 //   board.ts step-check <id> <번호> --run <명령> --expect <글> --pr <N> | step-check <id> <번호> --clear   (아래 「배포 뒤 확인」)
-//   board.ts pr-row <id> <번호> [--row-id R] [--progress 문구] [--wait 문구] [--assign 워크트리]   (아래 「PR 줄」)
+//   board.ts pr-row <id> <번호> [--row-id R] [--progress 문구] [--wait 문구] [--assign 워크트리] [--drop]   (아래 「PR 줄」)
 //   board.ts pr-rows-apply, pr-row-sync, pr-row-merge 와 feature-advance --pr-rows, worker-add --pr-row 는 orch 가 쓴다(아래 「PR 줄」)
 // status: decide(결정 필요) | doing(진행 중) | wait(대기) | done(완료)
 // 진행률은 단계 줄에서 센다. --progress 는 단계로 나타낼 수 없을 때만 쓴다
@@ -113,6 +113,7 @@
 //   pr-row-sync <id> --facts <JSON> 은 줄 id 마다 { open: { status, wait } | null, decision } 을 받아 자동 상태를 갱신한다. 없는 열쇠는 그대로 둔다.
 //     open.status 가 빈 글이면 열린 PR 없이 기다림(wait)만 보인다. 머지 없이 닫힌 PR 이 남은 줄이다.
 //   pr-row 는 코디네이터가 진행 문구(--progress)와 기다림(--wait)을 적는다. 빈 값은 지운다. 표에서 빠진 줄은 --row-id 로 고른다.
+//   --drop 은 표에서 빠진 줄(--row-id)을 치운다. 그 줄의 PR 을 머지 없이 닫은 뒤에 쓴다. 머지된 PR 이 걸린 줄은 거절한다.
 //     --assign <워크트리> 는 그 워커 줄을 이 줄에 배정하고 워커 줄의 PR 을 줄에 더한다.
 //   일반 줄을 쓰는 명령은 PR 줄의 PRn, 이름, 걸린 #번호 를 진행 낱말과 함께 쓴 글이면 stderr 로 pr-row 예시를 알리고 그대로 저장한다.
 //   지문(--if-pr-rev)은 줄의 고정 값, 적용한 설계 커밋, 워커 배정을 본다(modules/work-board/item.ts 의 prRowsRev). view 와 item 의 pr-rev 다.
@@ -157,7 +158,7 @@ const AUTO_FLAG = /^(merge|link|check):([1-9]\d*)$/
 const AUTO_EXTEND_MS = 60 * 60 * 1000
 const USAGE =
   '사용법: board.ts {set,detail-edit,detail-add,step,steps,mark,del,list,step-edit,step-add,step-mark,view,get,item,items,del-done,clear-done,worker-add,worker-end,worker-set,worker-link,feature-advance,pr-rows-apply,pr-row,pr-row-sync,pr-row-merge,undo,step-check} [id] [status] [--undo] [--title T] [--owner O] [--pr P] [--worktree W] [--branch B] ' +
-  '[--dispatch D] [--keep-current ROLE] [--keep-dispatch D] [--clear] [--exact] [--all] [--except ID,ID] [--if-rev REV] [--create-only] [--event "PR 사건"] [--task URL] [--task-ref REF] [--fill] [--if-task-ref REF] [--progress N/M] [--stages S] [--priority N|none] [--request-from R] [--request-to R] [--issue URL] [--claim 글] [--handoff 번호] [--if-handoff 번호] [--detail D] [--next N] [--auto K:N] [--auto-extend K:N] [--run C] [--expect E] [--pr-rows JSON] [--design 커밋] [--if-design 커밋] [--if-pr-rev 지문] [--facts JSON] [--pr-row 번호] [--row-pr PR] [--repo R] [--row-id R] [--wait 문구] [--assign W] [--file F]'
+  '[--dispatch D] [--keep-current ROLE] [--keep-dispatch D] [--clear] [--exact] [--all] [--except ID,ID] [--if-rev REV] [--create-only] [--event "PR 사건"] [--task URL] [--task-ref REF] [--fill] [--if-task-ref REF] [--progress N/M] [--stages S] [--priority N|none] [--request-from R] [--request-to R] [--issue URL] [--claim 글] [--handoff 번호] [--if-handoff 번호] [--detail D] [--next N] [--auto K:N] [--auto-extend K:N] [--run C] [--expect E] [--pr-rows JSON] [--design 커밋] [--if-design 커밋] [--if-pr-rev 지문] [--facts JSON] [--pr-row 번호] [--row-pr PR] [--repo R] [--row-id R] [--wait 문구] [--assign W] [--drop] [--file F]'
 // --help 가 내는 글. 사용법 줄 뒤에 머리 설명을 붙인다
 const HELP = `${USAGE}
 쓰기 잠금: <보드 파일>.lock, 5초 대기, 30초 뒤 넘겨받기. list, steps, view, get, item, items 는 잠그지 않는다.
@@ -177,6 +178,8 @@ const HELP = `${USAGE}
   board.ts undo <id>   (마지막 자동 반영 하나를 되돌린다. 반영 뒤 기록한 줄이나 칸이 바뀌었으면 거절한다)
   board.ts pr-row <id> <번호> [--row-id R] [--progress 문구] [--wait 문구] [--assign 워크트리]
     (PR 줄의 진행 문구와 기다림을 적는다. 빈 값은 지운다. 표에서 빠진 줄은 --row-id 로 고른다)
+  board.ts pr-row <id> --row-id R --drop
+    (표에서 빠진 줄을 치운다. 그 줄의 PR 을 머지 없이 닫은 뒤에 쓴다)
   board.ts pr-rows-apply <id> --pr-rows JSON --design 커밋 [--if-design 앞 커밋] [--pr N]   (설계의 PR 나눔 표로 PR 줄을 다시 맞춘다)
   board.ts pr-row-merge <id> --pr N [--repo R] [--if-pr-rev 지문]   (PR 줄에 걸린 PR 의 머지를 반영한다)
   board.ts pr-row-sync <id> --facts JSON   (PR 줄의 자동 상태를 갱신한다)
@@ -496,6 +499,7 @@ type Args = {
   rowId?: string
   wait?: string
   assign?: string
+  drop?: boolean
   fields: Partial<Record<(typeof FIELDS)[number], string>>
   priority?: string
   detail?: string[]
@@ -564,11 +568,12 @@ function parse(argv: string[]): Args | 'help' {
     'row-id': { type: 'string' },
     wait: { type: 'string' },
     assign: { type: 'string' },
+    drop: { type: 'boolean' },
   } as const
   // PR 줄 옵션은 온 이름으로만 받아 기존 줄임말(--w 는 --worktree, --d 는 여러 옵션)을 지킨다
-  const ROW_OPTIONS = ['pr-rows', 'design', 'if-design', 'if-pr-rev', 'facts', 'pr-row', 'row-pr', 'repo', 'row-id', 'wait', 'assign']
+  const ROW_OPTIONS = ['pr-rows', 'design', 'if-design', 'if-pr-rev', 'facts', 'pr-row', 'row-pr', 'repo', 'row-id', 'wait', 'assign', 'drop']
   // feature-advance 옵션은 온 이름으로 받아 기존 줄임말(예: --s 는 --stages)을 지킨다.
-  const args = expand(argv, [...Object.keys(options), 'help'], ['undo', 'exact', 'all', 'fill', 'help', 'clear', 'create-only', 'final', 'feature-report'], ['done', 'add', 'status', 'final', 'report', 'feature-report', ...ROW_OPTIONS])
+  const args = expand(argv, [...Object.keys(options), 'help'], ['undo', 'exact', 'all', 'fill', 'help', 'clear', 'create-only', 'final', 'feature-report', 'drop'], ['done', 'add', 'status', 'final', 'report', 'feature-report', ...ROW_OPTIONS])
   // argparse 처럼 다른 인자가 틀려도 -h 나 --help(줄임 포함)가 `--` 앞에 있으면 도움말이 먼저다
   const end = args.indexOf('--')
   const head = end < 0 ? args : args.slice(0, end)
@@ -620,7 +625,8 @@ function parse(argv: string[]): Args | 'help' {
   if (cmd === 'pr-row-sync' && (!id || status !== undefined || values.facts === undefined)) throw new Error('pr-row-sync 에는 id 와 --facts 가 필요하다')
   if (values.facts !== undefined && cmd !== 'pr-row-sync') throw new Error('--facts 는 pr-row-sync 에만 쓴다')
   if (cmd === 'pr-row' && (!id || (status === undefined) === (values['row-id'] === undefined) || (status !== undefined && !/^[1-9]\d*$/.test(status)) ||
-      [values.progress, values.wait, values.assign].every((value) => value === undefined))) throw new Error('pr-row 에는 id, 줄 번호(표에서 빠진 줄은 --row-id)와 --progress, --wait, --assign 가운데 하나가 필요하다')
+      [values.progress, values.wait, values.assign, values.drop].every((value) => value === undefined))) throw new Error('pr-row 에는 id, 줄 번호(표에서 빠진 줄은 --row-id)와 --progress, --wait, --assign, --drop 가운데 하나가 필요하다')
+  if (values.drop && (cmd !== 'pr-row' || values['row-id'] === undefined || [values.progress, values.wait, values.assign].some((value) => value !== undefined))) throw new Error('--drop 은 pr-row 에 --row-id 와만 쓴다')
   if ([values['row-id'], values.wait, values.assign].some((value) => value !== undefined) && cmd !== 'pr-row') throw new Error('--row-id, --wait, --assign 은 pr-row 에만 쓴다')
   if ((values['pr-row'] !== undefined || values['row-pr'] !== undefined) && (cmd !== 'worker-add' || [values['pr-row'], values['row-pr']].some((value) => value !== undefined && !/^[1-9]\d*$/.test(value)))) throw new Error('--pr-row, --row-pr 은 worker-add 에 번호 하나를 준다')
   if (values.repo !== undefined && !['worker-add', 'worker-link', 'pr-row-merge', 'pr-row'].includes(cmd)) throw new Error('--repo 는 worker-add, worker-link, pr-row-merge, pr-row 에만 쓴다')
@@ -645,7 +651,7 @@ function parse(argv: string[]): Args | 'help' {
   for (const key of FIELDS) if (values[key] !== undefined) fields[key] = values[key]
   const auto = autoValue === undefined ? undefined : { kind: AUTO_FLAG.exec(autoValue)![1], pr: AUTO_FLAG.exec(autoValue)![2], extend: values['auto-extend'] !== undefined }
   return { auto, cmd, id, status: values.status ?? status, text, featureSteps: values['feature-steps'], todoSteps: values['todo-steps'], featureStages: values['feature-stage'], advanceDone: values.done, advanceAdd: values.add, advanceFinal: values.final, report: values.report, featureReport: values['feature-report'], dispatch: values.dispatch, keepCurrent: values['keep-current'], keepDispatch: values['keep-dispatch'], clear: values.clear, run: values.run, expect: values.expect, fill: values.fill, ifTaskRef: values['if-task-ref'], undo: values.undo ?? false, exact: values.exact ?? false, all: values.all ?? false, except: values.except?.split(',').map((one) => one.trim()).filter(Boolean), ifRev: values['if-rev'], ifHandoff: values['if-handoff'], createOnly: values['create-only'], event: values.event, condition, fields, priority: values.priority, detail: values.detail, next: values.next, file: values.file,
-    prRows: values['pr-rows'], design: values.design, ifDesign: values['if-design'], ifPrRev: values['if-pr-rev'], facts: values.facts, prRow: values['pr-row'], rowPr: values['row-pr'], repo: values.repo, rowId: values['row-id'], wait: values.wait, assign: values.assign }
+    prRows: values['pr-rows'], design: values.design, ifDesign: values['if-design'], ifPrRev: values['if-pr-rev'], facts: values.facts, prRow: values['pr-row'], rowPr: values['row-pr'], repo: values.repo, rowId: values['row-id'], wait: values.wait, assign: values.assign, drop: values.drop === true }
 }
 
 // pr 칸과 merged-pr 칸의 저장 값. PR 번호 하나면 숫자, 여럿이면 「492, 495」 문자열이다. PR 번호만 든 값이 아니면 그대로 둔다
@@ -1252,6 +1258,20 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
     const row = pickRow(item, a.rowId !== undefined ? { rowId: a.rowId } : { number: Number(a.status) })
     if (typeof row === 'string') throw new Refused(row)
     if (rowMerged(row)) throw new Refused(`머지된 PR 줄은 고치지 않는다: ${id} ${rowLabel(row) || row.name}`)
+    if (a.drop) {
+      // 표에서 빠진 줄의 PR 을 머지 없이 닫은 뒤 코디네이터가 그 줄을 치운다. 남겨 두면 그 줄이 항목 완료를 계속 막는다
+      if (row.number !== null) throw new Refused(`PR 나눔 표에 있는 줄은 치우지 않는다: ${id} ${rowLabel(row)}. 설계의 표에서 먼저 뺀다`)
+      if (row.prs.some((pr) => pr.merged === true)) throw new Refused(`머지된 PR 이 걸린 줄은 치우지 않는다: ${id} ${row.name}`)
+      const text = rowText(row)
+      item['pr-rows'] = prRowsOf(item).filter((one) => one.id !== row.id)
+      for (const worker of workerRowsOf(item)) {
+        if (worker['pr-row'] !== row.id) continue
+        delete worker['pr-row']
+        worker['pr-row-lost'] = true
+      }
+      settleRows(item)
+      return { 'pr-row': { ...briefRow(row), text, dropped: true } }
+    }
     const text = (value: string, label: string): string => {
       const trimmed = value.trim()
       if (/[\r\n]/.test(trimmed)) throw new Refused(`${label} 은 한 줄로 적는다`)

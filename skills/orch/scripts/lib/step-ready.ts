@@ -58,7 +58,7 @@ function rowNotices(item: BoardItem): ReadyStep[] {
   return [
     ...rows.filter((row) => row.number !== null && rowReady(rows, row)).map((row) => ({ ...base, key: `${item.id}#${row.id}`, step: `PR${row.number} ${row.name}` })),
     ...rows.filter((row) => row.number === null && !rowMerged(row)).map((row) => ({ ...base, key: `${item.id}#${row.id}#kept`, kind: 'BOARD-PR-ROW-KEPT',
-      step: `${row.name} ${prs(row.prs)}: 새 PR 나눔 표에 없는 줄이다. 열린 PR 을 닫을지 정한다` })),
+      step: `${row.name} ${prs(row.prs)}: 새 PR 나눔 표에 없는 줄이다. 열린 PR 을 닫을지 정한다. 닫았으면 orch board pr-row ${item.id} --row-id ${row.id} --drop 으로 줄을 치운다` })),
     ...boardWorkerRows(item).filter((worker) => worker['pr-row-lost'] && worker.status === 'working').map((worker) => ({ ...base, key: `${item.id}@${worker.worktree}#lost`, kind: 'BOARD-PR-ROW-UNASSIGNED',
       step: `${worker.worktree}: 배정된 PR 줄이 표에서 빠졌다. orch board pr-row ${item.id} <번호> --assign ${worker.worktree} 로 다시 배정한다` })),
   ]

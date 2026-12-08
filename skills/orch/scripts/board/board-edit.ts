@@ -17,6 +17,7 @@
 //   루프의 끊김 줄 정리(board-sync.ts)가 접지 못한 줄(워크트리가 남았거나 열린 PR 이 있는 줄)을 사람이 확인한 뒤 접는 데 쓴다.
 // pr-row 는 기능 항목의 PR 줄(board.ts 의 「PR 줄」) 하나의 진행 문구와 기다림을 따로 고치고 worker 줄을 그 줄에 배정한다. BOARD-PR-ROW <항목> <줄 글> 을 낸다.
 //   빈 글(--progress '')은 그 덮어쓰기를 지운다. 표에서 빠져 번호가 없는 줄은 show --json 의 줄 id 를 --row-id 로 준다. 자동 상태는 루프가 쓴다
+//   --drop 은 표에서 빠진 줄을 치우고 BOARD-PR-ROW <항목> dropped <줄 글> 을 낸다. 머지된 PR 이 걸린 줄과 표에 있는 줄은 거절한다
 // ignore 는 다른 세션 PR 연결 기록(lib/board-follow-state.ts)에서 그 PR 을 ignored 로 두고 BOARD-IGNORE <항목> PR #<N> 을 낸다. 보드는 쓰지 않는다.
 // 진입점의 --full 은 모든 줄도 낸다. 종료 코드: 0 성공, 1 거절, 2 사용법·설정 오류.
 import { realpathSync, statSync } from 'node:fs'
@@ -62,6 +63,7 @@ const USAGE = `사용법:
   orch board worker-dismiss <항목> <워크트리 또는 dispatch> (다시 띄울 일이 없는 끊김 worker 줄을 끝남으로 접는다. 끊김이 아닌 줄은 거절한다)
   orch board pr-row <항목> <번호> [--progress "<문구>"] [--wait "<문구>"] [--assign <워크트리>] (PR 줄의 진행 문구와 기다림을 고치고 worker 를 그 줄에 배정한다. 빈 글은 지운다)
   orch board pr-row <항목> --row-id <줄 id> … (표에서 빠져 번호가 없는 줄)
+  orch board pr-row <항목> --row-id <줄 id> --drop (표에서 빠진 줄을 치운다. 그 줄의 PR 을 머지 없이 닫은 뒤에 쓴다)
   orch board ignore <항목> <PR> (다른 세션 PR 연결이 그 PR 을 그 항목에 붙이지 않고 알림과 사건 목록에서도 뺀다)
   orch board check <항목> <번호> --command "<명령>" --expect "<기대 출력>" --pr <N> (루프가 PR 배포 뒤 명령을 돌려 통과하면 단계를 끝낸다)
   orch board check <항목> <번호> --clear (붙인 확인을 뗀다)
@@ -71,7 +73,7 @@ const OPTIONS = { ...MAIN_GUARD_OPTIONS,
   task: { type: 'string' }, 'task-ref': { type: 'string' }, priority: { type: 'string' }, title: { type: 'string' }, feature: { type: 'string' },
   repo: { type: 'string' }, board: { type: 'string' }, on: { type: 'string' },
   command: { type: 'string' }, expect: { type: 'string' }, pr: { type: 'string' }, clear: { type: 'boolean' },
-  progress: { type: 'string' }, wait: { type: 'string' }, assign: { type: 'string' }, 'row-id': { type: 'string' },
+  progress: { type: 'string' }, wait: { type: 'string' }, assign: { type: 'string' }, 'row-id': { type: 'string' }, drop: { type: 'boolean' },
   json: { type: 'boolean' }, status: { type: 'string' }, done: { type: 'boolean' }, force: { type: 'boolean' }, all: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 } as const
@@ -173,7 +175,7 @@ async function main(argv: string[]): Promise<number> {
   if (hasFieldEdit && verb !== 'set') return usage()
   if ([values.command, values.expect, values.pr, values.clear].some((value) => value !== undefined) && verb !== 'check') return usage()
   if ((values.done || values.force) && verb !== 'del') return usage()
-  const rowEdit = [values.progress, values.wait, values.assign]
+  const rowEdit = [values.progress, values.wait, values.assign, values.drop]
   if ([...rowEdit, values['row-id']].some((value) => value !== undefined) && verb !== 'pr-row') return usage()
   if (values.all && verb !== 'clear-done') return usage()
   if (verb === 'clear-done' && (values.json || values.status !== undefined || values.on !== undefined)) return usage()
@@ -241,6 +243,7 @@ async function main(argv: string[]): Promise<number> {
     if (values.wait !== undefined) command.push(`--wait=${values.wait}`)
     // 배정하는 worker 의 PR 을 줄에 걸 때 저장소 열쇠가 머지 반영과 같아야 한다
     if (values.assign !== undefined) command.push(`--assign=${values.assign}`, '--repo', mainCheckout(values.repo ?? process.cwd()))
+    if (values.drop) command.push('--drop')
   }
   else if (verb === 'undo' && args.length === 2 && !values.json && values.status === undefined && values.on === undefined) command = ['undo', id]
   else if (verb === 'step' && /^\d+$/.test(third ?? '')) {
@@ -298,8 +301,8 @@ async function main(argv: string[]): Promise<number> {
   if (verb === 'pr-row') {
     process.stderr.write(result.stderr)
     if (result.code !== 0) return result.code
-    const row = (JSON.parse(result.stdout) as { 'pr-row': { text: string } })['pr-row']
-    console.log(`BOARD-PR-ROW ${id} ${row.text}`)
+    const row = (JSON.parse(result.stdout) as { 'pr-row': { text: string; dropped?: boolean } })['pr-row']
+    console.log(`BOARD-PR-ROW ${id} ${row.dropped ? 'dropped ' : ''}${row.text}`)
     return 0
   }
   if (verb === 'undo') {

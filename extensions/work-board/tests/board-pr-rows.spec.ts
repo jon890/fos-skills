@@ -203,6 +203,20 @@ test('PR 나눔 표가 바뀌면 이름이 같은 줄은 워커와 PR 을 가진
   assert.match(JSON.parse(ok(file, ['pr-row', 'a', '--row-id', 'r2', '--progress', '닫을지 확인']).stdout)['pr-row'].text, /화면 #102 · 닫을지 확인/)
 }))
 
+test('표에서 빠진 줄은 --drop 으로 치우고 배정된 worker 의 배정을 풀며, 표에 있는 줄과 머지된 PR 이 걸린 줄은 거절한다', () => withBoard((file) => {
+  applyDesign(file)
+  impl(file, 'w2', '기능 implementation 2/3', ['--pr-row', '2'])
+  ok(file, ['worker-link', 'a', '--worktree', 'w2', '--pr', '102'])
+  ok(file, ['pr-rows-apply', 'a', '--pr-rows', table([1, '저장', []]), '--design', 'c2', '--if-design', 'c1'])
+  refused(file, ['pr-row', 'a', '--row-id', 'r1', '--drop'], /PR 나눔 표에 있는 줄은 치우지 않는다/)
+  const dropped = JSON.parse(ok(file, ['pr-row', 'a', '--row-id', 'r2', '--drop']).stdout)['pr-row']
+  assert.equal(dropped.dropped, true)
+  assert.deepEqual(rows(file).map((row) => row.id), ['r1'])
+  const worker = (item(file, 'a').workers as Record<string, unknown>[]).find((one) => one.worktree === 'w2')!
+  assert.deepEqual([worker['pr-row'], worker['pr-row-lost']], [undefined, true])
+  assert.equal(run(file, ['pr-row', 'a', '1', '--drop']).code, 2)
+}))
+
 test('이름이 같은 줄은 순서가 바뀌어도 식별자, PR, 문구를 그대로 가진다', () => withBoard((file) => {
   applyDesign(file)
   impl(file, 'w2', '기능 implementation 2/3', ['--pr-row', '2'])

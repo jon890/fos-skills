@@ -144,7 +144,7 @@ orch board clear-done --all
 - **worker 배정.** 지시서 머리의 `PR 줄: <번호>` 가 줄을 정한다. 없으면 가장 앞 미머지 줄에 붙고, 띄우기가 `BOARD-PR-ROW <항목> PR<번호> <이름>` 으로 붙은 줄을 알린다. 그 worker 가 연 PR 은 줄에 걸린다. 이미 뜬 worker 는 `orch board pr-row <항목> <번호> --assign <워크트리>` 로 옮긴다.
 - **머지 반영.** 줄에 걸린 PR 이 모두 머지돼야 그 줄이 머지됨이다. 마지막 줄이 머지되고 다른 미완료 단계가 없으면 항목이 done 이 된다. 머지된 줄이 둘 이상이면 `머지됨: PR1 #1060, PR2 #1100` 한 줄로 묶여 보이고 진행률은 PR 수만큼 센다.
 - **알림.** 앞 PR 이 모두 머지돼 차례가 된 줄마다 `STEP-READY <항목> ask PR<번호> <이름>` 을 한 번 보낸다. 설계 머지 직후의 첫 줄도 같다. worker 는 코디네이터가 띄운다.
-- **PR 나눔이 바뀔 때.** 더 새 설계 PR 이 머지되면 이름으로 줄을 맞춘다. 표에서 빠진 줄은 열린 PR 이 걸려 있으면 옛 이름으로 끝에 남기고 `BOARD-PR-ROW-KEPT` 로, 배정된 줄이 없어진 worker 는 `BOARD-PR-ROW-UNASSIGNED` 로 알린다. 남은 줄은 `orch board show <항목> --json` 의 줄 id 를 `--row-id` 로 주어 고친다.
+- **PR 나눔이 바뀔 때.** 더 새 설계 PR 이 머지되면 이름으로 줄을 맞춘다. 표에서 빠진 줄은 열린 PR 이 걸려 있으면 옛 이름으로 끝에 남기고 `BOARD-PR-ROW-KEPT` 로, 배정된 줄이 없어진 worker 는 `BOARD-PR-ROW-UNASSIGNED` 로 알린다. 남은 줄은 `orch board show <항목> --json` 의 줄 id 를 `--row-id` 로 주어 고친다. 그 줄의 PR 을 머지 없이 닫았으면 `orch board pr-row <항목> --row-id <줄 id> --drop` 으로 줄을 치운다. 치우지 않으면 그 줄이 항목 완료를 막는다.
 
 **자동 반영 되돌리기.** 보드 맞추기와 PR 마무리가 worker PR 머지를 반영하면(기능 단계, 마일스톤과 일반 항목의 머지, 사건 꼬리표의 머지) 그 반영이 바꾼 줄과 칸을 항목에 기록한다. 루프 보드 단계는 새 기록마다 주 Run 에 `BOARD-AUTO <id> merge PR #<N> <끝낸 단계> -> <더한 단계>, 되돌리기: orch board undo <id>` 를 한 번 보낸다. 잘못 반영했으면 `orch board undo <id>` 가 그 반영을 한 번에 되돌린다. 성공하면 `BOARD-UNDO <id> <종류> PR #<N>`, 반영 뒤 기록한 줄이나 칸이 다시 바뀌었거나 기록이 없으면 `BOARD-UNDO-REFUSED <id>: <이유>` 와 종료 코드 1 이다. 기록에 없는 줄의 변경은 되돌리기를 막지 않는다. 반영 다음 틱의 사람 차례 상태 맞추기(1시간 안)는 같은 반영으로 함께 되돌린다. 되돌린 PR 은 `auto-undone` 에 남아 보드 맞추기, PR 마무리, 압축 뒤 사건 목록이 다시 반영하거나 보이지 않는다. PR 없는 보고, 배포, 시각 대기, 끊김 줄 반영은 기록하지 않는다. 기록 규칙은 `extensions/work-board/references/behavior.md` 의 "자동 반영 기록과 되돌리기" 가 소유한다.
 
