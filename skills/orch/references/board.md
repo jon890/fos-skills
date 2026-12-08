@@ -134,6 +134,18 @@ orch board clear-done --all
 
 보드 맞추기가 한 항목의 기능 단계를 확인하지 못하면(맡은 worker 줄이 없거나, 줄이 맡은 단계 번호와 기능 단계 줄의 수가 다르면) 그 항목만 건너뛰고 `BOARD-SYNC-SKIP <id> <꼬리표>: <설명>` 경고를 루프 로그에 남긴다. 같은 틱의 다른 항목은 그대로 반영하고 종료 코드는 0 이다. 원인은 고치지 않으므로 경고가 틱마다 되풀이되면 코디네이터가 그 항목의 줄을 고친다. 꼬리표는 `core/feature-stages.ts` 의 `featurePlanProblem` 이 정한다. 머지 마무리(`finish-pr.ts`)는 같은 경우에 지금처럼 실패로 끝난다.
 
+### PR 줄
+
+설계 문서에 "PR 나눔" 표가 있는 기능 항목은 구현 이후의 진행을 단계 줄 대신 PR 줄로 보인다. 계약의 원본은 [PR 줄 스펙](../../../docs/features/board-feature-pr-rows/spec.md)과 [설계](../../../docs/features/board-feature-pr-rows/design.md)이고, 저장 형식과 보드 명령은 `extensions/work-board/bin/board.ts` 머리 주석의 "PR 줄" 이 소유한다.
+
+- **생기는 때.** 설계 PR 이 머지되면 보드 맞추기, PR 마무리, 다른 세션 PR 연결이 머지 커밋의 설계 문서에서 표를 읽어 표의 PR 마다 줄을 만든다(`scripts/lib/design-table.ts`). 표가 없으면 예전처럼 `기능 implementation 1/1` 단계 줄을 더한다. 표가 깨졌거나 머지 커밋을 읽지 못하면 보드 맞추기는 `BOARD-SYNC-SKIP <id> design-invalid|design-unreadable: <이유>` 로 그 항목만 건너뛰고, PR 마무리는 실패로 끝난다. 다음 실행에서 다시 읽는다.
+- **한 줄의 글.** `PR2 화면 #1109 · 리뷰 대기 · 기다림: main 충돌 해결` 처럼 표의 번호와 이름, 실제 PR, 진행, 기다림이다. 진행은 자동 상태(차례 전, 계획 전, 작업 중, CI 대기, 리뷰 대기, 머지 대기, 사용자 결정 대기, 머지됨)이고, 루프가 틱마다 열린 PR 의 CI 와 리뷰 판정으로 맞춘다(`scripts/loop/steps/pr-rows.ts`). 조회에 실패한 줄은 마지막 상태를 둔다.
+- **코디네이터가 적는 것.** `orch board pr-row <항목> <번호> --progress "<문구>" --wait "<문구>"` 로 진행 문구와 기다림을 따로 적는다. 빈 글은 그 칸을 지운다. 문구를 적은 뒤 자동 상태가 바뀌면 화면이 지금 상태를 괄호로 붙인다. PR 줄의 진행을 일반 단계 줄에 적으면 보드 명령이 이 명령을 알리는 경고를 내고 그대로 저장한다.
+- **worker 배정.** 지시서 머리의 `PR 줄: <번호>` 가 줄을 정한다. 없으면 가장 앞 미머지 줄에 붙고, 띄우기가 `BOARD-PR-ROW <항목> PR<번호> <이름>` 으로 붙은 줄을 알린다. 그 worker 가 연 PR 은 줄에 걸린다. 이미 뜬 worker 는 `orch board pr-row <항목> <번호> --assign <워크트리>` 로 옮긴다.
+- **머지 반영.** 줄에 걸린 PR 이 모두 머지돼야 그 줄이 머지됨이다. 마지막 줄이 머지되고 다른 미완료 단계가 없으면 항목이 done 이 된다. 머지된 줄이 둘 이상이면 `머지됨: PR1 #1060, PR2 #1100` 한 줄로 묶여 보이고 진행률은 PR 수만큼 센다.
+- **알림.** 앞 PR 이 모두 머지돼 차례가 된 줄마다 `STEP-READY <항목> ask PR<번호> <이름>` 을 한 번 보낸다. 설계 머지 직후의 첫 줄도 같다. worker 는 코디네이터가 띄운다.
+- **PR 나눔이 바뀔 때.** 더 새 설계 PR 이 머지되면 이름으로 줄을 맞춘다. 표에서 빠진 줄은 열린 PR 이 걸려 있으면 옛 이름으로 끝에 남기고 `BOARD-PR-ROW-KEPT` 로, 배정된 줄이 없어진 worker 는 `BOARD-PR-ROW-UNASSIGNED` 로 알린다. 남은 줄은 `orch board show <항목> --json` 의 줄 id 를 `--row-id` 로 주어 고친다.
+
 **자동 반영 되돌리기.** 보드 맞추기와 PR 마무리가 worker PR 머지를 반영하면(기능 단계, 마일스톤과 일반 항목의 머지, 사건 꼬리표의 머지) 그 반영이 바꾼 줄과 칸을 항목에 기록한다. 루프 보드 단계는 새 기록마다 주 Run 에 `BOARD-AUTO <id> merge PR #<N> <끝낸 단계> -> <더한 단계>, 되돌리기: orch board undo <id>` 를 한 번 보낸다. 잘못 반영했으면 `orch board undo <id>` 가 그 반영을 한 번에 되돌린다. 성공하면 `BOARD-UNDO <id> <종류> PR #<N>`, 반영 뒤 기록한 줄이나 칸이 다시 바뀌었거나 기록이 없으면 `BOARD-UNDO-REFUSED <id>: <이유>` 와 종료 코드 1 이다. 기록에 없는 줄의 변경은 되돌리기를 막지 않는다. 반영 다음 틱의 사람 차례 상태 맞추기(1시간 안)는 같은 반영으로 함께 되돌린다. 되돌린 PR 은 `auto-undone` 에 남아 보드 맞추기, PR 마무리, 압축 뒤 사건 목록이 다시 반영하거나 보이지 않는다. PR 없는 보고, 배포, 시각 대기, 끊김 줄 반영은 기록하지 않는다. 기록 규칙은 `extensions/work-board/references/behavior.md` 의 "자동 반영 기록과 되돌리기" 가 소유한다.
 
 **다른 세션 PR 연결.** 루프 보드 단계는 보드 맞추기 다음에 기준 브랜치를 fetch 해 새 머지 PR 을 찾는다. 만든 세션, Run, 사람인지를 가리지 않는다. 최종 변경 파일이 기능 폴더 아래에 있거나 커밋 가운데 하나가 그 기능의 계획 폴더(`tasks/<계획>/`)를 바꾼 PR, 본문에 `기능: docs/features/<기능>/` 줄이 있는 PR 을 그 폴더를 가리키는 doing, wait 항목(`feature-repo` 가 이 저장소)에 붙인다. 바꾼 파일로 정한 단계(spec.md 추가나 확인 줄은 spec, design.md, technical-design.md, spec.md 의 `## 기술 설계` 절은 technical-design, 계획 폴더를 만들었다 지웠거나 지운 PR 과 본문 `기능:` 줄이 그 폴더를 가리키는 PR 은 설계 문서나 스펙을 함께 고쳐도 implementation 한 차수다. 파일로도 찾았어도 본문 줄이 그 폴더를 가리키면 이 단계 하나다)가 첫 미완료 기능 단계와 같을 때만 `feature-advance --auto link:<PR>` 로 그 줄을 끝내고 다음 줄을 더한다. 항목마다 한 틱에 하나, 머지된 순서대로다. 연결도 위 되돌리기 기록을 남겨 `BOARD-AUTO <id> link ...` 알림과 `orch board undo` 를 그대로 쓴다.
