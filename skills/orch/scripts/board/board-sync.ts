@@ -1,3 +1,4 @@
+import { hasPrRows } from '../../../../modules/work-board/pr-rows.ts'
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { loopCaller } from '../lib/main-guard-context.ts'
 import { endCountsAsReport, boardWorkerRows, foldLostCommands, hasOpenPr, rowsReviewPr, supersededOnWorktree, type Revival } from '../core/board-workers.ts'
@@ -790,6 +791,10 @@ export function main(argv: string[]): number {
         brief(`BOARD ${id} finishing PR ${num}`)
       } else if (feature && (reflectedNow.has(num) || (merged && rowLinked.has(num)))) {
         hold = true
+      } else if (merged && hasPrRows(item) && !hasFeaturePr(item, num)) {
+        // PR 줄이 있는 항목은 줄의 머지로만 끝난다. 어느 줄에도 걸리지 않은 PR(표에서 줄이 빠져 배정이 풀린 worker 의 PR)의 머지로는 항목을 닫지 않는다
+        hold = true
+        out(`BOARD-SYNC-SKIP ${id} pr-row-unlinked: 머지된 PR #${num} 이 어느 PR 줄에도 걸려 있지 않다. orch board pr-row ${id} <번호> --assign <워크트리> 로 줄에 배정한다`)
       } else if (merged && !hold && hasFeaturePr(item, num)) {
         const steps = boardSteps(boardBin, id, board)
         if (steps === null) { err(`board-sync: 단계 목록을 읽지 못했다: ${id}`); return 1 }

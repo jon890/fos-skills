@@ -2059,6 +2059,20 @@ test('PR 줄 worker 의 PR 을 처음 찾았을 때 이미 머지돼 있어도 �
   assert.equal(second.board.a.status, 'doing')
 })
 
+test('표에서 줄이 빠져 배정이 풀린 worker 의 PR 이 머지돼도 미머지 PR 줄이 남은 항목을 끝내지 않고 줄에 배정하라고 알린다', () => {
+  const item = boardWithRows()
+  item.workers = [...(item.workers as Json[]), { ...worker('impl', 'w1', 'd1', { branch: 'feat/gone' }), 'pr-row-lost': true }]
+  states['101'] = 'MERGED'
+  states.list = [{ number: 101, headRefName: 'feat/gone', state: 'MERGED' }]
+  let got = sync([item])
+  assert.equal(got.code, 0, got.result.stderr)
+  got = sync([got.board.a])
+  assert.equal(got.code, 0, got.result.stderr)
+  assert.equal(got.board.a.status, 'doing')
+  assert.deepEqual(rowsOf(got.board.a).map((row) => row.status), ['계획 전', '차례 전'])
+  assert.match(got.result.stdout, /^BOARD-SYNC-SKIP a pr-row-unlinked: 머지된 PR #101 /m)
+})
+
 test('마지막 PR 줄의 PR 이 머지되면 항목이 done 이 된다', () => {
   const item = boardWithRows()
   const rows = rowsOf(item)
