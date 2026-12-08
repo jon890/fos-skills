@@ -35,10 +35,15 @@ export function log(message: string): void {
 export function chomp(text: string): string {
   return text.replace(/\n+$/, '')
 }
-export function nap(stepContext: StepContext, seconds: number): Promise<void> {
+export async function nap(stepContext: StepContext, seconds: number): Promise<void> {
   const sleep = Math.min(seconds, stepContext.waitLeft?.() ?? Infinity)
   stepContext.slept?.(sleep)
-  return new Promise((resolve) => setTimeout(resolve, sleep * stepContext.sleepScale * 1000))
+  const clear = sleep > 0 && stepContext.sleepScale > 0 ? stepContext.recordWait?.() : undefined
+  try {
+    await new Promise((resolve) => setTimeout(resolve, sleep * stepContext.sleepScale * 1000))
+  } finally {
+    clear?.()
+  }
 }
 export function stop(message: string): never {
   throw new Stop(message)

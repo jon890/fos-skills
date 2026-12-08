@@ -1,8 +1,10 @@
 import { boardApprovalReader } from '../../../skills/orch/scripts/lib/board-queries/board-approval-view.ts'
 import { readBoardWorkers } from '../../../skills/orch/scripts/lib/board-queries/board-worker-list.ts'
+import { readBoardTerminals } from '../../../skills/orch/scripts/lib/board-queries/board-terminal-list.ts'
 import { hasStopReportId, isQuestionCandidate, stopReason as stopReasonOf } from '../../../skills/orch/scripts/lib/board-queries/board-question-alerts.ts'
 import { BOARD_PATHS } from '../../../modules/work-board/locations.ts'
 import { isBoardPriority } from '../../../modules/work-board/priority.ts'
+import { answeringDispatches, boardActivity } from '../../../modules/work-board/activity.ts'
 import { compareFosPluginVersions } from '../../../modules/kit/fos-plugin-version.ts'
 import { STEP, hideEventTag } from './event-tags.js'
 import { requestNumberText, requestView } from './request-tag.js'
@@ -194,6 +196,10 @@ let authorFilter = '' // a: 열린 PR 을 이 작성자의 것만 보인다. 빈
 // queue 는 bin/merge-queue.ts 의 출력(parseQueueView)이다. 읽지 못했으면 null 이고 이유는 errors.queue 다
 let live = { at: 0, runId: '', workers: null, questions: null, prs: null, marks: null, movement: null, queue: null, alertNotes: [], errors: {} }
 let liveBusy = false
+let motionEnabled = false
+let motionScheduled = false
+let motionFrame = false
+let interactiveBoard = false
 const networkPoll = createNetworkPoll()
 let networkPaused = true
 let prsReadAt = ''
@@ -402,8 +408,8 @@ export async function queryQuestions($, runId, active = null) {
   // 루프와 다른 점: 살아 있는 worker 의 질문(alive)만 본다. 끝난 dispatch 의 미답변 질문이 남은 터미널에 새 dispatch 가 붙으면
   // 루프는 그 새 worker 를 기다리는 것으로 보고 보드는 멈춤으로 볼 수 있다. 끝난 dispatch 의 답은 읽지 않으므로 맞출 수 없다
   const byId = new Map(questions.map((m) => [m.id, m]))
-  const asking = [...new Set(parseQuestions(JSON.stringify({ messages: [...questions, ...replies] }), runId, workerOf)
-    .map((q) => byId.get(q.id))
+  const pending = parseQuestions(JSON.stringify({ messages: [...questions, ...replies] }), runId, workerOf)
+  const asking = [...new Set(pending.map((q) => byId.get(q.id))
     .flatMap((m) => (m ? [dispatchOf(m), m.from_handle, workerOf(m)] : []))
     .filter(Boolean))]
   // worker 와 종류(오류, 멈춤 보고)마다 가장 늦은 자동 알림 하나. 같은 알림이 여러 번 와도 한 줄이다
@@ -421,6 +427,8 @@ export async function queryQuestions($, runId, active = null) {
     questions: parseQuestions(JSON.stringify({ messages: [...questions, ...replies] }), runId, workerOf, notAutoAlert),
     alerts,
     asking,
+    askingDispatches: pending.map((q) => workerOf(byId.get(q.id))).filter(Boolean),
+    questionDispatches: new Map(questions.map((m) => [m.id, workerOf(m)]).filter(([, dispatch]) => dispatch)),
     notes: [...notes.values()],
     limited: history.length >= QUESTION_HISTORY_LIMIT || unread.length >= QUESTION_HISTORY_LIMIT,
   }
@@ -1275,7 +1283,8 @@ async function loadFile($) {
 async function loadLive($) {
   if (approvalSelf.worker === true || liveBusy) return
   liveBusy = true
-  const next = { at: 0, runId: '', workers: null, questions: null, prs: live.prs, marks: null, movement: null, queue: null, alertNotes: [], errors: {} }
+  const next = { at: 0, runId: '', workers: null, questions: null, prs: live.prs, marks: null, movement: null, queue: null, alertNotes: [], errors: {},
+    terminals: [], gateWaits: null, askingDispatches: [], questionDispatches: new Map() }
   let asking = []
   try {
     try {
@@ -1299,10 +1308,25 @@ async function loadLive($) {
         next.questionsLimited = result.limited
         next.alertNotes = result.notes
         asking = result.asking
+        next.askingDispatches = result.askingDispatches
+        next.questionDispatches = result.questionDispatches
       } catch (failure) {
         next.errors.questions = String(failure.message || failure)
       }
     }
+    await Promise.all([
+      readBoardTerminals(next.workers || [], (argv) => run($, argv)).then((terminals) => { next.terminals = terminals }),
+      (async () => {
+        if (!next.workers?.some((worker) => worker.host === 'local' && worker.activity === 'working')) return
+        try {
+          const root = await boardRoot($)
+          if (!root) return
+          const waits = JSON.parse(await run($, ['node', '--disable-warning=ExperimentalWarning',
+            $.plugin.root + '/extensions/work-board/bin/gate-activity.ts', root]))
+          if (Array.isArray(waits) && waits.every((handle) => typeof handle === 'string')) next.gateWaits = new Set(waits)
+        } catch { /* 대기 여부를 확인할 수 없으면 움직임을 보이지 않는다 */ }
+      })(),
+    ])
     // worker 줄의 멈춤 판정. orch 상주 루프와 같은 함수와 같은 입력이다(bin/worker-marks.ts 머리 주석)
     try {
       const root = await boardRoot($)
@@ -1636,6 +1660,20 @@ async function openPreview($, path) {
   }
 }
 
+async function openWorkerTerminal($, terminal) {
+  try {
+    const result = JSON.parse(await run($, ['orca', 'terminal', 'switch', '--terminal', terminal.handle,
+      '--environment', terminal.host, '--json']))
+    if (result?.ok !== true || result.result?.navigated !== true) {
+      const reason = result?.error?.message || result?.result?.reason
+      throw new Error(typeof reason === 'string' && reason ? reason : 'Orca가 터미널 전환을 확인하지 못했어요')
+    }
+  } catch (failure) {
+    $.ui.toast('터미널을 열지 못했어요 · ' + String(failure.message || failure))
+    void loadLive($)
+  }
+}
+
 // 창이 승인 기록을 쓰는 유일한 자리다. 사람이 누른 버튼의 처리가 부른다. 스크립트가 지금 버전인지, 열려 있는지, worker 인지를 다시 확인한다.
 // 성공하면 그 대기를 상자에서 바로 빼고, 실패하면 이유를 toast 로 보이고 상자는 그대로 둔다
 async function pressApproval($, entry, action, note, origin) {
@@ -1772,6 +1810,7 @@ function onPaneFocus($, e, next) {
 
 export function register(on) {
   on('session.start', async ($, e, next) => {
+    interactiveBoard = e.isInteractive === true && e.surface === 'terminal'
     try { schedules = (await $.state.get(SCHEDULES_REF)).value || [] } catch { schedules = [] }
     await loadApprovalSelf($, false)
     await loadFile($)
@@ -1795,6 +1834,12 @@ export function register(on) {
 
   on('command.run', { command: 'board' }, async ($) => {
     folded.clear()
+    motionEnabled = false
+    if (interactiveBoard) {
+      try {
+        motionEnabled = (await run($, ['node', '-p', "process.env.ORCH_BOARD_REDUCED_MOTION === '1' ? 'static' : 'motion'"])).trim() === 'motion'
+      } catch { /* 설정을 읽지 못한 화면에는 고정 장식을 쓴다 */ }
+    }
     await loadFile($)
     await loadApprovals($, true)
     networkPoll.input(await $.clock.now())
@@ -1818,6 +1863,35 @@ export function register(on) {
   on('ui.render', { component: 'Pane' }, async ($, e, next) => {
     if (e.requestId !== PANE) return next(e)
     const { Box, Text, Button, Link, Input } = $.ui.resolve(e)
+    const activityInput = {
+      workers: live.workers || [],
+      terminals: live.terminals || [],
+      answering: live.questions === null || approvals.error
+        ? null : answeringDispatches(live.runId, live.questionDispatches, live.askingDispatches, approvals.open),
+      gateWaits: live.gateWaits ?? null,
+      now,
+    }
+    const workingBadge = () => {
+      // 창이 실제로 그려질 때만 다음 프레임을 예약한다. 닫힌 뒤에는 추가 프레임이 생기지 않는다.
+      if (motionEnabled && !motionScheduled) {
+        motionScheduled = true
+        $.clock.after(700, () => {
+          motionScheduled = false
+          motionFrame = !motionFrame
+          $.ui.invalidate('ui.render')
+        })
+      }
+      return Text({ key: 'working', color: 'cyan', children: [(motionEnabled && motionFrame ? '◦' : '●') + ' 작업 중'] })
+    }
+    const terminalButton = (key, terminal) => Button({
+      key: 'terminal-open-' + key, label: '터미널 열기', plain: true, onPress: () => openWorkerTerminal($, terminal),
+    })
+    const activityParts = (key, activity, showWorking = true) => activity ? [
+      ...(showWorking && activity.working ? [workingBadge()] : []),
+      ...(activity.answering ? [Text({ key: 'answering', dimColor: true, children: ['답 기다림'] })] : []),
+      ...(activity.terminal ? [terminalButton(key, activity.terminal)] : []),
+      ...(activity.relativeTime ? [Text({ key: 'last-output', dimColor: true, children: [activity.relativeTime] })] : []),
+    ] : []
     // 머리말(「두레이」나 「업무」, 「PR」)과 번호를 대괄호로 감싸 제목과 구분하고, 밑줄 친 링크와 색으로도 가린다. 주소가 없으면 글자만 그린다
     const TAG_COLORS = { PR: 'magenta' }
     const tagged = (key, tag, href, label, done = false) => {
@@ -1865,11 +1939,15 @@ export function register(on) {
 
     // 들여 쓴 한 줄. 공백 대신 Box 의 왼쪽 여백으로 들여 써서 줄바꿈된 뒷줄도 같은 자리에서 시작한다
     const indent = (key, left, child) => Box({ key, paddingLeft: left, children: [child] })
+    const workerActivityLine = (key, label, activity) => {
+      const parts = activityParts(key, activity, false)
+      return parts.length ? Box({ key, flexDirection: 'row', flexWrap: 'wrap', columnGap: 1, children: [label, ...parts] }) : label
+    }
 
     // 단계 한 줄: 표시 칸(끝냄 ✓, 지금 ▶, 남음과 참고 줄은 빈칸)과 본문. 모든 줄의 번호와 본문이 같은 열에서 시작하고,
     // 본문이 줄바꿈되면 뒷줄도 본문 열에서 시작한다. 끝낸 줄은 취소선과 흐림, 지금 단계는 굵게, 참고 줄은 흐리게 그린다
     // extra 는 본문 뒤에 붙일 것이다. 글이면 흐리게 붙이고, 노드 배열이면(접힌 보기의 요약 단추) 본문과 가로로 늘어놓는다
-    const stepLine = (key, row, extra) => {
+    const stepLine = (key, row, extra, activity, activityKey = key) => {
       const look = row.state === 'done' ? { dimColor: true, strikethrough: true }
         : row.state === 'now' ? { bold: true }
           : row.state === 'note' ? { dimColor: true } : {}
@@ -1881,8 +1959,9 @@ export function register(on) {
         paddingLeft: 2,
         children: [
           Box({ width: STEP_MARK_WIDTH, flexShrink: 0, children: [Text({ ...look, children: [stepMark(row)] })] }),
-          Array.isArray(extra)
-            ? Box({ flexDirection: 'row', flexWrap: 'wrap', children: [Text({ wrap: 'wrap', children: [body] }), ...extra] })
+          Array.isArray(extra) || activity
+            ? Box({ flexDirection: 'row', flexWrap: 'wrap', columnGap: activity ? 1 : 0,
+              children: [Text({ wrap: 'wrap', children: [body] }), ...activityParts(activityKey, activity), ...(extra || [])] })
             : Text({ wrap: 'wrap', children: [body, ...(extra ? [Text({ dimColor: true, children: ['  ' + extra] })] : [])] }),
         ],
       })
@@ -1912,13 +1991,18 @@ export function register(on) {
     // 수는 줄이 있으면 단추다. 누르면 그 줄들을 적힌 순서대로 지금 단계 줄 위아래에 끼운다
     // 지금 단계 줄보다 앞에 적힌 줄은 위, 뒤에 적힌 줄은 아래다. 단계를 순서와 다르게 끝내도 적힌 순서를 지킨다
     // 줄이 없으면(수가 progress 값에서 났다) 지금처럼 글만 그린다. 진행 중과 대기 항목만 단추를 그린다
-    const foldedSteps = (item, rows) => {
+    const foldedSteps = (item, rows, activity) => {
       const summary = stepSummary(rows, item.progress)
       const lists = foldLists(rows)
+      const always = new Set([...activity.keys()].map((index) => rows[index]))
+      const visibleTodo = lists.todo.filter((row) => always.has(row))
+      lists.todo = lists.todo.filter((row) => !always.has(row))
+      const summarySide = summary.now ? summary.now.counted : true
+      const todo = Math.max(0, summary.todo - visibleTodo.filter((row) => row.counted === summarySide).length)
       const pressable = checkable(item)
       const parts = [
         ...(summary.done ? [{ kind: 'done', text: '✓ ' + summary.done + '개' }] : []),
-        ...(summary.todo ? [{ kind: 'todo', text: '남은 단계 ' + summary.todo + '개' }] : []),
+        ...(todo ? [{ kind: 'todo', text: '남은 단계 ' + todo + '개' }] : []),
       ].map((part) => {
         if (!pressable || lists[part.kind].length === 0) return Text({ dimColor: true, children: [nbsp(part.text)] })
         shownFolds.add(item.id + ':' + part.kind)
@@ -1928,6 +2012,7 @@ export function register(on) {
       // 참고 줄(번호 없는 줄)은 항목의 끝낸 단계나 남은 단계 목록을 하나라도 펼치면 함께 보인다. 접힌 보기에서는 그리지 않는다
       const anyOpen = pressable && (folded.has(item.id + ':done') || folded.has(item.id + ':todo'))
       const opened = rows.flatMap((row, at) => {
+        if (at !== nowAt && activity.has(at)) return [{ at, line: stepLine(item.id + '-activity-' + at, row, undefined, activity.get(at)) }]
         if (!row.step && row.state === 'note') return anyOpen ? [{ at, line: stepLine('fn-' + rows.indexOf(row), row) }] : []
         const kind = row.step && row.state === 'done' ? 'done' : row.step && row.state === 'todo' ? 'todo' : null
         return kind && pressable && folded.has(item.id + ':' + kind)
@@ -1937,7 +2022,7 @@ export function register(on) {
       const extra = nodes.length ? [Text({ children: ['  '] }), ...nodes] : []
       return [
         ...opened.filter(({ at }) => nowAt < 0 || at < nowAt).map(({ line }) => line),
-        ...(summary.now ? [stepLine('steps', summary.now, extra)]
+        ...(summary.now ? [stepLine('steps', summary.now, extra, activity.get(nowAt), item.id + '-steps')]
           : nodes.length ? [indent('steps', 2 + STEP_MARK_WIDTH, Box({ key: 'counts', flexDirection: 'row', flexWrap: 'wrap', children: nodes }))] : []),
         ...opened.filter(({ at }) => nowAt >= 0 && at > nowAt).map(({ line }) => line),
       ]
@@ -1946,7 +2031,7 @@ export function register(on) {
     // 머리 줄. 칩이 없으면 「표시 제목」 가로 한 줄이다.
     // 칩이 있으면 첫 줄에 표시와 칩, 다음 줄에 들여 쓴 제목을 둔다. 좁은 창에서 제목이 폭을 다 차지해 칩이 한 글자 폭으로 눌리지 않게 한다.
     // 제목만 버튼으로 그려 상태 확인 요청문을 채운다.
-    const itemHead = (item, section, done, worker) => {
+    const itemHead = (item, section, done, worker, active) => {
       const chip = chipOf(item, done)
       // 요청 항목은 「[보낸 저장소 요청] 제목 · 요청 46」 이다(hooks/request-tag.js)
       const request = requestView(item)
@@ -1963,14 +2048,17 @@ export function register(on) {
             $.ui.invalidate('ui.render')
           },
           children: [Text({ key: 'title', bold: true, wrap: 'wrap', children: title })] })
-      if (!chip) return Box({ key: 'head', flexDirection: 'row', columnGap: 1, children: [mark, titleView] })
+      const titleLine = active
+        ? Box({ key: 'active-title', flexDirection: 'row', flexWrap: 'wrap', columnGap: 1, children: [titleView, workingBadge()] })
+        : titleView
+      if (!chip) return Box({ key: 'head', flexDirection: 'row', columnGap: 1, children: [mark, titleLine] })
       return Box({
         key: 'head',
         flexDirection: 'column',
         children: [
           Box({ key: 'chip-line', flexDirection: 'row', flexWrap: 'wrap', columnGap: 1,
             children: [mark, Box({ key: 'chip-box', flexShrink: 0, children: [chip] })] }),
-          indent('title-line', 2, titleView),
+          indent('title-line', 2, titleLine),
         ],
       })
     }
@@ -1985,6 +2073,7 @@ export function register(on) {
       // worker 줄. 머리 주석의 workers 설명이 규칙이다. 완료 항목은 작업 중 줄만 그린다(옛 항목의 줄 하나는 그리지 않는다)
       const allRows = workerRowsFor(item, live.workers)
       const working = allRows.filter((row) => row.status === 'working' && !(done && row.legacy))
+      const activity = boardActivity(working, rows.map((row) => ({ ...row, number: parseStep(row.text)?.number })), activityInput)
       // 제목 버튼의 요청문에는 대표 줄(작업 중 구현·후속 줄 가운데 worktree 칸과 같은 것)의 worker 하나를 넘긴다
       const lead = working.find((row) => (row.role === 'impl' || row.role === 'follow') && row.worktree === item.worktree)
       const worker = (lead && lead.live) || workerFor(item, live.workers)
@@ -1992,8 +2081,9 @@ export function register(on) {
         // 옛 항목의 줄 하나는 지금처럼 키 w 로 그린다
         const key = row.legacy ? 'w' : name
         if (row.status === 'working') {
-          return indent(key, 2, Text({ key, color: 'yellow', wrap: 'wrap',
-            children: [(row.legacy ? '⚙ worker ' : '⚙ ') + workerRowLine(row, live.prs), ...(row.live ? noteTexts(row.live) : [])] }))
+          const label = Text({ key, color: 'yellow', wrap: 'wrap',
+            children: [(row.legacy ? '⚙ worker ' : '⚙ ') + workerRowLine(row, live.prs), ...(row.live ? noteTexts(row.live) : [])] })
+          return indent(key, 2, workerActivityLine(item.id + '-' + key, label, activity.workers.get(row)))
         }
         if (row.status === 'lost') return indent(key, 2, Text({ key, color: 'red', wrap: 'wrap', children: ['⚠ 끊김 ' + (ROLE_LABELS[row.role] || row.role) + ' ' + row.worktree] }))
         return indent(key, 2, Text({ key, dimColor: true, wrap: 'wrap', children: ['✓ ' + workerRowLine({ ...row, live: null }, live.prs)] }))
@@ -2021,7 +2111,7 @@ export function register(on) {
         key: 'item-' + item.id,
         flexDirection: 'column',
         children: [
-          itemHead(item, section, done, worker),
+          itemHead(item, section, done, worker, activity.active),
           ...(done ? [] : [indent('bar', 2, bar
             ? Text({ color: section.color, wrap: 'truncate', children: [bar] })
             : Text({ dimColor: true, children: ['진행률 없음'] }))]),
@@ -2029,7 +2119,7 @@ export function register(on) {
             ...(item.owner ? [item.owner] : []),
             ...prNumbers(item.pr).flatMap((n, i) => [...(item.owner || i > 0 ? ['  ·  '] : []), prLink(n)]),
           ] }))] : []),
-          ...foldedSteps(item, rows),
+          ...foldedSteps(item, rows, activity.steps),
           ...workerViews,
           ...(!done && working.length === 0 && item.worktree ? [indent('w', 2, idleView(item, rows))] : []),
         ],
@@ -2169,6 +2259,8 @@ export function register(on) {
 
     // worker: 이 세션이 묶인 run 에서 일하는 worker 중 어느 항목에도 붙지 않은 것
     const loose = unmappedWorkers(items, live.workers)
+    const looseRows = (loose || []).map((worker) => ({ status: 'working', dispatch: worker.id, worktree: worker.worktree }))
+    const looseActivity = boardActivity(looseRows, [], activityInput).workers
     const mapped = Array.isArray(live.workers) && Array.isArray(loose) ? live.workers.length - loose.length : 0
     const workerView = (live.workers === null || (mapped > 0 && loose && loose.length === 0)) && !live.errors.workers ? [] : [box('live-workers', 'yellow',
       (mapped > 0 ? '항목에 안 붙은 worker  ' : 'worker  ') + (loose ? loose.length : '-'),
@@ -2176,7 +2268,9 @@ export function register(on) {
         ? [dim('we', '읽지 못했어요: ' + live.errors.workers)]
         : loose.length === 0
           ? [dim('w0', mapped > 0 ? '모든 worker 가 항목에 붙어 있어요' : '일하는 worker 가 없어요')]
-          : loose.map((worker) => Text({ key: 'w-' + worker.id, wrap: 'wrap', children: ['▶ ' + workerLine(worker, live.prs), ...noteTexts(worker)] })))]
+          : loose.map((worker, index) => workerActivityLine('w-' + worker.id,
+            Text({ key: 'w-' + worker.id, wrap: 'wrap', children: ['▶ ' + workerLine(worker, live.prs), ...noteTexts(worker)] }),
+            looseActivity.get(looseRows[index]))))]
 
     // 열린 PR: Draft/Ready, CI 요약, 머지 상태
     // 작성자 거르기: 지금 열린 PR 에 없는 작성자로 걸러 있으면 전체로 본다

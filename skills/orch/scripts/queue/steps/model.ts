@@ -221,6 +221,7 @@ export type StepContext = {
   sleepScale: number
   waitLeft?: () => number
   slept?: (seconds: number) => void
+  recordWait?: () => (() => void) | undefined
   checkProgress?: string
 }
 // 단계는 최종 상태 조각과 결과를 함께 돌려준다. 신호 정리가 읽는 진행 상태는 같은 객체에 즉시 반영한다.
