@@ -446,7 +446,7 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
   }
   const itemId = existing ? String(existing.id) : freeItemId(env, `issue-${issue.number}`)
   // 이 맥이 넘겼던 이슈가 돌아왔다. 받은 기록에 적고 넘김 장부의 그 줄을 끝낸다(되돌아온 기능은 상한에서 뺀다)
-  const sentBefore = readRecords(env.repo).filter((r) => r.role === 'send' && r.state !== 'preparing' && r.issue === m.issue)
+  const sentBefore = readRecords(env.repo).filter((r) => r.role === 'send' && r.state !== 'preparing' && issueKey(r.issue) === issueKey(m.issue))
   record = { version: 1, id: m.id, role: 'receive', state: 'registered', issue: m.issue, issueSource: m.issueSource, item: itemId, peer: env.peer, branch: m.branch, commit: m.commit, summary: m.summary, messages: [messageId], ...(sentBefore.length > 0 ? { returned: true } : {}), updatedAt: '' }
   // 보드 항목을 먼저 올린 뒤 기록을 남긴다. 항목 없이 기록만 남아 맡음까지 가는 일을 막는다
   ensureItem(env, record)

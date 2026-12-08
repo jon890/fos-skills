@@ -88,6 +88,30 @@ test('인계로 내린 항목의 이슈는 닫지 않는다', async () => {
   assert.equal(issueRecords(f).items['feat-a'].state, 'handed-off')
 })
 
+test('인계한 일이 새 항목으로 되돌아오면 맡은 뒤 이전 머지 기록까지 모아 닫는다', async () => {
+  const f = linked()
+  setBoard(f, [item(f, { 'merged-pr': '12' })])
+  await tick(f)
+  const dir = join(f.repo, '.orch', 'state', 'handoffs')
+  mkdirSync(dir, { recursive: true })
+  const sent = { version: 1, id: 'ho-20261207000000-ab', role: 'send', state: 'done', issue: URL1, item: 'feat-a',
+    peer: { id: PEER.id }, recordedAt: '2026-12-07T00:00:00.000Z' }
+  writeFileSync(join(dir, `${sent.id}.json`), JSON.stringify(sent))
+  setBoard(f, [])
+  await tick(f)
+  assert.equal(issue1(f).state, 'open')
+  const received = { ...sent, id: 'ho-20261208000000-ab', role: 'receive', state: 'registered', item: 'issue-1',
+    returned: true, recordedAt: '2026-12-08T00:00:00.000Z' }
+  const receivedFile = join(dir, `${received.id}.json`)
+  writeFileSync(receivedFile, JSON.stringify(received))
+  setBoard(f, [{ id: received.item, title: '되돌아온 작업', issue: URL1, status: 'done', 'merged-pr': '15' }])
+  await tick(f)
+  assert.equal(issue1(f).state, 'open')
+  writeFileSync(receivedFile, JSON.stringify({ ...received, state: 'claimed' }))
+  assert.match((await tick(f)).join('\n'), /ISSUE-CLOSED .* completed/)
+  assert.match(issue1(f).comments.at(-1)!.body, /^머지된 PR: #12, #15\n/)
+})
+
 test('다른 맥이 맡았거나 넘기는 중인 이슈는 항목이 사라져도 닫지 않고 알린다', async () => {
   const f = linked()
   const state = JSON.parse(readFileSync(f.state, 'utf8'))

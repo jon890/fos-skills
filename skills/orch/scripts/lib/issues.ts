@@ -34,7 +34,7 @@ import { locked } from './flock.ts'
 import { realPath } from './fs.ts'
 import { gh, ghRepoFacts } from './gh.ts'
 import { mainCheckout } from './git.ts'
-import { lockFile, readRecords } from './handoff-records.ts'
+import { lockFile, readRecords, recordedAtOf, type HandoffRecord } from './handoff-records.ts'
 import { loadMachinePolicy, repoIdentity, type SelfMac } from './multi-mac-policy.ts'
 import { pathOf } from './paths.ts'
 import { readPrivateWords, textFindings } from './private-words.ts'
@@ -988,6 +988,21 @@ function observeItems(repo: string): { keys: string[]; lines: string[] } {
   return { keys: [...keys], lines }
 }
 
+function returnedItems(handoffs: HandoffRecord[], records: IssueRecord[], key: string): Set<string> {
+  const sameIssue = handoffs.filter((record) => issueKey(record.issue) === key)
+  const sends = sameIssue.filter((record) => record.role === 'send' && record.state !== 'preparing')
+    .sort((a, b) => recordedAtOf(b) - recordedAtOf(a))
+  const returned = new Set<string>()
+  for (const receive of sameIssue) {
+    if (receive.role !== 'receive' || !receive.returned || !['claimed', 'replied'].includes(receive.state)) continue
+    if (!records.some((rec) => rec.item === receive.item)) continue
+    // 다른 맥을 거쳐 돌아올 수도 있다. 받은 시각 직전 같은 이슈의 송신을 찾는다.
+    const send = sends.find((record) => recordedAtOf(record) < recordedAtOf(receive))
+    if (send?.state === 'done' && sends.find((record) => record.item === send.item) === send) returned.add(send.item)
+  }
+  return returned
+}
+
 function closeSharedIssue(repo: string, key: string): string[] {
   const data = readIssues(repo)
   const closure = data.closures[key] ??= {}
@@ -996,7 +1011,15 @@ function closeSharedIssue(repo: string, key: string): string[] {
   if (!board.ok) return []
   const items = recordsOf(board.items)
   const records = Object.values(data.items).filter((rec) => issueKey(rec.issue) === key)
-  if (records.some((rec) => rec.state !== 'linked')) return []
+  if (records.some((rec) => rec.state !== 'linked' && rec.state !== 'handed-off')) return []
+  let returned = new Set<string>()
+  if (records.some((rec) => rec.state === 'handed-off')) {
+    try {
+      returned = returnedItems(readRecords(repo), records, key)
+    } catch {
+      return []
+    }
+  }
   // 보드에만 남은 연결과, 아직 붙이지 못했지만 대상을 알 수 있는 업무 참조도 함께 기다린다.
   for (const row of board.items) {
     const rec = typeof row.id === 'string' ? data.items[row.id] : undefined
@@ -1018,6 +1041,9 @@ function closeSharedIssue(repo: string, key: string): string[] {
   }
   const decision = sharedCloseDecision(records.map((rec) => {
     const item = items.get(rec.item) ?? null
+    if (rec.state === 'handed-off') return !item && rec.item && returned.has(rec.item)
+      ? { action: 'close-completed', prs: mergedPrNumbers(rec.mergedPrs) }
+      : { action: 'none' }
     if ((item && issueKey(item.issue) !== key) || (!item && rec.missing < 2)) return { action: 'none' }
     return closeDecision({
       boardOk: true, item, missing: rec.missing, lastStatus: rec.lastStatus, mergedPrs: rec.mergedPrs, finalPr: rec.finalPr, handedOff: false,
