@@ -34,7 +34,7 @@ import { ConfigError, section, BOARD_KEYS } from './config.ts'
 import type { Config } from './config.ts'
 import { FINISH_KEYS } from './finish-options.ts'
 import { boardWorkerRows } from './board-workers.ts'
-import { stagesOf, STAGE_KINDS, type StageKind, type Stages } from '../../../../modules/work-board/pr-stages.ts'
+import { stagesOf, STAGE_KINDS, type StageKind, type Stages } from './board-pr-stages.ts'
 
 export { stagesOf, STAGE_KINDS, type StageKind, type Stages }
 export type MilestoneStep = { kind: StageKind | null; text: string }

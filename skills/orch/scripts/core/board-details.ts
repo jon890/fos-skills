@@ -1,4 +1,4 @@
-export { prNumbers } from '../../../../modules/work-board/pr-stages.ts'
+export { prNumbers } from './board-pr-stages.ts'
 
 export type BoardItem = Record<string, unknown> & { id: string }
 

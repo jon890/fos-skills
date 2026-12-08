@@ -1,4 +1,4 @@
-import { prNumbers, stagesOf } from './pr-stages.ts'
+import { prNumbers, stagesOf } from '../../skills/orch/scripts/core/board-pr-stages.ts'
 
 type Worker = { id?: string; worktree: string; terminal: string; host?: string; activity?: string }
 type Terminal = { host: string; handle: string; lastOutputAt: number | null }
