@@ -101,7 +101,7 @@ type Node = { props: { key?: string }; children: (Node | string)[] }
 const visibleText = (node: Node | string | undefined): string =>
   typeof node === 'string' ? node : node?.children?.map(visibleText).join('') || ''
 
-test('접힌 좁은 보드에서 실제 활동과 답변 대기를 구분하고 두 단추로 같은 터미널을 연다', async ($, on) => {
+test('접힌 좁은 보드에서 실제 활동과 답변 대기를 구분하고 두 단추가 같은 터미널로 이동한다', async ($, on) => {
   const { state, switches, toasts, scheduled } = await start($, on)
   const ui = await $.ui.mount(PANE)
   const item = (id: string) => ui.find({ type: 'Box', key: 'item-' + id })
@@ -117,10 +117,10 @@ test('접힌 좁은 보드에서 실제 활동과 답변 대기를 구분하고 
   await ui.press({ key: 'terminal-open-a-activity-1' })
   await ui.press({ key: 'terminal-open-a-w-0' })
   expect(switches).toEqual(Array.from({ length: 2 }, () => ['orca', 'terminal', 'switch', '--terminal', 'term_spec', '--environment', 'local', '--json']))
-  expect(await ui.find({ type: 'Button', key: 'terminal-open-a-w-1' })).toBeTruthy()
+  expect((await ui.find({ type: 'Button', key: 'terminal-open-a-w-1' })).props.label).toBe('터미널 이동')
   state.closed = true
   await ui.press({ key: 'terminal-open-a-w-0' })
-  expect(toasts.at(-1)).toContain('터미널을 열지 못했어요')
+  expect(toasts.at(-1)).toContain('터미널로 이동하지 못했어요')
   await waitFor(() => ui.find({ type: 'Button', key: 'terminal-open-a-w-0' }), (button) => !button)
   expect(await ui.find({ type: 'Button', key: 'terminal-open-a-w-0' })).toBeUndefined()
   expect(visibleText(await item('a'))).toContain('작업 중')
