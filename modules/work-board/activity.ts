@@ -3,7 +3,9 @@ import { prNumbers, stagesOf } from '../../skills/orch/scripts/core/board-pr-sta
 type Worker = { id?: string; worktree: string; terminal: string; host?: string; activity?: string }
 type Terminal = { host: string; handle: string; lastOutputAt: number | null }
 type PrStages = { pr?: unknown; stages?: unknown }
-type WorkerRow = PrStages & { status: string; dispatch?: string | null; worktree: string; at?: string; 'feature-steps'?: string; 'todo-steps'?: string }
+type WorkerRow = PrStages & { status: string; dispatch?: string | null; worktree: string; at?: string; 'feature-steps'?: string; 'todo-steps'?: string; 'pr-row'?: string }
+// 기능 항목의 PR 줄. open 은 아직 머지되지 않았는지, prs 는 줄에 걸린 미머지 PR 가운데 이 창의 저장소 것이다(다른 저장소의 같은 번호는 부르는 쪽이 뺀다)
+type PrRowRef = { id: string; open: boolean; prs: readonly number[] }
 type Step = { number?: number | null; state: string; counted: boolean }
 type WorkerActivity = { working: boolean; answering: boolean; terminal: Terminal | undefined; relativeTime: string }
 type StepActivity = { workers: Map<Worker, WorkerActivity>; answering: boolean; queue?: true }
@@ -91,9 +93,17 @@ export function boardActivity(
     now: number
   },
   queue?: { item: PrStages; activePrs: readonly number[] },
+  prRows: readonly PrRowRef[] = [],
 ) {
   const byWorker = new Map<WorkerRow, WorkerActivity>()
   const byStep = new Map<number, StepActivity>()
+  const byRow = new Map<string, StepActivity>()
+  const openRows = prRows.filter((row) => row.open)
+  const rowOf = (id: string) => {
+    const row = byRow.get(id) || { workers: new Map<Worker, WorkerActivity>(), answering: false }
+    byRow.set(id, row)
+    return row
+  }
   for (const row of rows) {
     if (row.status !== 'working') continue
     const worker = assignedWorker(row, input.workers)
@@ -107,6 +117,14 @@ export function boardActivity(
     const activity = { working, answering, terminal, relativeTime: relativeOutput(terminal?.lastOutputAt, row.at, input.now) }
     byWorker.set(row, activity)
     if (!working && !answering) continue
+    // PR 줄에 배정된 worker 는 단계가 아니라 그 줄에 붙인다
+    const prRow = row['pr-row'] ? openRows.find((one) => one.id === row['pr-row']) : undefined
+    if (prRow) {
+      const target = rowOf(prRow.id)
+      if (working) target.workers.set(worker, activity)
+      target.answering ||= answering
+      continue
+    }
     const index = assignedStep(row, steps)
     if (index === undefined) continue
     const step = byStep.get(index) || { workers: new Map<Worker, WorkerActivity>(), answering: false }
@@ -119,13 +137,24 @@ export function boardActivity(
     const step = byStep.get(index) || { workers: new Map<Worker, WorkerActivity>(), answering: false }
     byStep.set(index, { ...step, queue: true })
   }
+  // 큐의 현재 PR 이 걸린 미머지 줄이 하나면 그 줄에, 여럿이면 제목에만 붙인다
+  let rowQueue = false
+  for (const number of queue?.activePrs ?? []) {
+    const hits = openRows.filter((row) => row.prs.includes(number))
+    if (hits.length === 0) continue
+    rowQueue = true
+    if (hits.length === 1) rowOf(hits[0].id).queue = true
+  }
+  const shown = (step: StepActivity) => ({
+    working: step.queue === true || step.workers.size > 0,
+    answering: step.answering,
+    // 큐가 관여하거나 일하는 worker 를 하나로 특정하지 못하면 터미널 단추를 붙이지 않는다
+    terminal: !step.queue && step.workers.size === 1 ? step.workers.values().next().value?.terminal : undefined,
+  })
   return {
-    active: merge?.active === true || [...byWorker.values()].some((value) => value.working),
+    active: merge?.active === true || rowQueue || [...byWorker.values()].some((value) => value.working),
     workers: byWorker,
-    steps: new Map([...byStep].map(([index, step]) => [index, {
-      working: step.queue === true || step.workers.size > 0,
-      answering: step.answering,
-      terminal: !step.queue && step.workers.size === 1 ? step.workers.values().next().value?.terminal : undefined,
-    }])),
+    rows: new Map([...byRow].map(([id, row]) => [id, shown(row)])),
+    steps: new Map([...byStep].map(([index, step]) => [index, shown(step)])),
   }
 }

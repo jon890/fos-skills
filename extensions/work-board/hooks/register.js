@@ -5,6 +5,7 @@ import { hasStopReportId, isQuestionCandidate, stopReason as stopReasonOf } from
 import { BOARD_PATHS } from '../../../modules/work-board/locations.ts'
 import { isBoardPriority } from '../../../modules/work-board/priority.ts'
 import { answeringDispatches, boardActivity } from '../../../modules/work-board/activity.ts'
+import { hasPrRows, hiddenStageLine, prRowsOf, rowMerged, rowText, rowViews, rowsProgress } from '../../../modules/work-board/pr-rows.ts'
 import { compareFosPluginVersions } from '../../../modules/kit/fos-plugin-version.ts'
 import { STEP, hideEventTag } from './event-tags.js'
 import { requestNumberText, requestView } from './request-tag.js'
@@ -598,13 +599,15 @@ export function parseStep(line) {
 // 지금 단계는 세는 쪽의 끝나지 않은 첫 단계다
 // 거기 없으면 다른 쪽의 끝나지 않은 첫 단계, 단계 줄이 하나도 없으면 첫 참고 줄을 지금 단계로 둔다
 // 단계가 모두 끝났으면 지금 단계는 없다
+// PR 줄이 있는 항목은 구현 이후 자동 단계 줄을 뺀다. 그 진행은 PR 줄이 보인다(prRowLines)
 export function stepRows(item) {
-  const details = normalizeLines(item.details)
+  const shown = (lines) => lines.filter((line) => !hiddenStageLine(item, line.text.trim()))
+  const details = shown(normalizeLines(item.details))
   const counted = stepProgress(details) ? 'details' : 'next'
   const checked = new Set((Array.isArray(item.checks) ? item.checks : []).map((one) => one && one.step))
   const rows = [
     ...details.map((line) => ({ ...line, from: 'details' })),
-    ...normalizeLines(item.next).map((line) => ({ ...line, from: 'next' })),
+    ...shown(normalizeLines(item.next)).map((line) => ({ ...line, from: 'next' })),
   ]
     .filter((row) => row.text.trim())
     .map((row) => {
@@ -671,7 +674,41 @@ const PROGRESS = /^\s*(\d+)\s*\/\s*(\d+)\s*$/
 export function itemProgress(item) {
   const match = PROGRESS.exec(String(item.progress || ''))
   if (match && Number(match[2]) > 0) return Math.min(Number(match[1]), Number(match[2])) + '/' + Number(match[2])
+  if (hasPrRows(item)) {
+    // 보드 명령(board.ts 의 progressOf)과 같게 센다. 숨긴 자동 단계 줄은 빼고, 묶어 보이는 머지된 줄도 PR 수만큼 센다
+    const steps = stepRows(item).filter((row) => row.step && row.counted)
+    const [merged, rows] = rowsProgress(item)
+    return steps.filter((row) => row.state === 'done').length + merged + '/' + (steps.length + rows)
+  }
   return stepProgress(item.details) || stepProgress(normalizeLines(item.next))
+}
+
+// ---- PR 줄 ----
+
+// 화면에 그릴 PR 줄. 머지된 줄이 둘 이상이면 한 줄로 묶여 맨 앞에 오고, 나머지는 표 순서다(modules/work-board/pr-rows.ts 의 rowViews)
+// state 는 단계 줄과 같은 낱말이다: done(머지됨), todo(차례 전), now(그 밖의 미머지 줄)
+export function prRowLines(item) {
+  return rowViews(item).map((view) => view.kind === 'merged-group'
+    ? { key: 'merged', id: null, text: view.text, state: 'done' }
+    : { key: view.row.id, id: view.row.id, text: view.text, state: rowMerged(view.row) ? 'done' : view.row.status === '차례 전' ? 'todo' : 'now' })
+}
+
+// 끝나지 않은 PR 줄의 글. 상태 확인 요청문과 대기 사유, 압축 뒤 복원 목록이 단계 줄과 함께 쓴다
+export function openPrRowTexts(item) {
+  return prRowsOf(item).filter((row) => !rowMerged(row)).map(rowText)
+}
+
+// 활동 판정(modules/work-board/activity.ts)에 넘길 PR 줄. 큐는 이 창의 저장소에서만 읽으므로 줄의 미머지 PR 가운데 저장소가 root 이거나 비어 있는 것만 넘긴다.
+// root 를 모르면 이 보드의 줄을 모두 넘긴다
+export function activityPrRows(item, root) {
+  return prRowsOf(item).map((row) => ({ id: row.id, open: !rowMerged(row),
+    prs: row.prs.filter((pr) => !pr.merged && (!pr.repo || !root || pr.repo === root)).map((pr) => pr.number) }))
+}
+
+// PR 줄을 끼울 자리. 스펙과 설계 단계 줄 가운데 마지막 줄의 순서다(stepRows 의 인덱스). 없으면 -1 이라 맨 앞이다
+const DESIGN_STAGE = /^\d+[.)]?\s+(?:\[[^\]]*\]\s+)?기능 (?:spec|technical-design)(?:\s|:|$)/
+export function prRowsAfter(rows) {
+  return rows.reduce((last, row, at) => (row.step && DESIGN_STAGE.test(stepBody(row.text)) ? at : last), -1)
 }
 
 // 진행 중 항목들의 끝낸 단계 합과 전체 단계 합. missing 은 진행률이 없는 진행 중 항목 수다
@@ -848,7 +885,7 @@ export function workerNotes(worker, marks, alertNotes) {
 // rows 는 stepRows(item) 이다. stepAt 이 없는 옛 항목과 idleMin 0(보지 않는다)은 null 이다
 export function idleStepMinutes(item, rows, at, idleMin) {
   if (!item || item.status !== 'doing' || !(idleMin > 0)) return null
-  if (!rows.some((row) => row.step && row.state !== 'done')) return null
+  if (!rows.some((row) => row.step && row.state !== 'done') && openPrRowTexts(item).length === 0) return null
   const since = Date.parse(item.stepAt || '')
   if (!Number.isFinite(since) || at - since < idleMin * 60000) return null
   return Math.floor((at - since) / 60000)
@@ -898,23 +935,26 @@ export const CHECK_PROMPT = [
 // 항목 하나의 상태 확인 요청문. 진행 중 항목의 제목 줄을 누르면 입력란에 채운다
 export function checkPrompt(item, worker, prs) {
   const steps = stepRows(item).filter((row) => row.step && (row.state === 'now' || row.state === 'todo')).map((row) => stepBody(row.text))
+  const prRows = openPrRowTexts(item)
   const numbers = prNumbers(item.pr)
   const who = worker ? workerLine(worker, prs) : item.worktree ? '없음 (워크트리 ' + item.worktree + ')' : '없음'
   return [
     '보드 항목 ' + item.id + ' 의 지금 상태를 확인하고 다음 단계를 이어 가 줘. (' + (item.title || item.id) + ')',
-    '- 끝나지 않은 단계: ' + (steps.length ? steps.join(' / ') : '없음'),
+    '- 끝나지 않은 단계: ' + (steps.length ? steps.join(' / ') : prRows.length ? '없음(아래 PR 줄이 남았다)' : '없음'),
+    ...(prRows.length ? ['- 끝나지 않은 PR 줄: ' + prRows.join(' / ')] : []),
     '- worker: ' + who,
     '- PR: ' + (numbers.length ? numbers.map((n) => '#' + n).join(', ') : '없음'),
     CHECK_PROMPT,
+    ...(prRows.length ? ['PR 줄의 진행과 기다림은 단계 줄을 더하지 말고 orch board pr-row ' + item.id + ' <번호> --progress "<문구>" --wait "<문구>" 로 적어 줘.'] : []),
   ].join('\n')
 }
 
 // 대기 사유로 보는 줄. 끝나지 않은 단계와, 끝나지 않은 참고 줄 가운데 기다림을 적은 줄이다
 const WAIT_WORDS = /대기|기다|회신/
 export function waitReasons(item) {
-  return stepRows(item)
+  return [...stepRows(item)
     .filter((row) => row.state === 'now' || row.state === 'todo' || (row.state === 'note' && WAIT_WORDS.test(row.text)))
-    .map((row) => stepBody(row.text))
+    .map((row) => stepBody(row.text)), ...openPrRowTexts(item)]
 }
 
 // 대기 항목 재개 요청문의 지시 부분. resumePrompt 가 항목 정보 뒤에 붙인다
@@ -2001,7 +2041,8 @@ export function register(on) {
     // 수는 줄이 있으면 단추다. 누르면 그 줄들을 적힌 순서대로 지금 단계 줄 위아래에 끼운다
     // 지금 단계 줄보다 앞에 적힌 줄은 위, 뒤에 적힌 줄은 아래다. 단계를 순서와 다르게 끝내도 적힌 순서를 지킨다
     // 줄이 없으면(수가 progress 값에서 났다) 지금처럼 글만 그린다. 진행 중과 대기 항목만 단추를 그린다
-    const foldedSteps = (item, rows, activity) => {
+    // prLines 는 PR 줄이다. 접힌 보기에서도 모두 그리고, 순서가 prAfter 인 단계 줄(설계 단계) 바로 뒤에 끼운다
+    const foldedSteps = (item, rows, activity, prLines = [], prAfter = -1) => {
       const summary = stepSummary(rows, item.progress)
       const lists = foldLists(rows)
       const always = new Set([...activity.keys()].map((index) => rows[index]))
@@ -2030,12 +2071,31 @@ export function register(on) {
       })
       const nodes = parts.flatMap((part, i) => [...(i > 0 ? [Text({ dimColor: true, children: ['  ·  '] })] : []), part])
       const extra = nodes.length ? [Text({ children: ['  '] }), ...nodes] : []
-      return [
-        ...opened.filter(({ at }) => nowAt < 0 || at < nowAt).map(({ line }) => line),
-        ...(summary.now ? [stepLine('steps', summary.now, extra, activity.get(nowAt), item.id + '-steps')]
-          : nodes.length ? [indent('steps', 2 + STEP_MARK_WIDTH, Box({ key: 'counts', flexDirection: 'row', flexWrap: 'wrap', children: nodes }))] : []),
-        ...opened.filter(({ at }) => nowAt >= 0 && at > nowAt).map(({ line }) => line),
+      // 지금 단계가 없을 때의 수 줄은 끝낸 단계의 요약이라 PR 줄보다 앞에 둔다
+      const ordered = [
+        ...opened.filter(({ at }) => nowAt < 0 || at < nowAt),
+        ...(summary.now ? [{ at: nowAt, line: stepLine('steps', summary.now, extra, activity.get(nowAt), item.id + '-steps') }]
+          : nodes.length ? [{ at: -1, line: indent('steps', 2 + STEP_MARK_WIDTH, Box({ key: 'counts', flexDirection: 'row', flexWrap: 'wrap', children: nodes })) }] : []),
+        ...opened.filter(({ at }) => nowAt >= 0 && at > nowAt),
       ]
+      const cut = ordered.findIndex(({ at }) => at > prAfter)
+      const split = cut < 0 ? ordered.length : cut
+      return [...ordered.slice(0, split).map(({ line }) => line), ...prLines, ...ordered.slice(split).map(({ line }) => line)]
+    }
+    // PR 줄 한 줄. 단계 줄과 같은 열에 그린다. 머지된 줄은 흐리게, 차례가 된 줄은 굵게 그리고 활동(작업 중, 답 기다림, 터미널 이동)을 뒤에 붙인다
+    const prRowLine = (item, line, activity) => {
+      const look = line.state === 'done' ? { dimColor: true } : line.state === 'now' ? { bold: true } : {}
+      const parts = activityParts(item.id + '-row-' + line.key, activity)
+      const body = Text({ wrap: 'wrap', children: [Text({ ...look, children: [line.text] })] })
+      return Box({
+        key: 'pr-row-' + line.key,
+        flexDirection: 'row',
+        paddingLeft: 2,
+        children: [
+          Box({ width: STEP_MARK_WIDTH, flexShrink: 0, children: [Text({ ...look, children: [stepMark(line)] })] }),
+          parts.length ? Box({ flexDirection: 'row', flexWrap: 'wrap', columnGap: 1, children: [body, ...parts] }) : body,
+        ],
+      })
     }
 
     // 머리 줄. 칩이 없으면 「표시 제목」 가로 한 줄이다.
@@ -2085,7 +2145,9 @@ export function register(on) {
       const working = allRows.filter((row) => row.status === 'working' && !(done && row.legacy))
       const activity = boardActivity(done ? working : allRows,
         rows.map((row) => ({ ...row, number: parseStep(row.text)?.number })), activityInput,
-        done ? undefined : { item, activePrs: live.queue?.activePrs || [] })
+        done ? undefined : { item, activePrs: live.queue?.activePrs || [] },
+        done ? [] : activityPrRows(item, rootDir))
+      const prLines = done ? [] : prRowLines(item).map((line) => prRowLine(item, line, line.id ? activity.rows.get(line.id) : undefined))
       // 제목 버튼의 요청문에는 대표 줄(작업 중 구현·후속 줄 가운데 worktree 칸과 같은 것)의 worker 하나를 넘긴다
       const lead = working.find((row) => (row.role === 'impl' || row.role === 'follow') && row.worktree === item.worktree)
       const worker = (lead && lead.live) || workerFor(item, live.workers)
@@ -2131,7 +2193,7 @@ export function register(on) {
             ...(item.owner ? [item.owner] : []),
             ...prNumbers(item.pr).flatMap((n, i) => [...(item.owner || i > 0 ? ['  ·  '] : []), prLink(n)]),
           ] }))] : []),
-          ...foldedSteps(item, rows, activity.steps),
+          ...foldedSteps(item, rows, activity.steps, prLines, prRowsAfter(rows)),
           ...workerViews,
           ...(!done && working.length === 0 && item.worktree ? [indent('w', 2, idleView(item, rows))] : []),
         ],
