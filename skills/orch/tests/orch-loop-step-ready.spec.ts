@@ -281,3 +281,26 @@ test('머신 기록 쓰기가 실패해도 성공한 사용 한도 알림을 다
     .filter(args => args[1] === 'send' && args[args.indexOf('--subject') + 1].startsWith('WORKER-LIMITED'))
   assert.equal(sent.length, 1)
 })
+
+test('PR 줄이 있는 항목은 틱이 열린 PR 의 상태를 줄에 적고, 차례가 된 줄과 표에서 빠져 남은 줄을 코디네이터에게 한 번씩 알린다', t => {
+  const c = setup(t)
+  const row = (id: string, number: number | null, name: string, extra: Json = {}) => ({ id, number, name, requirements: [], after: [], status: '계획 전', prs: [], ...extra })
+  c.put([{ id: 'feat', status: 'doing', details: [{ text: '1. 기능 technical-design', done: true }], 'pr-rows': [
+    row('r1', 1, '저장', { prs: [{ repo: '', number: 7 }] }), row('r2', 2, '화면', { after: ['r1'], status: '차례 전' }), row('r3', 3, '알림'),
+    row('r9', null, '옛 줄', { was: 4, prs: [{ repo: '', number: 102 }] }),
+  ] }])
+  // 이 가짜 gh 는 필수 체크 규칙을 주지 않아 CI 감시가 판정하지 못한다. 그런 PR 은 상태를 고치지 않고, CI 감시가 보지 않는 draft 만 줄에 적힌다
+  c.fake({ prs: [pr({ isDraft: true })] })
+  process.env.THREADS_CMD = 'echo 0'
+  t.after(() => { delete process.env.THREADS_CMD })
+  const first = c.tick()
+  const subjects = () => readFileSync(c.calls, 'utf8').trim().split('\n').map(line => JSON.parse(line) as string[]).filter(args => args[1] === 'send').map(args => args[args.indexOf('--subject') + 1])
+  assert.deepEqual(subjects().filter(subject => /PR|옛 줄/.test(subject)).map(subject => subject.replace(/: .*/, '')), ['STEP-READY feat ask PR1 저장', 'STEP-READY feat ask PR3 알림', 'BOARD-PR-ROW-KEPT feat 옛 줄 #102'])
+  const rows = () => (JSON.parse(readFileSync(join(c.repo, '.omc/board.json'), 'utf8')).items[0]['pr-rows'] as Json[]).map(one => [one.id, one.status, one.wait ?? null])
+  assert.deepEqual(rows(), [['r1', 'CI 대기', '#7 draft'], ['r2', '차례 전', 'PR1 머지'], ['r3', '계획 전', null], ['r9', '계획 전', null]], first.stdout + first.stderr)
+  // 같은 상태의 다음 틱은 보드를 다시 쓰지 않고 알림도 다시 보내지 않는다
+  const count = subjects().length
+  const second = c.tick()
+  assert.equal(subjects().length, count)
+  assert.doesNotMatch(second.stdout + second.stderr, /BOARD-PR-ROW-SYNC/)
+})

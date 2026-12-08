@@ -12,10 +12,13 @@ import { isObject } from '../core/json.ts'
 import type { ReadyNotice, ReadyStep } from '../core/step-ready.ts'
 import { firstPendingStep, mayHaveStepMark } from './auto-advance.ts'
 import { prNumbers, readBoard } from './board.ts'
+import type { BoardItem } from '../core/board.ts'
 import { boardPath } from './board-file.ts'
 import { openRows, worktreeOf } from '../core/movement.ts'
 import { pathOf } from './paths.ts'
 import { stepLaunches } from './step-launches.ts'
+import { prRowsOf, rowMerged, rowReady } from '../../../../modules/work-board/pr-rows.ts'
+import { boardWorkerRows } from '../core/board-workers.ts'
 
 export type LiveSteps = { paths: Set<string>; dispatches: Set<string> }
 export type OpenStepPrs = Array<{ number: string; branch: string }>
@@ -31,14 +34,34 @@ export function liveSteps(rows: Record<string, unknown>[]): LiveSteps {
 
 export function boardReadySteps(repo: string, live: LiveSteps | null, branches: Map<string, string>, prs: OpenStepPrs | null): ReadyStep[] {
   const file = boardPath(repo)
-  return readBoard(file).map(item => {
+  const items = readBoard(file)
+  return [...items.map(item => {
     const step = item.status === 'done' || !mayHaveStepMark(item) ? null : firstPendingStep(file, item)
     const launches = step?.mark === 'auto' ? stepLaunches(repo, item.id, step.key) : []
     const text = (key: string) => typeof item[key] === 'string' ? (item[key] as string).trim() || null : null
     const busy = live && prs ? itemBusy({ worktree: text('worktree'), branch: text('branch'), pr: [...prNumbers(item.pr)] }, launches, live, branches, prs) : null
     return { id: item.id, active: ['doing', 'wait'].includes(String(item.status)), done: item.status === 'done',
       step: step?.key ?? null, mark: step?.mark ?? null, busy, launched: launches.length > 0 }
-  })
+  }), ...items.flatMap(rowNotices)]
+}
+
+// PR 줄의 알림(docs/features/board-feature-pr-rows 의 REQ6, REQ8). 줄마다 기록의 열쇠가 따로라 병렬로 차례가 된 줄을 각각 알린다.
+//   - 앞 PR 이 모두 머지된 미머지 줄: 줄이 생긴 직후와 앞 줄이 머지된 뒤에 같은 판정으로 걸린다. worker 는 코디네이터가 띄운다
+//   - 표에서 빠졌지만 끝나지 않은 PR 이 걸려 남긴 줄: 그 PR 을 닫을지는 사람이 정한다
+//   - 배정된 줄이 표에서 없어진 worker: 이후 PR 을 다른 줄에 추측해 붙이지 않으므로 다시 배정해야 한다
+function rowNotices(item: BoardItem): ReadyStep[] {
+  const rows = prRowsOf(item)
+  if (rows.length === 0 || item.status === 'done') return []
+  const active = ['doing', 'wait'].includes(String(item.status))
+  const base = { id: item.id, active, done: false, mark: 'ask' as const, busy: null, launched: false }
+  const prs = (numbers: { number: number }[]) => numbers.map((pr) => `#${pr.number}`).join(', ')
+  return [
+    ...rows.filter((row) => row.number !== null && rowReady(rows, row)).map((row) => ({ ...base, key: `${item.id}#${row.id}`, step: `PR${row.number} ${row.name}` })),
+    ...rows.filter((row) => row.number === null && !rowMerged(row)).map((row) => ({ ...base, key: `${item.id}#${row.id}#kept`, kind: 'BOARD-PR-ROW-KEPT',
+      step: `${row.name} ${prs(row.prs)}: 새 PR 나눔 표에 없는 줄이다. 열린 PR 을 닫을지 정한다` })),
+    ...boardWorkerRows(item).filter((worker) => worker['pr-row-lost'] && worker.status === 'working').map((worker) => ({ ...base, key: `${item.id}@${worker.worktree}#lost`, kind: 'BOARD-PR-ROW-UNASSIGNED',
+      step: `${worker.worktree}: 배정된 PR 줄이 표에서 빠졌다. orch board pr-row ${item.id} <번호> --assign ${worker.worktree} 로 다시 배정한다` })),
+  ]
 }
 
 const legacyFile = (repo: string) => join(pathOf('state', repo), 'step-ready.json')

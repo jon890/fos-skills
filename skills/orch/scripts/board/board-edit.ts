@@ -15,6 +15,8 @@
 // worker-dismiss 는 코디네이터가 다시 띄울 일이 없다고 확인한 끊김(lost) 줄 하나를 끝남(done)으로 접고 BOARD-DISMISS <항목> <워크트리> <dispatch> 를 낸다.
 //   줄은 워크트리 이름이나 dispatch 로 고른다. 없는 항목이나 줄, 끊김이 아닌 줄, dispatch 가 없는 줄, 접으면 보고로 세어지는 줄(보고 받기 단계, 기능 단계 보고, 리뷰나 검증 줄)은 BOARD-DISMISS-REFUSED <항목>: <이유> 와 종료 코드 1 이다.
 //   루프의 끊김 줄 정리(board-sync.ts)가 접지 못한 줄(워크트리가 남았거나 열린 PR 이 있는 줄)을 사람이 확인한 뒤 접는 데 쓴다.
+// pr-row 는 기능 항목의 PR 줄(board.ts 의 「PR 줄」) 하나의 진행 문구와 기다림을 따로 고치고 worker 줄을 그 줄에 배정한다. BOARD-PR-ROW <항목> <줄 글> 을 낸다.
+//   빈 글(--progress '')은 그 덮어쓰기를 지운다. 표에서 빠져 번호가 없는 줄은 show --json 의 줄 id 를 --row-id 로 준다. 자동 상태는 루프가 쓴다
 // ignore 는 다른 세션 PR 연결 기록(lib/board-follow-state.ts)에서 그 PR 을 ignored 로 두고 BOARD-IGNORE <항목> PR #<N> 을 낸다. 보드는 쓰지 않는다.
 // 진입점의 --full 은 모든 줄도 낸다. 종료 코드: 0 성공, 1 거절, 2 사용법·설정 오류.
 import { realpathSync, statSync } from 'node:fs'
@@ -29,6 +31,7 @@ import { expandArgs } from '../lib/args.ts'
 import { BOARD_BIN, GET_FIELDS, itemTitle, readBoard } from '../lib/board.ts'
 import { featureRepoOf, noteDeleting } from '../lib/issues.ts'
 import { boardPath } from '../lib/board-file.ts'
+import { mainCheckout } from '../lib/git.ts'
 import { fullAsked } from '../lib/output.ts'
 import { NO_LIMIT_MS, run, scriptCommand } from '../lib/proc.ts'
 import { readApprovals } from '../lib/approvals.ts'
@@ -57,6 +60,8 @@ const USAGE = `사용법:
   orch board clear-done --all
   orch board undo <항목> (루프가 마지막으로 자동 반영한 것을 되돌린다. 반영 뒤 그 줄이나 칸이 바뀌었으면 거절한다)
   orch board worker-dismiss <항목> <워크트리 또는 dispatch> (다시 띄울 일이 없는 끊김 worker 줄을 끝남으로 접는다. 끊김이 아닌 줄은 거절한다)
+  orch board pr-row <항목> <번호> [--progress "<문구>"] [--wait "<문구>"] [--assign <워크트리>] (PR 줄의 진행 문구와 기다림을 고치고 worker 를 그 줄에 배정한다. 빈 글은 지운다)
+  orch board pr-row <항목> --row-id <줄 id> … (표에서 빠져 번호가 없는 줄)
   orch board ignore <항목> <PR> (다른 세션 PR 연결이 그 PR 을 그 항목에 붙이지 않고 알림과 사건 목록에서도 뺀다)
   orch board check <항목> <번호> --command "<명령>" --expect "<기대 출력>" --pr <N> (루프가 PR 배포 뒤 명령을 돌려 통과하면 단계를 끝낸다)
   orch board check <항목> <번호> --clear (붙인 확인을 뗀다)
@@ -66,6 +71,7 @@ const OPTIONS = { ...MAIN_GUARD_OPTIONS,
   task: { type: 'string' }, 'task-ref': { type: 'string' }, priority: { type: 'string' }, title: { type: 'string' }, feature: { type: 'string' },
   repo: { type: 'string' }, board: { type: 'string' }, on: { type: 'string' },
   command: { type: 'string' }, expect: { type: 'string' }, pr: { type: 'string' }, clear: { type: 'boolean' },
+  progress: { type: 'string' }, wait: { type: 'string' }, assign: { type: 'string' }, 'row-id': { type: 'string' },
   json: { type: 'boolean' }, status: { type: 'string' }, done: { type: 'boolean' }, force: { type: 'boolean' }, all: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 } as const
@@ -167,6 +173,8 @@ async function main(argv: string[]): Promise<number> {
   if (hasFieldEdit && verb !== 'set') return usage()
   if ([values.command, values.expect, values.pr, values.clear].some((value) => value !== undefined) && verb !== 'check') return usage()
   if ((values.done || values.force) && verb !== 'del') return usage()
+  const rowEdit = [values.progress, values.wait, values.assign]
+  if ([...rowEdit, values['row-id']].some((value) => value !== undefined) && verb !== 'pr-row') return usage()
   if (values.all && verb !== 'clear-done') return usage()
   if (verb === 'clear-done' && (values.json || values.status !== undefined || values.on !== undefined)) return usage()
   if (verb === 'del' && (values.json || values.status !== undefined || values.on !== undefined)) return usage()
@@ -223,6 +231,17 @@ async function main(argv: string[]): Promise<number> {
       if (!verdict.ok) process.stderr.write(`CHECK-WARN ${id} ${third}: ${verdict.reason}. 루프는 이 명령을 돌리지 않고 알린다\n`)
     }
   }
+  else if (verb === 'pr-row' && !values.json && values.status === undefined && values.on === undefined) {
+    // 줄은 번호나 --row-id 가운데 하나로 고른다
+    const byId = values['row-id'] !== undefined
+    if (args.length !== (byId ? 2 : 3) || (!byId && !/^[1-9]\d*$/.test(third)) || rowEdit.every((value) => value === undefined)) return usage()
+    command = ['pr-row', id, ...(byId ? ['--row-id', values['row-id']!] : [third])]
+    // 값이 - 로 시작해도 글로 읽히게 = 로 붙인다
+    if (values.progress !== undefined) command.push(`--progress=${values.progress}`)
+    if (values.wait !== undefined) command.push(`--wait=${values.wait}`)
+    // 배정하는 worker 의 PR 을 줄에 걸 때 저장소 열쇠가 머지 반영과 같아야 한다
+    if (values.assign !== undefined) command.push(`--assign=${values.assign}`, '--repo', mainCheckout(values.repo ?? process.cwd()))
+  }
   else if (verb === 'undo' && args.length === 2 && !values.json && values.status === undefined && values.on === undefined) command = ['undo', id]
   else if (verb === 'step' && /^\d+$/.test(third ?? '')) {
     if (action === 'text' && args.length === 5) command = ['step-edit', id, third, text]
@@ -274,6 +293,13 @@ async function main(argv: string[]): Promise<number> {
     if (result.code !== 0) return result.code
     const { check } = JSON.parse(result.stdout) as { check: { id: string; step: number; pr?: string; cleared?: boolean } }
     console.log(check.cleared ? `BOARD-CHECK-CLEAR ${check.id} ${check.step}` : `BOARD-CHECK ${check.id} ${check.step} PR #${check.pr}`)
+    return 0
+  }
+  if (verb === 'pr-row') {
+    process.stderr.write(result.stderr)
+    if (result.code !== 0) return result.code
+    const row = (JSON.parse(result.stdout) as { 'pr-row': { text: string } })['pr-row']
+    console.log(`BOARD-PR-ROW ${id} ${row.text}`)
     return 0
   }
   if (verb === 'undo') {
