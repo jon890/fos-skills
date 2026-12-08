@@ -7,7 +7,7 @@
 //   after     앞 줄의 id 목록
 //   status    자동 상태 글. wait 는 자동으로 정한 기본 기다림이다
 //   progress  코디네이터가 적은 진행 문구와 적을 때의 자동 상태. wait-note 는 코디네이터가 적은 기다림이다
-//   open      마지막으로 성공한 조회에서 읽은 열린 PR 의 상태와 기다림. decision 은 담당 워커의 결정 질문이 열려 있는지다
+//   open      마지막으로 성공한 조회에서 읽은 열린 PR 의 상태와 기다림. 머지 없이 닫힌 PR 만 남았으면 상태는 빈 글이다. decision 은 담당 워커의 결정 질문이 열려 있는지다
 //   prs       실제 PR 목록. 키는 저장소(주 checkout 경로, 모르면 빈 글)와 번호이고 머지를 확인하면 merged 를 둔다
 
 export type RowPr = { repo: string; number: number; merged?: boolean }
@@ -127,7 +127,8 @@ export function settleRows(item: Item): void {
       row.status = ROW_STATUS.decision
       row.wait = '사용자 결정'
     } else if (row.open) {
-      row.status = row.open.status
+      // 상태가 빈 글이면 열린 PR 은 없고 해결할 이유만 있다(머지 없이 닫힌 PR). 상태는 워커 유무로 정한다
+      row.status = row.open.status || (working ? ROW_STATUS.working : ROW_STATUS.plan)
       if (row.open.wait) row.wait = row.open.wait
       else delete row.wait
     } else {
@@ -182,6 +183,8 @@ export function applyTable(item: Item, table: TableRow[], commit: string): { cre
   for (const worker of workerRows(item)) {
     if (typeof worker['pr-row'] !== 'string' || !gone.has(worker['pr-row'])) continue
     delete worker['pr-row']
+    // 배정이 풀린 워커는 표시를 남긴다. 그 워커의 이후 PR 을 다른 줄에 추측해 붙이지 않고, 다시 배정하라는 알림의 근거로 쓴다
+    worker['pr-row-lost'] = true
     unassigned.push(String(worker.worktree ?? ''))
   }
   settleRows(item)

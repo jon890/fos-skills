@@ -104,12 +104,14 @@
 //   pr-rows-apply <id> --pr-rows <JSON> --design <커밋> [--if-design <앞 커밋>] [--pr N] 은 단계 줄을 두고 표만 다시 맞춘다. 같은 커밋이면 쓰지 않는다.
 //     옛 줄과 새 줄은 이름으로 맞춘다. 표에서 빠진 줄 가운데 머지된 줄과 끝나지 않은 PR 이 걸린 줄은 남기고, PR 없는 미머지 줄은 지우며 그 줄의 워커 배정도 푼다.
 //     결과 JSON: {"pr-rows": {"created", "kept", "removed", "unassigned"}}. kept 는 열린 PR 이 걸려 표 뒤에 남긴 줄이다.
+//     배정이 풀린 워커 줄에는 pr-row-lost 를 남기고 다시 배정하면 지운다. orch 가 이 표시와 표에서 빠진 미머지 줄을 코디네이터에게 알린다.
 //   worker-add --pr-row <번호> 는 그 줄에, 주지 않으면 가장 앞 미머지 줄에 워커 줄을 배정한다(구현 이후 단계만 가진 --feature-stage 일 때. 단계 줄을 만들지 않는다).
 //     --row-pr <PR> 이나 --pr 의 PR 이 한 줄에 걸려 있으면 그 줄에 붙인다. 번호와 PR 이 가리키는 줄이 다르면 거절한다. 결과 JSON: {"pr-row": {"id", "number", "name"}}.
 //   worker-link --repo <주 checkout 경로> 는 배정된 줄의 prs 에 그 PR 을 더한다.
 //   pr-row-merge <id> --pr N [--repo R] [--if-pr-rev 지문] 은 그 PR 을 머지로 적는다. 줄의 PR 이 모두 머지되면 머지됨으로 바꾸고 덮어쓰기를 지운다.
 //     줄이 모두 머지됐고 다른 미완료 단계가 없으면 항목을 done 으로 바꾼다. 이미 반영했거나 되돌린 PR 은 쓰지 않는다.
 //   pr-row-sync <id> --facts <JSON> 은 줄 id 마다 { open: { status, wait } | null, decision } 을 받아 자동 상태를 갱신한다. 없는 열쇠는 그대로 둔다.
+//     open.status 가 빈 글이면 열린 PR 없이 기다림(wait)만 보인다. 머지 없이 닫힌 PR 이 남은 줄이다.
 //   pr-row 는 코디네이터가 진행 문구(--progress)와 기다림(--wait)을 적는다. 빈 값은 지운다. 표에서 빠진 줄은 --row-id 로 고른다.
 //     --assign <워크트리> 는 그 워커 줄을 이 줄에 배정하고 워커 줄의 PR 을 줄에 더한다.
 //   일반 줄을 쓰는 명령은 PR 줄의 PRn, 이름, 걸린 #번호 를 진행 낱말과 함께 쓴 글이면 stderr 로 pr-row 예시를 알리고 그대로 저장한다.
@@ -963,7 +965,7 @@ function restoreAuto(item: Item, before: Snap): void {
     } else if (key.startsWith('pr-row@')) {
       const row = workerRowsOf(item).find((one) => one.worktree === key.slice('pr-row@'.length))
       if (row && value === null) delete row['pr-row']
-      else if (row) row['pr-row'] = value
+      else if (row) { row['pr-row'] = value; delete row['pr-row-lost'] }
     }
   }
   restoreRows(item, before)
@@ -1225,8 +1227,10 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
       const { open, decision } = fact as { open?: { status?: unknown; wait?: unknown } | null; decision?: unknown }
       if (open === null) delete row.open
       else if (open !== undefined) {
-        if (!OPEN_ORDER.includes(String(open.status))) throw new Refused(`--facts 의 open.status 는 ${OPEN_ORDER.join(', ')} 중 하나다: ${String(open.status)}`)
-        row.open = { status: String(open.status), ...(typeof open.wait === 'string' && open.wait.trim() ? { wait: open.wait.trim() } : {}) }
+        const wait = typeof open.wait === 'string' ? open.wait.trim() : ''
+        // 빈 상태는 열린 PR 없이 해결할 이유만 있을 때다(머지 없이 닫힌 PR)
+        if (!OPEN_ORDER.includes(String(open.status)) && !(open.status === '' && wait)) throw new Refused(`--facts 의 open.status 는 ${OPEN_ORDER.join(', ')} 중 하나다: ${String(open.status)}`)
+        row.open = { status: String(open.status), ...(wait ? { wait } : {}) }
       }
       if (decision === true) row.decision = true
       else if (decision === false) delete row.decision
@@ -1261,6 +1265,7 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
       const worker = workerRowsOf(item).find((one) => one.worktree === a.assign)
       if (!worker) throw new Refused(`worker 줄이 없다: ${id} ${a.assign}`)
       worker['pr-row'] = row.id
+      delete worker['pr-row-lost']
       delete worker['feature-steps']
       const linked = Number(String(worker.pr ?? '').replace(/\D/g, ''))
       if (Number.isInteger(linked) && linked > 0) addRowPr(row, a.repo ?? '', linked)
@@ -1306,7 +1311,7 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
     }
     if (!item) throw new Refused(`항목이 없다: ${id}`)
     const stamp = localIso(new Date())
-    type Worker = { role: string; dispatch: string | null; worktree: string; branch: string | null; pr: unknown; stages?: string; 'pr-row'?: string; 'feature-steps'?: string; 'todo-steps'?: string; 'feature-report'?: 'pending' | 'done'; status: string; at: string; endedAt: string | null }
+    type Worker = { role: string; dispatch: string | null; worktree: string; branch: string | null; pr: unknown; stages?: string; 'pr-row'?: string; 'pr-row-lost'?: boolean; 'feature-steps'?: string; 'todo-steps'?: string; 'feature-report'?: 'pending' | 'done'; status: string; at: string; endedAt: string | null }
     const rows = (Array.isArray(item.workers) ? item.workers : []) as Worker[]
     const work = (row: Worker) => ['impl', 'follow'].includes(row.role)
     let assigned: PrRow | undefined
@@ -1346,6 +1351,7 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
           if (rowMerged(picked)) throw new Refused(`PR 줄 ${rowLabel(picked) || picked.name} 은 이미 머지됐다: ${id}`)
           if (row['pr-row'] !== picked.id || changedBranch) row.pr = null
           row['pr-row'] = picked.id
+          delete row['pr-row-lost']
           delete row['feature-steps']
           delete row['feature-report']
           assigned = picked
@@ -1411,6 +1417,7 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
           const picked = pickRow(item, { number: a.prRow === undefined ? undefined : Number(a.prRow), pr: target === undefined ? undefined : Number(target), repo: a.repo })
           if (typeof picked === 'string') throw new Refused(`${picked}: ${id}`)
           row['pr-row'] = picked.id
+          delete row['pr-row-lost']
           assigned = picked
         }
       }
