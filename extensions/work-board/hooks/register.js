@@ -155,6 +155,9 @@ async function loadTaskTool($, force = false) {
 }
 const FILE_MS = 5000
 const LIVE_MS = 45000
+const WORKING_FRAME_MS = 120
+const WORKING_FRAMES = ['·', '✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳', '✢']
+const INTERACTIVE_PANE_SURFACES = ['terminal', 'desktop', 'vscode']
 const COMMAND_TIMEOUT_MS = 20000
 // orch 의 저장소 잠금 대기(최대 65초) 뒤 gh 가 끝날 시간도 확보한다.
 const GITHUB_TIMEOUT_MS = 90000
@@ -197,9 +200,8 @@ let authorFilter = '' // a: 열린 PR 을 이 작성자의 것만 보인다. 빈
 let live = { at: 0, runId: '', workers: null, questions: null, prs: null, marks: null, movement: null, queue: null, alertNotes: [], errors: {} }
 let liveBusy = false
 let motionEnabled = false
-let motionScheduled = false
-let motionFrame = false
-let interactiveBoard = false
+let motionTimer
+let motionFrame = 0
 const networkPoll = createNetworkPoll()
 let networkPaused = true
 let prsReadAt = ''
@@ -1812,7 +1814,6 @@ function onPaneFocus($, e, next) {
 
 export function register(on) {
   on('session.start', async ($, e, next) => {
-    interactiveBoard = e.isInteractive === true && e.surface === 'terminal'
     try { schedules = (await $.state.get(SCHEDULES_REF)).value || [] } catch { schedules = [] }
     await loadApprovalSelf($, false)
     await loadFile($)
@@ -1837,11 +1838,9 @@ export function register(on) {
   on('command.run', { command: 'board' }, async ($) => {
     folded.clear()
     motionEnabled = false
-    if (interactiveBoard) {
-      try {
-        motionEnabled = (await run($, ['node', '-p', "process.env.ORCH_BOARD_REDUCED_MOTION === '1' ? 'static' : 'motion'"])).trim() === 'motion'
-      } catch { /* 설정을 읽지 못한 화면에는 고정 장식을 쓴다 */ }
-    }
+    try {
+      motionEnabled = await $.env.get('ORCH_BOARD_REDUCED_MOTION') !== '1'
+    } catch { /* 설정을 읽지 못한 화면에는 고정 장식을 쓴다 */ }
     await loadFile($)
     await loadApprovals($, true)
     networkPoll.input(await $.clock.now())
@@ -1849,6 +1848,14 @@ export function register(on) {
     void pollNetwork($, true)
     await $.ui.open({ id: PANE, title: '작업 현황', closeOnEscape: true })
     return {}
+  })
+
+  on('ui.close', { id: PANE }, async ($, e, next) => {
+    await next(e)
+    motionEnabled = false
+    motionTimer?.cancel()
+    motionTimer = undefined
+    motionFrame = 0
   })
 
   // plugin 의 prompt.fill 과 정기 render 는 무조작 기한을 늘리지 않는다.
@@ -1865,6 +1872,8 @@ export function register(on) {
   on('ui.render', { component: 'Pane' }, async ($, e, next) => {
     if (e.requestId !== PANE) return next(e)
     const { Box, Text, Button, Link, Input } = $.ui.resolve(e)
+    // 세션이 시작된 화면 대신 지금 보드를 그리는 화면을 확인한다.
+    const animate = motionEnabled && INTERACTIVE_PANE_SURFACES.includes(e.surface)
     const activityInput = {
       workers: live.workers || [],
       terminals: live.terminals || [],
@@ -1874,16 +1883,15 @@ export function register(on) {
       now,
     }
     const workingBadge = () => {
-      // 창이 실제로 그려질 때만 다음 프레임을 예약한다. 닫힌 뒤에는 추가 프레임이 생기지 않는다.
-      if (motionEnabled && !motionScheduled) {
-        motionScheduled = true
-        $.clock.after(700, () => {
-          motionScheduled = false
-          motionFrame = !motionFrame
+      // 여러 줄이 작업 중이어도 화면 전체가 다음 프레임 한 번을 공유한다.
+      if (animate && !motionTimer) {
+        motionTimer = $.clock.after(WORKING_FRAME_MS, () => {
+          motionTimer = undefined
+          motionFrame = (motionFrame + 1) % WORKING_FRAMES.length
           $.ui.invalidate('ui.render')
         })
       }
-      return Text({ key: 'working', color: 'cyan', children: [(motionEnabled && motionFrame ? '◦' : '●') + ' 작업 중'] })
+      return Text({ key: 'working', color: 'cyan', children: [(animate ? WORKING_FRAMES[motionFrame] : '●') + ' 작업 중'] })
     }
     const terminalButton = (key, terminal) => Button({
       key: 'terminal-open-' + key, label: '터미널 이동', plain: true, onPress: () => openWorkerTerminal($, terminal),

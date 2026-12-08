@@ -23,25 +23,24 @@ const ok = (value: unknown) => ({ value: { exitCode: 0, stderr: '', stdout: JSON
 const text = (value: string) => ({ value: { exitCode: 0, stderr: '', stdout: value } })
 const failure = { value: { exitCode: 1, stderr: '터미널이 닫혔어요', stdout: '' } }
 
-async function start($, on, motion = false, board = BOARD) {
+async function start($, on, motion = false, board = BOARD, startSession = true) {
   const state = { question: true, answered: true, approved: false, done: false, broken: false, closed: false,
     queue: 'direct' as 'direct' | 'inferred' | 'failed' }
   const toasts: string[] = []
   const switches: string[][] = []
   const calls: string[][] = []
-  let rendersScheduled = 0
+  const frames: (() => void)[] = []
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.close', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: '/repo' }))
+  on('env.get', (_, e) => ({ value: e.name === 'ORCH_BOARD_REDUCED_MOTION' && !motion ? '1' : undefined }))
   on('clock.now', () => ({ value: NOW }))
   // 주기 타이머를 즉시 반환하면 모의 시계에서 45초 조회가 계속 실행된다.
   on('clock.every', () => new Promise(() => {}))
   on('clock.after', async (_, e) => {
-    if (Object.values(e).includes(700)) {
-      rendersScheduled++
-      await new Promise((resolve) => setTimeout(resolve, 700))
-    }
+    if (e.ms === 120) await new Promise<void>((resolve) => frames.push(resolve))
     return { value: undefined }
   })
   on('ui.status', () => ({ value: undefined }))
@@ -54,7 +53,6 @@ async function start($, on, motion = false, board = BOARD) {
     const argv = e.argv
     calls.push(argv)
     if (argv[0] === 'git') return text('/repo/.git')
-    if (argv[1] === '-p') return text(motion ? 'motion' : 'static')
     if (argv[2]?.endsWith('/board-queries/board-approvals.ts')) return text(APPROVALS)
     if (argv[2]?.endsWith('/bin/approvals.ts')) return ok({ worker: false })
     if (argv[2]?.endsWith('/bin/gate-activity.ts')) return ok([])
@@ -82,9 +80,9 @@ async function start($, on, motion = false, board = BOARD) {
     }
     return failure
   })
-  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  if (startSession) await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
   await $.command.run({ command: 'board' })
-  return { state, toasts, switches, calls, scheduled: () => rendersScheduled }
+  return { state, toasts, switches, calls, frames, scheduled: () => frames.length }
 }
 
 async function waitFor<T>(read: () => Promise<T>, ready: (value: T) => boolean) {
@@ -127,17 +125,63 @@ test('접힌 좁은 보드에서 실제 활동과 답변 대기를 구분하고 
   await ui.unmount()
 })
 
-test('움직임을 켜면 작업 중인 보드에서만 다음 화면 그리기를 예약한다', async ($, on) => {
-  const { scheduled, calls } = await start($, on, true)
-  expect(scheduled()).toBe(0)
-  const ui = await $.ui.mount(PANE)
-  await waitFor(() => ui.find({ type: 'Text', text: /작업 중/ }), Boolean)
-  expect(scheduled()).toBe(1)
-  const terminalReads = () => calls.filter((args) => args[1] === 'terminal' && args[2] === 'list').length
-  const reads = terminalReads()
-  expect(await waitFor(() => ui.find({ type: 'Text', text: '◦ 작업 중' }), Boolean)).toBeTruthy()
-  expect(terminalReads()).toBe(reads)
+test('세션 시작 훅 없이 연 대화형 보드에서 작업 중 표시가 순서대로 움직인다', async ($, on) => {
+  const { frames, calls } = await start($, on, true, BOARD, false)
+  expect(frames).toHaveLength(0)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const badge = (mark: string) => ui.find({ type: 'Text', text: mark + ' 작업 중' })
+  expect(await waitFor(() => badge('·'), Boolean)).toBeTruthy()
+  expect(frames).toHaveLength(1)
+  const callsBefore = calls.length
+  const marks = ['✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳', '✢', '·']
+  for (const [i, mark] of marks.entries()) {
+    frames[i]()
+    expect(await waitFor(() => badge(mark), Boolean)).toBeTruthy()
+    expect(frames).toHaveLength(i + 2)
+    expect(visibleText(await ui.find({ type: 'Box', key: 'a-activity-2' }))).toBe(' 3. 개발답 기다림')
+  }
+  expect(calls).toHaveLength(callsBefore)
   await ui.unmount()
+})
+
+test('움직임을 줄이는 설정에서는 작업 중 표시를 고정하고 프레임을 예약하지 않는다', async ($, on) => {
+  const { frames } = await start($, on)
+  const ui = await $.ui.mount(PANE)
+  expect(await waitFor(() => ui.find({ type: 'Text', text: '● 작업 중' }), Boolean)).toBeTruthy()
+  expect(frames).toHaveLength(0)
+  await ui.unmount()
+})
+
+test('보드를 닫으면 예약한 프레임을 취소하고 다시 열면 첫 모양부터 그린다', {
+  plugins: [{
+    name: 'close-board-test',
+    register(on) {
+      on('command.run', { command: 'close-board-test' }, async ($) => {
+        await $.ui.close({ id: 'work-board' })
+        return {}
+      })
+    },
+  }],
+}, async ($, on) => {
+  const { frames } = await start($, on, true)
+  const ui = await $.ui.mount(PANE)
+  const badge = (mark: string) => ui.find({ type: 'Text', text: mark + ' 작업 중' })
+  expect(await waitFor(() => badge('·'), Boolean)).toBeTruthy()
+  frames[0]()
+  expect(await waitFor(() => badge('✢'), Boolean)).toBeTruthy()
+  expect(frames).toHaveLength(2)
+  await $.command.run({ command: 'close-board-test' })
+  frames[1]()
+  // 테스트 화면은 계속 마운트해 둬서 취소하지 않은 콜백의 화면 갱신도 잡는다.
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  expect(await badge('✢')).toBeTruthy()
+  expect(frames).toHaveLength(2)
+  await ui.unmount()
+  await $.command.run({ command: 'board' })
+  const reopened = await $.ui.mount(PANE)
+  expect(await reopened.find({ type: 'Text', text: '· 작업 중' })).toBeTruthy()
+  expect(frames).toHaveLength(3)
+  await reopened.unmount()
 })
 
 test('사용자가 답하면 두 단계가 함께 일하고 워커 조회가 끊기면 이전 표시가 사라진다', async ($, on) => {
