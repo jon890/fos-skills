@@ -1671,7 +1671,7 @@ async function openWorkerTerminal($, terminal) {
       throw new Error(typeof reason === 'string' && reason ? reason : 'Orca가 터미널 전환을 확인하지 못했어요')
     }
   } catch (failure) {
-    $.ui.toast('터미널을 열지 못했어요 · ' + String(failure.message || failure))
+    $.ui.toast('터미널로 이동하지 못했어요 · ' + String(failure.message || failure))
     void loadLive($)
   }
 }
@@ -1886,7 +1886,7 @@ export function register(on) {
       return Text({ key: 'working', color: 'cyan', children: [(motionEnabled && motionFrame ? '◦' : '●') + ' 작업 중'] })
     }
     const terminalButton = (key, terminal) => Button({
-      key: 'terminal-open-' + key, label: '터미널 열기', plain: true, onPress: () => openWorkerTerminal($, terminal),
+      key: 'terminal-open-' + key, label: '터미널 이동', plain: true, onPress: () => openWorkerTerminal($, terminal),
     })
     const activityParts = (key, activity, showWorking = true) => activity ? [
       ...(showWorking && activity.working ? [workingBadge()] : []),
