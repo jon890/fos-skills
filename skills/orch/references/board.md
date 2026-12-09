@@ -213,7 +213,7 @@ orch board clear-done --all
 마지막 PR 이 그 사건 단계에 닿으면 그 번호까지의 남은 단계를 끝내고 done 으로 바꾼다. 항목에 그 사건 단계가 없으면 항목에 있는 가장 늦은 사건 단계에서 바꾼다.
 그 뒤 번호에 끝나지 않은 수동 단계(꼬리표 없는 줄, 다음 PR 같은 것)가 남았으면 done 으로 바꾸지 않고 사건 단계만 끝낸다. 그 뒤에 남아도 되는 것은 나중 사건이 끝낼 사건 단계뿐이다.
 
-**worker 보고로 단계 끝내기.** 성공한 `worker_done` 의 제목이나 본문에 `steps=2,3` 이 있으면 루프가 지시서 「할 일」 2, 3 번으로 만든 단계를 끝낸다. 짝은 PR 없는 지시서로 단계를 만들 때 worker 줄의 `todo-steps` 에 남긴다. PR 있는 일은 할 일과 보드 단계가 다른 일이라 `steps=` 로 끝내지 않는다. 보고는 그 항목을 지금 맡은 worker 의 것만 받는다. 사건 단계(`stages` 와 줄 `stages` 의 번호)는 사건이 끝내므로 건드리지 않는다. 번호 없는 `worker_done` 은 PR 없는 일의 남은 단계를 모두 끝내고, PR 없는 일의 단계가 모두 끝나면 항목을 done 으로 바꾼다. 리뷰·검증 항목과 기능 항목은 대상이 아니다. 규칙은 `board-sync.ts` 머리 주석의 `--worker-steps` 가 소유한다.
+**worker 보고로 단계 끝내기.** 성공한 `worker_done` 의 제목이나 본문에 `steps=2,3` 이 있으면 루프가 지시서 「할 일」 2, 3 번으로 만든 단계를 끝낸다. 짝은 PR 없는 지시서로 단계를 만들 때 worker 줄의 `todo-steps` 에 남긴다. PR 있는 일은 할 일과 보드 단계가 다른 일이라 `steps=` 로 끝내지 않는다. 보고는 그 항목을 지금 맡은 worker 의 것만 받는다. 사건 단계(`stages` 와 줄 `stages` 의 번호, 줄 앞 사건 표시, 줄 끝 사건 꼬리표)는 사건이 끝내므로 건드리지 않는다. 번호 없는 `worker_done` 은 그 worker 줄의 `todo-steps` 가 가리키는 단계만 끝낸다. 짝이 없으면 일반 단계를 끝내지 않고, `보고 받기(worker_done)` 한 줄만 담당 worker 의 완료로 끝낸다. 남은 단계가 있으면 항목은 doing 으로 둔다. 열린 단계가 없을 때만 done 으로 바꾼다. 리뷰·검증 항목과 기능 항목은 대상이 아니다. 규칙은 `board-sync.ts` 머리 주석의 `--worker-steps` 가 소유한다.
 
 **`board-release.ts` 를 언제 부를지는 저장소가 정한다.** 릴리스 PR 을 머지한 뒤 오버레이의 절차나 `after-deploy` 같은 이벤트 핸들러에서 부른다.
 `--release <PR>` 은 그 PR 의 머지 커밋이 품은 PR 을 `pr` 필드에 둔 항목을, `--pr <N>` 은 그 번호가 `pr` 이나 `merged-pr` 필드에 든 항목을 끝낸다. `--dry-run` 은 보드를 고치지 않는다.
@@ -295,7 +295,7 @@ orch board check <항목> <번호> --clear
 | 시점 | 담당 | 갱신하는 것 |
 | --- | --- | --- |
 | worker 를 띄운 뒤 | `launch-worker.ts` | 지시서의 보드 항목 id 로 항목을 찾거나 만들어 doing 으로 두고 위 「마일스톤 단계」 로 `stages` 필드를 둔다. 항목 찾기 순서(`core/board-find.ts`), 제목 정하기, 같은 업무의 다음 PR 을 이어 쓰는 규칙, `중간 과정: PR #N` 줄, done 항목 다시 열기는 `launch-worker.ts` 와 `scripts/lib/board.ts` 의 `registerBoard`·`specTitle` 주석이 소유한다. 항목이 이미 있으면 제목과 단계는 사용자가 정한 마일스톤이라 그대로 둔다. 업무 연결 줄의 꼴은 `board.task_line` 이 정한다. 번호는 `task-ref`, 같은 줄의 어댑터 호스트 주소는 `task` 에 빈 칸일 때만 넣는다. 새 제목에는 번호를 붙이지 않고 같은 업무는 번호 칸으로 먼저 찾는다 |
-| 성공한 `worker_done` | `orch-loop.ts`, `board-sync.ts` | 위 「worker 보고로 단계 끝내기」 대로 `steps=` 의 단계나 PR 없는 일의 남은 단계를 끝낸다 |
+| 성공한 `worker_done` | `orch-loop.ts`, `board-sync.ts` | 위 「worker 보고로 단계 끝내기」 대로 `steps=` 의 단계나, 번호 없는 보고이면 그 worker 가 맡은 단계를 끝낸다 |
 | 준비됨 `worker_done` | `orch-loop.ts` | 그 PR 의 브랜치로 `pr` 필드가 빈 항목을 찾아 `pr` 필드를 채우고 PR 제목의 번호(`finish.task_pattern`)를 업무 칸(`task`, `task-ref`)이 둘 다 빌 때만 넣는다 |
 | 틱마다 | `orch-loop.ts` → `lib/task-links.ts` | 번호만 있는 열린 항목의 업무 주소를 어댑터로 만들어 채운다. 실패는 항목·번호마다 한 번 `TASK-LINK-FAIL` 로 남기고 30분마다 다시 해 본다 |
 | 틱마다 | `orch-loop.ts` → `board-sync.ts` | 항목의 `pr` 필드를 연결할 때 PR 제목의 번호(`finish.task_pattern`)를 업무 칸(`task`, `task-ref`)이 둘 다 빌 때만 넣고, 마일스톤 항목의 PR 이 열려 있으면 `[pr]` 단계를 끝내고, 없어진 워크트리 이름을 비우고, 결정 항목이 바뀌면 REMINDER 를 한 번 기록한다. 판정은 `board-sync.ts` 머리 주석이 소유한다 |

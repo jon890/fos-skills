@@ -11,6 +11,7 @@
     "state/movement.json": "{\"screens\":{},\"workers\":{},\"stages\":{}}\n",
     "state/notify-conflicts.json": "{\n  \"1@abc#e38585a8d54a\": \"orphan\"\n}\n",
     "state/questions-seen.json": "{\"r\": {}}\n",
-    "state/unanswered/r.json": "{\"hash\":\"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945\",\"ids\":[]}"
+    "state/unanswered/r.json": "{\"hash\":\"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945\",\"ids\":[]}",
+    "state/wait-important-lost.json": "{\n \"r\": {}\n}\n"
   }
 }

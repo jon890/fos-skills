@@ -16,7 +16,8 @@
     "state/notice-digest/r2.json": "{\"sent_at\":\"2026-11-10T00:00:00.000Z\",\"items\":[],\"streaks\":{}}",
     "state/questions-seen.json": "{\"r1\": {}, \"r2\": {}}\n",
     "state/unanswered/r1.json": "{\"hash\":\"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945\",\"ids\":[]}",
-    "state/unanswered/r2.json": "{\"hash\":\"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945\",\"ids\":[]}"
+    "state/unanswered/r2.json": "{\"hash\":\"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945\",\"ids\":[]}",
+    "state/wait-important-lost.json": "{\n \"r1\": {},\n \"r2\": {}\n}\n"
   },
   "calls": {
     "orca": [

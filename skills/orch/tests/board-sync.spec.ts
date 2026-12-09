@@ -140,7 +140,7 @@ test('PR 없는 보고 단계는 담당 worker 의 완료를 받으면 끝난다
   assert.equal(completed.board.measure.status, 'done')
 })
 
-test('worker_done 의 steps= 는 그 dispatch 의 항목 단계를 끝내고 PR 없는 일의 번호 없는 보고는 남은 단계를 모두 끝낸다', () => {
+test('worker_done 의 steps= 는 그 dispatch 의 항목 단계를 끝내고, 번호 없는 보고는 todo-steps 가 가리키는 남은 단계만 끝낸다', () => {
   const todo = { id: 'survey', status: 'doing', details: [step('1. 회차를 돌린다', false), step('2. 결과를 비교한다', false), step('3. 보고한다', false)],
     workers: [worker('impl', 'survey', 'd1', { 'todo-steps': '1=1,2=2,3=3' }), worker('review', 'review', 'd2')] }
   // 다른 dispatch 의 보고와 리뷰 줄의 보고는 단계를 끝내지 않는다
@@ -156,7 +156,7 @@ test('worker_done 의 steps= 는 그 dispatch 의 항목 단계를 끝내고 PR 
   assert.equal(all.code, 0, all.result.stderr)
   assert.deepEqual((all.board.survey.details as Json[]).map((d) => d.done), [true, true, true])
   assert.equal(all.board.survey.status, 'done')
-  // 옛 보고 받기 줄도 번호 없는 보고로 끝난다
+  // 맡은 단계가 보고 받기 한 줄이면 번호 없는 보고로 그 줄을 끝내고 항목을 done 으로 둔다
   const legacy = sync([{ ...todo, details: [step('1. 보고 받기(worker_done)', false)] }], ['--worker-steps', JSON.stringify({ d1: { steps: null, noPr: true } })])
   assert.equal(legacy.code, 0, legacy.result.stderr)
   assert.equal(legacy.board.survey.status, 'done')
@@ -176,14 +176,18 @@ test('PR 이 있는 일의 steps= 는 할 일 번호와 단계의 짝이 없어 
   assert.deepEqual(none.board.feat.details, item.details)
 })
 
-test('worker_done 의 steps= 는 줄 끝 사건 꼬리표와 줄 앞 사건 표시가 있는 단계를 끝내지 않는다', () => {
+test('번호 없는 worker_done 은 사건 단계를 끝내지 않고, 짝이 없으면 일반 단계도 끝내지 않는다', () => {
   states = { '7': 'OPEN' }
   const item = { id: 'tagged', status: 'doing', details: [step('1. PR 기다림 (#7 merge)', false), step('2. [merge] 머지', false), step('3. 조사', false)],
     workers: [worker('impl', 'tagged', 'd1')] }
   const got = sync([item], ['--worker-steps', JSON.stringify({ d1: { steps: null, noPr: true } })])
   assert.equal(got.code, 0, got.result.stderr)
-  assert.deepEqual((got.board.tagged.details as Json[]).map((d) => d.done), [false, false, true])
+  assert.deepEqual((got.board.tagged.details as Json[]).map((d) => d.done), [false, false, false])
   assert.equal(got.board.tagged.status, 'doing')
+  const owned = sync([{ ...item, workers: [worker('impl', 'tagged', 'd1', { 'todo-steps': '1=3' })] }], ['--worker-steps', JSON.stringify({ d1: { steps: null, noPr: true } })])
+  assert.equal(owned.code, 0, owned.result.stderr)
+  assert.deepEqual((owned.board.tagged.details as Json[]).map((d) => d.done), [false, false, true])
+  assert.equal(owned.board.tagged.status, 'doing')
 })
 
 test('다시 연 항목은 담당 줄의 todo-steps 로 할 일 번호를 단계 번호로 옮기고, 같은 보고가 다시 와도 결과가 같다', () => {
@@ -215,7 +219,34 @@ test('다시 연 항목에서 앞 담당자의 옛 보고는 새 담당자의 �
   assert.equal(old.board.reopen.status, 'doing')
   const fresh = sync([item], ['--worker-steps', JSON.stringify({ d0: { steps: null, noPr: true }, d1: { steps: null, noPr: true } })])
   assert.equal(fresh.code, 0, fresh.result.stderr)
-  assert.equal(fresh.board.reopen.status, 'done')
+  assert.deepEqual((fresh.board.reopen.details as Json[]).map((d) => d.done), [true, false])
+  assert.equal(fresh.board.reopen.status, 'doing')
+  const owned = sync([{ ...item, workers: [item.workers[0], worker('follow', 'reopen', 'd1', { at: '2026-01-02', 'todo-steps': '1=2' })] }], ['--worker-steps', JSON.stringify({ d1: { steps: null, noPr: true } })])
+  assert.equal(owned.code, 0, owned.result.stderr)
+  assert.deepEqual((owned.board.reopen.details as Json[]).map((d) => d.done), [true, true])
+  assert.equal(owned.board.reopen.status, 'done')
+})
+
+test('조사만 맡은 worker 의 번호 없는 보고는 그 단계만 끝내고 항목을 doing 으로 둔다', () => {
+  const details = [1, 2, 3, 4, 5, 6, 7].map((number) => step(`${number}. 단계 ${number}`, false))
+  const item = { id: 'invest', status: 'doing', details, workers: [worker('impl', 'invest', 'd1', { 'todo-steps': '2=2' })] }
+  const got = sync([item], ['--worker-steps', JSON.stringify({ d1: { steps: null, noPr: true } })])
+  assert.equal(got.code, 0, got.result.stderr)
+  assert.deepEqual((got.board.invest.details as Json[]).map((d) => d.done), [false, true, false, false, false, false, false])
+  assert.equal(got.board.invest.status, 'doing')
+})
+
+test('짝이 없는 번호 없는 보고는 일반 단계를 끝내지 않고, 담당 worker 완료는 보고 받기 한 줄만 끝낸다', () => {
+  const item = { id: 'plain', status: 'doing', details: [step('1. 조사', false), step('2. 정리', false), step('3. 보고 받기(worker_done)', false)],
+    workers: [worker('impl', 'plain', 'd1')] }
+  const none = sync([item], ['--worker-steps', JSON.stringify({ d1: { steps: null, noPr: true } })])
+  assert.equal(none.code, 0, none.result.stderr)
+  assert.deepEqual((none.board.plain.details as Json[]).map((d) => d.done), [false, false, false])
+  assert.equal(none.board.plain.status, 'doing')
+  const reported = sync([item], ['--worker-ends', '{"d1":"done"}', '--worker-steps', JSON.stringify({ d1: { steps: null, noPr: true } })])
+  assert.equal(reported.code, 0, reported.result.stderr)
+  assert.deepEqual((reported.board.plain.details as Json[]).map((d) => d.done), [false, false, true])
+  assert.equal(reported.board.plain.status, 'doing')
 })
 
 test('잘못된 --worker-steps 는 사용법 오류다', () => {

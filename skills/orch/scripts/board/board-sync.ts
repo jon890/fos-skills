@@ -5,8 +5,9 @@ import { endCountsAsReport, boardWorkerRows, foldLostCommands, hasOpenPr, rowsRe
 // --worker-ends 는 루프 내부용이다. 끝난 worker 의 dispatch 와 done|lost 객체를 받아 작업 중 줄을 끝낸다.
 // --worker-steps 도 루프 내부용이다. 성공한 worker_done 의 dispatch 와 { steps: 끝낸 단계 번호 목록|null, noPr: PR 없는 지시서인지 } 객체를 받는다.
 //     그 dispatch 의 구현·후속 줄이 있는 항목에서 적힌 번호의 단계를 끝낸다. 사건 단계(stages 와 줄 stages 의 번호, 줄 앞 [merge] 표시, 줄 끝 (#N merge) 꼬리표)는 사건이 끝내므로 건드리지 않는다.
-//     번호는 지시서 「할 일」 번호이고, 담당 줄의 todo-steps(띄울 때 남긴 「할 일 번호=단계 번호」 짝)로 단계 번호로 옮긴다. 짝이 없는 줄(PR 있는 일)의 번호는 끝내지 않는다.
-//     PR 없는 일의 번호 없는 보고는 남은 단계를 모두 끝낸다. PR 없는 일의 단계가 이렇게 모두 끝나면 done 으로 바꾼다.
+//     번호는 지시서 「할 일」 번호이고, 담당 줄의 todo-steps(띄울 때 남긴 「할 일 번호=단계 번호」 짝)로 단계 번호로 옮긴다. 짝이 없는 줄의 번호는 끝내지 않는다.
+//     PR 없는 일의 번호 없는 보고는 그 줄의 todo-steps 가 가리키는 단계만 끝낸다. 짝이 없으면 일반 단계를 끝내지 않는다.
+//     보고 받기(worker_done) 한 줄은 담당 worker 가 끝나면 그 줄만 끝낸다. 남은 단계가 있으면 항목은 doing 으로 둔다. 열린 단계가 없을 때만 done 으로 바꾼다.
 //     보고는 그 항목의 가장 최근 구현·후속 줄(지금 담당자)의 것만 받는다. 다시 연 항목에서 앞 담당자의 옛 보고가 새 단계를 끝내지 않게 한다.
 //     리뷰·검증 항목과 기능 항목(기능 단계 줄은 feature-advance 가 맡는다)과 done 항목은 보지 않는다
 // --worker-revivals 도 루프 내부용이다. 끊김으로 적힌 줄의 dispatch 와 working|done 객체를 받아 줄을 되살린다(끊김 표시는 한 번 본 순간 상태로 굳지 않는다).
@@ -635,7 +636,7 @@ export function main(argv: string[]): number {
     const reports = assignee?.dispatch && Object.hasOwn(workerSteps, assignee.dispatch) ? [assignee] : []
     if (!reviewDone && !review && !featureReporter && !feature && !SKIP_STATUS.has(String(item.status)) && reports.length > 0) {
       const given = reports.map((row) => workerSteps[row.dispatch!])
-      const all = given.some((one) => one.noPr && one.steps === null)
+      const numberless = given.some((one) => one.noPr && one.steps === null)
       const noPr = given.some((one) => one.noPr)
       const steps = boardSteps(boardBin, id, board)
       if (steps === null) { err(`board-sync: 단계 목록을 읽지 못했다: ${id}`); return 1 }
@@ -656,7 +657,9 @@ export function main(argv: string[]): number {
         if (target !== undefined && steps.some((step) => step.number === target)) explicit.add(target)
         else unknown.push(number)
       }
-      const closing = steps.filter((step) => !step.done && !eventStep(step) && !scheduled.has(step.number) && (all || explicit.has(step.number)))
+      // 번호 없는 보고는 짝의 단계 번호만 끝낸다. 짝이 없으면 여기서 끝내는 단계가 없다.
+      const owned = numberless ? new Set(pairs.values()) : new Set<number>()
+      const closing = steps.filter((step) => !step.done && !eventStep(step) && !scheduled.has(step.number) && (owned.has(step.number) || explicit.has(step.number)))
       after.push(...closing.map((step) => ['step', id, String(step.number)]))
       if (unknown.length > 0) out(`board-sync: ${id} 에 worker_done 이 적은 할 일 ${unknown.join(',')} 의 단계가 없어 건너뛴다(PR 없는 지시서로 만든 단계만 옮긴다)`)
       if (noPr && !finish && steps.length > 0 && steps.every((step) => step.done || scheduled.has(step.number) || closing.includes(step))) {

@@ -10,6 +10,7 @@
     "state/loop-runs/r.json": "{\"run\":\"r\",\"specs_dir\":null,\"registered_at\":\"2026-01-01T00:00:00Z\"}\n",
     "state/movement.json": "{\"screens\":{\"d\":{\"hash\":\"e3b0c44298fc1c14\",\"changedAt\":1794268800000}},\"workers\":{\"d\":{\"run\":\"r\",\"reason\":\"exited\",\"movedAt\":1794268800000}},\"stages\":{}}\n",
     "state/questions-seen.json": "{\"r\": {\"q\": 1794268800}}\n",
-    "state/unanswered/r.json": "{\"hash\":\"ecdcb213e02a9c3c73f2c376e58590249d30e1db6af461f1f97a9bf0d327e512\",\"ids\":[\"q\"]}"
+    "state/unanswered/r.json": "{\"hash\":\"ecdcb213e02a9c3c73f2c376e58590249d30e1db6af461f1f97a9bf0d327e512\",\"ids\":[\"q\"]}",
+    "state/wait-important-lost.json": "{\n \"r\": {}\n}\n"
   }
 }

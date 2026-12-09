@@ -1,4 +1,5 @@
-// 옛 wait 의 끊김 판정을 루프에서 재사용한다. 일부러 끝낸 작업과 작업 중인 화면은 알리지 않는다.
+// 옛 wait 의 끊김 판정을 루프에서 재사용한다. 일부러 끝낸 작업, 끝난 task, 해제된 dispatch, 작업 중인 화면은 알리지 않는다.
+// 그 Run 의 기록이 없으면 이미 끊긴 dispatch 를 기록만 하고 보내지 않는다. 같은 틱의 새 끊김은 WORKER-LOST 하나로 보낸다.
 
 import { objectOr } from '../core/json.ts'
 import { lostWorkers, retriedLost, deliberateEnd, taskClosed } from '../core/lost-workers.ts'
@@ -11,6 +12,7 @@ import { judge, readScreens, screenHandles } from './worker-state.ts'
 import { makeParent, pathOf } from './paths.ts'
 import { fire } from './events.ts'
 import { notifyRun } from './run-notice.ts'
+import { lostNotice } from './notice-digest.ts'
 import { orphanNote, orphansAt } from './orphans.ts'
 import { RunDeadline } from './proc.ts'
 
@@ -38,8 +40,8 @@ function loadReported(file: string, runId: string): Json {
   return objectOr(loadState(file)[runId])
 }
 
-function saveReported(file: string, runId: string, kinds: Record<string, string>, repo: string): boolean {
-  if (Object.keys(kinds).length === 0) return true
+function saveReported(file: string, runId: string, kinds: Record<string, string>, repo: string, touch = false): boolean {
+  if (Object.keys(kinds).length === 0 && !touch) return true
   const data = loadState(file)
   const now = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
   const entry = objectOr(data[runId])
@@ -126,20 +128,32 @@ export async function watchLost(repo: string, run: string, base: string, workers
   const file = join(pathOf('state', repo), 'wait-important-lost.json')
   const got = workers ?? workerRows(run)
   if (!got.ok) throw new Error(got.error)
+  // 기록이 없는 Run 은 처음 보는 것이다. 이미 끊긴 이력은 알리지 않고 적기만 한다.
+  const first = !Object.hasOwn(loadState(file), run)
   const reported = loadReported(file, run)
   const found = unhandledLost(run, got.rows, new Set(Object.keys(reported)))
   const lost = dropWorking(got.rows, found.found)
   if (!saveReported(file, run, found.deliberate, repo)) throw new Error('끊김 기록 저장 실패')
+  if (first) {
+    const history = Object.fromEntries(lost.map(([dispatch]) => [dispatch, 'history']))
+    if (!saveReported(file, run, history, repo, true)) throw new Error('끊김 기록 저장 실패')
+    return
+  }
+  if (lost.length === 0) return
+  const lines = lost.map(([dispatch, stage]) => {
+    const row = got.rows.find((row) => row.dispatchId === dispatch) ?? {}
+    return `${dispatch} stage=${String(stage)}${leftovers(row)}`
+  })
+  const sent = notifyRun(run, 'WORKER-LOST', lostNotice(lines))
+  if (!sent.ok) throw new Error(`NOTICE-FAIL WORKER-LOST ${sent.error}`)
+  // 이벤트 설정 오류가 이미 전송한 메시지의 중복 전송으로 이어지지 않게 먼저 기록한다.
+  const recorded = Object.fromEntries(lost.map(([dispatch]) => [dispatch, 'lost']))
+  if (!saveReported(file, run, recorded, repo)) throw new Error('끊김 기록 저장 실패')
   for (const [dispatch, stage] of lost) {
-    const row = got.rows.find(row => row.dispatchId === dispatch) ?? {}
-    const sent = notifyRun(run, 'WORKER-LOST', `${dispatch} stage=${String(stage)}${leftovers(row)}`)
-    if (!sent.ok) throw new Error(`NOTICE-FAIL WORKER-LOST ${sent.error}`)
-    // 이벤트 설정 오류가 이미 전송한 메시지의 중복 전송으로 이어지지 않게 먼저 기록한다.
-    if (!saveReported(file, run, { [dispatch]: 'lost' }, repo)) throw new Error(`끊김 기록 저장 실패: ${dispatch}`)
+    const row = got.rows.find((row) => row.dispatchId === dispatch) ?? {}
     try {
       await fire('worker-lost', { worker: { task: row.taskId ?? null, dispatch, terminal: row.agentTerminalHandle ?? null, worktree: null, spec: null }, stage }, { repo, run, base })
     } catch (error) { err(`worker-lost 이벤트 실패: ${String(error)}`) }
-
   }
 }
 

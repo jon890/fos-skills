@@ -99,11 +99,13 @@ function todoPairs(row: Record<string, unknown>): Map<number, number> {
   }))
 }
 
-// 보고가 끝낸 할 일의 열린 단계. 번호 없는 보고는 남은 단계 전부다. 사건 단계는 사건이 끝내므로 뺀다(board-sync 와 같다)
+// 보고가 끝낸 할 일의 열린 단계. 번호 없는 보고는 todo-steps 가 가리키는 단계다. 사건 단계는 사건이 끝내므로 뺀다(board-sync 와 같다)
 function todoOwned(item: BoardItem, open: BoardStep[], pairs: Map<number, number>, steps: number[] | null): BoardStep[] {
   const events = eventNumbers(item)
-  const targets = steps === null ? null : new Set(steps.flatMap((number) => pairs.has(number) ? [pairs.get(number)!] : []))
-  return open.filter((step) => !events.has(step.number) && stageTag(step.text) === null && !parseEventTag(step.text) && (targets === null || targets.has(step.number)))
+  const targets = steps === null
+    ? new Set(pairs.values())
+    : new Set(steps.flatMap((number) => pairs.has(number) ? [pairs.get(number)!] : []))
+  return open.filter((step) => !events.has(step.number) && stageTag(step.text) === null && !parseEventTag(step.text) && targets.has(step.number))
 }
 
 export function collectEvents(src: EventSources): BoardEvent[] {
