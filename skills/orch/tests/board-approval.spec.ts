@@ -112,6 +112,38 @@ test('다시 올리기, 끝난 기록 보존, keep-open, list 와 cancel', () =>
     assert.equal(f.read().entries.find(e => e.version === 4)?.reason, 'chat')
   } finally { f.clean() }
 })
+test('열린 real 대기가 있는 항목에 post 를 올리면 거절하고, --replace-kind 를 줘야 바꾼다', () => {
+  const f = fixture()
+  try {
+    const realArgs = ['--target', '대상', '--change', '변경', '--rollback', '복구']
+    assert.equal(f.add('item', 'real', realArgs).code, 0)
+    const blocked = f.add('item', 'post')
+    assert.equal(blocked.code, 1)
+    assert.equal(blocked.out, '')
+    assert.match(blocked.err, /열린 real 대기가 있다/)
+    assert.match(blocked.err, /--replace-kind/)
+    assert.equal(f.read().seq, 1)
+    assert.deepEqual(f.read().entries.filter(entry => entry.state === 'open').map(entry => entry.kind), ['real'])
+    assert.match(f.run(['list']).out, /^APPROVAL item real /)
+    const kept = f.add('item', 'spec', ['--keep-open'])
+    assert.equal(kept.code, 0)
+    assert.match(kept.out, /^APPROVAL-ADD item real 1 kept$/)
+    assert.deepEqual(f.read().entries.filter(entry => entry.state === 'open').map(entry => entry.kind), ['real'])
+    const same = f.add('item', 'real', realArgs)
+    assert.equal(same.code, 0)
+    assert.match(same.out, /^APPROVAL-ADD item real 2 replaced$/)
+    const replaced = f.add('item', 'post', ['--replace-kind'])
+    assert.equal(replaced.code, 0)
+    assert.match(replaced.out, /^APPROVAL-ADD item post 3 replaced$/)
+    assert.deepEqual(f.read().entries.filter(entry => entry.state === 'open').map(entry => entry.kind), ['post'])
+    const clash = f.add('item', 'spec', ['--replace-kind', '--keep-open'])
+    assert.equal(clash.code, 2)
+    assert.match(clash.err, /--keep-open 과 --replace-kind/)
+    assert.deepEqual(f.read().entries.filter(entry => entry.state === 'open').map(entry => entry.kind), ['post'])
+    const help = spawnSync(process.execPath, [cli, 'board', 'approval', '--help'], { encoding: 'utf8', env: f.env })
+    assert.match(help.stdout, /--replace-kind/)
+  } finally { f.clean() }
+})
 test('check 는 승인 신호·미리보기·버전을 대조하고 승인 한 번만 사용한다', () => {
   const f = fixture()
   try {
