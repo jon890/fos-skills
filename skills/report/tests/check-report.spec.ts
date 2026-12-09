@@ -12,6 +12,7 @@ import { tempDir } from '../../../modules/testkit/temp.ts'
 const SKILL = join(import.meta.dirname, '..')
 const SCRIPT_NAME = 'check-report.ts'
 const COMMAND = ['node', join(SKILL, 'scripts', SCRIPT_NAME)]
+const FONT_CSS = 'https://example.com/fonts.css'
 // ──
 
 const OK_BODY = `<!DOCTYPE html>
@@ -29,14 +30,74 @@ const OK_BODY = `<!DOCTYPE html>
 
 function setup(t: { after(fn: () => void): void }) {
   const dir = tempDir('check-report-', t)
+  const home = join(dir, 'home')
+  const overlay = join(home, '.claude', 'overlays', 'report.md')
   const write = (body: string, name = 'sample-report.html') => {
     const path = join(dir, name)
     writeFileSync(path, body)
     return path
   }
-  const run = (...args: string[]) => runCommand([...COMMAND, ...args], { cwd: dir })
-  return { dir, write, run }
+  const run = (...args: string[]) => runCommand([...COMMAND, ...args], { cwd: dir, env: { ...process.env, HOME: home } })
+  const writeOverlay = (body: string) => {
+    mkdirSync(join(home, '.claude', 'overlays'), { recursive: true })
+    writeFileSync(overlay, body)
+  }
+  return { dir, overlay, writeOverlay, write, run }
 }
+
+describe('개인 오버레이의 외부 스타일시트', () => {
+  const stylesheet = `<link rel="stylesheet" href="${FONT_CSS}">`
+  const overlayLine = `- external-stylesheet: ${FONT_CSS}\n`
+
+  test('개인 오버레이에 적은 글꼴 CSS 주소는 통과한다', (t) => {
+    const s = setup(t)
+    s.writeOverlay(`# 보고서 설정\n\n${overlayLine}`)
+    const done = s.run(s.write(OK_BODY.replace('</head>', `${stylesheet}</head>`)))
+    assert.equal(done.code, 0, done.stdout + done.stderr)
+    assert.equal(done.stderr, '')
+  })
+
+  test('같은 주소에 쿼리를 붙이면 목록에 없는 주소로 판정한다', (t) => {
+    const s = setup(t)
+    s.writeOverlay(overlayLine)
+    const other = stylesheet.replace(FONT_CSS, `${FONT_CSS}?v=2`)
+    const done = s.run(s.write(OK_BODY.replace('</head>', `${other}</head>`)))
+    assert.equal(done.code, 1)
+    assert.match(done.stdout, /: external: .*fonts\.css\?v=2/)
+  })
+
+  test('목록의 주소라도 HTML 스타일시트 링크 밖에서 쓰면 위반이다', (t) => {
+    const s = setup(t)
+    s.writeOverlay(overlayLine)
+    const done = s.run(s.write(OK_BODY.replace('</head>', `
+      <script src="${FONT_CSS}"></script>
+      <style>@import "${FONT_CSS}";</style>
+      <link rel="preload" as="style" href="${FONT_CSS}">
+      <link rel="preload" rel="stylesheet" href="${FONT_CSS}">
+      <link rel="stylesheet" href="https://example.com/other.css" href="${FONT_CSS}">
+    </head>`)))
+    assert.equal(done.code, 1)
+    assert.match(done.stdout, /위반 5건/)
+  })
+
+  test('개인 오버레이가 없으면 외부 스타일시트는 위반이고 경고는 없다', (t) => {
+    const s = setup(t)
+    const done = s.run(s.write(OK_BODY.replace('</head>', `${stylesheet}</head>`)))
+    assert.equal(done.code, 1)
+    assert.match(done.stdout, /: external: /)
+    assert.equal(done.stderr, '')
+  })
+
+  test('개인 오버레이를 읽지 못하면 외부 스타일시트를 막고 한 줄로 알린다', (t) => {
+    const s = setup(t)
+    mkdirSync(s.overlay, { recursive: true })
+    const done = s.run(s.write(OK_BODY.replace('</head>', `${stylesheet}</head>`)))
+    assert.equal(done.code, 1)
+    assert.match(done.stdout, /: external: /)
+    assert.match(done.stderr, /^[^\n]*개인 오버레이를 읽지 못했다[^\n]*\n$/)
+    assert.ok(done.stderr.includes(s.overlay))
+  })
+})
 
 describe('검사', () => {
   test('정상 보고서는 통과', (t) => {
