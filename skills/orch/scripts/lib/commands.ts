@@ -193,7 +193,7 @@ const ROWS: Row[] = [
   ].map(([verb, args]): Row => ({
     group: 'board', verb, script: 'board/board-edit.ts', prepend: [verb], context: ['repo'], usage: `orch board ${verb} ${args}`,
   })),
-  { group: 'board', verb: 'approval add', script: 'board/board-approval.ts', prepend: ['add'], context: ['repo', 'run'], runFrom: 'run-current', usage: 'orch board approval add <id> --title <제목> --kind <post|spec|step|real|command> [--keep-open] [...]' },
+  { group: 'board', verb: 'approval add', script: 'board/board-approval.ts', prepend: ['add'], context: ['repo', 'run'], runFrom: 'run-current', usage: 'orch board approval add <id> --title <제목> --kind <post|spec|step|real|command> [--keep-open] [--replace-kind] [...]' },
   { group: 'board', verb: 'approval list', script: 'board/board-approval.ts', prepend: ['list'], context: ['repo'], usage: 'orch board approval list [--full]' },
   { group: 'board', verb: 'approval cancel', script: 'board/board-approval.ts', prepend: ['cancel'], context: ['repo'], usage: 'orch board approval cancel <id> [--reason <이유>]' },
   { group: 'board', verb: 'approval check', script: 'board/board-approval.ts', prepend: ['check'], context: ['repo'], usage: 'orch board approval check <id> [--version <버전>]' },

@@ -80,6 +80,8 @@ worker 가 spec 단계에서 결정 블록 여러 개를 `--decision` 질문 하
 | `real` | `--preview`, `--target`, `--change`, `--rollback` |
 | `command` | `--command`. 명령을 채울 Orca 터미널에서 올린다 |
 
+같은 id 에 다른 종류의 대기가 열려 있으면 `add` 는 파일을 바꾸지 않고 종료 코드 1 로 거절한다. stderr 에 열린 종류와 `--replace-kind` 를 알린다. 그 대기를 새 종류로 바꾸려면 `--replace-kind` 를 준다. 같은 종류를 다시 올리면 옵션 없이 지금처럼 바꾸고, 출력 끝에 `replaced` 를 붙인다. `--keep-open` 은 종류가 달라도 열린 대기를 유지하고 `kept` 를 낸다. `--keep-open` 과 `--replace-kind` 는 함께 쓰지 않는다.
+
 `--then` 에 승인 뒤 할 일을 적는다. 미리보기 경로는 부른 폴더 기준으로 받는다. 미리보기 파일은 `.orch/previews/<보드 항목 id>/` 에 두고, 등록에는 그 폴더의 본문 파일을 쓴다. 세션 임시 폴더처럼 `.orch/previews/` 밖의 미리보기를 주면 `add` 가 미리보기와 같은 폴더의 `*.md` 본문을 `.orch/previews/<승인 id>/<내용 해시 앞 12자리>/` 에 복사하고 복사본을 기록한다. 하위 폴더, 링크, 1 MiB 넘는 파일은 복사하지 않고 stderr 로 알린다. 이때 `check` 는 복사본을 대조하므로 등록에는 복사본 폴더의 본문을 쓴다. 명령과 출력은 [보드 안내](board.md#승인-대기)를 따른다.
 
 | 받은 것 | 처리 |
