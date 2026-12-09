@@ -265,7 +265,7 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
   }
   // 지시서 절이 있으면 설정을 읽지 않는다. 기존 항목은 단계를 바꾸지 않아 다시 열 때만 단계를 만든다
   // PR 없는 일은 기본 단계를 붙이지 않고 「할 일」 의 번호 줄을 단계로 쓴다. 번호 줄이 없으면 보고 받기 한 줄이다.
-  // worker_done 의 `steps=` 나 번호 없는 worker_done 이 이 단계를 끝낸다(board-sync.ts 의 --worker-steps)
+  // worker_done 의 `steps=` 와 번호 없는 보고는 이 줄의 todo-steps 가 가리키는 단계만 끝낸다(board-sync.ts 의 --worker-steps)
   const milestones = (): MilestoneStep[] => {
     if (reportOnly) {
       const todo = todoSteps(text)

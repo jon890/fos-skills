@@ -106,7 +106,7 @@ export async function syncBoard(ctx: StepContext, state: StepState): Promise<Ste
 }
 
 // dispatch → { steps, noPr }. steps 는 worker_done 이 적은 끝낸 단계 번호(없으면 null), noPr 은 그 dispatch 의 지시서가 PR 없는 일인지다.
-// 둘 다 없는 dispatch 는 넣지 않는다. 지시서를 읽지 못하면 PR 없는 일로 보지 않는다(번호 없는 보고로 모든 단계를 끝내지 않는다)
+// 둘 다 없는 dispatch 는 넣지 않는다. 지시서를 읽지 못하면 PR 없는 일로 보지 않는다(번호 없는 보고로 맡은 단계를 끝내지 않는다)
 export function workerSteps(repo: string, messages: Record<string, unknown>[]): Record<string, { steps: number[] | null; noPr: boolean }> {
   const found: Record<string, { steps: number[] | null; noPr: boolean }> = {}
   let history: Map<string, { spec?: string | null }> | null = null

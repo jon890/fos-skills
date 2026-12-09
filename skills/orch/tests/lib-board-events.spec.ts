@@ -130,6 +130,9 @@ describe('worker 보고 사건', () => {
     assert.deepEqual(collectEvents(sources([item()], { reports: todo(null) })).map((e) => e.fix), ['orch board step todo 1 done'])
     assert.deepEqual(collectEvents(sources([item()], { reports: todo([3]) })), [])
     assert.deepEqual(collectEvents(sources([{ ...item(), details: ['✓ 1. 조사', '✓ 2. 정리'] }], { reports: todo(null) })), [])
+    const part = (): BoardItem => ({ ...item(), id: 'part', workers: [row('d-part', { 'todo-steps': '1=2' })] })
+    const partReports = () => [{ dispatch: 'd-part', at: '2026-12-03T00:00:00Z', steps: null as number[] | null }]
+    assert.deepEqual(collectEvents(sources([part()], { reports: partReports })).map((e) => e.fix), ['orch board step part 2 done'])
   })
 
   test('머지 전 PR 있는 일의 성공 보고, 보고 없는 줄, 끝난 보고 단계는 내지 않는다', () => {
