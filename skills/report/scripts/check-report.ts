@@ -17,7 +17,8 @@
 //
 // 검사 항목 (위반 줄 형식: <파일>:<줄>: <종류>: <설명>)
 //   tag       닫히지 않은 태그, 짝이 맞지 않는 끝 태그, <html> 이 없는 파일. 끝 태그를 생략할 수 있는 요소도 닫아야 한다
-//   external  밖에서 불러오는 script, CSS, 글꼴, 이미지 같은 자원. data: 와 # 만 허용한다.
+//   external  밖에서 불러오는 script, CSS, 글꼴, 이미지 같은 자원. data: 와 # 는 허용한다.
+//             개인 오버레이에 적은 HTTPS 주소는 HTML 스타일시트 링크에서만 허용한다.
 //             CSS 주석 안의 url() 은 보지 않는다. 상대 경로도 다른 파일에 기대므로 막는다. 본문의 <a href="https://..."> 는 허용한다
 //   ref       href="#x" 링크가 가리키는 id 가 없다
 //   source    id 가 src- 로 시작하는 출처 항목을 가리키는 링크가 없다
@@ -32,7 +33,7 @@
 // 종료 코드: 0 통과, 1 위반, 2 검사기가 돌지 못함 (인자가 틀렸거나 파일이 없음, --korean 에서 korean-check 를 못 찾음)
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
+import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -280,12 +281,36 @@ const allowed = (url: string) => {
 }
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
+function readExternalStylesheets(): ReadonlySet<string> {
+  const path = join(homedir(), '.claude', 'overlays', 'report.md')
+  const urls = new Set<string>()
+  try {
+    const entry = lstatSync(path, { throwIfNoEntry: false })
+    if (!entry) return urls
+    const file = entry.isSymbolicLink() ? statSync(path) : entry
+    if (!file.isFile()) throw new Error('일반 파일이 아니다')
+    const body = readFileSync(path, 'utf8')
+    for (const line of body.split(/\r?\n/)) {
+      const match = /^- external-stylesheet:[ \t]+(https:\/\/\S+)[ \t]*$/.exec(line)
+      if (match && URL.canParse(match[1])) urls.add(match[1])
+    }
+  } catch {
+    write(2, `check-report: 개인 오버레이를 읽지 못했다. 허용 목록 없이 검사한다 (${path})\n`)
+  }
+  return urls
+}
+
 class Checker {
   stack: Element[] = []
   problems: Problem[] = []
   ids = new Map<string, number>()
   links: [string, number][] = []
   inStyle = false
+  readonly externalStylesheets: ReadonlySet<string>
+
+  constructor(externalStylesheets: ReadonlySet<string>) {
+    this.externalStylesheets = externalStylesheets
+  }
 
   add(kind: string, msg: string, line: number): void {
     this.problems.push([line, kind, msg])
@@ -305,6 +330,9 @@ class Checker {
     for (const [key, value] of attrs) a.set(key, value ?? '')
     let names = RESOURCE_ATTRS[tag] ?? []
     const inSvg = tag === 'svg' || this.stack.some((element) => element.tag === 'svg')
+    const stylesheetLink = tag === 'link' && !inSvg
+      && /^[\t\n\r\f ]*stylesheet[\t\n\r\f ]*$/i.test(a.get('rel') ?? '')
+      && attrs.filter(([name]) => name === 'href' || name === 'rel').length === 2
     if (inSvg && tag !== 'a') names = [...new Set([...names, 'href', 'xlink:href'])]
     if (tag === 'input' && (a.get('type') ?? '').toLowerCase() === 'image') names = ['src']
     if (tag === 'meta' && (a.get('http-equiv') ?? '').toLowerCase() === 'refresh' && (a.get('content') ?? '').toLowerCase().includes('url=')) {
@@ -315,6 +343,7 @@ class Checker {
       if (value === undefined) continue
       const urls = name === 'srcset' ? value.split(',').map((part) => part.replace(new RegExp(`^${PY_SPACE}+|${PY_SPACE}+$`, 'g'), '').split(' ')[0]) : [value]
       for (const url of urls) {
+        if (stylesheetLink && name === 'href' && this.externalStylesheets.has(url)) continue
         if (!allowed(url)) this.add('external', `<${tag} ${name}> 가 밖의 자원을 불러온다: ${url}`, line)
       }
     }
@@ -429,8 +458,8 @@ class TextExtractor {
   }
 }
 
-export function check(path: string, body: string): Problem[] {
-  const checker = new Checker()
+export function check(path: string, body: string, externalStylesheets: ReadonlySet<string> = new Set()): Problem[] {
+  const checker = new Checker(externalStylesheets)
   parseHtml(body, {
     start: (tag, attrs, line) => checker.start(tag, attrs, line),
     startend: (tag, attrs, line) => checker.startend(tag, attrs, line),
@@ -515,7 +544,7 @@ export function main(argv: string[]): number {
     return 0
   }
   if (mode === '--korean') return korean(args[0], shown)
-  const problems = check(args[0], pyReadText(args[0]))
+  const problems = check(args[0], pyReadText(args[0]), readExternalStylesheets())
   for (const [line, kind, msg] of problems) write(1, `${shown}:${line}: ${kind}: ${msg}\n`)
   if (problems.length) {
     write(1, `위반 ${problems.length}건\n`)
