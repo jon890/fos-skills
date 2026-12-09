@@ -356,21 +356,27 @@ function sameDateSlug(path: string, ymd: string, slug: string): boolean {
   return dated !== null && dated.digits === ymd && dated.slug === slug
 }
 
-// skipPath 는 다시 쓰는 우리 예약의 경로다. 그 경로의 기준 파일과 열린 PR 만 뺀다.
-// 다른 예약은 경로가 같아도 충돌이다. 날짜 꼴은 같은 날의 같은 설명이 같은 경로를 만들기 때문이다.
+// skipPath 는 다시 쓰는 우리 예약의 경로다. 기준 브랜치의 그 경로와, 우리 브랜치의 열린 PR 만 뺀다.
+// 다른 브랜치의 열린 PR 은 경로가 같아도 충돌이다. 날짜 꼴은 같은 날의 같은 설명이 같은 경로를 만들기 때문이다.
+// 다른 예약은 경로가 같아도 충돌이다.
 function dateTaken(
   module: string,
   ymd: string,
   slug: string,
   skipPath: string | null,
+  ownBranch: string,
   baseFiles: Migration[],
-  open: { migrations: Migration[] }[],
+  open: { branch: string; migrations: Migration[] }[],
   rest: Reservation[],
 ): boolean {
   const hit = (mod: string, path: string) => mod === module && path !== skipPath && sameDateSlug(path, ymd, slug)
   for (const found of baseFiles) if (hit(found.module, found.path)) return true
   for (const row of open) {
-    for (const found of row.migrations) if (hit(found.module, found.path)) return true
+    for (const found of row.migrations) {
+      if (found.module !== module || !sameDateSlug(found.path, ymd, slug)) continue
+      if (row.branch === ownBranch && found.path === skipPath) continue
+      return true
+    }
   }
   const label = `ADR-${ymd}`
   for (const reservation of rest) {
@@ -427,12 +433,12 @@ export function choose(input: {
     const ownFile = mine !== null && reservationDir(mine.path) === input.dir.replace(/\/+$/, '') && sameFileKind(mine.path, 'adr')
     const stored = mine && ownFile ? storedYmd(mine) : null
     if (mine && stored && !input.again && (explicit === undefined || explicit === stored)) {
-      if (dateTaken(module, stored, mine.name, mine.path, baseFiles, open, rest)) rejectSameDate(stored, mine.name)
+      if (dateTaken(module, stored, mine.name, mine.path, branch, baseFiles, open, rest)) rejectSameDate(stored, mine.name)
       return { reservation: mine, reused: true, renewed: false, list: reservations }
     }
     // --again 으로 설명만 바꾼다. 그 날의 설명이 이미 있으면 오늘로 밀지 않고 거부한다.
     if (mine && stored && input.again && mine.name !== name && explicit === undefined) {
-      if (dateTaken(module, stored, name, mine.path, baseFiles, open, rest)) rejectSameDate(stored, name)
+      if (dateTaken(module, stored, name, mine.path, branch, baseFiles, open, rest)) rejectSameDate(stored, name)
       const label = `ADR-${stored}`
       const reservation: Reservation = {
         ...mine,
@@ -444,7 +450,7 @@ export function choose(input: {
       return { reservation, reused: false, renewed: false, list: [...rest, reservation] }
     }
     const ymd = explicit ?? localDateDigits(input.at)
-    if (dateTaken(module, ymd, name, mine?.path ?? null, baseFiles, open, rest)) rejectSameDate(ymd, name)
+    if (dateTaken(module, ymd, name, mine?.path ?? null, branch, baseFiles, open, rest)) rejectSameDate(ymd, name)
     const label = `ADR-${ymd}`
     const reservation: Reservation = {
       module,

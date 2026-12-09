@@ -646,6 +646,33 @@ describe('choose 의 ADR', () => {
     )
   })
 
+  test('다시 줄 예약과 같은 경로를 다른 브랜치의 열린 PR 이 쓰면 거부한다', () => {
+    const mine = datedRes('feat-a', '20261208', 'cache-key')
+    assert.throws(
+      () => choose(adrInput({
+        name: 'cache key',
+        at: '2026-12-10T00:00:00.000Z',
+        baseMax: dated('20261209', 'other'),
+        open: [{ branch: 'feat-b', migrations: [dated('20261208', 'cache-key')] }],
+        reservations: [mine],
+      })),
+      ReserveRejected,
+    )
+  })
+
+  test('우리 브랜치의 열린 PR 에 같은 경로가 있으면 그 예약을 다시 준다', () => {
+    const mine = datedRes('feat-a', '20261208', 'cache-key')
+    const got = choose(adrInput({
+      name: 'cache key',
+      at: '2026-12-10T00:00:00.000Z',
+      baseMax: dated('20261209', 'other'),
+      open: [{ branch: 'feat-a', migrations: [dated('20261208', 'cache-key')] }],
+      reservations: [mine],
+    }))
+    assert.equal(got.reused, true)
+    assert.equal(got.reservation, mine)
+  })
+
   test('다시 줄 예약과 같은 날의 같은 설명이 다른 브랜치에 있으면 거부한다', () => {
     const mine = datedRes('feat-a', '20261208', 'cache-key')
     const other = datedRes('feat-c', '20261208', 'cache-key')
