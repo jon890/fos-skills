@@ -1,5 +1,6 @@
 // 승인 대기의 add <id> --kind --title --run [--preview ...], list [--full], cancel <id> [--reason], check <id> [--version].
 // 짧은 출력: APPROVAL-ADD <id> <kind> <version> [replaced|kept], APPROVAL, APPROVAL-CANCEL, APPROVAL-OK, APPROVAL-REJECT.
+// 열린 대기의 종류와 --kind 가 다르면 stdout 없이 종료 코드 1 이다. 그때만 --replace-kind 로 바꾼다.
 // add 는 .orch/previews 밖의 미리보기를 본문과 함께 복사해 복사본을 기록하고 stderr 에 알린다(lib/approvals.ts 의 keepPreview).
 // 종료 코드: 0 반영·통과, 1 거절·조회/저장 실패, 2 사용법 오류. 승인·고쳐 달라를 쓰는 명령은 없다.
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
@@ -13,12 +14,13 @@ import { fullAsked } from '../lib/output.ts'
 const OPTIONS = { ...MAIN_GUARD_OPTIONS,
   repo: { type: 'string' }, run: { type: 'string' }, title: { type: 'string' }, kind: { type: 'string' }, preview: { type: 'string' },
   item: { type: 'string' }, step: { type: 'string' }, then: { type: 'string' }, target: { type: 'string' }, change: { type: 'string' }, rollback: { type: 'string' },
-  command: { type: 'string' }, reason: { type: 'string' }, version: { type: 'string' }, 'keep-open': { type: 'boolean' }, full: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+  command: { type: 'string' }, reason: { type: 'string' }, version: { type: 'string' }, 'keep-open': { type: 'boolean' }, 'replace-kind': { type: 'boolean' }, full: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
 } as const
 const USAGE = '사용법: board-approval.ts add|list|cancel|check [id] [--kind 종류 --title 제목 --preview 파일 --run Run]'
 const out = (line: string) => process.stdout.write(line + '\n')
 const err = (line: string) => process.stderr.write(line + '\n')
 const reject = (id: string, reason: CheckReason) => { out(`APPROVAL-REJECT ${id} ${reason}`); return 1 }
+const kindRefusal = (openKind: string, next: string) => `열린 ${openKind} 대기가 있다. 다른 종류(${next})로 바꾸려면 --replace-kind 를 준다`
 async function coordinatorAllowed(): Promise<boolean> {
   const worker = await selfIsWorker()
   if (worker === false) return true
@@ -42,14 +44,22 @@ async function main(): Promise<number> {
     const preview = v.preview ? resolve(v.preview) : null
     const input: AddInput = { id, title: v.title ?? '', kind: (v.kind ?? '') as ApprovalKind, run: v.run ?? '', terminal: process.env.ORCA_TERMINAL_HANDLE || null,
       preview: preview ? { path: preview, sha256: '' } : null, item: v.item ?? null, step: v.step ? Number(v.step) : null, then: v.then ?? null,
-      real: v.kind === 'real' ? { target: v.target ?? '', change: v.change ?? '', rollback: v.rollback ?? '' } : null, command: v.command ?? null, keepOpen: v['keep-open'] }
+      real: v.kind === 'real' ? { target: v.target ?? '', change: v.change ?? '', rollback: v.rollback ?? '' } : null, command: v.command ?? null, keepOpen: v['keep-open'], replaceKind: v['replace-kind'] }
     const valid = validateAdd(input)
     if (!valid.ok) { err('missing' in valid ? `필수 인자가 빠졌다: ${valid.missing.map(name => `--${name}`).join(', ')}` : valid.error); return 2 }
+    if (input.keepOpen && input.replaceKind) { err('--keep-open 과 --replace-kind 는 함께 쓰지 않는다'); return 2 }
     if (!input.run.trim()) { err('지금 Run 을 찾지 못했다'); return 1 }
     if (input.kind === 'command' && !input.terminal) { err('command 종류는 Orca 터미널에서 올린다'); return 1 }
     if (input.kind === 'command') input.preview = null
     if (input.preview && !previewSha(input.preview.path)) { err(`미리보기 파일을 읽지 못했다: ${input.preview.path}`); return 1 }
     if (!await coordinatorAllowed()) return 1
+    // 복사 전에 거절한다. 잠금 안의 applyAdd 가 같은 규칙을 다시 본다.
+    if (!input.keepOpen && !input.replaceKind) {
+      try {
+        const open = readApprovals(repo).entries.find(entry => entry.id === input.id && entry.state === 'open')
+        if (open && open.kind !== input.kind) { err(kindRefusal(open.kind, input.kind)); return 1 }
+      } catch (error) { if ((error as NodeJS.ErrnoException).code) throw error }
+    }
     if (input.preview) {
       // previews 폴더 밖이면 복사본을 기록한다(lib/approvals.ts 의 keepPreview)
       const kept = keepPreview(repo, id, input.preview.path)
@@ -59,6 +69,7 @@ async function main(): Promise<number> {
       input.preview = { path: kept.path, sha256: kept.sha256 }
     }
     const added = updateApprovals(repo, (file, now) => { const result = applyAdd(file, input, now); return { file: result.file, result } }, { recoverBroken: true, onBroken: path => err(`깨진 승인 파일을 옮겼다: ${path}`) })
+    if ('error' in added) { err(kindRefusal(added.openKind, input.kind)); return 1 }
     out(`APPROVAL-ADD ${id} ${added.entry.kind} ${added.entry.version}${added.kept ? ' kept' : added.replaced ? ' replaced' : ''}`)
     return 0
   }

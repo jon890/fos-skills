@@ -11,7 +11,8 @@ export type Approval = {
   createdAt: string; closedAt: string | null; press: Press | null; note: string | null; reason: string | null
 }
 export type ApprovalFile = { seq: number; entries: Approval[] }
-export type AddInput = Omit<Approval, 'version' | 'state' | 'createdAt' | 'closedAt' | 'press' | 'note' | 'reason'> & { keepOpen?: boolean }
+export type AddInput = Omit<Approval, 'version' | 'state' | 'createdAt' | 'closedAt' | 'press' | 'note' | 'reason'> & { keepOpen?: boolean; replaceKind?: boolean }
+export type AddResult = { file: ApprovalFile; entry: Approval; replaced: boolean; kept: boolean } | { file: ApprovalFile; error: 'kind'; openKind: ApprovalKind }
 export const KEEP_DAYS = 7
 const KINDS = ['post', 'spec', 'step', 'real', 'command']
 const STATES = ['open', 'approved', 'used', 'revise', 'cancelled', 'replaced']
@@ -65,11 +66,14 @@ export function validateAdd(input: AddInput): { ok: true } | { ok: false; missin
 export function latest(file: ApprovalFile, id: string): Approval | null {
   return file.entries.filter(e => e.id === id).reduce<Approval | null>((best, e) => !best || e.version > best.version ? e : best, null)
 }
-export function applyAdd(file: ApprovalFile, input: AddInput, now: Date): { file: ApprovalFile; entry: Approval; replaced: boolean; kept: boolean } {
+// 같은 id 의 열린 대기가 다른 종류면 파일을 그대로 둔다. replaceKind 가 있을 때만 그 대기를 바꾼다.
+// keepOpen 은 종류가 달라도 열린 대기를 유지한다. 덮지 말라는 요청이라 거절하지 않는다.
+export function applyAdd(file: ApprovalFile, input: AddInput, now: Date): AddResult {
   const open = file.entries.find(e => e.id === input.id && e.state === 'open')
   if (open && input.keepOpen) return { file, entry: open, replaced: false, kept: true }
+  if (open && open.kind !== input.kind && !input.replaceKind) return { file, error: 'kind', openKind: open.kind }
   if (!Number.isSafeInteger(file.seq + 1)) throw new Error('승인 버전 번호의 한도를 넘었다')
-  const { keepOpen: _, ...fields } = input
+  const { keepOpen: _keep, replaceKind: _replace, ...fields } = input
   const entry: Approval = { ...fields, version: file.seq + 1, state: 'open', createdAt: now.toISOString(), closedAt: null, press: null, note: null, reason: null }
   return { file: { seq: entry.version, entries: [...file.entries.map(e => e === open ? { ...e, state: 'replaced' as const, closedAt: now.toISOString() } : e), entry] }, entry, replaced: !!open, kept: false }
 }

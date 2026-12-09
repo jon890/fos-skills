@@ -7,9 +7,14 @@ function input(kind: ApprovalKind = 'post'): AddInput {
   return { id: 'demo', kind, title: '제목', run: 'R', terminal: 'term_c', preview: kind === 'command' ? null : { path: '/preview', sha256: 'hash' }, item: 'item', step: 2, then: null, real: { target: '대상', change: '변경', rollback: '복구' }, command: 'echo yes' }
 }
 function approved(): Approval {
-  return { ...applyAdd(emptyFile(), input(), now).entry, state: 'approved', closedAt: now.toISOString(), press: { action: 'approve', terminal: 'term_c', origin: 'human', at: now.toISOString(), nonce: 'nonce' } }
+  return { ...added(emptyFile()).entry, state: 'approved', closedAt: now.toISOString(), press: { action: 'approve', terminal: 'term_c', origin: 'human', at: now.toISOString(), nonce: 'nonce' } }
 }
 const facts = (): CheckFacts => ({ askedVersion: null, previewSha: 'hash', message: { found: true, sender: 'term_c' }, workers: { ok: true, workerHandles: new Set() } })
+function added(file: ReturnType<typeof emptyFile>, value: AddInput = input(), at = now) {
+  const result = applyAdd(file, value, at)
+  if ('error' in result) throw new Error(`종류가 달라 거절됐다: ${result.openKind}`)
+  return result
+}
 test('종류별 필수 칸을 모두 알리고 command 는 미리보기 없이 받는다', () => {
   for (const kind of ['post', 'spec', 'step', 'real', 'command'] as const) {
     assert.deepEqual(validateAdd(input(kind)), { ok: true })
@@ -25,26 +30,45 @@ test('종류별 필수 칸을 모두 알리고 command 는 미리보기 없이 �
   assert.deepEqual(validateAdd({ ...input(), kind: '' as ApprovalKind, title: '' }), { ok: false, missing: ['title', 'kind'] })
 })
 test('열린 대기만 바꾸고 keep-open 은 버전과 파일을 그대로 둔다', () => {
-  const a = applyAdd(emptyFile(), input(), now)
-  const kept = applyAdd(a.file, { ...input(), keepOpen: true }, now)
+  const a = added(emptyFile())
+  const kept = added(a.file, { ...input(), keepOpen: true })
   assert.equal(kept.file, a.file)
   assert.equal(kept.kept, true)
-  const b = applyAdd(a.file, input(), now)
+  const b = added(a.file)
   assert.equal(b.replaced, true)
   assert.deepEqual(b.file.entries.map(e => e.state), ['replaced', 'open'])
   const done = { ...a.entry, state: 'revise' as const }
-  const c = applyAdd({ seq: 1, entries: [done] }, input(), now)
+  const c = added({ seq: 1, entries: [done] })
   assert.equal(c.replaced, false)
   assert.equal(c.file.entries[0].state, 'revise')
-  assert.equal(applyAdd(emptyFile(), { ...input(), keepOpen: true }, now).kept, false)
+  assert.equal(added(emptyFile(), { ...input(), keepOpen: true }).kept, false)
+})
+test('다른 종류의 열린 대기는 파일을 그대로 두고 같은 종류만 바꾼다', () => {
+  const real = added(emptyFile(), input('real'))
+  const blocked = applyAdd(real.file, input('post'), now)
+  assert.ok('error' in blocked)
+  assert.equal(blocked.error, 'kind')
+  assert.equal(blocked.openKind, 'real')
+  assert.equal(blocked.file, real.file)
+  const kept = added(real.file, { ...input('post'), keepOpen: true })
+  assert.equal(kept.kept, true)
+  assert.equal(kept.entry.kind, 'real')
+  const same = added(real.file, input('real'))
+  assert.equal(same.replaced, true)
+  assert.equal(same.entry.kind, 'real')
+  const forced = added(real.file, { ...input('post'), replaceKind: true })
+  assert.equal(forced.replaced, true)
+  assert.equal(forced.entry.kind, 'post')
+  assert.equal(forced.file.entries[0].state, 'replaced')
+  assert.equal(forced.file.entries[0].kind, 'real')
 })
 test('취소는 열린 대기만 닫고 정리 뒤에도 버전은 늘어난다', () => {
-  const a = applyAdd(emptyFile(), input(), new Date('2026-11-01T12:00:00Z'))
+  const a = added(emptyFile(), input(), new Date('2026-11-01T12:00:00Z'))
   const cancelled = applyCancel(a.file, 'demo', 'chat', new Date('2026-11-01T12:00:00Z'))
   assert.ok('file' in cancelled)
   const pruned = prune(cancelled.file, now)
   assert.equal(pruned.entries.length, 0)
-  assert.equal(applyAdd(pruned, input(), now).entry.version, 2)
+  assert.equal(added(pruned).entry.version, 2)
   assert.deepEqual(applyCancel({ seq: 1, entries: [approved()] }, 'demo', null, now), { error: '열린 대기가 없다' })
   assert.deepEqual(applyCancel(emptyFile(), 'none', null, now), { error: '열린 대기가 없다' })
 })
@@ -73,7 +97,7 @@ test('신호는 nonce 와 버전을 확인하고 한 번만 쓴다', () => {
   const used = applyUsed(file, 'demo', 1, 'nonce', now)
   assert.ok('file' in used)
   assert.deepEqual(applyUsed(used.file, 'demo', 1, 'nonce', now), { reason: '이미 사용함' })
-  const newer = applyAdd(file, input(), now)
+  const newer = added(file)
   assert.deepEqual(applyUsed(newer.file, 'demo', 1, 'nonce', now), { reason: '아직 누르지 않음' })
   assert.equal(newer.file.entries[0].state, 'approved')
   assert.equal(latest(newer.file, 'demo')?.version, 2)

@@ -7,7 +7,7 @@
 | ID | 해결 방법 | PR |
 | --- | --- | --- |
 | REQ1 | `orch board approval add` 를 명령 표(`lib/commands.ts`)의 두 낱말 동작 행으로 더하고 `scripts/board/board-approval.ts` 가 받는다. 인자 검사와 종류별 필수 칸은 순수 함수 `core/approvals.ts` 의 `validateAdd` 가, 파일 쓰기와 해시는 `lib/approvals.ts` 가 맡는다. Run 은 명령 표의 `run` 문맥(`run-current`)으로 채우되 필수로 두지 않는다. 비면 스크립트가 종료 코드 1 로 끝내고 저장하지 않는다(진입점의 필수 문맥은 종료 코드 2 라 REQ1 과 어긋난다). 터미널은 `ORCA_TERMINAL_HANDLE` 을 읽고, 그 터미널이 worker 면 거절한다(스펙 DECISION17) | PR1 |
-| REQ2 | 버전은 저장 파일 전체에서 하나씩 늘어나는 번호 `seq` 다. 같은 id 의 열린 대기가 있으면 잠금 안에서 `replaced` 로 닫고 새 기록을 더한다. 끝난 기록은 건드리지 않는다. 버튼 키, 기록, 신호 제목과 payload, `check` 가 모두 `<id>` 와 `<버전>` 을 함께 쓴다. 창의 누름 처리(`bin/approvals.ts press`)는 잠금 안에서 그 id 의 가장 늦은 기록이 그 버전이고 열려 있을 때만 쓴다 | PR1(저장, 바꾸기), PR2(누름) |
+| REQ2 | 버전은 저장 파일 전체에서 하나씩 늘어나는 번호 `seq` 다. 같은 id 의 열린 대기가 같은 종류면 잠금 안에서 `replaced` 로 닫고 새 기록을 더한다. 종류가 다르면 잠금 안에서 파일을 바꾸지 않고 거절한다. `replaceKind`(`--replace-kind`)가 있을 때만 다른 종류를 바꾼다. 끝난 기록은 건드리지 않는다. 버튼 키, 기록, 신호 제목과 payload, `check` 가 모두 `<id>` 와 `<버전>` 을 함께 쓴다. 창의 누름 처리(`bin/approvals.ts press`)는 잠금 안에서 그 id 의 가장 늦은 기록이 그 버전이고 열려 있을 때만 쓴다 | PR1(저장, 바꾸기), PR2(누름) |
 | REQ3 | `list`, `list --full`, `cancel` 을 같은 스크립트가 받는다. 줄 꼴은 `core/approvals.ts` 의 `formatLine` 이 소유한다 | PR1 |
 | REQ4 | 명령 표에 `approval add`, `list`, `cancel`, `check` 넷만 둔다. 승인과 고쳐 달라 상태를 만드는 순수 함수는 `core/approvals.ts` 의 `applyPress` 하나, 그것을 부르는 곳은 `lib/approvals.ts` 의 `recordPress` 하나, 창 전용 스크립트 `extensions/work-board/bin/approvals.ts press` 는 공개 모듈을 통해 `recordPress` 를 부른다. 그 스크립트를 부르는 곳은 `register.js` 의 버튼 누름 처리 하나다. 테스트가 네 곳을 정적으로 확인한다. 에이전트의 Bash 도구가 `approvals.ts press` 를 부르면 PreToolUse hook(`hooks/block-approval-press.ts`)이 거부한다. 창의 `$.process.run` 은 Bash 도구를 거치지 않는다 | PR1(표), PR2(누름 길, hook) |
 | REQ5 | `register.js` 의 파일 API 로 5초마다 읽고 orch 가 고른 열린 대기로 「승인 대기」 상자와 상태 줄의 「승인 n」 을 그린다. 조회는 세션 시작과 `/board` 를 열 때, 주 checkout 이 바뀔 때 준비하고, 실패하면 약 60초마다 다시 시도한다 | PR2 |
@@ -64,7 +64,7 @@ orch board approval add/list/cancel/check → board/board-approval.ts → lib/ap
 
 | 동작 | 스크립트와 앞 인자 | 문맥 | usage |
 | --- | --- | --- | --- |
-| `approval add` | `board/board-approval.ts add` | `repo`, `run`(`run-current`, 필수 아님) | `orch board approval add <id> --title <제목> --kind <post\|spec\|step\|real\|command> [--keep-open] [...]` |
+| `approval add` | `board/board-approval.ts add` | `repo`, `run`(`run-current`, 필수 아님) | `orch board approval add <id> --title <제목> --kind <post\|spec\|step\|real\|command> [--keep-open] [--replace-kind] [...]` |
 | `approval list` | `board/board-approval.ts list` | `repo` | `orch board approval list [--full]` |
 | `approval cancel` | `board/board-approval.ts cancel` | `repo` | `orch board approval cancel <id> [--reason <이유>]` |
 | `approval check` | `board/board-approval.ts check` | `repo` | `orch board approval check <id> [--version <버전>]` |
@@ -126,7 +126,7 @@ stateDiagram-v2
   open --> approved: 창 승인(press approve)
   open --> revise: 창 고쳐 달라(press revise)
   open --> cancelled: cancel
-  open --> replaced: 같은 id 로 add
+  open --> replaced: 같은 종류의 add
   approved --> open: 신호 보내기 실패로 되돌림
   revise --> open: 신호 보내기 실패로 되돌림
   approved --> used: check 통과
@@ -134,6 +134,8 @@ stateDiagram-v2
   class used,approved done
   class revise,cancelled,replaced stop
 ```
+
+다른 종류의 add 는 이 전이를 타지 않는다. `--replace-kind` 가 있을 때만 같은 화살표로 닫는다. `--keep-open` 은 종류가 달라도 open 에 머문다.
 
 `cancel` 은 열린 대기만 닫는다. 승인됐지만 아직 쓰지 않은 대기에 `cancel` 을 부르면 「열린 대기가 없다」 로 거절한다(종료 코드 1). 채팅 승인으로 닫는 경우(스펙 REQ10)는 창의 버튼을 누르기 전이라 열려 있다.
 
