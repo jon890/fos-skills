@@ -1,5 +1,9 @@
 # CHANGELOG: technical-design
 
+## 0.2.11 (2026-12-09)
+
+- 설계 PR 을 열기 전에 plan 스킬의 check_feature.ts --design 종료 코드가 0 이어야 한다.
+
 ## 0.2.10 (2026-12-08)
 
 - 기술 설계 양식에 PR의 이름, 맡는 요구사항과 앞 PR을 적는 선택 표를 추가한다.

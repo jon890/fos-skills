@@ -1,1 +1,0 @@
-- 설계 PR 을 열기 전에 plan 스킬의 check_feature.ts --design 종료 코드가 0 이어야 한다.
