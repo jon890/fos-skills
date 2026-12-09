@@ -11,6 +11,7 @@ import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { localDateDigits } from '../scripts/lib/reservations.ts'
 import { GITHUB_PR_FILES_MAX } from '../scripts/lib/pr-files.ts'
 import { fakeBin } from './fixtures/fake-bin.ts'
 import type { FakeBin, FakeRule } from './fixtures/fake-bin.ts'
@@ -818,6 +819,126 @@ describe('ADR 예약', () => {
     assert.equal(existsSync(join(repo, oldPath)), false)
     assert.equal(readFileSync(join(repo, newPath), 'utf8'), '# ADR-019 old\n')
     assert.deepEqual(adrReservations().map((r) => [r.label, r.name, r.path]), [['ADR-019', 'new-title', newPath]])
+  })
+
+  function commitDated(): void {
+    write(join(repo, 'docs/adr/ADR-20261208-cache-key.md'), '# a\n')
+    write(join(repo, 'docs/adr/ADR-20261209-other.md'), '# b\n')
+    git(['add', 'docs/adr'])
+    git(['commit', '-q', '-m', 'dated adr'])
+    git(['push', '-q', 'origin', 'main'])
+  }
+
+  test('날짜 꼴은 --date 의 결정한 날을 유지하고 같은 설명은 거부한다', () => {
+    commitDated()
+    const first = reserve(['--kind', 'adr', '--module', 'root', '--name', 'new decision', '--branch', 'feat-a', '--date', '2026-12-08'])
+    assert.equal(ok(first), 'RESERVED root ADR-20261208 docs/adr/ADR-20261208-new-decision.md\n')
+    const second = reserve(['--kind', 'adr', '--module', 'root', '--name', 'another one', '--branch', 'feat-c', '--date', '2026-12-08'])
+    assert.equal(ok(second), 'RESERVED root ADR-20261208 docs/adr/ADR-20261208-another-one.md\n')
+    const clash = reserve(['--kind', 'adr', '--module', 'root', '--name', 'cache key', '--branch', 'feat-d', '--date', '2026-12-08'])
+    assert.equal(clash.status, 2, clash.stdout + clash.stderr)
+    assert.match(clash.stderr, /ADR-20261208 \/ cache-key/)
+    assert.equal(clash.stdout, '')
+    assert.deepEqual(adrReservations().map((r) => r.name), ['new-decision', 'another-one'])
+    assert.equal(
+      ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'after reject', '--branch', 'feat-e', '--date', '2026-12-08'])),
+      'RESERVED root ADR-20261208 docs/adr/ADR-20261208-after-reject.md\n',
+    )
+  })
+
+  test('날짜 꼴에서 결정한 날을 생략하면 두 설명이 같은 로컬 날짜다', () => {
+    write(join(repo, 'docs/adr/ADR-20261201-old.md'), '# old\n')
+    git(['add', 'docs/adr'])
+    git(['commit', '-q', '-m', 'old dated adr'])
+    git(['push', '-q', 'origin', 'main'])
+    const label = `ADR-${localDateDigits(new Date().toISOString())}`
+    const alpha = ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'alpha', '--branch', 'feat-a']))
+    const beta = ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'beta', '--branch', 'feat-c']))
+    assert.equal(alpha, `RESERVED root ${label} docs/adr/${label}-alpha.md\n`)
+    assert.equal(beta, `RESERVED root ${label} docs/adr/${label}-beta.md\n`)
+  })
+
+  test('번호 꼴 폴더에 --date 를 주면 사용법 오류 2 다', () => {
+    const done = reserve(['--kind', 'adr', '--module', 'root', '--name', 'a', '--branch', 'feat-a', '--date', '2026-12-08'])
+    assert.equal(done.status, 2, done.stdout + done.stderr)
+    assert.match(done.stderr, /번호로 이름을 짓는다/)
+    assert.equal(existsSync(stateFile('adr-reservations.json')), false)
+    const empty = reserve(['--kind', 'adr', '--module', 'empty', '--name', 'a', '--branch', 'feat-a', '--date', '2026-12-08'])
+    assert.equal(empty.status, 2, empty.stdout + empty.stderr)
+    assert.match(empty.stderr, /번호로 이름을 짓는다/)
+    assert.equal(ok(reserve(['--kind', 'adr', '--module', 'api', '--name', 'b', '--branch', 'feat-a'])), 'RESERVED api ADR-004 modules/api/docs/adr/004-b.md\n')
+    const api = reserve(['--kind', 'adr', '--module', 'api', '--name', 'c', '--branch', 'feat-c', '--date', '2026-12-08'])
+    assert.equal(api.status, 2, api.stdout + api.stderr)
+    assert.match(api.stderr, /번호로 이름을 짓는다/)
+  })
+
+  test('--date 는 adr 이 아니거나 없는 날이면 사용법 오류 2 다', () => {
+    const sql = reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a', '--date', '2026-12-08'])
+    assert.equal(sql.status, 2, sql.stdout + sql.stderr)
+    assert.match(sql.stderr, /--date 는 --kind adr/)
+    for (const value of ['2026/12/08', '20261208', '2026-02-29', '2026-13-01', '2026-00-10']) {
+      const done = reserve(['--kind', 'adr', '--module', 'root', '--name', 'a', '--branch', 'feat-a', '--date', value])
+      assert.equal(done.status, 2, `${value}\n${done.stderr}`)
+      assert.match(done.stderr, value === '2026-02-29' || value === '2026-13-01' || value === '2026-00-10' ? /없는 날/ : /YYYY-MM-DD/)
+    }
+    const leap = reserve(['--kind', 'adr', '--module', 'root', '--name', 'a', '--branch', 'feat-a', '--date', '2024-02-29'])
+    assert.equal(leap.status, 2, leap.stdout + leap.stderr)
+    assert.match(leap.stderr, /번호로 이름을 짓는다/)
+    const prune = reserve(['--prune', '--date', '2026-12-08'])
+    assert.equal(prune.status, 2, prune.stdout + prune.stderr)
+    assert.match(prune.stderr, /--prune 은 --repo 와만/)
+  })
+
+  test('날짜 꼴 예약을 다시 부르면 저장된 날짜를 유지한다', () => {
+    commitDated()
+    const args = ['--kind', 'adr', '--module', 'root', '--name', 'new decision', '--branch', 'feat-a', '--date', '2026-12-08']
+    assert.equal(ok(reserve(args)), 'RESERVED root ADR-20261208 docs/adr/ADR-20261208-new-decision.md\n')
+    assert.equal(
+      ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'new decision', '--branch', 'feat-a'])),
+      'RESERVED root ADR-20261208 docs/adr/ADR-20261208-new-decision.md reused\n',
+    )
+  })
+
+  test('날짜 꼴에서 설명만 바꾼 --again 은 날짜를 유지한다', () => {
+    commitDated()
+    git(['checkout', '-q', '-B', 'feat-a'])
+    const oldPath = 'docs/adr/ADR-20261208-old-title.md'
+    const newPath = 'docs/adr/ADR-20261208-new-title.md'
+    assert.equal(
+      ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'old title', '--branch', 'feat-a', '--date', '2026-12-08'], { cwd: repo })),
+      `RESERVED root ADR-20261208 ${oldPath}\n`,
+    )
+    write(join(repo, oldPath), '# ADR-20261208 old\n')
+    assert.equal(
+      ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'new title', '--branch', 'feat-a', '--again', '--rename'], { cwd: repo })),
+      `RESERVED root ADR-20261208 ${newPath} same\nRENAMED ${oldPath} ${newPath}\n`,
+    )
+    assert.equal(existsSync(join(repo, oldPath)), false)
+    assert.equal(readFileSync(join(repo, newPath), 'utf8'), '# ADR-20261208 old\n')
+  })
+
+  test('날짜 꼴에서 그 날의 설명으로 --again 하면 예약을 밀지 않는다', () => {
+    commitDated()
+    assert.equal(
+      ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'old title', '--branch', 'feat-a', '--date', '2026-12-08'])),
+      'RESERVED root ADR-20261208 docs/adr/ADR-20261208-old-title.md\n',
+    )
+    const done = reserve(['--kind', 'adr', '--module', 'root', '--name', 'cache key', '--branch', 'feat-a', '--again'])
+    assert.equal(done.status, 2, done.stdout + done.stderr)
+    assert.match(done.stderr, /cache-key/)
+    assert.deepEqual(adrReservations().map((r) => [r.label, r.name]), [['ADR-20261208', 'old-title']])
+  })
+
+  test('열린 PR 의 같은 날 다른 설명은 받고 같은 설명은 거부한다', () => {
+    commitDated()
+    github({ open: [openPr(7, 'feat-b', 'docs/adr/ADR-20261208-from-pr.md')] })
+    assert.equal(
+      ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'another', '--branch', 'feat-a', '--date', '2026-12-08'])),
+      'RESERVED root ADR-20261208 docs/adr/ADR-20261208-another.md\n',
+    )
+    const clash = reserve(['--kind', 'adr', '--module', 'root', '--name', 'from pr', '--branch', 'feat-c', '--date', '2026-12-08'])
+    assert.equal(clash.status, 2, clash.stdout + clash.stderr)
+    assert.match(clash.stderr, /from-pr/)
   })
 
   test('ADR 예약이 여럿이면 설명만 바꾼 --again 이 번호를 유지하지 않는다', () => {

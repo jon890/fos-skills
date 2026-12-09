@@ -2,7 +2,7 @@
 // 파일은 만들지 않는다. 경로만 돌려주고 worker 가 그 이름으로 만든다. 명령이 만들면 다른 worktree 의 경로와 섞인다.
 //
 // 사용법:
-//     reserve-migration.ts --repo DIR --module M --name TEXT [--kind sql|java|adr] [--dir DIR] [--branch B] [--base B] [--again [--rename]]
+//     reserve-migration.ts --repo DIR --module M --name TEXT [--kind sql|java|adr] [--date YYYY-MM-DD] [--dir DIR] [--branch B] [--base B] [--again [--rename]]
 //     reserve-migration.ts --repo DIR --prune
 //
 //     --repo    대상 저장소. 주 checkout 으로 바꿔 쓴다. 예약 파일과 잠금은 그 주 checkout 의 <orch 루트>/state/ 에 있다.
@@ -14,7 +14,11 @@
 //               ADR 은 하이픈으로 이은 조각(lib/reservations.ts 의 adrSlug)으로 바꿔 비면 사용법 오류다
 //     --kind    sql(기본), java, adr. sql 은 migrations.dirs 의 폴더에 `V<버전>__<slug>.sql` 을,
 //               java 는 그 모듈의 migrations.watch 폴더에 `V<버전>__<이름>.java` 를 낸다. Flyway Java 마이그레이션은 클래스 이름이 파일 이름이다.
-//               adr 은 adr.dirs 폴더의 파일 이름 형식을 따른다. 번호 꼴은 lib/reservations.ts 의 「ADR 번호」 가 소유한다
+//               adr 은 adr.dirs 폴더의 파일 이름 형식을 따른다. 번호 꼴은 lib/reservations.ts 의 「ADR 번호」 가 소유한다.
+//               날짜 꼴(ADR-YYYYMMDD-<설명>.md)은 결정한 날을 쓰고 다음 번호로 밀지 않는다
+//     --date    YYYY-MM-DD. --kind adr 이고 폴더가 날짜 꼴일 때만. 없으면 예약한 날의 로컬 날짜를 쓴다.
+//               번호 꼴, 영역 꼴, 빈 폴더, adr 이 아닌 종류와 함께 주면 사용법 오류다. 없는 날도 사용법 오류다.
+//               같은 날의 같은 설명은 사용법 오류다. 예약 파일을 바꾸지 않는다
 //     --dir     --kind java 에서 그 모듈의 migrations.watch 폴더가 여럿일 때 고른다. 하나면 생략한다.
 //               목록에 없는 폴더, 여럿인데 생략, --kind sql 과 함께 주면 사용법 오류다
 //     --branch  예약할 브랜치. 기본은 작업 디렉터리의 `git branch --show-current` 다. worker 는 자기 worktree 에서 부른다. 비면 사용법 오류다
@@ -40,6 +44,7 @@
 // 번호: SQL 과 Java 는 같은 모듈의 번호 공간을 함께 쓴다(dirs 와 watch 를 모두 센다). ADR 은 adr.dirs 의 폴더마다 번호 공간이 따로다.
 //     base 최고, 열린 PR 이 더한 그 모듈 마이그레이션(ADR 이면 그 폴더의 ADR), 남은 예약 가운데 가장 큰 것의 첫 자리를 올린다.
 //     첫 자리가 14자리 UTC 시각(YYYYMMDDHHMMSS)이면 1초 뒤의 시각이다. 초, 분, 시, 날, 달을 넘긴다. 그 밖에는 1 을 더한다.
+//     날짜 꼴 ADR 은 그 덧셈을 하지 않는다. 결정한 날(--date, 없으면 예약한 날의 로컬 날짜)을 그대로 쓰고, 같은 날의 같은 설명은 거부한다.
 //     같은 브랜치, 모듈, 설명의 예약이 있으면 그 예약을 다시 준다. 설명이 다르고 그 브랜치와 모듈의 예약이 하나이며
 //     번호가 아직 유효하면 번호를 유지하고 설명과 경로만 바꾼다. 그 번호가 base 최고 이하가 됐거나(다른 PC 에서 같은 번호가 머지됨)
 //     다른 브랜치의 열린 PR 이나 다른 예약과 같으면 새로 정한다. 판정은 lib/reservations.ts 의 choose 가 소유한다.
@@ -126,15 +131,16 @@ import { ghJson } from '../lib/gh.ts'
 import { defaultBase, git, mainCheckout, repoArgProblem } from '../lib/git.ts'
 import { makeParent } from '../lib/paths.ts'
 import { completePullFiles } from '../lib/pr-files.ts'
-import { adrDirs, adrOf, addedPaths, choose, lockFile, migrationName, ownReservation, prune, readReservations, writeReservations } from '../lib/reservations.ts'
+import { adrDirs, adrOf, addedPaths, choose, lockFile, migrationName, ownReservation, prune, readReservations, ReserveRejected, writeReservations } from '../lib/reservations.ts'
 import type { Reservation, ReservationStore, ReserveKind } from '../lib/reservations.ts'
 
 const USAGE = [
-  '사용법: orch queue reserve --module M --name TEXT [--kind sql|java|adr] [--repo DIR] [--dir DIR] [--branch B] [--base B] [--again [--rename]]',
+  '사용법: orch queue reserve --module M --name TEXT [--kind sql|java|adr] [--date YYYY-MM-DD] [--repo DIR] [--dir DIR] [--branch B] [--base B] [--again [--rename]]',
   '        orch queue reserve prune [--repo DIR]',
   '지시서의 orch-reserved 경로가 있으면 그 경로를 쓰고, 없으면 자기 워크트리에서 예약한다.',
   '--module 은 설정의 migrations.dirs(sql, 기본), migrations.watch(java), adr.dirs(adr) 에서 고른다.',
   '--name 은 영문 설명이다. Java 는 폴더의 파일명 형식(snake_case 또는 PascalCase)을 따른다. 후보 폴더가 여럿이면 --dir 로 고른다.',
+  '--date 는 --kind adr 이고 폴더가 ADR-YYYYMMDD-<설명>.md 일 때만 쓴다. 없으면 예약한 날의 로컬 날짜다. 같은 날의 같은 설명은 다음 날로 밀지 않고 사용법 오류다.',
   '0 RESERVED 면 그 경로를 쓴다. reused 는 같은 번호다. renewed 면 기존 파일과 번호를 인용한 곳을 함께 고친다. 설명만 바꾼 --again 은 예약이 하나이고 번호가 유효하면 번호를 유지한다.',
   '--again 의 RESERVED 줄 끝 same 은 옛 번호 그대로, new <옛 번호> 는 번호가 바뀌어 파일 이름과 번호를 인용한 곳을 고쳐야 한다는 뜻이다.',
   '1 조회 실패 또는 4 잠금 오류면 한 번 다시 부른다. 다시 실패하거나 2 사용법 오류면 출력과 함께 ask 한다.',
@@ -148,6 +154,19 @@ const OPEN_LIMIT = 200
 
 class Usage extends Error {}
 
+function decisionDigits(value: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  if (!match) throw new Usage('--date 는 YYYY-MM-DD 다')
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const date = new Date(Date.UTC(year, month - 1, day))
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+    throw new Usage(`--date 가 없는 날이다: ${value}`)
+  }
+  return `${match[1]}${match[2]}${match[3]}`
+}
+
 type Target = {
   module: string
   name: string
@@ -156,6 +175,8 @@ type Target = {
   base: string
   again: boolean
   rename: boolean
+  // 날짜 꼴 ADR 의 결정한 날(YYYYMMDD). 없으면 예약한 날의 로컬 날짜
+  decided?: string
   dir: string
   // base 에서 읽을 폴더와, 경로를 그 모듈의 번호로 바꾸는 판정. 마이그레이션은 모든 감시 폴더를 읽고, ADR 은 그 폴더 하나만 읽는다
   listed: string[]
@@ -245,17 +266,20 @@ function pruneJudge(repo: string): (r: Reservation) => Verdict {
 function lookupNumbers(
   repo: string,
   target: Target,
-): { ok: true; baseMax: Migration | null; open: { branch: string; migrations: Migration[] }[] } | { ok: false; error: string } {
+): { ok: true; baseMax: Migration | null; baseFiles: Migration[]; open: { branch: string; migrations: Migration[] }[] } | { ok: false; error: string } {
   const { base, module, numberOf } = target
   const fetched = git(repo, ['fetch', '--quiet', 'origin', base])
   if (fetched.code !== 0) return { ok: false, error: `origin ${base} 를 받지 못했다(종료 코드 ${fetched.code}): ${fetched.stderr}` }
   let baseMax: Migration | null = null
+  const baseFiles: Migration[] = []
   for (const dir of target.listed) {
     const listed = git(repo, ['ls-tree', '-r', '--name-only', `origin/${base}`, '--', dir])
     if (listed.code !== 0) return { ok: false, error: `origin/${base} 의 ${dir} 를 읽지 못했다(종료 코드 ${listed.code}): ${listed.stderr}` }
     for (const path of listed.stdout.split('\n')) {
       const found = path ? numberOf(path) : null
-      if (found && found.module === module && (!baseMax || compareVersion(found.version, baseMax.version) > 0)) baseMax = found
+      if (!found || found.module !== module) continue
+      baseFiles.push(found)
+      if (!baseMax || compareVersion(found.version, baseMax.version) > 0) baseMax = found
     }
   }
   const got = ghJson<unknown>(['pr', 'list', '--state', 'open', '--limit', String(OPEN_LIMIT), '--json', OPEN_FIELDS], { cwd: repo })
@@ -275,7 +299,7 @@ function lookupNumbers(
         .filter((m): m is Migration => m !== null && m.module === module),
     })
   }
-  return { ok: true, baseMax, open }
+  return { ok: true, baseMax, baseFiles, open }
 }
 
 function escapeRegExp(text: string): string {
@@ -348,6 +372,7 @@ function parse(argv: string[]): { repo: string; prune: boolean; values: Record<s
     dir: { type: 'string' },
     branch: { type: 'string' },
     base: { type: 'string' },
+    date: { type: 'string' },
     again: { type: 'boolean', default: false },
     rename: { type: 'boolean', default: false },
     prune: { type: 'boolean', default: false },
@@ -355,7 +380,7 @@ function parse(argv: string[]): { repo: string; prune: boolean; values: Record<s
   } as const
   let values
   try {
-    values = parseArgs({ args: expandArgs(argv, options, ['name', 'branch', 'base', 'module', 'kind', 'dir']), options }).values
+    values = parseArgs({ args: expandArgs(argv, options, ['name', 'branch', 'base', 'module', 'kind', 'dir', 'date']), options }).values
   } catch (e) {
     throw new Usage((e as Error).message)
   }
@@ -364,7 +389,7 @@ function parse(argv: string[]): { repo: string; prune: boolean; values: Record<s
   const repoProblem = repoArgProblem(values.repo)
   if (repoProblem) throw new Usage(repoProblem)
   if (values.prune) {
-    const extra = (['module', 'name', 'kind', 'dir', 'branch', 'base'] as const).filter((key) => values[key] !== undefined)
+    const extra = (['module', 'name', 'kind', 'dir', 'branch', 'base', 'date'] as const).filter((key) => values[key] !== undefined)
     if (extra.length > 0 || values.again || values.rename) throw new Usage('--prune 은 --repo 와만 준다')
   } else {
     if (!values.module) throw new Usage('--module 이 필요하다')
@@ -374,6 +399,8 @@ function parse(argv: string[]): { repo: string; prune: boolean; values: Record<s
       throw new Usage(`--kind 는 sql, java, adr 중 하나다: ${values.kind}`)
     }
     if (values.dir !== undefined && values.kind !== 'java') throw new Usage('--dir 는 --kind java 와만 준다')
+    if (values.date !== undefined && values.kind !== 'adr') throw new Usage('--date 는 --kind adr 과만 준다')
+    if (typeof values.date === 'string') decisionDigits(values.date)
   }
   return { repo: values.repo, prune: values.prune, values }
 }
@@ -454,7 +481,8 @@ async function main(argv: string[]): Promise<number> {
       if (!branch) throw new Usage('--branch 가 없고 작업 디렉터리의 현재 브랜치도 읽지 못했다')
       // origin 에서 받으므로 `origin/develop` 처럼 원격 접두를 붙여 줘도 브랜치 이름만 쓴다. 붙인 채로 fetch 하면 실패한다
       const base = ((values.base as string | undefined) || defaultBase(repo) || 'main').replace(/^origin\//, '')
-      target = { module, name, kind, branch, base, again: values.again === true, rename: values.rename === true, ...dirs }
+      const decided = typeof values.date === 'string' ? decisionDigits(values.date) : undefined
+      target = { module, name, kind, branch, base, again: values.again === true, rename: values.rename === true, decided, ...dirs }
     } catch (e) {
       if (e instanceof ConfigError) {
         process.stderr.write(`reserve-migration: ${e.message}\n`)
@@ -519,18 +547,28 @@ async function main(argv: string[]): Promise<number> {
         // --rename 이 바꿀 파일. 설명이 달라도 예약이 하나면 그 경로다(lib/reservations.ts 의 ownReservation)
         const own = migrationName(target.name, target.kind)
         previous = ownReservation(current.list, target.branch, target.module, own, target.again)
-        picked = choose({
-          module: target.module,
-          name: target.name,
-          branch: target.branch,
-          again: target.again,
-          dir: target.dir,
-          kind: target.kind,
-          at: new Date().toISOString(),
-          baseMax: lookup.baseMax,
-          open: lookup.open,
-          reservations: kept,
-        })
+        try {
+          picked = choose({
+            module: target.module,
+            name: target.name,
+            branch: target.branch,
+            again: target.again,
+            dir: target.dir,
+            kind: target.kind,
+            decided: target.decided,
+            at: new Date().toISOString(),
+            baseMax: lookup.baseMax,
+            baseFiles: lookup.baseFiles,
+            open: lookup.open,
+            reservations: kept,
+          })
+        } catch (e) {
+          if (e instanceof ReserveRejected) {
+            process.stderr.write(`${USAGE}\nreserve-migration: ${e.message}\n`)
+            return 2
+          }
+          throw e
+        }
         chosen = picked
       }
       // --prune 은 형식이 틀린 예약만 있어도 다시 써서 뺀다(머리 주석의 PRUNED-INVALID)

@@ -5,7 +5,9 @@
 //   ADR 은 같은 폴더의 adr-reservations.json 이다. ADR 예약을 따로 두는 것은 자동 머지가 ADR 번호를 마이그레이션 번호로 세지 않게 하려는 것이다.
 //   {"reservations": [{"module", "version"(숫자 목록), "label"(`V13`, ADR 은 `ADR-084`), "branch", "name"(파일 이름의 설명 조각),
 //   "path"(저장소 루트 기준 파일 경로), "at"(ISO 8601 UTC)}]}
-//   (module, version) 은 한 항목에만 있고, (branch, module, name) 도 한 항목에만 있다(docs/data-schema.md 의 행). 두 파일의 module 은 서로 다른 이름 공간이다.
+//   (branch, module, name) 은 한 항목에만 있다. 번호 꼴은 (module, version) 도 한 항목에만 있다.
+//   날짜 꼴 ADR(ADR-YYYYMMDD-<설명>.md)은 같은 날의 다른 설명을 허용해 (module, version) 이 겹칠 수 있다. 그때는 (module, version, name) 이 한 항목이다.
+//   두 파일의 module 은 서로 다른 이름 공간이다.
 //   name 은 받은 설명을 migrationName 으로 바꾼 값이다. SQL 은 slug, Java 는 받은 이름 그대로, ADR 은 adrSlug 다. 같은 예약인지 이 값으로 가린다.
 //   again 이고 그 브랜치와 모듈의 예약이 하나면 설명이 달라도 그 예약을 다시 정한다. 여럿이면 어느 것인지 정하지 않는다.
 //   쓰는 쪽은 잠금 안에서 옆 파일(<파일>.<pid>.tmp)에 쓰고 rename 한다. 읽는 쪽은 잠금 없이 읽어도 반쯤 쓴 파일을 보지 않는다.
@@ -21,6 +23,13 @@
 //   폴더마다 번호가 따로다. label 은 파일의 번호(`084` 만 있으면 `ADR-084`)다.
 //   파일 이름의 접두사는 base 최고 ADR 을 따른다. base 에 ADR 이 없으면 열린 PR 과 다른 예약의 최고 번호를 따른다.
 //   새 번호는 접두사를 가리지 않고 모두 세며, 자릿수는 센 항목 중 같은 접두사의 가장 긴 자릿수를 따른다. 빈 폴더의 기본값은 001 이다.
+//   날짜 꼴(ADR-YYYYMMDD-<설명>.md, plan adr-docs.ts 의 DATE_NAME 과 같은 식. core/reservations.ts 의 adrDateName)은 번호에 1 을 더하지 않는다.
+//   base 파일이 그 꼴이면 날짜 꼴이다. base 가 없으면 그 모듈에서 가장 높은 열린 PR 이나 예약의 경로가 그 꼴일 때 날짜 꼴이다.
+//   빈 폴더와 번호 꼴, 영역 꼴(ADR-B30)은 다음 번호다. 여덟 자리가 아닌 ADR-07 도 번호 꼴이다.
+//   날짜 꼴의 새 예약은 받은 결정한 날(decided, YYYYMMDD)이고, 없으면 at 의 로컬 달력 날짜다. 경로는 ADR- 접두사를 유지한다.
+//   같은 날의 다른 설명은 허용한다. 같은 날의 같은 설명은 ReserveRejected 이고 다음 날로 밀지 않는다.
+//   같은 (branch, module, name) 을 다시 부르면 저장된 날짜를 유지한다. decided 가 그 날짜와 다르면 받은 날로 다시 정한다.
+//   번호 꼴 폴더에 decided 를 주면 ReserveRejected 다.
 //
 // 판정:
 //   - nextVersion  그 모듈의 version[0] 최대를 올린 [n] 과 V<n>. 없으면 [1], V1.
@@ -34,7 +43,8 @@
 //                  예약의 경로가 이번에 받은 폴더와 종류로 만든 경로와 다르면(SQL 로 받고 Java 로 다시 부름) 새로 정한다(renewed).
 //                  새로 정할 때는 base 최고, 열린 PR 이 더한 그 모듈 파일, 다시 정하는 예약을 뺀 남은 예약을 모두 센다.
 //                  같은 브랜치의 열린 PR 파일도 세되, 다시 정하는 예약과 같은 (모듈, 번호)인 마이그레이션이나 같은 경로의 ADR 하나는 뺀다.
-//                  kind 가 adr 이면 label 과 경로를 위 「ADR 번호」 꼴로 만든다. 부르는 쪽은 ADR 예약 파일의 목록을 넘긴다
+//                  kind 가 adr 이면 label 과 경로를 위 「ADR 번호」 꼴로 만든다. 부르는 쪽은 ADR 예약 파일의 목록을 넘긴다.
+//                  날짜 꼴이면 위 날짜 규칙을 따르고 nextVersion 으로 내려가지 않는다. 같은 날의 같은 설명이면 ReserveRejected 다.
 //   - prune        gone 이 true 인 항목만 지운다. null(판정 못 함)과 false 는 남긴다. 지우면 그 번호가 다시 나가기 때문이다
 
 import { isObject } from '../core/json.ts'
@@ -42,7 +52,7 @@ import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { compareVersion } from './auto-merge.ts'
 import type { Migration } from './auto-merge.ts'
-import { adrDirs, adrFileNumber } from '../core/reservations.ts'
+import { adrDateName, adrDirs, adrFileNumber } from '../core/reservations.ts'
 import { makeParent, pathOf } from './paths.ts'
 
 export type Reservation = { module: string; version: number[]; label: string; branch: string; name: string; path: string; at: string }
@@ -313,6 +323,73 @@ function sameFileKind(path: string, kind: ReserveKind): boolean {
   return path.endsWith('.sql')
 }
 
+// 날짜 꼴이 아니라서, 또는 같은 날의 같은 설명이라 예약하지 않는다. reserve-migration.ts 가 사용법 오류(2)로 돌린다.
+export class ReserveRejected extends Error {}
+
+// at 의 로컬 달력 날짜. UTC 로 자르면 한국 저녁이 전날이 된다.
+export function localDateDigits(at: string): string {
+  const date = new Date(at)
+  if (Number.isNaN(date.getTime())) throw new ReserveRejected(`예약 시각을 날짜로 읽지 못했다: ${at}`)
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${date.getFullYear()}${month}${day}`
+}
+
+// 번호가 더 크거나, 같으면 경로가 앞서는 쪽을 남긴다. 다른 모듈은 그대로 둔다.
+function higherPath(best: { version: number; path: string } | null, module: string, mod: string, version: number, path: string): { version: number; path: string } | null {
+  if (mod !== module || !Number.isFinite(version)) return best
+  if (!best || version > best.version || (version === best.version && path < best.path)) return { version, path }
+  return best
+}
+
+// base 가 있으면 그 파일만 본다. 없으면 가장 높은 열린 PR 이나 예약의 경로를 본다.
+function dateFolder(module: string, base: Migration | null, open: { migrations: Migration[] }[], reservations: Reservation[]): boolean {
+  if (base) return adrDateName(base.path) !== null
+  let best: { version: number; path: string } | null = null
+  for (const row of open) for (const found of row.migrations) best = higherPath(best, module, found.module, found.version[0], found.path)
+  for (const reservation of reservations) best = higherPath(best, module, reservation.module, reservation.version[0], reservation.path)
+  return best !== null && adrDateName(best.path) !== null
+}
+
+function sameDateSlug(path: string, ymd: string, slug: string): boolean {
+  const dated = adrDateName(path)
+  return dated !== null && dated.digits === ymd && dated.slug === slug
+}
+
+// skipPath 는 다시 쓰는 우리 예약의 경로다. 그 경로의 기준 파일과 열린 PR 만 뺀다.
+// 다른 예약은 경로가 같아도 충돌이다. 날짜 꼴은 같은 날의 같은 설명이 같은 경로를 만들기 때문이다.
+function dateTaken(
+  module: string,
+  ymd: string,
+  slug: string,
+  skipPath: string | null,
+  baseFiles: Migration[],
+  open: { migrations: Migration[] }[],
+  rest: Reservation[],
+): boolean {
+  const hit = (mod: string, path: string) => mod === module && path !== skipPath && sameDateSlug(path, ymd, slug)
+  for (const found of baseFiles) if (hit(found.module, found.path)) return true
+  for (const row of open) {
+    for (const found of row.migrations) if (hit(found.module, found.path)) return true
+  }
+  const label = `ADR-${ymd}`
+  for (const reservation of rest) {
+    if (reservation.module !== module) continue
+    if ((reservation.label === label && reservation.name === slug) || sameDateSlug(reservation.path, ymd, slug)) return true
+  }
+  return false
+}
+
+function storedYmd(reservation: Reservation): string | null {
+  const fromLabel = /^ADR-(\d{8})$/.exec(reservation.label)
+  if (fromLabel) return fromLabel[1]
+  return adrDateName(reservation.path)?.digits ?? null
+}
+
+function rejectSameDate(ymd: string, slug: string): never {
+  throw new ReserveRejected(`같은 날의 같은 설명이 이미 있다: ADR-${ymd} / ${slug}. 설명을 바꾼다.`)
+}
+
 export function choose(input: {
   module: string
   name: string
@@ -321,8 +398,12 @@ export function choose(input: {
   dir: string
   // 기본 sql. java 면 name 을 대소문자 그대로 쓰고 .java 경로를, adr 이면 폴더의 ADR 형식에 맞춘 경로를 낸다
   kind?: ReserveKind
+  // 날짜 꼴 ADR 의 결정한 날(YYYYMMDD). 없으면 at 의 로컬 날짜. 번호 꼴에 주면 ReserveRejected
+  decided?: string
   at: string
   baseMax: Migration | null
+  // 기준 브랜치의 그 모듈 파일 전부. 날짜 꼴은 최고만 보면 더 낮은 날의 같은 설명을 놓친다. 없으면 baseMax 만 본다.
+  baseFiles?: Migration[]
   open: { branch: string; migrations: Migration[] }[]
   reservations: Reservation[]
 }): { reservation: Reservation; reused: boolean; renewed: boolean; list: Reservation[] } {
@@ -332,6 +413,50 @@ export function choose(input: {
   const mine = ownReservation(reservations, branch, module, name, input.again)
   const rest = reservations.filter((r) => r !== mine)
   const base = baseMax && baseMax.module === module ? baseMax : null
+  const baseFiles = input.baseFiles ?? (base ? [base] : [])
+  const dateMode = kind === 'adr' && dateFolder(module, base, open, reservations)
+  if (input.decided !== undefined && !/^\d{8}$/.test(input.decided)) {
+    throw new ReserveRejected(`결정한 날은 YYYYMMDD 여덟 자리여야 한다: ${input.decided}`)
+  }
+  if (input.decided !== undefined && !dateMode) {
+    throw new ReserveRejected('이 폴더는 번호로 이름을 짓는다. --date 는 ADR-YYYYMMDD-<설명>.md 꼴에서만 쓴다.')
+  }
+  // 날짜 꼴은 번호 비교로 낡았다고 보지 않는다. 나중 날짜가 base 에 있어도 저장된 날을 유지한다.
+  if (dateMode) {
+    const explicit = input.decided
+    const ownFile = mine !== null && reservationDir(mine.path) === input.dir.replace(/\/+$/, '') && sameFileKind(mine.path, 'adr')
+    const stored = mine && ownFile ? storedYmd(mine) : null
+    if (mine && stored && !input.again && (explicit === undefined || explicit === stored)) {
+      if (dateTaken(module, stored, mine.name, mine.path, baseFiles, open, rest)) rejectSameDate(stored, mine.name)
+      return { reservation: mine, reused: true, renewed: false, list: reservations }
+    }
+    // --again 으로 설명만 바꾼다. 그 날의 설명이 이미 있으면 오늘로 밀지 않고 거부한다.
+    if (mine && stored && input.again && mine.name !== name && explicit === undefined) {
+      if (dateTaken(module, stored, name, mine.path, baseFiles, open, rest)) rejectSameDate(stored, name)
+      const label = `ADR-${stored}`
+      const reservation: Reservation = {
+        ...mine,
+        name,
+        label,
+        version: [Number(stored)],
+        path: migrationPath(input.dir, label, name, 'adr', true),
+      }
+      return { reservation, reused: false, renewed: false, list: [...rest, reservation] }
+    }
+    const ymd = explicit ?? localDateDigits(input.at)
+    if (dateTaken(module, ymd, name, mine?.path ?? null, baseFiles, open, rest)) rejectSameDate(ymd, name)
+    const label = `ADR-${ymd}`
+    const reservation: Reservation = {
+      module,
+      version: [Number(ymd)],
+      label,
+      branch,
+      name,
+      path: migrationPath(input.dir, label, name, 'adr', true),
+      at: input.at,
+    }
+    return { reservation, reused: false, renewed: mine !== null && !input.again, list: [...rest, reservation] }
+  }
   // 설명만 바뀐 --again. 번호가 아직 이 브랜치 것이면 유지하고 경로의 설명만 바꾼다. 무효면 아래 재배정으로 내려간다.
   if (mine && input.again && mine.name !== name && reservationDir(mine.path) === input.dir.replace(/\/+$/, '') && sameFileKind(mine.path, kind)) {
     const stale = base !== null && compareVersion(mine.version, base.version) <= 0

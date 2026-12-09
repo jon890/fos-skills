@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
+import { adrDateName } from '../scripts/core/reservations.ts'
 import { ConfigError } from '../scripts/lib/config.ts'
 import {
   adrDirs,
@@ -14,12 +15,14 @@ import {
   addedPaths,
   pullRequestFiles,
   choose,
+  localDateDigits,
   migrationName,
   migrationPath,
   nextVersion,
   prune,
   readReservations,
   reservationsFile,
+  ReserveRejected,
   slug,
   writeReservations,
 } from '../scripts/lib/reservations.ts'
@@ -445,6 +448,224 @@ describe('choose 의 ADR', () => {
     assert.equal(got.reservation.label, 'ADR-018')
     assert.equal(got.reservation.name, 'new-title')
     assert.deepEqual(got.list.map((r) => r.name), ['new-title'])
+  })
+
+  function dated(digits: string, slugName: string, module = 'root'): Migration {
+    const label = `ADR-${digits}`
+    return { module, version: [Number(digits)], label, path: `docs/adr/${label}-${slugName}.md` }
+  }
+
+  function datedRes(branch: string, digits: string, name: string): Reservation {
+    const label = `ADR-${digits}`
+    return { module: 'root', version: [Number(digits)], label, branch, name, path: `docs/adr/${label}-${name}.md`, at: AT }
+  }
+
+  test('여덟 자리 ADR-YYYYMMDD 만 날짜 꼴이다', () => {
+    assert.deepEqual(adrDateName('docs/adr/ADR-20261208-cache-key.md'), { digits: '20261208', slug: 'cache-key' })
+    assert.equal(adrDateName('docs/adr/ADR-07-x.md'), null)
+    assert.equal(adrDateName('docs/adr/ADR-B30-x.md'), null)
+    assert.equal(adrDateName('docs/adr/20261208-cache-key.md'), null)
+    assert.equal(adrDateName('docs/adr/017-a.md'), null)
+  })
+
+  test('날짜 꼴은 같은 날의 다른 설명도 결정한 날을 유지한다', () => {
+    const baseMax = dated('20261208', 'cache-key')
+    const earlier = datedRes('feat-c', '20261208', 'other')
+    const got = choose(adrInput({ name: 'New decision', decided: '20261208', baseMax, open: [], reservations: [earlier] }))
+    assert.equal(got.reservation.label, 'ADR-20261208')
+    assert.equal(got.reservation.name, 'new-decision')
+    assert.equal(got.reservation.path, 'docs/adr/ADR-20261208-new-decision.md')
+    assert.deepEqual(got.reservation.version, [20261208])
+    assert.deepEqual(got.list.map((r) => [r.label, r.name]), [
+      ['ADR-20261208', 'other'],
+      ['ADR-20261208', 'new-decision'],
+    ])
+  })
+
+  test('날짜 꼴에서 같은 날의 같은 설명은 다음 날로 밀지 않고 거부한다', () => {
+    const baseMax = dated('20261208', 'cache-key')
+    assert.throws(
+      () => choose(adrInput({ name: 'cache key', decided: '20261208', baseMax, open: [], reservations: [] })),
+      (error: unknown) => error instanceof ReserveRejected && /ADR-20261208 \/ cache-key/.test((error as Error).message),
+    )
+    const earlier = datedRes('feat-c', '20261208', 'cache-key')
+    assert.throws(
+      () => choose(adrInput({ name: 'cache key', decided: '20261208', baseMax: dated('20261209', 'other'), open: [], reservations: [earlier] })),
+      ReserveRejected,
+    )
+  })
+
+  test('받은 결정한 날은 예약 시각의 날짜보다 앞선다', () => {
+    const got = choose(adrInput({
+      name: 'later',
+      decided: '20261208',
+      at: '2026-12-10T15:00:00.000Z',
+      baseMax: dated('20261208', 'cache-key'),
+      open: [],
+      reservations: [],
+    }))
+    assert.equal(got.reservation.label, 'ADR-20261208')
+    assert.equal(got.renewed, false)
+  })
+
+  test('결정한 날을 생략하면 같은 날의 다른 설명도 예약 시각의 로컬 날짜다', () => {
+    const at = '2026-12-08T12:00:00.000Z'
+    const baseMax = dated('20261208', 'cache-key')
+    const first = choose(adrInput({ name: 'one', at, baseMax, open: [], reservations: [] }))
+    const second = choose(adrInput({ name: 'two', at, baseMax, open: [], reservations: [first.reservation] }))
+    const label = `ADR-${localDateDigits(at)}`
+    assert.equal(first.reservation.label, label)
+    assert.equal(second.reservation.label, label)
+    assert.equal(second.reservation.path, `docs/adr/${label}-two.md`)
+  })
+
+  test('번호 꼴 폴더에 결정한 날을 주면 거부한다', () => {
+    assert.throws(() => choose(adrInput({ decided: '20261208' })), (error: unknown) => {
+      return error instanceof ReserveRejected && /번호로 이름을 짓는다/.test((error as Error).message)
+    })
+    assert.throws(
+      () => choose(adrInput({ decided: '20261208', baseMax: null, open: [], reservations: [] })),
+      ReserveRejected,
+    )
+    const baseMax = adrOf('docs/adr/ADR-07-x.md', { root: 'docs/adr' })
+    assert.equal(choose(adrInput({ baseMax, open: [], reservations: [] })).reservation.label, 'ADR-08')
+    assert.throws(() => choose(adrInput({ decided: '20261208', baseMax, open: [], reservations: [] })), ReserveRejected)
+  })
+
+  test('같은 브랜치와 설명이면 저장된 날짜를 다시 준다', () => {
+    const mine = datedRes('feat-a', '20261208', 'new-decision')
+    const got = choose(adrInput({
+      name: 'new decision',
+      at: '2026-12-10T00:00:00.000Z',
+      baseMax: dated('20261209', 'other'),
+      open: [],
+      reservations: [mine],
+    }))
+    assert.equal(got.reused, true)
+    assert.equal(got.reservation, mine)
+  })
+
+  test('again 으로 설명만 바꾸면 날짜를 유지하고 설명만 바꾼다', () => {
+    const mine = datedRes('feat-a', '20261208', 'old-title')
+    const got = choose(adrInput({
+      again: true,
+      name: 'New title',
+      at: '2026-12-10T00:00:00.000Z',
+      baseMax: dated('20261208', 'cache-key'),
+      open: [],
+      reservations: [mine],
+    }))
+    assert.equal(got.reused, false)
+    assert.equal(got.renewed, false)
+    assert.equal(got.reservation.label, 'ADR-20261208')
+    assert.equal(got.reservation.name, 'new-title')
+    assert.equal(got.reservation.path, 'docs/adr/ADR-20261208-new-title.md')
+    assert.equal(got.reservation.at, mine.at)
+  })
+
+  test('again 으로 바꾼 설명이 그 날에 있으면 날짜를 밀지 않고 거부한다', () => {
+    const mine = datedRes('feat-a', '20261208', 'old-title')
+    assert.throws(
+      () => choose(adrInput({
+        again: true,
+        name: 'cache key',
+        at: '2026-12-10T00:00:00.000Z',
+        baseMax: dated('20261208', 'cache-key'),
+        open: [],
+        reservations: [mine],
+      })),
+      (error: unknown) => error instanceof ReserveRejected && /ADR-20261208 \/ cache-key/.test((error as Error).message),
+    )
+  })
+
+  test('저장된 날짜와 다른 결정한 날을 주면 그 날로 다시 정한다', () => {
+    const mine = datedRes('feat-a', '20261208', 'new-decision')
+    const got = choose(adrInput({
+      name: 'new decision',
+      decided: '20261210',
+      baseMax: dated('20261208', 'cache-key'),
+      open: [],
+      reservations: [mine],
+    }))
+    assert.equal(got.renewed, true)
+    assert.equal(got.reused, false)
+    assert.equal(got.reservation.label, 'ADR-20261210')
+    assert.equal(got.reservation.path, 'docs/adr/ADR-20261210-new-decision.md')
+    assert.equal(got.list.some((r) => r.name === 'new-decision' && r.label === 'ADR-20261208'), false)
+  })
+
+  test('같은 날의 다른 설명이 열린 PR 에 있어도 새 설명은 그 날을 받는다', () => {
+    const got = choose(adrInput({
+      name: 'another',
+      decided: '20261208',
+      baseMax: dated('20261208', 'cache-key'),
+      open: [{ branch: 'feat-b', migrations: [dated('20261208', 'from-pr')] }],
+      reservations: [],
+    }))
+    assert.equal(got.reservation.label, 'ADR-20261208')
+    assert.equal(got.reservation.name, 'another')
+  })
+
+  test('열린 PR 이 같은 날의 같은 설명을 쓰면 거부한다', () => {
+    assert.throws(
+      () => choose(adrInput({
+        name: 'cache key',
+        decided: '20261208',
+        baseMax: dated('20261208', 'older'),
+        open: [{ branch: 'feat-b', migrations: [dated('20261208', 'cache-key')] }],
+        reservations: [],
+      })),
+      ReserveRejected,
+    )
+  })
+
+  test('base 가 없고 가장 높은 열린 PR 이 날짜 꼴이면 그 꼴을 따른다', () => {
+    const got = choose(adrInput({
+      name: 'another',
+      decided: '20261208',
+      baseMax: null,
+      open: [{ branch: 'feat-b', migrations: [dated('20261208', 'from-pr')] }],
+      reservations: [],
+    }))
+    assert.equal(got.reservation.path, 'docs/adr/ADR-20261208-another.md')
+  })
+
+  test('기준 브랜치의 더 낮은 날짜 파일도 같은 설명을 거부한다', () => {
+    const older = dated('20261208', 'cache-key')
+    const newer = dated('20261209', 'other')
+    assert.throws(
+      () => choose(adrInput({
+        name: 'cache key',
+        decided: '20261208',
+        baseMax: newer,
+        baseFiles: [older, newer],
+        open: [],
+        reservations: [],
+      })),
+      ReserveRejected,
+    )
+  })
+
+  test('다시 줄 예약과 같은 날의 같은 설명이 다른 브랜치에 있으면 거부한다', () => {
+    const mine = datedRes('feat-a', '20261208', 'cache-key')
+    const other = datedRes('feat-c', '20261208', 'cache-key')
+    assert.throws(
+      () => choose(adrInput({
+        name: 'cache key',
+        at: '2026-12-10T00:00:00.000Z',
+        baseMax: dated('20261209', 'other'),
+        open: [],
+        reservations: [other, mine],
+      })),
+      ReserveRejected,
+    )
+  })
+
+  test('예약 시각을 날짜로 읽지 못하면 거부한다', () => {
+    assert.throws(
+      () => choose(adrInput({ name: 'x', at: 'not-a-date', baseMax: dated('20261208', 'a'), open: [], reservations: [] })),
+      ReserveRejected,
+    )
   })
 })
 
