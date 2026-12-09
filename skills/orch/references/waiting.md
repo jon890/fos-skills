@@ -20,7 +20,7 @@ gh 가 GitHub 에 연결하지 못하면 루프는 `loop.log` 에 그 틱의 `LO
 같은 틱의 나머지 gh 호출은 건너뛰고 질문 확인과 로컬 정리는 계속한다. 다음 틱에서 다시 연결을 시도한다.
 CI 실패, 충돌, 멈춤과 조회 실패는 기존 중복 억제 규칙을 따른다. 보내지 못하면 NOTICE-FAIL 을 기록하고 다음 틱에서 다시 시도한다. Run 없는 옛 루프는 로그에만 남긴다.
 `queue.hold_check` 와 같은 이름의 검사가 실패하면 PR 본문을 조회한다. 같은 HEAD 의 본문에 `머지 보류:` 줄이 있으면 그 검사 이름을 worker 메시지와 `CI-FAILED` 알림에서 뺀다. 보류 검사만 실패했으면 `loop.log` 에 `CI-HOLD` 를 남긴다. 같은 HEAD 에서 보류 줄이 사라지거나 다른 검사가 실패하면 `CI-FAILED` 를 보낸다.
-DONE-SUSPECT 는 준비 근거 없는 완료 보고, WORKER-LOST 는 끊긴 worker 를 뜻한다. 완료·끊김 이벤트와 보드 PR 연결도 루프가 맡는다. 첫 루프 틱은 지난 완료 보고를 알리지 않는다.
+DONE-SUSPECT 는 준비 근거 없는 완료 보고, WORKER-LOST 는 끊긴 worker 를 뜻한다. 완료·끊김 이벤트와 보드 PR 연결도 루프가 맡는다. 첫 루프 틱은 지난 완료 보고를 알리지 않는다. WORKER-LOST 도 그 Run 의 기록이 없으면 이미 끊긴 dispatch 를 알리지 않고 기록만 남긴다. 기록이 있는 뒤부터, task 가 끝나지 않은 dispatch 가 새로 끊기면 그 틱에 바로 보낸다. 같은 틱에 여러 건이면 본문 하나에 모은다.
 `--no-pr`, `review` 행, 독립된 `머지하지 않는다` 지시로 띄운 dispatch 는 `completion: none` 을 기록해 준비 보고가 없어도 DONE-SUSPECT 에서 뺀다. 「머지는 사람이 한다」 처럼 사람에게 머지를 맡기는 독립 문장이나 허락 줄의 문장도 같은 기록을 남긴다. 허락 줄의 `PR 은 열지 않는다` 나 독립된 `커밋·PR 없음` 줄처럼 PR 을 열지 않는 지시서도 같은 기록을 남겨, 정리가 지시서를 휴지통으로 옮긴 뒤에도 그 값으로 분류한다. 문장 앞 목록 기호와 번호는 허용하며, 배경 속 인용·코드 예시·「머지는 코디네이터가 한다」 는 제외 근거가 아니다. 완료 기준 절에 `준비됨` 보고를 요구하면 행과 지시의 자동 제외보다 그 요구를 우선한다. 정리 뒤에도 영구 이력의 같은 값을 쓴다.
 PR 없는 완료 보고는 허락 줄에 PR 을 열지 않는다는 문장(`PR 은 열지 않는다`, `스펙만으로 PR 을 열지 않는다`, `PR 없음`)이 있거나 다른 저장소에서 작업을 띄운 경우에만 준비 상태 없이 인정하며, worker_done 첫 줄은 `완료:`여야 한다. 완료 기준에 `MERGED`가 없다는 사실만으로 PR 없는 일로 보지 않는다. PR 을 여는 일의 `완료:` 보고에는 `orch worker report --ready` 로 보낸 준비 보고가 필요하다. 이전에 보낸 status 나 question 형식의 준비 보고도 읽는다.
 제외 기록이 없는 옛 리뷰 dispatch 는 지시서나 첫 status 의 `판정:` 줄로 알아보고, 앞서 보낸 결과 status 가 있어야 정상 완료로 본다. 지시서는 띄우기 기록이 지워진 뒤에도 영구 이력으로 찾는다.
@@ -36,7 +36,7 @@ PR 없는 완료 보고는 허락 줄에 PR 을 열지 않는다는 문장(`PR �
 - 같은 브랜치의 PR 없는 단계는 한 번만 되돌린다. 두 번째는 이유와 `orch worker continue --dispatch <id>` 를 DONE-SUSPECT 에 적는다
 - 되돌린 worker 가 PR 을 연 뒤 또 일찍 끝내면 위의 열린 PR 규칙으로 한 번 더 되돌린다
 
-DONE-SUSPECT 는 `state/done-seen/<Run>.json` 의 `suspects`(dispatch 목록), 되돌린 기록은 같은 파일의 `returned`(dispatch 와 `pr:<번호>`, PR 없이 되돌렸으면 `branch:<브랜치>`), WORKER-LOST 는 `state/wait-important-lost.json` 의 `<Run>.<dispatch>` 가 보낸 기록이다. 루프를 다시 띄워도 이 파일이 남아 같은 dispatch 의 알림을 한 번만 보낸다.
+DONE-SUSPECT 는 `state/done-seen/<Run>.json` 의 `suspects`(dispatch 목록), 되돌린 기록은 같은 파일의 `returned`(dispatch 와 `pr:<번호>`, PR 없이 되돌렸으면 `branch:<브랜치>`), WORKER-LOST 는 `state/wait-important-lost.json` 의 `<Run>.<dispatch>` 가 보낸 기록이다. Run 키가 아직 없으면 이미 끊긴 dispatch 를 `history` 로만 적고 보내지 않는다. 루프를 다시 띄워도 이 파일이 남아 같은 dispatch 의 알림을 한 번만 보낸다. 끝난 task(`completed`, `failed`, `abandoned`, `canceled`, `cancelled`)와 해제된 dispatch(`released`, `dispatch_inactive`, 터미널이나 소유가 released)는 보내지 않는다.
 UNANSWERED 는 600초 넘게 남은 기술 질문 id 묶음이다. 같은 묶음은 다시 보내지 않고 질문이 추가되거나 해결되면 다시 확인한다.
 끝나거나 해제된 dispatch, 끝난 Task, `dispatch_inactive` 로 닫은 질문은 제외한다. Task 상태를 읽지 못하면 경고 한 줄을 남기고 질문을 유지한다.
 
