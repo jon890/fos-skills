@@ -6,8 +6,8 @@
 // 계약은 docs/features/board-feature-pr-rows/design.md 의 「머지 반영」 이 소유한다
 
 import { linesRev, prRowsRev } from '../../../../modules/work-board/item.ts'
-import { applyTable, hasPrRows, mergeRowPr, rowsItemDone, rowsOfPr } from '../../../../modules/work-board/pr-rows.ts'
-import { featureMergePlan, isFeatureItem } from '../core/feature-stages.ts'
+import { applyTable, hasPrRows, hiddenStageLine, mergeRowPr, rowsItemDone, rowsOfPr } from '../../../../modules/work-board/pr-rows.ts'
+import { featureMergePlan, featureStageOfLine, isFeatureItem } from '../core/feature-stages.ts'
 import { prNumbers, type BoardItem, type BoardStep } from '../core/board.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
 import { designNewer, designTable } from './design-table.ts'
@@ -31,7 +31,7 @@ export const advanceProblem = (plan: FeatureAdvance | AdvanceProblem | null): pl
 
 // 줄이 모두 머지됐고 남는 단계가 없으면 done 이다. closing 은 이번 반영이 끝낼 단계 번호다
 function rowsStatus(item: Record<string, unknown>, steps: BoardStep[], closing: number[]): 'doing' | 'done' {
-  return rowsItemDone(item, steps.filter((step) => !step.done && !closing.includes(step.number)).length) ? 'done' : 'doing'
+  return rowsItemDone(item, steps.filter((step) => !step.done && !closing.includes(step.number) && !hiddenStageLine(item, step.text)).length) ? 'done' : 'doing'
 }
 
 export function featureAdvance(repo: string, item: BoardItem, steps: BoardStep[], source: string | { report: string }): FeatureAdvance | AdvanceProblem | null {
@@ -53,11 +53,17 @@ export function featureAdvance(repo: string, item: BoardItem, steps: BoardStep[]
     if (table.kind === 'invalid') return { problem: `design-invalid: PR #${pr} 의 설계 문서에서 PR 나눔 표를 읽지 못했다. ${table.problems[0] ?? ''}`.trim() }
     // 이미 적용한 설계보다 옛 커밋의 표는 적용하지 않고 단계만 끝낸다
     if (table.kind === 'valid' && designNewer(repo, item['pr-rows-design'], table.commit)) {
+      const owner = boardWorkerRows(item).find((row) => String(row.pr) === pr && row['feature-steps'] && !row['feature-report'])
+      const owned = new Set(owner?.['feature-steps']?.split(',').map(Number))
+      const combined = !hasPrRows(item) && steps.some((step) =>
+        owned.has(step.number) && featureStageOfLine(step.text)?.name === 'implementation')
+      const mergedPr = combined ? { row: 1, repo: mainCheckout(repo), number: Number(pr) } : undefined
       const next = structuredClone(item) as Record<string, unknown>
-      applyTable(next, table.rows, table.commit)
+      applyTable(next, table.rows, table.commit, mergedPr)
       const status = rowsStatus(next, steps, resolved.done)
       return { ...resolved, add: null, status, lastStage: status === 'done', rows: 'apply',
-        args: [...head, '--status', status, ...tail, '--pr-rows', JSON.stringify(table.rows), '--design', table.commit, '--if-pr-rev', prRowsRev(item)] }
+        args: [...head, '--status', status, ...tail, '--pr-rows', JSON.stringify(table.rows), '--design', table.commit, '--if-pr-rev', prRowsRev(item),
+          ...(mergedPr ? ['--pr-row', String(mergedPr.row), '--repo', mergedPr.repo, ...(status === 'done' ? ['--final'] : [])] : [])] }
     }
   }
   if (hasPrRows(item)) {
