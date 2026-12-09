@@ -172,7 +172,7 @@ worker 가 `worker-ask` 로, 코디네이터가 사용자에게 묻는 결정 �
 | `test_times` | `branch`, `artifact`, `format` | 문자열. `format` 은 `run-tests` 나 `junit` | 기준 브랜치(없으면 저장소 기본 브랜치), 받을 artifact 이름의 glob(`gh run download --pattern`, 기본 `test-times-*`), 결과 파일 형식(기본 `run-tests`). `junit` 은 testsuite 하나를 묶음 하나로 읽는다(Gradle 은 테스트 클래스, Playwright 는 spec 파일). 해석은 `core/test-times.ts` 머리 주석이 소유한다 |
 | `test_times` | `file_sec`, `total_sec`, `slowdown_pct` | 양수 | 느림 기준(기본 120, 900, 30). 최근 기록 중앙값이 묶음 하나 `file_sec` 초나 전체 `total_sec` 초를 넘거나, 4주 전 중앙값보다 `slowdown_pct`% 넘게 느려지면 올린다. 전체는 `run-tests` 형식이면 shard 마다 실행기가 잰 걸린 시간의 합이고, `junit` 형식은 결과 파일에 shard 의 실제 걸린 시간이 없어 묶음 시간의 합이다. 같은 값이라도 `junit` 쪽이 더 엄격하므로 그 저장소는 `total_sec` 을 맞춘다 |
 | `test_times` | `samples`, `min_samples` | 양의 정수. `min_samples` 는 `samples` 이하 | 중앙값에 쓰는 최근 기록 수(기본 5)와 절대 기준 판단을 시작하는 기록 수(기본 3). 4주 전 비교는 4주 전 기록이 `samples` 개 쌓여야 한다 |
-| `adr` | `dirs` | 모듈 이름에서 저장소 루트 기준 ADR 폴더로. 폴더는 비지 않은 문자열이다 | `orch queue reserve --kind adr` 가 그 이름의 ADR 경로(예: `030-<설명>.md`, `ADR-B30-<설명>.md`)를 만드는 폴더다. 폴더마다 번호가 따로다. 번호로 세는 파일 꼴과 자릿수는 `lib/reservations.ts` 머리 주석의 "ADR 번호" 가 소유한다. 자동 머지는 이 절을 읽지 않는다. 있으면 `spec-lint` 가 공통 지시서의 `adr` 표지를 요구한다 |
+| `adr` | `dirs` | 모듈 이름에서 저장소 루트 기준 ADR 폴더로. 폴더는 비지 않은 문자열이다 | `orch queue reserve --kind adr` 가 그 이름의 ADR 경로(예: `030-<설명>.md`, `ADR-B30-<설명>.md`, `ADR-20261007-<설명>.md`)를 만드는 폴더다. 폴더마다 번호가 따로다. 번호 꼴은 다음 번호를 받고, 날짜 꼴은 결정한 날을 쓴다. 파일 꼴은 `lib/reservations.ts` 머리 주석의 "ADR 번호" 가 소유한다. 자동 머지는 이 절을 읽지 않는다. 있으면 `spec-lint` 가 공통 지시서의 `adr` 표지를 요구한다 |
 
 orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 `finish.complete_cmd`와 대응 명령줄 옵션 `--before`, `--verify-merged`,

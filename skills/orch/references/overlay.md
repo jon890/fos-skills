@@ -116,7 +116,7 @@ orch config unset contracts.merge_command contracts.paths
 | `heavy` | `slots` | 동시에 실행할 일반 검사 수. 양의 정수다. 사용법은 [무거운 검사 대기열](heavy-checks.md)을 본다 |
 | `heavy` | `exclusive`, `normal`, `light`, `wait_idle` | 비지 않은 JS 정규식 문자열 목록(빈 목록 허용)이다. `heavy-slot.ts` 가 읽는다. 사용법은 [`heavy-checks.md`](heavy-checks.md) 가 소유한다 |
 | `migrations` | `dirs`, `watch`, `before`, `blocked_after_sec` | SQL 예약 폴더, 모듈별 추가 감시 경로 목록(Java 예약 폴더), 자동 머지의 머지 전 명령, 막힘 알림 시간 |
-| `adr` | `dirs` | 이름에서 ADR 폴더로 가는 객체. `orch queue reserve --kind adr` 가 이 폴더에 번호를 예약한다. 폴더마다 번호가 따로이고 자동 머지는 읽지 않는다 |
+| `adr` | `dirs` | 이름에서 ADR 폴더로 가는 객체. `orch queue reserve --kind adr` 가 이 폴더에 이름을 예약한다. 번호 꼴은 다음 번호이고, 날짜 꼴(`ADR-YYYYMMDD-<설명>.md`)은 결정한 날이다. 폴더마다 번호가 따로이고 자동 머지는 읽지 않는다. 꼴은 `lib/reservations.ts` 머리 주석의 ADR 번호가 소유한다 |
 | `contracts` | `merge_command`, `paths` | 계약 머리만 충돌한 PR 을 로컬에서 합쳐 push 하는 명령과 계약 파일 정규식. 아래 「계약 머리 자동 합치기」 |
 | `board` | `task` | 업무 도구 어댑터 객체. 아래 「업무 도구 설정」 을 따른다 |
 | `board` | `task_line` | 이름 붙은 캡처 `number` 가 있는 JS 정규식 문자열(`m`, `u`). `title` 캡처는 선택이다 |
