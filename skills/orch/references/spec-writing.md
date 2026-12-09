@@ -162,7 +162,7 @@ worker 가 고친 orch 명령을 실제 데이터에 돌리게 하는 지시서�
 
 루프를 쓰는 지시서의 머리에 그 PR 이 맡은 단계를 적는다. 예를 들어 설계 PR 은 `기능 단계: technical-design`, 구현 PR 은 `기능 단계: implementation 2/3 verify` 로 적는다.
 
-PR 줄이 있는 기능 항목의 구현 지시서는 머리에 `PR 줄: <번호>` 로 맡을 줄을 적는다. 번호는 설계의 "PR 나눔" 표 번호다. 적지 않으면 가장 앞 미머지 줄에 붙는다. 없는 번호와 이미 머지된 줄은 `spec-lint` 가 막는다([board.md 의 PR 줄](board.md#pr-줄)).
+PR 줄이 있는 기능 항목의 구현 지시서는 YAML에 `board: {id: feature-a, pr_row: 2}`처럼 설계의 "PR 나눔" 표 번호를 적는다. 옛 형식은 머리의 `PR 줄: 2`를 읽는다. 번호를 생략하면 아직 머지되지 않은 가장 앞 줄에 붙는다. 없는 번호와 이미 머지된 줄은 `spec-lint`가 막는다([board.md 의 PR 줄](board.md#pr-줄)).
 
 단계는 [기능 루프](feature-loop.md) 순서대로 이어 쓴다. 구현 차수를 생략하면 `1/1` 이다. 구현 차수가 남아 있을 때 `docs-consolidate` 를 넣으면 띄우기 전에 멈춘다.
 

@@ -752,14 +752,20 @@ export function featureStageLine(text: string): { text: string; line: number } |
   return null
 }
 
-// 지시서 머리의 `PR 줄: <번호>`. 구현 worker 가 붙을 보드 PR 줄을 정한다(docs/features/board-feature-pr-rows 의 REQ6).
-// 첫 `## ` 앞에서만 읽고 코드 예시 안은 읽지 않는다. 줄이 없으면 null 이다
+// board.pr_row 나 옛 지시서의 PR 줄 번호로 구현 worker 가 붙을 줄을 정한다.
+// 옛 변환기가 YAML 본문에 남긴 PR 줄도 첫 절 앞에서 읽는다
 export function prRowLine(text: string): { text: string; line: number } | null {
-  const visible = outsideFences(lines(text))
+  const spec = readSpecFrontmatter(text)
+  if (spec.format === 'invalid') return null
+  if (spec.format === 'frontmatter' && spec.meta.board.pr_row !== undefined) {
+    return { text: String(spec.meta.board.pr_row), line: spec.line(['board', 'pr_row']) }
+  }
+  const offset = spec.format === 'frontmatter' ? spec.bodyLine - 1 : 0
+  const visible = outsideFences(lines(spec.format === 'frontmatter' ? spec.body : text))
   for (const [index, line] of visible.entries()) {
     if (/^##\s/.test(line)) break
     const match = /^\s*(?:[-*]\s+)?PR 줄\s*:\s*(.*)$/.exec(line)
-    if (match) return { text: match[1].trim().replace(/^`+|`+$/g, ''), line: index + 1 }
+    if (match) return { text: match[1].trim().replace(/^`+|`+$/g, ''), line: offset + index + 1 }
   }
   return null
 }

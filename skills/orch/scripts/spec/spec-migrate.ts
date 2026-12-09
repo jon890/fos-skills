@@ -35,7 +35,7 @@ import { specDeclaresFollowUp } from '../lib/last-pr.ts'
 import { reviewPrOfSpec, reviewPrOfSpecName, verifyTargetOfSpec } from '../lib/review.ts'
 import {
   assignsMergeToHuman, autoStepNumberOf, boardIdOf, boardNewOf, boardNoneOf, experimentOf, featureSpecTarget, featureStageLine,
-  interimOf, launchBranch, permissionsOf, selectionsOf, skipsPrReady, taskFirstLine, workerRoleOf,
+  interimOf, launchBranch, permissionsOf, prRowLine, prRowOf, selectionsOf, skipsPrReady, taskFirstLine, workerRoleOf,
 } from '../lib/spec.ts'
 import { BLOCK_END, BLOCK_START, reserveRequestsOf, type Reserved } from '../lib/spec-reserve.ts'
 import { legacyLines, PERMISSIONS, readSpecFrontmatter, writeSpecFrontmatter, type Permission, type SpecFrontmatter } from '../lib/spec-frontmatter.ts'
@@ -151,6 +151,12 @@ export function migrateSpec(raw: string, options: MigrateOptions = {}): Migratio
   } catch (e) {
     problems.push((e as Error).message)
   }
+  const prRow = prRowLine(text)
+  if (prRow) {
+    const number = prRowOf(text)
+    if (number === null) problems.push(`${prRow.line}줄: PR 줄 번호 하나를 적는다: ${prRow.text || '빈 값'}`)
+    else board.pr_row = number
+  }
   meta.board = board
 
   // 기능 루프
@@ -208,6 +214,7 @@ export function migrateSpec(raw: string, options: MigrateOptions = {}): Migratio
   // 본문: 옛 실행 줄, 머리의 공통 지시서 줄, 예약 결과 블록을 지운다.
   // 허락 줄은 실행 값이 프론트매터로 가지만 조건과 제한(draft, force push 금지, 다른 PR)은 원문에만 있어 머리를 바꾼 평문으로 남긴다
   const removed = new Set(legacyLines(text, 1).map(({ line }) => line))
+  if (prRow) removed.add(prRow.line)
   head.forEach((line, index) => { if (COMMON_LINE.test(line)) removed.add(index + 1) })
   const kept = new Map<number, string>()
   lines.forEach((line, index) => {

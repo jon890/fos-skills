@@ -10,7 +10,7 @@ import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { migrateSpec } from '../scripts/spec/spec-migrate.ts'
 import { readSpecFrontmatter } from '../scripts/lib/spec-frontmatter.ts'
-import { assignsMergeToHuman, boardIdOf, branchesOf, experimentOf, skipsPrReady, specHold } from '../scripts/lib/spec.ts'
+import { assignsMergeToHuman, boardIdOf, branchesOf, experimentOf, prRowLine, prRowOf, skipsPrReady, specHold } from '../scripts/lib/spec.ts'
 import { reserveRequestsOf } from '../scripts/lib/spec-reserve.ts'
 import { reviewPrOfSpec, verifyTargetOfSpec } from '../scripts/lib/review.ts'
 
@@ -50,6 +50,27 @@ function run(file: string, ...args: string[]) {
 }
 
 describe('migrateSpec', () => {
+  for (const [label, written] of [['숫자로 적은', '2'], ['백틱으로 감싼', '`2`']]) {
+    test(`${label} 옛 PR 줄을 YAML로 바꿔도 같은 줄에 배정한다`, () => {
+      const old = WORK.replace('보드 항목 id: spec-frontmatter', `보드 항목 id: spec-frontmatter\nPR 줄: ${written}`)
+      const migrated = migrateSpec(old)
+      assert.deepEqual(migrated.problems, [])
+      const result = readSpecFrontmatter(migrated.text!)
+      assert.equal(result.format, 'frontmatter')
+      if (result.format !== 'frontmatter') return
+      assert.equal(result.meta.board.pr_row, 2)
+      assert.doesNotMatch(result.body, /^PR 줄:/m)
+      assert.equal(prRowOf(migrated.text!), prRowOf(old))
+      assert.deepEqual(prRowLine(migrated.text!), { text: '2', line: result.line(['board', 'pr_row']) })
+    })
+  }
+
+  test('옛 PR 줄의 번호가 잘못되면 배정 정보를 빼고 변환하는 대신 이유를 알린다', () => {
+    const migrated = migrateSpec(WORK.replace('보드 항목 id: spec-frontmatter', '보드 항목 id: spec-frontmatter\nPR 줄: 화면'))
+    assert.equal(migrated.text, null)
+    assert.match(migrated.problems.join('\n'), /PR 줄 번호 하나를 적는다: 화면/)
+  })
+
   test('일반 작업 지시서를 바꾸면 프론트매터로 읽히고 브랜치, 보드, 보류, 기능 단계가 옛 판독과 같다', () => {
     const migrated = migrateSpec(WORK, { permissions: ['push', 'pr-create'] })
     assert.deepEqual(migrated.problems, [])
