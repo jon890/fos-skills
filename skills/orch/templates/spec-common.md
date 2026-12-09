@@ -197,9 +197,9 @@
 
 - 설계와 근거 문서는 `{{DESIGN_DIR}}` 에 둔다.
 - plan 하나는 PR 하나이고, 큰 일은 plan 을 나눈다.
-  - 계획의 보존, 삭제와 증거 인계는 `skills/plan/references/plan-lifecycle.md` 를 따른다.
-- 세션 재시작, 계정 전환을 넘길 수 있는 일은 `plan` 으로 `tasks/` 를 만든다.
-  - 끊긴 뒤 다음 worker 가 계획과 phase 커밋으로 이어받는다.
+  - 계획의 보존, 삭제, 자리와 머지 전 검사는 `skills/plan/references/plan-lifecycle.md` 를 따른다.
+- 설계 PR 에는 계획 폴더를 넣지 않는다.
+- 다음 worker 에게 넘길 계획은 처음부터 `.orch/data/<보드 항목 id>/plan/` 에 둔다.
 - 저장소에 `.claude/plan-overlay.md` 나 `.claude/implementation-overlay.md` 가 있으면 경로는 그 파일을 따른다.
 - 보고에서 phase 를 가리킬 때는 계획 이름을 붙인다(`plan12-login phase 3`).
   - 계획이 둘 이상 돌면 phase 번호만으로는 어느 계획인지 알 수 없다.
