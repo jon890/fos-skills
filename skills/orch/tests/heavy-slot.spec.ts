@@ -49,11 +49,12 @@ const started: ChildProcess[] = []
 
 type Result = { code: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string }
 
-// 머신 폴더와 머신 설정은 늘 임시 폴더를 쓴다. 실제 ~/.cache/orch 와 ~/.config/orch 를 건드리지 않는다
+// 머신 폴더와 머신 설정은 늘 임시 폴더를 쓴다. 실제 ~/.cache/orch 와 ~/.config/orch 를 건드리지 않는다.
+// 신호로 멈춘 heavy-slot 은 TERM 을 무시한 자손을 끄려고 KILL 유예(기본 10초)가 지난 뒤에 끝난다. 테스트는 유예를 1초로 줄여 테스트마다 10초씩 기다리지 않게 한다
 function baseEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, ...GIT_ENV }
   for (const key of CLEAR) delete env[key]
-  return { ...env, ORCH_MACHINE_DIR: join(tmp, 'machine'), ORCH_MACHINE_CONFIG: join(tmp, 'machine-config.json'), ...extra }
+  return { ...env, ORCH_MACHINE_DIR: join(tmp, 'machine'), ORCH_MACHINE_CONFIG: join(tmp, 'machine-config.json'), ORCH_KILL_GRACE_SEC: '1', ...extra }
 }
 
 function machineSlots(): string {
