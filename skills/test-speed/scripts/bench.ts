@@ -16,6 +16,9 @@
 //   저장소의 package.json 옆 node_modules 는 복사본의 같은 자리에 링크한다.
 // 대기열: HEAVY_SLOT_HELD 가 없고 --no-slot 이 아니면 `orch slot heavy -- node bench.ts ...` 로 자신을 다시 띄워
 //   모든 실행을 한 자리 안에서 돈다. 실행마다 자리를 다시 잡으면 그 사이 다른 검사가 끼어 부하가 달라진다.
+//   인자는 명령 줄 대신 환경 변수 TEST_SPEED_BENCH_ARGV 로 넘긴다. 측정할 명령(run-tests.ts 등)이 명령 줄에 보이면 heavy-slot 이
+//   remote.commands 에 맞춰 원격으로 보내는데, 원격 복사본은 커밋 이력이 없어 기준 커밋을 꺼낼 수 없다.
+//   원격에서 돌게 되면(HEAVY_SLOT_HELD=remote) 측정하지 않고 2 로 끝난다.
 // 실행: 명령은 셸 없이 띄우고, 저장소 시간 기록에 섞이지 않게 RUN_TESTS_NO_RECORD=1 을 준다.
 //   부하는 실행 직전의 1분 평균 부하(os.loadavg)다. 통과 수는 출력의 마지막 요약 줄에서 읽고, 못 읽으면 `-` 다.
 //
@@ -32,6 +35,7 @@ export type Side = 'before' | 'after'
 export type RunResult = { index: number; side: Side; seconds: number; load: number; passed: number | null; code: number }
 export type Options = { base: string; runs: number; repo: string | null; keep: boolean; slot: boolean; command: string[] }
 
+const ARGV_ENV = 'TEST_SPEED_BENCH_ARGV'
 const USAGE = '사용: node bench.ts [--base REF] [--runs N] [--repo DIR] [--keep] [--no-slot] -- <명령...>'
 
 export function parseArgs(argv: string[]): Options | string {
@@ -174,7 +178,8 @@ export async function bench(opts: Options, log: (line: string) => void): Promise
 // orch slot heavy 아래에서 자신을 다시 띄운다
 function wrapHeavy(argv: string[]): Promise<number> {
   return new Promise((done) => {
-    const child = spawn('orch', ['slot', 'heavy', '--', process.execPath, fileURLToPath(import.meta.url), ...argv], { stdio: 'inherit' })
+    const env = { ...process.env, [ARGV_ENV]: JSON.stringify(argv) }
+    const child = spawn('orch', ['slot', 'heavy', '--', process.execPath, fileURLToPath(import.meta.url)], { stdio: 'inherit', env })
     const forward = (signal: NodeJS.Signals) => child.kill(signal)
     process.on('SIGINT', forward)
     process.on('SIGTERM', forward)
@@ -190,7 +195,13 @@ function wrapHeavy(argv: string[]): Promise<number> {
   })
 }
 
-async function main(argv: string[]): Promise<number> {
+async function main(given: string[]): Promise<number> {
+  const passed = process.env[ARGV_ENV]
+  const argv = given.length === 0 && passed ? (JSON.parse(passed) as string[]) : given
+  if (process.env.HEAVY_SLOT_HELD === 'remote') {
+    process.stderr.write('bench: 원격 복사본에는 기준 커밋 이력이 없어 측정하지 않는다. heavy.local_only 에 bench.ts 를 더하거나 --no-slot 으로 돌린다\n')
+    return 2
+  }
   const opts = parseArgs(argv)
   if (typeof opts === 'string') {
     process.stderr.write(`${opts}\n${USAGE}\n`)

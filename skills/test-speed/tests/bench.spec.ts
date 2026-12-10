@@ -134,6 +134,33 @@ describe('명령 경계', () => {
     assert.match(done.stdout, /\| 2 \| after \| [\d.]+ \| [\d.]+ \| - \| 1 \|/)
   })
 
+  test('대기열로 다시 띄울 때 측정할 명령을 명령 줄에 보이지 않게 넘겨 원격 실행 대상이 되지 않는다', () => {
+    const { root, base } = repo()
+    const bin = temp()
+    const seen = join(bin, 'argv.json')
+    // 가짜 orch: 받은 인자를 적고, -- 뒤 명령을 대기열을 쥔 것처럼 HEAVY_SLOT_HELD 를 주어 실행한다
+    writeFileSync(join(bin, 'orch'), `#!/usr/bin/env node
+const { writeFileSync } = require('node:fs')
+const { spawnSync } = require('node:child_process')
+const args = process.argv.slice(2)
+writeFileSync(${JSON.stringify(seen)}, JSON.stringify(args))
+const cmd = args.slice(args.indexOf('--') + 1)
+process.exit(spawnSync(cmd[0], cmd.slice(1), { stdio: 'inherit', env: { ...process.env, HEAVY_SLOT_HELD: '1' } }).status ?? 2)
+`, { mode: 0o755 })
+    const env = { ...ENV, PATH: `${bin}:${ENV.PATH}` }
+    const done = spawnSync(process.execPath, [SCRIPT, '--base', base, '--runs', '1', '--', 'node', 'run-tests.ts-marker.js'], { cwd: root, env, encoding: 'utf8' })
+    const args = JSON.parse(readFileSync(seen, 'utf8')) as string[]
+    assert.deepEqual(args.slice(0, 3), ['slot', 'heavy', '--'])
+    assert.ok(!args.some((arg) => arg.includes('run-tests')), JSON.stringify(args))
+    assert.match(done.stdout, /\| 1 \| before \|/, done.stderr)
+  })
+
+  test('원격에서 돌게 되면(HEAVY_SLOT_HELD=remote) 측정하지 않고 이유와 함께 종료 코드 2 다', () => {
+    const done = spawnSync(process.execPath, [SCRIPT, '--', 'true'], { env: { ...ENV, HEAVY_SLOT_HELD: 'remote' }, encoding: 'utf8' })
+    assert.equal(done.status, 2)
+    assert.match(done.stderr, /기준 커밋 이력이 없어/)
+  })
+
   test('명령 없이 부르면 사용법을 내고 종료 코드 2 다', () => {
     const done = spawnSync(process.execPath, [SCRIPT, '--no-slot'], { env: ENV, encoding: 'utf8' })
     assert.equal(done.status, 2)
