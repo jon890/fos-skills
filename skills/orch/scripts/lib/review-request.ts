@@ -48,8 +48,10 @@ export function requestBotReview(repo: string, target: ReviewTarget, head: strin
       const judged = judgeTrustedBotReviews(head, data, bots, undefined, maxRounds)
       if (bots.some((candidate) => hasCurrentBotReceipt(head, data, candidate))) return { kind: 'skip' }
       if (requested && (!failure || retry === retryLine || markers.includes(baselineLine))) return { kind: 'already' }
-      const running = source === 'gate' && !requested ? botReviewStarted : botReviewRunning
-      if (bots.some((candidate) => running(head, data, candidate))) return { kind: 'skip' }
+      const started = (candidate: TrustedReviewBot) => source === 'gate' && !requested
+        ? botReviewStarted(head, data, candidate, maxRounds)
+        : botReviewRunning(head, data, candidate)
+      if (bots.some(started)) return { kind: 'skip' }
       if (retry) {
         return { kind: 'exhausted', reason: `${bot.login} 봇의 현재 커밋 리뷰가 재요청 뒤에도 실행에 실패했다` }
       }

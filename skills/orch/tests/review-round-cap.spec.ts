@@ -95,6 +95,9 @@ function pullRequest(head: string, rows: BotReviewData) {
     reviews: page(rows.reviews),
     reviewThreads: page(rows.reviewThreads),
     timelineItems: { nodes: [], pageInfo: { hasPreviousPage: false } },
+    ...(rows.reactions ? {
+      reactionGroups: rows.reactions.map((reaction) => ({ content: reaction.content, reactors: { nodes: [reaction.reactor] } })),
+    } : {}),
   }
 }
 
@@ -269,6 +272,19 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     assert.equal(posts().length, 0)
     assert.match(printed.join(''), /REVIEW-CAP #12 4\/4/)
     assert.doesNotMatch(printed.join(''), /BOT-REVIEW-REQUEST/)
+  })
+
+  test('상한을 5로 늘리면 영수증 4개의 눈 표시가 남아도 고친 HEAD 의 재리뷰를 요청한다', (t) => {
+    const { arm, posts, ask } = harness(t, 5)
+    const rows = data({
+      comments: [comment(C1, 1), comment(C2, 2), comment(C3, 3), comment(C4, 4)],
+      reviewThreads: [finding(C4, 'T4')],
+      reactions: [{ content: 'EYES', reactor: BOT }],
+    })
+    arm(C5, rows)
+    const result = ask(C5, 'gate')
+    assert.equal(result.kind, 'posted')
+    assert.equal(posts().length, 1)
   })
 
   test('상한 회차의 마지막 영수증에 새 지적이 있으면 사람 판단 필요로 자동 머지를 멈춘다', () => {

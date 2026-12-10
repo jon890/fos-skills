@@ -221,11 +221,12 @@ export function botReviewInProgress(head: string, data: BotReviewData, bot: Trus
   return eyes && codexReviewState(head, data, bot) === null && !hasCurrentBotReceipt(head, data, bot)
 }
 
-export function botReviewStarted(head: string, data: BotReviewData, bot: TrustedReviewBot): boolean {
+export function botReviewStarted(head: string, data: BotReviewData, bot: TrustedReviewBot, maxRounds = DEFAULT_REVIEW_MAX_ROUNDS): boolean {
   return botReviewRunning(head, data, bot) || codexReviewState(head, data, bot) !== null ||
     data.reviews.some((review) => fromBot(review.author, bot) && review.commit?.oid === head) ||
     // PR 본문의 👀 만으로는 지적을 고친 새 HEAD 에서 리뷰를 시작했는지 알 수 없다.
-    (botReviewInProgress(head, data, bot) && !botRereviewAwaited(head, data, [bot]))
+    // 재리뷰 대기는 설정한 상한으로 본다. 기본값 4를 쓰면 상한을 늘린 뒤에도 남은 👀 가 요청을 건너뛴다.
+    (botReviewInProgress(head, data, bot) && !botRereviewAwaited(head, data, [bot], undefined, maxRounds))
 }
 
 function timelineCommit(item: ReviewTimelineItem): string | undefined {
