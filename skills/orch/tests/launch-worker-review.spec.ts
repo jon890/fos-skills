@@ -1,0 +1,762 @@
+// launch-worker.ts 의 리뷰 worker 준비, 중간 과정과 다시 열기, 마일스톤 단계, 보드 항목 제목, 모델과 effort 검사, worker 셸의 orch 판정을 가짜 orca 로 본다.
+// Orca 에는 닿지 않는다.
+// launch-worker.spec.ts 에서 나눈 파일이다. 공유 준비와 도우미는 launch-worker-world.ts 에 있다.
+
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { after, beforeEach, describe, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { linkBin } from '../../../modules/testkit/fake-bin.ts'
+import { recordHistory } from '../scripts/lib/launch-history.ts'
+import { codexUsage, CREATOR } from './fixtures/usage-limits.ts'
+import { CLAUDE, CODEX, both, env, launch, lines, shown, spec, state, tmp, worktree, useLaunchWorld } from './launch-worker-world.ts'
+import type { Launch } from './launch-worker-world.ts'
+
+// 함수 진입점 서버가 아니라 명령 전체를 띄워 진입점 계약(셸, 인자 오류, 종료 코드)을 보는 테스트가 쓴다
+const SCRIPT = fileURLToPath(new URL('../scripts/worker/launch-worker.ts', import.meta.url))
+
+useLaunchWorld()
+
+describe('리뷰 worker 준비', () => {
+  let proj: string
+  let reviewWt: string
+  let prHead: string
+  const git = (...args: string[]): string => {
+    const done = spawnSync('git', args, { env, encoding: 'utf8' })
+    assert.equal(done.status, 0, `${args.join(' ')}: ${done.stderr}`)
+    return done.stdout.trim()
+  }
+
+  // origin 에 main 과 PR head(refs/pull/5/head)를 두고, 지시서의 브랜치로 origin/main 위에 워크트리를 만드는 가짜 make-worktree
+  beforeEach(() => {
+    const origin = join(tmp, 'origin.git')
+    proj = join(tmp, 'proj')
+    reviewWt = join(tmp, 'hookwt')
+    git('init', '-q', '--bare', '-b', 'main', origin)
+    git('clone', '-q', origin, proj)
+    git('-C', proj, 'commit', '-q', '--allow-empty', '-m', 'init')
+    git('-C', proj, 'push', '-q', 'origin', 'main')
+    git('-C', proj, 'commit', '-q', '--allow-empty', '-m', 'pr 5')
+    prHead = git('-C', proj, 'rev-parse', 'HEAD')
+    git('-C', proj, 'push', '-q', 'origin', 'HEAD:refs/pull/5/head')
+    git('-C', proj, 'reset', '-q', '--hard', 'origin/main')
+    const make = join(tmp, 'make-review-worktree.sh')
+    writeFileSync(make, `echo "make $*" >> "$FAKE_LOG"\ngit -C ${proj} worktree add -q -b review/pr-5 ${reviewWt} origin/main >/dev/null 2>&1 || exit 1\necho ${reviewWt}\n`)
+    env.MAKE_WORKTREE = make
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+  })
+
+  function reviewSpec(pr: number): void {
+    writeFileSync(spec, `# PR #${pr} 리뷰\n\n리뷰 PR: #${pr}\n브랜치: \`review/pr-${pr}\`\n허락: 리뷰 회신까지 허락했다.\n`)
+  }
+
+  function config(value: Record<string, unknown>): void {
+    mkdirSync(join(proj, '.orch'), { recursive: true })
+    writeFileSync(join(proj, '.orch', 'config.json'), JSON.stringify(value))
+  }
+
+  function launchReview(): Launch {
+    return launch(['--repo', proj, '--name', 'review-pr-5', '--', ...CLAUDE])
+  }
+
+  test('리뷰 PR 줄이 있으면 워크트리를 PR head 에 detached 로 두고 공유 저장소에 pr-N 브랜치를 만들지 않는다', () => {
+    reviewSpec(5)
+    const r = launchReview()
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stdout, new RegExp(`^REVIEW-CHECKOUT #5 ${prHead}$`, 'm'))
+    assert.equal(git('-C', reviewWt, 'rev-parse', 'HEAD'), prHead)
+    assert.equal(git('-C', reviewWt, 'branch', '--show-current'), '')
+    assert.equal(spawnSync('git', ['-C', proj, 'rev-parse', '--verify', '-q', 'refs/heads/pr-5'], { env }).status, 1)
+    assert.doesNotMatch(r.stdout, /REVIEW-PREPARE/)
+    assert.equal(lines('orca orchestration worker-start').length, 1)
+  })
+
+  test('한도로 같아진 리뷰 제공자를 표시하고 같은 Task 의 다음 선택으로 갱신한다', () => {
+    reviewSpec(5)
+    const args = ['--agent', 'codex', '--model', 'gpt-6.2-sol', '--effort', 'medium']
+    writeFileSync(spec, readFileSync(spec, 'utf8') + 'worker 선택: `codex` `gpt-6.2-sol` effort `medium`. 행: review. 이유: 다른 제공자.\n')
+    env.GH = linkBin(tmp, 'gh', 'console.log(JSON.stringify({ headRefName: "feat/impl", url: "https://github.com/o/r/pull/5" }))')
+    env.ORCH_SYSTEM_CODEX_HOME = join(tmp, 'codex-home')
+    const accounts = { codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } } }
+    codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 100)
+    recordHistory(proj, {
+      dispatch: 'ctx_impl', task: 'task_impl', run: null, terminal: null, at: '2026-11-20T00:00:00.000Z',
+      branch: 'feat/impl', worktree, spec, title: '구현', agent: 'claude', model: 'opus', effort: 'medium',
+      row: 'impl-explore', retry_of: null,
+    })
+    state({ accounts, next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const result = launch(['--repo', proj, '--name', 'review-pr-5', '--', ...args], 'bash', false)
+    assert.equal(result.code, 0, both(result))
+    const file = git('-C', reviewWt, 'rev-parse', '--git-path', 'orch-review-launch.json')
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { repo: 'o/r', pr: 5, sameProviderDueToLimit: true })
+    assert.equal(existsSync(git('-C', proj, 'rev-parse', '--path-format=absolute', '--git-path', 'orch-review-launch.json')), false)
+    codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 0)
+    state({ accounts, next_ids: ['ctx_2'], dispatches: { ctx_2: shown('input_accepted') } })
+    const retried = launch(['--repo', proj, '--task', 'task_1', '--', ...args], 'bash', false)
+    assert.equal(retried.code, 0, both(retried))
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).sameProviderDueToLimit, false)
+  })
+
+  // PR 전 검증 지시서(lib/review.ts 의 「PR 전 검증」)의 검증 대상 줄. 구현 브랜치 feat/impl 의 끝은 prHead 다
+  function verifySpec(target: string): void {
+    git('-C', proj, 'push', '-q', 'origin', `${prHead}:refs/heads/feat/impl`)
+    writeFileSync(spec, `# 인수 검증\n\nworker 역할: 검증\n검증 대상: ${target}\n브랜치: \`verify/impl\`\n허락: 검증만 한다.\n`)
+  }
+
+  test('PR 전 검증 지시서의 검증 대상 줄이 있으면 워크트리를 그 브랜치 끝이나 적은 커밋에 detached 로 둔다', () => {
+    verifySpec('`feat/impl`')
+    const r = launchReview()
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stdout, new RegExp(`^VERIFY-CHECKOUT feat/impl ${prHead}$`, 'm'))
+    assert.equal(git('-C', reviewWt, 'rev-parse', 'HEAD'), prHead)
+    assert.equal(git('-C', reviewWt, 'branch', '--show-current'), '')
+    assert.equal(git('-C', proj, 'for-each-ref', 'refs/orch/'), '')
+  })
+
+  test('검증 대상 커밋이 그 브랜치에 없거나 줄 꼴이 틀리면 띄우지 않는다', () => {
+    const base = git('-C', proj, 'rev-parse', 'origin/main')
+    verifySpec(`\`feat/impl\` ${base}`)
+    const ok = launchReview()
+    assert.equal(ok.code, 0, both(ok))
+    // 워크트리가 origin/main 위에 만들어져 이미 그 커밋이어도 브랜치에서 떼어 detached 로 둔다
+    assert.match(ok.stdout, new RegExp(`^VERIFY-CHECKOUT feat/impl ${base}$`, 'm'))
+    assert.equal(git('-C', reviewWt, 'branch', '--show-current'), '')
+    git('-C', proj, 'worktree', 'remove', '--force', reviewWt)
+    git('-C', proj, 'branch', '-D', 'review/pr-5')
+    state({ next_ids: ['ctx_2'], dispatches: { ctx_2: shown('input_accepted') } })
+    verifySpec(`\`main\` ${prHead}`)
+    const off = launchReview()
+    assert.equal(off.code, 1, both(off))
+    assert.match(off.stderr, new RegExp(`검증 대상 커밋 ${prHead} 이 main 에 없다`))
+    verifySpec('feat/impl 그리고 더')
+    const bad = launch(['--repo', proj, '--name', 'verify-bad', '--', ...CLAUDE])
+    assert.equal(bad.code, 2, both(bad))
+    assert.match(bad.stdout + bad.stderr, /거부: 검증 대상 줄은/)
+  })
+
+  test('review.prepare 를 PR head 의 워크트리에서 한 번 돌리고 결과 코드를 낸다', () => {
+    reviewSpec(5)
+    const seen = join(tmp, 'prepare.txt')
+    config({ review: { prepare: `echo "$ORCH_REVIEW_PR $(pwd -P) $(git rev-parse HEAD)" >> ${seen}` } })
+    const r = launchReview()
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stdout, /^REVIEW-PREPARE 0$/m)
+    assert.deepEqual(readFileSync(seen, 'utf8').trim().split('\n'), [`5 ${realpathSync(reviewWt)} ${prHead}`])
+  })
+
+  test('review.prepare 가 실패해도 경고하고 띄운다', () => {
+    reviewSpec(5)
+    config({ review: { prepare: 'echo 생성기 실패; exit 3' } })
+    const r = launchReview()
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stdout, /^REVIEW-PREPARE 3$/m)
+    assert.match(r.stderr, /생성기 실패/)
+    assert.match(r.stderr, /경고: 리뷰 생성물 준비가 종료 코드 3 로 끝났다/)
+    assert.equal(lines('orca orchestration worker-start').length, 1)
+  })
+
+  test('PR head 를 받지 못하면 띄우지 않고 1 이며 임시 ref 를 남기지 않는다', () => {
+    reviewSpec(9)
+    const r = launchReview()
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /리뷰 PR head 를 받지 못했다\(#9\)/)
+    assert.deepEqual(lines('orca orchestration worker-start'), [])
+    assert.equal(git('-C', proj, 'for-each-ref', 'refs/orch/'), '')
+  })
+
+  test('PR head 를 받지 못해 멈춘 워크트리를 --worktree 로 다시 띄우면 PR head 로 옮긴 뒤 띄운다', () => {
+    reviewSpec(9)
+    assert.equal(launchReview().code, 1)
+    // 그사이 PR head 가 생겼다(일시 장애가 풀린 것과 같다)
+    git('-C', proj, 'push', '-q', 'origin', `${prHead}:refs/pull/9/head`)
+    const r = launch(['--worktree', reviewWt, '--', ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stdout, new RegExp(`^REVIEW-CHECKOUT #9 ${prHead}$`, 'm'))
+    assert.equal(git('-C', reviewWt, 'rev-parse', 'HEAD'), prHead)
+  })
+
+  test('이미 PR head 에 놓인 워크트리를 다시 띄우면 준비 명령을 다시 돌리지 않는다', () => {
+    reviewSpec(5)
+    const seen = join(tmp, 'prepare.txt')
+    config({ review: { prepare: `echo run >> ${seen}` } })
+    assert.equal(launchReview().code, 0)
+    state({ next_ids: ['ctx_2'], dispatches: { ctx_2: shown('input_accepted') } })
+    const r = launch(['--worktree', reviewWt, '--', ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stdout, new RegExp(`^REVIEW-CHECKOUT #5 ${prHead} 이미 준비됨$`, 'm'))
+    assert.deepEqual(readFileSync(seen, 'utf8').trim().split('\n'), ['run'])
+  })
+
+  test('워크트리에 커밋 안 된 변경이 있으면 PR head 로 옮기지 않고 1 이다', () => {
+    reviewSpec(9)
+    assert.equal(launchReview().code, 1)
+    git('-C', proj, 'push', '-q', 'origin', `${prHead}:refs/pull/9/head`)
+    writeFileSync(join(reviewWt, 'local.txt'), 'x')
+    const r = launch(['--worktree', reviewWt, '--', ...CLAUDE])
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /커밋 안 된 변경이 있어 PR head 로 옮기지 않는다/)
+  })
+
+  test('review.prepare 가 문자열이 아니면 설정 오류 2 다', () => {
+    reviewSpec(5)
+    config({ review: { prepare: ['pnpm', 'gen'] } })
+    const r = launchReview()
+    assert.equal(r.code, 2, both(r))
+    assert.match(r.stderr, /review\.prepare 는 bash 명령 문자열이어야 한다/)
+  })
+
+  test('리뷰 PR 줄이 없으면 PR head 를 꺼내지 않는다', () => {
+    config({ review: { prepare: 'exit 1' } })
+    const r = launchReview()
+    assert.equal(r.code, 0, both(r))
+    assert.doesNotMatch(r.stdout, /REVIEW-/)
+    assert.equal(git('-C', reviewWt, 'branch', '--show-current'), 'review/pr-5')
+  })
+})
+
+describe('중간 과정과 다시 열기', () => {
+  type Item = Record<string, unknown> & { id: string }
+  let file: string
+
+  beforeEach(() => {
+    file = join(worktree, '.omc', 'board.json')
+    mkdirSync(dirname(file), { recursive: true })
+    state({ next_ids: ['ctx_1', 'ctx_2'], dispatches: { ctx_1: shown('input_accepted'), ctx_2: shown('input_accepted') } })
+  })
+
+  const items = (): Item[] => JSON.parse(readFileSync(file, 'utf8')).items
+  const run = () => launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])
+
+  test('중간 과정 지시서는 그 PR 의 항목에 줄 하나만 남기고 항목, 제목, status, 단계 완료 값은 그대로다', () => {
+    const target = {
+      id: 'feat',
+      title: '기능',
+      status: 'doing',
+      pr: 7,
+      worktree: 'old-wt',
+      branch: 'feat/x',
+      details: [{ text: '1. 구현', done: true }, { text: '2. 머지', done: false }],
+    }
+    const other = { id: 'other', title: '다른 일', status: 'doing', worktree: 'wt', details: [{ text: '1. 구현', done: false }] }
+    writeFileSync(file, JSON.stringify({ items: [target, other] }))
+    writeFileSync(spec, '# PR #7 CI 고치기\n허락: push\n중간 과정: PR #7\n\n## 할 일\n1. CI 고치기\n')
+    for (let i = 0; i < 2; i++) {
+      const r = run()
+      assert.equal(r.code, 0, both(r))
+      assert.doesNotMatch(r.stderr, /보드를 갱신하지 못했다/)
+    }
+    const after = items()
+    assert.deepEqual(after.map((i) => i.id), ['feat', 'other'])
+    const item = after[0]
+    assert.equal(item.title, '기능')
+    assert.equal(item.status, 'doing')
+    assert.equal(item.pr, 7)
+    assert.equal(item.worktree, 'wt')
+    // 새 대표의 브랜치를 읽지 못하면 앞 worker 의 브랜치를 남기지 않는다
+    assert.equal(item.branch, undefined)
+    assert.deepEqual(item.details, [...target.details, { text: '중간 과정: PR #7 CI 고치기', done: false }])
+    assert.deepEqual(after[1], other)
+  })
+
+  test('중간 과정 지시서에 맞는 항목이 없으면 항목을 만들지 않고 알린다', () => {
+    const done = { id: 'feat', title: '기능', status: 'done', pr: 7, worktree: 'wt', details: [{ text: '1. 구현', done: true }] }
+    writeFileSync(file, JSON.stringify({ items: [done] }))
+    writeFileSync(spec, '# PR #7 충돌 풀기\n허락: push\n중간 과정: PR #7\n')
+    const r = run()
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stderr, /보드를 갱신하지 못했다: 중간 과정 지시서의 보드 항목을 찾지 못해 만들지 않는다/)
+    assert.deepEqual(items(), [done])
+  })
+
+  test('PR 번호가 없는 중간 과정 지시서는 결정과 목표 항목을 빼고 같은 브랜치의 항목을 찾는다', () => {
+    // 워크트리가 git 저장소여야 launch-worker 가 브랜치를 읽는다
+    const git = (...args: string[]) => assert.equal(spawnSync('git', args, { env }).status, 0, args.join(' '))
+    rmSync(worktree, { recursive: true, force: true })
+    git('init', '-q', '-b', 'feat/x', worktree)
+    // 실제 저장소처럼 보드와 orch 설정 폴더는 git 이 무시한다. 무시하지 않으면 커밋 안 된 변경으로 거부된다
+    writeFileSync(join(worktree, '.git', 'info', 'exclude'), '.orch/\n.omc/\n')
+    mkdirSync(dirname(file), { recursive: true })
+    const target = { id: 'feat', title: '기능', status: 'doing', branch: 'feat/x', worktree: 'old-wt', details: [{ text: '1. 구현', done: false }] }
+    const decide = { id: 'ask', title: '정할 것', status: 'decide', branch: 'feat/x', details: [{ text: '이름', done: false }] }
+    const other = { id: 'other', title: '다른 항목', status: 'doing', branch: 'feat/other', details: [{ text: '1. 구현', done: false }] }
+    writeFileSync(file, JSON.stringify({ items: [decide, other, target] }))
+    writeFileSync(spec, '# 리뷰 반영하기\n허락: push\n중간 과정: 리뷰 반영\n')
+    const r = run()
+    assert.equal(r.code, 0, both(r))
+    assert.doesNotMatch(r.stderr, /보드를 갱신하지 못했다/)
+    const after = items()
+    assert.deepEqual(after.slice(0, 2), [decide, other])
+    assert.deepEqual(after[2].details, [...target.details, { text: '중간 과정: 리뷰 반영하기', done: false }])
+    assert.equal(after[2].status, 'doing')
+  })
+
+  test('중간 과정 지시서에 맞는 항목이 둘 이상이면 보드를 쓰지 않고 알린다', () => {
+    const one = { id: 'one', title: '하나', status: 'doing', pr: 7, details: [{ text: '1. 구현', done: false }] }
+    const two = { id: 'two', title: '둘', status: 'wait', pr: '7, 8', details: [{ text: '1. 구현', done: false }] }
+    writeFileSync(file, JSON.stringify({ items: [one, two] }))
+    writeFileSync(spec, '# PR #7 CI 고치기\n허락: push\n중간 과정: PR #7\n')
+    const r = run()
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stderr, /보드를 갱신하지 못했다: 중간 과정 지시서의 보드 항목을 찾지 못해 만들지 않는다: 항목이 둘 이상이다: one, two/)
+    assert.deepEqual(items(), [one, two])
+  })
+
+  test('보드 항목 id 가 가리키는 done 항목은 다시 열고 남은 일과 중간 과정 줄을 빼고 details 와 next 의 마지막 번호 다음부터 마일스톤 단계를 붙인다', () => {
+    const done = {
+      id: 'a',
+      title: '옛 제목',
+      status: 'done',
+      pr: 12,
+      'merged-pr': 9,
+      progress: '2/2',
+      worktree: 'old-wt',
+      branch: 'feat/a',
+      details: [
+        { text: '1. 구현', done: true },
+        { text: '2. 머지', done: true },
+        { text: '남은 일: PR #13', done: false },
+        // 옛 문자열 줄은 앞에 완료 표시가 붙어 있다
+        '✓ 중간 과정: PR #12 CI 고치기',
+      ],
+      next: ['5. 배포 확인'],
+    }
+    writeFileSync(file, JSON.stringify({ items: [done] }))
+    writeFileSync(spec, '# 후속 기능\n허락: push\n보드 항목 id: a\n\n## 할 일\n1. 후속 구현\n\n## 보드 단계\n1. [pr] 후속 PR\n2. [merge] 후속 머지\n')
+    const r = run()
+    assert.equal(r.code, 0, both(r))
+    assert.doesNotMatch(r.stderr, /보드를 갱신하지 못했다/)
+    const [item] = items()
+    assert.equal(item.status, 'doing')
+    // 제목은 마일스톤이라 다시 연 지시서의 머리줄로 바꾸지 않는다
+    assert.equal(item.title, '옛 제목')
+    assert.equal(item.worktree, 'wt')
+    assert.equal(item.branch, undefined)
+    assert.deepEqual(item.details, [
+      { text: '1. 구현', done: true },
+      { text: '2. 머지', done: true },
+      { text: '6. 후속 PR', done: false },
+      { text: '7. 후속 머지', done: false },
+    ])
+    assert.equal(item.stages, 'pr=6,merge=7')
+    assert.equal('pr' in item, false, JSON.stringify(item))
+    assert.equal(item['merged-pr'], '12, 9')
+    assert.equal('progress' in item, false, JSON.stringify(item))
+  })
+})
+
+describe('마일스톤 단계', () => {
+  let file: string
+  beforeEach(() => {
+    file = join(worktree, '.omc', 'board.json')
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, JSON.stringify({ items: [] }))
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+  })
+  const config = (body: unknown) => {
+    mkdirSync(join(worktree, '.orch'), { recursive: true })
+    writeFileSync(join(worktree, '.orch', 'config.json'), JSON.stringify(body))
+  }
+  const made = () => {
+    const r = launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])
+    assert.equal(r.code, 0, both(r))
+    return { r, item: JSON.parse(readFileSync(file, 'utf8')).items[0] }
+  }
+  const texts = (item: { details: { text: string }[] }) => item.details.map((d) => d.text)
+
+  test('배포 워크플로가 있어도 기본 단계에 배포 단계를 만들지 않는다', () => {
+    config({ finish: { deploy_workflow: 'deploy.yml', deploy_branch: 'stage' } })
+    const { item } = made()
+    assert.deepEqual(texts(item), ['1. PR 머지'])
+    assert.equal(item.stages, 'merge=1')
+  })
+
+  test('board.steps 가 기본 단계를 바꾸고 꼬리표 없는 줄은 stages 에 넣지 않는다', () => {
+    config({ board: { steps: ['[pr] 구현', 'QA 확인', '[merge] 기준 브랜치 머지'] } })
+    const { item } = made()
+    assert.deepEqual(texts(item), ['1. 구현', '2. QA 확인', '3. 기준 브랜치 머지'])
+    assert.equal(item.stages, 'pr=1,merge=3')
+  })
+
+  test('지시서의 보드 단계 절이 설정보다 앞선다', () => {
+    config({ board: { steps: ['[pr] 설정 단계'] } })
+    writeFileSync(spec, '# 일\n허락: push\n보드 항목 id: s\n\n## 보드 단계\n1. [pr] 지시서 단계\n2. [release] 출시\n\n## 할 일\n1. 구현 세부\n')
+    const { item } = made()
+    assert.deepEqual(texts(item), ['1. 지시서 단계', '2. 출시'])
+    assert.equal(item.stages, 'pr=1,release=2')
+  })
+
+  test('꼬리표가 틀리면 보드를 쓰지 않고 알린다', () => {
+    config({ board: { steps: ['[qa] 확인'] } })
+    const { r, item } = made()
+    assert.equal(item, undefined)
+    assert.match(r.stderr, /보드를 갱신하지 못했다: .*board\.steps/)
+  })
+})
+
+test('보드가 없으면 LAUNCHED 뒤에도 파일을 만들지 않는다', () => {
+  state({ next_ids: ['ctx_1'] })
+  const r = launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])
+  assert.equal(r.code, 0, both(r))
+  assert.equal(existsSync(join(worktree, '.omc', 'board.json')), false)
+  assert.doesNotMatch(r.stderr, /보드를 갱신하지 못했다/)
+})
+
+describe('보드 항목 제목과 같은 업무', () => {
+  type Item = Record<string, unknown> & { id: string; title: string }
+  let file: string
+  beforeEach(() => {
+    file = join(worktree, '.omc', 'board.json')
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, JSON.stringify({ items: [] }))
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+  })
+  const items = (): Item[] => JSON.parse(readFileSync(file, 'utf8')).items
+  const run = () => {
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])
+    assert.equal(r.code, 0, both(r))
+    assert.doesNotMatch(r.stderr, /보드를 갱신하지 못했다/)
+    return r
+  }
+
+  test('제목 줄이 없으면 목표 절의 첫 문장을 제목으로 쓴다', () => {
+    writeFileSync(spec, '공통 지시서를 먼저 읽는다.\n허락: push\n\n## 목표\n\n- **보드가** 업무 목적을 보인다. 나머지 설명.\n\n## 할 일\n- 고친다\n')
+    run()
+    assert.equal(items()[0].title, '보드가 업무 목적을 보인다.')
+  })
+
+  test('업무 연결 줄의 제목을 쓰고 번호는 번호 칸에 둔다', () => {
+    writeFileSync(spec, '공통 지시서를 먼저 읽는다.\n허락: push\n두레이 업무: EXAMPLE-PROJECT/271 「일별 집계 끝내기」\n')
+    run()
+    assert.equal(items()[0].title, '일별 집계 끝내기')
+    assert.equal(items()[0]['task-ref'], 'EXAMPLE-PROJECT/271')
+  })
+
+  test('board.task_line 정규식이 업무 연결 줄의 꼴을 바꾼다', () => {
+    mkdirSync(join(worktree, '.orch'), { recursive: true })
+    writeFileSync(join(worktree, '.orch', 'config.json'), JSON.stringify({ board: { task_line: '^이슈: (?<number>#\\d+) (?<title>.+)$' } }))
+    writeFileSync(spec, '# 이슈 고치기\n허락: push\n이슈: #12 로그인 실패\n')
+    run()
+    assert.equal(items()[0].title, '이슈 고치기')
+    assert.equal(items()[0]['task-ref'], '#12')
+  })
+
+  test('같은 업무 번호의 끝나지 않은 항목은 다른 워크트리여도 이어 쓰고 단계는 그대로 둔다', () => {
+    const first = {
+      id: 'attention',
+      title: 'EXAMPLE-PROJECT/282 주의 확인 화면',
+      status: 'doing',
+      worktree: 'pr1-wt',
+      branch: 'feat/pr1',
+      stages: 'pr=1,merge=2',
+      details: [{ text: '1. PR', done: true }, { text: '2. 머지', done: false }],
+    }
+    const other = { id: 'other', title: 'EXAMPLE-PROJECT/2821 다른 일', status: 'doing', worktree: 'x', details: [{ text: '1. PR', done: false }] }
+    writeFileSync(file, JSON.stringify({ items: [other, first] }))
+    writeFileSync(spec, '# 두 번째 PR\n허락: push\n두레이 업무: EXAMPLE-PROJECT/282\n')
+    const attached = run()
+    assert.match(attached.stdout, /BOARD-ATTACH attention follow/)
+    const after = items()
+    assert.equal(after[1].workers.length, 2)
+    assert.deepEqual(after.map((i) => i.id), ['other', 'attention'])
+    assert.equal(after[1].worktree, 'wt')
+    assert.equal(after[1].title, first.title)
+    assert.deepEqual(after[1].details, first.details)
+    assert.equal(after[0].worktree, 'x')
+  })
+
+  test('업무 연결 줄의 주소만 네 등록 길의 빈 칸에 넣고 도구를 부르지 않는다', () => {
+    mkdirSync(join(worktree, '.orch'), { recursive: true })
+    writeFileSync(join(worktree, '.orch/config.json'), JSON.stringify({ board: { task: { adapter: 'dooray', web_url: 'https://x.dooray.com', project: 'P' } } }))
+    const called = join(tmp, 'dooray-called')
+    env.DOORAY_BIN = join(tmp, 'fake-dooray')
+    writeFileSync(env.DOORAY_BIN, `#!/usr/bin/env node\nrequire('node:fs').writeFileSync(${JSON.stringify(called)}, 'called')`); chmodSync(env.DOORAY_BIN, 0o755)
+    const line = '두레이 업무: P/458 https://x.dooray.com/project/tasks/9 「제목」'
+    for (const variant of ['fresh', 'existing', 'reopen', 'interim', 'list']) {
+      const old = variant === 'fresh' || variant === 'list' ? [] : [{ id: 'a', title: '기존 제목', status: variant === 'reopen' ? 'done' : 'doing', worktree: 'wt', pr: 77, details: ['1. PR'] }]
+      writeFileSync(file, JSON.stringify({ items: old }))
+      writeFileSync(spec, '# 제목\n허락: push\n\n' + (variant === 'list' ? '- ' : '') + line + '\nhttps://x.dooray.com/wiki/1\n' + (variant === 'reopen' ? '보드 항목 id: a\n' : variant === 'interim' ? '중간 과정: PR #77\n' : ''))
+      run()
+      assert.equal(items()[0]['task-ref'], 'P/458', variant)
+      assert.equal(items()[0].task, 'https://x.dooray.com/project/tasks/9', variant)
+    }
+    assert.equal(existsSync(called), false)
+    delete env.DOORAY_BIN
+  })
+
+  test('번호 칸을 먼저 찾고 이미 있는 업무 칸과 제목을 지킨다', () => {
+    const rows = [{ id: 'wrong', title: 'P/458 옛 제목', 'task-ref': 'P/1', status: 'wait' }, { id: 'right', title: '번호 없는 제목', 'task-ref': 'P/458', task: 'https://x/old', status: 'wait' }]
+    writeFileSync(file, JSON.stringify({ items: rows }))
+    writeFileSync(spec, '# 다음 작업\n허락: push\n두레이 업무: P/458\n')
+    run()
+    assert.equal(items().length, 2); assert.equal(items()[1].worktree, 'wt'); assert.equal(items()[1].title, rows[1].title); assert.equal(items()[1].task, 'https://x/old')
+    writeFileSync(file, JSON.stringify({ items: [{ ...rows[0], worktree: 'wt', task: 'https://x/1' }] }))
+    run(); assert.equal(items()[0]['task-ref'], 'P/1'); assert.equal(items()[0].task, 'https://x/1')
+    writeFileSync(file, JSON.stringify({ items: [{ id: 'url-only', title: '주소만', status: 'wait', worktree: 'wt', task: 'https://x/1' }] }))
+    run(); assert.equal(items()[0]['task-ref'], undefined)
+  })
+
+  test('틀린 어댑터여도 번호를 그대로 저장한다', () => {
+    mkdirSync(join(worktree, '.orch'), { recursive: true })
+    writeFileSync(join(worktree, '.orch/config.json'), JSON.stringify({ board: { task: { adapter: 'unknown' } } }))
+    writeFileSync(spec, '# 제목\n허락: push\n두레이 업무: P/458\n')
+    const r = launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])
+    assert.equal(r.code, 0, both(r)); assert.match(r.stderr, /설정 board.task/); assert.equal(items()[0]['task-ref'], 'P/458')
+  })
+
+  test('업무 번호도 제목 줄도 목표 절도 없으면 id 를 제목으로 쓰고 번호가 든 항목에 붙지 않는다', () => {
+    writeFileSync(file, JSON.stringify({ items: [{ id: 'task', title: 'EXAMPLE-PROJECT/282 업무', status: 'doing', worktree: 'x', details: [{ text: '1. PR', done: false }] }] }))
+    writeFileSync(spec, '공통 지시서를 먼저 읽는다.\n허락: push\n\n## 할 일\n- 고친다\n')
+    run()
+    const after = items()
+    assert.equal(after.length, 2)
+    assert.equal(after[1].id, 'wt')
+    assert.equal(after[1].title, 'wt')
+  })
+})
+
+describe('모델과 effort 검사', () => {
+  const MODELS = {
+    models: [
+      { slug: 'gpt-6.1-sol', visibility: 'list', supported_reasoning_levels: [{ effort: 'low' }, { effort: 'high' }, { effort: 'ultra' }] },
+      { slug: 'gpt-6-luna', visibility: 'list', supported_reasoning_levels: [{ effort: 'low' }, { effort: 'high' }] },
+      { slug: 'gpt-6-sol', visibility: 'list', supported_reasoning_levels: [{ effort: 'low' }, { effort: 'medium' }] },
+      { slug: 'gpt-hidden', visibility: 'hide', supported_reasoning_levels: [{ effort: 'low' }] },
+    ],
+  }
+
+  function fakeCodex(output: string, code = 0): void {
+    const bin = join(tmp, 'codex')
+    writeFileSync(bin, `#!/bin/sh\nprintf '%s' '${output.replace(/'/g, `'\\''`)}'\nexit ${code}\n`)
+    chmodSync(bin, 0o755)
+    env.CODEX_BIN = bin
+  }
+
+  function launchCodex(...extra: string[]): Launch {
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    return launch(['--worktree', worktree, '--', '--agent', 'codex', ...extra])
+  }
+
+  test('목록에 없는 모델은 4 로 거부하고 쓸 수 있는 목록을 내며 worker 를 띄우지 않는다', () => {
+    fakeCodex(JSON.stringify(MODELS))
+    const r = launchCodex('--model', 'gpt-5.5')
+    assert.equal(r.code, 4, both(r))
+    assert.match(r.stderr, /MODEL-UNAVAILABLE gpt-5.5 기본/)
+    // 한도 표에 같은 계열의 줄이 없는 모델은 대체 후보를 붙이지 않는다
+    assert.doesNotMatch(r.stderr, /같은 등급 대체 모델/)
+    assert.match(r.stderr, /gpt-6\.1-sol: low, high, ultra/)
+    assert.doesNotMatch(r.stderr, /gpt-hidden/)
+    assert.deepEqual(lines('orca orchestration'), [])
+  })
+
+  test('새 워크트리도 만들기 전에 멈춘다', () => {
+    fakeCodex(JSON.stringify(MODELS))
+    state({ next_ids: ['ctx_1'] })
+    const r = launch(['--repo', tmp, '--name', 'x', '--', '--agent', 'codex', '--model', 'gpt-5.5'])
+    assert.equal(r.code, 4, both(r))
+    assert.deepEqual(lines('make '), [])
+  })
+
+  test('모델이 지원하지 않는 effort 는 4 로 거부한다', () => {
+    fakeCodex(JSON.stringify(MODELS))
+    const r = launchCodex('--model', 'gpt-6-luna', '--effort', 'ultra')
+    assert.equal(r.code, 4, both(r))
+    assert.match(r.stderr, /EFFORT-UNAVAILABLE gpt-6-luna ultra/)
+    assert.match(r.stderr, /gpt-6-luna 의 effort: low, high/)
+  })
+
+  test('목록에 있는 모델과 숨긴 모델의 effort 가 맞으면 통과한다', () => {
+    fakeCodex(JSON.stringify(MODELS))
+    writeFileSync(spec, '# 일\n\n허락: push 와 draft PR 생성은 사용자가 허락했다.\n')
+    const r = launchCodex('--model', 'gpt-6.1-sol', '--effort', 'low')
+    assert.equal(r.code, 0, both(r))
+    assert.doesNotMatch(r.stderr, /경고/)
+    // 같은 계열의 새 세대가 그 effort 를 지원하는데 직접 고른 옛 세대는 거절한다(MODEL-OUTDATED)
+    writeFileSync(spec, '# 일\n\n허락: push 와 draft PR 생성은 사용자가 허락했다.\n')
+    const old = launchCodex('--model', 'gpt-6-sol', '--effort', 'low')
+    assert.equal(old.code, 4, both(old))
+    assert.match(old.stderr, /MODEL-OUTDATED gpt-6-sol → gpt-6\.1-sol/)
+    writeFileSync(spec, '# 일\n\n허락: push 와 draft PR 생성은 사용자가 허락했다.\n')
+    const hidden = launchCodex('--model', 'gpt-hidden', '--effort', 'low')
+    assert.equal(hidden.code, 0, both(hidden))
+  })
+
+  test('조회 명령이 실패하면 경고만 내고 띄운다', () => {
+    fakeCodex('', 1)
+    const r = launchCodex('--model', 'gpt-5.5')
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stderr, /경고: .*종료 코드 1/)
+  })
+
+  test('조회 출력이 JSON 이 아니거나 목록이 없어도 경고만 내고 띄운다', () => {
+    for (const output of ['not json', '{}']) {
+      fakeCodex(output)
+      const r = launchCodex('--model', 'gpt-5.5')
+      assert.equal(r.code, 0, both(r))
+      assert.match(r.stderr, /경고: /)
+    }
+  })
+
+  test('claude 는 목록을 조회할 수 없어 경고만 내고 띄운다', () => {
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--worktree', worktree, '--', '--agent', 'claude', '--model', 'nonexistent'])
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stderr, /경고: claude 는 모델 목록을 조회하는 명령이 없어/)
+  })
+
+  test('--model 이 없으면 모델 검사 전에 선택 줄 대조가 거부한다', () => {
+    env.CODEX_BIN = join(tmp, 'missing-codex')
+    writeFileSync(spec, '# 일\n허락: push\nworker 선택: `codex` `gpt-6.1-sol` effort `low`. 행: impl-planned. 이유: 테스트.\n')
+    const r = launchCodex()
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /--model \(없음\), 지시서 gpt-6\.1-sol/)
+    assert.doesNotMatch(r.stderr, /경고/)
+  })
+})
+
+describe('worker 셸의 orch 판정', () => {
+  // 임시 HOME 으로 ~/.local/bin 사본의 유무를 정한다
+  function withoutOrchOnPath(copy: boolean): void {
+    const home = join(tmp, 'home')
+    mkdirSync(join(home, '.local', 'bin'), { recursive: true })
+    if (copy) writeFileSync(join(home, '.local', 'bin', 'orch'), '#!/usr/bin/env node\n// fos-skills orch launcher\n')
+    env.HOME = home
+    env.ORCH_WORKER_PATH = '/usr/bin:/bin'
+    // 안내 문구가 셸 종류로 갈리므로 이 기계의 SHELL 에 기대지 않는다
+    env.ORCH_WORKER_SHELL = '/bin/zsh'
+  }
+
+  test('worker 셸의 PATH 에 orch 가 없으면 codex 는 워크트리를 만들거나 띄우기 전에 install-cli 를 안내하고 멈춘다', () => {
+    withoutOrchOnPath(false)
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--worktree', worktree, '--', ...CODEX])
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /^거부: worker 터미널에서 orch 를 부를 수 없다\. .*PATH=\/usr\/bin:\/bin/m)
+    assert.match(r.stderr, /^orch doctor install-cli$/m)
+    assert.match(r.stderr, /^~\/\.zshenv에 export PATH=".*\/\.local\/bin:\$PATH" 를 더한다/m)
+    assert.match(r.stderr, /^~\/\.zshrc 에만 있는 PATH 설정은 읽지 않는다/m)
+    assert.equal(lines('orca orchestration').length, 0)
+  })
+
+  test('claude worker 는 플러그인 bin/ 이 PATH 에 들어가 보지 않는다', () => {
+    withoutOrchOnPath(false)
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--worktree', worktree, '--', ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.doesNotMatch(both(r), /worker 터미널에서 orch 를 부를 수 없다/)
+  })
+
+  test('사본이 이미 깔려 있으면 PATH 설정만 안내한다', () => {
+    withoutOrchOnPath(true)
+    state({ next_ids: ['ctx_1'] })
+    const r = launch(['--worktree', worktree, '--', ...CODEX])
+    assert.equal(r.code, 1, both(r))
+    assert.doesNotMatch(r.stderr, /install-cli/)
+    assert.match(r.stderr, /export PATH=/)
+  })
+
+  test('새 워크트리를 만드는 호출도 make-worktree 전에 멈춘다', () => {
+    withoutOrchOnPath(false)
+    state({ next_ids: ['ctx_1'] })
+    const r = launch(['--repo', tmp, '--name', 'x', '--', ...CODEX])
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /worker 터미널에서 orch 를 부를 수 없다/)
+    assert.doesNotMatch(both(r), /워크트리를 만들었다/)
+  })
+
+  // 원격 확인 터미널의 화면. 명령을 친 줄과 결과 줄이 함께 보인다
+  const probeScreen = (orch: string, node: string) => ["% printf '__ORCH_%s__ orch=%s node=%s\\n' PROBE \"$(command -v orch)\" \"$(command -v node)\"", `__ORCH_PROBE__ orch=${orch} node=${node}`]
+
+  for (const option of [['--on', 'macbook'], ['--environment', 'macbook'], ['--on=macbook']]) {
+    test(`원격 환경(${option.join(' ')})은 이 머신의 PATH 가 아니라 원격 터미널에서 orch 와 node 를 찾고 확인 터미널을 닫는다`, () => {
+      withoutOrchOnPath(false)
+      state({ next_ids: ['ctx_1'], screen: probeScreen('/r/.local/bin/orch', '/r/bin/node'), dispatches: { ctx_1: shown('input_accepted') } })
+      const r = launch(['--worktree', worktree, '--', ...CODEX, ...option])
+      assert.equal(r.code, 0, both(r))
+      const create = lines('orca terminal create')[0]
+      assert.ok(create.includes(`--worktree path:${worktree}`) && create.includes('--environment macbook') && create.includes('command -v orch'), create)
+      assert.ok(lines('orca terminal close')[0].includes('--terminal term_probe --environment macbook'))
+      assert.ok(lines('orca terminal create').length === 1 && lines('orca orchestration worker-start').length === 1)
+      // 원격 worker 는 이 머신의 경로를 박은 훅 폴더를 쓰지 못해 한국어 커밋 검사를 걸지 않고 알린다
+      assert.match(r.stdout, /^COMMIT-CHECK-SKIP 원격 환경의 worker 라 걸지 않는다$/m)
+    })
+  }
+
+  test('--pairing-code 는 페어링 코드를 그대로 넘겨 확인한다', () => {
+    withoutOrchOnPath(false)
+    state({ next_ids: ['ctx_1'], screen: probeScreen('/r/orch', '/r/node'), dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--worktree', worktree, '--', ...CODEX, '--pairing-code', 'orca://pair?x'])
+    assert.equal(r.code, 0, both(r))
+    assert.ok(lines('orca terminal create')[0].includes('--pairing-code orca://pair?x'))
+  })
+
+  for (const [name, orch, node, missing] of [['orch', '', '/r/node', 'orch'], ['node', '/r/orch', '', 'node'], ['둘', '', '', 'orch, node']]) {
+    test(`원격 PATH 에 ${name} 가 없으면 원격 install-cli 를 안내하고 worker-start 없이 멈추며 확인 터미널을 닫는다`, () => {
+      withoutOrchOnPath(false)
+      state({ next_ids: ['ctx_1'], screen: probeScreen(orch, node), dispatches: { ctx_1: shown('input_accepted') } })
+      const r = launch(['--worktree', worktree, '--', ...CODEX, '--on', 'macbook'])
+      assert.equal(r.code, 1, both(r))
+      assert.ok(r.stderr.includes(`거부: 원격 환경(--on macbook)의 worker 터미널 PATH 에서 ${missing} 를 찾지 못했다`), r.stderr)
+      assert.match(r.stderr, /그 머신에서 `orch doctor install-cli` 를 돌리고/)
+      assert.match(r.stderr, new RegExp(`워크트리는 남아 있다: ${worktree}`))
+      assert.equal(lines('orca orchestration worker-start').length, 0)
+      assert.equal(lines('orca terminal close').length, 1)
+    })
+  }
+
+  test('원격 확인 터미널을 열지 못하면 막지 않고 경고 한 줄만 낸다', () => {
+    withoutOrchOnPath(false)
+    state({ next_ids: ['ctx_1'], create_fails: true, dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--worktree', worktree, '--', ...CODEX, '--on', 'macbook'])
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stderr, /^경고: 원격 PATH 에서 orch 를 찾는지 확인하지 못해 그대로 띄운다\. 확인 터미널을 열지 못했다/m)
+    assert.equal(lines('orca terminal close').length, 0)
+  })
+
+  test('원격 확인 터미널의 결과를 시간 안에 읽지 못하면 경고만 내고 띄우며 터미널을 닫는다', () => {
+    withoutOrchOnPath(false)
+    env.LAUNCH_PROBE_WAIT = '0'
+    state({ next_ids: ['ctx_1'], screen: ['% '], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--worktree', worktree, '--', ...CODEX, '--on', 'macbook'])
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stderr, /0초 안에 확인 터미널의 결과를 읽지 못했다/)
+    assert.equal(lines('orca terminal close').length, 1)
+  })
+
+  test('원격 터미널 읽기가 멎어도 대기 한도 안에서 끝내고 경고만 내며 터미널을 닫는다', () => {
+    withoutOrchOnPath(false)
+    env.LAUNCH_PROBE_WAIT = '1'
+    state({ next_ids: ['ctx_1'], screen: probeScreen('/r/orch', '/r/node'), read_delay: 6, dispatches: { ctx_1: shown('input_accepted') } })
+    const started = Date.now()
+    // 함수 평가 fixture 는 timeoutMs 를 적용하지 않으므로 실제 CLI 로 돌린다
+    const r = launch(['--worktree', worktree, '--', ...CODEX, '--on', 'macbook'], 'bash', true, SCRIPT)
+    assert.equal(r.code, 0, both(r))
+    assert.ok(Date.now() - started < 5000, `읽기 시간이 한도에 들지 않았다: ${Date.now() - started}ms`)
+    assert.match(r.stderr, /1초 안에 확인 터미널의 결과를 읽지 못했다/)
+    assert.equal(lines('orca terminal close').length, 1)
+  })
+
+  test('원격 환경이어도 claude worker 는 확인하지 않는다', () => {
+    withoutOrchOnPath(false)
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--worktree', worktree, '--', ...CLAUDE, '--on', 'macbook'])
+    assert.equal(r.code, 0, both(r))
+    assert.equal(lines('orca terminal create').length, 0)
+  })
+
+  test('--terminal 로 이어 쓰는 터미널은 이미 떠 있어 보지 않는다', () => {
+    withoutOrchOnPath(false)
+    state({ next_ids: ['ctx_1'], terminals: [{ handle: 'term_old', worktreePath: worktree }], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--worktree', worktree, '--', '--terminal', 'term_old'])
+    assert.equal(r.code, 0, both(r))
+  })
+
+  test('worker 셸의 PATH 에 orch 가 있으면 띄운다', () => {
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--worktree', worktree, '--', ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stdout, /LAUNCHED ctx_1/)
+  })
+})

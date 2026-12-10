@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { resolveNew, type Command } from '../scripts/lib/commands.ts'
-import { contextEnv, fillContext } from '../scripts/lib/context.ts'
+import { contextEnv, contextNote, fillContext } from '../scripts/lib/context.ts'
 import { registerRun } from '../scripts/lib/loop.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
@@ -98,6 +98,17 @@ describe('채우기', () => {
     assert.deepEqual(r.args, ['--start', '--repo', main, '--run', 'run_ctx', '--specs-dir', join(main, '.orch', 'specs')])
     assert.equal(r.note, `orch: 문맥 repo=${main}(작업 폴더) run=run_ctx(run-current) specs-dir=${join(main, '.orch', 'specs')}(기본 위치)`)
     assert.equal(contextEnv(r.sources), 'repo=cwd run=run-current specs-dir=default')
+  })
+
+  test('짧은 출력은 작업 폴더와 run-current 만이면 문맥 줄을 숨기고, 기본 위치처럼 짐작한 값이 있으면 보인다', () => {
+    const quiet = filled(['loop', 'status'], worktree)
+    assert.match(quiet.note ?? '', /\(작업 폴더\)/)
+    assert.equal(contextNote(quiet, true), null)
+    assert.equal(contextNote(quiet, false), quiet.note)
+    const guessed = filled(['loop', 'start'], worktree)
+    assert.match(contextNote(guessed, true) ?? '', /기본 위치/)
+    assert.equal(contextNote(guessed, false), guessed.note)
+    assert.equal(contextNote({ args: [], note: null, sources: {} }, true), null)
   })
 
   test('채운 결과가 같은 값을 명시한 결과와 같다', () => {

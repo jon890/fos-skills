@@ -347,7 +347,7 @@ function forbidden(c: Command, args: string[]): string | null {
 export type Resolved = { command: Command; args: string[]; user: string[] }
 
 // argv 는 묶음부터다(`['wait', '--ack', 'd1']`). user 는 사용자가 준 인자(묶음과 동작 뺀 것)다
-export function resolveNew(argv: string[]): Resolved | { error: string } {
+export function resolveNew(argv: string[]): Resolved | { error: string; usage?: string } {
   const [group, ...rest] = argv
   const rows = COMMANDS.filter((c) => c.group === group)
   if (rows.length === 0) return { error: `모르는 묶음이다: ${group}` }
@@ -372,7 +372,7 @@ export function resolveNew(argv: string[]): Resolved | { error: string } {
   const hit = forbidden(command, user)
   if (hit) {
     const others = COMMANDS.filter((c) => c.script === command.script && c !== command).map(form)
-    return { error: `${form(command)} 는 ${hit} 를 받지 않는다. 옛 모드 플래그 대신 동작을 쓴다${others.length ? `: ${others.join(', ')}` : ''}` }
+    return { error: `${form(command)} 는 ${hit} 를 받지 않는다. 옛 모드 플래그 대신 동작을 쓴다${others.length ? `: ${others.join(', ')}` : ''}`, usage: command.usage }
   }
   let args = user
   if (command.positional) {
@@ -381,7 +381,7 @@ export function resolveNew(argv: string[]): Resolved | { error: string } {
     let n = 0
     while (n < user.length && !user[n].startsWith('-') && (repeat || n < 1)) n++
     if (command.positional.required && n === 0 && !hasFlag(user, flag.slice(2))) {
-      return { error: `${form(command)} 에 ${command.positional.what ?? '값'} 을 준다: ${command.usage}` }
+      return { error: `${form(command)} 에 ${command.positional.what ?? '값'} 을 준다`, usage: command.usage }
     }
     args = [...user.slice(0, n).flatMap((v) => [flag, v]), ...user.slice(n)]
   }

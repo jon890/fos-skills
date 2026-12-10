@@ -354,17 +354,41 @@ describe('새 꼴과 옛 꼴', () => {
     assert.equal(r.stdout.trim(), join(tmp, 'cache', 'b', 'skills', 'orch', 'scripts', 'wait', 'wait-important.ts'))
   })
 
-  test('새 꼴은 작업 폴더 저장소를 채워 넘기고 stderr 에 출처를 남기며, 옛 꼴은 채우지 않는다', () => {
+  test('새 꼴은 작업 폴더 저장소를 채워 넘기고, 짧은 출력에서는 그 문맥 줄을 내지 않는다', () => {
     const repo = join(tmp, 'repo')
     mkdirSync(repo)
     spawnSync('git', ['init', '-q', repo])
     const fresh = orch(['loop', 'status'], { CLAUDE_CONFIG_DIR: config }, ENTRY, repo)
     assert.equal(fresh.code, 0, fresh.stderr)
     assert.equal(fresh.stdout.trim(), `b --status --repo ${realpathSync(repo)} hop=`)
-    assert.match(fresh.stderr, /^orch: 문맥 repo=.*\(작업 폴더\)$/m)
+    assert.doesNotMatch(fresh.stderr, /문맥/)
+    const full = orch(['loop', 'status', '--full'], { CLAUDE_CONFIG_DIR: config }, ENTRY, repo)
+    assert.equal(full.code, 0, full.stderr)
+    assert.match(full.stdout, /--status --repo /)
+    assert.match(full.stderr, /^orch: 문맥 repo=.*\(작업 폴더\)$/m)
     const old = orch(['orch-loop', '--status'], { CLAUDE_CONFIG_DIR: config }, ENTRY, repo)
     assert.equal(old.stdout.trim(), 'b --status hop=')
     assert.doesNotMatch(old.stderr, /문맥/)
+  })
+
+  test('짧은 출력도 기본 위치처럼 짐작한 문맥이 있으면 출처 줄을 낸다', () => {
+    const repo = join(tmp, 'repo-guessed')
+    mkdirSync(repo)
+    spawnSync('git', ['init', '-q', repo])
+    const started = orch(['loop', 'start'], { CLAUDE_CONFIG_DIR: config }, ENTRY, repo)
+    assert.equal(started.code, 0, started.stderr)
+    assert.match(started.stderr, /orch: 문맥 repo=.*\(작업 폴더\).*specs-dir=.*\(기본 위치\)/)
+  })
+
+  test('아는 명령의 인자 오류는 그 사용법 줄만 내고, 모르는 동작은 묶음 사용법을 낸다', () => {
+    const missing = orch(['worker', 'screen'], { CLAUDE_CONFIG_DIR: config })
+    assert.equal(missing.code, 2)
+    assert.match(missing.stderr, /사용법: orch worker screen <터미널>/)
+    assert.doesNotMatch(missing.stderr, /orch worker launch/)
+    const unknown = orch(['worker', 'nope'], { CLAUDE_CONFIG_DIR: config })
+    assert.equal(unknown.code, 2)
+    assert.match(unknown.stderr, /모르는 동작이다: nope/)
+    assert.match(unknown.stderr, /orch worker launch/)
   })
 
   test('지워진 작업 폴더에서 부른 새 꼴도 PWD 의 남은 윗 폴더로 문맥을 읽고 돈다', () => {

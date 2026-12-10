@@ -21,8 +21,10 @@
 //
 // 자식 프로세스는 이 진입점의 작업 폴더를 그대로 물려받고, 표준 입출력과 종료 신호를 그대로 잇는다.
 // 신호(SIGINT, SIGTERM, SIGHUP)를 받으면 자식에게 전하고 자식이 끝나기를 기다린다. 스크립트 자식의 환경에서는 ORCH_ENTRY_HOP 을 지운다.
-// 새 꼴은 ../scripts/lib/context.ts 가 빠진 문맥 인자(--repo, --run, --specs-dir, --loop-repo)를 채우고, 채운 출처를 stderr 한 줄과
+// 새 꼴은 ../scripts/lib/context.ts 가 빠진 문맥 인자(--repo, --run, --specs-dir, --loop-repo)를 채우고, 채운 출처를
 // 자식 환경 ORCH_CONTEXT(`run=run-current loop-repo=registered` 꼴)로 알린다. 스크립트는 lib/bundle.ts 의 orchContext() 로 읽는다.
+// stderr 의 `orch: 문맥` 줄은 --full 이거나, 설정, 기본 위치, 루프 등록처럼 짐작한 값이 있을 때만 낸다.
+// 작업 폴더와 run-current 만으로 채운 짧은 출력(기본)은 그 줄을 내지 않는다.
 // 짧은 출력: 새 꼴과 옛 꼴 모두 자식 환경에 ORCH_OUTPUT=short 를 넣어 판정 줄만 내게 한다(../scripts/lib/output.ts).
 // 첫 `--` 앞의 `--full` 은 떼고 ORCH_OUTPUT=full 을 넣어 지금 출력을 낸다(대기는 이 값으로 NEXT_WAIT 에 --full 을 잇는다).
 // 진입점은 스크립트의 옵션 표를 몰라 옵션 값으로 준 `--full`(`--body --full`)도 뗀다. 그런 값은 `--body=--full` 꼴로 준다. 감싼 명령(명령 표의 passthrough: slot heavy, slot mem)은 신호를 넣지 않고
@@ -247,7 +249,9 @@ async function main(argv: string[]): Promise<number> {
     if (!('error' in resolved) && resolved.command.passthrough) resolved = commands.resolveNew(argv)
     if ('error' in resolved) {
       err(`orch: ${resolved.error}`)
-      err(commands.helpText(first).trimEnd())
+      // 아는 명령의 인자 오류는 그 사용법 한 줄만 낸다. 모르는 동작은 묶음 사용법이 동작 목록을 담는다
+      if (resolved.usage) err(`사용법: ${resolved.usage}`)
+      else err(commands.helpText(first).trimEnd())
       return 2
     }
     if (resolved.command.retired) {
@@ -271,7 +275,8 @@ async function main(argv: string[]): Promise<number> {
       err(`orch: ${filled.error}`)
       return 2
     }
-    if (filled.note) err(filled.note)
+    const note = context.contextNote(filled, !stripped.full)
+    if (note) err(note)
     await refreshReference(dir, commands.beforeDashes(filled.args))
     const env = context.contextEnv(filled.sources)
     if (env) childEnv.ORCH_CONTEXT = env

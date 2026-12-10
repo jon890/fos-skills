@@ -19,6 +19,23 @@ export function runTerminals(entry: RunEntry, coordinators: ReadonlyMap<string, 
   return [...new Set(found)]
 }
 
+// 이 터미널의 run-current 가 등록 Run 인데 코디네이터 터미널이 비었거나 다른 죽은 터미널이면 다시 묶는 한 줄.
+// 이 터미널이 코디네이터로 적혀 있거나, 다른 터미널이 살아 있으면 null 이다. 자동으로 묶지 않는다.
+// terminals 가 null 이면 조회 실패라 짐작하지 않는다. 등록되지 않았거나 Run 이 없으면 null 이다
+export function unboundRun(input: {
+  run: string | null
+  registered: boolean
+  thisHandle: string | null
+  handles: readonly string[]
+  terminals: ReadonlyMap<string, TerminalFact> | null
+}): string | null {
+  if (!input.run || !input.registered || input.terminals === null) return null
+  const handles = [...new Set(input.handles.filter((handle) => handle))]
+  if (input.thisHandle && handles.includes(input.thisHandle)) return null
+  if (liveTerminal(handles, input.terminals)) return null
+  return `RUN-UNBOUND ${input.run} 다시 묶기: orca orchestration run-use --id ${input.run}`
+}
+
 // 살아 있는 터미널 하나. 없으면 null
 export function liveTerminal(handles: string[], terminals: ReadonlyMap<string, TerminalFact>): string | null {
   for (const handle of handles) {
