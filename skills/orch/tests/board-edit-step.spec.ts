@@ -1,0 +1,167 @@
+// orch board 의 단계 편집(step, add-step, --on 꼬리표, show, clear-done)을 실제 진입점으로 본다. 준비 도구는 board-edit-world.ts 에 있다.
+
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { repo, file, save, item, git, orchEnv } from './board-edit-world.ts'
+
+// 진입점을 띄우는 도우미는 파일마다 둔다. scripts/check-subcommand-tests.ts 가 같은 파일 안의 호출만 하위 명령 확인으로 센다
+const ENTRY = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
+function orch(args: string[], cwd = repo) {
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', ENTRY, 'board', ...args], { cwd, env: orchEnv(), encoding: 'utf8', timeout: 15_000 })
+  assert.ifError(done.error)
+  return { code: done.status, out: done.stdout, err: done.stderr }
+}
+function ok(args: string[], output: string, cwd = repo) {
+  const result = orch(args, cwd)
+  assert.equal(result.code, 0, result.err)
+  assert.equal(result.out, output + '\n')
+  return result
+}
+function refused(args: string[], reason: RegExp, code = 1) {
+  const before = readFileSync(file, 'utf8')
+  const result = orch(args)
+  assert.equal(result.code, code, JSON.stringify(result))
+  assert.equal(result.out, '')
+  assert.match(result.err, reason)
+  assert.equal(readFileSync(file, 'utf8'), before)
+}
+
+test('step 은 번호로 끝내기·되돌리기·글 수정을 하고 자동 상태 전환을 보인다', () => {
+  save([item({ status: 'decide', details: [{ text: '1. 구현', done: true }, { text: '9) 리뷰', done: false }] })])
+  ok(['step', 'x', '9', 'done'], 'BOARD-STEP x 9 done status=done')
+  ok(['step', 'x', '9', 'undo'], 'BOARD-STEP x 9 undo')
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].status, 'done')
+  ok(['step', 'x', '1', 'text', '1. 바꾼 구현'], 'BOARD-STEP x 1 text')
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].details[0].done, true)
+  refused(['step', 'x', '4', 'done'], /4 번 단계가 없다.*1 9/)
+  refused(['step', 'x', '9', 'text', '10. 다른 번호'], /9/)
+  save([item({ details: ['9. 첫 줄', '9) 둘째 줄'] })])
+  refused(['step', 'x', '9', 'done'], /둘 이상/)
+  save([item({ details: ['9.붙임', '2 단계'] })])
+  refused(['step', 'x', '9', 'done'], /있는 번호: 2/)
+  ok(['step', 'x', '2', 'text', '2 바꾼 단계'], 'BOARD-STEP x 2 text')
+})
+test('step 은 번호 뒤 자동 진행 표시만 바꾸고 사건 단계와 끝냄 상태를 지킨다', () => {
+  save([item({ details: [{ text: '1. [merge] 머지', done: false }, { text: '2. [auto] PR4 API (계획: x)', done: true }, { text: '3. 기획 답 (#665 merge)', done: false }] })])
+  ok(['step', 'x', '2', 'ask'], 'BOARD-STEP x 2 ask')
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).items[0].details[1], { text: '2. [ask] PR4 API (계획: x)', done: true })
+  ok(['step', 'x', '3', 'wait', '2026-11-10 19:00'], 'BOARD-STEP x 3 wait')
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].details[2].text, '3. [wait: 2026-11-10 19:00] 기획 답 (#665 merge)')
+  ok(['step', 'x', '3', 'plain'], 'BOARD-STEP x 3 plain')
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].details[2].text, '3. 기획 답 (#665 merge)')
+  ok(['step', 'x', '2', 'ask', '--full'], 'BOARD-STEP x 2 ask\n1. [merge] 머지\n✓ 2. [ask] PR4 API (계획: x)\n3. 기획 답 (#665 merge)')
+  refused(['step', 'x', '1', 'auto'], /사건 단계/)
+  refused(['step', 'x', '9', 'auto'], /9 번 단계가 없다.*1 2 3/)
+  ok(['step', 'x', '3', 'wait'], 'BOARD-STEP x 3 wait')
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].details[2].text, '3. [wait] 기획 답 (#665 merge)')
+  refused(['step', 'x', '3', 'wait', ''], /조건/)
+  refused(['step', 'x', '3', 'wait', 'x] [Auto'], /조건/)
+  save([item({ details: ['1. 구현', '2. 머지'], stages: 'pr=1,merge=2' })])
+  refused(['step', 'x', '2', 'auto'], /사건 단계/)
+})
+test('워크트리에서 부른 표시 변경도 주 checkout 의 보드를 고친다', () => {
+  git('commit', '--allow-empty', '-qm', 'init')
+  const wt = join(repo, 'wt')
+  git('worktree', 'add', '-q', wt, '-b', 'wt-branch')
+  save([item({ details: ['1. [auto] 구현 (계획: x)'] })])
+  ok(['step', 'x', '1', 'ask'], 'BOARD-STEP x 1 ask', wt)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].details[0].text, '1. [ask] 구현 (계획: x)')
+  assert.equal(existsSync(join(wt, '.orch/board.json')), false)
+})
+test('next 단계의 글과 추가를 같은 쪽에 반영하고 최대 번호 다음을 고른다', () => {
+  save([item({ details: ['참고'], next: '1. 구현\n9. 머지' })])
+  ok(['step', 'x', '9', 'text', '9. 머지 확인'], 'BOARD-STEP x 9 text')
+  ok(['add-step', 'x', '리뷰 반영'], 'BOARD-STEP-ADD x 10')
+  ok(['add-step', 'x', '12. 수동 번호'], 'BOARD-STEP-ADD x 12')
+  const row = JSON.parse(readFileSync(file, 'utf8')).items[0]
+  assert.deepEqual(row.details, [{ text: '참고', done: false }])
+  assert.equal(row.next.at(-1).text, '12. 수동 번호')
+  refused(['add-step', 'x', '9. 중복'], /9/)
+  ok(['set', 'x', 'done'], 'BOARD-SET x done')
+  refused(['add-step', 'x', '추가'], /done/)
+})
+test('--on 꼬리표를 붙이고 교체하며 잘못된 값과 꼬리표 삭제를 거절한다', () => {
+  save([item()])
+  ok(['add-step', 'x', '머지', '--on', '#1455 merge'], 'BOARD-STEP-ADD x 10')
+  ok(['step', 'x', '10', 'text', '10. 배포 (#1455 merge)', '--on', '1456 deploy'], 'BOARD-STEP x 10 text')
+  let row = JSON.parse(readFileSync(file, 'utf8')).items[0]
+  assert.equal(row.details.at(-1).text, '10. 배포 (#1456 deploy)')
+  refused(['step', 'x', '10', 'text', '10. 꼬리표 없음'], /꼬리표/)
+  for (const event of ['abc merge', '1 bad', '0 merge', '01 merge']) refused(['add-step', 'x', '오류', '--on', event], /사건|PR|꼬리표/)
+  save([item({ details: ['1. [merge] 머지'] })])
+  refused(['step', 'x', '1', 'text', '1. 머지'], /꼬리표/)
+  save([item({ progress: '1/3', stages: 'pr=1,merge=9' })])
+  const warned = ok(['add-step', 'x', '배포', '--on', '2 deploy'], 'BOARD-STEP-ADD x 10')
+  assert.match(warned.err, /progress/)
+  assert.match(warned.err, /progress 값을 지우면 단계 수로 센다/)
+  assert.match(warned.err, /stages/)
+  row = JSON.parse(readFileSync(file, 'utf8')).items[0]
+  assert.equal(row.details.at(-1).done, false)
+})
+test('show 와 --full 은 진행률과 단계·참고 줄을 내고 보드를 쓰지 않는다', () => {
+  save([item(), item({ id: 'empty', status: 'wait', details: [] }), item({ id: 'progress', progress: '7/8' })])
+  const before = readFileSync(file, 'utf8')
+  ok(['show', 'x'], 'BOARD x doing 1/2\n9) 리뷰')
+  ok(['show', 'x', '--full'], 'BOARD x doing 1/2\n✓ 1. 구현\n9) 리뷰\n참고')
+  ok(['show', 'empty'], 'BOARD empty wait 진행률 없음')
+  ok(['show', 'progress'], 'BOARD progress doing 7/8\n9) 리뷰')
+  refused(['show', 'missing'], /항목이 없다/)
+  assert.equal(readFileSync(file, 'utf8'), before)
+  ok(['step', 'x', '9', 'done', '--full'], 'BOARD-STEP x 9 done\n✓ 1. 구현\n✓ 9) 리뷰\n참고')
+})
+test('#번호 와 머지 낱말이 있는데 --on 이 없으면 add-step 과 step text 가 경고하고 단계는 그대로 저장한다', () => {
+  save([item()])
+  const added = orch(['add-step', 'x', '릴리스 #481 반영'])
+  assert.equal(added.code, 0, added.err)
+  assert.match(added.err, /--event 가 없어 PR 이 머지돼도 자동으로 끝나지 않는다/)
+  const edited = orch(['step', 'x', '9', 'text', '9) 머지 #481 확인'])
+  assert.equal(edited.code, 0, edited.err)
+  assert.match(edited.err, /9 번 단계 글에 #481/)
+  const tagged = orch(['add-step', 'x', '릴리스 #481 확인', '--on', '481 release'])
+  assert.equal(tagged.code, 0, tagged.err)
+  assert.doesNotMatch(tagged.err, /--event 가 없어/)
+})
+test('단계가 progress 의 전체 값보다 많아지면 add-step 이 progress 를 지운다', () => {
+  save([item({ progress: '1/2' })])
+  const result = orch(['add-step', 'x', '리뷰 반영'])
+  assert.equal(result.code, 0, result.err)
+  assert.match(result.err, /progress 1\/2 를 지우고 단계 줄로 센다/)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].progress, undefined)
+})
+
+test('clear-done 은 끝난 단계를 지우고 번호를 다시 매기며 띄운 기록을 새 단계 글로 잇는다', () => {
+  save([
+    { id: 'a', status: 'doing', title: '작업', details: [{ text: '1. 구현', done: true }, { text: '2. [auto] 검증 (#7 merge)', done: false }, { text: '3. 정리', done: false }] },
+    { id: 'b', status: 'doing', details: [{ text: '1. 구현', done: false }] },
+    { id: 'c', status: 'doing', progress: '17/18' },
+  ])
+  const launches = join(repo, '.orch/state/step-launches.jsonl')
+  mkdirSync(dirname(launches), { recursive: true })
+  writeFileSync(launches, JSON.stringify({ item: 'a', number: 2, step: '2. [auto] 검증', dispatch: 'ctx_1', branch: 'feat/a' }) + '\n')
+  ok(['clear-done', 'a'], 'BOARD-CLEAR a 1 0/2')
+  const rows = readFileSync(launches, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+  assert.deepEqual(rows.slice(1).map(({ at, ...rest }) => (assert.ok(at), rest)), [{ item: 'a', number: 1, step: '1. [auto] 검증', dispatch: 'ctx_1', branch: 'feat/a' }])
+  ok(['show', 'a'], 'BOARD a doing 0/2\n1. [auto] 검증 (#7 merge)\n2. 정리')
+  const none = orch(['clear-done', 'b'])
+  assert.equal(none.code, 0); assert.equal(none.out, 'BOARD-NONE\n'); assert.match(none.err, /b: 끝난 단계가 없다/)
+  ok(['clear-done', '--all'], 'BOARD-CLEAR c 17 0/1')
+  ok(['clear-done', '--all'], 'BOARD-NONE')
+  for (const args of [['clear-done'], ['clear-done', 'a', '--all'], ['clear-done', 'a', 'b'], ['clear-done', 'a', '--json'], ['del', 'a', '--all']]) refused(args, /사용법/, 2)
+})
+
+test('clear-done 은 열린 단계 승인이 있는 항목의 번호를 바꾸지 않는다', () => {
+  const steps = () => [{ text: '1. 구현', done: true }, { text: '2. [ask] 배포', done: false }]
+  save([{ id: 'a', status: 'doing', details: steps() }, { id: 'b', status: 'doing', details: steps() }])
+  const approvals = join(repo, '.orch/state/approvals.json')
+  mkdirSync(dirname(approvals), { recursive: true })
+  const entry = { id: 'step-a-2', version: 1, kind: 'step', title: '배포', state: 'open', run: 'R', terminal: null, preview: null, item: 'a', step: 2, then: null, real: null, command: null, createdAt: '2026-11-21T00:00:00Z', closedAt: null, press: null, note: null, reason: null }
+  writeFileSync(approvals, JSON.stringify({ seq: 1, entries: [entry] }))
+  refused(['clear-done', 'a'], /열린 단계 승인/)
+  const all = orch(['clear-done', '--all'])
+  assert.equal(all.code, 0, all.err); assert.equal(all.out, 'BOARD-CLEAR b 1 0/1\n'); assert.match(all.err, /a: 열린 단계 승인이 있다/)
+  ok(['show', 'a', '--full'], 'BOARD a doing 1/2\n✓ 1. 구현\n2. [ask] 배포')
+})
