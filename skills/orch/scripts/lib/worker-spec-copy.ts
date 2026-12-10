@@ -3,11 +3,15 @@
 import { createHash } from 'node:crypto'
 import { copyFileSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path'
+import { orchDir } from './paths.ts'
 import { readSpecFrontmatter, updateSpecFrontmatter } from './spec-frontmatter.ts'
 
 const TEXT_EXTENSIONS = new Set(['.md', '.txt', '.json', '.yaml', '.yml', '.ts', '.tsx', '.js', '.py', '.sh'])
 // `/` 가 든 상대 경로로 적은 공통 지시서. 절대경로 안의 조각은 앞 글자가 `/` 라 잡지 않는다
 const COMMON_RELATIVE = /(^|[\s`'"(<[:])((?:\.{1,2}\/)?(?:[\w.-]+\/)+spec-common\.md)(?![\w.-])/gm
+// 주 checkout 의 orch 폴더에만 있는 자료(`.orch/data/`)와 인계 파일(`.orch/handoff/`)을 상대 경로로 적은 낱말.
+// `.orch/scratch/` 처럼 워크트리 안에 두라는 자리는 건드리지 않는다
+const ORCH_RELATIVE = /(^|[\s`'"(<[:=])(?:\.\/)?\.orch\/(?=(?:data|handoff)\/)/gm
 
 function inside(file: string, directory: string): boolean {
   const rel = relative(directory, file)
@@ -40,6 +44,9 @@ export function copyWorkerSpec(spec: string, repo: string, worktree: string): st
     }
     let contents = readFileSync(real, 'utf8')
     const document = real === source ? readSpecFrontmatter(contents) : null
+    // `.orch/` 는 git 이 무시해 워크트리에 없다. 주 checkout 의 절대 경로로 바꾸면 아래 절대 경로 처리가
+    // 있는 파일은 복사하고, 인계 출력 경로와 폴더는 주 checkout 을 가리킨 채로 둔다
+    contents = contents.replace(ORCH_RELATIVE, (_token: string, lead: string) => `${lead}${orchDir(root)}/`)
     // handoff 출력 경로는 그대로 둔다. 각 경로 낱말을 한 번씩 바꿔 접두사가 같은 경로를 건드리지 않는다.
     contents = contents.replace(/\/[^\s`'"<>()[\]]+/g, (token) => {
       const candidate = token.replace(/[.,;:]$/, '').replace(/(?:#.*|:\d+(?::\d+)?)$/, '')

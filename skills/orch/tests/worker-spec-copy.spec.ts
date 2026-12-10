@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -102,6 +102,42 @@ test('공통 지시서를 상대 경로로 가리켜도 워크트리 안 복사�
     assert.ok(body.includes(`\`${common}\` 를 따른다`), body)
     assert.ok(body.includes(`다음은 ${common} 다.`), body)
     assert.equal(readFileSync(common, 'utf8'), '공통 규칙')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('계획과 인계 파일을 .orch/ 상대 경로로 적어도 worker 가 주 checkout 의 파일을 연다', () => {
+  // 워크트리에는 git 이 무시한 .orch/ 가 없어, 상대 경로를 그대로 두면 worker 가 계획과 verify 결과를 찾지 못한다
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'worker-spec-orch-relative-')))
+  try {
+    const specs = join(root, '.orch', 'specs')
+    const worktree = join(root, 'worktrees', 'task')
+    const planDir = join(root, '.orch', 'data', 'item', 'plan', 'p')
+    const handoff = join(root, '.orch', 'handoff', 'pending', 'task', 'verify-result.md')
+    mkdirSync(specs, { recursive: true })
+    mkdirSync(worktree, { recursive: true })
+    mkdirSync(planDir, { recursive: true })
+    mkdirSync(dirname(handoff), { recursive: true })
+    writeFileSync(join(planDir, 'phase-1.md'), '# phase 1')
+    writeFileSync(handoff, '검증 결과')
+    const spec = join(specs, 'spec-task.md')
+    writeFileSync(spec, [
+      '계획 phase: `.orch/data/item/plan/p/phase-1.md`',
+      '계획 폴더: .orch/data/item/plan/p/',
+      '검증 결과: ./.orch/handoff/pending/task/verify-result.md 를 읽는다.',
+      '새로 쓸 곳: .orch/handoff/pending/<워크트리 이름>/next.md',
+      '화면은 워크트리의 `.orch/scratch/` 에 둔다.',
+      '',
+    ].join('\n'))
+    const body = readFileSync(copyWorkerSpec(spec, root, worktree), 'utf8')
+    const phase = /계획 phase: `(\S+)`/.exec(body)?.[1]
+    assert.ok(phase?.startsWith(join(worktree, '.orch', 'worker-specs')), body)
+    assert.equal(readFileSync(phase!, 'utf8'), '# phase 1')
+    assert.ok(body.includes(`계획 폴더: ${planDir}/\n`), body)
+    assert.ok(body.includes(`검증 결과: ${handoff} 를 읽는다.`), body)
+    assert.ok(body.includes(`새로 쓸 곳: ${join(root, '.orch', 'handoff', 'pending')}/<워크트리 이름>/next.md`), body)
+    assert.ok(body.includes('워크트리의 `.orch/scratch/` 에 둔다.'), body)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
