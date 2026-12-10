@@ -34,14 +34,14 @@ const lines = (r: Result) => r.stdout.split('\n').filter(Boolean)
 
 test('스펙 표의 소스 경로, 줄 번호와 코드 개수는 경고만 낸다', () => {
   const spec = VALID_REQ
-    .replace('| 권한 | 타 사용자는 거부 |', '| `src/jobs/` 아래에서 확인 | 123번째 줄을 읽는다 |')
+    .replace('| 권한 | 타 사용자는 거부 |', '| `src/jobs/` 아래에서 확인 | `CancelService.java` 의 123번째 줄을 읽는다 |')
     .replace('| 반복 응답 | 200 | 작성자 | 기존 멱등 관례 |', '| 1,336곳 변경 | `Job.java` 와 12개 파일을 고친다 | 작성자 | 기존 `cancel.ts` 의 동작을 따른다 |')
   for (const flags of [[], ['--draft']]) {
     const result = check(feature(spec), SPEC, ...flags)
     assert.equal(result.code, 0)
     assert.equal(result.stdout, '')
     assert.match(result.stderr, /경고: REQ1 요구사항 칸의 소스 경로/)
-    assert.match(result.stderr, /경고: REQ1 인수 조건 칸의 줄 번호/)
+    assert.match(result.stderr, /경고: REQ1 인수 조건 칸의 .*줄 번호/)
     assert.match(result.stderr, /경고: DECISION2 결정 칸의 코드 개수/)
     assert.match(result.stderr, /경고: DECISION2 답 칸의 .*코드 개수/)
     assert.match(result.stderr, /경고: DECISION2 근거 칸의 소스 경로/)
@@ -49,6 +49,19 @@ test('스펙 표의 소스 경로, 줄 번호와 코드 개수는 경고만 낸�
   const invalid = check(feature(spec.replace('| REQ2 |', '| REQ1 |')), SPEC)
   assert.equal(invalid.code, 1)
   assert.match(invalid.stdout, /요구사항 ID 중복/)
+})
+
+test('화면에 보일 줄 수 범위와 개수는 허용하고 파일의 줄 번호는 경고한다', () => {
+  const spec = VALID_REQ
+    .replace('| 권한 | 타 사용자는 거부 |', '| 이렇게 할게요 단계 2~4줄 | 화면에 3줄을 보여 준다 |')
+    .replace('| 반복 응답 | 200 | 작성자 | 기존 멱등 관례 |', '| 이렇게 할게요 단계 2~4줄 | 최대 4줄 | 작성자 | 화면에 항상 3줄을 보여 준다 |')
+  const result = check(feature(spec), SPEC, '--draft')
+  assert.equal(result.code, 0, result.stdout)
+  assert.equal(result.stderr, '')
+  for (const reference of ['`src/cancel.ts:42`', '`:42`', '`src/cancel.ts#L42`']) {
+    const actual = check(feature(spec.replace('화면에 3줄을 보여 준다', reference)), SPEC, '--draft')
+    assert.match(actual.stderr, /경고: REQ1 인수 조건 칸의 .*줄 번호/)
+  }
 })
 
 test('동작 한도와 결정 근거의 날짜가 붙은 실측 및 링크는 경고하지 않는다', () => {
@@ -172,6 +185,35 @@ function lineNo(text: string, needle: string): number {
   assert.ok(found >= 0, needle)
   return found + 1
 }
+
+test('스펙의 다른 절에 붙인 요구사항과 결정 행은 줄 번호와 함께 실패한다', () => {
+  for (const [base, req, decision] of [[VALID_REQ, 'REQ9', 'DECISION9'], [VALID, 'R9', 'D9']]) {
+    const orphan = `| ${decision} | 추가 결정 | 유지 | 작성자 | 근거 |`
+    const misplaced = `| ${req} | 추가 요구사항 | 조건 |`
+    const spec = `${base}\n## 도메인 규칙 변경\n도메인 규칙 변경 없음: 기존 동작 유지\n${orphan}\n\n## 참고\n| ID | 항목 | 조건 |\n| --- | --- | --- |\n${misplaced}\n`
+    const result = check(feature(spec), SPEC, '--draft')
+    assert.equal(result.code, 1, result.stdout)
+    assert.match(result.stdout, new RegExp(`${lineNo(spec, orphan)}행: ${decision}: 「결정」`))
+    assert.match(result.stdout, new RegExp(`${lineNo(spec, misplaced)}행: ${req}: 「요구사항과 인수 조건」`))
+  }
+})
+
+test('ADR 연결 표의 결정 참조는 허용하고 머리에서 떨어지면 줄 번호를 알린다', () => {
+  const reference = '| DECISION2 | architecture | ADR 참고 | 이 스펙 |'
+  const spec = `${VALID_REQ}\n## 결정 기록 연결 (필요할 때만)\n| 결정 | 종류 | 선택 이유를 남길 ADR | 현재 규칙의 원본 |\n| --- | --- | --- | --- |\n`
+  const attached = check(feature(spec + reference), SPEC)
+  assert.equal(attached.code, 0, attached.stdout)
+  const detached = spec + '\n' + reference
+  const result = check(feature(detached), SPEC, '--draft')
+  assert.equal(result.code, 1, result.stdout)
+  assert.match(result.stdout, new RegExp(`${lineNo(detached, reference)}행: DECISION2:`))
+})
+
+test('스펙 안 기술 설계의 검증 표에서 요구사항을 참조할 수 있다', () => {
+  const spec = `${VALID_REQ}\n## 기술 설계\n### 검증 전략\n\n| 요구사항 | 확인 |\n| --- | --- |\n| REQ2 | 반복해서 호출한다 |\n`
+  const result = check(feature(spec), SPEC)
+  assert.equal(result.code, 0, result.stdout)
+})
 
 test('한 줄에 붙은 요구사항·결정 행과 머리 행과 다른 칸 수는 줄 번호와 함께 실패한다', () => {
   const cases = [
