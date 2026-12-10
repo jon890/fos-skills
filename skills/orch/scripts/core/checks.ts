@@ -70,7 +70,7 @@ export function currentChecks(rollup: unknown, head?: string, runs: readonly Hea
 
 // 같은 HEAD 의 Actions 워크플로 실행이다. GET repos/<slug>/actions/runs?head_sha=<HEAD> 의 workflow_runs 에서 읽는다.
 // conclusion 은 실행의 결론(cancelled 같은 소문자 값)이다. 아직 끝나지 않았으면 null 이고 읽지 않았으면 없다
-export type HeadRun = { id: number; workflowId: number; status: string; conclusion?: string | null }
+export type HeadRun = { id: number; workflowId: number; status: string; conclusion?: string | null; updatedAt?: string }
 type JsonRead = (args: string[], opts?: { cwd?: string; cacheKey?: string; ttlSeconds?: () => number; refresh?: boolean }) =>
   { ok: true; data: unknown } | { ok: false; error: string }
 
@@ -100,6 +100,7 @@ export function headRuns(read: JsonRead, cwd: string, host: string, slug: string
       ? [{
         id: Number(run.id), workflowId: Number(run.workflow_id), status: typeof run.status === 'string' ? run.status : '',
         conclusion: typeof run.conclusion === 'string' ? run.conclusion : null,
+        ...(typeof run.updated_at === 'string' ? { updatedAt: run.updated_at } : {}),
       }]
       : [])
 }
