@@ -19,6 +19,7 @@
 //   「답」 이 비었거나 미정·TBD·? 면 닫히지 않은 결정이다.
 //   「누가」 는 `사용자 YYYY-MM-DD`, `작성자`, `작성자(위임)`, `코디네이터 대리 YYYY-MM-DD` 중 하나다.
 //   사용자 날짜 뒤에는 괄호 설명을 붙일 수 있다. 요구사항·결정 행은 머리 행과 구분 줄부터 빈 줄 없이 이어 쓴다.
+//   스펙에서 다른 절로 밀려난 ID 행도 줄 번호와 함께 실패한다. ADR 연결과 기술 설계 검증 표의 참조 행은 허용한다.
 // - 요구사항 표와 결정 표(기술 설계의 요구사항 연결 표와 결정 표 포함)에서 행의 칸 수가 그 표의 머리 행과 다르거나,
 //   한 줄에 `|| REQ1 |`, `|| DECISION1 |`(옛 `|| R1 |`, `|| D1 |`)가 있으면 그 줄 번호와 함께 실패한다.
 //   칸 안의 인라인 코드와 이스케이프한 `\|` 는 칸을 나누지 않는다. 코드 블록 안의 예시는 보지 않는다.
@@ -36,7 +37,7 @@ import { isAbsolutePath, pyre, isRelativeTo, lstripPy, pathParent, posixJoin, py
 import { isExpected, isMain, readTextFile as readText, ValueError, write } from './io.ts'
 import { type Spec, parseCli, UsageError } from './cli.ts'
 import { pySplitLines, pyStrCompare, pyStrip } from './kit/py.ts'
-import { cellsOf, hasCellSeparator, protectCodeSpanPipes, sections, SPLIT_CELLS } from './kit/markdown-tables.ts'
+import { cellsOf, hasCellSeparator, protectCodeSpanPipes, sections } from './kit/markdown-tables.ts'
 import { parseDesignPrRows } from './kit/design-pr-rows.ts'
 
 const SECTIONS = ['목표', '범위', '요구사항과 인수 조건', '결정']
@@ -52,7 +53,10 @@ const OPEN_ANSWERS = new Set(['', '미정', 'tbd', '?', '-'])
 const CONFIRMED = pyre(/^확인:\s*(\p{Nd}{4}-\p{Nd}{2}-\p{Nd}{2})\s*$/u)
 const NO_DECISION = pyre(/^-?\s*없음:\s*\S[^\n]*$/)
 const SOURCE_PATH = /(?<![\p{L}\p{N}_/])src\/|(?<![\p{L}\p{N}_.-])[\p{L}\p{N}_.-]+\.(?:[cm]?[jt]sx?|java|kt|kts|py|go|rs|rb|cs|cpp|c|h|css|scss|vue|svelte|sql)(?![\p{L}\p{N}_.-])/u
-const SOURCE_LINE = /(?<![\p{L}\p{N}_])(?:[0-9]+(?:\s*[-~–]\s*[0-9]+)?\s*(?:번째\s*)?(?:번\s*)?줄|[Ll]ines?\s+[0-9]+|#L[0-9]+)(?![\p{N}_])/u
+const SOURCE_LINE = new RegExp(
+  SOURCE_PATH.source + /[^\s`:#]*(?:(?::|#L)[0-9]+\b|`?\s+(?:(?:의|at)\s+)?(?:[0-9]+(?:\s*[-~–]\s*[0-9]+)?\s*(?:번째\s*)?(?:번\s*)?줄|[Ll]ines?\s+[0-9]+))|(?<![\p{L}\p{N}_]):[0-9]+\b/u.source,
+  'u',
+)
 const CODE_COUNT = /(?<![\p{L}\p{N}_,.])[0-9]+(?:,[0-9]{3})*\s*(?:곳|개\s*(?:의\s*)?(?:소스\s*)?파일|파일)/gu
 const QUOTA_PREFIX = /(?:최대|최소|한도|상한|하한|적어도|최소한)\s*$/u
 const QUOTA_SUFFIX = /^\s*(?:까지만|까지|이하|이상|미만|초과)/u
@@ -126,16 +130,37 @@ function isDelimiter(cells: string[]): boolean {
 }
 
 // 같은 절에 표가 둘이면 각 표의 머리 행과 비교한다. 구분 줄 바로 앞 행이 머리 행이다.
-function problemsInGroup(rows: ShapeRow[]): string[] {
+function problemsInGroup(
+  rows: ShapeRow[], watched: boolean, idLike: RegExp | undefined, checkPlacement: boolean,
+  referenceTable: 'adr' | 'verification' | undefined,
+): string[] {
   const problems: string[] = []
-  let headerCount: number | null = null
+  let header: string[] | undefined
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i]
     const next = rows[i + 1]
-    if (isDelimiter(row.cells) && i > 0 && row.cells.length === rows[i - 1].cells.length) headerCount = row.cells.length
+    const previous = rows[i - 1]
+    if (isDelimiter(row.cells) && previous && row.cells.length === previous.cells.length &&
+        !isDelimiter(previous.cells) && !REQ_LIKE.test(previous.cells[0]) && !DECISION_LIKE.test(previous.cells[0])) {
+      header = previous.cells
+    }
     const isHeader = next !== undefined && isDelimiter(next.cells) && next.cells.length === row.cells.length
-    if (headerCount !== null && !isHeader && row.cells.length !== headerCount) {
-      problems.push(`${row.lineNo}행: 표 칸 수가 머리 행과 다르다(머리 ${headerCount}칸, 이 행 ${row.cells.length}칸)`)
+    const id = row.cells[0]
+    if (lstripPy(row.line).startsWith('|')) {
+      if (idLike?.test(id) && !header) {
+        problems.push(`${row.lineNo}행: ${id}: 표 행이 머리 행과 구분 줄에서 떨어졌다. 빈 줄 없이 같은 표에 이어 쓴다`)
+      } else if (checkPlacement && !idLike?.test(id)) {
+        const adrReference = referenceTable === 'adr' && header?.[0] === '결정' && header[1] === '종류'
+        const verificationReference = referenceTable === 'verification' && header?.[0] === '요구사항'
+        if ((ID.test(id) && !verificationReference) || (DECISION_ID.test(id) && !adrReference)) {
+          const section = ID.test(id) ? '요구사항과 인수 조건' : '결정'
+          problems.push(`${row.lineNo}행: ${id}: 「${section}」 절의 표에 이어 쓴다`)
+        }
+      }
+    }
+    if (!watched) continue
+    if (header && !isHeader && row.cells.length !== header.length) {
+      problems.push(`${row.lineNo}행: 표 칸 수가 머리 행과 다르다(머리 ${header.length}칸, 이 행 ${row.cells.length}칸)`)
     }
     const glued = gluedRow(row.line)
     if (glued) problems.push(`${row.lineNo}행: 한 줄에 다음 표 행이 붙었다(${glued})`)
@@ -151,7 +176,16 @@ function tableShapeProblems(text: string, kind: 'spec' | 'design' | 'inline'): s
   let h3 = ''
   let group: ShapeRow[] = []
   const flush = () => {
-    problems.push(...problemsInGroup(group))
+    const inline = h2 === '기술 설계'
+    const watched = kind === 'spec' ? SPEC_SHAPE_SECTIONS.has(h2)
+      : kind === 'design' ? DESIGN_SHAPE_SECTIONS.has(h2)
+        : inline && DESIGN_SHAPE_SECTIONS.has(h3)
+    const section = inline && kind !== 'design' ? h3 : h2
+    const requirementSection = kind === 'spec' && !inline ? '요구사항과 인수 조건' : '요구사항 연결'
+    const idLike = section === '결정' ? DECISION_LIKE : section === requirementSection ? REQ_LIKE : undefined
+    const referenceTable = /^결정 기록 연결(?:\s*\(|$)/u.test(h2) ? 'adr'
+      : inline && h3 === '검증 전략' ? 'verification' : undefined
+    problems.push(...problemsInGroup(group, watched, kind === 'inline' && !inline ? undefined : idLike, kind === 'spec', referenceTable))
     group = []
   }
   splitLines(text).forEach((line, index) => {
@@ -165,50 +199,23 @@ function tableShapeProblems(text: string, kind: 'spec' | 'design' | 'inline'): s
     }
     if (fence) return
     if (line.startsWith('## ')) {
+      flush()
       h2 = pyStrip(line.slice(3))
       h3 = ''
-      flush()
       return
     }
     if (line.startsWith('### ')) {
-      h3 = pyStrip(line.slice(4))
       flush()
+      h3 = pyStrip(line.slice(4))
       return
     }
-    const watched = kind === 'spec' ? SPEC_SHAPE_SECTIONS.has(h2)
-      : kind === 'design' ? DESIGN_SHAPE_SECTIONS.has(h2)
-        : h2 === '기술 설계' && DESIGN_SHAPE_SECTIONS.has(h3)
-    if (!watched || !hasCellSeparator(line)) {
+    if (!hasCellSeparator(line)) {
       flush()
       return
     }
     group.push({ lineNo: index + 1, line, cells: cellsOf(line) })
   })
   flush()
-  return problems
-}
-
-// 다른 표나 본문은 허용한다. 계약 ID 행은 같은 표의 머리 행과 구분 줄에 이어져야 한다.
-function detachedIdRows(body: string, like: RegExp): string[] {
-  const problems: string[] = []
-  let headerWidth = 0
-  let inTable = false
-  for (const line of splitLines(body)) {
-    if (!SPLIT_CELLS.test(line)) {
-      headerWidth = 0
-      inTable = false
-      continue
-    }
-    const cells = tableCells(line)
-    if (like.test(cells[0])) {
-      if (!inTable) problems.push(`${cells[0]}: 표 행이 머리 행과 구분 줄에서 떨어졌다. 빈 줄 없이 같은 표에 이어 쓴다`)
-      headerWidth = 0
-    } else if (!inTable) {
-      const delimiter = cells.every((cell) => /^:?-+:?$/.test(cell))
-      inTable = delimiter && headerWidth === cells.length
-      headerWidth = delimiter ? 0 : cells.length
-    }
-  }
   return problems
 }
 
@@ -220,10 +227,7 @@ function badIdRows(body: string, like: RegExp, valid: RegExp, accepted: string, 
 }
 
 function checkDecisions(body: string, proxyDecisions?: string[]): string[] {
-  const shape = [
-    ...badIdRows(body, DECISION_LIKE, DECISION_ID, 'DECISION1', 'DECISION9'),
-    ...detachedIdRows(body, DECISION_LIKE),
-  ]
+  const shape = badIdRows(body, DECISION_LIKE, DECISION_ID, 'DECISION1', 'DECISION9')
   const rows = [...tableRows(body)].filter((cells) => cells.length > 0 && DECISION_ID.test(cells[0]))
   if (rows.length === 0) {
     if (NO_DECISION.test(pyStrip(body))) return []
@@ -295,7 +299,7 @@ function checkStaleSpecDetails(found: Map<string, string>): string[] {
       .some((match) => validDate(match[1]))
     const details: string[] = []
     if (SOURCE_PATH.test(prose) || FILE_LINE.test(prose)) details.push('소스 경로')
-    if (SOURCE_LINE.test(prose)) details.push('줄 번호')
+    if (FILE_LINE.test(prose) || SOURCE_LINE.test(prose)) details.push('줄 번호')
     if (!datedMeasurement && [...prose.matchAll(CODE_COUNT)].some((match) =>
       !QUOTA_PREFIX.test(prose.slice(0, match.index)) &&
       !QUOTA_SUFFIX.test(prose.slice(match.index + match[0].length)),
@@ -373,7 +377,7 @@ export function checkSpec(text: string, draft = false, warnings?: string[], prox
   for (const name of SECTIONS) if (!found.get(name)) problems.push(`스펙의 필수 절이 없거나 비었다: ${name}`)
   const requirements = found.get('요구사항과 인수 조건') ?? ''
   problems.push(...tableShapeProblems(text, 'spec'))
-  problems.push(...badIdRows(requirements, REQ_LIKE, ID, 'REQ1', 'REQ9'), ...detachedIdRows(requirements, REQ_LIKE))
+  problems.push(...badIdRows(requirements, REQ_LIKE, ID, 'REQ1', 'REQ9'))
   for (const cells of tableRows(requirements)) {
     if (cells.length === 0 || !ID.test(cells[0])) continue
     const rid = cells[0]
@@ -404,7 +408,6 @@ export function checkDesign(rawText: string, requirementIds: Set<string>, inline
   if (prRows.kind === 'invalid') problems.push(...prRows.problems)
   const linked = new Set<string>()
   const requirements = found.get('요구사항 연결') ?? ''
-  problems.push(...detachedIdRows(requirements, REQ_LIKE))
   for (const cells of tableRows(requirements)) {
     if (cells.length === 0 || !ID.test(cells[0])) continue
     const rid = cells[0]
