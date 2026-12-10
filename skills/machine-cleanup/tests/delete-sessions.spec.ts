@@ -22,7 +22,7 @@ function setup() {
     return folder
   }
   const item = (folder: string, cwd: string, days = 20, size = 100 + JSON.stringify({ type: 'user', cwd }).length + 1) => ({ path: folder, cwd, newest_mtime: now - days * DAY, size_bytes: size })
-  const input = (items: object[], b = base) => write(join(box.root, 'o.json'), JSON.stringify({ base: b, orphans: items }))
+  const input = (items: object[], b = base, created = now) => write(join(box.root, 'o.json'), JSON.stringify({ base: b, created, orphans: items }))
   const run = (items: object[], args: string[], b = base) => box.run('delete_sessions', [input(items, b), ...args])
   return { box, base, now, session, item, input, run, age }
 }
@@ -34,7 +34,7 @@ describe('dry-run 과 --apply', () => {
     const folder = session('a', gone)
     const done = run([item(folder, gone, 20, 196)], ['--older-than-days', '14'])
     assert.equal(done.code, 0, done.stderr)
-    assert.equal(done.stdout, `## dry-run (변경 없음, 실제 삭제는 --apply)\n기준: 14일 넘은 폴더\n[삭제 예정]    196.0B  ${join(base, 'a')}  ${gone}\n\n## 합계\n   1개    196.0B  삭제 예정\n`)
+    assert.equal(done.stdout, `## dry-run (변경 없음, 실제 삭제는 --apply)\n기준: 조사 시각 기준으로 14일 넘은 폴더\n[삭제 예정]    196.0B  ${join(base, 'a')}  ${gone}\n\n## 합계\n   1개    196.0B  삭제 예정\n`)
     assert.ok(existsSync(folder))
   })
 
@@ -50,6 +50,23 @@ describe('dry-run 과 --apply', () => {
     assert.ok(done.stdout.includes('\n   6개'))
   })
 
+  test('나이는 삭제 시각이 아니라 조사 JSON 의 created 로 계산한다', () => {
+    const { box, base, now, session, item, input } = setup()
+    const gone = join(box.root, 'gone')
+    // 지금은 20일 전이라 14일 기준을 넘지만, 조사 시각은 10일 전이라 그때는 10일밖에 안 됐다
+    const youngThen = session('young-then', gone, 20)
+    const surveyedAt = now - 10 * DAY
+    const kept = box.run('delete_sessions', [input([item(youngThen, gone, 20)], base, surveyedAt), '--older-than-days', '14', '--apply'])
+    assert.equal(kept.code, 0, kept.stderr)
+    assert.ok(kept.stdout.includes('14일 이내 수정'), kept.stdout)
+    assert.ok(existsSync(youngThen))
+    // 조사 시각에 이미 14일을 넘긴 폴더는 지운다
+    const oldThen = session('old-then', gone, 30)
+    const dropped = box.run('delete_sessions', [input([item(oldThen, gone, 30)], base, surveyedAt), '--older-than-days', '14', '--apply'])
+    assert.equal(dropped.code, 0, dropped.stderr)
+    assert.ok(!existsSync(oldThen))
+  })
+
   test('--apply 는 오래된 폴더만 지우고 젊은 폴더는 남긴다', () => {
     const { box, session, item, run } = setup()
     const gone = join(box.root, 'gone')
@@ -57,7 +74,7 @@ describe('dry-run 과 --apply', () => {
     const young = session('young', gone, 2)
     const done = run([item(old, gone, 20), item(young, gone, 2)], ['--older-than-days', '14', '--apply'])
     assert.equal(done.code, 0)
-    assert.ok(done.stdout.startsWith('## 실행\n기준: 14일 넘은 폴더\n[삭제] '))
+    assert.ok(done.stdout.startsWith('## 실행\n기준: 조사 시각 기준으로 14일 넘은 폴더\n[삭제] '))
     assert.ok(done.stdout.includes(`  ${gone}\n`))
     assert.ok(done.stdout.includes('  14일 이내 수정\n'))
     assert.ok(done.stdout.includes('\n## 합계\n   1개'))
@@ -69,13 +86,13 @@ describe('dry-run 과 --apply', () => {
     const gone = join(box.root, 'gone')
     const folder = session('a', gone, 20)
     const half = run([item(folder, gone, 20)], ['--older-than-days', '0.5'])
-    assert.ok(half.stdout.includes('기준: 0.5일 넘은 폴더\n'))
+    assert.ok(half.stdout.includes('기준: 조사 시각 기준으로 0.5일 넘은 폴더\n'))
     const exp = run([item(folder, gone, 20)], ['--older-than-days', '1e1'])
-    assert.ok(exp.stdout.includes('기준: 10일 넘은 폴더\n'))
+    assert.ok(exp.stdout.includes('기준: 조사 시각 기준으로 10일 넘은 폴더\n'))
     const big = run([item(folder, gone, 20)], ['--older-than-days=1e16'])
-    assert.ok(big.stdout.includes('기준: 1e+16일 넘은 폴더\n'), big.stdout)
+    assert.ok(big.stdout.includes('기준: 조사 시각 기준으로 1e+16일 넘은 폴더\n'), big.stdout)
     const frac = run([item(folder, gone, 20)], ['--older-than-days', '14.123456789'])
-    assert.ok(frac.stdout.includes('기준: 14.1235일 넘은 폴더\n'), frac.stdout)
+    assert.ok(frac.stdout.includes('기준: 조사 시각 기준으로 14.1235일 넘은 폴더\n'), frac.stdout)
   })
 
   test('합계는 상태 이름순이고 개수와 크기를 센다', () => {
@@ -215,13 +232,13 @@ describe('입력 오류와 옵션', () => {
     const gone = join(box.root, 'gone')
     const folder = session('a', gone, 20)
     const done = run([item(folder, gone)], ['--older-than-days', 'nan'])
-    assert.ok(done.stdout.includes('기준: nan일 넘은 폴더\n'))
+    assert.ok(done.stdout.includes('기준: 조사 시각 기준으로 nan일 넘은 폴더\n'))
     assert.ok(done.stdout.includes('삭제 예정'))
   })
 
   test('입력 JSON 이 형식과 다르면 2 다', () => {
     const { box } = setup()
-    for (const body of ['{}', '[]', '{"base": 1, "orphans": []}', '{"base": "x", "orphans": [{"path": "p"}]}', 'nope']) {
+    for (const body of ['{}', '[]', '{"base": 1, "orphans": []}', '{"base": "x", "created": 1, "orphans": [{"path": "p"}]}', '{"base": "x", "orphans": []}', '{"base": "x", "created": "now", "orphans": []}', 'nope']) {
       const done = box.run('delete_sessions', [write(join(box.root, 'bad.json'), body), '--older-than-days', '1'])
       assert.equal(done.code, 2, body)
       assert.ok(done.stderr.startsWith('입력을 읽을 수 없다: '), body)
@@ -230,8 +247,8 @@ describe('입력 오류와 옵션', () => {
   })
 
   test('- 는 표준 입력에서 읽는다', () => {
-    const { box, base } = setup()
-    const done = box.run('delete_sessions', ['-', '--older-than-days', '1'], { input: JSON.stringify({ base, orphans: [] }) })
+    const { box, base, now } = setup()
+    const done = box.run('delete_sessions', ['-', '--older-than-days', '1'], { input: JSON.stringify({ base, created: now, orphans: [] }) })
     assert.equal(done.code, 0)
     assert.ok(done.stdout.endsWith('\n## 합계\n'))
   })

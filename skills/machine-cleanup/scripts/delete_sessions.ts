@@ -6,6 +6,7 @@
 //
 // ORPHAN_JSON 은 `survey_sessions.ts --json-out FILE` 이 쓴 파일이고, `-` 이면 표준 입력을 읽는다.
 // --older-than-days N(필수)보다 가장 늦은 수정 시각이 오래된 폴더만 고른다.
+// 나이는 파일의 `created`(조사 시각, 초)로 계산한다. 삭제 시점의 시각으로 다시 재면 조사 때 기준에 안 든 폴더가 그사이 나이를 먹어 승인받은 개수보다 많이 지워진다.
 // 지우기 직전에 폴더마다 다시 확인하고, 하나라도 다르면 남기고 이유를 낸다.
 //   1. 경로가 기록 폴더(`projects`) 바로 아래의 실제 폴더이고 심볼릭 링크가 아니다
 //   2. 기록 안의 `cwd` 가 조사 때와 같고 지금도 없다
@@ -18,7 +19,7 @@ import { rmSync } from 'node:fs'
 import { readArgs, type Entry } from './cli.ts'
 import { isMain, readInput, rjust, rstrip, write } from './io.ts'
 import { pyStrCompare } from './kit/py.ts'
-import { abspath, basename, dirname, exists, isDir, isSymlink, loadJson, osErrorMessage, parsePyFloat, pyG, pyTime } from './pylike.ts'
+import { abspath, basename, dirname, exists, isDir, isSymlink, loadJson, osErrorMessage, parsePyFloat, pyG } from './pylike.ts'
 import { folderStats, human, readCwd } from './survey_sessions.ts'
 
 const USAGE = `usage: delete_sessions.ts [-h] --older-than-days OLDER_THAN_DAYS [--apply]
@@ -75,9 +76,9 @@ export type Remover = (path: string) => void
 // shutil.rmtree. 폴더 안의 링크는 따라가지 않고 링크만 지운다
 const rmtree: Remover = (path) => rmSync(path, { recursive: true })
 
-// 폴더 하나를 처리한다. status: 삭제, 삭제 예정, 유지, 실패
-export function processItem(item: Json, base: string, olderThanDays: number, apply: boolean, now: number, remove: Remover = rmtree): Result {
-  if (item.newest_mtime >= now - olderThanDays * 86400) return result(item, '유지', `${pyG(olderThanDays)}일 이내 수정`)
+// 폴더 하나를 처리한다. surveyedAt 은 조사 시각(초)이다. status: 삭제, 삭제 예정, 유지, 실패
+export function processItem(item: Json, base: string, olderThanDays: number, apply: boolean, surveyedAt: number, remove: Remover = rmtree): Result {
+  if (item.newest_mtime >= surveyedAt - olderThanDays * 86400) return result(item, '유지', `${pyG(olderThanDays)}일 이내 수정`)
   const why = recheck(item, base)
   if (why) return result(item, '유지', why)
   if (!apply) return result(item, '삭제 예정', item.cwd)
@@ -96,6 +97,7 @@ export function main(argv: string[]): number {
   const apply = args.options.apply === true
   let base: string
   let items: Json[]
+  let surveyedAt: number
   try {
     const data = loadJson(readInput(args.positionals.orphan_json as string)) as Json
     if (data === null || typeof data !== 'object' || Array.isArray(data)) throw new Error('survey_sessions.ts --json-out 형식이 아니다')
@@ -103,18 +105,18 @@ export function main(argv: string[]): number {
     items = data.orphans
     // 삭제 전에 모든 항목을 검사한다. 하나라도 틀리면 아무것도 지우지 않고 입력 오류로 끝낸다
     const finite = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
-    if (typeof base !== 'string' || !Array.isArray(items) || items.some((i) => i === null || typeof i !== 'object' || !['path', 'cwd', 'newest_mtime'].every((k) => k in i) || typeof i.path !== 'string' || typeof i.cwd !== 'string' || !finite(i.newest_mtime) || (i.size_bytes !== undefined && i.size_bytes !== null && !finite(i.size_bytes)))) {
+    if (typeof base !== 'string' || !finite(data.created) || !Array.isArray(items) || items.some((i) => i === null || typeof i !== 'object' || !['path', 'cwd', 'newest_mtime'].every((k) => k in i) || typeof i.path !== 'string' || typeof i.cwd !== 'string' || !finite(i.newest_mtime) || (i.size_bytes !== undefined && i.size_bytes !== null && !finite(i.size_bytes)))) {
       throw new Error('survey_sessions.ts --json-out 형식이 아니다')
     }
+    surveyedAt = data.created as number
   } catch (error) {
     write(2, `입력을 읽을 수 없다: ${(error as Error).message}\n`)
     return 2
   }
 
-  const now = pyTime()
   write(1, apply ? '## 실행\n' : '## dry-run (변경 없음, 실제 삭제는 --apply)\n')
-  write(1, `기준: ${pyG(olderThanDays)}일 넘은 폴더\n`)
-  const results = items.map((i) => processItem(i, base, olderThanDays, apply, now))
+  write(1, `기준: 조사 시각 기준으로 ${pyG(olderThanDays)}일 넘은 폴더\n`)
+  const results = items.map((i) => processItem(i, base, olderThanDays, apply, surveyedAt))
   for (const r of results) write(1, `${rstrip(`[${r.status}] ${rjust(human(r.size_bytes), 9)}  ${r.path}  ${r.detail}`)}\n`)
   const counts = new Map<string, [number, number]>()
   for (const r of results) {

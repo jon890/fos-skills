@@ -12,7 +12,7 @@
 // `cwd` 를 읽지 못한 폴더는 후보에 넣지 않는다. 경과일은 폴더 안 파일의 가장 늦은 수정 시각으로 잰다.
 // 「대화 기록」 절은 폴더를 실제 경로(realpath) 기준으로 합친다. 다른 폴더가 같은 곳을 가리키는 심볼릭 링크면 한 줄로 보이고
 // 링크 경로를 줄 끝에 적는다(합치지 않으면 같은 크기가 링크 수만큼 거듭 보인다). `--json` 의 logs 항목에는 링크가 있을 때만 `links` 목록이 붙는다.
-// --json-out 은 이 후보를 `delete_sessions.ts` 입력 형식으로 파일에 쓴다.
+// --json-out 은 이 후보를 `delete_sessions.ts` 입력 형식으로 파일에 쓴다. `created` 는 조사 시각(초)이고, 삭제는 이 시각으로 나이를 계산한다.
 
 import { writeFileSync } from 'node:fs'
 import { readArgs, type Entry } from './cli.ts'
