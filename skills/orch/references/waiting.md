@@ -39,6 +39,8 @@ PR 없는 완료 보고는 허락 줄에 PR 을 열지 않는다는 문장(`PR �
 DONE-SUSPECT 는 `state/done-seen/<Run>.json` 의 `suspects`(dispatch 목록), 되돌린 기록은 같은 파일의 `returned`(dispatch 와 `pr:<번호>`, PR 없이 되돌렸으면 `branch:<브랜치>`), WORKER-LOST 는 `state/wait-important-lost.json` 의 `<Run>.<dispatch>` 가 보낸 기록이다. Run 키가 아직 없으면 이미 끊긴 dispatch 를 `history` 로만 적고 보내지 않는다. 루프를 다시 띄워도 이 파일이 남아 같은 dispatch 의 알림을 한 번만 보낸다. 끝난 task(`completed`, `failed`, `abandoned`, `canceled`, `cancelled`)와 해제된 dispatch(`released`, `dispatch_inactive`, 터미널이나 소유가 released)는 보내지 않는다.
 UNANSWERED 는 600초 넘게 남은 기술 질문 id 묶음이다. 같은 묶음은 다시 보내지 않고 질문이 추가되거나 해결되면 다시 확인한다.
 끝나거나 해제된 dispatch, 끝난 Task, `dispatch_inactive` 로 닫은 질문은 제외한다. Task 상태를 읽지 못하면 경고 한 줄을 남기고 질문을 유지한다.
+승인이나 거절로 답한 권한 요청(같은 승인 번호의 결과 status 가 답함이나 만료)도 제외한다. 결과를 읽지 못하면 경고 한 줄을 남기고 요청을 유지한다.
+다른 맥에서 온 질문은 답해도 이쪽에서 알 수 없어, 답한 뒤 `orch question close <질문 id> --reason <이유>` 로 닫는다. UNANSWERED 본문이 그 질문마다 이 명령을 안내한다.
 
 ### 사용 한도에 걸린 worker 의 경보
 

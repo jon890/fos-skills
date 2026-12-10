@@ -32,6 +32,42 @@ export function unanswered(rows: Message[], run: string): Message[] {
   return asked.filter((m) => !answered.has(String(m.id)) && (!latestAnswered.has(key(m)) || later(m, latestAnswered.get(key(m))!)))
 }
 
+// Orca 의 권한 요청 escalation(「Worker is waiting for permission」)은 payload.approval 에 { approvalId, state } 를 둔다.
+// 요청 메시지의 state 는 답한 뒤에도 open 으로 남고, 결과는 같은 approvalId 의 status(「Worker approval answered」)가
+// state answered(승인, 거절) 나 expired(worker 쪽 시간 초과) 로 따로 알린다(2026-12-06 실측). 둘 다 더 답할 수 없는 요청이다.
+// 요청이 reply-to 스레드 없이 approve, deny 로 닫혀 스레드 답으로는 판정하지 못한다.
+export const APPROVAL_SETTLED = new Set(['answered', 'expired'])
+
+export function approvalOf(message: Message): { id: string; state: string } | null {
+  let payload = message.payload
+  if (typeof payload === 'string') {
+    try {
+      payload = JSON.parse(payload)
+    } catch {
+      return null
+    }
+  }
+  const approval = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>).approval : null
+  if (typeof approval !== 'object' || approval === null) return null
+  const { approvalId, state } = approval as Record<string, unknown>
+  return typeof approvalId === 'string' && approvalId ? { id: approvalId, state: String(state ?? '') } : null
+}
+
+// 결과가 난 권한 요청의 approvalId. 요청 자신의 state 와 결과 status 를 함께 본다
+export function settledApprovals(messages: Message[]): Set<string> {
+  return new Set(messages.map(approvalOf).filter((a) => a && APPROVAL_SETTLED.has(a.state)).map((a) => a!.id))
+}
+
+// 다른 맥에서 온 질문은 보낸 쪽이 `<handle> on <장치 이름>` 꼴이다. 거기에 보낸 reply 는 상대 맥 서버에만 남아
+// 이쪽 받은편지함으로는 답했는지 알 수 없다(2026-12-06 실측). 알림 줄 끝에 직접 닫는 명령을 안내한다
+export function isRemoteQuestion(message: Message): boolean {
+  return / on \S/.test(senderOf(message))
+}
+
+export function closeHint(message: Message): string {
+  return isRemoteQuestion(message) ? ` (다른 맥 질문: 답한 뒤 orch question close ${String(message.id)} --reason <이유>)` : ''
+}
+
 // 질문이 만들어진 뒤 지난 초. now 는 epoch 초다. 시각을 읽지 못하면 0.
 export function ageSeconds(message: Message, now: number): number {
   const created = isoTime(message.created_at)
