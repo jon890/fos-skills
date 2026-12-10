@@ -246,21 +246,61 @@ test('워크트리끼리는 명시한 PR 캐시를 공유하고 인증값이 다
   assert.equal(fake.calls().length, 2)
 })
 
-test('호출 수 명령은 UTC 날짜 경계를 넘어 최근 한 시간만 센다', (t) => {
+test('호출 수 명령은 UTC 날짜 경계를 넘어 최근 한 시간과 하루의 적중률을 센다', (t) => {
   const repo = mkdtempSync(join(tmpdir(), 'gh-usage-'))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
   const logs = join(repo, '.orch/state/gh/logs')
   mkdirSync(logs, { recursive: true })
   writeFileSync(join(logs, '2026-01-01.jsonl'), [
-    { time: '2026-01-01T23:45:00Z', cacheHit: false },
-    { time: '2026-01-01T22:00:00Z', cacheHit: false },
+    { time: '2026-01-01T23:45:00Z', command: 'pr list', cacheHit: false },
+    { time: '2026-01-01T22:00:00Z', command: 'api', cacheHit: false },
+    { time: '2026-01-01T00:29:59Z', command: 'pr list', cacheHit: false },
   ].map((row) => JSON.stringify(row)).join('\n'))
-  writeFileSync(join(logs, '2026-01-02.jsonl'), JSON.stringify({ time: '2026-01-02T00:15:00Z', cacheHit: true }) + '\n{partial')
+  writeFileSync(join(logs, '2026-01-02.jsonl'), JSON.stringify({ time: '2026-01-02T00:15:00Z', command: 'pr list', cacheHit: true }) + '\n{partial')
   const module = fileURLToPath(new URL('../scripts/doctor/gh-usage.ts', import.meta.url))
   const code = `Date.now=()=>Date.parse('2026-01-02T00:30:00Z'); process.argv=['node','gh-usage','--repo',${JSON.stringify(repo)}]; await import(${JSON.stringify(module)})`
   const result = run([process.execPath, '--input-type=module', '-e', code], { env: { ORCH_DIR: join(repo, '.orch') } })
   assert.equal(result.code, 0, result.stderr)
-  assert.equal(result.stdout, 'GH-USAGE last-hour calls=1 cache-hits=1\n')
+  assert.equal(result.stdout, 'GH-USAGE last-hour calls=1 cache-hits=1\n' +
+    'GH-USAGE last-day calls=2 cache-hits=1 hit-rate=33.3% pr-list-calls=1 pr-list-hit-rate=50.0%\n')
+})
+
+test('종료 PR 은 오래 기억하고 빈 목록과 최근 머지 감시 결과는 그보다 빨리 다시 읽는다', (t) => {
+  const repo = mkdtempSync(join(tmpdir(), 'gh-terminal-'))
+  const saved = { ORCH_DIR: process.env.ORCH_DIR, ORCH_GH_CACHE: process.env.ORCH_GH_CACHE, ORCH_GH_CACHE_TTL_SECONDS: process.env.ORCH_GH_CACHE_TTL_SECONDS }
+  const originalNow = Date.now
+  let now = Date.now()
+  Date.now = () => now
+  t.after(() => {
+    Date.now = originalNow
+    rmSync(repo, { recursive: true, force: true })
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+  process.env.ORCH_DIR = join(repo, '.orch')
+  process.env.ORCH_GH_CACHE = '1'
+  delete process.env.ORCH_GH_CACHE_TTL_SECONDS
+  const args = (state: string) => ['pr', 'list', '--head', 'feature', '--state', state, '--json', 'number']
+  let calls = 0
+  const read = (state: string, stdout: string, options = {}) =>
+    budgetGh(args(state), repo, 'same', () => {
+      calls++
+      return { code: 0, stdout, stderr: '', timedOut: false }
+    }, options).stdout
+  assert.equal(read('merged', '[{"number":1}]'), '[{"number":1}]')
+  assert.equal(read('closed', '[]'), '[]')
+  assert.equal(read('merged', '[{"number":2}]', { prHistory: false }), '[{"number":2}]')
+  now += 61_000
+  assert.equal(read('merged', '[{"number":3}]'), '[{"number":1}]')
+  assert.equal(read('closed', '[{"number":3}]'), '[{"number":3}]')
+  assert.equal(read('merged', '[{"number":3}]', { prHistory: false }), '[{"number":3}]')
+  now += 60 * 60 * 1000
+  assert.equal(read('closed', '[{"number":4}]'), '[{"number":3}]')
+  now += 24 * 3600_000
+  assert.equal(read('merged', '[{"number":4}]'), '[{"number":4}]')
+  assert.equal(calls, 6)
 })
 
 test('머지 큐의 확인 간격은 기본이 pollSeconds 와 같고, 보통 CI 시간이 다가오면 그 시각을 넘겨 자지 않는다', () => {

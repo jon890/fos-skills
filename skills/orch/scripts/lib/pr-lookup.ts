@@ -153,7 +153,7 @@ export class PrLookup {
   // 열린 PR 의 base 와 head 를 한 번 읽는다. 읽지 못했거나 목록이 잘렸으면 null 이다
   private openPrs(refresh = false) {
     if (!refresh && this.open !== undefined) return this.open
-    const done = ghJson<unknown>(['pr', 'list', '--state', 'open', '--limit', String(OPEN_LIMIT), '--json', 'baseRefName,headRefName'], { cwd: this.repo, refresh })
+    const done = ghJson<unknown>(['pr', 'list', '--state', 'open', '--limit', String(OPEN_LIMIT), '--json', 'baseRefName,headRefName'], { cwd: this.repo, cache: false })
     this.open = null
     if (done.ok && Array.isArray(done.data) && done.data.length < OPEN_LIMIT && done.data.every((pr) => isObject(pr) && typeof pr.baseRefName === 'string')) {
       this.open = done.data

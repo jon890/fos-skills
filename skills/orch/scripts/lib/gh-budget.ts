@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { orchDir } from './paths.ts'
 import type { RunResult } from './proc.ts'
 import { runDeadlineLeft } from './proc.ts'
+import { isObject } from '../core/json.ts'
 
 function digest(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -26,11 +27,21 @@ const READ_COMMANDS = new Set(['pr view', 'pr list', 'pr checks', 'run list', 'r
 // GitHub 의 상태를 바꾸지 않지만 결과를 캐시하지 않는 명령. 쓰기로 세지 않아 저장소 gh 캐시를 비우지 않는다(lib/test-times.ts 의 artifact 내려받기)
 const UNCACHED_READS = new Set(['run download'])
 
-function defaultTtl(args: string[]): number {
+// 기본 TTL 표는 references/gh-call-budget.md 에 있다.
+function defaultTtl(args: string[], result?: RunResult, prHistory = true): number {
   let seconds = 60
-  if (READ_COMMANDS.has(args.slice(0, 2).join(' '))) {
+  const command = args.slice(0, 2).join(' ')
+  if (READ_COMMANDS.has(command)) {
     if (args.includes('--watch') || args.includes('--web')) return 0
     if (args[0] === 'repo') seconds = 300
+    if (command === 'pr list' && prHistory && result && option(args, '--json') &&
+        ['merged', 'closed'].includes(option(args, '--state', '-s') ?? '') && option(args, '--jq', '-q', '--template', '-t') === undefined) {
+      try {
+        const rows: unknown = JSON.parse(result.stdout)
+        if (!Array.isArray(rows) || !rows.every(isObject)) return 0
+        if (rows.length > 0) seconds = 86_400
+      } catch { return 0 }
+    }
   } else if (args[0] === 'api') {
     const method = option(args, '-X', '--method')?.toUpperCase()
     const query = option(args, '-f', '-F', '--field', '--raw-field')
@@ -56,8 +67,8 @@ function readOnly(args: string[]): boolean {
   return (method ?? (hasBody ? 'POST' : 'GET')) === 'GET'
 }
 
-export function readTtl(args: string[]): number {
-  const seconds = defaultTtl(args)
+export function readTtl(args: string[], result?: RunResult, prHistory = true): number {
+  const seconds = defaultTtl(args, result, prHistory)
   if (seconds === 0 || process.env.ORCH_GH_CACHE === '0') return 0
   const override = Number(process.env.ORCH_GH_CACHE_TTL_SECONDS)
   return process.env.ORCH_GH_CACHE_TTL_SECONDS !== undefined && Number.isFinite(override) && override >= 0 ? override : seconds
@@ -105,6 +116,8 @@ export type BudgetOptions = {
   cacheKey?: string
   ttlSeconds?: (result: RunResult) => number
   refresh?: boolean
+  // 지금 막 끝난 PR 을 찾는 목록은 과거 이력 TTL 을 쓰지 않는다.
+  prHistory?: boolean
 }
 
 export function budgetGh(args: string[], repo: string, identity: unknown, execute: () => RunResult, options: BudgetOptions = {}): RunResult {
@@ -114,7 +127,9 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
   const configuredTtl = process.env.ORCH_GH_CACHE_TTL_SECONDS
   const disabled = options.passthrough || process.env.ORCH_GH_CACHE === '0' || (configuredTtl !== undefined && Number(configuredTtl) === 0)
   const ttl = disabled || writable ? 0 : options.cacheKey && options.ttlSeconds ? 60 : readTtl(args)
-  const key = digest(options.cacheKey ? [identity, args, options.cacheKey] : [identity, args])
+  const key = digest(options.prHistory === false
+    ? [identity, args, options.cacheKey, 'recent-pr']
+    : options.cacheKey ? [identity, args, options.cacheKey] : [identity, args])
   const file = join(root, 'cache', `${key}.json`)
   // 같은 저장소의 읽기를 묶는다. 쓰기는 세대 번호로 진행 중 읽기와 옛 응답을 무효화한다.
   const lock = join(root, 'lock')
@@ -168,8 +183,10 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
     result = execute()
     if (locked && ttl > 0 && (result.code === 0 || (args[0] === 'pr' && args[1] === 'checks' && result.code === 8))) {
       try {
+        const seconds = options.ttlSeconds?.(result) ?? readTtl(args, result, options.prHistory)
+        if (seconds <= 0) return result
         const temporary = `${file}.${randomUUID()}.tmp`
-        writeFileSync(temporary, JSON.stringify({ expires: Date.now() + (options.ttlSeconds?.(result) ?? ttl) * 1000, generation: epoch, result }), { mode: 0o600 })
+        writeFileSync(temporary, JSON.stringify({ expires: Date.now() + seconds * 1000, generation: epoch, result }), { mode: 0o600 })
         renameSync(temporary, file)
       } catch { /* 캐시 저장 실패는 호출 성공을 바꾸지 않는다. */ }
     }

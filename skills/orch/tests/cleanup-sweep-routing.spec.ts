@@ -12,7 +12,7 @@ beforeEach(() => { f = fixture() })
 afterEach(() => f.close())
 const NOW = Date.parse('2026-11-06T03:00:00Z')
 
-test('run 없이도 CLOSED PR과 finish가 빠진 MERGED PR을 기록한다', async () => {
+test('같은 브랜치와 시각에 시작한 작업도 실행이 다르면 종료 PR을 각각 기록한다', async () => {
   for (const state of ['CLOSED', 'MERGED']) {
     Object.assign(f.state.pr, { ...PR, state, number: state === 'CLOSED' ? 7 : 8, mergedAt: state === 'CLOSED' ? null : PR.mergedAt,
       closedAt: state === 'CLOSED' ? PR.mergedAt : null })
@@ -21,6 +21,33 @@ test('run 없이도 CLOSED PR과 finish가 빠진 MERGED PR을 기록한다', as
     await sweepRouting(f.dir, NOW)
   }
   assert.deepEqual(f.rows().map(row => row.outcome), ['closed', 'merged'])
+})
+
+test('이전 작업의 종료 PR만 있으면 잠시 뒤 새 작업의 종료 PR을 다시 조회한다', async (t) => {
+  const previous = { ORCH_GH_CACHE: process.env.ORCH_GH_CACHE, ORCH_GH_CACHE_TTL_SECONDS: process.env.ORCH_GH_CACHE_TTL_SECONDS }
+  process.env.ORCH_GH_CACHE = '1'
+  delete process.env.ORCH_GH_CACHE_TTL_SECONDS
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+  let now = NOW
+  t.mock.method(Date, 'now', () => now)
+  f.history(launch({ at: '2026-11-06T02:05:00Z' }))
+  await sweepRouting(f.dir, now)
+  assert.deepEqual(f.rows(), [])
+  const calls = f.calls().length
+  await sweepRouting(f.dir, now)
+  assert.equal(f.calls().length, calls)
+
+  now += 61_000
+  Object.assign(f.state.pr, { number: 8, createdAt: '2026-11-06T02:15:00Z', mergedAt: '2026-11-06T02:55:00Z' })
+  f.state.siblings = [f.state.pr, PR]
+  f.save()
+  await sweepRouting(f.dir, now)
+  assert.deepEqual(f.rows().map(row => row.pr), [8])
 })
 
 test('오래된 이력과 이미 기록한 이력은 다시 조회하지 않는다', async () => {

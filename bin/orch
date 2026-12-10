@@ -16,9 +16,10 @@
 //     4. 그래도 없으면 이 실행기가 든 번들(플러그인 루트의 bin/orch 일 때)
 // 고른 번들에 진입점이나 명령 표(skills/orch/scripts/lib/commands.ts)가 없으면(이 기능 이전 번들) 넘기지 않고 3 이다.
 //
-// 이 실행기가 fos-skills checkout(플러그인 루트에 .claude-plugin/plugin.json 과 .git 이 있다)의 bin/orch 인데 2~3 이 다른 번들을 고르면
-// stderr 에 고른 번들과 ORCH_SCRIPTS_DIR 로 이 checkout 을 부르는 법을 한 줄 알린다. 고친 코드를 돌린 줄 알고 옛 번들 결과를 믿지 않게 하려는 것이다.
-// stdout 과 종료 코드는 그대로다. ~/.local/bin 사본과 설치 캐시 안의 실행기(.git 이 없다)는 알리지 않는다.
+// 작업 폴더(cwd)가 fos-skills checkout(name 이 fos-skills 인 .claude-plugin/plugin.json 과 .git 이 있는 폴더)이나 그 아래이면 그 checkout 을,
+// 아니면 이 실행기가 든 checkout 을 본다. 2~3 이 그 checkout 과 다른 번들을 고르면 실행기 위치와 상관없이
+// stderr 에 고른 번들과 ORCH_SCRIPTS_DIR 로 그 checkout 을 부르는 법을 한 줄 알린다. 고친 코드를 돌린 줄 알고 옛 번들 결과를 믿지 않게 하려는 것이다.
+// stdout 과 종료 코드는 그대로다. 작업 폴더가 checkout 밖이면 ~/.local/bin 사본과 설치 캐시 안의 실행기(.git 이 없다)는 알리지 않는다.
 //
 // 자식은 표준 입출력을 상속한다. SIGINT, SIGTERM, SIGHUP 을 받으면 자식에게 전하고 자식이 끝나기를 기다린다.
 //
@@ -120,13 +121,40 @@ function versionOf(bundle) {
   }
 }
 
-// own 이 fos-skills checkout 이고 고른 번들과 다르면 알린다
+function isCheckout(dir, nameRequired) {
+  if (!fs.existsSync(path.join(dir, '.git'))) return false
+  try {
+    const name = JSON.parse(fs.readFileSync(path.join(dir, '.claude-plugin', 'plugin.json'), 'utf8')).name
+    return !nameRequired || name === 'fos-skills'
+  } catch (e) {
+    return false
+  }
+}
+
+// 작업 폴더에서 위로 올라가며 fos-skills checkout 을 찾는다. 다른 플러그인 저장소를 잘못 고르지 않게 name 을 본다
+function cwdCheckout() {
+  let dir
+  try {
+    dir = realOf(process.cwd())
+  } catch (e) {
+    return null
+  }
+  for (;;) {
+    if (isCheckout(dir, true)) return dir
+    const up = path.dirname(dir)
+    if (up === dir) return null
+    dir = up
+  }
+}
+
+// 작업 폴더의 checkout(없으면 이 실행기가 든 checkout)이 고른 번들과 다르면 알린다
 function noticeOtherBundle(own, bundle) {
-  if (!fs.existsSync(path.join(own, '.claude-plugin', 'plugin.json')) || !fs.existsSync(path.join(own, '.git'))) return
-  if (realOf(own) === realOf(bundle)) return
+  const checkout = cwdCheckout() || (isCheckout(own, false) ? own : null)
+  if (!checkout) return
+  if (realOf(checkout) === realOf(bundle)) return
   process.stderr.write(
     `orch: 설치된 번들 ${bundle}(version ${versionOf(bundle)})를 쓴다. ` +
-      `이 checkout 의 코드로 부르려면 ORCH_SCRIPTS_DIR=${scriptsDirOf(own)} 를 준다\n`,
+      `checkout ${checkout} 의 코드로 부르려면 ORCH_SCRIPTS_DIR=${scriptsDirOf(checkout)} 를 준다\n`,
   )
 }
 

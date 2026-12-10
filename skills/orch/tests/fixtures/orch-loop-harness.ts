@@ -67,6 +67,11 @@ if (sub === 'check' && argv.includes('--all') && argv.some((a) => a.split(',').i
 else if (sub === 'check' && argv.includes('--all')) reply({ messages: byRun || st.messages || [] })
 else if (sub === 'task-list') reply({ tasks: st.tasks || [] })
 else if (sub === 'worker-list') reply({ workers: st.workers || [], page: {} })
+else if (sub === 'worker-show') {
+  const row = (st.workers || []).find((w) => w.dispatchId === argv[argv.indexOf('--dispatch') + 1])
+  reply(row ? { dispatch: { id: row.dispatchId, status: row.dispatchStatus, runId: st.bound || 'r' }, worker: { agentTerminalHandle: row.agentTerminalHandle } } : {})
+}
+else if (sub === 'reply') reply({ message: { id: 'replied' } })
 else if (sub === 'check') reply({ messages: [] })
 else if (sub === 'inbox') reply({ messages: (st.inbox || {})[argv[argv.indexOf('--terminal') + 1]] || [] })
 else if (sub === 'run-list') reply({ runs: st.runs || [] })

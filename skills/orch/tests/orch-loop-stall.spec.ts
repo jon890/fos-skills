@@ -38,6 +38,7 @@ if (sub === 'send') { if(st.send_fail) process.exit(1); reply({ message: { id: '
 if (sub === 'worker-list') reply({ workers: (st.workers_by_run || {})[flag('--run')] || [], page: {} })
 else if (sub === 'check') reply({ messages: (st.questions_by_run || {})[flag('--run')] || [] })
 else if (sub === 'inbox') reply({ messages: [] })
+else if (sub === 'reply') reply({ message: { id: 'replied' } })
 else if (sub === 'worker-show') {
   const shown = (st.shows || {})[flag('--dispatch')]
   if (shown === undefined && !(st.workers_by_run?.A || []).some(row => row.agentTerminalHandle === 'structworker_a')) reply({ dispatch: { id: flag('--dispatch'), status: 'running', runId: 'A' }, worker: { agentTerminalHandle: 'tA' } })
@@ -761,6 +762,21 @@ if (process.argv[2] === 'pr' && process.argv[3] === 'list') {
     const saved = JSON.parse(readFileSync(orchFile('state', 'movement.json'), 'utf8')) as { workers: Record<string, Json> }
     assert.deepEqual(Object.keys(saved.workers), ['d1'])
     assert.equal(saved.workers.d1.fired, true)
+  })
+
+  test('결정 수락 답이 건 대기가 있으면 질문 조회 범위에서 빠진 뒤에도 재촉과 멈춤 알림을 보내지 않는다', () => {
+    const path = worktree('wt-a', 45)
+    const idle = { workers_by_run: { A: [moving('d1', 'tA', path)] }, screens: { tA: CLAUDE_WORKING }, run_current: { run: null } }
+    const decision = { id: 'decision', type: 'question', run_id: 'A', from_handle: 'dispatch:d1', to_handle: 'run:A',
+      body: '결정: 저장 형식\n권장: JSON' }
+    orca({ ...idle, questions_by_run: { A: [decision] } })
+    sameScreenSince('d1', CLAUDE_WORKING, 40)
+    tick()
+    orca(idle)
+    tick()
+    tick()
+    assert.deepEqual(idleNudges(), [])
+    assert.deepEqual(idleEvents('A'), [])
   })
 
   test('움직인 뒤 다시 멈추면 재촉을 다시 보내고 바로 알리지 않는다', () => {

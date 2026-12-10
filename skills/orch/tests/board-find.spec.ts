@@ -2,7 +2,8 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { findBoardItem, similarItems, startStageProblem, type BoardQuery } from '../scripts/core/board-find.ts'
+import { featureStageLineHead } from '../scripts/core/feature-stages.ts'
+import { FINISH_STAGE_HINT, findBoardItem, isNextStageMismatch, similarItems, startStageProblem, type BoardQuery } from '../scripts/core/board-find.ts'
 import type { BoardItem } from '../scripts/core/board-details.ts'
 import { adoptsAskStage as adopts, stepSource } from '../../../modules/work-board/item.ts'
 
@@ -66,7 +67,9 @@ test('시작 단계는 끝나지 않은 [ask] 기능 줄과 차수까지 같아�
   const item: BoardItem = { id: 'f', details: [{ text: '1. 기능 technical-design', done: true }, { text: '2. [ask] 기능 implementation 2/3', done: false }] }
   const opts = { id: 'f', newSpec: false, hasDesign: true, adopts }
   assert.equal(startStageProblem(steps(item), { name: 'implementation', part: 2, total: 3 }, opts), null)
-  assert.equal(startStageProblem(steps(item), { name: 'implementation', part: 1, total: 3 }, opts), '항목 f 의 다음 단계는 implementation 2/3 인데 지시서는 implementation 1/3 부터 시작한다')
+  const mismatched = startStageProblem(steps(item), { name: 'implementation', part: 1, total: 3 }, opts)
+  assert.equal(mismatched, `항목 f 의 다음 단계는 implementation 2/3 인데 지시서는 implementation 1/3 부터 시작한다. ${FINISH_STAGE_HINT}`)
+  assert.equal(isNextStageMismatch(mismatched!), true)
   const placeholder: BoardItem = { id: 'f', details: [{ text: '2. [ask] 기능 implementation 1/1', done: false }] }
   assert.equal(startStageProblem(steps(placeholder), { name: 'implementation', part: 1, total: 3 }, opts), null)
   assert.match(startStageProblem(steps(placeholder), { name: 'implementation', part: 2, total: 3 }, opts)!, /다음 단계는 implementation 1\/1 인데 지시서는 implementation 2\/3 부터/)
@@ -79,13 +82,37 @@ test('끝나지 않은 기능 줄은 같은 단계의 재시도만 받고, 모�
   const opts = { id: 'f', newSpec: false, hasDesign: true, adopts }
   assert.equal(startStageProblem(steps(running), { name: 'implementation', part: 1, total: 1 }, opts), null)
   const finished: BoardItem = { id: 'f', details: [{ text: '1. 기능 technical-design', done: true }] }
-  assert.match(startStageProblem(steps(finished), { name: 'implementation', part: 1, total: 1 }, opts)!, /모두 끝났고 다음 단계 줄이 없다/)
+  const finishedMessage = startStageProblem(steps(finished), { name: 'implementation', part: 1, total: 1 }, opts)!
+  assert.match(finishedMessage, /모두 끝났고 다음 단계 줄이 없다/)
+  assert.equal(isNextStageMismatch(finishedMessage), false)
   const inNext: BoardItem = { id: 'f', next: [{ text: '1. 기능 technical-design', done: true }, '2. 기능 implementation 1/1'] }
   assert.match(startStageProblem(steps(inNext), { name: 'technical-design' }, opts)!, /다음 단계는 implementation 1\/1 인데 지시서는 technical-design 부터/)
   assert.match(startStageProblem(steps({ id: 'f', next: ['✓ 1. 기능 technical-design'] }), { name: 'technical-design' }, opts)!, /모두 끝났고/)
   // details 에 단계 줄이 있으면 next 에 남은 [ask] 줄은 보지 않는다(보드 명령의 stepSource 와 같다)
   const leftover: BoardItem = { id: 'f', details: [{ text: '1. 기능 technical-design', done: true }, { text: '2. 기능 implementation 1/1', done: false }], next: ['3. [ask] 기능 technical-design'] }
   assert.match(startStageProblem(steps(leftover), { name: 'technical-design' }, opts)!, /다음 단계는 implementation 1\/1 인데 지시서는 technical-design 부터/)
+})
+
+test('단계가 맞지 않거나 모두 끝났다고 막을 때 기능 단계로 읽지 못한 열린 줄을 그대로 보인다', () => {
+  const opts = { id: 'f', newSpec: false, hasDesign: true, adopts }
+  // 구현 줄을 단계 꼴로 적지 않아 verify 만 다음 단계로 읽힌 경우
+  const mixed: BoardItem = { id: 'f', details: [{ text: '3. 기능 technical-design', done: true }, { text: '4. 구현 PR(파일 읽기)', done: false }, { text: '6. 기능 verify', done: false }] }
+  const message = startStageProblem(steps(mixed), { name: 'implementation', part: 1, total: 1 }, opts)!
+  assert.match(message, /다음 단계는 verify 인데/)
+  assert.match(message, /기능 단계로 읽지 못한 줄: "4\. 구현 PR\(파일 읽기\)"\. 기능 단계라면 `<번호>\. 기능 <단계> \[N\/M\]`/)
+  assert.equal(isNextStageMismatch(message), true)
+  // 끝난 단계 줄만 읽히고 남은 줄을 읽지 못한 경우
+  const finished: BoardItem = { id: 'f', details: [{ text: '2. 기능 implementation 1/3', done: true }, { text: '3. 기능 implementation 2/3 PR2 설명', done: false }, { text: '1. 기능 spec 메모', done: true }] }
+  const ended = startStageProblem(steps(finished), { name: 'implementation', part: 2, total: 3 }, opts)!
+  assert.match(ended, /모두 끝났고 .*읽지 못한 줄: "3\. 기능 implementation 2\/3 PR2 설명"\./)
+  assert.doesNotMatch(ended, /기능 spec 메모/)
+  // 괄호 꼬리는 이제 단계로 읽혀 막지 않는다
+  const paren: BoardItem = { id: 'f', details: [{ text: '2. 기능 implementation 1/3', done: true }, { text: '3. [ask] 기능 implementation 2/3 (PR2 설명)', done: false }] }
+  // spec-lint 처럼 [ask] 줄의 머리(featureStageLineHead)로 이어받기를 본다
+  const headOpts = { ...opts, adopts: (stage: string, line: string) => adopts(stage, featureStageLineHead(line)) }
+  assert.equal(startStageProblem(steps(paren), { name: 'implementation', part: 2, total: 3 }, headOpts), null)
+  // 읽지 못한 줄이 없으면 문구는 그대로다
+  assert.doesNotMatch(startStageProblem(steps({ id: 'f', details: [{ text: '1. 기능 technical-design', done: true }] }), { name: 'technical-design' }, opts)!, /읽지 못한 줄/)
 })
 
 test('기능 단계 줄이 없는 항목은 새 스펙이면 spec, 확인된 스펙이면 설계부터, 설계가 있으면 구현 1차도 받는다', () => {
@@ -120,7 +147,9 @@ test('PR 줄이 있는 항목은 미머지 줄이 있으면 구현 단계를 받
   assert.match(startStageProblem(done, { name: 'implementation', part: 2, total: 3 }, opts)!, /기능 단계 줄이 모두 끝났고/)
   assert.equal(startStageProblem(done, { name: 'implementation', part: 2, total: 3 }, { ...opts, rows: { open: 2 } }), null)
   assert.equal(startStageProblem(done, { name: 'verify' }, { ...opts, rows: { open: 1 } }), null)
-  assert.match(startStageProblem(done, { name: 'implementation', part: 3, total: 3 }, { ...opts, rows: { open: 0 } })!, /항목 f 의 PR 줄이 모두 머지됐다/)
+  const merged = startStageProblem(done, { name: 'implementation', part: 3, total: 3 }, { ...opts, rows: { open: 0 } })!
+  assert.match(merged, /항목 f 의 PR 줄이 모두 머지됐다/)
+  assert.equal(isNextStageMismatch(merged), false)
   assert.equal(startStageProblem(done, { name: 'technical-design' }, { ...opts, rows: { open: 0 } }), null)
   assert.match(startStageProblem(done, { name: 'technical-design' }, opts)!, /기능 단계 줄이 모두 끝났고/)
   // 재설계가 진행 중이어도 다른 PR 줄의 구현은 띄울 수 있다

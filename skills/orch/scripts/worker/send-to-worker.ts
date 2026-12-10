@@ -19,12 +19,14 @@
 // Codex worker 는 후속 지시에 확인만 출력하고 턴을 끝내 「Worker stopped without reporting」 이 세 번 되풀이됐다(2026-11-18).
 // codex 에만 붙이던 한 줄로는 줄지 않아(2026-11-27 네 건) 새 작업 프롬프트 꼴로 늘리고 모든 제공자에 붙인다.
 //
-// 사용법: send-to-worker.ts --dispatch ID (--body TEXT | --body-file FILE) [--reply-to MSG | --no-reply] [--spec FILE] [--run RUN]
+// 사용법: send-to-worker.ts --dispatch ID (--body TEXT | --body-file FILE) [--reply-to MSG | --no-reply] [--hold CONDITION] [--spec FILE] [--run RUN]
 //         send-to-worker.ts --dispatch ENDED_ID --spec FILE [--note TEXT] [--run RUN] [--agent A --model M --effort E]
 // --spec 은 끝난 dispatch 의 후속 지시서다. 본문이 함께 있으면 질문 답으로 먼저 쓰고 나머지는 무시한다.
 // --note 는 --spec 의 한 줄 지시 끝에 붙는 글이다. 같은 지시서를 다시 읽히되 왜 다시 맡기는지 알릴 때 쓴다
 // (머지 전에 worker_done 을 보낸 worker 를 이어 맡길 때. lib/continue-worker.ts). --spec 없이는 쓰지 못한다(종료 코드 2).
 // --agent/--model/--effort 는 send 거절 뒤 새로 띄우는 복구 경로에서만 실행 설정을 바꾼다.
+// --hold 는 활성 dispatch 에 메시지를 전달한 뒤 재촉을 건너뛸 조건을 적는다. 같은 dispatch 에 다음 메시지를 전달하면 대기가 풀린다.
+// 결정 수락 답은 --reply-to 스레드에만 보내며 이미 답이 있으면 다시 보내지 않는다.
 // ORCA, LAUNCH_WORKER 환경 변수로 실행 파일을 바꾼다. --full 조회는 lib/orca.ts 가 붙인다.
 // 짧은 출력은 REPLIED, SENT, DELIVERED, FOLLOW-UP <앞 dispatch> <새 dispatch> <새 Task>,
 // RESUMED, RESTARTED, ENDED, NOTE, FAIL 이다. 복구 자식에는 짧은 출력 신호를 넘긴다.
@@ -34,6 +36,7 @@ import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { orcaJson, orcaJsonOrThrow, closeTerminal } from '../lib/orca.ts'
 import { objectOr } from '../core/json.ts'
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { real } from '../lib/fs.ts'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
@@ -55,15 +58,20 @@ import { recordHistory } from '../lib/launch-history.ts'
 import { artifactBoardId, registerBoard } from '../lib/board.ts'
 import { fire } from '../lib/events.ts'
 import { defaultBase, mainCheckout } from '../lib/git.ts'
-import { senderOf, threadOf } from '../core/message-fields.ts'
+import { recipientOf, senderOf, threadOf } from '../core/message-fields.ts'
 import { withFollowUpTurn } from '../core/follow-up-turn.ts'
+import { DECISION_ACK, DECISION_HOLD, hash, isDecisionAck } from '../core/decisions.ts'
 import { workerSpecLine as copiedWorkerSpecLine } from '../lib/worker-spec-copy.ts'
 import { holdForFix } from '../lib/fix-hold.ts'
+import { recordWorkerHold } from '../lib/movement.ts'
+import { machineDir } from '../lib/machine.ts'
+import { withOwnerLock } from '../lib/owner-lock.ts'
 
 const USAGE = [
-  '사용법: send-to-worker.ts --dispatch ID (--body TEXT | --body-file FILE) [--reply-to MSG_ID | --no-reply] [--fix-pr PR] [--spec FILE] [--run RUN]',
+  '사용법: send-to-worker.ts --dispatch ID (--body TEXT | --body-file FILE) [--reply-to MSG_ID | --no-reply] [--fix-pr PR] [--hold CONDITION] [--spec FILE] [--run RUN]',
   '        send-to-worker.ts --dispatch ENDED_ID --spec FILE [--note TEXT] [--origin returned|stopped] [--run RUN] [--agent A --model M --effort E]',
   '--fix-pr 는 활성 worker 에게 수정 요청을 보내기 전에 해당 PR 의 보드 머지 보류를 건다.',
+  '--hold 는 활성 worker 에게 다음 메시지를 보낼 때까지 재촉을 건너뛸 대기 조건을 적는다.',
 ].join('\n')
 const LAUNCH_WORKER = process.env.LAUNCH_WORKER || scriptPath('launch-worker')
 // 이 상태의 dispatch 는 reply 를 받는다. 나머지(completed, failed 같은 것)는 끝난 것이다
@@ -293,6 +301,28 @@ function reply(msgId: string, body: string, run: string, dispatchId: string): st
   }
 }
 
+function acknowledgeDecision(id: string, run: string, dispatch: string, handle: string, hold: string): number {
+  const lock = join(machineDir(), 'decision-ack-locks', hash(id))
+  return withOwnerLock(lock, () => {
+    const replies = [...new Set([`dispatch:${dispatch}`, handle].filter(Boolean))].flatMap((terminal) =>
+      rows(workerOrcaJson(['orchestration', 'inbox', '--terminal', terminal, '--limit', '200']).messages))
+      .filter((m) => threadOf(m) === id && m.id !== id && recipientOf(m) && recipientOf(m) !== `run:${run}`)
+    if (replies.some((m) => !isDecisionAck(m.body))) return 3
+    if (replies.length) return 0
+    let sent: string
+    try {
+      sent = reply(id, DECISION_ACK, run, dispatch)
+    } catch (e) {
+      if (e instanceof OrcaFailed && [INACTIVE, ANSWER_CONFLICT, ANSWERED].some((reason) => e.message.includes(reason))) return 3
+      throw e
+    }
+    try { recordWorkerHold(dispatch, hold) }
+    catch (e) { out(`warning: 메시지는 전달했으나 대기 기록을 갱신하지 못했다: ${oneLine(String(e))}`) }
+    out(`replied: ${id} 에 답했다 (${sent || 'None'})`)
+    return 0
+  })
+}
+
 // reply 할 곳이 없을 때 그 dispatch 에 새 메시지로 보낸다. 제목은 본문 첫 줄이다
 function sendNew(dispatchId: string, body: string, run: string): string {
   const subject = Array.from(body.split('\n')[0].trim()).slice(0, SUBJECT_MAX).join('') || '코디네이터 후속 지시'
@@ -422,6 +452,7 @@ type Args = {
   notMain?: string
   dispatch: string
   fixPr?: string
+  hold?: string
   body?: string
   bodyFile?: string
   replyTo?: string
@@ -436,7 +467,7 @@ type Args = {
 }
 
 function parse(argv: string[]): Args | 'help' | null {
-  const names = ['dispatch', 'body', 'body-file', 'reply-to', 'fix-pr', 'spec', 'note', 'origin', 'run', ...SETTING_KEYS]
+  const names = ['dispatch', 'body', 'body-file', 'reply-to', 'fix-pr', 'hold', 'spec', 'note', 'origin', 'run', ...SETTING_KEYS]
   const options = { ...MAIN_GUARD_OPTIONS, ...Object.fromEntries(names.map((name) => [name, { type: 'string' as const }])), 'no-reply': { type: 'boolean' as const }, help: { type: 'boolean' as const, short: 'h' } }
   let values
   try {
@@ -468,10 +499,16 @@ function parse(argv: string[]): Args | 'help' | null {
     return null
   }
   const text = (name: string) => values[name] as string | undefined
+  const hold = text('hold')?.trim()
+  if (hold === '') {
+    err('send-to-worker: --hold 에는 대기 조건을 준다')
+    return null
+  }
   return {
     notMain: text('not-main'),
     dispatch: text('dispatch') as string,
     fixPr: text('fix-pr'),
+    hold,
     body: text('body'),
     bodyFile: text('body-file'),
     replyTo: text('reply-to'),
@@ -520,6 +557,12 @@ async function main(argv: string[]): Promise<number> {
     const mainGuard = guardWrite(mainCheckout(described.worktree || process.cwd()), 'worker send', a.notMain, { dispatch: a.dispatch, worktree: described.worktree })
     if (mainGuard.code !== 0) return mainGuard.code
     const { status, handle } = described
+    const decisionAck = a.replyTo && isDecisionAck(body) ? a.replyTo : null
+    if (decisionAck && !ACTIVE.has(String(status))) return 3
+    if (a.hold && !ACTIVE.has(String(status))) {
+      err('send-to-worker: --hold 에는 활성 worker 가 필요하다')
+      return 2
+    }
     if (a.fixPr && (!ACTIVE.has(String(status)) || !described.worktree)) {
       err('send-to-worker: --fix-pr 에는 워크트리가 있는 활성 worker 가 필요하다')
       return 2
@@ -530,6 +573,7 @@ async function main(argv: string[]): Promise<number> {
     const own = coordinatorRun()
     crossRun = !!run && !!own && own !== run
     if (crossRun) out(`note: ${a.dispatch} 는 다른 Run ${run} 의 worker 다(이 코디네이터는 ${own}). 그 Run 으로 보내고 --from 은 붙이지 않는다`)
+    if (decisionAck) return acknowledgeDecision(decisionAck, run, a.dispatch, handle, a.hold ?? DECISION_HOLD)
     if (ACTIVE.has(String(status))) {
       if (!body) {
         err(
@@ -564,6 +608,8 @@ async function main(argv: string[]): Promise<number> {
         }
         wake = sent
       }
+      try { recordWorkerHold(a.dispatch, a.hold) }
+      catch (e) { out(`warning: 메시지는 전달했으나 대기 기록을 갱신하지 못했다: ${oneLine(String(e))}`) }
       out(`delivered: Orca 가 ${wake} 로 깨운다. 터미널에 입력하지 않았다`)
       return 0
     }

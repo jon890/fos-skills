@@ -192,6 +192,7 @@ test('마이그레이션은 더한 파일이 있을 때만 base 를 달라 하�
   const reasons = texts({ ...s, facts: { ...s.facts, baseMigrations: { ok: true, value: ['db/migration/V3__b.sql'] } } }, full, p)
   assert.equal(reasons.length, 1)
   assert.match(reasons[0], /^api V2: base 최고 V3 이하\. 기존 예약 인자로/)
+  assert.match(reasons[0], /orch queue reserve \.\.\. --again --rename 을 실행해 새 번호를 받고 파일 이름을 바꾼다$/)
   assert.deepEqual(judgeReadiness(snap({ files: { ok: true, value: ['src/a.ts'], head: HEAD } }), p, full).need, [])
 })
 

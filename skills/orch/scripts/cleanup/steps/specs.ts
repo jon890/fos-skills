@@ -6,14 +6,17 @@
 //         배포 뒤 할 일(followups.json)에 그 PR 의 끝나지 않은 항목이 없어야 한다. PR 본문의 기능 완료 근거 글은 보지 않는다
 //       - 그 밖(`브랜치:` 줄이 없거나, PR 이 없거나, 닫힌 PR 뿐이거나 섞였다)은 마지막 수정 뒤 cleanup.specs_days(기본 3)일이 지나면 옮긴다.
 //         머지된 PR 이 하나라도 있으면 그 PR 의 배포 뒤 할 일을 먼저 보고, 남았으면 남긴다
-//       - 살아 있는 dispatch 가 가리키는 지시서가 아니고 orch 루트 안이다(deleteSpecs)
+//       - 옮길 후보가 생기면 그때 한 번 모든 Run 의 살아 있는 dispatch 지시서(args.allLiveSpecs)를 읽는다. 이 Run 의 것(args.liveSpecs)과 합쳐
+//         어느 Run 이든 살아 있는 dispatch 가 가리키는 지시서는 남긴다. 둘 중 하나라도 읽지 못하면 옮기지 않는다.
+//         다른 Run 의 worker 가 같은 워크트리에서 브랜치를 바꿔 다음 PR 을 하는 동안 옛 브랜치는 머지되고 워크트리가 없어 보인다
+//       - orch 루트 안이다(deleteSpecs)
 //     옮기기 전 `워크트리 없는 지시서 판정 <경로>: <근거>` 한 줄을 낸다.
 //     남기는 이유는 `워크트리 없는 지시서 남김 <경로>: <이유>` 로 낸다(기한 안이라 남기는 지시서는 줄 없이 남긴다)
 //
 import type { Args, Log, Pr, Sweep } from './shared.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { branchTip, prList } from './prs.ts'
-import { branchesOf, deleteSpecs, specCandidates, specsOnBranch } from '../../lib/spec.ts'
+import { allLiveSpecPaths, branchesOf, deleteSpecs, specCandidates, specsOnBranch } from '../../lib/spec.ts'
 import { dirname, join } from 'node:path'
 import { launchesAt } from '../../lib/launched.ts'
 import { readText, truthy } from './shared.ts'
@@ -33,6 +36,14 @@ export function deleteSpecFiles(specsDir: string | null, name: string, apply: bo
   const { specs: named, prBodies } = specCandidates({ specsDir, name, branch, prNumber })
   const specs = [...new Set([...named, ...specsOnBranch(specsDir, branch)])]
   deleteSpecs({ root: dirname(realPath(specsDir)), specs, prBodies, live, mode: { trash }, apply, log: (line) => log(`  ${line}`) })
+}
+
+// 이 Run 과 모든 Run 의 살아 있는 dispatch 지시서를 합친다. 어느 쪽이든 읽지 못하면 null 이라 지시서를 옮기지 않는다.
+// 모든 Run 조회는 cli.ts 가 한 번만 하고 결과를 함께 쓴다. 옮길 후보가 있을 때만 부른다
+export async function liveSpecsAllRuns(args: Args): Promise<Set<string> | null> {
+  if (args.liveSpecs === null) return null
+  const all = await (args.allLiveSpecs ?? allLiveSpecPaths)()
+  return all === null ? null : new Set([...args.liveSpecs, ...all])
 }
 
 // 그 워크트리에 launch-worker 가 준 지시서(lib/launched.ts 의 기록)를 휴지통으로 옮긴다. 이름 규칙에 기대지 않는다.
@@ -68,7 +79,7 @@ function followupPending(repo: string, pr: Pr): string | null {
 }
 
 // specs.ts 파일 맨 위 설명의 「워크트리 없는 지시서」. 판정 근거는 옮기기 전 한 줄로 낸다
-function sweepStaleSpecs(repo: string, args: Args, checkedOut: Set<string>, specsDir: string | null, log: Log, specsDays: number, now: number): void {
+async function sweepStaleSpecs(repo: string, args: Args, checkedOut: Set<string>, specsDir: string | null, log: Log, specsDays: number, now: number): Promise<void> {
   if (!specsDir) return
   const dir: string = specsDir
   let names: string[] = []
@@ -77,9 +88,19 @@ function sweepStaleSpecs(repo: string, args: Args, checkedOut: Set<string>, spec
   } catch {
     return
   }
-  const trash = (file: string, proof: string) => {
+  let live: Set<string> | null | undefined
+  const trash = async (file: string, proof: string) => {
+    if (live === undefined) live = await liveSpecsAllRuns(args)
+    if (live === null) {
+      log(`워크트리 없는 지시서 남김 ${file}: 모든 Run 의 살아 있는 dispatch 지시서를 읽지 못했다`)
+      return
+    }
+    if (live.has(realPath(file))) {
+      log(`워크트리 없는 지시서 남김 ${file}: 살아 있는 dispatch 가 가리킨다`)
+      return
+    }
     log(`워크트리 없는 지시서 판정 ${file}: ${proof}`)
-    deleteSpecs({ root: dirname(realPath(specsDir)), specs: [file], prBodies: [], live: args.liveSpecs, mode: { trash: args.trash }, apply: args.apply, log: (line) => log(`  ${line}`) })
+    deleteSpecs({ root: dirname(realPath(specsDir)), specs: [file], prBodies: [], live, mode: { trash: args.trash }, apply: args.apply, log: (line) => log(`  ${line}`) })
   }
   const old = (file: string) => {
     try { return statSync(file).mtimeMs < now - specsDays * 86_400_000 } catch { return false }
@@ -132,10 +153,10 @@ function sweepStaleSpecs(repo: string, args: Args, checkedOut: Set<string>, spec
       }
     }
     if (orphan) {
-      if (old(file)) trash(file, `${[...proofs, orphan].join(', ')}, ${specsDays}일 넘게 바뀌지 않았다`)
+      if (old(file)) await trash(file, `${[...proofs, orphan].join(', ')}, ${specsDays}일 넘게 바뀌지 않았다`)
       continue
     }
-    trash(file, `${proofs.join(', ')}, 그 브랜치의 워크트리 없음`)
+    await trash(file, `${proofs.join(', ')}, 그 브랜치의 워크트리 없음`)
   }
 }
 
@@ -144,6 +165,6 @@ export async function cleanupSpecs(ctx: StepContext, state: StepState): Promise<
   const raw = config.specs_days
   const days = raw === undefined || raw === null ? SWEEP_RETENTION_DAYS.specs_days : Number(raw)
   if (!Number.isFinite(days) || days < 0) throw new ConfigError('cleanup.specs_days 는 0 이상의 유한한 수여야 한다')
-  sweepStaleSpecs(ctx.repo, ctx.args, state.remaining, state.specsDir, ctx.log, days, Date.now())
+  await sweepStaleSpecs(ctx.repo, ctx.args, state.remaining, state.specsDir, ctx.log, days, Date.now())
   return {}
 }

@@ -183,6 +183,46 @@ describe('머지 판정과 기본 정리', () => {
       lacks(out, '워크트리 없는 지시서 판정')
     })
 
+    test('다른 Run 의 working dispatch 가 가리키는 지시서는 PR 이 MERGED 이고 워크트리가 없어도 남기고, 가리키지 않는 지시서는 옮긴다', () => {
+      const { specs, trash } = setup()
+      // 다른 Run 의 worker 가 같은 워크트리에서 브랜치를 바꿔 다음 PR 을 한다. 옛 브랜치는 머지됐고 그 이름의 워크트리는 없다
+      const liveSpec = join(specs, 'spec-live.md')
+      writeFileSync(liveSpec, '# 이어 하는 일\n\n브랜치: `prev-branch`\n')
+      writeFileSync(join(specs, 'spec-done.md'), '# 끝난 일\n\n브랜치: `done-branch`\n')
+      fx.prs['prev-branch'] = ['MERGED', 'a'.repeat(40)]
+      fx.prs['done-branch'] = ['MERGED', 'b'.repeat(40)]
+      const other = { runId: 'run_other', taskId: 'task_other', dispatchId: 'ctx_other', dispatchStatus: 'running', workerState: 'working', agentTerminalHandle: 'term_other' }
+      fx.runs = { run_x: [], run_other: [other] }
+      fx.allWorkers = [other]
+      fx.tasks = [{ id: 'task_other', runId: 'run_other', status: 'completed', spec: `지시서 ${liveSpec} 를 끝까지 읽고 수행한다.` }]
+      const out = runSweep(sweepArgs(trash, ['--run', 'run_x', '--apply']))
+      assert.ok(existsSync(liveSpec), `다른 Run 이 쓰는 지시서를 옮겼다: ${out}`)
+      has(out, `워크트리 없는 지시서 남김 ${liveSpec}: 살아 있는 dispatch 가 가리킨다`)
+      assert.ok(!existsSync(join(specs, 'spec-done.md')), '살아 있는 dispatch 가 없는 지시서를 남겼다')
+      has(out, 'spec-done.md: 브랜치 done-branch PR #')
+    })
+
+    test('모든 Run 의 살아 있는 dispatch 를 읽지 못하면 머지된 브랜치의 지시서도 옮기지 않는다', () => {
+      const { specs, trash } = setup()
+      writeFileSync(join(specs, 'spec-done.md'), '# 끝난 일\n\n브랜치: `done-branch`\n')
+      fx.prs['done-branch'] = ['MERGED', 'b'.repeat(40)]
+      // run-list 가 없는 옛 Orca 이고 전체 worker 목록도 한 Run 범위로 좁혀져 모든 Run 을 읽지 못한다. 이 Run 의 목록은 읽힌다
+      fx.runs = null
+      fx.scope = 'bound'
+      const out = runSweep(sweepArgs(trash, ['--run', 'run_x', '--apply']))
+      assert.ok(existsSync(join(specs, 'spec-done.md')), out)
+      has(out, '워크트리 없는 지시서 남김')
+      lacks(out, '워크트리 없는 지시서 판정')
+    })
+
+    test('옮길 후보가 없으면 모든 Run 조회를 부르지 않는다', () => {
+      const { specs, trash } = setup()
+      writeFileSync(join(specs, 'spec-open.md'), '# 진행 중\n\n브랜치: `open-branch`\n')
+      fx.prs['open-branch'] = ['OPEN', 'b'.repeat(40)]
+      runSweep(sweepArgs(trash, ['--run', 'run_x', '--apply']))
+      assert.deepEqual(sweepCalls('run-list'), [])
+    })
+
     test('같은 브랜치에 PR 이 여럿이면 가장 최신 PR 로 판정한다(목록은 최신순)', () => {
       const { specs, trash } = setup()
       // gh pr list --head 는 만든 시각 역순이다. 맨 앞(#2)이 최신, 뒤(#1)가 오래된 PR

@@ -20,6 +20,11 @@ const SCRIPT_ROWS = COMMANDS.filter((c) => !c.retired || existsSync(join(SCRIPTS
 const FILES = [...new Set(SCRIPT_ROWS.map((c) => c.script))].sort()
 const SKIP = [/^docs\/adr\//, /^docs\/features\//, /(^|\/)CHANGELOG\.md$/, /(^|\/)changes\//, /(^|\/)tests\//]
 
+// 점으로 시작하는 폴더(에이전트 세션이 남기는 .omc 등)와 python 캐시는 git 이 무시하는 로컬 흔적이라 묶음 검사에서 뺀다.
+function isLocalLeftover(name: string): boolean {
+  return name.startsWith('.') || name === '__pycache__'
+}
+
 function marked(rows: string[], i: number): boolean {
   return rows[i].includes('orch-compat') || (i > 0 && rows[i - 1].includes('orch-compat'))
 }
@@ -76,9 +81,16 @@ describe('스크립트 폴더', () => {
   test('scripts 바로 아래에는 .ts 가 없고 폴더는 묶음, core, lib, handlers 뿐이다', () => {
     const entries = readdirSync(SCRIPTS)
     assert.deepEqual(entries.filter((n) => n.endsWith('.ts')), [])
-    // __pycache__ 는 python3 이 orch-doctor.py 를 돌릴 때 남기는 캐시다(git 이 무시한다)
-    const dirs = entries.filter((n) => n !== '__pycache__' && statSync(join(SCRIPTS, n)).isDirectory()).sort()
+    // 로컬 흔적(.omc, __pycache__ 등)은 빼고 본다. 에이전트 세션이 남긴 폴더가 있어도 이 규칙은 깨지지 않아야 한다.
+    const dirs = entries.filter((n) => !isLocalLeftover(n) && statSync(join(SCRIPTS, n)).isDirectory()).sort()
     assert.deepEqual(dirs, [...GROUPS, 'core', 'handlers', 'lib'].sort())
+  })
+
+  test('점으로 시작하는 폴더와 __pycache__ 는 로컬 흔적으로 빼고, 다른 이름의 폴더는 그대로 센다', () => {
+    assert.equal(isLocalLeftover('.omc'), true)
+    assert.equal(isLocalLeftover('__pycache__'), true)
+    assert.equal(isLocalLeftover('lib'), false)
+    assert.equal(isLocalLeftover('pycache'), false)
   })
 
   test('묶음 폴더의 .ts 는 명령 표의 스크립트이거나 그 스크립트가 부르는 보조 스크립트다', () => {

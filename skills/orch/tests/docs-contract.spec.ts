@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { readTtl } from '../scripts/lib/gh-budget.ts'
+import { openPrSnapshotArgs } from '../scripts/lib/gh-open-prs.ts'
 import { COMMANDS } from '../scripts/lib/commands.ts'
 import { ADVANCE_REASONS } from '../scripts/core/auto-advance.ts'
 
@@ -88,7 +89,12 @@ test('gh-call-budget.md 의 TTL 표는 gh-budget.ts 의 기본 TTL 과 같다', 
   try {
     const pick = (prefix: string) => [...ttl].find(([name]) => name.startsWith(prefix))![1]
     // 표 행마다 대표 호출 하나를 코드에 물어 같은 시간인지 본다
-    const probes: [string, string[]][] = [
+    const snapshot = (stdout: string) => ({ code: 0, stdout, stderr: '', timedOut: false })
+    const history = ['pr', 'list', '--state', 'merged', '--head', 'feature', '--json', 'number']
+    const probes: [string, string[], ReturnType<typeof snapshot>?][] = [
+      ['열린 PR 공유 스냅샷', openPrSnapshotArgs],
+      ['종료 PR 이 있는', history, snapshot('[{"number":1}]')],
+      ['종료 PR 이 없는', history, snapshot('[]')],
       ['표시·목록용', ['pr', 'view', '1']],
       ['표시·목록용', ['pr', 'list']],
       ['표시·목록용', ['pr', 'checks', '1']],
@@ -99,7 +105,7 @@ test('gh-call-budget.md 의 TTL 표는 gh-budget.ts 의 기본 TTL 과 같다', 
       ['표시용 브랜치 규칙 GET', ['api', 'repos/o/r/rules/branches/main']],
       ['`repo view`', ['repo', 'view']],
     ]
-    for (const [row, args] of probes) assert.equal(readTtl(args), pick(row), `${args.join(' ')} 의 TTL 이 표 「${row}」 행과 다르다`)
+    for (const [row, args, result] of probes) assert.equal(readTtl(args, result), pick(row), `${args.join(' ')} 의 TTL 이 표 「${row}」 행과 다르다`)
   } finally {
     for (const [key, value] of [['ORCH_GH_CACHE', saved.cache], ['ORCH_GH_CACHE_TTL_SECONDS', saved.ttl]] as const) {
       if (value === undefined) delete process.env[key]

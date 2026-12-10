@@ -53,8 +53,8 @@ const OPEN_PR_LIMIT = 1000
 type ClosedPr = { body?: string; number: number; state: string; headRefName: string; headRefOid: string; baseRefName: string; isCrossRepository: boolean }
 
 // `gh pr list` 의 JSON 목록. 실패하거나 목록이 아니면 이유 문자열이다
-function ghList(repo: string, args: string[]): unknown[] | string {
-  const done = ghJson<unknown>(args, { cwd: repo })
+function ghList(repo: string, args: string[], apply: boolean): unknown[] | string {
+  const done = ghJson<unknown>(args, { cwd: repo, cache: !apply })
   if (!done.ok) return done.error
   return Array.isArray(done.data) ? done.data : `gh ${args.join(' ')} 의 출력이 목록이 아니다`
 }
@@ -74,10 +74,10 @@ function isClosedPr(pr: unknown): pr is ClosedPr {
 }
 
 // 작성자마다 닫힌 PR 을 읽는다. 하나라도 실패하거나 형식이 다르면 이유 문자열이다
-function closedPrs(repo: string, authors: string[]): ClosedPr[] | string {
+function closedPrs(repo: string, authors: string[], apply: boolean): ClosedPr[] | string {
   const prs: ClosedPr[] = []
   for (const author of authors) {
-    const listed = ghList(repo, ['pr', 'list', '--state', 'closed', '--author', author, '--limit', '100', '--json', CLOSED_FIELDS])
+    const listed = ghList(repo, ['pr', 'list', '--state', 'closed', '--author', author, '--limit', '100', '--json', CLOSED_FIELDS], apply)
     if (typeof listed === 'string') return listed
     for (const pr of listed) {
       if (!isClosedPr(pr)) return `gh pr list --author ${author} 의 PR 형식이 다르다`
@@ -101,8 +101,8 @@ function remoteHeads(repo: string): Map<string, string> | string {
 
 // 열린 PR 의 base 와 head 이름. 열린 PR 의 head 는 지우면 그 PR 이 닫히므로 함께 남긴다
 // limit 만큼 읽혔으면 뒤가 잘렸을 수 있다. 잘린 목록으로는 열린 PR 의 base 와 head 를 지켜 주지 못한다
-function openRefs(repo: string): { bases: Set<string>; heads: Set<string> } | string {
-  const listed = ghList(repo, ['pr', 'list', '--state', 'open', '--limit', String(OPEN_PR_LIMIT), '--json', 'baseRefName,headRefName'])
+function openRefs(repo: string, apply: boolean): { bases: Set<string>; heads: Set<string> } | string {
+  const listed = ghList(repo, ['pr', 'list', '--state', 'open', '--limit', String(OPEN_PR_LIMIT), '--json', 'baseRefName,headRefName'], apply)
   if (typeof listed === 'string') return listed
   if (listed.length >= OPEN_PR_LIMIT) return `열린 PR 이 ${OPEN_PR_LIMIT} 개 이상이라 목록을 다 읽었는지 알 수 없다`
   const bases = new Set<string>()
@@ -174,11 +174,11 @@ function sweepRemoteBranches(repo: string, base: string, apply: boolean, owners:
   }
   const authors = owners()
   if (!authors) return skipped('내 PR 의 작성자를 정하지 못했다')
-  const prs = closedPrs(repo, authors)
+  const prs = closedPrs(repo, authors, apply)
   if (typeof prs === 'string') return skipped(prs)
   const heads = remoteHeads(repo)
   if (typeof heads === 'string') return skipped(heads)
-  const open = openRefs(repo)
+  const open = openRefs(repo, apply)
   if (typeof open === 'string') return skipped(open)
   const used = usedRemoteNames(repo, worktreeBranches)
   if (typeof used === 'string') return skipped(used)

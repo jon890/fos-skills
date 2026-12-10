@@ -303,7 +303,15 @@ describe('살아 있는 dispatch', () => {
   test('알림 본문은 합친 뒤 마이그레이션 번호를 다시 받으라고 안내한다', () => {
     setupConflict()
     notify()
-    assert.match(sent()[0][3], /`orch queue reserve` 를 다시 부르고, 줄 끝이 renewed 면 파일 이름을 그 경로로 바꾼다/)
+    assert.match(sent()[0][3], /`orch queue reserve --again --rename` 을 다시 부른다/)
+  })
+
+  test('알림 본문은 다시 받은 번호가 바뀌었는지를 실제 출력의 new 와 same 으로 가린다', () => {
+    setupConflict()
+    notify()
+    assert.match(sent()[0][3], /줄 끝이 `new <옛 번호>` 면 번호가 바뀐 것이니/)
+    assert.match(sent()[0][3], /`same` 이면 번호는 그대로다/)
+    assert.doesNotMatch(sent()[0][3], /renewed/)
   })
 
   test('send-to-worker 가 1 이면 reply 는 남았으니 기록하고 두 번째 실행은 보내지 않는다', () => {
@@ -432,7 +440,7 @@ describe('끝난 dispatch', () => {
     assert.match(text, /^허락: push 는 허락됐다\. PR 은 이미 있으므로 새로 열지 않는다$/m)
     assert.match(text, /origin\/main/)
     assert.match(text, /^- a\.txt$/m)
-    assert.match(text, /^2\. 마이그레이션을 더한 PR 이면 합친 뒤 같은 모듈과 이름으로 `orch queue reserve` 를 다시 부르고/m)
+    assert.match(text, /^2\. 마이그레이션을 더한 PR 이면 합친 뒤 같은 모듈과 이름으로 `orch queue reserve --again --rename` 을 다시 부른다\. 줄 끝이 `new <옛 번호>` 면/m)
     assert.deepEqual(sent(), [['--dispatch', 'ctx_old', '--spec', spec, '--run', 'run_x']])
     const [input] = hookInputs()
     assert.equal(input.action, 'resumed')

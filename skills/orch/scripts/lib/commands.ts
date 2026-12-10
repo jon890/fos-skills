@@ -112,7 +112,7 @@ const ROWS: Row[] = [
   },
   {
     group: 'worker', verb: 'send', script: 'worker/send-to-worker.ts', context: ['run'], runFrom: 'run-current',
-    legacy: { name: 'send-to-worker', flags: [] }, usage: 'orch worker send --dispatch <id> (--body <글> | --body-file <파일>)',
+    legacy: { name: 'send-to-worker', flags: [] }, usage: 'orch worker send --dispatch <id> (--body <글> | --body-file <파일>) [--hold <대기 조건>]',
   },
   {
     group: 'worker', verb: 'nudge', script: 'worker/nudge-worker.ts', forbid: ['--state'], legacy: { name: 'nudge-worker', flags: [] },

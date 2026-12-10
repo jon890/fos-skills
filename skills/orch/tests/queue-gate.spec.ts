@@ -782,7 +782,36 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     const r = await gate(c, { '1': pr() }, 2, ['--wait', '--missing-timeout', '1', '--required-check', 'Tests'])
     assert.equal(r.code, 1, both(r))
     assert.match(gateReason(r), /필수 체크가 1분째 나타나지 않는다.*Tests/)
+    assert.match(gateReason(r), /필수 체크 이름이 틀렸을 수 있다/)
     assert.match(gateReason(r), /미해결 리뷰 스레드 2 개/)
+  })
+
+  test('체크가 비어 대기 한도를 넘기면 같은 커밋의 시작 실패와 오래 대기 중인 실행을 안내한다', async (t) => {
+    const c = setup(t)
+    const r = await gate(c, {
+      '1': pr({ statusCheckRollup: [] }),
+      _head_runs: [
+        { id: 10, workflow_id: 1, status: 'completed', conclusion: 'startup_failure' },
+        { id: 11, workflow_id: 1, status: 'queued', updated_at: new Date(Date.now() - 15 * 60_000).toISOString() },
+        { id: 12, workflow_id: 2, status: 'queued', updated_at: new Date().toISOString() },
+        { id: 13, workflow_id: 3, status: 'queued' },
+      ],
+    }, 0, ['--wait', '--missing-timeout', '1', '--required-check', 'Tests'])
+    assert.equal(r.code, 1, both(r))
+    assert.match(gateReason(r), /Actions 실행 10 시작 실패\(startup_failure\)/)
+    assert.match(gateReason(r), /Actions 실행 11 이 \d+분째 대기 중\(queued\)/)
+    assert.match(gateReason(r), /다시 실행하거나 새 커밋으로 CI 를 시작한다/)
+    assert.doesNotMatch(gateReason(r), /Actions 실행 1[23]|필수 체크 이름이 틀렸을 수 있다/)
+    const calls = readFileSync(c.env.FAKE_LOG!, 'utf8').split('\n').filter((line) => line.includes('/actions/runs?head_sha='))
+    assert.deepEqual(calls, [`api --hostname git.example.com repos/owner/repo/actions/runs?head_sha=${HEAD}&per_page=100`])
+  })
+
+  test('다른 체크가 이미 붙었으면 필수 체크 대기 한도를 넘겨도 실행 목록을 읽지 않는다', async (t) => {
+    const c = setup(t)
+    const r = await gate(c, { '1': pr() }, 0, ['--wait', '--missing-timeout', '1', '--required-check', 'Tests'])
+    assert.equal(r.code, 1, both(r))
+    assert.match(gateReason(r), /필수 체크 이름이 틀렸을 수 있다/)
+    assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), /\/actions\/runs\?head_sha=/)
   })
 
   test('체크와 리뷰의 전체 한도에 도달하면 진행 상태를 내고 다음 실행에서 체크 한도까지 이어 간다', async (t) => {

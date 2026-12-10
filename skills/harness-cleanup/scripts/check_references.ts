@@ -4,6 +4,7 @@
 // 검사 항목
 //   1. 마크다운 링크 `[텍스트](경로.md)`
 //   2. 백틱으로 감싼 repo 상대 경로. 링크 문구 안의 백틱 경로는 링크 대상이 실재하면 보지 않는다.
+//      같은 줄에서 이름을 부른 스킬의 번들 경로는 저장소와 플러그인 설치 폴더에서도 찾는다.
 //      `<스킬>-overlay.md` 의 번들 경로는 저장소와 설치된 해당 스킬 폴더에서도 찾는다.
 //      대상은 링크가 이미 말한다. 대상이 없으면 1번이 깨진 링크로 내고, 문구의 경로도 함께 본다.
 //   3. 다른 문서의 섹션 참조 — `"섹션명" 섹션` / `"섹션명" 표`
@@ -295,13 +296,16 @@ function run(argv: string[]): number {
     })
   }
 
-  // 같은 줄이 이름으로 부른 형제 스킬 폴더에 그 경로가 있는지.
+  // 같은 줄이 이름으로 부른 스킬 폴더에 그 경로가 있는지.
   // `plugin:skill` 꼴은 앞쪽이 알려진 플러그인 이름일 때만 스킬 지명으로 받는다
   function inSiblingSkill(line: string, bare: string, siblings: Map<string, string[]>, plugins: Set<string>): boolean {
     const named = new Set<string>()
     for (const m of findall(QUALIFIED_SKILL, line)) if (plugins.has(m[1])) named.add(m[2])
     for (const m of findall(SKILL_REF, line)) named.add(m[1])
-    return [...named].some((name) => (siblings.get(name) ?? []).some((d) => exists(pjoin(d, bare))))
+    return [...named].some((name) => {
+      const dirs = [...(siblings.get(name) ?? []), ...(installedDirs.get(name) ?? [])]
+      return dirs.some((dir) => exists(pjoin(dir, bare)))
+    })
   }
 
   const tracked = trackedTextFiles()
@@ -351,7 +355,7 @@ function run(argv: string[]): number {
         const normalized = bare.startsWith('./') ? bare.slice(2) : bare
         const bases = [root, ...pathParents(f).filter((parent) => isRelativeTo(parent, root))]
         if (bases.some((base) => exists(pjoin(base, bare))) || overlayHas(f, bare)) continue
-        // 다른 스킬의 이름과 함께 적은 번들 경로는 그 형제 스킬 폴더에서 찾는다
+        // 다른 스킬의 이름과 함께 적은 번들 경로는 그 스킬 폴더에서 찾는다
         if (BUNDLE_DIRS.some((d) => normalized.startsWith(d)) && inSiblingSkill(line, bare, siblings, plugins)) continue
         // 스킬 번들 안의 문서는 번들 root 기준 상대 경로를 쓴다 (예: scripts 아래 파일)
         const bundle = bundleRoot(f)

@@ -151,7 +151,9 @@ if (has('terminal', 'list')) {
 } else if (has('orchestration', 'task-list') && st.tasks_fail) {
   process.exit(1)
 } else if (has('orchestration', 'task-list')) {
-  out({ result: { tasks: st.tasks || [] } })
+  // runId 를 준 Task 만 --run 범위로 거른다. 없는 Task 는 어느 Run 에서나 보인다
+  const run = a.includes('--run') ? a[a.indexOf('--run') + 1] : null
+  out({ result: { tasks: (st.tasks || []).filter((t) => run === null || !t.runId || t.runId === run) } })
 } else if (has('orchestration', 'worker-list')) {
   const run = a[a.indexOf('--run') + 1]
   if (st.runs != null && st.runs[run] == null) process.exit(1)

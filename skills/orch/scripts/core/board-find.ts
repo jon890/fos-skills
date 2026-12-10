@@ -1,5 +1,6 @@
 // 지시서에 `보드 항목 id:` 가 없을 때 붙일 보드 항목을 고른다. 띄우기 전 검사(spec-lint 의 `보드`)와 띄우기(lib/board.ts 의 registerBoard)가 같이 쓴다.
 // 규칙의 원본은 docs/features/board-feature-items/design.md 「띄울 때 항목 찾기」 다. 파일과 프로세스를 읽지 않는다.
+// 단계가 맞지 않는 문구 끝에는 정리가 끝났는지 확인하라는 안내를 붙인다. 정리가 도는지는 보지 않는다(launch-worker.ts 의 itemFinishRunning).
 //
 // decide, done 항목은 보지 않는다. 지시서가 기능 폴더를 가리키면 다른 기능 폴더가 적힌 항목은 어느 단계에서도 후보가 아니다.
 // 아래 순서로 보고 앞 단계에서 찾으면 멈춘다.
@@ -12,7 +13,7 @@
 
 import type { BoardItem } from './board-details.ts'
 import { boardWorkerRows } from './board-workers.ts'
-import { featureStageOfLine, featureStageText, type FeatureStage } from './feature-stages.ts'
+import { FEATURE_STAGE_FORM, featureStageOfLine, featureStageText, unreadFeatureStageLine, type FeatureStage } from './feature-stages.ts'
 
 export type FeatureRef = { path: string; repo: string }
 export type BoardQuery = { worktree: string; branch: string; ref: string | null; taskNumber: string | null; feature: FeatureRef | null; explicit?: string }
@@ -117,7 +118,31 @@ function stageLines(steps: { text: string; done: boolean }[]): StageLine[] {
 //   - 기능 단계 줄이 없으면 새 스펙(`스펙: 새로 쓴다`)은 spec, 확인된 스펙은 technical-design, 설계가 있으면 implementation 1/n 도 받는다
 // adopts 는 보드 명령의 worker-add 가 [ask] 줄을 이어받는 판정이다(modules/work-board/item.ts 의 adoptsAskStage). core 는 core 밖을 읽지 않아 부르는 쪽이 넘긴다
 export type AdoptsAskStage = (stage: string, lineText: string) => boolean
+
+// 단계가 맞지 않을 때 붙이는 안내. 정리가 도는 중인지와 무관하게 문구에만 둔다.
+export const FINISH_STAGE_HINT = '같은 항목의 정리(finish)가 끝났는지 확인한다'
+
+function stageMismatch(id: string, next: string, want: string): string {
+  return `항목 ${id} 의 다음 단계는 ${next} 인데 지시서는 ${want} 부터 시작한다. ${FINISH_STAGE_HINT}`
+}
+
+// 막을 발견이 이 문구뿐인지. 안내가 뒤에 붙어도 같다. 모두 끝난 단계나 PR 줄이 모두 머지된 문구는 아니다.
+export function isNextStageMismatch(line: string): boolean {
+  return /다음 단계는 .+ 인데 지시서는 .+ 부터 시작한다/.test(line)
+}
+
+// 끝나지 않은 줄 가운데 기능 단계로 읽지 못한 줄(unreadFeatureStageLine)을 막는 문구 뒤에 보인다. 없으면 빈 글이다
+function unreadStageHint(steps: { text: string; done: boolean }[]): string {
+  const unread = steps.filter((step) => !step.done && unreadFeatureStageLine(step.text)).map((step) => `"${step.text.trim()}"`)
+  return unread.length ? `. 기능 단계로 읽지 못한 줄: ${unread.join(', ')}. 기능 단계라면 ${FEATURE_STAGE_FORM}으로 고친다` : ''
+}
+
 export function startStageProblem(steps: { text: string; done: boolean }[], first: FeatureStage, opts: { id: string; newSpec: boolean; hasDesign: boolean; adopts: AdoptsAskStage; rows?: { open: number } | null }): string | null {
+  const problem = stageProblem(steps, first, opts)
+  return problem && problem + unreadStageHint(steps)
+}
+
+function stageProblem(steps: { text: string; done: boolean }[], first: FeatureStage, opts: { id: string; newSpec: boolean; hasDesign: boolean; adopts: AdoptsAskStage; rows?: { open: number } | null }): string | null {
   const want = featureStageText(first)
   if (opts.rows && first.name !== 'spec' && first.name !== 'technical-design') {
     return opts.rows.open > 0 ? null : `항목 ${opts.id} 의 PR 줄이 모두 머지됐다. 설계의 PR 나눔 표에 PR 을 더해 머지한 뒤 띄우거나 \`보드 항목 id:\` 로 다른 항목을 고른다`
@@ -130,11 +155,11 @@ export function startStageProblem(steps: { text: string; done: boolean }[], firs
     const texts = [...new Set(allowed.map((line) => featureStageText(line.stage)))]
     // [ask] 줄은 보드 명령의 worker-add 가 이어받는 규칙(adoptsAskStage)과 같게 본다
     const ok = asked.length > 0 ? asked.some((line) => opts.adopts(`기능 ${want}`, line.text)) : texts.includes(want)
-    return ok ? null : `항목 ${opts.id} 의 다음 단계는 ${texts.join(', ')} 인데 지시서는 ${want} 부터 시작한다`
+    return ok ? null : stageMismatch(opts.id, texts.join(', '), want)
   }
   if (lines.length > 0 && opts.rows && first.name === 'technical-design') return null
   if (lines.length > 0) return `항목 ${opts.id} 의 기능 단계 줄이 모두 끝났고 다음 단계 줄이 없다. 단계 줄을 정리하거나 \`보드 항목 id:\` 로 다른 항목을 고른다`
-  if (opts.newSpec) return first.name === 'spec' ? null : `항목 ${opts.id} 의 다음 단계는 spec 인데 지시서는 ${want} 부터 시작한다`
+  if (opts.newSpec) return first.name === 'spec' ? null : stageMismatch(opts.id, 'spec', want)
   if (first.name === 'technical-design' || (opts.hasDesign && first.name === 'implementation' && first.part === 1)) return null
-  return `항목 ${opts.id} 의 다음 단계는 ${opts.hasDesign ? 'technical-design, implementation 1/n' : 'technical-design'} 인데 지시서는 ${want} 부터 시작한다`
+  return stageMismatch(opts.id, opts.hasDesign ? 'technical-design, implementation 1/n' : 'technical-design', want)
 }

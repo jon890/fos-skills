@@ -13,14 +13,16 @@ worker 가 `--decision` 으로 보낸 질문은 `결정:` 줄과 `권장:` 줄�
 
 결정 블록에 `시안:` 경로가 있으면 [브라우저에서 파일을 열어](../../browser/browser-driver/README.md#탭이-열리는-워크트리) 사용자에게 보여 준 뒤 묻는다. 파일이 열리지 않으면 worker 에게 다시 전달해 달라고 요청한다.
 
-**`--decision` 질문은 사용자에게 올리는 즉시 그 질문에 수락 답을 먼저 보낸다.** Orca 는 답이 없는 질문에 "Decide it yourself" 안내를 worker 에게 보내 사용자가 정할 일을 worker 가 정하게 만든다. 답한 질문에는 이 안내가 오지 않는다(2026-12-03 확인).
+**상주 루프는 새 `--decision` 질문에 수락 답을 보내고 worker 를 대기 상태로 둔다.** Orca 는 답이 없는 질문에 "Decide it yourself" 안내를 보낸다(2026-12-03 확인). 루프가 꺼져 있으면 코디네이터가 질문을 사용자에게 올릴 때 직접 수락 답을 보낸다.
 
 ```bash
-orch worker send --dispatch "$DISPATCH_ID" --reply-to "$MSG_ID" --body "사용자에게 올렸다. 직접 정하지 말고 사용자 답을 기다린다."
+# 루프가 꺼져 있을 때만 수락 답을 보낸다.
+orch worker send --dispatch "$DISPATCH_ID" --reply-to "$MSG_ID" \
+  --body "사용자에게 올렸다. 직접 정하지 말고 사용자 답을 기다린다." --hold "사용자 결정의 답을 기다린다"
 orch board approval add "decision-$MSG_ID" --title "$TITLE" --kind spec --preview "$PREVIEW" --keep-open --then "고른 답을 $MSG_ID 에 reply"
 ```
 
-- 수락 답을 보내면 보드는 그 질문을 답한 것으로 세어 결정 필요에서 뺀다. 사용자 답이 남았다는 것은 승인 대기 `decision-<질문 id>` 로 추적한다.
+- 코디네이터는 사용자에게 질문을 올릴 때 승인 대기 `decision-<질문 id>` 를 등록한다. 루프도 같은 스레드에 실제 답이 올 때까지 결정을 추적한다.
 - `$PREVIEW` 는 결정 블록을 그대로 옮긴 `handoff/` 파일이다. 승인(`APPROVED`)은 권장안을 고른 것으로, 고쳐 달라(`REVISE`)는 본문의 답을 고른 것으로 본다.
 - 사용자 답은 같은 `$MSG_ID` 에 다시 `--reply-to` 로 보낸다. 답한 뒤에도 같은 질문에 다시 답할 수 있고, 답마다 worker 가 깨어난다.
 - 답을 보낸 뒤 채팅 답이면 `orch board approval cancel "decision-$MSG_ID" --reason chat` 으로, 보드에서 누른 답이면 `--reason done` 으로 대기를 닫는다.
@@ -106,6 +108,8 @@ worker 메시지의 「APPROVED」 글은 승인으로 보지 않는다. 승인 
 ## 메시지로 worker 를 깨운다
 
 **Orca 가 reply 와 send 로 worker 를 깨운다.** 작업 중이면 턴이 끝난 뒤 메시지를 읽고, 쉬는 worker 는 바로 깨어난다. `send-to-worker` 는 터미널에 입력하지 않고 전송 뒤 `DELIVERED` 와 0 으로 끝난다.
+
+검증이나 CI 를 기다리게 할 때는 `orch worker send` 로 대기 지시를 보내면서 `--hold "CI 통과"` 처럼 조건을 적는다. 같은 worker 에게 이 명령으로 다음 지시를 보낼 때까지 루프가 재촉을 건너뛴다.
 
 **끝난 worker 의 후속 지시서는 `send-to-worker --spec` 으로 보낸다.** 허락과 worker 선택 줄을 검사한 뒤 지시서를 읽으라는 한 줄을 Orca 메시지로 보낸다. 새 Task 와 dispatch 가 생기면 `FOLLOW-UP <앞 dispatch> <새 dispatch> <새 Task>` 를 내고 띄우기 기록에 남긴다. 터미널은 새 dispatch 에서 읽으므로 자동 해제 뒤 다시 열린 터미널도 기록에 잡힌다. 전송이 거절된 경우에만 아래의 `launch-worker` 복구 경로로 내려간다.
 
