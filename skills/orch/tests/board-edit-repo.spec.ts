@@ -1,0 +1,214 @@
+// orch board 의 보드 위치(워크트리, 설정), 읽기와 삭제, 업무 칸, undo, worker-dismiss, check, pr-row 를 실제 진입점으로 본다. 준비 도구는 board-edit-world.ts 에 있다.
+
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { repo, file, save, item, git, config, orchEnv } from './board-edit-world.ts'
+
+// 진입점을 띄우는 도우미는 파일마다 둔다. scripts/check-subcommand-tests.ts 가 같은 파일 안의 호출만 하위 명령 확인으로 센다
+const ENTRY = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
+function orch(args: string[], cwd = repo) {
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', ENTRY, 'board', ...args], { cwd, env: orchEnv(), encoding: 'utf8', timeout: 15_000 })
+  assert.ifError(done.error)
+  return { code: done.status, out: done.stdout, err: done.stderr }
+}
+function ok(args: string[], output: string, cwd = repo) {
+  const result = orch(args, cwd)
+  assert.equal(result.code, 0, result.err)
+  assert.equal(result.out, output + '\n')
+  return result
+}
+function refused(args: string[], reason: RegExp, code = 1) {
+  const before = readFileSync(file, 'utf8')
+  const result = orch(args)
+  assert.equal(result.code, code, JSON.stringify(result))
+  assert.equal(result.out, '')
+  assert.match(result.err, reason)
+  assert.equal(readFileSync(file, 'utf8'), before)
+}
+
+test('보드 파일이 없거나 숫자 id 항목이어도 없는 문자열 id 는 만들지 않는다', () => {
+  const result = orch(['set', '99', 'wait'])
+  assert.equal(result.code, 1, result.err)
+  assert.match(result.err, /항목이 없다/)
+  assert.equal(existsSync(file), false)
+  save([item({ id: 99 })])
+  refused(['show', '99'], /항목이 없다/)
+})
+test('워크트리 기본은 주 checkout, 명시 repo 는 그 작업 트리, 상대 board 는 주 checkout 이다', () => {
+  git('commit', '-q', '--allow-empty', '-m', 'init')
+  const wt = join(repo, 'worktree')
+  git('worktree', 'add', '-q', '-b', 'feat/test', wt)
+  save([item()])
+  ok(['set', 'x', 'wait'], 'BOARD-SET x wait', wt)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].status, 'wait')
+  assert.equal(existsSync(join(wt, '.orch/board.json')), false)
+  save([item()], join(wt, '.orch/board.json'))
+  ok(['set', 'x', 'done', '--repo', wt], 'BOARD-SET x done', wt)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].status, 'wait')
+  save([item()], join(repo, 'explicit.json'))
+  ok(['set', 'x', 'wait', '--board', 'explicit.json'], 'BOARD-SET x wait', wt)
+  assert.equal(JSON.parse(readFileSync(join(repo, 'explicit.json'), 'utf8')).items[0].status, 'wait')
+  config('chosen.json')
+  save([item()], join(repo, 'chosen.json'))
+  ok(['set', 'x', 'decide'], 'BOARD-SET x decide', wt)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].status, 'wait')
+  assert.equal(JSON.parse(readFileSync(join(repo, 'chosen.json'), 'utf8')).items[0].status, 'decide')
+})
+test('깨진 설정은 기본 보드를 쓰지 않고 명시 보드는 설정보다 앞선다', () => {
+  save([item()])
+  config(42)
+  refused(['set', 'x', 'wait'], /finish.board/, 2)
+  ok(['set', 'x', 'wait', '--board', file], 'BOARD-SET x wait')
+  writeFileSync(join(repo, '.orch/config.json'), '{broken')
+  refused(['set', 'x', 'done'], /config|설정|JSON/, 2)
+})
+
+test('보드 읽기 명령은 값과 목록 및 JSON 을 출력한다', () => {
+  save([item({ branch: 'feat/test', pr: 555 }), { id: 'blank', status: 'done', title: '' }])
+  const before = readFileSync(file, 'utf8')
+  ok(['get', 'x', 'branch'], 'feat/test')
+  ok(['get', 'x', 'progress'], '1/2')
+  assert.equal(orch(['get', 'blank', 'title']).code, 4)
+  assert.equal(JSON.parse(orch(['get', 'blank', 'title', '--json']).out).value, null)
+  assert.equal(JSON.parse(orch(['get', 'x', 'step', '9', '--json']).out).number, 9)
+  ok(['list', '--status', 'done'], 'BOARD blank done 진행률 없음')
+  assert.equal(JSON.parse(orch(['list', '--json']).out).length, 2)
+  assert.deepEqual(JSON.parse(orch(['show', 'x', '--json']).out).unmatched, [])
+  for (const args of [['get', 'x', 'foo'], ['get', 'x', 'step'], ['list', 'extra'], ['set', 'x', 'done', '--json']]) refused(args, /사용법/, 2)
+  assert.equal(readFileSync(file, 'utf8'), before)
+})
+
+test('보드 삭제는 끝난 항목만 지우고 강제 삭제와 사본을 지원한다', () => {
+  save([item(), { id: 'done', status: 'done' }, { id: 99, status: 'done' }])
+  const before = readFileSync(file, 'utf8')
+  refused(['del', 'x'], /지금 doing.*--force/)
+  refused(['del', ''], /id 가 필요하다/)
+  ok(['del', '--done'], 'BOARD-DEL done\nBOARD-DEL 99')
+  assert.equal(readFileSync(`${file}.bak`, 'utf8'), before)
+  ok(['del', '--done'], 'BOARD-NONE')
+  ok(['del', 'x', '--force'], 'BOARD-DEL x')
+  for (const args of [['del'], ['del', 'x', '--done'], ['del', '--done', '--force'], ['del', 'x', '--json']]) refused(args, /사용법/, 2)
+})
+test('상태 없이 업무 칸을 넣고 고치고 지운다', () => {
+  save([item({ status: 'wait' })])
+  mkdirSync(join(repo, '.orch'), { recursive: true })
+  writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ board: { task: { adapter: 'dooray', web_url: 'https://x.dooray.com', project: 'P' } } }))
+  const row = () => JSON.parse(readFileSync(file, 'utf8')).items[0]
+  ok(['set', 'x', '--task-ref', '458'], 'BOARD-SET x wait'); assert.equal(row()['task-ref'], 'P/458')
+  ok(['set', 'x', '--task', 'https://x/1'], 'BOARD-SET x wait'); assert.equal(row().task, 'https://x/1')
+  ok(['set', 'x', '--task', ''], 'BOARD-SET x wait'); assert.equal(row().task, undefined); assert.equal(row()['task-ref'], 'P/458')
+  ok(['set', 'x', 'done', '--task', 'https://x/2', '--task-ref', 'X/2'], 'BOARD-SET x done')
+  refused(['set', 'missing', '--task', 'https://x/1'], /항목이 없다/)
+  refused(['set', 'x', '--task', 'ftp://x'], /http/)
+  refused(['show', 'x', '--task-ref', '1'], /사용법/, 2)
+  writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ board: { task: {} } }))
+  refused(['set', 'x', '--task-ref', '1'], /board.task/, 2)
+})
+
+test('orch board undo 는 마지막 자동 반영을 되돌리고, 되돌릴 것이 없으면 이유와 함께 1 로 끝낸다', () => {
+  save([{ id: 'x', status: 'doing', title: '작업', pr: 5, details: [{ text: '1. 구현', done: false }, { text: '2. 확인', done: false }] }])
+  const board = fileURLToPath(new URL('../../../extensions/work-board/bin/board.ts', import.meta.url))
+  const marked = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', board, 'step', 'x', '1', '--auto', 'merge:5', '--file', file], { encoding: 'utf8' })
+  assert.equal(marked.status, 0, marked.stderr)
+  ok(['undo', 'x'], 'BOARD-UNDO x merge PR #5')
+  const saved = JSON.parse(readFileSync(file, 'utf8')).items[0]
+  assert.equal(saved.details[0].done, false)
+  assert.deepEqual(saved['auto-undone'], ['5'])
+  const refused = orch(['undo', 'x'])
+  assert.equal(refused.code, 1)
+  assert.match(refused.out, /^BOARD-UNDO-REFUSED x: 되돌릴 자동 반영이 없다/)
+})
+test('orch board worker-dismiss 는 끊김 줄만 끝남으로 접고, 끊김이 아닌 줄과 없는 줄, dispatch 없는 줄, 보고로 세어지는 줄은 거절한다', () => {
+  const row = (worktree: string, dispatch: string | null, status: string) => ({ role: 'impl', dispatch, worktree, branch: 'feat/a', pr: null, status, at: '2026-11-23T10:00:00+09:00', endedAt: status === 'working' ? null : '2026-11-23T11:00:00+09:00' })
+  save([
+    item({ worktree: 'w-live', workers: [row('w-lost', 'd-lost', 'lost'), row('w-nodispatch', null, 'lost'), row('w-live', 'd-live', 'working'), row('w-done', 'd-done', 'done'), { ...row('w-feature', 'd-feature', 'lost'), 'feature-report': 'pending' }, { ...row('w-review', 'd-review', 'lost'), role: 'review' }] }),
+    { id: 'report', status: 'doing', title: '보고', details: [{ text: '1. 보고 받기(worker_done)', done: false }], workers: [row('w-report', 'd-report', 'lost')] },
+  ])
+  // dispatch 로 고르면 그 줄만 끝남이 되고, 대표 칸은 다른 작업 중 줄의 워크트리로 남는다
+  ok(['worker-dismiss', 'x', 'd-lost'], 'BOARD-DISMISS x w-lost d-lost')
+  const saved = JSON.parse(readFileSync(file, 'utf8')).items[0]
+  assert.deepEqual(saved.workers.map((r: { worktree: string; status: string }) => [r.worktree, r.status]), [['w-lost', 'done'], ['w-nodispatch', 'lost'], ['w-live', 'working'], ['w-done', 'done'], ['w-feature', 'lost'], ['w-review', 'lost']])
+  assert.equal(saved.worktree, 'w-live')
+  assert.equal(saved.status, 'doing')
+  const before = readFileSync(file, 'utf8')
+  for (const [args, reason] of [
+    [['worker-dismiss', 'x', 'd-live'], /^BOARD-DISMISS-REFUSED x: w-live 줄은 끊김이 아니다\(working\)/],
+    [['worker-dismiss', 'x', 'w-done'], /^BOARD-DISMISS-REFUSED x: w-done 줄은 끊김이 아니다\(done\)/],
+    // dispatch 가 없는 줄은 접으면 보드 명령이 배정 시각을 덮어 최신 담당 줄로 보이므로 거절한다
+    [['worker-dismiss', 'x', 'w-nodispatch'], /^BOARD-DISMISS-REFUSED x: w-nodispatch 줄에 dispatch 가 없어/],
+    [['worker-dismiss', 'x', 'nothing'], /^BOARD-DISMISS-REFUSED x: nothing 의 worker 줄이 없다/],
+    [['worker-dismiss', 'none', 'd-lost'], /^BOARD-DISMISS-REFUSED none: 항목이 없다/],
+    [['worker-dismiss', 'report', 'd-report'], /^BOARD-DISMISS-REFUSED report: 접으면 보고나 리뷰 완료로 세어지는 줄이다/],
+    [['worker-dismiss', 'x', 'w-feature'], /^BOARD-DISMISS-REFUSED x: 접으면 보고나 리뷰 완료로 세어지는 줄이다/],
+    [['worker-dismiss', 'x', 'w-review'], /^BOARD-DISMISS-REFUSED x: 접으면 보고나 리뷰 완료로 세어지는 줄이다/],
+  ] as const) {
+    const result = orch([...args])
+    assert.equal(result.code, 1, JSON.stringify(result))
+    assert.match(result.out, reason)
+  }
+  assert.equal(readFileSync(file, 'utf8'), before)
+  for (const args of [['worker-dismiss', 'x'], ['worker-dismiss', 'x', 'd-lost', 'extra'], ['worker-dismiss', 'x', 'd-lost', '--json']]) refused(args, /사용법/, 2)
+})
+
+test('orch board worker-dismiss 는 작업 중 줄이 없어도 항목의 대표 워크트리와 브랜치를 옛 줄로 바꾸지 않는다', () => {
+  save([item({ worktree: 'current', branch: 'feat/current', workers: [
+    { role: 'impl', dispatch: 'd-old', worktree: 'old', branch: 'feat/old', pr: null, status: 'lost', at: '2026-11-23T10:00:00+09:00', endedAt: '2026-11-23T11:00:00+09:00' },
+    { role: 'impl', dispatch: 'd-current', worktree: 'current', branch: 'feat/current', pr: null, status: 'done', at: '2026-12-01T10:00:00+09:00', endedAt: '2026-12-01T11:00:00+09:00' },
+  ] })])
+  ok(['worker-dismiss', 'x', 'd-old'], 'BOARD-DISMISS x old d-old')
+  const saved = JSON.parse(readFileSync(file, 'utf8')).items[0]
+  assert.equal(saved.worktree, 'current')
+  assert.equal(saved.branch, 'feat/current')
+  assert.equal(saved.workers[0].status, 'done')
+  assert.equal(saved.workers[0].at, '2026-11-23T10:00:00+09:00')
+})
+
+test('orch board check 는 배포 뒤 확인을 붙이고 show 와 list --full 에 보이며, 루프가 돌리지 않을 명령은 경고하고 저장한다', () => {
+  mkdirSync(join(repo, '.orch'), { recursive: true })
+  writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ worker: { readonly_tools: ['curl'] } }))
+  save([item({ details: [{ text: '1. 구현', done: true }, { text: '2. [wait] 배포 뒤 확인', done: false }] })])
+  const attached = orch(['check', 'x', '2', '--command', 'gh pr view 12 --json state', '--expect', 'MERGED', '--pr', '12'])
+  assert.equal(attached.code, 0, attached.err)
+  assert.equal(attached.out, 'BOARD-CHECK x 2 PR #12\n')
+  assert.doesNotMatch(attached.err, /CHECK-WARN/)
+  ok(['show', 'x'], 'BOARD x doing 1/2\n2. [wait] 배포 뒤 확인  [확인: gh pr view 12 --json state → MERGED]')
+  const listed = orch(['list', '--full'])
+  assert.match(listed.out, /^2\. \[wait\] 배포 뒤 확인 {2}\[확인: gh pr view 12 --json state → MERGED\]$/m)
+  const warned = orch(['check', 'x', '2', '--command', 'gh pr view 12 | grep MERGED', '--expect', 'MERGED', '--pr', '12'])
+  assert.equal(warned.code, 0, warned.err)
+  assert.match(warned.err, /^CHECK-WARN x 2: 셸 연결\(파이프\)/m)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].checks[0].run, 'gh pr view 12 | grep MERGED')
+  const tool = orch(['check', 'x', '2', '--command', 'curl -s https://example.test', '--expect', 'ok', '--pr', '12'])
+  assert.doesNotMatch(tool.err, /CHECK-WARN/)
+  ok(['check', 'x', '2', '--clear'], 'BOARD-CHECK-CLEAR x 2')
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].checks, undefined)
+  for (const args of [['check', 'x', '2'], ['check', 'x', '2', '--command', 'gh pr view 1', '--expect', 'x'], ['check', 'x', '2', '--clear', '--pr', '1'], ['show', 'x', '--command', 'x']]) {
+    assert.equal(orch(args).code, 2, args.join(' '))
+  }
+})
+
+test('orch board pr-row 는 PR 줄의 진행 문구와 기다림을 따로 고치고 빈 글로 지우며, worker 를 그 줄에 배정한다', () => {
+  const row = (id: string, number: number | null, name: string, extra: Record<string, unknown> = {}) => ({ id, number, name, requirements: [], after: [], status: '계획 전', prs: [], ...extra })
+  save([item({ workers: [{ worktree: 'w1', status: 'working', dispatch: 'd1', pr: '#31', 'pr-row-lost': true }],
+    'pr-rows': [row('r1', 1, '저장'), row('r2', 2, '화면', { after: ['r1'], status: '차례 전', wait: 'PR1 머지' }), row('r9', null, '옛 줄', { was: 3, status: '리뷰 대기', open: { status: '리뷰 대기' }, prs: [{ repo: '', number: 102 }] })] })])
+  ok(['pr-row', 'x', '1', '--progress', '토큰 저장 구현 끝'], 'BOARD-PR-ROW x PR1 저장 · 토큰 저장 구현 끝')
+  ok(['pr-row', 'x', '1', '--wait', '배포 뒤 확인'], 'BOARD-PR-ROW x PR1 저장 · 토큰 저장 구현 끝 · 기다림: 배포 뒤 확인')
+  // 한 칸만 지우면 다른 칸은 남는다
+  ok(['pr-row', 'x', '1', '--progress', ''], 'BOARD-PR-ROW x PR1 저장 · 계획 전 · 기다림: 배포 뒤 확인')
+  ok(['pr-row', 'x', '--row-id', 'r9', '--wait', '닫을지 확인'], 'BOARD-PR-ROW x 옛 줄 #102 · 리뷰 대기 · 기다림: 닫을지 확인')
+  // 배정하면 worker 의 PR 이 줄에 걸리고 배정이 풀렸다는 표시가 지워진다
+  ok(['pr-row', 'x', '1', '--wait', '', '--assign', 'w1'], 'BOARD-PR-ROW x PR1 저장 #31 · 작업 중')
+  const saved = JSON.parse(readFileSync(file, 'utf8')).items[0]
+  assert.deepEqual([saved.workers[0]['pr-row'], saved.workers[0]['pr-row-lost']], ['r1', undefined])
+  refused(['pr-row', 'x', '7', '--wait', '없는 줄'], /PR 줄/)
+  // 표에서 빠진 줄의 PR 을 닫은 뒤에는 그 줄을 치운다. 표에 있는 줄은 치우지 않는다
+  refused(['pr-row', 'x', '1', '--drop'], /사용법|row-id/, 2)
+  ok(['pr-row', 'x', '--row-id', 'r9', '--drop'], 'BOARD-PR-ROW x dropped 옛 줄 #102 · 리뷰 대기 · 기다림: 닫을지 확인')
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).items[0]['pr-rows'].map((one: { id: string }) => one.id), ['r1', 'r2'])
+  refused(['pr-row', 'x', '1'], /사용법/, 2)
+  refused(['step', 'x', '9', 'done', '--wait', '다른 명령'], /사용법/, 2)
+})
