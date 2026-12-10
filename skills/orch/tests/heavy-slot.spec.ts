@@ -12,14 +12,14 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { classify, compileHeavy, findWatched, launchArgv, overrideNow, Queue, QOS_ARGS, weightOf } from '../scripts/slot/heavy-slot.ts'
+import { classify, compileHeavy, findWatched, launchArgv, overrideNow, progressMinute, Queue, QOS_ARGS, waitProgressLine, weightOf } from '../scripts/slot/heavy-slot.ts'
 import { DEFAULT_HOLD_MAX_SEC, holdMaxSec, overHeld } from '../scripts/lib/heavy-hold.ts'
 import type { Heavy } from '../scripts/slot/heavy-slot.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/slot/heavy-slot.ts', import.meta.url))
 const NODE = process.execPath
-const CLEAR = ['HEAVY_SLOT_DIR', 'HEAVY_SLOT_HELD', 'HEAVY_SLOTS', 'HEAVY_EXCLUSIVE', 'HEAVY_POLL', 'HEAVY_IDLE_WAIT', 'HEAVY_STATE_WAIT', 'HEAVY_RAISE_SEC', 'MEM_GATE', 'ORCH_DIR', 'ORCH_MACHINE_DIR', 'ORCH_MACHINE_CONFIG', 'ORCH_CAPACITY_FORCE']
+const CLEAR = ['HEAVY_SLOT_DIR', 'HEAVY_SLOT_HELD', 'HEAVY_SLOTS', 'HEAVY_EXCLUSIVE', 'HEAVY_POLL', 'HEAVY_IDLE_WAIT', 'HEAVY_STATE_WAIT', 'HEAVY_PROGRESS_SEC', 'HEAVY_RAISE_SEC', 'MEM_GATE', 'ORCH_DIR', 'ORCH_MACHINE_DIR', 'ORCH_MACHINE_CONFIG', 'ORCH_CAPACITY_FORCE']
 const GIT_ENV = {
   ...GIT_ISOLATION,
   GIT_AUTHOR_NAME: 't',
@@ -788,6 +788,56 @@ describe('맥 상태 방식의 자리 잡기', () => {
     assert.equal(overrideNow(false, 'cpu'), false)
   })
 
+  test('1분이 지나기 전에는 진행 줄을 내지 않고, 같은 분은 한 번만 고른다', () => {
+    assert.equal(progressMinute(59_000, 0, 60_000), null)
+    assert.equal(progressMinute(60_000, 0, 60_000), 1)
+    assert.equal(progressMinute(90_000, 1, 60_000), null)
+    assert.equal(progressMinute(120_000, 1, 60_000), 2)
+    assert.equal(progressMinute(180_000, 0, 60_000), 3, '폴이 늦으면 지난 분을 몰아서 내지 않고 지금 분만 고른다')
+    assert.equal(progressMinute(10_000, 0, 0), null)
+  })
+
+  test('진행 줄에 기다린 분, 앞에 있는 개수, 이유를 적는다', () => {
+    assert.equal(
+      waitProgressLine(2, 1, '맥이 바쁘다(CPU 여유 5%, 메모리 free 50%)'),
+      'heavy-slot: 2분째 차례를 기다린다(앞 1개, 맥이 바쁘다(CPU 여유 5%, 메모리 free 50%))',
+    )
+  })
+
+  test('자리를 못 잡으면 진행 줄에 쓸 앞 개수와 이유를 남긴다', async () => {
+    const closed = queue(101)
+    await closed.register(false)
+    assert.equal((await closed.claimMachine(false)).ok, false)
+    assert.deepEqual([closed.waitAhead, closed.waitReason], [0, '맥이 바쁘다'])
+    await closed.cleanup()
+
+    const holder = queue(201, 1, { slotMax: 1 })
+    await holder.register(false)
+    assert.equal((await holder.claimMachine(true)).ok, true)
+    const next = queue(202, 1, { slotMax: 1 })
+    await next.register(false)
+    now = T + 600_000
+    assert.equal((await next.claimMachine(true)).ok, false)
+    assert.deepEqual([next.waitAhead, next.waitReason], [0, '자리 한도'])
+
+    const third = queue(203)
+    await third.register(false)
+    assert.equal((await third.claimMachine(true)).ok, false)
+    assert.deepEqual([third.waitAhead, third.waitReason], [1, '앞선 검사'])
+  })
+
+  test('같은 워크트리에 막히면 진행 줄의 이유는 같은 워크트리다', async () => {
+    const tree = queue(301, 1, { worktree: '/repo' })
+    const same = queue(302, 1, { worktree: '/repo' })
+    await tree.register(false)
+    assert.equal((await tree.claimMachine(true)).ok, true)
+    await same.register(false)
+    now = T + 600_000
+    assert.equal((await same.claimMachine(true)).ok, false)
+    assert.equal(same.waitReason, '같은 워크트리')
+    assert.equal(same.waitAhead, 0)
+  })
+
   test('앞에 기다리는 무거운 검사를 뒤의 가벼운 검사가 앞지르지 않는다', async () => {
     const holder = queue(100)
     await holder.register(false)
@@ -860,6 +910,45 @@ describe('맥 상태 방식의 실행', () => {
     const [r1, r2] = await Promise.all([one.done, two.done])
     assert.equal(r1.code, 0, r1.stderr)
     assert.equal(r2.code, 0, r2.stderr)
+  })
+
+  test('CPU 로 닫혀 차례를 기다리는 동안 1분마다 앞 개수와 이유를 다시 알린다', async () => {
+    const run = launch(['--', 'true'], {
+      env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: 'cpu', HEAVY_POLL: '0.05', HEAVY_PROGRESS_SEC: '0.4', HEAVY_STATE_WAIT: '30' }),
+    })
+    const line = (minute: number) => `${minute}분째 차례를 기다린다(앞 0개, 맥이 바쁘다(CPU 여유 5%, 메모리 free 50%))`
+    try {
+      await until(() => run.stderr().includes(line(1)), '1분째 진행 줄')
+      await until(() => run.stderr().includes(line(2)), '2분째 진행 줄')
+      assert.equal(run.stderr().split('\n').filter((row) => row.includes(line(1))).length, 1)
+      assert.match(run.stderr(), /heavy-slot: 맥이 바쁘다\(CPU 여유 5%, 메모리 free 50%\)/)
+    } finally {
+      run.child.kill('SIGTERM')
+    }
+    const done = await run.done
+    assert.equal(done.code, 143)
+  })
+
+  test('자리가 꽉 차 차례를 기다리는 동안 자리 한도라고 다시 알린다', async () => {
+    machineConfig({ slot_max: 1 })
+    const holder = new Queue(machineSlots(), 0, { pid: process.pid, alive: () => true, mode: 'machine', weight: 1, slotMax: 1 })
+    await holder.register(false)
+    assert.equal((await holder.claimMachine(true)).ok, true)
+    const run = launch(['--', 'true'], {
+      env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: 'open', HEAVY_POLL: '0.05', HEAVY_PROGRESS_SEC: '0.4', HEAVY_RAISE_SEC: '600' }),
+      cwd: gitRepo('queued'),
+    })
+    let done: Result | undefined
+    try {
+      await until(() => run.stderr().includes('1분째 차례를 기다린다(앞 0개, 자리 한도)'), '자리 한도 진행 줄')
+      assert.match(run.stderr(), /heavy-slot: waiting/)
+    } finally {
+      // 자식이 끝난 뒤에 자리를 비운다. 먼저 비우면 자식이 들어가 0 으로 끝난다
+      run.child.kill('SIGTERM')
+      done = await run.done
+      await holder.cleanup()
+    }
+    assert.equal(done?.code, 143)
   })
 
   test('CPU 로 닫혔으면 30분 넘기기 뒤 돌고, 메모리로 닫혔으면 넘기지 않는다', async () => {
