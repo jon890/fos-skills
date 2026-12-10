@@ -79,9 +79,9 @@ plan 접두사처럼 하나만 골라야 하는 값은 사용자에게 묻는다
 | tasks 경로 | 새 기능은 `<기능 폴더>/tasks/`, 기존·기능 없는 작업은 `tasks/` | `tasks/` | `plan_number.ts --tasks-dir`, `verify_task.ts --tasks-dir`, implementation 의 `plan_precheck.ts --tasks-dir` |
 | plan 접두사 | 없음 | `fe-` | `plan_number.ts --prefix` |
 | plan 이름 형식 | `{접두사}plan{N}-` | `area-(\d{3})-` | `plan_number.ts --name-regex` (접두사 대신 준다) |
-| ADR 폴더 | `docs/adr` | `` `docs/adr` `modules/*/docs/adr` `` | `adr-docs.ts --adr-dir` (인라인 코드 하나마다 하나) |
-| ADR 색인 생성 | 하지 않는다(번호 집합만 맞춘다) | 한다 | `adr-docs.ts --index generated` |
-| ADR 대체 배치 | `superseded/` 폴더 | `archive/` 폴더 또는 폴더 없음 | `adr-docs.ts --archive-dir-name archive` 또는 `--flat` |
+| ADR 폴더 | `docs/adr` | `` `docs/adr` `modules/*/docs/adr` `` | `adr-docs.ts` 가 직접 읽는다. 인자 `--adr-dir` 이 앞선다 |
+| ADR 색인 생성 | 하지 않는다(번호 집합만 맞춘다) | 한다 | `adr-docs.ts` 가 직접 읽는다(한다면 `--index generated`) |
+| ADR 대체 배치 | `superseded/` 폴더 | `archive/` 폴더 또는 폴더 없음 | `adr-docs.ts` 가 직접 읽는다(`--archive-dir-name archive` 또는 `--flat`) |
 
 오버레이에는 아래처럼 적는다.
 
@@ -105,20 +105,18 @@ phase 파일의 경로는 하위 프로젝트 안의 파일도 저장소 루트 
 
 ### ADR 문서 검사
 
-spec, technical-design, review-fix, docs-audit 는 `$PLAN_SKILL_DIR/scripts/adr-docs.ts` 를 같은 인자로 부른다.
+spec, technical-design, review-fix, docs-audit 는 `$PLAN_SKILL_DIR/scripts/adr-docs.ts` 를 부른다.
 판정, 출력 줄, 종료 코드는 그 파일 머리 주석이 소유한다.
 
-- ADR 세 값은 **루트** `.claude/plan-overlay.md` 에서만 읽는다. 검사기가 저장소 전체를 보므로 하위 프로젝트 오버레이에 나눠 적지 않는다.
-- `$ADR_DIRS` 는 검사와 색인 생성에 공통으로 쓰는 폴더 인자다. 「ADR 폴더」 의 인라인 코드마다 `--adr-dir <값>` 을 넣는다. 이 값이 없으면 `--adr-dir` 을 생략한다(기본 `docs/adr`).
-- 「ADR 대체 배치」 가 `archive/` 폴더라면 `$ADR_DIRS` 에 끝의 `/` 를 뺀 이름을 `--archive-dir-name archive` 로 더한다. 「폴더 없음」 이면 `--flat` 을 더한다.
-- `$ADR_ARGS` 는 보관 폴더 인자를 포함한 `$ADR_DIRS` 에서 시작한다. 「ADR 색인 생성」 이 「한다」 면 `--index generated` 를 더한다.
+- 검사기가 ADR 세 값을 **루트** `.claude/plan-overlay.md` 에서 직접 읽는다. 부르는 쪽은 인자를 만들지 않는다. 검사기가 저장소 전체를 보므로 하위 프로젝트 오버레이에 나눠 적지 않는다.
+- 값의 형식이 위 표와 다르면 검사기가 종료 코드 2 로 멈춘다. 오버레이를 고친다.
+- `--adr-dir`, `--archive-dir-name`, `--flat`, `--index` 를 주면 그 값이 오버레이보다 앞선다. 오버레이 없이 한 번 다른 폴더를 볼 때만 쓴다.
 - `$BASE` 는 작업 지시서의 base 브랜치(`origin/<base>`)다. review-fix 는 그 PR 의 base 브랜치다. 둘 다 없으면 `git symbolic-ref --short refs/remotes/origin/HEAD` 다.
-- `$ADR_DIRS`, `$ADR_ARGS` 는 인자 목록을 가리키는 표기다. 문자열 변수 하나에 담아 펼치지 않고 인자를 하나씩 적는다. zsh 는 변수를 낱말로 나누지 않아 인자 하나로 넘어간다. `*` 가 든 값은 셸이 먼저 풀지 않게 따옴표로 감싼다(`--adr-dir 'modules/*/docs/adr'`).
 
 ```bash
 # cwd: 대상 저장소 루트
-node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" write-index $ADR_DIRS          # 색인 생성을 켠 저장소에서 ADR 을 바꿨을 때
-node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE" $ADR_ARGS
+node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" write-index          # 색인 생성을 켠 저장소에서 ADR 을 바꿨을 때
+node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE"
 ```
 
 `PR 밖 위반:` 의 뜻과 귀속 규칙은 검사기 머리 주석이 소유한다. 부르는 스킬은 그 아래 줄을 고치지 않는다.

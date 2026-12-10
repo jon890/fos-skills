@@ -217,13 +217,13 @@ base 동기화 커밋은 지적에 대응하지 않으므로 이 수에 넣지 �
 검증 명령이 문서화돼 있지 않으면 어떤 명령으로 검증할지 사용자에게 묻는다.
 
 **문서 링크와 ADR 은 저장소 명령과 별도로 plan 번들의 검사기로 본다.** 저장소 CI 에 이 검사의 사본이 없어 이 단계가 마지막 검사다.
-`$BASE`, `$ADR_DIRS`, `$ADR_ARGS` 를 만드는 법은 [plan 의 monorepo.md 「ADR 문서 검사」](../plan/references/monorepo.md#adr-문서-검사)가 소유한다.
+ADR 폴더 같은 값은 검사기가 루트 plan 오버레이에서 스스로 읽는다. `$BASE` 를 정하는 법은 [plan 의 monorepo.md 「ADR 문서 검사」](../plan/references/monorepo.md#adr-문서-검사)가 소유한다.
 
 ```bash
 # cwd: 대상 저장소 루트
 PLAN_SKILL_DIR="$SKILL_DIR/../plan"
-node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" write-index $ADR_DIRS     # ADR 을 고친 지적이 있고 색인 생성을 켠 저장소만
-node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE" $ADR_ARGS
+node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" write-index     # ADR 을 고친 지적이 있고 색인 생성을 켠 저장소만
+node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE"
 ```
 
 - 검사는 저장소 전체를 보되 PR 이 바꾼 파일의 위반만 종료 코드로 센다. 그 위반만 고친다.

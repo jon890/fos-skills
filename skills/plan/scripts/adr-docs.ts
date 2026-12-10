@@ -31,6 +31,11 @@
 //   --docs-audit       docs-audit 오버레이에서 고아 문서와 README 누락 검사를 켰는지 읽는다
 //   write-index 는 --index 를 받아도 항상 색인을 생성한다. 부르는 쪽이 같은 인자 묶음을 넘길 수 있게 한다.
 //
+// 오버레이 기본값: 저장소 루트의 .claude/plan-overlay.md 표에서 「ADR 폴더」, 「ADR 대체 배치」, 「ADR 색인 생성」 행을 읽어
+//   --adr-dir, --archive-dir-name 이나 --flat, --index 를 주지 않았을 때 쓴다. 인자로 준 값이 앞선다.
+//   값의 형식은 references/monorepo.md 「오버레이가 지정하는 경로 값」 이 소유한다. 형식이 틀리면 종료 코드 2 다.
+//   그래서 부르는 쪽은 보통 `check --changed-since REF` 나 `write-index` 만 적는다.
+//
 // 검사 대상: git 이 추적하거나, 추적하지 않았어도 무시하지 않는 .md 파일. 코드 블록(들여 쓴 펜스 포함)과 코드 스팬 안은 보지 않는다.
 //   각주 정의(`[^1]:`)는 링크가 아니다. 저장소 안 링크 대상은 대소문자까지 맞아야 한다. 한글 조합형 차이는 NFC 로 맞춰 본다.
 //   앵커는 # 제목, setext 제목, <a id|name=...> 에서 만든다.
@@ -114,10 +119,20 @@ export class UsageError extends Error {}
 
 const DEFAULT_ARCHIVE_DIR_NAME = "superseded";
 
-export function parseArgs(argv: string[]): Options {
+// 인자로 주지 않은 값의 기본이다. 루트 plan 오버레이에서 읽는다(readOverlayDefaults)
+export type ArgDefaults = { adrDirs?: string[]; archiveDirName?: string; flat?: boolean; index?: IndexMode };
+
+function checkArchiveName(name: string, from: string) {
+  if (!name.trim() || name === "." || name === ".." || /[/\\]/.test(name)) throw new UsageError(`${from} 에는 폴더 이름 한 층을 적는다: ${name}`);
+  return name;
+}
+
+export function parseArgs(argv: string[], defaults: ArgDefaults = {}): Options {
   const [command, ...rest] = argv;
   if (command !== "check" && command !== "write-index") throw new UsageError(`하위 명령은 check 나 write-index 다: ${command ?? "(없음)"}`);
   const opts: Options = { command, adrDirs: [], flat: false, index: "ids" };
+  let archiveGiven = false;
+  let indexGiven = false;
   const value = (i: number, name: string) => {
     const v = rest[i];
     if (v === undefined || v.startsWith("--")) throw new UsageError(`${name} 에 값이 없다`);
@@ -127,22 +142,63 @@ export function parseArgs(argv: string[]): Options {
     const arg = rest[i];
     if (arg === "--adr-dir") opts.adrDirs.push(value(++i, arg));
     else if (arg === "--archive-dir-name") {
-      const name = value(++i, arg);
-      if (!name.trim() || name === "." || name === ".." || /[/\\]/.test(name))
-        throw new UsageError(`--archive-dir-name 에는 폴더 이름 한 층을 적는다: ${name}`);
-      opts.archiveDirName = name;
-    } else if (arg === "--flat") opts.flat = true;
-    else if (arg === "--index") {
+      opts.archiveDirName = checkArchiveName(value(++i, arg), arg);
+      archiveGiven = true;
+    } else if (arg === "--flat") {
+      opts.flat = true;
+      archiveGiven = true;
+    } else if (arg === "--index") {
       const mode = value(++i, arg);
       if (mode !== "generated" && mode !== "ids") throw new UsageError(`--index 는 generated 나 ids 다: ${mode}`);
       opts.index = mode;
+      indexGiven = true;
     } else if (arg === "--changed-since" && command === "check") opts.changedSince = value(++i, arg);
     else if (arg === "--scope" && command === "check") opts.scope = value(++i, arg);
     else if (arg === "--docs-audit" && command === "check") opts.docsAudit = true;
     else throw new UsageError(`모르는 옵션: ${arg}`);
   }
-  if (opts.adrDirs.length === 0) opts.adrDirs.push("docs/adr");
+  // 값마다 따로 정한다. 인자로 준 값이 오버레이보다 앞서고, 둘 다 없으면 기본값이다
+  if (opts.adrDirs.length === 0) opts.adrDirs.push(...(defaults.adrDirs?.length ? defaults.adrDirs : ["docs/adr"]));
+  if (!archiveGiven) {
+    if (defaults.flat) opts.flat = true;
+    else if (defaults.archiveDirName) opts.archiveDirName = defaults.archiveDirName;
+  }
+  if (!indexGiven && defaults.index) opts.index = defaults.index;
   return opts;
+}
+
+const PLAN_OVERLAY = ".claude/plan-overlay.md";
+
+// 루트 plan 오버레이의 「ADR 폴더」, 「ADR 대체 배치」, 「ADR 색인 생성」 을 인자 기본값으로 읽는다.
+// 값의 뜻과 형식은 references/monorepo.md 의 「오버레이가 지정하는 경로 값」 이 소유한다.
+// 검사가 저장소 전체를 보므로 하위 프로젝트 오버레이는 읽지 않는다. 파일이나 행이 없으면 그 값은 비워 둔다
+export function readOverlayDefaults(root: string): ArgDefaults {
+  const file = join(root, PLAN_OVERLAY);
+  if (!isFile(file)) return {};
+  const text = readFileSync(file, "utf8");
+  const row = (name: string) => {
+    const v = overlayCell(text, name);
+    return v && v.trim() ? v.trim() : null;
+  };
+  const found: ArgDefaults = {};
+  const dirs = row("ADR 폴더");
+  if (dirs) found.adrDirs = codes(dirs);
+  const archive = row("ADR 대체 배치");
+  if (archive) {
+    if (archive.includes("폴더 없음")) found.flat = true;
+    else {
+      const named = [...archive.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim().replace(/\/+$/, ""));
+      if (named.length !== 1) throw new UsageError(`${PLAN_OVERLAY} 의 ADR 대체 배치는 \`<폴더>/\` 폴더나 폴더 없음으로 적는다: ${archive}`);
+      found.archiveDirName = checkArchiveName(named[0], `${PLAN_OVERLAY} 의 ADR 대체 배치`);
+    }
+  }
+  const index = row("ADR 색인 생성")?.replace(/`/g, "").trim();
+  if (index) {
+    if (index.startsWith("한다")) found.index = "generated";
+    else if (index.startsWith("하지 않는다")) found.index = "ids";
+    else throw new UsageError(`${PLAN_OVERLAY} 의 ADR 색인 생성은 한다나 하지 않는다로 적는다: ${index}`);
+  }
+  return found;
 }
 
 // ---------- Markdown 읽기 ----------
@@ -1145,10 +1201,10 @@ export function runWriteIndex(root: string, opts: Options): string[] {
 
 function main(argv: string[]) {
   try {
-    const opts = parseArgs(argv);
     const top = git(process.cwd(), ["rev-parse", "--show-toplevel"]);
     if (top === null) throw new UsageError("git 저장소 안에서 실행한다");
     const root = top.trim();
+    const opts = parseArgs(argv, readOverlayDefaults(root));
     if (opts.command === "write-index") {
       for (const path of runWriteIndex(root, opts)) process.stderr.write(`썼다: ${path}\n`);
       process.exitCode = 0;

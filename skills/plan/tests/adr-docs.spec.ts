@@ -462,6 +462,72 @@ describe("ADR_DUPLICATE 와 ADR_PLACEMENT", () => {
   });
 });
 
+describe("루트 plan 오버레이의 ADR 값", () => {
+  const overlay = (rows: string) => `# plan 오버레이\n\n| 값 | 값 |\n| --- | --- |\n${rows}`;
+
+  test("ADR 폴더 행이 있으면 인자 없이 그 폴더들을 검사하고, --adr-dir 를 주면 인자가 앞선다", () => {
+    const root = repo({
+      ".claude/plan-overlay.md": overlay("| ADR 폴더 | `docs/adr` `modules/*/docs/adr` |\n"),
+      "docs/adr/001-a.md": adr("ADR-001", "가"),
+      "modules/m/docs/adr/001-b.md": adr("ADR-001", "나"),
+      "modules/m/docs/adr/001-c.md": adr("ADR-001", "다"),
+    });
+    const r = run(root, "check");
+    assert.deepEqual(r.out, ["modules/m/docs/adr/001-c.md:1: ADR_DUPLICATE ADR-001 가 modules/m/docs/adr/001-b.md 와 겹친다"]);
+    assert.match(r.err, /ADR 폴더: 2개/);
+    const only = run(root, "check", "--adr-dir", "docs/adr");
+    assert.equal(only.code, 0, only.out.join("\n"));
+    assert.match(only.err, /ADR 폴더: 1개/);
+  });
+
+  test("ADR 대체 배치가 archive/ 폴더면 인자 없이 그 보관 폴더로 위치를 보고, 폴더 없음이면 위치 검사를 건너뛴다", () => {
+    const files = {
+      "docs/adr/archive/001-a.md": adr("ADR-001", "대체된 결정", "", "superseded"),
+      "docs/adr/002-b.md": adr("ADR-002", "현행 결정"),
+    };
+    const archived = repo({ ...files, ".claude/plan-overlay.md": overlay("| ADR 대체 배치 | `archive/` 폴더 |\n") });
+    assert.equal(run(archived, "check").code, 0);
+    assert.equal(run(archived, "check", "--archive-dir-name", "superseded").code, 1);
+
+    const flat = repo({ ...files, ".claude/plan-overlay.md": overlay("| ADR 대체 배치 | 폴더 없음 |\n") });
+    assert.equal(run(flat, "check").code, 0);
+  });
+
+  test("ADR 색인 생성이 한다면 인자 없이 색인을 생성 모드로 보고, write-index 는 오버레이의 보관 이름으로 쓴다", () => {
+    const root = repo({
+      ".claude/plan-overlay.md": overlay("| ADR 색인 생성 | 한다 |\n| ADR 대체 배치 | `archive/` 폴더 |\n"),
+      "docs/adr/archive/001-a.md": adr("ADR-001", "대체", "", "superseded"),
+      "docs/adr/002-b.md": adr("ADR-002", "현행"),
+      "docs/adr/INDEX.md": "# ADR 목록\n\n- [ADR-001](archive/001-a.md)\n- [ADR-002](002-b.md)\n",
+    });
+    // 직접 쓴 색인은 식별자 집합은 맞지만 생성 결과와 글자가 다르다
+    assert.deepEqual(run(root, "check", "--index", "ids").out, []);
+    const stale = run(root, "check");
+    assert.equal(stale.code, 1);
+    assert.match(stale.out.join("\n"), /INDEX_STALE/);
+
+    assert.equal(run(root, "write-index").code, 0);
+    assert.match(readFileSync(join(root, "docs/adr/INDEX.md"), "utf8"), /## 대체됨[\s\S]*\[ADR-001\]\(archive\/001-a\.md\)/);
+    assert.equal(run(root, "check").code, 0);
+  });
+
+  test("하위 프로젝트 오버레이의 ADR 값은 읽지 않는다", () => {
+    const root = repo({
+      "modules/m/.claude/plan-overlay.md": overlay("| ADR 대체 배치 | 폴더 없음 |\n"),
+      "docs/adr/001-a.md": adr("ADR-001", "가", "", "superseded"),
+    });
+    assert.equal(run(root, "check").code, 1);
+  });
+
+  test("오버레이 값의 형식이 틀리면 실행하지 못한 것(종료 코드 2)으로 끝난다", () => {
+    for (const row of ["| ADR 대체 배치 | archive 폴더 |\n", "| ADR 대체 배치 | `docs/archive/` 폴더 |\n", "| ADR 색인 생성 | 가끔 |\n"]) {
+      const r = run(repo({ ".claude/plan-overlay.md": overlay(row) }), "check");
+      assert.equal(r.code, 2, row);
+      assert.match(r.err, /plan-overlay\.md/);
+    }
+  });
+});
+
 describe("색인 생성", () => {
   const files = {
     "docs/adr/superseded/001-a.md": adr("ADR-001", "처음 결정", "- **대체된 부분**: 전체를 [analysis-api ADR-003](../003-c.md) 가 바꿨다.\n", "superseded"),
