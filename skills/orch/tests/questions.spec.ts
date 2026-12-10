@@ -10,6 +10,7 @@ import { after, afterEach, before, beforeEach, describe, mock, test } from 'node
 import { fileURLToPath } from 'node:url'
 import { ageSeconds, dismissQuestion, poll, readDismissed, REPLY_LIMIT, snapshot, unanswered } from '../scripts/lib/questions.ts'
 import { clearLimitCheck, recordWorkerLimited } from '../scripts/lib/worker-limited.ts'
+import { main as closeQuestion } from '../scripts/wait/close-question.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/wait/watch-questions.ts', import.meta.url))
 
@@ -459,6 +460,43 @@ function lines(text: string, prefix: string): string[] {
 }
 
 describe('poll 기록과 재알림', () => {
+  // 실측(2026-12-06) 다른 맥 코디네이터가 보낸 질문의 보낸 쪽 꼴이다. 그 맥으로 간 reply 는 이쪽 받은편지함에 남지 않는다
+  const remote = () => message('q_remote', 'question', { from_handle: 'term_peer on peer-mac', thread_id: null })
+
+  test('다른 맥에서 온 질문은 알림 줄 끝에 닫는 명령을 안내하고, 답이 없으면 지금처럼 다시 알린다', () => {
+    fake({ all: { messages: [remote()] } })
+    const state = seenFile()
+    const hint = ' (다른 맥 질문: 답한 뒤 orch question close q_remote --reason <이유>)'
+    assert.deepEqual(poll('r', state, 1000, 600, tmp).notices.map((n) => n.line), [`QUESTION q_remote question from=term_peer on peer-mac: 두 줄 질문${hint}`])
+    assert.deepEqual(poll('r', state, 1600, 600, tmp).notices.map((n) => n.line), [`REMINDER q_remote question from=term_peer on peer-mac: 두 줄 질문${hint}`])
+  })
+
+  test('다른 맥 reply 로 답한 질문은 orch question close 로 닫은 뒤 다시 알리지 않는다', () => {
+    fake({ all: { messages: [remote(), message('q_local')] } })
+    const log = mock.method(console, 'log', () => {})
+    try {
+      assert.equal(closeQuestion(['--id', 'q_remote', '--reason', '다른 맥에서 reply 로 답함']), 0)
+      assert.deepEqual(log.mock.calls.map((c) => c.arguments[0]), ['QUESTION-CLOSED q_remote'])
+    } finally {
+      log.mock.restore()
+    }
+    assert.deepEqual(readDismissed(), { q_remote: '다른 맥에서 reply 로 답함' })
+    // 닫은 질문만 빠지고 같은 Run 의 답 없는 질문은 그대로 알린다
+    assert.deepEqual(poll('r', seenFile(), 1000, 600, tmp).notices.map((n) => n.message.id), ['q_local'])
+  })
+
+  test('orch question close 는 질문 id 나 이유가 없으면 아무것도 적지 않고 2 로 끝난다', () => {
+    const err = mock.method(console, 'error', () => {})
+    try {
+      assert.equal(closeQuestion(['--id', 'q_remote']), 2)
+      assert.equal(closeQuestion(['--reason', '답함']), 2)
+      assert.equal(closeQuestion(['--id', ' ', '--reason', '답함']), 2)
+    } finally {
+      err.mock.restore()
+    }
+    assert.deepEqual(readDismissed(), {})
+  })
+
   test('재알림은 알린 뒤 --remind-after 초가 되는 때부터다', () => {
     // 옛 명령의 테스트와 같은 시각이다. 1000 에 알리고 600 초 뒤인 1600 에 다시 알린다. 1599 는 조용하다
     fake({ all: { messages: [message()] } })

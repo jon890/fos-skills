@@ -58,6 +58,16 @@ export function settledApprovals(messages: Message[]): Set<string> {
   return new Set(messages.map(approvalOf).filter((a) => a && APPROVAL_SETTLED.has(a.state)).map((a) => a!.id))
 }
 
+// 다른 맥에서 온 질문은 보낸 쪽이 `<handle> on <장치 이름>` 꼴이다. 거기에 보낸 reply 는 상대 맥 서버에만 남아
+// 이쪽 받은편지함으로는 답했는지 알 수 없다(2026-12-06 실측). 알림 줄 끝에 직접 닫는 명령을 안내한다
+export function isRemoteQuestion(message: Message): boolean {
+  return / on \S/.test(senderOf(message))
+}
+
+export function closeHint(message: Message): string {
+  return isRemoteQuestion(message) ? ` (다른 맥 질문: 답한 뒤 orch question close ${String(message.id)} --reason <이유>)` : ''
+}
+
 // 질문이 만들어진 뒤 지난 초. now 는 epoch 초다. 시각을 읽지 못하면 0.
 export function ageSeconds(message: Message, now: number): number {
   const created = isoTime(message.created_at)

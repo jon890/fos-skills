@@ -32,7 +32,7 @@
 
 import { objectOr } from '../core/json.ts'
 import { isDecisionAck, isUserDecision } from '../core/decisions.ts'
-import { approvalOf, isQuestionCandidate, settledApprovals, unanswered, ageSeconds, brief, dispatchOf, EXPIRED_MARK, isExpired } from '../core/questions.ts'
+import { approvalOf, closeHint, isQuestionCandidate, settledApprovals, unanswered, ageSeconds, brief, dispatchOf, EXPIRED_MARK, isExpired } from '../core/questions.ts'
 import { limitResetsAt, stopDispatch, stopReason } from '../core/stop-reports.ts'
 import { limitedDispatches } from './worker-limited.ts'
 import type { Message, Notice } from '../core/questions.ts'
@@ -256,7 +256,7 @@ export function poll(run: string | null, state: string, now: number, remindAfter
     if (typeof previous === 'number' && now - previous < remindAfter) continue
     const reminder = previous !== undefined && previous !== null
     notices.push({
-      line: `${reminder ? 'REMINDER' : 'QUESTION'} ${id} ${text(message.type)} from=${text(senderOf(message))}: ${isExpired(message, now) ? `${EXPIRED_MARK} ` : ''}${brief(message.body)}`,
+      line: `${reminder ? 'REMINDER' : 'QUESTION'} ${id} ${text(message.type)} from=${text(senderOf(message))}: ${isExpired(message, now) ? `${EXPIRED_MARK} ` : ''}${brief(message.body)}${closeHint(message)}`,
       message,
       reminder,
     })
