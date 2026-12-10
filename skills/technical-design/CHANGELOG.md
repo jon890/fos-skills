@@ -1,5 +1,9 @@
 # CHANGELOG: technical-design
 
+## 0.3.0 (2026-12-10)
+
+- 새 ADR 은 기술 결정(`architecture`, `engineering-process`)만 담는다. 제품, 화면, 운영 정책은 spec 결정 표와 도메인 문서가 갖고, 기존 `domain-policy` ADR 은 결정 기록으로만 둔다.
+
 ## 0.2.12 (2026-12-10)
 
 - `adr-docs.ts` 호출에서 오버레이로 만들던 ADR 인자를 뺐다. 검사기가 루트 plan 오버레이를 직접 읽는다.

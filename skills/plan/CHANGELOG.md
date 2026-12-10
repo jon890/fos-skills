@@ -1,5 +1,9 @@
 # CHANGELOG: plan
 
+## 0.18.0 (2026-12-10)
+
+- `adr-docs.ts check --changed-since` 가 새로 더한 ADR 의 `decision-type` 이 `domain-policy` 이면 `ADR_POLICY_TYPE` 경고를 낸다. 종료 코드는 바뀌지 않는다.
+
 ## 0.17.0 (2026-12-10)
 
 - `adr-docs.ts` 가 루트 `.claude/plan-overlay.md` 의 ADR 폴더, ADR 대체 배치, ADR 색인 생성 값을 직접 읽는다. 부르는 쪽은 `check --changed-since "$BASE"` 나 `write-index` 만 적는다.
