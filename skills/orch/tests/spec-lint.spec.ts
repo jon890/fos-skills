@@ -51,6 +51,9 @@ beforeEach(() => {
     'src/net/retry.ts': 'export const retry = 1\n',
     'src/ui/panel.ts': 'export class Panel { render() {} }\n',
     'docs/adr/001.md': '# ADR\n',
+    // 여러 테스트가 담당으로 적는 경로다. 없으면 담당 경로 경고가 섞인다
+    'src/a/index.ts': 'export const a = 1\n',
+    'docs/ui.md': '# UI\n',
   }
   for (const [name, body] of Object.entries(files)) write(join(repo, name), body)
   git('init', '-q', repo)
@@ -307,6 +310,30 @@ describe('지시서 검사', () => {
     assert.match(r.stdout, /경로: `src\/net\/new-file\.ts`/)
     // 있는 경로, 폴더 없이 적은 있는 파일 이름, 브랜치 이름과 접두는 경고하지 않는다
     assert.equal(count(r.stdout, '경로:'), 1, r.stdout)
+  })
+
+  test('담당 경로에 맞는 파일이 없으면 경로 경고를 내고, 있는 파일과 glob, 조각 폴더, 자리표시는 조용하다', () => {
+    const missingAbs = join(tmp, 'nowhere', 'gone.md')
+    const a = spec(
+      'spec-a',
+      `담당: \`src/net/client.ts\`, \`src/ui/**\`, \`src/net/gone.ts\`, \`src/db/**\`\n담당: \`skills/x/changes/\`, \`<폴더>/a.ts\`, \`${missingAbs}\`, \`${join(repo, 'src')}\`\n`,
+    )
+    const r = lint([a])
+    assert.equal(r.code, 0, r.stdout)
+    const found = r.stdout.split('\n').filter((line) => line.includes(': 경로: 담당'))
+    assert.deepEqual(found.map((line) => /담당 `([^`]+)`/.exec(line)?.[1]), ['src/net/gone.ts', 'src/db/**', missingAbs], r.stdout)
+    assert.match(found[0], /spec-a\.md:1: 경로: 담당 `src\/net\/gone\.ts` 에 맞는 파일이 저장소에 없다\(새 파일이면 무시\)/)
+  })
+
+  test('프론트매터 paths 의 없는 경로도 그 줄 번호로 경고하고, 활성 지시서로만 넘긴 것은 보지 않는다', () => {
+    const header = ['---', 'version: 1', 'kind: work', 'branch: "fix/a"', `common: "${join(specs, 'spec-common.md')}"`, 'worker: {agent: claude, model: claude-opus-5-5, effort: medium, row: impl-explore, reason: 테스트}', 'board: {new: true}', 'loop: {none: 테스트}', 'permissions: []', 'paths: ["src/net/client.ts", "src/net/missing.ts"]', '---']
+    const file = write(join(specs, 'new.md'), [...header, '# 담당 경로', '## 할 일', '- 고친다'].join('\n') + '\n')
+    const r = run(['--repo', repo, file], undefined, true)
+    assert.match(r.stdout, /new\.md:\d+: 경로: 담당 `src\/net\/missing\.ts`/, r.stdout)
+    assert.equal(count(r.stdout, ': 경로: 담당'), 1, r.stdout)
+    const other = spec('spec-b', '담당: `src/ui/**`\n')
+    const active = run(['--repo', repo, '--active', file, other], undefined, true)
+    assert.doesNotMatch(active.stdout, /경로: 담당/, active.stdout)
   })
 
   test('handoff 의 두 꼴 밖 경로와 한 번 쓰는 파일은 오류다', () => {

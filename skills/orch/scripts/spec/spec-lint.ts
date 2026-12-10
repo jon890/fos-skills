@@ -56,6 +56,9 @@
 //                 확인받은 스펙 없이 기능 구현 worker 를 띄우는 일을 막는다. 지침만으로는 바쁠 때 건너뛰었다
 //     경로        백틱 안의 파일 경로(확장자가 있는 것)가 저장소에 없다. 파일 이름만 적었으면 어느 폴더에든 있으면 된다.
 //                 새로 만들 파일일 수 있어 경고이고 종료 코드에 넣지 않는다.
+//                 담당 경로(`담당:` 줄, 프론트매터 `paths`)는 glob 을 저장소 파일 목록으로 풀어 맞는 파일이 없으면 같은 경고를 낸다.
+//                 절대경로와 홈 경로는 디스크에서 보고, 변경 조각 폴더와 --active 지시서는 보지 않는다.
+//                 설계 문서의 예상 경로를 담당에 옮겨 worker 가 실제 위치를 다시 찾아야 했다(후보 spec-owned-path-missing)
 //                 지시서 폴더의 spec-common.md 는 코드 블록 밖 백틱 안의 절대경로(`/…`)와 홈 경로(`~/…`)가 디스크에 있는지 본다.
 //                 명령이면 낱말마다 본다. `<...>`, `{{...}}`, `$`, glob 이 든 낱말과 임시 폴더 경로는 보지 않는다.
 //                 절대경로는 파일시스템 뿌리(`/Users/`, `/home/` 같은 FS_ROOTS)로 시작하는 것만 본다(API 주소 제외).
@@ -352,6 +355,17 @@ class Repo {
     // 파일 이름만 적은 것은 어느 폴더에든 있으면 있다고 본다
     if (!p.includes('/')) return this.files.some((f) => f === p || f.endsWith(`/${p}`))
     return existsSync(join(this.root, p)) || this.files.some((f) => f === p || f.startsWith(`${p}/`))
+  }
+
+  // 담당 경로에 맞는 파일이 있는가. 상대 경로는 저장소 파일 목록과 디스크에서, 절대경로와 홈 경로는 디스크에서 본다.
+  // 자리표시와 변수가 든 것, glob 이 든 절대경로는 풀지 못해 있다고 본다
+  owns(pattern: string): boolean {
+    const p = pattern.trim().replace(/\/+$/, '')
+    if (!p || /[<{$]/.test(p)) return true
+    const absolute = p.startsWith('~/') ? join(homedir(), p.slice(2)) : isAbsolute(p) ? p : null
+    if (absolute !== null) return /[*?[]/.test(absolute) || existsSync(absolute)
+    if (/[*?[]/.test(p)) return this.files.some((f) => fnmatch(f, p))
+    return this.exists(p)
   }
 
   hasName(name: string): boolean {
@@ -903,6 +917,10 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
     const prDecision = prDecisionProblem(text)
     if (prDecision !== null) warnings.push(`${spec.name}:${prDecision}: PR 여부: ${PR_DECISION_HINT}`)
     for (const [glob, no] of spec.owned) {
+      // 조각 폴더는 릴리스 뒤 비어 있을 수 있어 보지 않는다
+      if (targets.has(spec.path) && !changesDirClaim(glob) && !repo.owns(glob)) {
+        warnings.push(`${spec.name}:${no}: 경로: 담당 \`${glob}\` 에 맞는 파일이 저장소에 없다(새 파일이면 무시)`)
+      }
       for (const c of coordinator) {
         if (overlap(repo, glob, c)) errors.push(`${spec.name}:${no}: 코디네이터: \`${glob}\` 가 코디네이터 소유 \`${c}\` 와 겹친다`)
       }
