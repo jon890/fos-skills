@@ -209,10 +209,13 @@
 
 ### 독립 검토
 
-- critic·verify·docs 검토는 쓰기와 orca 호출을 금지한 읽기 전용 하위 에이전트에 맡긴다. <!-- orch-rule: review-subagents -->
-- 검토 결과를 기다리는 방법은 worker 종류에 따라 `skills/orch/references/launch.md` 를 따른다. <!-- orch-rule: wait-subagent -->
-  - Claude worker 는 하위 에이전트가 실행 중이면 턴을 끝낸다.
-  - Codex worker 는 결과를 받은 뒤 턴을 끝낸다.
+- verify, docs 검토는 worker 가 하위 에이전트 없이 직접 한다. <!-- orch-rule: review-in-worker -->
+  - 검증 worker 는 구현 worker 와 다른 세션이라 그 자체로 독립 검토자다.
+  - 다른 제공자의 시각이 필요하면 코디네이터가 리뷰 worker 를 따로 띄운다.
+- 하위 에이전트는 서로 독립된 여러 작업을 동시에 돌릴 때와, plan 의 critic 처럼 스킬이 다른 에이전트의 검토를 정한 때만 쓴다. <!-- orch-rule: subagent-parallel-only -->
+  - 이때는 이 규칙이 dispatch 머리말의 하위 에이전트 금지보다 앞선다.
+  - 하위 에이전트에게는 쓰기 범위를 나눠 주거나 읽기 전용으로 두고, orca 호출을 금지한다.
+  - Claude worker 는 하위 에이전트가 실행 중이면 턴을 끝내고, Codex worker 는 결과를 받은 뒤 턴을 끝낸다(`skills/orch/references/launch.md`).
 - 하위 에이전트는 `name` 없이 띄운다.
   - 이름을 주면 팀원으로 등록되고 tmux pane 이 없는 worker 터미널에서 실패한다.
 

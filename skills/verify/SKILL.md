@@ -42,6 +42,7 @@ metadata:
 3. [위임 계약](../implementation/references/team-spawn.md)에 따라 구현자가 아닌 검토자에게
    [코드 검토](../implementation/references/role-code-reviewer.md)와 [문서 정합성](../implementation/references/role-docs-verifier.md)을 맡긴다.
    스펙·설계와 plan 을 함께 넘기고 구현자의 정당화나 예상 판정은 주지 않는다.
+   **별도로 띄운 검증 worker 처럼 구현과 다른 세션에서 verify 를 돌리면 그 세션이 독립 검토자다.** 하위 에이전트를 띄우지 않고 두 역할 계약대로 직접 검토한다. 보고의 코드와 문서 검토 칸에는 "검증 세션이 직접 검토" 로 적는다.
    **오버레이가 코드 리뷰를 PR 자동 리뷰에 맡긴다고 정하면**(예: `코드 리뷰: PR 자동 리뷰` 한 줄) 코드 검토자를 띄우지 않고 문서 정합성만 맡긴다. 같은 diff 를 두 번 리뷰하지 않으려는 것이다.
    이때 코드 리뷰 결과는 PR 자동 리뷰의 판정이 대신하고, verify 보고의 「코드·문서 검토」 에 「코드: PR 자동 리뷰에 맡김」 으로 적는다.
    실행 인수 검증과 문서 검토를 마치면 `완료: PR 전 인수 검증 | 독립 코드 리뷰 대기` 로 docs-consolidate 에 넘길 수 있다.
