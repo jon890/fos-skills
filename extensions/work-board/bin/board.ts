@@ -107,6 +107,7 @@
 //     결과 JSON: {"pr-rows": {"created", "kept", "removed", "unassigned"}}. kept 는 열린 PR 이 걸려 표 뒤에 남긴 줄이다.
 //     배정이 풀린 워커 줄에는 pr-row-lost 를 남기고 다시 배정하면 지운다. orch 가 이 표시와 표에서 빠진 미머지 줄을 코디네이터에게 알린다.
 //   worker-add --pr-row <번호> 는 그 줄에, 주지 않으면 가장 앞 미머지 줄에 워커 줄을 배정한다(구현 이후 단계만 가진 --feature-stage 일 때. 단계 줄을 만들지 않는다).
+//     PR 줄이 모두 머지된 뒤 --feature-stage 가 기능 verify, docs-consolidate 뿐이면 PR 줄에 배정하지 않고 끝나지 않은 같은 단계 줄을 이어받는다(없으면 만든다).
 //     --row-pr <PR> 이나 --pr 의 PR 이 한 줄에 걸려 있으면 그 줄에 붙인다. 번호와 PR 이 가리키는 줄이 다르면 거절한다. 결과 JSON: {"pr-row": {"id", "number", "name"}}.
 //   worker-link --repo <주 checkout 경로> 는 배정된 줄의 prs 에 그 PR 을 더한다.
 //   pr-row-merge <id> --pr N [--repo R] [--if-pr-rev 지문] 은 그 PR 을 머지로 적는다. 줄의 PR 이 모두 머지되면 머지됨으로 바꾸고 덮어쓰기를 지운다.
@@ -1372,9 +1373,11 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
         for (const key of ['task', 'task-ref'] as const) {
           if (!item[key] && a.fields[key]) item[key] = a.fields[key]
         }
-        // PR 줄이 있는 항목의 구현 이후 단계는 단계 줄을 만들지 않고 PR 줄에 배정한다
-        const toRow = hasPrRows(item) && a.featureStages.every(laterStage)
-        if (hasPrRows(item) && !toRow && a.featureStages.some(laterStage)) throw new Refused(`PR 줄이 있는 항목은 설계 단계와 구현 이후 단계를 한 worker 에 함께 맡기지 않는다: ${id}`)
+        // PR 줄이 있는 항목의 구현 이후 단계는 단계 줄을 만들지 않고 PR 줄에 배정한다.
+        // 단 PR 줄이 모두 머지된 뒤의 기능 전체 verify, docs-consolidate 는 PR 줄 없이 단계 줄을 이어받는다(board-feature-pr-rows 스펙 DECISION10)
+        const afterRows = hasPrRows(item) && prRowsOf(item).every(rowMerged) && a.featureStages.every((stage) => /^기능 (?:verify|docs-consolidate)(?:\s|$)/.test(stage))
+        const toRow = hasPrRows(item) && !afterRows && a.featureStages.every(laterStage)
+        if (hasPrRows(item) && !toRow && !afterRows && a.featureStages.some(laterStage)) throw new Refused(`PR 줄이 있는 항목은 설계 단계와 구현 이후 단계를 한 worker 에 함께 맡기지 않는다: ${id}`)
         if (toRow) {
           // --row-pr 이 없으면 worker 의 PR(--pr 의 번호 하나)이 이미 걸린 줄을 찾는다. 배정과 실제 PR 연결이 다른 줄을 가리키지 않게 한다
           const ownPr = /^#?[1-9]\d*$/.test(String(a.fields.pr ?? '').trim()) ? Number(String(a.fields.pr).replace('#', '')) : undefined
