@@ -37,6 +37,14 @@ describe("adr-docs.ts 를 부르는 스킬 문서", () => {
     }
   });
 
+  test("spec 의 4, 5단계 검사 블록이 커밋 전에 korean-check 의 check.ts --diff 를 돌린다", () => {
+    const text = read("spec/SKILL.md");
+    for (const step of ["## 4. 모호함 0 판정", "## 5. 사용자 확인"]) {
+      const body = text.slice(text.indexOf(step), text.indexOf("\n## ", text.indexOf(step) + step.length));
+      assert.match(body, /node "\$KOREAN_CHECK\/scripts\/check\.ts" --diff "\$BASE"/, `${step} 에 한국어 검사 줄이 없다`);
+    }
+  });
+
   test("review-fix 결과 보고에 PR 밖 위반 자리가 있다", () => {
     assert.match(read("review-fix/references/finish.md"), /PR 밖 위반/);
   });
