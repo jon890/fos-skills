@@ -1,0 +1,1 @@
+- `orch spec lint` 가 담당 경로의 `skills/orch/scripts/` 아래 폴더가 명령 묶음과 core, lib, handlers 밖이면 경고한다. 전체 테스트 전에 폴더 규칙 위반을 알 수 있다.

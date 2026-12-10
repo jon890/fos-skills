@@ -14,6 +14,8 @@ import { ruleBodies } from '../scripts/lib/common-rules.ts'
 import { readSpecFrontmatter } from '../scripts/lib/spec-frontmatter.ts'
 import { prDecisionOf } from '../scripts/lib/completion.ts'
 import { FINISH_STAGE_HINT } from '../scripts/core/board-find.ts'
+import { GROUPS } from '../scripts/lib/commands.ts'
+import { SCRIPT_BASE_DIRS, scriptFolderOutsideRule } from '../scripts/spec/spec-lint.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/spec/spec-lint.ts', import.meta.url))
 const TEMPLATE = fileURLToPath(new URL('../templates/spec-common.md', import.meta.url))
@@ -323,6 +325,33 @@ describe('지시서 검사', () => {
     const found = r.stdout.split('\n').filter((line) => line.includes(': 경로: 담당'))
     assert.deepEqual(found.map((line) => /담당 `([^`]+)`/.exec(line)?.[1]), ['src/net/gone.ts', 'src/db/**', missingAbs], r.stdout)
     assert.match(found[0], /spec-a\.md:1: 경로: 담당 `src\/net\/gone\.ts` 에 맞는 파일이 저장소에 없다\(새 파일이면 무시\)/)
+  })
+
+  test('담당 경로가 orch scripts 폴더 규칙 밖 폴더면 허용 목록과 함께 경고하고, 묶음과 lib 는 조용하며 막지 않는다', () => {
+    // 담당 `skills/orch/scripts/guard/**` 가 폴더 규칙을 어겨 전체 테스트에서야 실패한 사례(PR #833)를 띄우기 전에 알린다
+    const a = spec('spec-folder', '담당: `skills/orch/scripts/guard/**`, `skills/orch/scripts/spec/spec-lint.ts`, `skills/orch/scripts/lib/new.ts`\n담당: `skills/orch/scripts/*/x.ts`, `skills/orch/scripts/orch-doctor.py`\n')
+    const r = run(['--repo', repo, a])
+    assert.equal(r.code, 0, `폴더 경고는 막을 발견이 아니라 종료 코드 0 이어야 한다\n${r.stdout}`)
+    const found = r.stdout.split('\n').filter((line) => line.includes(': 폴더: '))
+    assert.equal(found.length, 1, `guard 폴더만 경고해야 한다\n${r.stdout}`)
+    assert.match(found[0], /spec-folder\.md:1: 폴더: 담당 `skills\/orch\/scripts\/guard\/\*\*` 의 `guard` 는/)
+    // 허용 목록은 명령 표의 묶음과 core, lib, handlers 를 함께 보여 준다
+    assert.match(found[0], /허용: .*\bcore\b/)
+    assert.match(found[0], /허용: .*\blib\b/)
+    assert.match(found[0], /허용: .*\bspec\b/)
+    assert.match(r.stderr, /막을 발견 0건/)
+    assert.match(r.stderr, /폴더 경고 1건/)
+  })
+
+  test('폴더 규칙 판정은 묶음, core, lib, handlers 를 통과시키고 glob 폴더와 scripts 바로 아래 파일과 다른 경로는 보지 않는다', () => {
+    assert.equal(scriptFolderOutsideRule('skills/orch/scripts/guard/**'), 'guard')
+    assert.equal(scriptFolderOutsideRule('./skills/orch/scripts/guard/a.ts'), 'guard')
+    for (const folder of [...GROUPS, ...SCRIPT_BASE_DIRS]) {
+      assert.equal(scriptFolderOutsideRule(`skills/orch/scripts/${folder}/a.ts`), null, folder)
+    }
+    for (const glob of ['skills/orch/scripts/**', 'skills/orch/scripts/*/a.ts', 'skills/orch/scripts/orch-doctor.py', 'skills/plan/scripts/guard/a.ts', 'src/guard/a.ts']) {
+      assert.equal(scriptFolderOutsideRule(glob), null, glob)
+    }
   })
 
   test('프론트매터 paths 의 없는 경로도 그 줄 번호로 경고하고, 활성 지시서로만 넘긴 것은 보지 않는다', () => {

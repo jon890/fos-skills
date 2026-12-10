@@ -64,6 +64,11 @@
 //                 절대경로는 파일시스템 뿌리(`/Users/`, `/home/` 같은 FS_ROOTS)로 시작하는 것만 본다(API 주소 제외).
 //                 줄 번호와 앵커는 떼고 보며, `>`, `--out` 뒤의 출력 파일과 4칸 들여쓴 코드 블록은 보지 않는다.
 //                 스킬 폴더를 옮긴 뒤 공통 지시서의 검사 명령이 없는 파일을 가리켜 worker 마다 같은 실패를 되풀이했다
+//     폴더        담당 경로가 `skills/orch/scripts/<폴더>/` 아래인데 그 폴더가 명령 표(lib/commands.ts 의 GROUPS)의 묶음과
+//                 SCRIPT_BASE_DIRS 밖이다. 묶음은 tests/script-folders.spec.ts 의 폴더 규칙과 같은 원본(GROUPS)에서 읽는다.
+//                 폴더 이름에 glob 이 든 담당과 scripts 바로 아래 파일은 보지 않는다. --active 지시서는 보지 않는다.
+//                 담당 `skills/orch/scripts/guard/**` 가 폴더 규칙을 어겨 전체 테스트에서야 실패했다(PR #833, 후보 spec-path-folder-rule).
+//                 경고이고 종료 코드에 넣지 않는다
 //     공통 참조   개별 지시서 머리(첫 `## ` 절 전, 코드 블록 밖)가 공통 지시서(spec-common.md)를 절대경로나 홈 경로가 아닌 꼴로 가리킨다.
 //                 .orch/ 는 git 이 무시해 새 워크트리에 없어 worker 가 공통 규칙을 읽지 못했다(PR #732). launch-worker 의 복사가
 //                 `/` 가 든 상대 경로는 풀지만 지시서를 직접 읽는 경우가 있어 절대 경로를 안내한다. 경고이고 종료 코드에 넣지 않는다
@@ -177,6 +182,7 @@ import { bundleRoot } from '../lib/bundle.ts'
 import { riskyGrokChoice, selectionVerdict } from '../lib/selection.ts'
 import { short } from '../lib/output.ts'
 import { TEMP_PATH } from '../lib/temp-path.ts'
+import { GROUPS } from '../lib/commands.ts'
 
 const USAGE = [
   '사용법: spec-lint.ts --repo DIR [--overlay FILE] [--base BRANCH] [--spec-ref REF | --spec-root DIR] [--worktree DIR] [--active FILE ...] SPEC [SPEC ...]',
@@ -202,6 +208,21 @@ const BODY_NAME = /(?:^|[\s`'"(/=])((?:pr[-_]?body|pr[-_]?description|body)\.md)
 const BODY_HINT = '고정된 공용 이름이라 다른 작업의 PR 본문과 섞인다. 파일 이름에 작업(워크트리) 이름을 넣는다(예: pr-body-<워크트리 이름>.md)'
 // handoff/ 아래 경로. 두 꼴(`pr-<번호>/`, `pending/`)은 이름 자리표시(`<PR 번호>`, `<번호>`, `<N>`)도 받는다
 const HANDOFF_PATH = /(?<![\w-])handoff\/((?:<[^>\n]*>|[^\s`'"()<])+)/g
+// orch scripts 바로 아래에 둘 수 있는 묶음 밖 폴더. 묶음은 tests/script-folders.spec.ts 와 같이 명령 표의 GROUPS 에서 읽는다
+export const SCRIPT_BASE_DIRS = ['core', 'handlers', 'lib']
+const ORCH_SCRIPTS = 'skills/orch/scripts/'
+
+// 담당 경로가 orch scripts 폴더 규칙 밖의 폴더를 가리키면 그 폴더 이름. 규칙 안이거나 판단할 수 없으면 null
+export function scriptFolderOutsideRule(glob: string): string | null {
+  const rest = removePrefix(glob.replace(/^\.\//, ''), ORCH_SCRIPTS)
+  if (rest === glob.replace(/^\.\//, '')) return null
+  const slash = rest.indexOf('/')
+  if (slash <= 0) return null
+  const folder = rest.slice(0, slash)
+  if (/[*?[\]<>{}]/.test(folder)) return null
+  return GROUPS.includes(folder) || SCRIPT_BASE_DIRS.includes(folder) ? null : folder
+}
+
 const HANDOFF_FORM = /^(?:pr-(?:[1-9]\d*|<[^>]+>)|pending)\//
 const ONE_TIME_FILE = /(?:preview[^/]*|\.html)$/i
 // `$(orch paths root)/` 는 명령 치환 안 공백을 접두에 남긴다.
@@ -922,6 +943,11 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
       if (targets.has(spec.path) && !changesDirClaim(glob) && !repo.owns(glob)) {
         warnings.push(`${spec.name}:${no}: 경로: 담당 \`${glob}\` 에 맞는 파일이 저장소에 없다(새 파일이면 무시)`)
       }
+      const folder = targets.has(spec.path) ? scriptFolderOutsideRule(glob) : null
+      if (folder !== null) {
+        const allowed = [...GROUPS, ...SCRIPT_BASE_DIRS].sort().join(', ')
+        warnings.push(`${spec.name}:${no}: 폴더: 담당 \`${glob}\` 의 \`${folder}\` 는 ${ORCH_SCRIPTS} 폴더 규칙 밖이라 전체 테스트(script-folders)가 실패한다. 허용 폴더 아래에 둔다(허용: ${allowed})`)
+      }
       for (const c of coordinator) {
         if (overlap(repo, glob, c)) errors.push(`${spec.name}:${no}: 코디네이터: \`${glob}\` 가 코디네이터 소유 \`${c}\` 와 겹친다`)
       }
@@ -1043,6 +1069,7 @@ export function main(argv: string[]): number {
     const bodies = warnings.filter((line) => line.includes(': 본문: ')).length
     const commonRefs = warnings.filter((line) => line.includes(': 공통 참조: ')).length
     const groks = warnings.filter((line) => line.includes(': Grok: ')).length
+    const folders = warnings.filter((line) => line.includes(': 폴더: ')).length
     const tail =
       (overlaps > 0 ? `, 겹침 경고 ${overlaps}건` : '') +
       (titles > 0 ? `, 제목 경고 ${titles}건` : '') +
@@ -1053,9 +1080,10 @@ export function main(argv: string[]): number {
       (bodies > 0 ? `, 본문 경고 ${bodies}건` : '') +
       (commonRefs > 0 ? `, 공통 참조 경고 ${commonRefs}건` : '') +
       (groks > 0 ? `, Grok 경고 ${groks}건` : '') +
+      (folders > 0 ? `, 폴더 경고 ${folders}건` : '') +
       (holds > 0 ? `, 머지 보류 경고 ${holds}건` : '')
     const formatWarnings = warnings.filter((line) => /: (?:전환|프론트매터|작업 경로): /.test(line)).length
-    const paths = warnings.length - titles - commons - boards - dones - overlaps - temps - bodies - holds - commonRefs - groks - formatWarnings
+    const paths = warnings.length - titles - commons - boards - dones - overlaps - temps - bodies - holds - commonRefs - groks - folders - formatWarnings
     process.stderr.write(`spec-lint: 막을 발견 ${errors.length}건, 경로 경고 ${paths}건${tail}\n`)
     return errors.length > 0 ? 1 : 0
   } catch (e) {
