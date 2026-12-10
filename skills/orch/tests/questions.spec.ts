@@ -10,7 +10,7 @@ import { after, afterEach, before, beforeEach, describe, mock, test } from 'node
 import { fileURLToPath } from 'node:url'
 import { ageSeconds, dismissQuestion, poll, readDismissed, REPLY_LIMIT, snapshot, unanswered } from '../scripts/lib/questions.ts'
 import { clearLimitCheck, recordWorkerLimited } from '../scripts/lib/worker-limited.ts'
-import { main as closeQuestion } from '../scripts/wait/close-question.ts'
+import { main as closeQuestion } from '../scripts/question/close-question.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/wait/watch-questions.ts', import.meta.url))
 

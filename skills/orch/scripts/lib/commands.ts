@@ -106,7 +106,7 @@ const ROWS: Row[] = [
   { group: 'loop', verb: 'stalled', script: 'loop/stalled-workers.ts', context: ['repo'], legacy: { name: 'stalled-workers', flags: [] }, usage: 'orch loop stalled [--json]' },
   // question
   {
-    group: 'question', verb: 'close', script: 'wait/close-question.ts', positional: { flag: '--id', repeat: false, required: true, what: '질문 id' },
+    group: 'question', verb: 'close', script: 'question/close-question.ts', positional: { flag: '--id', repeat: false, required: true, what: '질문 id' },
     usage: 'orch question close <질문 id> --reason <이유>',
   },
   // worker
