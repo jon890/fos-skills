@@ -19,12 +19,13 @@
 // Codex worker 는 후속 지시에 확인만 출력하고 턴을 끝내 「Worker stopped without reporting」 이 세 번 되풀이됐다(2026-11-18).
 // codex 에만 붙이던 한 줄로는 줄지 않아(2026-11-27 네 건) 새 작업 프롬프트 꼴로 늘리고 모든 제공자에 붙인다.
 //
-// 사용법: send-to-worker.ts --dispatch ID (--body TEXT | --body-file FILE) [--reply-to MSG | --no-reply] [--spec FILE] [--run RUN]
+// 사용법: send-to-worker.ts --dispatch ID (--body TEXT | --body-file FILE) [--reply-to MSG | --no-reply] [--hold CONDITION] [--spec FILE] [--run RUN]
 //         send-to-worker.ts --dispatch ENDED_ID --spec FILE [--note TEXT] [--run RUN] [--agent A --model M --effort E]
 // --spec 은 끝난 dispatch 의 후속 지시서다. 본문이 함께 있으면 질문 답으로 먼저 쓰고 나머지는 무시한다.
 // --note 는 --spec 의 한 줄 지시 끝에 붙는 글이다. 같은 지시서를 다시 읽히되 왜 다시 맡기는지 알릴 때 쓴다
 // (머지 전에 worker_done 을 보낸 worker 를 이어 맡길 때. lib/continue-worker.ts). --spec 없이는 쓰지 못한다(종료 코드 2).
 // --agent/--model/--effort 는 send 거절 뒤 새로 띄우는 복구 경로에서만 실행 설정을 바꾼다.
+// --hold 는 활성 dispatch 에 메시지를 전달한 뒤 재촉을 건너뛸 조건을 적는다. 같은 dispatch 에 다음 메시지를 전달하면 대기가 풀린다.
 // ORCA, LAUNCH_WORKER 환경 변수로 실행 파일을 바꾼다. --full 조회는 lib/orca.ts 가 붙인다.
 // 짧은 출력은 REPLIED, SENT, DELIVERED, FOLLOW-UP <앞 dispatch> <새 dispatch> <새 Task>,
 // RESUMED, RESTARTED, ENDED, NOTE, FAIL 이다. 복구 자식에는 짧은 출력 신호를 넘긴다.
@@ -59,11 +60,13 @@ import { senderOf, threadOf } from '../core/message-fields.ts'
 import { withFollowUpTurn } from '../core/follow-up-turn.ts'
 import { workerSpecLine as copiedWorkerSpecLine } from '../lib/worker-spec-copy.ts'
 import { holdForFix } from '../lib/fix-hold.ts'
+import { recordWorkerHold } from '../lib/movement.ts'
 
 const USAGE = [
-  '사용법: send-to-worker.ts --dispatch ID (--body TEXT | --body-file FILE) [--reply-to MSG_ID | --no-reply] [--fix-pr PR] [--spec FILE] [--run RUN]',
+  '사용법: send-to-worker.ts --dispatch ID (--body TEXT | --body-file FILE) [--reply-to MSG_ID | --no-reply] [--fix-pr PR] [--hold CONDITION] [--spec FILE] [--run RUN]',
   '        send-to-worker.ts --dispatch ENDED_ID --spec FILE [--note TEXT] [--origin returned|stopped] [--run RUN] [--agent A --model M --effort E]',
   '--fix-pr 는 활성 worker 에게 수정 요청을 보내기 전에 해당 PR 의 보드 머지 보류를 건다.',
+  '--hold 는 활성 worker 에게 다음 메시지를 보낼 때까지 재촉을 건너뛸 대기 조건을 적는다.',
 ].join('\n')
 const LAUNCH_WORKER = process.env.LAUNCH_WORKER || scriptPath('launch-worker')
 // 이 상태의 dispatch 는 reply 를 받는다. 나머지(completed, failed 같은 것)는 끝난 것이다
@@ -422,6 +425,7 @@ type Args = {
   notMain?: string
   dispatch: string
   fixPr?: string
+  hold?: string
   body?: string
   bodyFile?: string
   replyTo?: string
@@ -436,7 +440,7 @@ type Args = {
 }
 
 function parse(argv: string[]): Args | 'help' | null {
-  const names = ['dispatch', 'body', 'body-file', 'reply-to', 'fix-pr', 'spec', 'note', 'origin', 'run', ...SETTING_KEYS]
+  const names = ['dispatch', 'body', 'body-file', 'reply-to', 'fix-pr', 'hold', 'spec', 'note', 'origin', 'run', ...SETTING_KEYS]
   const options = { ...MAIN_GUARD_OPTIONS, ...Object.fromEntries(names.map((name) => [name, { type: 'string' as const }])), 'no-reply': { type: 'boolean' as const }, help: { type: 'boolean' as const, short: 'h' } }
   let values
   try {
@@ -468,10 +472,16 @@ function parse(argv: string[]): Args | 'help' | null {
     return null
   }
   const text = (name: string) => values[name] as string | undefined
+  const hold = text('hold')?.trim()
+  if (hold === '') {
+    err('send-to-worker: --hold 에는 대기 조건을 준다')
+    return null
+  }
   return {
     notMain: text('not-main'),
     dispatch: text('dispatch') as string,
     fixPr: text('fix-pr'),
+    hold,
     body: text('body'),
     bodyFile: text('body-file'),
     replyTo: text('reply-to'),
@@ -520,6 +530,10 @@ async function main(argv: string[]): Promise<number> {
     const mainGuard = guardWrite(mainCheckout(described.worktree || process.cwd()), 'worker send', a.notMain, { dispatch: a.dispatch, worktree: described.worktree })
     if (mainGuard.code !== 0) return mainGuard.code
     const { status, handle } = described
+    if (a.hold && !ACTIVE.has(String(status))) {
+      err('send-to-worker: --hold 에는 활성 worker 가 필요하다')
+      return 2
+    }
     if (a.fixPr && (!ACTIVE.has(String(status)) || !described.worktree)) {
       err('send-to-worker: --fix-pr 에는 워크트리가 있는 활성 worker 가 필요하다')
       return 2
@@ -564,6 +578,8 @@ async function main(argv: string[]): Promise<number> {
         }
         wake = sent
       }
+      try { recordWorkerHold(a.dispatch, a.hold) }
+      catch (e) { out(`warning: 메시지는 전달했으나 대기 기록을 갱신하지 못했다: ${oneLine(String(e))}`) }
       out(`delivered: Orca 가 ${wake} 로 깨운다. 터미널에 입력하지 않았다`)
       return 0
     }

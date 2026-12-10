@@ -5,7 +5,7 @@
 //     화면: 멈춤 확인이 이번 틱에 읽은 화면 끝 줄의 hash 를 state/movement.json 의 screens[<dispatch>] 에 바뀐 시각과 함께 둔다. 화면을 다시 읽지 않는다.
 //     같은 화면의 백그라운드 작업 표시(lib/screen.ts 의 backgroundWork)도 background 로 둔다. 판정은 그 표시가 있으면 멈춤으로 보지 않는다(lib/movement.ts).
 //     기다리는 이유: 그 Run 의 질문을 읽지 못했거나, 그 dispatch(또는 터미널)가 보낸 미답변 질문이 있거나, 그 워크트리의 열린 Ready PR 이
-//     지금 HEAD 로 CI 를 통과했거나 루프 최신화 뒤 CI 를 기다리는 중이면 멈춤으로 보지 않는다. exited 는 이유가 있어도 알린다.
+//     지금 HEAD 로 CI 를 통과했거나 루프 최신화 뒤 CI 를 기다리는 중이거나 --hold 로 대기를 지시했으면 멈춤으로 보지 않는다. exited 는 이유가 있어도 알린다.
 //     worker: idle 로 처음 멈춘 dispatch 에는 `orch worker send --no-reply` 로 「지시서의 다음 단계를 이어서 하고, 막혔으면 orch worker ask 로 묻는다」를 한 번 보낸다.
 //     답하지 않은 질문이 있는 worker 는 멈춤이 아니라서 보내지 않는다. 그 말이 간 뒤에도 같은 멈춤이면 그 worker 를 띄운 Run 에 WORKER-IDLE 을 한 번 쓴다.
 //     exited 는 그 말 없이 바로 WORKER-IDLE 이다. text 는 `<dispatch> <idle 또는 exited> <움직임 뒤 분 또는 ->분 <워크트리 이름 또는 -> <터미널 또는 ->` 이다.
@@ -22,7 +22,7 @@ import { loadConfig } from '../../lib/config.ts'
 import { real } from '../../lib/fs.ts'
 import { ciState, requiredNames } from '../../lib/gh.ts'
 import { mainCheckout } from '../../lib/git.ts'
-import { collectStages, collectWorkers, idleNotices, markScreen, readRecords, stageNotices, tailHash } from '../../lib/movement.ts'
+import { collectStages, collectWorkers, idleNotices, markScreen, readRecords, stageNotices, tailHash, workerHold } from '../../lib/movement.ts'
 import type { IdleRecord, ScreenMark } from '../../lib/movement.ts'
 import { makeParent, orchDir, pathOf } from '../../lib/paths.ts'
 import { run as runCommand } from '../../lib/proc.ts'
@@ -129,7 +129,10 @@ function watchMovement(
     // 질문을 읽지 못한 Run 은 질문을 기다리는지 모른다. 모르는 것을 멈춤으로 알리지 않는다
     if (!asked) return '질문을 읽지 못했다'
     if (asked.dispatches.has(String(row.dispatchId)) || asked.terminals.has(String(row.agentTerminalHandle ?? ''))) return '질문의 답을 기다린다'
-    if (!wouldBeIdle || !worktree || !isAbsolute(worktree)) return null
+    if (!wouldBeIdle) return null
+    const hold = workerHold(String(row.dispatchId))
+    if (hold) return hold
+    if (!worktree || !isAbsolute(worktree)) return null
     const path = real(worktree)
     const target = localPaths.has(path) ? repo : mainCheckout(path)
     if (!waits.has(target)) {
@@ -147,6 +150,10 @@ function watchMovement(
   }
   const idle = idleNotices(previous.workers, workers.verdicts, workers.read)
   for (const v of idle.nudge) {
+    if (workerHold(v.dispatch)) {
+      keepPrevious(idle.records, previous.workers, v.dispatch)
+      continue
+    }
     const text = `${v.dispatch} ${v.reason} ${v.idleMin ?? '-'}분 ${v.worktree ? basename(v.worktree) : '-'} ${v.terminal || '-'}`
     log(`WORKER-NUDGE ${text}`)
     try {
