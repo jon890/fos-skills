@@ -812,3 +812,96 @@ describe('사용법', () => {
     assert.equal(s.gh.calls().length, 0)
   })
 })
+
+// 리뷰 라운드 응답. reviews 는 [작성자, 커밋] 순서이고 threads 는 [리뷰 번호, 첫 줄, resolve 여부] 다
+function roundsResponse(reviews: [string, string][], threads: [number, string, boolean][], prAuthor = 'me', total?: number): string {
+  return JSON.stringify({
+    data: {
+      repository: {
+        pullRequest: {
+          author: { login: prAuthor },
+          reviews: {
+            nodes: reviews.map(([author, commit], i) => ({
+              id: `R${i}`,
+              author: { login: author },
+              commit: { oid: commit },
+              submittedAt: `2026-12-10T00:${String(i).padStart(2, '0')}:00Z`,
+            })),
+          },
+          reviewThreads: {
+            totalCount: total ?? threads.length,
+            nodes: threads.map(([review, body, resolved], i) => ({
+              id: `T${i}`,
+              isResolved: resolved,
+              comments: { nodes: [{ body, pullRequestReview: { id: `R${review}` } }] },
+            })),
+          },
+        },
+      },
+    },
+  })
+}
+
+const P1 = '**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  우회 꼴이 남았다**'
+const P3 = '**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-yellow?style=flat)</sub></sub>  이름 제안**'
+
+// 봇이 커밋 c0 에서 첫 리뷰를 하고 c1..cN 에서 재리뷰를 N 번 한 PR
+function botRounds(rereviews: number): [string, string][] {
+  return Array.from({ length: rereviews + 1 }, (_, i) => ['codex-bot', `c${i}`] as [string, string])
+}
+
+function rounds(s: S, response: string, extra: string[] = []) {
+  s.gh.setRules([{ match: ['graphql', 'owner=o'], stdout: response }])
+  const done = rt(s, ['rounds', 'o', 'r', '1', ...extra])
+  return { ...done, json: done.code === 0 ? JSON.parse(done.stdout) : undefined }
+}
+
+describe('rounds', () => {
+  test('재리뷰가 3번이면 마지막 라운드에 새 P1 이 있어도 묻지 않는다(ask false)', (t) => {
+    const s = setup(t)
+    const done = rounds(s, roundsResponse(botRounds(3), [[3, P1, false]]))
+    assert.equal(done.code, 0)
+    assert.deepEqual(done.json, { ask: false, limit: 3, new_p12: 1, reviewer: 'codex-bot', rereviews: 3, rounds: 4 })
+  })
+
+  test('재리뷰가 4번이고 마지막 라운드에 미해결 P1 이 있으면 코디네이터에게 묻는다(ask true)', (t) => {
+    const s = setup(t)
+    const done = rounds(s, roundsResponse(botRounds(4), [[4, P1, false]]))
+    assert.deepEqual([done.json.rereviews, done.json.new_p12, done.json.ask], [4, 1, true])
+  })
+
+  test('재리뷰가 3번을 넘어도 마지막 라운드의 지적이 P3 뿐이거나 앞 라운드 P1 만 남았으면 묻지 않는다', (t) => {
+    const s = setup(t)
+    const done = rounds(s, roundsResponse(botRounds(5), [[2, P1, false], [5, P3, false], [5, P1, true]]))
+    assert.deepEqual([done.json.rereviews, done.json.new_p12, done.json.ask], [5, 0, false])
+  })
+
+  test('같은 커밋에 남긴 리뷰 여러 개는 한 라운드로 세고, PR 작성자의 리뷰는 세지 않는다', (t) => {
+    const s = setup(t)
+    const reviews: [string, string][] = [['codex-bot', 'c0'], ['codex-bot', 'c0'], ['codex-bot', 'c1'], ['me', 'c1']]
+    const done = rounds(s, roundsResponse(reviews, [[2, P1, false]]))
+    assert.deepEqual([done.json.reviewer, done.json.rounds, done.json.rereviews], ['codex-bot', 2, 1])
+  })
+
+  test('--reviewer 와 --limit 로 리뷰어와 묻지 않는 횟수를 바꾼다', (t) => {
+    const s = setup(t)
+    const reviews: [string, string][] = [...botRounds(2), ['human', 'c2']]
+    const done = rounds(s, roundsResponse(reviews, [[2, '🔴 **P1 치명**', false]]), ['--reviewer', 'codex-bot', '--limit', '1'])
+    assert.deepEqual([done.json.reviewer, done.json.rereviews, done.json.limit, done.json.ask], ['codex-bot', 2, 1, true])
+  })
+
+  test('스레드가 100건을 넘어 잘리면 0 으로 내지 않고 1 로 실패한다', (t) => {
+    const s = setup(t)
+    const done = rounds(s, roundsResponse(botRounds(4), [], 'me', 101))
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, '')
+    assert.match(done.stderr, /101건/)
+  })
+
+  test('--limit 가 정수가 아니거나 rounds 밖에서 쓰이면 gh 를 부르지 않고 2 로 멈춘다', (t) => {
+    const s = setup(t)
+    assert.equal(rt(s, ['rounds', 'o', 'r', '1', '--limit', 'x']).code, 2)
+    assert.equal(rt(s, ['list', 'o', 'r', '1', '--limit', '3']).code, 2)
+    assert.equal(s.gh.calls().length, 0)
+  })
+})
