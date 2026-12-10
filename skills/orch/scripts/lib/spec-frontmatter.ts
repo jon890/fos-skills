@@ -24,8 +24,10 @@
 //   줄은 \n 과 \r\n 으로만 나눈다. 기존 판독기는 U+2028 같은 문자도 줄 경계로 보지만 지시서에 쓰지 않아 줄 번호 기준을 하나로 둔다.
 //   코드 블록과 인용(`>`) 줄은 예시라 보지 않는다. 일반 문장 속의 허락이나 보류 낱말도 줄 머리가 아니면 보지 않는다.
 
+import { existsSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { isAbsolute } from 'node:path'
+import { homedir } from 'node:os'
+import { isAbsolute, join, relative, sep } from 'node:path'
 import type * as Yaml from 'yaml'
 import type { Document, LineCounter, Node as YamlNode } from 'yaml'
 import type * as Z from 'zod'
@@ -417,18 +419,52 @@ export function writeSpecFrontmatter(meta: SpecFrontmatter, body: string): strin
   return text
 }
 
+// 절대 경로나 홈 경로가 이 저장소 안의 파일을 가리키면 저장소 상대 경로로 돌려준다. 없으면 null.
+// 이 맥에 그 절대 경로가 있고 저장소 밖이면 다른 파일이라 건드리지 않는다.
+// 없는 경로는 뒤쪽 폴더부터 이 저장소에서 찾고, 파일 이름만 같은 것은 다른 파일일 수 있어 두지 않는다.
+function repoRelative(repoRoot: string, target: string): string | null {
+  if (!(target.startsWith('~') || isAbsolute(target))) return null
+  const expanded = target.startsWith('~/') ? join(homedir(), target.slice(2)) : target
+  const inside = (file: string): string | null => {
+    if (!existsSync(file) || !statSync(file).isFile()) return null
+    const back = relative(repoRoot, file)
+    if (!back || back.startsWith('..') || isAbsolute(back)) return null
+    return back.split(sep).join('/')
+  }
+  if (isAbsolute(expanded)) {
+    const found = inside(expanded)
+    if (found) return found
+    if (existsSync(expanded)) return null
+  }
+  const bare = (target.startsWith('~/') ? target.slice(2) : target).replace(/^\/+/, '')
+  const segments = bare.split('/').filter(Boolean)
+  for (let start = 0; start < segments.length - 1; start++) {
+    const rel = segments.slice(start).join('/')
+    const found = inside(join(repoRoot, rel))
+    if (found) return found
+  }
+  return null
+}
+
 // 받은 지시서를 이 맥에서 띄울 수 있게 고친다.
 // 보낸 쪽 `board.id` 나 `board.new` 는 받은 보드 항목과 달라 worker 가 다른 항목에 붙는다.
 // `common` 이 절대 경로나 홈 경로면 이 맥에 그 파일이 없어, 이 맥의 공통 지시서 경로로 바꾼다.
+// `loop.spec` 과 `paths` 의 절대 경로나 홈 경로는 이 저장소 안의 같은 파일이 있으면 상대 경로로 바꾼다.
 // 상대 경로 `common`, `board.none`, 옛 형식은 그대로 둔다. 고친 결과가 스키마에 맞지 않으면 오류다.
-export function retargetReceivedSpec(raw: string, itemId: string, commonFile: string): string {
+export function retargetReceivedSpec(raw: string, itemId: string, commonFile: string, repoRoot: string): string {
   const previous = readSpecFrontmatter(raw)
   if (previous.format !== 'frontmatter') return raw
   const board = previous.meta.board
   const retargetBoard = board.new === true || (board.id !== undefined && board.id !== itemId)
   const common = previous.meta.common
   const retargetCommon = (common.startsWith('~') || isAbsolute(common)) && common !== commonFile
-  if (!retargetBoard && !retargetCommon) return raw
+  const loopSpec = previous.meta.loop.spec
+  const loopRel = loopSpec ? repoRelative(repoRoot, loopSpec) : null
+  const retargetLoop = loopRel !== null && loopRel !== loopSpec
+  const listed = previous.meta.paths
+  const pathRels = listed?.map((item) => repoRelative(repoRoot, item) ?? item)
+  const retargetPaths = pathRels !== undefined && pathRels.some((item, index) => item !== listed?.[index])
+  if (!retargetBoard && !retargetCommon && !retargetLoop && !retargetPaths) return raw
   const parts = frontmatterParts(raw)
   if (!parts || parts.close < 0) return raw
   const doc = yaml().parseDocument(parts.yamlText)
@@ -438,6 +474,8 @@ export function retargetReceivedSpec(raw: string, itemId: string, commonFile: st
     doc.setIn(['board', 'id'], itemId)
   }
   if (retargetCommon) doc.setIn(['common'], commonFile)
+  if (retargetLoop) doc.setIn(['loop', 'spec'], loopRel)
+  if (retargetPaths) doc.setIn(['paths'], pathRels)
   const newline = parts.lines[0].endsWith('\r') ? '\r\n' : '\n'
   const header = doc.toString({ lineWidth: 0 }).replaceAll('\n', newline)
   const updated = `${raw.split('\n', 1)[0]}\n${header}${parts.lines.slice(parts.close).join('\n')}`

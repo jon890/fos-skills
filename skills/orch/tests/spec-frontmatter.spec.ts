@@ -1,7 +1,7 @@
 // 지시서 프론트매터와 각 명령이 읽는 공용 값을 확인한다.
 
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -483,20 +483,23 @@ describe('옛 실행 줄', () => {
 
 describe('받은 지시서 경로', () => {
   const commonFile = '/tmp/receiver/.orch/specs/spec-common.md'
+  const repoRoot = '/tmp/receiver-repo'
   const minimal = (board: string, common: string, body = '본문이다.\n') => [
     '---', 'version: 1', 'kind: work', 'branch: fix/small', `common: ${common}`,
     'worker: {agent: claude, model: claude-opus-5-5, effort: medium, row: impl-explore, reason: 테스트}',
     board, 'loop: {none: 테스트}', 'permissions: []', '---', body,
   ].join('\n')
+  const quoted = (value: string) => JSON.stringify(value)
 
   test('보드 항목과 절대 경로 공통 지시서를 받는 쪽에 맞추고 본문은 둔다', () => {
     const sender = '/Users/sender/repo/.orch/specs/spec-common.md'
-    const text = minimal('board: {id: feat-a}', sender, '본문에 구분 줄은 없다.\n')
-    const saved = retargetReceivedSpec(text, 'issue-7', commonFile)
+    const text = minimal('board: {id: feat-a, step: 2}', sender, '본문에 구분 줄은 없다.\n')
+    const saved = retargetReceivedSpec(text, 'issue-7', commonFile, repoRoot)
     const read = readSpecFrontmatter(saved)
     assert.equal(read.format, 'frontmatter', saved)
     if (read.format !== 'frontmatter') return
     assert.equal(read.meta.board.id, 'issue-7')
+    assert.equal(read.meta.board.step, 2)
     assert.equal(read.meta.board.new, undefined)
     assert.equal(read.meta.common, commonFile)
     assert.match(read.body, /본문에 구분 줄은 없다/)
@@ -505,7 +508,7 @@ describe('받은 지시서 경로', () => {
   })
 
   test('board.new 는 받은 항목 id 로 바꾸고 홈 경로 공통 지시서도 바꾼다', () => {
-    const saved = retargetReceivedSpec(minimal('board: {new: true}', '~/sender/.orch/specs/spec-common.md'), 'issue-7', commonFile)
+    const saved = retargetReceivedSpec(minimal('board: {new: true}', '~/sender/.orch/specs/spec-common.md'), 'issue-7', commonFile, repoRoot)
     const read = readSpecFrontmatter(saved)
     assert.equal(read.format, 'frontmatter', saved)
     if (read.format !== 'frontmatter') return
@@ -516,10 +519,58 @@ describe('받은 지시서 경로', () => {
 
   test('보드 없음과 상대 경로 공통 지시서, 옛 형식은 고치지 않는다', () => {
     const none = minimal('board: {none: 테스트}', 'spec-common.md')
-    assert.equal(retargetReceivedSpec(none, 'issue-7', commonFile), none)
+    assert.equal(retargetReceivedSpec(none, 'issue-7', commonFile, repoRoot), none)
     const same = minimal('board: {id: issue-7}', commonFile)
-    assert.equal(retargetReceivedSpec(same, 'issue-7', commonFile), same)
+    assert.equal(retargetReceivedSpec(same, 'issue-7', commonFile, repoRoot), same)
     const legacy = '# 옛 형식\n\n보드 항목 id: feat-a\n'
-    assert.equal(retargetReceivedSpec(legacy, 'issue-7', commonFile), legacy)
+    assert.equal(retargetReceivedSpec(legacy, 'issue-7', commonFile, repoRoot), legacy)
+  })
+
+  test('저장소 안 기능 스펙과 담당 경로는 상대 경로로 바꾸고 저장소 밖 파일은 둔다', (t) => {
+    const repo = mkdtempSync(join(tmpdir(), 'retarget-repo-'))
+    const outside = mkdtempSync(join(tmpdir(), 'retarget-out-'))
+    t.after(() => {
+      rmSync(repo, { recursive: true, force: true })
+      rmSync(outside, { recursive: true, force: true })
+    })
+    const rel = `docs/features/${repo.split('/').at(-1)}/spec.md`
+    mkdirSync(join(repo, rel, '..'), { recursive: true })
+    writeFileSync(join(repo, rel), '# 스펙\n')
+    mkdirSync(join(repo, 'docs/not-a-file'), { recursive: true })
+    const outsideFile = join(outside, rel)
+    mkdirSync(join(outside, rel, '..'), { recursive: true })
+    writeFileSync(outsideFile, '# 다른 파일\n')
+    const missing = `/Users/nobody/missing-${repo.split('/').at(-1)}/${rel}`
+    const directory = `/Users/nobody/docs/not-a-file`
+    const text = [
+      '---', 'version: 1', 'kind: work', 'branch: fix/small', `common: ${quoted(commonFile)}`,
+      'paths:', `  - ${quoted(join(repo, rel))}`, `  - ${quoted(outsideFile)}`, '  - skills/orch/scripts/lib/spec-frontmatter.ts',
+      'worker: {agent: claude, model: claude-opus-5-5, effort: medium, row: impl-explore, reason: 테스트}',
+      'board: {id: issue-7, step: 2}', `loop: {spec: ${quoted(missing)}}`, 'permissions: []', '---', '본문이다.\n',
+    ].join('\n')
+    const saved = retargetReceivedSpec(text, 'issue-7', commonFile, repo)
+    const read = readSpecFrontmatter(saved)
+    assert.equal(read.format, 'frontmatter', saved)
+    if (read.format !== 'frontmatter') return
+    assert.equal(read.meta.loop.spec, rel)
+    assert.deepEqual(read.meta.paths, [rel, outsideFile, 'skills/orch/scripts/lib/spec-frontmatter.ts'])
+    assert.equal(read.meta.board.step, 2)
+    const home = retargetReceivedSpec(text.replace(quoted(missing), quoted(`~/${rel}`)), 'issue-7', commonFile, repo)
+    const homeRead = readSpecFrontmatter(home)
+    assert.equal(homeRead.format, 'frontmatter', home)
+    if (homeRead.format === 'frontmatter') assert.equal(homeRead.meta.loop.spec, rel)
+    const named = `/Users/nobody/missing-${repo.split('/').at(-1)}/spec.md`
+    const kept = retargetReceivedSpec(text.replace(quoted(missing), quoted(named)), 'issue-7', commonFile, repo)
+    const keptRead = readSpecFrontmatter(kept)
+    assert.equal(keptRead.format, 'frontmatter', kept)
+    if (keptRead.format === 'frontmatter') assert.equal(keptRead.meta.loop.spec, named)
+    const dirOnly = retargetReceivedSpec(text.replace(quoted(missing), quoted(directory)), 'issue-7', commonFile, repo)
+    const dirRead = readSpecFrontmatter(dirOnly)
+    assert.equal(dirRead.format, 'frontmatter', dirOnly)
+    if (dirRead.format === 'frontmatter') assert.equal(dirRead.meta.loop.spec, directory)
+    const outsideSpec = retargetReceivedSpec(text.replace(quoted(missing), quoted(outsideFile)), 'issue-7', commonFile, repo)
+    const outsideRead = readSpecFrontmatter(outsideSpec)
+    assert.equal(outsideRead.format, 'frontmatter', outsideSpec)
+    if (outsideRead.format === 'frontmatter') assert.equal(outsideRead.meta.loop.spec, outsideFile)
   })
 })

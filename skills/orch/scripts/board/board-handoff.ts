@@ -43,6 +43,7 @@
 //     이 맥이 넘겼던 이슈가 돌아오면 받은 기록에 returned 를 적고 넘김 장부의 그 줄을 끝낸다.
 //     요청에 specs 칸이 있으면 지시서 본문을 <orch 루트>/specs/handoff-<번호>.md 에 저장한다. 본문이 여럿이면 handoff-<번호>-1.md 부터다.
 //     저장할 때 프론트매터의 보드 항목은 받은 항목 id 로, 절대 경로나 홈 경로인 공통 지시서는 이 맥의 spec-common.md 로 바꾼다.
+//     기능 스펙과 담당 경로가 이 저장소 안의 파일을 가리키면 저장소 상대 경로로 바꾼다.
 //     브랜치가 달라 받기 전에 돌아가는 요청은 저장하지 않는다. 다음 --sync 가 다시 저장한다.
 //     맡지 못하면 항목을 작업 대기로 두고 이유를 알린다. 같은 인계가 다시 오면 항목을 더하지 않고 기존 상태의 회신을 보낸다.
 //   회신: 보낸 코디네이터가 지금 등록한 상대이고 수신 맥이 맡은 쪽으로 보이면 인계 번호가 그대로인 원본 항목만 내린다.
@@ -423,7 +424,7 @@ function saveHandoffSpecs(repo: string, id: string, specs: string[] | undefined,
   const commonFile = join(dir, 'spec-common.md')
   specs.forEach((text, index) => {
     const name = specs.length === 1 ? `handoff-${id}.md` : `handoff-${id}-${index + 1}.md`
-    writeFileSync(join(dir, name), retargetReceivedSpec(text, itemId, commonFile))
+    writeFileSync(join(dir, name), retargetReceivedSpec(text, itemId, commonFile, repo))
   })
 }
 
