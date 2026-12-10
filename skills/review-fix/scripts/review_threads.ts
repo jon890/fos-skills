@@ -9,6 +9,7 @@
 //   node review_threads.ts reply    [--pr N] [--resolve --fix-commit SHA] [--dry-run] <THREAD_ID> <본문파일>   한 건짜리 reply-batch
 //   node review_threads.ts show     <THREAD_ID>   스레드의 전체 본문과 댓글. `list` 의 head 는 120자에서 잘린다
 //   node review_threads.ts carried  <owner> <repo> <PR번호> [--marker 문구]   회신에 문구가 든 스레드
+//   node review_threads.ts rounds   <owner> <repo> <PR번호> [--reviewer 로그인] [--limit N]   재리뷰 횟수와 계속할지 물을지
 //   node review_threads.ts resolve  <THREAD_ID> [<THREAD_ID> ...]
 //   node review_threads.ts resolve  -              표준 입력에서 공백이나 줄로 나뉜 THREAD_ID 를 읽는다
 //
@@ -28,6 +29,11 @@
 //   3  reply, reply-batch 가 사용자 확인이 필요해 아무것도 달지 않고 멈췄다.
 //      본문에 재트리거 토큰이나 auto-link 가 있거나(확인 뒤 --allow-refs),
 //      내 pending 리뷰에 이번 답글이 아닌 초안 댓글이 있다(확인 뒤 --with-pending)
+//
+// `rounds` 는 한 리뷰어가 서로 다른 커밋에 남긴 리뷰를 라운드 하나로 센다. 첫 리뷰를 뺀 수가 재리뷰 횟수다.
+// 재리뷰가 --limit(기본 3)을 넘었는데 마지막 라운드에 미해결 P1, P2 가 있으면 `"ask":true` 를 낸다.
+// PR #833 에서 재리뷰마다 타당한 새 지적이 나와 여섯 번을 돌았다. 지적이 타당하면 worker 가 스스로 멈출 근거가 없어 횟수로 묻게 한다.
+// 등급은 스레드 첫 댓글의 첫 줄에서 `P1`, `P2` 낱말(봇 배지와 사람 표기 모두)을 찾아 정한다.
 //
 // 머지 전 확인은 `list --count` 로 한다. 출력에서 `"resolved":false` 를 grep 해 세지 않는다.
 // 한 줄 JSON 은 여백이 없어 `"resolved": false` 패턴이 늘 0 으로 나온다 (실측).
@@ -97,6 +103,27 @@ const CARRIED_QUERY = `
 
 const DEFAULT_MARKER = '다음 PR'
 
+// 이 횟수까지의 재리뷰는 묻지 않는다. 사용자 결정(2026-12-10)
+export const DEFAULT_ROUND_LIMIT = 3
+
+const ROUNDS_QUERY = `
+    query($owner:String!, $repo:String!, $num:Int!) {
+      repository(owner:$owner, name:$repo) {
+        pullRequest(number:$num) {
+          author { login }
+          reviews(last:${PAGE_SIZE}) {
+            totalCount
+            nodes { id author{login} commit{oid} submittedAt }
+          }
+          reviewThreads(first:${PAGE_SIZE}) {
+            totalCount
+            nodes { id isResolved
+                    comments(first:1){ nodes{ body pullRequestReview{id} } } }
+          }
+        }
+      }
+    }`
+
 const SHOW_PAGE_SIZE = 100
 
 const SHOW_QUERY = `
@@ -124,6 +151,7 @@ const USAGE = `사용법:
     review_threads.ts reply    [--pr N] [--resolve --fix-commit SHA] [--dry-run] <THREAD_ID> <본문파일>
     review_threads.ts show     <THREAD_ID>   스레드의 전체 본문과 댓글
     review_threads.ts carried  <owner> <repo> <PR번호> [--marker 문구]   회신에 문구가 든 스레드
+    review_threads.ts rounds   <owner> <repo> <PR번호> [--reviewer 로그인] [--limit N]   재리뷰 횟수와 계속할지 물을지
     review_threads.ts resolve  <THREAD_ID> [<THREAD_ID> ...]
     review_threads.ts resolve  -              표준 입력에서 공백이나 줄로 나뉜 THREAD_ID 를 읽는다
 
@@ -142,8 +170,8 @@ function gh(args: string[], env: Record<string, string> = {}): [number, string, 
   return [done.code, done.stdout, done.stderr]
 }
 
-const KNOWN_FLAGS = new Set(['--count', '--resolve', '--dry-run', '--with-pending', '--allow-refs', '--repo', '--marker', '--pr', '--fix-commit'])
-const VALUE_FLAGS = new Set(['--repo', '--marker', '--pr', '--fix-commit'])
+const KNOWN_FLAGS = new Set(['--count', '--resolve', '--dry-run', '--with-pending', '--allow-refs', '--repo', '--marker', '--pr', '--fix-commit', '--reviewer', '--limit'])
+const VALUE_FLAGS = new Set(['--repo', '--marker', '--pr', '--fix-commit', '--reviewer', '--limit'])
 
 const CALL_EXAMPLES: Record<string, string> = {
   'reply-batch': `받는 꼴: reply-batch 의 map 은 JSON 객체 {"THREAD_ID": "본문"} 이거나 줄마다 THREAD_ID<탭>본문파일 인 TSV 다. --pr, --resolve --fix-commit SHA, --dry-run, --with-pending, --allow-refs, --repo 를 받는다.
@@ -161,6 +189,8 @@ const CALL_EXAMPLES: Record<string, string> = {
 예시: node review_threads.ts list-all owner repo 1`,
   carried: `받는 꼴: carried 는 owner, repo, PR번호 를 받는다. --marker 로 문구를 바꾼다.
 예시: node review_threads.ts carried owner repo 1`,
+  rounds: `받는 꼴: rounds 는 owner, repo, PR번호 를 받는다. --reviewer 로 리뷰어를, --limit 로 묻지 않는 재리뷰 횟수를 정한다.
+예시: node review_threads.ts rounds owner repo 1 --limit 3`,
 }
 
 // `--repo=o/r` 처럼 값이 붙은 꼴은 이름만 본다. `-` 는 표준 입력이라 옵션이 아니다.
@@ -351,6 +381,79 @@ function cmdCarried(host: string, owner: string, repo: string, num: string, mark
   return 0
 }
 
+export type RoundReview = { id: string; author: string | null; commit: string | null; submittedAt: string | null }
+export type RoundThread = { resolved: boolean; reviewId: string | null; body: string }
+export type RoundDecision = {
+  reviewer: string | null
+  rounds: number
+  rereviews: number
+  limit: number
+  new_p12: number
+  ask: boolean
+}
+
+// 첫 줄에 P1 이나 P2 낱말이 있으면 높은 등급이다. `P10` 과 `MP2` 는 아니다
+export function isHighSeverity(body: string): boolean {
+  const firstLine = body.split('\n').find((line) => line.trim()) ?? ''
+  return /(?<![A-Za-z0-9])P[12](?![0-9])/.test(firstLine)
+}
+
+// 리뷰어를 주지 않으면 PR 작성자가 아닌 마지막 리뷰의 작성자를 쓴다.
+// 같은 커밋에 남긴 리뷰 여러 개는 라운드 하나다. 재리뷰는 새 커밋에서 다시 받은 리뷰이기 때문이다.
+export function decideRounds(
+  reviews: RoundReview[],
+  threads: RoundThread[],
+  opts: { reviewer?: string; prAuthor?: string | null; limit?: number } = {},
+): RoundDecision {
+  const limit = opts.limit ?? DEFAULT_ROUND_LIMIT
+  const ordered = [...reviews].sort((a, b) => (a.submittedAt ?? '').localeCompare(b.submittedAt ?? ''))
+  const reviewer = opts.reviewer ?? ordered.filter((r) => r.author && r.author !== opts.prAuthor).at(-1)?.author ?? null
+  const mine = ordered.filter((r) => r.author !== null && r.author === reviewer)
+  const commits: string[] = []
+  for (const review of mine) {
+    const key = review.commit ?? review.id
+    if (!commits.includes(key)) commits.push(key)
+  }
+  const rounds = commits.length
+  const rereviews = Math.max(rounds - 1, 0)
+  const last = mine.at(-1)
+  const lastKey = last ? (last.commit ?? last.id) : undefined
+  const lastIds = new Set(mine.filter((r) => (r.commit ?? r.id) === lastKey).map((r) => r.id))
+  const newP12 = threads.filter((t) => !t.resolved && t.reviewId !== null && lastIds.has(t.reviewId) && isHighSeverity(t.body)).length
+  return { reviewer, rounds, rereviews, limit, new_p12: newP12, ask: rereviews > limit && newP12 > 0 }
+}
+
+function cmdRounds(host: string, owner: string, repo: string, num: string, reviewer: string | undefined, limit: number): number {
+  const [code, out, err] = gh(['api', 'graphql', '-f', `query=${ROUNDS_QUERY}`, '-f', `owner=${owner}`, '-f', `repo=${repo}`, '-F', `num=${num}`], { GH_HOST: host })
+  if (code !== 0) {
+    failure(err, out)
+    return 1
+  }
+  const pull = JSON.parse(out).data.repository.pullRequest
+  if (pull.reviews.totalCount > PAGE_SIZE) {
+    // 앞 라운드가 빠지면 재리뷰 횟수가 줄어 물어야 할 때 묻지 않는다
+    write(2, `리뷰 ${pull.reviews.totalCount}건 중 ${PAGE_SIZE}건만 조회해 재리뷰 횟수를 세지 못했다\n`)
+    return 1
+  }
+  if (pull.reviewThreads.totalCount > PAGE_SIZE) {
+    // 잘린 스레드로 0 을 내면 물어야 할 때 묻지 않는다
+    write(2, `스레드 ${pull.reviewThreads.totalCount}건 중 ${PAGE_SIZE}건만 조회해 새 지적을 세지 못했다\n`)
+    return 1
+  }
+  const reviews: RoundReview[] = pull.reviews.nodes.map((r: Json) => ({
+    id: r.id,
+    author: r.author?.login ?? null,
+    commit: r.commit?.oid ?? null,
+    submittedAt: r.submittedAt ?? null,
+  }))
+  const threads: RoundThread[] = pull.reviewThreads.nodes.map((t: Json) => {
+    const first = t.comments.nodes[0] ?? {}
+    return { resolved: t.isResolved, reviewId: first.pullRequestReview?.id ?? null, body: first.body || '' }
+  })
+  emit(decideRounds(reviews, threads, { reviewer, prAuthor: pull.author?.login ?? null, limit }))
+  return 0
+}
+
 let stdinText: string | null = null
 
 function readStdin(): string {
@@ -459,6 +562,21 @@ export function main(argv: string[]): number {
     marker = args[at + 1]
     args.splice(at, 2)
   }
+  let reviewer: string | undefined
+  const reviewerAt = args.indexOf('--reviewer')
+  if (reviewerAt >= 0) {
+    if (!args[reviewerAt + 1]) return usage(commandOf(args))
+    reviewer = args[reviewerAt + 1]
+    args.splice(reviewerAt, 2)
+  }
+  let limit = DEFAULT_ROUND_LIMIT
+  const limitAt = args.indexOf('--limit')
+  if (limitAt >= 0) {
+    const value = args[limitAt + 1]
+    if (!value || !/^[0-9]+$/.test(value)) return failUsage(`--limit 는 0 이상의 정수여야 한다: ${value ?? ''}`, commandOf(args))
+    limit = Number(value)
+    args.splice(limitAt, 2)
+  }
   let pr: number | undefined
   const prAt = args.findIndex((a) => a === '--pr' || a.startsWith('--pr='))
   if (prAt >= 0) {
@@ -502,7 +620,9 @@ export function main(argv: string[]): number {
     }
   }
 
-  if ((cmd === 'list' || cmd === 'list-all' || cmd === 'carried') && rest.length === 3) {
+  if ((reviewerAt >= 0 || limitAt >= 0) && cmd !== 'rounds') return failUsage(`--reviewer, --limit 는 rounds 에만 쓴다: ${cmd}`, cmd)
+
+  if ((cmd === 'list' || cmd === 'list-all' || cmd === 'carried' || cmd === 'rounds') && rest.length === 3) {
     givenOwner = rest[0]
     givenRepo = rest[1]
   }
@@ -532,6 +652,7 @@ export function main(argv: string[]): number {
     return code
   }
   if (cmd === 'carried') return rest.length === 3 ? cmdCarried(host, rest[0], rest[1], rest[2], marker) : usage(cmd)
+  if (cmd === 'rounds') return rest.length === 3 ? cmdRounds(host, rest[0], rest[1], rest[2], reviewer, limit) : usage(cmd)
   if (cmd === 'resolve') {
     const ids = splitThreadIds(rest)
     return ids.length ? cmdResolve(host, ids) : usage(cmd)
