@@ -2,6 +2,13 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.6.1 (2026-12-10)
+
+- Colima가 default가 아닌 프로필이면 VM 안 trim 경로를 `/mnt/lima-colima-<프로필>`로 잡는다
+- Node 컴파일 캐시는 실행 중인 node가 쓰는 폴더를 남기고 나머지 버전 폴더만 지운다
+- Docker 이미지 dry-run 합계는 태그가 여러 개인 이미지를 한 번만 센다
+- 워크트리가 사라진 대화 기록은 조사 시각으로 나이를 계산해 조사 때 기준에 든 폴더만 지운다
+
 ## 0.6.0 (2026-12-07)
 
 - 플러그인 캐시의 옛 버전 폴더를 조사하고, 설치 기록에도 없고 실행 중 프로세스도 쓰지 않는 버전과 실패한 설치의 임시 폴더를 승인 뒤 지운다(`survey_plugin_cache.ts`, `delete_plugin_cache.ts`).
