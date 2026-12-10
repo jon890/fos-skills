@@ -206,6 +206,70 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     assert.equal(saved.includes('feat-a'), false)
   })
 
+  const publishFeature = (w: World, folder: string, design: string) => {
+    const spec = [
+      '# 기능', '', '확인: 2026-12-10', '', '## 목표', '', '목표 문장이다.', '',
+      '## 요구사항과 인수 조건', '', '| ID | 내용 |', '| --- | --- |', '| REQ1 | 한다 |', '',
+    ].join('\n')
+    mkdirSync(join(w.a.repo, folder), { recursive: true })
+    writeFileSync(join(w.a.repo, folder, 'spec.md'), spec)
+    writeFileSync(join(w.a.repo, folder, 'design.md'), design)
+    gitA(w, w.a.repo, 'add', folder)
+    gitA(w, w.a.repo, 'commit', '-q', '-m', 'feature')
+    gitA(w, w.a.repo, 'push', '-q', 'origin', 'HEAD:refs/heads/main')
+    const rows = items(w.a)
+    rows[0].feature = folder
+    setItems(w.a, rows)
+  }
+  const featureSpec = (folder: string) => [
+    '---', 'version: 1', 'kind: work', 'branch: fix/small', 'common: spec-common.md',
+    'worker: {agent: claude, model: claude-opus-5-5, effort: medium, row: impl-explore, reason: 테스트}',
+    'board: {id: feat-a, pr_row: 1}',
+    `loop: {spec: ${folder}/spec.md, stages: "implementation 1/1"}`,
+    'permissions: []', '---', '기능 구현 본문이다.', '',
+  ].join('\n')
+
+  test('받은 기능 지시서의 PR 줄은 기준 브랜치 설계 표로 받는 항목에 만든다', () => {
+    const w = world()
+    writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
+    const folder = 'docs/features/retarget-pr'
+    publishFeature(w, folder, [
+      '# 설계', '', '## PR 나눔', '',
+      '| 번호 | 이름 | 맡는 요구사항 | 앞 PR |', '| --- | --- | --- | --- |', '| 1 | 구현 | REQ1 | - |', '',
+    ].join('\n'))
+    writeFileSync(join(w.a.repo, 'w1.md'), featureSpec(folder))
+    enqueue(w.a, 'w1', 'feat-a', 0, { stage: 'implementation 1/1' })
+    const done = tick(w.a, 10)
+    assert.deepEqual(kinds(done), ['DISTRIBUTED'], JSON.stringify(done))
+    const received = syncB(w)
+    assert.match(String(received.stdout), /HANDOFF-RECEIVED/)
+    assert.match(String(received.stdout), /HANDOFF-PR-ROWS issue-7 설계의 PR 나눔 표로 PR 줄 1 을 맞췄다/)
+    const row = items(w.b)[0]
+    const rows = row['pr-rows'] as Array<{ number: number }>
+    assert.equal(rows.some((one) => one.number === 1), true, JSON.stringify(row['pr-rows']))
+    const saved = readFileSync(join(w.b.repo, '.orch', 'specs', `handoff-${readRecords(w.a.repo)[0].id}.md`), 'utf8')
+    const read = readSpecFrontmatter(saved)
+    assert.equal(read.format, 'frontmatter', saved)
+    if (read.format === 'frontmatter') assert.equal(read.meta.board.pr_row, 1)
+  })
+
+  test('설계에 PR 나눔 표가 없으면 받은 지시서의 PR 줄을 뺀다', () => {
+    const w = world()
+    writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
+    const folder = 'docs/features/retarget-pr'
+    publishFeature(w, folder, '# 설계\n\n## 구조\n\n표가 없다.\n')
+    writeFileSync(join(w.a.repo, 'w1.md'), featureSpec(folder))
+    enqueue(w.a, 'w1', 'feat-a', 0, { stage: 'implementation 1/1' })
+    const done = tick(w.a, 10)
+    assert.deepEqual(kinds(done), ['DISTRIBUTED'], JSON.stringify(done))
+    const received = syncB(w)
+    assert.match(String(received.stdout), /설계에 PR 나눔 표가 없다/)
+    const saved = readFileSync(join(w.b.repo, '.orch', 'specs', `handoff-${readRecords(w.a.repo)[0].id}.md`), 'utf8')
+    const read = readSpecFrontmatter(saved)
+    assert.equal(read.format, 'frontmatter', saved)
+    if (read.format === 'frontmatter') assert.equal(read.meta.board.pr_row, undefined)
+  })
+
   test('비공개 낱말이 든 지시서는 넘기지 않는다', () => {
     for (const unattended of [true, false]) {
       const w = world()

@@ -484,19 +484,28 @@ export function retargetReceivedSpec(raw: string, itemId: string, commonFile: st
   return updated
 }
 
-// 닫는 구분자와 본문은 원문 그대로 둔다. 갱신 결과를 같은 판독기로 확인한다.
-export function updateSpecFrontmatter(raw: string, path: string[], value: unknown): string {
+function rewriteFrontmatter(raw: string, edit: (doc: Document) => void): string {
   const previous = readSpecFrontmatter(raw)
   const parts = frontmatterParts(raw)
   if (previous.format !== 'frontmatter' || !parts) throw new Error('유효한 프론트매터가 있는 지시서만 고칠 수 있다')
   const doc = yaml().parseDocument(parts.yamlText)
-  doc.setIn(path, value)
+  edit(doc)
   const newline = parts.lines[0].endsWith('\r') ? '\r\n' : '\n'
   const header = doc.toString({ lineWidth: 0 }).replaceAll('\n', newline)
   const updated = `${raw.split('\n', 1)[0]}\n${header}${parts.lines.slice(parts.close).join('\n')}`
   const checked = readSpecFrontmatter(updated)
   if (checked.format === 'invalid') throw new Error(specDiagnostics(checked).join('\n'))
   return updated
+}
+
+// 닫는 구분자와 본문은 원문 그대로 둔다. 갱신 결과를 같은 판독기로 확인한다.
+export function updateSpecFrontmatter(raw: string, path: string[], value: unknown): string {
+  return rewriteFrontmatter(raw, (doc) => { doc.setIn(path, value) })
+}
+
+// 칸 하나를 지운다. 고친 결과가 스키마에 맞지 않으면 오류다
+export function deleteSpecFrontmatter(raw: string, path: string[]): string {
+  return rewriteFrontmatter(raw, (doc) => { doc.deleteIn(path) })
 }
 
 // 검증한 값이 그 동작을 허락하는지. 빈 목록은 아무 외부 쓰기도 허락하지 않는다

@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { allows, readSpecFrontmatter, retargetReceivedSpec, specOutputPaths } from '../scripts/lib/spec-frontmatter.ts'
+import { allows, deleteSpecFrontmatter, readSpecFrontmatter, retargetReceivedSpec, specOutputPaths } from '../scripts/lib/spec-frontmatter.ts'
 import { artifactInstruction, boardIdOf, branchesOf, experimentOf, featureSpecOf, featureStagesOf, launchBranch, prRowLine, selectionsOf, specInstruction } from '../scripts/lib/spec.ts'
 import { prDecisionOf } from '../scripts/lib/completion.ts'
 import { selectionVerdict } from '../scripts/lib/selection.ts'
@@ -515,6 +515,17 @@ describe('받은 지시서 경로', () => {
     assert.equal(read.meta.board.id, 'issue-7')
     assert.equal(read.meta.board.new, undefined)
     assert.equal(read.meta.common, commonFile)
+  })
+
+  test('PR 줄만 지워도 보드 항목과 본문은 남는다', () => {
+    const text = minimal('board: {id: issue-7, pr_row: 1}', 'spec-common.md', '본문이다.\n')
+    const saved = deleteSpecFrontmatter(text, ['board', 'pr_row'])
+    const read = readSpecFrontmatter(saved)
+    assert.equal(read.format, 'frontmatter', saved)
+    if (read.format !== 'frontmatter') return
+    assert.equal(read.meta.board.id, 'issue-7')
+    assert.equal(read.meta.board.pr_row, undefined)
+    assert.match(read.body, /본문이다/)
   })
 
   test('보드 없음과 상대 경로 공통 지시서, 옛 형식은 고치지 않는다', () => {

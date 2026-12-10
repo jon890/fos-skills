@@ -44,6 +44,8 @@
 //     요청에 specs 칸이 있으면 지시서 본문을 <orch 루트>/specs/handoff-<번호>.md 에 저장한다. 본문이 여럿이면 handoff-<번호>-1.md 부터다.
 //     저장할 때 프론트매터의 보드 항목은 받은 항목 id 로, 절대 경로나 홈 경로인 공통 지시서는 이 맥의 spec-common.md 로 바꾼다.
 //     기능 스펙과 담당 경로가 이 저장소 안의 파일을 가리키면 저장소 상대 경로로 바꾼다.
+//     board.pr_row 가 있으면 기준 브랜치(브랜치 없는 인계는 origin/main) 설계의 PR 나눔 표로 받은 항목의 PR 줄을 만든다.
+//     표에 그 번호가 없으면 지시서에서 뺀다. 없는 번호를 두면 띄우기 검사가 받는 항목에 PR 줄이 없다고 거절한다.
 //     브랜치가 달라 받기 전에 돌아가는 요청은 저장하지 않는다. 다음 --sync 가 다시 저장한다.
 //     맡지 못하면 항목을 작업 대기로 두고 이유를 알린다. 같은 인계가 다시 오면 항목을 더하지 않고 기존 상태의 회신을 보낸다.
 //   회신: 보낸 코디네이터가 지금 등록한 상대이고 수신 맥이 맡은 쪽으로 보이면 인계 번호가 그대로인 원본 항목만 내린다.
@@ -53,12 +55,12 @@
 //   HANDOFF-RECEIVED <항목> <번호>, HANDOFF-DONE <항목> <번호> <설명>,
 //   HANDOFF-WAIT <항목|번호> <이유>, HANDOFF-REFUSED <이유>, HANDOFF-SKIP <메시지 id> <이유>, 끝 줄 HANDOFF-SYNC <처리한 수>,
 //   HANDOFF-STOPPED <항목> <워크트리>, HANDOFF-WIP <항목> <커밋>, HANDOFF-RETURN-FAILED <항목> <번호> <이유>(보낸 쪽과 받은 쪽 모두),
-//   HANDOFF-ADDRESS <상대 id> <옛 주소> <새 주소>.
+//   HANDOFF-ADDRESS <상대 id> <옛 주소> <새 주소>, HANDOFF-PR-ROWS <항목> <설계 표로 맞춘 줄 또는 지시서에서 뺀 이유>.
 // 종료 코드: 0 성공(--sync 는 기다리는 일이 있어도 0), 1 송신을 거절했거나 보내지 못했다, 2 사용법 오류
 
 import { spawnSync } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { isAbsolute, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { boardPath } from '../lib/board-file.ts'
 import { BOARD_BIN, readBoard } from '../lib/board.ts'
@@ -80,7 +82,8 @@ import { unattended } from '../lib/machine-config.ts'
 import { environmentPeers, loadMachinePolicy, loadRepoConfig, repoConfigPath, repoIdentity, setRepoCoordinator } from '../lib/multi-mac-policy.ts'
 import { orcaJson } from '../lib/orca.ts'
 import { ensure } from '../lib/paths.ts'
-import { retargetReceivedSpec } from '../lib/spec-frontmatter.ts'
+import { tableOfDocs } from '../lib/design-table.ts'
+import { deleteSpecFrontmatter, readSpecFrontmatter, retargetReceivedSpec } from '../lib/spec-frontmatter.ts'
 import { diffFindings, findingsText, messageFindings, nameFindings, readListedWords, readPrivateWords, stagedDiff, stagedNames } from '../lib/private-words.ts'
 import { run, scriptCommand } from '../lib/proc.ts'
 import { stopWorker } from '../lib/workers.ts'
@@ -418,14 +421,83 @@ function freeItemId(env: Env, base: string): string {
 
 // 받은 지시서 본문을 띄울 수 있게 저장한다. 하나면 handoff-<번호>.md, 여럿이면 1부터 번호를 붙인다.
 // 보드 항목과 절대 경로 공통 지시서는 이 맥에 맞추고, 같은 내용이면 덮어쓴다.
-function saveHandoffSpecs(repo: string, id: string, specs: string[] | undefined, itemId: string): void {
-  if (!specs || specs.length === 0) return
+function saveHandoffSpecs(repo: string, id: string, specs: string[] | undefined, itemId: string): string[] {
+  if (!specs || specs.length === 0) return []
   const dir = ensure('specs', repo)
   const commonFile = join(dir, 'spec-common.md')
-  specs.forEach((text, index) => {
-    const name = specs.length === 1 ? `handoff-${id}.md` : `handoff-${id}-${index + 1}.md`
-    writeFileSync(join(dir, name), retargetReceivedSpec(text, itemId, commonFile, repo))
+  return specs.map((text, index) => {
+    const file = join(dir, specs.length === 1 ? `handoff-${id}.md` : `handoff-${id}-${index + 1}.md`)
+    writeFileSync(file, retargetReceivedSpec(text, itemId, commonFile, repo))
+    return file
   })
+}
+
+// 저장소 안 상대 경로만 기능 폴더로 쓴다. 절대 경로와 홈 경로는 이 맥의 다른 파일일 수 있다
+function featureFolder(spec: string | undefined): { folder: string; spec: string } | null {
+  if (!spec || spec.startsWith('~') || isAbsolute(spec)) return null
+  const rel = spec.replace(/^\.\//, '').replaceAll('\\', '/')
+  if (!rel || rel.split('/').some((part) => part === '' || part === '..')) return null
+  const folder = rel.split('/').slice(0, -1).join('/')
+  return folder ? { folder, spec: rel } : null
+}
+
+function showFile(repo: string, commit: string, file: string): string | null {
+  const shown = git(repo, ['show', `${commit}:${file}`])
+  return shown.code === 0 ? shown.stdout : null
+}
+
+// 설계를 읽을 커밋. 브랜치 없는 인계는 기준 브랜치다. 이 맥에 없으면 받아 온다
+function designCommit(repo: string, branch: string, commit: string): string | null {
+  if (commit) {
+    if (git(repo, ['cat-file', '-e', `${commit}^{commit}`]).code !== 0) git(repo, ['fetch', '--quiet', 'origin', branch || commit])
+    const sha = git(repo, ['rev-parse', '--verify', '-q', `${commit}^{commit}`])
+    return sha.code === 0 ? sha.stdout.trim() : null
+  }
+  git(repo, ['fetch', '--quiet', 'origin', 'main'])
+  for (const ref of ['origin/HEAD', 'origin/main']) {
+    const sha = git(repo, ['rev-parse', '--verify', '-q', `${ref}^{commit}`])
+    if (sha.code === 0) return sha.stdout.trim()
+  }
+  return null
+}
+
+// 보낸 쪽 PR 줄 번호는 받은 항목에 없다. 기준 브랜치 설계 표로 줄을 만들고, 표에 없는 번호는 지시서에서 뺀다
+function restoreReceivedPrRows(env: Env, record: HandoffRecord, files: string[]): void {
+  const targets = files.flatMap((file) => {
+    const read = readSpecFrontmatter(readFileSync(file, 'utf8'))
+    if (read.format !== 'frontmatter' || read.meta.board.pr_row === undefined) return []
+    return [{ file, row: read.meta.board.pr_row, spec: read.meta.loop.spec }]
+  })
+  if (targets.length === 0) return
+  const sha = designCommit(env.repo, record.branch, record.commit)
+  for (const target of targets) {
+    const located = featureFolder(target.spec)
+    const docs = sha && located ? { design: showFile(env.repo, sha, `${located.folder}/design.md`), spec: showFile(env.repo, sha, located.spec) } : null
+    const table = docs && (docs.design !== null || docs.spec !== null) ? tableOfDocs(docs.design, docs.spec) : null
+    if (sha && table?.kind === 'valid') {
+      const applied = boardCall(env, ['pr-rows-apply', record.item, '--pr-rows', JSON.stringify(table.rows), '--design', sha])
+      if (!applied.ok) say(`HANDOFF-PR-ROWS ${record.item} PR 줄을 만들지 못했다: ${applied.error}`)
+    }
+    const item = findItem(env, record.item)
+    const rows = Array.isArray(item?.['pr-rows']) ? item['pr-rows'] as Array<{ number?: unknown }> : []
+    if (rows.some((row) => row.number === target.row)) {
+      say(`HANDOFF-PR-ROWS ${record.item} 설계의 PR 나눔 표로 PR 줄 ${target.row} 을 맞췄다`)
+      continue
+    }
+    try {
+      writeFileSync(target.file, deleteSpecFrontmatter(readFileSync(target.file, 'utf8'), ['board', 'pr_row']))
+    } catch (e) {
+      say(`HANDOFF-PR-ROWS ${record.item} 지시서의 PR 줄 ${target.row} 을 빼지 못했다: ${(e as Error).message}`)
+      continue
+    }
+    const why = !sha ? '기준 브랜치를 읽지 못했다'
+      : !located ? '기능 스펙 경로가 이 저장소 안이 아니다'
+      : !docs || (docs.design === null && docs.spec === null) ? '설계 문서를 읽지 못했다'
+      : !table || table.kind === 'absent' ? '설계에 PR 나눔 표가 없다'
+      : table.kind === 'invalid' ? `설계의 PR 나눔 표를 읽지 못했다. ${table.problems[0] ?? ''}`.trim()
+      : `표에 PR 줄 ${target.row} 이 없다`
+    say(`HANDOFF-PR-ROWS ${record.item} ${why}. 지시서에서 PR 줄 ${target.row} 을 뺐다`)
+  }
 }
 
 function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome {
@@ -443,7 +515,7 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
   if (record) {
     if (!record.messages.includes(messageId)) record.messages.push(messageId)
     writeRecord(env.repo, record)
-    saveHandoffSpecs(env.repo, m.id, m.specs, record.item)
+    restoreReceivedPrRows(env, record, saveHandoffSpecs(env.repo, m.id, m.specs, record.item))
     // 같은 인계가 다시 왔다. 회신까지 끝났으면 회신만 다시 보낸다
     if (finished(record)) return reply(env, record)
     return continueReceive(env, record)
@@ -473,7 +545,7 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
   // 보드 항목을 먼저 올린 뒤 기록을 남긴다. 항목 없이 기록만 남아 맡음까지 가는 일을 막는다
   ensureItem(env, record)
   writeRecord(env.repo, record)
-  saveHandoffSpecs(env.repo, m.id, m.specs, record.item)
+  restoreReceivedPrRows(env, record, saveHandoffSpecs(env.repo, m.id, m.specs, record.item))
   for (const sent of sentBefore) endByHandoff(sent.id, 'returned')
   return continueReceive(env, record)
 }
