@@ -1,1 +1,0 @@
-- 검증 명령에 적은 `verify-task*.spec.ts` 같은 glob 테스트 이름을 잘린 파일 이름으로 막지 않고, `test-times.ts` 처럼 `test-` 로 시작하는 운영 코드를 테스트로 세지 않는다.
