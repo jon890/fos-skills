@@ -143,6 +143,23 @@ describe('이미지 조사 파일로 rmi', () => {
     assert.deepEqual(sent(), [])
   })
 
+  test('태그가 둘인 이미지는 dry-run 합계에서 한 번만 센다', () => {
+    const shared = 'e'.repeat(12)
+    const images = [
+      { class: '미사용', size: '300MB', size_bytes: 300_000_000, ref: 'app:1', rmi: 'app:1', id: shared, created: '', created_since: '' },
+      { class: '미사용', size: '300MB', size_bytes: 300_000_000, ref: 'app:latest', rmi: 'app:latest', id: shared, created: '', created_since: '' },
+      { class: '미사용', size: '1.2GB', size_bytes: 1_200_000_000, ref: 'other:1', rmi: 'other:1', id: 'f'.repeat(12), created: '', created_since: '' },
+      { class: '미사용', size: '10MB', size_bytes: 10_000_000, ref: 'no-id:1', rmi: 'no-id:1', created: '', created_since: '' },
+      { class: '미사용', size: '10MB', size_bytes: 10_000_000, ref: 'no-id:2', rmi: 'no-id:2', created: '', created_since: '' },
+    ]
+    const { runFile } = withFile('desktop-linux', images)
+    const done = runFile('docker-desktop', '미사용')
+    assert.equal(done.code, 0, done.stderr)
+    // 같은 id 300MB 는 한 번, 다른 이미지 1.2GB, id 없는 두 행은 각각 10MB. 300+1200+10+10 = 1520MB → 1.5GB
+    assert.ok(done.stdout.includes('대상: 이미지 조사 파일의 미사용 5개, 합계 최대 1.5GB\n'), done.stdout)
+    assert.ok(done.stdout.includes('rmi app:1\n') && done.stdout.includes('rmi app:latest\n'), done.stdout)
+  })
+
   test('--apply 는 그 분류의 이미지마다 rmi 를 따로 보낸다', () => {
     const { runFile, sent } = withFile()
     const done = runFile('docker-desktop', '확인 필요(최근 생성)', ['--apply'])
