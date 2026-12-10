@@ -107,7 +107,7 @@ KEEP="$(NODE_COMPILE_CACHE="$CACHE" node -p "require('node:module').getCompileCa
 [ -n "$KEEP" ] && [ "$(dirname "$KEEP")" = "$CACHE" ] || { printf '%s\n' "실행 중인 node 의 컴파일 캐시 폴더를 정하지 못했다. 아무것도 지우지 않았다." >&2; exit 1; }
 find "$CACHE" -mindepth 1 -maxdepth 1 -type d -print | while IFS= read -r dir; do
   [ "$dir" = "$KEEP" ] && continue
-  rm -rf "$dir"
+  rm -rf "${dir:?}"
 done
 ```
 
