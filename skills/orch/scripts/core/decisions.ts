@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { payload } from './completion.ts'
+import { withoutFollowUpTurn } from './follow-up-turn.ts'
 import { senderOf } from './message-fields.ts'
 import { dispatchOf } from './questions.ts'
 import type { Message } from './questions.ts'
@@ -7,6 +8,12 @@ import type { BoardItem } from './board.ts'
 
 export type Entry = { key: string; question?: { id: unknown; dispatch: string; text: string }; item?: { id: string; text: string } }
 export const NOTE_LINE = /^참고\s*:/
+export const DECISION_ACK = '사용자에게 올렸다. 직접 정하지 말고 사용자 답을 기다린다.'
+export const DECISION_HOLD = '사용자 결정의 답을 기다린다'
+
+export function isDecisionAck(body: unknown): boolean {
+  return typeof body === 'string' && withoutFollowUpTurn(body) === DECISION_ACK
+}
 export const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 export const flatten = (value: unknown) => String(value || '').replace(/\s+/g, ' ').trim()
 

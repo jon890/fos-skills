@@ -32,6 +32,8 @@ console.log(JSON.stringify({ ok: true, result }))
   process.env.ORCA = orca
   process.env.ORCH_REAL_ORCA = orca
   process.env.RECEIVED = join(repo, 'received.jsonl')
+  process.env.SEND_TO_WORKER = join(repo, 'send-to-worker.ts')
+  writeFileSync(process.env.SEND_TO_WORKER, 'process.exitCode = 0\n')
   // 사용자 입력 기록(lib/user-active.ts)을 이 머신의 폴더에서 읽지 않는다
   process.env.ORCH_MACHINE_DIR = join(repo, 'machine')
 })

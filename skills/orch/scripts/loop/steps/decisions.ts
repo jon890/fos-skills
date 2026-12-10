@@ -15,7 +15,7 @@ export async function notifyPendingDecisions(ctx: StepContext, state: StepState)
   for (const { run } of runs) {
     if (!run || !pendingDecisions.has(run)) continue
     try {
-      await notifyDecisions(ctx.repo, run, pendingDecisions.get(run)!, run === primary, Date.now(), rowsOf(run, ctx.lookup))
+      await notifyDecisions(ctx.repo, run, pendingDecisions.get(run)!, run === primary, Date.now(), rowsOf(run, ctx.lookup), state.acknowledged.get(run))
       report('decisions', null, { run })
     } catch (e) {
       report('decisions', oneLine(e), { run })

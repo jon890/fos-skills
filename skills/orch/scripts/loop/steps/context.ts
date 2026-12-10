@@ -160,6 +160,7 @@ export type StepState = {
   waiting: Map<string, Waiting>
   // 질문 확인이 낸다. 질문을 읽지 못한 Run 은 없다
   pending: Map<string, Pending>
+  acknowledged: Map<string, Set<string>>
   // 열린 PR 조회가 낸다
   prs: Prs
   // CI 감시가 낸다. 열린 PR 을 읽지 못했거나 감시가 실패한 틱은 없다. 그때는 부모가 이전 값을 둔다
@@ -192,5 +193,5 @@ export function stepContext(config: Context, n: number, kind: StepContext['kind'
 }
 
 export function initialState(): StepState {
-  return { errors: {}, waiting: new Map(), pending: new Map(), prs: { ok: false, error: '열린 PR 을 아직 읽지 않았다' }, ciStale: new Set(), base: '', tails: new Map(), conflictBase: '', found: null }
+  return { errors: {}, waiting: new Map(), pending: new Map(), acknowledged: new Map(), prs: { ok: false, error: '열린 PR 을 아직 읽지 않았다' }, ciStale: new Set(), base: '', tails: new Map(), conflictBase: '', found: null }
 }

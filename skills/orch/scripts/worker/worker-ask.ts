@@ -63,6 +63,7 @@
 //     출력 앞뒤에 다른 줄이 섞여도 마지막 JSON 객체를 읽는다. JSON 이 없으면 값이 없는 것으로 본다
 
 import { objectOr } from '../core/json.ts'
+import { isDecisionAck } from '../core/decisions.ts'
 import { appendFileSync, readFileSync, statSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -447,7 +448,7 @@ async function main(argv: string[]): Promise<number> {
       const answer = answerOf(done.stdout)
       if (answer) {
         answered(answer, output)
-        const missing = values.decision ? missingAnswers(question, answer) : []
+        const missing = values.decision && !isDecisionAck(answer) ? missingAnswers(question, answer) : []
         if (missing.length) err(`worker-ask: 답에 빠진 결정이 있다(${missing.join(', ')}). 빠진 결정만 코디네이터에게 다시 묻는다`)
         return 0
       }
