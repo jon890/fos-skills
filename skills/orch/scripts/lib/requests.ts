@@ -447,7 +447,9 @@ export function noticeSubject(kind: string, record: Pick<RequestRecord, 'number'
   return build(`${[...record.title].slice(0, room).join('').trimEnd()}…`)
 }
 
-export function requestNotice(target: string, kind: string, record: RequestRecord, text: string): { ok: true } | { ok: false; error: string } {
+export type RequestSendResult = { ok: true } | { ok: false; error: string; unconfirmed?: true }
+
+export function requestNotice(target: string, kind: string, record: RequestRecord, text: string): RequestSendResult {
   const subject = noticeSubject(kind, record)
   const sent = notifyRun(target, kind, text, null, {
     subject,
@@ -458,7 +460,7 @@ export function requestNotice(target: string, kind: string, record: RequestRecor
   if (sent.ok) return { ok: true }
   // Orca 오류 문자열의 명령 인자에 요청 본문과 제목이 들어간다. 연동 진단에는 그 값을 가린다.
   const error = record.delivery_id === undefined ? sent.error : sent.error.replaceAll(text, '<요청 본문>').replaceAll(subject, '<요청 제목>')
-  return { ok: false, error }
+  return sent.unconfirmed ? { ok: false, error, unconfirmed: true } : { ok: false, error }
 }
 
 export type AnswerResult =
@@ -534,7 +536,8 @@ function answerLocked(repo: string, number: number, action: RequestAction, reaso
     const sent = requestNotice(target, kind, record, replyText(record, next, reason))
     if (!sent.ok) return { ok: false, code: 1, line: `REQUEST-SEND-FAIL ${record.id} ${sent.error.replace(/\s+/g, ' ').slice(0, 200)}` }
   }
-  const updated: RequestRecord = { ...record, state: next, reason, updated_at: now, pending_done: null, history: [...record.history, { at: now, state: next, reason, run: by }] }
+  // 답 알림이 성공하면 최초 보내기의 전달 미확인은 끝이다. 새 요청 알림을 다시 보내지 않는다.
+  const updated: RequestRecord = { ...withoutDeliveryState(record), state: next, reason, updated_at: now, pending_done: null, history: [...record.history, { at: now, state: next, reason, run: by }] }
   if (completion.result) updated.result = completion.result
   if (record.state !== next || record.reason !== reason) updated.response_version = (record.response_version ?? 1) + 1
   writeRequest(updated)
@@ -595,17 +598,28 @@ export function markAckNoticed(repo: string, number: number, at: string): void {
   }, { waitMs: 60_000, staleMs: 180_000 })
 }
 
+function withoutDeliveryState(record: RequestRecord): RequestRecord {
+  if (record.delivery_state === undefined) return record
+  const next = { ...record }
+  delete next.delivery_state
+  return next
+}
+
 // 새 요청을 연다(orch request send). 기록을 쓰고 notify 로 메인에게 보낸 뒤 첫 보드 항목을 만든다. 모두 R<n>.json.lock 안에서 한다.
-// 답 명령도 같은 잠금 안에서 최신 기록을 읽으므로, 메인의 답이 첫 보드 쓰기보다 먼저 쓰여 덮이는 일이 없다. 보내기가 실패하면 기록을 지운다
-export function openRequest(record: RequestRecord, notify: () => { ok: true } | { ok: false; error: string }): { ok: true; boards: BoardOutcome[] } | { ok: false; error: string } {
+// 답 명령도 같은 잠금 안에서 최신 기록을 읽으므로, 메인의 답이 첫 보드 쓰기보다 먼저 쓰여 덮이는 일이 없다.
+// Orca 가 거절하면 기록을 지운다. 시간 초과나 영수증 id 가 없으면 delivery_state pending 으로 남기고, 루프가 확인하면 그 칸을 지우고 보드를 만든다.
+export function openRequest(record: RequestRecord, notify: () => RequestSendResult): { ok: true; boards: BoardOutcome[] } | { ok: false; error: string; unconfirmed?: true } {
   return lockRequest(record.repo, record.number, () => {
-    writeRequest(record)
+    writeRequest({ ...record, delivery_state: 'pending' })
     const sent = notify()
     if (!sent.ok) {
+      if (sent.unconfirmed) return { ok: false, error: sent.error, unconfirmed: true }
       forgetRequest(record.repo, record.number)
-      return sent
+      return { ok: false, error: sent.error }
     }
-    return { ok: true as const, boards: syncBoards(record).outcomes }
+    const confirmed = withoutDeliveryState(record)
+    writeRequest(confirmed)
+    return { ok: true as const, boards: syncBoards(confirmed).outcomes }
   })
 }
 
@@ -632,22 +646,40 @@ export function registerDelivery(input: DeliveryInput, mainRun: () => string): {
 }
 
 export function hasPendingDelivery(record: RequestRecord): boolean {
-  return record.delivery_id !== undefined && (record.delivery_state === 'pending' || !!record.board.pending?.length || !!record.pending_replies?.length || !!record.pending_scope_notices?.length)
+  if (record.delivery_id === undefined) return record.delivery_state === 'pending' && record.state === 'sent'
+  return record.delivery_state === 'pending' || !!record.board.pending?.length || !!record.pending_replies?.length || !!record.pending_scope_notices?.length
 }
 
-export function retryDelivery(repo: string, number: number, main: string | null) {
+type DeliveryRetry = { record: RequestRecord | null; boards: BoardOutcome[]; error?: string; unconfirmed?: true }
+
+// 전달 미확인인 일반 요청은 알림이 확인된 뒤에만 보드를 만든다.
+// 확인되면 delivery_state 칸을 지우고 응답 버전을 올린다. 보드가 없어도 올린다. 보낸 쪽은 그 버전으로 전달 확인을 본다.
+function confirmPlainDelivery(record: RequestRecord, main: string): DeliveryRetry {
+  const sent = requestNotice(main, 'REQUEST', record, requestText(record))
+  if (!sent.ok) return { record, boards: [], error: sent.error, ...(sent.unconfirmed ? { unconfirmed: true as const } : {}) }
+  const confirmed = updateResponse(withoutDeliveryState(record), {})
+  const synced = syncBoards(confirmed)
+  return { record: synced.record, boards: synced.outcomes }
+}
+
+export function retryDelivery(repo: string, number: number, main: string | null): DeliveryRetry {
   return lockRequest(repo, number, () => {
     const record = readRequestStrict(repo, number)
     if (record?.repo !== repo) return { record: null, boards: [] }
     if (!hasPendingDelivery(record)) return { record, boards: [] }
+    if (record.delivery_id === undefined) return main ? confirmPlainDelivery(record, main) : { record, boards: [] }
     let updated = record
     let error: string | undefined
+    let unconfirmed: true | undefined
     const { record: withBoard, outcomes } = syncBoards(updated)
     updated = withBoard
     if (updated.delivery_state === 'pending' && main) {
       const sent = requestNotice(main, 'REQUEST', updated, requestText(updated))
       if (sent.ok) updated = updateResponse(updated, { delivery_state: 'delivered', to_run: main })
-      else error = sent.error
+      else {
+        error = sent.error
+        if (sent.unconfirmed) unconfirmed = true
+      }
     }
     if (updated.pending_replies?.length) {
       const reply = flushReply(updated)
@@ -655,7 +687,7 @@ export function retryDelivery(repo: string, number: number, main: string | null)
       if (!reply.pending && !reply.skipped) updated = readRequestStrict(repo, number)!
     }
     if (updated.pending_scope_notices?.length) error = flushScopeNotices(updated, main) ?? error
-    return { record: updated, boards: outcomes, error }
+    return { record: updated, boards: outcomes, error, ...(unconfirmed ? { unconfirmed } : {}) }
   })
 }
 

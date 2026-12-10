@@ -69,7 +69,7 @@
 | `scope_version`, `scope_body` | 최초 범위는 1과 처음 승인한 본문이다. 수락한 변경에서 버전을 올리고 본문을 승인된 새 범위로 갱신한다 |
 | `scope_proposals` | `proposal_id`, 제안 기준 `scope_version`, 승인된 새 범위 `body`, `decision`(`pending`, `accepted`, `rejected`), `reason`을 담은 목록 |
 
-전체 조회에는 `changed: true`를 붙인다. 기계용 전송과 범위 명령의 성공에도 같은 전체 응답을 쓴다. 첫 전송은 Orca에 메인 알림을 보냈거나 메인이 이미 응답한 경우 `delivered`다. 보드 쓰기가 남아도 요청 번호를 연결한다. 발송이 확인되지 않으면 `pending`으로 조회되며, 즉시 보내기를 시도한 명령이 실패하면 기존 번호와 전송 오류를 돌려준다.
+전체 조회에는 `changed: true`를 붙인다. 기계용 전송과 범위 명령의 성공에도 같은 전체 응답을 쓴다. 첫 전송은 Orca에 메인 알림을 보냈거나 메인이 이미 응답한 경우 `delivered`다. 보드 쓰기가 남아도 요청 번호를 연결한다. 발송이 확인되지 않으면 `pending`으로 조회되며, 즉시 보내기를 시도한 명령이 실패하면 기존 번호와 전송 오류를 돌려준다. Orca가 거절하면 `REQUEST-SEND-FAIL`이고, 시간 초과나 영수증 id가 없으면 `REQUEST-SEND-UNCONFIRMED`다.
 
 받는 메인의 조회에는 `title`, 최초 `body`, 계획에 반영한 `applied_scope_version`도 들어간다.
 

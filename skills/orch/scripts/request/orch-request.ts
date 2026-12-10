@@ -20,7 +20,8 @@
 //             후보와 함께 2. 목록을 읽지 못하면 REQUEST-REPO-FAIL 과 1.
 //             그 경로의 메인(findMain)을 찾는다. 메인이 없으면 보내지 않고 REQUEST-NO-MAIN <저장소> 와
 //             직접 띄우는 명령 줄, 3. 메인을 판정하지 못하면 REQUEST-MAIN-UNKNOWN <이유> 와 1. 메인이 부른 Run 자신이면 REQUEST-SELF 와 3.
-//             번호를 잡고 기록을 sent 로 쓴 뒤 메인 Run 에 REQUEST 메시지를 보낸다. 보내기가 실패하면 기록을 지우고 REQUEST-SEND-FAIL 과 1.
+//             번호를 잡고 기록을 sent 로 쓴 뒤 메인 Run 에 REQUEST 메시지를 보낸다. Orca 가 거절하면 기록을 지우고 REQUEST-SEND-FAIL 과 1.
+//             시간 초과나 영수증 id 가 없으면 기록을 delivery_state pending 으로 남기고 REQUEST-SEND-UNCONFIRMED 와 1. 받는 저장소 루프가 다시 확인한다.
 //             성공하면 양쪽 보드 항목을 쓰고 REQUEST-SENT <번호> repo=<받는 저장소> main=<메인 Run> 과 0.
 //     accept, hold, reject, done, fail
 //             받은 저장소의 기록을 바꾸고 답 대상(lib/requests.ts 의 replyRunOf)에 답을 보낸다. hold, reject, fail 은 --reason 이 없으면 2.
@@ -221,10 +222,11 @@ function sendDelivery(values: Values): number {
   try {
     const result = retryDelivery(repo, record.number, record.to_run)
     for (const line of boardLines(result.boards)) process.stderr.write(`${line}\n`)
-    if (result.error) throw new Error(result.error)
+    if (result.error) throw new RequestFailure(1, result.unconfirmed ? 'REQUEST-SEND-UNCONFIRMED' : 'REQUEST-SEND-FAIL', result.error, record.id)
     if (!result.record) throw new Error('기록한 요청을 다시 읽지 못했다')
     return json(requestResponse(result.record))
   } catch (e) {
+    if (e instanceof RequestFailure) throw e
     throw new RequestFailure(1, 'REQUEST-SEND-FAIL', (e as Error).message, record.id)
   }
 }
@@ -290,7 +292,8 @@ function send(values: Values): number {
   // 기록, 메시지, 첫 보드 쓰기를 답 명령과 같은 요청 잠금 안에서 한다. 메인이 깨어나 곧바로 답해도 첫 보드 쓰기가 그 답을 덮지 않는다
   const opened = openRequest(record, () => requestNotice(main.run, 'REQUEST', record, requestText(record)))
   if (!opened.ok) {
-    out(`REQUEST-SEND-FAIL ${record.id} ${oneLine(opened.error).slice(0, 200)}`)
+    const code = opened.unconfirmed ? 'REQUEST-SEND-UNCONFIRMED' : 'REQUEST-SEND-FAIL'
+    out(`${code} ${record.id} ${oneLine(opened.error).slice(0, 200)}`)
     return 1
   }
   out(`REQUEST-SENT ${record.id} repo=${toRepo} main=${main.run}`)

@@ -11,6 +11,7 @@ import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { noticeOutcome } from '../scripts/lib/notice-transport.ts'
 import { noticeSubject } from '../scripts/lib/requests.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/request/orch-request.ts', import.meta.url))
@@ -38,6 +39,8 @@ else if (argv[1] === 'run-list') {
 else if (argv[0] === 'terminal' && argv[1] === 'list') say({ ok: true, result: { terminals: st.terminals || [] } })
 else if (argv[1] === 'send') {
   if (st.send_fails) { say({ ok: false, error: { code: 'runtime_unavailable', message: 'offline' } }); process.exitCode = 1 }
+  else if (st.send_no_id) { fs.appendFileSync(process.env.FAKE_DIR + '/sends.jsonl', JSON.stringify(argv) + '\\n'); say({ ok: true, result: {} }) }
+  else if (st.send_crash) { process.stderr.write('crash\\n'); process.exitCode = 1 }
   else {
     fs.appendFileSync(process.env.FAKE_DIR + '/sends.jsonl', JSON.stringify(argv) + '\\n')
     // 메인이 깨어나 곧바로 거절하는 경우를 흉내 낸다. 보낸 쪽이 첫 보드를 쓰는 사이에 답이 들어온다
@@ -518,6 +521,69 @@ test('보내기가 실패하면 기록을 지우고 번호는 다시 쓰지 않�
   assert.deepEqual(board(receiver), [])
   orca({ runs: [{ id: 'rB', coordinator_handle: 'tB' }], terminals: [{ handle: 'tB', agentIdentity: 'claude' }] })
   assert.deepEqual(send().lines, [`REQUEST-SENT R2 repo=${receiver} main=rB`])
+  assert.equal(record(receiver, 'R2').delivery_state, undefined)
+})
+
+test('영수증에 메시지 id 가 없으면 기록을 남기고 전달 미확인으로 알린다', () => {
+  orca({ runs: [{ id: 'rB', coordinator_handle: 'tB' }], terminals: [{ handle: 'tB', agentIdentity: 'claude' }], send_no_id: true })
+  const r = send()
+  assert.equal(r.code, 1)
+  assert.match(r.lines[0], /^REQUEST-SEND-UNCONFIRMED R1 /)
+  assert.equal(record(receiver, 'R1').delivery_state, 'pending')
+  assert.equal(record(receiver, 'R1').state, 'sent')
+  assert.deepEqual(board(receiver), [])
+  assert.deepEqual(board(sender), [])
+  orca({ runs: [{ id: 'rB', coordinator_handle: 'tB' }], terminals: [{ handle: 'tB', agentIdentity: 'claude' }] })
+  assert.deepEqual(send().lines, [`REQUEST-SENT R2 repo=${receiver} main=rB`])
+  assert.equal(record(receiver, 'R1').delivery_state, 'pending')
+  assert.equal(record(receiver, 'R2').delivery_state, undefined)
+})
+
+test('알림 프로세스가 거절 없이 죽으면 기록을 지우지 않고 전달 미확인으로 남긴다', () => {
+  orca({ runs: [{ id: 'rB', coordinator_handle: 'tB' }], terminals: [{ handle: 'tB', agentIdentity: 'claude' }], send_crash: true })
+  const r = send()
+  assert.equal(r.code, 1)
+  assert.match(r.lines[0], /^REQUEST-SEND-UNCONFIRMED R1 /)
+  assert.equal(record(receiver, 'R1').delivery_state, 'pending')
+  assert.deepEqual(board(receiver), [])
+})
+
+test('연동 전송도 영수증 id 가 없으면 기록을 남기고 전달 미확인으로 알린다', () => {
+  orca({ runs: [{ id: 'rB', coordinator_handle: 'tB' }], terminals: [{ handle: 'tB', agentIdentity: 'claude' }], send_no_id: true })
+  const result = machine(sendArgs())
+  assert.equal(result.code, 1)
+  assert.equal(result.value.code, 'REQUEST-SEND-UNCONFIRMED')
+  assert.equal(result.value.id, 'R1')
+  const found = machine(getArgs(['--id', 'R1']))
+  assert.equal(found.value.delivery_state, 'pending')
+  assert.equal(existsSync(join(receiver, '.orch/state/requests/R1.json')), true)
+})
+
+test('답 알림의 영수증 id 가 없어도 기록은 그대로고 REQUEST-SEND-FAIL 이다', () => {
+  send()
+  orca({ runs: [{ id: 'rA', coordinator_handle: 'tA' }], terminals: [{ handle: 'tA', agentIdentity: 'claude' }], send_no_id: true })
+  const r = request(['accept', '--id', 'R1', '--repo', receiver])
+  assert.equal(r.code, 1)
+  assert.match(r.lines[0], /^REQUEST-SEND-FAIL R1 /)
+  assert.equal(record(receiver, 'R1').state, 'sent')
+})
+
+test('시간 초과와 영수증 id 없음은 전달 미확인이고 거절 봉투만 확정 실패다', () => {
+  const timedOut = noticeOutcome({ ok: false, error: '시간 초과', timedOut: true })
+  assert.equal(timedOut.ok, false)
+  assert.equal(!timedOut.ok && timedOut.unconfirmed, true)
+  const rejectedWhileTimedOut = noticeOutcome({ ok: false, error: '시간 초과', timedOut: true, rejected: true })
+  assert.equal(!rejectedWhileTimedOut.ok && rejectedWhileTimedOut.unconfirmed, true)
+  const rejected = noticeOutcome({ ok: false, error: '거절', rejected: true })
+  assert.equal(rejected.ok, false)
+  assert.equal(!rejected.ok && rejected.unconfirmed, undefined)
+  const missing = noticeOutcome({ ok: true, data: {} })
+  assert.equal(missing.ok, false)
+  assert.equal(!missing.ok && missing.unconfirmed, true)
+  assert.match(!missing.ok ? missing.error : '', /메시지 id/)
+  assert.deepEqual(noticeOutcome({ ok: true, data: { message: { id: 'm1' } } }), { ok: true, id: 'm1' })
+  const crash = noticeOutcome({ ok: false, error: '종료 코드 1' })
+  assert.equal(!crash.ok && crash.unconfirmed, true)
 })
 
 test('받은 메인은 받음, 보류, 완료를 보내고 보낸 쪽 보드가 따라 바뀐다', () => {

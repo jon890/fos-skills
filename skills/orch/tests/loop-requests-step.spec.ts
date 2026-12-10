@@ -216,6 +216,45 @@ test('같은 분에 같은 이유로 다시 보류해도 보드의 마지막 요
   assert.match(JSON.parse(readFileSync(boardFile, 'utf8')).items[0].details.at(-1).text, /요청 보류: 검토 중$/)
 })
 
+test('전달 미확인인 일반 요청은 다음 틱에 다시 보내고 확인되면 전달 칸을 지운다', async () => {
+  const at = new Date().toISOString()
+  const file = record({ created_at: at, delivery_state: 'pending', board: { to: 'req-repo-1', from: null, pending: ['to'] } })
+  const boardFile = join(repo, '.omc/board.json')
+  mkdirSync(dirname(boardFile), { recursive: true })
+  writeFileSync(boardFile, '{"items":[]}')
+  await notifyUnacked(ctx(), state)
+  const saved = JSON.parse(readFileSync(file, 'utf8'))
+  assert.equal(saved.delivery_state, undefined)
+  assert.equal(sends().length, 1)
+  assert.match(sends()[0][sends()[0].indexOf('--payload') + 1], /"kind":"REQUEST"/)
+  assert.equal(JSON.parse(readFileSync(boardFile, 'utf8')).items[0].id, 'req-repo-1')
+  await notifyUnacked(ctx(), state)
+  assert.equal(sends().length, 1)
+})
+
+test('보드 파일이 없어도 전달이 확인되면 응답 버전을 올린다', async () => {
+  const at = new Date().toISOString()
+  const file = record({ created_at: at, delivery_state: 'pending', response_version: 1, board: { to: 'req-repo-1', from: null, pending: ['to'] } })
+  await notifyUnacked(ctx(), state)
+  const saved = JSON.parse(readFileSync(file, 'utf8'))
+  assert.equal(saved.delivery_state, undefined)
+  assert.equal(saved.response_version, 2)
+  assert.equal(sends().length, 1)
+  await notifyUnacked(ctx(), state)
+  assert.equal(sends().length, 1)
+})
+
+test('전달 미확인 요청의 다시 보내기가 거절돼도 기록을 지우지 않는다', async () => {
+  const at = new Date().toISOString()
+  const file = record({ created_at: at, delivery_state: 'pending', board: { to: 'req-repo-1', from: null, pending: ['to'] } })
+  writeFileSync(join(tmp, 'orca.json'), JSON.stringify({ runs: [], terminals: [], send_fails: true }))
+  await notifyUnacked(ctx(), state)
+  await notifyUnacked(ctx(), state)
+  const saved = JSON.parse(readFileSync(file, 'utf8'))
+  assert.equal(saved.delivery_state, 'pending')
+  assert.equal(existsSync(file), true)
+})
+
 test('Run 없는 세션이 보낸 요청은 답 없음 알림을 보내지 않고 알린 것으로만 표시한다', async () => {
   const file = record({ created_at: new Date(Date.now() - 31 * 60_000).toISOString(), from: { repo, run: null, terminal: null } })
   assert.deepEqual((await notifyUnacked(ctx(), state)).errors, {})

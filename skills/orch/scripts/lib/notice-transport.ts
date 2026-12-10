@@ -25,8 +25,23 @@ function claim(run: string, kind: string, text: string, owner: string, repo?: st
 }
 
 type Json = Record<string, unknown>
-export type NoticeResult = { ok: true; id: string } | { ok: false; error: string }
+export type NoticeResult = { ok: true; id: string } | { ok: false; error: string; unconfirmed?: true }
+export type NoticeDelivery = { ok: true; data: Json } | { ok: false; error: string; timedOut?: boolean; rejected?: boolean }
+
+// 시간 초과, 깨진 출력, 영수증 id 없음은 전달됐을 수 있어 unconfirmed 다. 봉투 ok: false 만 확정 실패다.
+export function noticeOutcome(sent: NoticeDelivery): NoticeResult {
+  if (!sent.ok) {
+    if (sent.timedOut || !sent.rejected) return { ok: false, error: sent.error, unconfirmed: true }
+    return { ok: false, error: sent.error }
+  }
+  const data = sent.data
+  const message = data?.message as Json | undefined
+  const id = message?.id ?? data?.messageId ?? data?.id
+  return typeof id === 'string' && id ? { ok: true, id } : { ok: false, error: 'send 영수증에 메시지 id 가 없다', unconfirmed: true }
+}
+
 // options.source 는 payload 의 source 다. 기본 orch-loop 이고 요청 메시지(lib/requests.ts)는 orch-request 를 준다. options.extra 는 payload 에 더할 칸이다
+// 확정 실패와 미확인 모두 중복 억제 기록을 지운다. 미확인을 보낸 것으로 보면 다른 저장소가 재전송을 건너뛴다.
 export function notifyRun(run: string, kind: string, text: string, pr: number | null = null, options: { subject?: string; repo?: string; source?: string; extra?: Record<string, unknown> } = {}): NoticeResult {
   const mine = noticeOwner ? claim(run, kind, text, noticeOwner, options.repo) : null
   if (mine?.peer) return { ok: true, id: 'peer' }
@@ -35,9 +50,7 @@ export function notifyRun(run: string, kind: string, text: string, pr: number | 
     '--payload', JSON.stringify({ source: options.source ?? 'orch-loop', kind, pr, ...(options.repo ? { repo: options.repo } : {}), ...(options.extra ?? {}) })]
   let sent = orcaJson<Json>([...args, '--from', `run:${run}`])
   if (!sent.ok && sent.error.includes('consumer_fenced')) sent = orcaJson<Json>(args)
-  if (!sent.ok) { if (mine) rmSync(mine.file, { force: true }); return sent }
-  const data = sent.data
-  const message = data?.message as Json | undefined
-  const id = message?.id ?? data?.messageId ?? data?.id
-  return typeof id === 'string' && id ? { ok: true, id } : { ok: false, error: 'send 영수증에 메시지 id 가 없다' }
+  const outcome = noticeOutcome(sent)
+  if (!outcome.ok && mine) rmSync(mine.file, { force: true })
+  return outcome
 }
