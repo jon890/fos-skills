@@ -2,21 +2,22 @@
 import { createHash } from 'node:crypto'
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { TrustedReviewBot } from '../core/auto-merge.ts'
+import { DEFAULT_REVIEW_MAX_ROUNDS, type TrustedReviewBot } from '../core/auto-merge.ts'
 import { gh } from './gh.ts'
 import { oneLine } from './output.ts'
 import { withOwnerLock } from './owner-lock.ts'
 import { makeParent, pathOf } from './paths.ts'
 import { RunDeadline } from './proc.ts'
-import { botRereviewAwaited, botReviewStarted, botReviewRunning, failedBotReview, hasCurrentBotReceipt, judgeTrustedBotReviews, loadBotReviewSnapshot, REVIEW_BASELINE_PREFIX, REVIEW_RETRY_PREFIX } from './review-bot.ts'
+import { botRereviewAwaited, botReviewStarted, botReviewRunning, failedBotReview, hasCurrentBotReceipt, judgeTrustedBotReviews, loadBotReviewSnapshot, REVIEW_BASELINE_PREFIX, REVIEW_RETRY_PREFIX, reviewJudgment, reviewRounds } from './review-bot.ts'
 import type { ReviewTarget } from './review-bot.ts'
 
 type RequestResult =
   | { kind: 'posted' | 'already' | 'skip' }
   | { kind: 'failed' | 'exhausted'; reason: string }
+  | { kind: 'capped'; rounds: number; limit: number; judgment: boolean }
 
 export function requestBotReview(repo: string, target: ReviewTarget, head: string, bots: readonly TrustedReviewBot[],
-  source: 'loop' | 'gate'): RequestResult {
+  source: 'loop' | 'gate', maxRounds = DEFAULT_REVIEW_MAX_ROUNDS): RequestResult {
   const bot = bots.find((candidate) => candidate.requestComment)
   if (!bot) return { kind: 'skip' }
   const key = createHash('sha256').update(`${target.host}/${target.slug}/${target.number}`).digest('hex')
@@ -44,7 +45,7 @@ export function requestBotReview(repo: string, target: ReviewTarget, head: strin
       if (local[0] === head) markers.push(...local.slice(1))
       const retry = markers.find((line) => line.startsWith(REVIEW_RETRY_PREFIX))
       const requested = local[0] === head || requests.length > 0
-      const judged = judgeTrustedBotReviews(head, data, bots)
+      const judged = judgeTrustedBotReviews(head, data, bots, undefined, maxRounds)
       if (bots.some((candidate) => hasCurrentBotReceipt(head, data, candidate))) return { kind: 'skip' }
       if (requested && (!failure || retry === retryLine || markers.includes(baselineLine))) return { kind: 'already' }
       const running = source === 'gate' && !requested ? botReviewStarted : botReviewRunning
@@ -56,8 +57,11 @@ export function requestBotReview(repo: string, target: ReviewTarget, head: strin
         return { kind: 'already' }
       }
       if (judged.ok && judged.receipts.length > 0) return { kind: 'skip' }
-      // 머지 전 검사가 결과를 읽은 직후 지금 HEAD 의 지적이 달렸으면 재요청해도 풀리지 않는다
-      if (source === 'gate' && !judged.ok && !botRereviewAwaited(head, data, bots)) return { kind: 'skip' }
+      const counted = reviewRounds(data, bots, maxRounds)
+      // 머지 전 검사가 결과를 읽은 직후 지금 HEAD 의 지적이 달렸으면 재요청해도 풀리지 않는다.
+      // 상한에 닿은 경우는 건너뛰지 않고 아래에서 capped 로 돌린다.
+      if (source === 'gate' && !judged.ok && !botRereviewAwaited(head, data, bots, undefined, maxRounds) && !counted.capped) return { kind: 'skip' }
+      if (counted.capped) return { kind: 'capped', rounds: counted.rounds, limit: counted.limit, judgment: reviewJudgment(counted) !== null }
       const detail = requested ? retryLine : failure ? baselineLine : undefined
       const body = [bot.requestComment, '', marker, ...(detail ? [detail] : [])].join('\n')
       const done = gh(['api', '--hostname', target.host, '-X', 'POST', `repos/${target.slug}/issues/${target.number}/comments`,

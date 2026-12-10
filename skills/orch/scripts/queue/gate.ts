@@ -40,6 +40,8 @@
 //   P1·P2 판정은 바꾸지 않는다. 리뷰가 끝나 지금 HEAD 에 P1·P2 지적이 남았으면 GATE-FAIL 이다.
 //   고친 커밋의 재리뷰는 대기 전에 요청한다. 그 밖의 봇 리뷰는 queue.auto_review.gate_request_after_sec(기본 600초)까지 시작 표시가 없으면 요청한다.
 //   같은 HEAD 에는 request_comment 를 한 번만 단다.
+//   영수증이 가리키는 서로 다른 커밋이 max_rounds(기본 4, 첫 리뷰 포함)에 닿으면 재요청하지 않고 REVIEW-CAP 을 남긴다.
+//   마지막 회차에 새 지적이 있으면 사람 판단 필요로 GATE-FAIL 이다. 새 지적이 없으면 앞 영수증 인정을 그대로 둔다.
 //   기다리는 동안 1분마다 `REVIEW-WAIT <PR> <분>분째 봇 리뷰를 기다린다(<이유>)` 를 낸다
 // 리뷰 워크플로 대기(--wait):
 //   queue.auto_review.review_workflows 가 있으면 체크와 봇 리뷰를 보기 전에 그 워크플로의 이 PR 실행이 끝나기를 기다린다

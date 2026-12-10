@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { DEFAULT_REVIEW_MAX_ROUNDS } from '../core/auto-merge.ts'
 import type { ReviewNote, TrustedReviewBot } from '../core/auto-merge.ts'
 import { isObject } from '../core/json.ts'
 import { ghJson } from './gh.ts'
@@ -396,10 +397,105 @@ function blockingFindings(data: BotReviewData, bot: TrustedReviewBot, declined?:
   return blocking
 }
 
+// 재리뷰 회차. 믿는 봇 영수증이 가리키는 서로 다른 커밋 수다. 같은 커밋의 짧은 해시는 긴 쪽으로 합친다.
+// 상한은 첫 리뷰를 포함한다. 마지막 회차는 커밋 순서가 가장 뒤인 영수증이고, 순서가 같거나 모르면 더 이른 시각이다.
+export type ReviewRounds = {
+  rounds: number
+  limit: number
+  commits: string[]
+  capped: boolean
+  lastCommit: string | null
+  lastHasFindings: boolean
+}
+
+type ReceiptPoint = { commit: string; at: string }
+
+function receiptPoints(data: BotReviewData, bots: readonly TrustedReviewBot[]): ReceiptPoint[] {
+  const points: ReceiptPoint[] = []
+  for (const bot of bots) {
+    for (const review of data.reviews) {
+      if (!fromBot(review.author, bot) || review.state === 'PENDING' || review.state === 'DISMISSED') continue
+      const captured = receiptCommit(review.body, bot)
+      const oid = review.commit?.oid.toLowerCase()
+      if (!captured || !oid?.startsWith(captured) || !review.submittedAt || !Number.isFinite(Date.parse(review.submittedAt))) continue
+      points.push({ commit: oid.length >= captured.length ? oid : captured, at: review.submittedAt })
+    }
+    for (const comment of data.comments) {
+      if (!fromBot(comment.author, bot)) continue
+      const commit = receiptCommit(comment.body, bot)
+      if (!commit || !Number.isFinite(Date.parse(comment.createdAt))) continue
+      points.push({ commit, at: comment.createdAt })
+    }
+  }
+  return points
+}
+
+function distinctReceipts(points: ReceiptPoint[]): ReceiptPoint[] {
+  const merged: ReceiptPoint[] = []
+  for (const point of points) {
+    const index = merged.findIndex((one) => sameCommit(one.commit, point.commit))
+    if (index < 0) {
+      merged.push({ commit: point.commit, at: point.at })
+      continue
+    }
+    const hit = merged[index]
+    merged[index] = {
+      commit: hit.commit.length >= point.commit.length ? hit.commit : point.commit,
+      at: Date.parse(point.at) < Date.parse(hit.at) ? point.at : hit.at,
+    }
+  }
+  return merged
+}
+
+function lastReceipt(data: BotReviewData, points: ReceiptPoint[]): ReceiptPoint | undefined {
+  let last: ReceiptPoint | undefined
+  for (const point of points) {
+    if (!last) {
+      last = point
+      continue
+    }
+    const order = commitOrder(data, point.commit)
+    const lastOrder = commitOrder(data, last.commit)
+    if (order !== lastOrder) {
+      if (order < 0) continue
+      if (lastOrder < 0 || order > lastOrder) last = point
+      continue
+    }
+    if (Date.parse(point.at) < Date.parse(last.at)) last = point
+  }
+  return last
+}
+
+export function reviewRounds(data: BotReviewData, bots: readonly TrustedReviewBot[], limit = DEFAULT_REVIEW_MAX_ROUNDS, declined?: ReadonlySet<string>): ReviewRounds {
+  const points = distinctReceipts(receiptPoints(data, bots))
+  const last = lastReceipt(data, points)
+  const lastCommit = last?.commit
+  const lastHasFindings = lastCommit !== undefined && bots.some((bot) => blockingFindings(data, bot, declined)
+    .some((finding) => finding.at !== undefined && sameCommit(finding.at, lastCommit)))
+  return {
+    rounds: points.length,
+    limit,
+    commits: points.map((point) => point.commit),
+    capped: points.length >= limit,
+    lastCommit: lastCommit ?? null,
+    lastHasFindings,
+  }
+}
+
+export function reviewJudgment(rounds: ReviewRounds): string | null {
+  if (!rounds.capped || !rounds.lastHasFindings) return null
+  return `사람 판단 필요: 리뷰 ${rounds.rounds}/${rounds.limit}회차의 마지막 영수증에 새 지적이 있다`
+}
+
+export function reviewCapLine(pr: string | number, rounds: number, limit: number): string {
+  return `REVIEW-CAP #${pr} ${rounds}/${limit}`
+}
+
 // 머지 전 검사 --wait 가 고친 커밋의 재리뷰를 기다릴지 본다. 막는 지적을 남긴 봇이 있고, 모든 봇의 막는 지적이 PR 커밋 순서로
 // 지금 HEAD 보다 앞 커밋에 묶였으며, 지적을 남긴 봇 가운데 HEAD 영수증이 아직 없는 봇이 있으면 참이다. 판단은 커밋 순서로만 한다.
 // HEAD 에 묶이거나 커밋·순서를 모르는 막는 지적이 하나라도 있으면 거짓이다(기다리지 않고 지금처럼 GATE-FAIL)
-export function botRereviewAwaited(head: string, data: BotReviewData, bots: readonly TrustedReviewBot[], declined?: ReadonlySet<string>): boolean {
+export function botRereviewAwaited(head: string, data: BotReviewData, bots: readonly TrustedReviewBot[], declined?: ReadonlySet<string>, maxRounds = DEFAULT_REVIEW_MAX_ROUNDS): boolean {
+  if (reviewJudgment(reviewRounds(data, bots, maxRounds, declined))) return false
   const headAt = commitOrder(data, head.toLowerCase())
   if (headAt < 0) return false
   const before = (commit: string | undefined) => commit !== undefined && commitOrder(data, commit) >= 0 && commitOrder(data, commit) < headAt
@@ -430,7 +526,10 @@ export function botRereviewAwaited(head: string, data: BotReviewData, bots: read
 //   - 앞 커밋의 영수증을 인정하려는데 믿는 봇 가운데 하나라도 지금 HEAD 를 리뷰하는 중이면 기다린다.
 //   - 영수증이 없는데 막는 지적이 있으면 기다린다. 둘 다 없는 봇은 영수증을 내지 않는다.
 //   - 배지는 작성자가 Bot 이고 trusted_bots 의 login 인 글만 읽는다. 누구나 쓸 수 있는 글로 통과시키지 않는다(사용자 2026-11-24).
-export function judgeTrustedBotReviews(head: string, data: BotReviewData, bots: readonly TrustedReviewBot[], declined?: ReadonlySet<string>): TrustedReview {
+export function judgeTrustedBotReviews(head: string, data: BotReviewData, bots: readonly TrustedReviewBot[], declined?: ReadonlySet<string>, maxRounds = DEFAULT_REVIEW_MAX_ROUNDS): TrustedReview {
+  // 상한의 마지막 회차에 새 지적이 있으면 재요청으로 풀리지 않는다. 진행 중인 리뷰를 기다리지 않는다.
+  const judgment = reviewJudgment(reviewRounds(data, bots, maxRounds, declined))
+  if (judgment) return { ok: false, wait: judgment }
   const receipts: ReviewNote[] = []
   let invalidReceipt: string | undefined
   const headOid = head.toLowerCase()

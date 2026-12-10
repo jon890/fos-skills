@@ -6,7 +6,7 @@
 // gh 와 git 의 인자, cwd, 캐시 옵션은 옮기기 전 호출과 같다. 테스트의 가짜 실행기가 인자로 응답을 고른다.
 // 보류 이유는 읽을 때 비공개 낱말을 위치로 바꾸고(redactLine), 나머지 이유와 알림 줄은 돌려주기 직전에 가린다(mask).
 
-import { autoMergeConfig, prHold, watchedDirs } from '../core/auto-merge.ts'
+import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS, prHold, watchedDirs } from '../core/auto-merge.ts'
 import { currentChecks, hasCancelled, headRuns, rollupMissesCompletedRun, supersedeCancelled } from '../core/checks.ts'
 import { isUserDecision } from '../core/decisions.ts'
 import { withoutFollowUpTurn } from '../core/follow-up-turn.ts'
@@ -295,7 +295,7 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
       if (problem) return fail(`결정 ${decision.question}: ${problem}`)
       notes.push(`BOT-FINDING-DECLINED ${target.number} ${decision.finding} ${decision.run} ${decision.question} ${answer}`)
     }
-    const judged = judgeTrustedBotReviews(c.target.head, snapshot.data, bots, allowed)
+    const judged = judgeTrustedBotReviews(c.target.head, snapshot.data, bots, allowed, c.policy.review?.maxRounds ?? DEFAULT_REVIEW_MAX_ROUNDS)
     const value = judged.ok ? { receipts: judged.receipts } : { rejected: judged.wait }
     return { ok: true, value: notes.length > 0 ? { ...value, notes } : value }
   },

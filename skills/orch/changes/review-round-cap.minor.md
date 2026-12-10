@@ -1,0 +1,2 @@
+- 믿는 봇 리뷰는 `queue.auto_review.max_rounds`(기본 4, 첫 리뷰 포함)회에서 재요청을 멈춘다. 마지막 회차에 새 지적이 있으면 자동 머지를 멈추고 사람 판단을 기다린다.
+- `orch queue review-request <PR>` 가 상한 안의 재리뷰를 요청한다. 상한이면 `REVIEW-CAP` 을 내고 요청하지 않는다.
