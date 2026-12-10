@@ -55,6 +55,28 @@ test('node:test, TypeScript, jest 의 실패 꼴을 고른다', () => {
   assert.deepEqual(pickLines(log).lines, ['not ok 2 - 취소는 소유자만', '  ✖ 반복 취소 (3ms)', 'AssertionError [ERR_ASSERTION]: Expected values', 'src/a.ts(3,1): error TS2345: Argument', 'FAIL src/b.test.ts', '  ● 묶음 › 이름', 'Error: boom', '# fail 2'])
 })
 
+test('Gradle 실패 로그에서 실패한 테스트 이름과 요약, 단언 오류 줄을 고른다', () => {
+  const log = [
+    '2026-12-09T03:10:01.0000000Z > Task :backend:test',
+    '2026-12-09T03:10:02.0000000Z ',
+    '2026-12-09T03:10:02.1000000Z ActionServiceTest > saves action() FAILED',
+    '2026-12-09T03:10:02.2000000Z     org.opentest4j.AssertionFailedError: expected: <1> but was: <2>',
+    '2026-12-09T03:10:02.3000000Z         at app//org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)',
+    '2026-12-09T03:10:03.0000000Z ActionServiceTest > loads action() PASSED',
+    '2026-12-09T03:10:04.0000000Z 42 tests completed, 1 failed',
+    '2026-12-09T03:10:05.0000000Z > Task :backend:test FAILED',
+    '2026-12-09T03:10:06.0000000Z ##[error]Process completed with exit code 1.',
+  ].join('\n')
+  const picked = pickLines(cleanLog(log))
+  assert.equal(picked.tail, false)
+  assert.deepEqual(picked.lines, [
+    'ActionServiceTest > saves action() FAILED',
+    '    org.opentest4j.AssertionFailedError: expected: <1> but was: <2>',
+    '42 tests completed, 1 failed',
+    '##[error]Process completed with exit code 1.',
+  ])
+})
+
 test('통과 로그에서는 고를 줄이 없어 끝 줄만 낸다', () => {
   const picked = pickLines(cleanLog(PASSED_LOG))
   assert.equal(picked.tail, true)
