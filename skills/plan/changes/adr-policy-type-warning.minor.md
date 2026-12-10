@@ -1,0 +1,1 @@
+- `adr-docs.ts check --changed-since` 가 새로 더한 ADR 의 `decision-type` 이 `domain-policy` 이면 `ADR_POLICY_TYPE` 경고를 낸다. 종료 코드는 바뀌지 않는다.

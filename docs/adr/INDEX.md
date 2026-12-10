@@ -24,7 +24,7 @@
 | [ADR-021](021-skill-directory-layout.md) | 스킬 원본과 저장소 관리 영역을 나눈다 | accepted | - |
 | [ADR-022](022-extension-directory-layout.md) | 보드를 확장 기능 디렉터리에 둔다 | accepted | - |
 | [ADR-023](023-version-at-merge.md) | 스킬 버전과 CHANGELOG 절은 PR 이 아니라 머지 때 정한다 | accepted | [ADR-038](038-pre-release-versions.md) |
-| [ADR-024](024-decision-record-classification.md) | 결정 기록은 종류를 나누고 현재 규칙의 원본을 연결한다 | accepted | - |
+| [ADR-024](024-decision-record-classification.md) | 결정 기록은 종류를 나누고 현재 규칙의 원본을 연결한다 | accepted | [ADR-043](043-adr-technical-decisions-only.md) |
 | [ADR-025](025-script-runtime-typescript.md) | 저장소의 스크립트와 테스트를 TypeScript(Node 24) 하나로 둔다 | accepted | [ADR-030](030-plugin-npm-dependencies.md) |
 | [ADR-026](026-docs-checks-at-authoring-time.md) | 문서 링크와 ADR 검사는 plan 번들 검사기 하나가 작성 단계에서 맡는다 | accepted | - |
 | [ADR-027](027-orca-message-wake.md) | 코디네이터 깨우기는 Orca 메시지를 쓴다 | accepted | - |
@@ -43,6 +43,7 @@
 | [ADR-040](040-orch-typescript-runtime.md) | orch 와 work-board 의 스크립트는 빌드 없이 타입 제거로 실행하는 TypeScript 로 둔다 | accepted | - |
 | [ADR-041](041-merge-queue-conflict-skip.md) | 충돌한 PR 은 머지 큐에서 빼고 뒤 PR 을 이어 머지한다 | accepted | - |
 | [ADR-042](042-board-intermediate-workers.md) | 같은 일을 이어 가는 worker 는 새 보드 항목을 만들지 않고 기존 항목에 붙는다 | accepted | - |
+| [ADR-043](043-adr-technical-decisions-only.md) | 새 ADR 은 기술 결정만 담는다 | accepted | - |
 
 ## 대체됨
 
