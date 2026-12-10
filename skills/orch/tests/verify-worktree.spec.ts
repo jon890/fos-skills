@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { readVerifyRecord } from '../scripts/lib/verify-records.ts'
+import { readVerifyRecord, writeVerifyRecord } from '../scripts/lib/verify-records.ts'
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'worktree', 'verify-worktree.ts')
 let tmp = ''
@@ -123,6 +123,18 @@ describe('orch worktree verify-remove', () => {
     assert.equal(r.code, 1)
     assert.match(r.out, /^VERIFY-WORKTREE-UNRECORDED /m)
     assert.ok(existsSync(join(path, 'work.txt')))
+  })
+
+  test('접두사 규칙을 바꾸기 전에 verify-verify-<이름> 으로 만든 워크트리도 기록의 경로로 찾아 지운다', () => {
+    const path = join(repo, 'worktrees', 'repo', 'verify-verify-old')
+    git('-C', repo, 'worktree', 'add', '-q', '--detach', path, 'HEAD')
+    const sha = git('-C', path, 'rev-parse', 'HEAD')
+    writeVerifyRecord(repo, { name: 'verify-old', path, sha, at: new Date().toISOString(), session: 'sess-test' })
+    const r = verify('remove', '--name', 'verify-old')
+    assert.equal(r.code, 0, r.err)
+    assert.match(r.out, /^VERIFY-WORKTREE-REMOVED /m)
+    assert.ok(!existsSync(path), '옛 경로의 워크트리가 지워져야 한다')
+    assert.equal(readVerifyRecord(repo, 'verify-old'), null)
   })
 
   test('워크트리가 이미 없으면 기록만 지우고 0 이다', () => {
