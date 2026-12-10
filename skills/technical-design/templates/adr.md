@@ -3,9 +3,9 @@
 ## ADR-XXX: {선택을 드러내는 제목}
 
 - **status**: {초안은 저장소 관례, 합의한 결정은 `accepted`}
-- **decision-type**: `{architecture | domain-policy | engineering-process 중 하나}`
+- **decision-type**: `{architecture | engineering-process 중 하나}`
 - (선택) **areas**: `{security, data, operations 등 실제 관심 영역}`
-- **현재 규칙의 원본**: {책임 문서·코드·설정 링크. 정책이면 규칙 ID 도 적는다}
+- **현재 규칙의 원본**: {책임 문서, 코드, 설정 링크}
 - **결정**: {무엇을 선택했는가. 1–3문장}
 - (조건부) **대체된 부분**: {이 결정 중 어느 부분을 어느 ADR 이 대체했는가. 결정 바로 아래에 링크}
 - **맥락**: {제약·관찰·이해관계와 왜 선택이 필요했는가}
