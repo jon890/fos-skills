@@ -124,6 +124,24 @@ describe('스킬 참조', () => {
 })
 
 describe('형제 스킬의 파일 참조', () => {
+  test('저장소에 스킬 원본이 없어도 설치된 스킬의 문서를 찾는다', () => {
+    const c = new Case()
+    const installed = 'cache/fos-skills/fos-skills/1/orch'
+    c.homeSkill(installed)
+    write(join(c.home, '.claude/plugins', installed, 'references/launch.md'), '# 실행\n')
+    c.doc('AGENTS.md', '`orch` 스킬의 `references/launch.md` 를 읽는다.\n')
+    ok(c.check())
+  })
+
+  test('설치된 스킬에도 문서가 없으면 깨진 참조로 보고한다', () => {
+    const c = new Case()
+    c.homeSkill('cache/fos-skills/fos-skills/1/orch')
+    c.doc('AGENTS.md', '`orch` 스킬의 `references/launch.md` 를 읽는다.\n')
+    const done = c.check()
+    broken(done)
+    assert.match(done.stdout, /\[경로\] references\/launch\.md/)
+  })
+
   test('플러그인 이름을 붙인 형제 스킬의 경로는 깨진 참조가 아니다', () => {
     const c = new Case()
     c.repoSkill('plugins/nhn-dev/skills/dooray-cli', 'references/mention-link.md')
