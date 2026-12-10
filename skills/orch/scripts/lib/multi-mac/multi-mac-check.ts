@@ -13,7 +13,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CONFIG_FILE, judgeOrca, judgeShell, loadMachinePolicy, loadRepoConfig, machinePolicyFile, orcaCall, repoConfigFile, repoIdentity, type ConfigFile } from '../multi-mac-policy.ts'
 import { agentOf, realOrca } from './orca-wrapper.ts'
-import { readPrivateWords } from '../private-words.ts'
+import { readListedWords } from '../private-words.ts'
 import { canonical, selectBundle } from '../install-record.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -112,7 +112,7 @@ export function check(repoDir: string, env: NodeJS.ProcessEnv = process.env): Li
   const real = realOrca(env.PATH ?? '')
   add(real !== null, '진짜 orca', real ?? 'PATH 에서 래퍼가 아닌 orca 를 찾지 못했다')
   if (!policy.ok) return out
-  const secretWords = readPrivateWords()
+  const secretWords = readListedWords()
   const needWords = policy.value.role === 'company'
   add(!needWords || secretWords.length > 0, '비공개 낱말', secretWords.length > 0 ? `${secretWords.length}개로 보낼 제목과 본문을 검사한다` : needWords ? '회사 맥인데 비공개 낱말 목록이 없거나 비었다. ~/.config/orch/private-words.txt 를 채운다' : '목록이 없어 제목과 본문의 낱말 검사를 건너뛴다')
   const repo = repoIdentity(repoDir)

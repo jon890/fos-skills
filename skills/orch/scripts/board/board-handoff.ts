@@ -74,7 +74,7 @@ import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { unattended } from '../lib/machine-config.ts'
 import { environmentPeers, loadMachinePolicy, loadRepoConfig, repoConfigPath, repoIdentity, setRepoCoordinator } from '../lib/multi-mac-policy.ts'
 import { orcaJson } from '../lib/orca.ts'
-import { diffFindings, messageFindings, nameFindings, readPrivateWords, stagedDiff, stagedNames } from '../lib/private-words.ts'
+import { diffFindings, findingsText, messageFindings, nameFindings, readListedWords, readPrivateWords, stagedDiff, stagedNames } from '../lib/private-words.ts'
 import { run, scriptCommand } from '../lib/proc.ts'
 import { stopWorker } from '../lib/workers.ts'
 
@@ -209,7 +209,7 @@ export function sendHandoff(env: Env, itemId: string, on: string, summary: strin
     const problem = summaryProblem(summary)
     if (problem) throw new Refused(problem)
     // 사람 없는 인스턴스는 걸린 글을 사람이 잡아 줄 수 없다. 낱말 목록이 없으면 요약을 검사한 것으로 보지 않는다
-    if (unattended() && readPrivateWords().length === 0) throw new Refused('사람 없는 인스턴스인데 비공개 낱말 목록이 없어 인계 요약을 보내지 않는다')
+    if (unattended() && readListedWords().length === 0) throw new Refused('사람 없는 인스턴스인데 비공개 낱말 목록이 없어 인계 요약을 보내지 않는다')
     const rows = Array.isArray(item.workers) ? item.workers as Array<Record<string, unknown>> : []
     const working = rows.filter((row) => row.status === 'working').map((row) => row.worktree)
     if (working.length > 0) throw new Refused(`${itemId} 에 일하는 worker(${working.join(', ')})가 있다. 작업을 정리한 뒤 넘긴다`)
@@ -332,7 +332,7 @@ function pushWork(env: Env, itemId: string, branch: string): { reason: ReturnRea
       if (found === null || found.length > 0) {
         // 걸린 변경은 스테이징만 풀고 워크트리에 그대로 둔다. 걸린 자리는 이 맥의 출력에만 적는다
         git(path, ['reset', '-q'])
-        return found === null ? { reason: 'commit', detail: '스테이징한 변경을 읽지 못했다' } : { reason: 'private-words', detail: found.map((f) => `${f.where}(목록 ${f.entry}번째 줄)`).join(', ') }
+        return found === null ? { reason: 'commit', detail: '스테이징한 변경을 읽지 못했다' } : { reason: 'private-words', detail: findingsText(found) }
       }
       const committed = git(path, ['commit', '-q', '--no-verify', '-m', message])
       if (committed.code !== 0) return { reason: 'commit', detail: (committed.stderr || committed.stdout).trim() }
@@ -346,7 +346,7 @@ function pushWork(env: Env, itemId: string, branch: string): { reason: ReturnRea
   // 이번 push 로 공개될 커밋(worker 가 이미 만든 커밋 포함)을 모두 검사한다. 커밋 훅이 없었거나 그 뒤 목록이 바뀌었을 수 있다
   const found = unpushedFindings(path ?? env.repo, local.stdout.trim(), remote)
   if (found === null) return { reason: 'commit', detail: 'push 할 커밋을 읽지 못했다' }
-  if (found.length > 0) return { reason: 'private-words', detail: found.map((f) => `${f.where}(목록 ${f.entry}번째 줄)`).join(', ') }
+  if (found.length > 0) return { reason: 'private-words', detail: findingsText(found) }
   const pushed = git(path ?? env.repo, ['push', '-q', 'origin', `${path ? 'HEAD' : `refs/heads/${branch}`}:refs/heads/${branch}`])
   return pushed.code === 0 ? null : { reason: 'push', detail: pushed.stderr.trim().replace(/\s*\n\s*/g, ' ') }
 }
@@ -372,7 +372,7 @@ export function returnHandoff(env: Env, itemId: string, question: string | undef
   // 앞 호출이 송신까지 갔으면 같은 인계를 다시 보낸다
   const sending = activeSend(env.repo, issue, itemId)
   if (sending && sending.state !== 'preparing') return sendHandoff(env, itemId, peer.id, undefined).code
-  if (unattended() && readPrivateWords().length === 0) return fail('no-word-list', '')
+  if (unattended() && readListedWords().length === 0) return fail('no-word-list', '')
   if (!sending) prepareHandoff(env, itemId, peer.id, false)
   for (const row of (Array.isArray(item.workers) ? item.workers as Array<Record<string, unknown>> : []).filter((r) => r.status === 'working')) {
     const dispatch = typeof row.dispatch === 'string' ? row.dispatch : null
