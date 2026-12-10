@@ -1,0 +1,707 @@
+// launch-worker.ts 의 선택 정책과 영구 이력, 띄우기, Orca 의 워크트리 인식을 가짜 orca 로 본다. Orca 에는 닿지 않는다.
+// launch-worker.spec.ts 에서 나눈 파일이다. 공유 준비와 도우미는 launch-worker-world.ts 에 있다.
+
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { describe, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { linkBin } from '../../../modules/testkit/fake-bin.ts'
+import { launchHistory, recordHistory } from '../scripts/lib/launch-history.ts'
+import { recordLaunch } from '../scripts/lib/launched.ts'
+import { prReadyCases } from './fixtures/pr-ready-cases.ts'
+import { CLAUDE, CODEX, both, env, hasShell, launch, lines, resetLog, shown, spec, state, tmp, worktree, useLaunchWorld } from './launch-worker-world.ts'
+import type { Launch } from './launch-worker-world.ts'
+
+// 함수 진입점 서버가 아니라 명령 전체를 띄워 진입점 계약(셸, 인자 오류, 종료 코드)을 보는 테스트가 쓴다
+const SCRIPT = fileURLToPath(new URL('../scripts/worker/launch-worker.ts', import.meta.url))
+
+useLaunchWorld()
+
+describe('선택 정책과 영구 이력', () => {
+  const select = (agent = 'codex', model = 'gpt-6.1-sol', effort = 'medium', extra = '') =>
+    writeFileSync(spec, `# 선택 검사\n허락: push\nworker 선택: \`${agent}\` \`${model}\` effort \`${effort}\`. 행: ${model.startsWith('claude-opus-') ? 'hard-design' : model.startsWith('claude-haiku-') ? 'simple-apply' : 'impl-explore'}. ${extra} 이유: 테스트.\n`)
+  const history = () => readFileSync(join(worktree, '.orch/state/launch-history.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  const prior = (extra = {}) => ({ dispatch: 'ctx_old', task: 'task_1', terminal: 'term_old', worktree, branch: 'feat/a', run: null, at: '2026-11-05T00:00:00Z', title: '이전 작업', row: 'impl-explore', agent: 'codex', model: 'gpt-6.1-sol', effort: 'medium', retry_of: null, ...extra })
+
+  test('행 누락, 후보 밖 이유 누락과 effort 불일치는 ack 으로도 새 워크트리를 만들기 전에 거부한다', () => {
+    for (const kind of ['row', 'high', 'effort']) {
+      select(kind === 'high' ? 'claude' : 'codex', kind === 'high' ? 'claude-opus-5-5' : 'gpt-6.1-sol', kind === 'high' ? 'high' : 'medium')
+      if (kind === 'row') writeFileSync(spec, readFileSync(spec, 'utf8').replace('행: impl-explore.', ''))
+      state({ next_ids: ['ctx_1'] })
+      const r = launch(['--repo', tmp, '--name', 'new', '--lint-ack', '의도', '--', '--agent', kind === 'high' ? 'claude' : 'codex', '--model', kind === 'high' ? 'claude-opus-5-5' : 'gpt-6.1-sol', '--effort', 'low'], 'bash', false)
+      assert.equal(r.code, 1, both(r))
+      assert.deepEqual(lines('make'), [])
+      assert.deepEqual(lines('orca orchestration worker-start'), [])
+    }
+  })
+
+  test('요청 값, effective 와 행이 정리용 기록과 영구 이력에 남는다', () => {
+    select()
+    const effective = { agent: 'codex', model: 'gpt-6.1-sol', effort: 'medium' }
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') }, effective })
+    const r = launch(['--worktree', worktree, '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', 'medium'], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    const record = JSON.parse(readFileSync(join(worktree, '.orch/state/launched-workers/ctx_1.json'), 'utf8'))
+    assert.deepEqual([record.agent, record.model, record.effort, record.effective, record.experiment], ['codex', 'gpt-6.1-sol', 'medium', effective, null])
+    assert.deepEqual(history()[0].effective, record.effective)
+    assert.equal(history()[0].row, 'impl-explore')
+    assert.equal(history()[0].title, '선택 검사')
+    assert.equal(history()[0].retry_of, null)
+  })
+
+  test('띄운 뒤 지시서가 사라져도 이력을 남기고 성공을 유지한다', () => {
+    select()
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') }, remove_spec: spec, effective: 'unknown' })
+    const r = launch(['--worktree', worktree, '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', 'medium'], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    assert.equal(history()[0].row, 'impl-explore')
+    // receipt 에 실행 설정이 없으면 effective 는 비우고 요청한 값만 남긴다
+    assert.equal(history()[0].agent, 'codex')
+    assert.equal(history()[0].effective, null)
+  })
+
+  test('옛 experiment 지시서는 같은 터미널에서 이어 쓰고 이전 이력을 보존한다', () => {
+    select()
+    writeFileSync(spec, readFileSync(spec, 'utf8') + 'experiment: continue-trial. 후보: `codex` `gpt-6.1-sol` effort `medium` / `claude` `claude-sonnet-5-5` effort `medium`.\n')
+    recordHistory(worktree, prior({ spec, experiment: 'continue-trial' }))
+    state({ next_ids: ['ctx_1'], terminals: [{ handle: 'term_old', worktreePath: worktree }], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--worktree', worktree, '--', '--terminal', 'term_old'], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    assert.equal(history()[1].retry_of, 'ctx_old')
+    assert.equal(history().filter(row => row.experiment === 'continue-trial' && !row.retry_of).length, 1)
+  })
+
+  test('새 형식으로 옮긴 experiment 지시서도 이어 띄우면 줄 형식과 같은 실험 이름을 이력에 남긴다', () => {
+    writeFileSync(join(tmp, 'spec-common.md'), '# 공통\n')
+    writeFileSync(spec, [
+      '---', 'version: 1', 'kind: work', 'branch: feat/a', `common: "${join(tmp, 'spec-common.md')}"`, 'paths: [src/fixture.ts]',
+      'worker: {agent: codex, model: gpt-6.1-sol, effort: medium, row: impl-explore, reason: 테스트}',
+      'experiment:', '  name: continue-trial', '  candidates:',
+      '    - { agent: codex, model: gpt-6.1-sol, effort: medium }', '    - { agent: claude, model: claude-sonnet-5-5, effort: medium }',
+      'board: {none: 테스트}', 'loop: {none: 테스트}', 'permissions: [push]', '---', '# 선택 검사', '## 할 일', '1. 이어 한다.',
+    ].join('\n'))
+    recordHistory(worktree, prior({ spec, experiment: 'continue-trial' }))
+    state({ next_ids: ['ctx_1'], terminals: [{ handle: 'term_old', worktreePath: worktree }], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--worktree', worktree, '--', '--terminal', 'term_old'], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    assert.equal(history()[1].retry_of, 'ctx_old')
+    assert.equal(history()[1].experiment, 'continue-trial')
+  })
+
+  test('terminal 이어 쓰기는 마지막 이력의 요청값을 물려받는다', () => {
+    select()
+    recordHistory(worktree, prior())
+    state({ next_ids: ['ctx_1'], terminals: [{ handle: 'term_old', worktreePath: worktree }], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--worktree', worktree, '--', '--terminal', 'term_old'], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual([history()[1].agent, history()[1].model, history()[1].effort], ['codex', 'gpt-6.1-sol', 'medium'])
+  })
+
+  for (const noPr of [false, true]) test(`터미널을 다시 쓰는 구현은 이전 리뷰의 제외 표시 대신 이번 요청을 기록한다(no-pr=${noPr})`, () => {
+    select()
+    recordHistory(worktree, prior({ completion: 'none', row: 'review' }))
+    state({ next_ids: ['ctx_1'], terminals: [{ handle: 'term_old', worktreePath: worktree }], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--worktree', worktree, ...(noPr ? ['--no-pr'] : []), '--', '--terminal', 'term_old'], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    assert.equal(history()[1].completion, noPr ? 'none' : undefined)
+    const entry = JSON.parse(readFileSync(join(worktree, '.orch/state/launched-workers/ctx_1.json'), 'utf8'))
+    assert.equal(entry.completion, noPr ? 'none' : undefined)
+  })
+
+  test('같은 Task 재시도는 이력의 워크트리를 쓰고 새 Task 나 배정을 만들지 않는다', () => {
+    select()
+    recordHistory(tmp, prior({ completion: 'none' }))
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--repo', tmp, '--task', 'task_1', '--retry-of', 'ctx_old', '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', 'medium'], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    const call = lines('orca orchestration worker-start')[0]
+    assert.match(call, /--task task_1 --retry-of ctx_old/)
+    assert.doesNotMatch(call, /--spec/)
+    assert.equal(JSON.parse(readFileSync(join(tmp, '.orch/state/launch-history.jsonl'), 'utf8').trim().split('\n')[1]).retry_of, 'ctx_old')
+    assert.equal(JSON.parse(readFileSync(join(tmp, '.orch/state/launch-history.jsonl'), 'utf8').trim().split('\n')[1]).completion, undefined)
+    assert.deepEqual(lines('make'), [])
+  })
+
+  test('같은 Task 재시도에서도 사용할 수 없는 Codex 모델은 시작 전에 거부한다', () => {
+    select()
+    recordHistory(tmp, prior({ completion: 'none' }))
+    env.CODEX_BIN = linkBin(tmp, 'codex', `console.log(JSON.stringify({ models: [{ slug: 'gpt-6-luna', visibility: 'list', supported_reasoning_levels: [{ effort: 'medium' }] }] }))`)
+    state({ next_ids: ['ctx_1'] })
+    const r = launch(['--repo', tmp, '--task', 'task_1', '--retry-of', 'ctx_old', '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', 'medium'], 'bash', false)
+    assert.equal(r.code, 4, both(r))
+    assert.deepEqual(lines('orca orchestration worker-start'), [])
+    assert.deepEqual(lines('make '), [])
+  })
+
+  test('같은 Task 의 지시서를 워크트리에서 찾지 못하면 이력에 남은 원래 경로를 안내한다', () => {
+    select()
+    recordHistory(tmp, prior({ spec }))
+    const r = launch(['--spec', join(worktree, '.orch', 'spec.md'), '--repo', tmp, '--task', 'task_1', '--retry-of', 'ctx_old'], 'bash', false)
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /^거부: 지시서 파일이 없다: /m)
+    assert.ok(r.stderr.includes('이력에 있는 지시서로 다시 띄운다: --spec ') && r.stderr.includes(spec), both(r))
+    assert.deepEqual(lines('orca orchestration worker-start'), [])
+  })
+
+  test('ready Task 는 retry-of 없이도 이력에서 이어 띄운다', () => {
+    select()
+    recordHistory(tmp, prior())
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--repo', tmp, '--task', 'task_1', '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', 'medium'], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(lines('orca orchestration worker-start')[0], /--task task_1/)
+    assert.doesNotMatch(lines('orca orchestration worker-start')[0], /--retry-of/)
+  })
+
+  test('같은 Task 를 열린 터미널에 다시 이을 때 선택 검사와 이력을 모두 거친다', () => {
+    select()
+    recordLaunch(tmp, prior())
+    state({ next_ids: ['ctx_1'], terminals: [{ handle: 'term_new', worktreePath: worktree }], dispatches: { ctx_1: shown('input_accepted') } })
+    const args = ['--repo', tmp, '--task', 'task_1', '--', '--terminal', 'term_new']
+    writeFileSync(spec, readFileSync(spec, 'utf8').replace('행: impl-explore.', '행: unknown-row.'))
+    const rejected = launch(args, 'bash', false)
+    assert.equal(rejected.code, 1, both(rejected))
+    assert.deepEqual(lines('orca orchestration worker-start'), [])
+    select()
+    const r = launch(args, 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(lines('orca orchestration worker-start')[0], /--task task_1 .*--terminal term_new/)
+    const recorded = JSON.parse(readFileSync(join(tmp, '.orch/state/launch-history.jsonl'), 'utf8'))
+    assert.equal(recorded.retry_of, 'ctx_old')
+    assert.equal(recorded.row, 'impl-explore')
+    assert.equal(recorded.terminal, 'term_new')
+  })
+
+  test('effort 기본은 --effort 를 생략한 경우에만 허용한다', () => {
+    select('claude', 'claude-haiku-5-5', '기본')
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const args = ['--worktree', worktree, '--', '--agent', 'claude', '--model', 'claude-haiku-5-5']
+    const rejected = launch([...args, '--effort', 'medium'], 'bash', false)
+    assert.equal(rejected.code, 1, both(rejected))
+    const explicitDefault = launch([...args, '--effort', '기본'], 'bash', false)
+    assert.equal(explicitDefault.code, 1, both(explicitDefault))
+    assert.deepEqual(lines('orca orchestration worker-start'), [])
+    assert.equal(launch(args, 'bash', false).code, 0)
+  })
+
+  test('resume NEXT 새 터미널은 이전 모델을 물려받고 새 모델은 후보 밖 이유가 필요하다', () => {
+    select('claude', 'claude-sonnet-5-5', 'medium')
+    recordLaunch(tmp, prior({ agent: 'claude', model: 'claude-sonnet-5-5' }))
+    state({ next_ids: ['ctx_1'], terminals: [{ handle: 'term_new', worktreePath: worktree }], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--repo', tmp, '--task', 'task_1', '--', '--terminal', 'term_new'], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    const recorded = JSON.parse(readFileSync(join(tmp, '.orch/state/launch-history.jsonl'), 'utf8'))
+    assert.deepEqual([recorded.agent, recorded.model, recorded.effort], ['claude', 'claude-sonnet-5-5', 'medium'])
+    select('claude', 'claude-opus-5-5', 'high')
+    const raised = launch(['--repo', tmp, '--name', 'raised', '--', '--agent', 'claude', '--model', 'claude-opus-5-5', '--effort', 'high'], 'bash', false)
+    assert.equal(raised.code, 1, both(raised))
+    assert.match(raised.stderr, /후보 밖/)
+  })
+
+  for (const mode of ['task-retry', 'resume-terminal', 'terminal'] as const) {
+    test(`옛 선택 줄의 행 누락은 이미 띄운 지시서의 ${mode} 경로에서 호환한다`, () => {
+      select()
+      writeFileSync(spec, readFileSync(spec, 'utf8').replace('행: impl-explore.', ''))
+      env.GIT_CEILING_DIRECTORIES = dirname(tmp)
+      spawnSync('git', ['init', '-q', '-b', 'main', tmp], { env })
+      writeFileSync(join(tmp, '.gitignore'), '*\n')
+      spawnSync('git', ['-C', tmp, 'add', '-f', '.gitignore'], { env })
+      spawnSync('git', ['-C', tmp, 'commit', '-qm', 'initial'], { env })
+      spawnSync('git', ['-C', tmp, 'update-ref', 'refs/remotes/origin/main', 'HEAD'], { env })
+      recordHistory(tmp, prior({ spec }))
+      env.SPEC_LINT = fileURLToPath(new URL('../scripts/spec/spec-lint.ts', import.meta.url))
+      const terminal = mode === 'resume-terminal' ? 'term_new' : 'term_old'
+      state({ next_ids: ['ctx_1'], terminals: mode === 'task-retry' ? [] : [{ handle: terminal, worktreePath: worktree }], dispatches: { ctx_1: shown('input_accepted') } })
+      const args = mode === 'terminal' ? ['--worktree', worktree, '--', '--terminal', terminal]
+        : mode === 'resume-terminal' ? ['--repo', tmp, '--task', 'task_1', '--', '--terminal', terminal]
+        : ['--repo', tmp, '--task', 'task_1', '--retry-of', 'ctx_old', '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', 'medium']
+      const r = launch(args, 'bash', false)
+      assert.equal(r.code, 0, both(r))
+      const recorded = readFileSync(join(tmp, '.orch/state/launch-history.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line)).at(-1)
+      assert.equal(recorded.row, null)
+      assert.equal(recorded.retry_of, 'ctx_old')
+    })
+  }
+
+  for (const mode of ['task-retry', 'resume-terminal', 'terminal'] as const) {
+    test(`이전 effort 그대로 ${mode} 하면 새 규칙으로 기존 작업을 막지 않는다`, () => {
+      select()
+      writeFileSync(spec, readFileSync(spec, 'utf8').replace('행: impl-explore.', '행: impl-planned.'))
+      recordHistory(mode === 'terminal' ? worktree : tmp, prior({ spec }))
+      state({ next_ids: ['ctx_1'], terminals: mode === 'task-retry' ? [] : [{ handle: 'term_old', worktreePath: worktree }], dispatches: { ctx_1: shown('input_accepted') } })
+      const args = mode === 'terminal' ? ['--worktree', worktree, '--', '--terminal', 'term_old']
+        : mode === 'resume-terminal' ? ['--repo', tmp, '--task', 'task_1', '--', '--terminal', 'term_old']
+        : ['--repo', tmp, '--task', 'task_1', '--retry-of', 'ctx_old', '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', 'medium']
+      const r = launch(args, 'bash', false)
+      assert.equal(r.code, 0, both(r))
+      assert.match(r.stdout, /LAUNCHED ctx_1/)
+    })
+  }
+
+  test('재시도에서 effort 를 바꾸면 행의 worker 와 다시 대조한다', () => {
+    select('codex', 'gpt-6.1-sol', 'high')
+    recordHistory(tmp, prior({ spec }))
+    const r = launch(['--repo', tmp, '--task', 'task_1', '--retry-of', 'ctx_old', '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', 'high'], 'bash', false)
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /의 worker: codex gpt-6\.2-sol effort medium/)
+    assert.deepEqual(lines('orca orchestration worker-start'), [])
+  })
+
+  test('옛 지시서라도 모델을 바꿔 재시도하면 행이 필요하다', () => {
+    select('claude', 'claude-sonnet-5-5', 'medium')
+    writeFileSync(spec, readFileSync(spec, 'utf8').replace('행: impl-explore.', ''))
+    recordHistory(tmp, prior({ spec }))
+    const r = launch(['--repo', tmp, '--task', 'task_1', '--retry-of', 'ctx_old', '--', '--agent', 'claude', '--model', 'claude-sonnet-5-5', '--effort', 'medium'], 'bash', false)
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /행/)
+    assert.deepEqual(lines('orca orchestration worker-start'), [])
+  })
+
+  for (const change of ['effort', 'spec'] as const) {
+    test(`옛 선택 줄도 ${change}를 바꿔 재시도하면 행이 필요하다`, () => {
+      select('codex', 'gpt-6.1-sol', change === 'effort' ? 'high' : 'medium')
+      writeFileSync(spec, readFileSync(spec, 'utf8').replace('행: impl-explore.', ''))
+      recordHistory(tmp, prior({ spec: change === 'spec' ? join(tmp, 'previous-spec.md') : spec }))
+      const r = launch(['--repo', tmp, '--task', 'task_1', '--retry-of', 'ctx_old', '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', change === 'effort' ? 'high' : 'medium'], 'bash', false)
+      assert.equal(r.code, 1, both(r))
+      assert.match(r.stderr, /행/)
+      assert.deepEqual(lines('orca orchestration worker-start'), [])
+    })
+  }
+
+  test('이력의 마지막 손상 줄은 경고하고 정상 dispatch 로 다시 띄운다', () => {
+    select('claude', 'claude-opus-5-5', 'high', '후보 밖: 사용자가 지정한 모델.')
+    recordHistory(tmp, prior({ agent: 'claude', model: 'claude-opus-5-5' }))
+    const file = join(tmp, '.orch/state/launch-history.jsonl')
+    writeFileSync(file, readFileSync(file, 'utf8') + '{"dispatch":')
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--repo', tmp, '--task', 'task_1', '--retry-of', 'ctx_old', '--', '--agent', 'claude', '--model', 'claude-opus-5-5', '--effort', 'high'], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stderr, /LAUNCH-HISTORY-SKIP/)
+    assert.match(readFileSync(file, 'utf8'), /"dispatch":"ctx_1"/)
+    assert.equal(launchHistory(tmp).at(-1)?.dispatch, 'ctx_1')
+  })
+
+  test('이전 dispatch 의 터미널이 열려 있으면 다른 에이전트를 같은 워크트리에 띄우지 않는다', () => {
+    select()
+    recordHistory(tmp, prior())
+    state({ next_ids: ['ctx_1'], terminals: [{ handle: 'term_old', worktreePath: worktree }], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--repo', tmp, '--task', 'task_1', '--retry-of', 'ctx_old', '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', 'medium'], 'bash', false)
+    assert.equal(r.code, 1, both(r))
+    assert.match(both(r), /터미널이 남아 있다/)
+    assert.deepEqual(lines('orca orchestration worker-start'), [])
+  })
+
+  test('모델 없는 옛 Launch 가 있어도 새 Opus 선택은 후보 밖 이유로 띄운다', () => {
+    select('claude', 'claude-opus-5-5', 'high', '후보 밖: 사용자가 지정한 모델.')
+    recordLaunch(worktree, { dispatch: 'ctx_old', terminal: null, worktree, run: null })
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--worktree', worktree, '--', '--agent', 'claude', '--model', 'claude-opus-5-5', '--effort', 'high'], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+  })
+})
+
+describe('띄우기', () => {
+  function yamlLaunchSpec(task: string): string {
+    return [
+      '---', 'version: 1', 'kind: work', 'branch: feat/fake', `common: "${join(tmp, 'spec-common.md')}"`,
+      'paths: [src/fixture.ts]', 'worker: {agent: codex, model: m, effort: 기본, row: impl-planned, outside: 테스트 조합, reason: 테스트}',
+      'board: {id: work-board-id}', 'loop: {none: 테스트}', 'permissions: [pr-create]', 'pr_base: main',
+      '---', '# 시작 경로 확인', '## 할 일', task,
+    ].join('\n')
+  }
+
+  test('새 워크트리를 만들고 첫 지시 줄에 허락을 싣는다', () => {
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--repo', tmp, '--name', 'feat', '--base', 'develop', '--run', 'run_x', '--', '--agent', 'codex', '--model', 'm'])
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(lines('make'), [`make --repo ${tmp} --spec ${spec} --name feat --base develop`])
+    const start = lines('orca orchestration worker-start')[0]
+    assert.ok(start.includes('--run run_x --spec 지시서 '), start)
+    assert.ok(start.includes('push 와 draft PR 생성은 사용자가 허락했다.'), start)
+    assert.ok(start.includes(`--worktree path:${tmp}/new --agent codex --model m`), start)
+    assert.ok(r.stdout.trimEnd().endsWith(`LAUNCHED ctx_1 ${tmp}/new`), r.stdout)
+  })
+
+  test('새 형식 지시서의 시작 메시지에 허락과 배정한 PR 본문 위치를 함께 싣는다', () => {
+    writeFileSync(spec, yamlLaunchSpec('검증한다.'))
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--repo', tmp, '--name', 'feat', '--run', 'run_x', '--', '--agent', 'codex', '--model', 'm'])
+    assert.equal(r.code, 0, both(r))
+    const start = lines('orca orchestration worker-start')[0]
+    assert.match(start, /사용자가 다음 동작을 허락했다\. 이 작업의 PR 생성\(base main\)/)
+    assert.match(start, /orch paths tmp.*pr-body-new\.md.*data\/work-board-id\//)
+  })
+
+  test('올바르지 않은 YAML이나 직접 지정한 출력 경로는 워크트리를 만들기 전에 거절한다', () => {
+    for (const [body, message] of [
+      ['---\nversion: 1\n', /1: 프론트매터:.*닫는/],
+      [yamlLaunchSpec('PR 본문을 `pr-body-manual.md`에 쓴다.'), /\d+: 작업 경로:/],
+    ] as const) {
+      writeFileSync(spec, body)
+      const result = launch(['--repo', tmp, '--name', 'feat', '--lint-ack', '테스트', '--', ...CODEX])
+      assert.equal(result.code, 5, both(result))
+      assert.match(both(result), message)
+      assert.deepEqual(lines('make'), [])
+      assert.deepEqual(lines('orca orchestration worker-start'), [])
+    }
+  })
+
+  test('--resume-remote 를 워크트리 만들기에 넘긴다', () => {
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--repo', tmp, '--name', 'feat', '--resume-remote', '--', ...CODEX])
+    assert.equal(r.code, 0, both(r))
+    assert.ok(lines('make')[0].includes('--resume-remote'))
+  })
+
+  test('bash 와 zsh 에서 선택 옵션이 따로인 낱말로 간다', () => {
+    // zsh 는 ${run:+--run "$run"} 를 나누지 않아 worker-start 가 Unknown flag --run run_x 로 실패한 일이 있다
+    for (const shell of ['bash', 'zsh']) {
+      if (!hasShell(shell)) continue
+      resetLog()
+      rmSync(join(tmp, 'new'), { recursive: true, force: true })
+      state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+      const r = launch(['--repo', tmp, '--name', 'feat', '--base', 'develop', '--run', 'run_x', '--watch', '1', '--', ...CODEX], shell, true, SCRIPT)
+      assert.equal(r.code, 0, `${shell}: ${both(r)}`)
+      assert.deepEqual(lines('make'), [`make --repo ${tmp} --spec ${spec} --name feat --base develop`])
+      const [first] = lines('orca orchestration worker-start')
+      assert.ok(first.startsWith('orca orchestration worker-start --run run_x --spec '), first)
+      assert.equal(lines('orca orchestration worker-start').length, 1)
+    }
+  })
+
+  test('--run 과 --base 가 없으면 빈 낱말을 넘기지 않는다', () => {
+    for (const shell of ['bash', 'zsh']) {
+      if (!hasShell(shell)) continue
+      resetLog()
+      state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+      const r = launch(['--repo', tmp, '--name', 'feat', '--', ...CODEX], shell, true, SCRIPT)
+      assert.equal(r.code, 0, `${shell}: ${both(r)}`)
+      assert.deepEqual(lines('make'), [`make --repo ${tmp} --spec ${spec} --name feat`])
+      assert.ok(lines('orca orchestration worker-start')[0].startsWith('orca orchestration worker-start --spec '))
+    }
+  })
+
+  test('--worktree 는 path: 접두를 받는다', () => {
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--worktree', `path:${worktree}`, '--', ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.ok(lines('orca orchestration worker-start')[0].includes(`--worktree path:${worktree} --agent claude`))
+    assert.match(lines('orca orchestration worker-start')[0], /지시서 .*\/\.orch\/worker-specs\/[^ ]+\.md 를 끝까지 읽고/)
+    assert.doesNotMatch(lines('orca orchestration worker-start')[0], new RegExp(`지시서 ${spec} 를`))
+    assert.ok(lines('orca orchestration worker-start')[0].includes(`원본 지시서 경로(정리용): ${spec}`))
+    assert.ok(r.stdout.trimEnd().endsWith(`LAUNCHED ctx_1 ${worktree}`), r.stdout)
+  })
+
+  test('워크트리를 만든 뒤 실패하면 이어 띄우는 명령을 알린다', () => {
+    for (const shell of ['bash', 'zsh']) {
+      if (!hasShell(shell)) continue
+      state({ start_fails: true, terminals: [{ handle: 'term_left', title: 'codex hooks review', worktreePath: `${tmp}/new` }] })
+      const r = launch(['--repo', tmp, '--name', 'feat', '--run', 'run_x', '--', '--agent', 'codex', '--model', 'gpt 6'], shell, true, SCRIPT)
+      assert.equal(r.code, 1, both(r))
+      assert.ok(r.stderr.includes(`워크트리는 남아 있다: ${tmp}/new`), r.stderr)
+      // 사람이 그대로 붙여 넣는 명령이라 실행 규칙의 꼴(node 와 경고 끄기, 이 파일의 절대경로)이다
+      const hint = `  node --disable-warning=ExperimentalWarning ${SCRIPT} --spec ${spec} --worktree ${tmp}/new --run run_x -- --agent codex --model 'gpt 6'`
+      assert.ok(r.stderr.split('\n').includes(hint), r.stderr)
+      assert.match(r.stderr, /term_left codex hooks review/)
+    }
+  })
+
+  test('worker-start 가 성공한 뒤의 실패는 이어 띄우는 명령을 알리지 않는다', () => {
+    // dispatch 가 이미 떠 있으면 --worktree 로 다시 띄우라고 하지 않는다. 같은 일의 task 가 하나 더 생긴다
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('worktree_creating') } })
+    const r = launch(['--repo', tmp, '--name', 'feat', '--watch', '1', '--', ...CLAUDE])
+    assert.equal(r.code, 1, both(r))
+    assert.doesNotMatch(r.stderr, /워크트리는 남아 있다/)
+  })
+
+  test('기존 워크트리의 실패와 성공은 이어 띄우는 명령을 알리지 않는다', () => {
+    state({ start_fails: true })
+    let r = launch(['--worktree', worktree, '--', ...CLAUDE])
+    assert.equal(r.code, 1, both(r))
+    assert.doesNotMatch(r.stderr, /워크트리는 남아 있다/)
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    r = launch(['--repo', tmp, '--name', 'feat', '--', ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.doesNotMatch(r.stderr, /워크트리는 남아 있다/)
+  })
+
+  test('worktree_creating 에서 시간이 넘으면 멈춤만 알리고 abandon 과 재시도를 하지 않는다', () => {
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('worktree_creating') } })
+    const r = launch(['--worktree', worktree, '--watch', '3', '--', ...CLAUDE])
+    assert.equal(r.code, 1, both(r))
+    assert.deepEqual(lines('orca orchestration worker-abandon'), [])
+    assert.equal(lines('orca orchestration worker-start').length, 1)
+    assert.match(r.stdout, /^STALLED-START ctx_1 worktree_creating watch=3s,no-signs-of-life terminal=- screen=unavailable$/m)
+    assert.doesNotMatch(r.stdout, /LAUNCHED/)
+  })
+
+  test('worktree_creating 이어도 heartbeat 가 있으면 abandon 하지 않고 LAUNCHED 다', () => {
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: { ...shown('worktree_creating'), dispatch: { lastHeartbeatAt: '2026-11-02T08:00:00Z' } } } })
+    const r = launch(['--worktree', worktree, '--watch', '1', '--', ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(lines('orca orchestration worker-abandon'), [])
+    assert.equal(lines('orca orchestration worker-start').length, 1)
+    assert.match(r.stdout, /ctx_1 단계는 worktree_creating 지만 일하는 흔적이 있어\(heartbeat 2026-11-02T08:00:00Z\) 다시 띄우지 않는다/)
+    assert.match(r.stdout, /LAUNCHED ctx_1/)
+  })
+
+  test('worktree_creating 이어도 워크트리가 바뀌었으면 abandon 하지 않는다', () => {
+    spawnSync('git', ['init', '-q', worktree], { env })
+    spawnSync('git', ['-C', worktree, 'commit', '-q', '--allow-empty', '-m', 'init'], { env })
+    // 가짜 worker-show 가 불릴 때 워크트리에 파일이 생긴 것처럼, 첫 worker-show 앞에 미리 바꿔 둘 수 없어 단계 목록을 길게 둔다
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('worktree_creating') }, touch: join(worktree, 'made-by-worker.txt') })
+    const r = launch(['--worktree', worktree, '--watch', '1', '--', ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(lines('orca orchestration worker-abandon'), [])
+    assert.match(r.stdout, /일하는 흔적이 있어\(워크트리 변경\)/)
+  })
+
+  for (const sample of [
+    { screen: ['›'], state: 'idle', stalled: true },
+    { screen: undefined, state: 'unknown', stalled: true },
+    { screen: ['• Working (1s • esc to interrupt)'], state: 'working', stalled: false },
+    { screen: ['Do you want to proceed?'], state: 'permission', stalled: false },
+  ]) test(`시작 확인 화면 ${sample.state} 의 관측을 남기고 자동 포기하지 않는다`, () => {
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: { ...shown('worktree_creating'), worker: { agentTerminalHandle: 'term_wait' } } }, screen: sample.screen })
+    const r = launch(['--worktree', worktree, '--watch', '1', '--', ...CLAUDE])
+    assert.equal(r.code, sample.stalled ? 1 : 0, both(r))
+    if (sample.stalled) {
+      assert.match(r.stdout, new RegExp(`^STALLED-START ctx_1 worktree_creating .*terminal=term_wait screen=${sample.state}$`, 'm'))
+      assert.doesNotMatch(r.stdout, /LAUNCHED/)
+    } else {
+      assert.match(r.stdout, /LAUNCHED ctx_1/)
+      assert.match(r.stdout, new RegExp(`터미널 화면 ${sample.state}`))
+    }
+    assert.deepEqual(lines('orca orchestration worker-abandon'), [])
+    assert.equal(lines('orca orchestration worker-start').length, 1)
+  })
+
+  test('줄인 보기의 stage 키도 단계로 읽는다', () => {
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: { flat: 'input_accepted' } } })
+    const r = launch(['--worktree', worktree, '--watch', '3', '--', ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stdout, /ctx_1 단계: input_accepted/)
+  })
+
+  test('지켜보는 동안 단계가 넘어가면 그대로 둔다', () => {
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('worktree_creating', 'agent_starting') } })
+    const r = launch(['--worktree', worktree, '--watch', '5', '--', ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(lines('orca orchestration worker-abandon'), [])
+    assert.match(r.stdout, /ctx_1 단계: agent_starting/)
+  })
+
+  describe('띄운 worker 의 기록', () => {
+    const recordOf = (dispatch: string) => join(worktree, '.orch/state/launched-workers', `${dispatch}.json`)
+
+    for (const sample of prReadyCases) test(`${sample.name}의 PR 준비 필요 여부를 기록한다`, () => {
+      writeFileSync(spec, readFileSync(spec, 'utf8') + '\n' + sample.text)
+      state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+      const r = launch(['--spec', spec, '--worktree', worktree, '--watch', '0', '--', ...CLAUDE])
+      assert.equal(r.code, 0, both(r))
+      const entry = JSON.parse(readFileSync(recordOf('ctx_1'), 'utf8'))
+      assert.equal(entry.completion, sample.skip ? 'none' : undefined)
+      assert.equal(launchHistory(worktree).at(-1)?.completion, entry.completion)
+    })
+
+    test('--no-pr 는 정리 기록과 영구 이력에 PR 없는 작업을 남긴다', () => {
+      state({ next_ids: ['ctx_1'], dispatches: { ctx_1: { ...shown('input_accepted'), worker: { agentTerminalHandle: 'term_w' } } } })
+      const r = launch(['--spec', spec, '--worktree', worktree, '--run', 'run_a', '--no-pr', '--watch', '0', '--', ...CLAUDE])
+      assert.equal(r.code, 0, r.stderr + r.stdout)
+      const entry = JSON.parse(readFileSync(join(worktree, '.orch', 'state', 'launched-workers', 'ctx_1.json'), 'utf8'))
+      assert.equal(entry.completion, 'none')
+      const history = readFileSync(join(worktree, '.orch', 'state', 'launch-history.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+      assert.equal(history.at(-1).completion, 'none')
+    })
+
+    test('LAUNCHED 뒤 dispatch, Task, 터미널, 워크트리, 브랜치, 지시서를 상태 폴더에 남긴다', () => {
+      const init = spawnSync('git', ['init', '-q', '-b', 'feature/record', worktree], { env, encoding: 'utf8' })
+      assert.equal(init.status, 0, init.stderr)
+      state({
+        next_ids: ['ctx_1'],
+        dispatches: { ctx_1: { ...shown('input_accepted'), worker: { agentTerminalHandle: 'term_w' } } },
+      })
+      const r = launch(['--worktree', worktree, '--run', 'run_a', '--', ...CLAUDE])
+      assert.equal(r.code, 0, both(r))
+      const { main_guard, ...saved } = JSON.parse(readFileSync(recordOf('ctx_1'), 'utf8'))
+      assert.equal(main_guard.main, null)
+      assert.equal(main_guard.target_repo, worktree)
+      assert.deepEqual(saved, {
+        dispatch: 'ctx_1',
+        task: 'task_1',
+        terminal: 'term_w',
+        branch: 'feature/record',
+        worktree,
+        run: 'run_a',
+        spec: resolve(spec),
+        agent: 'claude', model: 'm', effort: null, effective: { candidateOverride: { row: 'impl-planned', agent: 'claude', model: 'm', effort: '기본', reason: '실행 경로 테스트용 가짜 모델' } }, experiment: null,
+      })
+    })
+
+    test('시간 초과도 재개용 기록을 남기고 같은 Task 의 워크트리를 다시 찾는다', () => {
+      const board = join(worktree, '.omc/board.json')
+      mkdirSync(dirname(board), { recursive: true })
+      writeFileSync(board, JSON.stringify({ items: [] }))
+      state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('worktree_creating') } })
+      const r = launch(['--worktree', worktree, '--watch', '3', '--', ...CLAUDE])
+      assert.equal(r.code, 1, both(r))
+      assert.ok(existsSync(recordOf('ctx_1')))
+      assert.ok(!existsSync(recordOf('ctx_2')))
+      assert.ok(!existsSync(join(worktree, '.orch/state/launch-history.jsonl')))
+      assert.equal(JSON.parse(readFileSync(board, 'utf8')).items[0].status, 'doing')
+      resetLog()
+      // 사용자가 포기를 결정해 기존 dispatch 를 정리한 뒤 ready Task 를 다시 띄우는 상황이다.
+      state({ next_ids: ['ctx_2'], dispatches: { ctx_2: shown('input_accepted') } })
+      const resumed = launch(['--repo', worktree, '--task', 'task_1', '--', ...CLAUDE])
+      assert.equal(resumed.code, 0, both(resumed))
+      assert.match(lines('orca orchestration worker-start')[0], /--task task_1 --worktree path:/)
+      assert.doesNotMatch(lines('orca orchestration worker-start')[0], /--retry-of/)
+      assert.ok(existsSync(recordOf('ctx_2')))
+    })
+
+    test('--terminal 이어 쓰기는 그 터미널을 기록한다', () => {
+      state({ next_ids: ['ctx_1'], terminals: [{ handle: 'term_old', worktreePath: worktree }], dispatches: { ctx_1: shown('input_accepted') } })
+      const r = launch(['--worktree', worktree, '--', '--terminal', 'term_old'])
+      assert.equal(r.code, 0, both(r))
+      assert.equal(JSON.parse(readFileSync(recordOf('ctx_1'), 'utf8')).terminal, 'term_old')
+    })
+
+    test('기존 활성 터미널은 맥 상태가 닫히고 상한에 차도 이어 쓴다', () => {
+      env.ORCH_CAPACITY_FORCE = 'memory'
+      writeFileSync(env.ORCH_MACHINE_CONFIG!, JSON.stringify({ capacity: { worker_max: 1 } }))
+      state({
+        capacity_runs: [{ id: 'other_run' }],
+        workers: [{ dispatchId: 'ctx_old', workerState: 'ready', agentTerminalHandle: 'term_old' }],
+        next_ids: ['ctx_1'], terminals: [{ handle: 'term_old', worktreePath: worktree }],
+        dispatches: { ctx_1: shown('input_accepted') },
+      })
+      const r = launch(['--worktree', worktree, '--', '--terminal', 'term_old'])
+      assert.equal(r.code, 0, both(r))
+      assert.match(r.stdout, /^LAUNCHED ctx_1 /m)
+      assert.match(lines('orca orchestration worker-start')[0], /--terminal term_old/)
+    })
+
+    test('기록하지 못해도 LAUNCHED 와 종료 코드는 그대로다', () => {
+      state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+      writeFileSync(join(worktree, '.orch'), '폴더가 아니라 파일이다')
+      const r = launch(['--worktree', worktree, '--', ...CODEX])
+      assert.equal(r.code, 0, both(r))
+      assert.match(r.stdout, /LAUNCHED ctx_1/)
+      assert.match(r.stderr, /띄운 worker 를 기록하지 못했다/)
+    })
+
+    test('Claude 지시서 복사에 실패하면 원본 경로로 띄우고 경고한다', () => {
+      state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+      writeFileSync(join(worktree, '.orch'), '폴더가 아니라 파일이다')
+      const r = launch(['--worktree', worktree, '--', ...CLAUDE])
+      assert.equal(r.code, 0, both(r))
+      assert.match(r.stderr, /지시서 복사에 실패해 원본 경로로 띄운다/)
+      assert.ok(lines('orca orchestration worker-start')[0].includes(`지시서 ${spec} 를 끝까지 읽고`))
+    })
+  })
+
+  test('worker-start 의 오류 code 와 message 를 한 줄로 낸다', () => {
+    state({ start_error_obj: { code: 'invalid_argument', message: 'Agent claude model haiku does not support effort low.' } })
+    const r = launch(['--worktree', worktree, '--', '--agent', 'claude', '--model', 'haiku', '--effort', 'low'])
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /^worker-start 오류: invalid_argument: Agent claude model haiku does not support effort low\.$/m)
+  })
+
+  test('실패한 worker-start 는 다시 띄우지 않는다', () => {
+    state({ start_fails: true })
+    const r = launch(['--worktree', worktree, '--', ...CLAUDE])
+    assert.equal(r.code, 1, both(r))
+    assert.equal(lines('orca orchestration worker-start').length, 1)
+  })
+})
+
+describe('Orca 의 워크트리 인식', () => {
+  test('Orca 에 등록되지 않은 저장소면 번호 예약과 워크트리를 만들기 전에 등록 명령을 안내하고 멈춘다', () => {
+    writeFileSync(spec, '# 일\n\n브랜치: `feat/x`\n허락: push 는 허락했다.\n번호 예약: sql analysis-api x\n')
+    const reserve = join(tmp, 'reserve.sh')
+    writeFileSync(reserve, 'echo "reserve $*" >> "$FAKE_LOG"\n')
+    env.RESERVE_MIGRATION = reserve
+    state({ next_ids: ['ctx_1'], repo_missing: true })
+    const r = launch(['--repo', worktree, '--name', 'x', '--', ...CLAUDE])
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /저장소가 Orca 에 등록되지 않았다/)
+    assert.ok(r.stderr.includes(`orca repo add --path ${worktree}`), r.stderr)
+    assert.deepEqual(lines('make '), [])
+    assert.deepEqual(lines('reserve '), [])
+    assert.deepEqual(lines('orca orchestration worker-start'), [])
+    assert.ok(!readFileSync(spec, 'utf8').includes('orch-reserved'))
+  })
+
+  test('등록 여부를 읽지 못하면 경고하고 띄운다', () => {
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') }, repo_show_fails: true })
+    const r = launch(['--repo', worktree, '--name', 'x', '--', ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stderr, /등록됐는지 확인하지 못해 그대로 진행한다/)
+    assert.equal(lines('make ').length, 1)
+  })
+
+  test('orca worktree list 에 보일 때까지 기다린다', () => {
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') }, worktree_lists: [[], [], [worktree]] })
+    const r = launch(['--worktree', worktree, '--', ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.equal(lines('orca worktree list').length, 3)
+    assert.match(r.stderr, /알아보기까지 2초 기다렸다/)
+  })
+
+  test('기다린 초는 옛 명령의 :g 꼴로 낸다', () => {
+    // 0.1 을 세 번 더하면 0.30000000000000004 다. 옛 명령은 0.3 으로 냈다
+    env.LAUNCH_WT_POLL = '0.1'
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') }, worktree_lists: [[], [], [], [worktree]] })
+    const r = launch(['--worktree', worktree, '--', ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stderr, /^Orca 가 워크트리를 알아보기까지 0\.3초 기다렸다$/m)
+  })
+
+  test('끝까지 보이지 않으면 띄우지 않고 멈춘다', () => {
+    state({ next_ids: ['ctx_1'], worktree_lists: Array.from({ length: 20 }, () => []) })
+    const r = launch(['--worktree', worktree, '--', ...CLAUDE])
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /Orca 가 워크트리를 알아보지 못했다/)
+    assert.deepEqual(lines('orca orchestration worker-start'), [])
+  })
+
+  test('알아보지 못하면 표시 설정과 사용자 조치를 알린다', () => {
+    const repo = join(tmp, 'proj')
+    const git = (...args: string[]) => assert.equal(spawnSync('git', args, { env }).status, 0, args.join(' '))
+    git('init', '-q', repo)
+    git('-C', repo, 'commit', '-q', '--allow-empty', '-m', 'i')
+    const wt = join(tmp, 'elsewhere', 'x')
+    git('-C', repo, 'worktree', 'add', '-q', '-b', 'b', wt)
+    state({ next_ids: ['ctx_1'], worktree_lists: Array.from({ length: 20 }, () => []), visibility: 'hide' })
+    const r = launch(['--worktree', wt, '--', ...CLAUDE])
+    assert.equal(r.code, 1, both(r))
+    assert.ok(r.stderr.includes(`만든 경로: ${wt}`), r.stderr)
+    assert.match(r.stderr, /externalWorktreeVisibility: hide/)
+    assert.ok(r.stderr.includes(`orca repo set --repo path:${repo} --external-worktree-visibility show`), r.stderr)
+    assert.deepEqual(lines('orca repo set'), [])
+    assert.deepEqual(lines('orca orchestration worker-start'), [])
+  })
+
+  test('selector_not_found 는 한 번 다시 부른다', () => {
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') }, start_errors: ['selector_not_found'] })
+    const r = launch(['--worktree', worktree, '--', ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.equal(lines('orca orchestration worker-start').length, 2)
+    assert.match(r.stdout, /LAUNCHED ctx_1/)
+  })
+
+  test('selector_not_found 가 두 번이면 실패하고 다른 오류는 다시 부르지 않는다', () => {
+    state({ next_ids: ['ctx_1'], start_errors: ['selector_not_found', 'selector_not_found'] })
+    let r = launch(['--worktree', worktree, '--', ...CLAUDE])
+    assert.equal(r.code, 1, both(r))
+    assert.equal(lines('orca orchestration worker-start').length, 2)
+    resetLog()
+    state({ next_ids: ['ctx_1'], start_errors: ['agent_not_found'] })
+    r = launch(['--worktree', worktree, '--', ...CLAUDE])
+    assert.equal(r.code, 1, both(r))
+    assert.equal(lines('orca orchestration worker-start').length, 1)
+  })
+})
