@@ -18,7 +18,8 @@ type ThreadReply = { author: Actor; pullRequestReview?: { commit: { oid: string 
 type Thread = { id?: string; isResolved: boolean; comments: { nodes: ThreadComment[] }; replies?: { nodes: ThreadReply[] } }
 // commits 는 PR 커밋의 oid 를 오래된 순으로 둔 것이다(마지막 100개). 없으면 커밋 순서를 모르는 것이다
 // reactions 는 PR 본문에 단 리액션의 종류(EYES 같은 것)와 단 계정이다. 없으면 읽지 않은 것이다
-export type BotReviewData = { comments: Comment[]; reviews: Review[]; reviewThreads: Thread[]; commits?: string[]; reactions?: { content: string; reactor: Actor }[]; timelineItems?: ReviewTimelineItem[] }
+// author 는 PR 을 연 계정이다. 없으면 읽지 않았거나 지워진 계정이다
+export type BotReviewData = { author?: Actor; comments: Comment[]; reviews: Review[]; reviewThreads: Thread[]; commits?: string[]; reactions?: { content: string; reactor: Actor }[]; timelineItems?: ReviewTimelineItem[] }
 type ReviewTimelineItem = { __typename: string; id?: string; commit?: { oid: string }; afterCommit?: { oid: string } | null; requestedReviewer?: Actor }
 type Connection = 'comments' | 'reviews' | 'reviewThreads' | 'timelineItems'
 type TrustedReview = { ok: true; receipts: ReviewNote[] } | { ok: false; wait: string; pending?: true }
@@ -33,6 +34,7 @@ query($owner:String!, $repo:String!, $number:Int!,
   repository(owner:$owner, name:$repo) {
     pullRequest(number:$number) {
       headRefOid
+      author { __typename login }
       commits(last:100) { nodes { commit { oid } } }
       reactionGroups { content reactors(first:20) { nodes { __typename ... on Bot { login } ... on User { login } } } }
       state
@@ -85,6 +87,7 @@ export function loadBotReviewSnapshot(repo: string, target: ReviewTarget, head: 
   let ready = true
   let commits: string[] | undefined
   let reactions: BotReviewData['reactions']
+  let author: Actor | undefined
   while (cursors.size > 0) {
     const pageArgs = [...args,
       '-F', `readComments=${cursors.has('comments')}`, '-F', `readReviews=${cursors.has('reviews')}`,
@@ -108,6 +111,9 @@ export function loadBotReviewSnapshot(repo: string, target: ReviewTarget, head: 
           ? [{ content, reactor: { __typename: node.__typename, login: node.login } }] : [])
       })
     }
+    if (author === undefined && isObject(pr.author) && typeof pr.author.__typename === 'string' && typeof pr.author.login === 'string') {
+      author = { __typename: pr.author.__typename, login: pr.author.login }
+    }
     ready &&= pr.state === 'OPEN' && pr.isDraft === false
     for (const [key, previous] of cursors) {
       const page = pr[key]
@@ -130,7 +136,12 @@ export function loadBotReviewSnapshot(repo: string, target: ReviewTarget, head: 
       rows[key].push(...page.nodes)
     }
   }
-  return { ok: true, data: { ...(rows as Omit<BotReviewData, 'commits' | 'reactions'>), ...(commits ? { commits } : {}), ...(reactions ? { reactions } : {}) }, ready }
+  return { ok: true, data: { ...(rows as Omit<BotReviewData, 'commits' | 'reactions'>), ...(author ? { author } : {}), ...(commits ? { commits } : {}), ...(reactions ? { reactions } : {}) }, ready }
+}
+
+// 버전 봇처럼 사람이 아닌 계정이 연 PR 인가. 이런 PR 에는 작성자가 리뷰 요청을 달지 않는다
+export function openedByBot(data: BotReviewData): boolean {
+  return data.author?.__typename === 'Bot'
 }
 
 function fromBot(author: Actor, bot: TrustedReviewBot): boolean {

@@ -91,7 +91,8 @@ if (args[0] === 'api' && args[1] === 'graphql' && args.some((a) => a.startsWith(
     save()
   }
   const result = { state: pr.state, isDraft: pr.isDraft ?? false, headRefOid: pr.bot_review.headRefOid ?? pr.headRefOid, ...(pr.bot_review.commits ? { commits: { nodes: pr.bot_review.commits.map((oid) => ({ commit: { oid } })) } } : {}),
-    ...(pr.bot_review.reactionGroups ? { reactionGroups: pr.bot_review.reactionGroups } : {}) }
+    ...(pr.bot_review.reactionGroups ? { reactionGroups: pr.bot_review.reactionGroups } : {}),
+    ...(pr.bot_review.author ? { author: pr.bot_review.author } : {}) }
   if (param('readTimeline') === 'true') {
     const pages = pr.bot_review.timelinePages ?? [pr.bot_review.timelineItems ?? []]
     const index = Number(param('timelineBefore') ?? 0)
