@@ -368,3 +368,31 @@ test('PR에서 사라진 커밋의 영수증은 현재 리뷰가 진행 중일 �
   const blocked = judge({ ...rows, reviews: [running, blocking] })
   assert.ok(!blocked.ok && !blocked.pending)
 })
+
+// #1504: 지적을 고쳤다고 회신하고 재리뷰를 요청했지만 고친 커밋의 push 가 거절됐다. 큐가 합친 커밋(HEAD)의 영수증이 요청보다 먼저 있어 머지됐다
+test('지금 HEAD 영수증 뒤에 단 재리뷰 요청은 결과가 올 때까지 머지하지 않고, 새 영수증이 오면 지금처럼 통과한다', () => {
+  const bots = autoMergeConfig({ queue: { auto_review: { trusted_bots: [{ ...BOT_SETTING, request_comment: '@codex review' }] } } }).review!.trustedBots!
+  const thread = { isResolved: true, comments: { nodes: [{ author: BOT, createdAt: FOUND_AT, body: '![P2 Badge] 지적', originalCommit: { oid: OLD } }] },
+    replies: { nodes: [{ author: ME, pullRequestReview: { commit: { oid: HEAD } } }] } }
+  const headReceipt = { ...receipt(HEAD), id: 'IC_receipt' }
+  const rerequest = { id: 'IC_rerequest', author: ME, body: '@codex review', createdAt: REREVIEWED_AT }
+  const marked = { ...rerequest, body: `@codex review\n\n<!-- orch-bot-review-request:${HEAD} -->` }
+  const stale = { ...rerequest, body: `@codex review\n\n<!-- orch-bot-review-request:${OLD} -->` }
+  const newReceipt = { ...receipt(HEAD, '2026-01-01T00:05:00Z'), id: 'IC_receipt2' }
+  const newReview = { id: 'PRR_new', author: BOT, body: receipt(HEAD).body, submittedAt: '2026-01-01T00:05:00Z', state: 'COMMENTED', commit: { oid: HEAD } }
+  const at = (item: { id: string }, type = 'IssueComment') => ({ __typename: type, id: item.id })
+  const pushed = (oid: string) => ({ __typename: 'PullRequestCommit', commit: { oid } })
+  const inspect = (comments: BotReviewData['comments'], timelineItems: BotReviewData['timelineItems'], reviews: BotReviewData['reviews'] = []) =>
+    judgeTrustedBotReviews(HEAD, { comments, reviews, reviewThreads: [thread], commits: [OLD, HEAD], timelineItems }, bots)
+
+  for (const request of [rerequest, marked]) {
+    assert.deepEqual(inspect([headReceipt, request], [pushed(OLD), pushed(HEAD), at(headReceipt), at(request)]),
+      { ok: false, pending: true, wait: `${BOT.login} 봇에 요청한 현재 HEAD 의 리뷰 결과를 기다린다` }, request.body)
+  }
+  // 재요청 뒤 새 영수증이나 새 봇 리뷰가 오면 지금처럼 통과한다
+  assert.equal(inspect([headReceipt, rerequest, newReceipt], [pushed(HEAD), at(headReceipt), at(rerequest), at(newReceipt)]).ok, true)
+  assert.equal(inspect([headReceipt, rerequest], [pushed(HEAD), at(headReceipt), at(rerequest), at(newReview, 'PullRequestReview')], [newReview]).ok, true)
+  // 영수증보다 앞에 단 요청과, 다른 커밋을 적은 요청은 기다리지 않는다
+  assert.equal(inspect([rerequest, headReceipt], [pushed(HEAD), at(rerequest), at(headReceipt)]).ok, true)
+  assert.equal(inspect([headReceipt, stale], [pushed(HEAD), at(headReceipt), at(stale)]).ok, true)
+})
