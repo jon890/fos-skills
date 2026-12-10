@@ -104,7 +104,7 @@ orch 스킬이 보드를 고치는 `extensions/work-board/bin/board.ts` 도 여�
 | --- | --- |
 | `scripts/export-to-team.ts` | 미반영 팀 변경을 조회하고 공용 스킬을 팀 저장소로 내보내요 |
 | `scripts/install-hooks.ts` | `githooks/` 의 훅을 `.git/hooks` 에 걸어요. `pre-commit` 은 스테이징된 변경 조각 형식을, `commit-msg` 는 커밋 메시지의 금지어를 검사해요. `post-commit` 은 받아 둔 팀 main에서 미반영 변경을 확인해요 |
-| `scripts/run-tests.ts` | node 테스트와 tsc 를 함께 돌고 결과 폴더에 요약을 남겨요. 사용법은 위 "테스트" 절에 있어요. 인자 없는 전체 실행은 끝에 `orch test-times record` 로 걸린 시간을 로컬 기록에 남기고(`RUN_TESTS_NO_RECORD=1` 이면 남기지 않아요), 이 기록은 느린 테스트 판단에 쓰이지 않아요 |
+| `scripts/run-tests.ts` | node 테스트와 tsc 를 함께 돌고 결과 폴더에 요약을 남겨요. 시작할 때 변경 이력 조각 형식을 먼저 검사해요. 사용법은 위 "테스트" 절에 있어요. 인자 없는 전체 실행은 끝에 `orch test-times record` 로 걸린 시간을 로컬 기록에 남기고(`RUN_TESTS_NO_RECORD=1` 이면 남기지 않아요), 이 기록은 느린 테스트 판단에 쓰이지 않아요 |
 | `scripts/test-select.ts` | `--changed` 가 바뀐 파일에서 영향받는 테스트를 고르는 모듈이에요. 규칙은 파일 맨 위 설명에 있어요 |
 | `scripts/sync-kit.ts` | `modules/kit/` 의 원본으로 스킬과 도구의 복사본을 맞춰요. `--check` 로 다른 복사본을 찾아요 |
 | `scripts/runtime-policy.ts` | 남은 Python·셸 파일과 허용한 JS 진입을 `scripts/runtime-policy.json` 과 대조해 새 파일을 막아요. 새 스크립트는 TypeScript 로 써요([ADR-025](adr/025-script-runtime-typescript.md)) |
@@ -221,6 +221,8 @@ SVG 를 함께 저장해 GitHub 에서도 같은 손그림 모양으로 볼 수 
   - 슬러그는 영문 소문자, 숫자, 하이픈이에요. 두 PR 이 같은 파일을 더하면 충돌하므로 브랜치 이름처럼 PR 마다 겹치지 않게 지어요.
 - 등급은 파일 이름 끝의 `.patch.md` 나 `.minor.md` 둘뿐이에요. 기준은 아래 「등급 기준」 표를 따라요.
 - 내용은 CHANGELOG 항목 그대로 `- ` 줄 1~5개예요. 제목과 버전은 적지 않아요.
+  - 항목 하나는 `- ` 뒤 160자까지예요. 넘으면 커밋 훅(`pre-commit`)이 커밋을 막고, `scripts/run-tests.ts` 도 테스트를 돌기 전에 1 로 끝나요.
+  - 커밋 훅은 `node scripts/install-hooks.ts` 로 걸어요. 안 걸려 있으면 `run-tests.ts` 가 시작할 때 한 줄로 알려요.
 - main 에 머지되면 `plugin-version.yml` 이 조각마다 버전 하나를 머지 순서대로 올려요.
   - CHANGELOG 맨 위에 `## 0.Y.Z (한국 시간 날짜)` 절을 만들어요.
   - `SKILL.md` 가 있으면 `metadata.version` 도 바꾸고 조각을 지워요.
