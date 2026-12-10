@@ -1,5 +1,5 @@
 // lib/private-words.ts 의 목록 읽기, 위치 찾기, 값 가리기, 공개 여부 기억을 본다. 스펙은 docs/features/private-leak-guard/spec.md 다.
-// 가상 낱말만 쓴다. 실제 목록(~/.config/orch/private-words.txt)은 읽지 않는다. 목록 경로와 머신 폴더는 임시 폴더로 바꾼다.
+// 가상 낱말과 가짜 장치 이름만 쓴다. 실제 목록(~/.config/orch/private-words.txt)과 실제 머신 정책은 읽지 않는다. 목록 경로, 머신 정책, 머신 폴더는 임시 폴더로 바꾼다.
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -11,6 +11,7 @@ import { privateWordsLines } from '../scripts/doctor/orch-doctor.ts'
 import type { Visibility } from '../scripts/lib/private-words.ts'
 import {
   commentRows,
+  devicePolicyPath,
   diffFindings,
   FAILED_TTL_MS,
   findingsText,
@@ -18,6 +19,8 @@ import {
   messageFindings,
   nameFindings,
   privateWordsPath,
+  readDeviceWords,
+  readListedWords,
   readPrivateWords,
   redactLine,
   repoVisibility,
@@ -26,13 +29,15 @@ import {
 } from '../scripts/lib/private-words.ts'
 
 const WORD = 'example-secret'
+const DEVICE = 'Fake-Device-MBP'
 let tmp = ''
 const saved: Record<string, string | undefined> = {}
 
 before(() => {
   tmp = mkdtempSync(join(tmpdir(), 'private-words-'))
-  for (const key of ['HOME', 'ORCH_MACHINE_DIR', 'ORCH_PRIVATE_WORDS']) saved[key] = process.env[key]
+  for (const key of ['HOME', 'ORCH_MACHINE_DIR', 'ORCH_PRIVATE_WORDS', 'ORCH_MULTI_MAC_POLICY']) saved[key] = process.env[key]
   delete process.env.ORCH_PRIVATE_WORDS
+  process.env.ORCH_MULTI_MAC_POLICY = join(tmp, 'no-policy.json')
   process.env.ORCH_MACHINE_DIR = join(tmp, 'machine')
 })
 after(() => {
@@ -74,6 +79,68 @@ describe('목록', () => {
     const special = [{ word: 'a.b+c', line: 1 }]
     assert.equal(mask('xA.B+Cy aXb+c', special), 'x***y aXb+c')
     assert.equal(mask('İ example-secret', [{ word: 'example-secret', line: 1 }]), 'İ ***')
+  })
+})
+
+// peers 가 가짜 장치 이름을 둔 머신 정책 파일. names 에는 일반 낱말을 둔다
+function policy(peers: unknown[]): string {
+  const file = join(mkdtempSync(join(tmp, 'policy-')), 'peer-boundary.json')
+  writeFileSync(file, JSON.stringify({ version: 1, role: 'personal', owner: 'someone', peers, repos: [] }))
+  return file
+}
+
+describe('머신 정책의 상대 장치 이름(REQ7)', () => {
+  test('목록 뒤에 장치 이름을 음수 순번으로 붙이고 상대 맥 이름은 넣지 않는다', () => {
+    const file = policy([
+      { id: 'p1', names: ['laptop'], addresses: ['host-a'], devices: [DEVICE] },
+      { id: 'p2', names: ['desktop'], addresses: ['host-b'] },
+      { id: 'p3', names: ['server'], addresses: ['host-c'], devices: ['  Second-Fake  ', '', 7] },
+    ])
+    assert.deepEqual(readPrivateWords(list(`${WORD}
+`), file), [
+      { word: WORD, line: 1 },
+      { word: DEVICE.toLowerCase(), line: -1 },
+      { word: 'second-fake', line: -2 },
+    ])
+    assert.deepEqual(readListedWords(list(`${WORD}
+`)), [{ word: WORD, line: 1 }])
+  })
+
+  test('정책이 없거나 깨졌으면 목록만 쓴다', () => {
+    const broken = join(mkdtempSync(join(tmp, 'policy-')), 'peer-boundary.json')
+    writeFileSync(broken, '{ 깨진 JSON')
+    assert.deepEqual(readDeviceWords(join(tmp, 'none.json')), [])
+    assert.deepEqual(readDeviceWords(broken), [])
+    assert.deepEqual(readDeviceWords(policy([{ id: 'p', names: ['n'], addresses: ['a'] }])), [])
+    assert.deepEqual(readPrivateWords(list(`${WORD}
+`), broken), [{ word: WORD, line: 1 }])
+  })
+
+  test('장치 이름에 걸린 위치는 값 대신 정책 안의 순번을 알린다', () => {
+    const words = readPrivateWords(list('# 비었다\n'), policy([{ id: 'p', names: ['n'], addresses: ['a'], devices: [DEVICE] }]))
+    const found = textFindings(`보낸 쪽 coordinator on ${DEVICE}\n`, words, 'PR 본문')
+    assert.deepEqual(found, [{ where: 'PR 본문 1번째 줄', entry: -1 }])
+    assert.equal(findingsText(found), 'PR 본문 1번째 줄(머신 정책 장치 이름 1번째)')
+    assert.ok(!findingsText(found).toLowerCase().includes(DEVICE.toLowerCase()))
+  })
+
+  test('정책 자리는 multi-mac-policy 와 같이 새 이름, 옛 이름, ORCH_MULTI_MAC_POLICY 순으로 고른다', () => {
+    const saved = process.env.ORCH_MULTI_MAC_POLICY
+    delete process.env.ORCH_MULTI_MAC_POLICY
+    try {
+      const h = mkdtempSync(join(tmp, 'home-'))
+      const dir = join(h, '.config', 'orch')
+      mkdirSync(dir, { recursive: true })
+      assert.equal(devicePolicyPath(h), join(dir, 'peer-boundary.json'))
+      writeFileSync(join(dir, 'multi-mac.json'), '{}')
+      assert.equal(devicePolicyPath(h), join(dir, 'multi-mac.json'))
+      writeFileSync(join(dir, 'peer-boundary.json'), '{}')
+      assert.equal(devicePolicyPath(h), join(dir, 'peer-boundary.json'))
+      process.env.ORCH_MULTI_MAC_POLICY = '/x/policy.json'
+      assert.equal(devicePolicyPath(h), '/x/policy.json')
+    } finally {
+      process.env.ORCH_MULTI_MAC_POLICY = saved
+    }
   })
 })
 
@@ -183,5 +250,17 @@ describe('doctor 안내(REQ2)', () => {
     let asked = false
     assert.deepEqual(privateWordsLines(mkdtempSync(join(tmp, 'doctor-')), () => { asked = true; return 'public' }), [])
     assert.equal(asked, false)
+  })
+
+  test('장치 이름만 있고 목록이 비었으면 여전히 목록이 없다고 알린다(REQ7)', () => {
+    const saved = process.env.ORCH_MULTI_MAC_POLICY
+    process.env.ORCH_MULTI_MAC_POLICY = policy([{ id: 'p', names: ['n'], addresses: ['a'], devices: [DEVICE] }])
+    try {
+      home(null)
+      const lines = privateWordsLines(mkdtempSync(join(tmp, 'doctor-')), () => 'public')
+      assert.match(lines[0] ?? '', /^PRIVATE-WORDS-MISSING /)
+    } finally {
+      process.env.ORCH_MULTI_MAC_POLICY = saved
+    }
   })
 })

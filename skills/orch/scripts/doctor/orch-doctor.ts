@@ -306,7 +306,7 @@ import { codexOutdatedLines } from './codex-version.ts'
 import { codexArgsLines } from './codex-orca-args.ts'
 import { hookTrustLines } from './trust-hooks.ts'
 import type { Visibility } from '../lib/private-words.ts'
-import { privateWordsPath, readPrivateWords, repoVisibility } from '../lib/private-words.ts'
+import { privateWordsPath, readListedWords, repoVisibility } from '../lib/private-words.ts'
 import { ghJson, ghRepoVisibility } from '../lib/gh.ts'
 import { processes } from '../lib/queue-process.ts'
 import type { Proc } from '../lib/queue-process.ts'
@@ -783,7 +783,7 @@ export function distributeLines(repo: string): string[] {
 export function unattendedLines(): string[] {
   if (!unattended()) return []
   const lines = ['UNATTENDED 이 머신은 사람이 없는 인스턴스다. 사용자 결정 질문이 생기면 skills/orch/references/unattended.md 대로 넘긴 맥으로 되돌린다']
-  if (readPrivateWords().length === 0) lines.push(`UNATTENDED-NO-WORDS ${privateWordsPath()}`, '  비공개 낱말 목록이 없어 되돌림의 push 와 인계 요약, 이슈 만들기를 하지 않는다. 넘긴 맥의 목록과 같은 내용으로 둔다')
+  if (readListedWords().length === 0) lines.push(`UNATTENDED-NO-WORDS ${privateWordsPath()}`, '  비공개 낱말 목록이 없어 되돌림의 push 와 인계 요약, 이슈 만들기를 하지 않는다. 넘긴 맥의 목록과 같은 내용으로 둔다')
   return lines
 }
 
@@ -813,7 +813,7 @@ export function peerDeviceLines(repo: string, runId: string | null): string[] {
 
 // 머리 주석의 「비공개 낱말 목록 판정」. lookup 은 테스트가 공개 여부를 바꾸는 자리다
 export function privateWordsLines(repo: string, lookup: (cwd: string) => Visibility = ghRepoVisibility): string[] {
-  if (readPrivateWords().length > 0) return []
+  if (readListedWords().length > 0) return []
   if (repoVisibility(repo, lookup) !== 'public') return []
   return [
     `PRIVATE-WORDS-MISSING ${privateWordsPath()}`,

@@ -18,7 +18,8 @@
 //        - 자식 환경에서 KOREAN_STYLE_RULES, KOREAN_CHECK_ALLOW 는 지운다. 사본의 규칙과 저장소의 예외 파일을 읽게 한다.
 //     2. 훅 이름이 pre-commit 이나 commit-msg 면 비공개 낱말 검사를 한다. 옆의 private-words.ts 사본을 부른다(인자 pre-commit, 또는 commit-msg 와 메시지 파일).
 //        검사의 뜻과 출력은 scripts/lib/private-words.ts 머리 주석이 소유한다. 한국어 검사에서 거절했으면 부르지 않는다.
-//        - 목록(~/.config/orch/private-words.txt, ORCH_PRIVATE_WORDS 가 있으면 그 경로)에 낱말이 없으면 부르지 않는다. 목록을 쓰지 않는 사용자의 커밋에 node 를 더 띄우지 않는다.
+//        - 목록(~/.config/orch/private-words.txt, ORCH_PRIVATE_WORDS 가 있으면 그 경로)에 낱말이 없고 머신 정책에 상대 장치 이름(peers[].devices)도 없으면 부르지 않는다.
+//          목록과 정책을 쓰지 않는 사용자의 커밋에 node 를 더 띄우지 않는다. 목록이 비어도 장치 이름이 있으면 부른다.
 //        - 종료 코드 0 은 이어 가고, 1 이고 거절 첫 줄(`orch 커밋 검사: 비공개 낱말 목록(`)이 있으면 출력을 그대로 둔 채 1 로 거절한다.
 //        - 그 밖(2, 신호, 실행 실패, 거절 줄 없는 1, 사본 없음, 낮은 node)은 검사하지 못한 것이다. 목록이 있으므로 원인과 함께 1 로 거절한다.
 //          공개 저장소에 값이 새는 비용이 커밋을 다시 하는 비용보다 크다(스펙 DECISION5 와 같은 판단).
@@ -40,7 +41,7 @@
 
 import { spawnSync } from 'node:child_process'
 import { accessSync, constants as fsConstants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { homedir, constants as osConstants } from 'node:os'
+import { homedir, constants as osConstants, userInfo } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 
 const MIN_NODE = [24, 0]
@@ -124,13 +125,31 @@ function koreanCheck() {
   return broken('한국어 검사기가 돌지 못했다', report || done.error?.message || '')
 }
 
-// 목록에 낱말이 한 줄이라도 있는가. 읽는 규칙은 private-words.ts 의 readPrivateWords 와 같다
-function hasPrivateWords() {
+// 목록에 낱말이 한 줄이라도 있는가. 읽는 규칙은 private-words.ts 의 readListedWords 와 같다
+function hasListedWords() {
   try {
     return readFileSync(process.env.ORCH_PRIVATE_WORDS || join(homedir(), '.config', 'orch', 'private-words.txt'), 'utf8').split(/\r?\n/).some((line) => line.trim() && !line.trim().startsWith('#'))
   } catch {
     return false
   }
+}
+
+// 머신 정책에 상대 장치 이름이 하나라도 있는가. 정책 자리와 읽는 규칙은 private-words.ts 의 devicePolicyPath, readDeviceWords 와 같다
+function hasDeviceWords() {
+  const dir = join(userInfo().homedir, '.config', 'orch')
+  const fresh = join(dir, 'peer-boundary.json')
+  const old = join(dir, 'multi-mac.json')
+  const file = process.env.ORCH_MULTI_MAC_POLICY || (!existsSync(fresh) && existsSync(old) ? old : fresh)
+  try {
+    const peers = JSON.parse(readFileSync(file, 'utf8'))?.peers
+    return Array.isArray(peers) && peers.some((peer) => Array.isArray(peer?.devices) && peer.devices.some((d) => typeof d === 'string' && d.trim()))
+  } catch {
+    return false
+  }
+}
+
+function hasPrivateWords() {
+  return hasListedWords() || hasDeviceWords()
 }
 
 function privateBroken(reason, detail = '') {

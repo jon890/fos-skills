@@ -4,7 +4,13 @@
 //
 // 목록: ~/.config/orch/private-words.txt(ORCH_PRIVATE_WORDS 가 있으면 그 경로. 테스트가 실제 목록과 떼어 놓는 자리다).
 //     한 줄에 낱말 하나, 앞뒤 빈칸은 뺀다. 빈 줄과 `#` 로 시작하는 줄은 건너뛴다.
-//     목록이 없거나 비었으면 검사하지 않는다. 형식은 docs/data-schema.md 의 「사용자 설정 파일」 이 소유한다.
+//     형식은 docs/data-schema.md 의 「사용자 설정 파일」 이 소유한다.
+// 장치 이름: 머신 정책(lib/multi-mac-policy.ts 의 machinePolicyFile 과 같은 자리)의 peers[].devices 도 낱말로 본다.
+//     상대 맥 장치 이름은 회사 정보라 공개 저장소에 들어가면 안 되는데, 사용자 목록에 따로 적지 않아도 막으려는 것이다.
+//     상대 맥 이름(peers[].names)은 일반 낱말일 수 있어 넣지 않는다. 정책이 없거나 깨졌으면 장치 이름 없이 목록만 본다.
+//     multi-mac-policy.ts 가 이 파일을 import 하고 이 파일은 훅 폴더에서 혼자 돌아야 해서, 정책 파일을 여기서 직접 읽는다.
+//     목록 줄 번호 자리(PrivateWord.line)에는 장치 이름의 순번을 음수로 둔다. 출력은 entryText 가 「머신 정책 장치 이름 N번째」 로 쓴다.
+// 목록과 장치 이름이 모두 없으면 검사하지 않는다.
 // 비교: 대소문자를 가리지 않는 부분 문자열이다. 경로나 컨테이너 이름이 더 긴 글 안에 든 것도 찾는다.
 // 출력: 걸린 위치(파일과 줄, 커밋 메시지 줄, PR 본문 줄, 댓글 id)와 목록의 줄 번호만 쓴다. 걸린 값과 그 줄의 글은 쓰지 않는다.
 //     파일 이름에 낱말이 든 경우 그 부분을 *** 로 가린다.
@@ -19,8 +25,8 @@
 // 종료 코드: 0 통과(목록 없음, 비공개 저장소 포함), 1 낱말이 있어 커밋을 거절한다, 2 검사하지 못했다
 
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { homedir, userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -41,8 +47,17 @@ export function privateWordsPath(home?: string): string {
   return join(home ?? homedir(), '.config', 'orch', 'private-words.txt')
 }
 
-// 목록을 읽는다. 없거나 읽지 못하면 빈 목록이다
-export function readPrivateWords(file: string = privateWordsPath()): PrivateWord[] {
+// 머신 정책 파일. 고르는 규칙은 multi-mac-policy.ts 의 machinePolicyFile 과 같다(ORCH_MULTI_MAC_POLICY, 새 이름, 옛 이름 순)
+export function devicePolicyPath(home = userInfo().homedir): string {
+  if (process.env.ORCH_MULTI_MAC_POLICY) return process.env.ORCH_MULTI_MAC_POLICY
+  const dir = join(home, '.config', 'orch')
+  const file = join(dir, 'peer-boundary.json')
+  const old = join(dir, 'multi-mac.json')
+  return !existsSync(file) && existsSync(old) ? old : file
+}
+
+// 사용자 목록만 읽는다. 없거나 읽지 못하면 빈 목록이다. 「목록을 채웠는가」 를 보는 쪽(doctor)이 쓴다
+export function readListedWords(file: string = privateWordsPath()): PrivateWord[] {
   let text: string
   try {
     text = readFileSync(file, 'utf8')
@@ -55,6 +70,36 @@ export function readPrivateWords(file: string = privateWordsPath()): PrivateWord
     if (word && !word.startsWith('#')) words.push({ word: word.toLowerCase(), line: index + 1 })
   })
   return words
+}
+
+// 머신 정책의 상대 장치 이름. 정책이 없거나 읽지 못하면 빈 목록이다. line 은 -1, -2 처럼 음수 순번이다
+export function readDeviceWords(file: string = devicePolicyPath()): PrivateWord[] {
+  let data: unknown
+  try {
+    data = JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    return []
+  }
+  const peers = data && typeof data === 'object' && Array.isArray((data as { peers?: unknown }).peers) ? (data as { peers: unknown[] }).peers : []
+  const words: PrivateWord[] = []
+  for (const peer of peers) {
+    const devices = peer && typeof peer === 'object' ? (peer as { devices?: unknown }).devices : undefined
+    if (!Array.isArray(devices)) continue
+    for (const device of devices) {
+      if (typeof device === 'string' && device.trim()) words.push({ word: device.trim().toLowerCase(), line: -(words.length + 1) })
+    }
+  }
+  return words
+}
+
+// 검사에 쓰는 낱말. 사용자 목록 뒤에 머신 정책의 상대 장치 이름을 붙인다
+export function readPrivateWords(file: string = privateWordsPath(), policy: string = devicePolicyPath()): PrivateWord[] {
+  return [...readListedWords(file), ...readDeviceWords(policy)]
+}
+
+// 걸린 낱말의 자리. 양수는 목록 줄 번호, 음수는 머신 정책 장치 이름의 순번이다
+export function entryText(entry: number): string {
+  return entry > 0 ? `목록 ${entry}번째 줄` : `머신 정책 장치 이름 ${-entry}번째`
 }
 
 // 글 안에 든 첫 낱말의 목록 줄 번호. 없으면 null 이다
@@ -105,7 +150,7 @@ export function commentRows(stdout: string): Array<{ id: string; body: string }>
 }
 
 export function findingsText(found: Finding[]): string {
-  return found.map((f) => `${f.where}(목록 ${f.entry}번째 줄)`).join(', ')
+  return found.map((f) => `${f.where}(${entryText(f.entry)})`).join(', ')
 }
 
 // 커밋 메시지. 자르는 줄 아래(`git commit -v` 의 diff)는 커밋에 들어가지 않는다
@@ -257,8 +302,9 @@ function say(text: string): void {
 }
 
 function refuse(found: Finding[]): number {
-  say(`${REFUSED_HEAD}${privateWordsPath()})의 낱말이 있어 커밋하지 않았다. 값은 보이지 않는다.`)
-  for (const f of found) say(`  ${f.where}(목록 ${f.entry}번째 줄)`)
+  const devices = found.some((f) => f.entry < 0) ? `이나 머신 정책(${devicePolicyPath()})의 상대 장치 이름` : ''
+  say(`${REFUSED_HEAD}${privateWordsPath()})의 낱말${devices}이 있어 커밋하지 않았다. 값은 보이지 않는다.`)
+  for (const f of found) say(`  ${f.where}(${entryText(f.entry)})`)
   say('그 낱말을 빼거나 일반 표현으로 바꿔 다시 스테이징한 뒤 커밋한다. --no-verify 로 넘기지 않는다.')
   return 1
 }
