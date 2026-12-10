@@ -14,7 +14,7 @@ import { launchWaits } from '../scripts/lib/launch-queue.ts'
 import { readLaunch, recordLaunch } from '../scripts/lib/launched.ts'
 import { claudeProjectName } from '../scripts/lib/session-tokens.ts'
 import { selectionsOf } from '../scripts/lib/spec.ts'
-import { boardFindings, grokRules, itemFinishRunning, transitionFindings } from '../scripts/worker/launch-worker.ts'
+import { boardFindings, grokRules, itemFinishRunning, lintLaunchLines, transitionFindings } from '../scripts/worker/launch-worker.ts'
 import { claudeProfile, codexUsage, CREATOR } from './fixtures/usage-limits.ts'
 import { prReadyCases } from './fixtures/pr-ready-cases.ts'
 import { workerPathWithOrch } from './fixtures/worker-orch.ts'
@@ -3232,6 +3232,27 @@ describe('spec-lint 검사', () => {
     assert.deepEqual(transitionFindings('a.md:1: 전환: 처음 띄우는 지시서\n', 'spec-lint: 막을 발견 1건\n'), ['a.md:1: 전환: 처음 띄우는 지시서'])
   })
 
+  test('launch 가 보이는 spec-lint 줄은 막는 발견과 띄우는 지시서만 남기고 나머지는 한 줄로 묶는다', () => {
+    const specPath = '/tmp/spec-mine.md'
+    const stdout = [
+      'spec-mine.md:1: 겹침: 담당이 겹친다',
+      'spec-mine.md:4: 제목: 제목이 없다',
+      'spec-other.md:2: 공통: 표지가 낡았다',
+      'spec-common.md:1: 공통: 표지가 없다',
+      'spec-other.md:2: 공통: 표지가 낡았다',
+    ].join('\n')
+    const shown = lintLaunchLines(stdout, 'spec-lint: 막을 발견 1건, 공통 경고 2건\n', specPath)
+    assert.match(shown, /spec-mine\.md:1: 겹침/)
+    assert.match(shown, /spec-mine\.md:4: 제목/)
+    assert.doesNotMatch(shown, /spec-other|spec-common/)
+    assert.match(shown, /spec-lint: 그 밖 경고 2건\(orch spec lint \/tmp\/spec-mine\.md 로 전부 본다\)/)
+    const blocked = lintLaunchLines('other.md:1: 보드: 없다\nmine.md:2: 제목: 짧다\ncommon.md:1: 공통: 낡음\n', 'spec-lint: 막을 발견 1건\n', '/repo/mine.md')
+    assert.match(blocked, /^other\.md:1: 보드: 없다/m)
+    assert.match(blocked, /mine\.md:2: 제목/)
+    assert.match(blocked, /그 밖 경고 1건\(orch spec lint \/repo\/mine\.md 로 전부 본다\)/)
+    assert.equal(lintLaunchLines('', 'spec-lint: 막을 발견 0건\n', specPath), '')
+  })
+
   test('막을 발견 뒤의 「보드」 경고는 --lint-ack 을 막지 않는다', () => {
     assert.deepEqual(boardFindings('a.md:3: 겹침: x\na.md:2: 보드: id 뒤 설명\n', 'spec-lint: 막을 발견 1건, 경로 경고 0건, 보드 경고 1건\n'), [])
     assert.deepEqual(boardFindings('a.md:1: 보드: 못 찾음\na.md:2: 보드: 경고\n', 'spec-lint: 막을 발견 1건\n'), ['a.md:1: 보드: 못 찾음'])
@@ -3305,7 +3326,8 @@ describe('spec-lint 검사', () => {
     ] })
     const r = launch(['--repo', proj, '--name', 'x', '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
-    assert.match(r.stderr, /겹침 경고/)
+    assert.match(r.stderr, /spec-lint: 그 밖 경고 \d+건\(orch spec lint .*spec\.md 로 전부 본다\)/)
+    assert.doesNotMatch(r.stderr, /spec-first\.md:\d+: 겹침 경고/)
     assert.match(r.stdout, /LAUNCHED ctx_1/)
     assert.doesNotMatch(r.stdout, /lint-ack/)
   })
