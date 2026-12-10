@@ -1,5 +1,10 @@
 # CHANGELOG: orch
 
+## 0.80.0 (2026-12-10)
+
+- 호환성: 지운 알림함 스킬의 `inbox` 설정 절을 더 받지 않는다. 설정에 남아 있으면 설정을 읽는 명령이 멈추고 `orch config unset inbox` 로 지우라고 안내한다. `orch doctor` 도 같은 안내를 `INVALID-CONFIG inbox` 로 낸다
+- `orch doctor` 가 옛 알림 필터 파일(`config/notification.json`)을 찾아 알리던 `OLD-INBOX-FILTER` 줄을 없앴다
+
 ## 0.79.2 (2026-12-10)
 
 - PR 줄이 모두 머지된 기능 항목에 끝나지 않은 `기능 verify`, `기능 docs-consolidate` 단계 줄이 있으면, 지시서 검사가 그 단계로 시작하는 지시서를 받는다.
