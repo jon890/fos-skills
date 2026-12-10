@@ -438,11 +438,19 @@ export async function sweepRouting(repo: string, now = Date.now()): Promise<void
     const records = routingRecords(repo)
     const allHistory = launchHistory(repo)
     const history = allHistory.filter(row => row.branch && ms(row.at) >= now - 30 * 86400_000)
-    const branches = new Set(history.filter(row => !records.some(record => record.branch === row.branch &&
-      record.dispatches.some(dispatch => dispatch.dispatch === row.dispatch))).map(row => row.branch!))
-    for (const branch of branches) {
+    const branches = new Map<string, number>()
+    for (const row of history) {
+      const branch = row.branch
+      if (!branch || records.some(record => record.branch === branch && record.dispatches.some(dispatch => dispatch.dispatch === row.dispatch))) continue
+      branches.set(branch, Math.max(branches.get(branch) ?? 0, ms(row.at)))
+    }
+    for (const [branch, launchedAt] of branches) {
       try {
-        const prs = github<Json[]>(repo, ['pr', 'list', '--head', branch, '--state', 'closed', '--limit', '1000', '--json', FIELDS])
+        // 같은 이름으로 새 작업을 띄우면 이전 작업의 종료 목록을 재사용하지 않는다.
+        const got = ghJson<Json[]>(['pr', 'list', '--head', branch, '--state', 'closed', '--limit', '1000', '--json', FIELDS],
+          { cwd: repo, timeoutMs: 10_000, cacheKey: `routing-closed:${launchedAt}` })
+        if (!got.ok) throw new Error(got.error)
+        const prs = got.data
         if (!Array.isArray(prs) || prs.length >= 1000) throw new Error('종료 PR 조회 한도 도달')
         for (const pr of prs) {
           if (pr.state !== 'CLOSED' && pr.state !== 'MERGED') continue

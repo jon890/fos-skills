@@ -149,14 +149,14 @@ export function specDeclaresFollowUp(text: string): boolean {
   return text.split(/\r?\n/).some((line) => LATER_PR_SECTION.test(line.trim()))
 }
 
-function list(repo: string, args: string[]): Record<string, unknown>[] | null {
-  const got = ghJson<unknown>(args, { cwd: repo })
+function list(repo: string, args: string[], fresh: boolean): Record<string, unknown>[] | null {
+  const got = ghJson<unknown>(args, { cwd: repo, cache: !fresh })
   if (!got.ok || !Array.isArray(got.data)) return null
   return got.data.filter((row): row is Record<string, unknown> => typeof row === 'object' && row !== null)
 }
 
 // 머리 주석의 판정. reason 은 근거 줄의 괄호 안에 넣을 글이다
-export function judgeLastPr(repo: string, pr: MergedPr, rules: LastPrRules): LastPrVerdict {
+export function judgeLastPr(repo: string, pr: MergedPr, rules: LastPrRules, { fresh = false } = {}): LastPrVerdict {
   const unknown = (why: string, number: string | null = null, retry = false): LastPrVerdict => ({
     last: null,
     retry,
@@ -171,7 +171,7 @@ export function judgeLastPr(repo: string, pr: MergedPr, rules: LastPrRules): Las
   if (found === null) return unknown(`PR 제목, 브랜치 이름, 보드 업무 번호에서 업무 번호를 찾지 못했다: ${pr.title}`)
   const number = found.number
   if (rules.specsDir && !rules.specTaskPattern) return unknown('specs_dir 는 있는데 spec_task_pattern 이 없다', number)
-  const open = list(repo, ['pr', 'list', '--state', 'open', '--json', 'number,title,headRefName', '--limit', '1000'])
+  const open = list(repo, ['pr', 'list', '--state', 'open', '--json', 'number,title,headRefName', '--limit', '1000'], fresh)
   if (open === null) return unknown('열린 PR 을 읽지 못했다', number, true)
   // 열린 PR 도 머지한 PR 과 같은 규칙(제목, 그다음 브랜치 이름)으로 업무 번호를 찾는다. 제목에 번호가 없는 같은 업무의 PR 을 놓치지 않게 한다
   const prs = open
@@ -196,7 +196,7 @@ export function judgeLastPr(repo: string, pr: MergedPr, rules: LastPrRules): Las
       // 브랜치 줄이 없는 지시서는 아직 시작하지 않은 일이라 남은 것으로 센다
       let merged = branches.length > 0
       for (const branch of branches) {
-        const rows = list(repo, ['pr', 'list', '--state', 'merged', '--head', branch, '--json', 'number', '--limit', '1'])
+        const rows = list(repo, ['pr', 'list', '--state', 'merged', '--head', branch, '--json', 'number', '--limit', '1'], fresh)
         if (rows === null) return unknown(`${basename(spec.path)} 의 브랜치 ${branch} 의 PR 을 읽지 못했다`, number, true)
         if (rows.length === 0) merged = false
       }

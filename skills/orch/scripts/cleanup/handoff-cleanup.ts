@@ -274,7 +274,7 @@ function runOut(argv: string[], cwd: string): { code: number; out: string } {
 
 // 열린 PR 의 head 브랜치 집합. 읽지 못하면 null 이다.
 function openPrHeads(repo: string): Set<string> | null {
-  const got = ghJson<unknown>(['pr', 'list', '--state', 'open', '--limit', '200', '--json', 'headRefName'], { cwd: repo, timeoutMs: RUN_TIMEOUT_MS })
+  const got = ghJson<unknown>(['pr', 'list', '--state', 'open', '--limit', '200', '--json', 'headRefName'], { cwd: repo, timeoutMs: RUN_TIMEOUT_MS, cache: false })
   if (!got.ok || !Array.isArray(got.data)) return null
   const heads = new Set<string>()
   for (const row of got.data) {

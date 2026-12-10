@@ -94,7 +94,7 @@ function branchMerged(repo: string, launch: { branch?: string | null; spec?: str
   // 열린 PR 은 따로 조회한다. 머지된 PR 이 많으면 한 번의 --state all 목록에서 열린 PR 이 밀려날 수 있다
   const open = openPrOf(repo, branch)
   if (!open.ok || open.pr) return false
-  const got = ghJson<Json[]>(['pr', 'list', '--head', branch, '--state', 'merged', '--json', 'number,state,mergedAt', '--limit', '5'], { cwd: repo })
+  const got = ghJson<Json[]>(['pr', 'list', '--head', branch, '--state', 'merged', '--json', 'number,state,mergedAt', '--limit', '5'], { cwd: repo, prHistory: false })
   if (!got.ok || !Array.isArray(got.data)) return false
   return got.data.some(pr => Date.parse(String(pr?.mergedAt ?? '')) >= after)
 }

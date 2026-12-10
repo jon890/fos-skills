@@ -16,8 +16,9 @@ import type { CiCheck } from '../core/checks.ts'
 import { ConfigError, loadConfig, PIPELINE_KEYS, QUEUE_KEYS, section } from './config.ts'
 import { NO_LIMIT_MS, run } from './proc.ts'
 import type { RunResult } from './proc.ts'
-import { budgetGh } from './gh-budget.ts'
+import { budgetGh, readTtl } from './gh-budget.ts'
 import type { BudgetOptions } from './gh-budget.ts'
+import { openPrSelection, openPrSnapshotArgs, selectOpenPrs, validOpenPrSnapshot } from './gh-open-prs.ts'
 import { ghTickOffline, ghTransportFailed, recordGhNetworkResult } from './gh-tick.ts'
 import { git, mainCheckout } from './git.ts'
 import type { Visibility } from './private-words.ts'
@@ -26,7 +27,7 @@ import { parseVisibility } from './private-words.ts'
 export { FAILED_CONCLUSIONS, FAILED_STATES, cancelledOnly, ciState, currentChecks, failedCheck, requiredCiState } from '../core/checks.ts'
 export type { CiCheck, CiState } from '../core/checks.ts'
 
-type GhOptions = { host?: string; cwd?: string; timeoutMs?: number; killSignal?: NodeJS.Signals; cache?: boolean; repoFromCwd?: boolean } & Pick<BudgetOptions, 'cacheKey' | 'ttlSeconds' | 'refresh'>
+type GhOptions = { host?: string; cwd?: string; timeoutMs?: number; killSignal?: NodeJS.Signals; cache?: boolean; repoFromCwd?: boolean } & Pick<BudgetOptions, 'cacheKey' | 'ttlSeconds' | 'refresh' | 'prHistory'>
 const contexts = new Map<string, { root: string; origin: string; expires: number }>()
 const retryableErrors = new AsyncLocalStorage<boolean>()
 
@@ -91,6 +92,22 @@ function networkHost(args: string[], opts: GhOptions, origin: string): string {
 }
 
 export function gh(args: string[], opts: GhOptions = {}): RunResult {
+  if (opts.cache !== false && !opts.refresh && !opts.cacheKey && !opts.ttlSeconds) {
+    const selection = openPrSelection(args)
+    if (selection && readTtl(args) > 0) {
+      const snapshot = ghDirect(openPrSnapshotArgs, {
+        ...opts, cacheKey: 'open-pr-snapshot',
+        ttlSeconds: (result) => validOpenPrSnapshot(result) ? readTtl(openPrSnapshotArgs) : 0,
+      })
+      if (snapshot.code !== 0) return snapshot
+      const selected = selectOpenPrs(snapshot, selection)
+      if (selected) return selected
+    }
+  }
+  return ghDirect(args, opts)
+}
+
+function ghDirect(args: string[], opts: GhOptions): RunResult {
   if (ghTickOffline()) return { code: 1, stdout: '', stderr: '이번 틱에 GitHub 에 연결하지 못해 gh 호출을 건너뛰었다', timedOut: false }
   const repo = opts.cwd ?? process.cwd()
   let context = contexts.get(repo)
@@ -108,7 +125,7 @@ export function gh(args: string[], opts: GhOptions = {}): RunResult {
     const result = run([ghBin(), ...args], { cwd: opts.cwd, env, timeoutMs: opts.timeoutMs, killSignal: opts.killSignal })
     recordGhNetworkResult(result, host)
     return result
-  }, { passthrough: opts.cache === false, cacheKey: opts.cacheKey, ttlSeconds: opts.ttlSeconds, refresh: opts.refresh })
+  }, { passthrough: opts.cache === false, cacheKey: opts.cacheKey, ttlSeconds: opts.ttlSeconds, refresh: opts.refresh, prHistory: opts.prHistory })
   if (retryableErrors.getStore() && result.code !== 0) {
     if (ghTransportFailed(result)) throw new GhOffline()
     const rest = args[0] === 'api' && !args.includes('graphql')

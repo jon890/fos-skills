@@ -241,7 +241,7 @@ export async function afterMerge(stepContext: StepContext, state: StepState, bra
 
 // 머지한 브랜치를 base 로 둔 열린 PR. 조회하지 못하면 null
 export function basedOn(stepContext: StepContext, state: StepState): GhPr[] | null {
-  const found = ghJson<GhPr[]>(['pr', 'list', '--state', 'open', '--base', state.p.branch, '--json', 'number,author,url'])
+  const found = ghJson<GhPr[]>(['pr', 'list', '--state', 'open', '--base', state.p.branch, '--json', 'number,author,url'], { cache: false })
   return found.ok && Array.isArray(found.data) ? found.data : null
 }
 
