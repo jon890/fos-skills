@@ -101,6 +101,7 @@
 //   docs/features/board-feature-pr-rows/design.md 가 소유한다. 줄이 생긴 항목은 구현 이후 자동 단계 줄(기능 implementation, verify, docs-consolidate)을
 //   steps 와 진행률에서 빼고 PR 줄을 진행률에 더한다(머지된 줄 수/전체 줄 수). clear-done 은 이런 항목을 건너뛴다.
 //   feature-advance --pr-rows <JSON> --design <커밋> 은 설계 단계 완료와 표의 PR 줄 생성을 한 번에 저장한다(--add 와 함께 쓰지 않는다).
+//     --pr-row <번호> --repo <저장소> 를 함께 주면 첫 표를 만드는 PR 의 머지도 해당 줄에 적는다.
 //   pr-rows-apply <id> --pr-rows <JSON> --design <커밋> [--if-design <앞 커밋>] [--pr N] 은 단계 줄을 두고 표만 다시 맞춘다. 같은 커밋이면 쓰지 않는다.
 //     옛 줄과 새 줄은 이름으로 맞춘다. 표에서 빠진 줄 가운데 머지된 줄과 끝나지 않은 PR 이 걸린 줄은 남기고, PR 없는 미머지 줄은 지우며 그 줄의 워커 배정도 푼다.
 //     결과 JSON: {"pr-rows": {"created", "kept", "removed", "unassigned"}}. kept 는 열린 PR 이 걸려 표 뒤에 남긴 줄이다.
@@ -127,7 +128,7 @@ import { dirname } from 'node:path'
 import { parseArgs } from 'node:util'
 import { LockTimeout, withFileLock, type Lock } from '../../../modules/file-lock.ts'
 import { FIELDS, GET_FIELDS, LEAD_MARK, adoptsAskStage, stepSource, fieldText, itemTitle, linesRev, normalizeLine, normalizeLines, prRowsRev, type Line } from '../../../modules/work-board/item.ts'
-import { OPEN_ORDER, addRowPr, applyTable, handLineRow, hasPrRows, hiddenStageLine, laterStage, mergeRowPr, pickRow, prRowsOf, rowCore, rowLabel, rowMerged, rowText, rowViews, rowsItemDone, rowsOfPr, rowsProgress, setWorkerRow, settleRows, type PrRow, type RowMove, type TableRow } from '../../../modules/work-board/pr-rows.ts'
+import { OPEN_ORDER, addRowPr, applyTable, handLineRow, hasPrRows, hiddenStageLine, laterStage, mergeRowPr, pickRow, prRowsOf, rowCore, rowLabel, rowMerged, rowText, rowViews, rowsItemDone, rowsOfPr, rowsProgress, setWorkerRow, settleRows, type MergedTablePr, type PrRow, type RowMove, type TableRow } from '../../../modules/work-board/pr-rows.ts'
 import { defaultBoardPath } from '../../../modules/work-board/path.ts'
 import { isBoardPriority } from '../../../modules/work-board/priority.ts'
 import { featureStageLineHead, featureStageOfLine, openFeatureStageLine } from '../../../skills/orch/scripts/core/feature-stages.ts'
@@ -321,8 +322,12 @@ function parseTable(raw: string): TableRow[] {
 }
 
 // 표를 적용하고 항목 상태를 맞춘다. 줄이 모두 머지됐고 남은 단계가 없을 때만 done 이다
-function applyDesign(item: Item, raw: string, commit: string) {
-  const applied = applyTable(item, parseTable(raw), commit)
+function applyDesign(item: Item, raw: string, commit: string, mergedPr?: MergedTablePr) {
+  const table = parseTable(raw)
+  if (mergedPr && (hasPrRows(item) || !table.some((row) => row.number === mergedPr.row))) {
+    throw new Refused(`처음 만드는 PR 줄 ${mergedPr.row} 에만 설계 PR 을 걸 수 있다`)
+  }
+  const applied = applyTable(item, table, commit, mergedPr)
   settleStatus(item)
   return { 'pr-rows': { created: applied.created.map(briefRow), kept: applied.kept.map(briefRow), removed: applied.removed.map(briefRow), unassigned: applied.unassigned } }
 }
@@ -628,8 +633,12 @@ function parse(argv: string[]): Args | 'help' {
       [values.progress, values.wait, values.assign, values.drop].every((value) => value === undefined))) throw new Error('pr-row 에는 id, 줄 번호(표에서 빠진 줄은 --row-id)와 --progress, --wait, --assign, --drop 가운데 하나가 필요하다')
   if (values.drop && (cmd !== 'pr-row' || values['row-id'] === undefined || [values.progress, values.wait, values.assign].some((value) => value !== undefined))) throw new Error('--drop 은 pr-row 에 --row-id 와만 쓴다')
   if ([values['row-id'], values.wait, values.assign].some((value) => value !== undefined) && cmd !== 'pr-row') throw new Error('--row-id, --wait, --assign 은 pr-row 에만 쓴다')
-  if ((values['pr-row'] !== undefined || values['row-pr'] !== undefined) && (cmd !== 'worker-add' || [values['pr-row'], values['row-pr']].some((value) => value !== undefined && !/^[1-9]\d*$/.test(value)))) throw new Error('--pr-row, --row-pr 은 worker-add 에 번호 하나를 준다')
-  if (values.repo !== undefined && !['worker-add', 'worker-link', 'pr-row-merge', 'pr-row'].includes(cmd)) throw new Error('--repo 는 worker-add, worker-link, pr-row-merge, pr-row 에만 쓴다')
+  if (values['row-pr'] !== undefined && (cmd !== 'worker-add' || !/^[1-9]\d*$/.test(values['row-pr']))) throw new Error('--row-pr 은 worker-add 에 번호 하나를 준다')
+  const designPr = cmd === 'feature-advance' && values['pr-rows'] !== undefined && values.pr !== undefined
+  if (values['pr-row'] !== undefined && (!/^[1-9]\d*$/.test(values['pr-row']) || (cmd !== 'worker-add' && !(designPr && values.repo?.trim())))) {
+    throw new Error('--pr-row 는 worker-add 나 새 PR 줄과 --repo 를 주는 feature-advance 에 번호 하나를 준다')
+  }
+  if (values.repo !== undefined && !['worker-add', 'worker-link', 'pr-row-merge', 'pr-row'].includes(cmd) && !(designPr && values['pr-row'] !== undefined)) throw new Error('--repo 는 PR 줄에 저장소를 연결하는 명령에만 쓴다')
   if (cmd !== 'feature-advance' && [values.done, values.add, values.status, values.final, values.report].some((value) => value !== undefined)) throw new Error('--done, --add, --status, --final, --report 는 feature-advance 에만 쓴다')
   const autoValue = values.auto ?? values['auto-extend']
   if (values.auto !== undefined && values['auto-extend'] !== undefined) throw new Error('--auto 와 --auto-extend 는 함께 쓰지 않는다')
@@ -1193,7 +1202,8 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
       item['feature-repo'] = a.fields['feature-repo']
     }
     // 설계 단계 완료와 표의 PR 줄 생성을 같은 저장에 담는다. 줄이 있는 항목의 상태는 줄과 남은 단계로 정한다
-    const applied = a.prRows !== undefined ? applyDesign(item, a.prRows, a.design!) : null
+    const mergedPr = a.prRow === undefined ? undefined : { row: Number(a.prRow), repo: a.repo!, number: Number(pr) }
+    const applied = a.prRows !== undefined ? applyDesign(item, a.prRows, a.design!, mergedPr) : null
     if (hasPrRows(item)) {
       settleStatus(item)
       if (item.status !== 'done') { delete item['feature-final-pr']; delete item['feature-final-report'] }

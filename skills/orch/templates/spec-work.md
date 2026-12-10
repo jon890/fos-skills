@@ -10,7 +10,9 @@ worker:
   effort: "{{effort}}"
   row: "{{선택 표의 행}}"
   reason: "{{선택한 이유}}"
-board: {id: "{{보드 항목 id}}"}
+board:
+  id: "{{보드 항목 id}}"
+  # pr_row: 2  # 구현 worker 가 맡을 PR 줄을 지정할 때 적는다.
 loop:
   spec: "{{기능 스펙 경로}}"
   stages: "implementation"

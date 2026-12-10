@@ -27,6 +27,7 @@ export type PrRow = {
   prs: RowPr[]
 }
 export type TableRow = { number: number; name: string; requirements: string[]; predecessors: number[] }
+export type MergedTablePr = { row: number; repo: string; number: number }
 type Item = Record<string, unknown>
 type WorkerRow = Record<string, unknown>
 
@@ -173,9 +174,15 @@ export function reconcileRows(old: PrRow[], table: TableRow[]): { rows: PrRow[];
 }
 
 // 설계 표를 항목에 적용한다. 없앤 줄에 배정됐던 워커 줄의 배정도 푼다(unassigned 는 그 워크트리 이름이다)
-export function applyTable(item: Item, table: TableRow[], commit: string): { created: PrRow[]; kept: PrRow[]; removed: PrRow[]; unassigned: string[] } {
+export function applyTable(item: Item, table: TableRow[], commit: string, mergedPr?: MergedTablePr): { created: PrRow[]; kept: PrRow[]; removed: PrRow[]; unassigned: string[] } {
   const before = new Set(prRowsOf(item).map((row) => row.id))
   const { rows, kept, removed } = reconcileRows(prRowsOf(item), table)
+  // 첫 설계 표를 만든 PR 이 구현도 마쳤다면 그 줄에 이미 머지된 PR 로 등록한다
+  if (mergedPr) {
+    const row = rows.find((one) => one.number === mergedPr.row)
+    if (!row || before.size > 0) throw new Error(`처음 만드는 PR 줄 ${mergedPr.row} 에만 설계 PR 을 걸 수 있다`)
+    row.prs.push({ repo: mergedPr.repo, number: mergedPr.number, merged: true })
+  }
   item['pr-rows'] = rows
   item['pr-rows-design'] = commit
   const gone = new Set(removed.map((row) => row.id))

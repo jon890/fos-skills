@@ -2037,6 +2037,29 @@ test('표가 하나짜리여도 PR 줄 하나가 생기고, 표가 없는 설계
   assert.deepEqual(none.board.b.details, [step('1. 기능 technical-design', true), step('2. [ask] 기능 implementation 1/1', false)])
 })
 
+for (const scenario of [
+  { name: '보드 맞추기가 설계와 첫 구현을 함께 머지한 PR을 PR1에 걸면 PR2의 차례가 온다', second: true, open: false, status: 'doing' },
+  { name: '보드 맞추기가 줄 하나짜리 설계와 구현 머지를 반영하면 항목도 완료된다', second: false, open: false, status: 'done' },
+  { name: '보드 맞추기가 PR1을 머지해도 일반 확인 단계가 남으면 항목을 계속 진행한다', second: false, open: true, status: 'doing' },
+]) {
+  test(scenario.name, () => {
+    states['77'] = 'MERGED'
+    const table = scenario.second ? ['| 1 | 저장 | REQ1 | - |', '| 2 | 화면 | REQ2 | 1 |'] : ['| 1 | 전체 | REQ1, REQ2 | - |']
+    mergeCommit('77', { 'docs/features/a/spec.md': ROW_SPEC, 'docs/features/a/design.md': rowDesign(...table) })
+    const entry = designWorkerItem()
+    entry.workers[0]['feature-steps'] = '1,2'
+    entry.details.push(step(`2. 기능 implementation 1/${scenario.second ? 2 : 1}`, false))
+    if (scenario.open) entry.details.push(step('3. 배포 뒤 확인', false))
+    const result = sync([entry])
+    assert.equal(result.code, 0, result.result.stderr)
+    const saved = result.board.a
+    assert.deepEqual(rowsOf(saved).map((row) => row.status), scenario.second ? ['머지됨', '계획 전'] : ['머지됨'])
+    assert.deepEqual(rowsOf(saved)[0].prs, [{ repo: tmp, number: 77, merged: true }])
+    assert.equal(saved.status, scenario.status)
+    assert.equal(saved['feature-final-pr'], scenario.status === 'done' ? 77 : undefined)
+  })
+}
+
 test('PR 나눔 표가 깨졌거나 머지 커밋을 읽지 못하면 그 항목만 건너뛰고 이유를 알리며, 고친 뒤 다시 읽는다', () => {
   states['77'] = 'MERGED'
   mergeCommit('77', { 'docs/features/a/spec.md': ROW_SPEC, 'docs/features/a/design.md': rowDesign('| 1 | 저장 | REQ9 | - |') })

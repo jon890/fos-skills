@@ -1276,6 +1276,31 @@ describe('붙일 보드 항목', () => {
     ])
   })
 
+  test('YAML로 지정한 PR 줄이 없거나 이미 머지됐으면 번호가 적힌 줄에서 이유를 알린다', () => {
+    const target = feature('a', true)
+    board([{ id: 'feature-a', status: 'doing', feature: 'docs/features/a', 'feature-repo': repo,
+      details: [{ text: '1. 기능 technical-design', done: true }],
+      'pr-rows': [
+        { id: 'r1', number: 1, name: '저장', requirements: [], after: [], prs: [{ repo: '', number: 91, merged: true }] },
+        { id: 'r2', number: 2, name: '화면', requirements: [], after: [], prs: [] },
+      ] }])
+    const yaml = (number: number) => write(join(specs, `yaml-${number}.md`), [
+      '---', 'version: 1', 'kind: work', `branch: feat/yaml-${number}`, `common: "${join(specs, 'spec-common.md')}"`,
+      'worker: {agent: codex, model: gpt-6.1-sol, effort: low, row: impl-planned, reason: 테스트}',
+      'board:', '  id: feature-a', `  pr_row: ${number}`,
+      `loop: {spec: "${target}", stages: implementation 2/2}`,
+      'permissions: []', '---', '# 구현', '## 할 일', '화면을 고친다.', '',
+    ].join('\n'))
+    const accepted = lint([yaml(2)])
+    assert.equal(accepted.code, 0, accepted.stdout)
+    const result = lint([yaml(9), yaml(1)])
+    assert.equal(result.code, 1, result.stdout)
+    assert.deepEqual(findings(result.stdout), [
+      'yaml-9.md:9: 보드: 항목 feature-a 에 PR 줄 9 가 없다. 있는 줄: 1 저장, 2 화면',
+      'yaml-1.md:9: 보드: 항목 feature-a 의 PR 줄 1 저장 은 이미 머지됐다',
+    ])
+  })
+
   test('설계 머지 뒤의 구현 자리 줄 1/1 은 구현 PR 이 여럿인 1/n 지시서를 받는다', () => {
     const a = feature('a', true)
     board([{ id: 'feature-a', status: 'doing', feature: 'docs/features/a', 'feature-repo': repo,

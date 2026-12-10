@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { allows, readSpecFrontmatter, specOutputPaths } from '../scripts/lib/spec-frontmatter.ts'
-import { artifactInstruction, boardIdOf, branchesOf, experimentOf, featureSpecOf, featureStagesOf, launchBranch, selectionsOf, specInstruction } from '../scripts/lib/spec.ts'
+import { artifactInstruction, boardIdOf, branchesOf, experimentOf, featureSpecOf, featureStagesOf, launchBranch, prRowLine, selectionsOf, specInstruction } from '../scripts/lib/spec.ts'
 import { prDecisionOf } from '../scripts/lib/completion.ts'
 import { selectionVerdict } from '../scripts/lib/selection.ts'
 import { reserveRequestsOf, withReservedBlock } from '../scripts/lib/spec-reserve.ts'
@@ -51,6 +51,24 @@ function withLine(head: string[], at: number, ...lines: string[]): string[] {
 }
 
 describe('명령에서 읽는 값', () => {
+  const rowField = HEAD.indexOf('  id: spec-frontmatter') + 1
+  test('YAML에 PR 줄 번호를 쓰면 해당 값과 지시서 줄 번호를 읽는다', () => {
+    const input = doc(withLine(HEAD, rowField, '  pr_row: 2'))
+    assert.deepEqual(prRowLine(input), { text: '2', line: rowField + 1 })
+  })
+
+  for (const [name, value] of [['영', '0'], ['문자열', '"2"'], ['소수 표기', '2.0'], ['16진 표기', '0x2']]) {
+    test(`YAML PR 줄 번호를 ${name}로 쓰면 해당 칸에서 거절한다`, () => {
+      const input = doc(withLine(HEAD, rowField, `  pr_row: ${value}`))
+      assert.ok(errorsOf(input).some((error) => error.line === rowField + 1 && error.message.includes('board.pr_row')))
+    })
+  }
+
+  test('옛 변환기가 YAML 본문에 남긴 PR 줄도 계속 읽는다', () => {
+    const body = [BODY[0], 'PR 줄: 2', ...BODY.slice(1)]
+    assert.deepEqual(prRowLine(doc(HEAD, body)), { text: '2', line: HEAD.length + 3 })
+  })
+
   test('시작과 보드는 같은 YAML 브랜치, 에이전트, 기능 단계를 읽는다', () => {
     const input = doc()
     const branch = 'feat/spec-frontmatter-reader'

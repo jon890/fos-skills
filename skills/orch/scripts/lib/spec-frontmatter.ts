@@ -82,6 +82,7 @@ function buildSchema(z: typeof Z) {
       new: z.literal(true).optional(),
       none: text.optional(),
       step: z.int().positive().optional(),
+      pr_row: z.int().positive().optional(),
     }),
     loop: z.strictObject({
       spec: text.optional(),
@@ -144,6 +145,9 @@ function kindProblems(meta: SpecFrontmatter): Problem[] {
   one('loop', ['spec', 'new', 'none'])
   if (meta.board.step !== undefined && meta.board.id === undefined) {
     found.push({ path: ['board', 'step'], message: '자동 진행 단계(`board.step`)에는 기존 보드 항목 `board.id` 가 필요하다' })
+  }
+  if (meta.board.pr_row !== undefined && meta.board.id === undefined) {
+    found.push({ path: ['board', 'pr_row'], message: 'PR 줄 번호(`board.pr_row`)에는 기존 보드 항목 `board.id` 가 필요하다' })
   }
   if (meta.loop.plan_handoff && (!meta.loop.spec || meta.board.none || (!meta.board.id && !meta.board.new))) {
     found.push({ path: ['loop', 'plan_handoff'], message: '다음 작업에 넘길 계획에는 기능 스펙과 보드 항목이 필요하다' })
@@ -332,10 +336,10 @@ export function specOutputPaths(spec: Exclude<FrontmatterRead, { format: 'invali
   })
 }
 
-// 정수 칸(version, pr, board.step)은 10진 표기만 받는다. 1.0 은 스키마가 정수로 보고, 0x10 은 16 으로 읽혀 원문과 달라진다
+// 정수 칸은 10진 표기만 받는다. 1.0 은 스키마가 정수로 보고, 0x10 은 16 으로 읽혀 원문과 달라진다
 function plainInts(doc: Document, counter: LineCounter, source: string): Diagnostic[] {
   const { isScalar } = yaml()
-  return [['version'], ['pr'], ['board', 'step']].flatMap((path) => {
+  return [['version'], ['pr'], ['board', 'step'], ['board', 'pr_row']].flatMap((path) => {
     const node = doc.getIn(path, true)
     if (!isScalar(node) || typeof node.value !== 'number' || !node.range) return []
     const written = source.slice(node.range[0], node.range[1])

@@ -52,6 +52,22 @@ test('같은 설계 머지를 다시 반영해도 줄을 두 번 만들지 않�
   assert.equal(ok(file, ['pr-rows-apply', 'a', '--pr-rows', THREE, '--design', 'c1']).stdout, '')
 }))
 
+test('설계와 구현을 함께 담은 머지가 PR1에 기록되면 다음 워커는 번호를 생략해도 PR2에 붙는다', () => withBoard((file) => {
+  const mirrored = JSON.parse(applyDesign(file, ['--pr-row', '1', '--repo', '/repo']).stdout)
+  assert.deepEqual(mirrored['pr-rows'].created[0].prs, [77])
+  assert.deepEqual(rows(file).map((row) => row.status), ['머지됨', '계획 전', '차례 전'])
+  const next = impl(file, 'w2', '기능 implementation 2/3')
+  assert.equal(next.code, 0, next.stderr)
+  assert.equal(JSON.parse(next.stdout)['pr-row'].number, 2)
+}))
+
+test('설계와 구현을 함께 담은 머지에서 존재하지 않는 줄을 지정하면 단계와 PR 기록을 모두 유지한다', () => withBoard((file) => {
+  const before = item(file, 'a')
+  refused(file, ['feature-advance', 'a', '--pr', '77', '--done', '2', '--status', 'doing', '--if-rev', view(file).rev,
+    '--pr-rows', THREE, '--design', 'c1', '--pr-row', '9', '--repo', '/repo'], /처음 만드는 PR 줄 9/)
+  assert.deepEqual(item(file, 'a'), before)
+}))
+
 test('구현 워커를 띄우면 번호를 주지 않았을 때 가장 앞 미머지 줄에, 줬을 때 그 줄에 붙고 결과에 줄이 보인다', () => withBoard((file) => {
   applyDesign(file)
   const first = impl(file, 'w1', '기능 implementation 1/3')

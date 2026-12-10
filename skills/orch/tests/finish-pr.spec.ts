@@ -2019,6 +2019,30 @@ test('PR 나눔 표가 있는 설계 PR 의 마무리는 PR 줄을 만들고, PR
   assert.equal(row['merged-pr'], 77)
 })
 
+for (const scenario of [
+  { name: 'PR 마무리가 열린 첫 구현 단계까지 끝내면서 PR1 줄에 머지를 기록한다', done: false },
+  { name: 'PR 마무리가 앞서 완료 표시된 첫 구현도 맡은 것으로 읽어 PR1 줄에 머지를 기록한다', done: true },
+]) {
+  test(scenario.name, async (t) => {
+    const c = setup(t)
+    const file = join(c.tmp, 'board.json')
+    writeFileSync(file, JSON.stringify({ items: [{
+      id: 'a', status: 'doing', worktree: 'wt', branch: 'feat/x', feature: 'docs/features/rows', pr: 77,
+      workers: [{ worktree: 'wt', branch: 'feat/x', role: 'impl', pr: 77, status: 'done', 'feature-steps': '1,2' }],
+      details: [{ text: '1. 기능 technical-design', done: false }, { text: '2. 기능 implementation 1/2', done: scenario.done }],
+    }] }))
+    for (const _ of [1, 2]) {
+      const result = await c.finish(['--complete', '--board', file])
+      assert.equal(result.code, 0, both(result))
+      const [row] = JSON.parse(readFileSync(file, 'utf8')).items
+      assert.deepEqual(row['pr-rows'].map((one: { status: string }) => one.status), ['머지됨', '계획 전'])
+      assert.deepEqual(row['pr-rows'][0].prs, [{ repo: c.repo, number: 77, merged: true }])
+      assert.equal(row['merged-pr'], 77)
+      assert.equal(row.status, 'doing')
+    }
+  })
+}
+
 test('PR 줄이 있는 항목에서 어느 줄에도 걸리지 않은 PR 의 마무리는 항목을 끝내지 않고 줄에 배정하라고 알린다', async (t) => {
   const c = setup(t)
   const file = join(c.tmp, 'board.json')
