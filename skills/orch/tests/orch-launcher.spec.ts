@@ -29,8 +29,8 @@ function env(extra: Record<string, string>): NodeJS.ProcessEnv {
   return base
 }
 
-function launch(launcher: string, args: string[], extra: Record<string, string>): Result {
-  const done = spawnSync(process.execPath, [launcher, ...args], { env: env(extra), encoding: 'utf8', cwd: tmp })
+function launch(launcher: string, args: string[], extra: Record<string, string>, cwd: string = tmp): Result {
+  const done = spawnSync(process.execPath, [launcher, ...args], { env: env(extra), encoding: 'utf8', cwd })
   return { code: done.status, stdout: done.stdout, stderr: done.stderr }
 }
 
@@ -142,7 +142,7 @@ describe('넘기기', () => {
   })
 })
 
-describe('checkout 실행기의 다른 번들 알림', () => {
+describe('checkout 의 다른 번들 알림', () => {
   // fos-skills checkout 처럼 플러그인 루트에 plugin.json 과 .git(워크트리는 파일)을 두고 실행기를 복사한다
   function checkout(name: string): { root: string; launcher: string } {
     const root = join(tmp, name)
@@ -174,7 +174,7 @@ describe('checkout 실행기의 다른 번들 알림', () => {
     assert.equal(r.stdout.trim(), 'installed x')
     assert.equal(
       r.stderr,
-      `orch: 설치된 번들 ${bundle}(version 9.9.9)를 쓴다. 이 checkout 의 코드로 부르려면 ORCH_SCRIPTS_DIR=${join(root, 'skills', 'orch', 'scripts')} 를 준다\n`,
+      `orch: 설치된 번들 ${bundle}(version 9.9.9)를 쓴다. checkout ${root} 의 코드로 부르려면 ORCH_SCRIPTS_DIR=${join(root, 'skills', 'orch', 'scripts')} 를 준다\n`,
     )
   })
 
@@ -216,6 +216,64 @@ describe('checkout 실행기의 다른 번들 알림', () => {
       assert.equal(r.stdout.trim(), 'installed x')
       assert.equal(r.stderr, '', `${launcher} 가 알렸다 (${bundle})`)
     }
+  })
+
+  // PATH 의 ~/.local/bin 사본을 HOME 아래에 두고 그 설치 기록이 고르는 번들을 돌려준다
+  function pathCopy(): { home: string; copy: string; bundle: string } {
+    const home = join(tmp, 'home')
+    const bundle = installed(join(home, '.claude'))
+    const copy = join(home, '.local', 'bin', 'orch')
+    mkdirSync(dirname(copy), { recursive: true })
+    copyFileSync(LAUNCHER, copy)
+    return { home, copy, bundle }
+  }
+
+  test('~/.local/bin 사본도 작업 폴더가 checkout 워크트리 안이면 그 checkout 과 ORCH_SCRIPTS_DIR 값을 알린다', () => {
+    const { home, copy, bundle } = pathCopy()
+    const { root } = checkout('worktree')
+    const sub = join(root, 'skills', 'orch')
+    const r = launch(copy, ['x'], { HOME: home, HELLO_EXIT: '4' }, sub)
+    assert.equal(r.code, 4, '알림이 종료 코드를 바꿨다')
+    assert.equal(r.stdout.trim(), 'installed x', '번들 선택 규칙이 바뀌었다')
+    assert.equal(
+      r.stderr,
+      `orch: 설치된 번들 ${bundle}(version 9.9.9)를 쓴다. checkout ${root} 의 코드로 부르려면 ORCH_SCRIPTS_DIR=${join(root, 'skills', 'orch', 'scripts')} 를 준다\n`,
+    )
+  })
+
+  test('다른 checkout 의 실행기를 불러도 작업 폴더의 checkout 을 알린다', () => {
+    const config = join(tmp, 'profile')
+    installed(config)
+    const { launcher } = checkout('main')
+    const { root } = checkout('worktree')
+    const r = launch(launcher, ['x'], { CLAUDE_CONFIG_DIR: config }, root)
+    assert.equal(r.code, 0, r.stderr)
+    assert.ok(r.stderr.includes(`checkout ${root} 의 코드로 부르려면 ORCH_SCRIPTS_DIR=${join(root, 'skills', 'orch', 'scripts')} `), r.stderr)
+  })
+
+  test('작업 폴더의 checkout 이 고른 번들 자체이면 ~/.local/bin 사본도 알리지 않는다', () => {
+    const home = join(tmp, 'home')
+    const { root } = checkout('main')
+    installRecord(join(home, '.claude'), [{ scope: 'user', installPath: root }])
+    const copy = join(home, '.local', 'bin', 'orch')
+    mkdirSync(dirname(copy), { recursive: true })
+    copyFileSync(LAUNCHER, copy)
+    const r = launch(copy, ['x'], { HOME: home }, root)
+    assert.equal(r.code, 0, r.stderr)
+    assert.equal(r.stdout.trim(), 'main x')
+    assert.equal(r.stderr, '')
+  })
+
+  test('작업 폴더가 fos-skills 가 아닌 플러그인 저장소면 ~/.local/bin 사본은 알리지 않는다', () => {
+    const { home, copy } = pathCopy()
+    const other = join(tmp, 'other-plugin')
+    mkdirSync(join(other, '.claude-plugin'), { recursive: true })
+    writeFileSync(join(other, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'other', version: '1.0.0' }))
+    writeFileSync(join(other, '.git'), 'gitdir: /elsewhere\n')
+    const r = launch(copy, ['x'], { HOME: home }, other)
+    assert.equal(r.code, 0, r.stderr)
+    assert.equal(r.stdout.trim(), 'installed x')
+    assert.equal(r.stderr, '')
   })
 })
 
