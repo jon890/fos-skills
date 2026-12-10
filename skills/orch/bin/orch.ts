@@ -249,7 +249,9 @@ async function main(argv: string[]): Promise<number> {
     if (!('error' in resolved) && resolved.command.passthrough) resolved = commands.resolveNew(argv)
     if ('error' in resolved) {
       err(`orch: ${resolved.error}`)
-      err(commands.helpText(first).trimEnd())
+      // 아는 명령의 인자 오류는 그 사용법 한 줄만 낸다. 모르는 동작은 묶음 사용법이 동작 목록을 담는다
+      if (resolved.usage) err(`사용법: ${resolved.usage}`)
+      else err(commands.helpText(first).trimEnd())
       return 2
     }
     if (resolved.command.retired) {

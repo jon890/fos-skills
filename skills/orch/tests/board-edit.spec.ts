@@ -64,6 +64,13 @@ test('도움말과 명령 표가 새 명령을 보이고 사용법 오류는 2 �
     refused(args, /사용법/, 2)
   }
 })
+test('인자 오류는 그 동작의 사용법만 내고 다른 동작의 사용법은 내지 않는다', () => {
+  save([item()])
+  const result = orch(['set', 'x', 'done', 'extra'])
+  assert.equal(result.code, 2, result.err)
+  assert.match(result.err, /사용법:\norch board set /)
+  assert.doesNotMatch(result.err, /orch board add-step|orch board pr-row|orch board check/)
+})
 test('- 로 시작하는 글은 번호를 붙여 다시 쓸 수 있게 안내한다', () => {
   save([item()])
   refused(['add-step', 'x', '- 하위 항목'], /단계 번호를 앞에 붙인다/, 2)

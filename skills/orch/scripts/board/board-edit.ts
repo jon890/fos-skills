@@ -71,6 +71,21 @@ const USAGE = `사용법:
   orch board check <항목> <번호> --clear (붙인 확인을 뗀다)
   공통: [--repo <폴더>] [--board <파일>] [--full]
   - 로 시작하는 글은 그대로 받지 않는다. "10. - 하위 항목"처럼 단계 번호를 앞에 붙인다.`
+
+const DASH_FIX = '- 로 시작하는 글은 그대로 받지 않는다. "10. - 하위 항목"처럼 단계 번호를 앞에 붙인다.'
+
+// 인자 오류는 그 동작의 사용법 줄과 고칠 점만 낸다. --help 는 USAGE 전체를 그대로 낸다
+function usageLines(verb: string | undefined): string[] {
+  if (!verb) return []
+  const prefix = `orch board ${verb} `
+  return USAGE.split('\n').map((line) => line.trim()).filter((line) => line.startsWith(prefix))
+}
+
+function rejectArgs(verb: string | undefined, fix: string): number {
+  const lines = usageLines(verb)
+  process.stderr.write(`사용법:\n${lines.length ? lines.join('\n') : 'orch board <동작> [인자]'}\n${fix}\n`)
+  return 2
+}
 const OPTIONS = { ...MAIN_GUARD_OPTIONS,
   task: { type: 'string' }, 'task-ref': { type: 'string' }, priority: { type: 'string' }, title: { type: 'string' }, feature: { type: 'string' },
   repo: { type: 'string' }, board: { type: 'string' }, on: { type: 'string' },
@@ -166,15 +181,16 @@ async function main(argv: string[]): Promise<number> {
   try {
     parsed = parseArgs({ args: expandArgs(argv, OPTIONS, ['priority']), options: OPTIONS, allowPositionals: true })
   } catch (e) {
-    process.stderr.write(`${USAGE}\n${(e as Error).message}\n`)
-    return 2
+    const named = argv.find((token) => token !== '--' && !token.startsWith('-'))
+    const dashed = argv.some((token) => token.startsWith('-') && !token.startsWith('--') && token !== '-h')
+    return rejectArgs(named, dashed ? DASH_FIX : (e as Error).message)
   }
   const { positionals: args, values } = parsed
   if (values.help) { console.log(USAGE); return 0 }
   const [verb, id, third, action, text] = args
   let command: string[]
   let trailing: string[] = []
-  const usage = () => { process.stderr.write(`${USAGE}\n`); return 2 }
+  const usage = (fix = '인자가 이 동작의 사용법과 맞지 않는다') => rejectArgs(verb, fix)
   const hasFieldEdit = [values.task, values['task-ref'], values.priority, values.title, values.feature].some((value) => value !== undefined)
   if (hasFieldEdit && verb !== 'set') return usage()
   if ([values.command, values.expect, values.pr, values.clear].some((value) => value !== undefined) && verb !== 'check') return usage()

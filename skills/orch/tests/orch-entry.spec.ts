@@ -380,6 +380,17 @@ describe('새 꼴과 옛 꼴', () => {
     assert.match(started.stderr, /orch: 문맥 repo=.*\(작업 폴더\).*specs-dir=.*\(기본 위치\)/)
   })
 
+  test('아는 명령의 인자 오류는 그 사용법 줄만 내고, 모르는 동작은 묶음 사용법을 낸다', () => {
+    const missing = orch(['worker', 'screen'], { CLAUDE_CONFIG_DIR: config })
+    assert.equal(missing.code, 2)
+    assert.match(missing.stderr, /사용법: orch worker screen <터미널>/)
+    assert.doesNotMatch(missing.stderr, /orch worker launch/)
+    const unknown = orch(['worker', 'nope'], { CLAUDE_CONFIG_DIR: config })
+    assert.equal(unknown.code, 2)
+    assert.match(unknown.stderr, /모르는 동작이다: nope/)
+    assert.match(unknown.stderr, /orch worker launch/)
+  })
+
   test('지워진 작업 폴더에서 부른 새 꼴도 PWD 의 남은 윗 폴더로 문맥을 읽고 돈다', () => {
     const gone = join(tmp, 'repo', 'wt')
     mkdirSync(join(tmp, 'repo'))
