@@ -6,6 +6,7 @@
 // set 에 --title 을 주면 없는 항목을 그 상태로 만든다. 단계가 없는 새 항목은 doing 이 될 수 없어(진행률이 없다) wait 로 만들고 add-step 뒤 doing 으로 바꾼다.
 // 없는 항목에 add-step 하면 거절 이유 뒤에 항목을 만드는 명령을 알린다.
 // 경고(stderr)는 board.ts 가 낸다: 단계 줄이 progress 의 전체 값을 넘으면 progress 를 지우고, 글에 #번호 와 머지 낱말이 있는데 --on 이 없으면 알린다.
+// add-step 의 글이 기능 단계를 적으려 한 것 같은데 단계로 읽히지 않으면(core/feature-stages.ts 의 unreadFeatureStageLine) 저장은 하고 STEP-FORM-WARN <항목> <번호>: <안내> 를 stderr 에 낸다.
 // 짧은 출력: BOARD-SET, BOARD-STEP, BOARD-STEP-ADD 한 줄. show 는 BOARD 머리와 미완료 단계.
 // clear-done 은 고친 항목마다 BOARD-CLEAR <항목> <지운 수> 0/<남은 수>, 없으면 BOARD-NONE. 건너뛴 이유는 stderr 다.
 // undo 는 마지막 자동 반영(board.ts 의 「자동 반영 기록」)을 되돌리고 BOARD-UNDO <항목> <종류> PR #<N> 을, 거절하면 BOARD-UNDO-REFUSED <항목>: <이유> 와 종료 코드 1 을 낸다.
@@ -28,6 +29,7 @@ import { setRecord, updateFollowState } from '../lib/board-follow-state.ts'
 import { parseArgs } from 'node:util'
 import { taskAdapter } from '../lib/task-adapters.ts'
 import { normalizeRef } from '../core/task-adapters.ts'
+import { FEATURE_STAGE_FORM, unreadFeatureStageLine } from '../core/feature-stages.ts'
 import { expandArgs } from '../lib/args.ts'
 import { BOARD_BIN, GET_FIELDS, itemTitle, readBoard } from '../lib/board.ts'
 import { featureRepoOf, noteDeleting } from '../lib/issues.ts'
@@ -357,7 +359,10 @@ async function main(argv: string[]): Promise<number> {
   let heading: string
   if (verb === 'show') heading = `BOARD ${view.id} ${view.status} ${view.progress ? view.progress.join('/') : '진행률 없음'}${priorityText(view.priority)}`
   else if (verb === 'set') heading = `BOARD-SET ${view.id} ${view.status}`
-  else if (verb === 'add-step') heading = `BOARD-STEP-ADD ${view.id} ${view.number}`
+  else if (verb === 'add-step') {
+    heading = `BOARD-STEP-ADD ${view.id} ${view.number}`
+    if (unreadFeatureStageLine(third)) process.stderr.write(`STEP-FORM-WARN ${view.id} ${view.number}: 기능 단계로 읽지 못하는 줄이다. 기능 단계라면 ${FEATURE_STAGE_FORM}으로 고친다(orch board step ${view.id} ${view.number} text "<글>")\n`)
+  }
   else heading = `BOARD-STEP ${view.id} ${view.number} ${action}${view.was !== view.status ? ` status=${view.status}` : ''}`
   const lines = fullAsked() ? view.lines : verb === 'show' ? view.lines.filter((line) => line.number !== null && !line.done) : []
   const unmatched = verb === 'show' ? pending(view, unmatchedRecords(values.repo ?? process.cwd())).map((pr) => unmatchedLine(id, pr)) : []

@@ -13,7 +13,7 @@
 
 import type { BoardItem } from './board-details.ts'
 import { boardWorkerRows } from './board-workers.ts'
-import { featureStageOfLine, featureStageText, type FeatureStage } from './feature-stages.ts'
+import { FEATURE_STAGE_FORM, featureStageOfLine, featureStageText, unreadFeatureStageLine, type FeatureStage } from './feature-stages.ts'
 
 export type FeatureRef = { path: string; repo: string }
 export type BoardQuery = { worktree: string; branch: string; ref: string | null; taskNumber: string | null; feature: FeatureRef | null; explicit?: string }
@@ -131,7 +131,18 @@ export function isNextStageMismatch(line: string): boolean {
   return /다음 단계는 .+ 인데 지시서는 .+ 부터 시작한다/.test(line)
 }
 
+// 끝나지 않은 줄 가운데 기능 단계로 읽지 못한 줄(unreadFeatureStageLine)을 막는 문구 뒤에 보인다. 없으면 빈 글이다
+function unreadStageHint(steps: { text: string; done: boolean }[]): string {
+  const unread = steps.filter((step) => !step.done && unreadFeatureStageLine(step.text)).map((step) => `"${step.text.trim()}"`)
+  return unread.length ? `. 기능 단계로 읽지 못한 줄: ${unread.join(', ')}. 기능 단계라면 ${FEATURE_STAGE_FORM}으로 고친다` : ''
+}
+
 export function startStageProblem(steps: { text: string; done: boolean }[], first: FeatureStage, opts: { id: string; newSpec: boolean; hasDesign: boolean; adopts: AdoptsAskStage; rows?: { open: number } | null }): string | null {
+  const problem = stageProblem(steps, first, opts)
+  return problem && problem + unreadStageHint(steps)
+}
+
+function stageProblem(steps: { text: string; done: boolean }[], first: FeatureStage, opts: { id: string; newSpec: boolean; hasDesign: boolean; adopts: AdoptsAskStage; rows?: { open: number } | null }): string | null {
   const want = featureStageText(first)
   if (opts.rows && first.name !== 'spec' && first.name !== 'technical-design') {
     return opts.rows.open > 0 ? null : `항목 ${opts.id} 의 PR 줄이 모두 머지됐다. 설계의 PR 나눔 표에 PR 을 더해 머지한 뒤 띄우거나 \`보드 항목 id:\` 로 다른 항목을 고른다`
