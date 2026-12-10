@@ -1,5 +1,10 @@
 # CHANGELOG: orch
 
+## 0.77.2 (2026-12-10)
+
+- 작업 폴더가 fos-skills checkout 이나 그 워크트리 안이면 PATH 의 `~/.local/bin/orch` 사본도 설치된 다른 번들을 쓴다고 stderr 에 한 줄 알린다. 번들을 고르는 규칙은 그대로다.
+- 알림에는 작업 폴더의 checkout 경로와 그 코드로 부르는 `ORCH_SCRIPTS_DIR` 값을 보여 준다.
+
 ## 0.77.1 (2026-12-10)
 
 - 지시서가 계획(`.orch/data/`)이나 인계 파일(`.orch/handoff/`)을 상대 경로로 적어도 worker 가 연다. 지시서를 워크트리로 복사할 때 그 경로를 주 checkout 의 절대경로로 바꾸고, 있는 파일은 함께 복사한다.
