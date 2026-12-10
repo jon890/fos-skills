@@ -29,6 +29,8 @@ export function copyWorkerSpec(spec: string, repo: string, worktree: string): st
   const targetDir = join(worktree, '.orch', 'worker-specs', createHash('sha256').update(source).digest('hex').slice(0, 12))
   mkdirSync(targetDir, { recursive: true })
   const copied = new Map<string, string>()
+  // ORCH_DIR 로 옮긴 orch 폴더의 인계 파일도 worker 가 주 checkout 의 원본을 고치게 복사하지 않는다
+  const handoffDirs = [join(root, '.orch', 'handoff'), join(orchDir(root), 'handoff')]
   const copy = (file: string): string => {
     const real = realpathSync(file)
     const existing = copied.get(real)
@@ -52,7 +54,7 @@ export function copyWorkerSpec(spec: string, repo: string, worktree: string): st
       const candidate = token.replace(/[.,;:]$/, '').replace(/(?:#.*|:\d+(?::\d+)?)$/, '')
       if (!candidate || candidate === real || !fileAt(candidate)) return token
       const resolved = realpathSync(candidate)
-      if ((!inside(resolved, root) && !inside(resolved, sourceDir)) || inside(resolved, join(root, '.orch', 'handoff'))) return token
+      if ((!inside(resolved, root) && !inside(resolved, sourceDir)) || handoffDirs.some((dir) => inside(resolved, dir))) return token
       const inWorktree = inside(resolved, root) ? join(worktree, relative(root, resolved)) : ''
       const replacement = inside(resolved, worktree) ? resolved
         : inWorktree && fileAt(inWorktree) && readFileSync(resolved).equals(readFileSync(inWorktree)) ? inWorktree

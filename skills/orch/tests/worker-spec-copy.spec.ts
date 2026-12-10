@@ -142,3 +142,28 @@ test('계획과 인계 파일을 .orch/ 상대 경로로 적어도 worker 가 �
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('ORCH_DIR 로 옮긴 orch 폴더의 인계 파일도 사본으로 바꾸지 않고 주 checkout 원본을 가리킨다', () => {
+  // 사본으로 바뀌면 worker 가 verify 결과를 고쳐도 코디네이터가 읽는 원본에는 반영되지 않는다
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'worker-spec-orch-dir-')))
+  const before = process.env.ORCH_DIR
+  try {
+    process.env.ORCH_DIR = 'control'
+    const specs = join(root, 'control', 'specs')
+    const worktree = join(root, 'worktrees', 'task')
+    const handoff = join(root, 'control', 'handoff', 'pending', 'task', 'verify-result.md')
+    mkdirSync(specs, { recursive: true })
+    mkdirSync(worktree, { recursive: true })
+    mkdirSync(dirname(handoff), { recursive: true })
+    writeFileSync(handoff, '검증 결과')
+    const spec = join(specs, 'spec-task.md')
+    writeFileSync(spec, `상대: .orch/handoff/pending/task/verify-result.md 를 고친다.\n절대: ${handoff} 를 고친다.\n`)
+    const body = readFileSync(copyWorkerSpec(spec, root, worktree), 'utf8')
+    assert.ok(body.includes(`상대: ${handoff} 를 고친다.`), body)
+    assert.ok(body.includes(`절대: ${handoff} 를 고친다.`), body)
+  } finally {
+    if (before === undefined) delete process.env.ORCH_DIR
+    else process.env.ORCH_DIR = before
+    rmSync(root, { recursive: true, force: true })
+  }
+})
