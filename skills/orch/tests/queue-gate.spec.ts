@@ -319,7 +319,7 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     const lines = r.stdout.trim().split('\n').filter((line) => /^GATE-|^ {2}\S/.test(line))
     assert.deepEqual(lines, [
       'GATE-FAIL 1',
-      '  실패한 체크 1 개',
+      '  실패한 체크 1 개. 실패 로그는 orch ci log 1 로 본다',
       '  미해결 리뷰 스레드 2 개',
     ])
   })
@@ -828,11 +828,11 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     assert.match(second.stdout, /체크 대기 1분 초과/)
   })
 
-  test('전체 한도보다 먼저 실패한 체크는 GATE-FAIL 이다', async (t) => {
+  test('전체 한도보다 먼저 실패한 체크는 GATE-FAIL 이고, 실패 로그를 볼 orch ci log 명령을 함께 안내한다', async (t) => {
     const c = setup(t)
     const r = await gate(c, { '1': pr({ statusCheckRollup: FAILED }) }, 0, ['--wait', '--max-wait', '10'])
     assert.equal(r.code, 1, both(r))
-    assert.match(r.stdout, /실패한 체크 1 개/)
+    assert.match(r.stdout, /^ {2}실패한 체크 1 개.*\. 실패 로그는 orch ci log 1 로 본다$/m)
   })
 
   // 체크 URL 의 run, job 으로 실행 목록과 job 을 찾는다(core/checks.ts 의 supersedeCancelled)
@@ -848,7 +848,7 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     assert.match(waiting.stdout, /진행 중 1/, both(waiting))
     const alone = await gate(c, { '1': pr({ statusCheckRollup: rollup }), _head_runs: [{ id: 10, workflow_id: 1, status: 'completed' }] }, 0)
     assert.equal(alone.code, 1, both(alone))
-    assert.equal(gateReason(alone), '실패한 체크 1 개: pr-size(CANCELLED)')
+    assert.equal(gateReason(alone), '실패한 체크 1 개: pr-size(CANCELLED). 실패 로그는 orch ci log 1 로 본다')
     // 새 실행은 끝났지만 그 체크가 롤업에 없다. 빼면 통과로 보이므로 진행 중으로 남긴다
     const missing = await gate(c, { '1': pr({ statusCheckRollup: rollup }), _head_runs: [
       { id: 10, workflow_id: 1, status: 'completed' }, { id: 12, workflow_id: 1, status: 'completed' }] }, 0)

@@ -394,7 +394,7 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     // 체크 실패도 대기 중에 멈추지 않고 스레드와 같은 줄에 모은다
     let r = await c.runQueue({ '1': failed }, ['--stop-on-hold', '1'], '1')
     assert.equal(r.code, 1, both(r))
-    has(r.stdout, 'STOP 1 실패한 체크 1 개; 미해결 리뷰 스레드 1 개\n')
+    has(r.stdout, 'STOP 1 실패한 체크 1 개. 실패 로그는 orch ci log 1 로 본다; 미해결 리뷰 스레드 1 개\n')
     lacks(c.log(), 'pr merge')
     // 이유가 둘이어도 worker 에게 알리는 보류로 간다(워크트리가 없어 보내지는 못한다)
     r = await c.runQueue({ '1': failed }, ['--stop-on-hold', '--sweep-arg', '--run', '--sweep-arg', 'run_x', '1'], '2')
@@ -405,7 +405,7 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     const c = setup(t)
     const r = await c.runQueue({ '1': pr({ statusCheckRollup: FAILED }) }, ['--stop-on-hold', '1'])
     assert.equal(r.code, 1, both(r))
-    has(r.stdout, 'STOP 1 실패한 체크 1 개\n')
+    has(r.stdout, 'STOP 1 실패한 체크 1 개. 실패 로그는 orch ci log 1 로 본다\n')
     lacks(r.stdout, 'worker 에게')
   })
 
@@ -1329,7 +1329,7 @@ describe('merge_queue 보류', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하�
     const dir = join(realpathSync(c.tmp), '.orch', 'state', 'queue-turn')
     const [name] = readdirSync(dir)
     const turn = JSON.parse(readFileSync(join(dir, name), 'utf8')) as Json
-    assert.deepEqual({ pr: turn.pr, phase: turn.phase, prs: turn.prs, held: turn.held }, { pr: null, phase: '끝', prs: [], held: [{ pr: 1, reason: '1 실패한 체크 1 개' }] })
+    assert.deepEqual({ pr: turn.pr, phase: turn.phase, prs: turn.prs, held: turn.held }, { pr: null, phase: '끝', prs: [], held: [{ pr: 1, reason: '1 실패한 체크 1 개. 실패 로그는 orch ci log 1 로 본다' }] })
   })
 
   test('--continue-on-hold 는 나머지를 머지하고 보류한 PR 을 알린다', async (t) => {

@@ -163,6 +163,13 @@ export function failedNames(checks: readonly CiCheck[], allowFail: readonly stri
     .map((check) => `${check.name}(${check.conclusion ?? check.status ?? '?'})`).join(', ')
 }
 
+// 체크 실패 이유 줄. 머지 전 검사와 머지 큐가 같은 문구를 낸다. 끝에 실패 job 로그의 오류 줄을 볼 명령을 안내한다.
+// 예: `실패한 체크 1 개: size-label(CANCELLED). 실패 로그는 orch ci log 12 로 본다`
+export function failedChecksText(count: number, checks: readonly CiCheck[] | null, allowFail: readonly string[] | undefined, pr: string | number): string {
+  const names = checks ? failedNames(checks, allowFail) : ''
+  return `실패한 체크 ${count} 개${names ? `: ${names}` : ''}. 실패 로그는 orch ci log ${pr} 로 본다`
+}
+
 type CheckOptions = {
   required: readonly string[]
   allowFail?: readonly string[]

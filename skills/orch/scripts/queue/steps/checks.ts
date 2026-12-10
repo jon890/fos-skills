@@ -1,6 +1,6 @@
 // 필수 CI 체크 조회와 대기.
 
-import { actionsIds, checkName, failedCheck, failedNames, hasCancelled, headRuns, judgeChecks, rollupMissesCompletedRun, supersedeCancelled } from '../../core/checks.ts'
+import { actionsIds, checkName, failedCheck, failedChecksText, failedNames, hasCancelled, headRuns, judgeChecks, rollupMissesCompletedRun, supersedeCancelled } from '../../core/checks.ts'
 import { queuePollSeconds } from '../../lib/gh-budget.ts'
 import { gh, ghJson, ruleChecks } from '../../lib/gh.ts'
 import { run } from '../../lib/proc.ts'
@@ -105,10 +105,9 @@ function deferForJoins(stepContext: StepContext, state: StepState): void {
   if (files !== null) throw new Deferred(p.n, files, true)
 }
 
-// 실패 줄. 어느 체크가 어떤 결론으로 실패했는지 이름을 붙인다. 예: `실패한 체크 1 개: size-label(CANCELLED)`
+// 실패 줄. 문구는 core/checks.ts 의 failedChecksText 가 정한다
 function failedLine(state: StepState, checks: Judged | null, count: number): string {
-  const names = checks ? failedNames(checks.checks, state.o.allowFail) : ''
-  return `실패한 체크 ${count} 개${names ? `: ${names}` : ''}`
+  return failedChecksText(count, checks?.checks ?? null, state.o.allowFail, state.p.n)
 }
 
 type Judged = Awaited<ReturnType<typeof queueChecks>>

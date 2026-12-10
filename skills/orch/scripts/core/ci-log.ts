@@ -64,6 +64,10 @@ export const FAILURE_PATTERNS: readonly RegExp[] = [
   /^\s*● /u,
   /^\s*결과: .*실패 [1-9]/u,
   /^# fail [1-9]/u,
+  // Gradle 과 JUnit. 실패한 테스트 줄(`XxxTest > saves action() FAILED`), 실패가 1 건 이상인 요약 줄, 단언 오류 줄(org.opentest4j.AssertionFailedError 같은 것)
+  /> .*\) FAILED$/u,
+  /\d+ tests completed, [1-9]\d* failed/u,
+  /\w*Assertion\w*Error/u,
 ]
 
 // GitHub 가 실패한 step 마다 남기는 끝맺음 줄. 거의 모든 실패 job 에 있어 원인을 알려 주지 못한다.
