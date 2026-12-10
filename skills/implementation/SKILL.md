@@ -68,6 +68,9 @@ node "$PLAN_SKILL_DIR/scripts/verify_task.ts" --staged "$PHASE_FILE"
 
 `$PHASE_FILE` 은 저장소 루트 기준 phase 파일 경로다(예: `docs/features/cancel/tasks/plan3-cancel/phase-01.md`). phase 번호만으로는 찾지 않는다.
 
+이번 커밋에서 `docs/features/*/{spec,design}.md` 를 고쳤으면 커밋 전에 기능별로 `node "$PLAN_SKILL_DIR/scripts/check_feature.ts" "$SPEC" --design "$DESIGN"` 을 실행한다.
+설계가 없으면 `--design` 을 빼고, 설계가 스펙 안에 있으면 두 인자에 같은 경로를 준다. 실패하면 해당 문서를 고친다.
+
 push·원격 접속·배포가 필요한 명령은 실행 시점과 기대값을 인계한다. 필요한 검증을 없애거나 통과로 표시하지 않는다.
 
 인수 검증 계획은 다음 verify 에 넘긴다. 이 단계에서 계획을 지우지 않는다.
