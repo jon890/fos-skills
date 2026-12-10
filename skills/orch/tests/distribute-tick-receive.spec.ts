@@ -322,6 +322,32 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     assert.equal(details.some((line) => line.text.includes('기능 verify')), true, JSON.stringify(details))
   })
 
+  test('표에 없는 PR 줄의 verify 지시서는 줄을 뺀 뒤에도 기능 단계 줄을 남긴다', () => {
+    const w = world()
+    writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
+    const folder = 'docs/features/retarget-stage'
+    publishFeature(w, folder, [
+      '# 설계', '', '## PR 나눔', '',
+      '| 번호 | 이름 | 맡는 요구사항 | 앞 PR |', '| --- | --- | --- | --- |', '| 1 | 구현 | REQ1 | - |', '',
+    ].join('\n'))
+    writeFileSync(join(w.a.repo, 'w1.md'), featureSpec(folder, 'board: {id: feat-a, pr_row: 2}', 'verify'))
+    enqueue(w.a, 'w1', 'feat-a', 0, { stage: 'verify' })
+    const done = tick(w.a, 10)
+    assert.deepEqual(kinds(done), ['DISTRIBUTED'], JSON.stringify(done))
+    const received = syncB(w)
+    assert.match(String(received.stdout), /표에 PR 줄 2 이 없다/)
+    assert.match(String(received.stdout), /HANDOFF-STAGE issue-7 기능 단계 verify 줄을 만들었다/)
+    const saved = readFileSync(join(w.b.repo, '.orch', 'specs', `handoff-${readRecords(w.a.repo)[0].id}.md`), 'utf8')
+    const read = readSpecFrontmatter(saved)
+    assert.equal(read.format, 'frontmatter', saved)
+    if (read.format === 'frontmatter') assert.equal(read.meta.board.pr_row, undefined)
+    const row = items(w.b)[0]
+    const details = row.details as Array<{ text: string }>
+    assert.equal(details.some((line) => line.text.includes('기능 verify')), true, JSON.stringify(details))
+    const rows = row['pr-rows'] as Array<{ number: number }>
+    assert.equal(rows.some((one) => one.number === 1), true, JSON.stringify(row['pr-rows']))
+  })
+
   test('비공개 낱말이 든 지시서는 넘기지 않는다', () => {
     for (const unattended of [true, false]) {
       const w = world()

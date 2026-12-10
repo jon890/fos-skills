@@ -495,17 +495,30 @@ function itemHasFeatureStage(item: Record<string, unknown> | undefined): boolean
   return false
 }
 
-// 표가 없는 중간 단계는 새 항목이 시작 단계를 받지 못한다. PR 줄을 만들기 전에 기능 단계 줄을 더한다
+// 첫 단계가 설계나 구현 1이 아니면 새 항목은 그 단계 줄이 있어야 시작한다. PR 줄이 있는 지시서는 줄을 유지할 때만 건너뛴다
+function receivedStageLabel(text: string): string | null {
+  const read = readSpecFrontmatter(text)
+  if (read.format !== 'frontmatter' || !read.meta.loop.stages) return null
+  const first = parseFeatureStages(read.meta.loop.stages)?.[0]
+  if (!first || first.name === 'technical-design' || (first.name === 'implementation' && first.part === 1)) return null
+  return featureStageText(first)
+}
+
+function addReceivedStage(env: Env, itemId: string, label: string): void {
+  if (itemHasFeatureStage(findItem(env, itemId))) return
+  const added = boardCall(env, ['step-add', itemId, `기능 ${label}`])
+  say(added.ok ? `HANDOFF-STAGE ${itemId} 기능 단계 ${label} 줄을 만들었다` : `HANDOFF-STAGE ${itemId} 기능 단계 ${label} 줄을 만들지 못했다: ${added.error}`)
+}
+
 function restoreReceivedStage(env: Env, itemId: string, files: string[]): void {
   if (itemHasFeatureStage(findItem(env, itemId))) return
   for (const file of files) {
-    const read = readSpecFrontmatter(readFileSync(file, 'utf8'))
-    if (read.format !== 'frontmatter' || read.meta.board.pr_row !== undefined || !read.meta.loop.stages) continue
-    const first = parseFeatureStages(read.meta.loop.stages)?.[0]
-    if (!first || first.name === 'technical-design' || (first.name === 'implementation' && first.part === 1)) continue
-    const label = featureStageText(first)
-    const added = boardCall(env, ['step-add', itemId, `기능 ${label}`])
-    say(added.ok ? `HANDOFF-STAGE ${itemId} 기능 단계 ${label} 줄을 만들었다` : `HANDOFF-STAGE ${itemId} 기능 단계 ${label} 줄을 만들지 못했다: ${added.error}`)
+    const text = readFileSync(file, 'utf8')
+    const read = readSpecFrontmatter(text)
+    if (read.format !== 'frontmatter' || read.meta.board.pr_row !== undefined) continue
+    const label = receivedStageLabel(text)
+    if (!label) continue
+    addReceivedStage(env, itemId, label)
     return
   }
 }
@@ -520,10 +533,21 @@ function restoreReceivedPrRows(env: Env, record: HandoffRecord, files: string[],
   })
   if (targets.length === 0) return
   const sha = designCommit(env.repo, record.branch, record.commit)
-  for (const target of targets) {
+  const plans = targets.map((target) => {
     const located = featureFolder(target.spec)
     const docs = sha && located ? { design: showFile(env.repo, sha, `${located.folder}/design.md`), spec: showFile(env.repo, sha, located.spec) } : null
     const table = docs && (docs.design !== null || docs.spec !== null) ? tableOfDocs(docs.design, docs.spec) : null
+    const kept = Boolean(sha && table?.kind === 'valid' && table.rows.some((row) => row.number === target.row))
+    return { target, located, docs, table, kept }
+  })
+  // 표를 적용하면 줄이 모두 머지된 항목은 done 이 되고 step-add 가 거절된다. 뺄 줄의 단계 줄은 적용보다 먼저 만든다
+  for (const plan of plans) {
+    if (plan.kept) continue
+    const label = receivedStageLabel(readFileSync(plan.target.file, 'utf8'))
+    if (label) addReceivedStage(env, record.item, label)
+  }
+  for (const plan of plans) {
+    const { target, located, docs, table } = plan
     if (sha && table?.kind === 'valid') {
       const applied = boardCall(env, ['pr-rows-apply', record.item, '--pr-rows', JSON.stringify(table.rows), '--design', sha, ...(links && links.length > 0 ? ['--links', JSON.stringify(links)] : [])])
       if (!applied.ok) say(`HANDOFF-PR-ROWS ${record.item} PR 줄을 만들지 못했다: ${applied.error}`)
@@ -534,6 +558,8 @@ function restoreReceivedPrRows(env: Env, record: HandoffRecord, files: string[],
       say(`HANDOFF-PR-ROWS ${record.item} 설계의 PR 나눔 표로 PR 줄 ${target.row} 을 맞췄다`)
       continue
     }
+    const label = receivedStageLabel(readFileSync(target.file, 'utf8'))
+    if (label) addReceivedStage(env, record.item, label)
     try {
       writeFileSync(target.file, deleteSpecFrontmatter(readFileSync(target.file, 'utf8'), ['board', 'pr_row']))
     } catch (e) {
