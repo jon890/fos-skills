@@ -20,7 +20,7 @@
 
 import { isObject } from '../core/json.ts'
 import { SECTIONS } from '../core/config.ts'
-import { ConfigError, RemovedConfigError, REMOVED_CONFIG_KEYS, section } from '../core/config.ts'
+import { ConfigError, RemovedConfigError, REMOVED_CONFIG_KEYS, REMOVED_SECTIONS, section } from '../core/config.ts'
 import type { Config } from '../core/config.ts'
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -42,6 +42,8 @@ export function loadConfig(repo: string, opts: { file?: string } = {}): Config {
     throw new ConfigError(`설정 파일을 읽지 못했다: ${file}: ${(e as Error).message}`)
   }
   if (!isObject(parsed)) throw new ConfigError(`${file} 의 최상위는 객체여야 한다`)
+  const gone = REMOVED_SECTIONS.filter(({ section }) => Object.hasOwn(parsed, section))
+  if (gone.length > 0) throw new RemovedConfigError(`${file} 에 지운 절이 있다: ${gone.map(({ section }) => section).join(', ')}. ${gone.map(({ section }) => `${orchWord()} config unset ${section} --repo ${shQuote(repo)}`).join(', ')} 로 지운다`)
   const unknown = Object.keys(parsed)
     .filter((key) => !(SECTIONS as readonly string[]).includes(key))
     .sort()
@@ -89,5 +91,5 @@ export function updateConfig(repo: string, change: (value: unknown, exists: bool
   }, opts)
 }
 
-export { ConfigError, RemovedConfigError, CLEANUP_KEYS, DOCKER_KEYS, HOOK_EVENT_NAMES, HOOKS_KEYS, QUEUE_LOOP_KEYS, QUEUE_GATE_KEYS, QUEUE_KEYS, PIPELINE_KEYS, PLUGIN_KEYS, HEAVY_KEYS, MIGRATIONS_KEYS, ADR_KEYS, CONTRACTS_KEYS, BOARD_KEYS, REVIEW_KEYS, ROUTING_KEYS, INBOX_KEYS, WORKER_KEYS, REMOTE_KEYS, LEGACY_INBOX_FILTER, REMOVED_CONFIG_KEYS, section } from '../core/config.ts'
+export { ConfigError, RemovedConfigError, CLEANUP_KEYS, DOCKER_KEYS, HOOK_EVENT_NAMES, HOOKS_KEYS, QUEUE_LOOP_KEYS, QUEUE_GATE_KEYS, QUEUE_KEYS, PIPELINE_KEYS, PLUGIN_KEYS, HEAVY_KEYS, MIGRATIONS_KEYS, ADR_KEYS, CONTRACTS_KEYS, BOARD_KEYS, REVIEW_KEYS, ROUTING_KEYS, WORKER_KEYS, REMOTE_KEYS, REMOVED_CONFIG_KEYS, REMOVED_SECTIONS, section } from '../core/config.ts'
 export type { Section, Config } from '../core/config.ts'

@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, test } from 'node:test'
-import { ADR_KEYS, BOARD_KEYS, CLEANUP_KEYS, CONTRACTS_KEYS, DISTRIBUTE_KEYS, DOCKER_KEYS, FEEDBACK_KEYS, HEAVY_KEYS, HOOKS_KEYS, INBOX_KEYS, ISSUES_KEYS, MIGRATIONS_KEYS, PIPELINE_KEYS, PLUGIN_KEYS, QUEUE_KEYS, REMOTE_KEYS, REVIEW_KEYS, ROUTING_KEYS, SECTIONS, TEST_TIMES_KEYS, WORKER_KEYS } from '../scripts/core/config.ts'
+import { ADR_KEYS, BOARD_KEYS, CLEANUP_KEYS, CONTRACTS_KEYS, DISTRIBUTE_KEYS, DOCKER_KEYS, FEEDBACK_KEYS, HEAVY_KEYS, HOOKS_KEYS, ISSUES_KEYS, MIGRATIONS_KEYS, PIPELINE_KEYS, PLUGIN_KEYS, QUEUE_KEYS, REMOTE_KEYS, REVIEW_KEYS, ROUTING_KEYS, SECTIONS, TEST_TIMES_KEYS, WORKER_KEYS } from '../scripts/core/config.ts'
 import type { Section } from '../scripts/core/config.ts'
 import { KEYS, PAIRS, RESTART_KEYS, TIMER_MAX_SEC, knownPath, problems } from '../scripts/core/config-schema.ts'
 import type { Problem } from '../scripts/core/config-schema.ts'
@@ -29,7 +29,6 @@ const READER_KEYS: Record<Section, readonly string[]> = {
   feedback: FEEDBACK_KEYS,
   docker: DOCKER_KEYS,
   routing: ROUTING_KEYS,
-  inbox: INBOX_KEYS,
   issues: ISSUES_KEYS,
   distribute: DISTRIBUTE_KEYS,
   worker: WORKER_KEYS,
@@ -101,7 +100,6 @@ describe('키별 표본', () => {
     assert.deepEqual(valueProblems('queue', 'allow_no_checks', true), [])
     assert.deepEqual(valueProblems('queue', 'allow_no_checks', false), [])
     assert.equal(valueProblems('queue', 'allow_no_checks', 'true').length, 1)
-    assert.equal(valueProblems('inbox', 'enabled', 'false').length, 1)
   })
 
   test('옛 리뷰 문구 판정 키는 설정 오류가 아니다(orch-doctor 가 LEGACY-REVIEW-KEY 로 알린다)', () => {
@@ -169,6 +167,10 @@ describe('구조와 옛 칸', () => {
     assert.match(found[0].reason, /^모르는 절이다\. finish, cleanup, .* 중 하나다$/)
   })
 
+  test('지운 inbox 절은 모르는 절 대신 unset 안내를 내고, unset 을 막지 않게 kind 는 unknown 이다', () => {
+    assert.deepEqual(problems({ inbox: { enabled: false } }), [{ path: 'inbox', reason: '알림함 스킬을 지워 읽는 곳이 없는 절이다. orch config unset inbox 로 지운다', kind: 'unknown' }])
+  })
+
   test('객체가 아닌 절', () => {
     assert.deepEqual(problems({ queue: [] }), [{ path: 'queue', reason: '절은 객체여야 한다', kind: 'structure' }])
   })
@@ -207,7 +209,7 @@ describe('knownPath', () => {
     ['queue.method.x', 'unknown'],
     ['pipeline.stall_ticks.error', 'known'],
     ['pipeline.stall_ticks.other', 'unknown'],
-    ['inbox.dooray.channel', 'known'],
+    ['inbox.dooray.channel', 'unknown'],
     ['finish.complete_cmd', 'removed'],
     ['adr.dirs.core', 'known'],
     ['nothing', 'unknown'],

@@ -36,6 +36,7 @@ import {
   isFeedbackReviewer,
   MIGRATIONS_KEYS,
   REMOVED_CONFIG_KEYS,
+  REMOVED_SECTIONS,
   REMOTE_KEYS,
   RETIRED_DRAFT_CI_EVENTS,
   SECTIONS,
@@ -248,8 +249,6 @@ const requiredChecks = leaf((value) => {
   if (typeof value === 'string') return value.split(',').some((piece) => piece) && !/["\\]/.test(value)
   return isNonEmptyList(value) && !value.some((name) => /["\\]/.test(name))
 }, 'queue.required 는 쉼표로 이은 체크 이름이나 체크 이름 목록이어야 한다. 이름에 따옴표와 역슬래시를 넣을 수 없다')
-
-const inboxAdapter = z.record(z.string(), z.array(z.union([z.string(), z.number()])))
 
 const HEAVY_DOCS: Readonly<Record<string, KeyDoc>> = {
   exclusive: doc('혼자 돌아야 하는 검사 명령을 가리키는 JS 정규식 목록', value([])),
@@ -476,11 +475,6 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     enabled: zodCheck(bool, doc('true 면 이 맥에서 오래 기다린 기능을 다른 인스턴스로 넘긴다', value(false))),
     instances: zodCheck(z.array(z.string().min(1)).refine((ids) => new Set(ids).size === ids.length, 'distribute.instances 에 같은 id 가 두 번 있다'), doc('넘길 인스턴스 id 와 순서. 머신 설정 distribute.instances 의 id 다', none('머신 설정의 인스턴스를 그 순서대로 쓴다'))),
   },
-  inbox: {
-    enabled: zodCheck(bool, doc('false 면 이 저장소 보드의 알림을 끈다', value(true))),
-    dooray: zodCheck(inboxAdapter, doc('Dooray 알림 필터(excludeProjects, excludeChannels)', none('필터 없이 모두 보인다'))),
-    slack: zodCheck(inboxAdapter, doc('Slack 알림 필터', none('필터 없이 모두 보인다'))),
-  },
   // 키마다 짝 키(host, commands)에 통과하는 값을 채워 core/remote.ts 의 remoteSettings 로 판정한다. 둘이 함께 있는지는 짝 규칙이 본다
   remote: Object.fromEntries(
     REMOTE_KEYS.map((key) => [
@@ -614,7 +608,10 @@ export function problems(raw: unknown): Problem[] {
   if (!isObject(raw)) return [{ path: 'config.json', reason: '최상위는 객체여야 한다', kind: 'structure' }]
   const found: Problem[] = []
   for (const name of Object.keys(raw)) {
-    if (!isSection(name)) found.push({ path: name, reason: `모르는 절이다. ${SECTIONS.join(', ')} 중 하나다`, kind: 'unknown' })
+    if (isSection(name)) continue
+    // 지운 절도 kind 는 unknown 이다. removed 는 핸들러로 옮길 키라 unset 을 막지만, 지운 절은 unset 으로 지워야 한다
+    const gone = REMOVED_SECTIONS.find((entry) => entry.section === name)
+    found.push({ path: name, reason: gone ? gone.reason : `모르는 절이다. ${SECTIONS.join(', ')} 중 하나다`, kind: 'unknown' })
   }
   for (const name of SECTIONS) {
     if (!Object.hasOwn(raw, name)) continue

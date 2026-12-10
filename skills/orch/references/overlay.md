@@ -69,7 +69,6 @@ orch config unset contracts.merge_command contracts.paths
 | 절 | 키 | 담는 것 |
 | --- | --- | --- |
 | `routing` | `review_author`, `review_pattern`, `size_pattern`, `review_sources` | PR 관측값을 읽을 자동 리뷰 계정과 본문 형식. 형식은 [데이터 스키마](../../../docs/data-schema.md#configjson-에-더하는-절)가 소유한다 |
-| `inbox` | `enabled`, `dooray`, `slack` | 팀 비서가 읽는 [저장소별 알림 필터](../../../docs/features/work-inbox/config.md#저장소-필터). 설정 검사는 [데이터 스키마](../../../docs/data-schema.md#configjson-에-더하는-절)가 소유한다 |
 | `finish` | `gh_host` | 문자열이나 null. gh 에 줄 호스트. github.com 이 아닌 저장소에서만 |
 | `finish` | `repo`, `run`, `pid_file` | 문자열이나 null. 저장소 경로, worker 를 찾을 Orca Run id, 마무리 프로세스 PID 파일 |
 | `finish` | `base_branch` | 문자열이나 null. `cleanup-sweep.ts` 의 기준 브랜치. 없으면 origin/HEAD |
@@ -351,10 +350,6 @@ orch config set board.wait_events --json '{"dev-eval":{"command":"node scripts/d
 ```
 
 확인 명령은 끝났으면 0, 아직이면 1 로 끝낸다. 출력은 1MB 를 넘기지 않는다.
-
-### 알림 필터 설정
-
-`inbox` 절은 팀 비서가 읽는다. orch는 기존 저장소 설정과 호환되도록 계속 검사한다. 옛 자리 `config/notification.json` 의 내용을 그대로 `inbox` 절에 옮기고 옛 파일을 지운다. `orch doctor --repo` 가 옛 파일을 찾으면 `OLD-INBOX-FILTER` 로 알린다.
 
 ### 자동 머지 리뷰 조건
 

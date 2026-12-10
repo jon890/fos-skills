@@ -469,27 +469,6 @@ for (const [name, boardAt, liveAt] of [
   })
 }
 
-// 두레이 업무 알림은 팀 비서가 맡는다(docs/features/layer-split/design.md 의 REQ1).
-test("보드를 열면 예전 알림 명령 호출, 알림 상자와 알림 키가 없다", async ($, on) => {
-  const calls = []
-  await start($, on, (argv) => {
-    calls.push(argv)
-    return { exitCode: 1, stdout: "", stderr: "없음" }
-  })
-  await $.command.run({ command: 'board' })
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(calls.filter((argv) => argv.some((arg) => String(arg).endsWith('/inbox/scripts/inbox.ts')))).toEqual([])
-  expect(await ui.find({ type: 'Text', text: /^알림  / })).toBeFalsy()
-  expect(await ui.find({ type: 'Text', text: /어드민 권한 정리/ })).toBeFalsy()
-  const buttons = await ui.findAll({ type: 'Button' })
-  for (const key of ['inbox-all', 'inbox-dismiss', 'inbox-undo', 'inbox-reply-dooray:task:comment:c1', 'inbox-mute-dooray:task:comment:c1']) {
-    expect(await ui.find({ type: 'Button', key })).toBeFalsy()
-  }
-  const hotkeys = buttons.map((button) => button.props.hotkey).filter(Boolean)
-  for (const key of ['i', 'x', 'z', 'y']) expect(hotkeys).not.toContain(key)
-  await ui.unmount()
-})
-
 // 항목 상태 확인 단축키(c 다음 번호)는 없앴다. 진행 중·대기 항목이 있어도 단축키 상자에 c 가 없고 제목 줄에 번호 단축키가 붙지 않는다
 test('진행 중·대기 항목이 있어도 단축키 상자에 c 가 없다', async ($, on) => {
   await start($, on)

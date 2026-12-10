@@ -11,7 +11,6 @@ const timer: Sample = { good: [1, 0.5, 2147483], bad: [0, -1, '60', 2147484, nul
 const wholeSec: Sample = { good: [1, 60, 2147483], bad: [0, 1.5, '5', 2147484, -1] }
 const days: Sample = { good: [null, 0, '3', 1.5], bad: [-1, '-1', 'x', '', true] }
 const regexList: Sample = { good: [[], ['^make ']], bad: ['x', [1], ['(']] }
-const inboxAdapter: Sample = { good: [{}, { channel: ['a', 1] }], bad: ['x', { a: 'x' }, { a: [true] }] }
 
 export const SAMPLES: Record<string, Record<string, Sample>> = {
   hooks: {
@@ -156,11 +155,6 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
     readonly_tools: { good: [[], ['service-inspect', 'logs_read', 'status.v2']], bad: ['service-inspect', [''], ['  '], ['ssh host'], ['--flag'], ['bin/tool'], [1], null] },
     prefer_provider: { good: ['claude', 'codex', 'grok', 0, null], bad: [] },
     require_frontmatter: { good: [true, false], bad: ['true', 1, null] },
-  },
-  inbox: {
-    enabled: { good: [true, false], bad: ['false', 0, null] },
-    dooray: inboxAdapter,
-    slack: inboxAdapter,
   },
   issues: {
     enabled: { good: [true, false], bad: ['true', 1, null] },
