@@ -60,6 +60,24 @@ describe('block-cross-mac 훅', () => {
     assert.equal(decide('orca terminal list --json', fx.repo, env).decision, 'pass')
   })
 
+  test('리다이렉트 대상의 변수는 원격 지정이 아니라 통과한다', () => {
+    assert.equal(decide('orca terminal list --json > $W/terms.json').decision, 'pass')
+    assert.equal(decide('orca terminal list --json > /tmp/terms.json').decision, 'pass')
+    assert.equal(decide('orca terminal list --json &> $W/terms.json').decision, 'pass')
+  })
+
+  test('옵션 값의 변수로 적은 원격 지정은 막는다', () => {
+    const blocked = decide('orca terminal list --environment $X')
+    assert.equal(blocked.decision, 'deny')
+    assert.equal(decide('orca terminal list --environment $X > $W/terms.json').decision, 'deny')
+  })
+
+  test('경로 중간의 따옴표 안 공백 뒤 원격 옵션은 막는다', () => {
+    assert.equal(decide('orca terminal list &>/tmp/"my log" --on peer-mac').decision, 'deny')
+    assert.equal(decide('orca terminal list --json &>/tmp/"my log"').decision, 'pass')
+    assert.equal(decide("orca terminal list &>$W$'a\\' b' --on peer-mac").decision, 'deny')
+  })
+
   test('상대 이름이 든 문서 쓰기는 막지 않는다', () => {
     const command = "cat > docs/note.md <<'EOF'\n`orca terminal list --on peer-mac` 와 `ssh 100.64.0.9` 는 막힌다\nEOF"
     assert.equal(decide(command).decision, 'pass')

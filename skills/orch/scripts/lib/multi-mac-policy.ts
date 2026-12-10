@@ -351,6 +351,8 @@ export function judgeOrca(call: OrcaCall, ctx: Context): Verdict {
 // 조각마다 따옴표로 감싸지 않은 낱말 가운데 basename 이 orca 인 첫 낱말을 orca 호출로 본다. 그 앞이 if, then, timeout,
 // env -u X 같은 무엇이어도 찾는다. 변수로 된 실행 경로(`"$DIR/orca"`)도 basename 이 orca 면 같다.
 // 실행 파일 자리가 변수라 무엇인지 모르는데 원격 지정 글자가 있으면 막는다.
+// 리다이렉트(`>`, `>>`, `2>`, `&>`, `<`)와 그 대상은 실행 파일도 orca 인자도 아니다. 대상의 변수는 원격 지정으로 보지 않는다.
+// `--environment $X` 처럼 옵션 값의 변수는 펼친 뒤 원격 지정이 될 수 있어 막는다.
 
 const SHELLS: ReadonlySet<string> = new Set(['bash', 'sh', 'zsh', 'eval', 'xargs', 'source', '.'])
 const REMOTE_SHELLS: ReadonlySet<string> = new Set(['ssh', 'scp', 'sftp', 'rsync', 'mosh', 'curl', 'wget', 'nc', 'telnet'])
@@ -364,6 +366,19 @@ const ASSIGN = /^([A-Za-z_]\w*)=(.*)$/s
 // NAME=값 의 이름과 = 가 따옴표 밖에 있으면 대입이다. 값의 따옴표(NAME="값")는 상관없고, 'NAME=값' 은 글자 인자다
 const isAssign = (w: Word) => !w.quoted || w.text.indexOf('=') < (w.plain ?? 0)
 const MAX_DEPTH = 5
+
+// 작은따옴표의 끝. $'...' 는 역슬래시 뒤의 따옴표를 인용의 끝으로 보지 않는다. 일반 작은따옴표는 역슬래시를 글자로 둔다.
+function closeQuote(text: string, i: number, ansiC: boolean): { end: number, closed: boolean } {
+  while (i < text.length) {
+    if (ansiC && text[i] === '\\' && i + 1 < text.length) {
+      i += 2
+      continue
+    }
+    if (text[i] === "'") return { end: i + 1, closed: true }
+    i++
+  }
+  return { end: text.length, closed: false }
+}
 
 // 조각 하나를 셸 낱말로 나눈다. 작은따옴표와 $'...' 는 글자 그대로, 큰따옴표와 따옴표 밖의 $ 와 ` 는 dynamic 이다.
 // quoted 는 낱말 어디든 따옴표나 역슬래시가 있었다는 뜻이다
@@ -392,15 +407,15 @@ export function shellWords(text: string): Word[] {
       push()
       i++
     } else if (c === '$' && text[i + 1] === "'") {
-      const end = text.indexOf("'", i + 2)
+      const found = closeQuote(text, i + 2, true)
       quote()
-      cur += text.slice(i + 2, end < 0 ? text.length : end)
-      i = end < 0 ? text.length : end + 1
+      cur += text.slice(i + 2, found.closed ? found.end - 1 : found.end)
+      i = found.end
     } else if (c === "'") {
-      const end = text.indexOf("'", i + 1)
+      const found = closeQuote(text, i + 1, false)
       quote()
-      cur += text.slice(i + 1, end < 0 ? text.length : end)
-      i = end < 0 ? text.length : end + 1
+      cur += text.slice(i + 1, found.closed ? found.end - 1 : found.end)
+      i = found.end
     } else if (c === '"') {
       i++
       quote()
@@ -515,6 +530,134 @@ export function unquotedHeredocBodies(command: string): string[] {
   return bodies
 }
 
+// 긴 연산자를 먼저 둔다. `>>` 가 `>|`, `>>&` 보다 먼저 맞으면 대상 낱말이 orca 인자로 남는다.
+const REDIRECT_WORD = /^(\d*(?:<<<|<<-|<<|<>|&>>|>>&|&>|[<>]&|>\||>>?|<))(.*)$/
+// shell-text.ts mask 가 `&` 를 연산자로 나누지 않으려고 지우는 리다이렉트와 같다. fd 복제(2>&1)는 여기서 파일 이름이 없다.
+const MASKED_REDIRECT = /^(?:\d*>&\d*-?|&>>?|<&\d*-?)/
+
+// 따옴표가 연산자 뒤에만 있으면(`>"$파일"`) 리다이렉트다. 낱말 전체가 따옴표면(`'>'`) 글자 인자다.
+function redirectOf(w: Word): { rest: string } | null {
+  if (w.quoted) {
+    const plain = w.plain ?? 0
+    if (plain === 0) return null
+    const head = w.text.slice(0, plain)
+    const matched = REDIRECT_WORD.exec(head)
+    if (!matched || matched[1] !== head || matched[2] !== '') return null
+    return { rest: 'attached' }
+  }
+  const matched = REDIRECT_WORD.exec(w.text)
+  return matched ? { rest: matched[2] } : null
+}
+
+function withoutRedirects(words: Word[]): Word[] {
+  const kept: Word[] = []
+  for (let i = 0; i < words.length; i++) {
+    const found = redirectOf(words[i])
+    if (!found) {
+      kept.push(words[i])
+      continue
+    }
+    // 연산자만 있는 낱말(`>`, `2>`)의 다음 낱말이 대상이다. 대상이 붙어 있으면(`>file`) 이 낱말만 뺀다.
+    if (found.rest === '') i++
+  }
+  return kept
+}
+
+function isFdDup(op: string): boolean {
+  return /[<>]&\d+$/.test(op) || /[<>]&-$/.test(op)
+}
+
+// 리다이렉트 대상은 셸 낱말 하나다. 따옴표와 역슬래시는 낱말 중간에도 온다.
+// 첫 글자만 보면 `/tmp/"my log"` 의 공백에서 끊기고, 남은 `log" --on peer-mac` 가 따옴표 하나로 붙어 원격 옵션이 가려진다.
+function endOfRedirectTarget(text: string, start: number): number {
+  if (text[start] === '#') return start
+  let i = start
+  while (i < text.length) {
+    const c = text[i]
+    if (/\s/.test(c)) return i
+    if (c === '$' && text[i + 1] === "'") {
+      i = closeQuote(text, i + 2, true).end
+      continue
+    }
+    if (c === "'") {
+      i = closeQuote(text, i + 1, false).end
+      continue
+    }
+    if (c === '"') {
+      i++
+      while (i < text.length && text[i] !== '"') {
+        if (text[i] === '\\' && i + 1 < text.length) i += 2
+        else i++
+      }
+      if (i < text.length) i++
+      continue
+    }
+    if (c === '\\' && i + 1 < text.length) {
+      i += 2
+      continue
+    }
+    i++
+  }
+  return i
+}
+
+// mask 가 `&>파일` 의 `&>` 만 지우고 파일 이름을 남긴다. 그 이름은 orca 인자가 아니다.
+function blankMaskedRedirectTargets(original: string, piece: string): string {
+  const out = piece.split('')
+  let i = 0
+  let quote: "'" | '"' | null = null
+  while (i < original.length) {
+    const c = original[i]
+    if (quote) {
+      if (c === '\\' && quote === '"' && i + 1 < original.length) {
+        i += 2
+        continue
+      }
+      if (c === quote) quote = null
+      i++
+      continue
+    }
+    if (c === '\\') {
+      i += i + 1 < original.length ? 2 : 1
+      continue
+    }
+    if (c === "'" || c === '"') {
+      quote = c
+      i++
+      continue
+    }
+    if (c === '$' && original[i + 1] === "'") {
+      i = closeQuote(original, i + 2, true).end
+      continue
+    }
+    if (c === '#' && (i === 0 || /\s/.test(original[i - 1] ?? ''))) {
+      const nl = original.indexOf('\n', i)
+      i = nl < 0 ? original.length : nl
+      continue
+    }
+    const matched = MASKED_REDIRECT.exec(original.slice(i))
+    if (!matched) {
+      i++
+      continue
+    }
+    const op = matched[0]
+    const after = i + op.length
+    const maskedAway = [...op].every((_, k) => piece[i + k] === ' ')
+    if (maskedAway && !isFdDup(op)) {
+      let j = after
+      while (j < original.length && /\s/.test(original[j])) j++
+      if (j < original.length) {
+        const end = endOfRedirectTarget(original, j)
+        for (let k = j; k < end && k < out.length; k++) out[k] = ' '
+        i = end
+        continue
+      }
+    }
+    i = after
+  }
+  return out.join('')
+}
+
 export type ShellFinding =
   | { kind: 'orca'; argv: Word[]; env: Record<string, Word> }
   | { kind: 'deny'; reason: string }
@@ -545,19 +688,21 @@ export function shellFindings(command: string, depth = 0): ShellFinding[] {
   const masked = maskText(text)
   for (const { start, end } of pieces(masked)) {
     // 괄호와 중괄호 묶음은 조각 머리와 꼬리에서 떼어 낸다
-    // 가린 글에서 공백이 된 자리(주석, 리다이렉션)는 원문에서도 지운다
-    const piece = text.slice(start, end).split('').map((c, k) => (masked[start + k] === ' ' ? ' ' : c)).join('')
-    const raw = piece.replace(/^[\s({]+/, '').replace(/[)}\s]+$/, '')
+    // 가린 글에서 공백이 된 자리(주석, 리다이렉션)는 원문에서도 지운다. `&>` 뒤에 남은 파일 이름도 지운다.
+    const slice = text.slice(start, end)
+    const piece = slice.split('').map((c, k) => (masked[start + k] === ' ' ? ' ' : c)).join('')
+    const visible = blankMaskedRedirectTargets(slice, piece)
+    const raw = visible.replace(/^[\s({]+/, '').replace(/[)}\s]+$/, '')
     const words = shellWords(raw)
     const env: Record<string, Word> = {}
     let head = 0
     while (head < words.length) {
       const w = words[head]
       const m = ASSIGN.exec(w.text)
-      // 명령 앞의 리다이렉션(>/dev/null, 2> err, <in)은 실행 파일이 아니다. 대상이 붙지 않았으면 다음 낱말도 건너뛴다
-      const redirect = !w.quoted && /^\d*(?:[<>]{1,2}|&>>?|[<>]&)/.exec(w.text)
+      // 명령 앞의 리다이렉션(>/dev/null, 2> err, <in)은 실행 파일이 아니다. 연산자만 있으면 다음 낱말도 대상이라 건너뛴다
+      const redirect = redirectOf(w)
       if (redirect) {
-        if (redirect[0] === w.text) head++
+        if (redirect.rest === '') head++
       } else if (m && isAssign(w)) env[m[1]] = { text: m[2], dynamic: w.dynamic }
       else if (!PREFIXES.has(w.text)) break
       head++
@@ -595,7 +740,8 @@ export function shellFindings(command: string, depth = 0): ShellFinding[] {
         const m = ASSIGN.exec(w.text)
         if (m && isAssign(w)) env[m[1]] = { text: m[2], dynamic: w.dynamic }
       }
-      found = { kind: 'orca', argv: words.slice(at + 1), env }
+      // 인자 사이의 리다이렉트와 그 대상(> $파일, 2> err)은 orca 인자가 아니다
+      found = { kind: 'orca', argv: withoutRedirects(words.slice(at + 1)), env }
     }
     else if (remoteAt >= 0) continue
     else if (first.dynamic && REMOTE_MARK.test(raw)) out.push({ kind: 'deny', reason: '실행 파일 자리가 변수나 명령 치환이라 orca 원격 호출인지 확인할 수 없다. 실행 파일 이름을 글자 그대로 적는다' })

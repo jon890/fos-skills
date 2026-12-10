@@ -175,6 +175,66 @@ describe('multi-mac-policy 셸 명령 판정', () => {
     }
   })
 
+  test('리다이렉트 대상의 변수는 orca 인자가 아니라 로컬 조회를 통과한다', () => {
+    for (const command of [
+      'orca terminal list --json > $W/terms.json',
+      'orca terminal list --json >$W/terms.json',
+      'orca terminal list --json >> $W/terms.json',
+      'orca terminal list --json >>"$W/terms.json"',
+      'orca terminal list --json >"$W/terms.json"',
+      'orca terminal list --json > "$W/terms.json"',
+      'orca terminal list --json > /tmp/terms.json',
+      'orca terminal list --json 2> $W/err.txt',
+      'orca terminal list --json 2>$W/err.txt',
+      'orca terminal list --json 2>> $W/err.txt',
+      'orca terminal list --json &> $W/both.txt',
+      'orca terminal list --json &>$W/both.txt',
+      'orca terminal list --json &>> $W/both.txt',
+      'orca terminal list --json < $W/in.txt',
+      'orca terminal list --json <$W/in.txt',
+      'orca terminal list --json >| $W/clobber.txt',
+      'orca terminal list --json <<< $W',
+      'orca terminal list --json > --environment',
+      'orca terminal list --json > --on',
+      '>/dev/null orca terminal list --json > $W/terms.json',
+    ]) {
+      assert.equal(allowed(command), true, command)
+    }
+  })
+
+  test('옵션 값의 변수로 원격 지정을 숨기면 리다이렉트가 있어도 막는다', () => {
+    for (const command of [
+      'orca terminal list --environment $X',
+      'orca terminal list --environment=$X',
+      'orca terminal list --on $PEER',
+      'orca terminal list --host $X',
+      'orca terminal list $W',
+      'orca terminal list --json $W',
+      'orca terminal list --environment $X > $W/terms.json',
+      'orca terminal list --environment peer-mac > $W/terms.json',
+      'orca terminal list --json > $W/terms.json --environment peer-mac',
+    ]) {
+      assert.equal(allowed(command), false, command)
+    }
+  })
+
+  test('경로 중간의 따옴표 안 공백이 뒤의 원격 옵션을 가리지 않는다', () => {
+    for (const command of [
+      'orca terminal list &>/tmp/"my log" --on peer-mac',
+      "orca terminal list &>/tmp/'my log' --on peer-mac",
+      'orca terminal list >&/tmp/"my log" --on peer-mac',
+      'orca terminal list &>>/tmp/"my log" --environment peer-mac',
+      'orca terminal list &>/tmp/my\\ log --on peer-mac',
+      "orca terminal list &>$W$'a\\' b' --on peer-mac",
+      "orca terminal list >$W$'a\\' b' --on peer-mac",
+    ]) {
+      assert.equal(allowed(command), false, command)
+    }
+    assert.equal(allowed('orca terminal list --json &>/tmp/"my log"'), true)
+    assert.equal(allowed('orca terminal list --json &>/tmp/my\\ log'), true)
+    assert.equal(allowed("orca terminal list --json &>$W$'a\\' b'"), true)
+  })
+
   test('상대 이름을 적는 문서 쓰기와 따옴표 안 글자는 막지 않는다', () => {
     for (const command of [
       "cat > notes.md <<'EOF'\norca terminal list --on peer-mac\nssh 100.64.0.9\nEOF",
