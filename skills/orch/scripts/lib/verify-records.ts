@@ -4,6 +4,7 @@
 // 이 기록으로 누가 언제 만든 검증 워크트리인지 알아보고 VERIFY_TTL_MS 가 지난 것을 지운다.
 //
 // 워크트리 자리: <주 checkout>/worktrees/<주 checkout 폴더 이름>/verify-<이름>. 워크트리에서 불러도 주 checkout 기준이다.
+// 이름이 이미 `verify-` 로 시작하면 접두사를 다시 붙이지 않는다(`--name verify-x` 가 verify-verify-x 가 되지 않게).
 // 기록 자리: <orch 루트>/state/verify-worktrees/<이름>.json. 내용: { name, path(실경로), sha, at(ISO 시각), session }.
 // session 은 만든 쪽 세션이다. CLAUDE_CODE_SESSION_ID, ORCA_TERMINAL_HANDLE 가운데 먼저 있는 값이고 없으면 null 이다.
 // 이름은 [A-Za-z0-9._-] 로만 쓰고 `.` 으로 시작하지 않는다. 파일 이름과 폴더 이름이 되기 때문이다.
@@ -37,7 +38,7 @@ export function verifyName(name: string): string | null {
 
 export function verifyPath(repo: string, name: string): string {
   const main = mainCheckout(repo)
-  return join(main, 'worktrees', basename(main), `verify-${name}`)
+  return join(main, 'worktrees', basename(main), name.startsWith('verify-') ? name : `verify-${name}`)
 }
 
 function fileOf(repo: string, name: string, create = false): string {

@@ -67,6 +67,17 @@ describe('orch worktree verify-add', () => {
     assert.ok(existsSync(join(repo, 'worktrees', 'repo', 'verify-w')))
   })
 
+  test('이름이 이미 verify- 로 시작하면 폴더 이름에 접두사를 다시 붙이지 않고, 같은 이름으로 지울 수 있다', () => {
+    const r = verify('add', '--name', 'verify-login', '--sha', 'HEAD')
+    assert.equal(r.code, 0, r.err)
+    const path = join(repo, 'worktrees', 'repo', 'verify-login')
+    assert.ok(existsSync(path), 'verify-login 폴더가 있어야 한다')
+    assert.ok(!existsSync(join(repo, 'worktrees', 'repo', 'verify-verify-login')), 'verify-verify-login 폴더가 생기면 안 된다')
+    assert.equal(readVerifyRecord(repo, 'verify-login')?.path, path)
+    assert.equal(verify('remove', '--name', 'verify-login').code, 0)
+    assert.ok(!existsSync(path))
+  })
+
   test('같은 이름이 이미 있으면 1 로 거부한다', () => {
     assert.equal(verify('add', '--name', 'dup', '--sha', 'HEAD').code, 0)
     const r = verify('add', '--name', 'dup', '--sha', 'HEAD')

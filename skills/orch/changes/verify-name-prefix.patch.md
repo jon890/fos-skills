@@ -1,0 +1,1 @@
+- `orch worktree verify-add --name verify-x` 가 `verify-verify-x` 폴더를 만들지 않는다. 이름이 이미 `verify-` 로 시작하면 접두사를 다시 붙이지 않는다.
