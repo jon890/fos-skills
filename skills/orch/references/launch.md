@@ -48,6 +48,7 @@ PR 이 머지되지 않았는데 가장 최근 dispatch 가 성공으로 끝나�
 옵션과 종료 코드는 스크립트 머리 주석이 소유한다.
 **`launch-worker` 는 워크트리를 만들기 전에 `spec-lint` 로 그 지시서와 `worker 선택:` 줄(형식은 [`spec-writing.md`](spec-writing.md)), codex 의 `--model`, `--effort` 를 검사하고, 어긋나면 종료 코드 1, 4, 5 로 멈춘다.** 거부 조건과 종료 코드는 `launch-worker.ts` 머리 주석이 소유한다. 지시서를 고치는 것이 기본이다. 「할 일」 첫 줄의 `루프` 발견([`feature-loop.md`](feature-loop.md) 의 「루프를 쓸지 정한다」)도 같은 5 로 멈춘다. 붙일 보드 항목을 찾지 못한 `보드` 발견([`spec-writing.md`](spec-writing.md) 의 「붙일 보드 항목」)도 같다.
 **`보드` 발견은 `--lint-ack` 으로 넘기지 못한다.** 넘기면 워크트리 이름으로 따로 항목이 생긴다. 지시서 머리에 `보드 항목 id: <id>`, `보드 항목: 새로`, `보드 항목 없음: <이유>` 가운데 하나를 적고 다시 띄운다. 거부 메시지에 비슷한 열린 항목이 나오면 그 id 를 먼저 본다.
+단계가 맞지 않는 보드 발견만 있고 그 항목의 정리(finish)가 돌고 있으면 종료 코드 5 로 막지 않고 아래 띄우기 대기 목록에 넣는다. `--preflight` 와 원격 띄우기는 그대로 종료 코드 5 다. 정리가 돌지 않으면 발견 줄에 정리가 끝났는지 확인하라고 안내한다.
 먼저 띄운 지시서와 담당 경로가 겹치는 것처럼 의도한 겹침만 `--lint-ack "<이유>"` 로 넘긴다. 이유 없이 끄는 옵션은 없다. effort 가 `기본` 이면 `--effort` 를 주지 않는다.
 `$SPEC_FILE` 은 2단계의 지시서 경로, `$NAME` 은 새 worktree 이름이다. `$AGENT`, `$MODEL`, `$EFFORT` 는 1단계에서 고른 값이다. `--` 뒤는 `worker-start` 에 그대로 간다.
 
@@ -100,6 +101,7 @@ receipt 의 `blockedReason` 이 `agent-trust-workspace` 이면 실패가 아니�
 ## 띄우기 대기 목록
 
 `orch worker launch` 와 `orch worker resume` 은 맥이 바쁘거나, 맥 전체 worker 상한에 찼거나, worker 수를 늘린 뒤 2분이 지나지 않았으면 `LAUNCH-QUEUED <id> <이유>` 를 내고 끝난다. 이미 끝난 worker 의 자리를 채울 때는 2분을 기다리지 않는다. 맥 상태와 worker 상한은 [머신 설정](../../../docs/features/machine-load/design.md#머신-설정) 을 따른다.
+같은 보드 항목의 정리(finish)가 돌아 다음 단계가 아직 맞지 않을 때도 `LAUNCH-QUEUED` 로 기다린다. 정리가 끝나면 상주 루프가 그 요청을 다시 띄울지 본다. 자리를 차지하지는 않는다.
 
 `--terminal` 로 이미 집계된 로컬 에이전트에 후속 작업을 붙일 때는 같은 자리를 이어 쓴다. 이때 맥 상태와 worker 상한으로 새 자리를 기다리지 않는다.
 

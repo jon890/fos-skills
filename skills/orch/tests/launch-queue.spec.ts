@@ -6,7 +6,7 @@ import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 import { writeRecord } from '../scripts/lib/handoff-records.ts'
-import { admitLaunch, dropLaunchWait, dropLaunchWaitsOfItem, editLaunchWaits, launchWaits, WAIT_NOTICE_MS, type LaunchRequest } from '../scripts/lib/launch-queue.ts'
+import { admitLaunch, deferLaunch, dropLaunchWait, dropLaunchWaitsOfItem, editLaunchWaits, launchWaits, REPLAY_ID, WAIT_NOTICE_MS, type LaunchRequest } from '../scripts/lib/launch-queue.ts'
 import { reserveWorker } from '../scripts/lib/machine-capacity.ts'
 import { runAsync, scriptCommand } from '../scripts/lib/proc.ts'
 import { acquireQueueLock, releaseQueueLock } from '../scripts/lib/queue-lock.ts'
@@ -303,4 +303,32 @@ test('인계 준비 표시가 있는 기능의 대기 항목은 다시 띄우지
   assert.equal(notices.filter((line) => line.startsWith('LAUNCH-WAIT-HANDOFF ')).length, 1)
   assert.match(notices.find((line) => line.startsWith('LAUNCH-WAIT-HANDOFF '))!, /feat-a 은 인계 준비 중이라\(ho-20261207000000-abcd\) 다시 띄우지 않았다/)
   assert.deepEqual(launchWaits(repo), [])
+})
+
+test('정리 대기는 자리를 잡지 않고 같은 지시서를 한 줄로 남긴다', async () => {
+  process.env.ORCH_CAPACITY_FORCE = 'closed'
+  const first = await deferLaunch(repo, request('same'))
+  const second = await deferLaunch(repo, { ...request('same'), args: ['--watch', '9'] })
+  assert.equal(first.id, second.id)
+  assert.match(first.reason, /같은 보드 항목의 정리\(finish\)가 돌아 단계가 아직 맞지 않는다/)
+  const rows = launchWaits(repo)
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].claimedAt, undefined)
+  assert.equal(rows[0].lastTry?.cause, 'other')
+  assert.equal(rows[0].lastTry?.retryAt, undefined)
+  assert.equal(rows[0].args.join(' '), '--spec same.md --name same')
+})
+
+test('다시 시도는 새 줄을 만들지 않고 이유를 갱신하고, 다른 요청이면 거절한다', async () => {
+  const first = await deferLaunch(repo, request('replay'))
+  process.env[REPLAY_ID] = first.id
+  const again = await deferLaunch(repo, request('replay'), '정리가 아직 돈다')
+  assert.equal(again.id, first.id)
+  assert.equal(process.env[REPLAY_ID], undefined)
+  assert.equal(launchWaits(repo).length, 1)
+  assert.equal(launchWaits(repo)[0].lastTry?.reason, '정리가 아직 돈다')
+  process.env[REPLAY_ID] = first.id
+  await assert.rejects(() => deferLaunch(repo, { ...request('replay'), args: ['다른 인자'] }), /띄울 수 없다/)
+  assert.equal(process.env[REPLAY_ID], undefined)
+  assert.equal(launchWaits(repo).length, 1)
 })
