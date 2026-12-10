@@ -34,25 +34,29 @@
 //     열린 PR 목록을 모르면 보류한다. 표시의 첫 미완료 단계는 board.ts steps 로 읽고, 띄운 기록은 사건 꼬리표를 뗀 글로 맞춘다.
 // 알림 기록(idleNotices, stageNotices): 같은 멈춤을 틱마다 다시 알리지 않으려는 것이다.
 //   idle 은 처음 보는 멈춤에서 nudge 만 내고 nudged 를 둔다. 같은 멈춤이 다음에도 그대로면 fire 로 한 번 알리고 fired 를 둔다.
-//   nudged 나 fired 가 없는 옛 기록은 이미 알린 멈춤이다. reason 이 바뀌거나 그 뒤에 움직였다 다시 멈추면 새 멈춤이라 다시 nudge 부터 한다.
+//   재촉 때 Git HEAD 와 변경 파일 상태(worktreeState)를 기록한다. 화면만 바뀌었다 다시 멈춰도 같은 상태면 한 번만 fire 한다.
+//   상태를 읽을 수 없거나 없는 옛 기록은 움직임 시각으로 비교한다.
 //   exited 는 nudge 없이 바로 fire 다. 프로세스가 끝나 이어 하라는 말을 받을 수 없다.
 //   단계는 처음 본 시각(since)과 단계 글을 둔다. 같은 단계가 idleMin 분 넘게 이어지면 한 번 알리고, 단계 글이 바뀌면 새로 센다.
-//   지금 멈추지 않은 것의 기록은 지운다.
+//   워크트리 상태가 있는 재촉 기록은 열린 dispatch 가 다시 멈출 때까지 둔다.
 // 조회(collectWorkers, collectStages)는 worker 목록, 워크트리 파일, git, 보드를 읽어 판정 함수에 넘긴다. 쓰지 않는다.
 
-import { DEFAULT_IDLE_MIN, worktreeOf, judgeWorker, openRows, stalledStages, readRecords } from '../core/movement.ts'
-import type { Json, MovementSettings, ScreenMark, WorkerVerdict, StageVerdict } from '../core/movement.ts'
+import { DEFAULT_IDLE_MIN, worktreeOf, judgeWorker, openRows, stalledStages, idleNotices as compareIdle, readRecords as readMovement } from '../core/movement.ts'
+import type { IdleRecord as CoreIdleRecord, Json, MovementSettings, ScreenMark, WorkerVerdict, StageVerdict } from '../core/movement.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
+import { objectOr } from '../core/json.ts'
 import { firstPendingStep, mayHaveStepMark } from './auto-advance.ts'
 import { autoAdvanceOf } from '../core/auto-advance.ts'
 import { stepLaunches } from './step-launches.ts'
 import type { StageOptions } from '../core/movement.ts'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import { boardOwnership, readBoard } from './board.ts'
 import { ConfigError, loadConfig, PIPELINE_KEYS, section } from './config.ts'
 import { inside } from './fs.ts'
 import { git, gitMayFind, mainCheckout } from './git.ts'
+import { machineDir } from './machine.ts'
 import { boardPath } from './board-file.ts'
 import { boardRepo } from './main-guard.ts'
 import { pathOf } from './paths.ts'
@@ -112,6 +116,104 @@ export function lastCommitMs(path: string): number | null {
   const done = git(path, ['log', '-1', '--format=%ct'])
   const sec = Number(done.stdout.trim())
   return done.code === 0 && Number.isFinite(sec) && sec > 0 ? sec * 1000 : null
+}
+
+// porcelain v2 에 HEAD 와 인덱스의 blob ID 가 있다. 작업 파일은 같은 경로에서 내용을 다시 고친 경우도 본다.
+export function worktreeState(path: string | null): string | null {
+  if (!path || !isAbsolute(path) || !existsSync(join(path, '.git'))) return null
+  const status = git(path, ['--no-optional-locks', 'status', '--porcelain=v2', '--branch', '--no-renames', '--untracked-files=all', '-z'])
+  if (status.code !== 0 || !status.stdout.startsWith('# branch.oid ')) return null
+  const hash = createHash('sha256')
+  for (const record of status.stdout.split('\0')) {
+    if (record.startsWith('# branch.head ')) continue
+    hash.update(record).update('\0')
+    const kind = record[0]
+    const fields = kind === '1' ? 8 : kind === 'u' ? 10 : kind === '?' ? 1 : 0
+    if (!fields) continue
+    const file = join(path, record.split(' ').slice(fields).join(' '))
+    try {
+      const stat = lstatSync(file)
+      const content = stat.isFile() ? readFileSync(file) : stat.isSymbolicLink() ? readlinkSync(file) : null
+      if (content !== null) hash.update(createHash('sha256').update(content).digest())
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return null
+      // 지운 파일은 status 에 이미 들어 있다.
+    }
+  }
+  return hash.digest('hex')
+}
+
+export type IdleRecord = CoreIdleRecord & { worktreeState?: string }
+
+export function readRecords(value: unknown) {
+  const parsed = readMovement(value)
+  const input = objectOr(objectOr(value).workers)
+  const workers: Record<string, IdleRecord> = parsed.workers
+  for (const [dispatch, record] of Object.entries(workers)) {
+    const snapshot = objectOr(input[dispatch]).worktreeState
+    if (record.reason === 'idle' && typeof snapshot === 'string') record.worktreeState = snapshot
+  }
+  return { ...parsed, workers }
+}
+
+export function idleNotices(
+  previous: Record<string, IdleRecord>,
+  verdicts: WorkerVerdict[],
+  read: ReadonlySet<string>,
+  snapshot: (path: string | null) => string | null = worktreeState,
+) {
+  const comparable = { ...previous }
+  const states = new Map<string, string>()
+  for (const v of verdicts) {
+    if (v.reason !== 'idle') continue
+    const current = snapshot(v.worktree)
+    if (current === null) continue
+    states.set(v.dispatch, current)
+    const before = comparable[v.dispatch]
+    if (!before?.worktreeState) continue
+    if (before.worktreeState === current) comparable[v.dispatch] = { ...before, movedAt: v.movedAt }
+    else delete comparable[v.dispatch]
+  }
+  const idle = compareIdle(comparable, verdicts, read)
+  const records: Record<string, IdleRecord> = idle.records
+  for (const v of verdicts) {
+    const before = previous[v.dispatch]
+    if (v.reason === null && before?.worktreeState) records[v.dispatch] = before
+    const current = states.get(v.dispatch)
+    if (current !== undefined) records[v.dispatch].worktreeState = current
+  }
+  return { ...idle, records }
+}
+
+// 같은 머신의 다른 저장소에서 메시지를 보내도 루프와 같은 dispatch 기록을 쓴다.
+function holdFile(dispatch: string): string {
+  const key = createHash('sha256').update(dispatch).digest('hex')
+  return join(machineDir(), 'worker-holds', `${key}.json`)
+}
+
+export function workerHold(dispatch: string): string | null {
+  try {
+    const { condition } = objectOr(JSON.parse(readFileSync(holdFile(dispatch), 'utf8')))
+    return typeof condition === 'string' && condition ? condition : null
+  } catch {
+    return null
+  }
+}
+
+export function recordWorkerHold(dispatch: string, condition: string | undefined): void {
+  const file = holdFile(dispatch)
+  if (!condition) {
+    rmSync(file, { force: true })
+    return
+  }
+  mkdirSync(dirname(file), { recursive: true })
+  const temporary = `${file}.${randomUUID()}.tmp`
+  try {
+    writeFileSync(temporary, `${JSON.stringify({ condition })}\n`, { mode: 0o600 })
+    renameSync(temporary, file)
+  } finally {
+    rmSync(temporary, { force: true })
+  }
 }
 
 // Run 마다 열린 dispatch 를 판정한다. rowsOf 는 Run 의 worker 목록을 낸다(루프는 틱 안에서 한 번 읽은 값을 준다).
@@ -193,5 +295,5 @@ export function screenMarks(repo: string): ReturnType<typeof readRecords>['scree
   }
 }
 
-export { DEFAULT_IDLE_MIN, worktreeOf, livenessOf, tailHash, markScreen, judgeWorker, openRows, pendingStep, stalledStages, idleNotices, stageNotices, readRecords, workerLine, stageLine } from '../core/movement.ts'
-export type { Json, MovementSettings, ScreenMark, WorkerVerdict, StageVerdict, IdleRecord, StageRecord } from '../core/movement.ts'
+export { DEFAULT_IDLE_MIN, worktreeOf, livenessOf, tailHash, markScreen, judgeWorker, openRows, pendingStep, stalledStages, stageNotices, workerLine, stageLine } from '../core/movement.ts'
+export type { Json, MovementSettings, ScreenMark, WorkerVerdict, StageVerdict, StageRecord } from '../core/movement.ts'

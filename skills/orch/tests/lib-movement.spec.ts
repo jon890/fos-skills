@@ -21,6 +21,7 @@ import {
   stageNotices,
   stalledStages,
   tailHash,
+  worktreeState,
 } from '../scripts/lib/movement.ts'
 import type { WorkerVerdict } from '../scripts/lib/movement.ts'
 import type { StageOptions } from '../scripts/core/movement.ts'
@@ -254,6 +255,59 @@ describe('stalledStages', () => {
 })
 
 describe('알림 기록', () => {
+  test('재촉에 답하면서 화면만 바뀌면 다시 재촉하지 않고 멈춤을 한 번만 알린다', () => {
+    const getState = () => 'same'
+    const read = new Set(['A'])
+    const first = idleNotices({}, [verdict('d1', 'idle', NOW)], read, getState)
+    assert.deepEqual(first.nudge.map((v) => v.dispatch), ['d1'])
+    const answered = idleNotices(first.records, [verdict('d1', null, NOW + MIN)], read, getState)
+    const previous = readRecords(JSON.parse(JSON.stringify({ workers: answered.records }))).workers
+    const idle = [verdict('d1', 'idle', NOW + MIN)]
+    const notified = idleNotices(previous, idle, read, getState)
+    assert.deepEqual(notified.nudge, [])
+    assert.deepEqual(notified.fire.map((v) => v.dispatch), ['d1'])
+    const again = idleNotices(notified.records, [verdict('d1', 'idle', NOW + 2 * MIN)], read, getState)
+    assert.deepEqual(again.nudge, [])
+    assert.deepEqual(again.fire, [])
+    assert.deepEqual(idleNotices(again.records, [], read, getState).records, {})
+  })
+
+  test('재촉 뒤 워크트리 상태가 달라지면 새 멈춤에서 다시 재촉한다', () => {
+    const idle = [verdict('d1', 'idle', NOW)]
+    const read = new Set(['A'])
+    const first = idleNotices({}, idle, read, () => 'before')
+    const changed = idleNotices(first.records, idle, read, () => 'after')
+    assert.deepEqual(changed.nudge.map((v) => v.dispatch), ['d1'])
+    assert.deepEqual(changed.fire, [])
+  })
+
+  test('같은 경로의 파일을 다시 고치거나 새 커밋을 만들면 워크트리 상태가 달라진다', () => {
+    const git = (...args: string[]) => {
+      const done = spawnSync('git', ['-C', tmp, ...args], { encoding: 'utf8' })
+      assert.equal(done.status, 0, done.stderr)
+    }
+    git('init', '-q')
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-qm', 'first')
+    const file = join(tmp, ' changed file')
+    writeFileSync(file, 'first')
+    const original = worktreeState(tmp)
+    assert.ok(original)
+    assert.equal(worktreeState(tmp), original)
+    writeFileSync(file, 'other')
+    const edited = worktreeState(tmp)
+    assert.notEqual(edited, original)
+    git('add', '--', ' changed file')
+    const staged = worktreeState(tmp)
+    assert.notEqual(staged, edited)
+    writeFileSync(file, 'third')
+    assert.notEqual(worktreeState(tmp), staged)
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'second')
+    assert.notEqual(worktreeState(tmp), staged)
+    const dirty = worktreeState(tmp)
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-qm', 'third')
+    assert.notEqual(worktreeState(tmp), dirty)
+  })
+
   test('idle 은 첫 멈춤에 재촉만 하고 그대로면 다음에 알린다. exited 와 옛 기록은 바로 알리거나 다시 알리지 않는다', () => {
     const first = idleNotices({}, [verdict('d1', 'idle', NOW - 40 * MIN)], new Set(['A']))
     assert.deepEqual(first.nudge.map((v) => v.dispatch), ['d1'])

@@ -107,6 +107,8 @@ worker 메시지의 「APPROVED」 글은 승인으로 보지 않는다. 승인 
 
 **Orca 가 reply 와 send 로 worker 를 깨운다.** 작업 중이면 턴이 끝난 뒤 메시지를 읽고, 쉬는 worker 는 바로 깨어난다. `send-to-worker` 는 터미널에 입력하지 않고 전송 뒤 `DELIVERED` 와 0 으로 끝난다.
 
+검증이나 CI 를 기다리게 할 때는 `orch worker send` 로 대기 지시를 보내면서 `--hold "CI 통과"` 처럼 조건을 적는다. 같은 worker 에게 이 명령으로 다음 지시를 보낼 때까지 루프가 재촉을 건너뛴다.
+
 **끝난 worker 의 후속 지시서는 `send-to-worker --spec` 으로 보낸다.** 허락과 worker 선택 줄을 검사한 뒤 지시서를 읽으라는 한 줄을 Orca 메시지로 보낸다. 새 Task 와 dispatch 가 생기면 `FOLLOW-UP <앞 dispatch> <새 dispatch> <새 Task>` 를 내고 띄우기 기록에 남긴다. 터미널은 새 dispatch 에서 읽으므로 자동 해제 뒤 다시 열린 터미널도 기록에 잡힌다. 전송이 거절된 경우에만 아래의 `launch-worker` 복구 경로로 내려간다.
 
 후속 일의 실행 설정은 실제 worker 의 값으로 기록한다. 새 dispatch 에서 읽지 못하면 앞 기록을 물려받고, 지시서의 선택과 다르면 note 로 알린다. 후속 지시서로 보드 항목을 갱신하고 `worker-launched` 이벤트도 낸다. 기록·보드·이벤트 실패는 경고로 남기며 이미 전달한 일을 다시 띄우지 않는다.

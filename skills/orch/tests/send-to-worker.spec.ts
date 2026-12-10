@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
@@ -194,6 +194,33 @@ function both(r: Result): string {
 }
 
 describe('살아 있는 dispatch', () => {
+  test('대기 메시지가 전달되면 조건을 남기고 다음 지시가 전달되면 대기를 푼다', () => {
+    const directory = join(tmp, 'machine', 'worker-holds')
+    state({ dispatches: worker('running') })
+    const hold = send('--no-reply', '--body', 'CI를 기다린다', '--hold', ' CI 통과 ')
+    assert.equal(hold.code, 0, both(hold))
+    const [file] = readdirSync(directory)
+    const record = join(directory, file)
+    assert.deepEqual(JSON.parse(readFileSync(record, 'utf8')), { condition: 'CI 통과' })
+
+    state({ dispatches: worker('running'), send_error: true })
+    assert.equal(send('--no-reply', '--body', '계속한다').code, 5)
+    assert.ok(existsSync(record))
+
+    state({ dispatches: worker('running'), inbox: [message('q_only', 'term_w', 'question')] })
+    const resume = send('--reply-to', 'q_only', '--body', '계속한다')
+    assert.equal(resume.code, 0, both(resume))
+    assert.equal(existsSync(record), false)
+  })
+
+  test('빈 대기 조건과 끝난 worker 의 대기 요청은 전송 전에 거절한다', () => {
+    state({ dispatches: worker('completed') })
+    assert.equal(send('--body', '기다린다', '--hold', ' ').code, 2)
+    assert.equal(send('--body', '기다린다', '--hold', 'CI 통과').code, 2)
+    assert.deepEqual(lines('orca orchestration send'), [])
+    assert.deepEqual(lines('orca orchestration reply'), [])
+  })
+
   for (const type of ['question', 'escalation']) {
     test(`--reply-to 를 빠뜨리고 미답변 ${type} 이 하나면 원래 질문 ID 를 안내한다`, () => {
       state({ dispatches: worker('dispatched'), inbox: [message('q_only', 'term_w', type, 2)] })
