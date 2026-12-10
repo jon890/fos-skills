@@ -66,8 +66,9 @@ function add(repo: string, name: string, sha: string | undefined): number {
 }
 
 function remove(repo: string, name: string): number {
-  const path = verifyPath(repo, name)
   const record = readVerifyRecord(repo, name)
+  // 기록이 있으면 기록의 경로를 지운다. 접두사 규칙을 바꾸기 전에 verify-verify-<이름> 으로 만든 워크트리도 찾게 한다
+  const path = record?.path ?? verifyPath(repo, name)
   if (!existsSync(path)) {
     git(repo, ['worktree', 'prune'])
     dropVerifyRecord(repo, name)

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { readVerifyRecord } from '../scripts/lib/verify-records.ts'
+import { readVerifyRecord, writeVerifyRecord } from '../scripts/lib/verify-records.ts'
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'worktree', 'verify-worktree.ts')
 let tmp = ''
@@ -67,6 +67,17 @@ describe('orch worktree verify-add', () => {
     assert.ok(existsSync(join(repo, 'worktrees', 'repo', 'verify-w')))
   })
 
+  test('이름이 이미 verify- 로 시작하면 폴더 이름에 접두사를 다시 붙이지 않고, 같은 이름으로 지울 수 있다', () => {
+    const r = verify('add', '--name', 'verify-login', '--sha', 'HEAD')
+    assert.equal(r.code, 0, r.err)
+    const path = join(repo, 'worktrees', 'repo', 'verify-login')
+    assert.ok(existsSync(path), 'verify-login 폴더가 있어야 한다')
+    assert.ok(!existsSync(join(repo, 'worktrees', 'repo', 'verify-verify-login')), 'verify-verify-login 폴더가 생기면 안 된다')
+    assert.equal(readVerifyRecord(repo, 'verify-login')?.path, path)
+    assert.equal(verify('remove', '--name', 'verify-login').code, 0)
+    assert.ok(!existsSync(path))
+  })
+
   test('같은 이름이 이미 있으면 1 로 거부한다', () => {
     assert.equal(verify('add', '--name', 'dup', '--sha', 'HEAD').code, 0)
     const r = verify('add', '--name', 'dup', '--sha', 'HEAD')
@@ -112,6 +123,18 @@ describe('orch worktree verify-remove', () => {
     assert.equal(r.code, 1)
     assert.match(r.out, /^VERIFY-WORKTREE-UNRECORDED /m)
     assert.ok(existsSync(join(path, 'work.txt')))
+  })
+
+  test('접두사 규칙을 바꾸기 전에 verify-verify-<이름> 으로 만든 워크트리도 기록의 경로로 찾아 지운다', () => {
+    const path = join(repo, 'worktrees', 'repo', 'verify-verify-old')
+    git('-C', repo, 'worktree', 'add', '-q', '--detach', path, 'HEAD')
+    const sha = git('-C', path, 'rev-parse', 'HEAD')
+    writeVerifyRecord(repo, { name: 'verify-old', path, sha, at: new Date().toISOString(), session: 'sess-test' })
+    const r = verify('remove', '--name', 'verify-old')
+    assert.equal(r.code, 0, r.err)
+    assert.match(r.out, /^VERIFY-WORKTREE-REMOVED /m)
+    assert.ok(!existsSync(path), '옛 경로의 워크트리가 지워져야 한다')
+    assert.equal(readVerifyRecord(repo, 'verify-old'), null)
   })
 
   test('워크트리가 이미 없으면 기록만 지우고 0 이다', () => {

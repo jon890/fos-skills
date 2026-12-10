@@ -142,6 +142,23 @@
 //     저장소 폴더 안에 있고, 폴더 이름이 `verify-` 로 시작하고, 띄우기 기록(lib/launched.ts)과 이 정리가 읽은 worker 행이 없을 때다.
 //     띄우기 기록이 있는 것은 아래 「검증 워크트리」(PR 전 검증 worker)다.
 //
+// 워크트리 자리에 남은 폴더(저장소의 워크트리를 다 본 뒤, 검증 워크트리 기록 정리 다음):
+//     워크트리를 지운 뒤 Gradle daemon 이나 테스트가 같은 자리에 다시 써서, git 워크트리도 검증 기록도 아닌 폴더가
+//     `<주 checkout>/worktrees/<주 checkout 폴더 이름>/` 아래 남는다(2026-12-04 fos-assistant verify-login-tab, backend/.gradle 만 든 폴더).
+//     그 아래 폴더마다 아래가 모두 참이면 대상이다. 하나라도 아니면 아무 줄도 내지 않는다.
+//       - 지금 `git worktree list` 의 경로가 아니고, 그 안에 등록된 워크트리도 없다. 시작할 때 읽은 목록이 아니라 새로 읽는다
+//       - 폴더 바로 아래 `.git` 이 없다(만드는 중인 워크트리)
+//       - 검증 워크트리 기록(lib/verify-records.ts)의 경로가 아니다
+//     아래 가운데 하나라도 걸리면 `남김 <경로>: 워크트리 자리에 남은 폴더다. <이유>` 로 알리고 남긴다.
+//       - 모든 Run 의 worker 행(args.allWorkers) 가운데 그 경로를 쓰는 살아 있는 dispatch 가 있다. 읽지 못하면 남긴다
+//       - 그 경로의 띄우기 대기(lib/launch-queue.ts)가 있다
+//       - 그 경로의 띄우기 기록 지시서를 살아 있는 dispatch 가 쓴다. 지시서 목록을 읽지 못했거나 지시서 없는 기록이면 남긴다
+//       - 그 경로나 하위 폴더를 작업 디렉터리로 쓰는 프로세스가 있거나, 그 경로에 Orca 터미널이 있다
+//       - 빌드 산출물(.gradle, build, node_modules 폴더) 밖의 파일이 있다. `.DS_Store` 는 세지 않는다
+//     걸리지 않으면 --trash 의 `worktree-residue/` 아래로 옮긴다(dry-run 은 옮길 것만 낸다). 바로 지우지 않는 것은 잘못 옮겨도 되살리게 하려는 것이다.
+//     출력은 `남은 폴더를 휴지통으로 옮길 것 <경로>`, `남은 폴더 옮김 <경로> -> <휴지통 경로>`, `남은 폴더 옮기기 실패 <경로>: <오류>` 다.
+//     Run 범위로 좁힌 정리(guardWorktrees)에서는 하지 않는다.
+//
 // 저장소 밖 detached 워크트리:
 //     worker 가 기준선 비교나 임시 검사로 저장소 밖(임시 폴더 같은 곳)에 만든 detached 워크트리는 끝나도
 //     `git worktree remove` 를 하지 않아 남는다. 브랜치가 없어 위 판정에 걸리지 않는다.
@@ -232,8 +249,8 @@ import { REAL_HOST, describe, holderPids, holdersOf, onlyIdleShells, sessionEndH
 import type { StepContext, StepResult, StepState } from './context.ts'
 import type { Verdict } from '../../lib/worker-state.ts'
 import type { WorkerRow } from '../../lib/ownership.ts'
-import { allLiveSpecPaths } from '../../lib/spec.ts'
-import { basename } from 'node:path'
+import { allLiveSpecPaths, moveToTrash } from '../../lib/spec.ts'
+import { basename, join } from 'node:path'
 import { closeForClosedPr, closeTerminals, emptyShells, externalLaunched, foreignAt, foreignHandles, idleAgentPath, launchedOwn, liveTerminals, releaseDispatches, takenOverOwn, terminalsAt, workersAt } from './terminals.ts'
 import { closeTerminal as closeOrcaTerminal } from '../../lib/orca.ts'
 import { deleteRemote, merged, ownPr, prCandidates, protectedReason, remotePlan, unpushed } from './prs.ts'
@@ -254,7 +271,8 @@ import { scriptCommand } from '../../lib/proc.ts'
 import { scriptPath } from '../../lib/commands.ts'
 import { VERIFY_TTL_MS, dropVerifyRecord, verifyRecordAt, verifyRecords } from '../../lib/verify-records.ts'
 import type { VerifyRecord } from '../../lib/verify-records.ts'
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
+import { mainCheckout } from '../../lib/git.ts'
 
 const REMOVE = scriptPath('remove-worktree')
 
@@ -419,6 +437,91 @@ function dropVanishedVerify(repo: string, args: Args, log: Log): void {
     }
     dropVerifyRecord(repo, record.name)
     log(`검증 워크트리 기록 정리 ${record.name}: 워크트리가 없다`)
+  }
+}
+
+// 빌드 산출물 폴더 이름. 머리 주석의 「워크트리 자리에 남은 폴더」 가 이 안의 것만 든 폴더를 휴지통으로 옮긴다
+const ARTIFACTS = new Set(['.gradle', 'build', 'node_modules'])
+
+// 폴더에 빌드 산출물만 있는지. 산출물 폴더는 통째로 세고, 다른 폴더는 그 안이 모두 산출물이어야 한다. 빈 폴더도 참이다
+function artifactsOnly(dir: string): boolean {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === '.DS_Store') continue
+    if (!entry.isDirectory()) return false
+    if (ARTIFACTS.has(entry.name)) continue
+    if (!artifactsOnly(join(dir, entry.name))) return false
+  }
+  return true
+}
+
+// 남은 폴더를 남길 이유. 옮겨도 되면 null 이다. 조건은 머리 주석의 「워크트리 자리에 남은 폴더」 가 정한다
+async function residueKept(s: Sweep, path: string, terminals: Terminal[]): Promise<string | null> {
+  const { repo, args } = s
+  let rows: WorkerRow[]
+  try {
+    rows = await args.allWorkers()
+  } catch (e) {
+    return `모든 Run 의 dispatch 조회 실패 (${(e as Error).message})`
+  }
+  const live = workersAt(rows, path, terminals).filter(isLive)
+  if (live.length) return `살아 있는 dispatch 가 경로를 쓴다 (${live.map((row) => String(row.dispatchId ?? '?')).join(', ')})`
+  try {
+    const queued = launchWaits(repo).find((row) => !row.outcome && row.worktree === realPath(path))
+    if (queued) return `worker 띄우기 대기 중 (${queued.id})`
+  } catch (e) {
+    return `띄우기 대기 목록 조회 실패 (${(e as Error).message})`
+  }
+  const launches = launchesAt(repo, path)
+  if (launches.length) {
+    if (launches.some((launch) => !launch.spec)) return '지시서 없는 띄우기 기록이 있어 살아 있는 dispatch 인지 모른다'
+    const livePaths = await (args.allLiveSpecs ?? allLiveSpecPaths)()
+    if (livePaths === null) return '살아 있는 지시서 목록을 읽지 못했다'
+    if (launches.some((launch) => liveVerify(livePaths, launch.spec as string))) return '그 경로의 지시서를 살아 있는 dispatch 가 쓴다'
+  }
+  const pids = holderPids(path, REAL_HOST)
+  if (pids.length) return `그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})`
+  if (terminalsAt(terminals, path).length) return 'Orca 터미널이 있다'
+  try {
+    if (!artifactsOnly(path)) return '빌드 산출물(.gradle, build, node_modules) 밖의 파일이 있다. 쓰지 않는 것을 확인했으면 직접 지운다'
+  } catch (e) {
+    return `폴더를 읽지 못했다 (${(e as Error).message})`
+  }
+  return null
+}
+
+// git 워크트리도 검증 기록도 아닌 폴더를 휴지통으로 옮기거나 알린다(머리 주석의 「워크트리 자리에 남은 폴더」)
+async function sweepResidue(s: Sweep, terminals: Terminal[]): Promise<void> {
+  const { repo, args, log } = s
+  if (args.guardWorktrees?.get(repo)) return
+  const main = mainCheckout(repo)
+  const root = join(main, 'worktrees', basename(main))
+  let names: string[]
+  try {
+    names = readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort()
+  } catch {
+    return
+  }
+  const live = worktrees(repo).map(([path]) => realPath(path))
+  const recorded = new Set(verifyRecords(repo).map((record) => record.path))
+  for (const name of names) {
+    const path = join(root, name)
+    const real = realPath(path)
+    if (recorded.has(real) || live.some((wt) => under(wt, real))) continue
+    if (existsSync(join(path, '.git'))) continue
+    const kept = await residueKept(s, path, terminals)
+    if (kept) {
+      log(`남김 ${path}: 워크트리 자리에 남은 폴더다. ${kept}`)
+      continue
+    }
+    if (!args.apply) {
+      log(`남은 폴더를 휴지통으로 옮길 것 ${path}`)
+      continue
+    }
+    try {
+      log(`남은 폴더 옮김 ${path} -> ${moveToTrash(path, join(args.trash, 'worktree-residue'))}`)
+    } catch (e) {
+      log(`남은 폴더 옮기기 실패 ${path}: ${(e as Error).message}`)
+    }
   }
 }
 
@@ -773,6 +876,7 @@ export async function cleanupWorktrees(ctx: StepContext, state: StepState): Prom
   const s: Sweep = { repo, args, workers, log, ...state }
   for (const [path, branch] of state.listed) await sweepWorktree(s, path, branch, terminals)
   dropVanishedVerify(repo, args, log)
+  await sweepResidue(s, terminals)
   const remaining = new Set(worktrees(repo).map(([, branch]) => branch))
   remaining.add(git(repo, 'branch', '--show-current').out)
   return { report: s.report, remaining }
