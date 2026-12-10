@@ -641,3 +641,78 @@ describe('merge_queue 계약 머리 자동 합치기', { skip: !HAS_TOOLS && 'jq
     assert.equal(c.worktreeCount(), 1)
   })
 })
+
+describe('merge_queue 검사 중 들어온 기준 브랜치 합치기', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
+  // 검사하던 HEAD 위에 base 를 합친 merge 커밋을 만든다(push 는 하지 않는다). committer 로 누가 만들었는지 흉내 낸다.
+  // GitHub 의 update-branch 는 committer 가 noreply@github.com(web-flow)이고, worker 가 로컬에서 합치면 자기 주소다
+  function baseMerge(c: Ctx, committer: string): string {
+    const head = (c.state()['1'] as Json).headRefOid as string
+    const tree = c.git(['merge-tree', '--write-tree', head, 'origin/main'])
+    const done = spawnSync('git', ['commit-tree', tree, '-p', head, '-p', 'origin/main', '-m', "Merge branch 'main' into feat"],
+      { cwd: c.repo, env: { ...c.env, GIT_COMMITTER_NAME: 'x', GIT_COMMITTER_EMAIL: committer }, encoding: 'utf8' })
+    assert.equal(done.status, 0, done.stderr)
+    return done.stdout.trim()
+  }
+
+  // 처음 낸 before-merge 에서만 그 커밋을 origin 의 PR 브랜치로 push 하고 가짜 gh 의 PR HEAD 를 옮긴다.
+  // 큐가 HEAD 를 읽은 뒤 바깥에서 HEAD 가 바뀐 상황이다(다른 맥의 상주 루프 최신화, worker 의 push)
+  function moveHeadOnce(c: Ctx, sha: string): void {
+    const marker = join(c.tmp, 'moved')
+    hook(c, 'before-merge', [
+      "import { execFileSync } from 'node:child_process'",
+      "import { existsSync, readFileSync, writeFileSync } from 'node:fs'",
+      `if (!existsSync(${JSON.stringify(marker)})) {`,
+      `  writeFileSync(${JSON.stringify(marker)}, '')`,
+      `  execFileSync('git', ['push', '-q', 'origin', ${JSON.stringify(`${sha}:refs/heads/feat`)}], { cwd: ${JSON.stringify(c.repo)} })`,
+      `  const state = JSON.parse(readFileSync(${JSON.stringify(c.stateFile)}, 'utf8'))`,
+      `  state['1'].headRefOid = ${JSON.stringify(sha)}`,
+      `  writeFileSync(${JSON.stringify(c.stateFile)}, JSON.stringify(state))`,
+      '}',
+    ].join('\n'))
+  }
+
+  test('GitHub 가 기준 브랜치만 합친 커밋으로 HEAD 가 바뀌면 떨어뜨리지 않고 새 HEAD 로 검사를 이어 가 머지한다', async (t) => {
+    const c = setup(t)
+    c.branches({ 'c.txt': 'c\n' }, { 'd.txt': 'd\n' })
+    const old = (c.state()['1'] as Json).headRefOid as string
+    const merged = baseMerge(c, 'noreply@github.com')
+    moveHeadOnce(c, merged)
+    const r = await c.runQueue([])
+    assert.equal(r.code, 0, both(r))
+    has(r.stdout, `1 GitHub 가 기준 브랜치를 합친 HEAD ${merged.slice(0, 8)} 에서 검사를 이어 간다(검사하던 HEAD ${old.slice(0, 8)})`)
+    lacks(r.stdout, '검사 중 HEAD 가 바뀌었다')
+    has(c.log(), `pr merge 1 --merge --match-head-commit ${merged}`)
+  })
+
+  test('worker 가 기준 브랜치를 로컬에서 합쳐 push 하면 지금처럼 검사 중 HEAD 변경으로 떨어뜨린다', async (t) => {
+    const c = setup(t)
+    c.branches({ 'c.txt': 'c\n' }, { 'd.txt': 'd\n' })
+    const old = (c.state()['1'] as Json).headRefOid as string
+    const merged = baseMerge(c, 't@x')
+    moveHeadOnce(c, merged)
+    // --stop-on-hold 로 보류 뒤 다시 판정하지 않게 해, 이 HEAD 변경으로 떨어뜨렸는지만 본다
+    const r = await c.runQueue(['--stop-on-hold'])
+    assert.equal(r.code, 1, both(r))
+    has(r.stdout, `STOP 1 검사 중 HEAD 가 바뀌었다 checked=${old.slice(0, 8)} now=${merged.slice(0, 8)}`)
+    lacks(r.stdout, '검사를 이어 간다')
+    assert.equal(c.merged(), false)
+  })
+
+  test('worker 나 사람이 내용을 바꾼 커밋을 push 하면 지금처럼 검사 중 HEAD 변경으로 떨어뜨린다', async (t) => {
+    const c = setup(t)
+    c.branches({ 'c.txt': 'c\n' }, { 'd.txt': 'd\n' })
+    const old = (c.state()['1'] as Json).headRefOid as string
+    const tree = c.git(['rev-parse', `${old}^{tree}`])
+    // GitHub 웹 편집처럼 committer 가 GitHub 여도 부모가 하나인 내용 커밋은 기준 브랜치 합치기가 아니다
+    const done = spawnSync('git', ['commit-tree', tree, '-p', old, '-m', 'fix'],
+      { cwd: c.repo, env: { ...c.env, GIT_COMMITTER_EMAIL: 'noreply@github.com' }, encoding: 'utf8' })
+    assert.equal(done.status, 0, done.stderr)
+    const pushed = done.stdout.trim()
+    moveHeadOnce(c, pushed)
+    const r = await c.runQueue(['--stop-on-hold'])
+    assert.equal(r.code, 1, both(r))
+    has(r.stdout, `STOP 1 검사 중 HEAD 가 바뀌었다 checked=${old.slice(0, 8)} now=${pushed.slice(0, 8)}`)
+    lacks(r.stdout, '검사를 이어 간다')
+    assert.equal(c.merged(), false)
+  })
+})

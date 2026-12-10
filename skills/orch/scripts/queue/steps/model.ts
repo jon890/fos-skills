@@ -139,6 +139,10 @@ export type Pr = {
   judgedBase: string | null
   // before-merge 의 합치기 요청으로 큐가 합친 HEAD. 이 HEAD 의 체크 대기는 체크가 없어도 멈추지 않고 붙기를 기다린다
   hookMergedHead: string | null
+  // 검사 중 GitHub 가 기준 브랜치를 합쳐 바뀐 HEAD(steps/merge.ts 의 followBaseMerge). 이 HEAD 의 체크 대기도 체크가 붙기를 기다린다
+  followedHead: string | null
+  // 위처럼 새 HEAD 로 검사를 이어 간 횟수
+  followed: number
   ov: string[]
   title: string | null
   author: string | null

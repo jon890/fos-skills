@@ -4,6 +4,7 @@ import type { HeadRun } from '../../core/checks.ts'
 import type { FireContext } from '../../lib/events.ts'
 import { baseHead, fetchPrHead } from '../../lib/conflicts.ts'
 import { baseMergesOnly } from '../../lib/feature-evidence.ts'
+import { git as gitIn } from '../../lib/git.ts'
 import { checkSnapshot, currentChecks, gh } from '../../lib/gh.ts'
 import type { RunResult } from '../../lib/proc.ts'
 import { TURN_PHASES, writeTurn, writeTurnAt } from '../../lib/queue-turn.ts'
@@ -42,6 +43,20 @@ export function followedBaseMerge(state: StepState, pr: GatePr): boolean {
   const base = baseHead(state.repoDir, p.base)
   return base.ok && fetchPrHead(state.repoDir, { number: Number(p.n), headRefName: p.branch,
     headRefOid: pr.headRefOid, isCrossRepository: p.cross }).ok && baseMergesOnly(state.repoDir, pr.headRefOid, p.ph, p.base)
+}
+
+// GitHub 가 PR 의 update-branch 로 만든 커밋의 committer 다(web-flow)
+export const GITHUB_COMMITTER = 'noreply@github.com'
+
+// 검사한 HEAD 뒤에 들어온 커밋이 모두 GitHub 가 만든 기준 브랜치 합치기인지. 머지 큐 차례나 상주 루프 최신화의 update-branch 가
+// 이렇게 만든다. 다른 맥의 상주 루프가 건 것도 같다. worker 나 사람이 push 한 커밋(로컬에서 만든 merge 커밋 포함)은 committer 가 달라 false 다.
+// followedBaseMerge 가 PR HEAD 를 받아 두므로 그 뒤에 committer 를 읽는다
+export function githubBaseMerge(state: StepState, pr: GatePr): boolean {
+  if (!followedBaseMerge(state, pr)) return false
+  // base 쪽에서 들어온 커밋은 빼고 PR 브랜치 줄(첫째 부모)에 새로 생긴 커밋만 본다
+  const done = gitIn(state.repoDir, ['log', '--first-parent', '--format=%ce', `${state.p.ph}..${pr.headRefOid}`])
+  const committers = done.stdout.split('\n').filter(Boolean)
+  return done.code === 0 && committers.length > 0 && committers.every((email) => email === GITHUB_COMMITTER)
 }
 
 // 지금 HEAD 의 체크 롤업. HEAD 가 바뀌면 체크를 해석하기 전에 HeadChanged 를 던져 머지 큐가 다시 시도하게 한다.
