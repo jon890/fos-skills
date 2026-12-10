@@ -155,7 +155,7 @@ export const SEND_MS = 3_900_000
 // 합친 뒤 마이그레이션 번호를 다시 받으라는 안내. 합친 base 에 같은 번호가 들어왔으면 머지 큐의 MIGRATION-CLASH 에서야 드러나
 // 검증을 한 바퀴 더 돌기 때문이다. 공통 지시서 틀(templates/spec-common.md)의 마이그레이션 예약 절과 같은 내용이다
 export const RESERVE_AGAIN =
-  '마이그레이션을 더한 PR 이면 합친 뒤 같은 모듈과 이름으로 `orch queue reserve` 를 다시 부르고, 줄 끝이 renewed 면 파일 이름을 그 경로로 바꾼다.'
+  '마이그레이션을 더한 PR 이면 합친 뒤 같은 모듈과 이름으로 `orch queue reserve --again --rename` 을 다시 부른다. 줄 끝이 `new <옛 번호>` 면 번호가 바뀐 것이니 파일 안과 참조의 번호도 새 번호로 고친다. `same` 이면 번호는 그대로다.'
 // 본문에 이름을 적는 충돌 파일 수
 const SHOWN_FILES = 10
 // 끝난 dispatch 의 send-to-worker 1 에서 worker-start 가 성공했다는 표시(notify-conflicts.ts 머리 주석의 「끝난 dispatch 의 1」)
