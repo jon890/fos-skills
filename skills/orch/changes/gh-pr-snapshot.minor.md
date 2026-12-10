@@ -1,2 +1,0 @@
-- 열린 PR 목록을 worker 와 상주 루프가 공유하고, 과거에 끝난 PR 목록을 더 오래 기억해 GitHub 조회를 줄인다.
-- `orch doctor gh-usage` 에서 최근 24시간의 GitHub 호출 수와 캐시 적중률을 볼 수 있다.
