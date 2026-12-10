@@ -7,7 +7,7 @@ description: |
   하네스 지침(CLAUDE.md, AGENTS.md, rules, 스킬)의 감사는 이 스킬의 범위가 아니다.
   기능 검증 뒤 문서 대조와 공통화는 `docs-consolidate` 가 맡는다.
 metadata:
-  version: "0.8.5"
+  version: "0.8.6"
 ---
 # docs-audit
 

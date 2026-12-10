@@ -1,5 +1,10 @@
 # CHANGELOG: plan
 
+## 0.17.0 (2026-12-10)
+
+- `adr-docs.ts` 가 루트 `.claude/plan-overlay.md` 의 ADR 폴더, ADR 대체 배치, ADR 색인 생성 값을 직접 읽는다. 부르는 쪽은 `check --changed-since "$BASE"` 나 `write-index` 만 적는다.
+- `--adr-dir`, `--archive-dir-name`, `--flat`, `--index` 를 주면 오버레이보다 앞선다. 오버레이 값의 형식이 틀리면 종료 코드 2 로 멈춘다.
+
 ## 0.16.9 (2026-12-10)
 
 - 검증 명령에 적은 `verify-task*.spec.ts` 같은 glob 테스트 이름을 잘린 파일 이름으로 막지 않고, `test-times.ts` 처럼 `test-` 로 시작하는 운영 코드를 테스트로 세지 않는다.

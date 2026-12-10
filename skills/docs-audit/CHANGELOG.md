@@ -2,6 +2,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.8.6 (2026-12-10)
+
+- `adr-docs.ts` 호출에서 오버레이로 만들던 ADR 인자를 뺐다. 검사기가 루트 plan 오버레이를 직접 읽는다.
+
 ## 0.8.5 (2026-12-07)
 
 - README 의 하네스 지침 감사 경계 문장에서 개인 스킬 이름을 뺀다.

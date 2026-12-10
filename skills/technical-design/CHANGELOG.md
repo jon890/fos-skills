@@ -1,5 +1,9 @@
 # CHANGELOG: technical-design
 
+## 0.2.12 (2026-12-10)
+
+- `adr-docs.ts` 호출에서 오버레이로 만들던 ADR 인자를 뺐다. 검사기가 루트 plan 오버레이를 직접 읽는다.
+
 ## 0.2.11 (2026-12-09)
 
 - 설계 PR 을 열기 전에 plan 스킬의 check_feature.ts --design 종료 코드가 0 이어야 한다.
