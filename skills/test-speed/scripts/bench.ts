@@ -22,11 +22,13 @@
 // 실행: 명령은 셸 없이 띄우고, 저장소 시간 기록에 섞이지 않게 RUN_TESTS_NO_RECORD=1 을 준다.
 //   부하는 실행 직전의 1분 평균 부하(os.loadavg)다. 통과 수는 출력의 마지막 요약 줄에서 읽고, 못 읽으면 `-` 다.
 //
-// 출력: 진행은 표준 오류, 결과는 표준 출력에 Markdown 표와 쪽마다 `<쪽>: 가장 작은 값 Xs, 가운데 값 Ys` 줄이다.
+// 출력: 진행은 표준 오류, 결과는 표준 출력에 Markdown 표와 쪽마다 `<쪽>: 가장 작은 값 Xs, 가운데 값 Ys` 줄,
+//   마지막에 `로그: <폴더>` 줄이다. 실행마다 명령의 표준 출력과 오류를 그 폴더의 `<순서>-<쪽>.log` 에 남기고 지우지 않는다.
+//   check-subcommand-tests 처럼 출력 내용(ZERO 줄)을 전후로 비교해야 하는 명령은 이 로그를 diff 한다.
 // 종료 코드: 0 모든 실행이 0 으로 끝났다, 1 실패한 실행이 있다, 2 사용법 오류나 기준 복사본을 만들지 못했다
 
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { loadavg, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -152,6 +154,7 @@ export async function bench(opts: Options, log: (line: string) => void): Promise
   const repo = top.out
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'test-speed-bench-')))
   const before = join(root, 'before')
+  const logs = realpathSync(mkdtempSync(join(tmpdir(), 'test-speed-bench-logs-')))
   try {
     const copy = makeBaseCopy(repo, opts.base, before)
     if (typeof copy === 'string') {
@@ -166,9 +169,10 @@ export async function bench(opts: Options, log: (line: string) => void): Promise
       const run = await runOnce(opts.command, side === 'before' ? before : repo)
       const result = { index: i + 1, side, seconds: run.seconds, load, passed: passCount(run.output), code: run.code }
       results.push(result)
+      writeFileSync(join(logs, `${result.index}-${side}.log`), run.output)
       log(`${result.index}/${sides.length} ${side} ${result.seconds.toFixed(1)}s 부하 ${load.toFixed(1)} 종료 코드 ${run.code}`)
     }
-    return { lines: render(results), code: results.every((r) => r.code === 0) ? 0 : 1 }
+    return { lines: [...render(results), `로그: ${logs}`], code: results.every((r) => r.code === 0) ? 0 : 1 }
   } finally {
     if (opts.keep) log(`기준 복사본을 남겼다: ${before}`)
     else rmSync(root, { recursive: true, force: true })

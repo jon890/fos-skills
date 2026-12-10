@@ -110,7 +110,7 @@ describe('기준 복사본', () => {
 })
 
 describe('명령 경계', () => {
-  test('before 와 after 를 번갈아 돌려 표를 내고, 측정이 끝나면 기준 복사본을 지운다', () => {
+  test('before 와 after 를 번갈아 돌려 표를 내고, 실행마다 출력을 로그로 남기며, 측정이 끝나면 기준 복사본을 지운다', () => {
     const { root, base } = repo()
     const log = join(temp(), 'order.log')
     const command = ['node', '-e', `require('node:fs').appendFileSync(${JSON.stringify(log)}, require('node:fs').readFileSync('side.txt', 'utf8') + '\\n'); console.log('ℹ pass 3')`]
@@ -123,6 +123,11 @@ describe('명령 경계', () => {
       ['before', '3', '0 |'], ['after', '3', '0 |'], ['before', '3', '0 |'], ['after', '3', '0 |'],
     ])
     assert.match(rows[6], /^before: 가장 작은 값 \d+\.\ds, 가운데 값 \d+\.\ds$/)
+    const logs = /^로그: (\S+)$/.exec(rows[8])?.[1]
+    assert.ok(logs, done.stdout)
+    roots.push(logs)
+    assert.equal(readFileSync(join(logs, '1-before.log'), 'utf8'), 'ℹ pass 3\n')
+    assert.ok(existsSync(join(logs, '4-after.log')))
     const kept = /기준 복사본: (\S+)/.exec(done.stderr)?.[1]
     assert.ok(kept && !existsSync(kept), done.stderr)
   })
