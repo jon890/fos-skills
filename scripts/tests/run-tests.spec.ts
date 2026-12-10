@@ -8,7 +8,7 @@ import { availableParallelism, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { changedAction, installMismatch, parseArgs, pickShard, reconcile, remoteLog, shouldRecord, wait, wrappedArgs, writeNothingRun } from "../run-tests.ts";
+import { changedAction, installMismatch, startChecks, parseArgs, pickShard, reconcile, remoteLog, shouldRecord, wait, wrappedArgs, writeNothingRun } from "../run-tests.ts";
 import type { Selection } from "../test-select.ts";
 
 const RUNNER = fileURLToPath(new URL("../run-tests.ts", import.meta.url));
@@ -465,6 +465,56 @@ describe("의존 설치 확인", () => {
     const root = tempDir();
     write(root, "package-lock.json", JSON.stringify({ packages: { "node_modules/a/node_modules/b": { version: "1.0.0" } } }));
     assert.equal(installMismatch(root), "b");
+  });
+});
+
+describe("시작 검사", () => {
+  const LONG = `- ${"가".repeat(161)}\n`;
+
+  function skillRepo(fragment: string) {
+    const root = tempDir();
+    write(root, "skills/a/CHANGELOG.md", "# a\n");
+    write(root, "skills/a/changes/fix.patch.md", fragment);
+    write(root, "t/a.spec.mjs", PASS);
+    return root;
+  }
+
+  test("160자를 넘는 변경 이력 조각이 있으면 테스트를 돌지 않고 1 과 조각 경로를 낸다", async () => {
+    const done = await runner(skillRepo(LONG), ["t/a.spec.mjs"]);
+    assert.equal(done.code, 1, done.out + done.err);
+    assert.match(done.err, /^run-tests: skills\/a\/changes\/fix\.patch\.md: 160자를 넘는 항목이 있다/m);
+    assert.match(done.err, /조각 형식이 맞지 않아 테스트를 돌지 않았다/);
+    assert.doesNotMatch(done.out, /결과 폴더|통과/);
+  });
+
+  test("--background 로 띄울 때도 조각 형식이 틀리면 띄우지 않고 1 이다", async () => {
+    const done = await runner(skillRepo(LONG), ["--background", "t/a.spec.mjs"]);
+    assert.equal(done.code, 1, done.out + done.err);
+    assert.doesNotMatch(done.out, /결과 폴더/);
+  });
+
+  test("변경 이력 조각 형식이 맞으면 그대로 테스트를 돈다", async () => {
+    const done = await runner(skillRepo("- 고쳤다\n"), ["t/a.spec.mjs"]);
+    assert.equal(done.code, 0, done.out + done.err);
+    assert.match(done.out, /^통과 t\/a\.spec\.mjs/m);
+  });
+
+  test("githooks/ 를 둔 저장소에 훅이 안 걸려 있으면 install-hooks 를 돌라는 한 줄을 내고 테스트는 그대로 돈다", async () => {
+    const root = gitRepo({ "githooks/pre-commit": "#!/bin/sh\n", "githooks/pre-commit.ts": "", "t/a.spec.mjs": PASS });
+    const done = await runner(root, ["t/a.spec.mjs"], { CI: "" });
+    assert.equal(done.code, 0, done.out + done.err);
+    assert.match(done.err, /^run-tests: 커밋 훅이 걸려 있지 않다\(pre-commit\)\. node scripts\/install-hooks\.ts 로 건다$/m);
+    assert.match(done.out, /^통과 t\/a\.spec\.mjs/m);
+  });
+
+  test("훅이 githooks/ 로 걸려 있거나 CI, 대기열로 다시 띄운 실행이면 훅 경고를 내지 않는다", async () => {
+    const root = gitRepo({ "githooks/pre-commit": "#!/bin/sh\n" });
+    assert.match((await startChecks(root, {})).warning ?? "", /pre-commit/);
+    assert.equal((await startChecks(root, { CI: "true" })).warning, null);
+    assert.equal((await startChecks(root, { HEAVY_SLOT_HELD: "1" })).warning, null);
+    mkdirSync(join(root, ".git/hooks"), { recursive: true });
+    symlinkSync(join(root, "githooks/pre-commit"), join(root, ".git/hooks/pre-commit"));
+    assert.deepEqual(await startChecks(root, {}), { problems: [], warning: null });
   });
 });
 
