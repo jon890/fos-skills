@@ -864,34 +864,18 @@ describe('저장소 판정', () => {
     assert.equal(r.stdout, 'OK-SCRIPTS 0\n')
   })
 
-  test('옛 알림 필터 파일만 있으면 OLD-INBOX-FILTER 로 옮기는 법과 팀 비서가 읽는 순서를 알리고, 지운 inbox 스킬 기준 문구는 쓰지 않는다', () => {
-    write(join(tmp, '.orch', 'config', 'notification.json'), JSON.stringify({ dooray: { projects: ['p1'] } }))
+  test('지운 inbox 절이 남아 있으면 INVALID-CONFIG 로 config unset inbox 를 안내하고 종료 코드 1 이다', () => {
+    write(join(tmp, '.orch', 'config.json'), JSON.stringify({ inbox: { enabled: false } }))
     const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
-    assert.equal(r.code, 0, r.stdout + r.stderr)
-    assert.match(r.stdout, /^OLD-INBOX-FILTER .*notification\.json 의 내용을 .*config\.json 의 "inbox" 절로 옮기고 옛 파일을 지운다. 팀 비서는/m)
-    assert.doesNotMatch(r.stdout, /다음 major|새 번들/)
+    assert.equal(r.code, 1, r.stdout + r.stderr)
+    assert.match(r.stdout, /^INVALID-CONFIG inbox 알림함 스킬을 지워 읽는 곳이 없는 절이다\. orch config unset inbox 로 지운다$/m)
   })
 
-  test('옛 필터 파일과 inbox 절이 함께 있으면 팀 비서가 옛 파일을 읽지 않는다고 알린다', () => {
+  test('옛 알림 필터 파일(config/notification.json)은 더 알리지 않는다', () => {
     write(join(tmp, '.orch', 'config', 'notification.json'), '{}')
-    write(join(tmp, '.orch', 'config.json'), JSON.stringify({ inbox: { dooray: { projects: ['p1'] } } }))
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
-    assert.equal(r.code, 0, r.stdout + r.stderr)
-    assert.match(r.stdout, /^OLD-INBOX-FILTER .*inbox 절이 있어 팀 비서가 읽지 않는다/m)
-  })
-
-  test('inbox 절만 있으면 알릴 것이 없다', () => {
-    write(join(tmp, '.orch', 'config.json'), JSON.stringify({ inbox: { enabled: false, dooray: { projects: ['p1'] } } }))
     const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.equal(r.stdout, 'OK-SCRIPTS 0\n')
-  })
-
-  test('inbox 절의 모르는 키는 INVALID-CONFIG 이고 종료 코드 1 이다', () => {
-    write(join(tmp, '.orch', 'config.json'), JSON.stringify({ inbox: { doorey: {} } }))
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
-    assert.equal(r.code, 1, r.stdout + r.stderr)
-    assert.match(r.stdout, /^INVALID-CONFIG inbox\.doorey 모르는 키다$/m)
   })
 
   test('설정 파일이 깨졌으면 INVALID-CONFIG config.json 이고 종료 코드 1 이다', () => {

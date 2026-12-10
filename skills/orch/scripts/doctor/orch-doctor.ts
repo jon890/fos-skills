@@ -206,7 +206,6 @@
 //     LEGACY-REVIEW-KEY queue.auto_review.<키> ...  읽지 않는 옛 리뷰 문구 판정 키다. 지우는 명령을 붙인다. 종료 코드에는 영향이 없다
 //     DRAFT-CI-RETIRED <자리>                    읽지 않는 옛 draft CI 설정이다. 파일 줄이면 다음 줄에 고칠 것이 온다. 종료 코드에는 영향이 없다
 //     RETIRED-TEXT <파일>:<줄> <종류>             오버레이나 공통 지시서 사본에 틀이 은퇴시킨 문구가 남았다(위 「저장소 판정」). 다음 줄에 고칠 것이 온다
-//     OLD-INBOX-FILTER <옛 파일> ...              옛 알림 필터(<orch 루트>/config/notification.json)가 있다. config.json 의 inbox 절로 옮기는 법을 알린다. 종료 코드에는 영향이 없다
 //     끝난 dispatch 의 질문은 lib/questions.ts 와 같은 PR 종료 근거로 제외한다.
 //     UNANSWERED <id> <설명>                     10분 이상 답이 없는 질문이 있다
 //     SKIP-QUESTIONS <이유>                      질문 상태를 조회하지 못했다. orca 가 조회마다 30초(ORCH_QUESTIONS_TIMEOUT_SEC) 안에 답하지 않은 경우도 여기다
@@ -245,7 +244,7 @@
 // 짧은 출력(진입점의 orch doctor, lib/output.ts): 판정 줄과 그 뒤 들여 쓴 고칠 줄(고칠 명령, 새 꼴, 명령)만 낸다. `  안내:` 줄은 --full 이다.
 //
 // 종료 코드:
-//     0  STALE, MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, OLD-INBOX-FILTER, LEGACY-REVIEW-KEY, DRAFT-CI-RETIRED, RETIRED-TEXT, PRIVATE-WORDS-MISSING, DISTRIBUTE-CONFIG, DISTRIBUTE-INSTANCE-SKIPPED, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, QUEUE-STUCK, BOARD-FEATURE-MISSING, STUDY-OPEN, ORCA-SHAPE, CODEX-OUTDATED, CODEX-HOOK-TRUST-ARG-MISSING, HOOK-*(HOOK-FAIL 포함), CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER 줄은 있을 수 있다)
+//     0  STALE, MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, LEGACY-REVIEW-KEY, DRAFT-CI-RETIRED, RETIRED-TEXT, PRIVATE-WORDS-MISSING, DISTRIBUTE-CONFIG, DISTRIBUTE-INSTANCE-SKIPPED, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, QUEUE-STUCK, BOARD-FEATURE-MISSING, STUDY-OPEN, ORCA-SHAPE, CODEX-OUTDATED, CODEX-HOOK-TRUST-ARG-MISSING, HOOK-*(HOOK-FAIL 포함), CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER 줄은 있을 수 있다)
 //     1  STALE, MISSING, UNANSWERED 나 INVALID-CONFIG 가 있다
 //     2  사용법 오류
 //
@@ -272,7 +271,7 @@ import { remoteSettings } from '../core/remote.ts'
 import { sshHostname } from '../slot/remote-run.ts'
 import { integrationNeeds, integrationRules } from '../core/integration-evidence.ts'
 import { COMMANDS, isGroup, LAUNCHER_MARK, legacyNames, orchWord, resolveLegacy, resolveNew, scriptIn, SCRIPTS_DIR } from '../lib/commands.ts'
-import { LEGACY_INBOX_FILTER, readConfigFile } from '../lib/config.ts'
+import { readConfigFile } from '../lib/config.ts'
 import { distributePlan } from '../lib/distribute.ts'
 import type { Config } from '../lib/config.ts'
 import { fire, unknownHandlers } from '../lib/events.ts'
@@ -540,7 +539,6 @@ function checkRepo(repo: string, schema: Schema | null, read: ReturnType<typeof 
     lines.push(...missingFeatureLines(repo, config))
   }
   lines.push(...oldPreviews(repo))
-  lines.push(...legacyInboxFilter(repo, config))
   lines.push(...missingAdrReservation(repo, config))
   lines.push(...legacyReviewKeys(config))
   lines.push(...remoteLines(repo, config))
@@ -838,15 +836,6 @@ function missingAdrReservation(repo: string, config: Config): string[] {
     'ADR-RESERVE-MISSING ADR 색인 생성 또는 번호 붙은 docs/adr 파일이 있는데 adr.dirs 설정이 없다',
     `  고칠 명령: ${orchWord()} config set adr.dirs '{"docs":"docs/adr"}' --json`,
   ]
-}
-
-// 옛 알림 필터 파일이 있으면 옮기는 법을 알린다. 옛 파일은 아직 읽히므로 종료 코드에는 영향이 없다
-function legacyInboxFilter(repo: string, config: Config): string[] {
-  const legacy = join(orchDir(repo), LEGACY_INBOX_FILTER)
-  if (!existsSync(legacy)) return []
-  const target = pathOf('config', repo)
-  if (config.inbox) return [`OLD-INBOX-FILTER ${legacy} 는 ${target} 의 inbox 절이 있어 팀 비서가 읽지 않는다. 지운다`]
-  return [`OLD-INBOX-FILTER ${legacy} 의 내용을 ${target} 의 "inbox" 절로 옮기고 옛 파일을 지운다. 팀 비서는 inbox 절이 없을 때만 옛 파일을 읽는다`]
 }
 
 function checkFeedback(repo: string, config: unknown): string[] {
