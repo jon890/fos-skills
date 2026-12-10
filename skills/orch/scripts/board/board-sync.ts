@@ -41,7 +41,8 @@ import { endCountsAsReport, boardWorkerRows, foldLostCommands, hasOpenPr, rowsRe
 //       [wait: YYYY-MM-DD HH:MM] 과 [wait: 사건 <이름>] 은 루프가 끝내므로 사람 차례가 아니다. 이번 틱에 닫히는 줄은 열린 단계에서 뺀다.
 //       시각 줄을 닫는 동작만으로는 상태를 바꾸지 않는다. 남은 열린 표시 없는 줄이나 [auto] 가 있으면 같은 틱에 doing 이 될 수 있다.
 //       열린 PR 과 조회 실패는 pr 칸의 PR 을 모두 본다. 하나라도 열려 있으면 열린 PR 이고, 하나라도 조회에 실패하면 상태를 바꾸지 않는다.
-//       draft 여부는 그 pr view 에서 state 와 함께 읽는다. 읽지 못하면 draft 가 아닌 것으로 본다. 호출을 PR 마다 더하지 않는다.
+//       draft 여부는 state 를 읽는 pr view 에서 함께 읽는다. 읽지 못하면 draft 가 아닌 것으로 본다. 이미 읽은 PR 을 다시 조회하지 않는다.
+//       목록에 isDraft 가 없는 새로 연결한 PR 은 그 값을 draft 가 아니라고 기억하지 않는다. 캐시하지 않는 pr view 로 state 와 draft 를 확인한다.
 //       wait 항목은 표시 없는 단계나 [auto] 가 열려 있거나, 살아 있는 worker 나 열린 PR 이 생기면 doing 으로 되돌린다.
 //       첫 열린 단계(번호가 가장 작고, 끝나지 않았고, 이번 틱에 닫히지 않는 단계)가 사람 차례이고 살아 있는 worker 가 없으면,
 //       열린 PR 이 모두 draft 이거나 뒤 단계가 작업 단계(표시 없는 줄과 [auto])인 것만으로는 doing 으로 되돌리지 않는다.
@@ -86,7 +87,7 @@ import { endCountsAsReport, boardWorkerRows, foldLostCommands, hasOpenPr, rowsRe
 //     --board-bin   항목을 고치는 명령. 기본은 BOARD_BIN 환경 변수, 없으면 이 저장소의 extensions/work-board/bin/board.ts
 //     --repo        gh 를 돌릴 저장소. 기본은 현재 디렉터리
 //     PR 을 처음 연결할 때 finish.task_pattern 으로 읽은 업무 번호도 빈 task-ref 에 넣는다.
-//     --open-prs    루프가 이미 읽은 열린 PR JSON 목록(number, headRefName, title). 없으면 직접 조회한다
+//     --open-prs    루프가 이미 읽은 열린 PR JSON 목록(number, headRefName, title). isDraft 가 없으면 연결할 때 pr view 로 확인한다. 목록이 없으면 직접 조회한다
 //     --completed-items 루프 내부용. worker_done 을 받은 dispatch 가 맡은 리뷰·검증 보드 항목 id JSON 목록. 그 항목만 끝낸다.
 //     --completed-reviews 루프 내부용. 지시서에 보드 항목 id 가 없는 dispatch 의 worker_done 을 받은 리뷰 PR 번호 JSON 목록. id 가 정확히 review-pr-N 인 항목만 끝낸다.
 //                   리뷰·검증 항목(그 id 의 가장 최근 지시서에 `리뷰 PR: #N` 이 있거나, 지시서를 못 읽으면 id 가 review-pr-N, verify-pr-N 꼴, 뒤에 -r2 같은 꼬리가 붙어도 된다)은 worker_done 을 받았거나 대상 PR 이 MERGED 면 남은 단계를 끝내고 done 으로 바꾼다.
@@ -222,10 +223,10 @@ function parsePrSnapshot(stdout: string): PrSnapshot {
   return { state: text, draft: false }
 }
 
-function prSnapshot(pr: unknown, repo: string): PrSnapshot {
+function prSnapshot(pr: unknown, repo: string, cache = true): PrSnapshot {
   const num = prNumber(pr)
   if (!num) return { state: null, draft: false }
-  const done = gh(['pr', 'view', num, '--json', 'state,isDraft'], { cwd: repo, killSignal: 'SIGKILL' })
+  const done = gh(['pr', 'view', num, '--json', 'state,isDraft'], { cwd: repo, killSignal: 'SIGKILL', cache })
   return done.code === 0 ? parsePrSnapshot(done.stdout) : { state: null, draft: false }
 }
 
@@ -494,6 +495,12 @@ export function main(argv: string[]): number {
     return snap
   }
   const stateFor = (pr: unknown): string | null => snapshotFor(pr).state
+  // 목록에 isDraft 가 없으면 draft 가 아니라고 기억하지 않는다. 확인 조회는 다음 틱의 상태 조회를 가리지 않게 캐시하지 않는다
+  const linkedSnapshot = (found: Pr): PrSnapshot => {
+    if (typeof found.isDraft === 'boolean') return { state: found.state ?? 'OPEN', draft: found.isDraft }
+    const viewed = prSnapshot(found.number, repo, false)
+    return viewed.state !== null ? viewed : { state: found.state ?? 'OPEN', draft: false }
+  }
   const mergedPrForBranch = (branch: string): Pr | undefined => {
     const got = ghJson<Pr[]>(['pr', 'list', '--state', 'merged', '--head', branch, '--limit', '100', '--json', 'number,headRefName,state,title'], { cwd: repo, prHistory: false })
     return got.ok && Array.isArray(got.data) ? got.data.find((pr) => pr.headRefName === branch && pr.state === 'MERGED') : undefined
@@ -780,7 +787,7 @@ export function main(argv: string[]): number {
         const number = String(found.number)
         const list = [...new Set([...prNumbers(item.pr), number])].join(', ')
         item.pr = list
-        if (!tagStates.has(number)) tagStates.set(number, { state: found.state ?? 'OPEN', draft: found.isDraft === true })
+        if (!tagStates.has(number)) tagStates.set(number, linkedSnapshot(found))
         const ref = prTaskRef(repo, found.title ?? '')
         // 줄이 있으면 줄의 pr 과 항목 pr 칸을 보드 명령 하나(한 잠금, 한 번 저장)로 함께 쓴다
         const rest = [...(keepBranch ? ['--branch', target] : []), ...(ref ? ['--fill', `--task-ref=${ref}`] : [])]

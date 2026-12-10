@@ -198,6 +198,23 @@ describe('사람 차례만 남은 항목', () => {
     assert.equal(got.board.reordered.status, 'doing', 'reordered')
   })
 
+  test('목록에 draft 가 없는 새로 연결한 PR 은 pr view 의 draft 를 따른다', () => {
+    states['21'] = { state: 'OPEN', isDraft: true }
+    states['22'] = { state: 'OPEN', isDraft: false }
+    const got = sync([
+      { id: 'draft', status: 'wait', branch: 'feat/draft', details: line('1. [wait: 회신] 답') },
+      { id: 'ready', status: 'wait', branch: 'feat/ready', details: line('1. [wait: 회신] 답') },
+    ], ['--open-prs', JSON.stringify([
+      { number: 21, headRefName: 'feat/draft', title: '초안' },
+      { number: 22, headRefName: 'feat/ready', title: '준비' },
+    ])])
+    assert.equal(got.code, 0, got.result.stderr)
+    assert.equal(got.board.draft.pr, 21, 'draft-pr')
+    assert.equal(got.board.ready.pr, 22, 'ready-pr')
+    assert.equal(got.board.draft.status, 'wait', 'draft')
+    assert.equal(got.board.ready.status, 'doing', 'ready')
+  })
+
   test('기능 머지 틱은 doing 으로 남고, 다음 틱에 사람 차례만 남으면 wait 가 된다', () => {
     states['77'] = 'MERGED'
     mergeCommit('77')
