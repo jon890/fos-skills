@@ -47,19 +47,33 @@ export function nextFeatureStage(covered: FeatureStage[]): FeatureStage | null {
 
 const STEP_PREFIX = /^\s*\d+[.)]?\s+(?:\[(?:auto|ask|wait(?::\s*[^\s\]\r\n][^\]\r\n]*)?)\](?=\s|$)\s*)?/
 
-// 보드 단계 줄에서 본문의 `: 설명` 앞까지. 단계 번호와 진행 표시를 보존한다.
+// 단계 본문에서 설명이 시작하는 곳. `: 설명` 과 괄호 꼬리(`2/3 (설명)`, `verify(설명)`)다
+const STAGE_TAIL = /[:(（]/
+
+// 보드 단계 줄에서 본문의 설명(STAGE_TAIL) 앞까지. 단계 번호와 진행 표시를 보존한다.
 export function featureStageLineHead(text: string): string {
   const prefix = STEP_PREFIX.exec(text)?.[0] ?? ''
-  return (prefix + text.slice(prefix.length).split(':', 1)[0]).trimEnd()
+  return (prefix + text.slice(prefix.length).split(STAGE_TAIL, 1)[0]).trimEnd()
 }
 
 // 보드 단계 줄(`3. [ask] 기능 implementation 1/2`)의 기능 단계. 기능 단계 줄이 아니면 undefined 다
 export function featureStageOfLine(text: string): FeatureStage | undefined {
   const prefix = STEP_PREFIX.exec(text)?.[0]
-  const match = prefix && /^기능 (.+)$/.exec(text.slice(prefix.length).split(':', 1)[0])
+  const match = prefix && /^기능 (.+)$/.exec(text.slice(prefix.length).split(STAGE_TAIL, 1)[0].trimEnd())
   const parsed = match ? parseFeatureStages(match[1]) : null
   return parsed?.length === 1 ? parsed[0] : undefined
 }
+
+// 기능 단계를 적으려 한 것 같은데 featureStageOfLine 이 읽지 못하는 줄인가. `기능` 이나 한글 단계 이름으로 시작하거나 영문 단계 이름이 든 줄이다.
+// 단계 판정에는 쓰지 않고 오류와 경고에 그 줄을 보이는 데만 쓴다. 단계 아닌 일반 줄도 걸릴 수 있어 안내는 "기능 단계라면" 으로 쓴다
+const STAGE_WORDS = /^(?:기능|스펙|설계|구현|검증|문서 정리)|\b(?:spec|technical-design|implementation|verify|docs-consolidate)\b/i
+export function unreadFeatureStageLine(text: string): boolean {
+  const prefix = STEP_PREFIX.exec(text)?.[0]
+  return Boolean(prefix) && !featureStageOfLine(text) && STAGE_WORDS.test(text.slice(prefix!.length))
+}
+
+// 기능 단계 줄의 꼴. 오류와 경고의 안내에 쓴다
+export const FEATURE_STAGE_FORM = '`<번호>. 기능 <단계> [N/M]` 뒤에 `: 설명` 이나 `(설명)` 을 붙이는 꼴'
 
 // 열린 기능 단계 줄 가운데 next 단계를 이미 맡은 줄. implementation 은 차수가 같거나 뒤인 줄이다(1/4 가 열려 있으면 1/1 을 더하지 않는다).
 // 머지 반영이 다음 단계 줄을 더하기 전(advanceLines)과 보드의 feature-advance 가 같은 판정을 쓴다

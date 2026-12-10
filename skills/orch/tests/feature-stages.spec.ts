@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { featureMergePlan, featurePlanProblem, openFeatureStageLine, featureStageLineHead, featureStageOfLine, featureStageText, isFeatureItem, nextFeatureStage, parseFeatureStages } from '../scripts/core/feature-stages.ts'
+import { featureMergePlan, featurePlanProblem, openFeatureStageLine, featureStageLineHead, featureStageOfLine, featureStageText, isFeatureItem, nextFeatureStage, parseFeatureStages, unreadFeatureStageLine } from '../scripts/core/feature-stages.ts'
 import { featureFolderOf, featureStageLine } from '../scripts/lib/spec.ts'
 
 test('보드 기능 단계의 설명은 단계 판정에 쓰지 않는다', () => {
@@ -16,6 +16,26 @@ test('진행 표시와 대기 조건에 콜론이 있어도 기능 단계를 읽
     const line = `${head}: 화면 확인`
     assert.equal(featureStageLineHead(line), head)
     assert.deepEqual(featureStageOfLine(line), { name: 'verify' }, mark)
+  }
+})
+
+test('N/M 뒤 괄호 설명이나 단계 이름에 바로 붙은 괄호가 있어도 기능 단계로 읽는다', () => {
+  assert.deepEqual(featureStageOfLine('3. 기능 implementation 2/3 (PR2 주제 문서 한 꼴과 하루 정리)'), { name: 'implementation', part: 2, total: 3 })
+  assert.deepEqual(featureStageOfLine('3. [ask] 기능 implementation 2/3(PR2)'), { name: 'implementation', part: 2, total: 3 })
+  assert.deepEqual(featureStageOfLine('6. 기능 verify(화면 확인)'), { name: 'verify' })
+  assert.deepEqual(featureStageOfLine('6. 기능 verify （화면 확인）'), { name: 'verify' })
+  // worker-add 가 [ask] 줄을 이어받을 때 머리와 설명을 나누는 기준도 같다
+  assert.equal(featureStageLineHead('3. [ask] 기능 implementation 2/3 (PR2: 설명)'), '3. [ask] 기능 implementation 2/3')
+  // 괄호 앞이 단계가 아니면 여전히 읽지 않는다
+  assert.equal(featureStageOfLine('3. 기능 implementation 2/3 PR2 (설명)'), undefined)
+})
+
+test('기능 단계를 적으려 했지만 읽지 못하는 줄만 골라낸다', () => {
+  for (const line of ['4. 구현 PR(파일 읽기)', '3. 기능 implementation 2/3 PR2', '5. [ask] 기능 검증', '7. docs-consolidate 정리']) {
+    assert.equal(unreadFeatureStageLine(line), true, line)
+  }
+  for (const line of ['3. 기능 implementation 2/3 (PR2)', '6. [ask] 기능 verify: 화면 확인', '2. PR 머지 확인', '- 기능 verify 메모']) {
+    assert.equal(unreadFeatureStageLine(line), false, line)
   }
 })
 

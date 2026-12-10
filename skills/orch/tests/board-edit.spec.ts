@@ -71,6 +71,16 @@ test('- 로 시작하는 글은 번호를 붙여 다시 쓸 수 있게 안내한
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].details.at(-1).text, '10. - 하위 항목')
 })
 
+test('add-step 은 기능 단계로 읽지 못할 줄도 저장하되 단계 꼴로 고치라고 경고한다', () => {
+  save([item()])
+  const warned = ok(['add-step', 'x', '10. 구현 PR(파일 읽기)'], 'BOARD-STEP-ADD x 10')
+  assert.match(warned.err, /STEP-FORM-WARN x 10: 기능 단계로 읽지 못하는 줄이다.*orch board step x 10 text/)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].details.at(-1).text, '10. 구현 PR(파일 읽기)')
+  const clean = ok(['add-step', 'x', '11. [ask] 기능 implementation 2/3 (PR2 설명)'], 'BOARD-STEP-ADD x 11')
+  assert.doesNotMatch(clean.err, /STEP-FORM-WARN/)
+  assert.doesNotMatch(ok(['add-step', 'x', '12. PR 머지 확인'], 'BOARD-STEP-ADD x 12').err, /STEP-FORM-WARN/)
+})
+
 test('최대 단계보다 10 넘게 큰 번호로 시작하면 업무 번호 표기를 안내한다', () => {
   save([item()])
   refused(['add-step', 'x', '20. 검증'], /현재 최대 단계 번호 9/)
