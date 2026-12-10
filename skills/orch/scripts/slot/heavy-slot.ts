@@ -48,6 +48,9 @@
 //     ORCH_CAPACITY_FORCE  테스트용. 맥 상태를 재지 않고 open, cpu, memory 로 정한다(lib/machine-capacity.ts)
 //     HEAVY_EXCLUSIVE   1 이면 혼자 실행한다(--exclusive 와 같다)
 //     HEAVY_POLL        자리와 wait_idle 을 다시 보는 간격(초). 기본 5
+//     HEAVY_PROGRESS_SEC  맥 공용 대기열에서 차례를 기다리는 동안 진행 줄을 다시 내는 간격(초). 기본 60.
+//                       줄은 "heavy-slot: <n>분째 차례를 기다린다(앞 <m>개, <이유>)" 다.
+//                       n 은 이 간격이 지난 횟수이고, 기본이 60초라 기다린 분이다. 0분은 내지 않는다
 //     HEAVY_IDLE_WAIT   wait_idle 로 기다리는 최대 시간(초). 기본 1800
 //     MEM_GATE          자리를 잡은 뒤 부르는 메모리 대기. 기본은 같은 폴더의 mem-gate.ts. 메모리를 기다리는 동안도 자리를 쓴다
 //     HEAVY_SLOT_HELD   자리를 쥔 heavy-slot 이 명령에 물려준다. 있으면 대기열을 건너뛰고 바로 명령을 실행한다(중첩 호출).
@@ -89,7 +92,8 @@
 // 종료: 명령의 종료 코드, 2 인자·설정 오류, 1 대기열·메모리 검사 실패, 124 wait_idle 대기 초과, 128+신호 번호,
 //       127 명령이 없다, 126 명령을 실행할 수 없다, 129 HUP 이나 부른 쪽이 사라짐. 대기열을 건너뛰는 명령이 실행 파일 형식이 아니면 1 이다(lib/proc.ts 의 execCommand)
 //
-// 테스트가 Queue, classify, compileHeavy, weightOf, launchArgv, findWatched 를 import 한다. 명령으로 실행했을 때만 main 을 부른다.
+// 테스트가 Queue, classify, compileHeavy, weightOf, launchArgv, findWatched, waitProgressLine, progressMinute 를 import 한다.
+// 명령으로 실행했을 때만 main 을 부른다.
 
 import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
@@ -287,6 +291,9 @@ export class Queue {
 
   // 원격 대기열에서 마지막 claim 이 쓴 자리 수. 저장소마다 remote.slots 가 다르면 가장 작은 값이다(설계 DECISION12)
   lastLimit = 0
+  // 맥 상태 방식에서 마지막으로 자리를 못 잡은 상태. 진행 줄이 읽는다. 잡으면 비운다
+  waitAhead = 0
+  waitReason = ''
 
   claim(): Promise<boolean> {
     return this.lock(() => {
@@ -364,11 +371,15 @@ export class Queue {
       // 같은 워크트리 규칙으로만 막힌 앞 검사는 "맨 앞" 과 앞 무게에서 뺀다. 그 검사가 뒤의 다른 저장소 검사의 늘리기를 막지 않게 한다
       const aheadActive = ahead.filter((row) => !(row.worktree && held.some((h) => h.worktree === row.worktree)))
       const head = aheadActive.length === 0
-      const blocked: ClaimResult = { ok: false, why: 'queue', head }
-      if (held.some((row) => row.exclusive)) return blocked
-      if (own.worktree && [...held, ...ahead].some((row) => row.worktree === own.worktree)) return blocked
-      if (!own.exclusive && ahead.some((row) => row.exclusive)) return blocked
-      if (own.exclusive && (held.length > 0 || ahead.length > 0)) return blocked
+      const blocked = (reason: string): ClaimResult => {
+        this.waitAhead = ahead.length
+        this.waitReason = reason
+        return { ok: false, why: 'queue', head }
+      }
+      if (held.some((row) => row.exclusive)) return blocked('exclusive 검사가 자리를 쥔다')
+      if (own.worktree && [...held, ...ahead].some((row) => row.worktree === own.worktree)) return blocked('같은 워크트리')
+      if (!own.exclusive && ahead.some((row) => row.exclusive)) return blocked('앞에 exclusive 검사가 있다')
+      if (own.exclusive && (held.length > 0 || ahead.length > 0)) return blocked('exclusive 는 혼자 실행한다')
       let allowance = this.readAllowance()
       const heldWeight = held.reduce((sum, row) => sum + this.weightOf(row), 0)
       if (!open && !override) {
@@ -379,6 +390,8 @@ export class Queue {
           heldWeight + aheadIfOpen + mineIfOpen <= Math.min(allowance.capacity, this.slotMax) ||
           (head && this.now() - allowance.raisedAt >= this.raiseMs && heldWeight + mineIfOpen <= this.slotMax)
         if (allowance.capacity !== heldWeight || allowance.warmUntil !== undefined) this.writeAllowance({ capacity: heldWeight, raisedAt: allowance.raisedAt })
+        this.waitAhead = ahead.length
+        this.waitReason = '맥이 바쁘다'
         return { ok: false, why: 'busy', head, stateOnly }
       }
       // 남겨 둔 자리의 기한이 지났으면 잡힌 무게 합으로 낮춘다
@@ -395,7 +408,9 @@ export class Queue {
         this.writeAllowance({ capacity: heldWeight + mine, raisedAt: this.now() })
         ready = true
       }
-      if (!ready) return blocked
+      if (!ready) return blocked(ahead.length > 0 ? '앞선 검사' : '자리 한도')
+      this.waitAhead = 0
+      this.waitReason = ''
       own.held = true
       own.held_at = this.now()
       own.command = this.command
@@ -658,6 +673,18 @@ export function overrideNow(override: boolean, reason: 'cpu' | 'memory' | null):
   return override && reason === 'cpu'
 }
 
+// 맥 공용 대기열에서 차례를 기다리는 동안 간격마다 다시 내는 줄. minutes 는 간격이 지난 횟수다
+export function waitProgressLine(minutes: number, ahead: number, reason: string): string {
+  return `heavy-slot: ${minutes}분째 차례를 기다린다(앞 ${ahead}개, ${reason})`
+}
+
+// 이미 알린 횟수보다 큰 횟수가 지났으면 그 횟수. 0 은 알리지 않고, 간격이 0 이하면 내지 않는다
+export function progressMinute(elapsedMs: number, told: number, intervalMs: number): number | null {
+  if (!(intervalMs > 0)) return null
+  const minute = Math.floor(elapsedMs / intervalMs)
+  return minute >= 1 && minute > told ? minute : null
+}
+
 type PsRow = { pid: number; ppid: number; command: string }
 
 // 감시할 부른 쪽(스펙 REQ5, 설계 DECISION5). 자기 조상 가운데 가장 가까운 에이전트 프로세스다.
@@ -775,6 +802,19 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
   const pollMs = seconds('HEAVY_POLL', POLL_SEC) * 1000
   const idleLimit = seconds('HEAVY_IDLE_WAIT', IDLE_WAIT_SEC)
   const stateLimitMs = seconds('HEAVY_STATE_WAIT', STATE_WAIT_SEC) * 1000
+  const progressMs = seconds('HEAVY_PROGRESS_SEC', '60') * 1000
+  // 자리를 못 잡은 시각부터 센다. wait_idle 시간은 차례를 기다린 시간에 넣지 않는다
+  let waitStarted = 0
+  let toldMinute = 0
+  const noteProgress = (ahead: number, reason: string) => {
+    if (!reason) return
+    const now = Date.now()
+    if (waitStarted === 0) waitStarted = now
+    const minute = progressMinute(now - waitStarted, toldMinute, progressMs)
+    if (minute === null) return
+    toldMinute = minute
+    process.stderr.write(`${waitProgressLine(minute, ahead, reason)}\n`)
+  }
   // 원격이 안 돼 돌아오면 이 순서로 맥 대기열에 선다(스펙 REQ13)
   const ticket = newTicket()
   watchCaller(pollMs)
@@ -845,8 +885,10 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
     const got = await queue.claimMachine(observed.open, overrideNow(override, observed.reason))
     if (got.ok) break
     if (stopSignal) return stopCode()
-    if (got.why === 'busy') say(`heavy-slot: 맥이 바쁘다(${describe(observed)})`)
+    const reason = got.why === 'busy' ? `맥이 바쁘다(${describe(observed)})` : queue.waitReason
+    if (got.why === 'busy') say(`heavy-slot: ${reason}`)
     else say('heavy-slot: waiting')
+    noteProgress(queue.waitAhead, reason)
     const started = Date.now()
     await pause(pollMs)
     if (got.why === 'busy' && got.head && got.stateOnly && observed.reason === 'cpu') {
