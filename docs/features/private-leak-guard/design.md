@@ -12,18 +12,20 @@
 | REQ4 | 머지 조건 함수(`queue/steps/gate.ts` 의 `gateReasons`)가 `queue/steps/private-words.ts` 로 PR 본문, 일반 댓글, 리뷰, 코드 줄 댓글을 본다. `orch queue gate` 와 머지 큐가 같은 판정을 쓴다 |
 | REQ5 | 결과는 위치(파일과 줄, 글 종류와 id, 줄 번호)와 목록의 줄 번호만 담는다. 파일 이름의 낱말은 `***` 로 가린다. 머지 전 검사가 내는 다른 이유와 알림 줄(본문에서 옮긴 근거 값 등)도 내보내기 전에 `***` 로 가린다. 머지 보류 이유가 낱말을 품으면 머지 전 검사의 HOLD 줄과 루프 로그에 값 대신 위치를 쓴다 |
 | REQ6 | 공개 여부는 머신 폴더의 `repo-visibility.json` 에 저장소(공통 git 폴더)마다 기억한다. 읽지 못하면 공개로 보고 검사한다 |
+| REQ7 | `lib/private-words.ts` 의 `readPrivateWords` 가 사용자 목록 뒤에 머신 정책의 `peers[].devices` 를 붙인다. 정책 자리는 `lib/multi-mac-policy.ts` 의 `machinePolicyFile` 과 같은 규칙으로 고르지만 그 모듈을 import 하지 않는다(순환 import, 훅 사본은 혼자 돌아야 한다). 장치 이름의 자리는 음수 순번으로 두고 출력은 `머신 정책 장치 이름 N번째` 로 쓴다 |
 
 ## 책임과 경계
 
-- `lib/private-words.ts`: 목록, 대소문자를 가리지 않는 부분 문자열 비교, 위치 만들기, 값 가리기, 공개 여부 기억, 훅에서 부르는 명령줄. Node 내장 모듈만 쓴다. `lib/commit-check.ts` 가 훅 폴더에 이 파일을 그대로 복사하기 때문이다.
-- `githooks/dispatch.mjs`: 목록이 있을 때만 검사기 사본을 띄운다. 검사기가 돌지 못하면 목록이 있으므로 거절한다.
+- `lib/private-words.ts`: 목록과 머신 정책의 상대 장치 이름, 대소문자를 가리지 않는 부분 문자열 비교, 위치 만들기, 값 가리기, 공개 여부 기억, 훅에서 부르는 명령줄. Node 내장 모듈만 쓴다. `lib/commit-check.ts` 가 훅 폴더에 이 파일을 그대로 복사하기 때문이다.
+- `githooks/dispatch.mjs`: 목록에 낱말이 있거나 머신 정책에 상대 장치 이름이 있을 때만 검사기 사본을 띄운다. 검사기가 돌지 못하면 목록이 있으므로 거절한다.
 - `queue/steps/private-words.ts`: 머지 전 검사에서 GitHub 글을 읽어 `private` 이유를 만든다. `private` 은 worker 가 고칠 이유라 머지 큐는 스레드, 통합 테스트 기록과 같이 다른 PR 을 먼저 처리한다.
 - `queue/steps/spec-hold.ts`, `loop/steps/auto-merge.ts`: 보류 이유를 로그에 쓰기 전에 가린다. 자동 머지는 따로 검사하지 않는다. 띄운 머지 큐의 머지 전 검사가 막는다.
-- `doctor/orch-doctor.ts`: 목록이 없는 공개 저장소를 알린다.
+- `doctor/orch-doctor.ts`: 목록이 없는 공개 저장소를 알린다. 장치 이름은 목록을 대신하지 않으므로 사용자 목록(`readListedWords`)만 센다.
 
 ## 인터페이스와 데이터
 
 - 훅 출력: `orch 커밋 검사: 비공개 낱말 목록(<경로>)의 낱말이 있어 커밋하지 않았다` 와 위치 줄(`a.txt:2(목록 2번째 줄)`, `커밋 메시지 3번째 줄(…)`, `파일 이름 ***.txt(…)`).
+  장치 이름이 걸리면 첫 줄에 `이나 머신 정책(<경로>)의 상대 장치 이름` 이 붙고 위치 줄은 `a.txt:2(머신 정책 장치 이름 1번째)` 다.
 - 머지 전 검사 이유: `비공개 낱말 목록의 낱말이 있다(값은 보이지 않는다): PR 본문 8번째 줄(목록 3번째 줄), 일반 댓글 12 1번째 줄(…)`. 댓글을 읽지 못하면 `비공개 낱말 검사: <글 종류> 조회 실패`(lookup).
 - doctor: `PRIVATE-WORDS-MISSING <목록 경로>` 와 들여 쓴 안내 줄. 경고라 종료 코드를 바꾸지 않는다.
 - 공개 여부 기억의 형식은 데이터 스키마의 "머신 폴더에 두는 파일" 이 소유한다.
@@ -38,10 +40,10 @@
 ## 검증 전략
 
 - 단위: 목록 형식, 더한 줄과 지운 줄, 자르는 줄, 가리기, 댓글 줄 해석, 기억 기한, doctor 줄(`tests/lib-private-words.spec.ts`).
-- 훅: 연결된 임시 워크트리에 실제로 훅을 걸고 가짜 홈과 가짜 gh 로 커밋한다(`tests/private-words-hook.spec.ts`).
+- 훅: 연결된 임시 워크트리에 실제로 훅을 걸고 가짜 홈과 가짜 gh 로 커밋한다(`tests/private-words-hook.spec.ts`). 머신 정책도 `ORCH_MULTI_MAC_POLICY` 로 가짜 파일을 준다.
 - 머지 전 검사와 큐: 가짜 gh 의 REST 응답으로 본문과 댓글을 바꿔 `orch queue gate` 와 머지 큐를 돌린다(`tests/queue-gate.spec.ts`).
 - 자동 머지: 보류 이유가 가려지는지 루프 출력으로 본다(`tests/orch-loop-auto-merge.spec.ts`).
-- 모든 테스트는 가상 낱말(`example-secret`)만 쓰고 출력에 그 낱말이 없는지 함께 본다.
+- 모든 테스트는 가상 낱말(`example-secret`)과 가짜 장치 이름만 쓰고 출력에 그 값이 없는지 함께 본다.
 
 ## 결정
 

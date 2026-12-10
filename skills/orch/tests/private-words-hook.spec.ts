@@ -1,6 +1,6 @@
 // worker 워크트리 훅(lib/commit-check.ts 가 거는 githooks/dispatch.mjs)의 비공개 낱말 검사를 임시 저장소의 실제 git commit 으로 본다.
 // 스펙은 docs/features/private-leak-guard/spec.md 의 REQ1~REQ3, REQ5, REQ6 이다.
-// 가상 낱말만 쓴다. 홈, 머신 폴더, gh 는 모두 가짜다. 한국어 검사가 끼지 않게 .txt 파일만 커밋한다.
+// 가상 낱말과 가짜 장치 이름만 쓴다. 홈, 머신 정책, 머신 폴더, gh 는 모두 가짜다. 한국어 검사가 끼지 않게 .txt 파일만 커밋한다.
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -12,6 +12,8 @@ import { installCommitCheck } from '../scripts/lib/commit-check.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
 const WORD = 'example-secret'
+const DEVICE = 'Fake-Device-MBP'
+let policyFile = ''
 let tmp = ''
 let wt = ''
 let home = ''
@@ -34,6 +36,12 @@ function setWords(text: string | null): void {
   else writeFileSync(file, text)
 }
 
+// 머신 정책 파일. null 이면 지운다. 장치 이름 칸과 일반 낱말인 상대 맥 이름 칸을 둔다
+function setPolicy(devices: string[] | null): void {
+  if (devices === null) rmSync(policyFile, { force: true })
+  else writeFileSync(policyFile, JSON.stringify({ version: 1, role: 'personal', owner: 'someone', peers: [{ id: 'peer', names: ['laptop'], addresses: ['host-a'], devices }], repos: [] }))
+}
+
 function ghCalls(): number {
   return existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).length : 0
 }
@@ -43,6 +51,7 @@ before(() => {
   home = join(tmp, 'home')
   mkdirSync(join(home, '.config', 'orch'), { recursive: true })
   calls = join(tmp, 'gh-calls.txt')
+  policyFile = join(tmp, 'peer-boundary.json')
   const gh = join(tmp, 'gh')
   // FAKE_VIS 가 fail 이면 조회 실패, 아니면 그 값을 visibility 로 낸다
   writeFileSync(gh, `#!/usr/bin/env node\nrequire('node:fs').appendFileSync(${JSON.stringify(calls)}, process.argv.slice(2).join(' ') + '\\n')\nconst v = process.env.FAKE_VIS || 'PUBLIC'\nif (v === 'fail') process.exit(1)\nprocess.stdout.write(v + '\\n')\n`)
@@ -52,6 +61,8 @@ before(() => {
     HOME: home,
     GH: gh,
     ORCH_MACHINE_DIR: join(tmp, 'machine'),
+    // 머신 정책 자리는 HOME 을 따르지 않아 실제 정책을 읽지 않게 바꾼다
+    ORCH_MULTI_MAC_POLICY: policyFile,
     ...GIT_ISOLATION,
     GIT_AUTHOR_NAME: 't',
     GIT_AUTHOR_EMAIL: 't@example.com',
@@ -86,6 +97,7 @@ after(() => rmSync(tmp, { recursive: true, force: true }))
 describe('worker 훅의 비공개 낱말 검사', { concurrency: false }, () => {
   beforeEach(() => {
     setWords(`# 가상 목록\n${WORD}\n`)
+    setPolicy(null)
     rmSync(join(tmp, 'machine'), { recursive: true, force: true })
     rmSync(calls, { force: true })
     g(wt, ['reset', '-q', '--hard'])
@@ -130,6 +142,31 @@ describe('worker 훅의 비공개 낱말 검사', { concurrency: false }, () => 
     assert.equal(commit('d.txt', `${WORD}\n`).status, 0)
     setWords('# 비었다\n\n')
     assert.equal(commit('e.txt', `${WORD}\n`).status, 0)
+    assert.equal(ghCalls(), 0)
+  })
+
+  test('목록이 비어도 머신 정책의 상대 장치 이름이 든 줄과 메시지는 막고 값은 내지 않는다(REQ7)', () => {
+    setWords(null)
+    setPolicy([DEVICE])
+    const line = commit('dev.txt', `깨끗한 줄\n보낸 쪽 coordinator on ${DEVICE.toLowerCase()}\n`)
+    assert.equal(line.status, 1, line.stderr)
+    assert.match(line.stderr, /dev\.txt:2\(머신 정책 장치 이름 1번째\)/)
+    assert.match(line.stderr, /머신 정책\(.*\)의 상대 장치 이름이 있어 커밋하지 않았다/)
+    g(wt, ['reset', '-q', '--hard'])
+    const message = commit('dev2.txt', '깨끗한 줄\n', `fix: 제목\n\n${DEVICE} 에서 온 메시지를 고친다`)
+    assert.equal(message.status, 1, message.stderr)
+    assert.match(message.stderr, /커밋 메시지 3번째 줄\(머신 정책 장치 이름 1번째\)/)
+    assert.ok(!`${line.stdout}${line.stderr}${message.stdout}${message.stderr}`.toLowerCase().includes(DEVICE.toLowerCase()))
+  })
+
+  test('상대 맥 이름 칸의 낱말은 막지 않고, 정책에 장치 이름이 없으면 검사기를 띄우지 않는다(REQ7)', () => {
+    setWords(null)
+    setPolicy([DEVICE])
+    assert.equal(commit('peer.txt', 'laptop 에서 받은 값\n').status, 0)
+    g(wt, ['reset', '-q', '--hard'])
+    rmSync(calls, { force: true })
+    setPolicy([])
+    assert.equal(commit('none.txt', `${DEVICE}\n`).status, 0)
     assert.equal(ghCalls(), 0)
   })
 
