@@ -96,10 +96,11 @@ flowchart TD
 ```bash
 claude plugin marketplace add jon890/fos-skills
 claude plugin install fos-skills@fos-skills
+claude plugin marketplace update fos-skills
 claude plugin update fos-skills@fos-skills   # 새 버전 받기
 ```
 
-플러그인 시스템이 없는 에이전트에서 쓰는 방법과 옛 이름으로 부르던 단계는 [docs/contributing.md](docs/contributing.md) 의 「링크로 설치」, 「단계 이름 변경」 에 있어요.
+플러그인 시스템이 없는 에이전트에서 쓰는 방법과 옛 이름으로 부르던 단계는 [docs/contributing.md](docs/contributing.md) 의 "링크로 설치", "단계 이름 변경" 에 있어요.
 
 ## 처음 써 보기
 
@@ -109,7 +110,7 @@ claude plugin update fos-skills@fos-skills   # 새 버전 받기
 /fos-skills:orch 작업 취소 기능을 스펙부터 구현·검증까지 진행해 줘
 ```
 
-worker 에게 나눠 맡기려면 Orca 앱과 `gh` 로그인이 필요해요. 준비물은 [`skills/orch/README.md`](skills/orch/README.md) 의 「준비」 에 있어요.
+worker 에게 나눠 맡기려면 Orca 앱과 `gh` 로그인이 필요해요. 준비물은 [`skills/orch/README.md`](skills/orch/README.md) 의 "준비" 에 있어요.
 
 ## 화면
 
@@ -117,7 +118,7 @@ worker 여럿에게 일을 맡기면 `/board` 창에서 오늘 목표, 정할 �
 
 ![/board 창. 전체 진행률, 단축키, 열린 PR, 진행 중인 항목이 보인다](docs/images/board.png)
 
-창에서 `s` 를 누르면 「오늘 시작」, `q` 를 누르면 「정할 것 묻기」 요청이 입력란에 채워져요. 화면은 fos-skills 저장소에서 2026-11-20 에 찍었고, 나머지 단축키는 [`extensions/work-board/README.md`](extensions/work-board/README.md) 에 있어요.
+창에서 `s` 를 누르면 "오늘 시작", `q` 를 누르면 "정할 것 묻기" 요청이 입력란에 채워져요. 화면은 fos-skills 저장소에서 2026-11-20 에 찍었고, 나머지 단축키는 [`extensions/work-board/README.md`](extensions/work-board/README.md) 에 있어요.
 
 ## 기여
 

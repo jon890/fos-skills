@@ -24,16 +24,16 @@
 | 경로 | 책임 |
 | --- | --- |
 | `.claude-plugin/`, `.codex-plugin/` | 저장소 루트를 배포하는 하네스별 매니페스트 |
-| `skills/<이름>/` | 설치 스킬과 그 스킬의 references·templates·scripts·hooks·tests |
+| `skills/<이름>/` | 설치 스킬과 그 스킬의 references, templates, scripts, hooks, tests |
 | `export-only-skills/<이름>/` | 팀 내보내기 원본. 플러그인 스킬로도 등록한다 |
-| `extensions/work-board/` | 보드 확장 기능과 그 전용 훅·명령·테스트 |
+| `extensions/work-board/` | 보드 확장 기능과 그 전용 훅, 명령, 테스트 |
 | `types/` | 확장 기능이 타입 검사에 쓰는 선언 |
 | `modules/` | 여러 영역의 테스트와 코드가 함께 쓰는 공용 모듈. 스킬이 아니다. 팀 저장소로 내보내지 않는다 |
-| `modules/kit/` | 옛 Python 명령과 같은 글자를 내는 실행용 helper(argparse 꼴 옵션 펼치기, `str.splitlines` 같은 Python 꼴). `scripts/` 와 `githooks/` 는 import 하고, 스킬과 도구는 복사본을 둔다(설계 [`features/node-runtime/design.md`](features/node-runtime/design.md) 「공통 꼴 모듈 kit」) |
+| `modules/kit/` | 옛 Python 명령과 같은 글자를 내는 실행용 helper(argparse 꼴 옵션 펼치기, `str.splitlines` 같은 Python 꼴). `scripts/` 와 `githooks/` 는 import 하고, 스킬과 도구는 복사본을 둔다(설계 [`features/node-runtime/design.md`](features/node-runtime/design.md) "공통 꼴 모듈 kit") |
 | `modules/work-board/` | orch 와 work-board 가 사용하는 보드 항목의 형식, 줄 지문, 기본 파일 위치 |
 | `modules/file-lock.ts` | 보드와 orch 상태 파일에서 함께 쓰는 파일 잠금 |
 | `modules/testkit/` | 테스트용 helper. 이 저장소의 테스트만 쓴다 |
-| `scripts/` | 이 저장소의 설치·검사·내보내기·버전 관리 |
+| `scripts/` | 이 저장소의 설치, 검사, 내보내기, 버전 관리 |
 | `githooks/` | Git pre-commit, commit-msg 와 post-commit. 확장자 없는 node 진입이 같은 이름의 `.ts` 본체를 부른다. Claude 훅이 아님 |
 | `docs/` | 이 저장소의 책임 문서와 결정 이력 |
 
@@ -43,22 +43,7 @@
 
 ## 매니페스트
 
-`.claude-plugin/marketplace.json` 은 다음과 같다.
-
-```json
-{
-  "name": "fos-skills",
-  "description": "기능 스펙부터 구현·검증·문서 개선까지 연결하는 소프트웨어 엔지니어링 스킬 모음",
-  "owner": { "name": "jon890" },
-  "plugins": [
-    {
-      "name": "fos-skills",
-      "source": "./",
-      "description": "기능 스펙부터 구현·검증·문서 개선까지 연결하는 소프트웨어 엔지니어링 스킬 모음"
-    }
-  ]
-}
-```
+마켓플레이스 이름과 플러그인 소스는 [`.claude-plugin/marketplace.json`](../.claude-plugin/marketplace.json) 에서 확인한다. 같은 저장소에서 플러그인을 설치하므로 `source` 는 저장소 루트인 `./` 다.
 
 등록한 스킬의 정확한 목록은 `.claude-plugin/plugin.json` 과 `.codex-plugin/plugin.json` 이 소유한다.
 이 문서에 배열 사본을 두지 않는다. 두 매니페스트의 일치는 `scripts/tests/plugin-manifest.spec.ts` 가 확인한다.
@@ -79,11 +64,11 @@
 | `skills/orch/githooks/dispatch.mjs` | worker 워크트리에 거는 git 훅 본체. `scripts/lib/commit-check.ts` 가 워크트리의 git 관리 폴더에 복사해 건다. 동작과 종료 코드는 머리 주석이 소유한다. Claude 훅이 아니다([ADR-036](adr/036-worker-commit-korean-check.md)) | worker 워크트리의 git |
 | `<스킬>/SKILL.md` | 그 스킬의 절차. 자기 스크립트를 `$SKILL_DIR` 로 부른다 | Claude |
 | `extensions/work-board/bin/board.ts` | 보드 편집 명령 | orch 명령의 `BOARD_BIN` 기본값, 코디네이터. 부르는 명령은 각 명령의 머리 주석이 소유한다 |
-| `skills/plan/scripts/adr-docs.ts` | 문서 링크와 ADR 검사, ADR 색인 생성. 검사 항목, 옵션, 출력 줄, 종료 코드는 머리 주석이 소유한다 | spec·technical-design·review-fix·docs-audit 의 검사 단계, `skills/plan/tests/adr-docs.spec.ts` |
-| `skills/plan/scripts/{verify_task,check_feature,run_doc_checks,overlay_paths,plan_number,pr_size}.ts` | 계획서 검사, 스펙·설계 형식 검사, 레포 설정의 문서 검사 명령 실행, 하위 프로젝트 판정과 오버레이 탐색 순서, plan 번호 계산, PR 크기 계산. 옵션, 출력 줄, 종료 코드는 각 머리 주석이 소유한다 | plan·spec·technical-design·implementation·docs-audit·docs-consolidate·review-fix 의 단계, `skills/plan/tests/` |
+| `skills/plan/scripts/adr-docs.ts` | 문서 링크와 ADR 검사, ADR 색인 생성. 검사 항목, 옵션, 출력 줄, 종료 코드는 머리 주석이 소유한다 | spec, technical-design, review-fix, docs-audit 의 검사 단계, `skills/plan/tests/adr-docs.spec.ts` |
+| `skills/plan/scripts/{verify_task,check_feature,run_doc_checks,overlay_paths,plan_number,pr_size}.ts` | 계획서 검사, 스펙, 설계 형식 검사, 레포 설정의 문서 검사 명령 실행, 하위 프로젝트 판정과 오버레이 탐색 순서, plan 번호 계산, PR 크기 계산. 옵션, 출력 줄, 종료 코드는 각 머리 주석이 소유한다 | plan, spec, technical-design, implementation, docs-audit, docs-consolidate, review-fix 의 단계, `skills/plan/tests/` |
 | `skills/browser/browser-driver/` | 브라우저 백엔드 중립 계층. 팀 저장소에는 `browser` 스킬과 함께 실린다. 명령 목록은 `help` 가, 백엔드 규칙은 그 폴더의 `README.md` 가 소유한다 | `skills/browser/SKILL.md`, `export-only-skills/content-preview/scripts/show-preview.ts`, `skills/presentation/scripts/check-deck.ts` |
 | `scripts/run-tests.ts` | 저장소의 검증 명령. 사용법과 종료 코드는 머리 주석이 소유한다 | 사람, worker, CI |
-| `scripts/runtime-policy.ts` | 남은 Python·셸 파일과 허용 진입을 정책 파일과 대조한다. 출력 줄과 종료 코드는 머리 주석이 소유한다 | `scripts/tests/runtime-policy.spec.ts`, CI, worker |
+| `scripts/runtime-policy.ts` | 남은 Python, 셸 파일과 허용 진입을 정책 파일과 대조한다. 출력 줄과 종료 코드는 머리 주석이 소유한다 | `scripts/tests/runtime-policy.spec.ts`, CI, worker |
 | `scripts/runtime-policy.json` | TypeScript 이행 상태의 원본 | `scripts/runtime-policy.ts` |
 | `scripts/tests/plugin-manifest.spec.ts` | 스킬 원본 디렉터리와 `skills` 배열이 일치하는지, `version` 이 X.Y.Z 이고 마켓플레이스와 Codex 매니페스트에는 없는지 확인한다 | 사람, 구현 검증 |
 | `scripts/test-plugin-install.ts` | 격리된 `CLAUDE_CONFIG_DIR` 에 설치해 스킬 인식과 캐시 안의 경로 참조를 확인한다 | 사람, 구현 검증 |
@@ -132,7 +117,7 @@
 
 플러그인 스킬은 `fos-skills:plan` 처럼 불린다.
 `~/.claude/skills/plan` 같은 같은 이름의 링크와 함께 두면 둘 다 목록에 뜨고 어느 쪽도 다른 쪽을 가리지 않는다.
-전환할 때 링크를 지우는 순서는 [flow.md](flow.md) 의 「링크 설치에서 옮기기」 가 소유한다.
+전환할 때 링크를 지우는 순서는 [flow.md](flow.md) 의 "링크 설치에서 옮기기" 가 소유한다.
 
 이 플러그인은 `content-preview` 와 `korean-check` 의 원본을 `skills` 배열에 등록한다([ADR-034](adr/034-export-only-skills-registered.md)). 팀 플러그인도 설치하면 두 스킬과 `browser` 가 접두사만 다르게 두 번 보인다.
 
@@ -146,7 +131,7 @@
 `githooks/post-commit`은 두 원본 루트의 변경에서 스킬 이름을 읽는다. 옛 커밋의 루트 배치도 내보낼 수 있다. 상대 참조는 팀 배치에 맞춰 바꾼다.
 팀 저장소의 `skills/<이름>` 이 상대 링크면 내보내기는 링크가 가리키는 본체를 읽고 쓴다.
 `browser` 는 `browser-driver` 를 포함한 스킬 폴더 전체를 팀의 `skills/browser` 로 내보낸다.
-팀 저장소에서 이 링크는 `plugins/nhn-dev/skills/browser/` 를 가리킨다. 링크가 아직 없으면 읽기 전용 검사는 빠진 파일을 「없음」 으로 표시한다.
+팀 저장소에서 이 링크는 팀 플러그인의 `skills/browser/` 를 가리킨다. 링크가 아직 없으면 읽기 전용 검사는 빠진 파일을 "없음" 으로 표시한다.
 
 `.claude-plugin/` 은 내보내는 대상이 아니다. 스킬 디렉터리 밖에 있어 내보내기가 읽지 않는다.
 
@@ -155,7 +140,7 @@
 | 명령 | 확인하는 것 |
 | --- | --- |
 | `node scripts/run-tests.ts` | 저장소의 모든 node 테스트와 tsc |
-| `node scripts/runtime-policy.ts --pending` | 허용 목록 밖의 새 Python·셸 파일과 JS 진입이 없다. 영역마다 남은 파일 수를 낸다 |
+| `node scripts/runtime-policy.ts --pending` | 허용 목록 밖의 새 Python, 셸 파일과 JS 진입이 없다. 영역마다 남은 파일 수를 낸다 |
 | `node scripts/run-tests.ts scripts/tests` | 스킬 원본 디렉터리와 두 매니페스트의 `skills` 배열이 일치한다. `version` 은 `.claude-plugin/plugin.json` 에 있고 플러그인 CHANGELOG 의 첫 버전과 같다. 마켓플레이스의 소스가 `./` 다. `export-to-team.spec.ts` 가 `export-to-team.ts` 의 인자 처리와 `--source-ref` 를 임시 저장소로 확인한다 |
 | `node scripts/test-plugin-install.ts` | 격리된 설정 폴더에서 `.claude-plugin/plugin.json` 의 `skills` 에 등록한 스킬이 모두 인식된다. 캐시에 원본이 남고 형제 참조와 도구 탐색이 된다 |
 
@@ -174,21 +159,21 @@
 | 항목 | 규칙 |
 | --- | --- |
 | Node 버전 | 24 이상. 고른 이유는 [ADR-011](adr/011-node-24-minimum.md) 이 소유한다. 값의 원본은 `scripts/runtime-policy.json` 의 `min_node` 이고, 진입이 줄 머리에 적은 `const MIN_NODE = [a, b]` 를 저장소 검사가 그 값과 대조한다 |
-| 언어 | TypeScript. Python·셸 파일을 두지 않는다. JS 는 `scripts/runtime-policy.json` 의 `entry_js` 와 `legacy` 에 적은 진입만 둔다. 옮기는 동안 남은 파일은 같은 파일의 `pending` 이 영역별로 허용한다 |
+| 언어 | TypeScript. Python, 셸 파일을 두지 않는다. JS 는 `scripts/runtime-policy.json` 의 `entry_js` 와 `legacy` 에 적은 진입만 둔다. 옮기는 동안 남은 파일은 같은 파일의 `pending` 이 영역별로 허용한다 |
 | 문법 | 타입 제거가 지우는 문법만 쓴다. `enum`, `namespace`, 생성자 매개변수 속성을 쓰지 않는다. 상대 import 에 `.ts` 를 적고, 타입만 가져오면 `import type` 이다 |
-| 의존 | 의존은 루트 `package.json` 에 정확한 버전으로 두고 `package-lock.json` 을 커밋한다. `node_modules` 는 커밋하지 않는다. 사용자 머신은 Claude Code 가 설치하고 체크아웃·워크트리·CI 는 `npm ci` 로 설치한다. bare import 는 `scripts/runtime-policy.json` 의 `bare_imports` 짝에서만 쓴다([ADR-030](adr/030-plugin-npm-dependencies.md)) |
+| 의존 | 의존은 루트 `package.json` 에 정확한 버전으로 두고 `package-lock.json` 을 커밋한다. `node_modules` 는 커밋하지 않는다. 사용자 머신은 Claude Code 가 설치하고 체크아웃, 워크트리, CI 는 `npm ci` 로 설치한다. bare import 는 `scripts/runtime-policy.json` 의 `bare_imports` 짝에서만 쓴다([ADR-030](adr/030-plugin-npm-dependencies.md)) |
 | import 범위 | 스킬과 도구는 자기 폴더, Node 내장 모듈, `bare_imports` 에 적은 의존만 import 한다. 팀 저장소와 플러그인 캐시가 폴더 밖 배치를 보장하지 않는다 |
 | 호출 꼴 | 문서는 `node "$SKILL_DIR/scripts/<이름>.ts"` 로 부른다 |
 | 테스트 | `node:test` 의 `*.spec.ts` 를 `tests/` 아래 둔다. 돌리는 명령은 `node scripts/run-tests.ts` 이고 묶음 찾기는 그 머리 주석이 소유한다. `*.test.ts` 는 `claude plugin test .` 가 고르므로 쓰지 않는다 |
 | 주석 | 한국어로 쓴다. 함정에는 이유 주석을 단다. 머리 주석이 사용법, 옵션, 종료 코드를 소유하고 문서는 그것을 옮겨 적지 않는다 |
-| 저장소 검사 | `node scripts/runtime-policy.ts`. 허용 목록 밖의 새 Python·셸 파일과 JS 진입을 파일 이름과 함께 낸다. `scripts/tests/runtime-policy.spec.ts` 가 테스트로 돌린다 |
+| 저장소 검사 | `node scripts/runtime-policy.ts`. 허용 목록 밖의 새 Python, 셸 파일과 JS 진입을 파일 이름과 함께 낸다. `scripts/tests/runtime-policy.spec.ts` 가 테스트로 돌린다 |
 
 ## orch 코어와 핸들러
 
 이 절은 orch 개편 뒤의 구조다([ADR-009](adr/009-orch-event-handlers.md), [ADR-040](adr/040-orch-typescript-runtime.md)).
 머지 순서 파일(`state/order.json`), 뒤처진 draft 의 base 합치기(`pipeline.update_behind_drafts`), 문서 PR 바로 머지, 배포 묶기, `ci-missing` 은 아직 구현하지 않았다. 뒤처진 PR 의 base 합치기는 `pipeline.refresh_slots`([ADR-020](adr/020-orch-loop-refresh.md)), 머지할 수 있는 PR 을 머지 큐에 거는 자동 머지는 `queue.auto_merge`([ADR-016](adr/016-orch-auto-merge.md))로 켠다.
 이 문서의 그 부분은 설계이고, 지금 동작은 `skills/orch/SKILL.md` 와 `skills/orch/references/` 가 소유한다.
-이벤트의 시점은 [flow.md](flow.md) 의 「orch 이벤트」, 핸들러 입력과 설정 키는 [data-schema.md](data-schema.md) 가 소유한다.
+이벤트의 시점은 [flow.md](flow.md) 의 "orch 이벤트", 핸들러 입력과 설정 키는 [data-schema.md](data-schema.md) 가 소유한다.
 
 ### 사용자 결정 (2026-10-24)
 
@@ -225,7 +210,7 @@ skills/orch/tests/                테스트와 테스트 데이터
 
 파일별 책임은 파일 맨 위 설명을 따른다. 옛 Python 출력과 호환되는 규칙은 [`lib/py.ts`](../skills/orch/scripts/lib/py.ts)에 있다.
 
-`skills/orch/scripts/` 의 명령은 외부 조회·기록에 `lib/`, 값 판정에 `core/` 를 import 한다. core 는 실행 모듈을 import 하지 않는다. 명령끼리는 import 하지 않고 자식 프로세스로 부른다.
+`skills/orch/scripts/` 의 명령은 외부 조회, 기록에 `lib/`, 값 판정에 `core/` 를 import 한다. core 는 실행 모듈을 import 하지 않는다. 명령끼리는 import 하지 않고 자식 프로세스로 부른다.
 `modules/work-board/` 의 `path.ts` 와 `item.ts` 는 보드 파일의 기본 위치와 항목 형식, 줄 지문을 정의한다. orch 와 보드 편집 명령이 두 파일을 참조한다.
 `modules/file-lock.ts` 는 대상 파일 옆의 잠금 파일을 관리한다. 보드 편집 명령과 orch 상태 파일 쓰기에서 같은 잠금 규칙을 쓴다.
 orch 는 하위 프로세스로 보드 편집 명령을 실행한다. work-board 의 조회 명령은 worker, 머지 큐, 승인 대기 등의 상태를 읽을 때 orch 모듈을 참조한다.
@@ -233,7 +218,7 @@ orch 는 하위 프로세스로 보드 편집 명령을 실행한다. work-board
 
 ### 실행 규칙
 
-저장소 전체 규칙은 「저장소 실행 규칙」 이 소유한다. 아래는 orch 만의 규칙이다.
+저장소 전체 규칙은 "저장소 실행 규칙" 이 소유한다. 아래는 orch 만의 규칙이다.
 
 | 항목 | 규칙 |
 | --- | --- |
@@ -255,7 +240,6 @@ orch 는 하위 프로세스로 보드 편집 명령을 실행한다. work-board
 | 문서 PR 바로 머지 | 루프 | `pipeline.docs_merge`, `queue.docs_glob` |
 | 원격 브랜치 삭제, 쌓인 PR 의 base 옮기기 | `after-merge` 코어 동작, 틱 | 없음 |
 | 배포를 간격으로 묶기 | `after-queue` 묶기 | `pipeline.after_queue_interval_sec`, `after-queue.ts` |
-| CI 없음 알림 | `ci-missing` | `pipeline.ci_missing_after_sec`, `ci-missing.ts` |
 | 로컬 검증 뒤 머지 | 합친 사본 만들기와 HEAD 대조 | `verify-merged.ts` |
 | 충돌 판정 | `lib/git.ts` 의 merge-tree 한 벌. 사용처는 `lib/conflicts.ts` 머리 주석이 소유한다 | 없음 |
 | 충돌한 PR | 기존 worker 에게 base 를 합치라는 지시. 끝난 dispatch 는 남은 터미널에 후속 지시서로 이어 쓴다. 이어 쓰지 못하면 알림 | 없음 |
@@ -271,7 +255,7 @@ orch 는 하위 프로세스로 보드 편집 명령을 실행한다. work-board
 | --- | --- | --- |
 | worker 터미널 직접 입력 금지 | PreToolUse hook, 가드 shim | PreToolUse hook 은 대상이 worker 터미널이면 거부한다. 대상이 변수이거나 조회가 실패해도 거부한다. 가드 shim 은 핸들러의 `orca terminal send` 를 대상과 무관하게 거부한다. 핸들러는 worker 에게 쓸 일이 없고, 보내는 일은 `send-to-worker` 가 한다 |
 | 다른 사람 PR 제외 | `lib/gh.ts` | 루프, 원격 브랜치 정리, 충돌 알림, ready 전환은 `pipeline.authors` 의 PR 만 본다 |
-| 머지와 base 합치기는 코어만 | 가드 shim, `lib/gh.ts` | 핸들러의 코어 전용 머지와 base 합치기 호출(CLI, REST, GraphQL)을 거부한다. 거부 목록은 `lib/guard/guard.ts` 머리 주석이 소유한다. 가드는 실수 방지 장치이고 보안 경계가 아니다. 코어는 머지 차례가 온 PR 과 `pipeline.refresh_slots` 의 최신화 대상인 ready PR 에 base 를 합친다 |
+| 머지와 base 합치기는 코어만 | 가드 shim, `lib/gh.ts` | 핸들러의 코어 전용 머지와 base 합치기 호출을 거부한다. 거부 목록은 `lib/guard/guard.ts` 머리 주석이 소유한다. 가드의 책임은 실수 방지에 한정된다. 코어는 머지 차례가 온 PR 과 `pipeline.refresh_slots` 의 최신화 대상인 ready PR 에 base 를 합친다 |
 | 무거운 검사 대기열 | `heavy-slot.ts` | 같은 PC 의 무거운 검사를 자리 수로 제한한다 |
 | 지시서 삭제 | `lib/spec.ts` 한 경로 | 살아 있는 dispatch 의 지시서와, 그 목록을 읽지 못한 실행에서는 옮기지 않는다. 나머지는 휴지통으로 옮긴다 |
 
