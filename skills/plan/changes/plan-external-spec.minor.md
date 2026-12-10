@@ -1,1 +1,0 @@
-- 기능 계획의 `spec` 과 `design` 에 다른 저장소 문서를 `<저장소>:<경로>@<커밋 SHA>` 로 적으면 `check_feature.ts` 가 주 checkout 옆 그 저장소의 고정 커밋에서 읽는다

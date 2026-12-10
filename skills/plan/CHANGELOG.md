@@ -1,5 +1,9 @@
 # CHANGELOG: plan
 
+## 0.19.0 (2026-12-10)
+
+- 기능 계획의 `spec` 과 `design` 에 다른 저장소 문서를 `<저장소>:<경로>@<커밋 SHA>` 로 적으면 `check_feature.ts` 가 주 checkout 옆 그 저장소의 고정 커밋에서 읽는다
+
 ## 0.18.0 (2026-12-10)
 
 - `adr-docs.ts check --changed-since` 가 새로 더한 ADR 의 `decision-type` 이 `domain-policy` 이면 `ADR_POLICY_TYPE` 경고를 낸다. 종료 코드는 바뀌지 않는다.
