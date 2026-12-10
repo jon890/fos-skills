@@ -25,7 +25,7 @@
 
 import * as z from 'zod'
 import { taskAdapterOf } from './task-adapters.ts'
-import { autoMergeConfig, DEFAULT_AUTO_MERGE, DEFAULT_BLOCKED_AFTER_SEC, DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC, DEFAULT_REVIEW_REQUEST_AFTER_SEC, LEGACY_REVIEW_KEYS, REVIEW_CONFIG_KEYS } from './auto-merge.ts'
+import { autoMergeConfig, DEFAULT_AUTO_MERGE, DEFAULT_BLOCKED_AFTER_SEC, DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC, DEFAULT_REVIEW_MAX_ROUNDS, DEFAULT_REVIEW_REQUEST_AFTER_SEC, LEGACY_REVIEW_KEYS, REVIEW_CONFIG_KEYS } from './auto-merge.ts'
 import { autoAdvanceOf } from './auto-advance.ts'
 import { DEFAULT_WAIT_EVENT_TIMEOUT_SEC, waitEventsOf } from './wait-events.ts'
 import {
@@ -203,6 +203,7 @@ const REVIEW_ENTRY: Check = {
     trusted_bots: { text: '영수증으로 리뷰를 인정할 봇 목록({login, receipt_marker, reviewed_commit, request_comment})', default: none('봇 영수증을 보지 않는다') },
     request_after_sec: { text: '믿는 봇에게 리뷰를 다시 요청하기까지 기다리는 초', default: value(DEFAULT_REVIEW_REQUEST_AFTER_SEC) },
     gate_request_after_sec: { text: '머지 전 검사가 믿는 봇에게 리뷰를 다시 요청하기까지 기다리는 초', default: value(DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC) },
+    max_rounds: { text: '믿는 봇 영수증으로 세는 리뷰 회차 상한. 첫 리뷰를 포함한다', default: value(DEFAULT_REVIEW_MAX_ROUNDS) },
   }),
   check: (value) => {
     try {

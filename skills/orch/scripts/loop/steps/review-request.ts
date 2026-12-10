@@ -3,7 +3,8 @@
 // 요청 뒤에도 봇이 실행에 실패했는지 주기마다 다시 확인한다.
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { DEFAULT_REVIEW_REQUEST_AFTER_SEC } from '../../core/auto-merge.ts'
+import { DEFAULT_REVIEW_MAX_ROUNDS, DEFAULT_REVIEW_REQUEST_AFTER_SEC } from '../../core/auto-merge.ts'
+import { reviewCapLine } from '../../lib/review-bot.ts'
 import { withOwnerLock } from '../../lib/owner-lock.ts'
 import { makeParent, pathOf } from '../../lib/paths.ts'
 import { requestBotReview } from '../../lib/review-request.ts'
@@ -47,13 +48,14 @@ export function requestMissingBotReviews(ctx: StepContext, state: StepState, now
         }
         if (now - previous.since < delay) continue
 
-        const result = requestBotReview(ctx.repo, pr, pr.head, bots, 'loop')
+        const result = requestBotReview(ctx.repo, pr, pr.head, bots, 'loop', review.maxRounds ?? DEFAULT_REVIEW_MAX_ROUNDS)
         if (result.kind === 'failed' || result.kind === 'exhausted') {
           failures.push(`#${pr.number} ${result.reason}`)
           continue
         }
         previous.since = now
         if (result.kind === 'posted') log(`BOT-REVIEW-REQUEST #${pr.number} ${pr.head.slice(0, 8)}`)
+        if (result.kind === 'capped') log(reviewCapLine(pr.number, result.rounds, result.limit))
       }
       writeFileSync(`${file}.tmp`, `${JSON.stringify(records, null, 2)}\n`)
       renameSync(`${file}.tmp`, file)
