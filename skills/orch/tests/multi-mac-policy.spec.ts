@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import {
+  inboxSender,
   judgeOrca,
   judgeShell,
   loadRepoConfig,
@@ -475,5 +476,92 @@ describe('multi-mac-policy 설정과 보조 함수', () => {
       { text: 'f g', dynamic: false, quoted: true, plain: 1 },
       { text: '$(h)', dynamic: true, quoted: false },
     ])
+  })
+})
+
+describe('multi-mac-policy 원격 지정 없는 reply 판정', () => {
+  const LOCAL = 'term_worker'
+  const REMOTE = 'term_far on peer-device'
+  const senders: Record<string, string> = { msg_local: LOCAL, msg_remote: REMOTE }
+  const lookup = (id: string) => senders[id] ?? null
+  const reply = (command: string, over: Partial<Context> = {}) => shell(command, { sender: lookup, ...over })
+
+  test('같은 맥 worker 가 보낸 메일에 하는 reply 는 지금처럼 통과한다', () => {
+    for (const command of [
+      'orca orchestration reply --id msg_local --body 그렇게 한다',
+      'orca orchestration reply --id=msg_local --body-file - --run run_x --from run:run_x',
+    ]) assert.equal(reply(command).allow, true, command)
+  })
+
+  test('다른 맥에서 온 메일에 하는 reply 는 막고 같은 내용을 send --on 으로 보내는 명령을 보인다', () => {
+    const verdict = reply('orca orchestration reply --id msg_remote --body 회사자료')
+    assert.equal(verdict.allow, false)
+    if (verdict.allow) return
+    assert.match(verdict.reason, /다른 맥\(peer-device\)/)
+    assert.match(verdict.reason, /orca orchestration send --on peer-mac --to term_peer --subject/)
+    assert.match(verdict.reason, /orch question close/)
+  })
+
+  test('받은편지함에서 메일을 찾지 못했거나 조회가 실패하면 막는다', () => {
+    const verdict = reply('orca orchestration reply --id msg_unknown --body b')
+    assert.equal(verdict.allow, false)
+    if (!verdict.allow) assert.match(verdict.reason, /찾지 못해/)
+  })
+
+  test('--id 가 변수이거나 없거나 두 번 적혀 확인할 수 없으면 막는다', () => {
+    let asked = 0
+    const counting = (id: string) => (asked++, lookup(id))
+    for (const command of [
+      'orca orchestration reply --id "$MSG" --body b',
+      'orca orchestration reply --body b',
+      'orca orchestration reply --id msg_local --id msg_remote --body b',
+    ]) assert.equal(reply(command, { sender: counting }).allow, false, command)
+    assert.equal(asked, 0)
+  })
+
+  test('머신 정책 파일이 없는 맥은 받은편지함을 조회하지 않고 reply 를 통과시킨다', () => {
+    let asked = 0
+    const missing = { ok: false as const, missing: true, error: '머신 정책(/x)이 없다' }
+    const verdict = reply('orca orchestration reply --id msg_remote --body b', { policy: missing, sender: () => (asked++, REMOTE) })
+    assert.equal(verdict.allow, true)
+    assert.equal(asked, 0)
+  })
+
+  test('머신 정책이 깨진 맥도 다른 맥 메일에 하는 reply 는 막고 같은 맥 메일은 통과한다', () => {
+    const broken = { ok: false as const, missing: false, error: '머신 정책이 틀렸다' }
+    assert.equal(reply('orca orchestration reply --id msg_remote --body b', { policy: broken }).allow, false)
+    assert.equal(reply('orca orchestration reply --id msg_local --body b', { policy: broken }).allow, true)
+  })
+
+  test('상대가 여럿이면 보낸 쪽 장치 이름으로 고른 상대를 send 명령에 적는다', () => {
+    const policy = {
+      ...POLICY,
+      peers: [...POLICY.peers, { id: 'env-peer-2', names: ['second-mac'], addresses: [], devices: ['peer-device'] }],
+      repos: [...POLICY.repos, { repo: 'jon890/fos-skills', peer: 'env-peer-2', coordinators: ['term_second'] }],
+    }
+    const repoConfig = { version: 1 as const, peers: [...REPO_CONFIG.peers, { id: 'env-peer-2', environment: 'second-mac', coordinator: 'term_second' }] }
+    const verdict = reply('orca orchestration reply --id msg_remote --body b', { policy: { ok: true, value: policy }, repoConfig: { ok: true, value: repoConfig } })
+    assert.equal(verdict.allow, false)
+    if (!verdict.allow) assert.match(verdict.reason, /send --on second-mac --to term_second /)
+  })
+
+  test('inboxSender 는 받은편지함 JSON 에서 메일 id 의 보낸 쪽을 읽고, 없거나 실패하면 null 을 돌려준다', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reply-lookup-'))
+    const fake = join(dir, 'orca')
+    const previous = process.env.ORCA
+    try {
+      const inbox = JSON.stringify({ ok: true, result: { messages: [{ id: 'msg_a', from: REMOTE }, { id: 'msg_b', from_handle: LOCAL }] } })
+      writeFileSync(fake, `#!/bin/sh\n[ "$1 $2" = "orchestration inbox" ] || exit 9\nprintf '%s' '${inbox}'\n`, { mode: 0o755 })
+      process.env.ORCA = fake
+      assert.equal(inboxSender('msg_a'), REMOTE)
+      assert.equal(inboxSender('msg_b'), LOCAL)
+      assert.equal(inboxSender('msg_none'), null)
+      writeFileSync(fake, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+      assert.equal(inboxSender('msg_a'), null)
+    } finally {
+      if (previous === undefined) delete process.env.ORCA
+      else process.env.ORCA = previous
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

@@ -24,6 +24,11 @@
 //      상대 코디네이터 세션이 다시 떠 터미널이 바뀌어도 사람이 정책을 고치지 않게 하려는 것이다(docs/features/instance-distribution/design.md DECISION16).
 //      그 규칙의 상대는 받은 메시지를 Orca 가 적는 보낸 쪽 장치 이름(peers[].devices)으로 알아본다. 주소는 `[orch 주소 변경]` 메시지로 저장소 설정만 바뀐다
 //   7. 제목과 본문에 비공개 낱말(lib/private-words.ts)이 없다
+//
+// 원격 지정이 없는 `orchestration reply`: Orca 는 다른 서버에서 온 메일에 하는 reply 를 옵션 없이도 그 서버로 보낸다.
+// 머신 정책 파일이 있는 맥에서는 --id 의 메일을 로컬 받은편지함(orca orchestration inbox)에서 찾아 보낸 쪽을 본다.
+// 보낸 쪽이 다른 맥 꼴(`<handle> on <장치 이름>`)이거나, 찾지 못했거나, 조회가 실패했거나, --id 가 글자 그대로가 아니면 막고
+// 같은 내용을 send --on 으로 보내는 명령을 보인다. 같은 맥 메일에 하는 reply 는 통과한다. 머신 정책 파일이 없는 맥은 판정하지 않는다
 
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -279,6 +284,8 @@ export type Context = {
   repoConfig?: Loaded<RepoConfig>
   visibility?: (cwd: string) => Visibility
   privateWords?: Array<{ word: string; line: number }>
+  // reply 할 메일의 보낸 쪽. 찾지 못하거나 조회가 실패하면 null 이다. 테스트가 바꿔 끼운다
+  sender?: (id: string) => string | null
 }
 
 export type Verdict = { allow: true } | { allow: false; reason: string }
@@ -299,8 +306,60 @@ function quickVisibility(cwd: string): Visibility {
   })
 }
 
+// 받은편지함은 최신 메일부터 돌려준다. 이보다 오래된 메일은 찾지 못한 것으로 보고 막는다
+export const INBOX_LOOKUP_LIMIT = 2000
+
+// orca 를 PATH 로 부른다. 래퍼가 앞에 있어도 inbox 는 교차 맥 호출이 아니라 그대로 진짜 orca 로 넘어간다
+export function inboxSender(id: string): string | null {
+  const done = spawnSync(process.env.ORCA || 'orca', ['orchestration', 'inbox', '--json', '--limit', String(INBOX_LOOKUP_LIMIT)], { encoding: 'utf8', timeout: 5_000, maxBuffer: 64 * 1024 * 1024 })
+  if (done.status !== 0) return null
+  try {
+    const messages = (JSON.parse(done.stdout) as { result?: { messages?: unknown } }).result?.messages
+    if (!Array.isArray(messages)) return null
+    const found = messages.find((m) => isObj(m) && m.id === id) as Record<string, unknown> | undefined
+    const from = found?.from ?? found?.from_handle
+    return typeof from === 'string' && from !== '' ? from : null
+  } catch {
+    return null
+  }
+}
+
+// 다른 맥에서 온 메일의 보낸 쪽 꼴. lib/handoff-records.ts 의 remoteSender 와 같다
+const remoteDevice = (from: string): string | null => /^\S+ on (\S.*)$/.exec(from)?.[1].trim() ?? null
+
+function replyGuide(why: string, ctx: Context, policy: MachinePolicy, device: string | null): Verdict {
+  let target = { environment: '<상대 환경>', coordinator: '<상대 코디네이터>' }
+  try {
+    const config = ctx.repoConfig ?? loadRepoConfig(repoConfigPath(ctx.cwd))
+    if (config.ok) {
+      const byDevice = device === null ? undefined : config.value.peers.find((p) => policy.peers.find((q) => q.id === p.id)?.devices?.includes(device))
+      const pick = byDevice ?? (config.value.peers.length === 1 ? config.value.peers[0] : undefined)
+      if (pick) target = pick
+    }
+  } catch {
+    // 저장소 설정을 읽지 못하면 자리 표시만 보인다
+  }
+  const send = `orca orchestration send --on ${target.environment} --to ${target.coordinator} --subject "<제목>" --body "<reply 로 보내려던 본문>"`
+  return { allow: false, reason: `orch 두 맥 경계: ${why}. 다른 맥 메일에는 reply 대신 같은 내용을 send 로 보낸다: ${send}. 질문에 답했으면 orch question close <질문 id> --reason <이유> 로 닫는다. 설정과 점검은 skills/orch/references/multi-mac.md 를 따른다` }
+}
+
+function judgeLocalReply(call: OrcaCall, ctx: Context): Verdict {
+  const policy = ctx.policy ?? loadMachinePolicy()
+  if (!policy.ok && policy.missing) return { allow: true }
+  const value = policy.ok ? policy.value : { version: 1 as const, role: 'personal' as const, owner: '', peers: [], repos: [] }
+  const ids = call.options.get('--id') ?? []
+  if (ids.length !== 1 || ids[0].dynamic || ids[0].text === '') return replyGuide('reply 의 `--id` 가 글자 그대로 적은 값 하나가 아니라 같은 맥 메일인지 확인할 수 없다', ctx, value, null)
+  const id = ids[0].text
+  const from = (ctx.sender ?? inboxSender)(id)
+  if (from === null) return replyGuide(`reply 할 메일(${id})을 로컬 받은편지함에서 찾지 못해 같은 맥 메일인지 확인할 수 없다`, ctx, value, null)
+  const device = remoteDevice(from)
+  if (device !== null) return replyGuide(`메일 ${id} 는 다른 맥(${device})에서 왔다. Orca 는 그 reply 를 상대 맥으로 보내 send 의 검사를 거치지 않는다`, ctx, value, device)
+  return { allow: true }
+}
+
 export function judgeOrca(call: OrcaCall, ctx: Context): Verdict {
   if (!call.remote && call.uncertain) return deny('orca 의 위치 인자나 옵션 이름 자리에 변수나 명령 치환이 있어 원격 지정인지 확인할 수 없다. 글자 그대로 적는다')
+  if (!call.remote && call.positionals[0] === 'orchestration' && call.positionals[1] === 'reply') return judgeLocalReply(call, ctx)
   if (!call.remote) return { allow: true }
   if (!ctx.agent || !VERIFIED_AGENTS.includes(ctx.agent)) return deny(`정식 경계를 확인한 에이전트(${VERIFIED_AGENTS.join(', ')})가 아닌 실행 환경(${ctx.agent ?? '판별 못 함'})의 교차 맥 호출이다`)
   const policy = ctx.policy ?? loadMachinePolicy()
