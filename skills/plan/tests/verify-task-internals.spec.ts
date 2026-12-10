@@ -41,6 +41,11 @@ test('vagueScope 는 명사 수식어를 빼고 지시를 잡는다', () => {
   for (const line of ['전체 삭제한다', '전체 삭제를 한다', '전체 삭제.', '모듈 전체 교체하여 반영한다']) assert.equal(vagueScope(line), true, line)
 })
 
+test('test- 로 시작하는 운영 코드는 테스트가 아니고 테스트 폴더 안의 같은 이름은 테스트다', () => {
+  for (const rel of ['tools/scripts/core/test-times.ts', 'src/test-utils.ts', 'test-runner.js']) assert.equal(isTest(rel), false, rel)
+  for (const rel of ['tests/test-app.py', 'src/__tests__/test-x.ts', 'test_app.py']) assert.equal(isTest(rel), true, rel)
+})
+
 test('하이픈 테스트 이름과 모듈 이름 판정', () => {
   assert.equal(isTest('scripts/test-app.py'), false)
   for (const rel of ['scripts/test_app.py', 'src/scripts/test_x.py', 'scripts/foo/test_x.py']) assert.equal(isTest(rel), true, rel)

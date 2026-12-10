@@ -118,9 +118,10 @@ const BSD_SED = pyre(/sed\s.*\\b/)
 const DOC_PATH = pyre(/`((?:[A-Za-z0-9_.-]+\/)*docs\/[^`\s]+)`/g)
 const TEST_DIRS = new Set(['test', 'tests', '__tests__'])
 // `-spec.js` 는 테스트 이름이 아니다. `bottom-panel-spec.js` 같은 운영 코드의 이름이라 spec 은 `.spec.ts` 와 `_spec.rb` 처럼 `.` 나 `_` 로 이은 것만 본다
-const TEST_NAME = /^test[_-]|(?:Test|Tests)\.[^.]+$|[._-]test\.[^.]+$|[._]spec\.[^.]+$/
-// 테스트 디렉터리 안에서만 테스트로 보는 이름이다. `UserSpec.java`, `AppIT.java` 같은 JVM 규칙이다
-const RUNNABLE_NAME = /(?:Spec|IT)\.[^.]+$/
+// 접두사는 Python 관례인 `test_` 만 본다. `test-times.ts` 같은 운영 코드가 있고, 테스트 폴더 안의 `test-app.py` 는 TEST_DIRS 와 RUNNABLE_NAME 이 잡는다
+const TEST_NAME = /^test_|(?:Test|Tests)\.[^.]+$|[._-]test\.[^.]+$|[._]spec\.[^.]+$/
+// 테스트 디렉터리 안에서만 테스트로 보는 이름이다. `UserSpec.java`, `AppIT.java` 같은 JVM 규칙과 `tests/test-app.py` 같은 하이픈 접두사다
+const RUNNABLE_NAME = /^test-|(?:Spec|IT)\.[^.]+$/
 const BUNDLE = /\$(?:SKILL_DIR|\{SKILL_DIR\})|~\/\.(?:claude|codex)\/skills|\$HOME\/\.(?:claude|codex)\/skills/
 const CODE_SUFFIXES = new Set(['.java', '.kt', '.groovy', '.scala', '.py', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.go', '.rs', '.cs', '.rb', '.php', '.swift', '.sh', '.bash', '.c', '.cpp'])
 const SHELL = new Set(['', 'bash', 'sh', 'shell', 'zsh'])
@@ -139,7 +140,6 @@ export function isTest(rel: string): boolean {
   const dirs = parts.slice(0, -1)
   if (dirs.some((p) => TEST_DIRS.has(p)) || TEST_DIRS.has(parts.at(-1)!)) return true
   const name = parts.at(-1)!
-  if (dirs.at(-1) === 'scripts' && /^test-/.test(name)) return false
   if (!(CODE_SUFFIXES.has(pathSuffix(name)) || isGlob(name))) return false
   return dirs.some((p) => p === 'spec' || p === 'specs') || TEST_NAME.test(name)
 }
@@ -1202,7 +1202,8 @@ export function checkEstimatedSize(path: string, entries: Set<string>, repo: str
 
 // 인수 검증 표와 검증 명령에 적은 구체적인 테스트 파일을 추적 파일 및 신규 계획과 대조한다.
 export function checkTestReferences(path: string, text: string, entries: Entry[], repo: string, out: string[]): void {
-  const refs = (text.match(/[A-Za-z0-9_.@/-]+\.(?:tsx?|jsx?|py|java|kt|mjs|sh|rb)(?![A-Za-z0-9_])/g) ?? []).filter(isTest)
+  // `verify-task*.spec.ts` 같은 glob 을 통째로 잡아야 아래 glob 제외가 걸린다. `[ab]` 는 닫는 괄호까지 있을 때만 glob 으로 본다
+  const refs = (text.match(/(?:[A-Za-z0-9_.@/*?-]|\[[^\]\s]*\])+\.(?:tsx?|jsx?|py|java|kt|mjs|sh|rb)(?![A-Za-z0-9_])/g) ?? []).filter(isTest)
   if (!refs.length) return
   const listed = capture(['git', '-C', repo, 'ls-files', '-z'])
   if (listed.code !== 0) return
