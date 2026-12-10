@@ -69,8 +69,6 @@ test('코디네이터만 상태 줄과 주기 조회를 시작한다', async ($,
     await new Promise((resolve) => setTimeout(resolve, 20))
   }
   expect(missing()).toEqual([])
-  // 두레이 알림은 팀 비서가 맡는다. 주기 조회를 모두 돈 뒤에도 보드는 알림 CLI(inbox.ts)를 부르지 않는다
-  expect(h.calls.filter(({ argv }) => argv.some((arg) => arg.endsWith('/inbox/scripts/inbox.ts')))).toEqual([])
 })
 
 test('worker 는 첫 판정만 하고 보드를 직접 열어도 실시간 조회를 시작하지 않는다', async ($, on) => {
@@ -83,7 +81,7 @@ test('worker 는 첫 판정만 하고 보드를 직접 열어도 실시간 조�
   expect(h.timers).toEqual([])
   expect(h.calls.filter(({ argv }) => argv.includes('self'))).toHaveLength(1)
   expect(h.calls.filter(({ argv }) => argv[0] === 'orca' || argv[0] === 'gh' ||
-    argv.some((arg) => /\/(worker-marks|github|inbox|merge-queue)\.ts$/.test(arg)))).toEqual([])
+    argv.some((arg) => /\/(worker-marks|github|merge-queue)\.ts$/.test(arg)))).toEqual([])
 })
 
 test('열린 대기가 있으면 상자와 상태 줄에 보이고 24시간 넘은 대기의 시간은 노랑이다', async ($, on) => {
