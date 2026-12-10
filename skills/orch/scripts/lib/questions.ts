@@ -17,6 +17,7 @@
 //     뺀 경보는 snapshot 의 limited 로 내고, 상주 루프가 로그에 LIMIT-SKIP 으로 한 번 남긴다.
 // 답 판정: 질문의 스레드에 worker 쪽으로 간 메시지(받는 쪽이 있고 Run 이 아닌 것)가 있으면 답한 것이다(ADR-015).
 // 아래 「닫은 질문」 에 적힌 질문도 미답변에서 뺀다.
+// 권한 요청 escalation 은 approve, deny 로 답해 스레드 답이 없다. 같은 approvalId 의 결과 status 가 있으면 뺀다(core/questions.ts 의 settledApprovals).
 // 보낸 쪽이 Run 인지 코디네이터 터미널인지는 보지 않는다. Orca 터미널에서는 `--from run:<run>` 이 거부돼 답의 보낸 쪽이 term_* 다.
 // 질문을 ack 했는지는 보지 않는다. worker 의 후속 메시지는 Run 으로 가서 답이 아니다.
 // 답은 질문을 보낸 쪽과 그 질문의 dispatch(`dispatch:<id>`)의 inbox 에서 각각 200건까지 읽는다.
@@ -31,7 +32,7 @@
 
 import { objectOr } from '../core/json.ts'
 import { isDecisionAck, isUserDecision } from '../core/decisions.ts'
-import { isQuestionCandidate, unanswered, ageSeconds, brief, dispatchOf, EXPIRED_MARK, isExpired } from '../core/questions.ts'
+import { approvalOf, isQuestionCandidate, settledApprovals, unanswered, ageSeconds, brief, dispatchOf, EXPIRED_MARK, isExpired } from '../core/questions.ts'
 import { limitResetsAt, stopDispatch, stopReason } from '../core/stop-reports.ts'
 import { limitedDispatches } from './worker-limited.ts'
 import type { Message, Notice } from '../core/questions.ts'
@@ -87,6 +88,17 @@ function readTaskStates(run: string, cache?: Map<string, TaskStates | null>): Ta
     cache?.set(run, null)
     process.stderr.write(`Task 종료 상태를 확인하지 못해 질문을 남긴다: ${String((e as Error)?.message ?? e).replace(/\s+/g, ' ')}\n`)
     return null
+  }
+}
+
+// 권한 요청의 결과 status 를 읽는다. 조회가 실패하면 stderr 에 알리고 빈 목록이다. 요청을 잃는 것보다 되풀이 알림이 낫다.
+// status 는 최근 100건까지만 나와 그보다 오래된 결과는 찾지 못하고 그 요청은 계속 알린다.
+function readStatuses(run: string): Message[] {
+  try {
+    return messages(orca(['check', '--run', run, '--all', '--types', 'status'])).filter((m) => m.run_id === run)
+  } catch (e) {
+    process.stderr.write(`권한 요청 결과를 확인하지 못해 요청을 남긴다: ${String((e as Error)?.message ?? e).replace(/\s+/g, ' ')}\n`)
+    return []
   }
 }
 
@@ -165,6 +177,15 @@ export function snapshot(run?: string | null, lookup: QuestionLookup = {}): { ru
       const task = context(message)[0]
       if (task && endedTasks.has(String(task))) candidates.delete(id)
     }
+  }
+  // 권한 요청은 결과가 별도 status 로 온다(core/questions.ts 의 settledApprovals). 열린 요청이 남을 때만 Run 의 status 를 한 번 읽는다
+  const approvals = [...candidates].filter(([, m]) => approvalOf(m))
+  if (approvals.length > 0) {
+    const settled = settledApprovals(approvals.map(([, m]) => m))
+    if (approvals.some(([, m]) => !settled.has(approvalOf(m)!.id))) {
+      for (const id of settledApprovals(readStatuses(run))) settled.add(id)
+    }
+    for (const [id, m] of approvals) if (settled.has(approvalOf(m)!.id)) candidates.delete(id)
   }
   // 질문마다 답이 올 수 있는 handle 이다. 보낸 쪽과 그 질문의 dispatch 다
   const handlesOf = (m: Message): string[] => {

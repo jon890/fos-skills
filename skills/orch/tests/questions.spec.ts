@@ -15,7 +15,7 @@ const SCRIPT = fileURLToPath(new URL('../scripts/wait/watch-questions.ts', impor
 
 // state.json 을 읽어 답한다. raw 가 있으면 그것을 그대로 내고 rc 로 끝난다.
 // check --all 은 부를 때마다 checkSeq 의 다음 값(ok 나 fail)을 따른다. 다 쓰면 마지막 값을 되풀이한다.
-// 받은 인자는 calls.jsonl 에 한 줄씩 적는다. 확장자 없는 실행 파일이라 타입 문법을 쓰지 않는다.
+// check --types status 는 statuses 를 낸다(statusFail 이면 실패). 받은 인자는 calls.jsonl 에 한 줄씩 적는다. 확장자 없는 실행 파일이라 타입 문법을 쓰지 않는다.
 const FAKE_ORCA = `#!/usr/bin/env node
 const fs = require('node:fs')
 const dir = process.env.FAKE_DIR
@@ -29,7 +29,10 @@ if (st.raw !== undefined) {
 }
 const sub = argv[1]
 if (sub === 'run-current') reply({ run: st.current ? { id: st.current } : null })
-else if (sub === 'check' && argv.includes('--all')) {
+else if (sub === 'check' && argv[argv.indexOf('--types') + 1] === 'status') {
+  if (st.statusFail) { process.stderr.write('status offline'); process.exit(1) }
+  reply({ messages: st.statuses || [] })
+} else if (sub === 'check' && argv.includes('--all')) {
   const counter = dir + '/all-count'
   const n = fs.existsSync(counter) ? Number(fs.readFileSync(counter, 'utf8')) : 0
   fs.writeFileSync(counter, String(n + 1))
@@ -287,6 +290,68 @@ describe('snapshot', () => {
     const restLost = message('msg_rest_lost', 'escalation', { subject: 'Worker lost without reporting', payload: { dispatchId: 'd', stopReason: 'lost' } })
     fake({ all: { messages: [quiet, rest, errored, restError, restLost] }, peek: { messages: [] } })
     assert.deepEqual(snapshot('r').pending.map((m) => m.id), ['msg_stop_b', 'msg_rest_b', 'msg_rest_lost'])
+  })
+
+  // 실측(2026-12-06) Orca 권한 요청과 그 결과 status 의 payload 꼴. 판정은 approval 의 approvalId 와 state 만 본다
+  const permission = (id: string, approvalId: string) => message(id, 'escalation', {
+    subject: 'Worker is waiting for permission',
+    from_handle: 'term_w',
+    payload: JSON.stringify({ taskId: 't', dispatchId: 'd', handle: 'term_w', stopReason: 'needs-input', approval: { v: 1, approvalId, state: 'open', allowedActions: ['allow', 'deny'] } }),
+  })
+  const approvalResult = (id: string, approvalId: string, state: string) => message(id, 'status', {
+    subject: 'Worker approval answered',
+    from_handle: 'term_w',
+    thread_id: null,
+    payload: JSON.stringify({ taskId: 't', dispatchId: 'd', handle: 'term_w', approval: { v: 1, approvalId, state, outcome: { by: 'coordinator', decision: 'allow' } } }),
+  })
+
+  test('승인이나 거절로 답한 권한 요청은 결과 status 를 보고 다시 알리지 않는다', () => {
+    const answered = permission('msg_stop_a', 'apr_a')
+    const expired = permission('msg_stop_b', 'apr_b')
+    fake({
+      all: { messages: [answered, expired] },
+      statuses: [approvalResult('msg_stop_ra', 'apr_a', 'answered'), approvalResult('msg_stop_rb', 'apr_b', 'expired')],
+    })
+    assert.deepEqual(snapshot('r').pending, [])
+    assert.ok(calls().some((c) => c[0] === 'check' && c.at(-1) === 'status'))
+    // 답을 확인한 요청은 답변 메일함을 읽지 않는다
+    assert.ok(!calls().some((c) => c[0] === 'inbox'))
+  })
+
+  test('요청 payload 자체가 answered 면 status 를 읽지 않고 뺀다', () => {
+    const q = permission('msg_stop_a', 'apr_a')
+    const payload = JSON.parse(String(q.payload))
+    payload.approval.state = 'answered'
+    fake({ all: { messages: [{ ...q, payload }] } })
+    assert.deepEqual(snapshot('r').pending, [])
+    assert.ok(!calls().some((c) => c.at(-1) === 'status'))
+  })
+
+  test('결과가 없거나 다른 요청, 다른 Run 의 결과뿐인 권한 요청은 지금처럼 미답변으로 알린다', () => {
+    const open = permission('msg_stop_a', 'apr_a')
+    fake({
+      all: { messages: [open] },
+      statuses: [approvalResult('msg_stop_rx', 'apr_other', 'answered'), { ...approvalResult('msg_stop_ry', 'apr_a', 'answered'), run_id: 'other' }],
+    })
+    assert.deepEqual(snapshot('r').pending.map((m) => m.id), ['msg_stop_a'])
+  })
+
+  test('권한 요청 결과 조회가 실패하면 한 줄 알리고 요청을 남긴다', () => {
+    const open = permission('msg_stop_a', 'apr_a')
+    fake({ all: { messages: [open] }, statusFail: true })
+    const stderr = mock.method(process.stderr, 'write', () => true)
+    try {
+      assert.deepEqual(snapshot('r').pending.map((m) => m.id), ['msg_stop_a'])
+      assert.ok(stderr.mock.calls.some((c) => String(c.arguments[0]).includes('권한 요청 결과를 확인하지 못해')))
+    } finally {
+      stderr.mock.restore()
+    }
+  })
+
+  test('권한 요청이 없으면 status 를 읽지 않는다', () => {
+    fake({ all: { messages: [message()] }, inbox: { 'dispatch:d': [answer()] } })
+    assert.deepEqual(snapshot('r').pending, [])
+    assert.ok(!calls().some((c) => c.at(-1) === 'status'))
   })
 
   // 실측(2026-12-01) Orca 사용 한도 경보의 payload 키. 판정은 failureKind 와 resetsAt 만 본다
