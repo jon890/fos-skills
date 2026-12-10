@@ -70,6 +70,26 @@ describe('orca 래퍼', () => {
     assert.equal(existsSync(log), false)
   })
 
+  test('원격 지정 없는 reply 는 다른 맥 메일이면 막고 같은 맥 worker 메일이면 진짜 orca 로 넘긴다', () => {
+    const bin = join(fx.root, 'reply-bin')
+    mkdirSync(bin, { recursive: true })
+    const replies = join(fx.root, 'reply.log')
+    const inbox = JSON.stringify({ ok: true, result: { messages: [{ id: 'msg_local', from: 'term_worker' }, { id: 'msg_remote', from: 'term_far on peer-device' }] } })
+    writeFileSync(join(bin, 'orca'), `#!/bin/sh\nif [ "$1 $2" = "orchestration inbox" ]; then printf '%s' '${inbox}'; exit 0; fi\nprintf '%s\\n' "$*" >> '${replies}'\nexit 0\n`)
+    chmodSync(join(bin, 'orca'), 0o755)
+    const env = { ...fx.env, PATH: `${GUARD}:${bin}:${process.env.PATH}`, CLAUDECODE: '1' }
+    const run = (id: string) => {
+      rmSync(replies, { force: true })
+      const done = spawnSync('orca', ['orchestration', 'reply', '--id', id, '--body', 'b'], { cwd: fx.repo, env, encoding: 'utf8' })
+      return { code: done.status, stderr: done.stderr, called: existsSync(replies) ? readFileSync(replies, 'utf8').trim() : null }
+    }
+    assert.deepEqual(run('msg_local'), { code: 0, stderr: '', called: 'orchestration reply --id msg_local --body b' })
+    const remote = run('msg_remote')
+    assert.equal(remote.code, 126)
+    assert.equal(remote.called, null)
+    assert.match(remote.stderr, /orca orchestration send --on peer-mac --to term_peer/)
+  })
+
   test('설치 점검은 래퍼가 맨 앞이고 정책과 저장소 설정이 맞으면 모두 OK 다', () => {
     const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', CHECK, '--repo', fx.repo], {
       env: { ...fx.env, PATH: pathValue, CLAUDECODE: '1' },

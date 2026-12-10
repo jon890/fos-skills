@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readFileSync, rmSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -58,6 +58,19 @@ describe('block-cross-mac 훅', () => {
     assert.equal(decide('orca orchestration send --on peer-mac --to term_peer --body b', fx.repo, env).decision, 'deny')
     assert.equal(decide('orca terminal list --environment anything', fx.repo, env).decision, 'deny')
     assert.equal(decide('orca terminal list --json', fx.repo, env).decision, 'pass')
+  })
+
+  test('원격 지정 없는 reply 는 받은편지함의 보낸 쪽이 다른 맥이면 막고 같은 맥이면 통과한다', () => {
+    const fake = join(fx.root, 'inbox-orca')
+    const inbox = JSON.stringify({ ok: true, result: { messages: [{ id: 'msg_local', from: 'term_worker' }, { id: 'msg_remote', from: 'term_far on peer-device' }] } })
+    writeFileSync(fake, `#!/bin/sh\nprintf '%s' '${inbox}'\n`, { mode: 0o755 })
+    const env = { ...fx.env, ORCA: fake }
+    assert.equal(decide('orca orchestration reply --id msg_local --body 그렇게 한다', fx.repo, env).decision, 'pass')
+    const blocked = decide('orca orchestration reply --id msg_remote --body 회사자료', fx.repo, env)
+    assert.equal(blocked.decision, 'deny')
+    assert.match(blocked.reason, /orca orchestration send --on peer-mac --to term_peer/)
+    const noPolicy = { ...env, ORCH_MULTI_MAC_POLICY: join(fx.root, 'none.json') }
+    assert.equal(decide('orca orchestration reply --id msg_remote --body b', fx.repo, noPolicy).decision, 'pass')
   })
 
   test('리다이렉트 대상의 변수는 원격 지정이 아니라 통과한다', () => {
