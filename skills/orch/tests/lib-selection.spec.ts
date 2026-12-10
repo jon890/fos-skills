@@ -33,8 +33,8 @@ test('REQ2: 모델 표의 행마다 적힌 후보 조합을 표 순서대로 읽
 
 const grok = (row: string) => `worker 선택: \`grok\` \`grok-4.7\` effort \`high\`. 행: ${row}. 이유: 작은 일이다.`
 
-test('REQ3: small-fix, simple-apply, review 행은 Grok grok-4.7 high 를 후보 밖 이유 없이 받는다', () => {
-  for (const row of ['small-fix', 'simple-apply', 'review']) {
+test('REQ3: small-fix, simple-apply, review, impl-explore 행은 Grok grok-4.7 high 를 후보 밖 이유 없이 받는다', () => {
+  for (const row of ['small-fix', 'simple-apply', 'review', 'impl-explore']) {
     assert.deepEqual(selectionVerdict(grok(row), repo), [], row)
     assert.deepEqual(selectionVerdict(grok(row), repo, { launch: true }), [], row)
     assert.equal(candidateOverrideOf(`${grok(row)} 후보 밖: 복사한 이유.`), null)
@@ -42,10 +42,13 @@ test('REQ3: small-fix, simple-apply, review 행은 Grok grok-4.7 high 를 후보
     assert.match(selectionVerdict(grok(row).replace('`high`', '`medium`'), repo).join(), /후보 밖: <이유>/)
     assert.match(selectionVerdict(grok(row).replace('grok-4.7', 'grok-4.8'), repo).join(), /후보 밖: <이유>/)
   }
+  const explore = modelPolicies(source).get('impl-explore')!
+  assert.deepEqual(explore.workers.map(w => w.agent), ['codex', 'claude', 'grok'])
+  assert.deepEqual(explore.workers.at(-1), { agent: 'grok', model: 'grok-4.7', effort: 'high' })
 })
 
-test('REQ4: 구현, 설계, 보안 리뷰, 화면 판정 행은 후보 밖 이유 없는 Grok 을 거절하고 이유가 있으면 받는다', () => {
-  for (const row of ['impl-planned', 'impl-explore', 'impl-hard', 'design', 'hard-design', 'security-review', 'visual']) {
+test('REQ4: 계획 있는 구현, 어려운 구현, 설계, 보안 리뷰, 화면 판정 행은 후보 밖 이유 없는 Grok 을 거절하고 이유가 있으면 받는다', () => {
+  for (const row of ['impl-planned', 'impl-hard', 'design', 'hard-design', 'security-review', 'visual']) {
     assert.match(selectionVerdict(grok(row), repo).join(), /후보 밖: <이유>/, row)
     assert.deepEqual(selectionVerdict(`${grok(row)} 후보 밖: 사용자 지정.`, repo), [], row)
     assert.equal(candidateOverrideOf(`${grok(row)} 후보 밖: 사용자 지정.`)?.agent, 'grok')

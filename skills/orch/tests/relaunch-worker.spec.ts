@@ -371,8 +371,9 @@ describe('띄우기 전 확인', () => {
     assert.deepEqual(touched(orcaCalls()), [])
   })
 
-  test('두 제공자가 모두 소진되면 preflight 가 abandon 전에 멈춘다', () => {
+  test('두 제공자가 모두 소진되고 행에 Grok 후보가 없으면 preflight 가 abandon 전에 멈춘다', () => {
     writeSpec('codex', 'gpt-6.2-sol', 'medium')
+    writeFileSync(spec, readFileSync(spec, 'utf8').replace('행: impl-explore', '행: design'))
     env.ORCH_SYSTEM_CODEX_HOME = join(tmp, 'codex-home')
     codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 100)
     state({ accounts: {
@@ -387,8 +388,26 @@ describe('띄우기 전 확인', () => {
     assert.ok(!existsSync(holdFile()))
   })
 
-  test('사전 검사 뒤 계정이 바뀌어 소진됐으면 새 실행을 멈추고 재시도 경로를 남긴다', () => {
+  test('탐색 구현 행은 Codex 와 Claude 가 소진되면 후보 끝의 Grok grok-4.7 high 로 다시 띄운다', () => {
     writeSpec('codex', 'gpt-6.2-sol', 'medium')
+    env.ORCH_SYSTEM_CODEX_HOME = join(tmp, 'codex-home')
+    codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 100)
+    state({ accounts: {
+      codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } },
+      claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100),
+    } })
+    const r = relaunch([], ['--agent', 'codex', '--model', 'gpt-6.2-sol', '--effort', 'medium'])
+    assert.equal(r.code, 0, r.out)
+    const started = orcaCalls().find(line => line.includes('worker-start')) ?? ''
+    assert.match(started, /--agent grok --model grok-4\.7 --effort high/)
+    const override = readLaunch(repo, 'ctx_new')?.effective?.candidateOverride
+    assert.equal(override?.agent, 'grok')
+    assert.equal(override?.effort, 'high')
+  })
+
+  test('Grok 후보가 없는 행은 사전 검사 뒤 계정이 바뀌어 소진됐으면 새 실행을 멈추고 재시도 경로를 남긴다', () => {
+    writeSpec('codex', 'gpt-6.2-sol', 'medium')
+    writeFileSync(spec, readFileSync(spec, 'utf8').replace('행: impl-explore', '행: design'))
     env.ORCH_SYSTEM_CODEX_HOME = join(tmp, 'codex-home')
     codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 100)
     const claude = claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100)

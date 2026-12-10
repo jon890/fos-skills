@@ -903,11 +903,11 @@ describe('시작 전 모델 한도', () => {
     })
   }
 
-  test('같은 등급이 모두 소진되면 Task 와 워크트리를 만들기 전에 멈춘다', () => {
+  test('같은 등급이 모두 소진되고 행에 Grok 후보가 없으면 Task 와 워크트리를 만들기 전에 멈춘다', () => {
     const { account } = codex(100)
     state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100) } })
     env.ORCH_OUTPUT = 'short'
-    writeFileSync(spec, PLANNED + '\n브랜치: feat/limit\n')
+    writeFileSync(spec, PLANNED.replace('행: impl-explore', '행: design') + '\n브랜치: feat/limit\n')
     const r = launch(['--repo', worktree, '--name', 'limit', '--', ...SOL], 'bash', false)
     assert.equal(r.code, 1, both(r))
     assert.match(r.stdout, /^REFUSED 같은 등급/m)
@@ -916,6 +916,20 @@ describe('시작 전 모델 한도', () => {
     assert.match(r.stdout, /^USAGE-RESET /m)
     assert.equal(started(), '')
     assert.deepEqual(lines('make '), [])
+  })
+
+  test('탐색 구현 행은 Codex 와 Claude 가 소진되면 후보 끝의 Grok grok-4.7 high 로 띄운다', () => {
+    const { account } = codex(100)
+    state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100) } })
+    writeFileSync(spec, PLANNED)
+    const r = launch(['--worktree', worktree], 'bash', false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(started(), /--agent grok --model grok-4\.7 --effort high/)
+    assert.equal(override(r)?.agent, 'grok')
+    assert.equal(override(r)?.effort, 'high')
+    assert.deepEqual(override(r)?.from, { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' })
+    assert.match(override(r)?.reason ?? '', /^한도: gpt-6\.2-sol /)
+    assert.match(r.stdout, /^USAGE-UNKNOWN grok /m)
   })
 
   test('한도 미확인과 옛 설정을 한 번씩 알리고 원래 모델로 띄운다', () => {
