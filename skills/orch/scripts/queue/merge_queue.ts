@@ -35,7 +35,12 @@
 //      같은 HEAD 에는 한 번만 돈다. base 가 움직여 다시 판정해도 HEAD 가 같으면 다시 내지 않는다.
 //      핸들러가 base 합치기를 요청하면(종료 코드 11) `PR:명령` 을 돌리지 않고 base 를 합친 뒤 2 부터 다시 한다(아래 「이벤트」 의 before-merge)
 //   5. 체크를 보기 전에 읽어 둔 HEAD 와 지금 PR HEAD, 원격 브랜치 HEAD 가 모두 같은지 본다.
-//      체크와 리뷰를 다시 읽어 그 사이에 push 되거나 요청한 리뷰가 확인 없이 머지되는 것을 막는다
+//      체크와 리뷰를 다시 읽어 그 사이에 push 되거나 요청한 리뷰가 확인 없이 머지되는 것을 막는다.
+//      2 부터 여기까지 검사하는 사이 HEAD 가 바뀌었어도, 새 커밋이 모두 GitHub(committer noreply@github.com)가 base 만 합친 merge 커밋이면
+//      (다른 맥의 상주 루프 최신화 같은 큐 밖의 update-branch) 떨어뜨리지 않고 `<PR> GitHub 가 기준 브랜치를 합친 HEAD <새> 에서 검사를 이어 간다(검사하던 HEAD <옛>)`
+//      를 찍고 새 HEAD 로 2 부터 다시 한다. 체크가 아직 없어도 붙기를 기다린다. PR 마다 5번까지 이어 가고 그 뒤에는 보류한다.
+//      worker 나 사람이 push 한 커밋(로컬에서 base 를 합친 merge 포함)이 섞였으면 지금처럼 `검사 중 HEAD 가 바뀌었다` 로 보류한다.
+//      앞지르기 시도에서는 새 CI 를 기다리지 않고 제 차례에 다시 본다
 //   6. 처음 읽은 HEAD 로 --match-head-commit 머지하고 MERGED 를 확인한 뒤 원격을 fetch 하고 원격 브랜치를 지운다.
 //      fork PR, release/* 브랜치, --keep-branch 면 지우지 않는다. 그 브랜치를 base 로 둔 열린 PR 이 모두 내 PR 이면
 //      (작성자 목록은 lib/gh.ts 의 ownAuthors) 각각 `gh pr edit <n> --base <머지한 PR 의 base>` 로 옮긴 뒤 지운다.

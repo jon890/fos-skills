@@ -1,0 +1,1 @@
+- 머지 큐가 PR 을 검사하는 사이 GitHub 가 base 만 합친 커밋으로 HEAD 가 바뀌면 떨어뜨리지 않고 새 HEAD 의 CI 를 기다려 머지한다. worker 나 사람의 push 는 지금처럼 보류한다.

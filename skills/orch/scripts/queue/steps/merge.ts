@@ -15,11 +15,11 @@ import { TURN_PHASES } from '../../lib/queue-turn.ts'
 import { queueChecks, sortedCheckNames } from './checks.ts'
 import { askReadiness, gateReasons, holdWith, loadPr, refuseMergeHold } from './gate.ts'
 import type { GhPr, StepContext } from './model.ts'
-import { CheckStop, NotReady } from './model.ts'
+import { CheckStop, HeadChanged, NotReady, REJUDGE_LIMIT } from './model.ts'
 import type { StepState } from './model.ts'
 import { ownsQueueLock } from '../../lib/queue-lock.ts'
 import { docsOnly, overlapFiles, overlapsDeferred } from './overlap.ts'
-import { eventContext, field, prEnv, prInput, turn } from './pr.ts'
+import { eventContext, field, gatePr, githubBaseMerge, prEnv, prInput, turn } from './pr.ts'
 import { DEFAULT_MAX_WAIT, waitReview } from './review.ts'
 import { chomp, failed, git, log, nap, out, refuseWhenStopping, stop } from './runtime.ts'
 import { bringUpToDate, mergeForHook, remoteBase } from './update.ts'
@@ -97,8 +97,36 @@ function recordDeclined(state: StepState, notes: string[]): void {
   }
 }
 
-// 머지 직전까지의 확인을 끝낸다. 바로 머지로 판정한 뒤 base 가 움직였으면 다시 판정한다
+// 머지 직전까지의 확인을 끝낸다. 바로 머지로 판정한 뒤 base 가 움직였으면 다시 판정한다.
+// 검사 중 HEAD 가 GitHub 의 기준 브랜치 합치기로만 바뀌었으면 떨어뜨리지 않고 새 HEAD 로 처음부터 다시 본다(followBaseMerge)
 export async function readyToMerge(stepContext: StepContext, state: StepState, prCommand: string | null): Promise<string[]> {
+  for (;;) {
+    try {
+      return await readyOnce(stepContext, state, prCommand)
+    } catch (e) {
+      if (!(e instanceof HeadChanged)) throw e
+      await followBaseMerge(stepContext, state, e)
+    }
+  }
+}
+
+// 검사 중 HEAD 가 바뀌었다. 새 커밋이 모두 GitHub 가 만든 기준 브랜치 합치기(머지 큐나 상주 루프 최신화의 update-branch,
+// 다른 맥의 루프 포함)면 새 HEAD 를 검사 대상으로 삼고 돌아온다. 새 CI 가 붙기를 기다리고 before-merge 도 새 HEAD 에서 다시 낸다.
+// worker 나 사람의 push 가 섞였거나, REJUDGE_LIMIT 번 넘게 이어 갔으면 지금처럼 HeadChanged 로 보류한다.
+// 앞지르기 시도(quick)는 새 CI 를 기다리지 않으므로 아직 준비되지 않은 것으로 보고 제 차례에 다시 본다
+async function followBaseMerge(stepContext: StepContext, state: StepState, error: HeadChanged): Promise<void> {
+  const p = state.p
+  if (p.followed >= REJUDGE_LIMIT) throw error
+  const current = await gatePr(stepContext, state, p.n)
+  if (current.state !== 'OPEN' || current.headRefOid === p.ph || !githubBaseMerge(state, current)) throw error
+  if (state.mode === 'quick') throw new NotReady(`GitHub 가 기준 브랜치를 합친 새 HEAD(${current.headRefOid.slice(0, 8)}) 의 체크를 기다려야 한다`)
+  log(`${p.n} GitHub 가 기준 브랜치를 합친 HEAD ${current.headRefOid.slice(0, 8)} 에서 검사를 이어 간다(검사하던 HEAD ${p.ph.slice(0, 8)})`)
+  p.ph = current.headRefOid
+  p.followedHead = current.headRefOid
+  p.followed += 1
+}
+
+async function readyOnce(stepContext: StepContext, state: StepState, prCommand: string | null): Promise<string[]> {
   const o = state.o
   const p = state.p
   const n = p.n
