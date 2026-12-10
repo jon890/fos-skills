@@ -45,11 +45,12 @@ query($owner:String!, $repo:String!, $number:Int!,
         pageInfo { hasNextPage endCursor }
         nodes { id author { __typename login } body submittedAt state commit { oid } comments(first:1) @include(if:$readDeclined) { totalCount } }
       }
-      timelineItems(last:50, before:$timelineBefore, itemTypes:[ISSUE_COMMENT,PULL_REQUEST_COMMIT,HEAD_REF_FORCE_PUSHED_EVENT,REVIEW_REQUESTED_EVENT,REVIEW_REQUEST_REMOVED_EVENT]) @include(if:$readTimeline) {
+      timelineItems(last:50, before:$timelineBefore, itemTypes:[ISSUE_COMMENT,PULL_REQUEST_REVIEW,PULL_REQUEST_COMMIT,HEAD_REF_FORCE_PUSHED_EVENT,REVIEW_REQUESTED_EVENT,REVIEW_REQUEST_REMOVED_EVENT]) @include(if:$readTimeline) {
         pageInfo { hasPreviousPage startCursor }
         nodes {
           __typename
           ... on IssueComment { id }
+          ... on PullRequestReview { id }
           ... on PullRequestCommit { commit { oid } }
           ... on HeadRefForcePushedEvent { afterCommit { oid } }
           ... on ReviewRequestedEvent { requestedReviewer { __typename ... on Bot { login } } }
@@ -227,7 +228,7 @@ export function botReviewRequested(head: string, data: BotReviewData, bot: Trust
   const finished = hasCurrentBotReceipt(head, data, bot) || summary?.status === 'finished' ||
     data.reviews.some((review) => fromBot(review.author, bot) && review.commit?.oid === head &&
       review.state !== 'PENDING' && review.state !== 'DISMISSED')
-  if (finished) return false
+  if (finished) return rerequestedAfterResult(head, data, bot)
 
   if (summary?.status === 'failed') {
     const { fingerprint } = failureOf(summary.comment)
@@ -254,6 +255,34 @@ export function botReviewRequested(head: string, data: BotReviewData, bot: Trust
     const marker = lines.find((line) => line.startsWith('<!-- orch-bot-review-request:'))
     return marker === undefined ? Boolean(comment.id && commentIds.has(comment.id)) : marker === `<!-- orch-bot-review-request:${head} -->`
   })
+}
+
+// 지금 HEAD 의 영수증이나 봇 리뷰가 나온 뒤 PR 타임라인에 다시 단 요청 댓글이 있는가. 지적을 고쳤다고 회신하며 단 재요청은
+// 고친 커밋이 push 되기 전일 수 있어, 앞 결과로 통과시키지 않고 그 요청의 결과를 기다린다(fos-assistant #1504).
+// 순서는 시각이 아니라 타임라인 순서로 본다. 결과가 타임라인에 없으면(요약 댓글만 끝남) 지금처럼 기다리지 않는다
+function rerequestedAfterResult(head: string, data: BotReviewData, bot: TrustedReviewBot): boolean {
+  if (!bot.requestComment) return false
+  const timeline = data.timelineItems ?? []
+  const headAt = timeline.findLastIndex((item) => timelineCommit(item) === head)
+  if (headAt < 0) return false
+  const results = new Set<string>()
+  for (const comment of data.comments) {
+    const commit = fromBot(comment.author, bot) ? receiptCommit(comment.body, bot) : null
+    if (comment.id && commit && head.startsWith(commit)) results.add(comment.id)
+  }
+  for (const review of data.reviews) {
+    if (review.id && fromBot(review.author, bot) && review.commit?.oid.toLowerCase() === head &&
+      review.state !== 'PENDING' && review.state !== 'DISMISSED') results.add(review.id)
+  }
+  const requests = new Set(data.comments.flatMap((comment) => {
+    const [command, ...lines] = comment.body.trim().split(/\r?\n/)
+    const marker = lines.find((line) => line.startsWith('<!-- orch-bot-review-request:'))
+    const forHead = marker === undefined || marker === `<!-- orch-bot-review-request:${head} -->`
+    return comment.id && command.trim() === bot.requestComment && forHead ? [comment.id] : []
+  }))
+  const lastResult = timeline.findLastIndex((item, at) => at > headAt && item.id !== undefined && results.has(item.id))
+  if (lastResult < 0) return false
+  return timeline.slice(lastResult + 1).some((item) => item.__typename === 'IssueComment' && item.id !== undefined && requests.has(item.id))
 }
 
 // 줄 댓글 첫 줄의 등급 배지(![P1 Badge]). 읽지 못하면 null 이다
@@ -386,7 +415,7 @@ export function botRereviewAwaited(head: string, data: BotReviewData, bots: read
 //     리뷰받고 나서 고친 커밋을 push 하면, 고친 커밋은 리뷰받지 않았다. 답글 커밋을 모르면 지금 HEAD 의 영수증만 인정한다.
 //     답글 없이 닫은 스레드는 고친 커밋을 모르므로 지적 커밋만 본다.
 //   - 지금 HEAD 가 아닌 영수증은 그 커밋이 지금 PR 커밋 목록(마지막 100개)에 있어야 한다. 없으면(force-push 로 지웠거나 목록 밖) 기다린다.
-//   - 현재 HEAD 에 요청한 봇의 결과가 없으면 기다린다.
+//   - 현재 HEAD 에 요청한 봇의 결과가 없으면 기다린다. 결과가 나온 뒤 PR 타임라인에 다시 단 요청도 그 결과를 기다린다.
 //   - 앞 커밋의 영수증을 인정하려는데 믿는 봇 가운데 하나라도 지금 HEAD 를 리뷰하는 중이면 기다린다.
 //   - 영수증이 없는데 막는 지적이 있으면 기다린다. 둘 다 없는 봇은 영수증을 내지 않는다.
 //   - 배지는 작성자가 Bot 이고 trusted_bots 의 login 인 글만 읽는다. 누구나 쓸 수 있는 글로 통과시키지 않는다(사용자 2026-11-24).

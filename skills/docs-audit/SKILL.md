@@ -7,7 +7,7 @@ description: |
   하네스 지침(CLAUDE.md, AGENTS.md, rules, 스킬)의 감사는 이 스킬의 범위가 아니다.
   기능 검증 뒤 문서 대조와 공통화는 `docs-consolidate` 가 맡는다.
 metadata:
-  version: "0.8.5"
+  version: "0.8.6"
 ---
 # docs-audit
 
@@ -23,7 +23,7 @@ metadata:
 
 | 단계  | 이름      | 통과 조건                                           | reference                 |
 | --- | ------- | ----------------------------------------------- | ------------------------- |
-| 1   | 범위 판정   | 감사할 파일 목록과 ADR 검사 인자(`$ADR_ARGS`)가 정해졌다            | 오버레이                      |
+| 1   | 범위 판정   | 감사할 파일 목록이 정해졌다            | 오버레이                      |
 | 2   | 정적 검사   | `run_static_check.ts` 표의 판정이 통과고 `adr-docs.ts check` 종료 코드가 0 이다. 발견이면 걸린 줄이 모두 발견으로 올랐거나 `references/audit-axes.md` 의 유지 유형으로 분류됐다. 실행 실패(종료 코드 2)는 통과가 아니다 | `scripts/run_static_check.ts`, plan 의 `scripts/adr-docs.ts` |
 | 3   | 의미 검사   | 모든 축을 대상 파일에 적용했고 발견마다 증명 근거가 있다                | `references/audit-axes.md`  |
 | 4   | 리포트와 승인 | 리포트가 나갔고 사용자가 고칠 항목을 정했다                        |                           |
@@ -64,8 +64,8 @@ node "$PLAN_SKILL_DIR/scripts/overlay_paths.ts" --skill docs-audit $SCOPE_PATHS
 
 여기에 범위의 `README.md` 와 책임 문서, ADR 폴더의 `INDEX.md` 를 더한다.
 
-**ADR 폴더, 색인 생성, 대체 배치는 루트 plan 오버레이에서 읽어 `$ADR_ARGS` 를 만든다.**
-읽는 법은 [plan 의 monorepo.md 「ADR 문서 검사」](../plan/references/monorepo.md#adr-문서-검사)가 소유한다. docs-audit 오버레이의 ADR 디렉터리 줄은 읽지 않는다.
+**ADR 폴더, 색인 생성, 대체 배치는 `adr-docs.ts` 가 루트 plan 오버레이에서 스스로 읽는다.**
+값의 형식은 [plan 의 monorepo.md 「오버레이가 지정하는 경로 값」](../plan/references/monorepo.md#오버레이가-지정하는-경로-값)이 소유한다. docs-audit 오버레이의 ADR 디렉터리 줄은 읽지 않는다.
 
 **`tasks/` 의 계획서도 범위에 넣는다.** [계획 수명 규칙](../plan/references/plan-lifecycle.md)으로 완료·보존 정책·증거 인계를 확인한 뒤에만 제거 후보로 본다.
 판정 절차는 `references/audit-axes.md` 의 「완료된 plan 은 제거 후보다」 가 소유한다.
@@ -87,12 +87,12 @@ node "$PLAN_SKILL_DIR/scripts/overlay_paths.ts" --skill docs-audit $SCOPE_PATHS
 # cwd: 검사 대상 저장소 루트
 PLAN_SKILL_DIR="$SKILL_DIR/../plan"
 node "$SKILL_DIR/scripts/run_static_check.ts" "" "$SCOPE"
-node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --scope "$SCOPE" --docs-audit $ADR_ARGS
+node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --scope "$SCOPE" --docs-audit
 ```
 
 `run_static_check.ts` 는 표 열 수, 제목 단계, 코드 펜스, 계획서 번호 참조, 책임 설명 목록을 본다.
 깨진 링크·앵커, 링크 없는 ADR 식별자, ADR 색인, 번호 중복, 대체된 ADR 위치는 `adr-docs.ts` 가 본다. 출력 줄과 종료 코드는 그 파일 머리 주석이 소유한다.
-`adr-docs.ts` 는 `--changed-since` 없이 돈다.
+`adr-docs.ts` 는 `--changed-since` 없이 돈다. ADR 폴더 같은 값은 루트 plan 오버레이에서 스스로 읽는다.
 
 고아 문서와 README 누락 검사는 기본으로 꺼져 있다. 켤 검사에 해당하는 표 행을 `.claude/docs-audit-overlay.md` 에 둔다.
 
@@ -115,7 +115,7 @@ node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --scope "$SCOPE" --docs-audit $
 `LISTED_ITEMS` 는 `docs/code-architecture.md` 의 책임 설명에 늘어놓은 목록이다.
 고칠지는 [plan 예시의 「디렉터리 책임」](../plan/references/examples/code-architecture.md#디렉터리-책임) 절로 판정한다.
 
-ADR 폴더가 여러 개면 `$ADR_ARGS` 에 `--adr-dir` 를 여러 번 넣어 한 번에 돈다.
+ADR 폴더가 여러 개여도 오버레이의 폴더를 한 번에 돈다.
 
 **걸린 자리가 검사기의 오탐이면 그 위치와 근거를 리포트에 적는다.**
 검사기 수정은 이 스킬 저장소의 별도 작업으로 넘긴다.
@@ -158,7 +158,7 @@ ADR 폴더가 여러 개면 `$ADR_ARGS` 에 `--adr-dir` 를 여러 번 넣어 �
 
 - 현재 사실은 책임 문서 한곳에만 남기고 나머지는 그것을 가리킨다.
 - ADR 에 담을 것, 남길 조건, 대체와 이동 규약은 [technical-design 의 adr-rules.md](../technical-design/references/adr-rules.md) 가 소유한다. 감사의 B(과대화), E(자명성) 축은 그 문서를 적용한다. 대체된 ADR 은 지우지 않는다.
-- ADR 파일과 `INDEX.md` 를 함께 고친다. 색인 생성을 켠 저장소는 ADR 을 고친 뒤 `adr-docs.ts write-index $ADR_DIRS` 로 색인을 다시 만든다. 색인 행을 직접 고치지 않는다.
+- ADR 파일과 `INDEX.md` 를 함께 고친다. 색인 생성을 켠 저장소는 ADR 을 고친 뒤 `adr-docs.ts write-index` 로 색인을 다시 만든다. 색인 행을 직접 고치지 않는다.
 - 고친 Markdown 에 그 저장소의 표현과 가독성 검사를 실행한다.
 
 수정 뒤 정적 검사와 코드 대조를 다시 실행하고, 승인받지 않은 변경이 없는지 확인한다.
