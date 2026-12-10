@@ -27,6 +27,16 @@ describe("adr-docs.ts 를 부르는 스킬 문서", () => {
     });
   }
 
+  test("부르는 문서는 ADR 인자를 조립하지 않는다. 검사기가 루트 plan 오버레이를 직접 읽는다", () => {
+    for (const [path] of [...callers, ["plan/references/monorepo.md"]]) {
+      const text = read(path);
+      for (const line of text.split("\n").filter((l) => /adr-docs\.ts" (check|write-index)/.test(l))) {
+        assert.ok(!/\$ADR_(ARGS|DIRS)|--adr-dir|--archive-dir-name|--flat|--index/.test(line), `${path} 의 호출 줄이 오버레이 값을 인자로 넘긴다: ${line}`);
+      }
+      assert.ok(!/\$ADR_(ARGS|DIRS)/.test(text), `${path} 에 옛 인자 표기가 남았다`);
+    }
+  });
+
   test("review-fix 결과 보고에 PR 밖 위반 자리가 있다", () => {
     assert.match(read("review-fix/references/finish.md"), /PR 밖 위반/);
   });

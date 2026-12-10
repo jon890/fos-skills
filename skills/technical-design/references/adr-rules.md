@@ -124,18 +124,18 @@ ADR 목록처럼 여러 plan 이 함께 고치는 색인은 기본적으로 끝�
 ## 대체한 뒤 검사
 
 ADR 을 만들거나 대체하거나 이름을 바꾼 뒤 색인을 다시 만들고 저장소 문서를 검사한다. 검사의 종료 코드가 0 이어야 한다.
-검사기는 plan 번들의 `adr-docs.ts` 다. `$ADR_DIRS`, `$ADR_ARGS`, `$BASE` 를 만드는 법은 [plan 의 monorepo.md 「ADR 문서 검사」](../../plan/references/monorepo.md#adr-문서-검사)가 소유한다.
+검사기는 plan 번들의 `adr-docs.ts` 다. ADR 폴더 같은 값은 검사기가 루트 plan 오버레이에서 스스로 읽는다. `$BASE` 를 정하는 법은 [plan 의 monorepo.md 「ADR 문서 검사」](../../plan/references/monorepo.md#adr-문서-검사)가 소유한다.
 
 ```bash
 # cwd: 타깃 레포 root
 PLAN_SKILL_DIR="$SKILL_DIR/../plan"
-node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" write-index $ADR_DIRS     # 색인 생성을 켠 저장소만
-node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE" $ADR_ARGS
+node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" write-index     # 색인 생성을 켠 저장소만
+node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE"
 ```
 
 검사는 대체된 ADR 의 위치와 `status`, 옮긴 ADR 을 가리키던 상대 링크, 링크 없는 ADR 번호, 색인을 함께 본다.
 대체한 ADR 이 원본을 링크하지 않으면 실패다.
 제목의 「고,」, 대체된 ADR 을 아직 가리키는 문서, 겹친 부분 대체는 경고로만 알린다. 경고는 위 규칙으로 판단해 고치거나 이력으로 읽히게 쓴다.
 「와」 로 이은 제목, 링크 없이 결정을 되풀이한 문장은 검사기가 잡지 못한다. 위 grep 으로 확인한다.
-오버레이가 「ADR 대체 배치: 폴더 없음」 으로 정한 저장소는 `$ADR_ARGS` 에 `--flat` 이 들어가 위치 검사를 건너뛴다.
+오버레이가 「ADR 대체 배치: 폴더 없음」 으로 정한 저장소는 검사기가 그 값을 읽어 위치 검사를 건너뛴다.
 코드 주석의 링크는 검사 대상이 아니라 변경 diff 에서 확인한다.

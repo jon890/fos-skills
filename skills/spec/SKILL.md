@@ -74,13 +74,13 @@ PRD 가 필요하고 기존 양식이 없을 때만 [제품 요구사항 양식]
 PLAN_SKILL_DIR="$SKILL_DIR/../plan"
 node "$PLAN_SKILL_DIR/scripts/check_feature.ts" "$SPEC" --draft
 node "$PLAN_SKILL_DIR/scripts/run_doc_checks.ts" --skill spec "$SPEC"
-node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE" $ADR_ARGS
+node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE"
 ```
 
 `--draft` 는 확인 줄을 요구하지 않는다. 이 검사는 형식만 보고 의미 검토와 사용자 합의를 대신하지 않는다.
 `run_doc_checks.ts` 는 레포 설정의 「문서 검사 명령」(예: ADR 링크 규칙을 보는 저장소 문서 검사)을 돌린다. 값이 없으면 건너뛰고 0 으로 끝난다.
 저장소 문서 검사를 이 단계에서 돌리지 않으면 구현 phase 커밋에서야 걸려 문서 수정이 구현 커밋에 섞인다.
-`adr-docs.ts` 는 깨진 링크·앵커와 링크 없는 ADR 번호를 본다. `$BASE`, `$ADR_ARGS` 를 만드는 법은 [plan 의 monorepo.md 「ADR 문서 검사」](../plan/references/monorepo.md#adr-문서-검사)가 소유한다.
+`adr-docs.ts` 는 깨진 링크·앵커와 링크 없는 ADR 번호를 본다. ADR 폴더 같은 값은 루트 plan 오버레이에서 스스로 읽는다. `$BASE` 를 정하는 법은 [plan 의 monorepo.md 「ADR 문서 검사」](../plan/references/monorepo.md#adr-문서-검사)가 소유한다.
 spec 은 ADR 을 쓰지 않으므로 색인은 만들지 않는다. 링크 없는 번호는 후보 경로를 보고 링크를 건다. `PR 밖 위반:` 아래 줄은 고치지 않는다.
 
 ## 5. 사용자 확인
@@ -96,7 +96,7 @@ dispatch 로 일을 받은 worker 는 [코디네이터를 통해 확인받는다
 PLAN_SKILL_DIR="$SKILL_DIR/../plan"
 node "$PLAN_SKILL_DIR/scripts/check_feature.ts" "$SPEC"
 node "$PLAN_SKILL_DIR/scripts/run_doc_checks.ts" --skill spec "$SPEC"
-node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE" $ADR_ARGS
+node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE"
 ```
 
 스펙 경로와 결정 요약을 technical-design 이나 이 스킬을 부른 쪽에 넘긴다. 구현은 시작하지 않는다.
