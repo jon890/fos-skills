@@ -23,6 +23,7 @@ import { context, isReport, payload, readyOf } from './completion.ts'
 import { finishStarted } from './finish-marks.ts'
 import { acquireLock, releaseLock } from './events.ts'
 import { apiTarget, ghJson } from './gh.ts'
+import { readTtl } from './gh-budget.ts'
 import { launchHistory, type LaunchHistory } from './launch-history.ts'
 import { orcaJson } from './orca.ts'
 import { ensure, pathOf } from './paths.ts'
@@ -438,17 +439,27 @@ export async function sweepRouting(repo: string, now = Date.now()): Promise<void
     const records = routingRecords(repo)
     const allHistory = launchHistory(repo)
     const history = allHistory.filter(row => row.branch && ms(row.at) >= now - 30 * 86400_000)
-    const branches = new Map<string, number>()
+    const branches = new Map<string, LaunchHistory>()
     for (const row of history) {
       const branch = row.branch
       if (!branch || records.some(record => record.branch === branch && record.dispatches.some(dispatch => dispatch.dispatch === row.dispatch))) continue
-      branches.set(branch, Math.max(branches.get(branch) ?? 0, ms(row.at)))
+      // 이력은 추가된 순서다. 시작 시각이 같아도 실행마다 dispatch 가 다르다.
+      branches.set(branch, row)
     }
-    for (const [branch, launchedAt] of branches) {
+    for (const [branch, launch] of branches) {
       try {
-        // 같은 이름으로 새 작업을 띄우면 이전 작업의 종료 목록을 재사용하지 않는다.
-        const got = ghJson<Json[]>(['pr', 'list', '--head', branch, '--state', 'closed', '--limit', '1000', '--json', FIELDS],
-          { cwd: repo, timeoutMs: 10_000, cacheKey: `routing-closed:${launchedAt}` })
+        const args = ['pr', 'list', '--head', branch, '--state', 'closed', '--limit', '1000', '--json', FIELDS]
+        const got = ghJson<Json[]>(args, {
+          cwd: repo, timeoutMs: 10_000, cacheKey: `routing-closed:${launch.dispatch}`,
+          ttlSeconds: (result) => {
+            const rows: unknown = JSON.parse(result.stdout)
+            if (!Array.isArray(rows) || !rows.every(object)) return 0
+            // 이번 실행 뒤에 열린 PR 이 끝났을 때만 오래 기억한다.
+            const started = ms(launch.at)
+            const ended = rows.some(pr => ms(pr.createdAt) >= started && ms(pr.mergedAt ?? pr.closedAt) > started)
+            return readTtl(args, result, ended)
+          },
+        })
         if (!got.ok) throw new Error(got.error)
         const prs = got.data
         if (!Array.isArray(prs) || prs.length >= 1000) throw new Error('종료 PR 조회 한도 도달')
