@@ -23,7 +23,7 @@
 // 출력: 확인이 0 개인 하위 명령마다 `ZERO orch <묶음> <동작>`, 명령 표에 없는 orch 스크립트를 띄우면
 //       `UNMAPPED <스크립트> <- <테스트 경로>` 를 내고, 마지막 줄은 `결과: ` 로 시작하는 요약이다.
 //       --json 이면 { commands: [{ command, tests }], zero, unmapped: [{ script, tests }] } 하나를 낸다.
-// 종료 코드: 0 확인이 0 개인 하위 명령이 없다, 1 있다, 2 사용법 오류나 테스트 목록을 읽지 못했다
+// 종료 코드: 0 확인이 0 개인 하위 명령이 없다, 1 있다, 2 사용법 오류나 테스트 목록, 하위 명령 목록을 읽지 못했거나 비었다
 
 import { globSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -406,8 +406,17 @@ async function main(argv: string[]): Promise<number> {
     process.stderr.write(`테스트 목록을 읽지 못했다(git ls-files 실패): ${repo}\n`)
     return 2
   }
+  // 목록이 비면 모든 하위 명령이 ZERO 로 나와 확인을 다 지운 것처럼 보인다. git 이 무시하는 폴더 안의 복사본이 그 예다
+  if (targets.node.length === 0) {
+    process.stderr.write(`테스트 목록이 비었다(git 이 추적하는 tests/*.spec.ts 가 없다). git 저장소의 전체 복사본인지 본다: ${repo}\n`)
+    return 2
+  }
   const { COMMANDS } = await import(join(repo, 'skills/orch/scripts/lib/commands.ts'))
   const rows = COMMANDS as Row[]
+  if (!Array.isArray(rows) || rows.length === 0) {
+    process.stderr.write(`하위 명령 목록이 비었다(skills/orch/scripts/lib/commands.ts 의 COMMANDS): ${repo}\n`)
+    return 2
+  }
   const scriptsDir = join(repo, 'skills/orch/scripts')
   // 띄울 수 있는 스크립트만 본다. 명령 표의 스크립트와 스스로 실행되는 진입 파일이다. 모듈 경로는 자식 프로세스의 -e 코드가 import 하는 것이라 뺀다
   const entries = globSync('**/*.ts', { cwd: scriptsDir }).filter((f) => ENTRY_FILE.test(readFileSync(join(scriptsDir, f), 'utf8')))

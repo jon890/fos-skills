@@ -181,6 +181,32 @@ describe('명령 경계', () => {
     ])
   })
 
+  test('테스트 목록이 비면(git 이 무시하는 폴더 안의 복사본처럼) ZERO 를 내지 않고 이유와 함께 종료 코드 2 다', (t) => {
+    const root = repo(t, { '.gitignore': 'copy/\n' })
+    const copy = join(root, 'copy')
+    for (const [path, text] of Object.entries({
+      'skills/orch/scripts/lib/commands.ts': "export const COMMANDS = [{ group: 'demo', verb: 'sync', script: 'demo/demo-sync.ts', prepend: [], legacy: null }]\n",
+      'skills/orch/tests/a.spec.ts': "spawnSync(process.execPath, ['../scripts/demo/demo-sync.ts'])\n",
+    })) {
+      mkdirSync(dirname(join(copy, path)), { recursive: true })
+      writeFileSync(join(copy, path), text)
+    }
+    const done = runCommand(nodeScript(CHECKER, ['--repo', copy]))
+    assert.equal(done.code, 2, done.stdout)
+    assert.equal(done.stdout, '')
+    assert.match(done.stderr, /테스트 목록이 비었다/)
+  })
+
+  test('하위 명령 목록(COMMANDS)이 비면 종료 코드 2 다', (t) => {
+    const root = repo(t, {
+      'skills/orch/scripts/lib/commands.ts': 'export const COMMANDS = []\n',
+      'skills/orch/tests/a.spec.ts': "spawnSync(process.execPath, ['../scripts/demo/demo-sync.ts'])\n",
+    })
+    const done = runCommand(nodeScript(CHECKER, ['--repo', root]))
+    assert.equal(done.code, 2, done.stdout)
+    assert.match(done.stderr, /하위 명령 목록이 비었다/)
+  })
+
   test('모르는 옵션은 사용법을 내고 종료 코드 2 다', () => {
     const done = runCommand(nodeScript(CHECKER, ['--nope']))
     assert.equal(done.code, 2)
