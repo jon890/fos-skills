@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { parseMessage, readRecords } from '../scripts/lib/handoff-records.ts'
+import { readSpecFiles } from '../scripts/lib/last-pr.ts'
 import { readSpecFrontmatter } from '../scripts/lib/spec-frontmatter.ts'
 import { A, B, MIN, T0, FOLDER, SLUG, world, gitA, tick, waitFile, enqueue, items, setItems, box, ghState, ledger, kinds, syncB } from './distribute-tick-world.ts'
 import type { Mac, World } from './distribute-tick-world.ts'
@@ -138,7 +139,9 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     assert.deepEqual(parseMessage(box(w)[0].subject, box(w)[0].body)?.specs, [text])
     const received = syncB(w)
     assert.match(String(received.stdout), /HANDOFF-RECEIVED/)
-    assert.equal(readFileSync(join(w.b.repo, '.orch', 'specs', `handoff-${record.id}.md`), 'utf8'), text)
+    const savedPath = join(w.b.repo, '.orch', 'specs', `spec-handoff-${record.id}.md`)
+    assert.equal(readFileSync(savedPath, 'utf8'), text)
+    assert.equal(readSpecFiles(join(w.b.repo, '.orch', 'specs')).files.some((file) => file.path === savedPath), true, '상주 루프가 읽는 spec- 이름이다')
   })
 
   test('기능 루프 지시서의 결정 전 단계는 보류한다', () => {
@@ -194,7 +197,7 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     assert.deepEqual(parseMessage(box(w)[0].subject, box(w)[0].body)?.specs, [text], '메시지에는 보낸 원문을 둔다')
     const received = syncB(w)
     assert.match(String(received.stdout), /HANDOFF-RECEIVED/)
-    const savedPath = join(w.b.repo, '.orch', 'specs', `handoff-${record.id}.md`)
+    const savedPath = join(w.b.repo, '.orch', 'specs', `spec-handoff-${record.id}.md`)
     const saved = readFileSync(savedPath, 'utf8')
     const read = readSpecFrontmatter(saved)
     assert.equal(read.format, 'frontmatter', saved)
@@ -247,7 +250,7 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     const row = items(w.b)[0]
     const rows = row['pr-rows'] as Array<{ number: number }>
     assert.equal(rows.some((one) => one.number === 1), true, JSON.stringify(row['pr-rows']))
-    const saved = readFileSync(join(w.b.repo, '.orch', 'specs', `handoff-${readRecords(w.a.repo)[0].id}.md`), 'utf8')
+    const saved = readFileSync(join(w.b.repo, '.orch', 'specs', `spec-handoff-${readRecords(w.a.repo)[0].id}.md`), 'utf8')
     const read = readSpecFrontmatter(saved)
     assert.equal(read.format, 'frontmatter', saved)
     if (read.format === 'frontmatter') assert.equal(read.meta.board.pr_row, 1)
@@ -264,7 +267,7 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     assert.deepEqual(kinds(done), ['DISTRIBUTED'], JSON.stringify(done))
     const received = syncB(w)
     assert.match(String(received.stdout), /설계에 PR 나눔 표가 없다/)
-    const saved = readFileSync(join(w.b.repo, '.orch', 'specs', `handoff-${readRecords(w.a.repo)[0].id}.md`), 'utf8')
+    const saved = readFileSync(join(w.b.repo, '.orch', 'specs', `spec-handoff-${readRecords(w.a.repo)[0].id}.md`), 'utf8')
     const read = readSpecFrontmatter(saved)
     assert.equal(read.format, 'frontmatter', saved)
     if (read.format === 'frontmatter') assert.equal(read.meta.board.pr_row, undefined)
@@ -337,7 +340,7 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     const received = syncB(w)
     assert.match(String(received.stdout), /표에 PR 줄 2 이 없다/)
     assert.match(String(received.stdout), /HANDOFF-STAGE issue-7 기능 단계 verify 줄을 만들었다/)
-    const saved = readFileSync(join(w.b.repo, '.orch', 'specs', `handoff-${readRecords(w.a.repo)[0].id}.md`), 'utf8')
+    const saved = readFileSync(join(w.b.repo, '.orch', 'specs', `spec-handoff-${readRecords(w.a.repo)[0].id}.md`), 'utf8')
     const read = readSpecFrontmatter(saved)
     assert.equal(read.format, 'frontmatter', saved)
     if (read.format === 'frontmatter') assert.equal(read.meta.board.pr_row, undefined)

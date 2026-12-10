@@ -41,7 +41,7 @@
 //     브랜치 없는 인계(branch 와 commit 이 `-`)는 브랜치 확인을 건너뛰고 항목만 올린다.
 //     맡은 뒤 이슈 기록(lib/issues.ts)에 그 이슈를 연결 상태로 적어, 항목이 끝날 때 이슈 추적의 닫기 규칙이 이슈를 닫게 한다.
 //     이 맥이 넘겼던 이슈가 돌아오면 받은 기록에 returned 를 적고 넘김 장부의 그 줄을 끝낸다.
-//     요청에 specs 칸이 있으면 지시서 본문을 <orch 루트>/specs/handoff-<번호>.md 에 저장한다. 본문이 여럿이면 handoff-<번호>-1.md 부터다.
+//     요청에 specs 칸이 있으면 지시서 본문을 <orch 루트>/specs/spec-handoff-<번호>.md 에 저장한다. 본문이 여럿이면 spec-handoff-<번호>-1.md 부터다.
 //     저장할 때 프론트매터의 보드 항목은 받은 항목 id 로, 절대 경로나 홈 경로인 공통 지시서는 이 맥의 spec-common.md 로 바꾼다.
 //     기능 스펙과 담당 경로가 이 저장소 안의 파일을 가리키면 저장소 상대 경로로 바꾼다.
 //     board.pr_row 가 있으면 기준 브랜치(브랜치 없는 인계는 origin/main) 설계의 PR 나눔 표로 받은 항목의 PR 줄을 만든다.
@@ -426,14 +426,15 @@ function freeItemId(env: Env, base: string): string {
   return `${base}-${n}`
 }
 
-// 받은 지시서 본문을 띄울 수 있게 저장한다. 하나면 handoff-<번호>.md, 여럿이면 1부터 번호를 붙인다.
+// 받은 지시서 본문을 띄울 수 있게 저장한다. 하나면 spec-handoff-<번호>.md, 여럿이면 1부터 번호를 붙인다.
+// 이름이 spec- 로 시작해야 상주 루프와 정리가 읽는다. handoff- 만 쓰면 마지막 PR 자동 머지에서 빠진다.
 // 보드 항목과 절대 경로 공통 지시서는 이 맥에 맞추고, 같은 내용이면 덮어쓴다.
 function saveHandoffSpecs(repo: string, id: string, specs: string[] | undefined, itemId: string): string[] {
   if (!specs || specs.length === 0) return []
   const dir = ensure('specs', repo)
   const commonFile = join(dir, 'spec-common.md')
   return specs.map((text, index) => {
-    const file = join(dir, specs.length === 1 ? `handoff-${id}.md` : `handoff-${id}-${index + 1}.md`)
+    const file = join(dir, specs.length === 1 ? `spec-handoff-${id}.md` : `spec-handoff-${id}-${index + 1}.md`)
     writeFileSync(file, retargetReceivedSpec(text, itemId, commonFile, repo))
     return file
   })
