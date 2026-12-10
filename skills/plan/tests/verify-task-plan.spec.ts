@@ -686,6 +686,14 @@ test('검증 테스트 경로는 추적 파일과 신규 계획을 허용하고 
 })
 
 
+test('검증에 적은 glob 테스트 이름은 잘린 파일 이름으로 막지 않는다', () => {
+  const repo = new Repo('test-glob-ref-', true)
+  const out: string[] = []
+  checkTestReferences('phase', '`node --test skills/plan/tests/verify-task*.spec.ts` `tests/test_[ab].py` `tests/a?.test.ts` [tests/missing.test.ts](x)', [], repo.root, out)
+  assert.equal(out.length, 1, out.join('\n'))
+  assert.match(out[0], /: tests\/missing.test.ts$/)
+})
+
 test('계획 검사는 phase 와 별도 인수 검증의 경로를 확인하고 옛 계획은 경고한다', () => {
   const repo = new Repo('plan-test-refs-', true)
   repo.file('docs/flow.md')
