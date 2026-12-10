@@ -145,6 +145,19 @@ export function fillContext(
   return { args: out, note: shown.length ? `orch: 문맥 ${shown.join(' ')}` : null, sources }
 }
 
+// 짧은 출력에서 숨길 출처. 작업 폴더와 run-current 는 매 호출이 같고, 설정, 기본 위치, 루프 등록은 짐작한 값이라 줄을 남긴다
+const QUIET_SOURCE = new Set(['cwd', 'run-current'])
+
+// 진입점이 stderr 에 낼 문맥 줄. short 가 거짓(--full)이면 채운 값이 있을 때 그대로 낸다.
+// short 이면 출처가 모두 작업 폴더와 run-current 일 때만 숨긴다. 짐작한 값이 하나라도 있으면 줄 전체를 낸다
+export function contextNote(filled: Filled, short: boolean): string | null {
+  if (!filled.note) return null
+  if (!short) return filled.note
+  const sources = Object.values(filled.sources)
+  if (sources.length === 0 || sources.every((source) => QUIET_SOURCE.has(source))) return null
+  return filled.note
+}
+
 // 진입점이 자식 환경 ORCH_CONTEXT 에 넣는 값. `run=run-current loop-repo=registered` 꼴이다
 export function contextEnv(sources: Partial<Record<ContextName, string>>): string {
   return Object.entries(sources)

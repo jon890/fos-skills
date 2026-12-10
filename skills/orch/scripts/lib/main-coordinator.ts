@@ -30,12 +30,12 @@ export type MainResult = MainVerdict | { kind: 'unknown'; error: string }
 
 const PAGE_LIMIT = '100'
 
-export function runCoordinators(): Map<string, string> | string {
+export function runCoordinators(timeoutMs?: number): Map<string, string> | string {
   const found = new Map<string, string>()
   const seen = new Set<string>()
   let cursor: string | null = null
   for (;;) {
-    const got: { ok: true; data: Json } | { ok: false; error: string } = orcaJson<Json>(['orchestration', 'run-list', '--limit', PAGE_LIMIT, ...(cursor ? ['--cursor', cursor] : [])])
+    const got: { ok: true; data: Json } | { ok: false; error: string } = orcaJson<Json>(['orchestration', 'run-list', '--limit', PAGE_LIMIT, ...(cursor ? ['--cursor', cursor] : [])], timeoutMs === undefined ? undefined : { timeoutMs })
     if (!got.ok) return got.error
     const runs = got.data?.runs
     if (!Array.isArray(runs)) return 'run-list 의 runs 가 배열이 아니다'
@@ -50,8 +50,8 @@ export function runCoordinators(): Map<string, string> | string {
   }
 }
 
-export function terminalFacts(): Map<string, TerminalFact> | string {
-  const got = orcaJson<{ terminals?: Json[]; truncated?: boolean }>(['terminal', 'list', '--limit', '10000'])
+export function terminalFacts(timeoutMs?: number): Map<string, TerminalFact> | string {
+  const got = orcaJson<{ terminals?: Json[]; truncated?: boolean }>(['terminal', 'list', '--limit', '10000'], timeoutMs === undefined ? undefined : { timeoutMs })
   if (!got.ok) return got.error
   if (!Array.isArray(got.data?.terminals) || got.data.truncated) return '터미널 목록이 잘렸거나 형식이 잘못됐다'
   const facts = new Map<string, TerminalFact>()

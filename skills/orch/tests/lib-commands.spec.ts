@@ -199,6 +199,19 @@ describe('금지 플래그', () => {
     assert.match(fails(['loop']), /쓸 수 있는 동작: .*start/)
     assert.match(fails(['loop', 'nope']), /모르는 동작이다: nope/)
   })
+
+  test('아는 명령의 인자 오류는 그 명령의 사용법만 함께 돌려준다', () => {
+    const missing = resolveNew(['worker', 'screen'])
+    assert.ok('error' in missing)
+    if (!('error' in missing)) return
+    assert.equal(missing.usage, 'orch worker screen <터미널>')
+    assert.match(missing.error, /터미널/)
+    assert.doesNotMatch(missing.error, /orch worker launch/)
+    const unknown = resolveNew(['worker', 'nope'])
+    assert.ok('error' in unknown)
+    if (!('error' in unknown)) return
+    assert.equal(unknown.usage, undefined)
+  })
 })
 
 test('scriptIn 은 옛 이름과 파일 이름을 그 폴더의 묶음 폴더 경로로 푼다', () => {

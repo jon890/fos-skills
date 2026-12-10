@@ -18,6 +18,11 @@
             "type": "command",
             "command": "node --disable-warning=ExperimentalWarning \"${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/multi-mac-env.ts\"",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node --disable-warning=ExperimentalWarning \"${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/run-unbound.ts\"",
+            "timeout": 10
           }
         ]
       }

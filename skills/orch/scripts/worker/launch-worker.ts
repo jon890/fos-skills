@@ -588,6 +588,34 @@ function blockingLines(stdout: string, stderr: string): string[] {
   return count === undefined ? rows : rows.slice(0, Number(count))
 }
 
+// launch 가 stderr 에 보이는 spec-lint 줄. 막을 발견과 띄우는 지시서 자신의 발견은 줄마다 남긴다.
+// 공통 지시서 표지처럼 그 밖 경고는 개수 한 줄로 줄이고, 전부 보려면 `orch spec lint` 를 안내한다.
+// 같은 줄은 한 번만 낸다. stdout 이 비면 빈 문자열이다. 게이트 판정은 이 함수가 아니라 blockingLines 를 그대로 본다
+export function lintLaunchLines(stdout: string, stderr: string, specPath: string): string {
+  const seen = new Set<string>()
+  const rows: string[] = []
+  for (const line of stdout.split('\n')) {
+    if (!line.trim() || seen.has(line)) continue
+    seen.add(line)
+    rows.push(line)
+  }
+  if (rows.length === 0) return ''
+  const blocking = new Set(blockingLines(stdout, stderr))
+  const name = basename(specPath)
+  const own = (line: string) => {
+    const file = line.slice(0, line.indexOf(':'))
+    return file === name || file.endsWith(`/${name}`)
+  }
+  const kept: string[] = []
+  let rest = 0
+  for (const line of rows) {
+    if (blocking.has(line) || own(line)) kept.push(line)
+    else rest += 1
+  }
+  if (rest > 0) kept.push(`spec-lint: 그 밖 경고 ${rest}건(orch spec lint ${specPath} 로 전부 본다)`)
+  return kept.join('\n')
+}
+
 function blockingFindings(stdout: string, stderr: string, kind: string): string[] {
   return blockingLines(stdout, stderr).filter((line) => line.includes(kind))
 }
@@ -640,7 +668,10 @@ async function lintGate(a: Args, continuation: boolean, execute: typeof runAsync
   const args = ['--repo', repo, ...(base ? ['--base', base] : []), ...source, ...own, ...others.flatMap((file) => ['--active', file]), ...(continuation ? ['--active', specPath] : []), specPath]
   const done = await execute(scriptCommand(process.env.SPEC_LINT || scriptPath('spec-lint'), args))
   if (done.code !== 1) {
-    if (done.code === 0 && done.stdout.trim()) err(done.stdout.trim())
+    if (done.code === 0) {
+      const shown = lintLaunchLines(done.stdout, done.stderr, specPath)
+      if (shown) err(shown)
+    }
     if (done.code !== 0) err(`경고: spec-lint 가 종료 코드 ${done.code} 로 끝나 검사하지 못했다: ${done.stderr.trim().split('\n').pop() ?? ''}`)
     return { stop: null, acked: null, deferFinish: false }
   }
@@ -648,7 +679,8 @@ async function lintGate(a: Args, continuation: boolean, execute: typeof runAsync
   if (allowFinishWait && lines.length > 0 && lines.every(isNextStageMismatch) && itemFinishRunning(repo, specPath, a.worktree)) {
     return { stop: null, acked: null, deferFinish: true }
   }
-  err(done.stdout.trimEnd())
+  const shown = lintLaunchLines(done.stdout, done.stderr, specPath)
+  if (shown) err(shown)
   const board = boardFindings(done.stdout, done.stderr)
   if (board.length > 0) {
     err(`거부: 보드 항목을 정하지 못한 지시서는 --lint-ack 으로도 넘기지 못한다. 넘기면 워크트리 이름으로 따로 항목이 생긴다. 지시서 머리에 \`보드 항목 id: <id>\`, \`보드 항목: 새로\`, \`보드 항목 없음: <이유>\` 가운데 하나를 적는다${a.lintAck === null ? '' : `(받은 --lint-ack: ${a.lintAck})`}`)
