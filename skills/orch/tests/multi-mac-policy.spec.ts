@@ -218,6 +218,20 @@ describe('multi-mac-policy 셸 명령 판정', () => {
     }
   })
 
+  test('경로 중간의 따옴표 안 공백이 뒤의 원격 옵션을 가리지 않는다', () => {
+    for (const command of [
+      'orca terminal list &>/tmp/"my log" --on peer-mac',
+      "orca terminal list &>/tmp/'my log' --on peer-mac",
+      'orca terminal list >&/tmp/"my log" --on peer-mac',
+      'orca terminal list &>>/tmp/"my log" --environment peer-mac',
+      'orca terminal list &>/tmp/my\\ log --on peer-mac',
+    ]) {
+      assert.equal(allowed(command), false, command)
+    }
+    assert.equal(allowed('orca terminal list --json &>/tmp/"my log"'), true)
+    assert.equal(allowed('orca terminal list --json &>/tmp/my\\ log'), true)
+  })
+
   test('상대 이름을 적는 문서 쓰기와 따옴표 안 글자는 막지 않는다', () => {
     for (const command of [
       "cat > notes.md <<'EOF'\norca terminal list --on peer-mac\nssh 100.64.0.9\nEOF",

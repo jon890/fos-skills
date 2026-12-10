@@ -554,26 +554,39 @@ function isFdDup(op: string): boolean {
   return /[<>]&\d+$/.test(op) || /[<>]&-$/.test(op)
 }
 
+// 리다이렉트 대상은 셸 낱말 하나다. 따옴표와 역슬래시는 낱말 중간에도 온다.
+// 첫 글자만 보면 `/tmp/"my log"` 의 공백에서 끊기고, 남은 `log" --on peer-mac` 가 따옴표 하나로 붙어 원격 옵션이 가려진다.
 function endOfRedirectTarget(text: string, start: number): number {
   if (text[start] === '#') return start
-  if (text[start] === '$' && text[start + 1] === "'") {
-    const end = text.indexOf("'", start + 2)
-    return end < 0 ? text.length : end + 1
-  }
-  if (text[start] === "'") {
-    const end = text.indexOf("'", start + 1)
-    return end < 0 ? text.length : end + 1
-  }
-  if (text[start] === '"') {
-    let i = start + 1
-    while (i < text.length && text[i] !== '"') {
-      if (text[i] === '\\' && i + 1 < text.length) i += 2
-      else i++
-    }
-    return Math.min(text.length, i + 1)
-  }
   let i = start
-  while (i < text.length && !/\s/.test(text[i])) i++
+  while (i < text.length) {
+    const c = text[i]
+    if (/\s/.test(c)) return i
+    if (c === '$' && text[i + 1] === "'") {
+      const end = text.indexOf("'", i + 2)
+      i = end < 0 ? text.length : end + 1
+      continue
+    }
+    if (c === "'") {
+      const end = text.indexOf("'", i + 1)
+      i = end < 0 ? text.length : end + 1
+      continue
+    }
+    if (c === '"') {
+      i++
+      while (i < text.length && text[i] !== '"') {
+        if (text[i] === '\\' && i + 1 < text.length) i += 2
+        else i++
+      }
+      if (i < text.length) i++
+      continue
+    }
+    if (c === '\\' && i + 1 < text.length) {
+      i += 2
+      continue
+    }
+    i++
+  }
   return i
 }
 
