@@ -1,0 +1,2 @@
+- `orch cleanup sweep` 이 `worktrees/<저장소>/` 아래에서 git 워크트리도 검증 기록도 아닌 폴더를 찾는다.
+- 그 폴더에 빌드 산출물(`.gradle`, `build`, `node_modules`)만 있고 쓰는 곳이 없으면 휴지통으로 옮기고, 그 밖이면 남긴 채 알린다.

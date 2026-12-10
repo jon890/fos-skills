@@ -2,10 +2,10 @@
 // 스펙: docs/features/verify-worktree/spec.md 의 REQ3, REQ4. 가짜 실행 파일과 공통 도우미는 fixtures/cleanup-sweep.ts 가 소유한다.
 
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { exists, fx, git, gone, has, lacks, runSweep } from './fixtures/cleanup-sweep.ts'
+import { exists, fx, git, gone, has, lacks, runSweep, runSweepFull } from './fixtures/cleanup-sweep.ts'
 import { recordLaunch } from '../scripts/lib/launched.ts'
 import { VERIFY_TTL_MS, readVerifyRecord, verifyPath, writeVerifyRecord } from '../scripts/lib/verify-records.ts'
 
@@ -113,5 +113,67 @@ describe('기록 없는 옛 검증 워크트리', () => {
     exists(path, out)
     lacks(out, '옛 검증 워크트리')
     assert.ok(existsSync(path))
+  })
+})
+
+describe('워크트리 자리에 남은 폴더', () => {
+  // 워크트리를 지운 뒤 같은 자리에 산출물이 다시 써진 폴더를 만든다. files 는 폴더 안 상대 경로다
+  function residue(name: string, files: string[]): string {
+    const path = join(fx.repo, 'worktrees', 'repo', name)
+    for (const file of files) {
+      mkdirSync(join(path, file, '..'), { recursive: true })
+      writeFileSync(join(path, file), 'x')
+    }
+    return path
+  }
+
+  test('git 워크트리도 기록도 아닌 폴더에 .gradle 과 build 만 있으면 휴지통으로 옮기고 짧은 출력에 REMOVED 로 낸다', () => {
+    const path = residue('verify-memory-pr1a', ['backend/.gradle/8.5/file.lock', 'backend/build/test-browser-profiles-1/Default/x', '.DS_Store'])
+    const trash = join(fx.tmp, 'trash')
+    const out = runSweepFull(['--apply', '--trash', trash])
+    gone(path, out.stdout)
+    has(out.stdout, `남은 폴더 옮김 ${path} -> `)
+    assert.deepEqual(readdirSync(join(trash, 'worktree-residue')), ['verify-memory-pr1a'], '휴지통의 worktree-residue 아래로 옮겨야 한다')
+  })
+
+  test('dry-run 은 옮길 것만 내고 폴더를 남긴다', () => {
+    const path = residue('verify-login-tab', ['backend/.gradle/x'])
+    const out = runSweep()
+    exists(path, out)
+    has(out, `남은 폴더를 휴지통으로 옮길 것 ${path}`)
+  })
+
+  test('빌드 산출물 밖의 파일이 있으면 지우지 않고 남은 폴더로 알린다', () => {
+    const path = residue('old-work', ['node_modules/a/index.js', 'notes.md'])
+    const out = runSweep(['--apply'])
+    exists(path, out)
+    has(out, `남김 ${path}: 워크트리 자리에 남은 폴더다. 빌드 산출물`)
+  })
+
+  test('그 폴더를 작업 폴더로 쓰는 프로세스가 있으면 산출물만 있어도 남긴다', () => {
+    const path = residue('held-residue', ['build/x'])
+    fx.held = [path]
+    const out = runSweep(['--apply'])
+    exists(path, out)
+    has(out, `남김 ${path}: 워크트리 자리에 남은 폴더다. 그 경로를 쓰는 프로세스 1 개`)
+  })
+
+  test('어느 Run 이든 살아 있는 dispatch 가 그 경로를 쓰면 산출물만 있어도 남긴다', () => {
+    const path = residue('live-residue', ['build/x'])
+    fx.allWorkers = [{ dispatchId: 'ctx_live', dispatchStatus: 'dispatched', workerState: 'running', resource: { worktreeId: `repo::${path}` } }]
+    const out = runSweep(['--apply'])
+    exists(path, out)
+    has(out, `남김 ${path}: 워크트리 자리에 남은 폴더다. 살아 있는 dispatch 가 경로를 쓴다 (ctx_live)`)
+  })
+
+  test('git 워크트리와 검증 기록이 가리키는 폴더는 남은 폴더로 보지 않는다', () => {
+    const wt = join(fx.repo, 'worktrees', 'repo', 'tmp-check')
+    git('-C', fx.repo, 'worktree', 'add', '-q', '--detach', wt, 'origin/main')
+    const fresh = verifyWorktree('fresh-residue', HOUR)
+    const out = runSweep(['--apply'])
+    exists(wt, out)
+    exists(fresh, out)
+    lacks(out, '워크트리 자리에 남은 폴더')
+    lacks(out, '남은 폴더 옮김')
   })
 })

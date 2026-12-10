@@ -491,7 +491,8 @@ squash 머지된 PR 이면 `--merged-head "$PR_HEAD"` 를 더한다. `cleanup-sw
 **검증 하위 에이전트의 워크트리는 `orch worktree verify-remove --name <이름>` 으로 지운다.** `orch worktree verify-add` 가 만든 것이다([`verification.md`](verification.md) 의 「검증 하위 에이전트의 워크트리」).
 하위 에이전트가 끊겨 남긴 것은 `orch cleanup sweep` 이 만든 지 6시간이 지났고 그 경로를 작업 폴더로 쓰는 프로세스가 없으면 지운다.
 생성 기록이 없는 옛 `verify-*` detached 워크트리는 지우지 않고 정리 출력에 `옛 검증 워크트리 <경로>` 줄로 알린다. 쓰는 곳이 없는 것을 확인한 뒤 `git worktree remove` 로 지운다.
-조건과 출력 줄은 `scripts/cleanup/steps/worktrees.ts` 머리 주석의 「기록한 검증 워크트리」 와 「옛 검증 워크트리」 가 소유한다.
+워크트리를 지운 뒤 Gradle 같은 빌드 도구가 같은 자리에 다시 써서 git 워크트리도 검증 기록도 아닌 폴더가 남으면, 빌드 산출물(`.gradle`, `build`, `node_modules`)만 든 것은 휴지통으로 옮기고 그 밖의 것은 `남김 <경로>: 워크트리 자리에 남은 폴더다` 줄로 알린다.
+조건과 출력 줄은 `scripts/cleanup/steps/worktrees.ts` 머리 주석의 「기록한 검증 워크트리」, 「옛 검증 워크트리」, 「워크트리 자리에 남은 폴더」 가 소유한다.
 
 - Orca 가 만든 워크트리를 `orca worktree rm` 으로 지울 때는 뒤에 `git -C "$REPO" worktree prune` 을 돌린다.
   디렉터리만 지우고 git 의 워크트리 기록이 남아, 그대로면 브랜치 삭제가 `used by worktree` 로 거절된다
