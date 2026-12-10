@@ -768,6 +768,58 @@ describe("관심사 하나와 대체 참조", () => {
   });
 });
 
+describe("ADR_POLICY_TYPE", () => {
+  const warned = (err: string) => err.split("\n").filter((l) => l.includes("ADR_POLICY_TYPE"));
+  const typed = (id: string, type: string, status = "accepted") => adr(id, "결정", `- **decision-type**: \`${type}\`\n`, status);
+
+  test("새로 더한 현행 ADR 의 decision-type 이 domain-policy 면 경고하고 종료 코드는 0 이다", () => {
+    const root = repo({ "docs/adr/001-a.md": typed("ADR-001", "architecture") });
+    git(root, "checkout", "-qb", "feature");
+    write(root, { "docs/adr/002-b.md": typed("ADR-002", "domain-policy") });
+    const r = run(root, "check", "--changed-since", "main");
+    assert.equal(r.code, 0, r.out.join("\n"));
+    const lines = warned(r.err);
+    assert.equal(lines.length, 1, r.err);
+    assert.ok(lines[0].startsWith("경고: docs/adr/002-b.md:4: ADR_POLICY_TYPE 새 ADR 의 decision-type 이 domain-policy 다"));
+  });
+
+  test("커밋한 새 ADR 도 기준에 없던 파일이라 경고한다", () => {
+    const root = repo({ "docs/adr/001-a.md": typed("ADR-001", "architecture") });
+    git(root, "checkout", "-qb", "feature");
+    write(root, { "docs/adr/002-b.md": typed("ADR-002", "domain-policy") });
+    git(root, "add", "-A");
+    git(root, "commit", "-qm", "add");
+    assert.equal(warned(run(root, "check", "--changed-since", "main").err).length, 1);
+  });
+
+  test("기준에 있던 domain-policy ADR 은 고치거나 이름을 바꿔도 경고하지 않는다", () => {
+    const root = repo({ "docs/adr/001-a.md": typed("ADR-001", "domain-policy"), "docs/adr/002-b.md": typed("ADR-002", "domain-policy") });
+    git(root, "checkout", "-qb", "feature");
+    write(root, { "docs/adr/001-a.md": `${typed("ADR-001", "domain-policy")}- **맥락**: 고쳤다\n` });
+    git(root, "mv", "docs/adr/002-b.md", "docs/adr/002-renamed.md");
+    git(root, "commit", "-qam", "edit");
+    const r = run(root, "check", "--changed-since", "main");
+    assert.deepEqual(warned(r.err), [], r.err);
+  });
+
+  test("새 ADR 이라도 architecture, engineering-process 나 대체된 domain-policy 는 경고하지 않는다", () => {
+    const root = repo({ "docs/adr/001-a.md": typed("ADR-001", "architecture") });
+    git(root, "checkout", "-qb", "feature");
+    write(root, {
+      "docs/adr/002-b.md": typed("ADR-002", "architecture"),
+      "docs/adr/003-c.md": typed("ADR-003", "engineering-process"),
+      "docs/adr/superseded/004-d.md": typed("ADR-004", "domain-policy", "superseded"),
+    });
+    const r = run(root, "check", "--changed-since", "main");
+    assert.deepEqual(warned(r.err), [], r.err);
+  });
+
+  test("--changed-since 없이 돌리면 새 ADR 을 알 수 없어 경고하지 않는다", () => {
+    const root = repo({ "docs/adr/001-a.md": typed("ADR-001", "domain-policy") });
+    assert.deepEqual(warned(run(root, "check").err), []);
+  });
+});
+
 describe("--changed-since", () => {
   test("바뀐 파일의 위반만 종료 코드를 정하고 나머지는 PR 밖 위반 아래로 간다", () => {
     const root = repo({ "old.md": "[깨짐](none.md)\n", "docs/adr/001-a.md": adr("ADR-001", "가") });

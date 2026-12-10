@@ -66,6 +66,8 @@
 //   stderr `경고: <경로>:<줄>: ADR_PARTIAL_STACK ...`   현행 ADR 의 `대체된 부분` 이 서로 다른 ADR 둘 이상을 가리킨다
 //     위 세 경고는 종료 코드에 세지 않는다. --changed-since 면 경고가 난 파일이나 관련 ADR 이 바뀐 것만 낸다.
 //     판정 기준은 technical-design 의 adr-rules.md 「한 ADR 에 관심사 하나」 와 「대체와 이동」 이 소유한다
+//   stderr `경고: <경로>:<줄>: ADR_POLICY_TYPE ...`   --changed-since 기준에 없던(새로 더한) 현행 ADR 의 decision-type 이 domain-policy 다.
+//     종료 코드에 세지 않는다. 기존 ADR 과 --changed-since 없는 실행은 보지 않는다. 기준은 adr-rules.md 「결정 종류와 관심 영역」 이 소유한다
 //   stderr 마지막 줄: `검사한 Markdown: N개, ADR 폴더: M개`
 //
 // 앵커 슬러그: GitHub 규칙. 제목에서 링크는 글만, 코드 스팬은 백틱만 남기고 소문자로 바꾼 뒤
@@ -573,8 +575,9 @@ function read(repo: Repo, path: string) {
 
 const STATUS = /^- \*\*status\*\*:\s*`([^`]+)`/;
 const REPLACED_PART = /^- \*\*대체된 부분\*\*:/;
+const DECISION_TYPE = /^- \*\*decision-type\*\*:\s*`?([\w-]+)`?/;
 
-export type AdrMeta = { title: string; titleLine: number; status: string; statusLine: number; replacedBy: { adr: AdrFile; text: string }[] };
+export type AdrMeta = { title: string; titleLine: number; status: string; statusLine: number; decisionType: string | null; decisionTypeLine: number; replacedBy: { adr: AdrFile; text: string }[] };
 
 function metaOf(repo: Repo, adr: AdrFile, byPath: Map<string, AdrFile>): AdrMeta {
   const lines = prose(read(repo, adr.path), false);
@@ -582,6 +585,8 @@ function metaOf(repo: Repo, adr: AdrFile, byPath: Map<string, AdrFile>): AdrMeta
   let titleLine = 1;
   let status: string | null = null;
   let statusLine = 1;
+  let decisionType: string | null = null;
+  let decisionTypeLine = 1;
   const replacedBy: { adr: AdrFile; text: string }[] = [];
   let inReplaced = false;
   lines.forEach((line, i) => {
@@ -600,6 +605,13 @@ function metaOf(repo: Repo, adr: AdrFile, byPath: Map<string, AdrFile>): AdrMeta
         statusLine = i + 1;
       }
     }
+    if (decisionType === null) {
+      const d = DECISION_TYPE.exec(line);
+      if (d) {
+        decisionType = d[1];
+        decisionTypeLine = i + 1;
+      }
+    }
     if (REPLACED_PART.test(line)) inReplaced = true;
     else if (/^- /.test(line) || /^#{1,6}\s/.test(line)) inReplaced = false;
     // 빈 줄 뒤 들여쓰지 않은 문단은 목록 항목 밖이다
@@ -615,7 +627,7 @@ function metaOf(repo: Repo, adr: AdrFile, byPath: Map<string, AdrFile>): AdrMeta
       if (target && !replacedBy.some((x) => x.adr === target)) replacedBy.push({ adr: target, text: l.text.trim() });
     }
   });
-  return { title: title ?? "제목 확인 필요", titleLine, status: status ?? "accepted", statusLine, replacedBy };
+  return { title: title ?? "제목 확인 필요", titleLine, status: status ?? "accepted", statusLine, decisionType, decisionTypeLine, replacedBy };
 }
 
 const INDEX_HEAD =
@@ -939,7 +951,28 @@ function checkSupersession(repo: Repo, metas: Map<string, AdrMeta>, opts: Option
   return { violations, warnings };
 }
 
-export type Changes = { changed: Set<string>; gone: Set<string> };
+// added 는 기준에 없던 경로다. 이름만 바꾼 파일은 넣지 않는다.
+// 새 ADR 은 기술 결정만 담는다. 이미 있던 domain-policy ADR 은 결정 기록이라 보지 않는다.
+function checkPolicyType(repo: Repo, metas: Map<string, AdrMeta>, opts: Options, changes: Changes | null): AdrWarning[] {
+  if (!changes?.added) return [];
+  const out: AdrWarning[] = [];
+  for (const adr of repo.adrs) {
+    if (!changes.added.has(adr.path)) continue;
+    const meta = metas.get(adr.path)!;
+    if (meta.decisionType !== "domain-policy" || isArchiveStatus(meta.status)) continue;
+    if (!opts.flat && adr.path.startsWith(archivePrefix(adr.dir, opts))) continue;
+    out.push({
+      path: adr.path,
+      line: meta.decisionTypeLine,
+      code: "ADR_POLICY_TYPE",
+      message: "새 ADR 의 decision-type 이 domain-policy 다. 정책 결정은 spec 결정 표와 도메인 문서에 두고, 새 ADR 은 architecture 나 engineering-process 만 쓴다",
+      related: [],
+    });
+  }
+  return out;
+}
+
+export type Changes = { changed: Set<string>; gone: Set<string>; added?: Set<string> };
 
 // git diff --name-status -z 와 status --porcelain -z 를 읽는다.
 export function parseNameStatus(text: string, changes: Changes) {
@@ -952,11 +985,14 @@ export function parseNameStatus(text: string, changes: Changes) {
       const to = parts[++i];
       if (status[0] === "R" && from) changes.gone.add(from);
       if (to) changes.changed.add(to);
+      // --no-renames 로 먼저 읽어 A 로 넣었으면 뺀다
+      if (to && status[0] === "R") changes.added?.delete(to);
     } else {
       const path = parts[++i];
       if (!path) continue;
       if (status[0] === "D") changes.gone.add(path);
       else changes.changed.add(path);
+      if (status[0] === "A") changes.added?.add(path);
     }
   }
 }
@@ -973,12 +1009,15 @@ export function parsePorcelain(text: string, changes: Changes) {
       if (xy.includes("R") && from) changes.gone.add(from);
       changes.changed.add(path);
     } else if (xy.includes("D")) changes.gone.add(path);
-    else changes.changed.add(path);
+    else {
+      changes.changed.add(path);
+      if (xy === "??" || xy[0] === "A") changes.added?.add(path);
+    }
   }
 }
 
 function changesSince(root: string, ref: string): Changes {
-  const changes: Changes = { changed: new Set(), gone: new Set() };
+  const changes: Changes = { changed: new Set(), gone: new Set(), added: new Set() };
   const diff = git(root, ["diff", "--name-status", "-z", "--no-renames", `${ref}...HEAD`]);
   if (diff === null) throw new UsageError(`기준 ref 를 읽지 못했다: ${ref}`);
   parseNameStatus(diff, changes);
@@ -1160,7 +1199,7 @@ function collectViolations(root: string, opts: Options, changes: Changes | null 
   violations.push(...checkAdrDirs(repo, opts, metas).filter((v) => inScope(v.path, scope)));
   const supersession = checkSupersession(repo, metas, opts);
   violations.push(...supersession.violations.filter((v) => inScope(v.path, scope)));
-  for (const w of supersession.warnings) {
+  for (const w of [...supersession.warnings, ...checkPolicyType(repo, metas, opts, changes)]) {
     if (!inScope(w.path, scope)) continue;
     if (changes && ![w.path, ...w.related].some((p) => changes.changed.has(p))) continue;
     warnings.push(`${w.path}:${w.line}: ${w.code} ${w.message}`);
