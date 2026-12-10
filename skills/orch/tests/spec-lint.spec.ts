@@ -1277,6 +1277,20 @@ describe('붙일 보드 항목', () => {
     ])
   })
 
+  test('PR 줄이 모두 머지된 항목은 끝나지 않은 숨긴 기능 docs-consolidate 줄로 기능 전체 문서 정리를 띄우고, 끝난 verify 는 막는다', () => {
+    const a = feature('a', true)
+    const merged = (id: string, number: number, name: string) => ({ id, number, name, requirements: [], after: [], status: '머지됨', prs: [{ repo: '', number: 90 + number, merged: true }] })
+    board([{ id: 'feature-a', status: 'doing', feature: 'docs/features/a', 'feature-repo': repo,
+      details: [{ text: '1. 기능 technical-design', done: true }, { text: '2. 기능 verify', done: true }, { text: '3. 기능 docs-consolidate', done: false }],
+      'pr-rows': [merged('r1', 1, '저장'), merged('r2', 2, '화면')] }])
+    const loop = `루프를 쓴다(스펙: ${a})`
+    const ok = lint([boardSpec('docs', '보드 항목 id: feature-a\n기능 단계: docs-consolidate', loop)])
+    assert.deepEqual(findings(ok.stdout), [])
+    const bad = lint([boardSpec('verify', '보드 항목 id: feature-a\n기능 단계: verify', loop)])
+    assert.equal(bad.code, 1, bad.stdout)
+    assert.deepEqual(findings(bad.stdout), ['verify.md:5: 보드: 항목 feature-a 의 PR 줄이 모두 머지됐다. 항목에 `기능 verify` 단계 줄을 더하거나 `보드 항목 id:` 로 다른 항목을 고른다'])
+  })
+
   test('YAML로 지정한 PR 줄이 없거나 이미 머지됐으면 번호가 적힌 줄에서 이유를 알린다', () => {
     const target = feature('a', true)
     board([{ id: 'feature-a', status: 'doing', feature: 'docs/features/a', 'feature-repo': repo,
