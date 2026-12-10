@@ -20,6 +20,11 @@
 //   --with-tsc, --with-plugin 은 파일 인자 실행에 tsc 와 플러그인 테스트를 더한다. 이 다시 띄우기가 쓴다.
 //   --list 는 돌지 않고 고른 목록만 낸다(대기열도 거치지 않는다).
 //
+// 시작 검사 (--wait 는 하지 않는다):
+//   변경 이력 조각(<스킬 폴더>/changes/*.md)의 형식을 scripts/skill_changes.ts 의 checkChanges 로 먼저 보고, 틀리면 테스트를 돌지 않고 1 이다.
+//   조각 160자 초과 같은 실수가 긴 테스트 끝의 skill-changes.spec.ts 실패로 늦게 드러나지 않게 하려는 것이다.
+//   githooks/ 를 둔 저장소인데 .git/hooks 에 그 훅이 걸려 있지 않으면 install-hooks.ts 를 돌라는 한 줄을 표준 오류에 내고 계속 돈다.
+//
 // 로컬 기록:
 //   인자 없는 전체 실행(--shard, --changed, 파일 인자 없음)을 저장소 루트에서 돌면, 시작할 때 `orch test-times record --probe` 로 맥 상태를 재 두고
 //   끝 줄을 쓴 뒤 `orch test-times record --source local --summary <요약> --machine <JSON>` 으로 기록에 더한다(docs/features/test-speed/design.md 「기록 줄」).
@@ -72,7 +77,7 @@
 //
 // 종료 코드
 //   0  모두 통과했다 (--background 는 띄우는 데 성공했다)
-//   1  실패한 것이 있다
+//   1  실패한 것이 있다. 시작 검사에서 변경 이력 조각 형식이 틀렸다
 //   2  실행하지 못했다. 인자 오류, 대상 없음, 인자 없이 git 저장소 밖, 결과 폴더 없음, 실행기가 끝 줄 없이 멈췄다,
 //      SIGINT·SIGTERM 으로 중단됐다, 의존 설치가 package-lock.json 과 다르다(저장소 루트에서 npm ci),
 //      --changed 의 기준을 찾지 못했다, 대기열을 거쳐야 하는데 orch 가 없다
@@ -674,6 +679,29 @@ export function writeNothingRun(dir: string, line: string) {
   appendFileSync(join(out, SUMMARY), `${line}\n${END_PREFIX}통과 0, 실패 0, 전체 0, 걸린 시간 0.0s\n`);
 }
 
+// 조각 검사기와 훅 설치기는 이 저장소에만 있다. 실행기만 복사한 임시 저장소(원격 대기열 테스트)에서는 그 검사를 건너뛴다
+const FRAGMENT_CHECKER = new URL("./skill_changes.ts", import.meta.url);
+const HOOK_INSTALLER = new URL("./install-hooks.ts", import.meta.url);
+
+export type StartChecks = { problems: string[]; warning: string | null };
+
+// 테스트를 돌기 전의 검사. 변경 이력 조각 형식 문제(problems)는 실행을 막고, 커밋 훅이 안 걸린 상태(warning)는 한 줄만 알린다.
+// 훅 경고는 CI 와 대기열로 다시 띄운 실행(HEAVY_SLOT_HELD)에서는 내지 않는다. CI 는 훅을 걸지 않고, 다시 띄운 실행은 바깥 실행이 이미 알렸다.
+export async function startChecks(cwd: string, env: Record<string, string | undefined>): Promise<StartChecks> {
+  let problems: string[] = [];
+  if (existsSync(FRAGMENT_CHECKER)) {
+    const { checkChanges } = (await import(FRAGMENT_CHECKER.href)) as typeof import("./skill_changes.ts");
+    problems = checkChanges(cwd);
+  }
+  let warning: string | null = null;
+  if (!env.CI && !env.HEAVY_SLOT_HELD && existsSync(HOOK_INSTALLER)) {
+    const { missingHooks } = (await import(HOOK_INSTALLER.href)) as typeof import("./install-hooks.ts");
+    const missing = missingHooks(cwd);
+    if (missing.length) warning = `run-tests: 커밋 훅이 걸려 있지 않다(${missing.join(", ")}). node scripts/install-hooks.ts 로 건다`;
+  }
+  return { problems, warning };
+}
+
 export type ChangedAction = { kind: "list" | "none" | "wrap" | "run"; lines: string[]; targets: Targets };
 
 // --changed 의 다음 할 일. 결과 폴더를 만들기 전에 정한다. --list 는 대기열을 거치지 않는다.
@@ -774,6 +802,13 @@ async function main(argv: string[]): Promise<number> {
   if (mismatch) {
     console.error(`run-tests: 의존 설치가 lock 과 다르다(${mismatch}). 저장소 루트에서 npm ci 를 돈다`);
     return 2;
+  }
+  const start = await startChecks(process.cwd(), process.env);
+  if (start.warning) console.error(start.warning);
+  if (start.problems.length) {
+    for (const problem of start.problems) console.error(`run-tests: ${problem}`);
+    console.error("run-tests: 변경 이력 조각 형식이 맞지 않아 테스트를 돌지 않았다. 조각을 고친 뒤 다시 돈다");
+    return 1;
   }
   if (opts.background) return background(argv, opts);
   if (opts.changed) return runChanged(argv, opts, process.cwd());

@@ -12,34 +12,60 @@
 //
 // 사용: node scripts/install-hooks.ts
 // 출력: 건 훅마다 `  걸었다: <이름>`
+// missingHooks 는 테스트 실행기(run-tests.ts)가 훅이 안 걸린 상태를 알릴 때 쓴다.
 // 종료 코드: 0 걸었다, 2 원본 체크아웃에 githooks/ 가 없다, 그 밖은 git 이 공용 폴더를 알려 주지 못했을 때 git 의 종료 코드
 
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readdirSync, rmSync, symlinkSync } from 'node:fs'
+import { mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { isDir, isFile } from './skill_paths.ts'
 import { isMainModule } from './is-main.ts'
 
 const HERE = join(import.meta.dirname, '..')
 
-export function main(): number {
-  const common = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: HERE, encoding: 'utf8' })
-  if (common.error || common.status !== 0) {
-    // 옛 셸은 set -e 로 git 의 종료 코드를 그대로 냈다
-    process.stderr.write(common.stderr ?? `${common.error}\n`)
-    return common.status ?? 1
-  }
+type HookDirs = { src: string; dst: string }
+
+// 원본 체크아웃의 githooks/ 와 공유 .git/hooks 경로. git 이 공용 폴더를 알려 주지 못하면 git 의 결과를 그대로 낸다
+function hookDirs(cwd: string): HookDirs | { status: number; stderr: string } {
+  const common = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd, encoding: 'utf8' })
+  if (common.error || common.status !== 0) return { status: common.status ?? 1, stderr: common.stderr ?? `${common.error}\n` }
   const commonDir = common.stdout.trim()
-  const src = join(dirname(commonDir), 'githooks')
-  const dst = join(commonDir, 'hooks')
+  return { src: join(dirname(commonDir), 'githooks'), dst: join(commonDir, 'hooks') }
+}
+
+// githooks/ 의 확장자 없는 파일(훅 진입) 이름
+function hookNames(src: string): string[] {
+  return readdirSync(src).sort().filter((name) => !name.includes('.') && isFile(join(src, name)))
+}
+
+// cwd 가 githooks/ 를 둔 저장소인데 .git/hooks 에 그 훅으로 이어진 링크가 없는 훅 이름. 저장소가 아니거나 githooks/ 가 없으면 빈 목록이다
+export function missingHooks(cwd: string): string[] {
+  const dirs = hookDirs(cwd)
+  if (!('src' in dirs) || !isDir(dirs.src)) return []
+  return hookNames(dirs.src).filter((name) => {
+    try {
+      return realpathSync(join(dirs.dst, name)) !== realpathSync(join(dirs.src, name))
+    } catch {
+      return true
+    }
+  })
+}
+
+export function main(): number {
+  const dirs = hookDirs(HERE)
+  if (!('src' in dirs)) {
+    // 옛 셸은 set -e 로 git 의 종료 코드를 그대로 냈다
+    process.stderr.write(dirs.stderr)
+    return dirs.status
+  }
+  const { src, dst } = dirs
   if (!isDir(src)) {
     process.stderr.write(`githooks/ 가 없다: ${src}\n`)
     return 2
   }
   mkdirSync(dst, { recursive: true })
-  for (const name of readdirSync(src).sort()) {
+  for (const name of hookNames(src)) {
     const hook = join(src, name)
-    if (name.includes('.') || !isFile(hook)) continue
     rmSync(join(dst, name), { force: true })
     symlinkSync(hook, join(dst, name))
     process.stdout.write(`  걸었다: ${name}\n`)
