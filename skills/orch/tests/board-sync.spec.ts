@@ -1,6 +1,7 @@
 // board-sync.ts 를 임시 보드, 가짜 gh, 저장소의 실제 extensions/work-board/bin/board.ts 로 돌려 본다. GitHub 에는 닿지 않는다.
 //
 // 가짜 gh 는 --repo 로 준 폴더의 state.json 에서 PR 번호의 상태를 읽는다. 없는 번호는 조회 실패다.
+// 값이 문자열이면 그 상태이고 draft 는 아니다. `{state, isDraft}` 객체면 그 JSON 을 그대로 낸다.
 // BOARD_BIN 을 주지 않으므로 기본 보드 명령(extensions/work-board/bin/board.ts)이 항목을 고친다.
 
 import assert from 'node:assert/strict'
@@ -1972,6 +1973,67 @@ describe('사람 차례만 남은 항목', () => {
     assert.equal(unknown.code, 0, unknown.result.stderr)
     assert.equal(unknown.board.doing.status, 'doing', 'unknown-doing')
     assert.equal(unknown.board.stay.status, 'wait', 'unknown-stay')
+  })
+
+  test('첫 단계 사람 wait 와 draft PR 이면 wait 유지', () => {
+    states['11'] = { state: 'OPEN', isDraft: true }
+    states['12'] = { state: 'OPEN', isDraft: true }
+    const got = sync([
+      { id: 'one', status: 'wait', pr: 11, details: line('1. [wait: 회신] 답') },
+      { id: 'two', status: 'wait', pr: '11, 12', details: line('1. [ask] 확인') },
+      // doing 에서 wait 로 내리는 조건은 draft 여도 그대로다. 열린 PR 이 있으면 doing 으로 남는다
+      { id: 'doing', status: 'doing', pr: 11, details: line('1. [wait: 회신] 답') },
+    ])
+    assert.equal(got.code, 0, got.result.stderr)
+    assert.equal(got.board.one.status, 'wait', 'one')
+    assert.equal(got.board.two.status, 'wait', 'two')
+    assert.equal(got.board.doing.status, 'doing', 'doing')
+  })
+
+  test('첫 단계 사람 wait 와 ready PR 이면 doing', () => {
+    states['11'] = { state: 'OPEN', isDraft: true }
+    states['13'] = { state: 'OPEN', isDraft: false }
+    const got = sync([
+      { id: 'ready', status: 'wait', pr: 13, details: line('1. [wait: 회신] 답') },
+      { id: 'mixed', status: 'wait', pr: '11, 13', details: line('1. [wait: 회신] 답') },
+    ])
+    assert.equal(got.code, 0, got.result.stderr)
+    assert.equal(got.board.ready.status, 'doing', 'ready')
+    assert.equal(got.board.mixed.status, 'doing', 'mixed')
+  })
+
+  test('첫 단계 사람 wait 와 뒤 작업 단계면 wait 유지', () => {
+    const got = sync([
+      { id: 'plain', status: 'wait', details: [step('1. [wait: 회신] 답', false), step('2. 구현', false)] },
+      { id: 'auto', status: 'wait', details: [step('1. [wait: 회신] 답', false), step('2. [auto] 구현', false)] },
+      { id: 'after-done', status: 'wait', details: [step('1. 구현', true), step('2. [wait: 회신] 답', false), step('3. 이어서 구현', false)] },
+    ])
+    assert.equal(got.code, 0, got.result.stderr)
+    assert.equal(got.board.plain.status, 'wait', 'plain')
+    assert.equal(got.board.auto.status, 'wait', 'auto')
+    assert.equal(got.board['after-done'].status, 'wait', 'after-done')
+  })
+
+  test('살아 있는 worker 가 있으면 doing', () => {
+    states['11'] = { state: 'OPEN', isDraft: true }
+    const got = sync([
+      { id: 'live', status: 'wait', pr: 11, details: [step('1. [wait: 회신] 답', false), step('2. 구현', false)], workers: [worker('impl', 'w', 'd-live')] },
+    ])
+    assert.equal(got.code, 0, got.result.stderr)
+    assert.equal(got.board.live.status, 'doing')
+  })
+
+  test('첫 단계가 작업 단계면 지금처럼 doing', () => {
+    states['11'] = { state: 'OPEN', isDraft: true }
+    const got = sync([
+      { id: 'work', status: 'wait', details: line('1. 구현') },
+      { id: 'work-draft', status: 'wait', pr: 11, details: line('1. 구현') },
+      { id: 'reordered', status: 'wait', details: [step('2. [wait: 회신] 답', false), step('1. 구현', false)] },
+    ])
+    assert.equal(got.code, 0, got.result.stderr)
+    assert.equal(got.board.work.status, 'doing', 'work')
+    assert.equal(got.board['work-draft'].status, 'doing', 'work-draft')
+    assert.equal(got.board.reordered.status, 'doing', 'reordered')
   })
 
   test('기능 머지 틱은 doing 으로 남고, 다음 틱에 사람 차례만 남으면 wait 가 된다', () => {
