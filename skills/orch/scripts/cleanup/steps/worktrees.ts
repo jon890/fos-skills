@@ -195,6 +195,7 @@
 // 실행 순서 (worktree 마다):
 //     그 경로의 Orca 터미널 close(PR 이 MERGED 이거나 PR 없이 끝난 워크트리일 때만. 머지 없이 CLOSED 가 된 내 PR 이면 그 dispatch 의 터미널만), 끝난 Dispatch release, `remove-worktree.ts --delete-branch --merged-head`,
 //     원격 브랜치 삭제(이미 없으면 통과), 지시서와 PR 본문 파일을 휴지통으로 옮기기.
+//     지시서는 모든 Run 의 살아 있는 dispatch 가 가리키지 않을 때만 옮긴다(specs.ts 의 liveSpecsAllRuns). 그 목록을 읽지 못하면 남긴다.
 //     remove-worktree.ts 는 scriptPath('remove-worktree') 와 lib/proc.ts 의 scriptCommand 로 cleanup/remove-worktree.ts 를 부른다.
 //     기준 브랜치, `release/*`, 다른 열린 PR 의 base 인 브랜치는 지우지 않는다.
 //     worktree 없이 남은 로컬 브랜치도 같은 조건으로 판정해 지운다. 그다음 리뷰 흔적(reviews.ts 파일 맨 위 설명의 「리뷰 흔적」)을 지운다. 로컬 브랜치 없이 직접 머지한 PR 과
@@ -236,7 +237,7 @@ import { basename } from 'node:path'
 import { closeForClosedPr, closeTerminals, emptyShells, externalLaunched, foreignAt, foreignHandles, idleAgentPath, launchedOwn, liveTerminals, releaseDispatches, takenOverOwn, terminalsAt, workersAt } from './terminals.ts'
 import { closeTerminal as closeOrcaTerminal } from '../../lib/orca.ts'
 import { deleteRemote, merged, ownPr, prCandidates, protectedReason, remotePlan, unpushed } from './prs.ts'
-import { deleteSpecFiles, specsKept, trashLaunchedSpecs, unsuccessfulKept } from './specs.ts'
+import { deleteSpecFiles, liveSpecsAllRuns, specsKept, trashLaunchedSpecs, unsuccessfulKept } from './specs.ts'
 import { finishStarted } from '../../lib/finish-marks.ts'
 import { fire } from '../../lib/events.ts'
 import { launchesAt } from '../../lib/launched.ts'
@@ -702,8 +703,9 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     log(`  worktree 와 로컬 브랜치를 지울 것 ${branch}`)
     deleteRemote(repo, plan, args.base, false, log)
     if (forced || !(specsKept(s, m.pr) || (m.pr?.state !== 'MERGED' && unsuccessfulKept(s, mine)))) {
-      trashLaunchedSpecs(repo, specsDir, path, false, log, args.liveSpecs, args.trash)
-      deleteSpecFiles(specsDir, name, false, log, args.liveSpecs, branch, m.pr, args.trash)
+      const specGuard = specsDir ? await liveSpecsAllRuns(args) : null
+      trashLaunchedSpecs(repo, specsDir, path, false, log, specGuard, args.trash)
+      deleteSpecFiles(specsDir, name, false, log, specGuard, branch, m.pr, args.trash)
     }
     return
   }
@@ -760,8 +762,9 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   report.removed.push(path)
   deleteRemote(repo, plan, args.base, true, log)
   if (forced || !(specsKept(s, m.pr) || (m.pr?.state !== 'MERGED' && unsuccessfulKept(s, mine)))) {
-    trashLaunchedSpecs(repo, specsDir, path, true, log, args.liveSpecs, args.trash)
-    deleteSpecFiles(specsDir, name, true, log, args.liveSpecs, branch, m.pr, args.trash)
+    const specGuard = specsDir ? await liveSpecsAllRuns(args) : null
+    trashLaunchedSpecs(repo, specsDir, path, true, log, specGuard, args.trash)
+    deleteSpecFiles(specsDir, name, true, log, specGuard, branch, m.pr, args.trash)
   }
 }
 
