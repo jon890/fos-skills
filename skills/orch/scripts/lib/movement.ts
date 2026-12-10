@@ -125,7 +125,7 @@ export function worktreeState(path: string | null): string | null {
   if (status.code !== 0 || !status.stdout.startsWith('# branch.oid ')) return null
   const hash = createHash('sha256')
   for (const record of status.stdout.split('\0')) {
-    if (record.startsWith('# branch.head ')) continue
+    if (record.startsWith('# ') && !record.startsWith('# branch.oid ')) continue
     hash.update(record).update('\0')
     const kind = record[0]
     const fields = kind === '1' ? 8 : kind === 'u' ? 10 : kind === '?' ? 1 : 0
