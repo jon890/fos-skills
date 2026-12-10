@@ -115,7 +115,7 @@ export function main(argv: string[]): number {
       console.error(error.message)
       return 2
     }
-    console.error(oneLine(error))
+    console.error(oneLine(error instanceof Error ? error.message : String(error)))
     return 1
   }
 }
