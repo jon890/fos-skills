@@ -1,5 +1,15 @@
 # CHANGELOG: orch
 
+## 0.81.1 (2026-12-10)
+
+- `orch spec lint` 가 지시서의 담당 경로(`담당:` 줄, 프론트매터 `paths`)에 맞는 파일이 저장소에 없으면 경로 경고를 낸다. 새로 만들 파일이면 무시해도 된다.
+
+## 0.81.0 (2026-12-10)
+
+- 공통 지시서 틀에서 verify, docs 검토는 worker 가 하위 에이전트 없이 직접 한다(`review-in-worker`).
+- 하위 에이전트는 독립된 여러 작업을 동시에 돌릴 때와 plan 의 critic 처럼 스킬이 정한 검토에만 쓴다(`subagent-parallel-only`).
+- 호환성: 옛 `review-subagents`, `wait-subagent` 표지가 남은 공통 지시서 사본은 `orch spec lint` 가 은퇴 안내를 낸다. `orch spec sync-common` 으로 바꾼다.
+
 ## 0.80.0 (2026-12-10)
 
 - 호환성: 지운 알림함 스킬의 `inbox` 설정 절을 더 받지 않는다. 설정에 남아 있으면 설정을 읽는 명령이 멈추고 `orch config unset inbox` 로 지우라고 안내한다. `orch doctor` 도 같은 안내를 `INVALID-CONFIG inbox` 로 낸다
