@@ -1,5 +1,9 @@
 # CHANGELOG: orch
 
+## 0.81.5 (2026-12-10)
+
+- 머지 큐가 PR 을 검사하는 사이 GitHub 가 base 만 합친 커밋으로 HEAD 가 바뀌면 떨어뜨리지 않고 새 HEAD 의 CI 를 기다려 머지한다. worker 나 사람의 push 는 지금처럼 보류한다.
+
 ## 0.81.4 (2026-12-10)
 
 - `orch spec lint` 가 담당 경로의 `skills/orch/scripts/` 아래 폴더가 명령 묶음과 core, lib, handlers 밖이면 경고한다. 전체 테스트 전에 폴더 규칙 위반을 알 수 있다.
