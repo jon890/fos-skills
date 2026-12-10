@@ -86,6 +86,20 @@ describe('성공 경로', () => {
     assert.deepEqual(df2, df1)
   })
 
+  test('default 가 아닌 프로필은 /mnt/lima-colima-<프로필> 을 trim 한다', () => {
+    const { run, calls } = setup()
+    const done = run(['--profile', 'work'])
+    assert.equal(done.code, 0, done.stderr)
+    const ssh = calls().filter((c) => c[0] === 'ssh')
+    assert.ok(ssh.length >= 2, JSON.stringify(calls()))
+    for (const argv of ssh) {
+      const text = argv.join(' ')
+      assert.ok(text.includes('/mnt/lima-colima-work'), text)
+      assert.ok(!text.endsWith('/mnt/lima-colima'), text)
+    }
+    assert.deepEqual(calls()[0], ['status', '-p', 'work'])
+  })
+
   test('차이가 크면 기다렸다 다시 돌고 닫히면 0 이다', () => {
     const { run, calls } = setup({ used: [24 * GIB, 24 * GIB, 38 * GIB] })
     const done = run()

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
+import { mountPath } from '../scripts/colima_trim.ts'
 import { contextOf, diskOf, RUNTIMES, socketsOf, startOf } from '../scripts/container_runtimes.ts'
 
 const SKILL_DIR = join(import.meta.dirname, '..')
@@ -43,6 +44,14 @@ describe('런타임 표와 코드의 표', () => {
     assert.equal(diskOf('colima', 'default'), '~/.colima/_lima/_disks/colima/datadisk')
     assert.ok(runtimes.includes('default 프로필은 `colima`'))
     assert.ok(runtimes.includes('`unknown:<context>`') && runtimes.includes('`remote:<context>`'))
+  })
+
+  test('Colima fstrim 마운트는 프로필로 정하고 문서가 그 경로를 적는다', () => {
+    assert.equal(mountPath('default'), '/mnt/lima-colima')
+    assert.equal(mountPath('work'), '/mnt/lima-colima-work')
+    const body = section(runtimes, /^### [`]fstrim[`]$/)
+    assert.ok(body.includes('`/mnt/lima-colima`'), body)
+    assert.ok(body.includes('`/mnt/lima-colima-<프로필>`'), body)
   })
 })
 
