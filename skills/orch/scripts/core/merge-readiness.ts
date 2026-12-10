@@ -279,7 +279,7 @@ export const CONDITIONS: readonly Condition[] = [
       const base = maxByModule(value(ctx, 'baseMigrations') ?? [], dirs)
       return {
         reasons: judgeMigrations(ctx.pr.number, mine, base, []).clashes.map((clash) => reason(this, 'migration',
-          `${clash.module} ${clash.label}: ${clash.reason}. 기존 예약 인자로 orch queue reserve ... --again 을 실행해 새 번호를 받고 파일을 고친다`)),
+          `${clash.module} ${clash.label}: ${clash.reason}. 기존 예약 인자로 orch queue reserve ... --again --rename 을 실행해 새 번호를 받고 파일 이름을 바꾼다`)),
       }
     },
   },
