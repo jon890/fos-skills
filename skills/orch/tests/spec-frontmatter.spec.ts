@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { allows, readSpecFrontmatter, specOutputPaths } from '../scripts/lib/spec-frontmatter.ts'
+import { allows, readSpecFrontmatter, retargetReceivedSpec, specOutputPaths } from '../scripts/lib/spec-frontmatter.ts'
 import { artifactInstruction, boardIdOf, branchesOf, experimentOf, featureSpecOf, featureStagesOf, launchBranch, prRowLine, selectionsOf, specInstruction } from '../scripts/lib/spec.ts'
 import { prDecisionOf } from '../scripts/lib/completion.ts'
 import { selectionVerdict } from '../scripts/lib/selection.ts'
@@ -478,5 +478,48 @@ describe('옛 실행 줄', () => {
       '1. 판독기를 만든다.',
     ]
     assert.equal(readSpecFrontmatter(doc(HEAD, body)).format, 'frontmatter')
+  })
+})
+
+describe('받은 지시서 경로', () => {
+  const commonFile = '/tmp/receiver/.orch/specs/spec-common.md'
+  const minimal = (board: string, common: string, body = '본문이다.\n') => [
+    '---', 'version: 1', 'kind: work', 'branch: fix/small', `common: ${common}`,
+    'worker: {agent: claude, model: claude-opus-5-5, effort: medium, row: impl-explore, reason: 테스트}',
+    board, 'loop: {none: 테스트}', 'permissions: []', '---', body,
+  ].join('\n')
+
+  test('보드 항목과 절대 경로 공통 지시서를 받는 쪽에 맞추고 본문은 둔다', () => {
+    const sender = '/Users/sender/repo/.orch/specs/spec-common.md'
+    const text = minimal('board: {id: feat-a}', sender, '본문에 구분 줄은 없다.\n')
+    const saved = retargetReceivedSpec(text, 'issue-7', commonFile)
+    const read = readSpecFrontmatter(saved)
+    assert.equal(read.format, 'frontmatter', saved)
+    if (read.format !== 'frontmatter') return
+    assert.equal(read.meta.board.id, 'issue-7')
+    assert.equal(read.meta.board.new, undefined)
+    assert.equal(read.meta.common, commonFile)
+    assert.match(read.body, /본문에 구분 줄은 없다/)
+    assert.equal(saved.includes(sender), false)
+    assert.equal(saved.includes('feat-a'), false)
+  })
+
+  test('board.new 는 받은 항목 id 로 바꾸고 홈 경로 공통 지시서도 바꾼다', () => {
+    const saved = retargetReceivedSpec(minimal('board: {new: true}', '~/sender/.orch/specs/spec-common.md'), 'issue-7', commonFile)
+    const read = readSpecFrontmatter(saved)
+    assert.equal(read.format, 'frontmatter', saved)
+    if (read.format !== 'frontmatter') return
+    assert.equal(read.meta.board.id, 'issue-7')
+    assert.equal(read.meta.board.new, undefined)
+    assert.equal(read.meta.common, commonFile)
+  })
+
+  test('보드 없음과 상대 경로 공통 지시서, 옛 형식은 고치지 않는다', () => {
+    const none = minimal('board: {none: 테스트}', 'spec-common.md')
+    assert.equal(retargetReceivedSpec(none, 'issue-7', commonFile), none)
+    const same = minimal('board: {id: issue-7}', commonFile)
+    assert.equal(retargetReceivedSpec(same, 'issue-7', commonFile), same)
+    const legacy = '# 옛 형식\n\n보드 항목 id: feat-a\n'
+    assert.equal(retargetReceivedSpec(legacy, 'issue-7', commonFile), legacy)
   })
 })

@@ -25,6 +25,7 @@
 //   코드 블록과 인용(`>`) 줄은 예시라 보지 않는다. 일반 문장 속의 허락이나 보류 낱말도 줄 머리가 아니면 보지 않는다.
 
 import { createRequire } from 'node:module'
+import { isAbsolute } from 'node:path'
 import type * as Yaml from 'yaml'
 import type { Document, LineCounter, Node as YamlNode } from 'yaml'
 import type * as Z from 'zod'
@@ -414,6 +415,35 @@ export function writeSpecFrontmatter(meta: SpecFrontmatter, body: string): strin
   const checked = readSpecFrontmatter(text)
   if (checked.format === 'invalid') throw new Error(specDiagnostics(checked).join('\n'))
   return text
+}
+
+// 받은 지시서를 이 맥에서 띄울 수 있게 고친다.
+// 보낸 쪽 `board.id` 나 `board.new` 는 받은 보드 항목과 달라 worker 가 다른 항목에 붙는다.
+// `common` 이 절대 경로나 홈 경로면 이 맥에 그 파일이 없어, 이 맥의 공통 지시서 경로로 바꾼다.
+// 상대 경로 `common`, `board.none`, 옛 형식은 그대로 둔다. 고친 결과가 스키마에 맞지 않으면 오류다.
+export function retargetReceivedSpec(raw: string, itemId: string, commonFile: string): string {
+  const previous = readSpecFrontmatter(raw)
+  if (previous.format !== 'frontmatter') return raw
+  const board = previous.meta.board
+  const retargetBoard = board.new === true || (board.id !== undefined && board.id !== itemId)
+  const common = previous.meta.common
+  const retargetCommon = (common.startsWith('~') || isAbsolute(common)) && common !== commonFile
+  if (!retargetBoard && !retargetCommon) return raw
+  const parts = frontmatterParts(raw)
+  if (!parts || parts.close < 0) return raw
+  const doc = yaml().parseDocument(parts.yamlText)
+  if (retargetBoard) {
+    doc.deleteIn(['board', 'new'])
+    doc.deleteIn(['board', 'none'])
+    doc.setIn(['board', 'id'], itemId)
+  }
+  if (retargetCommon) doc.setIn(['common'], commonFile)
+  const newline = parts.lines[0].endsWith('\r') ? '\r\n' : '\n'
+  const header = doc.toString({ lineWidth: 0 }).replaceAll('\n', newline)
+  const updated = `${raw.split('\n', 1)[0]}\n${header}${parts.lines.slice(parts.close).join('\n')}`
+  const checked = readSpecFrontmatter(updated)
+  if (checked.format === 'invalid') throw new Error(specDiagnostics(checked).join('\n'))
+  return updated
 }
 
 // 닫는 구분자와 본문은 원문 그대로 둔다. 갱신 결과를 같은 판독기로 확인한다.

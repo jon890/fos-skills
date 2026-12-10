@@ -42,6 +42,7 @@
 //     맡은 뒤 이슈 기록(lib/issues.ts)에 그 이슈를 연결 상태로 적어, 항목이 끝날 때 이슈 추적의 닫기 규칙이 이슈를 닫게 한다.
 //     이 맥이 넘겼던 이슈가 돌아오면 받은 기록에 returned 를 적고 넘김 장부의 그 줄을 끝낸다.
 //     요청에 specs 칸이 있으면 지시서 본문을 <orch 루트>/specs/handoff-<번호>.md 에 저장한다. 본문이 여럿이면 handoff-<번호>-1.md 부터다.
+//     저장할 때 프론트매터의 보드 항목은 받은 항목 id 로, 절대 경로나 홈 경로인 공통 지시서는 이 맥의 spec-common.md 로 바꾼다.
 //     브랜치가 달라 받기 전에 돌아가는 요청은 저장하지 않는다. 다음 --sync 가 다시 저장한다.
 //     맡지 못하면 항목을 작업 대기로 두고 이유를 알린다. 같은 인계가 다시 오면 항목을 더하지 않고 기존 상태의 회신을 보낸다.
 //   회신: 보낸 코디네이터가 지금 등록한 상대이고 수신 맥이 맡은 쪽으로 보이면 인계 번호가 그대로인 원본 항목만 내린다.
@@ -78,6 +79,7 @@ import { unattended } from '../lib/machine-config.ts'
 import { environmentPeers, loadMachinePolicy, loadRepoConfig, repoConfigPath, repoIdentity, setRepoCoordinator } from '../lib/multi-mac-policy.ts'
 import { orcaJson } from '../lib/orca.ts'
 import { ensure } from '../lib/paths.ts'
+import { retargetReceivedSpec } from '../lib/spec-frontmatter.ts'
 import { diffFindings, findingsText, messageFindings, nameFindings, readListedWords, readPrivateWords, stagedDiff, stagedNames } from '../lib/private-words.ts'
 import { run, scriptCommand } from '../lib/proc.ts'
 import { stopWorker } from '../lib/workers.ts'
@@ -413,13 +415,15 @@ function freeItemId(env: Env, base: string): string {
   return `${base}-${n}`
 }
 
-// 받은 지시서 본문을 띄울 수 있게 저장한다. 하나면 handoff-<번호>.md, 여럿이면 1부터 번호를 붙인다. 같은 내용이면 덮어쓴다
-function saveHandoffSpecs(repo: string, id: string, specs: string[] | undefined): void {
+// 받은 지시서 본문을 띄울 수 있게 저장한다. 하나면 handoff-<번호>.md, 여럿이면 1부터 번호를 붙인다.
+// 보드 항목과 절대 경로 공통 지시서는 이 맥에 맞추고, 같은 내용이면 덮어쓴다.
+function saveHandoffSpecs(repo: string, id: string, specs: string[] | undefined, itemId: string): void {
   if (!specs || specs.length === 0) return
   const dir = ensure('specs', repo)
+  const commonFile = join(dir, 'spec-common.md')
   specs.forEach((text, index) => {
     const name = specs.length === 1 ? `handoff-${id}.md` : `handoff-${id}-${index + 1}.md`
-    writeFileSync(join(dir, name), text)
+    writeFileSync(join(dir, name), retargetReceivedSpec(text, itemId, commonFile))
   })
 }
 
@@ -438,7 +442,7 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
   if (record) {
     if (!record.messages.includes(messageId)) record.messages.push(messageId)
     writeRecord(env.repo, record)
-    saveHandoffSpecs(env.repo, m.id, m.specs)
+    saveHandoffSpecs(env.repo, m.id, m.specs, record.item)
     // 같은 인계가 다시 왔다. 회신까지 끝났으면 회신만 다시 보낸다
     if (finished(record)) return reply(env, record)
     return continueReceive(env, record)
@@ -468,7 +472,7 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
   // 보드 항목을 먼저 올린 뒤 기록을 남긴다. 항목 없이 기록만 남아 맡음까지 가는 일을 막는다
   ensureItem(env, record)
   writeRecord(env.repo, record)
-  saveHandoffSpecs(env.repo, m.id, m.specs)
+  saveHandoffSpecs(env.repo, m.id, m.specs, record.item)
   for (const sent of sentBefore) endByHandoff(sent.id, 'returned')
   return continueReceive(env, record)
 }

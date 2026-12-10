@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { parseMessage, readRecords } from '../scripts/lib/handoff-records.ts'
+import { readSpecFrontmatter } from '../scripts/lib/spec-frontmatter.ts'
 import { A, B, MIN, T0, FOLDER, SLUG, world, gitA, tick, waitFile, enqueue, items, setItems, box, ghState, ledger, kinds, syncB } from './distribute-tick-world.ts'
 import type { Mac, World } from './distribute-tick-world.ts'
 
@@ -174,6 +175,35 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     assert.deepEqual(parseMessage(mail.subject, mail.body)?.specs, [text])
     assert.deepEqual(readRecords(w.a.repo)[0].specs, [text])
     assert.equal((ghState(w).issues[`${SLUG}#8`].body ?? '').includes(sentence), false)
+  })
+
+  test('받은 지시서는 보드 항목과 공통 지시서 경로를 받는 쪽에 맞춘다', () => {
+    const w = world()
+    writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
+    const senderCommon = '/Users/sender/repo/.orch/specs/spec-common.md'
+    const text = [
+      '---', 'version: 1', 'kind: work', 'branch: fix/small', `common: ${senderCommon}`,
+      'worker: {agent: claude, model: claude-opus-5-5, effort: medium, row: impl-explore, reason: 테스트}',
+      'board: {id: feat-a}', 'loop: {none: 테스트}', 'permissions: []', '---', '작은 고침 본문이다.', '',
+    ].join('\n')
+    writeFileSync(join(w.a.repo, 'w1.md'), text)
+    enqueue(w.a, 'w1', 'feat-a')
+    const done = tick(w.a, 10)
+    assert.deepEqual(kinds(done), ['DISTRIBUTED'], JSON.stringify(done))
+    const [record] = readRecords(w.a.repo)
+    assert.deepEqual(parseMessage(box(w)[0].subject, box(w)[0].body)?.specs, [text], '메시지에는 보낸 원문을 둔다')
+    const received = syncB(w)
+    assert.match(String(received.stdout), /HANDOFF-RECEIVED/)
+    const savedPath = join(w.b.repo, '.orch', 'specs', `handoff-${record.id}.md`)
+    const saved = readFileSync(savedPath, 'utf8')
+    const read = readSpecFrontmatter(saved)
+    assert.equal(read.format, 'frontmatter', saved)
+    if (read.format !== 'frontmatter') return
+    assert.equal(read.meta.board.id, 'issue-7', '받은 보드 항목에 worker 가 붙게 id 를 바꾼다')
+    assert.equal(read.meta.common, join(w.b.repo, '.orch', 'specs', 'spec-common.md'))
+    assert.match(saved, /작은 고침 본문이다/)
+    assert.equal(saved.includes(senderCommon), false)
+    assert.equal(saved.includes('feat-a'), false)
   })
 
   test('비공개 낱말이 든 지시서는 넘기지 않는다', () => {
