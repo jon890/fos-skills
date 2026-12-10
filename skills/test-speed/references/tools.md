@@ -29,3 +29,4 @@ node scripts/run-tests.ts skills/orch/tests/board-edit.spec.ts
 ## 기록이 없을 때 직접 재기
 
 같은 기계, 같은 동시 실행 수로 두 번 돌려 작은 값을 쓴다. 맥 부하가 높으면(다른 worker 의 무거운 검사가 도는 중) 숫자가 크게 흔들리니 잰 때의 상태를 함께 적는다.
+고치기 전과 뒤를 비교할 때는 이 방법 대신 SKILL.md 3단계의 `scripts/bench.ts` 로 두 쪽을 번갈아 잰다.

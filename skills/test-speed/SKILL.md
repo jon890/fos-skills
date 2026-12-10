@@ -58,7 +58,16 @@ orch test-times check
 ## 3. 고치기
 
 분류별 고치는 방법은 [`causes.md`](references/causes.md) 를 따른다.
-고친 뒤 그 파일만 다시 돌려 시간을 잰다. 고치기 전과 같은 기계, 같은 동시 실행 수로 잰다. 맥 부하가 높으면 숫자가 흔들리니 두 번 재고 작은 값을 쓴다.
+고친 뒤 전후 시간은 [`scripts/bench.ts`](scripts/bench.ts) 로 잰다. 고친 파일을 돌리는 테스트 명령을 `--` 뒤에 넘긴다.
+
+```bash
+node <이 스킬 폴더>/scripts/bench.ts --base origin/main --runs 3 -- node scripts/run-tests.ts <고친 파일>
+```
+
+- 기준 커밋의 전체 복사본을 임시 폴더에 git 저장소로 만들고 node_modules 를 링크한다. 부분 복사본은 import 가 깨지고, git 저장소가 아닌 복사본은 `check-subcommand-tests` 가 잘못된 기준을 낸다.
+- `orch slot heavy` 를 쥔 채 before 와 after 를 번갈아 돌리고 시간, 부하, 통과 수를 표로 낸다. 부하가 흔들려도 두 쪽이 같은 시간대에 섞여 돌아 비교할 수 있다.
+- 표와 쪽마다 가장 작은 값, 가운데 값 줄을 PR 본문에 옮긴다. 통과 수가 두 쪽에서 다르면 시간보다 먼저 그 까닭을 본다.
+- orch 가 없는 저장소는 `--no-slot` 을 준다. 4단계의 전후 비교도 같은 스크립트에 `-- node scripts/check-subcommand-tests.ts` 를 넘겨 기준 복사본에서 돌릴 수 있다.
 
 ## 4. 확인
 
