@@ -137,6 +137,84 @@ describe('사람 차례만 남은 항목', () => {
     assert.equal(unknown.board.stay.status, 'wait', 'unknown-stay')
   })
 
+  test('첫 단계 사람 wait 와 draft PR 이면 wait 유지', () => {
+    states['11'] = { state: 'OPEN', isDraft: true }
+    states['12'] = { state: 'OPEN', isDraft: true }
+    const got = sync([
+      { id: 'one', status: 'wait', pr: 11, details: line('1. [wait: 회신] 답') },
+      { id: 'two', status: 'wait', pr: '11, 12', details: line('1. [ask] 확인') },
+      // doing 에서 wait 로 내리는 조건은 draft 여도 그대로다. 열린 PR 이 있으면 doing 으로 남는다
+      { id: 'doing', status: 'doing', pr: 11, details: line('1. [wait: 회신] 답') },
+    ])
+    assert.equal(got.code, 0, got.result.stderr)
+    assert.equal(got.board.one.status, 'wait', 'one')
+    assert.equal(got.board.two.status, 'wait', 'two')
+    assert.equal(got.board.doing.status, 'doing', 'doing')
+  })
+
+  test('첫 단계 사람 wait 와 ready PR 이면 doing', () => {
+    states['11'] = { state: 'OPEN', isDraft: true }
+    states['13'] = { state: 'OPEN', isDraft: false }
+    const got = sync([
+      { id: 'ready', status: 'wait', pr: 13, details: line('1. [wait: 회신] 답') },
+      { id: 'mixed', status: 'wait', pr: '11, 13', details: line('1. [wait: 회신] 답') },
+    ])
+    assert.equal(got.code, 0, got.result.stderr)
+    assert.equal(got.board.ready.status, 'doing', 'ready')
+    assert.equal(got.board.mixed.status, 'doing', 'mixed')
+  })
+
+  test('첫 단계 사람 wait 와 뒤 작업 단계면 wait 유지', () => {
+    const got = sync([
+      { id: 'plain', status: 'wait', details: [step('1. [wait: 회신] 답', false), step('2. 구현', false)] },
+      { id: 'auto', status: 'wait', details: [step('1. [wait: 회신] 답', false), step('2. [auto] 구현', false)] },
+      { id: 'after-done', status: 'wait', details: [step('1. 구현', true), step('2. [wait: 회신] 답', false), step('3. 이어서 구현', false)] },
+    ])
+    assert.equal(got.code, 0, got.result.stderr)
+    assert.equal(got.board.plain.status, 'wait', 'plain')
+    assert.equal(got.board.auto.status, 'wait', 'auto')
+    assert.equal(got.board['after-done'].status, 'wait', 'after-done')
+  })
+
+  test('살아 있는 worker 가 있으면 doing', () => {
+    states['11'] = { state: 'OPEN', isDraft: true }
+    const got = sync([
+      { id: 'live', status: 'wait', pr: 11, details: [step('1. [wait: 회신] 답', false), step('2. 구현', false)], workers: [worker('impl', 'w', 'd-live')] },
+    ])
+    assert.equal(got.code, 0, got.result.stderr)
+    assert.equal(got.board.live.status, 'doing')
+  })
+
+  test('첫 단계가 작업 단계면 지금처럼 doing', () => {
+    states['11'] = { state: 'OPEN', isDraft: true }
+    const got = sync([
+      { id: 'work', status: 'wait', details: line('1. 구현') },
+      { id: 'work-draft', status: 'wait', pr: 11, details: line('1. 구현') },
+      { id: 'reordered', status: 'wait', details: [step('2. [wait: 회신] 답', false), step('1. 구현', false)] },
+    ])
+    assert.equal(got.code, 0, got.result.stderr)
+    assert.equal(got.board.work.status, 'doing', 'work')
+    assert.equal(got.board['work-draft'].status, 'doing', 'work-draft')
+    assert.equal(got.board.reordered.status, 'doing', 'reordered')
+  })
+
+  test('목록에 draft 가 없는 새로 연결한 PR 은 pr view 의 draft 를 따른다', () => {
+    states['21'] = { state: 'OPEN', isDraft: true }
+    states['22'] = { state: 'OPEN', isDraft: false }
+    const got = sync([
+      { id: 'draft', status: 'wait', branch: 'feat/draft', details: line('1. [wait: 회신] 답') },
+      { id: 'ready', status: 'wait', branch: 'feat/ready', details: line('1. [wait: 회신] 답') },
+    ], ['--open-prs', JSON.stringify([
+      { number: 21, headRefName: 'feat/draft', title: '초안' },
+      { number: 22, headRefName: 'feat/ready', title: '준비' },
+    ])])
+    assert.equal(got.code, 0, got.result.stderr)
+    assert.equal(got.board.draft.pr, 21, 'draft-pr')
+    assert.equal(got.board.ready.pr, 22, 'ready-pr')
+    assert.equal(got.board.draft.status, 'wait', 'draft')
+    assert.equal(got.board.ready.status, 'doing', 'ready')
+  })
+
   test('기능 머지 틱은 doing 으로 남고, 다음 틱에 사람 차례만 남으면 wait 가 된다', () => {
     states['77'] = 'MERGED'
     mergeCommit('77')
