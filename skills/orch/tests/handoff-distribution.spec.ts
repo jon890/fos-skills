@@ -1,0 +1,127 @@
+// 맥 사이 인계의 분배 확장(브랜치 없는 인계, 인계 준비 표시, 넘김 장부, 상대 여럿)을 본다. 준비 도구는 handoff-world.ts 에 있다.
+
+import assert from 'node:assert/strict'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, test } from 'node:test'
+import { readRecords } from '../scripts/lib/handoff-records.ts'
+import { ISSUE } from './claims-fake-gh.ts'
+import { A, B, SUMMARY, type World, world, handoff, send, syncB, syncA, items, issue, box, ok } from './handoff-world.ts'
+
+describe('분배에 쓰는 인계 확장', () => {
+  const ledger = (w: World, mac: 'mac-a' | 'mac-b' = 'mac-a') => {
+    try {
+      return JSON.parse(readFileSync(join(w.root, `${mac}-machine`, 'distribute', 'ledger.json'), 'utf8')).rows as Array<Record<string, unknown>>
+    } catch {
+      return []
+    }
+  }
+
+  test('브랜치가 GitHub 에도 로컬에도 없는 기능은 브랜치 없이 넘기고 받는 쪽은 항목만 올린다', () => {
+    const w = world()
+    writeFileSync(w.a.board, JSON.stringify({ items: [{ id: 'feat-a', title: '두 맥 인계', status: 'wait', issue: ISSUE, branch: 'feat/not-yet', claim: '맡음: jon890 / 개인 맥' }] }))
+    const sent = send(w)
+    ok(sent)
+    const [mail] = box(w)
+    assert.match(mail.body, /^branch: -$/m)
+    assert.match(mail.body, /^commit: -$/m)
+    assert.deepEqual([readRecords(w.a.repo)[0].branch, readRecords(w.a.repo)[0].commit], ['', ''])
+    const received = syncB(w)
+    ok(received)
+    assert.match(String(received.stdout), /^HANDOFF-RECEIVED issue-7 /m)
+    const got = items(w.b).find((row) => row.id === 'issue-7')!
+    assert.equal(got.issue, ISSUE)
+    assert.ok(!got.branch, '브랜치는 받는 쪽이 만든다')
+    ok(syncA(w))
+    assert.equal(items(w.a).length, 0)
+  })
+
+  test('브랜치 칸이 없는 항목도 브랜치 없이 넘긴다', () => {
+    const w = world()
+    writeFileSync(w.a.board, JSON.stringify({ items: [{ id: 'feat-a', title: '두 맥 인계', status: 'wait', issue: ISSUE }] }))
+    ok(send(w))
+    assert.match(box(w)[0].body, /^branch: -$/m)
+  })
+
+  test('인계 준비 표시는 댓글과 메시지 없이 기록만 남기고, 요약을 붙인 같은 명령이 같은 번호로 이어 보낸다', () => {
+    const w = world()
+    const prepared = handoff(w.a, 'feat-a', '--on', B.environment, '--prepare')
+    ok(prepared)
+    const id = /^HANDOFF-PREPARED feat-a (\S+) mac-b$/m.exec(String(prepared.stdout))?.[1]
+    assert.ok(id, String(prepared.stdout))
+    assert.equal(readRecords(w.a.repo)[0].state, 'preparing')
+    assert.equal(items(w.a)[0].handoff, id, '보드에 인계 번호가 보인다')
+    assert.equal(box(w).length, 0)
+    assert.equal(issue(w).comments.length, 1, '넘김 댓글을 달지 않는다')
+    assert.deepEqual(ledger(w), [], '아직 보내지 않은 표시는 넘긴 수에 세지 않는다')
+    const again = handoff(w.a, 'feat-a', '--on', B.environment, '--prepare')
+    assert.match(String(again.stdout), new RegExp(`HANDOFF-PREPARED feat-a ${id} `), '다시 불러도 같은 표시다')
+    const sent = send(w)
+    ok(sent)
+    assert.match(String(sent.stdout), new RegExp(`^HANDOFF-SENT feat-a ${id} mac-b$`, 'm'))
+    assert.equal(readRecords(w.a.repo).length, 1)
+    assert.equal(readRecords(w.a.repo)[0].state, 'sent')
+    const cancel = handoff(w.a, 'feat-a', '--prepare', '--cancel')
+    assert.equal(cancel.status, 1)
+    assert.match(String(cancel.stdout), /지울 인계 준비 표시가 없다.*전송한 뒤라 자동으로 풀지 않는다/)
+  })
+
+  test('인계 준비 표시를 거두면 기록과 보드 표시가 사라지고 이슈 없는 항목에도 표시를 달 수 있다', () => {
+    const w = world()
+    writeFileSync(w.a.board, JSON.stringify({ items: [{ id: 'feat-a', title: '두 맥 인계', status: 'wait', branch: 'feat/x' }] }))
+    ok(handoff(w.a, 'feat-a', '--on', B.environment, '--prepare'))
+    assert.equal(readRecords(w.a.repo)[0].state, 'preparing')
+    const cancelled = handoff(w.a, 'feat-a', '--prepare', '--cancel')
+    ok(cancelled)
+    assert.match(String(cancelled.stdout), /^HANDOFF-PREPARE-CANCELLED feat-a ho-\S+$/m)
+    assert.equal(readRecords(w.a.repo).length, 0)
+    assert.ok(!items(w.a)[0].handoff)
+  })
+
+  test('사람이 넘긴 기능도 넘김 장부에 적고, 그 기능이 되돌아오면 장부의 줄을 끝낸다', () => {
+    const w = world()
+    ok(send(w))
+    const [record] = readRecords(w.a.repo)
+    const [row] = ledger(w)
+    assert.deepEqual([row.instance, row.item, row.issue, row.handoff, row.endedAt], [B.id, 'feat-a', ISSUE, record.id, undefined])
+    ok(syncB(w))
+    ok(syncA(w))
+    assert.equal(ledger(w)[0].endedAt, undefined, '회신을 받아도 이슈가 닫히거나 되돌아오기 전에는 넘겨 둔 기능이다')
+    // 받는 맥이 같은 기능을 다시 넘긴다(되돌림)
+    const back = handoff(w.b, 'issue-7', '--on', A.environment, '--summary', '질문이 생겨 되돌린다.')
+    ok(back)
+    const returned = syncA(w)
+    ok(returned)
+    assert.match(String(returned.stdout), /^HANDOFF-RECEIVED issue-7 /m)
+    assert.equal(readRecords(w.a.repo).find((r) => r.role === 'receive')?.returned, true)
+    assert.equal(ledger(w)[0].endReason, 'returned')
+    assert.equal(ledger(w, 'mac-b')[0].instance, A.id, '받는 맥의 장부에는 자기가 넘긴 줄이 따로 있다')
+  })
+
+  test('받는 맥은 맡은 이슈를 이슈 기록에 연결 상태로 적어 항목이 끝나면 닫을 수 있게 한다', () => {
+    const w = world()
+    // 이슈 기록은 공개 저장소이거나 소유자 저장소일 때만 닫기 대상으로 삼는다
+    writeFileSync(w.gh, JSON.stringify({ ...JSON.parse(readFileSync(w.gh, 'utf8')), repos: { 'jon890/fos-skills': { visibility: 'public', owner: 'jon890', default_branch: 'main' } } }))
+    ok(send(w))
+    ok(syncB(w))
+    const records = JSON.parse(readFileSync(join(w.b.repo, '.orch', 'state', 'issues.json'), 'utf8')).items as Record<string, { state: string; issue: string }>
+    assert.equal(records['issue-7']?.state, 'linked')
+    assert.equal(records['issue-7']?.issue, ISSUE)
+  })
+
+  test('상대를 여럿 등록한 저장소는 --on 으로 고른 상대에게 보내고, 그 상대의 회신만 그 인계를 끝낸다', () => {
+    const w = world()
+    const C = { id: 'env-c', environment: 'mac-c', coordinator: 'term_cccc' }
+    writeFileSync(join(w.a.repo, '.orch', 'peer-boundary.json'), JSON.stringify({ version: 1, peers: [C, { id: B.id, environment: B.environment, coordinator: B.coordinator }] }))
+    const sent = send(w)
+    ok(sent)
+    assert.match(String(sent.stdout), /^HANDOFF-SENT feat-a \S+ mac-b$/m)
+    assert.equal(box(w)[0].to, B.environment)
+    assert.equal(readRecords(w.a.repo)[0].peer.id, B.id)
+    assert.match(String(handoff(w.a, 'feat-a', '--on', 'mac-c', '--summary', SUMMARY).stdout), /다른 상대\(mac-b\)로 진행 중이다/)
+    ok(syncB(w))
+    const done = syncA(w)
+    ok(done)
+    assert.match(String(done.stdout), /^HANDOFF-DONE feat-a /m)
+  })
+})
