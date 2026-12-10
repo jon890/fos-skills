@@ -56,6 +56,7 @@ export async function checkQuestions(ctx: StepContext, state: StepState): Promis
   // 닫힌 질문(끝난 dispatch 의 질문이고 그 PR 이 머지되거나 닫혔다)은 재알림하지 않는다(lib/questions.ts 의 「닫힌 질문」)
   const waiting = new Map<string, Waiting>()
   const pendingDecisions = new Map<string, ReturnType<typeof poll>['pending']>()
+  const acknowledged = new Map<string, Set<string>>()
   const closedFile = join(pathOf('state', ctx.repo), 'questions-closed.json')
   const closed = readClosed(closedFile)
   const share = (run: string, id: string, reason: string) => {
@@ -92,6 +93,7 @@ export async function checkQuestions(ctx: StepContext, state: StepState): Promis
         log(`LIMIT-SKIP ${skipped.id} dispatch=${skipped.dispatch} until=${skipped.until === null ? 'limit-clear' : new Date(skipped.until).toISOString()}`)
       }
       pendingDecisions.set(run, polled.pending)
+      acknowledged.set(run, polled.acknowledged)
       waiting.set(run, askers(polled.pending))
       report('questions', null, { run })
       // 미답변 목록에서 빠진 질문의 기록은 지운다
@@ -144,5 +146,5 @@ export async function checkQuestions(ctx: StepContext, state: StepState): Promis
       log(`orch-loop: 닫힌 질문 기록을 쓰지 못했다: ${oneLine(e)}`)
     }
   }
-  return { errors, waiting, pending: pendingDecisions }
+  return { errors, waiting, pending: pendingDecisions, acknowledged }
 }

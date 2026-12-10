@@ -30,6 +30,7 @@
 // 오류는 모두 Error 로 던진다. 부르는 쪽이 조회 실패로 다룬다.
 
 import { objectOr } from '../core/json.ts'
+import { isDecisionAck, isUserDecision } from '../core/decisions.ts'
 import { isQuestionCandidate, unanswered, ageSeconds, brief, dispatchOf, EXPIRED_MARK, isExpired } from '../core/questions.ts'
 import { limitResetsAt, stopDispatch, stopReason } from '../core/stop-reports.ts'
 import { limitedDispatches } from './worker-limited.ts'
@@ -122,7 +123,7 @@ function limitedAlerts(run: string, messages: Message[], now: number): (m: Messa
   }
 }
 
-export function snapshot(run?: string | null, lookup: QuestionLookup = {}): { run: string; pending: Message[]; limited: LimitedAlert[] } {
+export function snapshot(run?: string | null, lookup: QuestionLookup = {}): { run: string; pending: Message[]; acknowledged: Set<string>; limited: LimitedAlert[] } {
   if (!run) {
     const current = (orca(['run-current']).run ?? {}) as Record<string, unknown>
     run = typeof current.id === 'string' ? current.id : ''
@@ -180,13 +181,22 @@ export function snapshot(run?: string | null, lookup: QuestionLookup = {}): { ru
     replies.push(...rows.filter((m) => threads.has(threadOf(m))))
   }
   // 아래 「닫은 질문」 은 답할 수 없거나 이미 답이 있어 미답변으로 세지 않는다
-  const pending = withoutDismissed(unanswered([...candidates.values(), ...replies], run), dismissed)
+  const acknowledged = new Set<string>()
+  const answers = replies.filter((m) => {
+    const thread = threadOf(m)
+    const question = candidates.get(thread)
+    if (!question || !isUserDecision(question) || m.run_id !== run || m.id === thread ||
+      !recipientOf(m) || recipientOf(m) === `run:${run}` || !isDecisionAck(m.body)) return true
+    acknowledged.add(thread)
+    return false
+  })
+  const pending = withoutDismissed(unanswered([...candidates.values(), ...answers], run), dismissed)
     .filter((m) => !sharedClosedReason(run, String(m.id), refreshClosed))
   // 다른 handle 에서 답이 확인되면 한도에 닿은 handle 의 질문이라도 오류가 아니다
   if (pending.some((m) => handlesOf(m).some((h) => full.has(h)))) {
     throw new Error('답변 기록 한도에 닿아 질문의 답변 여부를 확인할 수 없다')
   }
-  return { run, pending, limited: [...limited.values()] }
+  return { run, pending, acknowledged, limited: [...limited.values()] }
 }
 
 type Seen = Record<string, Record<string, number>>
@@ -204,7 +214,7 @@ function exists(file: string): boolean {
 // 처음 보는 미답변 질문은 QUESTION, 알린 뒤 remindAfter 초가 지나도 답이 없는 질문은 REMINDER 줄이다.
 // 본문의 `만료:` 줄(worker-ask --expires-at) 시각이 지난 질문은 줄의 질문 앞에 「[만료됨]」 을 붙인다. 답해도 그 값은 쓸 수 없다.
 // pending 은 알릴지와 무관한 미답변 질문 전부다. 상주 루프가 질문을 기다리는 worker 를 멈춘 것으로 보지 않는 데 쓴다.
-export function poll(run: string | null, state: string, now: number, remindAfter: number, repo: string, lookup: QuestionLookup = {}): { run: string; notices: Notice[]; pending: Message[]; limited: LimitedAlert[] } {
+export function poll(run: string | null, state: string, now: number, remindAfter: number, repo: string, lookup: QuestionLookup = {}): ReturnType<typeof snapshot> & { notices: Notice[] } {
   const found = snapshot(run, { now: now * 1000, ...lookup })
   const seen = (exists(state) ? JSON.parse(readFileSync(state, 'utf8')) : {}) as Seen
   const isMap = (value: unknown) => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -236,7 +246,7 @@ export function poll(run: string | null, state: string, now: number, remindAfter
   const temporary = state.replace(/\.json$/, '') + '.tmp'
   writeFileSync(temporary, `${pyJson(seen)}\n`)
   renameSync(temporary, state)
-  return { run: found.run, notices, pending: found.pending, limited: found.limited }
+  return { ...found, notices }
 }
 
 // 알릴 줄 하나에 worker-question 이벤트를 낸다(lib/events.ts 머리 주석의 「이벤트별 필드」).

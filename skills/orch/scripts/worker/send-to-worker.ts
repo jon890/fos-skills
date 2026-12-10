@@ -26,6 +26,7 @@
 // (머지 전에 worker_done 을 보낸 worker 를 이어 맡길 때. lib/continue-worker.ts). --spec 없이는 쓰지 못한다(종료 코드 2).
 // --agent/--model/--effort 는 send 거절 뒤 새로 띄우는 복구 경로에서만 실행 설정을 바꾼다.
 // --hold 는 활성 dispatch 에 메시지를 전달한 뒤 재촉을 건너뛸 조건을 적는다. 같은 dispatch 에 다음 메시지를 전달하면 대기가 풀린다.
+// 결정 수락 답은 --reply-to 스레드에만 보내며 이미 답이 있으면 다시 보내지 않는다.
 // ORCA, LAUNCH_WORKER 환경 변수로 실행 파일을 바꾼다. --full 조회는 lib/orca.ts 가 붙인다.
 // 짧은 출력은 REPLIED, SENT, DELIVERED, FOLLOW-UP <앞 dispatch> <새 dispatch> <새 Task>,
 // RESUMED, RESTARTED, ENDED, NOTE, FAIL 이다. 복구 자식에는 짧은 출력 신호를 넘긴다.
@@ -35,6 +36,7 @@ import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { orcaJson, orcaJsonOrThrow, closeTerminal } from '../lib/orca.ts'
 import { objectOr } from '../core/json.ts'
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { real } from '../lib/fs.ts'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
@@ -56,11 +58,14 @@ import { recordHistory } from '../lib/launch-history.ts'
 import { artifactBoardId, registerBoard } from '../lib/board.ts'
 import { fire } from '../lib/events.ts'
 import { defaultBase, mainCheckout } from '../lib/git.ts'
-import { senderOf, threadOf } from '../core/message-fields.ts'
+import { recipientOf, senderOf, threadOf } from '../core/message-fields.ts'
 import { withFollowUpTurn } from '../core/follow-up-turn.ts'
+import { DECISION_ACK, DECISION_HOLD, hash, isDecisionAck } from '../core/decisions.ts'
 import { workerSpecLine as copiedWorkerSpecLine } from '../lib/worker-spec-copy.ts'
 import { holdForFix } from '../lib/fix-hold.ts'
 import { recordWorkerHold } from '../lib/movement.ts'
+import { machineDir } from '../lib/machine.ts'
+import { withOwnerLock } from '../lib/owner-lock.ts'
 
 const USAGE = [
   '사용법: send-to-worker.ts --dispatch ID (--body TEXT | --body-file FILE) [--reply-to MSG_ID | --no-reply] [--fix-pr PR] [--hold CONDITION] [--spec FILE] [--run RUN]',
@@ -294,6 +299,28 @@ function reply(msgId: string, body: string, run: string, dispatchId: string): st
     out(`fallback: reply 가 ${NO_PANE[0]} 로 거부돼 ${msgId} 스레드에 status answer 로 보냈다 (${sent || 'None'})`)
     return sent
   }
+}
+
+function acknowledgeDecision(id: string, run: string, dispatch: string, handle: string, hold: string): number {
+  const lock = join(machineDir(), 'decision-ack-locks', hash(id))
+  return withOwnerLock(lock, () => {
+    const replies = [...new Set([`dispatch:${dispatch}`, handle].filter(Boolean))].flatMap((terminal) =>
+      rows(workerOrcaJson(['orchestration', 'inbox', '--terminal', terminal, '--limit', '200']).messages))
+      .filter((m) => threadOf(m) === id && m.id !== id && recipientOf(m) && recipientOf(m) !== `run:${run}`)
+    if (replies.some((m) => !isDecisionAck(m.body))) return 3
+    if (replies.length) return 0
+    let sent: string
+    try {
+      sent = reply(id, DECISION_ACK, run, dispatch)
+    } catch (e) {
+      if (e instanceof OrcaFailed && [INACTIVE, ANSWER_CONFLICT, ANSWERED].some((reason) => e.message.includes(reason))) return 3
+      throw e
+    }
+    try { recordWorkerHold(dispatch, hold) }
+    catch (e) { out(`warning: 메시지는 전달했으나 대기 기록을 갱신하지 못했다: ${oneLine(String(e))}`) }
+    out(`replied: ${id} 에 답했다 (${sent || 'None'})`)
+    return 0
+  })
 }
 
 // reply 할 곳이 없을 때 그 dispatch 에 새 메시지로 보낸다. 제목은 본문 첫 줄이다
@@ -530,6 +557,8 @@ async function main(argv: string[]): Promise<number> {
     const mainGuard = guardWrite(mainCheckout(described.worktree || process.cwd()), 'worker send', a.notMain, { dispatch: a.dispatch, worktree: described.worktree })
     if (mainGuard.code !== 0) return mainGuard.code
     const { status, handle } = described
+    const decisionAck = a.replyTo && isDecisionAck(body) ? a.replyTo : null
+    if (decisionAck && !ACTIVE.has(String(status))) return 3
     if (a.hold && !ACTIVE.has(String(status))) {
       err('send-to-worker: --hold 에는 활성 worker 가 필요하다')
       return 2
@@ -544,6 +573,7 @@ async function main(argv: string[]): Promise<number> {
     const own = coordinatorRun()
     crossRun = !!run && !!own && own !== run
     if (crossRun) out(`note: ${a.dispatch} 는 다른 Run ${run} 의 worker 다(이 코디네이터는 ${own}). 그 Run 으로 보내고 --from 은 붙이지 않는다`)
+    if (decisionAck) return acknowledgeDecision(decisionAck, run, a.dispatch, handle, a.hold ?? DECISION_HOLD)
     if (ACTIVE.has(String(status))) {
       if (!body) {
         err(

@@ -260,7 +260,7 @@ describe('snapshot', () => {
   test('Run 을 모르면 run-current 를 읽고, 읽기 전용 조회만 부른다', () => {
     const q = message('q', 'question', { read: 1 })
     fake({ current: 'r', all: { messages: [q] }, peek: { messages: [q] } })
-    assert.deepEqual(snapshot(), { run: 'r', pending: [q], limited: [] })
+    assert.deepEqual(snapshot(), { run: 'r', pending: [q], acknowledged: new Set(), limited: [] })
     assert.deepEqual(calls(), [
       ['run-current'],
       ['check', '--run', 'r', '--all', '--types', 'question,escalation'],
@@ -322,7 +322,7 @@ describe('snapshot', () => {
     fake({ all: { messages: [alert] }, peek: { messages: [] } })
     assert.deepEqual(snapshot('r', { now: before }).pending.map((m) => m.id), ['msg_rest_b'])
     recordWorkerLimited(before, { run: 'r', provider: 'claude', dispatch: 'd' })
-    assert.deepEqual(snapshot('r', { now: before + 1 }), { run: 'r', pending: [], limited: [{ id: 'msg_rest_b', dispatch: 'd', until: null }] })
+    assert.deepEqual(snapshot('r', { now: before + 1 }), { run: 'r', pending: [], acknowledged: new Set(), limited: [{ id: 'msg_rest_b', dispatch: 'd', until: null }] })
     assert.deepEqual(snapshot('other', { now: before + 1 }).limited, [])
     clearLimitCheck('r', 'claude')
     assert.deepEqual(snapshot('r', { now: before + 1 }).pending.map((m) => m.id), ['msg_rest_b'])
@@ -339,7 +339,7 @@ describe('snapshot', () => {
     const q = message('q', 'question', { read: 1 })
     const old = message('old')
     fake({ all: { messages: [q] }, peek: { messages: [old] }, inbox: { 'dispatch:d': [answer()] } })
-    assert.deepEqual(snapshot('r'), { run: 'r', pending: [old], limited: [] })
+    assert.deepEqual(snapshot('r'), { run: 'r', pending: [old], acknowledged: new Set(), limited: [] })
     assert.equal(calls().length, 3)
   })
 
@@ -349,7 +349,7 @@ describe('snapshot', () => {
     fake({ all: { messages: [message()] }, inbox: { 'dispatch:d': rows } })
     assert.throws(() => snapshot('r'), /답변 기록 한도/)
     fake({ all: { messages: [message()] }, inbox: { 'dispatch:d': [{ ...unrelated, id: 'answer', from_handle: 'run:r', to_handle: 'dispatch:d' }, ...rows.slice(1)] } })
-    assert.deepEqual(snapshot('r'), { run: 'r', pending: [], limited: [] })
+    assert.deepEqual(snapshot('r'), { run: 'r', pending: [], acknowledged: new Set(), limited: [] })
   })
 
   test('터미널에서 보낸 질문은 그 dispatch 의 inbox 에서도 답을 찾는다', () => {

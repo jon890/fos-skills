@@ -8,6 +8,8 @@ import assert from 'node:assert/strict'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
+import { DECISION_ACK } from '../scripts/core/decisions.ts'
+import { runKey } from '../scripts/lib/loop.ts'
 import { tmp, repo, alive, env, gh, pidAlive, orca, legacyRun, fake, MINE, THEIRS, prs, orchFile, write, config, hook, board, loop, once, jsonl, events, sentEvents, queuedEvents, received, argsOf, loopState, logText, question, useLoopHarness, useRepo } from './fixtures/orch-loop-harness.ts'
 import type { Json } from './fixtures/orch-loop-harness.ts'
 
@@ -119,6 +121,47 @@ for (const report of [
 }
 
 describe('질문 확인', () => {
+  const decision = { ...question('decision'), body: '결정: 저장 형식\n권장: JSON' }
+  const decisionWorkers = [{ dispatchId: 'd', dispatchStatus: 'running', agentTerminalHandle: 'term_w' }]
+  const decisionReply = (id: string, body: string) => ({ id, body, run_id: 'r', type: 'status',
+    thread_id: 'decision', from_handle: 'run:r', to_handle: 'dispatch:d' })
+  const decisionState = () => JSON.parse(readFileSync(orchFile('state', 'decision-pending', `${runKey('r')}.json`), 'utf8'))
+  const decisionReplies = () => (jsonl(join(tmp, 'orca-calls.jsonl')) as unknown as string[][])
+    .filter((args) => args[1] === 'reply' && args[args.indexOf('--id') + 1] === 'decision')
+
+  test('새 결정 질문의 원래 스레드에 수락 답을 한 번만 보내고 다음 틱에도 기록을 남긴다', () => {
+    orca({ messages: [decision], workers: decisionWorkers })
+    once()
+    const [sent] = decisionReplies()
+    assert.equal(sent?.[sent.indexOf('--body') + 1], DECISION_ACK)
+    assert.deepEqual(decisionState().acknowledged, ['decision'])
+    once()
+    assert.equal(decisionReplies().length, 1)
+  })
+
+  test('코디네이터의 답이 있는 결정 질문에는 수락 답을 보내지 않는다', () => {
+    orca({ messages: [decision], workers: decisionWorkers, inbox: { 'dispatch:d': [decisionReply('answer', 'JSON으로 저장한다.')] } })
+    once()
+    assert.deepEqual(decisionReplies(), [])
+    assert.deepEqual(decisionState().notified, [])
+  })
+
+  test('수락 답만 있으면 결정 알림을 유지하고 사용자 답을 보내면 닫는다', () => {
+    hook('decision-pending')
+    const ack = decisionReply('ack', DECISION_ACK)
+    orca({ messages: [decision], workers: decisionWorkers, inbox: { 'dispatch:d': [ack] } })
+    once()
+    assert.equal(received('decision-pending').length, 1)
+    assert.deepEqual(decisionState().acknowledged, ['decision'])
+    assert.equal(decisionState().notified.length, 1)
+    assert.deepEqual(decisionReplies(), [])
+    orca({ messages: [decision], workers: decisionWorkers, inbox: { 'dispatch:d': [ack, decisionReply('answer', 'JSON으로 저장한다.')] } })
+    once()
+    assert.equal(decisionState().acknowledged, undefined)
+    assert.deepEqual(decisionState().notified, [])
+    assert.equal(received('decision-pending').length, 1)
+  })
+
   test('새 사용자 결정은 기본 대기가 없어도 핸들러로 요청하고 같은 질문 재전송은 다시 깨우지 않는다', () => {
     hook('decision-pending')
     hook('worker-question')
