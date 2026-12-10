@@ -501,7 +501,7 @@ describe("시작 검사", () => {
 
   test("githooks/ 를 둔 저장소에 훅이 안 걸려 있으면 install-hooks 를 돌라는 한 줄을 내고 테스트는 그대로 돈다", async () => {
     const root = gitRepo({ "githooks/pre-commit": "#!/bin/sh\n", "githooks/pre-commit.ts": "", "t/a.spec.mjs": PASS });
-    const done = await runner(root, ["t/a.spec.mjs"], { CI: "" });
+    const done = await runner(root, ["t/a.spec.mjs"], { CI: "", HEAVY_SLOT_HELD: "" });
     assert.equal(done.code, 0, done.out + done.err);
     assert.match(done.err, /^run-tests: 커밋 훅이 걸려 있지 않다\(pre-commit\)\. node scripts\/install-hooks\.ts 로 건다$/m);
     assert.match(done.out, /^통과 t\/a\.spec\.mjs/m);
