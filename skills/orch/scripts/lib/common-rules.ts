@@ -55,6 +55,10 @@ export function retiredRuleHint(name: string, template: ReadonlyMap<string, Rule
   if (name === 'adr' && !template.has('adr') && template.has('migration')) {
     return 'adr 표지는 migration 의 번호 예약 규칙에 합쳤다. 저장소 예외를 옮긴 뒤 옛 adr 항목을 지운다'
   }
+  // 검토를 하위 에이전트에 맡기던 두 규칙은 worker 가 직접 검토하는 review-in-worker 로 바꿨다(사용자 결정 2026-12-10)
+  if ((name === 'review-subagents' || name === 'wait-subagent') && !template.has(name) && template.has('review-in-worker')) {
+    return `${name} 표지는 은퇴했다. 검토는 worker 가 직접 한다(review-in-worker). 틀의 "독립 검토" 절로 바꾸고 옛 항목을 지운다`
+  }
 }
 
 // 설정 절의 keys 가운데 하나라도 비지 않은 객체인지. 설정을 읽지 못하면 거짓이다

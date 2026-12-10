@@ -1,0 +1,3 @@
+- 공통 지시서 틀에서 verify, docs 검토는 worker 가 하위 에이전트 없이 직접 한다(`review-in-worker`).
+- 하위 에이전트는 독립된 여러 작업을 동시에 돌릴 때와 plan 의 critic 처럼 스킬이 정한 검토에만 쓴다(`subagent-parallel-only`).
+- 호환성: 옛 `review-subagents`, `wait-subagent` 표지가 남은 공통 지시서 사본은 `orch spec lint` 가 은퇴 안내를 낸다. `orch spec sync-common` 으로 바꾼다.

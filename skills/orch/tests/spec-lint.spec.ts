@@ -592,8 +592,8 @@ describe('지시서 검사', () => {
   test('공통 지시서에 틀의 규칙 표지가 빠졌으면 공통 경고를 내고, 틀을 옮긴 공통 지시서는 통과한다', () => {
     const template = readFileSync(TEMPLATE, 'utf8')
     // 틀은 준비됨 status, MERGED 확인 뒤 worker_done, worker-ask 로 묻기, 스킬 개선 후보 보고, 공부 후보 보고,
-    // 검토 하위 에이전트 허락과 기다리기, 보드 고치기 금지, 마이그레이션 번호 예약 규칙에 표지를 단다
-    for (const rule of ['ready-status', 'done-after-merged', 'worker-ask', 'skill-feedback', 'study-candidates', 'review-subagents', 'wait-subagent', 'no-board-edit', 'migration']) {
+    // worker 가 직접 하는 검토와 병렬 작업에만 쓰는 하위 에이전트, 보드 고치기 금지, 마이그레이션 번호 예약 규칙에 표지를 단다
+    for (const rule of ['ready-status', 'done-after-merged', 'worker-ask', 'skill-feedback', 'study-candidates', 'review-in-worker', 'subagent-parallel-only', 'no-board-edit', 'migration']) {
       assert.match(template, new RegExp(`<!-- orch-rule: ${rule} -->`))
     }
     const a = spec('spec-a', '담당: `src/a/**`')
@@ -613,16 +613,34 @@ describe('지시서 검사', () => {
     assert.match(r.stderr, /경로 경고 0건/)
   })
 
-  test('틀의 wait-subagent 줄은 검토 하위 에이전트를 기다리는 방법을 턴 종료로 정한다', () => {
+  test('틀의 독립 검토 규칙은 verify, docs 를 worker 가 직접 하고 하위 에이전트는 병렬 작업과 critic 에만 머리말보다 앞서 허락한다', () => {
     const template = readFileSync(TEMPLATE, 'utf8')
+    const rules = ruleBodies(template)
     // 표지 줄과 그 아래 하위 bullet 이 한 규칙이다
-    const line = ruleBodies(template).get('wait-subagent')?.body
-    assert.ok(line, 'wait-subagent 줄이 있다')
-    assert.match(line, /Claude worker 는 하위 에이전트가 실행 중이면 턴을 끝낸다/)
-    assert.match(line, /Codex worker 는 결과를 받은 뒤 턴을 끝낸다/)
-    assert.match(line, /references\/launch.md/)
-    // 이 줄은 하위 에이전트를 요청하는 review-subagents 줄 뒤에 온다
-    assert.ok(template.indexOf('orch-rule: review-subagents') < template.indexOf('orch-rule: wait-subagent'))
+    const review = rules.get('review-in-worker')?.body
+    assert.ok(review, 'review-in-worker 줄이 있다')
+    assert.match(review, /worker 가 하위 에이전트 없이 직접 한다/)
+    assert.match(review, /검증 worker 는 구현 worker 와 다른 세션/)
+    const parallel = rules.get('subagent-parallel-only')?.body
+    assert.ok(parallel, 'subagent-parallel-only 줄이 있다')
+    assert.match(parallel, /독립된 여러 작업을 동시에/)
+    // plan 의 critic 처럼 스킬이 정한 다른 에이전트의 검토는 그대로 하위 에이전트에 맡긴다
+    assert.match(parallel, /plan 의 critic/)
+    assert.doesNotMatch(review, /critic/)
+    assert.match(parallel, /dispatch 머리말의 하위 에이전트 금지보다 앞선다/)
+    // 옛 두 표지는 틀에서 빠졌다
+    assert.ok(!rules.has('review-subagents') && !rules.has('wait-subagent'))
+  })
+
+  test('옛 review-subagents, wait-subagent 표지가 남은 공통 지시서는 은퇴 안내를 받는다', () => {
+    const template = readFileSync(TEMPLATE, 'utf8')
+    const a = spec('spec-a', '담당: `src/a/**`')
+    const old = template.replace('## 스킬 개선 후보 보고', '- critic 검토는 하위 에이전트에 맡긴다. <!-- orch-rule: review-subagents -->\n- 기다린다. <!-- orch-rule: wait-subagent -->\n\n## 스킬 개선 후보 보고')
+    write(join(specs, 'spec-common.md'), old)
+    const r = run(['--repo', repo, a])
+    assert.equal(r.code, 0, r.stdout)
+    assert.match(r.stdout, /공통: review-subagents 표지는 은퇴했다\. 검토는 worker 가 직접 한다/)
+    assert.match(r.stdout, /공통: wait-subagent 표지는 은퇴했다/)
   })
 
   test('기능 루프 표지만 빠진 공통 지시서도 경고한다', () => {
@@ -643,9 +661,9 @@ describe('지시서 검사', () => {
     const common = write(join(specs, 'spec-common.md'), flat)
     assert.deepEqual(lint([a]), { code: 0, stdout: '' })
 
-    write(common, flat.replace('Codex worker 는 결과를 받은 뒤 턴을 끝낸다.', 'Codex worker 는 결과를 기다리지 않는다.'))
+    write(common, flat.replace('검증 worker 는 구현 worker 와 다른 세션이라 그 자체로 독립 검토자다.', '검증 worker 도 하위 에이전트에 맡긴다.'))
     const result = run(['--repo', repo, a])
-    assert.match(result.stdout, /공통: 표지 `wait-subagent` 가 붙은 규칙이 틀과 다르다/)
+    assert.match(result.stdout, /공통: 표지 `review-in-worker` 가 붙은 규칙이 틀과 다르다/)
     assert.match(result.stderr, /공통 경고 1건/)
   })
 

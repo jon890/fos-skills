@@ -46,7 +46,7 @@
 리뷰 worker 는 결과를 만든 worker 와 다른 제공자 하나로 정한다. 문서 일의 리뷰도 같다. 보안 리뷰는 늘 표의 Sonnet 이다.
 `orch spec review <PR>` 가 PR 브랜치의 구현 이력으로 제공자를 찾는다. 구현이 Codex 면 Claude, Claude 면 Codex 후보로 채우고, Grok 이면 review 행 후보 가운데 Grok 이 아닌 첫 후보로 채운다. 자동 생성은 Grok 을 고르지 않는다. Grok 리뷰는 코디네이터가 지시서를 고쳐 고른다.
 일반 선택 검사는 review 행의 후보 가운데 하나인지 확인한다.
-plan 의 critic 과 verify 의 하위 검토자는 worker 와 같은 제공자로 돈다. 다른 제공자의 독립 리뷰는 코디네이터가 따로 띄운다.
+plan 의 critic 하위 에이전트와 worker 가 직접 하는 verify 검토는 worker 와 같은 제공자로 돈다. 다른 제공자의 독립 리뷰는 코디네이터가 따로 띄운다.
 
 ### 사용 한도에 걸렸을 때
 
