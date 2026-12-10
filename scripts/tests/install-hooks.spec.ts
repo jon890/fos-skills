@@ -9,6 +9,7 @@ import { runCommand } from '../../modules/testkit/command.ts'
 import { git, gitEnv } from '../../modules/testkit/git.ts'
 import { tempDir } from '../../modules/testkit/temp.ts'
 import { copyFromRepo } from './boundary.ts'
+import { missingHooks } from '../install-hooks.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
 const COMMAND = ['node', 'scripts/install-hooks.ts']
@@ -62,6 +63,23 @@ describe('install-hooks 명령', () => {
     const done = install(worktree)
     assert.equal(done.code, 0, done.stderr)
     assertLinked(main)
+  })
+
+  test('missingHooks 는 걸기 전에는 모든 훅 이름을, 건 뒤에는 빈 목록을 내고 워크트리에서도 같다', (t) => {
+    const main = repo(t)
+    const worktree = join(main, '..', 'wt')
+    git(main, ['worktree', 'add', '-q', worktree])
+    assert.deepEqual(missingHooks(worktree), HOOKS)
+    assert.equal(install(main).code, 0)
+    assert.deepEqual(missingHooks(main), [])
+    assert.deepEqual(missingHooks(worktree), [])
+  })
+
+  test('missingHooks 는 githooks/ 가 없거나 git 저장소가 아니면 빈 목록이다', (t) => {
+    const main = repo(t)
+    rmSync(join(main, 'githooks'), { recursive: true })
+    assert.deepEqual(missingHooks(main), [])
+    assert.deepEqual(missingHooks(tempDir('install-hooks-plain-', t)), [])
   })
 
   test('githooks/ 가 없으면 2 다', (t) => {
