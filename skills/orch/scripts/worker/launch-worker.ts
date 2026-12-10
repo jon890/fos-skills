@@ -62,6 +62,8 @@
 //        활성 지시서는 --active 로 넘겨 선택 검사를 하지 않는다. 활성 지시서끼리의 겹침은 경고만 낸다.
 //        띄울 지시서끼리 겹치는 것은 먼저 띄운 쪽이 활성이 된 뒤 나중 지시서를 띄울 때 잡힌다. 아직 안 띄운 지시서는 보지 않는다.
 //        spec-lint 가 1 로 끝나면(막을 발견) 워크트리를 만들기 전에 발견 줄을 내고 5 로 멈춘다. --lint-ack 이 있으면 이유와 함께 넘긴다.
+//        막을 발견이 모두 단계 불일치이고 itemFinishRunning 이 참이면 발견 줄을 내지 않고 대기열에 넣은 뒤 0 으로 끝난다. 자리는 잡지 않는다.
+//        --preflight 와 원격 띄우기는 그 경우에도 5 다. 정리가 돌지 않으면 발견 줄이 정리가 끝났는지 확인하라고 안내한다.
 //        활성 지시서를 읽지 못하면 경고하고 이 지시서 하나만 검사한다. spec-lint 가 1 이 아닌 코드로 끝나도(저장소를 읽지 못함 같은 것) 경고만 하고 진행한다
 //        --base(없으면 origin/HEAD 의 브랜치)를 spec-lint 의 --base 로 넘긴다. 「할 일」 첫 줄의 상대경로 스펙은 worker 가 시작할 곳에서 읽는다.
 //        새 워크트리면 origin/<base>, --resume-remote 면 --spec-ref origin/<지시서 브랜치>, --worktree 면 --spec-root <그 워크트리> 다.
@@ -167,7 +169,7 @@
 // 종료 코드: 0 LAUNCHED, LAUNCH-QUEUED, 1 STALLED-START, LAUNCH-WAITING-PERSON, 거부, 실행 실패, before-launch 가 막음, 리뷰 PR head 를 받거나 꺼내지 못함, 2 사용법 오류, orch 폴더 미이전, 설정 파일 오류,
 //            3 --terminal 의 터미널이 에이전트를 인식하지 못함(agent_unconfigured),
 //            4 --agent 에 없는 --model, 그 모델이 지원하지 않는 --effort, `후보 밖:` 으로 고른 낡은 세대(MODEL-OUTDATED)(worktree 를 만들기 전에 멈춘다),
-//            5 spec-lint 가 막을 발견을 냈고 --lint-ack 이 없거나, 넘길 수 없는 발견을 냈다(worktree 를 만들기 전에 멈춘다)
+//            5 spec-lint 가 막을 발견을 냈고 --lint-ack 이 없거나, 넘길 수 없는 발견을 냈다. 단계 불일치만 있고 같은 항목의 정리가 돌면 LAUNCH-QUEUED 다(worktree 를 만들기 전에 멈춘다)
 //
 // 환경 변수: ORCA, SPEC_LINE, MAKE_WORKTREE 로 실행 도구를 바꾼다. ORCA_CLAUDE_PROFILES 로 0-2 의 프로필 폴더를 바꾼다. ORCH_WORKER_PATH 는 0-3 이 보는 worker 셸의 PATH 를 정하고, ORCH_WORKER_SHELL 은 그 셸을 정한다. 도구는 확장자로 인터프리터를 고른다(lib/proc.ts 의 scriptCommand).
 //            확인 간격(초)은 LAUNCH_POLL=5, LAUNCH_WT_WAIT=30, LAUNCH_WT_POLL=2, LAUNCH_MODEL_WAIT=60 이 기본값이다. 소수도 받는다.
@@ -183,7 +185,9 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { artifactBoardId, boardQuery, readBoard, registerBoard } from '../lib/board.ts'
-import { findBoardItem } from '../core/board-find.ts'
+import { findBoardItem, isNextStageMismatch } from '../core/board-find.ts'
+import { prNumbers } from '../core/board-pr-stages.ts'
+import { boardWorkerRows } from '../core/board-workers.ts'
 import { boardPath } from '../lib/board-file.ts'
 import { startCheck, syncClaim } from '../lib/claims.ts'
 import { featureStageText } from '../core/feature-stages.ts'
@@ -205,7 +209,8 @@ import { defaultBase, git, mainCheckout } from '../lib/git.ts'
 import { launchesAt, latestTaskLaunch, readLaunch, recordLaunch, type CandidateOverride, type Effective } from '../lib/launched.ts'
 import { closeTerminal, orca, orcaBin, repoRegistered, repoVisibility, repoVisibilityActions, withFull } from '../lib/orca.ts'
 import { writeReviewLaunch } from '../lib/review-launch.ts'
-import { requireMigrated } from '../lib/paths.ts'
+import { pathOf, requireMigrated } from '../lib/paths.ts'
+import { pidFileAlive } from '../lib/process.ts'
 import { readScreen, screenLines } from '../lib/screen.ts'
 import { runAsync, scriptCommand, withRun } from '../lib/proc.ts'
 import type { Runner } from '../lib/proc.ts'
@@ -222,7 +227,7 @@ import { latestTerminal, launchHistory, recordHistory, specCounts } from '../lib
 import { candidateOverrideOf, modelPolicies, pinnedSelection, riskyWord, selectionVerdict } from '../lib/selection.ts'
 import { limitRowOf, readSelectionTable } from '../lib/limit-table.ts'
 import { launchLimits } from '../lib/launch-limits.ts'
-import { admitLaunch } from '../lib/launch-queue.ts'
+import { admitLaunch, deferLaunch, type LaunchRequest } from '../lib/launch-queue.ts'
 import type { WorkerLease } from '../lib/machine-capacity.ts'
 import { releaseRelaunch } from '../lib/relaunch-hold.ts'
 import { chooseWithinLimits, refusalLines } from '../core/model-limits.ts'
@@ -235,6 +240,7 @@ import { artifactInstruction, autoStepNumberOf, boardIdOf, branchesOf, coordinat
 import { recordStepLaunch } from '../lib/auto-advance.ts'
 import { workerSpecLine as copiedWorkerSpecLine } from '../lib/worker-spec-copy.ts'
 import { readSpecFrontmatter, specDiagnostics, specOutputPaths } from '../lib/spec-frontmatter.ts'
+import { prRowsOf } from '../../../../modules/work-board/pr-rows.ts'
 
 const USAGE = [
   '사용법: launch-worker.ts --spec FILE (--repo DIR --name NAME | --worktree DIR | --repo DIR --task ID)',
@@ -576,15 +582,50 @@ export function transitionFindings(stdout: string, stderr: string): string[] {
   return blockingFindings(stdout, stderr, ': 전환: ')
 }
 
-function blockingFindings(stdout: string, stderr: string, kind: string): string[] {
+function blockingLines(stdout: string, stderr: string): string[] {
   const rows = stdout.split('\n').filter((line) => line.trim())
   const count = stderr.match(/spec-lint: 막을 발견 (\d+)건/)?.[1]
-  return (count === undefined ? rows : rows.slice(0, Number(count))).filter((line) => line.includes(kind))
+  return count === undefined ? rows : rows.slice(0, Number(count))
+}
+
+function blockingFindings(stdout: string, stderr: string, kind: string): string[] {
+  return blockingLines(stdout, stderr).filter((line) => line.includes(kind))
+}
+
+// 같은 보드 항목의 정리(finish-pr)가 도는지. 머리 주석의 「1-1」.
+// 기준: 항목의 pr, merged-pr, worker 줄의 pr, PR 줄(pr-rows)의 prs 번호 가운데
+// 하나라도 <주 checkout>/.orch/queue/finish-<번호>.pid 가 살아 있으면 참이다(lib/process.ts 의 pidFileAlive).
+// finish-pr 는 기능 단계 줄을 고친 뒤(10단계 featureAdvance)에야 프로세스가 끝나므로, pid 가 살아있는 동안 다음 단계는 아직 앞 단계를 가리킨다.
+// 커스텀 --pid-file 은 보지 않는다(board-sync 와 같다). 보드를 못 읽거나 항목이 없거나 번호가 없으면 거짓이다.
+export function itemFinishRunning(repo: string, specPath: string, worktree: string): boolean {
+  try {
+    const text = readFileSync(specPath, 'utf8')
+    const board = boardPath(repo)
+    if (!existsSync(board)) return false
+    const place = worktree.replace(/^path:/, '')
+    const found = findBoardItem(readBoard(board), { ...boardQuery(repo, text, place ? basename(place) : ''), explicit: boardIdOf(text)?.id })
+    if (!('item' in found)) return false
+    const item = found.item
+    const numbers = new Set<string>()
+    for (const field of [item.pr, item['merged-pr']]) for (const number of prNumbers(field)) numbers.add(number)
+    for (const row of boardWorkerRows(item)) {
+      if (typeof row.pr === 'number' && Number.isInteger(row.pr) && row.pr > 0) numbers.add(String(row.pr))
+    }
+    for (const row of prRowsOf(item)) {
+      for (const pr of row.prs) if (Number.isInteger(pr.number) && pr.number > 0) numbers.add(String(pr.number))
+    }
+    const queue = pathOf('queue', repo)
+    for (const number of numbers) if (pidFileAlive(join(queue, `finish-${number}.pid`))) return true
+    return false
+  } catch {
+    return false
+  }
 }
 
 // spec-lint 로 이 지시서를 검사한다. 머리 주석의 「1-1」. 막으면 종료 코드, 통과하거나 넘기면 null 이다.
 // acked 는 --lint-ack 으로 넘긴 발견의 이유다. 넘길 발견이 없으면 null 이라 기록에 남지 않는다.
-async function lintGate(a: Args, continuation: boolean, execute: typeof runAsync): Promise<{ stop: number | null; acked: string | null }> {
+// deferFinish 는 단계 불일치만 있고 같은 항목의 정리가 도는 때다. 발견 줄을 내지 않고 부르는 쪽이 대기열에 넣는다.
+async function lintGate(a: Args, continuation: boolean, execute: typeof runAsync, allowFinishWait: boolean): Promise<{ stop: number | null; acked: string | null; deferFinish: boolean }> {
   const specPath = resolve(a.spec)
   const repo = a.repo || mainCheckout(realPath(a.worktree.replace(/^path:/, '')))
   const live = liveSpecPaths(a.run || null)
@@ -601,28 +642,32 @@ async function lintGate(a: Args, continuation: boolean, execute: typeof runAsync
   if (done.code !== 1) {
     if (done.code === 0 && done.stdout.trim()) err(done.stdout.trim())
     if (done.code !== 0) err(`경고: spec-lint 가 종료 코드 ${done.code} 로 끝나 검사하지 못했다: ${done.stderr.trim().split('\n').pop() ?? ''}`)
-    return { stop: null, acked: null }
+    return { stop: null, acked: null, deferFinish: false }
+  }
+  const lines = blockingLines(done.stdout, done.stderr)
+  if (allowFinishWait && lines.length > 0 && lines.every(isNextStageMismatch) && itemFinishRunning(repo, specPath, a.worktree)) {
+    return { stop: null, acked: null, deferFinish: true }
   }
   err(done.stdout.trimEnd())
   const board = boardFindings(done.stdout, done.stderr)
   if (board.length > 0) {
     err(`거부: 보드 항목을 정하지 못한 지시서는 --lint-ack 으로도 넘기지 못한다. 넘기면 워크트리 이름으로 따로 항목이 생긴다. 지시서 머리에 \`보드 항목 id: <id>\`, \`보드 항목: 새로\`, \`보드 항목 없음: <이유>\` 가운데 하나를 적는다${a.lintAck === null ? '' : `(받은 --lint-ack: ${a.lintAck})`}`)
-    return { stop: 5, acked: null }
+    return { stop: 5, acked: null, deferFinish: false }
   }
   if (transitionFindings(done.stdout, done.stderr).length > 0) {
     err(`거부: 저장소 설정 worker.require_frontmatter 가 켜져 처음 띄우는 줄 형식 지시서는 --lint-ack 으로도 넘기지 못한다. \`orch spec migrate <지시서>\` 로 YAML 프론트매터로 바꾼 뒤 띄운다${a.lintAck === null ? '' : `(받은 --lint-ack: ${a.lintAck})`}`)
-    return { stop: 5, acked: null }
+    return { stop: 5, acked: null, deferFinish: false }
   }
   if (blockingFindings(done.stdout, done.stderr, ': 원격: ').length > 0) {
     err('거부: 원격 조회를 허락한 Codex 지시서는 --lint-ack 으로도 넘기지 못한다.')
-    return { stop: 5, acked: null }
+    return { stop: 5, acked: null, deferFinish: false }
   }
   if (a.lintAck === null) {
     err(`거부: spec-lint 가 막을 발견을 냈다. 지시서를 고치거나, 의도한 발견(겹침 같은 것)이면 --lint-ack "<이유>" 로 이유를 적어 넘긴다${others.length > 0 ? `\n함께 본 활성 지시서: ${others.join(', ')}` : ''}`)
-    return { stop: 5, acked: null }
+    return { stop: 5, acked: null, deferFinish: false }
   }
   out(`lint-ack: ${a.lintAck}`)
-  return { stop: null, acked: a.lintAck }
+  return { stop: null, acked: a.lintAck, deferFinish: false }
 }
 
 // WORKER_ARGS 에 --agent, --model, --effort, --terminal 이 모두 없으면 지시서 첫 `worker 선택:` 줄의 값을 넣는다. 머리 주석의 「0」.
@@ -1144,6 +1189,40 @@ export async function main(argv: string[], runner?: Runner, asyncRunner: typeof 
   }
 }
 
+// 분배가 기다리는 기능을 알아보게 보드 항목과 첫 기능 단계를 함께 적는다. 읽지 못하면 적지 않는다.
+// 지시서에 항목 id 가 없으면 띄울 때의 보드 등록(registerBoard)과 같은 찾기로 기존 항목을 찾는다. 하나로 정해지지 않으면 적지 않는다.
+function waitFields(repo: string, specPath: string, worktree: string): { item?: string; stage?: string } {
+  let text = ''
+  try { text = readFileSync(specPath, 'utf8') } catch { text = '' }
+  const item = boardIdOf(text)?.id ?? (() => {
+    try {
+      const board = boardPath(repo)
+      if (!existsSync(board)) return undefined
+      const place = worktree.replace(/^path:/, '')
+      const found = findBoardItem(readBoard(board), boardQuery(repo, text, place ? basename(place) : ''))
+      return 'item' in found && typeof found.item.id === 'string' ? found.item.id : undefined
+    } catch { return undefined }
+  })()
+  let stage: string | undefined
+  try {
+    const first = featureStagesOf(text)?.[0]
+    if (first) stage = featureStageText(first)
+  } catch { stage = undefined }
+  return { ...(item ? { item } : {}), ...(stage ? { stage } : {}) }
+}
+
+function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: string | null, item?: string | null): LaunchRequest {
+  const fields = waitFields(repo, a.spec, a.worktree)
+  const picked = item || fields.item
+  return {
+    command: 'launch', spec: realPath(a.spec), args: argv, cwd: process.cwd(),
+    ...(picked ? { item: picked } : {}),
+    ...(fields.stage ? { stage: fields.stage } : {}),
+    ...(a.worktree ? { worktree: realPath(a.worktree.replace(/^path:/, '')) } : {}),
+    ...(terminal ? { reuseTerminal: terminal } : {}),
+  }
+}
+
 async function executeMain(argv: string[], execute: typeof runAsync, admission: { lease?: WorkerLease }): Promise<number> {
   const a = parse(argv)
   if (a === 'help') {
@@ -1232,6 +1311,9 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   // 이미 거부할 상황이면 계정 전환 때문에 이전 한도를 읽은 것인지 바로 확인한다.
   if (decided.reject && !decided.accountsChanged()) return reportDecision()!
   const remoteSelector = remoteSelectorOf(passthru)
+  const local = remoteSelector
+    ? remoteSelector.option === '--environment' && remoteSelector.args[1] === 'local'
+    : !process.env.ORCA_PAIRING_CODE && (!process.env.ORCA_ENVIRONMENT || process.env.ORCA_ENVIRONMENT === 'local')
   const projectDirs = a.worktree ? [retryRepo, a.worktree.replace(/^path:/, '')] : [retryRepo]
   if (!decided.reject && !launchEnvironmentReady(passthru, remoteSelector, projectDirs)) {
     reportDecision()
@@ -1256,8 +1338,13 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     return 1
   }
 
-  const gate = await lintGate(a, continuation, execute)
+  const gate = await lintGate(a, continuation, execute, local && !a.preflight)
   if (gate.stop !== null) return gate.stop
+  if (gate.deferFinish) {
+    const queued = await deferLaunch(retryRepo, launchWaitRequest(a, argv, retryRepo, reusedTerminal))
+    out(`LAUNCH-QUEUED ${queued.id} ${queued.reason}`)
+    return 0
+  }
   // 번호와 워크트리를 만들기 직전에 다시 조회한다. 준비 중 계정이 바뀌었으면 새 계정으로 한도를 읽는다.
   if (decided.reject || decided.accountsChanged()) {
     decided = decide()
@@ -1316,30 +1403,9 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     }
     if (registered === null) err(`경고: 저장소가 Orca 에 등록됐는지 확인하지 못해 그대로 진행한다: ${orcaRepo}`)
   }
-  const local = remoteSelector
-    ? remoteSelector.option === '--environment' && remoteSelector.args[1] === 'local'
-    : !process.env.ORCA_PAIRING_CODE && (!process.env.ORCA_ENVIRONMENT || process.env.ORCA_ENVIRONMENT === 'local')
   let replayed = false
   if (local) {
-    // 분배(lib/distribute.ts)가 기다리는 기능을 알아보게 보드 항목과 첫 기능 단계를 함께 적는다. 읽지 못하면 적지 않는다(분배하지 않는다)
-    // 지시서에 항목 id 가 없으면 띄울 때의 보드 등록(registerBoard)과 같은 찾기로 기존 항목을 찾는다. 하나로 정해지지 않으면 적지 않는다
-    const waitItem = preparedIssue.item ?? boardIdOf(readFileSync(a.spec, 'utf8'))?.id ?? (() => {
-      try {
-        const text = readFileSync(a.spec, 'utf8')
-        const board = boardPath(retryRepo)
-        if (!existsSync(board)) return undefined
-        const found = findBoardItem(readBoard(board), boardQuery(retryRepo, text, a.worktree ? basename(a.worktree.replace(/^path:/, '')) : ''))
-        return 'item' in found && typeof found.item.id === 'string' ? found.item.id : undefined
-      } catch { return undefined }
-    })()
-    const waitStage = (() => { try { return featureStagesOf(readFileSync(a.spec, 'utf8'))?.[0] } catch { return undefined } })()
-    const capacity = await admitLaunch(retryRepo, {
-      command: 'launch', spec: realPath(a.spec), args: argv, cwd: process.cwd(),
-      ...(waitItem ? { item: waitItem } : {}),
-      ...(waitStage ? { stage: featureStageText(waitStage) } : {}),
-      ...(a.worktree ? { worktree: realPath(a.worktree.replace(/^path:/, '')) } : {}),
-      ...(reusedTerminal ? { reuseTerminal: reusedTerminal } : {}),
-    })
+    const capacity = await admitLaunch(retryRepo, launchWaitRequest(a, argv, retryRepo, reusedTerminal, preparedIssue.item))
     if ('id' in capacity) {
       out(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}`)
       return 0

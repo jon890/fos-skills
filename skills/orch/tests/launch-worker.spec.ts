@@ -10,10 +10,11 @@ import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
 import { launchHistory, recordHistory } from '../scripts/lib/launch-history.ts'
+import { launchWaits } from '../scripts/lib/launch-queue.ts'
 import { readLaunch, recordLaunch } from '../scripts/lib/launched.ts'
 import { claudeProjectName } from '../scripts/lib/session-tokens.ts'
 import { selectionsOf } from '../scripts/lib/spec.ts'
-import { boardFindings, grokRules, transitionFindings } from '../scripts/worker/launch-worker.ts'
+import { boardFindings, grokRules, itemFinishRunning, transitionFindings } from '../scripts/worker/launch-worker.ts'
 import { claudeProfile, codexUsage, CREATOR } from './fixtures/usage-limits.ts'
 import { prReadyCases } from './fixtures/pr-ready-cases.ts'
 import { workerPathWithOrch } from './fixtures/worker-orch.ts'
@@ -3432,6 +3433,168 @@ describe('spec-lint 검사', () => {
       assert.equal(given.code, 0, both(given))
       assert.deepEqual(JSON.parse(readFileSync(board, 'utf8')).items.map((item: { id: string }) => item.id), ['fix-typo'])
     })
+  })
+})
+
+describe('같은 항목의 정리가 도는 동안 단계가 맞지 않으면 기다린다', () => {
+  const STAGE = 'spec.md:5: 보드: 항목 feature-a 의 다음 단계는 technical-design 인데 지시서는 implementation 1/1 부터 시작한다. 같은 항목의 정리(finish)가 끝났는지 확인한다'
+
+  function localEnv(): void {
+    delete env.ORCA_ENVIRONMENT
+    delete env.ORCA_PAIRING_CODE
+  }
+
+  function projWithBoard(item: Record<string, unknown>): string {
+    const proj = join(tmp, 'proj')
+    spawnSync('git', ['init', '-q', '-b', 'main', proj], { env })
+    mkdirSync(join(proj, '.orch'), { recursive: true })
+    writeFileSync(join(proj, '.orch/board.json'), JSON.stringify({ items: [item] }))
+    writeFileSync(spec, '# 일\n\n허락: push 와 draft PR 생성은 사용자가 허락했다.\n보드 항목 id: feature-a\n기능 단계: implementation 1/1\n')
+    return proj
+  }
+
+  function finishPid(proj: string, number: string, pid: string): void {
+    const dir = join(proj, '.orch/queue')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, `finish-${number}.pid`), `${pid}\n`)
+  }
+
+  function stageLint(rows: string[]): void {
+    const file = join(tmp, 'spec-lint-stage.sh')
+    writeFileSync(file, `#!/bin/bash\ncat <<'EOF'\n${rows.join('\n')}\nEOF\necho "spec-lint: 막을 발견 ${rows.length}건" >&2\nexit 1\n`)
+    chmodSync(file, 0o755)
+    env.SPEC_LINT = file
+  }
+
+  test('같은 항목의 정리가 도는 동안 단계가 맞지 않으면 대기열에 넣고 워크트리를 만들지 않는다', () => {
+    localEnv()
+    const proj = projWithBoard({ id: 'feature-a', status: 'doing', pr: '#289' })
+    finishPid(proj, '289', String(process.pid))
+    stageLint([STAGE])
+    state({ next_ids: ['ctx_1'] })
+    const r = launch(['--repo', proj, '--name', 'x', '--', ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stdout, /LAUNCH-QUEUED \S+ 같은 보드 항목의 정리\(finish\)가 돌아 단계가 아직 맞지 않는다/)
+    assert.doesNotMatch(r.stderr, /거부:/)
+    assert.doesNotMatch(both(r), /끝났는지 확인한다/)
+    assert.deepEqual(lines('make '), [])
+    assert.deepEqual(lines('orca orchestration worker-start'), [])
+    const rows = launchWaits(proj)
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0].item, 'feature-a')
+    assert.equal(rows[0].stage, 'implementation 1/1')
+    assert.equal(rows[0].lastTry?.cause, 'other')
+    assert.equal(rows[0].lastTry?.retryAt, undefined)
+    assert.equal(rows[0].claimedAt, undefined)
+  })
+
+  test('정리가 돌지 않으면 단계가 맞지 않아 안내와 함께 막는다', () => {
+    localEnv()
+    const proj = projWithBoard({ id: 'feature-a', status: 'doing', pr: '#289' })
+    stageLint([STAGE])
+    state({ next_ids: ['ctx_1'] })
+    const r = launch(['--repo', proj, '--name', 'x', '--', ...CLAUDE])
+    assert.equal(r.code, 5, both(r))
+    assert.match(r.stderr, /같은 항목의 정리\(finish\)가 끝났는지 확인한다/)
+    assert.match(r.stderr, /보드 항목을 정하지 못한/)
+    assert.equal(existsSync(join(proj, '.orch/queue/launch-wait.json')), false)
+    assert.deepEqual(lines('make '), [])
+    assert.deepEqual(lines('orca orchestration worker-start'), [])
+  })
+
+  test('다른 보드 발견이 있으면 정리가 돌아도 막는다', () => {
+    localEnv()
+    const proj = projWithBoard({ id: 'feature-a', status: 'doing', pr: '#289' })
+    finishPid(proj, '289', String(process.pid))
+    stageLint([STAGE, 'spec.md:1: 보드: 붙일 보드 항목을 찾지 못했다'])
+    state({ next_ids: ['ctx_1'] })
+    const r = launch(['--repo', proj, '--name', 'x', '--', ...CLAUDE])
+    assert.equal(r.code, 5, both(r))
+    assert.match(r.stderr, /붙일 보드 항목을 찾지 못했다/)
+    assert.doesNotMatch(r.stdout, /LAUNCH-QUEUED/)
+    assert.equal(existsSync(join(proj, '.orch/queue/launch-wait.json')), false)
+    assert.deepEqual(lines('make '), [])
+  })
+
+  test('preflight 는 정리가 돌아도 대기열에 넣지 않고 막는다', () => {
+    localEnv()
+    const proj = projWithBoard({ id: 'feature-a', status: 'doing', pr: '#289' })
+    finishPid(proj, '289', String(process.pid))
+    stageLint([STAGE])
+    recordHistory(proj, {
+      dispatch: 'ctx_old', task: 'task_1', terminal: 'term_old', worktree, branch: 'feat/a', run: null,
+      at: '2026-11-05T00:00:00Z', title: '이전 작업', row: 'impl-planned', agent: 'claude', model: 'm', effort: null, retry_of: null, spec,
+    })
+    state({ next_ids: ['ctx_1'] })
+    const r = launch(['--repo', proj, '--task', 'task_1', '--preflight', '--', ...CLAUDE])
+    assert.equal(r.code, 5, both(r))
+    assert.match(r.stderr, /끝났는지 확인한다/)
+    assert.doesNotMatch(r.stdout, /LAUNCH-QUEUED|PREFLIGHT-OK/)
+    assert.equal(existsSync(join(proj, '.orch/queue/launch-wait.json')), false)
+  })
+
+  test('원격 띄우기는 정리가 돌아도 대기열에 넣지 않고 막는다', () => {
+    localEnv()
+    const proj = projWithBoard({ id: 'feature-a', status: 'doing', pr: '#289' })
+    finishPid(proj, '289', String(process.pid))
+    stageLint([STAGE])
+    state({ next_ids: ['ctx_1'] })
+    const r = launch(['--repo', proj, '--name', 'x', '--', ...CLAUDE, '--environment', 'other'])
+    assert.equal(r.code, 5, both(r))
+    assert.match(r.stderr, /끝났는지 확인한다/)
+    assert.doesNotMatch(r.stdout, /LAUNCH-QUEUED/)
+    assert.equal(existsSync(join(proj, '.orch/queue/launch-wait.json')), false)
+  })
+
+  test('정리 프로세스는 pr, merged-pr, worker 줄, PR 줄의 번호만 보고 줄 순번은 보지 않는다', () => {
+    const proj = join(tmp, 'proj')
+    spawnSync('git', ['init', '-q', '-b', 'main', proj], { env })
+    const specPath = join(tmp, 'item-spec.md')
+    writeFileSync(specPath, '보드 항목 id: feature-a\n')
+    const board = join(proj, '.orch/board.json')
+    mkdirSync(dirname(board), { recursive: true })
+    const writeItem = (item: Record<string, unknown>) => writeFileSync(board, JSON.stringify({ items: [item] }))
+    const mark = (number: string, pid: string) => {
+      mkdirSync(join(proj, '.orch/queue'), { recursive: true })
+      writeFileSync(join(proj, '.orch/queue', `finish-${number}.pid`), `${pid}\n`)
+    }
+    const clear = () => rmSync(join(proj, '.orch/queue'), { recursive: true, force: true })
+    const alive = String(process.pid)
+    const dead = String(spawnSync(process.execPath, ['-e', '']).pid)
+
+    writeItem({ id: 'feature-a', pr: '#289' })
+    mark('289', alive)
+    assert.equal(itemFinishRunning(proj, specPath, ''), true)
+    clear()
+    mark('289', dead)
+    assert.equal(itemFinishRunning(proj, specPath, ''), false)
+    clear()
+    mark('290', alive)
+    assert.equal(itemFinishRunning(proj, specPath, ''), false)
+
+    clear()
+    writeItem({ id: 'feature-a', 'merged-pr': '머지 #301' })
+    mark('301', alive)
+    assert.equal(itemFinishRunning(proj, specPath, ''), true)
+
+    clear()
+    writeItem({ id: 'feature-a', workers: [{ worktree: 'wt', pr: 300 }, { worktree: 'other', pr: 'nope' }] })
+    mark('300', alive)
+    assert.equal(itemFinishRunning(proj, specPath, ''), true)
+
+    clear()
+    writeItem({ id: 'feature-a', 'pr-rows': [{ id: 'r1', name: '화면', number: 7, prs: [{ repo: '', number: 289 }] }] })
+    mark('7', alive)
+    assert.equal(itemFinishRunning(proj, specPath, ''), false)
+    mark('289', alive)
+    assert.equal(itemFinishRunning(proj, specPath, ''), true)
+
+    clear()
+    writeItem({ id: 'other', pr: '#289' })
+    mark('289', alive)
+    assert.equal(itemFinishRunning(proj, specPath, ''), false)
+    rmSync(board)
+    assert.equal(itemFinishRunning(proj, specPath, ''), false)
   })
 })
 

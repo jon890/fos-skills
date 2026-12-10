@@ -13,6 +13,7 @@ import { branchesOf } from '../scripts/lib/spec.ts'
 import { ruleBodies } from '../scripts/lib/common-rules.ts'
 import { readSpecFrontmatter } from '../scripts/lib/spec-frontmatter.ts'
 import { prDecisionOf } from '../scripts/lib/completion.ts'
+import { FINISH_STAGE_HINT } from '../scripts/core/board-find.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/spec/spec-lint.ts', import.meta.url))
 const TEMPLATE = fileURLToPath(new URL('../templates/spec-common.md', import.meta.url))
@@ -1253,7 +1254,7 @@ describe('붙일 보드 항목', () => {
     board([{ id: 'feature-a', status: 'doing', feature: 'docs/features/a', 'feature-repo': repo, details: [{ text: '1. [ask] 기능 technical-design', done: false }] }])
     const r = lint([boardSpec('ahead', '보드 항목 id: feature-a\n기능 단계: implementation 1/1', `루프를 쓴다(스펙: ${a})`)])
     assert.equal(r.code, 1, r.stdout)
-    assert.deepEqual(findings(r.stdout), ['ahead.md:5: 보드: 항목 feature-a 의 다음 단계는 technical-design 인데 지시서는 implementation 1/1 부터 시작한다'])
+    assert.deepEqual(findings(r.stdout), [`ahead.md:5: 보드: 항목 feature-a 의 다음 단계는 technical-design 인데 지시서는 implementation 1/1 부터 시작한다. ${FINISH_STAGE_HINT}`])
   })
 
   test('PR 줄이 있는 항목은 구현 단계와 재설계 지시서를 받고, 없는 PR 줄 번호와 머지된 줄은 띄우기 전에 막는다', () => {

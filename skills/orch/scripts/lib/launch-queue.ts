@@ -15,6 +15,8 @@ import { identity } from './process.ts'
 
 export const REPLAY_ID = 'ORCH_LAUNCH_WAIT_ID'
 export const WAIT_NOTICE_MS = 30 * 60_000
+// 같은 항목의 정리가 단계 줄을 고치기 전에 띄우기가 막힌 이유. 자리는 잡지 않는다(deferLaunch).
+export const FINISH_WAIT_REASON = '같은 보드 항목의 정리(finish)가 돌아 단계가 아직 맞지 않는다. 정리가 끝나면 다시 판정한다'
 
 export type LaunchRequest = {
   command: 'launch' | 'resume'
@@ -187,6 +189,40 @@ export async function admitLaunch(
     admitted.lease?.finish()
     throw error
   }
+}
+
+// 자리를 잡지 않고 대기 목록에만 넣는다. 같은 지시서의 미완료 줄이 있으면 그 줄의 이유만 갱신한다.
+// 다시 시도(REPLAY_ID)는 그 줄만 갱신하고 새 줄을 만들지 않는다. retryAt 을 두지 않아 루프는 다음 틱에 한 번 다시 본다.
+export async function deferLaunch(
+  repo: string,
+  request: LaunchRequest,
+  reason = FINISH_WAIT_REASON,
+): Promise<{ id: string; reason: string }> {
+  const replay = process.env[REPLAY_ID]
+  delete process.env[REPLAY_ID]
+  const failure = { reason, cause: 'other' as const }
+  const queued = await editLaunchWaits(repo, (rows) => {
+    if (replay) {
+      const own = rows.find((row) => row.id === replay)
+      if (!own || own.outcome || own.claimedAt !== undefined ||
+          own.command !== request.command || JSON.stringify(own.args) !== JSON.stringify(request.args)) {
+        throw new Error(`대기 목록의 ${replay} 항목을 띄울 수 없다`)
+      }
+      recordTry(own, failure)
+      return { id: replay, reason: failure.reason }
+    }
+    const same = rows.find((row) => !row.outcome && row.command === request.command &&
+      (request.command === 'launch' ? row.spec === request.spec : row.resumeDispatch === request.resumeDispatch))
+    if (same) {
+      if (same.claimedAt === undefined) recordTry(same, failure)
+      return { id: same.id, reason: same.claimedAt === undefined ? failure.reason : '이미 같은 요청을 등록했다' }
+    }
+    const row: LaunchWait = { ...request, id: randomUUID(), registeredAt: Date.now(), notifiedAt: null }
+    recordTry(row, failure)
+    rows.push(row)
+    return { id: row.id, reason: failure.reason }
+  })
+  return { id: queued.id, reason: waitingReason(repo, queued.reason) }
 }
 
 export async function dropLaunchWait(repo: string, id: string): Promise<boolean> {
