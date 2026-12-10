@@ -63,13 +63,13 @@ spec 은 묻기 전에 코드를 읽는다. 첫 라운드는 열린 질문으로
 ### 결정 기록은 종류와 현재 원본을 구분한다
 
 - ADR 에는 장기 선택의 이유와 기각한 대안, 감당할 비용을 남긴다.
-- 새 ADR 은 `decision-type` 을 architecture, domain-policy, engineering-process 중 하나로 쓰고 보안, 운영 같은 관심사는 선택 태그로 적는다.
+- 새 ADR 은 기술 결정만 담아 `decision-type` 을 architecture, engineering-process 중 하나로 쓰고 보안, 운영 같은 관심사는 선택 태그로 적는다. 제품, 화면, 운영 정책은 spec 결정 표와 도메인 문서가 갖는다.
 - 현재 규칙과 정확한 값은 spec, 도메인 문서, 계약, 설정, 절차 문서가 소유하고 ADR 에서 연결한다.
 - 정책은 spec, 구조는 technical-design 이 정한다. 장기 절차 결정은 사용자 또는 저장소 지침이 명시한 위임 결정자가 정한다.
 - 구현 PR 이 문서와 코드를 함께 고치고 verify 가 대조한다.
 - 기존 ADR 의 경로와 식별자는 유지하고 건드리는 영역부터 적용한다. 다른 저장소의 분류 도입은 그 저장소 관례를 확인한 별도 작업으로 진행한다.
 
-[작성 기준](../skills/technical-design/references/adr-rules.md), [세 종류의 작성 예시](../skills/technical-design/references/adr-examples.md), [단계별 책임](../skills/spec/references/document-ownership.md#결정-기록의-단계별-책임)을 참고한다.
+[작성 기준](../skills/technical-design/references/adr-rules.md), [종류별 작성 예시](../skills/technical-design/references/adr-examples.md), [단계별 책임](../skills/spec/references/document-ownership.md#결정-기록의-단계별-책임)을 참고한다.
 
 ### 문서 양식과 인수 검증 계획
 
