@@ -693,6 +693,57 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     assert.match(merged.stdout, /1 MERGED/)
   })
 
+  // fos-assistant 후보 bot-pr-no-review-request: 버전 봇이 연 PR 에 리뷰 요청을 달 주체가 없어 큐가 영수증 없음으로 떨어뜨렸다
+  describe('머지 큐가 봇이 연 PR 에 리뷰를 요청한다', () => {
+    const VERSION_BOT = { __typename: 'Bot', login: 'version-bot' }
+    const requestBody = `@example review\n\n<!-- orch-bot-review-request:${HEAD} -->`
+    const posts = (c: Ctx) => readFileSync(c.env.FAKE_LOG!, 'utf8').split('\n').filter((line) => line.includes(' -X POST ')).length
+    const trusted = (c: Ctx) => writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({
+      queue: { auto_review: { trusted_bots: [{ ...BOT_SETTING, request_comment: '@example review' }] } },
+    }))
+
+    test('봇이 연 PR 에 요청도 영수증도 없으면 떨어뜨리기 전에 요청 댓글을 한 번 단다', async (t) => {
+      const c = setup(t)
+      trusted(c)
+      const q = await queue(c, { '1': pr({ reviews: [], comments: [], bot_review: { author: VERSION_BOT, comments: [] } }) }, 0, ['--review-timeout', '2'])
+      assert.equal(q.code, 1, both(q))
+      assert.match(q.stdout, /BOT-REVIEW-REQUEST #1 aaaaaaaa/)
+      assert.equal(posts(c), 1)
+      const saved = JSON.parse(readFileSync(join(c.tmp, 'state.json'), 'utf8'))
+      assert.equal(saved['1'].bot_review.comments[0].body, requestBody)
+    })
+
+    test('봇이 연 PR 에 현재 HEAD 의 요청이 이미 있으면 다시 달지 않고 기다린다', async (t) => {
+      const c = setup(t)
+      trusted(c)
+      const q = await queue(c, { '1': pr({ reviews: [], comments: [], bot_review: { author: VERSION_BOT,
+        comments: [{ id: 'request', author: { __typename: 'User', login: 'me' }, createdAt: REVIEWED_AT, body: requestBody }] } }) }, 0, ['--review-timeout', '2'])
+      assert.equal(q.code, 1, both(q))
+      assert.doesNotMatch(q.stdout, /BOT-REVIEW-REQUEST/)
+      assert.match(q.stdout, /REVIEW-WAIT 1 /)
+      assert.equal(posts(c), 0)
+    })
+
+    test('봇이 연 PR 에 요청한 뒤 현재 HEAD 의 영수증이 오면 머지한다', async (t) => {
+      const c = setup(t)
+      trusted(c)
+      const q = await queue(c, { '1': pr({ reviews: [], comments: [], bot_review: { author: VERSION_BOT, comments: [],
+        appear: { left: 4, set: { comments: [{ author: null, body: requestBody }, receipt(HEAD)] } } } }) }, 0)
+      assert.equal(q.code, 0, both(q))
+      assert.match(q.stdout, /BOT-REVIEW-REQUEST #1 aaaaaaaa/)
+      assert.match(q.stdout, /1 MERGED/)
+    })
+
+    test('사람이 연 PR 에는 머지 큐가 요청을 달지 않고 영수증 없음으로 멈춘다', async (t) => {
+      const c = setup(t)
+      trusted(c)
+      const q = await queue(c, { '1': pr({ reviews: [], comments: [], bot_review: { author: { __typename: 'User', login: 'me' }, comments: [] } }) }, 0)
+      assert.equal(q.code, 1, both(q))
+      assert.match(queueReason(q), /현재 HEAD 를 확인한 봇 영수증이 없다/)
+      assert.equal(posts(c), 0)
+    })
+  })
+
   test('페이지를 끝까지 읽을 수 없으면 중간에 찾은 영수증으로 통과하지 않는다', async (t) => {
     const c = setup(t)
     writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: { trusted_bots: [BOT_SETTING] } } }))

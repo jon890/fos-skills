@@ -19,6 +19,7 @@
 //      (--up-to-date-when overlap 이면 base 최신을 품지 않아도 단위가 겹치지 않으면 merge 없이 3 으로 간다)
 //   3. 체크 대기 뒤에 실패, 진행 중, 미등장 체크를 다시 본다. 미해결 리뷰 스레드, 설정한 리뷰 판정, 통합 테스트 기록(설정했을 때) 누락이 있으면 멈춘다.
 //      진행 중이거나 현재 HEAD 에 요청한 봇 리뷰만 남았으면 gate --wait 와 같은 한도까지 기다린 뒤 다시 판정한다.
+//      봇이 연 PR 에 현재 HEAD 의 요청도 영수증도 없으면 멈추기 전에 request_comment 댓글을 한 번 달고 같은 한도까지 기다린다.
 //      PR 본문의 기능 완료 근거 블록은 보지 않는다. 충돌(mergeable 이 CONFLICTING)이면 큐에서 뺀다.
 //      mergeable 이 UNKNOWN 이면 몇 번 다시 묻는다. 체크 대기를 넘지 못해도(실패, 시간 초과) 이 조건을 모두 보고, 걸린 이유를
 //      `; ` 로 이어 STOP 줄 하나와 worker 에게 보내는 이유 하나에 낸다. 판정은 steps/gate.ts 의 gateReasons 이고 `orch queue gate`(gate.ts)가 같은 함수를 쓴다.
