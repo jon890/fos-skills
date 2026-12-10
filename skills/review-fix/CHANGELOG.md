@@ -3,6 +3,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.7.0 (2026-12-10)
+
+- 같은 PR 의 재리뷰가 3번을 넘었는데 새 P1, P2 가 남으면 계속할지 묻도록 `review_threads.ts rounds` 와 마무리 기준을 더했다.
+
 ## 0.6.7 (2026-12-10)
 
 - `adr-docs.ts` 호출에서 오버레이로 만들던 ADR 인자를 뺐다. 검사기가 루트 plan 오버레이를 직접 읽는다.
