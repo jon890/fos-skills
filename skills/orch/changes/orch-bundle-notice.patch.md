@@ -1,0 +1,2 @@
+- 작업 폴더가 fos-skills checkout 이나 그 워크트리 안이면 PATH 의 `~/.local/bin/orch` 사본도 설치된 다른 번들을 쓴다고 stderr 에 한 줄 알린다. 번들을 고르는 규칙은 그대로다.
+- 알림에는 작업 폴더의 checkout 경로와 그 코드로 부르는 `ORCH_SCRIPTS_DIR` 값을 보여 준다.
