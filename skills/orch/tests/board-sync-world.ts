@@ -1,6 +1,7 @@
 // 보드 맞추기 테스트(board-sync*.spec.ts)가 함께 쓰는 준비 도구다. board-sync.ts 를 임시 보드, 가짜 gh, 저장소의 실제 extensions/work-board/bin/board.ts 로 돌린다. GitHub 에는 닿지 않는다.
 //
 // 가짜 gh 는 --repo 로 준 폴더의 state.json 에서 PR 번호의 상태를 읽는다. 없는 번호는 조회 실패다.
+// 값이 문자열이면 그 상태이고 draft 는 아니다. `{state, isDraft}` 객체면 그 JSON 을 그대로 낸다.
 // BOARD_BIN 을 주지 않으므로 기본 보드 명령(extensions/work-board/bin/board.ts)이 항목을 고친다.
 // 테스트가 늘어 한 파일이 1분을 넘자, 실행기가 묶음을 동시에 돌리도록 파일을 나누며 이 파일로 뺐다.
 
