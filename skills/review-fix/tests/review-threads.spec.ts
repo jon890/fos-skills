@@ -814,13 +814,14 @@ describe('사용법', () => {
 })
 
 // 리뷰 라운드 응답. reviews 는 [작성자, 커밋] 순서이고 threads 는 [리뷰 번호, 첫 줄, resolve 여부] 다
-function roundsResponse(reviews: [string, string][], threads: [number, string, boolean][], prAuthor = 'me', total?: number): string {
+function roundsResponse(reviews: [string, string][], threads: [number, string, boolean][], prAuthor = 'me', total?: number, reviewTotal?: number): string {
   return JSON.stringify({
     data: {
       repository: {
         pullRequest: {
           author: { login: prAuthor },
           reviews: {
+            totalCount: reviewTotal ?? reviews.length,
             nodes: reviews.map(([author, commit], i) => ({
               id: `R${i}`,
               author: { login: author },
@@ -896,6 +897,14 @@ describe('rounds', () => {
     assert.equal(done.code, 1)
     assert.equal(done.stdout, '')
     assert.match(done.stderr, /101건/)
+  })
+
+  test('리뷰가 100건을 넘어 앞 라운드가 잘리면 재리뷰 횟수를 줄여 내지 않고 1 로 실패한다', (t) => {
+    const s = setup(t)
+    const done = rounds(s, roundsResponse(botRounds(4), [[4, P1, false]], 'me', undefined, 101))
+    assert.equal(done.code, 1)
+    assert.equal(done.stdout, '')
+    assert.match(done.stderr, /리뷰 101건/)
   })
 
   test('--limit 가 정수가 아니거나 rounds 밖에서 쓰이면 gh 를 부르지 않고 2 로 멈춘다', (t) => {

@@ -112,6 +112,7 @@ const ROUNDS_QUERY = `
         pullRequest(number:$num) {
           author { login }
           reviews(last:${PAGE_SIZE}) {
+            totalCount
             nodes { id author{login} commit{oid} submittedAt }
           }
           reviewThreads(first:${PAGE_SIZE}) {
@@ -429,6 +430,11 @@ function cmdRounds(host: string, owner: string, repo: string, num: string, revie
     return 1
   }
   const pull = JSON.parse(out).data.repository.pullRequest
+  if (pull.reviews.totalCount > PAGE_SIZE) {
+    // 앞 라운드가 빠지면 재리뷰 횟수가 줄어 물어야 할 때 묻지 않는다
+    write(2, `리뷰 ${pull.reviews.totalCount}건 중 ${PAGE_SIZE}건만 조회해 재리뷰 횟수를 세지 못했다\n`)
+    return 1
+  }
   if (pull.reviewThreads.totalCount > PAGE_SIZE) {
     // 잘린 스레드로 0 을 내면 물어야 할 때 묻지 않는다
     write(2, `스레드 ${pull.reviewThreads.totalCount}건 중 ${PAGE_SIZE}건만 조회해 새 지적을 세지 못했다\n`)
