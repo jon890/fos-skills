@@ -77,6 +77,13 @@ test('Gradle 실패 로그에서 실패한 테스트 이름과 요약, 단언 �
   ])
 })
 
+test('실패 0 건인 Gradle 요약 뒤에 다른 단계가 실패하면 요약을 고르지 않고 끝 줄을 낸다', () => {
+  const log = ['> Task :backend:test', '42 tests completed, 0 failed, 1 skipped', '> Task :backend:jacocoTestCoverageVerification', 'Rule violated for bundle backend: lines covered ratio is 0.71', '##[error]Process completed with exit code 1.'].join('\n')
+  const picked = pickLines(log)
+  assert.equal(picked.tail, true)
+  assert.ok(picked.lines.includes('Rule violated for bundle backend: lines covered ratio is 0.71'))
+})
+
 test('통과 로그에서는 고를 줄이 없어 끝 줄만 낸다', () => {
   const picked = pickLines(cleanLog(PASSED_LOG))
   assert.equal(picked.tail, true)
