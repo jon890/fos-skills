@@ -1,0 +1,512 @@
+// 보드 맞추기의 PR 연결, 머지 반영, 마지막 PR 판정, 마일스톤 항목을 본다. 준비 도구는 board-sync-world.ts 에 있다.
+
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
+import { describe, test } from 'node:test'
+import { tmp, board, states, run, sync, load, step, worker } from './board-sync-world.ts'
+import type { Json } from './board-sync-world.ts'
+
+describe('board-sync', () => {
+  test('리뷰 완료 보고는 PR 이 열려 있어도 리뷰 항목의 남은 단계를 끝낸다', () => {
+    states['7'] = 'OPEN'
+    const result = sync([{ id: 'review-pr-7', status: 'doing', details: ['1. 리뷰', '2. 결과 보고'], worktree: 'review' }], ['--completed-reviews', '[7]'])
+    assert.equal(result.code, 0, result.result.stderr)
+    assert.equal(result.board['review-pr-7'].status, 'done')
+    assert.ok((result.board['review-pr-7'].details as Json[]).every((detail) => detail.done))
+  })
+
+  test('대상 PR 이 머지되면 PR 칸이 빈 리뷰 항목도 끝내고 열린 리뷰는 남긴다', () => {
+    states['7'] = 'MERGED'
+    states['8'] = 'OPEN'
+    const result = sync([
+      { id: 'review-pr-7', status: 'doing', details: ['1. 리뷰', '2. 결과 보고'] },
+      { id: 'review-pr-8', status: 'doing', details: ['1. 리뷰'] },
+    ])
+    assert.equal(result.code, 0, result.result.stderr)
+    assert.equal(result.board['review-pr-7'].status, 'done')
+    assert.equal(result.board['review-pr-8'].status, 'doing')
+  })
+
+  test('재리뷰, 다시 띄운 리뷰, 인수 검증 항목도 worker_done 이나 대상 PR 머지 뒤 끝낸다', () => {
+    states['477'] = 'OPEN'
+    states['486'] = 'MERGED'
+    states['9'] = 'OPEN'
+    const result = sync([
+      { id: 'review-pr-477-r2', status: 'doing', details: ['1. 리뷰'] },
+      { id: 'review-pr-486-b', status: 'doing', details: ['1. 리뷰'] },
+      { id: 'verify-pr-486', status: 'doing', details: ['1. 검증'] },
+      { id: 'review-pr-9-r2', status: 'doing', details: ['1. 리뷰'] },
+    ], ['--completed-items', '["review-pr-477-r2"]', '--completed-reviews', '[9]'])
+    assert.equal(result.code, 0, result.result.stderr)
+    assert.equal(result.board['review-pr-477-r2'].status, 'done')
+    assert.equal(result.board['review-pr-486-b'].status, 'done')
+    assert.equal(result.board['verify-pr-486'].status, 'done')
+    assert.equal(result.board['review-pr-9-r2'].status, 'doing')
+  })
+
+  test('review-pr-12abc 같은 다른 꼴의 id 는 리뷰 항목으로 보지 않는다', () => {
+    states['12'] = 'MERGED'
+    const result = sync([{ id: 'review-pr-12abc', status: 'doing', details: ['1. 리뷰'] }], ['--completed-reviews', '[12]'])
+    assert.equal(result.code, 0, result.result.stderr)
+    assert.equal(result.board['review-pr-12abc'].status, 'doing')
+  })
+
+  test('BOARD_BIN 이 없으면 저장소의 extensions/work-board/bin/board.ts 가 보드 항목을 done 으로 바꾼다', () => {
+    states['7'] = 'MERGED'
+    const r = sync([{ id: 'a', status: 'doing', pr: '#7', details: ['1. 구현 #7'] }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.status, 'done')
+  })
+
+  test('짧은 출력은 BOARD <id> 와 BOARD-SYNC 판정 줄이고 설명 줄이 없다', () => {
+    states['7'] = 'MERGED'
+    writeFileSync(join(tmp, 'state.json'), JSON.stringify(states))
+    writeFileSync(board, JSON.stringify({ items: [{ id: 'a', status: 'doing', pr: '#7', details: ['1. 구현 #7'] }] }))
+    // 짧은 출력 신호를 모듈 로드 때 읽는 실제 진입점으로 본다
+    const r = run(['--board', board, '--repo', tmp], { env: { ORCH_OUTPUT: 'short' }, spawn: true })
+    assert.equal(r.code, 0, r.stderr)
+    assert.deepEqual(r.stdout.trim().split('\n'), ['BOARD a done', 'BOARD-SYNC 1'])
+    assert.equal(load().a.status, 'done')
+  })
+
+  test('PR 번호가 없는 남은 단계는 머지로 끝내지 않는다', () => {
+    states['7'] = 'MERGED'
+    const r = sync([{ id: 'a', status: 'doing', pr: '#7', details: ['✓ 1. 구현', '2. PR 리뷰 반영', '✓ 3. 머지'] }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.status, 'doing')
+    assert.equal(r.board.a.pr, undefined)
+    assert.deepEqual(r.board.a.details, [step('1. 구현', true), step('2. PR 리뷰 반영', false), step('3. 머지', true)])
+    assert.match(r.result.stdout, /BOARD-UNMATCHED a PR #7/)
+  })
+
+  test('끝나지 않은 단계가 둘이면 그 PR 번호의 단계만 끝내고 pr 칸을 비운다', () => {
+    states['7'] = 'MERGED'
+    const r = sync([{ id: 'a', status: 'doing', pr: '#7', details: ['1. PR #7 머지', '2. dev 테스트', '3. 후속 PR #70'] }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.status, 'doing')
+    assert.equal('pr' in r.board.a, false)
+    assert.deepEqual(r.board.a.details, [step('1. PR #7 머지', true), step('2. dev 테스트', false), step('3. 후속 PR #70', false)])
+  })
+
+  test('끝나지 않은 단계가 하나면 항목을 끝낸다', () => {
+    states['7'] = 'MERGED'
+    const r = sync([{ id: 'a', status: 'doing', pr: '#7', details: ['✓ 1. 구현', '2. 머지 #7'] }])
+    assert.equal(r.board.a.status, 'done')
+    assert.deepEqual(r.board.a.details, [step('1. 구현', true), step('2. 머지 #7', true)])
+  })
+
+  test('체크박스 단계는 보드 명령이 done 값으로 끝내고 본문에 표시를 저장하지 않는다', () => {
+    states['7'] = 'MERGED'
+    const r = sync([
+      { id: 'a', status: 'doing', pr: '#7', details: ['[x] 1. 구현', '[ ] 2. 머지 #7', '[ ] 3. 배포'] },
+      { id: 'b', status: 'doing', pr: '#7', next: '[x] 1. 구현\n[ ] 2. 머지 #7' },
+    ])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.deepEqual(r.board.a.details, [step('1. 구현', true), step('2. 머지 #7', true), step('3. 배포', false)])
+    assert.equal(r.board.a.status, 'doing')
+    assert.deepEqual(r.board.b.next, [step('1. 구현', true), step('2. 머지 #7', true)])
+    assert.equal(r.board.b.status, 'done')
+  })
+
+  test('참고 줄은 끝나지 않은 단계로 세지 않는다', () => {
+    states['7'] = 'MERGED'
+    const r = sync([{ id: 'a', status: 'doing', pr: '#7', details: ['✓ 1. 구현', '2. 머지 #7', '참고: 후속 검토'] }])
+    assert.equal(r.board.a.status, 'done')
+    assert.deepEqual(r.board.a.details, [step('1. 구현', true), step('2. 머지 #7', true), step('참고: 후속 검토', false)])
+  })
+
+  test('열린 PR 은 단계를 건드리지 않고 상태 줄도 쓰지 않는다', () => {
+    states['8'] = 'OPEN'
+    const items = [{ id: 'a', status: 'doing', pr: '8', details: ['1. 구현', '2. 리뷰'] }]
+    const before = JSON.stringify({ items })
+    const r = sync(items)
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(readFileSync(board, 'utf8'), before)
+  })
+
+  test('옛 자동 줄은 지운다', () => {
+    states['8'] = 'OPEN'
+    const r = sync([{ id: 'a', status: 'doing', pr: '8', details: ['1. 구현', '자동: PR #8 OPEN CLEAN'] }])
+    assert.deepEqual(r.board.a.details, [step('1. 구현', false)])
+    assert.equal(r.board.a.status, 'doing')
+  })
+
+  test('객체 단계는 옛 줄을 지우고 다시 돌려도 같다', () => {
+    states['7'] = 'MERGED'
+    const r = sync([
+      { id: 'a', status: 'doing', pr: '7', details: [step('1. 구현', true), step('2. 머지 #7', false), step('3. 배포', false), step('자동: PR #7 OPEN', false)] },
+    ])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.deepEqual(r.board.a.details, [step('1. 구현', true), step('2. 머지 #7', true), step('3. 배포', false)])
+    const again = sync(Object.values(r.board))
+    assert.equal(again.code, 0, again.result.stderr)
+    assert.deepEqual(again.board, r.board)
+  })
+
+  test('done 항목, 조회에 실패한 PR 은 건너뛴다', () => {
+    states['7'] = 'MERGED'
+    const items = [{ id: 'd', status: 'done', pr: '7' }, { id: 'x', status: 'doing', pr: '99', details: ['1. 구현'] }]
+    const before = JSON.stringify({ items })
+    const r = sync(items)
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(readFileSync(board, 'utf8'), before)
+    assert.match(r.result.stdout, /board-sync: 바뀐 항목 없음/)
+  })
+
+  test('--dry-run 은 보드를 고치지 않고 바뀔 항목과 부를 명령을 낸다', () => {
+    states['7'] = 'MERGED'
+    const items = [{ id: 'a', status: 'doing', pr: '7', details: ['1. 구현 #7'] }]
+    const before = JSON.stringify({ items })
+    const r = sync(items, ['--dry-run'])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(readFileSync(board, 'utf8'), before)
+    assert.equal(r.result.stdout, 'a -> done\n  step a 1 --auto merge:7\n  set a done --worktree  --auto merge:7\nboard-sync: a\n')
+  })
+
+  test('단계 목록을 모르는 보드 명령이면 고치지 않고 1 로 멈춘다', () => {
+    const oldBin = join(tmp, 'old-board.py')
+    writeFileSync(oldBin, 'import sys\nsys.exit(2)\n')
+    states['7'] = 'MERGED'
+    const r = sync([{ id: 'a', status: 'doing', pr: '7', details: ['1. 구현'] }], [], { boardBin: oldBin })
+    assert.equal(r.code, 1)
+    assert.equal(r.board.a.status, 'doing')
+    assert.match(r.result.stderr, /단계 목록을 읽지 못했다: a/)
+  })
+
+  test('보드를 읽지 못하면 1 이다', () => {
+    // 잡지 않은 예외로 끝나는 실제 진입점의 종료 코드를 본다
+    assert.equal(run(['--board', join(tmp, 'none.json')], { spawn: true }).code, 1)
+  })
+
+})
+
+
+test('같은 브랜치의 열린 PR 만 연결하고 다음 틱에도 보존한다', () => {
+  states['9'] = 'OPEN'
+  const r = sync([{ id: 'a', status: 'doing', branch: 'feat/a', details: ['1. 구현'] }], ['--open-prs', JSON.stringify([{ number: 8, headRefName: 'feat/ab' }, { number: 9, headRefName: 'feat/a' }])])
+  assert.equal(r.code, 0, r.result.stderr)
+  // board.ts 가 PR 번호 하나를 숫자로 저장한다
+  assert.equal(r.board.a.pr, 9)
+  assert.equal(r.board.a.status, 'doing')
+  assert.equal(run(['--board', board, '--repo', tmp]).code, 0)
+  assert.equal(load().a.pr, 9)
+})
+
+test('pr 칸이 비어도 같은 브랜치의 머지 PR 로 남은 단계를 끝낸다', () => {
+  const merged = [{ number: 9, headRefName: 'feat/a', state: 'MERGED' }]
+  const r = sync([{ id: 'a', status: 'doing', branch: 'feat/a', details: ['✓ 1. 구현', '2. 머지 #9'] }], ['--open-prs', '[]'])
+  writeFileSync(join(tmp, 'state.json'), JSON.stringify({ list: merged }))
+  const result = run(['--board', board, '--repo', tmp, '--open-prs', '[]'])
+  assert.equal(r.code, 0, r.result.stderr)
+  assert.equal(result.code, 0, result.stderr)
+  assert.equal(load().a.status, 'done')
+  assert.deepEqual(load().a.details, [step('1. 구현', true), step('2. 머지 #9', true)])
+})
+
+test('후속 단계가 여럿 남아 비운 PR 은 다음 틱에 다시 연결하지 않는다', () => {
+  sync([{ id: 'a', status: 'doing', branch: 'feat/a', details: ['1. PR #9', '2. 검증'] }])
+  writeFileSync(join(tmp, 'state.json'), JSON.stringify({ list: [{ number: 9, headRefName: 'feat/a', state: 'MERGED' }, { number: 8, headRefName: 'feat/a', state: 'MERGED' }] }))
+  for (let n = 0; n < 3; n++) {
+    const r = run(['--board', board, '--repo', tmp, '--open-prs', '[]'])
+    assert.equal(r.code, 0, r.stderr)
+    assert.equal(load().a.status, 'doing')
+    assert.equal(load().a.pr, undefined)
+    assert.deepEqual(load().a.details, [step('1. PR #9', true), step('2. 검증', false)])
+  }
+})
+
+
+test('저장한 branch 가 없어도 실제 worktree 브랜치로 PR 을 연결한다', () => {
+  const init = spawnSync('git', ['init', '-b', 'feat/a', tmp], { encoding: 'utf8' })
+  assert.equal(init.status, 0, init.stderr)
+  states['9'] = 'OPEN'
+  const r = sync([{ id: 'a', status: 'doing', worktree: basename(tmp), details: ['1. 구현'] }], ['--open-prs', JSON.stringify([{ number: 9, headRefName: 'feat/a' }])])
+  assert.equal(r.code, 0, r.result.stderr)
+  assert.equal(r.board.a.pr, 9)
+  assert.equal(r.board.a.branch, 'feat/a')
+})
+
+describe('board-sync 마지막 PR 판정', () => {
+  // finish 절의 판정 규칙을 둔다. 지시서 폴더는 tmp/specs 다
+  function rules(): void {
+    mkdirSync(join(tmp, '.orch'), { recursive: true })
+    mkdirSync(join(tmp, 'specs'), { recursive: true })
+    writeFileSync(
+      join(tmp, '.orch', 'config.json'),
+      JSON.stringify({ finish: { task_pattern: '^\\[(PROJ-[0-9]+)\\]', spec_task_pattern: '^업무: (PROJ-[0-9]+)', specs_dir: 'specs' } }),
+    )
+  }
+
+  test('마지막 PR 이어도 수동 단계는 보존한다', () => {
+    rules()
+    states['7'] = 'MERGED'
+    states['info:7'] = { title: '[PROJ-1] 마무리', headRefName: 'feat/b' }
+    states.open = [{ number: 8, title: '[PROJ-2] 다른 업무' }]
+    const r = sync([{ id: 'a', status: 'doing', pr: '#7', details: ['1. PR #7', '2. dev 확인', '3. 문서'] }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.status, 'doing')
+    assert.deepEqual(r.board.a.details, [step('1. PR #7', true), step('2. dev 확인', false), step('3. 문서', false)])
+    assert.match(r.result.stdout, /a 마지막 PR 판정: 마지막\(업무 PROJ-1, 남은 PR 없음, 남은 지시서 없음\)/)
+  })
+
+  test('같은 업무의 열린 PR 이나 지시서가 남으면 그 PR 단계만 끝내고 남은 일을 적는다', () => {
+    rules()
+    writeFileSync(join(tmp, 'specs', 'spec-c.md'), '# c\n업무: PROJ-1\n브랜치: `feat/c`\n')
+    states['7'] = 'MERGED'
+    states['info:7'] = { title: '[PROJ-1] 앞부분', headRefName: 'feat/b' }
+    states.open = [{ number: 9, title: '[PROJ-1] 뒷부분' }]
+    const r = sync([{ id: 'a', status: 'doing', pr: '7', details: ['1. PR #7', '2. 마무리', '남은 일: 옛 줄'] }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.status, 'doing')
+    assert.equal(r.board.a.pr, undefined)
+    assert.equal(r.board.a['merged-pr'], 7)
+    assert.deepEqual(r.board.a.details, [step('1. PR #7', true), step('2. 마무리', false), step('남은 일: PR #9, 지시서 spec-c.md', false)])
+  })
+
+  test('남은 단계가 하나여도 중간 PR 이면 done 으로 바꾸지 않는다', () => {
+    rules()
+    states['7'] = 'MERGED'
+    states['info:7'] = { title: '[PROJ-1] 앞부분', headRefName: 'feat/b' }
+    states.open = [{ number: 9, title: '[PROJ-1] 뒷부분' }]
+    const r = sync([{ id: 'a', status: 'doing', pr: '#7', details: ['1. 구현'] }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.status, 'doing')
+    assert.deepEqual(r.board.a.details, [step('1. 구현', false), step('남은 일: PR #9', false)])
+  })
+
+  test('그 PR 의 마무리가 돌고 있으면 항목을 고치지 않고 마무리에 맡긴다', () => {
+    rules()
+    states['7'] = 'MERGED'
+    states['info:7'] = { title: '[PROJ-1] 마무리', headRefName: 'feat/b' }
+    mkdirSync(join(tmp, '.orch', 'queue'), { recursive: true })
+    writeFileSync(join(tmp, '.orch', 'queue', 'finish-7.pid'), String(process.pid))
+    const r = sync([{ id: 'a', status: 'doing', pr: '#7', details: ['1. 구현'] }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.status, 'doing')
+    assert.equal(r.board.a.pr, '#7')
+    assert.match(r.result.stdout, /a 는 PR 7 의 마무리\(finish-pr\)가 돌고 있어 그쪽에 맡긴다/)
+  })
+
+  test('연동 요청에 연결된 항목만 최종 닫기를 PR 마무리에 맡긴다', () => {
+    rules()
+    states['7'] = states['8'] = states['9'] = 'MERGED'
+    for (const pr of [7, 8, 9]) states[`info:${pr}`] = { title: `[PROJ-${pr}] 마무리`, headRefName: `feat/pr-${pr}` }
+    const dir = join(tmp, '.orch/state/requests')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'R1.json'), JSON.stringify({ id: 'R1', number: 1, repo: tmp, title: '연동 요청', state: 'accepted', from: { repo: tmp, run: 'r' },
+      delivery_id: 'approval', board: { to: 'integrated' }, scope_version: 2 }))
+    writeFileSync(join(dir, 'R2.json'), JSON.stringify({ id: 'R2', number: 2, repo: tmp, title: '기존 요청', state: 'accepted', from: { repo: tmp, run: 'r' },
+      board: { to: 'legacy' } }))
+    const r = sync(['integrated', 'legacy', 'ordinary'].map((id, index) => ({ id, status: 'doing', pr: String(index + 7), details: [`1. PR #${index + 7}`] })))
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.integrated.status, 'doing')
+    assert.equal(r.board.integrated.pr, '7')
+    assert.equal(r.board.legacy.status, 'done')
+    assert.equal(r.board.ordinary.status, 'done')
+  })
+
+  test('gh 조회가 실패해 판정하지 못하면 고치지 않고 다음 틱에 다시 판정한다', () => {
+    rules()
+    states['7'] = 'MERGED'
+    // 제목과 브랜치 조회(info:7)가 없어 실패한다
+    const r = sync([{ id: 'a', status: 'doing', pr: '#7', details: ['1. 구현'] }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.status, 'doing')
+    assert.equal(r.board.a.pr, '#7')
+    assert.match(r.result.stdout, /다음 틱에 다시 판정\(PR 7 의 제목과 브랜치를 읽지 못했다\)/)
+  })
+
+  test('마지막 PR 로 done 이 되면 남은 일 줄을 지운다', () => {
+    rules()
+    states['7'] = 'MERGED'
+    states['info:7'] = { title: '[PROJ-1] 마무리', headRefName: 'feat/b' }
+    const r = sync([{ id: 'a', status: 'doing', pr: '#7', details: ['✓ 1. 구현', '남은 일: PR #6', '2. 머지 #7'] }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.status, 'done')
+    assert.deepEqual(r.board.a.details, [step('1. 구현', true), step('2. 머지 #7', true)])
+  })
+
+  test('판정하지 못해도 PR 번호 없는 한 단계는 남긴다', () => {
+    rules()
+    states['7'] = 'MERGED'
+    states['info:7'] = { title: '업무 번호 없는 제목', headRefName: 'feat/b' }
+    const r = sync([{ id: 'a', status: 'doing', pr: '#7', details: ['1. 구현'] }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.status, 'doing')
+    assert.match(r.result.stdout, /BOARD-UNMATCHED a PR #7/)
+    assert.match(r.result.stdout, /PR 번호의 단계만 끝냄\(판정하지 못했다: PR 제목, 브랜치 이름, 보드 업무 번호에서 업무 번호를 찾지 못했다/)
+  })
+
+  test('done 이 아닌 항목이면 wait 이어도 같은 브랜치의 열린 PR 을 연결한다', () => {
+    states['9'] = 'OPEN'
+    const r = sync([{ id: 'a', status: 'wait', branch: 'feat/a' }], ['--open-prs', JSON.stringify([{ number: 9, headRefName: 'feat/a' }])])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.pr, 9)
+  })
+})
+
+describe('board-sync 마일스톤 항목', () => {
+  const four = [step('1. PR', false), step('2. 머지', false), step('3. 배포', false), step('4. 릴리스', false)]
+  const config = (body: unknown) => {
+    mkdirSync(join(tmp, '.orch'), { recursive: true })
+    writeFileSync(join(tmp, '.orch', 'config.json'), JSON.stringify(body))
+  }
+  // tmp 를 커밋 하나가 있는 git 저장소로 만들고 그 커밋을 낸다
+  const gitRepo = (): string => {
+    const git = (...args: string[]) => {
+      const done = spawnSync('git', ['-C', tmp, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' })
+      assert.equal(done.status, 0, done.stderr)
+      return done.stdout.trim()
+    }
+    git('init', '-q', '-b', 'main')
+    git('commit', '-q', '--allow-empty', '-m', 'merge')
+    return git('rev-parse', 'HEAD')
+  }
+
+  test('PR 이 열려 있으면 [pr] 단계만 끝낸다', () => {
+    states['7'] = 'OPEN'
+    const r = sync([{ id: 'a', status: 'doing', pr: 7, stages: 'pr=1,merge=2', details: [step('1. PR', false), step('2. 머지', false)] }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.status, 'doing')
+    assert.deepEqual(r.board.a.details, [step('1. PR', true), step('2. 머지', false)])
+  })
+
+  test('pr 칸이 비면 branch 로 머지된 PR 을 찾고, 판정 규칙이 없으면 마지막 PR 로 보고 기본 done 지점(merge)에서 done 으로 바꾼다', () => {
+    states.list = [{ number: 7, headRefName: 'feat/a', state: 'MERGED' }]
+    const r = sync([{ id: 'a', status: 'doing', branch: 'feat/a', stages: 'pr=1,merge=2', details: [step('1. PR', false), step('2. 머지', false)] }], [
+      '--open-prs',
+      '[]',
+    ])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.status, 'done')
+    assert.deepEqual(r.board.a.details, [step('1. PR', true), step('2. 머지', true)])
+    assert.equal(r.board.a.pr, 7)
+    assert.equal(r.board.a['merged-pr'], 7)
+  })
+
+  test('done 지점이 release 면 머지 뒤에도 doing 으로 두고 pr 칸을 남기며 다시 판정하지 않는다', () => {
+    config({ board: { done_after: 'release' }, finish: { task_pattern: '^\\[(PROJ-[0-9]+)\\]' } })
+    states['7'] = 'MERGED'
+    states['info:7'] = { title: '[PROJ-1] 작업', headRefName: 'feat/a' }
+    const r = sync([{ id: 'a', status: 'doing', pr: 7, stages: 'pr=1,merge=2,deploy=3,release=4', details: four }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.status, 'doing')
+    assert.equal(r.board.a.pr, 7)
+    assert.equal(r.board.a['merged-pr'], 7)
+    assert.deepEqual(r.board.a.details, [step('1. PR', true), step('2. 머지', true), step('3. 배포', false), step('4. 릴리스', false)])
+    const again = run(['--board', board, '--repo', tmp])
+    assert.equal(again.code, 0, again.stderr)
+    assert.match(again.stdout, /바뀐 항목 없음/)
+  })
+
+  test('마지막 PR 을 판정하지 못해도 모든 단계와 작업이 끝났으면 done 으로 바꾼다', () => {
+    states['7'] = 'MERGED'
+    const r = sync([{ id: 'a', status: 'doing', pr: 7, stages: 'pr=1,merge=2', details: [step('1. PR', false), step('2. 머지', false)] }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.status, 'done')
+    assert.deepEqual(r.board.a.details, [step('1. PR', true), step('2. 머지', true)])
+    assert.match(r.result.stdout, /마지막 PR 을 판정하지 못했지만 모든 단계가 끝났고 열린 PR, 작업 중 worker, 남은 일 줄이 없어 done 으로 바꾼다/)
+  })
+
+  test('마지막 PR 판정 규칙을 읽지 못하면 모든 단계가 끝나도 done 으로 바꾸지 않는다', () => {
+    config({ finish: { task_pattern: '[' } })
+    states['7'] = 'MERGED'
+    const details = [step('1. PR', false), step('2. 머지', false)]
+    const r = sync([{ id: 'a', status: 'doing', pr: 7, stages: 'pr=1,merge=2', details }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.status, 'doing')
+    assert.deepEqual(r.board.a.details, details)
+    assert.match(r.result.stderr, /마지막 PR 판정 규칙을 읽지 못해 PR 번호의 단계만 끝낸다/)
+    assert.match(r.result.stdout, /마지막 PR 판정 규칙을 읽지 못해 done 으로 바꾸지 않는다/)
+  })
+
+  test('마지막 PR 을 판정하지 못했을 때 작업 중 worker, 열린 PR, 남은 단계가 있으면 그대로 둔다', () => {
+    states['7'] = 'MERGED'
+    states['8'] = 'OPEN'
+    const cases = [
+      { id: 'worker', pr: 7, stages: 'pr=1,merge=2', details: [step('1. PR', false), step('2. 머지', false)], workers: [worker('review', 'r', 'd1')] },
+      { id: 'open', pr: '7, 8', stages: 'pr=1,merge=2', details: [step('1. PR', false), step('2. 머지', false)] },
+      { id: 'step', pr: 7, stages: 'pr=1,merge=2', details: [step('1. PR', false), step('2. 머지', false), step('3. 추가 확인', false)] },
+    ].map((item) => ({ status: 'doing', ...item }))
+    const r = sync(cases)
+    assert.equal(r.code, 0, r.result.stderr)
+    for (const id of ['worker', 'step']) {
+      assert.equal(r.board[id].status, 'doing')
+      assert.deepEqual(r.board[id].details, cases.find((item) => item.id === id)?.details)
+    }
+    assert.equal(r.board.open.status, 'doing')
+    assert.deepEqual(r.board.open.details, [step('1. PR', true), step('2. 머지', true)])
+    assert.equal(String(r.board.open.pr), '8')
+    assert.equal(String(r.board.open['merged-pr']), '7')
+  })
+
+  test('판정하지 못한 PR 은 다른 Run 의 끝난 리뷰 worker 줄이 working 으로 남았을 뿐이면 done 으로 바꾼다', () => {
+    states['7'] = 'MERGED'
+    states.dispatches = { d1: 'completed' }
+    const r = sync([{ id: 'a', status: 'doing', pr: 7, stages: 'pr=1,merge=2', details: [step('1. PR', false), step('2. 머지', false)], workers: [worker('review', 'r', 'd1', { pr: 7 })] }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.status, 'done')
+    assert.deepEqual(r.board.a.details, [step('1. PR', true), step('2. 머지', true)])
+  })
+
+  test('판정하지 못한 PR 은 살아 있거나 조회하지 못한 worker 줄이 있으면 done 으로 바꾸지 않는다', () => {
+    states['7'] = 'MERGED'
+    states.dispatches = { live: 'running', empty: '', odd: 'unknown', gone: 'abandoned' }
+    for (const dispatch of ['live', 'empty', 'odd', 'gone', 'missing']) {
+      const r = sync([{ id: 'a', status: 'doing', pr: 7, stages: 'pr=1,merge=2', details: [step('1. PR', false), step('2. 머지', false)], workers: [worker('review', 'r', dispatch, { pr: 7 })] }])
+      assert.equal(r.code, 0, r.result.stderr)
+      assert.equal(r.board.a.status, 'doing', dispatch)
+    }
+  })
+
+  test('배포 워크플로가 머지 커밋을 성공으로 배포했으면 [deploy] 단계까지 끝낸다', () => {
+    const sha = gitRepo()
+    config({ board: { done_after: 'release' }, finish: { deploy_workflow: 'deploy.yml', deploy_branch: 'main' } })
+    states['7'] = 'MERGED'
+    states['merge:7'] = sha
+    states.runs = [{ headSha: sha, status: 'completed', conclusion: 'success' }]
+    const r = sync([{ id: 'a', status: 'doing', pr: 7, 'merged-pr': 7, stages: 'pr=1,merge=2,deploy=3,release=4', details: four.map((d, i) => (i < 2 ? { ...d, done: true } : d)) }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.status, 'doing')
+    assert.deepEqual(r.board.a.details, [step('1. PR', true), step('2. 머지', true), step('3. 배포', true), step('4. 릴리스', false)])
+  })
+
+  test('배포가 끝나지 않았으면 [deploy] 단계를 그대로 둔다', () => {
+    const sha = gitRepo()
+    config({ board: { done_after: 'release' }, finish: { task_pattern: '^\\[(PROJ-[0-9]+)\\]', deploy_workflow: 'deploy.yml', deploy_branch: 'main' } })
+    states['7'] = 'MERGED'
+    states['info:7'] = { title: '[PROJ-1] 작업', headRefName: 'feat/a' }
+    states['merge:7'] = sha
+    states.runs = [{ headSha: sha, status: 'in_progress', conclusion: null }]
+    const r = sync([{ id: 'a', status: 'doing', pr: 7, stages: 'pr=1,merge=2,deploy=3,release=4', details: four }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.deepEqual(r.board.a.details, [step('1. PR', true), step('2. 머지', true), step('3. 배포', false), step('4. 릴리스', false)])
+  })
+
+  test('중간 PR 은 pr 칸을 비우고 merged-pr 에 쌓고 남은 일 줄을 둔다', () => {
+    mkdirSync(join(tmp, '.orch'), { recursive: true })
+    writeFileSync(join(tmp, '.orch', 'config.json'), JSON.stringify({ finish: { task_pattern: '^\\[(PROJ-[0-9]+)\\]' } }))
+    states['7'] = 'MERGED'
+    states['info:7'] = { title: '[PROJ-1] 앞 PR', headRefName: 'feat/a' }
+    states.open = [{ number: 8, title: '[PROJ-1] 뒤 PR' }]
+    const r = sync([{ id: 'a', status: 'doing', pr: 7, 'merged-pr': 5, stages: 'pr=1,merge=2', details: [step('1. PR', false), step('2. 머지', false)] }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.status, 'doing')
+    assert.equal('pr' in r.board.a, false)
+    assert.equal(r.board.a['merged-pr'], '5, 7')
+    assert.deepEqual(r.board.a.details, [step('1. PR', true), step('2. 머지', true), step('남은 일: PR #8', false)])
+  })
+
+  test('git 워크트리 목록에 없는 worktree 칸은 done 항목도 비운다', () => {
+    gitRepo()
+    const r = sync([
+      { id: 'gone', status: 'done', worktree: 'removed-wt' },
+      { id: 'here', status: 'wait', worktree: basename(tmp) },
+    ])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal('worktree' in r.board.gone, false)
+    assert.equal(r.board.here.worktree, basename(tmp))
+  })
+})
