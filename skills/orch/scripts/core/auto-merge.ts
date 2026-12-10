@@ -15,7 +15,9 @@
 //   - judgeReview      지금 HEAD 의 독립 리뷰가 있는지 본다. 리뷰 댓글의 문구로는 정하지 않는다(사용자 결정 2026-11-24. 누가 쓴 댓글이든
 //                      문구만 있으면 통과하는 가짜 통과를 막으려는 것이다). 아래 가운데 하나가 있으면 통과다
 //                        봇 영수증   queue.auto_review.trusted_bots 의 봇이 지금 HEAD 를 확인한 영수증. 봇의 마지막 리뷰에 P1·P2 지적이 없으면
-//                                    앞 커밋의 영수증도 인정한다(스펙 DECISION15, lib/review-bot.ts 의 judgeTrustedBotReviews)
+//                                    앞 커밋의 영수증도 인정한다(스펙 DECISION15, lib/review-bot.ts 의 judgeTrustedBotReviews).
+//                                    영수증이 가리키는 서로 다른 커밋이 max_rounds(기본 4, 첫 리뷰 포함)에 닿고 마지막 회차에 새 지적이 있으면
+//                                    사람 판단 필요로 막는다. 그때는 재요청하지 않는다(lib/review-bot.ts 의 reviewRounds)
 //                        리뷰 체크   queue.auto_review.review_checks 의 CI 체크가 지금 HEAD 에서 success 다(core/review-checks.ts).
 //                                    롤업이 지금 HEAD 의 체크만 담고 등급을 알 수 없어 앞 커밋의 결과는 인정하지 않는다. push 마다 CI 로 다시 돈다
 //                      리뷰 체크를 먼저 보고, success 면 봇 영수증을 조회하지 않는다(봇 조회 실패로 막지 않는다. core/merge-readiness.ts 의 review 조건).
@@ -44,8 +46,9 @@ import type { Config } from './config.ts'
 import type { BoardDetail, BoardItem } from './board.ts'
 
 export type TrustedReviewBot = { login: string; receiptMarker: string; reviewedCommit: RegExp; requestComment?: string }
-// trustedBots 와 checks 가운데 하나 이상이 있다. 둘 다 없으면 autoMergeConfig 의 review 는 null 이다
-export type ReviewConfig = { checks: string[]; workflows?: Record<string, string>; trustedBots?: TrustedReviewBot[]; requestAfterSec?: number; gateRequestAfterSec?: number }
+// trustedBots 와 checks 가운데 하나 이상이 있다. 둘 다 없으면 autoMergeConfig 의 review 는 null 이다.
+// review 가 null 이 아니면 maxRounds 가 있다. 설정을 빼면 기본 4 다
+export type ReviewConfig = { checks: string[]; workflows?: Record<string, string>; trustedBots?: TrustedReviewBot[]; requestAfterSec?: number; gateRequestAfterSec?: number; maxRounds?: number }
 export type AutoMergeConfig = {
   enabled: boolean
   review: ReviewConfig | null
@@ -62,11 +65,13 @@ export type AutoMergeConfig = {
 // migrations.blocked_after_sec, queue.auto_merge 가 없을 때의 값. 설정 검사표(core/config-schema.ts)가 같은 상수로 기본값을 보여 준다
 export const DEFAULT_BLOCKED_AFTER_SEC = 3600
 export const DEFAULT_AUTO_MERGE = false
-export const REVIEW_CONFIG_KEYS: readonly string[] = ['trusted_bots', 'request_after_sec', 'gate_request_after_sec', 'review_checks', 'review_workflows']
+export const REVIEW_CONFIG_KEYS: readonly string[] = ['trusted_bots', 'request_after_sec', 'gate_request_after_sec', 'review_checks', 'review_workflows', 'max_rounds']
 // 리뷰 댓글 문구로 판정하던 옛 키. 있어도 읽지 않고 orch-doctor 가 알린다(머리 주석의 「judgeReview」)
 export const LEGACY_REVIEW_KEYS: readonly string[] = ['pass', 'block', 'require', 'feature_head', 'fixed_after_block', 'fallback']
 export const DEFAULT_REVIEW_REQUEST_AFTER_SEC = 180
 export const DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC = 600
+// 믿는 봇 영수증이 가리키는 서로 다른 커밋 수의 상한. 첫 리뷰를 포함한다
+export const DEFAULT_REVIEW_MAX_ROUNDS = 4
 
 // 값이 모두 비지 않은 문자열인 객체. 아니면 ConfigError
 function stringMap(value: unknown, name: string): Record<string, string> {
@@ -134,6 +139,15 @@ function trustedReviewBots(value: unknown): TrustedReviewBot[] {
   })
 }
 
+function reviewMaxRounds(value: unknown): number {
+  const key = 'queue.auto_review.max_rounds'
+  if (value === undefined) return DEFAULT_REVIEW_MAX_ROUNDS
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
+    throw new ConfigError(`설정 파일의 ${key} 는 1 이상의 정수여야 한다`)
+  }
+  return value
+}
+
 function reviewChecks(value: unknown): string[] {
   const key = 'queue.auto_review.review_checks'
   if (value === undefined) return []
@@ -177,12 +191,14 @@ function reviewRule(value: unknown): { review: ReviewConfig | null; ignored: str
   }
   const requestAfterSec = requestDelay('request_after_sec', DEFAULT_REVIEW_REQUEST_AFTER_SEC)
   const gateRequestAfterSec = requestDelay('gate_request_after_sec', DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC)
+  // 봇과 체크가 없어도 잘못된 상한은 설정 오류다. 상한만 있으면 리뷰 설정이 없는 것과 같다
+  const maxRounds = reviewMaxRounds(value.max_rounds)
   const trustedBots = value.trusted_bots === undefined ? undefined : trustedReviewBots(value.trusted_bots)
   const checks = reviewChecks(value.review_checks)
   const workflows = reviewWorkflows(value.review_workflows, checks)
   if (!trustedBots && checks.length === 0) return { review: null, ignored }
   return {
-    review: { checks, ...(workflows ? { workflows } : {}), ...(trustedBots ? { trustedBots, requestAfterSec, gateRequestAfterSec } : {}) },
+    review: { checks, maxRounds, ...(workflows ? { workflows } : {}), ...(trustedBots ? { trustedBots, requestAfterSec, gateRequestAfterSec } : {}) },
     ignored,
   }
 }

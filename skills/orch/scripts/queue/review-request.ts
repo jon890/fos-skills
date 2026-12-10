@@ -1,0 +1,123 @@
+// 사용법: orch queue review-request <PR> [--repo DIR]
+//
+// 믿는 봇 리뷰의 재요청을 한 번 부른다. 회차는 영수증이 가리키는 서로 다른 커밋 수다(lib/review-bot.ts 의 reviewRounds).
+// 상한은 queue.auto_review.max_rounds 이고 기본 4 이며 첫 리뷰를 포함한다.
+// 상한에 닿으면 요청하지 않고 REVIEW-CAP #<PR> <회차>/<상한> 을 낸다.
+// 마지막 회차에 새 지적이 있으면 이어서 사람 판단 필요 줄을 내고 종료 코드 1 이다. 새 지적이 없으면 종료 코드 0 이다.
+// 상한 전이고 request_comment 가 있으면 루프와 같은 요청을 단다.
+// 믿는 봇이 없거나 설정이 잘못되면 종료 코드 2 다. 조회가 실패하면 종료 코드 1 이다.
+
+import { parseArgs } from 'node:util'
+import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS } from '../core/auto-merge.ts'
+import { expandArgs } from '../lib/args.ts'
+import { ConfigError, loadConfig } from '../lib/config.ts'
+import { apiTarget, ghJson } from '../lib/gh.ts'
+import { mainCheckout, repoArgProblem } from '../lib/git.ts'
+import { oneLine } from '../lib/output.ts'
+import { loadBotReviewSnapshot, reviewCapLine, reviewJudgment, reviewRounds } from '../lib/review-bot.ts'
+import type { ReviewRounds } from '../lib/review-bot.ts'
+import { requestBotReview } from '../lib/review-request.ts'
+
+const USAGE = 'usage: orch queue review-request <PR> [--repo DIR]'
+
+function judgmentLine(rounds: number, limit: number, needed: boolean): string | null {
+  if (!needed) return null
+  const counted: ReviewRounds = { rounds, limit, commits: [], capped: true, lastCommit: null, lastHasFindings: true }
+  return reviewJudgment(counted)
+}
+
+function request(repo: string, pr: string): number {
+  const review = autoMergeConfig(loadConfig(repo)).review
+  const bots = review?.trustedBots
+  if (!bots || bots.length === 0) {
+    console.error('믿는 리뷰 봇이 없다')
+    return 2
+  }
+  const viewed = ghJson<{ headRefOid?: unknown; url?: unknown }>(['pr', 'view', pr, '--json', 'headRefOid,url'], { cwd: repo })
+  if (!viewed.ok) {
+    console.error(viewed.error)
+    return 1
+  }
+  const head = typeof viewed.data.headRefOid === 'string' ? viewed.data.headRefOid.toLowerCase() : ''
+  const url = typeof viewed.data.url === 'string' ? viewed.data.url : ''
+  if (!/^[0-9a-f]{40}$/.test(head)) {
+    console.error('PR HEAD 를 읽지 못했다')
+    return 1
+  }
+  const located = apiTarget(url)
+  if (!located) {
+    console.error('PR URL 에서 저장소를 읽지 못했다')
+    return 1
+  }
+  const target = { ...located, number: pr }
+  const snapshot = loadBotReviewSnapshot(repo, target, head)
+  if (!snapshot.ok) {
+    console.error(snapshot.wait)
+    return 1
+  }
+  const maxRounds = review.maxRounds ?? DEFAULT_REVIEW_MAX_ROUNDS
+  const counted = reviewRounds(snapshot.data, bots, maxRounds)
+  const reportCap = (rounds: number, limit: number, judgment: string | null): number => {
+    console.log(reviewCapLine(pr, rounds, limit))
+    if (!judgment) return 0
+    console.log(judgment)
+    return 1
+  }
+  if (counted.capped) return reportCap(counted.rounds, counted.limit, reviewJudgment(counted))
+  if (!bots.some((bot) => bot.requestComment)) {
+    console.log(`리뷰 ${counted.rounds}/${counted.limit}회차라 요청할 수 있지만 request_comment 가 없다`)
+    return 0
+  }
+  const result = requestBotReview(repo, target, head, bots, 'loop', maxRounds)
+  if (result.kind === 'capped') return reportCap(result.rounds, result.limit, judgmentLine(result.rounds, result.limit, result.judgment))
+  if (result.kind === 'posted') {
+    console.log(`BOT-REVIEW-REQUEST #${pr} ${head.slice(0, 8)}`)
+    return 0
+  }
+  if (result.kind === 'failed' || result.kind === 'exhausted') {
+    console.error(result.reason)
+    return 1
+  }
+  console.log(result.kind === 'already' ? '이미 요청했다' : '요청하지 않는다')
+  return 0
+}
+
+export function main(argv: string[]): number {
+  const options = { repo: { type: 'string' }, help: { type: 'boolean', short: 'h' } } as const
+  let positionals: string[]
+  let repoArg: string
+  try {
+    const parsed = parseArgs({ args: expandArgs(argv, options), options, allowPositionals: true, strict: true })
+    if (parsed.values.help) {
+      console.log(USAGE)
+      return 0
+    }
+    positionals = parsed.positionals
+    if (positionals.length !== 1 || !/^\d+$/.test(positionals[0])) {
+      console.error(USAGE)
+      return 2
+    }
+    repoArg = parsed.values.repo ?? process.cwd()
+  } catch (error) {
+    console.error(oneLine((error as Error).message))
+    console.error(USAGE)
+    return 2
+  }
+  const problem = repoArgProblem(repoArg)
+  if (problem) {
+    console.error(problem)
+    return 2
+  }
+  try {
+    return request(mainCheckout(repoArg), positionals[0])
+  } catch (error) {
+    if (error instanceof ConfigError) {
+      console.error(error.message)
+      return 2
+    }
+    console.error(oneLine(error instanceof Error ? error.message : String(error)))
+    return 1
+  }
+}
+
+if (import.meta.main) process.exitCode = main(process.argv.slice(2))
