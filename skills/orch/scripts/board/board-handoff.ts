@@ -41,6 +41,8 @@
 //     브랜치 없는 인계(branch 와 commit 이 `-`)는 브랜치 확인을 건너뛰고 항목만 올린다.
 //     맡은 뒤 이슈 기록(lib/issues.ts)에 그 이슈를 연결 상태로 적어, 항목이 끝날 때 이슈 추적의 닫기 규칙이 이슈를 닫게 한다.
 //     이 맥이 넘겼던 이슈가 돌아오면 받은 기록에 returned 를 적고 넘김 장부의 그 줄을 끝낸다.
+//     요청에 specs 칸이 있으면 지시서 본문을 <orch 루트>/specs/handoff-<번호>.md 에 저장한다. 본문이 여럿이면 handoff-<번호>-1.md 부터다.
+//     브랜치가 달라 받기 전에 돌아가는 요청은 저장하지 않는다. 다음 --sync 가 다시 저장한다.
 //     맡지 못하면 항목을 작업 대기로 두고 이유를 알린다. 같은 인계가 다시 오면 항목을 더하지 않고 기존 상태의 회신을 보낸다.
 //   회신: 보낸 코디네이터가 지금 등록한 상대이고 수신 맥이 맡은 쪽으로 보이면 인계 번호가 그대로인 원본 항목만 내린다.
 //   끝나지 않은 수신 기록(회신 전)은 메시지 없이도 이어 간다.
@@ -53,7 +55,8 @@
 // 종료 코드: 0 성공(--sync 는 기다리는 일이 있어도 0), 1 송신을 거절했거나 보내지 못했다, 2 사용법 오류
 
 import { spawnSync } from 'node:child_process'
-import { resolve } from 'node:path'
+import { writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { boardPath } from '../lib/board-file.ts'
 import { BOARD_BIN, readBoard } from '../lib/board.ts'
@@ -74,6 +77,7 @@ import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { unattended } from '../lib/machine-config.ts'
 import { environmentPeers, loadMachinePolicy, loadRepoConfig, repoConfigPath, repoIdentity, setRepoCoordinator } from '../lib/multi-mac-policy.ts'
 import { orcaJson } from '../lib/orca.ts'
+import { ensure } from '../lib/paths.ts'
 import { diffFindings, findingsText, messageFindings, nameFindings, readListedWords, readPrivateWords, stagedDiff, stagedNames } from '../lib/private-words.ts'
 import { run, scriptCommand } from '../lib/proc.ts'
 import { stopWorker } from '../lib/workers.ts'
@@ -190,7 +194,7 @@ export type SendResult = { code: 0 | 1; id: string | null }
 
 // 인계를 보낸다. 기록을 남기기 전의 거절은 Refused 로 던지고, 기록을 남긴 뒤의 실패는 HANDOFF-REFUSED 줄과 code 1, 인계 번호로 돌려준다.
 // 부르는 쪽은 저장소 인계 잠금(lockFile) 안에서 부른다. auto 는 상주 루프가 넘긴 인계라는 표시다(새 기록에만 적는다)
-export function sendHandoff(env: Env, itemId: string, on: string, summary: string | undefined, opts: { auto?: boolean } = {}): SendResult {
+export function sendHandoff(env: Env, itemId: string, on: string, summary: string | undefined, opts: { auto?: boolean; specs?: string[] } = {}): SendResult {
   const peer = peerOn(env, on)
   env = { ...env, peer }
   const item = findItem(env, itemId)
@@ -219,10 +223,12 @@ export function sendHandoff(env: Env, itemId: string, on: string, summary: strin
     // 준비 표시(preparing)가 있으면 그 번호를 이어 쓴다. 다시 보내기의 30분은 송신을 시작한 지금부터 센다
     const link = readIssues(env.repo).items[itemId]
     const fromTask = link?.source === 'task' && issueKey(link.issue) === issueKey(item.issue)
+    const specs = opts.specs?.filter((text) => text !== '')
     record = {
       version: 1, id: record?.id ?? newHandoffId(), role: 'send', state: 'recorded', issue: item.issue, item: itemId, peer, branch: target.branch, commit: target.commit,
       summary: summary.trim(), messages: [], recordedAt: new Date().toISOString(), ...(opts.auto ? { auto: true } : {}), updatedAt: '',
       ...(fromTask ? { issueSource: 'task' } : {}),
+      ...(specs && specs.length > 0 ? { specs } : {}),
     }
     writeRecord(env.repo, record)
   }
@@ -245,7 +251,7 @@ function deliver(env: Env, record: HandoffRecord, itemId: string, ctx: ClaimCont
   const over = taken ? { ok: true as const, state: now } : handOverIssue(ctx, { id: env.peer.id, name: env.peer.environment }, record.id)
   if (!over.ok) throw new Refused(`넘김 댓글을 달지 못했다: ${over.reason}. 인계 기록 ${record.id} 는 남았다`)
   boardSet(env, [itemId, '--handoff', record.id, '--claim', claimText(over.state)])
-  const sent = sendMessage(env, { kind: 'request', id: record.id, issue: record.issue, issueSource: record.issueSource, branch: record.branch, commit: record.commit, from: env.selfId, to: env.peer.id, summary: record.summary })
+  const sent = sendMessage(env, { kind: 'request', id: record.id, issue: record.issue, issueSource: record.issueSource, branch: record.branch, commit: record.commit, from: env.selfId, to: env.peer.id, summary: record.summary, ...(record.specs && record.specs.length > 0 ? { specs: record.specs } : {}) })
   if (!sent.ok) {
     say(`HANDOFF-REFUSED 인계 ${record.id} 를 보내지 못했다: ${sent.error}. 원본과 기록은 남았다. 같은 명령으로 다시 보낸다`)
     return 1
@@ -407,6 +413,16 @@ function freeItemId(env: Env, base: string): string {
   return `${base}-${n}`
 }
 
+// 받은 지시서 본문을 띄울 수 있게 저장한다. 하나면 handoff-<번호>.md, 여럿이면 1부터 번호를 붙인다. 같은 내용이면 덮어쓴다
+function saveHandoffSpecs(repo: string, id: string, specs: string[] | undefined): void {
+  if (!specs || specs.length === 0) return
+  const dir = ensure('specs', repo)
+  specs.forEach((text, index) => {
+    const name = specs.length === 1 ? `handoff-${id}.md` : `handoff-${id}-${index + 1}.md`
+    writeFileSync(join(dir, name), text)
+  })
+}
+
 function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome {
   let record = readRecord(env.repo, m.id)
   if (record && record.role !== 'receive') return skip(messageId, `인계 ${m.id} 는 이 맥이 보낸 인계다`)
@@ -422,6 +438,7 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
   if (record) {
     if (!record.messages.includes(messageId)) record.messages.push(messageId)
     writeRecord(env.repo, record)
+    saveHandoffSpecs(env.repo, m.id, m.specs)
     // 같은 인계가 다시 왔다. 회신까지 끝났으면 회신만 다시 보낸다
     if (finished(record)) return reply(env, record)
     return continueReceive(env, record)
@@ -451,6 +468,7 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
   // 보드 항목을 먼저 올린 뒤 기록을 남긴다. 항목 없이 기록만 남아 맡음까지 가는 일을 막는다
   ensureItem(env, record)
   writeRecord(env.repo, record)
+  saveHandoffSpecs(env.repo, m.id, m.specs)
   for (const sent of sentBefore) endByHandoff(sent.id, 'returned')
   return continueReceive(env, record)
 }

@@ -2,6 +2,7 @@
 // 다시 시도하는 요청(REPLAY_ID)은 앞에 결과 없는 항목이 모두 다른 실행에 선점됐을 때만 띄운다. 루프가 한 틱에 여러 건을 차례로 띄울 수 있게 하려는 것이다.
 // 뜨지 못한 이유는 그 항목의 lastTry 에 남겨 맥 공용 차례 등록부(lib/launch-turn.ts)와 30분 대기 알림이 쓴다.
 // 분배(lib/distribute.ts)가 읽는 칸: item 은 띄우기가 찾은 보드 항목 id, stage 는 지시서의 첫 기능 단계다. 둘 다 없을 수 있다.
+//   spec 경로는 지시서의 loop none(작은 고침)과 인계 메시지에 넣을 본문을 읽는 데 쓴다. 없을 수 있다.
 //   distributeNote 는 분배 단계가 넘기지 못한 이유(core/distribute.ts 머리 주석의 낱말로 시작)를 적어, 이유가 바뀔 때만 알리는 데 쓴다.
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'

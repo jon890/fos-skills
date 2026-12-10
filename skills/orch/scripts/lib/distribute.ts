@@ -10,7 +10,7 @@
 //   5. 장부를 새로 만든 뒤 처음이면 이 저장소의 보낸 기록으로 줄을 다시 만든다.
 //   6. 대기 목록 재시도 잠금(launch-wait-replay.lock)을 잡고, 대기 시간을 넘긴 기능을 등록 순서로 본다. 한 틱에 한 기능만 넘긴다.
 //      넘기지 못한 이유는 대기 항목의 distributeNote 에 적고, 이유(첫 낱말)가 바뀌었을 때만 알린다.
-// 넘기는 순서: 장부에 예약 → 이슈가 없으면 만들고 맡는다 → 인계 송신 → 인계 기록이 남았으면 그 기능의 대기 항목을 지운다.
+// 넘기는 순서: 지시서를 읽어 비공개 낱말이면 알리고 멈춤 → 장부에 예약 → 이슈가 없으면 만들고 맡는다 → 읽을 수 있는 지시서 본문을 specs 칸으로 인계 송신 → 인계 기록이 남았으면 그 기능의 대기 항목을 지운다.
 //   기록이 남기 전에 실패하면 예약을 지우고 대기 항목을 둔다. 기록이 남은 뒤의 실패는 4 의 다시 보내기가 이어 간다.
 // 잠금 순서: 대기 목록 재시도 잠금 → 저장소 인계 잠금 → 머신 장부 잠금. 장부 잠금을 쥔 채로 GitHub 나 다른 잠금을 부르지 않는다.
 // 돌려주는 값은 주 Run 에 보낼 알림(kind 와 글)이다. 보내기는 단계가 한다.
@@ -43,6 +43,8 @@ import { distributeSettings } from './machine-config.ts'
 import { agentOf } from './multi-mac/orca-wrapper.ts'
 import { allowedPeers, judgeOrca, loadMachinePolicy, loadRepoConfig, orcaCall, repoConfigPath, repoIdentity, type RepoPeer } from './multi-mac-policy.ts'
 import { ensure, pathOf } from './paths.ts'
+import { matchedEntry, readPrivateWords } from './private-words.ts'
+import { readSpecFrontmatter } from './spec-frontmatter.ts'
 import { acquireQueueLock, releaseQueueLock } from './queue-lock.ts'
 import { confirmProblem } from './spec-confirm.ts'
 import { defaultBranch } from './test-times.ts'
@@ -338,6 +340,38 @@ export function reserveInstance(list: Instance[], key: string, item: string, isD
   })
 }
 
+type LaunchRead = { texts: string[] } | { failure: 'unreadable' | 'private-words' }
+
+// 대기 항목의 지시서 본문. 경로가 없으면 빈 목록이다. 하나라도 비공개 낱말이면 private-words 가 읽기 실패보다 먼저다.
+// 일부만 읽히면 읽은 본문은 넘기지 않는다
+function launchSpecs(rows: Array<{ spec?: string | null }>): LaunchRead {
+  const paths = [...new Set(rows.map((row) => row.spec).filter((spec): spec is string => typeof spec === 'string' && spec !== ''))]
+  if (paths.length === 0) return { texts: [] }
+  const texts: string[] = []
+  let unreadable = false
+  const words = readPrivateWords()
+  for (const file of paths) {
+    let text: string
+    try {
+      text = readFileSync(file, 'utf8')
+    } catch {
+      unreadable = true
+      continue
+    }
+    if (matchedEntry(text, words) !== null) return { failure: 'private-words' }
+    texts.push(text)
+  }
+  return unreadable ? { failure: 'unreadable' } : { texts }
+}
+
+// 프론트매터 loop.none 이 비어 있지 않은 지시서만 작은 고침이다. 옛 형식과 깨진 프론트매터는 아니다
+function isLoopNone(text: string): boolean {
+  const read = readSpecFrontmatter(text)
+  if (read.format !== 'frontmatter') return false
+  const none = read.meta.loop.none
+  return typeof none === 'string' && none.trim() !== ''
+}
+
 type Attempt = { sent: true; notice: Notice } | { sent: false; refusal: Refusal }
 
 async function handOver(env: Env, plan: Extract<Plan, { state: 'on' }>, waiting: Waiting, now: number, log: (line: string) => void): Promise<Attempt> {
@@ -362,10 +396,15 @@ async function handOver(env: Env, plan: Extract<Plan, { state: 'on' }>, waiting:
     if (!(e instanceof Refused) && !(e instanceof ClaimError)) throw e
     return held(e instanceof Refused ? 'unpushed' : 'remote', oneLine(e))
   }
+  // 지시서를 읽지 못하면 작은 고침이 아니다. 이미 결정이 끝난 기능은 본문 없이 넘긴다. 비공개 낱말은 예약과 이슈보다 먼저 멈춘다
+  const launch = launchSpecs(waiting.rows)
+  if ('failure' in launch && launch.failure === 'private-words') return held('private-words', '지시서에 비공개 낱말이 있어 넘기지 않는다')
+  const texts = 'texts' in launch ? [...new Set(launch.texts)] : []
   // 기준 브랜치의 스펙은 요약의 목표 문장과, 사람 없는 인스턴스가 받을 수 있는지(REQ18)에 쓴다
   const spec = baseSpec(repo, item)
   const stage = waiting.rows.find((row) => row.stage)?.stage ?? null
-  const isDecided = plan.list.some((row) => row.unattended) && decided({ stage, specConfirmed: spec.text !== null && confirmProblem(spec.text) === null, hasDesign: spec.hasDesign })
+  const featureDecided = decided({ stage, specConfirmed: spec.text !== null && confirmProblem(spec.text) === null, hasDesign: spec.hasDesign })
+  const isDecided = featureDecided || (texts.length > 0 && texts.every(isLoopNone))
   const key = repoKey(repo)
   const picked = reserveInstance(plan.list, key, id, isDecided, now)
   if (!('instance' in picked)) return { sent: false, refusal: picked }
@@ -382,7 +421,7 @@ async function handOver(env: Env, plan: Extract<Plan, { state: 'on' }>, waiting:
     const head = summaryHead(Math.floor((now - waiting.registeredAt) / 60_000), stage)
     const full = summaryText(head, spec.text ? specGoal(spec.text) : null, SUMMARY_MAX)
     const summary = summaryProblem(full) ? head : full
-    const sent = await locked(lockFile(repo), () => captured(() => sendHandoff(env, id, instance.id, summary, { auto: true })))
+    const sent = await locked(lockFile(repo), () => captured(() => sendHandoff(env, id, instance.id, summary, { auto: true, ...(texts.length > 0 ? { specs: texts } : {}) })))
     for (const line of sent.lines) log(line)
     recorded = sent.value.id !== null
     const failed = sent.lines.find((line) => line.startsWith('HANDOFF-REFUSED '))

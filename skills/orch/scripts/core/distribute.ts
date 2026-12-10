@@ -11,7 +11,8 @@
 //   working        그 기능에 이 맥에서 일하는 worker 가 있다  dirty     기능 워크트리에 커밋하지 않은 변경이 있다
 //   unpushed       push 하지 않은 로컬 브랜치가 있다        received  다른 인스턴스에서 넘겨받은 기능이다
 //   not-ours       이슈를 다른 인스턴스가 맡았다            full      후보 인스턴스가 모두 상한에 찼다
-//   needs-decision 남은 후보가 사람 없는 인스턴스뿐인데 결정이 끝나지 않은 기능이다
+//   needs-decision 남은 후보가 사람 없는 인스턴스뿐인데 결정이 끝나지 않은 기능이고 지시서의 loop 가 none 인 작은 고침도 아니다
+//   private-words  대기 중인 띄우기의 지시서에 비공개 낱말이 있다(lib 가 낸다)
 //   no-candidate   경계가 허용하고 등록한 후보가 없다       issue     이슈를 만들거나 맡지 못했다
 //   handoff        인계가 이미 진행 중이거나 보내지 못했다
 
@@ -104,6 +105,8 @@ export type WaitRow = {
   registeredAt: number
   item?: string
   stage?: string
+  // 대기 중인 띄우기의 지시서 경로. 분배가 loop none 과 인계 본문을 읽을 때 쓴다. 없을 수 있다
+  spec?: string | null
   worktree?: string
   claimedAt?: number
   outcome?: unknown
@@ -186,7 +189,7 @@ export function pickInstance(list: Instance[], counts: Record<string, number>, i
     }
     return { instance: row }
   }
-  if (undecided) return { reason: 'needs-decision', text: '남은 후보가 사람 없는 인스턴스뿐인데 스펙 확인과 기술 설계가 끝난 구현, 검증 단계가 아니다' }
+  if (undecided) return { reason: 'needs-decision', text: '남은 후보가 사람 없는 인스턴스뿐인데 스펙 확인과 기술 설계가 끝난 구현, 검증 단계가 아니고 지시서의 loop 가 none 인 작은 고침도 아니다' }
   return { reason: 'full', text: `후보 인스턴스(${list.map((row) => `${row.id} ${counts[row.id] ?? 0}/${row.max}`).join(', ')})가 모두 상한에 찼다` }
 }
 

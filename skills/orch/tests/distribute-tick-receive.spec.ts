@@ -2,12 +2,12 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { readRecords } from '../scripts/lib/handoff-records.ts'
-import { A, B, MIN, T0, FOLDER, world, gitA, tick, waitFile, enqueue, items, setItems, box, ledger, kinds, syncB } from './distribute-tick-world.ts'
+import { parseMessage, readRecords } from '../scripts/lib/handoff-records.ts'
+import { A, B, MIN, T0, FOLDER, SLUG, world, gitA, tick, waitFile, enqueue, items, setItems, box, ghState, ledger, kinds, syncB } from './distribute-tick-world.ts'
 import type { Mac, World } from './distribute-tick-world.ts'
 
 // 스크립트를 띄우는 도우미는 파일마다 둔다. scripts/check-subcommand-tests.ts 가 같은 파일 안의 호출만 하위 명령 확인으로 센다
@@ -117,5 +117,78 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     enqueue(w.a, 'w1', 'feat-a', 0, { stage: 'technical-design' })
     assert.match(tick(w.a, 10).notices[0].text, /^feat-a needs-decision /)
     assert.equal(box(w).length, 0)
+  })
+
+  const specText = (loop: string, body: string) => [
+    '---', 'version: 1', 'kind: work', 'branch: fix/small', 'common: spec-common.md',
+    'worker: {agent: claude, model: claude-opus-5-5, effort: medium, row: impl-explore, reason: 테스트}',
+    'board: {none: 테스트}', loop, 'permissions: []', '---', body, '',
+  ].join('\n')
+
+  test('loop none 지시서는 사람 없는 인스턴스로 넘긴다', () => {
+    const w = world()
+    writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
+    const text = specText('loop: {none: 테스트}', '작은 고침 본문이다.')
+    writeFileSync(join(w.a.repo, 'w1.md'), text)
+    enqueue(w.a, 'w1', 'feat-a')
+    const done = tick(w.a, 10)
+    assert.deepEqual(kinds(done), ['DISTRIBUTED'], JSON.stringify(done))
+    const [record] = readRecords(w.a.repo)
+    assert.deepEqual(parseMessage(box(w)[0].subject, box(w)[0].body)?.specs, [text])
+    const received = syncB(w)
+    assert.match(String(received.stdout), /HANDOFF-RECEIVED/)
+    assert.equal(readFileSync(join(w.b.repo, '.orch', 'specs', `handoff-${record.id}.md`), 'utf8'), text)
+  })
+
+  test('기능 루프 지시서의 결정 전 단계는 보류한다', () => {
+    const w = world()
+    writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
+    writeFileSync(join(w.a.repo, 'w1.md'), specText('loop: {new: true, stages: spec}', '기능 루프 본문이다.'))
+    enqueue(w.a, 'w1', 'feat-a', 0, { stage: 'spec' })
+    const held = tick(w.a, 10)
+    assert.match(held.notices[0].text, /^feat-a needs-decision /)
+    assert.equal(box(w).length, 0)
+  })
+
+  test('지시서 읽기 실패는 보류한다', () => {
+    const w = world()
+    writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
+    enqueue(w.a, 'w1', 'feat-a', 0, { stage: 'implementation 1/1' })
+    const held = tick(w.a, 10)
+    assert.match(held.notices[0].text, /^feat-a needs-decision /)
+    assert.equal(box(w).length, 0)
+  })
+
+  test('인계 메시지에 지시서 본문이 들어가고 이슈 본문에는 들어가지 않는다', () => {
+    const w = world()
+    writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
+    setItems(w.a, [{ id: 'feat-b', title: '이슈 없는 기능', status: 'wait' }])
+    const sentence = '이 문장은 지시서에만 있다'
+    const text = specText('loop: {none: 테스트}', sentence)
+    writeFileSync(join(w.a.repo, 'w1.md'), text)
+    enqueue(w.a, 'w1', 'feat-b')
+    const done = tick(w.a, 10)
+    assert.deepEqual(kinds(done), ['DISTRIBUTED'], JSON.stringify(done))
+    const mail = box(w)[0]
+    assert.equal(mail.body.includes(sentence), false)
+    assert.deepEqual(parseMessage(mail.subject, mail.body)?.specs, [text])
+    assert.deepEqual(readRecords(w.a.repo)[0].specs, [text])
+    assert.equal((ghState(w).issues[`${SLUG}#8`].body ?? '').includes(sentence), false)
+  })
+
+  test('비공개 낱말이 든 지시서는 넘기지 않는다', () => {
+    for (const unattended of [true, false]) {
+      const w = world()
+      if (unattended) writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
+      writeFileSync(join(w.a.repo, 'w1.md'), specText('loop: {none: 테스트}', '본문에 secretword 가 있다.'))
+      enqueue(w.a, 'w1', 'feat-a')
+      const held = tick(w.a, 10)
+      assert.deepEqual(kinds(held), ['DISTRIBUTE-HELD'], JSON.stringify(held))
+      assert.match(held.notices[0].text, /^feat-a private-words /)
+      assert.doesNotMatch(held.notices[0].text, /secretword/i)
+      assert.equal(box(w).length, 0)
+      assert.deepEqual(ledger(w.a), [])
+      assert.deepEqual(tick(w.a, 11).notices, [])
+    }
   })
 })
