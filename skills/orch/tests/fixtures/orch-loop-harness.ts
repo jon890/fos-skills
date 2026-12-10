@@ -1,4 +1,4 @@
-// orch-loop.spec.ts 와 orch-loop-process.spec.ts 가 함께 쓰는 준비와 도우미. 테스트 파일마다 useLoopHarness() 를 한 번 부른다.
+// orch-loop.spec.ts 와 orch-loop-process*.spec.ts 가 함께 쓰는 준비와 도우미. 테스트 파일마다 useLoopHarness() 를 한 번 부른다.
 // 가짜 orca 와 gh 는 ORCA, GH, 가짜 정리와 보드 동기화는 CLEANUP_SWEEP, BOARD_SYNC 로 넣는다. 가짜 명령은 받은 인자를 파일에 적는다.
 // 띄운 루프는 테스트마다 끝낸다. 프로세스 그룹과 이 임시 저장소 경로를 명령줄에 가진 프로세스까지 끊고, loop.json 의 pid 가 남지 않는지 본다.
 // 서버(script-server.ts)는 이 모듈을 읽은 테스트 파일마다 하나다. node --test 가 파일마다 프로세스를 따로 띄운다.

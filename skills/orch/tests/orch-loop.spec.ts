@@ -1,7 +1,7 @@
 // orch-loop.ts 를 가짜 orca, gh, 정리 명령, 보드 동기화로 본다. Orca 와 GitHub 에는 닿지 않는다.
 // 가짜 orca 와 gh 는 ORCA, GH, 가짜 정리와 보드 동기화는 CLEANUP_SWEEP, BOARD_SYNC 로 넣는다. 가짜 명령은 받은 인자를 파일에 적는다.
 // 핸들러(tick, worker-question)는 작업 폴더의 .orch/hooks/ 에 두고 stdin 을 파일에 적게 해서 받은 입력을 본다.
-// 공유 준비와 도우미는 fixtures/orch-loop-harness.ts 에 있다. 프로세스 수명, 신호, --start 와 --stop 을 보는 테스트는 orch-loop-process.spec.ts 에 있다.
+// 공유 준비와 도우미는 fixtures/orch-loop-harness.ts 에 있다. 프로세스 수명, 신호, --start 와 --stop 을 보는 테스트는 orch-loop-process*.spec.ts 에 있다.
 // 예외로 '여러 Run' 의 --stop 두 테스트는 Run 범위를 보려고 --start 로 루프를 띄우며 이 파일에 남는다.
 
 import assert from 'node:assert/strict'
