@@ -367,6 +367,19 @@ const ASSIGN = /^([A-Za-z_]\w*)=(.*)$/s
 const isAssign = (w: Word) => !w.quoted || w.text.indexOf('=') < (w.plain ?? 0)
 const MAX_DEPTH = 5
 
+// 작은따옴표의 끝. $'...' 는 역슬래시 뒤의 따옴표를 인용의 끝으로 보지 않는다. 일반 작은따옴표는 역슬래시를 글자로 둔다.
+function closeQuote(text: string, i: number, ansiC: boolean): { end: number, closed: boolean } {
+  while (i < text.length) {
+    if (ansiC && text[i] === '\\' && i + 1 < text.length) {
+      i += 2
+      continue
+    }
+    if (text[i] === "'") return { end: i + 1, closed: true }
+    i++
+  }
+  return { end: text.length, closed: false }
+}
+
 // 조각 하나를 셸 낱말로 나눈다. 작은따옴표와 $'...' 는 글자 그대로, 큰따옴표와 따옴표 밖의 $ 와 ` 는 dynamic 이다.
 // quoted 는 낱말 어디든 따옴표나 역슬래시가 있었다는 뜻이다
 export function shellWords(text: string): Word[] {
@@ -394,15 +407,15 @@ export function shellWords(text: string): Word[] {
       push()
       i++
     } else if (c === '$' && text[i + 1] === "'") {
-      const end = text.indexOf("'", i + 2)
+      const found = closeQuote(text, i + 2, true)
       quote()
-      cur += text.slice(i + 2, end < 0 ? text.length : end)
-      i = end < 0 ? text.length : end + 1
+      cur += text.slice(i + 2, found.closed ? found.end - 1 : found.end)
+      i = found.end
     } else if (c === "'") {
-      const end = text.indexOf("'", i + 1)
+      const found = closeQuote(text, i + 1, false)
       quote()
-      cur += text.slice(i + 1, end < 0 ? text.length : end)
-      i = end < 0 ? text.length : end + 1
+      cur += text.slice(i + 1, found.closed ? found.end - 1 : found.end)
+      i = found.end
     } else if (c === '"') {
       i++
       quote()
@@ -563,13 +576,11 @@ function endOfRedirectTarget(text: string, start: number): number {
     const c = text[i]
     if (/\s/.test(c)) return i
     if (c === '$' && text[i + 1] === "'") {
-      const end = text.indexOf("'", i + 2)
-      i = end < 0 ? text.length : end + 1
+      i = closeQuote(text, i + 2, true).end
       continue
     }
     if (c === "'") {
-      const end = text.indexOf("'", i + 1)
-      i = end < 0 ? text.length : end + 1
+      i = closeQuote(text, i + 1, false).end
       continue
     }
     if (c === '"') {
@@ -616,8 +627,7 @@ function blankMaskedRedirectTargets(original: string, piece: string): string {
       continue
     }
     if (c === '$' && original[i + 1] === "'") {
-      const end = original.indexOf("'", i + 2)
-      i = end < 0 ? original.length : end + 1
+      i = closeQuote(original, i + 2, true).end
       continue
     }
     if (c === '#' && (i === 0 || /\s/.test(original[i - 1] ?? ''))) {

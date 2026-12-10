@@ -225,11 +225,14 @@ describe('multi-mac-policy 셸 명령 판정', () => {
       'orca terminal list >&/tmp/"my log" --on peer-mac',
       'orca terminal list &>>/tmp/"my log" --environment peer-mac',
       'orca terminal list &>/tmp/my\\ log --on peer-mac',
+      "orca terminal list &>$W$'a\\' b' --on peer-mac",
+      "orca terminal list >$W$'a\\' b' --on peer-mac",
     ]) {
       assert.equal(allowed(command), false, command)
     }
     assert.equal(allowed('orca terminal list --json &>/tmp/"my log"'), true)
     assert.equal(allowed('orca terminal list --json &>/tmp/my\\ log'), true)
+    assert.equal(allowed("orca terminal list --json &>$W$'a\\' b'"), true)
   })
 
   test('상대 이름을 적는 문서 쓰기와 따옴표 안 글자는 막지 않는다', () => {

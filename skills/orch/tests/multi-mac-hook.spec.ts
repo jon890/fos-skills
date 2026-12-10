@@ -75,6 +75,7 @@ describe('block-cross-mac 훅', () => {
   test('경로 중간의 따옴표 안 공백 뒤 원격 옵션은 막는다', () => {
     assert.equal(decide('orca terminal list &>/tmp/"my log" --on peer-mac').decision, 'deny')
     assert.equal(decide('orca terminal list --json &>/tmp/"my log"').decision, 'pass')
+    assert.equal(decide("orca terminal list &>$W$'a\\' b' --on peer-mac").decision, 'deny')
   })
 
   test('상대 이름이 든 문서 쓰기는 막지 않는다', () => {
