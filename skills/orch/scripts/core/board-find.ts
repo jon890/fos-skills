@@ -115,6 +115,8 @@ function stageLines(steps: { text: string; done: boolean }[]): StageLine[] {
 //   - 기능 단계 줄이 모두 끝났으면 막는다
 //   - PR 줄이 있는 항목(opts.rows)은 구현 이후 단계를 단계 줄이 아니라 PR 줄로 진행한다. 미머지 줄이 있으면 구현 이후 단계를 받고,
 //     단계 줄이 모두 끝났어도 PR 나눔을 고치는 재설계(technical-design)를 받는다. steps 에는 숨긴 구현 이후 단계 줄을 뺀 줄을 준다
+//   - PR 줄이 모두 머지됐어도 숨긴 줄(opts.rows.later) 가운데 끝나지 않은 기능 verify, docs-consolidate 줄이 있으면 그 단계를 받는다.
+//     마지막 PR 머지 뒤 기능 전체 검증과 문서 정리를 따로 띄우는 경우다(docs/features/board-feature-pr-rows/spec.md DECISION10)
 //   - 기능 단계 줄이 없으면 새 스펙(`스펙: 새로 쓴다`)은 spec, 확인된 스펙은 technical-design, 설계가 있으면 implementation 1/n 도 받는다
 // adopts 는 보드 명령의 worker-add 가 [ask] 줄을 이어받는 판정이다(modules/work-board/item.ts 의 adoptsAskStage). core 는 core 밖을 읽지 않아 부르는 쪽이 넘긴다
 export type AdoptsAskStage = (stage: string, lineText: string) => boolean
@@ -137,15 +139,25 @@ function unreadStageHint(steps: { text: string; done: boolean }[]): string {
   return unread.length ? `. 기능 단계로 읽지 못한 줄: ${unread.join(', ')}. 기능 단계라면 ${FEATURE_STAGE_FORM}으로 고친다` : ''
 }
 
-export function startStageProblem(steps: { text: string; done: boolean }[], first: FeatureStage, opts: { id: string; newSpec: boolean; hasDesign: boolean; adopts: AdoptsAskStage; rows?: { open: number } | null }): string | null {
+export function startStageProblem(steps: { text: string; done: boolean }[], first: FeatureStage, opts: { id: string; newSpec: boolean; hasDesign: boolean; adopts: AdoptsAskStage; rows?: StageRows | null }): string | null {
   const problem = stageProblem(steps, first, opts)
   return problem && problem + unreadStageHint(steps)
 }
 
-function stageProblem(steps: { text: string; done: boolean }[], first: FeatureStage, opts: { id: string; newSpec: boolean; hasDesign: boolean; adopts: AdoptsAskStage; rows?: { open: number } | null }): string | null {
+// PR 줄이 있는 항목의 판정 재료. open 은 미머지 PR 줄 수, later 는 steps 에서 뺀 숨긴 구현 이후 단계 줄이다
+export type StageRows = { open: number; later?: { text: string; done: boolean }[] }
+
+// PR 줄이 모두 머지된 뒤에 따로 띄울 수 있는 기능 전체 단계
+const AFTER_ROWS_STAGES = new Set(['verify', 'docs-consolidate'])
+
+function stageProblem(steps: { text: string; done: boolean }[], first: FeatureStage, opts: { id: string; newSpec: boolean; hasDesign: boolean; adopts: AdoptsAskStage; rows?: StageRows | null }): string | null {
   const want = featureStageText(first)
   if (opts.rows && first.name !== 'spec' && first.name !== 'technical-design') {
-    return opts.rows.open > 0 ? null : `항목 ${opts.id} 의 PR 줄이 모두 머지됐다. 설계의 PR 나눔 표에 PR 을 더해 머지한 뒤 띄우거나 \`보드 항목 id:\` 로 다른 항목을 고른다`
+    if (opts.rows.open > 0) return null
+    const afterRows = AFTER_ROWS_STAGES.has(first.name)
+    if (afterRows && stageLines(opts.rows.later ?? []).some((line) => !line.done && line.stage.name === first.name)) return null
+    const add = afterRows ? `항목에 \`기능 ${want}\` 단계 줄을 더하거나 ` : '설계의 PR 나눔 표에 PR 을 더해 머지한 뒤 띄우거나 '
+    return `항목 ${opts.id} 의 PR 줄이 모두 머지됐다. ${add}\`보드 항목 id:\` 로 다른 항목을 고른다`
   }
   const lines = stageLines(steps)
   const open = lines.filter((line) => !line.done)

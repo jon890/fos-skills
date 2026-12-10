@@ -764,12 +764,13 @@ function boardErrors(spec: Spec, repoRoot: string, source: LoopSource, worktree:
   const designAt = target && target !== LOOP_NEW ? `${dirname(target)}/design.md` : null
   const hasDesign = !!designAt && !('why' in readLoopSpec(repoRoot, source, designAt))
   const rows = prRowsOf(item)
-  // PR 줄이 있는 항목은 숨긴 구현 이후 단계 줄을 빼고 본다
-  const stepLines = item ? stepSource(item)[1].filter((line) => !hiddenStageLine(item, line.text)) : []
+  // PR 줄이 있는 항목은 숨긴 구현 이후 단계 줄을 빼고 보고, 뺀 줄은 PR 줄이 모두 머지된 뒤의 verify, docs-consolidate 판정에 따로 넘긴다
+  const allLines = item ? stepSource(item)[1] : []
+  const stepLines = allLines.filter((line) => !hiddenStageLine(item!, line.text))
   const problem = startStageProblem(stepLines, stages[0], {
     id, newSpec: target === LOOP_NEW, hasDesign,
     adopts: (stage, line) => adoptsAskStage(stage, featureStageLineHead(line)),
-    rows: rows.length > 0 ? { open: rows.filter((row) => !rowMerged(row)).length } : null,
+    rows: rows.length > 0 ? { open: rows.filter((row) => !rowMerged(row)).length, later: allLines.filter((line) => hiddenStageLine(item!, line.text)) } : null,
   })
   const problems = problem ? [`${at(featureStageLine(text)?.line ?? 1)}${problem}`] : []
   // `PR 줄:` 은 있는 줄의 번호여야 한다. 띄운 뒤 보드 명령이 거절하면 worker 가 보드 줄 없이 뜬다

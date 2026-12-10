@@ -156,3 +156,20 @@ test('PR 줄이 있는 항목은 미머지 줄이 있으면 구현 단계를 받
   const redesign = [...done, { text: '3. 기능 technical-design', done: false }]
   assert.equal(startStageProblem(redesign, { name: 'implementation', part: 2, total: 3 }, { ...opts, rows: { open: 1 } }), null)
 })
+
+test('PR 줄이 모두 머지된 항목도 끝나지 않은 기능 verify, docs-consolidate 단계 줄이 있으면 그 단계를 받는다', () => {
+  const done = [{ text: '1. 기능 spec', done: true }, { text: '2. 기능 technical-design', done: true }]
+  const opts = { id: 'f', newSpec: false, hasDesign: true, adopts: () => false }
+  const later = [{ text: '3. 기능 implementation 1/2', done: true }, { text: '4. 기능 verify', done: true }, { text: '5. [ask] 기능 docs-consolidate', done: false }]
+  // 마지막 PR 머지 뒤 남은 docs-consolidate 줄로 기능 전체 문서 정리를 띄운다. [ask] 가 붙은 줄도 같다
+  assert.equal(startStageProblem(done, { name: 'docs-consolidate' }, { ...opts, rows: { open: 0, later } }), null)
+  // verify 줄은 이미 끝났으니 다시 띄우지 못하고, 단계 줄을 더하라고 안내한다
+  const verify = startStageProblem(done, { name: 'verify' }, { ...opts, rows: { open: 0, later } })!
+  assert.match(verify, /항목 f 의 PR 줄이 모두 머지됐다. 항목에 `기능 verify` 단계 줄을 더하거나/)
+  assert.equal(startStageProblem(done, { name: 'verify' }, { ...opts, rows: { open: 0, later: [{ text: '6. 기능 verify', done: false }] } }), null)
+  // 구현 단계는 끝나지 않은 줄이 남아 있어도 PR 줄이 모두 머지됐으면 막는다
+  const impl = startStageProblem(done, { name: 'implementation', part: 2, total: 2 }, { ...opts, rows: { open: 0, later: [{ text: '3. 기능 implementation 2/2', done: false }] } })!
+  assert.match(impl, /설계의 PR 나눔 표에 PR 을 더해 머지한 뒤 띄우거나/)
+  // 숨긴 줄을 넘기지 않으면 예전처럼 막는다
+  assert.match(startStageProblem(done, { name: 'docs-consolidate' }, { ...opts, rows: { open: 0 } })!, /PR 줄이 모두 머지됐다/)
+})

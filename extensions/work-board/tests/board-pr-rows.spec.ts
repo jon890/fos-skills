@@ -194,6 +194,27 @@ test('다른 미완료 단계가 남아 있으면 마지막 PR 줄이 머지돼�
   assert.equal(item(file, 'a').status, 'doing')
 }))
 
+test('PR 줄이 모두 머지된 뒤 기능 docs-consolidate worker 를 띄우면 PR 줄 대신 남은 단계 줄을 이어받고, 구현 단계는 거절한다', () => withBoard((file) => {
+  applyDesign(file)
+  ok(file, ['pr-rows-apply', 'a', '--pr-rows', table([1, '저장', []]), '--design', 'c2'])
+  ok(file, ['step-add', 'a', '기능 docs-consolidate'])
+  impl(file, 'w1', '기능 implementation 1/1')
+  ok(file, ['worker-link', 'a', '--worktree', 'w1', '--pr', '101'])
+  ok(file, ['pr-row-merge', 'a', '--pr', '101'])
+  // 마지막 PR 머지 뒤 남은 기능 docs-consolidate 줄로 기능 전체 문서 정리 worker 를 붙인다
+  const r = impl(file, 'w2', '기능 docs-consolidate')
+  assert.equal(r.code, 0, r.stderr)
+  const saved = item(file, 'a') as { status: string; details: { text: string; done: boolean }[]; workers: Record<string, unknown>[] }
+  const worker = saved.workers.find((row) => row.worktree === 'w2')!
+  assert.equal(worker['pr-row'], undefined)
+  const line = saved.details.find((step) => step.text.endsWith('기능 docs-consolidate'))!
+  assert.equal(worker['feature-steps'], line.text.split('.')[0])
+  assert.equal(saved.details.filter((step) => step.text.endsWith('기능 docs-consolidate')).length, 1)
+  assert.equal(saved.status, 'doing')
+  // 구현 단계는 PR 줄이 모두 머지됐으면 그대로 거절한다
+  refused(file, ['worker-add', 'a', 'impl', '--worktree', 'w3', '--branch', 'b-w3', '--dispatch', 'd-w3', '--feature-stage', '기능 implementation 1/1'], /머지되지 않은 PR 줄이 없다/)
+}))
+
 test('PR 나눔 표가 바뀌면 이름이 같은 줄은 워커와 PR 을 가진 채 새 번호로 옮기고, 열린 PR 이 걸린 빠진 줄은 끝에 남는다', () => withBoard((file) => {
   applyDesign(file)
   impl(file, 'w1', '기능 implementation 1/3')
