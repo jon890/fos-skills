@@ -1,0 +1,255 @@
+// launch-worker 테스트 파일들이 함께 쓰는 준비와 도우미. 테스트 파일마다 useLaunchWorld() 를 한 번 부른다.
+// 가짜 orca 는 상태 파일(FAKE_STATE)로 움직이고 받은 인자를 FAKE_LOG 에 적는다. make-worktree 도 가짜다. Orca 에는 닿지 않는다.
+// 함수 진입점 서버(script-server.ts)는 이 모듈을 읽은 테스트 파일마다 하나다. node --test 가 파일마다 프로세스를 따로 띄운다.
+// launch-worker.spec.ts 를 나누며 뺐다. 실행기가 나눈 파일들을 동시에 돌려 한 파일이 전체 실행의 끝을 붙잡지 않게 한다.
+
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { delimiter, dirname, join } from 'node:path'
+import { after, afterEach, before, beforeEach } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { linkBin } from '../../../modules/testkit/fake-bin.ts'
+import { selectionsOf } from '../scripts/lib/spec.ts'
+import { workerPathWithOrch } from './fixtures/worker-orch.ts'
+import { scriptServer } from './fixtures/script-server.ts'
+import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+
+const FUNCTION_RUNNER = fileURLToPath(new URL('./fixtures/launch-worker-run.ts', import.meta.url))
+// FUNCTION_RUNNER 호출은 파일마다 하나 띄운 서버에서 돈다. 진입점 계약(셸, 인자 오류, 종료 코드)은 SCRIPT 를 실제로 띄우는 테스트가 본다
+export const server = scriptServer(FUNCTION_RUNNER)
+
+// 상태 파일로 움직이는 가짜 orca. 받은 인자를 한 줄씩 기록한다. 확장자가 없어 타입 문법 없이 쓴다.
+// macOS 에서 파이프로 가는 process.stdout 쓰기는 비동기라 process.exit 가 출력을 자를 수 있어 writeSync 로 쓴다.
+const FAKE_ORCA = `#!/usr/bin/env node
+const fs = require('node:fs')
+const file = process.env.FAKE_STATE
+const state = JSON.parse(fs.readFileSync(file, 'utf8'))
+const args = process.argv.slice(2).filter((a) => a !== '--json' && a !== '--full')
+fs.appendFileSync(process.env.FAKE_LOG, 'orca ' + args.join(' ') + '\\n')
+// --full 없이 부른 orchestration 명령은 따로 적는다. Orca 1.4.246 의 줄인 보기는 판정에 쓰는 키를 뺀다
+if (args[0] === 'orchestration' && !process.argv.includes('--full')) fs.appendFileSync(process.env.FAKE_LOG + '.concise', args.join(' ') + '\\n')
+function out(result, code = 0) {
+  fs.writeFileSync(file, JSON.stringify(state))
+  fs.writeSync(1, JSON.stringify({ ok: code === 0, result }) + '\\n')
+  process.exit(code)
+}
+function opt(name) {
+  const at = args.indexOf(name)
+  return at >= 0 ? args[at + 1] : null
+}
+const is = (a, b) => args[0] === a && args[1] === b
+if (state.fail) {
+  fs.writeSync(1, 'boom\\n')
+  process.exit(1)
+}
+const joined = args.filter((a) => a.startsWith('--') && a.includes(' '))
+if (joined.length) {
+  fs.writeSync(1, 'Unknown flag ' + joined[0] + '\\n')
+  process.exit(1)
+}
+if (state.main_guard && is('orchestration', 'run-list')) out({ runs: [{ id: 'main', coordinator_handle: 'tm' }] })
+if (is('orchestration', 'run-list')) out({ runs: state.capacity_runs || [] })
+if (state.main_guard && is('orchestration', 'run-current')) out({ run: { id: 'other' } })
+if (state.main_guard && is('orchestration', 'send')) out({ message: { id: 'notice' } })
+if (is('account', 'list')) {
+  const provider = opt('--agent')
+  const scheduled = state.account_schedule?.[provider]
+  if (scheduled?.length) out(scheduled.shift())
+  if (state.accounts?.[provider]) out(state.accounts[provider])
+  out({}, 1)
+}
+if (is('worktree', 'list')) {
+  const lists = state.worktree_lists
+  const paths = lists && lists.length ? lists.shift() : (process.env.FAKE_WT_DEFAULT || '').split(':').filter(Boolean)
+  out({ worktrees: paths.map((p) => ({ path: p })) })
+}
+// repo_missing 은 등록되지 않은 저장소에 실제 Orca 가 주는 봉투, repo_show_fails 는 Orca 를 읽지 못한 경우다
+if (is('repo', 'show') && (state.repo_missing || state.repo_show_fails)) {
+  fs.writeSync(1, JSON.stringify(state.repo_missing ? { ok: false, error: { code: 'repo_not_found', message: 'repo_not_found' } } : { ok: false, error: { code: 'runtime_unavailable' } }) + '\\n')
+  process.exit(1)
+}
+if (is('repo', 'show')) out({ repo: { externalWorktreeVisibility: state.visibility || 'hide' } })
+if (is('terminal', 'list')) out({ terminals: state.terminals || [] })
+if (is('terminal', 'create')) out(state.create_fails ? { error: 'remote unreachable' } : { terminal: { handle: 'term_probe' } }, state.create_fails ? 1 : 0)
+if (is('terminal', 'read') && state.read_delay && args.includes('term_probe')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.read_delay * 1000)
+if (is('terminal', 'read') && state.screen) out({ terminal: { tail: state.screen } })
+if (is('terminal', 'close')) out({}, state.close_fails ? 1 : 0)
+if (is('orchestration', 'worker-start')) {
+  if (state.start_errors && state.start_errors.length) out({ error: state.start_errors.shift() }, 1)
+  if (state.start_error_obj) {
+    fs.writeSync(1, JSON.stringify({ ok: false, error: state.start_error_obj }) + '\\n')
+    process.exit(1)
+  }
+  if (state.start_fails) out({ failedStage: 'agent_readiness' }, 1)
+  // dispatch 와 Task 까지 만든 뒤 실패한 시작의 receipt(Orca 의 실패 receipt 꼴)
+  if (state.start_fail_receipt) out(state.start_fail_receipt, 1)
+  const id = state.next_ids.shift()
+  if (state.remove_spec) fs.unlinkSync(state.remove_spec)
+  out({ dispatch: { id, taskId: 'task_1' }, launch: { effective: state.effective || {} } })
+}
+if (is('orchestration', 'worker-show')) {
+  const d = state.dispatches[opt('--dispatch')]
+  // worker 가 워크트리에 파일을 만든 것처럼 한다(일하는 흔적)
+  if (state.touch) fs.writeFileSync(state.touch, 'x')
+  // 줄인 보기처럼 단계를 맨 위 stage 에 둔다
+  if ('flat' in d) out({ dispatchId: opt('--dispatch'), stage: d.flat })
+  const stages = d.stages || []
+  const stage = stages.length > 1 ? stages.shift() : stages[0] || 'input_accepted'
+  out({ dispatch: d.dispatch, worker: Object.assign({}, d.worker || {}, { stage }), terminalResource: d.terminalResource || {} })
+}
+if (is('orchestration', 'worker-abandon')) out({})
+if (is('orchestration', 'worker-list')) out({ workers: state.workers || [], scope: { source: opt('--run') ? 'flag' : 'all' } })
+if (is('orchestration', 'task-list')) out({ tasks: state.tasks || [], scope: { source: 'all' } })
+process.exit(3)
+`
+
+// CI 에는 git 작성자 설정이 없고, 로컬의 전역 설정은 결과를 바꿀 수 있어 고정한다.
+const GIT_ENV: Record<string, string> = {
+  ...GIT_ISOLATION,
+  GIT_AUTHOR_NAME: 't',
+  GIT_AUTHOR_EMAIL: 't@example.com',
+  GIT_COMMITTER_NAME: 't',
+  GIT_COMMITTER_EMAIL: 't@example.com',
+}
+
+export let binDir: string
+export let tmp: string
+export let spec: string
+export let worktree: string
+export let log: string
+export let stateFile: string
+export let env: NodeJS.ProcessEnv
+
+// 테스트 파일마다 한 번 부른다. 가짜 orca 폴더를 파일마다, 임시 폴더와 환경을 테스트마다 새로 만들고 끝나면 지운다
+export function useLaunchWorld(): void {
+  before(() => {
+    binDir = realpathSync(mkdtempSync(join(tmpdir(), 'launch-worker-bin-')))
+    linkBin(binDir, 'orca', FAKE_ORCA.replace(/^#![^\n]*\n/, ''))
+    writeFileSync(join(binDir, 'spec-lint-ok.sh'), '#!/bin/sh\nexit 0\n')
+    chmodSync(join(binDir, 'spec-lint-ok.sh'), 0o755)
+  })
+  after(() => rmSync(binDir, { recursive: true, force: true }))
+
+  beforeEach(() => {
+    tmp = realpathSync(mkdtempSync(join(tmpdir(), 'launch-worker-')))
+    stateFile = join(tmp, 'state.json')
+    log = join(tmp, 'log.txt')
+    spec = join(tmp, 'spec.md')
+    writeFileSync(spec, '# 일\n\n허락: push 와 draft PR 생성은 사용자가 허락했다.\n')
+    worktree = join(tmp, 'wt')
+    mkdirSync(worktree)
+    const make = join(tmp, 'make-worktree.sh')
+    writeFileSync(make, `echo "make $*" >> "$FAKE_LOG"; mkdir -p ${tmp}/new; echo ${tmp}/new\n`)
+    env = {
+      ...process.env,
+      ...GIT_ENV,
+      HOME: worktree,
+      // 가짜 orca 의 #! 줄과 launch-worker 가 부르는 spec-line 이 이 테스트의 node 를 쓰게 한다
+      PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
+      NODE_BIN: process.execPath,
+      // 임시 폴더 위의 git 저장소를 올라가 찾지 않게 막는다
+      GIT_CEILING_DIRECTORIES: tmp,
+      ORCA: join(binDir, 'orca'),
+      // 실제 codex 의 모델 목록에 기대지 않게 없는 실행 파일로 고정한다(검사 불능이라 경고만 나온다)
+      CODEX_BIN: join(tmp, 'no-codex'),
+      // Orca 계정 조회(orca account list)를 부르지 않고 셸의 codex 환경을 쓴다. 계정 홈 판정은 lib-model-generation.spec.ts 가 본다
+      ORCH_WORKER_CODEX_HOME: '',
+      // 직접 고른 옛 세대 판정이 이 기계의 모델 감지 기록을 읽지 않게 한다
+      ORCH_MACHINE_DIR: join(tmp, 'machine'),
+      ORCH_MACHINE_CONFIG: join(tmp, 'machine.json'),
+      ORCH_CAPACITY_FORCE: 'open',
+      FAKE_STATE: stateFile,
+      FAKE_LOG: log,
+      MAKE_WORKTREE: make,
+      // 기본 spec-lint 는 막을 발견이 없는 가짜다. 막는 경우는 「spec-lint 검사」 에서 따로 본다
+      SPEC_LINT: join(binDir, 'spec-lint-ok.sh'),
+      // 실제 Orca 프로필에 기대지 않게 없는 폴더로 고정한다(Orca 없음이라 프로필 판정을 건너뛴다). 판정은 「claude 프로필 준비 판정」 에서 본다
+      ORCA_CLAUDE_PROFILES: join(tmp, 'no-profiles'),
+      // 실제 Grok 명령과 결제 API 를 부르지 않도록 실행 파일과 인증 경로를 격리한다
+      GROK_BIN: join(tmp, 'no-grok'),
+      GROK_HOME: join(tmp, 'no-grok-home'),
+      // 이 기계의 셸 설정에 기대지 않게 worker 셸의 PATH 를 고정한다. 판정은 「worker 셸의 orch 판정」 에서 본다
+      ORCH_WORKER_PATH: workerPathWithOrch(tmp),
+      LAUNCH_POLL: '0',
+      // 실제 Claude 세션 기록을 기다리지 않는다. 계열 이름으로 띄운 뒤의 모델 ID 읽기는 「모델 세대」 에서 본다
+      LAUNCH_MODEL_WAIT: '0',
+      LAUNCH_WT_POLL: '0',
+      LAUNCH_WT_WAIT: '3',
+      FAKE_WT_DEFAULT: `${worktree}:${tmp}/new:${tmp}/hookwt`,
+    }
+    delete env.ORCH_DIR
+  })
+
+  afterEach(() => {
+    // 모든 테스트에서 orchestration 명령은 --full 로 불려야 한다(lib/orca.ts 의 withFull)
+    const concise = `${log}.concise`
+    const leaked = existsSync(concise) ? readFileSync(concise, 'utf8') : ''
+    rmSync(tmp, { recursive: true, force: true })
+    assert.equal(leaked, '', '--full 없이 부른 orchestration 명령')
+  })
+}
+
+
+export function state(values: Record<string, unknown>): void {
+  writeFileSync(stateFile, JSON.stringify(values))
+}
+
+export function lines(prefix: string): string[] {
+  if (!existsSync(log)) return []
+  return readFileSync(log, 'utf8')
+    .split('\n')
+    .filter((line) => line.startsWith(prefix))
+}
+
+export function resetLog(): void {
+  if (existsSync(log)) unlinkSync(log)
+}
+
+export function shown(...stages: string[]): Record<string, unknown> {
+  return { dispatch: { id: 'x', status: 'dispatched' }, stages }
+}
+
+export type Launch = { code: number | null; stdout: string; stderr: string }
+
+// 지시서의 worker 선택 줄과 맞춰 넘기는 WORKER_ARGS. 선택 줄 대조 밖의 테스트가 쓴다
+export const CLAUDE = ['--agent', 'claude', '--model', 'm']
+export const CODEX = ['--agent', 'codex', '--model', 'm']
+
+// 지시서에 worker 선택 줄이 없으면 WORKER_ARGS 의 --agent, --model 로 채운다. 선택 줄을 보는 테스트는 fill 을 끈다
+function fillSelection(args: string[]): void {
+  if (!existsSync(spec)) return
+  const text = readFileSync(spec, 'utf8')
+  if (selectionsOf(text).length) return
+  const passthru = args.slice(args.indexOf('--') + 1)
+  const value = (name: string) => (passthru.includes(name) ? passthru[passthru.indexOf(name) + 1] : null)
+  const agent = value('--agent') ?? (value('--terminal') ? 'codex' : null)
+  const model = value('--model') ?? (value('--terminal') ? 'm' : null)
+  if (!args.includes('--') || !agent || !model) return
+  writeFileSync(spec, `${text}\nworker 선택: \`${agent}\` \`${model}\` effort \`${value('--effort') ?? '기본'}\`. 행: impl-planned. 이유: 테스트. 후보 밖: 실행 경로 테스트용 가짜 모델.\n`)
+}
+
+export function launch(args: string[], shell = 'bash', fill = true, script = FUNCTION_RUNNER): Launch {
+  if (fill) fillSelection(args)
+  // 이 테스트의 호출은 각각 별도 띄우기다. 연속 시작의 제한은 머신 부하 테스트에서 본다
+  rmSync(join(env.ORCH_MACHINE_DIR!, 'worker-launch'), { recursive: true, force: true })
+  if (script === FUNCTION_RUNNER && shell === 'bash') {
+    const r = server.call(['--spec', spec, ...args], { env, cwd: process.cwd() })
+    return { code: r.code, stdout: r.stdout, stderr: r.stderr }
+  }
+  const done = spawnSync(shell, ['-c', 'exec "$NODE_BIN" --disable-warning=ExperimentalWarning "$@"', 'launch', script, '--spec', spec, ...args], {
+    env,
+    encoding: 'utf8',
+    timeout: 60_000,
+  })
+  return { code: done.status, stdout: done.stdout, stderr: done.stderr }
+}
+
+export function hasShell(shell: string): boolean {
+  return spawnSync(shell, ['-c', 'true']).status === 0
+}
+
+export function both(r: Launch): string {
+  return r.stdout + r.stderr
+}
