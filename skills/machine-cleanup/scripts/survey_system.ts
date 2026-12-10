@@ -297,6 +297,7 @@ function surveyToolCaches(): void {
   sizeOf(osJoin(HOME, '.gradle'))
   sizeOf(osJoin(HOME, '.m2'))
   sizeOf(osJoin(HOME, '.cache/uv'))
+  sizeOf(osJoin(HOME, '.cache/fos-skills/node-compile-cache'))
   sizeOf(osJoin(HOME, '.bun/install/cache'))
   if (which('pip3')) sizeOf(pyStrip(run(['pip3', 'cache', 'dir']) || ''))
   if (which('brew')) sizeOf(pyStrip(run(['brew', '--cache']) || ''))

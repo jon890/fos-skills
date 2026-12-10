@@ -9,6 +9,7 @@
 // 옵션은 위치 인자(RUNTIMES_JSON, 동작, REF) 앞에 둔다. 위치 인자는 이어진 덩어리 하나만 받는다.
 // RUNTIMES_JSON 은 `container_runtimes.ts --json-out FILE` 이 쓴 파일이고 ID 는 그 파일의 런타임 id 다. REF 는 `docker_images.ts` 줄 끝의 `rmi=` 값이다.
 // --images-json FILE 은 `survey_docker.ts` 가 쓴 이미지 조사 파일(`docker_images.ts --json-out`)이다. REF 대신 그 파일에서 --class 분류의 `rmi` 값을 모두 지운다.
+// 그 합계는 이미지 id 가 같은 행을 한 번만 센다. 태그가 둘인 이미지는 행마다 이미지 전체 크기가 적혀 있어 그대로 더하면 두 번 센다. id 가 없는 행은 각각 센다.
 // --class 는 `미사용` 이나 `확인 필요(최근 생성)` 이고, 거듭 주면 분류를 모두 합쳐 한 번에 지운다. `사용 중` 은 받지 않는다. 파일의 context 가 그 런타임의 context 와 다르면 입력 오류다.
 // 그 분류의 이미지가 없으면 아무것도 보내지 않고 0 으로 끝난다.
 // 명령은 그 런타임의 context 를 지정해(`docker --context <context> ...`) 보낸다. 사용자의 현재 context 설정은 바꾸지 않는다.
@@ -73,7 +74,7 @@ export const ACTIONS = ['builder-prune', 'rmi']
 // builder prune 의 시간 제한(초). 실측: 빌드 캐시 38.7GB(633개)에서 300초를 넘겼다(2026-11-20)
 export const BUILDER_PRUNE_TIMEOUT = 1800
 
-type ImageItem = { class: string; rmi: string; size_bytes: number | null }
+type ImageItem = { class: string; rmi: string; size_bytes: number | null; id: string | null }
 
 // 이미지 조사 파일을 읽어 {context, images} 를 돌려준다. 형식이 맞지 않으면 Error 다
 export function readImagesFile(text: string): { context: string | null; images: ImageItem[] } {
@@ -84,8 +85,26 @@ export function readImagesFile(text: string): { context: string | null; images: 
   for (const i of data.images) {
     if (i === null || typeof i !== 'object' || typeof i.class !== 'string' || typeof i.rmi !== 'string') throw bad
     if (i.size_bytes !== undefined && i.size_bytes !== null && typeof i.size_bytes !== 'number') throw bad
+    if (i.id !== undefined && i.id !== null && typeof i.id !== 'string') throw bad
   }
-  return { context: data.context ?? null, images: data.images.map((i: any) => ({ class: i.class, rmi: i.rmi, size_bytes: i.size_bytes ?? null })) }
+  return {
+    context: data.context ?? null,
+    images: data.images.map((i: any) => ({ class: i.class, rmi: i.rmi, size_bytes: i.size_bytes ?? null, id: typeof i.id === 'string' && i.id !== '' ? i.id : null })),
+  }
+}
+
+// 같은 이미지 id 의 크기는 한 번만 더한다. id 가 없으면 그 행은 따로 더한다
+export function uniqueImageBytes(items: { id: string | null; size_bytes: number | null }[]): number {
+  const seen = new Set<string>()
+  let total = 0
+  for (const item of items) {
+    if (item.id !== null) {
+      if (seen.has(item.id)) continue
+      seen.add(item.id)
+    }
+    total += item.size_bytes ?? 0
+  }
+  return total
 }
 
 // `docker system df --format '{{json .}}'` 의 Build Cache 크기(바이트). 읽지 못하면 null 이다
@@ -204,7 +223,7 @@ export function main(argv: string[]): number {
   write(1, apply ? '## 실행\n' : '## dry-run (변경 없음, 실제 삭제는 --apply)\n')
   write(1, `런타임: ${rt.label}(${rt.id}), context: ${rt.context}\n`)
   if (fromFile) {
-    const total = picked.reduce((sum, i) => sum + (i.size_bytes ?? 0), 0)
+    const total = uniqueImageBytes(picked)
     write(1, `대상: 이미지 조사 파일의 ${cls} ${picked.length}개, 합계 최대 ${formatSize(total)}\n`)
   }
   let failed = false

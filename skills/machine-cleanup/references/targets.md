@@ -78,6 +78,39 @@ node "$SKILL_DIR/scripts/delete_trash.ts" "$TRASH" --apply
 
 **`pnpm store prune` 은 참조되지 않는 패키지만 지운다.** store 대부분이 프로젝트에서 쓰이면 거의 줄지 않는다. 큰 확보량을 약속하지 않는다.
 
+## Node 컴파일 캐시
+
+Node 가 `NODE_COMPILE_CACHE` 로 `~/.cache/fos-skills/node-compile-cache` 에 남기는 컴파일 캐시다. 버전마다 폴더가 생기고, 옛 버전 폴더는 그 node 를 더 쓰지 않아도 남는다. `survey_system.ts` 의 도구 캐시 절이 이 디렉터리 크기를 보인다.
+
+| 대상 | 등급 | 이유 |
+| --- | --- | --- |
+| 실행 중인 node 가 쓰는 폴더 | 유지 | `module.getCompileCacheDir()` 가 가리키는 폴더다. 지금 도는 node 가 읽고, 프로세스가 끝날 때 다시 쓴다 |
+| 그 디렉터리 바로 아래의 다른 폴더 | 안전 | 다른 node 버전이 남긴 캐시다. 지우면 그 버전을 다시 쓸 때 캐시를 다시 만든다 |
+
+`$CACHE` 는 캐시 디렉터리고, `$KEEP` 은 이 명령을 돌리는 `node` 가 쓰는 폴더다. 디스크에 쌓이는 꼴은 node 구현 세부라 폴더 이름을 맞추지 않고, 실행 중인 node 에게 경로를 물어 그 폴더만 남긴다. `KEEP` 이 비어 있거나 `$CACHE` 바로 아래가 아니면 아무것도 지우지 않는다. 다른 버전의 node 가 실행 중이면 그 바이너리로 `KEEP` 을 구해 같은 방식으로 제외한 뒤에 지운다.
+
+첫 명령은 지울 폴더만 보인다. 승인 뒤에 둘째 명령을 돌린다.
+
+```bash
+CACHE="${HOME:?}/.cache/fos-skills/node-compile-cache"
+KEEP="$(NODE_COMPILE_CACHE="$CACHE" node -p "require('node:module').getCompileCacheDir()")"
+[ -n "$KEEP" ] && [ "$(dirname "$KEEP")" = "$CACHE" ] || { printf '%s\n' "실행 중인 node 의 컴파일 캐시 폴더를 정하지 못했다. 아무것도 지우지 않았다." >&2; exit 1; }
+find "$CACHE" -mindepth 1 -maxdepth 1 -type d -print | while IFS= read -r dir; do
+  [ "$dir" = "$KEEP" ] && continue
+  printf '%s\n' "$dir"
+done
+```
+
+```bash
+CACHE="${HOME:?}/.cache/fos-skills/node-compile-cache"
+KEEP="$(NODE_COMPILE_CACHE="$CACHE" node -p "require('node:module').getCompileCacheDir()")"
+[ -n "$KEEP" ] && [ "$(dirname "$KEEP")" = "$CACHE" ] || { printf '%s\n' "실행 중인 node 의 컴파일 캐시 폴더를 정하지 못했다. 아무것도 지우지 않았다." >&2; exit 1; }
+find "$CACHE" -mindepth 1 -maxdepth 1 -type d -print | while IFS= read -r dir; do
+  [ "$dir" = "$KEEP" ] && continue
+  rm -rf "${dir:?}"
+done
+```
+
 ## npx 캐시
 
 | 대상 | 등급 | 이유 |
@@ -130,7 +163,7 @@ node "$SKILL_DIR/scripts/delete_volumes.ts" "$VOLUMES" --apply --kind other   # 
 - 분류 가운데 일부만 승인받았으면 그 이미지 줄 끝의 `rmi=` 값을 REF 로 넘긴다. `docker rmi` 는 이미지마다 따로 불린다. 옵션은 위치 인자 앞에 둔다. 값을 고르는 규칙은 `docker_images.ts` 머리 주석이 소유한다.
 - 둘 다 dry-run 으로 먼저 보인 뒤 승인한 것만 `--apply` 로 지운다.
 - 오래됐거나 같은 이미지의 이전 버전, `<none>` 태그는 안전에 가깝다. 최근 하루 안에 만든 로컬 테스트 이미지는 확인 필요다.
-- 승인 질문에 이미지 확보량을 적을 때는 "최대" 로 적고 약속하지 않는다. 지우는 이미지가 남는 이미지와 레이어를 공유하면 실제 확보량이 훨씬 작다. 호스트 디스크의 실제 확보는 `runtime_reclaim.ts` 뒤에 잰다.
+- 승인 질문에 이미지 확보량을 적을 때는 "최대" 로 적고 약속하지 않는다. 지우는 이미지가 남는 이미지와 레이어를 공유하면 실제 확보량이 훨씬 작다. 같은 이미지에 태그가 둘이면 dry-run 합계는 이미지 id 로 한 번만 센다. 호스트 디스크의 실제 확보는 `runtime_reclaim.ts` 뒤에 잰다.
 - 확인용으로 받은 이미지(`alpine` 등)는 끝나고 지운다.
 
 `$IMAGES` 는 승인한 런타임의 `이미지 조사 파일:` 경로이고, `$REF` 는 일부만 지울 때 그 이미지의 `rmi=` 값이다.
@@ -188,7 +221,7 @@ find "$LOG_DIR" -type d -empty -delete
 `survey_sessions.ts` 의 「워크트리가 사라진 대화 기록」 절이 3일, 7일, 14일, 30일 넘은 묶음마다 개수와 크기를 보인다. 기준 일수는 사용자가 정한다.
 승인 질문에 묶음별 개수와 크기를 그대로 보이고, `harness-cleanup` 감사 자료가 준다는 점을 적는다.
 orch worker 워크트리가 머지 뒤 지워지면서 남은 기록이라 30일 기준 대화 기록 절보다 훨씬 많이 잡힌다.
-`delete_sessions.ts` 는 지우기 직전에 경로가 기록 폴더 바로 아래인지, `cwd` 가 여전히 없는지, 가장 늦은 수정 시각이 조사 때와 같은지 다시 확인하고 하나라도 다르면 남긴다.
+`delete_sessions.ts` 는 나이를 조사 JSON 의 `created`(조사 시각)로 계산한다. 삭제 시점의 시각으로 다시 재면, 조사 때 기준에 안 든 폴더가 그사이 나이를 먹어 승인받은 개수보다 많이 지워진다. 지우기 직전에 경로가 기록 폴더 바로 아래인지, `cwd` 가 여전히 없는지, 가장 늦은 수정 시각이 조사 때와 같은지 다시 확인하고 하나라도 다르면 남긴다.
 기본은 dry-run 이고 `--apply` 일 때만 지운다. 실패가 있으면 종료 코드가 1 이다. `cwd` 를 읽지 못한 폴더는 후보에 넣지 않는다.
 
 ```bash

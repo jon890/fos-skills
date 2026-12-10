@@ -5,7 +5,8 @@
 //   colima_trim.ts [--profile default] [--disk PATH] [--threshold-gib 4]
 //                  [--max-attempts 4] [--interval 60] [--max-seconds 100]
 //
-// VM 디스크 파일의 실제 점유 크기(`du -sk`)와 VM 안 `/mnt/lima-colima` 의 사용량을 비교한다.
+// VM 디스크 파일의 실제 점유 크기(`du -sk`)와 VM 안 마운트의 사용량을 비교한다.
+// 마운트는 프로필로 정한다. default 는 `/mnt/lima-colima`, 다른 프로필은 `/mnt/lima-colima-<프로필>` 이다.
 // 점유 크기가 사용량보다 기준값보다 더 크면 아직 비워지지 않은 블록이 남은 것으로 보고 잠시 기다렸다 다시 trim 한다.
 // volume 을 지운 직후에는 한 번에 덜 비워지는 경우가 있어(실측: 8GiB 만 trim, 1분 뒤 43.8GiB) 결과를 재서 재시도한다.
 // `--disk` 가 없으면 `~/.colima/_lima/_disks/colima/datadisk`(default 프로필) 나 `colima-<프로필>/datadisk` 를 쓴다.
@@ -62,8 +63,12 @@ const ENTRY: Entry = {
 }
 
 const GIB = 1024 ** 3
-const MOUNT = '/mnt/lima-colima'
 const TRIM_RE = /\((\p{Nd}+) bytes\) trimmed/gu
+
+// default 프로필의 VM 마운트는 /mnt/lima-colima 이고, 다른 프로필은 /mnt/lima-colima-<프로필> 이다
+export function mountPath(profile: string): string {
+  return profile === 'default' ? '/mnt/lima-colima' : `/mnt/lima-colima-${profile}`
+}
 
 class MeasureError extends Error {}
 
@@ -119,8 +124,9 @@ export type Measure = [number, number, number]
 
 // [디스크 파일 점유, VM 안 사용량, 호스트 여유] 를 바이트로 잰다. 실패하면 MeasureError 다
 function measure(profile: string, disk: string): Measure {
+  const mount = mountPath(profile)
   const du = parseDuBytes(run(['du', '-sk', disk]).stdout)
-  const df = run(['colima', 'ssh', '-p', profile, '--', 'df', '-B1', '--output=used', MOUNT])
+  const df = run(['colima', 'ssh', '-p', profile, '--', 'df', '-B1', '--output=used', mount])
   const used = parseUsedBytes(df.stdout)
   if (du === null || used === null) throw new MeasureError(`측정 실패: du=${du === null ? 'None' : du} df=${df.stderr.trim() || df.stdout.trim()}`)
   const stats = statfsSync(pyPath(expanduser('~')))
@@ -129,7 +135,7 @@ function measure(profile: string, disk: string): Measure {
 
 // sync 뒤에 fstrim -v 를 돌려 trim 한 바이트 수를 낸다
 function trim(profile: string): number {
-  const done = run(['colima', 'ssh', '-p', profile, '--', 'sh', '-c', `sync && sudo fstrim -v ${MOUNT}`])
+  const done = run(['colima', 'ssh', '-p', profile, '--', 'sh', '-c', `sync && sudo fstrim -v ${mountPath(profile)}`])
   if (done.code !== 0) throw new MeasureError(`fstrim 실패: ${done.stderr.trim() || done.stdout.trim()}`)
   return parseTrimBytes(done.stdout + done.stderr)
 }

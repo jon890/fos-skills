@@ -137,11 +137,11 @@ describe('큰 디렉터리와 도구 캐시', () => {
     const { home, run } = setup({
       extra: (b) => {
         const h = b.home
-        for (const d of ['.npm', '.npm/_npx', '.gradle', '.cache/uv', 'Library/Caches/ms-playwright', 'Library/Caches/ms-playwright-1', 'Library/Caches/other', 'pnpm-store', 'pipcache', 'brewcache']) mkdirSync(join(h, d), { recursive: true })
+        for (const d of ['.npm', '.npm/_npx', '.gradle', '.cache/uv', '.cache/fos-skills/node-compile-cache', 'Library/Caches/ms-playwright', 'Library/Caches/ms-playwright-1', 'Library/Caches/other', 'pnpm-store', 'pipcache', 'brewcache']) mkdirSync(join(h, d), { recursive: true })
         b.fake('pnpm', [{ args: ['store', 'path'], stdout: `${join(h, 'pnpm-store')}\n` }])
         b.fake('pip3', [{ args: ['cache', 'dir'], stdout: `${join(h, 'pipcache')}\n` }])
         b.fake('brew', [{ args: ['--cache'], stdout: `${join(h, 'brewcache')}\n` }])
-        b.fake('du', [duSize(join(h, '.npm'), 3000), duSize(join(h, '.npm/_npx'), 2900), duSize(join(h, '.gradle'), 40960), duSize(join(h, '.cache/uv'), 100), duSize(join(h, 'pnpm-store'), 2048), duSize(join(h, 'pipcache'), 12), duSize(join(h, 'brewcache'), 8), duSize(join(h, 'Library/Caches/ms-playwright'), 1100), duSize(join(h, 'Library/Caches/ms-playwright-1'), 1200)])
+        b.fake('du', [duSize(join(h, '.npm'), 3000), duSize(join(h, '.npm/_npx'), 2900), duSize(join(h, '.gradle'), 40960), duSize(join(h, '.cache/uv'), 100), duSize(join(h, '.cache/fos-skills/node-compile-cache'), 4 * 1024 * 1024), duSize(join(h, 'pnpm-store'), 2048), duSize(join(h, 'pipcache'), 12), duSize(join(h, 'brewcache'), 8), duSize(join(h, 'Library/Caches/ms-playwright'), 1100), duSize(join(h, 'Library/Caches/ms-playwright-1'), 1200)])
       },
     })
     const rows = section(run().stdout, '도구 캐시').split('\n').filter(Boolean)
@@ -151,6 +151,7 @@ describe('큰 디렉터리와 도구 캐시', () => {
       `  2.0M\t${join(home, 'pnpm-store')}`,
       `   40M\t${join(home, '.gradle')}`,
       `  100K\t${join(home, '.cache/uv')}`,
+      `  4.0G\t${join(home, '.cache/fos-skills/node-compile-cache')}`,
       `   12K\t${join(home, 'pipcache')}`,
       `    8K\t${join(home, 'brewcache')}`,
       `  1.1M\t${join(home, 'Library/Caches/ms-playwright')}`,

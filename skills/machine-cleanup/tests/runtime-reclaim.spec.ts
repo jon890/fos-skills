@@ -31,7 +31,7 @@ describe('REQ5 런타임별 회수', () => {
     assert.equal(done.code, 0, done.stderr)
     assert.ok(done.stdout.startsWith('Colima 프로필 work(colima:work): fstrim 으로 회수한다\n'), done.stdout)
     assert.ok(done.stdout.includes('시도 1: trim 43.8GiB\n'))
-    assert.deepEqual(fstrimCalls().map((c) => c.argv), [['ssh', '-p', 'work', '--', 'sh', '-c', 'sync && sudo fstrim -v /mnt/lima-colima']])
+    assert.deepEqual(fstrimCalls().map((c) => c.argv), [['ssh', '-p', 'work', '--', 'sh', '-c', 'sync && sudo fstrim -v /mnt/lima-colima-work']])
     assert.deepEqual(colima.calls()[0].argv, ['status', '-p', 'work'])
   })
 

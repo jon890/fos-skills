@@ -39,6 +39,7 @@ Java 로 빗대면 이 표가 enum 이고, 코드의 원본은 `scripts/containe
 ### `fstrim`
 
 **prune 해도 호스트 디스크는 바로 늘지 않는다.** VM 디스크 파일이 그대로라 trim 해야 반영된다.
+VM 안에서 trim 하는 마운트는 프로필로 정한다. default 프로필은 `/mnt/lima-colima` 이고, 다른 프로필은 `/mnt/lima-colima-<프로필>` 이다. `/mnt/lima-colima` 로 고정하면 default 가 아닌 프로필에서 fstrim 이 실패한다.
 **volume 을 지운 직후 이어서 돌리면 trim 이 덜 될 수 있다.** 스크립트는 `sync` 뒤에 `fstrim -v` 를 돌리고, 호스트 디스크 파일의 점유 크기와 VM 안 사용량의 차이가 기준값(기본 4GiB)보다 크면 기다렸다 다시 돈다.
 전체 시간은 `--max-seconds`(기본 100초)로 제한해 도구의 명령 시간 한도(120초) 안에 끝난다.
 종료 코드는 0 이 완료, 1 이 런타임 정지나 측정 실패, 2 가 횟수나 시간 상한까지 차이가 남은 경우다. 2 면 남은 차이를 사용자에게 보고한다.
@@ -52,5 +53,6 @@ Java 로 빗대면 이 표가 enum 이고, 코드의 원본은 `scripts/containe
 
 - Colima: 꺼진 상태로 건너뛴 뒤 켜 보니 전체 확보량 100Gi 가운데 50.9GiB 가 Docker 에서 나왔다. 그래서 꺼진 런타임을 건너뛰고 끝내지 않는다.
 - Colima trim: 이미지와 빌드 캐시를 지운 뒤 따로 돌린 trim 은 48.5GiB 를 비워 디스크 파일이 68G 에서 40G 가 됐다. volume 을 지운 직후 돌린 trim 은 8GiB 만 비웠고, 1분 뒤 다시 돌리자 43.8GiB 를 비워 호스트 여유가 17GiB 늘었다.
+- Colima 프로필 마운트(2026-12-10): default 가 아닌 프로필에서 `/mnt/lima-colima` 로 fstrim 하면 실패한다. `/mnt/lima-colima-<프로필>` 로 trim 하자 호스트 디스크가 3.4GiB 줄었다.
 - Docker Desktop(2026-11-11): 빌드 캐시 32.08GB 와 이미지 15개를 지운 뒤 `Docker.raw` 가 5.6G 로 저절로 줄었고 호스트 여유가 늘었다. 이 머신의 context 는 `desktop-linux` 이고 `/var/run/docker.sock` 은 `~/.docker/run/docker.sock` 링크다.
 - Docker Desktop 의 `Docker.raw` 는 희소 파일이라 `ls` 크기(논리 크기)가 아니라 `du` 점유 크기로 잰다.

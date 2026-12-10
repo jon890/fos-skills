@@ -549,7 +549,7 @@ describe('delete_sessions 입력 검사', () => {
     const file = write(join(old, 'a.jsonl'), `${JSON.stringify({ cwd: gone })}\n`)
     const t = Math.floor(Date.now() / 1000) - 30 * 86400
     utimesSync(file, t, t)
-    const input = write(join(box.root, 'o.json'), JSON.stringify({ base, orphans: [{ path: old, cwd: gone, newest_mtime: t, size_bytes: 1 }, { path: old, cwd: gone, newest_mtime: 'x' }] }))
+    const input = write(join(box.root, 'o.json'), JSON.stringify({ base, created: t, orphans: [{ path: old, cwd: gone, newest_mtime: t, size_bytes: 1 }, { path: old, cwd: gone, newest_mtime: 'x' }] }))
     const done = box.run('delete_sessions', [input, '--older-than-days', '14', '--apply'])
     assert.equal(done.code, 2)
     assert.ok(existsSync(old))
