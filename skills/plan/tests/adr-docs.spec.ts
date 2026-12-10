@@ -792,6 +792,18 @@ describe("ADR_POLICY_TYPE", () => {
     assert.equal(warned(run(root, "check", "--changed-since", "main").err).length, 1);
   });
 
+  test("커밋한 새 ADR 을 작업 트리에서 이름만 바꿔도 새 ADR 로 보고 경고한다", () => {
+    const root = repo({ "docs/adr/001-a.md": typed("ADR-001", "architecture") });
+    git(root, "checkout", "-qb", "feature");
+    write(root, { "docs/adr/002-b.md": typed("ADR-002", "domain-policy") });
+    git(root, "add", "-A");
+    git(root, "commit", "-qm", "add");
+    git(root, "mv", "docs/adr/002-b.md", "docs/adr/002-renamed.md");
+    const lines = warned(run(root, "check", "--changed-since", "main").err);
+    assert.equal(lines.length, 1, lines.join("\n"));
+    assert.ok(lines[0].includes("docs/adr/002-renamed.md:4: ADR_POLICY_TYPE"));
+  });
+
   test("기준에 있던 domain-policy ADR 은 고치거나 이름을 바꿔도 경고하지 않는다", () => {
     const root = repo({ "docs/adr/001-a.md": typed("ADR-001", "domain-policy"), "docs/adr/002-b.md": typed("ADR-002", "domain-policy") });
     git(root, "checkout", "-qb", "feature");

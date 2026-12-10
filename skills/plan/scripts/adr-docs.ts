@@ -1008,6 +1008,8 @@ export function parsePorcelain(text: string, changes: Changes) {
       const from = parts[++i];
       if (xy.includes("R") && from) changes.gone.add(from);
       changes.changed.add(path);
+      // 커밋한 새 파일을 작업 트리에서 옮기면 새 경로가 새 파일 표시를 이어받는다
+      if (from && changes.added?.delete(from)) changes.added.add(path);
     } else if (xy.includes("D")) changes.gone.add(path);
     else {
       changes.changed.add(path);
