@@ -652,12 +652,12 @@ export function hasPendingDelivery(record: RequestRecord): boolean {
 
 type DeliveryRetry = { record: RequestRecord | null; boards: BoardOutcome[]; error?: string; unconfirmed?: true }
 
-// 전달 미확인인 일반 요청은 알림이 확인된 뒤에만 보드를 만든다. 확인되면 delivery_state 칸을 지운다.
+// 전달 미확인인 일반 요청은 알림이 확인된 뒤에만 보드를 만든다.
+// 확인되면 delivery_state 칸을 지우고 응답 버전을 올린다. 보드가 없어도 올린다. 보낸 쪽은 그 버전으로 전달 확인을 본다.
 function confirmPlainDelivery(record: RequestRecord, main: string): DeliveryRetry {
   const sent = requestNotice(main, 'REQUEST', record, requestText(record))
   if (!sent.ok) return { record, boards: [], error: sent.error, ...(sent.unconfirmed ? { unconfirmed: true as const } : {}) }
-  const confirmed = withoutDeliveryState(record)
-  writeRequest(confirmed)
+  const confirmed = updateResponse(withoutDeliveryState(record), {})
   const synced = syncBoards(confirmed)
   return { record: synced.record, boards: synced.outcomes }
 }

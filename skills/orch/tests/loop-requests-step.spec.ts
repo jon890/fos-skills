@@ -232,6 +232,18 @@ test('전달 미확인인 일반 요청은 다음 틱에 다시 보내고 확인
   assert.equal(sends().length, 1)
 })
 
+test('보드 파일이 없어도 전달이 확인되면 응답 버전을 올린다', async () => {
+  const at = new Date().toISOString()
+  const file = record({ created_at: at, delivery_state: 'pending', response_version: 1, board: { to: 'req-repo-1', from: null, pending: ['to'] } })
+  await notifyUnacked(ctx(), state)
+  const saved = JSON.parse(readFileSync(file, 'utf8'))
+  assert.equal(saved.delivery_state, undefined)
+  assert.equal(saved.response_version, 2)
+  assert.equal(sends().length, 1)
+  await notifyUnacked(ctx(), state)
+  assert.equal(sends().length, 1)
+})
+
 test('전달 미확인 요청의 다시 보내기가 거절돼도 기록을 지우지 않는다', async () => {
   const at = new Date().toISOString()
   const file = record({ created_at: at, delivery_state: 'pending', board: { to: 'req-repo-1', from: null, pending: ['to'] } })
