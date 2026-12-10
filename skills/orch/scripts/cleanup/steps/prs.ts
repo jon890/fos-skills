@@ -207,7 +207,7 @@ export function protectedReason(repo: string, branch: string, base: string): str
   // 열린 PR 의 base 목록을 저장소마다 한 번 읽는다. 읽지 못했거나 잘렸으면 이 이름만 따로 묻는다
   const bases = lookupOf(repo).openBases()
   if (bases) return bases.has(branch) ? '다른 열린 PR 의 base 이거나 조회 실패' : null
-  const done = gh(['pr', 'list', '--state', 'open', '--base', branch, '--json', 'number', '--jq', 'length'], { cwd: repo })
+  const done = gh(['pr', 'list', '--state', 'open', '--base', branch, '--json', 'number', '--jq', 'length'], { cwd: repo, cache: false })
   if (done.code !== 0 || (done.stdout.trim() !== '' && done.stdout.trim() !== '0')) return '다른 열린 PR 의 base 이거나 조회 실패'
   return null
 }

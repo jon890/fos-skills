@@ -319,7 +319,7 @@ export function unreflectedEvents(repo: string, options: { messages?: () => Json
       const add = (row: Row) => {
         if (typeof row.mergedAt === 'string' && row.mergedAt) found.set(String(row.number), { mergedAt: row.mergedAt, mergeCommit: String(row.mergeCommit?.oid ?? '') })
       }
-      const list = ghJson<Row[]>(['pr', 'list', '--state', 'merged', '--limit', '100', '--json', 'number,mergedAt,mergeCommit'], { cwd: root })
+      const list = ghJson<Row[]>(['pr', 'list', '--state', 'merged', '--limit', '100', '--json', 'number,mergedAt,mergeCommit'], { cwd: root, prHistory: false })
       if (list.ok && Array.isArray(list.data)) for (const row of list.data) if (prs.includes(String(row.number))) add(row)
       for (const pr of prs.filter((one) => !found.has(one))) {
         checkDeadline(deadline)

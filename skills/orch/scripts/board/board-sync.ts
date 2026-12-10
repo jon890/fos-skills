@@ -461,7 +461,7 @@ export function main(argv: string[]): number {
     return tagStates.get(num) ?? null
   }
   const mergedPrForBranch = (branch: string): Pr | undefined => {
-    const got = ghJson<Pr[]>(['pr', 'list', '--state', 'merged', '--head', branch, '--limit', '100', '--json', 'number,headRefName,state,title'], { cwd: repo })
+    const got = ghJson<Pr[]>(['pr', 'list', '--state', 'merged', '--head', branch, '--limit', '100', '--json', 'number,headRefName,state,title'], { cwd: repo, prHistory: false })
     return got.ok && Array.isArray(got.data) ? got.data.find((pr) => pr.headRefName === branch && pr.state === 'MERGED') : undefined
   }
   const changed: string[] = []

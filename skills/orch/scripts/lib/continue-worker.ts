@@ -136,7 +136,7 @@ function launchedSince(repo: string, spec: string, branch: string): number | nul
 
 // 브랜치에 since 뒤 MERGED PR 이 있는지. since 가 null 이면 머지된 PR 이 하나라도 있는지다. 조회가 실패하면 error
 function mergedPrOf(repo: string, branch: string, since: number | null): { ok: true; merged: boolean } | { ok: false; error: string } {
-  const got = ghJson<Json[]>(['pr', 'list', '--head', branch, '--state', 'merged', '--json', 'number,headRefName,mergedAt', '--limit', '5'], { cwd: repo })
+  const got = ghJson<Json[]>(['pr', 'list', '--head', branch, '--state', 'merged', '--json', 'number,headRefName,mergedAt', '--limit', '5'], { cwd: repo, prHistory: false })
   if (!got.ok) return got
   if (!Array.isArray(got.data)) return { ok: false, error: 'gh pr list 의 출력이 목록이 아니다' }
   return { ok: true, merged: got.data.some(item => item && typeof item.number === 'number' && item.headRefName === branch &&

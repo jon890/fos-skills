@@ -203,7 +203,7 @@ function mergedPrs(root: string, base: string, tip: string, commits: { sha: stri
     if (!number) {
       // 목록이 한도까지 찼으면 목록 밖의 rebase PR 일 수 있어 SHA 로 찾는다. 찾지 못한 커밋(직접 push, rebase 중간 커밋)은 건너뛴다
       if (list.data.length < LIST_LIMIT) continue
-      const search = ghJson<Row[]>(['pr', 'list', '--state', 'merged', '--base', base, '--search', sha, '--limit', '5', '--json', LIST_FIELDS], { cwd: root })
+      const search = ghJson<Row[]>(['pr', 'list', '--state', 'merged', '--base', base, '--search', sha, '--limit', '5', '--json', LIST_FIELDS], { cwd: root, prHistory: false })
       if (!search.ok || !Array.isArray(search.data)) return null
       const hit = search.data.find((one) => one.mergeCommit?.oid === sha)
       if (!hit) continue
