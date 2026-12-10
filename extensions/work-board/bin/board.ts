@@ -102,7 +102,8 @@
 //   steps 와 진행률에서 빼고 PR 줄을 진행률에 더한다(머지된 줄 수/전체 줄 수). clear-done 은 이런 항목을 건너뛴다.
 //   feature-advance --pr-rows <JSON> --design <커밋> 은 설계 단계 완료와 표의 PR 줄 생성을 한 번에 저장한다(--add 와 함께 쓰지 않는다).
 //     --pr-row <번호> --repo <저장소> 를 함께 주면 첫 표를 만드는 PR 의 머지도 해당 줄에 적는다.
-//   pr-rows-apply <id> --pr-rows <JSON> --design <커밋> [--if-design <앞 커밋>] [--pr N] 은 단계 줄을 두고 표만 다시 맞춘다. 같은 커밋이면 쓰지 않는다.
+//   pr-rows-apply <id> --pr-rows <JSON> --design <커밋> [--if-design <앞 커밋>] [--pr N] [--links JSON] 은 단계 줄을 두고 표만 다시 맞춘다. 같은 커밋이면 표는 쓰지 않는다.
+//     --links 는 { number, pr, merged } 목록이다. 표에 있는 줄에만 PR 을 걸고, merged 가 참이면 머지로 적는다. 없는 번호는 건너뛴다. 머지를 되돌리지 않는다. 저장소 경로는 빈 글이다.
 //     옛 줄과 새 줄은 이름으로 맞춘다. 표에서 빠진 줄 가운데 머지된 줄과 끝나지 않은 PR 이 걸린 줄은 남기고, PR 없는 미머지 줄은 지우며 그 줄의 워커 배정도 푼다.
 //     결과 JSON: {"pr-rows": {"created", "kept", "removed", "unassigned"}}. kept 는 열린 PR 이 걸려 표 뒤에 남긴 줄이다.
 //     배정이 풀린 워커 줄에는 pr-row-lost 를 남기고 다시 배정하면 지운다. orch 가 이 표시와 표에서 빠진 미머지 줄을 코디네이터에게 알린다.
@@ -129,7 +130,7 @@ import { dirname } from 'node:path'
 import { parseArgs } from 'node:util'
 import { LockTimeout, withFileLock, type Lock } from '../../../modules/file-lock.ts'
 import { FIELDS, GET_FIELDS, LEAD_MARK, adoptsAskStage, stepSource, fieldText, itemTitle, linesRev, normalizeLine, normalizeLines, prRowsRev, type Line } from '../../../modules/work-board/item.ts'
-import { OPEN_ORDER, addRowPr, applyTable, handLineRow, hasPrRows, hiddenStageLine, laterStage, mergeRowPr, pickRow, prRowsOf, rowCore, rowLabel, rowMerged, rowText, rowViews, rowsItemDone, rowsOfPr, rowsProgress, setWorkerRow, settleRows, type MergedTablePr, type PrRow, type RowMove, type TableRow } from '../../../modules/work-board/pr-rows.ts'
+import { OPEN_ORDER, addRowPr, applyTable, handLineRow, hasPrRows, hiddenStageLine, laterStage, mergeRowPr, pickRow, prRowsOf, rowCore, rowLabel, rowMerged, rowText, rowViews, rowsItemDone, rowsOfPr, rowsProgress, samePr, setWorkerRow, settleRows, type MergedTablePr, type PrRow, type RowMove, type TableRow } from '../../../modules/work-board/pr-rows.ts'
 import { defaultBoardPath } from '../../../modules/work-board/path.ts'
 import { isBoardPriority } from '../../../modules/work-board/priority.ts'
 import { featureStageLineHead, featureStageOfLine, openFeatureStageLine } from '../../../skills/orch/scripts/core/feature-stages.ts'
@@ -160,7 +161,7 @@ const AUTO_FLAG = /^(merge|link|check):([1-9]\d*)$/
 const AUTO_EXTEND_MS = 60 * 60 * 1000
 const USAGE =
   '사용법: board.ts {set,detail-edit,detail-add,step,steps,mark,del,list,step-edit,step-add,step-mark,view,get,item,items,del-done,clear-done,worker-add,worker-end,worker-set,worker-link,feature-advance,pr-rows-apply,pr-row,pr-row-sync,pr-row-merge,undo,step-check} [id] [status] [--undo] [--title T] [--owner O] [--pr P] [--worktree W] [--branch B] ' +
-  '[--dispatch D] [--keep-current ROLE] [--keep-dispatch D] [--clear] [--exact] [--all] [--except ID,ID] [--if-rev REV] [--create-only] [--event "PR 사건"] [--task URL] [--task-ref REF] [--fill] [--if-task-ref REF] [--progress N/M] [--stages S] [--priority N|none] [--request-from R] [--request-to R] [--issue URL] [--claim 글] [--handoff 번호] [--if-handoff 번호] [--detail D] [--next N] [--auto K:N] [--auto-extend K:N] [--run C] [--expect E] [--pr-rows JSON] [--design 커밋] [--if-design 커밋] [--if-pr-rev 지문] [--facts JSON] [--pr-row 번호] [--row-pr PR] [--repo R] [--row-id R] [--wait 문구] [--assign W] [--drop] [--file F]'
+  '[--dispatch D] [--keep-current ROLE] [--keep-dispatch D] [--clear] [--exact] [--all] [--except ID,ID] [--if-rev REV] [--create-only] [--event "PR 사건"] [--task URL] [--task-ref REF] [--fill] [--if-task-ref REF] [--progress N/M] [--stages S] [--priority N|none] [--request-from R] [--request-to R] [--issue URL] [--claim 글] [--handoff 번호] [--if-handoff 번호] [--detail D] [--next N] [--auto K:N] [--auto-extend K:N] [--run C] [--expect E] [--pr-rows JSON] [--design 커밋] [--links JSON] [--if-design 커밋] [--if-pr-rev 지문] [--facts JSON] [--pr-row 번호] [--row-pr PR] [--repo R] [--row-id R] [--wait 문구] [--assign W] [--drop] [--file F]'
 // --help 가 내는 글. 사용법 줄 뒤에 머리 설명을 붙인다
 const HELP = `${USAGE}
 쓰기 잠금: <보드 파일>.lock, 5초 대기, 30초 뒤 넘겨받기. list, steps, view, get, item, items 는 잠그지 않는다.
@@ -182,7 +183,7 @@ const HELP = `${USAGE}
     (PR 줄의 진행 문구와 기다림을 적는다. 빈 값은 지운다. 표에서 빠진 줄은 --row-id 로 고른다)
   board.ts pr-row <id> --row-id R --drop
     (표에서 빠진 줄을 치운다. 그 줄의 PR 을 머지 없이 닫은 뒤에 쓴다)
-  board.ts pr-rows-apply <id> --pr-rows JSON --design 커밋 [--if-design 앞 커밋] [--pr N]   (설계의 PR 나눔 표로 PR 줄을 다시 맞춘다)
+  board.ts pr-rows-apply <id> --pr-rows JSON --design 커밋 [--if-design 앞 커밋] [--pr N] [--links JSON]   (설계의 PR 나눔 표로 PR 줄을 다시 맞춘다. --links 는 줄에 PR 과 머지를 적는다)
   board.ts pr-row-merge <id> --pr N [--repo R] [--if-pr-rev 지문]   (PR 줄에 걸린 PR 의 머지를 반영한다)
   board.ts pr-row-sync <id> --facts JSON   (PR 줄의 자동 상태를 갱신한다)
   worker-add --pr-row 번호 | --row-pr PR 은 워커 줄을 PR 줄에 배정하고, worker-link --repo R 은 그 줄에 PR 을 더한다
@@ -320,6 +321,41 @@ function parseTable(raw: string): TableRow[] {
   if (!Array.isArray(value) || value.length === 0 || !value.every(ok)) throw new Refused('--pr-rows 는 { number, name, requirements, predecessors } 의 비지 않은 목록이다')
   if (new Set(value.map((row) => row.name.trim())).size !== value.length) throw new Refused('--pr-rows 의 이름이 중복됐다')
   return value
+}
+
+type RowLink = { number: number; pr: number; merged: boolean }
+
+// 쓰기 전에 검사한다. 경로 같은 다른 칸은 줄에 남기지 않는다
+function parseLinks(raw: string): RowLink[] {
+  let value: unknown
+  try { value = JSON.parse(raw) } catch { throw new Refused('--links 는 JSON 목록이다') }
+  const ok = (link: unknown): link is RowLink => {
+    if (link === null || typeof link !== 'object') return false
+    const row = link as RowLink
+    return Number.isInteger(row.number) && row.number >= 1 && Number.isInteger(row.pr) && row.pr >= 1 && typeof row.merged === 'boolean'
+  }
+  if (!Array.isArray(value) || !value.every(ok)) throw new Refused('--links 는 { number, pr, merged } 목록이다')
+  return value.map((link) => ({ number: link.number, pr: link.pr, merged: link.merged }))
+}
+
+// 표에 있는 줄에만 PR 을 건다. 바뀌었으면 줄 상태와 항목 상태를 다시 맞추고 true
+function applyLinks(item: Item, links: RowLink[]): boolean {
+  const rows = prRowsOf(item)
+  let changed = false
+  for (const link of links) {
+    const row = rows.find((one) => one.number === link.number)
+    if (!row) continue
+    if (addRowPr(row, '', link.pr)) changed = true
+    const pr = row.prs.find((one) => samePr(one, '', link.pr))
+    if (link.merged && pr && pr.merged !== true) {
+      pr.merged = true
+      changed = true
+    }
+  }
+  if (!changed) return false
+  settleRows(item)
+  settleStatus(item)
+  return true
 }
 
 // 표를 적용하고 항목 상태를 맞춘다. 줄이 모두 머지됐고 남은 단계가 없을 때만 done 이다
@@ -496,6 +532,7 @@ type Args = {
   auto?: { kind: string; pr: string; extend: boolean }
   prRows?: string
   design?: string
+  links?: string
   ifDesign?: string
   ifPrRev?: string
   facts?: string
@@ -565,6 +602,7 @@ function parse(argv: string[]): Args | 'help' {
     expect: { type: 'string' },
     'pr-rows': { type: 'string' },
     design: { type: 'string' },
+    links: { type: 'string' },
     'if-design': { type: 'string' },
     'if-pr-rev': { type: 'string' },
     facts: { type: 'string' },
@@ -577,7 +615,7 @@ function parse(argv: string[]): Args | 'help' {
     drop: { type: 'boolean' },
   } as const
   // PR 줄 옵션은 온 이름으로만 받아 기존 줄임말(--w 는 --worktree, --d 는 여러 옵션)을 지킨다
-  const ROW_OPTIONS = ['pr-rows', 'design', 'if-design', 'if-pr-rev', 'facts', 'pr-row', 'row-pr', 'repo', 'row-id', 'wait', 'assign', 'drop']
+  const ROW_OPTIONS = ['pr-rows', 'design', 'links', 'if-design', 'if-pr-rev', 'facts', 'pr-row', 'row-pr', 'repo', 'row-id', 'wait', 'assign', 'drop']
   // feature-advance 옵션은 온 이름으로 받아 기존 줄임말(예: --s 는 --stages)을 지킨다.
   const args = expand(argv, [...Object.keys(options), 'help'], ['undo', 'exact', 'all', 'fill', 'help', 'clear', 'create-only', 'final', 'feature-report', 'drop'], ['done', 'add', 'status', 'final', 'report', 'feature-report', ...ROW_OPTIONS])
   // argparse 처럼 다른 인자가 틀려도 -h 나 --help(줄임 포함)가 `--` 앞에 있으면 도움말이 먼저다
@@ -626,6 +664,7 @@ function parse(argv: string[]): Args | 'help' {
       (values['pr-rows'] !== undefined && values.add !== undefined) || (values.design !== undefined && !values.design.trim())) throw new Error('--pr-rows 와 --design 은 feature-advance(--add 없이)와 pr-rows-apply 에 함께 준다')
   if (cmd === 'pr-rows-apply' && (!id || status !== undefined || values['pr-rows'] === undefined || (values.pr !== undefined && !/^[1-9]\d*$/.test(values.pr)))) throw new Error('pr-rows-apply 에는 id, --pr-rows, --design 이 필요하다')
   if (values['if-design'] !== undefined && cmd !== 'pr-rows-apply') throw new Error('--if-design 은 pr-rows-apply 에만 쓴다')
+  if (values.links !== undefined && cmd !== 'pr-rows-apply') throw new Error('--links 는 pr-rows-apply 에만 쓴다')
   if (values['if-pr-rev'] !== undefined && !['feature-advance', 'pr-row-merge'].includes(cmd)) throw new Error('--if-pr-rev 는 feature-advance, pr-row-merge 에만 쓴다')
   if (cmd === 'pr-row-merge' && (!id || status !== undefined || !/^[1-9]\d*$/.test(values.pr ?? ''))) throw new Error('pr-row-merge 에는 id 와 PR 번호 하나(--pr)가 필요하다')
   if (cmd === 'pr-row-sync' && (!id || status !== undefined || values.facts === undefined)) throw new Error('pr-row-sync 에는 id 와 --facts 가 필요하다')
@@ -661,7 +700,7 @@ function parse(argv: string[]): Args | 'help' {
   for (const key of FIELDS) if (values[key] !== undefined) fields[key] = values[key]
   const auto = autoValue === undefined ? undefined : { kind: AUTO_FLAG.exec(autoValue)![1], pr: AUTO_FLAG.exec(autoValue)![2], extend: values['auto-extend'] !== undefined }
   return { auto, cmd, id, status: values.status ?? status, text, featureSteps: values['feature-steps'], todoSteps: values['todo-steps'], featureStages: values['feature-stage'], advanceDone: values.done, advanceAdd: values.add, advanceFinal: values.final, report: values.report, featureReport: values['feature-report'], dispatch: values.dispatch, keepCurrent: values['keep-current'], keepDispatch: values['keep-dispatch'], clear: values.clear, run: values.run, expect: values.expect, fill: values.fill, ifTaskRef: values['if-task-ref'], undo: values.undo ?? false, exact: values.exact ?? false, all: values.all ?? false, except: values.except?.split(',').map((one) => one.trim()).filter(Boolean), ifRev: values['if-rev'], ifHandoff: values['if-handoff'], createOnly: values['create-only'], event: values.event, condition, fields, priority: values.priority, detail: values.detail, next: values.next, file: values.file,
-    prRows: values['pr-rows'], design: values.design, ifDesign: values['if-design'], ifPrRev: values['if-pr-rev'], facts: values.facts, prRow: values['pr-row'], rowPr: values['row-pr'], repo: values.repo, rowId: values['row-id'], wait: values.wait, assign: values.assign, drop: values.drop === true }
+    prRows: values['pr-rows'], design: values.design, links: values.links, ifDesign: values['if-design'], ifPrRev: values['if-pr-rev'], facts: values.facts, prRow: values['pr-row'], rowPr: values['row-pr'], repo: values.repo, rowId: values['row-id'], wait: values.wait, assign: values.assign, drop: values.drop === true }
 }
 
 // pr 칸과 merged-pr 칸의 저장 값. PR 번호 하나면 숫자, 여럿이면 「492, 495」 문자열이다. PR 번호만 든 값이 아니면 그대로 둔다
@@ -1214,12 +1253,18 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
   if (a.cmd === 'pr-rows-apply') {
     const item = find(board, id)
     if (!item) throw new Refused(`항목이 없다: ${id}`)
+    // 틀린 --links 는 표를 쓰기 전에 거절한다
+    const links = a.links === undefined ? null : parseLinks(a.links)
     const pr = a.fields.pr
-    // 같은 커밋은 한 번만 적용한다. 줄 머지와 재설계를 함께 가진 PR 이 있어 merged-pr 은 보지 않는다
-    if (item['pr-rows-design'] === a.design || (pr && undonePrs(item).includes(pr))) return false
+    // 같은 커밋은 표를 다시 쓰지 않는다. --links 가 있으면 그 줄의 PR 과 머지만 적는다
+    if (item['pr-rows-design'] === a.design || (pr && undonePrs(item).includes(pr))) {
+      if (!links?.length || !applyLinks(item, links)) return false
+      return { 'pr-rows': { linked: true } }
+    }
     if (a.ifDesign !== undefined && String(item['pr-rows-design'] ?? '') !== a.ifDesign) throw new Refused(`읽은 뒤 ${id} 의 설계 반영이 바뀌어 저장하지 않았다. 다시 읽어 판정한다`)
     const applied = applyDesign(item, a.prRows!, a.design!)
     if (pr && !mergedPrs(item).has(pr)) movePrToMerged(item, pr)
+    if (links?.length && applyLinks(item, links)) return { 'pr-rows': { ...(applied['pr-rows'] as Record<string, unknown>), linked: true } }
     return applied
   }
   if (a.cmd === 'pr-row-merge') {

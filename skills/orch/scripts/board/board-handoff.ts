@@ -46,6 +46,8 @@
 //     기능 스펙과 담당 경로가 이 저장소 안의 파일을 가리키면 저장소 상대 경로로 바꾼다.
 //     board.pr_row 가 있으면 기준 브랜치(브랜치 없는 인계는 origin/main) 설계의 PR 나눔 표로 받은 항목의 PR 줄을 만든다.
 //     표에 그 번호가 없으면 지시서에서 뺀다. 없는 번호를 두면 띄우기 검사가 받는 항목에 PR 줄이 없다고 거절한다.
+//     메시지에 pr_rows 칸이 있으면 만든 줄에 그 PR 을 걸고, 머지된 줄은 머지로 적는다. 저장소 경로는 칸에 없다.
+//     표가 없고 지시서의 첫 단계가 technical-design 도 implementation 1 도 아니면, 받은 항목에 그 기능 단계 줄을 만든다.
 //     브랜치가 달라 받기 전에 돌아가는 요청은 저장하지 않는다. 다음 --sync 가 다시 저장한다.
 //     맡지 못하면 항목을 작업 대기로 두고 이유를 알린다. 같은 인계가 다시 오면 항목을 더하지 않고 기존 상태의 회신을 보낸다.
 //   회신: 보낸 코디네이터가 지금 등록한 상대이고 수신 맥이 맡은 쪽으로 보이면 인계 번호가 그대로인 원본 항목만 내린다.
@@ -55,7 +57,8 @@
 //   HANDOFF-RECEIVED <항목> <번호>, HANDOFF-DONE <항목> <번호> <설명>,
 //   HANDOFF-WAIT <항목|번호> <이유>, HANDOFF-REFUSED <이유>, HANDOFF-SKIP <메시지 id> <이유>, 끝 줄 HANDOFF-SYNC <처리한 수>,
 //   HANDOFF-STOPPED <항목> <워크트리>, HANDOFF-WIP <항목> <커밋>, HANDOFF-RETURN-FAILED <항목> <번호> <이유>(보낸 쪽과 받은 쪽 모두),
-//   HANDOFF-ADDRESS <상대 id> <옛 주소> <새 주소>, HANDOFF-PR-ROWS <항목> <설계 표로 맞춘 줄 또는 지시서에서 뺀 이유>.
+//   HANDOFF-ADDRESS <상대 id> <옛 주소> <새 주소>, HANDOFF-PR-ROWS <항목> <설계 표로 맞춘 줄 또는 지시서에서 뺀 이유>,
+//   HANDOFF-STAGE <항목> <만든 기능 단계 줄 또는 만들지 못한 이유>.
 // 종료 코드: 0 성공(--sync 는 기다리는 일이 있어도 0), 1 송신을 거절했거나 보내지 못했다, 2 사용법 오류
 
 import { spawnSync } from 'node:child_process'
@@ -66,6 +69,8 @@ import { boardPath } from '../lib/board-file.ts'
 import { BOARD_BIN, readBoard } from '../lib/board.ts'
 import { assignee, claimContext, claimIssue, claimText, ClaimError, handOverIssue, issueTitle, parseIssueUrl, readClaims, sameSide, selfMac, type ClaimContext } from '../lib/claims.ts'
 import { senderOf } from '../core/message-fields.ts'
+import { featureStageOfLine, featureStageText, parseFeatureStages } from '../core/feature-stages.ts'
+import { prRowsOf } from '../../../../modules/work-board/pr-rows.ts'
 import { locked } from '../lib/flock.ts'
 import { readLaunch } from '../lib/launched.ts'
 import { git } from '../lib/git.ts'
@@ -73,7 +78,7 @@ import { endByHandoff, recordSend } from '../lib/handoff-ledger.ts'
 import {
   activeSend, ADDRESS_SUBJECT, finished, formatMessage, formatReturnFailed, lockFile, newHandoffId, parseAddress, parseMessage, parseReturnFailed, readRecord, readRecords, readSeen, recordedAtOf,
   remoteSender, removeRecord, RETURN_FAILED_SUBJECT, RETURN_REASONS, summaryProblem, writeRecord, writeSeen,
-  type HandoffMessage, type HandoffRecord, type Peer, type ReturnReason,
+  type HandoffMessage, type HandoffPrLink, type HandoffRecord, type Peer, type ReturnReason,
 } from '../lib/handoff-records.ts'
 import { adoptLinkedIssue, readIssues, repoKey } from '../lib/issues.ts'
 import { issueKey } from '../core/issue-text.ts'
@@ -257,7 +262,9 @@ function deliver(env: Env, record: HandoffRecord, itemId: string, ctx: ClaimCont
   const over = taken ? { ok: true as const, state: now } : handOverIssue(ctx, { id: env.peer.id, name: env.peer.environment }, record.id)
   if (!over.ok) throw new Refused(`넘김 댓글을 달지 못했다: ${over.reason}. 인계 기록 ${record.id} 는 남았다`)
   boardSet(env, [itemId, '--handoff', record.id, '--claim', claimText(over.state)])
-  const sent = sendMessage(env, { kind: 'request', id: record.id, issue: record.issue, issueSource: record.issueSource, branch: record.branch, commit: record.commit, from: env.selfId, to: env.peer.id, summary: record.summary, ...(record.specs && record.specs.length > 0 ? { specs: record.specs } : {}) })
+  // 재전송도 지금 보드의 PR 줄을 읽는다. 기록에 남기지 않아 앞 전송 뒤의 머지가 다음 메시지에 들어간다
+  const rows = handoffPrLinks(findItem(env, itemId))
+  const sent = sendMessage(env, { kind: 'request', id: record.id, issue: record.issue, issueSource: record.issueSource, branch: record.branch, commit: record.commit, from: env.selfId, to: env.peer.id, summary: record.summary, ...(record.specs && record.specs.length > 0 ? { specs: record.specs } : {}), ...(rows.length > 0 ? { rows } : {}) })
   if (!sent.ok) {
     say(`HANDOFF-REFUSED 인계 ${record.id} 를 보내지 못했다: ${sent.error}. 원본과 기록은 남았다. 같은 명령으로 다시 보낸다`)
     return 1
@@ -461,8 +468,51 @@ function designCommit(repo: string, branch: string, commit: string): string | nu
   return null
 }
 
-// 보낸 쪽 PR 줄 번호는 받은 항목에 없다. 기준 브랜치 설계 표로 줄을 만들고, 표에 없는 번호는 지시서에서 뺀다
-function restoreReceivedPrRows(env: Env, record: HandoffRecord, files: string[]): void {
+// 보내는 쪽 PR 줄에서 번호와 PR 번호와 머지 여부만 고른다. 경로와 표에서 빠진 줄은 보내지 않는다
+function handoffPrLinks(item: Record<string, unknown> | undefined): HandoffPrLink[] {
+  const links: HandoffPrLink[] = []
+  for (const row of prRowsOf(item)) {
+    if (typeof row.number !== 'number' || !Number.isInteger(row.number) || row.number < 1) continue
+    for (const pr of row.prs) {
+      if (!Number.isInteger(pr.number) || pr.number < 1) continue
+      links.push({ number: row.number, pr: pr.number, merged: pr.merged === true })
+    }
+  }
+  return links
+}
+
+// 항목의 단계 줄에 기능 단계가 이미 있는가
+function itemHasFeatureStage(item: Record<string, unknown> | undefined): boolean {
+  if (!item) return false
+  for (const key of ['details', 'next']) {
+    const value = item[key]
+    const lines = Array.isArray(value) ? value : String(value ?? '').split('\n')
+    for (const line of lines) {
+      const text = String(typeof line === 'string' ? line : (line as { text?: unknown })?.text ?? '')
+      if (featureStageOfLine(text)) return true
+    }
+  }
+  return false
+}
+
+// 표가 없는 중간 단계는 새 항목이 시작 단계를 받지 못한다. PR 줄을 만들기 전에 기능 단계 줄을 더한다
+function restoreReceivedStage(env: Env, itemId: string, files: string[]): void {
+  if (itemHasFeatureStage(findItem(env, itemId))) return
+  for (const file of files) {
+    const read = readSpecFrontmatter(readFileSync(file, 'utf8'))
+    if (read.format !== 'frontmatter' || read.meta.board.pr_row !== undefined || !read.meta.loop.stages) continue
+    const first = parseFeatureStages(read.meta.loop.stages)?.[0]
+    if (!first || first.name === 'technical-design' || (first.name === 'implementation' && first.part === 1)) continue
+    const label = featureStageText(first)
+    const added = boardCall(env, ['step-add', itemId, `기능 ${label}`])
+    say(added.ok ? `HANDOFF-STAGE ${itemId} 기능 단계 ${label} 줄을 만들었다` : `HANDOFF-STAGE ${itemId} 기능 단계 ${label} 줄을 만들지 못했다: ${added.error}`)
+    return
+  }
+}
+
+// 보낸 쪽 PR 줄 번호는 받은 항목에 없다. 기준 브랜치 설계 표로 줄을 만들고, 표에 없는 번호는 지시서에서 뺀다.
+// links 가 있으면 만든 줄에 그 PR 을 걸고 머지된 줄은 머지로 적는다
+function restoreReceivedPrRows(env: Env, record: HandoffRecord, files: string[], links: HandoffPrLink[] | undefined): void {
   const targets = files.flatMap((file) => {
     const read = readSpecFrontmatter(readFileSync(file, 'utf8'))
     if (read.format !== 'frontmatter' || read.meta.board.pr_row === undefined) return []
@@ -475,7 +525,7 @@ function restoreReceivedPrRows(env: Env, record: HandoffRecord, files: string[])
     const docs = sha && located ? { design: showFile(env.repo, sha, `${located.folder}/design.md`), spec: showFile(env.repo, sha, located.spec) } : null
     const table = docs && (docs.design !== null || docs.spec !== null) ? tableOfDocs(docs.design, docs.spec) : null
     if (sha && table?.kind === 'valid') {
-      const applied = boardCall(env, ['pr-rows-apply', record.item, '--pr-rows', JSON.stringify(table.rows), '--design', sha])
+      const applied = boardCall(env, ['pr-rows-apply', record.item, '--pr-rows', JSON.stringify(table.rows), '--design', sha, ...(links && links.length > 0 ? ['--links', JSON.stringify(links)] : [])])
       if (!applied.ok) say(`HANDOFF-PR-ROWS ${record.item} PR 줄을 만들지 못했다: ${applied.error}`)
     }
     const item = findItem(env, record.item)
@@ -515,7 +565,7 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
   if (record) {
     if (!record.messages.includes(messageId)) record.messages.push(messageId)
     writeRecord(env.repo, record)
-    restoreReceivedPrRows(env, record, saveHandoffSpecs(env.repo, m.id, m.specs, record.item))
+    adoptReceivedSpecs(env, record, m)
     // 같은 인계가 다시 왔다. 회신까지 끝났으면 회신만 다시 보낸다
     if (finished(record)) return reply(env, record)
     return continueReceive(env, record)
@@ -545,9 +595,16 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
   // 보드 항목을 먼저 올린 뒤 기록을 남긴다. 항목 없이 기록만 남아 맡음까지 가는 일을 막는다
   ensureItem(env, record)
   writeRecord(env.repo, record)
-  restoreReceivedPrRows(env, record, saveHandoffSpecs(env.repo, m.id, m.specs, record.item))
+  adoptReceivedSpecs(env, record, m)
   for (const sent of sentBefore) endByHandoff(sent.id, 'returned')
   return continueReceive(env, record)
+}
+
+// 받은 지시서를 저장한 뒤 기능 단계 줄과 PR 줄을 받는 항목에 맞춘다. 어느 쪽이 실패해도 수신은 이어 간다
+function adoptReceivedSpecs(env: Env, record: HandoffRecord, m: HandoffMessage): void {
+  const files = saveHandoffSpecs(env.repo, m.id, m.specs, record.item)
+  restoreReceivedStage(env, record.item, files)
+  restoreReceivedPrRows(env, record, files, m.rows)
 }
 
 // 수신 항목을 올리거나 이어 쓴다. 이슈 제목을 읽지 못하면 이슈 번호로 제목을 대신한다

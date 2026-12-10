@@ -221,11 +221,11 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     rows[0].feature = folder
     setItems(w.a, rows)
   }
-  const featureSpec = (folder: string) => [
+  const featureSpec = (folder: string, board = 'board: {id: feat-a, pr_row: 1}', stage = 'implementation 1/1') => [
     '---', 'version: 1', 'kind: work', 'branch: fix/small', 'common: spec-common.md',
     'worker: {agent: claude, model: claude-opus-5-5, effort: medium, row: impl-explore, reason: 테스트}',
-    'board: {id: feat-a, pr_row: 1}',
-    `loop: {spec: ${folder}/spec.md, stages: "implementation 1/1"}`,
+    board,
+    `loop: {spec: ${folder}/spec.md, stages: "${stage}"}`,
     'permissions: []', '---', '기능 구현 본문이다.', '',
   ].join('\n')
 
@@ -268,6 +268,58 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     const read = readSpecFrontmatter(saved)
     assert.equal(read.format, 'frontmatter', saved)
     if (read.format === 'frontmatter') assert.equal(read.meta.board.pr_row, undefined)
+  })
+
+  test('앞 PR이 이미 머지된 기능 인계는 받은 항목의 그 줄을 머지로 적는다', () => {
+    const w = world()
+    writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
+    const folder = 'docs/features/retarget-pr'
+    publishFeature(w, folder, [
+      '# 설계', '', '## PR 나눔', '',
+      '| 번호 | 이름 | 맡는 요구사항 | 앞 PR |', '| --- | --- | --- | --- |',
+      '| 1 | 앞 | REQ1 | - |', '| 2 | 뒤 | REQ1 | 1 |', '',
+    ].join('\n'))
+    writeFileSync(join(w.a.repo, 'w1.md'), featureSpec(folder, 'board: {id: feat-a, pr_row: 2}', 'implementation 2/2'))
+    const sender = items(w.a)
+    sender[0]['pr-rows'] = [
+      { id: 'r1', number: 1, name: '앞', requirements: ['REQ1'], after: [], status: '머지됨', prs: [{ repo: '/Users/sender/repo', number: 11, merged: true }] },
+      { id: 'r2', number: 2, name: '뒤', requirements: ['REQ1'], after: ['r1'], status: '계획 전', prs: [{ repo: '/Users/sender/repo', number: 12 }] },
+    ]
+    setItems(w.a, sender)
+    enqueue(w.a, 'w1', 'feat-a', 0, { stage: 'implementation 2/2' })
+    const done = tick(w.a, 10)
+    assert.deepEqual(kinds(done), ['DISTRIBUTED'], JSON.stringify(done))
+    const mail = box(w)[0]
+    const message = parseMessage(mail.subject, mail.body)
+    assert.deepEqual(message?.rows, [{ number: 1, pr: 11, merged: true }, { number: 2, pr: 12, merged: false }])
+    assert.equal(mail.body.includes('/Users/sender'), false, '보낸 쪽 경로는 메시지에 없다')
+    assert.equal(mail.body.includes('"merged"'), false, 'PR 줄 원문은 본문에 그대로 없다')
+    const received = syncB(w)
+    assert.match(String(received.stdout), /HANDOFF-PR-ROWS issue-7 설계의 PR 나눔 표로 PR 줄 2 을 맞췄다/)
+    const row = items(w.b)[0]
+    const rows = row['pr-rows'] as Array<{ number: number; status: string; prs: Array<{ repo: string; number: number; merged?: boolean }> }>
+    const first = rows.find((one) => one.number === 1)
+    const second = rows.find((one) => one.number === 2)
+    assert.deepEqual(first?.prs, [{ repo: '', number: 11, merged: true }])
+    assert.equal(first?.status, '머지됨')
+    assert.deepEqual(second?.prs, [{ repo: '', number: 12 }])
+    assert.notEqual(second?.status, '머지됨')
+    assert.notEqual(row.status, 'done', '뒤 줄이 열려 있으면 항목을 끝내지 않는다')
+  })
+
+  test('PR 나눔 표가 없는 verify 지시서는 받은 항목에 그 단계 줄을 만든다', () => {
+    const w = world()
+    writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
+    const folder = 'docs/features/retarget-stage'
+    publishFeature(w, folder, '# 설계\n\n## 구조\n\n표가 없다.\n')
+    writeFileSync(join(w.a.repo, 'w1.md'), featureSpec(folder, 'board: {id: feat-a}', 'verify'))
+    enqueue(w.a, 'w1', 'feat-a', 0, { stage: 'verify' })
+    const done = tick(w.a, 10)
+    assert.deepEqual(kinds(done), ['DISTRIBUTED'], JSON.stringify(done))
+    const received = syncB(w)
+    assert.match(String(received.stdout), /HANDOFF-STAGE issue-7 기능 단계 verify 줄을 만들었다/)
+    const details = items(w.b)[0].details as Array<{ text: string }>
+    assert.equal(details.some((line) => line.text.includes('기능 verify')), true, JSON.stringify(details))
   })
 
   test('비공개 낱말이 든 지시서는 넘기지 않는다', () => {

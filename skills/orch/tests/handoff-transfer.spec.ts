@@ -230,6 +230,16 @@ describe('인계 메시지와 요약', () => {
     assert.equal(parseMessage(subject, body.replace(/specs: \S+/, 'specs: !!!')), null, 'specs 칸이 문자열 배열이 아니면 버린다')
   })
 
+  test('PR 줄의 번호와 머지 여부는 요약과 따로 오가고, 칸이 깨지면 메시지를 버린다', () => {
+    const rows = [{ number: 1, pr: 11, merged: true }, { number: 2, pr: 12, merged: false }]
+    const m = { kind: 'request' as const, id: 'ho-20261206000000-abcd', issue: ISSUE, branch: 'feat/x', commit: 'a'.repeat(40), from: A.id, to: B.id, summary: SUMMARY, rows }
+    const { subject, body } = formatMessage(m)
+    assert.equal(body.includes('"merged"'), false, 'PR 줄 원문은 본문에 그대로 들어가지 않는다')
+    assert.equal(body.includes('/Users'), false)
+    assert.deepEqual(parseMessage(subject, body), m)
+    assert.equal(parseMessage(subject, body.replace(/pr_rows: \S+/, 'pr_rows: !!!')), null, 'pr_rows 칸이 줄 목록이 아니면 버린다')
+  })
+
   test('다른 맥 메시지의 보낸 쪽을 터미널과 장치 이름으로 나누고, 접미어가 없거나 꼴이 틀리면 로컬로 본다', () => {
     assert.deepEqual(remoteSender('term_615 on work-mac-01'), { terminal: 'term_615', device: 'work-mac-01' })
     assert.deepEqual(remoteSender("term_x on Kim's MacBook Pro"), { terminal: 'term_x', device: "Kim's MacBook Pro" }, '장치 이름의 공백은 장치 이름에 남긴다')

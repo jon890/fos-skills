@@ -11,7 +11,8 @@
 //   branch 와 commit 이 빈 문자열이면 브랜치 없는 인계다. 메시지에는 `-` 로 적는다.
 //   returned 는 받은 기록에만 있다. 이 맥이 넘겼던 이슈가 되돌아왔다는 뜻이다(docs/features/instance-distribution/design.md).
 //   specs 는 자동 인계가 보내는 지시서 본문이다. 메시지 헤더 specs 칸에 base64url(JSON 문자열 배열)로 넣고, 요약의 --- 뒤에는 넣지 않는다.
-//   칸이 없는 옛 메시지는 그대로 읽는다. 칸이 있는데 문자열 배열이 아니면 메시지를 버린다. 빈 배열은 칸을 생략한다.
+//   pr_rows 는 보내는 쪽 PR 줄의 번호, PR 번호, 머지 여부다. 메시지 헤더 pr_rows 칸에 base64url(JSON)로 넣고, 저장소 경로는 넣지 않는다.
+//   칸이 없는 옛 메시지는 그대로 읽는다. 칸이 있는데 형식이 아니면 메시지를 버린다. 빈 배열은 칸을 생략한다.
 // 잠금: 같은 폴더의 .lock 하나를 보내기와 --sync 가 함께 잡는다(lib/flock.ts). 보드 쓰기는 이 잠금 안에서 board.ts 를 부른다.
 // 메시지: 제목 `[orch 인계] <번호>` 나 `[orch 인계 회신] <번호>`, 본문 첫 줄 `orch-handoff v1`, `키: 값` 줄, `---` 뒤 요약.
 //   다른 맥 회신에는 원래 메시지를 가리키는 칸이 없어 인계 번호를 제목과 본문에 함께 넣는다.
@@ -73,10 +74,12 @@ export function remoteSender(fromHandle: string | undefined): { terminal: string
 }
 export const SUBJECT = { request: '[orch 인계]', reply: '[orch 인계 회신]' } as const
 export type MessageKind = keyof typeof SUBJECT
-export type HandoffMessage = { kind: MessageKind; id: string; issue: string; issueSource?: 'task'; branch: string; commit: string; from: string; to: string; summary: string; specs?: string[] }
+// 인계 메시지의 PR 줄 하나. 저장소 경로는 넣지 않는다
+export type HandoffPrLink = { number: number; pr: number; merged: boolean }
+export type HandoffMessage = { kind: MessageKind; id: string; issue: string; issueSource?: 'task'; branch: string; commit: string; from: string; to: string; summary: string; specs?: string[]; rows?: HandoffPrLink[] }
 
-function encodeSpecs(specs: string[]): string {
-  return Buffer.from(JSON.stringify(specs), 'utf8').toString('base64url')
+function encodeField(value: unknown): string {
+  return Buffer.from(JSON.stringify(value), 'utf8').toString('base64url')
 }
 
 // 칸이 있는데 문자열 배열이 아니면 null. 빈 배열은 칸을 생략한 것과 같이 빈 배열로 돌려준다
@@ -85,6 +88,26 @@ function decodeSpecs(encoded: string): string[] | null {
     const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as unknown
     if (!Array.isArray(parsed) || !parsed.every((item) => typeof item === 'string')) return null
     return parsed as string[]
+  } catch {
+    return null
+  }
+}
+
+// 칸이 있는데 { number, pr, merged } 목록이 아니면 null. 빈 배열은 칸을 생략한 것과 같이 빈 배열로 돌려준다
+function decodeRows(encoded: string): HandoffPrLink[] | null {
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as unknown
+    if (!Array.isArray(parsed)) return null
+    const rows: HandoffPrLink[] = []
+    for (const item of parsed) {
+      if (item === null || typeof item !== 'object') return null
+      const row = item as Record<string, unknown>
+      if (!Number.isInteger(row.number) || (row.number as number) < 1) return null
+      if (!Number.isInteger(row.pr) || (row.pr as number) < 1) return null
+      if (typeof row.merged !== 'boolean') return null
+      rows.push({ number: row.number as number, pr: row.pr as number, merged: row.merged })
+    }
+    return rows
   } catch {
     return null
   }
@@ -181,7 +204,8 @@ export function summaryProblem(summary: string, words = readPrivateWords()): str
 export function formatMessage(m: HandoffMessage): { subject: string; body: string } {
   const head = ['orch-handoff v1', `kind: ${m.kind}`, `id: ${m.id}`, `issue: ${m.issue}`, `branch: ${m.branch || NO_BRANCH}`, `commit: ${m.commit || NO_BRANCH}`, `from: ${m.from}`, `to: ${m.to}`]
   if (m.issueSource === 'task') head.push('issue_source: task')
-  if (m.specs && m.specs.length > 0) head.push(`specs: ${encodeSpecs(m.specs)}`)
+  if (m.specs && m.specs.length > 0) head.push(`specs: ${encodeField(m.specs)}`)
+  if (m.rows && m.rows.length > 0) head.push(`pr_rows: ${encodeField(m.rows)}`)
   return { subject: `${SUBJECT[m.kind]} ${m.id}`, body: [...head, '---', m.summary].join('\n') }
 }
 
@@ -208,7 +232,13 @@ export function parseMessage(subject: string, body: string): HandoffMessage | nu
     if (!decoded) return null
     if (decoded.length > 0) specs = decoded
   }
-  return { kind, id: m[2], issue: fields.issue, branch: branchless ? '' : fields.branch, commit: branchless ? '' : fields.commit, from: fields.from, to: fields.to, summary: rest.join('\n---\n'), ...(fields.issue_source === 'task' ? { issueSource: 'task' as const } : {}), ...(specs ? { specs } : {}) }
+  let rows: HandoffPrLink[] | undefined
+  if (fields.pr_rows !== undefined) {
+    const decoded = decodeRows(fields.pr_rows)
+    if (!decoded) return null
+    if (decoded.length > 0) rows = decoded
+  }
+  return { kind, id: m[2], issue: fields.issue, branch: branchless ? '' : fields.branch, commit: branchless ? '' : fields.commit, from: fields.from, to: fields.to, summary: rest.join('\n---\n'), ...(fields.issue_source === 'task' ? { issueSource: 'task' as const } : {}), ...(specs ? { specs } : {}), ...(rows ? { rows } : {}) }
 }
 
 // ---- 주소 변경과 되돌림 실패 메시지 ----
