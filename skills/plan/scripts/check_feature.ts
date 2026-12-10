@@ -5,6 +5,9 @@
 // 사용: node check_feature.ts docs/features/run-cancel/spec.md [--plan tasks/plan1-cancel/index.json] [--draft] [--list-proxy-decisions]
 // 종료 코드: 0 형식/연결 통과, 1 위반, 2 읽기/인자 오류.
 //
+// 스펙과 기술 설계 경로는 저장소 루트 기준 상대경로다. 다른 저장소의 문서는 `<저장소>:<경로>@<커밋 SHA>` 로 적고,
+// 주 checkout 옆 폴더의 그 저장소에서 `git show <커밋>:<경로>` 로 읽는다. 커밋이 없거나 저장소를 못 찾으면 2 로 끝낸다.
+//
 // 스펙 검사:
 // - 필수 절: 목표, 범위, 요구사항과 인수 조건, 결정. 새 형식은 REQ1/DECISION1, 기존 R1/D1 은 읽기 호환이다.
 // - --design 은 필수 절과 모든 요구사항의 연결을 검사하고, PR 나눔 표가 있으면 스펙과 대조한다.
@@ -34,7 +37,9 @@
 // 옵션은 argparse 처럼 긴 옵션의 고유한 접두(--dra)와 `--옵션=값` 을 받는다. 모르는 옵션은 사용법 오류(2)다.
 
 import { isAbsolutePath, pyre, isRelativeTo, lstripPy, pathParent, posixJoin, pyPath, pyResolve } from './pylike.ts'
-import { isExpected, isMain, readTextFile as readText, ValueError, write } from './io.ts'
+import { existsSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
+import { capture, isExpected, isMain, readTextFile as readText, ValueError, write } from './io.ts'
 import { type Spec, parseCli, UsageError } from './cli.ts'
 import { pySplitLines, pyStrCompare, pyStrip } from './kit/py.ts'
 import { cellsOf, hasCellSeparator, protectCodeSpanPipes, sections } from './kit/markdown-tables.ts'
@@ -430,6 +435,61 @@ function inside(root: string, value: unknown): string {
   return path
 }
 
+// 읽은 문서. key 는 같은 문서인지 비교하는 값이다(저장소 안은 실제 경로, 다른 저장소는 이름:경로@전체 커밋)
+type Doc = { key: string; text: string }
+
+// 첫 `/` 앞에 `:` 이 있으면 다른 저장소 참조(`<저장소>:<경로>@<커밋>`)로 본다. `docs/a:b.md` 는 저장소 안 경로다
+const EXTERNAL_PREFIX = /^[^/\\:]+:/
+const EXTERNAL_NAME = /^[A-Za-z0-9._-]+$/
+// 커밋은 SHA 만 받는다. 브랜치나 태그는 가리키는 내용이 바뀌어 다른 worker 가 같은 스펙을 다시 보지 못한다
+const COMMIT = /^[0-9a-f]{7,40}$/
+const EXTERNAL_FORM = '`<저장소>:<경로>@<커밋 SHA>`'
+
+function gitOut(repo: string, args: string[]): { code: number; stdout: string; stderr: string } {
+  return capture(['git', '-C', repo, ...args])
+}
+
+// 주 checkout 경로. 링크된 워크트리에서도 주 checkout 의 형제 폴더를 찾게 git 공통 폴더의 부모를 쓴다
+function mainCheckout(root: string): string {
+  const common = gitOut(root, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+  const dir = common.stdout.trim()
+  if (common.code !== 0 || !dir) return pyResolve(root)
+  return basename(dir) === '.git' ? dirname(dir) : pyResolve(root)
+}
+
+// 다른 저장소의 문서를 고정 커밋에서 git 으로 읽는다. 저장소는 주 checkout 과 같은 폴더에 있는 형제 저장소다
+function readExternal(root: string, value: string): Doc {
+  const colon = value.indexOf(':')
+  const name = value.slice(0, colon)
+  const rest = value.slice(colon + 1)
+  const at = rest.lastIndexOf('@')
+  if (at < 0) throw new ValueError(`다른 저장소의 문서는 커밋을 고정해 ${EXTERNAL_FORM} 로 적는다: ${value}`)
+  const rel = rest.slice(0, at)
+  const commit = rest.slice(at + 1)
+  if (!EXTERNAL_NAME.test(name) || name === '.' || name === '..') throw new ValueError(`저장소 이름이 폴더 이름 꼴이 아니다: ${name}`)
+  if (!COMMIT.test(commit)) throw new ValueError(`커밋은 7~40자리 SHA 로 적는다(브랜치, 태그 이름은 받지 않는다): ${value}`)
+  const parts = rel.split('/')
+  if (!rel || isAbsolutePath(rel) || parts.some((part) => part === '..' || part === '')) throw new ValueError(`다른 저장소의 경로는 그 저장소 루트 기준 상대경로여야 한다: ${value}`)
+  const repo = join(dirname(mainCheckout(root)), name)
+  const top = existsSync(repo) ? gitOut(repo, ['rev-parse', '--show-toplevel']) : null
+  if (!top || top.code !== 0 || pyResolve(top.stdout.trim()) !== pyResolve(repo)) {
+    throw new ValueError(`저장소 ${name} 를 찾지 못했다. 주 checkout 옆 폴더(${repo})에 git 저장소가 있어야 한다`)
+  }
+  const full = gitOut(repo, ['rev-parse', '--verify', '--quiet', `${commit}^{commit}`])
+  if (full.code !== 0) throw new ValueError(`저장소 ${name} 에 커밋 ${commit} 이 없다. 그 저장소를 fetch 하거나 커밋을 확인한다`)
+  const sha = full.stdout.trim()
+  const shown = gitOut(repo, ['show', `${sha}:${rel}`])
+  if (shown.code !== 0) throw new ValueError(`저장소 ${name} 의 커밋 ${commit} 에 ${rel} 이 없다`)
+  return { key: `${name}:${rel}@${sha}`, text: shown.stdout }
+}
+
+// 스펙과 기술 설계를 읽는다. 저장소 안 상대경로이거나 다른 저장소 참조다
+function readDoc(root: string, value: unknown): Doc {
+  if (typeof value === 'string' && EXTERNAL_PREFIX.test(value) && !isAbsolutePath(value)) return readExternal(root, value)
+  const path = inside(root, value)
+  return { key: path, text: readText(path) }
+}
+
 // worker 가 할 수 없는 실행 환경을 가리키는 낱말이다. 실행 환경 칸에 있으면 담당은 코디네이터여야 한다.
 // 원본은 templates/verification-plan.md 의 주석이다. 둘을 함께 고친다
 const WORKER_IMPOSSIBLE = ['Orca', 'worker 띄우', 'worker 를 띄', 'worker 를 시작', '워커 띄', '코디네이터 세션']
@@ -508,23 +568,23 @@ const isStringList = (value: unknown): value is string[] => Array.isArray(value)
 
 export function checkPlan(data: unknown, root: string, expectedSpec: string | null = null, planPath: string | null = null, requireVerification = false): string[] {
   if (!isRecord(data)) return ['계획 index 는 객체여야 한다']
-  let spec: string
+  let spec: Doc
   let ids: Set<string>
   let problems: string[]
   try {
-    spec = inside(root, data.spec)
-    ;[ids, problems] = checkSpec(readText(spec))
+    spec = readDoc(root, data.spec)
+    ;[ids, problems] = checkSpec(spec.text)
   } catch (error) {
     if (!isExpected(error)) throw error
     return [`계획의 스펙을 읽을 수 없다: ${errorText(error)}`]
   }
-  if (expectedSpec !== null && spec !== pyResolve(expectedSpec)) problems.push('검사한 스펙과 계획의 spec 이 다르다')
+  if (expectedSpec !== null && spec.key !== expectedSpec) problems.push('검사한 스펙과 계획의 spec 이 다르다')
   // 새 REQ 형식은 기술 설계를 필수로 연결한다. 기존 R 계획은 경로·스키마를 유지한다
   const designValue = data.design
   if (designValue !== undefined && designValue !== null) {
     try {
-      const design = inside(root, designValue)
-      problems.push(...checkDesign(readText(design), ids, design === spec))
+      const design = readDoc(root, designValue)
+      problems.push(...checkDesign(design.text, ids, design.key === spec.key))
     } catch (error) {
       if (!isExpected(error)) throw error
       problems.push(`계획의 기술 설계를 읽을 수 없다: ${errorText(error)}`)
@@ -622,16 +682,16 @@ export function run(argv: string[], cwd: string): Run {
   const specProxyDecisions: string[] | undefined = listProxyDecisions ? [] : undefined
   const designProxyDecisions: string[] | undefined = listProxyDecisions ? [] : undefined
   try {
-    const spec = inside(cwd, pyPath(specArg))
+    const spec = readDoc(cwd, specArg)
     let ids: Set<string>
-    ;[ids, problems] = checkSpec(readText(spec), draft && planArg === undefined && designArg === undefined, warnings, specProxyDecisions)
+    ;[ids, problems] = checkSpec(spec.text, draft && planArg === undefined && designArg === undefined, warnings, specProxyDecisions)
     if (designArg !== undefined) {
-      const design = inside(cwd, pyPath(designArg))
-      problems.push(...checkDesign(readText(design), ids, design === spec, designProxyDecisions))
+      const design = readDoc(cwd, designArg)
+      problems.push(...checkDesign(design.text, ids, design.key === spec.key, designProxyDecisions))
     }
     if (planArg !== undefined) {
       const planPath = posixJoin(cwd, pyPath(planArg))
-      problems.push(...checkPlan(JSON.parse(readText(planPath)), cwd, spec, planPath, requireVerification))
+      problems.push(...checkPlan(JSON.parse(readText(planPath)), cwd, spec.key, planPath, requireVerification))
     }
   } catch (error) {
     if (!isExpected(error)) throw error
