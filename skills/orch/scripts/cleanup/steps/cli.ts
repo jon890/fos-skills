@@ -60,9 +60,9 @@ import { err } from './shared.ts'
 import { expandArgs } from '../../lib/args.ts'
 import { liveTerminals } from './terminals.ts'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { allLiveSpecPaths, liveSpecPaths } from '../../lib/spec.ts'
-import { launchWaits } from '../../lib/launch-queue.ts'
+import { queuedSpecPaths } from './specs.ts'
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { realPath } from '../../lib/fs.ts'
@@ -81,17 +81,6 @@ function parseFloatArg(text: string): number | null {
   if (!word) return null
   if (word[2].toLowerCase() === 'nan') return Number.NaN
   return word[1] === '-' ? -Infinity : Infinity
-}
-
-function queuedSpecPaths(repos: string[]): string[] | null {
-  try {
-    return repos.flatMap((repo) => launchWaits(repo).flatMap((row) =>
-      row.spec && !row.outcome ? [realPath(resolve(row.cwd, row.spec))] : [],
-    ))
-  } catch (e) {
-    err(`cleanup-sweep: 띄우기 대기 목록을 읽지 못해 지시서와 PR 본문을 남긴다: ${(e as Error).message}`)
-    return null
-  }
 }
 
 // 휴지통 폴더. 안 주면 handoff-cleanup.ts 와 같은 ~/.Trash/orch-cleanup-<날짜> 다
@@ -188,7 +177,12 @@ export async function prepareSession(argv: string[]): Promise<Session | { code: 
     return { code: 2 }
   }
   const specsDir = values['specs-dir'] || null
-  const queued = queuedSpecPaths(repos)
+  let queued: string[] | null = null
+  try {
+    queued = repos.flatMap(queuedSpecPaths)
+  } catch (e) {
+    err(`cleanup-sweep: 띄우기 대기 목록을 읽지 못해 지시서와 PR 본문을 남긴다: ${(e as Error).message}`)
+  }
   const protectQueued = (live: Set<string> | null): Set<string> | null =>
     live === null || queued === null ? null : new Set([...live, ...queued])
   // 루프가 만든 임시 폴더는 같은 틱의 Run 정리끼리만 공유한다. 삭제 직전 forWorktree 는 여전히 새로 조회한다.

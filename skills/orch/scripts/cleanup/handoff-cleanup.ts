@@ -19,6 +19,7 @@
 //           살아 있는 지시서 목록(liveSpecPaths)을 읽지 못하면 지시서마다 판정하지 않고 아무것도 옮기지 않는다.
 //           Run 없는 task-list 가 거절되면 모든 Run 의 Task 목록을 모은다. 일부라도 읽지 못하면 남기고 --run 재실행 명령을 알린다.
 //           브랜치가 모두 머지됐다는 이유로 아직 일하는 worker 의 지시서를 옮긴 일이 있었다
+//         · 띄우기 대기열에 없고, 최근 dispatch 가 성공으로 끝나지 않아 정리 단계에서 남긴 지시서도 아니다.
 //     - <orch>/<폴더>: --folder-days 일 넘게 바뀌지 않았고, 보드 파일에 이름이 없고 <orch>/.keep 에도 없는 폴더
 //       (lib/paths.ts 에 정의한 orch 폴더는 건드리지 않는다. handoff 는 아래 줄이 따로 본다)
 //     - <orch>/handoff/ 의 끝난 산출물: 머지되거나 닫힌 PR 의 것, 이름 꼴 밖이거나 워크트리가 없어진 pending 으로
@@ -88,6 +89,7 @@ import { ghJson } from '../lib/gh.ts'
 import { handoffCandidates, liveItemOf, PREVIEW_GRACE_MS, previewNamesHeld } from '../lib/folder-retention.ts'
 import { readApprovals } from '../lib/approvals.ts'
 import { lookupOf } from './steps/prs.ts'
+import { queuedSpecPaths, unsuccessfulSpecPaths } from './steps/specs.ts'
 import { lsofOpenedBy, QUEUE_DAYS, queueLogCandidates } from '../lib/queue-logs.ts'
 import { boardPath } from '../lib/board-file.ts'
 import { FILES, NAMES, orchDir, requireMigrated } from '../lib/paths.ts'
@@ -345,7 +347,7 @@ function specRetry(repo: string, run: string | null): string {
   return `다시 실행: ${orchWord()} cleanup handoff --repo ${shQuote(repo)} --run ${scope}; Run 선택: orca orchestration run-list 의 id 로 RUN_ID 를 바꾼다`
 }
 
-function candidates(args: Args, repo: string, orch: string, previews: string | null, board: string, now: number): Found {
+async function candidates(args: Args, repo: string, orch: string, previews: string | null, board: string, now: number): Promise<Found> {
   const found: string[] = []
   // --run 이면 Run 에 묶을 수 없는 후보를 옮기지 않고 까닭을 낸다(머리 주석의 「Run 범위」)
   const push = (target: string, root: string) => {
@@ -410,6 +412,25 @@ function candidates(args: Args, repo: string, orch: string, previews: string | n
           if (!specFinished(text, statuses, heads, remoteHas, worktreeHas, mergedHas, mtimeSec(spec))) continue
           finished.push(spec)
           if (args.run !== null) prBodies.set(spec, prBodiesOf(spec, text))
+        }
+        if (finished.length > 0) {
+          try {
+            const queued = new Set(queuedSpecPaths(repo))
+            const unsuccessful = await unsuccessfulSpecPaths(repo, specsDir, args.run)
+            for (let i = finished.length - 1; i >= 0; i--) {
+              const spec = finished[i]
+              const path = realPath(spec)
+              const reason = queued.has(path) ? '띄우기 대기열에 있다'
+                : unsuccessful.has(path) ? 'dispatch 가 성공으로 끝나지 않았다' : null
+              if (reason) {
+                err(`지시서를 남긴다 ${spec}: ${reason}`)
+                finished.splice(i, 1)
+              }
+            }
+          } catch (e) {
+            err(`띄우기 대기열이나 dispatch 이력을 읽지 못해 지시서는 옮기지 않는다: ${(e as Error).message}`)
+            finished.length = 0
+          }
         }
       }
     }
@@ -519,7 +540,7 @@ function parse(argv: string[]): Args | null {
   }
 }
 
-function main(argv: string[]): number {
+async function main(argv: string[]): Promise<number> {
   let args: Args | null
   try {
     args = parse(argv)
@@ -558,7 +579,7 @@ function main(argv: string[]): number {
   if (args.ghHost) process.env.GH_HOST = args.ghHost
   if (args.run === null) err('경고: --run 이 없어 저장소 전체를 본다. 다른 세션이 띄운 일의 산출물도 옮길 수 있다. 세션 안에서는 --run 으로 그 Run 만 옮긴다')
   const roots = [orch, previews].filter((r): r is string => Boolean(r))
-  const found = candidates(args, repo, orch, previews, board, nowMs / 1000)
+  const found = await candidates(args, repo, orch, previews, board, nowMs / 1000)
   // 남긴다 줄은 옛 명령처럼 stderr 로 낸다. PR 본문 줄은 --run 일 때만 온다
   const log = (line: string) => (/^(지시서를|PR 본문을) 남긴다/.test(line) ? err(line) : out(line))
   for (const target of found.targets) {
@@ -588,7 +609,7 @@ function main(argv: string[]): number {
 }
 
 try {
-  process.exitCode = main(process.argv.slice(2))
+  process.exitCode = await main(process.argv.slice(2))
 } catch (e) {
   err(`handoff-cleanup: ${(e as Error)?.stack ?? String(e)}`)
   process.exitCode = 1

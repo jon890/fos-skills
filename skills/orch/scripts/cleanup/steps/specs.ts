@@ -17,16 +17,59 @@ import type { Args, Log, Pr, Sweep } from './shared.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { branchTip, prList } from './prs.ts'
 import { allLiveSpecPaths, branchesOf, deleteSpecs, specCandidates, specsOnBranch } from '../../lib/spec.ts'
-import { dirname, join } from 'node:path'
-import { launchesAt } from '../../lib/launched.ts'
+import { basename, dirname, join, resolve } from 'node:path'
+import { launchesAt, allLaunches } from '../../lib/launched.ts'
+import { launchWaits } from '../../lib/launch-queue.ts'
 import { readText, truthy } from './shared.ts'
 import { readdirSync, statSync } from 'node:fs'
 import { SWEEP_RETENTION_DAYS } from '../../core/config.ts'
 import { CLEANUP_KEYS, ConfigError, loadConfig, section } from '../../lib/config.ts'
 import { loadFollowups } from '../../lib/followups.ts'
-import { realPath } from '../../lib/fs.ts'
+import { inside, realPath } from '../../lib/fs.ts'
+import { mainCheckout } from '../../lib/git.ts'
 import { unsuccessfulEnd } from '../../lib/worker-state.ts'
-import type { WorkerRow } from '../../lib/ownership.ts'
+import { allWorkers, runWorkers, workerWorktree, type WorkerRow } from '../../lib/ownership.ts'
+
+export function queuedSpecPaths(repo: string): string[] {
+  return launchWaits(repo).flatMap((row) =>
+    row.spec && !row.outcome ? [realPath(resolve(row.cwd, row.spec))] : [],
+  )
+}
+
+// 워크트리가 사라진 뒤에도 dispatch 와 띄우기 기록으로 다시 쓸 지시서를 찾는다.
+export async function unsuccessfulSpecPaths(repo: string, specsDir: string, run: string | null): Promise<Set<string>> {
+  const rows = run === null ? await allWorkers() : await runWorkers(run)
+  const root = realPath(mainCheckout(repo))
+  const launches = allLaunches(repo).filter((launch) => run === null || launch.run === run || launch.run === null)
+  const worktreeByDispatch = new Map<string, string>()
+  const recorded = new Set<string>()
+  for (const launch of launches) {
+    const worktree = realPath(launch.worktree)
+    worktreeByDispatch.set(launch.dispatch, worktree)
+    recorded.add(worktree)
+  }
+  const groups = new Map<string, WorkerRow[]>()
+  for (const row of rows) {
+    const worktree = workerWorktree(row) ?? worktreeByDispatch.get(String(row.dispatchId))
+    if (!worktree || (!recorded.has(worktree) && !inside(worktree, root))) continue
+    const group = groups.get(worktree) ?? []
+    group.push(row)
+    groups.set(worktree, group)
+  }
+  const kept = new Set<string>()
+  const unsuccessful = new Set([...groups].filter(([, group]) => unsuccessfulEnd(group)).map(([worktree]) => worktree))
+  for (const worktree of unsuccessful) {
+    for (const spec of specCandidates({ specsDir, name: basename(worktree) }).specs) kept.add(realPath(spec))
+  }
+  const branches = new Set<string>()
+  for (const launch of launches) {
+    if (!unsuccessful.has(worktreeByDispatch.get(launch.dispatch) ?? '')) continue
+    if (launch.spec) kept.add(realPath(launch.spec))
+    if (launch.branch) branches.add(launch.branch)
+  }
+  for (const branch of branches) for (const spec of specsOnBranch(specsDir, branch)) kept.add(realPath(spec))
+  return kept
+}
 
 // 지시서와 PR 본문 파일을 휴지통(trash)으로 옮긴다. 잘못 옮겨도 되살릴 수 있게 바로 지우지 않는다. live 는 살아 있는 dispatch 의 지시서 실경로 집합이고 null 이면 둘 다 남긴다.
 // root 는 지시서 폴더 실경로의 부모다. 지시서와 PR 본문은 그 아래에 있어 lib/spec.ts 의 「orch 루트 밖」 에 걸리지 않는다.

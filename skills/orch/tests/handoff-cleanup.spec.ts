@@ -53,9 +53,10 @@ const say = (value) => fs.writeSync(1, JSON.stringify({ ok: true, result: value 
 const run = args.includes('--run') ? args[args.indexOf('--run') + 1] : null
 if (args.includes('task-list') && (!run && process.env.FAKE_RUN_REQUIRED === '1' || run === process.env.FAKE_FAILED_RUN)) process.exit(1)
 if (args.includes('run-list')) say({ runs: Object.keys(JSON.parse(process.env.FAKE_RUN_TASKS || '{}')).map(id => ({ id })) })
+else if (args[0] === 'terminal') say({ terminals: [] })
 else if (args.includes('task-list') && run && process.env.FAKE_RUN_TASKS) say({ tasks: JSON.parse(process.env.FAKE_RUN_TASKS)[run] || [] })
 else if (args.includes('task-list')) say({ tasks: JSON.parse(process.env.FAKE_TASKS || '[]') })
-else say({ workers: JSON.parse(process.env.FAKE_WORKERS || '[]'), scope: { source: 'all' } })
+else say({ workers: JSON.parse(process.env.FAKE_WORKERS || '[]').filter(row => !run || row.runId === run), scope: { source: run ? 'flag' : 'all' } })
 `
 
 let bindir: string
@@ -142,6 +143,44 @@ function ok(args: string[] = [], extra: Record<string, string> = {}): Result {
 }
 
 const spec = (branch: string, item: string): string => `브랜치: \`${branch}\`\n보드 항목 id: \`${item}\`\n`
+
+test('실패한 작업의 지시서와 본문을 남기고 성공한 재시도 뒤에는 옮긴다', () => {
+  const file = make('.orch/specs/spec-retry.md', spec('retry', 'item-done'))
+  const body = make('.orch/pr-retry.md')
+  const worktree = join(tmp, 'old-worktree')
+  const failed = { runId: 'A', taskId: 'task-a', dispatchId: 'old', dispatchStatus: 'failed', resource: { worktreeId: `repo::${worktree}` } }
+  make('.orch/state/launched-workers/old.json', JSON.stringify({ dispatch: 'old', run: 'A', worktree, spec: file, branch: 'retry' }))
+  const env = { FAKE_RUN_TASKS: JSON.stringify({ A: [{ id: 'task-a', status: 'failed', spec: file }] }) }
+  const kept = ok(['--apply', '--run', 'A'], { ...env, FAKE_WORKERS: JSON.stringify([failed]) })
+  assert.match(kept.stderr, /dispatch 가 성공으로 끝나지 않았다/)
+  assert.ok(existsSync(file) && existsSync(body))
+
+  const succeeded = { ...failed, dispatchId: 'new', dispatchStatus: 'succeeded' }
+  ok(['--apply', '--run', 'A'], { ...env, FAKE_WORKERS: JSON.stringify([succeeded, failed]) })
+  assert.ok(!existsSync(file) && !existsSync(body))
+})
+
+test('띄우기 대기 중인 상대 경로 지시서를 남기고 끝난 요청의 지시서는 옮긴다', () => {
+  const queued = make('.orch/specs/spec-queued.md', spec('queued', 'item-done'))
+  const finished = make('.orch/specs/spec-finished.md', spec('finished', 'item-done'))
+  const row = { command: 'launch', cwd: repo, args: [], registeredAt: 1 }
+  make('.orch/queue/launch-wait.json', JSON.stringify([
+    { ...row, id: 'queued', spec: '.orch/specs/spec-queued.md' },
+    { ...row, id: 'finished', spec: finished, outcome: { kind: 'launched', text: 'ok' } },
+  ]))
+  const result = ok(['--apply'])
+  assert.match(result.stderr, /띄우기 대기열에 있다/)
+  assert.ok(existsSync(queued))
+  assert.ok(!existsSync(finished))
+})
+
+test('띄우기 대기열을 읽지 못하면 지시서를 남긴다', () => {
+  const file = make('.orch/specs/spec-queued.md', spec('queued', 'item-done'))
+  make('.orch/queue/launch-wait.json', '[')
+  const result = ok(['--apply'])
+  assert.match(result.stderr, /띄우기 대기열이나 dispatch 이력을 읽지 못해/)
+  assert.ok(existsSync(file))
+})
 
 // git 호출을 기록하는 가짜 git 으로 돌린다. 기록한 인자 줄을 함께 돌려준다
 function withGitLog(args: string[], extra: Record<string, string> = {}): Result & { gitCalls: string[] } {
