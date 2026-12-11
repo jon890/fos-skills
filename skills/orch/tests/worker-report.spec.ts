@@ -229,6 +229,28 @@ describe('worker-report', () => {
     assert.doesNotMatch(r.stderr, /계획 폴더/)
   })
 
+  test('준비됨 보고는 --head 로 준 커밋을 체크아웃한 워크트리에서 계획 폴더를 본다', () => {
+    const { dir, sha: dirty } = planRepo(true)
+    // 같은 저장소의 다른 워크트리에 계획 폴더가 없는 브랜치를 둔다
+    const clean = join(tmp, 'clean')
+    gitIn(dir, ['worktree', 'add', '-q', '-b', 'feat/clean', clean, 'main'])
+    const cleanSha = commitIn(clean)
+    const gh = { FAKE_GH_OUT: JSON.stringify({ baseRefName: 'main' }) }
+    // 지금 폴더에는 계획 폴더가 있어도, 보고할 커밋이 깨끗하면 보낸다
+    const pass = report(['--ready', '42', '--head', cleanSha], SENT, 0, dir, gh)
+    assert.equal(pass.status, 0, pass.stderr)
+    assert.match(pass.log, new RegExp(`준비됨 #42, head ${cleanSha}`))
+    // 지금 폴더가 깨끗해도, 보고할 커밋에 계획 폴더가 남았으면 거절한다
+    const refused = report(['--ready', '42', '--head', dirty], SENT, 0, clean, gh)
+    assert.equal(refused.status, 2, refused.stderr)
+    assert.equal(refused.log, pass.log) // 같은 테스트의 fake 기록이 쌓인다. 거절은 보내지 않아 늘지 않는다
+    assert.match(refused.stderr, /지울 계획 폴더: docs\/features\/demo\/tasks\/feat-x/)
+    // 그 커밋을 체크아웃한 워크트리가 없으면 경고만 내고 보낸다
+    const none = report(['--ready', '42', '--head', SHA], SENT, 0, dir, gh)
+    assert.equal(none.status, 0, none.stderr)
+    assert.match(none.stderr, new RegExp(`head ${SHA} 를 체크아웃한 워크트리가 없어 계획 폴더를 확인하지 않고 보낸다`))
+  })
+
   test('준비됨 보고는 계획 폴더 검사가 돌지 못하면 경고하고 보낸다', () => {
     const repo = commitRepo()
     const r = report(['--ready', '42', '--head', repo.sha], SENT, 0, repo.dir, { FAKE_GH_OUT: JSON.stringify({ baseRefName: 'main' }) })
