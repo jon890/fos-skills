@@ -17,6 +17,7 @@
     "extensions/work-board/hooks/request-tag.js",
     "extensions/work-board/hooks/schedules.js",
     "skills/orch/githooks/dispatch.mjs",
+    "skills/orch/scripts/lib/approval-cmd/approval",
     "skills/orch/scripts/lib/guard/gh",
     "skills/orch/scripts/lib/guard/orca",
     "skills/orch/scripts/lib/multi-mac/orca"

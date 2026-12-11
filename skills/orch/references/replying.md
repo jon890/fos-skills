@@ -80,7 +80,11 @@ worker 가 spec 단계에서 결정 블록 여러 개를 `--decision` 질문 하
 | `post`, `spec` | `--preview` |
 | `step` | `--preview`, `--item`, `--step` |
 | `real` | `--preview`, `--target`, `--change`, `--rollback` |
-| `command` | `--command`. 명령을 채울 Orca 터미널에서 올린다 |
+| `command` | `--command`. 명령을 채울 Orca 터미널에서 올린다. 한글 문장은 거절한다. 다른 세션이나 다른 머신에서 할 사람 단계는 `--kind step` 을 쓴다 |
+
+게시 대상(PR, 업무, 위키 주소)이 있으면 `--link <https 주소>` 를 주소마다 한 번씩 준다. 보드 창과 `list` 가 누를 수 있는 링크로 보인다.
+
+Run 에 묶인 코디네이터 세션에서는 `content-preview` 와 `spec` 의 외부 승인 확인도 보드 카드로 온다. orch 의 SessionStart 훅이 `AI_SDT_APPROVAL_CMD` 를 orch 감싸기(`scripts/lib/approval-cmd/approval`)로 정하고, 감싸기가 계약의 `add`, `check`, `cancel` 을 이 명령으로 넘긴다. 사용자가 다른 승인 도구로 정한 값은 그대로 둔다. Orca 밖이나 Run 에 묶이지 않은 터미널에서는 `add` 가 1 로 끝나 채팅 확인으로 돌아간다.
 
 같은 id 에 다른 종류의 대기가 열려 있으면 `add` 는 파일을 바꾸지 않고 종료 코드 1 로 거절한다. stderr 에 열린 종류와 `--replace-kind` 를 알린다. 그 대기를 새 종류로 바꾸려면 `--replace-kind` 를 준다. 같은 종류를 다시 올리면 옵션 없이 지금처럼 바꾸고, 출력 끝에 `replaced` 를 붙인다. `--keep-open` 은 종류가 달라도 열린 대기를 유지하고 `kept` 를 낸다. `--keep-open` 과 `--replace-kind` 는 함께 쓰지 않는다.
 
