@@ -22,6 +22,7 @@ const LOOKUP_MS = 4000
 const WORKER_MS = 3000
 const BUDGET_MS = 8000
 
+// pr 은 gh pr view 에 넘길 선택자(번호, 브랜치 이름)다. 빈 문자열이면 지금 브랜치의 PR 이다.
 // repo 는 gh --repo 에 넘길 [HOST/]OWNER/REPO 다. null 이면 작업 폴더의 저장소다.
 export type ReviewCommentPost = { pr: string; repo: string | null; bodies: string[]; uncertain: boolean }
 
@@ -184,7 +185,8 @@ function collectBodies(tokens: Token[], from: number, cwd: string, api: boolean)
 }
 
 // gh pr comment 의 대상 PR 과 저장소를 읽는다. PR URL 이 저장소를 정하고, 없으면 --repo 를 쓴다.
-function prFromComment(tokens: Token[], from: number): Located | null {
+// 선택자는 번호, URL, 브랜치 이름이고 생략하면 지금 브랜치의 PR 이다.
+function prFromComment(tokens: Token[], from: number): Located {
   let pr: string | null = null
   let fromUrl: string | null = null
   let flagRepo: string | null = null
@@ -198,18 +200,14 @@ function prFromComment(tokens: Token[], from: number): Located | null {
       else if (!word.includes('=') && /^(?:--body|--body-file|-b|-F)$/.test(word)) i++
       continue
     }
-    if (pr) continue
-    if (/^\d+$/.test(word)) {
-      pr = word
-      continue
-    }
+    if (pr !== null) continue
     const pull = PULL_URL.exec(word)
     if (pull) {
       pr = pull[4]
       fromUrl = `${pull[1]}/${pull[2]}/${pull[3]}`
-    }
+    } else pr = word
   }
-  return pr ? { pr, repo: fromUrl ?? flagRepo } : null
+  return { pr: pr ?? '', repo: fromUrl ?? flagRepo }
 }
 
 function hostnameFlag(tokens: Token[], from: number): string | null {
@@ -233,7 +231,6 @@ export function reviewCommentPosts(command: string, cwd: string): ReviewCommentP
     const prAt = tokens.findIndex((token, index) => index > ghAt && token.raw === 'pr' && tokens[index + 1]?.raw === 'comment')
     if (prAt >= 0) {
       const located = prFromComment(tokens, prAt + 2)
-      if (!located) continue
       const collected = collectBodies(tokens, prAt + 2, cwd, false)
       if (collected.bodies.length === 0 && !collected.uncertain) continue
       posts.push({ ...located, ...collected })
@@ -295,21 +292,22 @@ async function blockReason(command: string, cwd: string): Promise<string | null>
     const timeoutMs = Math.min(LOOKUP_MS, left())
     if (timeoutMs < 200) continue
     try {
-      const viewed = ghJson<{ headRefOid?: unknown; url?: unknown }>(
-        ['pr', 'view', post.pr, '--json', 'headRefOid,url', ...(post.repo ? ['--repo', post.repo] : [])],
+      const viewed = ghJson<{ headRefOid?: unknown; url?: unknown; number?: unknown }>(
+        ['pr', 'view', ...(post.pr ? [post.pr] : []), '--json', 'headRefOid,url,number', ...(post.repo ? ['--repo', post.repo] : [])],
         { cwd, cache: false, timeoutMs },
       )
       if (!viewed.ok) continue
       const head = typeof viewed.data.headRefOid === 'string' ? viewed.data.headRefOid : ''
       const url = typeof viewed.data.url === 'string' ? viewed.data.url : ''
       const located = apiTarget(url)
-      if (!/^[0-9a-f]{40}$/i.test(head) || !located) continue
-      const target: ReviewTarget = { ...located, number: post.pr }
+      const number = typeof viewed.data.number === 'number' ? String(viewed.data.number) : ''
+      if (!/^[0-9a-f]{40}$/i.test(head) || !located || !number) continue
+      const target: ReviewTarget = { ...located, number }
       const snapshot = loadBotReviewSnapshot(cwd, target, head, false, Math.min(LOOKUP_MS, left()))
       if (!snapshot.ok) continue
       looked = true
       const counted = reviewRounds(snapshot.data, autoMergeConfig(loadConfig(cwd)).review?.trustedBots ?? [], limit)
-      if (counted.rounds >= counted.limit) return denial(post.pr, counted.rounds, counted.limit)
+      if (counted.rounds >= counted.limit) return denial(number, counted.rounds, counted.limit)
     } catch {
       continue
     }

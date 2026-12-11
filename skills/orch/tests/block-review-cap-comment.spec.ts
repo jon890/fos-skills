@@ -49,6 +49,9 @@ test('요청 댓글은 본문 전체나 한 줄이 같을 때만 맞고 명령�
   assert.deepEqual(repoOf(`gh api --hostname ghe.test repos/o/r/issues/12/comments -f body='${REQUEST}'`), [{ pr: '12', repo: 'ghe.test/o/r' }])
   assert.deepEqual(repoOf(`gh api https://api.github.com/repos/o/r/issues/12/comments -f body='${REQUEST}'`), [{ pr: '12', repo: 'github.com/o/r' }])
   assert.deepEqual(repoOf(`gh api 'repos/{owner}/{repo}/issues/12/comments' -f body='${REQUEST}'`), [{ pr: '12', repo: null }])
+  // 브랜치 이름도 선택자로 남기고, 선택자를 생략하면 지금 브랜치의 PR 로 본다.
+  assert.deepEqual(repoOf(`gh pr comment feature/review-cap --body '${REQUEST}'`), [{ pr: 'feature/review-cap', repo: null }])
+  assert.deepEqual(repoOf(`gh pr comment --body '${REQUEST}'`), [{ pr: '', repo: null }])
   const variable = posts('gh pr comment 12 --body "$BODY"')
   assert.equal(variable.length, 1)
   assert.deepEqual(variable[0].bodies, [])
@@ -91,7 +94,7 @@ function harness(t: TestContext, rounds: number) {
     queue: { auto_review: { trusted_bots: [{ ...BOT_SETTING, request_comment: REQUEST }], max_rounds: 4 } },
   }))
   const gh = fakeBin(cwd, 'gh', [
-    { args: ['pr', 'view'], stdout: JSON.stringify({ headRefOid: head, url: 'https://github.test/o/r/pull/12' }) },
+    { args: ['pr', 'view'], stdout: JSON.stringify({ headRefOid: head, url: 'https://github.test/o/r/pull/12', number: 12 }) },
     { args: ['api', 'graphql'], stdout: JSON.stringify(snapshot(head, commits)) },
     { code: 1, stderr: 'unexpected gh' },
   ])
@@ -131,6 +134,16 @@ test('훅은 다른 저장소에 다는 요청 댓글이면 그 저장소의 PR 
   const view = bin.gh.calls().find((call) => call.argv.includes('view'))
   assert.ok(view)
   assert.deepEqual(view.argv.slice(view.argv.indexOf('--repo'), view.argv.indexOf('--repo') + 2), ['--repo', 'other/repo'])
+})
+
+test('훅은 PR 선택자를 생략한 요청 댓글이면 지금 브랜치 PR 의 회차로 막는다', (t) => {
+  const bin = harness(t, 4)
+  const output = JSON.parse(invoke(`gh pr comment --body '${REQUEST}'`, bin)).hookSpecificOutput
+  assert.equal(output.permissionDecision, 'deny')
+  assert.match(output.permissionDecisionReason, /PR #12 재리뷰 4\/4회차/)
+  const view = bin.gh.calls().find((call) => call.argv.includes('view'))
+  assert.ok(view)
+  assert.equal(view.argv[view.argv.indexOf('view') + 1], '--json')
 })
 
 test('훅은 상한 전의 요청 댓글을 막지 않는다', (t) => {
