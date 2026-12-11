@@ -137,6 +137,7 @@ DECISION38 의 세션을 아래처럼 찾는다(2026-12-11 이 맥 실측).
 | --- | --- | --- |
 | 1 | `tokens_reader` | 판독 버전. 이 칸이 있으면 2 이고, 없는 옛 기록의 Codex 토큰은 보정해 읽는다 |
 | 1 | `dispatches[].tokens`, `dispatches[].tokens_source` | 그 dispatch 의 토큰과 읽은 곳. 세션 판독이 아니면 `null` |
+| 1 | `dispatches[].segments` | 한도 초기화 시각에서 나눈 조각마다 `{from, until, tokens}`. 초기화를 걸치지 않으면 조각 하나다 |
 | 1 | `dispatches[].account` | 띄울 때 고른 계정 id. 모르면 `null` |
 | 1 | `review_rounds` | 설정한 리뷰 출처의 리뷰 수. 표 출처는 표나 크기 꼴이 든 리뷰와 댓글, 배지 출처는 PR 리뷰와 "문제 없음" 댓글을 센다. 읽지 못하면 `null` |
 | 1 | `reviews` | 리뷰마다 `{source, at, commit}`. `commit` 은 PR 리뷰의 `commit_id`, 댓글이면 `null` |
@@ -166,7 +167,8 @@ DECISION38 의 세션을 아래처럼 찾는다(2026-12-11 이 맥 실측).
 
 ### 한도 비율 계산
 
-- 작업 하나의 dispatch 마다 끝난 시각(다음 dispatch 의 시작이나 PR 끝)이 든 주기에 그 dispatch 의 비용을 넣는다. dispatch 토큰이 없는 옛 기록은 PR 을 연 dispatch 에 PR 비용 전체를 넣는다(DECISION36 과 같은 대체). 이어 띄우기로 계정이 바뀐 dispatch 는 바뀐 시각에서 기간을 나눠 앞뒤 토큰을 각 계정에 넣는다.
+- dispatch 의 기간이 한도 초기화 시각을 걸치면 그 시각에서 기간을 나눠 조각마다 판독기로 따로 읽고, 조각의 비용을 그 조각이 든 주기에 넣는다. 실측 기록을 쓸 때 `limit-cycles.json` 의 초기화 시각으로 나눠 `dispatches[].segments`(`[{from, until, tokens}]`)에 남긴다. 세션 파일이 나중에 지워져도 나눈 값이 남는다. 진행 중인 작업은 화면이 같은 방법으로 바로 읽는다. Grok 은 턴 단위라 `endedAt` 이 든 조각에 그 턴을 넣는다.
+- `segments` 가 없는 옛 기록은 dispatch 가 끝난 시각(다음 dispatch 의 시작이나 PR 끝)이 든 주기에 그 dispatch 비용 전체를 넣는다. dispatch 토큰이 없는 옛 기록은 PR 을 연 dispatch 에 PR 비용 전체를 넣는다(DECISION36 과 같은 대체). 이어 띄우기로 계정이 바뀐 dispatch 는 바뀐 시각에서 기간을 나눠 앞뒤 토큰을 각 계정에 넣는다.
 - 주기 안 모든 등록 저장소 작업의 비용 합으로 주기 증가 % 를 나눠 각 작업 몫을 정한다. 진행 중인 작업도 지금까지 읽은 토큰으로 포함하므로 값은 주기가 끝날 때까지 바뀐다.
 - 계정 id 가 없는 옛 dispatch 는 그 주기에 기록된 계정이 하나일 때만 그 계정으로 본다. 둘 이상이거나 주기 기록이 없으면 "한도 모름" 이다.
 - 후보의 "PR 하나의 한도 비율"(REQ16)은 그 후보 dispatch 들의 비율 합을 머지 수로 나눈다. 비용과 같은 묶음이다.
@@ -219,7 +221,7 @@ DECISION38 의 세션을 아래처럼 찾는다(2026-12-11 이 맥 실측).
 | REQ2 | 만든 Grok `usage.json` 으로 항목별 값과 빠진 항목의 `null` 을 본다. 실제 Grok PR 하나의 기록을 머지 뒤 확인한다 |
 | REQ3 | 만든 리뷰 응답에서 같은 커밋의 두 리뷰가 둘로 세지는지 본다 |
 | REQ4 | 단가표 판독 테스트, 표에 없는 모델이 "단가 없음" 인지, 집계 명령 출력의 비용 칸 |
-| REQ5 | `limit-share` 단위 테스트(주기 둘, 계정 둘, 계정 모르는 옛 dispatch), `orch routing tasks` 의 출력 |
+| REQ5 | `limit-share` 단위 테스트(주기 둘, 계정 둘, 계정 모르는 옛 dispatch, 초기화 전후에 사용량이 있는 dispatch), `orch routing tasks` 의 출력 |
 | REQ6, REQ7 | 서버 테스트가 임의 포트로 띄워 GET 응답, POST 405, 잘못된 Host 403, 포트 충돌 종료를 본다. 테스트 동안 `gh` 를 부르면 실패하는 가짜 실행 파일을 PATH 앞에 둔다 |
 | REQ8~REQ15, REQ21 | `dashboard-data` 를 만든 기록 폴더 둘과 세션 파일로 돌려 API JSON 을 본다. verify 단계는 실제 기록으로 화면을 띄워 브라우저 스크린샷으로 네 탭을 확인한다 |
 | REQ16~REQ19 | `routing-score` 단위 테스트(판정마다 한 경우, 1등 점수 1), 추천 명령 출력, `spec-lint` 테스트에서 1등이 아닐 때만 경고가 나고 종료 코드가 0 인지 |
