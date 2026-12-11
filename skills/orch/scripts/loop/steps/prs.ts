@@ -1,4 +1,5 @@
-// 열린 PR 조회(틱 2): gh pr list 한 번으로 읽어 보드, CI, tick, 자동 머지, 충돌 처리, 최신화가 함께 쓴다. 내 PR 은 lib/gh.ts 의 ownAuthors 와 isOwnPr 로 가린다
+// 열린 PR 조회(틱 2): gh pr list 한 번으로 읽어 보드, CI, tick, 자동 머지, 충돌 처리, 최신화가 함께 쓴다. 내 PR 은 lib/gh.ts 의 ownAuthors 와 isOwnPr 로 가린다.
+// 내 PR 이 아닌 PR 은 others 에 두고 봇 PR 단계(bot-prs.ts)만 읽는다
 
 import { isObject } from '../../core/json.ts'
 import type { Config } from '../../lib/config.ts'
@@ -6,9 +7,9 @@ import { apiTarget, ghJson, isOwnPr, ownAuthors } from '../../lib/gh.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
 import { oneLine } from './shared.ts'
-import type { OwnPr, Prs } from './shared.ts'
+import type { OtherPr, OwnPr, Prs } from './shared.ts'
 
-const PR_FIELDS = 'number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body'
+const PR_FIELDS = 'number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt'
 
 export function openPrs(repo: string, foreignConfig?: Config): Prs {
   const got = ghJson<unknown>(['pr', 'list', '--state', 'open', '--limit', '200', '--json', PR_FIELDS], { cwd: repo, repoFromCwd: foreignConfig !== undefined })
@@ -16,6 +17,7 @@ export function openPrs(repo: string, foreignConfig?: Config): Prs {
   if (!Array.isArray(got.data)) return { ok: false, error: 'gh pr list 의 출력이 목록이 아니다' }
   const authors = new Map<string, string[]>()
   const mine: OwnPr[] = []
+  const others: OtherPr[] = []
   for (const pr of got.data) {
     if (!isObject(pr) || !Number.isInteger(pr.number)) return { ok: false, error: 'gh pr list 의 행을 읽지 못했다' }
     const url = typeof pr.url === 'string' ? pr.url : ''
@@ -28,8 +30,11 @@ export function openPrs(repo: string, foreignConfig?: Config): Prs {
       authors.set(host, own)
     }
     const login = isObject(pr.author) && typeof pr.author.login === 'string' ? pr.author.login : ''
-    if (!login || !isOwnPr({ author: { login } }, authors.get(host) ?? [])) continue
     const text = (value: unknown) => (typeof value === 'string' ? value : '')
+    if (!login || !isOwnPr({ author: { login } }, authors.get(host) ?? [])) {
+      if (login) others.push({ number: pr.number as number, author: login, branch: text(pr.headRefName), head: text(pr.headRefOid), draft: pr.isDraft === true, createdAt: text(pr.createdAt) })
+      continue
+    }
     mine.push({
       number: pr.number as number,
       title: typeof pr.title === 'string' ? pr.title : null,
@@ -45,7 +50,7 @@ export function openPrs(repo: string, foreignConfig?: Config): Prs {
       rollup: pr.statusCheckRollup,
     })
   }
-  return { ok: true, mine }
+  return { ok: true, mine, others }
 }
 
 // 내 열린 PR 번호. 읽지 못했으면 null 이다

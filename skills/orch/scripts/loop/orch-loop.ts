@@ -105,6 +105,7 @@
 //     6-2. 다음 단계 알림. steps/step-ready.ts
 //     7. tick 이벤트. steps/tick-event.ts
 //     8. 자동 머지. steps/auto-merge.ts
+//     8-0. 봇 PR. steps/bot-prs.ts. queue.bot_prs 에 맞는 오래 열린 봇 PR 을 머지 큐에 넣는다. 자동 머지가 먼저 큐를 걸게 그 뒤에 둔다
 //     8-1. 큐 기록. steps/queue-turns.ts
 //     9. 충돌 처리. steps/conflicts.ts. 끝난 dispatch 에 이어 쓰면 65분까지 걸려 마지막에 둔다. 밀리는 것은 다음 틱뿐이다
 //     9-1. 최신화. steps/refresh.ts. 충돌 처리가 받은 base 와 PR HEAD 를 쓰므로 그 뒤에 둔다
@@ -138,9 +139,9 @@
 // 환경 변수: ORCA(orca 실행 파일), GH(gh 실행 파일), HEAVY_SLOT_DIR, HEAVY_HOLD_MAX(자리 보유 확인), CLEANUP_SWEEP(정리 명령. 기본은 이 폴더의 cleanup-sweep.ts),
 //     BOARD_SYNC(보드 동기화 명령. 기본은 이 폴더의 board-sync.ts), SEND_TO_WORKER(worker 에게 보내는 명령. CI 감시와 충돌 처리가
 //     쓴다. 최신화도 쓴다. 기본은 이 폴더의 send-to-worker.ts), ORCH_LOOP_ALIVE_SEC(생존 타이머 간격),
-//     MERGE_WITH_FINISH(자동 머지가 띄우는 큐 명령. 기본은 이 폴더의 merge-with-finish.ts),
+//     MERGE_WITH_FINISH(자동 머지와 봇 PR 단계가 띄우는 큐 명령. 기본은 이 폴더의 merge-with-finish.ts),
 //     THREADS_CMD(미해결 스레드 수를 내는 bash 명령. 환경 변수 OWNER, REPO, PR, GH_HOST 를 받는다. 기본은 머지 큐의 기본 --threads-cmd 와
-//     같은 review-fix 의 review_threads.ts), PS(프로세스 목록 명령. 자동 머지와 최신화가 쓴다. 기본 ps)
+//     같은 review-fix 의 review_threads.ts), PS(프로세스 목록 명령. 자동 머지, 봇 PR 단계, 최신화가 쓴다. 기본 ps)
 //
 // 종료 코드:
 //     0  성공. --start 가 띄웠다, --stop 이 멈췄거나 루프가 없다, --status 가 살아 있다, --once 와 --tick 이 끝났다
@@ -168,6 +169,7 @@ import { setNoticeOwner } from '../lib/run-notice.ts'
 import { aliveSec, foreground, handleSignals, start, status, stop, Usage, watchParent } from './lifecycle.ts'
 import type { TickRunner } from './lifecycle.ts'
 import { runAutoMerge } from './steps/auto-merge.ts'
+import { runBotPrs } from './steps/bot-prs.ts'
 import { syncBoard } from './steps/board.ts'
 import { checkCi } from './steps/ci.ts'
 import { sweepRuns } from './steps/cleanup.ts'
@@ -275,6 +277,7 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
     collect(state, await notifyStepReady(ctx, state))
     collect(state, await fireTick(ctx, state))
     if (!ghTickOffline()) collect(state, await runAutoMerge(ctx, state))
+    if (!ghTickOffline()) collect(state, await runBotPrs(ctx, state))
     collect(state, await relayQueueTurns(ctx, state))
     if (!ghTickOffline()) collect(state, await settleConflicts(ctx, state))
     if (!ghTickOffline()) collect(state, await refreshPrs(ctx, state))
