@@ -2,7 +2,7 @@
 // 파일은 만들지 않는다. 경로만 돌려주고 worker 가 그 이름으로 만든다. 명령이 만들면 다른 worktree 의 경로와 섞인다.
 //
 // 사용법:
-//     reserve-migration.ts --repo DIR --module M --name TEXT [--kind sql|java|adr] [--date YYYY-MM-DD] [--dir DIR] [--branch B] [--base B] [--again [--rename]]
+//     reserve-migration.ts --repo DIR --module M --name TEXT [--kind sql|java|adr] [--date YYYY-MM-DD] [--dir DIR] [--branch B] [--base B] [--again [<옛 번호>] [--rename]]
 //     reserve-migration.ts --repo DIR --prune
 //
 //     --repo    대상 저장소. 주 checkout 으로 바꿔 쓴다. 예약 파일과 잠금은 그 주 checkout 의 <orch 루트>/state/ 에 있다.
@@ -24,8 +24,11 @@
 //     --branch  예약할 브랜치. 기본은 작업 디렉터리의 `git branch --show-current` 다. worker 는 자기 worktree 에서 부른다. 비면 사용법 오류다
 //     --base    기준 브랜치. 기본은 origin/HEAD(lib/git.ts 의 defaultBase), 그것도 없으면 main 이다. 앞의 `origin/` 은 뗀다(--base origin/develop 도 develop)
 //     --again   같은 브랜치, 모듈, 설명의 예약을 버리고 새 번호를 받는다.
-//               설명이 다르고 그 브랜치와 모듈의 예약이 하나이며 번호가 아직 유효하면 번호를 유지하고 설명과 경로만 바꾼다.
-//               예약이 여럿이면 어느 것인지 정하지 않아 새 번호를 받고 옛 예약은 남긴다. 그 하나의 번호가 무효면 새 번호를 받는다
+//               설명이 다르고 그 브랜치와 모듈의 예약이 하나이며 번호가 아직 유효하면 번호를 유지하고 설명과 경로만 바꾼다. 번호가 무효면 새 번호를 받는다.
+//               옛 번호(`--again V13`, `--again=V13`. `13` 이나 ADR 의 `084` 처럼 접두를 빼도 된다)를 주면 그 브랜치와 모듈에서
+//               그 번호의 예약만 다시 정한다. 예약이 여럿이어도 같다. 그 번호가 없거나, 새 설명을 다른 예약이 이미 쓰면 사용법 오류다.
+//               설명이 다르고 예약이 여럿인데 옛 번호가 없으면 새 번호를 잡지 않고 사용법 오류(2)로 후보 번호와 경로를 보인다.
+//               예약을 바꾸지 않는다. 쓰지 않는 예약이 남지 않게 하려는 것이다
 //     --rename  --again 과 함께만 준다. --again 이 다시 정한 이 브랜치의 옛 예약 파일을 새 경로로 바꾼다.
 //               설명만 바뀌어 번호가 그대로면 파일 이름의 설명만 바뀐다. 번호를 새로 받았으면 그 번호의 이름으로 바꾼다.
 //               부른 디렉터리가 --repo 와 같은 저장소에서 예약 브랜치를 체크아웃한 워크트리일 때만, 그리고 그 파일이 기준 브랜치에 없을 때만 바꾼다.
@@ -95,7 +98,7 @@
 //     RESERVED <module> <label> <path>      예약했다. path 는 저장소 루트 기준이다. 다시 준 예약이면 끝에 ` reused`,
 //                                           번호가 무효가 되어 새로 정했으면 ` renewed` 를 붙인다. --again 은 그 둘 대신
 //                                           다시 정한 옛 예약과 번호가 같으면 ` same`, 다르면 ` new <옛 번호>` 를 붙인다.
-//                                           옛 예약이 없거나 여럿이라 정하지 못했으면 붙이지 않는다
+//                                           옛 예약이 없으면 붙이지 않는다
 //     PRUNED-INVALID <건너뛴 수>            --prune 이 형식이 틀린 예약을 파일에서 뺐다. 수는 두 파일의 합이다. PRUNE-DONE 바로 앞에 낸다.
 //                                           상주 루프는 예약 파일에 형식이 틀린 항목이 있으면 마이그레이션 PR 을 멈추므로,
 //                                           코디네이터가 --prune 으로 풀 수 있게 지울 항목이 없어도 다시 쓴다
@@ -135,7 +138,7 @@ import { adrDirs, adrOf, addedPaths, choose, lockFile, migrationName, ownReserva
 import type { Reservation, ReservationStore, ReserveKind } from '../lib/reservations.ts'
 
 const USAGE = [
-  '사용법: orch queue reserve --module M --name TEXT [--kind sql|java|adr] [--date YYYY-MM-DD] [--repo DIR] [--dir DIR] [--branch B] [--base B] [--again [--rename]]',
+  '사용법: orch queue reserve --module M --name TEXT [--kind sql|java|adr] [--date YYYY-MM-DD] [--repo DIR] [--dir DIR] [--branch B] [--base B] [--again [<옛 번호>] [--rename]]',
   '        orch queue reserve prune [--repo DIR]',
   '지시서의 orch-reserved 경로가 있으면 그 경로를 쓰고, 없으면 자기 워크트리에서 예약한다.',
   '--module 은 설정의 migrations.dirs(sql, 기본), migrations.watch(java), adr.dirs(adr) 에서 고른다.',
@@ -143,6 +146,7 @@ const USAGE = [
   '--date 는 --kind adr 이고 폴더가 ADR-YYYYMMDD-<설명>.md 일 때만 쓴다. 없으면 예약한 날의 로컬 날짜다. 같은 날의 같은 설명은 다음 날로 밀지 않고 사용법 오류다.',
   '0 RESERVED 면 그 경로를 쓴다. reused 는 같은 번호다. renewed 면 기존 파일과 번호를 인용한 곳을 함께 고친다. 설명만 바꾼 --again 은 예약이 하나이고 번호가 유효하면 번호를 유지한다.',
   '--again 의 RESERVED 줄 끝 same 은 옛 번호 그대로, new <옛 번호> 는 번호가 바뀌어 파일 이름과 번호를 인용한 곳을 고쳐야 한다는 뜻이다.',
+  '이 브랜치의 같은 모듈 예약이 여럿이면 --again <옛 번호> 로 바꿀 예약을 고른다. 없으면 2 로 후보 번호를 보인다.',
   '1 조회 실패 또는 4 잠금 오류면 한 번 다시 부른다. 다시 실패하거나 2 사용법 오류면 출력과 함께 ask 한다.',
   'RESERVED 줄이 없으면 파일을 만들지 않는다. 기준 브랜치를 합친 뒤 확인과 --again 사용은 references/spec-writing.md 를 본다.',
 ].join('\n')
@@ -175,6 +179,8 @@ type Target = {
   base: string
   again: boolean
   rename: boolean
+  // --again 에 준 옛 번호(머리 주석의 --again)
+  againLabel?: string
   // 날짜 꼴 ADR 의 결정한 날(YYYYMMDD). 없으면 예약한 날의 로컬 날짜
   decided?: string
   dir: string
@@ -307,7 +313,7 @@ function escapeRegExp(text: string): string {
 }
 
 // --rename. 이번 예약의 파일 이름이 되도록 이 브랜치가 만든 옛 예약 파일을 바꾼다. 예약 파일은 건드리지 않는다.
-// 바꿀 파일은 --again 이 다시 정한 옛 예약의 경로 하나다. 설명이 달라도 그 브랜치와 모듈의 예약이 하나면 그 경로다.
+// 바꿀 파일은 --again 이 다시 정한 옛 예약의 경로 하나다. 옛 번호를 주면 그 예약, 설명이 달라도 그 브랜치와 모듈의 예약이 하나면 그 경로다.
 // 예약이 여럿이면 파일을 고르지 않는다.
 // 부른 디렉터리가 --repo 와 같은 저장소의 예약 브랜치 워크트리가 아니거나, 그 파일이 기준 브랜치에 이미 있으면 바꾸지 않는다(이미 나간 마이그레이션이다)
 function renameForReservation(repo: string, target: Target, reservation: Reservation, previous: Reservation | null): string[] {
@@ -363,7 +369,29 @@ function renameForReservation(repo: string, target: Target, reservation: Reserva
   return [`RENAMED ${oldPath} ${reservation.path}`]
 }
 
-function parse(argv: string[]): { repo: string; prune: boolean; values: Record<string, string | boolean | undefined> } {
+// `--again <옛 번호>` 와 `--again=<옛 번호>` 의 번호를 떼어 낸다. --again 은 값 없이도 쓰므로 parseArgs 의 boolean 으로 남긴다.
+// 바로 뒤 낱말이 `-` 로 시작하지 않으면 번호다. 고유 접두 펼치기(expandArgs) 뒤에 부른다
+function takeAgainLabel(args: string[]): { args: string[]; label?: string } {
+  const out: string[] = []
+  let label: string | undefined
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i]
+    if (token === '--') {
+      out.push(...args.slice(i))
+      break
+    }
+    if (token.startsWith('--again=')) {
+      label = token.slice('--again='.length)
+      out.push('--again')
+      continue
+    }
+    out.push(token)
+    if (token === '--again' && i + 1 < args.length && !args[i + 1].startsWith('-')) label = args[++i]
+  }
+  return { args: out, label }
+}
+
+function parse(argv: string[]): { repo: string; prune: boolean; values: Record<string, string | boolean | undefined>; againLabel?: string } {
   const options = { ...MAIN_GUARD_OPTIONS,
     repo: { type: 'string' },
     module: { type: 'string' },
@@ -379,11 +407,15 @@ function parse(argv: string[]): { repo: string; prune: boolean; values: Record<s
     help: { type: 'boolean', short: 'h' },
   } as const
   let values
+  let againLabel: string | undefined
   try {
-    values = parseArgs({ args: expandArgs(argv, options, ['name', 'branch', 'base', 'module', 'kind', 'dir', 'date']), options }).values
+    const taken = takeAgainLabel(expandArgs(argv, options, ['name', 'branch', 'base', 'module', 'kind', 'dir', 'date']))
+    againLabel = taken.label
+    values = parseArgs({ args: taken.args, options }).values
   } catch (e) {
     throw new Usage((e as Error).message)
   }
+  if (againLabel !== undefined && !againLabel.trim()) throw new Usage('--again 의 옛 번호가 비었다')
   if (values.help) return { repo: '', prune: false, values }
   if (!values.repo) throw new Usage('--repo 가 필요하다')
   const repoProblem = repoArgProblem(values.repo)
@@ -402,7 +434,7 @@ function parse(argv: string[]): { repo: string; prune: boolean; values: Record<s
     if (values.date !== undefined && values.kind !== 'adr') throw new Usage('--date 는 --kind adr 과만 준다')
     if (typeof values.date === 'string') decisionDigits(values.date)
   }
-  return { repo: values.repo, prune: values.prune, values }
+  return { repo: values.repo, prune: values.prune, values, againLabel }
 }
 
 function sqlDir(dirs: Record<string, string>, module: string): string {
@@ -482,7 +514,7 @@ async function main(argv: string[]): Promise<number> {
       // origin 에서 받으므로 `origin/develop` 처럼 원격 접두를 붙여 줘도 브랜치 이름만 쓴다. 붙인 채로 fetch 하면 실패한다
       const base = ((values.base as string | undefined) || defaultBase(repo) || 'main').replace(/^origin\//, '')
       const decided = typeof values.date === 'string' ? decisionDigits(values.date) : undefined
-      target = { module, name, kind, branch, base, again: values.again === true, rename: values.rename === true, decided, ...dirs }
+      target = { module, name, kind, branch, base, again: values.again === true, rename: values.rename === true, againLabel: parsed.againLabel, decided, ...dirs }
     } catch (e) {
       if (e instanceof ConfigError) {
         process.stderr.write(`reserve-migration: ${e.message}\n`)
@@ -544,15 +576,16 @@ async function main(argv: string[]): Promise<number> {
       removedAll.push(...removed)
       let picked: ReturnType<typeof choose> | null = null
       if (target && lookup?.ok) {
-        // --rename 이 바꿀 파일. 설명이 달라도 예약이 하나면 그 경로다(lib/reservations.ts 의 ownReservation)
+        // --rename 이 바꿀 파일. 옛 번호로 고른 예약, 설명이 달라도 예약이 하나면 그 경로다(lib/reservations.ts 의 ownReservation)
         const own = migrationName(target.name, target.kind)
-        previous = ownReservation(current.list, target.branch, target.module, own, target.again)
         try {
+          previous = ownReservation(current.list, target.branch, target.module, own, target.again, target.againLabel)
           picked = choose({
             module: target.module,
             name: target.name,
             branch: target.branch,
             again: target.again,
+            againLabel: target.againLabel,
             dir: target.dir,
             kind: target.kind,
             decided: target.decided,
