@@ -135,6 +135,18 @@ function fieldBody(token: string, cwd: string, file: boolean): string | null | u
   return value
 }
 
+function inputBody(path: string, cwd: string): string | null {
+  const text = readLiteralFile(path, cwd)
+  if (text === null) return null
+  try {
+    const parsed: unknown = JSON.parse(text)
+    const body = parsed && typeof parsed === 'object' ? (parsed as { body?: unknown }).body : undefined
+    return typeof body === 'string' ? body : null
+  } catch {
+    return null
+  }
+}
+
 function collectBodies(tokens: Token[], from: number, cwd: string, api: boolean): { bodies: string[]; uncertain: boolean } {
   const bodies: string[] = []
   let uncertain = false
@@ -146,6 +158,13 @@ function collectBodies(tokens: Token[], from: number, cwd: string, api: boolean)
     const word = unquoteWord(tokens[i].raw)
     if (word === null) continue
     if (api) {
+      // --input 은 요청 본문 파일이다. JSON 의 body 를 읽고, 읽지 못하면 본문을 모른다고 남긴다.
+      const input = /^--input(?:=(.*))?$/.exec(word)
+      if (input) {
+        const path = input[1] ?? (tokens[i + 1] ? unquoteWord(tokens[++i].raw) : null)
+        keep(path === null ? null : inputBody(path, cwd))
+        continue
+      }
       const gluedRaw = /^-fbody=(.*)$/.exec(word)
       const gluedFile = /^-Fbody=(.*)$/.exec(word)
       if (gluedRaw || gluedFile) {

@@ -49,6 +49,14 @@ test('요청 댓글은 본문 전체나 한 줄이 같을 때만 맞고 명령�
   assert.deepEqual(repoOf(`gh api --hostname ghe.test repos/o/r/issues/12/comments -f body='${REQUEST}'`), [{ pr: '12', repo: 'ghe.test/o/r' }])
   assert.deepEqual(repoOf(`gh api https://api.github.com/repos/o/r/issues/12/comments -f body='${REQUEST}'`), [{ pr: '12', repo: 'github.com/o/r' }])
   assert.deepEqual(repoOf(`gh api 'repos/{owner}/{repo}/issues/12/comments' -f body='${REQUEST}'`), [{ pr: '12', repo: null }])
+  // --input 파일로 보내는 요청 본문도 JSON 의 body 를 읽어 검사한다.
+  const inputFile = join(cwd, 'body.json')
+  writeFileSync(inputFile, JSON.stringify({ body: REQUEST }))
+  assert.deepEqual(posts(`gh api -X POST repos/o/r/issues/12/comments --input ${inputFile}`).map((post) => ({ pr: post.pr, bodies: post.bodies })), [{ pr: '12', bodies: [REQUEST] }])
+  assert.deepEqual(posts(`gh api repos/o/r/issues/12/comments --input=${inputFile}`).map((post) => post.bodies), [[REQUEST]])
+  const stdinInput = posts('gh api repos/o/r/issues/12/comments --input -')
+  assert.equal(stdinInput.length, 1)
+  assert.equal(stdinInput[0].uncertain, true)
   // 브랜치 이름도 선택자로 남기고, 선택자를 생략하면 지금 브랜치의 PR 로 본다.
   assert.deepEqual(repoOf(`gh pr comment feature/review-cap --body '${REQUEST}'`), [{ pr: 'feature/review-cap', repo: null }])
   assert.deepEqual(repoOf(`gh pr comment --body '${REQUEST}'`), [{ pr: '', repo: null }])
