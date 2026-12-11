@@ -153,6 +153,16 @@ test('PR 을 다른 줄로 옮기면 걸린 줄에서 떼어 대상 줄에 머�
   assert.equal(detachRowPr(first, '/repo', 1665), false)
 })
 
+test('PR 줄이 모두 머지되면 끝나지 않은 기능 verify, docs-consolidate 줄만 숨기지 않고, 끝난 줄과 구현 단계 줄과 끝났는지 모르는 줄은 그대로 숨긴다', () => {
+  const item = itemOf([entry(1, '저장')])
+  rowsOf(item)[0].prs.push({ repo: '', number: 101, merged: true })
+  assert.equal(hiddenStageLine(item, '4. 기능 verify', false), false)
+  assert.equal(hiddenStageLine(item, '5. [ask] 기능 docs-consolidate: 공통 후보', false), false)
+  assert.equal(hiddenStageLine(item, '4. 기능 verify', true), true)
+  assert.equal(hiddenStageLine(item, '3. 기능 implementation 1/1', false), true)
+  assert.equal(hiddenStageLine(item, '4. 기능 verify'), true)
+})
+
 test('일반 줄이 PR 줄의 번호, 이름, 실제 PR 을 진행 낱말과 함께 쓰면 그 줄을 찾고, 진행이 아닌 메모는 찾지 않는다', () => {
   const item = itemOf([entry(1, '저장'), entry(2, '화면', [1])])
   rowsOf(item)[1].prs.push({ repo: '', number: 1100 })
@@ -171,6 +181,8 @@ test('PR 줄이 있는 항목만 구현 이후 자동 단계 줄을 숨기고, �
   assert.equal(hiddenStageLine(item, '2. 기능 technical-design'), false)
   assert.equal(hiddenStageLine(item, '5. 배포 뒤 확인'), false)
   assert.equal(hiddenStageLine({ id: 'b' }, '3. 기능 implementation 1/1'), false)
+  // PR 줄이 남아 있으면 끝나지 않은 기능 verify 도 숨긴다
+  assert.equal(hiddenStageLine(item, '4. 기능 verify', false), true)
   const rev = prRowsRev(item)
   rowsOf(item)[0].open = { status: 'CI 대기' }
   settleRows(item)

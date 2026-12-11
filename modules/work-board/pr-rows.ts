@@ -278,10 +278,15 @@ export function rowsProgress(item: Item): [number, number] {
 }
 
 const HIDDEN_STAGE = /^\s*\d+[.)]?\s+(?:\[ask\]\s+)?기능 (?:implementation|verify|docs-consolidate)(?:\s|$)/
+const FINAL_STAGE = /^\s*\d+[.)]?\s+(?:\[ask\]\s+)?기능 (?:verify|docs-consolidate)(?:\s|$)/
 
-// PR 줄이 생긴 항목에서 화면과 진행률에서 빼는 구현 이후 자동 단계 줄인가. text 는 앞 표시(✓ 등)를 뗀 줄 글이다
-export function hiddenStageLine(item: Item, text: string): boolean {
-  return hasPrRows(item) && HIDDEN_STAGE.test(text.split(':', 1)[0])
+// PR 줄이 생긴 항목에서 화면과 진행률에서 빼는 구현 이후 자동 단계 줄인가. text 는 앞 표시(✓ 등)를 뗀 줄 글이다.
+// PR 줄이 모두 머지된 뒤의 기능 전체 verify, docs-consolidate 는 끝나지 않았으면(done 이 false) 숨기지 않는다.
+// 숨기면 마지막 PR 머지 때 항목이 done 이 되고 남은 기능 검증 단계가 보드에서 사라진다. done 을 주지 않으면 예전처럼 숨긴다
+export function hiddenStageLine(item: Item, text: string, done?: boolean): boolean {
+  const head = text.split(':', 1)[0]
+  if (!hasPrRows(item) || !HIDDEN_STAGE.test(head)) return false
+  return !(done === false && FINAL_STAGE.test(head) && prRowsOf(item).every(rowMerged))
 }
 
 // 기능 단계 글(`기능 implementation 2/3`)이 구현 이후 단계인가. 띄울 때 PR 줄에 배정할지 정한다

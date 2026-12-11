@@ -100,6 +100,7 @@
 // PR 줄: 설계의 「PR 나눔」 표가 머지된 기능 항목은 pr-rows 칸에 PR 마다 줄 하나를 둔다. 규칙은 modules/work-board/pr-rows.ts 와
 //   docs/features/board-feature-pr-rows/design.md 가 소유한다. 줄이 생긴 항목은 구현 이후 자동 단계 줄(기능 implementation, verify, docs-consolidate)을
 //   steps 와 진행률에서 빼고 PR 줄을 진행률에 더한다(머지된 줄 수/전체 줄 수). clear-done 은 이런 항목을 건너뛴다.
+//   단 PR 줄이 모두 머지된 뒤 끝나지 않은 기능 verify, docs-consolidate 줄은 다시 세어, 마지막 PR 머지가 항목을 done 으로 만들지 않는다.
 //   feature-advance --pr-rows <JSON> --design <커밋> 은 설계 단계 완료와 표의 PR 줄 생성을 한 번에 저장한다(--add 와 함께 쓰지 않는다).
 //     --pr-row <번호> --repo <저장소> 를 함께 주면 첫 표를 만드는 PR 의 머지도 해당 줄에 적는다.
 //   pr-rows-apply <id> --pr-rows <JSON> --design <커밋> [--if-design <앞 커밋>] [--pr N] [--links JSON] 은 단계 줄을 두고 표만 다시 맞춘다. 같은 커밋이면 표는 쓰지 않는다.
@@ -306,7 +307,7 @@ function progressOf(item: Item): [number, number] | null {
 // 진행률을 세는 단계 줄의 [번호, 끝냈는지]. PR 줄이 생긴 항목은 구현 이후 자동 단계 줄을 뺀다
 function countedSteps(item: Item): [number, boolean][] {
   return stepSource(item)[1]
-    .filter((line) => !hiddenStageLine(item, line.text))
+    .filter((line) => !hiddenStageLine(item, line.text, line.done))
     .map(parseStep)
     .filter((step): step is [number, boolean] => step !== null)
 }
@@ -1610,13 +1611,13 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
     if (!item) throw new Refused(`항목이 없다: ${id}`)
     const [source, lines] = stepSource(item)
     const steps = lines.flatMap((line) => {
-      const step = hiddenStageLine(item, line.text) ? null : parseStep(line)
+      const step = hiddenStageLine(item, line.text, line.done) ? null : parseStep(line)
       return step ? [{ number: step[0], done: step[1], text: line.text }] : []
     })
     process.stdout.write(`${pyJson(steps)}\n`)
     // 진행률을 세지 않는 줄: 단계를 세는 쪽의 참고 줄과 다른 쪽의 모든 줄이다. mark 로 끝낼 수 있게 그 번호를 보인다
     const outside = allLines(item).flatMap((line, index) => {
-      const counted = source !== null && (item[source] as Line[]).includes(line) && parseStep(line) !== null && !hiddenStageLine(item, line.text)
+      const counted = source !== null && (item[source] as Line[]).includes(line) && parseStep(line) !== null && !hiddenStageLine(item, line.text, line.done)
       return counted ? [] : [lineText(index + 1, line)]
     })
     if (outside.length > 0) process.stderr.write(`단계 밖의 줄(mark 번호):\n${outside.join('')}`)

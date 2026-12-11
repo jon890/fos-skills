@@ -430,6 +430,30 @@ test('PR 줄이 있는 항목은 구현 이후 자동 단계 줄을 단계 목�
   } finally { b.cleanup() }
 })
 
+test('마지막 PR 줄이 머지돼도 끝나지 않은 기능 verify, docs-consolidate 줄이 있으면 항목은 진행 중이고 그 줄이 단계와 진행률에 다시 보이며, 끝내면 다시 숨는다', () => {
+  const b = tempBoard()
+  try {
+    write(b.file, { ...designItem(), details: [step('1. 기능 spec', true), step('2. 기능 technical-design'), step('3. [ask] 기능 implementation 1/1'), step('4. 기능 verify'), step('5. 기능 docs-consolidate')] })
+    ok(b.file, ['feature-advance', 'a', '--pr', '77', '--done', '2', '--status', 'doing', '--if-rev', view(b.file).rev, '--pr-rows', table([1, '저장', []]), '--design', 'c1'])
+    // PR 줄이 남아 있는 동안에는 구현 이후 단계를 모두 숨긴다
+    assert.deepEqual(JSON.parse(ok(b.file, ['steps', 'a']).stdout).map((one: { number: number }) => one.number), [1, 2])
+    impl(b.file, 'w1', '기능 implementation 1/1')
+    ok(b.file, ['worker-link', 'a', '--worktree', 'w1', '--pr', '101'])
+    const merged = JSON.parse(ok(b.file, ['pr-row-merge', 'a', '--pr', '101']).stdout)['pr-row']
+    assert.equal(merged.status, 'doing')
+    // 끝나지 않은 기능 verify, docs-consolidate 만 다시 보이고 구현 단계 줄은 계속 숨는다
+    assert.deepEqual(JSON.parse(ok(b.file, ['steps', 'a']).stdout).map((one: { number: number }) => one.number), [1, 2, 4, 5])
+    assert.deepEqual(view(b.file).progress, [3, 5])
+    ok(b.file, ['step', 'a', '4'])
+    assert.equal(item(b.file, 'a').status, 'doing')
+    ok(b.file, ['step', 'a', '5'])
+    // 끝낸 줄은 다시 숨겨 진행률이 PR 줄과 앞 단계로 돌아온다
+    assert.deepEqual(JSON.parse(ok(b.file, ['steps', 'a']).stdout).map((one: { number: number }) => one.number), [1, 2])
+    // 단계가 모두 끝났다. 항목을 done 으로 닫는 일은 보드 맞추기가 steps 를 읽고 한다
+    assert.deepEqual(view(b.file).progress, [3, 3])
+  } finally { b.cleanup() }
+})
+
 test('설계 머지의 자동 반영을 되돌리면 PR 줄이 사라지고, 줄 머지를 되돌리면 그 줄이 머지 전으로 돌아간다', () => withBoard((file) => {
   applyDesign(file, ['--auto', 'merge:77'])
   ok(file, ['undo', 'a'])

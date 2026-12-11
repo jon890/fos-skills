@@ -90,3 +90,13 @@ test('미머지 PR 줄은 끝나지 않은 일로 세어 상태 확인 요청문
   // PR 줄이 없는 항목의 요청문은 그대로다
   assert.doesNotMatch(checkPrompt({ id: 'b', status: 'doing', details: ['1. 일'] }, null, []), /PR 줄/)
 })
+
+test('PR 줄이 모두 머지되면 창은 끝나지 않은 기능 verify, docs-consolidate 줄을 다시 보이고 진행률에 세며, 구현 단계와 끝난 줄은 숨긴다', () => {
+  const item = { id: 'a', status: 'doing', details: [
+    { text: '1. 기능 spec', done: true }, { text: '2. 기능 technical-design', done: true },
+    { text: '3. [ask] 기능 implementation 0/1', done: false }, { text: '4. 기능 verify', done: true }, { text: '5. 기능 docs-consolidate', done: false }],
+  'pr-rows': [row('r1', 1, '저장', { status: '머지됨', prs: [{ repo: '', number: 1060, merged: true }] })] }
+  assert.deepEqual(stepRows(item).map((one: { text: string }) => one.text), ['1. 기능 spec', '2. 기능 technical-design', '5. 기능 docs-consolidate'])
+  // 단계 셋 가운데 둘, PR 하나 가운데 하나
+  assert.equal(itemProgress(item), '3/4')
+})

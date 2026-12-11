@@ -169,7 +169,7 @@ Claude Code 2.1.329의 `plugin-authoring/types/claude-code.d.ts`에서
 }
 ```
 
-기능 항목의 `pr-rows` 는 PR 줄 목록이다. `set` 으로 쓰지 못하고 `pr-rows-apply`, `pr-row`, `pr-row-sync`, `pr-row-merge` 와 `feature-advance --pr-rows` 가 쓴다. PR 줄이 있는 항목은 구현 이후 자동 단계 줄(`기능 implementation`, `기능 verify`, `기능 docs-consolidate`)을 `list`, `steps`, 진행률과 창에서 빼고, 진행률에 PR 줄을 머지된 수와 전체 수로 더한다. 창은 PR 줄을 스펙과 설계 단계 줄 아래에 그리고 머지된 줄이 둘 이상이면 한 줄로 묶는다. 줄에 배정된 worker 와 머지 큐의 현재 PR 은 그 줄의 활동으로 보인다. 큐가 관여하거나 일하는 worker 가 하나로 정해지지 않으면 그 줄에 터미널 이동 단추를 붙이지 않는다. 형식과 명령은 `bin/board.ts` 머리 주석의 "PR 줄" 이, 글과 묶기 규칙은 `modules/work-board/pr-rows.ts` 가 소유한다.
+기능 항목의 `pr-rows` 는 PR 줄 목록이다. `set` 으로 쓰지 못하고 `pr-rows-apply`, `pr-row`, `pr-row-sync`, `pr-row-merge` 와 `feature-advance --pr-rows` 가 쓴다. PR 줄이 있는 항목은 구현 이후 자동 단계 줄(`기능 implementation`, `기능 verify`, `기능 docs-consolidate`)을 `list`, `steps`, 진행률과 창에서 빼고, 진행률에 PR 줄을 머지된 수와 전체 수로 더한다. 단 PR 줄이 모두 머지된 뒤 끝나지 않은 `기능 verify`, `기능 docs-consolidate` 줄은 다시 보이고 세어, 마지막 PR 머지가 항목을 done 으로 만들지 않는다. 창은 PR 줄을 스펙과 설계 단계 줄 아래에 그리고 머지된 줄이 둘 이상이면 한 줄로 묶는다. 줄에 배정된 worker 와 머지 큐의 현재 PR 은 그 줄의 활동으로 보인다. 큐가 관여하거나 일하는 worker 가 하나로 정해지지 않으면 그 줄에 터미널 이동 단추를 붙이지 않는다. 형식과 명령은 `bin/board.ts` 머리 주석의 "PR 줄" 이, 글과 묶기 규칙은 `modules/work-board/pr-rows.ts` 가 소유한다.
 
 `set --next/--detail` 은 계속 글을 받는다. 입력 줄 앞의 `✓`, `[x]`, `[X]` 는 `done: true` 로 읽고, `[ ]`, `▶`, `◇` 는 `done: false` 로 읽는다. 표시는 `text` 에서 떼며 창이 체크 표시와 취소선을 그린다.
 

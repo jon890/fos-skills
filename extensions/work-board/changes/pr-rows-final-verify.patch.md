@@ -1,0 +1,1 @@
+- PR 줄이 모두 머지된 뒤 끝나지 않은 기능 verify, docs-consolidate 줄을 창, `steps`, 진행률에 다시 보여, 마지막 PR 머지가 항목을 done 으로 만들지 않는다.
