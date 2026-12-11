@@ -1475,8 +1475,13 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
             keep: changedBranch ? undefined : row['pr-row'], branch: a.fields.branch ?? row.branch, part: stagePart(a.featureStages) })
           if (typeof picked === 'string') throw new Refused(`${picked}: ${id}`)
           if (picked === null) {
-            // worker 줄은 남기고 줄에는 붙이지 않는다. 코디네이터가 pr-row --assign 으로 붙인다
+            // worker 줄은 남기고 줄에는 붙이지 않는다. 코디네이터가 pr-row --assign 으로 붙인다.
+            // 이번에 PR 을 주지 않았고 브랜치가 바뀌었거나 옛 줄에 배정돼 있었으면 앞 작업의 PR 을 지운다. 남으면 --assign 이 그 PR 을 새 줄에 건다
+            if (a.fields.pr === undefined && (changedBranch || row['pr-row'])) row.pr = null
             if (row['pr-row']) setWorkerRow(row, { via: 'release', lost: false })
+            // 끝난 단계 연결과 보고 표시도 지운다. 배정 경로(setWorkerRow 의 stage)와 같다
+            delete row['feature-steps']
+            delete row['feature-report']
             unpicked = unpickedText(id, row.worktree)
           } else {
             if (rowMerged(picked)) throw new Refused(`PR 줄 ${rowLabel(picked) || picked.name} 은 이미 머지됐다: ${id}`)

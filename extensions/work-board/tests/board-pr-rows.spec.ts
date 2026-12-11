@@ -140,6 +140,19 @@ test('지시서 번호도 브랜치 이름의 -prN 도 설계 나눔 번호도 �
   assert.deepEqual(rows(file).map((row) => row.status), ['계획 전', '차례 전', '차례 전'])
 }))
 
+test('앞 PR 을 가진 워크트리를 새 브랜치의 근거 없는 기능 단계로 다시 띄우면 앞 PR 을 지워, 뒤에 pr-row --assign 으로 붙여도 그 PR 이 새 줄에 걸리지 않는다', () => withBoard((file) => {
+  applyDesign(file)
+  impl(file, 'w1', '기능 implementation 1/3')
+  ok(file, ['worker-link', 'a', '--worktree', 'w1', '--pr', '101'])
+  const again = run(file, ['worker-add', 'a', 'impl', '--worktree', 'w1', '--branch', 'jon890/a-verify', '--dispatch', 'd-w1b', '--feature-stage', '기능 verify'])
+  assert.equal(again.code, 0, again.stderr)
+  const worker = (item(file, 'a').workers as Record<string, unknown>[]).find((one) => one.worktree === 'w1')!
+  assert.deepEqual([worker.pr, worker['pr-row']], [null, undefined])
+  // #101 은 1번 줄에 그대로 남고, 2번 줄에 붙여도 걸리지 않는다
+  ok(file, ['pr-row', 'a', '2', '--assign', 'w1'])
+  assert.deepEqual(rows(file).map((row) => row.prs.map((pr) => pr.number)), [[101], [], []])
+}))
+
 test('지시서 번호가 없으면 브랜치 이름의 -prN 줄에 붙고, 설계 나눔 번호보다 브랜치 이름이 앞선다', () => withBoard((file) => {
   applyDesign(file)
   const r = run(file, ['worker-add', 'a', 'impl', '--worktree', 'w3', '--branch', 'jon890/a-pr3', '--dispatch', 'd-w3', '--feature-stage', '기능 implementation 2/3'])
