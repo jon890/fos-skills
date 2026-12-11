@@ -17,7 +17,7 @@ import { ConfigError, loadConfig } from '../lib/config.ts'
 import { apiTarget, ghJson } from '../lib/gh.ts'
 import { mainCheckout, repoArgProblem } from '../lib/git.ts'
 import { oneLine } from '../lib/output.ts'
-import { coordinatorCapState, loadBotReviewSnapshot, reviewCapLine, reviewJudgment, reviewRounds } from '../lib/review-bot.ts'
+import { coordinatorCapState, loadBotReviewSnapshot, repoWriter, reviewCapLine, reviewJudgment, reviewRounds } from '../lib/review-bot.ts'
 import type { ReviewRounds } from '../lib/review-bot.ts'
 import { requestBotReview } from '../lib/review-request.ts'
 
@@ -67,7 +67,7 @@ function request(repo: string, pr: string): number {
     return 1
   }
   if (counted.capped) {
-    const cap = review.onCap === 'coordinator' ? coordinatorCapState(head, snapshot.data, bots, counted, pr) : { kind: 'none' as const }
+    const cap = review.onCap === 'coordinator' ? coordinatorCapState(head, snapshot.data, bots, counted, pr, repoWriter(repo, target)) : { kind: 'none' as const }
     if (cap.kind === 'wait') return reportCap(counted.rounds, counted.limit, cap.wait)
     return reportCap(counted.rounds, counted.limit, cap.kind === 'confirmed' ? null : reviewJudgment(counted))
   }

@@ -28,8 +28,8 @@ function receipt(commit: string, day: number) {
   return { author: BOT, createdAt: at(day), body: `${MARKER}\n\n**Reviewed commit:** \`${commit.slice(0, 10)}\`` }
 }
 
-function confirm(head: string, author: { __typename: string; login: string } = PERSON, authorAssociation = 'OWNER') {
-  return { author, authorAssociation, createdAt: at(8), body: `${reviewCapConfirmMarker(head)} 재리뷰 상한 뒤 코디네이터가 diff 를 확인했다: 반영 확인` }
+function confirm(head: string, author: { __typename: string; login: string } = PERSON) {
+  return { author, createdAt: at(8), body: `${reviewCapConfirmMarker(head)} 재리뷰 상한 뒤 코디네이터가 diff 를 확인했다: 반영 확인` }
 }
 
 function finding(commit: string, resolved = true) {
@@ -50,7 +50,7 @@ function capped(parts: Partial<BotReviewData> = {}): BotReviewData {
   }
 }
 
-const COORDINATOR = { onCap: 'coordinator' as ReviewCapHandling, pr: 12 }
+const COORDINATOR = { onCap: 'coordinator' as ReviewCapHandling, pr: 12, canConfirm: (login: string) => login === PERSON.login }
 
 function pullRequest(head: string, rows: BotReviewData) {
   const page = (nodes: unknown[]) => ({ nodes, pageInfo: { hasNextPage: false } })
@@ -68,6 +68,8 @@ function prRepo(t: TestContext, head: string, rows: BotReviewData, onCap?: strin
   mkdirSync(join(repo, '.orch'), { recursive: true })
   writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: { trusted_bots: [BOT_SETTING], max_rounds: 4, ...(onCap ? { on_cap: onCap } : {}) } } }))
   const fake = fakeBin(repo, 'gh', [
+    { args: ['api', 'repos/o/r/collaborators/coordinator/permission'], stdout: JSON.stringify({ permission: 'admin' }) },
+    { args: ['api', 'repos/o/r/collaborators/reader/permission'], stdout: JSON.stringify({ permission: 'read' }) },
     { args: ['pr', 'view'], stdout: JSON.stringify({ headRefOid: head, url: 'https://github.test/o/r/pull/12' }) },
     { args: ['api', 'graphql'], stdout: JSON.stringify({ data: { repository: { pullRequest: pullRequest(head, rows) } } }) },
     { code: 1, stderr: 'unexpected call' },
@@ -146,14 +148,17 @@ describe('재리뷰 상한 도달 처리(on_cap)', { concurrency: 1 }, () => {
     if (!judged.ok) assert.match(judged.wait, /^코디네이터 확인 필요:/)
   })
 
-  test('coordinator 에서 저장소 권한이 없는 사용자(CONTRIBUTOR, NONE)가 단 확인 표지는 인정하지 않고 협업자는 인정한다', () => {
-    const judge = (association: string) => judgeTrustedBotReviews(C5, capped({ comments: [confirm(C5, PERSON, association)] }), bots(), undefined, 4, false, COORDINATOR)
-    for (const association of ['CONTRIBUTOR', 'NONE', 'FIRST_TIME_CONTRIBUTOR', '']) {
-      const judged = judge(association)
-      assert.equal(judged.ok, false, association)
-      if (!judged.ok) assert.match(judged.wait, /^코디네이터 확인 필요:/)
-    }
-    for (const association of ['MEMBER', 'COLLABORATOR']) assert.equal(judge(association).ok, true, association)
+  test('coordinator 에서 저장소 쓰기 권한이 없는 계정(읽기 전용 조직 구성원, 외부 사용자)이 단 확인 표지는 인정하지 않는다', async (t) => {
+    const reader = { __typename: 'User', login: 'reader' }
+    const judged = judgeTrustedBotReviews(C5, capped({ comments: [confirm(C5, reader)] }), bots(), undefined, 4, false, COORDINATOR)
+    assert.equal(judged.ok, false)
+    if (!judged.ok) assert.match(judged.wait, /^코디네이터 확인 필요:/)
+    const noCheck = judgeTrustedBotReviews(C5, capped({ comments: [confirm(C5)] }), bots(), undefined, 4, false, { onCap: 'coordinator', pr: 12 })
+    assert.equal(noCheck.ok, false)
+    const result = await readiness(t, C5, capped({ comments: [confirm(C5, reader)] }), 'coordinator')
+    assert.ok(result.reasons.some((reason) => reason.text.startsWith('코디네이터 확인 필요:')), JSON.stringify(result.reasons))
+    const unknown = await readiness(t, C5, capped({ comments: [confirm(C5, { __typename: 'User', login: 'stranger' })] }), 'coordinator')
+    assert.ok(unknown.reasons.some((reason) => reason.text.startsWith('코디네이터 확인 필요:')))
   })
 
   test('coordinator 에서 상한 회차 지적 스레드가 미해결이면 확인 댓글이 있어도 고치고 해결하라고 막는다', () => {

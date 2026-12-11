@@ -184,7 +184,7 @@ orch queue merge "$PR" --declined-bot "${PR}:${FINDING}:${RUN_ID}:${QUESTION_ID}
 `queue.auto_review.on_cap` 이 `coordinator` 인 저장소에서, 상한 회차의 새 지적을 worker 가 고치고 스레드를 해결하면 머지 전 검사가 `코디네이터 확인 필요` 와 댓글 명령을 낸다.
 
 1. 코디네이터는 마지막 영수증 커밋부터 지금 HEAD 까지의 diff 를 읽고 지적이 모두 반영됐는지 확인한다.
-2. 안내된 `gh pr comment` 명령의 `<까닭>` 을 diff 에서 확인한 내용으로 바꿔 댓글을 단다. 댓글의 표지가 지금 HEAD 를 가리켜야 하고, 저장소 권한이 있는 계정(OWNER, MEMBER, COLLABORATOR)이 단 댓글이어야 통과한다. 그 뒤 push 가 있으면 새 HEAD 로 다시 단다.
+2. 안내된 `gh pr comment` 명령의 `<까닭>` 을 diff 에서 확인한 내용으로 바꿔 댓글을 단다. 댓글의 표지가 지금 HEAD 를 가리켜야 하고, 저장소에 쓰기 이상 권한(admin, maintain, write)이 있는 계정이 단 댓글이어야 통과한다. 권한은 GitHub 에 실제로 조회한다. 그 뒤 push 가 있으면 새 HEAD 로 다시 단다.
 3. `orch queue gate` 로 통과를 확인하고 머지한다. 머지 기록에는 `REVIEW-CAP-ACK #<PR> 코디네이터 확인 댓글(<커밋>)` 이 남는다.
 
 worker 터미널에서는 훅이 이 표지를 단 댓글을 막는다. 상한을 넘은 회차(`REVIEW-CAP-EXCEEDED`)는 이 댓글로 넘어가지 않고 `--review-cap-ack` 으로 사람이 판단한다.
