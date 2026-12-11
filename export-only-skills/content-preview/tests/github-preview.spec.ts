@@ -37,6 +37,12 @@ describe('github-preview', () => {
     assert.equal(done.html, fill([['{{TITLE}}', 'T'], ['{{REPO}}', 'o/r'], ['{{TYPE_CLASS}}', 'pr'], ['{{TYPE_LABEL}}', 'Pull Request'], ['{{MD_BODY}}', 'BODY']]))
   })
 
+  test('생성한 HTML 의 head 에 content-preview 표지가 있어 보드 승인 카드가 산출물로 알아본다', () => {
+    const done = generate(COMMAND, ['--type', 'pr', '--title', 'T', '--repo', 'o/r', '--md-file', '-'], { input: 'BODY' })
+    const head = done.html.slice(0, done.html.indexOf('</head>'))
+    assert.ok(head.includes('<meta name="generator" content="content-preview">'))
+  })
+
   test('저장소를 주지 않으면 빈 칸이다', () => {
     const done = generate(COMMAND, ['--title', 'T', '--md-file', '-'], { input: 'x' })
     assert.equal(done.html, fill([['{{TITLE}}', 'T'], ['{{REPO}}', ''], ['{{TYPE_CLASS}}', 'issue'], ['{{TYPE_LABEL}}', 'Issue'], ['{{MD_BODY}}', 'x']]))

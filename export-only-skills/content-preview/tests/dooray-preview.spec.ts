@@ -252,6 +252,13 @@ describe('dooray-preview task, comment', () => {
     return { ...done, calls: lines(log) }
   }
 
+  test('업무와 메신저 모드 모두 head 에 content-preview 표지를 넣는다', () => {
+    for (const done of [generate(COMMAND, ['--title', '제목', '--md-file', '-'], { input: 'x' }), messenger('x')]) {
+      assert.equal(done.code, 0, done.stderr)
+      assert.ok(done.html.slice(0, done.html.indexOf('</head>')).includes('<meta name="generator" content="content-preview">'))
+    }
+  })
+
   test('업무 모드의 머리', () => {
     const done = generate(COMMAND, ['--title', '제목 <1>', '--project', '프로젝트', '--tag', 'a', '--tag', 'b&c', '--meta', '담당자:이름', '--meta', '참조', '--meta', 'a:b:c', '--md-file', '-'], { input: '**x**' })
     assert.equal(done.code, 0)

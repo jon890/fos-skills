@@ -35,7 +35,7 @@ export AI_SDT_APPROVAL_CMD="$HOME/bin/approval"   # 승인 도구나 그 감싸�
 | `check` | `<ID> --version <판>` | 받은 승인이 그 판에 대한 것인지 대조한다 |
 | `cancel` | `<ID> --reason chat` | 채팅으로 승인받았거나 포기한 대기를 닫는다 |
 
-`--kind` 는 `spec`(스펙 확인)과 `post`(외부 게시와 PR 등록)다. `--preview` 는 `content-preview` 의 생성기가 만든 HTML 이나 확인할 문서 경로다.
+`--kind` 는 `spec`(스펙 확인)과 `post`(외부 게시와 PR 등록)다. `--preview` 는 `content-preview` 의 생성기가 만든 HTML 이나 확인할 문서 경로다. `post` 에는 생성기가 만든 HTML 을 준다. 생성기는 `<head>` 에 `<meta name="generator" content="content-preview">` 표지를 넣고, 승인 도구는 이 표지가 없는 `post` 미리보기를 거절할 수 있다.
 
 ```bash
 "$AI_SDT_APPROVAL_CMD" add "$ID" --kind post --title "$TITLE" --preview "$PREVIEW_DIR/preview.html" --then "$THEN"
