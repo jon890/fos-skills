@@ -92,6 +92,7 @@
 검사 결과 0건을 통과로 단정하는 문장은 `죽은 검출` 축으로 다시 본다.
 
 스킬 문서의 층과 배치, 단계별 reference 를 두는 기준은 사용자 전역 `~/.claude/references/skill-structure.md`가 소유한다.
+그 기준의 형식 위반(목표 줄, 개요 표 위치와 절 일치, 긴 줄과 표 칸, 판정 코드 수, 스킬 사이 같은 문장)은 `scripts/check_skill_structure.ts` 의 경고로 먼저 찾고, 경고마다 고칠지 판정한다.
 한국어 표현과 사람이 읽는 문서 구조의 판정은 `korean-check` 스킬의
 [`references/`](../../../export-only-skills/korean-check/references)가 소유한다.
 공개 저장소 문서에는 `~/` 밖의 사용자 고유 절대 경로를 쓰지 않는다.
