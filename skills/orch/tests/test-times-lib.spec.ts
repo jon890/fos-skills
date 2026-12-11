@@ -75,7 +75,7 @@ describe('orch test-times 명령', () => {
 
   test('record 로 CI 결과 파일을 더하면 top 이 최근 중앙값 순서로 내고 check 는 기록이 모자라 판단을 미룬다', () => {
     const dir = repo()
-    assert.equal(cli(dir, 'top').stdout.trim(), 'TEST-TIMES-NONE')
+    assert.equal(cli(dir, 'top').stdout.trim(), 'TEST-TIMES-NONE test_times.workflow 설정이 없다')
     const added = cli(dir, 'record', '--source', 'ci', '--run-id', '9', '--summary', fixture('summary-shard1.txt'), '--summary', fixture('summary-shard2.txt'))
     assert.equal(added.stdout.trim(), 'TEST-TIMES-RECORDED 9', added.stderr)
     assert.equal(cli(dir, 'record', '--source', 'ci', '--run-id', '9', '--summary', fixture('summary-shard1.txt'), '--summary', fixture('summary-shard2.txt')).stdout.trim(), 'TEST-TIMES-DUPLICATE 9')
