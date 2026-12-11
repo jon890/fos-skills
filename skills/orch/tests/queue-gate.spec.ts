@@ -420,6 +420,18 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
       }
     })
 
+    test('같은 이름의 리뷰 체크 가운데 하나는 성공하고 하나가 한도로 실패하면 통과로 본다', async (t) => {
+      const c = setup(t)
+      configure(c)
+      const passed = { name: 'claude-review', status: 'COMPLETED', conclusion: 'SUCCESS', detailsUrl: 'https://git.example.com/owner/repo/actions/runs/12/job/33', workflowName: 'other-review' }
+      const rollup = [{ status: 'COMPLETED', conclusion: 'SUCCESS' }, { ...reviewRow(), workflowName: 'review' }, passed]
+      for (const wait of [[], ['--wait']]) {
+        const r = await gate(c, { '1': pr({ statusCheckRollup: rollup }), _job_logs: { [JOB]: QUOTA_LOG, '33': 'review passed' } }, 0, wait)
+        assert.equal(r.code, 0, both(r))
+        assert.match(r.stdout, new RegExp(`^${NOTE}$`, 'm'))
+      }
+    })
+
     test('설정의 리뷰 체크가 아닌 체크는 한도 문구가 있어도 실패 그대로이고 로그를 읽지 않는다', async (t) => {
       const c = setup(t)
       configure(c)

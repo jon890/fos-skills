@@ -7,7 +7,7 @@
 // 보류 이유는 읽을 때 비공개 낱말을 위치로 바꾸고(redactLine), 나머지 이유와 알림 줄은 돌려주기 직전에 가린다(mask).
 
 import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS, prHold, watchedDirs } from '../core/auto-merge.ts'
-import { actionsIds, checkName, currentChecks, hasCancelled, headRuns, rollupMissesCompletedRun, supersedeCancelled } from '../core/checks.ts'
+import { actionsIds, checkName, currentChecks, FAILED_CONCLUSIONS, FAILED_STATES, hasCancelled, headRuns, rollupMissesCompletedRun, supersedeCancelled } from '../core/checks.ts'
 import { isUserDecision } from '../core/decisions.ts'
 import { withoutFollowUpTurn } from '../core/follow-up-turn.ts'
 import { integrationRules } from '../core/integration-evidence.ts'
@@ -165,10 +165,13 @@ export function reviewQuotaRow(cwd: string, host: string, slug: string, row: Rec
 }
 
 // 행 가운데 한도로 실패한 체크의 이름(중복 없이). 허용은 이름으로 하므로, 다른 워크플로가 같은 이름의 체크를 내 함께 실패했으면
-// 그 이름의 실패 행이 모두 한도일 때만 넣는다. 하나라도 한도가 아니거나 읽지 못하면 그 이름의 실제 실패를 숨기지 않는다(PR 1020 리뷰)
+// 그 이름의 실패 행이 모두 한도일 때만 넣는다. 하나라도 한도가 아니거나 읽지 못하면 그 이름의 실제 실패를 숨기지 않는다.
+// 같은 이름의 성공 행이나 진행 중 행은 보지 않는다(PR 1020 리뷰)
 export function readReviewQuota(cwd: string, host: string, slug: string, rows: readonly Record<string, unknown>[]): string[] {
+  const failed = (row: Record<string, unknown>) =>
+    FAILED_CONCLUSIONS.includes(String(row.conclusion ?? '')) || FAILED_STATES.includes(String(row.state ?? ''))
   const byName = new Map<string, Record<string, unknown>[]>()
-  for (const row of rows) {
+  for (const row of rows.filter(failed)) {
     const name = checkName(row)
     if (name) byName.set(name, [...(byName.get(name) ?? []), row])
   }
