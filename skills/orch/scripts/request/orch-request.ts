@@ -38,7 +38,7 @@
 // 종료 코드: 0 성공, 1 조회나 전송 실패, 2 사용법 오류, 3 보낼 수 없거나 받을 수 없는 요청
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
-import { callerIsMain, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { callerIsMain, callerRun, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { readFileSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -173,7 +173,17 @@ function receiverMain(repo: string, readOnly = false): void {
   if (caller.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-CALLER-UNKNOWN', caller.error)
   if (readOnly && caller.run === null) return
   if (main.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-UNKNOWN', main.error)
-  if (main.kind !== 'main' || caller.run !== main.run) throw new RequestFailure(1, 'NOT-MAIN', '받는 저장소의 메인에서 호출한다')
+  if (main.kind === 'main' && caller.run === main.run) return
+  // 받는 저장소에 메인이 없으면 설정 pipeline.main_repos 로 그 저장소를 맡은 메인이 답한다
+  // 등록 Run 이 없는 저장소면 callerIsMain 이 호출 Run 을 읽지 않으므로 여기서 읽는다
+  if (main.kind === 'none') {
+    const who = caller.run === null ? callerRun() : caller
+    if (who.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-CALLER-UNKNOWN', who.error)
+    const covering = who.run === null ? null : findReceivingMain(repo, repo).main
+    if (covering?.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-UNKNOWN', covering.error)
+    if (covering?.kind === 'main' && who.run === covering.run) return
+  }
+  throw new RequestFailure(1, 'NOT-MAIN', '받는 저장소의 메인이나 그 저장소를 맡은 메인에서 호출한다')
 }
 
 function scope(verb: string, values: Values): number {

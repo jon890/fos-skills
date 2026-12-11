@@ -4,60 +4,76 @@
 //     다시 보낼지는 보낸 메인이 정한다(스펙 DECISION10). 저장소 공유 일이라 틱마다 한 번 돈다. 요청 기록이 없으면 Orca 를 부르지 않는다.
 // 전송 식별자가 있는 요청은 같은 단계가 현재 메인에게 남은 알림을 보내고 보드를 복구한다.
 // delivery_id 가 없는 delivery_state pending 은 요청 보내기의 전달 미확인이다. 같은 재시도가 확인하고, 확인되면 그 칸을 지운다.
+// 설정 pipeline.main_repos 로 맡은 저장소 가운데 자기 메인이 없는 곳의 요청 기록도 같은 단계가 돈다(lib/main-coordinator.ts 의 coveredRepos).
 // 자동 완료 다시 보내기: finish-pr 이 보내지 못해 pending_done 을 남긴 요청은 같은 단계가 lib/requests.ts 의 answerRequest 로 done 을 다시 보낸다.
 
 import { ackOverdue, isClosed } from '../../core/main-coordinator.ts'
 import { answerRequest, boardLines, hasPendingDelivery, listRequests, replyRunOf, repoName, requestLabel, requestNotice, markAckNoticed, retryDelivery } from '../../lib/requests.ts'
+import { coveredRepos, findMain } from '../../lib/main-coordinator.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { log, oneLine } from './shared.ts'
 
+// 한 저장소의 요청 기록을 돈다. 맡은 저장소(설정 pipeline.main_repos)의 기록도 같은 길로 돈다
+function sweepRepo(ctx: StepContext, repo: string, now: number): void {
+  for (let record of listRequests(repo)) {
+    if (record.delivery_id !== undefined && record.repo !== repo) continue
+    if (hasPendingDelivery(record)) {
+      try {
+        const result = retryDelivery(repo, record.number, ctx.primary)
+        for (const line of boardLines(result.boards)) log(line)
+        if (result.error) log(`NOTICE-FAIL ${record.id} ${oneLine(result.error)}`)
+        if (!result.record) continue
+        record = result.record
+      } catch (e) {
+        log(`REQUEST-RETRY-FAIL ${record.id} ${oneLine(e)}`)
+        continue
+      }
+    }
+    if (record.delivery_id === undefined && record.pending_done && !isClosed(record.state)) {
+      const done = answerRequest(repo, record.number, 'done', record.pending_done.reason, ctx.primary, new Date(now).toISOString())
+      log(done.ok ? `REQUEST-DONE ${record.id} to=${done.target}` : `REQUEST-DONE-FAIL ${record.id} ${done.line}`)
+      continue
+    }
+    if (record.delivery_state === 'pending') continue
+    if (!ackOverdue(record.state, record.created_at, record.ack_notice_at, now, ctx.requestAckSec)) continue
+    const target = replyRunOf(record)
+    if (target === null) {
+      // 보낸 세션에 Run 이 없으면 알릴 곳이 없다. 다음 틱에 다시 계산하지 않도록 알린 것으로 표시한다
+      markAckNoticed(repo, record.number, new Date(now).toISOString())
+      log(`REQUEST-NO-ACK ${record.id} to=- 보낸 세션에 Run 이 없어 알리지 않는다`)
+      continue
+    }
+    const minutes = Math.floor((now - Date.parse(record.created_at)) / 60_000)
+    const text = `${repoName(record.repo)} 에 보낸 ${requestLabel(record)}(「${record.title}」)이 ${minutes}분째 받음·보류·거절 답이 없다. 받은 당시 메인 Run: ${record.to_run}. 다시 보낼지 정한다`
+    const sent = requestNotice(target, 'REQUEST-NO-ACK', record, text)
+    if (!sent.ok) {
+      log(`NOTICE-FAIL REQUEST-NO-ACK ${record.id} ${oneLine(sent.error)}`)
+      continue
+    }
+    markAckNoticed(repo, record.number, new Date(now).toISOString())
+    log(`REQUEST-NO-ACK ${record.id} to=${target}`)
+  }
+}
+
 export async function notifyUnacked(ctx: StepContext, _state: StepState): Promise<StepResult> {
   const errors: Record<string, string | null> = {}
+  const now = Date.now()
   try {
-    const now = Date.now()
-    for (let record of listRequests(ctx.repo)) {
-      if (record.delivery_id !== undefined && record.repo !== ctx.repo) continue
-      if (hasPendingDelivery(record)) {
-        try {
-          const result = retryDelivery(ctx.repo, record.number, ctx.primary)
-          for (const line of boardLines(result.boards)) log(line)
-          if (result.error) log(`NOTICE-FAIL ${record.id} ${oneLine(result.error)}`)
-          if (!result.record) continue
-          record = result.record
-        } catch (e) {
-          log(`REQUEST-RETRY-FAIL ${record.id} ${oneLine(e)}`)
-          continue
-        }
-      }
-      if (record.delivery_id === undefined && record.pending_done && !isClosed(record.state)) {
-        const done = answerRequest(ctx.repo, record.number, 'done', record.pending_done.reason, ctx.primary, new Date(now).toISOString())
-        log(done.ok ? `REQUEST-DONE ${record.id} to=${done.target}` : `REQUEST-DONE-FAIL ${record.id} ${done.line}`)
-        continue
-      }
-      if (record.delivery_state === 'pending') continue
-      if (!ackOverdue(record.state, record.created_at, record.ack_notice_at, now, ctx.requestAckSec)) continue
-      const target = replyRunOf(record)
-      if (target === null) {
-        // 보낸 세션에 Run 이 없으면 알릴 곳이 없다. 다음 틱에 다시 계산하지 않도록 알린 것으로 표시한다
-        markAckNoticed(ctx.repo, record.number, new Date(now).toISOString())
-        log(`REQUEST-NO-ACK ${record.id} to=- 보낸 세션에 Run 이 없어 알리지 않는다`)
-        continue
-      }
-      const minutes = Math.floor((now - Date.parse(record.created_at)) / 60_000)
-      const text = `${repoName(record.repo)} 에 보낸 ${requestLabel(record)}(「${record.title}」)이 ${minutes}분째 받음·보류·거절 답이 없다. 받은 당시 메인 Run: ${record.to_run}. 다시 보낼지 정한다`
-      const sent = requestNotice(target, 'REQUEST-NO-ACK', record, text)
-      if (!sent.ok) {
-        log(`NOTICE-FAIL REQUEST-NO-ACK ${record.id} ${oneLine(sent.error)}`)
-        continue
-      }
-      markAckNoticed(ctx.repo, record.number, new Date(now).toISOString())
-      log(`REQUEST-NO-ACK ${record.id} to=${target}`)
-    }
+    sweepRepo(ctx, ctx.repo, now)
     // 앞 틱에 오류를 남겼을 때만 지운다. 오류가 없던 저장소의 결과 줄은 그대로다
     if (typeof ctx.previous?.requests === 'string') errors.requests = null
   } catch (e) {
     log(`orch-loop: 요청 기록을 읽지 못했다: ${oneLine(e)}`)
     errors.requests = oneLine(e)
+  }
+  // 이 메인이 맡은 저장소 가운데 자기 메인이 없는 곳의 요청도 다시 보내고 답 없음을 알린다. 자기 메인이 있으면 그 루프가 맡는다
+  for (const repo of coveredRepos(ctx.repo)) {
+    try {
+      if (findMain(repo).kind !== 'none') continue
+      sweepRepo(ctx, repo, now)
+    } catch (e) {
+      log(`orch-loop: 맡은 저장소 ${repoName(repo)} 의 요청 기록을 읽지 못했다: ${oneLine(e)}`)
+    }
   }
   return { errors }
 }
