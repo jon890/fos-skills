@@ -119,6 +119,12 @@ node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" write-index          # 색인 생성�
 node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE"
 ```
 
+결정 전체를 대체할 때는 `supersede` 를 쓴다. status, 대체 표시, 보관 폴더 이동, 경로가 같은 링크 고침, 생성을 켠 색인의 재작성, `check` 를 이 명령이 한다. 절차는 [ADR 규칙의 대체와 이동](../../technical-design/references/adr-rules.md#대체와-이동)이 소유한다.
+
+```bash
+node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" supersede <옛 경로> --by <새 경로>
+```
+
 `PR 밖 위반:` 의 뜻과 귀속 규칙은 검사기 머리 주석이 소유한다. 부르는 스킬은 그 아래 줄을 고치지 않는다.
 링크 없는 ADR 식별자(`ADR_UNLINKED`)는 후보 경로를 보고 작성자가 링크를 건다. 검사기는 본문을 고치지 않는다.
 색인 생성을 켠 저장소는 `INDEX.md` 를 직접 고치지 않고 `write-index` 를 다시 돌린다.
