@@ -122,7 +122,9 @@ function orchFile(...parts: string[]): string {
   return join(repo, '.orch', ...parts)
 }
 
-function config(queue: Json = { bot_prs: [{ author: 'release-bot', head: 'release-please--*', after_min: 60 }] }): void {
+const BOT_RULES = [{ author: 'release-bot', head: 'release-please--*', after_min: 60 }]
+
+function config(queue: Json = { bot_prs: BOT_RULES, auto_review: { review_checks: ['test'] } }): void {
   write(orchFile('config.json'), JSON.stringify({ finish: { run: RUN, specs_dir: 'specs' }, queue }))
 }
 
@@ -252,6 +254,15 @@ describe('봇 PR 을 머지 큐에 넣기', () => {
     assert.match(once(), /BOT-PR-WAIT #7 도는 머지 큐가 끝나기를 기다린다/)
     assert.deepEqual(queueCalls(), [])
     assert.deepEqual(events('BOT-PR-QUEUED'), [])
+  })
+
+  test('queue.auto_review 가 없으면 리뷰 없이 머지되지 않게 봇 PR 을 넣지 않고 설정 오류를 알린다', () => {
+    config({ bot_prs: BOT_RULES })
+    github([pr(7)])
+    assert.match(once(), /BOT-PR-WAIT #7 queue\.auto_review 가 없어 넣지 않는다/)
+    assert.deepEqual(queueCalls(), [])
+    const errors = events('WATCH-ERROR').map((row) => String(row.text))
+    assert.ok(errors.some((text) => text.includes('queue.bot_prs 를 쓰려면 queue.auto_review 가 있어야 한다')), JSON.stringify(errors))
   })
 
   test('queue.bot_prs 가 없으면 오래 열린 봇 PR 도 넣지 않는다', () => {

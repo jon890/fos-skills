@@ -10,6 +10,8 @@
 //        BOT-PR-HELD(pr 그 PR, text `<이유> log=<로그>`)를 주 Run 에 쓰고 end 에 이유를 둔다. 머지했으면 end 를 `merged` 로 둔다.
 //        같은 HEAD 는 다시 넣지 않는다. 머지 전 검사(CI, 리뷰 봇 영수증)가 막은 PR 을 매 틱 다시 넣지 않으려는 것이다. 봇이 새 HEAD 를 push 하면 1 이 항목을 지워 다시 본다.
 //        알리지 못하면 end 를 비워 두어 다음 틱이 다시 알린다.
+//     2-1. queue.auto_review 가 없으면 넣지 않고 `BOT-PR-WAIT` 를 로그에 쓴 뒤 오류 이유 `queue.bot_prs 를 쓰려면 queue.auto_review 가 있어야 한다` 를 낸다.
+//        리뷰 설정이 없으면 머지 큐의 검사가 리뷰 조건을 건너뛰어 리뷰 없이 머지되기 때문이다. 자동 머지의 review-config 조건과 같다.
 //     3. 끝나지 않은 항목이 있거나 이 저장소의 다른 머지 큐가 돌면(lib/queue-process.ts 의 repoQueues) 이 틱에는 넣지 않고 `BOT-PR-WAIT` 를 로그에 쓴다.
 //     4. 넣을 PR 은 core/bot-prs.ts 의 dueBotPrs 가 고른 PR 가운데 기록에 없는 것이다. 모두 큐 하나로
 //        MERGE_WITH_FINISH --repo <repo> [--run <주 Run>] --continue-on-hold [--sweep-arg <값>]... <PR>~... 를 자동 머지와 같이 분리 실행으로 띄운다.
@@ -162,6 +164,13 @@ async function botPrStep(ctx: StepContext, others: OtherPr[], state: BotPrState,
   if (fresh.length === 0) return
   if (Object.values(state.entries).some((entry) => entry.end === null) || repoQueues(listed, ctx.repo).length > 0) {
     log(`BOT-PR-WAIT ${fresh.map((d) => `#${d.row.number}`).join(' ')} 도는 머지 큐가 끝나기를 기다린다`)
+    return
+  }
+
+  // 리뷰 설정이 없으면 머지 큐의 검사가 리뷰 조건을 건너뛴다. 자동 머지처럼 리뷰 없는 머지를 막으려고 넣지 않는다
+  if (!ctx.autoMerge.review) {
+    log(`BOT-PR-WAIT ${fresh.map((d) => `#${d.row.number}`).join(' ')} queue.auto_review 가 없어 넣지 않는다`)
+    errors.add('queue.bot_prs 를 쓰려면 queue.auto_review 가 있어야 한다')
     return
   }
 
