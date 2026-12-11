@@ -1,3 +1,0 @@
-- spec-lint 가 PR 을 여는 work 지시서에 push, pr-create, review-comment 가 빠지면 띄우기 전에 막는다.
-- 작업 지시서 틀의 permissions 기본값을 push, pr-create, review-comment 로 둔다.
-- 완료 기준이 PR 을 연다고 적어도 PR 없는 완료 보고 경고를 내지 않는다.

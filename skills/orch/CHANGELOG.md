@@ -1,5 +1,11 @@
 # CHANGELOG: orch
 
+## 0.84.4 (2026-12-11)
+
+- spec-lint 가 PR 을 여는 work 지시서에 push, pr-create, review-comment 가 빠지면 띄우기 전에 막는다.
+- 작업 지시서 틀의 permissions 기본값을 push, pr-create, review-comment 로 둔다.
+- 완료 기준이 PR 을 연다고 적어도 PR 없는 완료 보고 경고를 내지 않는다.
+
 ## 0.84.3 (2026-12-11)
 
 - handoff 정리에서 실패한 작업을 다시 띄울 때 쓸 지시서와 띄우기 대기열의 지시서를 남긴다.
