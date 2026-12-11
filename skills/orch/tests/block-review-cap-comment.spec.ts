@@ -35,6 +35,10 @@ test('요청 댓글은 본문 전체나 한 줄이 같을 때만 맞고 명령�
   assert.deepEqual(posts(`gh api -X POST repos/o/r/issues/12/comments -f body='${REQUEST}'`).map((post) => ({ pr: post.pr, bodies: post.bodies })), [{ pr: '12', bodies: [REQUEST] }])
   assert.deepEqual(posts(`gh api --method POST repos/o/r/pulls/12/comments -f 'body=${REQUEST}'`).map((post) => post.bodies), [[REQUEST]])
   assert.deepEqual(posts(`gh api -X POST -fbody='${REQUEST}' https://github.test/repos/o/r/issues/12/comments`).map((post) => post.pr), ['12'])
+  // 메서드를 적지 않아도 필드 인자가 있으면 gh api 는 POST 로 보낸다. GET 을 적으면 댓글을 달지 않는다.
+  assert.deepEqual(posts(`gh api repos/o/r/issues/12/comments -f body='${REQUEST}'`).map((post) => post.pr), ['12'])
+  assert.deepEqual(posts(`gh api repos/o/r/issues/12/comments -fbody='${REQUEST}'`).map((post) => post.pr), ['12'])
+  assert.deepEqual(posts(`gh api -X GET repos/o/r/issues/12/comments -f body='${REQUEST}'`), [])
   const variable = posts('gh pr comment 12 --body "$BODY"')
   assert.equal(variable.length, 1)
   assert.deepEqual(variable[0].bodies, [])

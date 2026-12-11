@@ -86,14 +86,20 @@ function findGh(tokens: Token[]): number {
   return -1
 }
 
+// gh api 는 메서드를 적지 않아도 필드 인자(-f, -F, --input)가 있으면 POST 로 보낸다.
+// 명시한 메서드가 있으면 그것을 따른다.
 function isPost(tokens: Token[], from: number): boolean {
+  let method: string | null = null
+  let fields = false
   for (let i = from; i < tokens.length; i++) {
     const word = unquoteWord(tokens[i].raw)
     if (word === null) continue
-    if (word === '-XPOST' || word === '--method=POST') return true
-    if ((word === '-X' || word === '--method') && unquoteWord(tokens[i + 1]?.raw ?? '') === 'POST') return true
+    const glued = /^(?:-X|--method=)(.+)$/.exec(word)
+    if (glued) method = glued[1]
+    else if (word === '-X' || word === '--method') method = unquoteWord(tokens[++i]?.raw ?? '') ?? ''
+    else if (FIELD_FLAG.test(word) || /^-[fF]\S/.test(word) || word === '--input' || word.startsWith('--input=')) fields = true
   }
-  return false
+  return method === null ? fields : method.toUpperCase() === 'POST'
 }
 
 function commentNumber(token: string): string | null {
