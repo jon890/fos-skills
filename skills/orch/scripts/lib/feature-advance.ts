@@ -29,9 +29,11 @@ export type AdvanceProblem = { problem: string }
 
 export const advanceProblem = (plan: FeatureAdvance | AdvanceProblem | null): plan is AdvanceProblem => plan !== null && 'problem' in plan
 
-// 줄이 모두 머지됐고 남는 단계가 없으면 done 이다. closing 은 이번 반영이 끝낼 단계 번호다
+// 줄이 모두 머지됐고 남는 단계가 없으면 done 이다. closing 은 이번 반영이 끝낼 단계 번호다.
+// 끝나지 않은 단계만 세므로 끝남 여부(false)를 넘긴다. PR 줄이 모두 머지된 뒤 남은 기능 verify, docs-consolidate 를 보드 명령과 같이 센다.
+// 숨기면 PR 마무리가 이 상태로 요청 완료와 지시서 정리를 한다
 function rowsStatus(item: Record<string, unknown>, steps: BoardStep[], closing: number[]): 'doing' | 'done' {
-  return rowsItemDone(item, steps.filter((step) => !step.done && !closing.includes(step.number) && !hiddenStageLine(item, step.text)).length) ? 'done' : 'doing'
+  return rowsItemDone(item, steps.filter((step) => !step.done && !closing.includes(step.number) && !hiddenStageLine(item, step.text, false)).length) ? 'done' : 'doing'
 }
 
 export function featureAdvance(repo: string, item: BoardItem, steps: BoardStep[], source: string | { report: string }): FeatureAdvance | AdvanceProblem | null {
