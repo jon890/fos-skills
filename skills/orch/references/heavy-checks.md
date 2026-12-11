@@ -55,6 +55,8 @@ orch config set heavy.weights '{"gradlew": 2}' --json
 `heavy.wait_idle` 은 이미지 빌드처럼 대기열 밖에서 도는 무거운 프로세스가 끝날 때까지 자리를 잡지 않고 기다리게 한다.
 분류 규칙의 차례, 허용량 규칙, `wait_idle` 의 시간 초과, 환경 변수, 메모리 대기와 종료 코드는 `heavy-slot.ts` 머리 주석이 소유한다.
 
+로컬 대기열에 들어가기 전에 `gradle` 과 `gradlew` 직접 호출은 같은 작업 폴더와 환경에서 `java -version` 을 실행한다. `env JAVA_HOME=… ./gradlew` 처럼 앞에 준 환경 변수도 적용한다. `JAVA_HOME` 이 비어 있으면 PATH 에서 Java 를 찾는다. Java 를 실행할 수 없으면 대기열에 등록하지 않고 끝낸다. 데몬과 빌드 도구가 요구하는 Java 버전은 Gradle 이 검사한다.
+
 ## 실행 등급과 남은 검사
 
 대기열이 돌리는 검사는 macOS 의 utility 등급으로 돈다. worker 셸은 이미 이 등급이라, 사람이 터미널에서 부른 검사도 같은 등급으로 맞춘다.

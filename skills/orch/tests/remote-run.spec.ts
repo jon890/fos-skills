@@ -307,6 +307,26 @@ describe('원격 실행 결과', () => {
     assert.equal(busy.code, 0, busy.stderr)
     assert.match(busy.stdout, /orch-remote-/)
   })
+
+  test('로컬 Java 가 없어도 맥이 바쁘면 원격 Gradle 을 실행한다', async () => {
+    setConfig({ remote: { ...REMOTE, commands: ['gradlew'], when: 'busy' } })
+    writeFileSync(join(repo, 'gradlew'), '#!/bin/sh\npwd\n', { mode: 0o755 })
+    const got = await slot(['--', './gradlew', 'test'], {
+      HEAVY_SLOT_DIR: '', ORCH_CAPACITY_FORCE: 'cpu', JAVA_HOME: join(tmp, 'missing-jdk'),
+    })
+    assert.equal(got.code, 0, got.stderr)
+    assert.match(got.stdout, /orch-remote-/)
+    assert.equal(sshCalls().length, 1)
+  })
+
+  test('원격 Gradle 에 연결하지 못하면 로컬 Java 를 확인하고 대기 없이 끝낸다', async () => {
+    setConfig({ remote: { ...REMOTE, commands: ['gradlew'] } })
+    const got = await slot(['--', './gradlew', 'test'], { FAKE_SSH_MODE: 'fail', JAVA_HOME: join(tmp, 'missing-jdk') })
+    assert.equal(got.code, 127, got.stderr)
+    assert.match(got.stderr, /접속하지 못했다/)
+    assert.match(got.stderr, /Gradle 을 시작할 Java 를 실행하지 못했다/)
+    assert.doesNotMatch(got.stderr, /waiting/)
+  })
 })
 
 describe('호스트별 자리와 보내기 직전 확인', () => {
