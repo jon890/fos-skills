@@ -5,18 +5,21 @@
 // 전송 식별자가 있는 요청은 같은 단계가 현재 메인에게 남은 알림을 보내고 보드를 복구한다.
 // delivery_id 가 없는 delivery_state pending 은 요청 보내기의 전달 미확인이다. 같은 재시도가 확인하고, 확인되면 그 칸을 지운다.
 // 설정 pipeline.main_repos 로 맡은 저장소 가운데 자기 메인이 없는 곳의 요청 기록도 같은 단계가 돈다(lib/main-coordinator.ts 의 coveredRepos).
+// 그 저장소에서는 이 메인이 받은 요청만 돈다. 받은 메인이 끝난 요청은 저장소 자신에서 찾은 첫 메인이 이어 맡는다.
 // 자동 완료 다시 보내기: finish-pr 이 보내지 못해 pending_done 을 남긴 요청은 같은 단계가 lib/requests.ts 의 answerRequest 로 done 을 다시 보낸다.
 
 import { ackOverdue, isClosed } from '../../core/main-coordinator.ts'
 import { answerRequest, boardLines, hasPendingDelivery, listRequests, replyRunOf, repoName, requestLabel, requestNotice, markAckNoticed, retryDelivery } from '../../lib/requests.ts'
-import { coveredRepos, findMain } from '../../lib/main-coordinator.ts'
+import { coveredRepos, findMain, findReceivingMain, runAlive } from '../../lib/main-coordinator.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { log, oneLine } from './shared.ts'
 
 // 한 저장소의 요청 기록을 돈다. 맡은 저장소(설정 pipeline.main_repos)의 기록도 같은 길로 돈다
-function sweepRepo(ctx: StepContext, repo: string, now: number): void {
+// mine 이 있으면 그 판정이 참인 기록만 돈다(맡은 저장소에서 다른 메인에게 간 요청을 건드리지 않는다)
+function sweepRepo(ctx: StepContext, repo: string, now: number, mine?: (toRun: string) => boolean): void {
   for (let record of listRequests(repo)) {
     if (record.delivery_id !== undefined && record.repo !== repo) continue
+    if (mine && !mine(record.to_run)) continue
     if (hasPendingDelivery(record)) {
       try {
         const result = retryDelivery(repo, record.number, ctx.primary)
@@ -67,10 +70,13 @@ export async function notifyUnacked(ctx: StepContext, _state: StepState): Promis
     errors.requests = oneLine(e)
   }
   // 이 메인이 맡은 저장소 가운데 자기 메인이 없는 곳의 요청도 다시 보내고 답 없음을 알린다. 자기 메인이 있으면 그 루프가 맡는다
+  // 같은 저장소를 여러 메인이 맡으면 요청을 받은 메인(to_run)만 돈다. 받은 메인이 끝났으면 저장소 자신에서 찾은 첫 메인(findReceivingMain)이 이어 맡는다
   for (const repo of coveredRepos(ctx.repo)) {
     try {
       if (findMain(repo).kind !== 'none') continue
-      sweepRepo(ctx, repo, now)
+      let heir: boolean | null = null
+      const isHeir = () => heir ??= (() => { const chosen = findReceivingMain(repo, repo).main; return chosen.kind === 'main' && chosen.run === ctx.primary })()
+      sweepRepo(ctx, repo, now, (toRun) => toRun === ctx.primary || (runAlive(toRun) === false && isHeir()))
     } catch (e) {
       log(`orch-loop: 맡은 저장소 ${repoName(repo)} 의 요청 기록을 읽지 못했다: ${oneLine(e)}`)
     }
