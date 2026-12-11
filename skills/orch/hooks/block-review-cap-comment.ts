@@ -1,0 +1,306 @@
+// PreToolUse(Bash): worker 터미널이 재리뷰 상한에 닿은 PR에 설정의 리뷰 요청 댓글을 다는 호출을 거부한다.
+// 회차를 읽지 못하거나 worker 인지 확인하지 못하면 막지 않는다(fail-open).
+// 훅 프로세스가 시간을 넘겨 죽으면 Claude Code 도 명령을 실행한다. gh 조회는 그 전에 끊는다.
+//
+// 요청 댓글로 확정되기 전에는 설정만 본다. orca 와 gh 는 그 뒤에, worker 로 확인된 뒤에만 부른다.
+import { readFileSync, realpathSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS } from '../scripts/core/auto-merge.ts'
+import { loadConfig } from '../scripts/lib/config.ts'
+import { apiTarget, ghJson } from '../scripts/lib/gh.ts'
+import { loadBotReviewSnapshot, reviewRounds } from '../scripts/lib/review-bot.ts'
+import type { ReviewTarget } from '../scripts/lib/review-bot.ts'
+import { activeWorkers } from '../scripts/lib/worker-terminal.ts'
+import { hookInvocation, mask, pieces, stripHeredocs } from './shell-text.ts'
+
+const COMMENT_PATH = /(?:^|\/)repos\/[^/]+\/[^/]+\/(?:issues|pulls)\/(\d+)\/comments\/?$/
+const FIELD_FLAG = /^(?:-f|-F|--field|--raw-field)(?:=(.*))?$/
+const BODY_FLAG = /^(?:--body|--body-file|-b|-F)(?:=(.*))?$/
+const LOOKUP_MS = 4000
+const WORKER_MS = 3000
+const BUDGET_MS = 8000
+
+export type ReviewCommentPost = { pr: string; bodies: string[]; uncertain: boolean }
+
+function unquoteWord(token: string): string | null {
+  let out = ''
+  for (let i = 0; i < token.length; i++) {
+    const ch = token[i]
+    if (ch === "'") {
+      const end = token.indexOf("'", i + 1)
+      if (end < 0) return null
+      out += token.slice(i + 1, end)
+      i = end
+      continue
+    }
+    if (ch === '"') {
+      const end = token.indexOf('"', i + 1)
+      if (end < 0) return null
+      const inner = token.slice(i + 1, end)
+      if (/[$`]/.test(inner)) return null
+      out += inner.replace(/\\(.)/g, '$1')
+      i = end
+      continue
+    }
+    if (ch === '\\') {
+      if (i + 1 >= token.length) return null
+      out += token[i + 1]
+      i++
+      continue
+    }
+    if (ch === '$' || ch === '`') return null
+    out += ch
+  }
+  return out
+}
+
+function readLiteralFile(path: string, cwd: string): string | null {
+  if (!path || path === '-' || /[$`]/.test(path)) return null
+  try {
+    return readFileSync(resolve(cwd, path), 'utf8')
+  } catch {
+    return null
+  }
+}
+
+type Token = { raw: string }
+
+function tokensOf(original: string, masked: string, start: number, end: number): Token[] {
+  const out: Token[] = []
+  const re = /\S+/g
+  re.lastIndex = start
+  let match: RegExpExecArray | null
+  while ((match = re.exec(masked)) && match.index < end) {
+    out.push({ raw: original.slice(match.index, match.index + match[0].length) })
+  }
+  return out
+}
+
+function findGh(tokens: Token[]): number {
+  for (let i = 0; i < tokens.length; i++) {
+    const word = tokens[i].raw
+    if (/^\w+=\S+$/.test(word) || word === 'command' || word === 'env') continue
+    return /(?:^|\/)gh$/.test(word) ? i : -1
+  }
+  return -1
+}
+
+function isPost(tokens: Token[], from: number): boolean {
+  for (let i = from; i < tokens.length; i++) {
+    const word = unquoteWord(tokens[i].raw)
+    if (word === null) continue
+    if (word === '-XPOST' || word === '--method=POST') return true
+    if ((word === '-X' || word === '--method') && unquoteWord(tokens[i + 1]?.raw ?? '') === 'POST') return true
+  }
+  return false
+}
+
+function commentNumber(token: string): string | null {
+  const word = unquoteWord(token)
+  if (!word) return null
+  if (/^\d+$/.test(word)) return word
+  const path = word.replace(/^https?:\/\/[^/]+/, '').split('?')[0]
+  return COMMENT_PATH.exec(path)?.[1] ?? word.match(/\/pull\/(\d+)\/?$/)?.[1] ?? null
+}
+
+function fieldBody(token: string, cwd: string, file: boolean): string | null | undefined {
+  const word = unquoteWord(token)
+  if (word === null) return null
+  if (!word.startsWith('body=')) return undefined
+  const value = word.slice('body='.length)
+  // -F/--field 만 @경로를 파일로 읽는다. -f/--raw-field 의 @codex review 는 글 그대로다.
+  if (file && value.startsWith('@')) return readLiteralFile(value.slice(1), cwd)
+  return value
+}
+
+function collectBodies(tokens: Token[], from: number, cwd: string, api: boolean): { bodies: string[]; uncertain: boolean } {
+  const bodies: string[] = []
+  let uncertain = false
+  const keep = (body: string | null) => {
+    if (body === null) uncertain = true
+    else bodies.push(body)
+  }
+  for (let i = from; i < tokens.length; i++) {
+    const word = unquoteWord(tokens[i].raw)
+    if (word === null) continue
+    if (api) {
+      const gluedRaw = /^-fbody=(.*)$/.exec(word)
+      const gluedFile = /^-Fbody=(.*)$/.exec(word)
+      if (gluedRaw || gluedFile) {
+        keep(fieldBody(`body=${(gluedRaw ?? gluedFile)![1]}`, cwd, Boolean(gluedFile)) ?? null)
+        continue
+      }
+      const field = FIELD_FLAG.exec(word)
+      if (!field) continue
+      const file = word === '-F' || word === '--field' || word.startsWith('-F=') || word.startsWith('--field=')
+      if (field[1] !== undefined) {
+        if (field[1].startsWith('body=')) keep(fieldBody(field[1], cwd, file) ?? null)
+        continue
+      }
+      const next = tokens[++i]
+      if (!next) {
+        uncertain = true
+        continue
+      }
+      const parsed = fieldBody(next.raw, cwd, file)
+      if (parsed !== undefined) keep(parsed)
+      continue
+    }
+    const gluedBody = /^-b(.+)$/.exec(word)
+    if (gluedBody && !word.startsWith('-b=')) {
+      keep(unquoteWord(gluedBody[1]))
+      continue
+    }
+    const bodyFlag = BODY_FLAG.exec(word)
+    if (!bodyFlag) continue
+    const file = word.startsWith('--body-file') || word.startsWith('-F')
+    const attached = bodyFlag[1]
+    const value = attached !== undefined ? unquoteWord(attached) : tokens[++i] ? unquoteWord(tokens[i].raw) : null
+    if (file) keep(value === null ? null : readLiteralFile(value, cwd))
+    else keep(value)
+  }
+  return { bodies, uncertain }
+}
+
+function prFromComment(tokens: Token[], from: number): string | null {
+  for (let i = from; i < tokens.length; i++) {
+    const word = unquoteWord(tokens[i].raw)
+    if (word === null) continue
+    if (word.startsWith('-')) {
+      if (!word.includes('=') && /^(?:--body|--body-file|--repo|-R|-b|-F)$/.test(word)) i++
+      continue
+    }
+    if (/^\d+$/.test(word)) return word
+    const pull = word.match(/\/pull\/(\d+)\/?$/)
+    if (pull) return pull[1]
+  }
+  return null
+}
+
+export function reviewCommentPosts(command: string, cwd: string): ReviewCommentPost[] {
+  const text = stripHeredocs(command)
+  const masked = mask(text)
+  const posts: ReviewCommentPost[] = []
+  for (const piece of pieces(masked)) {
+    const tokens = tokensOf(text, masked, piece.start, piece.end)
+    const ghAt = findGh(tokens)
+    if (ghAt < 0) continue
+    const prAt = tokens.findIndex((token, index) => index > ghAt && token.raw === 'pr' && tokens[index + 1]?.raw === 'comment')
+    if (prAt >= 0) {
+      const pr = prFromComment(tokens, prAt + 2)
+      if (!pr) continue
+      const collected = collectBodies(tokens, prAt + 2, cwd, false)
+      if (collected.bodies.length === 0 && !collected.uncertain) continue
+      posts.push({ pr, ...collected })
+      continue
+    }
+    if (!tokens.some((token, index) => index > ghAt && token.raw === 'api')) continue
+    if (!isPost(tokens, ghAt + 1)) continue
+    let pr: string | null = null
+    for (let i = ghAt + 1; i < tokens.length; i++) {
+      pr = commentNumber(tokens[i].raw)
+      if (pr && COMMENT_PATH.test(unquoteWord(tokens[i].raw)?.replace(/^https?:\/\/[^/]+/, '').split('?')[0] ?? '')) break
+      pr = null
+    }
+    if (!pr) continue
+    const collected = collectBodies(tokens, ghAt + 1, cwd, true)
+    if (collected.bodies.length === 0 && !collected.uncertain) continue
+    posts.push({ pr, ...collected })
+  }
+  return posts
+}
+
+export function bodyMatchesRequest(body: string, comments: readonly string[]): boolean {
+  const wanted = new Set(comments.map((comment) => comment.trim()).filter((comment) => comment.length > 0))
+  if (wanted.has(body.trim())) return true
+  return body.split(/\r?\n/).some((line) => {
+    const trimmed = line.trim()
+    return trimmed.length > 0 && wanted.has(trimmed)
+  })
+}
+
+function denial(pr: string, rounds: number, limit: number): string {
+  return `PR #${pr} 재리뷰 ${rounds}/${limit}회차가 상한에 닿았다. worker 는 요청 댓글을 직접 달지 않는다. 코디네이터에게 ask 로 넘기고, 답이 없으면 기다린다.`
+}
+
+async function blockReason(command: string, cwd: string): Promise<string | null> {
+  const posts = reviewCommentPosts(command, cwd).filter((post) => post.bodies.length > 0)
+  if (posts.length === 0) return null
+  let comments: string[] = []
+  let limit = DEFAULT_REVIEW_MAX_ROUNDS
+  try {
+    const review = autoMergeConfig(loadConfig(cwd)).review
+    comments = (review?.trustedBots ?? []).flatMap((bot) => bot.requestComment ? [bot.requestComment] : [])
+    limit = review?.maxRounds ?? DEFAULT_REVIEW_MAX_ROUNDS
+  } catch {
+    return null
+  }
+  const matched = posts.filter((post) => post.bodies.some((body) => bodyMatchesRequest(body, comments)))
+  if (matched.length === 0) return null
+  const handle = process.env.ORCA_TERMINAL_HANDLE
+  if (!handle) return null
+  const started = Date.now()
+  const left = () => BUDGET_MS - (Date.now() - started)
+  let workers: Awaited<ReturnType<typeof activeWorkers>>
+  try {
+    workers = await activeWorkers([handle], { deadline: Date.now() + Math.min(WORKER_MS, Math.max(left(), 0)) })
+  } catch {
+    return null
+  }
+  if (!workers.ok || !workers.found.has(handle)) return null
+  let looked = false
+  for (const post of matched) {
+    const timeoutMs = Math.min(LOOKUP_MS, left())
+    if (timeoutMs < 200) continue
+    try {
+      const viewed = ghJson<{ headRefOid?: unknown; url?: unknown }>(['pr', 'view', post.pr, '--json', 'headRefOid,url'], { cwd, cache: false, timeoutMs })
+      if (!viewed.ok) continue
+      const head = typeof viewed.data.headRefOid === 'string' ? viewed.data.headRefOid : ''
+      const url = typeof viewed.data.url === 'string' ? viewed.data.url : ''
+      const located = apiTarget(url)
+      if (!/^[0-9a-f]{40}$/i.test(head) || !located) continue
+      const target: ReviewTarget = { ...located, number: post.pr }
+      const snapshot = loadBotReviewSnapshot(cwd, target, head, false, Math.min(LOOKUP_MS, left()))
+      if (!snapshot.ok) continue
+      looked = true
+      const counted = reviewRounds(snapshot.data, autoMergeConfig(loadConfig(cwd)).review?.trustedBots ?? [], limit)
+      if (counted.rounds >= counted.limit) return denial(post.pr, counted.rounds, counted.limit)
+    } catch {
+      continue
+    }
+  }
+  if (!looked) return null
+  return null
+}
+
+function isDirectRun(): boolean {
+  const script = process.argv[1]
+  if (!script) return false
+  try {
+    return import.meta.url === pathToFileURL(realpathSync(script)).href
+  } catch {
+    return false
+  }
+}
+
+function finish(reason: string | null): void {
+  const decision = {
+    hookEventName: 'PreToolUse',
+    permissionDecision: 'deny',
+    permissionDecisionReason: reason,
+  }
+  const text = reason === null ? '' : `${JSON.stringify({ hookSpecificOutput: decision })}\n`
+  process.stdout.write(text, () => process.exit(0))
+}
+
+async function main(): Promise<void> {
+  try {
+    const invocation = hookInvocation()
+    finish(invocation ? await blockReason(invocation.command, invocation.cwd) : null)
+  } catch {
+    finish(null)
+  }
+}
+
+if (isDirectRun()) void main()

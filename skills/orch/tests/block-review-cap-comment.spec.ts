@@ -1,0 +1,135 @@
+// worker 터미널이 재리뷰 상한에 닿은 PR에 설정의 요청 댓글을 다는 호출을 막는지 본다.
+// 회차를 읽지 못하거나 worker 가 아니면 막지 않는다.
+
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { tempDir } from '../../../modules/testkit/temp.ts'
+import { bodyMatchesRequest, reviewCommentPosts } from '../hooks/block-review-cap-comment.ts'
+import { BOT_SETTING, receipt } from './fixtures/codex-review.ts'
+import { fakeBin, type FakeBin } from './fixtures/fake-bin.ts'
+
+const HOOK = new URL('../hooks/block-review-cap-comment.ts', import.meta.url)
+const HANDLE = 'term-worker'
+const REQUEST = '@codex review'
+
+test('요청 댓글은 본문 전체나 한 줄이 같을 때만 맞고 명령에서 PR 과 본문을 읽는다', (t) => {
+  const cwd = tempDir('review-cap-hook-', t)
+  const bodyFile = join(cwd, 'body.txt')
+  writeFileSync(bodyFile, `${REQUEST}\n`)
+  assert.equal(bodyMatchesRequest(REQUEST, [REQUEST]), true)
+  assert.equal(bodyMatchesRequest(`${REQUEST}\n\n<!-- orch-bot-review-request:abc -->`, [REQUEST]), true)
+  assert.equal(bodyMatchesRequest(`please ${REQUEST}`, [REQUEST]), false)
+  assert.equal(bodyMatchesRequest(`${REQUEST} please`, [REQUEST]), false)
+  const posts = (command: string) => reviewCommentPosts(command, cwd)
+  assert.deepEqual(posts(`gh pr comment --body '${REQUEST}' 12`).map((post) => ({ pr: post.pr, bodies: post.bodies })), [{ pr: '12', bodies: [REQUEST] }])
+  assert.deepEqual(posts(`gh pr comment 12 --body '${REQUEST}'`).map((post) => post.pr), ['12'])
+  const fromFile = posts(`gh pr comment --body-file ${bodyFile} 12`)
+  assert.deepEqual(fromFile.map((post) => post.bodies), [[`${REQUEST}\n`]])
+  assert.equal(bodyMatchesRequest(fromFile[0].bodies[0], [REQUEST]), true)
+  assert.deepEqual(posts(`echo gh pr comment 12 --body '${REQUEST}'`), [])
+  assert.deepEqual(posts('gh api repos/o/r/issues/12/comments'), [])
+  assert.deepEqual(posts(`gh api -X POST repos/o/r/issues/12/comments -f body='${REQUEST}'`).map((post) => ({ pr: post.pr, bodies: post.bodies })), [{ pr: '12', bodies: [REQUEST] }])
+  assert.deepEqual(posts(`gh api --method POST repos/o/r/pulls/12/comments -f 'body=${REQUEST}'`).map((post) => post.bodies), [[REQUEST]])
+  assert.deepEqual(posts(`gh api -X POST -fbody='${REQUEST}' https://github.test/repos/o/r/issues/12/comments`).map((post) => post.pr), ['12'])
+  const variable = posts('gh pr comment 12 --body "$BODY"')
+  assert.equal(variable.length, 1)
+  assert.deepEqual(variable[0].bodies, [])
+  assert.equal(variable[0].uncertain, true)
+})
+
+test('재리뷰 상한 댓글 훅을 Bash 훅에 등록한다', () => {
+  const config = JSON.parse(readFileSync(new URL('../hooks/hooks.json', import.meta.url), 'utf8'))
+  assert.ok(config.hooks.PreToolUse.some((entry: { matcher?: string; hooks?: { command?: string }[] }) =>
+    entry.matcher === 'Bash' && entry.hooks?.some((hook) => hook.command?.includes('block-review-cap-comment.ts'))))
+})
+
+function snapshot(head: string, commits: string[]) {
+  const comments = commits.map((oid, index) => receipt(oid, `2026-01-0${index + 1}T00:00:00Z`))
+  return {
+    data: {
+      repository: {
+        pullRequest: {
+          headRefOid: head,
+          state: 'OPEN',
+          isDraft: false,
+          commits: { nodes: commits.map((oid) => ({ commit: { oid } })) },
+          comments: { nodes: comments, pageInfo: { hasNextPage: false } },
+          reviews: { nodes: [], pageInfo: { hasNextPage: false } },
+          reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } },
+          timelineItems: { nodes: [], pageInfo: { hasPreviousPage: false } },
+        },
+      },
+    },
+  }
+}
+
+function harness(t: TestContext, rounds: number) {
+  const cwd = tempDir('review-cap-hook-', t)
+  const commits = Array.from({ length: rounds }, (_, index) => String.fromCharCode(97 + index).repeat(40))
+  const head = commits[commits.length - 1]
+  const orch = join(cwd, '.orch')
+  mkdirSync(orch, { recursive: true })
+  writeFileSync(join(orch, 'config.json'), JSON.stringify({
+    queue: { auto_review: { trusted_bots: [{ ...BOT_SETTING, request_comment: REQUEST }], max_rounds: 4 } },
+  }))
+  const gh = fakeBin(cwd, 'gh', [
+    { args: ['pr', 'view'], stdout: JSON.stringify({ headRefOid: head, url: 'https://github.test/o/r/pull/12' }) },
+    { args: ['api', 'graphql'], stdout: JSON.stringify(snapshot(head, commits)) },
+    { code: 1, stderr: 'unexpected gh' },
+  ])
+  const orca = fakeBin(cwd, 'orca', [
+    { args: ['worker-list'], stdout: JSON.stringify({ ok: true, result: { workers: [{ agentTerminalHandle: HANDLE, dispatchId: 'ctx', runId: 'run' }], page: {}, scope: { source: 'all' } } }) },
+    { code: 1, stderr: 'unexpected orca' },
+  ])
+  return { cwd, gh, orca, orch }
+}
+
+function invoke(command: string, bin: { cwd: string; gh: FakeBin; orca: FakeBin; orch: string }, handle: string | null = HANDLE) {
+  const env: NodeJS.ProcessEnv = { ...process.env, ORCA: bin.orca.path, GH: bin.gh.path, ORCH_DIR: bin.orch }
+  if (handle) env.ORCA_TERMINAL_HANDLE = handle
+  else delete env.ORCA_TERMINAL_HANDLE
+  const result = spawnSync(process.execPath, [fileURLToPath(HOOK)], {
+    encoding: 'utf8',
+    input: JSON.stringify({ cwd: bin.cwd, tool_name: 'Bash', tool_input: { command } }),
+    env,
+  })
+  assert.equal(result.status, 0, result.stderr)
+  return result.stdout
+}
+
+test('훅은 상한에 닿은 PR의 요청 댓글을 막는다', (t) => {
+  const bin = harness(t, 4)
+  const output = JSON.parse(invoke(`gh pr comment 12 --body '${REQUEST}'`, bin)).hookSpecificOutput
+  assert.equal(output.permissionDecision, 'deny')
+  assert.match(output.permissionDecisionReason, /재리뷰 4\/4회차가 상한에 닿았다/)
+  assert.match(output.permissionDecisionReason, /ask 로 넘기고/)
+  assert.ok(bin.gh.calls().some((call) => call.argv.includes('graphql')))
+})
+
+test('훅은 상한 전의 요청 댓글을 막지 않는다', (t) => {
+  const bin = harness(t, 3)
+  assert.equal(invoke(`gh pr comment --body '${REQUEST}' 12`, bin), '')
+})
+
+test('훅은 회차를 읽지 못하면 요청 댓글을 막지 않는다', (t) => {
+  const bin = harness(t, 4)
+  bin.gh.setRules([{ code: 1, stderr: 'graphql down' }])
+  assert.equal(invoke(`gh api -X POST repos/o/r/issues/12/comments -f body='${REQUEST}'`, bin), '')
+})
+
+test('훅은 worker 가 아니거나 요청 댓글이 아니면 막지 않고 조회하지 않는다', (t) => {
+  const bin = harness(t, 4)
+  assert.equal(invoke(`gh pr comment 12 --body '${REQUEST}'`, bin, null), '')
+  assert.equal(bin.orca.calls().length, 0)
+  assert.equal(bin.gh.calls().length, 0)
+  bin.orca.setRules([{ args: ['worker-list'], stdout: JSON.stringify({ ok: true, result: { workers: [], page: {}, scope: { source: 'all' } } }) }])
+  assert.equal(invoke(`gh pr comment 12 --body '${REQUEST}'`, bin), '')
+  assert.equal(bin.gh.calls().length, 0)
+  assert.equal(invoke("gh pr comment 12 --body '다른 댓글'", bin), '')
+  assert.equal(bin.orca.calls().length, 1)
+  assert.equal(bin.gh.calls().length, 0)
+})
