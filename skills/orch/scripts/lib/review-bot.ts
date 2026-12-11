@@ -6,7 +6,8 @@ import { ghJson } from './gh.ts'
 
 export type ReviewTarget = { host: string; slug: string; number: string | number }
 type Actor = { __typename: string; login: string } | null
-type Comment = { id?: string; author: Actor; body: string; createdAt: string; updatedAt?: string }
+// authorAssociation 은 작성자와 저장소의 관계(OWNER, MEMBER, COLLABORATOR 등)다. 없으면 읽지 않은 것이다
+type Comment = { id?: string; author: Actor; body: string; createdAt: string; updatedAt?: string; authorAssociation?: string }
 type Review = { id?: string; author: Actor; body: string; submittedAt: string | null; state: string; commit: { oid: string } | null; comments?: { totalCount: number } }
 // originalCommit 은 줄 댓글을 단 커밋이다. 지적이 인정하려는 리뷰의 커밋과 같거나 뒤인지 보는 데 쓴다
 type ThreadComment = Pick<Comment, 'id' | 'author' | 'createdAt'> & {
@@ -42,7 +43,7 @@ query($owner:String!, $repo:String!, $number:Int!,
       isDraft
       comments(first:50, after:$commentsAfter) @include(if:$readComments) {
         pageInfo { hasNextPage endCursor }
-        nodes { id author { __typename login } body createdAt updatedAt }
+        nodes { id author { __typename login } body createdAt updatedAt authorAssociation }
       }
       reviews(first:50, after:$reviewsAfter) @include(if:$readReviews) {
         pageInfo { hasNextPage endCursor }
@@ -510,12 +511,16 @@ export function reviewCapConfirmCommand(pr: string | number | undefined, head: s
 // 상한 처리 정책. onCap 은 설정의 queue.auto_review.on_cap, pr 은 안내 명령에 넣을 PR 번호다
 export type CapPolicy = { onCap?: ReviewCapHandling; pr?: string | number }
 
+// 확인 댓글을 인정하는 작성자와 저장소의 관계
+const CONFIRM_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR'])
+
 type CoordinatorCap = { kind: 'none' } | { kind: 'confirmed' } | { kind: 'wait'; wait: string }
 
 // on_cap 이 coordinator 일 때 상한과 같은 회차의 마지막 영수증에 새 지적이 있으면(사람 판단 대신) 아래 차례로 본다.
 //   1. 믿는 봇의 미해결 줄 댓글 스레드가 있으면 기다린다. worker 가 고치고 해결해야 한다
 //   2. 지금 HEAD 가 PR 커밋 순서로 마지막 영수증 커밋보다 뒤가 아니면 기다린다. 고친 커밋이 있어야 한다
-//   3. 사람 계정(Bot 아님)이 단 댓글에 지금 HEAD 의 확인 표지가 있으면 넘긴다. 없으면 확인 댓글을 다는 명령을 안내한다
+//   3. 저장소 권한이 있는 사람 계정(Bot 아님, OWNER·MEMBER·COLLABORATOR)이 단 댓글에 지금 HEAD 의 확인 표지가 있으면 넘긴다.
+//      공개 저장소에서 권한 없는 외부 사용자가 표지를 달아 넘기지 못하게 하려는 것이다. 없으면 확인 댓글을 다는 명령을 안내한다
 // 상한을 넘은 회차(REVIEW-CAP-EXCEEDED)와 새 지적이 없는 상한 회차는 여기서 다루지 않는다(none)
 export function coordinatorCapState(head: string, data: BotReviewData, bots: readonly TrustedReviewBot[], counted: ReviewRounds, pr?: string | number): CoordinatorCap {
   if (!counted.capped || counted.rounds > counted.limit || !counted.lastHasFindings || !counted.lastCommit) return { kind: 'none' }
@@ -526,7 +531,8 @@ export function coordinatorCapState(head: string, data: BotReviewData, bots: rea
   const lastAt = commitOrder(data, counted.lastCommit)
   if (headAt < 0 || lastAt < 0 || headAt <= lastAt) return { kind: 'wait', wait: `${label}(상한)의 마지막 지적을 고친 커밋이 없다. 고친 커밋을 push 하면 코디네이터가 diff 를 확인한다` }
   const marker = reviewCapConfirmMarker(head)
-  const confirmed = data.comments.some((comment) => comment.author !== null && comment.author.__typename !== 'Bot' && comment.body.includes(marker))
+  const confirmed = data.comments.some((comment) => comment.author !== null && comment.author.__typename !== 'Bot' &&
+    CONFIRM_ASSOCIATIONS.has(comment.authorAssociation ?? '') && comment.body.includes(marker))
   if (confirmed) return { kind: 'confirmed' }
   return { kind: 'wait', wait: `코디네이터 확인 필요: ${label}(상한)의 마지막 지적을 고쳤다. 코디네이터가 diff 를 읽고 지금 HEAD 의 확인 댓글을 남긴다: ${reviewCapConfirmCommand(pr, head)}` }
 }

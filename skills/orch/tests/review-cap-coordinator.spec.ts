@@ -28,8 +28,8 @@ function receipt(commit: string, day: number) {
   return { author: BOT, createdAt: at(day), body: `${MARKER}\n\n**Reviewed commit:** \`${commit.slice(0, 10)}\`` }
 }
 
-function confirm(head: string, author: { __typename: string; login: string } = PERSON) {
-  return { author, createdAt: at(8), body: `${reviewCapConfirmMarker(head)} 재리뷰 상한 뒤 코디네이터가 diff 를 확인했다: 반영 확인` }
+function confirm(head: string, author: { __typename: string; login: string } = PERSON, authorAssociation = 'OWNER') {
+  return { author, authorAssociation, createdAt: at(8), body: `${reviewCapConfirmMarker(head)} 재리뷰 상한 뒤 코디네이터가 diff 를 확인했다: 반영 확인` }
 }
 
 function finding(commit: string, resolved = true) {
@@ -144,6 +144,16 @@ describe('재리뷰 상한 도달 처리(on_cap)', { concurrency: 1 }, () => {
     const judged = judgeTrustedBotReviews(C5, capped({ comments: [confirm(C5, BOT)] }), bots(), undefined, 4, false, COORDINATOR)
     assert.equal(judged.ok, false)
     if (!judged.ok) assert.match(judged.wait, /^코디네이터 확인 필요:/)
+  })
+
+  test('coordinator 에서 저장소 권한이 없는 사용자(CONTRIBUTOR, NONE)가 단 확인 표지는 인정하지 않고 협업자는 인정한다', () => {
+    const judge = (association: string) => judgeTrustedBotReviews(C5, capped({ comments: [confirm(C5, PERSON, association)] }), bots(), undefined, 4, false, COORDINATOR)
+    for (const association of ['CONTRIBUTOR', 'NONE', 'FIRST_TIME_CONTRIBUTOR', '']) {
+      const judged = judge(association)
+      assert.equal(judged.ok, false, association)
+      if (!judged.ok) assert.match(judged.wait, /^코디네이터 확인 필요:/)
+    }
+    for (const association of ['MEMBER', 'COLLABORATOR']) assert.equal(judge(association).ok, true, association)
   })
 
   test('coordinator 에서 상한 회차 지적 스레드가 미해결이면 확인 댓글이 있어도 고치고 해결하라고 막는다', () => {
