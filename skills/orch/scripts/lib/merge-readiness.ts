@@ -300,7 +300,8 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     const counted = reviewRounds(snapshot.data, bots, maxRounds, allowed)
     if (ack && counted.capped) notes.push(reviewCapAckLine(target.number, ack))
     else if (counted.rounds > counted.limit) notes.push(reviewCapExceededLine(target.number, counted.rounds, counted.limit))
-    const judged = judgeTrustedBotReviews(c.target.head, snapshot.data, bots, allowed, maxRounds, Boolean(ack))
+    const judged = judgeTrustedBotReviews(c.target.head, snapshot.data, bots, allowed, maxRounds, Boolean(ack), { onCap: c.policy.review?.onCap, pr: target.number })
+    if (judged.ok && judged.receipts.some((note) => note.capConfirmed)) notes.push(reviewCapAckLine(target.number, `코디네이터 확인 댓글(${c.target.head.slice(0, 8)})`))
     const value = judged.ok ? { receipts: judged.receipts } : { rejected: judged.wait }
     return { ok: true, value: notes.length > 0 ? { ...value, notes } : value }
   },

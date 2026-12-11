@@ -1,15 +1,17 @@
 // PreToolUse(Bash): worker 터미널이 재리뷰 상한에 닿은 PR에 설정의 리뷰 요청 댓글을 다는 호출을 거부한다.
+// worker 터미널이 코디네이터 확인 표지(lib/review-bot.ts 의 REVIEW_CAP_CONFIRM_PREFIX)를 담은 댓글을 다는 호출도 거부한다.
+// 그 표지는 on_cap: coordinator 에서 상한 회차를 넘기는 근거라 코디네이터만 단다.
 // 회차를 읽지 못하거나 worker 인지 확인하지 못하면 막지 않는다(fail-open).
 // 훅 프로세스가 시간을 넘겨 죽으면 Claude Code 도 명령을 실행한다. gh 조회는 그 전에 끊는다.
 //
-// 요청 댓글로 확정되기 전에는 설정만 본다. orca 와 gh 는 그 뒤에, worker 로 확인된 뒤에만 부른다.
+// 요청 댓글이나 확인 표지로 확정되기 전에는 설정만 본다. orca 와 gh 는 그 뒤에, worker 로 확인된 뒤에만 부른다.
 import { readFileSync, realpathSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS } from '../scripts/core/auto-merge.ts'
 import { loadConfig } from '../scripts/lib/config.ts'
 import { apiTarget, ghJson } from '../scripts/lib/gh.ts'
-import { loadBotReviewSnapshot, reviewRounds } from '../scripts/lib/review-bot.ts'
+import { loadBotReviewSnapshot, REVIEW_CAP_CONFIRM_PREFIX, reviewRounds } from '../scripts/lib/review-bot.ts'
 import type { ReviewTarget } from '../scripts/lib/review-bot.ts'
 import { activeWorkers } from '../scripts/lib/worker-terminal.ts'
 import { hookInvocation, mask, pieces, stripHeredocs } from './shell-text.ts'
@@ -298,9 +300,24 @@ function denial(pr: string, rounds: number, limit: number): string {
   return `PR #${pr} 재리뷰 ${rounds}/${limit}회차가 상한에 닿았다. worker 는 요청 댓글을 직접 달지 않는다. 코디네이터에게 ask 로 넘기고, 답이 없으면 기다린다.`
 }
 
+const CONFIRM_DENIAL = '코디네이터 확인 표지(orch-review-cap-confirm)는 코디네이터만 단다. worker 는 상한 회차의 지적을 고치고 스레드를 해결한 뒤 준비됨을 보낸다.'
+
+async function isWorkerTerminal(deadline: number): Promise<boolean> {
+  const handle = process.env.ORCA_TERMINAL_HANDLE
+  if (!handle) return false
+  try {
+    const workers = await activeWorkers([handle], { deadline })
+    return workers.ok && workers.found.has(handle)
+  } catch {
+    return false
+  }
+}
+
 async function blockReason(command: string, cwd: string): Promise<string | null> {
   const posts = reviewCommentPosts(command, cwd).filter((post) => post.bodies.length > 0)
   if (posts.length === 0) return null
+  const confirming = posts.some((post) => post.bodies.some((body) => body.includes(REVIEW_CAP_CONFIRM_PREFIX)))
+  if (confirming && await isWorkerTerminal(Date.now() + WORKER_MS)) return CONFIRM_DENIAL
   let comments: string[] = []
   let limit = DEFAULT_REVIEW_MAX_ROUNDS
   try {

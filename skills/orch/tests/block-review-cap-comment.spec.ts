@@ -196,3 +196,21 @@ test('훅은 worker 가 아니거나 요청 댓글이 아니면 막지 않고 �
   assert.equal(bin.orca.calls().length, 1)
   assert.equal(bin.gh.calls().length, 0)
 })
+
+test('훅은 worker 가 코디네이터 확인 표지를 담은 댓글을 다는 호출을 막고 PR 을 조회하지 않는다', (t) => {
+  const bin = harness(t, 4)
+  const body = `<!-- orch-review-cap-confirm:${'d'.repeat(40)} --> 확인했다`
+  const output = JSON.parse(invoke(`gh pr comment 12 --body '${body}'`, bin)).hookSpecificOutput
+  assert.equal(output.permissionDecision, 'deny')
+  assert.match(output.permissionDecisionReason, /코디네이터만 단다/)
+  assert.equal(bin.gh.calls().length, 0)
+})
+
+test('훅은 worker 가 아닌 터미널(코디네이터)의 확인 표지 댓글을 막지 않는다', (t) => {
+  const bin = harness(t, 4)
+  const body = `<!-- orch-review-cap-confirm:${'d'.repeat(40)} --> 확인했다`
+  assert.equal(invoke(`gh pr comment 12 --body '${body}'`, bin, null), '')
+  bin.orca.setRules([{ args: ['worker-list'], stdout: JSON.stringify({ ok: true, result: { workers: [], page: {}, scope: { source: 'all' } } }) }])
+  assert.equal(invoke(`gh pr comment 12 --body '${body}'`, bin), '')
+  assert.equal(bin.gh.calls().length, 0)
+})
