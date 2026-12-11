@@ -12,11 +12,29 @@ export function isQuestionCandidate(message: Message): boolean {
   return KINDS.has(String(message.type)) && !isQuietStop(message) && !(message.type === 'question' && readyOf(message))
 }
 
+// Orca 가 답을 받지 못한 질문 스레드에 코디네이터 Run 명의로 보내는 안내 본문이다.
+// 셋 다 같은 안내 함수가 내고, 본문 끝은 "Decide it yourself and say what you chose when you report." 이다
+// (2026-12-11 설치본 실측). 이 안내를 답으로 세면 결정 질문이 대기에서 빠지고, 수락 답과 결정 카드가 나가지 않으며 재촉이 질문을 덮는다.
+const ORCA_STOPPED_NOTICE = 'Your coordinator stopped without answering your question and has no worker running for it. Decide it yourself and say what you chose when you report. If an answer comes later, it still reaches you.'
+const ORCA_WITHDRAWN_NOTICE = 'Your question was removed before your coordinator read it. Decide it yourself and say what you chose when you report.'
+
+function orcaNoReaderNotice(run: string): string {
+  return `No one coordinates Run ${run} now, so no one will read your question. Decide it yourself and say what you chose when you report.`
+}
+
+// 코디네이터 Run 이 보낸 안내만 답이 아니다. 같은 문장을 다른 발신자가 보내면 답으로 센다.
+function isOrcaDecideNotice(message: Message, run: string): boolean {
+  if (senderOf(message) !== `run:${run}`) return false
+  const body = String(message.body ?? '').trim()
+  return body === ORCA_STOPPED_NOTICE || body === ORCA_WITHDRAWN_NOTICE || body === orcaNoReaderNotice(run)
+}
+
 // worker 쪽으로 간 답이 질문을 푼다. Run 으로 간 worker 의 후속 메시지는 풀지 않는다.
+// Orca 자동 안내는 코디네이터가 답하지 않고 턴을 끝냈다는 뜻이라 답으로 세지 않는다.
 export function unanswered(rows: Message[], run: string): Message[] {
   const scoped = rows.filter((m) => m.run_id === run)
   const answered = new Set(
-    scoped.filter((r) => threadOf(r) && r.id !== threadOf(r) && recipientOf(r) && recipientOf(r) !== `run:${run}`).map((r) => threadOf(r)),
+    scoped.filter((r) => threadOf(r) && r.id !== threadOf(r) && recipientOf(r) && recipientOf(r) !== `run:${run}` && !isOrcaDecideNotice(r, run)).map((r) => threadOf(r)),
   )
   const asked = [...new Map(scoped.filter((m) => isQuestionCandidate(m) && recipientOf(m) === `run:${run}` && m.id)
     .map((m) => [m.id, m])).values()]

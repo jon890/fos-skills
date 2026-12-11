@@ -90,6 +90,7 @@ orch board approval add/list/cancel/check → board/board-approval.ts → lib/ap
       "preview": { "path": "/abs/.omc/previews/361-done.html", "sha256": "…" },
       "item": null, "step": null, "then": "두레이 361 에 댓글 등록",
       "real": null, "command": null,
+      "links": ["https://github.com/owner/repo/pull/12"],
       "createdAt": "2026-11-10T03:00:00.000Z",
       "closedAt": null,
       "press": null,
@@ -106,6 +107,8 @@ orch board approval add/list/cancel/check → board/board-approval.ts → lib/ap
 | `state` | `open`(열림), `approved`(승인, 아직 안 씀), `used`(사용함), `revise`(고쳐 달라), `cancelled`(취소), `replaced`(바뀜) |
 | `preview` | `command` 는 null. 경로는 `add` 때 절대경로로 바꿔 둔다 |
 | `real` | `real` 종류만 `{ target, change, rollback }` |
+| `command` | `command` 종류만 채운다. 한글로 시작하거나 명령 꼴이 아닌 한글 문장이면 `add` 가 사용법 오류로 거절하고 `--kind step` 을 안내한다. 다른 머신의 명령일 수 있어 PATH 는 보지 않는다 |
+| `links` | 게시 대상 주소 목록. `add --link` 를 여러 번 받는다. https 주소만 받는다. 칸이 없는 옛 기록은 빈 목록으로 읽는다 |
 | `press` | 창이 쓴다. `{ action: "approve"\|"revise", terminal, origin, at, nonce }`. `terminal` 은 `press` 스크립트가 읽은 자기 `ORCA_TERMINAL_HANDLE`, `origin` 은 창이 받은 누름 이벤트의 `origin.kind`(없으면 `"none"`), `nonce` 는 누를 때 만든 임의 값(`randomUUID`)이고 신호 payload 에 같이 실린다 |
 | `closedAt` | 끝난 시각. `approved`, `revise` 는 누른 시각, `used` 는 `check` 통과 시각, 나머지는 그 명령의 시각이다. 7일 정리의 기준이다 |
 | `note` | 고쳐 달라 글 |

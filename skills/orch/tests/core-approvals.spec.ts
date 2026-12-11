@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { applyAdd, applyCancel, applyUsed, checkVerdict, emptyFile, formatLine, latest, parseFile, prune, signalMatches, validateAdd, waitedText } from '../scripts/core/approvals.ts'
+import { applyAdd, applyCancel, applyUsed, checkVerdict, COMMAND_STEP_HINT, commandStepRefusal, emptyFile, formatLine, latest, parseFile, prune, signalMatches, validateAdd, waitedText } from '../scripts/core/approvals.ts'
 import type { AddInput, Approval, ApprovalKind, CheckFacts } from '../scripts/core/approvals.ts'
 const now = new Date('2026-11-10T12:00:00Z')
 function input(kind: ApprovalKind = 'post'): AddInput {
@@ -122,4 +122,34 @@ test('파일 꼴과 버전 중복을 확인한다', () => {
   const file = { seq: 1, entries: [approved()] }
   assert.deepEqual(parseFile(JSON.stringify(file)), file)
   for (const bad of ['{', '{}', JSON.stringify({ ...file, seq: 0 }), JSON.stringify({ seq: 1, entries: [approved(), approved()] })]) assert.throws(() => parseFile(bad))
+})
+test('command 카드의 명령이 한글로 시작하거나 한글 문장이면 사람 단계로 안내하고 명령 꼴이면 받는다', () => {
+  for (const sentence of ['다른 맥에서 배포 스크립트를 돌려 주세요', '확인', '  로그인 해 주세요', '"배포 확인해 주세요"', '?? 배포 확인 부탁']) {
+    assert.equal(commandStepRefusal(sentence), COMMAND_STEP_HINT, sentence)
+    assert.deepEqual(validateAdd({ ...input('command'), command: sentence }), { ok: false, error: COMMAND_STEP_HINT })
+  }
+  for (const command of ['gcloud auth login', 'gh pr comment 3 --body "확인했습니다"', 'FOO=1 ./deploy.sh 운영', '~/bin/sync', 'node scripts/x.ts']) {
+    assert.equal(commandStepRefusal(command), null, command)
+    assert.deepEqual(validateAdd({ ...input('command'), command }), { ok: true })
+  }
+  // 다른 종류의 command 칸은 보지 않는다
+  assert.deepEqual(validateAdd({ ...input('post'), command: '배포 확인해 주세요' }), { ok: true })
+})
+test('링크는 https 주소만 받고 저장 기록과 목록 줄에 남긴다', () => {
+  assert.deepEqual(validateAdd({ ...input(), links: ['https://github.com/o/r/pull/1', 'https://example.com/a?b=1'] }), { ok: true })
+  for (const bad of ['http://example.com', 'javascript:alert(1)', 'github.com/o/r', 'https://']) {
+    const result = validateAdd({ ...input(), links: ['https://ok.example', bad] })
+    assert.ok(!result.ok && 'error' in result && result.error.includes(bad), bad)
+  }
+  const entry = added(emptyFile(), { ...input(), links: ['https://github.com/o/r/pull/1', 'https://example.com/b'] }).entry
+  assert.deepEqual(entry.links, ['https://github.com/o/r/pull/1', 'https://example.com/b'])
+  assert.equal(formatLine(entry, now, false), 'APPROVAL demo post 0분 제목 https://github.com/o/r/pull/1 https://example.com/b')
+  assert.deepEqual(added(emptyFile()).entry.links, [])
+})
+test('링크 칸이 없는 옛 승인 파일은 빈 링크 목록으로 읽고 꼴이 틀린 링크 칸은 거절한다', () => {
+  const { links: _links, ...old } = approved()
+  const parsed = parseFile(JSON.stringify({ seq: 1, entries: [old] }))
+  assert.deepEqual(parsed.entries[0]?.links, [])
+  assert.throws(() => parseFile(JSON.stringify({ seq: 1, entries: [{ ...old, links: 'https://x.example' }] })))
+  assert.throws(() => parseFile(JSON.stringify({ seq: 1, entries: [{ ...old, links: [3] }] })))
 })

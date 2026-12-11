@@ -427,12 +427,33 @@ describe('choose 의 ADR', () => {
     assert.equal(got.list[0], mine)
   })
 
-  test('again 으로 설명을 바꿔도 같은 브랜치 예약이 여럿이면 새 번호를 받는다', () => {
+  test('again 으로 설명을 바꿀 때 같은 브랜치 예약이 여럿이고 옛 번호가 없으면 새 번호를 잡지 않고 후보와 함께 거부한다', () => {
     const first = adrRes('feat-a', 'ADR-020', 'old-title')
     const second = adrRes('feat-a', 'ADR-021', 'other')
-    const got = choose(adrInput({ again: true, name: 'New title', baseMax: adr('ADR-017'), open: [], reservations: [first, second] }))
-    assert.equal(got.reservation.label, 'ADR-022')
-    assert.deepEqual(got.list.map((r) => r.name), ['old-title', 'other', 'new-title'])
+    assert.throws(
+      () => choose(adrInput({ again: true, name: 'New title', baseMax: adr('ADR-017'), open: [], reservations: [first, second] })),
+      (e: unknown) => e instanceof ReserveRejected && /--again <옛 번호>/.test(e.message) && /ADR-020 docs\/adr\/020-old-title\.md/.test(e.message) && /ADR-021/.test(e.message),
+    )
+  })
+
+  test('again 에 옛 번호를 주면 예약이 여럿이어도 그 예약만 번호를 유지한 채 설명을 바꾼다', () => {
+    const first = adrRes('feat-a', 'ADR-020', 'old-title')
+    const second = adrRes('feat-a', 'ADR-021', 'other')
+    const got = choose(adrInput({ again: true, againLabel: '020', name: 'New title', baseMax: adr('ADR-017'), open: [], reservations: [first, second] }))
+    assert.equal(got.reservation.label, 'ADR-020')
+    assert.equal(got.reservation.path, 'docs/adr/020-new-title.md')
+    assert.deepEqual(got.list.map((r) => r.name).sort(), ['new-title', 'other'])
+  })
+
+  test('again 에 준 옛 번호가 이 브랜치 예약에 없거나 새 설명을 다른 예약이 쓰면 거부한다', () => {
+    const first = res('feat-a', 'V20', 'old')
+    const second = res('feat-a', 'V21', 'other')
+    const rejects = (extra: Partial<Parameters<typeof choose>[0]>, pattern: RegExp) =>
+      assert.throws(() => choose(input({ again: true, reservations: [first, second], ...extra })), (e: unknown) => e instanceof ReserveRejected && pattern.test(e.message))
+    rejects({ againLabel: 'V99', name: 'new' }, /V99 이 없다\. 후보: V20 db\/api\/V20__old\.sql, V21/)
+    rejects({ againLabel: 'V20', name: 'other' }, /이미 V21 예약이 쓴다/)
+    // V 를 빼고 준 번호도 같은 예약이다
+    assert.equal(choose(input({ again: true, againLabel: '21', name: 'renamed', baseMax: null, open: [], reservations: [first, second] })).reservation.path, 'db/api/V21__renamed.sql')
   })
 
   test('again 으로 설명만 바꿔도 다른 브랜치가 같은 번호를 쓰면 새 번호를 받는다', () => {

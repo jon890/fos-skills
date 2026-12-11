@@ -82,6 +82,26 @@ function commitRepo(): { dir: string; sha: string } {
   return { dir, sha: git(['rev-parse', 'HEAD']).stdout.trim() }
 }
 
+function gitIn(dir: string, gitArgs: string[]) {
+  const gitEnv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' }
+  delete gitEnv.GIT_DIR
+  delete gitEnv.GIT_WORK_TREE
+  const done = spawnSync('git', gitArgs, { cwd: dir, encoding: 'utf8', env: gitEnv })
+  assert.equal(done.status, 0, `${gitArgs.join(' ')}: ${done.stderr}`)
+  return done.stdout.trim()
+}
+
+function worktreeAdd(repo: string, dir: string, branch: string): void {
+  gitIn(repo, ['worktree', 'add', '-q', '-b', branch, dir])
+}
+
+function commitIn(dir: string): string {
+  writeFileSync(join(dir, 'g'), 'b\n')
+  gitIn(dir, ['add', 'g'])
+  gitIn(dir, ['commit', '-q', '-m', 'b'])
+  return gitIn(dir, ['rev-parse', 'HEAD'])
+}
+
 describe('worker-report', () => {
   test('--ready 는 준비됨 줄을 merge_ready 로 보내고 메시지 ID 를 낸다', () => {
     const r = report(['--ready', '42', '--head', SHA])
@@ -97,18 +117,51 @@ describe('worker-report', () => {
     const repo = commitRepo()
     const r = report(['--ready', '42'], SENT, 0, repo.dir, { FAKE_GH_OUT: JSON.stringify({ headRefOid: repo.sha.toUpperCase() }) })
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.ghLog, /pr view 42 --json headRefOid/)
+    assert.match(r.ghLog, /pr view 42 --json headRefOid,headRefName/)
     assert.match(r.log, new RegExp(`\\[--body\\]\\[준비됨 #42, head ${repo.sha}\\]`))
   })
 
-  test('PR head 와 로컬 HEAD 가 다르면 보내지 않고 두 SHA 와 함께 2 다', () => {
+  test('PR head 와 로컬 HEAD 가 다르고 PR 브랜치 이름도 없으면 보내지 않고 두 SHA 와 --head 안내와 함께 2 다', () => {
     const repo = commitRepo()
     const remote = 'a'.repeat(40)
     const r = report(['--ready', '42'], SENT, 0, repo.dir, { FAKE_GH_OUT: JSON.stringify({ headRefOid: remote }) })
     assert.equal(r.status, 2, r.stderr)
     assert.equal(r.log, '')
-    assert.match(r.stderr, new RegExp(`PR #42 의 head ${remote} 와 로컬 HEAD ${repo.sha} 가 다르다`))
+    assert.match(r.stderr, new RegExp(`PR #42 의 head ${remote} 와 로컬 HEAD ${repo.sha} 가 다르고 PR 의 브랜치 이름을 읽지 못했다`))
     assert.match(r.stderr, /push 하지 않았거나 PR 이 앞서 있다/)
+    assert.match(r.stderr, new RegExp(`--head ${remote} 로 직접 넘길 수 있다`))
+  })
+
+  test('PR head 가 지금 폴더와 달라도 PR 브랜치를 체크아웃한 다른 워크트리의 HEAD 와 같으면 그 SHA 로 보낸다', () => {
+    const repo = commitRepo()
+    const other = join(tmp, 'feature-tree')
+    worktreeAdd(repo.dir, other, 'feat/x')
+    const head = commitIn(other)
+    const r = report(['--ready', '42'], SENT, 0, repo.dir, { FAKE_GH_OUT: JSON.stringify({ headRefOid: head, headRefName: 'feat/x' }) })
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.log, new RegExp(`\\[--body\\]\\[준비됨 #42, head ${head}\\]`))
+  })
+
+  test('PR 브랜치 워크트리의 HEAD 도 PR head 와 다르면 보내지 않고 그 워크트리와 --head 안내를 보인다', () => {
+    const repo = commitRepo()
+    const other = join(tmp, 'feature-tree')
+    worktreeAdd(repo.dir, other, 'feat/x')
+    const remote = 'a'.repeat(40)
+    const r = report(['--ready', '42'], SENT, 0, repo.dir, { FAKE_GH_OUT: JSON.stringify({ headRefOid: remote, headRefName: 'feat/x' }) })
+    assert.equal(r.status, 2, r.stderr)
+    assert.equal(r.log, '')
+    assert.match(r.stderr, new RegExp(`feat/x 워크트리\\(.*feature-tree\\)의 HEAD ${repo.sha} 가 다르다`))
+    assert.match(r.stderr, new RegExp(`--head ${remote} 로 직접 넘길 수 있다`))
+  })
+
+  test('PR 브랜치를 체크아웃한 워크트리가 없으면 보내지 않고 --head 로 직접 넘기는 길을 안내한다', () => {
+    const repo = commitRepo()
+    const remote = 'a'.repeat(40)
+    const r = report(['--ready', '42'], SENT, 0, repo.dir, { FAKE_GH_OUT: JSON.stringify({ headRefOid: remote, headRefName: 'feat/elsewhere' }) })
+    assert.equal(r.status, 2, r.stderr)
+    assert.equal(r.log, '')
+    assert.match(r.stderr, /feat\/elsewhere 를 체크아웃한 워크트리가 없다/)
+    assert.match(r.stderr, new RegExp(`--head ${remote} 로 직접 넘길 수 있다`))
   })
 
   test('PR head 조회가 실패하면 로컬 HEAD 로 보내고 경고 한 줄을 낸다', () => {

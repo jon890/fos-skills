@@ -1,0 +1,17 @@
+#!/usr/bin/env -S node --disable-warning=ExperimentalWarning
+// 외부 승인 도구 계약(content-preview 의 references/external-approval.md)을 따르는 실행 파일이다.
+// SessionStart 훅(hooks/approval-env.ts)이 AI_SDT_APPROVAL_CMD 를 이 파일로 정한다. 하는 일은 approval-cmd.ts 머리 주석이 소유한다.
+// 확장자가 없어 node 는 타입 문법을 지우지 않는다. 그래서 타입 문법 없이 import() 로 approval-cmd.ts 를 부른다.
+const { realpathSync } = process.getBuiltinModule('node:fs')
+const { dirname, join } = process.getBuiltinModule('node:path')
+const { pathToFileURL } = process.getBuiltinModule('node:url')
+
+import(pathToFileURL(join(dirname(realpathSync(process.argv[1])), 'approval-cmd.ts')).href).then(
+  async (wrapper) => {
+    process.exitCode = await wrapper.main(process.argv.slice(2))
+  },
+  (err) => {
+    process.stderr.write('orch 승인 감싸기를 읽지 못했다: ' + (err && err.message ? err.message : String(err)) + '\n')
+    process.exitCode = 126
+  },
+)

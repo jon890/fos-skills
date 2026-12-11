@@ -164,6 +164,7 @@ describe('루프 넘기기', { concurrency: 2 }, () => {
     for (const call of calls) assert.match(call.argv[call.argv.indexOf('--body') + 1], /repo 루프: 1\.0\.0 → 2\.0\.0/)
     await s.wait(() => s.state()?.ticks >= 1)
     assert.ok(!s.log().includes('STALE-BUNDLE '))
+    assert.equal(existsSync(join(s.orch, 'state/handover.err')), false)
   })
 
   test('기다림 동안 경고를 쌓지 않고 마무리가 끝난 다음 틱 뒤 넘긴다', { timeout: 90_000 }, async t => {
@@ -215,6 +216,25 @@ describe('루프 넘기기', { concurrency: 2 }, () => {
     assert.equal(s.log().split('\n').filter(line => line.startsWith('LOOP-UPDATE-FAIL ')).length, 1)
     for (const call of s.notices('LOOP-UPDATE-FAIL')) assert.match(call.argv[call.argv.indexOf('--body') + 1], /종료 코드 1/)
     assert.equal(s.foregrounds().length, 1)
+  })
+
+  test('넘기기가 실패하면 stderr 마지막 줄을 알림과 로그에 붙인다', { timeout: 90_000 }, async t => {
+    const s = await scene(t)
+    writeFileSync(entry(s.bundles[1]), "process.stderr.write('앞줄\\norch-loop: 지운 절이 있다\\n(node:9) Warning: skip\\n    at ignored\\n', () => process.exit(2))\n")
+    const old = await s.start()
+    s.install(s.bundles[1])
+    await s.wait(() => s.notices('LOOP-UPDATE-FAIL').length === 2)
+    assert.equal(s.lock(), old.pid)
+    assert.ok(alive(old.pid!))
+    for (const call of s.notices('LOOP-UPDATE-FAIL')) {
+      const body = call.argv[call.argv.indexOf('--body') + 1]
+      assert.match(body, /종료 코드 2: orch-loop: 지운 절이 있다/)
+      assert.equal(body.includes('앞줄'), false)
+      assert.equal(body.includes('at ignored'), false)
+      assert.equal(body.includes('Warning: skip'), false)
+    }
+    assert.match(s.log(), /LOOP-UPDATE-FAIL .*종료 코드 2: orch-loop: 지운 절이 있다/)
+    assert.equal(existsSync(join(s.orch, 'state/handover.err')), false)
   })
 
   test('넘기는 사이 stop 은 옛 루프와 새 루프를 모두 끝낸다', { timeout: 90_000 }, async t => {

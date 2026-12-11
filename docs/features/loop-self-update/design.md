@@ -73,13 +73,13 @@
 옛 루프(부모, 틱 자식이 없는 틱 사이):
 
 1. 생존 타이머를 멈추고 `alive_at` 을 지금으로 한 번 쓴다. 타이머가 남으면 새 루프가 쓴 `loop.json` 을 옛 pid 로 덮어, 옛 루프가 끝난 뒤 생존 판정이 `pid 종료` 를 낸다.
-2. 새 루프를 띄운다. `process.execPath --disable-warning=ExperimentalWarning <새 진입점> <passArgs> --foreground`, `cwd` 는 저장소, `detached: true`, `stdio: 'ignore'`, `unref`. `--start` 의 자식과 같은 꼴이다. 환경은 지금 프로세스 것에 두 값을 더한다.
+2. 새 루프를 띄운다. `process.execPath --disable-warning=ExperimentalWarning <새 진입점> <passArgs> --foreground`, `cwd` 는 저장소, `detached: true`, `unref`. stdin 과 stdout 은 버린다. stderr 는 `state/handover.err` 를 새로 만들어 연다. 파일을 열지 못하면 stderr 도 버린다. `--start` 의 자식은 표준 입출력을 모두 버린다. 환경은 지금 프로세스 것에 두 값을 더한다.
    - `ORCH_LOOP_BOUND`: `loop.json` 의 `bound_run`. 키가 없으면 `{}`. 새 루프가 `run-current` 를 다시 부르지 않고 명의를 그대로 적는다(스펙 DECISION8).
    - `ORCH_LOOP_HANDOVER`: `{"from": <옛 pid>, "had_runs": <옛 루프의 hadRuns>}`.
    진입점 파일이 없으면 띄우지 않고 6 의 실패로 간다.
 3. 잠금 파일 내용을 새 pid 로 바꾼다(옆 파일에 쓰고 rename). 이때부터 옛 루프가 끝나며 부르는 `releaseLock` 은 남의 pid 라 지우지 않는다.
 4. 시작 대기 한도까지 `POLL_MS` 마다 `loop.json` 을 읽는다. `pid` 가 새 pid 면 성공이다. 새 루프가 그 전에 끝나면 실패다.
-5. 성공: loop.log 에 `LOOP-HANDOVER <새 pid> <옛 버전> <새 버전>` 을 쓰고, 등록된 Run 마다 `LOOP-UPDATED` 를 보낸 뒤 `foreground` 가 0 을 낸다. 이 뒤로 `loop.json` 을 쓰지 않는다.
+5. 성공: loop.log 에 `LOOP-HANDOVER <새 pid> <옛 버전> <새 버전>` 을 쓰고, 등록된 Run 마다 `LOOP-UPDATED` 를 보낸 뒤 `foreground` 가 0 을 낸다. 이 뒤로 `loop.json` 을 쓰지 않는다. 새 루프는 `loop.json` 을 쓴 직후 stderr 가 일반 파일이면 그 서술자를 닫고 `/dev/null` 에 다시 붙인다. 부모는 `handover.err` 를 지운다. 그래서 성공한 루프가 캡처 파일에 계속 쓰지 않는다.
 6. 실패: 새 pid 가 살아 있으면 TERM 을 보낸다. 잠금 내용이 새 pid 거나 비었으면 자기 pid 로 되돌린다(rename, 없으면 `wx` 로 만든다). 잠금에 둘 밖의 살아 있는 루프 pid 가 있으면 그 루프에 맡기고 `LOOP-HANDOVER-LOST <pid>` 를 쓴 뒤 0 으로 끝난다. 아니면 생존 타이머를 다시 켜고 `failed` 에 진입점을 적고 `LOOP-UPDATE-FAIL` 을 보낸 뒤 다음 틱으로 간다.
 
 새 루프 쪽(`--foreground` 가 `ORCH_LOOP_HANDOVER` 를 받았을 때. 읽은 뒤 환경에서 지운다):
@@ -116,7 +116,7 @@ sequenceDiagram
 | kind | 보내는 쪽과 때 | 받는 Run | 본문 |
 | --- | --- | --- | --- |
 | `LOOP-UPDATED` | 옛 루프, 차례 5 | 등록된 Run 모두 | `<저장소 이름> 루프: <옛 버전> → <새 버전> 으로 다시 떴다`. 버전이 같거나 하나라도 `-` 면 `<옛 버전>(<옛 번들 경로>) → <새 버전>(<새 번들 경로>)` |
-| `LOOP-UPDATE-FAIL` | 옛 루프, 차례 6 | 등록된 Run 모두 | `<저장소 이름> 루프: <새 버전> 으로 다시 뜨지 못해 <옛 버전> 으로 계속 돈다. <이유>. 새 진입점: <경로>`. 이유는 `종료 코드 <n>`, `<초>초 안에 loop.json 을 쓰지 않았다`, `진입점이 없다`, `띄우지 못했다: <오류>` 가운데 하나 |
+| `LOOP-UPDATE-FAIL` | 옛 루프, 차례 6 | 등록된 Run 모두 | `<저장소 이름> 루프: <새 버전> 으로 다시 뜨지 못해 <옛 버전> 으로 계속 돈다. <이유>. 새 진입점: <경로>`. 이유는 `종료 코드 <n>`, `<초>초 안에 loop.json 을 쓰지 않았다`, `진입점이 없다`, `띄우지 못했다: <오류>` 가운데 하나다. stderr 에서 빈 줄, `at ` 로 시작하는 스택, 런타임 경고를 뺀 마지막 줄이 있으면 이유 뒤에 `: <줄>` 을 붙인다. 200자에서 자른다. 읽은 뒤 파일을 지운다. 줄이 없으면 이유만 남는다 |
 
 - 저장소 이름은 저장소 루트 폴더 이름(`basename(ctx.repo)`)이다. 본문에 이름이 들어가 `run-notice.ts` 의 10분 중복 건너뛰기가 다른 저장소의 같은 알림과 섞지 않는다(스펙 DECISION9).
 - 두 kind 는 `DIGEST_KINDS` 에 없어 바로 간다. `notice-digest.ts` 와 `waiting.md` 의 「바로」 줄에 이름을 더한다.

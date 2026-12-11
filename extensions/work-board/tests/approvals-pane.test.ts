@@ -233,3 +233,21 @@ test('미리보기 열기는 open 으로 그 파일을 연다', async ($, on) =>
   expect(open?.argv.slice(-2)).toEqual(['sh', '/p/361.html'])
   await ui.unmount()
 })
+
+test('게시 대상 링크는 누를 수 있는 링크로 보이고 https 가 아닌 주소는 그리지 않는다', async ($, on) => {
+  await start($, on, { approvals: file(entry({ links: ['https://github.com/o/r/pull/9', 'http://example.com/x', 'javascript:alert(1)'] })) })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const link = await ui.find({ type: 'Link', text: '↗ https://github.com/o/r/pull/9' })
+  expect(link?.props.href).toBe('https://github.com/o/r/pull/9')
+  expect(await ui.find({ type: 'Link', text: /example\.com/ })).toBeFalsy()
+  expect(await ui.find({ type: 'Link', text: /javascript/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('링크 칸이 없는 옛 승인 기록도 링크 없이 그대로 그린다', async ($, on) => {
+  await start($, on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /361 마무리 댓글 등록/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Link', text: /^↗ / })).toBeFalsy()
+  await ui.unmount()
+})
