@@ -16,9 +16,10 @@
 //     경보에 답하면 답이 worker 를 깨우고, 한도에 다시 걸린 worker 가 새 경보를 내 같은 답이 되풀이됐다(2026-12-01, 한 dispatch 에서 23건).
 //     뺀 경보는 snapshot 의 limited 로 내고, 상주 루프가 로그에 LIMIT-SKIP 으로 한 번 남긴다.
 // 답 판정: 질문의 스레드에 worker 쪽으로 간 메시지(받는 쪽이 있고 Run 이 아닌 것)가 있으면 답한 것이다(ADR-015).
+// 코디네이터 Run 이 보낸 Orca 자동 안내 세 본문은 예외다. 본문은 core/questions.ts 가 갖는다.
 // 아래 「닫은 질문」 에 적힌 질문도 미답변에서 뺀다.
 // 권한 요청 escalation 은 approve, deny 로 답해 스레드 답이 없다. 같은 approvalId 의 결과 status 가 있으면 뺀다(core/questions.ts 의 settledApprovals).
-// 보낸 쪽이 Run 인지 코디네이터 터미널인지는 보지 않는다. Orca 터미널에서는 `--from run:<run>` 이 거부돼 답의 보낸 쪽이 term_* 다.
+// 안내 세 본문 외에는 보낸 쪽이 Run 인지 코디네이터 터미널인지는 보지 않는다. Orca 터미널에서는 `--from run:<run>` 이 거부돼 답의 보낸 쪽이 term_* 다.
 // 질문을 ack 했는지는 보지 않는다. worker 의 후속 메시지는 Run 으로 가서 답이 아니다.
 // 답은 질문을 보낸 쪽과 그 질문의 dispatch(`dispatch:<id>`)의 inbox 에서 각각 200건까지 읽는다.
 // 코디네이터 터미널의 답은 `dispatch:<id>` 로 가서 보낸 터미널의 inbox 에 나오지 않는다.
