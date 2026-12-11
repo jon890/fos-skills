@@ -337,6 +337,8 @@ export function artifactInstruction(text: string, repo: string, worktree: string
     if (data) result.push(`다음 작업에 넘길 계획은 그 아래 \`plan/${basename(spec.meta.branch ?? name)}/\`에 둔다.`)
   } else if (feature && stages.some(({ name }) => name === 'implementation')) {
     result.push(`같은 PR에서 쓸 계획은 워크트리의 \`${join(feature, 'tasks', basename(spec.meta.branch ?? name))}/\`에 둔다.`)
+    // 계획을 커밋한 채 PR 을 열면 머지 전 검사에 막혀 정리 커밋과 CI, 봇 리뷰를 한 번 더 기다린다. 준비됨 보고(worker-report --ready)도 같은 검사로 거절한다
+    result.push('구현과 검증을 마친 뒤 PR을 열기 전에 이 계획 폴더를 지우고 plan 스킬의 `scripts/plan_folders.ts --base <기준 브랜치>`로 남은 계획 폴더가 없는지 확인한다.')
     if (data) result.push(`넘겨받은 계획은 \`orch paths root\` 아래 \`${data}plan/\`에서 읽는다.`)
   }
   return result.join(' ')

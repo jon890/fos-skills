@@ -102,6 +102,27 @@ function commitIn(dir: string): string {
   return gitIn(dir, ['rev-parse', 'HEAD'])
 }
 
+// origin(bare) 에 main 을 올리고 feat/x 브랜치에서 계획 폴더를 더한다. keep 이 거짓이면 그 폴더를 지우는 커밋을 더한다
+function planRepo(keep: boolean): { dir: string; sha: string } {
+  const { dir } = commitRepo()
+  const origin = join(tmp, 'origin.git')
+  gitIn(tmp, ['init', '-q', '--bare', origin])
+  gitIn(dir, ['remote', 'add', 'origin', origin])
+  gitIn(dir, ['push', '-q', 'origin', 'main'])
+  gitIn(dir, ['checkout', '-q', '-b', 'feat/x'])
+  const plan = join(dir, 'docs/features/demo/tasks/feat-x')
+  mkdirSync(plan, { recursive: true })
+  writeFileSync(join(plan, 'phase-01.md'), '# 계획\n')
+  writeFileSync(join(dir, 'code.ts'), 'export {}\n')
+  gitIn(dir, ['add', '.'])
+  gitIn(dir, ['commit', '-q', '-m', 'plan'])
+  if (!keep) {
+    gitIn(dir, ['rm', '-q', '-r', 'docs/features/demo/tasks/feat-x'])
+    gitIn(dir, ['commit', '-q', '-m', 'drop plan'])
+  }
+  return { dir, sha: gitIn(dir, ['rev-parse', 'HEAD']) }
+}
+
 describe('worker-report', () => {
   test('--ready 는 준비됨 줄을 merge_ready 로 보내고 메시지 ID 를 낸다', () => {
     const r = report(['--ready', '42', '--head', SHA])
@@ -110,7 +131,8 @@ describe('worker-report', () => {
     assert.match(r.log, /\[--type\]\[merge_ready\]/)
     assert.match(r.log, new RegExp(`\\[--body\\]\\[준비됨 #42, head ${SHA}\\]`))
     assert.match(r.log, /\[--task-id\]\[task_1\]\[--dispatch-id\]\[ctx_1\]/)
-    assert.equal(r.ghLog, '')
+    // --head 를 주면 head 는 묻지 않고 계획 폴더 검사에 쓸 기준 브랜치만 읽는다
+    assert.equal(r.ghLog, 'pr view 42 --json baseRefName\n')
   })
 
   test('--head 가 없으면 PR head 가 로컬 HEAD 와 같을 때 그 SHA 로 보낸다', () => {
@@ -169,7 +191,8 @@ describe('worker-report', () => {
     const failed = report(['--ready', '42'], SENT, 0, repo.dir, { FAKE_GH_RC: '1' })
     assert.equal(failed.status, 0, failed.stderr)
     assert.match(failed.stderr, /worker-report: PR head 를 읽지 못해 로컬 HEAD 를 쓴다/)
-    assert.equal(failed.stderr.trim().split('\n').length, 1)
+    assert.match(failed.stderr, /기준 브랜치를 읽지 못해 계획 폴더를 확인하지 않고 보낸다/)
+    assert.equal(failed.stderr.trim().split('\n').length, 2)
     assert.match(failed.log, new RegExp(`\\[--body\\]\\[준비됨 #42, head ${repo.sha}\\]`))
 
     const bad = report(['--ready', '7'], SENT, 0, repo.dir, { FAKE_GH_OUT: '{"headRefOid":"abc"}' })
@@ -186,6 +209,32 @@ describe('worker-report', () => {
     assert.match(r.stderr, /HEAD 를 읽지 못했다/)
     assert.equal(r.log, '')
     assert.equal(r.ghLog, '')
+  })
+
+  test('준비됨 보고는 기준 브랜치에 없는 계획 폴더가 남았으면 보내지 않고 지울 경로를 알린다', () => {
+    const { dir, sha } = planRepo(true)
+    const r = report(['--ready', '42'], SENT, 0, dir, { FAKE_GH_OUT: JSON.stringify({ headRefOid: sha, headRefName: 'feat/x', baseRefName: 'main' }) })
+    assert.equal(r.status, 2, r.stderr)
+    assert.equal(r.log, '')
+    assert.match(r.stderr, /PR #42 에 기준 브랜치\(main\)에 없는 계획 폴더가 남아 준비됨을 보내지 않는다/)
+    assert.match(r.stderr, /지울 계획 폴더: docs\/features\/demo\/tasks\/feat-x/)
+    assert.match(r.stderr, /plan_folders\.ts --base main/)
+  })
+
+  test('준비됨 보고는 계획 폴더를 지운 뒤면 그대로 보낸다', () => {
+    const { dir, sha } = planRepo(false)
+    const r = report(['--ready', '42', '--head', sha], SENT, 0, dir, { FAKE_GH_OUT: JSON.stringify({ baseRefName: 'main' }) })
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.log, new RegExp(`\\[--body\\]\\[준비됨 #42, head ${sha}\\]`))
+    assert.doesNotMatch(r.stderr, /계획 폴더/)
+  })
+
+  test('준비됨 보고는 계획 폴더 검사가 돌지 못하면 경고하고 보낸다', () => {
+    const repo = commitRepo()
+    const r = report(['--ready', '42', '--head', repo.sha], SENT, 0, repo.dir, { FAKE_GH_OUT: JSON.stringify({ baseRefName: 'main' }) })
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stderr, /계획 폴더를 확인하지 못하고 보낸다\(plan_folders: origin\/main 를 받지 못했다\)/)
+    assert.match(r.log, /준비됨 #42/)
   })
 
   test('--body 는 둘째 줄부터 붙고 제목은 첫 줄이다', () => {
