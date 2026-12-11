@@ -42,7 +42,7 @@ PR 1 은 기록을 보강하고 비용과 한도 비율 계산을 만든다. PR 
 | 경계 | 바꿀 곳 |
 | --- | --- |
 | 토큰 판독 | [session-tokens.ts](../../../skills/orch/scripts/lib/session-tokens.ts)를 `TokenReader` 타입과 등록표, `sessionTokens(agent, window)` 만 남기는 파일로 줄인다. Claude 와 Codex 판독은 `lib/tokens-claude.ts`, `lib/tokens-codex.ts` 로 옮기고, `lib/tokens-grok.ts` 를 더한다. `claudeModelOf` 는 Claude 판독 파일로 옮기고 이름을 유지한다. 모든 판독기는 세션 파일을 실제 경로로 한 번만 읽는다 |
-| 옛 Codex 기록 보정 | 새 `lib/codex-token-factor.ts` 가 이 맥의 Codex 홈 가운데 `sessions` 실제 경로가 같은 홈 수를 처음 읽을 때 `state/codex-token-factor.json` 에 `{factor, measured_at}` 로 한 번 남긴다. 읽는 쪽(`core/task-cost.ts` 의 토큰 정규화)은 `tokens_reader` 가 없고 `tokens_source` 가 `session` 인 기록의 Codex 토큰만 이 값으로 나눈다. Orca 사용량 파일에서 읽은 기록(`orca-usage`)은 Codex 홈을 돌지 않아 중복이 없으므로 나누지 않는다. 기록 파일은 고치지 않는다 |
+| 옛 Codex 기록 보정 | 새 `lib/codex-token-factor.ts` 가 이 맥의 Codex 홈 가운데 `sessions` 실제 경로가 같은 홈 수를 처음 읽을 때 `state/codex-token-factor.json` 에 `{factor, measured_at}` 로 한 번 남긴다. 읽는 쪽(`core/task-cost.ts` 의 토큰 정규화)은 `tokens_reader` 가 없고 `tokens_source` 가 `session` 이며 모든 dispatch 가 Codex 인 기록의 토큰만 이 값으로 나눈다. 옛 기록은 PR 합계 하나만 있어, Claude 와 Codex 가 섞인 옛 PR 은 Codex 몫만 나눌 수 없다. 그런 기록은 보정하지 않고 "토큰 기록 없음" 으로 다뤄 비용 계산에서 뺀다. Orca 사용량 파일에서 읽은 기록(`orca-usage`)은 Codex 홈을 돌지 않아 중복이 없으므로 나누지 않는다. 기록 파일은 고치지 않는다 |
 | dispatch 별 토큰 | [routing-log.ts](../../../skills/orch/scripts/lib/routing-log.ts)의 `fromSessions` 가 dispatch 마다 읽은 값을 `dispatches[].tokens` 로도 남긴다. PR 의 `tokens` 합은 지금과 같은 규칙(하나라도 못 읽으면 `null`)이다 |
 | 리뷰 회차 | 같은 파일의 `reviews()` 가 출처마다 첫 리뷰만 고르던 목록에서 모든 리뷰를 세어 `review_rounds` 와 `reviews` 를 함께 낸다. 첫 리뷰 판정은 그대로 둔다 |
 | 단가표 | 새 `references/model-prices.md` 와 판독 `lib/model-prices.ts` 를 둔다. [routing-report.ts](../../../skills/orch/scripts/lib/routing-report.ts)의 `readPrices`, `CACHE_READ`, `CACHE_WRITE`, `pricedModel` 을 없애고 비용 계산을 `core/task-cost.ts` 로 옮긴다. `canonicalModel` 의 계열 이름 합치기는 남긴다 |
@@ -217,7 +217,7 @@ DECISION38 의 세션을 아래처럼 찾는다(2026-12-11 이 맥 실측).
 
 | 대상 | 어디서 확인하나 |
 | --- | --- |
-| REQ1 | 판독기 단위 테스트(만든 세션 파일, 링크로 겹친 홈 둘, 하위 에이전트 파일)와, 옮기기 전후 판독을 이 맥의 기존 기록 전체에 돌리는 일회성 비교. Claude 세션 본문은 PR 마다 같은 값, Codex 세션 판독 기록은 옛 값을 보정 값으로 나눈 값과 같은지 본다. Orca 사용량에서 읽은 옛 Codex 기록이 보정되지 않는 경우도 테스트한다. 비교 결과와 다시 잰 스펙 근거 수치(DECISION19, DECISION38)는 PR 본문에 적고 스펙을 고친다 |
+| REQ1 | 판독기 단위 테스트(만든 세션 파일, 링크로 겹친 홈 둘, 하위 에이전트 파일)와, 옮기기 전후 판독을 이 맥의 기존 기록 전체에 돌리는 일회성 비교. Claude 세션 본문은 PR 마다 같은 값, Codex 세션 판독 기록은 옛 값을 보정 값으로 나눈 값과 같은지 본다. Orca 사용량에서 읽은 옛 Codex 기록이 보정되지 않는 경우와, 제공자가 섞인 옛 PR 이 "토큰 기록 없음" 이 되는 경우도 테스트한다. 섞인 옛 PR 수는 PR 본문에 적는다. 비교 결과와 다시 잰 스펙 근거 수치(DECISION19, DECISION38)는 PR 본문에 적고 스펙을 고친다 |
 | REQ2 | 만든 Grok `usage.json` 으로 항목별 값과 빠진 항목의 `null` 을 본다. 실제 Grok PR 하나의 기록을 머지 뒤 확인한다 |
 | REQ3 | 만든 리뷰 응답에서 같은 커밋의 두 리뷰가 둘로 세지는지 본다 |
 | REQ4 | 단가표 판독 테스트, 표에 없는 모델이 "단가 없음" 인지, 집계 명령 출력의 비용 칸 |
