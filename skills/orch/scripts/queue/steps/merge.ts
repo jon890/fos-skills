@@ -6,6 +6,7 @@ import { ConfigError } from '../../lib/config.ts'
 import { fire } from '../../lib/events.ts'
 import { clearHookUpdateLimit } from '../../lib/hook-update-limit.ts'
 import { apiTarget, gh, ghJson, isOwnPr, ownAuthors } from '../../lib/gh.ts'
+import { reviewCapAckLine } from '../../lib/review-bot.ts'
 import type { Reason } from '../../core/merge-readiness.ts'
 import type { ConditionKind } from '../../lib/merge-readiness.ts'
 import { oneLine, short } from '../../lib/output.ts'
@@ -72,6 +73,7 @@ export async function processPr(stepContext: StepContext, state: StepState, item
   log(`${n} MERGED`)
   state.merged.push([n, kind])
   recordDeclined(state, declined)
+  recordReviewCapAck(state)
   try {
     clearHookUpdateLimit(state.repoDir, Number(n))
   } catch (e) {
@@ -93,6 +95,27 @@ function recordDeclined(state: StepState, notes: string[]): void {
     appendFileSync(file, notes.map((note) => `${new Date().toISOString()} ${ph} ${note}\n`).join(''))
   } catch (error) {
     out(`경고: ${n} 반영하지 않기로 한 봇 지적을 머지 기록에 쓰지 못했다: ${oneLine(String(error))}`)
+    state.notifyFailed = true
+  }
+}
+
+function reportCapExceeded(notes: string[]): void {
+  for (const note of notes) if (note.startsWith('REVIEW-CAP-EXCEEDED ')) out(note)
+}
+
+// 옵션이 있으면 상한을 넘겼는지와 관계없이 머지 기록에 남긴다. 상한 초과가 아니어도 이유를 남기려는 것이다.
+function recordReviewCapAck(state: StepState): void {
+  const reason = state.o.reviewCapAck?.trim() ?? ''
+  if (!reason) return
+  const { n, ph } = state.p
+  const note = reviewCapAckLine(n, reason)
+  out(note)
+  const file = join(pathOf('queue', state.repoDir), `merge-${n}.log`)
+  try {
+    makeParent(file, state.repoDir)
+    appendFileSync(file, `${new Date().toISOString()} ${ph} ${note}\n`)
+  } catch (error) {
+    out(`경고: ${n} 재리뷰 상한 이유를 머지 기록에 쓰지 못했다: ${oneLine(String(error))}`)
     state.notifyFailed = true
   }
 }
@@ -148,10 +171,11 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
     }
     const gate = await waitForReview(stepContext, state, () => gateReasons(stepContext, state, 'all'))
     log(`${n} ${gate.summary}`)
+    reportCapExceeded(gate.notes)
     if (gate.reasons.length > 0) holdWith(state, gate.reasons)
     // 통합 테스트를 생략한 모듈은 머지 출력에 경고로 남긴다. base 가 움직여 다시 판정해도 같은 HEAD 면 한 번만 낸다
     if (p.beforeHead !== p.ph) for (const note of gate.notes) {
-      if (!note.startsWith('BOT-FINDING-DECLINED ')) out(`경고: ${n} ${note}`)
+      if (!note.startsWith('BOT-FINDING-DECLINED ') && !note.startsWith('REVIEW-CAP-ACK ') && !note.startsWith('REVIEW-CAP-EXCEEDED ')) out(`경고: ${n} ${note}`)
     }
 
     p.ov = []
@@ -194,6 +218,7 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
     if (latest.reasons.length > 0 && latest.reasons.every((reason) => reason.kind === 'review')) {
       latest = await waitForReview(stepContext, state, () => askReadiness(stepContext, state, { fresh: true }))
     }
+    reportCapExceeded(latest.notes)
     if (latest.reasons.length) holdWith(state, latest.reasons)
     if (!p.cross) {
       if (git('fetch', '-q', 'origin', p.branch).code !== 0) stop(`${n} 원격 브랜치 fetch 실패`)

@@ -10,12 +10,15 @@ import { tempDir } from '../../../modules/testkit/temp.ts'
 import { autoMergeConfig, type TrustedReviewBot } from '../scripts/core/auto-merge.ts'
 import { ConfigError } from '../scripts/lib/config.ts'
 import type { BotReviewData } from '../scripts/lib/review-bot.ts'
+import { checkReadiness } from '../scripts/lib/merge-readiness.ts'
 import { botRereviewAwaited, judgeTrustedBotReviews, reviewRounds } from '../scripts/lib/review-bot.ts'
 import { requestBotReview } from '../scripts/lib/review-request.ts'
 import { context, initialState, stepContext } from '../scripts/loop/steps/context.ts'
 import { requestMissingBotReviews } from '../scripts/loop/steps/review-request.ts'
 import type { OwnPr } from '../scripts/loop/steps/shared.ts'
 import { main } from '../scripts/queue/review-request.ts'
+import { Usage } from '../scripts/queue/steps/model.ts'
+import { parseArgs } from '../scripts/queue/steps/options.ts'
 import { BOT, BOT_SETTING, MARKER } from './fixtures/codex-review.ts'
 import { fakeBin, type FakeBin } from './fixtures/fake-bin.ts'
 
@@ -328,14 +331,80 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     assert.equal(autoMergeConfig({ queue: { auto_review: { review_checks: ['claude-review'] } } }).review?.maxRounds, 4)
   })
 
-  test('짧은 출력은 REVIEW-CAP 을 남기고 시각 붙은 진행 줄은 버린다', () => {
+  test('짧은 출력은 REVIEW-CAP, REVIEW-CAP-EXCEEDED, REVIEW-CAP-ACK 를 남기고 시각 붙은 진행 줄은 버린다', () => {
     const runtime = fileURLToPath(new URL('../scripts/queue/steps/runtime.ts', import.meta.url))
-    const code = `const r = await import(${JSON.stringify(runtime)});\nr.log('REVIEW-CAP #12 4/4');\nr.log('그냥 진행');`
+    const code = `const r = await import(${JSON.stringify(runtime)});\nr.log('REVIEW-CAP #12 4/4');\nr.log('REVIEW-CAP-EXCEEDED #12 5/4');\nr.log('REVIEW-CAP-ACK #12 상한을 넘었다');\nr.log('그냥 진행');`
     const env = { ...process.env, ORCH_OUTPUT: 'short' }
     const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', code, '--', 'script.ts'], { env, encoding: 'utf8' })
     assert.equal(done.status, 0, done.stderr)
     assert.match(done.stdout, /REVIEW-CAP #12 4\/4/)
+    assert.match(done.stdout, /REVIEW-CAP-EXCEEDED #12 5\/4/)
+    assert.match(done.stdout, /REVIEW-CAP-ACK #12 상한을 넘었다/)
     assert.doesNotMatch(done.stdout, /그냥 진행/)
+  })
+
+  test('회차가 상한을 넘은 PR은 지적이 없어도 검사에 실패하고 이유가 있으면 통과한다', async (t) => {
+    const rows = data({ comments: [comment(C1, 1), comment(C2, 2), comment(C3, 3), comment(C4, 4), comment(C5, 5)] })
+    const blocked = judgeTrustedBotReviews(C5, rows, bots())
+    assert.equal(blocked.ok, false)
+    if (!blocked.ok) assert.equal(blocked.wait, '사람 판단 필요: 리뷰 5/4회차가 상한을 넘었다')
+    const allowed = judgeTrustedBotReviews(C5, rows, bots(), undefined, 4, true)
+    assert.equal(allowed.ok, true)
+    const judged = async (ack?: string) => {
+      const repo = gitRepo(t)
+      const fake = withFake(t, repo)
+      writeReviewConfig(repo, { trusted_bots: [BOT_SETTING], max_rounds: 4 })
+      fake.setRules([
+        { args: ['api', 'graphql'], stdout: JSON.stringify({ data: { repository: { pullRequest: pullRequest(C5, rows) } } }) },
+        { code: 1, stderr: 'unexpected call' },
+      ])
+      return checkReadiness(
+        { repo, number: 12, head: C5, base: 'main', branch: 'fix/example', host: 'github.test', slug: 'o/r', draft: false },
+        { scope: 'light', only: ['review'], ...(ack === undefined ? {} : { reviewCapAck: ack }) },
+        { known: { reviewRollup: { ok: true, value: [], head: C5 } } },
+      )
+    }
+    const failed = await judged()
+    assert.ok(failed.reasons.some((reason) => reason.text === '사람 판단 필요: 리뷰 5/4회차가 상한을 넘었다'))
+    assert.ok(failed.notes.includes('REVIEW-CAP-EXCEEDED #12 5/4'))
+    const blank = await judged('   ')
+    assert.ok(blank.reasons.some((reason) => reason.text === '사람 판단 필요: 리뷰 5/4회차가 상한을 넘었다'))
+    assert.ok(blank.notes.includes('REVIEW-CAP-EXCEEDED #12 5/4'))
+    const passed = await judged('상한을 넘었다')
+    assert.equal(passed.reasons.length, 0)
+    assert.ok(passed.notes.includes('REVIEW-CAP-ACK #12 상한을 넘었다'))
+    assert.equal(passed.notes.some((note) => note.startsWith('REVIEW-CAP-EXCEEDED ')), false)
+  })
+
+  test('이유는 상한을 넘긴 차단만 건너뛰고 마지막 회차의 새 지적 차단은 남긴다', async (t) => {
+    const rows = data({
+      comments: [comment(C1, 1), comment(C2, 2), comment(C3, 3), comment(C4, 4), comment(C5, 5)],
+      reviewThreads: [finding(C5, 'T5')],
+    })
+    const judged = judgeTrustedBotReviews(C5, rows, bots(), undefined, 4, true)
+    assert.equal(judged.ok, false)
+    if (!judged.ok) assert.equal(judged.wait, '사람 판단 필요: 리뷰 5/4회차의 마지막 영수증에 새 지적이 있다')
+    const repo = gitRepo(t)
+    const fake = withFake(t, repo)
+    writeReviewConfig(repo, { trusted_bots: [BOT_SETTING], max_rounds: 4 })
+    fake.setRules([
+      { args: ['api', 'graphql'], stdout: JSON.stringify({ data: { repository: { pullRequest: pullRequest(C5, rows) } } }) },
+      { code: 1, stderr: 'unexpected call' },
+    ])
+    const readiness = await checkReadiness(
+      { repo, number: 12, head: C5, base: 'main', branch: 'fix/example', host: 'github.test', slug: 'o/r', draft: false },
+      { scope: 'light', only: ['review'], reviewCapAck: '상한을 넘었다' },
+      { known: { reviewRollup: { ok: true, value: [], head: C5 } } },
+    )
+    assert.ok(readiness.reasons.some((reason) => reason.text === '사람 판단 필요: 리뷰 5/4회차의 마지막 영수증에 새 지적이 있다'))
+    assert.ok(readiness.notes.includes('REVIEW-CAP-ACK #12 상한을 넘었다'))
+  })
+
+  test('재리뷰 상한 이유는 비우거나 공백만 주면 거절하고 앞뒤 공백은 벗긴다', () => {
+    assert.throws(() => parseArgs(['--review-cap-ack', '', '12'], 'gate'), (error: unknown) => error instanceof Usage && /값이 없다/.test((error as Usage).message))
+    assert.throws(() => parseArgs(['12', '--review-cap-ack'], 'gate'), (error: unknown) => error instanceof Usage && /값이 없다/.test((error as Usage).message))
+    assert.throws(() => parseArgs(['--review-cap-ack', '   ', '12'], 'gate'), (error: unknown) => error instanceof Usage && /비울 수 없다/.test((error as Usage).message))
+    assert.equal(parseArgs(['--review-cap-ack', '  상한을 넘었다  ', '12'], 'gate').reviewCapAck, '상한을 넘었다')
   })
 
   test('인자 없이 부르면 사용법 오류이고 도움말은 0 이다', (t) => {

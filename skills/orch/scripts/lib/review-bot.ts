@@ -79,7 +79,7 @@ export function loadTrustedBotReviews(repo: string, target: ReviewTarget, head: 
   return snapshot.ok ? judgeTrustedBotReviews(head, snapshot.data, bots) : snapshot
 }
 
-export function loadBotReviewSnapshot(repo: string, target: ReviewTarget, head: string, readDeclined = false): BotReviewSnapshot {
+export function loadBotReviewSnapshot(repo: string, target: ReviewTarget, head: string, readDeclined = false, timeoutMs?: number): BotReviewSnapshot {
   const [owner, name] = target.slug.split('/')
   const args = ['api', 'graphql', '--hostname', target.host, '-f', `query=${QUERY}`,
     '-f', `owner=${owner}`, '-f', `repo=${name}`, '-F', `number=${target.number}`, '-F', `readDeclined=${readDeclined}`]
@@ -97,7 +97,7 @@ export function loadBotReviewSnapshot(repo: string, target: ReviewTarget, head: 
       const cursor = cursors.get(key)
       if (cursor) pageArgs.push('-f', `${field}=${cursor}`)
     }
-    const got = ghJson<{ data?: { repository?: { pullRequest?: Record<string, unknown> } } }>(pageArgs, { cwd: repo, cache: false })
+    const got = ghJson<{ data?: { repository?: { pullRequest?: Record<string, unknown> } } }>(pageArgs, { cwd: repo, cache: false, ...(timeoutMs === undefined ? {} : { timeoutMs }) })
     const pr = got.ok ? got.data?.data?.repository?.pullRequest : undefined
     if (!pr) return { ok: false, wait: REVIEW_LOOKUP_FAILURE }
     if (pr.headRefOid !== head) return { ok: false, wait: '믿는 리뷰 봇의 결과를 조회하는 동안 PR HEAD 가 바뀌었다' }
@@ -483,13 +483,25 @@ export function reviewRounds(data: BotReviewData, bots: readonly TrustedReviewBo
   }
 }
 
-export function reviewJudgment(rounds: ReviewRounds): string | null {
+export function reviewJudgment(rounds: ReviewRounds, acknowledgeCap = false): string | null {
+  // 상한에 닿은 것(회차 >= 상한)과 넘긴 것(회차 > 상한)은 다르다. 넘기면 마지막 회차가 깨끗해도 통과시키지 않는다.
+  if (rounds.rounds > rounds.limit && !acknowledgeCap) {
+    return `사람 판단 필요: 리뷰 ${rounds.rounds}/${rounds.limit}회차가 상한을 넘었다`
+  }
   if (!rounds.capped || !rounds.lastHasFindings) return null
   return `사람 판단 필요: 리뷰 ${rounds.rounds}/${rounds.limit}회차의 마지막 영수증에 새 지적이 있다`
 }
 
 export function reviewCapLine(pr: string | number, rounds: number, limit: number): string {
   return `REVIEW-CAP #${pr} ${rounds}/${limit}`
+}
+
+export function reviewCapExceededLine(pr: string | number, rounds: number, limit: number): string {
+  return `REVIEW-CAP-EXCEEDED #${pr} ${rounds}/${limit}`
+}
+
+export function reviewCapAckLine(pr: string | number, reason: string): string {
+  return `REVIEW-CAP-ACK #${pr} ${reason}`
 }
 
 // 머지 전 검사 --wait 가 고친 커밋의 재리뷰를 기다릴지 본다. 막는 지적을 남긴 봇이 있고, 모든 봇의 막는 지적이 PR 커밋 순서로
@@ -527,9 +539,10 @@ export function botRereviewAwaited(head: string, data: BotReviewData, bots: read
 //   - 앞 커밋의 영수증을 인정하려는데 믿는 봇 가운데 하나라도 지금 HEAD 를 리뷰하는 중이면 기다린다.
 //   - 영수증이 없는데 막는 지적이 있으면 기다린다. 둘 다 없는 봇은 영수증을 내지 않는다.
 //   - 배지는 작성자가 Bot 이고 trusted_bots 의 login 인 글만 읽는다. 누구나 쓸 수 있는 글로 통과시키지 않는다(사용자 2026-11-24).
-export function judgeTrustedBotReviews(head: string, data: BotReviewData, bots: readonly TrustedReviewBot[], declined?: ReadonlySet<string>, maxRounds = DEFAULT_REVIEW_MAX_ROUNDS): TrustedReview {
-  // 상한의 마지막 회차에 새 지적이 있으면 재요청으로 풀리지 않는다. 진행 중인 리뷰를 기다리지 않는다.
-  const judgment = reviewJudgment(reviewRounds(data, bots, maxRounds, declined))
+export function judgeTrustedBotReviews(head: string, data: BotReviewData, bots: readonly TrustedReviewBot[], declined?: ReadonlySet<string>, maxRounds = DEFAULT_REVIEW_MAX_ROUNDS, acknowledgeCap = false): TrustedReview {
+  // 상한을 넘기거나 상한의 마지막 회차에 새 지적이 있으면 재요청으로 풀리지 않는다. 진행 중인 리뷰를 기다리지 않는다.
+  // acknowledgeCap 은 회차가 상한을 넘긴 차단만 건너뛴다. 마지막 회차의 새 지적 차단은 그대로다.
+  const judgment = reviewJudgment(reviewRounds(data, bots, maxRounds, declined), acknowledgeCap)
   if (judgment) return { ok: false, wait: judgment }
   const receipts: ReviewNote[] = []
   let invalidReceipt: string | undefined

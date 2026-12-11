@@ -113,7 +113,7 @@ export function readOptions(stepContext: StepContext, state: StepState): ReadOpt
 export async function askReadiness(stepContext: StepContext, state: StepState, ask: Omit<ReadinessAsk, 'scope'>) {
   const n = state.p.n
   const declinedBot = state.o.declinedBot.filter((decision) => decision.pr === n)
-  const readiness = await checkReadiness(readinessTarget(state), { scope: 'full', declinedBot, ...ask }, readOptions(stepContext, state))
+  const readiness = await checkReadiness(readinessTarget(state), { scope: 'full', declinedBot, reviewCapAck: state.o.reviewCapAck, ...ask }, readOptions(stepContext, state))
   const head = readiness.reasons.find((r) => r.kind === 'head')
   if (head) throw new HeadChanged(`${n} ${head.text}`)
   return readiness

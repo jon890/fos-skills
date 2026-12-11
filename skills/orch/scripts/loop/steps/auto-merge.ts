@@ -48,6 +48,7 @@
 //          REST 가 3000개에서 잘리면 같은 함수가 git diff 로 전체를 읽는다. 구하지 못하면 잘린 목록으로 그 PR 을 넘긴다.
 //          다시 읽지 못하면 그 문구를 오류 이유로 남기고 그 PR 은 넘어간다.
 //        리뷰 판정 규칙은 core/auto-merge.ts 머리 주석의 「judgeReview」 가 소유한다. 리뷰 댓글의 문구는 보지 않는다.
+//        회차가 상한을 넘으면 `REVIEW-CAP-EXCEEDED #<PR> <회차>/<상한>` 도 남긴다.
 //        재리뷰 규칙은 review-fix 의 references/finish.md 「재리뷰」를 따른다. 앞 리뷰와 새 HEAD 의 영수증은 머지 전 검사와 같은 조건 표로 판정한다.
 //        영수증도 리뷰 체크 성공도 없어 멈추면(review-missing) unreviewed[<PR>@<HEAD>] 가 없을 때만 AUTO-MERGE-NO-REVIEW 를 그 PR 지시서의 Run 으로 쓰고 기록한다.
 //        text 는 `HEAD <앞 8자리> 에 <없는 것>이 없다. 봇 영수증이나 리뷰 체크가 이 HEAD 에 생기면 다음 틱이 건다` 다.
@@ -399,6 +400,9 @@ async function judgeTarget(
       allowNoChecks: ctx.allowNoChecks,
     },
   )
+  for (const note of readiness.notes) {
+    if (note.startsWith('REVIEW-CAP-EXCEEDED ')) log(note)
+  }
   const first = readiness.reasons[0]
   if (first) {
     if (first.wait === undefined) return { error: failure ?? first.text }

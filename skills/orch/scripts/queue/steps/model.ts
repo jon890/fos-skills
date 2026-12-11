@@ -88,6 +88,8 @@ export type Attempt =
 
 export type Options = {
   declinedBot: (DeclinedBotDecision & { pr: string })[]
+  // 재리뷰 회차가 상한을 넘긴 차단만 건너뛴다. 앞뒤 공백은 빼고, 비면 옵션을 두지 않은 것과 같다.
+  reviewCapAck?: string
   wait?: boolean
   maxWait?: number
   notMain?: string

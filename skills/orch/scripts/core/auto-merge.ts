@@ -16,8 +16,11 @@
 //                      문구만 있으면 통과하는 가짜 통과를 막으려는 것이다). 아래 가운데 하나가 있으면 통과다
 //                        봇 영수증   queue.auto_review.trusted_bots 의 봇이 지금 HEAD 를 확인한 영수증. 봇의 마지막 리뷰에 P1·P2 지적이 없으면
 //                                    앞 커밋의 영수증도 인정한다(스펙 DECISION15, lib/review-bot.ts 의 judgeTrustedBotReviews).
-//                                    영수증이 가리키는 서로 다른 커밋이 max_rounds(기본 4, 첫 리뷰 포함)에 닿고 마지막 회차에 새 지적이 있으면
-//                                    사람 판단 필요로 막는다. 그때는 재요청하지 않는다(lib/review-bot.ts 의 reviewRounds)
+//                                    영수증이 가리키는 서로 다른 커밋이 max_rounds(기본 4, 첫 리뷰 포함)를 넘으면 마지막 회차의
+//                                    지적 여부와 관계없이 사람 판단 필요로 막는다. 상한과 같고 마지막 회차에 새 지적이 있으면
+//                                    사람 판단 필요로 막는다. 상한과 같고 새 지적이 없으면 앞 커밋의 영수증을 인정한다.
+//                                    그때는 재요청하지 않는다(lib/review-bot.ts 의 reviewRounds).
+//                                    --review-cap-ack 의 이유는 상한을 넘긴 차단만 건너뛴다
 //                        리뷰 체크   queue.auto_review.review_checks 의 CI 체크가 지금 HEAD 에서 success 다(core/review-checks.ts).
 //                                    롤업이 지금 HEAD 의 체크만 담고 등급을 알 수 없어 앞 커밋의 결과는 인정하지 않는다. push 마다 CI 로 다시 돈다
 //                      리뷰 체크를 먼저 보고, success 면 봇 영수증을 조회하지 않는다(봇 조회 실패로 막지 않는다. core/merge-readiness.ts 의 review 조건).
