@@ -19,6 +19,11 @@
 //   그래도 다르거나 그런 워크트리가 없으면 보내지 않고 2 로 끝난다. push 하지 않았거나 PR 이 앞서 있다는 뜻이다.
 //   비교한 SHA 들과 `--head <PR head>` 로 직접 넘기는 길을 함께 알린다.
 //   gh 조회가 실패하면 로컬 HEAD 를 쓰고 stderr 에 경고 한 줄을 낸다. --body 를 함께 주면 둘째 줄부터 붙인다(HOLD 이유 같은 덧붙임).
+//   보내기 전에 PR 의 기준 브랜치(baseRefName)로 plan 스킬의 plan_folders.ts 를 돌린다. 머지 전 검사와 같은 함수(planFolderCandidates)로
+//   기준 브랜치에 없는 계획 폴더를 찾으면 보내지 않고 2 로 끝나며 지울 경로를 한 줄씩 알린다.
+//   계획 폴더를 git exclude 로 숨기지 않는 까닭: 계획 폴더를 건드린 커밋이 PR 을 기능에 잇고(core/feature-link.ts), verify 가 브랜치에서 계획을 읽는다.
+//   검사는 보고할 head 를 체크아웃한 워크트리(지금 폴더 먼저)에서 돌린다. --head 로 준 SHA 를 HEAD 로 둔 워크트리가 없으면 검사하지 않는다.
+//   기준 브랜치를 읽지 못했거나, 그런 워크트리가 없거나, 검사가 돌지 못하면(종료 코드 2) 경고 한 줄을 내고 보낸다. 머지 전 검사가 다시 본다.
 // --subject: 없으면 본문 첫 줄이다.
 // Orca 응답이 진행 메모(passive)면 보내지 못한 것으로 보고 4 로 끝난다. 메일로 갔다는 근거는 응답의 메시지 ID 다.
 // 종료: 0 보냈다(`REPORTED <메시지 id>`), 2 사용법 오류나 send 실패, 4 진행 메모로만 남았다(`PASSIVE`).
@@ -26,6 +31,7 @@
 
 import { objectOr } from '../core/json.ts'
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { realPath } from '../lib/fs.ts'
@@ -85,17 +91,23 @@ function sentIdOf(output: string): string {
 // --head 를 생략했을 때의 보고 SHA. 캐시를 쓰지 않는다. gate 가 본 head 와 어긋난 값을 보내면 안 된다.
 // PR head 가 지금 폴더 HEAD 와 다르면 PR 의 headRefName 을 체크아웃한 워크트리의 HEAD 와 다시 비교한다.
 // 다른 워크트리에서 보고하는 worker 가 같은 보고를 거듭 거절당하지 않게 하려는 것이다.
-function resolveReadyHead(pr: string): { head: string } | { error: string } {
+// base 는 PR 의 기준 브랜치다. 못 읽으면 null
+type ReadyHead = { head: string; base: string | null }
+type PrRefs = { headRefOid?: unknown; headRefName?: unknown; baseRefName?: unknown }
+const baseOf = (data: PrRefs): string | null => typeof data.baseRefName === 'string' && data.baseRefName.trim() ? data.baseRefName.trim() : null
+
+function resolveReadyHead(pr: string): ReadyHead | { error: string } {
   const rev = run(['git', 'rev-parse', 'HEAD'])
   const local = rev.stdout.trim().toLowerCase()
   if (rev.code !== 0 || !SHA.test(local)) return { error: 'worker-report: HEAD 를 읽지 못했다. --head 로 준다' }
-  const got = ghJson<{ headRefOid?: unknown; headRefName?: unknown }>(['pr', 'view', pr, '--json', 'headRefOid,headRefName'], { cache: false })
+  const got = ghJson<PrRefs>(['pr', 'view', pr, '--json', 'headRefOid,headRefName,baseRefName'], { cache: false })
   const remote = got.ok && typeof got.data.headRefOid === 'string' ? got.data.headRefOid.trim().toLowerCase() : ''
+  const base = got.ok ? baseOf(got.data) : null
   if (!got.ok || !SHA.test(remote)) {
     err('worker-report: PR head 를 읽지 못해 로컬 HEAD 를 쓴다')
-    return { head: local }
+    return { head: local, base }
   }
-  if (remote === local) return { head: remote }
+  if (remote === local) return { head: remote, base }
   const branch = typeof got.data.headRefName === 'string' ? got.data.headRefName.trim() : ''
   const tree = branch ? worktreePaths(process.cwd()).get(branch) : undefined
   const direct = `--head ${remote} 로 직접 넘길 수 있다`
@@ -105,9 +117,65 @@ function resolveReadyHead(pr: string): { head: string } | { error: string } {
   }
   const other = run(['git', '-C', tree, 'rev-parse', 'HEAD'])
   const treeHead = other.stdout.trim().toLowerCase()
-  if (other.code === 0 && treeHead === remote) return { head: remote }
+  if (other.code === 0 && treeHead === remote) return { head: remote, base }
   const seen = other.code === 0 && SHA.test(treeHead) ? `HEAD ${treeHead}` : 'HEAD(읽지 못함)'
   return { error: `worker-report: PR #${pr} 의 head ${remote} 와 ${branch} 워크트리(${tree})의 ${seen} 가 다르다. push 하지 않았거나 PR 이 앞서 있다. 그 SHA 가 보고할 커밋이면 ${direct}` }
+}
+
+// --head 를 직접 줬을 때 계획 폴더 검사에 쓸 PR 의 기준 브랜치. 못 읽으면 null
+function readyBase(pr: string): string | null {
+  const got = ghJson<PrRefs>(['pr', 'view', pr, '--json', 'baseRefName'], { cache: false })
+  return got.ok ? baseOf(got.data) : null
+}
+
+const PLAN_FOLDERS = join(import.meta.dirname, '..', '..', '..', 'plan', 'scripts', 'plan_folders.ts')
+const PLAN_LINE = /^(.+): 계획 폴더는 PR 에 넣지 않는다$/
+
+// 기준 브랜치에 없는 계획 폴더. 머지 전 검사(lib/merge-readiness.ts)와 같은 planFolderCandidates 를 쓰는 plan_folders.ts 를 부른다.
+// 검사가 돌지 못하면 error 다
+function leftPlanFolders(repo: string, base: string): { left: string[] } | { error: string } {
+  const done = run([process.execPath, '--disable-warning=ExperimentalWarning', PLAN_FOLDERS, '--base', base, '--repo', repo])
+  if (done.code === 0) return { left: [] }
+  const left = done.stdout.split('\n').map(line => PLAN_LINE.exec(line.trim())?.[1]).filter((dir): dir is string => Boolean(dir))
+  if (done.code === 1 && left.length) return { left }
+  return { error: (done.stderr || done.stdout).trim().split('\n')[0] || `종료 코드 ${done.code}` }
+}
+
+// HEAD 가 head 인 워크트리. 지금 폴더를 먼저 보고, 아니면 git worktree list 에서 찾는다. 없으면 null
+function treeAt(head: string): string | null {
+  const here = run(['git', 'rev-parse', 'HEAD'])
+  if (here.code === 0 && here.stdout.trim().toLowerCase() === head) return process.cwd()
+  const list = run(['git', 'worktree', 'list', '--porcelain'])
+  let path: string | null = null
+  for (const line of list.code === 0 ? list.stdout.split('\n') : []) {
+    if (line.startsWith('worktree ')) path = line.slice('worktree '.length)
+    else if (path && line.toLowerCase() === `head ${head}`) return path
+  }
+  return null
+}
+
+// 준비됨을 보내도 되는지 계획 폴더로 본다. 남았으면 거절 줄들, 아니면 null 이다. 검사를 못 하면 경고만 내고 null 이다
+function planRefusal(pr: string, base: string | null, head: string): string[] | null {
+  if (!base) {
+    err('worker-report: PR 의 기준 브랜치를 읽지 못해 계획 폴더를 확인하지 않고 보낸다. 머지 전 검사가 다시 본다')
+    return null
+  }
+  const repo = treeAt(head)
+  if (!repo) {
+    err(`worker-report: head ${head} 를 체크아웃한 워크트리가 없어 계획 폴더를 확인하지 않고 보낸다. 머지 전 검사가 다시 본다`)
+    return null
+  }
+  const found = leftPlanFolders(repo, base)
+  if ('error' in found) {
+    err(`worker-report: 계획 폴더를 확인하지 못하고 보낸다(${found.error}). 머지 전 검사가 다시 본다`)
+    return null
+  }
+  if (found.left.length === 0) return null
+  return [
+    `worker-report: PR #${pr} 에 기준 브랜치(${base})에 없는 계획 폴더가 남아 준비됨을 보내지 않는다. 머지 전 검사가 막는다`,
+    ...found.left.map(dir => `worker-report: 지울 계획 폴더: ${dir}`),
+    `worker-report: 폴더를 지우는 커밋을 push 하고 plan_folders.ts --base ${base} 가 「계획 폴더 없음」 으로 끝난 뒤 다시 보고한다`,
+  ]
 }
 
 type Ids = { from: string; task: string; dispatch: string }
@@ -249,19 +317,25 @@ function main(argv: string[]): number {
       return 2
     }
     let head = values.head
+    let base: string | null = null
     if (head === undefined) {
       const resolved = resolveReadyHead(values.ready)
       if ('error' in resolved) {
         err(resolved.error)
         return 2
       }
-      head = resolved.head
-    }
+      ;({ head, base } = resolved)
+    } else if (SHA.test(head)) base = readyBase(values.ready)
     if (!SHA.test(head)) {
       err(`worker-report: head 는 40자리 SHA 다: ${head}`)
       return 2
     }
     const readyHead = head.toLowerCase()
+    const refusal = planRefusal(values.ready, base, readyHead)
+    if (refusal) {
+      for (const line of refusal) err(line)
+      return 2
+    }
     try { releaseFix = prepareFixRelease(process.cwd(), values.ready, ids.dispatch, readyHead) }
     catch (e) { err(`worker-report: 수정 요청 보류를 확인하지 못했다: ${(e as Error).message}`) }
     body = [`준비됨 #${values.ready}, head ${readyHead}`, body].filter(Boolean).join('\n')

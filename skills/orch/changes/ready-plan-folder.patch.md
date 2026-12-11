@@ -1,0 +1,2 @@
+- worker 시작 메시지가 PR 을 열기 전에 계획 폴더를 지우고 `plan_folders.ts --base` 로 확인하라고 안내한다.
+- `orch worker report --ready` 가 기준 브랜치에 없는 계획 폴더를 찾으면 준비됨을 보내지 않고 지울 경로를 알린다.

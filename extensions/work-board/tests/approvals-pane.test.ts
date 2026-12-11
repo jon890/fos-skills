@@ -18,7 +18,7 @@ const entry = (over: Record<string, unknown>) => ({
 const file = (...entries: unknown[]) => JSON.stringify({ seq: 9, entries })
 
 type Calls = { argv: string[] }[]
-async function start($, on, opts: { approvals?: string; selfResult?: { exitCode: number; stdout: string; stderr: string }; self?: { terminal: string | null; worker: boolean | null }; press?: (argv: string[]) => { exitCode: number; stdout: string; stderr: string } } = {}) {
+async function start($, on, opts: { approvals?: string; selfResult?: { exitCode: number; stdout: string; stderr: string }; self?: { terminal: string | null; worker: boolean | null; timeout?: boolean }; selves?: { terminal: string | null; worker: boolean | null; timeout?: boolean }[]; press?: (argv: string[]) => { exitCode: number; stdout: string; stderr: string } } = {}) {
   const calls: Calls = []
   const filled: string[] = []
   const toasts: string[] = []
@@ -38,7 +38,9 @@ async function start($, on, opts: { approvals?: string; selfResult?: { exitCode:
     const script = e.argv.find((a) => a.endsWith('bin/approvals.ts'))
     if (script) {
       const verb = e.argv[e.argv.indexOf(script) + 1]
-      if (verb === 'self') return { value: opts.selfResult ?? { exitCode: 0, stdout: JSON.stringify(opts.self ?? { terminal: 'term_c', worker: false }) + '\n', stderr: '' } }
+      // selves 는 부를 때마다 앞에서 하나씩 쓰고, 마지막 것은 계속 쓴다
+      const self = opts.selves ? (opts.selves.length > 1 ? opts.selves.shift() : opts.selves[0]) : opts.self
+      if (verb === 'self') return { value: opts.selfResult ?? { exitCode: 0, stdout: JSON.stringify(self ?? { terminal: 'term_c', worker: false }) + '\n', stderr: '' } }
       if (verb === 'press') return { value: (opts.press ?? (() => ({ exitCode: 0, stdout: 'PRESS-OK msg_1\n', stderr: '' })))(e.argv) }
     }
     return { value: { exitCode: 1, stdout: '', stderr: '없음' } }
@@ -128,13 +130,39 @@ for (const self of [{ terminal: 'term_w', worker: true }, { terminal: 'term_w', 
     expect(await ui.find({ type: 'Text', text: reason })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: /터미널 term_w .*종료 코드 0 .*ms .*플러그인/ })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: /361 마무리 댓글 등록/ })).toBeTruthy()
-    expect(await ui.find({ type: 'Text', text: /코디네이터 창이나 다른 창에서 누르세요/ })).toBeTruthy()
+    // worker 창만 「코디네이터 창이나 다른 창」 이다. 모르면 곧 다시 확인한다고 알린다
+    const guide = await ui.find({ type: 'Text', text: /코디네이터 창이나 다른 창에서 누르세요/ })
+    const unknown = await ui.find({ type: 'Text', text: /^누를 수 있는 창인지 확인하지 못했어요. 곧 다시 확인해요$/ })
+    expect(Boolean(guide)).toBe(self.worker === true)
+    expect(Boolean(unknown)).toBe(self.worker === null)
     expect(await ui.find({ type: 'Button', key: 'approval:post-1:3:approve' })).toBeFalsy()
     expect(await ui.find({ type: 'Button', key: 'approval:post-1:3:revise' })).toBeFalsy()
     expect(presses(h.calls)).toEqual([])
     await ui.unmount()
   })
 }
+
+test('worker 판정이 Orca 지연으로 모름이면 걸린 시간과 곧 다시 확인한다는 안내를 보이고 짧은 간격으로 한 번만 다시 확인한다', async ($, on) => {
+  const h = await start($, on, { self: { terminal: 'term_c', worker: null, timeout: true } })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /^Orca 응답이 늦어 누를 수 있는 창인지 확인하지 못했어요 \(\d+초\). 곧 다시 확인해요$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /worker=null, Orca 시간 초과/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /코디네이터 창이나 다른 창에서 누르세요/ })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'approval:post-1:3:approve' })).toBeFalsy()
+  // 짧은 간격의 다시 확인은 한 번만 건다. 계속 모르면 그 뒤는 60초 주기 조회에 맡긴다
+  expect(h.timers.filter((t) => (t as { ms?: number }).ms === 10000)).toHaveLength(1)
+  expect(h.calls.filter(({ argv }) => argv.includes('self')).length).toBeGreaterThan(1)
+  await ui.unmount()
+})
+
+test('Orca 지연으로 모르던 창이 다시 확인에서 worker 가 아니면 「승인」 을 그린다', async ($, on) => {
+  const h = await start($, on, { selves: [{ terminal: 'term_c', worker: null, timeout: true }, { terminal: 'term_c', worker: false, timeout: false }] })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(h.timers.filter((t) => (t as { ms?: number }).ms === 10000)).toHaveLength(1)
+  expect(await ui.find({ type: 'Button', key: 'approval:post-1:3:approve' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /Orca 응답이 늦어/ })).toBeFalsy()
+  await ui.unmount()
+})
 
 for (const { result, reason } of [
   { result: { exitCode: 0, stdout: 'broken', stderr: '' }, reason: /조회 결과를 JSON으로 읽지 못했어요 .*종료 코드 0/ },

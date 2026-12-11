@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util'
 import { applyAdd, applyCancel, applyUsed, checkVerdict, formatLine, latest, stateReason, validateAdd } from '../core/approvals.ts'
 import type { AddInput, ApprovalKind, CheckFacts, CheckReason } from '../core/approvals.ts'
 import { expandArgs } from '../lib/args.ts'
-import { keepPreview, previewSha, readApprovals, readSignal, selfIsWorker, signalWorkers, updateApprovals } from '../lib/approvals.ts'
+import { checkSelfWorkerRetrying, keepPreview, previewSha, readApprovals, readSignal, signalWorkers, updateApprovals } from '../lib/approvals.ts'
 import { fullAsked } from '../lib/output.ts'
 const OPTIONS = { ...MAIN_GUARD_OPTIONS,
   repo: { type: 'string' }, run: { type: 'string' }, title: { type: 'string' }, kind: { type: 'string' }, preview: { type: 'string' },
@@ -22,10 +22,12 @@ const out = (line: string) => process.stdout.write(line + '\n')
 const err = (line: string) => process.stderr.write(line + '\n')
 const reject = (id: string, reason: CheckReason) => { out(`APPROVAL-REJECT ${id} ${reason}`); return 1 }
 const kindRefusal = (openKind: string, next: string) => `열린 ${openKind} 대기가 있다. 다른 종류(${next})로 바꾸려면 --replace-kind 를 준다`
+// worker 판정이 Orca 조회 시간 초과로 끝나면 한 번 다시 묻는다(lib/approvals.ts 의 checkSelfWorkerRetrying)
 async function coordinatorAllowed(): Promise<boolean> {
-  const worker = await selfIsWorker()
-  if (worker === false) return true
-  err(worker === true ? 'worker 터미널에서는 승인 대기를 올리거나 거두지 않는다' : 'worker 터미널인지 판정하지 못했다. 잠시 뒤 다시 부른다')
+  const check = await checkSelfWorkerRetrying(err)
+  if (check.worker === false) return true
+  err(check.worker === true ? 'worker 터미널에서는 승인 대기를 올리거나 거두지 않는다'
+    : check.timeout ? 'worker 판정이 다시 물어도 Orca 응답 지연으로 시간을 넘겼다. 잠시 뒤 다시 부른다' : 'worker 터미널인지 판정하지 못했다. 잠시 뒤 다시 부른다')
   return false
 }
 async function main(): Promise<number> {

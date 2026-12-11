@@ -2,7 +2,7 @@
 import { resolve } from 'node:path'
 import { approvalsFile } from '../approvals.ts'
 
-export { approvalsFile as boardApprovalPath, recordPress, selfIsWorker } from '../approvals.ts'
+export { approvalsFile as boardApprovalPath, checkSelfWorker, recordPress } from '../approvals.ts'
 
 // 승인 조회가 시작될 때 훅에 경로를 한 번 넘긴다. 훅은 Node 내장 모듈을 불러올 수 없다.
 if (import.meta.main) {
