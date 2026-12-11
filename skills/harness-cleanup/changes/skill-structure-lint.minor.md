@@ -1,1 +1,0 @@
-- SKILL.md 의 목표 줄, 개요 표 위치와 절 일치, 긴 줄과 표 칸, 판정 코드 수, 스킬 사이 같은 문장을 경고로 알리는 `check_skill_structure.ts` 를 더하고 `run_checks.ts` 표에 넣었다.

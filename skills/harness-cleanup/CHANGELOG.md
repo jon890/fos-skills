@@ -3,6 +3,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.7.0 (2026-12-11)
+
+- SKILL.md 의 목표 줄, 개요 표 위치와 절 일치, 긴 줄과 표 칸, 판정 코드 수, 스킬 사이 같은 문장을 경고로 알리는 `check_skill_structure.ts` 를 더하고 `run_checks.ts` 표에 넣었다.
+
 ## 0.6.2 (2026-12-10)
 
 - 저장소에 스킬 원본이 없어도 참조 검사기가 플러그인에 설치된 스킬의 문서를 찾는다.
