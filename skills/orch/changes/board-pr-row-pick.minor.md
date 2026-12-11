@@ -1,2 +1,0 @@
-- 띄우기가 PR 줄을 고를 근거를 찾지 못하면 worker 를 맨 앞 줄에 붙이지 않고 `BOARD-PR-ROW-UNPICKED` 로 알린다.
-- `orch board pr-row <항목> <번호> --detach <PR>`, `--move <PR>` 로 잘못 붙어 머지됨이 된 줄을 바로잡는다.
