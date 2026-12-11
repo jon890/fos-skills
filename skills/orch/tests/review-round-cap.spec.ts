@@ -376,14 +376,18 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     assert.equal(passed.notes.some((note) => note.startsWith('REVIEW-CAP-EXCEEDED ')), false)
   })
 
-  test('이유는 상한을 넘긴 차단만 건너뛰고 마지막 회차의 새 지적 차단은 남긴다', async (t) => {
+  test('이유는 상한 회차의 새 지적과 고친 HEAD 의 영수증 요구를 넘기고 머지 기록 줄을 남긴다', async (t) => {
+    // 4/4회차에 지적이 나와 C5 에서 고치고 스레드를 닫았다. 재리뷰는 받지 않아 C5 에 영수증이 없다.
     const rows = data({
-      comments: [comment(C1, 1), comment(C2, 2), comment(C3, 3), comment(C4, 4), comment(C5, 5)],
-      reviewThreads: [finding(C5, 'T5')],
+      comments: [comment(C1, 1), comment(C2, 2), comment(C3, 3), comment(C4, 4)],
+      reviewThreads: [finding(C4, 'T4')],
     })
-    const judged = judgeTrustedBotReviews(C5, rows, bots(), undefined, 4, true)
-    assert.equal(judged.ok, false)
-    if (!judged.ok) assert.equal(judged.wait, '사람 판단 필요: 리뷰 5/4회차의 마지막 영수증에 새 지적이 있다')
+    const blocked = judgeTrustedBotReviews(C5, rows, bots(), undefined, 4)
+    assert.equal(blocked.ok, false)
+    if (!blocked.ok) assert.equal(blocked.wait, '사람 판단 필요: 리뷰 4/4회차의 마지막 영수증에 새 지적이 있다')
+    const acked = judgeTrustedBotReviews(C5, rows, bots(), undefined, 4, true)
+    assert.equal(acked.ok, true)
+    if (acked.ok) assert.deepEqual(acked.receipts.map((note) => ({ bot: note.receiptBot, commit: note.commit, capAck: note.capAck })), [{ bot: bots()[0].login, commit: C5, capAck: true }])
     const repo = gitRepo(t)
     const fake = withFake(t, repo)
     writeReviewConfig(repo, { trusted_bots: [BOT_SETTING], max_rounds: 4 })
@@ -393,11 +397,42 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     ])
     const readiness = await checkReadiness(
       { repo, number: 12, head: C5, base: 'main', branch: 'fix/example', host: 'github.test', slug: 'o/r', draft: false },
-      { scope: 'light', only: ['review'], reviewCapAck: '상한을 넘었다' },
+      { scope: 'light', only: ['review'], reviewCapAck: '사람이 diff 를 보고 넘겼다' },
       { known: { reviewRollup: { ok: true, value: [], head: C5 } } },
     )
-    assert.ok(readiness.reasons.some((reason) => reason.text === '사람 판단 필요: 리뷰 5/4회차의 마지막 영수증에 새 지적이 있다'))
-    assert.ok(readiness.notes.includes('REVIEW-CAP-ACK #12 상한을 넘었다'))
+    assert.equal(readiness.reasons.length, 0, JSON.stringify(readiness.reasons))
+    assert.ok(readiness.notes.includes('REVIEW-CAP-ACK #12 사람이 diff 를 보고 넘겼다'))
+  })
+
+  test('이유가 있어도 봇의 미해결 스레드는 막는다', () => {
+    const rows = data({
+      comments: [comment(C1, 1), comment(C2, 2), comment(C3, 3), comment(C4, 4), comment(C5, 5)],
+      reviewThreads: [finding(C5, 'T5', false)],
+    })
+    const judged = judgeTrustedBotReviews(C5, rows, bots(), undefined, 4, true)
+    assert.equal(judged.ok, false)
+    if (!judged.ok) assert.match(judged.wait, /미해결 줄 댓글 스레드가 있다/)
+  })
+
+  test('상한 전 회차(2/4)에서는 이유를 줘도 고친 HEAD 의 재리뷰 요구를 넘기지 않는다', async (t) => {
+    const rows = data({ comments: [comment(C1, 1), comment(C2, 2)], reviewThreads: [finding(C2, 'T2')] })
+    const judged = judgeTrustedBotReviews(C3, rows, bots(), undefined, 4, true)
+    assert.equal(judged.ok, false)
+    if (!judged.ok) assert.doesNotMatch(judged.wait, /사람 판단/)
+    const repo = gitRepo(t)
+    const fake = withFake(t, repo)
+    writeReviewConfig(repo, { trusted_bots: [BOT_SETTING], max_rounds: 4 })
+    fake.setRules([
+      { args: ['api', 'graphql'], stdout: JSON.stringify({ data: { repository: { pullRequest: pullRequest(C3, rows) } } }) },
+      { code: 1, stderr: 'unexpected call' },
+    ])
+    const readiness = await checkReadiness(
+      { repo, number: 12, head: C3, base: 'main', branch: 'fix/example', host: 'github.test', slug: 'o/r', draft: false },
+      { scope: 'light', only: ['review'], reviewCapAck: '상한 전이다' },
+      { known: { reviewRollup: { ok: true, value: [], head: C3 } } },
+    )
+    assert.ok(readiness.reasons.length > 0)
+    assert.equal(readiness.notes.some((note) => note.startsWith('REVIEW-CAP-ACK ')), false)
   })
 
   test('재리뷰 상한 이유는 비우거나 공백만 주면 거절하고 앞뒤 공백은 벗긴다', () => {

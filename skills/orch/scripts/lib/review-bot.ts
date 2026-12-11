@@ -484,8 +484,10 @@ export function reviewRounds(data: BotReviewData, bots: readonly TrustedReviewBo
 }
 
 export function reviewJudgment(rounds: ReviewRounds, acknowledgeCap = false): string | null {
+  // acknowledgeCap 은 사람이 판단한 뒤 상한에 닿았거나 넘긴 막음을 모두 넘긴다. 상한 전 회차에서는 아무것도 넘기지 않는다.
+  if (acknowledgeCap && rounds.capped) return null
   // 상한에 닿은 것(회차 >= 상한)과 넘긴 것(회차 > 상한)은 다르다. 넘기면 마지막 회차가 깨끗해도 통과시키지 않는다.
-  if (rounds.rounds > rounds.limit && !acknowledgeCap) {
+  if (rounds.rounds > rounds.limit) {
     return `사람 판단 필요: 리뷰 ${rounds.rounds}/${rounds.limit}회차가 상한을 넘었다`
   }
   if (!rounds.capped || !rounds.lastHasFindings) return null
@@ -541,9 +543,21 @@ export function botRereviewAwaited(head: string, data: BotReviewData, bots: read
 //   - 배지는 작성자가 Bot 이고 trusted_bots 의 login 인 글만 읽는다. 누구나 쓸 수 있는 글로 통과시키지 않는다(사용자 2026-11-24).
 export function judgeTrustedBotReviews(head: string, data: BotReviewData, bots: readonly TrustedReviewBot[], declined?: ReadonlySet<string>, maxRounds = DEFAULT_REVIEW_MAX_ROUNDS, acknowledgeCap = false): TrustedReview {
   // 상한을 넘기거나 상한의 마지막 회차에 새 지적이 있으면 재요청으로 풀리지 않는다. 진행 중인 리뷰를 기다리지 않는다.
-  // acknowledgeCap 은 회차가 상한을 넘긴 차단만 건너뛴다. 마지막 회차의 새 지적 차단은 그대로다.
-  const judgment = reviewJudgment(reviewRounds(data, bots, maxRounds, declined), acknowledgeCap)
+  // acknowledgeCap 은 회차가 상한에 닿았거나 넘었을 때만 쓴다. 상한 판정과 지금 HEAD 영수증 요구를 넘기고,
+  // 봇의 미해결 줄 댓글 스레드는 그대로 막는다. 상한 전 회차에서는 아무것도 넘기지 않는다.
+  const counted = reviewRounds(data, bots, maxRounds, declined)
+  const judgment = reviewJudgment(counted, acknowledgeCap)
   if (judgment) return { ok: false, wait: judgment }
+  if (acknowledgeCap && counted.capped) {
+    const acked: ReviewNote[] = []
+    for (const bot of bots) {
+      if (data.reviewThreads.some((thread) => !thread.isResolved && fromBot(thread.comments.nodes[0]?.author ?? null, bot))) {
+        return { ok: false, wait: `${bot.login} 봇의 미해결 줄 댓글 스레드가 있다` }
+      }
+      acked.push({ body: '', at: '', commit: head, receiptBot: bot.login, capAck: true })
+    }
+    return { ok: true, receipts: acked }
+  }
   const receipts: ReviewNote[] = []
   let invalidReceipt: string | undefined
   const headOid = head.toLowerCase()

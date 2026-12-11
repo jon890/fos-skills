@@ -298,9 +298,8 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     const maxRounds = c.policy.review?.maxRounds ?? DEFAULT_REVIEW_MAX_ROUNDS
     const ack = c.ask.reviewCapAck?.trim() ?? ''
     const counted = reviewRounds(snapshot.data, bots, maxRounds, allowed)
-    if (counted.rounds > counted.limit) {
-      notes.push(ack ? reviewCapAckLine(target.number, ack) : reviewCapExceededLine(target.number, counted.rounds, counted.limit))
-    }
+    if (ack && counted.capped) notes.push(reviewCapAckLine(target.number, ack))
+    else if (counted.rounds > counted.limit) notes.push(reviewCapExceededLine(target.number, counted.rounds, counted.limit))
     const judged = judgeTrustedBotReviews(c.target.head, snapshot.data, bots, allowed, maxRounds, Boolean(ack))
     const value = judged.ok ? { receipts: judged.receipts } : { rejected: judged.wait }
     return { ok: true, value: notes.length > 0 ? { ...value, notes } : value }

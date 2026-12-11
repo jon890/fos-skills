@@ -285,7 +285,8 @@ export function boardHold(item: BoardItem, pr?: number, repository?: string, lin
 
 // 봇 영수증(lib/review-bot.ts). commit 은 영수증이 확인한 커밋, receiptBot 은 봇 계정이다
 // earlier 는 지금 HEAD 앞 커밋의 영수증을 인정한 것이다(P1·P2 없음. lib/review-bot.ts 의 judgeTrustedBotReviews)
-export type ReviewNote = { body: string; at: string; commit?: string | null; id?: string; receiptBot?: string; earlier?: boolean }
+// capAck 은 영수증 대신 사람이 재리뷰 상한을 넘기기로 한 근거다(--review-cap-ack)
+export type ReviewNote = { body: string; at: string; commit?: string | null; id?: string; receiptBot?: string; earlier?: boolean; capAck?: boolean }
 
 // missing 은 영수증도 리뷰 체크 성공도 없어 멈췄다는 뜻이다. 루프가 AUTO-MERGE-NO-REVIEW 로 알린다
 export type ReviewJudgement =
@@ -297,7 +298,7 @@ export const REVIEW_WAIT = '리뷰 대기'
 // 머리 주석의 「judgeReview」. passedChecks 는 지금 HEAD 에서 success 인 review_checks 의 이름이다
 export function judgeReview(input: { receipts: ReviewNote[]; passedChecks: string[] }, config: ReviewConfig): ReviewJudgement {
   const basis = [
-    ...input.receipts.map((note) => `봇 영수증 ${note.receiptBot ?? '?'}(커밋 ${(note.commit ?? '').slice(0, 8)}, ${note.at || '시각 없음'}${note.earlier ? ', 앞 리뷰 인정(P1·P2 없음)' : ''})`),
+    ...input.receipts.map((note) => note.capAck ? `사람 판단으로 재리뷰 상한 넘김 ${note.receiptBot ?? '?'}(커밋 ${(note.commit ?? '').slice(0, 8)})` : `봇 영수증 ${note.receiptBot ?? '?'}(커밋 ${(note.commit ?? '').slice(0, 8)}, ${note.at || '시각 없음'}${note.earlier ? ', 앞 리뷰 인정(P1·P2 없음)' : ''})`),
     ...config.checks.filter((name) => input.passedChecks.includes(name)).map((name) => `리뷰 체크 ${name} success`),
   ]
   return basis.length > 0 ? { ok: true, basis } : { ok: false, wait: REVIEW_WAIT, missing: true }
