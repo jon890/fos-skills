@@ -16,12 +16,12 @@ board:
 loop:
   spec: "{{기능 스펙 경로}}"
   stages: "implementation"
-permissions: []
+permissions: ["push", "pr-create", "review-comment"]
 ---
 # {{작업 제목}}
 
 <!-- 기능 루프를 쓰지 않으면 loop: {none: "<이유>"}을 쓴다. 스펙부터 맡기면 loop: {new: true, stages: spec}을 쓴다. -->
-<!-- 허락받은 외부 쓰기를 permissions에 적는다. 기존 PR 작업은 kind: pr과 pr 번호를 적는다. -->
+<!-- 이 틀은 구현 단계라 permissions 기본값은 push, pr-create, review-comment 다. PR 을 열지 않으면 이 작업에 없는 값을 지운다. 기존 PR 작업은 kind: pr 과 pr 번호를 적는다. -->
 
 ## 배경
 
