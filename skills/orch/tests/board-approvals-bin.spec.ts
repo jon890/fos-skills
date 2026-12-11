@@ -56,16 +56,16 @@ test('승인 경로를 조회할 저장소가 없으면 사용법과 종료 코�
 
 test('self: 터미널 변수가 없으면 worker 가 아니고, worker 목록에 있으면 true, 조회가 실패하면 null 이다', () => {
   const none = fixture([{ stdout: workers() }])
-  try { assert.deepEqual(JSON.parse(none.run(['self'], null).out), { terminal: null, worker: false }) } finally { none.clean() }
+  try { assert.deepEqual(JSON.parse(none.run(['self'], null).out), { terminal: null, worker: false, timeout: false }) } finally { none.clean() }
   const coordinator = fixture([{ stdout: workers() }])
-  try { assert.deepEqual(JSON.parse(coordinator.run(['self']).out), { terminal: 'term_c', worker: false }) } finally { coordinator.clean() }
+  try { assert.deepEqual(JSON.parse(coordinator.run(['self']).out), { terminal: 'term_c', worker: false, timeout: false }) } finally { coordinator.clean() }
   const worker = fixture([{ stdout: workers(['term_c']) }])
-  try { assert.deepEqual(JSON.parse(worker.run(['self']).out), { terminal: 'term_c', worker: true }) } finally { worker.clean() }
+  try { assert.deepEqual(JSON.parse(worker.run(['self']).out), { terminal: 'term_c', worker: true, timeout: false }) } finally { worker.clean() }
   const broken = fixture([{ code: 1 }])
   try {
     const r = broken.run(['self'])
     assert.equal(r.code, 0)
-    assert.deepEqual(JSON.parse(r.out), { terminal: 'term_c', worker: null })
+    assert.deepEqual(JSON.parse(r.out), { terminal: 'term_c', worker: null, timeout: false })
   } finally { broken.clean() }
 })
 
