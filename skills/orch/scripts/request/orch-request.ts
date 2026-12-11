@@ -49,7 +49,7 @@ import { hasRequestJsonArgs, orchWord } from '../lib/commands.ts'
 import { loadConfig, section } from '../lib/config.ts'
 import { FINISH_KEYS } from '../lib/finish-options.ts'
 import { mainCheckout, repoArgProblem } from '../lib/git.ts'
-import { findReceivingMain, resolveReceiver } from '../lib/main-coordinator.ts'
+import { findReceivingMain, resolveReceiver, runAlive } from '../lib/main-coordinator.ts'
 import { shQuote } from '../lib/py.ts'
 import {
   allocateNumber, answerRequest, boardLines, listRequests, newRecord, openRequest, parseRequestId, readDelivery, readRequestStrict,
@@ -168,7 +168,7 @@ function scopeVersion(raw?: string): number {
 }
 
 // readOnly 면 Run 에 묶이지 않은 세션도 지나간다. Run 없는 송신자가 답을 조회하는 길이다(보낸 요청의 상태 확인)
-function receiverMain(repo: string, readOnly = false): void {
+function receiverMain(repo: string, readOnly = false, number?: number): void {
   const { main, caller } = callerIsMain(repo)
   if (caller.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-CALLER-UNKNOWN', caller.error)
   if (readOnly && caller.run === null) return
@@ -179,6 +179,10 @@ function receiverMain(repo: string, readOnly = false): void {
   if (main.kind === 'none') {
     const who = caller.run === null ? callerRun() : caller
     if (who.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-CALLER-UNKNOWN', who.error)
+    // 요청을 받은 메인(기록의 to_run)이면 허용한다. 보내기가 고른 메인과 같다. 그 메인이 끝났을 때만 맡은 메인 판정으로 넘긴다
+    const toRun = number === undefined ? null : readRequestStrict(repo, number)?.to_run ?? null
+    if (who.run !== null && toRun !== null && who.run === toRun) return
+    if (toRun !== null && runAlive(toRun) !== false) throw new RequestFailure(1, 'NOT-MAIN', `요청을 받은 메인 ${toRun} 에서 호출한다`)
     const covering = who.run === null ? null : findReceivingMain(repo, repo).main
     if (covering?.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-UNKNOWN', covering.error)
     if (covering?.kind === 'main' && who.run === covering.run) return
@@ -191,7 +195,7 @@ function scope(verb: string, values: Values): number {
   const source = checkout(required(values.repo, 'repo'), 'repo')
   const proposing = verb === 'propose-scope'
   const repo = proposing ? checkout(receiverRepo(required(values.to, 'to'), source), 'to') : source
-  if (!proposing) receiverMain(repo)
+  if (!proposing) receiverMain(repo, false, number)
   let action: Parameters<typeof changeRequestScope>[2]
   if (proposing) {
     checkOptions(values, ['id', 'to', 'repo', 'run', 'proposal-id', 'scope-version', 'body-file', 'json'])

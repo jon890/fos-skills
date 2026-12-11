@@ -530,6 +530,32 @@ test('맡은 메인이 연동 요청의 범위 변경에 답함', () => {
   assert.equal(machine(['mark-scope-applied', 'R1', '--repo', receiver, '--scope-version', '2', '--json']).code, 0)
 })
 
+test('두 메인이 같은 저장소를 맡으면 요청을 받은 메인이 범위 변경에 답함', () => {
+  // 보낸 저장소의 메인 rA 와 hub 의 메인 rH 가 둘 다 받는 저장소를 맡는다. Orca 목록에서는 hub 가 먼저다
+  rmSync(join(receiver, '.orch/state/loop-runs'), { recursive: true, force: true })
+  const hub = join(tmp, 'hub')
+  git(hub)
+  register(hub, 'rH')
+  register(sender, 'rA')
+  for (const repo of [hub, sender]) writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ pipeline: { main_repos: [receiver] } }))
+  const runs = { runs: [{ id: 'rA', coordinator_handle: 'tA' }, { id: 'rH', coordinator_handle: 'tH' }], terminals: [{ handle: 'tA', agentIdentity: 'claude', connected: true }, { handle: 'tH', agentIdentity: 'claude', connected: true }], repos: [{ path: hub }, { path: sender }] }
+  orca({ ...runs, caller: 'rX' })
+  const sent = machine(['send', '--to', receiver, '--repo', sender, '--run', 'rX', '--title', '로그인 고침', '--body', '본문', '--delivery-id', 'approved-1', '--json'])
+  assert.equal(sent.code, 0, JSON.stringify(sent.value))
+  assert.equal(record(receiver, 'R1').to_run, 'rA')
+  const body = join(tmp, 'scope.md')
+  writeFileSync(body, '모바일 로그인도 고친다\n')
+  assert.equal(machine(['propose-scope', 'R1', '--to', receiver, '--repo', sender, '--run', 'rX', '--proposal-id', 'a', '--scope-version', '1', '--body-file', body, '--json']).code, 0)
+  const answer = ['answer-scope', 'R1', '--repo', receiver, '--proposal-id', 'a', '--decision', 'accept', '--reason', '검토 결과', '--json']
+  // 받지 않은 메인 rH 는 받은 메인이 살아 있는 동안 답하지 못한다
+  orca({ ...runs, caller: 'rH' })
+  assert.equal(machine(answer).value.code, 'NOT-MAIN')
+  orca({ ...runs, caller: 'rA' })
+  const accepted = machine(answer)
+  assert.equal(accepted.code, 0, JSON.stringify(accepted.value))
+  assert.equal(machine(['mark-scope-applied', 'R1', '--repo', receiver, '--scope-version', '2', '--json']).code, 0)
+})
+
 test('맡는 저장소 목록에 있는 저장소로 보내면 그 메인이 받음', () => {
   // 받는 저장소에는 메인이 없고, 묶음 저장소(hub)의 메인 rH 가 설정으로 받는 저장소를 맡는다
   rmSync(join(receiver, '.orch/state/loop-runs'), { recursive: true, force: true })
