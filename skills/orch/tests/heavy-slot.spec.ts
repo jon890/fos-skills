@@ -383,6 +383,35 @@ describe('설정', () => {
 })
 
 describe('명령 수명', () => {
+  test('Gradle 의 JAVA_HOME 이 잘못되면 자리가 찼어도 기다리지 않고 실패한다', { timeout: 5000 }, async () => {
+    const marker = join(tmp, 'slot-held')
+    const holder = launch(['--slots', '1', '--', NODE, '-e',
+      'require("node:fs").writeFileSync(process.argv[1], ""); setInterval(() => {}, 1000)', marker], { env: slotEnv() })
+    try {
+      await until(() => existsSync(marker), '자리 선점')
+      const r = await slot(['--slots', '1', '--', './gradlew', 'test'], { env: slotEnv({ JAVA_HOME: './missing-jdk' }) })
+      assert.equal(r.code, 127, r.stderr)
+      assert.match(r.stderr, /Gradle 을 시작할 Java 를 실행하지 못했다/)
+      assert.deepEqual(entries(), [`${holder.child.pid}.json`])
+    } finally {
+      holder.child.kill('SIGTERM')
+      await holder.done
+    }
+  })
+
+  test('Gradle 실행과 사전 확인에 같은 작업 폴더와 env 의 JAVA_HOME 을 쓴다', async () => {
+    const cwd = join(tmp, 'project')
+    mkdirSync(join(cwd, 'jdk home', 'bin'), { recursive: true })
+    writeFileSync(join(cwd, 'jdk home', 'bin', 'java'),
+      '#!/bin/sh\n[ "$JAVA_HOME" = "./jdk home" ] && [ "$1" = "-version" ] || exit 71\nprintf "%s\\n" "$1" >> java-ran\n', { mode: 0o755 })
+    writeFileSync(join(cwd, 'gradlew'), '#!/bin/sh\n[ -s java-ran ] || exit 72\n"$JAVA_HOME/bin/java" -version\n', { mode: 0o755 })
+    const r = await slot(['--', '/usr/bin/env', 'JAVA_HOME=./jdk home', './gradlew', 'test'], {
+      cwd, env: slotEnv({ JAVA_HOME: '/missing-parent-jdk' }),
+    })
+    assert.equal(r.code, 0, r.stderr)
+    assert.equal(readFileSync(join(cwd, 'java-ran'), 'utf8'), '-version\n-version\n')
+  })
+
   test('메모리 대기의 실패와 명령의 종료 코드를 내고 자리를 반납한다', async () => {
     writeFileSync(gate, 'exit 9\n')
     const cmd = ['--exclusive', '--', NODE, '-e', 'process.exit(7)']

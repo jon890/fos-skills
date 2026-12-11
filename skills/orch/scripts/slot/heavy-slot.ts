@@ -20,6 +20,7 @@
 // 무게: heavy.weights({ 정규식: 양의 정수 })에 맞는 조각의 가장 큰 값, 없으면 1. 안전 상한을 넘으면 줄이고 경고한다
 //
 // 실행: 명령을 띄우기 전에 PATH 에서 풀어 없으면 127, 실행할 수 없으면 126 을 직접 낸다. macOS 면 `taskpolicy -c utility`(QOS_ARGS), Linux 면 `nice -n 10`(NICE_ARGS)으로 감싼다.
+//     로컬 Gradle 직접 호출은 대기열 등록 전에 같은 cwd 와 환경에서 Java 실행 여부를 확인한다.
 //     명령은 perl 지킴이(GUARD)의 자식으로 새 세션에서 돈다. 지킴이는 heavy-slot 이 쥔 fd 3 파이프가 닫히면(heavy-slot 이 KILL 로 죽어도)
 //     그룹에 TERM, 유예 뒤 KILL 을 보낸다. 지킴이는 명령의 종료 코드(신호면 128+번호)로 끝난다
 // 부른 쪽 감시: 등록 뒤 조상 가운데 가장 가까운 에이전트(claude, codex)를, 없으면 orch 진입점(bin/orch.ts)의 부모를 HEAVY_POLL 마다 본다(findWatched).
@@ -798,6 +799,31 @@ async function tryRemote(plan: RemotePlan, command: string[], pollMs: number): P
   }
 }
 
+function localGradleJava(command: string[], env: NodeJS.ProcessEnv): number {
+  let index = 0
+  if (command[0] === 'env' || command[0] === '/usr/bin/env') {
+    env = { ...env }
+    index++
+    while (index < command.length) {
+      const assignment = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(command[index])
+      if (!assignment) break
+      env[assignment[1]] = command[index].slice(assignment[0].length)
+      index++
+    }
+  }
+  const name = basename(command[index] ?? '')
+  if (name !== 'gradlew' && name !== 'gradle') return 0
+
+  // Gradle 이 시작할 때 쓰는 Java 다. remote.jdk 는 원격 호스트의 버전 조건이다.
+  let java = 'java'
+  if (env.JAVA_HOME) {
+    const aix = `${env.JAVA_HOME}/jre/sh/java`
+    java = 'path' in resolveCommand(aix, env.PATH) ? aix : `${env.JAVA_HOME}/bin/java`
+  }
+  const done = run([java, '-version'], { cwd: process.cwd(), env, timeoutMs: 5000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 })
+  return done.code
+}
+
 async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, command: string[], plan: RemotePlan | null): Promise<number> {
   const pollMs = seconds('HEAVY_POLL', POLL_SEC) * 1000
   const idleLimit = seconds('HEAVY_IDLE_WAIT', IDLE_WAIT_SEC)
@@ -826,6 +852,19 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
     remoteTried = true
   }
   if (stopSignal) return stopCode()
+  const localEnv = { ...process.env, HEAVY_SLOT_HELD: String(process.pid) }
+  const javaCode = localGradleJava(command, localEnv)
+  if (stopSignal) return stopCode()
+  if (javaCode !== 0) {
+    if (plan?.remote.when === 'busy' && queue.mode === 'machine' && !(await observe()).open) {
+      if (stopSignal) return stopCode()
+      const got = await tryRemote(plan, command, pollMs)
+      if (got !== 'fallback') return got
+    }
+    if (stopSignal) return stopCode()
+    process.stderr.write(`heavy-slot: Gradle 을 시작할 Java 를 실행하지 못했다(종료 코드 ${javaCode}). JAVA_HOME 또는 PATH 의 Java 를 확인한다\n`)
+    return javaCode
+  }
   await queue.register(exclusive, ticket)
   let busyMs = 0
   let stateMs = 0
@@ -904,7 +943,7 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
   const gateCode = await runChild(scriptCommand(gate, []), process.env)
   if (stopSignal) return stopCode()
   if (gateCode) return gateCode
-  const code = await runChild(command, { ...process.env, HEAVY_SLOT_HELD: String(process.pid) }, true)
+  const code = await runChild(command, localEnv, true)
   return stopSignal ? stopCode() : code
 }
 
