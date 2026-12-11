@@ -104,11 +104,22 @@ export async function signalWorkers(handles: string[]): Promise<CheckFacts['work
   const result = await lookupWorkerTerminals([...new Set(handles.filter(Boolean))], { states: APPROVAL_STATES, deadline: Date.now() + WORKER_LOOKUP_MS })
   return result.ok ? { ok: true, workerHandles: new Set(result.found.keys()) } : { ok: false }
 }
-export async function selfIsWorker(): Promise<boolean | null> {
+// 이 터미널이 worker 인지와, 모르면(null) 그 까닭이 Orca 조회 시간 초과인지. ms 는 조회에 걸린 시간이다.
+export type SelfCheck = { worker: boolean | null; timeout: boolean; ms: number }
+export async function checkSelfWorker(): Promise<SelfCheck> {
   const handle = process.env.ORCA_TERMINAL_HANDLE
-  if (!handle) return false
-  const result = await signalWorkers([handle])
-  return result.ok ? result.workerHandles.has(handle) : null
+  if (!handle) return { worker: false, timeout: false, ms: 0 }
+  const started = Date.now()
+  const result = await lookupWorkerTerminals([handle], { states: APPROVAL_STATES, deadline: started + WORKER_LOOKUP_MS })
+  const ms = Date.now() - started
+  return result.ok ? { worker: result.found.has(handle), timeout: false, ms } : { worker: null, timeout: result.timeout, ms }
+}
+// 판정이 Orca 조회 시간 초과로 모름(null)이면 한 번 다시 묻는다. Orca 가 잠깐 늦은 것을 거절로 끝내지 않는다. 다시 묻기 전에 note 로 알린다
+export async function checkSelfWorkerRetrying(note: (line: string) => void, check: () => Promise<SelfCheck> = checkSelfWorker): Promise<SelfCheck & { retried: boolean }> {
+  const first = await check()
+  if (first.worker !== null || !first.timeout) return { ...first, retried: false }
+  note(`worker 판정이 Orca 응답 지연으로 ${Math.round(first.ms / 1000)}초 만에 시간을 넘겼다. 한 번 다시 묻는다`)
+  return { ...await check(), retried: true }
 }
 
 export type PressRequest = Pick<PressInput, 'id' | 'version' | 'action' | 'note' | 'origin'>
@@ -121,7 +132,7 @@ const REVERT_FAILED = '승인 기록을 되돌리지 못했어요. 코디네이�
 export async function recordPress(repo: string, request: PressRequest): Promise<PressOutcome> {
   const terminal = process.env.ORCA_TERMINAL_HANDLE || null
   if (terminal) {
-    const worker = await selfIsWorker()
+    const { worker } = await checkSelfWorker()
     if (worker !== false) return { ok: false, reason: worker ? 'worker 터미널에서는 누를 수 없어요' : 'worker 터미널인지 확인하지 못했어요' }
   }
   const nonce = randomUUID()

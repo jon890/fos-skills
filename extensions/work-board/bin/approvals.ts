@@ -9,9 +9,10 @@
 //         승인 파일의 절대경로 한 줄(기존 명령 호환용)
 //         이 명령을 부르는 기존 스크립트가 새 조회 경로로 옮겨진 것을 확인한 뒤 정리한다.
 //     approvals.ts self [--live]
-//         {"terminal": "term_…" | null, "worker": true | false | null} 한 줄
+//         {"terminal": "term_…" | null, "worker": true | false | null, "timeout": true | false} 한 줄
 //         terminal 은 이 프로세스의 ORCA_TERMINAL_HANDLE 이다. 변수가 없으면(Orca 밖 창) worker 는 false 다.
 //         worker 는 승인 쪽 판정(active, 남은 터미널 상태, released)이고 조회가 실패하면 null 이다.
+//         timeout 은 worker 가 null 인 까닭이 Orca 조회 시간 초과인지다. 창은 이때 「Orca 응답이 늦어」 안내를 보인다.
 //         --live 는 active 와 남은 터미널 상태만 읽는다(released 를 건너뛴다). 창이 60초마다 다시 읽을 때 쓴다
 //     approvals.ts press <id> <버전> approve|revise [--note=<글>] --origin <kind> --repo DIR
 //         승인이나 고쳐 달라를 기록하고 그 대기를 올린 Run 으로 신호를 보낸다. 성공하면 PRESS-OK <메시지 id>
@@ -21,8 +22,8 @@
 
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { boardApprovalPath, recordPress, selfIsWorker } from '../../../skills/orch/scripts/lib/board-queries/board-approvals.ts'
-import { isLiveWorkerTerminal } from '../../../skills/orch/scripts/lib/board-queries/board-worker-terminal.ts'
+import { boardApprovalPath, checkSelfWorker, recordPress } from '../../../skills/orch/scripts/lib/board-queries/board-approvals.ts'
+import { checkLiveWorkerTerminal } from '../../../skills/orch/scripts/lib/board-queries/board-worker-terminal.ts'
 
 const USAGE = '사용법: approvals.ts where --repo DIR | self [--live] | press <id> <버전> approve|revise [--note=글] --origin kind --repo DIR'
 const out = (line: string) => process.stdout.write(line + '\n')
@@ -36,8 +37,8 @@ async function main(): Promise<number> {
   if (verb === 'where' && positionals.length === 1 && v.repo) { out(boardApprovalPath(resolve(v.repo))); return 0 }
   if (verb === 'self' && positionals.length === 1) {
     const terminal = process.env.ORCA_TERMINAL_HANDLE || null
-    const worker = !terminal ? false : v.live ? await isLiveWorkerTerminal(terminal) : await selfIsWorker()
-    out(JSON.stringify({ terminal, worker }))
+    const { worker, timeout } = !terminal ? { worker: false, timeout: false } : v.live ? await checkLiveWorkerTerminal(terminal) : await checkSelfWorker()
+    out(JSON.stringify({ terminal, worker, timeout }))
     return 0
   }
   if (verb === 'press' && positionals.length === 4 && v.repo && v.origin && /^\d+$/.test(versionText) && Number(versionText) > 0 &&

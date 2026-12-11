@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { approvalArgv, approvalSelfArgs, approvalControls, approvalKey, approvalWait, armedState, pressToast, statusLine } from '../hooks/register.js'
+import { approvalArgv, approvalSelfArgs, approvalControls, unknownSelfText, approvalKey, approvalWait, armedState, pressToast, statusLine } from '../hooks/register.js'
 
 const entry = (over: Record<string, unknown> = {}) => ({ id: 'post-1', version: 3, kind: 'post', title: '제목', state: 'open', terminal: 'term_c', ...over })
 
@@ -24,16 +24,16 @@ test('approvalKey 는 id 와 버전과 동작을 함께 쓴다', () => {
   assert.notEqual(approvalKey(entry({ version: 4 }), 'approve'), approvalKey(entry(), 'approve'))
 })
 
-test('approvalControls: worker 가 아닌 창만 press, worker 이거나 모르면 guide, 읽는 중이면 checking, command 는 올린 터미널만 fill', () => {
+test('approvalControls: worker 가 아닌 창만 press, worker 면 guide, 모르면 unknown, 읽는 중이면 checking, command 는 올린 터미널만 fill', () => {
   assert.equal(approvalControls(entry(), { known: true, terminal: 'term_x', worker: false }), 'press')
   assert.equal(approvalControls(entry(), { known: true, terminal: 'term_x', worker: true }), 'guide')
-  assert.equal(approvalControls(entry(), { known: true, terminal: 'term_x', worker: null }), 'guide')
+  assert.equal(approvalControls(entry(), { known: true, terminal: 'term_x', worker: null }), 'unknown')
   assert.equal(approvalControls(entry(), { known: false, terminal: null, worker: null }), 'checking')
   assert.equal(approvalControls(entry({ kind: 'real' }), { known: true, terminal: null, worker: false }), 'press')
   const command = entry({ kind: 'command', terminal: 'term_c' })
   assert.equal(approvalControls(command, { known: true, terminal: 'term_c', worker: false }), 'fill')
   assert.equal(approvalControls(command, { known: true, terminal: 'term_c', worker: true }), 'guide')
-  assert.equal(approvalControls(command, { known: true, terminal: 'term_c', worker: null }), 'guide')
+  assert.equal(approvalControls(command, { known: true, terminal: 'term_c', worker: null }), 'unknown')
   assert.equal(approvalControls(command, { known: true, terminal: 'term_other', worker: false }), 'text')
   assert.equal(approvalControls(command, { known: true, terminal: null, worker: false }), 'text')
   assert.equal(approvalControls(command, { known: false, terminal: null, worker: null }), 'checking')
@@ -76,4 +76,10 @@ test('approvalSelfArgs: 전체 조회가 한 번 성공하기 전에는 live 를
   assert.deepEqual(approvalSelfArgs(true, false), ['self'])
   assert.deepEqual(approvalSelfArgs(true, true), ['self', '--live'])
   assert.deepEqual(approvalSelfArgs(false, true), ['self'])
+})
+
+test('worker 판정을 모를 때 Orca 지연이면 걸린 시간과 다시 확인을, 아니면 다시 확인만 알린다', () => {
+  assert.equal(unknownSelfText({ late: true, ms: 33_400 }), 'Orca 응답이 늦어 누를 수 있는 창인지 확인하지 못했어요 (33초). 곧 다시 확인해요')
+  assert.equal(unknownSelfText({ late: false, ms: 50 }), '누를 수 있는 창인지 확인하지 못했어요. 곧 다시 확인해요')
+  assert.doesNotMatch(unknownSelfText({ late: true, ms: 1 }), /코디네이터 창이나 다른 창/)
 })

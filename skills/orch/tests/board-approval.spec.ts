@@ -9,7 +9,8 @@ import { fakeBin } from './fixtures/fake-bin.ts'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
 import type { ApprovalFile } from '../scripts/core/approvals.ts'
 import { approvalPreviewCandidates, PREVIEW_GRACE_MS } from '../scripts/lib/folder-retention.ts'
-import { BODY_COPY_MAX_BYTES } from '../scripts/lib/approvals.ts'
+import { BODY_COPY_MAX_BYTES, checkSelfWorkerRetrying } from '../scripts/lib/approvals.ts'
+import type { SelfCheck } from '../scripts/lib/approvals.ts'
 const script = fileURLToPath(new URL('../scripts/board/board-approval.ts', import.meta.url))
 const cli = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
@@ -325,4 +326,22 @@ test('--link 를 여러 번 받아 저장하고 list 줄 끝에 보이며 https 
     assert.match(bad.err, /https 주소만 받는다: http:\/\/example\.com\/x/)
     assert.equal(f.read().entries.some(entry => entry.id === 'other'), false)
   } finally { f.clean() }
+})
+test('approval add 의 worker 판정이 Orca 시간 초과면 한 번 다시 묻고, 두 번째 판정을 쓴다', async () => {
+  const sequence = (...results: SelfCheck[]) => { const calls: SelfCheck[] = [...results]; let n = 0; return { check: async () => { n++; return calls.shift()! }, count: () => n } }
+  const notes: string[] = []
+  const late = sequence({ worker: null, timeout: true, ms: 33_300 }, { worker: false, timeout: false, ms: 900 })
+  assert.deepEqual(await checkSelfWorkerRetrying(line => notes.push(line), late.check), { worker: false, timeout: false, ms: 900, retried: true })
+  assert.equal(late.count(), 2)
+  assert.deepEqual(notes, ['worker 판정이 Orca 응답 지연으로 33초 만에 시간을 넘겼다. 한 번 다시 묻는다'])
+  const twice = sequence({ worker: null, timeout: true, ms: 33_300 }, { worker: null, timeout: true, ms: 33_300 })
+  assert.equal((await checkSelfWorkerRetrying(() => {}, twice.check)).worker, null)
+  assert.equal(twice.count(), 2)
+  for (const first of [{ worker: null, timeout: false, ms: 10 }, { worker: true, timeout: false, ms: 10 }, { worker: false, timeout: false, ms: 10 }]) {
+    const once = sequence(first)
+    const quiet: string[] = []
+    assert.equal((await checkSelfWorkerRetrying(line => quiet.push(line), once.check)).retried, false)
+    assert.equal(once.count(), 1)
+    assert.deepEqual(quiet, [])
+  }
 })

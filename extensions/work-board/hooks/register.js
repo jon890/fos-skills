@@ -174,6 +174,7 @@ const QUESTION_HISTORY_LIMIT = 100 // Orca check --all/--peek 의 고정 상한
 const REPLY_LIMIT = 200
 const SELF_LIVE_MS = 60000 // 승인 대기가 있을 때 worker 터미널인지 다시 읽는 주기
 const SELF_TIMEOUT_MS = 40000
+const SELF_RETRY_MS = 10000 // worker 여부를 모를 때(조회 실패나 Orca 지연) 한 번 더 확인하기까지의 간격
 // press 의 최악 시간: worker 조회 33초 + 잠금 5초 + 신호 보내기 30초(lib/approvals.ts) + 되돌리기 5초에 여유를 더한 값이다.
 // 이보다 짧으면 기록을 쓴 뒤 창이 자식을 끊어 기록만 남는다
 const PRESS_TIMEOUT_MS = 90000
@@ -212,7 +213,10 @@ let feedbackBusy = false
 
 let approvals = { open: [], error: '' }
 let readApprovalView = null
-let approvalSelf = { known: false, terminal: null, worker: null, detail: '' } // bin/approvals.ts self 의 결과. 한 번 worker 로 본 터미널은 계속 worker 로 둔다
+// bin/approvals.ts self 의 결과. 한 번 worker 로 본 터미널은 계속 worker 로 둔다.
+// late 는 worker 를 모르는(null) 까닭이 Orca 응답 지연(조회나 self 프로세스의 시간 초과)인지, ms 는 그 조회에 걸린 시간이다
+let approvalSelf = { known: false, terminal: null, worker: null, late: false, ms: 0, detail: '' }
+let approvalSelfRetried = false // 모름 뒤 짧은 간격의 다시 확인을 이미 걸었는지. 판정이 나면 푼다
 let approvalSelfBusy = false
 let approvalOrigin = 'none' // 마지막 ui.press, ui.input 이벤트의 origin.kind. 나중에 확인할 기록이고 버튼을 막는 조건이 아니다
 let armed = null // real 대기의 「승인」 을 처음 누른 { key, until }
@@ -1162,9 +1166,11 @@ export function approvalKey(entry, action) {
 
 // 이 창이 그 대기에 무엇을 그릴지: press(승인, 고쳐 달라), fill(명령 채우기), text(명령 글만), guide(누를 수 없다는 안내),
 // checking(이 창이 누를 수 있는 곳인지 읽는 중). self 는 bin/approvals.ts self 의 결과다. worker 이거나 worker 인지 모르면 guide 다. 숨기는 쪽이 안전하다
+// 누를 수 있는 창인지에 따른 승인 대기의 아랫줄. worker 창은 guide, worker 인지 모르면 unknown(곧 다시 확인한다는 안내)이다
 export function approvalControls(entry, self) {
   if (!self || !self.known) return 'checking'
-  if (self.worker !== false) return 'guide'
+  if (self.worker === true) return 'guide'
+  if (self.worker !== false) return 'unknown'
   if (entry.kind === 'command') return self && self.terminal && self.terminal === entry.terminal ? 'fill' : 'text'
   return 'press'
 }
@@ -1182,6 +1188,12 @@ export function approvalSelfArgs(live, fullDone) {
 }
 
 // real 대기의 「승인」 두 번 누르기. 처음 누른 키를 REAL_ARM_MS 안에 다시 눌러야 armed 다
+// worker 여부를 모를 때 승인 대기 아래에 보일 글. Orca 응답 지연이면 걸린 시간을 붙인다
+export function unknownSelfText(self) {
+  if (self && self.late) return 'Orca 응답이 늦어 누를 수 있는 창인지 확인하지 못했어요 (' + Math.round((self.ms || 0) / 1000) + '초). 곧 다시 확인해요'
+  return '누를 수 있는 창인지 확인하지 못했어요. 곧 다시 확인해요'
+}
+
 export function armedState(armed, key, now) {
   return armed && armed.key === key && now < armed.until ? 'armed' : 'idle'
 }
@@ -1662,6 +1674,7 @@ async function loadApprovalSelf($, live) {
   let exitCode = null
   let terminal = null
   let worker = null
+  let late = false
   let reason
   try {
     const cwd = await startFolder($)
@@ -1669,6 +1682,7 @@ async function loadApprovalSelf($, live) {
       $.plugin.root + '/extensions/work-board/bin/approvals.ts', ...approvalSelfArgs(live, approvalSelfFull)],
       cwd ? { timeoutMs: SELF_TIMEOUT_MS, cwd } : { timeoutMs: SELF_TIMEOUT_MS })
     exitCode = result.exitCode
+    if (result.timedOut === true) late = true
     if (exitCode !== 0) {
       const lines = String(result.stderr || '').trim().split('\n')
       throw new Error(lines.find(line => line && !line.startsWith('STALE-BUNDLE ')) || lines[0] || '자식 프로세스가 실패했어요')
@@ -1679,7 +1693,8 @@ async function loadApprovalSelf($, live) {
     if (!value || ![true, false, null].includes(value.worker)) throw new Error('조회 결과에 worker 판정값이 없어요')
     terminal = typeof value.terminal === 'string' ? value.terminal : null
     worker = value.worker
-    reason = worker === null ? 'worker 여부를 판정하지 못했어요 (worker=null)' : 'worker=' + worker
+    if (worker === null && value.timeout === true) late = true
+    reason = worker === null ? 'worker 여부를 판정하지 못했어요 (worker=null' + (late ? ', Orca 시간 초과' : '') + ')' : 'worker=' + worker
     if (!useLive && typeof worker === 'boolean') approvalSelfFull = true
   } catch (failure) {
     reason = 'self 조회 실패: ' + String(failure?.message || failure).split(/[\r\n]/)[0]
@@ -1687,10 +1702,18 @@ async function loadApprovalSelf($, live) {
     approvalSelfBusy = false
   }
   if (approvalSelf.worker === true && worker !== true) reason += ' (이전에 worker로 확인한 창)'
+  const ms = Date.now() - started
   const detail = reason + ' | 터미널 ' + (terminal ?? '확인되지 않음') + ' | 종료 코드 ' + (exitCode ?? '확인되지 않음') +
-    ' | ' + (Date.now() - started) + 'ms | 플러그인 ' + $.plugin.root
-  approvalSelf = { known: true, terminal, worker: approvalSelf.worker === true ? true : worker, detail }
+    ' | ' + ms + 'ms | 플러그인 ' + $.plugin.root
+  const next = approvalSelf.worker === true ? true : worker
+  approvalSelf = { known: true, terminal, worker: next, late: next === null && late, ms, detail }
   console.warn('[work-board] 승인 창 조회: ' + detail)
+  // 모르면 SELF_LIVE_MS 를 기다리지 않고 짧은 간격으로 한 번 더 확인한다. 그 뒤로는 주기 조회에 맡긴다
+  if (next !== null) approvalSelfRetried = false
+  else if (!approvalSelfRetried) {
+    approvalSelfRetried = true
+    $.clock.after(SELF_RETRY_MS, () => loadApprovalSelf($, true))
+  }
   $.ui.invalidate('ui.render')
 }
 
@@ -2320,8 +2343,10 @@ export function register(on) {
                 } })
               : controls === 'text'
                 ? dim('text', '명령을 올린 코디네이터 창에서 눌러요')
-                : dim('guide', controls === 'checking' ? '누를 수 있는 창인지 확인하는 중이에요' : '코디네이터 창이나 다른 창에서 누르세요')),
-          ...(controls === 'guide' ? [indent('self', 2, dim('detail', approvalSelf.detail))] : []),
+                : controls === 'unknown'
+                  ? dim('unknown', unknownSelfText(approvalSelf))
+                  : dim('guide', controls === 'checking' ? '누를 수 있는 창인지 확인하는 중이에요' : '코디네이터 창이나 다른 창에서 누르세요')),
+          ...(controls === 'guide' || controls === 'unknown' ? [indent('self', 2, dim('detail', approvalSelf.detail))] : []),
           ...(controls === 'press' && reviseKey === reviseKeyOf ? [indent('note', 2, Input({
             key: 'approval-note:' + entry.id + ':' + entry.version,
             label: '고칠 내용',
