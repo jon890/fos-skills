@@ -1494,7 +1494,9 @@ function insertMarker(text: string, fromFile: string, adr: AdrFile): { text: str
     const item = (line: string) => /^(?:[-*+]|\d+[.)])\s/.test(line) || /^ {0,3}#{1,6}\s/.test(line);
     while (at + 1 < lines.length) {
       const next = lines[at + 1];
-      if (next.trim() !== "" && !item(next)) at++;
+      // 코드 블록 안의 줄은 항목 경계가 아니다. 펜스 안의 제목이나 목록 표시를 보고 멈추지 않는다
+      if (hidden[at + 1] && at > 0 && (hidden[at] || lines[at].trim() !== "")) at++;
+      else if (next.trim() !== "" && !item(next)) at++;
       else if (next.trim() === "" && /^\s+\S/.test(lines[at + 2] ?? "")) at += 2;
       else break;
     }

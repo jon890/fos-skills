@@ -1159,6 +1159,20 @@ describe("supersede", () => {
     );
   });
 
+  test("결정 항목 안의 코드 블록에 제목이 있어도 닫는 펜스 뒤에 대체 표시를 넣는다", () => {
+    const root = repo({
+      "docs/adr/001-a.md": "## ADR-001: 가\n\n- **status**: `accepted`\n- **결정**: 본문\n  ```md\n  # Example\n\n  - 예시 항목\n  ```\n- **이유**: 까닭\n",
+      "docs/adr/002-b.md": adr("ADR-002", "새 결정", "- **대체**: [ADR-001](001-a.md)\n"),
+    });
+    const done = run(root, "supersede", "docs/adr/001-a.md", "--by", "docs/adr/002-b.md", "--index", "generated");
+    assert.equal(done.code, 0, `${done.out.join("\n")}\n${done.err}`);
+    assert.equal(
+      readFileSync(join(root, "docs/adr/superseded/001-a.md"), "utf8"),
+      "## ADR-001: 가\n\n- **status**: `superseded`\n- **결정**: 본문\n  ```md\n  # Example\n\n  - 예시 항목\n  ```\n- **대체된 부분**: [ADR-002](../002-b.md) 가 이 결정을 대체한다.\n- **이유**: 까닭\n",
+    );
+    assert.match(readFileSync(join(root, "docs/adr/INDEX.md"), "utf8"), /\[ADR-001\]\(superseded\/001-a\.md\).*ADR-002/);
+  });
+
   test("이미 보관 폴더에 있으면 한 번 더 옮기지 않고, 다시 실행해도 파일을 더 고치지 않는다", () => {
     const root = repo({
       "docs/adr/superseded/001-a.md": adr("ADR-001", "가"),
