@@ -121,7 +121,8 @@ export function runGolden(record = false, selected?: string, set: GoldenSet = { 
       for (const [command, rules] of Object.entries(input.rules)) fakeBin(bin, command, JSON.parse(expand(JSON.stringify(rules))))
       const noop = join(tmp, 'noop.ts')
       writeFileSync(noop, '')
-      const env: NodeJS.ProcessEnv = { PATH: `${bin}${delimiter}${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`, HOME: join(tmp, 'home'), ORCA: join(bin, 'orca'), GH: join(bin, 'gh'), GIT: join(bin, 'git'), DOCKER: join(bin, 'docker'), ORCH_MACHINE_DIR: join(tmp, 'machine'), ORCH_GH_CACHE: '0', ORCH_CACHE_DIR: join(tmp, 'cache'), CLEANUP_SWEEP: noop, BOARD_SYNC: noop, GIT_CEILING_DIRECTORIES: tmp, LANG: 'C', TZ: 'UTC', NODE_OPTIONS: `--disable-warning=ExperimentalWarning --import=${join(here, 'fixed-clock.ts')}` }
+      // 머신 정책은 HOME 이 아니라 OS 사용자 홈에서 읽는다. 경로를 임시 홈으로 고정하지 않으면 정책 파일이 있는 맥에서만 gh 호출이 늘어난다
+      const env: NodeJS.ProcessEnv = { PATH: `${bin}${delimiter}${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`, HOME: join(tmp, 'home'), ORCA: join(bin, 'orca'), GH: join(bin, 'gh'), GIT: join(bin, 'git'), DOCKER: join(bin, 'docker'), ORCH_MACHINE_DIR: join(tmp, 'machine'), ORCH_MULTI_MAC_POLICY: join(tmp, 'home', '.config', 'orch', 'peer-boundary.json'), ORCH_GH_CACHE: '0', ORCH_CACHE_DIR: join(tmp, 'cache'), CLEANUP_SWEEP: noop, BOARD_SYNC: noop, GIT_CEILING_DIRECTORIES: tmp, LANG: 'C', TZ: 'UTC', NODE_OPTIONS: `--disable-warning=ExperimentalWarning --import=${join(here, 'fixed-clock.ts')}` }
       if (input.queue) {
         linkBin(bin, 'gh', FAKE_GH)
         linkBin(bin, 'git', FAKE_GIT)

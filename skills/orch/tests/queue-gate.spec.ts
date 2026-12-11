@@ -60,6 +60,8 @@ function setup(t: TestContext): Ctx {
     MERGE_QUEUE_FAKE_GIT: '1',
     MERGE_QUEUE_SLEEP_SCALE: '0',
     CLEANUP_SWEEP: sweep,
+    // 머신 정책은 HOME 이 아니라 OS 사용자 홈에서 읽어, 이 값이 없으면 실제 ~/.config/orch/peer-boundary.json 의 장치 이름이 낱말 검사에 끼어든다
+    ORCH_MULTI_MAC_POLICY: join(tmp, 'peer-boundary.json'),
   }
   delete env.GH
   delete env.ORCH_DIR
