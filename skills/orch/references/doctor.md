@@ -1,0 +1,48 @@
+# 0. 시작 점검의 doctor 출력 줄
+
+`orch doctor` 는 스킬을 열 때 설치본, 실행 환경, 저장소 설정, 상주 루프를 점검한다.
+비교 방법과 출력 줄 전체는 `scripts/doctor/orch-doctor.ts` 머리 주석이 소유한다. 이 문서는 줄마다 코디네이터가 할 일만 적는다.
+표에 없는 줄은 그 줄의 안내를 따른다.
+
+## 설치본과 실행 환경
+
+| 줄 | 할 일 |
+| --- | --- |
+| `STALE` | 출력의 갱신 명령을 사용자에게 보인다 |
+| `SKIP-VERSION` | 원본과 비교하지 못했다는 알림이다. 그대로 진행한다 |
+| `MISSING` | 문서가 부르는 스크립트가 설치본에 없다. 그 단계를 건너뛰지 않고 갱신한 뒤에도 없으면 사용자에게 알린다 |
+| `NODE-TOO-OLD` | 이 스킬의 명령이 돌지 않는다. node 24 이상을 PATH 에 둔 뒤 다시 점검한다 |
+| `CLI-MISSING`, `CLI-STALE` | 다음 줄의 `orch doctor install-cli` 를 한 번 돌린다 |
+| `CLI-CONFLICT`, `CLI-NOT-ON-PATH` | 사용자에게 알린다. `CLI-CONFLICT` 는 다른 `orch` 가 있어 덮지 않았다는 뜻이다 |
+| `PLUGIN-PATH-MISSING <플러그인> <scope> <경로>` | 설치 기록이 가리키는 폴더가 없어 그 플러그인이 로드되지 않았다. 다른 플러그인의 스킬과 명령이 빠졌을 수 있으니 다음 줄들의 안내를 사용자에게 보인다. doctor 는 설치 기록을 고치지 않는다 |
+| `ORCA-SHAPE worker-list <키>` | Orca 출력 형식이 바뀌어 orch 가 읽는 키가 없다. worker 판정과 정리가 빈 값으로 엇나가므로 orch 를 갱신하고, 최신에도 나오면 사용자에게 알린다 |
+| `UNATTENDED` | 사람 없는 인스턴스다. [사람 없는 인스턴스의 코디네이터](unattended.md)를 먼저 읽는다 |
+
+## 저장소 설정
+
+| 줄 | 할 일 |
+| --- | --- |
+| `UNKNOWN-HOOK` | 작업 디렉터리 저장소의 핸들러 경고다. 진행을 막지 않는다 |
+| `INVALID-CONFIG <경로> <이유>` | `config.json` 의 그 경로에 고칠 곳이 있다. 이유별 조치는 [`hooks.md`](hooks.md) 의 줄 표가 소유한다 |
+| `ADR-RESERVE-MISSING` | ADR 색인이나 번호 붙은 `docs/adr` 파일이 있는데 번호 예약 폴더 설정이 없다. 다음 줄의 `orch config set adr.dirs '{"docs":"docs/adr"}' --json` 을 저장소에 맞게 실행한다. 진행을 막지 않는다 |
+| `FRAGMENT-STALE`, `FRAGMENT-INVALID` | [저장소 공통 지침 조각](shared-fragments.md)을 따른다. 새 조각을 도입할 때도 같다 |
+| `OLD-CALL`, `DIRECT-PATH` | 그 저장소의 오버레이, 공통 지시서, 핸들러가 옛 꼴로 orch 를 부른다. 진행을 막지 않으니 다음 줄의 새 꼴로 그 저장소 worker 에게 고치게 한다 |
+| `OLD-BOARD` | 옛 위치의 보드다. 보드를 쓰는 세션을 멈춘 뒤 [`overlay.md`](overlay.md) 의 「옛 구조에서 옮기기」 로 옮긴다 |
+
+## 상주 루프
+
+| 줄 | 할 일 |
+| --- | --- |
+| `LOOP-STALE` | 루프가 스스로 다시 뜨기를 기다리는 중이거나 이 기능 전 번들의 루프다. 오래 남으면 안내된 stop, start 명령으로 다시 시작한다 |
+| `LOOP-UPDATE-FAIL`(받은 알림) | 안내된 stop, start 명령으로 다시 시작한다 |
+| 다른 Run 의 `LOOP-STALE` | 명령 대신 안내된 `request send` 로 그 Run 에 알린다([플러그인을 갱신한 뒤](waiting.md#플러그인을-갱신한-뒤)) |
+| `WAITER-LEFT` | 옛 대기 프로세스가 남았다. [`waiting.md`](waiting.md) 의 「상태 확인과 옛 명령」 대로 끝낸다 |
+
+## 후보 알림
+
+| 줄 | 할 일 |
+| --- | --- |
+| `FEEDBACK-OPEN <개수> <폴더>` | 다시 보지 않은 스킬 개선 후보가 있다. 그날 안에 [`feedback-review.md`](feedback-review.md) 대로 판정한다 |
+| `FEEDBACK-OPEN-DELEGATED <개수> reviewer=<담당>` | 지정한 담당이 판정한다. 코디네이터는 [`feedback-review.md`](feedback-review.md#주기) 에 따라 `orch request send` 로 들어온 반영 요청을 PR 로 처리하고, core 스킬에 반영한 뒤 `orch feedback notify` 로 알린다 |
+| `FEEDBACK-NOTICE` | 이 저장소에 온 반영, 기각 결과다. doctor 가 이 줄을 보인 뒤 후보 파일을 휴지통으로 옮긴다 |
+| `STUDY-OPEN <개수> <폴더>` | 글로 쓰지도 빼지도 않은 공부 후보가 있다. "고를 공부 후보 N개가 그 폴더에 있다" 로 알리기만 하고 고르라고 재촉하지 않는다 |

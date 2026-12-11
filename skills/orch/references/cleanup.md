@@ -362,6 +362,8 @@ orch queue merge 101 '102:./bin/backup-db.sh orders "before-pr-$PR"' 103
 **`finish-pr.ts` 는 PR 이 MERGED 인 것을 `gh` 로 직접 확인한 뒤에 정리한다.** 순서(머지 확인, worker 에게 머지 알림, worker 정리, 배포 확인, 마지막 PR 판정, 업무 완료, 보드 done), 옵션, 배포 판정은 스크립트 머리 주석이 소유한다. 업무 시스템이 없는 저장소는 `--complete` 만 주면 되고, `PR!` 도 같은 뜻이다.
 머지된 줄 모르고 기다리는 worker 가 정리를 막으므로 스크립트가 먼저 알린다. 코디네이터가 「MERGED 됐다」 를 따로 보내지 않는다. 출력에 `notify: worker 남음` 이 있으면 그 worker 의 화면을 보고 이어 가게 한다.
 
+머지 전 검사와 머지 뒤 마무리는 PR 본문의 기능 완료 근거 블록을 판정에 쓰지 않는다. 배포 뒤 확인이 남은 기능은 보드 단계로 남긴다.
+
 출력은 `<로그 폴더>/finish-<PR>.out` 에 쌓이고 마지막 줄이 `FINISH-DONE` 이나 `FINISH-FAIL` 이다. 깨어날 때마다 그 줄을 본다.
 이 로그는 `orch queue merge` 가 신호 없이 띄워 지금 출력 그대로다. `FINISH-FAIL` 의 이유는 그 앞의 진행 줄에 있다. `orch queue finish <PR>` 로 직접 부르면 기본 출력이 `LAST-PR <마지막|중간>` 과 이유를 붙인 `FINISH-FAIL <이유>` 다.
 `FINISH-FAIL` 이면 출력의 이유를 읽고 사용자에게 알린다. 배포 실패나 업무 번호 없음처럼 사람이 정해야 하는 것은 스크립트가 다시 시도하지 않는다.
