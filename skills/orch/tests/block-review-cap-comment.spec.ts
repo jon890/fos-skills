@@ -39,6 +39,16 @@ test('요청 댓글은 본문 전체나 한 줄이 같을 때만 맞고 명령�
   assert.deepEqual(posts(`gh api repos/o/r/issues/12/comments -f body='${REQUEST}'`).map((post) => post.pr), ['12'])
   assert.deepEqual(posts(`gh api repos/o/r/issues/12/comments -fbody='${REQUEST}'`).map((post) => post.pr), ['12'])
   assert.deepEqual(posts(`gh api -X GET repos/o/r/issues/12/comments -f body='${REQUEST}'`), [])
+  // 다른 저장소에 다는 댓글은 그 저장소를 남겨 같은 PR 의 회차를 조회하게 한다.
+  const repoOf = (command: string) => posts(command).map((post) => ({ pr: post.pr, repo: post.repo }))
+  assert.deepEqual(repoOf(`gh pr comment 12 --body '${REQUEST}'`), [{ pr: '12', repo: null }])
+  assert.deepEqual(repoOf(`gh pr comment 12 --repo other/repo --body '${REQUEST}'`), [{ pr: '12', repo: 'other/repo' }])
+  assert.deepEqual(repoOf(`gh pr comment -R=other/repo 12 --body '${REQUEST}'`), [{ pr: '12', repo: 'other/repo' }])
+  assert.deepEqual(repoOf(`gh pr comment https://ghe.test/o2/r2/pull/7 --body '${REQUEST}'`), [{ pr: '7', repo: 'ghe.test/o2/r2' }])
+  assert.deepEqual(repoOf(`gh api repos/o/r/issues/12/comments -f body='${REQUEST}'`), [{ pr: '12', repo: 'o/r' }])
+  assert.deepEqual(repoOf(`gh api --hostname ghe.test repos/o/r/issues/12/comments -f body='${REQUEST}'`), [{ pr: '12', repo: 'ghe.test/o/r' }])
+  assert.deepEqual(repoOf(`gh api https://api.github.com/repos/o/r/issues/12/comments -f body='${REQUEST}'`), [{ pr: '12', repo: 'github.com/o/r' }])
+  assert.deepEqual(repoOf(`gh api 'repos/{owner}/{repo}/issues/12/comments' -f body='${REQUEST}'`), [{ pr: '12', repo: null }])
   const variable = posts('gh pr comment 12 --body "$BODY"')
   assert.equal(variable.length, 1)
   assert.deepEqual(variable[0].bodies, [])
@@ -112,6 +122,15 @@ test('훅은 상한에 닿은 PR의 요청 댓글을 막는다', (t) => {
   assert.match(output.permissionDecisionReason, /재리뷰 4\/4회차가 상한에 닿았다/)
   assert.match(output.permissionDecisionReason, /ask 로 넘기고/)
   assert.ok(bin.gh.calls().some((call) => call.argv.includes('graphql')))
+})
+
+test('훅은 다른 저장소에 다는 요청 댓글이면 그 저장소의 PR 회차를 조회한다', (t) => {
+  const bin = harness(t, 4)
+  const output = JSON.parse(invoke(`gh pr comment 12 --repo other/repo --body '${REQUEST}'`, bin)).hookSpecificOutput
+  assert.equal(output.permissionDecision, 'deny')
+  const view = bin.gh.calls().find((call) => call.argv.includes('view'))
+  assert.ok(view)
+  assert.deepEqual(view.argv.slice(view.argv.indexOf('--repo'), view.argv.indexOf('--repo') + 2), ['--repo', 'other/repo'])
 })
 
 test('훅은 상한 전의 요청 댓글을 막지 않는다', (t) => {

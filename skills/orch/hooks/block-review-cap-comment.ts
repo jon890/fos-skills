@@ -14,14 +14,16 @@ import type { ReviewTarget } from '../scripts/lib/review-bot.ts'
 import { activeWorkers } from '../scripts/lib/worker-terminal.ts'
 import { hookInvocation, mask, pieces, stripHeredocs } from './shell-text.ts'
 
-const COMMENT_PATH = /(?:^|\/)repos\/[^/]+\/[^/]+\/(?:issues|pulls)\/(\d+)\/comments\/?$/
+const COMMENT_PATH = /(?:^|\/)repos\/([^/]+)\/([^/]+)\/(?:issues|pulls)\/(\d+)\/comments\/?$/
+const PULL_URL = /^https?:\/\/([^/]+)\/([^/]+)\/([^/]+)\/pull\/(\d+)\/?$/
 const FIELD_FLAG = /^(?:-f|-F|--field|--raw-field)(?:=(.*))?$/
 const BODY_FLAG = /^(?:--body|--body-file|-b|-F)(?:=(.*))?$/
 const LOOKUP_MS = 4000
 const WORKER_MS = 3000
 const BUDGET_MS = 8000
 
-export type ReviewCommentPost = { pr: string; bodies: string[]; uncertain: boolean }
+// repo 는 gh --repo 에 넘길 [HOST/]OWNER/REPO 다. null 이면 작업 폴더의 저장소다.
+export type ReviewCommentPost = { pr: string; repo: string | null; bodies: string[]; uncertain: boolean }
 
 function unquoteWord(token: string): string | null {
   let out = ''
@@ -102,12 +104,24 @@ function isPost(tokens: Token[], from: number): boolean {
   return method === null ? fields : method.toUpperCase() === 'POST'
 }
 
-function commentNumber(token: string): string | null {
+type Located = { pr: string; repo: string | null }
+
+function slugOf(owner: string, name: string, host: string | null): string | null {
+  // {owner}/{repo} 자리표시는 gh 가 작업 폴더의 저장소로 바꾼다.
+  if (/[{}]/.test(owner + name)) return null
+  return host ? `${host}/${owner}/${name}` : `${owner}/${name}`
+}
+
+// gh api 의 REST 경로에서 PR 번호와 저장소를 읽는다. 전체 URL 이면 그 호스트를, 아니면 --hostname 을 쓴다.
+function commentTarget(token: string, hostname: string | null): Located | null {
   const word = unquoteWord(token)
   if (!word) return null
-  if (/^\d+$/.test(word)) return word
+  const url = /^https?:\/\/([^/]+)/.exec(word)
   const path = word.replace(/^https?:\/\/[^/]+/, '').split('?')[0]
-  return COMMENT_PATH.exec(path)?.[1] ?? word.match(/\/pull\/(\d+)\/?$/)?.[1] ?? null
+  const match = COMMENT_PATH.exec(path)
+  if (!match) return null
+  const host = url ? (url[1] === 'api.github.com' ? 'github.com' : url[1]) : hostname
+  return { pr: match[3], repo: slugOf(match[1], match[2], host) }
 }
 
 function fieldBody(token: string, cwd: string, file: boolean): string | null | undefined {
@@ -169,17 +183,41 @@ function collectBodies(tokens: Token[], from: number, cwd: string, api: boolean)
   return { bodies, uncertain }
 }
 
-function prFromComment(tokens: Token[], from: number): string | null {
+// gh pr comment 의 대상 PR 과 저장소를 읽는다. PR URL 이 저장소를 정하고, 없으면 --repo 를 쓴다.
+function prFromComment(tokens: Token[], from: number): Located | null {
+  let pr: string | null = null
+  let fromUrl: string | null = null
+  let flagRepo: string | null = null
   for (let i = from; i < tokens.length; i++) {
     const word = unquoteWord(tokens[i].raw)
     if (word === null) continue
     if (word.startsWith('-')) {
-      if (!word.includes('=') && /^(?:--body|--body-file|--repo|-R|-b|-F)$/.test(word)) i++
+      const repoFlag = /^(?:--repo=|-R=?)(.+)$/.exec(word)
+      if (repoFlag) flagRepo = repoFlag[1]
+      else if (word === '--repo' || word === '-R') flagRepo = unquoteWord(tokens[++i]?.raw ?? '')
+      else if (!word.includes('=') && /^(?:--body|--body-file|-b|-F)$/.test(word)) i++
       continue
     }
-    if (/^\d+$/.test(word)) return word
-    const pull = word.match(/\/pull\/(\d+)\/?$/)
-    if (pull) return pull[1]
+    if (pr) continue
+    if (/^\d+$/.test(word)) {
+      pr = word
+      continue
+    }
+    const pull = PULL_URL.exec(word)
+    if (pull) {
+      pr = pull[4]
+      fromUrl = `${pull[1]}/${pull[2]}/${pull[3]}`
+    }
+  }
+  return pr ? { pr, repo: fromUrl ?? flagRepo } : null
+}
+
+function hostnameFlag(tokens: Token[], from: number): string | null {
+  for (let i = from; i < tokens.length; i++) {
+    const word = unquoteWord(tokens[i].raw)
+    if (word === null) continue
+    if (word.startsWith('--hostname=')) return word.slice('--hostname='.length)
+    if (word === '--hostname') return unquoteWord(tokens[i + 1]?.raw ?? '')
   }
   return null
 }
@@ -194,25 +232,22 @@ export function reviewCommentPosts(command: string, cwd: string): ReviewCommentP
     if (ghAt < 0) continue
     const prAt = tokens.findIndex((token, index) => index > ghAt && token.raw === 'pr' && tokens[index + 1]?.raw === 'comment')
     if (prAt >= 0) {
-      const pr = prFromComment(tokens, prAt + 2)
-      if (!pr) continue
+      const located = prFromComment(tokens, prAt + 2)
+      if (!located) continue
       const collected = collectBodies(tokens, prAt + 2, cwd, false)
       if (collected.bodies.length === 0 && !collected.uncertain) continue
-      posts.push({ pr, ...collected })
+      posts.push({ ...located, ...collected })
       continue
     }
     if (!tokens.some((token, index) => index > ghAt && token.raw === 'api')) continue
     if (!isPost(tokens, ghAt + 1)) continue
-    let pr: string | null = null
-    for (let i = ghAt + 1; i < tokens.length; i++) {
-      pr = commentNumber(tokens[i].raw)
-      if (pr && COMMENT_PATH.test(unquoteWord(tokens[i].raw)?.replace(/^https?:\/\/[^/]+/, '').split('?')[0] ?? '')) break
-      pr = null
-    }
-    if (!pr) continue
+    const hostname = hostnameFlag(tokens, ghAt + 1)
+    let located: Located | null = null
+    for (let i = ghAt + 1; i < tokens.length && !located; i++) located = commentTarget(tokens[i].raw, hostname)
+    if (!located) continue
     const collected = collectBodies(tokens, ghAt + 1, cwd, true)
     if (collected.bodies.length === 0 && !collected.uncertain) continue
-    posts.push({ pr, ...collected })
+    posts.push({ ...located, ...collected })
   }
   return posts
 }
@@ -260,7 +295,10 @@ async function blockReason(command: string, cwd: string): Promise<string | null>
     const timeoutMs = Math.min(LOOKUP_MS, left())
     if (timeoutMs < 200) continue
     try {
-      const viewed = ghJson<{ headRefOid?: unknown; url?: unknown }>(['pr', 'view', post.pr, '--json', 'headRefOid,url'], { cwd, cache: false, timeoutMs })
+      const viewed = ghJson<{ headRefOid?: unknown; url?: unknown }>(
+        ['pr', 'view', post.pr, '--json', 'headRefOid,url', ...(post.repo ? ['--repo', post.repo] : [])],
+        { cwd, cache: false, timeoutMs },
+      )
       if (!viewed.ok) continue
       const head = typeof viewed.data.headRefOid === 'string' ? viewed.data.headRefOid : ''
       const url = typeof viewed.data.url === 'string' ? viewed.data.url : ''
