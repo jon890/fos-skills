@@ -1,2 +1,0 @@
-- `orch worker report --ready` 가 지금 폴더 HEAD 와 PR head 가 달라도 PR 브랜치 워크트리의 HEAD 와 같으면 보낸다.
-- 그런 워크트리가 없거나 그래도 다르면 `--head <SHA>` 로 직접 넘기는 길을 안내한다.
