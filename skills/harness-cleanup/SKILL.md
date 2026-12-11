@@ -108,6 +108,7 @@ node "$SKILL_DIR/scripts/run_checks.ts" "$ROOT" --base "$BASE"
   무겁거나 혼자 돌아야 하는 블록의 처리 기준, 절차와 안전 조건은
   [`references/run-doc-snippets.md`](references/run-doc-snippets.md) 가 소유한다.
 - 스킬을 수정할 가능성이 있으면 변경 전 평가 명령이 있는지 확인하고 기준값을 기록한다.
+- `check_skill_structure.ts` 의 `STRUCTURE-WARN` 줄은 경고라 종료 코드가 0 이다. 3단계의 `스킬 구조와 유지보수성` 축에서 줄마다 판정한다.
 
 ## 3. 의미 감사
 

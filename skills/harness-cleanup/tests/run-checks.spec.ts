@@ -27,6 +27,7 @@ describe('판정과 종료 코드', () => {
 | check_facts | 0 | 출력 판정 | 15 |
 | check_duplication | 0 | 통과 | 5 |
 | check_rename_drift | 2 | 해당 없음 | 0 |
+| check_skill_structure | 3 | 해당 없음 | 0 |
 
 ### collect_targets (종료 코드 0)
 
@@ -73,6 +74,13 @@ describe('판정과 종료 코드', () => {
 검사 대상 없음 — 기준 'HEAD' 대비 변경된 SKILL.md 가 하나도 없다.
 기준을 바꾸거나 변경을 커밋한 뒤 다시 돌린다.
 다른 지침의 절 참조는 check_references.EXT 가 본다.
+
+### check_skill_structure (종료 코드 3)
+
+(표준 출력 없음)
+
+표준 오류:
+범위 안에 SKILL.md 가 없다. 스킬 구조 검사를 건너뛴다
 `,
     )
   })
@@ -120,6 +128,15 @@ describe('판정과 종료 코드', () => {
     assert.equal(done.code, 1)
     assert.ok(row(done, 'check_rename_drift').startsWith('| check_rename_drift | 1 | 발견 |'))
     assert.ok(done.stdout.includes('DRIFT: ./skills/s/SKILL.md'))
+  })
+
+  test('SKILL.md 가 있으면 스킬 구조 검사는 경고가 있어도 출력 판정이고 전체 종료 코드를 바꾸지 않는다', () => {
+    const r = repo()
+    r.file('skills/s/SKILL.md', '---\nname: s\n---\n\n# s\n\n목표 줄이 없다\n')
+    const done = r.run('run_checks', [r.root])
+    assert.equal(done.code, 0, done.stdout)
+    assert.ok(row(done, 'check_skill_structure').startsWith('| check_skill_structure | 0 | 출력 판정 |'), done.stdout)
+    assert.ok(done.stdout.includes('STRUCTURE-WARN skills/s/SKILL.md:5 goal '), done.stdout)
   })
 
   test('실행 실패가 발견보다 먼저 정해진다', () => {

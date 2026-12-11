@@ -9,7 +9,7 @@
 //     run_checks.ts ROOT [--scope PATH] [--base COMMIT] [--min-run N]
 //
 // ROOT 는 감사 대상 저장소 루트다.
-// collect_targets, check_references, check_facts, check_duplication, check_rename_drift 를 돌린다.
+// collect_targets, check_references, check_facts, check_duplication, check_rename_drift, check_skill_structure 를 돌린다.
 // --min-run 은 check_duplication 의 최소 연속 줄 수(기본 5)다.
 // --base 가 없으면 check_rename_drift 는 HEAD 와 작업 트리를 비교한다.
 // docs-audit 2단계는 그 스킬의 `scripts/run_static_check.ts` 가 같은 방식으로 맡는다. 두 스킬의 배포 경로가 달라 스크립트를 나눴다.
@@ -17,9 +17,9 @@
 // 출력은 표가 먼저고, 이어 검사마다 표준 출력과 표준 오류를 그대로 붙인다.
 // 판정 낱말은 다음과 같다.
 //     통과        종료 코드 0 이고 출력으로 따로 구분할 것이 없다
-//     출력 판정   종료 코드가 판정을 말하지 않는다. 출력을 읽고 판정한다 (check_facts)
+//     출력 판정   종료 코드가 판정을 말하지 않는다. 출력을 읽고 판정한다 (check_facts, 경고만 내는 check_skill_structure)
 //     발견        종료 코드 1. 출력의 걸린 자리를 모두 처리해야 한다
-//     해당 없음   검사가 볼 대상이 없어 돌지 않았다 (check_rename_drift 의 2)
+//     해당 없음   검사가 볼 대상이 없어 돌지 않았다 (check_rename_drift 의 2, check_skill_structure 의 3)
 //     실행 실패   종료 코드 2 이거나 알 수 없는 코드. 통과가 아니다. 대상 파일이 0 인 경우도 여기다
 //
 // 종료 코드
@@ -45,7 +45,7 @@ const DESCRIPTION = `harness-cleanup 2단계의 정적 검사를 모두 따로 �
     run_checks.ts ROOT [--scope PATH] [--base COMMIT] [--min-run N]
 
 ROOT 는 감사 대상 저장소 루트다.
-collect_targets, check_references, check_facts, check_duplication, check_rename_drift 를 돌린다.
+collect_targets, check_references, check_facts, check_duplication, check_rename_drift, check_skill_structure 를 돌린다.
 --min-run 은 check_duplication 의 최소 연속 줄 수(기본 5)다.
 --base 가 없으면 check_rename_drift 는 HEAD 와 작업 트리를 비교한다.
 docs-audit 2단계는 그 스킬의 \`scripts/run_static_check.ts\` 가 같은 방식으로 맡는다. 두 스킬의 배포 경로가 달라 스크립트를 나눴다.
@@ -53,9 +53,9 @@ docs-audit 2단계는 그 스킬의 \`scripts/run_static_check.ts\` 가 같은 �
 출력은 표가 먼저고, 이어 검사마다 표준 출력과 표준 오류를 그대로 붙인다.
 판정 낱말은 다음과 같다.
     통과        종료 코드 0 이고 출력으로 따로 구분할 것이 없다
-    출력 판정   종료 코드가 판정을 말하지 않는다. 출력을 읽고 판정한다 (check_facts)
+    출력 판정   종료 코드가 판정을 말하지 않는다. 출력을 읽고 판정한다 (check_facts, 경고만 내는 check_skill_structure)
     발견        종료 코드 1. 출력의 걸린 자리를 모두 처리해야 한다
-    해당 없음   검사가 볼 대상이 없어 돌지 않았다 (check_rename_drift 의 2)
+    해당 없음   검사가 볼 대상이 없어 돌지 않았다 (check_rename_drift 의 2, check_skill_structure 의 3)
     실행 실패   종료 코드 2 이거나 알 수 없는 코드. 통과가 아니다. 대상 파일이 0 인 경우도 여기다
 
 종료 코드
@@ -95,6 +95,7 @@ const VERDICTS: Record<string, Record<number, string>> = {
   check_facts: { 0: '출력 판정' },
   check_duplication: { 0: '통과', 1: '발견' },
   check_rename_drift: { 0: '통과', 1: '발견', 2: '해당 없음' },
+  check_skill_structure: { 0: '출력 판정', 3: '해당 없음' },
 }
 
 export const verdict = (name: string, code: number): string => VERDICTS[name][code] ?? '실행 실패'
@@ -111,6 +112,7 @@ function commands(root: string, scope: string | undefined, base: string | undefi
     ['check_facts', [script('check_facts'), root, ...scopeArgs]],
     ['check_duplication', [script('check_duplication'), root, String(minRun), ...scopeArgs]],
     ['check_rename_drift', [script('check_rename_drift'), ...drift]],
+    ['check_skill_structure', [script('check_skill_structure'), root, ...scopeArgs]],
   ]
 }
 
