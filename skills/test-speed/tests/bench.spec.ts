@@ -8,7 +8,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
-import { makeBaseCopy, order, parseArgs, passCount, render, type RunResult } from '../scripts/bench.ts'
+import { makeBaseCopy, order, parseArgs, nodeLogPassCount, passCount, render, type RunResult } from '../scripts/bench.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
 const SCRIPT = join(import.meta.dirname, '..', 'scripts', 'bench.ts')
@@ -61,6 +61,24 @@ describe('순서와 표', () => {
     assert.equal(passCount('nothing here'), null)
   })
 
+  test('run-tests 처럼 끝 줄이 파일 수여도 결과 폴더 node.log 의 테스트 수를 통과 칸으로 읽는다', () => {
+    const dir = temp()
+    writeFileSync(join(dir, 'node.log'), 'ℹ tests 100\nℹ pass 100\nℹ fail 0\n')
+    const text = `결과 폴더: ${dir} (node 파일 6개, 동시 4개)\n결과: 통과 6, 실패 0, 전체 6, 걸린 시간 3.0s\n`
+    assert.equal(nodeLogPassCount(text), 100)
+    assert.equal(nodeLogPassCount('결과: 통과 6, 실패 0\n'), null)
+    assert.equal(nodeLogPassCount(`결과 폴더: ${join(dir, 'none')} (node 파일 1개)\n`), null)
+  })
+
+  test('한쪽에 실패한 실행이 있으면 그쪽 요약 줄에 실패한 순서와 비교 무의미 경고를 붙인다', () => {
+    const lines = render([
+      { index: 1, side: 'before', seconds: 12, load: 1, passed: null, code: 1 },
+      { index: 2, side: 'after', seconds: 4, load: 1, passed: 5, code: 0 },
+    ])
+    assert.equal(lines[4], 'before: 가장 작은 값 12.0s, 가운데 값 12.0s, 실패한 실행 1회(1번)라 비교 무의미')
+    assert.equal(lines[5], 'after: 가장 작은 값 4.0s, 가운데 값 4.0s')
+  })
+
   test('표는 실행마다 순서, 쪽, 시간, 부하, 통과, 종료 코드 칸을 내고 쪽마다 가장 작은 값과 가운데 값 줄을 붙인다', () => {
     const results: RunResult[] = [
       { index: 1, side: 'before', seconds: 10, load: 2, passed: 5, code: 0 },
@@ -75,7 +93,7 @@ describe('순서와 표', () => {
       '| 2 | after | 4.0 | 2.5 | 5 | 0 |',
       '| 3 | before | 12.0 | 3.0 | - | 1 |',
       '| 4 | after | 6.0 | 1.0 | 5 | 0 |',
-      'before: 가장 작은 값 10.0s, 가운데 값 11.0s',
+      'before: 가장 작은 값 10.0s, 가운데 값 11.0s, 실패한 실행 1회(3번)라 비교 무의미',
       'after: 가장 작은 값 4.0s, 가운데 값 5.0s',
     ])
   })
