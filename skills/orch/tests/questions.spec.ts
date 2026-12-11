@@ -258,6 +258,21 @@ describe('unanswered', () => {
     assert.deepEqual(unanswered([q, reply], 'r'), [])
     assert.deepEqual(unanswered([q, { ...reply, to_handle: 'run:r' }], 'r'), [q])
   })
+
+  test('코디네이터 Run 이 보낸 Orca 자동 안내는 답으로 세지 않고 같은 스레드의 다른 답은 센다', () => {
+    const q = message('q')
+    const stopped = 'Your coordinator stopped without answering your question and has no worker running for it. Decide it yourself and say what you chose when you report. If an answer comes later, it still reaches you.'
+    const withdrawn = 'Your question was removed before your coordinator read it. Decide it yourself and say what you chose when you report.'
+    const noReader = 'No one coordinates Run r now, so no one will read your question. Decide it yourself and say what you chose when you report.'
+    for (const body of [stopped, `${stopped}\n`, withdrawn, noReader]) {
+      assert.deepEqual(unanswered([q, answer('q', { body })], 'r'), [q], body)
+    }
+    assert.deepEqual(unanswered([q, answer('q', { body: '이렇게 한다' })], 'r'), [])
+    assert.deepEqual(unanswered([q, answer('q', { body: `${stopped} 더` })], 'r'), [])
+    assert.deepEqual(unanswered([q, answer('q', { body: stopped, from_handle: 'dispatch:d' })], 'r'), [])
+    const brief = message('brief', 'status', { from_handle: undefined, from: 'run:r', to_handle: undefined, to: 'dispatch:d', thread_id: 'q', body: noReader })
+    assert.deepEqual(unanswered([q, brief], 'r'), [q])
+  })
 })
 
 describe('snapshot', () => {

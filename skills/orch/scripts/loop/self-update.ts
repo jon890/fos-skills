@@ -2,8 +2,10 @@
 // 실패한 진입점과 처음 발견한 시각은 메모리에만 둔다. 사람이 다시 띄우면 다시 시도하기 위해서다.
 // 넘기기(ADR-032): 생존 타이머 중지 → 새 루프 실행 → pid 잠금 교체 → 새 loop.json 확인 → 옛 루프 종료.
 // 실패하면 새 루프를 끝내고 잠금을 되찾는다. 환경 값과 진입점 경로, pid 한 줄 잠금은 번들 사이 계약이다.
+// 새 루프의 stderr 는 state/handover.err 로 받는다. 실패하면 마지막 줄을 LOOP-UPDATE-FAIL 알림과 loop.log 에 붙인다.
+// 성공한 새 루프는 loop.json 을 쓴 뒤 releaseHandoverStderr 로 stderr 를 /dev/null 에 붙여, 캡처 파일에 계속 쓰지 않는다.
 import { spawn } from 'node:child_process'
-import { existsSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { bundleVersion } from '../lib/bundle.ts'
@@ -71,6 +73,49 @@ export function failedText(repoName: string, oldVersion: string, newVersion: str
 let heir: number | null = null
 export function pendingHeir(): number | null { return heir }
 
+// 틱 실패의 원인 줄(lifecycle.ts 의 tickCause)과 같이, 스택과 런타임 경고는 이유가 아니다.
+const STDERR_NOISE = /^(?:STALE-BUNDLE |Node\.js v|\(node:\d+\) (?:\[[^\]]+\] )?\w*Warning:|\(Use .*--trace-(?:warnings|deprecation|uncaught)\b)/
+const STDERR_LIMIT = 200
+
+function handoverStderr(repo: string): string {
+  return join(pathOf('state', repo), 'handover.err')
+}
+
+function lastStderrLine(file: string): string | null {
+  try {
+    const line = readFileSync(file, 'utf8').split(/\r?\n/).map((item) => item.trim()).filter((item) => item && !/^at\s/.test(item) && !STDERR_NOISE.test(item)).at(-1)
+    return line ? line.slice(0, STDERR_LIMIT) : null
+  } catch {
+    return null
+  }
+}
+
+function dropStderr(file: string | null): void {
+  if (!file) return
+  try { unlinkSync(file) } catch { /* 없거나 자식이 아직 연 파일이다. 디렉터리 항목만 지운다 */ }
+}
+
+// 새 루프가 loop.json 을 쓴 뒤에 부른다. 캡처 파일이 아니면(터미널, /dev/null) 그대로 둔다.
+export function releaseHandoverStderr(): void {
+  let stat
+  try { stat = fstatSync(2) } catch { return }
+  if (!stat.isFile()) return
+  try {
+    const opened = openSync('/dev/null', 'w')
+    closeSync(2)
+    closeSync(opened)
+    const again = openSync('/dev/null', 'w')
+    if (again !== 2) closeSync(again)
+  } catch { /* 캡처 파일에 계속 써도 루프는 돈다 */ }
+}
+
+function withStderr(reason: string, file: string | null): string {
+  if (!file) return reason
+  const line = lastStderrLine(file)
+  dropStderr(file)
+  return line ? `${reason}: ${line}` : reason
+}
+
 type HandoverOptions = {
   ctx: Context; state: LoopState; lock: string; entry: string; hadRuns: boolean
   stopTimer: () => void; startTimer: () => void
@@ -111,55 +156,69 @@ export async function handOver(opts: HandoverOptions): Promise<'handed' | 'faile
   let exited: number | null = null
   let failed: string | null = null
   let pid: number | undefined
+  let stderrFile: string | null = null
+  const lose = (): 'lost' => { dropStderr(stderrFile); stderrFile = null; return 'lost' }
   try {
     if (!existsSync(opts.entry)) reason = '진입점이 없다'
     else {
-      const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', opts.entry, ...opts.args, '--foreground'], {
-        cwd: ctx.repo, detached: true, stdio: 'ignore',
-        env: { ...process.env,
-          ORCH_LOOP_BOUND: JSON.stringify('bound_run' in state ? { run: state.bound_run } : {}),
-          [HANDOVER_ENV]: JSON.stringify({ from: process.pid, had_runs: opts.hadRuns }),
-        },
-      })
-      child.on('exit', (code, signal) => { exited = code ?? signalCode(signal ?? 'SIGTERM') })
-      child.on('error', e => { failed = e.message })
-      child.unref()
-      pid = child.pid
-      heir = pid ?? null
-      if (pid !== undefined) replaceLock(lock, pid)
-      const until = Date.now() + opts.waitMs
-      for (;;) {
-        // 신호 처리기가 새 루프도 끝낸다. 이 경로에서는 잠금·상태를 다시 쓰지 않는다.
-        if (stopping()) return 'lost'
-        if (pid !== undefined && Number(readLoop(ctx.repo)?.pid) === pid) {
-          log(`LOOP-HANDOVER ${pid} ${opts.oldVersion} ${opts.newVersion}`)
-          notices(opts, 'LOOP-UPDATED', updatedText(basename(ctx.repo), opts.oldVersion, opts.newVersion, opts.oldBundle, opts.newBundle) + (opts.noticeSuffix || ''))
-          heir = null
-          return 'handed'
+      const file = handoverStderr(ctx.repo)
+      let stderrFd: number | null = null
+      try { stderrFd = openSync(file, 'w'); stderrFile = file } catch { stderrFd = null }
+      try {
+        const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', opts.entry, ...opts.args, '--foreground'], {
+          cwd: ctx.repo, detached: true, stdio: ['ignore', 'ignore', stderrFd ?? 'ignore'],
+          env: { ...process.env,
+            ORCH_LOOP_BOUND: JSON.stringify('bound_run' in state ? { run: state.bound_run } : {}),
+            [HANDOVER_ENV]: JSON.stringify({ from: process.pid, had_runs: opts.hadRuns }),
+          },
+        })
+        child.on('exit', (code, signal) => { exited = code ?? signalCode(signal ?? 'SIGTERM') })
+        child.on('error', e => { failed = e.message })
+        child.unref()
+        pid = child.pid
+        heir = pid ?? null
+        if (pid !== undefined) replaceLock(lock, pid)
+        const until = Date.now() + opts.waitMs
+        for (;;) {
+          // 신호 처리기가 새 루프도 끝낸다. 이 경로에서는 잠금·상태를 다시 쓰지 않는다.
+          if (stopping()) return lose()
+          if (pid !== undefined && Number(readLoop(ctx.repo)?.pid) === pid) {
+            log(`LOOP-HANDOVER ${pid} ${opts.oldVersion} ${opts.newVersion}`)
+            notices(opts, 'LOOP-UPDATED', updatedText(basename(ctx.repo), opts.oldVersion, opts.newVersion, opts.oldBundle, opts.newBundle) + (opts.noticeSuffix || ''))
+            heir = null
+            dropStderr(stderrFile)
+            stderrFile = null
+            return 'handed'
+          }
+          if (failed !== null) { reason = `띄우지 못했다: ${failed}`; break }
+          if (exited !== null) { reason = `종료 코드 ${exited}`; break }
+          if (Date.now() >= until) { reason = `${opts.waitMs / 1000}초 안에 loop.json 을 쓰지 않았다`; break }
+          await sleep(100)
         }
-        if (failed !== null) { reason = `띄우지 못했다: ${failed}`; break }
-        if (exited !== null) { reason = `종료 코드 ${exited}`; break }
-        if (Date.now() >= until) { reason = `${opts.waitMs / 1000}초 안에 loop.json 을 쓰지 않았다`; break }
-        await sleep(100)
+      } finally {
+        if (stderrFd !== null) closeSync(stderrFd)
       }
     }
   } catch (e) { reason = `띄우지 못했다: ${oneLine(e)}` }
   if (pid !== undefined) await endHeir(pid)
   heir = null
-  if (stopping()) return 'lost'
+  if (stopping()) return lose()
   const holder = opts.lockPid(lock)
   if (holder !== process.pid && holder !== pid && isLoopProcess(holder) !== false) {
     log(`LOOP-HANDOVER-LOST ${holder}`)
-    return 'lost'
+    return lose()
   }
   if (existsSync(lock)) replaceLock(lock, process.pid)
   else if (!opts.createLock(lock)) {
     log(`LOOP-HANDOVER-LOST ${opts.lockPid(lock)}`)
-    return 'lost'
+    return lose()
   }
   writeLoop(ctx.repo, state)
   opts.startTimer()
+  // 자식이 끝난 뒤에 읽는다. 종료가 출력을 파일에 남긴 다음이다.
+  reason = withStderr(reason!, stderrFile)
+  stderrFile = null
   log(`LOOP-UPDATE-FAIL ${reason}`)
-  notices(opts, 'LOOP-UPDATE-FAIL', failedText(basename(ctx.repo), opts.oldVersion, opts.newVersion, reason!, opts.entry))
+  notices(opts, 'LOOP-UPDATE-FAIL', failedText(basename(ctx.repo), opts.oldVersion, opts.newVersion, reason, opts.entry))
   return 'failed'
 }

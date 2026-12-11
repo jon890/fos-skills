@@ -112,7 +112,7 @@ import { callerRun } from '../lib/main-guard.ts'
 import { shQuote } from '../lib/py.ts'
 import { createSteps, ownerNotice } from '../lib/run-guidance.ts'
 import { announce, moveWorkers, pendingRuns, settlePending, writePending } from './takeover.ts'
-import { busyReason, decide, HANDOVER_ENV, handOver, heirEntry, newSelfUpdate, observe, pendingHeir } from './self-update.ts'
+import { busyReason, decide, HANDOVER_ENV, handOver, heirEntry, newSelfUpdate, observe, pendingHeir, releaseHandoverStderr } from './self-update.ts'
 import { watchModels } from './model-watch.ts'
 import { readUpdateReport, updatePlugins, updateStateDir, updateSummary, type UpdateReport } from './plugin-auto-update.ts'
 import { loadConfig, PLUGIN_KEYS, section } from '../lib/config.ts'
@@ -908,6 +908,8 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
     stalls,
   }
   writeLoop(ctx.repo, state)
+  // 이 쓰기 전의 stderr(설정 오류로 2 로 끝나는 경우)는 부모가 handover.err 에서 읽는다. 그 뒤로는 캡처 파일에 쓰지 않는다.
+  if (handover) releaseHandoverStderr()
   if (runs.length === 0 && !ctx.run) log('경고: Run id 가 없어 질문 확인을 건너뛴다. --run 이나 finish.run 으로 준다')
   let timer: ReturnType<typeof setInterval> | null = null
   const stopTimer = () => { if (timer !== null) clearInterval(timer); timer = null }
