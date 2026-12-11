@@ -95,6 +95,8 @@ export type ReadinessAsk = {
   // 체크를 HEAD 별 공유 캐시 없이 읽는다. 판단에는 쓰지 않고 lib 가 읽을 때 본다
   fresh?: boolean
   declinedBot?: readonly DeclinedBotDecision[]
+  // 재리뷰 회차가 상한을 넘긴 차단만 건너뛴다. 마지막 회차의 새 지적 차단은 그대로다. 공백이면 없는 것과 같다.
+  reviewCapAck?: string
 }
 
 export type Judged = { reasons: Reason[]; need: FactName[]; notes: string[]; summary: string; basis: string | null }

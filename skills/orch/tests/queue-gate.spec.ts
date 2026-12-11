@@ -462,6 +462,33 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     assert.ok(log.includes(`${HEAD} ${audit}`))
   })
 
+  test('회차가 상한을 넘으면 지적이 없어도 머지 전 검사가 실패하고 이유가 있으면 통과해 머지 기록에 남긴다', async (t) => {
+    const c = setup(t)
+    writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: { trusted_bots: [BOT_SETTING], max_rounds: 4 } } }))
+    const commits = ['b', 'c', 'd', 'e'].map((ch) => ch.repeat(40)).concat(HEAD)
+    const comments = commits.map((oid, index) => receipt(oid, `2026-01-0${index + 1}T00:00:00Z`))
+    const state = { '1': pr({ reviews: [], comments: [], bot_review: { comments, commits } }) }
+    const reason = '사람이 다섯 회차를 넘기기로 했다'
+    const blocked = await gate(c, state, 0)
+    assert.equal(blocked.code, 1, both(blocked))
+    assert.match(blocked.stdout, /GATE-FAIL 1/)
+    assert.match(blocked.stdout, /사람 판단 필요: 리뷰 5\/4회차가 상한을 넘었다/)
+    assert.match(blocked.stdout, /REVIEW-CAP-EXCEEDED #1 5\/4/)
+    const blank = await gate(c, state, 0, ['--review-cap-ack', '   '])
+    assert.equal(blank.code, 2, both(blank))
+    assert.match(blank.stderr, /이유는 비울 수 없다/)
+    const passed = await gate(c, state, 0, ['--review-cap-ack', reason])
+    assert.equal(passed.code, 0, both(passed))
+    assert.match(passed.stdout, /GATE-OK 1/)
+    assert.match(passed.stdout, new RegExp(`REVIEW-CAP-ACK #1 ${reason}`))
+    assert.doesNotMatch(passed.stdout, /REVIEW-CAP-EXCEEDED/)
+    const merged = await queue(c, state, 0, ['--review-cap-ack', reason])
+    assert.equal(merged.code, 0, both(merged))
+    assert.match(merged.stdout, new RegExp(`REVIEW-CAP-ACK #1 ${reason}`))
+    const log = readFileSync(join(c.tmp, '.orch', 'queue', 'merge-1.log'), 'utf8')
+    assert.match(log, new RegExp(`${HEAD} REVIEW-CAP-ACK #1 ${reason}`))
+  })
+
   // PR 619 리뷰: 둘 중 하나면 통과라 리뷰 체크가 success 면 봇 조회가 실패해도 막지 않는다
   test('trusted_bots 와 review_checks 를 함께 두면 리뷰 체크 success 로 봇 조회 실패와 상관없이 통과한다', async (t) => {
     const c = setup(t)

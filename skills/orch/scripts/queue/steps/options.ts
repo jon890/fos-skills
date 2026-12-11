@@ -92,6 +92,11 @@ export function parseArgs(argv: string[], command: 'merge' | 'gate' = 'merge'): 
         const [, pr, finding, run, question] = matched
         o.declinedBot.push({ pr, finding, run, question })
       }
+      else if (arg === '--review-cap-ack') {
+        const reason = value.trim()
+        if (!reason) throw new Usage('--review-cap-ack 의 이유는 비울 수 없다')
+        o.reviewCapAck = reason
+      }
       else if (arg === '--up-to-date-when') o.upToDateWhen = value
       else if (arg === '--shared-paths') o.sharedPaths = value
       else if (arg === '--shared-group') o.sharedGroups.push(value)

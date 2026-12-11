@@ -17,6 +17,7 @@
 //
 // 옵션은 머지 큐와 같은 이름과 뜻이다(--repo, --required, --required-check, --allow-fail, --allow-fail-check, --threads-cmd).
 // --declined-bot PR번호:지적ID:RunID:질문ID  코디네이터가 반영하지 않기로 답한 봇 지적 하나를 지정한다. 여러 번 줄 수 있다.
+// --review-cap-ack <이유>  재리뷰 회차가 상한에 닿았거나 넘었을 때 상한 판정과 지금 HEAD 영수증 요구를 건너뛴다. 봇의 미해결 스레드는 그대로 막는다. 빈 이유는 사용법 오류다.
 // 명령줄에 없는 옵션은 머지 큐(merge-with-finish.ts)와 같은 길로 설정 파일의 queue 절(queue.required 등)에서 채운다. 명령줄에 준 옵션이 우선한다.
 // --wait 는 머지 큐와 같은 --check-timeout, --missing-timeout, --poll-min-sec, --poll-max-sec 를 쓴다.
 //   체크가 끝난 뒤 queue.auto_review.trusted_bots 가 있고 남은 이유가 봇 리뷰뿐이면 봇 리뷰도 기다린다(아래 「봇 리뷰 대기」).
@@ -41,7 +42,9 @@
 //   고친 커밋의 재리뷰는 대기 전에 요청한다. 그 밖의 봇 리뷰는 queue.auto_review.gate_request_after_sec(기본 600초)까지 시작 표시가 없으면 요청한다.
 //   같은 HEAD 에는 request_comment 를 한 번만 단다.
 //   영수증이 가리키는 서로 다른 커밋이 max_rounds(기본 4, 첫 리뷰 포함)에 닿으면 재요청하지 않고 REVIEW-CAP 을 남긴다.
-//   마지막 회차에 새 지적이 있으면 사람 판단 필요로 GATE-FAIL 이다. 새 지적이 없으면 앞 영수증 인정을 그대로 둔다.
+//   회차가 상한을 넘으면 지적 여부와 관계없이 사람 판단 필요로 GATE-FAIL 이고 REVIEW-CAP-EXCEEDED 를 남긴다.
+//   상한과 같고 마지막 회차에 새 지적이 있으면 사람 판단 필요로 GATE-FAIL 이다. 새 지적이 없으면 앞 영수증 인정을 그대로 둔다.
+//   --review-cap-ack 의 이유는 상한에 닿았거나 넘었을 때만 쓰인다. 상한 전 회차에서는 아무것도 건너뛰지 않는다. 이유는 비울 수 없다.
 //   기다리는 동안 1분마다 `REVIEW-WAIT <PR> <분>분째 봇 리뷰를 기다린다(<이유>)` 를 낸다
 // 리뷰 워크플로 대기(--wait):
 //   queue.auto_review.review_workflows 가 있으면 체크와 봇 리뷰를 보기 전에 그 워크플로의 이 PR 실행이 끝나기를 기다린다

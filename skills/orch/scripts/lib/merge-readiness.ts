@@ -30,7 +30,7 @@ import { NO_LIMIT_MS, run, runAsync } from './proc.ts'
 import type { RunResult } from './proc.ts'
 import { completePullFiles, GITHUB_PR_FILES_MAX, readDiffNameStatus } from './pr-files.ts'
 import { addedPaths, pullRequestFiles } from './reservations.ts'
-import { declinedFindingIds, judgeTrustedBotReviews, loadBotReviewSnapshot } from './review-bot.ts'
+import { declinedFindingIds, judgeTrustedBotReviews, loadBotReviewSnapshot, reviewCapAckLine, reviewCapExceededLine, reviewRounds } from './review-bot.ts'
 import { specReadError, specTargets } from './spec-targets.ts'
 import { APPROVAL_STATES, lookupWorkerTerminals } from './worker-terminal.ts'
 
@@ -295,7 +295,12 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
       if (problem) return fail(`결정 ${decision.question}: ${problem}`)
       notes.push(`BOT-FINDING-DECLINED ${target.number} ${decision.finding} ${decision.run} ${decision.question} ${answer}`)
     }
-    const judged = judgeTrustedBotReviews(c.target.head, snapshot.data, bots, allowed, c.policy.review?.maxRounds ?? DEFAULT_REVIEW_MAX_ROUNDS)
+    const maxRounds = c.policy.review?.maxRounds ?? DEFAULT_REVIEW_MAX_ROUNDS
+    const ack = c.ask.reviewCapAck?.trim() ?? ''
+    const counted = reviewRounds(snapshot.data, bots, maxRounds, allowed)
+    if (ack && counted.capped) notes.push(reviewCapAckLine(target.number, ack))
+    else if (counted.rounds > counted.limit) notes.push(reviewCapExceededLine(target.number, counted.rounds, counted.limit))
+    const judged = judgeTrustedBotReviews(c.target.head, snapshot.data, bots, allowed, maxRounds, Boolean(ack))
     const value = judged.ok ? { receipts: judged.receipts } : { rejected: judged.wait }
     return { ok: true, value: notes.length > 0 ? { ...value, notes } : value }
   },
