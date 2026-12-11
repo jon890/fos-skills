@@ -5,6 +5,8 @@
 // 상한에 닿으면 요청하지 않고 REVIEW-CAP #<PR> <회차>/<상한> 을 낸다.
 // 회차가 상한을 넘으면 지적 여부와 관계없이 사람 판단 필요 줄을 내고 종료 코드 1 이다.
 // 상한과 같고 마지막 회차에 새 지적이 있으면 종료 코드 1 이다. 없으면 종료 코드 0 이다.
+// queue.auto_review.on_cap 이 coordinator 면 그 새 지적은 사람 판단 필요 대신 coordinatorCapState 의 안내를 내고,
+// 지금 HEAD 의 코디네이터 확인 댓글이 있으면 종료 코드 0 이다.
 // 상한 전이고 request_comment 가 있으면 루프와 같은 요청을 단다.
 // 믿는 봇이 없거나 설정이 잘못되면 종료 코드 2 다. 조회가 실패하면 종료 코드 1 이다.
 
@@ -15,7 +17,7 @@ import { ConfigError, loadConfig } from '../lib/config.ts'
 import { apiTarget, ghJson } from '../lib/gh.ts'
 import { mainCheckout, repoArgProblem } from '../lib/git.ts'
 import { oneLine } from '../lib/output.ts'
-import { loadBotReviewSnapshot, reviewCapLine, reviewJudgment, reviewRounds } from '../lib/review-bot.ts'
+import { coordinatorCapState, loadBotReviewSnapshot, repoWriter, reviewCapLine, reviewJudgment, reviewRounds } from '../lib/review-bot.ts'
 import type { ReviewRounds } from '../lib/review-bot.ts'
 import { requestBotReview } from '../lib/review-request.ts'
 
@@ -64,7 +66,11 @@ function request(repo: string, pr: string): number {
     console.log(judgment)
     return 1
   }
-  if (counted.capped) return reportCap(counted.rounds, counted.limit, reviewJudgment(counted))
+  if (counted.capped) {
+    const cap = review.onCap === 'coordinator' ? coordinatorCapState(head, snapshot.data, bots, counted, pr, repoWriter(repo, target)) : { kind: 'none' as const }
+    if (cap.kind === 'wait') return reportCap(counted.rounds, counted.limit, cap.wait)
+    return reportCap(counted.rounds, counted.limit, cap.kind === 'confirmed' ? null : reviewJudgment(counted))
+  }
   if (!bots.some((bot) => bot.requestComment)) {
     console.log(`리뷰 ${counted.rounds}/${counted.limit}회차라 요청할 수 있지만 request_comment 가 없다`)
     return 0

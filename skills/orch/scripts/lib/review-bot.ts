@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { DEFAULT_REVIEW_MAX_ROUNDS } from '../core/auto-merge.ts'
-import type { ReviewNote, TrustedReviewBot } from '../core/auto-merge.ts'
+import type { ReviewCapHandling, ReviewNote, TrustedReviewBot } from '../core/auto-merge.ts'
 import { isObject } from '../core/json.ts'
 import { ghJson } from './gh.ts'
 
@@ -494,6 +494,63 @@ export function reviewJudgment(rounds: ReviewRounds, acknowledgeCap = false): st
   return `사람 판단 필요: 리뷰 ${rounds.rounds}/${rounds.limit}회차의 마지막 영수증에 새 지적이 있다`
 }
 
+// 코디네이터 확인 댓글(queue.auto_review.on_cap 이 coordinator 일 때). 표지에 지금 HEAD 의 40자리 커밋을 담아
+// 그 뒤 push 하면 옛 HEAD 의 확인으로 넘기지 않는다. worker 터미널은 이 표지를 단 댓글을 달지 못한다(hooks/block-review-cap-comment.ts)
+export const REVIEW_CAP_CONFIRM_PREFIX = '<!-- orch-review-cap-confirm:'
+
+export function reviewCapConfirmMarker(head: string): string {
+  return `${REVIEW_CAP_CONFIRM_PREFIX}${head.toLowerCase()} -->`
+}
+
+// 코디네이터가 확인 댓글을 다는 명령. pr 을 모르면 <PR> 자리를 남긴다. zsh 의 ! 확장을 피하려 작은따옴표로 감싼다
+export function reviewCapConfirmCommand(pr: string | number | undefined, head: string): string {
+  return `gh pr comment ${pr ?? '<PR>'} --body '${reviewCapConfirmMarker(head)} 재리뷰 상한 뒤 코디네이터가 diff 를 확인했다: <까닭>'`
+}
+
+// 상한 처리 정책. onCap 은 설정의 queue.auto_review.on_cap, pr 은 안내 명령에 넣을 PR 번호,
+// canConfirm 은 확인 댓글 작성자를 인정할지다(repoWriter)
+export type CapPolicy = { onCap?: ReviewCapHandling; pr?: string | number; canConfirm?: (login: string) => boolean }
+
+const CONFIRM_PERMISSIONS = new Set(['admin', 'maintain', 'write'])
+
+// 계정이 저장소에 쓰기 이상 권한(admin, maintain, write)을 가졌는지 GitHub 에 묻는다. 조회가 실패하면 인정하지 않는다.
+// 같은 판정 안에서 계정마다 한 번만 묻는다
+export function repoWriter(repo: string, target: Pick<ReviewTarget, 'host' | 'slug'>): (login: string) => boolean {
+  const known = new Map<string, boolean>()
+  return (login) => {
+    const cached = known.get(login)
+    if (cached !== undefined) return cached
+    const got = ghJson<{ permission?: unknown }>(['api', '--hostname', target.host, `repos/${target.slug}/collaborators/${login}/permission`], { cwd: repo, cache: false })
+    const allowed = got.ok && typeof got.data.permission === 'string' && CONFIRM_PERMISSIONS.has(got.data.permission)
+    known.set(login, allowed)
+    return allowed
+  }
+}
+
+type CoordinatorCap = { kind: 'none' } | { kind: 'confirmed' } | { kind: 'wait'; wait: string }
+
+// on_cap 이 coordinator 일 때 상한과 같은 회차의 마지막 영수증에 새 지적이 있으면(사람 판단 대신) 아래 차례로 본다.
+//   1. 믿는 봇의 미해결 줄 댓글 스레드가 있으면 기다린다. worker 가 고치고 해결해야 한다
+//   2. 지금 HEAD 가 PR 커밋 순서로 마지막 영수증 커밋보다 뒤가 아니면 기다린다. 고친 커밋이 있어야 한다
+//   3. 사람 계정(Bot 아님)이 단 댓글에 지금 HEAD 의 확인 표지가 있고 capPolicy.canConfirm 이 그 계정을 인정하면 넘긴다.
+//      canConfirm 은 저장소 쓰기 이상 권한을 실제로 조회한다(repoWriter). 없으면 아무도 인정하지 않는다.
+//      권한 없는 외부 사용자나 읽기 전용 조직 구성원이 표지를 달아 넘기지 못하게 하려는 것이다. 없으면 확인 댓글을 다는 명령을 안내한다
+// 상한을 넘은 회차(REVIEW-CAP-EXCEEDED)와 새 지적이 없는 상한 회차는 여기서 다루지 않는다(none)
+export function coordinatorCapState(head: string, data: BotReviewData, bots: readonly TrustedReviewBot[], counted: ReviewRounds, pr?: string | number, canConfirm?: (login: string) => boolean): CoordinatorCap {
+  if (!counted.capped || counted.rounds > counted.limit || !counted.lastHasFindings || !counted.lastCommit) return { kind: 'none' }
+  const label = `리뷰 ${counted.rounds}/${counted.limit}회차`
+  const open = bots.find((bot) => data.reviewThreads.some((thread) => !thread.isResolved && fromBot(thread.comments.nodes[0]?.author ?? null, bot)))
+  if (open) return { kind: 'wait', wait: `${label}(상한)의 ${open.login} 봇 지적 스레드가 남았다. 지적을 고치고 스레드를 해결하면 코디네이터가 diff 를 확인한다` }
+  const headAt = commitOrder(data, head.toLowerCase())
+  const lastAt = commitOrder(data, counted.lastCommit)
+  if (headAt < 0 || lastAt < 0 || headAt <= lastAt) return { kind: 'wait', wait: `${label}(상한)의 마지막 지적을 고친 커밋이 없다. 고친 커밋을 push 하면 코디네이터가 diff 를 확인한다` }
+  const marker = reviewCapConfirmMarker(head)
+  const confirmed = data.comments.some((comment) => comment.author !== null && comment.author.__typename !== 'Bot' &&
+    comment.body.includes(marker) && canConfirm?.(comment.author.login) === true)
+  if (confirmed) return { kind: 'confirmed' }
+  return { kind: 'wait', wait: `코디네이터 확인 필요: ${label}(상한)의 마지막 지적을 고쳤다. 코디네이터가 diff 를 읽고 지금 HEAD 의 확인 댓글을 남긴다: ${reviewCapConfirmCommand(pr, head)}` }
+}
+
 export function reviewCapLine(pr: string | number, rounds: number, limit: number): string {
   return `REVIEW-CAP #${pr} ${rounds}/${limit}`
 }
@@ -541,20 +598,29 @@ export function botRereviewAwaited(head: string, data: BotReviewData, bots: read
 //   - 앞 커밋의 영수증을 인정하려는데 믿는 봇 가운데 하나라도 지금 HEAD 를 리뷰하는 중이면 기다린다.
 //   - 영수증이 없는데 막는 지적이 있으면 기다린다. 둘 다 없는 봇은 영수증을 내지 않는다.
 //   - 배지는 작성자가 Bot 이고 trusted_bots 의 login 인 글만 읽는다. 누구나 쓸 수 있는 글로 통과시키지 않는다(사용자 2026-11-24).
-export function judgeTrustedBotReviews(head: string, data: BotReviewData, bots: readonly TrustedReviewBot[], declined?: ReadonlySet<string>, maxRounds = DEFAULT_REVIEW_MAX_ROUNDS, acknowledgeCap = false): TrustedReview {
+export function judgeTrustedBotReviews(head: string, data: BotReviewData, bots: readonly TrustedReviewBot[], declined?: ReadonlySet<string>, maxRounds = DEFAULT_REVIEW_MAX_ROUNDS, acknowledgeCap = false, capPolicy: CapPolicy = {}): TrustedReview {
   // 상한을 넘기거나 상한의 마지막 회차에 새 지적이 있으면 재요청으로 풀리지 않는다. 진행 중인 리뷰를 기다리지 않는다.
   // acknowledgeCap 은 회차가 상한에 닿았거나 넘었을 때만 쓴다. 상한 판정과 지금 HEAD 영수증 요구를 넘기고,
   // 봇의 미해결 줄 댓글 스레드는 그대로 막는다. 상한 전 회차에서는 아무것도 넘기지 않는다.
+  // capPolicy.onCap 이 coordinator 면 상한 회차의 새 지적은 사람 판단 대신 coordinatorCapState 로 본다.
+  // 지금 HEAD 의 코디네이터 확인 댓글이 있으면 acknowledgeCap 과 같게 넘긴다.
   const counted = reviewRounds(data, bots, maxRounds, declined)
-  const judgment = reviewJudgment(counted, acknowledgeCap)
+  let confirmed = false
+  if (!acknowledgeCap && capPolicy.onCap === 'coordinator') {
+    const cap = coordinatorCapState(head, data, bots, counted, capPolicy.pr, capPolicy.canConfirm)
+    if (cap.kind === 'wait') return { ok: false, wait: cap.wait }
+    confirmed = cap.kind === 'confirmed'
+  }
+  const capAcked = acknowledgeCap || confirmed
+  const judgment = reviewJudgment(counted, capAcked)
   if (judgment) return { ok: false, wait: judgment }
-  if (acknowledgeCap && counted.capped) {
+  if (capAcked && counted.capped) {
     const acked: ReviewNote[] = []
     for (const bot of bots) {
       if (data.reviewThreads.some((thread) => !thread.isResolved && fromBot(thread.comments.nodes[0]?.author ?? null, bot))) {
         return { ok: false, wait: `${bot.login} 봇의 미해결 줄 댓글 스레드가 있다` }
       }
-      acked.push({ body: '', at: '', commit: head, receiptBot: bot.login, capAck: true })
+      acked.push({ body: '', at: '', commit: head, receiptBot: bot.login, capAck: true, ...(confirmed ? { capConfirmed: true } : {}) })
     }
     return { ok: true, receipts: acked }
   }
