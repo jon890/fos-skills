@@ -59,7 +59,7 @@
 //   표시의 꼴은 hooks/step-marks.js 가 소유한다. 조건은 wait 에만 줄 수 있다.
 //   board.ts undo <id>   (그 항목의 마지막 자동 반영 하나를 되돌린다. 아래 「자동 반영 기록」)
 //   board.ts step-check <id> <번호> --run <명령> --expect <글> --pr <N> | step-check <id> <번호> --clear   (아래 「배포 뒤 확인」)
-//   board.ts pr-row <id> <번호> [--row-id R] [--progress 문구] [--wait 문구] [--assign 워크트리] [--drop]   (아래 「PR 줄」)
+//   board.ts pr-row <id> <번호> [--row-id R] [--progress 문구] [--wait 문구] [--assign 워크트리] [--drop] [--detach PR] [--move PR]   (아래 「PR 줄」)
 //   board.ts pr-rows-apply, pr-row-sync, pr-row-merge 와 feature-advance --pr-rows, worker-add --pr-row 는 orch 가 쓴다(아래 「PR 줄」)
 // status: decide(결정 필요) | doing(진행 중) | wait(대기) | done(완료)
 // 진행률은 단계 줄에서 센다. --progress 는 단계로 나타낼 수 없을 때만 쓴다
@@ -107,7 +107,9 @@
 //     옛 줄과 새 줄은 이름으로 맞춘다. 표에서 빠진 줄 가운데 머지된 줄과 끝나지 않은 PR 이 걸린 줄은 남기고, PR 없는 미머지 줄은 지우며 그 줄의 워커 배정도 푼다.
 //     결과 JSON: {"pr-rows": {"created", "kept", "removed", "unassigned"}}. kept 는 열린 PR 이 걸려 표 뒤에 남긴 줄이다.
 //     배정이 풀린 워커 줄에는 pr-row-lost 를 남기고 다시 배정하면 지운다. orch 가 이 표시와 표에서 빠진 미머지 줄을 코디네이터에게 알린다.
-//   worker-add --pr-row <번호> 는 그 줄에, 주지 않으면 가장 앞 미머지 줄에 워커 줄을 배정한다(구현 이후 단계만 가진 --feature-stage 일 때. 단계 줄을 만들지 않는다).
+//   worker-add --pr-row <번호> 는 그 줄에 워커 줄을 배정한다(구현 이후 단계만 가진 --feature-stage 일 때. 단계 줄을 만들지 않는다).
+//     번호가 없으면 PR, 그 워커가 맡던 줄, 브랜치 이름의 -prN, `기능 implementation N/M` 의 N 순으로 고른다. 모두 없으면 줄에 붙이지 않고
+//     결과 JSON 의 pr-row-unpicked 로 알린다. 가장 앞 미머지 줄로 추측하지 않는다.
 //     PR 줄이 모두 머지된 뒤 --feature-stage 가 기능 verify, docs-consolidate 뿐이면 PR 줄에 배정하지 않고 끝나지 않은 같은 단계 줄을 이어받는다(없으면 만든다).
 //     --row-pr <PR> 이나 --pr 의 PR 이 한 줄에 걸려 있으면 그 줄에 붙인다. 번호와 PR 이 가리키는 줄이 다르면 거절한다. 결과 JSON: {"pr-row": {"id", "number", "name"}}.
 //   worker-link --repo <주 checkout 경로> 는 배정된 줄의 prs 에 그 PR 을 더한다.
@@ -118,6 +120,8 @@
 //   pr-row 는 코디네이터가 진행 문구(--progress)와 기다림(--wait)을 적는다. 빈 값은 지운다. 표에서 빠진 줄은 --row-id 로 고른다.
 //   --drop 은 표에서 빠진 줄(--row-id)을 치운다. 그 줄의 PR 을 머지 없이 닫은 뒤에 쓴다. 머지된 PR 이 걸린 줄은 거절한다.
 //     --assign <워크트리> 는 그 워커 줄을 이 줄에 배정하고 워커 줄의 PR 을 줄에 더한다.
+//   --detach <PR> 은 이 줄에서 PR 을 뗀다. --move <PR> 은 PR 을 걸린 줄에서 떼어 이 줄에 건다. 둘 다 머지됨 줄에도 쓴다.
+//     그 PR 을 맡은 워커 줄의 배정도 함께 풀거나 옮기고, 줄과 항목 상태를 다시 맞춘다. 어느 줄에도 없던 PR 은 merged-pr 에 있으면 머지로 적는다.
 //   일반 줄을 쓰는 명령은 PR 줄의 PRn, 이름, 걸린 #번호 를 진행 낱말과 함께 쓴 글이면 stderr 로 pr-row 예시를 알리고 그대로 저장한다.
 //   지문(--if-pr-rev)은 줄의 고정 값, 적용한 설계 커밋, 워커 배정을 본다(modules/work-board/item.ts 의 prRowsRev). view 와 item 의 pr-rev 다.
 //
@@ -130,7 +134,7 @@ import { dirname } from 'node:path'
 import { parseArgs } from 'node:util'
 import { LockTimeout, withFileLock, type Lock } from '../../../modules/file-lock.ts'
 import { FIELDS, GET_FIELDS, LEAD_MARK, adoptsAskStage, stepSource, fieldText, itemTitle, linesRev, normalizeLine, normalizeLines, prRowsRev, type Line } from '../../../modules/work-board/item.ts'
-import { OPEN_ORDER, addRowPr, applyTable, handLineRow, hasPrRows, hiddenStageLine, laterStage, mergeRowPr, pickRow, prRowsOf, rowCore, rowLabel, rowMerged, rowText, rowViews, rowsItemDone, rowsOfPr, rowsProgress, samePr, setWorkerRow, settleRows, type MergedTablePr, type PrRow, type RowMove, type TableRow } from '../../../modules/work-board/pr-rows.ts'
+import { OPEN_ORDER, addRowPr, applyTable, detachRowPr, handLineRow, hasPrRows, hiddenStageLine, laterStage, mergeRowPr, moveRowPr, pickRow, prRowsOf, rowCore, rowLabel, rowMerged, rowText, rowViews, rowsItemDone, rowsOfPr, rowsProgress, samePr, setWorkerRow, settleRows, stagePart, unpickedText, type MergedTablePr, type PrRow, type RowMove, type TableRow } from '../../../modules/work-board/pr-rows.ts'
 import { defaultBoardPath } from '../../../modules/work-board/path.ts'
 import { isBoardPriority } from '../../../modules/work-board/priority.ts'
 import { featureStageLineHead, featureStageOfLine, openFeatureStageLine } from '../../../skills/orch/scripts/core/feature-stages.ts'
@@ -161,7 +165,7 @@ const AUTO_FLAG = /^(merge|link|check):([1-9]\d*)$/
 const AUTO_EXTEND_MS = 60 * 60 * 1000
 const USAGE =
   '사용법: board.ts {set,detail-edit,detail-add,step,steps,mark,del,list,step-edit,step-add,step-mark,view,get,item,items,del-done,clear-done,worker-add,worker-end,worker-set,worker-link,feature-advance,pr-rows-apply,pr-row,pr-row-sync,pr-row-merge,undo,step-check} [id] [status] [--undo] [--title T] [--owner O] [--pr P] [--worktree W] [--branch B] ' +
-  '[--dispatch D] [--keep-current ROLE] [--keep-dispatch D] [--clear] [--exact] [--all] [--except ID,ID] [--if-rev REV] [--create-only] [--event "PR 사건"] [--task URL] [--task-ref REF] [--fill] [--if-task-ref REF] [--progress N/M] [--stages S] [--priority N|none] [--request-from R] [--request-to R] [--issue URL] [--claim 글] [--handoff 번호] [--if-handoff 번호] [--detail D] [--next N] [--auto K:N] [--auto-extend K:N] [--run C] [--expect E] [--pr-rows JSON] [--design 커밋] [--links JSON] [--if-design 커밋] [--if-pr-rev 지문] [--facts JSON] [--pr-row 번호] [--row-pr PR] [--repo R] [--row-id R] [--wait 문구] [--assign W] [--drop] [--file F]'
+  '[--dispatch D] [--keep-current ROLE] [--keep-dispatch D] [--clear] [--exact] [--all] [--except ID,ID] [--if-rev REV] [--create-only] [--event "PR 사건"] [--task URL] [--task-ref REF] [--fill] [--if-task-ref REF] [--progress N/M] [--stages S] [--priority N|none] [--request-from R] [--request-to R] [--issue URL] [--claim 글] [--handoff 번호] [--if-handoff 번호] [--detail D] [--next N] [--auto K:N] [--auto-extend K:N] [--run C] [--expect E] [--pr-rows JSON] [--design 커밋] [--links JSON] [--if-design 커밋] [--if-pr-rev 지문] [--facts JSON] [--pr-row 번호] [--row-pr PR] [--repo R] [--row-id R] [--wait 문구] [--assign W] [--drop] [--detach PR] [--move PR] [--file F]'
 // --help 가 내는 글. 사용법 줄 뒤에 머리 설명을 붙인다
 const HELP = `${USAGE}
 쓰기 잠금: <보드 파일>.lock, 5초 대기, 30초 뒤 넘겨받기. list, steps, view, get, item, items 는 잠그지 않는다.
@@ -183,6 +187,8 @@ const HELP = `${USAGE}
     (PR 줄의 진행 문구와 기다림을 적는다. 빈 값은 지운다. 표에서 빠진 줄은 --row-id 로 고른다)
   board.ts pr-row <id> --row-id R --drop
     (표에서 빠진 줄을 치운다. 그 줄의 PR 을 머지 없이 닫은 뒤에 쓴다)
+  board.ts pr-row <id> <번호> (--detach PR | --move PR) [--repo R]
+    (잘못 붙은 PR 을 이 줄에서 떼거나 이 줄로 옮긴다. 머지됨 줄에도 쓴다)
   board.ts pr-rows-apply <id> --pr-rows JSON --design 커밋 [--if-design 앞 커밋] [--pr N] [--links JSON]   (설계의 PR 나눔 표로 PR 줄을 다시 맞춘다. --links 는 줄에 PR 과 머지를 적는다)
   board.ts pr-row-merge <id> --pr N [--repo R] [--if-pr-rev 지문]   (PR 줄에 걸린 PR 의 머지를 반영한다)
   board.ts pr-row-sync <id> --facts JSON   (PR 줄의 자동 상태를 갱신한다)
@@ -369,6 +375,32 @@ function applyDesign(item: Item, raw: string, commit: string, mergedPr?: MergedT
   return { 'pr-rows': { created: applied.created.map(briefRow), kept: applied.kept.map(briefRow), removed: applied.removed.map(briefRow), unassigned: applied.unassigned } }
 }
 
+// pr-row --detach, --move. 줄의 PR 을 떼거나 이 줄로 옮기고, 그 PR 을 맡은 worker 줄의 배정도 함께 옮긴다.
+// 어느 줄에도 없던 PR 을 옮기면 항목의 merged-pr 에 있을 때 머지로 적는다
+function fixRowPr(item: Item, id: string, row: PrRow, a: Args) {
+  const repo = a.repo ?? ''
+  const number = Number(a.detach ?? a.move)
+  const owners = (rowIds: string[]) => workerRowsOf(item).filter((worker) => typeof worker['pr-row'] === 'string' && rowIds.includes(worker['pr-row'] as string) &&
+    Number(String(worker.pr ?? '').replace(/\D/g, '')) === number)
+  if (a.detach !== undefined) {
+    const workers = owners([row.id])
+    if (!detachRowPr(row, repo, number)) throw new Refused(`PR #${number} 는 이 줄에 걸려 있지 않다: ${id} ${rowLabel(row) || row.name}`)
+    for (const worker of workers) setWorkerRow(worker, { via: 'release', lost: false })
+    settleRows(item)
+    settleStatus(item)
+    return { 'pr-row': { ...briefRow(row), text: rowText(row), detached: number, status: item.status } }
+  }
+  const merged = mergedPrs(item).has(String(number))
+  const fromIds = rowsOfPr(item, repo, number).filter((one) => one !== row).map((one) => one.id)
+  const workers = owners(fromIds)
+  const { from, changed } = moveRowPr(item, row, repo, number, merged)
+  if (!changed) throw new Refused(`PR #${number} 는 이미 이 줄에만 걸려 있다: ${id} ${rowLabel(row) || row.name}`)
+  for (const worker of workers) setWorkerRow(worker, { via: 'restore', rowId: row.id })
+  settleRows(item)
+  settleStatus(item)
+  return { 'pr-row': { ...briefRow(row), text: rowText(row), moved: number, from: from.map(briefRow), status: item.status } }
+}
+
 function settleStatus(item: Item): void {
   if (!hasPrRows(item) || item.status === 'decide') return
   if (rowsItemDone(item, openStepCount(item))) { item.status = 'done'; delete item.worktree }
@@ -543,6 +575,8 @@ type Args = {
   wait?: string
   assign?: string
   drop?: boolean
+  detach?: string
+  move?: string
   fields: Partial<Record<(typeof FIELDS)[number], string>>
   priority?: string
   detail?: string[]
@@ -613,9 +647,11 @@ function parse(argv: string[]): Args | 'help' {
     wait: { type: 'string' },
     assign: { type: 'string' },
     drop: { type: 'boolean' },
+    detach: { type: 'string' },
+    move: { type: 'string' },
   } as const
   // PR 줄 옵션은 온 이름으로만 받아 기존 줄임말(--w 는 --worktree, --d 는 여러 옵션)을 지킨다
-  const ROW_OPTIONS = ['pr-rows', 'design', 'links', 'if-design', 'if-pr-rev', 'facts', 'pr-row', 'row-pr', 'repo', 'row-id', 'wait', 'assign', 'drop']
+  const ROW_OPTIONS = ['pr-rows', 'design', 'links', 'if-design', 'if-pr-rev', 'facts', 'pr-row', 'row-pr', 'repo', 'row-id', 'wait', 'assign', 'drop', 'detach', 'move']
   // feature-advance 옵션은 온 이름으로 받아 기존 줄임말(예: --s 는 --stages)을 지킨다.
   const args = expand(argv, [...Object.keys(options), 'help'], ['undo', 'exact', 'all', 'fill', 'help', 'clear', 'create-only', 'final', 'feature-report', 'drop'], ['done', 'add', 'status', 'final', 'report', 'feature-report', ...ROW_OPTIONS])
   // argparse 처럼 다른 인자가 틀려도 -h 나 --help(줄임 포함)가 `--` 앞에 있으면 도움말이 먼저다
@@ -670,7 +706,9 @@ function parse(argv: string[]): Args | 'help' {
   if (cmd === 'pr-row-sync' && (!id || status !== undefined || values.facts === undefined)) throw new Error('pr-row-sync 에는 id 와 --facts 가 필요하다')
   if (values.facts !== undefined && cmd !== 'pr-row-sync') throw new Error('--facts 는 pr-row-sync 에만 쓴다')
   if (cmd === 'pr-row' && (!id || (status === undefined) === (values['row-id'] === undefined) || (status !== undefined && !/^[1-9]\d*$/.test(status)) ||
-      [values.progress, values.wait, values.assign, values.drop].every((value) => value === undefined))) throw new Error('pr-row 에는 id, 줄 번호(표에서 빠진 줄은 --row-id)와 --progress, --wait, --assign, --drop 가운데 하나가 필요하다')
+      [values.progress, values.wait, values.assign, values.drop, values.detach, values.move].every((value) => value === undefined))) throw new Error('pr-row 에는 id, 줄 번호(표에서 빠진 줄은 --row-id)와 --progress, --wait, --assign, --drop, --detach, --move 가운데 하나가 필요하다')
+  if ((values.detach !== undefined || values.move !== undefined) && (cmd !== 'pr-row' || (values.detach !== undefined && values.move !== undefined) || !/^#?[1-9]\d*$/.test(values.detach ?? values.move ?? '') ||
+      [values.progress, values.wait, values.assign, values.drop].some((value) => value !== undefined))) throw new Error('--detach, --move 는 pr-row 에 PR 번호 하나를 주고 다른 고침 옵션과 함께 쓰지 않는다')
   if (values.drop && (cmd !== 'pr-row' || values['row-id'] === undefined || [values.progress, values.wait, values.assign].some((value) => value !== undefined))) throw new Error('--drop 은 pr-row 에 --row-id 와만 쓴다')
   if ([values['row-id'], values.wait, values.assign].some((value) => value !== undefined) && cmd !== 'pr-row') throw new Error('--row-id, --wait, --assign 은 pr-row 에만 쓴다')
   if (values['row-pr'] !== undefined && (cmd !== 'worker-add' || !/^[1-9]\d*$/.test(values['row-pr']))) throw new Error('--row-pr 은 worker-add 에 번호 하나를 준다')
@@ -700,7 +738,8 @@ function parse(argv: string[]): Args | 'help' {
   for (const key of FIELDS) if (values[key] !== undefined) fields[key] = values[key]
   const auto = autoValue === undefined ? undefined : { kind: AUTO_FLAG.exec(autoValue)![1], pr: AUTO_FLAG.exec(autoValue)![2], extend: values['auto-extend'] !== undefined }
   return { auto, cmd, id, status: values.status ?? status, text, featureSteps: values['feature-steps'], todoSteps: values['todo-steps'], featureStages: values['feature-stage'], advanceDone: values.done, advanceAdd: values.add, advanceFinal: values.final, report: values.report, featureReport: values['feature-report'], dispatch: values.dispatch, keepCurrent: values['keep-current'], keepDispatch: values['keep-dispatch'], clear: values.clear, run: values.run, expect: values.expect, fill: values.fill, ifTaskRef: values['if-task-ref'], undo: values.undo ?? false, exact: values.exact ?? false, all: values.all ?? false, except: values.except?.split(',').map((one) => one.trim()).filter(Boolean), ifRev: values['if-rev'], ifHandoff: values['if-handoff'], createOnly: values['create-only'], event: values.event, condition, fields, priority: values.priority, detail: values.detail, next: values.next, file: values.file,
-    prRows: values['pr-rows'], design: values.design, links: values.links, ifDesign: values['if-design'], ifPrRev: values['if-pr-rev'], facts: values.facts, prRow: values['pr-row'], rowPr: values['row-pr'], repo: values.repo, rowId: values['row-id'], wait: values.wait, assign: values.assign, drop: values.drop === true }
+    prRows: values['pr-rows'], design: values.design, links: values.links, ifDesign: values['if-design'], ifPrRev: values['if-pr-rev'], facts: values.facts, prRow: values['pr-row'], rowPr: values['row-pr'], repo: values.repo, rowId: values['row-id'], wait: values.wait, assign: values.assign, drop: values.drop === true,
+    detach: values.detach?.replace('#', ''), move: values.move?.replace('#', '') }
 }
 
 // pr 칸과 merged-pr 칸의 저장 값. PR 번호 하나면 숫자, 여럿이면 「492, 495」 문자열이다. PR 번호만 든 값이 아니면 그대로 둔다
@@ -1310,8 +1349,10 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
     if (!item) throw new Refused(`항목이 없다: ${id}`)
     if (!hasPrRows(item)) throw new Refused(`PR 줄이 없는 항목이다: ${id}. PR 줄은 PR 나눔 표가 있는 설계 PR 이 머지될 때 생긴다`)
     const row = pickRow(item, a.rowId !== undefined ? { rowId: a.rowId } : { number: Number(a.status) })
-    if (typeof row === 'string') throw new Refused(row)
-    if (rowMerged(row)) throw new Refused(`머지된 PR 줄은 고치지 않는다: ${id} ${rowLabel(row) || row.name}`)
+    if (typeof row === 'string' || row === null) throw new Refused(row ?? `PR 줄을 고르지 못했다: ${id}`)
+    // 잘못 붙은 PR 을 떼거나 옮기는 일은 머지로 표시된 줄에도 한다. 잘못 붙은 머지 PR 이 줄을 머지됨으로 만든 경우를 바로잡는다
+    if (a.detach !== undefined || a.move !== undefined) return fixRowPr(item, id, row, a)
+    if (rowMerged(row)) throw new Refused(`머지된 PR 줄은 고치지 않는다: ${id} ${rowLabel(row) || row.name}. 잘못 붙은 PR 은 --detach 나 --move 로 고친다`)
     if (a.drop) {
       // 표에서 빠진 줄의 PR 을 머지 없이 닫은 뒤 코디네이터가 그 줄을 치운다. 남겨 두면 그 줄이 항목 완료를 계속 막는다
       if (row.number !== null) throw new Refused(`PR 나눔 표에 있는 줄은 치우지 않는다: ${id} ${rowLabel(row)}. 설계의 표에서 먼저 뺀다`)
@@ -1391,6 +1432,8 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
     const work = (row: Worker) => ['impl', 'follow'].includes(row.role)
     let assigned: PrRow | undefined
     let move: RowMove | undefined
+    // 줄을 고를 근거가 없어 붙이지 않았을 때 알릴 글
+    let unpicked: string | undefined
     if (a.cmd === 'worker-add') {
       if (!('workers' in item) && a.keepCurrent && typeof item.worktree === 'string' && item.worktree.trim()) {
         const working = Boolean(item.worktree && a.keepDispatch)
@@ -1426,13 +1469,20 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
         if (toRow) {
           // --row-pr 이 없으면 worker 의 PR(--pr 의 번호 하나)이 이미 걸린 줄을 찾는다. 배정과 실제 PR 연결이 다른 줄을 가리키지 않게 한다
           const ownPr = /^#?[1-9]\d*$/.test(String(a.fields.pr ?? '').trim()) ? Number(String(a.fields.pr).replace('#', '')) : undefined
+          // 지시서 pr_row, PR, 이미 맡은 줄, 브랜치 이름의 -prN, 설계 PR 나눔 번호 순이다. 근거가 없으면 가장 앞 줄로 추측하지 않는다
           const picked = pickRow(item, { number: a.prRow === undefined ? undefined : Number(a.prRow), pr: a.rowPr === undefined ? ownPr : Number(a.rowPr), repo: a.repo,
-            keep: changedBranch ? undefined : row['pr-row'] })
+            keep: changedBranch ? undefined : row['pr-row'], branch: a.fields.branch ?? row.branch, part: stagePart(a.featureStages) })
           if (typeof picked === 'string') throw new Refused(`${picked}: ${id}`)
-          if (rowMerged(picked)) throw new Refused(`PR 줄 ${rowLabel(picked) || picked.name} 은 이미 머지됐다: ${id}`)
-          // 배정과 옛 값 정리는 이번에 준 PR 을 적은 뒤 setWorkerRow 가 한다
-          assigned = picked
-          move = { via: 'stage', row: picked, repo: a.repo ?? '', changedBranch, givenPr: a.fields.pr !== undefined }
+          if (picked === null) {
+            // worker 줄은 남기고 줄에는 붙이지 않는다. 코디네이터가 pr-row --assign 으로 붙인다
+            if (row['pr-row']) setWorkerRow(row, { via: 'release', lost: false })
+            unpicked = unpickedText(id, row.worktree)
+          } else {
+            if (rowMerged(picked)) throw new Refused(`PR 줄 ${rowLabel(picked) || picked.name} 은 이미 머지됐다: ${id}`)
+            // 배정과 옛 값 정리는 이번에 준 PR 을 적은 뒤 setWorkerRow 가 한다
+            assigned = picked
+            move = { via: 'stage', row: picked, repo: a.repo ?? '', changedBranch, givenPr: a.fields.pr !== undefined }
+          }
           item.status = 'doing'
           delete item['feature-final-pr']
           delete item['feature-final-report']
@@ -1496,7 +1546,7 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
         const linked = target === undefined ? [] : rowsOfPr(item, a.repo ?? '', Number(target))
         if (a.prRow !== undefined || linked.length === 1) {
           const picked = pickRow(item, { number: a.prRow === undefined ? undefined : Number(a.prRow), pr: target === undefined ? undefined : Number(target), repo: a.repo })
-          if (typeof picked === 'string') throw new Refused(`${picked}: ${id}`)
+          if (typeof picked === 'string' || picked === null) throw new Refused(`${picked ?? '고를 PR 줄이 없다'}: ${id}`)
           assigned = picked
           move = { via: 'worker', row: picked, repo: a.repo ?? '', changedBranch, givenPr: a.fields.pr !== undefined, byNumber: a.prRow !== undefined }
         }
@@ -1534,7 +1584,7 @@ function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } |
     }
     // 워커 배정이 바뀌면 작업 중과 계획 전이 갈린다
     if (hasPrRows(item)) settleRows(item)
-    return assigned ? { 'pr-row': briefRow(assigned) } : true
+    return assigned ? { 'pr-row': briefRow(assigned) } : unpicked ? { 'pr-row-unpicked': unpicked } : true
   }
   if (a.cmd === 'item' || a.cmd === 'get') {
     const item = find(board, id)

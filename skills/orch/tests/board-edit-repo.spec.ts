@@ -212,3 +212,12 @@ test('orch board pr-row 는 PR 줄의 진행 문구와 기다림을 따로 고�
   refused(['pr-row', 'x', '1'], /사용법/, 2)
   refused(['step', 'x', '9', 'done', '--wait', '다른 명령'], /사용법/, 2)
 })
+
+test('orch board pr-row --detach, --move 는 잘못 붙어 머지됨이 된 줄에서 PR 을 떼거나 다른 줄로 옮긴다', () => {
+  const row = (id: string, number: number, name: string, extra: Record<string, unknown> = {}) => ({ id, number, name, requirements: [], after: [], status: '계획 전', prs: [], ...extra })
+  save([item({ 'pr-rows': [row('r1', 1, '저장', { status: '머지됨', prs: [{ repo: '', number: 1682, merged: true }] }), row('r2', 2, '화면')] })])
+  ok(['pr-row', 'x', '2', '--move', '1682'], 'BOARD-PR-ROW x moved #1682 PR2 화면 #1682 · 머지됨')
+  ok(['pr-row', 'x', '2', '--detach', '1682'], 'BOARD-PR-ROW x detached #1682 PR2 화면 · 계획 전')
+  refused(['pr-row', 'x', '2', '--detach', '1682'], /걸려 있지 않다/)
+  refused(['pr-row', 'x', '2', '--detach', '1', '--move', '2'], /사용법|--detach/, 2)
+})

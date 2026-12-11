@@ -184,11 +184,13 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
     const working = (listed && !listed.ok) || (row && isLive(row) && !workerEnds([row], new Set(), new Set([prior!.dispatch]))[prior!.dispatch])
     return ['--keep-current', role, ...(working ? ['--keep-dispatch', prior!.dispatch] : [])]
   }
-  // 보드 명령이 worker 줄을 PR 줄에 배정했으면 결과에 그 줄을 남긴다
+  // 보드 명령이 worker 줄을 PR 줄에 배정했으면 결과에 그 줄을 남긴다. 고를 근거가 없어 붙이지 않았으면 그 이유를 알린다
   function noteRow(stdout: string): void {
     try {
-      const row = JSON.parse(stdout.trim().split('\n').at(-1) || '{}')['pr-row']
+      const result = JSON.parse(stdout.trim().split('\n').at(-1) || '{}')
+      const row = result['pr-row']
       if (row && typeof row.name === 'string' && remembered.value) remembered.value.prRow = { number: typeof row.number === 'number' ? row.number : null, name: row.name }
+      if (typeof result['pr-row-unpicked'] === 'string') process.stderr.write(`BOARD-PR-ROW-UNPICKED ${result['pr-row-unpicked']}\n`)
     } catch { /* 결과 JSON 이 없는 명령이다 */ }
   }
   // rowPr 은 이 worker 가 이어서 다루는 PR 이다. 그 PR 이 걸린 PR 줄의 배정을 유지한다
@@ -259,7 +261,7 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
       ...(feature ? ['--feature', feature, '--feature-repo', root] : []),
       ...taskArgs.filter((arg, index) => index !== 0 || arg !== '--fill'),
       ...featureStages.flatMap((stage) => ['--feature-stage', `기능 ${featureStageText(stage)}`]),
-      // 지시서의 `PR 줄:` 번호. 없으면 보드 명령이 가장 앞 미머지 줄을 고른다
+      // 지시서의 `PR 줄:` 번호. 없으면 보드 명령이 브랜치 이름의 -prN, 설계 PR 나눔 번호 순으로 고르고, 근거가 없으면 붙이지 않는다
       ...(prRow !== null && hasPrRows(item) ? ['--pr-row', String(prRow)] : [])])
     return r
   }

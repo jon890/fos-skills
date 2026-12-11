@@ -96,7 +96,7 @@ test('설계와 구현을 함께 담은 머지에서 존재하지 않는 줄을 
   assert.deepEqual(item(file, 'a'), before)
 }))
 
-test('구현 워커를 띄우면 번호를 주지 않았을 때 가장 앞 미머지 줄에, 줬을 때 그 줄에 붙고 결과에 줄이 보인다', () => withBoard((file) => {
+test('구현 워커를 띄우면 번호를 주지 않았을 때 설계 PR 나눔 번호(implementation N/M 의 N) 줄에, 줬을 때 그 줄에 붙고 결과에 줄이 보인다', () => withBoard((file) => {
   applyDesign(file)
   const first = impl(file, 'w1', '기능 implementation 1/3')
   assert.equal(first.code, 0, first.stderr)
@@ -127,6 +127,67 @@ test('없는 PR 줄 번호와 이미 머지된 줄로는 워커를 띄우지 않
   const mixed = impl(file, 'w8', '기능 technical-design', ['--feature-stage', '기능 implementation 1/3'])
   assert.equal(mixed.code, 1)
   assert.match(mixed.stderr, /함께 맡기지 않는다/)
+}))
+
+test('지시서 번호도 브랜치 이름의 -prN 도 설계 나눔 번호도 없는 기능 단계 worker 는 줄에 붙이지 않고 worker 줄만 남긴 채 이유를 알린다', () => withBoard((file) => {
+  applyDesign(file)
+  const r = run(file, ['worker-add', 'a', 'impl', '--worktree', 'wv', '--branch', 'jon890/a-verify', '--dispatch', 'd-wv', '--feature-stage', '기능 verify'])
+  assert.equal(r.code, 0, r.stderr)
+  assert.match(JSON.parse(r.stdout)['pr-row-unpicked'], /PR 줄을 고를 근거.*orch board pr-row a <번호> --assign wv/)
+  const worker = (item(file, 'a').workers as Record<string, unknown>[]).find((one) => one.worktree === 'wv')!
+  assert.deepEqual([worker.status, worker['pr-row'], worker['feature-steps']], ['working', undefined, undefined])
+  // 어느 줄도 작업 중이 되지 않는다. 예전에는 1번 줄에 붙었다
+  assert.deepEqual(rows(file).map((row) => row.status), ['계획 전', '차례 전', '차례 전'])
+}))
+
+test('지시서 번호가 없으면 브랜치 이름의 -prN 줄에 붙고, 설계 나눔 번호보다 브랜치 이름이 앞선다', () => withBoard((file) => {
+  applyDesign(file)
+  const r = run(file, ['worker-add', 'a', 'impl', '--worktree', 'w3', '--branch', 'jon890/a-pr3', '--dispatch', 'd-w3', '--feature-stage', '기능 implementation 2/3'])
+  assert.equal(r.code, 0, r.stderr)
+  assert.equal(JSON.parse(r.stdout)['pr-row'].id, 'r3')
+}))
+
+test('잘못 붙어 머지됨이 된 줄에서 PR 을 떼면 줄이 머지 전으로 돌아가고 그 PR 을 맡은 worker 의 배정이 풀리며, 끝났던 항목이 진행 중으로 돌아간다', () => withBoard((file) => {
+  ok(file, ['feature-advance', 'a', '--pr', '77', '--done', '2', '--status', 'doing', '--if-rev', view(file).rev, '--pr-rows', table([1, '저장', []]), '--design', 'c1'])
+  impl(file, 'w1', '기능 implementation 1/1')
+  ok(file, ['worker-link', 'a', '--worktree', 'w1', '--pr', '1682'])
+  ok(file, ['pr-row-merge', 'a', '--pr', '1682'])
+  assert.equal(item(file, 'a').status, 'done')
+  // 머지됨 줄의 다른 고침은 그대로 거절하고 떼기와 옮기기를 알린다
+  refused(file, ['pr-row', 'a', '1', '--wait', '확인'], /머지된 PR 줄은 고치지 않는다.*--detach 나 --move/)
+  const out = JSON.parse(ok(file, ['pr-row', 'a', '1', '--detach', '1682']).stdout)['pr-row']
+  assert.deepEqual([out.detached, out.status], [1682, 'doing'])
+  assert.deepEqual(rows(file).map((row) => [row.status, row.prs.length]), [['계획 전', 0]])
+  const worker = (item(file, 'a').workers as Record<string, unknown>[]).find((one) => one.worktree === 'w1')!
+  assert.equal(worker['pr-row'], undefined)
+  refused(file, ['pr-row', 'a', '1', '--detach', '1682'], /PR #1682 는 이 줄에 걸려 있지 않다/)
+}))
+
+test('PR 을 다른 줄로 옮기면 걸린 줄에서 떼어 옮기고, 어느 줄에도 없던 머지된 PR 은 머지로 걸어 그 줄을 머지됨으로 만든다', () => withBoard((file) => {
+  applyDesign(file)
+  // handoff-screen 사례: 문서 PR #1682 가 1번 줄에 붙고 머지된 구현 PR #1665 는 어느 줄에도 없다
+  impl(file, 'w1', '기능 implementation 1/3')
+  ok(file, ['worker-link', 'a', '--worktree', 'w1', '--pr', '1682'])
+  ok(file, ['pr-row-merge', 'a', '--pr', '1682'])
+  // #1665 는 머지를 항목에 반영했지만 줄을 찾지 못해 merged-pr 에만 남았다
+  write(file, { ...item(file, 'a'), 'merged-pr': '77, 1682, 1665' })
+  const moved = JSON.parse(ok(file, ['pr-row', 'a', '3', '--move', '#1682']).stdout)['pr-row']
+  assert.deepEqual([moved.moved, moved.from.map((row: Row) => row.id)], [1682, ['r1']])
+  const worker = (item(file, 'a').workers as Record<string, unknown>[]).find((one) => one.worktree === 'w1')!
+  assert.equal(worker['pr-row'], 'r3')
+  ok(file, ['pr-row', 'a', '1', '--move', '1665'])
+  assert.deepEqual(rows(file).map((row) => [row.status, row.prs.map((pr) => [pr.number, pr.merged === true])]),
+    [['머지됨', [[1665, true]]], ['계획 전', []], ['머지됨', [[1682, true]]]])
+  refused(file, ['pr-row', 'a', '1', '--move', '1665'], /이미 이 줄에만 걸려 있다/)
+}))
+
+test('PR 줄의 --detach 와 --move 는 PR 번호 하나만 받고 서로나 다른 고침 옵션과 함께 쓰지 않는다', () => withBoard((file) => {
+  applyDesign(file)
+  for (const args of [['--detach', '12', '--move', '13'], ['--detach', 'x'], ['--move', '13', '--wait', '확인']]) {
+    const r = run(file, ['pr-row', 'a', '1', ...args])
+    assert.equal(r.code, 2, `${args.join(' ')}: ${r.stderr}`)
+  }
+  assert.equal(run(file, ['worker-add', 'a', 'impl', '--worktree', 'w', '--detach', '12']).code, 2)
 }))
 
 test('워커의 PR 을 연결하면 그 줄에 걸리고, 자동 상태 갱신이 CI 대기, 리뷰 대기, 머지 대기, 사용자 결정 대기를 적는다', () => withBoard((file) => {
@@ -240,7 +301,7 @@ test('PR 줄이 모두 머지된 뒤 기능 docs-consolidate worker 를 띄우�
   assert.equal(saved.details.filter((step) => step.text.endsWith('기능 docs-consolidate')).length, 1)
   assert.equal(saved.status, 'doing')
   // 구현 단계는 PR 줄이 모두 머지됐으면 그대로 거절한다
-  refused(file, ['worker-add', 'a', 'impl', '--worktree', 'w3', '--branch', 'b-w3', '--dispatch', 'd-w3', '--feature-stage', '기능 implementation 1/1'], /머지되지 않은 PR 줄이 없다/)
+  refused(file, ['worker-add', 'a', 'impl', '--worktree', 'w3', '--branch', 'b-w3', '--dispatch', 'd-w3', '--feature-stage', '기능 implementation 1/1'], /PR1 은 이미 머지됐다/)
 }))
 
 test('PR 나눔 표가 바뀌면 이름이 같은 줄은 워커와 PR 을 가진 채 새 번호로 옮기고, 열린 PR 이 걸린 빠진 줄은 끝에 남는다', () => withBoard((file) => {
