@@ -1,5 +1,8 @@
 // orch 가 쓰는 보드 경로: 명시 값, finish.board, work-board 기본 위치 순서다.
+// finish.board 가 옛 위치(.omc/...)를 가리키는데 그 파일이 없고 같은 루트의 .orch/board.json 이 있으면 새 파일을 쓴다.
+// 옛 설정을 그대로 둔 저장소를 다른 저장소에서 띄울 때 보드를 못 읽던 일을 막는다. staleBoardSetting 이 고칠 설정을 알린다.
 // config 가 paths 를 읽으므로 설정을 읽는 경로 함수는 이 모듈에 둔다.
+import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -24,7 +27,30 @@ export function boardPath(repo: string, explicit?: string | null): string {
     value = configured as string | undefined
   }
   if (!value) return defaultBoardPath(real(repo))
-  return resolveBoardSetting(repo, value)
+  const path = resolveBoardSetting(repo, value)
+  return explicit ? path : movedBoard(path) ?? path
+}
+
+// 옛 위치의 보드 파일이 없고 같은 루트에 새 위치(BOARD_PATHS[0]) 파일이 있으면 그 경로, 아니면 null
+function movedBoard(path: string): string | null {
+  if (existsSync(path)) return null
+  const root = legacyBoardRoot(path)
+  if (!root) return null
+  const fresh = join(root, BOARD_PATHS[0])
+  return existsSync(fresh) ? fresh : null
+}
+
+// finish.board 가 없는 옛 위치를 가리켜 새 위치를 대신 읽으면 [설정 값, 읽은 경로], 아니면 null
+export function staleBoardSetting(repo: string): [string, string] | null {
+  let configured: unknown
+  try {
+    configured = loadConfig(repo).finish?.board
+  } catch {
+    return null
+  }
+  if (typeof configured !== 'string' || !configured) return null
+  const fresh = movedBoard(resolveBoardSetting(repo, configured))
+  return fresh ? [configured, fresh] : null
 }
 
 export function resolveBoardSetting(repo: string, value: string): string {

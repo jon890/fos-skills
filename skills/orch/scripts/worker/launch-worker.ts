@@ -188,7 +188,7 @@ import { artifactBoardId, boardQuery, readBoard, registerBoard } from '../lib/bo
 import { findBoardItem, isNextStageMismatch } from '../core/board-find.ts'
 import { prNumbers } from '../core/board-pr-stages.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
-import { boardPath } from '../lib/board-file.ts'
+import { boardPath, staleBoardSetting } from '../lib/board-file.ts'
 import { startCheck, syncClaim } from '../lib/claims.ts'
 import { featureStageText } from '../core/feature-stages.ts'
 import { issueLine } from '../core/issue-text.ts'
@@ -533,6 +533,8 @@ function loopSource(a: Args, specPath: string): string[] {
 export async function claimStartRefusal(repo: string, id: string | undefined): Promise<string | null> {
   if (!id) return null
   const board = boardPath(repo)
+  const stale = staleBoardSetting(repo)
+  if (stale) err(`경고: ${repo} 의 설정 finish.board(${stale[0]})에 파일이 없어 ${stale[1]} 를 읽는다. 코디네이터가 그 저장소의 finish.board 를 고치거나 지운다(orch doctor 의 MISSING-BOARD)`)
   const read = () => readBoard(board).find((row) => row.id === id) as Record<string, unknown> | undefined
   let item: Record<string, unknown> | undefined
   try {

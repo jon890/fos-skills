@@ -99,7 +99,7 @@ orch config unset contracts.merge_command contracts.paths
 | `finish` | `task_pattern` | 문자열이나 null. 비지 않으면 Python 정규식이고 캡처가 있어야 한다. PR 제목에서 업무 번호를 뽑는다. 첫 그룹이 번호다. 마지막 PR 판정([`cleanup.md`](cleanup.md) 의 「마지막 PR 판정」)이 쓴다 |
 | `finish` | `spec_task_pattern` | 문자열이나 null. 비지 않으면 Python 정규식이고 캡처가 있어야 한다. 지시서의 줄에서 업무 번호를 뽑는다. 첫 그룹이 번호다. 마지막 PR 판정이 같은 업무의 남은 지시서를 찾는다. `specs_dir` 를 두면 함께 둔다 |
 | `finish` | `complete`, `intermediate` | 참거짓. 둘을 함께 true 로 둘 수 없다. true 면 모든 PR 을 판정 없이 마지막(`--complete`)이나 중간(`--intermediate`)으로 본다. 보통은 두지 않는다 |
-| `finish` | `board`, `board_bin`, `board_id` | `board`는 보드 파일 경로다. 상대경로는 주 checkout 기준이고 생략하면 Git 루트 또는 홈의 `.orch/board.json`을 사용한다. `board_bin`은 보드 명령, `board_id`는 지정할 보드 항목 id로 문자열 또는 null이다. 마무리가 `pr` 필드나 브랜치로 항목을 찾아 마지막 PR에서 done으로 바꾼다. 직접 줄 때는 `--board-item 101=ITEM`이다 |
+| `finish` | `board`, `board_bin`, `board_id` | `board`는 보드 파일 경로다. 상대경로는 주 checkout 기준이고 생략하면 Git 루트 또는 홈의 `.orch/board.json`을 사용한다. 옛 위치(`.omc/...`)를 가리키는데 그 파일이 없고 같은 루트에 `.orch/board.json`이 있으면 그 파일을 읽고, worker 띄우기가 설정을 고치라고 경고한다. `board_bin`은 보드 명령, `board_id`는 지정할 보드 항목 id로 문자열 또는 null이다. 마무리가 `pr` 필드나 브랜치로 항목을 찾아 마지막 PR에서 done으로 바꾼다. 직접 줄 때는 `--board-item 101=ITEM`이다 |
 | `finish` | `specs_dir` | 문자열. 지시서 폴더. 마지막 PR 이면 그 PR 브랜치의 지시서를 지운다. 마지막 PR 판정이 같은 업무의 남은 지시서를 여기서 찾는다 |
 | `finish` | `sweep_arg` | 문자열 목록(빈 목록과 빈 문자열 허용). 정리 명령에 넘길 인자 |
 | `finish` | `merge_timeout`, `deploy_timeout`, `poll_interval` | null, 또는 양수인 유한한 수나 그렇게 읽히는 문자열. `poll_interval` 은 타이머 상한 이하 |
