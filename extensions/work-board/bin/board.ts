@@ -1131,7 +1131,7 @@ function restoreRows(item: Item, before: Snap): void {
 
 type View = ReturnType<typeof itemView>
 // 읽기는 false, 기존 쓰기는 true, 결과를 내는 쓰기는 잠금 안에서 만든 항목 값이다.
-function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } | { 'pr-row': unknown } | { deleted: unknown[] } | { undone: { id: string; kind: string; pr: string } } | { check: Record<string, unknown> } | { cleared: ClearResult[]; skipped: { id: unknown; reason: string }[] } | 'empty' {
+function apply(a: Args, board: Board): boolean | View | { 'pr-rows': unknown } | { 'pr-row': unknown } | { 'pr-row-unpicked': string } | { deleted: unknown[] } | { undone: { id: string; kind: string; pr: string } } | { check: Record<string, unknown> } | { cleared: ClearResult[]; skipped: { id: unknown; reason: string }[] } | 'empty' {
   if (a.cmd === 'items') {
     const statuses = a.id === undefined ? null : a.id.split(',').map((value) => value.trim())
     const invalid = statuses?.find((value) => !STATUSES.includes(value))
