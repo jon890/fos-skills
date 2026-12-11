@@ -697,7 +697,8 @@ function linkFrom(dir: string, path: string) {
 }
 
 function encodeLinkPart(part: string) {
-  return part.replace(/[ ()<>]/g, (c) => encodeURIComponent(c));
+  // %, #, ? 는 파일 이름이면 인코딩한다. 그대로 두면 앵커나 쿼리 구분자로 읽힌다
+  return part.replace(/[ ()<>%#?]/g, (c) => encodeURIComponent(c));
 }
 
 function byName(a: AdrFile, b: AdrFile) {
@@ -1336,7 +1337,9 @@ function resolveRepo(fromFile: string, pathPart: string): string | null {
 
 function linkTo(fromFile: string, toFile: string, suffix: string): string {
   const relPath = posix.relative(posix.dirname(fromFile), toFile);
-  const encoded = (relPath === "" ? posix.basename(toFile) : relPath).split("/").map(encodeLinkPart).join("/");
+  // 대상이 링크한 파일의 폴더 자체면 빈 경로 대신 점 경로를 쓴다
+  if (relPath === "") return (toFile.endsWith("/") ? "./" : ".") + suffix;
+  const encoded = relPath.split("/").map(encodeLinkPart).join("/") + (toFile.endsWith("/") ? "/" : "");
   return encoded + suffix;
 }
 
@@ -1476,6 +1479,8 @@ function markerPointsAt(text: string, fromFile: string, targetPath: string): boo
     for (const link of inlineLinks(line)) {
       const bracket = line.indexOf("[", link.start);
       if (bracket < 0 || line[bracket] !== "[") continue;
+      // 색인(metaOf)은 링크 글에 ADR 식별자가 있어야 대체 관계로 읽는다
+      if (!/ADR-[A-Za-z]*\d/.test(link.text)) continue;
       const local = splitLinkTarget(link.target);
       if (local && resolveRepo(fromFile, local.path) === targetPath) return true;
     }

@@ -1173,6 +1173,33 @@ describe("supersede", () => {
     assert.match(readFileSync(join(root, "docs/adr/INDEX.md"), "utf8"), /\[ADR-001\]\(superseded\/001-a\.md\).*ADR-002/);
   });
 
+  test("옮긴 파일의 링크가 새 위치의 현재 폴더면 점 경로로, 파일 이름의 #과 %는 인코딩해 고친다", () => {
+    const root = repo({
+      "docs/adr/001-a.md": adr("ADR-001", "가", "[보관 목록](superseded/) [가이드](../C%23.md) [비율](../50%25.md#adr-x)\n"),
+      "docs/adr/002-b.md": adr("ADR-002", "새 결정", "- **대체**: [ADR-001](001-a.md)\n"),
+      "docs/adr/superseded/README.md": "# 보관\n",
+      "docs/C#.md": "# 가이드\n",
+      "docs/50%.md": "# ADR X\n",
+    });
+    const done = run(root, "supersede", "docs/adr/001-a.md", "--by", "docs/adr/002-b.md");
+    assert.equal(done.code, 0, `${done.out.join("\n")}\n${done.err}`);
+    assert.match(
+      readFileSync(join(root, "docs/adr/superseded/001-a.md"), "utf8"),
+      /\[보관 목록\]\(\.\/\) \[가이드\]\(\.\.\/\.\.\/C%23\.md\) \[비율\]\(\.\.\/\.\.\/50%25\.md#adr-x\)/,
+    );
+  });
+
+  test("기존 대체된 부분 링크의 글에 ADR 식별자가 없으면 색인이 읽는 대체 표시를 더 넣는다", () => {
+    const root = repo({
+      "docs/adr/001-a.md": adr("ADR-001", "가", "- **대체된 부분**: [새 결정](002-b.md) 이 바꿨다.\n"),
+      "docs/adr/002-b.md": adr("ADR-002", "새 결정", "- **대체**: [ADR-001](001-a.md)\n"),
+    });
+    const done = run(root, "supersede", "docs/adr/001-a.md", "--by", "docs/adr/002-b.md", "--index", "generated");
+    assert.equal(done.code, 0, `${done.out.join("\n")}\n${done.err}`);
+    assert.match(readFileSync(join(root, "docs/adr/superseded/001-a.md"), "utf8"), /\[ADR-002\]\(\.\.\/002-b\.md\) 가 이 결정을 대체한다\./);
+    assert.match(readFileSync(join(root, "docs/adr/INDEX.md"), "utf8"), /\[ADR-001\]\(superseded\/001-a\.md\).*ADR-002/);
+  });
+
   test("이미 보관 폴더에 있으면 한 번 더 옮기지 않고, 다시 실행해도 파일을 더 고치지 않는다", () => {
     const root = repo({
       "docs/adr/superseded/001-a.md": adr("ADR-001", "가"),
