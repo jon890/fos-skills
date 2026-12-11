@@ -3,16 +3,16 @@
 //
 // 파일(<orch 루트>/state 아래)
 //   test-times.jsonl          기록 줄. 한 줄이 실행 하나다. 꼴은 core/test-times.ts 머리 주석의 「기록 줄」
-//   test-times-skipped.json   끊긴 실행으로 건너뛴 CI 실행 { <run>: <ISO> }. 8주 지나면 지운다. 다시 내려받지 않으려는 것이다
+//   test-times-skipped.json   건너뛴 CI 실행의 갱신 시각과 이유. 8주 뒤 또는 재시도 뒤에는 다시 확인한다
 //   test-times-notified.json  { polled_at, weekly_at, closed_at, slow_pending }. CI 조회와 주간 알림을 마지막으로 한 시각, 기억한 닫은 시각, 아직 보내지 못한 TEST-TIMES-SLOW 본문이다
 //   기록 파일은 루프와 로컬 실행기가 함께 쓴다. modules/file-lock.ts 의 잠금 안에서 읽고, 8주 지난 줄과 깨진 줄을 버리고, 더해 임시 파일로 바꾼다.
-//   같은 run 의 CI 줄은 두 번 쓰지 않는다
+//   같은 run 의 CI 줄은 하나만 남긴다. 수집기가 이후 재시도를 읽으면 이 줄을 바꾼다
 //
-// CI 모으기(collectCi): 기준 브랜치에 push 로 돈 끝난 실행을 gh run list 로 찾는다. 이미 기록했거나 건너뛴 run 은 보지 않는다.
+// CI 모으기(collectCi): 기준 브랜치의 끝난 push·schedule 실행을 gh run list 로 찾는다.
 //   한 번 조회에서 오래된 것부터 RUNS_PER_POLL 개까지만 내려받는다.
-//   끊긴 실행: 결론이 cancelled 거나, gh run view 의 job 가운데 cancelled, skipped, timed_out 으로 끝난 것이 있거나, 받은 artifact 가 없거나,
+//   끊긴 실행: 결론이 cancelled 거나, gh run view 의 job 가운데 cancelled, timed_out 으로 끝난 것이 있거나, 받은 artifact 가 없거나,
 //   run-tests 형식에서 끝 줄 없는 summary 가 있거나 끝 줄의 `shard I/N` 가운데 빠진 몫이 있으면 끊긴 실행이다(core/test-times.ts 의 allShards). 건너뜀 파일에 적는다.
-//   job 이 skipped 로 끝나도 끊긴 실행이라, 기준 브랜치에서 늘 건너뛰는 job 이 있는 workflow 는 기록이 쌓이지 않는다. 결과 파일만 올리는 workflow 를 따로 두어 그 이름을 설정한다.
+//   skipped job 은 빠진 job 으로 본다. -attempt-N 이 붙은 artifact 는 같은 이름 묶음에서 가장 큰 N 만 읽는다
 //   junit 형식은 몫 표시가 없어 받은 결과 파일 수를 세지 못한다. 실패한 shard 가 결과 파일을 올리지 못하면 남은 파일로 기록된다
 //   gh run download 는 결과를 캐시하지 않고(cache: false), lib/gh-budget.ts 가 읽기로 세어 저장소 gh 캐시를 비우지 않는다. 조회나 내려받기 실패는 건너뜀에 적지 않고 다음 조회에 다시 한다
 //
@@ -76,8 +76,8 @@ export function readRecords(repo: string): TimesRecord[] {
   }
 }
 
-// 기록 줄 하나를 더한다. 같은 run 의 CI 줄이 이미 있으면 더하지 않고 false 다
-export function appendRecord(repo: string, record: TimesRecord, now = Date.now()): boolean {
+// 수동 기록은 같은 run 이 있으면 건너뛴다. 자동 수집은 더 늦게 끝난 시도로 바꿀 수 있다
+export function appendRecord(repo: string, record: TimesRecord, now = Date.now(), refresh = false): boolean {
   const file = recordsFile(repo)
   makeParent(file, repo)
   return withFileLock(file, () => {
@@ -86,29 +86,45 @@ export function appendRecord(repo: string, record: TimesRecord, now = Date.now()
       records = parseLines(readFileSync(file, 'utf8'))
     } catch { /* 처음 쓴다 */ }
     records = prune(records, now)
-    const duplicate = record.source === 'ci' && record.run !== null && records.some((r) => r.source === 'ci' && r.run === record.run)
-    if (!duplicate) records.push(record)
+    const index = record.source === 'ci' && record.run !== null
+      ? records.findIndex((r) => r.source === 'ci' && r.run === record.run)
+      : -1
+    const added = index === -1 || (refresh && Date.parse(record.at) > Date.parse(records[index].at))
+    if (index === -1) records.push(record)
+    else if (added) records[index] = record
     writeAtomic(file, records.map((r) => JSON.stringify(r)).join('\n') + (records.length ? '\n' : ''))
-    return !duplicate
+    return added
   })
 }
 
-function readSkipped(repo: string, now: number): Record<string, string> {
+type Skipped = { updatedAt: string; reason: string }
+
+function readSkipped(repo: string, now: number): Record<string, Skipped> {
   const raw = readJson(skippedFile(repo))
-  return Object.fromEntries(Object.entries(raw).filter(([, at]) => typeof at === 'string' && Date.parse(at) >= now - KEEP_DAYS * DAY_MS)) as Record<string, string>
+  const skipped: Record<string, Skipped> = {}
+  for (const [id, value] of Object.entries(raw)) {
+    // 예전 형식은 skipped job 때문에 빠졌는지 알 수 없어 다시 확인한다
+    if (!value || typeof value !== 'object') continue
+    const { updatedAt, reason } = value as Partial<Skipped>
+    if (typeof updatedAt === 'string' && typeof reason === 'string' && Date.parse(updatedAt) >= now - KEEP_DAYS * DAY_MS) {
+      skipped[id] = { updatedAt, reason }
+    }
+  }
+  return skipped
 }
 
-function markSkipped(repo: string, run: string, now: number): void {
+function markSkipped(repo: string, run: string, entry: Skipped, now: number): void {
   const file = skippedFile(repo)
   makeParent(file, repo)
   withFileLock(file, () => {
     const skipped = readSkipped(repo, now)
-    skipped[run] = new Date(now).toISOString()
+    if (Date.parse(skipped[run]?.updatedAt ?? '') > Date.parse(entry.updatedAt)) return
+    skipped[run] = entry
     writeAtomic(file, JSON.stringify(skipped))
   })
 }
 
-type Notified = { polled_at?: string; weekly_at?: string; closed_at?: string | null; slow_pending?: string | null }
+type Notified = { polled_at?: string; weekly_at?: string; closed_at?: string | null; slow_pending?: string | null; empty_reason?: string | null }
 
 export function readNotified(repo: string): Notified {
   return readJson(notifiedFile(repo)) as Notified
@@ -146,27 +162,50 @@ export function readShards(paths: string[], format: TestTimesSettings['format'])
 
 type RunRow = { databaseId: number; headSha: string; conclusion: string; updatedAt: string }
 type Job = { name?: string; conclusion?: string }
-export type Collected = { recorded: string[]; skipped: string[]; error: string | null }
+export type Collected = { recorded: string[]; skipped: string[]; error: string | null; emptyReason?: string }
 
-const BROKEN_JOB = new Set(['cancelled', 'skipped', 'timed_out'])
+const BROKEN_JOB = new Set(['cancelled', 'timed_out'])
+
+function latestArtifacts(dir: string): string[] {
+  const newest = new Map<string, { name: string; attempt: number }>()
+  for (const name of readdirSync(dir)) {
+    const suffix = /-attempt-(\d+)$/.exec(name)
+    const group = suffix ? name.slice(0, suffix.index) : name
+    const attempt = suffix ? Number(suffix[1]) : 0
+    if (attempt > (newest.get(group)?.attempt ?? -1)) newest.set(group, { name, attempt })
+  }
+  return [...newest.values()].map(({ name }) => join(dir, name)).sort()
+}
 
 // 머리 주석의 「CI 모으기」
 export function collectCi(repo: string, s: TestTimesSettings, now = Date.now()): Collected {
   const got: Collected = { recorded: [], skipped: [], error: null }
   const branch = s.branch ?? defaultBranch(repo)
-  const list = ghJson<RunRow[]>(['run', 'list', '--workflow', s.workflow as string, '--branch', branch, '--event', 'push', '--status', 'completed', '--limit', '10', '--json', 'databaseId,headSha,conclusion,updatedAt'], { cwd: repo })
-  if (!list.ok) return { ...got, error: list.error }
-  const known = new Set([...readRecords(repo).filter((r) => r.source === 'ci').map((r) => r.run), ...Object.keys(readSkipped(repo, now))])
+  const rows: RunRow[] = []
+  for (const event of ['push', 'schedule']) {
+    const list = ghJson<RunRow[]>(['run', 'list', '--workflow', s.workflow as string, '--branch', branch, '--event', event, '--status', 'completed', '--limit', '10', '--json', 'databaseId,headSha,conclusion,updatedAt'], { cwd: repo })
+    if (list.ok) rows.push(...list.data)
+    else got.error = list.error
+  }
+  const records = readRecords(repo).filter((r) => r.source === 'ci')
+  const recordedAt = new Map(records.map((r) => [r.run, Date.parse(r.at)]))
+  const skipped = readSkipped(repo, now)
   // 한 번 조회에서 내려받는 실행 수를 줄여 빠른 틱을 오래 막지 않는다. 남은 실행은 다음 조회가 받는다
-  const fresh = list.data.filter((row) => !known.has(String(row.databaseId))).sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt)).slice(0, RUNS_PER_POLL)
+  const fresh = rows.filter((row) => {
+    const id = String(row.databaseId)
+    const updatedAt = Date.parse(row.updatedAt)
+    return updatedAt > (recordedAt.get(id) ?? -Infinity) && updatedAt > (skipped[id] ? Date.parse(skipped[id].updatedAt) : -Infinity)
+  }).sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt)).slice(0, RUNS_PER_POLL)
   for (const row of fresh) {
     const id = String(row.databaseId)
-    const skip = () => {
-      markSkipped(repo, id, now)
+    const skip = (reason: string) => {
+      const entry = { updatedAt: row.updatedAt, reason }
+      markSkipped(repo, id, entry, now)
+      skipped[id] = entry
       got.skipped.push(id)
     }
-    if (row.conclusion === 'cancelled') {
-      skip()
+    if (BROKEN_JOB.has(row.conclusion)) {
+      skip(`실행이 ${row.conclusion} 상태로 끝났다`)
       continue
     }
     const view = ghJson<{ jobs?: Job[] }>(['run', 'view', id, '--json', 'jobs'], { cwd: repo })
@@ -174,29 +213,35 @@ export function collectCi(repo: string, s: TestTimesSettings, now = Date.now()):
       got.error = view.error
       continue
     }
-    if ((view.data.jobs ?? []).some((job) => BROKEN_JOB.has(job.conclusion ?? ''))) {
-      skip()
+    const broken = (view.data.jobs ?? []).find((job) => BROKEN_JOB.has(job.conclusion ?? ''))
+    if (broken) {
+      skip(`${broken.name ?? 'job'}이 ${broken.conclusion} 상태로 끝났다`)
       continue
     }
     const dir = mkdtempSync(join(tmpdir(), 'test-times-'))
     try {
       const down = gh(['run', 'download', id, '--pattern', s.artifact, '--dir', dir], { cwd: repo, cache: false })
       if (down.code !== 0) {
-        if (/no (valid )?artifacts?|no artifact matches/i.test(`${down.stderr}\n${down.stdout}`)) skip()
+        if (/no (valid )?artifacts?|no artifact matches/i.test(`${down.stderr}\n${down.stdout}`)) skip(`${s.artifact}에 맞는 artifact가 없다`)
         else got.error = `gh run download ${id} 가 종료 코드 ${down.code} 로 끝났다: ${(down.stderr || down.stdout).trim()}`
         continue
       }
-      const files = filesUnder(dir, s.format === 'junit' ? (name) => name.endsWith('.xml') : (name) => name === 'summary.txt')
+      const match = s.format === 'junit' ? (name: string) => name.endsWith('.xml') : (name: string) => name === 'summary.txt'
+      // gh run download --pattern 은 하나만 받아도 artifact 이름별로 디렉터리를 만든다
+      const files = latestArtifacts(dir).flatMap((artifact) => filesUnder(artifact, match))
       const shards = readShards(files, s.format)
       if (!allShards(shards)) {
-        skip()
+        skip(files.length ? '끝 줄이 없거나 빠진 shard가 있다' : `artifact에 ${s.format} 결과 파일이 없다`)
         continue
       }
-      appendRecord(repo, mergeShards(shards, { source: 'ci', run: id, sha: row.headSha || null, at: row.updatedAt }), now)
-      got.recorded.push(id)
+      if (appendRecord(repo, mergeShards(shards, { source: 'ci', run: id, sha: row.headSha || null, at: row.updatedAt }), now, true)) got.recorded.push(id)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  }
+  if (records.length === 0 && got.recorded.length === 0) {
+    const reasons = rows.flatMap((row) => skipped[String(row.databaseId)]?.reason ?? [])
+    got.emptyReason = got.error ?? ([...new Set(reasons)].join(' / ') || `${branch} 브랜치에 완료된 push·schedule 실행이 없다`)
   }
   return got
 }
@@ -261,7 +306,7 @@ export function testTimesTick(repo: string, notify: Notify, now = Date.now(), fo
   out.ran = true
   out.collected = collectCi(repo, s, now)
   if (out.collected.error) out.errors.push(out.collected.error)
-  writeNotified(repo, { polled_at: new Date(now).toISOString() })
+  writeNotified(repo, { polled_at: new Date(now).toISOString(), empty_reason: out.collected.emptyReason ?? null })
   const records = readRecords(repo)
   const j = judge(records, s, now)
   const lastClosed = state.closed_at ? Date.parse(state.closed_at) : NaN

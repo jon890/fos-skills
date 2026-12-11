@@ -3,7 +3,7 @@
 // 스펙: docs/features/test-speed/spec.md 의 REQ1 부터REQ3, DECISION13, DECISION19. 설계: docs/features/test-speed/design.md 「보드 항목과 알림」, 「CI 조회」.
 
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -26,19 +26,31 @@ const dir = process.env.FAKE_GH_DIR
 const data = JSON.parse(fs.readFileSync(path.join(dir, 'scenario.json'), 'utf8'))
 const args = process.argv.slice(2)
 fs.appendFileSync(path.join(dir, 'calls.txt'), args.join(' ') + '\\n')
-if (args[0] === 'run' && args[1] === 'list') { process.stdout.write(JSON.stringify(data.runs)); process.exit(0) }
+if (args[0] === 'run' && args[1] === 'list') {
+  const event = args[args.indexOf('--event') + 1]
+  process.stdout.write(JSON.stringify(event === 'schedule' ? data.scheduledRuns : data.runs))
+  process.exit(0)
+}
 if (args[0] === 'run' && args[1] === 'view') { process.stdout.write(JSON.stringify({ jobs: data.jobs[args[2]] ?? [{ name: 'shard', conclusion: 'success' }] })); process.exit(0) }
 if (args[0] === 'run' && args[1] === 'download') {
   const files = data.artifacts[args[2]]
   if (!files) { process.stderr.write('no valid artifacts found to download'); process.exit(1) }
   const out = args[args.indexOf('--dir') + 1]
-  files.forEach((file, i) => { fs.mkdirSync(path.join(out, 'test-times-' + (i + 1)), { recursive: true }); fs.copyFileSync(path.join(data.fixtures, file), path.join(out, 'test-times-' + (i + 1), 'summary.txt')) })
+  if (Array.isArray(files)) {
+    files.forEach((file, i) => { fs.mkdirSync(path.join(out, 'test-times-' + (i + 1)), { recursive: true }); fs.copyFileSync(path.join(data.fixtures, file), path.join(out, 'test-times-' + (i + 1), 'summary.txt')) })
+  } else {
+    for (const [name, xml] of Object.entries(files)) {
+      fs.mkdirSync(path.join(out, name), { recursive: true })
+      fs.writeFileSync(path.join(out, name, 'results.xml'), xml)
+    }
+  }
   process.exit(0)
 }
 process.exit(1)
 `
 
-type Scenario = { runs: { databaseId: number; headSha: string; conclusion: string; updatedAt: string }[]; jobs: Record<string, { name: string; conclusion: string }[]>; artifacts: Record<string, string[]> }
+type TestRun = { databaseId: number; headSha: string; conclusion: string; updatedAt: string }
+type Scenario = { runs: TestRun[]; scheduledRuns: TestRun[]; jobs: Record<string, { name: string; conclusion: string }[]>; artifacts: Record<string, string[] | Record<string, string>> }
 type Sent = { kind: string; text: string }
 
 function setup(scenario: Partial<Scenario> = {}, config: Record<string, unknown> = { workflow: 'ci.yml' }) {
@@ -51,7 +63,8 @@ function setup(scenario: Partial<Scenario> = {}, config: Record<string, unknown>
   mkdirSync(bin)
   writeFileSync(join(bin, 'gh'), FAKE_GH)
   chmodSync(join(bin, 'gh'), 0o755)
-  writeFileSync(join(bin, 'scenario.json'), JSON.stringify({ runs: [], jobs: {}, artifacts: {}, fixtures: FIXTURES, ...scenario }))
+  const setScenario = (next: Partial<Scenario>) => writeFileSync(join(bin, 'scenario.json'), JSON.stringify({ runs: [], scheduledRuns: [], jobs: {}, artifacts: {}, fixtures: FIXTURES, ...next }))
+  setScenario(scenario)
   const board = join(dir, 'board.json')
   writeFileSync(board, JSON.stringify({ items: [] }))
   mkdirSync(join(repo, '.orch'))
@@ -65,7 +78,15 @@ function setup(scenario: Partial<Scenario> = {}, config: Record<string, unknown>
   const lines = () => ((item()?.details ?? []) as { text: string }[]).map((line) => line.text)
   const calls = () => (existsSync(join(bin, 'calls.txt')) ? readFileSync(join(bin, 'calls.txt'), 'utf8') : '')
   const setItem = (patch: Record<string, unknown>) => writeFileSync(board, JSON.stringify({ items: [{ id: BOARD_ITEM_ID, title: '느린 테스트 줄이기', details: [{ text: '맡은 worker 의 단계', done: false }], ...patch }] }))
-  return { repo, board, sent, tick, item, lines, calls, setItem }
+  return { repo, board, sent, tick, item, lines, calls, setItem, setScenario }
+}
+
+function ciRun(databaseId: number, offsetMs = 0): TestRun {
+  return { databaseId, headSha: 'abc', conclusion: 'success', updatedAt: new Date(NOW + offsetMs).toISOString() }
+}
+
+function junit(name: string, time: number, failures = 0): string {
+  return `<testsuite name="${name}" time="${time}" failures="${failures}"/>`
 }
 
 function slowRecord(daysAgo: number, sec = 150, run = `r${daysAgo}`): TimesRecord {
@@ -82,6 +103,59 @@ beforeEach(() => {
 })
 
 describe('CI 기록 모으기', () => {
+  test('push와 정기 실행에 건너뛴 job이 있어도 실행된 job의 시간을 각각 기록한다', () => {
+    const t = setup({
+      runs: [ciRun(1, -1000)],
+      scheduledRuns: [ciRun(2)],
+      jobs: {
+        1: [{ name: 'browser', conclusion: 'skipped' }],
+        2: [{ name: 'unit', conclusion: 'skipped' }],
+      },
+      artifacts: {
+        1: { 'test-times-unit-attempt-1': junit('unit', 2) },
+        2: { 'test-times-browser-chromium-1-attempt-1': junit('browser', 3) },
+      },
+    }, { workflow: 'ci.yml', format: 'junit' })
+    // 이전 수집기가 건너뛴 실행도 읽는다
+    const state = join(t.repo, '.orch', 'state')
+    mkdirSync(state)
+    writeFileSync(join(state, 'test-times-skipped.json'), JSON.stringify({ 1: new Date(NOW).toISOString() }))
+    assert.deepEqual(t.tick().collected?.recorded, ['1', '2'])
+    assert.deepEqual(readRecords(t.repo).map((r) => r.files), [{ unit: 2 }, { browser: 3 }])
+    assert.match(t.calls(), /^run list --workflow ci\.yml --branch main --event schedule --status completed/m)
+  })
+
+  test('재시도된 프로젝트와 shard는 최신 시도의 시간과 성공 여부로 갱신하고 나머지 job의 결과는 남긴다', () => {
+    const first = {
+      'test-times-browser-chromium-1-attempt-2': junit('browser', 2, 1),
+      'test-times-browser-chromium-2-attempt-1': junit('otherShard', 4),
+      'test-times-browser-firefox-1-attempt-1': junit('otherProject', 5),
+      'test-times-unit': junit('unit', 6),
+    }
+    const t = setup({ runs: [ciRun(1)], artifacts: { 1: first } }, { workflow: 'ci.yml', format: 'junit' })
+    assert.deepEqual(t.tick().collected?.recorded, ['1'])
+    assert.deepEqual(readRecords(t.repo)[0].failed, ['browser'])
+    t.setScenario({
+      runs: [ciRun(1, 1000)],
+      artifacts: { 1: { ...first, 'test-times-browser-chromium-1-attempt-10': junit('browser', 3) } },
+    })
+    assert.deepEqual(t.tick(NOW + 1000).collected?.recorded, ['1'])
+    const records = readRecords(t.repo)
+    assert.equal(records.length, 1)
+    assert.deepEqual(records[0].failed, [])
+    assert.deepEqual(records[0].files, { browser: 3, otherShard: 4, otherProject: 5, unit: 6 })
+    assert.equal(records[0].totalSec, 18)
+  })
+
+  test('수집이 계속 0건이면 top이 앞 조회에서 artifact를 찾지 못한 이유를 낸다', () => {
+    const t = setup({ runs: [ciRun(1)] })
+    assert.deepEqual(t.tick().collected?.skipped, ['1'])
+    assert.deepEqual(t.tick().collected?.skipped, [])
+    const cli = new URL('../scripts/test-times/orch-test-times.ts', import.meta.url)
+    const top = spawnSync(process.execPath, [fileURLToPath(cli), 'top', '--repo', t.repo], { encoding: 'utf8' })
+    assert.equal(top.stdout.trim(), 'TEST-TIMES-NONE test-times-*에 맞는 artifact가 없다', top.stderr)
+  })
+
   test('모든 shard 가 끝까지 돈 실행만 기록하고, 취소, 끊긴 job, 끝 줄 없는 요약, 빠진 shard, artifact 없음은 건너뛰어 다시 내려받지 않는다(REQ1, DECISION13)', () => {
     const at = (h: number) => new Date(NOW - h * 3600_000).toISOString()
     const t = setup({

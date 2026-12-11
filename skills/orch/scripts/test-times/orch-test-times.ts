@@ -10,7 +10,7 @@
 //         CI 실행 하나의 결과 파일(shard 마다 하나)을 손으로 더한다. 형식은 --format, 없으면 설정의 test_times.format 이다.
 //         끊긴 shard 나 빠진 몫(끝 줄의 shard I/N)이 있으면 `TEST-TIMES-INCOMPLETE` 와 1, 같은 run 이 이미 있으면 `TEST-TIMES-DUPLICATE <run>` 이다
 //     orch test-times top [--limit N] [--repo DIR]
-//         CI 기록의 최근 중앙값 상위 목록. 줄마다 `<초>s <이름> (<기록 수>회)`. 기록이 없으면 `TEST-TIMES-NONE` 이다
+//         CI 기록의 최근 중앙값 상위 목록. 줄마다 `<초>s <이름> (<기록 수>회)`. 목록이 비면 `TEST-TIMES-NONE` 과 이유를 낸다
 //     orch test-times check [--repo DIR]
 //         상주 루프와 같은 판단을 낸다. 보드와 알림은 건드리지 않는다. 걸린 것마다 `TEST-TIMES-SLOW <이름> <초>s <기준…>`,
 //         전체가 걸리면 `TEST-TIMES-SLOW 전체 <초>s <기준…>`, 없으면 `TEST-TIMES-OK 최근 <N>회` 다. 기록이 min_samples 보다 적으면 `TEST-TIMES-PENDING 최근 <N>회` 다
@@ -25,7 +25,7 @@ import { loadConfig } from '../lib/config.ts'
 import { real } from '../lib/fs.ts'
 import { mainCheckout, repoArgProblem } from '../lib/git.ts'
 import { observe } from '../lib/machine-capacity.ts'
-import { appendRecord, readRecords, readShards, recordLocal } from '../lib/test-times.ts'
+import { appendRecord, readNotified, readRecords, readShards, recordLocal } from '../lib/test-times.ts'
 
 const USAGE = `사용법:
   orch test-times record --probe [--repo DIR]
@@ -86,8 +86,17 @@ async function record(repo: string, v: Record<string, unknown>): Promise<number>
 function top(repo: string, limitText: string | undefined): number {
   const limit = limitText === undefined ? TOP_LIMIT : Number(limitText)
   if (!Number.isInteger(limit) || limit <= 0) throw new Usage(`--limit 은 양의 정수다: ${limitText}`)
-  const rows = topFiles(readRecords(repo), testTimesSettings(loadConfig(repo)), limit)
-  if (!rows.length) console.log('TEST-TIMES-NONE')
+  const settings = testTimesSettings(loadConfig(repo))
+  const records = readRecords(repo)
+  const rows = topFiles(records, settings, limit)
+  if (!rows.length) {
+    const reason = records.some((r) => r.source === 'ci')
+      ? '최근 CI 기록에 통과한 테스트 묶음이 없다'
+      : settings.workflow
+        ? readNotified(repo).empty_reason ?? '아직 CI 수집 결과가 없다'
+        : 'test_times.workflow 설정이 없다'
+    console.log(`TEST-TIMES-NONE ${reason.replace(/\s+/g, ' ')}`)
+  }
   for (const row of rows) console.log(`${row.medianSec}s ${row.path} (${row.count}회)`)
   return 0
 }
