@@ -1,3 +1,0 @@
-- `orch board approval add --kind command` 가 한글 문장 명령을 거절하고, 다른 세션이나 다른 머신에서 할 사람 단계는 `--kind step` 을 쓰라고 안내한다.
-- `orch board approval add --link <https 주소>` 를 여러 번 받아 게시 대상 주소를 저장하고, `approval list` 줄 끝에 보인다. https 가 아닌 주소는 거절한다.
-- SessionStart 훅이 `AI_SDT_APPROVAL_CMD` 를 orch 감싸기로 정해, Run 에 묶인 코디네이터 세션의 외부 게시 확인이 보드 승인 카드로 온다. 사용자가 다른 승인 도구로 정한 값은 그대로 둔다.
