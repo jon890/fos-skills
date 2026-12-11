@@ -358,6 +358,75 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     }
   })
 
+  describe('자동 리뷰 체크의 사용 한도 실패', () => {
+    const JOB = '22'
+    const reviewRow = (name = 'claude-review') => ({ name, status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: `https://git.example.com/owner/repo/actions/runs/11/job/${JOB}` })
+    const quotaPr = (name?: string) => pr({ statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }, reviewRow(name)] })
+    const QUOTA_LOG = '2026-12-11T00:00:00Z Claude AI usage limit reached|1765400000\nError: process exited with code 1'
+    const NOTE = '자동 리뷰 한도, 코디네이터 리뷰로 대신: claude-review'
+    const configure = (c: Ctx) => writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: { review_checks: ['claude-review'] } } }))
+
+    for (const wait of [false, true]) {
+      test(`한도 문구가 로그에 있는 리뷰 체크 실패는 통과로 보이고 대신한다는 줄을 낸다${wait ? '(--wait)' : ''}`, async (t) => {
+        const c = setup(t)
+        configure(c)
+        const r = await gate(c, { '1': quotaPr(), _job_logs: { [JOB]: QUOTA_LOG } }, 0, wait ? ['--wait'] : [])
+        assert.equal(r.code, 0, both(r))
+        // 시각 붙은 진행 줄은 빼고 판정 줄과 알림 줄만 본다
+        assert.deepEqual(r.stdout.trim().split('\n').filter((line) => !/^\d\d:\d\d /.test(line)), ['GATE-OK 1', NOTE])
+      })
+    }
+
+    test('한도 문구가 체크 실행 요약에 있으면 로그를 읽지 않고 통과로 본다', async (t) => {
+      const c = setup(t)
+      configure(c)
+      const r = await gate(c, { '1': quotaPr(), _check_runs: { [JOB]: { output: { title: 'Review failed', summary: "You've hit your limit · resets 3pm" } } } }, 0)
+      assert.equal(r.code, 0, both(r))
+      assert.match(r.stdout, new RegExp(`^${NOTE}$`, 'm'))
+      assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), /\/logs/)
+    })
+
+    test('한도가 아닌 리뷰 체크 실패는 그대로 실패다', async (t) => {
+      const c = setup(t)
+      configure(c)
+      const r = await gate(c, { '1': quotaPr(), _job_logs: { [JOB]: 'Error: review found blocking issues' } }, 0)
+      assert.equal(r.code, 1, both(r))
+      assert.match(gateReason(r), /실패한 체크 1 개: claude-review\(FAILURE\)/)
+      assert.match(gateReason(r), /HEAD aaaaaaaa 에 리뷰 체크\(claude-review\) 성공이 없다/)
+      assert.doesNotMatch(r.stdout, /코디네이터 리뷰로 대신/)
+    })
+
+    test('요약과 로그를 읽지 못하면 한도로 보지 않고 실패다', async (t) => {
+      const c = setup(t)
+      configure(c)
+      for (const wait of [[], ['--wait']]) {
+        const r = await gate(c, { '1': quotaPr() }, 0, wait)
+        assert.equal(r.code, 1, both(r))
+        assert.match(r.stdout, /실패한 체크 1 개: claude-review/)
+        assert.doesNotMatch(r.stdout, /코디네이터 리뷰로 대신/)
+      }
+    })
+
+    test('설정의 리뷰 체크가 아닌 체크는 한도 문구가 있어도 실패 그대로이고 로그를 읽지 않는다', async (t) => {
+      const c = setup(t)
+      configure(c)
+      const r = await gate(c, { '1': pr({ statusCheckRollup: [{ name: 'claude-review', status: 'COMPLETED', conclusion: 'SUCCESS' }, reviewRow('Lint')] }), _job_logs: { [JOB]: QUOTA_LOG } }, 0)
+      assert.equal(r.code, 1, both(r))
+      assert.equal(gateReason(r), '실패한 체크 1 개: Lint(FAILURE). 실패 로그는 orch ci log 1 로 본다')
+      assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), /check-runs|\/logs/)
+    })
+
+    test('머지 큐는 한도로 실패한 리뷰 체크의 PR 을 머지하고 대신한다는 줄을 머지 기록에 남긴다', async (t) => {
+      const c = setup(t)
+      configure(c)
+      const q = await queue(c, { '1': quotaPr(), _job_logs: { [JOB]: QUOTA_LOG } }, 0)
+      assert.equal(q.code, 0, both(q))
+      assert.match(q.stdout, new RegExp(`경고: 1 ${NOTE}`))
+      assert.doesNotMatch(q.stdout, /실패를 허용한 체크 claude-review/)
+      assert.match(readFileSync(c.env.FAKE_LOG!, 'utf8'), /pr merge/)
+    })
+  })
+
   test('믿는 봇 영수증을 뒤 페이지까지 읽고 지금 HEAD 의 리뷰로 센다', async (t) => {
     const c = setup(t)
     writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: { trusted_bots: [BOT_SETTING] } } }))

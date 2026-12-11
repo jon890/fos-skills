@@ -1,8 +1,11 @@
 // 필수 CI 체크 조회와 대기.
 
 import { actionsIds, checkName, failedCheck, failedChecksText, failedNames, hasCancelled, headRuns, judgeChecks, rollupMissesCompletedRun, supersedeCancelled } from '../../core/checks.ts'
+import { autoMergeConfig } from '../../core/auto-merge.ts'
+import { loadConfig } from '../../lib/config.ts'
 import { queuePollSeconds } from '../../lib/gh-budget.ts'
 import { gh, ghJson, ruleChecks } from '../../lib/gh.ts'
+import { readReviewQuota } from '../../lib/merge-readiness.ts'
 import { run } from '../../lib/proc.ts'
 import type { StepContext } from './model.ts'
 import { CheckPending, CheckStop, Deferred, NotReady, RUNNING_SINCE_JQ, SETTLED_JQ, SETTLED_SEC } from './model.ts'
@@ -35,6 +38,27 @@ export function requiredChecks(state: StepState): string[] {
   return req
 }
 
+// 실패한 리뷰 체크 가운데 리뷰 계정의 사용 한도로 실패한 것. 판정은 머지 전 조건 표의 ci 조건과 같은 함수다
+// (core/merge-readiness.ts 의 REVIEW_QUOTA_PHRASES, lib/merge-readiness.ts 의 readReviewQuota). 설정에 없는 체크는 보지 않는다
+function reviewQuota(state: StepState, rows: Record<string, unknown>[]): string[] {
+  state.reviewChecks ??= autoMergeConfig(loadConfig(state.repoDir || state.o.repo)).review?.checks ?? []
+  const names = state.reviewChecks
+  if (names.length === 0) return []
+  const failed = new Set(judgeChecks(rows, { required: [], allowFail: state.o.allowFail, allowNoChecks: true }).failed)
+  const candidates = rows.filter((row) => {
+    const name = checkName(row)
+    return name !== null && names.includes(name) && failed.has(name)
+  })
+  if (candidates.length === 0) return []
+  const p = state.p
+  return readReviewQuota(state.o.repo, p.apiHost, `${p.owner}/${p.repo}`, candidates)
+}
+
+// 막는 실패로 세지 않는 체크. 명령줄과 설정의 허용 목록에 한도로 실패한 리뷰 체크를 더한다
+function allowedOf(state: StepState, checks: Judged | null): string[] {
+  return [...state.o.allowFail, ...(checks?.quota ?? [])]
+}
+
 // 기존 실패 재확인과 진행 중·미등장 조회는 각각 스냅샷 캐시를 읽는다.
 // 취소된 체크가 있으면 같은 HEAD 의 실행 목록을 읽어 새 실행에 밀린 취소를 다시 판정한다(core/checks.ts 의 supersedeCancelled).
 // 상주 루프의 CI 감시(loop/steps/ci.ts)와 같은 판정이다
@@ -55,11 +79,16 @@ export async function queueChecks(stepContext: StepContext, state: StepState, fr
     }
     if (runs) rows = supersedeCancelled(await checkRows(stepContext, state, false, runs) ?? rows, runs)
   }
-  return judgeChecks(rows, {
-    required: state.requiredChecks,
-    allowFail: state.o.allowFail,
-    allowNoChecks: state.allowNoChecks,
-  })
+  // 리뷰 계정의 사용 한도로 실패한 리뷰 체크는 실패로 세지 않는다(quota). 알림 줄은 머지 전 조건 표의 ci 조건이 낸다
+  const quota = reviewQuota(state, rows)
+  return {
+    ...judgeChecks(rows, {
+      required: state.requiredChecks,
+      allowFail: [...state.o.allowFail, ...quota],
+      allowNoChecks: state.allowNoChecks,
+    }),
+    quota,
+  }
 }
 
 export function sortedCheckNames<T extends string | null>(names: readonly T[]): T[] {
@@ -107,7 +136,7 @@ function deferForJoins(stepContext: StepContext, state: StepState): void {
 
 // 실패 줄. 문구는 core/checks.ts 의 failedChecksText 가 정한다
 function failedLine(state: StepState, checks: Judged | null, count: number): string {
-  return failedChecksText(count, checks?.checks ?? null, state.o.allowFail, state.p.n)
+  return failedChecksText(count, checks?.checks ?? null, allowedOf(state, checks), state.p.n)
 }
 
 type Judged = Awaited<ReturnType<typeof queueChecks>>
@@ -124,7 +153,7 @@ type JobInfo = { steps?: unknown }
 // checks 는 부르는 쪽이 새로 읽은 판정이다. 조회를 더하지 않으려고 넘겨받는다
 function rerunCancelled(state: StepState, checks: Judged | null): boolean {
   if (!checks || checks.failed.length === 0) return false
-  const allowFail = state.o.allowFail ?? []
+  const allowFail = allowedOf(state, checks)
   const failed = checks.checks.filter((check) => failedCheck(check) && !allowFail.includes(check.name))
   if (failed.length !== checks.failed.length) return false
   const required = state.requiredChecks

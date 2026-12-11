@@ -13,7 +13,7 @@ import type { Migration, ReviewConfig, ReviewNote } from './auto-merge.ts'
 import type { BoardItem } from './board-details.ts'
 import { prNumbers } from './board-details.ts'
 import { boardWorkerRows } from './board-workers.ts'
-import { failedChecksText, judgeChecks } from './checks.ts'
+import { currentChecks, failedChecksText, judgeChecks } from './checks.ts'
 import { integrationCandidates, integrationNeeds, integrationProblems } from './integration-evidence.ts'
 import type { IntegrationRule } from './integration-evidence.ts'
 import { reviewCheckPassed } from './review-checks.ts'
@@ -39,6 +39,9 @@ export type Facts = {
   mergeable: string
   // 리뷰 체크를 볼 statusCheckRollup
   reviewRollup: unknown
+  // 실패한 리뷰 체크(queue.auto_review.review_checks) 가운데 그 실행의 요약이나 로그에 한도 문구(REVIEW_QUOTA_PHRASES)가 있는 체크 이름.
+  // 로그를 읽지 못한 체크는 넣지 않는다(실패 그대로다)
+  reviewQuota: string[]
   // 믿는 봇의 영수증 목록이나 봇이 거절한 이유
   receipts: ({ receipts: ReviewNote[] } | { rejected: string }) & { notes?: string[] }
   // PR 본문(통합 테스트 기록과 비공개 낱말 검사)
@@ -148,6 +151,44 @@ function migrationsOf(paths: string[], dirs: Record<string, string[]>): Migratio
   })
 }
 
+// 자동 리뷰 체크가 리뷰 계정의 사용 한도로 실패했다고 보는 문구. 이 목록 하나로만 판정한다.
+// 체크 실행의 요약이나 로그에 대소문자를 가리지 않고 들었는지 본다(reviewQuotaHit). 읽는 일은 lib/merge-readiness.ts 의 readReviewQuota 가 한다
+export const REVIEW_QUOTA_PHRASES: readonly string[] = [
+  'usage limit reached',
+  'weekly limit reached',
+  '5-hour limit reached',
+  "you've hit your limit",
+  'you have hit your limit',
+  'credit balance is too low',
+]
+
+export function reviewQuotaHit(text: string): boolean {
+  const lower = text.toLowerCase()
+  return REVIEW_QUOTA_PHRASES.some((phrase) => lower.includes(phrase))
+}
+
+// 한도로 판정한 리뷰 체크의 알림 줄. 머지 전 검사의 출력과 머지 큐의 경고 줄(머지 기록)에 남아 코디네이터가 diff 를 직접 읽게 한다
+export function reviewQuotaNote(check: string): string {
+  return `자동 리뷰 한도, 코디네이터 리뷰로 대신: ${check}`
+}
+
+// 한도인지 볼 체크 행. 실패했고 허용 목록에 없는 리뷰 체크다. 체크 롤업(checks)을 먼저 보고, 없으면 리뷰 롤업(reviewRollup)을 본다.
+// 리뷰 설정에 없는 체크는 넣지 않는다. lib 는 이 행의 링크로 실행의 요약과 로그를 읽는다
+export function reviewQuotaCandidates(facts: FactValues, policy: ReadinessPolicy): Record<string, unknown>[] {
+  const names = policy.review?.checks ?? []
+  if (names.length === 0) return []
+  const source = facts.checks?.ok ? facts.checks.value : facts.reviewRollup?.ok ? currentChecks(facts.reviewRollup.value) : []
+  const failed = new Set(judgeChecks(source, { required: [], allowFail: policy.allowFail, allowNoChecks: true }).failed)
+  return source.filter((row) => {
+    const name = (row.name ?? row.context) as unknown
+    return typeof name === 'string' && names.includes(name) && failed.has(name)
+  })
+}
+
+function quotaChecks(ctx: Ctx): string[] {
+  return value(ctx, 'reviewQuota') ?? []
+}
+
 function reviewPassed(ctx: Ctx): string[] {
   const review = ctx.policy.review as ReviewConfig
   return review.checks.filter((name) => reviewCheckPassed(value(ctx, 'reviewRollup'), name))
@@ -164,17 +205,21 @@ export const CONDITIONS: readonly Condition[] = [
   },
   {
     id: 'ci', kind: 'ci', stage: 'ready', scope: 'light', evaluate: 2, output: 2,
-    needs: () => ['checks'],
-    tolerates: ['checks'],
+    // 실패한 리뷰 체크가 있으면 한도인지 본다. 한도 판정을 읽지 못하면 실패 그대로다
+    needs: (ctx) => chain(ctx, ['checks'], () => (reviewQuotaCandidates(ctx.facts, ctx.policy).length > 0 ? ['reviewQuota'] : [])),
+    tolerates: ['checks', 'reviewQuota'],
     judge(ctx) {
       const fact = ctx.facts.checks as Fact<Facts['checks']>
-      const checks = fact.ok ? judgeChecks(fact.value, ctx.policy) : null
+      // 리뷰 계정의 사용 한도로 실패한 리뷰 체크는 막는 실패로 세지 않고 알림 줄로 보인다
+      const quota = quotaChecks(ctx)
+      const allowFail = [...ctx.policy.allowFail, ...quota]
+      const checks = fact.ok ? judgeChecks(fact.value, { ...ctx.policy, allowFail }) : null
       const reasons: Reason[] = []
       const failed = checks?.failed.length
       if (!fact.ok) reasons.push(reason(this, 'lookup', fact.error, 'lookup', fact.wait))
       else if (failed !== 0) {
         // 어느 체크가 어떤 결론으로 실패했는지와 로그를 볼 명령을 붙인다(failedChecksText)
-        reasons.push(reason(this, 'ci-failed', failedChecksText(failed ?? 0, checks?.checks ?? null, ctx.policy.allowFail, ctx.pr.number), 'ci', 'CI failed'))
+        reasons.push(reason(this, 'ci-failed', failedChecksText(failed ?? 0, checks?.checks ?? null, allowFail, ctx.pr.number), 'ci', 'CI failed'))
       }
       const pending = checks?.pending
       const missing = checks?.missing.length
@@ -184,7 +229,7 @@ export const CONDITIONS: readonly Condition[] = [
       } else if (checks?.state === 'pending') {
         reasons.push(reason(this, 'ci-none', 'PR 에 CI 체크가 하나도 없다', 'ci', 'CI pending'))
       }
-      return { reasons, summary: [`fails=${failed ?? ''}`] }
+      return { reasons, notes: quota.map(reviewQuotaNote), summary: [`fails=${failed ?? ''}`] }
     },
   },
   {
@@ -251,8 +296,14 @@ export const CONDITIONS: readonly Condition[] = [
   {
     id: 'review', kind: 'review', stage: 'ready', scope: 'light', evaluate: 9, output: 5,
     active: (ctx) => ctx.policy.review !== null || Boolean(ctx.ask.declinedBot?.length),
+    // 리뷰 체크가 실패했으면 한도인지도 본다(ci 조건과 같은 값이다)
     needs: (ctx) => ctx.ask.declinedBot?.length ? ['reviewRollup', 'receipts']
-      : chain(ctx, ['reviewRollup'], () => (ctx.policy.review?.trustedBots && reviewPassed(ctx).length === 0 ? ['receipts'] : [])),
+      : chain(ctx, ['reviewRollup'], () => {
+        if (reviewPassed(ctx).length > 0) return []
+        return [...(ctx.policy.review?.trustedBots ? ['receipts' as const] : []),
+          ...(reviewQuotaCandidates(ctx.facts, ctx.policy).length > 0 ? ['reviewQuota' as const] : [])]
+      }),
+    tolerates: ['reviewQuota'],
     judge(ctx) {
       const review = ctx.policy.review as ReviewConfig
       const got = value(ctx, 'receipts')
@@ -261,6 +312,14 @@ export const CONDITIONS: readonly Condition[] = [
       const passedChecks = reviewPassed(ctx)
       const judged = judgeReview({ receipts: got?.receipts ?? [], passedChecks }, review)
       if (judged.ok) return { basis: judged.basis.join('; '), notes }
+      // 리뷰 체크가 리뷰 계정의 사용 한도로 실패했으면 코디네이터가 diff 를 읽는 것으로 대신한다.
+      // 사람 지시 없이 머지를 거는 루프(ask.auto)는 리뷰 없이 머지하지 않도록 막는다
+      const quota = quotaChecks(ctx).filter((name) => review.checks.includes(name))
+      if (quota.length > 0) {
+        if (ctx.ask.auto === undefined) return { basis: `review-quota ${quota.join(', ')}`, notes: [...(notes ?? []), ...quota.map(reviewQuotaNote)] }
+        const text = `리뷰 체크(${quota.join(', ')})가 리뷰 계정의 사용 한도로 실패했다. 코디네이터가 diff 를 읽고 머지한다`
+        return { reasons: [reason(this, 'review-quota', text, 'review', text)], notes }
+      }
       const sources = [
         ...(review.trustedBots ? ['현재 HEAD 를 확인한 봇 영수증'] : []),
         ...(review.checks.length > 0 ? [`리뷰 체크(${review.checks.join(', ')}) 성공`] : []),
@@ -434,7 +493,8 @@ export function judgeReadiness(snapshot: ReadinessSnapshot, policy: ReadinessPol
   return {
     reasons,
     need,
-    notes: byOutput(notes).map((row) => row.note),
+    // 같은 알림 줄(한도 판정은 ci 와 review 조건이 함께 낸다)은 한 번만 낸다
+    notes: [...new Set(byOutput(notes).map((row) => row.note))],
     summary: byOutput(summary).map((row) => row.fact).join(' '),
     basis,
   }

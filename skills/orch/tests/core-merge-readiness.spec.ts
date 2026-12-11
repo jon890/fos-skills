@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { blocksMerge, blocksReady, CONDITIONS, judgeReadiness, matchBoardItems } from '../scripts/core/merge-readiness.ts'
+import { blocksMerge, blocksReady, CONDITIONS, judgeReadiness, matchBoardItems, reviewQuotaHit } from '../scripts/core/merge-readiness.ts'
 import { waitText } from '../../../extensions/work-board/hooks/register.js'
 import type { FactValues, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from '../scripts/core/merge-readiness.ts'
 
@@ -375,4 +375,46 @@ test('다른 저장소 항목이 같은 PR 번호를 가져도 브랜치로 이 
   ] }
   const judged = judgeReadiness(snap({ boardItems: shared, body: undefined }, { repository: 'github.com/jon890/fos-skills' }), policy, { scope: 'light' })
   assert.ok(judged.need.includes('issueLink'))
+})
+
+test('한도 문구가 있는 리뷰 체크 실패는 ci 와 리뷰 조건을 통과하고 대신한다는 줄을 한 번 낸다', () => {
+  const review = { trustedBots: null, checks: ['Review'] } as unknown as ReadinessPolicy['review']
+  const failed = { name: 'Review', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'https://github.com/o/r/actions/runs/1/job/2' }
+  const rows = [pass, failed]
+  const base = { checks: { ok: true, value: rows, head: HEAD }, reviewRollup: { ok: true, value: rows, head: HEAD } } as const
+  // 실패한 리뷰 체크가 있으면 한도인지 볼 값을 달라고 한다
+  assert.ok(judgeReadiness(snap(base), { ...policy, review }, full).need.includes('reviewQuota'))
+  const quota = judgeReadiness(snap({ ...base, reviewQuota: { ok: true, value: ['Review'] } }), { ...policy, review }, full)
+  assert.deepEqual(quota.reasons, [])
+  assert.deepEqual(quota.notes, ['자동 리뷰 한도, 코디네이터 리뷰로 대신: Review'])
+  // 한도가 아니거나 판정 값을 읽지 못하면 실패 그대로다
+  for (const reviewQuota of [{ ok: true, value: [] }, { ok: false, error: '읽지 못했다' }] as const) {
+    const judged = judgeReadiness(snap({ ...base, reviewQuota }), { ...policy, review }, full)
+    assert.deepEqual(judged.reasons.map((r) => r.code), ['ci-failed', 'review-missing'])
+    assert.deepEqual(judged.notes, [])
+  }
+})
+
+test('사람 지시 없이 머지를 거는 루프는 한도로 실패한 리뷰 체크로 머지하지 않는다', () => {
+  const review = { trustedBots: null, checks: ['Review'] } as unknown as ReadinessPolicy['review']
+  const rows = [{ name: 'Review', status: 'COMPLETED', conclusion: 'FAILURE' }]
+  const s = snap({ checks: { ok: true, value: rows, head: HEAD }, reviewRollup: { ok: true, value: rows }, reviewQuota: { ok: true, value: ['Review'] } })
+  const judged = judgeReadiness(s, { ...loopPolicy, review }, { ...loop, stopAtFirst: false })
+  assert.deepEqual(judged.reasons.map((r) => [r.code, r.text]), [
+    ['review-quota', '리뷰 체크(Review)가 리뷰 계정의 사용 한도로 실패했다. 코디네이터가 diff 를 읽고 머지한다'],
+  ])
+})
+
+test('설정에 없는 체크는 한도 판정 값을 달라고 하지 않는다', () => {
+  const review = { trustedBots: null, checks: ['Review'] } as unknown as ReadinessPolicy['review']
+  const rows = [pass, { name: 'Review', status: 'COMPLETED', conclusion: 'SUCCESS' }, { name: 'Lint', status: 'COMPLETED', conclusion: 'FAILURE' }]
+  const judged = judgeReadiness(snap({ checks: { ok: true, value: rows, head: HEAD }, reviewRollup: { ok: true, value: rows } }), { ...policy, review }, full)
+  assert.ok(!judged.need.includes('reviewQuota'))
+  assert.deepEqual(judged.reasons.map((r) => r.code), ['ci-failed'])
+})
+
+test('한도 문구는 대소문자를 가리지 않고 찾는다', () => {
+  assert.ok(reviewQuotaHit('Claude AI usage limit reached|1765400000'))
+  assert.ok(reviewQuotaHit('WEEKLY LIMIT REACHED ∙ resets Mon'))
+  assert.ok(!reviewQuotaHit('Error: review found blocking issues'))
 })
