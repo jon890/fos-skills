@@ -1,9 +1,10 @@
 // Claude Code 훅은 Node 내장 모듈을 불러올 수 없다. 최초 경로 확인만 별도 프로세스에서 하고
 // 이후 파일은 훅이 건넨 파일 API 로 매번 읽는다. 경로를 보관하고 열린 대기를 고르는 것은 이 모듈이 맡는다.
+import { httpsLink } from '../../core/approvals.ts'
 import type { Approval } from '../../core/approvals.ts'
 
 type BoardApproval = Pick<Approval, 'id' | 'version' | 'kind' | 'title' | 'createdAt' |
-  'terminal' | 'item' | 'step' | 'then' | 'real' | 'command'> & { preview: { path: string } | null; run?: string }
+  'terminal' | 'item' | 'step' | 'then' | 'real' | 'command' | 'links'> & { preview: { path: string } | null; run?: string }
 type ApprovalView = { open: BoardApproval[]; error?: never } | { open?: never; error: string }
 
 function openApprovals(source: string): ApprovalView {
@@ -19,8 +20,10 @@ function openApprovals(source: string): ApprovalView {
   const open = data.entries
     .filter((e): e is Approval => e && e.state === 'open' && typeof e.id === 'string' && Number.isInteger(e.version) && typeof e.title === 'string')
     .sort((a, b) => a.version - b.version)
-    .map(({ id, version, kind, title, createdAt, run, terminal, item, step, then, real, command, preview }) => ({
+    .map(({ id, version, kind, title, createdAt, run, terminal, item, step, then, real, command, preview, links }) => ({
       id, version, kind, title, createdAt, terminal, item, step, then, real, command,
+      // 창은 저장 검사를 거치지 않은 파일도 읽으므로 https 주소만 링크로 넘긴다. 링크 칸이 없는 옛 기록은 빈 배열이다
+      links: Array.isArray(links) ? links.filter((link): link is string => typeof link === 'string' && httpsLink(link)) : [],
       ...(id.startsWith('decision-') && typeof run === 'string' ? { run } : {}),
       preview: preview && { path: preview.path },
     }))

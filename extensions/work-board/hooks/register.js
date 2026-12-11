@@ -2284,6 +2284,9 @@ export function register(on) {
             indent('real-rollback', 2, Text({ key: 'real-rollback', color: 'red', wrap: 'wrap', children: ['되돌리는 법: ' + real.rollback] })),
           ] : []),
           ...(entry.command ? [indent('command', 2, Text({ key: 'command', wrap: 'wrap', children: ['! ' + entry.command] }))] : []),
+          // 게시 대상(PR, 업무 같은 https 주소)은 누르면 열리는 링크로 그린다. 주소 검사는 조회 모듈이 이미 했다
+          ...(entry.links || []).map((href, i) => indent('link-' + i, 2, Link({ key: 'link-' + i, href,
+            children: [Text({ color: 'cyan', underline: true, wrap: 'wrap', children: ['↗ ' + href] })] }))),
           ...(entry.preview ? [indent('preview', 2, Box({
             flexDirection: 'row',
             flexWrap: 'wrap',

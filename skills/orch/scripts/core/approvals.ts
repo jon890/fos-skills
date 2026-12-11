@@ -7,15 +7,56 @@ export type Press = { action: 'approve' | 'revise'; terminal: string | null; ori
 export type Approval = {
   id: string; version: number; kind: ApprovalKind; title: string; state: ApprovalState; run: string; terminal: string | null
   preview: { path: string; sha256: string } | null; item: string | null; step: number | null; then: string | null
-  real: { target: string; change: string; rollback: string } | null; command: string | null
+  real: { target: string; change: string; rollback: string } | null; command: string | null; links: string[]
   createdAt: string; closedAt: string | null; press: Press | null; note: string | null; reason: string | null
 }
 export type ApprovalFile = { seq: number; entries: Approval[] }
-export type AddInput = Omit<Approval, 'version' | 'state' | 'createdAt' | 'closedAt' | 'press' | 'note' | 'reason'> & { keepOpen?: boolean; replaceKind?: boolean }
+export type AddInput = Omit<Approval, 'version' | 'state' | 'createdAt' | 'closedAt' | 'press' | 'note' | 'reason' | 'links'> & { links?: string[]; keepOpen?: boolean; replaceKind?: boolean }
 export type AddResult = { file: ApprovalFile; entry: Approval; replaced: boolean; kept: boolean } | { file: ApprovalFile; error: 'kind'; openKind: ApprovalKind }
 export const KEEP_DAYS = 7
 const KINDS = ['post', 'spec', 'step', 'real', 'command']
 const STATES = ['open', 'approved', 'used', 'revise', 'cancelled', 'replaced']
+const HANGUL = /[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7A3]/
+const COMMAND_TOKEN = /^[A-Za-z_./~][A-Za-z0-9_./~+-]*$/
+const ENV_ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/
+// 다른 머신의 명령일 수 있어 PATH 는 보지 않는다. 첫 토큰이 명령 꼴이면 인자 속 한글은 받는다.
+export const COMMAND_STEP_HINT = '다른 세션이나 다른 머신에서 할 사람 단계는 --kind step 을 쓴다'
+
+function stripQuotes(token: string): string {
+  if (token.length >= 2 && ((token.startsWith('"') && token.endsWith('"')) || (token.startsWith("'") && token.endsWith("'")))) return token.slice(1, -1)
+  return token
+}
+function koreanSentence(value: string): boolean {
+  const words = value.match(/[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7A3]+/g) ?? []
+  if (words.length >= 2) return true
+  return words.some(word => /(?:니까|세요|시오|니다|요|까|죠)[.!?…]*$/.test(word))
+}
+// 한글로 시작하거나, 명령 꼴이 아닌 한글 문장이면 사람 단계로 안내한다.
+export function commandStepRefusal(command: string): string | null {
+  const trimmed = command.trim()
+  if (!trimmed) return null
+  if (HANGUL.test(trimmed[0] ?? '')) return COMMAND_STEP_HINT
+  const tokens = trimmed.split(/\s+/)
+  let index = 0
+  while (index < tokens.length && ENV_ASSIGN.test(tokens[index] ?? '')) index += 1
+  const first = stripQuotes(tokens[index] ?? '')
+  if (first && COMMAND_TOKEN.test(first)) return null
+  if (koreanSentence(trimmed) || HANGUL.test(first[0] ?? '')) return COMMAND_STEP_HINT
+  return null
+}
+export function httpsLink(value: string): boolean {
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' && url.hostname !== ''
+  } catch {
+    return false
+  }
+}
+function linkList(value: unknown): string[] | null {
+  if (value === undefined) return []
+  if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) return null
+  return value
+}
 const text = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
 const nullableText = (v: unknown) => v === null || typeof v === 'string'
 const date = (v: unknown) => typeof v === 'string' && Number.isFinite(Date.parse(v))
@@ -31,7 +72,8 @@ function isApproval(v: unknown): v is Approval {
     (v.preview === null || (isObject(v.preview) && text(v.preview.path) && text(v.preview.sha256))) &&
     (v.real === null || (isObject(v.real) && ['target', 'change', 'rollback'].every(k => text((v.real as Record<string, unknown>)[k])))) &&
     (v.press === null || (isObject(v.press) && ['approve', 'revise'].includes(String(v.press.action)) &&
-      nullableText(v.press.terminal) && text(v.press.origin) && date(v.press.at) && text(v.press.nonce)))
+      nullableText(v.press.terminal) && text(v.press.origin) && date(v.press.at) && text(v.press.nonce))) &&
+    linkList(v.links) !== null
 }
 
 export function parseFile(source: string): ApprovalFile {
@@ -46,7 +88,8 @@ export function parseFile(source: string): ApprovalFile {
     versions.add(entry.version)
     if (entry.state === 'open') opens.add(entry.id)
   }
-  return v as ApprovalFile
+  // 링크 칸이 없는 옛 파일은 빈 배열로 읽는다. 새 기록은 applyAdd 가 칸을 항상 남긴다.
+  return { seq: Number(v.seq), entries: (v.entries as Approval[]).map(entry => ({ ...entry, links: entry.links ?? [] })) }
 }
 
 export function validateAdd(input: AddInput): { ok: true } | { ok: false; missing: string[] } | { ok: false; error: string } {
@@ -60,7 +103,16 @@ export function validateAdd(input: AddInput): { ok: true } | { ok: false; missin
     if (!positive(input.step)) missing.push('step')
   }
   if (input.kind === 'real') for (const name of ['target', 'change', 'rollback'] as const) if (!text(input.real?.[name])) missing.push(name)
-  return missing.length ? { ok: false, missing } : { ok: true }
+  if (missing.length) return { ok: false, missing }
+  if (input.kind === 'command' && input.command) {
+    const refusal = commandStepRefusal(input.command)
+    if (refusal) return { ok: false, error: refusal }
+  }
+  const links = input.links ?? []
+  if (!Array.isArray(links)) return { ok: false, error: 'https 주소만 받는다' }
+  const bad = links.filter(item => typeof item !== 'string' || !httpsLink(item))
+  if (bad.length) return { ok: false, error: `https 주소만 받는다: ${bad.join(', ')}` }
+  return { ok: true }
 }
 
 export function latest(file: ApprovalFile, id: string): Approval | null {
@@ -73,8 +125,8 @@ export function applyAdd(file: ApprovalFile, input: AddInput, now: Date): AddRes
   if (open && input.keepOpen) return { file, entry: open, replaced: false, kept: true }
   if (open && open.kind !== input.kind && !input.replaceKind) return { file, error: 'kind', openKind: open.kind }
   if (!Number.isSafeInteger(file.seq + 1)) throw new Error('승인 버전 번호의 한도를 넘었다')
-  const { keepOpen: _keep, replaceKind: _replace, ...fields } = input
-  const entry: Approval = { ...fields, version: file.seq + 1, state: 'open', createdAt: now.toISOString(), closedAt: null, press: null, note: null, reason: null }
+  const { keepOpen: _keep, replaceKind: _replace, links, ...fields } = input
+  const entry: Approval = { ...fields, links: links ?? [], version: file.seq + 1, state: 'open', createdAt: now.toISOString(), closedAt: null, press: null, note: null, reason: null }
   return { file: { seq: entry.version, entries: [...file.entries.map(e => e === open ? { ...e, state: 'replaced' as const, closedAt: now.toISOString() } : e), entry] }, entry, replaced: !!open, kept: false }
 }
 export function applyCancel(file: ApprovalFile, id: string, reason: string | null, now: Date): { file: ApprovalFile } | { error: '열린 대기가 없다' } {
@@ -144,5 +196,7 @@ export function waitedText(createdAt: string, now: Date): string {
 }
 export function formatLine(entry: Approval, now: Date, full: boolean): string {
   const detail = entry.state === 'open' ? waitedText(entry.createdAt, now) : full ? `${entry.state} v${entry.version}` : ''
-  return `APPROVAL ${entry.id} ${entry.kind} ${detail} ${entry.title.replace(/[\r\n]+/g, ' ')}`
+  const title = entry.title.replace(/[\r\n]+/g, ' ')
+  const urls = (entry.links ?? []).filter(httpsLink)
+  return `APPROVAL ${entry.id} ${entry.kind} ${detail} ${title}${urls.length ? ` ${urls.join(' ')}` : ''}`
 }
