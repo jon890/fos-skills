@@ -7,12 +7,12 @@
 // 보류 이유는 읽을 때 비공개 낱말을 위치로 바꾸고(redactLine), 나머지 이유와 알림 줄은 돌려주기 직전에 가린다(mask).
 
 import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS, prHold, watchedDirs } from '../core/auto-merge.ts'
-import { currentChecks, hasCancelled, headRuns, rollupMissesCompletedRun, supersedeCancelled } from '../core/checks.ts'
+import { actionsIds, checkName, currentChecks, FAILED_CONCLUSIONS, FAILED_STATES, hasCancelled, headRuns, rollupMissesCompletedRun, supersedeCancelled } from '../core/checks.ts'
 import { isUserDecision } from '../core/decisions.ts'
 import { withoutFollowUpTurn } from '../core/follow-up-turn.ts'
 import { integrationRules } from '../core/integration-evidence.ts'
 import { isObject } from '../core/json.ts'
-import { acceptedCandidates, judgeReadiness, prIssueOf } from '../core/merge-readiness.ts'
+import { acceptedCandidates, judgeReadiness, prIssueOf, reviewQuotaCandidates, reviewQuotaHit } from '../core/merge-readiness.ts'
 import type { DeclinedBotDecision, Fact, FactName, Facts, Reason, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from '../core/merge-readiness.ts'
 import { payloadOf, recipientOf, senderOf, threadOf } from '../core/message-fields.ts'
 import { dispatchOf } from '../core/questions.ts'
@@ -68,7 +68,7 @@ export type Readiness = { reasons: Reason[]; notes: string[]; summary: string; b
 
 // 값을 읽는 순서. core 가 여럿을 달라고 하면 이 순서로 앞의 것부터 하나씩 읽는다
 export const READ_ORDER: readonly FactName[] = [
-  'checks', 'threads', 'mergeable', 'reviewRollup', 'receipts', 'body', 'integrationFiles', 'acceptedCommits', 'newPlanDirs',
+  'checks', 'threads', 'mergeable', 'reviewRollup', 'reviewQuota', 'receipts', 'body', 'integrationFiles', 'acceptedCommits', 'newPlanDirs',
   'files', 'baseMigrations', 'privateWords', 'holdBody', 'specHold', 'boardItems', 'issueLink',
 ]
 
@@ -128,6 +128,54 @@ async function coordinatorProblem(run: string, coordinator: string, answer: stri
   if (workers.found.has(coordinator)) return '회신을 보낸 Run 의 코디네이터가 worker 다'
   verifiedDecisionAnswers.add(key)
   return null
+}
+
+// 한도 판정을 마친 Actions job. 끝난 job 의 요약과 로그는 바뀌지 않아 한 실행에서 다시 읽지 않는다. 읽지 못한 job 은 기억하지 않는다
+const quotaJobs = new Map<string, boolean>()
+
+// 체크 행 하나가 리뷰 계정의 사용 한도로 실패했는가. 판정 문구는 core 의 REVIEW_QUOTA_PHRASES 하나다.
+// Actions job 의 체크 실행 요약(output)을 먼저 보고, 없으면 job 로그를 본다. Actions 가 아닌 체크와 읽지 못한 체크는 한도로 보지 않는다
+export function reviewQuotaRow(cwd: string, host: string, slug: string, row: Record<string, unknown>): boolean {
+  const url = typeof row.detailsUrl === 'string' ? row.detailsUrl : typeof row.targetUrl === 'string' ? row.targetUrl : null
+  const job = actionsIds(url)?.job ?? null
+  if (job === null) return false
+  const key = `${host}/${slug}/${job}`
+  const known = quotaJobs.get(key)
+  if (known !== undefined) return known
+  const read = (path: string) => gh(['api', '--hostname', host, path], { cwd, cache: false })
+  const summary = read(`repos/${slug}/check-runs/${job}`)
+  let found = false
+  if (summary.code === 0) {
+    try {
+      const output = (JSON.parse(summary.stdout) as { output?: Record<string, unknown> | null }).output ?? {}
+      found = reviewQuotaHit(['title', 'summary', 'text'].map((k) => (typeof output[k] === 'string' ? output[k] : '')).join('\n'))
+    } catch {
+      found = false
+    }
+  }
+  if (found) {
+    quotaJobs.set(key, true)
+    return true
+  }
+  const log = read(`repos/${slug}/actions/jobs/${job}/logs`)
+  if (log.code !== 0) return false
+  found = reviewQuotaHit(log.stdout)
+  quotaJobs.set(key, found)
+  return found
+}
+
+// 행 가운데 한도로 실패한 체크의 이름(중복 없이). 허용은 이름으로 하므로, 다른 워크플로가 같은 이름의 체크를 내 함께 실패했으면
+// 그 이름의 실패 행이 모두 한도일 때만 넣는다. 하나라도 한도가 아니거나 읽지 못하면 그 이름의 실제 실패를 숨기지 않는다.
+// 같은 이름의 성공 행이나 진행 중 행은 보지 않는다(PR 1020 리뷰)
+export function readReviewQuota(cwd: string, host: string, slug: string, rows: readonly Record<string, unknown>[]): string[] {
+  const failed = (row: Record<string, unknown>) =>
+    FAILED_CONCLUSIONS.includes(String(row.conclusion ?? '')) || FAILED_STATES.includes(String(row.state ?? ''))
+  const byName = new Map<string, Record<string, unknown>[]>()
+  for (const row of rows.filter(failed)) {
+    const name = checkName(row)
+    if (name) byName.set(name, [...(byName.get(name) ?? []), row])
+  }
+  return [...byName].filter(([, same]) => same.every((row) => reviewQuotaRow(cwd, host, slug, row))).map(([name]) => name)
 }
 
 // 보드가 없으면 빈 목록이다. 그 밖의 읽기 실패는 보류가 없는 것으로 판단하지 않는다
@@ -271,6 +319,11 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     const got = ghJson<{ statusCheckRollup: unknown; headRefOid: unknown }>(['pr', 'view', String(c.target.number), '--json', 'statusCheckRollup,headRefOid', '--jq', '.'], { cwd: c.read.ghRepo ?? c.target.repo, cache: false })
     if (!got.ok || !got.data) return fail('리뷰 판정 조회 실패')
     return { ok: true, value: got.data.statusCheckRollup, head: typeof got.data.headRefOid === 'string' ? got.data.headRefOid : '' }
+  },
+  // 실패한 리뷰 체크 가운데 한도로 실패한 것. 읽지 못한 체크는 한도로 보지 않으므로 이 값은 실패하지 않는다
+  reviewQuota(c) {
+    const rows = reviewQuotaCandidates(c.snapshot.facts, c.policy)
+    return { ok: true, value: readReviewQuota(c.read.ghRepo ?? c.target.repo, c.target.host, c.target.slug, rows) }
   },
   // 조회 실패는 ok: false, 봇이 남긴 거절은 rejected 값이다
   async receipts(c) {

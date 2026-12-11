@@ -18,6 +18,7 @@ process.env.ORCH_PRIVATE_WORDS ??= '/dev/null'
 //   비공개 낱말 검사가 읽는 PR 의 글(REST): issue_comments, reviews_rest, review_comments(각 {id, body} 목록. 없으면 빈 목록), comments_fail.
 //   body_view_fails 면 머지 보류를 확인하는 본문 단독 조회가 실패한다.
 //   취소된 체크 판정: _head_runs(실행 목록), _runs, _jobs(id 별 응답), _reruns(다시 돌린 run id), PR 의 after_rerun(다시 돌린 뒤 롤업).
+//   리뷰 체크 한도 판정: _check_runs(체크 실행 id 별 응답), _job_logs(job id 별 로그 글).
 // 가짜 git 은 rev-parse --verify 와 ls-remote 만 상태로 답하고 나머지는 0 으로 끝난다.
 // diff --name-status 는 state._name_status 를 내고, _name_status_code 가 있으면 그 코드로 끝난다. -C 와 -c 는 명령 앞에서 건너뛴다.
 // 그 밖의 rev-parse 는 저장소 밖처럼
@@ -160,6 +161,21 @@ if (args[0] === 'api') {
       if (pr && typeof pr === 'object' && pr.after_rerun) { pr.statusCheckRollup = pr.after_rerun; delete pr.after_rerun }
     }
     save()
+    process.exit(0)
+  }
+  // 리뷰 체크의 한도 판정이 읽는 체크 실행(_check_runs[<id>])과 job 로그(_job_logs[<id>], 글). 없으면 1 로 끝난다
+  const checkRun = new RegExp('/check-runs/([0-9]+)$').exec(path)
+  if (checkRun) {
+    const found = (state._check_runs ?? {})[checkRun[1]]
+    if (!found) process.exit(1)
+    say(JSON.stringify(found))
+    process.exit(0)
+  }
+  const jobLog = new RegExp('/actions/jobs/([0-9]+)/logs$').exec(path)
+  if (jobLog) {
+    const text = (state._job_logs ?? {})[jobLog[1]]
+    if (typeof text !== 'string') process.exit(1)
+    say(text)
     process.exit(0)
   }
   const one = new RegExp('/actions/(runs|jobs)/([0-9]+)$').exec(path)

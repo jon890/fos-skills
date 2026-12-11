@@ -166,7 +166,9 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
     }
 
     const checks = await queueChecks(stepContext, state)
-    for (const name of sortedCheckNames(checks?.allowedFailed ?? []).flatMap((name) => name.split('\n'))) {
+    // 한도로 실패한 리뷰 체크는 아래 알림 줄(자동 리뷰 한도, 코디네이터 리뷰로 대신)로 남는다
+    const allowed = (checks?.allowedFailed ?? []).filter((name) => !checks?.quota.includes(name))
+    for (const name of sortedCheckNames(allowed).flatMap((name) => name.split('\n'))) {
       if (name) out(`경고: ${n} 실패를 허용한 체크 ${name}`)
     }
     const gate = await waitForReview(stepContext, state, () => gateReasons(stepContext, state, 'all'))
