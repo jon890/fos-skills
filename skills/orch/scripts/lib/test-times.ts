@@ -9,7 +9,7 @@
 //   같은 run 의 CI 줄은 하나만 남긴다. 수집기가 이후 재시도를 읽으면 이 줄을 바꾼다
 //
 // CI 모으기(collectCi): 기준 브랜치의 끝난 push·schedule 실행을 gh run list 로 찾는다.
-//   한 번 조회에서 오래된 것부터 RUNS_PER_POLL 개까지만 내려받는다.
+//   보존 기간 안에서 오래된 것부터 RUNS_PER_POLL 개까지만 내려받는다.
 //   끊긴 실행: 결론이 cancelled 거나, gh run view 의 job 가운데 cancelled, timed_out 으로 끝난 것이 있거나, 받은 artifact 가 없거나,
 //   run-tests 형식에서 끝 줄 없는 summary 가 있거나 끝 줄의 `shard I/N` 가운데 빠진 몫이 있으면 끊긴 실행이다(core/test-times.ts 의 allShards). 건너뜀 파일에 적는다.
 //   skipped job 은 빠진 job 으로 본다. -attempt-N 이 붙은 artifact 는 같은 이름 묶음에서 가장 큰 N 만 읽는다
@@ -181,10 +181,11 @@ function latestArtifacts(dir: string): string[] {
 export function collectCi(repo: string, s: TestTimesSettings, now = Date.now()): Collected {
   const got: Collected = { recorded: [], skipped: [], error: null }
   const branch = s.branch ?? defaultBranch(repo)
+  const cutoff = now - KEEP_DAYS * DAY_MS
   const rows: RunRow[] = []
   for (const event of ['push', 'schedule']) {
     const list = ghJson<RunRow[]>(['run', 'list', '--workflow', s.workflow as string, '--branch', branch, '--event', event, '--status', 'completed', '--limit', '10', '--json', 'databaseId,headSha,conclusion,updatedAt'], { cwd: repo })
-    if (list.ok) rows.push(...list.data)
+    if (list.ok) rows.push(...list.data.filter((row) => Date.parse(row.updatedAt) >= cutoff))
     else got.error = list.error
   }
   const records = readRecords(repo).filter((r) => r.source === 'ci')
@@ -241,7 +242,7 @@ export function collectCi(repo: string, s: TestTimesSettings, now = Date.now()):
   }
   if (records.length === 0 && got.recorded.length === 0) {
     const reasons = rows.flatMap((row) => skipped[String(row.databaseId)]?.reason ?? [])
-    got.emptyReason = got.error ?? ([...new Set(reasons)].join(' / ') || `${branch} 브랜치에 완료된 push·schedule 실행이 없다`)
+    got.emptyReason = got.error ?? ([...new Set(reasons)].join(' / ') || `${branch} 브랜치에 보존 기간 안에 완료된 push·schedule 실행이 없다`)
   }
   return got
 }

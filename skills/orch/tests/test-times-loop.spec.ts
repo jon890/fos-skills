@@ -156,6 +156,19 @@ describe('CI 기록 모으기', () => {
     assert.equal(top.stdout.trim(), 'TEST-TIMES-NONE test-times-*에 맞는 artifact가 없다', top.stderr)
   })
 
+  test('보존 기간이 지난 정기 실행이 많아도 최신 push 실행의 시간을 바로 기록한다', () => {
+    const old = [60, 61, 62].map((days, i) => ({
+      ...ciRun(i + 2, -days * DAY_MS), conclusion: 'cancelled',
+    }))
+    const t = setup({
+      runs: [ciRun(1)],
+      scheduledRuns: old,
+      artifacts: { 1: ['summary-shard1.txt', 'summary-shard2.txt'] },
+    })
+    assert.deepEqual(t.tick().collected?.recorded, ['1'])
+    assert.deepEqual(t.tick().collected?.skipped, [])
+  })
+
   test('모든 shard 가 끝까지 돈 실행만 기록하고, 취소, 끊긴 job, 끝 줄 없는 요약, 빠진 shard, artifact 없음은 건너뛰어 다시 내려받지 않는다(REQ1, DECISION13)', () => {
     const at = (h: number) => new Date(NOW - h * 3600_000).toISOString()
     const t = setup({
