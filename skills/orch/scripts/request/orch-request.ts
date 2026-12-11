@@ -22,15 +22,16 @@
 //             직접 띄우는 명령 줄, 3. 메인을 판정하지 못하면 REQUEST-MAIN-UNKNOWN <이유> 와 1. 메인이 부른 Run 자신이면 REQUEST-SELF 와 3.
 //             번호를 잡고 기록을 sent 로 쓴 뒤 메인 Run 에 REQUEST 메시지를 보낸다. Orca 가 거절하면 기록을 지우고 REQUEST-SEND-FAIL 과 1.
 //             시간 초과나 영수증 id 가 없으면 기록을 delivery_state pending 으로 남기고 REQUEST-SEND-UNCONFIRMED 와 1. 받는 저장소 루프가 다시 확인한다.
-//             성공하면 양쪽 보드 항목을 쓰고 REQUEST-SENT <번호> repo=<받는 저장소> main=<메인 Run> 과 0.
+//             성공하면 양쪽 보드 항목을 쓰고 REQUEST-SENT <번호> repo=<받는 저장소> main=<메인 Run> <요청 이름> 과 0.
+//             <요청 이름> 은 사람이 읽는 「요청 <n> 「<제목>」」 이다(lib/requests.ts 의 requestName). 답과 list 줄도 끝에 같은 이름을 붙인다.
 //     accept, hold, reject, done, fail
 //             받은 저장소의 기록을 바꾸고 답 대상(lib/requests.ts 의 replyRunOf)에 답을 보낸다. hold, reject, fail 은 --reason 이 없으면 2.
-//             REQUEST-<상태> <번호> to=<답을 받은 Run> 과 0. 없는 번호는 REQUEST-UNKNOWN, 끝난 요청은 REQUEST-CLOSED <번호> <상태>,
+//             REQUEST-<상태> <번호> to=<답을 받은 Run> <요청 이름> 과 0. 없는 번호는 REQUEST-UNKNOWN, 끝난 요청은 REQUEST-CLOSED <번호> <상태>,
 //             지금 상태가 받지 않는 동작(받은 뒤의 거절 같은 것)은 REQUEST-REFUSED <번호> <상태> <동작> 과 3.
 //             보내기가 실패하면 기록과 보드를 바꾸지 않고 REQUEST-SEND-FAIL 과 1.
 //             보낸 Run 이 끝났고 보낸 저장소에 메인도 없으면 보내지 않고 기록과 보드를 바꾼 뒤 REQUEST-NOTIFY-SKIP <번호> <이유> 경고를
 //             먼저 내고 REQUEST-<상태> 줄과 0. Orca 조회가 실패해 살아 있는지 모르면 이 예외를 쓰지 않는다.
-//     list    REQUEST <번호> <상태> from=<보낸 저장소 이름> <제목> 줄을 번호 순으로 낸다. --open 은 끝나지 않은 것만이다. 0.
+//     list    REQUEST <번호> <상태> from=<보낸 저장소 이름> <요청 이름> 줄을 번호 순으로 낸다. --open 은 끝나지 않은 것만이다. 0.
 //     보드를 쓰지 못하면 BOARD-SKIP <저장소> <항목>(보드 파일 없음)이나 BOARD-FAIL <저장소> <항목> <이유> 를 더 낸다. 종료 코드는 바꾸지 않는다.
 //
 // 종료 코드: 0 성공, 1 조회나 전송 실패, 2 사용법 오류, 3 보낼 수 없거나 받을 수 없는 요청
@@ -51,7 +52,7 @@ import { findMain, resolveReceiver } from '../lib/main-coordinator.ts'
 import { shQuote } from '../lib/py.ts'
 import {
   allocateNumber, answerRequest, boardLines, listRequests, newRecord, openRequest, parseRequestId, readDelivery, readRequestStrict,
-  changeRequestScope, registerDelivery, repoName, requestId, requestNotice, requestResponse, requestText, retryDelivery, validResult,
+  changeRequestScope, registerDelivery, repoName, requestId, requestName, requestNotice, requestResponse, requestText, retryDelivery, validResult,
 } from '../lib/requests.ts'
 
 const USAGE = [
@@ -296,7 +297,7 @@ function send(values: Values): number {
     out(`${code} ${record.id} ${oneLine(opened.error).slice(0, 200)}`)
     return 1
   }
-  out(`REQUEST-SENT ${record.id} repo=${toRepo} main=${main.run}`)
+  out(`REQUEST-SENT ${record.id} repo=${toRepo} main=${main.run} ${requestName(record)}`)
   if (fromRun === null) {
     out(`  보낸 세션에 Run 이 없어 답 알림은 오지 않는다. 받는 저장소의 요청 목록에서 확인한다: ${orchWord()} request list --repo ${shQuote(toRepo)}, ${orchWord()} request get --repo ${shQuote(toRepo)} --id ${record.number} --json`)
   }
@@ -345,7 +346,7 @@ function answer(action: RequestAction, values: Values, machine: boolean): number
   }
   if (result.skipped) out(`REQUEST-NOTIFY-SKIP ${result.record.id} ${result.skipped}`)
   if (result.pending) out(`REQUEST-NOTIFY-PENDING ${result.record.id} ${oneLine(result.pending)}`)
-  out(`REQUEST-${result.record.state.toUpperCase()} ${result.record.id} to=${result.target ?? '-'}`)
+  out(`REQUEST-${result.record.state.toUpperCase()} ${result.record.id} to=${result.target ?? '-'} ${requestName(result.record)}`)
   for (const line of boardLines(result.boards)) out(line)
   return 0
 }
@@ -354,7 +355,7 @@ function list(values: Record<string, unknown>): number {
   const repo = mainCheckout(resolve((values.repo as string | undefined) ?? process.cwd()))
   for (const record of listRequests(repo)) {
     if (values.open && isClosed(record.state)) continue
-    out(`REQUEST ${record.id} ${record.state} from=${repoName(record.from.repo)} ${record.title}`)
+    out(`REQUEST ${record.id} ${record.state} from=${repoName(record.from.repo)} ${requestName(record)}`)
   }
   return 0
 }
