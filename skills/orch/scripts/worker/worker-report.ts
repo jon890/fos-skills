@@ -14,8 +14,10 @@
 // 왜 따로 두나: Orca 는 진행 중인 dispatch 가 자기 코디네이터에게 보낸 `--type status` 를 진행 메모로만 남기고 메일로 보내지 않는다.
 //   응답이 `recordedOnTask` 와 「NOT delivered as mail」 이다(2026-12-03 실측). 그래서 「준비됨」 status 는 코디네이터를 깨우지 못했다.
 //   준비됨은 `--type merge_ready`, 검증 요청은 `--type question` 으로 보낸다. 완료 판정은 옛 준비됨 question 도 계속 읽는다.
-// --ready: 첫 줄을 `준비됨 #<PR>, head <40자리 SHA>` 로 만든다. --head 가 없으면 `gh pr view <PR> --json headRefOid` 로 PR head 를 읽는다.
-//   로컬 HEAD 와 다르면 보내지 않고 2 로 끝난다. push 하지 않았거나 PR 이 앞서 있다는 뜻이다. 두 SHA 를 함께 알린다.
+// --ready: 첫 줄을 `준비됨 #<PR>, head <40자리 SHA>` 로 만든다. --head 가 없으면 `gh pr view <PR> --json headRefOid,headRefName` 로 PR head 를 읽는다.
+//   지금 폴더 HEAD 와 같으면 그 SHA 다. 다르면 `git worktree list` 에서 headRefName 을 체크아웃한 워크트리의 HEAD 와 비교해 같으면 그 SHA 다.
+//   그래도 다르거나 그런 워크트리가 없으면 보내지 않고 2 로 끝난다. push 하지 않았거나 PR 이 앞서 있다는 뜻이다.
+//   비교한 SHA 들과 `--head <PR head>` 로 직접 넘기는 길을 함께 알린다.
 //   gh 조회가 실패하면 로컬 HEAD 를 쓰고 stderr 에 경고 한 줄을 낸다. --body 를 함께 주면 둘째 줄부터 붙인다(HOLD 이유 같은 덧붙임).
 // --subject: 없으면 본문 첫 줄이다.
 // Orca 응답이 진행 메모(passive)면 보내지 못한 것으로 보고 4 로 끝난다. 메일로 갔다는 근거는 응답의 메시지 ID 다.
@@ -33,7 +35,7 @@ import { orcaBin, orcaJson, withFull } from '../lib/orca.ts'
 import { run } from '../lib/proc.ts'
 import { short } from '../lib/output.ts'
 import { prepareFixRelease } from '../lib/fix-hold.ts'
-import { workerRows } from '../lib/workers.ts'
+import { workerRows, worktreePaths } from '../lib/workers.ts'
 
 const USAGE = [
   '사용법: orch worker report [--from <터미널>] [--task-id <Task>] [--dispatch-id <Dispatch>]',
@@ -41,7 +43,8 @@ const USAGE = [
   '--from 이 없으면 ORCA_TERMINAL_HANDLE, Task 와 Dispatch 가 없으면 Orca 조회와 띄운 기록으로 채운다. 못 찾으면 dispatch 머리말의 값을 준다.',
   '준비됨은 merge_ready 로, 검증 요청은 question 으로 보내 코디네이터를 깨운다.',
   '--ready 는 첫 줄을 `준비됨 #<PR>, head <SHA>` 로 만든다. --head 가 없으면 PR head 를 읽는다.',
-  '로컬 HEAD 와 다르면 보내지 않고 2 로 끝난다. PR head 를 읽지 못하면 로컬 HEAD 를 쓰고 경고한다.',
+  '지금 폴더 HEAD 나 PR 브랜치를 체크아웃한 워크트리의 HEAD 와 다르면 보내지 않고 2 로 끝난다. 그 SHA 가 맞으면 --head 로 준다.',
+  'PR head 를 읽지 못하면 로컬 HEAD 를 쓰고 경고한다.',
   '0 REPORTED 면 턴을 끝낸다. 4 PASSIVE 면 메일로 가지 않은 것이라 orch worker ask 로 같은 내용을 묻는다. 2 면 오류 안내를 따른다.',
 ].join('\n')
 
@@ -80,20 +83,31 @@ function sentIdOf(output: string): string {
 }
 
 // --head 를 생략했을 때의 보고 SHA. 캐시를 쓰지 않는다. gate 가 본 head 와 어긋난 값을 보내면 안 된다.
+// PR head 가 지금 폴더 HEAD 와 다르면 PR 의 headRefName 을 체크아웃한 워크트리의 HEAD 와 다시 비교한다.
+// 다른 워크트리에서 보고하는 worker 가 같은 보고를 거듭 거절당하지 않게 하려는 것이다.
 function resolveReadyHead(pr: string): { head: string } | { error: string } {
   const rev = run(['git', 'rev-parse', 'HEAD'])
-  const local = rev.stdout.trim()
+  const local = rev.stdout.trim().toLowerCase()
   if (rev.code !== 0 || !SHA.test(local)) return { error: 'worker-report: HEAD 를 읽지 못했다. --head 로 준다' }
-  const got = ghJson<{ headRefOid?: unknown }>(['pr', 'view', pr, '--json', 'headRefOid'], { cache: false })
-  const remote = got.ok && typeof got.data.headRefOid === 'string' ? got.data.headRefOid.trim() : ''
+  const got = ghJson<{ headRefOid?: unknown; headRefName?: unknown }>(['pr', 'view', pr, '--json', 'headRefOid,headRefName'], { cache: false })
+  const remote = got.ok && typeof got.data.headRefOid === 'string' ? got.data.headRefOid.trim().toLowerCase() : ''
   if (!got.ok || !SHA.test(remote)) {
     err('worker-report: PR head 를 읽지 못해 로컬 HEAD 를 쓴다')
     return { head: local }
   }
-  if (remote.toLowerCase() !== local.toLowerCase()) {
-    return { error: `worker-report: PR #${pr} 의 head ${remote.toLowerCase()} 와 로컬 HEAD ${local.toLowerCase()} 가 다르다. push 하지 않았거나 PR 이 앞서 있다` }
+  if (remote === local) return { head: remote }
+  const branch = typeof got.data.headRefName === 'string' ? got.data.headRefName.trim() : ''
+  const tree = branch ? worktreePaths(process.cwd()).get(branch) : undefined
+  const direct = `--head ${remote} 로 직접 넘길 수 있다`
+  if (!tree) {
+    const where = branch ? `${branch} 를 체크아웃한 워크트리가 없다` : 'PR 의 브랜치 이름을 읽지 못했다'
+    return { error: `worker-report: PR #${pr} 의 head ${remote} 와 로컬 HEAD ${local} 가 다르고 ${where}. push 하지 않았거나 PR 이 앞서 있다. 그 SHA 가 보고할 커밋이면 ${direct}` }
   }
-  return { head: remote }
+  const other = run(['git', '-C', tree, 'rev-parse', 'HEAD'])
+  const treeHead = other.stdout.trim().toLowerCase()
+  if (other.code === 0 && treeHead === remote) return { head: remote }
+  const seen = other.code === 0 && SHA.test(treeHead) ? `HEAD ${treeHead}` : 'HEAD(읽지 못함)'
+  return { error: `worker-report: PR #${pr} 의 head ${remote} 와 ${branch} 워크트리(${tree})의 ${seen} 가 다르다. push 하지 않았거나 PR 이 앞서 있다. 그 SHA 가 보고할 커밋이면 ${direct}` }
 }
 
 type Ids = { from: string; task: string; dispatch: string }
