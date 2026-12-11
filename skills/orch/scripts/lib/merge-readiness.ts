@@ -164,10 +164,15 @@ export function reviewQuotaRow(cwd: string, host: string, slug: string, row: Rec
   return found
 }
 
-// 행 가운데 한도로 실패한 체크의 이름(중복 없이)
+// 행 가운데 한도로 실패한 체크의 이름(중복 없이). 허용은 이름으로 하므로, 다른 워크플로가 같은 이름의 체크를 내 함께 실패했으면
+// 그 이름의 실패 행이 모두 한도일 때만 넣는다. 하나라도 한도가 아니거나 읽지 못하면 그 이름의 실제 실패를 숨기지 않는다(PR 1020 리뷰)
 export function readReviewQuota(cwd: string, host: string, slug: string, rows: readonly Record<string, unknown>[]): string[] {
-  const names = rows.filter((row) => reviewQuotaRow(cwd, host, slug, row)).map((row) => checkName(row) ?? '').filter(Boolean)
-  return [...new Set(names)]
+  const byName = new Map<string, Record<string, unknown>[]>()
+  for (const row of rows) {
+    const name = checkName(row)
+    if (name) byName.set(name, [...(byName.get(name) ?? []), row])
+  }
+  return [...byName].filter(([, same]) => same.every((row) => reviewQuotaRow(cwd, host, slug, row))).map(([name]) => name)
 }
 
 // 보드가 없으면 빈 목록이다. 그 밖의 읽기 실패는 보류가 없는 것으로 판단하지 않는다

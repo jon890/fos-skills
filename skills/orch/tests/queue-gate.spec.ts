@@ -407,6 +407,19 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
       }
     })
 
+    test('같은 이름의 리뷰 체크가 둘 실패하고 하나만 한도면 실패 그대로다', async (t) => {
+      const c = setup(t)
+      configure(c)
+      const other = { ...reviewRow(), detailsUrl: 'https://git.example.com/owner/repo/actions/runs/12/job/33', workflowName: 'other-review' }
+      const rollup = [{ status: 'COMPLETED', conclusion: 'SUCCESS' }, { ...reviewRow(), workflowName: 'review' }, other]
+      for (const wait of [[], ['--wait']]) {
+        const r = await gate(c, { '1': pr({ statusCheckRollup: rollup }), _job_logs: { [JOB]: QUOTA_LOG, '33': 'Error: review found blocking issues' } }, 0, wait)
+        assert.equal(r.code, 1, both(r))
+        assert.match(r.stdout, /실패한 체크 2 개/)
+        assert.doesNotMatch(r.stdout, /코디네이터 리뷰로 대신/)
+      }
+    })
+
     test('설정의 리뷰 체크가 아닌 체크는 한도 문구가 있어도 실패 그대로이고 로그를 읽지 않는다', async (t) => {
       const c = setup(t)
       configure(c)
