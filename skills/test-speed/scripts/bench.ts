@@ -20,7 +20,8 @@
 //   remote.commands 에 맞춰 원격으로 보내는데, 원격 복사본은 커밋 이력이 없어 기준 커밋을 꺼낼 수 없다.
 //   원격에서 돌게 되면(HEAVY_SLOT_HELD=remote) 측정하지 않고 2 로 끝난다.
 // 실행: 명령은 셸 없이 띄우고, 저장소 시간 기록에 섞이지 않게 RUN_TESTS_NO_RECORD=1 을 준다.
-//   부하는 실행 직전의 1분 평균 부하(os.loadavg)다. 통과 수는 출력의 마지막 요약 줄에서 읽고, 못 읽으면 `-` 다.
+//   부하는 실행 직전의 1분 평균 부하(os.loadavg)다. 통과 칸은 테스트 수다. run-tests.ts 의 끝 줄은 파일 수라서
+//   `결과 폴더:` 줄이 가리키는 node.log 의 `ℹ pass` 줄을 읽고, 없으면 출력의 마지막 요약 줄에서 읽고, 못 읽으면 `-` 다.
 //
 // 출력: 진행은 표준 오류, 결과는 표준 출력에 Markdown 표와 쪽마다 `<쪽>: 가장 작은 값 Xs, 가운데 값 Ys` 줄,
 //   마지막에 `로그: <폴더>` 줄이다. 실행마다 명령의 표준 출력과 오류를 그 폴더의 `<순서>-<쪽>.log` 에 남기고 지우지 않는다.
@@ -28,7 +29,7 @@
 // 종료 코드: 0 모든 실행이 0 으로 끝났다, 1 실패한 실행이 있다, 2 사용법 오류나 기준 복사본을 만들지 못했다
 
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { loadavg, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -83,6 +84,25 @@ export function passCount(text: string): number | null {
   return found ? found.value : null
 }
 
+// run-tests.ts 가 낸 `결과 폴더: <폴더> (` 줄의 node.log 에서 테스트 수(`ℹ pass N`)를 읽는다. 못 읽으면 null
+export function nodeLogPassCount(text: string): number | null {
+  const dir = /^결과 폴더: (.+?) \(/m.exec(text)?.[1]
+  if (!dir) return null
+  let log: string
+  try {
+    log = readFileSync(join(dir, 'node.log'), 'utf8')
+  } catch {
+    return null
+  }
+  const counts = [...log.matchAll(/^(?:ℹ|#) pass (\d+)$/gm)]
+  return counts.length > 0 ? Number(counts[counts.length - 1][1]) : null
+}
+
+// 통과 칸의 값: 테스트 수를 우선하고, 없으면 요약 줄의 수
+export function testPassCount(text: string): number | null {
+  return nodeLogPassCount(text) ?? passCount(text)
+}
+
 function stats(values: number[]): { min: number; median: number } {
   const sorted = [...values].sort((a, b) => a - b)
   const mid = Math.floor(sorted.length / 2)
@@ -99,7 +119,9 @@ export function render(results: RunResult[]): string[] {
     const times = results.filter((r) => r.side === side).map((r) => r.seconds)
     if (times.length === 0) continue
     const { min, median } = stats(times)
-    lines.push(`${side}: 가장 작은 값 ${min.toFixed(1)}s, 가운데 값 ${median.toFixed(1)}s`)
+    const failed = results.filter((r) => r.side === side && r.code !== 0)
+    const warning = failed.length > 0 ? `, 실패한 실행 ${failed.length}회(${failed.map((r) => r.index).join(', ')}번)라 비교 무의미` : ''
+    lines.push(`${side}: 가장 작은 값 ${min.toFixed(1)}s, 가운데 값 ${median.toFixed(1)}s${warning}`)
   }
   return lines
 }
@@ -167,7 +189,7 @@ export async function bench(opts: Options, log: (line: string) => void): Promise
     for (const [i, side] of sides.entries()) {
       const load = loadavg()[0]
       const run = await runOnce(opts.command, side === 'before' ? before : repo)
-      const result = { index: i + 1, side, seconds: run.seconds, load, passed: passCount(run.output), code: run.code }
+      const result = { index: i + 1, side, seconds: run.seconds, load, passed: testPassCount(run.output), code: run.code }
       results.push(result)
       writeFileSync(join(logs, `${result.index}-${side}.log`), run.output)
       log(`${result.index}/${sides.length} ${side} ${result.seconds.toFixed(1)}s 부하 ${load.toFixed(1)} 종료 코드 ${run.code}`)
