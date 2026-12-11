@@ -4,7 +4,7 @@
 //
 // 요청 댓글로 확정되기 전에는 설정만 본다. orca 와 gh 는 그 뒤에, worker 로 확인된 뒤에만 부른다.
 import { readFileSync, realpathSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { isAbsolute, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS } from '../scripts/core/auto-merge.ts'
 import { loadConfig } from '../scripts/lib/config.ts'
@@ -23,8 +23,9 @@ const WORKER_MS = 3000
 const BUDGET_MS = 8000
 
 // pr 은 gh pr view 에 넘길 선택자(번호, 브랜치 이름)다. 빈 문자열이면 지금 브랜치의 PR 이다.
-// repo 는 gh --repo 에 넘길 [HOST/]OWNER/REPO 다. null 이면 작업 폴더의 저장소다.
-export type ReviewCommentPost = { pr: string; repo: string | null; bodies: string[]; uncertain: boolean }
+// repo 는 gh --repo 에 넘길 [HOST/]OWNER/REPO 다. null 이면 cwd 의 저장소다.
+// cwd 는 앞선 cd 를 따라간 실행 폴더다. cd 대상을 모르면 훅의 작업 폴더다.
+export type ReviewCommentPost = { pr: string; repo: string | null; cwd: string; bodies: string[]; uncertain: boolean }
 
 function unquoteWord(token: string): string | null {
   let out = ''
@@ -58,10 +59,12 @@ function unquoteWord(token: string): string | null {
   return out
 }
 
-function readLiteralFile(path: string, cwd: string): string | null {
+// cwd 가 null 이면 앞선 cd 의 대상을 몰라 상대 경로를 읽지 않는다.
+function readLiteralFile(path: string, cwd: string | null): string | null {
   if (!path || path === '-' || /[$`]/.test(path)) return null
+  if (cwd === null && !isAbsolute(path)) return null
   try {
-    return readFileSync(resolve(cwd, path), 'utf8')
+    return readFileSync(cwd === null ? path : resolve(cwd, path), 'utf8')
   } catch {
     return null
   }
@@ -75,7 +78,8 @@ function tokensOf(original: string, masked: string, start: number, end: number):
   re.lastIndex = start
   let match: RegExpExecArray | null
   while ((match = re.exec(masked)) && match.index < end) {
-    out.push({ raw: original.slice(match.index, match.index + match[0].length) })
+    // `a;b` 처럼 연산자가 낱말에 붙어 있어도 조각 끝에서 자른다.
+    out.push({ raw: original.slice(match.index, Math.min(match.index + match[0].length, end)) })
   }
   return out
 }
@@ -125,7 +129,7 @@ function commentTarget(token: string, hostname: string | null): Located | null {
   return { pr: match[3], repo: slugOf(match[1], match[2], host) }
 }
 
-function fieldBody(token: string, cwd: string, file: boolean): string | null | undefined {
+function fieldBody(token: string, cwd: string | null, file: boolean): string | null | undefined {
   const word = unquoteWord(token)
   if (word === null) return null
   if (!word.startsWith('body=')) return undefined
@@ -135,7 +139,7 @@ function fieldBody(token: string, cwd: string, file: boolean): string | null | u
   return value
 }
 
-function inputBody(path: string, cwd: string): string | null {
+function inputBody(path: string, cwd: string | null): string | null {
   const text = readLiteralFile(path, cwd)
   if (text === null) return null
   try {
@@ -147,7 +151,7 @@ function inputBody(path: string, cwd: string): string | null {
   }
 }
 
-function collectBodies(tokens: Token[], from: number, cwd: string, api: boolean): { bodies: string[]; uncertain: boolean } {
+function collectBodies(tokens: Token[], from: number, cwd: string | null, api: boolean): { bodies: string[]; uncertain: boolean } {
   const bodies: string[] = []
   let uncertain = false
   const keep = (body: string | null) => {
@@ -239,20 +243,33 @@ function hostnameFlag(tokens: Token[], from: number): string | null {
   return null
 }
 
+function cdTarget(dir: string | null, raw: string | undefined): string | null {
+  const target = raw === undefined ? null : unquoteWord(raw)
+  if (!target || target === '-' || target.startsWith('~') || target.startsWith('-')) return null
+  if (isAbsolute(target)) return target
+  return dir === null ? null : resolve(dir, target)
+}
+
 export function reviewCommentPosts(command: string, cwd: string): ReviewCommentPost[] {
   const text = stripHeredocs(command)
   const masked = mask(text)
   const posts: ReviewCommentPost[] = []
+  // 앞 조각의 cd 를 따라가 실행 폴더를 정한다. 대상이 리터럴이 아니면 null(모름)이다.
+  let dir: string | null = cwd
   for (const piece of pieces(masked)) {
     const tokens = tokensOf(text, masked, piece.start, piece.end)
+    if (unquoteWord(tokens[0]?.raw ?? '') === 'cd') {
+      dir = cdTarget(dir, tokens[1]?.raw)
+      continue
+    }
     const ghAt = findGh(tokens)
     if (ghAt < 0) continue
     const prAt = tokens.findIndex((token, index) => index > ghAt && token.raw === 'pr' && tokens[index + 1]?.raw === 'comment')
     if (prAt >= 0) {
       const located = prFromComment(tokens, prAt + 2)
-      const collected = collectBodies(tokens, prAt + 2, cwd, false)
+      const collected = collectBodies(tokens, prAt + 2, dir, false)
       if (collected.bodies.length === 0 && !collected.uncertain) continue
-      posts.push({ ...located, ...collected })
+      posts.push({ ...located, cwd: dir ?? cwd, ...collected })
       continue
     }
     if (!tokens.some((token, index) => index > ghAt && token.raw === 'api')) continue
@@ -261,9 +278,9 @@ export function reviewCommentPosts(command: string, cwd: string): ReviewCommentP
     let located: Located | null = null
     for (let i = ghAt + 1; i < tokens.length && !located; i++) located = commentTarget(tokens[i].raw, hostname)
     if (!located) continue
-    const collected = collectBodies(tokens, ghAt + 1, cwd, true)
+    const collected = collectBodies(tokens, ghAt + 1, dir, true)
     if (collected.bodies.length === 0 && !collected.uncertain) continue
-    posts.push({ ...located, ...collected })
+    posts.push({ ...located, cwd: dir ?? cwd, ...collected })
   }
   return posts
 }
@@ -313,7 +330,7 @@ async function blockReason(command: string, cwd: string): Promise<string | null>
     try {
       const viewed = ghJson<{ headRefOid?: unknown; url?: unknown; number?: unknown }>(
         ['pr', 'view', ...(post.pr ? [post.pr] : []), '--json', 'headRefOid,url,number', ...(post.repo ? ['--repo', post.repo] : [])],
-        { cwd, cache: false, timeoutMs },
+        { cwd: post.cwd, cache: false, timeoutMs },
       )
       if (!viewed.ok) continue
       const head = typeof viewed.data.headRefOid === 'string' ? viewed.data.headRefOid : ''
@@ -322,7 +339,7 @@ async function blockReason(command: string, cwd: string): Promise<string | null>
       const number = typeof viewed.data.number === 'number' ? String(viewed.data.number) : ''
       if (!/^[0-9a-f]{40}$/i.test(head) || !located || !number) continue
       const target: ReviewTarget = { ...located, number }
-      const snapshot = loadBotReviewSnapshot(cwd, target, head, false, Math.min(LOOKUP_MS, left()))
+      const snapshot = loadBotReviewSnapshot(post.cwd, target, head, false, Math.min(LOOKUP_MS, left()))
       if (!snapshot.ok) continue
       looked = true
       const counted = reviewRounds(snapshot.data, autoMergeConfig(loadConfig(cwd)).review?.trustedBots ?? [], limit)

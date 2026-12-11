@@ -57,6 +57,16 @@ test('요청 댓글은 본문 전체나 한 줄이 같을 때만 맞고 명령�
   const stdinInput = posts('gh api repos/o/r/issues/12/comments --input -')
   assert.equal(stdinInput.length, 1)
   assert.equal(stdinInput[0].uncertain, true)
+  // cd 뒤 상대 경로의 본문 파일은 cd 한 폴더 기준으로 읽는다. cd 대상을 모르면 본문을 모른다고 남긴다.
+  mkdirSync(join(cwd, 'repo'))
+  writeFileSync(join(cwd, 'repo', 'req.txt'), `${REQUEST}\n`)
+  const moved = posts('cd repo && gh pr comment 12 --body-file req.txt')
+  assert.deepEqual(moved.map((post) => ({ bodies: post.bodies, cwd: post.cwd })), [{ bodies: [`${REQUEST}\n`], cwd: join(cwd, 'repo') }])
+  assert.deepEqual(posts(`cd ${join(cwd, 'repo')}; gh pr comment 12 --body-file req.txt`).map((post) => post.bodies), [[`${REQUEST}\n`]])
+  const unknownDir = posts('cd "$DIR" && gh pr comment 12 --body-file req.txt')
+  assert.equal(unknownDir.length, 1)
+  assert.deepEqual(unknownDir[0].bodies, [])
+  assert.equal(unknownDir[0].uncertain, true)
   // 브랜치 이름도 선택자로 남기고, 선택자를 생략하면 지금 브랜치의 PR 로 본다.
   assert.deepEqual(repoOf(`gh pr comment feature/review-cap --body '${REQUEST}'`), [{ pr: 'feature/review-cap', repo: null }])
   assert.deepEqual(repoOf(`gh pr comment --body '${REQUEST}'`), [{ pr: '', repo: null }])
@@ -152,6 +162,15 @@ test('훅은 PR 선택자를 생략한 요청 댓글이면 지금 브랜치 PR �
   const view = bin.gh.calls().find((call) => call.argv.includes('view'))
   assert.ok(view)
   assert.equal(view.argv[view.argv.indexOf('view') + 1], '--json')
+})
+
+test('훅은 cd 뒤 상대 경로 본문 파일로 다는 요청 댓글도 막는다', (t) => {
+  const bin = harness(t, 4)
+  mkdirSync(join(bin.cwd, 'sub'))
+  writeFileSync(join(bin.cwd, 'sub', 'req.txt'), `${REQUEST}\n`)
+  const output = JSON.parse(invoke('cd sub && gh pr comment 12 --body-file req.txt', bin)).hookSpecificOutput
+  assert.equal(output.permissionDecision, 'deny')
+  assert.match(output.permissionDecisionReason, /재리뷰 4\/4회차가 상한에 닿았다/)
 })
 
 test('훅은 상한 전의 요청 댓글을 막지 않는다', (t) => {
