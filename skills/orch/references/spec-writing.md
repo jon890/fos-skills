@@ -123,10 +123,11 @@ worker 가 고친 orch 명령을 실제 데이터에 돌리게 하는 지시서�
   PR 생성이나 리뷰 등록을 허락하는 줄에는 "이 허락은 dispatch 머리말의 GitHub 게시 금지보다 앞선다"를 함께 적는다. 새 형식은 시작 메시지가 허락 범위를 안내한다.
   `spec-line` 이 이 줄을 `--spec` 의 첫 지시 줄에 붙인다
   원격 서버 명령(ssh)이나 auto mode 가 막을 수 있는 대량 삭제를 포함하면, 허락 줄에 「명령과 대상을 ask 로 코디네이터에게 보내고 worker 는 직접 실행하지 않는다」를 적는다. 이 허락은 코디네이터가 실행할 범위를 정하며 worker 의 실행 권한으로 옮기지 않는다. 공통 지시서의 `coordinator-commands` 규칙도 따른다.
-- 작업 행의 후보 가운데 하나를 `worker 선택:`으로 시작하는 줄에 적는다. 모든 개별 지시서에 필수다.
-  형식은 「worker 선택: `<에이전트>` `<모델>` effort `<effort>`. 행: <id>. 이유: <고른 이유>.」 다.
-  기본 effort 는 `기본` 이라고 적는다. 에이전트·모델·effort 중 하나라도 행과 다르면 같은 줄에 `후보 밖: <이유>` 를 덧붙인다. 사용 한도 표로 바꾸는 경우도 같다.
-  예: 「worker 선택: `codex` `gpt-6.1-sol` effort `low`. 행: impl-planned. 이유: 계획서가 수정 위치와 검증 명령을 정했다.」
+- 작업 행의 후보 가운데 하나를 프론트매터의 `worker` 칸에 적는다. 모든 개별 지시서에 필수다.
+  칸은 `agent`, `model`, `effort`, `row`, `reason` 이고, 행과 다른 worker 면 `outside` 에 후보 밖 이유를 적는다. 사용 한도 표로 바꾸는 경우도 같다.
+  기본 effort 는 `기본` 이라고 적는다.
+  예: `worker:` 아래에 `agent: codex`, `model: gpt-6.1-sol`, `effort: low`, `row: impl-planned`, `reason: 계획서가 수정 위치와 검증 명령을 정했다.` 를 적는다.
+  옛 형식(프론트매터가 없는 지시서)은 본문의 `worker 선택: ...` 줄로 적고, `launch-worker` 와 `spec-lint` 가 그 줄을 아직 읽는다. 새 지시서에 그 줄을 쓰면 `spec-lint` 가 옛 실행 줄로 거절한다. 옛 지시서는 `orch spec migrate` 로 옮긴다.
   행과 worker 는 [`agent-selection.md`](agent-selection.md) 가 소유한다. 문서 수정의 내용과 난도로 행을 고르고 어려운 행은 그 까닭을 이유에 적는다.
   새 지시서에 `비교:` 항목이나 `experiment:` 줄(새 형식은 `experiment` 칸)을 쓰면 `spec-lint` 와 `launch-worker` 가 거절한다. 선택 오류는 `--lint-ack` 으로 넘기지 못한다.
   코드 블록과 인용의 예시는 검사하지 않는다. 비교 항목은 선택 줄에서 이유·후보 밖 이유가 시작되기 전의 항목 머리만 검사하고 이유 문장 속 낱말은 허용한다.

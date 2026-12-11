@@ -1,7 +1,7 @@
 # 2. 에이전트 고르기
 
 **일의 내용으로 행을 고르고, 그 행의 후보 가운데 일에 맞는 조합 하나와 이유를 지시서에 적는다. `launch-worker` 는 적힌 조합 그대로 띄운다.**
-에이전트·모델·effort 가운데 하나라도 행의 후보와 다르면 `후보 밖: <이유>` 를 적는다. 사용자가 지정하거나 사용 한도 표로 바꾸는 경우도 같다.
+에이전트·모델·effort 가운데 하나라도 행의 후보와 다르면 `worker` 칸의 `outside` 에 이유를 적는다. 사용자가 지정하거나 사용 한도 표로 바꾸는 경우도 같다.
 줄의 형식은 [`spec-writing.md`](spec-writing.md) 의 「넣을 것」 이 소유한다. 명령 예시는 고른 값을 `$AGENT`, `$MODEL`, `$EFFORT` 변수로 받는다.
 선택 근거와 실측은 [evidence.md](../../../docs/features/orch-routing/evidence.md), 사용자 결정은 [worker 모델 선택 스펙](../../../docs/features/worker-model-choice/spec.md) 에 둔다.
 
@@ -26,8 +26,8 @@
 | `review` | 리뷰와 검증 | `claude` `claude-sonnet-5-5` `high` / `codex` `gpt-6.2-sol` `medium` / `grok` `grok-4.7` `high` | 구현한 쪽과 다른 제공자를 고른다. Grok 은 결제와 잠금 경로 밖의 리뷰에 고른다 |
 | `security-review` | 공격 경로를 재현하는 보안 리뷰 | `claude` `claude-sonnet-5-5` `high` | Claude 만 고른다 |
 
-- `spec-lint`와 `launch-worker`는 행의 후보를 모두 허용한다. 다른 에이전트, 모델, effort 를 쓰려면 `후보 밖: <이유>`를 적는다.
-- 같은 지시서는 몇 번을 띄워도 같은 조합으로 뜬다. 다시 띄우기와 재시도도 지시서의 조합으로 뜬다. 바꾸려면 지시서의 worker 선택을 고친다.
+- `spec-lint`와 `launch-worker`는 행의 후보를 모두 허용한다. 다른 에이전트, 모델, effort 를 쓰려면 `outside`에 이유를 적는다.
+- 같은 지시서는 몇 번을 띄워도 같은 조합으로 뜬다. 다시 띄우기와 재시도도 지시서의 조합으로 뜬다. 바꾸려면 지시서의 `worker` 칸을 고친다.
 - **결제와 잠금 경로의 일에는 Grok 을 고르지 않는다.** 다른 저장소의 결제 경로 작은 수정에서 Grok 이 잠금 순서 교착을 놓쳤다(2026-12-07).
   - Grok 을 고른 지시서의 코드 블록 밖 본문에 결제나 잠금 낱말(결제, 환불, 정산, 잠금, 락, 교착, 트랜잭션, payment, refund, lock, mutex, deadlock, transaction)이 있으면 `spec-lint` 가 `Grok` 경고 한 줄을 낸다. 띄우기는 막지 않는다.
 - Grok 은 띄우기 전에 요금제 한도를 읽는다. 조회와 대체 순서는 아래 [사용 한도에 걸렸을 때](#사용-한도에-걸렸을-때)를 따른다.
@@ -37,7 +37,7 @@
 - 이유가 있는 실제 예외는 `LAUNCH-EFFECTIVE` 와 띄우기 기록의 `effective.candidateOverride` 에 행·에이전트·모델·effort·이유를 남긴다. effort 가 다르면 기존 키 `effortLimit` 에 행의 값을 남긴다.
 - 새 지시서에는 `비교:` 항목과 `experiment:` 줄을 쓰지 않는다. `--active` 지시서와 같은 지시서·설정으로 이어 가는 기존 worker 는 옛 형식을 허용한다. 새 지시서나 설정을 바꾼 재시도는 다시 검사한다.
 - `send-to-worker` 의 후속 지시서는 같은 worker 를 이어 가므로 행의 worker 대조와 옛 형식 거절을 건너뛴다. 전송 실패 뒤 다른 설정으로 새로 띄우면 launch 가 새 규칙을 검사한다.
-- 원격 조회(ssh, 홈서버 조회)가 필요한 일은 행과 관계없이 `claude` 로 고르고 `후보 밖: 원격 조회` 를 적는다. 현재 원격 조회 작업의 결과 해석과 정리를 Claude 에 맡기는 선택 규칙이다. worker 는 명령을 직접 실행하지 않고 명령과 대상을 ask 로 코디네이터에게 보낸다. `spec-lint` 는 허락 줄의 ssh 와 codex 선택이 함께 있으면 「원격」 발견을 내고, 띄우기 전에 멈춘다. `--lint-ack` 으로도 넘기지 못한다.
+- 원격 조회(ssh, 홈서버 조회)가 필요한 일은 행과 관계없이 `claude` 로 고르고 `outside` 에 `원격 조회` 를 적는다. 현재 원격 조회 작업의 결과 해석과 정리를 Claude 에 맡기는 선택 규칙이다. worker 는 명령을 직접 실행하지 않고 명령과 대상을 ask 로 코디네이터에게 보낸다. `spec-lint` 는 허락 줄의 ssh 와 codex 선택이 함께 있으면 「원격」 발견을 내고, 띄우기 전에 멈춘다. `--lint-ack` 으로도 넘기지 못한다.
 - 모든 worker 의 한국어 커밋 검사는 git 훅이 맡는다. Codex 시작 설정은 [`launch.md`](launch.md) 의 「codex 준비 판정」 을 따른다.
 - Codex worker 는 launch·resume 전에 현재 계정의 `codex debug models` 목록에서 모델과 effort 를 확인하며, 조회에 실패하면 경고하고 계속 띄운다.
 
@@ -74,7 +74,7 @@ Claude 는 `projects` 를 공유하는 프로필끼리면 계정을 바꿔도 �
 | Claude Haiku 5.5 | `gpt-6-luna` | 없음. 한도가 풀릴 때까지 기다린다 |
 | `gpt-6-luna` | Claude Haiku 5.5 | 없음. 한도가 풀릴 때까지 기다린다 |
 
-이미 떠 있는 worker 를 다른 모델로 다시 띄울 때 코디네이터가 직접 고른 값은 지시서의 `worker 선택:` 줄에 반영하고 `후보 밖: 한도 <제공자>` 를 적는다. 줄과 띄우는 값이 다르면 시작 전에 거부한다.
+이미 떠 있는 worker 를 다른 모델로 다시 띄울 때 코디네이터가 직접 고른 값은 지시서의 `worker` 칸에 반영하고 `outside` 에 `한도 <제공자>` 를 적는다. 칸과 띄우는 값이 다르면 시작 전에 거부한다.
 
 새로 띄울 때는 지시서와 대조하고 세대를 정한 뒤, Orca 에서 지금 고른 계정의 한도를 본다. 한도가 풀리는 시각이 남아 있을 때, 사용률이 100% 이상이거나 걸림 표시가 있으면 위 표의 같은 등급 대응을 순서대로 본다. 후보 칸에 effort 가 없으면 처음 요청한 effort 를 쓴다. 쓸 후보가 없으면 워크트리와 Task 를 만들기 전에 모델과 한도별로 풀리는 시각을 알리고 가장 이른 시각도 보여 준다.
 
@@ -97,7 +97,7 @@ Grok 과 다른 모델은 서로 대체한다. 행 후보로 바꿀 때 effort �
 계열은 Codex 가 `gpt-<세대>-<계열>` 의 계열(`sol`, `terra`, `luna`, `astra`), Claude 가 `opus`, `sonnet`, `haiku`, `fable` 이다. 코디네이터는 지시서에 표의 값을 그대로 적는다. 옛 세대가 적힌 지시서도 거절하지 않는다.
 
 - Codex: 띄울 때 Orca 가 새 worker 에 쓸 계정의 `codex debug models` 에 같은 계열의 더 높은 세대가 그 effort 를 지원하면 그 세대로, 적힌 모델을 받지 못하면 받을 수 있는 같은 계열 최신으로 그 띄우기만 바꾼다. effort 는 행의 값 그대로다.
-- `후보 밖:` 으로 모델을 정한 지시서는 세대를 바꾸지 않는다. 다만 고른 Codex 모델에 같은 계열의 새 세대가 있으면 `MODEL-OUTDATED <옛> → <새>` 로 거절한다. 지시서를 새 세대로 고친다. worker 계정이 새 세대를 받지 못할 때만 옛 세대를 고를 수 있고, 그 이유가 `effective.generation` 에 남는다. 모델 목록을 읽지 못해도 감지 기록이 새 세대를 알면 거절한다.
+- `outside` 로 모델을 정한 지시서는 세대를 바꾸지 않는다. 다만 고른 Codex 모델에 같은 계열의 새 세대가 있으면 `MODEL-OUTDATED <옛> → <새>` 로 거절한다. 지시서를 새 세대로 고친다. worker 계정이 새 세대를 받지 못할 때만 옛 세대를 고를 수 있고, 그 이유가 `effective.generation` 에 남는다. 모델 목록을 읽지 못해도 감지 기록이 새 세대를 알면 거절한다.
 - 원격 worker(`--on`, `--environment`, `--pairing-code`)는 이 머신의 Codex 목록으로 세대를 바꾸거나 모델을 검사하지 않는다.
 - Claude: `claude-<계열>-<세대>` 를 계열 이름으로 넘긴다. Claude Code 가 그 계열의 최신 모델로 띄운다. 띄우기 기록의 model 에는 worker 세션이 실제로 쓴 모델 ID 가 남는다.
 - 기록: 바꾸면 `LAUNCH-EFFECTIVE` 와 띄우기 기록의 `effective.generation` 에 바꾸기 전, 바꾼 뒤, 이유를 남긴다. 판정은 `scripts/lib/model-generation.ts` 머리 주석이 소유한다.
