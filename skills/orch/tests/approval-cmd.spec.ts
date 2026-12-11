@@ -38,7 +38,8 @@ test('Run 에 묶인 코디네이터 터미널에서 감싸기 add 가 보드 �
     spawnSync('git', ['init', '-q', root])
     const preview = join(root, '.orch/previews/pr-x/preview.html')
     mkdirSync(join(root, '.orch/previews/pr-x'), { recursive: true })
-    writeFileSync(preview, '<p>본문</p>')
+    // content-preview 생성기가 head 에 넣는 표지가 있어야 post 카드로 올라간다
+    writeFileSync(preview, '<html><head><meta name="generator" content="content-preview"></head><body><p>본문</p></body></html>')
     const workers = envelope({ workers: [], scope: { source: 'all' }, page: {} })
     const orca = fakeBin(root, 'orca', [{ args: ['run-current'], stdout: envelope({ run: { id: 'R1' } }) }, { stdout: workers }])
     const env = { ...process.env, ORCH_DIR: join(root, '.orch'), ORCA: orca.path, ORCA_TERMINAL_HANDLE: 'term_c', ORCH_SCRIPTS_DIR: resolve(scripts) }
