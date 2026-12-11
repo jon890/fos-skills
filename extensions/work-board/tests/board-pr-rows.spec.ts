@@ -52,6 +52,34 @@ test('같은 설계 머지를 다시 반영해도 줄을 두 번 만들지 않�
   assert.equal(ok(file, ['pr-rows-apply', 'a', '--pr-rows', THREE, '--design', 'c1']).stdout, '')
 }))
 
+test('pr-rows-apply --links 는 표의 줄에 PR을 걸고 머지된 줄은 머지로 적으며, 머지를 되돌리지 않는다', () => withBoard((file) => {
+  const links = JSON.stringify([{ number: 1, pr: 11, merged: true }, { number: 2, pr: 12, merged: false }, { number: 9, pr: 99, merged: true, repo: '/secret' }])
+  ok(file, ['pr-rows-apply', 'a', '--pr-rows', THREE, '--design', 'c1', '--links', links])
+  const made = rows(file)
+  assert.deepEqual(made[0].prs, [{ repo: '', number: 11, merged: true }])
+  assert.equal(made[0].status, '머지됨')
+  assert.deepEqual(made[1].prs, [{ repo: '', number: 12 }])
+  assert.notEqual(made[1].status, '머지됨')
+  assert.equal(made.some((row) => row.prs.some((pr) => pr.number === 99)), false, '표에 없는 번호는 건너뛴다')
+  const again = ok(file, ['pr-rows-apply', 'a', '--pr-rows', THREE, '--design', 'c1', '--links', JSON.stringify([{ number: 1, pr: 11, merged: false }])])
+  assert.equal(again.stdout, '', '이미 머지된 PR 은 같은 설계를 다시 적용해도 되돌리지 않는다')
+  assert.equal(rows(file)[0].prs[0].merged, true)
+}))
+
+test('같은 설계를 다시 적용해도 --links 가 있으면 그 줄에 PR을 건다', () => withBoard((file) => {
+  ok(file, ['pr-rows-apply', 'a', '--pr-rows', THREE, '--design', 'c1'])
+  const linked = ok(file, ['pr-rows-apply', 'a', '--pr-rows', THREE, '--design', 'c1', '--links', JSON.stringify([{ number: 2, pr: 12, merged: true }])])
+  assert.equal(JSON.parse(linked.stdout)['pr-rows'].linked, true)
+  assert.deepEqual(rows(file)[1].prs, [{ repo: '', number: 12, merged: true }])
+  assert.equal(rows(file)[1].status, '머지됨')
+}))
+
+test('틀린 --links 는 보드를 쓰지 않는다', () => withBoard((file) => {
+  const before = JSON.stringify(item(file, 'a'))
+  refused(file, ['pr-rows-apply', 'a', '--pr-rows', THREE, '--design', 'c1', '--links', 'nope'], /--links/)
+  assert.equal(JSON.stringify(item(file, 'a')), before)
+}))
+
 test('설계와 구현을 함께 담은 머지가 PR1에 기록되면 다음 워커는 번호를 생략해도 PR2에 붙는다', () => withBoard((file) => {
   const mirrored = JSON.parse(applyDesign(file, ['--pr-row', '1', '--repo', '/repo']).stdout)
   assert.deepEqual(mirrored['pr-rows'].created[0].prs, [77])
