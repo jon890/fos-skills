@@ -1,4 +1,4 @@
-# 3. 띄우기
+# 4. 띄우기
 
 Claude worker 는 시작과 후속 지시를 보낼 때 지시서와 지시서가 절대경로로 가리킨 로컬 파일을 워크트리의 `.orch/worker-specs/` 에 복사한 뒤 그 사본 경로를 첫 지시 줄에 넣는다. 원본 경로도 정리 명령을 위해 같은 줄에 남긴다. Orca `worker-start` 가 Claude 의 `--add-dir` 실행 인자를 받지 않아, 워크트리 밖 지시서를 읽을 때 확인 창이 뜨지 않게 하는 방법이다. 지시서가 `.orch/data/` 나 `.orch/handoff/` 를 상대 경로로 적었으면 주 checkout 의 orch 폴더 절대경로로 바꾼 뒤 같은 규칙으로 처리한다. 워크트리에는 git 이 무시한 그 폴더가 없어 상대 경로로는 파일을 열지 못하기 때문이다. 복사에 실패하면 경고하고 원본 경로로 띄운다. 이 폴더는 git 이 무시하며 같은 워크트리에서 resume 할 때도 남는다.
 
@@ -50,7 +50,7 @@ PR 이 머지되지 않았는데 가장 최근 dispatch 가 성공으로 끝나�
 **`보드` 발견은 `--lint-ack` 으로 넘기지 못한다.** 넘기면 워크트리 이름으로 따로 항목이 생긴다. 지시서 머리에 `보드 항목 id: <id>`, `보드 항목: 새로`, `보드 항목 없음: <이유>` 가운데 하나를 적고 다시 띄운다. 거부 메시지에 비슷한 열린 항목이 나오면 그 id 를 먼저 본다.
 단계가 맞지 않는 보드 발견만 있고 그 항목의 정리(finish)가 돌고 있으면 종료 코드 5 로 막지 않고 아래 띄우기 대기 목록에 넣는다. `--preflight` 와 원격 띄우기는 그대로 종료 코드 5 다. 정리가 돌지 않으면 발견 줄에 정리가 끝났는지 확인하라고 안내한다.
 먼저 띄운 지시서와 담당 경로가 겹치는 것처럼 의도한 겹침만 `--lint-ack "<이유>"` 로 넘긴다. 이유 없이 끄는 옵션은 없다. effort 가 `기본` 이면 `--effort` 를 주지 않는다.
-`$SPEC_FILE` 은 2단계의 지시서 경로, `$NAME` 은 새 worktree 이름이다. `$AGENT`, `$MODEL`, `$EFFORT` 는 1단계에서 고른 값이다. `--` 뒤는 `worker-start` 에 그대로 간다.
+`$SPEC_FILE` 은 3단계의 지시서 경로, `$NAME` 은 새 worktree 이름이다. `$AGENT`, `$MODEL`, `$EFFORT` 는 2단계에서 고른 값이다. `--` 뒤는 `worker-start` 에 그대로 간다.
 
 ```bash
 orch worker launch --spec "$SPEC_FILE" --name "$NAME" --base "$BASE" \
@@ -262,7 +262,7 @@ fos-skills 의 Codex 매니페스트가 hook 을 넣지 않는 이유는 저장�
 
 worker 가 `stage.detail: agent_readiness`, `outcome: failed` 로 아무 출력 없이 끝나면, codex 는 먼저 위 「codex 준비 판정」 의 설정을 본다.
 설정이 있는데도 실패하면 그 모델이 이 환경에서 뜨지 않는 것이므로 같은 Task 를 다른 모델로 다시 띄운다. `launch-worker` 의 `--spec` 은 검사할 지시서이고, `--task` 는 기존 Task 를 고른다. `--retry-of` 는 `--task` 와 함께 쓰고, Task 가 `failed` 나 `blocked` 일 때만 받아들여진다. 터미널이 끊겨 `abandoned` 가 된 경우는 아래 「끊긴 worker 다시 띄우기」 의 표를 따른다.
-`$WORKTREE` 는 처음 띄운 워크트리 경로다. `$AGENT`, `$MODEL`, `$EFFORT` 는 1단계에서 다시 고른 값이다.
+`$WORKTREE` 는 처음 띄운 워크트리 경로다. `$AGENT`, `$MODEL`, `$EFFORT` 는 2단계에서 다시 고른 값이다.
 행과 다른 조합을 직접 고르면 지시서의 `worker 선택:` 줄에 그 값과 후보 밖 이유를 적는다. `launch-worker` 가 선택 검사 뒤 이력의 워크트리에서 같은 Task 를 다시 띄운다.
 
 ```bash

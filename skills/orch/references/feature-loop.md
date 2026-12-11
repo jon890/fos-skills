@@ -70,8 +70,11 @@ worker 지시서에는 공통 지시서 틀의 `spec-interview` 표지 줄이 �
 
 ## worker 와 PR
 
-새 기능 worker 지시서에 `spec → technical-design → plan → implementation → verify → docs-consolidate 후보 추출` 을 적고, 「할 일」 첫 줄은 위 「루프를 쓸지 정한다」 의 꼴로 쓴다.
-스펙·설계·계획이 이미 있으면 필요한 단계부터 시작한다. 단계를 나눠도 worker 의 완료 기준 PR 하나의 MERGED 는 유지한다.
+**기능 루프의 단계 하나는 worker 한 번이 맡는다(사용자 결정 2026-12-11).** 단계마다 PR 하나를 열고, 그 지시서의 완료 기준은 PR 하나의 MERGED 다.
+한 단계가 PR 여럿으로 나뉘면 PR 마다 새 worker 를 띄운다.
+계획만 만드는 plan 단계는 계획을 `.orch/data/<보드 항목 id>/plan/` 에 두어 머지할 변경이 없으므로 PR 없이 끝난다. 그 지시서는 [`spec-writing.md`](spec-writing.md) 의 PR 을 열지 않는 예외대로 허락 줄과 `완료:` 보고를 쓰고, 계획 경로를 보고에 넣는다. 다음 단계 worker 는 위 「전이」 대로 앞 PR 이 머지된 뒤 코디네이터가 새 지시서로 띄운다.
+지시서에는 이번 단계와 전체 차례(`spec → technical-design → plan → implementation → verify → docs-consolidate 후보 추출`)를 적고, 「할 일」 첫 줄은 위 「루프를 쓸지 정한다」 의 꼴로 쓴다.
+implementation 단계는 verify 와 docs-consolidate 후보 추출까지 같은 PR 에서 마친다. 스펙, 설계, 계획이 이미 있으면 필요한 단계부터 시작한다.
 implementation 의 구현 완료는 중간 상태다. worker_done 으로 dispatch 를 끝내지 않는다.
 PR 전 실행 검증·문서 대조·후보 추출 뒤 PR 생성이 허락됐으면 worker 가 PR 을 열고, 아니라면 코디네이터가 허락 범위에 따라 처리한다.
 머지와 작업 공간 정리는 기존 orch 절차가 맡는다. 여러 plan 이면 PR 하나가 머지된 뒤 다음 plan 을 구체화한다.
