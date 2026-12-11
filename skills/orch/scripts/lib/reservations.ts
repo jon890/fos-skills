@@ -9,7 +9,8 @@
 //   날짜 꼴 ADR(ADR-YYYYMMDD-<설명>.md)은 같은 날의 다른 설명을 허용해 (module, version) 이 겹칠 수 있다. 그때는 (module, version, name) 이 한 항목이다.
 //   두 파일의 module 은 서로 다른 이름 공간이다.
 //   name 은 받은 설명을 migrationName 으로 바꾼 값이다. SQL 은 slug, Java 는 받은 이름 그대로, ADR 은 adrSlug 다. 같은 예약인지 이 값으로 가린다.
-//   again 이고 그 브랜치와 모듈의 예약이 하나면 설명이 달라도 그 예약을 다시 정한다. 여럿이면 어느 것인지 정하지 않는다.
+//   again 이고 그 브랜치와 모듈의 예약이 하나면 설명이 달라도 그 예약을 다시 정한다. 여럿이면 옛 번호(againLabel)로 고른 것만 다시 정하고,
+//   번호가 없으면 ReserveRejected 로 후보를 보인다.
 //   쓰는 쪽은 잠금 안에서 옆 파일(<파일>.<pid>.tmp)에 쓰고 rename 한다. 읽는 쪽은 잠금 없이 읽어도 반쯤 쓴 파일을 보지 않는다.
 //   쓰기나 rename 이 실패하면 옆 파일을 지우고(실패는 무시) 그 오류를 다시 던진다.
 //   최상위가 틀리면(JSON 이 아님, reservations 목록이 없음) Error 다. 부르는 쪽은 읽지 못한 것으로 다룬다.
@@ -37,8 +38,8 @@
 //                  초가 이미 60 이상이어도 넘긴 뒤의 시각을 낸다. 그 밖에는 1 을 더한다.
 //                  V1_2 처럼 자리가 여럿이어도 새 번호는 첫 자리만 보고 V2 다. Flyway 는 V2 를 V1_2 보다 뒤로 정렬한다
 //   - choose       같은 (branch, module, name) 예약이 있고 again 이 아니면 그 예약을 다시 쓴다(reused).
-//                  again 이고 설명이 다르면, 그 브랜치와 모듈의 예약이 하나이고 번호가 아직 유효할 때만 번호를 유지하고 설명과 경로만 바꾼다.
-//                  예약이 여럿이거나 그 번호가 무효면 새로 정한다. 어느 예약인지 정하지 못한 옛 항목은 남긴다.
+//                  again 이고 설명이 다르면, 다시 정할 예약(ownReservation)의 번호가 아직 유효할 때만 번호를 유지하고 설명과 경로만 바꾼다.
+//                  그 번호가 무효면 새로 정한다. 예약이 여럿인데 againLabel 이 없으면 ReserveRejected 다(새 번호를 잡지 않는다).
 //                  설명이 같은 예약의 번호가 base 최고 이하가 됐거나 다른 브랜치의 열린 PR 이나 다른 예약과 같은 번호면 새로 정한다(renewed).
 //                  예약의 경로가 이번에 받은 폴더와 종류로 만든 경로와 다르면(SQL 로 받고 Java 로 다시 부름) 새로 정한다(renewed).
 //                  새로 정할 때는 base 최고, 열린 PR 이 더한 그 모듈 파일, 다시 정하는 예약을 뺀 남은 예약을 모두 센다.
@@ -303,13 +304,37 @@ function same(a: { module: string; version: number[] }, b: { module: string; ver
   return a.module === b.module && compareVersion(a.version, b.version) === 0
 }
 
-// 다시 정할 예약. 설명이 같으면 그 항목이다.
-// again 이고 설명이 다르면, 그 브랜치와 모듈의 예약이 하나일 때만 그 항목이다. 여럿이면 어느 파일을 바꿀지 정하지 않는다.
-export function ownReservation(reservations: Reservation[], branch: string, module: string, name: string, again: boolean): Reservation | null {
+// 다시 정할 예약. again 에 옛 번호(label)를 주면 그 브랜치와 모듈에서 그 번호의 예약이다. 없거나 둘 이상이면 ReserveRejected 다.
+// 번호가 없으면 설명이 같은 항목이다. again 이고 설명이 다르면, 그 브랜치와 모듈의 예약이 하나일 때만 그 항목이다.
+// 여럿이면 어느 파일을 바꿀지 정하지 않고 ReserveRejected 로 후보 번호를 보인다. 새 번호를 잡으면 쓰지 않는 예약이 남기 때문이다.
+export function ownReservation(reservations: Reservation[], branch: string, module: string, name: string, again: boolean, label?: string): Reservation | null {
   const slot = reservations.filter((r) => r.branch === branch && r.module === module)
+  if (again && label !== undefined) {
+    const picked = slot.filter((r) => sameLabel(r.label, label))
+    if (picked.length !== 1) {
+      const why = picked.length === 0 ? `이 브랜치의 ${module} 예약에 ${label} 이 없다` : `${label} 예약이 여럿이다`
+      throw new ReserveRejected(`${why}. ${candidates(slot)}`)
+    }
+    const other = slot.find((r) => r !== picked[0] && r.name === name)
+    if (other) throw new ReserveRejected(`설명 ${name} 은 이미 ${other.label} 예약이 쓴다. 그 번호를 --again 에 준다`)
+    return picked[0]
+  }
   const exact = slot.find((r) => r.name === name) ?? null
-  if (exact || !again || slot.length !== 1) return exact
-  return slot[0]
+  if (exact || !again || slot.length === 0) return exact
+  if (slot.length === 1) return slot[0]
+  throw new ReserveRejected(`이 브랜치의 ${module} 예약이 여럿이라 어느 것을 바꿀지 정하지 못했다. --again <옛 번호> 로 고른다. ${candidates(slot)}`)
+}
+
+// V13 과 13, ADR-084 와 084 를 같은 번호로 본다
+function sameLabel(stored: string, given: string): boolean {
+  const bare = (text: string) => text.trim().replace(/^(V|ADR-)/i, '').toLowerCase()
+  return stored === given.trim() || bare(stored) === bare(given)
+}
+
+function candidates(slot: Reservation[]): string {
+  if (slot.length === 0) return '후보 없음'
+  const sorted = [...slot].sort((a, b) => compareVersion(a.version, b.version) || a.path.localeCompare(b.path))
+  return `후보: ${sorted.map((r) => `${r.label} ${r.path}`).join(', ')}`
 }
 
 function reservationDir(path: string): string {
@@ -401,6 +426,8 @@ export function choose(input: {
   name: string
   branch: string
   again: boolean
+  // --again 에 준 옛 번호. 같은 브랜치와 모듈의 예약 가운데 그 번호의 것만 다시 정한다
+  againLabel?: string
   dir: string
   // 기본 sql. java 면 name 을 대소문자 그대로 쓰고 .java 경로를, adr 이면 폴더의 ADR 형식에 맞춘 경로를 낸다
   kind?: ReserveKind
@@ -416,7 +443,7 @@ export function choose(input: {
   const { module, branch, baseMax, open, reservations } = input
   const kind = input.kind ?? 'sql'
   const name = migrationName(input.name, kind)
-  const mine = ownReservation(reservations, branch, module, name, input.again)
+  const mine = ownReservation(reservations, branch, module, name, input.again, input.againLabel)
   const rest = reservations.filter((r) => r !== mine)
   const base = baseMax && baseMax.module === module ? baseMax : null
   const baseFiles = input.baseFiles ?? (base ? [base] : [])

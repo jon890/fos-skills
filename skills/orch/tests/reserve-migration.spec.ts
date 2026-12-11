@@ -941,13 +941,32 @@ describe('ADR 예약', () => {
     assert.match(clash.stderr, /from-pr/)
   })
 
-  test('ADR 예약이 여럿이면 설명만 바꾼 --again 이 번호를 유지하지 않는다', () => {
+  test('ADR 예약이 여럿이면 옛 번호 없는 --again 은 새 번호를 잡지 않고 2 로 후보를 보인다', () => {
     git(['checkout', '-q', '-B', 'feat-a'])
     ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'old title', '--branch', 'feat-a'], { cwd: repo }))
     ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'other', '--branch', 'feat-a'], { cwd: repo }))
-    const done = ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'new title', '--branch', 'feat-a', '--again', '--rename'], { cwd: repo }))
-    assert.match(done, /^RESERVED root ADR-021 docs\/adr\/021-new-title\.md\nRENAME-NONE /)
-    assert.equal(adrReservations().length, 3)
+    const before = adrReservations()
+    const done = reserve(['--kind', 'adr', '--module', 'root', '--name', 'new title', '--branch', 'feat-a', '--again', '--rename'], { cwd: repo })
+    assert.equal(done.status, 2, done.stdout + done.stderr)
+    assert.equal(done.stdout, '')
+    assert.match(done.stderr, /--again <옛 번호> 로 고른다\. 후보: ADR-019 docs\/adr\/019-old-title\.md, ADR-020 docs\/adr\/020-other\.md/)
+    assert.deepEqual(adrReservations(), before)
+  })
+
+  test('예약이 여럿이어도 --again <옛 번호> --rename 은 그 예약만 바꾸고 파일 이름을 고친다', () => {
+    github()
+    git(['checkout', '-q', '-B', 'feat-a'])
+    assert.equal(ok(reserve(['--module', 'api', '--name', 'add_index', '--branch', 'feat-a'], { cwd: repo })), 'RESERVED api V3 db/api/V3__add_index.sql\n')
+    assert.equal(ok(reserve(['--module', 'api', '--name', 'other', '--branch', 'feat-a'], { cwd: repo })), 'RESERVED api V4 db/api/V4__other.sql\n')
+    write(join(repo, 'db', 'api', 'V3__add_index.sql'), 'create index i on t(c);\n')
+    const done = reserve(['--module', 'api', '--name', 'add_unique_index', '--branch', 'feat-a', '--again', 'V3', '--rename'], { cwd: repo })
+    assert.equal(ok(done), 'RESERVED api V3 db/api/V3__add_unique_index.sql same\nRENAMED db/api/V3__add_index.sql db/api/V3__add_unique_index.sql\n')
+    assert.deepEqual(reservations().map((r) => `${r.label} ${r.name}`).sort(), ['V3 add_unique_index', 'V4 other'])
+    // 없는 번호는 2 이고 예약을 바꾸지 않는다
+    const missing = reserve(['--module', 'api', '--name', 'x', '--branch', 'feat-a', '--again=V9'], { cwd: repo })
+    assert.equal(missing.status, 2, missing.stdout + missing.stderr)
+    assert.match(missing.stderr, /V9 이 없다\. 후보: V3 db\/api\/V3__add_unique_index\.sql, V4 db\/api\/V4__other\.sql/)
+    assert.equal(reservations().length, 2)
   })
 
   test('--again --rename 은 이 브랜치가 만든 옛 예약 파일만 새 번호 이름으로 바꾼다', () => {
