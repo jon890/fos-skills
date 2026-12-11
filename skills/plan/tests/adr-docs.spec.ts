@@ -1057,10 +1057,10 @@ describe("supersede", () => {
       "",
       "- **status**: `superseded`",
       "- **결정**: 본문",
-      "- **대체된 부분**: [ADR-002](../002-b.md) 가 이 결정을 대체한다.",
       "[가이드](../../guide.md)",
       "![그림](../../img/a.png)",
       "경로 docs/adr/001-a.md 는 문장이다.",
+      "- **대체된 부분**: [ADR-002](../002-b.md) 가 이 결정을 대체한다.",
       "",
       "```",
       "[예](001-a.md)",
@@ -1104,7 +1104,7 @@ describe("supersede", () => {
     assert.match(done.err, /dry-run: 파일을 쓰지 않았다/);
     assert.doesNotMatch(done.err, /검사한 Markdown/);
     assert.ok(done.out.some((line) => line.startsWith("docs/adr/001-a.md:5: LINK_REWRITE ../../guide.md")));
-    assert.ok(done.out.some((line) => line.startsWith("docs/adr/001-a.md:5: SUPERSEDE_MARKER")));
+    assert.ok(done.out.some((line) => line.startsWith("docs/adr/001-a.md:8: SUPERSEDE_MARKER")));
     assert.ok(done.out.some((line) => line.startsWith("docs/adr/INDEX.md:1: INDEX_WRITE")));
     assert.equal(readFileSync(join(root, "docs/adr/001-a.md"), "utf8"), oldBody);
     assert.equal(git(root, "status", "--porcelain"), "");
@@ -1143,6 +1143,20 @@ describe("supersede", () => {
     const text = readFileSync(join(root, "docs/adr/superseded/001-a.md"), "utf8");
     assert.match(text, /\[ADR-003\]\(\.\.\/003-c\.md\) 이 일부를 바꿨다\./);
     assert.match(text, /- \*\*결정\*\*: 본문\n- \*\*대체된 부분\*\*: \[ADR-002\]\(\.\.\/002-b\.md\) 가 이 결정을 대체한다\./);
+  });
+
+  test("결정이 여러 줄이면 이어지는 문장 뒤에 대체 표시를 넣어 결정의 참고 링크를 대체 관계로 읽지 않는다", () => {
+    const root = repo({
+      "docs/adr/001-a.md": "## ADR-001: 가\n\n- **status**: `accepted`\n- **결정**: 본문\n  [ADR-003](003-c.md) 의 방법을 쓴다.\n  - 하위 항목\n- **이유**: 까닭\n",
+      "docs/adr/002-b.md": adr("ADR-002", "새 결정", "- **대체**: [ADR-001](001-a.md)\n"),
+      "docs/adr/003-c.md": adr("ADR-003", "참고"),
+    });
+    const done = run(root, "supersede", "docs/adr/001-a.md", "--by", "docs/adr/002-b.md", "--index", "generated");
+    assert.equal(done.code, 0, `${done.out.join("\n")}\n${done.err}`);
+    assert.equal(
+      readFileSync(join(root, "docs/adr/superseded/001-a.md"), "utf8"),
+      "## ADR-001: 가\n\n- **status**: `superseded`\n- **결정**: 본문\n  [ADR-003](../003-c.md) 의 방법을 쓴다.\n  - 하위 항목\n- **대체된 부분**: [ADR-002](../002-b.md) 가 이 결정을 대체한다.\n- **이유**: 까닭\n",
+    );
   });
 
   test("이미 보관 폴더에 있으면 한 번 더 옮기지 않고, 다시 실행해도 파일을 더 고치지 않는다", () => {

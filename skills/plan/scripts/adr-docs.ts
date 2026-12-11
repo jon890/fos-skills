@@ -1489,6 +1489,16 @@ function insertMarker(text: string, fromFile: string, adr: AdrFile): { text: str
   const sentence = `- **대체된 부분**: [${adr.id}](${linkTo(fromFile, adr.path, "")}) 가 이 결정을 대체한다.`;
   const find = (re: RegExp) => lines.findIndex((line, index) => !hidden[index] && re.test(line));
   let at = find(/^- \*\*결정\*\*:/);
+  // 결정이 여러 줄이면 이어지는 문장과 하위 목록이 끝난 뒤에 넣는다. 아니면 결정의 링크가 대체된 부분으로 읽힌다
+  if (at >= 0) {
+    const item = (line: string) => /^(?:[-*+]|\d+[.)])\s/.test(line) || /^ {0,3}#{1,6}\s/.test(line);
+    while (at + 1 < lines.length) {
+      const next = lines[at + 1];
+      if (next.trim() !== "" && !item(next)) at++;
+      else if (next.trim() === "" && /^\s+\S/.test(lines[at + 2] ?? "")) at += 2;
+      else break;
+    }
+  }
   if (at < 0) at = find(STATUS);
   if (at < 0) at = find(/^ {0,3}#{1,6}\s/);
   const insertAt = at < 0 ? lines.length : at + 1;
