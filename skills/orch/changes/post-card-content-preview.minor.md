@@ -1,3 +1,0 @@
-- `orch board approval add --kind post` 는 `content-preview` 생성기가 만든 미리보기만 받는다. 표지가 없으면 저장하지 않고 만드는 명령을 안내한다.
-- 다른 종류의 승인 대기는 바뀌지 않는다.
-- 규칙은 `references/replying.md` 의 "보드 승인" 절에 두고 `references/board.md` 의 "승인 대기" 절은 그 절을 가리킨다.

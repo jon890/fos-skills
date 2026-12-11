@@ -1,5 +1,11 @@
 # CHANGELOG: orch
 
+## 0.86.0 (2026-12-11)
+
+- `orch board approval add --kind post` 는 `content-preview` 생성기가 만든 미리보기만 받는다. 표지가 없으면 저장하지 않고 만드는 명령을 안내한다.
+- 다른 종류의 승인 대기는 바뀌지 않는다.
+- 규칙은 `references/replying.md` 의 "보드 승인" 절에 두고 `references/board.md` 의 "승인 대기" 절은 그 절을 가리킨다.
+
 ## 0.85.2 (2026-12-11)
 
 - 참조 문서의 worker 선택 설명을 프론트매터 `worker` 칸 기준으로 맞춘다. 옛 `worker 선택:` 줄은 옛 지시서에만 남는다고 적는다.

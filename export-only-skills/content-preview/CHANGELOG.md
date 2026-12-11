@@ -3,6 +3,11 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.6.8 (2026-12-11)
+
+- GitHub 와 Dooray 미리보기 생성기가 HTML `<head>` 에 `<meta name="generator" content="content-preview">` 표지를 넣는다.
+- `references/external-approval.md` 에 `post` 미리보기는 생성기가 만든 HTML 을 준다고 적는다.
+
 ## 0.6.7 (2026-12-07)
 
 - 고칠 수 없는 사내 서식 값에 물결표 두 개, 가운뎃점, 낫표가 있으면 인라인 코드나 코드 블록으로 감싸 표기 검사를 통과시키라고 안내한다.

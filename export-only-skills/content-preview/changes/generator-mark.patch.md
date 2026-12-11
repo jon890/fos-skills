@@ -1,2 +1,0 @@
-- GitHub 와 Dooray 미리보기 생성기가 HTML `<head>` 에 `<meta name="generator" content="content-preview">` 표지를 넣는다.
-- `references/external-approval.md` 에 `post` 미리보기는 생성기가 만든 HTML 을 준다고 적는다.
