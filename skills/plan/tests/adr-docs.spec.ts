@@ -1035,6 +1035,161 @@ describe("머리말과 ADR 자기 번호", () => {
 });
 
 
+describe("supersede", () => {
+  const overlay = (rows: string) => `# plan 오버레이\n\n| 값 | 값 |\n| --- | --- |\n${rows}`;
+  const oldBody = `${adr("ADR-001", "가")}[가이드](../guide.md)\n![그림](../img/a.png)\n경로 docs/adr/001-a.md 는 문장이다.\n\n\`\`\`\n[예](001-a.md)\n\`\`\`\n`;
+  const files = () => ({
+    "docs/adr/001-a.md": oldBody,
+    "docs/adr/002-b.md": adr("ADR-002", "새 결정", "- **대체**: [ADR-001](001-a.md)\n"),
+    "docs/guide.md": "# 가이드\n",
+    "docs/img/a.png": "img\n",
+    "modules/m/docs/adr/001-a.md": adr("ADR-001", "다른 폴더"),
+    "README.md": "[옛](docs/adr/001-a.md#adr-001-가) [다른](modules/m/docs/adr/001-a.md)\n[밖](docs/adr/001-a.md) `[안](docs/adr/001-a.md)`\n\n경로 docs/adr/001-a.md 는 문장이다.\n\n[old]: docs/adr/001-a.md\n",
+  });
+  const args = ["supersede", "docs/adr/001-a.md", "--by", "docs/adr/002-b.md", "--adr-dir", "docs/adr", "--adr-dir", "modules/m/docs/adr", "--index", "generated"];
+
+  test("status 와 대체 표시를 바꾸고 보관 폴더로 옮긴 뒤 경로가 같은 링크만 고친다", () => {
+    const root = repo(files());
+    const done = run(root, ...args);
+    assert.equal(done.code, 0, `${done.out.join("\n")}\n${done.err}`);
+    assert.equal(readFileSync(join(root, "docs/adr/superseded/001-a.md"), "utf8"), [
+      "## ADR-001: 가",
+      "",
+      "- **status**: `superseded`",
+      "- **결정**: 본문",
+      "- **대체된 부분**: [ADR-002](../002-b.md) 가 이 결정을 대체한다.",
+      "[가이드](../../guide.md)",
+      "![그림](../../img/a.png)",
+      "경로 docs/adr/001-a.md 는 문장이다.",
+      "",
+      "```",
+      "[예](001-a.md)",
+      "```",
+      "",
+    ].join("\n"));
+    assert.equal(
+      readFileSync(join(root, "README.md"), "utf8"),
+      "[옛](docs/adr/superseded/001-a.md#adr-001-가) [다른](modules/m/docs/adr/001-a.md)\n[밖](docs/adr/superseded/001-a.md) `[안](docs/adr/001-a.md)`\n\n경로 docs/adr/001-a.md 는 문장이다.\n\n[old]: docs/adr/superseded/001-a.md\n",
+    );
+    assert.match(readFileSync(join(root, "docs/adr/002-b.md"), "utf8"), /\[ADR-001\]\(superseded\/001-a\.md\)/);
+    assert.match(readFileSync(join(root, "docs/adr/INDEX.md"), "utf8"), /\[ADR-001\]\(superseded\/001-a\.md\)[\s\S]*\[ADR-002\]\(002-b\.md\)/);
+    assert.equal(readFileSync(join(root, "modules/m/docs/adr/001-a.md"), "utf8"), adr("ADR-001", "다른 폴더"));
+    assert.throws(() => readFileSync(join(root, "docs/adr/001-a.md"), "utf8"));
+    assert.match(done.err, /ADR_SUPERSEDED_REF/);
+    assert.ok(done.out.some((line) => line.startsWith("docs/adr/001-a.md:3: SUPERSEDE_STATUS")));
+    assert.ok(done.out.some((line) => line.startsWith("docs/adr/001-a.md:1: ADR_MOVE docs/adr/superseded/001-a.md")));
+    assert.ok(done.out.some((line) => line === "README.md:1: LINK_REWRITE docs/adr/superseded/001-a.md#adr-001-가"));
+    assert.ok(done.out.every((line) => !line.includes("modules/m/docs/adr/001-a.md:")));
+  });
+
+  test("색인 생성을 켜지 않은 저장소는 사람이 쓴 INDEX.md 의 링크만 고치고 없는 색인을 만들지 않는다", () => {
+    const root = repo({
+      ...files(),
+      "docs/adr/INDEX.md": "# 목록\n\n- [ADR-001](001-a.md) 사람이 쓴 설명\n- [ADR-002](002-b.md)\n",
+    });
+    const done = run(root, "supersede", "docs/adr/001-a.md", "--by", "docs/adr/002-b.md", "--adr-dir", "docs/adr", "--adr-dir", "modules/m/docs/adr");
+    assert.equal(done.code, 0, `${done.out.join("\n")}\n${done.err}`);
+    assert.equal(
+      readFileSync(join(root, "docs/adr/INDEX.md"), "utf8"),
+      "# 목록\n\n- [ADR-001](superseded/001-a.md) 사람이 쓴 설명\n- [ADR-002](002-b.md)\n",
+    );
+    assert.ok(done.out.every((line) => !line.includes("INDEX_WRITE")));
+    assert.throws(() => readFileSync(join(root, "modules/m/docs/adr/INDEX.md"), "utf8"));
+  });
+
+  test("dry-run 은 바꿀 파일과 줄을 보이고 파일을 쓰지 않는다", () => {
+    const root = repo(files());
+    const done = run(root, ...args, "--dry-run");
+    assert.equal(done.code, 0, done.err);
+    assert.match(done.err, /dry-run: 파일을 쓰지 않았다/);
+    assert.doesNotMatch(done.err, /검사한 Markdown/);
+    assert.ok(done.out.some((line) => line.startsWith("docs/adr/001-a.md:5: LINK_REWRITE ../../guide.md")));
+    assert.ok(done.out.some((line) => line.startsWith("docs/adr/001-a.md:5: SUPERSEDE_MARKER")));
+    assert.ok(done.out.some((line) => line.startsWith("docs/adr/INDEX.md:1: INDEX_WRITE")));
+    assert.equal(readFileSync(join(root, "docs/adr/001-a.md"), "utf8"), oldBody);
+    assert.equal(git(root, "status", "--porcelain"), "");
+  });
+
+  test("오버레이 보관 폴더로 옮기고, 폴더 없음이면 옮기지 않는다", () => {
+    const archived = repo({
+      ...files(),
+      ".claude/plan-overlay.md": overlay("| ADR 폴더 | `docs/adr` `modules/m/docs/adr` |\n| ADR 대체 배치 | `archive/` 폴더 |\n| ADR 색인 생성 | 한다 |\n"),
+    });
+    const moved = run(archived, "supersede", "docs/adr/001-a.md", "--by", "docs/adr/002-b.md");
+    assert.equal(moved.code, 0, `${moved.out.join("\n")}\n${moved.err}`);
+    assert.match(readFileSync(join(archived, "docs/adr/archive/001-a.md"), "utf8"), /\[ADR-002\]\(\.\.\/002-b\.md\)/);
+    assert.match(readFileSync(join(archived, "docs/adr/INDEX.md"), "utf8"), /\[ADR-001\]\(archive\/001-a\.md\)/);
+    assert.equal(run(archived, "check").code, 0);
+
+    const flat = repo({
+      ...files(),
+      ".claude/plan-overlay.md": overlay("| ADR 폴더 | `docs/adr` `modules/m/docs/adr` |\n| ADR 대체 배치 | 폴더 없음 |\n"),
+    });
+    const stayed = run(flat, "supersede", "docs/adr/001-a.md", "--by", "docs/adr/002-b.md");
+    assert.equal(stayed.code, 0, `${stayed.out.join("\n")}\n${stayed.err}`);
+    assert.ok(stayed.out.every((line) => !line.includes("ADR_MOVE")));
+    assert.match(readFileSync(join(flat, "docs/adr/001-a.md"), "utf8"), /- \*\*status\*\*: `superseded`[\s\S]*\[ADR-002\]\(002-b\.md\)/);
+    assert.throws(() => readFileSync(join(flat, "docs/adr/superseded/001-a.md"), "utf8"));
+  });
+
+  test("이미 있는 대체된 부분 문장은 남기고 새 ADR 링크를 더한다", () => {
+    const root = repo({
+      "docs/adr/001-a.md": adr("ADR-001", "가", "- **대체된 부분**: [ADR-003](003-c.md) 이 일부를 바꿨다.\n"),
+      "docs/adr/002-b.md": adr("ADR-002", "새 결정", "- **대체**: [ADR-001](001-a.md)\n"),
+      "docs/adr/003-c.md": adr("ADR-003", "일부", "- **대체**: [ADR-001](001-a.md)\n"),
+    });
+    const done = run(root, "supersede", "docs/adr/001-a.md", "--by", "docs/adr/002-b.md");
+    assert.equal(done.code, 0, `${done.out.join("\n")}\n${done.err}`);
+    const text = readFileSync(join(root, "docs/adr/superseded/001-a.md"), "utf8");
+    assert.match(text, /\[ADR-003\]\(\.\.\/003-c\.md\) 이 일부를 바꿨다\./);
+    assert.match(text, /- \*\*결정\*\*: 본문\n- \*\*대체된 부분\*\*: \[ADR-002\]\(\.\.\/002-b\.md\) 가 이 결정을 대체한다\./);
+  });
+
+  test("이미 보관 폴더에 있으면 한 번 더 옮기지 않고, 다시 실행해도 파일을 더 고치지 않는다", () => {
+    const root = repo({
+      "docs/adr/superseded/001-a.md": adr("ADR-001", "가"),
+      "docs/adr/002-b.md": adr("ADR-002", "새 결정", "- **대체**: [ADR-001](superseded/001-a.md)\n"),
+    });
+    const first = run(root, "supersede", "docs/adr/superseded/001-a.md", "--by", "docs/adr/002-b.md");
+    assert.equal(first.code, 0, `${first.out.join("\n")}\n${first.err}`);
+    assert.ok(first.out.every((line) => !line.includes("ADR_MOVE")));
+    assert.match(readFileSync(join(root, "docs/adr/superseded/001-a.md"), "utf8"), /\[ADR-002\]\(\.\.\/002-b\.md\)/);
+    const again = run(root, "supersede", "docs/adr/superseded/001-a.md", "--by", "docs/adr/002-b.md");
+    assert.equal(again.code, 0, again.err);
+    assert.deepEqual(again.out, []);
+  });
+
+  test("새 ADR 이 옛 파일을 링크하지 않으면 check 가 실패하고 이동은 남는다", () => {
+    const root = repo({
+      "docs/adr/001-a.md": adr("ADR-001", "가"),
+      "docs/adr/002-b.md": adr("ADR-002", "새 결정"),
+    });
+    const done = run(root, "supersede", "docs/adr/001-a.md", "--by", "docs/adr/002-b.md");
+    assert.equal(done.code, 1);
+    assert.ok(done.out.some((line) => line.includes("ADR_BACKLINK")));
+    assert.match(readFileSync(join(root, "docs/adr/superseded/001-a.md"), "utf8"), /status\*\*: `superseded`/);
+  });
+
+  test("경로가 ADR 이 아니거나 보관 경로에 파일이 있으면 종료 코드 2 다", () => {
+    const root = repo({
+      "README.md": "# 가\n",
+      "docs/adr/001-a.md": adr("ADR-001", "가"),
+      "docs/adr/002-b.md": adr("ADR-002", "새 결정"),
+      "docs/adr/superseded/001-a.md": adr("ADR-001", "이미 있음"),
+    });
+    assert.equal(run(root, "supersede").code, 2);
+    assert.equal(run(root, "supersede", "docs/adr/001-a.md").code, 2);
+    assert.equal(run(root, "supersede", "docs/adr/001-a.md", "--by", "docs/adr/001-a.md").code, 2);
+    const missing = run(root, "supersede", "README.md", "--by", "docs/adr/002-b.md");
+    assert.equal(missing.code, 2);
+    assert.match(missing.err, /ADR 파일이 아니다/);
+    const clash = run(root, "supersede", "docs/adr/001-a.md", "--by", "docs/adr/002-b.md");
+    assert.equal(clash.code, 2);
+    assert.match(clash.err, /보관 경로에 이미 파일이 있다/);
+    assert.match(readFileSync(join(root, "docs/adr/001-a.md"), "utf8"), /`accepted`/);
+  });
+});
+
 test("같은 번호가 여러 ADR 폴더에 있으면 자기 참조로 단정하지 않는다", () => {
   const root = repo({
     "docs/adr/001-a.md": adr("ADR-001", "가", "ADR-001 을 본다.\n"),

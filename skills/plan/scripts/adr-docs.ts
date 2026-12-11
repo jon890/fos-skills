@@ -9,6 +9,7 @@
 // 사용법 (cwd: 대상 저장소 안. 루트는 git rev-parse --show-toplevel 로 찾는다)
 //   node adr-docs.ts check [--adr-dir GLOB]... [--archive-dir-name NAME] [--flat] [--index generated|ids] [--changed-since REF] [--scope PATH] [--docs-audit]
 //   node adr-docs.ts write-index [--adr-dir GLOB]... [--archive-dir-name NAME] [--flat]
+//   node adr-docs.ts supersede <옛 경로> --by <새 경로> [--dry-run] [--adr-dir GLOB]... [--archive-dir-name NAME] [--flat] [--index generated|ids]
 //
 // 옵션
 //   --adr-dir GLOB      ADR 폴더. 저장소 루트 기준이고 `*` 는 경로 한 층만 맞춘다. 여러 번 준다 (기본 docs/adr).
@@ -30,6 +31,19 @@
 //   --scope PATH        결과를 그 경로 아래 문서로 좁힌다. 링크 대상은 범위 밖이어도 찾는다
 //   --docs-audit       docs-audit 오버레이에서 고아 문서와 README 누락 검사를 켰는지 읽는다
 //   write-index 는 --index 를 받아도 항상 색인을 생성한다. 부르는 쪽이 같은 인자 묶음을 넘길 수 있게 한다.
+//
+// supersede: 결정 전체를 대체한다. 두 경로는 저장소 루트 기준이다. 옛 ADR 의 status 를 superseded 로 바꾸고, 대체된 부분에 새 ADR 링크가 없으면 넣는다.
+//   보관 폴더가 있으면 파일 이름은 유지한 채 그 폴더로 옮긴다. --flat 이거나 오버레이가 폴더 없음이면 옮기지 않는다.
+//   이미 그 보관 폴더에 있으면 한 번 더 옮기지 않는다. 보관 경로에 다른 파일이 있으면 종료 코드 2 다.
+//   옮긴 파일 안의 상대 링크는 새 위치에서도 같은 파일을 가리키게 고친다.
+//   다른 Markdown 링크는 대상 경로가 옛 파일일 때만 새 경로로 고친다. 링크 글이나 본문의 ADR 번호로는 찾지 않는다.
+//   대상 파일은 바꾸지 않는다. 지금 결정으로 링크를 다시 거는 일은 하지 않는다.
+//   코드 블록, 코드 스팬 안은 고치지 않는다.
+//   --index generated 면 ADR 폴더의 INDEX.md 는 링크를 고치지 않고 write-index 결과로 다시 쓴다.
+//   ids 면 색인을 새로 만들지 않고 INDEX.md 도 다른 문서처럼 링크만 고친다. 사람이 쓴 색인을 덮지 않기 위해서다.
+//   --dry-run 은 `경로:줄: 코드 내용` 으로 바꿀 줄만 보이고 파일을 쓰지 않으며 check 를 돌리지 않는다.
+//   실행이 끝나면 같은 ADR 옵션으로 check 를 돌리고 check 의 종료 코드를 따른다.
+//   출력 줄: SUPERSEDE_STATUS, SUPERSEDE_MARKER, LINK_REWRITE, ADR_MOVE, INDEX_WRITE
 //
 // 오버레이 기본값: 저장소 루트의 .claude/plan-overlay.md 표에서 「ADR 폴더」, 「ADR 대체 배치」, 「ADR 색인 생성」 행을 읽어
 //   --adr-dir, --archive-dir-name 이나 --flat, --index 를 주지 않았을 때 쓴다. 인자로 준 값이 앞선다.
@@ -81,21 +95,22 @@
 //   내용이 같으면 파일을 다시 쓰지 않는다. check 는 어떤 파일도 쓰지 않는다.
 //
 // 종료 코드
-//   0  위반 없음 (write-index 는 썼거나 쓸 것이 없었다)
-//   1  위반 있음 (--changed-since 면 바뀐 쪽 위반만 센다)
-//   2  실행하지 못했다. 인자 오류, git 저장소 밖, 기준 ref 를 읽지 못함, 읽기·쓰기 실패, write-index 할 폴더가 없음
+//   0  위반 없음 (write-index 는 썼거나 쓸 것이 없었다. supersede 의 --dry-run 도 0)
+//   1  위반 있음 (--changed-since 면 바뀐 쪽 위반만 센다. supersede 는 파일을 쓴 뒤 check 가 위반이면 1)
+//   2  실행하지 못했다. 인자 오류, git 저장소 밖, 기준 ref 를 읽지 못함, 읽기·쓰기 실패, write-index 할 폴더가 없음,
+//      supersede 경로가 ADR 이 아님, 옛 경로와 새 경로가 같음, 보관 경로에 이미 파일이 있음
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, posix, relative, resolve, sep } from "node:path";
+import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { searchOrder } from "./overlay_paths.ts";
 import { cell as overlayCell, codes, targets } from "./overlay_values.ts";
 
 export type IndexMode = "generated" | "ids";
 export type Options = {
-  command: "check" | "write-index";
+  command: "check" | "write-index" | "supersede";
   adrDirs: string[];
   archiveDirName?: string;
   flat: boolean;
@@ -103,6 +118,8 @@ export type Options = {
   changedSince?: string;
   scope?: string;
   docsAudit?: boolean;
+  dryRun?: boolean;
+  supersede?: { from: string; by: string };
 };
 export type AdrKind = "number" | "date" | "area";
 export type AdrName = { kind: AdrKind; id: string; date?: string };
@@ -131,10 +148,14 @@ function checkArchiveName(name: string, from: string) {
 
 export function parseArgs(argv: string[], defaults: ArgDefaults = {}): Options {
   const [command, ...rest] = argv;
-  if (command !== "check" && command !== "write-index") throw new UsageError(`하위 명령은 check 나 write-index 다: ${command ?? "(없음)"}`);
+  if (command !== "check" && command !== "write-index" && command !== "supersede") {
+    throw new UsageError(`하위 명령은 check, write-index, supersede 다: ${command ?? "(없음)"}`);
+  }
   const opts: Options = { command, adrDirs: [], flat: false, index: "ids" };
   let archiveGiven = false;
   let indexGiven = false;
+  const positionals: string[] = [];
+  let byPath: string | undefined;
   const value = (i: number, name: string) => {
     const v = rest[i];
     if (v === undefined || v.startsWith("--")) throw new UsageError(`${name} 에 값이 없다`);
@@ -157,6 +178,9 @@ export function parseArgs(argv: string[], defaults: ArgDefaults = {}): Options {
     } else if (arg === "--changed-since" && command === "check") opts.changedSince = value(++i, arg);
     else if (arg === "--scope" && command === "check") opts.scope = value(++i, arg);
     else if (arg === "--docs-audit" && command === "check") opts.docsAudit = true;
+    else if (arg === "--dry-run" && command === "supersede") opts.dryRun = true;
+    else if (arg === "--by" && command === "supersede") byPath = value(++i, arg);
+    else if (command === "supersede" && !arg.startsWith("-")) positionals.push(arg);
     else throw new UsageError(`모르는 옵션: ${arg}`);
   }
   // 값마다 따로 정한다. 인자로 준 값이 오버레이보다 앞서고, 둘 다 없으면 기본값이다
@@ -166,6 +190,11 @@ export function parseArgs(argv: string[], defaults: ArgDefaults = {}): Options {
     else if (defaults.archiveDirName) opts.archiveDirName = defaults.archiveDirName;
   }
   if (!indexGiven && defaults.index) opts.index = defaults.index;
+  if (command === "supersede") {
+    if (positionals.length !== 1) throw new UsageError("supersede 는 옛 ADR 경로 하나가 필요하다");
+    if (!byPath) throw new UsageError("supersede 는 --by 로 새 ADR 경로가 필요하다");
+    opts.supersede = { from: positionals[0], by: byPath };
+  }
   return opts;
 }
 
@@ -1240,12 +1269,339 @@ export function runWriteIndex(root: string, opts: Options): string[] {
   return written;
 }
 
+// ---------- supersede ----------
+
+type Report = { path: string; line: number; code: string; message: string };
+type LinkEdit = { line: number; target: string };
+
+// prose() 가 본문으로 남기는 줄만 고친다. 펜스와 들여 쓴 코드 블록은 링크가 아니다.
+function hiddenFlags(lines: string[]): boolean[] {
+  const hidden = lines.map(() => false);
+  let fence: string | null = null;
+  let inList = false;
+  let indented = false;
+  let prevBlank = true;
+  lines.forEach((line, index) => {
+    const blank = line.trim() === "";
+    const marker = FENCE.exec(line);
+    if (fence === null && !indented && marker) {
+      fence = marker[1];
+      hidden[index] = true;
+    } else if (fence !== null) {
+      const token = marker?.[1];
+      if (token && token[0] === fence[0] && token.length >= fence.length && line.trim() === token) fence = null;
+      hidden[index] = true;
+    } else if (indented && (blank || INDENTED.test(line))) {
+      hidden[index] = true;
+    } else if (!inList && prevBlank && INDENTED.test(line) && !blank) {
+      indented = true;
+      hidden[index] = true;
+    } else {
+      indented = false;
+      if (LIST_ITEM.test(line)) inList = true;
+      else if (!blank && !/^\s/.test(line)) inList = false;
+    }
+    prevBlank = blank;
+  });
+  return hidden;
+}
+
+// 코드 스팬을 같은 길이의 공백으로 바꾼다. 줄 번호와 글자 위치를 유지한 채 스팬 안 링크를 건너뛴다.
+function maskedLines(lines: string[], hidden: boolean[]): string[] {
+  const masked = lines
+    .map((line, index) => (hidden[index] ? "" : line))
+    .join("\n")
+    .replace(/(`+)((?:(?!\n[ \t]*\n)[\s\S])*?)\1(?!`)/g, (all) => all.replace(/[^\n]/g, " "));
+  return masked.split("\n");
+}
+
+function splitLines(text: string): { lines: string[]; nl: string } {
+  return { lines: text.split(/\r?\n/), nl: text.includes("\r\n") ? "\r\n" : "\n" };
+}
+
+function splitLinkTarget(target: string): { path: string; suffix: string } | null {
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(target) || target.startsWith("/")) return null;
+  const hash = target.indexOf("#");
+  const before = hash < 0 ? target : target.slice(0, hash);
+  const pathPart = before.replace(/\?.*$/, "");
+  if (!pathPart) return null;
+  return { path: decode(pathPart), suffix: before.slice(pathPart.length) + (hash < 0 ? "" : target.slice(hash)) };
+}
+
+function resolveRepo(fromFile: string, pathPart: string): string | null {
+  const norm = posix.normalize(posix.join(posix.dirname(fromFile), pathPart));
+  if (norm === ".." || norm.startsWith("../") || posix.isAbsolute(norm)) return null;
+  return norm;
+}
+
+function linkTo(fromFile: string, toFile: string, suffix: string): string {
+  const relPath = posix.relative(posix.dirname(fromFile), toFile);
+  const encoded = (relPath === "" ? posix.basename(toFile) : relPath).split("/").map(encodeLinkPart).join("/");
+  return encoded + suffix;
+}
+
+function replaceLinkTarget(raw: string, link: InlineLink, next: string): string {
+  const marker = raw.indexOf("](", link.start);
+  if (marker < 0 || marker >= link.end) return raw.slice(link.start, link.end);
+  let cursor = marker + 2;
+  while (raw[cursor] === " ") cursor++;
+  const wrapped = raw[cursor] === "<";
+  const start = wrapped ? cursor + 1 : cursor;
+  if (raw.slice(start, start + link.target.length) !== link.target) return raw.slice(link.start, link.end);
+  const end = start + link.target.length;
+  if (wrapped) return raw.slice(link.start, cursor) + `<${next}>` + raw.slice(end + 1, link.end);
+  return raw.slice(link.start, start) + next + raw.slice(end, link.end);
+}
+
+function rewriteVisibleLine(raw: string, shown: string, map: (target: string) => string | null): string {
+  const def = REFERENCE_DEF.exec(raw);
+  if (def) {
+    const at = def.index + def[0].lastIndexOf(def[2]);
+    if (shown[at] === undefined || shown[at] === " ") return raw;
+    const next = map(def[2].replace(/^<|>$/g, ""));
+    if (next === null) return raw;
+    const wrapped = def[2].startsWith("<") ? `<${next}>` : next;
+    return raw.slice(0, at) + wrapped + raw.slice(at + def[2].length);
+  }
+  let out = "";
+  let cursor = 0;
+  for (const link of inlineLinks(raw)) {
+    out += raw.slice(cursor, link.start);
+    const bracket = raw.indexOf("[", link.start);
+    const next = bracket >= 0 && shown[bracket] === "[" ? map(link.target) : null;
+    out += next === null ? raw.slice(link.start, link.end) : replaceLinkTarget(raw, link, next);
+    cursor = link.end;
+  }
+  return out + raw.slice(cursor);
+}
+
+function rewriteDocument(text: string, map: (target: string) => string | null): { text: string; edits: LinkEdit[] } {
+  const { lines, nl } = splitLines(text);
+  const hidden = hiddenFlags(lines);
+  const shown = maskedLines(lines, hidden);
+  const edits: LinkEdit[] = [];
+  const out = lines.map((line, index) => {
+    if (hidden[index]) return line;
+    return rewriteVisibleLine(line, shown[index] ?? "", (target) => {
+      const next = map(target);
+      if (next === null || next === target) return null;
+      edits.push({ line: index + 1, target: next });
+      return next;
+    });
+  });
+  return { text: out.join(nl), edits };
+}
+
+// 디렉터리가 바뀌어도 같은 파일을 가리키게 상대 경로만 고친다. 이미 맞으면 글자를 바꾸지 않는다.
+function mapShifted(oldFile: string, newFile: string): (target: string) => string | null {
+  return (target) => {
+    const local = splitLinkTarget(target);
+    if (!local) return null;
+    let resolved = resolveRepo(oldFile, local.path);
+    if (resolved === null) return null;
+    if (resolved === oldFile) resolved = newFile;
+    if (resolveRepo(newFile, local.path) === resolved) return null;
+    const next = linkTo(newFile, resolved, local.suffix);
+    return next === target ? null : next;
+  };
+}
+
+// 대상 경로가 옛 파일인 링크만 새 경로로 고친다. 링크 글의 번호는 보지 않는다.
+function mapIncoming(fromFile: string, oldFile: string, newFile: string): (target: string) => string | null {
+  return (target) => {
+    if (oldFile === newFile) return null;
+    const local = splitLinkTarget(target);
+    if (!local) return null;
+    if (resolveRepo(fromFile, local.path) !== oldFile) return null;
+    const next = linkTo(fromFile, newFile, local.suffix);
+    return next === target ? null : next;
+  };
+}
+
+function userPath(root: string, raw: string): string {
+  const relPath = rel(root, resolve(root, raw));
+  if (!relPath || relPath.startsWith("..")) throw new UsageError(`저장소 안 경로가 아니다: ${raw}`);
+  return relPath;
+}
+
+function requireAdr(repo: Repo, path: string, label: string): AdrFile {
+  const found = repo.adrs.find((adr) => adr.path === path);
+  if (!found) throw new UsageError(`${label} ADR 폴더의 ADR 파일이 아니다: ${path}`);
+  return found;
+}
+
+function archiveDest(adr: AdrFile, opts: Options): string {
+  if (opts.flat) return adr.path;
+  const prefix = archivePrefix(adr.dir, opts);
+  if (adr.path.startsWith(prefix)) return adr.path;
+  return `${prefix}${posix.basename(adr.path)}`;
+}
+
+function isAdrIndex(repo: Repo, path: string) {
+  return repo.adrDirs.some((dir) => path === `${dir}/INDEX.md`);
+}
+
+function setSuperseded(text: string): { text: string; line: number | null; changed: boolean } {
+  const { lines, nl } = splitLines(text);
+  const hidden = hiddenFlags(lines);
+  for (let i = 0; i < lines.length; i++) {
+    if (hidden[i]) continue;
+    const matched = STATUS.exec(lines[i]);
+    if (!matched) continue;
+    if (matched[1] === "superseded") return { text, line: null, changed: false };
+    lines[i] = lines[i].replace(STATUS, "- **status**: `superseded`");
+    return { text: lines.join(nl), line: i + 1, changed: true };
+  }
+  const heading = lines.findIndex((line, index) => !hidden[index] && /^ {0,3}#{1,6}\s/.test(line));
+  const insertAt = heading < 0 ? 0 : heading + 1;
+  lines.splice(insertAt, 0, "- **status**: `superseded`");
+  return { text: lines.join(nl), line: insertAt + 1, changed: true };
+}
+
+function markerPointsAt(text: string, fromFile: string, targetPath: string): boolean {
+  const { lines } = splitLines(text);
+  const hidden = hiddenFlags(lines);
+  const shown = maskedLines(lines, hidden);
+  let inReplaced = false;
+  for (let i = 0; i < lines.length; i++) {
+    if (hidden[i]) {
+      inReplaced = false;
+      continue;
+    }
+    const line = shown[i] ?? "";
+    if (REPLACED_PART.test(line)) inReplaced = true;
+    else if (/^- /.test(line) || /^#{1,6}\s/.test(line)) inReplaced = false;
+    else if (i > 0 && (shown[i - 1] ?? "").trim() === "" && /^\S/.test(line)) inReplaced = false;
+    if (!inReplaced) continue;
+    for (const link of inlineLinks(line)) {
+      const bracket = line.indexOf("[", link.start);
+      if (bracket < 0 || line[bracket] !== "[") continue;
+      const local = splitLinkTarget(link.target);
+      if (local && resolveRepo(fromFile, local.path) === targetPath) return true;
+    }
+  }
+  return false;
+}
+
+function insertMarker(text: string, fromFile: string, adr: AdrFile): { text: string; line: number } {
+  const { lines, nl } = splitLines(text);
+  const hidden = hiddenFlags(lines);
+  const sentence = `- **대체된 부분**: [${adr.id}](${linkTo(fromFile, adr.path, "")}) 가 이 결정을 대체한다.`;
+  const find = (re: RegExp) => lines.findIndex((line, index) => !hidden[index] && re.test(line));
+  let at = find(/^- \*\*결정\*\*:/);
+  if (at < 0) at = find(STATUS);
+  if (at < 0) at = find(/^ {0,3}#{1,6}\s/);
+  const insertAt = at < 0 ? lines.length : at + 1;
+  lines.splice(insertAt, 0, sentence);
+  return { text: lines.join(nl), line: insertAt + 1 };
+}
+
+function previewIndexes(repo: Repo, opts: Options, from: string, dest: string, texts: Map<string, string>) {
+  const text = new Map(repo.text);
+  for (const [path, value] of texts) text.set(path, value);
+  if (dest !== from) text.delete(from);
+  const next: Repo = {
+    ...repo,
+    text,
+    adrs: repo.adrs.map((adr) => (adr.path === from ? { ...adr, path: dest } : adr)),
+    markdown: repo.markdown.map((path) => (path === from ? dest : path)),
+    dirs: new Map(),
+  };
+  const metas = metasOf(next);
+  return repo.adrDirs.map((dir) => {
+    const content = indexFor(next, dir, metas, opts);
+    const path = `${dir}/INDEX.md`;
+    const have = isFile(join(repo.root, path)) ? readFileSync(join(repo.root, path), "utf8") : null;
+    return { path, content, changed: have !== content };
+  });
+}
+
+function applySupersede(root: string, from: string, dest: string, texts: Map<string, string>, indexes: { path: string; content: string; changed: boolean }[]) {
+  if (dest !== from) {
+    const body = texts.get(dest);
+    if (body === undefined) throw new UsageError("옮길 내용이 없다");
+    mkdirSync(dirname(join(root, dest)), { recursive: true });
+    writeFileSync(join(root, dest), body);
+    unlinkSync(join(root, from));
+  } else if (texts.has(from)) writeFileSync(join(root, from), texts.get(from)!);
+  for (const [path, body] of texts) {
+    if (path === dest || path === from) continue;
+    writeFileSync(join(root, path), body);
+  }
+  for (const index of indexes) {
+    if (!index.changed) continue;
+    mkdirSync(dirname(join(root, index.path)), { recursive: true });
+    writeFileSync(join(root, index.path), index.content);
+  }
+}
+
+function runSupersede(root: string, opts: Options): string[] {
+  const spec = opts.supersede;
+  if (!spec) throw new UsageError("supersede 는 옛 ADR 경로와 --by 가 필요하다");
+  const from = userPath(root, spec.from);
+  const by = userPath(root, spec.by);
+  if (from === by) throw new UsageError("옛 경로와 새 경로가 같다");
+  const repo = loadRepo(root, opts.adrDirs);
+  const oldAdr = requireAdr(repo, from, "옛 경로는");
+  const newAdr = requireAdr(repo, by, "새 경로는");
+  const dest = archiveDest(oldAdr, opts);
+  if (dest !== from && isFile(join(root, dest))) throw new UsageError(`보관 경로에 이미 파일이 있다: ${dest}`);
+
+  // 색인 생성을 켠 저장소만 색인을 다시 만든다. 아니면 사람이 쓴 INDEX.md 도 다른 문서처럼 링크만 고친다
+  const generated = opts.index === "generated";
+  const reports: Report[] = [];
+  const original = read(repo, from);
+  const shifted = rewriteDocument(original, mapShifted(from, dest));
+  for (const edit of shifted.edits) reports.push({ path: from, line: edit.line, code: "LINK_REWRITE", message: edit.target });
+  const status = setSuperseded(shifted.text);
+  if (status.changed && status.line) reports.push({ path: from, line: status.line, code: "SUPERSEDE_STATUS", message: "status 를 superseded 로 바꾼다" });
+  let body = status.text;
+  if (!markerPointsAt(body, dest, newAdr.path)) {
+    const inserted = insertMarker(body, dest, newAdr);
+    body = inserted.text;
+    reports.push({ path: from, line: inserted.line, code: "SUPERSEDE_MARKER", message: `${newAdr.id} 링크를 대체된 부분에 넣는다` });
+  }
+  const texts = new Map<string, string>();
+  if (body !== original || dest !== from) texts.set(dest, body);
+  if (dest !== from) reports.push({ path: from, line: 1, code: "ADR_MOVE", message: dest });
+  for (const path of repo.markdown) {
+    if (path === from || (generated && isAdrIndex(repo, path))) continue;
+    const rewritten = rewriteDocument(read(repo, path), mapIncoming(path, from, dest));
+    if (rewritten.edits.length === 0) continue;
+    texts.set(path, rewritten.text);
+    for (const edit of rewritten.edits) reports.push({ path, line: edit.line, code: "LINK_REWRITE", message: edit.target });
+  }
+  const indexes = generated ? previewIndexes(repo, opts, from, dest, texts) : [];
+  for (const index of indexes) {
+    if (index.changed) reports.push({ path: index.path, line: 1, code: "INDEX_WRITE", message: "색인을 다시 만든다" });
+  }
+  reports.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.line - b.line || (a.code < b.code ? -1 : a.code > b.code ? 1 : 0)));
+  if (!opts.dryRun) applySupersede(root, from, dest, texts, indexes);
+  return reports.map((item) => `${item.path}:${item.line}: ${item.code} ${item.message}`);
+}
+
 function main(argv: string[]) {
   try {
     const top = git(process.cwd(), ["rev-parse", "--show-toplevel"]);
     if (top === null) throw new UsageError("git 저장소 안에서 실행한다");
     const root = top.trim();
     const opts = parseArgs(argv, readOverlayDefaults(root));
+    if (opts.command === "supersede") {
+      const lines = runSupersede(root, opts);
+      if (lines.length) process.stdout.write(`${lines.join("\n")}\n`);
+      if (opts.dryRun) {
+        process.stderr.write("dry-run: 파일을 쓰지 않았다\n");
+        process.exitCode = 0;
+        return;
+      }
+      const result = runCheck(root, { ...opts, command: "check" });
+      if (result.lines.length) process.stdout.write(`${result.lines.join("\n")}\n`);
+      for (const line of result.notice) process.stderr.write(`${line}\n`);
+      for (const line of result.warnings) process.stderr.write(`경고: ${line}\n`);
+      process.stderr.write(`검사한 Markdown: ${result.checked}개, ADR 폴더: ${result.adrDirs}개\n`);
+      process.exitCode = result.failed ? 1 : 0;
+      return;
+    }
     if (opts.command === "write-index") {
       for (const path of runWriteIndex(root, opts)) process.stderr.write(`썼다: ${path}\n`);
       process.exitCode = 0;
