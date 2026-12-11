@@ -6,7 +6,7 @@
 // 설정: pipeline.tick_sec(양수, 기본 300), pipeline.slow_sec(양수, 없으면 null. orch-loop.ts 머리 주석의 「느린 단계」), pipeline.digest_sec(양수, 기본 1800), pipeline.request_ack_sec(양수, 기본 1800. requests.ts), pipeline.stall_ticks({"error": 0 이상의 정수, "idle": 0 이상의 정수}. stalls.ts 머리 주석의 「멈춤 확인」),
 //     pipeline.stall_error_retries(0 이상의 정수, 기본 3. lib/stall-retry.ts),
 //     pipeline.idle_min, pipeline.idle_exited(movement.ts 머리 주석의 「움직임 확인」. lib/movement.ts 의 movementSettings 가 읽는다), finish.run, finish.specs_dir, queue.required,
-//     queue.auto_merge, queue.auto_review, migrations.dirs, migrations.before, migrations.blocked_after_sec(lib/auto-merge.ts 의 autoMergeConfig 가 읽는다.
+//     queue.auto_merge, queue.auto_review, queue.bot_prs(core/bot-prs.ts 의 botPrRules. bot-prs.ts 머리 주석의 「봇 PR」), migrations.dirs, migrations.before, migrations.blocked_after_sec(lib/auto-merge.ts 의 autoMergeConfig 가 읽는다.
 //     auto-merge.ts 머리 주석의 「자동 머지」), queue.sweep_args(자동 머지가 큐에 --sweep-arg 로 넘긴다),
 //     pipeline.refresh_slots, pipeline.refresh_worker_paths 와 머지 큐의 최신화 키(lib/refresh.ts 의 refreshSettings 가 읽는다. refresh.ts 머리 주석의 「최신화」).
 //     finish 절은 lib/finish-options.ts 의 FINISH_KEYS 로, queue 절은 lib/config.ts 의 QUEUE_KEYS 로 읽는다.
@@ -15,6 +15,8 @@
 import { autoAdvanceOf } from '../../core/auto-advance.ts'
 import { isObject } from '../../core/json.ts'
 import { autoMergeConfig } from '../../lib/auto-merge.ts'
+import { botPrRules } from '../../core/bot-prs.ts'
+import type { BotPrRule } from '../../core/bot-prs.ts'
 import type { AutoMergeConfig } from '../../lib/auto-merge.ts'
 import { allowNoChecksOf, holdCheckOf } from '../../core/config.ts'
 import { ConfigError, loadConfig, PIPELINE_KEYS, QUEUE_KEYS, section } from '../../lib/config.ts'
@@ -62,6 +64,8 @@ export type Context = {
   refresh: RefreshSettings
   // config 의 queue.sweep_args 그대로. 자동 머지가 lib/auto-merge.ts 의 sweepArgs 로 큐의 Run 에 맞춘다
   sweepArgs: unknown
+  // queue.bot_prs(core/bot-prs.ts 의 botPrRules). 비었으면 봇 PR 단계(bot-prs.ts)가 아무것도 하지 않는다
+  botPrs: BotPrRule[]
 }
 
 export type TickResult = {
@@ -120,6 +124,7 @@ export function context(repo: string, run: string | undefined, specsDir: string 
     holdCheck: holdCheckOf(config),
     refresh: refreshSettings(config),
     sweepArgs: queue.sweep_args,
+    botPrs: botPrRules(config),
   }
 }
 

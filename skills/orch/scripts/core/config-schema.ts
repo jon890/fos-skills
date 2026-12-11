@@ -27,6 +27,7 @@ import * as z from 'zod'
 import { taskAdapterOf } from './task-adapters.ts'
 import { autoMergeConfig, DEFAULT_AUTO_MERGE, DEFAULT_BLOCKED_AFTER_SEC, DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC, DEFAULT_REVIEW_MAX_ROUNDS, DEFAULT_REVIEW_REQUEST_AFTER_SEC, LEGACY_REVIEW_KEYS, REVIEW_CONFIG_KEYS } from './auto-merge.ts'
 import { autoAdvanceOf } from './auto-advance.ts'
+import { botPrRules } from './bot-prs.ts'
 import { DEFAULT_WAIT_EVENT_TIMEOUT_SEC, waitEventsOf } from './wait-events.ts'
 import {
   DOCKER_KEYS,
@@ -321,6 +322,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     auto_merge: zodCheck(bool, doc('true 면 상주 루프가 머지할 수 있는 PR 을 스스로 머지 큐에 건다', value(DEFAULT_AUTO_MERGE))),
     auto_review: REVIEW_ENTRY,
     hold_check: viaConfig('queue', 'hold_check', holdCheckOf, doc('PR 본문의 머지 보류 줄과 대조할 검사 이름', none('보류 검사를 따로 보지 않는다'))),
+    bot_prs: viaConfig('queue', 'bot_prs', botPrRules, doc('상주 루프가 머지 큐에 넣을 봇 PR 규칙 목록({author, head, after_min})', none('봇 PR 을 머지 큐에 넣지 않는다'))),
     integration_tests: viaConfig('queue', 'integration_tests', integrationRules, doc('바뀐 모듈의 통합 테스트 기록을 확인하는 규칙 목록({paths, command, modules})', none('통합 테스트 기록을 보지 않는다'))),
   },
   pipeline: {

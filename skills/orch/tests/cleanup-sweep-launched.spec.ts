@@ -475,6 +475,8 @@ describe('상태 파일 보존 기한', () => {
       ['queue/finish-41.pid', file('queue/finish-41.pid', '999999999')],
       ['state/finish-started/41', file('state/finish-started/41', '2026-10-01T10:00:00Z\n')],
       ['state/auto-merge/20261001T100000Z.log', file('state/auto-merge/20261001T100000Z.log', 'MERGED 41\nQUEUE-DONE\n')],
+      // 봇 PR 단계의 큐 로그도 그 PR 이 닫혔으면 옮긴다
+      ['state/bot-prs/20261001T100000Z.log', file('state/bot-prs/20261001T100000Z.log', 'MERGED 41\nQUEUE-DONE\n')],
       ['state/launched-workers/ctx_done.json', launch('ctx_done', 'finished')],
       // Orca 가 잊은 dispatch 와 브랜치 칸이 없는 옛 기록도 워크트리가 없고 기한이 지났으면 옮긴다
       ['state/launched-workers/ctx_unknown.json', launch('ctx_unknown', 'missing')],
@@ -485,6 +487,7 @@ describe('상태 파일 보존 기한', () => {
     const kept = [
       activeAutoLog,
       file('state/auto-merge/20261001T100300Z.log', 'QUEUE-HELD 42\n'),
+      file('state/bot-prs/20261001T100300Z.log', 'STOP 42 리뷰 봇 영수증이 없다\nQUEUE-HELD 42\n'),
       file('queue/finish-42.out', 'FINISH-FAIL\n'),
       file('queue/finish-43.out', 'FINISH-DONE\n'),
       file('state/finish-started/42', '2026-10-01T10:00:00Z\n'),

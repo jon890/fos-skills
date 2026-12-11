@@ -210,6 +210,8 @@ async function sweepRetention(ctx: StepContext, state: StepState): Promise<void>
       if (resolve(file) !== active) trash(file, 'state/auto-merge')
     }
   }
+  // 봇 PR 단계(loop/steps/bot-prs.ts)의 큐 로그. 그 PR 이 열려 있으면 보류 알림이 읽을 수 있어 닫힌 PR 의 로그만 옮긴다
+  for (const file of queueLogCandidates({ dir: join(stateDir, 'bot-prs'), host, days: stateDays, kind: 'auto-merge' })) trash(file, 'state/bot-prs')
   for (const file of await launchCandidates(ctx, state, join(stateDir, 'launched-workers'), cutoff)) trash(file, 'state/launched-workers')
   for (const file of finishCandidates(repo, args.base, state, join(stateDir, 'finish-started'), cutoff)) trash(file, 'state/finish-started')
   const ghDir = join(stateDir, 'gh')

@@ -27,6 +27,10 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
     unit_prefix: { good: ['modules/'], bad: ['', 1] },
     skipped_is_missing: { good: [true, false, null], bad: [] },
     allow_no_checks: { good: [true, false], bad: ['true', 1, null] },
+    bot_prs: {
+      good: [[{ author: 'app/release-bot', head: 'release-*', after_min: 60 }], [{ author: 'bot[bot]', head: 'bump' }, { author: 'b', head: '*', after_min: 0 }]],
+      bad: [[], 'x', [{}], [{ author: '', head: 'x' }], [{ author: 'a', head: '' }], [{ author: 'a', head: 'x', after_min: -1 }], [{ author: 'a', head: 'x', after_min: 1.5 }], [{ author: 'a', head: 'x', other: 1 }]],
+    },
     update_docs_on_overlap: flag,
     require_up_to_date: flag,
     auto_merge: flag,

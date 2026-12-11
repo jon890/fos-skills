@@ -83,7 +83,10 @@ export type OwnPr = {
   rollup: unknown
 }
 
-export type Prs = { ok: true; mine: OwnPr[] } | { ok: false; error: string }
+// 내 PR 이 아닌 열린 PR. 봇 PR 단계(bot-prs.ts)만 쓴다. createdAt 을 읽지 못했으면 빈 문자열이다
+export type OtherPr = { number: number; author: string; branch: string; head: string; draft: boolean; createdAt: string }
+
+export type Prs = { ok: true; mine: OwnPr[]; others?: OtherPr[] } | { ok: false; error: string }
 
 // loop.json 의 ci 에서 형식이 맞는 항목만 남긴다
 export function ciEntries(value: unknown): Record<string, CiEntry> {
