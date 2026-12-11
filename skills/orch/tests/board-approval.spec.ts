@@ -302,3 +302,27 @@ test('previews 폴더 안의 미리보기는 복사하지 않고 받은 경로�
     assert.doesNotMatch(result.err, /복사/)
   } finally { f.clean() }
 })
+test('command 카드에 한글 문장을 주면 저장하지 않고 --kind step 을 안내한다', () => {
+  const f = fixture()
+  try {
+    const result = f.run(['add', 'cmd', '--title', '명령', '--kind', 'command', '--command', '다른 맥에서 배포를 확인해 주세요', '--run', 'R'])
+    assert.equal(result.code, 2)
+    assert.match(result.err, /--kind step/)
+    assert.equal(existsSync(f.file), false)
+    const ok = f.run(['add', 'cmd', '--title', '명령', '--kind', 'command', '--command', 'gcloud auth login', '--run', 'R'])
+    assert.equal(ok.code, 0, ok.err)
+  } finally { f.clean() }
+})
+test('--link 를 여러 번 받아 저장하고 list 줄 끝에 보이며 https 가 아닌 주소는 거절한다', () => {
+  const f = fixture()
+  try {
+    const added = f.add('demo', 'post', ['--link', 'https://github.com/o/r/pull/1', '--link', 'https://example.com/task/2'])
+    assert.equal(added.code, 0, added.err)
+    assert.deepEqual(f.read().entries.at(-1)!.links, ['https://github.com/o/r/pull/1', 'https://example.com/task/2'])
+    assert.match(f.run(['list']).out, /^APPROVAL demo post .* 제목 https:\/\/github\.com\/o\/r\/pull\/1 https:\/\/example\.com\/task\/2$/)
+    const bad = f.add('other', 'post', ['--link', 'http://example.com/x'])
+    assert.equal(bad.code, 2)
+    assert.match(bad.err, /https 주소만 받는다: http:\/\/example\.com\/x/)
+    assert.equal(f.read().entries.some(entry => entry.id === 'other'), false)
+  } finally { f.clean() }
+})

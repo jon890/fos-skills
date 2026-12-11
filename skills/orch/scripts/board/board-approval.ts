@@ -1,5 +1,6 @@
-// 승인 대기의 add <id> --kind --title --run [--preview ...], list [--full], cancel <id> [--reason], check <id> [--version].
-// 짧은 출력: APPROVAL-ADD <id> <kind> <version> [replaced|kept], APPROVAL, APPROVAL-CANCEL, APPROVAL-OK, APPROVAL-REJECT.
+// 승인 대기의 add <id> --kind --title --run [--preview ...] [--link https://… 여러 번], list [--full], cancel <id> [--reason], check <id> [--version].
+// 짧은 출력: APPROVAL-ADD <id> <kind> <version> [replaced|kept], APPROVAL(링크가 있으면 줄 끝에 공백으로 이어 적는다), APPROVAL-CANCEL, APPROVAL-OK, APPROVAL-REJECT.
+// command 종류의 --command 가 한글 문장이면 사람 단계(--kind step)로 안내하고 사용법 오류로 끝낸다(core/approvals.ts 의 commandStepRefusal).
 // 열린 대기의 종류와 --kind 가 다르면 stdout 없이 종료 코드 1 이다. 그때만 --replace-kind 로 바꾼다.
 // add 는 .orch/previews 밖의 미리보기를 본문과 함께 복사해 복사본을 기록하고 stderr 에 알린다(lib/approvals.ts 의 keepPreview).
 // 종료 코드: 0 반영·통과, 1 거절·조회/저장 실패, 2 사용법 오류. 승인·고쳐 달라를 쓰는 명령은 없다.
@@ -14,7 +15,7 @@ import { fullAsked } from '../lib/output.ts'
 const OPTIONS = { ...MAIN_GUARD_OPTIONS,
   repo: { type: 'string' }, run: { type: 'string' }, title: { type: 'string' }, kind: { type: 'string' }, preview: { type: 'string' },
   item: { type: 'string' }, step: { type: 'string' }, then: { type: 'string' }, target: { type: 'string' }, change: { type: 'string' }, rollback: { type: 'string' },
-  command: { type: 'string' }, reason: { type: 'string' }, version: { type: 'string' }, 'keep-open': { type: 'boolean' }, 'replace-kind': { type: 'boolean' }, full: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+  command: { type: 'string' }, link: { type: 'string', multiple: true }, reason: { type: 'string' }, version: { type: 'string' }, 'keep-open': { type: 'boolean' }, 'replace-kind': { type: 'boolean' }, full: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
 } as const
 const USAGE = '사용법: board-approval.ts add|list|cancel|check [id] [--kind 종류 --title 제목 --preview 파일 --run Run]'
 const out = (line: string) => process.stdout.write(line + '\n')
@@ -44,7 +45,7 @@ async function main(): Promise<number> {
     const preview = v.preview ? resolve(v.preview) : null
     const input: AddInput = { id, title: v.title ?? '', kind: (v.kind ?? '') as ApprovalKind, run: v.run ?? '', terminal: process.env.ORCA_TERMINAL_HANDLE || null,
       preview: preview ? { path: preview, sha256: '' } : null, item: v.item ?? null, step: v.step ? Number(v.step) : null, then: v.then ?? null,
-      real: v.kind === 'real' ? { target: v.target ?? '', change: v.change ?? '', rollback: v.rollback ?? '' } : null, command: v.command ?? null, keepOpen: v['keep-open'], replaceKind: v['replace-kind'] }
+      real: v.kind === 'real' ? { target: v.target ?? '', change: v.change ?? '', rollback: v.rollback ?? '' } : null, command: v.command ?? null, links: v.link ?? [], keepOpen: v['keep-open'], replaceKind: v['replace-kind'] }
     const valid = validateAdd(input)
     if (!valid.ok) { err('missing' in valid ? `필수 인자가 빠졌다: ${valid.missing.map(name => `--${name}`).join(', ')}` : valid.error); return 2 }
     if (input.keepOpen && input.replaceKind) { err('--keep-open 과 --replace-kind 는 함께 쓰지 않는다'); return 2 }
