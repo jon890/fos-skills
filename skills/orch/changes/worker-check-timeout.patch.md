@@ -1,1 +1,0 @@
-- `orch board approval add` 와 `cancel` 의 worker 판정이 Orca 조회 시간 초과로 끝나면 한 번 다시 묻는다.
