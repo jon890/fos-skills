@@ -977,6 +977,78 @@ describe('지시서 검사', () => {
     assert.match(result.stdout, /^spec-pr-unknown\.md:1: PR 여부: 허락 줄에서 PR 을 여는지 읽지 못했다/m)
     assert.doesNotMatch(result.stdout, /^spec-pr-(?:decided|review)\.md:.*PR 여부:/m)
   })
+
+  // 프론트매터 work 의 PR 흐름 허락. permissions 줄은 이 배열에서 10번째다
+  function workSpec(name: string, permissions: string, body: { stages?: string; done: string[]; fence?: boolean }): string {
+    const lines = [
+      '---', 'version: 1', 'kind: work', `branch: "fix/${name}"`, `common: "${join(specs, 'spec-common.md')}"`,
+      'paths: [src/net/client.ts]',
+      'worker: {agent: codex, model: gpt-6.1-sol, effort: low, row: impl-planned, reason: 테스트}',
+      'board: {none: 조사}',
+      body.stages ? `loop: {none: 테스트, stages: ${body.stages}}` : 'loop: {none: 테스트}',
+      `permissions: ${permissions}`,
+      '---', `# ${name}`, '## 할 일', '- 고친다.', '## 완료 기준', ...body.done,
+    ]
+    if (body.fence) lines.push('```', 'PR 을 연다', '```')
+    return write(join(specs, `${name}.md`), `${lines.join('\n')}\n`)
+  }
+
+  test('완료 기준이 PR 을 연다고 적은 work 지시서는 빈 permissions 의 빠진 허락과 그 줄을 막는다', () => {
+    const file = workSpec('opens-pr', '[]', { done: ['- main 대상 PR 을 하나 열고 준비됨을 보낸다.'] })
+    const result = lint([file])
+    assert.equal(result.code, 1, result.stdout)
+    assert.match(result.stdout, /^opens-pr\.md:10: 허락: 완료 기준이 PR 을 연다고 적었는데 `push`, `pr-create`, `review-comment` 가 없다\. 10줄 permissions 에 넣는다$/m)
+    assert.doesNotMatch(result.stdout, /완료 보고:/, 'PR 을 연다고 적은 지시서를 PR 없는 일로 경고하면 안 된다')
+  })
+
+  test('구현 단계인데 PR 흐름 허락이 빠지면 빠진 값만 permissions 줄에서 막는다', () => {
+    const partial = workSpec('impl-partial', '[push]', { stages: 'implementation', done: ['- 화면이 기대와 같다.'] })
+    const one = workSpec('impl-one', '[push, pr-create]', { stages: 'implementation', done: ['- 화면이 기대와 같다.'] })
+    // 두 지시서가 같은 paths 를 쓰므로 겹침 검사를 피해 하나씩 검사한다
+    const first = lint([partial])
+    assert.equal(first.code, 1, first.stdout)
+    assert.match(first.stdout, /^impl-partial\.md:10: 허락: 구현 단계인데 `pr-create`, `review-comment` 가 없다\. 10줄 permissions 에 넣는다$/m)
+    assert.doesNotMatch(first.stdout, /완료 보고:/)
+    const second = lint([one])
+    assert.equal(second.code, 1, second.stdout)
+    assert.match(second.stdout, /^impl-one\.md:10: 허락: 구현 단계인데 `review-comment` 가 없다\. 10줄 permissions 에 넣는다$/m)
+    assert.doesNotMatch(second.stdout, /완료 보고:/)
+  })
+
+  test('PR 흐름 허락이 있으면 통과하고, PR 을 연다고 적어도 완료 보고 경고를 내지 않는다', () => {
+    const file = workSpec('opens-ready', '[push, pr-create, review-comment]', { done: ['- PR 을 연다.'] })
+    const result = lint([file])
+    assert.equal(result.code, 0, result.stdout)
+    assert.equal(result.stdout, '')
+  })
+
+  test('PR 을 열지 않는 work 지시서는 빈 permissions 를 막지 않고 완료 보고 경고는 유지한다', () => {
+    const quiet = workSpec('read-only', '[]', { done: ['- 조사 결과를 전달한다.'] })
+    const refused = workSpec('no-pr', '[]', { done: ['- 이 지시서는 PR 을 열지 않는다.'] })
+    const needless = workSpec('no-need', '[]', { done: ['- 문서만 확인하므로 PR 을 열 필요가 없다.'] })
+    // 세 지시서가 같은 paths 를 쓰므로 겹침 검사를 피해 하나씩 검사한다
+    for (const [file, name] of [[quiet, 'read-only'], [refused, 'no-pr'], [needless, 'no-need']]) {
+      const result = lint([file])
+      assert.equal(result.code, 0, result.stdout)
+      assert.match(result.stdout, new RegExp(`^${name}\\.md:10: 완료 보고:`, 'm'))
+      assert.doesNotMatch(result.stdout, /: 허락:/)
+    }
+  })
+
+  test('완료 기준의 코드 블록 안 PR 을 연다는 예시만으로는 막지 않는다', () => {
+    const file = workSpec('fenced', '[]', { done: ['- 조사 결과를 전달한다.'], fence: true })
+    const result = lint([file])
+    assert.equal(result.code, 0, result.stdout)
+    assert.match(result.stdout, /^fenced\.md:10: 완료 보고:/m)
+    assert.doesNotMatch(result.stdout, /: 허락:/)
+  })
+
+  test('이미 띄운 지시서로만 넘긴 구현 단계는 다른 지시서의 띄우기를 막지 않는다', () => {
+    const launched = workSpec('launched-impl', '[]', { stages: 'implementation', done: ['- 화면이 기대와 같다.'] })
+    const result = run(['--repo', repo, '--active', launched, spec('spec-fresh', '담당: `src/ui/**`\n')])
+    assert.equal(result.code, 0, result.stdout)
+    assert.doesNotMatch(result.stdout, /: 허락:/)
+  })
 })
 
 describe('할 일 첫 줄의 루프 선택', () => {
@@ -1378,7 +1450,7 @@ describe('붙일 보드 항목', () => {
       'worker: {agent: codex, model: gpt-6.1-sol, effort: low, row: impl-planned, reason: 테스트}',
       'board:', '  id: feature-a', `  pr_row: ${number}`,
       `loop: {spec: "${target}", stages: implementation 2/2}`,
-      'permissions: []', '---', '# 구현', '## 할 일', '화면을 고친다.', '',
+      'permissions: [push, pr-create, review-comment]', 'paths: [src/net/client.ts]', '---', '# 구현', '## 할 일', '화면을 고친다.', '',
     ].join('\n'))
     const accepted = lint([yaml(2)])
     assert.equal(accepted.code, 0, accepted.stdout)

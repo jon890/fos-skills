@@ -64,7 +64,7 @@ worker 가 고친 orch 명령을 실제 데이터에 돌리게 하는 지시서�
 | 작업과 범위 | `version: 1`과 `kind`를 적는다. 기본은 `work`다. 기존 PR의 후속 작업은 `kind: pr`과 `pr` 번호를 적는다. `branch`, `paths`, 공통 지시서의 절대 경로인 `common`을 채운다 |
 | 에이전트와 보드 | `worker`에 선택 표의 에이전트, 모델, effort, 행과 이유를 적는다. 행의 후보 밖이면 `outside`에 이유를 적는다. `board`에는 `id`, `new: true`, `none: <이유>` 가운데 하나를 적는다. 이미 있는 항목의 자동 진행 단계는 `step`에 적는다 |
 | 기능 단계 | 기존 스펙 경로는 `loop.spec`에 둔다. 새로 쓰면 `loop.new: true`, 루프 없이 가면 `loop.none`에 이유를 적는다. 루프가 있으면 작업 단계는 `loop.stages`에 적는다. 계획을 다음 작업에 넘기면 `loop.plan_handoff: true`를 적는다 |
-| 외부 쓰기 | `permissions`에 허락한 동작만 적는다. 값은 `push`, `pr-create`, `ci-rerun`, `review-comment`, `pr-comment`다. 허락이 없으면 `[]`를 쓴다. PR 생성의 기준 브랜치는 `pr_base`에 적는다 |
+| 외부 쓰기 | `permissions`에 허락한 동작만 적는다. 값은 `push`, `pr-create`, `ci-rerun`, `review-comment`, `pr-comment`다. 허락이 없으면 `[]`를 쓴다. 완료 기준이 PR 을 연다고 적거나 `loop.stages`에 implementation 이 있는 work 지시서는 `push`, `pr-create`, `review-comment`가 모두 있어야 하고, 빠지면 spec-lint 가 `허락` 발견으로 막으며 고칠 줄을 함께 낸다. 작업 틀은 이 셋을 기본값으로 둔다. PR 생성의 기준 브랜치는 `pr_base`에 적는다 |
 | 머지와 남은 PR | 머지 보류 이유는 `merge.hold`, 사람이 머지하면 `merge.by: human`을 적는다. 같은 브랜치에 후속 PR이 남았으면 `follow_up: true`를 적는다 |
 | 번호 예약 | `reserve.requests`의 항목마다 `kind`, `module`, `name`을 적는다. 시작 명령이 잡은 번호와 파일 위치를 `reserve.results`에 기록한다 |
 

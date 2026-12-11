@@ -125,7 +125,13 @@
 //                 경고이고 종료 코드에 넣지 않는다
 //     채움        `{{채울 것: …}}` 자리표시가 남았다. `orch spec review <PR>` 이 만든 리뷰 지시서에서 코디네이터가 채울 「배경」 과 「특히 볼 것」 이다.
 //                 채우지 않고 띄우면 worker 가 자리표시를 지시로 읽는다. 코드 블록 안은 보지 않는다. 경고이고 종료 코드에 넣지 않는다
+//     허락        프론트매터 work 지시서인데, 완료 기준(코드 블록 밖)이 PR 을 연다고 적거나 loop.stages 에 implementation 이 있는데
+//                 permissions 에 push, pr-create, review-comment 가운데 빠진 것이 있다. 빠진 값과 permissions 줄을 함께 낸다.
+//                 빈 permissions 로 띄운 지시서가 PR 을 열지 못하고, 충돌 해소를 맡지 못하고, 봇 리뷰 회신을 코디네이터에게 넘겼다(2026-12-10).
+//                 막을 발견이다. --active 로만 넘긴 지시서는 보지 않는다
 //     완료 보고   허락 줄이 PR 을 열지 않는다고 정했는데(core/completion.ts 의 prDecisionOf) 완료 기준에 `worker_done` 첫 줄 `완료:` 규칙이 없다.
+//                 완료 기준이 PR 을 연다고 적거나, 프론트매터 work 의 구현 단계면 이 경고를 내지 않는다.
+//                 그 지시서는 PR 을 여는 일인데 빈 permissions 를 PR 없는 일로 읽어 경고하던 오탐이다. 빠진 허락은 「허락」 발견이 막는다.
 //                 경고이고 종료 코드에 넣지 않는다
 //     PR 여부     허락 줄이 있는데 PR 생성도 PR 없음도 읽히지 않는다(prDecisionOf 가 'unknown'). `리뷰 PR:` 지시서는 보지 않는다.
 //                 완료 판정이 준비됨 status 를 기다려 PR 없는 운영 worker 의 완료를 DONE-SUSPECT 로 알렸다. 경고이고 종료 코드에 넣지 않는다
@@ -145,7 +151,7 @@
 // 짧은 출력(진입점의 orch spec lint, lib/output.ts): 막을 발견은 `SPEC-ERROR <줄>`, 경고는 `SPEC-WARN <줄>` 이다. stderr 의 요약은 그대로다.
 // 종료 코드:
 //     0  막을 발견이 없다(경로, 공통, 임시, 제목, 보드, 완료, 완료 보고, PR 여부, 머지 보류, Grok 경고는 있을 수 있다)
-//     1  겹침, 코디네이터, 소유, 없음, 금지, 선택, 루프, 단계, 원격, 보드(id 설명 경고 제외), 전환(설정을 켠 저장소의 새 지시서), 오버레이 중 하나 이상
+//     1  겹침, 코디네이터, 소유, 없음, 금지, 선택, 루프, 단계, 원격, 허락, 보드(id 설명 경고 제외), 전환(설정을 켠 저장소의 새 지시서), 오버레이 중 하나 이상
 //     2  사용법 오류, 또는 저장소, 지시서, origin/<base>, config.json 을 읽지 못했다.
 //        --overlay 없이 orch 작업 폴더를 옮기기 전에 돌려도 2 다(lib/paths.ts 머리 주석의 「옛 구조」)
 //
@@ -519,12 +525,61 @@ const DONE_HINT =
   '완료 기준에 PR 이 둘 이상 보인다. 지시서 하나의 완료 기준은 PR 하나의 MERGED 다. ' +
   '이 지시서는 PR1 만 맡는다고 적고, 뒤 PR 은 코디네이터가 앞 PR 이 머지된 뒤 새 지시서로 띄운다. 뒤 PR 목록은 참고 절에만 둔다'
 const NO_PR_DONE_HINT = 'PR 을 열지 않는 지시서는 완료 기준에 `worker_done` 첫 줄을 `완료:`로 쓴다고 적는다'
+// PR 을 여는 work 지시서에 필요한 허락. ci-rerun, pr-comment 는 그 작업이 쓸 때만 더한다
+const PR_FLOW_PERMISSIONS = ['push', 'pr-create', 'review-comment'] as const
+// 「PR 을 연다」, 「PR 을 하나 열고」, 「PR 을 연 뒤」. 「PR 을 열지 않는다」, 「열 필요가 없다」, 「열 수 없다」 는 빠진다
+const OPENS_PR = /(?<![A-Za-z])PR(?:\s*(?:을|를))?(?:\s*하나(?:를|을)?)?\s*(?:열(?!지|\s*(?:필요|일|수\s*없))|엽니다|연(?:다|다고|\s*뒤))/
 const PR_DECISION_HINT = '허락 줄에서 PR 을 여는지 읽지 못했다. `PR 생성(base main)은 사용자가 허락했다` 나 `PR 은 열지 않는다` 를 적는다. ' +
   '둘 다 없으면 완료 판정이 준비됨 status 를 기다려 PR 없는 worker_done 을 DONE-SUSPECT 로 알린다'
 
-// PR 을 열지 않는 지시서(core/completion.ts 의 prDecisionOf 가 'no-pr')인데 완료 기준에 `완료:` 첫 줄 규칙이 없으면 그 허락 줄 번호
-function noPrDoneProblem({ text, lines, document }: Spec): number | null {
+// 완료 기준(코드 블록 밖)이 이 지시서가 PR 을 연다고 적었는지. `완료 기준:` 한 줄도 본다
+function completionOpensPr(lines: string[]): boolean {
+  const visible = outsideFences(lines)
+  let level = 0
+  for (const line of visible) {
+    const heading = /^\s*(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line)
+    if (heading) {
+      if (level && heading[1].length <= level) level = 0
+      if (/^완료 기준(?:\s|$)/.test(heading[2])) level = heading[1].length
+      continue
+    }
+    const rest = field(line, '완료 기준')
+    if ((rest !== null && OPENS_PR.test(rest)) || (level > 0 && OPENS_PR.test(line))) return true
+  }
+  return false
+}
+
+// 프론트매터 work 가 구현 단계를 맡는지. 완료 기준 문장과 함께 PR 흐름 허락을 요구하는 조건이다
+function implementationWork(spec: Spec): boolean {
+  return spec.document.format === 'frontmatter'
+    && spec.document.meta.kind === 'work'
+    && (featureStagesOf(spec.text) ?? []).some((stage) => stage.name === 'implementation')
+}
+
+// 머리 주석의 「허락」. 검사 대상 프론트매터 work 만. 빠진 값과 permissions 줄을 돌려준다
+function missingPrPermissions(spec: Spec): { line: number; missing: string[]; why: string } | null {
+  const { document } = spec
+  if (document.format !== 'frontmatter' || document.meta.kind !== 'work') return null
+  const completion = completionOpensPr(spec.lines)
+  const implementation = implementationWork(spec)
+  if (!completion && !implementation) return null
+  const granted = document.meta.permissions
+  const missing = PR_FLOW_PERMISSIONS.filter((name) => !granted.includes(name))
+  if (missing.length === 0) return null
+  const why = completion && implementation
+    ? '완료 기준이 PR 을 연다고 적었고 구현 단계인데'
+    : completion
+      ? '완료 기준이 PR 을 연다고 적었는데'
+      : '구현 단계인데'
+  return { line: document.line(['permissions']), missing: [...missing], why }
+}
+
+// PR 을 열지 않는 지시서(core/completion.ts 의 prDecisionOf 가 'no-pr')인데 완료 기준에 `완료:` 첫 줄 규칙이 없으면 그 허락 줄 번호.
+// 완료 기준이 PR 을 연다고 적거나 구현 단계면 PR 없는 일이 아니므로 경고하지 않는다
+function noPrDoneProblem(spec: Spec): number | null {
+  const { text, lines, document } = spec
   if (document.format === 'frontmatter' && document.meta.kind === 'review') return null
+  if (completionOpensPr(lines) || implementationWork(spec)) return null
   const decided = prDecisionOf(text)
   if (decided.decision !== 'no-pr' || decided.line === null) return null
   const visible = outsideFences(lines)
@@ -933,6 +988,13 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
     if (done) warnings.push(`${spec.name}:${done.no}: 완료: ${DONE_HINT}(${done.found})`)
     for (const [index, line] of outsideFences(spec.lines).entries()) {
       if (/\{\{채울 것:/.test(line)) warnings.push(`${spec.name}:${index + 1}: 채움: 자리표시가 남았다. 채운 뒤에 띄운다`)
+    }
+    if (targets.has(spec.path)) {
+      const gap = missingPrPermissions(spec)
+      if (gap) {
+        const names = gap.missing.map((name) => `\`${name}\``).join(', ')
+        errors.push(`${spec.name}:${gap.line}: 허락: ${gap.why} ${names} 가 없다. ${gap.line}줄 permissions 에 넣는다`)
+      }
     }
     const noPrDone = noPrDoneProblem(spec)
     if (noPrDone !== null) warnings.push(`${spec.name}:${noPrDone}: 완료 보고: ${NO_PR_DONE_HINT}`)
