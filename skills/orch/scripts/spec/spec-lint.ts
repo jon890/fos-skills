@@ -558,18 +558,20 @@ function implementationWork(spec: Spec): boolean {
 
 // 머리 주석의 「허락」. 검사 대상 프론트매터 work 만. 빠진 값과 permissions 줄을 돌려준다
 function missingPrPermissions(spec: Spec): { line: number; missing: string[]; why: string } | null {
-  if (spec.document.format !== 'frontmatter' || spec.document.meta.kind !== 'work') return null
+  const { document } = spec
+  if (document.format !== 'frontmatter' || document.meta.kind !== 'work') return null
   const completion = completionOpensPr(spec.lines)
   const implementation = implementationWork(spec)
   if (!completion && !implementation) return null
-  const missing = PR_FLOW_PERMISSIONS.filter((name) => !spec.document.meta.permissions.includes(name))
+  const granted = document.meta.permissions
+  const missing = PR_FLOW_PERMISSIONS.filter((name) => !granted.includes(name))
   if (missing.length === 0) return null
   const why = completion && implementation
     ? '완료 기준이 PR 을 연다고 적었고 구현 단계인데'
     : completion
       ? '완료 기준이 PR 을 연다고 적었는데'
       : '구현 단계인데'
-  return { line: spec.document.line(['permissions']), missing: [...missing], why }
+  return { line: document.line(['permissions']), missing: [...missing], why }
 }
 
 // PR 을 열지 않는 지시서(core/completion.ts 의 prDecisionOf 가 'no-pr')인데 완료 기준에 `완료:` 첫 줄 규칙이 없으면 그 허락 줄 번호.
