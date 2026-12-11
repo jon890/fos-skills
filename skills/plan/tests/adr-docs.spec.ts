@@ -1200,6 +1200,21 @@ describe("supersede", () => {
     assert.match(readFileSync(join(root, "docs/adr/INDEX.md"), "utf8"), /\[ADR-001\]\(superseded\/001-a\.md\).*ADR-002/);
   });
 
+  test("이미지를 감싼 링크는 바깥 링크 대상도 옮긴 경로로 고친다", () => {
+    const root = repo({
+      "docs/adr/001-a.md": adr("ADR-001", "가"),
+      "docs/adr/002-b.md": adr("ADR-002", "새 결정", "- **대체**: [ADR-001](001-a.md)\n"),
+      "badge.png": "img\n",
+      "README.md": "[![결정 보기](badge.png)](docs/adr/001-a.md) [![가](docs/adr/001-a.md)](badge.png)\n",
+    });
+    const done = run(root, "supersede", "docs/adr/001-a.md", "--by", "docs/adr/002-b.md");
+    assert.equal(done.code, 0, `${done.out.join("\n")}\n${done.err}`);
+    assert.equal(
+      readFileSync(join(root, "README.md"), "utf8"),
+      "[![결정 보기](badge.png)](docs/adr/superseded/001-a.md) [![가](docs/adr/superseded/001-a.md)](badge.png)\n",
+    );
+  });
+
   test("이미 보관 폴더에 있으면 한 번 더 옮기지 않고, 다시 실행해도 파일을 더 고치지 않는다", () => {
     const root = repo({
       "docs/adr/superseded/001-a.md": adr("ADR-001", "가"),

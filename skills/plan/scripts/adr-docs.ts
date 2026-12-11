@@ -1343,19 +1343,6 @@ function linkTo(fromFile: string, toFile: string, suffix: string): string {
   return encoded + suffix;
 }
 
-function replaceLinkTarget(raw: string, link: InlineLink, next: string): string {
-  const marker = raw.indexOf("](", link.start);
-  if (marker < 0 || marker >= link.end) return raw.slice(link.start, link.end);
-  let cursor = marker + 2;
-  while (raw[cursor] === " ") cursor++;
-  const wrapped = raw[cursor] === "<";
-  const start = wrapped ? cursor + 1 : cursor;
-  if (raw.slice(start, start + link.target.length) !== link.target) return raw.slice(link.start, link.end);
-  const end = start + link.target.length;
-  if (wrapped) return raw.slice(link.start, cursor) + `<${next}>` + raw.slice(end + 1, link.end);
-  return raw.slice(link.start, start) + next + raw.slice(end, link.end);
-}
-
 function rewriteVisibleLine(raw: string, shown: string, map: (target: string) => string | null): string {
   const def = REFERENCE_DEF.exec(raw);
   if (def) {
@@ -1366,14 +1353,26 @@ function rewriteVisibleLine(raw: string, shown: string, map: (target: string) =>
     const wrapped = def[2].startsWith("<") ? `<${next}>` : next;
     return raw.slice(0, at) + wrapped + raw.slice(at + def[2].length);
   }
+  // 이미지를 감싼 링크([![글](그림)](대상))는 바깥과 안쪽 대상을 모두 본다. inlineLinks 는 안쪽만 낸다
+  const spans: { at: number; target: string }[] = [];
+  for (const [start, end] of bracketEnds(raw)) {
+    if (shown[start] !== "[" || raw[end + 1] !== "(") continue;
+    const destination = inlineDestination(raw, end + 2);
+    if (!destination?.target) continue;
+    let at = end + 2;
+    while (raw[at] === " ") at++;
+    if (raw[at] === "<") at++;
+    if (raw.slice(at, at + destination.target.length) === destination.target) spans.push({ at, target: destination.target });
+  }
+  spans.sort((x, y) => x.at - y.at);
   let out = "";
   let cursor = 0;
-  for (const link of inlineLinks(raw)) {
-    out += raw.slice(cursor, link.start);
-    const bracket = raw.indexOf("[", link.start);
-    const next = bracket >= 0 && shown[bracket] === "[" ? map(link.target) : null;
-    out += next === null ? raw.slice(link.start, link.end) : replaceLinkTarget(raw, link, next);
-    cursor = link.end;
+  for (const span of spans) {
+    if (span.at < cursor) continue;
+    const next = map(span.target);
+    if (next === null) continue;
+    out += raw.slice(cursor, span.at) + next;
+    cursor = span.at + span.target.length;
   }
   return out + raw.slice(cursor);
 }
