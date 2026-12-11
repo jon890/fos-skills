@@ -1,5 +1,9 @@
 # CHANGELOG: technical-design
 
+## 0.3.1 (2026-12-11)
+
+- ADR 대체와 이동 절이 링크를 직접 grep 해 고치라고 하지 않고 `adr-docs.ts supersede` 를 쓰라고 안내한다. 명령이 고치지 않는 번호만 적힌 문장과 코드 주석은 같은 변경에서 확인하게 한다.
+
 ## 0.3.0 (2026-12-10)
 
 - 새 ADR 은 기술 결정(`architecture`, `engineering-process`)만 담는다. 제품, 화면, 운영 정책은 spec 결정 표와 도메인 문서가 갖고, 기존 `domain-policy` ADR 은 결정 기록으로만 둔다.
