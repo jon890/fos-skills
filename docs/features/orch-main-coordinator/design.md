@@ -10,7 +10,7 @@ PR2(메인이 아닌 세션의 쓰기 명령 거절과 우회 옵션)는 아래 
 | REQ1 | `lib/main-coordinator.ts` 의 `findMain` 이 루프 등록(`state/loop-runs/`), `run-list` 의 `coordinator_handle`, `terminal list` 의 `agentIdentity` 로 메인을 정한다. `orch status` 가 `MAIN` 줄을 낸다. `orch loop start` 는 등록되지 않은 Run 이 메인이 있는 루프에 들어오려 하면 `MAIN-EXISTS` 와 요청 명령을 내고 6 으로 끝난다 |
 | REQ2 | 메인이 없으면 `loop start` 가 넘겨받기를 한다. 도는 루프를 멈추고 옛 등록을 지운 뒤 자기 Run 으로 루프를 띄우고, 옛 Run 의 이 저장소 worker 를 새 Run 으로 옮긴다. 옮기지 못한 worker 와 열린 요청을 줄로 낸다. 작업 중이라 남은 worker 는 메인의 `loop start --take-over` 가 다시 옮긴다 |
 | REQ3 | `--take-over` 는 `--confirmed "<사용자 답>"` 이 있어야 진행한다. 없으면 `TAKEOVER-CONFIRM` 과 6 이다. 진행하면 REQ2 와 같은 넘겨받기를 하고 앞 메인 Run 에 `MAIN-TAKEN` 을 보낸다 |
-| REQ4 | 새 명령 `orch request send --to <저장소>` 가 받는 저장소의 메인을 찾고, 그 저장소의 요청 번호(`R<n>`)를 잡아 기록을 쓴 뒤 메인 Run 에 Orca 메시지를 보낸다. 메인이 없으면 보내지 않고 `REQUEST-NO-MAIN` 과 직접 띄우는 명령을 낸다 |
+| REQ4 | 새 명령 `orch request send --to <저장소>` 가 받는 저장소의 메인을 찾고, 그 저장소의 요청 번호(`R<n>`)를 잡아 기록을 쓴 뒤 메인 Run 에 Orca 메시지를 보낸다. 메인이 없으면 설정 `pipeline.main_repos` 로 그 저장소를 맡은 다른 저장소의 메인에 보낸다. 그런 메인도 없으면 보내지 않고 `REQUEST-NO-MAIN` 과 메인 세션을 열거나 묶으라는 안내를 낸다(사용자 결정 2026-12-11) |
 | REQ5 | 양쪽 보드에 `req-<받는 저장소 이름>-<n>` 항목을 만든다. 같은 파일을 쓰면 받는 쪽 항목 하나다. 새 항목의 id 가 이미 있으면 `BOARD-FAIL` 을 낸다 |
 | REQ6 | `orch request accept\|hold\|reject <번호>` 가 기록과 양쪽 보드 항목을 바꾸고 답을 보낸다. `hold`, `reject` 는 `--reason` 이 없으면 사용법 오류다 |
 | REQ7 | `finish-pr` 이 `FINISH-DONE` 직전에, 찾은 보드 항목이 요청 기록의 받는 쪽 항목이고 이번 마무리가 그 항목을 done 으로 닫았으면 마지막 PR 인지 판정하지 못한 경우에도 그 요청을 완료로 보낸다. 마지막 PR 이어도 같은 요청의 다른 PR 이나 끝나지 않은 단계가 남으면 `REQUEST-OPEN` 줄만 낸다. 보내지 못하면 기록에 `pending_done` 을 남기고 루프가 다음 틱에 다시 보낸다. 그 밖은 `orch request done\|fail <번호>` 로 직접 보낸다(`fail` 은 `--reason` 필수) |

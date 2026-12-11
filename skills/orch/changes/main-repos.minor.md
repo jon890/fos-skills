@@ -1,0 +1,2 @@
+- 설정 `pipeline.main_repos` 에 적은 저장소는 그 메인이 함께 맡는다. 받는 저장소에 메인이 없으면 `orch request send` 가 맡은 메인으로 보내고 `REQUEST-SENT` 줄에 `via=<저장소>` 를 붙인다.
+- `REQUEST-NO-MAIN` 뒤에 worker 를 직접 띄우라는 줄 대신 메인 세션을 열거나 묶으라는 안내를 낸다.

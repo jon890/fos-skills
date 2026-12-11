@@ -12,14 +12,21 @@
 //     displayName 이 같고 kind 가 없거나 git 인 경로를 본다. 그 폴더 자신이 작업 트리 루트일 때만 후보로 센다.
 //     다른 저장소 안의 일반 폴더는 바깥 저장소로 풀지 않는다. 같은 주 checkout 은 하나로 본다.
 //     하나가 아니면 후보 목록이다. 목록을 읽지 못하면 error 이고 후보는 쓰지 않는다.
+// findReceivingMain(repo, fromRepo): 요청을 받을 메인이다. 그 저장소의 메인이 있으면 그 메인이고 via 는 null 이다.
+//     없으면 다른 저장소 설정의 pipeline.main_repos 에 그 저장소가 있는 메인이 맡는다(한 메인이 여러 저장소를 맡는다, 사용자 결정 2026-12-11).
+//     찾는 순서는 보낸 저장소, 그다음 `orca repo list` 의 git 저장소다. 메인이 있는 첫 저장소를 via 로 돌려준다.
+//     main_repos 의 항목은 저장소 경로다. 상대경로는 그 설정을 가진 저장소의 주 checkout 기준이고 `~` 를 홈으로 푼다.
+//     설정을 읽지 못한 저장소는 건너뛴다. 아무도 맡지 않았는데 목록을 읽지 못했으면 unknown 이다.
 // runAlive(run): 그 Run 의 coordinator_handle 터미널에서 에이전트가 실행 중인가. 읽지 못하면 null.
 // 사용처: loop/lifecycle.ts(loop start), loop/takeover.ts, lib/requests.ts(받는 메인과 답 대상), status/orch-status.ts,
 //     request/orch-request.ts(resolveReceiver).
 
 import { statSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { judgeMain, liveTerminal } from '../core/main-coordinator.ts'
 import type { MainVerdict, TerminalFact } from '../core/main-coordinator.ts'
+import { loadConfig } from './config.ts'
 import { real } from './fs.ts'
 import { git, mainCheckout } from './git.ts'
 import { registeredRuns } from './loop.ts'
@@ -153,6 +160,46 @@ export function resolveReceiver(to: string, fromRepo: string): ReceiverResolve {
   }
   const candidates = uniqueCheckouts(found)
   return candidates.length === 1 ? { ok: true, repo: candidates[0] } : { ok: false, candidates, error: null }
+}
+
+// 설정 pipeline.main_repos 에 적힌 저장소 경로를 주 checkout 의 실경로로 푼다. 없는 경로는 뺀다
+export function coveredRepos(repo: string): string[] {
+  let listed: unknown
+  try {
+    listed = loadConfig(repo).pipeline?.main_repos
+  } catch {
+    return []
+  }
+  if (!Array.isArray(listed)) return []
+  const home = mainCheckout(repo)
+  const out: string[] = []
+  for (const entry of listed) {
+    if (typeof entry !== 'string' || !entry) continue
+    const expanded = entry === '~' ? homedir() : entry.startsWith('~/') ? join(homedir(), entry.slice(2)) : entry
+    const path = isAbsolute(expanded) ? expanded : join(home, expanded)
+    if (pathExists(path)) out.push(real(mainCheckout(path)))
+  }
+  return out
+}
+
+export type ReceivingMain = { main: MainResult; via: string | null }
+
+export function findReceivingMain(repo: string, fromRepo: string): ReceivingMain {
+  const own = findMain(repo)
+  if (own.kind !== 'none') return { main: own, via: null }
+  const target = real(mainCheckout(repo))
+  const listed = listedRepos()
+  const paths = [fromRepo, ...(listed.ok ? listed.repos.filter(r => r.kind === undefined || r.kind === 'git').map(r => r.path).filter((p): p is string => typeof p === 'string' && !!p) : [])]
+  let unknown: string | null = null
+  for (const via of uniqueCheckouts(paths.filter(pathExists).map(p => mainCheckout(p)))) {
+    if (via === target || !coveredRepos(via).includes(target)) continue
+    const main = findMain(via)
+    if (main.kind === 'main') return { main, via }
+    if (main.kind === 'unknown') unknown ??= main.error
+  }
+  if (unknown !== null) return { main: { kind: 'unknown', error: unknown }, via: null }
+  if (!listed.ok) return { main: { kind: 'unknown', error: listed.error }, via: null }
+  return { main: own, via: null }
 }
 
 export function runAlive(run: string): boolean | null {

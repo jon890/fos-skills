@@ -166,7 +166,7 @@ CI 를 직접 기다릴 때는 `orch queue gate "$PR" --wait` 로 필수 체크�
 - **사용자가 정할 질문은 코디네이터가 대신 답하지 않는다.** 권장안을 붙여 사용자에게 올리고 고른 답을 worker 에게 보낸다.
   형식과 검사 규칙은 저장소의 `../../docs/data-schema.md` 「사용자 결정 질문 형식」 이 소유한다
 - **다른 저장소의 일은 그 저장소의 메인 세션에만 지시한다(사용자 결정 2026-11-21).** 내가 worker 를 띄우거나 그 일을 내 보드에 올리지 않는다.
-  `orch request send --to <저장소>` 로 요청하면 받은 메인 세션이 worker 에게 맡긴다. 그 저장소에 메인이 없으면(`REQUEST-NO-MAIN`) 사용자에게 알린다.
+  `orch request send --to <저장소>` 로 요청하면 받은 메인 세션이 worker 에게 맡긴다. 한 메인이 여러 저장소를 맡는 설정과 `REQUEST-NO-MAIN` 뒤에 할 일은 [`references/requests.md`](references/requests.md) 가 소유한다.
   Run 없는 세션에서 보내는 법과 답 확인은 [`references/requests.md`](references/requests.md) 가 소유한다
 - **worker 는 모두 코디네이터가 띄운다.** worker 는 다시 worker 를 띄우지 못한다(`nested_worker_depth_exceeded`).
   일을 나눠야 하면 worker 에게는 계획서와 worktree 준비까지만 맡긴다. 소계획마다 `ready: <plan> <worktree 절대경로> <지시서 절대경로>` 를 `orch worker report --body` 로 받아 코디네이터가 띄운다

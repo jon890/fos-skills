@@ -495,14 +495,39 @@ test('옛 요청은 기록에 있는 req-<n> 항목으로 답한다', () => {
   assert.deepEqual(board(receiver).map(item => [item.id, item.status]), [['req-1', 'done']])
 })
 
-test('메인이 없는 저장소에는 보내지 않고 직접 띄우라고 알린다', () => {
+test('맡는 메인이 없으면 직접 띄우기 안내가 없음', () => {
   orca({ runs: [{ id: 'rB', coordinator_handle: 'tB' }], terminals: [{ handle: 'tB', connected: true }] })
   const r = send()
   assert.equal(r.code, 3)
   assert.equal(r.lines[0], `REQUEST-NO-MAIN ${receiver}`)
-  assert.match(r.lines[1], /worker launch --repo/)
+  assert.ok(!r.lines.some(line => /worker launch/.test(line)), r.lines.join('\n'))
+  assert.match(r.lines.slice(1).join('\n'), /메인 세션을 열거나/)
+  assert.match(r.lines.slice(1).join('\n'), /pipeline\.main_repos/)
   assert.equal(sends().length, 0)
   assert.equal(existsSync(join(receiver, '.orch/state/requests/R1.json')), false)
+})
+
+test('맡는 저장소 목록에 있는 저장소로 보내면 그 메인이 받음', () => {
+  // 받는 저장소에는 메인이 없고, 묶음 저장소(hub)의 메인 rH 가 설정으로 받는 저장소를 맡는다
+  rmSync(join(receiver, '.orch/state/loop-runs'), { recursive: true, force: true })
+  const hub = join(tmp, 'hub')
+  git(hub)
+  register(hub, 'rH')
+  mkdirSync(join(hub, '.orch'), { recursive: true })
+  writeFileSync(join(hub, '.orch/config.json'), JSON.stringify({ pipeline: { main_repos: ['../receiver'] } }))
+  orca({ runs: [{ id: 'rA', coordinator_handle: 'tA' }, { id: 'rH', coordinator_handle: 'tH' }], terminals: [{ handle: 'tA', agentIdentity: 'claude', connected: true }, { handle: 'tH', agentIdentity: 'claude', connected: true }], repos: [{ path: hub }] })
+  const r = send()
+  assert.equal(r.code, 0, r.lines.join('\n') + r.stderr)
+  assert.equal(r.lines[0], `REQUEST-SENT R1 repo=${receiver} main=rH via=${hub} 요청 1 「로그인 고침」`)
+  assert.equal(record(receiver, 'R1').to_run, 'rH')
+  assert.equal(sends().at(-1)![sends().at(-1)!.indexOf('--to') + 1], 'run:rH')
+  // 보낸 저장소의 설정으로 맡아도 같다
+  rmSync(join(hub, '.orch/config.json'))
+  register(sender, 'rA')
+  writeFileSync(join(sender, '.orch/config.json'), JSON.stringify({ pipeline: { main_repos: [receiver] } }))
+  orca({ runs: [{ id: 'rA', coordinator_handle: 'tA' }], terminals: [{ handle: 'tA', agentIdentity: 'claude', connected: true }], caller: 'rX' })
+  const own = request(['send', '--to', receiver, '--title', '다른 요청', '--body', '본문', '--repo', sender, '--run', 'rX'])
+  assert.equal(own.lines[0], `REQUEST-SENT R2 repo=${receiver} main=rA via=${sender} 요청 2 「다른 요청」`)
 })
 
 test('메인을 판정하지 못하면 보내지 않는다', () => {

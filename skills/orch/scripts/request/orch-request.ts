@@ -18,11 +18,12 @@
 //             (lib/main-coordinator.ts 의 resolveReceiver). 그 폴더 자신이 작업 트리 루트일 때만 후보다.
 //             실경로가 하나면 그 경로로 보낸다. 없거나 둘 이상이면 보내지 않고
 //             후보와 함께 2. 목록을 읽지 못하면 REQUEST-REPO-FAIL 과 1.
-//             그 경로의 메인(findMain)을 찾는다. 메인이 없으면 보내지 않고 REQUEST-NO-MAIN <저장소> 와
-//             직접 띄우는 명령 줄, 3. 메인을 판정하지 못하면 REQUEST-MAIN-UNKNOWN <이유> 와 1. 메인이 부른 Run 자신이면 REQUEST-SELF 와 3.
+//             그 경로의 메인을 찾고, 없으면 설정 pipeline.main_repos 로 그 저장소를 맡은 다른 저장소의 메인을 찾는다
+//             (lib/main-coordinator.ts 의 findReceivingMain). 맡은 메인이면 REQUEST-SENT 줄에 via=<맡은 메인의 저장소> 를 더한다.
+//             둘 다 없으면 보내지 않고 REQUEST-NO-MAIN <저장소> 와 메인 세션을 열거나 묶으라는 안내 줄, 3. 메인을 판정하지 못하면 REQUEST-MAIN-UNKNOWN <이유> 와 1. 메인이 부른 Run 자신이면 REQUEST-SELF 와 3.
 //             번호를 잡고 기록을 sent 로 쓴 뒤 메인 Run 에 REQUEST 메시지를 보낸다. Orca 가 거절하면 기록을 지우고 REQUEST-SEND-FAIL 과 1.
 //             시간 초과나 영수증 id 가 없으면 기록을 delivery_state pending 으로 남기고 REQUEST-SEND-UNCONFIRMED 와 1. 받는 저장소 루프가 다시 확인한다.
-//             성공하면 양쪽 보드 항목을 쓰고 REQUEST-SENT <번호> repo=<받는 저장소> main=<메인 Run> <요청 이름> 과 0.
+//             성공하면 양쪽 보드 항목을 쓰고 REQUEST-SENT <번호> repo=<받는 저장소> main=<메인 Run> [via=<저장소>] <요청 이름> 과 0.
 //             <요청 이름> 은 사람이 읽는 「요청 <n> 「<제목>」」 이다(lib/requests.ts 의 requestName). 답과 list 줄도 끝에 같은 이름을 붙인다.
 //     accept, hold, reject, done, fail
 //             받은 저장소의 기록을 바꾸고 답 대상(lib/requests.ts 의 replyRunOf)에 답을 보낸다. hold, reject, fail 은 --reason 이 없으면 2.
@@ -48,7 +49,7 @@ import { hasRequestJsonArgs, orchWord } from '../lib/commands.ts'
 import { loadConfig, section } from '../lib/config.ts'
 import { FINISH_KEYS } from '../lib/finish-options.ts'
 import { mainCheckout, repoArgProblem } from '../lib/git.ts'
-import { findMain, resolveReceiver } from '../lib/main-coordinator.ts'
+import { findReceivingMain, resolveReceiver } from '../lib/main-coordinator.ts'
 import { shQuote } from '../lib/py.ts'
 import {
   allocateNumber, answerRequest, boardLines, listRequests, newRecord, openRequest, parseRequestId, readDelivery, readRequestStrict,
@@ -211,7 +212,7 @@ function sendDelivery(values: Values): number {
   const fromRepo = checkout(from, 'repo')
   const repo = checkout(receiverRepo(to, fromRepo), 'to')
   const saved = registerDelivery({ repo, title, body, deliveryId, from: { repo: fromRepo, run, terminal: process.env.ORCA_TERMINAL_HANDLE || null } }, () => {
-    const main = findMain(repo)
+    const { main } = findReceivingMain(repo, fromRepo)
     if (main.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-UNKNOWN', main.error)
     if (main.kind === 'none') throw new RequestFailure(3, 'REQUEST-NO-MAIN', `${repo} 에 메인이 없다`)
     if (main.run === run) throw new RequestFailure(3, 'REQUEST-SELF', `${run} 은 받는 저장소의 메인이다`)
@@ -273,14 +274,15 @@ function send(values: Values): number {
   const body = bodyOf(values)
   const fromRepo = mainCheckout(resolve((values.repo as string | undefined) ?? process.cwd()))
   const toRepo = receiverRepo(to, fromRepo)
-  const main = findMain(toRepo)
+  const { main, via } = findReceivingMain(toRepo, fromRepo)
   if (main.kind === 'unknown') {
     out(`REQUEST-MAIN-UNKNOWN ${oneLine(main.error).slice(0, 200)}`)
     return 1
   }
   if (main.kind === 'none') {
     out(`REQUEST-NO-MAIN ${toRepo}`)
-    out(`  메인이 없는 저장소는 지금처럼 직접 띄운다: ${orchWord()} worker launch --repo ${shQuote(toRepo)} --spec <지시서>`)
+    out(`  그 저장소를 맡는 메인 세션이 없다. 사용자에게 알리고, 그 저장소에서 메인 세션을 열거나(${orchWord()} loop start)`)
+    out(`  이미 있는 메인 저장소의 설정 pipeline.main_repos 에 이 저장소를 더해 묶은 뒤 다시 보낸다(references/requests.md 「여러 저장소를 맡는 메인」)`)
     return 3
   }
   if (main.run === fromRun) {
@@ -297,7 +299,7 @@ function send(values: Values): number {
     out(`${code} ${record.id} ${oneLine(opened.error).slice(0, 200)}`)
     return 1
   }
-  out(`REQUEST-SENT ${record.id} repo=${toRepo} main=${main.run} ${requestName(record)}`)
+  out(`REQUEST-SENT ${record.id} repo=${toRepo} main=${main.run}${via ? ` via=${via}` : ''} ${requestName(record)}`)
   if (fromRun === null) {
     out(`  보낸 세션에 Run 이 없어 답 알림은 오지 않는다. 받는 저장소의 요청 목록에서 확인한다: ${orchWord()} request list --repo ${shQuote(toRepo)}, ${orchWord()} request get --repo ${shQuote(toRepo)} --id ${record.number} --json`)
   }

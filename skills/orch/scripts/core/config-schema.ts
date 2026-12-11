@@ -332,6 +332,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     slow_sec: zodCheck(timer, doc('느린 단계(보드 동기화, 정리)를 따로 도는 주기(초)', none('느린 단계도 틱마다 함께 돈다'))),
     digest_sec: zodCheck(timer, doc('안내성 루프 알림을 DIGEST 하나로 모아 보내는 주기(초)', value(1800))),
     request_ack_sec: zodCheck(timer, doc('받은 요청에 답이 없을 때 보낸 쪽에 알리기까지의 시간(초)', value(1800))),
+    main_repos: zodCheck(stringList, doc('이 저장소의 메인이 함께 맡는 다른 저장소 경로 목록. 그 저장소에 메인이 없으면 이 메인이 요청을 받는다', value([]))),
     ready_slots: zodCheck(z.unknown(), legacy('폐기된 draft CI 슬롯 키다. 지운다')),
     docs_merge: zodCheck(bool, legacy(UNREAD)),
     after_queue_interval_sec: zodCheck(z.number().min(0), legacy(UNREAD)),
