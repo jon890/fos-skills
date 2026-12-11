@@ -77,8 +77,8 @@ export const EVENTS_COMMAND = '`orch board events`'
 function stepsOf(item: BoardItem): BoardStep[] {
   const [, lines] = stepSource(item)
   return lines.flatMap((line) => {
-    // PR 줄이 있는 항목의 구현 이후 단계 줄은 보드가 단계로 세지 않는다
-    const step = hiddenStageLine(item, line.text) ? null : parseStep(line) as { number: number; done: boolean } | null
+    // PR 줄이 있는 항목의 구현 이후 단계 줄은 보드가 단계로 세지 않는다. PR 줄이 모두 머지된 뒤 끝나지 않은 기능 verify, docs-consolidate 는 센다
+    const step = hiddenStageLine(item, line.text, line.done) ? null : parseStep(line) as { number: number; done: boolean } | null
     return step ? [{ number: step.number, done: step.done, text: line.text }] : []
   })
 }

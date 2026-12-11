@@ -412,7 +412,7 @@ const prRow = (id: string, number: number, name: string, after: string[] = []) =
 const rowsBoard = () => board(base({ pr: undefined, feature: 'docs/features/a', 'feature-repo': repo, details: [{ text: '1. 기능 technical-design', done: true }],
   'pr-rows': [prRow('r1', 1, '저장'), prRow('r2', 2, '화면', ['r1'])] }))
 
-test('지시서가 PR 줄 번호를 정하지 않으면 가장 앞 미머지 줄에 붙고 붙은 줄을 돌려준다', () => {
+test('지시서가 PR 줄 번호를 정하지 않으면 설계 PR 나눔 번호(implementation N/M 의 N) 줄에 붙고 붙은 줄을 돌려준다', () => {
   rowsBoard()
   const got = launch('보드 항목 id: a\n기능 단계: implementation 1/2 verify\n## 할 일\n루프를 쓴다(스펙: docs/features/a/spec.md)')
   assert.deepEqual(got?.prRow, { number: 1, name: '저장' })
@@ -422,6 +422,22 @@ test('지시서가 PR 줄 번호를 정하지 않으면 가장 앞 미머지 줄
   // 구현 단계 줄을 만들지 않는다
   assert.equal(item.details.length, 1)
   assert.equal(item['pr-rows'][0].status, '작업 중')
+})
+
+test('줄을 고를 근거가 없는 기능 단계 worker 는 PR 줄에 붙이지 않고 worker 줄만 남기며 BOARD-PR-ROW-UNPICKED 로 알린다', () => {
+  rowsBoard()
+  const written: string[] = []
+  const original = process.stderr.write.bind(process.stderr)
+  process.stderr.write = ((chunk: string) => { written.push(String(chunk)); return true }) as typeof process.stderr.write
+  let got
+  try { got = launch('보드 항목 id: a\n기능 단계: verify\n## 할 일\n루프를 쓴다(스펙: docs/features/a/spec.md)', 'new', 'feat/a-verify') }
+  finally { process.stderr.write = original }
+  assert.equal(got?.prRow, undefined)
+  assert.match(written.join(''), /BOARD-PR-ROW-UNPICKED PR 줄을 고를 근거.*orch board pr-row a <번호> --assign new/)
+  const [item] = items()
+  assert.equal(item.workers.at(-1).worktree, 'new')
+  assert.equal(item.workers.at(-1)['pr-row'], undefined)
+  assert.deepEqual(item['pr-rows'].map((one: { status: string }) => one.status), ['계획 전', '차례 전'])
 })
 
 test('지시서의 PR 줄 번호가 있으면 그 줄에 붙고, 없는 번호면 보드 줄을 쓰지 않고 이유를 알린다', () => {

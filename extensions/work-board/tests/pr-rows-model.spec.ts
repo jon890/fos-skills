@@ -1,7 +1,7 @@
 // PR 줄의 공용 규칙(modules/work-board/pr-rows.ts)을 보드 파일 없이 본다
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { applyTable, handLineRow, hiddenStageLine, mergeRowPr, pickRow, reconcileRows, rowText, rowViews, rowsItemDone, rowsOfPr, rowsProgress, settleRows, type PrRow, type TableRow } from '../../../modules/work-board/pr-rows.ts'
+import { applyTable, branchRowNumber, detachRowPr, handLineRow, hiddenStageLine, mergeRowPr, moveRowPr, pickRow, stagePart, reconcileRows, rowText, rowViews, rowsItemDone, rowsOfPr, rowsProgress, settleRows, type PrRow, type TableRow } from '../../../modules/work-board/pr-rows.ts'
 import { prRowsRev } from '../../../modules/work-board/item.ts'
 
 const entry = (number: number, name: string, predecessors: number[] = []): TableRow => ({ number, name, requirements: [`REQ${number}`], predecessors })
@@ -107,7 +107,60 @@ test('줄을 고를 때 번호와 PR 이 가리키는 줄이 다르면 이유를
   assert.equal(rowsOfPr(item, '', 7).length, 1)
   // 앞서 배정된 줄이 있으면 다시 띄울 때 그 줄을 유지한다
   assert.equal((pickRow(item, { keep: 'r2' }) as PrRow).id, 'r2')
-  assert.equal((pickRow(item, {}) as PrRow).id, 'r1')
+})
+
+test('줄을 고를 근거는 지시서 번호, PR, 맡던 줄, 브랜치 이름의 -prN, 설계 PR 나눔 번호 순이고, 근거가 없으면 맨 앞 줄로 추측하지 않고 null 이다', () => {
+  const item = itemOf([entry(1, '저장'), entry(2, '화면', [1]), entry(3, '알림', [1, 2])])
+  // 근거가 없으면 고르지 않는다. 예전에는 맨 앞 미머지 줄(r1)에 붙어 문서 PR 이 구현 줄에 걸렸다
+  assert.equal(pickRow(item, {}), null)
+  assert.equal(pickRow(item, { branch: 'jon890/handoff-screen-docs' }), null)
+  assert.equal((pickRow(item, { branch: 'jon890/handoff-screen-pr2' }) as PrRow).id, 'r2')
+  assert.equal((pickRow(item, { part: 3 }) as PrRow).id, 'r3')
+  // 브랜치 이름이 설계 나눔 번호보다 앞서고, 지시서 번호는 둘보다 앞선다
+  assert.equal((pickRow(item, { branch: 'feat/a-pr2', part: 3 }) as PrRow).id, 'r2')
+  assert.equal((pickRow(item, { number: 1, branch: 'feat/a-pr2', part: 3 }) as PrRow).id, 'r1')
+  assert.equal((pickRow(item, { keep: 'r3', branch: 'feat/a-pr2' }) as PrRow).id, 'r3')
+  // 근거가 가리키는 줄이 표에 없으면 있는 줄과 함께 이유를 돌려준다
+  assert.match(String(pickRow(item, { branch: 'feat/a-pr9' })), /브랜치 이름 feat\/a-pr9 의 PR 번호 9 에 맞는 PR 줄이 없다\. 있는 줄: 1 저장, 2 화면, 3 알림/)
+  assert.match(String(pickRow(item, { part: 7 })), /설계 PR 나눔 번호 7 에 맞는 PR 줄이 없다/)
+})
+
+test('브랜치 이름은 마지막 -prN 을 읽고, 단계 글은 기능 implementation N/M 의 N 만 설계 나눔 번호로 읽는다', () => {
+  assert.equal(branchRowNumber('jon890/fb-pr1-board-pr3'), 3)
+  assert.equal(branchRowNumber('jon890/feat-pr12'), 12)
+  assert.equal(branchRowNumber('jon890/fb-board-pr-rows'), undefined)
+  assert.equal(branchRowNumber('jon890/pr2'), undefined)
+  assert.equal(branchRowNumber(null), undefined)
+  assert.equal(stagePart(['기능 implementation 2/4']), 2)
+  assert.equal(stagePart(['[ask] 기능 implementation 3/4']), 3)
+  assert.equal(stagePart(['기능 verify']), undefined)
+  assert.equal(stagePart(undefined), undefined)
+})
+
+test('PR 을 다른 줄로 옮기면 걸린 줄에서 떼어 대상 줄에 머지 여부를 지닌 채 걸고, 어느 줄에도 없던 PR 은 주어진 머지 여부로 건다', () => {
+  const item = itemOf([entry(1, '저장'), entry(2, '화면', [1])])
+  const [first, second] = rowsOf(item)
+  first.prs.push({ repo: '/repo', number: 1682, merged: true })
+  const moved = moveRowPr(item, second, '/repo', 1682, false)
+  assert.deepEqual([moved.from.map((one) => one.id), moved.changed], [['r1'], true])
+  assert.deepEqual([first.prs, second.prs], [[], [{ repo: '/repo', number: 1682, merged: true }]])
+  // 줄에 없던 머지 PR 을 걸면 머지로 적는다
+  assert.equal(moveRowPr(item, first, '/repo', 1665, true).changed, true)
+  assert.deepEqual(first.prs, [{ repo: '/repo', number: 1665, merged: true }])
+  // 이미 그 줄에만 걸려 있으면 바뀐 것이 없다
+  assert.equal(moveRowPr(item, first, '/repo', 1665, true).changed, false)
+  assert.equal(detachRowPr(first, '/repo', 1665), true)
+  assert.equal(detachRowPr(first, '/repo', 1665), false)
+})
+
+test('PR 줄이 모두 머지되면 끝나지 않은 기능 verify, docs-consolidate 줄만 숨기지 않고, 끝난 줄과 구현 단계 줄과 끝났는지 모르는 줄은 그대로 숨긴다', () => {
+  const item = itemOf([entry(1, '저장')])
+  rowsOf(item)[0].prs.push({ repo: '', number: 101, merged: true })
+  assert.equal(hiddenStageLine(item, '4. 기능 verify', false), false)
+  assert.equal(hiddenStageLine(item, '5. [ask] 기능 docs-consolidate: 공통 후보', false), false)
+  assert.equal(hiddenStageLine(item, '4. 기능 verify', true), true)
+  assert.equal(hiddenStageLine(item, '3. 기능 implementation 1/1', false), true)
+  assert.equal(hiddenStageLine(item, '4. 기능 verify'), true)
 })
 
 test('일반 줄이 PR 줄의 번호, 이름, 실제 PR 을 진행 낱말과 함께 쓰면 그 줄을 찾고, 진행이 아닌 메모는 찾지 않는다', () => {
@@ -128,6 +181,8 @@ test('PR 줄이 있는 항목만 구현 이후 자동 단계 줄을 숨기고, �
   assert.equal(hiddenStageLine(item, '2. 기능 technical-design'), false)
   assert.equal(hiddenStageLine(item, '5. 배포 뒤 확인'), false)
   assert.equal(hiddenStageLine({ id: 'b' }, '3. 기능 implementation 1/1'), false)
+  // PR 줄이 남아 있으면 끝나지 않은 기능 verify 도 숨긴다
+  assert.equal(hiddenStageLine(item, '4. 기능 verify', false), true)
   const rev = prRowsRev(item)
   rowsOf(item)[0].open = { status: 'CI 대기' }
   settleRows(item)

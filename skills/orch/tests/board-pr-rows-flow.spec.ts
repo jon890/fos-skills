@@ -10,6 +10,7 @@ import { item, run, write } from '../../../extensions/work-board/tests/board-run
 import { itemProgress, prRowLines } from '../../../extensions/work-board/hooks/register.js'
 import { readyNotices, type ReadyNotice } from '../scripts/core/step-ready.ts'
 import { boardReadySteps } from '../scripts/lib/step-ready.ts'
+import { featureAdvance } from '../scripts/lib/feature-advance.ts'
 
 const TABLE = JSON.stringify([
   { number: 1, name: '저장', requirements: ['REQ1'], predecessors: [] },
@@ -114,4 +115,20 @@ test('PR 나눔이 바뀌면 열린 PR 이 걸린 빠진 줄을 남겨 알리고
   // 코디네이터가 다시 배정하면 배정 알림 대상에서 빠진다
   c.ok(['pr-row', 'a', '2', '--assign', 'w2', '--repo', '/repo'])
   assert.deepEqual(c.tick(), [])
+})
+
+test('마지막 PR 줄 머지의 반영 계획은 끝나지 않은 기능 verify, docs-consolidate 가 남으면 끝으로 보지 않아, PR 마무리가 요청 완료와 지시서 정리를 하지 않는다', (t) => {
+  const repo = tempDir('pr-rows-final-', t)
+  const row = { id: 'r1', number: 1, name: '저장', requirements: [], after: [], status: '작업 중', prs: [{ repo: '', number: 101 }] }
+  const steps = [
+    { number: 1, done: true, text: '1. 기능 spec' }, { number: 2, done: true, text: '2. 기능 technical-design' },
+    { number: 3, done: false, text: '3. 기능 verify' }]
+  const item = { id: 'a', status: 'doing', feature: 'docs/features/a', 'feature-repo': repo, details: steps.map((one) => ({ text: one.text, done: one.done })), 'pr-rows': [row] }
+  const pending = featureAdvance(repo, item, steps, '101')
+  assert.ok(pending && !('problem' in pending))
+  assert.deepEqual([pending.rows, pending.status, pending.lastStage], ['merge', 'doing', false])
+  // 남은 단계가 끝났으면 마지막 PR 머지가 항목을 끝낸다
+  const finished = featureAdvance(repo, { ...item, details: steps.map((one) => ({ text: one.text, done: true })) }, steps.map((one) => ({ ...one, done: true })), '101')
+  assert.ok(finished && !('problem' in finished))
+  assert.deepEqual([finished.status, finished.lastStage], ['done', true])
 })

@@ -66,6 +66,8 @@ const USAGE = `사용법:
   orch board pr-row <항목> <번호> [--progress "<문구>"] [--wait "<문구>"] [--assign <워크트리>] (PR 줄의 진행 문구와 기다림을 고치고 worker 를 그 줄에 배정한다. 빈 글은 지운다)
   orch board pr-row <항목> --row-id <줄 id> … (표에서 빠져 번호가 없는 줄)
   orch board pr-row <항목> --row-id <줄 id> --drop (표에서 빠진 줄을 치운다. 그 줄의 PR 을 머지 없이 닫은 뒤에 쓴다)
+  orch board pr-row <항목> <번호> --detach <PR> (잘못 붙은 PR 을 그 줄에서 뗀다. 머지됨 줄에도 쓴다)
+  orch board pr-row <항목> <번호> --move <PR> (PR 을 걸린 줄에서 떼어 이 줄에 건다. 어느 줄에도 없던 머지 PR 도 머지로 건다)
   orch board ignore <항목> <PR> (다른 세션 PR 연결이 그 PR 을 그 항목에 붙이지 않고 알림과 사건 목록에서도 뺀다)
   orch board check <항목> <번호> --command "<명령>" --expect "<기대 출력>" --pr <N> (루프가 PR 배포 뒤 명령을 돌려 통과하면 단계를 끝낸다)
   orch board check <항목> <번호> --clear (붙인 확인을 뗀다)
@@ -91,6 +93,7 @@ const OPTIONS = { ...MAIN_GUARD_OPTIONS,
   repo: { type: 'string' }, board: { type: 'string' }, on: { type: 'string' },
   command: { type: 'string' }, expect: { type: 'string' }, pr: { type: 'string' }, clear: { type: 'boolean' },
   progress: { type: 'string' }, wait: { type: 'string' }, assign: { type: 'string' }, 'row-id': { type: 'string' }, drop: { type: 'boolean' },
+  detach: { type: 'string' }, move: { type: 'string' },
   json: { type: 'boolean' }, status: { type: 'string' }, done: { type: 'boolean' }, force: { type: 'boolean' }, all: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 } as const
@@ -195,7 +198,7 @@ async function main(argv: string[]): Promise<number> {
   if (hasFieldEdit && verb !== 'set') return usage()
   if ([values.command, values.expect, values.pr, values.clear].some((value) => value !== undefined) && verb !== 'check') return usage()
   if ((values.done || values.force) && verb !== 'del') return usage()
-  const rowEdit = [values.progress, values.wait, values.assign, values.drop]
+  const rowEdit = [values.progress, values.wait, values.assign, values.drop, values.detach, values.move]
   if ([...rowEdit, values['row-id']].some((value) => value !== undefined) && verb !== 'pr-row') return usage()
   if (values.all && verb !== 'clear-done') return usage()
   if (verb === 'clear-done' && (values.json || values.status !== undefined || values.on !== undefined)) return usage()
@@ -264,6 +267,9 @@ async function main(argv: string[]): Promise<number> {
     // 배정하는 worker 의 PR 을 줄에 걸 때 저장소 열쇠가 머지 반영과 같아야 한다
     if (values.assign !== undefined) command.push(`--assign=${values.assign}`, '--repo', mainCheckout(values.repo ?? process.cwd()))
     if (values.drop) command.push('--drop')
+    // 잘못 붙은 PR 을 떼거나 옮긴다. 줄의 저장소 열쇠와 맞추려고 주 checkout 경로를 함께 준다
+    if (values.detach !== undefined) command.push(`--detach=${values.detach}`, '--repo', mainCheckout(values.repo ?? process.cwd()))
+    if (values.move !== undefined) command.push(`--move=${values.move}`, '--repo', mainCheckout(values.repo ?? process.cwd()))
   }
   else if (verb === 'undo' && args.length === 2 && !values.json && values.status === undefined && values.on === undefined) command = ['undo', id]
   else if (verb === 'step' && /^\d+$/.test(third ?? '')) {
@@ -321,8 +327,9 @@ async function main(argv: string[]): Promise<number> {
   if (verb === 'pr-row') {
     process.stderr.write(result.stderr)
     if (result.code !== 0) return result.code
-    const row = (JSON.parse(result.stdout) as { 'pr-row': { text: string; dropped?: boolean } })['pr-row']
-    console.log(`BOARD-PR-ROW ${id} ${row.dropped ? 'dropped ' : ''}${row.text}`)
+    const row = (JSON.parse(result.stdout) as { 'pr-row': { text: string; dropped?: boolean; detached?: number; moved?: number } })['pr-row']
+    const fixed = row.detached !== undefined ? `detached #${row.detached} ` : row.moved !== undefined ? `moved #${row.moved} ` : ''
+    console.log(`BOARD-PR-ROW ${id} ${row.dropped ? 'dropped ' : ''}${fixed}${row.text}`)
     return 0
   }
   if (verb === 'undo') {

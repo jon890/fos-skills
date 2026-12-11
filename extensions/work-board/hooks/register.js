@@ -603,9 +603,9 @@ export function parseStep(line) {
 // 지금 단계는 세는 쪽의 끝나지 않은 첫 단계다
 // 거기 없으면 다른 쪽의 끝나지 않은 첫 단계, 단계 줄이 하나도 없으면 첫 참고 줄을 지금 단계로 둔다
 // 단계가 모두 끝났으면 지금 단계는 없다
-// PR 줄이 있는 항목은 구현 이후 자동 단계 줄을 뺀다. 그 진행은 PR 줄이 보인다(prRowLines)
+// PR 줄이 있는 항목은 구현 이후 자동 단계 줄을 뺀다. 그 진행은 PR 줄이 보인다(prRowLines). PR 줄이 모두 머지된 뒤 끝나지 않은 기능 verify, docs-consolidate 줄은 보인다
 export function stepRows(item) {
-  const shown = (lines) => lines.filter((line) => !hiddenStageLine(item, line.text.trim()))
+  const shown = (lines) => lines.filter((line) => !hiddenStageLine(item, line.text.trim(), line.done))
   const details = shown(normalizeLines(item.details))
   const counted = stepProgress(details) ? 'details' : 'next'
   const checked = new Set((Array.isArray(item.checks) ? item.checks : []).map((one) => one && one.step))

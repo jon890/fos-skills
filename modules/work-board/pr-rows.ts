@@ -278,10 +278,15 @@ export function rowsProgress(item: Item): [number, number] {
 }
 
 const HIDDEN_STAGE = /^\s*\d+[.)]?\s+(?:\[ask\]\s+)?기능 (?:implementation|verify|docs-consolidate)(?:\s|$)/
+const FINAL_STAGE = /^\s*\d+[.)]?\s+(?:\[ask\]\s+)?기능 (?:verify|docs-consolidate)(?:\s|$)/
 
-// PR 줄이 생긴 항목에서 화면과 진행률에서 빼는 구현 이후 자동 단계 줄인가. text 는 앞 표시(✓ 등)를 뗀 줄 글이다
-export function hiddenStageLine(item: Item, text: string): boolean {
-  return hasPrRows(item) && HIDDEN_STAGE.test(text.split(':', 1)[0])
+// PR 줄이 생긴 항목에서 화면과 진행률에서 빼는 구현 이후 자동 단계 줄인가. text 는 앞 표시(✓ 등)를 뗀 줄 글이다.
+// PR 줄이 모두 머지된 뒤의 기능 전체 verify, docs-consolidate 는 끝나지 않았으면(done 이 false) 숨기지 않는다.
+// 숨기면 마지막 PR 머지 때 항목이 done 이 되고 남은 기능 검증 단계가 보드에서 사라진다. done 을 주지 않으면 예전처럼 숨긴다
+export function hiddenStageLine(item: Item, text: string, done?: boolean): boolean {
+  const head = text.split(':', 1)[0]
+  if (!hasPrRows(item) || !HIDDEN_STAGE.test(head)) return false
+  return !(done === false && FINAL_STAGE.test(head) && prRowsOf(item).every(rowMerged))
 }
 
 // 기능 단계 글(`기능 implementation 2/3`)이 구현 이후 단계인가. 띄울 때 PR 줄에 배정할지 정한다
@@ -289,9 +294,26 @@ export function laterStage(stage: string): boolean {
   return /^기능 (?:implementation|verify|docs-consolidate)(?:\s|$)/.test(stage)
 }
 
-// 줄을 고르는 규칙(REQ6). 번호를 주면 그 줄, PR 을 주면 그 PR 이 걸린 한 줄, 둘 다 없으면 가장 앞 미머지 줄이다.
-// 고르지 못하면 이유 글을 돌려준다
-export function pickRow(item: Item, want: { number?: number; rowId?: string; pr?: number; repo?: string; keep?: string }): PrRow | string {
+// 브랜치 이름 끝 쪽의 `-prN` 번호. 없으면 undefined
+export function branchRowNumber(branch: string | null | undefined): number | undefined {
+  const found = [...String(branch ?? '').matchAll(/-pr(\d+)(?!\d)/gi)].at(-1)
+  const number = found ? Number(found[1]) : 0
+  return number > 0 ? number : undefined
+}
+
+// 기능 단계 글(`기능 implementation 2/4`)의 설계 PR 나눔 번호. 구현 단계가 아니면 undefined
+export function stagePart(stages: readonly string[] | undefined): number | undefined {
+  for (const stage of stages ?? []) {
+    const found = /^기능 implementation ([1-9]\d*)\/\d+(?:\s|$)/.exec(stage.replace(/^\[ask\] /, ''))
+    if (found) return Number(found[1])
+  }
+  return undefined
+}
+
+// 줄을 고르는 규칙(REQ6). 번호(지시서 pr_row)를 주면 그 줄, PR 을 주면 그 PR 이 걸린 한 줄, 그 worker 가 이미 맡은 미머지 줄(keep),
+// 브랜치 이름의 -prN, 설계 PR 나눔 번호(part) 순으로 고른다. 근거가 모두 없으면 null 이다. 가장 앞 미머지 줄로 추측하지 않는다.
+// 근거가 가리키는 줄이 없거나 서로 다르면 이유 글을 돌려준다
+export function pickRow(item: Item, want: { number?: number; rowId?: string; pr?: number; repo?: string; keep?: string; branch?: string | null; part?: number }): PrRow | string | null {
   const rows = prRowsOf(item)
   const label = (row: PrRow) => rowLabel(row) || row.name
   const listed = rows.filter((row) => row.number !== null).map((row) => `${row.number} ${row.name}`).join(', ') || '없음'
@@ -311,9 +333,39 @@ export function pickRow(item: Item, want: { number?: number; rowId?: string; pr?
   if (byPr.length === 1) return byPr[0]
   const kept = want.keep === undefined ? undefined : rows.find((row) => row.id === want.keep && !rowMerged(row))
   if (kept) return kept
-  // 표에 있는 줄을 순번대로, 그다음 표에서 빠진 줄을 본다
-  const open = rows.filter((row) => !rowMerged(row)).sort((a, b) => (a.number ?? Infinity) - (b.number ?? Infinity))
-  return open[0] ?? '머지되지 않은 PR 줄이 없다'
+  for (const [number, source] of [[branchRowNumber(want.branch), `브랜치 이름 ${want.branch} 의 PR 번호`], [want.part, '설계 PR 나눔 번호']] as const) {
+    if (number === undefined) continue
+    const found = rows.find((row) => row.number === number)
+    if (!found) return `${source} ${number} 에 맞는 PR 줄이 없다. 있는 줄: ${listed}`
+    return found
+  }
+  return null
+}
+
+// 줄을 고를 근거가 없을 때 알리는 글
+export function unpickedText(id: string, worktree: string): string {
+  return `PR 줄을 고를 근거(지시서 board.pr_row, 브랜치 이름의 -prN, 설계 PR 나눔 번호)가 없어 줄에 붙이지 않았다. orch board pr-row ${id} <번호> --assign ${worktree} 로 붙인다`
+}
+
+// 줄에서 PR 을 뗀다. 뗐으면 true
+export function detachRowPr(row: PrRow, repo: string, number: number): boolean {
+  const before = row.prs.length
+  row.prs = row.prs.filter((pr) => !samePr(pr, repo, number))
+  return row.prs.length !== before
+}
+
+// PR 을 다른 줄로 옮긴다. 걸린 줄에서 떼고 대상 줄에 건다. 어느 줄에도 없던 PR 은 merged 를 따라 머지로 적는다
+export function moveRowPr(item: Item, target: PrRow, repo: string, number: number, merged: boolean): { from: PrRow[]; changed: boolean } {
+  const from = rowsOfPr(item, repo, number).filter((row) => row !== target)
+  const was = [...from, target].flatMap((row) => row.prs.filter((pr) => samePr(pr, repo, number)))
+  const isMerged = merged || was.some((pr) => pr.merged === true)
+  const known = was.find((pr) => pr.repo)?.repo ?? repo
+  for (const row of from) detachRowPr(row, repo, number)
+  const existing = target.prs.find((pr) => samePr(pr, repo, number))
+  let changed = from.length > 0
+  if (!existing) { target.prs.push({ repo: known, number, ...(isMerged ? { merged: true } : {}) }); changed = true }
+  else if (isMerged && existing.merged !== true) { existing.merged = true; changed = true }
+  return { from, changed }
 }
 
 // 항목을 끝낼 때인가. 줄이 모두 머지됐고 다른 미완료 단계가 없다
