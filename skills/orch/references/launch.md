@@ -46,7 +46,7 @@ PR 이 머지되지 않았는데 가장 최근 dispatch 가 성공으로 끝나�
 **worker 는 `launch-worker` 로 띄운다.** 첫 지시 줄 만들기(`spec-line --require-permission`), 워크트리 만들기, `worker-start`, 띄운 직후 단계 확인을 한 명령으로 돈다.
 `worker-start` 를 직접 부르면 그 가운데 하나가 빠진다. 기존 Task 도 `launch-worker --spec <지시서> --repo <저장소> --task <Task>` 로 다시 띄운다. failed·blocked Task 는 `--retry-of <dispatch>` 를 함께 주고 ready Task 는 생략한다.
 옵션과 종료 코드는 스크립트 머리 주석이 소유한다.
-**`launch-worker` 는 워크트리를 만들기 전에 `spec-lint` 로 그 지시서와 `worker 선택:` 줄(형식은 [`spec-writing.md`](spec-writing.md)), codex 의 `--model`, `--effort` 를 검사하고, 어긋나면 종료 코드 1, 4, 5 로 멈춘다.** 거부 조건과 종료 코드는 `launch-worker.ts` 머리 주석이 소유한다. 지시서를 고치는 것이 기본이다. 「할 일」 첫 줄의 `루프` 발견([`feature-loop.md`](feature-loop.md) 의 「루프를 쓸지 정한다」)도 같은 5 로 멈춘다. 붙일 보드 항목을 찾지 못한 `보드` 발견([`spec-writing.md`](spec-writing.md) 의 「붙일 보드 항목」)도 같다.
+**`launch-worker` 는 워크트리를 만들기 전에 `spec-lint` 로 그 지시서와 `worker` 칸(옛 지시서는 `worker 선택:` 줄, 형식은 [`spec-writing.md`](spec-writing.md)), codex 의 `--model`, `--effort` 를 검사하고, 어긋나면 종료 코드 1, 4, 5 로 멈춘다.** 거부 조건과 종료 코드는 `launch-worker.ts` 머리 주석이 소유한다. 지시서를 고치는 것이 기본이다. 「할 일」 첫 줄의 `루프` 발견([`feature-loop.md`](feature-loop.md) 의 「루프를 쓸지 정한다」)도 같은 5 로 멈춘다. 붙일 보드 항목을 찾지 못한 `보드` 발견([`spec-writing.md`](spec-writing.md) 의 「붙일 보드 항목」)도 같다.
 **`보드` 발견은 `--lint-ack` 으로 넘기지 못한다.** 넘기면 워크트리 이름으로 따로 항목이 생긴다. 지시서 머리에 `보드 항목 id: <id>`, `보드 항목: 새로`, `보드 항목 없음: <이유>` 가운데 하나를 적고 다시 띄운다. 거부 메시지에 비슷한 열린 항목이 나오면 그 id 를 먼저 본다.
 단계가 맞지 않는 보드 발견만 있고 그 항목의 정리(finish)가 돌고 있으면 종료 코드 5 로 막지 않고 아래 띄우기 대기 목록에 넣는다. `--preflight` 와 원격 띄우기는 그대로 종료 코드 5 다. 정리가 돌지 않으면 발견 줄에 정리가 끝났는지 확인하라고 안내한다.
 먼저 띄운 지시서와 담당 경로가 겹치는 것처럼 의도한 겹침만 `--lint-ack "<이유>"` 로 넘긴다. 이유 없이 끄는 옵션은 없다. effort 가 `기본` 이면 `--effort` 를 주지 않는다.
@@ -57,14 +57,14 @@ orch worker launch --spec "$SPEC_FILE" --name "$NAME" --base "$BASE" \
   -- --agent "$AGENT" --model "$MODEL" --effort "$EFFORT"
 ```
 
-**`--` 뒤의 `--agent`, `--model`, `--effort` 는 생략할 수 있다.** 셋 다 없고 `--terminal` 도 없으면 `launch-worker` 가 지시서 `worker 선택:` 줄의 값을 넣고, 넣은 값을 stderr 에 한 줄로 알린다.
+**`--` 뒤의 `--agent`, `--model`, `--effort` 는 생략할 수 있다.** 셋 다 없고 `--terminal` 도 없으면 `launch-worker` 가 지시서 `worker` 칸의 값을 넣고, 넣은 값을 stderr 에 한 줄로 알린다.
 넣은 값은 직접 준 값과 같게 `LAUNCH-EFFECTIVE` 와 띄운 기록을 거친다. 아래 꼴도 된다.
 
 ```bash
 orch worker launch --spec "$SPEC_FILE" --name "$NAME" --base "$BASE"
 ```
 
-직접 줄 때 넘길 조합의 effort가 `기본`이면(예: Haiku 등급) `--effort "$EFFORT"` 를 통째로 뺀다. 지시서의 `worker 선택:` 과 다른 인자를 주면 같은 행의 후보라도 `launch-worker`가 종료 코드 1로 거부한다. 이 절 아래와 다른 절의 같은 꼴 블록도 같다.
+직접 줄 때 넘길 조합의 effort가 `기본`이면(예: Haiku 등급) `--effort "$EFFORT"` 를 통째로 뺀다. 지시서의 `worker` 칸과 다른 인자를 주면 같은 행의 후보라도 `launch-worker`가 종료 코드 1로 거부한다. 이 절 아래와 다른 절의 같은 꼴 블록도 같다.
 
 `make-worktree` 가 거부하면 같은 이름의 로컬이나 원격 브랜치, 또는 경로가 이미 있는 것이다.
 새 일이면 지시서의 브랜치 이름을 바꾼다. 예전에 머지된 PR 과 같은 이름을 다시 쓰면 그 PR 의 기록과 섞인다.
@@ -263,7 +263,7 @@ fos-skills 의 Codex 매니페스트가 hook 을 넣지 않는 이유는 저장�
 worker 가 `stage.detail: agent_readiness`, `outcome: failed` 로 아무 출력 없이 끝나면, codex 는 먼저 위 「codex 준비 판정」 의 설정을 본다.
 설정이 있는데도 실패하면 그 모델이 이 환경에서 뜨지 않는 것이므로 같은 Task 를 다른 모델로 다시 띄운다. `launch-worker` 의 `--spec` 은 검사할 지시서이고, `--task` 는 기존 Task 를 고른다. `--retry-of` 는 `--task` 와 함께 쓰고, Task 가 `failed` 나 `blocked` 일 때만 받아들여진다. 터미널이 끊겨 `abandoned` 가 된 경우는 아래 「끊긴 worker 다시 띄우기」 의 표를 따른다.
 `$WORKTREE` 는 처음 띄운 워크트리 경로다. `$AGENT`, `$MODEL`, `$EFFORT` 는 2단계에서 다시 고른 값이다.
-행과 다른 조합을 직접 고르면 지시서의 `worker 선택:` 줄에 그 값과 후보 밖 이유를 적는다. `launch-worker` 가 선택 검사 뒤 이력의 워크트리에서 같은 Task 를 다시 띄운다.
+행과 다른 조합을 직접 고르면 지시서의 `worker` 칸에 그 값을 적고 `outside` 에 후보 밖 이유를 적는다. `launch-worker` 가 선택 검사 뒤 이력의 워크트리에서 같은 Task 를 다시 띄운다.
 
 ```bash
 orch worker launch --spec "$SPEC" --repo "$REPO" --task "$TASK_ID" --retry-of "$DISPATCH_ID" -- --agent "$AGENT" --model "$MODEL" --effort "$EFFORT"
@@ -294,7 +294,7 @@ orch worker adopt --apply "$TERMINAL"
 
 사용 한도나 재부팅으로 멈춘 worker 는 새 worker 를 띄우기 전에 같은 세션을 이어 간다.
 `orch worker resume` 은 같은 워크트리에 새 터미널을 열고 앞 세션을 `claude --resume` / `codex resume` 으로 다시 열어 같은 Task 에 연결한다.
-새 worker 는 앞 대화를 그대로 이어 가므로 재개 절을 쓰지 않는다. 지시서의 `worker 선택:` 도 바꾸지 않는다.
+새 worker 는 앞 대화를 그대로 이어 가므로 재개 절을 쓰지 않는다. 지시서의 `worker` 칸도 바꾸지 않는다.
 
 ```bash
 orch worker resume --dispatch "$DISPATCH_ID"
@@ -313,11 +313,11 @@ orch worker resume --dispatch "$DISPATCH_ID"
 
 사용 한도로 멈춘 worker 를 같은 워크트리와 지시서로 다른 제공자나 모델에 넘길 때는 `orch worker relaunch` 를 쓴다. 같은 제공자로 이어 갈 수 있으면 위 `orch worker resume` 이 먼저다.
 
-지시서의 `worker 선택:` 에 적은 조합으로 띄우고, 띄우기 전에 그 제공자의 사용 한도를 확인한다.
+지시서의 `worker` 칸에 적은 조합으로 띄우고, 띄우기 전에 그 제공자의 사용 한도를 확인한다.
 
 1. 아래 「끊긴 worker 다시 띄우기」 의 2, 3 처럼 남은 커밋과 변경을 보고 지시서에 재개 절을 쓴다
 2. `orch worker relaunch --dispatch "$DISPATCH_ID" -- --agent "$AGENT" --model "$MODEL" --effort "$EFFORT"` 를 부른다. 커밋 안 된 변경을 새 worker 가 이어받으면 `--dirty-ack <이유>` 를 준다. 살아 있는 worker 의 화면이 사용 한도 안내가 아니면 멈추므로, 일부러 바꾸는 것이면 `--working-ack <이유>` 를 준다
-3. `RELAUNCH-FIX <지시서>:<줄 번호> <고칠 줄>` 이 나오면 지시서의 `worker 선택:` 줄을 그대로 고치고(행의 후보가 아니면 `후보 밖: <이유>` 도) 같은 명령을 다시 부른다
+3. `RELAUNCH-FIX <지시서>:<줄 번호> <고칠 줄>` 이 나오면 고칠 줄이 가리키는 값을 고친다. 새 지시서는 프론트매터의 `worker.agent`, `worker.model`, `worker.effort` 를 고치고, 행의 후보가 아니면 `worker.outside` 에 이유를 적는다. 옛 지시서는 `worker 선택:` 줄을 그대로 고치고(행의 후보가 아니면 `후보 밖: <이유>` 도) 같은 명령을 다시 부른다
 
 명령은 옛 dispatch 가 이 Run 이 띄운 것인지 확인하고 `orch worker launch` 의 띄우기 전 검사(spec-lint, 허락 줄, 프로필)를 미리 돌린 뒤 옛 dispatch 를 abandon 하고 옛 터미널을 닫고, Task 상태에 맞춰 `--retry-of` 를 붙여 같은 Task 를 띄운다. 그동안 cleanup 이 그 워크트리와 지시서를 지우지 않게 보존 표시를 둔다.
 `RELAUNCH-FAIL` 이 나면 출력의 `NEXT` 를 따른다. 대개 같은 명령이고, 이미 abandon 된 dispatch 를 받아 이어서 띄운다. 출력 줄과 종료 코드, 차례의 원본은 `scripts/worker/relaunch-worker.ts` 맨 위 설명이다.
