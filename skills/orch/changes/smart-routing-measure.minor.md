@@ -1,4 +1,0 @@
-- 실측 기록의 토큰 판독을 제공자마다 판독기 하나로 나누고 Grok worker 의 토큰도 남긴다. Codex 토큰을 홈 수만큼 여러 번 세던 판독을 고치고, 옛 Codex 기록은 읽을 때 보정한다. Claude worker 의 하위 에이전트 토큰도 더한다.
-- 실측 기록에 dispatch 별 토큰, 계정, 한도 초기화에서 나눈 조각, 리뷰 회차(`review_rounds`, `reviews`), 판독 버전(`tokens_reader`)을 남긴다.
-- 모델별 단가표 `references/model-prices.md` 를 두고 `orch routing report` 의 비용이 그 표를 읽는다. 표에 없는 모델의 비용은 같은 계열 단가로 추정하지 않고 비운다.
-- 띄우기와 상주 루프가 한도 판독 값을 `state/limit-cycles.json` 에 쌓고, 새 명령 `orch routing tasks` 가 PR 마다 토큰, API 환산 비용, 주간 한도 가운데 쓴 비율을 낸다.
