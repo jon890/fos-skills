@@ -32,7 +32,7 @@ import { modelPolicies } from './selection.ts'
 import { SLACK_MS, sessionTokens } from './session-tokens.ts'
 import { createCoordinatorReader, type CoordinatorTurns, type Turn } from './coordinator-tokens.ts'
 import type { SessionFileReader } from './session-files.ts'
-import { canonicalModel, sameWorker } from '../core/model-names.ts'
+import { canonicalModel, sameCandidate, sameWorker } from '../core/model-names.ts'
 import { NO_PRICE, NO_TOKENS, recordCost, recordTokens, tokenCost, type Prices, type Tokens } from '../core/task-cost.ts'
 import { COORDINATOR_NOTE, isRatioCycle, LIMIT_UNKNOWN, limitShareBreakdown, resetCuts, type Cycle, type ShareRecord } from '../core/limit-share.ts'
 import { candidateValues, median, mergeMinutes, workerOf, type CandidateRecord, type Value } from '../core/routing-candidates.ts'
@@ -355,7 +355,7 @@ export function reasonOf(dispatches: RoutingRecord['dispatches']): string | null
   const notes = dispatches.flatMap(d => {
     const rec = (d as { recommended?: Worker | null }).recommended
     const why = (d as { reason?: string | null }).reason
-    if (!rec || sameWorker(workerOf(d), { ...rec, model: canonicalModel(rec.model) })) return []
+    if (!rec || sameCandidate(workerOf(d), rec)) return []
     return [`${why ?? '이유 없음'} (띄울 때 1등: ${workerName(rec)})`]
   })
   return notes.length ? notes.join('; ') : null

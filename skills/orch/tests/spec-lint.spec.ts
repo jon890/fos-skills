@@ -1637,13 +1637,21 @@ test('추천: 고른 후보가 그 행의 1등이 아니면 이유 칸을 채우
   assert.doesNotMatch(other.stderr, /경로 경고 [1-9]/)
 })
 
-test('추천: 고른 후보가 1등이거나(같은 계열의 다른 세대 포함) 1등이 없으면 경고하지 않는다', () => {
+test('추천: 고른 후보가 1등이거나 1등이 없으면 경고하지 않는다', () => {
   const file = spec('recommend-same', '보드 항목 없음: 테스트')
-  for (const given of [JSON.stringify({ agent: 'codex', model: 'gpt-6.2-sol', effort: 'low' }), 'none']) {
+  for (const given of [JSON.stringify({ agent: 'codex', model: 'gpt-6.1-sol', effort: 'low' }), 'none']) {
     const r = run(['--repo', repo, '--recommended', given, file])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.doesNotMatch(r.stdout, /추천:/)
   }
+})
+
+test('추천: 같은 계열에서 한 세대 이전 모델을 고르면 이유를 적으라는 경고가 나온다', () => {
+  const file = spec('recommend-old', '보드 항목 없음: 테스트')
+  const recommended = JSON.stringify({ agent: 'codex', model: 'gpt-6.2-sol', effort: 'low' })
+  const r = run(['--repo', repo, '--recommended', recommended, file])
+  assert.equal(r.code, 0, r.stdout + r.stderr)
+  assert.match(r.stdout, /1등은 `codex gpt-6\.2-sol low`.*고른 `codex gpt-6\.1-sol low`/)
 })
 
 test('추천: --recommended 가 없으면 등록 저장소의 최근 4주 기록과 한도로 1등을 계산한다', () => {
