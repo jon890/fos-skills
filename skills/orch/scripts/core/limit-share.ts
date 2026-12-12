@@ -46,7 +46,7 @@ export type ShareRecord = {
   repo: string; pr: number; merged_at: string | null; closed_at: string | null
   tokens?: Tokens | null; tokens_source?: string | null; tokens_reader?: number | null; dispatches: Dispatch[]
 }
-type Piece = { task: string; provider: string | null; account: string | null; at: number; cost: number | null; missing: Share | null }
+type Piece = { task: string; dispatch: string; provider: string | null; account: string | null; at: number; cost: number | null; missing: Share | null }
 
 const taskKey = (r: ShareRecord) => `${r.repo}#${r.pr}`
 
@@ -65,7 +65,7 @@ function piecesOf(record: ShareRecord, prices: Prices, factor: number | null): P
   // 주기는 조각이 끝난 시각으로, 계정은 조각이 시작한 시각으로 고른다. 조각 경계가 초기화나 계정 바뀜 시각이기 때문이다
   const piece = (d: Dispatch, at: number, tokens: Tokens | null | undefined, started = at): Piece => {
     const cost = tokenCost(tokens, model(d), prices)
-    return { task: taskKey(record), provider: provider(d), account: accountAt(d, started), at, cost: cost.value,
+    return { task: taskKey(record), dispatch: d.dispatch, provider: provider(d), account: accountAt(d, started), at, cost: cost.value,
       missing: cost.value === null ? { value: null, reason: cost.reason } : null }
   }
   if (sorted.some(d => d.tokens)) {
@@ -97,7 +97,7 @@ function cycleOf(cycles: Cycle[], p: Piece): Cycle | null {
   return accounts.size === 1 ? covering[0] : null
 }
 
-export function limitShares(records: ShareRecord[], cycles: Cycle[], prices: Prices, factor: number | null = null): Map<string, Share> {
+export function limitShareBreakdown(records: ShareRecord[], cycles: Cycle[], prices: Prices, factor: number | null = null) {
   const byRecord = records.map(r => ({ r, pieces: piecesOf(r, prices, factor) }))
   const pieces = byRecord.flatMap(x => x.pieces)
   const placed = pieces.map(p => ({ p, cycle: p.cost === null ? null : cycleOf(cycles, p) }))
@@ -105,15 +105,26 @@ export function limitShares(records: ShareRecord[], cycles: Cycle[], prices: Pri
   for (const { p, cycle } of placed) if (cycle && p.cost !== null) totals.set(cycle, (totals.get(cycle) ?? 0) + p.cost)
   const out = new Map<string, Share>()
   for (const { r, pieces: own } of byRecord) out.set(taskKey(r), own.length ? { value: 0 } : { value: null, reason: NO_TOKENS })
+  const dispatches = new Map<string, Map<string, Share>>()
   for (const { p, cycle } of placed) {
-    const prev = out.get(p.task)!
-    if (prev.value === null) continue
-    if (p.missing) { out.set(p.task, p.missing); continue }
-    // 토큰을 쓰지 않은 조각(초기화 뒤 머지만 기다린 구간)은 주기를 몰라도 몫이 0 이다
-    if (p.cost === 0) continue
-    if (!cycle) { out.set(p.task, { value: null, reason: LIMIT_UNKNOWN }); continue }
-    const total = totals.get(cycle) ?? 0
-    out.set(p.task, { value: prev.value + (total > 0 ? cycle.max_used * p.cost! / total : 0) })
+    const total = cycle ? totals.get(cycle) ?? 0 : 0
+    const share: Share = p.missing ?? (p.cost === 0 ? { value: 0 }
+      : cycle ? { value: total > 0 ? cycle.max_used * p.cost! / total : 0 }
+      : { value: null, reason: LIMIT_UNKNOWN })
+    out.set(p.task, addShare(out.get(p.task)!, share))
+    let own = dispatches.get(p.task)
+    if (!own) dispatches.set(p.task, own = new Map())
+    own.set(p.dispatch, addShare(own.get(p.dispatch) ?? { value: 0 }, share))
   }
-  return out
+  return { tasks: out, dispatches }
+}
+
+export function addShare(a: Share, b: Share): Share {
+  if (a.value === null) return a
+  if (b.value === null) return b
+  return { value: a.value + b.value }
+}
+
+export function limitShares(records: ShareRecord[], cycles: Cycle[], prices: Prices, factor: number | null = null): Map<string, Share> {
+  return limitShareBreakdown(records, cycles, prices, factor).tasks
 }

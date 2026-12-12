@@ -50,3 +50,13 @@ test('--row 가 없거나 모델 표에 없는 행이면 사용법 오류 2 로 
   assert.equal(result.status, 2)
   assert.match(result.stderr, /모델 표에 없는 행이다: no-such-row/)
 })
+
+test('단가를 모르는 모델은 빠진 건수를 표시하고 같은 계열의 다른 모델 비용에 영향을 주지 않는다', () => {
+  const known = record(1, { agent: 'codex', model: 'gpt-6.2-sol', effort: 'low' })
+  const missing = record(2, known.dispatches[0].effective)
+  missing.dispatches[0].effective = { ...missing.dispatches[0].effective, model: 'gpt-6-sol' }
+  const result = cli(['--row', 'impl-planned'], [known, missing])
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /candidate="codex gpt-6-sol low".*cost_per_pr_usd="단가 없음".*cost_missing=1/)
+  assert.match(result.stdout, /candidate="codex gpt-6\.2-sol low".*cost_per_pr_usd=[\d.]+ .*top=no$/m)
+})

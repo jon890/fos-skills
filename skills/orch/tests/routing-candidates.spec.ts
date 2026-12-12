@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { candidateValues, mergeMinutes, severeOf, type CandidateRecord } from '../scripts/core/routing-candidates.ts'
+import { limitShareBreakdown } from '../scripts/core/limit-share.ts'
 import type { Prices } from '../scripts/core/task-cost.ts'
 
 const NOW = Date.parse('2026-12-12T00:00:00Z')
@@ -61,7 +62,7 @@ test('표에 없는 후보도 기록이 있으면 표 밖 후보로 보이고 �
   assert.equal(got.length, 3)
   assert.equal(got[2].in_table, false)
   assert.equal(got[2].model, 'grok-4.7')
-  assert.deepEqual(got[2].cost_per_pr, { value: null, reason: '단가 없음' })
+  assert.deepEqual(got[2].cost_per_pr, { value: null, reason: '단가 없음', missing: 1 })
 })
 
 test('4주 밖과 다른 행의 기록은 빼고 크기 구간과 저장소별 참고 값을 낸다', () => {
@@ -83,4 +84,37 @@ test('심각 지적은 표 리뷰면 P1 과 P2, 배지면 P0 과 P1 을 센다',
   assert.equal(severeOf({ P1: 1, P2: 2, P3: 5, P4: 0, P5: 0 }), 3)
   assert.equal(severeOf({ P0: 1, P1: 1, P2: 4, P3: 0 }), 2)
   assert.equal(severeOf(null), null)
+})
+
+test('같은 계열의 다른 세대는 별도 후보고 단가 없는 조각은 같은 모델의 계산 가능한 비용을 지우지 않는다', () => {
+  const priced = pr({}, [{ dispatch: 'new', at: '2026-12-10T08:00:00Z', effective: sol, tokens: M(1_000_000) }])
+  const partiallyPriced = pr({}, [{ dispatch: 'partial', at: '2026-12-10T08:00:00Z', effective: sol, tokens: M(1_000_000) }])
+  partiallyPriced.dispatches[0].tokens!.output = 100
+  const partialPrices = new Map(prices)
+  partialPrices.set(sol.model, { input: 2 })
+  const old = pr({}, [{ dispatch: 'old', at: '2026-12-10T08:00:00Z', effective: { ...sol, model: 'gpt-6-sol' }, tokens: M(1_000_000) }])
+  const got = candidateValues([priced, partiallyPriced, old], table, 'impl-planned', { now: NOW, prices: partialPrices, factor: null })
+  assert.equal(got[1].cost_prs, 1)
+  assert.deepEqual(got[1].cost_per_pr, { value: 2, missing: 1 })
+  const oldCandidate = got.find(c => c.model === 'gpt-6-sol')!
+  assert.equal(oldCandidate.in_table, false)
+  assert.deepEqual(oldCandidate.cost_per_pr, { value: null, reason: '단가 없음', missing: 1 })
+})
+
+test('Claude가 연 작업을 Codex가 이어받으면 전체 한도 50%를 후보별 20%와 30%로 나눈다', () => {
+  const r = pr({}, [
+    { dispatch: 'a', at: '2026-12-10T08:00:00Z', effective: opus, opened_pr: true, tokens: M(1_000_000) },
+    { dispatch: 'b', at: '2026-12-10T09:00:00Z', effective: sol, tokens: M(1_000_000) },
+  ])
+  const cycles = [
+    { provider: 'claude', account: 'acct-a', limit: '주간', max_used: 20 },
+    { provider: 'codex', account: 'acct-b', limit: 'codex 주간', max_used: 30 },
+  ].map(c => ({ ...c, label: '주간', resets_at: '2026-12-12T01:00:00Z' }))
+  const { tasks, dispatches } = limitShareBreakdown([r], cycles, prices)
+  const [claude, codex] = candidateValues([r], table, 'impl-planned', { now: NOW, prices, factor: null, dispatchShares: dispatches })
+  assert.deepEqual(tasks.get(`${r.repo}#${r.pr}`), { value: 50 })
+  assert.deepEqual(claude.limit_share_per_pr, { value: 20 })
+  assert.deepEqual(codex.limit_share_per_pr, { value: 30 })
+  assert.deepEqual(codex.by_size.small.limit_share_per_pr, { value: 30 })
+  assert.equal(codex.merged, 0)
 })

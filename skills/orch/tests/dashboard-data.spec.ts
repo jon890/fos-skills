@@ -128,7 +128,7 @@ test('코디네이터 턴의 단가를 하나도 모르면 0 이 아니라 단�
   write(b, 'routing-log.jsonl', [record('test/beta', 9, new Date(weekStart(NOW) + 3600_000).toISOString(), { tokens: null, tokens_source: 'unavailable' },
     [{ dispatch: 'd9', at: new Date(weekStart(NOW) + 1800_000).toISOString(), agent: 'claude', effective: opus, opened_pr: true, tokens: null }])])
   const beta = tasksJson(snapshot(ctx()), ctx(), b, 'this-week')[0]
-  assert.deepEqual(beta.total.tokens, { value: null, reason: '토큰 기록 없음' })
+  assert.deepEqual(beta.total.tokens, { value: null, reason: '토큰 기록 없음', missing: 1 })
 })
 
 test('등록을 지운 저장소는 다음 읽기에서 바로 빠진다', () => {
@@ -153,6 +153,24 @@ test('진행 중 작업이 한도 초기화를 걸치면 초기화 앞 사용량
   // 나누지 않으면 두 턴이 모두 지금 주기(20%)에 들어 20 이다
   assert.deepEqual(live.limit_share, { value: 30 })
   assert.deepEqual(live.cost, { value: 10 })
+})
+
+test('진행 중 토큰은 작업 목록의 한도에 반영하고 추천 한도는 완료 기록만으로 계산한다', () => {
+  const start = new Date(NOW - 3600_000).toISOString()
+  const end = new Date(NOW - 1800_000).toISOString()
+  write(a, 'routing-log.jsonl', [record('test/alpha', 1, end, {}, [
+    { dispatch: 'done', at: start, effective: opus, account: 'acct', opened_pr: true, tokens: M(1_000_000) },
+  ])])
+  write(b, 'routing-log.jsonl', [])
+  const project = join(dir, 'home', '.claude', 'projects', claudeProjectName(join(dir, 'wt-beta')))
+  mkdirSync(project, { recursive: true })
+  writeFileSync(join(project, 'live.jsonl'), JSON.stringify({ type: 'assistant', timestamp: end, message: { id: 'live',
+    usage: { input_tokens: 1_000_000, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } }) + '\n')
+  const context = ctx()
+  const data = snapshot(context)
+  const completed = tasksJson(data, context, a, 'all')[0].done[0]
+  assert.deepEqual(completed.limit_share, { value: 20 })
+  assert.deepEqual(candidatesJson(data, context, 'impl-planned').candidates[0].limit_share_per_pr, { value: 40 })
 })
 
 test('진행 중 세션이 그대로면 판독 결과를 다시 쓰고 크기나 수정 시각이 바뀌면 새로 읽는다', () => {
@@ -240,4 +258,18 @@ test('진행 중인 작업도 띄우기 이력의 이유와 그때의 1등으로
     agent: 'claude', effective: opus, row: 'impl-planned', title: null, retry_of: null, reason: '탐색이 많아 Claude 로 띄운다', recommended: { agent: 'codex', model: 'gpt-6.2-sol', effort: null } }])
   const active = tasksJson(snapshot(ctx()), ctx(), b, 'this-week')[0].active
   assert.equal(active[0].reason, '탐색이 많아 Claude 로 띄운다 (띄울 때 1등: codex gpt-6.2-sol 기본)')
+})
+
+test('모든 토큰과 비용 기록이 빠져도 작업 합계와 개요 평균에 빠진 건수가 남는다', () => {
+  const end = new Date(weekStart(NOW) + 3600_000).toISOString()
+  write(a, 'routing-log.jsonl', [
+    ...[1, 2].map(pr => record('test/alpha', pr, end, { tokens: null, tokens_source: 'unavailable' },
+      [{ dispatch: `missing-${pr}`, at: end, effective: opus, opened_pr: true, tokens: null }])),
+  ])
+  const context = ctx()
+  const data = snapshot(context)
+  const missing = { value: null, reason: '토큰 기록 없음', missing: 2 }
+  assert.deepEqual(tasksJson(data, context, a, 'all')[0].total.tokens, missing)
+  assert.deepEqual(overviewJson(data, context, a, 'all').cost_per_pr, missing)
+  assert.deepEqual(overviewJson(data, context, a, 'all').cache_read_ratio, missing)
 })

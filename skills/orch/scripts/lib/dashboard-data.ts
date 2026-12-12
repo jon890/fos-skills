@@ -34,7 +34,7 @@ import { createCoordinatorReader, type CoordinatorTurns, type Turn } from './coo
 import type { SessionFileReader } from './session-files.ts'
 import { canonicalModel, sameWorker } from '../core/model-names.ts'
 import { NO_PRICE, NO_TOKENS, recordCost, recordTokens, tokenCost, type Prices, type Tokens } from '../core/task-cost.ts'
-import { COORDINATOR_NOTE, isRatioCycle, LIMIT_UNKNOWN, limitShares, resetCuts, type Cycle, type ShareRecord } from '../core/limit-share.ts'
+import { COORDINATOR_NOTE, isRatioCycle, LIMIT_UNKNOWN, limitShareBreakdown, resetCuts, type Cycle, type ShareRecord } from '../core/limit-share.ts'
 import { candidateValues, median, mergeMinutes, workerOf, type CandidateRecord, type Value } from '../core/routing-candidates.ts'
 import { timeline, type Step } from '../core/task-timeline.ts'
 import { rankCandidates, workerName, type LimitState, type Ranked } from '../core/routing-score.ts'
@@ -171,7 +171,7 @@ function sumValues(list: Value[]): { value: number | null; missing: number; reas
 
 export type Context = { now: number; prices: Prices; home: string | null; coordinator: ReturnType<typeof createCoordinatorReader>; table?: string
   // 주 checkout 풀이와 진행 중 작업의 파일 판독은 서버에서 스냅샷 사이에 다시 쓴다.
-  memo?: Map<string, { at: number; value: unknown }>; liveBudgetMs?: number
+  memo?: Map<string, { at: number; value: unknown }>
   readSessionFile?: SessionFileReader
   // 스냅샷마다 저장소별 코디네이터 판독을 한 번 모아 작업 목록과 진단에서 함께 쓴다.
   coordinatorTurns?: Map<string, CoordinatorTurns>
@@ -179,6 +179,7 @@ export type Context = { now: number; prices: Prices; home: string | null; coordi
   limits?: (w: Worker) => LimitState
   // 이 시각(ms)이 지나면 저장소 목록을 읽지 않고 실패한다. 지시서 검사와 띄우기의 1등 계산(topFor)이 쓴다
   deadline?: number }
+const LIVE_TOKEN_BUDGET_MS = 5_000
 export const READING = '읽는 중'
 function remember<T>(memo: Context['memo'], key: string, ttl: number, fn: () => T): T {
   const got = memo?.get(key)
@@ -196,20 +197,22 @@ export function snapshot(ctx: Context) {
   const factor = data.find(d => d.factor !== null)?.factor ?? null
   const readActive = () => {
     // 진행 중 작업의 세션은 필요한 탭에서만 읽는다. 한도를 넘긴 작업은 다음 스냅샷 때 이어 읽는다.
-    const budget = Date.now() + (ctx.liveBudgetMs ?? Infinity)
+    const budget = Date.now() + LIVE_TOKEN_BUDGET_MS
     return data.flatMap(d => d.active.map(a => activeRecord(d, a, ctx, budget, cycles as Cycle[])))
   }
   let activeRecords: ReturnType<typeof readActive> | undefined
-  let shares: ReturnType<typeof limitShares> | undefined
+  const completed: ShareRecord[] = data.flatMap(d => d.records)
+  let taskShares: ReturnType<typeof limitShareBreakdown>['tasks'] | undefined
+  let recommendationShares: ReturnType<typeof limitShareBreakdown>['dispatches'] | undefined
   return {
     repos, data, cycles, factor,
     get activeRecords() { return activeRecords ??= readActive() },
     get shares() {
-      if (!shares) {
-        const shareInput: ShareRecord[] = [...data.flatMap(d => d.records), ...this.activeRecords.map(a => a.record)]
-        shares = limitShares(shareInput, cycles as never, ctx.prices, factor)
-      }
-      return shares
+      return taskShares ??= limitShareBreakdown([...completed, ...this.activeRecords.map(a => a.record)], cycles, ctx.prices, factor).tasks
+    },
+    get recommendationShares() {
+      // CLI 와 화면이 함께 쓰는 추천은 세션 판독 시점에 달라지는 진행 중 토큰을 제외한다.
+      return recommendationShares ??= limitShareBreakdown(completed, cycles, ctx.prices, factor).dispatches
     },
   }
 }
@@ -268,7 +271,7 @@ export function overviewJson(s: Snapshot, ctx: Context, repo: string, period: Pe
   const merged = records.filter(r => r.outcome === 'merged')
   const costs = records.map(r => recordCost(r, s.factor, ctx.prices))
   const cost = sumValues(costs)
-  const mergedCosts = merged.map(r => recordCost(r, s.factor, ctx.prices)).flatMap(c => c.value === null ? [] : [c.value])
+  const mergedCosts = sumValues(merged.map(r => recordCost(r, s.factor, ctx.prices)))
   const med = (list: RoutingRecord[]) => median(list.filter(r => r.outcome === 'merged').map(minutesOf).flatMap(v => v.value === null ? [] : [v.value]))
   const now = med(records)
   const before = previous ? med(pickRecords(previous)) : null
@@ -280,12 +283,13 @@ export function overviewJson(s: Snapshot, ctx: Context, repo: string, period: Pe
   return {
     merged_prs: merged.length,
     cost_total: cost.value === null ? { ...missing(cost.reason!), missing: cost.missing } : { value: cost.value, missing: cost.missing },
-    cost_per_pr: mergedCosts.length ? { value: mergedCosts.reduce((a, b) => a + b, 0) / mergedCosts.length, missing: merged.length - mergedCosts.length } : missing(merged.length ? NO_TOKENS : '머지 없음'),
+    cost_per_pr: mergedCosts.value === null ? { ...missing(merged.length ? mergedCosts.reason! : '머지 없음'), missing: mergedCosts.missing }
+      : { value: mergedCosts.value / (merged.length - mergedCosts.missing), missing: mergedCosts.missing },
     merge_minutes_median: now === null ? missing(NO_RECORD) : { value: now },
     merge_minutes_previous: previous === null ? missing('앞 기간 없음') : before === null ? missing(NO_RECORD) : { value: before },
     limits: limits.length ? limits : missing(LIMIT_UNKNOWN),
     limits_note: '주간 한도는 계정 전체 값이라 저장소 고르기와 상관없이 같다. ' + COORDINATOR_NOTE,
-    cache_read_ratio: totalTokens ? { value: (tokens.tokens.cache_read ?? 0) / totalTokens, missing: tokens.missing } : missing(NO_TOKENS),
+    cache_read_ratio: totalTokens ? { value: (tokens.tokens.cache_read ?? 0) / totalTokens, missing: tokens.missing } : { ...missing(NO_TOKENS), missing: tokens.missing },
   }
 }
 
@@ -296,7 +300,7 @@ export function recommendation(s: Snapshot, ctx: Context, row: string | null): {
   const chosen = row && policies.has(row) ? row : row === null ? rows[0] ?? null : null
   const records = s.data.flatMap(d => d.records) as unknown as CandidateRecord[]
   const values = chosen ? candidateValues(records, policies.get(chosen)!.workers.map(w => ({ agent: w.agent ?? null, model: w.model ?? null, effort: w.effort ?? null })),
-    chosen, { now: ctx.now, prices: ctx.prices, factor: s.factor, shares: s.shares }) : []
+    chosen, { now: ctx.now, prices: ctx.prices, factor: s.factor, dispatchShares: s.recommendationShares }) : []
   const candidates = rankCandidates(values, ctx.limits ?? (() => 'unknown'))
   return { rows, row: chosen, candidates, top: candidates.find(c => c.top) ?? null }
 }
@@ -336,7 +340,7 @@ export function topFor(home: string, row: string, opts: { limits?: Context['limi
   try {
     const now = Date.now()
     const read = opts.limits ?? limitStateReader(launchLimits(false, now), now)
-    const ctx: Context = { now, prices: readModelPrices(), home, coordinator: createCoordinatorReader(), liveBudgetMs: -1, table: opts.table, deadline,
+    const ctx: Context = { now, prices: readModelPrices(), home, coordinator: createCoordinatorReader(), table: opts.table, deadline,
       limits: (w) => { if (late()) throw new Error('1등 계산 시간 초과'); return read(w) } }
     const s = snapshot(ctx)
     if (late()) return null
@@ -407,7 +411,7 @@ function specTitle(a: Active): string | null {
 export function tasksJson(s: Snapshot, ctx: Context, repo: string, period: Period) {
   const { current } = periodRange(period, ctx.now)
   const activeRecords = s.activeRecords
-  const deadline = Date.now() + (ctx.liveBudgetMs ?? 10_000)
+  const deadline = Date.now() + LIVE_TOKEN_BUDGET_MS
   return pick(s, repo).map(d => {
     const active = activeRecords.filter(a => a.repo === d.repo.path).map(a => ({
       ...taskRow(s, ctx, d, a.record, '진행 중', { value: Math.max(0, (ctx.now - Date.parse(a.record.dispatches[0]?.at ?? '')) / 60_000) }),
@@ -422,7 +426,7 @@ export function tasksJson(s: Snapshot, ctx: Context, repo: string, period: Perio
     return {
       repo: d.repo.path, name: d.repo.name, status: d.hasRecords ? null : NO_RECORD, corrupt: d.corrupt, active, done, coordinator,
       total: { prs: done.length, cost: cost.value === null ? { ...missing(cost.reason!), missing: cost.missing } : { value: cost.value, missing: cost.missing },
-        tokens: done.length && tokens.missing === done.length ? missing(NO_TOKENS) : { value: tokens.tokens, missing: tokens.missing }, merge_minutes_median: med === null ? missing(NO_RECORD) : { value: med },
+        tokens: done.length && tokens.missing === done.length ? { ...missing(NO_TOKENS), missing: tokens.missing } : { value: tokens.tokens, missing: tokens.missing }, merge_minutes_median: med === null ? missing(NO_RECORD) : { value: med },
         coordinator_cost: coordinator.cost, coordinator_tokens: coordinator.tokens },
     }
   })
