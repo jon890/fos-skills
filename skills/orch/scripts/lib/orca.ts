@@ -83,7 +83,11 @@ export function orcaJson<T>(args: string[], opts?: RunOptions): { ok: true; data
   const envelopeObject = parsed && isObject(envelope) ? envelope : null
   const rejected = !done.timedOut && envelopeObject?.ok === false
   const completed = done.timedOut && envelopeObject?.ok === true && 'result' in envelopeObject
-  if (done.code !== 0 && !completed) return { ok: false, ...(done.timedOut ? { timedOut: true } : {}), ...(rejected ? { rejected: true } : {}), error: `${command} 가 종료 코드 ${done.code} 로 끝났다: ${brief(done.stderr || done.stdout)}` }
+  if (done.code !== 0 && !completed) {
+    const stderr = done.stderr.split('\n').filter(line => !line.startsWith('STALE-BUNDLE ')).join('\n')
+    const detail = [brief(done.stdout), brief(stderr)].filter(Boolean).join(' ')
+    return { ok: false, ...(done.timedOut ? { timedOut: true } : {}), ...(rejected ? { rejected: true } : {}), error: `${command} 가 종료 코드 ${done.code} 로 끝났다: ${detail}` }
+  }
   if (!parsed) return { ok: false, error: `${command} 의 출력이 JSON 이 아니다: ${brief(done.stdout)}` }
   if (typeof envelope !== 'object' || envelope === null || Array.isArray(envelope)) {
     return { ok: false, error: `${command} 의 응답이 봉투 객체가 아니다` }

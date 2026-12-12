@@ -18,6 +18,8 @@ before(() => {
     { args: ['good'], stdout: JSON.stringify({ ok: true, result: { workers: [{ id: 'w1' }] } }) },
     { args: ['broken'], stdout: '{not json' },
     { args: ['fail'], stdout: '', stderr: 'boom', code: 3 },
+    { args: ['stale-only'], stdout: 'stdout 오류', stderr: 'STALE-BUNDLE orch: 옛 설치본', code: 1 },
+    { args: ['stale-and-error'], stdout: 'stdout 오류', stderr: 'STALE-BUNDLE orch: 옛 설치본\nstderr 오류', code: 1 },
     { args: ['notok'], stdout: JSON.stringify({ ok: false, error: { code: 'nope', message: '거부' } }) },
     { args: ['noresult'], stdout: JSON.stringify({ ok: true }) },
     { args: ['pretty'], stdout: JSON.stringify({ ok: true, result: { a: 1 } }, null, 2) },
@@ -94,6 +96,20 @@ describe('orcaJson', () => {
     const r = orcaJson(['fail'])
     assert.equal(r.ok, false)
     assert.match(!r.ok ? r.error : '', /3.*boom/)
+  })
+
+  test('stderr 에 STALE 안내만 있으면 stdout 오류를 보여 준다', () => {
+    assert.deepEqual(orcaJson(['stale-only']), {
+      ok: false,
+      error: 'orca stale-only 가 종료 코드 1 로 끝났다: stdout 오류',
+    })
+  })
+
+  test('STALE 안내를 빼고 표준 출력과 표준 오류의 오류를 함께 보여 준다', () => {
+    assert.deepEqual(orcaJson(['stale-and-error']), {
+      ok: false,
+      error: 'orca stale-and-error 가 종료 코드 1 로 끝났다: stdout 오류 stderr 오류',
+    })
   })
 
   test('봉투의 ok: false 는 ok: false 다', () => {
