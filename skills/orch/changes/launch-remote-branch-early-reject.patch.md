@@ -1,1 +1,0 @@
-- `orch worker launch` 가 지시서 브랜치의 origin 존재와 `--resume-remote` 가 어긋나면 대기열에 넣기 전에 거부하고 고친 명령을 낸다. 대기열 뒤에서야 실패하던 일을 막는다.
