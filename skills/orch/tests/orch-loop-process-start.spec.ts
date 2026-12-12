@@ -139,9 +139,9 @@ describe('--start, --status, --stop', () => {
   })
 
   test('같은 Run 에 묶였어도 코디네이터가 다른 터미널이면 등록 시각을 그대로 두고 다시 묶는 법을 안내한다', () => {
-    legacyRun('r1', '2026-01-01T00:00:00.000Z')
     const registration = orchFile('state', 'loop-runs', 'r1.json')
-    const before = readFileSync(registration, 'utf8')
+    const before = JSON.stringify({ run: 'r1', specs_dir: null, registered_at: '2026-01-01T00:00:00.000Z', coordinator_terminal: 't_r1' }) + '\n'
+    write(registration, before)
     orca({ ...alive('r1'), bound: 'r1' })
 
     const out = loop(['--run', 'r1', '--start'], { ORCA_TERMINAL_HANDLE: 't_other', ORCH_OUTPUT: 'short' })

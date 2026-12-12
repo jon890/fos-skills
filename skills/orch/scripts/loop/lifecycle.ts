@@ -62,7 +62,7 @@
 //     메인이 다른 Run 이면 등록하지 않고 MAIN-EXISTS 와 6, --take-over 만 있으면 TAKEOVER-CONFIRM 과 6 이다.
 //     메인이 없거나(등록이 있었는데 살아 있는 Run 이 없다) --take-over --confirmed 면 takeover.ts 가 넘겨받는다. 판정하지 못하면 MAIN-UNKNOWN 과 1.
 //     이미 등록된 Run 과 등록이 없던 루프는 지금 흐름이다.
-//     Run 이 다른 저장소 루프에 등록됐거나 부른 터미널이 Run 의 코디네이터와 다르면 등록 전에 멈추고,
+//     Run 이 다른 저장소 루프에 등록됐거나 부른 터미널이 Run 의 코디네이터와 다르면 시작 전에 멈추고,
 //     각각 LOOP-START-OTHER-REPO 와 새 Run 명령 또는 LOOP-START-OTHER-COORDINATOR 와 run-use 명령을 내고 5 로 끝난다.
 //     그 전에 --run 이 있든 없든, 등록된 Run 이 있고 메인이 없는데 부른 터미널이 어떤 Run 에도 묶이지 않았으면(run-current 가 비었다)
 //     LOOP-START-UNBOUND <--run 또는 주 Run> 과 run-use 안내, 5 다. 묶이지 않은 터미널은 어떤 Run 의 코디네이터도 아니라
@@ -567,13 +567,6 @@ function startBindingMismatch(repo: string, run: string): string | null {
 }
 
 export async function start(ctx: Context, entrypoint: string, options: StartOptions = { takeOver: false, confirmed: null }): Promise<number> {
-  if (ctx.run) {
-    const mismatch = startBindingMismatch(ctx.repo, ctx.run)
-    if (mismatch !== null) {
-      log(mismatch)
-      return 5
-    }
-  }
   // 살아 있는 루프가 없으면 이미 있던 등록을 느린 조회보다 먼저 새로 쓴다. 함께 --start 한 세션의 새 루프가 지우지 않게 한다(머리 주석의 「Run」)
   // 시각만 바꾸고 코디네이터 터미널과 지시서 폴더는 그대로 둔다. 명의 확인을 지나기 전에는 이 터미널을 그 Run 의 것으로 적지 않는다
   const before = ctx.run && running(ctx.repo) === null ? registeredRuns(ctx.repo).find((entry) => entry.run === ctx.run) : undefined
@@ -595,6 +588,12 @@ export async function start(ctx: Context, entrypoint: string, options: StartOpti
     if (bound !== null) {
       log(`LOOP-START-FENCED ${ctx.run} ${bound}`)
       log(`안내: 이 터미널은 Run ${bound} 에 묶여 Run ${ctx.run} 의 질문을 읽지 못한다. Run ${ctx.run} 의 코디네이터 세션에서 --start 한다`)
+      return 5
+    }
+    const mismatch = startBindingMismatch(ctx.repo, ctx.run)
+    if (mismatch !== null) {
+      restore()
+      log(mismatch)
       return 5
     }
   }
