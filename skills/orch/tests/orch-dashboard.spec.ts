@@ -2,7 +2,7 @@
 // 서버가 GitHub 를 부르면 알 수 있게 PATH 앞에 부르면 표지 파일을 남기고 실패하는 가짜 gh 를 둔다.
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, request } from 'node:http'
 import { networkInterfaces, tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
@@ -23,11 +23,11 @@ afterEach(() => { for (const c of children) c.kill('SIGKILL'); rmSync(dir, { rec
 function freePort(): Promise<number> {
   return new Promise(res => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = (s.address() as { port: number }).port; s.close(() => res(p)) }) })
 }
-function start(port: number): { child: ChildProcess; line: Promise<string>; exit: Promise<{ code: number | null; stderr: string }> } {
+function start(port: number, clock?: string): { child: ChildProcess; line: Promise<string>; exit: Promise<{ code: number | null; stderr: string }> } {
   const env = { ...process.env, PATH: `${join(dir, 'bin')}${delimiter}${process.env.PATH}`, HOME: join(dir, 'home'), ORCH_DASHBOARD_REPOS: join(dir, 'repo'), GIT_CEILING_DIRECTORIES: dir,
     ORCA_CLAUDE_PROFILES: join(dir, 'p'), ORCA_CODEX_ACCOUNTS: join(dir, 'c'), GROK_HOME: join(dir, 'g') }
   delete env.ORCH_DIR; delete env.CLAUDE_CONFIG_DIR; delete env.CODEX_HOME
-  const child = spawn(process.execPath, [SCRIPT, '--port', String(port)], { cwd: join(dir, 'repo'), env })
+  const child = spawn(process.execPath, [...(clock ? ['--import', clock] : []), SCRIPT, '--port', String(port)], { cwd: join(dir, 'repo'), env })
   children.push(child)
   let out = '', err = ''
   const line = new Promise<string>(res => child.stdout!.on('data', d => { out += d; if (out.includes('\n')) res(out.trim()) }))
@@ -35,10 +35,10 @@ function start(port: number): { child: ChildProcess; line: Promise<string>; exit
   const exit = new Promise<{ code: number | null; stderr: string }>(res => child.on('exit', code => res({ code, stderr: err })))
   return { child, line, exit }
 }
-function call(port: number, path: string, opts: { method?: string; host?: string; address?: string } = {}): Promise<{ status: number; body: string }> {
+function call(port: number, path: string, opts: { method?: string; host?: string; address?: string } = {}): Promise<{ status: number; body: string; readAt?: string }> {
   return new Promise((res, rej) => {
     const req = request({ host: opts.address ?? '127.0.0.1', port, path, method: opts.method ?? 'GET', headers: { host: opts.host ?? `127.0.0.1:${port}` } }, r => {
-      let body = ''; r.on('data', d => { body += d }); r.on('end', () => res({ status: r.statusCode!, body }))
+      let body = ''; r.on('data', d => { body += d }); r.on('end', () => res({ status: r.statusCode!, body, readAt: r.headers['x-orch-read-at'] as string | undefined }))
     })
     req.on('error', rej); req.end()
   })
@@ -51,6 +51,7 @@ test('127.0.0.1 에 주소 한 줄을 내고 GET 만 받으며 잘못된 Host �
   const page = await call(port, '/')
   assert.equal(page.status, 200)
   assert.match(page.body, /토큰 절약 진단/)
+  assert.equal((await call(port, '/?tab=tasks&repo=all&period=this-week')).body, page.body)
   for (const path of ['/api/repos', '/api/overview?repo=all&period=this-week', '/api/candidates', '/api/tasks?repo=all&period=4-weeks', '/api/diagnosis?repo=all&period=all']) {
     const got = await call(port, path)
     assert.equal(got.status, 200, `${path} ${got.body}`)
@@ -62,6 +63,92 @@ test('127.0.0.1 에 주소 한 줄을 내고 GET 만 받으며 잘못된 Host �
   assert.equal(existsSync(join(dir, 'gh-called')), false)
   s.child.kill('SIGINT')
   assert.equal((await s.exit).code, 0)
+})
+
+function record(pr: number, title?: string) {
+  const ended = new Date(Date.now() - 60_000).toISOString()
+  return { pr, repo: 'example/repo', branch: `topic/${pr}`, pr_title: title, outcome: 'merged', merged_at: ended,
+    dispatches: [{ dispatch: `done-${pr}`, at: ended, agent: 'claude', model: 'claude-opus-5-5', opened_pr: true }] }
+}
+
+test('서로 다른 API가 읽은 시각과 기록을 공유하고 30초가 지나면 새 기록을 읽는다', async () => {
+  const port = await freePort()
+  const offset = join(dir, 'offset')
+  writeFileSync(offset, '0')
+  const clock = join(dir, 'clock.mjs')
+  writeFileSync(clock, `import { readFileSync } from 'node:fs'
+const now = Date.now
+Date.now = () => now() + Number(readFileSync(${JSON.stringify(offset)}, 'utf8'))`)
+  const s = start(port, clock)
+  await s.line
+  const first = await call(port, '/api/repos')
+  const at = Date.parse(first.readAt!)
+  assert.ok(Number.isFinite(at))
+  writeFileSync(join(dir, 'repo', '.orch', 'state', 'routing-log.jsonl'), JSON.stringify(record(1, '새 작업')) + '\n')
+  const shared = await call(port, '/api/overview?period=all')
+  assert.equal(shared.readAt, first.readAt)
+  assert.equal(JSON.parse(shared.body).merged_prs, 0)
+  writeFileSync(offset, '31000')
+  const refreshed = await call(port, '/api/overview?period=all')
+  assert.ok(Date.parse(refreshed.readAt!) >= at + 30_000)
+  assert.equal(JSON.parse(refreshed.body).merged_prs, 1)
+})
+
+test('작업 제목은 로컬 기록과 저장소의 GitHub 호스트에서 한 번 조회한 제목을 쓰고, PR이 없으면 지시서나 브랜치가 보인다', async () => {
+  const state = join(dir, 'repo', '.orch', 'state')
+  writeFileSync(join(state, 'routing-log.jsonl'), [record(1, '기록에 남은 제목'), record(2), record(3)].map(row => JSON.stringify(row)).join('\n'))
+  mkdirSync(join(state, 'launched-workers'))
+  const spec = join(dir, 'spec.md')
+  writeFileSync(spec, '# 지시서 제목\n')
+  const active = ['topic/open', 'topic/with-spec', 'topic/only-branch'].map((branch, i) => {
+    const launch = { dispatch: `active-${i}`, branch, worktree: join(dir, `work-${i}`), terminal: null, run: null, spec: i === 1 ? spec : null }
+    writeFileSync(join(state, 'launched-workers', `${launch.dispatch}.json`), JSON.stringify(launch))
+    return { ...launch, at: new Date().toISOString() }
+  })
+  writeFileSync(join(state, 'launch-history.jsonl'), active.map(row => JSON.stringify(row)).join('\n'))
+  const calls = join(dir, 'queries')
+  const repoLookups = join(dir, 'repo-lookups')
+  const gh = join(dir, 'bin', 'gh')
+  writeFileSync(gh, `#!${process.execPath}
+const { appendFileSync } = require('node:fs')
+if (process.argv[2] === 'repo' && process.argv[3] === 'view') {
+  appendFileSync(${JSON.stringify(repoLookups)}, 'repo\\n')
+  console.log(JSON.stringify({ url: 'https://git.example.test/example/repo' }))
+  process.exit(0)
+}
+if (process.argv[process.argv.indexOf('--hostname') + 1] !== 'git.example.test'
+  || !process.argv.includes('owner=example') || !process.argv.includes('name=repo')) process.exit(1)
+const query = process.argv.find(arg => arg.startsWith('query='))
+appendFileSync(${JSON.stringify(calls)}, query + '\\n')
+const entries = [...query.matchAll(/(p\\d+):pullRequest\\(number:2\\)|(p\\d+):pullRequests\\(headRefName:"topic\\/open"/g)]
+const repository = Object.fromEntries(entries.map(([, done, active]) => done
+  ? [done, { number: 2, title: '조회한 옛 PR' }]
+  : [active, { nodes: [{ number: 9, title: '열린 PR' }] }]))
+console.log(JSON.stringify({ data: { repository } }))
+`)
+  const port = await freePort()
+  const s = start(port)
+  await s.line
+  const url = '/api/tasks?period=all'
+  const [first, concurrent] = await Promise.all([call(port, url), call(port, url)])
+  assert.equal(first.status, 200)
+  assert.equal(first.body, concurrent.body)
+  assert.equal(first.body, (await call(port, url)).body)
+  const [group] = JSON.parse(first.body)
+  assert.deepEqual(Object.fromEntries(group.done.map((t: any) => [t.pr, t.title])), {
+    1: '기록에 남은 제목', 2: '조회한 옛 PR', 3: 'topic/3',
+  })
+  assert.deepEqual(Object.fromEntries(group.active.map((t: any) => [t.key, [t.title, t.branch, t.pr]])), {
+    'active-0': ['열린 PR', 'topic/open', 9],
+    'active-1': ['지시서 제목', 'topic/with-spec', null],
+    'active-2': ['topic/only-branch', 'topic/only-branch', null],
+  })
+  const queries = readFileSync(calls, 'utf8').trim().split('\n')
+  assert.equal(queries.length, 1)
+  assert.equal(readFileSync(repoLookups, 'utf8'), 'repo\n')
+  assert.doesNotMatch(queries[0], /number:1\)/)
+  const log = await call(port, `/api/tasks/log?repo=${encodeURIComponent(group.repo)}&key=active-0`)
+  assert.equal(JSON.parse(log.body).steps[0].kind, 'launch')
 })
 
 test('이 맥의 다른 인터페이스 주소로는 접속되지 않는다', async (t) => {

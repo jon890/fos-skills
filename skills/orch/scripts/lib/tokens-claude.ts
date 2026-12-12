@@ -6,6 +6,7 @@ import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { profilesRoot } from './claude-profile.ts'
+import { readSessionFile, type SessionFileReader } from './session-files.ts'
 import type { TokenReader, Tokens, Window } from '../core/token-reader.ts'
 
 const num = (v: unknown): number => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0
@@ -38,7 +39,23 @@ export function claudeSessionFiles(dir: string): string[] {
   return files
 }
 
-export function claudeTokens(w: Window): Tokens | null {
+type SessionTurn = { id: string; at: number; tokens: Tokens }
+function parseTurns(text: string): SessionTurn[] {
+  const turns: SessionTurn[] = []
+  for (const line of text.split('\n')) {
+    if (!line.includes('"usage"')) continue
+    let row: any
+    try { row = JSON.parse(line) } catch { continue }
+    const at = Date.parse(row?.timestamp)
+    const usage = row?.message?.usage
+    if (row?.type !== 'assistant' || !usage || typeof row.message.id !== 'string' || !Number.isFinite(at)) continue
+    turns.push({ id: row.message.id, at, tokens: { input: num(usage.input_tokens), output: num(usage.output_tokens),
+      cache_read: num(usage.cache_read_input_tokens), cache_write: num(usage.cache_creation_input_tokens) } })
+  }
+  return turns
+}
+
+export function claudeTokens(w: Window, readFile: SessionFileReader = readSessionFile): Tokens | null {
   const seen = new Map<string, Tokens>()
   const read = new Set<string>()
   for (const home of claudeHomes()) {
@@ -47,18 +64,9 @@ export function claudeTokens(w: Window): Tokens | null {
       const real = realPathOr(file)
       if (read.has(real)) continue
       read.add(real)
-      let text: string
-      try { text = readFileSync(real, 'utf8') } catch { continue }
-      for (const line of text.split('\n')) {
-        if (!line.includes('"usage"')) continue
-        let row: any
-        try { row = JSON.parse(line) } catch { continue }
-        const at = Date.parse(row?.timestamp)
-        const usage = row?.message?.usage
-        if (row?.type !== 'assistant' || !usage || typeof row.message.id !== 'string' || !(at >= w.from && at < w.until)) continue
-        seen.set(row.message.id, { input: num(usage.input_tokens), output: num(usage.output_tokens),
-          cache_read: num(usage.cache_read_input_tokens), cache_write: num(usage.cache_creation_input_tokens) })
-      }
+      try {
+        for (const turn of readFile(real, parseTurns)) if (turn.at >= w.from && turn.at < w.until) seen.set(turn.id, turn.tokens)
+      } catch { continue }
     }
   }
   if (!seen.size) return null
@@ -67,7 +75,7 @@ export function claudeTokens(w: Window): Tokens | null {
   return total
 }
 
-export const claudeReader: TokenReader = { dispatch: claudeTokens }
+export const claudeReader = { dispatch: claudeTokens } satisfies TokenReader
 
 // 워크트리의 Claude 세션 가운데 since(ms) 뒤에 시작한 세션의 첫 assistant 응답 모델 ID. 없거나 그런 세션이 둘 이상이면 null 이다.
 // launch-worker 가 계열 이름(`fable`)으로 띄운 worker 의 실제 모델을 띄우기 기록에 남기려고 부른다.

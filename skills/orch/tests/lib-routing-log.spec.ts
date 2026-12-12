@@ -11,7 +11,8 @@ let f: ReturnType<typeof fixture>
 beforeEach(() => { f = fixture(); f.history(launch()); f.config() })
 afterEach(() => f.close())
 
-test('필수 관측값과 요청·effective·행을 보존하며 본문과 비용은 남기지 않는다', async () => {
+test('필수 관측값과 PR 제목, 요청·effective·행을 보존하며 본문과 비용은 남기지 않는다', async () => {
+  f.state.pr.title = '목록에 보일 PR 제목'
   f.state.inbox['run:run_a'] = [msg('ready', { body: `준비됨 #7, head ${'a'.repeat(40)}` })]
   f.save()
   f.usage('codex', [{ firstTimestamp: '2026-11-06T01:01:00Z', primaryWorktreeId: 'wt_a', totalInputTokens: 100, totalCachedInputTokens: 40, totalOutputTokens: 30 }])
@@ -20,6 +21,7 @@ test('필수 관측값과 요청·effective·행을 보존하며 본문과 비�
   assert.equal(row.version, 1)
   assert.equal(row.outcome, 'merged')
   assert.equal(row.repo, 'test/repo')
+  assert.equal(row.pr_title, '목록에 보일 PR 제목')
   assert.equal(row.closed_at, null)
   assert.equal(row.task_row, 'impl-explore')
   assert.equal(row.dispatches[0].opened_pr, true)
