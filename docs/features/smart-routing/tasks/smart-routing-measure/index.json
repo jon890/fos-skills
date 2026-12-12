@@ -1,0 +1,66 @@
+{
+  "name": "smart-routing-measure",
+  "description": "실측 모델 추천 PR 1: 제공자별 토큰 판독, Grok 토큰, 리뷰 회차, 단가표, 작업별 한도 비율",
+  "pr_scope": "스펙 PR 1(측정 보강)을 끝낸다. 토큰 판독기를 등록표로 바꾸고 Codex 4배 판독과 Claude 하위 에이전트 누락을 고친다. Grok 토큰, 리뷰 회차, 단가표, 한도 주기와 작업별 한도 비율, orch routing tasks 를 더한다.",
+  "deferred": [
+    {
+      "what": "로컬 대시보드(스펙 REQ6~REQ15, REQ21)",
+      "why": "스펙 DECISION11 의 PR 순서",
+      "after": "이 PR 머지"
+    },
+    {
+      "what": "추천 점수와 지시서 검사 연동(스펙 REQ16~REQ20)",
+      "why": "스펙 DECISION11 의 PR 순서",
+      "after": "로컬 대시보드 PR 머지"
+    }
+  ],
+  "status": "pending",
+  "created_at": "2026-12-12",
+  "spec": "docs/features/smart-routing/spec.md",
+  "design": "docs/features/smart-routing/design.md",
+  "verification_plan": "verification-plan.md",
+  "requirements": [
+    "REQ1",
+    "REQ2",
+    "REQ3",
+    "REQ4",
+    "REQ5"
+  ],
+  "total_phases": 4,
+  "current_phase": 1,
+  "phases": [
+    {
+      "number": 1,
+      "file": "phase-01.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ4"
+      ]
+    },
+    {
+      "number": 2,
+      "file": "phase-02.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ1",
+        "REQ2"
+      ]
+    },
+    {
+      "number": 3,
+      "file": "phase-03.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ3"
+      ]
+    },
+    {
+      "number": 4,
+      "file": "phase-04.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ5"
+      ]
+    }
+  ]
+}
