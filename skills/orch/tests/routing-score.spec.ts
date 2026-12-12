@@ -7,7 +7,7 @@ import type { Candidate, Summary, Value } from '../scripts/core/routing-candidat
 const v = (value: number): Value => ({ value })
 const none = (reason: string): Value => ({ value: null, reason })
 function cand(model: string, over: Partial<Summary> = {}): Candidate {
-  const base: Summary = { prs: 10, merged: 8, cost_prs: 10, cost_per_pr: v(4), merge_minutes_median: v(60), limit_share_per_pr: v(1),
+  const base: Summary = { prs: 10, merged: 8, cost_prs: 10, cost_token_missing_prs: 0, cost_per_pr: v(4), merge_minutes_median: v(60), limit_share_per_pr: v(1),
     ci_failures_per_pr: v(0.2), severe_per_pr: v(0.5), redispatch_ratio: v(0.1) }
   return { agent: 'codex', model, effort: null, in_table: true, ...base, ...over, by_size: {}, by_repo: {} }
 }

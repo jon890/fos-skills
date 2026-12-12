@@ -7,7 +7,7 @@
 //     ROUTING-RECOMMEND row=<행> rank=<순위|-> candidate="<에이전트 모델 effort>" verdict=<판정|-> score=<점수|-> prs=<PR 수> merged=<머지 수>
 //         cost_per_pr_usd=<값|이유> merge_minutes_median=<값|이유> limit_share_pct=<값|이유> ci_failures_per_pr=<값|이유>
 //         severe_per_pr=<값|이유> redispatch_ratio=<값|이유> limit=<ok|exhausted|unknown> top=<yes|no>   (실제로는 한 줄)
-//     단가를 모르는 조각이 있으면 cost_missing=<건수> 를 붙인다.
+//     누락은 토큰 없는 PR 수(cost_token_missing_prs)와 단가 없는 조각 수(cost_missing)로 센다.
 //     ROUTING-RECOMMEND-TOP row=<행> candidate="<1등>"   또는   ROUTING-RECOMMEND-TOP row=<행> none
 //     판정은 "측정 부족", "품질 하한 미달", "단가 없음", "비용 모름", "머지 없음" 이다. 한도 소진 후보는 순위를 받지만 top 이 아니다.
 // 종료 코드: 0 성공, 1 읽기 실패, 2 사용법 오류(--row 가 없거나 모델 표에 없는 행).
@@ -31,6 +31,7 @@ export function line(row: string, c: Ranked): string {
     `score=${c.score === null ? '-' : Number(c.score.toFixed(3))}`, `prs=${c.prs}`, `merged=${c.merged}`, `cost_per_pr_usd=${show(c.cost_per_pr, 4)}`,
     `merge_minutes_median=${show(c.merge_minutes_median, 1)}`, `limit_share_pct=${show(c.limit_share_per_pr, 3)}`, `ci_failures_per_pr=${show(c.ci_failures_per_pr, 2)}`,
     `severe_per_pr=${show(c.severe_per_pr, 2)}`, `redispatch_ratio=${show(c.redispatch_ratio, 2)}`, `limit=${c.limit}`, `top=${c.top ? 'yes' : 'no'}`,
+    ...(c.cost_token_missing_prs ? [`cost_token_missing_prs=${c.cost_token_missing_prs}`] : []),
     ...(c.cost_per_pr.missing ? [`cost_missing=${c.cost_per_pr.missing}`] : [])].join(' ')
 }
 

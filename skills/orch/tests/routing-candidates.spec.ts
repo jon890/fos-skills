@@ -49,9 +49,13 @@ test('다시 띄운 dispatch 비용은 그 dispatch 후보에 붙고 머지는 P
 })
 
 test('일부 dispatch 만 토큰이 있는 PR 은 비용 분자와 분모에서 통째로 빠진다', () => {
-  const partial = pr({}, [{ dispatch: 'a', at: '2026-12-10T07:00:00Z', effective: opus, tokens: null }, { dispatch: 'b', at: '2026-12-10T08:00:00Z', effective: opus, opened_pr: true, tokens: M(9_000_000) }])
-  const got = values([pr(), partial])[0]
+  const partial = pr({}, [{ dispatch: 'a', at: '2026-12-10T07:00:00Z', effective: sol, tokens: null }, { dispatch: 'b', at: '2026-12-10T08:00:00Z', effective: opus, opened_pr: true, tokens: M(9_000_000) }])
+  const [got, earlier] = values([pr(), partial])
   assert.equal(got.prs, 2)
+  assert.equal(got.cost_token_missing_prs, 1)
+  assert.equal(earlier.cost_token_missing_prs, 1)
+  assert.equal(earlier.by_repo[partial.repo].cost_token_missing_prs, 1)
+  assert.equal(got.cost_per_pr.missing, undefined)
   assert.equal(got.cost_prs, 1)
   assert.deepEqual(got.cost_per_pr, { value: 5 })
 })

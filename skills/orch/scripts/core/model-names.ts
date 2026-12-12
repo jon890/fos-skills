@@ -53,6 +53,16 @@ export function sameFamily(a: string | null | undefined, b: string | null | unde
   return !!left && !!right && left.provider === right.provider && left.family === right.family
 }
 
+export const canonicalEffort = (effort: string | null | undefined): string | null =>
+  !effort || effort === '기본' ? null : effort
+
+type CandidateWorker = { agent: string | null; model: string | null; effort: string | null }
+
+export function sameCandidate(a: CandidateWorker, b: CandidateWorker): boolean {
+  return a.agent === b.agent && canonicalModel(a.model) === canonicalModel(b.model)
+    && canonicalEffort(a.effort) === canonicalEffort(b.effort)
+}
+
 // 모델은 같은 계열이면 세대가 달라도 같은 worker 로 본다. 띄울 때 launch-worker 가 그 계열의 최신 세대로 바꾼다(lib/model-generation.ts).
 // 계열을 모르는 모델(grok 같은 것)은 모델 ID 가 같아야 한다
 export function sameWorker(a: { agent: string | null; model: string | null; effort: string | null },

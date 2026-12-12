@@ -60,3 +60,19 @@ test('단가를 모르는 모델은 빠진 건수를 표시하고 같은 계열�
   assert.match(result.stdout, /candidate="codex gpt-6-sol low".*cost_per_pr_usd="단가 없음".*cost_missing=1/)
   assert.match(result.stdout, /candidate="codex gpt-6\.2-sol low".*cost_per_pr_usd=[\d.]+ .*top=no$/m)
 })
+
+test('토큰이 없는 PR 건수는 단가가 없는 조각 수와 별도로 일반 출력과 JSON에 나타난다', () => {
+  const worker = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'low' }
+  const known = record(1, worker)
+  const absent = record(2, worker)
+  const rows = [known, { ...absent, tokens: null, dispatches: absent.dispatches.map(d => ({ ...d, tokens: null })) }]
+  const plain = cli(['--row', 'impl-planned'], rows)
+  assert.equal(plain.status, 0, plain.stderr)
+  assert.match(plain.stdout, /candidate="codex gpt-6\.2-sol low".*cost_per_pr_usd=2.*cost_token_missing_prs=1/)
+  assert.doesNotMatch(plain.stdout, /cost_missing=/)
+  const json = cli(['--row', 'impl-planned', '--json'], rows)
+  assert.equal(json.status, 0, json.stderr)
+  const candidate = JSON.parse(json.stdout).candidates.find((c: { model: string }) => c.model === worker.model)
+  assert.equal(candidate.cost_token_missing_prs, 1)
+  assert.deepEqual(candidate.cost_per_pr, { value: 2 })
+})

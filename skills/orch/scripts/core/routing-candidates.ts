@@ -13,7 +13,7 @@
 // 한도 비율: 머지 PR 마다 그 후보가 맡은 dispatch 의 비율을 더해 평균을 낸다. 해당 후보의 비율을 모르는 PR 은 평균에서 뺀다.
 // 품질 값(DECISION30): CI 실패 수 평균, 첫 리뷰 심각 지적 평균(표 리뷰는 P1+P2, 배지는 P0+P1), 다시 띄운 PR 비율(dispatch 가 둘 이상인 PR).
 // 참고 값: 크기 구간(small, medium, large)별, 저장소별로 같은 요약을 낸다. 순위에는 쓰지 않는다(REQ11, DECISION15, DECISION35).
-import { canonicalModel } from './model-names.ts'
+import { canonicalEffort, canonicalModel, sameCandidate } from './model-names.ts'
 import { NO_PRICE, NO_TOKENS, recordCost, tokenCost, type Prices, type Tokens } from './task-cost.ts'
 import { addShare, type Share } from './limit-share.ts'
 
@@ -36,16 +36,15 @@ export type CandidateRecord = {
   minutes_waiting_user?: number | null; minutes_waiting_user_to_end?: number | null
 }
 export type Summary = {
-  prs: number; merged: number; cost_prs: number; cost_per_pr: Value; merge_minutes_median: Value
+  prs: number; merged: number; cost_prs: number; cost_token_missing_prs: number; cost_per_pr: Value; merge_minutes_median: Value
   limit_share_per_pr: Value; ci_failures_per_pr: Value; severe_per_pr: Value; redispatch_ratio: Value
 }
 export type Candidate = Worker & { in_table: boolean } & Summary & { by_size: Record<string, Summary>; by_repo: Record<string, Summary> }
 
 const ms = (v: string | null | undefined) => typeof v === 'string' ? Date.parse(v) : NaN
 const endOf = (r: CandidateRecord) => ms(r.merged_at ?? r.closed_at)
-const effortOf = (e: string | null | undefined) => !e || e === '기본' ? null : e
 export function workerOf(d: Dispatch): Worker {
-  return { agent: d.effective?.agent ?? d.agent ?? null, model: canonicalModel(d.effective?.model ?? d.model ?? null), effort: effortOf(d.effective?.effort ?? d.effort) }
+  return { agent: d.effective?.agent ?? d.agent ?? null, model: canonicalModel(d.effective?.model ?? d.model ?? null), effort: canonicalEffort(d.effective?.effort ?? d.effort) }
 }
 export const openerOf = (r: CandidateRecord): Dispatch | undefined => r.dispatches.find(d => d.opened_pr) ?? r.dispatches[0]
 
@@ -101,7 +100,7 @@ type Cost = { pr: CandidateRecord; cost: number | null; reason?: string }
 type PrShares = Map<CandidateRecord, Share>
 
 // 후보 하나에 붙는 PR, 비용 조각, 한도 비율을 요약한다
-function summarize(opened: CandidateRecord[], costs: Cost[], shares: PrShares): Summary {
+function summarize(opened: CandidateRecord[], costs: Cost[], shares: PrShares, missingTokens: CandidateRecord[]): Summary {
   const merged = opened.filter(r => r.outcome === 'merged')
   const known = new Set(costs.filter(c => c.cost !== null).map(c => c.pr))
   const costMerged = merged.filter(r => known.has(r))
@@ -114,7 +113,7 @@ function summarize(opened: CandidateRecord[], costs: Cost[], shares: PrShares): 
   const knownShares = [...shares.values()].flatMap(s => s.value === null ? [] : [s.value])
   return {
     prs: opened.length, merged: merged.length, cost_prs: known.size,
-    cost_per_pr,
+    cost_per_pr, cost_token_missing_prs: missingTokens.length,
     merge_minutes_median: med === null ? { value: null, reason: merged.length ? NO_RECORD : NO_MERGE } : { value: med },
     limit_share_per_pr: avg(knownShares, merged.length || shares.size ? '한도 모름' : NO_MERGE),
     ci_failures_per_pr: avg(opened.flatMap(r => typeof r.ci_failures === 'number' ? [r.ci_failures] : [])),
@@ -125,15 +124,16 @@ function summarize(opened: CandidateRecord[], costs: Cost[], shares: PrShares): 
 
 export function candidateValues(records: CandidateRecord[], table: Worker[], row: string, opts: Opts): Candidate[] {
   const inWindow = records.filter(r => r.task_row === row && endOf(r) <= opts.now && endOf(r) > opts.now - WINDOW_MS)
-  const workers: Array<Worker & { in_table: boolean }> = table.map(w => ({ ...w, model: canonicalModel(w.model), effort: effortOf(w.effort), in_table: true }))
+  const workers: Array<Worker & { in_table: boolean }> = table.map(w => ({ ...w, model: canonicalModel(w.model), effort: canonicalEffort(w.effort), in_table: true }))
   const keyOf = (w: Worker): number => {
-    let i = workers.findIndex(c => c.agent === w.agent && c.model === w.model && c.effort === w.effort)
+    let i = workers.findIndex(c => sameCandidate(c, w))
     if (i < 0) { workers.push({ ...w, in_table: false }); i = workers.length - 1 }
     return i
   }
   const opened = new Map<number, CandidateRecord[]>()
   const costs = new Map<number, Cost[]>()
   const shares = new Map<number, PrShares>()
+  const missingTokens = new Map<number, CandidateRecord[]>()
   for (const r of inWindow) {
     const opener = openerOf(r)
     if (!opener) continue
@@ -151,7 +151,13 @@ export function candidateValues(records: CandidateRecord[], table: Worker[], row
       }
     }
     const split = splitCost(r, opts.prices, opts.factor)
-    if ('reason' in split) continue
+    if ('reason' in split) {
+      const affected = r.dispatches.some(d => d.tokens)
+        ? new Set(r.dispatches.map(d => keyOf(workerOf(d))))
+        : new Set([k])
+      for (const pk of affected) missingTokens.set(pk, [...missingTokens.get(pk) ?? [], r])
+      continue
+    }
     for (const part of split.parts) {
       const pk = keyOf(part.worker)
       costs.set(pk, [...costs.get(pk) ?? [], { pr: r, cost: part.cost, reason: part.reason }])
@@ -160,13 +166,14 @@ export function candidateValues(records: CandidateRecord[], table: Worker[], row
   return workers.map((w, i) => {
     const own = opened.get(i) ?? []
     const ownCosts = costs.get(i) ?? []
+    const ownMissing = missingTokens.get(i) ?? []
     const ownShares = shares.get(i) ?? new Map<CandidateRecord, Share>()
     const group = <K extends string>(key: (r: CandidateRecord) => K | null) => {
       const out: Record<string, Summary> = {}
-      const keys = new Set([...own, ...ownShares.keys()].map(key).filter((k): k is K => !!k))
-      for (const k of keys) out[k] = summarize(own.filter(r => key(r) === k), ownCosts.filter(c => key(c.pr) === k), new Map([...ownShares].filter(([r]) => key(r) === k)))
+      const keys = new Set([...own, ...ownMissing, ...ownShares.keys()].map(key).filter((k): k is K => !!k))
+      for (const k of keys) out[k] = summarize(own.filter(r => key(r) === k), ownCosts.filter(c => key(c.pr) === k), new Map([...ownShares].filter(([r]) => key(r) === k)), ownMissing.filter(r => key(r) === k))
       return out
     }
-    return { ...w, ...summarize(own, ownCosts, ownShares), by_size: group(r => r.size?.bucket ?? null), by_repo: group(r => r.repo) }
+    return { ...w, ...summarize(own, ownCosts, ownShares, ownMissing), by_size: group(r => r.size?.bucket ?? null), by_repo: group(r => r.repo) }
   })
 }

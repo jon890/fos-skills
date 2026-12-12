@@ -69,6 +69,14 @@ const why = (v) => el('span', { class: 'why' }, v.reason)
 function withMissing(content, missing) {
   return missing ? el('span', {}, content, el('span', { class: 'tok' }, ` (빠진 ${missing}건)`)) : content
 }
+function candidateCost(x) {
+  const { missing, ...cost } = x.cost_per_pr
+  const notes = []
+  if (x.cost_token_missing_prs) notes.push(`토큰 누락 PR ${x.cost_token_missing_prs}건`)
+  if (missing) notes.push(`단가 누락 조각 ${missing}건`)
+  const value = show(cost, usd)
+  return notes.length ? el('span', {}, value, el('span', { class: 'tok' }, ` · ${notes.join(' · ')}`)) : value
+}
 function show(v, fmt) {
   if (v == null) return '-'
   if (isMissing(v)) return withMissing(why(v), v.missing)
@@ -128,13 +136,13 @@ function candidates(c) {
       x.limit === 'exhausted' ? el('span', { class: 'why' }, ' 한도 소진') : x.limit === 'unknown' ? el('span', { class: 'tok' }, ' 한도 모름') : null)
   const main = table(['후보', 'PR 수', '머지', 'PR 하나 비용', '머지까지 시간 중앙값', 'PR 하나 한도 비율', 'CI 실패/PR', '심각 지적/PR', '다시 띄운 비율', '순위'],
     c.candidates.map(x => el('tr', {}, el('td', {}, name(x)), el('td', { class: 'n' }, x.prs), el('td', { class: 'n' }, x.merged),
-      el('td', { class: 'n' }, show(x.cost_per_pr, usd)), el('td', { class: 'n' }, show(x.merge_minutes_median, mins)), el('td', { class: 'n' }, show(x.limit_share_per_pr, pctRaw)),
+      el('td', { class: 'n' }, candidateCost(x)), el('td', { class: 'n' }, show(x.merge_minutes_median, mins)), el('td', { class: 'n' }, show(x.limit_share_per_pr, pctRaw)),
       el('td', { class: 'n' }, show(x.ci_failures_per_pr, ratio)), el('td', { class: 'n' }, show(x.severe_per_pr, ratio)), el('td', { class: 'n' }, show(x.redispatch_ratio, pct)),
       el('td', {}, rank(x)))))
   const sizes = ['small', 'medium', 'large']
   const bySize = table(['후보', ...sizes.flatMap(s => [`${{ small: '작음', medium: '중간', large: '큼' }[s]} 비용`, '시간'])],
     c.candidates.map(x => el('tr', {}, el('td', {}, name(x)), sizes.flatMap(s => x.by_size[s]
-      ? [el('td', { class: 'n' }, show(x.by_size[s].cost_per_pr, usd)), el('td', { class: 'n' }, show(x.by_size[s].merge_minutes_median, mins))]
+      ? [el('td', { class: 'n' }, candidateCost(x.by_size[s])), el('td', { class: 'n' }, show(x.by_size[s].merge_minutes_median, mins))]
       : [el('td', { class: 'n' }, '-'), el('td', { class: 'n' }, '-')]))))
   return [el('div', {}, '모델 표 행 ', pick), el('p', { class: 'note' }, c.note), main,
     el('h2', {}, '크기 구간별 참고 값', el('span', { class: 's' }, '순위에는 쓰지 않는다')), bySize]
