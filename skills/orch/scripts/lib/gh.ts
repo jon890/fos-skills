@@ -87,8 +87,12 @@ function networkHost(args: string[], opts: GhOptions, origin: string): string {
     ?? (args.includes(name) ? args[args.indexOf(name) + 1] : undefined)
   if (args[0] === 'api') return option('--hostname') || opts.host || process.env.GH_HOST || 'github.com'
   const selectedRepo = option('--repo') ?? option('-R') ?? (opts.repoFromCwd ? undefined : process.env.GH_REPO)
-  const remoteHost = origin.match(/^\w+:\/\/(?:[^@/]+@)?([^/:]+)/)?.[1] ?? origin.match(/^(?:[^@/:]+@)?([^/:]+):[^/]/)?.[1]
-  return selectedRepo?.match(/^([^/]+)\/[^/]+\/[^/]+$/)?.[1] || opts.host || process.env.GH_HOST || remoteHost || 'github.com'
+  return selectedRepo?.match(/^([^/]+)\/[^/]+\/[^/]+$/)?.[1] || opts.host || process.env.GH_HOST || remoteHost(origin) || 'github.com'
+}
+
+// 원격 URL(https://<호스트>/... 또는 git@<호스트>:...)의 호스트. 읽지 못하면 undefined 다.
+export function remoteHost(origin: string): string | undefined {
+  return origin.match(/^\w+:\/\/(?:[^@/]+@)?([^/:]+)/)?.[1] ?? origin.match(/^(?:[^@/:]+@)?([^/:]+):[^/]/)?.[1]
 }
 
 export function gh(args: string[], opts: GhOptions = {}): RunResult {

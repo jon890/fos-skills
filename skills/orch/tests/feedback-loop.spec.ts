@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { collectFeedback, feedbackRepos, localFeedbackCount, notifyFeedback, releasedVersion, versionResult } from '../scripts/lib/feedback-loop.ts'
+import { collectFeedback, feedbackRepos, localFeedbackCount, notifyFeedback, prResult, releasedVersion, versionResult } from '../scripts/lib/feedback-loop.ts'
 import { duplicateOf, parse, render } from '../scripts/lib/feedback.ts'
 
 let root: string, core: string, local: string, merged: string
@@ -36,13 +36,15 @@ beforeEach(() => {
   const gh = join(root, 'gh')
   writeFileSync(gh, '#!/usr/bin/env node\nconst pr=process.argv[4];if(pr==="5")process.exit(1);process.stdout.write(JSON.stringify(pr==="3"?{state:"CLOSED"}:pr==="4"?{state:"OPEN"}:{state:"MERGED",mergeCommit:{oid:process.env.FEEDBACK_MERGED_SHA}}))\n')
   chmodSync(gh, 0o755)
-  process.env.ORCH_FEEDBACK_GH = gh
+  process.env.GH = gh
   process.env.FEEDBACK_MERGED_SHA = merged
 })
 afterEach(() => {
-  delete process.env.ORCH_FEEDBACK_GH
+  delete process.env.GH
   delete process.env.FEEDBACK_MERGED_SHA
   delete process.env.ORCA
+  delete process.env.GH_HOST
+  delete process.env.GH_REPO
   rmSync(root, { recursive: true, force: true })
 })
 
@@ -70,11 +72,11 @@ test('PR 머지 뒤 실제 version 변경 commit이 있어야 알림 대상으�
   const mineAccepted = candidate(local, 'mine-accepted', '채택 #2', '이 저장소')
   const repos = [{ name: 'fos-skills', path: core }, { name: 'sample', path: local }]
   const result = collectFeedback(repos)
-  process.env.ORCH_FEEDBACK_GH = join(root, 'missing-gh')
+  process.env.GH = join(root, 'missing-gh')
   assert.equal(localFeedbackCount(core, repos), 2, 'core 보드는 후보와 마지막 분류의 보낼 알림을 센다')
   assert.equal(localFeedbackCount(local, repos), 1, '다른 저장소는 자기 몫 후보만 센다')
   assert.equal(localFeedbackCount(core, repos, Date.now() + 31 * 60 * 1000), 1, '오래된 분류는 보낼 알림에 쓰지 않는다')
-  process.env.ORCH_FEEDBACK_GH = join(root, 'gh')
+  process.env.GH = join(root, 'gh')
   assert.deepEqual(result.rows.map(row => [row.candidate.slug, row.group]).sort(), [
     ['accepted', '보낼 알림'], ['closed', '닫힌 PR'], ['failed', '조회 실패'], ['mine', '저장소 몫'], ['mine-accepted', '저장소 몫'], ['new', '판정할 core 후보'], ['open', 'PR 머지 대기'],
   ])
@@ -86,6 +88,20 @@ test('PR 머지 뒤 실제 version 변경 commit이 있어야 알림 대상으�
   assert.equal(parse(readFileSync(coreFile, 'utf8'))?.values.상태, '반영됨 #2 (1.1.0)')
   assert.equal(parse(readFileSync(mineAccepted, 'utf8'))?.values.상태, '채택 #2', '저장소 몫은 원래 저장소 doctor가 처리한다')
   assert.equal(collectFeedback(repos).rows.find(row => row.candidate.slug === 'accepted')?.group, '받은 알림')
+})
+
+test('셸의 GH_HOST 가 다른 호스트여도 PR 은 저장소 origin 호스트로 조회한다', () => {
+  const gh = join(root, 'gh-host')
+  writeFileSync(gh, '#!/usr/bin/env node\nif(process.env.GH_HOST!=="github.com"||process.env.GH_REPO){process.stderr.write("wrong host "+process.env.GH_HOST);process.exit(1)}\nprocess.stdout.write(JSON.stringify({state:"MERGED",mergeCommit:{oid:process.env.FEEDBACK_MERGED_SHA}}))\n')
+  chmodSync(gh, 0o755)
+  process.env.GH = gh
+  process.env.GH_HOST = 'git.internal.example'
+  process.env.GH_REPO = 'git.internal.example/team/other'
+  git(core, 'remote', 'add', 'origin', 'git@github.com:example/fos-skills.git')
+  assert.deepEqual(prResult(core, 2), { state: 'merged', sha: merged })
+  candidate(local, 'accepted', '채택 #2')
+  const repos = [{ name: 'fos-skills', path: core }, { name: 'sample', path: local }]
+  assert.equal(collectFeedback(repos).rows[0].group, '보낼 알림')
 })
 
 test('반영 PR보다 먼저 오른 version은 알림 조건을 채우지 않는다', () => {

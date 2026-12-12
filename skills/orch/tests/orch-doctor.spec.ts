@@ -1193,12 +1193,12 @@ describe('저장소 판정', () => {
     write(gh, '#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({state:"MERGED",mergeCommit:{oid:"test"}}))\n')
     chmodSync(gh, 0o755)
     const args = ['--skip-version', '--skip-questions', '--skill-dir', skill]
-    const r = doctor(args, { env: { ORCH_FEEDBACK_GH: gh } })
+    const r = doctor(args, { env: { GH: gh } })
     assert.equal(r.code, 0, r.stderr)
     assert.match(r.stdout, /FEEDBACK-NOTICE 저장소 설정 고침: 저장소 PR #123 머지됨/)
     assert.equal(existsSync(join(dir, 'accepted.md')), false)
     assert.equal(existsSync(join(tmp, 'feedback-trash', basename(tmp), 'accepted.md')), true)
-    assert.doesNotMatch(doctor(args, { env: { ORCH_FEEDBACK_GH: gh } }).stdout, /FEEDBACK-NOTICE/)
+    assert.doesNotMatch(doctor(args, { env: { GH: gh } }).stdout, /FEEDBACK-NOTICE/)
   })
 
   test('개선 후보의 깨진 링크는 건너뛰고 doctor 가 나머지 검사를 계속한다', () => {
