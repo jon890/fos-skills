@@ -18,6 +18,8 @@
 import { constants } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { readFileSync } from 'node:fs'
+import { launchSkipsPr } from '../../lib/completion.ts'
 import { git } from '../../lib/git.ts'
 import { handoffHold } from '../../lib/handoff-hold.ts'
 import { launchHistory, recordHistory } from '../../lib/launch-history.ts'
@@ -104,6 +106,17 @@ function probeStarted(repo: string, run: string, row: LaunchWait, result: RunRes
   }
 }
 
+// 대기 항목 인자에 --no-pr 이 있는가. -- 뒤 전달 인자는 보지 않고, 고유 접두(lib/args.ts 가 받는 줄임)도 같은 옵션이다
+export function noPrArg(args: string[]): boolean {
+  const split = args.includes('--') ? args.indexOf('--') : args.length
+  return args.slice(0, split).some((word) => word.length > '--no-'.length && '--no-pr'.startsWith(word))
+}
+
+function specText(spec: string | null): string {
+  if (!spec) return ''
+  try { return readFileSync(spec, 'utf8') } catch { return '' }
+}
+
 // 찾은 dispatch 의 띄우기 기록을 남긴다. 이미 있으면 그대로 둔다. 기록에 실패해도 시작됨 알림은 보낸다
 function recordFound(repo: string, run: string, row: LaunchWait, found: Json, worktree: string, result: RunResult): string {
   const dispatch = text(found.dispatchId) as string
@@ -111,6 +124,8 @@ function recordFound(repo: string, run: string, row: LaunchWait, found: Json, wo
     if (readLaunch(repo, dispatch) || launchHistory(repo).some((entry) => entry.dispatch === dispatch)) return '띄우기 기록은 이미 있다'
     const head = git(worktree, ['symbolic-ref', '--short', 'HEAD'])
     const launch = {
+      // 정상 띄우기와 같은 판정으로 PR 없는 작업을 남긴다. 빠지면 완료 감시가 그 완료 보고를 PR 작업으로 보고 되돌린다
+      ...(launchSkipsPr(noPrArg(row.args), specText(row.spec)) ? { completion: 'none' as const } : {}),
       dispatch, task: text(found.taskId), terminal: text(found.agentTerminalHandle), worktree,
       run: text(found.runId) ?? run, spec: row.spec, branch: head.code === 0 ? head.stdout.trim() || null : null,
     }

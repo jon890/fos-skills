@@ -10,7 +10,7 @@ import { admitLaunch, deferLaunch, dropLaunchWait, dropLaunchWaitsOfItem, editLa
 import { reserveWorker } from '../scripts/lib/machine-capacity.ts'
 import { runAsync, scriptCommand } from '../scripts/lib/proc.ts'
 import { acquireQueueLock, releaseQueueLock } from '../scripts/lib/queue-lock.ts'
-import { exitText, failureText, retryLaunchWaits, startCallWorktree } from '../scripts/loop/steps/launch-queue.ts'
+import { exitText, failureText, noPrArg, retryLaunchWaits, startCallWorktree } from '../scripts/loop/steps/launch-queue.ts'
 import { launchHistory } from '../scripts/lib/launch-history.ts'
 import { readLaunch } from '../scripts/lib/launched.ts'
 
@@ -435,4 +435,22 @@ test('종료 코드 문구는 신호로 끝난 코드에 신호 이름을, 시�
   assert.equal(exitText({ code: 124, stdout: '', stderr: '', timedOut: true }), '종료 코드 124(시간 초과로 끝냄)')
   assert.equal(startCallWorktree({ code: 1, stdout: '', stderr: 'a\nLAUNCH-START-CALL /w/1\nb', timedOut: false }), '/w/1')
   assert.equal(startCallWorktree({ code: 1, stdout: '', stderr: 'a', timedOut: false }), null)
+})
+
+test('끊긴 띄우기의 복구 기록은 --no-pr 로 넣은 요청을 PR 없는 작업으로 남긴다', async () => {
+  const waiting = await admitLaunch(repo, { ...request('nopr'), args: ['--spec', 'nopr.md', '--no-pr', '--name', 'nopr'] })
+  assert.ok('id' in waiting)
+  process.env.ORCH_CAPACITY_FORCE = 'open'
+  const worktree = join(root, 'wt-nopr')
+  mkdirSync(worktree)
+  await retryLaunchWaits(repo, 'run_a', {
+    notify: () => ({ ok: true, id: 'sent' }),
+    replay: async () => interrupted(worktree),
+    workers: () => ({ ok: true, rows: [liveRow(worktree)] }),
+  })
+  assert.equal(readLaunch(repo, 'ctx_live')?.completion, 'none')
+  // -- 뒤의 전달 인자와 다른 옵션은 --no-pr 로 보지 않고, 고유 접두는 같은 옵션으로 본다
+  assert.equal(noPrArg(['--spec', 'a.md', '--', '--no-pr']), false)
+  assert.equal(noPrArg(['--no-p']), true)
+  assert.equal(noPrArg(['--no-']), false)
 })
