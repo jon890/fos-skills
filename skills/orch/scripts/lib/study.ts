@@ -58,10 +58,8 @@ export function statusOf(value: string): Status | null {
   return null
 }
 
-export function sameTopic(a: string, b: string): boolean {
-  const norm = (s: string) => s.normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase()
-  return norm(a) === norm(b)
-}
+// 같은 주제 판정은 지식 후보와 함께 쓰려고 core 로 옮겼다
+export { sameTopic } from '../core/topic.ts'
 
 export function validSlug(slug: string): boolean {
   return slug.length <= SLUG_MAX && SLUG.test(slug)
