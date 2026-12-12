@@ -24,7 +24,7 @@ import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { captured, handoffCommit, handoffEnv, Refused, sendHandoff, syncHandoffs, type Env } from '../board/board-handoff.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
 import {
-  candidates, decided, dueFeatures, eligibility, hasDesignSection, pickInstance, repoDistribute, retryAction, specLocalRefs, summaryHead, summaryText,
+  candidates, dueFeatures, eligibility, pickInstance, repoDistribute, retryAction, specLocalRefs, summaryHead, summaryText,
   type Facts, type Instance, type MachineDistribute, type Refusal, type Waiting,
 } from '../core/distribute.ts'
 import { specGoal } from '../core/issue-text.ts'
@@ -45,9 +45,7 @@ import { agentOf } from './multi-mac/orca-wrapper.ts'
 import { allowedPeers, judgeOrca, loadMachinePolicy, loadRepoConfig, orcaCall, repoConfigPath, repoIdentity, type RepoPeer } from './multi-mac-policy.ts'
 import { ensure, orchDir, pathOf } from './paths.ts'
 import { matchedEntry, readPrivateWords } from './private-words.ts'
-import { readSpecFrontmatter } from './spec-frontmatter.ts'
 import { acquireQueueLock, releaseQueueLock } from './queue-lock.ts'
-import { confirmProblem } from './spec-confirm.ts'
 import { defaultBranch } from './test-times.ts'
 
 export type Notice = { kind: string; text: string }
@@ -308,21 +306,18 @@ function factsOf(repo: string, id: string, item: Item, waiting: Waiting): Facts 
   }
 }
 
-// 기준 브랜치의 기능 스펙. 로컬 워크트리의 문서는 보지 않는다. 받는 쪽도 같은 기준 브랜치에서 읽기 때문이다
-function baseSpec(repo: string, item: Item): { text: string | null; hasDesign: boolean } {
+// 기준 브랜치의 기능 스펙. 로컬 워크트리의 문서는 보지 않는다. 받는 쪽도 같은 기준 브랜치에서 읽기 때문이다. 인계 요약의 목표 문장에만 쓴다
+function baseSpec(repo: string, item: Item): string | null {
   const folder = typeof item.feature === 'string' ? item.feature.replace(/\/+$/, '') : ''
-  if (!folder) return { text: null, hasDesign: false }
+  if (!folder) return null
   const featureRepo = featureRepoOf(repo, item)
-  const base = `origin/${defaultBranch(featureRepo)}`
-  const spec = git(featureRepo, ['show', `${base}:${folder}/spec.md`])
-  if (spec.code !== 0) return { text: null, hasDesign: false }
-  const design = git(featureRepo, ['cat-file', '-e', `${base}:${folder}/design.md`])
-  return { text: spec.stdout, hasDesign: design.code === 0 || hasDesignSection(spec.stdout) }
+  const spec = git(featureRepo, ['show', `origin/${defaultBranch(featureRepo)}:${folder}/spec.md`])
+  return spec.code === 0 ? spec.stdout : null
 }
 
 // 세기, 고르기, 예약을 머신 공용 잠금 안에서 한다. 두 저장소의 루프가 같은 인스턴스를 함께 골라도 상한을 넘지 않는다.
 // 같은 기능의 예약이 남아 있으면 그 인스턴스를 그대로 쓴다(이슈를 만든 뒤 송신 전에 멈춘 틱을 이어 간다)
-export function reserveInstance(list: Instance[], key: string, item: string, isDecided: boolean, now: number): { instance: Instance } | Refusal {
+export function reserveInstance(list: Instance[], key: string, item: string, now: number): { instance: Instance } | Refusal {
   return editLedger((ledger) => {
     const mine = openRow(ledger, key, item)
     if (mine?.handoff) return { reason: 'handoff', text: `넘김 장부에 인계 ${mine.handoff} 가 끝나지 않았다` }
@@ -335,7 +330,7 @@ export function reserveInstance(list: Instance[], key: string, item: string, isD
       }
       ledger.rows.splice(ledger.rows.indexOf(mine), 1)
     }
-    const choice = pickInstance(list, openCounts(ledger), isDecided)
+    const choice = pickInstance(list, openCounts(ledger))
     if ('instance' in choice) ledger.rows.push({ instance: choice.instance.id, repo: key, item, recordedAt: new Date(now).toISOString() })
     return choice
   })
@@ -390,14 +385,6 @@ function localPathCheck(repo: string): (path: string) => boolean {
   }
 }
 
-// 프론트매터 loop.none 이 비어 있지 않은 지시서만 작은 고침이다. 옛 형식과 깨진 프론트매터는 아니다
-function isLoopNone(text: string): boolean {
-  const read = readSpecFrontmatter(text)
-  if (read.format !== 'frontmatter') return false
-  const none = read.meta.loop.none
-  return typeof none === 'string' && none.trim() !== ''
-}
-
 type Attempt = { sent: true; notice: Notice } | { sent: false; refusal: Refusal }
 
 async function handOver(env: Env, plan: Extract<Plan, { state: 'on' }>, waiting: Waiting, now: number, log: (line: string) => void): Promise<Attempt> {
@@ -422,7 +409,7 @@ async function handOver(env: Env, plan: Extract<Plan, { state: 'on' }>, waiting:
     if (!(e instanceof Refused) && !(e instanceof ClaimError)) throw e
     return held(e instanceof Refused ? 'unpushed' : 'remote', oneLine(e))
   }
-  // 지시서를 읽지 못하면 작은 고침이 아니다. 이미 결정이 끝난 기능은 본문 없이 넘긴다. 비공개 낱말은 예약과 이슈보다 먼저 멈춘다
+  // 지시서를 읽지 못하면 본문 없이 넘긴다. 받는 쪽이 이슈와 기준 브랜치의 스펙으로 지시서를 쓴다. 비공개 낱말은 예약과 이슈보다 먼저 멈춘다
   const launch = launchSpecs(waiting.rows)
   if ('failure' in launch && launch.failure === 'private-words') return held('private-words', '지시서에 비공개 낱말이 있어 넘기지 않는다')
   const texts = 'texts' in launch ? [...new Set(launch.texts)] : []
@@ -430,13 +417,11 @@ async function handOver(env: Env, plan: Extract<Plan, { state: 'on' }>, waiting:
   const isLocal = localPathCheck(repo)
   const local = [...new Set(texts.flatMap((text) => specLocalRefs(text, isLocal)))]
   if (local.length > 0) return held('local-file', `지시서가 이 맥에만 있는 파일(${local[0]}${local.length > 1 ? ` 외 ${local.length - 1}개` : ''})을 가리켜 넘기지 않는다. 내용을 지시서에 옮기거나 저장소에 커밋하면 다음 틱에 다시 본다`)
-  // 기준 브랜치의 스펙은 요약의 목표 문장과, 사람 없는 인스턴스가 받을 수 있는지(REQ18)에 쓴다
+  // 기준 브랜치의 스펙은 요약의 목표 문장에만 쓴다. 사람 없는 인스턴스도 단계와 관계없이 넘긴다(스펙 REQ18)
   const spec = baseSpec(repo, item)
   const stage = waiting.rows.find((row) => row.stage)?.stage ?? null
-  const featureDecided = decided({ stage, specConfirmed: spec.text !== null && confirmProblem(spec.text) === null, hasDesign: spec.hasDesign })
-  const isDecided = featureDecided || (texts.length > 0 && texts.every(isLoopNone))
   const key = repoKey(repo)
-  const picked = reserveInstance(plan.list, key, id, isDecided, now)
+  const picked = reserveInstance(plan.list, key, id, now)
   if (!('instance' in picked)) return { sent: false, refusal: picked }
   const instance = picked.instance
   let recorded = false
@@ -449,7 +434,7 @@ async function handOver(env: Env, plan: Extract<Plan, { state: 'on' }>, waiting:
       if (row) row.issue = issue.issue!
     })
     const head = summaryHead(Math.floor((now - waiting.registeredAt) / 60_000), stage)
-    const full = summaryText(head, spec.text ? specGoal(spec.text) : null, SUMMARY_MAX)
+    const full = summaryText(head, spec ? specGoal(spec) : null, SUMMARY_MAX)
     const summary = summaryProblem(full) ? head : full
     const sent = await locked(lockFile(repo), () => captured(() => sendHandoff(env, id, instance.id, summary, { auto: true, ...(texts.length > 0 ? { specs: texts } : {}) })))
     for (const line of sent.lines) log(line)

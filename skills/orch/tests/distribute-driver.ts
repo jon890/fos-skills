@@ -19,7 +19,7 @@ async function main(argv: string[]): Promise<number> {
     return 0
   }
   if (mode === 'reserve') {
-    const got = reserveInstance([{ id: 'env-b', max: Number(b), unattended: false }], repo, a, true, Date.now())
+    const got = reserveInstance([{ id: 'env-b', max: Number(b) }], repo, a, Date.now())
     process.stdout.write(('instance' in got ? got.instance.id : got.reason) + '\n')
     return 0
   }

@@ -65,3 +65,5 @@ node --test skills/orch/tests/core-decision-blocks.spec.ts skills/orch/tests/cor
 | `skills/orch/tests/core-distribute.spec.ts` | 수정 |
 | `skills/orch/tests/distribute-tick-receive.spec.ts` | 수정 |
 | `skills/orch/tests/distribute-tick.spec.ts` | 수정 |
+| `skills/orch/tests/distribute-driver.ts` | 수정 |
+| `skills/orch/tests/machine-config.spec.ts` | 수정 |
