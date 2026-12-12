@@ -166,7 +166,7 @@ describe('--start, --status, --stop', () => {
 
     assert.equal(out.code, 5, out.stdout + out.stderr)
     assert.match(out.stdout, /^LOOP-START-OTHER-REPO r1 /)
-    assert.match(out.stdout, /루프가 돌고 있다.*ORCH_DIR= orch loop status --repo .*other-repo/)
+    assert.match(out.stdout, /루프가 돌고 있다.*ORCH_DIR= .*\borch(?:\.ts)? loop status --repo .*other-repo/)
     assert.match(out.stdout, /orca orchestration run-create --objective/)
     assert.equal(existsSync(join(repo, '.orch-local', 'state', 'loop-runs', 'r1.json')), false)
     assert.equal(readFileSync(registration, 'utf8'), before)

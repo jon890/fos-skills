@@ -11,6 +11,7 @@
 
 import { join } from 'node:path'
 import { senderOf } from '../../core/message-fields.ts'
+import { orchWord } from '../../lib/commands.ts'
 import { context as questionContext } from '../../lib/completion.ts'
 import { isUserDecision } from '../../lib/decisions.ts'
 import { pathOf } from '../../lib/paths.ts'
@@ -111,8 +112,9 @@ export async function checkQuestions(ctx: StepContext, state: StepState): Promis
       const reason = oneLine(e)
       if (/\bconsumer_fenced\b/.test(reason)) {
         const args = `--repo ${shQuote(ctx.repo)} --run ${shQuote(run)}`
-        const start = `orch loop start ${args}`
-        const restart = runs.length > 1 ? start : `orch loop stop ${args} && ${start}`
+        const orch = orchWord()
+        const start = `${orch} loop start ${args}`
+        const restart = runs.length > 1 ? start : `${orch} loop stop ${args} && ${start}`
         report('questions', 'consumer_fenced', {
           run,
           kind: 'LOOP-QUESTION-FENCED',

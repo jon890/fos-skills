@@ -355,7 +355,7 @@ describe('질문 확인', () => {
     once()
     assert.equal(fenced().length, 1)
     assert.match(String(fenced()[0].text), /consumer_fenced/)
-    assert.match(String(fenced()[0].text), /orch loop stop .* --run r && orch loop start .* --run r/)
+    assert.match(String(fenced()[0].text), /\borch(?:\.ts)? loop stop .* --run r && .*\borch(?:\.ts)? loop start .* --run r/)
     assert.ok(!events().some((line) => line.kind === 'WATCH-ERROR' && String(line.text).startsWith('questions: ')))
     orca({ bound: 'another' })
     once()

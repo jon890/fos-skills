@@ -553,7 +553,7 @@ function keptRuns(): Set<string> {
 function startBindingMismatch(repo: string, run: string): string | null {
   const other = otherLoopRepo(repo, run)
   if (other !== null) {
-    return `LOOP-START-OTHER-REPO ${run} ${shQuote(other)} 에서 이 Run 의 루프가 돌고 있다. 상태 확인(ORCH_DIR= orch loop status --repo ${shQuote(other)}). 이 저장소에서 맡을 새 Run 을 만든다: orca orchestration run-create --objective "<목표>"`
+    return `LOOP-START-OTHER-REPO ${run} ${shQuote(other)} 에서 이 Run 의 루프가 돌고 있다. 상태 확인(ORCH_DIR= ${orchWord()} loop status --repo ${shQuote(other)}). 이 저장소에서 맡을 새 Run 을 만든다: orca orchestration run-create --objective "<목표>"`
   }
   const terminal = process.env.ORCA_TERMINAL_HANDLE
   if (!terminal) return null
