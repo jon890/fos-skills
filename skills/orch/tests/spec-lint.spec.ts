@@ -1113,10 +1113,29 @@ describe('지시서 검사', () => {
   })
 
   test('PR 흐름 허락이 있으면 통과하고, PR 을 연다고 적어도 완료 보고 경고를 내지 않는다', () => {
-    const file = workSpec('opens-ready', '[push, pr-create, review-comment]', { done: ['- PR 을 연다.'] })
+    const file = workSpec('opens-ready', '[push, pr-create, review-comment]', { done: ['- PR 을 연다.', '- PR 이 MERGED 인 것을 확인한다.'] })
     const result = lint([file])
     assert.equal(result.code, 0, result.stdout)
     assert.equal(result.stdout, '')
+  })
+
+  test('완료 기준이 열린 PR 에서 끝나고 사람 머지 표시가 없으면 완료 시점 경고를 내고, MERGED 확인이나 사람 머지 표시가 있으면 조용하다', () => {
+    const PERMS = '[push, pr-create, review-comment]'
+    const open = workSpec('open-only', PERMS, { done: ['- PR 을 Ready 로 열고 merge_ready 를 보낸다.'] })
+    const opened = lint([open])
+    assert.equal(opened.code, 0, opened.stdout)
+    assert.match(opened.stdout, /^open-only\.md:16: 완료 시점: 완료 기준이 PR 을 여는 데서 끝나고 .*merge\.by: human.*MERGED 확인을 적는다$/m)
+    assert.equal(count(opened.stdout, '완료 시점:'), 1, opened.stdout)
+    // 머지 확인 문장, 줄 형식의 사람 머지 문장, 프론트매터 merge.by: human 은 조용하다
+    for (const done of [['- PR 을 열고 머지된 것을 확인한다.'], ['- PR 을 연다.', '- 머지까지 맡는다.']]) {
+      const quiet = workSpec('merged-done', PERMS, { done })
+      assert.doesNotMatch(lint([quiet]).stdout, /완료 시점:/, done.join(' '))
+    }
+    const legacy = spec('spec-human', '허락: push 와 PR 생성(base main)은 사용자가 허락했다.\n머지는 사람이 한다.\n## 완료 기준\n- PR 을 연다.')
+    assert.doesNotMatch(lint([legacy]).stdout, /완료 시점:/)
+    const human = write(join(specs, 'human.md'), readFileSync(open, 'utf8').replace('loop: {none: 테스트}', 'loop: {none: 테스트}\nmerge: {by: human}'))
+    rmSync(open)
+    assert.doesNotMatch(lint([human]).stdout, /완료 시점:/)
   })
 
   test('PR 을 열지 않는 work 지시서는 빈 permissions 를 막지 않고 완료 보고 경고는 유지한다', () => {

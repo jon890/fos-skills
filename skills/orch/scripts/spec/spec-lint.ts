@@ -153,6 +153,11 @@
 //                 완료 기준이 PR 을 연다고 적거나, 프론트매터 work 의 구현 단계면 이 경고를 내지 않는다.
 //                 그 지시서는 PR 을 여는 일인데 빈 permissions 를 PR 없는 일로 읽어 경고하던 오탐이다. 빠진 허락은 「허락」 발견이 막는다.
 //                 경고이고 종료 코드에 넣지 않는다
+//     완료 시점   완료 기준(코드 블록 밖)이 PR 을 연다고 적었는데 MERGED 나 머지 확인 문장이 없고, 사람이 머지한다는 표시
+//                 (프론트매터 `merge.by: human`, 줄 형식 `머지는 사람이 한다`, lib/spec.ts 의 assignsMergeToHuman)도 없다.
+//                 dispatch 머리말은 CI 나 리뷰를 기다리면 바로 worker_done 을 보내라 하고 공통 지시서는 MERGED 뒤에 보내라 해서
+//                 worker 가 PR 을 열자마자 완료를 보내 작업을 다시 맡겨야 했다(후보 worker-completion-gate).
+//                 --active 지시서는 보지 않는다. 경고이고 종료 코드에 넣지 않는다
 //     PR 여부     허락 줄이 있는데 PR 생성도 PR 없음도 읽히지 않는다(prDecisionOf 가 'unknown'). `리뷰 PR:` 지시서는 보지 않는다.
 //                 완료 판정이 준비됨 status 를 기다려 PR 없는 운영 worker 의 완료를 DONE-SUSPECT 로 알렸다. 경고이고 종료 코드에 넣지 않는다
 //     머지 보류   머지 조건 문장이 있는데 `머지 보류:` 줄이 없다. 완료 담당 문장과 코드 블록은 제외한다. 경고이고 종료 코드에 넣지 않는다
@@ -170,7 +175,7 @@
 //
 // 짧은 출력(진입점의 orch spec lint, lib/output.ts): 막을 발견은 `SPEC-ERROR <줄>`, 경고는 `SPEC-WARN <줄>` 이다. stderr 의 요약은 그대로다.
 // 종료 코드:
-//     0  막을 발견이 없다(경로, 공통, 임시, 제목, 보드, 완료, 완료 보고, PR 여부, 머지 보류, Grok 경고는 있을 수 있다)
+//     0  막을 발견이 없다(경로, 공통, 임시, 제목, 보드, 완료, 완료 시점, 완료 보고, PR 여부, 머지 보류, Grok 경고는 있을 수 있다)
 //     1  겹침, 코디네이터, 소유, 없음, 금지, 선택, 루프, 단계, 원격, 허락, 인계(공통 지시서 사본 포함), 첨부, 자료, 보드(id 설명 경고 제외), 전환(설정을 켠 저장소의 새 지시서), 오버레이 중 하나 이상
 //     2  사용법 오류, 또는 저장소, 지시서, origin/<base>, config.json 을 읽지 못했다.
 //        --overlay 없이 orch 작업 폴더를 옮기기 전에 돌려도 2 다(lib/paths.ts 머리 주석의 「옛 구조」)
@@ -204,7 +209,7 @@ import { boardQuery, readBoard } from '../lib/board.ts'
 import { findBoardItem, similarItems, startStageProblem } from '../core/board-find.ts'
 import { adoptsAskStage, stepSource } from '../../../../modules/work-board/item.ts'
 import { hiddenStageLine, prRowsOf, rowMerged } from '../../../../modules/work-board/pr-rows.ts'
-import { autoStepNumberOf, boardIdOf, branchesOf, boardNewOf, boardNoneOf, boardIdOfLine, featureStagesOf, interimOf, launchBranch, remoteWithCodex, SELECTION_FORMAT, selectionsOf } from '../lib/spec.ts'
+import { assignsMergeToHuman, autoStepNumberOf, boardIdOf, branchesOf, boardNewOf, boardNoneOf, boardIdOfLine, featureStagesOf, interimOf, launchBranch, remoteWithCodex, SELECTION_FORMAT, selectionsOf } from '../lib/spec.ts'
 import { bundleRoot } from '../lib/bundle.ts'
 import { riskyGrokChoice, selectionVerdict } from '../lib/selection.ts'
 import { spawnSync } from 'node:child_process'
@@ -584,26 +589,50 @@ const DONE_HINT =
 const NO_PR_DONE_HINT = 'PR 을 열지 않는 지시서는 완료 기준에 `worker_done` 첫 줄을 `완료:`로 쓴다고 적는다'
 // PR 을 여는 work 지시서에 필요한 허락. ci-rerun, pr-comment 는 그 작업이 쓸 때만 더한다
 const PR_FLOW_PERMISSIONS = ['push', 'pr-create', 'review-comment'] as const
-// 「PR 을 연다」, 「PR 을 하나 열고」, 「PR 을 연 뒤」. 「PR 을 열지 않는다」, 「열 필요가 없다」, 「열 수 없다」 는 빠진다
-const OPENS_PR = /(?<![A-Za-z])PR(?:\s*(?:을|를))?(?:\s*하나(?:를|을)?)?\s*(?:열(?!지|\s*(?:필요|일|수\s*없))|엽니다|연(?:다|다고|\s*뒤))/
+// 「PR 을 연다」, 「PR 을 하나 열고」, 「PR 을 연 뒤」, 「PR 을 Ready 로 열고」. 「PR 을 열지 않는다」, 「열 필요가 없다」, 「열 수 없다」 는 빠진다
+const OPENS_PR = /(?<![A-Za-z])PR(?:\s*(?:을|를))?(?:\s*하나(?:를|을)?)?(?:\s*[\w가-힣]+(?:\s+[\w가-힣]+)?\s*(?:으로|로)(?=\s))?\s*(?:열(?!지|\s*(?:필요|일|수\s*없))|엽니다|연(?:다|다고|\s*뒤))/
 const PR_DECISION_HINT = '허락 줄에서 PR 을 여는지 읽지 못했다. `PR 생성(base main)은 사용자가 허락했다` 나 `PR 은 열지 않는다` 를 적는다. ' +
   '둘 다 없으면 완료 판정이 준비됨 status 를 기다려 PR 없는 worker_done 을 DONE-SUSPECT 로 알린다'
 
-// 완료 기준(코드 블록 밖)이 이 지시서가 PR 을 연다고 적었는지. `완료 기준:` 한 줄도 본다
-function completionOpensPr(lines: string[]): boolean {
-  const visible = outsideFences(lines)
+// 완료 기준(코드 블록 밖)의 줄. `## 완료 기준` 절 안의 줄과 `완료 기준:` 한 줄의 뒤쪽이다. no 는 1부터 센다
+function completionLines(lines: string[]): { no: number; text: string }[] {
+  const found: { no: number; text: string }[] = []
   let level = 0
-  for (const line of visible) {
+  outsideFences(lines).forEach((line, index) => {
     const heading = /^\s*(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line)
     if (heading) {
       if (level && heading[1].length <= level) level = 0
       if (/^완료 기준(?:\s|$)/.test(heading[2])) level = heading[1].length
-      continue
+      return
     }
     const rest = field(line, '완료 기준')
-    if ((rest !== null && OPENS_PR.test(rest)) || (level > 0 && OPENS_PR.test(line))) return true
+    if (rest !== null) found.push({ no: index + 1, text: rest })
+    else if (level > 0) found.push({ no: index + 1, text: line })
+  })
+  return found
+}
+
+// 완료 기준(코드 블록 밖)이 이 지시서가 PR 을 연다고 적었는지. `완료 기준:` 한 줄도 본다
+function completionOpensPr(lines: string[]): boolean {
+  return completionLines(lines).some(({ text }) => OPENS_PR.test(text))
+}
+
+// 머리 주석의 「완료 시점」. 완료 기준이 PR 을 여는 데서 끝나고 머지 확인도, 사람이 머지한다는 표시도 없으면 PR 을 연다고 적은 줄 번호
+const MERGED_DONE = /MERGED|머지(?:되|된|될|까지|\s*확인|를\s*확인|한\s*뒤|한\s*것)/i
+const OPEN_PR_DONE_HINT = '완료 기준이 PR 을 여는 데서 끝나고 머지 확인도, 사람이 머지한다는 표시도 없다. ' +
+  'dispatch 머리말은 CI 나 리뷰를 기다리면 바로 worker_done 을 보내라 하고 공통 지시서는 MERGED 를 확인한 뒤 보내라 해서 worker 가 완료 시점을 헷갈린다. ' +
+  '사람이 머지하면 `merge.by: human`(줄 형식은 `머지는 사람이 한다`)을 적고, 아니면 완료 기준에 MERGED 확인을 적는다'
+function openPrDoneProblem(spec: Spec): number | null {
+  const rows = completionLines(spec.lines)
+  const opens = rows.find(({ text }) => OPENS_PR.test(text))
+  if (!opens || rows.some(({ text }) => MERGED_DONE.test(text))) return null
+  try {
+    if (assignsMergeToHuman(spec.text)) return null
+  } catch {
+    // 프론트매터를 읽지 못한 지시서는 「전환」 과 진단이 알린다
+    return null
   }
-  return false
+  return opens.no
 }
 
 // 프론트매터 work 가 구현 단계를 맡는지. 완료 기준 문장과 함께 PR 흐름 허락을 요구하는 조건이다
@@ -1130,6 +1159,8 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
         errors.push(`${spec.name}:${gap.line}: 허락: ${gap.why} ${names} 가 없다. ${gap.line}줄 permissions 에 넣는다`)
       }
     }
+    const openPrDone = targets.has(spec.path) && !launched.has(spec.path) ? openPrDoneProblem(spec) : null
+    if (openPrDone !== null) warnings.push(`${spec.name}:${openPrDone}: 완료 시점: ${OPEN_PR_DONE_HINT}`)
     const noPrDone = noPrDoneProblem(spec)
     if (noPrDone !== null) warnings.push(`${spec.name}:${noPrDone}: 완료 보고: ${NO_PR_DONE_HINT}`)
     const prDecision = prDecisionProblem(text)
