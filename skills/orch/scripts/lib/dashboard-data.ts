@@ -17,7 +17,8 @@ import { mainCheckout } from './git.ts'
 import { orcaJson } from './orca.ts'
 import { pathOf } from './paths.ts'
 import { real } from './fs.ts'
-import { routingRecords, liveEvents, type RoutingRecord } from './routing-log.ts'
+import { accountsOf, liveEvents, routingRecords, segmentsOf, type RoutingRecord, type Segment } from './routing-log.ts'
+import { accountSwitches, type AccountSwitch } from './account-switches.ts'
 import { launchHistory, type LaunchHistory } from './launch-history.ts'
 import { allLaunches, type Launch } from './launched.ts'
 import { combineCycles, readLimitCycles, type LimitCycle } from './limit-cycles.ts'
@@ -29,7 +30,7 @@ import { SLACK_MS, sessionTokens } from './session-tokens.ts'
 import { createCoordinatorReader, type Turn } from './coordinator-tokens.ts'
 import { canonicalModel, sameWorker } from '../core/model-names.ts'
 import { NO_PRICE, NO_TOKENS, recordCost, recordTokens, tokenCost, type Prices, type Tokens } from '../core/task-cost.ts'
-import { COORDINATOR_NOTE, isRatioCycle, LIMIT_UNKNOWN, limitShares, type ShareRecord } from '../core/limit-share.ts'
+import { COORDINATOR_NOTE, isRatioCycle, LIMIT_UNKNOWN, limitShares, resetCuts, type Cycle, type ShareRecord } from '../core/limit-share.ts'
 import { candidateValues, median, mergeMinutes, workerOf, type CandidateRecord, type Value } from '../core/routing-candidates.ts'
 import { timeline, type Step } from '../core/task-timeline.ts'
 import { diagnose, type DiagTask } from '../core/token-diagnosis.ts'
@@ -97,11 +98,11 @@ type LocalCheck = { at: string; branch: string | null; ran_sec: number }
 type Active = { launch: Launch; rows: LaunchHistory[]; at: string }
 type RepoData = {
   repo: Repo; records: RoutingRecord[]; corrupt: number; active: Active[]; checks: LocalCheck[]; stops: Set<string>
-  cycles: Record<string, LimitCycle>; factor: number | null; hasRecords: boolean
+  cycles: Record<string, LimitCycle>; factor: number | null; hasRecords: boolean; switches: AccountSwitch[]
 }
 
 function loadRepo(repo: Repo): RepoData {
-  const empty: RepoData = { repo, records: [], corrupt: 0, active: [], checks: [], stops: new Set(), cycles: {}, factor: null, hasRecords: false }
+  const empty: RepoData = { repo, records: [], corrupt: 0, active: [], checks: [], stops: new Set(), cycles: {}, factor: null, hasRecords: false, switches: [] }
   if (!repo.exists) return empty
   return inRepo(repo, () => {
     let corrupt = 0
@@ -134,7 +135,7 @@ function loadRepo(repo: Repo): RepoData {
     const factor = readCodexFactor(repo.path)?.factor ?? null
     return { repo, records, corrupt, active: [...latest.values()], checks: jsonLines<LocalCheck>(join(state, 'local-checks.jsonl')),
       stops: new Set(jsonLines<{ dispatch: string }>(join(state, 'limit-stops.jsonl')).map(s => s.dispatch)),
-      cycles: readLimitCycles(repo.path), factor, hasRecords: records.length > 0 || active.length > 0 }
+      cycles: readLimitCycles(repo.path), factor, hasRecords: records.length > 0 || active.length > 0, switches: (() => { try { return accountSwitches(repo.path) } catch { return [] } })() }
   })
 }
 
@@ -179,33 +180,40 @@ export function snapshot(ctx: Context) {
   const factor = data.find(d => d.factor !== null)?.factor ?? null
   // 진행 중 작업의 세션 판독은 시간 상한(liveBudgetMs) 안에서만 새로 읽고, 넘으면 그 작업은 "읽는 중" 이다. 다음 새로고침이 이어 읽는다
   const budget = Date.now() + (ctx.liveBudgetMs ?? Infinity)
-  const activeRecords = data.flatMap(d => d.active.map(a => activeRecord(d, a, ctx, budget)))
+  const activeRecords = data.flatMap(d => d.active.map(a => activeRecord(d, a, ctx, budget, cycles as Cycle[])))
   const shareInput: ShareRecord[] = [...data.flatMap(d => d.records), ...activeRecords.map(a => a.record)]
   const shares = limitShares(shareInput, cycles as never, ctx.prices, factor)
   return { repos, data, cycles, factor, shares, activeRecords }
 }
 type Snapshot = ReturnType<typeof snapshot>
 
-// 진행 중인 작업을 기록 꼴로 만든다. 지금 닫혔다고 보고 지금까지 토큰을 dispatch 마다 읽는다
-function activeRecord(d: RepoData, a: Active, ctx: Context, budget: number): { repo: string; active: Active; reading: boolean; record: RoutingRecord & { closed_at: string } } {
+// 진행 중인 작업을 기록 꼴로 만든다. 지금 닫혔다고 보고 지금까지 토큰을 dispatch 마다 읽는다.
+// 끝난 기록을 쓸 때(lib/routing-log.ts)처럼 한도 초기화 시각과 계정 전환 시각에서 기간을 나눠 segments 와 accounts 를 남긴다.
+// 그래야 초기화 전 사용량이 지금 주기에, 전환 뒤 사용량이 이전 계정에 붙지 않는다
+function activeRecord(d: RepoData, a: Active, ctx: Context, budget: number, cycles: Cycle[]): { repo: string; active: Active; reading: boolean; record: RoutingRecord & { closed_at: string } } {
   const now = ctx.now
   const rows = [...a.rows].sort((x, y) => Date.parse(x.at) - Date.parse(y.at))
   let reading = false
   const dispatches = rows.map((row, i) => {
     const agent = row.effective?.agent ?? row.agent ?? null
     const until = i + 1 < rows.length ? Date.parse(rows[i + 1].at) - SLACK_MS : now
+    const window = { worktree: row.worktree, from: Date.parse(row.at) - SLACK_MS, until }
+    const accounts = accountsOf(row, d.switches, window)
+    const cuts = [...(agent ? resetCuts(cycles, agent, window.from, window.until) : []), ...accounts.map(x => Date.parse(x.at))]
     const key = `live\t${row.dispatch}`
     const cached = ctx.memo?.get(key)
     let tokens: Tokens | null = null
-    if (cached && Date.now() - cached.at < LIVE_TTL_MS) tokens = cached.value as Tokens | null
+    let segments: Segment[] | null = null
+    if (cached && Date.now() - cached.at < LIVE_TTL_MS) ({ tokens, segments } = cached.value as { tokens: Tokens | null; segments: Segment[] | null })
     else if (Date.now() > budget) reading = true
     else {
-      try { tokens = agent ? sessionTokens(agent, { worktree: row.worktree, from: Date.parse(row.at) - SLACK_MS, until }) : null } catch { tokens = null }
-      ctx.memo?.set(key, { at: Date.now(), value: tokens })
+      try { tokens = agent ? sessionTokens(agent, window) : null } catch { tokens = null }
+      try { segments = agent && tokens && cuts.length ? segmentsOf(agent, window, cuts) : null } catch { segments = null }
+      ctx.memo?.set(key, { at: Date.now(), value: { tokens, segments } })
     }
     return { dispatch: row.dispatch, at: row.at, agent: row.agent ?? null, model: row.model ?? null, effort: row.effort ?? null,
       effective: row.effective ? { agent: row.effective.agent ?? null, model: row.effective.modelId ?? row.effective.model ?? null, effort: row.effective.effort ?? null } : null,
-      experiment: null, row: row.row ?? null, retry_of: row.retry_of ?? null, opened_pr: i === 0, tokens, account: row.account ?? null }
+      experiment: null, row: row.row ?? null, retry_of: row.retry_of ?? null, opened_pr: i === 0, tokens, account: row.account ?? null, accounts, segments }
   })
   const all = dispatches.every(x => x.tokens) ? addTokens(dispatches.map(x => x.tokens)).tokens : null
   const record = { version: 1, recorded_at: new Date(now).toISOString(), pr: 0, repo: d.repo.name, branch: a.launch.branch ?? '', merged_at: null,

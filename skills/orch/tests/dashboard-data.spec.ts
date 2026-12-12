@@ -137,6 +137,23 @@ test('등록을 지운 저장소는 다음 읽기에서 바로 빠진다', () =>
   assert.deepEqual(reposJson(snapshot(c)).map(r => r.name), ['alpha'])
 })
 
+test('진행 중 작업이 한도 초기화를 걸치면 초기화 앞 사용량은 앞 주기에, 뒤 사용량은 지금 주기에 넣는다', () => {
+  const wt = join(dir, 'wt-beta')
+  const reset = new Date(NOW - 1800_000).toISOString()
+  write(b, 'launch-history.jsonl', [{ dispatch: 'live1', at: new Date(NOW - 3600_000).toISOString(), worktree: wt, terminal: 't', run: null, branch: 'feat/live', agent: 'claude', effective: opus, row: 'impl-planned', title: null, retry_of: null, account: 'acct2' }])
+  const cycle = (resets_at: string, max_used: number) => ({ provider: 'claude', account: 'acct2', limit: '주간', label: '주간', max_used, first_at: resets_at, last_at: resets_at, resets_at })
+  // 앞 주기를 세 시간 전 초기화로 잘라, 계정 없는 다른 옛 기록이 앞 주기에 섞이지 않게 한다
+  writeFileSync(join(state(b), 'limit-cycles.json'), JSON.stringify({ pp: cycle(new Date(NOW - 3 * 3600_000).toISOString(), 0), p: cycle(reset, 10), c: cycle('2026-12-17T00:00:00.000Z', 20) }))
+  const project = join(dir, 'home', '.claude', 'projects', claudeProjectName(wt))
+  mkdirSync(project, { recursive: true })
+  const turn = (id: string, at: number) => JSON.stringify({ type: 'assistant', timestamp: new Date(at).toISOString(), message: { id, model: 'claude-opus-5-5', usage: { input_tokens: 1_000_000, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } })
+  writeFileSync(join(project, 'w.jsonl'), [turn('w1', NOW - 2400_000), turn('w2', NOW - 600_000)].join('\n') + '\n')
+  const live = tasksJson(snapshot(ctx()), ctx(), b, 'this-week')[0].active[0]
+  // 나누지 않으면 두 턴이 모두 지금 주기(20%)에 들어 20 이다
+  assert.deepEqual(live.limit_share, { value: 30 })
+  assert.deepEqual(live.cost, { value: 10 })
+})
+
 test('작업 줄을 펼치면 처리 로그가 시각순이고 진행 중인 작업도 띄우기부터 보인다', () => {
   const s = snapshot(ctx())
   const log = taskLogJson(s, a, '1')!
