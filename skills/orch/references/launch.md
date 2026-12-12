@@ -78,6 +78,7 @@ orch worker launch --spec "$SPEC_FILE" --name "$NAME" --base "$BASE"
 이 옵션을 빼면 기존처럼 원격 브랜치가 있는 작업을 거부한다.
 원격 브랜치가 있는지와 이 옵션이 어긋나면 `launch-worker` 가 대기열에 넣기 전에 바로 거부하고, 옵션을 고친 다시 띄우기 명령을 stderr 에 낸다.
 대기열에 들어간 뒤 실패한 띄우기는 루프가 `LAUNCH-WAIT-FAILED` 로 알리며, 거부 이유 줄을 알림 맨 앞에 둔다.
+실행이 판정 줄 없이 끊겼어도 `worker-start` 를 부른 뒤라면 루프가 그 워크트리의 dispatch 를 조회한다. 살아 있으면 `LAUNCH-WAIT-STARTED` 로 알리고 띄우기 기록을 남긴다. 없으면 `LAUNCH-WAIT-UNKNOWN` 으로 알린다. 이 알림을 받으면 다시 띄우기 전에 worker 목록에서 그 워크트리를 확인한다.
 로컬 브랜치나 경로가 있으면 덮어쓰지 않으며 기존 워크트리는 `--worktree` 로 이어 쓴다.
 
 ```bash
@@ -85,6 +86,7 @@ orch worker launch --spec "$SPEC_FILE" --name "$NAME" --resume-remote \
   -- --agent "$AGENT" --model "$MODEL" --effort "$EFFORT"
 ```
 
+`--repo` 에는 저장소 루트 경로나 Orca 에 등록된 저장소 이름을 준다. 둘 다 아니면 아무것도 만들지 않고 종료 코드 2 로 거부한다.
 **`--repo`, `--name` 으로 워크트리를 만든 뒤 띄우지 못하면 같은 `--name` 으로 다시 부르지 않는다.** `make-worktree` 가 「경로가 이미 있다」 로 거부한다. 스크립트가 stderr 끝에 낸 `--worktree <만든 경로>` 명령으로 이어 띄운다.
 **그 워크트리에 터미널이 남아 있거나 커밋 안 된 변경이 있으면 스크립트가 `REFUSED <이유>` 로 거부한다**(목록은 `--full`). 이 세션이 띄운 터미널인지, 끝난 것인지 보고 `worker-release` 로 닫거나(조건은 [`cleanup.md`](cleanup.md) 의 「worker 터미널을 닫는 기본 경로」), 변경을 커밋하거나 정리한 뒤 다시 부른다. 끊긴 worker 의 변경을 새 worker 가 이어받는 일이면 `--dirty-ack <이유>` 를 준다.
 끝난 dispatch 의 터미널을 이어 쓰는 일은 `send-to-worker --dispatch <끝난 dispatch> --spec <후속 지시서>` 가 한다. 판정은 그 스크립트 머리 주석이 소유한다.
