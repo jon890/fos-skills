@@ -729,7 +729,8 @@ describe('질문 판정', () => {
     chmodSync(codex, 0o755)
     const latest = join(tmp, 'latest.json')
     write(latest, JSON.stringify({ tag_name: 'rust-v0.171.0' }))
-    const base = { FAKE_AGE: '599', CODEX_BIN: codex, ORCH_MACHINE_DIR: join(tmp, 'machine') }
+    // 이 머신의 Codex 계정 폴더(CODEX_HOME)가 갱신 명령을 바꾸지 않게 빈 폴더 경로를 준다
+    const base = { FAKE_AGE: '599', CODEX_BIN: codex, ORCH_MACHINE_DIR: join(tmp, 'machine'), CODEX_HOME: join(tmp, 'codex-home') }
     const old = doctor(['--skip-version', '--skill-dir', skill], { env: { ...base, ORCH_CODEX_LATEST_URL: `file://${latest}` } })
     assert.equal(old.code, 0, old.stdout + old.stderr)
     assert.match(old.stdout, /^CODEX-OUTDATED 0\.166\.0 0\.171\.0\n {2}codex update$/m)

@@ -46,6 +46,7 @@ else if (sub === 'check' && argv[argv.indexOf('--types') + 1] === 'status') {
 } else if (sub === 'check') reply(st.peek === undefined ? { messages: [] } : st.peek)
 else if (sub === 'task-list') { if (st.taskFail) { process.stderr.write('tasks offline'); process.exit(1) }; reply({ tasks: st.tasks || [] }) }
 else if (sub === 'inbox') reply({ messages: (st.inbox || {})[argv[argv.indexOf('--terminal') + 1]] || [] })
+else if (argv[0] === 'terminal' && sub === 'list' && st.terminals) reply({ terminals: st.terminals })
 `
 
 type Json = Record<string, unknown>
@@ -484,6 +485,21 @@ describe('poll 기록과 재알림', () => {
     const hint = ' (다른 맥 질문: 답한 뒤 orch question close q_remote --reason <이유>)'
     assert.deepEqual(poll('r', state, 1000, 600, tmp).notices.map((n) => n.line), [`QUESTION q_remote question from=term_peer on peer-mac: 두 줄 질문${hint}`])
     assert.deepEqual(poll('r', state, 1600, 600, tmp).notices.map((n) => n.line), [`REMINDER q_remote question from=term_peer on peer-mac: 두 줄 질문${hint}`])
+  })
+
+  test('질문을 보낸 터미널이 목록에 없거나 끝났으면 알림 줄 끝에 닫는 명령을 안내하고 살아 있으면 붙이지 않는다', () => {
+    const from = (id: string, handle: string) => message(id, 'question', { from_handle: handle })
+    fake({ all: { messages: [from('q_gone', 'term_old'), from('q_exited', 'term_exited'), from('q_live', 'term_new')] },
+      terminals: [{ handle: 'term_new', connected: true }, { handle: 'term_exited', status: 'exited' }] })
+    const hint = (id: string) => ` (질문 터미널이 사라졌다: 답할 곳이 없으면 orch question close ${id} --reason <이유>)`
+    const got = Object.fromEntries(poll('r', seenFile(), 1000, 600, tmp).notices.map((n) => [n.message.id, n.line.endsWith(hint(String(n.message.id)))]))
+    assert.deepEqual(got, { q_gone: true, q_exited: true, q_live: false })
+  })
+
+  test('터미널 목록을 읽지 못하면 질문 터미널이 사라졌다고 판단하지 않는다', () => {
+    fake({ all: { messages: [message('q_old', 'question', { from_handle: 'term_old' })] } })
+    const [notice] = poll('r', seenFile(), 1000, 600, tmp).notices
+    assert.doesNotMatch(notice.line, /orch question close/)
   })
 
   test('다른 맥 reply 로 답한 질문은 orch question close 로 닫은 뒤 다시 알리지 않는다', () => {

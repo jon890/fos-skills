@@ -1,6 +1,7 @@
 // 자동 반영 알림(docs/features/board-follow/design.md 「반영 알림」). 루프 보드 단계가 board-sync 뒤에 부른다(loop/steps/board.ts).
 //
 // 보드 항목의 되돌리기 기록(auto-undo, board.ts 의 「자동 반영 기록」)마다 주 Run 에 한 번 알린다.
+// 기본 전송은 DIGEST 로 모은다(lib/notice-digest.ts 의 DIGEST_KINDS). 반영이 맞는지는 사람이 보드에서 확인하고, 바로 깨울 일이 아니다.
 //   BOARD-AUTO <id> <종류> PR #<N> <끝낸 단계> -> <더한 단계>, 되돌리기: orch board undo <id>
 // PR 줄이 있는 항목은 머지됨이 된 줄(`PR1 저장`)을 끝낸 단계 자리에, 새로 생긴 줄을 더한 단계 자리에 함께 적는다.
 // 끝낸 단계는 before 에서 끝나지 않았고 after 에서 끝난 줄, 더한 단계는 before 에 없던 줄이다. 여럿이면 `; ` 로 붙이고 없으면 `-` 다.
@@ -68,7 +69,7 @@ function readNotified(file: string): Record<string, string> {
 export type Send = (kind: string, pr: number | null, text: string, run: string | null) => void
 
 // 맡는 저장소의 항목 가운데 새 기록이 있는 항목마다 알린다. 보낸 항목 id 목록을 돌려준다
-export function notifyAuto(repo: string, board: string, run: string | null, send: Send = sendNotice): string[] {
+export function notifyAuto(repo: string, board: string, run: string | null, send: Send = (kind, pr, text, target) => sendNotice(kind, pr, text, target, repo)): string[] {
   if (!run || !existsSync(board)) return []
   const items = readBoard(board) as Record<string, unknown>[]
   const recorded = items.filter((item) => isObject(item['auto-undo']) && typeof (item['auto-undo'] as AutoRecord).at === 'string')

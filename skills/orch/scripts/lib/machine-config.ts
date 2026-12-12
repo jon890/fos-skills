@@ -58,7 +58,7 @@ export function slotMax(): number {
   return capacity('slot_max', DEFAULT_SLOT_MAX)
 }
 
-// 이 머신이 사람이 없는 인스턴스(홈서버)인지. machine 절이 틀리면 그 절만 쓰지 않아 거짓이다(doctor 가 INVALID-CONFIG 로 알린다)
+// 이 머신이 사람 없는 원격 인스턴스인지. machine 절이 틀리면 그 절만 쓰지 않아 거짓이다(doctor 가 INVALID-CONFIG 로 알린다)
 export function unattended(): boolean {
   try {
     const body = loadMachineSection('machine')

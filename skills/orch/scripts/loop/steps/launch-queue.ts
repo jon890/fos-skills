@@ -9,6 +9,7 @@
 // 30분 알림        LAUNCH-WAIT-LONG 둘째 줄에 막는 것(이 저장소의 앞 요청이나 마지막으로 뜨지 못한 이유)을 적는다.
 // 실패 알림        LAUNCH-WAIT-FAILED 는 거부 이유 줄(`거부: `, `REFUSED `, `...-REFUSED `)을 맨 앞에 두고 출력 끝을 그 뒤에 붙인다.
 //                  경고 줄로 끝나는 출력의 끝만 보이면 원인이 묻힌다.
+// 알림 방식        LAUNCH-WAIT-LONG 과 LAUNCH-WAIT-STARTED 는 DIGEST 로 모으고(lib/notice-digest.ts), 실패와 결과 모름은 바로 보낸다.
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { handoffHold } from '../../lib/handoff-hold.ts'
@@ -19,7 +20,7 @@ import { growIntervalSec } from '../../lib/machine-config.ts'
 import { pathOf } from '../../lib/paths.ts'
 import { runAsync, scriptCommand, type RunResult } from '../../lib/proc.ts'
 import { acquireQueueLock, releaseQueueLock } from '../../lib/queue-lock.ts'
-import { notifyRun } from '../../lib/run-notice.ts'
+import { deliverNotice, notifyRun } from '../../lib/run-notice.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { log, oneLine } from './shared.ts'
 
@@ -92,7 +93,7 @@ export async function retryLaunchWaits(
   const failures: string[] = []
   const notify = (kind: string, content: string): boolean => {
     try {
-      const sent = (deps.notify ?? notifyRun)(run, kind, content, null, { repo })
+      const sent = (deps.notify ?? deliverNotice)(run, kind, content, null, { repo })
       if (sent.ok) return true
       failures.push(`${kind} ${sent.error}`)
     } catch (error) {

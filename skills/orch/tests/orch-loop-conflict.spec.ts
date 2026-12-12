@@ -206,6 +206,8 @@ function setupConflict(status: string): string {
   advanceMain({ 'a.txt': '1\nmain\n3\n' })
   prs([7, 'feat', feat.head])
   workers([{ id: 'd1', status, path: feat.path }])
+  // 충돌 지시서의 worker 값은 띄우기 기록에서 온다(lib/conflicts.ts 머리 주석의 「후속 지시서 이름」)
+  write(orchFile('state', 'launched-workers', 'd1.json'), JSON.stringify({ dispatch: 'd1', worktree: feat.path, agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }))
   return feat.path
 }
 

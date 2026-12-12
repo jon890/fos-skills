@@ -1,7 +1,7 @@
 // 실제 틱과 보드 도구를 돌린다. 외부 CLI 와 시간만 격리한다.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
@@ -64,6 +64,19 @@ else reply({messages:[]});`)
   const item = (text = '2. [auto] 다음', extra: Json = {}) => ({ id: 'a', status: 'doing', details: [{ text: '1. 앞 단계', done: true }, { text, done: false }], ...extra })
   const launch = (text = '2. [auto] 다음', extra: Json = {}) => writeFileSync(join(repo, '.orch/state/step-launches.jsonl'), JSON.stringify({ item: 'a', step: text, dispatch: 'd', branch: 'feat/a', ...extra }) + '\n')
   return { root, repo, calls, config: configure, put, fake, tick, sent, records, item, launch }
+}
+// 바로 보낸 알림 가운데 제목이 kind 로 시작하는 것
+const direct = (c: { calls: string }, kind: string) => existsSync(c.calls)
+  ? readFileSync(c.calls, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as string[])
+    .filter(args => args[1] === 'send' && args[args.indexOf('--subject') + 1].startsWith(`${kind} `))
+  : []
+// LIMIT-CHECK 는 DIGEST 로 모은다(lib/notice-digest.ts). 아직 쌓여 있는 것과 DIGEST 로 보낸 줄을 함께 센다
+const limitChecks = (c: { calls: string; repo: string }): string[] => {
+  const file = join(c.repo, '.orch/state/notice-digest/R.json')
+  const queued = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')).items as { kind: string; text: string }[]).filter(item => item.kind === 'LIMIT-CHECK').map(item => item.text) : []
+  const sent = direct(c, 'DIGEST').flatMap(args => args[args.indexOf('--body') + 1].split('\n'))
+    .flatMap(line => { const m = /^- \d\d:\d\d LIMIT-CHECK (.*)$/.exec(line); return m ? [m[1]] : [] })
+  return [...sent, ...queued]
 }
 const worker = (extra: Json = {}) => ({ taskId: 't', dispatchId: 'd', dispatchStatus: 'running', workerState: 'working', agentTerminalHandle: 'term_d', resource: { worktreeId: 'repo::/work/a', ownershipState: 'owned' }, ...extra })
 const pr = (extra: Json = {}) => ({ number: 7, headRefName: 'feat/a', headRefOid: 'a'.repeat(40), title: 'PR', author: { login: 'me' }, url: 'https://github.com/test/repo/pull/7', baseRefName: 'main', statusCheckRollup: [], ...extra })
@@ -208,20 +221,19 @@ test('한도 확인은 보드 설정 없이 제공자를 읽어 한 시간 뒤 �
   c.fake({ workers: [worker({ projection: { provider: { id: 'claude' } } })], screen: "You've hit your usage limit" })
   c.tick()
   c.fake({})
-  const notices = () => readFileSync(c.calls, 'utf8').trim().split('\n').map(line => JSON.parse(line) as string[])
-    .filter(args => args[1] === 'send' && args[args.indexOf('--subject') + 1].startsWith('LIMIT-CHECK'))
+  const notices = () => limitChecks(c)
   c.tick(NOW + 60 * MIN - 1)
   assert.equal(notices().length, 0)
   c.tick(NOW + 60 * MIN)
   assert.equal(notices().length, 1)
-  const args = notices()[0]
-  assert.equal(args[args.indexOf('--to') + 1], 'run:R')
-  assert.match(args[args.indexOf('--body') + 1], /claude:.*새로 띄우는 일부터 모델 표의 후보로 돌아온다/)
-  assert.match(args[args.indexOf('--body') + 1], /24시간.*자동으로 끝난다/)
+  assert.equal(direct(c, 'LIMIT-CHECK').length, 0, '한도 확인은 코디네이터를 깨우지 않고 DIGEST 로 모은다')
+  assert.match(notices()[0], /claude:.*새로 띄우는 일부터 모델 표의 후보로 돌아온다/)
+  assert.match(notices()[0], /24시간.*자동으로 끝난다/)
   c.tick(NOW + 61 * MIN)
   assert.equal(notices().length, 1)
   c.tick(NOW + 120 * MIN)
   assert.equal(notices().length, 2)
+  assert.ok(direct(c, 'DIGEST').every(args => args[args.indexOf('--to') + 1] === 'run:R'))
 })
 
 test('Grok worker 가 주간 한도 화면에서 멈추면 한 시간 뒤 grok 한도 확인을 보낸다', t => {
@@ -230,11 +242,10 @@ test('Grok worker 가 주간 한도 화면에서 멈추면 한 시간 뒤 grok �
   c.fake({ workers: [worker({ projection: { provider: { id: 'grok' } } })], screen: 'You hit your weekly limit' })
   c.tick()
   c.fake({})
-  const notices = () => readFileSync(c.calls, 'utf8').trim().split('\n').map(line => JSON.parse(line) as string[])
-    .filter(args => args[1] === 'send' && args[args.indexOf('--subject') + 1].startsWith('LIMIT-CHECK'))
   c.tick(NOW + 60 * MIN)
-  assert.equal(notices().length, 1)
-  assert.match(notices()[0][notices()[0].indexOf('--body') + 1], /^grok:/)
+  const notices = limitChecks(c)
+  assert.equal(notices.length, 1)
+  assert.match(notices[0], /^grok:/)
   // resume 은 claude, codex 만 이으므로 Grok 의 한도 알림은 resume 을 안내하지 않는다
   const limited = readFileSync(c.calls, 'utf8').trim().split('\n').map(line => JSON.parse(line) as string[])
     .filter(args => args[1] === 'send' && args[args.indexOf('--subject') + 1].startsWith('WORKER-LIMITED'))
@@ -249,11 +260,14 @@ test('한도 확인 전송이 실패해도 같은 틱의 다음 단계 알림을
   const file = join(c.root, 'machine/worker-limited.json')
   // 질문 확인이 이 dispatch 의 Orca 한도 경보를 질문에서 빼도록 dispatch 를 함께 적는다
   assert.deepEqual(Object.values(JSON.parse(readFileSync(file, 'utf8')).checks).map((row: any) => row.dispatches), [['d']])
-  c.put([c.item()]); c.fake({ limitFail: true })
+  // 이 Run 의 모으기 파일 자리에 폴더를 두어 쌓기를 실패하게 한다
+  const digest = join(c.repo, '.orch/state/notice-digest/R.json')
+  mkdirSync(join(digest, 'blocked'), { recursive: true })
+  c.put([c.item()])
   c.tick(NOW + 60 * MIN)
   assert.equal(c.sent().length, 1)
   assert.equal(Object.values(JSON.parse(readFileSync(file, 'utf8')).checks).some((row: any) => row.checkedAt), false)
-  c.fake({}); c.tick(NOW + 61 * MIN)
+  rmSync(digest, { recursive: true }); c.tick(NOW + 61 * MIN)
   assert.equal(Object.values(JSON.parse(readFileSync(file, 'utf8')).checks).some((row: any) => row.checkedAt), true)
 })
 
