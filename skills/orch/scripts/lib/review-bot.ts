@@ -399,8 +399,8 @@ function blockingFindings(data: BotReviewData, bot: TrustedReviewBot, declined?:
       const fixed = fixedCommit(data, thread)
       const minor = data.firstReviewOnly !== undefined || minorThread(first.body)
       blocking.push({ at: first.originalCommit?.oid.toLowerCase(), ...(fixed === undefined ? {} : { fixed }), ...(minor ? { minor: true as const } : {}) })
-      // 해결한 minor 지적의 빈 부모 리뷰는 그 지적과 같은 것이라 따로 재리뷰 대상으로 세지 않는다
-      if (minor && thread.isResolved) markClear(first.pullRequestReview?.id, true)
+      // minor 지적의 빈 부모 리뷰는 그 지적과 같은 것이라 따로 재리뷰 대상으로 세지 않는다. 미해결 스레드는 판정이 따로 막는다
+      if (minor) markClear(first.pullRequestReview?.id, true)
       continue
     }
     markClear(first.pullRequestReview?.id, waived)
@@ -428,17 +428,24 @@ function rereviewFindings(data: BotReviewData, bot: TrustedReviewBot, declined?:
   return blockingFindings(data, bot, declined).filter((finding) => !finding.minor)
 }
 
-// 지금 PR 커밋 목록에 있는 영수증이 하나라도 있는 PR 에서 재리뷰를 요청할 까닭이 없는가. 그 가운데 PR 커밋 순서로 가장 뒤 영수증이
+// 지금 PR 커밋 목록에 있는 영수증이 하나라도 있는 PR 에서 재리뷰를 요청할 까닭이 없는가. 봇마다 PR 커밋 순서로 그 봇의 가장 뒤 영수증이
 // 아직 확인하지 못한 재리뷰 지적(P0·P1 이나 등급을 모르는 지적)이 없으면 참이다. 확인하지 못한 지적은 judgeTrustedBotReviews 와 같다.
 // 그 영수증의 커밋과 같거나 뒤 커밋에 묶였거나 커밋을 모르는 지적, 또는 고친 커밋이 그 영수증보다 뒤이거나 모르는 지적이다.
 // 앞 회차의 P1 을 이미 재리뷰로 확인했으면 그 뒤 P2 만 고친 push 에 다시 요청하지 않는다.
 // 첫 리뷰 한 번으로 끝내는 PR 은 줄 댓글이 모두 minor 라 리뷰 본문 지적과 변경 요청만 남고, 그 지적은 판정처럼 요청도 막지 않는다.
 // 첫 리뷰 요청과, force-push 로 리뷰한 커밋이 PR 에서 사라진 뒤의 요청은 막지 않는다
 export function rereviewNotNeeded(data: BotReviewData, bots: readonly TrustedReviewBot[], declined?: ReadonlySet<string>): boolean {
-  const listed = receiptPoints(data, bots).map((point) => commitOrder(data, point.commit)).filter((at) => at >= 0)
-  if (listed.length === 0) return false
-  const base = Math.max(...listed)
-  const unchecked = (finding: Blocking): boolean => {
+  const listedOf = (bot: TrustedReviewBot) => receiptPoints(data, [bot]).map((point) => commitOrder(data, point.commit)).filter((at) => at >= 0)
+  if (!bots.some((bot) => listedOf(bot).length > 0)) return false
+  // 판정처럼 봇마다 그 봇의 마지막 영수증을 기준으로 그 봇의 지적을 본다. 영수증이 없는 봇의 지적은 확인하지 못한 것이다
+  return bots.every((bot) => {
+    const listed = listedOf(bot)
+    const findings = rereviewFindings(data, bot, declined)
+    if (listed.length === 0) return findings.length === 0
+    const base = Math.max(...listed)
+    return !findings.some((finding) => unchecked(finding, base))
+  })
+  function unchecked(finding: Blocking, base: number): boolean {
     const at = finding.at === undefined ? -1 : commitOrder(data, finding.at)
     if (at < 0 || at >= base) return true
     if (finding.fixed === undefined) return false
@@ -446,7 +453,6 @@ export function rereviewNotNeeded(data: BotReviewData, bots: readonly TrustedRev
     const fixed = commitOrder(data, finding.fixed)
     return fixed < 0 || fixed > base
   }
-  return bots.every((bot) => !rereviewFindings(data, bot, declined).some(unchecked))
 }
 
 // 재리뷰 회차. 믿는 봇 영수증이 가리키는 서로 다른 커밋 수다. 같은 커밋의 짧은 해시는 긴 쪽으로 합친다.

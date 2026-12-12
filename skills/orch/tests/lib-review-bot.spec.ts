@@ -60,6 +60,29 @@ test('해결한 P2 줄 댓글의 빈 부모 리뷰는 따로 세지 않아, 영�
   assert.equal(judge(rows([thread(true)], [{ ...parent, body: '본문 지적' }])).ok, false)
 })
 
+test('미해결 P2 줄 댓글의 빈 부모 리뷰는 재리뷰 요청 판단에서 빼고, 판정은 미해결 스레드로 막는다', () => {
+  const parent = { id: 'PRR_open', author: BOT, body: '', submittedAt: REVIEWED_AT, state: 'COMMENTED', commit: { oid: OLD }, comments: { totalCount: 1 } }
+  const open = { id: 'PRRT_open', isResolved: false, comments: { nodes: [{
+    author: BOT, createdAt: FOUND_AT, body: '![P2 Badge] 다듬을 것', originalCommit: { oid: OLD }, pullRequestReview: { id: parent.id },
+  }] } }
+  const rows: BotReviewData = { comments: [receipt(OLD)], reviews: [parent], reviewThreads: [open], commits: [OLD, HEAD] }
+  assert.equal(rereviewNotNeeded(rows, trustedBots!), true)
+  const judged = judgeTrustedBotReviews(HEAD, rows, trustedBots!)
+  assert.ok(!judged.ok && /미해결 줄 댓글 스레드/.test(judged.wait))
+})
+
+test('믿는 봇이 둘이면 봇마다 그 봇의 마지막 영수증으로 P1 확인 여부를 본다', () => {
+  const second = { ...BOT, login: 'another-review-app' }
+  const { trustedBots: bots } = autoMergeConfig({ queue: { auto_review: { ...CONFIG, trusted_bots: [BOT_SETTING, { ...BOT_SETTING, login: second.login }] } } }).review!
+  const MID = 'c'.repeat(40)
+  const p1 = { isResolved: true, comments: { nodes: [{ author: BOT, createdAt: FOUND_AT, body: '![P1 Badge] 제목', originalCommit: { oid: OLD } }] } }
+  const otherReceipt = { ...receipt(MID, REREVIEWED_AT), author: second }
+  const rows: BotReviewData = { comments: [receipt(OLD), otherReceipt], reviews: [], reviewThreads: [p1], commits: [OLD, MID, HEAD] }
+  // 고친 MID 를 다른 봇만 리뷰했다. 지적을 남긴 봇의 재리뷰가 아직 필요하다
+  assert.equal(rereviewNotNeeded(rows, bots!), false)
+  assert.equal(rereviewNotNeeded({ ...rows, comments: [...rows.comments, receipt(MID, REREVIEWED_AT)] }, bots!), true)
+})
+
 test('첫 리뷰 한 번으로 끝내는 PR 이라도 리뷰 본문 지적이나 변경 요청이 남으면 재리뷰 요청을 막지 않는다', () => {
   const base: BotReviewData = { comments: [receipt(OLD)], reviews: [], reviewThreads: [], commits: [OLD, HEAD], firstReviewOnly: 'docs' }
   const p1Thread = { isResolved: true, comments: { nodes: [{ author: BOT, createdAt: FOUND_AT, body: '![P1 Badge] 제목', originalCommit: { oid: OLD } }] } }
