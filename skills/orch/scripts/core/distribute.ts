@@ -13,6 +13,7 @@
 //   not-ours       이슈를 다른 인스턴스가 맡았다            full      후보 인스턴스가 모두 상한에 찼다
 //   needs-decision 남은 후보가 사람 없는 인스턴스뿐인데 결정이 끝나지 않은 기능이고 지시서의 loop 가 none 인 작은 고침도 아니다
 //   private-words  대기 중인 띄우기의 지시서에 비공개 낱말이 있다(lib 가 낸다)
+//   local-file     지시서 본문이 이 맥에만 있는 파일(저장소 밖의 홈, 임시 폴더나 git 이 무시하는 저장소 안 파일)을 가리킨다(lib 가 낸다)
 //   no-candidate   경계가 허용하고 등록한 후보가 없다       issue     이슈를 만들거나 맡지 못했다
 //   handoff        인계가 이미 진행 중이거나 보내지 못했다
 
@@ -191,6 +192,19 @@ export function pickInstance(list: Instance[], counts: Record<string, number>, i
   }
   if (undecided) return { reason: 'needs-decision', text: '남은 후보가 사람 없는 인스턴스뿐인데 스펙 확인과 기술 설계가 끝난 구현, 검증 단계가 아니고 지시서의 loop 가 none 인 작은 고침도 아니다' }
   return { reason: 'full', text: `후보 인스턴스(${list.map((row) => `${row.id} ${counts[row.id] ?? 0}/${row.max}`).join(', ')})가 모두 상한에 찼다` }
+}
+
+// 지시서 본문(프론트매터 뒤)의 절대 경로와 홈 경로 가운데 isLocal 이 이 맥에만 있다고 본 것을 처음 나온 순서로 낸다.
+// 프론트매터의 common, loop.spec, paths 는 받는 쪽이 고쳐 쓰므로 보지 않는다. URL 안의 경로는 경로로 보지 않는다
+const PATH_TOKEN = /(?<![\w.:/~-])(?:~\/|\/)[^\s`'"()<>[\]{},;|*]+/g
+export function specLocalRefs(text: string, isLocal: (path: string) => boolean): string[] {
+  const body = /^---\r?\n/.test(text) ? text.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '') : text
+  const found: string[] = []
+  for (const match of body.matchAll(PATH_TOKEN)) {
+    const path = match[0].replace(/[.,:;!?]+$/, '')
+    if (path.length > 1 && !found.includes(path) && isLocal(path)) found.push(path)
+  }
+  return found
 }
 
 // 인계 요약의 고정 문장. 뒤에 기능 스펙 목표 절의 앞 두 문장을 붙이고 max 자에서 자른다

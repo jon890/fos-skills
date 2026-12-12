@@ -366,4 +366,37 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
       assert.deepEqual(tick(w.a, 11).notices, [])
     }
   })
+
+  test('지시서 본문이 저장소 밖 파일이나 orch 폴더의 파일을 가리키면 넘기지 않고 한 번만 알린다', () => {
+    const cases = (w: World) => {
+      const outside = join(w.root, 'notes.md')
+      writeFileSync(outside, '저장소 밖 근거\n')
+      mkdirSync(join(w.a.repo, '.orch', 'handoff'), { recursive: true })
+      const orch = join(w.a.repo, '.orch', 'handoff', 'evidence.md')
+      writeFileSync(orch, 'orch 폴더 근거\n')
+      return [outside, orch]
+    }
+    for (const index of [0, 1]) {
+      const w = world()
+      const target = cases(w)[index]
+      writeFileSync(join(w.a.repo, 'w1.md'), specText('loop: {none: 테스트}', `근거는 ${target} 에 있다.`))
+      enqueue(w.a, 'w1', 'feat-a')
+      const held = tick(w.a, 10)
+      assert.deepEqual(kinds(held), ['DISTRIBUTE-HELD'], JSON.stringify(held))
+      assert.match(held.notices[0].text, /^feat-a local-file /)
+      assert.ok(held.notices[0].text.includes(target), held.notices[0].text)
+      assert.equal(box(w).length, 0, '인계를 보내지 않는다')
+      assert.deepEqual(ledger(w.a), [], '넘김 장부에 예약하지 않는다')
+      assert.deepEqual(tick(w.a, 11).notices, [], '같은 이유는 다시 알리지 않는다')
+    }
+  })
+
+  test('지시서 본문이 git 이 무시하지 않는 저장소 안 파일만 가리키면 그대로 넘긴다', () => {
+    const w = world()
+    writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
+    writeFileSync(join(w.a.repo, 'tracked.md'), '저장소 안 근거\n')
+    writeFileSync(join(w.a.repo, 'w1.md'), specText('loop: {none: 테스트}', `근거는 ${join(w.a.repo, 'tracked.md')} 에 있다.`))
+    enqueue(w.a, 'w1', 'feat-a')
+    assert.deepEqual(kinds(tick(w.a, 10)), ['DISTRIBUTED'])
+  })
 })
