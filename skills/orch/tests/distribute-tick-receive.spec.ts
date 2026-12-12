@@ -54,7 +54,7 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     assert.deepEqual(tick(w.b, 40).notices, [])
   })
 
-  test('되돌아온 기능은 되돌아온 뒤 새로 등록한 띄우기부터 다시 넘긴다', () => {
+  test('되돌아온 기능은 되돌아온 뒤 새로 등록한 띄우기도 다시 넘기지 않는다', () => {
     const w = world()
     enqueue(w.a, 'w1', 'feat-a')
     tick(w.a, 10)
@@ -69,56 +69,41 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     const returnedAt = (Date.parse(readRecords(w.a.repo).find((r) => r.role === 'receive')!.recordedAt!) - T0) / MIN
     // 되돌아오기 전에 등록해 둔 띄우기는 다시 넘기지 않는다
     enqueue(w.a, 'old', 'issue-7', returnedAt - 1)
-    assert.match(tick(w.a, returnedAt + 20).notices[0].text, /^issue-7 received 되돌아오기 전에 등록한 띄우기/)
-    // 코디네이터가 답을 받은 뒤 새로 띄우면 그 등록부터 다시 넘긴다
+    assert.match(tick(w.a, returnedAt + 20).notices[0].text, /^issue-7 received 사용자가 가져온 기능이라/)
+    // 되돌아오는 일은 사용자가 가져온 때뿐이라 새로 띄운 등록도 다시 넘기지 않는다(PR4, 설계 DECISION19)
     writeFileSync(waitFile(w.a), '[]')
     syncB(w)
+    const before = box(w).length
     enqueue(w.a, 'new', 'issue-7', returnedAt + 1)
     const again = tick(w.a, returnedAt + 30)
-    assert.deepEqual(kinds(again), ['DISTRIBUTED'], JSON.stringify(again))
+    assert.deepEqual(kinds(again), ['DISTRIBUTE-HELD'], JSON.stringify(again))
+    assert.match(again.notices[0].text, /^issue-7 received /)
+    assert.equal(box(w).filter((m) => m.subject.startsWith('[orch 인계] ')).length, box(w).slice(0, before).filter((m) => m.subject.startsWith('[orch 인계] ')).length, '인계를 새로 보내지 않는다')
   })
 
-  test('사람 없는 인스턴스에는 확인한 스펙과 기술 설계가 기준 브랜치에 있고 다음 단계가 구현이나 검증인 기능만 넘긴다', () => {
+  test('사람 없는 인스턴스에도 스펙 확인 전 기능을 넘기고 요약에는 기준 브랜치 스펙의 목표를 붙인다', () => {
     const w = world()
     writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
     setItems(w.a, [{ ...items(w.a)[0], feature: FOLDER }])
-    const commit = (files: Record<string, string>, message: string) => {
-      for (const [name, text] of Object.entries(files)) {
-        mkdirSync(join(w.a.repo, FOLDER), { recursive: true })
-        writeFileSync(join(w.a.repo, FOLDER, name), text)
-      }
-      gitA(w, w.a.repo, 'add', FOLDER)
-      gitA(w, w.a.repo, 'commit', '-q', '-m', message)
-      gitA(w, w.a.repo, 'push', '-q', 'origin', 'HEAD:refs/heads/main')
-    }
-    // 스펙을 아직 확인하지 않았다
-    commit({ 'spec.md': '# 기능 A\n\n## 목표\n\n목표 첫 문장이다. 둘째 문장이다.\n' }, 'spec')
+    mkdirSync(join(w.a.repo, FOLDER), { recursive: true })
+    // 스펙을 아직 확인하지 않았고 기술 설계도 없다
+    writeFileSync(join(w.a.repo, FOLDER, 'spec.md'), '# 기능 A\n\n## 목표\n\n목표 첫 문장이다. 둘째 문장이다.\n')
+    gitA(w, w.a.repo, 'add', FOLDER)
+    gitA(w, w.a.repo, 'commit', '-q', '-m', 'spec')
+    gitA(w, w.a.repo, 'push', '-q', 'origin', 'HEAD:refs/heads/main')
     enqueue(w.a, 'w1', 'feat-a', 0, { stage: 'implementation 1/1' })
-    const undecided = tick(w.a, 10)
-    assert.deepEqual(kinds(undecided), ['DISTRIBUTE-HELD'])
-    assert.match(undecided.notices[0].text, /^feat-a needs-decision /)
-    // 날짜 없는 확인 줄과 설계만 있으면 확인한 스펙이 아니다
-    commit({ 'spec.md': '# 기능 A\n\n확인:\n\n## 목표\n\n목표 첫 문장이다. 둘째 문장이다.\n', 'design.md': '# 기술 설계\n' }, 'empty confirm')
-    assert.deepEqual(tick(w.a, 10.5).notices, [], '이유가 같으면 다시 알리지 않는다')
-    assert.equal(box(w).length, 0)
-    gitA(w, w.a.repo, 'rm', '-q', join(FOLDER, 'design.md'))
-    // 확인한 스펙만 있고 기술 설계가 없다
-    commit({ 'spec.md': '# 기능 A\n\n확인: 2026-12-07\n\n## 목표\n\n목표 첫 문장이다. 둘째 문장이다.\n' }, 'confirm')
-    assert.deepEqual(tick(w.a, 11).notices, [], '이유가 같으면 다시 알리지 않는다')
-    assert.equal(box(w).length, 0)
-    // 기술 설계까지 기준 브랜치에 올라오면 넘긴다
-    commit({ 'design.md': '# 기술 설계\n' }, 'design')
-    const sent = tick(w.a, 12)
-    assert.deepEqual(kinds(sent), ['DISTRIBUTED'])
+    const sent = tick(w.a, 10)
+    assert.deepEqual(kinds(sent), ['DISTRIBUTED'], JSON.stringify(sent))
+    assert.doesNotMatch(JSON.stringify(sent), /needs-decision/)
     assert.match(box(w)[0].body, /다음 단계 implementation 1\/1\. 목표 첫 문장이다\. 둘째 문장이다\.$/, '요약에 스펙 목표의 앞 두 문장을 붙인다')
   })
 
-  test('사람 없는 인스턴스는 다음 단계가 스펙이나 기술 설계인 기능을 받지 않는다', () => {
+  test('사람 없는 인스턴스에도 다음 단계가 기술 설계인 기능을 넘긴다', () => {
     const w = world()
     writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
     enqueue(w.a, 'w1', 'feat-a', 0, { stage: 'technical-design' })
-    assert.match(tick(w.a, 10).notices[0].text, /^feat-a needs-decision /)
-    assert.equal(box(w).length, 0)
+    assert.deepEqual(kinds(tick(w.a, 10)), ['DISTRIBUTED'])
+    assert.equal(box(w).length, 1)
   })
 
   const specText = (loop: string, body: string) => [
@@ -144,23 +129,22 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     assert.equal(readSpecFiles(join(w.b.repo, '.orch', 'specs')).files.some((file) => file.path === savedPath), true, '상주 루프가 읽는 spec- 이름이다')
   })
 
-  test('기능 루프 지시서의 결정 전 단계는 보류한다', () => {
+  test('사람 없는 인스턴스에도 기능 루프 지시서의 스펙 단계를 지시서 본문과 함께 넘긴다', () => {
     const w = world()
     writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
-    writeFileSync(join(w.a.repo, 'w1.md'), specText('loop: {new: true, stages: spec}', '기능 루프 본문이다.'))
+    const text = specText('loop: {new: true, stages: spec}', '기능 루프 본문이다.')
+    writeFileSync(join(w.a.repo, 'w1.md'), text)
     enqueue(w.a, 'w1', 'feat-a', 0, { stage: 'spec' })
-    const held = tick(w.a, 10)
-    assert.match(held.notices[0].text, /^feat-a needs-decision /)
-    assert.equal(box(w).length, 0)
+    assert.deepEqual(kinds(tick(w.a, 10)), ['DISTRIBUTED'])
+    assert.deepEqual(parseMessage(box(w)[0].subject, box(w)[0].body)?.specs, [text])
   })
 
-  test('지시서 읽기 실패는 보류한다', () => {
+  test('지시서를 읽지 못해도 사람 없는 인스턴스에 본문 없이 넘긴다', () => {
     const w = world()
     writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
     enqueue(w.a, 'w1', 'feat-a', 0, { stage: 'implementation 1/1' })
-    const held = tick(w.a, 10)
-    assert.match(held.notices[0].text, /^feat-a needs-decision /)
-    assert.equal(box(w).length, 0)
+    assert.deepEqual(kinds(tick(w.a, 10)), ['DISTRIBUTED'])
+    assert.equal(parseMessage(box(w)[0].subject, box(w)[0].body)?.specs, undefined)
   })
 
   test('인계 메시지에 지시서 본문이 들어가고 이슈 본문에는 들어가지 않는다', () => {

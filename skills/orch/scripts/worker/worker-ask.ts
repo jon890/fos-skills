@@ -12,7 +12,7 @@
 // `종류: 화면` 이 있는 블록은 `시안:` 에 실제 파일의 절대경로가 있어야 한다.
 // 앞쪽 빈 줄은 건너뛰고 지운 채 보낸다. 첫 `결정:` 앞에 다른 줄이 있으면 그 줄을 알리고, `결정:` 줄이 없으면 첫 줄 규칙만 알린다.
 // 블록 검사는 늘 `결정:` 줄마다 나눠서 한다. 블록이 여럿이면 위반 줄 앞에 `결정 블록 N:` 을 붙인다.
-// 블록은 한 질문에 MAX_BLOCKS(4)개까지다. 사용자에게 묻는 구조화 질문 도구가 한 번에 4개까지라서, 넘으면 보내지 않고 2 로 끝나며
+// 블록은 한 질문에 MAX_DECISION_BLOCKS(4, core/decision-blocks.ts)개까지다. 사용자에게 묻는 구조화 질문 도구가 한 번에 4개까지라서, 넘으면 보내지 않고 2 로 끝나며
 // 「4개씩 나눠 질문마다 보낸다」 고 알린다. 앞 질문의 답이 온 뒤에 다음 질문을 보낸다.
 // 답 대조: 블록이 둘 이상인 결정 질문의 답은 블록 순서대로 `D1=<고른 답>` 한 줄씩이다. 바로 받은 답(`answer: `)은 이 명령이 줄을 세고,
 // 빠진 번호가 있으면 stderr 로 알린다(종료 코드는 그대로 0). 깨운 뒤 `check` 로 읽은 답은 `--check-answer <답 본문>` 에 보낸 질문
@@ -65,7 +65,7 @@
 import { objectOr } from '../core/json.ts'
 import { isDecisionAck } from '../core/decisions.ts'
 import { appendFileSync, readFileSync, statSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { orcaBin, withFull } from '../lib/orca.ts'
@@ -75,6 +75,9 @@ import { sessionTempPaths } from '../lib/temp-path.ts'
 import { pyStr as text } from '../lib/py.ts'
 import { senderOf } from '../core/message-fields.ts'
 import { EXPIRY_PREFIX, expiryTime } from '../core/questions.ts'
+import { decisionBlocks, decisionLines, decisionProblems as blockFormatProblems, LINE_BREAK, missingAnswers } from '../core/decision-blocks.ts'
+
+const decisionProblems = (question: string): string[] => blockFormatProblems(question, { isFile })
 
 // 답을 받은 출력. 첫 줄이 `answer: <답>` 이고, 지금 출력은 그 뒤에 ask 의 출력을 잇는다. 짧은 출력은 첫 줄만이다
 
@@ -107,8 +110,6 @@ const USAGE = [
   '0 answer: 줄에 답이 있으면 적용한다. 5 면 출력된 미확인 메시지를 읽고, 질문이 여전히 필요하면 같은 명령을 다시 부른다.',
   '2 면 오류 안내를 따른다. 질문이 닿았는지 알 수 없으면 다시 보내기 전에 orca orchestration check 로 확인한다.',
 ].join('\n')
-// 결정 질문 하나에 담는 블록의 상한. 사용자에게 묻는 AskUserQuestion 이 한 번에 4개까지다
-const MAX_BLOCKS = 4
 // ask 가 바로 돌아오게 주는 --timeout-ms. 끝난 worker 의 ask 는 Orca 가 답이 올 때까지 막아 두므로 짧게 끊는다(머리 주석).
 // ORCH_ASK_RETURN_MS 는 이 값을 바꾼다. 테스트만 쓴다
 const ASK_RETURN_MS = Number(process.env.ORCH_ASK_RETURN_MS) || 5_000
@@ -122,7 +123,6 @@ const DISPATCH_GONE = new Set(['dispatch_inactive', 'dispatch_not_found'])
 const BUSY_TRIES = 5
 // 바쁨 재시도의 첫 대기. ORCH_ASK_BUSY_MS 로 바꾼다(테스트가 줄인다)
 const BUSY_MS = Number(process.env.ORCH_ASK_BUSY_MS) || 5_000
-const LINE_BREAK = /\r\n|[\n\r\u000b\u000c\u001c-\u001e\u0085\u2028\u2029]/u
 
 type Json = Record<string, unknown>
 
@@ -219,69 +219,6 @@ function unreadOf(output: string, sender: string, seenFile: string): string {
   return lines.join('\n').trim()
 }
 
-function questionLines(question: string): string[] {
-  return question === '' ? [] : question.replace(new RegExp(`(?:${LINE_BREAK.source})$`, 'u'), '').split(LINE_BREAK).map((line) => line.trim())
-}
-
-// `결정:` 줄마다 블록을 나눈다. 첫 `결정:` 줄 앞의 줄은 어느 블록에도 넣지 않는다
-function decisionBlocks(lines: string[]): string[][] {
-  const blocks: string[][] = []
-  for (const line of lines) {
-    if (line.startsWith('결정:')) blocks.push([line])
-    else if (blocks.length) blocks[blocks.length - 1].push(line)
-  }
-  return blocks
-}
-
-function decisionProblems(question: string): string[] {
-  const lines = questionLines(question)
-  const first = lines.findIndex((line) => line.startsWith('결정:'))
-  // `결정:` 줄이 없으면 블록이 없다. 본문 전체를 한 블록으로 보면 엉뚱한 선택지, 권장 오류가 함께 나온다
-  if (first < 0) return ['첫 줄이 `결정:` 으로 시작해야 한다']
-  // 빈 줄은 건너뛰고, 첫 `결정:` 앞에 남은 줄만 알린다
-  const problems = lines.slice(0, first).filter((line) => line !== '')
-    .map((line) => `첫 \`결정:\` 앞에 다른 줄이 있다. 지우거나 블록 안으로 옮긴다: ${line}`)
-  // 결정 블록 여러 개를 한 질문으로 보낼 수 있다(spec 인터뷰). `결정:` 줄마다 블록을 나눠 각각 검사한다
-  const blocks = decisionBlocks(lines)
-  if (blocks.length > MAX_BLOCKS) {
-    problems.push(`결정 블록이 ${blocks.length}개다. 한 질문에는 ${MAX_BLOCKS}개까지 담는다. ${MAX_BLOCKS}개씩 나눠 질문마다 보내고, 앞 질문의 답이 온 뒤 다음 질문을 보낸다`)
-  }
-  if (blocks.length === 1) return problems.concat(blockProblems(blocks[0]))
-  blocks.forEach((block, i) => {
-    for (const problem of blockProblems(block)) problems.push(`결정 블록 ${i + 1}: ${problem}`)
-  })
-  return problems
-}
-
-function blockProblems(lines: string[]): string[] {
-  const problems: string[] = []
-  if (lines[0]?.startsWith('결정:') && !lines[0].slice('결정:'.length).trim()) problems.push('`결정:` 뒤에 무엇을 정하는지 제목이 있어야 한다')
-  const choices = lines.filter((line) => line.startsWith('- ')).length
-  if (choices < 2) problems.push(`\`- \` 로 시작하는 선택지 줄이 둘 이상이어야 한다(지금 ${choices}개)`)
-  const advice = lines.filter((line) => line.startsWith('권장:')).length
-  if (advice !== 1) problems.push(`\`권장:\` 줄이 정확히 하나여야 한다(지금 ${advice}개)`)
-  if (lines.some((line) => /^종류:\s*화면$/.test(line))) {
-    const previews = lines.filter((line) => line.startsWith('시안:'))
-    const preview = previews[0]?.slice('시안:'.length).trim() ?? ''
-    if (previews.length !== 1 || !isAbsolute(preview)) {
-      problems.push('화면 결정에는 HTML 파일의 절대경로를 담은 `시안:` 줄이 하나 있어야 한다')
-    } else if (!isFile(preview)) {
-      problems.push(`시안 파일을 찾을 수 없다: ${preview}`)
-    }
-  }
-  return problems
-}
-
-// 블록이 둘 이상인 결정 질문의 답에서 `D<번호>=<값>` 줄이 없는 블록 번호. 값이 빈 `D2=` 도 빠진 것으로 센다. 블록이 하나면 자유로운 답도 받으니 보지 않는다
-function missingAnswers(question: string, answer: string): string[] {
-  const count = decisionBlocks(questionLines(question)).length
-  if (count < 2) return []
-  const given = new Set([...answer.matchAll(/^[ \t]*D(\d+)[ \t]*[=:][ \t]*\S/gimu)].map((m) => Number(m[1])))
-  const missing: string[] = []
-  for (let n = 1; n <= count; n++) if (!given.has(n)) missing.push(`D${n}`)
-  return missing
-}
-
 function err(line: string): void {
   process.stderr.write(`${line}\n`)
 }
@@ -348,7 +285,7 @@ async function main(argv: string[]): Promise<number> {
       err(`worker-ask: 답에 빠진 결정이 있다(${missing.join(', ')}). 빠진 결정만 코디네이터에게 다시 묻는다`)
       return 2
     }
-    process.stdout.write(`ANSWER-OK ${decisionBlocks(questionLines(question)).length}\n`)
+    process.stdout.write(`ANSWER-OK ${decisionBlocks(decisionLines(question)).length}\n`)
     return 0
   }
   const sender = values.from || process.env.ORCA_TERMINAL_HANDLE?.trim() || undefined

@@ -12,6 +12,10 @@ import type { RetentionCandidate } from '../../lib/folder-retention.ts'
 import { readApprovals } from '../../lib/approvals.ts'
 import { boardPath } from '../../lib/board-file.ts'
 import { readLaunch } from '../../lib/launched.ts'
+import { readBoard } from '../../lib/board.ts'
+import { openRows, readLedger } from '../../lib/handoff-ledger.ts'
+import { readRecords } from '../../lib/handoff-records.ts'
+import { relayCleanupCandidates } from '../../lib/relay-records.ts'
 import { LookupError } from '../../lib/ownership.ts'
 import { orchDir, pathOf } from '../../lib/paths.ts'
 import { claimFile } from '../../lib/pr-claim.ts'
@@ -186,6 +190,23 @@ function sweepPreviews(ctx: StepContext, now: number): void {
   trashRetained(ctx, movable, '미리보기', '미리보기를', 'previews', 0)
 }
 
+// 질문 전달 기록(state/relay). 그 기능이 끝난 뒤 state_days 가 지난 기록만 옮긴다(lib/relay-records.ts 의 relayCleanupCandidates).
+// 원격 쪽은 보드 항목이 없거나 끝났거나 가져오기로 넘긴 기능, 맥 쪽은 넘김 장부의 그 인계 줄이 끝난 기능이다. 보드나 기록을 읽지 못하면 옮기지 않는다
+function relayCandidates(repo: string, cutoff: number): string[] {
+  try {
+    const items = new Map((readBoard(boardPath(repo)) as Array<Record<string, unknown>>).map((row) => [String(row.id), row]))
+    const received = readRecords(repo).filter((r) => r.role === 'receive')
+    const open = new Set(openRows(readLedger()).map((row) => row.handoff))
+    return relayCleanupCandidates(repo, cutoff, {
+      itemDone: (item) => !items.has(item) || items.get(item)?.status === 'done',
+      pulled: (handoff) => received.some((r) => r.id === handoff && r.pullDoneAt !== undefined),
+      handoffEnded: (handoff) => !open.has(handoff),
+    })
+  } catch {
+    return []
+  }
+}
+
 async function sweepRetention(ctx: StepContext, state: StepState): Promise<void> {
   const { repo, args, log } = ctx
   const config = section<Record<string, unknown>>(loadConfig(repo), 'cleanup', CLEANUP_KEYS)
@@ -214,6 +235,7 @@ async function sweepRetention(ctx: StepContext, state: StepState): Promise<void>
   for (const file of queueLogCandidates({ dir: join(stateDir, 'bot-prs'), host, days: stateDays, kind: 'auto-merge' })) trash(file, 'state/bot-prs')
   for (const file of await launchCandidates(ctx, state, join(stateDir, 'launched-workers'), cutoff)) trash(file, 'state/launched-workers')
   for (const file of finishCandidates(repo, args.base, state, join(stateDir, 'finish-started'), cutoff)) trash(file, 'state/finish-started')
+  for (const file of relayCandidates(repo, cutoff)) trash(file, 'state/relay')
   const ghDir = join(stateDir, 'gh')
   if (directory(ghDir)) {
     for (const { file, name } of oldFiles(join(ghDir, 'logs'), /^\d{4}-\d\d-\d\d\.jsonl$/, now - ghDays * RETENTION_DAY_MS)) {

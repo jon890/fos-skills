@@ -1,8 +1,8 @@
 // 이 저장소의 코디네이터 터미널이 바뀌었다는 것을 진행 중인 기능이 걸린 상대 인스턴스에게 알린다.
-// 설계: docs/features/instance-distribution/design.md 「홈서버 코디네이터」 의 주소 변경. 사람 없는 인스턴스에서는 이것이 「다시 떴다」 는 알림이다(스펙 REQ16).
+// 설계: docs/features/instance-distribution/design.md 의 "원격 인스턴스 코디네이터(PR3)" 의 주소 변경. 사람 없는 인스턴스에서는 이것이 「다시 떴다」 는 알림이다(스펙 REQ16).
 //
 // 부르는 곳: 루프를 띄운 `orch loop start`(loop/lifecycle.ts 의 launch. 터미널이 바뀌어 다시 띄운 것도 여기를 지난다)와
-//   상주 루프의 분배 단계(lib/distribute.ts 의 distributeTick). 틱은 앞에서 보내지 못한 상대에게만 다시 보낸다.
+//   상주 루프의 분배 단계(lib/distribute.ts 의 relaySyncTick, GitHub 에 닿는 틱만). 틱은 앞에서 보내지 못한 상대에게만 다시 보낸다.
 //   둘 다 코디네이터 Claude 세션의 환경(CLAUDECODE, ORCA_TERMINAL_HANDLE)을 물려받은 프로세스라 경계 래퍼를 통과한다.
 // 알릴 상대: 저장소 경계 설정에 등록한 상대 가운데
 //   받은 쪽  받은 인계 기록의 상대. 그 이슈가 닫혔거나 그 상대로 다시 보낸(되돌린) 기록이 있으면 뺀다. 받은 기록은 회신 직후 끝난 것으로 보므로 기록 상태로는 정하지 않는다

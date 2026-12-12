@@ -1,0 +1,154 @@
+// 원격 세션의 직접 답과 맥의 답이 엇갈릴 때, 같은 메시지가 두 번 올 때, 낮은 버전이 늦게 올 때 먼저 기록을 바꾼 쪽만 적용하는지 본다.
+// 스펙: docs/features/instance-distribution/spec.md 의 REQ20(중복과 순서), REQ21(먼저 닫은 쪽).
+import assert from 'node:assert/strict'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { describe, test } from 'node:test'
+import { ok, rawBox, syncA, syncB } from './handoff-world.ts'
+import { ask, cards, DECISION, idOf, relay, relays, relayTick, relayWorld, sent, subjects } from './relay-world.ts'
+
+describe('질문 전달의 엇갈림', () => {
+  test('원격 세션이 먼저 닫으면 맥의 늦은 답은 적용하지 않고 맥에 RELAY-LATE 를 낸다', () => {
+    const w = relayWorld()
+    const id = idOf(ask(w).stdout)
+    ok(syncA(w))
+    const closed = relay(w.b, 'close', id, '--by', 'session', '--answer', '1일로 한다')
+    ok(closed)
+    assert.match(closed.stdout, new RegExp(`^RELAY-CLOSED-HERE ${id}$`, 'm'))
+    // 닫힘 알림이 닿기 전에 맥에서 답했다
+    ok(relay(w.a, 'answer', id, '--answer', '1시간'))
+    const back = syncB(w)
+    ok(back)
+    assert.doesNotMatch(back.stdout, /RELAY-DELIVERED/)
+    assert.equal(relays(w.b)[0].answer, '1일로 한다', '원격 세션의 답이 남는다')
+    const late = syncA(w)
+    assert.match(late.stdout, new RegExp(`^RELAY-LATE ${id}$`, 'm'))
+    assert.equal(relays(w.a)[0].state, 'closed')
+  })
+
+  test('맥의 답을 이미 적용했으면 원격 세션의 close 는 RELAY-ALREADY-CLOSED 와 1 이다', () => {
+    const w = relayWorld()
+    const id = idOf(ask(w).stdout)
+    ok(syncA(w))
+    ok(relay(w.a, 'answer', id, '--answer', '1시간'))
+    ok(syncB(w))
+    const closed = relay(w.b, 'close', id, '--by', 'worker', '--answer', '1일')
+    assert.equal(closed.status, 1)
+    assert.match(closed.stdout, new RegExp(`^RELAY-ALREADY-CLOSED ${id} 맥의 답을 이미 적용했다`, 'm'))
+    assert.equal(subjects(w, '[orch 질문 닫힘] ').length, 0)
+  })
+
+  test('원격 세션이 닫으면 맥의 카드가 닫히고 RELAY-CLOSED 로 알린다', () => {
+    const w = relayWorld()
+    const id = idOf(ask(w).stdout)
+    ok(syncA(w))
+    ok(relay(w.b, 'close', id, '--by', 'session', '--answer', '1일'))
+    const told = syncA(w)
+    assert.match(told.stdout, new RegExp(`^RELAY-CLOSED ${id} 원격 세션에서 답했다$`, 'm'))
+    assert.equal(cards(w.a)[0].state, 'cancelled')
+    const refused = relay(w.a, 'answer', id, '--answer', '1시간')
+    assert.equal(refused.status, 1)
+    ok(syncB(w))
+    assert.ok(relays(w.b)[0].closedAckedAt, '맥이 닫힘을 받았다고 회신한다')
+  })
+
+  test('같은 질문 메시지가 두 번 오면 카드를 하나만 두고 받음만 다시 보낸다', () => {
+    const w = relayWorld()
+    ok(ask(w))
+    const box = rawBox(w)
+    const question = box.messages.find((m) => m.subject.startsWith('[orch 질문] '))!
+    writeFileSync(w.box, JSON.stringify({ ...box, next: box.next + 1, messages: [...box.messages, { ...question, id: `msg_${box.next}`, sequence: box.next }] }))
+    ok(syncA(w))
+    assert.equal(cards(w.a).length, 1)
+    assert.equal(subjects(w, '[orch 받음] ').length, 2)
+  })
+
+  test('낮은 버전의 질문이 늦게 오면 적용하지 않고 stale 로 회신한다', () => {
+    const w = relayWorld()
+    const id = idOf(ask(w).stdout)
+    ok(relay(w.b, 'ask', '--revise', id, '--question', DECISION.replace('1일', '1주')))
+    // 우편함 순서를 바꿔 r2 가 먼저, r1 이 나중에 오게 한다
+    const box = rawBox(w)
+    const [r1, r2] = box.messages.filter((m) => m.subject.startsWith('[orch 질문] '))
+    const rest = box.messages.filter((m) => m !== r1 && m !== r2)
+    writeFileSync(w.box, JSON.stringify({ ...box, messages: [...rest, { ...r2, sequence: r1.sequence }, { ...r1, sequence: r2.sequence }] }))
+    ok(syncA(w))
+    assert.equal(relays(w.a)[0].rev, 2)
+    const acks = subjects(w, '[orch 받음] ').map((m) => /^result: (\S+)$/m.exec(m.body)?.[1])
+    assert.deepEqual(acks, ['open', 'stale'])
+  })
+
+  test('같은 답이 두 번 와도 worker 에게 한 번만 전한다', () => {
+    const w = relayWorld()
+    const id = idOf(ask(w).stdout)
+    ok(syncA(w))
+    ok(relay(w.a, 'answer', id, '--answer', '1시간'))
+    const box = rawBox(w)
+    const answer = box.messages.find((m) => m.subject.startsWith('[orch 답] '))!
+    writeFileSync(w.box, JSON.stringify({ ...box, next: box.next + 1, messages: [...box.messages, { ...answer, id: `msg_${box.next}`, sequence: box.next }] }))
+    ok(syncB(w))
+    assert.equal(sent(w).filter((args) => args.includes('--reply-to')).length, 1)
+    assert.equal(JSON.parse(readFileSync(w.box, 'utf8')).messages.filter((m: { subject: string; body: string }) => m.subject.startsWith('[orch 받음] ') && /^of: answer$/m.test(m.body)).length, 2)
+  })
+
+  test('되물음 뒤 맥이 옛 버전에 답하는 사이 원격이 새 버전을 보내면, 맥이 질문을 다시 열고 원격은 열린 채 기다린다', () => {
+    const w = relayWorld()
+    const id = idOf(ask(w).stdout)
+    ok(syncA(w))
+    ok(relay(w.a, 'answer', id, '--answer', '값이 얼마나 자주 바뀌나', '--followup'))
+    ok(syncB(w))
+    ok(relay(w.b, 'ask', '--revise', id, '--question', DECISION.replace('1일', '1주')))
+    // 새 버전이 닿기 전에 사용자가 맥 카드의 옛 버전에 답했다
+    ok(relay(w.a, 'answer', id, '--answer', '1시간'))
+    ok(syncB(w))
+    assert.equal(relays(w.b)[0].state, 'open', '원격은 옛 버전의 답을 버린다')
+    const reopened = syncA(w)
+    assert.match(reopened.stdout, new RegExp(`^RELAY-QUESTION ${id} mac-b `, 'm'))
+    assert.equal(relays(w.a)[0].state, 'open')
+    assert.equal(relays(w.a)[0].rev, 2)
+    assert.equal(cards(w.a).filter((c) => c.state === 'open').length, 1, '새 버전의 카드가 다시 열린다')
+    ok(relay(w.a, 'answer', id, '--answer', '1주'))
+    ok(syncB(w))
+    assert.equal(relays(w.b)[0].state, 'answered')
+    assert.equal(relays(w.b)[0].answer, '1주')
+  })
+
+  test('되물음의 받음을 최종 답을 보낸 뒤 늦게 읽어도 최종 답을 받은 것으로 적지 않고, 잃은 최종 답을 다시 보낸다', () => {
+    const w = relayWorld()
+    const id = idOf(ask(w).stdout)
+    ok(syncA(w))
+    ok(relay(w.a, 'answer', id, '--answer', '값이 얼마나 자주 바뀌나', '--followup'))
+    ok(syncB(w))
+    ok(relay(w.a, 'answer', id, '--answer', '1시간'))
+    // 최종 답 메시지를 잃는다. 맥은 되물음의 받음(result: open)만 읽는다
+    const box = rawBox(w)
+    const answers = box.messages.filter((m) => m.subject.startsWith('[orch 답] '))
+    writeFileSync(w.box, JSON.stringify({ ...box, messages: box.messages.filter((m) => m !== answers[answers.length - 1]) }))
+    ok(syncA(w))
+    assert.equal(relays(w.a)[0].answerAckedAt, undefined)
+    assert.ok(relayTick(w.a, 'run_a', 31).log.includes(`RELAY-RESENT ${id} 답`))
+    ok(syncB(w))
+    assert.equal(relays(w.b)[0].state, 'answered')
+    assert.equal(relays(w.b)[0].answer, '1시간')
+  })
+
+  test('승인 카드를 올리지 못해 미룬 질문보다 닫힘 알림을 먼저 처리해도, 나중에 처리하는 질문의 카드를 열지 않는다', () => {
+    const w = relayWorld()
+    const id = idOf(ask(w).stdout)
+    ok(relay(w.b, 'close', id, '--by', 'session', '--answer', '1일'))
+    // 미리보기 폴더 자리에 파일을 두어 승인 카드를 올리지 못하게 한다
+    const previews = join(w.a.repo, '.orch', 'previews')
+    mkdirSync(dirname(previews), { recursive: true })
+    writeFileSync(previews, '')
+    const first = syncA(w)
+    assert.match(first.stdout, new RegExp(`^RELAY-WAIT ${id} 승인 카드를 올리지 못해`, 'm'))
+    assert.doesNotMatch(first.stdout, /HANDOFF-SKIP/)
+    assert.equal(relays(w.a)[0].state, 'closed')
+    rmSync(previews)
+    ok(syncA(w))
+    assert.equal(cards(w.a).filter((c) => c.state === 'open').length, 0, '이미 닫힌 질문의 카드를 열지 않는다')
+    assert.equal(relays(w.a)[0].state, 'closed')
+    const acks = subjects(w, '[orch 받음] ').map((m) => /^result: (\S+)$/m.exec(m.body)?.[1])
+    assert.ok(acks.includes('already-closed'))
+  })
+})

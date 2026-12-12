@@ -100,7 +100,7 @@ test('머신 설정의 distribute 절이 틀려도 worker 상한은 그대로 �
   assert.throws(() => distributeSettings(), /distribute\.instances: 배열이어야 한다/)
   assert.throws(() => loadMachineConfig(file), /distribute\.instances/, '파일 전체 검사(orch config --machine)는 지금처럼 알린다')
   writeFileSync(file, JSON.stringify({ capacity: { worker_max: 5 }, distribute: { instances: [{ id: 'env-b' }], wait_min: 3 } }))
-  assert.deepEqual(distributeSettings(), { instances: [{ id: 'env-b', max: 2, unattended: false }], waitMin: 3 })
+  assert.deepEqual(distributeSettings(), { instances: [{ id: 'env-b', max: 2 }], waitMin: 3 })
 })
 
 test('--machine set 은 distribute 절의 인스턴스 목록을 JSON 으로 받고 틀린 값은 거절한다', () => {

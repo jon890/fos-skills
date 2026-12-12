@@ -1,16 +1,24 @@
 #!/usr/bin/env node
 // 분배 테스트(distribute*.spec.ts)가 자식 프로세스로 부르는 진입점. 테스트마다 다른 맥의 환경 변수(대역 gh, 가짜 orca, 머신 폴더)로 lib 를 부르려는 것이다.
-//   tick <저장소> <Run> <지금 시각 ms>   lib/distribute.ts 의 distributeTick 을 한 번 돌리고 { notices, log } 를 낸다
+//   tick <저장소> <Run> <지금 시각 ms>   상주 루프의 분배 단계처럼 relaySyncTick 과 distributeTick 을 한 번씩 돌리고 { notices, log } 를 낸다
+//   relay <저장소> <Run> <지금 시각 ms> [offline]   relaySyncTick 만 돌린다. offline 이면 GitHub 에 닿지 않는 틱처럼 질문 전달 제목만 본다
 //   issue <저장소> <항목>               lib/issues.ts 의 ensureIssueForDistribution 결과를 낸다
 //   reserve <저장소 열쇠> <항목> <상한>  인스턴스 env-b 하나를 후보로 예약을 시도하고 고른 인스턴스 id 나 거절 이유 낱말을 낸다
-import { distributeTick, reserveInstance } from '../scripts/lib/distribute.ts'
+import { distributeTick, relaySyncTick, reserveInstance } from '../scripts/lib/distribute.ts'
 import { ensureIssueForDistribution } from '../scripts/lib/issues.ts'
 
 async function main(argv: string[]): Promise<number> {
   const [mode, repo, a, b] = argv
   if (mode === 'tick') {
     const log: string[] = []
-    const notices = await distributeTick(repo, a, { now: () => Number(b) }, (line) => { log.push(line) })
+    const deps = { now: () => Number(b) }
+    const notices = [...await relaySyncTick(repo, a, deps, (line) => { log.push(line) }), ...await distributeTick(repo, a, deps, (line) => { log.push(line) })]
+    process.stdout.write(JSON.stringify({ notices, log }) + '\n')
+    return 0
+  }
+  if (mode === 'relay') {
+    const log: string[] = []
+    const notices = await relaySyncTick(repo, a, { now: () => Number(b), offline: argv[4] === 'offline' }, (line) => { log.push(line) })
     process.stdout.write(JSON.stringify({ notices, log }) + '\n')
     return 0
   }
@@ -19,7 +27,7 @@ async function main(argv: string[]): Promise<number> {
     return 0
   }
   if (mode === 'reserve') {
-    const got = reserveInstance([{ id: 'env-b', max: Number(b), unattended: false }], repo, a, true, Date.now())
+    const got = reserveInstance([{ id: 'env-b', max: Number(b) }], repo, a, Date.now())
     process.stdout.write(('instance' in got ? got.instance.id : got.reason) + '\n')
     return 0
   }

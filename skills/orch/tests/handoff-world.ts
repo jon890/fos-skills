@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { after } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { judgeClaims } from '../scripts/lib/claims.ts'
+import { readRecords, writeRecord } from '../scripts/lib/handoff-records.ts'
 import { claimMarker, fakeGhState, git, ISSUE, KEY } from './claims-fake-gh.ts'
 import { POLICY } from './fixtures/multi-mac.ts'
 
@@ -137,6 +138,13 @@ export function handedOver(): World & { wtB: string } {
   writeFileSync(w.b.env.ORCH_MACHINE_CONFIG!, JSON.stringify({ machine: { unattended: true } }))
   return { ...w, wtB }
 }
-export const giveBack = (w: World, ...args: string[]) => handoff(w.b, 'issue-7', '--return', ...args)
+// B 의 받은 기록에 맥의 가져오기 요청을 받았다고 적는다. --return 은 그 요청이 있을 때만 돈다
+export function pullAsked(w: World): void {
+  for (const record of readRecords(w.b.repo)) {
+    if (record.role !== 'receive' || record.pullRequestedAt) continue
+    writeRecord(w.b.repo, { ...record, pullRequestedAt: new Date().toISOString() })
+  }
+}
+export const giveBack = (w: World, ...args: string[]) => (pullAsked(w), handoff(w.b, 'issue-7', '--return', ...args))
 export const remoteLog = (w: World) => spawnSync('git', ['log', '-1', '--format=%s', 'FETCH_HEAD'], { cwd: (spawnSync('git', ['fetch', '-q', 'origin', 'feat/x'], { cwd: w.a.repo, env: w.a.env }), w.a.repo), env: w.a.env, encoding: 'utf8' }).stdout.trim()
 export const ledger = (mac: Mac) => JSON.parse(readFileSync(join(mac.env.ORCH_MACHINE_DIR!, 'distribute', 'ledger.json'), 'utf8')).rows as Array<{ endReason?: string }>

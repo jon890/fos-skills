@@ -11,6 +11,7 @@
 //   branch 와 commit 이 빈 문자열이면 브랜치 없는 인계다. 메시지에는 `-` 로 적는다.
 //   returned 는 받은 기록에만 있다. 이 맥이 넘겼던 이슈가 되돌아왔다는 뜻이다(docs/features/instance-distribution/design.md).
 //   specs 는 자동 인계가 보내는 지시서 본문이다. 메시지 헤더 specs 칸에 base64url(JSON 문자열 배열)로 넣고, 요약의 --- 뒤에는 넣지 않는다.
+//   pull* 칸은 가져오기(board handoff --pull, docs/features/instance-distribution/design.md 의 "가져오기")의 시각과 실패 이유다. 아래 HandoffRecord 주석을 본다.
 //   pr_rows 는 보내는 쪽 PR 줄의 번호, PR 번호, 머지 여부다. 메시지 헤더 pr_rows 칸에 base64url(JSON)로 넣고, 저장소 경로는 넣지 않는다.
 //   칸이 없는 옛 메시지는 그대로 읽는다. 칸이 있는데 형식이 아니면 메시지를 버린다. 빈 배열은 칸을 생략한다.
 // 잠금: 같은 폴더의 .lock 하나를 보내기와 --sync 가 함께 잡는다(lib/flock.ts). 보드 쓰기는 이 잠금 안에서 board.ts 를 부른다.
@@ -22,7 +23,7 @@
 //   코디네이터 세션이 다시 떠 터미널이 바뀐 쪽이 진행 중인 기능이 걸린 상대에게 보낸다(lib/address-notice.ts). 받는 쪽 --sync 는 환경과 장치로 알아보는 상대
 //   (머신 정책 `match: "environment"`)의 것만 받아 저장소 경계 설정의 그 상대 coordinator 와 끝나지 않은 기록의 peer.coordinator 를 바꾼다.
 // 되돌림 실패: 제목 `[orch 되돌림 실패] <받은 인계 번호>`, 본문 첫 줄 `orch-return v1`, `id`, `from`, `to`, `reason` 줄.
-//   `--return` 이 진행 중 커밋이나 push 를 하지 못했을 때 원래 맥에 실패했다는 사실만 보낸다. reason 은 RETURN_REASONS 의 낱말이고 사용자 글을 넣지 않는다.
+//   가져오기 요청으로 돈 `--return` 이 진행 중 커밋이나 push 를 하지 못했을 때 원래 맥에 실패했다는 사실만 보낸다. 같은 이유는 한 번만 보낸다. reason 은 RETURN_REASONS 의 낱말이고 사용자 글을 넣지 않는다.
 //   로컬 send 의 --from 도 같은 문자열을 그대로 받으므로 이 확인은 위조를 막지 못한다. 요청은 claimIssue 가 이 맥으로 넘긴 댓글을, 회신은 finishSend 가 받는 맥의 맡음을 이슈에서 다시 확인한다.
 
 import { randomUUID } from 'node:crypto'
@@ -53,6 +54,14 @@ export type HandoffRecord = {
   noticedAt?: string
   auto?: boolean
   returned?: boolean
+  // 가져오기(PR4). 보낸 기록: pullRequestedAt(맥이 요청한 시각), pullRetriedAt, pullNoticedAt, pullSettledAt(되돌아온 인계나 되돌림 실패를 받은 시각).
+  // 받은 기록: pullRequestedAt(요청을 받은 시각), pullDoneAt(되돌림 송신을 마친 시각), pullFailedReason(마지막으로 알린 되돌림 실패 이유)
+  pullRequestedAt?: string
+  pullRetriedAt?: string
+  pullNoticedAt?: string
+  pullSettledAt?: string
+  pullDoneAt?: string
+  pullFailedReason?: ReturnReason
   // 자동 인계가 함께 보낸 지시서 본문. 다시 보낼 때 메시지 헤더에 넣는다. 없으면 칸을 생략한다
   specs?: string[]
   updatedAt: string
@@ -277,6 +286,9 @@ export const RETURN_REASONS = {
   commit: '진행 중 커밋을 만들지 못했다',
   push: '진행 중 커밋을 push 하지 못했다',
 } as const
+// 인계와 질문 전달 명령이 다루는 저장소 문맥. peer 는 지금 다루는 상대이고, devices 는 환경과 장치로 알아보는 상대(머신 정책 match: "environment")의 id 와 장치 이름이다
+export type Env = { repo: string; board: string; peers: Peer[]; peer: Peer; selfId: string; devices: Map<string, string[]> }
+
 export type ReturnReason = keyof typeof RETURN_REASONS
 export type ReturnFailedMessage = { id: string; from: string; to: string; reason: ReturnReason }
 

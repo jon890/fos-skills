@@ -1,0 +1,4 @@
+- 사람 없는 원격 인스턴스가 사용자 결정 질문과 확인 요청을 `orch relay ask` 로 기능을 넘긴 맥에 전하고, 맥은 승인 카드와 `orch relay answer <번호>` 로 답한다.
+- 상주 루프가 질문, 답, 닫힘 알림을 30분 뒤 한 번 다시 보내고 그 뒤 한 번 알린다. GitHub 에 닿지 않는 틱에도 질문 전달은 이어 간다.
+- 맥이 `orch board handoff --pull <인계 번호>` 로 원격 인스턴스의 기능을 가져온다. `--return` 은 가져오기 요청이 있을 때만 돌고 `--question` 을 지웠다.
+- 사람 없는 인스턴스에도 기능 단계와 관계없이 넘긴다. `distribute.instances` 의 `unattended` 는 쓰지 않는 키가 됐다.

@@ -115,7 +115,7 @@
 //     13. 답 없는 요청 알림. steps/requests.ts
 //     14. 배포 뒤 할 일 알림. steps/followups.ts
 //     15. worker 띄우기 대기 확인. steps/launch-queue.ts
-//     15-1. 기다리는 기능 분배. steps/distribute.ts. 대기 목록 재시도가 띄우지 못하고 남긴 기능을 다른 인스턴스로 넘긴다
+//     15-1. 질문 전달과 기다리는 기능 분배. steps/distribute.ts. 원격 인스턴스와 오가는 질문과 인계를 처리하고, 대기 목록 재시도가 띄우지 못하고 남긴 기능을 다른 인스턴스로 넘긴다. GitHub 에 닿지 않는 틱에도 질문 전달만은 한다
 //     16. 테스트 시간 기록. steps/test-times.ts. 설정 test_times.workflow 가 있을 때만 30분에 한 번 CI 기록을 모은다
 //     17. 한도 주기 기록. steps/limit-cycles.ts. 30분에 한 번 선택 계정의 한도를 읽어 state/limit-cycles.json 에 쌓는다
 //
@@ -289,7 +289,7 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
     collect(state, await notifyUnacked(ctx, state))
     collect(state, await notifyFollowups(ctx, state))
     collect(state, await checkLaunchQueue(ctx, state))
-    if (!ghTickOffline()) collect(state, await distributeStep(ctx, state))
+    collect(state, await distributeStep(ctx, state))
     collect(state, await recordTestTimes(ctx, state))
     collect(state, await recordCycles(ctx, state))
     const { errors, ci, stalls } = state

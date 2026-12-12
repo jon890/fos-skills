@@ -64,7 +64,7 @@ PR2 는 [이슈 추적](../issue-tracking/design.md)의 `lib/issues.ts`(이슈 �
 | `core/decision-blocks.ts`(PR4, `worker/worker-ask.ts` 에서 옮김) | 결정 블록 나누기, 형식 검사, 답 줄 대조(`MISSING`). `worker-ask` 와 `orch relay` 가 함께 쓴다 |
 | `lib/relay-records.ts`(PR4, 새 모듈) | 질문 기록 `state/relay/<질문 번호>.json` 의 읽기와 쓰기. 잠금은 인계 기록과 같은 `lockFile(repo)` 를 쓴다 |
 | `lib/relay.ts`(PR4, 새 모듈) | 질문 보내기, 답 보내기, 닫기, 받은 메시지 처리, 틱마다의 다시 보내기(`relayTick`)와 루프 자리(`relaySyncTick`). 메시지는 `board-handoff.ts` 와 같은 `orchestration send --on` 으로, 카드는 `lib/approvals.ts` 로 보낸다. worker 에게 답을 전할 때는 잠금을 푼 뒤 `orch worker send` 를 프로세스로 부른다 |
-| `relay/relay.ts`(PR4, 새 명령), `lib/commands.ts` | `orch relay` 의 `ask`, `answer`, `close`, `show`, `status` 인자와 출력 |
+| `relay/orch-relay.ts`(PR4, 새 명령), `lib/commands.ts` | `orch relay` 의 `ask`, `answer`, `close`, `show`, `status` 인자와 출력 |
 | `board/board-handoff.ts`, `lib/handoff-records.ts`(PR4) | `--sync` 가 질문 전달 제목(`[orch 질문]`, `[orch 답]`, `[orch 받음]`, `[orch 질문 닫힘]`)을 `lib/relay.ts` 로 넘기고, 새 제목 `[orch 가져오기]` 를 처리한다. `--pull` 송신을 더하고, `--return` 은 가져오기 요청을 받은 기능에만 허용한다. 주소를 바꿀 때 그 상대의 끝나지 않은 질문 기록을 다시 보낼 대상으로 표시한다 |
 | `core/distribute.ts`, `lib/distribute.ts`(PR4) | 사람 없는 인스턴스의 단계 조건을 지우고, 받은 기록이 있는 기능은 되돌아온 기능이어도 넘기지 않는다. `--sync` 와 주소 변경 알림은 `relaySyncTick` 이 먼저 부르므로 `distributeTick` 에서 뺀다. 장부 다시 만들기는 `relaySyncTick` 으로 옮긴다 |
 | `cleanup/steps/state.ts`, `lib/questions.ts`(PR4) | 정기 정리 대상에 `state/relay/` 를 더한다. 질문 전달로 넘긴 worker 질문은 기존 `dismissQuestion` 으로 닫는다(코드 변경 없이 부른다) |
@@ -254,7 +254,7 @@ Linux 에서는 `lib/memory.ts` 가 `/proc/meminfo` 의 `MemAvailable / MemTotal
 | --- | --- | --- | --- |
 | `[orch 질문]` | 원격에서 맥 | `id`, `rev`(버전, 1부터), `handoff`(받은 인계 번호), `issue`, `from`, `to`, `kind`(`decision`, `confirm`, `notice`), `hash`(본문 sha256 앞 12자) | 결정 블록, 확인 요청 본문, 또는 고정 알림 문장 |
 | `[orch 답]` | 맥에서 원격 | `id`, `rev`(답한 질문의 버전), `from`, `to`, `type`(`answer`, `followup`), `hash` | 답 줄(`D1=…`), 확인 답, 또는 되물음 |
-| `[orch 받음]` | 받은 쪽에서 보낸 쪽 | `id`, `rev`, `of`(`question`, `answer`, `closed`), `result`(`open`, `applied`, `already-closed`, `stale`) | 없음 |
+| `[orch 받음]` | 받은 쪽에서 보낸 쪽 | `id`, `rev`, `from`, `to`, `of`(`question`, `answer`, `closed`), `result`(`open`, `applied`, `already-closed`, `stale`) | 없음 |
 | `[orch 질문 닫힘]` | 원격에서 맥 | `id`, `from`, `to`, `by`(`session`, `worker`, `pull`) | 없음 |
 | `[orch 가져오기]` | 맥에서 원격 | `id`(인계 번호), `from`, `to` | 없음 |
 
@@ -293,7 +293,7 @@ Linux 에서는 `lib/memory.ts` 가 `/proc/meminfo` 의 `MemAvailable / MemTotal
 5. 결정 블록에 `시안:` 줄이 있으면 명령이 거절한다. 원격 파일은 맥이 읽지 못하기 때문이다. 코디네이터는 시안을 작업 브랜치에 push 하고 그 GitHub 주소로 바꿔 다시 부른다. 본문에 이 머신의 절대경로가 있어도 같은 이유로 거절한다.
 6. 확인 요청(`kind: confirm`)의 본문은 작업 브랜치에 push 한 문서의 GitHub 주소와 목표, 범위 밖, 요구사항, 결정의 요약이다(스펙 DECISION44). worker 의 스펙 확인 요청을 코디네이터가 옮기므로 보통 `--dispatch` 와 `--message` 가 있다. 명령은 본문에 `https://github.com/` 주소가 있는지만 확인한다. 답은 맥에서 쓰는 꼴 그대로(`사용자 확인: YYYY-MM-DD` 나 고칠 점)이고, 스펙의 `확인:` 줄은 지금처럼 그 답을 받은 worker 가 쓴다.
 7. `[orch 답]` 을 받으면 `--sync` 가 잠금 안에서 기록이 `open` 일 때만 답을 적고 `answered`(`mac`)로 바꾼 뒤 받음(`applied`)을 보낸다. 이미 `answered`(`mac`)이고 답 해시가 같으면 같은 답이 다시 온 것이라 `applied` 를 다시 보낸다. 그 밖에 이미 닫혔으면 `already-closed` 다.
-8. worker 에게 전하는 일은 잠금을 푼 뒤에 한다. 상태를 `answered` 로 바꾼 쪽만 전하므로 한 질문의 답이 worker 에게 두 번 가지 않는다. `--sync` 는 질문한 dispatch 가 있으면 `orch worker send --dispatch <d> --reply-to <질문 id>` 를 프로세스로 부르고, 짧은 출력이 `REPLIED`(깨운 것)나 `SENT` 일 때만 `deliveredAt` 을 적는다. `no-wake` 나 `ENDED` 이거나 실패하면 적지 않고 `RELAY-ANSWER <번호> <항목>` 을 주 Run 에 알린다. 코디네이터가 다시 띄운 worker 에게 `orch relay show <번호>` 의 답을 붙여 보내고 `orch relay show <번호> --delivered` 로 표시한다. 루프는 전하지 않은 답이 있으면 다시 뜰 때마다 같은 알림을 한 번 낸다(REQ20 의 재부팅).
+8. worker 에게 전하는 일은 잠금을 푼 뒤에 한다. 상태를 `answered` 로 바꾼 쪽만 전하므로 한 질문의 답이 worker 에게 두 번 가지 않는다. `--sync` 는 질문한 dispatch 가 있으면 `orch worker send --dispatch <d> --reply-to <질문 id>` 를 프로세스로 부르고, 짧은 출력이 `REPLIED`(깨운 것)나 `SENT` 일 때만 `deliveredAt` 을 적는다. `no-wake` 나 `ENDED` 이거나 실패하면 적지 않고 `RELAY-ANSWER <번호> <항목>` 을 주 Run 에 알린다. 코디네이터가 다시 띄운 worker 에게 `orch relay show <번호>` 의 답을 붙여 보내고 `orch relay show <번호> --delivered` 로 표시한다. 루프는 전하지 않은 답이 있으면 주 Run 이 바뀔 때마다(아래 맥 쪽 흐름 8 과 같은 기억) 같은 알림을 한 번 낸다(REQ20 의 재부팅).
 9. 되물음(`type: followup`)이면 기록을 닫지 않고 받음(`open`)을 보낸 뒤 `RELAY-FOLLOWUP <번호>` 로 코디네이터를 깨운다. 코디네이터는 답을 쓴 본문으로 `orch relay ask --revise <번호>` 를 불러 다음 버전을 보낸다.
 10. 사용자가 원격 코디네이터 세션에서 직접 답하면 코디네이터는 worker 에게 전하기 전에 `orch relay close <번호> --answer <답>` 을 먼저 부른다. 잠금 안에서 기록이 `open` 이면 `closed`(`session`)로 바꾸고 `RELAY-CLOSED-HERE <번호>` 를 낸 뒤 `[orch 질문 닫힘]` 을 보낸다. 이 줄을 받은 뒤에만 코디네이터가 worker 에게 전한다. 이미 `answered` 면 `RELAY-ALREADY-CLOSED <번호> 맥의 답을 이미 적용했다` 를 내고 1 로 끝나며, 코디네이터는 원격 세션에서 사용자에게 그 사실을 알린다.
 11. 사용자가 worker 세션에 직접 답해도 같은 순서를 지킨다. `relay ask` 는 질문한 worker 에게 "질문 <번호> 을 맥에 전했다. 이 세션에서 직접 답을 받으면 적용하기 전에 `orch relay close <번호> --by worker --answer <답>` 을 부른다" 를 `orch worker send --no-reply` 로 알린다. worker 는 그 명령이 `RELAY-CLOSED-HERE` 를 낸 뒤에만 그 답으로 이어 간다. `RELAY-ALREADY-CLOSED` 면 맥의 답이 먼저 기록된 것이라, 그 답을 기다려 따르고 사용자에게 세션의 답은 적용하지 않았다고 알린다. 그래서 8 의 전달과 worker 세션의 답 가운데 잠금 안에서 기록을 먼저 바꾼 쪽 하나만 적용된다.
@@ -305,9 +305,9 @@ Linux 에서는 `lib/memory.ts` 가 `/proc/meminfo` 의 `MemAvailable / MemTotal
 3. 맥 코디네이터는 맥 worker 의 결정 질문과 같은 절차(`references/replying.md`)로 `AskUserQuestion` 에 블록을 옮겨 묻는다. 확인 요청이면 링크와 요약을 보이고 확인을 묻는다.
 4. 답은 `orch relay answer <번호> (--answer <줄> | --answer-file <파일>) [--followup] [--via chat|card]` 로 보낸다. 결정 질문이면 답 줄 수를 `core/decision-blocks.ts` 로 대조해 빠진 번호를 `MISSING` 으로 낸다. 비공개 낱말 검사 뒤 보내고, 카드를 닫는다(`--via chat` 이면 이유 `chat`, `card` 면 `done`, 기본 `chat`). `RELAY-ANSWERED <번호>` 를 낸다.
 5. 같은 번호의 다음 버전이 오면 카드 미리보기를 새 버전으로 바꾸고 다시 알린다. 카드 id 는 그대로라 카드가 둘이 되지 않는다.
-6. `[orch 질문 닫힘]` 을 받으면 기록을 `closed` 로 바꾸고 카드를 닫은 뒤 `by` 에 맞춰 알린다. `session` 과 `worker` 는 `RELAY-CLOSED <번호> 원격 세션에서 답했다`, `pull` 은 `RELAY-CLOSED <번호> 맥으로 가져왔다` 다. 코디네이터는 그 질문을 사용자에게 다시 묻지 않는다.
+6. `[orch 질문 닫힘]` 을 받으면 기록을 `closed` 로 바꾸고 카드를 닫은 뒤 `by` 에 맞춰 알린다. `session` 과 `worker` 는 `RELAY-CLOSED <번호> 원격 세션에서 답했다`, `pull` 은 `RELAY-CLOSED <번호> 맥으로 가져왔다` 다. 코디네이터는 그 질문을 사용자에게 다시 묻지 않는다. 질문 기록이 아직 없으면(카드를 올리지 못해 질문을 미룬 경우) 그 상대로 보낸 인계의 질문일 때 버전 0 의 닫힌 기록을 먼저 남긴다. 나중에 처리하는 질문은 이 기록을 보고 `already-closed` 로 회신하고 카드를 열지 않는다.
 7. 답의 받음 회신이 `already-closed` 면 `RELAY-LATE <번호>` 를 알린다. 코디네이터는 사용자에게 그 답이 적용되지 않았고 바꾸려면 새로 지시하라고 전한다(스펙 DECISION41). `applied` 가 다시 오면 아무것도 하지 않는다.
-8. 루프가 시작할 때와 주 Run 이 바뀐 것을 볼 때, 답하지 않은 `relay` 기록마다 카드의 `run` 을 지금 주 Run 으로 옮기고 `RELAY-QUESTION` 을 한 번 다시 알린다. 새 세션이 열린 질문을 모르는 일을 막는다.
+8. 루프가 지난번에 알린 주 Run(`state/relay/notice.json`)과 지금 주 Run 이 다른 것을 볼 때(처음 도는 루프 포함), 답하지 않은 `relay` 기록마다 카드의 `run` 을 지금 주 Run 으로 옮기고 `RELAY-QUESTION` 을 한 번 다시 알린다. 새 세션이 열린 질문을 모르는 일을 막는다.
 
 #### 다시 보내기와 주소 변경
 
@@ -315,7 +315,7 @@ Linux 에서는 `lib/memory.ts` 가 `/proc/meminfo` 의 `MemAvailable / MemTotal
 
 | 보내는 것 | 받음 회신 없이 30분 | 다시 보낸 뒤 30분 |
 | --- | --- | --- |
-| 원격의 질문 | 같은 번호와 버전으로 한 번 다시 보낸다 | 보드 단계를 `wait "맥이 응답하지 않는다. 답을 기다린다"` 로 바꾸고 주 Run 에 한 번 알린다. 기다림은 계속한다. 뒤에 받음이 오면 단계를 4 의 표시로 돌린다 |
+| 원격의 질문 | 같은 번호와 버전으로 한 번 다시 보낸다 | 보드 단계를 `wait "맥이 응답하지 않아 답을 기다린다"` 로 바꾸고(보드는 기다림 조건에 마침표를 받지 않는다) 주 Run 에 한 번 알린다. 기다림은 계속한다. 뒤에 받음이 오면 단계를 4 의 표시로 돌린다 |
 | 원격의 닫힘 알림 | 한 번 다시 보낸다 | 주 Run 에 한 번 알린다 |
 | 맥의 답 | 같은 답을 한 번 다시 보낸다 | 주 Run 에 `RELAY-UNACKED <번호>` 를 한 번 알린다 |
 | 맥의 가져오기 | 한 번 다시 보낸다. 성공은 되돌아온 인계를 받거나 `[orch 되돌림 실패]` 를 받은 것이다 | 주 Run 에 한 번 알린다 |
@@ -327,7 +327,7 @@ Linux 에서는 `lib/memory.ts` 가 `/proc/meminfo` 의 `MemAvailable / MemTotal
 
 PR2 의 `distributeTick` 은 분배가 꺼졌거나 설정이 틀리면 `--sync` 전에 끝난다. 질문 전달은 분배 설정과 관계없어야 하므로 새 함수 `relaySyncTick` 을 같은 루프 단계의 맨 앞에 둔다.
 
-- 도는 조건은 이 저장소에 끝나지 않은 질문 기록이 있거나, 넘김 장부에 이 저장소의 끝나지 않은 줄이 있거나, 받은 인계 기록 가운데 이슈가 열린 것이 있을 때다. 분배를 켠 저장소는 지금처럼 늘 돈다. 그 밖의 저장소의 두 맥 동작은 바꾸지 않는다.
+- 도는 조건은 이 저장소에 끝나지 않은 질문 기록이 있거나, 넘김 장부에 이 저장소의 끝나지 않은 줄이 있거나, 받은 인계 기록 가운데 이슈가 열린 것이 있을 때다. 틱마다 GitHub 를 조회하지 않으려고 받은 기록은 가져오기로 되돌리지 않은 것을 이슈가 열린 것으로 보고, 회신 전인 보낸 기록도 센다. 분배를 켠 저장소는 지금처럼 늘 돈다. 그 밖의 저장소의 두 맥 동작은 바꾸지 않는다.
 - 하는 일은 `--sync`, `relayTick`, 주소 변경 알림(`lib/address-notice.ts`)이다. 분배를 켠 저장소에서는 `distributeTick` 이 이 셋을 다시 부르지 않는다.
 - PR2 전에 사람이 직접 넘긴 인계는 장부에 줄이 없을 수 있다. 장부 다시 만들기(끝나지 않은 보낸 기록으로 줄 만들기)를 분배를 켠 저장소만이 아니라 보낸 기록이 있는 모든 저장소의 이 함수에서 한다.
 - GitHub 에 닿지 않는 틱(`ghTickOffline`)에도 이 함수는 돈다. 그때 `--sync` 는 질문 전달 제목만 처리하고(`--relay-only`), GitHub 조회가 필요한 인계 요청과 회신은 다음 틱으로 미룬다.
@@ -442,7 +442,7 @@ PR2 의 `distributeTick` 은 분배가 꺼졌거나 설정이 틀리면 `--sync`
 
 PR4 하나로 REQ12, REQ13, REQ18 의 변경과 REQ19 부터 REQ24 까지를 낸다. 코드 경로는 `skills/orch/scripts/` 기준이다.
 
-- 새 파일: `core/relay.ts`, `core/decision-blocks.ts`, `lib/relay-records.ts`, `lib/relay.ts`, `relay/relay.ts` 와 각 테스트.
+- 새 파일: `core/relay.ts`, `core/decision-blocks.ts`, `lib/relay-records.ts`, `lib/relay.ts`, `relay/orch-relay.ts` 와 각 테스트.
 - 고칠 코드: `board/board-handoff.ts`(질문 전달 제목 넘기기, `--pull`, `--return` 제한, 주소 변경 때 `resendDue`), `lib/handoff-records.ts`(가져오기 메시지 꼴, `pullRequestedAt`), `core/distribute.ts` 와 `lib/distribute.ts`(단계 조건 지우기, `received` 예외 지우기, `--sync` 조건, `relayTick` 부르기), `worker/worker-ask.ts`(결정 블록 함수를 새 core 모듈에서 읽기), `lib/commands.ts`(명령 등록), `loop/steps/distribute.ts`(`relaySyncTick` 을 먼저 부르고 GitHub 에 닿지 않는 틱에도 그것만 부르기), `cleanup/steps/state.ts`(`state/relay/` 정리). `worker/send-to-worker.ts` 와 `lib/questions.ts` 는 고치지 않고 프로세스와 기존 함수로 부른다.
 - 고칠 문서: `references/unattended.md`, `references/multi-mac.md`, `references/replying.md`, [두 맥 협업 설계](../multi-mac/design.md), [설정 스키마](../../data-schema.md), 그리고 이 설계를 절 이름으로 가리키는 머리 주석.
 - 밤사이 기록 코드(`orch night`, 아침 처리 훅, 루프 단계, doctor 줄)의 `machine.unattended` 멈춤은 밤사이 기록 구현이 먼저 머지됐을 때만 PR4 에 넣는다. 아니면 그 구현 PR 이 이 설계 DECISION29 를 따른다.

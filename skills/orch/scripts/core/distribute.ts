@@ -2,7 +2,8 @@
 // 설계: docs/features/instance-distribution/design.md 「분배 설정」, 「대기 목록과 분배 판단」, 「다시 보내기와 기록 잠금」.
 //
 // 설정
-//   머신 설정 distribute.instances  [{ id, max(기본 DEFAULT_INSTANCE_MAX), unattended(기본 false) }]. 순서가 우선순위다. id 는 머신 정책의 peers[].id 다
+//   머신 설정 distribute.instances  [{ id, max(기본 DEFAULT_INSTANCE_MAX) }]. 순서가 우선순위다. id 는 머신 정책의 peers[].id 다.
+//     unattended 키는 옛 설정을 깨지 않게 검사만 하고 쓰지 않는다. 사람 없는 인스턴스도 상한과 넘길 조건만으로 고른다(PR4, 스펙 REQ18)
 //   머신 설정 distribute.wait_min   대기 목록에 등록한 때부터 넘기기까지의 분(양의 정수, 기본 DEFAULT_WAIT_MIN)
 //   저장소 설정 distribute.enabled  true 인 저장소만 넘긴다(기본 false). distribute.instances 는 쓸 인스턴스 id 와 순서다(없으면 머신 설정 순서)
 // 후보: 저장소가 고른 id(없으면 머신 설정 전부) 가운데 머신 설정에 있고, 머신 정책이 이 저장소에 허용했고, 저장소 경계 설정에 등록한 상대다.
@@ -11,7 +12,6 @@
 //   working        그 기능에 이 맥에서 일하는 worker 가 있다  dirty     기능 워크트리에 커밋하지 않은 변경이 있다
 //   unpushed       push 하지 않은 로컬 브랜치가 있다        received  다른 인스턴스에서 넘겨받은 기능이다
 //   not-ours       이슈를 다른 인스턴스가 맡았다            full      후보 인스턴스가 모두 상한에 찼다
-//   needs-decision 남은 후보가 사람 없는 인스턴스뿐인데 결정이 끝나지 않은 기능이고 지시서의 loop 가 none 인 작은 고침도 아니다
 //   private-words  대기 중인 띄우기의 지시서에 비공개 낱말이 있다(lib 가 낸다)
 //   local-file     지시서 본문이 이 맥에만 있는 파일(저장소 밖의 홈, 임시 폴더나 git 이 무시하는 저장소 안 파일)을 가리킨다(lib 가 낸다)
 //   no-candidate   경계가 허용하고 등록한 후보가 없다       issue     이슈를 만들거나 맡지 못했다
@@ -24,7 +24,7 @@ export const DEFAULT_WAIT_MIN = 10
 export const RETRY_MS = 30 * 60_000
 export const DISTRIBUTE_MACHINE_KEYS: readonly string[] = ['instances', 'wait_min']
 
-export type Instance = { id: string; max: number; unattended: boolean }
+export type Instance = { id: string; max: number }
 export type MachineDistribute = { instances: Instance[]; waitMin: number }
 export type RepoDistribute = { enabled: boolean; instances: string[] | null }
 
@@ -64,7 +64,7 @@ export function machineDistribute(body: unknown): MachineDistribute {
   const section = isObject(body) ? body : {}
   const rows = Array.isArray(section.instances) ? section.instances as Array<Record<string, unknown>> : []
   return {
-    instances: rows.map((row) => ({ id: String(row.id), max: positive(row.max) ? row.max : DEFAULT_INSTANCE_MAX, unattended: row.unattended === true })),
+    instances: rows.map((row) => ({ id: String(row.id), max: positive(row.max) ? row.max : DEFAULT_INSTANCE_MAX })),
     waitMin: positive(section.wait_min) ? section.wait_min : DEFAULT_WAIT_MIN,
   }
 }
@@ -143,7 +143,7 @@ export type Facts = {
   working: boolean
   // 기능 워크트리에 커밋하지 않은 변경이 있다
   dirty: boolean
-  // 그 이슈의 받은 인계 기록. at 은 기록을 만든 시각(ms)이다
+  // 그 이슈의 받은 인계 기록. returned 는 이 맥이 넘겼다가 되돌아온 기록이다
   received: Array<{ returned: boolean; at: number }>
   // 이슈를 지금 맡은 쪽. 이슈가 없거나 맡은 쪽이 없으면 none 이다
   holder: 'self' | 'other' | 'none'
@@ -159,38 +159,17 @@ export function eligibility(waiting: Waiting, facts: Facts): Refusal | null {
   if (facts.handoff) return { reason: 'handoff', text: `인계 ${facts.handoff} 가 끝나지 않았다` }
   if (facts.working) return { reason: 'working', text: '그 기능에 이 맥에서 일하는 worker 가 있다' }
   if (facts.dirty) return { reason: 'dirty', text: '기능 워크트리에 커밋하지 않은 변경이 있다' }
-  // 넘겨받은 기능은 다시 넘기지 않는다. 이 맥이 넘겼다가 되돌아온 기능은 되돌아온 뒤 등록한 띄우기부터 다시 넘긴다
-  if (facts.received.some((row) => !row.returned)) return { reason: 'received', text: '다른 인스턴스에서 넘겨받은 기능이라 다시 넘기지 않는다' }
-  const returnedAt = Math.max(0, ...facts.received.map((row) => row.at))
-  if (waiting.rows.some((row) => row.registeredAt <= returnedAt)) return { reason: 'received', text: '되돌아오기 전에 등록한 띄우기라 다시 넘기지 않는다' }
+  // 넘겨받은 기능은 다시 넘기지 않는다. 이 맥이 넘겼다가 되돌아온 기능도 같다. PR4 부터 되돌아오는 일은 사용자가 가져온 때뿐이다(설계 DECISION19)
+  if (facts.received.length > 0) return { reason: 'received', text: facts.received.some((row) => row.returned) ? '사용자가 가져온 기능이라 다시 넘기지 않는다' : '다른 인스턴스에서 넘겨받은 기능이라 다시 넘기지 않는다' }
   if (facts.holder === 'other') return { reason: 'not-ours', text: '이슈를 다른 인스턴스가 맡았다' }
   return null
 }
 
-// 사람 없는 인스턴스가 받을 수 있는 기능인지(스펙 REQ18). 스펙 확인 여부는 부르는 쪽이 지시서 검사와 같은 판정(lib/spec-confirm.ts)으로 정한다. 첫 미완료 단계가 구현이나 검증이고, 기준 브랜치에 확인한 스펙과 기술 설계가 있어야 한다
-export function decided(input: { stage: string | null; specConfirmed: boolean; hasDesign: boolean }): boolean {
-  const stage = (input.stage ?? '').trim().split(/\s+/)[0]
-  return (stage === 'implementation' || stage === 'verify') && input.specConfirmed && input.hasDesign
-}
-
-// 스펙 안에 기술 설계 절이 있는지(같은 폴더의 design.md 가 없을 때 본다)
-export function hasDesignSection(spec: string): boolean {
-  return /^##\s+기술 설계\s*$/m.test(spec)
-}
-
-// 후보를 순서대로 보며 상한이 남고 그 기능을 받을 수 있는 첫 인스턴스를 고른다(스펙 REQ2)
-export function pickInstance(list: Instance[], counts: Record<string, number>, isDecided: boolean): { instance: Instance } | Refusal {
+// 후보를 순서대로 보며 상한이 남은 첫 인스턴스를 고른다(스펙 REQ2, REQ18)
+export function pickInstance(list: Instance[], counts: Record<string, number>): { instance: Instance } | Refusal {
   if (list.length === 0) return { reason: 'no-candidate', text: '경계가 허용하고 등록한 후보 인스턴스가 없다' }
-  let undecided = false
-  for (const row of list) {
-    if ((counts[row.id] ?? 0) >= row.max) continue
-    if (row.unattended && !isDecided) {
-      undecided = true
-      continue
-    }
-    return { instance: row }
-  }
-  if (undecided) return { reason: 'needs-decision', text: '남은 후보가 사람 없는 인스턴스뿐인데 스펙 확인과 기술 설계가 끝난 구현, 검증 단계가 아니고 지시서의 loop 가 none 인 작은 고침도 아니다' }
+  const free = list.find((row) => (counts[row.id] ?? 0) < row.max)
+  if (free) return { instance: free }
   return { reason: 'full', text: `후보 인스턴스(${list.map((row) => `${row.id} ${counts[row.id] ?? 0}/${row.max}`).join(', ')})가 모두 상한에 찼다` }
 }
 
