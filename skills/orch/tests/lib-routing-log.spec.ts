@@ -273,6 +273,21 @@ test('Claude 세션 기록의 usage 를 기간 안에서 message.id 별로 한 �
   assert.equal(row.tokens_source, 'session')
 })
 
+test('dispatch 마다 읽은 토큰과 판독 버전을 남기고 하나라도 못 읽으면 PR 합만 비운다', async () => {
+  writeFileSync(join(f.dir, '.orch/state/launch-history.jsonl'), '')
+  f.history(launch({ agent: 'claude', effective: { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' } }),
+    launch({ dispatch: 'ctx_b', at: '2026-11-06T01:30:00Z', agent: 'codex', effective: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' } }))
+  const u = { input_tokens: 2, output_tokens: 10, cache_read_input_tokens: 100, cache_creation_input_tokens: 5 }
+  f.claudeSession('/temp/worktree', [assistant('m1', '2026-11-06T01:05:00Z', u)])
+  await recordRouting(f.dir, 7, 'merged')
+  const row = f.rows()[0]
+  assert.equal(row.tokens_reader, 2)
+  assert.deepEqual(row.dispatches.map(d => [d.dispatch, d.tokens, d.tokens_source]), [
+    ['ctx_a', { input: 2, output: 10, cache_read: 100, cache_write: 5 }, 'session'], ['ctx_b', null, null]])
+  assert.equal(row.tokens, null)
+  assert.equal(row.tokens_source, 'unavailable')
+})
+
 test('Codex 세션 기록의 마지막 누적값을 읽고 입력에서 캐시 읽기를 뺀다', async () => {
   f.codexSession('2026/11/06', codexRows('/temp/worktree', '2026-11-06T01:01:00Z', { input_tokens: 1000, cached_input_tokens: 900, output_tokens: 50 }))
   await recordRouting(f.dir, 7, 'merged')

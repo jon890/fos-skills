@@ -1,0 +1,121 @@
+// 제공자별 토큰 판독기(lib/session-tokens.ts 의 READERS). 계약은 docs/features/smart-routing/design.md 의 「토큰 판독기」 다.
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, test } from 'node:test'
+import { READERS, sessionTokens } from '../scripts/lib/session-tokens.ts'
+import { claudeProjectName } from '../scripts/lib/tokens-claude.ts'
+import { codexTokenFactor, measureCodexFactor, readCodexFactor } from '../scripts/lib/codex-token-factor.ts'
+
+const KEYS = ['HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'ORCA_CODEX_ACCOUNTS', 'ORCA_CLAUDE_PROFILES', 'GROK_HOME', 'ORCH_DIR', 'GIT_CEILING_DIRECTORIES']
+let dir: string
+let saved: Record<string, string | undefined>
+const worktree = '/temp/wt-tokens'
+const window = { worktree, from: Date.parse('2026-12-11T01:00:00Z'), until: Date.parse('2026-12-11T02:00:00Z') }
+const lines = (rows: unknown[]) => rows.map(r => JSON.stringify(r)).join('\n') + '\n'
+const assistant = (id: string, at: string, usage: Record<string, number>) => ({ type: 'assistant', timestamp: at, message: { id, model: 'claude-opus-5-5', usage } })
+const u = { input_tokens: 1, output_tokens: 10, cache_read_input_tokens: 100, cache_creation_input_tokens: 5 }
+
+beforeEach(() => {
+  saved = Object.fromEntries(KEYS.map(k => [k, process.env[k]]))
+  dir = realpathSync(mkdtempSync(join(tmpdir(), 'session-tokens-')))
+  for (const k of KEYS) delete process.env[k]
+  process.env.HOME = join(dir, 'home')
+  process.env.ORCA_CLAUDE_PROFILES = join(dir, 'profiles')
+  process.env.ORCA_CODEX_ACCOUNTS = join(dir, 'codex-accounts')
+  process.env.GROK_HOME = join(dir, 'grok')
+  process.env.ORCH_DIR = join(dir, '.orch')
+  process.env.GIT_CEILING_DIRECTORIES = dir
+  mkdirSync(process.env.HOME, { recursive: true })
+})
+afterEach(() => {
+  for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v
+  rmSync(dir, { recursive: true, force: true })
+})
+
+function claudeProject(): string {
+  const folder = join(dir, 'home', '.claude', 'projects', claudeProjectName(worktree))
+  mkdirSync(folder, { recursive: true })
+  return folder
+}
+
+test('Claude 세션 본문은 바꾸기 전과 같은 값이고 하위 에이전트 파일의 기간 안 응답을 더한다', () => {
+  const folder = claudeProject()
+  writeFileSync(join(folder, 's1.jsonl'), lines([assistant('m1', '2026-12-11T01:05:00Z', u), assistant('m1', '2026-12-11T01:05:01Z', u), assistant('late', '2026-12-11T03:00:00Z', u)]))
+  assert.deepEqual(READERS.claude.dispatch(window), { input: 1, output: 10, cache_read: 100, cache_write: 5 })
+  mkdirSync(join(folder, 's1', 'subagents'), { recursive: true })
+  writeFileSync(join(folder, 's1', 'subagents', 'agent-a1.jsonl'), lines([assistant('sub1', '2026-12-11T01:10:00Z', u), assistant('sub-late', '2026-12-11T02:30:00Z', u)]))
+  writeFileSync(join(folder, 's1', 'subagents', 'notes.jsonl'), lines([assistant('other', '2026-12-11T01:10:00Z', u)]))
+  assert.deepEqual(READERS.claude.dispatch(window), { input: 2, output: 20, cache_read: 200, cache_write: 10 })
+})
+
+test('Orca 프로필의 projects 가 같은 폴더를 가리키는 링크여도 Claude 세션을 한 번만 센다', () => {
+  const folder = claudeProject()
+  writeFileSync(join(folder, 's1.jsonl'), lines([assistant('m1', '2026-12-11T01:05:00Z', u)]))
+  for (const id of ['p1', 'p2']) {
+    mkdirSync(join(dir, 'profiles', id, 'home'), { recursive: true })
+    symlinkSync(join(dir, 'home', '.claude', 'projects'), join(dir, 'profiles', id, 'home', 'projects'))
+  }
+  assert.deepEqual(sessionTokens('claude', window), { input: 1, output: 10, cache_read: 100, cache_write: 5 })
+})
+
+const rollout = (cwd: string, start: string, total: Record<string, number>) => lines([
+  { type: 'session_meta', payload: { cwd, timestamp: start } },
+  { type: 'event_msg', timestamp: '2026-12-11T01:30:00Z', payload: { type: 'token_count', info: { total_token_usage: total } } },
+])
+
+test('Codex 홈 넷의 sessions 가 같은 실제 폴더여도 같은 rollout 을 한 번만 센다', () => {
+  const sessions = join(dir, 'home', '.codex', 'sessions')
+  mkdirSync(join(sessions, '2026/12/11'), { recursive: true })
+  writeFileSync(join(sessions, '2026/12/11', 'rollout-a.jsonl'), rollout(worktree, '2026-12-11T01:01:00Z', { input_tokens: 1000, cached_input_tokens: 900, output_tokens: 50 }))
+  const homes = [join(dir, 'shell-codex')]
+  for (const id of ['a1', 'a2']) homes.push(join(dir, 'codex-accounts', id, 'home'))
+  for (const home of homes) { mkdirSync(home, { recursive: true }); symlinkSync(sessions, join(home, 'sessions')) }
+  process.env.CODEX_HOME = homes[0]
+  assert.deepEqual(sessionTokens('codex', window), { input: 100, output: 50, cache_read: 900, cache_write: 0 })
+  assert.equal(measureCodexFactor(), 4)
+})
+
+test('옛 Codex 기록의 보정 값은 처음 잰 값을 남기고 그 뒤 홈 수가 바뀌어도 바꾸지 않는다', () => {
+  const repo = join(dir, 'repo')
+  mkdirSync(repo)
+  const sessions = join(dir, 'home', '.codex', 'sessions')
+  mkdirSync(sessions, { recursive: true })
+  mkdirSync(join(dir, 'codex-accounts', 'a1', 'home'), { recursive: true })
+  symlinkSync(sessions, join(dir, 'codex-accounts', 'a1', 'home', 'sessions'))
+  assert.equal(codexTokenFactor(repo, new Date('2026-12-12T00:00:00Z')), 2)
+  assert.deepEqual(readCodexFactor(repo), { factor: 2, measured_at: '2026-12-12T00:00:00.000Z' })
+  mkdirSync(join(dir, 'codex-accounts', 'a2', 'home'), { recursive: true })
+  symlinkSync(sessions, join(dir, 'codex-accounts', 'a2', 'home', 'sessions'))
+  assert.equal(measureCodexFactor(), 3)
+  assert.equal(codexTokenFactor(repo), 2)
+})
+
+function grokUsage(turns: unknown[], folder = encodeURIComponent(worktree), session = 'sess1') {
+  const path = join(dir, 'grok', 'sessions', folder, session)
+  mkdirSync(path, { recursive: true })
+  writeFileSync(join(path, 'usage.json'), JSON.stringify({ turns }))
+}
+
+test('Grok 은 기간 안에 끝난 턴의 입력에서 캐시 읽기를 빼고 주지 않는 항목은 0 이 아니라 null 로 둔다', () => {
+  grokUsage([
+    { endedAt: '2026-12-11T01:20:00Z', model: 'grok-4.7-build', inputTokens: 9000, cachedReadTokens: 8000, outputTokens: 300 },
+    { endedAt: '2026-12-11T01:40:00Z', inputTokens: 1000, cachedReadTokens: 500, outputTokens: 20 },
+    { endedAt: '2026-12-11T02:10:00Z', inputTokens: 99999, cachedReadTokens: 0, outputTokens: 99999 },
+  ])
+  grokUsage([{ endedAt: '2026-12-11T01:30:00Z', inputTokens: 7, outputTokens: 7 }], encodeURIComponent('/elsewhere'))
+  assert.deepEqual(sessionTokens('grok', window), { input: 1500, output: 320, cache_read: 8500, cache_write: null })
+})
+
+test('Grok 턴이 없거나 끝난 턴이 기간 밖이면 읽지 못한 것으로 null 이다', () => {
+  assert.equal(sessionTokens('grok', window), null)
+  grokUsage([{ endedAt: '2026-12-11T05:00:00Z', inputTokens: 10, cachedReadTokens: 0, outputTokens: 1 }])
+  assert.equal(sessionTokens('grok', window), null)
+})
+
+test('등록표에 없는 제공자는 읽지 않고 다른 제공자의 판독도 바꾸지 않는다', () => {
+  assert.deepEqual(Object.keys(READERS).sort(), ['claude', 'codex', 'grok'])
+  assert.equal(sessionTokens('gemini', window), null)
+  assert.equal(sessionTokens('constructor', window), null)
+})

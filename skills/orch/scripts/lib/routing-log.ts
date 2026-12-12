@@ -27,14 +27,14 @@ import { readTtl } from './gh-budget.ts'
 import { launchHistory, type LaunchHistory } from './launch-history.ts'
 import { orcaJson } from './orca.ts'
 import { ensure, pathOf } from './paths.ts'
-import { SLACK_MS, sessionTokens } from './session-tokens.ts'
+import { SLACK_MS, sessionTokens, TOKENS_READER } from './session-tokens.ts'
+import type { Tokens } from '../core/task-cost.ts'
 import { isQuietStop, stopDispatch } from './stop-reports.ts'
 import { recipientOf, senderOf, threadOf } from '../core/message-fields.ts'
 
 type Json = Record<string, any>
 type Outcome = 'merged' | 'closed'
 export type TokensSource = 'session' | 'orca-usage' | 'stale' | 'unavailable'
-type Tokens = { input: number; output: number; cache_read: number; cache_write: number }
 export type SizeBucket = 'small' | 'medium' | 'large'
 export type PrSize = { lines: number; files: number; modules: number; bucket: SizeBucket }
 export type FirstReview = { source: string; at: string; counts: Record<string, number> }
@@ -44,7 +44,9 @@ export type RoutingRecord = {
   // origin, alternation, spec_todos, spec_files 는 옛 기록에 없다
   dispatches: Array<{ dispatch: string; at: string; agent: string | null; model: string | null; effort: string | null;
     effective: { agent: string | null; model: string | null; effort: string | null } | null; experiment: string | null; row: string | null; retry_of: string | null; opened_pr: boolean
-    origin?: 'returned' | 'stopped' | null; alternation?: boolean; spec_todos?: number | null; spec_files?: number | null }>
+    origin?: 'returned' | 'stopped' | null; alternation?: boolean; spec_todos?: number | null; spec_files?: number | null
+    // 아래는 smart-routing PR 1 이 더한 칸이라 옛 기록에 없다. tokens 는 세션 판독일 때만 있고 아니면 null 이다
+    tokens?: Tokens | null; tokens_source?: TokensSource | null }>
   task_row: string | null; size_grade: string | null; first_review: Record<string, number> | null
   // 아래 넷은 옛 기록에 없다. first_review_source 가 없는 옛 first_review 는 출처를 모른다
   first_review_source?: string | null; first_review_at?: string | null; first_reviews?: FirstReview[] | null
@@ -54,6 +56,8 @@ export type RoutingRecord = {
   minutes_to_ready: number | null; minutes_waiting_user: number | null; tokens: Tokens | null
   // tokens 를 어디서 읽었는지. null 이면 이유: stale 은 Orca 사용량 파일이 dispatch 시작보다 오래됨, unavailable 은 못 찾음
   tokens_source?: TokensSource
+  // 판독 버전(lib/session-tokens.ts 의 TOKENS_READER). 없는 옛 기록의 Codex 토큰은 읽을 때 보정한다(core/task-cost.ts)
+  tokens_reader?: number
 }
 
 const CI_FAILURES = new Set(['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE'])
@@ -290,26 +294,34 @@ function messages(pr: number, rows: LaunchHistory[], ended: number): MessageMetr
     minutes_waiting_user: waitingKnown ? total / 60_000 : null, stopped: stops.length, opener: ready ? from(ready)!.dispatch : null }
 }
 
-const sum = (list: Tokens[]): Tokens => list.reduce((a, t) => ({ input: a.input + t.input, output: a.output + t.output,
-  cache_read: a.cache_read + t.cache_read, cache_write: a.cache_write + t.cache_write }), { input: 0, output: 0, cache_read: 0, cache_write: 0 })
+// 항목마다 더한다. 모든 dispatch 가 주지 않은 항목(null)만 null 이다
+const sum = (list: Tokens[]): Tokens => {
+  const total: Tokens = { input: null, output: null, cache_read: null, cache_write: null }
+  for (const t of list) for (const key of Object.keys(total) as Array<keyof Tokens>) if (t[key] != null) total[key] = (total[key] ?? 0) + t[key]!
+  return total
+}
 
-// dispatch 마다 세션 기록을 센다. 하나라도 못 읽으면 일부만 더한 값이 되므로 쓰지 않는다.
-function fromSessions(rows: LaunchHistory[], history: LaunchHistory[], ended: number): Tokens | null {
-  const found: Tokens[] = []
+// dispatch 하나의 세션 판독 기간. 같은 워크트리의 다음 dispatch 가 시작하기 전까지다
+export function dispatchWindow(row: LaunchHistory, history: LaunchHistory[], ended: number): { worktree: string; from: number; until: number } {
+  const until = Math.min(ended, ...history.filter(next => next.worktree === row.worktree && ms(next.at) > ms(row.at)).map(next => ms(next.at) - SLACK_MS))
+  return { worktree: row.worktree, from: ms(row.at) - SLACK_MS, until }
+}
+
+// dispatch 마다 세션 기록을 센다. 하나라도 못 읽으면 PR 합은 일부만 더한 값이 되므로 null 이고, 읽은 dispatch 값은 그대로 남긴다.
+function fromSessions(rows: LaunchHistory[], history: LaunchHistory[], ended: number): { total: Tokens | null; each: Map<string, Tokens | null> } {
+  const each = new Map<string, Tokens | null>()
   for (const row of rows) {
     const agent = row.effective?.agent ?? row.agent
-    const until = Math.min(ended, ...history.filter(next => next.worktree === row.worktree && ms(next.at) > ms(row.at)).map(next => ms(next.at) - SLACK_MS))
-    const got = agent ? sessionTokens(agent, { worktree: row.worktree, from: ms(row.at) - SLACK_MS, until }) : null
-    if (!got) return null
-    found.push(got)
+    each.set(row.dispatch, agent ? attempt(() => sessionTokens(agent, dispatchWindow(row, history, ended))) : null)
   }
-  return sum(found)
+  const found = [...each.values()]
+  return { total: found.every(t => t) ? sum(found as Tokens[]) : null, each }
 }
 
 // 두 세션 기록 모두 못 읽을 때만 쓴다. 파일이 dispatch 시작보다 오래됐으면 null 이고 이유를 stale 로 남긴다.
 function fromOrcaUsage(rows: LaunchHistory[], history: LaunchHistory[], ended: number): { tokens: Tokens | null; stale: boolean } {
   const dir = process.env.ORCA_USAGE_DIR ?? join(homedir(), 'Library', 'Application Support', 'Orca')
-  const total: Tokens = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
+  const total = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
   let found = false
   const worktrees = attempt(() => {
     const got = orcaJson<Json>(['worktree', 'list'], { timeoutMs: 10_000 })
@@ -343,13 +355,14 @@ function fromOrcaUsage(rows: LaunchHistory[], history: LaunchHistory[], ended: n
   return { tokens: found ? total : null, stale: false }
 }
 
-// 세션 기록 → 갱신된 Orca 사용량 파일 순으로 읽는다. 못 읽으면 null 과 이유를 낸다.
-export function collectTokens(rows: LaunchHistory[], history: LaunchHistory[], ended: number): { tokens: Tokens | null; tokens_source: TokensSource } {
-  const session = attempt(() => fromSessions(rows, history, ended))
-  if (session) return { tokens: session, tokens_source: 'session' }
+export type Collected = { tokens: Tokens | null; tokens_source: TokensSource; each: Map<string, Tokens | null> }
+// 세션 기록 → 갱신된 Orca 사용량 파일 순으로 읽는다. 못 읽으면 null 과 이유를 낸다. each 는 dispatch 마다 세션 판독 값이다
+export function collectTokens(rows: LaunchHistory[], history: LaunchHistory[], ended: number): Collected {
+  const session = attempt(() => fromSessions(rows, history, ended)) ?? { total: null, each: new Map<string, Tokens | null>() }
+  if (session.total) return { tokens: session.total, tokens_source: 'session', each: session.each }
   const usage = attempt(() => fromOrcaUsage(rows, history, ended))
-  if (usage?.tokens) return { tokens: usage.tokens, tokens_source: 'orca-usage' }
-  return { tokens: null, tokens_source: usage?.stale ? 'stale' : 'unavailable' }
+  if (usage?.tokens) return { tokens: usage.tokens, tokens_source: 'orca-usage', each: session.each }
+  return { tokens: null, tokens_source: usage?.stale ? 'stale' : 'unavailable', each: session.each }
 }
 
 // 이어 맡은 dispatch 면 retry_of 를 거슬러 이어 맡기 전 dispatch 를 낸다(머리 주석의 「이어 맡기기」)
@@ -411,20 +424,22 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
   const ended = ms(info.mergedAt ?? info.closedAt)
   const message = attempt(() => messages(pr, rows, ended))
   const opener = continuedFrom(rows, rows.find(row => row.dispatch === message?.opener) ?? rows.filter(row => ms(row.at) <= ms(info.createdAt)).at(-1)!)
+  const tokens = collectTokens(rows, history, ended)
   await writeRoutingRecord(repo, {
     version: 1, recorded_at: new Date().toISOString(), pr, repo: target.slug, branch: info.headRefName,
     merged_at: outcome === 'merged' ? info.mergedAt : null, closed_at: outcome === 'closed' ? info.closedAt : null, outcome,
     dispatches: rows.map(row => ({ dispatch: row.dispatch, at: row.at, agent: row.agent ?? null, model: row.model ?? null,
       effort: row.effort ?? null, effective: row.effective ? { agent: row.effective.agent ?? null, model: row.effective.modelId ?? row.effective.model ?? null, effort: row.effective.effort ?? null } : null, experiment: row.experiment ?? null, row: row.row ?? null,
       retry_of: row.retry_of ?? null, opened_pr: row.dispatch === opener.dispatch, origin: row.origin ?? null, alternation: !!row.effective?.alternation,
-      spec_todos: row.spec_todos ?? null, spec_files: row.spec_files ?? null })),
+      spec_todos: row.spec_todos ?? null, spec_files: row.spec_files ?? null,
+      tokens: tokens.each.get(row.dispatch) ?? null, tokens_source: tokens.each.get(row.dispatch) ? 'session' as const : null })),
     task_row: opener.row ?? null, first_review: first?.counts ?? null, first_review_source: first?.source ?? null, first_review_at: first?.at ?? null,
     first_reviews: review?.first_reviews ?? null, size_grade: review?.size_grade ?? null, size,
     fix_commits_after_review: first && commits ? commits.filter(c => ms(c.commit?.committer?.date) > ms(first.at)).length : null,
     returned: rows.filter(row => row.origin === 'returned').length, stopped: message?.stopped ?? null,
     ci_failures: ci, questions: message?.questions ?? null, escalations: message?.escalations ?? null,
     coordinator_messages: message?.coordinator_messages ?? null, minutes_to_ready: message?.minutes_to_ready ?? null,
-    minutes_waiting_user: message?.minutes_waiting_user ?? null, ...collectTokens(rows, history, ended),
+    minutes_waiting_user: message?.minutes_waiting_user ?? null, tokens: tokens.tokens, tokens_source: tokens.tokens_source, tokens_reader: TOKENS_READER,
   })
 }
 

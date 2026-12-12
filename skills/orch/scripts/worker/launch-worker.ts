@@ -204,7 +204,7 @@ import { homeOf, profilesRoot, selectedReadiness } from '../lib/claude-profile.t
 import { checkInstallPaths } from '../lib/install-record.ts'
 import { checkLaunchSettings } from '../lib/model-check.ts'
 import { claudeGeneration, codexGeneration, parseModel, pinnedCheck, readCodexModels, sameFamily, type Generation, type WorkerHome } from '../lib/model-generation.ts'
-import { claudeModelOf } from '../lib/session-tokens.ts'
+import { claudeModelOf } from '../lib/tokens-claude.ts'
 import { defaultBase, git, mainCheckout } from '../lib/git.ts'
 import { launchesAt, latestTaskLaunch, readLaunch, recordLaunch, type CandidateOverride, type Effective } from '../lib/launched.ts'
 import { closeTerminal, orca, orcaBin, repoRegistered, repoVisibility, repoVisibilityActions, withFull } from '../lib/orca.ts'
