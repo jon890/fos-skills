@@ -214,3 +214,10 @@ test('화면을 읽어도 orch 루트에 파일이 생기거나 바뀌지 않고
   appendFileSync(join(state(b), 'routing-log.jsonl'), JSON.stringify(record('test/beta', 8, new Date(weekStart(NOW) + 3600_000).toISOString())) + '\n')
   assert.equal(overviewJson(snapshot(ctx()), ctx(), b, 'this-week').merged_prs, 1)
 })
+
+test('진행 중인 작업도 띄우기 이력의 이유와 그때의 1등으로 1등이 아닌 이유를 보인다', () => {
+  write(b, 'launch-history.jsonl', [{ dispatch: 'live1', at: new Date(NOW - 3600_000).toISOString(), worktree: join(dir, 'wt-beta'), terminal: 't', run: null, branch: 'feat/live',
+    agent: 'claude', effective: opus, row: 'impl-planned', title: null, retry_of: null, reason: '탐색이 많아 Claude 로 띄운다', recommended: { agent: 'codex', model: 'gpt-6.2-sol', effort: null } }])
+  const active = tasksJson(snapshot(ctx()), ctx(), b, 'this-week')[0].active
+  assert.equal(active[0].reason, '탐색이 많아 Claude 로 띄운다 (띄울 때 1등: codex gpt-6.2-sol 기본)')
+})

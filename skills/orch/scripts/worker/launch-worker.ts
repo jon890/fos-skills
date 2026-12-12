@@ -710,7 +710,8 @@ async function lintGate(a: Args, continuation: boolean, execute: typeof runAsync
   return { stop: null, acked: a.lintAck, deferFinish: false }
 }
 
-// 띄울 때의 1등(smart-routing REQ19, REQ20). 판정에서 읽은 한도 판독을 다시 써 한도를 두 번 읽지 않는다.
+// 띄울 때의 1등(smart-routing REQ19, REQ20). 판정에서 이미 읽은 제공자의 한도만 다시 쓰고 새로 읽지 않는다.
+// 한도 판독은 동기로 오래 걸릴 수 있어(Orca 조회, Grok 사용량 조회) 판정에서 읽지 않은 제공자는 "한도 모름" 이다.
 // 1등이 없거나, 읽기에 실패하거나, 5초를 넘기면 null 이다(lib/dashboard-data.ts 의 topFor)
 function launchTop(specPath: string, repo: string, decided: Decided): Worker | null {
   let text: string
@@ -718,7 +719,9 @@ function launchTop(specPath: string, repo: string, decided: Decided): Worker | n
   const row = selectionsOf(text)[0]?.row
   if (!row) return null
   const read = decided.limitRead
-  return topFor(repo, row, read ? { limits: limitStateReader({ read: (agent, model) => read(agent as 'claude' | 'codex' | 'grok', model) }, Date.now()) } : {})
+  const seen = new Set(decided.limitReadings().map(r => r.provider))
+  const state = read ? limitStateReader({ read: (agent, model) => read(agent as 'claude' | 'codex' | 'grok', model) }, Date.now()) : null
+  return topFor(repo, row, { limits: w => state && w.agent && seen.has(w.agent as never) ? state(w) : 'unknown' })
 }
 
 // 지시서의 worker.reason. 줄 형식 옛 지시서는 이유를 읽지 않고 null 이다(smart-routing 설계 「다른 기능의 규칙 변경」)

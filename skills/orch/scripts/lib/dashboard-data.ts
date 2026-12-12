@@ -20,7 +20,7 @@ import { mainCheckout } from './git.ts'
 import { orcaJson } from './orca.ts'
 import { pathOf } from './paths.ts'
 import { real } from './fs.ts'
-import { accountsOf, liveEvents, routingRecords, segmentsOf, type RoutingRecord, type Segment } from './routing-log.ts'
+import { accountsOf, launchNote, liveEvents, routingRecords, segmentsOf, type RoutingRecord, type Segment } from './routing-log.ts'
 import { accountSwitches, type AccountSwitch } from './account-switches.ts'
 import { launchHistory, type LaunchHistory } from './launch-history.ts'
 import { allLaunches, type Launch } from './launched.ts'
@@ -226,7 +226,7 @@ function activeRecord(d: RepoData, a: Active, ctx: Context, budget: number, cycl
     }
     return { dispatch: row.dispatch, at: row.at, agent: row.agent ?? null, model: row.model ?? null, effort: row.effort ?? null,
       effective: row.effective ? { agent: row.effective.agent ?? null, model: row.effective.modelId ?? row.effective.model ?? null, effort: row.effective.effort ?? null } : null,
-      experiment: null, row: row.row ?? null, retry_of: row.retry_of ?? null, opened_pr: i === 0, tokens, account: row.account ?? null, accounts, segments }
+      experiment: null, row: row.row ?? null, retry_of: row.retry_of ?? null, opened_pr: i === 0, tokens, account: row.account ?? null, accounts, segments, ...launchNote(row) }
   })
   const all = dispatches.every(x => x.tokens) ? addTokens(dispatches.map(x => x.tokens)).tokens : null
   const record = { version: 1, recorded_at: new Date(now).toISOString(), pr: 0, repo: d.repo.name, branch: a.launch.branch ?? '', merged_at: null,

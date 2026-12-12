@@ -76,7 +76,7 @@
 //                 Codex worker 는 ssh 가 권한 거부로 막혀 코디네이터가 대신 조회해야 했다. claude 로 고르라고 알린다.
 //                 --active 로만 넘긴 지시서는 보지 않는다. 막을 발견이며 launch-worker 의 --lint-ack 으로 넘기지 못한다
 //     추천        고른 후보(에이전트, 모델, effort)가 그 행의 1등(한도가 남은 가장 높은 후보)이 아니다(smart-routing 스펙 REQ19, DECISION29).
-//                 1등은 lib/dashboard-data.ts 의 topFor 가 이 맥에 등록된 모든 저장소의 최근 4주 기록과 지금 한도로 계산한다(orch routing recommend 와 같다).
+//                 1등은 orch routing recommend 를 시간 제한 5초인 자식 프로세스로 돌려 얻는다. 이 맥에 등록된 모든 저장소의 최근 4주 기록과 지금 한도로 계산한다.
 //                 --recommended 로 1등(JSON 의 {agent, model, effort})이나 none 을 받으면 다시 계산하지 않는다. launch-worker 가 이미 읽은 한도로 계산해 넘기고,
 //                 원격 띄우기는 none 을 넘긴다. 1등이 없거나, 읽기에 실패하거나, 5초를 넘기면 내지 않는다. 읽지 못한 --recommended 도 none 으로 본다.
 //                 같은 행의 지시서 여럿은 1등을 한 번만 계산한다.
@@ -193,7 +193,7 @@ import { hiddenStageLine, prRowsOf, rowMerged } from '../../../../modules/work-b
 import { autoStepNumberOf, boardIdOf, boardNewOf, boardNoneOf, boardIdOfLine, featureStagesOf, interimOf, launchBranch, remoteWithCodex, SELECTION_FORMAT, selectionsOf } from '../lib/spec.ts'
 import { bundleRoot } from '../lib/bundle.ts'
 import { riskyGrokChoice, selectionVerdict } from '../lib/selection.ts'
-import { topFor } from '../lib/dashboard-data.ts'
+import { spawnSync } from 'node:child_process'
 import { canonicalModel, sameWorker } from '../core/model-names.ts'
 import { workerName } from '../core/routing-score.ts'
 import type { Worker } from '../core/routing-candidates.ts'
@@ -747,11 +747,23 @@ function commonPaths(common: string, text: string): string[] {
 const effortOf = (e: string | null) => !e || e === '기본' ? null : e
 // 지시서 여러 개가 같은 행이면 1등을 한 번만 계산한다
 const TOPS = new Map<string, Worker | null>()
+const RECOMMEND = fileURLToPath(new URL('../routing/routing-recommend.ts', import.meta.url))
+// 머리 주석의 「추천」. 한도 판독이 동기로 오래 걸릴 수 있어 orch routing recommend 를 시간 제한(5초)이 있는 자식 프로세스로 돌린다.
+// 시간을 넘기거나 실패하면 null 이다
+function computeTop(repo: string, row: string): Worker | null {
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', RECOMMEND, '--row', row, '--json'],
+    { cwd: repo, encoding: 'utf8', timeout: 5_000, env: process.env, stdio: ['ignore', 'pipe', 'ignore'] })
+  if (done.status !== 0 || done.error) return null
+  try {
+    const top = (JSON.parse(done.stdout) as { top?: Partial<Worker> | null }).top
+    return top && typeof top.agent === 'string' && typeof top.model === 'string' ? { agent: top.agent, model: top.model, effort: typeof top.effort === 'string' ? top.effort : null } : null
+  } catch { return null }
+}
 function recommendWarnings(spec: Spec, repo: string, given: Worker | null | undefined): string[] {
   const [selection] = selectionsOf(spec.text)
   if (!selection?.row || !selection.agent || !selection.model) return []
   const key = `${repo}\t${selection.row}`
-  if (given === undefined && !TOPS.has(key)) TOPS.set(key, topFor(repo, selection.row))
+  if (given === undefined && !TOPS.has(key)) TOPS.set(key, computeTop(repo, selection.row))
   const top = given === undefined ? TOPS.get(key)! : given
   if (!top) return []
   const chosen = { agent: selection.agent, model: canonicalModel(selection.model), effort: effortOf(selection.effort) }
