@@ -1,5 +1,5 @@
 // 열린 PR 조회(틱 2): gh pr list 한 번으로 읽어 보드, CI, tick, 자동 머지, 충돌 처리, 최신화가 함께 쓴다. 내 PR 은 lib/gh.ts 의 ownAuthors 와 isOwnPr 로 가린다.
-// 내 PR 이 아닌 PR 은 others 에 두고 봇 PR 단계(bot-prs.ts)만 읽는다
+// 내 PR 이 아닌 PR 은 others 에 두고 봇 PR 단계(bot-prs.ts)와 외부 PR 감시(external-prs.ts)만 읽는다
 
 import { isObject } from '../../core/json.ts'
 import type { Config } from '../../lib/config.ts'
@@ -9,7 +9,7 @@ import { reporter } from './errors.ts'
 import { oneLine } from './shared.ts'
 import type { OtherPr, OwnPr, Prs } from './shared.ts'
 
-const PR_FIELDS = 'number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt'
+const PR_FIELDS = 'number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt,updatedAt'
 
 export function openPrs(repo: string, foreignConfig?: Config): Prs {
   const got = ghJson<unknown>(['pr', 'list', '--state', 'open', '--limit', '200', '--json', PR_FIELDS], { cwd: repo, repoFromCwd: foreignConfig !== undefined })
@@ -32,7 +32,7 @@ export function openPrs(repo: string, foreignConfig?: Config): Prs {
     const login = isObject(pr.author) && typeof pr.author.login === 'string' ? pr.author.login : ''
     const text = (value: unknown) => (typeof value === 'string' ? value : '')
     if (!login || !isOwnPr({ author: { login } }, authors.get(host) ?? [])) {
-      if (login) others.push({ number: pr.number as number, author: login, branch: text(pr.headRefName), head: text(pr.headRefOid), draft: pr.isDraft === true, createdAt: text(pr.createdAt) })
+      if (login) others.push({ number: pr.number as number, author: login, branch: text(pr.headRefName), head: text(pr.headRefOid), draft: pr.isDraft === true, createdAt: text(pr.createdAt), updatedAt: text(pr.updatedAt), url })
       continue
     }
     mine.push({

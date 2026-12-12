@@ -106,6 +106,7 @@
 //     7. tick 이벤트. steps/tick-event.ts
 //     8. 자동 머지. steps/auto-merge.ts
 //     8-0. 봇 PR. steps/bot-prs.ts. queue.bot_prs 에 맞는 오래 열린 봇 PR 을 머지 큐에 넣는다. 자동 머지가 먼저 큐를 걸게 그 뒤에 둔다
+//     8-0a. 외부 PR 감시. steps/external-prs.ts. pipeline.watch_authors 에 맞는 외부 PR 의 새 커밋과 작성자 답글을 알린다
 //     8-1. 큐 기록. steps/queue-turns.ts
 //     9. 충돌 처리. steps/conflicts.ts. 끝난 dispatch 에 이어 쓰면 65분까지 걸려 마지막에 둔다. 밀리는 것은 다음 틱뿐이다
 //     9-1. 최신화. steps/refresh.ts. 충돌 처리가 받은 base 와 PR HEAD 를 쓰므로 그 뒤에 둔다
@@ -172,6 +173,7 @@ import { aliveSec, foreground, handleSignals, start, status, stop, Usage, watchP
 import type { TickRunner } from './lifecycle.ts'
 import { runAutoMerge } from './steps/auto-merge.ts'
 import { runBotPrs } from './steps/bot-prs.ts'
+import { watchExternalPrs } from './steps/external-prs.ts'
 import { syncBoard } from './steps/board.ts'
 import { checkCi } from './steps/ci.ts'
 import { sweepRuns } from './steps/cleanup.ts'
@@ -282,6 +284,7 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
     collect(state, await fireTick(ctx, state))
     if (!ghTickOffline()) collect(state, await runAutoMerge(ctx, state))
     if (!ghTickOffline()) collect(state, await runBotPrs(ctx, state))
+    if (!ghTickOffline()) collect(state, await watchExternalPrs(ctx, state))
     collect(state, await relayQueueTurns(ctx, state))
     if (!ghTickOffline()) collect(state, await settleConflicts(ctx, state))
     if (!ghTickOffline()) collect(state, await refreshPrs(ctx, state))

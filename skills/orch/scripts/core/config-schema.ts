@@ -339,6 +339,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     ci_missing_after_sec: zodCheck(z.number().min(0), legacy(UNREAD)),
     update_behind_drafts: zodCheck(bool, legacy(UNREAD)),
     authors: zodCheck(stringList, doc('"내 PR" 로 볼 작성자 목록', computed('gh 의 현재 사용자'))),
+    watch_authors: zodCheck(stringList, doc('상주 루프가 새 커밋과 작성자 답글을 알릴 외부 PR 작성자 목록. "*" 는 내 PR 이 아닌 모든 사람이다', none('외부 PR 을 감시하지 않는다'))),
     stall_ticks: {
       kind: 'core',
       names: ['error', 'idle'],

@@ -62,6 +62,7 @@ export const PIPELINE_KEYS: readonly string[] = [
   'ci_missing_after_sec',
   'update_behind_drafts',
   'authors',
+  'watch_authors',
   'stall_ticks',
   'stall_error_retries',
   'idle_min',

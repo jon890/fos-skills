@@ -200,6 +200,24 @@ export function ownAuthors(repo: string, host: string, config = loadConfig(repo)
   return login ? [login] : null
 }
 
+// 감시만 할 외부 작성자 목록. config.json 의 pipeline.watch_authors 다. 없으면 빈 목록이고 감시하지 않는다.
+// "*" 는 내 PR 이 아닌 모든 사람이다. 봇은 이 목록과 상관없이 늘 뺀다(isBotLogin).
+// 정리, 머지, 충돌 알림의 대상(ownAuthors)은 넓히지 않는다. 쓰는 곳은 상주 루프의 외부 PR 감시(loop/steps/external-prs.ts)뿐이다.
+// 타입이 틀리면 ConfigError 다.
+export function watchAuthors(config: ReturnType<typeof loadConfig>): string[] {
+  const { watch_authors } = section<{ watch_authors?: unknown }>(config, 'pipeline', PIPELINE_KEYS)
+  if (watch_authors === undefined) return []
+  if (!Array.isArray(watch_authors) || !watch_authors.every((author) => typeof author === 'string' && author.trim())) {
+    throw new ConfigError('설정 파일의 pipeline.watch_authors 는 빈 값이 없는 문자열 목록이어야 한다')
+  }
+  return watch_authors as string[]
+}
+
+// gh pr list 는 GitHub App 작성자를 `app/<이름>` 으로, REST 는 `<이름>[bot]` 으로 낸다
+export function isBotLogin(login: string): boolean {
+  return login.startsWith('app/') || login.endsWith('[bot]')
+}
+
 // GitHub 로그인은 대소문자를 가리지 않으므로 소문자로 맞춰 비교한다.
 export function isOwnPr(pr: { author: { login: string } }, authors: string[]): boolean {
   const login = pr.author.login.toLowerCase()
