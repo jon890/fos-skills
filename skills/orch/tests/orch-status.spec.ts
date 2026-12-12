@@ -116,7 +116,7 @@ describe('orch status', () => {
     const r = status()
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.equal(r.lines[1], 'MAIN r1 terminal=term_c1')
-    assert.match(r.lines[2], /^LOOP-TERMINAL-MISMATCH r1 registered=term_old MAIN=term_c1 .*orch loop start --repo .* --run r1$/)
+    assert.match(r.lines[2], /^LOOP-TERMINAL-MISMATCH r1 registered=term_old MAIN=term_c1 .*\borch(?:\.ts)? loop start --repo .* --run r1$/)
 
     write(file, { ...entry, coordinator_terminal: 'term_c1' })
     assert.doesNotMatch(status().stdout, /LOOP-TERMINAL-MISMATCH/)
