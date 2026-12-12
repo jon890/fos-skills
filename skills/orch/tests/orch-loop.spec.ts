@@ -534,6 +534,18 @@ describe('마무리 빠짐과 대기 확인', () => {
     assert.match(String(missing[0].text), /^feat-x: 머지 뒤 마무리\(finish-pr\)가 돈 적이 없다\. 마무리를 뒤늦게 돌리려면 \S+ queue finish 7 --repo .* --run r$/)
   })
 
+  test('정리의 APPROVAL-EXPIRED 줄을 카드의 Run 에 모아 보낼 알림으로 카드마다 한 번 옮기고 7일 지난 기록은 지운다', () => {
+    write(orchFile('state', 'approval-expired.json'), JSON.stringify({ 'old-card': '2026-01-01T00:00:00Z' }))
+    fake('sweep', { stdout: 'APPROVAL-EXPIRED card-1 r 배포 승인 카드' })
+    once()
+    once()
+    const expired = queuedEvents().filter((e) => e.kind === 'APPROVAL-EXPIRED')
+    assert.equal(expired.length, 1, JSON.stringify(queuedEvents()))
+    assert.match(String(expired[0].text), /^승인 카드 card-1\(배포 승인 카드\)는 누른 뒤 확인 단계 없이 기한이 지나 정리가 닫았다/)
+    assert.deepEqual(sentEvents().filter((e) => e.kind === 'APPROVAL-EXPIRED'), [])
+    assert.deepEqual(Object.keys(JSON.parse(readFileSync(orchFile('state', 'approval-expired.json'), 'utf8'))), ['card-1'])
+  })
+
   test('끝난 dispatch·해제된 worker·완료 Task 는 UNANSWERED 에 없고 열린 질문만 남는다', () => {
     const qs = ['settled', 'released', 'task-ended', 'live'].map(id => ({ ...question(id), dispatch_id: id, from_handle: `dispatch:${id}`, task_id: `task-${id}` }))
     orca({ messages: qs, workers: [

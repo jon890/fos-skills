@@ -26,10 +26,10 @@
 //       cleanup.handoff_days(기본 3)일이 지난 것. 판정은 lib/folder-retention.ts 의 handoffCandidates 다. --run 이면 보지 않는다.
 //       <orch>/data/ 는 여기서 보지 않는다(정기 정리가 본다)
 //     - <previews>/<폴더나 파일>: 미리보기 폴더. 기본은 <orch>/previews 이고 설정의 cleanup.previews 가 null 이면 보지 않는다.
-//       조건은 위와 같고 남길 이름은 <previews>/.keep 에 적는다. 아직 쓰는 승인 카드(열림, 확인 전, 고쳐 달라)와 닫힌 지 30분이 안 된
-//       카드의 미리보기는 남기고(lib/folder-retention.ts 의 previewNamesHeld),
-//       승인 파일을 읽지 못하면 미리보기 폴더를 보지 않는다. 승인 카드가 닫힌 폴더는 기한 없이 정기 정리가 옮긴다
-//       (cleanup/steps/state.ts 의 sweepPreviews)
+//       판정은 정기 정리와 같은 lib/folder-retention.ts 의 previewCandidates 이고 --run 과 상관없이 본다. 아직 쓰는 승인 카드(열림,
+//       닫힌 지 30분 안, 누른 지 --folder-days 일 안)와 <previews>/.keep 의 이름, 끝나지 않은 보드 항목의 이름은 남긴다. 보드 파일 본문
+//       검색은 쓰지 않는다. 승인 파일이나 보드 파일을 읽지 못하면 미리보기를 옮기지 않는다(보드 파일이 없으면 지킬 항목이 없다).
+//       누른 지 --folder-days 일이 지난 승인 카드는 옮긴 뒤 닫고 `APPROVAL-EXPIRED <카드 id> <Run> <제목>` 줄을 낸다(미리 보기는 줄만)
 //     - <orch> 아래 --data-ext 확장자 파일(기본 csv, tsv) 중 --data-days 일 넘게 지난 것. orch 관리 폴더와 handoff 안은 뺀다
 //       (DB 에서 뽑은 원본은 쓰고 나서 지운다)
 //     - 위 폴더와 파일은 이름이 끝나지 않은 보드 항목(status 가 done 이 아닌 항목)의 id 와 같거나 `<id>-`, `<id>.`, `<id>_` 로 시작하면
@@ -41,7 +41,7 @@
 //     다른 세션이 띄운 일의 산출물을 옮기지 않으려는 것이다. 정리는 그 세션이 띄운 것만 한다.
 //     - 그 Run 의 Task 가 쓰지 않은 지시서는 `지시서를 남긴다 <경로>: Run <Run> 의 Task 가 쓴 지시서가 아니다`(stderr)
 //     - task-list 를 읽지 못하면 지시서는 옮기지 않는다
-//     - 큐 로그, 폴더, 미리보기, csv 는 Run 에 묶을 수 없어 옮기지 않는다. 옮길 조건에 맞는 것마다
+//     - 큐 로그, 폴더, csv 는 Run 에 묶을 수 없어 옮기지 않는다. 미리보기는 Run 과 상관없이 위 판정으로 옮긴다. 옮길 조건에 맞는 것마다
 //       `남긴다 <상대경로>: --run 을 주면 그 Run 의 지시서와 PR 본문만 옮긴다`(stderr)
 //     --run 이 없으면 저장소 전체를 보고 stderr 에 `경고: --run 이 없어 …` 한 줄을 낸다. 사용자가 직접 돌릴 때의 경로다.
 //     설정 파일의 cleanup.run 도 --run 과 같다.
@@ -86,7 +86,9 @@ import { CLEANUP_KEYS, ConfigError, loadConfig, section } from '../lib/config.ts
 import { isFile, realPath } from '../lib/fs.ts'
 import { mainCheckout } from '../lib/git.ts'
 import { ghJson } from '../lib/gh.ts'
-import { handoffCandidates, liveItemOf, PREVIEW_GRACE_MS, previewNamesHeld } from '../lib/folder-retention.ts'
+import { expireApprovals, handoffCandidates, keepNames, liveItemOf, PREVIEW_GRACE_MS, previewCandidates } from '../lib/folder-retention.ts'
+import type { ExpiredCard } from '../lib/folder-retention.ts'
+import type { Approval } from '../core/approvals.ts'
 import { readApprovals } from '../lib/approvals.ts'
 import { lookupOf } from './steps/prs.ts'
 import { queuedSpecPaths, unsuccessfulSpecPaths } from './steps/specs.ts'
@@ -96,7 +98,7 @@ import { FILES, NAMES, orchDir, requireMigrated } from '../lib/paths.ts'
 import { run } from '../lib/proc.ts'
 import { orchWord } from '../lib/commands.ts'
 import { shQuote } from '../lib/py.ts'
-import { boardIdOf, branchesOf, deleteSpecs, LINE_BREAK, liveSpecPaths, runSpecPaths, specCandidates } from '../lib/spec.ts'
+import { boardIdOf, branchesOf, deleteSpecs, liveSpecPaths, runSpecPaths, specCandidates } from '../lib/spec.ts'
 import { readSpecFrontmatter } from '../lib/spec-frontmatter.ts'
 import { emit } from '../lib/output.ts'
 import type { Rule } from '../lib/output.ts'
@@ -287,12 +289,6 @@ function openPrHeads(repo: string): Set<string> | null {
   return heads
 }
 
-function keepNames(folder: string): Set<string> {
-  const keepFile = join(folder, '.keep')
-  if (!isFile(keepFile)) return new Set()
-  return new Set(readFileSync(keepFile, 'utf8').split(LINE_BREAK).map((line) => line.trim()))
-}
-
 function isDir(target: string): boolean {
   try {
     return statSync(target).isDirectory()
@@ -332,7 +328,7 @@ function dataFiles(dir: string, dataExt: Set<string>, topLevel = true): string[]
 
 // targets 는 깊이 순으로 늘어놓은 후보이고, 그 가운데 끝난 지시서가 specs 다. live 는 살아 있는 지시서 목록이다
 // (읽지 못했으면 null). 지시서를 옮길지는 deleteSpecs 가 정한다. prBodies 는 지시서마다 함께 옮길 PR 본문이다(--run 일 때만)
-type Found = { targets: string[]; specs: Set<string>; live: Set<string> | null; prBodies: Map<string, string[]> }
+type Found = { targets: string[]; specs: Set<string>; live: Set<string> | null; prBodies: Map<string, string[]>; expired: ExpiredCard[] }
 
 const OUT_OF_RUN = '--run 을 주면 그 Run 의 지시서와 PR 본문만 옮긴다'
 
@@ -439,28 +435,45 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
   const entries: { entry: string; root: string }[] = isDir(orch)
     ? listDir(orch).map((n) => ({ entry: join(orch, n), root: orch })).filter(({ entry }) => isDir(entry) && !RESERVED.has(basename(entry)))
     : []
-  if (previews && isDir(previews)) {
-    // 아직 쓰거나 닫힌 지 대기 시간이 지나지 않은 승인 카드의 미리보기는 기한이 지나도 남긴다. 승인 파일을 읽지 못하면 미리보기 폴더를 보지 않는다
-    let inUse: Set<string> | null = null
-    try {
-      inUse = previewNamesHeld(previews, readApprovals(repo).entries, { now: now * 1000, graceMs: PREVIEW_GRACE_MS })
-    } catch (e) {
-      err(`미리보기는 남긴다: 승인 파일을 읽지 못했다 (${(e as Error).message.replace(/\s+/g, ' ')})`)
-    }
-    if (inUse) for (const n of listDir(previews)) if (n !== '.keep' && !inUse.has(n)) entries.push({ entry: join(previews, n), root: previews })
-  }
   // 끝나지 않은 보드 항목이 주인인 이름은 보드 파일에 적혀 있지 않아도 남긴다(옛 보드 꼴 등으로 이름 검색이 놓친 경우)
   const keptByLiveItem = (target: string): boolean => {
     const id = statuses === null ? null : liveItemOf(basename(target), statuses)
     if (id !== null) err(`남긴다 ${join(basename(dirname(target)), basename(target))}: 보드 항목 ${id} 가 아직 끝나지 않았다`)
     return id !== null
   }
-  const keep = new Map<string, Set<string>>()
-  for (const root of [orch, previews]) if (root) keep.set(root, keepNames(root))
+  const keep = keepNames(orch)
   for (const { entry, root } of entries) {
-    if (!isOld(mtimeSec(entry), now, args.folderDays) || referenced(basename(entry), boardText, keep.get(root) as Set<string>)) continue
+    if (!isOld(mtimeSec(entry), now, args.folderDays) || referenced(basename(entry), boardText, keep)) continue
     if (keptByLiveItem(entry)) continue
     push(entry, root)
+  }
+
+  // 미리보기는 Run 과 상관없이 정기 정리와 같은 판정으로 본다(lib/folder-retention.ts 의 previewCandidates, 머리 주석의 「Run 범위」)
+  let expired: ExpiredCard[] = []
+  if (previews && isDir(previews)) {
+    let entries: Approval[] | null = null
+    try {
+      entries = readApprovals(repo).entries
+    } catch (e) {
+      err(`미리보기는 남긴다: 승인 파일을 읽지 못했다 (${(e as Error).message.replace(/\s+/g, ' ')})`)
+    }
+    let previewKeep: Set<string> | null = null
+    if (entries) {
+      try {
+        previewKeep = keepNames(previews)
+      } catch (e) {
+        err(`미리보기는 남긴다: .keep 을 읽지 못했다 (${(e as Error).message.replace(/\s+/g, ' ')})`)
+      }
+    }
+    if (entries && previewKeep) {
+      // 보드 파일이 없으면 지킬 항목이 없다. 있는데 읽지 못하면 미리보기를 모두 남긴다(만료 카드는 닫는다)
+      const previewStatuses = isFile(board) ? statuses : new Map<unknown, unknown>()
+      if (previewStatuses === null) err('미리보기는 남긴다: 보드를 읽지 못했다')
+      const result = previewCandidates(previews, entries, previewStatuses, previewKeep, { now: now * 1000, graceMs: PREVIEW_GRACE_MS, folderDays: args.folderDays })
+      for (const { rel, id } of result.live) err(`남긴다 ${join(basename(previews), rel)}: 보드 항목 ${id} 가 아직 끝나지 않았다`)
+      found.push(...result.candidates.map(({ path }) => path))
+      expired = result.expired
+    }
   }
 
   // handoff 의 끝난 산출물. 판정은 lib/folder-retention.ts 가 소유한다(정기 정리와 같은 규칙).
@@ -488,7 +501,7 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
   if (isDir(orch)) {
     for (const file of dataFiles(orch, args.dataExt)) if (isOld(mtimeSec(file), now, args.dataDays) && !keptByLiveItem(file)) push(file, orch)
   }
-  return { targets: dropNested([...found, ...finished]), specs: new Set(finished), live, prBodies }
+  return { targets: dropNested([...found, ...finished]), specs: new Set(finished), live, prBodies, expired }
 }
 
 // ---- 진입점 --------------------------------------------------------------------------------------------
@@ -604,6 +617,8 @@ async function main(argv: string[]): Promise<number> {
     movePath(target, dest)
     out(`옮김 ${rel}`)
   }
+  // 누른 뒤 기한이 지난 카드는 미리보기를 옮긴 뒤 닫는다. 옮기다 실패하면 위에서 멈춰 여기까지 오지 않는다(카드를 닫지 않는다)
+  expireApprovals(repo, found.expired, new Set(), args.folderDays, args.apply, out)
   if (args.apply) out(`휴지통 폴더: ${shownTrash}`)
   return 0
 }

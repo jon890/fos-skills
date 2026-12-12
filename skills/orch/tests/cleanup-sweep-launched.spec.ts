@@ -629,6 +629,8 @@ describe('상태 파일 보존 기한', () => {
     const nestedOpen = file('previews/item-nested/v2/body.md', '본문', 0)
     const loose = file('previews/top.html', '<p>', 0)
     const report = file('previews/report/index.html', '<p>', 9)
+    const nineDays = new Date(Date.now() - 9 * 86_400_000)
+    utimesSync(dirname(report), nineDays, nineDays)
     const outside = join(fx.tmp, 'session', 'body.md')
     mkdirSync(dirname(outside), { recursive: true })
     writeFileSync(outside, '본문')
@@ -651,8 +653,58 @@ describe('상태 파일 보존 기한', () => {
     const out = runSweep(['--apply', '--trash', trash])
     gone(used, out)
     gone(cancelled, out)
-    for (const target of [redone, fresh, pressed, nested, nestedOpen, loose, report, outside]) exists(target, out)
+    for (const target of [redone, fresh, pressed, nested, nestedOpen, loose, outside]) exists(target, out)
+    // 카드가 없는 미리보기도 cleanup.folder_days(기본 3)일 넘게 바뀌지 않았으면 옮긴다
+    gone(report, out)
+    has(out, '그 미리보기를 지키는 승인 카드가 없고 3일 넘게 바뀌지 않았다')
     assert.ok(existsSync(join(trash, 'previews/item-used/body.md')))
+  })
+
+  // 누른 지 pressedDays 일인 카드(approved, revise)
+  function pressedCard(version: number, id: string, state: string, preview: string, pressedDays: number) {
+    const at = new Date(Date.now() - pressedDays * 86_400_000).toISOString()
+    return { ...card(version, id, state, preview, 0), closedAt: at, press: { action: state === 'revise' ? 'revise' : 'approve', terminal: null, origin: 'human', at, nonce: 'n' } }
+  }
+
+  test('누른 지 기한이 지난 승인됨과 고쳐 달라 카드는 미리보기를 옮긴 뒤 닫고 끝나지 않은 항목이 폴더를 지켜도 카드는 닫는다', () => {
+    const trash = join(fx.tmp, 'trash')
+    writeFileSync(join(fx.repo, 'board.json'), JSON.stringify({ items: [{ id: 'item-live', status: 'doing' }] }))
+    file('config.json', JSON.stringify({ finish: { board: 'board.json' } }))
+    const approved = file('previews/item-approved/body.md', '본문', 0)
+    const revise = file('previews/item-revise/body.md', '본문', 0)
+    const young = file('previews/item-young/body.md', '본문', 0)
+    const live = file('previews/item-live/body.md', '본문', 0)
+    const entries = [
+      pressedCard(1, 'item-approved', 'approved', approved, 4),
+      pressedCard(2, 'item-revise', 'revise', revise, 3.1),
+      pressedCard(3, 'item-young', 'approved', young, 2),
+      pressedCard(4, 'item-live', 'approved', live, 5),
+    ]
+    file('state/approvals.json', JSON.stringify({ seq: entries.length, entries }), 0)
+    const states = () => (JSON.parse(readFileSync(join(fx.repo, '.orch', 'state', 'approvals.json'), 'utf8')).entries as { id: string; state: string; reason: string | null }[]).map((e) => `${e.id}:${e.state}:${e.reason}`)
+    const dry = runSweep(['--trash', trash])
+    has(dry, 'APPROVAL-EXPIRED item-approved run-1 item-approved')
+    assert.deepEqual(states(), ['item-approved:approved:null', 'item-revise:revise:null', 'item-young:approved:null', 'item-live:approved:null'])
+    const out = runSweep(['--apply', '--trash', trash])
+    gone(approved, out)
+    gone(revise, out)
+    for (const target of [young, live]) exists(target, out)
+    for (const id of ['item-approved', 'item-revise', 'item-live']) has(out, `APPROVAL-EXPIRED ${id} run-1 ${id}`)
+    lacks(out, 'APPROVAL-EXPIRED item-young')
+    assert.deepEqual(states(), ['item-approved:cancelled:expired', 'item-revise:cancelled:expired', 'item-young:approved:null', 'item-live:cancelled:expired'])
+    lacks(runSweep(['--apply', '--trash', trash]), 'APPROVAL-EXPIRED')
+  })
+
+  test('cleanup.folder_days 로 카드 없는 미리보기와 누른 카드의 기한을 바꾼다', () => {
+    file('config.json', JSON.stringify({ cleanup: { folder_days: 10 } }))
+    const stale = file('previews/report/index.html', '<p>', 5)
+    const fiveDays = new Date(Date.now() - 5 * 86_400_000)
+    utimesSync(dirname(stale), fiveDays, fiveDays)
+    const pressed = file('previews/item-p/body.md', '본문', 0)
+    file('state/approvals.json', JSON.stringify({ seq: 1, entries: [pressedCard(1, 'item-p', 'approved', pressed, 5)] }), 0)
+    const out = runSweep(['--apply', '--trash', join(fx.tmp, 'trash')])
+    for (const target of [stale, pressed]) exists(target, out)
+    lacks(out, 'APPROVAL-EXPIRED')
   })
 
   test('링크가 어디에 있든 열린 카드가 닿는 미리보기 폴더는 남긴다', () => {

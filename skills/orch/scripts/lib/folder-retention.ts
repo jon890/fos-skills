@@ -1,6 +1,6 @@
 // orch 작업 폴더(handoff/, data/)에서 휴지통으로 옮길 항목을 고른다. 폴더마다 담는 것, 이름 꼴, 지우는 때는
-// references/overlay.md 「orch 작업 폴더」 표가 소유하고, 이 파일은 그 표의 handoff 와 data 줄을 판정한다.
-// 정기 정리(cleanup/steps/state.ts)와 `orch cleanup handoff`(handoff 만)가 쓴다. specs 줄은 cleanup/steps/specs.ts 가 본다.
+// references/overlay.md 「orch 작업 폴더」 표가 소유하고, 이 파일은 그 표의 handoff, data, previews 줄을 판정한다.
+// 정기 정리(cleanup/steps/state.ts)와 `orch cleanup handoff`(handoff 와 previews)가 쓴다. specs 줄은 cleanup/steps/specs.ts 가 본다.
 //
 // handoff/ 의 이름 꼴은 `pr-<번호>/` 와 `pending/<워크트리 이름>/` 두 가지다. 바로 아래 항목과 pending 바로 아래 항목만 본다.
 //     - `pr-<번호>/`: 그 PR 이 MERGED·CLOSED 면 `pr-closed`. OPEN 이나 상태를 모르면 남긴다
@@ -14,21 +14,28 @@
 //       요청 본문이 보드 항목 id 가 아닌 이름(`data/grok-trial/`)을 정해 쓰던 기록을 같은 날 옮겨 두 번 잃었다(2026-12-04).
 //       이름만으로는 지워진 보드 항목인지 다른 이름인지 알 수 없어 둘 다 보관 기한을 따른다
 //     - 폴더가 아닌 항목은 days 일 넘게 바뀌지 않았으면 `nonconforming`
-// previews/ 는 승인 카드가 가리키는 폴더만 본다(approvalPreviewCandidates). 미리보기 파일이 `previews/<이름>/` 안(어느 깊이든)에 있고
-//     그 폴더 안을 가리키는 카드가 모두 쓰였거나(used) 거둬졌거나(cancelled) 다른 카드로 바뀌었고(replaced), 닫힌 지
-//     graceMs 가 지났으면 `approval-closed`. 열린 카드, 눌렀지만 아직 확인 전인 카드, 고쳐 달라는 카드가 그 폴더 안 어디든 가리키면 남긴다.
-//     확인을 통과한 직후에는 코디네이터가 그 폴더의 본문으로 등록하므로 바로 옮기지 않는다. 그 밖의 경로(세션 임시 폴더 등)는 보지 않는다.
-//     폴더 기한 정리(orch cleanup handoff)도 previewNamesHeld 가 낸 이름을 같은 규칙(같은 대기 시간 포함)으로 남긴다
-//     끝나지 않은 보드 항목이 주인인 폴더는 카드가 모두 닫혔어도 옮기지 않는다(liveItemOf). 카드 하나가 승인돼도 그 항목의
+// previews/ 는 previewCandidates 한 판정을 두 정리(정기 정리, orch cleanup handoff)가 함께 쓴다. Run 과 상관없이 본다.
+//     1. 카드마다 지키는지 정한다. 열린 카드, 닫힌 지 graceMs 가 안 된 카드, 누른 지 folderDays 가 안 된 approved·revise 카드가 지킨다.
+//        누른 지 folderDays 가 지난 approved·revise 카드는 닫힌 카드이고 대기 시간이 없다(expired). 확인 단계를 거치지 않은 카드가
+//        미리보기를 기한 없이 붙잡았다(2026-12-11 카드 17장 가운데 7장)
+//     2. 지키는 카드가 가리키는 이름, .keep 의 이름, 끝나지 않은 보드 항목이 주인인 이름(liveItemOf)은 남긴다.
+//        보드 파일 본문 검색은 쓰지 않는다. 끝난 항목의 이름이 보드에 남아 그 폴더를 계속 지켰다(2026-12-11)
+//     3. 남은 이름 가운데 닫힌 카드가 그 안을 가리키는 폴더는 기한 없이 `approval-closed`, 그 밖에 folderDays 넘게 바뀌지 않은
+//        파일과 폴더는 `preview-stale` 이다. 보드를 읽지 못하면(statuses 가 null) 후보를 내지 않는다
+//     4. 만료 카드는 미리보기가 어디 있든 모두 돌려준다. 호출한 쪽이 폴더를 옮긴 뒤 옮기기에 실패한 폴더를 가리키지 않는 카드를 닫는다
+//     확인을 통과한 직후에는 코디네이터가 그 폴더의 본문으로 등록하므로 닫힌 카드도 graceMs 동안 지킨다.
+//     끝나지 않은 보드 항목이 주인인 폴더는 카드가 모두 닫혔어도 옮기지 않는다. 카드 하나가 승인돼도 그 항목의
 //     발표 자료나 보고서는 아직 쓰는 중일 수 있다(2026-12-07 doing 항목의 previews/<항목 id>/ 가 승인 카드가 닫힌 뒤 옮겨졌다)
 // 폴더는 안의 가장 늦은 수정 시각으로 본다. 심볼릭 링크와 파일·폴더가 아닌 것은 건드리지 않는다.
 
-import { cpSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs'
+import { cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { basename, dirname, join, resolve, sep } from 'node:path'
+import { applyExpire, pressExpired } from '../core/approvals.ts'
 import type { Approval } from '../core/approvals.ts'
+import { updateApprovals } from './approvals.ts'
 import { realPath } from './fs.ts'
 
-export type RetentionReason = 'pr-closed' | 'stale' | 'nonconforming' | 'board-removed' | 'approval-closed'
+export type RetentionReason = 'pr-closed' | 'stale' | 'nonconforming' | 'board-removed' | 'approval-closed' | 'preview-stale'
 export type RetentionCandidate = { path: string; rel: string; reason: RetentionReason; pr: number | null }
 export type HandoffHost = {
   now: number
@@ -42,6 +49,16 @@ export type PreviewHost = {
   now: number
   // 카드가 닫힌 뒤 이만큼 지나야 옮긴다. 확인 직후 등록할 시간을 남긴다
   graceMs: number
+  // 카드가 지키지 않는 미리보기를 이만큼(일) 바뀌지 않으면 옮긴다. 누른 카드도 이만큼 지나면 닫힌 카드로 본다(cleanup.folder_days)
+  folderDays: number
+}
+// 만료 카드와 그 카드가 가리키는 previews/ 바로 아래 이름
+export type ExpiredCard = { entry: Approval; names: string[] }
+export type PreviewResult = {
+  candidates: RetentionCandidate[]
+  // 끝나지 않은 보드 항목이 지켜 후보에서 뺀 것. 호출한 쪽이 까닭을 알린다
+  live: { path: string; rel: string; id: string; status: unknown }[]
+  expired: ExpiredCard[]
 }
 export type DataHost = {
   now: number
@@ -135,6 +152,8 @@ const CLOSED = new Set<Approval['state']>(['used', 'cancelled', 'replaced'])
 
 // 카드가 닫힌 뒤 미리보기를 옮기기까지 기다리는 시간. 확인(approval check)을 통과한 코디네이터가 그 폴더의 본문으로 등록할 시간이다
 export const PREVIEW_GRACE_MS = 30 * 60_000
+// cleanup.folder_days 의 기본값. 카드가 지키지 않는 미리보기와 누른 카드의 기한이다
+export const FOLDER_DAYS = 3
 
 // 카드가 가리키는 미리보기 파일이 든 previews/ 바로 아래 이름과, 그 이름 안(어느 깊이든)에 파일이 있는지(nested).
 // 지키는 판정과 옮길 후보 판정이 함께 쓰는 한 곳이다. 심볼릭 링크는 어디에 있든(파일, 미리보기 폴더, 중간 폴더,
@@ -154,37 +173,77 @@ function previewNames(dir: string, path: string): Map<string, boolean> {
   return names
 }
 
-// 카드가 그 미리보기를 지키는지. 열린 카드, 눌렀지만 확인 전인 카드, 고쳐 달라는 카드, 닫힌 시각이 없는 카드,
-// 닫힌 지 graceMs 가 지나지 않은 카드다
-function holds(entry: Approval, host: PreviewHost): boolean {
-  if (!CLOSED.has(entry.state) || !entry.closedAt) return true
+type Hold = 'hold' | 'closed'
+
+// 카드가 그 미리보기를 지키는지(머리 주석의 previews/ 1). 닫힌 시각이 없거나 읽지 못하는 닫힌 카드는 지킨다
+function holdOf(entry: Approval, host: PreviewHost): Hold {
+  if (pressExpired(entry, host.now, host.folderDays)) return 'closed'
+  if (!CLOSED.has(entry.state) || !entry.closedAt) return 'hold'
   const closedAt = Date.parse(entry.closedAt)
-  return !Number.isFinite(closedAt) || host.now - closedAt < host.graceMs
+  return !Number.isFinite(closedAt) || host.now - closedAt < host.graceMs ? 'hold' : 'closed'
 }
 
-// 지키는 카드의 미리보기가 든 previews/ 바로 아래 이름(파일이 어느 깊이에 있든). 두 정리가 모두 이 이름을 남긴다
-export function previewNamesHeld(dir: string, entries: readonly Approval[], host: PreviewHost): Set<string> {
-  const names = new Set<string>()
-  for (const entry of entries) {
-    if (entry.preview && holds(entry, host)) for (const name of previewNames(dir, entry.preview.path).keys()) names.add(name)
+// <폴더>/.keep 에 한 줄에 하나씩 적은 남길 이름. 파일이 없으면 빈 집합이다.
+// 있는데 읽지 못하면 던진다. 빈 집합으로 보면 남기라고 적은 이름까지 옮긴다
+export function keepNames(dir: string): Set<string> {
+  let text: string
+  try { text = readFileSync(join(dir, '.keep'), 'utf8') } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return new Set()
+    throw e
   }
-  return names
+  return new Set(text.split(/\r\n|[\n\r\u2028\u2029]/).map((line) => line.trim()).filter((line) => line))
 }
 
-// 닫힌 승인 카드가 가리키는 previews/<이름>/ 가운데 지키는 카드가 없는 폴더(머리 주석의 previews/ 줄).
-// 링크가 아닌 진짜 폴더만 옮긴다(kind 는 링크를 따라가지 않는다)
-export function approvalPreviewCandidates(dir: string, entries: readonly Approval[], host: PreviewHost): RetentionCandidate[] {
-  if (kind(dir) !== 'dir' && kind(realPath(dir)) !== 'dir') return []
-  const held = previewNamesHeld(dir, entries, host)
-  const names = new Set<string>()
+// previews/ 의 옮길 후보와 만료 카드(머리 주석의 previews/). keep 은 .keep 의 이름, statuses 는 보드 항목 id 별 상태다.
+// 보드를 읽지 못하면 statuses 는 null 이고 후보를 내지 않는다. 링크가 아닌 진짜 파일과 폴더만 옮긴다(kind 는 링크를 따라가지 않는다)
+export function previewCandidates(dir: string, entries: readonly Approval[], statuses: ReadonlyMap<unknown, unknown> | null, keep: ReadonlySet<string>, host: PreviewHost): PreviewResult {
+  const held = new Set<string>()
+  const closed = new Set<string>()
+  const expired: ExpiredCard[] = []
   for (const entry of entries) {
-    if (!entry.preview || holds(entry, host)) continue
-    for (const [name, nested] of previewNames(dir, entry.preview.path)) if (nested && !held.has(name)) names.add(name)
+    const names = entry.preview ? previewNames(dir, entry.preview.path) : new Map<string, boolean>()
+    const hold = holdOf(entry, host)
+    // 미리보기가 없는 카드(command)는 미리보기 정리와 상관없어 닫지 않는다
+    if (entry.preview && pressExpired(entry, host.now, host.folderDays)) expired.push({ entry, names: [...names.keys()] })
+    for (const [name, nested] of names) {
+      if (hold === 'hold') held.add(name)
+      else if (nested) closed.add(name)
+    }
   }
-  return [...names].sort().flatMap((name) => {
+  const result: PreviewResult = { candidates: [], live: [], expired }
+  if (statuses === null || (kind(dir) !== 'dir' && kind(realPath(dir)) !== 'dir')) return result
+  const cutoff = host.now - host.folderDays * DAY_MS
+  for (const name of list(dir)) {
+    if (name === '.keep' || held.has(name) || keep.has(name)) continue
     const path = join(dir, name)
-    return kind(path) === 'dir' ? [{ path, rel: name, reason: 'approval-closed' as const, pr: null }] : []
-  })
+    const type = kind(path)
+    if (!type) continue
+    const reason = closed.has(name) && type === 'dir' ? 'approval-closed' : newestMtime(path) < cutoff ? 'preview-stale' : null
+    if (!reason) continue
+    const id = liveItemOf(name, statuses)
+    if (id !== null) result.live.push({ path, rel: name, id, status: statuses.get(id) })
+    else result.candidates.push({ path, rel: name, reason, pr: null })
+  }
+  return result
+}
+
+// 누른 뒤 기한이 지난 카드를 닫고 카드마다 `APPROVAL-EXPIRED <카드 id> <Run> <제목>` 줄을 낸다(두 미리보기 정리가 함께 쓴다).
+// failed 는 옮기지 못한 previews/ 바로 아래 이름이다. 그 이름을 가리키는 카드는 닫지 않는다. 파일이 그대로라 다음 정리가 다시 시도한다.
+// apply 가 아니면 카드를 바꾸지 않고 줄만 낸다. 잠금 안에서 다시 판정하므로 그 사이 확인을 통과한 카드는 닫지 않는다
+export function expireApprovals(repo: string, expired: readonly ExpiredCard[], failed: ReadonlySet<string>, days: number, apply: boolean, log: (line: string) => void): void {
+  const targets = expired.filter(({ names }) => !names.some((name) => failed.has(name))).map(({ entry }) => entry)
+  if (!targets.length) return
+  const line = (entry: Approval) => log(`APPROVAL-EXPIRED ${entry.id} ${entry.run} ${entry.title.replace(/\s+/g, ' ').trim()}`)
+  if (!apply) { targets.forEach(line); return }
+  const only = new Set(targets.map(({ id, version }) => `${id}@${version}`))
+  try {
+    updateApprovals(repo, (file, now) => {
+      const next = applyExpire(file, now, days, only)
+      return { file: next.file, result: next.expired }
+    }).forEach(line)
+  } catch (e) {
+    log(`승인 카드를 닫지 못했다: ${(e as Error).message.replace(/\s+/g, ' ')}`)
+  }
 }
 
 // 이름의 주인인 끝나지 않은 보드 항목의 id. 없으면 null 이다.
@@ -225,6 +284,7 @@ export function reasonText(candidate: RetentionCandidate, days: number): string 
     case 'stale': return `그 워크트리가 없고 ${days}일 넘게 바뀌지 않았다`
     case 'board-removed': return `보드에 그 항목이 없고 ${days}일 넘게 바뀌지 않았다`
     case 'approval-closed': return '그 폴더를 가리키는 승인 카드가 모두 쓰였거나 닫혔다'
+    case 'preview-stale': return `그 미리보기를 지키는 승인 카드가 없고 ${days}일 넘게 바뀌지 않았다`
     default: return `정한 이름 꼴 밖이고 ${days}일 넘게 바뀌지 않았다`
   }
 }

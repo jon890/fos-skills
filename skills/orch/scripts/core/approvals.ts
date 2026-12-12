@@ -134,6 +134,28 @@ export function applyCancel(file: ApprovalFile, id: string, reason: string | nul
   if (!open) return { error: '열린 대기가 없다' }
   return { file: { ...file, entries: file.entries.map(e => e === open ? { ...e, state: 'cancelled', closedAt: now.toISOString(), reason } : e) } }
 }
+// 누른 뒤 확인 단계를 거치지 않은 카드(approved, revise)가 누른 지 days 일이 지났는지. 미리보기 정리가 이 카드를 닫힌 카드로 본다.
+// 누른 시각은 press.at 이고, 없으면 closedAt 이다(누르면 둘이 같다). 시각을 읽지 못하면 만료로 보지 않는다.
+// 기한은 PRESS_MIN_DAYS 보다 짧게 잡지 않는다. folder_days 가 0 이면 누른 직후 확인 전에 카드가 닫힌다.
+// 경계는 폴더 기한(lib/folder-retention.ts)과 같이 기한을 넘었을 때다
+export const PRESS_MIN_DAYS = 1
+export function pressExpired(entry: Approval, nowMs: number, days: number): boolean {
+  if (entry.state !== 'approved' && entry.state !== 'revise') return false
+  const at = Date.parse(entry.press?.at ?? entry.closedAt ?? '')
+  return Number.isFinite(at) && nowMs - at > Math.max(days, PRESS_MIN_DAYS) * 86400000
+}
+// 누른 지 days 일이 지난 approved, revise 카드를 cancelled(이유 expired)로 닫는다. only 를 주면 그 `<id>@<버전>` 만 닫는다.
+// closedAt 은 누른 시각 그대로 둔다. 지금 시각으로 바꾸면 닫힌 카드의 대기 시간(lib/folder-retention.ts)이 다시 생긴다
+export function applyExpire(file: ApprovalFile, now: Date, days: number, only: ReadonlySet<string> | null = null): { file: ApprovalFile; expired: Approval[] } {
+  const expired: Approval[] = []
+  const entries = file.entries.map(e => {
+    if (!pressExpired(e, now.getTime(), days) || (only && !only.has(`${e.id}@${e.version}`))) return e
+    const closed: Approval = { ...e, state: 'cancelled', reason: 'expired' }
+    expired.push(closed)
+    return closed
+  })
+  return { file: { ...file, entries }, expired }
+}
 export function prune(file: ApprovalFile, now: Date): ApprovalFile {
   return { ...file, entries: file.entries.filter(e => !e.closedAt || now.getTime() - Date.parse(e.closedAt) <= KEEP_DAYS * 86400000) }
 }
