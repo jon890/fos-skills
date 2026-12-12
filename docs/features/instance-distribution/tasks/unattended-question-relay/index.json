@@ -1,0 +1,19 @@
+{
+  "name": "unattended-question-relay",
+  "description": "사람 없는 원격 인스턴스의 질문 전달과 가져오기(PR4)",
+  "pr_scope": "원격 인스턴스의 단계 조건을 지우고, orch relay ask/answer/close 와 질문 전달 메시지, 질문 기록과 다시 보내기, 맥 승인 카드, board handoff --pull 가져오기를 완성한다.",
+  "deferred": [],
+  "status": "pending",
+  "created_at": "2026-12-12",
+  "spec": "docs/features/instance-distribution/spec.md",
+  "design": "docs/features/instance-distribution/design.md",
+  "verification_plan": "verification-plan.md",
+  "requirements": ["REQ12", "REQ13", "REQ18", "REQ19", "REQ20", "REQ21", "REQ22", "REQ23", "REQ24"],
+  "total_phases": 3,
+  "current_phase": 1,
+  "phases": [
+    { "number": 1, "file": "phase-01.md", "execution_profile": "standard", "requirements": ["REQ18", "REQ19"] },
+    { "number": 2, "file": "phase-02.md", "execution_profile": "standard", "requirements": ["REQ12", "REQ20", "REQ21", "REQ22", "REQ23", "REQ24"] },
+    { "number": 3, "file": "phase-03.md", "execution_profile": "standard", "requirements": ["REQ13"] }
+  ]
+}
