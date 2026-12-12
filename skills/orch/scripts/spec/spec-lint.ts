@@ -213,7 +213,7 @@ import { assignsMergeToHuman, autoStepNumberOf, boardIdOf, branchesOf, boardNewO
 import { bundleRoot } from '../lib/bundle.ts'
 import { riskyGrokChoice, selectionVerdict } from '../lib/selection.ts'
 import { spawnSync } from 'node:child_process'
-import { canonicalModel, sameWorker } from '../core/model-names.ts'
+import { canonicalEffort, canonicalModel, sameCandidate } from '../core/model-names.ts'
 import { workerName } from '../core/routing-score.ts'
 import type { Worker } from '../core/routing-candidates.ts'
 import { short } from '../lib/output.ts'
@@ -868,7 +868,6 @@ function bodyPathWarnings(repo: Repo, line: string): string[] {
 }
 
 // 머리 주석의 「추천」. given 은 --recommended 의 값(undefined 면 계산한다)
-const effortOf = (e: string | null) => !e || e === '기본' ? null : e
 // 지시서 여러 개가 같은 행이면 1등을 한 번만 계산한다
 const TOPS = new Map<string, Worker | null>()
 const RECOMMEND = fileURLToPath(new URL('../routing/routing-recommend.ts', import.meta.url))
@@ -890,8 +889,8 @@ function recommendWarnings(spec: Spec, repo: string, given: Worker | null | unde
   if (given === undefined && !TOPS.has(key)) TOPS.set(key, computeTop(repo, selection.row))
   const top = given === undefined ? TOPS.get(key)! : given
   if (!top) return []
-  const chosen = { agent: selection.agent, model: canonicalModel(selection.model), effort: effortOf(selection.effort) }
-  if (sameWorker(chosen, { ...top, model: canonicalModel(top.model), effort: effortOf(top.effort) })) return []
+  if (sameCandidate(selection, top)) return []
+  const chosen = { ...selection, model: canonicalModel(selection.model), effort: canonicalEffort(selection.effort) }
   return [`${spec.name}:${selection.no}: 추천: 행 ${selection.row} 의 1등은 \`${workerName(top)}\` 다(orch routing recommend --row ${selection.row}). 고른 \`${workerName(chosen)}\` 로 띄우려면 worker 선택의 이유 칸에 1등이 아닌 이유를 적는다`]
 }
 

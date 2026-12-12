@@ -85,8 +85,8 @@ function main(): Promise<number> | number {
       else if (url.pathname === '/api/overview') body = overviewJson(s, ctx, repo, period)
       else if (url.pathname === '/api/candidates') body = candidatesJson(s, ctx, url.searchParams.get('row'))
       else if (url.pathname === '/api/tasks') {
-        const groups = tasksJson(s, ctx, repo, period)
-        if (req.method === 'GET') await readPrTitles(groups)
+        const groups = tasksJson(s, ctx, repo, period, now + READ_BUDGET_MS / 2)
+        if (req.method === 'GET') await readPrTitles(groups, now + READ_BUDGET_MS)
         body = groups
       }
       else if (url.pathname === '/api/tasks/log') body = taskLogJson(s, url.searchParams.get('repo') ?? '', url.searchParams.get('key') ?? '')
