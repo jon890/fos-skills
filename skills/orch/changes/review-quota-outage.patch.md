@@ -1,3 +1,0 @@
-- 리뷰 계정 한도 로그 문구에 한도 이름이 끼어 있어도(`You've hit your weekly limit · resets 6am`) 한도 실패로 본다.
-- `queue.auto_review.review_checks` 가 없으면 이름에 `review` 가 든 체크를 리뷰 체크로 보고, 머지 전 검사와 머지 큐가 그 체크의 한도 실패를 막는 실패로 세지 않는다.
-- 상주 루프는 리뷰 계정 한도 실패를 worker 에게 고치라고 보내지 않고 `CI-FAILED` 에 한도와 초기화 시각을 적는다. 같은 장애로 다른 PR 이나 새 HEAD 가 또 실패하면 12시간 동안 다시 알리지 않는다.
