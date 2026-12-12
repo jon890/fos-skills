@@ -31,6 +31,8 @@
 //     다른 실패와 섞였으면 다른 실패만 worker 에게 보내고 CI-FAILED 의 text 끝에 `; 리뷰 계정 한도: <체크>(초기화 <시각>)` 를 붙인다.
 //     한도로만 실패한 알림은 알려진 리뷰 장애로 기록한다(lib/review-outage.ts). 같은 초기화 시각의 장애가 기록된 지 OUTAGE_SEC 안이면
 //     다른 PR 이나 새 HEAD 가 같은 한도로 실패해도 CI-FAILED 를 보내지 않고 loop.log 에 `CI-QUOTA` 만 남긴다. ci-failed 이벤트는 낸다.
+//     한도 실패만 있는 HEAD 는 항목에 quotaOnly 를 두고 같은 HEAD 라도 다음 틱에 다시 판정한다. 그 사이 다른 체크가 실패하면
+//     그 실패를 worker 에게 보낸다. 한도 실패만 그대로면 다시 알리지 않는다.
 //     queue.hold_check 와 이름이 같은 실패가 있으면 PR 본문을 한 번 읽는다. 같은 HEAD 의 본문에 머지 보류 줄이 있으면 그 검사만 알림에서 뺀다.
 //     남은 실패가 없으면 holdOnly 를 기록한다. 같은 HEAD 에서 보류 줄이 사라지거나 다른 검사가 실패하면 알린다.
 //     같은 체크 이름과 워크플로에 더 늦게 시작한 실행이 있으면 옛 취소는 애초에 실패로 세지 않는다(lib/gh.ts 의 currentChecks).
@@ -194,7 +196,7 @@ async function watchCi(
       continue
     }
     const sameState = before?.head === entry.head && before.state === entry.state && !before.peerSkipped
-    if (sameState && (entry.state !== 'failed' || (ctx.holdCheck === null && !before.holdOnly))) continue
+    if (sameState && (entry.state !== 'failed' || (ctx.holdCheck === null && !before.holdOnly && !before.quotaOnly))) continue
     if (entry.state === 'passed') {
       log(`CI-PASSED #${pr.number} ${pr.head.slice(0, 8)}`)
       await fireCi('ci-passed', ctx, pr, judged.checks, names.names, runOfPr(ctx, pr, lookup))
@@ -207,7 +209,7 @@ async function watchCi(
         if (!sameState) await fireCi('ci-failed', ctx, pr, judged.checks, names.names, runOfPr(ctx, pr, lookup))
         continue
       }
-      if (sameState && !before.holdOnly) continue
+      if (sameState && !before.holdOnly && !before.quotaOnly) continue
       let told: { text: string; run: string | null }
       let quota: { names: string[]; resets: string[] } = { names: [], resets: [] }
       let quotaOnly = false
@@ -234,6 +236,11 @@ async function watchCi(
         if (fixable.length > 0 && quotaNames.length > 0) told.text += `; 리뷰 계정 한도: ${quotaNames.join(', ')}(${resetText(quota.resets)})`
       } catch (e) {
         told = { text: `보내지 못했다(${oneLine(e)})`, run: null }
+      }
+      // 한도 실패만 있는 HEAD 는 다음 틱에 다시 판정한다. 뒤에 끝난 다른 체크의 실패를 놓치지 않으려는 것이다(머리 주석의 「리뷰 한도」)
+      if (quotaOnly) {
+        entry.quotaOnly = true
+        if (sameState && before.quotaOnly) continue
       }
       const text = `${failed.map((check) => check.name).join(', ')}: ${told.text}`
       const run = told.run ?? primaryRun(lookup)

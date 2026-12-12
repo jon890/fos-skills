@@ -443,6 +443,29 @@ describe('리뷰 계정 한도', () => {
     ])
   })
 
+  test('한도 실패만 있던 HEAD 에서 뒤에 다른 체크가 실패하면 그 실패를 worker 에게 보낸다', () => {
+    worker(1, 'running')
+    const rules = [summary(131, QUOTA)]
+    github([pr(1, [check('test', null, 'IN_PROGRESS'), reviewCheck(131)])], undefined, 0, rules)
+    once()
+    assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: 'failed', required: 'pending', quotaOnly: true } })
+    assert.deepEqual(sends(), [])
+    // 한도 실패만 그대로인 틱은 다시 알리지 않는다
+    once()
+    assert.equal(events().length, 1)
+    github([pr(1, [check('test', 'FAILURE'), reviewCheck(131)])], undefined, 0, rules)
+    once()
+    assert.equal(sends().length, 1)
+    assert.deepEqual(events().map((line) => line.text), [
+      'claude-review: 리뷰 계정 한도로 실패했다(초기화 6am). 고칠 실패가 아니다',
+      'test, claude-review: 보냈다 d1; 리뷰 계정 한도: claude-review(초기화 6am)',
+    ])
+    assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: 'failed' } })
+    // 고칠 실패를 알린 뒤 같은 HEAD 는 다시 알리지 않는다
+    once()
+    assert.equal(sends().length, 1)
+  })
+
   test('한도 실패와 다른 실패가 섞이면 다른 실패만 worker 에게 보내고 알림 끝에 한도를 붙인다', () => {
     worker(1, 'running')
     github([pr(1, [check('test', 'FAILURE'), reviewCheck(102)])], undefined, 0, [summary(102, QUOTA)])
