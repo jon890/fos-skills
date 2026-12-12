@@ -440,7 +440,7 @@ describe('tick 이벤트', () => {
     // CI 감시가 같은 조회를 함께 쓰므로 그 필드도 한 번에 읽는다
     assert.deepEqual(
       list.slice(list.indexOf('--json')),
-      ['--json', 'number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt'],
+      ['--json', 'number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt,updatedAt'],
       JSON.stringify(list),
     )
     prs([], 1)

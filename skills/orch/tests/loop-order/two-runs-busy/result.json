@@ -319,7 +319,7 @@
         "--limit",
         "200",
         "--json",
-        "number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt"
+        "number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt,updatedAt"
       ],
       [
         "api",
