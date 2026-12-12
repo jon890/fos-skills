@@ -428,13 +428,25 @@ function rereviewFindings(data: BotReviewData, bot: TrustedReviewBot, declined?:
   return blockingFindings(data, bot, declined).filter((finding) => !finding.minor)
 }
 
-// 지금 PR 커밋 목록에 있는 영수증이 하나라도 있는 PR 에서 재리뷰를 요청할 까닭이 없는가. 재리뷰가 필요한 지적(P0·P1 이나
-// 등급을 모르는 지적)이 하나도 없으면 참이다. 첫 리뷰 한 번으로 끝내는 PR 은 줄 댓글이 모두 minor 라 리뷰 본문 지적과
-// 변경 요청만 남는다. 그 지적은 판정이 새 영수증을 요구하므로 요청도 막지 않는다. 첫 리뷰 요청과,
-// force-push 로 리뷰한 커밋이 PR 에서 사라진 뒤의 요청은 막지 않는다
+// 지금 PR 커밋 목록에 있는 영수증이 하나라도 있는 PR 에서 재리뷰를 요청할 까닭이 없는가. 그 가운데 PR 커밋 순서로 가장 뒤 영수증이
+// 아직 확인하지 못한 재리뷰 지적(P0·P1 이나 등급을 모르는 지적)이 없으면 참이다. 확인하지 못한 지적은 judgeTrustedBotReviews 와 같다.
+// 그 영수증의 커밋과 같거나 뒤 커밋에 묶였거나 커밋을 모르는 지적, 또는 고친 커밋이 그 영수증보다 뒤이거나 모르는 지적이다.
+// 앞 회차의 P1 을 이미 재리뷰로 확인했으면 그 뒤 P2 만 고친 push 에 다시 요청하지 않는다.
+// 첫 리뷰 한 번으로 끝내는 PR 은 줄 댓글이 모두 minor 라 리뷰 본문 지적과 변경 요청만 남고, 그 지적은 판정처럼 요청도 막지 않는다.
+// 첫 리뷰 요청과, force-push 로 리뷰한 커밋이 PR 에서 사라진 뒤의 요청은 막지 않는다
 export function rereviewNotNeeded(data: BotReviewData, bots: readonly TrustedReviewBot[], declined?: ReadonlySet<string>): boolean {
-  if (!receiptPoints(data, bots).some((point) => commitOrder(data, point.commit) >= 0)) return false
-  return bots.every((bot) => rereviewFindings(data, bot, declined).length === 0)
+  const listed = receiptPoints(data, bots).map((point) => commitOrder(data, point.commit)).filter((at) => at >= 0)
+  if (listed.length === 0) return false
+  const base = Math.max(...listed)
+  const unchecked = (finding: Blocking): boolean => {
+    const at = finding.at === undefined ? -1 : commitOrder(data, finding.at)
+    if (at < 0 || at >= base) return true
+    if (finding.fixed === undefined) return false
+    if (finding.fixed === null) return true
+    const fixed = commitOrder(data, finding.fixed)
+    return fixed < 0 || fixed > base
+  }
+  return bots.every((bot) => !rereviewFindings(data, bot, declined).some(unchecked))
 }
 
 // 재리뷰 회차. 믿는 봇 영수증이 가리키는 서로 다른 커밋 수다. 같은 커밋의 짧은 해시는 긴 쪽으로 합친다.

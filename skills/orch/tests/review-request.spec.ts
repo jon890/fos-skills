@@ -182,6 +182,25 @@ test('P1 지적을 고친 push 는 루프가 재리뷰를 한 번 요청한다',
   assert.match(posts()[0].argv.at(-1) ?? '', new RegExp(`orch-bot-review-request:${NEXT}`))
 })
 
+test('상한이 3 일 때 앞 회차의 P1 을 이미 재리뷰로 확인했으면 그 뒤 P2 만 고친 push 는 스레드가 열려 있어도 재리뷰를 요청하지 않는다', (t) => {
+  const { tick, snapshot, posts } = setup(t, { queue: { auto_review: { ...REVIEW, max_rounds: 3 } } })
+  const third = 'c'.repeat(40)
+  const last = { ...PR, head: third }
+  const at = (level: number, commit: string, isResolved: boolean) => ({
+    isResolved, comments: { nodes: [{ author: BOT, createdAt: '2026-01-01T00:02:00Z', body: `![P${level} Badge] 제목`, originalCommit: { oid: commit } }] },
+  })
+  const commits = { commits: { nodes: [HEAD, NEXT, third].map((oid) => ({ commit: { oid } })) } }
+  snapshot(third, [receipt(HEAD), receipt(NEXT)], { ...commits, ...threads(at(1, HEAD, true), at(2, NEXT, false)) })
+  tick(0, last)
+  tick(180_000, last)
+  assert.equal(posts().length, 0)
+  // 마지막 영수증의 P1 을 고친 push 는 지금처럼 요청한다
+  snapshot(third, [receipt(HEAD), receipt(NEXT)], { ...commits, ...threads(at(1, HEAD, true), at(1, NEXT, true)) })
+  tick(360_000, last)
+  tick(540_000, last)
+  assert.equal(posts().length, 1)
+})
+
 test('문서만 바꾼 PR 은 첫 리뷰의 P1 지적을 고친 push 에도 재리뷰를 요청하지 않고, 첫 리뷰 요청은 한다', (t) => {
   const { tick, snapshot, posts } = setup(t)
   const next = { ...PR, head: NEXT }
