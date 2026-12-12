@@ -20,8 +20,8 @@
 | `small-fix` | 수정 위치가 정해진 작은 코드 수정. 분기나 상태가 있는 것 | `codex` `gpt-6.2-sol` `low` / `claude` `claude-opus-5-5` `medium` / `grok` `grok-4.7` `high` | Grok 은 결제와 잠금 경로 밖의 작은 수정에 고른다 |
 | `simple-apply` | 정해진 문구나 줄만 바꾸는 문서 수정, 설정 한 줄, 리뷰 지적 단순 반영 | `claude` `claude-haiku-5-5` `기본` / `codex` `gpt-6-luna` `기본` / `grok` `grok-4.7` `high` | 셋 다 고를 수 있다. Grok 은 결제와 잠금 경로 밖의 일에 고른다 |
 | `design` | 일반 기능의 technical-design, spec 인터뷰, 문단이나 규칙을 새로 쓰는 문서 일 | `codex` `gpt-6.2-sol` `medium` / `claude` `claude-opus-5-5` `medium` | 둘 다 같은 등급이다 |
-| `hard-design` | 어려운 디버깅, 계약 설계, 데이터 마이그레이션 | `claude` `claude-fable-5-2` `기본` / `codex` `gpt-6.2-astra` `medium` | 둘 다 같은 등급이다 |
-| `impl-hard` | 여러 모듈에 걸친 큰 구조 정리처럼 정말 어려운 구현 | `claude` `claude-fable-5-2` `기본` / `codex` `gpt-6.2-astra` `medium` | 둘 다 같은 등급이다 |
+| `hard-design` | 어려운 디버깅, 계약 설계, 데이터 마이그레이션 | `claude` `claude-fable-5-2` `기본` / `codex` `gpt-6.3-astra` `medium` | 둘 다 같은 등급이다 |
+| `impl-hard` | 여러 모듈에 걸친 큰 구조 정리처럼 정말 어려운 구현 | `claude` `claude-fable-5-2` `기본` / `codex` `gpt-6.3-astra` `medium` | 둘 다 같은 등급이다 |
 | `visual` | 화면이나 이미지를 보고 판정, 브라우저나 앱 조작 | `claude` `claude-sonnet-5-5` `low` / `codex` `gpt-6.2-sol` `low` | 둘 다 같은 등급이다 |
 | `review` | 리뷰와 검증 | `claude` `claude-sonnet-5-5` `high` / `codex` `gpt-6.2-sol` `medium` / `grok` `grok-4.7` `high` | 구현한 쪽과 다른 제공자를 고른다. Grok 은 결제와 잠금 경로 밖의 리뷰에 고른다 |
 | `security-review` | 공격 경로를 재현하는 보안 리뷰 | `claude` `claude-sonnet-5-5` `high` | Claude 만 고른다 |
@@ -69,8 +69,8 @@ Claude 는 `projects` 를 공유하는 프로필끼리면 계정을 바꿔도 �
 | `gpt-6.2-sol` `medium` | Claude Opus 5.5 `medium` | Claude Sonnet 5.5 |
 | Claude Sonnet 5.5 | `gpt-6.2-sol`, `gpt-6.1-terra` | Claude Haiku 5.5 |
 | `gpt-6.2-sol` | Claude Sonnet 5.5 | `gpt-6-luna` |
-| Claude Fable 5.2 | Claude Opus 5.5 `medium`, `gpt-6.2-astra` `medium`, `gpt-6.2-sol` `medium` | Claude Sonnet 5.5 |
-| `gpt-6.2-astra` | Claude Fable 5.2 | Claude Opus 5.5 |
+| Claude Fable 5.2 | Claude Opus 5.5 `medium`, `gpt-6.3-astra` `medium`, `gpt-6.2-sol` `medium` | Claude Sonnet 5.5 |
+| `gpt-6.3-astra` | Claude Fable 5.2 | Claude Opus 5.5 |
 | Claude Haiku 5.5 | `gpt-6-luna` | 없음. 한도가 풀릴 때까지 기다린다 |
 | `gpt-6-luna` | Claude Haiku 5.5 | 없음. 한도가 풀릴 때까지 기다린다 |
 
