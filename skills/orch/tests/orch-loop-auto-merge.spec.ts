@@ -517,8 +517,8 @@ describe('리뷰', () => {
     assert.deepEqual(await queued(), queueArgs('1'))
   })
 
-  // 스펙 DECISION15: 봇의 마지막 리뷰에 P1·P2 지적이 없으면 앞 커밋의 리뷰도 인정한다
-  test('앞 커밋의 봇 리뷰는 P1·P2 지적이 있으면 기다리고, 없으면 인정해 큐에 건다', async () => {
+  // 스펙 DECISION15: 봇의 마지막 리뷰에 재리뷰가 필요한 지적(P0·P1)이 없으면 앞 커밋의 리뷰도 인정한다
+  test('앞 커밋의 봇 리뷰는 P0·P1 지적이 있으면 기다리고, 없으면 인정해 큐에 건다', async () => {
     config({ queue: { auto_review: { trusted_bots: [BOT_SETTING] } } })
     const withReceipt = (commit: string, threads: Json[] = []) => {
       const page = (nodes: Json[] = []) => ({ nodes, pageInfo: { hasNextPage: false } })
@@ -527,12 +527,12 @@ describe('리뷰', () => {
       github([pr(1)], { views: { 1: phrases }, botReview: { args: ['api', 'graphql', 'readThreads=true'], stdout: JSON.stringify({ data: { repository: { pullRequest } } }) } })
     }
     const finding = (level: number) => ({ isResolved: true, comments: { nodes: [{ author: BOT, createdAt: '2026-01-01T00:02:00Z', body: `**<sub><sub>![P${level} Badge](https://img.shields.io/badge/P${level}-yellow?style=flat)</sub></sub>  제목**`, originalCommit: { oid: HEAD_B } }] } })
-    withReceipt(HEAD_B, [finding(2)])
-    assert.match(once(), /AUTO-MERGE-WAIT #1 chatgpt-codex-connector 봇이 P1·P2 지적을 남겼다/)
+    withReceipt(HEAD_B, [finding(1)])
+    assert.match(once(), /AUTO-MERGE-WAIT #1 chatgpt-codex-connector 봇이 재리뷰가 필요한 지적\(P0·P1\)을 남겼다/)
     assert.deepEqual(queueCalls(), [])
 
     withReceipt(HEAD_B, [finding(3)])
-    assert.match(once(), /AUTO-MERGE-BASIS #1 .*봇 영수증 chatgpt-codex-connector\(커밋 bbbbbbbb, .*앞 리뷰 인정\(P1·P2 없음\)\)/)
+    assert.match(once(), /AUTO-MERGE-BASIS #1 .*봇 영수증 chatgpt-codex-connector\(커밋 bbbbbbbb, .*앞 리뷰 인정\(재리뷰할 지적 없음\)\)/)
     assert.deepEqual(await queued(), queueArgs('1'))
   })
 

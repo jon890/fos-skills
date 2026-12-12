@@ -12,7 +12,7 @@ const RUNNER = fileURLToPath(new URL('./fixtures/queue-gate-run.ts', import.meta
 const BEFORE = 'b'.repeat(40)
 const HEAD = 'a'.repeat(40)
 
-function gate(t: TestContext, level: number, fixed: boolean, reviewedHead = BEFORE, requested = false) {
+function gate(t: TestContext, level: number, fixed: boolean, reviewedHead = BEFORE, requested = false, files?: string[]) {
   const tmp = mkdtempSync(join(tmpdir(), 'fb-rereview-rule-'))
   t.after(() => rmSync(tmp, { recursive: true, force: true }))
   mkdirSync(join(tmp, '.orch'))
@@ -29,34 +29,55 @@ function gate(t: TestContext, level: number, fixed: boolean, reviewedHead = BEFO
     url: 'https://git.example.com/owner/repo/pull/1', isCrossRepository: false,
     statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }],
     bot_review: {
-      comments, commits: [BEFORE, HEAD],
+      comments, commits: [BEFORE, HEAD], ...(files ? { files } : {}),
       reviewThreads: [{ isResolved: true, comments: { nodes: [{
         author: BOT, createdAt: REVIEWED_AT, body: `![P${level} Badge] 지적`, originalCommit: { oid: fixed ? BEFORE : HEAD },
       }] } }],
     },
   } }))
-  const env = { ...process.env, ORCH_DIR: undefined, FAKE_STATE: stateFile, FAKE_LOG: join(tmp, 'log.txt'),
+  const log = join(tmp, 'log.txt')
+  const env = { ...process.env, ORCH_DIR: undefined, FAKE_STATE: stateFile, FAKE_LOG: log,
     FAKE_REMOTE_HEAD: HEAD, MERGE_QUEUE_FAKE_GIT: '1', MERGE_QUEUE_SLEEP_SCALE: '0' }
   return spawnDone([process.execPath, RUNNER, '--repo', tmp, '--threads-cmd', 'echo 0',
     '--wait', '--review-timeout', '1', '--max-wait', '180', '1'], { env })
 }
 
-for (const level of [1, 2]) {
-  test(`P${level} 지적을 고친 HEAD 에 영수증이 없으면 재리뷰 대기로 알린다`, { skip: !HAS_TOOLS }, async (t) => {
+for (const level of [0, 1]) {
+  test(`P${level} 지적을 고친 HEAD 에 영수증이 없으면 재리뷰를 요청하고 재리뷰 대기로 알린다`, { skip: !HAS_TOOLS }, async (t) => {
     const result = await gate(t, level, true)
     assert.equal(result.code, 3, result.stdout + result.stderr)
     assert.match(result.stdout, /^GATE-PENDING 1\n {2}고친 커밋의 봇 재리뷰를 1분 기다렸지만 끝나지 않았다/m)
   })
 }
 
-test('같은 HEAD 에 재리뷰를 요청한 뒤에도 영수증이 올 때까지 기다린다', { skip: !HAS_TOOLS }, async (t) => {
-  const result = await gate(t, 2, true, BEFORE, true)
+test('P2 지적만 고친 HEAD 는 재리뷰를 요청하지 않고 앞 HEAD 의 리뷰로 통과한다', { skip: !HAS_TOOLS }, async (t) => {
+  const result = await gate(t, 2, true)
+  assert.equal(result.code, 0, result.stdout + result.stderr)
+  assert.match(result.stdout, /^GATE-OK 1$/m)
+  assert.doesNotMatch(result.stdout, /BOT-REVIEW-REQUEST/)
+})
+
+test('문서만 바꾼 PR 은 첫 리뷰의 P1 지적을 고친 HEAD 도 재리뷰 없이 앞 HEAD 의 리뷰로 통과한다', { skip: !HAS_TOOLS }, async (t) => {
+  const result = await gate(t, 1, true, BEFORE, false, ['README.md', 'docs/guide.md'])
+  assert.equal(result.code, 0, result.stdout + result.stderr)
+  assert.match(result.stdout, /^GATE-OK 1$/m)
+  assert.doesNotMatch(result.stdout, /BOT-REVIEW-REQUEST/)
+})
+
+test('Markdown 이 아닌 파일이 하나라도 있으면 문서만 바꾼 PR 이 아니라 P1 을 고친 HEAD 의 재리뷰를 기다린다', { skip: !HAS_TOOLS }, async (t) => {
+  const result = await gate(t, 1, true, BEFORE, false, ['README.md', 'scripts/run.ts'])
   assert.equal(result.code, 3, result.stdout + result.stderr)
   assert.match(result.stdout, /^GATE-PENDING 1\n {2}고친 커밋의 봇 재리뷰를 1분 기다렸지만 끝나지 않았다/m)
 })
 
-test('P2 를 고친 HEAD 의 재리뷰 영수증이 오면 통과한다', { skip: !HAS_TOOLS }, async (t) => {
-  const result = await gate(t, 2, true, HEAD)
+test('같은 HEAD 에 재리뷰를 요청한 뒤에도 영수증이 올 때까지 기다린다', { skip: !HAS_TOOLS }, async (t) => {
+  const result = await gate(t, 1, true, BEFORE, true)
+  assert.equal(result.code, 3, result.stdout + result.stderr)
+  assert.match(result.stdout, /^GATE-PENDING 1\n {2}고친 커밋의 봇 재리뷰를 1분 기다렸지만 끝나지 않았다/m)
+})
+
+test('P1 을 고친 HEAD 의 재리뷰 영수증이 오면 통과한다', { skip: !HAS_TOOLS }, async (t) => {
+  const result = await gate(t, 1, true, HEAD)
   assert.equal(result.code, 0, result.stdout + result.stderr)
   assert.match(result.stdout, /^GATE-OK 1$/m)
 })
@@ -67,8 +88,8 @@ test('P3 만 고쳤으면 앞 HEAD 의 리뷰로 통과한다', { skip: !HAS_TOO
   assert.match(result.stdout, /^GATE-OK 1$/m)
 })
 
-test('현재 HEAD 에 P2 지적이 남았으면 실패한다', { skip: !HAS_TOOLS }, async (t) => {
-  const result = await gate(t, 2, false, HEAD)
+test('현재 HEAD 에 P1 지적이 남았으면 실패한다', { skip: !HAS_TOOLS }, async (t) => {
+  const result = await gate(t, 1, false, HEAD)
   assert.equal(result.code, 1, result.stdout + result.stderr)
   assert.match(result.stdout, /^GATE-FAIL 1$/m)
 })

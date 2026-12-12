@@ -42,7 +42,7 @@ describe('autoMergeConfig', () => {
     assert.deepEqual(got.watch, { api: ['src/main/java/db/migration'] })
     assert.deepEqual(got.before, { '*': 'backup {module}' })
     assert.equal(got.blockedAfterSec, 60)
-    assert.deepEqual(got.review, { checks: ['claude-review'], maxRounds: 4 })
+    assert.deepEqual(got.review, { checks: ['claude-review'], maxRounds: 2 })
   })
 
   const bad: [string, Config][] = [
@@ -70,7 +70,7 @@ describe('autoMergeConfig', () => {
 
   test('review_workflows 는 리뷰 체크 이름에서 워크플로 파일 이름으로 읽는다', () => {
     const got = autoMergeConfig({ queue: { auto_review: { review_checks: ['claude-review'], review_workflows: { 'claude-review': 'claude-review.yml' } } } })
-    assert.deepEqual(got.review, { checks: ['claude-review'], workflows: { 'claude-review': 'claude-review.yml' }, maxRounds: 4 })
+    assert.deepEqual(got.review, { checks: ['claude-review'], workflows: { 'claude-review': 'claude-review.yml' }, maxRounds: 2 })
   })
 
   // 사용자 결정 2026-11-24: 리뷰 댓글 문구로 판정하지 않는다. 옛 키는 설정 오류로 막지 않고 읽지 않는다
@@ -79,7 +79,7 @@ describe('autoMergeConfig', () => {
     assert.equal(old.review, null)
     assert.deepEqual(old.ignoredReviewKeys, ['block', 'fallback', 'feature_head', 'fixed_after_block', 'pass', 'require'])
     const mixed = autoMergeConfig({ queue: { auto_review: { pass: 'ok', review_checks: ['claude-review'] } } })
-    assert.deepEqual(mixed.review, { checks: ['claude-review'], maxRounds: 4 })
+    assert.deepEqual(mixed.review, { checks: ['claude-review'], maxRounds: 2 })
     assert.deepEqual(mixed.ignoredReviewKeys, ['pass'])
   })
 })

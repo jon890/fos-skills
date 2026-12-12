@@ -16,7 +16,9 @@
 //                      문구만 있으면 통과하는 가짜 통과를 막으려는 것이다). 아래 가운데 하나가 있으면 통과다
 //                        봇 영수증   queue.auto_review.trusted_bots 의 봇이 지금 HEAD 를 확인한 영수증. 봇의 마지막 리뷰에 P1·P2 지적이 없으면
 //                                    앞 커밋의 영수증도 인정한다(스펙 DECISION15, lib/review-bot.ts 의 judgeTrustedBotReviews).
-//                                    영수증이 가리키는 서로 다른 커밋이 max_rounds(기본 4, 첫 리뷰 포함)를 넘으면 마지막 회차의
+//                                    P2 줄 댓글은 스레드를 해결하면 재리뷰 없이 앞 영수증을 인정한다. 문서만 바꾼 PR 과 loop none 지시서 PR 은
+//                                    모든 줄 댓글 지적이 그렇다(lib/review-once.ts. 사용자 결정 2026-12-12).
+//                                    영수증이 가리키는 서로 다른 커밋(앞 영수증에 P0·P1 이 없던 것은 빼고)이 max_rounds(기본 2, 첫 리뷰 포함)를 넘으면 마지막 회차의
 //                                    지적 여부와 관계없이 사람 판단 필요로 막는다. 상한과 같고 마지막 회차에 새 지적이 있으면
 //                                    사람 판단 필요로 막는다. 상한과 같고 새 지적이 없으면 앞 커밋의 영수증을 인정한다.
 //                                    그때는 재요청하지 않는다(lib/review-bot.ts 의 reviewRounds).
@@ -52,7 +54,7 @@ import type { BoardDetail, BoardItem } from './board.ts'
 
 export type TrustedReviewBot = { login: string; receiptMarker: string; reviewedCommit: RegExp; requestComment?: string }
 // trustedBots 와 checks 가운데 하나 이상이 있다. 둘 다 없으면 autoMergeConfig 의 review 는 null 이다.
-// review 가 null 이 아니면 maxRounds 가 있다. 설정을 빼면 기본 4 다
+// review 가 null 이 아니면 maxRounds 가 있다. 설정을 빼면 기본 2 다
 // onCap 은 상한과 같은 회차에 새 지적이 있을 때 누가 넘길지다. 없으면 human(사람 판단, --review-cap-ack)이다
 export type ReviewCapHandling = 'human' | 'coordinator'
 export type ReviewConfig = { checks: string[]; workflows?: Record<string, string>; trustedBots?: TrustedReviewBot[]; requestAfterSec?: number; gateRequestAfterSec?: number; maxRounds?: number; onCap?: ReviewCapHandling }
@@ -80,7 +82,7 @@ export const LEGACY_REVIEW_KEYS: readonly string[] = ['pass', 'block', 'require'
 export const DEFAULT_REVIEW_REQUEST_AFTER_SEC = 180
 export const DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC = 600
 // 믿는 봇 영수증이 가리키는 서로 다른 커밋 수의 상한. 첫 리뷰를 포함한다
-export const DEFAULT_REVIEW_MAX_ROUNDS = 4
+export const DEFAULT_REVIEW_MAX_ROUNDS = 2
 
 // 값이 모두 비지 않은 문자열인 객체. 아니면 ConfigError
 function stringMap(value: unknown, name: string): Record<string, string> {
@@ -300,7 +302,7 @@ export function boardHold(item: BoardItem, pr?: number, repository?: string, lin
 }
 
 // 봇 영수증(lib/review-bot.ts). commit 은 영수증이 확인한 커밋, receiptBot 은 봇 계정이다
-// earlier 는 지금 HEAD 앞 커밋의 영수증을 인정한 것이다(P1·P2 없음. lib/review-bot.ts 의 judgeTrustedBotReviews)
+// earlier 는 지금 HEAD 앞 커밋의 영수증을 인정한 것이다(재리뷰할 지적 없음. lib/review-bot.ts 의 judgeTrustedBotReviews)
 // capAck 은 영수증 대신 사람이 재리뷰 상한을 넘기기로 한 근거다(--review-cap-ack)
 // capConfirmed 는 capAck 의 근거가 사람의 이유가 아니라 지금 HEAD 를 가리키는 코디네이터 확인 댓글이라는 뜻이다(on_cap: coordinator)
 export type ReviewNote = { body: string; at: string; commit?: string | null; id?: string; receiptBot?: string; earlier?: boolean; capAck?: boolean; capConfirmed?: boolean }
@@ -315,7 +317,7 @@ export const REVIEW_WAIT = '리뷰 대기'
 // 머리 주석의 「judgeReview」. passedChecks 는 지금 HEAD 에서 success 인 review_checks 의 이름이다
 export function judgeReview(input: { receipts: ReviewNote[]; passedChecks: string[] }, config: ReviewConfig): ReviewJudgement {
   const basis = [
-    ...input.receipts.map((note) => note.capAck ? `${note.capConfirmed ? '코디네이터 확인 댓글로' : '사람 판단으로'} 재리뷰 상한 넘김 ${note.receiptBot ?? '?'}(커밋 ${(note.commit ?? '').slice(0, 8)})` : `봇 영수증 ${note.receiptBot ?? '?'}(커밋 ${(note.commit ?? '').slice(0, 8)}, ${note.at || '시각 없음'}${note.earlier ? ', 앞 리뷰 인정(P1·P2 없음)' : ''})`),
+    ...input.receipts.map((note) => note.capAck ? `${note.capConfirmed ? '코디네이터 확인 댓글로' : '사람 판단으로'} 재리뷰 상한 넘김 ${note.receiptBot ?? '?'}(커밋 ${(note.commit ?? '').slice(0, 8)})` : `봇 영수증 ${note.receiptBot ?? '?'}(커밋 ${(note.commit ?? '').slice(0, 8)}, ${note.at || '시각 없음'}${note.earlier ? ', 앞 리뷰 인정(재리뷰할 지적 없음)' : ''})`),
     ...config.checks.filter((name) => input.passedChecks.includes(name)).map((name) => `리뷰 체크 ${name} success`),
   ]
   return basis.length > 0 ? { ok: true, basis } : { ok: false, wait: REVIEW_WAIT, missing: true }

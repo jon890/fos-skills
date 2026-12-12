@@ -36,7 +36,7 @@ function finding(commit: string, resolved = true) {
   return {
     id: 'T4',
     isResolved: resolved,
-    comments: { nodes: [{ id: 'T4-c', author: BOT, createdAt: at(4), body: '![P2 Badge] 고칠 것', originalCommit: { oid: commit } }] },
+    comments: { nodes: [{ id: 'T4-c', author: BOT, createdAt: at(4), body: '![P1 Badge] 고칠 것', originalCommit: { oid: commit } }] },
   }
 }
 
@@ -45,7 +45,8 @@ function capped(parts: Partial<BotReviewData> = {}): BotReviewData {
   return {
     comments: [receipt(C1, 1), receipt(C2, 2), receipt(C3, 3), receipt(C4, 4), ...(parts.comments ?? [])],
     reviews: [],
-    reviewThreads: parts.reviewThreads ?? [finding(C4)],
+    // 회차는 앞 영수증에 P1 지적이 있던 재리뷰만 센다. C1~C3 의 고친 P1 이 4회차까지 세게 한다
+    reviewThreads: [...[C1, C2, C3].map((commit, index) => ({ ...finding(commit), id: `T${index}` })), ...(parts.reviewThreads ?? [finding(C4)])],
     commits: COMMITS,
   }
 }
@@ -98,7 +99,7 @@ describe('재리뷰 상한 도달 처리(on_cap)', { concurrency: 1 }, () => {
   test('on_cap 을 적지 않으면 human 이라 확인 댓글이 있어도 상한 회차의 새 지적은 사람 판단 필요로 막는다', async (t) => {
     assert.equal(autoMergeConfig({ queue: { auto_review: { trusted_bots: [BOT_SETTING] } } }).review?.onCap, undefined)
     const rows = capped({ comments: [confirm(C5)] })
-    const judged = judgeTrustedBotReviews(C5, rows, bots())
+    const judged = judgeTrustedBotReviews(C5, rows, bots(), undefined, 4)
     assert.equal(judged.ok, false)
     if (!judged.ok) assert.equal(judged.wait, '사람 판단 필요: 리뷰 4/4회차의 마지막 영수증에 새 지적이 있다')
     const human = judgeTrustedBotReviews(C5, rows, bots(), undefined, 4, false, { onCap: 'human', pr: 12 })
@@ -174,7 +175,8 @@ describe('재리뷰 상한 도달 처리(on_cap)', { concurrency: 1 }, () => {
   })
 
   test('coordinator 여도 회차가 상한을 넘으면 확인 댓글로 넘기지 않고 사람 판단 필요다', () => {
-    const rows = capped({ comments: [receipt(C5, 5), confirm(C6)], reviewThreads: [] })
+    // C4 의 P1 을 고친 C5 를 다시 리뷰받아 5회차다
+    const rows = capped({ comments: [receipt(C5, 5), confirm(C6)], reviewThreads: [finding(C4)] })
     const judged = judgeTrustedBotReviews(C6, rows, bots(), undefined, 4, false, COORDINATOR)
     assert.equal(judged.ok, false)
     if (!judged.ok) assert.equal(judged.wait, '사람 판단 필요: 리뷰 5/4회차가 상한을 넘었다')
