@@ -71,6 +71,7 @@ if (is('repo', 'show') && (state.repo_missing || state.repo_show_fails)) {
   process.exit(1)
 }
 if (is('repo', 'show')) out({ repo: { externalWorktreeVisibility: state.visibility || 'hide' } })
+if (is('repo', 'list')) out({ repos: state.repos || [] })
 if (is('terminal', 'list')) out({ terminals: state.terminals || [] })
 if (is('terminal', 'create')) out(state.create_fails ? { error: 'remote unreachable' } : { terminal: { handle: 'term_probe' } }, state.create_fails ? 1 : 0)
 if (is('terminal', 'read') && state.read_delay && args.includes('term_probe')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.read_delay * 1000)
@@ -140,6 +141,8 @@ export function useLaunchWorld(): void {
     writeFileSync(spec, '# 일\n\n허락: push 와 draft PR 생성은 사용자가 허락했다.\n')
     worktree = join(tmp, 'wt')
     mkdirSync(worktree)
+    // --repo 는 작업 트리 루트여야 한다(lib/main-coordinator.ts 의 resolveRepoArg). 하위 폴더는 GIT_CEILING_DIRECTORIES 가 이 저장소를 보지 않게 막는다
+    spawnSync('git', ['init', '-q', '-b', 'main', tmp], { env: { ...process.env, ...GIT_ENV }, encoding: 'utf8' })
     const make = join(tmp, 'make-worktree.sh')
     writeFileSync(make, `echo "make $*" >> "$FAKE_LOG"; mkdir -p ${tmp}/new; echo ${tmp}/new\n`)
     env = {

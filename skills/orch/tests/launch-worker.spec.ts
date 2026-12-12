@@ -727,6 +727,8 @@ describe('시작 전 모델 한도', () => {
   test('--task 재시도는 한도를 읽고 터미널 이어 쓰기는 읽지 않는다', () => {
     const { account } = codex(100)
     writeFileSync(spec, PLANNED)
+    // --repo 는 작업 트리 루트여야 한다(lib/main-coordinator.ts 의 resolveRepoArg)
+    spawnSync('git', ['init', '-q', '-b', 'main', worktree], { env })
     recordHistory(worktree, {
       dispatch: 'ctx_old', task: 'task_1', run: null, terminal: 'term_old', at: '2026-11-20T00:00:00.000Z',
       branch: null, worktree, spec, title: '일', agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium',

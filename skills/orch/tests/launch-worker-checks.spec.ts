@@ -1087,3 +1087,45 @@ describe('기능 이슈(docs/features/issue-tracking)', () => {
     assert.equal(creates(f).length, 0)
   })
 })
+
+describe('--repo 를 저장소 루트로 풀기', () => {
+  // 이름을 상대경로로 쓰면 지금 폴더 아래에 같은 이름의 orch 루트를 만든다(2026-12-12 `--repo fos-assistant`)
+  const projectAt = (name: string) => {
+    const proj = join(tmp, 'repos', name)
+    mkdirSync(proj, { recursive: true })
+    spawnSync('git', ['init', '-q', '-b', 'main', proj], { env })
+    return proj
+  }
+
+  test('저장소 이름을 주면 Orca 에 등록된 그 이름의 저장소 경로로 풀어 워크트리를 만든다', () => {
+    const proj = projectAt('fos-assistant')
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') }, repos: [{ path: proj, displayName: 'fos-assistant' }] })
+    const r = launch(['--repo', 'fos-assistant', '--name', 'x', '--', ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.ok(lines('make ').some((line) => line.includes(`--repo ${proj} `)), lines('make ').join('\n'))
+    assert.equal(existsSync(join(process.cwd(), 'fos-assistant')), false)
+  })
+
+  test('git 루트도 아니고 Orca 에 그 이름의 저장소도 없으면 아무것도 만들지 않고 2 로 거부한다', () => {
+    projectAt('other')
+    state({ repos: [{ path: join(tmp, 'repos', 'other'), displayName: 'other' }] })
+    const r = launch(['--repo', 'no-such-repo', '--name', 'x', '--', ...CLAUDE])
+    assert.equal(r.code, 2, both(r))
+    assert.match(both(r), /--repo no-such-repo 는 git 저장소 루트가 아니고, Orca 에 그 이름으로 등록된 저장소도 없다/)
+    assert.deepEqual(lines('make '), [])
+    assert.deepEqual(lines('orca orchestration worker-start'), [])
+    assert.equal(existsSync(join(process.cwd(), 'no-such-repo')), false)
+  })
+
+  test('같은 이름의 Orca 저장소가 여럿이면 경로로 달라고 거부한다', () => {
+    const one = projectAt('dup')
+    const two = join(tmp, 'elsewhere', 'dup')
+    mkdirSync(two, { recursive: true })
+    spawnSync('git', ['init', '-q', '-b', 'main', two], { env })
+    state({ repos: [{ path: one, displayName: 'dup' }, { path: two, displayName: 'dup' }] })
+    const r = launch(['--repo', 'dup', '--name', 'x', '--', ...CLAUDE])
+    assert.equal(r.code, 2, both(r))
+    assert.match(both(r), /이름의 Orca 저장소가 여럿이다/)
+    assert.deepEqual(lines('make '), [])
+  })
+})

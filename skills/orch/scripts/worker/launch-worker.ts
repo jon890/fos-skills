@@ -167,7 +167,7 @@
 //     branch   워크트리의 현재 브랜치. 없으면 null
 //     agent, model, effort   WORKER_ARGS 의 값. 없으면 null
 //
-// 종료 코드: 0 LAUNCHED, LAUNCH-QUEUED, 1 STALLED-START, LAUNCH-WAITING-PERSON, 거부, 실행 실패, before-launch 가 막음, 리뷰 PR head 를 받거나 꺼내지 못함, 2 사용법 오류, orch 폴더 미이전, 설정 파일 오류,
+// 종료 코드: 0 LAUNCHED, LAUNCH-QUEUED, 1 STALLED-START, LAUNCH-WAITING-PERSON, 거부, 실행 실패, before-launch 가 막음, 리뷰 PR head 를 받거나 꺼내지 못함, 2 사용법 오류, --repo 를 저장소 루트로 풀지 못함(lib/main-coordinator.ts 의 resolveRepoArg), orch 폴더 미이전, 설정 파일 오류,
 //            3 --terminal 의 터미널이 에이전트를 인식하지 못함(agent_unconfigured),
 //            4 --agent 에 없는 --model, 그 모델이 지원하지 않는 --effort, `후보 밖:` 으로 고른 낡은 세대(MODEL-OUTDATED)(worktree 를 만들기 전에 멈춘다),
 //            5 spec-lint 가 막을 발견을 냈고 --lint-ack 이 없거나, 넘길 수 없는 발견을 냈다. 단계 불일치만 있고 같은 항목의 정리가 돌면 LAUNCH-QUEUED 다(worktree 를 만들기 전에 멈춘다)
@@ -230,6 +230,7 @@ import { limitRowOf, readSelectionTable } from '../lib/limit-table.ts'
 import { launchLimits, type LimitReading } from '../lib/launch-limits.ts'
 import { recordLimitCycles } from '../lib/limit-cycles.ts'
 import { admitLaunch, deferLaunch, START_CALL, type LaunchRequest } from '../lib/launch-queue.ts'
+import { resolveRepoArg } from '../lib/main-coordinator.ts'
 import type { WorkerLease } from '../lib/machine-capacity.ts'
 import { releaseRelaunch } from '../lib/relaunch-hold.ts'
 import { chooseWithinLimits, refusalLines } from '../core/model-limits.ts'
@@ -1304,6 +1305,15 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   }
   const { passthru } = a
   if (passValue(passthru, '--task') || passValue(passthru, '--retry-of')) throw new Stop('--task 와 --retry-of 는 -- 앞에 준다', 2)
+  // --repo 는 무엇을 만들기 전에 저장소 루트 경로로 푼다. 이름을 상대경로로 쓰면 지금 폴더 아래에 orch 루트를 만든다
+  if (a.repo) {
+    const resolved = resolveRepoArg(a.repo)
+    if (!resolved.ok) {
+      out(`거부: ${resolved.error}. 아무것도 만들지 않았다. --repo 에 저장소 루트 경로나 Orca 에 등록된 저장소 이름을 준다`)
+      return 2
+    }
+    a.repo = resolved.repo
+  }
   let retryRepo = a.repo || process.cwd()
   const specExists = isFile(a.spec)
   if (!a.task && !specExists) {
