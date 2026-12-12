@@ -348,6 +348,25 @@ describe('질문 확인', () => {
     assert.deepEqual(events(), [])
   })
 
+  test('옛 명의로 질문을 읽지 못하면 그 틱에 다시 띄울 명령을 한 번 알린다', () => {
+    board()
+    orca({ bound: 'old' })
+    const fenced = () => events().filter((line) => line.kind === 'LOOP-QUESTION-FENCED')
+    once()
+    assert.equal(fenced().length, 1)
+    assert.match(String(fenced()[0].text), /consumer_fenced/)
+    assert.match(String(fenced()[0].text), /\borch(?:\.ts)? loop stop .* --run r && .*\borch(?:\.ts)? loop start .* --run r/)
+    assert.ok(!events().some((line) => line.kind === 'WATCH-ERROR' && String(line.text).startsWith('questions: ')))
+    orca({ bound: 'another' })
+    once()
+    assert.equal(fenced().length, 1)
+    orca({})
+    once()
+    orca({ bound: 'old' })
+    once()
+    assert.equal(fenced().length, 2)
+  })
+
   test('조회 실패는 WATCH-ERROR 한 줄이고 같은 이유는 다시 쓰지 않으며, 한 번 성공한 뒤 실패하면 다시 쓴다', () => {
     board()
     orca({ fail: true })

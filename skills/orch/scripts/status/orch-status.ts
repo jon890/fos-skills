@@ -12,6 +12,7 @@
 //     LOOP-ALIVE <pid> runs=<등록된 Run 을 쉼표로 또는 -> last_tick=<시각 또는 -> bundle=<버전 또는 ->   루프가 살았다
 //     LOOP-STALE <repo> <pid> <번들>                   살아 있지만 지금 세션의 user 설치본과 다른 번들이다(doctor 와 같은 판정)
 //     LOOP-DEAD <repo> <이유>                         루프가 없거나 죽었다(lib/loop.ts 의 loopStatus. 재확인을 기다리지 않는다)
+//     LOOP-TERMINAL-MISMATCH <Run> registered=<터미널> MAIN=<터미널> ...   메인과 등록 터미널이 달라 루프 시작 명령을 안내한다
 //     MAIN <Run> terminal=<터미널>                   저장소의 메인 코디네이터(lib/main-coordinator.ts 의 findMain, ADR-035)
 //     MAIN-NONE stale=<등록됐지만 살아 있지 않은 Run 을 쉼표로 또는 ->   메인이 없다. Run 에 묶인 터미널의 orch loop start 가 넘겨받는다. 묶이지 않은 터미널은 LOOP-START-UNBOUND 로 run-use 를 안내받는다
 //     MAIN-REBIND <Run> orca orchestration run-use --id <Run> [--from <터미널>] && orch loop start --repo <저장소>
@@ -119,9 +120,9 @@ function main(argv: string[]): number {
   }
   const now = Date.now()
   const loop = loopStatus(repo, now)
+  const registered = loop.alive ? registeredRuns(repo) : []
   if (loop.alive) {
-    const registered = registeredRuns(repo).map((entry) => entry.run)
-    out(`LOOP-ALIVE ${loop.state.pid} runs=${registered.join(',') || '-'} last_tick=${loop.state.last_tick || '-'} bundle=${loop.state.bundle_version || '-'}`)
+    out(`LOOP-ALIVE ${loop.state.pid} runs=${registered.map((entry) => entry.run).join(',') || '-'} last_tick=${loop.state.last_tick || '-'} bundle=${loop.state.bundle_version || '-'}`)
     const stale = staleLoopBundles().find((entry) => entry.pid === Number(loop.state.pid))
     if (stale) out(`LOOP-STALE ${repo} ${stale.pid} ${stale.sha}`)
   } else {
@@ -129,8 +130,13 @@ function main(argv: string[]): number {
   }
   let failed = false
   const main = findMain(repo)
-  if (main.kind === 'main') out(`MAIN ${main.run} terminal=${main.terminal}`)
-  else if (main.kind === 'none') {
+  if (main.kind === 'main') {
+    out(`MAIN ${main.run} terminal=${main.terminal}`)
+    const terminal = registered.find((entry) => entry.run === main.run)?.coordinator_terminal
+    if (terminal && terminal !== main.terminal) {
+      out(`LOOP-TERMINAL-MISMATCH ${main.run} registered=${shQuote(terminal)} MAIN=${shQuote(main.terminal)} 메인 터미널에서 다시 띄운다. ${orchWord()} loop start --repo ${shQuote(repo)} --run ${shQuote(main.run)}`)
+    }
+  } else if (main.kind === 'none') {
     out(`MAIN-NONE stale=${main.stale.join(',') || '-'}`)
     if (main.stale.length > 0) out(rebindLine(repo, main.stale[0], process.env.ORCA_TERMINAL_HANDLE))
   }

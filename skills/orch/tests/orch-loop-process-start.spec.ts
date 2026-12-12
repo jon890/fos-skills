@@ -153,22 +153,40 @@ describe('--start, --status, --stop', () => {
     assert.equal(loopState(), null)
   })
 
-  test('다른 저장소 루프에 등록된 Run 으로 시작하면 새 Run 을 만들도록 안내한다', () => {
+  test('다른 저장소의 살아 있는 루프에 등록된 Run 으로 시작하면 상태 확인과 새 Run 생성을 안내한다', () => {
     const other = join(tmp, 'other-repo')
     const registration = join(other, '.orch', 'state', 'loop-runs', 'r1.json')
     const before = JSON.stringify({ run: 'r1', coordinator_terminal: 't_other' })
     write(registration, before)
     execFileSync('git', ['init', '-q', other])
+    write(join(other, '.orch', 'state', 'loop.json'), JSON.stringify({ pid: process.pid, alive_at: new Date().toISOString() }))
     orca({ ...alive('r1'), bound: 'r1', repos: [{ kind: 'git', path: repo }, { kind: 'git', path: other }] })
 
     const out = loop(['--run', 'r1', '--start'], { ORCA_TERMINAL_HANDLE: 't_r1', ORCH_DIR: '.orch-local', ORCH_OUTPUT: 'short' })
 
     assert.equal(out.code, 5, out.stdout + out.stderr)
     assert.match(out.stdout, /^LOOP-START-OTHER-REPO r1 /)
+    assert.match(out.stdout, /루프가 돌고 있다.*ORCH_DIR= .*\borch(?:\.ts)? loop status --repo .*other-repo/)
     assert.match(out.stdout, /orca orchestration run-create --objective/)
     assert.equal(existsSync(join(repo, '.orch-local', 'state', 'loop-runs', 'r1.json')), false)
     assert.equal(readFileSync(registration, 'utf8'), before)
     assert.equal(loopState(), null)
+  })
+
+  test('다른 저장소의 죽은 루프에 같은 Run 이 남아 있어도 시작한다', () => {
+    const other = join(tmp, 'other-repo')
+    const registration = join(other, '.orch', 'state', 'loop-runs', 'r1.json')
+    const before = JSON.stringify({ run: 'r1', coordinator_terminal: 't_r1' })
+    write(registration, before)
+    write(join(other, '.orch', 'state', 'loop.json'), JSON.stringify({ pid: 0, alive_at: new Date().toISOString() }))
+    execFileSync('git', ['init', '-q', other])
+    orca({ ...alive('r1'), bound: 'r1', repos: [{ kind: 'git', path: other }] })
+
+    const out = loop(['--run', 'r1', '--start'], { ORCA_TERMINAL_HANDLE: 't_r1', ORCH_OUTPUT: 'short' })
+
+    assert.equal(out.code, 0, out.stdout + out.stderr)
+    assert.match(out.stdout, /^LOOP-STARTED \d+ run=r1$/m)
+    assert.equal(readFileSync(registration, 'utf8'), before)
   })
 
   test('부른 터미널이 다른 Run 에 묶였으면 띄우지도 등록하지도 않고 LOOP-START-FENCED 와 5 다', () => {

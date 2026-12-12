@@ -45,7 +45,10 @@ describe('--start, --status, --stop', () => {
     assert.equal(taken.code, 0, taken.stdout + taken.stderr)
     assert.match(taken.stdout, /^MAIN-TAKEN r2 from=r1$/m)
     assert.equal(pidAlive(old), false)
-    const notice = jsonl(join(tmp, 'orca-calls.jsonl')).map((argv) => argv as unknown as string[]).find((argv) => argv[1] === 'send' && argv.includes('run:r1'))
+    const notice = jsonl(join(tmp, 'orca-calls.jsonl')).map((argv) => argv as unknown as string[]).find((argv) => {
+      const payload = argv.indexOf('--payload')
+      return argv[1] === 'send' && argv.includes('run:r1') && payload !== -1 && JSON.parse(argv[payload + 1]).kind === 'MAIN-TAKEN'
+    })
     assert.ok(notice, '앞 메인에게 알리지 않았다')
     assert.match(notice[notice.indexOf('--body') + 1], /사용자가 넘기라고 했다/)
     assert.equal(loop(['--run', 'r2', '--stop'], { FAKE_ORCA_CALLER: 'r2' }).code, 0)

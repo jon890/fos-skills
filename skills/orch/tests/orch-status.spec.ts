@@ -108,6 +108,20 @@ describe('orch status', () => {
     assert.deepEqual(snapshot(), before)
   })
 
+  test('살아 있는 루프의 등록 터미널이 메인 터미널과 다르면 다시 띄울 명령을 한 줄로 낸다', () => {
+    scene()
+    const file = '.orch/state/loop-runs/r1.json'
+    const entry = JSON.parse(readFileSync(join(repo, file), 'utf8'))
+    write(file, { ...entry, coordinator_terminal: 'term_old' })
+    const r = status()
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.equal(r.lines[1], 'MAIN r1 terminal=term_c1')
+    assert.match(r.lines[2], /^LOOP-TERMINAL-MISMATCH r1 registered=term_old MAIN=term_c1 .*\borch(?:\.ts)? loop start --repo .* --run r1$/)
+
+    write(file, { ...entry, coordinator_terminal: 'term_c1' })
+    assert.doesNotMatch(status().stdout, /LOOP-TERMINAL-MISMATCH/)
+  })
+
   test('다른 인스턴스로 넘겨 두고 끝나지 않은 기능이 있으면 DISTRIBUTE 줄에 인스턴스마다의 수를 낸다. 끝난 줄은 세지 않는다', () => {
     scene()
     const at = new Date().toISOString()

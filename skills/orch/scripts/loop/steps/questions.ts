@@ -6,13 +6,16 @@
 //     닫힌 질문(lib/questions.ts 의 「닫힌 질문」)의 REMINDER 는 내지 않고, 처음 닫힌 것으로 판정한 틱에 `REMINDER-SKIP <id>: <근거>` 를 로그에 한 번 쓴다
 //     한도 기록이 살아 있는 dispatch 의 Orca 멈춤 경보(lib/questions.ts 의 「한도에 걸린 dispatch」)는 질문에서 빠지고,
 //     루프 프로세스마다 경보 하나에 `LIMIT-SKIP <id> dispatch=<id> until=<시각 또는 limit-clear>` 를 로그에 한 번 쓴다
+//     질문 조회가 consumer_fenced 로 거절되면 처음 실패한 틱에 LOOP-QUESTION-FENCED 를 보내고, 조회가 성공할 때까지 같은 알림을 되풀이하지 않는다.
 //     미답변 질문을 보낸 worker(waiting)와 닫히지 않은 미답변 질문(pending)을 뒤 단계에 넘긴다. 질문을 읽지 못한 Run 은 waiting 이 null 이고 pending 이 없다.
 
 import { join } from 'node:path'
 import { senderOf } from '../../core/message-fields.ts'
+import { orchWord } from '../../lib/commands.ts'
 import { context as questionContext } from '../../lib/completion.ts'
 import { isUserDecision } from '../../lib/decisions.ts'
 import { pathOf } from '../../lib/paths.ts'
+import { shQuote } from '../../lib/py.ts'
 import { closedReason, notifyQuestion, poll, pruneSharedClosed, readClosed, shareClosedQuestion, writeClosed } from '../../lib/questions.ts'
 import type { ClosedLookup, QuestionLookup } from '../../lib/questions.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
@@ -106,7 +109,18 @@ export async function checkQuestions(ctx: StepContext, state: StepState): Promis
       }
     } catch (e) {
       waiting.set(run, null)
-      report('questions', oneLine(e), { run })
+      const reason = oneLine(e)
+      if (/\bconsumer_fenced\b/.test(reason)) {
+        const args = `--repo ${shQuote(ctx.repo)} --run ${shQuote(run)}`
+        const orch = orchWord()
+        const start = `${orch} loop start ${args}`
+        const restart = runs.length > 1 ? start : `${orch} loop stop ${args} && ${start}`
+        report('questions', 'consumer_fenced', {
+          run,
+          kind: 'LOOP-QUESTION-FENCED',
+          text: `Run ${run} 의 질문 조회가 거절됐다(consumer_fenced). 현재 코디네이터 터미널에서 루프를 다시 띄운다.\n${restart}`,
+        })
+      } else report('questions', reason, { run })
     }
     const lookup: ClosedLookup = { rows }
     for (const notice of notices) {

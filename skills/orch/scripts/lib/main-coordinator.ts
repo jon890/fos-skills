@@ -30,7 +30,7 @@ import type { MainVerdict, TerminalFact } from '../core/main-coordinator.ts'
 import { loadConfig } from './config.ts'
 import { real } from './fs.ts'
 import { git, mainCheckout } from './git.ts'
-import { isRegistered, registeredRuns } from './loop.ts'
+import { isRegistered, loopStatus, registeredRuns } from './loop.ts'
 import { orcaJson } from './orca.ts'
 
 type Json = Record<string, unknown>
@@ -134,7 +134,7 @@ export function otherLoopRepo(repo: string, run: string): string | null {
   for (const row of listed.repos) {
     if (typeof row?.path !== 'string' || !row.path || (row.kind !== undefined && row.kind !== 'git')) continue
     const checkout = repoRootCheckout(row.path)
-    if (checkout && real(checkout) !== own && isRegistered(checkout, run, '')) return checkout
+    if (checkout && real(checkout) !== own && isRegistered(checkout, run, '') && loopStatus(checkout, Date.now(), '').alive) return checkout
   }
   return null
 }
