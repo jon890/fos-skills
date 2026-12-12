@@ -390,6 +390,11 @@ describe('띄우기', () => {
       assert.match(r.stderr, /^거부: 이어 받을 원격 브랜치 origin\/feat\/b 가 없다/m)
       assert.match(r.stderr, /worker launch --spec \S+ --repo \S+ --name feat -- /)
       assert.deepEqual(lines('make'), [])
+      // 줄여 쓴 옵션(--resume-rem)도 고친 명령에서 빠진다
+      const short = launch(['--repo', proj, '--name', 'feat', '--resume-rem', '--', ...CODEX])
+      assert.equal(short.code, 1, both(short))
+      assert.match(short.stderr, /worker launch --spec \S+ --repo \S+ --name feat -- /)
+      assert.doesNotMatch(short.stderr.split('\n')[1], /--resume-rem/)
     })
 
     test('원격 브랜치가 있고 --resume-remote 를 주면 그대로 워크트리 만들기로 간다', () => {

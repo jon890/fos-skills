@@ -1280,7 +1280,8 @@ export function remoteBranchRefusal(repo: string, specText: string, resumeRemote
   const split = argv.includes('--') ? argv.indexOf('--') : argv.length
   const fixed = remoteExists
     ? [...argv.slice(0, split), '--resume-remote', ...argv.slice(split)]
-    : argv.filter((word, at) => at >= split || word !== '--resume-remote')
+    // 고유 접두(--resume-rem 처럼 lib/args.ts 가 받는 줄임)도 같은 옵션이라 함께 뺀다. -- 뒤 전달 인자는 그대로 둔다
+    : argv.filter((word, at) => at >= split || !(word.length > 2 && word.startsWith('--') && '--resume-remote'.startsWith(word)))
   const reason = remoteExists
     ? `원격 브랜치 origin/${branch} 가 이미 있는데 --resume-remote 가 없다. 그 브랜치를 이어 받으려면 --resume-remote 를 더한다`
     : `이어 받을 원격 브랜치 origin/${branch} 가 없다. 새 브랜치로 시작하려면 --resume-remote 를 뺀다`
