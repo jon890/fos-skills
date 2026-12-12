@@ -6,25 +6,42 @@
 //       쓰기는 임시 파일 뒤 rename 이다. 여러 worker 가 같은 주제를 함께 적어도 사실 줄이 차례로 더해진다.
 // 설정: knowledge.layers 가 있으면 층 값이 그 안에 있어야 한다. 설정이 없거나 설정 파일을 읽지 못하면 층 값을 보지 않는다(스펙 DECISION12, REQ12).
 
-import { readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { basename, join, sep } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { withFileLock } from '../../../../modules/file-lock.ts'
+import { applyCancel, latest } from '../core/approvals.ts'
 import { ConfigError, KNOWLEDGE_KEYS, section } from '../core/config.ts'
 import {
   type Candidate,
   canSet,
   decideAdd,
   type Fact,
+  factBlocks,
+  FIELDS,
   freeId,
   idBase,
   type Kind,
+  keepFacts,
+  kindOf,
   OPEN,
   parse,
+  parseReplySummary,
+  parseSearchTsv,
   render,
+  replyOutcome,
   statusAfterMerge,
   withFact,
   withField,
+  withMemo,
 } from '../core/knowledge.ts'
+import { readApprovals, updateApprovals } from './approvals.ts'
+import { type KnowledgeDay, type KnowledgeState, readKnowledgeState } from './knowledge-due.ts'
+import { findReceivingMain, resolveReceiver } from './main-coordinator.ts'
+import { nightDate } from './night-log.ts'
+import { scriptCommand } from './proc.ts'
+import { parseRequestId } from './requests.ts'
 import { loadConfig } from './config.ts'
 import { real } from './fs.ts'
 import { git, mainCheckout } from './git.ts'
@@ -176,4 +193,598 @@ export function setStatus(repo: string, id: string, next: '뺌' | '넘김', note
     save(join(dir, `${c.id}.md`), `${withField(c.lines, c, '상태', value).join('\n')}`)
     return { ok: true, id: c.id, value }
   })
+}
+
+// ── 아침 묶음, 보낸 결과 읽기, 보내기(설계 「묶음 단계와 진행 표시」, 「보내기」, 「보낸 결과 읽기」) ──
+//
+// 진행 표시: <orch 루트>/state/knowledge.json 이다. 꼴은 lib/knowledge-due.ts 의 KnowledgeState 이고 후보와 같은 잠금 안에서 읽고 쓴다.
+// 오래 걸리는 일(겹침 검색, 요청 보내기, 회신 조회, 카드 확인)은 잠금 밖에서 하고, 결과를 쓸 때 잠금 안에서 후보 상태를 다시 읽는다.
+// 겹침 검색은 맥락 문서 저장소 주 checkout 에서 `<knowledge.search> <주제>` 를 부르고 `<층>/<파일>\t<날짜 또는 ->` 줄을 읽는다(core 의 parseSearchTsv).
+
+export type DayEntry = KnowledgeDay
+export const SEARCH_BUDGET_MS = 120_000
+export const DAY_KEEP = 30
+export const NO_CONFIG_LINE = '맥락 문서 저장소 설정이 없다. orch config set knowledge.repo <맥락 문서 저장소 경로나 이름> 으로 설정하면 넘길 수 있다'
+
+export type Settings = { repo: string | null; search: string[] | null; timeoutSec: number }
+
+// 설정을 읽지 못하면 warn 으로 알리고 설정이 없는 것으로 본다(스펙 REQ12)
+export function knowledgeSettings(repo: string, warn: (line: string) => void): Settings {
+  let body: { repo?: unknown; search?: unknown; search_timeout_sec?: unknown }
+  try {
+    body = section<typeof body>(loadConfig(repo), 'knowledge', KNOWLEDGE_KEYS)
+  } catch (e) {
+    if (!(e instanceof ConfigError)) throw e
+    warn(`설정을 읽지 못해 맥락 문서 저장소 설정이 없는 것으로 본다: ${e.message}`)
+    return { repo: null, search: null, timeoutSec: 20 }
+  }
+  const to = typeof body.repo === 'string' && body.repo.trim() ? body.repo.trim() : null
+  const search = Array.isArray(body.search) && body.search.length > 0 && body.search.every((x) => typeof x === 'string' && x) ? (body.search as string[]) : null
+  const sec = typeof body.search_timeout_sec === 'number' && Number.isInteger(body.search_timeout_sec) && body.search_timeout_sec > 0 ? body.search_timeout_sec : 20
+  return { repo: to, search, timeoutSec: sec }
+}
+
+export function stateFile(repo: string): string {
+  return join(pathOf('state', repo), 'knowledge.json')
+}
+
+function writeState(repo: string, state: KnowledgeState): void {
+  const file = stateFile(repo)
+  mkdirSync(dirname(file), { recursive: true })
+  save(file, `${JSON.stringify(state, null, 2)}\n`)
+}
+
+export function bundleCardId(date: string): string {
+  return `knowledge-${date}`
+}
+
+export function previewDir(repo: string, date: string): string {
+  return join(pathOf('previews', repo), `knowledge-${date}`)
+}
+
+export type SearchRun = (argv: string[], cwd: string, timeoutMs: number) => { code: number | null; stdout: string; timedOut: boolean; error?: string }
+
+const runSearch: SearchRun = (argv, cwd, timeoutMs) => {
+  const done = spawnSync(argv[0], argv.slice(1), { cwd, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 })
+  const timedOut = (done.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT' || (done.signal !== null && done.status === null && done.error === undefined)
+  return { code: done.status, stdout: done.stdout ?? '', timedOut, error: done.error && !timedOut ? done.error.message : undefined }
+}
+
+// 맥락 문서 저장소 주 checkout. 경로가 아니면 orch request send --to 와 같은 방법으로 이름을 푼다
+export type ContextDir = (to: string) => string | { error: string }
+
+function defaultContextDir(repo: string): ContextDir {
+  return (to) => {
+    try {
+      const found = resolveReceiver(to, mainCheckout(repo))
+      if (found.ok) return found.repo
+      return { error: found.error ?? (found.candidates.length ? `같은 이름 저장소가 ${found.candidates.length}개다` : '저장소를 찾지 못했다') }
+    } catch (e) {
+      return { error: (e as Error).message }
+    }
+  }
+}
+
+export type ReplyQuery = (q: { to: string; repo: string; run: string; deliveryId: string }) =>
+  | { ok: true; state: string; reason: string | null; summary: string | null }
+  | { ok: false; error: string }
+
+function scriptPath(rel: string): string {
+  return fileURLToPath(new URL(`../${rel}`, import.meta.url))
+}
+
+function lastJson(stdout: string): Record<string, unknown> | null {
+  const lines = stdout.trim().split(/\r?\n/).reverse()
+  for (const line of lines) {
+    try {
+      const value = JSON.parse(line)
+      if (value && typeof value === 'object') return value as Record<string, unknown>
+    } catch {
+      /* 다음 줄 */
+    }
+  }
+  return null
+}
+
+const queryReply: ReplyQuery = (q) => {
+  const [cmd, ...args] = scriptCommand(scriptPath('request/orch-request.ts'), ['get', '--to', q.to, '--repo', q.repo, '--run', q.run, '--delivery-id', q.deliveryId, '--json'])
+  const done = spawnSync(cmd, args, { encoding: 'utf8', timeout: 60_000 })
+  const body = lastJson(done.stdout ?? '')
+  if (done.status !== 0 || !body || typeof body.state !== 'string') {
+    const why = (body && typeof body.reason === 'string' ? body.reason : '') || (done.stderr ?? '').trim().split('\n').pop() || `종료 코드 ${done.status}`
+    return { ok: false, error: why.replace(/\s+/g, ' ') }
+  }
+  const result = body.result as { summary?: unknown } | null
+  return { ok: true, state: body.state, reason: typeof body.reason === 'string' ? body.reason : null, summary: result && typeof result.summary === 'string' ? result.summary : null }
+}
+
+export type SyncResult = { lines: string[]; mismatched: number; waiting: Map<number, string> }
+
+function requestNumberOf(value: string): number | null {
+  const m = /^보냄\s*[:：]\s*R(\d+)\b/.exec(value)
+  return m ? Number(m[1]) : null
+}
+
+// 보낸 후보의 회신을 읽어 상태를 바꾼다(설계 「보낸 결과 읽기」). 회신을 기다리는 후보가 있으면 돈 날짜를 syncedOn 에 적는다
+export function syncReplies(repo: string, opts: { now?: Date; to: string | null; query?: ReplyQuery }): SyncResult {
+  const today = nightDate(opts.now ?? new Date())
+  const query = opts.query ?? queryReply
+  const out: SyncResult = { lines: [], mismatched: 0, waiting: new Map() }
+  type Job = { date: string; number: number; deliveryId: string; run: string; ids: string[] }
+  const jobs: Job[] = underLock(repo, (dir) => {
+    const state = readKnowledgeState(repo)
+    const byId = new Map(scan(dir).candidates.map((c) => [c.id, c]))
+    const found: Job[] = []
+    for (const [date, day] of Object.entries(state.days)) {
+      const number = day.delivery?.number
+      if (!number || !day.run || !day.delivery) continue
+      const ids = Object.keys(day.candidates).filter((id) => requestNumberOf(byId.get(id)?.values['상태'] ?? '') === number)
+      if (ids.length) found.push({ date, number, deliveryId: day.delivery.id, run: day.run, ids })
+    }
+    return found
+  })
+  const answers = new Map<number, ReturnType<ReplyQuery>>()
+  if (opts.to !== null) {
+    for (const job of jobs) answers.set(job.number, query({ to: opts.to, repo: mainCheckout(repo), run: job.run, deliveryId: job.deliveryId }))
+  }
+  if (!jobs.length) return out
+  underLock(repo, (dir) => {
+    const byId = new Map(scan(dir).candidates.map((c) => [c.id, c]))
+    for (const job of jobs) {
+      const answer = answers.get(job.number)
+      if (!answer) continue
+      if (!answer.ok) {
+        out.lines.push(`KNOWLEDGE-REPLY-UNKNOWN R${job.number} ${answer.error}`)
+        out.waiting.set(job.number, '조회 실패')
+        continue
+      }
+      const replies = parseReplySummary(answer.summary)
+      let mismatch = 0
+      for (const id of job.ids) {
+        const c = byId.get(id)
+        if (!c || requestNumberOf(c.values['상태'] ?? '') !== job.number) continue
+        const outcome = replyOutcome(answer.state, answer.reason, replies.get(id))
+        if (outcome.action === 'mismatch') mismatch += 1
+        if (outcome.action !== 'set') continue
+        let text = withField(c.lines, c, '상태', outcome.value).join('\n')
+        if (outcome.memo) text = withMemo(text, outcome.memo)
+        save(join(dir, `${id}.md`), text)
+        out.lines.push(`KNOWLEDGE-REPLY ${id} ${outcome.value}`)
+      }
+      if (mismatch > 0) {
+        out.mismatched += mismatch
+        out.lines.push(`KNOWLEDGE-REPLY-MISMATCH R${job.number} ${mismatch}`)
+      }
+      if (['sent', 'accepted', 'held'].includes(answer.state) || mismatch > 0) out.waiting.set(job.number, answer.state)
+    }
+    const state = readKnowledgeState(repo)
+    state.syncedOn = today
+    writeState(repo, state)
+  })
+  return out
+}
+
+export type BundleDeps = { search?: SearchRun; contextDir?: ContextDir; query?: ReplyQuery; searchBudgetMs?: number }
+export type BundleOptions = { now?: Date; rebuild?: boolean; out?: (line: string) => void; warn?: (line: string) => void; deps?: BundleDeps }
+
+type Overlap = { text: string; kind: 'new' | 'hit' | 'unknown' | 'off' }
+
+function searchAll(topics: Array<{ id: string; topic: string }>, settings: Settings, deps: BundleDeps, repo: string): Map<string, Overlap> {
+  const out = new Map<string, Overlap>()
+  if (settings.repo === null) {
+    for (const t of topics) out.set(t.id, { text: '확인 안 함(설정 없음)', kind: 'off' })
+    return out
+  }
+  const fail = (why: string) => {
+    for (const t of topics) if (!out.has(t.id)) out.set(t.id, { text: `겹침 확인 못 함: ${why}`, kind: 'unknown' })
+  }
+  if (settings.search === null) {
+    fail('검색 명령 설정 없음')
+    return out
+  }
+  const dir = (deps.contextDir ?? defaultContextDir(repo))(settings.repo)
+  if (typeof dir !== 'string') {
+    fail(`맥락 문서 저장소를 찾지 못했다(${dir.error})`)
+    return out
+  }
+  const run = deps.search ?? runSearch
+  const deadline = Date.now() + (deps.searchBudgetMs ?? SEARCH_BUDGET_MS)
+  for (const t of topics) {
+    const left = deadline - Date.now()
+    if (left <= 0) break
+    const got = run([...settings.search, t.topic], dir, Math.min(settings.timeoutSec * 1000, left))
+    if (got.timedOut) out.set(t.id, { text: '겹침 확인 못 함: 시간 한도를 넘겼다', kind: 'unknown' })
+    else if (got.error !== undefined) out.set(t.id, { text: `겹침 확인 못 함: ${got.error}`, kind: 'unknown' })
+    else if (got.code !== 0) out.set(t.id, { text: `겹침 확인 못 함: 종료 코드 ${got.code}`, kind: 'unknown' })
+    else {
+      const hits = parseSearchTsv(got.stdout)
+      if (hits === null) out.set(t.id, { text: '겹침 확인 못 함: 출력 꼴이 다르다', kind: 'unknown' })
+      else if (hits.length === 0) out.set(t.id, { text: '새 쪽', kind: 'new' })
+      else out.set(t.id, { text: hits.map((h) => h.path).join(', '), kind: 'hit' })
+    }
+  }
+  fail('검색 시간 한도')
+  return out
+}
+
+function previousNote(c: Candidate, byId: Map<string, Candidate>): string {
+  const prev = c.values['이전']
+  if (!prev) return ''
+  const p = byId.get(prev)
+  return `이전 후보 ${prev}${p ? ` ${p.values['상태'] ?? ''}` : ''}; `
+}
+
+function renderBundle(input: {
+  date: string
+  settings: Settings
+  picked: Candidate[]
+  overlaps: Map<string, Overlap>
+  byId: Map<string, Candidate>
+  waiting: Candidate[]
+  waitingState: Map<number, string>
+  summary: string
+}): string {
+  const lines = [`# 지식 묶음 ${input.date}`, '']
+  if (input.settings.repo === null) lines.push(NO_CONFIG_LINE, '')
+  const block = (c: Candidate) => {
+    lines.push(`#### ${c.id} ${c.values['주제'] ?? ''}`, '')
+    const kind = kindOf(c)
+    if (kind !== '저장소 문서') lines.push(`- 겹침: ${previousNote(c, input.byId)}${input.overlaps.get(c.id)?.text ?? '확인 안 함'}`)
+    if (kind === '저장소 문서') lines.push(`- 원본 문서: ${c.values['원본 문서'] ?? ''}`)
+    if (kind === '기존 쪽 고침') lines.push(`- 고칠 쪽: ${c.values['고칠 쪽'] ?? ''}`)
+    for (const b of factBlocks(c)) lines.push(...b.lines)
+    lines.push('')
+  }
+  const fresh = input.picked.filter((c) => kindOf(c) === '새 사실')
+  lines.push('## 새 사실', '')
+  if (!fresh.length) lines.push('- 없음', '')
+  for (const layer of [...new Set(fresh.map((c) => c.values['층'] ?? ''))].sort()) {
+    lines.push(`### 층 ${layer}`, '')
+    for (const c of fresh.filter((x) => (x.values['층'] ?? '') === layer)) block(c)
+  }
+  for (const [title, kind] of [['기존 쪽 고침', '기존 쪽 고침'], ['이 저장소 문서 고침', '저장소 문서']] as const) {
+    const list = input.picked.filter((c) => kindOf(c) === kind)
+    lines.push(`## ${title}`, '')
+    if (!list.length) lines.push('- 없음', '')
+    for (const c of list) block(c)
+  }
+  lines.push('## 회신 기다림', '')
+  if (!input.waiting.length) lines.push('- 없음')
+  for (const c of input.waiting) {
+    const n = requestNumberOf(c.values['상태'] ?? '')
+    lines.push(`- ${c.id} ${c.values['주제'] ?? ''}: ${c.values['상태'] ?? ''}${n !== null && input.waitingState.has(n) ? ` (요청 상태 ${input.waitingState.get(n)})` : ''}`)
+  }
+  lines.push('', '## 개수', '', input.summary, '')
+  return lines.join('\n')
+}
+
+// 지난 날짜의 열린 knowledge-* 카드를 닫는다. 그 카드의 후보는 아직 후보라 오늘 묶음에 들어 있다
+function closePastCards(repo: string, today: string): void {
+  const open = readApprovals(repo).entries.filter((e) => e.state === 'open' && /^knowledge-\d{4}-\d{2}-\d{2}$/.test(e.id) && e.id !== bundleCardId(today))
+  if (!open.length) return
+  updateApprovals(repo, (file, now) => {
+    let next = file
+    for (const e of open) {
+      const done = applyCancel(next, e.id, 'replaced', now)
+      if ('file' in done) next = done.file
+    }
+    return { file: next, result: null }
+  })
+}
+
+function hasCard(repo: string, date: string): boolean {
+  try {
+    return latest(readApprovals(repo), bundleCardId(date)) !== null
+  } catch {
+    return false
+  }
+}
+
+function dayBefore(date: string, days: number): string {
+  const t = Date.parse(`${date}T00:00:00Z`) - days * 86_400_000
+  return new Date(t).toISOString().slice(0, 10)
+}
+
+// 아침 묶음 단계(설계 「묶음 단계와 진행 표시」). 종료 코드를 돌려준다. 넘길 것이 없으면 아무것도 내지 않는다
+export function bundleStep(repo: string, opts: BundleOptions = {}): number {
+  const now = opts.now ?? new Date()
+  const out = opts.out ?? ((line: string) => console.log(line))
+  const warn = opts.warn ?? ((line: string) => process.stderr.write(`knowledge: ${line}\n`))
+  const deps = opts.deps ?? {}
+  const date = nightDate(now)
+  const settings = knowledgeSettings(repo, warn)
+
+  // 1. 보낸 결과 읽기
+  const synced = syncReplies(repo, { now, to: settings.repo, query: deps.query })
+  for (const line of synced.lines) out(line)
+
+  // 2. 오늘 항목과 카드
+  const existing = readKnowledgeState(repo).days[date]
+  if (opts.rebuild && existing?.approved) {
+    out(`KNOWLEDGE-REBUILD-REFUSED ${date}`)
+    warn('승인을 받아 보내기를 시작한 묶음은 다시 만들지 않는다. 그 뒤 생긴 후보는 다음 아침 묶음에 들어간다')
+    return 1
+  }
+  if (existing && !opts.rebuild && hasCard(repo, date)) {
+    out(`KNOWLEDGE-BUNDLED ${date}`)
+    return 0
+  }
+
+  // 3. 고르기
+  const first = scan(knowledgeDir(repo))
+  const picked = first.candidates.filter((c) => c.status === '후보' && kindOf(c) !== null)
+  if (!picked.length) return 0
+
+  // 4. 겹침 검색(잠금 밖)
+  const topics = picked.filter((c) => kindOf(c) !== '저장소 문서').map((c) => ({ id: c.id, topic: c.values['주제'] ?? '' }))
+  const overlaps = searchAll(topics, settings, deps, repo)
+
+  // 6. 잠금 안에서 다시 읽고 쓴다
+  const result = underLock(repo, (dir) => {
+    const all = scan(dir).candidates
+    const byId = new Map(all.map((c) => [c.id, c]))
+    const still = picked.map((c) => byId.get(c.id)).filter((c): c is Candidate => !!c && c.status === '후보')
+    if (!still.length) return null
+    for (const c of still) {
+      const overlap = overlaps.get(c.id)
+      if (overlap && overlap.kind !== 'off') save(join(dir, `${c.id}.md`), withField(c.lines, c, '겹침', overlap.text).join('\n'))
+    }
+    const state = readKnowledgeState(repo)
+    if (state.days[date]?.approved) return 'refused' as const
+    state.days[date] = { candidates: Object.fromEntries(still.map((c) => [c.id, factBlocks(c).length])), approved: null, delivery: null, run: null }
+    const cutoff = dayBefore(date, DAY_KEEP)
+    for (const [d, day] of Object.entries(state.days)) {
+      if (d >= cutoff) continue
+      const number = day.delivery?.number
+      const waiting = !!number && Object.keys(day.candidates).some((id) => requestNumberOf(byId.get(id)?.values['상태'] ?? '') === number)
+      if (!waiting) delete state.days[d]
+    }
+    writeState(repo, state)
+    const waiting = all.filter((c) => c.status === '보냄')
+    const pass = still.filter((c) => kindOf(c) !== '저장소 문서')
+    const layers = new Map<string, number>()
+    for (const c of pass) layers.set(c.values['층'] ?? '', (layers.get(c.values['층'] ?? '') ?? 0) + 1)
+    const count = (kind: Overlap['kind']) => pass.filter((c) => overlaps.get(c.id)?.kind === kind).length
+    const summary = [
+      `층별 ${layers.size ? [...layers].sort(([a], [b]) => a.localeCompare(b)).map(([l, n]) => `${l}=${n}`).join(',') : '-'}`,
+      `새 쪽 ${count('new')}`,
+      `겹침 ${count('hit')}`,
+      `확인 못 함 ${count('unknown')}`,
+      `고침 ${pass.filter((c) => kindOf(c) === '기존 쪽 고침').length}`,
+      `보류 ${all.filter((c) => c.status === '보류').length}`,
+      `저장소 문서 ${still.length - pass.length}`,
+      `회신 기다림 ${waiting.length}`,
+      `회신 꼴 다름 ${synced.mismatched}`,
+    ].join(' ')
+    const file = join(previewDir(repo, date), 'bundle.md')
+    mkdirSync(dirname(file), { recursive: true })
+    save(file, renderBundle({ date, settings, picked: still, overlaps, byId, waiting, waitingState: synced.waiting, summary }))
+    return { file, summary }
+  })
+  if (result === null) return 0
+  if (result === 'refused') {
+    out(`KNOWLEDGE-REBUILD-REFUSED ${date}`)
+    return 1
+  }
+  closePastCards(repo, date)
+  out(`KNOWLEDGE-BUNDLE ${date} ${result.file} ${result.summary}${settings.repo === null ? ` ${NO_CONFIG_LINE}` : ''}`)
+  return 0
+}
+
+// ── 보내기 ──
+
+export type CardCheck = (card: string, version: number) => { ok: true } | { ok: false; reason: string }
+export type Deliver = (q: { to: string; repo: string; run: string; title: string; bodyFile: string; deliveryId: string }) => { number: number | null; error: string | null }
+export type MainCheck = (dir: string) => 'main' | 'none' | { error: string }
+export type SendDeps = { checkCard?: CardCheck; deliver?: Deliver; findMain?: MainCheck; contextDir?: ContextDir; cancelCard?: (card: string) => void }
+export type SendOptions = { card: string; version?: number; chat?: boolean; direct?: boolean; run: string; now?: Date; out?: (line: string) => void; warn?: (line: string) => void; deps?: SendDeps }
+
+const checkCardDefault =
+  (repo: string): CardCheck =>
+  (card, version) => {
+    const [cmd, ...args] = scriptCommand(scriptPath('board/board-approval.ts'), ['check', card, '--version', String(version), '--repo', repo])
+    const done = spawnSync(cmd, args, { encoding: 'utf8', timeout: 120_000 })
+    if (done.status === 0 && /APPROVAL-OK/.test(done.stdout ?? '')) return { ok: true }
+    const text = `${done.stdout ?? ''}\n${done.stderr ?? ''}`
+    const line = text.split('\n').find((l) => l.includes('APPROVAL-REJECT')) ?? text.trim().split('\n').pop() ?? `종료 코드 ${done.status}`
+    return { ok: false, reason: line.replace(/^.*APPROVAL-REJECT\s*/, '').trim() || `종료 코드 ${done.status}` }
+  }
+
+const deliverDefault: Deliver = (q) => {
+  const [cmd, ...args] = scriptCommand(scriptPath('request/orch-request.ts'), [
+    'send', '--to', q.to, '--repo', q.repo, '--run', q.run, '--title', q.title, '--body-file', q.bodyFile, '--delivery-id', q.deliveryId, '--json',
+  ])
+  const done = spawnSync(cmd, args, { encoding: 'utf8', timeout: 120_000 })
+  const body = lastJson(done.stdout ?? '')
+  const number = body && typeof body.id === 'string' ? parseRequestId(body.id) : null
+  if (done.status === 0 && number !== null) return { number, error: null }
+  const why = (body && typeof body.code === 'string' ? `${body.code} ` : '') + ((body && typeof body.reason === 'string' ? body.reason : '') || (done.stderr ?? '').trim().split('\n').pop() || `종료 코드 ${done.status}`)
+  return { number, error: why.replace(/\s+/g, ' ').trim() }
+}
+
+const findMainDefault =
+  (repo: string): MainCheck =>
+  (dir) => {
+    const found = findReceivingMain(dir, mainCheckout(repo)).main
+    return found.kind === 'unknown' ? { error: found.error } : found.kind
+  }
+
+function cancelCardDefault(repo: string): (card: string) => void {
+  return (card) => {
+    updateApprovals(repo, (file, now) => {
+      const done = applyCancel(file, card, 'chat', now)
+      return { file: 'file' in done ? done.file : file, result: null }
+    })
+  }
+}
+
+function sendBody(date: string, list: Candidate[]): string {
+  const lines = [`# 지식 묶음 ${date}`, '', '후보마다 절 하나다. 제안 층은 적은 쪽의 제안이고 최종 층은 받는 쪽이 정한다.', '']
+  for (const c of list) {
+    const kind = kindOf(c)
+    lines.push(
+      `### ${c.id}`,
+      '',
+      `종류: ${c.values['종류'] ?? ''}`,
+      `제안 층: ${c.values['층'] ?? ''}`,
+      `주제: ${c.values['주제'] ?? ''}`,
+      `겹침: ${c.values['겹침'] ?? ''}`,
+      `고칠 쪽: ${kind === '기존 쪽 고침' ? (c.values['고칠 쪽'] ?? '') : ''}`,
+      `고칠 이유: ${kind === '기존 쪽 고침' ? '아래 사실 줄' : ''}`,
+      '',
+    )
+    for (const b of factBlocks(c)) lines.push(...b.lines)
+    lines.push('')
+  }
+  lines.push(
+    '## 회신 꼴',
+    '',
+    '처리가 끝나면 orch request done <번호> --scope-version <버전> --result-file <JSON> 으로 닫는다.',
+    'merged_prs 는 마무리가 기록한 PR 과 같게 두고, summary 에 후보마다 한 줄을 탭으로 나눠 쓴다.',
+    '',
+    '```text',
+    '<후보 id>\t넘김\t<PR 주소>',
+    '<후보 id>\t뺌\t<이유>',
+    '```',
+    '',
+  )
+  return lines.join('\n')
+}
+
+// 승인된 묶음을 맥락 문서 저장소로 보낸다(설계 「보내기」). 종료 코드를 돌려준다
+export function sendBundle(repo: string, opts: SendOptions): number {
+  const out = opts.out ?? ((line: string) => console.log(line))
+  const warn = opts.warn ?? ((line: string) => process.stderr.write(`knowledge: ${line}\n`))
+  const deps = opts.deps ?? {}
+  const today = localDate()
+  const m = /^knowledge-(\d{4}-\d{2}-\d{2})$/.exec(opts.card)
+  if (!m) {
+    warn(`카드 id 는 knowledge-<날짜> 다: ${opts.card}`)
+    return 2
+  }
+  const date = m[1]
+  // 1. 설정과 항목
+  const settings = knowledgeSettings(repo, warn)
+  if (settings.repo === null) {
+    out(`KNOWLEDGE-NO-CONFIG orch config set knowledge.repo <맥락 문서 저장소 경로나 이름>`)
+    return 0
+  }
+  const day0 = readKnowledgeState(repo).days[date]
+  if (!day0) {
+    warn(`${date} 묶음이 없다. orch knowledge bundle 로 만든다`)
+    return 1
+  }
+  // 2. 이미 보냈다
+  if (day0.delivery?.number) {
+    out(`KNOWLEDGE-ALREADY-SENT R${day0.delivery.number}`)
+    return 0
+  }
+  // 3. 받는 메인(카드를 쓰기 전에 본다)
+  let target: string | null = null
+  if (!opts.direct) {
+    const dir = (deps.contextDir ?? defaultContextDir(repo))(settings.repo)
+    if (typeof dir !== 'string') {
+      out(`KNOWLEDGE-SEND-FAIL 맥락 문서 저장소를 찾지 못했다(${dir.error})`)
+      return 1
+    }
+    const main = (deps.findMain ?? findMainDefault(repo))(dir)
+    if (main === 'none') {
+      out(`KNOWLEDGE-NO-MAIN ${dir}`)
+      warn('받는 메인 세션이 없다. 그 저장소 메인을 열고 다시 보내거나, --direct 로 보낼 본문만 만들어 그 저장소 워크트리에서 처리한다')
+      return 0
+    }
+    if (typeof main !== 'string') {
+      out(`KNOWLEDGE-SEND-FAIL 받는 메인을 판정하지 못했다(${main.error})`)
+      return 1
+    }
+    target = dir
+  }
+  // 4. 카드 확인. 앞 실행이 이 카드로 승인을 받았으면 건너뛴다
+  const approvedBefore = day0.approved?.card === opts.card
+  let approval: { card: string; version: number | 'chat' }
+  if (approvedBefore && day0.approved) approval = day0.approved
+  else if (opts.chat) {
+    ;(deps.cancelCard ?? cancelCardDefault(repo))(opts.card)
+    approval = { card: opts.card, version: 'chat' }
+  } else {
+    const version = opts.version
+    if (version === undefined) {
+      warn('--version 이나 --chat 을 준다')
+      return 2
+    }
+    const checked = (deps.checkCard ?? checkCardDefault(repo))(opts.card, version)
+    if (!checked.ok) {
+      out(`APPROVAL-REJECT ${checked.reason}`)
+      return 1
+    }
+    approval = { card: opts.card, version }
+  }
+  // 5. 승인을 적고 보낼 후보를 고른다. 승인 범위 밖의 사실 줄은 새 후보로 떼어 낸다
+  const prepared = underLock(repo, (dir) => {
+    const state = readKnowledgeState(repo)
+    const day = state.days[date]
+    if (!day) return null
+    day.approved ??= approval
+    const deliveryId = day.delivery?.id ?? `knowledge-${date}-${day.approved.version}`
+    day.delivery = { id: deliveryId, number: day.delivery?.number ?? null }
+    day.run ??= opts.run
+    writeState(repo, state)
+    const all = scan(dir).candidates
+    const list: Candidate[] = []
+    for (const [id, count] of Object.entries(day.candidates)) {
+      const c = all.find((x) => x.id === id)
+      if (!c || c.status !== '후보' || kindOf(c) === '저장소 문서' || kindOf(c) === null) continue
+      const blocks = factBlocks(c)
+      if (blocks.length > count) {
+        const extra = blocks.slice(count)
+        const taken = new Set(readdirSafe(dir))
+        const newId = freeId(idBase(localDate(), c.values['층'] ?? '', c.values['주제'] ?? ''), (x) => taken.has(`${x}.md`))
+        const head = FIELDS.map((f) => `${f}: ${f === '상태' ? (extra.some((b) => b.sourced) ? '후보' : '보류') : f === '적은 날' ? localDate() : f === '이전' ? c.id : f === '겹침' ? '' : (c.values[f] ?? '')}`.trimEnd())
+        save(join(dir, `${newId}.md`), ['---', ...head, '---', ...extra.flatMap((b) => b.lines), ''].join('\n'))
+        save(join(dir, `${c.id}.md`), keepFacts(c, count))
+        const again = parse(keepFacts(c, count), c.id)
+        if (again) list.push(again)
+      } else list.push(c)
+    }
+    const file = join(previewDir(repo, date), 'send.md')
+    mkdirSync(dirname(file), { recursive: true })
+    save(file, sendBody(date, list))
+    if (opts.direct) {
+      for (const c of list) save(join(dir, `${c.id}.md`), withField(c.lines, c, '상태', `보냄: 직접 ${today}`).join('\n'))
+    }
+    return { file, list, deliveryId, run: day.run }
+  })
+  if (prepared === null) {
+    warn(`${date} 묶음이 없다`)
+    return 1
+  }
+  if (opts.direct) {
+    out(`KNOWLEDGE-DIRECT ${prepared.file}`)
+    return 0
+  }
+  if (!prepared.list.length) {
+    out('KNOWLEDGE-SEND-FAIL 보낼 후보가 없다. 묶은 후보가 모두 닫혔거나 저장소 문서 후보뿐이다')
+    return 1
+  }
+  // 7. 보낸다(잠금 밖)
+  const sent = (deps.deliver ?? deliverDefault)({ to: settings.repo, repo: mainCheckout(repo), run: prepared.run, title: `지식 묶음 ${date}`, bodyFile: prepared.file, deliveryId: prepared.deliveryId })
+  if (sent.number === null) {
+    out(`KNOWLEDGE-SEND-FAIL ${sent.error ?? '요청 번호를 받지 못했다'}`)
+    return 1
+  }
+  const number = sent.number
+  underLock(repo, (dir) => {
+    const state = readKnowledgeState(repo)
+    const day = state.days[date]
+    if (day?.delivery) day.delivery.number = number
+    writeState(repo, state)
+    const byId = new Map(scan(dir).candidates.map((c) => [c.id, c]))
+    for (const p of prepared.list) {
+      const c = byId.get(p.id)
+      if (c?.status === '후보') save(join(dir, `${c.id}.md`), withField(c.lines, c, '상태', `보냄: R${number} ${today}`).join('\n'))
+    }
+  })
+  if (sent.error) warn(`요청 R${number} 은 기록됐지만 알림이 확인되지 않았다(${sent.error}). 받는 쪽 루프가 다시 전한다`)
+  out(`KNOWLEDGE-SENT R${number} ${prepared.list.length}`)
+  return 0
 }

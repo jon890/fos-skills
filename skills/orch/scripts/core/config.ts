@@ -116,8 +116,9 @@ export const ISSUES_KEYS: readonly string[] = ['enabled', 'link_from_task', 'pro
 export const DISTRIBUTE_KEYS: readonly string[] = ['enabled', 'instances']
 
 // knowledge 절의 아는 키. 지식 후보(lib/knowledge.ts)가 읽는다. docs/data-schema.md 「config.json 에 더하는 절」 표의 knowledge 행이다.
-// repo 는 맥락 문서 저장소, layers 는 적을 수 있는 층 이름이다(docs/features/knowledge-candidates/design.md 「설정」)
-export const KNOWLEDGE_KEYS: readonly string[] = ['repo', 'layers']
+// repo 는 맥락 문서 저장소, layers 는 적을 수 있는 층 이름, search 는 겹침 검색 argv, search_timeout_sec 는 검색 한 번의 시간 한도다
+// (docs/features/knowledge-candidates/design.md 「설정」)
+export const KNOWLEDGE_KEYS: readonly string[] = ['repo', 'layers', 'search', 'search_timeout_sec']
 
 // worker 절의 아는 키. docs/data-schema.md 「config.json 에 더하는 절」 표의 worker 행이다. launch-worker 가 worker 를 띄울 때 읽는다.
 // commit_check 가 false 면 그 저장소의 worker 워크트리에 한국어 커밋 검사를 걸지 않는다(lib/commit-check.ts)

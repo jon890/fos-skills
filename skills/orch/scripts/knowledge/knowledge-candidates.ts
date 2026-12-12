@@ -1,17 +1,23 @@
 // 지식 후보(<orch 루트>/knowledge/<id>.md)를 적고, 고르고, 상태를 바꾼다.
 //
 // 파일 꼴과 판정은 core/knowledge.ts, 폴더와 잠금은 lib/knowledge.ts, 적는 기준과 상태의 뜻은 references/knowledge-candidates.md 가 소유한다.
-// 근거는 docs/features/knowledge-candidates/design.md 의 「명령」 이다. 묶음(bundle)과 보내기(send)는 다음 PR 이 더한다.
+// 근거는 docs/features/knowledge-candidates/design.md 의 「명령」 이다. 묶음과 보내기, 회신 읽기도 lib/knowledge.ts 가 한다.
 //
 // 사용법:
 //     knowledge-candidates.ts add --layer 층 --topic 주제 --fact 사실 [--source 출처] [--repo-doc 경로] [--repo DIR]
 //     knowledge-candidates.ts list [--open] [--repo DIR]
 //     knowledge-candidates.ts set --id ID --status 뺌|넘김 --note 글 [--repo DIR]
+//     knowledge-candidates.ts bundle [--rebuild] [--repo DIR]
+//     knowledge-candidates.ts send --card ID (--version V | --chat) [--direct] --run RUN [--repo DIR]
 //
 //     add    같은 후보(층, 주제, 종류, 원본 문서가 같은 것)가 보류나 후보면 사실 줄을 더하고, 뺌이면 적지 않고,
 //            없거나 보냄, 넘김뿐이면 새 파일을 만든다. 출처가 비면 보류로 둔다. --repo-doc 은 이 저장소 문서가 원본인 사실이다
 //     list   한 줄에 후보 하나를 `<id>\t<종류>\t<층>\t<상태 칸>\t<주제>` 로 id 순서대로 낸다. --open 이면 보류, 후보, 보냄만 낸다
 //     set    상태를 바꾼다. 보류와 후보와 보냄은 뺌으로, 보냄과 저장소 문서 후보는 넘김으로 바꿀 수 있다. --note 는 이유나 PR 주소다
+//     bundle 아침 처리(orch night morning)와 같은 묶음 단계를 혼자 돌린다. 보낸 결과를 먼저 읽고, 오늘(06시 경계) 묶음 본문을
+//            previews/knowledge-<날짜>/bundle.md 에 쓴다. --rebuild 는 오늘 묶음을 지금 후보로 다시 만든다. 메인 코디네이터만 부른다
+//     send   승인된 묶음 카드 knowledge-<날짜> 를 확인하고 빼지 않은 후보를 맥락 문서 저장소 메인에 요청 하나로 보낸다.
+//            --chat 은 채팅 승인이라 카드를 닫고 보낸다. --direct 는 받는 메인 없이 보낼 본문만 만든다. 메인 코디네이터만 부른다
 //     --repo orch 루트를 찾을 저장소. 기본은 작업 디렉터리다. 워크트리에서 불러도 주 checkout 의 orch 루트에 쌓인다
 //
 // 출력:
@@ -22,10 +28,18 @@
 //     KNOWLEDGE-LAYER <값> <허용 목록>          설정 knowledge.layers 밖의 층이다. 적지 않았다
 //     KNOWLEDGE-MISSING <칸>                   층, 주제, 사실 가운데 빈 칸이 있다
 //     KNOWLEDGE-SET <id> <상태 칸>             set 이 바꿨다
+//     KNOWLEDGE-BUNDLE <날짜> <본문 경로> <개수>  묶음을 만들었다. 코디네이터가 content-preview 로 카드를 올린다
+//     KNOWLEDGE-BUNDLED <날짜>                 오늘 카드까지 올라갔다
+//     KNOWLEDGE-REBUILD-REFUSED <날짜>          승인 뒤라 다시 만들지 않았다(1)
+//     KNOWLEDGE-REPLY <id> <상태 칸>           회신으로 상태가 바뀌었다
+//     KNOWLEDGE-REPLY-MISMATCH R<번호> <수>     완료됐는데 회신 꼴이 다르다. 사용자에게 확인받아 set 으로 적는다
+//     KNOWLEDGE-REPLY-UNKNOWN R<번호> <이유>    회신을 조회하지 못했다
+//     KNOWLEDGE-SENT R<번호> <후보 수>, KNOWLEDGE-ALREADY-SENT R<번호>, KNOWLEDGE-DIRECT <본문 파일>,
+//     KNOWLEDGE-NO-MAIN <저장소>, KNOWLEDGE-NO-CONFIG <설정 명령>(0), KNOWLEDGE-SEND-FAIL <이유>, APPROVAL-REJECT <이유>(1)
 //
 // 종료 코드:
 //     0  했다
-//     1  하지 않았다. 뺀 후보, 비밀값, 층 밖의 값, 후보가 없다, 바꿀 수 없는 상태다
+//     1  하지 않았다. 뺀 후보, 비밀값, 층 밖의 값, 후보가 없다, 바꿀 수 없는 상태다, 승인 뒤 다시 묶기, 보내기 실패, 메인이 아니다
 //     2  사용법 오류. 빠진 칸, 줄바꿈이나 사실 줄 구분자 " | " 가 든 입력
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
@@ -34,12 +48,15 @@ import { parseArgs } from 'node:util'
 import { findSecret } from '../core/knowledge-secrets.ts'
 import { textProblem } from '../core/knowledge.ts'
 import { expandArgs } from '../lib/args.ts'
-import { addCandidate, configuredLayers, isOpen, knowledgeDir, scan, setStatus, writerOf } from '../lib/knowledge.ts'
+import { addCandidate, bundleStep, configuredLayers, isOpen, knowledgeDir, scan, sendBundle, setStatus, writerOf } from '../lib/knowledge.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 
 const USAGE = [
   '사용법: orch knowledge add --layer 층 --topic 주제 --fact 사실 [--source 출처] [--repo-doc 경로] [--repo DIR]',
   '        orch knowledge list [--open] [--repo DIR]',
   '        orch knowledge set --id ID --status 뺌|넘김 --note 글 [--repo DIR]',
+  '        orch knowledge bundle [--rebuild] [--repo DIR]',
+  '        orch knowledge send --card knowledge-<날짜> (--version V | --chat) [--direct] [--repo DIR]',
   '--fact 에는 특정 조직, 팀, 환경에서만 맞는 절차나 사실 하나를 적고, --source 에는 링크, 메일 제목, 날짜가 적힌 담당자 확인을 적는다.',
   '출처가 비면 보류로 남고 넘기지 않는다. 비밀값과 이메일 주소는 적지 않는다. 사람 이름 대신 역할을 쓴다.',
   '이 저장소 문서가 원본인 사실은 --repo-doc 에 그 문서 경로를 준다. 후보는 주 checkout 의 orch 루트에 쌓인다.',
@@ -56,6 +73,13 @@ const OPTIONS = {
   status: { type: 'string' },
   note: { type: 'string' },
   repo: { type: 'string' },
+  rebuild: { type: 'boolean' },
+  card: { type: 'string' },
+  version: { type: 'string' },
+  chat: { type: 'boolean' },
+  direct: { type: 'boolean' },
+  run: { type: 'string' },
+  ...MAIN_GUARD_OPTIONS,
   help: { type: 'boolean', short: 'h' },
 } as const
 
@@ -70,6 +94,13 @@ type Values = {
   status?: string
   note?: string
   repo?: string
+  rebuild?: boolean
+  card?: string
+  version?: string
+  chat?: boolean
+  direct?: boolean
+  run?: string
+  'not-main'?: string
   help?: boolean
 }
 
@@ -180,6 +211,30 @@ function set(repo: string, values: Values): number {
   return 0
 }
 
+function bundle(repo: string, values: Values): number {
+  const guard = guardWrite(repo, 'knowledge bundle', values['not-main'])
+  if (guard.code !== 0) return guard.code
+  return bundleStep(repo, { rebuild: values.rebuild === true, warn })
+}
+
+function send(repo: string, values: Values): number {
+  const card = values.card?.trim()
+  if (!card) throw new Usage('--card 에 knowledge-<날짜> 카드 id 를 준다')
+  if ((values.chat === true) === (values.version !== undefined)) throw new Usage('--version 과 --chat 가운데 하나를 준다')
+  const version = values.version === undefined ? undefined : Number(values.version)
+  if (version !== undefined && (!/^\d+$/.test(values.version ?? '') || !Number.isSafeInteger(version) || version < 1)) throw new Usage('--version 은 양의 정수다')
+  const run = values.run?.trim()
+  if (!run) {
+    warn('지금 Run 을 찾지 못했다. --run 을 준다')
+    return 1
+  }
+  const guard = guardWrite(repo, 'knowledge send', values['not-main'])
+  if (guard.code !== 0) return guard.code
+  const code = sendBundle(repo, { card, version, chat: values.chat === true, direct: values.direct === true, run, warn })
+  if (code === 2) throw new Usage('카드 id 나 승인 인자를 확인한다')
+  return code
+}
+
 function main(argv: string[]): number {
   let parsed
   try {
@@ -194,14 +249,16 @@ function main(argv: string[]): number {
     return 0
   }
   const [command, ...rest] = parsed.positionals
-  if (!['add', 'list', 'set'].includes(command ?? '') || rest.length > 0) {
-    process.stderr.write(`${USAGE}\nknowledge: 명령은 add, list, set 가운데 하나다\n`)
+  if (!['add', 'list', 'set', 'bundle', 'send'].includes(command ?? '') || rest.length > 0) {
+    process.stderr.write(`${USAGE}\nknowledge: 명령은 add, list, set, bundle, send 가운데 하나다\n`)
     return 2
   }
   const repo = values.repo ?? process.cwd()
   try {
     if (command === 'add') return add(repo, values)
     if (command === 'list') return list(repo, values)
+    if (command === 'bundle') return bundle(repo, values)
+    if (command === 'send') return send(repo, values)
     return set(repo, values)
   } catch (e) {
     if (e instanceof Usage) {

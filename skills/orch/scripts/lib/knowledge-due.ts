@@ -1,0 +1,110 @@
+// 아침 처리에 지식 묶음 단계가 할 일이 있는지 파일만 읽어 판정한다(bundleDue). 훅, 루프 단계, doctor 가 부른다.
+// Orca, 보드, 요청 모듈을 import 하지 않는다. 훅은 파일만 읽는다는 폴더 역할 설계의 제약을 지킨다.
+// 근거는 docs/features/knowledge-candidates/design.md 「묶음 단계와 진행 표시」 다.
+//
+// 진행 표시 <orch 루트>/state/knowledge.json 의 꼴:
+//   syncedOn  보낸 결과 읽기(syncReplies)가 마지막으로 돈 묶음 날짜
+//   days      묶음 날짜마다 { candidates: { <후보 id>: <묶을 때 사실 줄 수> }, approved, delivery, run }
+//     approved  승인을 확인한 카드 { card, version } . 채팅 승인이면 version 이 "chat" 이다
+//     delivery  { id: 전송 ID, number: 요청 번호 또는 null }. 전송 ID 는 보내기 전에, 번호는 받은 뒤 적는다
+//     run       처음 보낸 Run. 다시 보낼 때도 이 Run 으로 보낸다
+// 쓰기는 lib/knowledge.ts 가 후보와 같은 잠금 안에서 한다.
+
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { latest, parseFile } from '../core/approvals.ts'
+import { isObject } from '../core/json.ts'
+import { parse } from '../core/knowledge.ts'
+import { nightDate } from './night-log.ts'
+import { pathOf } from './paths.ts'
+
+export type KnowledgeDay = {
+  candidates: Record<string, number>
+  approved: { card: string; version: number | 'chat' } | null
+  delivery: { id: string; number: number | null } | null
+  run: string | null
+}
+export type KnowledgeState = { syncedOn: string | null; days: Record<string, KnowledgeDay> }
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+
+// 진행 표시를 읽는다. 없으면 빈 표시다. JSON 이 깨졌으면 예외를 던진다(같은 묶음을 두 번 보내지 않으려고 추측하지 않는다)
+export function readKnowledgeState(repo: string): KnowledgeState {
+  const file = join(pathOf('state', repo), 'knowledge.json')
+  let source: string
+  try {
+    source = readFileSync(file, 'utf8')
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { syncedOn: null, days: {} }
+    throw e
+  }
+  let body: unknown
+  try {
+    body = JSON.parse(source)
+  } catch (e) {
+    throw new Error(`${file}: 진행 표시를 읽지 못했다(${(e as Error).message})`)
+  }
+  if (!isObject(body)) throw new Error(`${file}: 진행 표시가 객체가 아니다`)
+  const state: KnowledgeState = { syncedOn: typeof body.syncedOn === 'string' ? body.syncedOn : null, days: {} }
+  if (isObject(body.days)) {
+    for (const [date, value] of Object.entries(body.days)) {
+      if (!DATE_RE.test(date) || !isObject(value)) continue
+      const candidates: Record<string, number> = {}
+      if (isObject(value.candidates)) for (const [id, n] of Object.entries(value.candidates)) if (typeof n === 'number') candidates[id] = n
+      const a = value.approved
+      const approved = isObject(a) && typeof a.card === 'string' && (typeof a.version === 'number' || a.version === 'chat') ? { card: a.card, version: a.version as number | 'chat' } : null
+      const d = value.delivery
+      const delivery = isObject(d) && typeof d.id === 'string' ? { id: d.id, number: typeof d.number === 'number' ? d.number : null } : null
+      state.days[date] = { candidates, approved, delivery, run: typeof value.run === 'string' ? value.run : null }
+    }
+  }
+  return state
+}
+
+function statuses(repo: string): string[] {
+  const dir = pathOf('knowledge', repo)
+  let names: string[]
+  try {
+    names = readdirSync(dir)
+  } catch {
+    return []
+  }
+  const out: string[] = []
+  for (const name of names) {
+    if (!name.endsWith('.md') || name === 'README.md' || name.startsWith('.')) continue
+    try {
+      const c = parse(readFileSync(join(dir, name), 'utf8'), name.slice(0, -3))
+      if (c) out.push(c.values['상태'] ?? '')
+    } catch {
+      /* 읽지 못한 파일은 건너뛴다 */
+    }
+  }
+  return out
+}
+
+function cardExists(repo: string, id: string): boolean {
+  try {
+    return latest(parseFile(readFileSync(join(pathOf('state', repo), 'approvals.json'), 'utf8')), id) !== null
+  } catch {
+    return false
+  }
+}
+
+// 오늘 묶음 단계가 할 일이 있는지. 다음 가운데 하나면 참이다. 보류만 있는 날은 거짓이다
+//   오늘 항목이 없고 상태가 후보인 파일이 있다
+//   오늘 항목은 있는데 승인 파일에 그 카드가 없고 후보가 있다(본문을 만든 뒤 카드를 올리기 전에 끊겼다)
+//   보냄: R<번호> 후보가 있고 syncedOn 이 오늘이 아니다(회신을 읽을 날이다)
+export function bundleDue(repo: string, now: Date = new Date()): boolean {
+  const list = statuses(repo)
+  if (!list.length) return false
+  let state: KnowledgeState
+  try {
+    state = readKnowledgeState(repo)
+  } catch {
+    return true
+  }
+  const today = nightDate(now)
+  const open = list.some((s) => s === '후보')
+  if (open && (!state.days[today] || !cardExists(repo, `knowledge-${today}`))) return true
+  return state.syncedOn !== today && list.some((s) => /^보냄\s*[:：]\s*R\d+/.test(s))
+}

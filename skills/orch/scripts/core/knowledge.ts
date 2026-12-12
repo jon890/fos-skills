@@ -190,3 +190,76 @@ export function textProblem(value: string): string | null {
   if (value.includes(SEPARATOR)) return `사실 줄 구분자 "${SEPARATOR}" 가 있다`
   return null
 }
+
+// 본문의 사실 줄 묶음. 한 묶음은 `- ` 로 시작하는 사실 줄과 그 아래 들여쓴 메모 줄이다
+export type FactBlock = { lines: string[]; sourced: boolean }
+
+export function factBlocks(candidate: Candidate): FactBlock[] {
+  const blocks: FactBlock[] = []
+  for (const line of candidate.lines.slice(candidate.end + 1)) {
+    if (line.startsWith('- ')) blocks.push({ lines: [line], sourced: !line.includes(`${SEPARATOR}출처: ${NO_SOURCE}${SEPARATOR}`) })
+    else if (/^\s+\S/.test(line) && blocks.length > 0) blocks[blocks.length - 1].lines.push(line)
+  }
+  return blocks
+}
+
+// 머리와 앞 count 개의 사실 묶음만 남긴 글
+export function keepFacts(candidate: Candidate, count: number): string {
+  const head = candidate.lines.slice(0, candidate.end + 1)
+  const kept = factBlocks(candidate).slice(0, count).flatMap((b) => b.lines)
+  return [...head, ...kept, ''].join('\n')
+}
+
+// 겹침 검색 출력(맥락 문서 저장소의 `find.py --tsv`). 한 줄이 `<층>/<층 안의 파일>\t<마지막 확인 날짜 또는 ->` 다.
+// 빈 출력은 겹침 없음이다. 비지 않았는데 꼴에 맞는 줄이 하나도 없으면 null 이다(출력 꼴이 다르다)
+export type SearchHit = { path: string; layer: string; verified: string | null }
+
+export function parseSearchTsv(stdout: string): SearchHit[] | null {
+  const lines = stdout.split(/\r?\n/).filter((line) => line.trim() !== '')
+  const hits: SearchHit[] = []
+  const seen = new Set<string>()
+  for (const line of lines) {
+    const [path, date] = line.split('\t').map((x) => x.trim())
+    const m = /^([^/\s]+)\/(\S.*)$/.exec(path ?? '')
+    if (!m) continue
+    if (seen.has(path)) continue
+    seen.add(path)
+    hits.push({ path, layer: m[1], verified: date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null })
+  }
+  return lines.length > 0 && hits.length === 0 ? null : hits
+}
+
+// 받는 쪽 회신 요약(요청 결과의 summary). 한 줄이 `<후보 id>\t넘김\t<PR 주소>` 나 `<후보 id>\t뺌\t<이유>` 다. 꼴이 다른 줄은 건너뛴다
+export type ReplyLine = { status: '넘김' | '뺌'; note: string }
+
+export function parseReplySummary(summary: string | null | undefined): Map<string, ReplyLine> {
+  const out = new Map<string, ReplyLine>()
+  for (const line of (summary ?? '').split(/\r?\n/)) {
+    const [id, status, ...rest] = line.split('\t').map((x) => x.trim())
+    const note = rest.join(' ').trim()
+    if (!id || (status !== '넘김' && status !== '뺌') || note === '') continue
+    out.set(id, { status, note })
+  }
+  return out
+}
+
+// 보낸 후보 하나의 회신 판정(설계 「보낸 결과 읽기」 표)
+//   set       상태 칸을 value 로 바꾼다. memo 가 있으면 메모 줄도 남긴다
+//   mismatch  완료됐는데 그 후보의 줄이 없다. 바꾸지 않는다
+//   wait      아직 열려 있다. 바꾸지 않는다
+export type ReplyOutcome = { action: 'set'; value: string; memo?: string } | { action: 'mismatch' } | { action: 'wait' }
+
+export function replyOutcome(state: string, reason: string | null, line: ReplyLine | undefined): ReplyOutcome {
+  if ((state === 'done' || state === 'failed') && line) return { action: 'set', value: `${line.status}: ${line.note}` }
+  if (state === 'done') return { action: 'mismatch' }
+  if (state === 'failed') return { action: 'set', value: '후보', memo: `보낸 요청이 실패했다: ${reason ?? '이유 없음'}` }
+  if (state === 'rejected') return line ? { action: 'set', value: `${line.status}: ${line.note}` } : { action: 'set', value: `뺌: ${reason ?? '받는 쪽이 묶음을 거절했다'}` }
+  return { action: 'wait' }
+}
+
+// 메모 줄을 본문 끝에 더한 글
+export function withMemo(text: string, memo: string): string {
+  const lines = text.split(/\r?\n/)
+  while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop()
+  return [...lines, `  - 메모: ${memo.replace(/\r?\n/g, ' ')}`, ''].join('\n')
+}
