@@ -10,7 +10,7 @@
 //     --repo     대상 저장소. 존재 확인과 담당 경로 확장을 이 저장소의 git 으로 한다
 //     --overlay  저장소 값을 읽을 파일. 없으면 <orch 작업 폴더>/overlay.md 를 읽고, 그것도 없으면 저장소 값 없이 돈다
 //     SPEC       검사할 지시서. 공통 지시서(spec-common.md)는 넘기지 않는다
-//     --active   이미 띄운 지시서. 여러 번 준다. 선택 검사와 루프 검사는 하지 않고, 활성 지시서끼리의 겹침은 경고로 낸다.
+//     --active   이미 띄운 지시서. 여러 번 준다. 선택 검사와 루프 검사는 하지 않고, 활성 지시서끼리의 겹침과 검사 대상 밖 활성 지시서의 본문 줄 위반은 경고로 낸다.
 //                두 줄을 강제하기 전에 띄운 worker 의 지시서가 새 지시서의 띄우기를 막지 않게 한다(launch-worker 가 쓴다)
 //     --check-overlay  오버레이와 <orch 작업 폴더>/config.json 이 가리키는 경로가 origin/<base> 에 있는지도 본다.
 //                      이 옵션을 주면 SPEC 을 생략할 수 있다. `--overlay` 는 지금처럼 오버레이 파일 위치다
@@ -1054,6 +1054,7 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
     const attachName = removePrefix(spec.stem, 'spec-')
     const attachDir = join(orchDir(repo.root), 'specs', attachName)
     const movedTo = new Map((readMoves(repo.root)?.moves ?? []).map((move) => [move.from, move.to]))
+    const lineFindings = targets.has(spec.path) ? errors : warnings
     spec.lines.forEach((line, index) => {
       const no = index + 1
       if (/^#{1,6}\s/.test(line)) inResume = /^#{1,6}\s*재개/.test(line)
@@ -1070,7 +1071,7 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
         const moved = movedTo.get(join(orchDir(repo.root), 'handoff', rest))
         const hint = moved && existsSync(moved) && !ownReturn(spec, rest) ? `. 옮긴 곳 \`${moved}\` 은 코디네이터 입력이라 \`${attachDir}/\` 에 둔다`
           : moved ? `. 옮긴 곳: \`${moved}\`` : ''
-        errors.push(`${spec.name}:${no}: 인계: \`handoff/${rest}\` 는 옛 자리라 아무도 읽지 않는다. worker 가 돌려줄 파일은 \`${fromWorkers}/${rest}\` 에 둔다${hint}`)
+        lineFindings.push(`${spec.name}:${no}: 인계: \`handoff/${rest}\` 는 옛 자리라 아무도 읽지 않는다. worker 가 돌려줄 파일은 \`${fromWorkers}/${rest}\` 에 둔다${hint}`)
       }
       for (const m of line.matchAll(FROM_WORKERS_PATH)) {
         const rest = m[1].replace(/[.,;:]+$/, '')
@@ -1078,34 +1079,34 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
         const prefix = pathBefore(line, at)
         if (!lineHasOrchRoot(line, at, repo.root) && !quotedOrchHandoff(line, at) && !orchHandoffPrefix(prefix, repo.root)) {
           const shown = `${prefix}from-workers/${rest}`
-          errors.push(`${spec.name}:${no}: 인계: \`${shown}\` 는 orch 루트 밖에 있다. \`${fromWorkers}/\` 아래에 둔다`)
+          lineFindings.push(`${spec.name}:${no}: 인계: \`${shown}\` 는 orch 루트 밖에 있다. \`${fromWorkers}/\` 아래에 둔다`)
           continue
         }
-        if (!HANDOFF_FORM.test(rest)) errors.push(`${spec.name}:${no}: 인계: \`from-workers/${rest}\` 는 \`pr-<번호>/\` 나 \`pending/<워크트리 이름>/\` 아래에만 둔다`)
-        else if (ONE_TIME_FILE.test(rest)) errors.push(`${spec.name}:${no}: 인계: \`from-workers/${rest}\` 는 한 번 쓰는 파일이라 세션 임시 폴더에 둔다`)
+        if (!HANDOFF_FORM.test(rest)) lineFindings.push(`${spec.name}:${no}: 인계: \`from-workers/${rest}\` 는 \`pr-<번호>/\` 나 \`pending/<워크트리 이름>/\` 아래에만 둔다`)
+        else if (ONE_TIME_FILE.test(rest)) lineFindings.push(`${spec.name}:${no}: 인계: \`from-workers/${rest}\` 는 한 번 쓰는 파일이라 세션 임시 폴더에 둔다`)
         // 이미 있는 파일이고 자기 반환 자리 밖이며 재개 절 밖이면 코디네이터가 준 입력이다(설계 DECISION3). worker 가 돌려줄 파일은 띄우기 전에 없다
         else if (!inResume && !rest.includes('<') && existsSync(join(fromWorkers, rest)) && !ownReturn(spec, rest)) {
-          errors.push(`${spec.name}:${no}: 인계: \`from-workers/${rest}\` 는 이미 있는 파일이라 코디네이터 입력으로 본다. worker 에게 줄 입력은 \`${attachDir}/\` 에 두고 \`.orch/specs/${attachName}/\` 나 절대경로로 적는다`)
+          lineFindings.push(`${spec.name}:${no}: 인계: \`from-workers/${rest}\` 는 이미 있는 파일이라 코디네이터 입력으로 본다. worker 에게 줄 입력은 \`${attachDir}/\` 에 두고 \`.orch/specs/${attachName}/\` 나 절대경로로 적는다`)
         }
       }
       for (const m of line.matchAll(SHELL_SPECS_PATH)) {
-        errors.push(`${spec.name}:${no}: 첨부: \`${m[0]}\` 는 worker 사본 복사기가 풀지 못한다. \`.orch/specs/${attachName}/\` 나 절대경로로 적는다`)
+        lineFindings.push(`${spec.name}:${no}: 첨부: \`${m[0]}\` 는 worker 사본 복사기가 풀지 못한다. \`.orch/specs/${attachName}/\` 나 절대경로로 적는다`)
       }
       if (boardId && document.format === 'legacy') {
         for (const m of line.matchAll(DATA_PATH)) {
-          if (m[1] !== boardId && !/^<[^>]+>$/.test(m[1])) errors.push(`${spec.name}:${no}: 자료: \`data/${m[1]}\` 는 \`data/${boardId}/\` 로 둔다(보드 항목 id)`)
+          if (m[1] !== boardId && !/^<[^>]+>$/.test(m[1])) lineFindings.push(`${spec.name}:${no}: 자료: \`data/${m[1]}\` 는 \`data/${boardId}/\` 로 둔다(보드 항목 id)`)
         }
       }
       for (const phrase of forbidden) {
         if (line.includes(phrase) && !NEGATION.some((n) => line.includes(n))) {
-          errors.push(`${spec.name}:${no}: 금지: \`${phrase.trim()}\` 를 요구한다`)
+          lineFindings.push(`${spec.name}:${no}: 금지: \`${phrase.trim()}\` 를 요구한다`)
         }
       }
       for (const raw of ticks(line)) {
         const tok = raw.trim()
         const call = CALL.exec(tok)
         if (call) {
-          if (!repo.hasName(call[1])) errors.push(`${spec.name}:${no}: 없음: \`${tok}\` 를 저장소에서 찾지 못했다`)
+          if (!repo.hasName(call[1])) lineFindings.push(`${spec.name}:${no}: 없음: \`${tok}\` 를 저장소에서 찾지 못했다`)
         } else if (PATHLIKE.test(tok) && !/[*<{]/.test(tok) && !repo.exists(tok)) {
           warnings.push(`${spec.name}:${no}: 경로: \`${tok}\` 가 저장소에 없다(새 파일이면 무시)`)
         }
