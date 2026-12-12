@@ -156,7 +156,8 @@ function problemsInGroup(
         problems.push(`${row.lineNo}행: ${id}: 표 행이 머리 행과 구분 줄에서 떨어졌다. 빈 줄 없이 같은 표에 이어 쓴다`)
       } else if (checkPlacement && !idLike?.test(id)) {
         const adrReference = referenceTable === 'adr' && header?.[0] === '결정' && header[1] === '종류'
-        const verificationReference = referenceTable === 'verification' && header?.[0] === '요구사항'
+        // 검증 전략 표의 REQ 행은 머리 칸 이름(요구사항, 대상 등)과 상관없이 요구사항 참조로 읽는다
+        const verificationReference = referenceTable === 'verification' && header !== undefined
         if ((ID.test(id) && !verificationReference) || (DECISION_ID.test(id) && !adrReference)) {
           const section = ID.test(id) ? '요구사항과 인수 조건' : '결정'
           problems.push(`${row.lineNo}행: ${id}: 「${section}」 절의 표에 이어 쓴다`)

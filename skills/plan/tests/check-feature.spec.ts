@@ -215,6 +215,22 @@ test('스펙 안 기술 설계의 검증 표에서 요구사항을 참조할 수
   assert.equal(result.code, 0, result.stdout)
 })
 
+test('스펙 안 검증 전략 표는 머리 칸 이름이 요구사항이 아니어도 REQ 행을 참조로 받는다', () => {
+  for (const head of ['대상', '항목', '검증 대상']) {
+    const spec = `${VALID_REQ}\n## 기술 설계\n### 검증 전략\n\n| ${head} | 확인 |\n| --- | --- |\n| REQ2 | 반복해서 호출한다 |\n`
+    const result = check(feature(spec), SPEC)
+    assert.equal(result.code, 0, `머리 칸 ${head}: ${result.stdout}`)
+  }
+})
+
+test('스펙 안 기술 설계의 검증 전략 밖 표에 쓴 REQ 행은 여전히 요구사항 표로 옮기라고 실패한다', () => {
+  const row = '| REQ2 | 반복해서 호출한다 |'
+  const spec = `${VALID_REQ}\n## 기술 설계\n### 책임과 경계\n\n| 대상 | 확인 |\n| --- | --- |\n${row}\n`
+  const result = check(feature(spec), SPEC)
+  assert.equal(result.code, 1, result.stdout)
+  assert.match(result.stdout, new RegExp(`${lineNo(spec, row)}행: REQ2: 「요구사항과 인수 조건」`))
+})
+
 test('한 줄에 붙은 요구사항·결정 행과 머리 행과 다른 칸 수는 줄 번호와 함께 실패한다', () => {
   const cases = [
     VALID_REQ.replace(
