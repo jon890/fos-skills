@@ -138,6 +138,17 @@ export function freeId(base: string, taken: (id: string) => boolean): string {
   }
 }
 
+// id 의 차례. 날짜와 해시가 같으면 꼬리 `-<수>` 를 수로 비교한다(`-9` 가 `-10` 앞이다). 꼬리가 없으면 1 로 본다
+export function compareIds(a: string, b: string): number {
+  const split = (id: string): [string, number] => {
+    const m = /^(.*?)-([1-9]\d*)$/.exec(id)
+    return m && /^\d{4}-\d{2}-\d{2}-[0-9a-f]{8}$/.test(m[1]) ? [m[1], Number(m[2])] : [id, 1]
+  }
+  const [baseA, nA] = split(a)
+  const [baseB, nB] = split(b)
+  return baseA === baseB ? nA - nB : baseA.localeCompare(baseB)
+}
+
 // add 가 같은 후보를 찾은 결과(설계 REQ5)
 //   merge    보류나 후보가 있다. 그 파일에 사실 줄을 더한다
 //   dropped  뺀 후보가 있다. 적지 않는다
@@ -153,7 +164,7 @@ export function decideAdd(candidates: readonly Candidate[], key: Key): Decision 
   if (open) return { action: 'merge', target: open }
   const dropped = same.find((c) => c.status === '뺌')
   if (dropped) return { action: 'dropped', target: dropped }
-  const passed = same.filter((c) => c.status === '보냄' || c.status === '넘김').sort((a, b) => b.id.localeCompare(a.id))
+  const passed = same.filter((c) => c.status === '보냄' || c.status === '넘김').sort((a, b) => compareIds(b.id, a.id))
   return { action: 'new', previous: passed[0] ?? null }
 }
 

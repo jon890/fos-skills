@@ -1,7 +1,7 @@
 // 지식 후보 파일의 꼴과 같은 후보 판정, 상태 전이(core/knowledge.ts)를 본다(스펙 REQ2, REQ5).
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { canSet, decideAdd, factLine, freeId, idBase, keyOf, parse, render, statusAfterMerge, statusOf, textProblem, withFact } from '../scripts/core/knowledge.ts'
+import { canSet, compareIds, decideAdd, factLine, freeId, idBase, keyOf, parse, render, statusAfterMerge, statusOf, textProblem, withFact } from '../scripts/core/knowledge.ts'
 
 function candidate(id: string, head: Record<string, string>) {
   const c = parse(render(head, [{ date: '2026-12-12', fact: '사실', source: 's', from: '코디네이터' }]), id)
@@ -67,6 +67,16 @@ describe('같은 후보 판정', () => {
     const d = decideAdd([candidate('2026-12-01-aaaaaaaa', { ...team, 상태: '넘김: pr' }), candidate('2026-12-05-aaaaaaaa', { ...team, 상태: '보냄: R3 2026-12-05' })], key)
     assert.equal(d.action, 'new')
     assert.equal(d.action === 'new' ? d.previous?.id : null, '2026-12-05-aaaaaaaa')
+  })
+
+  test('같은 날 꼬리가 두 자리가 되어도 이전은 수가 가장 큰 후보를 가리킨다', () => {
+    const base = '2026-12-12-aaaaaaaa'
+    const closed = [base, ...Array.from({ length: 9 }, (_, i) => `${base}-${i + 2}`)].map((id) => candidate(id, { ...team, 상태: '넘김: pr' }))
+    const d = decideAdd(closed, key)
+    assert.equal(d.action === 'new' ? d.previous?.id : null, `${base}-10`)
+    assert.ok(compareIds(`${base}-9`, `${base}-10`) < 0)
+    assert.ok(compareIds(base, `${base}-2`) < 0)
+    assert.ok(compareIds('2026-12-11-bbbbbbbb-3', base) < 0)
   })
 
   test('층이나 종류나 원본 문서가 다르면 다른 후보다', () => {
