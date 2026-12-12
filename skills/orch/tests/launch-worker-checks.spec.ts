@@ -318,6 +318,32 @@ describe('spec-lint 검사', () => {
     assert.doesNotMatch(r.stdout, /lint-ack/)
   })
 
+  test('활성 지시서의 옛 인계 경로는 경고로 남기고 새 worker 를 띄운다', () => {
+    env.SPEC_LINT = join(dirname(SCRIPT), '..', 'spec', 'spec-lint.ts')
+    const proj = join(tmp, 'proj')
+    spawnSync('git', ['init', '-q', '-b', 'main', proj], { env })
+    const other = join(tmp, 'spec-other.md')
+    const oldPath = '자료는 `handoff/pending/old/result.md` 에 둔다.\n'
+    const target = '# 일\n허락: push 는 허락했다.\n브랜치: `feat/x`\n## 할 일\n루프 없이: 테스트 지시서다\n'
+    writeFileSync(other, '# 앞\n' + oldPath)
+    writeFileSync(spec, target)
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') }, tasks: [
+      { id: 't1', status: 'running', spec: other },
+    ] })
+
+    const args = ['--repo', proj, '--name', 'x', '--', ...CLAUDE]
+    const allowed = launch(args)
+    assert.equal(allowed.code, 0, both(allowed))
+    assert.match(allowed.stderr, /spec-lint: 그 밖 경고 [1-9]\d*건/)
+    assert.doesNotMatch(allowed.stderr, /spec-other\.md:\d+: 인계:/)
+    assert.match(allowed.stdout, /LAUNCHED ctx_1/)
+
+    writeFileSync(spec, target + oldPath)
+    const rejected = launch(args)
+    assert.equal(rejected.code, 5, both(rejected))
+    assert.match(rejected.stderr, /spec\.md:\d+: 인계: `handoff\/pending\/old\/result\.md`/)
+  })
+
   test('살아 있는 dispatch 의 지시서와 담당이 겹치면 진짜 spec-lint 가 막는다', () => {
     env.SPEC_LINT = join(dirname(SCRIPT), '..', 'spec', 'spec-lint.ts')
     const proj = join(tmp, 'proj')
