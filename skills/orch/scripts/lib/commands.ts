@@ -222,6 +222,7 @@ const ROWS: Row[] = [
   { group: 'init', verb: null, script: 'init/orch-init.ts', context: ['repo'], legacy: null, usage: 'orch init [--json] [--out <확인 파일>] | orch init --apply <확인 파일>' },
   // routing
   { group: 'routing', verb: 'report', script: 'routing/routing-report.ts', context: ['repo'], usage: 'orch routing report [--repo DIR]... [--since YYYY-MM-DD] [--by-size | --compare] [--json | --full]' },
+  { group: 'dashboard', verb: null, script: 'dashboard/orch-dashboard.ts', context: [], legacy: null, usage: 'orch dashboard [--port N]' },
   { group: 'routing', verb: 'tasks', script: 'routing/routing-tasks.ts', context: ['repo'], usage: 'orch routing tasks [--repo DIR]... [--since YYYY-MM-DD] [--json]' },
   // relay. 사람 없는 원격 인스턴스와 맥 사이의 질문 전달(docs/features/instance-distribution/design.md 「질문 전달(PR4)」)
   {

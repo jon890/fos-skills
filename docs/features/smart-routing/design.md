@@ -28,7 +28,7 @@ PR 1 은 기록을 보강하고 비용과 한도 비율 계산을 만든다. PR 
 | REQ18 | 같은 계산이 순위를 받지 못한 후보에 DECISION17 의 판정 하나를 붙여 함께 낸다 |
 | REQ19 | `spec-lint` 의 선택 검사가 같은 점수 계산을 불러, 고른 후보가 한도가 남은 1등이 아니면 경고 한 줄을 낸다 |
 | REQ20 | 띄울 때 지시서의 `worker.reason` 과 그때의 1등 후보를 띄우기 이력에 남기고, 실측 기록이 dispatch 마다 옮긴다 |
-| REQ21 | 코디네이터 세션 판독이 저장소 주 checkout 에서 돈 에이전트 세션 가운데 Orca orchestration 명령을 쓴 세션의 턴 토큰을 기간별로 더한다 |
+| REQ21 | 코디네이터 세션 판독(`lib/coordinator-tokens.ts`)이 저장소 주 checkout 에서 돈 에이전트 세션 가운데 Orca orchestration 명령을 쓴 세션의 턴 토큰을 기간별로 더한다 |
 
 ## 책임과 경계
 
@@ -61,7 +61,7 @@ PR 1 은 기록을 보강하고 비용과 한도 비율 계산을 만든다. PR 
 | 처리 로그 기록 | `routing-log.ts` 의 `messages()` 와 CI 조회가 이미 읽는 시각을 `events` 로 남기고, 머지까지 대기 시간을 계산한다 |
 | 로컬 테스트 시간 | [heavy-slot.ts](../../../skills/orch/scripts/slot/heavy-slot.ts)가 실행을 마칠 때 그 워크트리 저장소의 `state/local-checks.jsonl` 에 한 줄을 더한다 |
 | 한도 멈춤 | [stalls.ts](../../../skills/orch/scripts/loop/steps/stalls.ts)가 `WORKER-LIMITED` 를 알릴 때 `state/limit-stops.jsonl` 에 한 줄을 더한다 |
-| 코디네이터 세션 | 각 `TokenReader` 에 `coordinatorTurns` 를 더하고 `lib/coordinator-tokens.ts` 가 저장소마다 모은다 |
+| 코디네이터 세션 | `lib/coordinator-tokens.ts` 가 판독기 파일의 홈과 경로 함수를 불러 세 제공자의 코디네이터 턴을 저장소마다 모은다. 서버가 파일마다 읽은 위치를 기억해야 해서 worker 판독기(`TokenReader`)에 넣지 않고 이 파일 한 곳에 둔다 |
 | 명령 | `commands.ts` 에 `orch dashboard` 를 등록한다 |
 
 ### PR 3. 추천 점수와 지시서 검사 연동
@@ -84,8 +84,8 @@ type Window = { worktree: string; from: number; until: number }
 type Turn = { at: number; model: string | null; tokens: Tokens }
 type TokenReader = {
   dispatch(w: Window): Tokens | null              // PR 1. 지금 sessionTokens 와 같은 뜻
-  coordinatorTurns(checkout: string, from: number, until: number): Turn[] | null  // PR 2
 }
+// PR 2 의 코디네이터 판독은 lib/coordinator-tokens.ts 의 turns(checkout, from, until, deadline) 이다
 const READERS: Record<'claude' | 'codex' | 'grok', TokenReader>
 ```
 

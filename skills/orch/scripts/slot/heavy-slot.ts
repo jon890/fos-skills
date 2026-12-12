@@ -98,7 +98,7 @@
 
 import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
-import { accessSync, constants as fsConstants, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { accessSync, appendFileSync, constants as fsConstants, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { constants } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -108,6 +108,7 @@ import type { Heavy } from '../core/heavy.ts'
 import { killGraceMs } from '../lib/env.ts'
 import { real, realPath } from '../lib/fs.ts'
 import { git } from '../lib/git.ts'
+import { pathOf } from '../lib/paths.ts'
 import { execCommand, killGroup, run, scriptCommand, signalCode } from '../lib/proc.ts'
 import { alive } from '../lib/process.ts'
 import { scriptPath } from '../lib/commands.ts'
@@ -825,6 +826,7 @@ function localGradleJava(command: string[], env: NodeJS.ProcessEnv): number {
 }
 
 async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, command: string[], plan: RemotePlan | null): Promise<number> {
+  const queuedAt = Date.now()
   const pollMs = seconds('HEAVY_POLL', POLL_SEC) * 1000
   const idleLimit = seconds('HEAVY_IDLE_WAIT', IDLE_WAIT_SEC)
   const stateLimitMs = seconds('HEAVY_STATE_WAIT', STATE_WAIT_SEC) * 1000
@@ -943,8 +945,32 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
   const gateCode = await runChild(scriptCommand(gate, []), process.env)
   if (stopSignal) return stopCode()
   if (gateCode) return gateCode
+  const ranAt = Date.now()
   const code = await runChild(command, localEnv, true)
-  return stopSignal ? stopCode() : code
+  if (stopSignal) return stopCode()
+  recordLocalCheck(process.cwd(), queuedAt, ranAt, Date.now(), code)
+  return code
+}
+
+// 맥에서 돈 실행 한 번을 그 저장소의 state/local-checks.jsonl 에 남긴다(smart-routing 설계 「새 상태 파일」).
+// 토큰 절약 진단의 「로컬 테스트 30분」 이 읽는다. 원격 실행과 HEAVY_SLOT_HELD 중첩 실행은 남기지 않아 두 번 세지 않는다.
+// orch state 폴더가 없는 저장소(orch 를 쓰지 않는 저장소)에는 남기지 않는다.
+// 쓰기 실패는 LOCAL-CHECKS-FAIL 한 줄만 남기고 종료 코드를 바꾸지 않는다
+export function recordLocalCheck(cwd: string, queuedAt: number, ranAt: number, endedAt: number, code: number): void {
+  try {
+    const top = git(cwd, ['rev-parse', '--show-toplevel'])
+    const branch = git(cwd, ['symbolic-ref', '--short', '-q', 'HEAD'])
+    if (top.code !== 0) return
+    const worktree = real(top.stdout.trim())
+    const line = { at: new Date(endedAt).toISOString(), worktree, branch: branch.code === 0 ? branch.stdout.trim() || null : null,
+      ran_sec: Math.round((endedAt - ranAt) / 1000), waited_sec: Math.round((ranAt - queuedAt) / 1000), code }
+    // orch 를 쓰지 않는 저장소에는 폴더를 만들지 않는다. state 폴더가 이미 있을 때만 남긴다
+    const state = pathOf('state', worktree)
+    if (!existsSync(state)) return
+    appendFileSync(join(state, 'local-checks.jsonl'), `${JSON.stringify(line)}\n`)
+  } catch (e) {
+    process.stderr.write(`LOCAL-CHECKS-FAIL ${String((e as Error).message).replace(/\s+/g, ' ')}\n`)
+  }
 }
 
 async function main(argv: string[]): Promise<number> {

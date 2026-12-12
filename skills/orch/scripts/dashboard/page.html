@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>orch 대시보드</title>
+<style>
+  :root { --bg: #f6f7f9; --card: #fff; --line: #e3e6ea; --ink: #1d2430; --mute: #6b7480; --accent: #2f6fde; --warn: #b4580a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif; background: var(--bg); color: var(--ink); }
+  header { display: flex; gap: 16px; align-items: center; padding: 12px 20px; background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 1; }
+  header h1 { font-size: 16px; margin: 0 8px 0 0; }
+  select { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+  nav { display: flex; gap: 4px; padding: 0 20px; background: var(--card); border-bottom: 1px solid var(--line); }
+  nav button { font: inherit; border: 0; background: none; padding: 10px 14px; cursor: pointer; color: var(--mute); border-bottom: 2px solid transparent; }
+  nav button.on { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+  main { padding: 20px; max-width: 1280px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .card .k { color: var(--mute); font-size: 12px; }
+  .card .v { font-size: 22px; font-weight: 600; margin-top: 4px; }
+  .card .s { color: var(--mute); font-size: 12px; margin-top: 4px; }
+  .why { color: var(--warn); font-weight: 500; }
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin-bottom: 18px; }
+  th, td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  th { font-size: 12px; color: var(--mute); font-weight: 500; background: #fafbfc; }
+  td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.click { cursor: pointer; } tr.click:hover { background: #f2f6ff; }
+  tr.total td { font-weight: 600; background: #fafbfc; }
+  tr.coord td { background: #fbf8f2; }
+  .log { background: #fbfcfe; } .log ol { margin: 6px 0; padding-left: 20px; } .log li { margin: 2px 0; }
+  h2 { font-size: 15px; margin: 22px 0 8px; } h2 .s { color: var(--mute); font-weight: 400; font-size: 12px; margin-left: 8px; }
+  .note { color: var(--mute); font-size: 12px; margin: 6px 0 14px; }
+  .tok { font-size: 12px; color: var(--mute); white-space: nowrap; }
+  .pill { display: inline-block; white-space: nowrap; padding: 1px 8px; border-radius: 10px; font-size: 12px; background: #eef2f7; }
+  .pill.live { background: #e5f4ea; color: #1d6b39; }
+</style>
+</head>
+<body>
+<header>
+  <h1>orch 대시보드</h1>
+  <label>저장소 <select id="repo"></select></label>
+  <label>기간 <select id="period">
+    <option value="this-week">이번 주</option><option value="last-week">지난주</option><option value="4-weeks">최근 4주</option><option value="all">전체</option>
+  </select></label>
+  <span class="note" id="stamp"></span>
+</header>
+<nav>
+  <button data-tab="overview" class="on">개요</button>
+  <button data-tab="candidates">모델 추천</button>
+  <button data-tab="tasks">작업 목록</button>
+  <button data-tab="diagnosis">토큰 절약 진단</button>
+</nav>
+<main id="main"></main>
+<script>
+'use strict'
+const $ = (s) => document.querySelector(s)
+let tab = 'overview'
+let row = null
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag)
+  for (const [k, v] of Object.entries(attrs || {})) { if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v) }
+  for (const k of kids.flat()) if (k != null) e.append(k instanceof Node ? k : String(k))
+  return e
+}
+const isMissing = (v) => v && typeof v === 'object' && v.value === null && 'reason' in v
+const why = (v) => el('span', { class: 'why' }, v.reason)
+function show(v, fmt) {
+  if (v == null) return '-'
+  if (isMissing(v)) return why(v)
+  if (typeof v === 'object' && 'value' in v) {
+    const s = fmt(v.value)
+    if (v.missing_turns) return el('span', {}, s, el('span', { class: 'tok' }, ` (단가 없는 턴 ${v.missing_turns}개)`))
+    return v.missing ? el('span', {}, s, el('span', { class: 'tok' }, ` (빠진 ${v.missing}건)`)) : s
+  }
+  return fmt(v)
+}
+const usd = (n) => `$${n >= 100 ? n.toFixed(0) : n.toFixed(2)}`
+const pct = (n) => `${(n * 100).toFixed(1)}%`
+const pctRaw = (n) => `${n.toFixed(n < 10 ? 2 : 1)}%`
+const num = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K` : String(Math.round(n))
+const mins = (m) => m >= 60 ? `${Math.floor(m / 60)}시간 ${Math.round(m % 60)}분` : `${Math.round(m)}분`
+const ratio = (n) => n.toFixed(2)
+function tokens(t) {
+  if (isMissing(t)) return why(t)
+  const v = t && 'value' in t && t.value && typeof t.value === 'object' ? t.value : t
+  const part = (k, label) => v[k] == null ? `${label} -` : `${label} ${num(v[k])}`
+  return el('span', { class: 'tok' }, [part('input', '입력'), part('output', '출력'), part('cache_read', '캐시 읽기'), part('cache_write', '캐시 쓰기')].join(', '))
+}
+const query = () => `repo=${encodeURIComponent($('#repo').value || 'all')}&period=${$('#period').value}`
+async function get(path) {
+  const res = await fetch(path)
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText)
+  return res.json()
+}
+function card(k, v, s) { return el('div', { class: 'card' }, el('div', { class: 'k' }, k), el('div', { class: 'v' }, v), s ? el('div', { class: 's' }, s) : null) }
+function table(head, rows) {
+  return el('table', {}, el('thead', {}, el('tr', {}, head.map(h => el('th', {}, h)))), el('tbody', {}, rows))
+}
+
+async function overview() {
+  const o = await get(`/api/overview?${query()}`)
+  const limits = isMissing(o.limits) ? [card('주간 한도 사용', why(o.limits), o.limits_note)]
+    : o.limits.map(l => card(`${l.provider} 한도 (${l.label}), ${l.account}`, pctRaw(l.used_pct), `초기화 ${new Date(l.resets_at).toLocaleString('ko-KR')}`))
+  return [
+    el('div', { class: 'cards' },
+      card('머지한 PR', o.merged_prs),
+      card('API 환산 비용 합계', show(o.cost_total, usd)),
+      card('PR 하나 평균 비용', show(o.cost_per_pr, usd)),
+      card('머지까지 걸린 시간 중앙값', show(o.merge_minutes_median, mins), el('span', {}, '바로 앞 기간 ', show(o.merge_minutes_previous, mins))),
+      card('캐시 읽기 비율', show(o.cache_read_ratio, pct), '전체 토큰 가운데 캐시 읽기'),
+    ),
+    el('h2', {}, '주간 한도', el('span', { class: 's' }, '계정 전체 값')),
+    el('div', { class: 'cards' }, limits),
+    el('p', { class: 'note' }, o.limits_note),
+  ]
+}
+
+async function candidates() {
+  const c = await get(`/api/candidates?row=${encodeURIComponent(row || '')}`)
+  row = c.row
+  const pick = el('select', { onchange: (e) => { row = e.target.value; render() } }, c.rows.map(r => { const o = el('option', { value: r }, r); if (r === c.row) o.selected = true; return o }))
+  const name = (x) => `${x.agent} ${x.model}${x.effort ? ' ' + x.effort : ''}${x.in_table ? '' : ' (표 밖)'}`
+  const main = table(['후보', 'PR 수', '머지', 'PR 하나 비용', '머지까지 시간 중앙값', 'PR 하나 한도 비율', 'CI 실패/PR', '심각 지적/PR', '다시 띄운 비율', '순위'],
+    c.candidates.map(x => el('tr', {}, el('td', {}, name(x)), el('td', { class: 'n' }, x.prs), el('td', { class: 'n' }, x.merged),
+      el('td', { class: 'n' }, show(x.cost_per_pr, usd)), el('td', { class: 'n' }, show(x.merge_minutes_median, mins)), el('td', { class: 'n' }, show(x.limit_share_per_pr, pctRaw)),
+      el('td', { class: 'n' }, show(x.ci_failures_per_pr, ratio)), el('td', { class: 'n' }, show(x.severe_per_pr, ratio)), el('td', { class: 'n' }, show(x.redispatch_ratio, pct)),
+      el('td', {}, el('span', { class: 'why' }, '순위 없음')))))
+  const sizes = ['small', 'medium', 'large']
+  const bySize = table(['후보', ...sizes.flatMap(s => [`${{ small: '작음', medium: '중간', large: '큼' }[s]} 비용`, '시간'])],
+    c.candidates.map(x => el('tr', {}, el('td', {}, name(x)), sizes.flatMap(s => x.by_size[s]
+      ? [el('td', { class: 'n' }, show(x.by_size[s].cost_per_pr, usd)), el('td', { class: 'n' }, show(x.by_size[s].merge_minutes_median, mins))]
+      : [el('td', { class: 'n' }, '-'), el('td', { class: 'n' }, '-')]))))
+  return [el('div', {}, '모델 표 행 ', pick), el('p', { class: 'note' }, c.note), main,
+    el('h2', {}, '크기 구간별 참고 값', el('span', { class: 's' }, '순위에는 쓰지 않는다')), bySize]
+}
+
+function taskLine(t, cols) {
+  const tr = el('tr', { class: 'click' },
+    el('td', {}, t.title, t.pr ? el('span', { class: 'tok' }, ` #${t.pr}`) : null),
+    el('td', {}, t.repo_name),
+    el('td', {}, t.models.join(' → ')),
+    el('td', {}, el('span', { class: t.status === '진행 중' ? 'pill live' : 'pill' }, t.status)),
+    el('td', { class: 'n' }, show(t.minutes, mins)),
+    el('td', {}, tokens(t.tokens)),
+    el('td', { class: 'n' }, show(t.cost, usd)),
+    el('td', { class: 'n' }, show(t.limit_share, pctRaw)))
+  tr.addEventListener('click', async () => {
+    if (tr.nextSibling && tr.nextSibling.classList && tr.nextSibling.classList.contains('log')) { tr.nextSibling.remove(); return }
+    const cell = el('td', { colspan: String(cols) }, '읽는 중')
+    tr.after(el('tr', { class: 'log' }, cell))
+    try {
+      const log = await get(`/api/tasks/log?repo=${encodeURIComponent(t.repo)}&key=${encodeURIComponent(t.key)}`)
+      cell.replaceChildren(log.steps.length ? el('ol', {}, log.steps.map(s => el('li', {}, `${new Date(s.at).toLocaleString('ko-KR')} `, s.text))) : el('span', { class: 'why' }, '기록 없음'))
+    } catch (e) { cell.replaceChildren(el('span', { class: 'why' }, e.message)) }
+  })
+  return tr
+}
+
+async function tasks() {
+  const groups = await get(`/api/tasks?${query()}`)
+  const head = ['작업', '저장소', '모델', '상태', '걸린 시간', '토큰 구성', 'API 환산 비용', '한도 비율']
+  return groups.map(g => {
+    const rows = [...g.active, ...g.done].map(t => taskLine(t, head.length))
+    const c = g.coordinator
+    rows.push(el('tr', { class: 'coord' }, el('td', {}, '코디네이터'), el('td', {}, g.name), el('td', {}, '-'), el('td', {}, c.status ? el('span', { class: 'why' }, c.status) : `${c.turns}턴`),
+      el('td', {}, '-'), el('td', {}, tokens(c.tokens)), el('td', { class: 'n' }, show(c.cost, usd)), el('td', {}, '-')))
+    rows.push(el('tr', { class: 'total' }, el('td', {}, `합계 PR ${g.total.prs}건`), el('td', {}, ''), el('td', {}, ''), el('td', {}, ''),
+      el('td', { class: 'n' }, show(g.total.merge_minutes_median, mins)), el('td', {}, el('div', {}, 'PR 작업 ', tokens(g.total.tokens)), el('div', {}, '코디네이터 ', tokens(g.total.coordinator_tokens))),
+      el('td', { class: 'n' }, el('div', {}, 'PR ', show(g.total.cost, usd)), el('div', {}, '코디네이터 ', show(g.total.coordinator_cost, usd))), el('td', {}, '')))
+    return [el('h2', {}, g.name, el('span', { class: 's' }, g.status ? g.status : `진행 중 ${g.active.length}건, 끝난 작업 ${g.done.length}건${g.corrupt ? `, 손상 줄 ${g.corrupt}개` : ''}`)), table(head, rows)]
+  })
+}
+
+async function diagnosis() {
+  const d = await get(`/api/diagnosis?${query()}`)
+  const rows = d.patterns.flatMap(p => {
+    const tr = el('tr', { class: 'click' }, el('td', {}, p.title, el('div', { class: 'tok' }, p.threshold)), el('td', { class: 'n' }, p.tasks.length),
+      el('td', { class: 'n' }, usd(p.extra_total), p.unknown ? el('span', { class: 'tok' }, ` (비용 모름 ${p.unknown}건)`) : null), el('td', {}, p.method), el('td', {}, p.fix))
+    tr.addEventListener('click', () => {
+      if (tr.nextSibling && tr.nextSibling.classList && tr.nextSibling.classList.contains('log')) { tr.nextSibling.remove(); return }
+      tr.after(el('tr', { class: 'log' }, el('td', { colspan: '5' }, p.tasks.length ? el('ol', {}, p.tasks.map(t => el('li', {}, `${t.repo || ''} ${t.title || t.key}${t.pr ? ' #' + t.pr : ''} `, t.extra == null ? el('span', { class: 'why' }, '비용 모름') : usd(t.extra)))) : '해당 작업 없음')))
+    })
+    return [tr]
+  })
+  const coord = table(['저장소', '코디네이터 토큰', 'PR 작업 토큰', '코디네이터 비율'],
+    d.coordinator.map(c => el('tr', {}, el('td', {}, c.name), el('td', { class: 'n' }, c.coordinator_tokens == null ? '-' : num(c.coordinator_tokens)), el('td', { class: 'n' }, num(c.task_tokens)), el('td', { class: 'n' }, show(c.share, pct)))))
+  return [table(['패턴', '해당 작업', '더 든 비용 추정', '추정 방법', '줄이는 법'], rows), el('h2', {}, '코디네이터 몫', el('span', { class: 's' }, '전체 토큰 가운데 코디네이터 세션 몫')), coord]
+}
+
+const TABS = { overview, candidates, tasks, diagnosis }
+async function render() {
+  const main = $('#main')
+  main.replaceChildren(el('p', { class: 'note' }, '읽는 중'))
+  try { main.replaceChildren(...(await TABS[tab]()).flat()) } catch (e) { main.replaceChildren(el('p', { class: 'why' }, e.message)) }
+  $('#stamp').textContent = `읽은 시각 ${new Date().toLocaleTimeString('ko-KR')}`
+}
+async function init() {
+  const repos = await get('/api/repos')
+  const sel = $('#repo')
+  sel.append(el('option', { value: 'all' }, '전체'))
+  for (const r of repos) sel.append(el('option', { value: r.path }, r.has_records ? r.name : `${r.name} (기록 없음)`))
+  sel.addEventListener('change', render)
+  $('#period').addEventListener('change', render)
+  for (const b of document.querySelectorAll('nav button')) b.addEventListener('click', () => {
+    document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b)); tab = b.dataset.tab; render()
+  })
+  render()
+}
+init()
+</script>
+</body>
+</html>
