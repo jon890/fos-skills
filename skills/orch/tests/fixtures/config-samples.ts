@@ -164,6 +164,7 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
   },
   issues: {
     enabled: { good: [true, false], bad: ['true', 1, null] },
+    scope: { good: ['feature', 'all'], bad: ['none', true, null] },
     link_from_task: { good: [true, false], bad: ['true', 1, null] },
     project: { good: ['jon890/3', 'my.org/12'], bad: ['jon890', 'jon890/0', 'a/b/1', 3] },
   },

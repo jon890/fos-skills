@@ -110,7 +110,7 @@ export function isFeedbackReviewer(value: unknown): value is string {
 }
 
 // issues 절의 아는 키. 기능 이슈 추적(lib/issues.ts)이 읽는다. docs/data-schema.md 「config.json 에 더하는 절」 표의 issues 행이다
-export const ISSUES_KEYS: readonly string[] = ['enabled', 'link_from_task', 'project']
+export const ISSUES_KEYS: readonly string[] = ['enabled', 'scope', 'link_from_task', 'project']
 
 // distribute 절의 아는 키. 기다리는 기능을 다른 인스턴스로 넘긴다(lib/distribute.ts). docs/data-schema.md 「config.json 에 더하는 절」 표의 distribute 행이다.
 // 값의 판정은 core/distribute.ts 의 repoDistribute 가 소유한다
