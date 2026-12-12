@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, unlink
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { acceptedPr, duplicateOf, isCore, parse, scan, type Candidate } from './feedback.ts'
+import { ghJson, remoteHost } from './gh.ts'
 import { ensure, pathOf } from './paths.ts'
 import { orcaJson } from './orca.ts'
 import { findMain } from './main-coordinator.ts'
@@ -72,9 +73,18 @@ function command(bin: string, args: string[], cwd: string): string {
   return execFileSync(bin, args, { cwd, encoding: 'utf8', timeout: 15_000, stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 }
 
+// 셸의 GH_HOST 가 다른 호스트를 가리켜도 저장소 origin 의 호스트로 조회한다. GH_REPO 도 따르지 않는다.
+// origin 호스트를 읽지 못하면 gh 가 정하게 둔다.
+function originHost(repo: string): string | undefined {
+  try { return remoteHost(command('git', ['remote', 'get-url', 'origin'], repo)) } catch { return undefined }
+}
+
 export function prResult(repo: string, number: number): { state: 'merged' | 'closed' | 'open' | 'unknown'; sha?: string; error?: string } {
   try {
-    const pr = JSON.parse(command(process.env.ORCH_FEEDBACK_GH || 'gh', ['pr', 'view', String(number), '--json', 'state,mergeCommit'], repo)) as Pr
+    const host = originHost(repo)
+    const got = ghJson<Pr>(['pr', 'view', String(number), '--json', 'state,mergeCommit'], { cwd: repo, host, repoFromCwd: true, cache: false, timeoutMs: 15_000 })
+    if (!got.ok) return { state: 'unknown', error: got.error.split('\n')[0] }
+    const pr = got.data
     if (pr.state === 'MERGED' && pr.mergeCommit?.oid) return { state: 'merged', sha: pr.mergeCommit.oid }
     if (pr.state === 'CLOSED') return { state: 'closed' }
     if (pr.state === 'OPEN') return { state: 'open' }
