@@ -95,6 +95,13 @@
         "--full"
       ],
       [
+        "terminal",
+        "list",
+        "--limit",
+        "10000",
+        "--json"
+      ],
+      [
         "orchestration",
         "worker-list",
         "--run",
@@ -224,6 +231,13 @@
         "run:r1",
         "--json",
         "--full"
+      ],
+      [
+        "terminal",
+        "list",
+        "--limit",
+        "10000",
+        "--json"
       ],
       [
         "orchestration",
