@@ -5,10 +5,11 @@
 //     Grok 이 주지 않는 항목은 null 이다. 0 으로 적지 않는다.
 //     턴은 모델 호출 수십 번을 묶은 굵은 단위라 기간을 걸치는 턴은 endedAt 이 든 쪽에 통째로 넣는다. 끝나지 않은 턴은 usage.json 에 없다.
 // 맞는 턴이 하나도 없으면 null 이다(읽지 못함).
-import { readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { readdirSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { TokenReader, Tokens, Window } from '../core/token-reader.ts'
+import { readSessionFile, type SessionFileReader } from './session-files.ts'
 
 const names = (dir: string): string[] => { try { return readdirSync(dir) } catch { return [] } }
 const count = (v: unknown): number | null => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null
@@ -36,9 +37,9 @@ export function grokSessionDirs(worktree: string, home = grokHome()): string[] {
 
 export type GrokTurn = { at: number; model: string | null; tokens: Tokens }
 
-export function grokTurns(dir: string): GrokTurn[] {
+function parseTurns(text: string): GrokTurn[] {
   let data: any
-  try { data = JSON.parse(readFileSync(join(dir, 'usage.json'), 'utf8')) } catch { return [] }
+  try { data = JSON.parse(text) } catch { return [] }
   if (!Array.isArray(data?.turns)) return []
   return data.turns.flatMap((turn: any) => {
     const at = timeOf(turn?.endedAt)
@@ -54,7 +55,11 @@ export function grokTurns(dir: string): GrokTurn[] {
   })
 }
 
-export function grokTokens(w: Window): Tokens | null {
+export function grokTurns(dir: string, readFile: SessionFileReader = readSessionFile): GrokTurn[] {
+  try { return readFile(join(dir, 'usage.json'), parseTurns) } catch { return [] }
+}
+
+export function grokTokens(w: Window, readFile?: SessionFileReader): Tokens | null {
   const total: Tokens = { input: null, output: null, cache_read: null, cache_write: null }
   let found = false
   const seen = new Set<string>()
@@ -62,7 +67,7 @@ export function grokTokens(w: Window): Tokens | null {
     const real = realOr(dir)
     if (seen.has(real)) continue
     seen.add(real)
-    for (const turn of grokTurns(dir)) {
+    for (const turn of grokTurns(real, readFile)) {
       if (!(turn.at >= w.from && turn.at < w.until)) continue
       found = true
       for (const key of Object.keys(total) as Array<keyof Tokens>) {
@@ -74,4 +79,4 @@ export function grokTokens(w: Window): Tokens | null {
   return found ? total : null
 }
 
-export const grokReader: TokenReader = { dispatch: grokTokens }
+export const grokReader = { dispatch: grokTokens } satisfies TokenReader

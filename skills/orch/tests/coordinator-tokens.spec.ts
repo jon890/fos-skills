@@ -1,6 +1,6 @@
 // 저장소마다 코디네이터 세션의 턴 토큰(smart-routing 스펙 REQ21, DECISION38). 임시 홈에 세 제공자의 세션 파일을 만든다.
 import assert from 'node:assert/strict'
-import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
@@ -96,6 +96,21 @@ test('Codex 는 주 checkout 에서 orca orchestration 을 부른 rollout 의 �
   assert.equal(got.turns.length, 2)
   assert.deepEqual(got.turns[1].tokens, { input: 100, output: 20, cache_read: 100, cache_write: 0 })
   assert.equal(got.turns[0].model, 'gpt-6.2-sol')
+})
+
+test('크기를 유지한 채 세션 기록을 고치면 코디네이터 세션을 다시 읽는다', () => {
+  const file = join(claudeProject(), 'coord.jsonl')
+  writeFileSync(file, assistant('m1', 1, 100, 'orca orchestration check') + '\n')
+  const reader = createCoordinatorReader()
+  const total = () => {
+    const got = reader.turns(checkout, T0, T0 + 3600_000)
+    assert.ok('turns' in got)
+    return sum(got.turns)
+  }
+  assert.equal(total(), 100)
+  writeFileSync(file, assistant('m1', 1, 500, 'orca orchestration check') + '\n')
+  utimesSync(file, new Date(), new Date(Date.now() + 1000))
+  assert.equal(total(), 500)
 })
 
 test('Grok 은 chat_history 에 orca orchestration 이 있는 세션의 usage.json 턴을 센다', () => {
