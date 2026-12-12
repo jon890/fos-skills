@@ -6,7 +6,7 @@
 ## 메인 확인
 
 `orch status` 의 `MAIN <Run> terminal=<터미널>` 이 그 저장소의 메인이다. `MAIN-NONE` 이면 메인이 없다.
-계정 전환처럼 터미널 식별값이 바뀌면 등록된 Run 이 옛 터미널을 가리켜 메인이 사라진다. 이때 `MAIN-NONE stale=<Run>` 바로 뒤에 `MAIN-REBIND <Run> orca orchestration run-use --id <Run> --from <이 터미널> && orch loop start` 가 나온다. 이 세션이 메인을 맡을 것이면 그 명령을 실행한다.
+계정 전환처럼 터미널 식별값이 바뀌면 등록된 Run 이 옛 터미널을 가리켜 메인이 사라진다. 이때 `MAIN-NONE stale=<Run>` 바로 뒤에 `MAIN-REBIND <Run> orca orchestration run-use --id <Run> --from <이 터미널> && orch loop start --repo <저장소>` 가 나온다. 이 세션이 메인을 맡을 것이면 그 명령을 실행한다.
 메인은 루프에 등록된 Run 가운데 코디네이터 터미널에서 에이전트가 실행 중인 첫 Run 이다. 셸만 남은 터미널은 메인이 아니다.
 
 ## 쓰기 명령이 막힐 때

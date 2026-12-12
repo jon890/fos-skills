@@ -221,12 +221,12 @@ describe('orch status', () => {
     const lines = run('term_new')
     const at = lines.indexOf('MAIN-NONE stale=r1,r2')
     assert.ok(at >= 0, lines.join('\n'))
-    assert.match(lines[at + 1], /^MAIN-REBIND r1 orca orchestration run-use --id r1 --from term_new && \S+ loop start$/)
+    assert.match(lines[at + 1], new RegExp(`^MAIN-REBIND r1 orca orchestration run-use --id r1 --from term_new && \\S+ loop start --repo ${repo}$`))
     // 터미널 식별값을 모르면 --from 없이 낸다
     const bare = { ...env }
     delete bare.ORCA_TERMINAL_HANDLE
     const unknown = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo], { env: bare, cwd: tmp, encoding: 'utf8' })
-    assert.match(unknown.stdout, /^MAIN-REBIND r1 orca orchestration run-use --id r1 && \S+ loop start$/m)
+    assert.match(unknown.stdout, new RegExp(`^MAIN-REBIND r1 orca orchestration run-use --id r1 && \\S+ loop start --repo ${repo}$`, 'm'))
   })
 
   test('등록된 Run 이 없는 MAIN-NONE 에는 다시 묶을 Run 이 없어 MAIN-REBIND 를 내지 않는다', () => {
