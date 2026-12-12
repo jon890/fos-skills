@@ -54,10 +54,14 @@
 //                 `리뷰 PR:` 줄(lib/review.ts 의 reviewPrOfSpec)이나 머리의 `중간 과정:` 줄(lib/spec.ts 의 interimOf)이 있는 지시서와
 //                 --active 지시서는 보지 않는다. 기능 구현이 아니거나 이미 떠 있다.
 //                 확인받은 스펙 없이 기능 구현 worker 를 띄우는 일을 막는다. 지침만으로는 바쁠 때 건너뛰었다
-//     경로        백틱 안의 파일 경로(확장자가 있는 것)가 저장소에 없다. 파일 이름만 적었으면 어느 폴더에든 있으면 된다.
+//     경로        본문(코드 블록 밖) 백틱 안의 경로가 없다. 확장자가 있는 상대 경로는 저장소에서 본다. 파일 이름만 적었으면 어느 폴더에든 있으면 된다.
+//                 절대경로와 홈 경로(`~/…`)는 아래 공통 지시서 몫과 같은 낱말 규칙으로 디스크에서 본다. worker 반환 자리(from-workers/, handoff/)는 「인계」 몫이라 뺀다.
+//                 `/` 로 끝나는 상대 폴더는 첫 마디가 저장소 최상위 항목일 때만 저장소에서 본다(`feature/` 같은 접두와 `.orch/` 같은 로컬 폴더 제외).
+//                 같은 줄에 「새로 만든다」(새로 만들, 새로 생성)가 있으면 보지 않는다.
+//                 지시서가 저장소와 이력 어디에도 없는 측정 도구 폴더를 재사용하라고 적어 worker 가 찾다가 새로 만들었다(후보 spec-path-exists-lint).
 //                 새로 만들 파일일 수 있어 경고이고 종료 코드에 넣지 않는다.
 //                 담당 경로(`담당:` 줄, 프론트매터 `paths`)는 glob 을 저장소 파일 목록으로 풀어 맞는 파일이 없으면 같은 경고를 낸다.
-//                 절대경로와 홈 경로는 디스크에서 보고, 변경 조각 폴더와 --active 지시서는 보지 않는다.
+//                 담당의 절대경로와 홈 경로는 디스크에서 보고, 변경 조각 폴더와 --active 지시서는 보지 않는다.
 //                 설계 문서의 예상 경로를 담당에 옮겨 worker 가 실제 위치를 다시 찾아야 했다(후보 spec-owned-path-missing)
 //                 지시서 폴더의 spec-common.md 는 코드 블록 밖 백틱 안의 절대경로(`/…`)와 홈 경로(`~/…`)가 디스크에 있는지 본다.
 //                 명령이면 낱말마다 본다. `<...>`, `{{...}}`, `$`, glob 이 든 낱말과 임시 폴더 경로는 보지 않는다.
@@ -116,6 +120,8 @@
 //                 꼴 안의 경로라도 이미 있는 파일이고, 지시서 자신의 반환 자리(`pending/<자기 워크트리 이름>/`, `pr-<머리의 pr>/`) 밖이고,
 //                 `재개` 절 밖이면 코디네이터가 준 입력으로 보고 오류를 내며 specs/<지시서 이름>/ 를 안내한다. worker 가 돌려줄 파일은 띄우기 전에 없다.
 //                 꼴과 지우는 때는 references/overlay.md 「orch 작업 폴더」 표가 소유한다. 꼴 밖 파일이 정리되지 않고 쌓였다(2026-11-24). 오류다
+//                 지시서 폴더의 spec-common.md 가 코드 블록 밖에서 옛 handoff/ 를 적어도 줄마다 오류를 내고 `orch spec sync-common --apply` 를 안내한다.
+//                 PR 허락이 없는 worker 가 사본대로 handoff/pending/ 에 둔 본문을 worker-report 가 거절했다(후보 spec-common-handoff-path)
 //     첨부        `$(orch paths root)/specs/...` 로 적은 지시서 첨부. worker 사본 복사기가 셸 치환을 풀지 못한다. `.orch/specs/<지시서 이름>/` 나
 //                 절대경로로 적는다. 오류다
 //     자료        `.orch/data/<x>` 나 `$(orch paths root)/data/<x>` 의 x 가 지시서의 `보드 항목 id` 가 아니다. data 는 보드 항목을
@@ -147,6 +153,11 @@
 //                 완료 기준이 PR 을 연다고 적거나, 프론트매터 work 의 구현 단계면 이 경고를 내지 않는다.
 //                 그 지시서는 PR 을 여는 일인데 빈 permissions 를 PR 없는 일로 읽어 경고하던 오탐이다. 빠진 허락은 「허락」 발견이 막는다.
 //                 경고이고 종료 코드에 넣지 않는다
+//     완료 시점   완료 기준(코드 블록 밖)이 PR 을 연다고 적었는데 MERGED 나 머지 확인 문장이 없고, 사람이 머지한다는 표시
+//                 (프론트매터 `merge.by: human`, 줄 형식 `머지는 사람이 한다`, lib/spec.ts 의 assignsMergeToHuman)도 없다.
+//                 dispatch 머리말은 CI 나 리뷰를 기다리면 바로 worker_done 을 보내라 하고 공통 지시서는 MERGED 뒤에 보내라 해서
+//                 worker 가 PR 을 열자마자 완료를 보내 작업을 다시 맡겨야 했다(후보 worker-completion-gate).
+//                 --active 지시서는 보지 않는다. 경고이고 종료 코드에 넣지 않는다
 //     PR 여부     허락 줄이 있는데 PR 생성도 PR 없음도 읽히지 않는다(prDecisionOf 가 'unknown'). `리뷰 PR:` 지시서는 보지 않는다.
 //                 완료 판정이 준비됨 status 를 기다려 PR 없는 운영 worker 의 완료를 DONE-SUSPECT 로 알렸다. 경고이고 종료 코드에 넣지 않는다
 //     머지 보류   머지 조건 문장이 있는데 `머지 보류:` 줄이 없다. 완료 담당 문장과 코드 블록은 제외한다. 경고이고 종료 코드에 넣지 않는다
@@ -164,8 +175,8 @@
 //
 // 짧은 출력(진입점의 orch spec lint, lib/output.ts): 막을 발견은 `SPEC-ERROR <줄>`, 경고는 `SPEC-WARN <줄>` 이다. stderr 의 요약은 그대로다.
 // 종료 코드:
-//     0  막을 발견이 없다(경로, 공통, 임시, 제목, 보드, 완료, 완료 보고, PR 여부, 머지 보류, Grok 경고는 있을 수 있다)
-//     1  겹침, 코디네이터, 소유, 없음, 금지, 선택, 루프, 단계, 원격, 허락, 보드(id 설명 경고 제외), 전환(설정을 켠 저장소의 새 지시서), 오버레이 중 하나 이상
+//     0  막을 발견이 없다(경로, 공통, 임시, 제목, 보드, 완료, 완료 시점, 완료 보고, PR 여부, 머지 보류, Grok 경고는 있을 수 있다)
+//     1  겹침, 코디네이터, 소유, 없음, 금지, 선택, 루프, 단계, 원격, 허락, 인계(공통 지시서 사본 포함), 첨부, 자료, 보드(id 설명 경고 제외), 전환(설정을 켠 저장소의 새 지시서), 오버레이 중 하나 이상
 //     2  사용법 오류, 또는 저장소, 지시서, origin/<base>, config.json 을 읽지 못했다.
 //        --overlay 없이 orch 작업 폴더를 옮기기 전에 돌려도 2 다(lib/paths.ts 머리 주석의 「옛 구조」)
 //
@@ -198,7 +209,7 @@ import { boardQuery, readBoard } from '../lib/board.ts'
 import { findBoardItem, similarItems, startStageProblem } from '../core/board-find.ts'
 import { adoptsAskStage, stepSource } from '../../../../modules/work-board/item.ts'
 import { hiddenStageLine, prRowsOf, rowMerged } from '../../../../modules/work-board/pr-rows.ts'
-import { autoStepNumberOf, boardIdOf, branchesOf, boardNewOf, boardNoneOf, boardIdOfLine, featureStagesOf, interimOf, launchBranch, remoteWithCodex, SELECTION_FORMAT, selectionsOf } from '../lib/spec.ts'
+import { assignsMergeToHuman, autoStepNumberOf, boardIdOf, branchesOf, boardNewOf, boardNoneOf, boardIdOfLine, featureStagesOf, interimOf, launchBranch, remoteWithCodex, SELECTION_FORMAT, selectionsOf } from '../lib/spec.ts'
 import { bundleRoot } from '../lib/bundle.ts'
 import { riskyGrokChoice, selectionVerdict } from '../lib/selection.ts'
 import { spawnSync } from 'node:child_process'
@@ -222,6 +233,10 @@ const W = '\\p{L}\\p{N}_'
 const CALL = new RegExp(`^(?:[A-Za-z_][${W}]*\\.)*([A-Za-z_][${W}]*)\\(\\)$`, 'u')
 // 마지막 마디에 확장자가 있는 것만 경로로 본다. `mac/battle-join` 같은 브랜치 이름과 `feature/` 같은 접두를 빼려는 것이다
 const PATHLIKE = new RegExp(`^(?:[${W}.\\-]+/)*[${W}\\-]+(?:\\.[${W}\\-]+)*\\.[A-Za-z]{1,5}$`, 'u')
+// `/` 로 끝나는 상대 폴더 경로. 첫 마디가 저장소 최상위 항목일 때만 본다(`feature/` 같은 접두와 `.orch/` 같은 로컬 폴더를 빼려는 것이다)
+const FOLDER_LIKE = new RegExp(`^(?:[${W}.\\-]+/)+$`, 'u')
+// 같은 줄에 이 말이 있으면 새로 만들 경로라 「경로」 경고를 내지 않는다
+const NEW_PATH_MARK = /새로\s*(?:만들|만든|만드|생성)/
 
 // 저장소 공통 지시서가 따라야 할 틀. SPEC_TEMPLATE 은 테스트가 바꾼다
 const TEMPLATE = process.env.SPEC_TEMPLATE || join(bundleRoot(), 'templates', 'spec-common.md')
@@ -233,6 +248,8 @@ const BODY_NAME = /(?:^|[\s`'"(/=])((?:pr[-_]?body|pr[-_]?description|body)\.md)
 const BODY_HINT = '고정된 공용 이름이라 다른 작업의 PR 본문과 섞인다. 파일 이름에 작업(워크트리) 이름을 넣는다(예: pr-body-<워크트리 이름>.md)'
 // 옛 handoff/ 아래 경로. 접두와 꼴에 상관없이 오류다(아무도 읽지 않는다)
 const HANDOFF_PATH = /(?<![\w-])handoff\/((?:<[^>\n]*>|[^\s`'"()<])+)/g
+// 공통 지시서 사본에서 옛 handoff/ 자리를 적은 줄. orch-doctor 의 HANDOFF-RETIRED 와 같은 꼴이다
+const HANDOFF_RETIRED = /(?<![\w-])handoff\//
 // worker 반환 자리 from-workers/ 아래 경로. 두 꼴(`pr-<번호>/`, `pending/`)은 이름 자리표시(`<PR 번호>`, `<번호>`, `<N>`)도 받는다
 const FROM_WORKERS_PATH = /(?<![\w-])from-workers\/((?:<[^>\n]*>|[^\s`'"()<])+)/g
 // 지시서 첨부를 셸 치환으로 적은 경로. worker 사본 복사기(lib/worker-spec-copy.ts)가 풀지 못한다
@@ -435,6 +452,11 @@ class Repo {
     return this.exists(p)
   }
 
+  // 저장소 최상위 항목(추적 파일의 첫 마디)인가
+  topLevel(name: string): boolean {
+    return this.files.some((f) => f === name || f.startsWith(`${name}/`))
+  }
+
   hasName(name: string): boolean {
     return git(this.root, ['grep', '-qw', name]).code === 0
   }
@@ -567,26 +589,50 @@ const DONE_HINT =
 const NO_PR_DONE_HINT = 'PR 을 열지 않는 지시서는 완료 기준에 `worker_done` 첫 줄을 `완료:`로 쓴다고 적는다'
 // PR 을 여는 work 지시서에 필요한 허락. ci-rerun, pr-comment 는 그 작업이 쓸 때만 더한다
 const PR_FLOW_PERMISSIONS = ['push', 'pr-create', 'review-comment'] as const
-// 「PR 을 연다」, 「PR 을 하나 열고」, 「PR 을 연 뒤」. 「PR 을 열지 않는다」, 「열 필요가 없다」, 「열 수 없다」 는 빠진다
-const OPENS_PR = /(?<![A-Za-z])PR(?:\s*(?:을|를))?(?:\s*하나(?:를|을)?)?\s*(?:열(?!지|\s*(?:필요|일|수\s*없))|엽니다|연(?:다|다고|\s*뒤))/
+// 「PR 을 연다」, 「PR 을 하나 열고」, 「PR 을 연 뒤」, 「PR 을 Ready 로 열고」. 「PR 을 열지 않는다」, 「열 필요가 없다」, 「열 수 없다」 는 빠진다
+const OPENS_PR = /(?<![A-Za-z])PR(?:\s*(?:을|를))?(?:\s*하나(?:를|을)?)?(?:\s*[\w가-힣]+(?:\s+[\w가-힣]+)?\s*(?:으로|로)(?=\s))?\s*(?:열(?!지|\s*(?:필요|일|수\s*없))|엽니다|연(?:다|다고|\s*뒤))/
 const PR_DECISION_HINT = '허락 줄에서 PR 을 여는지 읽지 못했다. `PR 생성(base main)은 사용자가 허락했다` 나 `PR 은 열지 않는다` 를 적는다. ' +
   '둘 다 없으면 완료 판정이 준비됨 status 를 기다려 PR 없는 worker_done 을 DONE-SUSPECT 로 알린다'
 
-// 완료 기준(코드 블록 밖)이 이 지시서가 PR 을 연다고 적었는지. `완료 기준:` 한 줄도 본다
-function completionOpensPr(lines: string[]): boolean {
-  const visible = outsideFences(lines)
+// 완료 기준(코드 블록 밖)의 줄. `## 완료 기준` 절 안의 줄과 `완료 기준:` 한 줄의 뒤쪽이다. no 는 1부터 센다
+function completionLines(lines: string[]): { no: number; text: string }[] {
+  const found: { no: number; text: string }[] = []
   let level = 0
-  for (const line of visible) {
+  outsideFences(lines).forEach((line, index) => {
     const heading = /^\s*(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line)
     if (heading) {
       if (level && heading[1].length <= level) level = 0
       if (/^완료 기준(?:\s|$)/.test(heading[2])) level = heading[1].length
-      continue
+      return
     }
     const rest = field(line, '완료 기준')
-    if ((rest !== null && OPENS_PR.test(rest)) || (level > 0 && OPENS_PR.test(line))) return true
+    if (rest !== null) found.push({ no: index + 1, text: rest })
+    else if (level > 0) found.push({ no: index + 1, text: line })
+  })
+  return found
+}
+
+// 완료 기준(코드 블록 밖)이 이 지시서가 PR 을 연다고 적었는지. `완료 기준:` 한 줄도 본다
+function completionOpensPr(lines: string[]): boolean {
+  return completionLines(lines).some(({ text }) => OPENS_PR.test(text))
+}
+
+// 머리 주석의 「완료 시점」. 완료 기준이 PR 을 여는 데서 끝나고 머지 확인도, 사람이 머지한다는 표시도 없으면 PR 을 연다고 적은 줄 번호
+const MERGED_DONE = /MERGED|머지(?:되|된|될|까지|\s*확인|를\s*확인|한\s*뒤|한\s*것)/i
+const OPEN_PR_DONE_HINT = '완료 기준이 PR 을 여는 데서 끝나고 머지 확인도, 사람이 머지한다는 표시도 없다. ' +
+  'dispatch 머리말은 CI 나 리뷰를 기다리면 바로 worker_done 을 보내라 하고 공통 지시서는 MERGED 를 확인한 뒤 보내라 해서 worker 가 완료 시점을 헷갈린다. ' +
+  '사람이 머지하면 `merge.by: human`(줄 형식은 `머지는 사람이 한다`)을 적고, 아니면 완료 기준에 MERGED 확인을 적는다'
+function openPrDoneProblem(spec: Spec): number | null {
+  const rows = completionLines(spec.lines)
+  const opens = rows.find(({ text }) => OPENS_PR.test(text))
+  if (!opens || rows.some(({ text }) => MERGED_DONE.test(text))) return null
+  try {
+    if (assignsMergeToHuman(spec.text)) return null
+  } catch {
+    // 프론트매터를 읽지 못한 지시서는 「전환」 과 진단이 알린다
+    return null
   }
-  return false
+  return opens.no
 }
 
 // 프론트매터 work 가 구현 단계를 맡는지. 완료 기준 문장과 함께 PR 흐름 허락을 요구하는 조건이다
@@ -711,13 +757,29 @@ function commonRefWarnings(spec: Spec): string[] {
   return found
 }
 
-// 머리 주석의 「공통」. 지시서 폴더마다 한 번 본다
-function staleCommon(specs: string[], repoRoot: string): string[] {
+// 머리 주석의 「인계」 가운데 공통 지시서 사본 몫. 코드 블록 밖에서 옛 handoff/ 자리를 적은 줄마다 하나씩 낸다
+function commonHandoff(common: string, text: string, fromWorkers: string): string[] {
+  const found: string[] = []
+  for (const [index, line] of outsideFences(splitLines(text)).entries()) {
+    if (!HANDOFF_RETIRED.test(line)) continue
+    found.push(`${common}:${index + 1}: 인계: 공통 지시서가 옛 \`handoff/\` 자리를 가리킨다. 아무도 읽지 않아 worker 가 그대로 둔 파일이 코디네이터에게 닿지 않는다. ` +
+      `\`orch spec sync-common --apply\` 로 새 틀을 받는다(worker 가 돌려줄 파일은 \`${fromWorkers}/\`)`)
+  }
+  return found
+}
+
+// 머리 주석의 「공통」. 지시서 폴더마다 한 번 본다. 옛 인계 자리는 막을 발견이라 errors 로 낸다
+function staleCommon(specs: string[], repoRoot: string): { errors: string[]; warnings: string[] } {
+  const errors: string[] = []
+  for (const dir of new Set(specs.map((s) => dirname(normalize(s))))) {
+    const common = join(dir, COMMON)
+    if (isFile(common)) errors.push(...commonHandoff(common, readFileSync(common, 'utf8'), join(orchDir(repoRoot), 'from-workers')))
+  }
   let template: Map<string, RuleBody>
   try {
     template = ruleBodies(readFileSync(TEMPLATE, 'utf8'))
   } catch {
-    return []
+    return { errors, warnings: [] }
   }
   const required = [...template.keys()].filter((name) => !Object.hasOwn(CONDITIONAL_RULES, name) || CONDITIONAL_RULES[name](repoRoot))
   const found: string[] = []
@@ -747,6 +809,23 @@ function staleCommon(specs: string[], repoRoot: string): string[] {
       }
     }
   }
+  return { errors, warnings: found }
+}
+
+// 백틱 한 덩이에서 디스크에 없는 절대경로와 홈 경로. 명령이면 낱말마다 본다.
+// 출력 파일(`>`, `--out` 뒤), 자리표시, 변수, glob, 임시 폴더 아래 경로는 보지 않고 줄 번호와 앵커는 뗀다
+function missingDiskWords(tok: string): string[] {
+  const found: string[] = []
+  const words = tok.split(/\s+/)
+  words.forEach((raw, at) => {
+    if (at > 0 && OUTPUT_FLAGS.has(words[at - 1])) return
+    if (/^(?:\d?>>?|&>)\S/.test(raw)) return
+    // 줄 번호(`:12`, `:12-20`, `:12:3`)와 앵커(`#L3`)를 뗀다
+    const word = stripChars(raw, `"'(),;:`).replace(/[.。]+$/, '').replace(/#.*$/, '').replace(/(?::\d+(?:[-:]\d+)?)+$/, '')
+    if (!ABS_WORD.test(word) || new RegExp(TEMP_PATH.source).test(word)) return
+    const abs = word.startsWith('~/') ? join(homedir(), word.slice(2)) : word
+    if (!existsSync(abs)) found.push(word)
+  })
   return found
 }
 
@@ -757,17 +836,33 @@ function commonPaths(common: string, text: string): string[] {
     // 4칸 이상 들여쓴 줄은 들여쓴 코드 블록이다. 예시라 보지 않는다
     if (/^(?: {4}|\t)/.test(line)) continue
     for (const tok of ticks(line)) {
-      const words = tok.split(/\s+/)
-      words.forEach((raw, at) => {
-        if (at > 0 && OUTPUT_FLAGS.has(words[at - 1])) return
-        if (/^(?:\d?>>?|&>)\S/.test(raw)) return
-        // 줄 번호(`:12`, `:12-20`, `:12:3`)와 앵커(`#L3`)를 뗀다
-        const word = stripChars(raw, `"'(),;:`).replace(/[.。]+$/, '').replace(/#.*$/, '').replace(/(?::\d+(?:[-:]\d+)?)+$/, '')
-        if (!ABS_WORD.test(word) || new RegExp(TEMP_PATH.source).test(word)) return
-        const abs = word.startsWith('~/') ? join(homedir(), word.slice(2)) : word
-        if (!existsSync(abs)) found.push(`${common}:${index + 1}: 경로: \`${word}\` 가 없다. 공통 지시서의 명령이 없는 파일을 가리키면 worker 마다 같은 실패를 되풀이한다`)
-      })
+      for (const word of missingDiskWords(tok)) {
+        found.push(`${common}:${index + 1}: 경로: \`${word}\` 가 없다. 공통 지시서의 명령이 없는 파일을 가리키면 worker 마다 같은 실패를 되풀이한다`)
+      }
     }
+  }
+  return found
+}
+
+// 개별 지시서 본문 줄의 「경로」 경고. 확장자 있는 상대 경로는 저장소에서, 절대경로와 홈 경로는 디스크에서,
+// `/` 로 끝나는 상대 폴더는 첫 마디가 저장소 최상위 항목일 때 저장소에서 본다. 같은 줄에 「새로 만든다」 가 있으면 보지 않는다
+function bodyPathWarnings(repo: Repo, line: string): string[] {
+  if (NEW_PATH_MARK.test(line)) return []
+  const found: string[] = []
+  for (const raw of ticks(line)) {
+    const tok = raw.trim()
+    if (CALL.test(tok)) continue
+    if (PATHLIKE.test(tok)) {
+      if (!/[*<{]/.test(tok) && !repo.exists(tok)) found.push(`\`${tok}\` 가 저장소에 없다(새 파일이면 무시)`)
+      continue
+    }
+    if (FOLDER_LIKE.test(tok) && repo.topLevel(tok.slice(0, tok.indexOf('/'))) && !repo.exists(tok)) {
+      found.push(`폴더 \`${tok}\` 가 저장소에 없다(새로 만들 폴더면 같은 줄에 새로 만든다고 적는다)`)
+      continue
+    }
+    // worker 반환 자리와 옛 인계 자리는 「인계」 가 본다. 띄우기 전에는 없는 것이 정상이다
+    if (/(?<![\w-])(?:from-workers|handoff)\//.test(tok)) continue
+    for (const word of missingDiskWords(tok)) found.push(`\`${word}\` 가 디스크에 없다(새로 만들 경로면 같은 줄에 새로 만든다고 적는다)`)
   }
   return found
 }
@@ -1064,6 +1159,8 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
         errors.push(`${spec.name}:${gap.line}: 허락: ${gap.why} ${names} 가 없다. ${gap.line}줄 permissions 에 넣는다`)
       }
     }
+    const openPrDone = targets.has(spec.path) && !launched.has(spec.path) ? openPrDoneProblem(spec) : null
+    if (openPrDone !== null) warnings.push(`${spec.name}:${openPrDone}: 완료 시점: ${OPEN_PR_DONE_HINT}`)
     const noPrDone = noPrDoneProblem(spec)
     if (noPrDone !== null) warnings.push(`${spec.name}:${noPrDone}: 완료 보고: ${NO_PR_DONE_HINT}`)
     const prDecision = prDecisionProblem(text)
@@ -1094,6 +1191,7 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
     const attachDir = join(orchDir(repo.root), 'specs', attachName)
     const movedTo = new Map((readMoves(repo.root)?.moves ?? []).map((move) => [move.from, move.to]))
     const lineFindings = targets.has(spec.path) ? errors : warnings
+    const visible = outsideFences(spec.lines)
     spec.lines.forEach((line, index) => {
       const no = index + 1
       if (/^#{1,6}\s/.test(line)) inResume = /^#{1,6}\s*재개/.test(line)
@@ -1142,17 +1240,18 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
         }
       }
       for (const raw of ticks(line)) {
-        const tok = raw.trim()
-        const call = CALL.exec(tok)
-        if (call) {
-          if (!repo.hasName(call[1])) lineFindings.push(`${spec.name}:${no}: 없음: \`${tok}\` 를 저장소에서 찾지 못했다`)
-        } else if (PATHLIKE.test(tok) && !/[*<{]/.test(tok) && !repo.exists(tok)) {
-          warnings.push(`${spec.name}:${no}: 경로: \`${tok}\` 가 저장소에 없다(새 파일이면 무시)`)
-        }
+        const call = CALL.exec(raw.trim())
+        if (call && !repo.hasName(call[1])) lineFindings.push(`${spec.name}:${no}: 없음: \`${raw.trim()}\` 를 저장소에서 찾지 못했다`)
+      }
+      // 코드 블록 안 줄은 예시라 경로를 보지 않는다
+      if (visible[index] !== '') {
+        for (const found of bodyPathWarnings(repo, line)) warnings.push(`${spec.name}:${no}: 경로: ${found}`)
       }
     })
   }
-  warnings.push(...staleCommon(specs, repo.root))
+  const common = staleCommon(specs, repo.root)
+  errors.push(...common.errors)
+  warnings.push(...common.warnings)
   return { errors, warnings }
 }
 

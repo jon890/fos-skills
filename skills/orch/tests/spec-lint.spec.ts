@@ -316,6 +316,36 @@ describe('지시서 검사', () => {
     assert.equal(count(r.stdout, '경로:'), 1, r.stdout)
   })
 
+  test('본문 백틱의 없는 절대경로, 홈 경로, 저장소 폴더는 경로 경고를 내고, 있는 경로와 새로 만든다는 줄, 코드 블록과 인계 자리는 조용하다', () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'spec-lint-home-')))
+    try {
+      write(join(home, 'tools', 'check.ts'), '')
+      const a = spec('spec-a', [
+        '측정 도구는 `src/net/experiments/` 의 것을 다시 쓴다.',
+        '점검은 `node ~/tools/check.ts <파일>` 과 `node ~/tools/gone.ts` 로 한다.',
+        '근거는 `/Users/nonexistent-orch-lint/gone/` 에 있다.',
+        // 있는 폴더와 파일, 저장소 밖 첫 마디(접두, 로컬 폴더), 자리표시는 조용하다
+        '`src/net/` 와 `docs/adr/` 를 본다. 브랜치 접두는 `feature/`, 화면은 `.orch/scratch/` 에 둔다. `docs/<기능>/` 도 있다.',
+        `실행기는 \`${process.execPath}\` 이다.`,
+        '`src/net/bench/` 를 새로 만든다.',
+        '반환은 `/Users/nonexistent-orch-lint/.orch/from-workers/pending/a/` 에 둔다.',
+        '```bash',
+        'node ~/tools/fenced-gone.ts src/net/fenced/',
+        '`node ~/tools/fenced-tick.ts`',
+        '```',
+      ].join('\n'))
+      const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, a], { env: { ...ENV, HOME: home }, encoding: 'utf8' })
+      const found = r.stdout.split('\n').filter((line) => line.includes(': 경로: '))
+      assert.deepEqual(found.map((line) => /경로: (?:폴더 )?`([^`]+)`/.exec(line)?.[1]), ['src/net/experiments/', '~/tools/gone.ts', '/Users/nonexistent-orch-lint/gone/'], r.stdout)
+      assert.match(found[0], /spec-a\.md:1: 경로: 폴더 `src\/net\/experiments\/` 가 저장소에 없다/)
+      assert.match(found[1], /spec-a\.md:2: 경로: `~\/tools\/gone\.ts` 가 디스크에 없다/)
+      // 경고라 띄우기를 막지 않는다. 반환 자리는 「인계」 가 따로 본다
+      assert.doesNotMatch(r.stdout, /from-workers\/pending\/a\/` 가 디스크/, r.stdout)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
   test('담당 경로에 맞는 파일이 없으면 경로 경고를 내고, 있는 파일과 glob, 조각 폴더, 자리표시는 조용하다', () => {
     const missingAbs = join(tmp, 'nowhere', 'gone.md')
     const a = spec(
@@ -560,6 +590,31 @@ describe('지시서 검사', () => {
     assert.match(r.stderr, /경로 경고 0건/)
     const plain = write(join(specs, 'spec-plain.md'), `# 제목\n보드 항목 id: \`326-eval-resume\`\n${SELECTED}\n${BRANCH}\n${NO_LOOP}\n`)
     assert.deepEqual(lint([plain]), { code: 0, stdout: '' })
+  })
+
+  test('공통 지시서 사본이 옛 handoff/ 자리를 적으면 줄마다 인계 오류로 띄우기를 막고, 새 자리로 바꾸면 통과한다', () => {
+    const a = spec('spec-a', '담당: `src/a/**`')
+    const common = join(specs, 'spec-common.md')
+    write(common, [
+      '## 공통 규칙',
+      '- 코디네이터가 읽을 파일만 `orch paths root` 아래 `handoff/` 에 둔다.',
+      '- PR 을 못 열면 본문을 `handoff/pending/<워크트리 이름>/` 에 둔다.',
+      // 다른 낱말에 붙은 handoff/ 와 handoff-path 표지 이름, 코드 블록 안 예시는 보지 않는다
+      '- 두 맥 인계는 `board-handoff/` 와 상관없다. <!-- orch-rule: handoff-path -->',
+      '```',
+      'handoff/pending/example/',
+      '```',
+      '',
+    ].join('\n'))
+    const blocked = run(['--repo', repo, a])
+    assert.equal(blocked.code, 1, blocked.stdout)
+    const found = blocked.stdout.split('\n').filter((line) => line.includes(': 인계: '))
+    assert.deepEqual(found.map((line) => /spec-common\.md:(\d+):/.exec(line)?.[1]), ['2', '3'], blocked.stdout)
+    assert.match(found[0], /옛 `handoff\/` 자리를 가리킨다.*orch spec sync-common --apply/)
+    write(common, readFileSync(common, 'utf8').replaceAll('`handoff/', '`from-workers/'))
+    const fixed = run(['--repo', repo, a])
+    assert.equal(fixed.code, 0, fixed.stdout)
+    assert.doesNotMatch(fixed.stdout, /인계:/)
   })
 
   test('공통 지시서의 백틱 명령 속 절대경로와 홈 경로가 없으면 경로 경고를 내고, 있는 경로와 자리표시는 조용하다', () => {
@@ -1058,10 +1113,29 @@ describe('지시서 검사', () => {
   })
 
   test('PR 흐름 허락이 있으면 통과하고, PR 을 연다고 적어도 완료 보고 경고를 내지 않는다', () => {
-    const file = workSpec('opens-ready', '[push, pr-create, review-comment]', { done: ['- PR 을 연다.'] })
+    const file = workSpec('opens-ready', '[push, pr-create, review-comment]', { done: ['- PR 을 연다.', '- PR 이 MERGED 인 것을 확인한다.'] })
     const result = lint([file])
     assert.equal(result.code, 0, result.stdout)
     assert.equal(result.stdout, '')
+  })
+
+  test('완료 기준이 열린 PR 에서 끝나고 사람 머지 표시가 없으면 완료 시점 경고를 내고, MERGED 확인이나 사람 머지 표시가 있으면 조용하다', () => {
+    const PERMS = '[push, pr-create, review-comment]'
+    const open = workSpec('open-only', PERMS, { done: ['- PR 을 Ready 로 열고 merge_ready 를 보낸다.'] })
+    const opened = lint([open])
+    assert.equal(opened.code, 0, opened.stdout)
+    assert.match(opened.stdout, /^open-only\.md:16: 완료 시점: 완료 기준이 PR 을 여는 데서 끝나고 .*merge\.by: human.*MERGED 확인을 적는다$/m)
+    assert.equal(count(opened.stdout, '완료 시점:'), 1, opened.stdout)
+    // 머지 확인 문장, 줄 형식의 사람 머지 문장, 프론트매터 merge.by: human 은 조용하다
+    for (const done of [['- PR 을 열고 머지된 것을 확인한다.'], ['- PR 을 연다.', '- 머지까지 맡는다.']]) {
+      const quiet = workSpec('merged-done', PERMS, { done })
+      assert.doesNotMatch(lint([quiet]).stdout, /완료 시점:/, done.join(' '))
+    }
+    const legacy = spec('spec-human', '허락: push 와 PR 생성(base main)은 사용자가 허락했다.\n머지는 사람이 한다.\n## 완료 기준\n- PR 을 연다.')
+    assert.doesNotMatch(lint([legacy]).stdout, /완료 시점:/)
+    const human = write(join(specs, 'human.md'), readFileSync(open, 'utf8').replace('loop: {none: 테스트}', 'loop: {none: 테스트}\nmerge: {by: human}'))
+    rmSync(open)
+    assert.doesNotMatch(lint([human]).stdout, /완료 시점:/)
   })
 
   test('PR 을 열지 않는 work 지시서는 빈 permissions 를 막지 않고 완료 보고 경고는 유지한다', () => {

@@ -1,0 +1,1 @@
+- 공통 지시서 사본이 옛 `handoff/` 자리를 적으면 spec-lint 가 줄마다 인계 오류로 띄우기를 막고 `orch spec sync-common --apply` 를 안내한다.

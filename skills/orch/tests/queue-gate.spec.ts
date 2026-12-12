@@ -170,9 +170,9 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     writeFileSync(join(c.tmp, '.orch', 'specs', 'spec-hold.md'), '브랜치: `feat`\n머지 보류: 지시서 이유\n')
     const board = join(c.tmp, 'board.json')
     writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({ finish: { board } }))
-    writeFileSync(board, JSON.stringify({ items: [{ id: 'job', status: 'doing', pr: '#1', next: ['머지 보류 보드 이유'] }] }))
+    writeFileSync(board, JSON.stringify({ items: [{ id: 'job', status: 'doing', pr: '#1', next: ['머지 보류: 보드 이유'] }] }))
     const state = { '1': pr({ body: `${BODY}\n- 머지 보류: 본문 이유\n` }) }
-    const reasons = ['지시서 이유', '본문 이유', '보드 보류: 머지 보류 보드 이유']
+    const reasons = ['지시서 이유', '본문 이유', '보드 보류: 머지 보류: 보드 이유']
     const g = await gate(c, state, 0)
     assert.equal(g.code, 0, both(g))
     assert.deepEqual(g.stdout.split('\n').filter((line) => line.startsWith('HOLD ')), reasons.map((reason) => `HOLD ${reason}`))
@@ -190,10 +190,10 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     const c = setup(t)
     const board = join(c.tmp, 'board.json')
     writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({ finish: { board } }))
-    writeFileSync(board, JSON.stringify({ items: [{ id: 'job', status: 'doing', branch: 'feat', next: ['머지 보류 확인 대기'] }] }))
+    writeFileSync(board, JSON.stringify({ items: [{ id: 'job', status: 'doing', branch: 'feat', next: ['머지 보류: 확인 대기'] }] }))
     const q = await queue(c, { '1': pr() }, 0)
     assert.equal(q.code, 1, both(q))
-    assert.match(q.stdout, /^GATE-HOLD 보드 보류: 머지 보류 확인 대기$/m)
+    assert.match(q.stdout, /^GATE-HOLD 보드 보류: 머지 보류: 확인 대기$/m)
     assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), /pr merge/)
   })
 
