@@ -592,6 +592,31 @@ describe('지시서 검사', () => {
     assert.deepEqual(lint([plain]), { code: 0, stdout: '' })
   })
 
+  test('공통 지시서 사본이 옛 handoff/ 자리를 적으면 줄마다 인계 오류로 띄우기를 막고, 새 자리로 바꾸면 통과한다', () => {
+    const a = spec('spec-a', '담당: `src/a/**`')
+    const common = join(specs, 'spec-common.md')
+    write(common, [
+      '## 공통 규칙',
+      '- 코디네이터가 읽을 파일만 `orch paths root` 아래 `handoff/` 에 둔다.',
+      '- PR 을 못 열면 본문을 `handoff/pending/<워크트리 이름>/` 에 둔다.',
+      // 다른 낱말에 붙은 handoff/ 와 handoff-path 표지 이름, 코드 블록 안 예시는 보지 않는다
+      '- 두 맥 인계는 `board-handoff/` 와 상관없다. <!-- orch-rule: handoff-path -->',
+      '```',
+      'handoff/pending/example/',
+      '```',
+      '',
+    ].join('\n'))
+    const blocked = run(['--repo', repo, a])
+    assert.equal(blocked.code, 1, blocked.stdout)
+    const found = blocked.stdout.split('\n').filter((line) => line.includes(': 인계: '))
+    assert.deepEqual(found.map((line) => /spec-common\.md:(\d+):/.exec(line)?.[1]), ['2', '3'], blocked.stdout)
+    assert.match(found[0], /옛 `handoff\/` 자리를 가리킨다.*orch spec sync-common --apply/)
+    write(common, readFileSync(common, 'utf8').replaceAll('`handoff/', '`from-workers/'))
+    const fixed = run(['--repo', repo, a])
+    assert.equal(fixed.code, 0, fixed.stdout)
+    assert.doesNotMatch(fixed.stdout, /인계:/)
+  })
+
   test('공통 지시서의 백틱 명령 속 절대경로와 홈 경로가 없으면 경로 경고를 내고, 있는 경로와 자리표시는 조용하다', () => {
     const a = spec('spec-a', '담당: `src/a/**`')
     const home = realpathSync(mkdtempSync(join(tmpdir(), 'spec-lint-home-')))

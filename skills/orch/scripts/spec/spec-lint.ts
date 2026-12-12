@@ -120,6 +120,8 @@
 //                 꼴 안의 경로라도 이미 있는 파일이고, 지시서 자신의 반환 자리(`pending/<자기 워크트리 이름>/`, `pr-<머리의 pr>/`) 밖이고,
 //                 `재개` 절 밖이면 코디네이터가 준 입력으로 보고 오류를 내며 specs/<지시서 이름>/ 를 안내한다. worker 가 돌려줄 파일은 띄우기 전에 없다.
 //                 꼴과 지우는 때는 references/overlay.md 「orch 작업 폴더」 표가 소유한다. 꼴 밖 파일이 정리되지 않고 쌓였다(2026-11-24). 오류다
+//                 지시서 폴더의 spec-common.md 가 코드 블록 밖에서 옛 handoff/ 를 적어도 줄마다 오류를 내고 `orch spec sync-common --apply` 를 안내한다.
+//                 PR 허락이 없는 worker 가 사본대로 handoff/pending/ 에 둔 본문을 worker-report 가 거절했다(후보 spec-common-handoff-path)
 //     첨부        `$(orch paths root)/specs/...` 로 적은 지시서 첨부. worker 사본 복사기가 셸 치환을 풀지 못한다. `.orch/specs/<지시서 이름>/` 나
 //                 절대경로로 적는다. 오류다
 //     자료        `.orch/data/<x>` 나 `$(orch paths root)/data/<x>` 의 x 가 지시서의 `보드 항목 id` 가 아니다. data 는 보드 항목을
@@ -169,7 +171,7 @@
 // 짧은 출력(진입점의 orch spec lint, lib/output.ts): 막을 발견은 `SPEC-ERROR <줄>`, 경고는 `SPEC-WARN <줄>` 이다. stderr 의 요약은 그대로다.
 // 종료 코드:
 //     0  막을 발견이 없다(경로, 공통, 임시, 제목, 보드, 완료, 완료 보고, PR 여부, 머지 보류, Grok 경고는 있을 수 있다)
-//     1  겹침, 코디네이터, 소유, 없음, 금지, 선택, 루프, 단계, 원격, 허락, 보드(id 설명 경고 제외), 전환(설정을 켠 저장소의 새 지시서), 오버레이 중 하나 이상
+//     1  겹침, 코디네이터, 소유, 없음, 금지, 선택, 루프, 단계, 원격, 허락, 인계(공통 지시서 사본 포함), 첨부, 자료, 보드(id 설명 경고 제외), 전환(설정을 켠 저장소의 새 지시서), 오버레이 중 하나 이상
 //     2  사용법 오류, 또는 저장소, 지시서, origin/<base>, config.json 을 읽지 못했다.
 //        --overlay 없이 orch 작업 폴더를 옮기기 전에 돌려도 2 다(lib/paths.ts 머리 주석의 「옛 구조」)
 //
@@ -241,6 +243,8 @@ const BODY_NAME = /(?:^|[\s`'"(/=])((?:pr[-_]?body|pr[-_]?description|body)\.md)
 const BODY_HINT = '고정된 공용 이름이라 다른 작업의 PR 본문과 섞인다. 파일 이름에 작업(워크트리) 이름을 넣는다(예: pr-body-<워크트리 이름>.md)'
 // 옛 handoff/ 아래 경로. 접두와 꼴에 상관없이 오류다(아무도 읽지 않는다)
 const HANDOFF_PATH = /(?<![\w-])handoff\/((?:<[^>\n]*>|[^\s`'"()<])+)/g
+// 공통 지시서 사본에서 옛 handoff/ 자리를 적은 줄. orch-doctor 의 HANDOFF-RETIRED 와 같은 꼴이다
+const HANDOFF_RETIRED = /(?<![\w-])handoff\//
 // worker 반환 자리 from-workers/ 아래 경로. 두 꼴(`pr-<번호>/`, `pending/`)은 이름 자리표시(`<PR 번호>`, `<번호>`, `<N>`)도 받는다
 const FROM_WORKERS_PATH = /(?<![\w-])from-workers\/((?:<[^>\n]*>|[^\s`'"()<])+)/g
 // 지시서 첨부를 셸 치환으로 적은 경로. worker 사본 복사기(lib/worker-spec-copy.ts)가 풀지 못한다
@@ -724,13 +728,29 @@ function commonRefWarnings(spec: Spec): string[] {
   return found
 }
 
-// 머리 주석의 「공통」. 지시서 폴더마다 한 번 본다
-function staleCommon(specs: string[], repoRoot: string): string[] {
+// 머리 주석의 「인계」 가운데 공통 지시서 사본 몫. 코드 블록 밖에서 옛 handoff/ 자리를 적은 줄마다 하나씩 낸다
+function commonHandoff(common: string, text: string, fromWorkers: string): string[] {
+  const found: string[] = []
+  for (const [index, line] of outsideFences(splitLines(text)).entries()) {
+    if (!HANDOFF_RETIRED.test(line)) continue
+    found.push(`${common}:${index + 1}: 인계: 공통 지시서가 옛 \`handoff/\` 자리를 가리킨다. 아무도 읽지 않아 worker 가 그대로 둔 파일이 코디네이터에게 닿지 않는다. ` +
+      `\`orch spec sync-common --apply\` 로 새 틀을 받는다(worker 가 돌려줄 파일은 \`${fromWorkers}/\`)`)
+  }
+  return found
+}
+
+// 머리 주석의 「공통」. 지시서 폴더마다 한 번 본다. 옛 인계 자리는 막을 발견이라 errors 로 낸다
+function staleCommon(specs: string[], repoRoot: string): { errors: string[]; warnings: string[] } {
+  const errors: string[] = []
+  for (const dir of new Set(specs.map((s) => dirname(normalize(s))))) {
+    const common = join(dir, COMMON)
+    if (isFile(common)) errors.push(...commonHandoff(common, readFileSync(common, 'utf8'), join(orchDir(repoRoot), 'from-workers')))
+  }
   let template: Map<string, RuleBody>
   try {
     template = ruleBodies(readFileSync(TEMPLATE, 'utf8'))
   } catch {
-    return []
+    return { errors, warnings: [] }
   }
   const required = [...template.keys()].filter((name) => !Object.hasOwn(CONDITIONAL_RULES, name) || CONDITIONAL_RULES[name](repoRoot))
   const found: string[] = []
@@ -760,7 +780,7 @@ function staleCommon(specs: string[], repoRoot: string): string[] {
       }
     }
   }
-  return found
+  return { errors, warnings: found }
 }
 
 // 백틱 한 덩이에서 디스크에 없는 절대경로와 홈 경로. 명령이면 낱말마다 본다.
@@ -1198,7 +1218,9 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
       }
     })
   }
-  warnings.push(...staleCommon(specs, repo.root))
+  const common = staleCommon(specs, repo.root)
+  errors.push(...common.errors)
+  warnings.push(...common.warnings)
   return { errors, warnings }
 }
 
