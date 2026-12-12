@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { blocksMerge, blocksReady, CONDITIONS, judgeReadiness, matchBoardItems, reviewQuotaHit } from '../scripts/core/merge-readiness.ts'
+import { blocksMerge, blocksReady, CONDITIONS, judgeReadiness, matchBoardItems, reviewQuotaHit, reviewQuotaReset } from '../scripts/core/merge-readiness.ts'
 import { waitText } from '../../../extensions/work-board/hooks/register.js'
 import type { FactValues, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from '../scripts/core/merge-readiness.ts'
 
@@ -417,4 +417,18 @@ test('한도 문구는 대소문자를 가리지 않고 찾는다', () => {
   assert.ok(reviewQuotaHit('Claude AI usage limit reached|1765400000'))
   assert.ok(reviewQuotaHit('WEEKLY LIMIT REACHED ∙ resets Mon'))
   assert.ok(!reviewQuotaHit('Error: review found blocking issues'))
+})
+
+test('한도 이름이 끼어 있는 실제 로그 문구와 굽은 따옴표도 한도로 본다', () => {
+  assert.ok(reviewQuotaHit("You've hit your weekly limit · resets 6am"))
+  assert.ok(reviewQuotaHit('You\u2019ve hit your 5-hour limit'))
+  assert.ok(reviewQuotaHit("you've hit your limit"))
+  assert.ok(!reviewQuotaHit('You have hit the target'))
+})
+
+test('초기화 시각은 한도 문구가 든 줄에서만 읽는다', () => {
+  assert.equal(reviewQuotaReset("git reset --hard\nYou've hit your weekly limit · resets 6am\n"), '6am')
+  assert.equal(reviewQuotaReset('Claude AI usage limit reached | resets at 3pm (Asia/Seoul)'), '3pm (Asia/Seoul)')
+  assert.equal(reviewQuotaReset('usage limit reached'), null)
+  assert.equal(reviewQuotaReset('resets 6am'), null)
 })
