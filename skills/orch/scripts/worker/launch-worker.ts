@@ -229,7 +229,7 @@ import { candidateOverrideOf, modelPolicies, pinnedSelection, riskyWord, selecti
 import { limitRowOf, readSelectionTable } from '../lib/limit-table.ts'
 import { launchLimits, type LimitReading } from '../lib/launch-limits.ts'
 import { recordLimitCycles } from '../lib/limit-cycles.ts'
-import { admitLaunch, deferLaunch, type LaunchRequest } from '../lib/launch-queue.ts'
+import { admitLaunch, deferLaunch, START_CALL, type LaunchRequest } from '../lib/launch-queue.ts'
 import type { WorkerLease } from '../lib/machine-capacity.ts'
 import { releaseRelaunch } from '../lib/relaunch-hold.ts'
 import { chooseWithinLimits, refusalLines } from '../core/model-limits.ts'
@@ -1687,6 +1687,8 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
         if (limitOverride && decided.accountsChanged()) return accountChanged()
       }
       admission.lease?.starting()
+      // 대기열 루프가 판정 줄 없이 끝난 실행에서 이 워크트리의 dispatch 를 조회하는 표지다(loop/steps/launch-queue.ts 의 「판정 줄 없는 끝」)
+      err(`${START_CALL} ${worktree}`)
       let result = await call(['orchestration', 'worker-start', ...args, '--json'], LONG_MS)
       // worktree list 에 보인 직후에도 Orca 가 그 워크트리를 아직 고르지 못해 selector_not_found 로 끝나는 일이 있다.
       // 그 오류만 한 번 다시 부른다. 다른 오류는 다시 불러도 같은 결과라 그대로 멈춘다.

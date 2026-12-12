@@ -10,7 +10,9 @@ import { admitLaunch, deferLaunch, dropLaunchWait, dropLaunchWaitsOfItem, editLa
 import { reserveWorker } from '../scripts/lib/machine-capacity.ts'
 import { runAsync, scriptCommand } from '../scripts/lib/proc.ts'
 import { acquireQueueLock, releaseQueueLock } from '../scripts/lib/queue-lock.ts'
-import { failureText, retryLaunchWaits } from '../scripts/loop/steps/launch-queue.ts'
+import { exitText, failureText, retryLaunchWaits, startCallWorktree } from '../scripts/loop/steps/launch-queue.ts'
+import { launchHistory } from '../scripts/lib/launch-history.ts'
+import { readLaunch } from '../scripts/lib/launched.ts'
 
 let root: string
 let repo: string
@@ -345,4 +347,92 @@ test('대기 중 띄우기 실패 알림은 경고 줄 뒤에 묻힌 거부 이�
   // 거부 이유 줄이 없으면 예전처럼 출력 끝을 보이고, 출력이 없으면 종료 코드를 보인다
   assert.equal(failureText({ code: 1, stdout: 'a', stderr: 'b', timedOut: false }), 'a\nb')
   assert.equal(failureText({ code: 7, stdout: '', stderr: '', timedOut: false }), '종료 코드 7')
+})
+
+// 판정 줄 없이 끝난 실행: worker-start 직전 표지가 있으면 그 워크트리의 dispatch 를 worker 목록에서 찾는다
+const interrupted = (worktree: string, extra = '') => ({
+  code: 143, stdout: '', timedOut: false,
+  stderr: `STALE-BUNDLE 0.306.0 번들로 실행한다\nOrca 가 워크트리를 알아보기까지 0초 기다렸다\nLAUNCH-START-CALL ${worktree}\n${extra}`,
+})
+const liveRow = (worktree: string, status = 'running') => ({
+  dispatchId: 'ctx_live', taskId: 'task_live', dispatchStatus: status, workerState: 'working',
+  agentTerminalHandle: 'term_live', runId: 'run_a', resource: { worktreeId: `repo::${worktree}`, ownershipState: 'owned' },
+})
+
+test('worker-start 중 끊긴 실행이라도 그 워크트리에 살아 있는 dispatch 가 있으면 시작됨으로 알리고 종료 코드와 신호를 기록한다', async () => {
+  const waiting = await admitLaunch(repo, request('cut'))
+  assert.ok('id' in waiting)
+  process.env.ORCH_CAPACITY_FORCE = 'open'
+  const worktree = join(root, 'wt-cut')
+  mkdirSync(worktree)
+  const notices: string[] = []
+  await retryLaunchWaits(repo, 'run_a', {
+    notify: (_run, kind, text) => { notices.push(`${kind} ${text}`); return { ok: true, id: 'sent' } },
+    replay: async () => interrupted(worktree),
+    workers: () => ({ ok: true, rows: [liveRow(worktree)] }),
+  })
+  assert.equal(notices.length, 1)
+  assert.match(notices[0], /^LAUNCH-WAIT-STARTED /)
+  assert.match(notices[0], new RegExp(`LAUNCHED ctx_live term_live ${worktree}`))
+  assert.match(notices[0], /종료 코드 143\(신호 SIGTERM\)/)
+  assert.deepEqual(launchWaits(repo), [])
+  const history = launchHistory(repo)
+  assert.equal(history.length, 1)
+  assert.equal(history[0].dispatch, 'ctx_live')
+  assert.equal(history[0].worktree, worktree)
+  assert.deepEqual(history[0].interrupted, { code: 143, signal: 'SIGTERM', timed_out: false })
+  assert.equal(readLaunch(repo, 'ctx_live')?.terminal, 'term_live')
+})
+
+test('worker-start 중 끊긴 실행의 워크트리에 살아 있는 dispatch 가 없거나 목록을 못 읽으면 결과 모름으로 알린다', async () => {
+  const worktree = join(root, 'wt-gone')
+  for (const workers of [
+    () => ({ ok: true as const, rows: [liveRow(worktree, 'failed')] }),
+    () => ({ ok: false as const, error: 'Orca 응답 없음' }),
+  ]) {
+    process.env.ORCH_CAPACITY_FORCE = 'cpu'
+    await admitLaunch(repo, request('gone'))
+    process.env.ORCH_CAPACITY_FORCE = 'open'
+    const notices: string[] = []
+    await retryLaunchWaits(repo, 'run_a', {
+      notify: (_run, kind, text) => { notices.push(`${kind} ${text}`); return { ok: true, id: 'sent' } },
+      replay: async () => interrupted(worktree),
+      workers,
+    })
+    assert.equal(notices.length, 1)
+    assert.match(notices[0], /^LAUNCH-WAIT-UNKNOWN .*종료 코드 143\(신호 SIGTERM\)/s)
+  }
+  assert.deepEqual(launchHistory(repo), [])
+})
+
+test('worker-start 를 부르기 전에 멈췄거나, 거부 줄이나 worker-start 실패 줄이 있고 살아 있는 dispatch 가 없으면 실패로 알린다', async () => {
+  const worktree = join(root, 'wt-refused')
+  let listed = 0
+  for (const result of [
+    { code: 1, stdout: '', stderr: '워크트리가 없다: /x', timedOut: false },
+    interrupted(worktree, '거부: 이 워크트리에 터미널이 남아 있다'),
+    { ...interrupted(worktree), stdout: 'REFUSED 계정 한도가 찼다' },
+    { ...interrupted(worktree), code: 1, stdout: 'START-FAIL worker-start 오류: fixture_stop' },
+  ]) {
+    process.env.ORCH_CAPACITY_FORCE = 'cpu'
+    await admitLaunch(repo, request('refused'))
+    process.env.ORCH_CAPACITY_FORCE = 'open'
+    const notices: string[] = []
+    await retryLaunchWaits(repo, 'run_a', {
+      notify: (_run, kind) => { notices.push(kind); return { ok: true, id: 'sent' } },
+      replay: async () => result,
+      workers: () => { listed++; return { ok: true, rows: [] } },
+    })
+    assert.deepEqual(notices, ['LAUNCH-WAIT-FAILED'])
+  }
+  // 표지가 없는 첫 경우는 worker 목록을 읽지 않는다
+  assert.equal(listed, 3)
+})
+
+test('종료 코드 문구는 신호로 끝난 코드에 신호 이름을, 시간 초과에 그 사실을 붙인다', () => {
+  assert.equal(exitText({ code: 1, stdout: '', stderr: '', timedOut: false }), '종료 코드 1')
+  assert.equal(exitText({ code: 137, stdout: '', stderr: '', timedOut: false }), '종료 코드 137(신호 SIGKILL)')
+  assert.equal(exitText({ code: 124, stdout: '', stderr: '', timedOut: true }), '종료 코드 124(시간 초과로 끝냄)')
+  assert.equal(startCallWorktree({ code: 1, stdout: '', stderr: 'a\nLAUNCH-START-CALL /w/1\nb', timedOut: false }), '/w/1')
+  assert.equal(startCallWorktree({ code: 1, stdout: '', stderr: 'a', timedOut: false }), null)
 })

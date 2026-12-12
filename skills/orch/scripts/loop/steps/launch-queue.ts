@@ -9,17 +9,27 @@
 // 30분 알림        LAUNCH-WAIT-LONG 둘째 줄에 막는 것(이 저장소의 앞 요청이나 마지막으로 뜨지 못한 이유)을 적는다.
 // 실패 알림        LAUNCH-WAIT-FAILED 는 거부 이유 줄(`거부: `, `REFUSED `, `...-REFUSED `)을 맨 앞에 두고 출력 끝을 그 뒤에 붙인다.
 //                  경고 줄로 끝나는 출력의 끝만 보이면 원인이 묻힌다.
+// 판정 줄 없는 끝  실행이 LAUNCHED 같은 판정 줄 없이 끝났어도 worker-start 를 부르기 직전의 표지(START_CALL)가 있으면 이미 떴을 수 있다.
+//                  표지의 워크트리에 살아 있는 dispatch 가 Run 의 worker 목록에 있으면 LAUNCH-WAIT-STARTED 로 알리고, 띄우기 기록이 없으면
+//                  그 행으로 기록(lib/launched.ts, lib/launch-history.ts)을 남긴다. 끊긴 원인은 모르므로 종료 코드와 신호를 함께 적는다.
+//                  dispatch 가 없거나 목록을 읽지 못하면, 거부 이유 줄이나 worker-start 실패 줄(START-FAIL)이 있을 때만 실패이고 없으면 LAUNCH-WAIT-UNKNOWN 이다.
+//                  표지가 없으면 worker-start 전에 멈춘 것이라 지금처럼 실패다. 보드 항목 연결은 하지 않는다.
 // 알림 방식        LAUNCH-WAIT-LONG 과 LAUNCH-WAIT-STARTED 는 DIGEST 로 모으고(lib/notice-digest.ts), 실패와 결과 모름은 바로 보낸다.
+import { constants } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { git } from '../../lib/git.ts'
 import { handoffHold } from '../../lib/handoff-hold.ts'
-import { editLaunchWaits, launchClaimActive, launchWaits, nextLaunchWait, publishLaunchTurn, REPLAY_ID, WAIT_NOTICE_MS, type LaunchWait } from '../../lib/launch-queue.ts'
+import { launchHistory, recordHistory } from '../../lib/launch-history.ts'
+import { editLaunchWaits, launchClaimActive, launchWaits, nextLaunchWait, publishLaunchTurn, REPLAY_ID, START_CALL, WAIT_NOTICE_MS, type LaunchWait } from '../../lib/launch-queue.ts'
+import { readLaunch, recordLaunch } from '../../lib/launched.ts'
 import { TURN_BUSY_MS } from '../../lib/launch-turn.ts'
 import { describe, observe } from '../../lib/machine-capacity.ts'
 import { growIntervalSec } from '../../lib/machine-config.ts'
 import { pathOf } from '../../lib/paths.ts'
 import { runAsync, scriptCommand, type RunResult } from '../../lib/proc.ts'
 import { acquireQueueLock, releaseQueueLock } from '../../lib/queue-lock.ts'
+import { LIVE_DISPATCH, workerFor, workerRows } from '../../lib/workers.ts'
 import { deliverNotice, notifyRun } from '../../lib/run-notice.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { log, oneLine } from './shared.ts'
@@ -47,6 +57,74 @@ export function failureText(result: RunResult): string {
   const room = FAILURE_TEXT_MAX - reasons.length - 2
   return room > 0 ? `${reasons}\n\n${output.slice(-room)}` : reasons
 }
+
+// 종료 코드를 사람이 읽는 말로 적는다. 128 보다 크면 셸 규칙(128 + 신호 번호)대로 신호 이름을 함께 적는다(lib/proc.ts 의 signalCode)
+export function exitText(result: RunResult): string {
+  if (result.timedOut) return `종료 코드 ${result.code}(시간 초과로 끝냄)`
+  const signal = exitSignal(result.code)
+  return signal ? `종료 코드 ${result.code}(신호 ${signal})` : `종료 코드 ${result.code}`
+}
+
+function exitSignal(code: number): string | null {
+  if (code <= 128) return null
+  return Object.entries(constants.signals).find(([, number]) => number === code - 128)?.[0] ?? null
+}
+
+// 판정 줄 없이 끝난 실행이 worker-start 를 부르기 직전에 남긴 워크트리. 표지가 없으면 null
+export function startCallWorktree(result: RunResult): string | null {
+  const prefix = `${START_CALL} `
+  const line = `${result.stdout}\n${result.stderr}`.split('\n').filter((entry) => entry.startsWith(prefix)).at(-1)
+  return line ? line.slice(prefix.length).trim() || null : null
+}
+
+type Rows = ReturnType<typeof workerRows>
+type Json = Record<string, unknown>
+const text = (value: unknown): string | null => typeof value === 'string' && value ? value : null
+
+// 판정 줄 없이 끝났지만 worker-start 까지 간 실행의 결과를 worker 목록으로 정한다(머리 주석의 「판정 줄 없는 끝」)
+function probeStarted(repo: string, run: string, row: LaunchWait, result: RunResult, worktree: string, rows: Rows): { kind: string; text: string } | null {
+  const exit = exitText(result)
+  const reasons = failureText(result)
+  // worker-start 가 실패를 답한 실행(START-FAIL)은 끊긴 것이 아니다. 거부 줄과 같이 dispatch 가 없으면 실패다
+  const refused = `${result.stdout}\n${result.stderr}`.split('\n').some((line) => REASON_LINE.test(line) || line.startsWith('START-FAIL '))
+  if (!rows.ok) {
+    return refused ? null : { kind: 'LAUNCH-WAIT-UNKNOWN', text: `실행이 판정 줄 없이 끝났다(${exit}). worker 목록을 읽지 못해(${rows.error}) ${worktree} 에 떴는지 모른다. worker 목록에서 시작 여부를 확인한다.\n\n${reasons}` }
+  }
+  const found = workerFor(rows.rows, worktree)
+  if (!found || !LIVE_DISPATCH.has(String(found.dispatchStatus)) || !text(found.dispatchId)) {
+    return refused ? null : { kind: 'LAUNCH-WAIT-UNKNOWN', text: `실행이 판정 줄 없이 끝났다(${exit}). ${worktree} 에 살아 있는 dispatch 가 아직 없다. 늦게 뜰 수 있으니 worker 목록에서 확인한 뒤 다시 띄운다.\n\n${reasons}` }
+  }
+  const dispatch = text(found.dispatchId) as string
+  const recorded = recordFound(repo, run, row, found, worktree, result)
+  return {
+    kind: 'LAUNCH-WAIT-STARTED',
+    text: `LAUNCHED ${dispatch} ${text(found.agentTerminalHandle) ?? '-'} ${worktree}\n` +
+      `실행은 판정 줄 없이 끝났지만(${exit}) 이 워크트리에 살아 있는 dispatch 가 있다. 다시 띄우지 않는다. ` +
+      `${recorded}. 보드 항목 연결은 하지 않았으니 orch board list 로 확인한다`,
+  }
+}
+
+// 찾은 dispatch 의 띄우기 기록을 남긴다. 이미 있으면 그대로 둔다. 기록에 실패해도 시작됨 알림은 보낸다
+function recordFound(repo: string, run: string, row: LaunchWait, found: Json, worktree: string, result: RunResult): string {
+  const dispatch = text(found.dispatchId) as string
+  try {
+    if (readLaunch(repo, dispatch) || launchHistory(repo).some((entry) => entry.dispatch === dispatch)) return '띄우기 기록은 이미 있다'
+    const head = git(worktree, ['symbolic-ref', '--short', 'HEAD'])
+    const launch = {
+      dispatch, task: text(found.taskId), terminal: text(found.agentTerminalHandle), worktree,
+      run: text(found.runId) ?? run, spec: row.spec, branch: head.code === 0 ? head.stdout.trim() || null : null,
+    }
+    recordLaunch(repo, launch)
+    recordHistory(repo, {
+      ...launch, at: new Date().toISOString(), title: null, row: null, retry_of: null,
+      interrupted: { code: result.code, signal: exitSignal(result.code), timed_out: result.timedOut },
+    })
+    return '띄우기 기록에 종료 코드와 함께 남겼다'
+  } catch (e) {
+    return `띄우기 기록을 남기지 못했다(${oneLine(e)})`
+  }
+}
+
 const unknownOutcome = {
   kind: 'LAUNCH-WAIT-UNKNOWN',
   text: '앞 실행의 결과를 받지 못했다. worker 목록에서 시작 여부를 확인한다.',
@@ -78,7 +156,7 @@ function blocker(row: LaunchWait, rows: LaunchWait[]): string {
 export async function retryLaunchWaits(
   repo: string,
   run: string,
-  deps: { replay?: typeof replay; observe?: typeof observe; notify?: typeof notifyRun; now?: () => number; sleep?: (ms: number) => Promise<void> } = {},
+  deps: { replay?: typeof replay; observe?: typeof observe; notify?: typeof notifyRun; now?: () => number; sleep?: (ms: number) => Promise<void>; workers?: (run: string) => Rows } = {},
 ): Promise<void> {
   const clock = deps.now ?? Date.now
   const waits = launchWaits(repo)
@@ -128,9 +206,14 @@ export async function retryLaunchWaits(
       kind: verdict ? 'LAUNCH-WAIT-STARTED' : 'LAUNCH-WAIT-FAILED',
       text: verdict ?? failureText(result),
     }
-    if (!verdict && result.timedOut && current.claimedAt !== undefined) outcome = unknownOutcome
+    const worktree = verdict ? null : startCallWorktree(result)
+    const probed = worktree ? probeStarted(repo, run, current, result, worktree, (deps.workers ?? workerRows)(run)) : null
+    if (probed) {
+      outcome = probed
+      log(`${probed.kind} ${row.id} ${worktree} ${exitText(result)}`)
+    } else if (!verdict && result.timedOut && current.claimedAt !== undefined) outcome = unknownOutcome
     await settle(row, outcome)
-    return verdict || current.claimedAt !== undefined ? 'started' : 'failed'
+    return verdict || probed || current.claimedAt !== undefined ? 'started' : 'failed'
   }
   // 띄운 실행이 자리를 받을 때까지(선점하거나 끝날 때까지) 기다린다
   const launch = async (row: LaunchWait, running: Map<string, Promise<Attempt>>): Promise<Attempt> => {
