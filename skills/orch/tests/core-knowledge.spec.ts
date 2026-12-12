@@ -1,7 +1,7 @@
-// 지식 후보 파일의 꼴과 같은 후보 판정, 상태 전이(core/knowledge.ts)를 본다(스펙 REQ2, REQ5).
+// 지식 후보 파일의 꼴과 같은 후보 판정, 상태 전이, 오래된 쪽 판정(core/knowledge.ts)을 본다(스펙 REQ2, REQ5, REQ11).
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { canSet, compareIds, decideAdd, factBlocks, factLine, freeId, idBase, keepFacts, keyOf, parse, parseReplySummary, parseSearchTsv, render, replyOutcome, statusAfterMerge, statusOf, textProblem, withFact, withMemo } from '../scripts/core/knowledge.ts'
+import { canSet, compareIds, decideAdd, factBlocks, factLine, fixBlocked, freeId, idBase, isStale, keepFacts, keyOf, parse, parseReplySummary, parseSearchTsv, render, replyOutcome, statusAfterMerge, statusOf, textProblem, withFact, withMemo } from '../scripts/core/knowledge.ts'
 
 function candidate(id: string, head: Record<string, string>) {
   const c = parse(render(head, [{ date: '2026-12-12', fact: '사실', source: 's', from: '코디네이터' }]), id)
@@ -143,5 +143,26 @@ describe('묶음과 회신 꼴', () => {
     const kept = keepFacts(c, 1)
     assert.match(kept, /하나/)
     assert.doesNotMatch(kept, /둘|메모/)
+  })
+})
+
+describe('오래된 쪽 판정', () => {
+  test('마지막 확인에서 지난 날수가 기준보다 크면 오래된 쪽이고, 같거나 작으면 아니다', () => {
+    assert.equal(isStale('2026-12-12', '2025-12-11', 365), true)
+    assert.equal(isStale('2026-12-12', '2025-12-12', 365), false)
+    assert.equal(isStale('2026-12-12', '2026-12-01', 365), false)
+  })
+
+  test('날짜 모름이나 날짜 꼴이 아닌 값은 오래된 쪽이 아니다', () => {
+    assert.equal(isStale('2026-12-12', null, 365), false)
+    assert.equal(isStale('2026-12-12', '2025-13-40', 365), false)
+  })
+
+  test('같은 쪽의 고침 후보가 열려 있거나 뺀 것이면 막고, 넘긴 것이나 다른 종류는 막지 않는다', () => {
+    const fix = (status: string, page = 'team/a.md') => candidate(`f-${status}`, { 종류: '기존 쪽 고침', 층: 'team', 주제: page, 상태: status, '고칠 쪽': page })
+    for (const status of ['보류', '후보', '보냄: R3 2026-12-01', '뺌: 사용자가 뺐다']) assert.equal(fixBlocked([fix(status)], 'team/a.md'), true, status)
+    assert.equal(fixBlocked([fix('넘김: https://example.invalid/pr/1')], 'team/a.md'), false)
+    assert.equal(fixBlocked([fix('후보', 'team/b.md')], 'team/a.md'), false)
+    assert.equal(fixBlocked([candidate('n', { ...team, 상태: '후보', 주제: 'team/a.md' })], 'team/a.md'), false)
   })
 })

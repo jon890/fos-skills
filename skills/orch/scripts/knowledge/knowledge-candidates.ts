@@ -4,14 +4,15 @@
 // 근거는 docs/features/knowledge-candidates/design.md 의 「명령」 이다. 묶음과 보내기, 회신 읽기도 lib/knowledge.ts 가 한다.
 //
 // 사용법:
-//     knowledge-candidates.ts add --layer 층 --topic 주제 --fact 사실 [--source 출처] [--repo-doc 경로] [--repo DIR]
+//     knowledge-candidates.ts add --layer 층 --topic 주제 --fact 사실 [--source 출처] [--repo-doc 경로 | --fix 쪽 경로] [--repo DIR]
 //     knowledge-candidates.ts list [--open] [--repo DIR]
 //     knowledge-candidates.ts set --id ID --status 뺌|넘김 --note 글 [--repo DIR]
 //     knowledge-candidates.ts bundle [--rebuild] [--repo DIR]
 //     knowledge-candidates.ts send --card ID (--version V | --chat) [--direct] --run RUN [--repo DIR]
 //
-//     add    같은 후보(층, 주제, 종류, 원본 문서가 같은 것)가 보류나 후보면 사실 줄을 더하고, 뺌이면 적지 않고,
-//            없거나 보냄, 넘김뿐이면 새 파일을 만든다. 출처가 비면 보류로 둔다. --repo-doc 은 이 저장소 문서가 원본인 사실이다
+//     add    같은 후보(층, 주제, 종류, 원본 문서나 고칠 쪽이 같은 것)가 보류나 후보면 사실 줄을 더하고, 뺌이면 적지 않고,
+//            없거나 보냄, 넘김뿐이면 새 파일을 만든다. 출처가 비면 보류로 둔다. --repo-doc 은 이 저장소 문서가 원본인 사실이다.
+//            --fix 는 맥락 문서 저장소의 틀린 쪽(<층>/<층 안의 파일>)을 고칠 사실이다. 종류가 기존 쪽 고침이 된다. 둘은 함께 주지 않는다
 //     list   한 줄에 후보 하나를 `<id>\t<종류>\t<층>\t<상태 칸>\t<주제>` 로 id 순서대로 낸다. --open 이면 보류, 후보, 보냄만 낸다
 //     set    상태를 바꾼다. 보류와 후보와 보냄은 뺌으로, 보냄과 저장소 문서 후보는 넘김으로 바꿀 수 있다. --note 는 이유나 PR 주소다
 //     bundle 아침 처리(orch night morning)와 같은 묶음 단계를 혼자 돌린다. 보낸 결과를 먼저 읽고, 오늘(06시 경계) 묶음 본문을
@@ -52,14 +53,15 @@ import { addCandidate, bundleStep, configuredLayers, isOpen, knowledgeDir, scan,
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 
 const USAGE = [
-  '사용법: orch knowledge add --layer 층 --topic 주제 --fact 사실 [--source 출처] [--repo-doc 경로] [--repo DIR]',
+  '사용법: orch knowledge add --layer 층 --topic 주제 --fact 사실 [--source 출처] [--repo-doc 경로 | --fix 쪽 경로] [--repo DIR]',
   '        orch knowledge list [--open] [--repo DIR]',
   '        orch knowledge set --id ID --status 뺌|넘김 --note 글 [--repo DIR]',
   '        orch knowledge bundle [--rebuild] [--repo DIR]',
   '        orch knowledge send --card knowledge-<날짜> (--version V | --chat) [--direct] [--repo DIR]',
   '--fact 에는 특정 조직, 팀, 환경에서만 맞는 절차나 사실 하나를 적고, --source 에는 링크, 메일 제목, 날짜가 적힌 담당자 확인을 적는다.',
   '출처가 비면 보류로 남고 넘기지 않는다. 비밀값과 이메일 주소는 적지 않는다. 사람 이름 대신 역할을 쓴다.',
-  '이 저장소 문서가 원본인 사실은 --repo-doc 에 그 문서 경로를 준다. 후보는 주 checkout 의 orch 루트에 쌓인다.',
+  '이 저장소 문서가 원본인 사실은 --repo-doc 에 그 문서 경로를 준다. 맥락 문서의 틀린 쪽은 --fix 에 그 쪽 경로를 주고 --fact 에 맞는 사실을 적는다.',
+  '후보는 주 checkout 의 orch 루트에 쌓인다.',
 ].join('\n')
 
 const OPTIONS = {
@@ -68,6 +70,7 @@ const OPTIONS = {
   fact: { type: 'string' },
   source: { type: 'string' },
   'repo-doc': { type: 'string' },
+  fix: { type: 'string' },
   open: { type: 'boolean' },
   id: { type: 'string' },
   status: { type: 'string' },
@@ -89,6 +92,7 @@ type Values = {
   fact?: string
   source?: string
   'repo-doc'?: string
+  fix?: string
   open?: boolean
   id?: string
   status?: string
@@ -147,7 +151,10 @@ function add(repo: string, values: Values): number {
   const source = (values.source ?? '').trim()
   const repoDoc = values['repo-doc']?.trim()
   if (repoDoc !== undefined && repoDoc === '') throw new Usage('--repo-doc 에는 원본 문서 경로를 준다')
-  const fields: Array<[string, string | undefined]> = [['층', layer], ['주제', topic], ['사실', fact], ['출처', source], ['원본 문서', repoDoc]]
+  const fix = values.fix?.trim()
+  if (fix !== undefined && fix === '') throw new Usage('--fix 에는 고칠 쪽 경로를 준다')
+  if (fix !== undefined && repoDoc !== undefined) throw new Usage('--repo-doc 과 --fix 는 함께 주지 않는다')
+  const fields: Array<[string, string | undefined]> = [['층', layer], ['주제', topic], ['사실', fact], ['출처', source], ['원본 문서', repoDoc], ['고칠 쪽', fix]]
   checked(fields)
   const secret = secretIn(fields)
   if (secret) {
@@ -166,8 +173,9 @@ function add(repo: string, values: Values): number {
     topic,
     fact,
     source,
-    kind: repoDoc === undefined ? '새 사실' : '저장소 문서',
+    kind: repoDoc !== undefined ? '저장소 문서' : fix !== undefined ? '기존 쪽 고침' : '새 사실',
     repoDoc,
+    fix,
     from: writerOf(repo),
   })
   if (result.action === 'dropped') {
@@ -238,7 +246,7 @@ function send(repo: string, values: Values): number {
 function main(argv: string[]): number {
   let parsed
   try {
-    parsed = parseArgs({ args: expandArgs(argv, OPTIONS, ['layer', 'topic', 'fact', 'source', 'repo-doc', 'note']), options: OPTIONS, allowPositionals: true })
+    parsed = parseArgs({ args: expandArgs(argv, OPTIONS, ['layer', 'topic', 'fact', 'source', 'repo-doc', 'fix', 'note']), options: OPTIONS, allowPositionals: true })
   } catch (e) {
     process.stderr.write(`${USAGE}\nknowledge: ${(e as Error).message}\n`)
     return 2
