@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fakeBin } from '../../../modules/testkit/fake-bin.ts'
 import { recordLaunch } from '../scripts/lib/launched.ts'
@@ -121,16 +121,21 @@ test('Docker 데몬의 목록 조회가 권한 오류로 실패하면 워크트�
   exists(directory, out)
 })
 
-test('실행 중인 Docker 컨테이너가 하위 폴더를 마운트하면 워크트리를 남긴다', () => {
-  const directory = orphan('docker-mounted')
-  const inspect = [{ Id: 'live', Name: '/holder', State: { Running: true }, Mounts: [{ Type: 'bind', Source: join(directory, 'data') }] }]
-  const docker = fakeBin(fx.tmp, 'mount-docker', [
-    { args: ['ps'], stdout: 'live\n' },
-    { args: ['container', 'inspect', 'live'], stdout: JSON.stringify(inspect) },
-  ])
-  fx.env.DOCKER = docker.path
-  const out = runSweep(apply)
-  has(out, 'Docker 컨테이너 holder 가 경로를 쓴다')
-  exists(directory, out)
-  assert.ok(!docker.calls().some((call) => call.argv[0] === 'rm'))
-})
+for (const [scenario, source] of [
+  ['하위 폴더', (directory: string) => join(directory, 'data')],
+  ['상위 폴더', dirname],
+] as const) {
+  test(`실행 중인 Docker 컨테이너가 ${scenario}를 마운트하면 워크트리를 남긴다`, () => {
+    const directory = orphan('docker-mounted')
+    const inspect = [{ Id: 'live', Name: '/holder', State: { Running: true }, Mounts: [{ Type: 'bind', Source: source(directory) }] }]
+    const docker = fakeBin(fx.tmp, 'mount-docker', [
+      { args: ['ps'], stdout: 'live\n' },
+      { args: ['container', 'inspect', 'live'], stdout: JSON.stringify(inspect) },
+    ])
+    fx.env.DOCKER = docker.path
+    const out = runSweep(apply)
+    has(out, 'Docker 컨테이너 holder 가 경로를 쓴다')
+    exists(directory, out)
+    assert.ok(!docker.calls().some((call) => call.argv[0] === 'rm'))
+  })
+}

@@ -205,8 +205,14 @@ function readContainers(runner: Runner, log: Log): (Container & { mounts: string
 export function dockerWorktreeBlocker(worktree: string, log: Log): string | null {
   try {
     const containers = readContainers(defaultRunner, log) ?? []
-    const holder = containers.find((container) => container.running &&
-      [container.labels[WORKING_DIR], ...container.mounts].some((dir) => dir && under(realPath(dir), worktree)))
+    const holder = containers.find((container) => {
+      if (!container.running) return false
+      const composeDir = container.labels[WORKING_DIR]
+      return (composeDir && under(realPath(composeDir), worktree)) || container.mounts.some((source) => {
+        const mount = realPath(source)
+        return under(mount, worktree) || under(worktree, mount)
+      })
+    })
     return holder ? `Docker 컨테이너 ${holder.name} 가 경로를 쓴다` : null
   } catch (e) {
     if (!(e instanceof DockerUnavailable)) throw e
