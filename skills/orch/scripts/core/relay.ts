@@ -19,7 +19,7 @@ export const RETRY_MS = 30 * 60_000
 export const RELAY_HEAD = 'orch-relay v1'
 export const FALLBACK_TEXT = '질문은 원격 인스턴스 세션에서 본다.'
 export const WAIT_ASKED = '맥에 질문을 전하고 답을 기다린다'
-export const WAIT_UNREACHABLE = '맥이 응답하지 않는다. 답을 기다린다'
+export const WAIT_UNREACHABLE = '맥이 응답하지 않아 답을 기다린다'
 export const PULL_SUMMARY = '사용자 요청으로 맥으로 가져온다.'
 
 export const RELAY_SUBJECT = {

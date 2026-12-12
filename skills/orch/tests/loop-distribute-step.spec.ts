@@ -1,4 +1,5 @@
-// 상주 루프의 분배 단계(loop/steps/distribute.ts)가 분배 결과를 주 Run 에 알리고 실패를 오류 줄로 남기는지 본다. 분배 자체는 distribute-tick.spec.ts 가 본다.
+// 상주 루프의 분배 단계(loop/steps/distribute.ts)가 질문 전달 틱과 분배 결과를 주 Run 에 알리고 실패를 오류 줄로 남기는지 본다.
+// 분배 자체는 distribute-tick.spec.ts, 질문 전달 틱은 relay-tick.spec.ts 가 본다.
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -27,6 +28,7 @@ const subjects = () => bin.calls().filter((c) => c.argv.includes('send')).map((c
 test('분배 단계는 넘긴 기능과 넘기지 못한 이유를 주 Run 에 알린다', async () => {
   const seen: string[] = []
   const result = await distributeStep(ctx('run_main'), {} as StepState, {
+    relay: async () => [],
     tick: async (target, run) => {
       seen.push(`${target} ${run}`)
       return [{ kind: 'DISTRIBUTED', text: 'feat-a env-b ho-1' }, { kind: 'DISTRIBUTE-HELD', text: 'feat-b full 후보가 모두 찼다' }]
@@ -39,14 +41,27 @@ test('분배 단계는 넘긴 기능과 넘기지 못한 이유를 주 Run 에 �
   assert.match(subjects()[1], /^DISTRIBUTE-HELD /)
 })
 
+test('질문 전달 틱을 분배보다 먼저 부르고, GitHub 에 닿지 않는 틱에는 질문 전달만 GitHub 없이 돌린다', async () => {
+  const order: string[] = []
+  const relay = async (_repo: string, _run: string, deps: { offline?: boolean } = {}) => {
+    order.push(`relay offline=${deps.offline === true}`)
+    return [{ kind: 'RELAY-QUESTION', text: 'ho-1-q1 mac-b https://github.com/o/r/issues/7' }]
+  }
+  const tick = async () => { order.push('distribute'); return [] }
+  await distributeStep(ctx('run_main'), {} as StepState, { relay, tick })
+  await distributeStep(ctx('run_main'), {} as StepState, { relay, tick, offline: true })
+  assert.deepEqual(order, ['relay offline=false', 'distribute', 'relay offline=true'])
+  assert.deepEqual(subjects().map((s) => s.split(' ')[0]), ['RELAY-QUESTION', 'RELAY-QUESTION'])
+})
+
 test('주 Run 이 없는 루프는 분배 단계를 돌지 않는다', async () => {
-  const result = await distributeStep(ctx(null), {} as StepState, { tick: async () => assert.fail('주 Run 없이 분배를 부르면 안 된다') })
+  const result = await distributeStep(ctx(null), {} as StepState, { relay: async () => assert.fail('주 Run 없이 질문 전달을 부르면 안 된다'), tick: async () => assert.fail('주 Run 없이 분배를 부르면 안 된다') })
   assert.deepEqual(result, {})
 })
 
 test('분배가 실패하면 출처 distribute 의 오류로 남기고 다음 틱이 성공하면 푼다', async () => {
-  const failed = await distributeStep(ctx('run_main'), {} as StepState, { tick: async () => { throw new Error('넘김 장부 잠금을 잡지 못했다') } })
+  const failed = await distributeStep(ctx('run_main'), {} as StepState, { relay: async () => [], tick: async () => { throw new Error('넘김 장부 잠금을 잡지 못했다') } })
   assert.deepEqual(Object.keys(failed.errors ?? {}), ['distribute@run_main'])
-  const cleared = await distributeStep(ctx('run_main', { 'distribute@run_main': '넘김 장부 잠금을 잡지 못했다' }), {} as StepState, { tick: async () => [] })
+  const cleared = await distributeStep(ctx('run_main', { 'distribute@run_main': '넘김 장부 잠금을 잡지 못했다' }), {} as StepState, { relay: async () => [], tick: async () => [] })
   assert.deepEqual(cleared.errors, { 'distribute@run_main': null })
 })

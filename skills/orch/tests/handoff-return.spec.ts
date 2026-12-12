@@ -1,4 +1,4 @@
-// 넘겨받은 기능을 원래 맥으로 되돌릴 때 worker 를 멈추고 넘긴 맥으로 보내는 흐름을 본다. 준비 도구는 handoff-world.ts 에 있다.
+// 맥의 가져오기 요청을 받은 원격 인스턴스가 넘겨받은 기능을 원래 맥으로 되돌릴 때 worker 를 멈추고 넘긴 맥으로 보내는 흐름을 본다. 준비 도구는 handoff-world.ts 에 있다.
 // push 와 비공개 낱말 검사 쪽은 handoff-return-push.spec.ts 가 본다.
 
 import { recordLaunch } from '../scripts/lib/launched.ts'
@@ -7,13 +7,13 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { readRecords } from '../scripts/lib/handoff-records.ts'
-import { A, world, handoff, syncB, syncA, items, ok, rawBox, handedOver, giveBack, remoteLog, ledger } from './handoff-world.ts'
+import { A, world, handoff, syncB, syncA, items, ok, rawBox, handedOver, giveBack, pullAsked, remoteLog, ledger } from './handoff-world.ts'
 
 describe('넘겨받은 기능을 원래 맥으로 되돌린다', () => {
   test('worker 를 멈추고 하던 변경을 진행 중 커밋으로 push 한 뒤 넘긴 맥으로 보내고, 넘긴 맥은 되돌아온 기능으로 적는다', () => {
     const w = handedOver()
     writeFileSync(join(w.wtB, 'half.txt'), '하던 일\n')
-    const back = giveBack(w, '--question', '캐시 만료 시간을 얼마로 둘지 정해야 한다')
+    const back = giveBack(w)
     ok(back)
     const out = String(back.stdout)
     assert.match(out, /^HANDOFF-STOPPED issue-7 wt-b$/m)
@@ -25,7 +25,8 @@ describe('넘겨받은 기능을 원래 맥으로 되돌린다', () => {
     assert.equal(remoteLog(w), 'wip: issue-7 원래 맥으로 되돌림', '진행 중 커밋이 GitHub 브랜치에 있다')
     const request = rawBox(w).messages.at(-1)!
     assert.equal(request.to, A.environment)
-    assert.match(request.body, /---\n사용자 결정이 필요해 되돌린다\. 캐시 만료 시간을 얼마로 둘지 정해야 한다$/)
+    assert.match(request.body, /---\n사용자 요청으로 맥으로 가져온다\.$/)
+    assert.ok(readRecords(w.b.repo).find((r) => r.role === 'receive')?.pullDoneAt, '되돌림 송신을 마쳤다고 받은 기록에 적는다')
 
     const received = syncA(w)
     ok(received)
@@ -35,10 +36,13 @@ describe('넘겨받은 기능을 원래 맥으로 되돌린다', () => {
     assert.match(String(syncB(w).stdout), /^HANDOFF-DONE issue-7 /m)
   })
 
-  test('질문 요지가 요약 검사에 걸리면 고정 문장으로 바꿔 보낸다', () => {
+  test('맥의 가져오기 요청이 없으면 되돌리지 않고, 질문 요지 인자는 더 받지 않는다', () => {
     const w = handedOver()
-    ok(giveBack(w, '--question', 'secretword 계정을 어느 것으로 쓸지 정해야 한다'))
-    assert.match(rawBox(w).messages.at(-1)!.body, /---\n사용자 결정이 필요해 되돌린다\. 질문은 원격 인스턴스 세션에서 본다\.$/)
+    const refused = handoff(w.b, 'issue-7', '--return')
+    assert.equal(refused.status, 1)
+    assert.match(String(refused.stdout), /^HANDOFF-REFUSED 받은 인계 ho-\S+ 에 맥의 가져오기 요청이 없다/m)
+    assert.equal(rawBox(w).closed, undefined, 'worker 를 멈추지 않는다')
+    assert.equal(handoff(w.b, 'issue-7', '--return', '--question', '정할 것').status, 2)
   })
 
   test('worker 를 띄운 Run 이 지금 Run 과 달라도 띄우기 기록의 Run 에서 찾아 터미널을 닫는다', () => {
@@ -71,6 +75,7 @@ describe('넘겨받은 기능을 원래 맥으로 되돌린다', () => {
 
   test('일하는 worker 의 터미널을 닫지 못하면 보드를 고치지 않고 멈추고, 다시 부르면 이어 간다', () => {
     const w = handedOver()
+    pullAsked(w)
     const stuck = handoff({ ...w.b, env: { ...w.b.env, FAKE_ORCA_CLOSE_FAIL: '1' } }, 'issue-7', '--return')
     assert.equal(stuck.status, 1)
     assert.match(String(stuck.stdout), /^HANDOFF-REFUSED issue-7 의 worker\(wt-b\)를 멈추지 못했다: /m)

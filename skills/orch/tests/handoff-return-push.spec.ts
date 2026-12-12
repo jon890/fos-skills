@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { readRecords } from '../scripts/lib/handoff-records.ts'
-import { BOARD, handoff, syncA, ok, rawBox, handedOver, giveBack, remoteLog } from './handoff-world.ts'
+import { BOARD, handoff, syncA, ok, rawBox, handedOver, giveBack, pullAsked, remoteLog } from './handoff-world.ts'
 
 describe('넘겨받은 기능을 원래 맥으로 되돌릴 때 하던 변경을 push 한다', () => {
   test('항목에 브랜치가 다른 worker 가 함께 있으면 그 브랜치의 변경도 push 하고 요약에 브랜치 이름을 적는다', () => {
@@ -29,7 +29,7 @@ describe('넘겨받은 기능을 원래 맥으로 되돌릴 때 하던 변경을
     // 보드는 나중에 더한 worker 의 브랜치를 항목의 대표 브랜치로 둔다. 인계 메시지는 대표 브랜치를 전하고 나머지는 요약에 적는다
     const request = rawBox(w).messages.at(-1)!.body
     assert.match(request, /^branch: feat\/x-follow$/m)
-    assert.match(request, /사용자 결정이 필요해 되돌린다\. 함께 push 한 브랜치: feat\/x\.$/)
+    assert.match(request, /사용자 요청으로 맥으로 가져온다\. 함께 push 한 브랜치: feat\/x\.$/)
   })
 
   test('워크트리는 깨끗하고 push 하지 않은 커밋만 있으면 진행 중 커밋 없이 그 커밋을 push 하고 되돌린다', () => {
@@ -74,6 +74,10 @@ describe('넘겨받은 기능을 원래 맥으로 되돌릴 때 하던 변경을
     assert.match(notice.subject, /^\[orch 되돌림 실패\] ho-/)
     assert.match(notice.body, /^reason: push$/m)
     assert.equal(readRecords(w.b.repo).find((r) => r.role === 'send')?.state, 'preparing')
+    // 다음 --sync 가 같은 이유로 다시 실패해도 넘긴 맥에는 한 번만 알린다
+    const count = rawBox(w).messages.length
+    assert.equal(giveBack(w).status, 1)
+    assert.equal(rawBox(w).messages.length, count, '같은 실패 이유를 다시 보내지 않는다')
   })
 
   test('진행 중 변경이 비공개 낱말 검사에 걸리면 push 하지 않고 넘긴 맥에 걸렸다는 사실만 알린다', () => {
@@ -100,6 +104,7 @@ describe('넘겨받은 기능을 원래 맥으로 되돌릴 때 하던 변경을
   test('사람 없는 인스턴스에 비공개 낱말 목록이 없으면 worker 를 멈추지 않고 push 와 인계도 하지 않는다', () => {
     const w = handedOver()
     writeFileSync(join(w.wtB, 'half.txt'), '하던 일\n')
+    pullAsked(w)
     const back = handoff({ ...w.b, env: { ...w.b.env, ORCH_PRIVATE_WORDS: join(w.root, 'no-words.txt') } }, 'issue-7', '--return')
     assert.equal(back.status, 1)
     assert.match(String(back.stdout), /^HANDOFF-RETURN-FAILED issue-7 ho-\S+ 비공개 낱말 목록이 없어 push 하지 않았다$/m)

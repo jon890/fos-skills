@@ -4,12 +4,20 @@
 // distributeTick 의 순서
 //   1. 넘김 장부 끝내기(closeLedgerRows). 분배를 끈 저장소의 루프도 한다. 인계 기록으로 보는 판단은 그 저장소의 루프만 하고, 이슈 조회는 머신에서 CHECK_MS 에 한 번만 돈다.
 //   2. 분배 설정을 읽는다. 저장소 설정 distribute.enabled 가 참이 아니면 여기서 끝낸다. 설정이 틀리면 그 절만 쓰지 않고 이유를 한 번 알린다.
-//   3. 받은편지함의 인계를 처리한다(board-handoff 의 --sync 와 같은 함수). 받은 기능과 원본 정리, 상대의 주소 변경과 되돌림 실패를 알린다.
-//      이어서 이 저장소의 코디네이터 터미널이 바뀐 것을 아직 받지 못한 상대에게 알린다(lib/address-notice.ts).
-//   4. 루프가 넘긴 인계(auto)에 회신이 없으면 30분 뒤 한 번 다시 보내고, 다시 30분 뒤 한 번 알린다.
-//   5. 장부를 새로 만든 뒤 처음이면 이 저장소의 보낸 기록으로 줄을 다시 만든다.
-//   6. 대기 목록 재시도 잠금(launch-wait-replay.lock)을 잡고, 대기 시간을 넘긴 기능을 등록 순서로 본다. 한 틱에 한 기능만 넘긴다.
+//   3. 루프가 넘긴 인계(auto)에 회신이 없으면 30분 뒤 한 번 다시 보내고, 다시 30분 뒤 한 번 알린다.
+//   4. 대기 목록 재시도 잠금(launch-wait-replay.lock)을 잡고, 대기 시간을 넘긴 기능을 등록 순서로 본다. 한 틱에 한 기능만 넘긴다.
 //      넘기지 못한 이유는 대기 항목의 distributeNote 에 적고, 이유(첫 낱말)가 바뀌었을 때만 알린다.
+// 받은편지함 처리(--sync), 주소 변경 알림, 장부 다시 만들기는 분배 설정과 관계없이 relaySyncTick 이 먼저 한다(PR4, design.md 「루프에서 도는 자리」).
+// relaySyncTick 의 순서
+//   1. 이 저장소에 질문 전달이나 인계로 할 일이 있는지 본다. 끝나지 않은 질문 기록, 이 저장소의 끝나지 않은 장부 줄, 가져오기를 마치지 않은 받은 기록,
+//      분배를 켠 설정 가운데 하나라도 있어야 돈다. 저장소 경계 설정이 없으면 돌지 않는다.
+//   2. 받은편지함의 인계와 질문 전달을 처리한다(board-handoff 의 --sync). GitHub 에 닿지 않는 틱은 질문 전달 제목만 본다(--relay-only).
+//      잠금을 푼 뒤 맥의 답을 worker 에게 전하고, 받은 가져오기 요청의 되돌림을 한다(runRelayFollowups).
+//   3. 질문, 답, 닫힘 알림, 가져오기 요청의 다시 보내기(lib/relay.ts 의 relayTick).
+//   4. 루프가 처음 돌거나 주 Run 이 바뀌었으면 답하지 않은 질문의 카드를 지금 주 Run 으로 옮기고 다시 알린다(renotice).
+//   5. GitHub 에 닿는 틱이면 코디네이터 터미널이 바뀐 것을 아직 받지 못한 상대에게 알리고(lib/address-notice.ts), 장부를 새로 만든 뒤 처음이면 다시 만든다.
+//   알림: HANDOFF-RECEIVED/HANDOFF-DONE/HANDOFF-ADDRESS/HANDOFF-RETURN-FAILED/HANDOFF-PULL-*, RELAY-QUESTION/RELAY-ANSWER/RELAY-FOLLOWUP/RELAY-CLOSED/RELAY-LATE/
+//   RELAY-UNREACHABLE/RELAY-UNACKED/RELAY-DELIVERED/RELAY-WAIT, ADDRESS-NOTICE.
 // 넘기는 순서: 지시서를 읽어 비공개 낱말이면 알리고 멈춤 → 장부에 예약 → 이슈가 없으면 만들고 맡는다 → 읽을 수 있는 지시서 본문을 specs 칸으로 인계 송신 → 인계 기록이 남았으면 그 기능의 대기 항목을 지운다.
 //   기록이 남기 전에 실패하면 예약을 지우고 대기 항목을 둔다. 기록이 남은 뒤의 실패는 4 의 다시 보내기가 이어 간다.
 // 잠금 순서: 대기 목록 재시도 잠금 → 저장소 인계 잠금 → 머신 장부 잠금. 장부 잠금을 쥔 채로 GitHub 나 다른 잠금을 부르지 않는다.
@@ -21,7 +29,7 @@
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
-import { captured, handoffCommit, handoffEnv, Refused, sendHandoff, syncHandoffs, type Env } from '../board/board-handoff.ts'
+import { captured, handoffCommit, handoffEnv, Refused, runRelayFollowups, sendHandoff, syncHandoffs, type Env } from '../board/board-handoff.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
 import {
   candidates, dueFeatures, eligibility, pickInstance, repoDistribute, retryAction, specLocalRefs, summaryHead, summaryText,
@@ -47,6 +55,8 @@ import { ensure, orchDir, pathOf } from './paths.ts'
 import { matchedEntry, readPrivateWords } from './private-words.ts'
 import { acquireQueueLock, releaseQueueLock } from './queue-lock.ts'
 import { defaultBranch } from './test-times.ts'
+import { relayTick, renotice } from './relay.ts'
+import { readNoticeRun, readRelays, writeNoticeRun } from './relay-records.ts'
 
 export type Notice = { kind: string; text: string }
 export type Deps = { now?: () => number }
@@ -212,14 +222,71 @@ export function rebuildLedger(repo: string): void {
 
 // ---- 인계 이어 가기 --------------------------------------------------------------------------------------
 
-async function syncInbox(env: Env, run: string, notices: Notice[], log: (line: string) => void): Promise<void> {
-  const done = await locked(lockFile(env.repo), () => captured(() => syncHandoffs(env, run)))
-  for (const line of done.lines) {
+// 주 Run 에 알리는 줄의 첫 낱말
+const NOTICE_KINDS = new Set([
+  'HANDOFF-RECEIVED', 'HANDOFF-DONE', 'HANDOFF-ADDRESS', 'HANDOFF-RETURN-FAILED', 'HANDOFF-PULL-RECEIVED', 'HANDOFF-PULL-RESENT', 'HANDOFF-PULL-UNANSWERED',
+  'RELAY-QUESTION', 'RELAY-ANSWER', 'RELAY-FOLLOWUP', 'RELAY-CLOSED', 'RELAY-LATE', 'RELAY-UNREACHABLE', 'RELAY-UNACKED', 'RELAY-DELIVERED', 'RELAY-WAIT',
+])
+
+function collectLines(lines: string[], notices: Notice[], log: (line: string) => void): void {
+  for (const line of lines) {
     log(line)
     const at = line.indexOf(' ')
     const kind = at > 0 ? line.slice(0, at) : line
-    if (kind === 'HANDOFF-RECEIVED' || kind === 'HANDOFF-DONE' || kind === 'HANDOFF-ADDRESS' || kind === 'HANDOFF-RETURN-FAILED') notices.push({ kind, text: line.slice(at + 1) })
+    if (NOTICE_KINDS.has(kind)) notices.push({ kind, text: line.slice(at + 1) })
   }
+}
+
+async function syncInbox(env: Env, run: string, relayOnly: boolean, notices: Notice[], log: (line: string) => void): Promise<void> {
+  const done = await locked(lockFile(env.repo), () => captured(() => syncHandoffs(env, run, { relayOnly })))
+  collectLines(done.lines, notices, log)
+  const followed: string[] = []
+  await runRelayFollowups(env, run, { relayOnly, out: (line) => { followed.push(line) } })
+  collectLines(followed, notices, log)
+}
+
+// 이 저장소에 질문 전달이나 인계로 할 일이 있는가. 머리 주석의 relaySyncTick 1
+function relayActive(repo: string): boolean {
+  if (readRelays(repo).some((r) => r.state === 'open' || r.resendDue || (r.answerSentAt && !r.answerAckedAt) || (r.closedSentAt && !r.closedAckedAt))) return true
+  const list = records(repo) ?? []
+  if (list.some((r) => (r.role === 'receive' && !r.pullDoneAt) || (r.role === 'send' && (r.state !== 'done' || (r.pullRequestedAt !== undefined && !r.pullSettledAt))))) return true
+  const key = repoKey(repo)
+  if (openRows(readLedger()).some((row) => row.repo === key)) return true
+  return distributePlan(repo).state === 'on'
+}
+
+export async function relaySyncTick(repo: string, run: string, deps: Deps & { offline?: boolean } = {}, log: (line: string) => void = () => {}): Promise<Notice[]> {
+  const now = (deps.now ?? Date.now)()
+  const notices: Notice[] = []
+  if (!relayActive(repo)) return notices
+  let env: Env
+  try {
+    env = handoffEnv(repo, boardPath(repo))
+  } catch (e) {
+    // 저장소 경계 설정이 없거나 틀렸다. 분배를 켠 저장소면 distributeTick 이 그 이유를 알린다
+    if (!(e instanceof Refused) && !(e instanceof ClaimError)) throw e
+    return notices
+  }
+  const offline = deps.offline === true
+  await syncInbox(env, run, offline, notices, log)
+  const ticked = await locked(lockFile(repo), () => {
+    const lines = relayTick(env, now)
+    if (readNoticeRun(repo) !== run) {
+      const told = new Set(notices.filter((n) => n.kind === 'RELAY-QUESTION' || n.kind === 'RELAY-ANSWER' || n.kind === 'RELAY-DELIVERED').map((n) => n.text.split(' ')[0]))
+      lines.push(...renotice(env, run, told))
+      writeNoticeRun(repo, run)
+    }
+    return lines
+  })
+  collectLines(ticked, notices, log)
+  if (offline) return notices
+  // 지금 코디네이터 터미널을 아직 알리지 않은 상대(시작 때 보내지 못했거나 그 뒤에 기능이 걸린 상대)에게 알린다. 실패 줄은 같은 이유를 틱마다 알리지 않게 기록에만 남긴다
+  for (const line of notifyAddress(repo, process.env.ORCA_TERMINAL_HANDLE, (url) => issueClosed(repo, url))) {
+    log(line)
+    if (line.startsWith('ADDRESS-NOTICE ')) notices.push({ kind: 'ADDRESS-NOTICE', text: `${line.slice('ADDRESS-NOTICE '.length)} 이 저장소의 새 코디네이터 터미널을 상대 인스턴스에 알렸다` })
+  }
+  rebuildLedger(repo)
+  return notices
 }
 
 // 루프가 넘긴 인계에 회신이 없으면 한 번 다시 보내고, 그래도 없으면 한 번 알린다. 시각 칸은 저장소 인계 잠금 안에서 다시 읽고 고친다
@@ -503,14 +570,7 @@ export async function distributeTick(repo: string, run: string, deps: Deps = {},
     notices.push({ kind: 'DISTRIBUTE-CONFIG', text: oneLine(e) })
     return notices
   }
-  await syncInbox(env, run, notices, log)
-  // 지금 코디네이터 터미널을 아직 알리지 않은 상대(시작 때 보내지 못했거나 그 뒤에 기능이 걸린 상대)에게 알린다. 실패 줄은 같은 이유를 틱마다 알리지 않게 기록에만 남긴다
-  for (const line of notifyAddress(repo, process.env.ORCA_TERMINAL_HANDLE, (url) => issueClosed(repo, url))) {
-    log(line)
-    if (line.startsWith('ADDRESS-NOTICE ')) notices.push({ kind: 'ADDRESS-NOTICE', text: `${line.slice('ADDRESS-NOTICE '.length)} 이 저장소의 새 코디네이터 터미널을 상대 인스턴스에 알렸다` })
-  }
   await retrySends(env, now, notices, log)
-  rebuildLedger(repo)
   // 넘길 인스턴스를 적지 않은 머신은 받기만 한다. 받은 인계 처리와 장부 맞추기까지만 한다
   if (plan.machine.instances.length > 0) await distributeWaiting(env, plan, now, notices, log)
   return notices

@@ -5,8 +5,9 @@
 // 사용법:
 //     board-handoff.ts <항목> --on <환경> --summary <글> [--repo DIR] [--board PATH]
 //     board-handoff.ts <항목> (--on <환경> --prepare | --prepare --cancel) [--repo DIR] [--board PATH]
-//     board-handoff.ts <항목> --return [--question <글>] [--run <Run>] [--repo DIR] [--board PATH]
-//     board-handoff.ts --sync --run <Run> [--repo DIR] [--board PATH]
+//     board-handoff.ts <항목> --return [--run <Run>] [--repo DIR] [--board PATH]
+//     board-handoff.ts --pull <인계 번호> [--repo DIR] [--board PATH]
+//     board-handoff.ts --sync [--relay-only] --run <Run> [--repo DIR] [--board PATH]
 //
 // 상대: 저장소 경계 설정(peer-boundary.json 의 peers)에 등록한 상대 가운데 --on 이 가리키는 하나다. --sync 는 등록한 상대 누구의 메시지든 처리한다.
 // 송신: 항목에 이슈가 있고, 이 맥이 맡았고, 일하는 worker 가 없고, 브랜치의 워크트리가 깨끗하며 로컬 끝과 GitHub 브랜치 끝이 같을 때 보낸다.
@@ -18,24 +19,32 @@
 // --prepare: 인계 준비 표시다. 인계 기록을 preparing 상태로 만들고 보드 handoff 칸에 번호를 적는다. 이슈 댓글과 메시지는 보내지 않는다.
 //   상주 루프의 되돌리기와 다시 띄우기가 이 표시를 보고 멈춘다(lib/handoff-records.ts 의 activeHandoff). 표시를 단 뒤 worker 를 끝내고
 //   같은 명령에 --summary 를 붙이면 그 기록의 번호로 송신을 이어 간다. --prepare --cancel 은 preparing 기록만 지운다.
-// --return: 넘겨받은 기능을 넘긴 맥으로 되돌린다(docs/features/instance-distribution/design.md 「홈서버 코디네이터」). 받은 인계 기록이 없으면 거절한다.
-//   사람 없는 인스턴스의 코디네이터가 사용자 결정 질문을 받았을 때 부른다(references/unattended.md). 순서는 아래와 같고, 같은 명령을 다시 부르면 이어 간다.
+// --pull: 맥이 원격 인스턴스에 넘긴 기능을 가져오라고 요청한다(docs/features/instance-distribution/design.md 「가져오기」).
+//   이 맥이 보낸 인계 기록이 있고, 넘김 장부의 그 줄이 끝나지 않았고, 상대가 환경으로 알아보는 상대일 때만 `[orch 가져오기]` 를 보낸다.
+//   보낸 기록에 pullRequestedAt 을 적는다. 되돌아온 인계나 되돌림 실패를 받으면 pullSettledAt 을 적고, 그 전에는 상주 루프가 30분 뒤 한 번 다시 보내고 그 뒤 한 번 알린다.
+// --return: 넘겨받은 기능을 넘긴 맥으로 되돌린다(design.md 「가져오기」). 받은 인계 기록과 그 기록의 가져오기 요청(pullRequestedAt)이 없으면 거절한다.
+//   원격 인스턴스의 --sync 가 가져오기 요청을 받으면 잠금 밖에서 부른다(runRelayFollowups). 순서는 아래와 같고, 같은 명령을 다시 부르면 이어 간다.
 //   1. 사람 없는 인스턴스(머신 설정 machine.unattended)인데 비공개 낱말 목록이 없으면 아무것도 하지 않고 원래 맥에 실패만 알린다.
 //   2. 인계 준비 표시(preparing)를 남긴다. 멈춘 worker 를 상주 루프가 되살리지 않는다.
 //   3. 그 항목의 일하는 worker 를 멈춘다(lib/workers.ts stopWorker).
 //   4. 브랜치 워크트리에 변경이 있으면 `wip: <항목> 원래 맥으로 되돌림` 커밋을 만든다. 커밋 메시지, 파일 이름, 더한 줄을 비공개 낱말 검사에 넣고
 //      걸리면 커밋하지 않는다. 검사는 여기서 했고 진행 중 변경은 저장소 훅을 통과하지 못할 수 있어 `--no-verify` 로 커밋한다.
-//   5. 브랜치를 push 하고 받은 인계 기록의 상대(원래 맥)로 송신한다. 요약은 `사용자 결정이 필요해 되돌린다.` 뒤에 --question 의 질문 요지를 붙이고,
-//      요지가 요약 검사에 걸리면 `질문은 원격 인스턴스 세션에서 본다.` 로 바꾼다.
-//      항목의 worker 줄에 대표 브랜치와 다른 브랜치가 있으면 그 브랜치도 4 처럼 커밋해 push 하고 요약 끝에 `함께 push 한 브랜치: …` 를 붙인다.
+//   5. 브랜치를 push 하고 받은 인계 기록의 상대(원래 맥)로 송신한다. 요약은 `사용자 요청으로 맥으로 가져온다.` 다.
+//      항목의 worker 줄에 대표 브랜치와 다른 브랜치가 있으면 그 브랜치도 4 처럼 커밋해 push 하고 요약 끝에 `함께 push 한 브랜치: ...` 를 붙인다.
+//      송신에 성공하면 받은 기록에 pullDoneAt 을 적는다.
 //      push 하기 전에 origin 에 없는 커밋 전부(worker 가 이미 만든 커밋 포함)의 메시지, 파일 이름, 더한 줄을 비공개 낱말 검사에 넣는다.
 //   4, 5 의 커밋, 검사, push 가 실패하면 워크트리와 준비 표시를 그대로 두고 원래 맥에 `[orch 되돌림 실패]` 메시지로 실패 이유 낱말만 보낸다.
+//   같은 이유는 한 번만 보낸다(받은 기록의 pullFailedReason). 커밋과 push 실패는 다음 --sync 가 이어 가고, 비공개 낱말과 목록 없음은 사람이 원격 세션에서 푼다.
 // 상대 알아보기: 머신 정책의 저장소 규칙이 `match: "environment"` 인 상대는 보낸 쪽 터미널이 아니라 장치 이름(peers[].devices)으로 알아본다.
 //   그 상대의 회신은 기록에 적힌 코디네이터 주소와 지금 주소가 달라도 받는다. 그 밖의 상대는 지금처럼 터미널 주소로 대조한다.
 // 주소 변경: --sync 는 `[orch 주소 변경]` 메시지도 처리한다. 환경으로 알아보는 상대의 장치에서 왔으면 저장소 경계 설정의 그 상대 coordinator 와
 //   끝나지 않은 인계 기록의 peer.coordinator 를 새 값으로 바꾼다. 머신 정책은 바꾸지 않는다. 보내는 쪽은 lib/address-notice.ts 다.
 //   그 상대의 장치에서 온 인계 요청과 회신도 보낸 터미널이 설정의 주소와 다르면 같은 방법으로 바꾼다(걸린 기능 없이 다시 뜬 상대는 주소 변경을 보내지 않는다).
-// --sync: 코디네이터 Run 의 받은편지함을 읽기만 한다(읽음 처리는 코디네이터의 일반 흐름). 인계 제목의 메시지만 본다.
+// --sync: 코디네이터 Run 의 받은편지함을 읽기만 한다(읽음 처리는 코디네이터의 일반 흐름). 인계 제목과 질문 전달 제목의 메시지만 본다.
+//   질문 전달 제목(`[orch 질문]` `[orch 답]` `[orch 받음]` `[orch 질문 닫힘]` `[orch 가져오기]`)은 보낸 상대를 확인한 뒤 lib/relay.ts 의 handleRelayMessage 가 처리한다.
+//   잠금을 푼 뒤 runRelayFollowups 가 맥의 답을 질문한 worker 에게 전하고, 받은 가져오기 요청의 되돌림을 한다.
+//   --relay-only 는 질문 전달 제목만 보고 GitHub 에 닿는 일(인계 받기, 되돌림)은 하지 않는다. 상주 루프가 GitHub 에 닿지 않는 틱에 쓴다.
+//   되돌아온 인계를 받은 맥은 그 기능의 질문 기록과 승인 카드를 닫는다.
 //   보낸 쪽은 다른 맥 꼴(`<handle> on <장치 이름>`)이고 handle 이 등록한 상대 코디네이터여야 한다(lib/handoff-records.ts remoteSender).
 //   요청: 저장소, 받는 맥, 보낸 코디네이터, 브랜치 끝을 확인하고 같은 이슈의 항목을 이어 쓰거나 새로 올린 뒤 맡음 댓글을 달고 회신한다.
 //     브랜치 없는 인계(branch 와 commit 이 `-`)는 브랜치 확인을 건너뛰고 항목만 올린다.
@@ -58,7 +67,8 @@
 //   HANDOFF-WAIT <항목|번호> <이유>, HANDOFF-REFUSED <이유>, HANDOFF-SKIP <메시지 id> <이유>, 끝 줄 HANDOFF-SYNC <처리한 수>,
 //   HANDOFF-STOPPED <항목> <워크트리>, HANDOFF-WIP <항목> <커밋>, HANDOFF-RETURN-FAILED <항목> <번호> <이유>(보낸 쪽과 받은 쪽 모두),
 //   HANDOFF-ADDRESS <상대 id> <옛 주소> <새 주소>, HANDOFF-PR-ROWS <항목> <설계 표로 맞춘 줄 또는 지시서에서 뺀 이유>,
-//   HANDOFF-STAGE <항목> <만든 기능 단계 줄 또는 만들지 못한 이유>.
+//   HANDOFF-STAGE <항목> <만든 기능 단계 줄 또는 만들지 못한 이유>, HANDOFF-PULL <항목> <번호> <환경>, HANDOFF-PULL-RECEIVED <항목> <번호>,
+//   질문 전달의 RELAY-* 줄(lib/relay.ts 머리 주석).
 // 종료 코드: 0 성공(--sync 는 기다리는 일이 있어도 0), 1 송신을 거절했거나 보내지 못했다, 2 사용법 오류
 
 import { spawnSync } from 'node:child_process'
@@ -74,7 +84,9 @@ import { prRowsOf } from '../../../../modules/work-board/pr-rows.ts'
 import { locked } from '../lib/flock.ts'
 import { readLaunch } from '../lib/launched.ts'
 import { git } from '../lib/git.ts'
-import { endByHandoff, recordSend } from '../lib/handoff-ledger.ts'
+import { endByHandoff, openRows, readLedger, recordSend } from '../lib/handoff-ledger.ts'
+import { isRelaySubject, parseRelay, PULL_SUMMARY } from '../core/relay.ts'
+import { closeRelaysOfHandoff, deliverAnswer, handleRelayMessage, markResend, pullHandoff, takeFollowups } from '../lib/relay.ts'
 import {
   activeSend, ADDRESS_SUBJECT, finished, formatMessage, formatReturnFailed, lockFile, newHandoffId, parseAddress, parseMessage, parseReturnFailed, readRecord, readRecords, readSeen, recordedAtOf,
   remoteSender, removeRecord, RETURN_FAILED_SUBJECT, RETURN_REASONS, summaryProblem, writeRecord, writeSeen,
@@ -93,7 +105,7 @@ import { diffFindings, findingsText, messageFindings, nameFindings, readListedWo
 import { run, scriptCommand } from '../lib/proc.ts'
 import { stopWorker } from '../lib/workers.ts'
 
-const USAGE = '사용법: board-handoff.ts <항목> --on <환경> (--summary <글> | --prepare [--cancel]) | <항목> --return [--question <글>] [--run <Run>] | --sync --run <Run>  [--repo DIR] [--board PATH]'
+const USAGE = '사용법: board-handoff.ts <항목> --on <환경> (--summary <글> | --prepare [--cancel]) | <항목> --return [--run <Run>] | --pull <인계 번호> | --sync [--relay-only] --run <Run>  [--repo DIR] [--board PATH]'
 
 export class Refused extends Error {}
 // 출력 줄을 받는 곳. 명령은 stdout 에 쓰고, 상주 루프(lib/distribute.ts)는 줄을 모아 알림으로 쓴다
@@ -308,8 +320,6 @@ function prepareHandoff(env: Env, itemId: string, on: string | undefined, cancel
 
 // ---- 되돌림 ----
 
-const RETURN_HEAD = '사용자 결정이 필요해 되돌린다.'
-const RETURN_FALLBACK = '질문은 원격 인스턴스 세션에서 본다.'
 
 function worktreeOf(repo: string, branch: string): string | null {
   const listed = git(repo, ['worktree', 'list', '--porcelain'])
@@ -371,7 +381,7 @@ function pushWork(env: Env, itemId: string, branch: string): { reason: ReturnRea
 }
 
 // 넘겨받은 기능을 넘긴 맥으로 되돌린다. 머리 주석의 「--return」 순서다. 부르는 쪽은 저장소 인계 잠금 안에서 부른다
-export function returnHandoff(env: Env, itemId: string, question: string | undefined, runId: string | undefined): number {
+export function returnHandoff(env: Env, itemId: string, runId: string | undefined): number {
   const item = findItem(env, itemId)
   if (!item) throw new Refused(`보드에 항목이 없다: ${itemId}`)
   const issue = typeof item.issue === 'string' ? item.issue : ''
@@ -380,17 +390,31 @@ export function returnHandoff(env: Env, itemId: string, question: string | undef
     .sort((a, b) => recordedAtOf(b) - recordedAtOf(a))[0]
   if (!received) throw new Refused(`${itemId} 는 넘겨받은 기능이 아니다(받은 인계 기록이 없다). 다른 인스턴스로 넘기려면 --on 으로 보낸다`)
   if (!finished(received)) throw new Refused(`받은 인계 ${received.id} 의 회신이 아직 끝나지 않았다. --sync 로 받기를 마친 뒤 되돌린다`)
+  if (!received.pullRequestedAt) throw new Refused(`받은 인계 ${received.id} 에 맥의 가져오기 요청이 없다. 되돌림은 맥에서 \`orch board handoff --pull ${received.id}\` 로 요청한다`)
   const peer = env.peers.find((p) => p.id === received.peer.id)
   if (!peer) throw new Refused(`받은 인계 ${received.id} 의 상대(${received.peer.id})가 이 저장소에 등록한 상대가 아니다`)
   env = { ...env, peer }
+  // 같은 이유는 원래 맥에 한 번만 알린다. 커밋과 push 실패는 다음 --sync 가 이어 가며 같은 이유로 다시 실패할 수 있다
   const fail = (reason: ReturnReason, detail: string): number => {
-    const sent = sendText(env, formatReturnFailed({ id: received.id, from: env.selfId, to: peer.id, reason }))
+    const again = received.pullFailedReason === reason
+    const sent = again ? { ok: true as const } : sendText(env, formatReturnFailed({ id: received.id, from: env.selfId, to: peer.id, reason }))
+    if (sent.ok && !again) {
+      received.pullFailedReason = reason
+      writeRecord(env.repo, received)
+    }
     say(`HANDOFF-RETURN-FAILED ${itemId} ${received.id} ${RETURN_REASONS[reason]}${detail ? `: ${detail}` : ''}${sent.ok ? '' : `. 원래 맥에 알리지도 못했다: ${sent.error}`}`)
     return 1
   }
+  const done = (code: number): number => {
+    if (code === 0) {
+      received.pullDoneAt = new Date().toISOString()
+      writeRecord(env.repo, received)
+    }
+    return code
+  }
   // 앞 호출이 송신까지 갔으면 같은 인계를 다시 보낸다
   const sending = activeSend(env.repo, issue, itemId)
-  if (sending && sending.state !== 'preparing') return sendHandoff(env, itemId, peer.id, undefined).code
+  if (sending && sending.state !== 'preparing') return done(sendHandoff(env, itemId, peer.id, undefined).code)
   if (unattended() && readListedWords().length === 0) return fail('no-word-list', '')
   if (!sending) prepareHandoff(env, itemId, peer.id, false)
   for (const row of (Array.isArray(item.workers) ? item.workers as Array<Record<string, unknown>> : []).filter((r) => r.status === 'working')) {
@@ -408,10 +432,9 @@ export function returnHandoff(env: Env, itemId: string, question: string | undef
     const failed = pushWork(env, itemId, branch)
     if (failed) return fail(failed.reason, failed.detail)
   }
-  const gist = (question ?? '').replace(/\s+/g, ' ').trim()
   const also = others.length > 0 ? ` 함께 push 한 브랜치: ${others.join(', ')}.` : ''
-  const candidates = [`${gist ? `${RETURN_HEAD} ${gist}` : RETURN_HEAD}${also}`, `${RETURN_HEAD} ${RETURN_FALLBACK}${also}`, `${RETURN_HEAD} ${RETURN_FALLBACK}`]
-  return sendHandoff(env, itemId, peer.id, candidates.find((text) => !summaryProblem(text)) ?? candidates[2]).code
+  const summary = summaryProblem(`${PULL_SUMMARY}${also}`) ? PULL_SUMMARY : `${PULL_SUMMARY}${also}`
+  return done(sendHandoff(env, itemId, peer.id, summary).code)
 }
 
 // ---- 수신 ----
@@ -636,9 +659,11 @@ function closeReturnedSends(env: Env, record: HandoffRecord): void {
   for (const sent of readRecords(env.repo)) {
     if (sent.role !== 'send' || sent.state === 'preparing' || issueKey(sent.issue) !== issueKey(record.issue)) continue
     endByHandoff(sent.id, 'returned')
-    if (sent.state === 'done') continue
+    for (const line of closeRelaysOfHandoff(env, sent.id)) say(line)
+    if (sent.state === 'done' && (!sent.pullRequestedAt || sent.pullSettledAt)) continue
     sent.state = 'done'
-    sent.note = `인계 ${record.id} 로 되돌아왔다`
+    sent.note ??= `인계 ${record.id} 로 되돌아왔다`
+    if (sent.pullRequestedAt && !sent.pullSettledAt) sent.pullSettledAt = new Date().toISOString()
     writeRecord(env.repo, sent)
   }
 }
@@ -789,6 +814,8 @@ function adoptAddress(env: Env, peer: Peer, coordinator: string): boolean {
     record.peer = { ...record.peer, coordinator }
     writeRecord(env.repo, record)
   }
+  // 그 상대에게 보내고 받음을 받지 못한 질문, 답, 닫힘 알림을 다음 relayTick 이 새 주소로 바로 다시 보낸다
+  markResend(env, peer.id)
   say(`HANDOFF-ADDRESS ${peer.id} ${before} ${coordinator}`)
   return true
 }
@@ -802,6 +829,11 @@ function returnFailed(env: Env, subject: string, body: string, from: string, mes
   if (!peer) return skip(messageId, `보낸 쪽(${from || '없음'})이 이 저장소에 등록한 상대 코디네이터가 아니다`)
   const record = readRecord(env.repo, m.id)
   if (!record || record.role !== 'send' || record.peer.id !== peer.id || m.from !== peer.id || m.to !== env.selfId) return skip(messageId, `이 맥이 그 상대로 보낸 인계 ${m.id} 의 기록이 없다`)
+  if (record.pullRequestedAt && !record.pullSettledAt) {
+    // 가져오기 요청에 대한 답이다. 커밋과 push 실패는 원격 인스턴스가 다음 --sync 에서 이어 가므로 요청을 다시 보내지 않는다
+    record.pullSettledAt = new Date().toISOString()
+    writeRecord(env.repo, record)
+  }
   say(`HANDOFF-RETURN-FAILED ${record.item} ${m.id} ${peer.environment} 가 되돌리지 못했다: ${RETURN_REASONS[m.reason]}. 그 인스턴스의 코디네이터 세션에서 확인한다`)
   return 'done'
 }
@@ -809,7 +841,7 @@ function returnFailed(env: Env, subject: string, body: string, from: string, mes
 type InboxMessage = { id: string; subject?: string; body?: string; from_handle?: string; sequence?: number; [key: string]: unknown }
 
 // 받은편지함의 인계 요청과 회신을 처리한다. 부르는 쪽은 저장소 인계 잠금(lockFile) 안에서 부른다
-export function syncHandoffs(env: Env, runId: string): number {
+export function syncHandoffs(env: Env, runId: string, opts: { relayOnly?: boolean } = {}): number {
   const inbox = orcaJson<{ messages?: InboxMessage[] }>(['orchestration', 'inbox', '--terminal', `run:${runId}`, '--limit', '500'])
   if (!inbox.ok) throw new ClaimError(`받은편지함을 읽지 못했다: ${inbox.error}`)
   const seen = readSeen(env.repo)
@@ -825,8 +857,17 @@ export function syncHandoffs(env: Env, runId: string): number {
   }
   for (const row of messages) {
     const subject = row.subject ?? ''
+    if (seen.has(row.id)) continue
+    if (isRelaySubject(subject)) {
+      if (relayMessage(env, row, runId, Boolean(opts.relayOnly)) === 'done') {
+        seen.add(row.id)
+        handled++
+      }
+      continue
+    }
+    if (opts.relayOnly) continue
     const special = subject.startsWith(ADDRESS_SUBJECT) ? applyAddress : subject.startsWith(RETURN_FAILED_SUBJECT) ? returnFailed : null
-    if (seen.has(row.id) || (!special && !/^\[orch 인계/.test(subject))) continue
+    if (!special && !/^\[orch 인계/.test(subject)) continue
     const m = special ? null : parseMessage(subject, row.body ?? '')
     const from = senderOf(row)
     const sender = remoteSender(from)
@@ -855,6 +896,10 @@ export function syncHandoffs(env: Env, runId: string): number {
     }
   }
   writeSeen(env.repo, seen)
+  if (opts.relayOnly) {
+    say(`HANDOFF-SYNC ${handled}`)
+    return 0
+  }
   // 메시지 없이도 회신 전의 수신 기록은 이어 간다
   for (const record of readRecords(env.repo)) {
     if (record.role !== 'receive' || finished(record) || touched.has(record.id)) continue
@@ -869,10 +914,50 @@ export function syncHandoffs(env: Env, runId: string): number {
   return 0
 }
 
+// 질문 전달 메시지 하나. 보낸 쪽이 등록한 상대 코디네이터인지 인계 메시지와 같은 방법으로 확인한다
+function relayMessage(env: Env, row: InboxMessage, runId: string, offline: boolean): Outcome {
+  const m = parseRelay(row.subject ?? '', row.body ?? '')
+  const from = senderOf(row)
+  const sender = remoteSender(from)
+  if (!m) return skip(row.id, '질문 전달 메시지의 꼴이 틀렸다')
+  if (!sender) return skip(row.id, `보낸 쪽(${from || '없음'})이 다른 맥에서 온 메시지가 아니다`)
+  const peer = peerOfSender(env, sender)
+  if (!peer) return skip(row.id, `보낸 쪽(${from})이 이 저장소에 등록한 상대 코디네이터가 아니다`)
+  try {
+    const done = handleRelayMessage(env, { messageId: row.id, message: m, peer, runId, offline })
+    for (const line of done.lines) say(line)
+    return done.outcome
+  } catch (e) {
+    say(`RELAY-WAIT ${m.id} ${(e as Error).message}`)
+    return 'retry'
+  }
+}
+
+// --sync 가 잠금을 푼 뒤 할 일. 맥의 답을 질문한 worker 에게 전하고, GitHub 에 닿는 틱이면 받은 가져오기 요청의 되돌림을 한다.
+// 되돌림은 받은 기록의 pullRequestedAt 이 있고 pullDoneAt 이 없을 때다. 알린 실패 이유가 비공개 낱말이나 목록 없음이면 사람이 풀 때까지 다시 하지 않는다
+export async function runRelayFollowups(env: Env, runId: string, opts: { relayOnly?: boolean; out?: (line: string) => void } = {}): Promise<void> {
+  const out = opts.out ?? say
+  for (const f of takeFollowups()) for (const line of await deliverAnswer(env, f, runId)) out(line)
+  if (opts.relayOnly) return
+  for (const record of readRecords(env.repo)) {
+    if (record.role !== 'receive' || !record.pullRequestedAt || record.pullDoneAt) continue
+    if (record.pullFailedReason && record.pullFailedReason !== 'commit' && record.pullFailedReason !== 'push') continue
+    const done = await locked(lockFile(env.repo), () => captured(() => {
+      try {
+        returnHandoff(env, record.item, runId)
+      } catch (e) {
+        if (!(e instanceof Refused) && !(e instanceof ClaimError)) throw e
+        say(`HANDOFF-WAIT ${record.item} 가져오기 요청의 되돌림을 하지 못했다: ${e.message}`)
+      }
+    }))
+    for (const line of done.lines) out(line)
+  }
+}
+
 async function main(argv: string[]): Promise<number> {
   let parsed
   try {
-    parsed = parseArgs({ args: argv, allowPositionals: true, options: { ...MAIN_GUARD_OPTIONS, on: { type: 'string' }, summary: { type: 'string' }, return: { type: 'boolean' }, question: { type: 'string' }, prepare: { type: 'boolean' }, cancel: { type: 'boolean' }, sync: { type: 'boolean' }, run: { type: 'string' }, repo: { type: 'string' }, board: { type: 'string' }, help: { type: 'boolean', short: 'h' } } })
+    parsed = parseArgs({ args: argv, allowPositionals: true, options: { ...MAIN_GUARD_OPTIONS, on: { type: 'string' }, summary: { type: 'string' }, return: { type: 'boolean' }, pull: { type: 'string' }, 'relay-only': { type: 'boolean' }, prepare: { type: 'boolean' }, cancel: { type: 'boolean' }, sync: { type: 'boolean' }, run: { type: 'string' }, repo: { type: 'string' }, board: { type: 'string' }, help: { type: 'boolean', short: 'h' } } })
   } catch (e) {
     process.stderr.write(`${(e as Error).message}\n${USAGE}\n`)
     return 2
@@ -882,12 +967,13 @@ async function main(argv: string[]): Promise<number> {
     say(USAGE)
     return 0
   }
-  const returning = positionals.length === 1 && Boolean(values.return) && !values.sync && !values.on && values.summary === undefined && !values.prepare && !values.cancel
-  const plain = !values.return && values.question === undefined
+  const returning = positionals.length === 1 && Boolean(values.return) && !values.sync && !values.on && values.summary === undefined && !values.prepare && !values.cancel && values.pull === undefined && !values['relay-only']
+  const pulling = positionals.length === 0 && values.pull !== undefined && !values.return && !values.sync && !values.on && values.summary === undefined && !values.prepare && !values.cancel && !values['relay-only']
+  const plain = !values.return && values.pull === undefined && (!values['relay-only'] || Boolean(values.sync))
   const preparing = plain && positionals.length === 1 && !values.sync && Boolean(values.prepare) && values.summary === undefined && (Boolean(values.on) || Boolean(values.cancel))
   const sending = plain && positionals.length === 1 && !values.sync && Boolean(values.on) && !values.prepare && !values.cancel
   const syncing = plain && positionals.length === 0 && Boolean(values.sync) && !values.on && values.summary === undefined && !values.prepare && !values.cancel
-  if (!sending && !syncing && !preparing && !returning) {
+  if (!sending && !syncing && !preparing && !returning && !pulling) {
     process.stderr.write(`${USAGE}\n`)
     return 2
   }
@@ -901,11 +987,20 @@ async function main(argv: string[]): Promise<number> {
   if (guard.code !== 0) return guard.code
   try {
     const env = handoffEnv(repo, board)
-    return await locked(lockFile(repo), () => {
-      if (returning) return returnHandoff(env, positionals[0], values.question, values.run)
+    const relayOnly = Boolean(values['relay-only'])
+    const code = await locked(lockFile(repo), () => {
+      if (returning) return returnHandoff(env, positionals[0], values.run)
       if (preparing) return prepareHandoff(env, positionals[0], values.on, Boolean(values.cancel))
-      return sending ? sendHandoff(env, positionals[0], values.on!, values.summary).code : syncHandoffs(env, values.run!)
+      if (pulling) {
+        const open = new Set(openRows(readLedger()).map((row) => row.handoff).filter((id): id is string => typeof id === 'string'))
+        const done = pullHandoff(env, values.pull!, open)
+        for (const line of done.lines) say(line)
+        return done.code
+      }
+      return sending ? sendHandoff(env, positionals[0], values.on!, values.summary).code : syncHandoffs(env, values.run!, { relayOnly })
     })
+    if (syncing) await runRelayFollowups(env, values.run!, { relayOnly })
+    return code
   } catch (e) {
     if (e instanceof Refused || e instanceof ClaimError) {
       say(`HANDOFF-REFUSED ${e.message}`)

@@ -84,3 +84,9 @@ node scripts/run-tests.ts --changed
 | `skills/orch/tests/handoff-return.spec.ts` | 수정 |
 | `skills/orch/tests/handoff-return-push.spec.ts` | 수정 |
 | `skills/orch/tests/loop-distribute-step.spec.ts` | 수정 |
+| `skills/orch/scripts/core/relay.ts` | 수정 |
+| `skills/orch/scripts/loop/orch-loop.ts` | 수정 |
+| `skills/orch/tests/relay-world.ts` | 신규 |
+| `skills/orch/tests/relay-fake-send.ts` | 신규 |
+| `skills/orch/tests/handoff-world.ts` | 수정 |
+| `skills/orch/tests/distribute-driver.ts` | 수정 |
