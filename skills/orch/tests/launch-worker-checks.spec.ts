@@ -147,6 +147,36 @@ describe('spec-lint 검사', () => {
     return file
   }
 
+  test('띄우기 전에 그 행의 1등을 계산해 spec-lint 에 --recommended 로 넘기고 띄우기 이력에 1등을 남긴다', () => {
+    fakeLint(0)
+    const records = join(tmp, 'records')
+    const ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString()
+    const codex = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'low' }
+    const tokens = { input: 1_000_000, output: 0, cache_read: 0, cache_write: 0 }
+    mkdirSync(join(records, '.orch', 'state'), { recursive: true })
+    writeFileSync(join(records, '.orch', 'state', 'routing-log.jsonl'), [1, 2, 3, 4, 5, 6].map(pr => JSON.stringify({ version: 1, recorded_at: ago(pr), repo: 'test/a', pr,
+      branch: `f/${pr}`, outcome: 'merged', merged_at: ago(pr), closed_at: null, task_row: 'impl-planned', tokens_reader: 2, tokens_source: 'session', tokens,
+      minutes_waiting_user_to_end: 0, dispatches: [{ dispatch: `d${pr}`, at: ago(pr + 1), agent: 'codex', effective: codex, opened_pr: true, tokens }] })).join('\n') + '\n')
+    env.ORCH_DASHBOARD_REPOS = records
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--repo', tmp, '--name', 'x', '--', ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.match(lines('lint ')[0], /--recommended \{"agent":"codex","model":"gpt-6\.2-sol","effort":"low"\}/)
+    const history = JSON.parse(readFileSync(join(tmp, '.orch/state/launch-history.jsonl'), 'utf8').trim().split('\n').at(-1)!)
+    assert.deepEqual(history.recommended, codex)
+    assert.equal(history.reason, null, '줄 형식 옛 지시서는 이유를 읽지 않는다(설계)')
+  })
+
+  test('기록이 없어 1등이 없으면 spec-lint 에 --recommended none 을 넘기고 이력의 1등은 null 이다', () => {
+    fakeLint(0)
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const r = launch(['--repo', tmp, '--name', 'x', '--', ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.match(lines('lint ')[0], /--recommended none /)
+    const history = JSON.parse(readFileSync(join(tmp, '.orch/state/launch-history.jsonl'), 'utf8').trim().split('\n').at(-1)!)
+    assert.equal(history.recommended, null)
+  })
+
   test('막을 발견이 있으면 워크트리를 만들기 전에 발견 줄과 5 로 멈춘다', () => {
     fakeLint(1)
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
@@ -294,7 +324,7 @@ describe('spec-lint 검사', () => {
     assert.equal(r.code, 0, both(r))
     const call = lines('lint ')[0]
     // 활성 지시서는 --active 로 넘겨 선택 검사를 하지 않게 한다
-    assert.ok(call.endsWith(`--active ${other} ${spec}`), call)
+    assert.ok(call.endsWith(`--active ${other} --recommended none ${spec}`), call)
     assert.ok(!call.includes('spec-common.md') && !call.includes('spec-far.md') && !call.includes('spec-done.md'), call)
   })
 
@@ -366,7 +396,7 @@ describe('spec-lint 검사', () => {
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     let r = launch(['--repo', tmp, '--name', 'x', '--base', 'origin/release', '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
-    assert.match(lines('lint ')[0], /^lint --repo \S+ --base release \S*spec\.md$/)
+    assert.match(lines('lint ')[0], /^lint --repo \S+ --base release --recommended none \S*spec\.md$/)
     // --base 가 없으면 origin/HEAD 의 브랜치다
     const proj = join(tmp, 'proj')
     spawnSync('git', ['init', '-q', '-b', 'main', proj], { env })
@@ -377,14 +407,14 @@ describe('spec-lint 검사', () => {
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     r = launch(['--repo', proj, '--name', 'x', '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
-    assert.match(lines('lint ')[0], /^lint --repo \S+ --base develop \S*spec\.md$/)
+    assert.match(lines('lint ')[0], /^lint --repo \S+ --base develop --recommended none \S*spec\.md$/)
     // --resume-remote 면 지시서 브랜치의 원격 ref 에서 읽는다
     writeFileSync(spec, `${readFileSync(spec, 'utf8')}브랜치: \`feat/a\`\n`)
     resetLog()
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     r = launch(['--repo', proj, '--name', 'x', '--base', 'main', '--resume-remote', '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
-    assert.match(lines('lint ')[0], /--base main --spec-ref origin\/feat\/a \S*spec\.md$/)
+    assert.match(lines('lint ')[0], /--base main --spec-ref origin\/feat\/a --recommended none \S*spec\.md$/)
     // --worktree 면 그 워크트리 아래 디스크에서 읽는다
     resetLog()
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })

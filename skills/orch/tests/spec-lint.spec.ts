@@ -27,6 +27,8 @@ const ENV: NodeJS.ProcessEnv = {
   GIT_AUTHOR_EMAIL: 't@t',
   GIT_COMMITTER_NAME: 't',
   GIT_COMMITTER_EMAIL: 't@t',
+  // 추천 경고(1등 계산)가 이 기계의 등록 저장소 기록을 읽지 않게 빈 목록으로 둔다. 추천 경고는 「추천」 테스트가 따로 본다
+  ORCH_DASHBOARD_REPOS: '',
 }
 
 let tmp: string
@@ -1549,4 +1551,46 @@ test('머리에서 공통 지시서를 상대 경로로 가리키면 절대 경�
   assert.doesNotMatch(ok.stdout, /공통 참조/)
   const background = write(join(specs, 'spec-bg.md'), `# 배경만\n공통 지시서: ${common}\n${SELECTED}\n${BRANCH}\n## 배경\n옛 지시서는 .orch/specs/spec-common.md 를 가리켰다.\n${NO_LOOP}\n`)
   assert.doesNotMatch(run(['--repo', repo, background]).stdout, /공통 참조/)
+})
+
+test('추천: 고른 후보가 그 행의 1등이 아니면 이유 칸을 채우라는 경고 한 줄을 내고 종료 코드는 0 이다', () => {
+  const file = spec('recommend', '보드 항목 없음: 테스트')
+  const claude = JSON.stringify({ agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' })
+  const other = run(['--repo', repo, '--recommended', claude, file])
+  assert.equal(other.code, 0, other.stdout + other.stderr)
+  assert.match(other.stdout, /recommend\.md:\d+: 추천: 행 impl-planned 의 1등은 `claude claude-opus-5-5 medium` 다\(orch routing recommend --row impl-planned\)\. 고른 `codex gpt-6\.1-sol low` 로 띄우려면 worker 선택의 이유 칸에 1등이 아닌 이유를 적는다/)
+  assert.match(other.stderr, /추천 경고 1건/)
+  assert.doesNotMatch(other.stderr, /경로 경고 [1-9]/)
+})
+
+test('추천: 고른 후보가 1등이거나(같은 계열의 다른 세대 포함) 1등이 없으면 경고하지 않는다', () => {
+  const file = spec('recommend-same', '보드 항목 없음: 테스트')
+  for (const given of [JSON.stringify({ agent: 'codex', model: 'gpt-6.2-sol', effort: 'low' }), 'none']) {
+    const r = run(['--repo', repo, '--recommended', given, file])
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.doesNotMatch(r.stdout, /추천:/)
+  }
+})
+
+test('추천: --recommended 가 없으면 등록 저장소의 최근 4주 기록과 한도로 1등을 계산한다', () => {
+  const root = join(tmp, 'records')
+  const ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString()
+  const opus = { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }
+  const tokens = { input: 1_000_000, output: 0, cache_read: 0, cache_write: 0 }
+  const rows = [1, 2, 3, 4, 5, 6].map(pr => ({ version: 1, recorded_at: ago(pr), repo: 'test/a', pr, branch: `f/${pr}`, outcome: 'merged', merged_at: ago(pr), closed_at: null,
+    task_row: 'impl-planned', tokens_reader: 2, tokens_source: 'session', tokens, minutes_waiting_user_to_end: 0,
+    dispatches: [{ dispatch: `d${pr}`, at: ago(pr + 1), agent: 'claude', effective: opus, opened_pr: true, tokens }] }))
+  write(join(root, '.orch', 'state', 'routing-log.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n')
+  const file = spec('recommend-live', '보드 항목 없음: 테스트')
+  // 한도 판독이 실제 계정을 읽지 않게 Orca 와 Grok 실행 파일을 없는 경로로 둔다(한도 모름은 쓸 수 있는 후보다)
+  const r = run(['--repo', repo, file], { ORCH_DASHBOARD_REPOS: root, ORCA: join(tmp, 'no-orca'), GROK_BIN: join(tmp, 'no-grok'), HOME: tmp,
+    ORCA_CLAUDE_PROFILES: join(tmp, 'profiles'), ORCA_CODEX_ACCOUNTS: join(tmp, 'codex') })
+  assert.equal(r.code, 0, r.stdout + r.stderr)
+  assert.match(r.stdout, /추천: 행 impl-planned 의 1등은 `claude claude-opus-5-5 medium` 다/)
+})
+
+test('추천: --recommended 를 읽지 못하면 사용법 오류로 끝내지 않고 추천 검사만 건너뛴다', () => {
+  const r = run(['--repo', repo, '--recommended', 'claude', spec('recommend-bad', '보드 항목 없음: 테스트')])
+  assert.equal(r.code, 0, r.stdout + r.stderr)
+  assert.doesNotMatch(r.stdout, /추천:/)
 })

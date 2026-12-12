@@ -75,6 +75,13 @@
 //     원격        `허락:` 줄이 ssh, 원격 조회(머신 이름을 쓴 조회 포함)를 허락하는데 `worker 선택:` 의 에이전트가 codex 다(lib/spec.ts 의 remoteWithCodex).
 //                 Codex worker 는 ssh 가 권한 거부로 막혀 코디네이터가 대신 조회해야 했다. claude 로 고르라고 알린다.
 //                 --active 로만 넘긴 지시서는 보지 않는다. 막을 발견이며 launch-worker 의 --lint-ack 으로 넘기지 못한다
+//     추천        고른 후보(에이전트, 모델, effort)가 그 행의 1등(한도가 남은 가장 높은 후보)이 아니다(smart-routing 스펙 REQ19, DECISION29).
+//                 1등은 orch routing recommend 를 시간 제한 5초인 자식 프로세스로 돌려 얻는다. 이 맥에 등록된 모든 저장소의 최근 4주 기록과 지금 한도로 계산한다.
+//                 --recommended 로 1등(JSON 의 {agent, model, effort})이나 none 을 받으면 다시 계산하지 않는다. launch-worker 가 이미 읽은 한도로 계산해 넘기고,
+//                 원격 띄우기는 none 을 넘긴다. 1등이 없거나, 읽기에 실패하거나, 5초를 넘기면 내지 않는다. 읽지 못한 --recommended 도 none 으로 본다.
+//                 같은 행의 지시서 여럿은 1등을 한 번만 계산한다.
+//                 1등과 이유 칸을 채우라고 알린다. 이유는 띄우기 이력과 실측 기록에 남는다(REQ20). --active 지시서는 보지 않는다.
+//                 경고이고 종료 코드에 넣지 않는다. 띄우기는 막지 않는다
 //     Grok        `worker 선택:` 의 에이전트가 grok 인데 코드 블록 밖 본문에 결제나 잠금 낱말이 있다(lib/selection.ts 의 riskyGrokChoice).
 //                 결제 경로 작은 수정에서 Grok 이 잠금 순서 교착을 놓쳤다(worker-model-choice 스펙 REQ5). 첫 낱말의 줄에 한 줄만 낸다.
 //                 --active 로만 넘긴 지시서는 보지 않는다. 경고이고 종료 코드에 넣지 않는다. 띄우기는 막지 않는다
@@ -194,12 +201,16 @@ import { hiddenStageLine, prRowsOf, rowMerged } from '../../../../modules/work-b
 import { autoStepNumberOf, boardIdOf, branchesOf, boardNewOf, boardNoneOf, boardIdOfLine, featureStagesOf, interimOf, launchBranch, remoteWithCodex, SELECTION_FORMAT, selectionsOf } from '../lib/spec.ts'
 import { bundleRoot } from '../lib/bundle.ts'
 import { riskyGrokChoice, selectionVerdict } from '../lib/selection.ts'
+import { spawnSync } from 'node:child_process'
+import { canonicalModel, sameWorker } from '../core/model-names.ts'
+import { workerName } from '../core/routing-score.ts'
+import type { Worker } from '../core/routing-candidates.ts'
 import { short } from '../lib/output.ts'
 import { TEMP_PATH } from '../lib/temp-path.ts'
 import { GROUPS } from '../lib/commands.ts'
 
 const USAGE = [
-  '사용법: spec-lint.ts --repo DIR [--overlay FILE] [--base BRANCH] [--spec-ref REF | --spec-root DIR] [--worktree DIR] [--active FILE ...] SPEC [SPEC ...]',
+  '사용법: spec-lint.ts --repo DIR [--overlay FILE] [--base BRANCH] [--spec-ref REF | --spec-root DIR] [--worktree DIR] [--active FILE ...] [--recommended JSON|none] SPEC [SPEC ...]',
   '        spec-lint.ts --repo DIR [--overlay FILE] --check-overlay [--base main] [SPEC ...]',
 ].join('\n')
 
@@ -761,6 +772,34 @@ function commonPaths(common: string, text: string): string[] {
   return found
 }
 
+// 머리 주석의 「추천」. given 은 --recommended 의 값(undefined 면 계산한다)
+const effortOf = (e: string | null) => !e || e === '기본' ? null : e
+// 지시서 여러 개가 같은 행이면 1등을 한 번만 계산한다
+const TOPS = new Map<string, Worker | null>()
+const RECOMMEND = fileURLToPath(new URL('../routing/routing-recommend.ts', import.meta.url))
+// 머리 주석의 「추천」. 한도 판독이 동기로 오래 걸릴 수 있어 orch routing recommend 를 시간 제한(5초)이 있는 자식 프로세스로 돌린다.
+// 시간을 넘기거나 실패하면 null 이다
+function computeTop(repo: string, row: string): Worker | null {
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', RECOMMEND, '--row', row, '--json'],
+    { cwd: repo, encoding: 'utf8', timeout: 5_000, env: process.env, stdio: ['ignore', 'pipe', 'ignore'] })
+  if (done.status !== 0 || done.error) return null
+  try {
+    const top = (JSON.parse(done.stdout) as { top?: Partial<Worker> | null }).top
+    return top && typeof top.agent === 'string' && typeof top.model === 'string' ? { agent: top.agent, model: top.model, effort: typeof top.effort === 'string' ? top.effort : null } : null
+  } catch { return null }
+}
+function recommendWarnings(spec: Spec, repo: string, given: Worker | null | undefined): string[] {
+  const [selection] = selectionsOf(spec.text)
+  if (!selection?.row || !selection.agent || !selection.model) return []
+  const key = `${repo}\t${selection.row}`
+  if (given === undefined && !TOPS.has(key)) TOPS.set(key, computeTop(repo, selection.row))
+  const top = given === undefined ? TOPS.get(key)! : given
+  if (!top) return []
+  const chosen = { agent: selection.agent, model: canonicalModel(selection.model), effort: effortOf(selection.effort) }
+  if (sameWorker(chosen, { ...top, model: canonicalModel(top.model), effort: effortOf(top.effort) })) return []
+  return [`${spec.name}:${selection.no}: 추천: 행 ${selection.row} 의 1등은 \`${workerName(top)}\` 다(orch routing recommend --row ${selection.row}). 고른 \`${workerName(chosen)}\` 로 띄우려면 worker 선택의 이유 칸에 1등이 아닌 이유를 적는다`]
+}
+
 // 머리 주석의 「선택」. 줄이 없으면 1번 줄에 낸다
 function selectionErrors(spec: Spec, repo: string): string[] {
   const { document } = spec
@@ -931,7 +970,7 @@ function launchedBefore(root: string, path: string, warnings: string[]): boolean
   }
 }
 
-function lint(repo: Repo, specs: string[], overlay: string | null, active: string[], source: LoopSource, worktree = ''): { errors: string[]; warnings: string[] } {
+function lint(repo: Repo, specs: string[], overlay: string | null, active: string[], source: LoopSource, worktree = '', recommended?: Worker | null): { errors: string[]; warnings: string[] } {
   const { coordinator, owners, forbidden } = readOverlay(overlay)
   const errors: string[] = []
   const warnings: string[] = []
@@ -988,7 +1027,7 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
     try { autoStepNumberOf(text) }
     catch (e) { errors.push(`${spec.name}:1: 보드 자동 단계: ${(e as Error).message}`) }
     if (!launched.has(spec.path)) errors.push(...selectionErrors(spec, repo.root), ...loopErrors(spec, repo.root, source), ...featureStageErrors(spec), ...boardErrors(spec, repo.root, source, worktree))
-    if (targets.has(spec.path) && !launched.has(spec.path)) warnings.push(...commonRefWarnings(spec))
+    if (targets.has(spec.path) && !launched.has(spec.path)) warnings.push(...commonRefWarnings(spec), ...recommendWarnings(spec, repo.root, recommended))
     const remote = targets.has(spec.path) ? remoteWithCodex(text) : null
     if (remote) errors.push(`${spec.name}:${remote.no}: 원격: 허락 줄의 \`${remote.phrase}\` 와 codex 선택이 함께 있다. ${REMOTE_HINT}`)
     const risky = targets.has(spec.path) ? riskyGrokChoice(text) : null
@@ -1117,6 +1156,17 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
   return { errors, warnings }
 }
 
+// --recommended 값. 없으면 undefined(계산한다), none 이나 읽지 못한 값이면 null, 아니면 {agent, model, effort} JSON
+function recommendedArg(value: string | undefined): Worker | null | undefined {
+  if (value === undefined) return undefined
+  if (value === 'none') return null
+  let got: Partial<Worker> | null
+  try { got = JSON.parse(value) } catch { got = null }
+  // 1등 계산은 경고만 내므로 읽지 못한 값은 사용법 오류로 끝내지 않고 추천 검사만 건너뛴다(design 「실패와 일관성」)
+  if (typeof got?.agent !== 'string' || typeof got.model !== 'string') return null
+  return { agent: got.agent, model: got.model, effort: typeof got.effort === 'string' ? got.effort : null }
+}
+
 export function main(argv: string[]): number {
   let parsed
   try {
@@ -1129,6 +1179,7 @@ export function main(argv: string[]): number {
       'spec-ref': { type: 'string' },
       worktree: { type: 'string' },
       active: { type: 'string', multiple: true },
+      recommended: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
     } as const
     parsed = parseArgs({ args: expandArgs(argv, options), options, allowPositionals: true })
@@ -1163,7 +1214,7 @@ export function main(argv: string[]): number {
     const loopBase = (values.base ?? defaultBase(values.repo) ?? 'main').replace(/^origin\//, '')
     const specRoot = values['spec-root']
     const source: LoopSource = specRoot ? { root: specRoot } : { ref: values['spec-ref'] ?? `origin/${loopBase}` }
-    const { errors, warnings } = specs.length > 0 ? lint(repo, specs, overlay, active, source, values.worktree ?? '') : { errors: [], warnings: [] }
+    const { errors, warnings } = specs.length > 0 ? lint(repo, specs, overlay, active, source, values.worktree ?? '', recommendedArg(values.recommended)) : { errors: [], warnings: [] }
     if (values['check-overlay']) errors.push(...checkOverlay(values.repo, overlay, values.base ?? 'main'))
     // 짧은 출력(진입점의 orch spec lint)은 발견마다 판정 낱말을 붙인다
     const brief = short()
@@ -1180,6 +1231,7 @@ export function main(argv: string[]): number {
     const commonRefs = warnings.filter((line) => line.includes(': 공통 참조: ')).length
     const groks = warnings.filter((line) => line.includes(': Grok: ')).length
     const folders = warnings.filter((line) => line.includes(': 폴더: ')).length
+    const recommends = warnings.filter((line) => line.includes(': 추천: ')).length
     const tail =
       (overlaps > 0 ? `, 겹침 경고 ${overlaps}건` : '') +
       (titles > 0 ? `, 제목 경고 ${titles}건` : '') +
@@ -1191,9 +1243,10 @@ export function main(argv: string[]): number {
       (commonRefs > 0 ? `, 공통 참조 경고 ${commonRefs}건` : '') +
       (groks > 0 ? `, Grok 경고 ${groks}건` : '') +
       (folders > 0 ? `, 폴더 경고 ${folders}건` : '') +
+      (recommends > 0 ? `, 추천 경고 ${recommends}건` : '') +
       (holds > 0 ? `, 머지 보류 경고 ${holds}건` : '')
     const formatWarnings = warnings.filter((line) => /: (?:전환|프론트매터|작업 경로): /.test(line)).length
-    const paths = warnings.length - titles - commons - boards - dones - overlaps - temps - bodies - holds - commonRefs - groks - folders - formatWarnings
+    const paths = warnings.length - titles - commons - boards - dones - overlaps - temps - bodies - holds - commonRefs - groks - folders - recommends - formatWarnings
     process.stderr.write(`spec-lint: 막을 발견 ${errors.length}건, 경로 경고 ${paths}건${tail}\n`)
     return errors.length > 0 ? 1 : 0
   } catch (e) {

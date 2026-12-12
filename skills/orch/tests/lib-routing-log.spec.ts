@@ -487,3 +487,17 @@ test('지시서의 할 일 번호와 가리키는 파일을 센다', () => {
   assert.deepEqual(specCounts(text), { spec_todos: 3, spec_files: 3 })
   assert.equal(specCounts('할 일 없음').spec_todos, null)
 })
+
+test('띄우기 이력의 이유와 그때의 1등을 dispatch 마다 옮기고 이력에 없으면 null 로 둔다', async () => {
+  const top = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'low' }
+  writeFileSync(join(f.dir, '.orch/state/launch-history.jsonl'), JSON.stringify({ ...launch(), reason: 'CI 리뷰가 Claude 다', recommended: top }) + '\n')
+  await recordRouting(f.dir, 7, 'merged')
+  assert.equal(f.rows()[0].dispatches[0].reason, 'CI 리뷰가 Claude 다')
+  assert.deepEqual(f.rows()[0].dispatches[0].recommended, top)
+})
+
+test('이유와 1등이 없는 옛 이력은 두 칸을 null 로 남긴다', async () => {
+  await recordRouting(f.dir, 7, 'merged')
+  assert.equal(f.rows()[0].dispatches[0].reason, null)
+  assert.equal(f.rows()[0].dispatches[0].recommended, null)
+})

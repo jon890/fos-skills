@@ -34,6 +34,7 @@
   .tok { font-size: 12px; color: var(--mute); white-space: nowrap; }
   .pill { display: inline-block; white-space: nowrap; padding: 1px 8px; border-radius: 10px; font-size: 12px; background: #eef2f7; }
   .pill.live { background: #e5f4ea; color: #1d6b39; }
+  .reason { max-width: 240px; margin-top: 2px; }
 </style>
 </head>
 <body>
@@ -121,11 +122,14 @@ async function candidates() {
   row = c.row
   const pick = el('select', { onchange: (e) => { row = e.target.value; render() } }, c.rows.map(r => { const o = el('option', { value: r }, r); if (r === c.row) o.selected = true; return o }))
   const name = (x) => `${x.agent} ${x.model}${x.effort ? ' ' + x.effort : ''}${x.in_table ? '' : ' (표 밖)'}`
+  const rank = (x) => x.verdict ? el('span', { class: 'why' }, x.verdict)
+    : el('span', {}, `${x.rank}등`, x.top ? el('span', { class: 'pill live' }, '추천') : null, ` 점수 ${x.score.toFixed(2)}`,
+      x.limit === 'exhausted' ? el('span', { class: 'why' }, ' 한도 소진') : x.limit === 'unknown' ? el('span', { class: 'tok' }, ' 한도 모름') : null)
   const main = table(['후보', 'PR 수', '머지', 'PR 하나 비용', '머지까지 시간 중앙값', 'PR 하나 한도 비율', 'CI 실패/PR', '심각 지적/PR', '다시 띄운 비율', '순위'],
     c.candidates.map(x => el('tr', {}, el('td', {}, name(x)), el('td', { class: 'n' }, x.prs), el('td', { class: 'n' }, x.merged),
       el('td', { class: 'n' }, show(x.cost_per_pr, usd)), el('td', { class: 'n' }, show(x.merge_minutes_median, mins)), el('td', { class: 'n' }, show(x.limit_share_per_pr, pctRaw)),
       el('td', { class: 'n' }, show(x.ci_failures_per_pr, ratio)), el('td', { class: 'n' }, show(x.severe_per_pr, ratio)), el('td', { class: 'n' }, show(x.redispatch_ratio, pct)),
-      el('td', {}, el('span', { class: 'why' }, '순위 없음')))))
+      el('td', {}, rank(x)))))
   const sizes = ['small', 'medium', 'large']
   const bySize = table(['후보', ...sizes.flatMap(s => [`${{ small: '작음', medium: '중간', large: '큼' }[s]} 비용`, '시간'])],
     c.candidates.map(x => el('tr', {}, el('td', {}, name(x)), sizes.flatMap(s => x.by_size[s]
@@ -139,7 +143,7 @@ function taskLine(t, cols) {
   const tr = el('tr', { class: 'click' },
     el('td', {}, t.title, t.pr ? el('span', { class: 'tok' }, ` #${t.pr}`) : null),
     el('td', {}, t.repo_name),
-    el('td', {}, t.models.join(' → ')),
+    el('td', {}, t.models.join(' → '), t.reason ? el('div', { class: 'tok reason' }, `1등이 아닌 이유: ${t.reason}`) : null),
     el('td', {}, el('span', { class: t.status === '진행 중' ? 'pill live' : 'pill' }, t.status)),
     el('td', { class: 'n' }, show(t.minutes, mins)),
     el('td', {}, tokens(t.tokens)),

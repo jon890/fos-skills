@@ -16,6 +16,8 @@ import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 const ENV: NodeJS.ProcessEnv = {
   ...process.env,
   ...GIT_ISOLATION,
+  // 추천 경고(1등 계산)가 이 기계의 등록 저장소 기록을 읽지 않게 빈 목록으로 둔다
+  ORCH_DASHBOARD_REPOS: '',
   GIT_AUTHOR_NAME: 't',
   GIT_AUTHOR_EMAIL: 't@example.com',
   GIT_COMMITTER_NAME: 't',

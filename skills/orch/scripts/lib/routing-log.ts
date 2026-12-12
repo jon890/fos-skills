@@ -10,6 +10,8 @@
 //     배지 출처는 그 계정의 PR 리뷰와 「문제 없음」 댓글이 한 회차다. 같은 커밋에 두 번 받아도 둘이다. 출처 설정이 없거나 조회에 실패하면 null 이다.
 // 처리 로그(smart-routing PR 2): events 에 준비 시각(ready_at), 질문과 첫 답 시각(questions), CI 실행 시각과 판정(ci)을 남긴다.
 //     minutes_waiting_user_to_end 는 첫 dispatch 부터 머지나 닫힘까지 질문이 답을 기다린 시간이다. 겹친 구간은 한 번 세고, 답 없는 질문이 있으면 null 이다.
+// 이유와 1등(smart-routing PR 3): 띄우기 이력의 reason(지시서의 worker.reason)과 recommended(띄울 때 한도가 남은 1등 {agent, model, effort})를
+//     dispatches[].reason, dispatches[].recommended 로 옮긴다. 이력에 없으면(옛 이력, 줄 형식 지시서, 1등 없음) null 이다.
 // 일의 크기: 리뷰 봇과 무관하게 PR 의 바뀐 줄(additions+deletions), 파일 수, 건드린 최상위 모듈 수와 그 셋으로 정한 구간을 size 에 남긴다.
 //     구간 경계(sizeBucket)는 2026-11-20~27 12개 저장소 PR 261건의 세 분위수에서 정한 고정값이다.
 //     줄 120·350, 파일 6·15, 모듈 3·6 미만이면 그 지표가 0·1, 이상이면 2 점이다. 합이 1 이하 small, 4 이하 medium, 그 위 large 다.
@@ -58,7 +60,9 @@ export type RoutingRecord = {
     // 아래는 smart-routing PR 1 이 더한 칸이라 옛 기록에 없다. tokens 는 세션 판독일 때만 있고 아니면 null 이다
     tokens?: Tokens | null; tokens_source?: TokensSource | null
     // 띄울 때 고른 계정, 이어 띄우기로 바뀐 계정과 시각, 한도 초기화와 계정 바뀜에서 나눈 토큰 조각
-    account?: string | null; accounts?: Array<{ at: string; account: string }>; segments?: Segment[] | null }>
+    account?: string | null; accounts?: Array<{ at: string; account: string }>; segments?: Segment[] | null
+    // smart-routing PR 3 이 더한 칸. 옛 기록에 없다
+    reason?: string | null; recommended?: { agent: string | null; model: string | null; effort: string | null } | null }>
   task_row: string | null; size_grade: string | null; first_review: Record<string, number> | null
   // 아래 넷은 옛 기록에 없다. first_review_source 가 없는 옛 first_review 는 출처를 모른다
   first_review_source?: string | null; first_review_at?: string | null; first_reviews?: FirstReview[] | null
@@ -427,6 +431,16 @@ export function collectTokens(rows: LaunchHistory[], history: LaunchHistory[], e
   return { tokens: null, tokens_source: usage?.stale ? 'stale' : 'unavailable', each: session.each }
 }
 
+// 띄우기 이력 행의 이유와 1등. 머리 주석의 「이유와 1등」
+type Recommended = { agent: string | null; model: string | null; effort: string | null }
+export function launchNote(row: LaunchHistory): { reason: string | null; recommended: Recommended | null } {
+  const raw = row as LaunchHistory & { reason?: unknown; recommended?: unknown }
+  const rec = raw.recommended as Partial<Recommended> | null | undefined
+  const str = (v: unknown) => typeof v === 'string' ? v : null
+  return { reason: str(raw.reason),
+    recommended: rec && typeof rec === 'object' && typeof rec.agent === 'string' && typeof rec.model === 'string' ? { agent: rec.agent, model: rec.model, effort: str(rec.effort) } : null }
+}
+
 // 이어 맡은 dispatch 면 retry_of 를 거슬러 이어 맡기 전 dispatch 를 낸다(머리 주석의 「이어 맡기기」)
 export function continuedFrom<T extends { dispatch: string; retry_of?: string | null; origin?: string | null }>(rows: T[], row: T): T {
   const seen = new Set<string>()
@@ -508,6 +522,7 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
       retry_of: row.retry_of ?? null, opened_pr: row.dispatch === opener.dispatch, origin: row.origin ?? null, alternation: !!row.effective?.alternation,
       spec_todos: row.spec_todos ?? null, spec_files: row.spec_files ?? null,
       tokens: tokens.each.get(row.dispatch) ?? null, tokens_source: tokens.each.get(row.dispatch) ? 'session' as const : null,
+      ...launchNote(row),
       ...extra.get(row.dispatch)! })),
     task_row: opener.row ?? null, first_review: first?.counts ?? null, first_review_source: first?.source ?? null, first_review_at: first?.at ?? null,
     first_reviews: review?.first_reviews ?? null, size_grade: review?.size_grade ?? null, size,
