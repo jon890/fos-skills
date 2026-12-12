@@ -398,6 +398,54 @@ describe('알림 한 번', () => {
   })
 })
 
+describe('리뷰 계정 한도', () => {
+  // 같은 서버 프로세스가 끝난 job 의 한도 판정을 기억하므로 테스트마다 다른 job 번호를 쓴다
+  function reviewCheck(job: number, name = 'claude-review'): Json {
+    return { __typename: 'CheckRun', name, status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: `https://github.com/o/r/actions/runs/9/job/${job}` }
+  }
+  const summary = (job: number, text: string): FakeRule => ({ args: [`repos/o/r/check-runs/${job}`], stdout: `${JSON.stringify({ output: { title: 'Review', summary: text } })}\n` })
+  const QUOTA = "You've hit your weekly limit · resets 6am"
+
+  test('리뷰 체크가 한도로만 실패하면 worker 에게 고치라고 보내지 않고 한도와 초기화 시각을 알린다', () => {
+    worker(1, 'running')
+    github([pr(1, [check('test', 'SUCCESS'), reviewCheck(101)])], undefined, 0, [summary(101, QUOTA)])
+    once()
+    assert.deepEqual(sends(), [])
+    assert.deepEqual(events().map((line) => [line.kind, line.text]), [
+      ['CI-FAILED', 'claude-review: 리뷰 계정 한도로 실패했다(초기화 6am). 고칠 실패가 아니다'],
+    ])
+    assert.equal(received('ci-failed').length, 1)
+  })
+
+  test('한도 실패와 다른 실패가 섞이면 다른 실패만 worker 에게 보내고 알림 끝에 한도를 붙인다', () => {
+    worker(1, 'running')
+    github([pr(1, [check('test', 'FAILURE'), reviewCheck(102)])], undefined, 0, [summary(102, QUOTA)])
+    once()
+    const [argv] = sends()
+    const body = argv[argv.indexOf('--body') + 1]
+    assert.match(body, /체크가 실패했다: test https:\/\/ci\.example\.com\/test\. 실패를 고치고/)
+    assert.match(body, /리뷰 계정 한도로 실패한 체크\(claude-review\)는 고치지 않는다\(초기화 6am\)\.$/)
+    assert.deepEqual(events().map((line) => line.text), ['test, claude-review: 보냈다 d1; 리뷰 계정 한도: claude-review(초기화 6am)'])
+  })
+
+  test('한도 문구가 없는 리뷰 체크 실패는 지금처럼 worker 에게 고치라고 보낸다', () => {
+    worker(1, 'running')
+    github([pr(1, [check('test', 'SUCCESS'), reviewCheck(103)])], undefined, 0, [summary(103, 'Review found blocking issues')])
+    once()
+    assert.equal(sends().length, 1)
+    assert.deepEqual(events().map((line) => line.text), ['claude-review: 보냈다 d1'])
+  })
+
+  test('리뷰 체크 설정이 있으면 이름에 review 가 들어도 설정 밖 체크는 한도로 보지 않는다', () => {
+    config({ queue: { auto_review: { review_checks: ['ai-check'] } } })
+    worker(1, 'running')
+    github([pr(1, [check('test', 'SUCCESS'), reviewCheck(104)])], undefined, 0, [summary(104, QUOTA)])
+    once()
+    assert.equal(sends().length, 1)
+    assert.deepEqual(events().map((line) => line.text), ['claude-review: 보냈다 d1'])
+  })
+})
+
 describe('필수 체크 이름', () => {
   test('queue.required 와 다른 queue 키가 있으면 규칙 API 를 부르지 않고 그 이름으로 판정한다', () => {
     config({ queue: { required: ['lint'], method: 'squash', docs_glob: 'docs/**' } })

@@ -12,7 +12,7 @@ import { isUserDecision } from '../core/decisions.ts'
 import { withoutFollowUpTurn } from '../core/follow-up-turn.ts'
 import { integrationRules } from '../core/integration-evidence.ts'
 import { isObject } from '../core/json.ts'
-import { acceptedCandidates, judgeReadiness, prIssueOf, reviewQuotaCandidates, reviewQuotaHit } from '../core/merge-readiness.ts'
+import { acceptedCandidates, judgeReadiness, prIssueOf, reviewQuotaCandidates, reviewQuotaHit, reviewQuotaReset } from '../core/merge-readiness.ts'
 import type { DeclinedBotDecision, Fact, FactName, Facts, Reason, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from '../core/merge-readiness.ts'
 import { payloadOf, recipientOf, senderOf, threadOf } from '../core/message-fields.ts'
 import { dispatchOf } from '../core/questions.ts'
@@ -130,44 +130,55 @@ async function coordinatorProblem(run: string, coordinator: string, answer: stri
   return null
 }
 
-// 한도 판정을 마친 Actions job. 끝난 job 의 요약과 로그는 바뀌지 않아 한 실행에서 다시 읽지 않는다. 읽지 못한 job 은 기억하지 않는다
-const quotaJobs = new Map<string, boolean>()
+// 한도 판정을 마친 Actions job. 끝난 job 의 요약과 로그는 바뀌지 않아 한 실행에서 다시 읽지 않는다. 읽지 못한 job 은 기억하지 않는다.
+// reset 은 한도 문구 뒤의 초기화 시각이다(core 의 reviewQuotaReset). 없으면 null 이다
+type QuotaRead = { hit: boolean; reset: string | null }
+const quotaJobs = new Map<string, QuotaRead>()
 
-// 체크 행 하나가 리뷰 계정의 사용 한도로 실패했는가. 판정 문구는 core 의 REVIEW_QUOTA_PHRASES 하나다.
+function quotaRead(text: string): QuotaRead {
+  return reviewQuotaHit(text) ? { hit: true, reset: reviewQuotaReset(text) } : { hit: false, reset: null }
+}
+
+// 체크 행 하나가 리뷰 계정의 사용 한도로 실패했는가와 그 초기화 시각. 판정 문구는 core 의 REVIEW_QUOTA_PHRASES 하나다.
 // Actions job 의 체크 실행 요약(output)을 먼저 보고, 없으면 job 로그를 본다. Actions 가 아닌 체크와 읽지 못한 체크는 한도로 보지 않는다
-export function reviewQuotaRow(cwd: string, host: string, slug: string, row: Record<string, unknown>): boolean {
+function reviewQuotaOf(cwd: string, host: string, slug: string, row: Record<string, unknown>): QuotaRead {
+  const miss: QuotaRead = { hit: false, reset: null }
   const url = typeof row.detailsUrl === 'string' ? row.detailsUrl : typeof row.targetUrl === 'string' ? row.targetUrl : null
   const job = actionsIds(url)?.job ?? null
-  if (job === null) return false
+  if (job === null) return miss
   const key = `${host}/${slug}/${job}`
   const known = quotaJobs.get(key)
   if (known !== undefined) return known
   const read = (path: string) => gh(['api', '--hostname', host, path], { cwd, cache: false })
   const summary = read(`repos/${slug}/check-runs/${job}`)
-  let found = false
+  let found = miss
   if (summary.code === 0) {
     try {
       const output = (JSON.parse(summary.stdout) as { output?: Record<string, unknown> | null }).output ?? {}
-      found = reviewQuotaHit(['title', 'summary', 'text'].map((k) => (typeof output[k] === 'string' ? output[k] : '')).join('\n'))
+      found = quotaRead(['title', 'summary', 'text'].map((k) => (typeof output[k] === 'string' ? output[k] : '')).join('\n'))
     } catch {
-      found = false
+      found = miss
     }
   }
-  if (found) {
-    quotaJobs.set(key, true)
-    return true
+  if (found.hit) {
+    quotaJobs.set(key, found)
+    return found
   }
   const log = read(`repos/${slug}/actions/jobs/${job}/logs`)
-  if (log.code !== 0) return false
-  found = reviewQuotaHit(log.stdout)
+  if (log.code !== 0) return miss
+  found = quotaRead(log.stdout)
   quotaJobs.set(key, found)
   return found
 }
 
-// 행 가운데 한도로 실패한 체크의 이름(중복 없이). 허용은 이름으로 하므로, 다른 워크플로가 같은 이름의 체크를 내 함께 실패했으면
+export function reviewQuotaRow(cwd: string, host: string, slug: string, row: Record<string, unknown>): boolean {
+  return reviewQuotaOf(cwd, host, slug, row).hit
+}
+
+// 행 가운데 한도로 실패한 체크의 이름(중복 없이)과 읽은 초기화 시각(중복 없이). 허용은 이름으로 하므로, 다른 워크플로가 같은 이름의 체크를 내 함께 실패했으면
 // 그 이름의 실패 행이 모두 한도일 때만 넣는다. 하나라도 한도가 아니거나 읽지 못하면 그 이름의 실제 실패를 숨기지 않는다.
 // 같은 이름의 성공 행이나 진행 중 행은 보지 않는다(PR 1020 리뷰)
-export function readReviewQuota(cwd: string, host: string, slug: string, rows: readonly Record<string, unknown>[]): string[] {
+export function readReviewQuotaDetail(cwd: string, host: string, slug: string, rows: readonly Record<string, unknown>[]): { names: string[]; resets: string[] } {
   const failed = (row: Record<string, unknown>) =>
     FAILED_CONCLUSIONS.includes(String(row.conclusion ?? '')) || FAILED_STATES.includes(String(row.state ?? ''))
   const byName = new Map<string, Record<string, unknown>[]>()
@@ -175,7 +186,19 @@ export function readReviewQuota(cwd: string, host: string, slug: string, rows: r
     const name = checkName(row)
     if (name) byName.set(name, [...(byName.get(name) ?? []), row])
   }
-  return [...byName].filter(([, same]) => same.every((row) => reviewQuotaRow(cwd, host, slug, row))).map(([name]) => name)
+  const names: string[] = []
+  const resets = new Set<string>()
+  for (const [name, same] of byName) {
+    const reads = same.map((row) => reviewQuotaOf(cwd, host, slug, row))
+    if (!reads.every((got) => got.hit)) continue
+    names.push(name)
+    for (const got of reads) if (got.reset) resets.add(got.reset)
+  }
+  return { names, resets: [...resets] }
+}
+
+export function readReviewQuota(cwd: string, host: string, slug: string, rows: readonly Record<string, unknown>[]): string[] {
+  return readReviewQuotaDetail(cwd, host, slug, rows).names
 }
 
 // 보드가 없으면 빈 목록이다. 그 밖의 읽기 실패는 보류가 없는 것으로 판단하지 않는다
