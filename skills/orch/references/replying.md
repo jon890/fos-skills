@@ -103,7 +103,7 @@ worker 가 spec 단계에서 결정 블록 여러 개를 `--decision` 질문 하
 | `real` | `--preview`, `--target`, `--change`, `--rollback` |
 | `command` | `--command`. 명령을 채울 Orca 터미널에서 올린다. 한글 문장은 거절한다. 다른 세션이나 다른 머신에서 할 사람 단계는 `--kind step` 을 쓴다 |
 
-`post` 의 미리보기는 `content-preview` 의 생성기(`scripts/github-preview/generate.ts`, `scripts/dooray-preview/generate.ts`)가 만든 HTML 만 받는다(사용자 결정 2026-12-11). 생성기는 `<head>` 에 `<meta name="generator" content="content-preview">` 표지를 넣는다. 표지가 없으면 직접 쓴 Markdown 이나 HTML 로 보고 `add` 가 저장하지 않고 종료 코드 1 로 끝내며, 만드는 명령을 stderr 한 줄로 안내한다. 다른 종류는 어떤 파일이든 받는다.
+`post` 의 미리보기는 `content-preview` 의 생성기(`scripts/github-preview/generate.ts`, `scripts/dooray-preview/generate.ts`)가 만든 HTML 만 받는다(사용자 결정 2026-12-11). 생성기는 `<head>` 에 `<meta name="generator" content="content-preview">` 표지를 넣는다. 표지가 없으면 직접 쓴 Markdown 이나 HTML 로 보고 `add` 가 저장하지 않고 종료 코드 1 로 끝내며, orch 와 같은 플러그인 설치본에서 찾은 생성기의 절대 경로로 만드는 명령을 stderr 한 줄로 안내한다. 다른 플러그인 설치본의 `content-preview` 는 표지를 넣지 않을 수 있어서다. 생성기를 찾지 못하면 스킬의 생성기 이름만 안내한다. 다른 종류는 어떤 파일이든 받는다.
 
 게시 대상(PR, 업무, 위키 주소)이 있으면 `--link <https 주소>` 를 주소마다 한 번씩 준다. 보드 창과 `list` 가 누를 수 있는 링크로 보인다.
 
