@@ -858,20 +858,20 @@ function rounds(s: S, response: string, extra: string[] = []) {
 }
 
 describe('rounds', () => {
-  test('재리뷰가 3번이면 마지막 라운드에 새 P1 이 있어도 묻지 않는다(ask false)', (t) => {
+  test('기본 상한(첫 리뷰 포함 2회)에서 재리뷰가 1번이면 마지막 라운드에 새 P1 이 있어도 묻지 않는다(ask false)', (t) => {
     const s = setup(t)
-    const done = rounds(s, roundsResponse(botRounds(3), [[3, P1, false]]))
+    const done = rounds(s, roundsResponse(botRounds(1), [[1, P1, false]]))
     assert.equal(done.code, 0)
-    assert.deepEqual(done.json, { ask: false, limit: 3, new_p12: 1, reviewer: 'codex-bot', rereviews: 3, rounds: 4 })
+    assert.deepEqual(done.json, { ask: false, limit: 1, new_p12: 1, reviewer: 'codex-bot', rereviews: 1, rounds: 2 })
   })
 
-  test('재리뷰가 4번이고 마지막 라운드에 미해결 P1 이 있으면 코디네이터에게 묻는다(ask true)', (t) => {
+  test('재리뷰가 2번이고 마지막 라운드에 미해결 P1 이 있으면 코디네이터에게 묻는다(ask true)', (t) => {
     const s = setup(t)
-    const done = rounds(s, roundsResponse(botRounds(4), [[4, P1, false]]))
-    assert.deepEqual([done.json.rereviews, done.json.new_p12, done.json.ask], [4, 1, true])
+    const done = rounds(s, roundsResponse(botRounds(2), [[2, P1, false]]))
+    assert.deepEqual([done.json.rereviews, done.json.new_p12, done.json.ask], [2, 1, true])
   })
 
-  test('재리뷰가 3번을 넘어도 마지막 라운드의 지적이 P3 뿐이거나 앞 라운드 P1 만 남았으면 묻지 않는다', (t) => {
+  test('재리뷰가 상한을 넘어도 마지막 라운드의 지적이 P3 뿐이거나 앞 라운드 P1 만 남았으면 묻지 않는다', (t) => {
     const s = setup(t)
     const done = rounds(s, roundsResponse(botRounds(5), [[2, P1, false], [5, P3, false], [5, P1, true]]))
     assert.deepEqual([done.json.rereviews, done.json.new_p12, done.json.ask], [5, 0, false])
@@ -887,8 +887,8 @@ describe('rounds', () => {
   test('--reviewer 와 --limit 로 리뷰어와 묻지 않는 횟수를 바꾼다', (t) => {
     const s = setup(t)
     const reviews: [string, string][] = [...botRounds(2), ['human', 'c2']]
-    const done = rounds(s, roundsResponse(reviews, [[2, '🔴 **P1 치명**', false]]), ['--reviewer', 'codex-bot', '--limit', '1'])
-    assert.deepEqual([done.json.reviewer, done.json.rereviews, done.json.limit, done.json.ask], ['codex-bot', 2, 1, true])
+    const done = rounds(s, roundsResponse(reviews, [[2, '🔴 **P1 치명**', false]]), ['--reviewer', 'codex-bot', '--limit', '3'])
+    assert.deepEqual([done.json.reviewer, done.json.rereviews, done.json.limit, done.json.ask], ['codex-bot', 2, 3, false])
   })
 
   test('스레드가 100건을 넘어 잘리면 0 으로 내지 않고 1 로 실패한다', (t) => {
