@@ -44,7 +44,7 @@ function call(port: number, path: string, opts: { method?: string; host?: string
   })
 }
 
-test('127.0.0.1 에 주소 한 줄을 내고 GET 만 받으며 잘못된 Host 는 403, GET 밖은 405 이고 GitHub 를 부르지 않는다', async () => {
+test('127.0.0.1 에 주소 한 줄을 내고 GET 과 HEAD 를 받으며 잘못된 Host 는 403, POST 는 405 이고 GitHub 를 부르지 않는다', async () => {
   const port = await freePort()
   const s = start(port)
   assert.equal(await s.line, `DASHBOARD http://127.0.0.1:${port}/`)
@@ -58,6 +58,7 @@ test('127.0.0.1 에 주소 한 줄을 내고 GET 만 받으며 잘못된 Host �
     JSON.parse(got.body)
   }
   assert.equal((await call(port, '/api/overview?period=yesterday')).status, 400)
+  assert.equal((await call(port, '/api/repos', { method: 'HEAD' })).status, 200)
   assert.equal((await call(port, '/api/repos', { method: 'POST' })).status, 405)
   assert.equal((await call(port, '/api/repos', { host: `evil.example:${port}` })).status, 403)
   assert.equal(existsSync(join(dir, 'gh-called')), false)
@@ -172,4 +173,31 @@ test('포트가 이미 쓰이면 다른 포트를 고르지 않고 DASHBOARD-POR
     assert.match(got.stderr, new RegExp(`DASHBOARD-PORT-BUSY ${port}`))
     assert.match(got.stderr, /--port/)
   } finally { busy.close() }
+})
+
+test('제목 조회가 늦으면 작업 목록은 브랜치로 먼저 응답하고 다음 요청에 조회한 제목을 붙인다', async () => {
+  writeFileSync(join(dir, 'repo', '.orch', 'state', 'routing-log.jsonl'), JSON.stringify(record(2)))
+  const release = join(dir, 'release')
+  const gh = join(dir, 'bin', 'gh')
+  writeFileSync(gh, `#!${process.execPath}
+if (process.argv[2] === 'repo') {
+  console.log(JSON.stringify({ url: 'https://git.example.test/example/repo' }))
+  process.exit(0)
+}
+const { existsSync } = require('node:fs')
+const timer = setInterval(() => {
+  if (!existsSync(${JSON.stringify(release)})) return
+  clearInterval(timer)
+  console.log(JSON.stringify({ data: { repository: { p0: { number: 2, title: '늦게 도착한 제목' } } } }))
+}, 10)
+`)
+  const port = await freePort()
+  const s = start(port)
+  await s.line
+  const url = '/api/tasks?period=all'
+  const first = await call(port, url)
+  assert.equal(JSON.parse(first.body)[0].done[0].title, 'topic/2')
+  writeFileSync(release, '')
+  const second = await call(port, url)
+  assert.equal(JSON.parse(second.body)[0].done[0].title, '늦게 도착한 제목')
 })

@@ -66,13 +66,16 @@ function el(tag, attrs, ...kids) {
 }
 const isMissing = (v) => v && typeof v === 'object' && v.value === null && 'reason' in v
 const why = (v) => el('span', { class: 'why' }, v.reason)
+function withMissing(content, missing) {
+  return missing ? el('span', {}, content, el('span', { class: 'tok' }, ` (빠진 ${missing}건)`)) : content
+}
 function show(v, fmt) {
   if (v == null) return '-'
-  if (isMissing(v)) return why(v)
+  if (isMissing(v)) return withMissing(why(v), v.missing)
   if (typeof v === 'object' && 'value' in v) {
     const s = fmt(v.value)
     if (v.missing_turns) return el('span', {}, s, el('span', { class: 'tok' }, ` (단가 없는 턴 ${v.missing_turns}개)`))
-    return v.missing ? el('span', {}, s, el('span', { class: 'tok' }, ` (빠진 ${v.missing}건)`)) : s
+    return withMissing(s, v.missing)
   }
   return fmt(v)
 }
@@ -83,10 +86,11 @@ const num = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `${(n / 1e
 const mins = (m) => m >= 60 ? `${Math.floor(m / 60)}시간 ${Math.round(m % 60)}분` : `${Math.round(m)}분`
 const ratio = (n) => n.toFixed(2)
 function tokens(t) {
-  if (isMissing(t)) return why(t)
+  if (isMissing(t)) return withMissing(why(t), t.missing)
   const v = t && 'value' in t && t.value && typeof t.value === 'object' ? t.value : t
   const part = (k, label) => v[k] == null ? `${label} -` : `${label} ${num(v[k])}`
-  return el('span', { class: 'tok' }, [part('input', '입력'), part('output', '출력'), part('cache_read', '캐시 읽기'), part('cache_write', '캐시 쓰기')].join(', '))
+  const composition = el('span', { class: 'tok' }, [part('input', '입력'), part('output', '출력'), part('cache_read', '캐시 읽기'), part('cache_write', '캐시 쓰기')].join(', '))
+  return withMissing(composition, t.missing)
 }
 async function get(path, signal) {
   const res = await fetch(path, { signal })

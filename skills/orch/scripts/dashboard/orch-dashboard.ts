@@ -61,7 +61,7 @@ function main(): Promise<number> | number {
 
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     if (!allowedHost(req.headers.host, port)) return send(res, 403, JSON.stringify({ error: 'Host 머리가 이 맥 주소가 아니다' }))
-    if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, JSON.stringify({ error: 'GET 만 받는다' }))
+    if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, JSON.stringify({ error: 'GET 과 HEAD 만 받는다' }))
     const url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`)
     if (url.pathname === '/') return send(res, 200, page, 'text/html; charset=utf-8')
     if (!API_PATHS.has(url.pathname)) return send(res, 404, JSON.stringify({ error: '없는 경로' }))
@@ -74,7 +74,7 @@ function main(): Promise<number> | number {
       if (!cached || now - cached.readAt >= SNAPSHOT_TTL_MS) {
         if (!limits || now - limits.at >= LIMIT_TTL_MS) limits = { at: now, read: limitStateReader(launchLimits(false, now), now) }
         const ctx: Context = { now, prices: readModelPrices(), home, coordinator, memo, readSessionFile,
-          coordinatorTurns: new Map(), liveBudgetMs: READ_BUDGET_MS / 2, limits: limits.read }
+          coordinatorTurns: new Map(), limits: limits.read }
         const data = snapshot(ctx)
         cached = { readAt: Date.now(), ctx, data }
       }

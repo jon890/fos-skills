@@ -7,6 +7,7 @@ type Lookup = number | string
 type CacheEntry = { until: number; pull: Pull | null }
 type Target = NonNullable<ReturnType<typeof apiTarget>>
 const BATCH_SIZE = 40
+const TITLE_BUDGET_MS = 2_000
 const ACTIVE_TTL_MS = 30_000
 const FAILED_TTL_MS = 5 * 60_000
 
@@ -57,7 +58,8 @@ export function createPrTitleReader() {
   const workers = Array.from({ length: 4 }, () => Promise.resolve())
   let nextWorker = 0
   return async (groups: ReturnType<typeof tasksJson>): Promise<void> => {
-    await Promise.all(groups.map(async group => {
+    const pendingJobs = new Set<Promise<void>>()
+    const applyTitles = groups.map(group => {
       const done = group.done.filter(task => task.pr && !task.pr_title)
       const active = group.active.filter(task => task.branch)
       const keys = new Set<Lookup>([...done.map(task => task.pr!), ...active.map(task => task.branch)])
@@ -91,11 +93,28 @@ export function createPrTitleReader() {
         workers[worker] = job
         for (const key of batch) pending.set(key, job)
       }
-      await Promise.all(new Set([...keys].map(key => pending.get(key))))
-      for (const task of [...done, ...active]) {
-        const pull = cache.get(task.pr ?? task.branch)?.pull
-        if (pull) { task.title = task.pr_title = pull.title; task.pr = pull.number }
+      for (const key of keys) {
+        const job = pending.get(key)
+        if (job) pendingJobs.add(job)
       }
-    }))
+      return () => {
+        for (const task of [...done, ...active]) {
+          const hit = cache.get(task.pr ?? task.branch)
+          if (hit?.pull && hit.until > Date.now()) {
+            task.title = task.pr_title = hit.pull.title
+            task.pr = hit.pull.number
+          }
+        }
+      }
+    })
+    // 늦게 도착한 제목은 캐시에 남겨 다음 요청에서 쓴다.
+    if (pendingJobs.size) {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        const timeout = new Promise<void>(resolve => { timer = setTimeout(resolve, TITLE_BUDGET_MS) })
+        await Promise.race([Promise.all(pendingJobs), timeout])
+      } finally { clearTimeout(timer) }
+    }
+    for (const apply of applyTitles) apply?.()
   }
 }
