@@ -1,5 +1,12 @@
 # CHANGELOG: orch
 
+## 0.99.0 (2026-12-12)
+
+- 밤사이 기록을 더한다. 사용자 대신 정한 결정, 처리한 알림과 막힘, 아침에 물을 것을 `orch night add` 로 `night-log/<날짜>.md` 에 남기고, 날짜는 한국 시간 06시로 나눈다.
+- `orch night morning` 이 처리할 기록을 날짜 순으로 묶어 요약 카드 하나와 질문 카드를 올리고 기록을 휴지통으로 옮긴다. 끊긴 뒤 다시 돌려도 같은 카드와 보고가 두 번 가지 않는다(`state/night-log.json`).
+- 주 checkout 의 세션 시작과 06시 뒤 첫 입력에 훅이 안내를 넣고, 상주 루프는 `NIGHT-LOG` 를 날짜마다 한 번 보내며, `orch doctor` 는 `NIGHT-LOG`, `NIGHT-BROKEN` 줄을 낸다.
+- 사람 없는 원격 인스턴스는 밤사이 기록을 쓰지 않는다. `orch night add` 는 `NIGHT-UNATTENDED` 로 거절한다.
+
 ## 0.98.2 (2026-12-12)
 
 - 대기열의 띄우기가 실패해 `LAUNCH-WAIT-FAILED` 로 알릴 때 거부 이유 줄을 맨 앞에 둔다. 출력 끝만 보이면 경고 줄에 원인이 묻혔다.
