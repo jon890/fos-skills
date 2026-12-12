@@ -32,6 +32,7 @@
 import { objectOr } from '../core/json.ts'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { legacyHandoffRefusal, legacyHandoffRefusals } from '../lib/legacy-handoff.ts'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { realPath } from '../lib/fs.ts'
@@ -309,6 +310,12 @@ function main(argv: string[]): number {
       err(`worker-report: --body-file 을 읽을 수 없다: ${bodyFile}`)
       return 2
     }
+  }
+  // 옛 handoff/ 는 더 읽지 않는다. 본문 파일이나 본문 안의 절대경로가 옛 폴더면 옮긴 곳을 알리고 2 로 끝난다(lib/legacy-handoff.ts)
+  const legacy = [...(bodyFile ? [legacyHandoffRefusal(bodyFile, process.cwd())] : []), ...legacyHandoffRefusals(body, process.cwd())].filter((line): line is string => line !== null)
+  if (legacy.length) {
+    for (const line of new Set(legacy)) err(`worker-report: ${line}`)
+    return 2
   }
   let releaseFix: (() => void) | undefined
   if (values.ready !== undefined) {

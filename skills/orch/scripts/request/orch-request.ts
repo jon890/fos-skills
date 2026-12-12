@@ -47,6 +47,7 @@
 import { callerIsMain, callerRun, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { readFileSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
+import { legacyHandoffRefusal } from '../lib/legacy-handoff.ts'
 import { parseArgs } from 'node:util'
 import { isClosed, needsReason, REQUEST_ACTIONS } from '../core/main-coordinator.ts'
 import type { RequestAction } from '../core/main-coordinator.ts'
@@ -119,6 +120,9 @@ function json(value: object): number {
 
 function bodyOf(values: Values): string {
   if ((values.body === undefined) === (values['body-file'] === undefined)) throw new Usage('--body 와 --body-file 가운데 하나만 준다')
+  // 옛 handoff/ 는 더 읽지 않는다. 옮긴 곳을 알리고 사용법 오류(2)로 끝난다(lib/legacy-handoff.ts)
+  const legacy = values['body-file'] === undefined ? null : legacyHandoffRefusal(values['body-file'], values.repo ?? process.cwd())
+  if (legacy) throw new Usage(legacy)
   const body = values.body ?? readFileSync(resolve(values['body-file']!), 'utf8')
   if (!body.trim()) throw new Usage('요청 본문이 비었다')
   return body

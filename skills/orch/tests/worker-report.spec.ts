@@ -124,6 +124,18 @@ function planRepo(keep: boolean): { dir: string; sha: string } {
 }
 
 describe('worker-report', () => {
+  test('본문 파일이나 본문 안의 경로가 옛 handoff/ 면 보내지 않고 옮긴 곳 안내와 함께 2 로 끝난다', () => {
+    const old = join(tmp, 'handoff', 'pr-12', 'body.md')
+    mkdirSync(join(tmp, 'handoff', 'pr-12'), { recursive: true })
+    writeFileSync(old, '본문')
+    const byFile = report(['--body-file', old])
+    assert.equal(byFile.status, 2, byFile.stderr)
+    assert.match(byFile.stderr, /worker-report: 옛 handoff\/ 는 더 읽지 않는다/)
+    const inBody = report(['--body', `대신 게시할 본문: ${old}`])
+    assert.equal(inBody.status, 2, inBody.stderr)
+    assert.equal(inBody.log, '', '메일을 보내지 않는다')
+  })
+
   test('--ready 는 준비됨 줄을 merge_ready 로 보내고 메시지 ID 를 낸다', () => {
     const r = report(['--ready', '42', '--head', SHA])
     assert.equal(r.status, 0, r.stderr)

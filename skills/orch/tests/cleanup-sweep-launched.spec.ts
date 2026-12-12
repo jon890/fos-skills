@@ -580,6 +580,26 @@ describe('상태 파일 보존 기한', () => {
     assert.ok(existsSync(join(trash, 'from-workers/pr-565-review-3n09s8zy/out.md')))
   })
 
+  test('정기 정리는 옛 handoff/ 를 미리 보기에서 목록만 내고 --apply 에서 옮긴 뒤 짧은 출력에 MOVED 를 낸다', () => {
+    const trash = join(fx.tmp, 'trash')
+    const merged = file('handoff/pr-565/out.md', '리뷰', 0)
+    const body = file('handoff/pending/gone-worker/body.md', '대기', 0)
+    fx.prViews['565'] = { state: 'MERGED' }
+    const moved = join(fx.repo, '.orch', 'from-workers/pending/gone-worker/body.md')
+    const preview = runSweep(['--trash', trash])
+    has(preview, `옛 handoff 를 옮길 것 ${body} -> ${moved}`)
+    has(preview, `옛 handoff 를 휴지통으로 옮길 것 ${dirname(merged)}`)
+    exists(body, preview)
+    fx.env.ORCH_OUTPUT = 'short'
+    const short = runSweepFull(['--apply', '--trash', trash]).stdout
+    delete fx.env.ORCH_OUTPUT
+    has(short, `MOVED ${body} ${moved}\n`)
+    has(short, `REMOVED ${dirname(merged)}\n`)
+    assert.ok(existsSync(moved))
+    assert.ok(existsSync(join(trash, 'handoff/pr-565/out.md')))
+    assert.ok(!existsSync(join(fx.repo, '.orch', 'handoff')))
+  })
+
   test('data/ 의 보드에 없는 폴더는 보관 기한이 지나야 옮긴다', () => {
     const trash = join(fx.tmp, 'trash')
     writeFileSync(join(fx.repo, 'board.json'), JSON.stringify({ items: [{ id: 'item-live', status: 'doing' }] }))

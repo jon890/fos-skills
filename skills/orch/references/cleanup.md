@@ -569,10 +569,22 @@ orch cleanup sweep --repo "$REPO" --run "$RUN_ID" --remove-kept "$WORKTREE" --ap
 
 끝난 작업의 큐 로그, 지시서, 오래된 orch 폴더와 미리보기, 지난 csv·tsv 는 `handoff-cleanup.ts` 가 휴지통 폴더로 옮긴다. 옮긴 파일은 되살릴 수 있다. 큐의 `.out` 로그와 짝인 pid 에는 위 보존 기한과 상태 확인 규칙을 적용한다. 이 명령의 `--queue-days` 는 `cleanup.queue_days` 보다 우선한다.
 `from-workers/` 에는 worker 가 돌려주는 파일만 둔다(자리는 [`replying.md`](replying.md) 의 「인계 파일을 둔다」). 명령 이름 `orch cleanup handoff` 와 설정 키 `cleanup.handoff_days` 는 바꾸지 않았고 이 폴더를 본다. PR별 산출물은 `from-workers/pr-<PR 번호>/` 에 둔다. `orch queue finish` 가 MERGED 를 확인하면 그 폴더를 바로 휴지통으로 옮긴다. 휴지통 이동만 실패하면 원본을 남기고 경고한 뒤 다른 마무리는 계속한다.
-`orch cleanup handoff --apply` 는 정기 정리와 같은 규칙으로 handoff 를 옮긴다. 규칙은 [`overlay.md`](overlay.md) 의 「작업 산출물의 자리와 지우는 때」 가 소유한다. `data/` 는 이 명령이 보지 않고 정기 정리가 보드 항목으로 판정한다.
+`orch cleanup handoff --apply` 는 정기 정리와 같은 규칙으로 `from-workers/` 를 옮긴다. 규칙은 [`overlay.md`](overlay.md) 의 「작업 산출물의 자리와 지우는 때」 가 소유한다. `data/` 는 이 명령이 보지 않고 정기 정리가 보드 항목으로 판정한다.
 **사용자에게 묻지 않고 `--apply` 로 옮긴다.** 휴지통 폴더라 되살릴 수 있다. 판정 조건과 옵션은 스크립트 머리 주석이 소유한다.
 **코디네이터와 핸들러는 `--run` 을 준다.** 그 Run 의 Task 가 쓴 지시서와 PR 본문만 옮겨 다른 세션의 산출물을 건드리지 않는다.
 최근 dispatch 가 성공으로 끝나지 않아 다시 쓸 지시서와 띄우기 대기열의 지시서는 PR 본문과 함께 남긴다.
+
+#### 옛 handoff 폴더 옮기기
+
+worker 반환 자리를 `handoff/` 에서 `from-workers/` 로 바꾼 뒤로 어떤 명령도 옛 폴더를 읽지 않는다.
+`--apply` 로 도는 정리(정기 정리와 `orch cleanup handoff`, Run 과 상관없음)가 먼저 옛 폴더를 옮긴다. 미리 보기는 옮길 목록만 낸다.
+
+- 지금 규칙으로 정리할 것(머지되거나 닫힌 PR 의 폴더, 기한이 지난 것)은 휴지통으로, 나머지는 `from-workers/` 의 같은 상대 경로로 옮긴다. PR 상태를 읽지 못하면 휴지통으로 보내지 않고 모두 새 자리로 옮긴다.
+- 새 자리에 같은 이름이 있으면 확장자 앞에 번호를 넣는다(`body.2.md`).
+- 파일마다 `옛 handoff 옮김 <옛 경로> -> <새 경로>`(짧은 출력 `MOVED <옛> <새>`)를 내고 대응을 `state/from-workers-moves.json` 에 남긴다. 새 자리 파일이 없어지면 그 대응도 정리 끝에 지운다.
+- 옮긴 뒤 옛 폴더가 다시 생기면 같은 방법으로 옮기고 `LEGACY-HANDOFF-REAPPEARED` 경고 한 줄을 낸다. 옛 공통 지시서로 띄운 worker 가 옛 자리에 쓴 경우다.
+- 이미 보낸 질문이나 PR 이 가리키는 옛 경로를 `board approval add --preview`, `worker report`, `worker ask`, `request send --body-file` 에 주면, 남긴 대응으로 새 경로를 알리며 2 로 끝난다.
+- 저장소의 공통 지시서 사본과 오버레이에 옛 `handoff/` 줄이 남으면 `orch doctor` 가 `HANDOFF-RETIRED` 로 알린다. `orch spec sync-common --apply` 로 새 틀을 받는다.
 `tick` 이나 `after-cleanup` 핸들러에서 부르면 입력의 `run` 을 넘긴다. 큐 로그, 폴더, csv 는 Run 에 묶을 수 없어 `--run` 없이 사용자가 직접 돌릴 때만 옮긴다.
 
 ```bash

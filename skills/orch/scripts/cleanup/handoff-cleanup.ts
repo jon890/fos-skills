@@ -6,6 +6,9 @@
 //     handoff-cleanup.ts [--repo DIR] [--config FILE] [--apply] [옵션...]
 //
 // 옮기는 것 (<orch> 는 orch 작업 폴더다. lib/paths.ts 의 orchDir 이 정한다):
+//     - <orch>/handoff/(옛 worker 반환 자리): --run 과 상관없이 가장 먼저 본다. 정리할 것은 휴지통, 나머지는 <orch>/from-workers/ 의 같은 상대 경로로
+//       파일마다 옮기고 대응을 남긴다(lib/legacy-handoff.ts). --orch-dir 로 다른 폴더를 주면 보지 않는다. 짧은 줄은 MOVED, WOULD-MOVE, TRASHED, WOULD-TRASH,
+//       LEGACY-HANDOFF-REAPPEARED 다. --apply 이면 끝에 새 자리가 없어진 대응을 지운다
 //     - <orch>/queue/*.out: 끝 표시가 있고 보존 기한이 지난 로그. 열린 PR 이나 실행 중인 로그는 남긴다
 //     - <orch>/specs/spec-*.md: 아래가 모두 참인 지시서. spec-common.md 는 남긴다
 //         · 지시서의 `보드 항목 id: \`x\`` 항목이 보드에서 done 이다. 보드를 읽었고 항목이 done 이 아니면
@@ -86,7 +89,9 @@ import { CLEANUP_KEYS, ConfigError, loadConfig, section } from '../lib/config.ts
 import { isFile, realPath } from '../lib/fs.ts'
 import { mainCheckout } from '../lib/git.ts'
 import { ghJson } from '../lib/gh.ts'
-import { expireApprovals, handoffCandidates, keepNames, liveItemOf, PREVIEW_GRACE_MS, previewCandidates } from '../lib/folder-retention.ts'
+import { expireApprovals, handoffCandidates, keepNames, liveItemOf, PREVIEW_GRACE_MS, previewCandidates, reasonText } from '../lib/folder-retention.ts'
+import type { HandoffHost } from '../lib/folder-retention.ts'
+import { migrateLegacyHandoff, pruneMoves } from '../lib/legacy-handoff.ts'
 import type { ExpiredCard } from '../lib/folder-retention.ts'
 import type { Approval } from '../core/approvals.ts'
 import { readApprovals } from '../lib/approvals.ts'
@@ -165,6 +170,12 @@ const SHORT_RULES: Rule[] = [
   [/^휴지통 폴더: (.*)$/, (m) => `TRASH-DIR ${m[1]}`],
   [/^(?:지시서를|PR 본문을) 휴지통으로 옮길 것 (\S+)/, (m) => `WOULD-TRASH ${m[1]}`],
   [/^(?:지시서|PR 본문) 옮김 (\S+)/, (m) => `TRASHED ${m[1]}`],
+  // 옛 handoff 옮기기(lib/legacy-handoff.ts 머리 주석의 줄)
+  [/^경고: 옛 handoff\/ 가 다시 생겼다/, () => 'LEGACY-HANDOFF-REAPPEARED'],
+  [/^옛 handoff 옮김 (.*) -> (.*)$/, (m) => `MOVED ${m[1]} ${m[2]}`],
+  [/^옛 handoff 휴지통으로 옮김 (.*?) -> /, (m) => `TRASHED ${m[1]}`],
+  [/^옛 handoff 를 옮길 것 (.*) -> (.*)$/, (m) => `WOULD-MOVE ${m[1]} ${m[2]}`],
+  [/^옛 handoff 를 휴지통으로 옮길 것 (.*): [^:]*$/, (m) => `WOULD-TRASH ${m[1]}`],
 ]
 
 function out(line: string): void {
@@ -344,6 +355,26 @@ function specRetry(repo: string, run: string | null): string {
   return `다시 실행: ${orchWord()} cleanup handoff --repo ${shQuote(repo)} --run ${scope}; Run 선택: orca orchestration run-list 의 id 로 RUN_ID 를 바꾼다`
 }
 
+// from-workers 와 옛 handoff 의 판정에 줄 것. 워크트리 목록을 읽지 못하면 null 이라 pending 은 남긴다. 모르는 PR 상태는 빼고 돌려준다
+function handoffHost(args: Args, repo: string, now: number): HandoffHost {
+  const listed = runOut([gitBin(), 'worktree', 'list', '--porcelain'], repo)
+  const paths = listed.code === 0 ? listed.out.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice('worktree '.length).trim()) : null
+  return {
+    now: now * 1000,
+    days: args.handoffDays,
+    worktrees: paths ? new Set(paths.map((p) => basename(p))) : null,
+    prStates: (numbers) => {
+      const states = new Map<number, string>()
+      for (const n of numbers) {
+        const got = ghJson<unknown>(['pr', 'view', String(n), '--json', 'state'], { cwd: repo, timeoutMs: RUN_TIMEOUT_MS })
+        const state = got.ok && got.data && typeof got.data === 'object' ? (got.data as { state?: unknown }).state : undefined
+        if (typeof state === 'string') states.set(n, state)
+      }
+      return states
+    },
+  }
+}
+
 async function candidates(args: Args, repo: string, orch: string, previews: string | null, board: string, now: number): Promise<Found> {
   const found: string[] = []
   // --run 이면 Run 에 묶을 수 없는 후보를 옮기지 않고 까닭을 낸다(머리 주석의 「Run 범위」)
@@ -480,22 +511,7 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
   // from-workers 의 끝난 산출물. 판정은 lib/folder-retention.ts 가 소유한다(정기 정리와 같은 규칙).
   // 워크트리 목록을 읽지 못하면 pending 은 남긴다
   if (args.run === null) {
-    const listed = runOut([gitBin(), 'worktree', 'list', '--porcelain'], repo)
-    const paths = listed.code === 0 ? listed.out.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice('worktree '.length).trim()) : null
-    const candidates = handoffCandidates(join(orch, NAMES['from-workers']), {
-      now: now * 1000,
-      days: args.handoffDays,
-      worktrees: paths ? new Set(paths.map((p) => basename(p))) : null,
-      prStates: (numbers) => {
-        const states = new Map<number, string>()
-        for (const n of numbers) {
-          const got = ghJson<unknown>(['pr', 'view', String(n), '--json', 'state'], { cwd: repo, timeoutMs: RUN_TIMEOUT_MS })
-          const state = got.ok && got.data && typeof got.data === 'object' ? (got.data as { state?: unknown }).state : undefined
-          if (typeof state === 'string') states.set(n, state)
-        }
-        return states
-      },
-    })
+    const candidates = handoffCandidates(join(orch, NAMES['from-workers']), handoffHost(args, repo, now))
     for (const candidate of candidates) push(candidate.path, orch)
   }
 
@@ -593,6 +609,15 @@ async function main(argv: string[]): Promise<number> {
   if (args.ghHost) process.env.GH_HOST = args.ghHost
   if (args.run === null) err('경고: --run 이 없어 저장소 전체를 본다. 다른 세션이 띄운 일의 산출물도 옮길 수 있다. 세션 안에서는 --run 으로 그 Run 만 옮긴다')
   const roots = [orch, previews].filter((r): r is string => Boolean(r))
+  // 옛 handoff/ 는 Run 과 상관없이 먼저 옮긴다(lib/legacy-handoff.ts). 남긴다 줄은 stderr 다
+  if (!args.orchDir || realPath(orch) === realPath(orchDir(repo))) {
+    migrateLegacyHandoff(repo, {
+      apply: args.apply, trash,
+      log: (line) => (line.startsWith('옛 handoff 를 남긴다') ? err(line) : out(line)),
+      judge: (dir) => handoffCandidates(dir, handoffHost(args, repo, nowMs / 1000)),
+      why: (candidate) => reasonText(candidate, args.handoffDays),
+    })
+  }
   const found = await candidates(args, repo, orch, previews, board, nowMs / 1000)
   // 남긴다 줄은 옛 명령처럼 stderr 로 낸다. PR 본문 줄은 --run 일 때만 온다
   const log = (line: string) => (/^(지시서를|PR 본문을) 남긴다/.test(line) ? err(line) : out(line))
@@ -620,7 +645,10 @@ async function main(argv: string[]): Promise<number> {
   }
   // 누른 뒤 기한이 지난 카드는 미리보기를 옮긴 뒤 닫는다. 옮기다 실패하면 위에서 멈춰 여기까지 오지 않는다(카드를 닫지 않는다)
   expireApprovals(repo, found.expired, new Set(), args.folderDays, args.apply, out)
-  if (args.apply) out(`휴지통 폴더: ${shownTrash}`)
+  if (args.apply) {
+    pruneMoves(repo)
+    out(`휴지통 폴더: ${shownTrash}`)
+  }
   return 0
 }
 

@@ -1053,7 +1053,23 @@ describe('저장소 판정', () => {
     write(join(tmp, '.orch', 'specs', 'spec-common.md'), readFileSync(fileURLToPath(new URL('../templates/spec-common.md', import.meta.url)), 'utf8'))
     const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { ORCH_OUTPUT: 'short' } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
-    assert.doesNotMatch(r.stdout, /^(?:DRAFT-CI-RETIRED|RETIRED-TEXT) /m)
+    assert.doesNotMatch(r.stdout, /^(?:DRAFT-CI-RETIRED|RETIRED-TEXT|HANDOFF-RETIRED) /m)
+  })
+
+  test('공통 지시서 사본과 오버레이가 worker 반환 자리로 옛 handoff/ 를 적으면 줄마다 HANDOFF-RETIRED 와 sync-common 안내를 낸다', () => {
+    write(join(tmp, '.orch', 'specs', 'spec-common.md'), [
+      '## 공통 규칙',
+      '- 코디네이터가 읽을 파일만 `orch paths root` 아래 `handoff/` 에 둔다.',
+      '- 반환 파일은 `from-workers/pending/<워크트리 이름>/` 에 둔다.',
+      '- 두 맥 인계는 orch board-handoff/ 와 `.omc/handoffs/` 와 상관없다.',
+    ].join('\n') + '\n')
+    write(join(tmp, '.orch', 'overlay.md'), '- 게시가 막히면 `.orch/handoff/pending/<워크트리 이름>/` 에 둔다\n')
+    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { ORCH_OUTPUT: 'short' } })
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    const rows = r.stdout.split('\n')
+    const found = rows.flatMap((line, i) => line.startsWith('HANDOFF-RETIRED ') ? [line, rows[i + 1]] : [])
+    const fix = '  고칠 것: worker 가 돌려주는 파일 자리는 from-workers/ 다. 공통 지시서는 orch spec sync-common --apply 로 새 틀을 받고, 오버레이의 옛 줄은 from-workers/ 로 고친다'
+    assert.deepEqual(found, ['HANDOFF-RETIRED .orch/overlay.md:1', fix, 'HANDOFF-RETIRED .orch/specs/spec-common.md:2', fix])
   })
 
   test('대상이 없는 옛 메모는 다른 저장소 doctor 가 할 일로 세지 않는다', () => {

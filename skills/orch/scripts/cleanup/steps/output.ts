@@ -3,6 +3,7 @@
 //     대상은 워크트리 경로, branch:<브랜치>, remote:<브랜치>, terminal:<터미널>, dispatch:<id>, verify-record:<검증 워크트리 기록 이름>, 지시서 경로 같은 것이다.
 //     기록 없는 옛 검증 워크트리는 KEPT <경로> 옛 검증 워크트리: <이유> 로 알린다(docs/features/verify-worktree/spec.md 의 DECISION5).
 //     워크트리 자리에 남은 폴더(cleanup/steps/worktrees.ts)는 휴지통으로 옮기면 REMOVED <경로>, 남기면 KEPT <경로> 워크트리 자리에 남은 폴더다. <이유> 다.
+//     옛 handoff/ 를 새 자리로 옮긴 파일은 MOVED <옛 경로> <새 경로>(dry-run 은 WOULD-MOVE), 다시 생긴 옛 폴더 경고는 LEGACY-HANDOFF-REAPPEARED 다.
 //     기준 브랜치 fast-forward 는 UPDATED base:<브랜치>(dry-run 은 WOULD-UPDATE) 다. FINISH-MISSING 같은 판정 줄은 그대로다.
 //     끝 줄은 SWEEP <지운 수> <남긴 수>, dry-run 은 SWEEP-DRY <지울 수> <남길 수> 다. 줄 규칙은 sweepLine 이 소유한다
 
@@ -39,6 +40,13 @@ const SWEEP_RULES: [RegExp, (m: RegExpExecArray, ctx: SweepContext) => string | 
   [/^기준 브랜치를 맞추지 않는다: (.*)/, (m) => `KEPT base ${m[1]}`],
   [/^(?:보존 기한이 지난 파일을|머지 큐 로그를) 남긴다 (.*): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
   [/^(?:from-workers 산출물을|data 자료를|미리보기를) 남긴다 (.*?): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
+  // 옛 handoff 옮기기(lib/legacy-handoff.ts 머리 주석의 줄)
+  [/^경고: 옛 handoff\/ 가 다시 생겼다/, () => 'LEGACY-HANDOFF-REAPPEARED'],
+  [/^옛 handoff 를 남긴다 (.*?): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
+  [/^옛 handoff 옮김 (.*) -> (.*)$/, (m) => `MOVED ${m[1]} ${m[2]}`],
+  [/^옛 handoff 휴지통으로 옮김 (.*?) -> /, (m) => `REMOVED ${m[1]}`],
+  [/^옛 handoff 를 옮길 것 (.*) -> (.*)$/, (m) => `WOULD-MOVE ${m[1]} ${m[2]}`],
+  [/^옛 handoff 를 휴지통으로 옮길 것 (.*): [^:]*$/, (m) => `WOULD-REMOVE ${m[1]}`],
   [/닫기 실패:? (\S+)(?: (.*))?$/, (m) => `FAILED terminal:${m[1]}${m[2] ? ` ${m[2]}` : ''}`],
   [/^dispatch release 실패 (\S+)/, (m) => `FAILED dispatch:${m[1]}`],
   [/^.*? 실패 ([^\s:]+)(?::? (.*))?$/, (m) => `FAILED ${m[1]}${m[2] ? ` ${m[2]}` : ''}`],

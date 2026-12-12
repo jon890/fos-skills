@@ -63,6 +63,21 @@ test('종류별 필수 인자, 미리보기 해시와 Run·터미널 저장, 입
     assert.equal(f.run(['add', 'c', '--title', '명령', '--kind', 'command', '--command', 'echo x', '--run', 'R'], script, { ORCA_TERMINAL_HANDLE: '' }).code, 1)
   } finally { f.clean() }
 })
+test('옛 handoff/ 의 미리보기는 기록하지 않고 옮긴 곳 안내와 함께 2 로 끝난다', () => {
+  const f = fixture()
+  try {
+    const old = join(f.root, '.orch/handoff/pending/wt/decision.md')
+    mkdirSync(join(f.root, '.orch/handoff/pending/wt'), { recursive: true }); writeFileSync(old, '결정')
+    const moves = join(f.root, '.orch/state/from-workers-moves.json')
+    mkdirSync(join(f.root, '.orch/state'), { recursive: true })
+    writeFileSync(moves, JSON.stringify({ migratedAt: 'x', moves: [{ from: old, to: join(f.root, '.orch/from-workers/pending/wt/decision.md'), at: 'x' }] }))
+    const result = f.run(['add', 'q1', '--title', '결정', '--kind', 'spec', '--preview', old, '--run', 'R'])
+    assert.equal(result.code, 2, result.err)
+    assert.equal(result.err, `옛 handoff/ 경로다: ${old}. 옮긴 곳: ${join(f.root, '.orch/from-workers/pending/wt/decision.md')}`)
+    assert.equal(existsSync(f.file), false, '카드를 기록하지 않는다')
+  } finally { f.clean() }
+})
+
 test('표지 없는 post 미리보기는 저장하지 않고 content-preview 로 만드는 명령을 안내한다', () => {
   const f = fixture()
   try {

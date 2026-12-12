@@ -734,6 +734,28 @@ describe('handoff-cleanup', () => {
       assert.equal(existsSync(csv), true)
     })
 
+    test('옛 handoff/ 는 --run 을 줘도 먼저 옮기고, 닫힌 PR 은 휴지통으로, 나머지는 같은 상대 경로로 옮겨 줄마다 대응을 낸다', () => {
+      const closed = make('.orch/handoff/pr-77/body.md', '닫힌 PR')
+      const live = make('.orch/handoff/pr-78/body.md', '열린 PR')
+      const states = JSON.stringify({ '77': 'CLOSED', '78': 'OPEN' })
+      const dry = ok(['--run', 'R'], { FAKE_PR_STATES: states, ORCH_OUTPUT: 'short' })
+      const moved = join(repo, '.orch/from-workers/pr-78/body.md')
+      assert.match(dry.stdout, new RegExp(`^WOULD-MOVE ${live} ${moved}$`, 'm'))
+      assert.match(dry.stdout, new RegExp(`^WOULD-TRASH ${join(repo, '.orch/handoff/pr-77')}$`, 'm'))
+      assert.equal(existsSync(live), true, '미리 보기는 옮기지 않는다')
+      const r = ok(['--apply', '--run', 'R'], { FAKE_PR_STATES: states, ORCH_OUTPUT: 'short' })
+      assert.match(r.stdout, new RegExp(`^MOVED ${live} ${moved}$`, 'm'))
+      assert.match(r.stdout, new RegExp(`^TRASHED ${join(repo, '.orch/handoff/pr-77')}$`, 'm'))
+      assert.equal(readFileSync(moved, 'utf8'), '열린 PR')
+      assert.equal(existsSync(join(trash, 'handoff/pr-77/body.md')), true)
+      assert.equal(existsSync(join(repo, '.orch/handoff')), false, '옛 폴더를 지운다')
+      const record = JSON.parse(readFileSync(join(repo, '.orch/state/from-workers-moves.json'), 'utf8')) as { moves: { from: string; to: string }[] }
+      assert.deepEqual(record.moves.map(({ from }) => from), [closed, live])
+      make('.orch/handoff/pending/late/x.md', '늦게 온 파일')
+      const again = ok(['--apply'], { FAKE_PR_STATES: states, ORCH_OUTPUT: 'short' })
+      assert.match(again.stdout, /^LEGACY-HANDOFF-REAPPEARED$/m)
+    })
+
     test('CLOSED, MERGED PR 폴더만 옮기고 OPEN, 비슷한 번호와 다른 자료는 남긴다', () => {
       const closed = make('.orch/from-workers/pr-77/body.md', '닫힌 PR')
       const open = make('.orch/from-workers/pr-78/body.md', '열린 PR')
