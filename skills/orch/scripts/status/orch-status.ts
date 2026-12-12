@@ -14,6 +14,9 @@
 //     LOOP-DEAD <repo> <이유>                         루프가 없거나 죽었다(lib/loop.ts 의 loopStatus. 재확인을 기다리지 않는다)
 //     MAIN <Run> terminal=<터미널>                   저장소의 메인 코디네이터(lib/main-coordinator.ts 의 findMain, ADR-035)
 //     MAIN-NONE stale=<등록됐지만 살아 있지 않은 Run 을 쉼표로 또는 ->   메인이 없다. Run 에 묶인 터미널의 orch loop start 가 넘겨받는다. 묶이지 않은 터미널은 LOOP-START-UNBOUND 로 run-use 를 안내받는다
+//     MAIN-REBIND <Run> orca orchestration run-use --id <Run> [--from <터미널>] && orch loop start --repo <저장소>
+//                                                    stale 이 있을 때 MAIN-NONE 바로 뒤에 낸다. 계정 전환처럼 터미널 식별값이 바뀌어 메인이 사라졌을 때
+//                                                    이 터미널을 첫 stale Run 에 다시 묶고 메인을 맡는 명령이다. --from 은 ORCA_TERMINAL_HANDLE 이 있을 때만 붙는다
 //     MAIN-UNKNOWN <이유>                             메인을 판정하지 못했다(Orca 조회 실패)
 //     OLD-RUN-WORKER …, OLD-RUN-READ-FAIL …          옛 Run 에 남은 worker 의 마지막 보고 또는 조회 실패
 //     REQUESTS open=<끝나지 않은 받은 요청 수>         받은 요청이 하나라도 있을 때만 낸다. 목록은 orch request list --open
@@ -35,6 +38,8 @@ import { existsSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
+import { orchWord } from '../lib/commands.ts'
+import { shQuote } from '../lib/py.ts'
 import { followupLine, openFollowups } from '../core/followups.ts'
 import { loadFollowups } from '../lib/followups.ts'
 import { readBoard } from '../lib/board.ts'
@@ -68,6 +73,12 @@ function ownWorktree(repo: string, row: Record<string, unknown>): boolean {
   const full = resolve(path)
   if (existsSync(full)) return mainCheckout(full) === repo
   return full === repo || full.startsWith(repo + sep)
+}
+
+// 메인이 사라진 Run 에 이 터미널을 다시 묶고 메인을 맡는 명령 줄(MAIN-REBIND)
+function rebindLine(repo: string, run: string, terminal: string | undefined): string {
+  const from = terminal?.trim() ? ` --from ${shQuote(terminal.trim())}` : ''
+  return `MAIN-REBIND ${run} orca orchestration run-use --id ${shQuote(run)}${from} && ${orchWord()} loop start --repo ${shQuote(repo)}`
 }
 
 function runsOf(repo: string, given: string[]): string[] {
@@ -119,7 +130,10 @@ function main(argv: string[]): number {
   let failed = false
   const main = findMain(repo)
   if (main.kind === 'main') out(`MAIN ${main.run} terminal=${main.terminal}`)
-  else if (main.kind === 'none') out(`MAIN-NONE stale=${main.stale.join(',') || '-'}`)
+  else if (main.kind === 'none') {
+    out(`MAIN-NONE stale=${main.stale.join(',') || '-'}`)
+    if (main.stale.length > 0) out(rebindLine(repo, main.stale[0], process.env.ORCA_TERMINAL_HANDLE))
+  }
   else {
     out(`MAIN-UNKNOWN ${main.error.replace(/\s+/g, ' ').slice(0, 200)}`)
   }

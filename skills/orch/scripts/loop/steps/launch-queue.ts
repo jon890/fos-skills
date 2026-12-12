@@ -7,6 +7,7 @@
 // 시도 기록        맥이 닫혀 시도하지 못해도 맨 앞 항목의 lastTry 를 고쳐 맥 공용 차례 등록부(lib/launch-turn.ts)에 이 저장소가 차례를 기다림을 알린다.
 // 인계 중인 기능    그 기능에 끝나지 않은 맥 사이 인계 기록(준비 표시 포함)이 있으면 띄우지 않고 LAUNCH-WAIT-HANDOFF 로 끝낸다(lib/handoff-hold.ts).
 // 30분 알림        LAUNCH-WAIT-LONG 둘째 줄에 막는 것(이 저장소의 앞 요청이나 마지막으로 뜨지 못한 이유)을 적는다.
+// 알림 방식        LAUNCH-WAIT-LONG 과 LAUNCH-WAIT-STARTED 는 DIGEST 로 모으고(lib/notice-digest.ts), 실패와 결과 모름은 바로 보낸다.
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { handoffHold } from '../../lib/handoff-hold.ts'
@@ -17,7 +18,7 @@ import { growIntervalSec } from '../../lib/machine-config.ts'
 import { pathOf } from '../../lib/paths.ts'
 import { runAsync, scriptCommand, type RunResult } from '../../lib/proc.ts'
 import { acquireQueueLock, releaseQueueLock } from '../../lib/queue-lock.ts'
-import { notifyRun } from '../../lib/run-notice.ts'
+import { deliverNotice, notifyRun } from '../../lib/run-notice.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { log, oneLine } from './shared.ts'
 
@@ -77,7 +78,7 @@ export async function retryLaunchWaits(
   const failures: string[] = []
   const notify = (kind: string, content: string): boolean => {
     try {
-      const sent = (deps.notify ?? notifyRun)(run, kind, content, null, { repo })
+      const sent = (deps.notify ?? deliverNotice)(run, kind, content, null, { repo })
       if (sent.ok) return true
       failures.push(`${kind} ${sent.error}`)
     } catch (error) {

@@ -1,9 +1,11 @@
 // 루프 알림을 바로 보낼 것과 모아 보낼 것으로 가른다. 코디네이터 채팅에 깨움이 너무 자주 끼어들어서 할 일만 바로 깨운다(사용자 결정 2026-11-10).
 //
 // 바로 보내는 kind(코디네이터가 무언가 해야 한다): CI-FAILED, QUEUE-CONFLICT, CONFLICT-*, WORKER-LOST, UNANSWERED, WORKER-STALLED, WORKER-IDLE,
-//   DONE-SUSPECT, DONE-RETURNED, LOOP-DEAD 류, LOOP-UPDATED, LOOP-UPDATE-FAIL, DECISION-PENDING, HEAVY-SLOT-HELD, FINISH-MISSING. 이 파일에 없는 kind 도 바로 보낸다. 새 kind 를 놓치지 않으려는 것이다.
+//   DONE-SUSPECT, DONE-RETURNED, LOOP-DEAD 류, LOOP-UPDATE-FAIL, DECISION-PENDING, HEAVY-SLOT-HELD, FINISH-MISSING. 이 파일에 없는 kind 도 바로 보낸다. 새 kind 를 놓치지 않으려는 것이다.
 //   같은 틱에 새로 끊긴 dispatch 는 lostNotice 로 본문 하나에 모은다. WORKER-LOST 는 모아 보내지 않는다.
 // 모아 보내는 kind(DIGEST_KINDS): WATCH-ERROR, LEGACY-NOTICE, STAGE-STALLED, LOOP-RESTARTED, TEST-TIMES-WEEKLY. 안내이거나 다음 틱에 풀리는 일이다.
+//   LOOP-UPDATED, BOARD-AUTO, LAUNCH-WAIT-STARTED, LAUNCH-WAIT-LONG, LIMIT-CHECK, NETWORK-DOWN, NETWORK-UP 도 모은다. 코디네이터가 받은 알림의 약 40% 가
+//   이 종류였고 깨워도 할 일이 없었다(사용자 결정 2026-12-12). LOOP-UPDATED 가 들었으면 DIGEST 본문 맨 위 줄에 사람이 칠 /reload-plugins 안내를 둔다.
 //   loop.log 에는 그 틱에 남고(호출자가 쓴다), Run 메시지는 state/notice-digest/<runKey>.json 에 쌓았다가 주기(pipeline.digest_sec, 기본 1800초)마다 DIGEST 하나로 보낸다.
 //   모을 것이 없으면 보내지 않는다. 마지막으로 보낸 시각(sent_at)은 처음 쌓은 시각으로 시작한다.
 //   같은 WATCH-ERROR 가 연속 세 번째 틱에(streaks) 그 틱에 바로 한 번 보낸다.
@@ -22,13 +24,16 @@ export function lostNotice(lines: string[]): string {
 }
 
 export const DEFAULT_DIGEST_SEC = 1800
-export const DIGEST_KINDS: ReadonlySet<string> = new Set(['WATCH-ERROR', 'LEGACY-NOTICE', 'STAGE-STALLED', 'LOOP-RESTARTED', 'TEST-TIMES-WEEKLY'])
+export const DIGEST_KINDS: ReadonlySet<string> = new Set(['WATCH-ERROR', 'LEGACY-NOTICE', 'STAGE-STALLED', 'LOOP-RESTARTED', 'TEST-TIMES-WEEKLY',
+  'LOOP-UPDATED', 'BOARD-AUTO', 'LAUNCH-WAIT-STARTED', 'LAUNCH-WAIT-LONG', 'LIMIT-CHECK', 'NETWORK-DOWN', 'NETWORK-UP'])
+export const RELOAD_HINT = '루프가 새 설치본으로 다시 떴다. 코디네이터 세션에서 사람이 /reload-plugins 를 친다'
 export const STREAK_LIMIT = 3
 
 type TickKind = 'fast' | 'slow' | 'all'
 type Outage = { host: string; ticks: TickKind[] }
 
 // 한 호스트의 장애를 어느 단계에서 겪었는지 기억한다. 느린 단계의 실패는 빠른 단계의 성공만으로 지우지 않는다.
+// NETWORK-DOWN, NETWORK-UP 은 DIGEST 로 모은다.
 export function reportNetworkChanges(repo: string, run: string, tick: TickKind, observations: GhNetworkObservation[]): void {
   if (!observations.length) return
   const file = join(pathOf('state', repo), 'notice-digest', `${runKey(run)}.network.json`)
@@ -48,17 +53,15 @@ export function reportNetworkChanges(repo: string, run: string, tick: TickKind, 
         if (entry) {
           if (!entry.ticks.includes(tick)) entry.ticks.push(tick)
         } else {
-          const sent = notifyRun(run, 'NETWORK-DOWN', host)
-          if (sent.ok) active.push({ host, ticks: [tick] })
-          else console.log(`NOTICE-FAIL NETWORK-DOWN ${sent.error}`)
+          queueDigest(repo, run, 'NETWORK-DOWN', host)
+          active.push({ host, ticks: [tick] })
         }
       } else if (entry) {
         const pending = entry.ticks.filter((kind) => tick !== 'all' && kind !== 'all' && kind !== tick)
         if (pending.length) entry.ticks = pending
         else {
-          const sent = notifyRun(run, 'NETWORK-UP', host)
-          if (sent.ok) active = active.filter((candidate) => candidate !== entry)
-          else console.log(`NOTICE-FAIL NETWORK-UP ${sent.error}`)
+          queueDigest(repo, run, 'NETWORK-UP', host)
+          active = active.filter((candidate) => candidate !== entry)
         }
       }
     }
@@ -128,7 +131,8 @@ export function flushDigest(repo: string, run: string, intervalSec: number, now 
   if (!data || data.items.length === 0) return false
   if (now - Date.parse(data.sent_at) < intervalSec * 1000) return false
   const lines = data.items.map((item) => `- ${item.at.slice(11, 16)} ${item.kind} ${item.text}`)
-  const sent = notifyRun(run, 'DIGEST', `${data.items.length}건\n${lines.join('\n')}`)
+  const hint = data.items.some((item) => item.kind === 'LOOP-UPDATED') ? [RELOAD_HINT] : []
+  const sent = notifyRun(run, 'DIGEST', [...hint, `${data.items.length}건`, ...lines].join('\n'))
   if (!sent.ok) { console.log(`NOTICE-FAIL DIGEST ${sent.error}`); return false }
   data.items = []
   data.sent_at = new Date(now).toISOString()

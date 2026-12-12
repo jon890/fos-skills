@@ -18,12 +18,13 @@
 //   DISTRIBUTE-RESENT <항목> <인계 번호>, DISTRIBUTE-NO-REPLY <항목> <인계 번호> <글>,
 //   HANDOFF-RECEIVED/HANDOFF-DONE/HANDOFF-ADDRESS/HANDOFF-RETURN-FAILED(인계 명령의 줄 그대로), ADDRESS-NOTICE <글>(lib/address-notice.ts)
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { basename, isAbsolute, join } from 'node:path'
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { captured, handoffCommit, handoffEnv, Refused, sendHandoff, syncHandoffs, type Env } from '../board/board-handoff.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
 import {
-  candidates, decided, dueFeatures, eligibility, hasDesignSection, pickInstance, repoDistribute, retryAction, summaryHead, summaryText,
+  candidates, decided, dueFeatures, eligibility, hasDesignSection, pickInstance, repoDistribute, retryAction, specLocalRefs, summaryHead, summaryText,
   type Facts, type Instance, type MachineDistribute, type Refusal, type Waiting,
 } from '../core/distribute.ts'
 import { specGoal } from '../core/issue-text.ts'
@@ -34,7 +35,7 @@ import { claimContext, ClaimError, parseIssueUrl, readClaims, sameSide } from '.
 import { readConfigFile } from './config.ts'
 import { locked } from './flock.ts'
 import { gh } from './gh.ts'
-import { git } from './git.ts'
+import { git, mainCheckout } from './git.ts'
 import { dropReservation, editLedger, endByHandoff, openCounts, openRow, openRows, readLedger, recordSend, RESERVE_STALE_MS, type EndReason, type LedgerRow } from './handoff-ledger.ts'
 import { activeHandoff, lockFile, readRecord, readRecords, recordedAtOf, SUMMARY_MAX, summaryProblem, writeRecord, type HandoffRecord } from './handoff-records.ts'
 import { ensureIssueForDistribution, featureRepoOf, repoKey } from './issues.ts'
@@ -42,7 +43,7 @@ import { dropLaunchWaitsOfItem, editLaunchWaits, launchWaits } from './launch-qu
 import { distributeSettings } from './machine-config.ts'
 import { agentOf } from './multi-mac/orca-wrapper.ts'
 import { allowedPeers, judgeOrca, loadMachinePolicy, loadRepoConfig, orcaCall, repoConfigPath, repoIdentity, type RepoPeer } from './multi-mac-policy.ts'
-import { ensure, pathOf } from './paths.ts'
+import { ensure, orchDir, pathOf } from './paths.ts'
 import { matchedEntry, readPrivateWords } from './private-words.ts'
 import { acquireQueueLock, releaseQueueLock } from './queue-lock.ts'
 import { isLoopNone } from './review-once.ts'
@@ -364,6 +365,31 @@ function launchSpecs(rows: Array<{ spec?: string | null }>): LaunchRead {
   return unreadable ? { failure: 'unreadable' } : { texts }
 }
 
+// 지시서가 가리키는 경로가 이 맥에만 있는 파일인지. 있는 파일만 본다. 상대 경로는 주 checkout 기준이다.
+// 저장소 안이면 orch 폴더 안이거나 git 이 무시하는 파일이고, 저장소 밖이면 홈 폴더나 임시 폴더 아래 파일이다(시스템 경로는 받는 쪽에도 있다)
+function localPathCheck(repo: string): (path: string) => boolean {
+  const real = (path: string) => {
+    try {
+      return realpathSync(path)
+    } catch {
+      return null
+    }
+  }
+  const top = real(mainCheckout(repo)) ?? repo
+  const orch = real(orchDir(repo))
+  const roots = [homedir(), tmpdir(), '/tmp'].map(real).filter((dir): dir is string => dir !== null)
+  const under = (dir: string, path: string) => {
+    const rel = relative(dir, path)
+    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+  }
+  return (token) => {
+    const path = real(token.startsWith('~/') ? join(homedir(), token.slice(2)) : isAbsolute(token) ? token : join(top, token))
+    if (!path) return false
+    if (under(top, path)) return (orch !== null && under(orch, path)) || git(top, ['check-ignore', '-q', '--no-index', relative(top, path).split(sep).join('/')]).code === 0
+    return roots.some((dir) => under(dir, path))
+  }
+}
+
 type Attempt = { sent: true; notice: Notice } | { sent: false; refusal: Refusal }
 
 async function handOver(env: Env, plan: Extract<Plan, { state: 'on' }>, waiting: Waiting, now: number, log: (line: string) => void): Promise<Attempt> {
@@ -392,6 +418,10 @@ async function handOver(env: Env, plan: Extract<Plan, { state: 'on' }>, waiting:
   const launch = launchSpecs(waiting.rows)
   if ('failure' in launch && launch.failure === 'private-words') return held('private-words', '지시서에 비공개 낱말이 있어 넘기지 않는다')
   const texts = 'texts' in launch ? [...new Set(launch.texts)] : []
+  // 받는 쪽은 지시서 본문만 받는다. 이 맥에만 있는 파일을 가리키면 받는 worker 가 읽지 못하므로 예약과 이슈보다 먼저 멈춘다
+  const isLocal = localPathCheck(repo)
+  const local = [...new Set(texts.flatMap((text) => specLocalRefs(text, isLocal)))]
+  if (local.length > 0) return held('local-file', `지시서가 이 맥에만 있는 파일(${local[0]}${local.length > 1 ? ` 외 ${local.length - 1}개` : ''})을 가리켜 넘기지 않는다. 내용을 지시서에 옮기거나 저장소에 커밋하면 다음 틱에 다시 본다`)
   // 기준 브랜치의 스펙은 요약의 목표 문장과, 사람 없는 인스턴스가 받을 수 있는지(REQ18)에 쓴다
   const spec = baseSpec(repo, item)
   const stage = waiting.rows.find((row) => row.stage)?.stage ?? null

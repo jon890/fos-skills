@@ -72,7 +72,7 @@
 //     공통 참조   개별 지시서 머리(첫 `## ` 절 전, 코드 블록 밖)가 공통 지시서(spec-common.md)를 절대경로나 홈 경로가 아닌 꼴로 가리킨다.
 //                 .orch/ 는 git 이 무시해 새 워크트리에 없어 worker 가 공통 규칙을 읽지 못했다(PR #732). launch-worker 의 복사가
 //                 `/` 가 든 상대 경로는 풀지만 지시서를 직접 읽는 경우가 있어 절대 경로를 안내한다. 경고이고 종료 코드에 넣지 않는다
-//     원격        `허락:` 줄이 ssh, 홈서버 조회, 원격 조회를 허락하는데 `worker 선택:` 의 에이전트가 codex 다(lib/spec.ts 의 remoteWithCodex).
+//     원격        `허락:` 줄이 ssh, 원격 조회(머신 이름을 쓴 조회 포함)를 허락하는데 `worker 선택:` 의 에이전트가 codex 다(lib/spec.ts 의 remoteWithCodex).
 //                 Codex worker 는 ssh 가 권한 거부로 막혀 코디네이터가 대신 조회해야 했다. claude 로 고르라고 알린다.
 //                 --active 로만 넘긴 지시서는 보지 않는다. 막을 발견이며 launch-worker 의 --lint-ack 으로 넘기지 못한다
 //     Grok        `worker 선택:` 의 에이전트가 grok 인데 코드 블록 밖 본문에 결제나 잠금 낱말이 있다(lib/selection.ts 의 riskyGrokChoice).

@@ -3,8 +3,8 @@ import { test, beforeEach, afterEach } from 'node:test'
 import { join } from 'node:path'
 import { tempDir } from '../../../modules/testkit/temp.ts'
 import { fakeBin, type FakeBin } from './fixtures/fake-bin.ts'
-import { sendNotice, setNoticeOwner } from '../scripts/lib/run-notice.ts'
-import { flushDigest, markStreakSent, reportNetworkChanges, watchStreak } from '../scripts/lib/notice-digest.ts'
+import { deliverNotice, sendNotice, setNoticeOwner } from '../scripts/lib/run-notice.ts'
+import { flushDigest, markStreakSent, RELOAD_HINT, reportNetworkChanges, watchStreak } from '../scripts/lib/notice-digest.ts'
 let repo: string, bin: FakeBin
 const saved = { ...process.env }
 beforeEach(t => {
@@ -12,6 +12,7 @@ beforeEach(t => {
   bin = fakeBin(repo, 'orca', [{ args: ['send'], stdout: JSON.stringify({ ok: true, result: { message: { id: 'notice' } } }) }]); process.env.ORCA = bin.path
 })
 afterEach(() => { for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]; Object.assign(process.env, saved) })
+const bodies = () => bin.calls().filter(c => c.argv.includes('send')).map(c => c.argv[c.argv.indexOf('--body') + 1])
 const kinds = () => bin.calls().filter(c => c.argv.includes('send')).map(c => c.argv[c.argv.indexOf('--subject') + 1].split(' ')[0])
 test('할 일이 있는 kind 는 그 틱에 바로 간다', () => {
   for (const kind of ['CI-FAILED', 'WORKER-STALLED', 'UNANSWERED', 'FINISH-MISSING', 'HEAVY-SLOT-HELD']) sendNotice(kind, null, 'x', 'R', repo)
@@ -60,7 +61,7 @@ test('연속 오류의 바로 보내기가 실패하면 다음 틱도 다시 시
   assert.equal(fires(), false)
 })
 
-test('서로 다른 호스트나 틱 종류의 성공으로 진행 중인 연결 장애를 풀지 않는다', () => {
+test('서로 다른 호스트나 틱 종류의 성공으로 진행 중인 연결 장애를 풀지 않고, 장애와 회복은 DIGEST 로 모은다', () => {
   const report = (tick: 'fast' | 'slow', host: string, failed: boolean) =>
     reportNetworkChanges(repo, 'R', tick, [{ host, failed }])
   const host = 'github.example.com'
@@ -68,12 +69,41 @@ test('서로 다른 호스트나 틱 종류의 성공으로 진행 중인 연결
   report('fast', host, false)
   report('slow', 'github.com', false)
   report('slow', host, true)
-  assert.deepEqual(kinds(), ['NETWORK-DOWN'])
-  bin.setRules([{ args: ['send'], code: 1, stderr: 'Orca 실패' }])
-  report('slow', host, false)
-  bin.setRules([{ args: ['send'], stdout: JSON.stringify({ ok: true, result: { message: { id: 'n' } } }) }])
   report('slow', host, false)
   report('slow', host, false)
-  assert.deepEqual(kinds(), ['NETWORK-DOWN', 'NETWORK-UP', 'NETWORK-UP'])
-  assert.ok(bin.calls().filter(({ argv }) => argv.includes('send')).every(({ argv }) => argv[argv.indexOf('--body') + 1] === host))
+  assert.deepEqual(kinds(), [], '연결 장애와 회복은 코디네이터를 깨우지 않는다')
+  assert.equal(flushDigest(repo, 'R', 1, Date.now() + 5000), true)
+  const body = bodies().at(-1)!
+  assert.deepEqual(body.split('\n').slice(1).map(line => line.split(' ').slice(2).join(' ')), [`NETWORK-DOWN ${host}`, `NETWORK-UP ${host}`])
+})
+
+test('할 일 없는 루프 알림 일곱 종류는 바로 가지 않고 DIGEST 로 모인다', () => {
+  const quiet = ['LOOP-UPDATED', 'BOARD-AUTO', 'LAUNCH-WAIT-STARTED', 'LAUNCH-WAIT-LONG', 'LIMIT-CHECK', 'NETWORK-DOWN', 'NETWORK-UP']
+  for (const kind of quiet) sendNotice(kind, null, `${kind} 본문`, 'R', repo)
+  assert.deepEqual(kinds(), [])
+  for (const kind of ['LOOP-UPDATE-FAIL', 'LAUNCH-WAIT-FAILED', 'LAUNCH-WAIT-UNKNOWN']) sendNotice(kind, null, 'x', 'R', repo)
+  assert.deepEqual(kinds(), ['LOOP-UPDATE-FAIL', 'LAUNCH-WAIT-FAILED', 'LAUNCH-WAIT-UNKNOWN'], '실패와 결과 모름은 그대로 바로 간다')
+  assert.equal(flushDigest(repo, 'R', 1, Date.now() + 5000), true)
+  for (const kind of quiet) assert.match(bodies().at(-1)!, new RegExp(` ${kind} ${kind} 본문`))
+})
+
+test('루프가 새 설치본으로 다시 떴으면 DIGEST 맨 위 줄이 사람이 칠 /reload-plugins 안내다', () => {
+  sendNotice('STAGE-STALLED', null, 'x', 'R', repo)
+  sendNotice('LOOP-UPDATED', null, 'repo 루프: 1.0.0 → 2.0.0 으로 다시 떴다', 'R', repo)
+  assert.equal(flushDigest(repo, 'R', 1, Date.now() + 5000), true)
+  const lines = bodies().at(-1)!.split('\n')
+  assert.equal(lines[0], RELOAD_HINT)
+  assert.match(lines[0], /\/reload-plugins/)
+  assert.equal(lines[1], '2건')
+  sendNotice('STAGE-STALLED', null, 'y', 'R', repo)
+  assert.equal(flushDigest(repo, 'R', 1, Date.now() + 9000), true)
+  assert.equal(bodies().at(-1)!.split('\n')[0], '1건', 'LOOP-UPDATED 가 없는 묶음에는 안내를 붙이지 않는다')
+})
+
+test('deliverNotice 는 저장소가 주어진 모음 kind 를 쌓고 성공으로 돌려주며 나머지는 바로 보낸다', () => {
+  assert.deepEqual(deliverNotice('R', 'LAUNCH-WAIT-LONG', '대기 30분', null, { repo }), { ok: true, id: 'digest' })
+  assert.deepEqual(kinds(), [])
+  assert.equal(deliverNotice('R', 'LAUNCH-WAIT-LONG', '저장소 없음').ok, true)
+  assert.equal(deliverNotice('R', 'LAUNCH-WAIT-FAILED', '실패', null, { repo }).ok, true)
+  assert.deepEqual(kinds(), ['LAUNCH-WAIT-LONG', 'LAUNCH-WAIT-FAILED'])
 })

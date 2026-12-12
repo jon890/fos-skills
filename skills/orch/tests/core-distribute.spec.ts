@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
   candidates, decided, DEFAULT_INSTANCE_MAX, DEFAULT_WAIT_MIN, dueFeatures, eligibility, hasDesignSection, machineDistribute, machineDistributeProblems, pickInstance, repoDistribute,
-  RETRY_MS, retryAction, summaryHead, summaryText, type Facts, type Instance, type WaitRow, type Waiting,
+  RETRY_MS, retryAction, specLocalRefs, summaryHead, summaryText, type Facts, type Instance, type WaitRow, type Waiting,
 } from '../scripts/core/distribute.ts'
 
 const MIN = 60_000
@@ -150,6 +150,39 @@ describe('인스턴스 고르기', () => {
   test('스펙 안의 기술 설계 절을 읽는다', () => {
     assert.equal(hasDesignSection('## 목표\n\n## 기술 설계\n\n내용\n'), true)
     assert.equal(hasDesignSection('## 목표\n\n### 기술 설계 메모\n'), false)
+  })
+})
+
+describe('지시서가 가리키는 로컬 파일', () => {
+  test('본문의 절대 경로와 홈 경로 가운데 이 맥에만 있는 것만 처음 나온 순서로 내고, 프론트매터와 URL 은 보지 않는다', () => {
+    const local = new Set(['/home/me/.orch/handoff/a.md', '~/notes/b.md'])
+    const text = [
+      '---', 'common: "/home/me/.orch/handoff/a.md"', '---',
+      '근거는 /home/me/.orch/handoff/a.md 와 `~/notes/b.md`, 그리고 /home/me/.orch/handoff/a.md. 이다.',
+      '링크 https://example.com/home/me/.orch/handoff/a.md 와 명령 /fos-skills:orch, 시스템 경로 /bin/sh 는 아니다.',
+    ].join('\n')
+    const asked: string[] = []
+    const found = specLocalRefs(text, (path) => {
+      asked.push(path)
+      return local.has(path)
+    })
+    assert.deepEqual(found, ['/home/me/.orch/handoff/a.md', '~/notes/b.md'])
+    assert.equal(asked.some((path) => path.includes('example.com')), false, 'URL 안의 경로는 묻지 않는다')
+  })
+
+  test('저장소 상대 경로도 경로로 보고 판정에 넘긴다', () => {
+    const text = '계획은 .orch/data/feat-a/plan/plan.md 에, 설명은 skills/orch/SKILL.md 에 있다. 링크 https://example.com/a/b 는 아니다.'
+    const asked: string[] = []
+    const found = specLocalRefs(text, (path) => {
+      asked.push(path)
+      return path.startsWith('.orch/')
+    })
+    assert.deepEqual(found, ['.orch/data/feat-a/plan/plan.md'])
+    assert.deepEqual(asked, ['.orch/data/feat-a/plan/plan.md', 'skills/orch/SKILL.md'], 'URL 은 묻지 않는다')
+  })
+
+  test('가리키는 로컬 파일이 없으면 빈 목록이다', () => {
+    assert.deepEqual(specLocalRefs('저장소 안의 skills/orch/SKILL.md 만 가리킨다.', () => false), [])
   })
 })
 

@@ -1,4 +1,4 @@
-import { notifyRun } from './notice-transport.ts'
+import { notifyRun, type NoticeResult } from './notice-transport.ts'
 import { DIGEST_KINDS, queueDigest } from './notice-digest.ts'
 
 export { NOTICE_PEER_SEC, notifyRun, setNoticeOwner } from './notice-transport.ts'
@@ -14,4 +14,10 @@ export function sendNotice(kind: string, pr: number | null, text: string, run: s
     console.error(`NOTICE-FAIL ${kind} ${sent.error}`)
     throw new Error(sent.error)
   }
+}
+
+// notifyRun 과 같지만 options.repo 가 있고 kind 가 모아 보낼 것이면 보내지 않고 쌓은 뒤 성공으로 돌려준다
+export function deliverNotice(run: string, kind: string, text: string, pr: number | null = null, options: Parameters<typeof notifyRun>[4] = {}): NoticeResult {
+  if (options.repo && DIGEST_KINDS.has(kind)) { queueDigest(options.repo, run, kind, text); return { ok: true, id: 'digest' } }
+  return notifyRun(run, kind, text, pr, options)
 }

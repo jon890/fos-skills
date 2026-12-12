@@ -361,7 +361,7 @@ describe('multi-mac-policy 설정과 보조 함수', () => {
       repos: [...POLICY.repos, { repo: 'jon890/fos-skills', peer: 'env-home-1', match: 'environment' as const }],
     }
     assert.deepEqual(machinePolicyProblems(policy), [])
-    // 홈서버 코디네이터가 다시 떠 저장소 설정의 주소가 머신 정책에 없는 새 터미널로 바뀌었다
+    // 사람 없는 원격 인스턴스의 코디네이터가 다시 떠 저장소 설정의 주소가 머신 정책에 없는 새 터미널로 바뀌었다
     const repoConfig = { ok: true as const, value: { version: 1 as const, peers: [...REPO_CONFIG.peers, { id: 'env-home-1', environment: 'home-server', coordinator: 'term_restarted' }] } }
     const over = { policy: { ok: true as const, value: policy }, repoConfig }
     assert.equal(allowed('orca orchestration send --on home-server --to term_restarted --body b', over), true)

@@ -38,7 +38,7 @@ describe('넘겨받은 기능을 원래 맥으로 되돌린다', () => {
   test('질문 요지가 요약 검사에 걸리면 고정 문장으로 바꿔 보낸다', () => {
     const w = handedOver()
     ok(giveBack(w, '--question', 'secretword 계정을 어느 것으로 쓸지 정해야 한다'))
-    assert.match(rawBox(w).messages.at(-1)!.body, /---\n사용자 결정이 필요해 되돌린다\. 질문은 홈서버 세션에서 본다\.$/)
+    assert.match(rawBox(w).messages.at(-1)!.body, /---\n사용자 결정이 필요해 되돌린다\. 질문은 원격 인스턴스 세션에서 본다\.$/)
   })
 
   test('worker 를 띄운 Run 이 지금 Run 과 달라도 띄우기 기록의 Run 에서 찾아 터미널을 닫는다', () => {

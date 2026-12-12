@@ -468,6 +468,20 @@ export function requestNotice(target: string, kind: string, record: RequestRecor
   return sent.unconfirmed ? { ok: false, error, unconfirmed: true } : { ok: false, error }
 }
 
+// 알리기만 하는 요청(`request send --notice`)이다. 번호, 기록, 보드 항목을 만들지 않고 받는 메인에게 메시지만 보낸다.
+// 기록이 없으므로 답 없음 알림(REQUEST-NO-ACK)과 루프의 재전송도 없다
+export function sendNotice(target: string, input: { repo: string; fromRepo: string; title: string; body: string }): RequestSendResult {
+  const head = `알림 · ${repoName(input.fromRepo)} 가 보냄 · `
+  const room = Math.max(1, SUBJECT_MAX - [...head].length - 2)
+  const title = [...input.title].length <= room ? input.title : `${[...input.title].slice(0, room - 1).join('').trimEnd()}…`
+  const text = [input.body.trim(), '', `답하지 않아도 되는 알림이다. 요청 번호와 보드 항목이 없다. 보낸 저장소: ${input.fromRepo}`].join('\n')
+  const sent = notifyRun(target, 'REQUEST-NOTICE', text, null, {
+    subject: `${head}「${title}」`, repo: input.repo, source: SOURCE, extra: { from_repo: input.fromRepo },
+  })
+  if (sent.ok) return { ok: true }
+  return sent.unconfirmed ? { ok: false, error: sent.error, unconfirmed: true } : { ok: false, error: sent.error }
+}
+
 export type AnswerResult =
   | { ok: true; record: RequestRecord; target: string | null; boards: BoardOutcome[]; skipped?: string; pending?: string }
   | { ok: false; code: 1 | 2 | 3; line: string }

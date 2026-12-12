@@ -26,7 +26,7 @@
 //   4. 브랜치 워크트리에 변경이 있으면 `wip: <항목> 원래 맥으로 되돌림` 커밋을 만든다. 커밋 메시지, 파일 이름, 더한 줄을 비공개 낱말 검사에 넣고
 //      걸리면 커밋하지 않는다. 검사는 여기서 했고 진행 중 변경은 저장소 훅을 통과하지 못할 수 있어 `--no-verify` 로 커밋한다.
 //   5. 브랜치를 push 하고 받은 인계 기록의 상대(원래 맥)로 송신한다. 요약은 `사용자 결정이 필요해 되돌린다.` 뒤에 --question 의 질문 요지를 붙이고,
-//      요지가 요약 검사에 걸리면 `질문은 홈서버 세션에서 본다.` 로 바꾼다.
+//      요지가 요약 검사에 걸리면 `질문은 원격 인스턴스 세션에서 본다.` 로 바꾼다.
 //      항목의 worker 줄에 대표 브랜치와 다른 브랜치가 있으면 그 브랜치도 4 처럼 커밋해 push 하고 요약 끝에 `함께 push 한 브랜치: …` 를 붙인다.
 //      push 하기 전에 origin 에 없는 커밋 전부(worker 가 이미 만든 커밋 포함)의 메시지, 파일 이름, 더한 줄을 비공개 낱말 검사에 넣는다.
 //   4, 5 의 커밋, 검사, push 가 실패하면 워크트리와 준비 표시를 그대로 두고 원래 맥에 `[orch 되돌림 실패]` 메시지로 실패 이유 낱말만 보낸다.
@@ -309,7 +309,7 @@ function prepareHandoff(env: Env, itemId: string, on: string | undefined, cancel
 // ---- 되돌림 ----
 
 const RETURN_HEAD = '사용자 결정이 필요해 되돌린다.'
-const RETURN_FALLBACK = '질문은 홈서버 세션에서 본다.'
+const RETURN_FALLBACK = '질문은 원격 인스턴스 세션에서 본다.'
 
 function worktreeOf(repo: string, branch: string): string | null {
   const listed = git(repo, ['worktree', 'list', '--porcelain'])
@@ -602,10 +602,15 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
     say(`HANDOFF-WAIT ${m.id} GitHub ${m.branch} 의 끝(${remote?.slice(0, 7) ?? '없음'})이 인계한 커밋(${m.commit.slice(0, 7)})과 다르다. 보낸 맥에 확인한다`)
     return 'retry'
   }
+  // 이 맥이 넘겼던 이슈가 돌아왔다. 받은 기록에 적고 넘김 장부의 그 줄을 끝낸다(되돌아온 기능은 상한에서 뺀다)
+  const sentBefore = readRecords(env.repo).filter((r) => r.role === 'send' && r.state !== 'preparing' && issueKey(r.issue) === issueKey(m.issue))
   const items = readBoard(env.board) as Array<Record<string, unknown>>
   const existing = items.find((row) => row.issue === m.issue)
   if (existing) {
-    if (existing.handoff && existing.handoff !== m.id) {
+    // 원본 항목에 남은 표시가 이 맥이 보낸 인계면 되돌림이다. 회신을 처리하기 전에 되돌아와도 받는다.
+    // 이슈에 이 요청 번호로 이 맥에 넘기는 댓글이 있을 때만이다. 확인되지 않은 요청이 원본 항목의 표시를 덮어쓰지 않게 한다
+    const ownSend = sentBefore.some((r) => r.id === existing.handoff) && returnVerified(env, m)
+    if (existing.handoff && existing.handoff !== m.id && !ownSend) {
       say(`HANDOFF-WAIT ${existing.id} 같은 이슈의 다른 인계(${existing.handoff})가 진행 중이라 받지 않았다. 코디네이터가 확인한다`)
       return 'retry'
     }
@@ -616,15 +621,36 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
     }
   }
   const itemId = existing ? String(existing.id) : freeItemId(env, `issue-${issue.number}`)
-  // 이 맥이 넘겼던 이슈가 돌아왔다. 받은 기록에 적고 넘김 장부의 그 줄을 끝낸다(되돌아온 기능은 상한에서 뺀다)
-  const sentBefore = readRecords(env.repo).filter((r) => r.role === 'send' && r.state !== 'preparing' && issueKey(r.issue) === issueKey(m.issue))
   record = { version: 1, id: m.id, role: 'receive', state: 'registered', issue: m.issue, issueSource: m.issueSource, item: itemId, peer: env.peer, branch: m.branch, commit: m.commit, summary: m.summary, messages: [messageId], ...(sentBefore.length > 0 ? { returned: true } : {}), updatedAt: '' }
   // 보드 항목을 먼저 올린 뒤 기록을 남긴다. 항목 없이 기록만 남아 맡음까지 가는 일을 막는다
   ensureItem(env, record)
   writeRecord(env.repo, record)
   adoptReceivedSpecs(env, record, m)
-  for (const sent of sentBefore) endByHandoff(sent.id, 'returned')
   return continueReceive(env, record)
+}
+
+// 되돌아온 인계를 이 맥이 맡은 뒤 보낸 인계를 닫는다. 넘김 장부의 줄을 끝내고, 끝나지 않은 보낸 기록은 끝난 것으로 적는다.
+// 늦게 온 회신은 끝난 기록이라 원본 항목을 내리지 않는다. 맡음 확인 전에 닫으면 위조한 요청 하나로 정상 송신이 끝난다
+function closeReturnedSends(env: Env, record: HandoffRecord): void {
+  if (!record.returned) return
+  for (const sent of readRecords(env.repo)) {
+    if (sent.role !== 'send' || sent.state === 'preparing' || issueKey(sent.issue) !== issueKey(record.issue)) continue
+    endByHandoff(sent.id, 'returned')
+    if (sent.state === 'done') continue
+    sent.state = 'done'
+    sent.note = `인계 ${record.id} 로 되돌아왔다`
+    writeRecord(env.repo, sent)
+  }
+}
+
+// 되돌림 요청을 이슈 댓글로 확인한다. 읽기만 하고, 읽지 못하면 확인되지 않은 것으로 본다
+function returnVerified(env: Env, m: HandoffMessage): boolean {
+  try {
+    const { pending } = readClaims(claimContext(env.repo, m.issue)).state
+    return pending?.to === env.selfId && pending.handoff === m.id
+  } catch {
+    return false
+  }
 }
 
 // 받은 지시서를 저장한 뒤 기능 단계 줄과 PR 줄을 받는 항목에 맞춘다. 어느 쪽이 실패해도 수신은 이어 간다
@@ -670,6 +696,7 @@ function continueReceive(env: Env, record: HandoffRecord): Outcome {
     record.state = 'claimed'
     writeRecord(env.repo, record)
   }
+  closeReturnedSends(env, record)
   // 받은 이슈를 이슈 기록에 연결 상태로 적는다. 이 맥의 항목이 끝날 때 이슈 추적의 닫기 규칙이 닫는다. 실패는 다음 루프 틱의 이슈 동기화가 다시 한다
   try {
     const item = findItem(env, record.item)
