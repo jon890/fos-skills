@@ -29,6 +29,8 @@
 //     (lib/merge-readiness.ts 의 readReviewQuotaDetail, 머지 전 검사와 같은 판정) 고칠 실패가 아니라 worker 에게 보내지 않는다.
 //     그 체크만 실패했으면 worker 결과는 `리뷰 계정 한도로 실패했다(초기화 <시각>). 고칠 실패가 아니다` 이고 시각을 모르면 `초기화 시각 모름` 이다.
 //     다른 실패와 섞였으면 다른 실패만 worker 에게 보내고 CI-FAILED 의 text 끝에 `; 리뷰 계정 한도: <체크>(초기화 <시각>)` 를 붙인다.
+//     한도로만 실패한 알림은 알려진 리뷰 장애로 기록한다(lib/review-outage.ts). 같은 초기화 시각의 장애가 기록된 지 OUTAGE_SEC 안이면
+//     다른 PR 이나 새 HEAD 가 같은 한도로 실패해도 CI-FAILED 를 보내지 않고 loop.log 에 `CI-QUOTA` 만 남긴다. ci-failed 이벤트는 낸다.
 //     queue.hold_check 와 이름이 같은 실패가 있으면 PR 본문을 한 번 읽는다. 같은 HEAD 의 본문에 머지 보류 줄이 있으면 그 검사만 알림에서 뺀다.
 //     남은 실패가 없으면 holdOnly 를 기록한다. 같은 HEAD 에서 보류 줄이 사라지거나 다른 검사가 실패하면 알린다.
 //     같은 체크 이름과 워크플로에 더 늦게 시작한 실행이 있으면 옛 취소는 애초에 실패로 세지 않는다(lib/gh.ts 의 currentChecks).
@@ -44,6 +46,7 @@ import { currentChecks, hasCancelled, headRuns } from '../../core/checks.ts'
 import { baseWorkflowFailed, cancelledOnly, ciState, failedCheck, ghJson, requiredCiState, requiredNames } from '../../lib/gh.ts'
 import type { CiCheck, Names } from '../../lib/gh.ts'
 import { readReviewQuotaDetail } from '../../lib/merge-readiness.ts'
+import { knownReviewOutage, recordReviewOutage } from '../../lib/review-outage.ts'
 import { runAsync, scriptCommand } from '../../lib/proc.ts'
 import { sendNotice } from '../../lib/run-notice.ts'
 import { LIVE_DISPATCH, worktreePaths } from '../../lib/workers.ts'
@@ -207,6 +210,7 @@ async function watchCi(
       if (sameState && !before.holdOnly) continue
       let told: { text: string; run: string | null }
       let quota: { names: string[]; resets: string[] } = { names: [], resets: [] }
+      let quotaOnly = false
       try {
         // 취소만 있으면 코드 실패가 아니다. worker 에게 고치라고 보내지 않고 코디네이터에게만 알린다
         const cancelled = cancelledOnly(failed)
@@ -214,6 +218,7 @@ async function watchCi(
         quota = cancelled ? { names: [], resets: [] } : reviewQuotaOf(ctx, pr, failed)
         const quotaNames = quota.names
         const fixable = failed.filter((check) => !quotaNames.includes(check.name))
+        quotaOnly = !cancelled && fixable.length === 0
         let baseFailed = false
         if (!cancelled && fixable.length > 0) {
           try {
@@ -232,9 +237,16 @@ async function watchCi(
       }
       const text = `${failed.map((check) => check.name).join(', ')}: ${told.text}`
       const run = told.run ?? primaryRun(lookup)
+      // 알려진 리뷰 장애(lib/review-outage.ts)로만 실패했으면 다시 알리지 않는다. 이벤트는 지금처럼 낸다
+      if (quotaOnly && knownReviewOutage(ctx.repo, quota.resets)) {
+        log(`CI-QUOTA #${pr.number} ${text}: 알려진 리뷰 한도라 다시 알리지 않는다`)
+        if (!sameState) await fireCi('ci-failed', ctx, pr, judged.checks, names.names, run)
+        continue
+      }
       log(`CI-FAILED #${pr.number} ${text}`)
       try {
         sendNotice('CI-FAILED', pr.number, text, run)
+        if (quotaOnly) recordReviewOutage(ctx.repo, quota.resets)
       } catch (e) {
         if (before) ci[key] = before
         else delete ci[key]

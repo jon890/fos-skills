@@ -417,6 +417,32 @@ describe('리뷰 계정 한도', () => {
     assert.equal(received('ci-failed').length, 1)
   })
 
+  test('알려진 리뷰 장애로 다른 PR 과 새 HEAD 가 또 한도로 실패하면 다시 알리지 않는다', () => {
+    github([pr(1, [reviewCheck(111)])], undefined, 0, [summary(111, QUOTA)])
+    once()
+    github([pr(1, [reviewCheck(112)], { headRefOid: HEAD_B }), pr(2, [reviewCheck(113)])], undefined, 0, [summary(112, QUOTA), summary(113, QUOTA)])
+    once()
+    assert.deepEqual(events().map((line) => [line.kind, line.pr]), [['CI-FAILED', 1]])
+    assert.equal(received('ci-failed').length, 3)
+    assert.equal((JSON.parse(readFileSync(orchFile('state', 'review-outage.json'), 'utf8')) as Json).key, '6am')
+  })
+
+  test('초기화 시각이 다르거나 기록이 오래되면 새 리뷰 장애로 다시 알린다', () => {
+    github([pr(1, [reviewCheck(121)])], undefined, 0, [summary(121, QUOTA)])
+    once()
+    github([pr(1, [reviewCheck(122)], { headRefOid: HEAD_B })], undefined, 0, [summary(122, "You've hit your weekly limit · resets 9am")])
+    once()
+    const file = orchFile('state', 'review-outage.json')
+    writeFileSync(file, JSON.stringify({ key: '9am', at: new Date(Date.now() - 13 * 3600 * 1000).toISOString() }))
+    github([pr(1, [reviewCheck(123)])], undefined, 0, [summary(123, "You've hit your weekly limit · resets 9am")])
+    once()
+    assert.deepEqual(events().map((line) => line.text), [
+      'claude-review: 리뷰 계정 한도로 실패했다(초기화 6am). 고칠 실패가 아니다',
+      'claude-review: 리뷰 계정 한도로 실패했다(초기화 9am). 고칠 실패가 아니다',
+      'claude-review: 리뷰 계정 한도로 실패했다(초기화 9am). 고칠 실패가 아니다',
+    ])
+  })
+
   test('한도 실패와 다른 실패가 섞이면 다른 실패만 worker 에게 보내고 알림 끝에 한도를 붙인다', () => {
     worker(1, 'running')
     github([pr(1, [check('test', 'FAILURE'), reviewCheck(102)])], undefined, 0, [summary(102, QUOTA)])
