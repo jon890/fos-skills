@@ -1,4 +1,0 @@
-- 새 명령 `orch knowledge add`, `list`, `set` 이 팀이나 환경에서만 맞는 절차와 사실을 지식 후보로 `<orch 루트>/knowledge/` 에 모은다. 같은 층의 같은 주제는 사실 줄을 더하고, 출처가 없으면 보류로 둔다.
-- 적을 때 비밀값 꼴과 이메일 주소를 막고, 설정 `knowledge.layers` 가 있으면 그 밖의 층을 막는다. 설정 절 `knowledge`(`repo`, `layers`)를 더했다.
-- 공통 지시서 틀에 "지식 후보 보고" 절과 `knowledge-candidates` 표지를 더했다. 기존 공통 지시서는 `orch spec sync-common` 으로 옮긴다.
-- 같은 주제 판정을 `core/topic.ts` 로 옮겨 공부 후보와 함께 쓴다. 공부 후보의 동작은 그대로다.
