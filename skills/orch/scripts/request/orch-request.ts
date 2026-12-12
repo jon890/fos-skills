@@ -18,25 +18,27 @@
 //             (lib/main-coordinator.ts 의 resolveReceiver). 그 폴더 자신이 작업 트리 루트일 때만 후보다.
 //             실경로가 하나면 그 경로로 보낸다. 없거나 둘 이상이면 보내지 않고
 //             후보와 함께 2. 목록을 읽지 못하면 REQUEST-REPO-FAIL 과 1.
-//             그 경로의 메인(findMain)을 찾는다. 메인이 없으면 보내지 않고 REQUEST-NO-MAIN <저장소> 와
-//             직접 띄우는 명령 줄, 3. 메인을 판정하지 못하면 REQUEST-MAIN-UNKNOWN <이유> 와 1. 메인이 부른 Run 자신이면 REQUEST-SELF 와 3.
+//             그 경로의 메인을 찾고, 없으면 설정 pipeline.main_repos 로 그 저장소를 맡은 다른 저장소의 메인을 찾는다
+//             (lib/main-coordinator.ts 의 findReceivingMain). 맡은 메인이면 REQUEST-SENT 줄에 via=<맡은 메인의 저장소> 를 더한다.
+//             둘 다 없으면 보내지 않고 REQUEST-NO-MAIN <저장소> 와 메인 세션을 열거나 묶으라는 안내 줄, 3. 메인을 판정하지 못하면 REQUEST-MAIN-UNKNOWN <이유> 와 1. 메인이 부른 Run 자신이면 REQUEST-SELF 와 3.
 //             번호를 잡고 기록을 sent 로 쓴 뒤 메인 Run 에 REQUEST 메시지를 보낸다. Orca 가 거절하면 기록을 지우고 REQUEST-SEND-FAIL 과 1.
 //             시간 초과나 영수증 id 가 없으면 기록을 delivery_state pending 으로 남기고 REQUEST-SEND-UNCONFIRMED 와 1. 받는 저장소 루프가 다시 확인한다.
-//             성공하면 양쪽 보드 항목을 쓰고 REQUEST-SENT <번호> repo=<받는 저장소> main=<메인 Run> 과 0.
+//             성공하면 양쪽 보드 항목을 쓰고 REQUEST-SENT <번호> repo=<받는 저장소> main=<메인 Run> [via=<저장소>] <요청 이름> 과 0.
+//             <요청 이름> 은 사람이 읽는 「요청 <n> 「<제목>」」 이다(lib/requests.ts 의 requestName). 답과 list 줄도 끝에 같은 이름을 붙인다.
 //     accept, hold, reject, done, fail
 //             받은 저장소의 기록을 바꾸고 답 대상(lib/requests.ts 의 replyRunOf)에 답을 보낸다. hold, reject, fail 은 --reason 이 없으면 2.
-//             REQUEST-<상태> <번호> to=<답을 받은 Run> 과 0. 없는 번호는 REQUEST-UNKNOWN, 끝난 요청은 REQUEST-CLOSED <번호> <상태>,
+//             REQUEST-<상태> <번호> to=<답을 받은 Run> <요청 이름> 과 0. 없는 번호는 REQUEST-UNKNOWN, 끝난 요청은 REQUEST-CLOSED <번호> <상태>,
 //             지금 상태가 받지 않는 동작(받은 뒤의 거절 같은 것)은 REQUEST-REFUSED <번호> <상태> <동작> 과 3.
 //             보내기가 실패하면 기록과 보드를 바꾸지 않고 REQUEST-SEND-FAIL 과 1.
 //             보낸 Run 이 끝났고 보낸 저장소에 메인도 없으면 보내지 않고 기록과 보드를 바꾼 뒤 REQUEST-NOTIFY-SKIP <번호> <이유> 경고를
 //             먼저 내고 REQUEST-<상태> 줄과 0. Orca 조회가 실패해 살아 있는지 모르면 이 예외를 쓰지 않는다.
-//     list    REQUEST <번호> <상태> from=<보낸 저장소 이름> <제목> 줄을 번호 순으로 낸다. --open 은 끝나지 않은 것만이다. 0.
+//     list    REQUEST <번호> <상태> from=<보낸 저장소 이름> <요청 이름> 줄을 번호 순으로 낸다. --open 은 끝나지 않은 것만이다. 0.
 //     보드를 쓰지 못하면 BOARD-SKIP <저장소> <항목>(보드 파일 없음)이나 BOARD-FAIL <저장소> <항목> <이유> 를 더 낸다. 종료 코드는 바꾸지 않는다.
 //
 // 종료 코드: 0 성공, 1 조회나 전송 실패, 2 사용법 오류, 3 보낼 수 없거나 받을 수 없는 요청
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
-import { callerIsMain, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { callerIsMain, callerRun, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { readFileSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -47,11 +49,11 @@ import { hasRequestJsonArgs, orchWord } from '../lib/commands.ts'
 import { loadConfig, section } from '../lib/config.ts'
 import { FINISH_KEYS } from '../lib/finish-options.ts'
 import { mainCheckout, repoArgProblem } from '../lib/git.ts'
-import { findMain, resolveReceiver } from '../lib/main-coordinator.ts'
+import { findReceivingMain, resolveReceiver, runAlive } from '../lib/main-coordinator.ts'
 import { shQuote } from '../lib/py.ts'
 import {
   allocateNumber, answerRequest, boardLines, listRequests, newRecord, openRequest, parseRequestId, readDelivery, readRequestStrict,
-  changeRequestScope, registerDelivery, repoName, requestId, requestNotice, requestResponse, requestText, retryDelivery, validResult,
+  changeRequestScope, registerDelivery, repoName, requestId, requestName, requestNotice, requestResponse, requestText, retryDelivery, validResult,
 } from '../lib/requests.ts'
 
 const USAGE = [
@@ -166,12 +168,26 @@ function scopeVersion(raw?: string): number {
 }
 
 // readOnly 면 Run 에 묶이지 않은 세션도 지나간다. Run 없는 송신자가 답을 조회하는 길이다(보낸 요청의 상태 확인)
-function receiverMain(repo: string, readOnly = false): void {
+function receiverMain(repo: string, readOnly = false, number?: number): void {
   const { main, caller } = callerIsMain(repo)
   if (caller.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-CALLER-UNKNOWN', caller.error)
   if (readOnly && caller.run === null) return
   if (main.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-UNKNOWN', main.error)
-  if (main.kind !== 'main' || caller.run !== main.run) throw new RequestFailure(1, 'NOT-MAIN', '받는 저장소의 메인에서 호출한다')
+  if (main.kind === 'main' && caller.run === main.run) return
+  // 받는 저장소에 메인이 없으면 설정 pipeline.main_repos 로 그 저장소를 맡은 메인이 답한다
+  // 등록 Run 이 없는 저장소면 callerIsMain 이 호출 Run 을 읽지 않으므로 여기서 읽는다
+  if (main.kind === 'none') {
+    const who = caller.run === null ? callerRun() : caller
+    if (who.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-CALLER-UNKNOWN', who.error)
+    // 요청을 받은 메인(기록의 to_run)이면 허용한다. 보내기가 고른 메인과 같다. 그 메인이 끝났을 때만 맡은 메인 판정으로 넘긴다
+    const toRun = number === undefined ? null : readRequestStrict(repo, number)?.to_run ?? null
+    if (who.run !== null && toRun !== null && who.run === toRun) return
+    if (toRun !== null && runAlive(toRun) !== false) throw new RequestFailure(1, 'NOT-MAIN', `요청을 받은 메인 ${toRun} 에서 호출한다`)
+    const covering = who.run === null ? null : findReceivingMain(repo, repo).main
+    if (covering?.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-UNKNOWN', covering.error)
+    if (covering?.kind === 'main' && who.run === covering.run) return
+  }
+  throw new RequestFailure(1, 'NOT-MAIN', '받는 저장소의 메인이나 그 저장소를 맡은 메인에서 호출한다')
 }
 
 function scope(verb: string, values: Values): number {
@@ -179,7 +195,7 @@ function scope(verb: string, values: Values): number {
   const source = checkout(required(values.repo, 'repo'), 'repo')
   const proposing = verb === 'propose-scope'
   const repo = proposing ? checkout(receiverRepo(required(values.to, 'to'), source), 'to') : source
-  if (!proposing) receiverMain(repo)
+  if (!proposing) receiverMain(repo, false, number)
   let action: Parameters<typeof changeRequestScope>[2]
   if (proposing) {
     checkOptions(values, ['id', 'to', 'repo', 'run', 'proposal-id', 'scope-version', 'body-file', 'json'])
@@ -210,7 +226,7 @@ function sendDelivery(values: Values): number {
   const fromRepo = checkout(from, 'repo')
   const repo = checkout(receiverRepo(to, fromRepo), 'to')
   const saved = registerDelivery({ repo, title, body, deliveryId, from: { repo: fromRepo, run, terminal: process.env.ORCA_TERMINAL_HANDLE || null } }, () => {
-    const main = findMain(repo)
+    const { main } = findReceivingMain(repo, fromRepo)
     if (main.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-UNKNOWN', main.error)
     if (main.kind === 'none') throw new RequestFailure(3, 'REQUEST-NO-MAIN', `${repo} 에 메인이 없다`)
     if (main.run === run) throw new RequestFailure(3, 'REQUEST-SELF', `${run} 은 받는 저장소의 메인이다`)
@@ -272,14 +288,15 @@ function send(values: Values): number {
   const body = bodyOf(values)
   const fromRepo = mainCheckout(resolve((values.repo as string | undefined) ?? process.cwd()))
   const toRepo = receiverRepo(to, fromRepo)
-  const main = findMain(toRepo)
+  const { main, via } = findReceivingMain(toRepo, fromRepo)
   if (main.kind === 'unknown') {
     out(`REQUEST-MAIN-UNKNOWN ${oneLine(main.error).slice(0, 200)}`)
     return 1
   }
   if (main.kind === 'none') {
     out(`REQUEST-NO-MAIN ${toRepo}`)
-    out(`  메인이 없는 저장소는 지금처럼 직접 띄운다: ${orchWord()} worker launch --repo ${shQuote(toRepo)} --spec <지시서>`)
+    out(`  그 저장소를 맡는 메인 세션이 없다. 사용자에게 알리고, 그 저장소에서 메인 세션을 열거나(${orchWord()} loop start)`)
+    out(`  이미 있는 메인 저장소의 설정 pipeline.main_repos 에 이 저장소를 더해 묶은 뒤 다시 보낸다(references/requests.md 「여러 저장소를 맡는 메인」)`)
     return 3
   }
   if (main.run === fromRun) {
@@ -296,7 +313,7 @@ function send(values: Values): number {
     out(`${code} ${record.id} ${oneLine(opened.error).slice(0, 200)}`)
     return 1
   }
-  out(`REQUEST-SENT ${record.id} repo=${toRepo} main=${main.run}`)
+  out(`REQUEST-SENT ${record.id} repo=${toRepo} main=${main.run}${via ? ` via=${via}` : ''} ${requestName(record)}`)
   if (fromRun === null) {
     out(`  보낸 세션에 Run 이 없어 답 알림은 오지 않는다. 받는 저장소의 요청 목록에서 확인한다: ${orchWord()} request list --repo ${shQuote(toRepo)}, ${orchWord()} request get --repo ${shQuote(toRepo)} --id ${record.number} --json`)
   }
@@ -345,7 +362,7 @@ function answer(action: RequestAction, values: Values, machine: boolean): number
   }
   if (result.skipped) out(`REQUEST-NOTIFY-SKIP ${result.record.id} ${result.skipped}`)
   if (result.pending) out(`REQUEST-NOTIFY-PENDING ${result.record.id} ${oneLine(result.pending)}`)
-  out(`REQUEST-${result.record.state.toUpperCase()} ${result.record.id} to=${result.target ?? '-'}`)
+  out(`REQUEST-${result.record.state.toUpperCase()} ${result.record.id} to=${result.target ?? '-'} ${requestName(result.record)}`)
   for (const line of boardLines(result.boards)) out(line)
   return 0
 }
@@ -354,7 +371,7 @@ function list(values: Record<string, unknown>): number {
   const repo = mainCheckout(resolve((values.repo as string | undefined) ?? process.cwd()))
   for (const record of listRequests(repo)) {
     if (values.open && isClosed(record.state)) continue
-    out(`REQUEST ${record.id} ${record.state} from=${repoName(record.from.repo)} ${record.title}`)
+    out(`REQUEST ${record.id} ${record.state} from=${repoName(record.from.repo)} ${requestName(record)}`)
   }
   return 0
 }

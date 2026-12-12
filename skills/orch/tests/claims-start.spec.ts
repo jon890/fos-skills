@@ -1,7 +1,8 @@
 // worker 를 띄우기 전의 맡음 확인(worker/launch-worker.ts 의 claimStartRefusal, lib/claims.ts 의 startCheck)을 대역 gh 로 본다.
 
 import assert from 'node:assert/strict'
-import { readFileSync, rmSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { claimBody } from '../scripts/lib/claims.ts'
 import { writeRecord } from '../scripts/lib/handoff-records.ts'
@@ -27,6 +28,30 @@ async function refusal(...args: Parameters<typeof claimFixture>): Promise<{ reas
 }
 
 describe('worker 시작 전 맡음 확인', () => {
+  test('다른 저장소 띄우기가 설정의 보드 경로를 읽음', async () => {
+    // 그 저장소 설정이 옛 .omc 보드를 가리키는데 보드는 .orch/board.json 에 있다
+    const e = claimFixture()
+    roots.push(e.root)
+    writeFileSync(join(e.repo, '.orch', 'config.json'), JSON.stringify({ finish: { board: '.omc/board.json' } }))
+    const saved = { ...process.env }
+    const write = process.stderr.write
+    let stderr = ''
+    process.stderr.write = ((chunk: string) => { stderr += chunk; return true }) as typeof process.stderr.write
+    Object.assign(process.env, e.env)
+    for (const key of Object.keys(process.env)) if (!(key in e.env)) delete process.env[key]
+    let reason: string | null
+    try {
+      reason = await claimStartRefusal(e.repo, 'feat-a')
+    } finally {
+      process.stderr.write = write
+      for (const key of Object.keys(process.env)) delete process.env[key]
+      Object.assign(process.env, saved)
+    }
+    assert.match(reason ?? '', /orch board claim feat-a/, '보드를 읽어 맡음을 확인한다')
+    assert.doesNotMatch(stderr, /보드를 읽지 못해/)
+    assert.match(stderr, /finish\.board\(\.omc\/board\.json\)에 파일이 없어 .*\.orch\/board\.json 를 읽는다/)
+  })
+
   test('이 맥이 맡은 이슈면 시작한다', async () => {
     assert.equal((await refusal([claimMarker('jon890', ME)])).reason, null)
   })

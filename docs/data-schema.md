@@ -119,6 +119,7 @@ worker 가 `worker-ask` 로, 코디네이터가 사용자에게 묻는 결정 �
 | `pipeline` | `slow_sec` | 양수, 타이머 상한 이하 | 느린 단계(보드 동기화, 업무 주소 채우기, 정리)를 빠른 틱과 따로 도는 주기. 느린 틱이 3 × `slow_sec`(적어도 30분)을 넘기면 끊고 `WATCH-ERROR slow-tick` 을 낸다. 있으면 부모가 느린 틱 자식을 따로 띄워 빠른 틱을 막지 않는다. 동작은 `loop/orch-loop.ts` 머리 주석의 "느린 단계" 가 소유한다 |
 | `pipeline` | `digest_sec` | 양수, 타이머 상한 이하 | 안내성 루프 알림을 DIGEST 하나로 모아 보내는 주기(초). 대상은 [`lib/notice-digest.ts`](../skills/orch/scripts/lib/notice-digest.ts) 맨 위 설명을 따른다 |
 | `pipeline` | `request_ack_sec` | 양수, 타이머 상한 이하 | 받은 요청에 받음, 보류, 거절 답이 없을 때 보낸 쪽에 REQUEST-NO-ACK 를 한 번 보내기까지의 시간(초). 틱마다 다시 읽는다([ADR-035](adr/035-orch-main-coordinator.md)) |
+| `pipeline` | `main_repos` | 비지 않은 문자열 목록(빈 목록 허용) | 이 저장소의 메인이 함께 맡는 다른 저장소 경로. 그 저장소에 메인이 없으면 요청을 이 메인이 받는다([orch 요청 문서](../skills/orch/references/requests.md#여러-저장소를-맡는-메인)) |
 | `pipeline` | `docs_merge` | bool | 읽는 코드가 없다. 설정 검사만 통과시킨다. 문서 PR 바로 머지는 하지 않는다 |
 | `pipeline` | `after_queue_interval_sec` | 0 이상의 유한한 수 | 읽는 코드가 없다. 설정 검사만 통과시킨다. `after-queue` 는 묶이지 않는다 |
 | `pipeline` | `ci_missing_after_sec` | 0 이상의 유한한 수 | 읽는 코드가 없다. 설정 검사만 통과시킨다. `ci-missing` 을 내는 코드도 아직 없다 |

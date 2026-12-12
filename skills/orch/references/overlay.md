@@ -99,7 +99,7 @@ orch config unset contracts.merge_command contracts.paths
 | `finish` | `task_pattern` | 문자열이나 null. 비지 않으면 Python 정규식이고 캡처가 있어야 한다. PR 제목에서 업무 번호를 뽑는다. 첫 그룹이 번호다. 마지막 PR 판정([`cleanup.md`](cleanup.md) 의 「마지막 PR 판정」)이 쓴다 |
 | `finish` | `spec_task_pattern` | 문자열이나 null. 비지 않으면 Python 정규식이고 캡처가 있어야 한다. 지시서의 줄에서 업무 번호를 뽑는다. 첫 그룹이 번호다. 마지막 PR 판정이 같은 업무의 남은 지시서를 찾는다. `specs_dir` 를 두면 함께 둔다 |
 | `finish` | `complete`, `intermediate` | 참거짓. 둘을 함께 true 로 둘 수 없다. true 면 모든 PR 을 판정 없이 마지막(`--complete`)이나 중간(`--intermediate`)으로 본다. 보통은 두지 않는다 |
-| `finish` | `board`, `board_bin`, `board_id` | `board`는 보드 파일 경로다. 상대경로는 주 checkout 기준이고 생략하면 Git 루트 또는 홈의 `.orch/board.json`을 사용한다. `board_bin`은 보드 명령, `board_id`는 지정할 보드 항목 id로 문자열 또는 null이다. 마무리가 `pr` 필드나 브랜치로 항목을 찾아 마지막 PR에서 done으로 바꾼다. 직접 줄 때는 `--board-item 101=ITEM`이다 |
+| `finish` | `board`, `board_bin`, `board_id` | `board`는 보드 파일 경로다. 상대경로는 주 checkout 기준이고 생략하면 Git 루트 또는 홈의 `.orch/board.json`을 사용한다. 옛 위치(`.omc/...`)를 가리키는데 그 파일이 없고 같은 루트에 `.orch/board.json`이 있으면 그 파일을 읽고, worker 띄우기가 설정을 고치라고 경고한다. `board_bin`은 보드 명령, `board_id`는 지정할 보드 항목 id로 문자열 또는 null이다. 마무리가 `pr` 필드나 브랜치로 항목을 찾아 마지막 PR에서 done으로 바꾼다. 직접 줄 때는 `--board-item 101=ITEM`이다 |
 | `finish` | `specs_dir` | 문자열. 지시서 폴더. 마지막 PR 이면 그 PR 브랜치의 지시서를 지운다. 마지막 PR 판정이 같은 업무의 남은 지시서를 여기서 찾는다 |
 | `finish` | `sweep_arg` | 문자열 목록(빈 목록과 빈 문자열 허용). 정리 명령에 넘길 인자 |
 | `finish` | `merge_timeout`, `deploy_timeout`, `poll_interval` | null, 또는 양수인 유한한 수나 그렇게 읽히는 문자열. `poll_interval` 은 타이머 상한 이하 |
@@ -131,6 +131,7 @@ orch config unset contracts.merge_command contracts.paths
 | `pipeline` | `tick_sec` | 상주 루프의 틱 간격(초)이다. 양수이며 타이머 상한 이하이고 기본 300 이다. `orch-loop.ts` 가 읽는다 |
 | `pipeline` | `slow_sec` | 보드 동기화와 정리 같은 느린 단계를 따로 도는 주기(초)다. 양수이며 타이머 상한 이하이고 기본은 없음(틱마다 함께 돈다)이다. 주면 느린 단계가 빠른 틱(머지, CI, 메시지 확인)을 막지 않아 `tick_sec` 을 짧게 둘 수 있다. 예: `tick_sec` 60, `slow_sec` 600 |
 | `pipeline` | `request_ack_sec` | 받은 요청에 받음·보류·거절 답이 없을 때 보낸 쪽에 알리기까지의 시간(초)이다. 양수이며 타이머 상한 이하이고 기본 1800 이다. 루프가 틱마다 읽는다([`requests.md`](requests.md)) |
+| `pipeline` | `main_repos` | 비지 않은 문자열 목록(빈 목록 허용). 이 저장소의 메인이 함께 맡는 다른 저장소 경로다. 상대경로는 주 checkout 기준이다. 그 저장소에 메인이 없으면 `orch request send` 가 이 메인으로 보낸다. 쓰는 법은 [`requests.md`](requests.md) 「여러 저장소를 맡는 메인」 |
 | `pipeline` | `digest_sec` | 안내성 루프 알림을 DIGEST 하나로 모아 보내는 주기(초)다. 양수이며 타이머 상한 이하이고 기본 1800 이다. `orch-loop.ts` 가 읽는다 |
 | `pipeline` | `stall_error_retries` | 저장소에 `worker-stalled` 핸들러가 없을 때 상주 루프가 모델 오류로 멈춘 worker 에게 멈춤마다 「계속 진행해」 를 보내는 최대 횟수다. 0 이상의 정수이고 기본 3 이며 0 이면 끄고 바로 코디네이터에게 알린다. 아래 `references/hooks.md` 의 「멈춘 worker 다시 시도시키기」 |
 | `pipeline` | `refresh_slots`, `refresh_worker_paths` | 상주 루프가 머지 차례 전에 뒤처진 PR 에 base 를 미리 합치는 최신화. 아래 「뒤처진 PR 미리 최신화」 |

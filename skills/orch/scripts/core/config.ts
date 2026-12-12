@@ -55,6 +55,7 @@ export const PIPELINE_KEYS: readonly string[] = [
   'slow_sec',
   'digest_sec',
   'request_ack_sec',
+  'main_repos',
   'ready_slots', // 읽지 않는 옛 키. doctor 가 알린다.
   'docs_merge',
   'after_queue_interval_sec',

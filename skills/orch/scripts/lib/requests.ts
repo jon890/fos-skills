@@ -422,6 +422,11 @@ export function requestLabel(record: Pick<RequestRecord, 'number'>): string {
   return `요청 ${record.number}`
 }
 
+// 사람에게 전하는 요청 이름 「요청 46 「보드 단계 정리」」 이다. 명령 출력 줄 끝과 보고에 쓴다
+export function requestName(record: Pick<RequestRecord, 'number' | 'title'>): string {
+  return `${requestLabel(record)} 「${record.title}」`
+}
+
 const NOTICE_WORDS: Record<string, [string, string]> = {
   REQUEST: ['새 요청', '보냄'],
   'REQUEST-ACCEPTED': ['요청 받음', '받음'],
@@ -706,7 +711,7 @@ function flushScopeNotices(record: RequestRecord, main: string | null): string |
   for (const side of record.pending_scope_notices ?? []) {
     const target = side === 'to' ? main : replyPlan(record).target
     const kind = side === 'to' ? 'REQUEST-SCOPE-PROPOSED' : 'REQUEST-SCOPE-ANSWERED'
-    const sent = target && requestNotice(target, kind, record, `${requestLabel(record)}의 범위 변경 상태를 orch request get 으로 확인한다`)
+    const sent = target && requestNotice(target, kind, record, `${requestName(record)}의 범위 변경 상태를 orch request get 으로 확인한다`)
     if (!sent || !sent.ok) {
       left.push(side)
       if (sent) error ??= sent.error

@@ -109,6 +109,31 @@ test('받음 답 없이 기한이 지난 요청은 보낸 Run 에 한 번만 알
   assert.equal(sends().length, 1)
 })
 
+test('메인이 맡은 저장소의 답 없는 요청도 그 메인의 루프가 알린다', async () => {
+  // repo 에는 메인이 없고, hub 의 메인이 설정 pipeline.main_repos 로 repo 를 맡는다
+  const file = record({ created_at: new Date(Date.now() - 31 * 60_000).toISOString() })
+  const hub = join(tmp, 'hub')
+  mkdirSync(join(hub, '.orch'), { recursive: true })
+  spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: hub })
+  writeFileSync(join(hub, '.orch/config.json'), JSON.stringify({ pipeline: { main_repos: ['../repo'] } }))
+  await notifyUnacked({ ...ctx(), repo: hub } as StepContext, state)
+  assert.equal(sends().length, 1)
+  assert.match(sends()[0][sends()[0].indexOf('--payload') + 1], /REQUEST-NO-ACK/)
+  assert.ok(JSON.parse(readFileSync(file, 'utf8')).ack_notice_at)
+})
+
+test('같은 저장소를 맡은 다른 메인의 루프는 남이 받은 요청을 건드리지 않는다', async () => {
+  const file = record({ created_at: new Date(Date.now() - 31 * 60_000).toISOString() })
+  const hub = join(tmp, 'hub2')
+  mkdirSync(join(hub, '.orch'), { recursive: true })
+  spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: hub })
+  writeFileSync(join(hub, '.orch/config.json'), JSON.stringify({ pipeline: { main_repos: ['../repo'] } }))
+  // 요청은 rB 가 받았다. rC 의 루프는 rB 가 끝났어도 이어 맡을 메인으로 정해지지 않으면 보내지 않는다
+  await notifyUnacked({ ...ctx(), repo: hub, primary: 'rC' } as StepContext, state)
+  assert.equal(sends().length, 0)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).ack_notice_at, null)
+})
+
 test('기한 전이거나 이미 답한 요청은 알리지 않는다', async () => {
   record({ created_at: new Date(Date.now() - 10 * 60_000).toISOString() })
   await notifyUnacked(ctx(), state)

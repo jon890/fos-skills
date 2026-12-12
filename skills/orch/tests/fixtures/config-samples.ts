@@ -58,6 +58,7 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
     slow_sec: timer,
     digest_sec: timer,
     request_ack_sec: timer,
+    main_repos: { good: [[], ['../web', '/x/api']], bad: [[''], 'a', [1]] },
     ready_slots: { good: [1, 0, null], bad: [] },
     after_queue_interval_sec: { good: [0, 1.5, 600], bad: [-1, '1'] },
     ci_missing_after_sec: { good: [0, 1.5, 600], bad: [-1, '1'] },
