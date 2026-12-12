@@ -217,6 +217,6 @@ describe('한도 표의 대체 후보', () => {
     assert.equal(limitRowOf(TABLE, { model: 'gpt-6.2-sol', effort: 'low' })?.cell, 'Claude Sonnet 5.5')
     assert.equal(limitRowOf(TABLE, { model: 'gpt-6.1-sol', effort: 'low' })?.cell, 'Claude Sonnet 5.5')
     assert.doesNotMatch(TABLE.split('### 사용 한도에 걸렸을 때')[1].split('###')[0], /gpt-6\.1-sol|`gpt-6-sol`/)
-    assert.match(limitRowOf(TABLE, { model: 'claude-fable-5-2', effort: null })?.cell ?? '', /`gpt-6\.2-astra`/)
+    assert.match(limitRowOf(TABLE, { model: 'claude-fable-5-2', effort: null })?.cell ?? '', /`gpt-6\.3-astra`/)
   })
 })

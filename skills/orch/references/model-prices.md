@@ -18,6 +18,7 @@
 | `claude-sonnet-5-5` | 2 | 10 | 0.1 | 2.5 | 2026-11-06 | https://platform.claude.com/docs/en/about-claude/pricing (캐시 쓰기는 5분 기준 추정) |
 | `claude-haiku-5-5` | 0.1 | 0.5 | 0.01 | 0.125 | 2026-11-06 | https://platform.claude.com/docs/en/about-claude/pricing (캐시 쓰기는 5분 기준 추정) |
 | `claude-fable-5-2` | 8 | 40 | 0.2 | 10 | 2026-11-27 | https://platform.claude.com/docs/en/about-claude/pricing (캐시 쓰기는 5분 기준 추정) |
+| `gpt-6.3-astra` | 8 | 40 | 0.4 | - | 2026-12-12 | https://developers.openai.com/api/docs/pricing |
 | `gpt-6.2-astra` | 8 | 40 | 0.4 | - | 2026-11-27 | https://developers.openai.com/api/docs/pricing |
 | `gpt-6.2-sol` | 2 | 10 | 0.1 | - | 2026-11-27 | https://developers.openai.com/api/docs/pricing |
 | `gpt-6-astra` | 10 | 50 | 1 | - | 2026-11-06 | https://developers.openai.com/api/docs/pricing |
