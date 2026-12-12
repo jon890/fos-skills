@@ -174,6 +174,10 @@ if (args[0] === 'api') {
   }
   const jobLog = new RegExp('/actions/jobs/([0-9]+)/logs$').exec(path)
   if (jobLog) {
+    if (state._reject_escape_flag && args.includes('--allow-escape-sequences')) {
+      fs.writeSync(2, 'unknown flag: --allow-escape-sequences\\n')
+      process.exit(1)
+    }
     const text = (state._job_logs ?? {})[jobLog[1]]
     if (typeof text !== 'string' || (text.includes(String.fromCharCode(27)) && !args.includes('--allow-escape-sequences'))) process.exit(1)
     say(text)

@@ -389,6 +389,18 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
       assert.ok(r.stdout.includes(NOTE))
     })
 
+    test('gh 가 색상 제어 문자 옵션을 지원하지 않아도 색상 없는 한도 로그를 읽는다', async (t) => {
+      const c = setup(t)
+      configure(c)
+      const r = await gate(c, { '1': quotaPr(), _reject_escape_flag: true, _job_logs: { [JOB]: QUOTA_LOG } }, 0)
+      assert.equal(r.code, 0, both(r))
+      assert.ok(r.stdout.includes(NOTE))
+      const calls = readFileSync(c.env.FAKE_LOG!, 'utf8').split('\n').filter((line) => line.endsWith(`/jobs/${JOB}/logs`))
+      assert.equal(calls.length, 2)
+      assert.match(calls[0], /--allow-escape-sequences/)
+      assert.doesNotMatch(calls[1], /--allow-escape-sequences/)
+    })
+
     for (const [scenario, run, log, expected] of [
       ['같은 실행의 리뷰 job 이 한도로 실패하면 커밋 상태 오류도 한도로 본다', 11, QUOTA_LOG, 0],
       ['같은 실행의 리뷰 job 이 검토 지적으로 실패하면 커밋 상태 오류가 남는다', 11, 'Error: review found blocking issues', 1],
