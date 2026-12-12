@@ -5,6 +5,7 @@
 //     있으면 `orca orchestration run-list` 를 nextCursor 끝까지 읽어 Run 마다 coordinator_handle 을 얻고,
 //     `orca terminal list --limit 10000` 으로 터미널마다 agentIdentity 와 connected 를 얻는다.
 //     조회가 하나라도 실패하거나 형식이 다르면 unknown 과 이유다. 부르는 쪽은 unknown 이면 넘겨받지 않는다.
+// resolveRepoArg(value): 띄우기의 --repo 를 작업 트리 루트 경로로 푼다(함수 위 주석).
 // resolveReceiver(to, fromRepo): request 의 --to 를 받는 저장소의 주 checkout 으로 푼다.
 //     있는 경로면 그 경로다. 경로가 아니거나 없으면 값의 마지막 이름 조각으로 본다.
 //     슬래시가 있는 없는 경로도 그렇다. 지운 경로나 잘못 쓴 경로는 그 이름의 다른 저장소로 갈 수 있다.
@@ -19,7 +20,7 @@
 //     설정을 읽지 못한 저장소는 건너뛴다. 아무도 맡지 않았는데 목록을 읽지 못했으면 unknown 이다.
 // runAlive(run): 그 Run 의 coordinator_handle 터미널에서 에이전트가 실행 중인가. 읽지 못하면 null.
 // 사용처: loop/lifecycle.ts(loop start), loop/takeover.ts, lib/requests.ts(받는 메인과 답 대상), status/orch-status.ts,
-//     request/orch-request.ts(resolveReceiver).
+//     request/orch-request.ts(resolveReceiver), worker/launch-worker.ts(resolveRepoArg).
 
 import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -173,6 +174,29 @@ export function resolveReceiver(to: string, fromRepo: string): ReceiverResolve {
   }
   const candidates = uniqueCheckouts(found)
   return candidates.length === 1 ? { ok: true, repo: candidates[0] } : { ok: false, candidates, error: null }
+}
+
+// 띄우기의 --repo 값을 저장소 경로로 푼다. 값이 작업 트리 루트면 그 절대경로다.
+// 아니면 값의 마지막 이름 조각을 `orca repo list` 의 폴더 이름이나 displayName 과 맞춰 작업 트리 루트인 경로 하나를 고른다.
+// 하나가 아니거나 목록을 읽지 못하면 이유를 돌려준다. 부르는 쪽은 아무것도 만들지 않고 거부한다.
+// 상대경로를 그대로 쓰면 지금 폴더 아래에 같은 이름의 orch 루트를 만든다(2026-12-12 `--repo fos-assistant`)
+export function resolveRepoArg(value: string): { ok: true; repo: string } | { ok: false; error: string } {
+  const direct = resolve(value)
+  if (repoRootCheckout(direct)) return { ok: true, repo: direct }
+  const name = receiverName(value)
+  if (!name) return { ok: false, error: `--repo ${value} 는 git 저장소 루트가 아니다` }
+  const listed = listedRepos()
+  if (!listed.ok) return { ok: false, error: `--repo ${value} 는 git 저장소 루트가 아니고, Orca 저장소 목록을 읽지 못해 이름으로 찾지 못했다(${listed.error})` }
+  const found: string[] = []
+  for (const repo of listed.repos) {
+    if (!sameRepoName(repo, name) || typeof repo.path !== 'string') continue
+    if (repoRootCheckout(repo.path)) found.push(repo.path)
+  }
+  const candidates = [...new Map(found.map((path) => [real(path), path])).values()]
+  if (candidates.length === 1) return { ok: true, repo: candidates[0] }
+  return { ok: false, error: candidates.length === 0
+    ? `--repo ${value} 는 git 저장소 루트가 아니고, Orca 에 그 이름으로 등록된 저장소도 없다`
+    : `--repo ${value} 이름의 Orca 저장소가 여럿이다: ${candidates.join(', ')}. 경로로 준다` }
 }
 
 // 설정 pipeline.main_repos 에 적힌 저장소 경로를 주 checkout 의 실경로로 푼다. 없는 경로는 뺀다

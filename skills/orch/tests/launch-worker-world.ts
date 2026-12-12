@@ -71,6 +71,7 @@ if (is('repo', 'show') && (state.repo_missing || state.repo_show_fails)) {
   process.exit(1)
 }
 if (is('repo', 'show')) out({ repo: { externalWorktreeVisibility: state.visibility || 'hide' } })
+if (is('repo', 'list')) out({ repos: state.repos || [] })
 if (is('terminal', 'list')) out({ terminals: state.terminals || [] })
 if (is('terminal', 'create')) out(state.create_fails ? { error: 'remote unreachable' } : { terminal: { handle: 'term_probe' } }, state.create_fails ? 1 : 0)
 if (is('terminal', 'read') && state.read_delay && args.includes('term_probe')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.read_delay * 1000)
@@ -123,6 +124,15 @@ export let stateFile: string
 export let env: NodeJS.ProcessEnv
 
 // 테스트 파일마다 한 번 부른다. 가짜 orca 폴더를 파일마다, 임시 폴더와 환경을 테스트마다 새로 만들고 끝나면 지운다
+let ceiling: string | undefined
+
+// --repo 는 작업 트리 루트여야 한다(lib/main-coordinator.ts 의 resolveRepoArg). 그 폴더를 --repo 로 주는 테스트가 기록을 쓰기 전에 부른다
+// 테스트가 만든 파일이 커밋 안 된 변경 거부에 걸리지 않게 모든 파일을 git 이 무시하게 한다
+export function gitRepo(dir: string): void {
+  spawnSync('git', ['init', '-q', '-b', 'main', dir], { env: { ...process.env, ...GIT_ENV }, encoding: 'utf8' })
+  writeFileSync(join(dir, '.git', 'info', 'exclude'), '*\n')
+}
+
 export function useLaunchWorld(): void {
   before(() => {
     binDir = realpathSync(mkdtempSync(join(tmpdir(), 'launch-worker-bin-')))
@@ -140,6 +150,11 @@ export function useLaunchWorld(): void {
     writeFileSync(spec, '# 일\n\n허락: push 와 draft PR 생성은 사용자가 허락했다.\n')
     worktree = join(tmp, 'wt')
     mkdirSync(worktree)
+    // --repo 는 작업 트리 루트여야 한다(lib/main-coordinator.ts 의 resolveRepoArg). 하위 폴더는 GIT_CEILING_DIRECTORIES 가 이 저장소를 보지 않게 막는다
+    spawnSync('git', ['init', '-q', '-b', 'main', tmp], { env: { ...process.env, ...GIT_ENV }, encoding: 'utf8' })
+    // 테스트 프로세스가 직접 읽는 기록(launchHistory(worktree) 같은 것)도 하위 폴더에서 이 저장소를 보지 않게 막는다
+    ceiling = process.env.GIT_CEILING_DIRECTORIES
+    process.env.GIT_CEILING_DIRECTORIES = tmp
     const make = join(tmp, 'make-worktree.sh')
     writeFileSync(make, `echo "make $*" >> "$FAKE_LOG"; mkdir -p ${tmp}/new; echo ${tmp}/new\n`)
     env = {
@@ -185,6 +200,8 @@ export function useLaunchWorld(): void {
   })
 
   afterEach(() => {
+    if (ceiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES
+    else process.env.GIT_CEILING_DIRECTORIES = ceiling
     // 모든 테스트에서 orchestration 명령은 --full 로 불려야 한다(lib/orca.ts 의 withFull)
     const concise = `${log}.concise`
     const leaked = existsSync(concise) ? readFileSync(concise, 'utf8') : ''

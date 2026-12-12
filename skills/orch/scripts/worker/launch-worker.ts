@@ -169,7 +169,7 @@
 //     branch   워크트리의 현재 브랜치. 없으면 null
 //     agent, model, effort   WORKER_ARGS 의 값. 없으면 null
 //
-// 종료 코드: 0 LAUNCHED, LAUNCH-QUEUED, 1 STALLED-START, LAUNCH-WAITING-PERSON, 거부, 실행 실패, before-launch 가 막음, 리뷰 PR head 를 받거나 꺼내지 못함, 2 사용법 오류, orch 폴더 미이전, 설정 파일 오류,
+// 종료 코드: 0 LAUNCHED, LAUNCH-QUEUED, 1 STALLED-START, LAUNCH-WAITING-PERSON, 거부, 실행 실패, before-launch 가 막음, 리뷰 PR head 를 받거나 꺼내지 못함, 2 사용법 오류, --repo 를 저장소 루트로 풀지 못함(lib/main-coordinator.ts 의 resolveRepoArg), orch 폴더 미이전, 설정 파일 오류,
 //            3 --terminal 의 터미널이 에이전트를 인식하지 못함(agent_unconfigured),
 //            4 --agent 에 없는 --model, 그 모델이 지원하지 않는 --effort, `후보 밖:` 으로 고른 낡은 세대(MODEL-OUTDATED)(worktree 를 만들기 전에 멈춘다),
 //            5 spec-lint 가 막을 발견을 냈고 --lint-ack 이 없거나, 넘길 수 없는 발견을 냈다. 단계 불일치만 있고 같은 항목의 정리가 돌면 LAUNCH-QUEUED 다(worktree 를 만들기 전에 멈춘다)
@@ -234,7 +234,8 @@ import { limitStateReader, topFor } from '../lib/dashboard-data.ts'
 import type { LimitEvidence } from '../core/model-limits.ts'
 import type { Worker } from '../core/routing-candidates.ts'
 import { recordLimitCycles } from '../lib/limit-cycles.ts'
-import { admitLaunch, deferLaunch, type LaunchRequest } from '../lib/launch-queue.ts'
+import { admitLaunch, deferLaunch, START_CALL, type LaunchRequest } from '../lib/launch-queue.ts'
+import { resolveRepoArg } from '../lib/main-coordinator.ts'
 import type { WorkerLease } from '../lib/machine-capacity.ts'
 import { releaseRelaunch } from '../lib/relaunch-hold.ts'
 import { chooseWithinLimits, refusalLines } from '../core/model-limits.ts'
@@ -242,8 +243,8 @@ import { keepHookTrust, pendingSummary, type HookTrust } from '../lib/codex-hook
 import type { Candidate } from '../lib/spec.ts'
 import { reservedLine, reserveRequestsOf, withReservedBlock } from '../lib/spec-reserve.ts'
 import type { Reserved } from '../lib/spec-reserve.ts'
-import { noPrInstruction } from '../lib/completion.ts'
-import { artifactInstruction, autoStepNumberOf, boardIdOf, boardNewOf, branchesOf, coordinatorCommandWarning, experimentOf, featureStagesOf, launchBranch, liveSpecPaths, SELECTION_FORMAT, selectionsOf, skipsPrReady } from '../lib/spec.ts'
+import { launchSkipsPr } from '../lib/completion.ts'
+import { artifactInstruction, autoStepNumberOf, boardIdOf, boardNewOf, branchesOf, coordinatorCommandWarning, experimentOf, featureStagesOf, launchBranch, liveSpecPaths, SELECTION_FORMAT, selectionsOf } from '../lib/spec.ts'
 import { recordStepLaunch } from '../lib/auto-advance.ts'
 import { workerSpecLine as copiedWorkerSpecLine } from '../lib/worker-spec-copy.ts'
 import { readSpecFrontmatter, specDiagnostics, specOutputPaths } from '../lib/spec-frontmatter.ts'
@@ -1332,6 +1333,15 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   }
   const { passthru } = a
   if (passValue(passthru, '--task') || passValue(passthru, '--retry-of')) throw new Stop('--task 와 --retry-of 는 -- 앞에 준다', 2)
+  // --repo 는 무엇을 만들기 전에 저장소 루트 경로로 푼다. 이름을 상대경로로 쓰면 지금 폴더 아래에 orch 루트를 만든다
+  if (a.repo) {
+    const resolved = resolveRepoArg(a.repo)
+    if (!resolved.ok) {
+      out(`거부: ${resolved.error}. 아무것도 만들지 않았다. --repo 에 저장소 루트 경로나 Orca 에 등록된 저장소 이름을 준다`)
+      return 2
+    }
+    a.repo = resolved.repo
+  }
   let retryRepo = a.repo || process.cwd()
   const specExists = isFile(a.spec)
   if (!a.task && !specExists) {
@@ -1717,6 +1727,8 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
         if (limitOverride && decided.accountsChanged()) return accountChanged()
       }
       admission.lease?.starting()
+      // 대기열 루프가 판정 줄 없이 끝난 실행에서 이 워크트리의 dispatch 를 조회하는 표지다(loop/steps/launch-queue.ts 의 「판정 줄 없는 끝」)
+      err(`${START_CALL} ${worktree}`)
       let result = await call(['orchestration', 'worker-start', ...args, '--json'], LONG_MS)
       // worktree list 에 보인 직후에도 Orca 가 그 워크트리를 아직 고르지 못해 selector_not_found 로 끝나는 일이 있다.
       // 그 오류만 한 번 다시 부른다. 다른 오류는 다시 불러도 같은 결과라 그대로 멈춘다.
@@ -1839,7 +1851,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       main_guard: priorSelection?.main_guard ?? (priorSelection || mainGuard.worktrees ? { ...mainGuard.stamp, main: null } : mainGuard.stamp),
       ...(mainGuard.reason ? { not_main: mainGuard.reason } : {}),
       // 허락 줄의 「PR 은 열지 않는다」 도 PR 없는 작업으로 남긴다. 정리가 지시서를 옮긴 뒤 완료 감시가 이 값으로 분류한다
-      ...(a.noPr || skipsPrReady(text) || noPrInstruction(text) ? { completion: 'none' as const } : {}),
+      ...(launchSkipsPr(a.noPr, text) ? { completion: 'none' as const } : {}),
       dispatch, task: task || null, terminal: terminal || null, worktree, branch: common.branch,
       run: a.run || jget(result.stdout, 'dispatch.runId|task.runId|run.id|worker.runId') || failed?.run || null,
       spec: resolve(a.spec),

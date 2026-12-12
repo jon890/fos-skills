@@ -6,8 +6,10 @@ import { ensure, pathOf } from './paths.ts'
 
 // origin 은 이어 맡기기(lib/continue-worker.ts)로 생긴 후속 dispatch 의 까닭이다. returned 는 머지 전 완료 보고를 되돌린 것, stopped 는 멈춘 worker 이어 보내기다.
 // spec_todos, spec_files 는 띄울 때 지시서의 할 일 수와 가리키는 파일 수다(specCounts). 머지 뒤 지시서가 지워져 나중에 셀 수 없다. 옛 이력에는 없다
+// interrupted 는 띄우기 실행이 판정 줄 없이 끝났는데 대기열 루프가 살아 있는 dispatch 를 찾아 남긴 기록의 종료 정보다(loop/steps/launch-queue.ts)
 export type LaunchHistory = Launch & { at: string; title: string | null; row: string | null; retry_of: string | null
-  origin?: 'returned' | 'stopped' | null; spec_todos?: number | null; spec_files?: number | null }
+  origin?: 'returned' | 'stopped' | null; spec_todos?: number | null; spec_files?: number | null
+  interrupted?: { code: number; signal: string | null; timed_out: boolean } }
 
 // 할 일 수는 「## 할 일」 절의 맨 앞 번호 목록(`1. `) 수, 절이 없으면 null 이다.
 // 파일 수는 지시서 전체의 백틱 조각 가운데 경로 꼴(공백 없이 `/` 가 들어가거나 `이름.확장자`)의 서로 다른 수다. URL 과 `:줄` 꼬리는 뺀다
