@@ -57,7 +57,7 @@ UNANSWERED 는 600초 넘게 남은 기술 질문 id 묶음이다. 같은 묶음
 | 방식 | kind |
 |---|---|
 | 바로 | STEP-READY, WAIT-EVENT(사건 대기 줄이 풀렸다. 그 항목의 다음 단계를 본다), WAIT-EVENT-ERROR(사건 확인이 실패했다. 같은 줄의 같은 실패는 한 번만), CI-FAILED, QUEUE-CONFLICT, CONFLICT-*, WORKER-LOST, UNANSWERED, WORKER-STALLED, WORKER-IDLE(idle 은 다음 단계를 이어서 하라는 말을 한 번 보낸 뒤에도 그대로일 때. exited 는 바로. 답하지 않은 질문이 있으면 그 말을 보내지 않는다), DONE-SUSPECT, DONE-RETURNED(머지 전 완료 보고를 worker 에게 되돌렸다는 알림. 코디네이터는 그 worker 를 완료로 보지 않는다), LOOP-DEAD 류, LOOP-UPDATE-FAIL, DECISION-PENDING, HEAVY-SLOT-HELD, FINISH-MISSING, BOARD-UNMATCHED, QUEUE-DROPPED(머지 큐가 뺀 PR 번호와 이유. 같은 PR 의 같은 이유는 한 번만), TEST-TIMES-SLOW(느린 테스트 보드 항목 `test-speed-slow` 를 만들거나 다시 열었다. 항목의 다음 단계를 정한다). 표에 없는 kind 도 바로 보낸다 |
-| 모음 | WATCH-ERROR, LEGACY-NOTICE, STAGE-STALLED, LOOP-RESTARTED, TEST-TIMES-WEEKLY(주 1회 느린 테스트 상위 10개와 마지막 로컬 전체 실행. 사용자에게 보드와 함께 보인다), LOOP-UPDATED, BOARD-AUTO, LAUNCH-WAIT-STARTED, LAUNCH-WAIT-LONG, LIMIT-CHECK, NETWORK-DOWN, NETWORK-UP |
+| 모음 | WATCH-ERROR, LEGACY-NOTICE, STAGE-STALLED, LOOP-RESTARTED, TEST-TIMES-WEEKLY(주 1회 느린 테스트 상위 10개와 마지막 로컬 전체 실행. 사용자에게 보드와 함께 보인다), LOOP-UPDATED, BOARD-AUTO, LAUNCH-WAIT-STARTED, LAUNCH-WAIT-LONG, LIMIT-CHECK, NETWORK-DOWN, NETWORK-UP, APPROVAL-EXPIRED(눌린 뒤 확인 단계 없이 기한이 지나 정리가 닫은 승인 카드. 아직 필요하면 카드를 다시 올린다) |
 
 테스트 시간 알림은 설정 `test_times.workflow` 가 있는 저장소에서만 온다. 지금 기록과 판단은 `orch test-times top`, `orch test-times check` 로 미리 본다. 규칙은 `scripts/lib/test-times.ts` 머리 주석이 소유한다.
 모은 알림은 `state/notice-digest/<Run>.json` 에 쌓고 `pipeline.digest_sec`(기본 1800초)마다 DIGEST 하나로 보낸다. 모을 것이 없으면 보내지 않는다. 묶음에 LOOP-UPDATED 가 있으면 DIGEST 본문 맨 위 줄이 사람이 칠 `/reload-plugins` 안내다. 같은 이유의 WATCH-ERROR 가 연속 세 번째 틱이면 바로 한 번 보낸다. 부모의 틱 실패(`tick`)도 같고, 본문 앞에 저장소 루트 폴더 이름을 쓰며 원인 줄을 담는다.
