@@ -7,7 +7,7 @@ import { SWEEP_RETENTION_DAYS } from '../../core/config.ts'
 import { isObject } from '../../core/json.ts'
 import { CLEANUP_KEYS, ConfigError, loadConfig, section } from '../../lib/config.ts'
 import { realPath } from '../../lib/fs.ts'
-import { approvalPreviewCandidates, PREVIEW_GRACE_MS, dataCandidates, handoffCandidates, liveItemOf, moveRetained, reasonText } from '../../lib/folder-retention.ts'
+import { dataCandidates, expireApprovals, FOLDER_DAYS, handoffCandidates, keepNames, moveRetained, PREVIEW_GRACE_MS, previewCandidates, reasonText } from '../../lib/folder-retention.ts'
 import type { RetentionCandidate } from '../../lib/folder-retention.ts'
 import { readApprovals } from '../../lib/approvals.ts'
 import { boardPath } from '../../lib/board-file.ts'
@@ -98,9 +98,10 @@ function directory(dir: string): boolean {
 }
 
 // 옮길 것을 알리거나(미리 보기) 휴지통으로 옮긴다. label 은 로그의 대상 이름(주격), object 는 목적격, folder 는 휴지통 안의 폴더다.
-// 줄 꼴은 짧은 출력 규칙(output.ts 의 sweepLine)과 맞춘다
-function trashRetained(ctx: StepContext, candidates: RetentionCandidate[], label: string, object: string, folder: string, days: number): void {
+// 줄 꼴은 짧은 출력 규칙(output.ts 의 sweepLine)과 맞춘다. 옮기지 못하고 남은 후보를 돌려준다
+function trashRetained(ctx: StepContext, candidates: RetentionCandidate[], label: string, object: string, folder: string, days: number): RetentionCandidate[] {
   const { args, log } = ctx
+  const failed: RetentionCandidate[] = []
   for (const candidate of candidates) {
     const why = reasonText(candidate, days)
     if (!args.apply) {
@@ -110,9 +111,13 @@ function trashRetained(ctx: StepContext, candidates: RetentionCandidate[], label
     try {
       log(`${label} 옮김 ${candidate.path} -> ${moveRetained(candidate, args.trash, folder)}: ${why}`)
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') log(`${object} 남긴다 ${candidate.path}: ${(e as Error).message}`)
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
+        log(`${object} 남긴다 ${candidate.path}: ${(e as Error).message}`)
+        failed.push(candidate)
+      }
     }
   }
+  return failed
 }
 
 // handoff 의 끝난 산출물(references/overlay.md 「orch 작업 폴더」). 판정은 lib/folder-retention.ts 가 소유한다
@@ -154,15 +159,12 @@ function sweepData(ctx: StepContext, now: number, handoffDays: number): void {
   trashRetained(ctx, dataCandidates(dir, { now, days: handoffDays, boardIds: statuses ? new Set(statuses.keys()) : null }), 'data 자료', 'data 자료를', 'data', handoffDays)
 }
 
-// previews/<이름>/ 가운데 가리키는 승인 카드가 모두 닫힌 폴더(lib/folder-retention.ts 의 approvalPreviewCandidates).
-// 승인 파일을 읽지 못하면 남긴다. 카드가 없는 미리보기는 보지 않는다(orch cleanup handoff 가 폴더 기한으로 본다)
-// 끝나지 않은 보드 항목(done 이 아닌 항목)이 주인인 폴더는 카드가 모두 닫혀도 남긴다. 보드 파일을 읽지 못하면 모두 남기고,
-// 보드 파일이 없으면 지킬 항목이 없어 카드 판정만 따른다
-function sweepPreviews(ctx: StepContext, now: number): void {
-  const { repo, log } = ctx
+// previews/ 의 끝난 미리보기와 누른 뒤 기한이 지난 승인 카드(lib/folder-retention.ts 의 previewCandidates).
+// 승인 파일을 읽지 못하면 남긴다. 보드 파일을 읽지 못하면 미리보기를 모두 남기고, 보드 파일이 없으면 지킬 항목이 없다고 본다.
+// --apply 면 폴더를 옮긴 뒤 만료 카드를 닫고(lib/folder-retention.ts 의 expireApprovals) 카드마다 APPROVAL-EXPIRED 줄을 낸다. 미리 보기는 줄만 낸다
+function sweepPreviews(ctx: StepContext, now: number, folderDays: number): void {
+  const { repo, args, log } = ctx
   const dir = pathOf('previews', repo)
-  // previews 폴더 자체가 링크여도 본다. 옮길 후보는 그 안의 진짜 폴더뿐이다
-  if (!directory(realPath(dir))) return
   let entries
   try {
     entries = readApprovals(repo).entries
@@ -170,20 +172,14 @@ function sweepPreviews(ctx: StepContext, now: number): void {
     log(`미리보기는 남긴다: 승인 파일을 읽지 못했다 (${(e as Error).message})`)
     return
   }
-  const candidates = approvalPreviewCandidates(dir, entries, { now, graceMs: PREVIEW_GRACE_MS })
-  if (candidates.length === 0) return
   const board = boardStatuses(repo)
   const statuses = board.error !== null && !existsSync(boardPath(repo)) ? new Map<string, unknown>() : board.statuses
-  if (!statuses) {
-    log(`미리보기는 남긴다: 보드를 읽지 못했다 (${board.error})`)
-    return
-  }
-  const movable = candidates.filter((candidate) => {
-    const id = liveItemOf(candidate.rel, statuses)
-    if (id !== null) log(`미리보기를 남긴다 ${candidate.path}: 보드 항목 ${id} 가 아직 끝나지 않았다(${String(statuses.get(id) ?? '상태 없음')})`)
-    return id === null
-  })
-  trashRetained(ctx, movable, '미리보기', '미리보기를', 'previews', 0)
+  // previews 폴더 자체가 링크여도 본다. 옮길 후보는 그 안의 진짜 폴더와 파일뿐이다
+  const found = previewCandidates(dir, entries, statuses, keepNames(dir), { now, graceMs: PREVIEW_GRACE_MS, folderDays })
+  if (!statuses && directory(realPath(dir))) log(`미리보기는 남긴다: 보드를 읽지 못했다 (${board.error})`)
+  for (const { path, id, status } of found.live) log(`미리보기를 남긴다 ${path}: 보드 항목 ${id} 가 아직 끝나지 않았다(${String(status ?? '상태 없음')})`)
+  const failed = new Set(trashRetained(ctx, found.candidates, '미리보기', '미리보기를', 'previews', folderDays).map(({ rel }) => rel))
+  expireApprovals(repo, found.expired, failed, folderDays, args.apply, log)
 }
 
 async function sweepRetention(ctx: StepContext, state: StepState): Promise<void> {
@@ -201,7 +197,7 @@ async function sweepRetention(ctx: StepContext, state: StepState): Promise<void>
   const handoffDays = days(config, 'handoff_days', SWEEP_RETENTION_DAYS.handoff_days)
   sweepHandoff(ctx, state, now, handoffDays)
   sweepData(ctx, now, handoffDays)
-  sweepPreviews(ctx, now)
+  sweepPreviews(ctx, now, days(config, 'folder_days', FOLDER_DAYS))
   if (!directory(stateDir)) return
   const cutoff = now - stateDays * RETENTION_DAY_MS
   const active = activeAutoLog(stateDir)

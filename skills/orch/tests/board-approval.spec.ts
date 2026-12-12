@@ -8,7 +8,7 @@ import { test } from 'node:test'
 import { fakeBin } from './fixtures/fake-bin.ts'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
 import type { ApprovalFile } from '../scripts/core/approvals.ts'
-import { approvalPreviewCandidates, PREVIEW_GRACE_MS } from '../scripts/lib/folder-retention.ts'
+import { FOLDER_DAYS, PREVIEW_GRACE_MS, previewCandidates } from '../scripts/lib/folder-retention.ts'
 import { BODY_COPY_MAX_BYTES, checkSelfWorkerRetrying } from '../scripts/lib/approvals.ts'
 import type { SelfCheck } from '../scripts/lib/approvals.ts'
 const script = fileURLToPath(new URL('../scripts/board/board-approval.ts', import.meta.url))
@@ -326,11 +326,12 @@ test('previews 폴더 밖의 미리보기는 본문과 함께 복사본을 기�
     assert.match(f.run(['check', 'cab']).out, /미리보기가 바뀜$/)
     // 카드가 모두 닫히면 정기 정리가 previews/cab/ 를 통째로 옮길 후보로 낸다. 열려 있으면 남긴다
     const previews = join(f.root, '.orch/previews')
-    const host = { now: Date.now(), graceMs: PREVIEW_GRACE_MS }
-    assert.ok(!approvalPreviewCandidates(previews, f.read().entries, host).some(c => c.rel === 'cab'))
+    const host = { now: Date.now(), graceMs: PREVIEW_GRACE_MS, folderDays: FOLDER_DAYS }
+    const cands = (h: typeof host) => previewCandidates(previews, f.read().entries, new Map(), new Set(), h).candidates
+    assert.ok(!cands(host).some(c => c.rel === 'cab'))
     const closed = f.read(); for (const e of closed.entries) { e.state = 'used'; e.closedAt = new Date().toISOString() } f.write(closed)
-    const later = { now: Date.now() + PREVIEW_GRACE_MS + 1000, graceMs: PREVIEW_GRACE_MS }
-    assert.deepEqual(approvalPreviewCandidates(previews, f.read().entries, later).filter(c => c.rel === 'cab').map(c => c.path), [join(previews, 'cab')])
+    const later = { now: Date.now() + PREVIEW_GRACE_MS + 1000, graceMs: PREVIEW_GRACE_MS, folderDays: FOLDER_DAYS }
+    assert.deepEqual(cands(later).filter(c => c.rel === 'cab').map(c => c.path), [join(previews, 'cab')])
   } finally { f.clean() }
 })
 test('previews 폴더 안의 미리보기는 복사하지 않고 받은 경로를 기록한다', () => {

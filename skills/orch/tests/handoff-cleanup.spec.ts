@@ -476,6 +476,48 @@ describe('handoff-cleanup', () => {
     assert.match(broken.stderr, /미리보기는 남긴다: 승인 파일을 읽지 못했다/)
   })
 
+  // 누른 지 pressedDays 일인 승인 카드(approved, revise)
+  const pressedCard = (version: number, id: string, state: string, preview: string, pressedDays: number) => {
+    const at = new Date(Date.now() - pressedDays * DAY * 1000).toISOString()
+    return {
+      id, version, kind: 'post', title: `${id} 제목`, state, run: 'run-1', terminal: null, preview: { path: preview, sha256: 'x' },
+      item: null, step: null, then: null, real: null, command: null, createdAt: at, closedAt: at,
+      press: { action: state === 'revise' ? 'revise' : 'approve', terminal: null, origin: 'human', at, nonce: 'n' }, note: null, reason: null,
+    }
+  }
+
+  test('--run 을 줘도 미리보기는 같은 판정으로 옮기고 끝난 항목 이름과 다른 항목 설명에만 적힌 이름은 지키지 않는다', () => {
+    const done = make('.orch/previews/item-done/deck.html', '<p>', 4)
+    const mentioned = make('.orch/previews/keep-me/deck.html', '<p>', 4)
+    const live = make('.orch/previews/item-doing-x/deck.html', '<p>', 4)
+    for (const name of ['item-done', 'keep-me', 'item-doing-x']) age(join(orch, 'previews', name), 4)
+    const dry = ok(['--run', 'A'])
+    assert.deepEqual(dry.stdout.split('\n').filter((line) => line), ['후보 previews/item-done', '후보 previews/keep-me'])
+    assert.match(dry.stderr, /남긴다 previews\/item-doing-x: 보드 항목 item-doing 가 아직 끝나지 않았다/)
+    ok(['--apply', '--run', 'A'])
+    assert.equal(existsSync(join(trash, 'previews/item-done/deck.html')), true)
+    assert.equal(existsSync(join(trash, 'previews/keep-me/deck.html')), true)
+    assert.equal(existsSync(done) || existsSync(mentioned), false)
+    assert.equal(existsSync(live), true)
+  })
+
+  test('누른 지 기한이 지난 승인 카드는 미리보기를 옮긴 뒤 expired 로 닫고 APPROVAL-EXPIRED 줄을 내며 미리 보기는 카드를 바꾸지 않는다', () => {
+    const old = make('.orch/previews/item-old/body.md', '본문', 0)
+    const young = make('.orch/previews/item-young/body.md', '본문', 0)
+    const entries = [pressedCard(1, 'item-old', 'approved', old, 4), pressedCard(2, 'item-young', 'revise', young, 2)]
+    make('.orch/state/approvals.json', JSON.stringify({ seq: entries.length, entries }), 0)
+    const states = () => (JSON.parse(readFileSync(join(orch, 'state', 'approvals.json'), 'utf8')).entries as { id: string; state: string; reason: string | null }[]).map((e) => [e.id, e.state, e.reason])
+    const dry = ok()
+    assert.deepEqual(dry.stdout.split('\n').filter((line) => line), ['후보 previews/item-old', 'APPROVAL-EXPIRED item-old run-1 item-old 제목'])
+    assert.deepEqual(states(), [['item-old', 'approved', null], ['item-young', 'revise', null]])
+    const applied = ok(['--apply'])
+    assert.match(applied.stdout, /^APPROVAL-EXPIRED item-old run-1 item-old 제목$/m)
+    assert.equal(existsSync(join(trash, 'previews/item-old/body.md')), true)
+    assert.equal(existsSync(young), true)
+    assert.deepEqual(states(), [['item-old', 'cancelled', 'expired'], ['item-young', 'revise', null]])
+    assert.doesNotMatch(ok(['--apply']).stdout, /APPROVAL-EXPIRED/)
+  })
+
   test('설정의 cleanup.previews 가 null 이면 미리보기 폴더를 보지 않는다', () => {
     make('.orch/previews/old.html', '<html>', 9)
     writeFileSync(join(orch, 'config.json'), JSON.stringify({ cleanup: { previews: null } }))
