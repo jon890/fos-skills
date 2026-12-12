@@ -20,8 +20,10 @@ import {
   type Fact,
   factBlocks,
   FIELDS,
+  fixBlocked,
   freeId,
   idBase,
+  isStale,
   type Kind,
   keepFacts,
   kindOf,
@@ -31,6 +33,8 @@ import {
   parseSearchTsv,
   render,
   replyOutcome,
+  type SearchHit,
+  textProblem,
   statusAfterMerge,
   withFact,
   withField,
@@ -47,6 +51,7 @@ import { real } from './fs.ts'
 import { git, mainCheckout } from './git.ts'
 import { ensure, pathOf } from './paths.ts'
 import { localDate } from './study.ts'
+import { findSecret } from '../core/knowledge-secrets.ts'
 
 export type Scan = { candidates: Candidate[]; broken: string[] }
 
@@ -123,7 +128,7 @@ function underLock<T>(repo: string, work: (dir: string) => T): T {
   return withFileLock(`${dir}${sep}`, () => work(dir))
 }
 
-export type AddInput = { layer: string; topic: string; fact: string; source: string; kind: Kind; repoDoc?: string; from: string; date?: string }
+export type AddInput = { layer: string; topic: string; fact: string; source: string; kind: Kind; repoDoc?: string; fix?: string; from: string; date?: string }
 
 export type AddResult =
   | { action: 'added'; id: string; status: string; file: string }
@@ -136,7 +141,7 @@ export function addCandidate(repo: string, input: AddInput): AddResult {
   const fact: Fact = { date, fact: input.fact, source: input.source, from: input.from }
   return underLock(repo, (dir) => {
     const { candidates } = scan(dir)
-    const decision = decideAdd(candidates, { layer: input.layer, topic: input.topic, kind: input.kind, repoDoc: input.repoDoc })
+    const decision = decideAdd(candidates, { layer: input.layer, topic: input.topic, kind: input.kind, repoDoc: input.repoDoc, fix: input.fix })
     if (decision.action === 'dropped') {
       const value = decision.target.values['상태'] ?? '뺌'
       return { action: 'dropped', id: decision.target.id, reason: value.replace(/^뺌\s*[:：]?\s*/, '') || '이유 없음' }
@@ -163,6 +168,7 @@ export function addCandidate(repo: string, input: AddInput): AddResult {
           상태: status,
           '적은 날': date,
           '원본 문서': input.repoDoc ?? '',
+          '고칠 쪽': input.fix ?? '',
           이전: decision.previous?.id ?? '',
         },
         [fact],
@@ -206,22 +212,24 @@ export const SEARCH_BUDGET_MS = 120_000
 export const DAY_KEEP = 30
 export const NO_CONFIG_LINE = '맥락 문서 저장소 설정이 없다. orch config set knowledge.repo <맥락 문서 저장소 경로나 이름> 으로 설정하면 넘길 수 있다'
 
-export type Settings = { repo: string | null; search: string[] | null; timeoutSec: number }
+export type Settings = { repo: string | null; search: string[] | null; timeoutSec: number; staleDays: number }
+export const STALE_DAYS = 365
 
 // 설정을 읽지 못하면 warn 으로 알리고 설정이 없는 것으로 본다(스펙 REQ12)
 export function knowledgeSettings(repo: string, warn: (line: string) => void): Settings {
-  let body: { repo?: unknown; search?: unknown; search_timeout_sec?: unknown }
+  let body: { repo?: unknown; search?: unknown; search_timeout_sec?: unknown; stale_days?: unknown }
   try {
     body = section<typeof body>(loadConfig(repo), 'knowledge', KNOWLEDGE_KEYS)
   } catch (e) {
     if (!(e instanceof ConfigError)) throw e
     warn(`설정을 읽지 못해 맥락 문서 저장소 설정이 없는 것으로 본다: ${e.message}`)
-    return { repo: null, search: null, timeoutSec: 20 }
+    return { repo: null, search: null, timeoutSec: 20, staleDays: STALE_DAYS }
   }
   const to = typeof body.repo === 'string' && body.repo.trim() ? body.repo.trim() : null
   const search = Array.isArray(body.search) && body.search.length > 0 && body.search.every((x) => typeof x === 'string' && x) ? (body.search as string[]) : null
   const sec = typeof body.search_timeout_sec === 'number' && Number.isInteger(body.search_timeout_sec) && body.search_timeout_sec > 0 ? body.search_timeout_sec : 20
-  return { repo: to, search, timeoutSec: sec }
+  const stale = typeof body.stale_days === 'number' && Number.isInteger(body.stale_days) && body.stale_days > 0 ? body.stale_days : STALE_DAYS
+  return { repo: to, search, timeoutSec: sec, staleDays: stale }
 }
 
 export function stateFile(repo: string): string {
@@ -367,7 +375,8 @@ export function syncReplies(repo: string, opts: { now?: Date; to: string | null;
 export type BundleDeps = { search?: SearchRun; contextDir?: ContextDir; query?: ReplyQuery; searchBudgetMs?: number }
 export type BundleOptions = { now?: Date; rebuild?: boolean; out?: (line: string) => void; warn?: (line: string) => void; deps?: BundleDeps }
 
-type Overlap = { text: string; kind: 'new' | 'hit' | 'unknown' | 'off' }
+// hits 는 검색에 걸린 쪽과 마지막 확인 날짜다. 오래된 쪽 판정(PR 3)이 읽는다
+type Overlap = { text: string; kind: 'new' | 'hit' | 'unknown' | 'off'; hits?: SearchHit[] }
 
 function searchAll(topics: Array<{ id: string; topic: string }>, settings: Settings, deps: BundleDeps, repo: string): Map<string, Overlap> {
   const out = new Map<string, Overlap>()
@@ -400,7 +409,7 @@ function searchAll(topics: Array<{ id: string; topic: string }>, settings: Setti
       const hits = parseSearchTsv(got.stdout)
       if (hits === null) out.set(t.id, { text: '겹침 확인 못 함: 출력 꼴이 다르다', kind: 'unknown' })
       else if (hits.length === 0) out.set(t.id, { text: '새 쪽', kind: 'new' })
-      else out.set(t.id, { text: hits.map((h) => h.path).join(', '), kind: 'hit' })
+      else out.set(t.id, { text: hits.map((h) => h.path).join(', '), kind: 'hit', hits })
     }
   }
   fail('검색 시간 한도')
@@ -485,6 +494,46 @@ function dayBefore(date: string, days: number): string {
   return new Date(t).toISOString().slice(0, 10)
 }
 
+// 겹침 검색에 걸린 쪽 가운데 마지막 확인이 기준 날수보다 오래된 쪽을 고침 후보로 만든다(스펙 REQ11, 설계 「겹침 검색」). 잠금 안에서 부른다.
+// 층은 경로의 첫 조각, 주제는 경로, 사실은 `마지막 확인 <날짜>, 기준 <날수>일`, 출처는 `실측 <날짜>, <경로> 의 검색 결과` 라 후보로 만들어진다.
+// 같은 쪽의 고침이 열려 있거나 뺀 것이면(fixBlocked), 설정 knowledge.layers 밖의 층이면, 경로가 사실 줄에 들어갈 수 없거나 비밀값 꼴이면 만들지 않는다.
+// 돌려주는 것은 만든 후보와 날짜 모름 쪽 수다
+function makeStaleFixes(
+  dir: string,
+  all: Candidate[],
+  overlaps: Map<string, Overlap>,
+  input: { today: string; written: string; staleDays: number; layers: string[] | null },
+): { made: Candidate[]; unknown: number } {
+  const seen = new Map<string, SearchHit>()
+  for (const o of overlaps.values()) for (const h of o.hits ?? []) if (!seen.has(h.path)) seen.set(h.path, h)
+  const made: Candidate[] = []
+  let unknown = 0
+  const known = [...all]
+  for (const hit of seen.values()) {
+    if (hit.verified === null) {
+      unknown += 1
+      continue
+    }
+    if (!isStale(input.today, hit.verified, input.staleDays)) continue
+    if (fixBlocked(known, hit.path)) continue
+    if (input.layers !== null && !input.layers.includes(hit.layer)) continue
+    if (textProblem(hit.path) !== null || findSecret(hit.path) !== null) continue
+    const taken = new Set(readdirSafe(dir))
+    const id = freeId(idBase(input.written, hit.layer, hit.path), (x) => taken.has(`${x}.md`))
+    const text = render(
+      { 종류: '기존 쪽 고침', 층: hit.layer, 주제: hit.path, 상태: '후보', '적은 날': input.written, 겹침: hit.path, '고칠 쪽': hit.path },
+      [{ date: input.written, fact: `마지막 확인 ${hit.verified}, 기준 ${input.staleDays}일`, source: `실측 ${input.today}, ${hit.path} 의 검색 결과`, from: '묶음 단계' }],
+    )
+    save(join(dir, `${id}.md`), text)
+    const c = parse(text, id)
+    if (!c) continue
+    made.push(c)
+    known.push(c)
+    overlaps.set(id, { text: hit.path, kind: 'hit' })
+  }
+  return { made, unknown }
+}
+
 // 아침 묶음 단계(설계 「묶음 단계와 진행 표시」). 종료 코드를 돌려준다. 넘길 것이 없으면 아무것도 내지 않는다
 export function bundleStep(repo: string, opts: BundleOptions = {}): number {
   const now = opts.now ?? new Date()
@@ -518,6 +567,7 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
   // 4. 겹침 검색(잠금 밖)
   const topics = picked.filter((c) => kindOf(c) !== '저장소 문서').map((c) => ({ id: c.id, topic: c.values['주제'] ?? '' }))
   const overlaps = searchAll(topics, settings, deps, repo)
+  const allowedLayers = settings.repo === null ? null : configuredLayers(repo, warn)
 
   // 6. 잠금 안에서 다시 읽고 쓴다
   const result = underLock(repo, (dir) => {
@@ -525,12 +575,19 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
     const byId = new Map(all.map((c) => [c.id, c]))
     const still = picked.map((c) => byId.get(c.id)).filter((c): c is Candidate => !!c && c.status === '후보')
     if (!still.length) return null
+    if (readKnowledgeState(repo).days[date]?.approved) return 'refused' as const
+    // 오래된 쪽 고침 후보(PR 3). 만든 후보도 오늘 묶음에 들어간다
+    const stale = makeStaleFixes(dir, all, overlaps, { today: date, written: localDate(now), staleDays: settings.staleDays, layers: allowedLayers })
+    for (const c of stale.made) {
+      all.push(c)
+      byId.set(c.id, c)
+      still.push(c)
+    }
     for (const c of still) {
       const overlap = overlaps.get(c.id)
       if (overlap && overlap.kind !== 'off') save(join(dir, `${c.id}.md`), withField(c.lines, c, '겹침', overlap.text).join('\n'))
     }
     const state = readKnowledgeState(repo)
-    if (state.days[date]?.approved) return 'refused' as const
     state.days[date] = { candidates: Object.fromEntries(still.map((c) => [c.id, factBlocks(c).length])), approved: null, delivery: null, run: null }
     const cutoff = dayBefore(date, DAY_KEEP)
     for (const [d, day] of Object.entries(state.days)) {
@@ -556,9 +613,10 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
       `회신 기다림 ${waiting.length}`,
       `회신 꼴 다름 ${synced.mismatched}`,
     ].join(' ')
+    const counts = stale.unknown > 0 ? `${summary} 날짜 모름 ${stale.unknown}` : summary
     const file = join(previewDir(repo, date), 'bundle.md')
     mkdirSync(dirname(file), { recursive: true })
-    save(file, renderBundle({ date, settings, picked: still, overlaps, byId, waiting, waitingState: synced.waiting, summary }))
+    save(file, renderBundle({ date, settings, picked: still, overlaps, byId, waiting, waitingState: synced.waiting, summary: counts }))
     return { file, summary }
   })
   if (result === null) return 0

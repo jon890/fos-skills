@@ -1,9 +1,9 @@
-// 지식 후보의 아침 묶음 단계(lib/knowledge.ts 의 bundleStep)와 할 일 판정(lib/knowledge-due.ts 의 bundleDue)을 본다(스펙 REQ6~REQ8).
+// 지식 후보의 아침 묶음 단계(lib/knowledge.ts 의 bundleStep)와 할 일 판정(lib/knowledge-due.ts 의 bundleDue), 오래된 쪽 고침 후보를 본다(스펙 REQ6~REQ8, REQ11).
 // 임시 git 저장소의 .orch 를 쓰고, 겹침 검색은 가짜 맥락 폴더와 TSV 를 내는 가짜 검색 스크립트나 가짜 검색 함수로 돈다. 실제 맥락 저장소는 읽지 않는다.
 
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
@@ -228,5 +228,86 @@ describe('하루 한 번', () => {
     assert.equal(refused.code, 1)
     assert.deepEqual(refused.lines, ['KNOWLEDGE-REBUILD-REFUSED 2026-12-12'])
     assert.deepEqual(readKnowledgeState(repo).days['2026-12-12'].delivery, { id: 'knowledge-2026-12-12-1', number: 7 })
+  })
+})
+
+describe('오래된 쪽 고침 후보', () => {
+  const body = () => readFileSync(join(repo, '.orch/previews/knowledge-2026-12-12/bundle.md'), 'utf8')
+  const fixSection = () => body().split('## 기존 쪽 고침')[1].split('## 이 저장소 문서 고침')[0]
+  const fixFiles = () =>
+    readdirSync(join(repo, '.orch/knowledge'))
+      .filter((n) => n.endsWith('.md'))
+      .map((n) => readFileSync(join(repo, '.orch/knowledge', n), 'utf8'))
+      .filter((t) => /^종류: 기존 쪽 고침$/m.test(t))
+
+  test('마지막 확인이 기준 날수보다 오래된 쪽만 고침 후보가 되고, 기준과 같은 날수와 날짜 모름 쪽은 되지 않는다', () => {
+    config({ repo: context, search: ['find'] })
+    add('team', '배포 절차')
+    // 2026-12-12 기준 2025-12-11 은 366일 전, 2025-12-12 는 365일 전이다
+    bundle(fakeSearch({ '배포 절차': 'team/old.md\t2025-12-11\nteam/edge.md\t2025-12-12\nteam/unknown.md\t-\n' }))
+    const fixes = fixFiles()
+    assert.equal(fixes.length, 1)
+    assert.match(fixes[0], /^고칠 쪽: team\/old\.md$/m)
+    assert.match(fixes[0], /^층: team$/m)
+    assert.match(fixes[0], /^상태: 후보$/m)
+    assert.match(fixes[0], /마지막 확인 2025-12-11, 기준 365일 \| 출처: 실측 2026-12-12, team\/old\.md 의 검색 결과 \| 적은 곳: 묶음 단계/)
+    const section = fixSection()
+    assert.match(section, /- 고칠 쪽: team\/old\.md/)
+    assert.match(section, /마지막 확인 2025-12-11, 기준 365일/)
+    assert.doesNotMatch(section, /edge\.md|unknown\.md/)
+    assert.match(body(), /고침 1 .* 날짜 모름 1/)
+  })
+
+  test('설정 stale_days 로 기준 날수를 바꾼다', () => {
+    config({ repo: context, search: ['find'], stale_days: 30 })
+    add('team', '배포 절차')
+    const { lines } = bundle(fakeSearch({ '배포 절차': 'team/deploy.md\t2026-11-01\n' }))
+    assert.match(lines.join('\n'), /고침 1/)
+    assert.match(fixFiles()[0], /기준 30일/)
+  })
+
+  test('여러 후보의 검색에 같은 쪽이 걸려도 고침 후보는 하나이고, 다음 묶음도 열린 고침이 있으면 다시 만들지 않는다', () => {
+    config({ repo: context, search: ['find'] })
+    add('team', '배포 절차')
+    add('team', '배포 승인')
+    const search = fakeSearch({ '배포 절차': 'team/deploy.md\t2024-01-01\n', '배포 승인': 'team/deploy.md\t2024-01-01\n', 'team/deploy.md': 'team/deploy.md\t2024-01-01\n' })
+    bundle(search)
+    assert.equal(fixFiles().length, 1)
+    bundle(search, { rebuild: true })
+    bundle(search, { now: new Date('2026-12-13T01:00:00Z') })
+    assert.equal(fixFiles().length, 1)
+  })
+
+  test('자동 고침 후보를 뺀 뒤 --rebuild 는 같은 쪽의 고침을 다시 만들지 않는다', () => {
+    config({ repo: context, search: ['find'] })
+    add('team', '배포 절차')
+    const search = fakeSearch({ '배포 절차': 'team/deploy.md\t2024-01-01\n' })
+    const first = bundle(search)
+    assert.match(first.lines.join('\n'), /고침 1/)
+    const id = readdirSync(join(repo, '.orch/knowledge')).find((n) => /^종류: 기존 쪽 고침$/m.test(readFileSync(join(repo, '.orch/knowledge', n), 'utf8')))
+    assert.ok(id)
+    assert.equal(setStatus(repo, id.slice(0, -3), '뺌', '사용자가 뺐다').ok, true)
+    const again = bundle(search, { rebuild: true })
+    assert.match(again.lines.join('\n'), /고침 0/)
+    assert.equal(fixFiles().length, 1)
+    assert.doesNotMatch(fixSection(), /team\/deploy\.md/)
+  })
+
+  test('에이전트가 같은 쪽을 --fix 로 적어 두었으면 자동 고침 후보를 따로 만들지 않고, 적은 고침은 고침 절에 사실과 출처가 보인다', () => {
+    config({ repo: context, search: ['find'] })
+    const r = addCandidate(repo, { layer: 'team', topic: '배포 담당', fact: '배포 승인은 운영 담당이 한다', source: '공지 링크', kind: '기존 쪽 고침', fix: 'team/deploy.md', from: '코디네이터', date: '2026-12-11' })
+    assert.equal(r.action, 'added')
+    bundle(fakeSearch({ '배포 담당': 'team/deploy.md\t2024-01-01\n' }))
+    assert.equal(fixFiles().length, 1)
+    const section = fixSection()
+    assert.match(section, /- 고칠 쪽: team\/deploy\.md/)
+    assert.match(section, /배포 승인은 운영 담당이 한다 \| 출처: 공지 링크/)
+  })
+
+  test('설정 knowledge.layers 밖의 층 쪽은 고침 후보로 만들지 않는다', () => {
+    config({ repo: context, search: ['find'], layers: ['team', 'company'] })
+    add('team', '배포 절차')
+    bundle(fakeSearch({ '배포 절차': 'personal/note.md\t2024-01-01\n' }))
+    assert.equal(fixFiles().length, 0)
   })
 })

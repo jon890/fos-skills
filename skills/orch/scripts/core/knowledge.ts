@@ -229,6 +229,24 @@ export function parseSearchTsv(stdout: string): SearchHit[] | null {
   return lines.length > 0 && hits.length === 0 ? null : hits
 }
 
+// 오래된 쪽 판정(스펙 REQ11, 설계 「겹침 검색」). 마지막 확인 날짜에서 오늘(YYYY-MM-DD)까지 지난 날수가 기준 날수보다 크면 오래된 쪽이다.
+// 날짜 모름(null)은 오래된 쪽이 아니다. 날짜가 없는 쪽이 모두 고침 후보가 되지 않게 하려는 것이다(설계 DECISION6)
+export function isStale(today: string, verified: string | null, staleDays: number): boolean {
+  if (verified === null) return false
+  const from = Date.parse(`${verified}T00:00:00Z`)
+  const to = Date.parse(`${today}T00:00:00Z`)
+  if (Number.isNaN(from) || Number.isNaN(to)) return false
+  return (to - from) / 86_400_000 > staleDays
+}
+
+// 같은 쪽의 고침 후보가 열려 있거나(보류, 후보, 보냄) 뺀 것이면 자동 고침 후보를 만들지 않는다.
+// 사용자가 뺀 고침을 bundle --rebuild 나 다음 묶음이 다시 만들지 않게 하려는 것이다(설계 「겹침 검색」)
+export function fixBlocked(candidates: readonly Candidate[], page: string): boolean {
+  return candidates.some(
+    (c) => kindOf(c) === '기존 쪽 고침' && (c.values['고칠 쪽'] ?? '').trim() === page.trim() && c.status !== null && (OPEN.has(c.status) || c.status === '뺌'),
+  )
+}
+
 // 받는 쪽 회신 요약(요청 결과의 summary). 한 줄이 `<후보 id>\t넘김\t<PR 주소>` 나 `<후보 id>\t뺌\t<이유>` 다. 꼴이 다른 줄은 건너뛴다
 export type ReplyLine = { status: '넘김' | '뺌'; note: string }
 

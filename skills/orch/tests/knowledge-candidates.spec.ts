@@ -248,3 +248,36 @@ describe('상태 바꾸기', () => {
     assert.equal(r.stdout, `${a}\t새 사실\tteam\t보류\t가\n`)
   })
 })
+
+describe('고침 후보 적기', () => {
+  test('--fix 로 적으면 종류가 기존 쪽 고침이고 고칠 쪽 칸에 쪽 경로가 남는다', () => {
+    const done = add('team', '빌드 서버 접속 절차', '접속 담당이 바뀌었다', '--source', '공지 링크', '--fix', 'team/build-access.md')
+    assert.equal(done.code, 0, done.stderr)
+    const text = read(`${idOf(done.stdout)}.md`)
+    assert.match(text, /^종류: 기존 쪽 고침$/m)
+    assert.match(text, /^고칠 쪽: team\/build-access\.md$/m)
+    assert.match(text, /^상태: 후보$/m)
+  })
+
+  test('같은 쪽의 고침은 합치고, 같은 주제라도 고칠 쪽이 다르면 다른 후보로 남는다', () => {
+    add('team', '접속 절차', '첫 사실', '--source', 's', '--fix', 'team/a.md')
+    assert.match(add('team', '접속 절차', '둘째 사실', '--source', 's', '--fix', 'team/a.md').stdout, /KNOWLEDGE-MERGED/)
+    assert.match(add('team', '접속 절차', '다른 쪽 사실', '--source', 's', '--fix', 'team/b.md').stdout, /KNOWLEDGE-ADDED/)
+    assert.match(add('team', '접속 절차', '새 사실', '--source', 's').stdout, /KNOWLEDGE-ADDED/)
+    assert.equal(files().length, 3)
+  })
+
+  test('--fix 와 --repo-doc 을 함께 주거나 --fix 가 비면 사용법 오류이고 저장하지 않는다', () => {
+    assert.equal(add('team', '주제', '사실', '--fix', 'team/a.md', '--repo-doc', 'docs/a.md').code, 2)
+    assert.equal(add('team', '주제', '사실', '--fix', ' ').code, 2)
+    assert.equal(files().length, 0)
+  })
+
+  test('고칠 쪽 경로에 비밀값 꼴이 있으면 저장하지 않고 칸 이름만 알린다', () => {
+    const done = add('team', '주제', '사실', '--fix', 'team/owner@example.com.md')
+    assert.equal(done.code, 1)
+    assert.match(done.stdout, /^KNOWLEDGE-SECRET 고칠 쪽 /m)
+    assert.doesNotMatch(done.stdout + done.stderr, /owner@example\.com/)
+    assert.equal(files().length, 0)
+  })
+})

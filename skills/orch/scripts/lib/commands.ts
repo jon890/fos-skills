@@ -284,7 +284,7 @@ const ROWS: Row[] = [
   { group: 'night', verb: 'check', script: 'night/night-log.ts', prepend: ['check'], context: ['repo'], legacy: null, usage: 'orch night check' },
   { group: 'night', verb: 'morning', script: 'night/night-log.ts', prepend: ['morning'], context: ['repo', 'run'], runFrom: 'run-current', legacy: null, usage: 'orch night morning' },
   // knowledge. 맥락 문서 저장소로 넘길 지식 후보(lib/knowledge.ts). 옛 이름이 없는 새 명령이다
-  { group: 'knowledge', verb: 'add', script: 'knowledge/knowledge-candidates.ts', prepend: ['add'], context: ['repo'], legacy: null, usage: 'orch knowledge add --layer <층> --topic <주제> --fact <사실> [--source <출처>] [--repo-doc <경로>]' },
+  { group: 'knowledge', verb: 'add', script: 'knowledge/knowledge-candidates.ts', prepend: ['add'], context: ['repo'], legacy: null, usage: 'orch knowledge add --layer <층> --topic <주제> --fact <사실> [--source <출처>] [--repo-doc <경로> | --fix <쪽 경로>]' },
   { group: 'knowledge', verb: 'list', script: 'knowledge/knowledge-candidates.ts', prepend: ['list'], context: ['repo'], legacy: null, usage: 'orch knowledge list [--open]' },
   { group: 'knowledge', verb: 'set', script: 'knowledge/knowledge-candidates.ts', prepend: ['set'], context: ['repo'], legacy: null, usage: 'orch knowledge set --id <id> --status 뺌|넘김 --note <글>' },
   { group: 'knowledge', verb: 'bundle', script: 'knowledge/knowledge-candidates.ts', prepend: ['bundle'], context: ['repo'], legacy: null, usage: 'orch knowledge bundle [--rebuild]' },

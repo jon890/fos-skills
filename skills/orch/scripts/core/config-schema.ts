@@ -487,6 +487,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     layers: zodCheck(z.array(z.string().trim().min(1)).min(1).refine((names) => new Set(names).size === names.length, 'knowledge.layers 에 같은 층이 두 번 있다'), doc('지식 후보에 적을 수 있는 층 이름 목록', none('층 값을 검사하지 않는다'))),
     search: zodCheck(z.array(z.string().min(1)).min(1), doc('겹침 검색 argv. 맨 뒤에 주제를 붙여 맥락 문서 저장소 주 checkout 에서 부른다. 출력 한 줄은 `<층>/<파일>\\t<마지막 확인 날짜 또는 ->` 다', none('모든 후보가 겹침 확인 못 함이다'))),
     search_timeout_sec: zodCheck(wholeSec, doc('겹침 검색 한 번의 시간 한도(초)', value(20))),
+    stale_days: zodCheck(z.number().int().min(1), doc('겹침 검색에 걸린 쪽의 마지막 확인이 이 날수보다 오래면 묶음 단계가 고침 후보를 만든다', value(365))),
   },
   // 키마다 짝 키(host, commands)에 통과하는 값을 채워 core/remote.ts 의 remoteSettings 로 판정한다. 둘이 함께 있는지는 짝 규칙이 본다
   remote: Object.fromEntries(
