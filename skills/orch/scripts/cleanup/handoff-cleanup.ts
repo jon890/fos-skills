@@ -170,6 +170,8 @@ const SHORT_RULES: Rule[] = [
   [/^휴지통 폴더: (.*)$/, (m) => `TRASH-DIR ${m[1]}`],
   [/^(?:지시서를|PR 본문을) 휴지통으로 옮길 것 (\S+)/, (m) => `WOULD-TRASH ${m[1]}`],
   [/^(?:지시서|PR 본문) 옮김 (\S+)/, (m) => `TRASHED ${m[1]}`],
+  [/^지시서 첨부를 휴지통으로 옮길 것 (\S+)/, (m) => `WOULD-TRASH ${m[1]}`],
+  [/^지시서 첨부 옮김 (\S+)/, (m) => `TRASHED ${m[1]}`],
   // 옛 handoff 옮기기(lib/legacy-handoff.ts 머리 주석의 줄)
   [/^경고: 옛 handoff\/ 가 다시 생겼다/, () => 'LEGACY-HANDOFF-REAPPEARED'],
   [/^옛 handoff 옮김 (.*) -> (.*)$/, (m) => `MOVED ${m[1]} ${m[2]}`],
@@ -620,7 +622,7 @@ async function main(argv: string[]): Promise<number> {
   }
   const found = await candidates(args, repo, orch, previews, board, nowMs / 1000)
   // 남긴다 줄은 옛 명령처럼 stderr 로 낸다. PR 본문 줄은 --run 일 때만 온다
-  const log = (line: string) => (/^(지시서를|PR 본문을) 남긴다/.test(line) ? err(line) : out(line))
+  const log = (line: string) => (/^(지시서를|PR 본문을|지시서 첨부를) 남긴다/.test(line) ? err(line) : out(line))
   for (const target of found.targets) {
     // 지시서는 deleteSpecs 한 경로로만 옮긴다. 후보 차례를 지키려고 지시서마다 부른다
     if (found.specs.has(target)) {

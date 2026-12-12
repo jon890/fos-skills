@@ -27,6 +27,7 @@ const SWEEP_RULES: [RegExp, (m: RegExpExecArray, ctx: SweepContext) => string | 
   [/^리뷰 흔적 남김 (#\d+): (.*)/, (m) => `KEPT review:${m[1]} ${m[2]}`],
   [/^(?:지시서를|PR 본문을) 남긴다 (\S+): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
   [/^지시서 남김: (.*)/, (m) => `KEPT specs ${m[1]}`],
+  [/^지시서 첨부를 남긴다 (\S+): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
   [/^건너뜀 detached (\S+): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
   [/^건너뜀: (.*?)\. 다음 실행에서/, (m, ctx) => `KEPT ${ctx.path ?? '-'} ${m[1]}`],
   // remove-worktree 의 거부 줄은 대개 경로로 시작한다. 경로를 두 번 내지 않는다
@@ -62,6 +63,7 @@ const SWEEP_RULES: [RegExp, (m: RegExpExecArray, ctx: SweepContext) => string | 
   [/^빈 셸을 닫았다: (\S+)/, (m) => `REMOVED terminal:${m[1]}`],
   [/^dispatch release (\S+)/, (m) => `REMOVED dispatch:${m[1]}`],
   [/^(?:지시서|PR 본문) (?:삭제|옮김) (\S+)/, (m) => `REMOVED ${m[1]}`],
+  [/^지시서 첨부 옮김 (\S+)/, (m) => `REMOVED ${m[1]}`],
   [/^기준 브랜치 fast-forward (\S+)/, (m) => `UPDATED base:${m[1]}`],
   // 지울 것(dry-run)
   [/^(?:보존 기한이 지난 파일을|머지 큐 로그를) 휴지통으로 옮길 것 (.*)/, (m) => `WOULD-REMOVE ${m[1]}`],
@@ -76,6 +78,7 @@ const SWEEP_RULES: [RegExp, (m: RegExpExecArray, ctx: SweepContext) => string | 
   [/닫을 것:? (\S+)/, (m) => `WOULD-REMOVE terminal:${m[1]}`],
   [/^dispatch 를 release 할 것 (\S+)/, (m) => `WOULD-REMOVE dispatch:${m[1]}`],
   [/^(?:지시서를|PR 본문을) (?:지울 것|휴지통으로 옮길 것) (\S+)/, (m) => `WOULD-REMOVE ${m[1]}`],
+  [/^지시서 첨부를 휴지통으로 옮길 것 (\S+)/, (m) => `WOULD-REMOVE ${m[1]}`],
   [/^기준 브랜치를 fast-forward 할 것 (\S+)/, (m) => `WOULD-UPDATE base:${m[1]}`],
 ]
 

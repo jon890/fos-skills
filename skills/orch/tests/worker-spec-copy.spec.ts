@@ -107,6 +107,28 @@ test('공통 지시서를 상대 경로로 가리켜도 워크트리 안 복사�
   }
 })
 
+test('지시서 첨부를 .orch/specs/<지시서 이름>/ 상대 경로로 적으면 worker 사본 폴더로 복사하고 공통 지시서 상대 경로는 그대로 다룬다', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'worker-spec-attach-')))
+  try {
+    const specs = join(root, '.orch', 'specs')
+    const worktree = join(root, 'worktrees', 'audit')
+    mkdirSync(join(specs, 'audit'), { recursive: true })
+    mkdirSync(worktree, { recursive: true })
+    writeFileSync(join(specs, 'audit', 'table.md'), '감사 표')
+    writeFileSync(join(specs, 'spec-common.md'), '공통 규칙')
+    const spec = join(specs, 'spec-audit.md')
+    writeFileSync(spec, '입력: `.orch/specs/audit/table.md` 를 읽는다.\n공통: `.orch/specs/spec-common.md` 를 따른다.\n')
+    const copied = copyWorkerSpec(spec, root, worktree)
+    const body = readFileSync(copied, 'utf8')
+    const input = /입력: `(\S+)`/.exec(body)?.[1]
+    assert.ok(input?.startsWith(join(worktree, '.orch', 'worker-specs')), body)
+    assert.equal(readFileSync(input!, 'utf8'), '감사 표')
+    assert.ok(body.includes(`공통: \`${join(dirname(copied), 'spec-common.md')}\` 를 따른다.`), body)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('계획과 인계 파일을 .orch/ 상대 경로로 적어도 worker 가 주 checkout 의 파일을 연다', () => {
   // 워크트리에는 git 이 무시한 .orch/ 가 없어, 상대 경로를 그대로 두면 worker 가 계획과 verify 결과를 찾지 못한다
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'worker-spec-orch-relative-')))

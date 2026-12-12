@@ -8,9 +8,9 @@
 // 브랜치가 모두 머지됐다는 이유로 아직 일하는 worker 의 지시서를 지운 일이 있어, 부르는 쪽이 이 확인을 건너뛸 수 없게 했다.
 
 import { LINE_BREAK, taskFirstLine as markdownTaskFirstLine } from '../core/text.ts'
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { inside, isFile, realPath } from './fs.ts'
 import { orcaJson } from './orca.ts'
 import { parseFeatureStages } from '../core/feature-stages.ts'
@@ -664,6 +664,9 @@ export function cleanupTrashDir(root = process.env.ORCH_TRASH_ROOT || join(homed
 //   - <trash>/<root 의 폴더 이름>/<root 기준 상대경로> 로 옮긴다. 휴지통으로 옮긴 것은 되살릴 수 있다
 //   - apply 가 false 면 파일을 건드리지 않고 할 일을 log 로만 낸다. removed 에는 할 일의 경로가 든다
 //   - 옮기다 실패한 파일은 kept 에 이유와 함께 넣고 다음 파일로 간다
+//   - 지시서를 옮기면(미리 보기는 옮길 것이면) 옆의 첨부 폴더 <지시서 폴더>/<spec- 를 뗀 이름>/ 도 같은 자리로 옮긴다(attachmentOf).
+//     줄은 `지시서 첨부를 휴지통으로 옮길 것 <폴더>`, `지시서 첨부 옮김 <폴더> -> <휴지통>`, 실패는 `지시서 첨부를 남긴다 <폴더>: <이유>` 다.
+//     남긴 지시서의 첨부는 건드리지 않는다
 export function deleteSpecs(opts: {
   root: string
   specs: string[]
@@ -718,6 +721,7 @@ export function deleteSpecs(opts: {
     if (!apply) {
       log(`${KIND[kind].object} 휴지통으로 옮길 것 ${target}`)
       removed.push(target)
+      if (kind === 'spec' && existsSync(attachmentOf(real)) && lstatSync(attachmentOf(real)).isDirectory()) log(`지시서 첨부를 휴지통으로 옮길 것 ${attachmentOf(real)}`)
       continue
     }
     const dest = uniqueDest(join(resolve(mode.trash), rel))
@@ -730,8 +734,38 @@ export function deleteSpecs(opts: {
     }
     log(`${KIND[kind].subject} 옮김 ${target} -> ${dest}`)
     removed.push(target)
+    if (kind === 'spec') moveAttachment(real, rootReal, root, mode.trash, log)
   }
   return { removed, kept }
+}
+
+// 지시서에 딸린 코디네이터 입력 폴더. specs/<지시서 이름>/ 이고 지시서 이름은 파일 이름에서 .md 와 앞의 spec- 를 뗀 것이다
+export function attachmentOf(spec: string): string {
+  return join(dirname(spec), basename(spec, extname(spec)).replace(/^spec-/, ''))
+}
+
+function moveAttachment(spec: string, rootReal: string, root: string, trash: string, log: (line: string) => void): void {
+  const dir = attachmentOf(spec)
+  try {
+    if (!lstatSync(dir).isDirectory()) return
+  } catch {
+    return
+  }
+  const dest = uniqueDest(join(resolve(trash), basename(root), relative(rootReal, dir)))
+  try {
+    mkdirSync(dirname(dest), { recursive: true })
+    try {
+      renameSync(dir, dest)
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e
+      cpSync(dir, dest, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true })
+      rmSync(dir, { recursive: true })
+    }
+  } catch (e) {
+    log(`지시서 첨부를 남긴다 ${dir}: 휴지통으로 옮기지 못했다: ${(e as Error).message}`)
+    return
+  }
+  log(`지시서 첨부 옮김 ${dir} -> ${dest}`)
 }
 
 // launch 검사와 완료 근거가 같은 할 일 첫 줄을 읽는다. 예시 블록은 제외한다.

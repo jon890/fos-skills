@@ -9,9 +9,10 @@ import { readSpecFrontmatter, updateSpecFrontmatter } from './spec-frontmatter.t
 const TEXT_EXTENSIONS = new Set(['.md', '.txt', '.json', '.yaml', '.yml', '.ts', '.tsx', '.js', '.py', '.sh'])
 // `/` 가 든 상대 경로로 적은 공통 지시서. 절대경로 안의 조각은 앞 글자가 `/` 라 잡지 않는다
 const COMMON_RELATIVE = /(^|[\s`'"(<[:])((?:\.{1,2}\/)?(?:[\w.-]+\/)+spec-common\.md)(?![\w.-])/gm
-// 주 checkout 의 orch 폴더에만 있는 자료(`.orch/data/`)와 worker 반환 파일(`.orch/from-workers/`)을 상대 경로로 적은 낱말.
+// 주 checkout 의 orch 폴더에만 있는 자료(`.orch/data/`), worker 반환 파일(`.orch/from-workers/`), 지시서 첨부(`.orch/specs/<지시서 이름>/`)를
+// 상대 경로로 적은 낱말. 첨부는 주 checkout 절대경로로 바꾼 뒤 아래 절대경로 처리가 복사한다.
 // `.orch/scratch/` 처럼 워크트리 안에 두라는 자리는 건드리지 않는다
-const ORCH_RELATIVE = /(^|[\s`'"(<[:=])(?:\.\/)?\.orch\/(?=(?:data|from-workers)\/)/gm
+const ORCH_RELATIVE = /(^|[\s`'"(<[:=])(?:\.\/)?\.orch\/(?=(?:data|from-workers|specs(?=\/(?!spec-common\.md)))\/)/gm
 
 function inside(file: string, directory: string): boolean {
   const rel = relative(directory, file)

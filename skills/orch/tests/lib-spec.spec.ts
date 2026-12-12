@@ -165,6 +165,22 @@ describe('deleteSpecs', () => {
     rmSync(join(root, '..'), { recursive: true, force: true })
   })
 
+  test('지시서를 옮기면 옆의 첨부 폴더도 같은 자리로 옮기고, 미리 보기는 줄만 내며 남긴 지시서의 첨부는 그대로 둔다', () => {
+    const spec = join(specsDir, 'spec-audit.md')
+    touch(spec, '브랜치: `feat/audit`\n')
+    touch(join(specsDir, 'audit', 'table.md'), '감사 표')
+    const trash = join(root, '..', 'trash')
+    deleteSpecs({ root, specs: [spec], prBodies: [], live: new Set(), mode: { trash }, apply: false, log })
+    assert.ok(lines.includes(`지시서 첨부를 휴지통으로 옮길 것 ${realpathSync(join(specsDir, 'audit'))}`), lines.join('\n'))
+    assert.equal(existsSync(join(specsDir, 'audit', 'table.md')), true, '미리 보기는 옮기지 않는다')
+    deleteSpecs({ root, specs: [spec], prBodies: [], live: new Set([realpathSync(spec)]), mode: { trash }, apply: true, log })
+    assert.equal(existsSync(join(specsDir, 'audit', 'table.md')), true, '살아 있는 지시서의 첨부는 남긴다')
+    deleteSpecs({ root, specs: [spec], prBodies: [], live: new Set(), mode: { trash }, apply: true, log })
+    assert.equal(existsSync(join(specsDir, 'audit')), false)
+    assert.equal(readFileSync(join(trash, '.orch', 'specs', 'audit', 'table.md'), 'utf8'), '감사 표')
+    assert.ok(lines.some((line) => line.startsWith(`지시서 첨부 옮김 ${realpathSync(specsDir)}/audit -> `)), lines.join('\n'))
+  })
+
   test('브랜치를 알 수 없는 잘못된 YAML 지시서는 정리 중에 휴지통에 옮기지 않는다', () => {
     const file = join(specsDir, 'spec-broken.md')
     touch(file, '---\nversion: 1\n')
