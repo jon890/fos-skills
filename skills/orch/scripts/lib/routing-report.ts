@@ -6,7 +6,7 @@
 // 일의 크기 구간(size)은 수집이 정한다(lib/routing-log.ts 머리 주석의 「일의 크기」). 옛 기록은 null 이다.
 // 첫 리뷰는 출처(first_review_source)마다 따로 센다. 척도가 달라 한 칸에 섞지 않는다. 출처가 없는 옛 기록은 UNKNOWN_SOURCE 다.
 import { canonicalModel } from '../core/model-names.ts'
-import { recordTokens, tokenCost, type Prices } from '../core/task-cost.ts'
+import { recordCost, recordTokens, type Prices } from '../core/task-cost.ts'
 import type { RoutingRecord, SizeBucket } from './routing-log.ts'
 
 export type { Prices } from '../core/task-cost.ts'
@@ -40,9 +40,9 @@ function identity(dispatch: RoutingRecord['dispatches'][number], task_row: strin
 const bucketOf = (record: RoutingRecord): SizeBucket | null =>
   record.size && ['small', 'medium', 'large'].includes(record.size.bucket) ? record.size.bucket : null
 
+// dispatch 마다 그 모델 단가로 더한다. dispatch 별 토큰이 없는 옛 기록만 PR 을 연 모델 단가를 쓴다(core/task-cost.ts 의 recordCost)
 function cost(record: RoutingRecord, prices: Prices, factor: number | null): number | null {
-  const opener = record.dispatches.find(d => d.opened_pr === true)!
-  return tokenCost(recordTokens(record, factor), opener.effective?.model, prices).value
+  return recordCost(record, factor, prices).value
 }
 
 // 출처별 첫 리뷰. first_reviews 가 있으면 출처마다, 옛 기록은 first_review 하나를 그 출처(없으면 UNKNOWN_SOURCE)로 본다

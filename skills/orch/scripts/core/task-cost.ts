@@ -39,7 +39,8 @@ export function tokenCost(tokens: Tokens | null | undefined, model: string | nul
 
 type RecordLike = {
   tokens?: Tokens | null; tokens_source?: string | null; tokens_reader?: number | null
-  dispatches: Array<{ agent?: string | null; effective?: { agent?: string | null } | null }>
+  dispatches: Array<{ agent?: string | null; effective?: { agent?: string | null; model?: string | null } | null; model?: string | null
+    opened_pr?: boolean; tokens?: Tokens | null }>
 }
 export const isLegacyReader = (record: RecordLike): boolean => record.tokens_reader == null
 
@@ -54,4 +55,25 @@ export function recordTokens(record: RecordLike, factor: number | null): Tokens 
   const by = factor && factor > 0 ? factor : 1
   const div = (v: number | null) => v == null ? null : v / by
   return { input: div(tokens.input), output: div(tokens.output), cache_read: div(tokens.cache_read), cache_write: div(tokens.cache_write) }
+}
+
+// 작업 하나의 비용(smart-routing 스펙 DECISION36). dispatch 마다 토큰이 있으면 그 dispatch 의 모델 단가로 나눠 더한다.
+// 다시 띄우거나 이어 받아 모델이 바뀐 PR 을 PR 을 연 모델 단가로만 계산하지 않으려는 것이다. 한 dispatch 라도 단가가 없으면 "단가 없음" 이다.
+// dispatch 별 토큰이 없는 옛 기록은 보정한 PR 토큰(recordTokens)을 PR 을 연 모델 단가로 계산한다
+export function recordCost(record: RecordLike, factor: number | null, prices: Prices): Cost {
+  const model = (d: RecordLike['dispatches'][number]) => d.effective?.model ?? d.model ?? null
+  if (record.dispatches.length && record.dispatches.every(d => d.tokens)) {
+    let total = 0
+    for (const d of record.dispatches) {
+      const cost = tokenCost(d.tokens, model(d), prices)
+      if (cost.value === null) {
+        if (cost.reason === NO_TOKENS) continue
+        return cost
+      }
+      total += cost.value
+    }
+    return { value: total }
+  }
+  const opener = record.dispatches.find(d => d.opened_pr) ?? record.dispatches[0]
+  return tokenCost(recordTokens(record, factor), opener ? model(opener) : null, prices)
 }

@@ -7,6 +7,7 @@
 //     ROUTING-TASK repo=<저장소> pr=<번호> outcome=<merged|closed> ended=<시각> model=<PR 을 연 모델> tokens=<JSON|"토큰 기록 없음"> cost_usd=<값|이유> limit_share_pct=<값|이유>
 //     ROUTING-TASKS-NOTE <코디네이터 몫 안내>
 //     값이 없으면 0 이 아니라 이유("토큰 기록 없음", "단가 없음", "한도 모름")다. 옛 Codex 기록의 토큰은 보정해 읽는다(core/task-cost.ts).
+//     cost_usd 는 dispatch 마다 그 모델 단가로 더한다. dispatch 별 토큰이 없는 옛 기록만 PR 을 연 모델 단가를 쓴다(core/task-cost.ts 의 recordCost).
 // 종료 코드: 0 성공(손상 줄 경고 포함), 1 파일 읽기 실패, 2 사용법 오류.
 import { parseArgs } from 'node:util'
 import { join } from 'node:path'
@@ -20,7 +21,7 @@ import { pathOf } from '../lib/paths.ts'
 import { mainCheckout } from '../lib/git.ts'
 import { real } from '../lib/fs.ts'
 import { canonicalModel } from '../core/model-names.ts'
-import { NO_TOKENS, recordTokens, tokenCost } from '../core/task-cost.ts'
+import { NO_TOKENS, recordCost, recordTokens } from '../core/task-cost.ts'
 import { COORDINATOR_NOTE, limitShares } from '../core/limit-share.ts'
 
 const USAGE = 'orch routing tasks [--repo DIR]... [--since YYYY-MM-DD] [--json]'
@@ -50,7 +51,7 @@ function main(): number {
   const rows = all.filter(r => !args.since || Date.parse(ended(r)) >= Date.parse(args.since)).sort((a, b) => Date.parse(ended(a)) - Date.parse(ended(b))).map(r => {
     const opener = r.dispatches.find(d => d.opened_pr)!
     const tokens = recordTokens(r, factor)
-    const cost = tokenCost(tokens, opener.effective?.model, prices)
+    const cost = recordCost(r, factor, prices)
     const share = shares.get(`${r.repo}#${r.pr}`) ?? { value: null, reason: NO_TOKENS }
     return { repo: r.repo, pr: r.pr, outcome: r.outcome, ended: ended(r), model: canonicalModel(opener.effective?.model),
       tokens: tokens ?? { value: null, reason: NO_TOKENS }, cost_usd: cost, limit_share_pct: share }

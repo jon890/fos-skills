@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { canonicalModel } from '../scripts/core/model-names.ts'
-import { NO_PRICE, NO_TOKENS, recordTokens, tokenCost } from '../scripts/core/task-cost.ts'
+import { NO_PRICE, NO_TOKENS, recordCost, recordTokens, tokenCost } from '../scripts/core/task-cost.ts'
 import { parseModelPrices, readModelPrices } from '../scripts/lib/model-prices.ts'
 
 const TABLE = '# x\n\n## 단가\n\n| 모델 id | 입력 | 출력 | 캐시 읽기 | 캐시 쓰기 | 확인한 날 | 출처 |\n| --- | --- | --- | --- | --- | --- | --- |\n' +
@@ -59,4 +59,17 @@ test('Claude 와 Codex 가 섞인 옛 기록은 Codex 몫만 나눌 수 없어 �
   const mixed = { dispatches: [{ agent: 'claude' }, { agent: 'codex' }], tokens, tokens_source: 'session' }
   assert.equal(recordTokens(mixed, 4), null)
   assert.equal(recordTokens({ ...mixed, tokens_reader: 2 }, 4), tokens)
+})
+
+test('모델을 바꿔 다시 띄운 PR 의 비용은 dispatch 마다 그 모델 단가로 더하고 옛 기록만 PR 을 연 모델 단가를 쓴다', () => {
+  const prices = new Map([['claude-opus-5-5', { input: 4, output: 20, cache_read: 0.4, cache_write: 5 }], ['claude-sonnet-5-5', { input: 2, output: 10, cache_read: 0.2, cache_write: 2.5 }]])
+  const million = { input: 1_000_000, output: 0, cache_read: 0, cache_write: 0 }
+  const opus = { effective: { agent: 'claude', model: 'claude-opus-5-5' }, opened_pr: false, tokens: million }
+  const sonnet = { effective: { agent: 'claude', model: 'claude-sonnet-5-5' }, opened_pr: true, tokens: million }
+  const total = { input: 2_000_000, output: 0, cache_read: 0, cache_write: 0 }
+  assert.deepEqual(recordCost({ tokens_reader: 2, tokens_source: 'session', tokens: total, dispatches: [opus, sonnet] }, 4, prices), { value: 6 })
+  const legacy = [{ ...opus, tokens: undefined }, { ...sonnet, tokens: undefined }]
+  assert.deepEqual(recordCost({ tokens_source: 'session', tokens: total, dispatches: legacy }, 4, prices), { value: 4 })
+  const unknown = { ...opus, effective: { agent: 'claude', model: 'claude-unknown' } }
+  assert.deepEqual(recordCost({ tokens_reader: 2, tokens_source: 'session', tokens: total, dispatches: [unknown, sonnet] }, 4, prices), { value: null, reason: NO_PRICE })
 })
