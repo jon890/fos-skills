@@ -167,16 +167,17 @@ test('의견 리뷰와 변경 요청은 그 리뷰의 커밋보다 뒤 커밋의
 })
 
 // 스펙 DECISION15: 마지막 리뷰에 P1·P2 지적이 없으면 뒤 커밋에도 인정한다. 배지를 읽지 못한 줄 댓글은 막는 지적으로 본다
-test('마지막 봇 리뷰의 줄 댓글 배지로 P1·P2 를 보고 앞 커밋의 리뷰를 인정할지 정한다', () => {
+test('마지막 봇 리뷰의 줄 댓글 배지가 P0·P1 이면 앞 커밋의 리뷰를 인정하지 않고, P2 이하면 인정한다', () => {
   const badge = (body: string) => ({ isResolved: true, comments: { nodes: [{ author: BOT, createdAt: REVIEWED_AT, body, originalCommit: { oid: OLD } }] } })
   const level = (n: number) => badge(`**<sub><sub>![P${n} Badge](https://img.shields.io/badge/P${n}-yellow?style=flat)</sub></sub>  제목**`)
   const old = receipt(OLD)
-  for (const n of [0, 1, 2]) {
+  for (const n of [0, 1]) {
     assert.deepEqual(judge({ comments: [old], reviewThreads: [level(n)] }), {
-      ok: false, wait: `${BOT.login} 봇이 P1·P2 지적을 남겼다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다`,
+      ok: false, wait: `${BOT.login} 봇이 재리뷰가 필요한 지적(P0·P1)을 남겼다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다`,
     })
   }
-  for (const n of [3, 4, 5]) {
+  // P2 이하는 고치고 회신만 한다. 해결한 스레드면 재리뷰 없이 앞 영수증을 인정한다(사용자 결정 2026-12-12)
+  for (const n of [2, 3, 4, 5]) {
     const got = judge({ comments: [old], reviewThreads: [level(n)] })
     assert.ok(got.ok && got.receipts[0].earlier === true, String(n))
   }
@@ -192,7 +193,7 @@ test('마지막 봇 리뷰의 줄 댓글 배지로 P1·P2 를 보고 앞 커밋�
   assert.ok(judge({ comments: [receipt(HEAD)], reviewThreads: [p3OnHead] }).ok)
 })
 
-// 다른 저장소의 PR: P2 지적 뒤 기준 브랜치를 합친 커밋을 봇이 리뷰했고, 그 뒤에 고친 커밋을 push 하고 스레드를 답글과 함께 닫았다.
+// 다른 저장소의 PR: P1 지적 뒤 기준 브랜치를 합친 커밋을 봇이 리뷰했고, 그 뒤에 고친 커밋을 push 하고 스레드를 답글과 함께 닫았다.
 // PR 커밋은 지적(FOUND) → 기준 브랜치 병합(MERGE) → 고친 커밋(FIX) → P3 만 고친 커밋(LATER) 순서다
 const FOUND = 'c'.repeat(40)
 const MERGE = 'd'.repeat(40)
@@ -201,7 +202,7 @@ const LATER = 'f'.repeat(40)
 const ME = { __typename: 'User', login: 'me' }
 const fixedThread = (replyCommit: string | null) => ({
   isResolved: true,
-  comments: { nodes: [{ author: BOT, createdAt: FOUND_AT, body: '![P2 Badge] 지적', originalCommit: { oid: FOUND } }] },
+  comments: { nodes: [{ author: BOT, createdAt: FOUND_AT, body: '![P1 Badge] 지적', originalCommit: { oid: FOUND } }] },
   replies: { nodes: [
     { author: BOT, pullRequestReview: { commit: { oid: FOUND } } },
     { author: ME, pullRequestReview: { commit: replyCommit === null ? null : { oid: replyCommit } } },
@@ -210,16 +211,16 @@ const fixedThread = (replyCommit: string | null) => ({
 const judgeAt = (head: string, rows: Partial<BotReviewData>) =>
   judgeTrustedBotReviews(head, { reviews: [], comments: [], reviewThreads: [], commits: [FOUND, MERGE, FIX, LATER], ...rows }, trustedBots!)
 
-test('P2 를 고친 커밋보다 앞 커밋(기준 브랜치 병합)의 영수증은 인정하지 않고 재리뷰를 기다린다', () => {
+test('P1 을 고친 커밋보다 앞 커밋(기준 브랜치 병합)의 영수증은 인정하지 않고 재리뷰를 기다린다', () => {
   const data = { reviews: [], comments: [receipt(MERGE)], reviewThreads: [fixedThread(FIX)], commits: [FOUND, MERGE, FIX, LATER] }
   assert.deepEqual(judgeAt(FIX, data), {
-    ok: false, wait: `${BOT.login} 봇의 P1·P2 지적을 고친 커밋을 아직 리뷰받지 않았다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다`,
+    ok: false, wait: `${BOT.login} 봇의 재리뷰가 필요한 지적(P0·P1)을 고친 커밋을 아직 리뷰받지 않았다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다`,
   })
   // 머지 전 검사 --wait 는 고친 커밋의 재리뷰를 요청하고 기다린다
   assert.equal(botRereviewAwaited(FIX, data, trustedBots!), true)
 })
 
-test('P2 를 고친 커밋의 영수증은 그 뒤 P3 만 고친 커밋에도 인정한다', () => {
+test('P1 을 고친 커밋의 영수증은 그 뒤 P3 만 고친 커밋에도 인정한다', () => {
   const got = judgeAt(LATER, { comments: [receipt(MERGE), receipt(FIX, REREVIEWED_AT)], reviewThreads: [fixedThread(FIX)] })
   assert.ok(got.ok && got.receipts[0].earlier === true && FIX.startsWith(got.receipts[0].commit ?? '-'))
 })
@@ -305,7 +306,7 @@ test('막는 지적이 오는 곳마다 같은 커밋의 뒤 영수증으로는 
   const later = receipt(OLD, REREVIEWED_AT)
   const fixed = receipt(HEAD, REREVIEWED_AT)
   const sources: Record<string, Partial<BotReviewData>> = {
-    '줄 댓글 스레드': { reviewThreads: [{ isResolved: true, comments: { nodes: [{ author: BOT, createdAt: FOUND_AT, body: '![P2 Badge] 제목', originalCommit: { oid: OLD } }] } }] },
+    '줄 댓글 스레드': { reviewThreads: [{ isResolved: true, comments: { nodes: [{ author: BOT, createdAt: FOUND_AT, body: '![P1 Badge] 제목', originalCommit: { oid: OLD } }] } }] },
     '리뷰 state CHANGES_REQUESTED(본문만)': { reviews: [{ author: BOT, state: 'CHANGES_REQUESTED', submittedAt: REVIEWED_AT, body: '고칠 것', commit: { oid: OLD } }] },
     '리뷰 본문 배지': { reviews: [{ author: BOT, state: 'COMMENTED', submittedAt: REVIEWED_AT, body: `${receipt(OLD).body}\n![P1 Badge] 제목`, commit: { oid: OLD } }] },
     '이슈 댓글 본문 배지': { comments: [{ author: BOT, createdAt: REVIEWED_AT, body: `${receipt(OLD).body}\n![P1 Badge] 제목` }] },

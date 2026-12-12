@@ -3,6 +3,7 @@ import { DEFAULT_REVIEW_MAX_ROUNDS } from '../core/auto-merge.ts'
 import type { ReviewCapHandling, ReviewNote, TrustedReviewBot } from '../core/auto-merge.ts'
 import { isObject } from '../core/json.ts'
 import { ghJson } from './gh.ts'
+import { firstReviewOnly, type FirstReviewOnly, type PrFiles } from './review-once.ts'
 
 export type ReviewTarget = { host: string; slug: string; number: string | number }
 type Actor = { __typename: string; login: string } | null
@@ -20,7 +21,8 @@ type Thread = { id?: string; isResolved: boolean; comments: { nodes: ThreadComme
 // commits 는 PR 커밋의 oid 를 오래된 순으로 둔 것이다(마지막 100개). 없으면 커밋 순서를 모르는 것이다
 // reactions 는 PR 본문에 단 리액션의 종류(EYES 같은 것)와 단 계정이다. 없으면 읽지 않은 것이다
 // author 는 PR 을 연 계정이다. 없으면 읽지 않았거나 지워진 계정이다
-export type BotReviewData = { author?: Actor; comments: Comment[]; reviews: Review[]; reviewThreads: Thread[]; commits?: string[]; reactions?: { content: string; reactor: Actor }[]; timelineItems?: ReviewTimelineItem[] }
+// firstReviewOnly 는 첫 리뷰 한 번으로 끝내는 PR 의 까닭이다(문서만 바꾼 PR, loop none 지시서). 없으면 보통 PR 이다(lib/review-once.ts)
+export type BotReviewData = { author?: Actor; comments: Comment[]; reviews: Review[]; reviewThreads: Thread[]; commits?: string[]; reactions?: { content: string; reactor: Actor }[]; timelineItems?: ReviewTimelineItem[]; firstReviewOnly?: FirstReviewOnly }
 type ReviewTimelineItem = { __typename: string; id?: string; commit?: { oid: string }; afterCommit?: { oid: string } | null; requestedReviewer?: Actor }
 type Connection = 'comments' | 'reviews' | 'reviewThreads' | 'timelineItems'
 type TrustedReview = { ok: true; receipts: ReviewNote[] } | { ok: false; wait: string; pending?: true }
@@ -35,6 +37,8 @@ query($owner:String!, $repo:String!, $number:Int!,
   repository(owner:$owner, name:$repo) {
     pullRequest(number:$number) {
       headRefOid
+      headRefName
+      files(first:100) { totalCount nodes { path } }
       author { __typename login }
       commits(last:100) { nodes { commit { oid } } }
       reactionGroups { content reactors(first:20) { nodes { __typename ... on Bot { login } ... on User { login } } } }
@@ -89,6 +93,8 @@ export function loadBotReviewSnapshot(repo: string, target: ReviewTarget, head: 
   let commits: string[] | undefined
   let reactions: BotReviewData['reactions']
   let author: Actor | undefined
+  let branch: string | undefined
+  let files: PrFiles | undefined
   while (cursors.size > 0) {
     const pageArgs = [...args,
       '-F', `readComments=${cursors.has('comments')}`, '-F', `readReviews=${cursors.has('reviews')}`,
@@ -111,6 +117,10 @@ export function loadBotReviewSnapshot(repo: string, target: ReviewTarget, head: 
         return group.reactors.nodes.flatMap((node) => isObject(node) && typeof node.__typename === 'string' && typeof node.login === 'string'
           ? [{ content, reactor: { __typename: node.__typename, login: node.login } }] : [])
       })
+    }
+    if (branch === undefined && typeof pr.headRefName === 'string') branch = pr.headRefName
+    if (files === undefined && isObject(pr.files) && typeof pr.files.totalCount === 'number' && Array.isArray(pr.files.nodes)) {
+      files = { total: pr.files.totalCount, paths: pr.files.nodes.flatMap((node) => (isObject(node) && typeof node.path === 'string' ? [node.path] : [])) }
     }
     if (author === undefined && isObject(pr.author) && typeof pr.author.__typename === 'string' && typeof pr.author.login === 'string') {
       author = { __typename: pr.author.__typename, login: pr.author.login }
@@ -137,7 +147,8 @@ export function loadBotReviewSnapshot(repo: string, target: ReviewTarget, head: 
       rows[key].push(...page.nodes)
     }
   }
-  return { ok: true, data: { ...(rows as Omit<BotReviewData, 'commits' | 'reactions'>), ...(author ? { author } : {}), ...(commits ? { commits } : {}), ...(reactions ? { reactions } : {}) }, ready }
+  const once = firstReviewOnly(repo, branch, files)
+  return { ok: true, data: { ...(rows as Omit<BotReviewData, 'commits' | 'reactions'>), ...(author ? { author } : {}), ...(commits ? { commits } : {}), ...(reactions ? { reactions } : {}), ...(once ? { firstReviewOnly: once } : {}) }, ready }
 }
 
 // 버전 봇처럼 사람이 아닌 계정이 연 PR 인가. 이런 PR 에는 작성자가 리뷰 요청을 달지 않는다
@@ -359,8 +370,15 @@ function fixedCommit(data: BotReviewData, thread: Thread): string | null | undef
   return (commits as string[]).reduce((last, commit) => commitOrder(data, commit) > commitOrder(data, last) ? commit : last)
 }
 
-// 막는 지적 하나. at 은 지적이 묶인 커밋(모르면 undefined), fixed 는 fixedCommit 의 값이다(스레드에만 있다)
-type Blocking = { at: string | undefined; fixed?: string | null }
+// 막는 지적 하나. at 은 지적이 묶인 커밋(모르면 undefined), fixed 는 fixedCommit 의 값이다(스레드에만 있다).
+// minor 는 고친 뒤 재리뷰 없이 회신만 하는 줄 댓글 지적이다. 첫 배지가 P2 이거나 첫 리뷰 한 번으로 끝내는 PR 의 줄 댓글이다(사용자 결정 2026-12-12).
+// minor 지적도 스레드가 미해결이면 judgeTrustedBotReviews 가 막는다. 고친 커밋의 새 영수증만 요구하지 않는다
+type Blocking = { at: string | undefined; fixed?: string | null; minor?: true }
+
+// 줄 댓글 첫 배지가 P2 인가. 배지를 읽지 못하면 아니다(안전한 쪽)
+function minorThread(body: string | undefined): boolean {
+  return BADGE.exec(body ?? '')?.[1] === '2'
+}
 
 // 봇의 막는 지적 목록(아래 judgeTrustedBotReviews 의 표)
 function blockingFindings(data: BotReviewData, bot: TrustedReviewBot, declined?: ReadonlySet<string>): Blocking[] {
@@ -372,7 +390,8 @@ function blockingFindings(data: BotReviewData, bot: TrustedReviewBot, declined?:
     const waived = !!(thread.isResolved && (declined?.has(thread.id ?? '') || declined?.has(first.id ?? '')))
     if (blockingThread(first.body) && !waived) {
       const fixed = fixedCommit(data, thread)
-      blocking.push({ at: first.originalCommit?.oid.toLowerCase(), ...(fixed === undefined ? {} : { fixed }) })
+      const minor = data.firstReviewOnly !== undefined || minorThread(first.body)
+      blocking.push({ at: first.originalCommit?.oid.toLowerCase(), ...(fixed === undefined ? {} : { fixed }), ...(minor ? { minor: true as const } : {}) })
       continue
     }
     const reviewId = first.pullRequestReview?.id
@@ -396,6 +415,20 @@ function blockingFindings(data: BotReviewData, bot: TrustedReviewBot, declined?:
     }
   }
   return blocking
+}
+
+// 고친 뒤 재리뷰가 필요한 지적(minor 가 아닌 것)
+function rereviewFindings(data: BotReviewData, bot: TrustedReviewBot, declined?: ReadonlySet<string>): Blocking[] {
+  return blockingFindings(data, bot, declined).filter((finding) => !finding.minor)
+}
+
+// 지금 PR 커밋 목록에 있는 영수증이 하나라도 있는 PR 에서 재리뷰를 요청할 까닭이 없는가. 첫 리뷰 한 번으로 끝내는 PR 이거나,
+// 재리뷰가 필요한 지적(P0·P1 이나 등급을 모르는 지적)이 하나도 없으면 참이다. 첫 리뷰 요청과,
+// force-push 로 리뷰한 커밋이 PR 에서 사라진 뒤의 요청은 막지 않는다
+export function rereviewNotNeeded(data: BotReviewData, bots: readonly TrustedReviewBot[], declined?: ReadonlySet<string>): boolean {
+  if (!receiptPoints(data, bots).some((point) => commitOrder(data, point.commit) >= 0)) return false
+  if (data.firstReviewOnly !== undefined) return true
+  return bots.every((bot) => rereviewFindings(data, bot, declined).length === 0)
 }
 
 // 재리뷰 회차. 믿는 봇 영수증이 가리키는 서로 다른 커밋 수다. 같은 커밋의 짧은 해시는 긴 쪽으로 합친다.
@@ -467,17 +500,29 @@ function lastReceipt(data: BotReviewData, points: ReceiptPoint[]): ReceiptPoint 
   return last
 }
 
+// 상한에 세는 회차. 첫 영수증과, 바로 앞 영수증(PR 커밋 순서)에 재리뷰가 필요한 지적(P0·P1)이 있던 영수증만 센다.
+// P2 이하만 고친 push 나 지적 없는 push 뒤에 봇이 스스로 다시 돈 리뷰는 세지 않는다(사용자 결정 2026-12-12, PR #1028).
+// 커밋 순서를 모르는 영수증은 센다(안전한 쪽)
+function countedRounds(data: BotReviewData, points: ReceiptPoint[], majorAt: (commit: string) => boolean): number {
+  const known = points.filter((point) => commitOrder(data, point.commit) >= 0)
+    .sort((a, b) => commitOrder(data, a.commit) - commitOrder(data, b.commit))
+  const counted = known.filter((point, index) => index === 0 || majorAt(known[index - 1].commit)).length
+  return counted + points.length - known.length
+}
+
 export function reviewRounds(data: BotReviewData, bots: readonly TrustedReviewBot[], limit = DEFAULT_REVIEW_MAX_ROUNDS, declined?: ReadonlySet<string>): ReviewRounds {
   const points = distinctReceipts(receiptPoints(data, bots))
   const last = lastReceipt(data, points)
   const lastCommit = last?.commit
-  const lastHasFindings = lastCommit !== undefined && bots.some((bot) => blockingFindings(data, bot, declined)
-    .some((finding) => finding.at !== undefined && sameCommit(finding.at, lastCommit)))
+  const majors = bots.flatMap((bot) => rereviewFindings(data, bot, declined))
+  const majorAt = (commit: string) => majors.some((finding) => finding.at !== undefined && sameCommit(finding.at, commit))
+  const lastHasFindings = lastCommit !== undefined && majorAt(lastCommit)
+  const rounds = countedRounds(data, points, majorAt)
   return {
-    rounds: points.length,
+    rounds,
     limit,
     commits: points.map((point) => point.commit),
-    capped: points.length >= limit,
+    capped: rounds >= limit,
     lastCommit: lastCommit ?? null,
     lastHasFindings,
   }
@@ -571,7 +616,7 @@ export function botRereviewAwaited(head: string, data: BotReviewData, bots: read
   const headAt = commitOrder(data, head.toLowerCase())
   if (headAt < 0) return false
   const before = (commit: string | undefined) => commit !== undefined && commitOrder(data, commit) >= 0 && commitOrder(data, commit) < headAt
-  const flagged = bots.map((bot) => ({ bot, blocking: blockingFindings(data, bot, declined) })).filter((one) => one.blocking.length > 0)
+  const flagged = bots.map((bot) => ({ bot, blocking: rereviewFindings(data, bot, declined) })).filter((one) => one.blocking.length > 0)
   if (flagged.length === 0 || !flagged.every((one) => one.blocking.every((finding) => before(finding.at)))) return false
   return flagged.some((one) => !hasCurrentBotReceipt(head, data, one.bot))
 }
@@ -589,6 +634,8 @@ export function botRereviewAwaited(head: string, data: BotReviewData, bots: read
 //   - 영수증은 봇의 이슈 댓글이나 리뷰에 든 receipt_marker 와 리뷰한 커밋이다. 리뷰 영수증은 GitHub 가 기록한 리뷰 커밋과 맞아야 한다.
 //     고르는 영수증은 지금 HEAD 의 것이 먼저이고, 없으면 PR 커밋 순서로 가장 뒤 커밋의 것이다.
 //   - 고른 영수증의 커밋과 같거나 PR 커밋 순서로 그 뒤 커밋에 묶인 막는 지적이 하나라도 있으면 인정하지 않는다. 커밋이나 순서를 모르는 막는 지적도 막는다.
+//     minor 지적(첫 배지가 P2 인 줄 댓글, 첫 리뷰 한 번으로 끝내는 PR 의 줄 댓글)은 이 조건과 아래 고친 커밋 조건에서 빼고, 스레드 해결만 본다.
+//     P2 이하는 고치고 회신만 하고 재리뷰를 받지 않는다(사용자 결정 2026-12-12).
 //     같은 커밋을 다시 리뷰받아도 풀리지 않는다. 고친 뒤 커밋의 영수증이 있어야 한다.
 //   - 해결한 스레드에 사람이 답글을 달았으면 고른 영수증의 커밋이 그 답글의 커밋과 같거나 뒤여야 한다. 지적 뒤 기준 브랜치 병합 같은 커밋을
 //     리뷰받고 나서 고친 커밋을 push 하면, 고친 커밋은 리뷰받지 않았다. 답글 커밋을 모르면 지금 HEAD 의 영수증만 인정한다.
@@ -645,6 +692,7 @@ export function judgeTrustedBotReviews(head: string, data: BotReviewData, bots: 
       return { ok: false, wait: `${bot.login} 봇의 미해결 줄 댓글 스레드가 있다` }
     }
     const blocking = blockingFindings(data, bot, declined)
+    const rereview = blocking.filter((finding) => !finding.minor)
     for (const review of data.reviews) {
       if (!fromBot(review.author, bot) || review.state === 'PENDING' || review.state === 'DISMISSED') continue
       const commit = receiptCommit(review.body, bot)
@@ -669,8 +717,8 @@ export function judgeTrustedBotReviews(head: string, data: BotReviewData, bots: 
       const base = order(last.reviewed)
       return at < 0 || base < 0 || at >= base
     }
-    if (blocking.some((finding) => sameOrAfter(finding.at))) {
-      return { ok: false, wait: `${bot.login} 봇이 P1·P2 지적을 남겼다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다` }
+    if (rereview.some((finding) => sameOrAfter(finding.at))) {
+      return { ok: false, wait: `${bot.login} 봇이 재리뷰가 필요한 지적(P0·P1)을 남겼다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다` }
     }
     // 고른 영수증이 지적을 고친 커밋보다 앞인가. 지금 HEAD 의 영수증은 고친 커밋을 언제나 포함한다
     const beforeFix = (fixed: string | null | undefined): boolean => {
@@ -680,8 +728,8 @@ export function judgeTrustedBotReviews(head: string, data: BotReviewData, bots: 
       const base = order(last.reviewed)
       return at < 0 || base < 0 || at > base
     }
-    if (blocking.some((finding) => beforeFix(finding.fixed))) {
-      return { ok: false, wait: `${bot.login} 봇의 P1·P2 지적을 고친 커밋을 아직 리뷰받지 않았다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다` }
+    if (rereview.some((finding) => beforeFix(finding.fixed))) {
+      return { ok: false, wait: `${bot.login} 봇의 재리뷰가 필요한 지적(P0·P1)을 고친 커밋을 아직 리뷰받지 않았다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다` }
     }
     // force-push 로 지워진 커밋의 리뷰를 인정하지 않는다. 리뷰한 커밋이 지금 PR 커밋 목록에 없으면 기다린다
     if (last.earlier && order(last.reviewed) < 0) {

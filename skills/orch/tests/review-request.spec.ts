@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { rmSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { tempDir } from '../../../modules/testkit/temp.ts'
@@ -22,6 +22,12 @@ const PR: OwnPr = {
   number: 12, head: HEAD, branch: 'fix/example', author: 'worker', draft: false,
   base: 'main', title: 'example', url: 'https://github.test/o/r/pull/12', host: 'github.test', slug: 'o/r', rollup: [],
 }
+
+const LOOP_NONE_SPEC = [
+  '---', 'version: 1', 'kind: work', 'branch: "fix/example"', 'common: "common.md"',
+  'worker: { agent: "claude", model: "m", effort: "medium", row: "small-fix", reason: "작은 고침" }',
+  'board: { new: true }', 'loop: { none: "작은 고침이다" }', 'permissions: []', '---', '# 작은 고침', '', '## 할 일', '', '1. 고친다', '',
+].join('\n')
 
 const requestMarker = { author: null, body: `${COMMAND}\n\n<!-- orch-bot-review-request:${HEAD} -->` }
 
@@ -58,7 +64,7 @@ function setup(t: TestContext, config: Config = { queue: { auto_review: REVIEW }
   const bots = ctx.autoMerge.review?.trustedBots ?? []
   const gateRequest = () => requestBotReview(repo, PR, HEAD, bots, 'gate')
   const clearRequests = () => rmSync(join(pathOf('state', repo), 'bot-review-requests'), { recursive: true })
-  return { fake, tick, snapshot, posts, gateRequest, clearRequests, bots }
+  return { fake, tick, snapshot, posts, gateRequest, clearRequests, bots, repo }
 }
 
 test('루프가 요청한 리뷰 실행이 실패하면 머지 전 검사와 루프가 같은 커밋에 한 번만 더 요청한다', (t) => {
@@ -145,6 +151,57 @@ test('앞 커밋의 봇 리뷰에 P1·P2 지적이 없으면 push 뒤에도 다�
   const next = { ...PR, head: NEXT }
   const p3 = { isResolved: true, comments: { nodes: [{ author: BOT, createdAt: '2026-01-01T00:02:00Z', body: '![P3 Badge] 제목', originalCommit: { oid: HEAD } }] } }
   snapshot(NEXT, [receipt(HEAD)], { reviewThreads: { nodes: [p3], pageInfo: { hasNextPage: false } } })
+  tick(0, next)
+  tick(180_000, next)
+  assert.equal(posts().length, 0)
+})
+
+const thread = (level: number, isResolved = true) => ({
+  isResolved, comments: { nodes: [{ author: BOT, createdAt: '2026-01-01T00:02:00Z', body: `![P${level} Badge] 제목`, originalCommit: { oid: HEAD } }] },
+})
+const threads = (...nodes: unknown[]) => ({ reviewThreads: { nodes, pageInfo: { hasNextPage: false } } })
+
+test('P2 지적만 고친 push 는 스레드가 아직 열려 있어도 루프가 재리뷰를 요청하지 않는다', (t) => {
+  const { tick, snapshot, posts } = setup(t)
+  const next = { ...PR, head: NEXT }
+  for (const open of [false, true]) {
+    snapshot(NEXT, [receipt(HEAD)], threads(thread(2, !open)))
+    tick(0, next)
+    tick(180_000, next)
+  }
+  assert.equal(posts().length, 0)
+})
+
+test('P1 지적을 고친 push 는 루프가 재리뷰를 한 번 요청한다', (t) => {
+  const { tick, snapshot, posts } = setup(t)
+  const next = { ...PR, head: NEXT }
+  snapshot(NEXT, [receipt(HEAD)], threads(thread(1)))
+  tick(0, next)
+  tick(180_000, next)
+  assert.equal(posts().length, 1)
+  assert.match(posts()[0].argv.at(-1) ?? '', new RegExp(`orch-bot-review-request:${NEXT}`))
+})
+
+test('문서만 바꾼 PR 은 첫 리뷰의 P1 지적을 고친 push 에도 재리뷰를 요청하지 않고, 첫 리뷰 요청은 한다', (t) => {
+  const { tick, snapshot, posts } = setup(t)
+  const next = { ...PR, head: NEXT }
+  const docs = { files: { totalCount: 2, nodes: [{ path: 'README.md' }, { path: 'docs/guide.md' }] } }
+  snapshot(NEXT, [receipt(HEAD)], { ...docs, ...threads(thread(1)) })
+  tick(0, next)
+  tick(180_000, next)
+  assert.equal(posts().length, 0)
+  snapshot(HEAD, [], docs)
+  tick(0)
+  tick(180_000)
+  assert.equal(posts().length, 1)
+})
+
+test('loop none 지시서의 PR 은 첫 리뷰의 P1 지적을 고친 push 에도 재리뷰를 요청하지 않는다', (t) => {
+  const { tick, snapshot, posts, repo } = setup(t)
+  const next = { ...PR, head: NEXT }
+  mkdirSync(join(repo, '.orch', 'specs'), { recursive: true })
+  writeFileSync(join(repo, '.orch', 'specs', 'spec-small.md'), LOOP_NONE_SPEC)
+  snapshot(NEXT, [receipt(HEAD)], { headRefName: PR.branch, ...threads(thread(1)) })
   tick(0, next)
   tick(180_000, next)
   assert.equal(posts().length, 0)

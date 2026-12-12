@@ -9,7 +9,7 @@ import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { tempDir } from '../../../modules/testkit/temp.ts'
 import { bodyMatchesRequest, reviewCommentPosts } from '../hooks/block-review-cap-comment.ts'
-import { BOT_SETTING, receipt } from './fixtures/codex-review.ts'
+import { BOT, BOT_SETTING, receipt } from './fixtures/codex-review.ts'
 import { fakeBin, type FakeBin } from './fixtures/fake-bin.ts'
 
 const HOOK = new URL('../hooks/block-review-cap-comment.ts', import.meta.url)
@@ -82,6 +82,14 @@ test('재리뷰 상한 댓글 훅을 Bash 훅에 등록한다', () => {
     entry.matcher === 'Bash' && entry.hooks?.some((hook) => hook.command?.includes('block-review-cap-comment.ts'))))
 })
 
+// 회차는 앞 영수증에 P1 지적이 있던 재리뷰만 센다. 마지막 영수증을 뺀 커밋마다 고친 P1 스레드를 둔다
+function fixedFindings(commits: string[]) {
+  return commits.slice(0, -1).map((oid, index) => ({
+    id: `T${index}`, isResolved: true,
+    comments: { nodes: [{ id: `T${index}-c`, author: BOT, createdAt: '2026-01-01T00:00:00Z', body: '![P1 Badge] 고칠 것', originalCommit: { oid } }] },
+  }))
+}
+
 function snapshot(head: string, commits: string[]) {
   const comments = commits.map((oid, index) => receipt(oid, `2026-01-0${index + 1}T00:00:00Z`))
   return {
@@ -94,7 +102,7 @@ function snapshot(head: string, commits: string[]) {
           commits: { nodes: commits.map((oid) => ({ commit: { oid } })) },
           comments: { nodes: comments, pageInfo: { hasNextPage: false } },
           reviews: { nodes: [], pageInfo: { hasNextPage: false } },
-          reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } },
+          reviewThreads: { nodes: fixedFindings(commits), pageInfo: { hasNextPage: false } },
           timelineItems: { nodes: [], pageInfo: { hasPreviousPage: false } },
         },
       },

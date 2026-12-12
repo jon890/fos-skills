@@ -8,7 +8,7 @@ import { oneLine } from './output.ts'
 import { withOwnerLock } from './owner-lock.ts'
 import { makeParent, pathOf } from './paths.ts'
 import { RunDeadline } from './proc.ts'
-import { botRereviewAwaited, botReviewStarted, botReviewRunning, failedBotReview, hasCurrentBotReceipt, judgeTrustedBotReviews, loadBotReviewSnapshot, REVIEW_BASELINE_PREFIX, REVIEW_RETRY_PREFIX, reviewJudgment, reviewRounds } from './review-bot.ts'
+import { botRereviewAwaited, botReviewStarted, botReviewRunning, failedBotReview, hasCurrentBotReceipt, judgeTrustedBotReviews, loadBotReviewSnapshot, REVIEW_BASELINE_PREFIX, REVIEW_RETRY_PREFIX, reviewJudgment, reviewRounds, rereviewNotNeeded } from './review-bot.ts'
 import type { ReviewTarget } from './review-bot.ts'
 
 type RequestResult =
@@ -64,6 +64,8 @@ export function requestBotReview(repo: string, target: ReviewTarget, head: strin
       // 상한에 닿은 경우는 건너뛰지 않고 아래에서 capped 로 돌린다.
       if (source === 'gate' && !judged.ok && !botRereviewAwaited(head, data, bots, undefined, maxRounds) && !counted.capped) return { kind: 'skip' }
       if (counted.capped) return { kind: 'capped', rounds: counted.rounds, limit: counted.limit, judgment: reviewJudgment(counted) !== null }
+      // P2 이하만 고친 push 와 첫 리뷰 한 번으로 끝내는 PR 은 재리뷰를 요청하지 않는다. 미해결 스레드는 worker 가 회신하고 닫으면 앞 영수증으로 넘어간다
+      if (rereviewNotNeeded(data, bots)) return { kind: 'skip' }
       const detail = requested ? retryLine : failure ? baselineLine : undefined
       const body = [bot.requestComment, '', marker, ...(detail ? [detail] : [])].join('\n')
       const done = gh(['api', '--hostname', target.host, '-X', 'POST', `repos/${target.slug}/issues/${target.number}/comments`,

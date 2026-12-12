@@ -44,8 +44,8 @@ import { agentOf } from './multi-mac/orca-wrapper.ts'
 import { allowedPeers, judgeOrca, loadMachinePolicy, loadRepoConfig, orcaCall, repoConfigPath, repoIdentity, type RepoPeer } from './multi-mac-policy.ts'
 import { ensure, pathOf } from './paths.ts'
 import { matchedEntry, readPrivateWords } from './private-words.ts'
-import { readSpecFrontmatter } from './spec-frontmatter.ts'
 import { acquireQueueLock, releaseQueueLock } from './queue-lock.ts'
+import { isLoopNone } from './review-once.ts'
 import { confirmProblem } from './spec-confirm.ts'
 import { defaultBranch } from './test-times.ts'
 
@@ -362,14 +362,6 @@ function launchSpecs(rows: Array<{ spec?: string | null }>): LaunchRead {
     texts.push(text)
   }
   return unreadable ? { failure: 'unreadable' } : { texts }
-}
-
-// 프론트매터 loop.none 이 비어 있지 않은 지시서만 작은 고침이다. 옛 형식과 깨진 프론트매터는 아니다
-function isLoopNone(text: string): boolean {
-  const read = readSpecFrontmatter(text)
-  if (read.format !== 'frontmatter') return false
-  const none = read.meta.loop.none
-  return typeof none === 'string' && none.trim() !== ''
 }
 
 type Attempt = { sent: true; notice: Notice } | { sent: false; refusal: Refusal }
