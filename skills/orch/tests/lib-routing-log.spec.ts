@@ -289,6 +289,21 @@ test('dispatch 마다 읽은 토큰과 판독 버전을 남기고 하나라도 �
   assert.equal(row.tokens_source, 'unavailable')
 })
 
+test('dispatch 기간을 한도 초기화와 계정 바뀐 시각에서 나눠 조각마다 토큰을 남기고 계정을 옮긴다', async () => {
+  writeFileSync(join(f.dir, '.orch/state/launch-history.jsonl'), '')
+  f.history(launch({ agent: 'claude', account: 'acct-a', effective: { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' } }))
+  writeFileSync(join(f.dir, '.orch/state/limit-cycles.json'), JSON.stringify({ k: { provider: 'claude', account: 'acct-a', limit: '주간', label: '주간',
+    max_used: 10, first_at: '2026-11-06T00:00:00.000Z', last_at: '2026-11-06T00:00:00.000Z', resets_at: '2026-11-06T01:15:00.000Z' } }))
+  writeFileSync(join(f.dir, '.orch/state/account-switches.jsonl'), JSON.stringify({ at: '2026-11-06T01:30:00.000Z', dispatch: 'ctx_new', from: 'ctx_a', worktree: '/temp/worktree', account: 'acct-b' }) + '\n')
+  const u = { input_tokens: 1, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
+  f.claudeSession('/temp/worktree', [assistant('m1', '2026-11-06T01:05:00Z', u), assistant('m2', '2026-11-06T01:20:00Z', u), assistant('m3', '2026-11-06T01:40:00Z', u)])
+  await recordRouting(f.dir, 7, 'merged')
+  const d = f.rows()[0].dispatches[0]
+  assert.equal(d.account, 'acct-a')
+  assert.deepEqual(d.accounts, [{ at: '2026-11-06T01:30:00.000Z', account: 'acct-b' }])
+  assert.deepEqual(d.segments?.map(x => [x.until, x.tokens?.input]), [['2026-11-06T01:15:00.000Z', 1], ['2026-11-06T01:30:00.000Z', 1], [d.segments!.at(-1)!.until, 1]])
+})
+
 test('Codex 세션 기록의 마지막 누적값을 읽고 입력에서 캐시 읽기를 뺀다', async () => {
   f.codexSession('2026/11/06', codexRows('/temp/worktree', '2026-11-06T01:01:00Z', { input_tokens: 1000, cached_input_tokens: 900, output_tokens: 50 }))
   await recordRouting(f.dir, 7, 'merged')

@@ -8,7 +8,7 @@
 import { readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import type { TokenReader, Tokens, Window } from './session-tokens.ts'
+import type { TokenReader, Tokens, Window } from '../core/token-reader.ts'
 
 const names = (dir: string): string[] => { try { return readdirSync(dir) } catch { return [] } }
 const count = (v: unknown): number | null => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null

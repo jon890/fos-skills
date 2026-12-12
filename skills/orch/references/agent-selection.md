@@ -115,6 +115,8 @@ PR 마다 실측을 쌓는다. 기록 형식은 스펙 [「기록 항목」](../
 
 - **기록.** `<orch 루트>/state/routing-log.jsonl` 에 PR 하나당 JSON 한 줄이다. `finish-pr` 와 `cleanup-sweep` 이 쓴다. 토큰만 남기고 금액은 집계 때 계산한다.
 - **집계.** `orch routing report --repo "$REPO" --since YYYY-MM-DD --full`. 같은 행의 모델을 크기 구간별로 나란히 보려면 `--compare` 를 더한다. 읽는 법과 비용 추정 규칙은 `routing-report.ts` 와 `lib/routing-report.ts` 머리 주석이 소유한다.
+- **단가.** 비용은 [`model-prices.md`](model-prices.md) 의 단가표로 계산한다. 표에 없는 모델의 비용은 "단가 없음" 이다. 단가가 바뀌면 그 표를 PR 로 고친다.
+- **작업별 비용과 한도 비율.** `orch routing tasks --repo "$REPO"` 가 PR 마다 토큰, API 환산 비용, 주간 한도 가운데 쓴 비율을 낸다. 한도 비율은 띄우기와 상주 루프가 쌓는 `state/limit-cycles.json` 으로 나눈다. 코디네이터 세션이 쓴 몫도 작업들에 얹혀 조금 크게 나온다.
 - **다시 보는 주기.** 기록이 한 행에 열 건 쌓이거나 한 달이 지나면 행별로 모아 이 표의 후보와 effort 를 다시 본다. 수치마다 측정일과 표본 수를 함께 적는다
 
 ## Codex 에 넘기는 방법

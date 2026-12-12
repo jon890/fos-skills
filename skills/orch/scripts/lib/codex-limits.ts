@@ -150,7 +150,7 @@ export function readCodexLimits(
   return model => {
     const windows = [...found.values()]
       .filter(window => window.model ? model === window.model : commonModel(model))
-      .map(({ label, used, resetsAt, reached }) => ({ label, used, resetsAt, reached }))
+      .map(({ label, used, resetsAt, reached, id }) => ({ label, used, resetsAt, reached, limit: id }))
     return windows.length ? { windows } : { windows, unknown: '이 계정과 모델에 적용할 한도 창이 없다' }
   }
 }

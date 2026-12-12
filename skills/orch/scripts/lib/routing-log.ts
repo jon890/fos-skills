@@ -31,6 +31,9 @@ import { orcaJson } from './orca.ts'
 import { ensure, pathOf } from './paths.ts'
 import { SLACK_MS, sessionTokens, TOKENS_READER } from './session-tokens.ts'
 import type { Tokens } from '../core/task-cost.ts'
+import { resetCuts } from '../core/limit-share.ts'
+import { accountSwitches, type AccountSwitch } from './account-switches.ts'
+import { readLimitCycles } from './limit-cycles.ts'
 import { isQuietStop, stopDispatch } from './stop-reports.ts'
 import { recipientOf, senderOf, threadOf } from '../core/message-fields.ts'
 
@@ -38,6 +41,7 @@ type Json = Record<string, any>
 type Outcome = 'merged' | 'closed'
 export type TokensSource = 'session' | 'orca-usage' | 'stale' | 'unavailable'
 export type SizeBucket = 'small' | 'medium' | 'large'
+export type Segment = { from: string; until: string; tokens: Tokens | null }
 export type PrSize = { lines: number; files: number; modules: number; bucket: SizeBucket }
 export type FirstReview = { source: string; at: string; counts: Record<string, number> }
 // 리뷰 한 번. commit 은 PR 리뷰의 commit_id, 댓글이면 null 이다
@@ -50,7 +54,9 @@ export type RoutingRecord = {
     effective: { agent: string | null; model: string | null; effort: string | null } | null; experiment: string | null; row: string | null; retry_of: string | null; opened_pr: boolean
     origin?: 'returned' | 'stopped' | null; alternation?: boolean; spec_todos?: number | null; spec_files?: number | null
     // 아래는 smart-routing PR 1 이 더한 칸이라 옛 기록에 없다. tokens 는 세션 판독일 때만 있고 아니면 null 이다
-    tokens?: Tokens | null; tokens_source?: TokensSource | null }>
+    tokens?: Tokens | null; tokens_source?: TokensSource | null
+    // 띄울 때 고른 계정, 이어 띄우기로 바뀐 계정과 시각, 한도 초기화와 계정 바뀜에서 나눈 토큰 조각
+    account?: string | null; accounts?: Array<{ at: string; account: string }>; segments?: Segment[] | null }>
   task_row: string | null; size_grade: string | null; first_review: Record<string, number> | null
   // 아래 넷은 옛 기록에 없다. first_review_source 가 없는 옛 first_review 는 출처를 모른다
   first_review_source?: string | null; first_review_at?: string | null; first_reviews?: FirstReview[] | null
@@ -322,6 +328,29 @@ export function dispatchWindow(row: LaunchHistory, history: LaunchHistory[], end
   return { worktree: row.worktree, from: ms(row.at) - SLACK_MS, until }
 }
 
+// 이어 띄우기로 계정이 바뀐 시각. 같은 워크트리에서 그 dispatch 의 판독 기간 안에 있는 것이다(lib/account-switches.ts)
+export function accountsOf(row: LaunchHistory, switches: AccountSwitch[], window: { from: number; until: number }): Array<{ at: string; account: string }> {
+  return switches.filter(sw => sw.worktree === row.worktree && ms(sw.at) >= window.from && ms(sw.at) < window.until)
+    .sort((a, b) => ms(a.at) - ms(b.at)).map(sw => ({ at: sw.at, account: sw.account }))
+}
+
+// dispatch 기간을 한도 초기화 시각과 계정 바뀐 시각에서 나눈 조각(smart-routing 설계 「한도 비율 계산」).
+// 조각 값은 기간 처음부터 그 끝까지 누적 판독의 차이다. Codex 판독이 시작한 세션의 누적값이라 기간을 잘라 다시 읽으면 걸친 세션 뒤쪽이 빠지기 때문이다.
+// 조각 판독이 null 이면 그 사이 쓴 토큰이 없는 것이다. 차이가 음수인 항목은 0 으로 둔다
+export function segmentsOf(agent: string, window: { worktree: string; from: number; until: number }, cuts: number[]): Segment[] {
+  const edges = [window.from, ...cuts.filter(t => t > window.from && t < window.until).sort((a, b) => a - b), window.until]
+  const zero: Tokens = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
+  const cum = edges.map((t, i) => i === 0 ? zero : sessionTokens(agent, { ...window, until: t }) ?? zero)
+  return edges.slice(1).map((t, i) => {
+    const tokens = {} as Tokens
+    for (const key of Object.keys(zero) as Array<keyof Tokens>) {
+      const a = cum[i][key], b = cum[i + 1][key]
+      tokens[key] = b == null ? null : Math.max(0, b - (a ?? 0))
+    }
+    return { from: new Date(edges[i]).toISOString(), until: new Date(t).toISOString(), tokens }
+  })
+}
+
 // dispatch 마다 세션 기록을 센다. 하나라도 못 읽으면 PR 합은 일부만 더한 값이 되므로 null 이고, 읽은 dispatch 값은 그대로 남긴다.
 function fromSessions(rows: LaunchHistory[], history: LaunchHistory[], ended: number): { total: Tokens | null; each: Map<string, Tokens | null> } {
   const each = new Map<string, Tokens | null>()
@@ -440,6 +469,16 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
   const message = attempt(() => messages(pr, rows, ended))
   const opener = continuedFrom(rows, rows.find(row => row.dispatch === message?.opener) ?? rows.filter(row => ms(row.at) <= ms(info.createdAt)).at(-1)!)
   const tokens = collectTokens(rows, history, ended)
+  const switches = attempt(() => accountSwitches(repo)) ?? []
+  const cycles = Object.values(attempt(() => readLimitCycles(repo)) ?? {})
+  const extra = new Map(rows.map(row => {
+    const window = dispatchWindow(row, history, ended)
+    const accounts = accountsOf(row, switches, window)
+    const agent = row.effective?.agent ?? row.agent
+    const cuts = [...(agent ? resetCuts(cycles, agent, window.from, window.until) : []), ...accounts.map(a => ms(a.at))]
+    const segments = agent && tokens.each.get(row.dispatch) ? attempt(() => segmentsOf(agent, window, cuts)) : null
+    return [row.dispatch, { account: row.account ?? null, accounts, segments }]
+  }))
   await writeRoutingRecord(repo, {
     version: 1, recorded_at: new Date().toISOString(), pr, repo: target.slug, branch: info.headRefName,
     merged_at: outcome === 'merged' ? info.mergedAt : null, closed_at: outcome === 'closed' ? info.closedAt : null, outcome,
@@ -447,7 +486,8 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
       effort: row.effort ?? null, effective: row.effective ? { agent: row.effective.agent ?? null, model: row.effective.modelId ?? row.effective.model ?? null, effort: row.effective.effort ?? null } : null, experiment: row.experiment ?? null, row: row.row ?? null,
       retry_of: row.retry_of ?? null, opened_pr: row.dispatch === opener.dispatch, origin: row.origin ?? null, alternation: !!row.effective?.alternation,
       spec_todos: row.spec_todos ?? null, spec_files: row.spec_files ?? null,
-      tokens: tokens.each.get(row.dispatch) ?? null, tokens_source: tokens.each.get(row.dispatch) ? 'session' as const : null })),
+      tokens: tokens.each.get(row.dispatch) ?? null, tokens_source: tokens.each.get(row.dispatch) ? 'session' as const : null,
+      ...extra.get(row.dispatch)! })),
     task_row: opener.row ?? null, first_review: first?.counts ?? null, first_review_source: first?.source ?? null, first_review_at: first?.at ?? null,
     first_reviews: review?.first_reviews ?? null, size_grade: review?.size_grade ?? null, size,
     review_rounds: review?.rounds ? review.rounds.length : null, reviews: review?.rounds ?? null,

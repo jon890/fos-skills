@@ -6,16 +6,14 @@
 // 새 제공자는 판독기 파일 하나와 등록표 한 줄로 더한다. 다른 제공자의 판독은 바뀌지 않는다.
 // 항목이 null 이면 그 제공자가 주지 않은 값이다. 판독기가 null 을 내면 그 dispatch 의 토큰을 읽지 못한 것이다.
 // Orca 사용량 파일은 늦게 갱신되므로 세션 기록이 있으면 이쪽을 먼저 쓴다(lib/routing-log.ts 의 collectTokens).
-import type { Tokens } from '../core/task-cost.ts'
+import type { TokenReader, Tokens, Window } from '../core/token-reader.ts'
 import { claudeReader } from './tokens-claude.ts'
 import { codexReader } from './tokens-codex.ts'
 import { grokReader } from './tokens-grok.ts'
 
-export type { Tokens } from '../core/task-cost.ts'
+export type { TokenReader, Tokens, Window } from '../core/token-reader.ts'
 // 실행 이력의 at 은 worker 를 띄운 뒤에 적히므로 세션은 그보다 조금 먼저 시작할 수 있다. 호출하는 쪽이 SLACK_MS 만큼 앞당긴 기간을 준다.
 export const SLACK_MS = 5 * 60_000
-export type Window = { worktree: string; from: number; until: number }
-export type TokenReader = { dispatch(w: Window): Tokens | null }
 
 export const READERS: Readonly<Record<string, TokenReader>> = { claude: claudeReader, codex: codexReader, grok: grokReader }
 
