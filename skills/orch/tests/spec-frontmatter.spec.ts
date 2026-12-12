@@ -132,6 +132,21 @@ describe('작업에 배정하는 파일 위치', () => {
     assert.doesNotMatch(artifactInstruction(doc(withoutBoard), '/repo', '/other/worktree-b', null), /data\//)
   })
 
+  test('넘겨받은 계획 폴더가 없으면 그 폴더를 안내하지 않는다', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'artifact-plan-'))
+    const saved = process.env.ORCH_DIR
+    delete process.env.ORCH_DIR
+    try {
+      assert.doesNotMatch(artifactInstruction(doc(), repo, '/worker/worktree-a', 'my-board'), /넘겨받은 계획/)
+      mkdirSync(join(repo, '.orch', 'data', 'my-board', 'plan'), { recursive: true })
+      assert.match(artifactInstruction(doc(), repo, '/worker/worktree-a', 'my-board'), /넘겨받은 계획은 \x60orch paths root\x60 아래 \x60data\/my-board\/plan\/\x60에서 읽는다/)
+    } finally {
+      if (saved === undefined) delete process.env.ORCH_DIR
+      else process.env.ORCH_DIR = saved
+      rmSync(repo, { recursive: true, force: true })
+    }
+  })
+
   test('출력 위치를 직접 정하면 새 지시서만 막고 읽기와 예시는 허용한다', () => {
     const readOnly = [
       ...BODY,

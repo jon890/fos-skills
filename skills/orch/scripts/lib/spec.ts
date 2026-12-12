@@ -13,6 +13,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { inside, isFile, realPath } from './fs.ts'
 import { orcaJson } from './orca.ts'
+import { orchDir } from './paths.ts'
 import { parseFeatureStages } from '../core/feature-stages.ts'
 import { outsideFences } from './common-rules.ts'
 import { allows, readSpecFrontmatter, specDiagnostics, specOutputPaths, type Permission } from './spec-frontmatter.ts'
@@ -339,7 +340,8 @@ export function artifactInstruction(text: string, repo: string, worktree: string
     result.push(`같은 PR에서 쓸 계획은 워크트리의 \`${join(feature, 'tasks', basename(spec.meta.branch ?? name))}/\`에 둔다.`)
     // 계획을 커밋한 채 PR 을 열면 머지 전 검사에 막혀 정리 커밋과 CI, 봇 리뷰를 한 번 더 기다린다. 준비됨 보고(worker-report --ready)도 같은 검사로 거절한다
     result.push('구현과 검증을 마친 뒤 PR을 열기 전에 이 계획 폴더를 지우고 plan 스킬의 `scripts/plan_folders.ts --base <기준 브랜치>`로 남은 계획 폴더가 없는지 확인한다.')
-    if (data) result.push(`넘겨받은 계획은 \`orch paths root\` 아래 \`${data}plan/\`에서 읽는다.`)
+    // 넘겨받은 계획이 없는 항목에 없는 폴더를 안내하면 worker 가 그 폴더를 찾다가 멈춘다
+    if (data && existsSync(join(orchDir(repo), data, 'plan'))) result.push(`넘겨받은 계획은 \`orch paths root\` 아래 \`${data}plan/\`에서 읽는다.`)
   }
   return result.join(' ')
 }
