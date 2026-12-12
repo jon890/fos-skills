@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process'
-import { ghBin } from './gh.ts'
+import { apiTarget, ghBin } from './gh.ts'
 import type { tasksJson } from './dashboard-data.ts'
 
 type Pull = { number: number; title: string }
 type Lookup = number | string
 type CacheEntry = { until: number; pull: Pull | null }
+type Target = NonNullable<ReturnType<typeof apiTarget>>
 const BATCH_SIZE = 40
 const ACTIVE_TTL_MS = 30_000
 const FAILED_TTL_MS = 5 * 60_000
@@ -15,31 +16,44 @@ function pullOf(value: unknown): Pull | null {
   return { number: p.number, title: p.title.trim() }
 }
 
-// 등록된 저장소에서만 읽는다. 옛 기록은 번호로, 진행 중인 작업은 열린 PR 의 브랜치로 한꺼번에 조회한다.
-function fetchBatch(repo: string, keys: Lookup[]): Promise<Array<Pull | null>> {
+function github<T>(repo: string, args: string[]): Promise<T | null> {
+  const env = { ...process.env }
+  delete env.GH_REPO
+  delete env.GH_HOST
+  // 비동기로 읽고 orch 의 디스크 캐시는 쓰지 않는다.
+  return new Promise(resolve => {
+    execFile(ghBin(), args, { cwd: repo, env, timeout: 2_500, killSignal: 'SIGKILL' }, (_error, stdout) => {
+      try { resolve(JSON.parse(stdout)) } catch { resolve(null) }
+    })
+  })
+}
+
+async function repositoryTarget(repo: string): Promise<Target | null> {
+  // gh 가 SSH 별칭까지 해석해 준 실제 저장소 주소를 쓴다.
+  const info = await github<{ url?: string }>(repo, ['repo', 'view', '--json', 'url'])
+  return typeof info?.url === 'string' ? apiTarget(info.url) : null
+}
+
+// 옛 기록은 번호로, 진행 중인 작업은 열린 PR 의 브랜치로 한꺼번에 조회한다.
+async function fetchBatch(repo: string, target: Target | null, keys: Lookup[]): Promise<Array<Pull | null>> {
+  if (!target) return keys.map(() => null)
   const fields = keys.map((key, i) => typeof key === 'number'
     ? `p${i}:pullRequest(number:${key}){number title}`
     : `p${i}:pullRequests(headRefName:${JSON.stringify(key)},states:OPEN,first:1,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number title}}`)
   const query = `query($owner:String!,$name:String!){ repository(owner:$owner,name:$name){${fields.join(' ')}}}`
-  const env = { ...process.env }
-  delete env.GH_REPO
-  return new Promise(resolve => {
-    // 비동기로 읽고 orch 의 디스크 캐시는 쓰지 않는다.
-    execFile(ghBin(), ['api', 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', '-f', `query=${query}`],
-      { cwd: repo, env, timeout: 2_500, killSignal: 'SIGKILL' }, (_error, stdout) => {
-        let data
-        try { data = JSON.parse(stdout)?.data?.repository } catch { /* 조회 실패 */ }
-        resolve(keys.map((key, i) => {
-          const field = data?.[`p${i}`]
-          const pull = pullOf(typeof key === 'number' ? field : field?.nodes?.[0])
-          return typeof key === 'number' && pull?.number !== key ? null : pull
-        }))
-      })
+  const [owner, name] = target.slug.split('/')
+  const result = await github<{ data?: { repository?: Record<string, { nodes?: unknown[] }> } }>(repo,
+    ['api', 'graphql', '--hostname', target.host, '-f', `owner=${owner}`, '-f', `name=${name}`, '-f', `query=${query}`])
+  return keys.map((key, i) => {
+    const field = result?.data?.repository?.[`p${i}`]
+    const pull = pullOf(typeof key === 'number' ? field : field?.nodes?.[0])
+    return typeof key === 'number' && pull?.number !== key ? null : pull
   })
 }
 
 export function createPrTitleReader() {
-  const repos = new Map<string, { cache: Map<Lookup, CacheEntry>; pending: Map<Lookup, Promise<void>> }>()
+  const repos = new Map<string, { cache: Map<Lookup, CacheEntry>; pending: Map<Lookup, Promise<void>>;
+    target?: { until: number; value: Promise<Target | null> } }>()
   const workers = Array.from({ length: 4 }, () => Promise.resolve())
   let nextWorker = 0
   return async (groups: ReturnType<typeof tasksJson>): Promise<void> => {
@@ -57,7 +71,15 @@ export function createPrTitleReader() {
       for (let i = 0; i < missing.length; i += BATCH_SIZE) {
         const batch = missing.slice(i, i + BATCH_SIZE)
         const worker = nextWorker++ % workers.length
-        const job = workers[worker].then(() => fetchBatch(group.repo, batch)).then(pulls => {
+        const repoState = state
+        const job = workers[worker].then(async () => {
+          if (!repoState.target || Date.now() >= repoState.target.until) {
+            const entry = { until: Infinity, value: repositoryTarget(group.repo) }
+            repoState.target = entry
+            entry.until = Date.now() + (await entry.value ? FAILED_TTL_MS : ACTIVE_TTL_MS)
+          }
+          return fetchBatch(group.repo, await repoState.target.value, batch)
+        }).then(pulls => {
           const at = Date.now()
           batch.forEach((key, index) => {
             const pull = pulls[index]

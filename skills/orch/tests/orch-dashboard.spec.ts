@@ -94,7 +94,7 @@ Date.now = () => now() + Number(readFileSync(${JSON.stringify(offset)}, 'utf8'))
   assert.equal(JSON.parse(refreshed.body).merged_prs, 1)
 })
 
-test('작업 제목은 로컬 기록과 한 번 조회한 PR 제목을 쓰고 PR이 없으면 지시서나 브랜치가 보인다', async () => {
+test('작업 제목은 로컬 기록과 저장소의 GitHub 호스트에서 한 번 조회한 제목을 쓰고, PR이 없으면 지시서나 브랜치가 보인다', async () => {
   const state = join(dir, 'repo', '.orch', 'state')
   writeFileSync(join(state, 'routing-log.jsonl'), [record(1, '기록에 남은 제목'), record(2), record(3)].map(row => JSON.stringify(row)).join('\n'))
   mkdirSync(join(state, 'launched-workers'))
@@ -107,9 +107,17 @@ test('작업 제목은 로컬 기록과 한 번 조회한 PR 제목을 쓰고 PR
   })
   writeFileSync(join(state, 'launch-history.jsonl'), active.map(row => JSON.stringify(row)).join('\n'))
   const calls = join(dir, 'queries')
+  const repoLookups = join(dir, 'repo-lookups')
   const gh = join(dir, 'bin', 'gh')
   writeFileSync(gh, `#!${process.execPath}
 const { appendFileSync } = require('node:fs')
+if (process.argv[2] === 'repo' && process.argv[3] === 'view') {
+  appendFileSync(${JSON.stringify(repoLookups)}, 'repo\\n')
+  console.log(JSON.stringify({ url: 'https://git.example.test/example/repo' }))
+  process.exit(0)
+}
+if (process.argv[process.argv.indexOf('--hostname') + 1] !== 'git.example.test'
+  || !process.argv.includes('owner=example') || !process.argv.includes('name=repo')) process.exit(1)
 const query = process.argv.find(arg => arg.startsWith('query='))
 appendFileSync(${JSON.stringify(calls)}, query + '\\n')
 const entries = [...query.matchAll(/(p\\d+):pullRequest\\(number:2\\)|(p\\d+):pullRequests\\(headRefName:"topic\\/open"/g)]
@@ -137,6 +145,7 @@ console.log(JSON.stringify({ data: { repository } }))
   })
   const queries = readFileSync(calls, 'utf8').trim().split('\n')
   assert.equal(queries.length, 1)
+  assert.equal(readFileSync(repoLookups, 'utf8'), 'repo\n')
   assert.doesNotMatch(queries[0], /number:1\)/)
   const log = await call(port, `/api/tasks/log?repo=${encodeURIComponent(group.repo)}&key=active-0`)
   assert.equal(JSON.parse(log.body).steps[0].kind, 'launch')
