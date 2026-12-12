@@ -1,4 +1,0 @@
-- worker 가 코디네이터에게 돌려주는 파일 자리를 `from-workers/` 로 바꾼다. 코디네이터 입력은 `specs/<지시서 이름>/`, 카드용 사본은 `previews/` 에 둔다.
-- `--apply` 로 도는 첫 정리가 옛 `handoff/` 를 옮기고(`MOVED` 줄) 대응을 `state/from-workers-moves.json` 에 남긴다. 지시서를 옮기면 첨부 폴더도 옮긴다.
-- 호환성: 옛 `handoff/` 경로를 적은 지시서는 `spec-lint` 가 막는다. `orch spec sync-common --apply` 로 공통 지시서를 새 틀로 맞춘다(`orch doctor` 의 `HANDOFF-RETIRED`).
-- 호환성: 옛 `handoff/` 경로를 `board approval add --preview`, `worker report`, `worker ask`, `request send --body-file` 에 주면 옮긴 곳을 알리며 2 로 끝난다.
