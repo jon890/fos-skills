@@ -1,12 +1,13 @@
 // 로컬 대시보드 탭 JSON(smart-routing 스펙 REQ8~REQ15, REQ21). 가짜 기록을 넣은 임시 저장소 둘과 기록 없는 저장소 하나로 본다.
 import assert from 'node:assert/strict'
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { candidatesJson, diagnosisJson, overviewJson, periodRange, reposJson, snapshot, taskLogJson, tasksJson, weekStart, type Context } from '../scripts/lib/dashboard-data.ts'
 import { createCoordinatorReader } from '../scripts/lib/coordinator-tokens.ts'
 import { claudeProjectName } from '../scripts/lib/tokens-claude.ts'
+import { createSessionFileReader } from '../scripts/lib/session-files.ts'
 import type { Prices } from '../scripts/core/task-cost.ts'
 
 const KEYS = ['HOME', 'ORCH_DIR', 'ORCH_DASHBOARD_REPOS', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'ORCA_CLAUDE_PROFILES', 'ORCA_CODEX_ACCOUNTS', 'GROK_HOME', 'GIT_CEILING_DIRECTORIES']
@@ -152,6 +153,25 @@ test('진행 중 작업이 한도 초기화를 걸치면 초기화 앞 사용량
   // 나누지 않으면 두 턴이 모두 지금 주기(20%)에 들어 20 이다
   assert.deepEqual(live.limit_share, { value: 30 })
   assert.deepEqual(live.cost, { value: 10 })
+})
+
+test('진행 중 세션이 그대로면 판독 결과를 다시 쓰고 크기나 수정 시각이 바뀌면 새로 읽는다', () => {
+  const file = join(dir, 'session.jsonl')
+  const read = createSessionFileReader()
+  let reads = 0
+  const parse = (text: string) => { reads++; return JSON.parse(text).tokens }
+  writeFileSync(file, '{"tokens":1}')
+  assert.equal(read(file, parse), 1)
+  assert.equal(read(file, parse), 1)
+  assert.equal(reads, 1)
+  writeFileSync(file, '{"tokens":2}')
+  const newTime = new Date(Date.now() + 1000)
+  utimesSync(file, newTime, newTime)
+  assert.equal(read(file, parse), 2)
+  writeFileSync(file, '{"tokens":200}')
+  utimesSync(file, newTime, newTime)
+  assert.equal(read(file, parse), 200)
+  assert.equal(reads, 3)
 })
 
 test('작업 줄을 펼치면 처리 로그가 시각순이고 진행 중인 작업도 띄우기부터 보인다', () => {

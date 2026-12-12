@@ -1,5 +1,5 @@
 // 로컬 대시보드(orch dashboard)의 탭마다 JSON 을 만든다(smart-routing 스펙 REQ8~REQ15, REQ21). 계약은 docs/features/smart-routing/design.md 의 「화면 API」 다.
-// 읽기만 한다. 요청마다 기록 파일을 다시 읽고, GitHub 를 부르지 않고, orch 루트에 파일을 만들지 않는다(REQ7, DECISION25).
+// 로컬 기록을 읽기만 한다. 화면 서버가 스냅샷과 옛 PR 제목 조회를 맡는다.
 //
 // 저장소: ORCH_DASHBOARD_REPOS(줄로 나눈 경로)가 있으면 그것, 없으면 `orca repo list` 의 경로(DECISION2). 경로가 없으면 그 저장소는 "기록 없음" 이다.
 //     orch 루트는 저장소마다 <주 checkout>/.orch 다. 서버를 띄운 저장소(home)만 그 셸의 ORCH_DIR 을 따른다.
@@ -20,7 +20,7 @@ import { mainCheckout } from './git.ts'
 import { orcaJson } from './orca.ts'
 import { pathOf } from './paths.ts'
 import { real } from './fs.ts'
-import { accountsOf, launchNote, liveEvents, routingRecords, segmentsOf, type RoutingRecord, type Segment } from './routing-log.ts'
+import { accountsOf, launchNote, liveEvents, routingRecords, segmentsOf, type RoutingRecord } from './routing-log.ts'
 import { accountSwitches, type AccountSwitch } from './account-switches.ts'
 import { launchHistory, type LaunchHistory } from './launch-history.ts'
 import { allLaunches, type Launch } from './launched.ts'
@@ -30,7 +30,8 @@ import { readModelPrices } from './model-prices.ts'
 import { readSelectionTable } from './limit-table.ts'
 import { modelPolicies } from './selection.ts'
 import { SLACK_MS, sessionTokens } from './session-tokens.ts'
-import { createCoordinatorReader, type Turn } from './coordinator-tokens.ts'
+import { createCoordinatorReader, type CoordinatorTurns, type Turn } from './coordinator-tokens.ts'
+import type { SessionFileReader } from './session-files.ts'
 import { canonicalModel, sameWorker } from '../core/model-names.ts'
 import { NO_PRICE, NO_TOKENS, recordCost, recordTokens, tokenCost, type Prices, type Tokens } from '../core/task-cost.ts'
 import { COORDINATOR_NOTE, isRatioCycle, LIMIT_UNKNOWN, limitShares, resetCuts, type Cycle, type ShareRecord } from '../core/limit-share.ts'
@@ -89,7 +90,7 @@ export function listRepos(home: string | null, ctx?: Context): Repo[] {
   const seen = new Set<string>()
   return rows.flatMap(r => {
     const exists = existsSync(r.path)
-    // 등록 목록은 요청마다 다시 읽고(등록을 지우면 바로 빠진다), 주 checkout 풀이는 바뀌지 않아 기억한다
+    // 새 스냅샷에서 등록 목록을 다시 읽는다. 주 checkout 풀이는 기억한다.
     const path = exists ? remember(ctx?.memo, `checkout\t${r.path}`, Infinity, () => real(mainCheckout(r.path))) : resolve(r.path)
     if (seen.has(path)) return []
     seen.add(path)
@@ -169,14 +170,16 @@ function sumValues(list: Value[]): { value: number | null; missing: number; reas
 }
 
 export type Context = { now: number; prices: Prices; home: string | null; coordinator: ReturnType<typeof createCoordinatorReader>; table?: string
-  // 서버 수명 동안의 기억. 저장소 목록과 진행 중 작업의 세션 판독은 잠깐 기억해 새로고침마다 세션 파일 전체를 다시 훑지 않는다
+  // 주 checkout 풀이와 진행 중 작업의 파일 판독은 서버에서 스냅샷 사이에 다시 쓴다.
   memo?: Map<string, { at: number; value: unknown }>; liveBudgetMs?: number
+  readSessionFile?: SessionFileReader
+  // 스냅샷마다 저장소별 코디네이터 판독을 한 번 모아 작업 목록과 진단에서 함께 쓴다.
+  coordinatorTurns?: Map<string, CoordinatorTurns>
   // 후보 하나의 한도 상태. 없으면 모든 후보가 "한도 모름" 이다
   limits?: (w: Worker) => LimitState
   // 이 시각(ms)이 지나면 저장소 목록을 읽지 않고 실패한다. 지시서 검사와 띄우기의 1등 계산(topFor)이 쓴다
   deadline?: number }
 export const READING = '읽는 중'
-const LIVE_TTL_MS = 120_000
 function remember<T>(memo: Context['memo'], key: string, ttl: number, fn: () => T): T {
   const got = memo?.get(key)
   if (got && Date.now() - got.at < ttl) return got.value as T
@@ -191,12 +194,24 @@ export function snapshot(ctx: Context) {
   const data = repos.map(loadRepo)
   const cycles = Object.values(combineCycles(data.map(d => d.cycles)))
   const factor = data.find(d => d.factor !== null)?.factor ?? null
-  // 진행 중 작업의 세션 판독은 시간 상한(liveBudgetMs) 안에서만 새로 읽고, 넘으면 그 작업은 "읽는 중" 이다. 다음 새로고침이 이어 읽는다
-  const budget = Date.now() + (ctx.liveBudgetMs ?? Infinity)
-  const activeRecords = data.flatMap(d => d.active.map(a => activeRecord(d, a, ctx, budget, cycles as Cycle[])))
-  const shareInput: ShareRecord[] = [...data.flatMap(d => d.records), ...activeRecords.map(a => a.record)]
-  const shares = limitShares(shareInput, cycles as never, ctx.prices, factor)
-  return { repos, data, cycles, factor, shares, activeRecords }
+  const readActive = () => {
+    // 진행 중 작업의 세션은 필요한 탭에서만 읽는다. 한도를 넘긴 작업은 다음 스냅샷 때 이어 읽는다.
+    const budget = Date.now() + (ctx.liveBudgetMs ?? Infinity)
+    return data.flatMap(d => d.active.map(a => activeRecord(d, a, ctx, budget, cycles as Cycle[])))
+  }
+  let activeRecords: ReturnType<typeof readActive> | undefined
+  let shares: ReturnType<typeof limitShares> | undefined
+  return {
+    repos, data, cycles, factor,
+    get activeRecords() { return activeRecords ??= readActive() },
+    get shares() {
+      if (!shares) {
+        const shareInput: ShareRecord[] = [...data.flatMap(d => d.records), ...this.activeRecords.map(a => a.record)]
+        shares = limitShares(shareInput, cycles as never, ctx.prices, factor)
+      }
+      return shares
+    },
+  }
 }
 type Snapshot = ReturnType<typeof snapshot>
 
@@ -213,16 +228,12 @@ function activeRecord(d: RepoData, a: Active, ctx: Context, budget: number, cycl
     const window = { worktree: row.worktree, from: Date.parse(row.at) - SLACK_MS, until }
     const accounts = accountsOf(row, d.switches, window)
     const cuts = [...(agent ? resetCuts(cycles, agent, window.from, window.until) : []), ...accounts.map(x => Date.parse(x.at))]
-    const key = `live\t${row.dispatch}`
-    const cached = ctx.memo?.get(key)
     let tokens: Tokens | null = null
-    let segments: Segment[] | null = null
-    if (cached && Date.now() - cached.at < LIVE_TTL_MS) ({ tokens, segments } = cached.value as { tokens: Tokens | null; segments: Segment[] | null })
-    else if (Date.now() > budget) reading = true
+    let segments: ReturnType<typeof segmentsOf> | null = null
+    if (Date.now() > budget) reading = true
     else {
-      try { tokens = agent ? sessionTokens(agent, window) : null } catch { tokens = null }
-      try { segments = agent && tokens && cuts.length ? segmentsOf(agent, window, cuts) : null } catch { segments = null }
-      ctx.memo?.set(key, { at: Date.now(), value: { tokens, segments } })
+      try { tokens = agent ? sessionTokens(agent, window, ctx.readSessionFile) : null } catch { tokens = null }
+      try { segments = agent && tokens && cuts.length ? segmentsOf(agent, window, cuts, ctx.readSessionFile) : null } catch { segments = null }
     }
     return { dispatch: row.dispatch, at: row.at, agent: row.agent ?? null, model: row.model ?? null, effort: row.effort ?? null,
       effective: row.effective ? { agent: row.effective.agent ?? null, model: row.effective.modelId ?? row.effective.model ?? null, effort: row.effective.effort ?? null } : null,
@@ -356,32 +367,52 @@ function modelsOf(dispatches: RoutingRecord['dispatches']): string[] {
   return out
 }
 
+const titleText = (title: unknown) => typeof title === 'string' ? title.trim() || null : null
+
 function taskRow(s: Snapshot, ctx: Context, d: RepoData, r: RoutingRecord, status: string, minutes: Value) {
   const tokens = recordTokens(r, s.factor)
-  return { key: String(r.pr), repo: d.repo.path, repo_name: d.repo.name, title: r.branch || `PR ${r.pr}`, pr: typeof r.pr === 'number' && r.pr > 0 ? r.pr : null,
+  const prTitle = titleText(r.pr_title)
+  return { key: String(r.pr), repo: d.repo.path, repo_name: d.repo.name, title: prTitle ?? (r.branch || `PR ${r.pr}`), pr_title: prTitle, branch: r.branch,
+    pr: typeof r.pr === 'number' && r.pr > 0 ? r.pr : null,
     models: modelsOf(r.dispatches), status, minutes, tokens: tokens ?? missing(NO_TOKENS), cost: recordCost(r, s.factor, ctx.prices),
     limit_share: s.shares.get(taskKey(r)) ?? missing(LIMIT_UNKNOWN), reason: reasonOf(r.dispatches) }
 }
 
 function coordinatorPart(ctx: Context, d: RepoData, range: Range, deadline: number) {
   if (!d.repo.exists) return { status: NO_RECORD, turns: 0, tokens: missing(NO_RECORD), cost: missing(NO_RECORD) }
-  const got = ctx.coordinator.turns(d.repo.path, range.from, range.until, deadline)
+  let got = ctx.coordinatorTurns?.get(d.repo.path)
+  if (!got) {
+    got = ctx.coordinator.turns(d.repo.path, 0, ctx.now, deadline)
+    if (!('reason' in got) || got.reason !== READING) ctx.coordinatorTurns?.set(d.repo.path, got)
+  }
   if ('reason' in got) return { status: got.reason, turns: 0, tokens: missing(got.reason), cost: missing(got.reason) }
-  const tokens = addTokens(got.turns.map((t: Turn) => t.tokens)).tokens
+  const turns = got.turns.filter(t => within(t.at, range))
+  const tokens = addTokens(turns.map((t: Turn) => t.tokens)).tokens
   let cost = 0, noPrice = 0
-  for (const t of got.turns) { const c = tokenCost(t.tokens, canonicalModel(t.model), ctx.prices); if (c.value === null) { if (c.reason === NO_PRICE) noPrice++ } else cost += c.value }
+  for (const t of turns) { const c = tokenCost(t.tokens, canonicalModel(t.model), ctx.prices); if (c.value === null) { if (c.reason === NO_PRICE) noPrice++ } else cost += c.value }
   // 단가를 아는 턴이 하나도 없으면 0 이 아니라 "단가 없음" 이다(REQ15). missing 은 단가 없는 턴 수다
-  const priced = got.turns.length - noPrice
-  return { status: null, turns: got.turns.length, tokens, cost: got.turns.length && !priced ? missing(NO_PRICE) : { value: cost, missing_turns: noPrice } }
+  const priced = turns.length - noPrice
+  return { status: null, turns: turns.length, tokens, cost: turns.length && !priced ? missing(NO_PRICE) : { value: cost, missing_turns: noPrice } }
 }
 
-export function tasksJson(s: Snapshot, ctx: Context, repo: string, period: Period, deadline = Date.now() + 10_000) {
+function specTitle(a: Active): string | null {
+  const title = a.rows.map(row => titleText(row.title)).find(Boolean)
+  if (title) return title
+  if (a.launch.spec) {
+    try { return titleText(/^#\s+(.+)$/m.exec(readFileSync(a.launch.spec, 'utf8'))?.[1]) } catch { return null }
+  }
+  return null
+}
+
+export function tasksJson(s: Snapshot, ctx: Context, repo: string, period: Period) {
   const { current } = periodRange(period, ctx.now)
+  const activeRecords = s.activeRecords
+  const deadline = Date.now() + (ctx.liveBudgetMs ?? 10_000)
   return pick(s, repo).map(d => {
-    const active = s.activeRecords.filter(a => a.repo === d.repo.path).map(a => ({
+    const active = activeRecords.filter(a => a.repo === d.repo.path).map(a => ({
       ...taskRow(s, ctx, d, a.record, '진행 중', { value: Math.max(0, (ctx.now - Date.parse(a.record.dispatches[0]?.at ?? '')) / 60_000) }),
       ...(a.reading ? { tokens: missing(READING), cost: missing(READING), limit_share: missing(READING) } : {}),
-      key: a.active.launch.dispatch, title: a.active.launch.branch || a.active.launch.task || a.active.launch.dispatch, pr: null }))
+      key: a.active.launch.dispatch, title: specTitle(a.active) ?? (a.active.launch.branch || a.active.launch.task || a.active.launch.dispatch), pr: null as number | null }))
     const done = d.records.filter(r => within(endOf(r), current)).sort((a, b) => endOf(b) - endOf(a))
       .map(r => taskRow(s, ctx, d, r, r.outcome === 'merged' ? '머지' : '닫힘', minutesOf(r)))
     const cost = sumValues(done.map(t => t.cost))
