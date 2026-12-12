@@ -37,11 +37,10 @@ import {
   answerVerdict, askProblems, bodyHash, FALLBACK_TEXT, formatRelay, nextSeq, questionVerdict, relayId, resendAction, WAIT_ASKED, WAIT_UNREACHABLE,
   type AckMessage, type AckResult, type AnswerMessage, type ClosedBy, type ClosedMessage, type PullMessage, type QuestionMessage, type RelayKind, type RelayMessage,
 } from '../core/relay.ts'
-import type { Env } from '../board/board-handoff.ts'
 import { previewSha, updateApprovals } from './approvals.ts'
 import { BOARD_BIN, readBoard } from './board.ts'
 import { issueTitle, parseIssueUrl } from './claims.ts'
-import { lockFile, readRecord, readRecords, recordedAtOf, writeRecord, type HandoffRecord, type Peer } from './handoff-records.ts'
+import { lockFile, readRecord, readRecords, recordedAtOf, writeRecord, type Env, type HandoffRecord, type Peer } from './handoff-records.ts'
 import { unattended } from './machine-config.ts'
 import { orcaJson } from './orca.ts'
 import { pathOf } from './paths.ts'
@@ -386,7 +385,7 @@ function receiveQuestion(env: Env, m: QuestionMessage, input: Incoming): Outcome
     : { version: 1, id: m.id, role: 'relay', handoff: m.handoff, issue: m.issue, peer: input.peer.id, kind: m.kind, rev: m.rev, body: m.body, hash: m.hash, title, state: 'open', updatedAt: '' }
   for (const key of ['answer', 'answerHash', 'answerType', 'answeredBy', 'answerSentAt', 'answerRetriedAt', 'answerAckedAt', 'answerNoticedAt', 'blocked', 'resendDue'] as const) delete next[key]
   try {
-    cardAdd(env.repo, next, environment, input.runId, verdict === 'revise')
+    cardAdd(env.repo, next, environment, input.runId, verdict === 'newer')
   } catch (e) {
     return { outcome: 'retry', lines: [`RELAY-WAIT ${m.id} 승인 카드를 올리지 못해 받음을 보내지 않았다: ${oneLine((e as Error).message)}. 다음 --sync 에서 다시 본다`] }
   }

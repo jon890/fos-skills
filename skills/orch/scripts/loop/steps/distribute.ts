@@ -8,6 +8,7 @@
 //     장부 끝내기, 맡음 확인, 이슈 만들기는 모두 GitHub 조회라 다음 틱으로 미룬다.
 //     실패는 출처 distribute 의 오류 줄로 알린다(errors.ts 머리 주석의 「오류 줄 억제」).
 import { distributeTick, relaySyncTick, type Notice } from '../../lib/distribute.ts'
+import { ghTickOffline } from '../../lib/gh-tick.ts'
 import { sendNotice } from '../../lib/run-notice.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
@@ -18,6 +19,7 @@ export type DistributeDeps = { tick?: typeof distributeTick; relay?: typeof rela
 export async function distributeStep(ctx: StepContext, _state: StepState, deps: DistributeDeps = {}): Promise<StepResult> {
   if (!ctx.primary) return {}
   const { report, errors } = reporter(ctx)
+  const offline = deps.offline ?? ghTickOffline()
   const tell = (notices: Notice[]) => {
     for (const notice of notices) {
       log(`${notice.kind} ${notice.text}`)
@@ -30,8 +32,8 @@ export async function distributeStep(ctx: StepContext, _state: StepState, deps: 
     }
   }
   try {
-    tell(await (deps.relay ?? relaySyncTick)(ctx.repo, ctx.primary, { offline: deps.offline === true }, log))
-    if (!deps.offline) tell(await (deps.tick ?? distributeTick)(ctx.repo, ctx.primary, {}, log))
+    tell(await (deps.relay ?? relaySyncTick)(ctx.repo, ctx.primary, { offline }, log))
+    if (!offline) tell(await (deps.tick ?? distributeTick)(ctx.repo, ctx.primary, {}, log))
     if (Object.keys(ctx.previous).some((key) => key === 'distribute' || key.startsWith('distribute@'))) report('distribute', null)
   } catch (e) {
     report('distribute', oneLine(e))

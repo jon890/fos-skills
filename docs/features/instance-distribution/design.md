@@ -64,7 +64,7 @@ PR2 는 [이슈 추적](../issue-tracking/design.md)의 `lib/issues.ts`(이슈 �
 | `core/decision-blocks.ts`(PR4, `worker/worker-ask.ts` 에서 옮김) | 결정 블록 나누기, 형식 검사, 답 줄 대조(`MISSING`). `worker-ask` 와 `orch relay` 가 함께 쓴다 |
 | `lib/relay-records.ts`(PR4, 새 모듈) | 질문 기록 `state/relay/<질문 번호>.json` 의 읽기와 쓰기. 잠금은 인계 기록과 같은 `lockFile(repo)` 를 쓴다 |
 | `lib/relay.ts`(PR4, 새 모듈) | 질문 보내기, 답 보내기, 닫기, 받은 메시지 처리, 틱마다의 다시 보내기(`relayTick`)와 루프 자리(`relaySyncTick`). 메시지는 `board-handoff.ts` 와 같은 `orchestration send --on` 으로, 카드는 `lib/approvals.ts` 로 보낸다. worker 에게 답을 전할 때는 잠금을 푼 뒤 `orch worker send` 를 프로세스로 부른다 |
-| `relay/relay.ts`(PR4, 새 명령), `lib/commands.ts` | `orch relay` 의 `ask`, `answer`, `close`, `show`, `status` 인자와 출력 |
+| `relay/orch-relay.ts`(PR4, 새 명령), `lib/commands.ts` | `orch relay` 의 `ask`, `answer`, `close`, `show`, `status` 인자와 출력 |
 | `board/board-handoff.ts`, `lib/handoff-records.ts`(PR4) | `--sync` 가 질문 전달 제목(`[orch 질문]`, `[orch 답]`, `[orch 받음]`, `[orch 질문 닫힘]`)을 `lib/relay.ts` 로 넘기고, 새 제목 `[orch 가져오기]` 를 처리한다. `--pull` 송신을 더하고, `--return` 은 가져오기 요청을 받은 기능에만 허용한다. 주소를 바꿀 때 그 상대의 끝나지 않은 질문 기록을 다시 보낼 대상으로 표시한다 |
 | `core/distribute.ts`, `lib/distribute.ts`(PR4) | 사람 없는 인스턴스의 단계 조건을 지우고, 받은 기록이 있는 기능은 되돌아온 기능이어도 넘기지 않는다. `--sync` 와 주소 변경 알림은 `relaySyncTick` 이 먼저 부르므로 `distributeTick` 에서 뺀다. 장부 다시 만들기는 `relaySyncTick` 으로 옮긴다 |
 | `cleanup/steps/state.ts`, `lib/questions.ts`(PR4) | 정기 정리 대상에 `state/relay/` 를 더한다. 질문 전달로 넘긴 worker 질문은 기존 `dismissQuestion` 으로 닫는다(코드 변경 없이 부른다) |
@@ -442,7 +442,7 @@ PR2 의 `distributeTick` 은 분배가 꺼졌거나 설정이 틀리면 `--sync`
 
 PR4 하나로 REQ12, REQ13, REQ18 의 변경과 REQ19 부터 REQ24 까지를 낸다. 코드 경로는 `skills/orch/scripts/` 기준이다.
 
-- 새 파일: `core/relay.ts`, `core/decision-blocks.ts`, `lib/relay-records.ts`, `lib/relay.ts`, `relay/relay.ts` 와 각 테스트.
+- 새 파일: `core/relay.ts`, `core/decision-blocks.ts`, `lib/relay-records.ts`, `lib/relay.ts`, `relay/orch-relay.ts` 와 각 테스트.
 - 고칠 코드: `board/board-handoff.ts`(질문 전달 제목 넘기기, `--pull`, `--return` 제한, 주소 변경 때 `resendDue`), `lib/handoff-records.ts`(가져오기 메시지 꼴, `pullRequestedAt`), `core/distribute.ts` 와 `lib/distribute.ts`(단계 조건 지우기, `received` 예외 지우기, `--sync` 조건, `relayTick` 부르기), `worker/worker-ask.ts`(결정 블록 함수를 새 core 모듈에서 읽기), `lib/commands.ts`(명령 등록), `loop/steps/distribute.ts`(`relaySyncTick` 을 먼저 부르고 GitHub 에 닿지 않는 틱에도 그것만 부르기), `cleanup/steps/state.ts`(`state/relay/` 정리). `worker/send-to-worker.ts` 와 `lib/questions.ts` 는 고치지 않고 프로세스와 기존 함수로 부른다.
 - 고칠 문서: `references/unattended.md`, `references/multi-mac.md`, `references/replying.md`, [두 맥 협업 설계](../multi-mac/design.md), [설정 스키마](../../data-schema.md), 그리고 이 설계를 절 이름으로 가리키는 머리 주석.
 - 밤사이 기록 코드(`orch night`, 아침 처리 훅, 루프 단계, doctor 줄)의 `machine.unattended` 멈춤은 밤사이 기록 구현이 먼저 머지됐을 때만 PR4 에 넣는다. 아니면 그 구현 PR 이 이 설계 DECISION29 를 따른다.

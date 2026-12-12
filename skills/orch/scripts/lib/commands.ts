@@ -224,22 +224,22 @@ const ROWS: Row[] = [
   { group: 'routing', verb: 'report', script: 'routing/routing-report.ts', context: ['repo'], usage: 'orch routing report [--repo DIR]... [--since YYYY-MM-DD] [--by-size | --compare] [--json | --full]' },
   // relay. 사람 없는 원격 인스턴스와 맥 사이의 질문 전달(docs/features/instance-distribution/design.md 「질문 전달(PR4)」)
   {
-    group: 'relay', verb: 'ask', script: 'relay/relay.ts', prepend: ['ask'], positional: { flag: '--item', repeat: false, what: '항목' }, context: ['repo', 'run'], required: [], runFrom: 'run-current',
+    group: 'relay', verb: 'ask', script: 'relay/orch-relay.ts', prepend: ['ask'], positional: { flag: '--item', repeat: false, what: '항목' }, context: ['repo', 'run'], required: [], runFrom: 'run-current',
     usage: 'orch relay ask <항목> [--kind decision|confirm] (--question <글> | --question-file <파일>) [--dispatch <d> --message <질문 id>] | orch relay ask <항목> --fallback | orch relay ask --revise <번호> --question <글>',
   },
   {
-    group: 'relay', verb: 'close', script: 'relay/relay.ts', prepend: ['close'], positional: { flag: '--id', repeat: false, required: true, what: '질문 번호' }, context: ['repo'],
+    group: 'relay', verb: 'close', script: 'relay/orch-relay.ts', prepend: ['close'], positional: { flag: '--id', repeat: false, required: true, what: '질문 번호' }, context: ['repo', 'run'], required: [],
     usage: 'orch relay close <번호> [--by session|worker] (--answer <글> | --answer-file <파일>)',
   },
   {
-    group: 'relay', verb: 'answer', script: 'relay/relay.ts', prepend: ['answer'], positional: { flag: '--id', repeat: false, required: true, what: '질문 번호' }, context: ['repo'],
+    group: 'relay', verb: 'answer', script: 'relay/orch-relay.ts', prepend: ['answer'], positional: { flag: '--id', repeat: false, required: true, what: '질문 번호' }, context: ['repo', 'run'], required: [],
     usage: 'orch relay answer <번호> (--answer <글> | --answer-file <파일>) [--followup] [--via chat|card]',
   },
   {
-    group: 'relay', verb: 'show', script: 'relay/relay.ts', prepend: ['show'], positional: { flag: '--id', repeat: false, required: true, what: '질문 번호' }, context: ['repo'],
+    group: 'relay', verb: 'show', script: 'relay/orch-relay.ts', prepend: ['show'], positional: { flag: '--id', repeat: false, required: true, what: '질문 번호' }, context: ['repo', 'run'], required: [],
     usage: 'orch relay show <번호> [--delivered]',
   },
-  { group: 'relay', verb: 'status', script: 'relay/relay.ts', prepend: ['status'], context: ['repo'], usage: 'orch relay status' },
+  { group: 'relay', verb: 'status', script: 'relay/orch-relay.ts', prepend: ['status'], context: ['repo', 'run'], required: [], usage: 'orch relay status' },
   // request(ADR-035). 보낸 Run 과 답한 Run 은 지금 코디네이터의 Run 이다. send 는 Run 이 없는 세션도 보낼 수 있다(답 알림만 없다)
   {
     group: 'request', verb: 'send', script: 'request/orch-request.ts', prepend: ['send'], context: ['repo', 'run'], required: [], runFrom: 'run-current', legacy: null,

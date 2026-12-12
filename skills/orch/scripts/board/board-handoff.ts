@@ -90,7 +90,7 @@ import { closeRelaysOfHandoff, deliverAnswer, handleRelayMessage, markResend, pu
 import {
   activeSend, ADDRESS_SUBJECT, finished, formatMessage, formatReturnFailed, lockFile, newHandoffId, parseAddress, parseMessage, parseReturnFailed, readRecord, readRecords, readSeen, recordedAtOf,
   remoteSender, removeRecord, RETURN_FAILED_SUBJECT, RETURN_REASONS, summaryProblem, writeRecord, writeSeen,
-  type HandoffMessage, type HandoffPrLink, type HandoffRecord, type Peer, type ReturnReason,
+  type Env, type HandoffMessage, type HandoffPrLink, type HandoffRecord, type Peer, type ReturnReason,
 } from '../lib/handoff-records.ts'
 import { adoptLinkedIssue, readIssues, repoKey } from '../lib/issues.ts'
 import { issueKey } from '../core/issue-text.ts'
@@ -113,7 +113,8 @@ let say = (line: string) => { process.stdout.write(line + '\n') }
 
 // peer 는 지금 다루는 상대다. 송신은 --on 으로 고르고, --sync 는 메시지를 보낸 상대나 기록의 상대로 바꿔 넣는다
 // devices 는 환경과 장치로 알아보는 상대(머신 정책 `match: "environment"`)의 id 와 장치 이름이다. 여기 없는 상대는 터미널 주소로 대조한다
-export type Env = { repo: string; board: string; peers: Peer[]; peer: Peer; selfId: string; devices: Map<string, string[]> }
+// 저장소 경계 설정과 이 맥의 문맥. 꼴은 lib/handoff-records.ts 가 소유한다(lib/relay.ts 도 쓴다)
+export type { Env }
 
 function registeredPeers(repo: string): Peer[] {
   const config = loadRepoConfig(repoConfigPath(repo))

@@ -286,6 +286,9 @@ export const RETURN_REASONS = {
   commit: '진행 중 커밋을 만들지 못했다',
   push: '진행 중 커밋을 push 하지 못했다',
 } as const
+// 인계와 질문 전달 명령이 다루는 저장소 문맥. peer 는 지금 다루는 상대이고, devices 는 환경과 장치로 알아보는 상대(머신 정책 match: "environment")의 id 와 장치 이름이다
+export type Env = { repo: string; board: string; peers: Peer[]; peer: Peer; selfId: string; devices: Map<string, string[]> }
+
 export type ReturnReason = keyof typeof RETURN_REASONS
 export type ReturnFailedMessage = { id: string; from: string; to: string; reason: ReturnReason }
 

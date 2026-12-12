@@ -8,7 +8,7 @@ import { readApprovals } from '../scripts/lib/approvals.ts'
 import { readRelays, type RelayRecord } from '../scripts/lib/relay-records.ts'
 import { BOARD, handedOver, rawBox, type Mac, type World } from './handoff-world.ts'
 
-export const RELAY = fileURLToPath(new URL('../scripts/relay/relay.ts', import.meta.url))
+export const RELAY = fileURLToPath(new URL('../scripts/relay/orch-relay.ts', import.meta.url))
 export const FAKE_SEND = fileURLToPath(new URL('./relay-fake-send.ts', import.meta.url))
 export const DECISION = '결정: 캐시 만료 시간\n배경: 오래 두면 낡은 값을 보인다\n선택지:\n- 1시간: 자주 새로 읽는다\n- 1일: 덜 읽는다\n권장: 1시간. 값이 자주 바뀐다'
 

@@ -147,13 +147,13 @@ export function parseRelay(subject: string, body: string): RelayMessage | null {
 export type RecordView = { rev: number; hash: string; state: 'open' | 'answered' | 'closed'; answeredBy?: string; answerHash?: string; followupHash?: string }
 
 // 맥이 받은 질문. new 새 기록, revise 같은 번호의 다음 버전, duplicate 같은 메시지(받음만 다시), stale 낮은 버전이나 같은 버전의 다른 본문, closed 닫힌 질문의 새 버전
-export type QuestionVerdict = 'new' | 'revise' | 'duplicate' | 'stale' | 'closed'
+export type QuestionVerdict = 'new' | 'newer' | 'duplicate' | 'stale' | 'closed'
 export function questionVerdict(record: RecordView | null, m: { rev: number; hash: string }): QuestionVerdict {
   if (!record) return 'new'
   if (m.rev < record.rev) return 'stale'
   if (m.rev === record.rev) return m.hash === record.hash ? 'duplicate' : 'stale'
   // 맥이 옛 버전에 답한(answered) 뒤 원격이 더 높은 버전을 보냈다. 원격은 그 답을 버전이 낮아 버렸으므로 다시 연다
-  return record.state === 'closed' ? 'closed' : 'revise'
+  return record.state === 'closed' ? 'closed' : 'newer'
 }
 
 // 원격이 받은 답. apply 적용, again 같은 맥 답이 다시 옴(applied 를 다시 보낸다), followup 되물음, followup-again 같은 되물음,

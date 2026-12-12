@@ -288,7 +288,7 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
     collect(state, await notifyUnacked(ctx, state))
     collect(state, await notifyFollowups(ctx, state))
     collect(state, await checkLaunchQueue(ctx, state))
-    collect(state, await distributeStep(ctx, state, { offline: ghTickOffline() }))
+    collect(state, await distributeStep(ctx, state))
     collect(state, await recordTestTimes(ctx, state))
     const { errors, ci, stalls } = state
     const result: TickResult = { tick_at: iso(), errors, open_prs: openNumbers(state.prs), ...(ci ? { ci } : {}), ...(stalls ? { stalls } : {}) }

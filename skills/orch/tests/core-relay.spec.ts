@@ -50,11 +50,11 @@ describe('받은 메시지 판정', () => {
   const rec = (extra: Record<string, unknown> = {}) => ({ rev: 2, hash: 'aaaaaaaaaaaa', state: 'open' as const, ...extra })
   test('맥이 받은 질문: 새 기록, 다음 버전, 같은 메시지, 낮은 버전, 닫힌 질문', () => {
     assert.equal(questionVerdict(null, { rev: 1, hash: 'x' }), 'new')
-    assert.equal(questionVerdict(rec(), { rev: 3, hash: 'b' }), 'revise')
+    assert.equal(questionVerdict(rec(), { rev: 3, hash: 'b' }), 'newer')
     assert.equal(questionVerdict(rec(), { rev: 2, hash: 'aaaaaaaaaaaa' }), 'duplicate')
     assert.equal(questionVerdict(rec(), { rev: 1, hash: 'c' }), 'stale')
     assert.equal(questionVerdict(rec({ state: 'closed' }), { rev: 3, hash: 'b' }), 'closed')
-    assert.equal(questionVerdict(rec({ state: 'answered' }), { rev: 3, hash: 'b' }), 'revise', '맥이 옛 버전에 답한 뒤 온 새 버전은 다시 연다')
+    assert.equal(questionVerdict(rec({ state: 'answered' }), { rev: 3, hash: 'b' }), 'newer', '맥이 옛 버전에 답한 뒤 온 새 버전은 다시 연다')
   })
 
   test('원격이 받은 답: 적용, 같은 답, 되물음, 이미 닫힘, 낮은 버전', () => {
