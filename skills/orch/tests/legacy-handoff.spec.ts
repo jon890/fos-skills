@@ -137,6 +137,16 @@ describe('옛 경로 거절', () => {
     assert.equal(legacyHandoffRefusal(unknown, root), `옛 handoff/ 는 더 읽지 않는다: ${unknown}. ${join(orch, 'from-workers')}/ 아래를 쓴다`)
   })
 
+  test('같은 옛 경로가 다시 생겨 두 번 옮겨졌으면 가장 최근에 옮긴 곳을 알린다', () => {
+    const body = make('handoff/pending/wt-a/body.md', '첫 본문')
+    migrate(true)
+    make('handoff/pending/wt-a/body.md', '새 본문')
+    migrate(true)
+    const latest = join(orch, 'from-workers/pending/wt-a/body.2.md')
+    assert.equal(readFileSync(latest, 'utf8'), '새 본문')
+    assert.equal(legacyHandoffRefusal(body, root), `옛 handoff/ 경로다: ${body}. 옮긴 곳: ${latest}`)
+  })
+
   test('새 폴더와 다른 폴더의 handoff 이름은 거절하지 않는다', () => {
     assert.equal(legacyHandoffRefusal(join(orch, 'from-workers/pending/wt-a/body.md'), root), null)
     assert.equal(legacyHandoffRefusal(join(root, 'docs/handoff/x.md'), root), null)

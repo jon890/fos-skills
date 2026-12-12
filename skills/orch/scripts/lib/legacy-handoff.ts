@@ -216,7 +216,8 @@ export function legacyHandoffRefusal(path: string, repo: string): string | null 
   const legacy = legacyDir(repo)
   const full = resolve(path)
   if (!within(full, legacy) && full !== legacy) return null
-  const move = readMoves(repo)?.moves.find((m) => m.from === full)
+  // 같은 옛 경로가 다시 생겨 두 번 옮겨졌으면 가장 최근 대응을 안내한다
+  const move = readMoves(repo)?.moves.findLast((m) => m.from === full)
   if (move) return move.trashed ? `옛 handoff/ 경로다: ${full}. 휴지통으로 옮겼다: ${move.to}` : `옛 handoff/ 경로다: ${full}. 옮긴 곳: ${move.to}`
   return `옛 handoff/ 는 더 읽지 않는다: ${full}. ${join(orchDir(repo), NAMES['from-workers'])}/ 아래를 쓴다`
 }
