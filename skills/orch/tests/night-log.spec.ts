@@ -1,0 +1,266 @@
+// 밤사이 기록(lib/night-log.ts, night/night-log.ts)의 06시 경계, 기록 꼴, add, check, morning 을 본다(스펙 REQ6~REQ10).
+// 임시 git 저장소의 .orch 와 가짜 홈을 쓴다. morning 은 함수로 불러 카드 추가 직후 끊김을 넣는다.
+
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import type { ApprovalFile } from '../scripts/core/approvals.ts'
+import { dueRecords, nightDate, parseRecord, readProgress, recordPath, renderRecord, summaryCardId } from '../scripts/lib/night-log.ts'
+import { addEntry, morning } from '../scripts/night/night-log.ts'
+
+const SCRIPT = fileURLToPath(new URL('../scripts/night/night-log.ts', import.meta.url))
+const LIB = fileURLToPath(new URL('../scripts/lib/night-log.ts', import.meta.url))
+
+let sandbox: string
+let repo: string
+let home: string
+let trash: string
+const savedOrchDir = process.env.ORCH_DIR
+
+function git(cwd: string, ...args: string[]) {
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', ...args], { cwd, stdio: 'pipe' })
+}
+
+beforeEach(() => {
+  sandbox = realpathSync(mkdtempSync(join(tmpdir(), 'night-log-')))
+  repo = join(sandbox, 'repo')
+  home = join(sandbox, 'home')
+  trash = join(sandbox, 'trash')
+  mkdirSync(repo)
+  mkdirSync(home)
+  git(repo, 'init', '-q')
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'init')
+  delete process.env.ORCH_DIR
+})
+afterEach(() => {
+  if (savedOrchDir === undefined) delete process.env.ORCH_DIR
+  else process.env.ORCH_DIR = savedOrchDir
+  rmSync(sandbox, { recursive: true, force: true })
+})
+
+function env(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  const e: NodeJS.ProcessEnv = { ...process.env, HOME: home, ORCH_MACHINE_CONFIG: join(home, 'machine.json'), ...extra }
+  delete e.ORCH_DIR
+  return e
+}
+
+function run(args: string[], extra: NodeJS.ProcessEnv = {}) {
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, ...args, '--repo', repo], { encoding: 'utf8', env: env(extra) })
+  return { code: done.status, stdout: done.stdout, stderr: done.stderr }
+}
+
+function writeRecord(date: string, body: { decided?: string[]; handled?: string[]; ask?: string[] }) {
+  const file = recordPath(repo, date)
+  mkdirSync(join(file, '..'), { recursive: true })
+  const items = (lines: string[] = []) => lines.map((line) => {
+    const [time, ...rest] = line.split(' ')
+    return { time, text: rest.join(' ') }
+  })
+  writeFileSync(file, renderRecord({ date, decided: items(body.decided), handled: items(body.handled), ask: items(body.ask) }))
+  return file
+}
+
+function approvals(): ApprovalFile {
+  const file = join(repo, '.orch', 'state', 'approvals.json')
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { seq: 0, entries: [] }
+}
+
+function runMorning(now: Date, afterCard?: (id: string) => void): string[] {
+  const lines: string[] = []
+  morning(repo, { run: 'R', now, trash, out: (line) => lines.push(line), afterCard })
+  return lines
+}
+
+// 기준 시각: 2026-12-12 09:00 한국 시간. 이때 처리할 기록은 2026-12-11 까지다
+const MORNING = new Date('2026-12-12T00:00:00Z')
+
+describe('날짜 경계', () => {
+  test('한국 시간 05:59 는 전날 기록, 06:00 은 그날 기록이다', () => {
+    assert.equal(nightDate(new Date('2026-12-11T20:59:00Z')), '2026-12-11')
+    assert.equal(nightDate(new Date('2026-12-11T21:00:00Z')), '2026-12-12')
+  })
+
+  test('머신 시간대가 UTC 여도 한국 시간 06시로 나눈다', () => {
+    const code = `import { nightDate } from ${JSON.stringify(LIB)}; console.log(nightDate(new Date('2026-12-11T20:59:00Z')), nightDate(new Date('2026-12-11T21:00:00Z')))`
+    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '--eval', code], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } })
+    assert.equal(done.status, 0, done.stderr)
+    assert.equal(done.stdout.trim(), '2026-12-11 2026-12-12')
+  })
+
+  test('오늘 날짜의 기록은 처리하지 않고 다음 날 06시 뒤에 처리한다', () => {
+    process.env.ORCH_DIR = join(repo, '.orch')
+    writeRecord('2026-12-12', { decided: ['01:00 오늘 것'] })
+    writeRecord('2026-12-11', { decided: ['23:00 어제 것'] })
+    assert.deepEqual(dueRecords(repo, MORNING).ok.map((r) => r.date), ['2026-12-11'])
+    assert.deepEqual(dueRecords(repo, new Date('2026-12-12T21:00:00Z')).ok.map((r) => r.date), ['2026-12-11', '2026-12-12'])
+  })
+})
+
+describe('기록 꼴과 add', () => {
+  test('add 는 세 절 꼴의 오늘 기록 파일에 한국 시각을 붙인 한 줄 항목을 덧붙인다', () => {
+    assert.equal(run(['add', '--section', 'decided', '--text', '리뷰 반영 PR 을 대신 머지했다']).code, 0)
+    const r = run(['add', '--section', 'ask', '--text', '배포 시각을 언제로 할까'])
+    assert.equal(r.code, 0, r.stderr)
+    const date = nightDate(new Date())
+    assert.match(r.stdout, new RegExp(`^NIGHT-ADDED ${date} ask .+/\\.orch/night-log/${date}\\.md\\n$`))
+    const parsed = parseRecord(readFileSync(join(repo, '.orch', 'night-log', `${date}.md`), 'utf8'), date)
+    assert.ok(parsed.ok)
+    assert.deepEqual(parsed.record.decided.map((i) => i.text), ['리뷰 반영 PR 을 대신 머지했다'])
+    assert.deepEqual(parsed.record.ask.map((i) => i.text), ['배포 시각을 언제로 할까'])
+    assert.match(parsed.record.ask[0].time, /^\d\d:\d\d$/)
+    assert.equal(run(['check']).stdout, `NIGHT-OK ${date}\n`)
+  })
+
+  test('꼴이 깨진 기록에는 쓰지 않고 이유를 내며 1 로 끝나고, check 도 1 로 알린다', () => {
+    const date = nightDate(new Date())
+    const file = join(repo, '.orch', 'night-log', `${date}.md`)
+    mkdirSync(join(file, '..'), { recursive: true })
+    writeFileSync(file, `# 밤사이 기록 ${date}\n\n## 대신 정한 결정\n\n아무 글\n`)
+    const r = run(['add', '--section', 'handled', '--text', '막힘을 풀었다'])
+    assert.equal(r.code, 1)
+    assert.match(r.stdout, /^NIGHT-BROKEN .+ 5번 줄: "- HH:MM <글>" 한 줄 항목이 아니다\n$/)
+    assert.equal(readFileSync(file, 'utf8'), `# 밤사이 기록 ${date}\n\n## 대신 정한 결정\n\n아무 글\n`)
+    assert.equal(run(['check']).code, 1)
+  })
+
+  test('절 순서가 틀리거나 절이 빠지면 깨진 기록이다', () => {
+    assert.match((parseRecord('# 밤사이 기록 2026-12-11\n## 처리한 알림과 막힘\n', '2026-12-11') as { reason: string }).reason, /대신 정한 결정/)
+    assert.match((parseRecord('# 밤사이 기록 2026-12-11\n## 대신 정한 결정\n## 처리한 알림과 막힘\n', '2026-12-11') as { reason: string }).reason, /아침에 물을 것" 절이 없다/)
+    assert.match((parseRecord('# 밤사이 기록 2026-12-10\n', '2026-12-11') as { reason: string }).reason, /첫 줄/)
+  })
+
+  test('줄바꿈이 든 글과 모르는 절은 사용법 오류 2 로 거절한다', () => {
+    assert.equal(run(['add', '--section', 'ask', '--text', '첫 줄\n둘째 줄']).code, 2)
+    assert.equal(run(['add', '--section', 'later', '--text', '글']).code, 2)
+    assert.equal(existsSync(join(repo, '.orch', 'night-log')), false)
+  })
+
+  test('사람 없는 원격 인스턴스에서는 add 가 세 절 모두 거절하고 morning 과 check 는 아무것도 하지 않는다', () => {
+    writeFileSync(join(home, 'machine.json'), JSON.stringify({ machine: { unattended: true } }))
+    for (const section of ['decided', 'handled', 'ask']) {
+      const r = run(['add', '--section', section, '--text', '글'])
+      assert.equal(r.code, 1)
+      assert.match(r.stdout, /^NIGHT-UNATTENDED /)
+    }
+    assert.equal(existsSync(join(repo, '.orch', 'night-log')), false)
+    const m = run(['morning', '--run', 'R'])
+    assert.equal(m.code, 0, m.stderr)
+    assert.match(m.stdout, /^NIGHT-UNATTENDED /)
+  })
+
+  test('addEntry 는 06시 전 시각의 항목을 전날 기록에 남긴다', () => {
+    process.env.ORCH_DIR = join(repo, '.orch')
+    const got = addEntry(repo, 'handled', 'CI 실패를 다시 돌렸다', new Date('2026-12-11T20:30:00Z'))
+    assert.equal(got.code, 0)
+    const parsed = parseRecord(readFileSync(recordPath(repo, '2026-12-11'), 'utf8'), '2026-12-11')
+    assert.ok(parsed.ok)
+    assert.deepEqual(parsed.record.handled, [{ time: '05:30', text: 'CI 실패를 다시 돌렸다' }])
+  })
+})
+
+describe('아침 처리', () => {
+  beforeEach(() => { process.env.ORCH_DIR = join(repo, '.orch') })
+
+  test('기록 셋을 요약 카드 하나에 날짜 순 절로 묶고, 물을 것마다 카드를 올린 뒤 기록 셋을 모두 휴지통으로 옮긴다', () => {
+    const files = [
+      writeRecord('2026-12-11', { decided: ['23:40 셋째 날 결정'], ask: ['02:30 셋째 날 질문'] }),
+      writeRecord('2026-12-09', { handled: ['01:12 첫날 알림'], ask: ['03:00 첫날 질문 하나', '04:00 첫날 질문 둘'] }),
+      writeRecord('2026-12-10', { decided: ['22:00 둘째 날 결정'] }),
+    ]
+    const lines = runMorning(MORNING)
+    const cards = approvals().entries
+    const summaries = cards.filter((c) => c.id.startsWith('night-summary-'))
+    assert.equal(summaries.length, 1)
+    assert.equal(summaries[0].id, summaryCardId(['2026-12-09', '2026-12-10', '2026-12-11']))
+    assert.equal(summaries[0].kind, 'spec')
+    assert.equal(summaries[0].then, '읽음 표시만 한다')
+    const body = readFileSync(summaries[0].preview!.path, 'utf8')
+    const order = ['## 2026-12-09', '## 2026-12-10', '## 2026-12-11'].map((h) => body.indexOf(h))
+    assert.ok(order.every((i, n) => i >= 0 && (n === 0 || i > order[n - 1])), body)
+    assert.match(summaries[0].preview!.path, /\.orch\/previews\/night-log-2026-12-12\/summary-[0-9a-f]{12}\.md$/)
+    const asks = cards.filter((c) => c.id.startsWith('night-ask-'))
+    assert.equal(asks.length, 3)
+    assert.ok(asks.every((c) => c.then === '고른 답으로 미뤄 둔 일을 이어 간다' && c.run === 'R'))
+    assert.equal(lines.filter((l) => l.startsWith('NIGHT-REPORT ')).length, 1)
+    assert.equal(lines.filter((l) => l.startsWith('NIGHT-ASK ')).length, 3)
+    assert.deepEqual(lines.filter((l) => l.startsWith('NIGHT-DONE ')).map((l) => l.split(' ')[1]), ['2026-12-09', '2026-12-10', '2026-12-11'])
+    for (const file of files) assert.equal(existsSync(file), false)
+    assert.deepEqual(readdirSync(trash).sort(), ['2026-12-09.md', '2026-12-10.md', '2026-12-11.md'])
+    assert.deepEqual(readProgress(repo).records, {})
+    assert.deepEqual(runMorning(MORNING), ['NIGHT-NONE'])
+  })
+
+  test('카드를 올린 뒤 진행 표시를 쓰기 전에 끊겨도 다시 돌리면 같은 카드와 요약 보고가 두 번 생기지 않고 남은 항목부터 이어 간다', () => {
+    writeRecord('2026-12-10', { decided: ['23:00 결정'], ask: ['02:00 질문 하나'] })
+    writeRecord('2026-12-11', { ask: ['03:00 질문 둘'] })
+    let calls = 0
+    assert.throws(() => runMorning(MORNING, () => { calls += 1; if (calls === 2) throw new Error('끊김') }), /끊김/)
+    const progress = readProgress(repo)
+    assert.equal(progress.pendingSummary, null)
+    assert.equal(Object.values(progress.records).filter((r) => r.summary).length, 2)
+    assert.equal(approvals().entries.filter((c) => c.id.startsWith('night-ask-')).length, 1)
+    const lines = runMorning(MORNING)
+    assert.equal(lines.filter((l) => l.startsWith('NIGHT-REPORT ')).length, 0)
+    assert.deepEqual(lines.filter((l) => l.startsWith('NIGHT-REPORTED ')), ['NIGHT-REPORTED 2026-12-10', 'NIGHT-REPORTED 2026-12-11'])
+    // 첫 실행은 질문 카드를 올린 직후 끊겨 NIGHT-ASK 를 내지 못했다. 다시 돌린 실행이 같은 카드를 돌려받고 두 질문을 한 번씩 알린다
+    assert.equal(lines.filter((l) => l.startsWith('NIGHT-ASK ')).length, 2, lines.join('\n'))
+    const cards = approvals().entries
+    assert.equal(cards.filter((c) => c.id.startsWith('night-summary-')).length, 1)
+    assert.equal(cards.filter((c) => c.id.startsWith('night-ask-')).length, 2)
+    assert.equal(lines.filter((l) => l.startsWith('NIGHT-DONE ')).length, 2)
+  })
+
+  test('요약 카드를 올린 직후 끊기면 다음 실행이 같은 묶음을 같은 카드로 끝내고 요약 보고를 한 번 낸다', () => {
+    writeRecord('2026-12-11', { decided: ['23:00 결정'] })
+    assert.throws(() => runMorning(MORNING, () => { throw new Error('끊김') }), /끊김/)
+    assert.deepEqual(readProgress(repo).pendingSummary?.dates, ['2026-12-11'])
+    writeRecord('2026-12-10', { handled: ['01:00 뒤늦게 고친 기록'] })
+    const lines = runMorning(MORNING)
+    const summaries = approvals().entries.filter((c) => c.id.startsWith('night-summary-'))
+    assert.deepEqual(summaries.map((c) => c.id), [summaryCardId(['2026-12-11']), summaryCardId(['2026-12-10'])])
+    assert.equal(lines.filter((l) => l.startsWith('NIGHT-REPORT ')).length, 2)
+    assert.equal(lines.filter((l) => l.startsWith('NIGHT-DONE ')).length, 2)
+  })
+
+  test('같은 날 두 번째 요약은 다른 카드와 다른 미리보기 파일로 올라가 첫 카드를 덮지 않는다', () => {
+    writeRecord('2026-12-10', { decided: ['23:00 첫 묶음'] })
+    runMorning(MORNING)
+    writeRecord('2026-12-11', { decided: ['23:30 둘째 묶음'] })
+    runMorning(new Date(MORNING.getTime() + 3600_000))
+    const summaries = approvals().entries.filter((c) => c.id.startsWith('night-summary-'))
+    assert.equal(summaries.length, 2)
+    assert.notEqual(summaries[0].preview!.path, summaries[1].preview!.path)
+    assert.match(readFileSync(summaries[0].preview!.path, 'utf8'), /첫 묶음/)
+  })
+
+  test('깨진 기록은 옮기지 않고 경로와 이유를 아침 처리 때마다 다시 알린다', () => {
+    const file = recordPath(repo, '2026-12-10')
+    mkdirSync(join(file, '..'), { recursive: true })
+    writeFileSync(file, '아무 글\n')
+    writeRecord('2026-12-11', { decided: ['23:00 결정'] })
+    const first = runMorning(MORNING)
+    assert.ok(first.includes(`NIGHT-BROKEN ${file} 1번 줄: 첫 줄이 "# 밤사이 기록 2026-12-10" 가 아니다`), first.join('\n'))
+    assert.equal(existsSync(file), true)
+    assert.deepEqual(runMorning(MORNING), [`NIGHT-BROKEN ${file} 1번 줄: 첫 줄이 "# 밤사이 기록 2026-12-10" 가 아니다`])
+    assert.equal(existsSync(file), true)
+  })
+
+  test('오늘 날짜의 기록만 있으면 처리할 것이 없다', () => {
+    writeRecord('2026-12-12', { ask: ['01:00 아직 아침이 아니다'] })
+    assert.deepEqual(runMorning(MORNING), ['NIGHT-NONE'])
+    assert.equal(approvals().entries.length, 0)
+  })
+})
+
+describe('명령 표', () => {
+  test('orch night add, check, morning 이 night/night-log.ts 로 풀린다', async () => {
+    const { COMMANDS } = await import('../scripts/lib/commands.ts')
+    const rows = COMMANDS.filter((c) => c.group === 'night').map((c) => [c.verb, c.script])
+    assert.deepEqual(rows, [['add', 'night/night-log.ts'], ['check', 'night/night-log.ts'], ['morning', 'night/night-log.ts']])
+  })
+})
+
