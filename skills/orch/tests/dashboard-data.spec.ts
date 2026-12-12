@@ -110,7 +110,7 @@ test('작업 목록은 저장소별로 진행 중인 작업과 기간 안의 끝
   assert.deepEqual(missingTokens.tokens, { value: null, reason: '토큰 기록 없음' })
   assert.deepEqual(missingTokens.cost, { value: null, reason: '토큰 기록 없음' })
   assert.equal(alpha.coordinator.turns, 1)
-  assert.deepEqual(alpha.total.coordinator_cost, { value: 10, missing: 0 })
+  assert.deepEqual(alpha.total.coordinator_cost, { value: 10, missing_turns: 0 })
   // 정리 전 머지된 작업(d-a-2)은 진행 중 목록에 다시 나오지 않는다
   assert.equal(alpha.active.length, 0)
   assert.equal(beta.active.length, 1)
@@ -118,6 +118,23 @@ test('작업 목록은 저장소별로 진행 중인 작업과 기간 안의 끝
   assert.equal(beta.done[0].status, '닫힘')
   assert.equal(beta.coordinator.status, '기록 없음')
   assert.deepEqual(alpha.done[0].models, ['claude claude-opus-5-5 medium'])
+})
+
+test('코디네이터 턴의 단가를 하나도 모르면 0 이 아니라 단가 없음이고 토큰 기록이 모두 없는 저장소 합계는 토큰 기록 없음이다', () => {
+  const c = { ...ctx(), prices: new Map() }
+  const alpha = tasksJson(snapshot(c), c, a, 'this-week')[0]
+  assert.deepEqual(alpha.coordinator.cost, { value: null, reason: '단가 없음' })
+  write(b, 'routing-log.jsonl', [record('test/beta', 9, new Date(weekStart(NOW) + 3600_000).toISOString(), { tokens: null, tokens_source: 'unavailable' },
+    [{ dispatch: 'd9', at: new Date(weekStart(NOW) + 1800_000).toISOString(), agent: 'claude', effective: opus, opened_pr: true, tokens: null }])])
+  const beta = tasksJson(snapshot(ctx()), ctx(), b, 'this-week')[0]
+  assert.deepEqual(beta.total.tokens, { value: null, reason: '토큰 기록 없음' })
+})
+
+test('등록을 지운 저장소는 다음 읽기에서 바로 빠진다', () => {
+  const c = { ...ctx(), memo: new Map() }
+  assert.equal(reposJson(snapshot(c)).length, 4)
+  process.env.ORCH_DASHBOARD_REPOS = a
+  assert.deepEqual(reposJson(snapshot(c)).map(r => r.name), ['alpha'])
 })
 
 test('작업 줄을 펼치면 처리 로그가 시각순이고 진행 중인 작업도 띄우기부터 보인다', () => {

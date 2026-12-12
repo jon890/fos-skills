@@ -66,7 +66,7 @@ function inRepo<T>(repo: Repo, fn: () => T): T {
   try { return fn() } finally { if (saved === undefined) delete process.env.ORCH_DIR; else process.env.ORCH_DIR = saved }
 }
 
-export function listRepos(home: string | null): Repo[] {
+export function listRepos(home: string | null, ctx?: Context): Repo[] {
   const fixed = process.env.ORCH_DASHBOARD_REPOS
   let rows: Array<{ path: string; name: string }>
   if (fixed !== undefined) rows = fixed.split('\n').map(s => s.trim()).filter(Boolean).map(p => ({ path: p, name: basename(p) }))
@@ -79,7 +79,8 @@ export function listRepos(home: string | null): Repo[] {
   const seen = new Set<string>()
   return rows.flatMap(r => {
     const exists = existsSync(r.path)
-    const path = exists ? real(mainCheckout(r.path)) : resolve(r.path)
+    // 등록 목록은 요청마다 다시 읽고(등록을 지우면 바로 빠진다), 주 checkout 풀이는 바뀌지 않아 기억한다
+    const path = exists ? remember(ctx?.memo, `checkout\t${r.path}`, Infinity, () => real(mainCheckout(r.path))) : resolve(r.path)
     if (seen.has(path)) return []
     seen.add(path)
     return [{ path, name: r.name, home: path === homeReal, exists }]
@@ -161,19 +162,18 @@ export type Context = { now: number; prices: Prices; home: string | null; coordi
   // 서버 수명 동안의 기억. 저장소 목록과 진행 중 작업의 세션 판독은 잠깐 기억해 새로고침마다 세션 파일 전체를 다시 훑지 않는다
   memo?: Map<string, { at: number; value: unknown }>; liveBudgetMs?: number }
 export const READING = '읽는 중'
-const REPOS_TTL_MS = 60_000
 const LIVE_TTL_MS = 120_000
-function remember<T>(ctx: Context, key: string, ttl: number, fn: () => T): T {
-  const got = ctx.memo?.get(key)
+function remember<T>(memo: Context['memo'], key: string, ttl: number, fn: () => T): T {
+  const got = memo?.get(key)
   if (got && Date.now() - got.at < ttl) return got.value as T
   const value = fn()
-  ctx.memo?.set(key, { at: Date.now(), value })
+  memo?.set(key, { at: Date.now(), value })
   return value
 }
 
 // 모든 등록 저장소를 한 번에 읽는다. 한도 비율은 모든 저장소 기록으로 나눈다
 export function snapshot(ctx: Context) {
-  const repos = remember(ctx, 'repos', REPOS_TTL_MS, () => listRepos(ctx.home))
+  const repos = listRepos(ctx.home, ctx)
   const data = repos.map(loadRepo)
   const cycles = Object.values(combineCycles(data.map(d => d.cycles)))
   const factor = data.find(d => d.factor !== null)?.factor ?? null
@@ -291,7 +291,9 @@ function coordinatorPart(ctx: Context, d: RepoData, range: Range, deadline: numb
   const tokens = addTokens(got.turns.map((t: Turn) => t.tokens)).tokens
   let cost = 0, noPrice = 0
   for (const t of got.turns) { const c = tokenCost(t.tokens, canonicalModel(t.model), ctx.prices); if (c.value === null) { if (c.reason === NO_PRICE) noPrice++ } else cost += c.value }
-  return { status: null, turns: got.turns.length, tokens, cost: { value: cost, missing: noPrice } }
+  // 단가를 아는 턴이 하나도 없으면 0 이 아니라 "단가 없음" 이다(REQ15). missing 은 단가 없는 턴 수다
+  const priced = got.turns.length - noPrice
+  return { status: null, turns: got.turns.length, tokens, cost: got.turns.length && !priced ? missing(NO_PRICE) : { value: cost, missing_turns: noPrice } }
 }
 
 export function tasksJson(s: Snapshot, ctx: Context, repo: string, period: Period, deadline = Date.now() + 10_000) {
@@ -310,7 +312,7 @@ export function tasksJson(s: Snapshot, ctx: Context, repo: string, period: Perio
     return {
       repo: d.repo.path, name: d.repo.name, status: d.hasRecords ? null : NO_RECORD, corrupt: d.corrupt, active, done, coordinator,
       total: { prs: done.length, cost: cost.value === null ? { ...missing(cost.reason!), missing: cost.missing } : { value: cost.value, missing: cost.missing },
-        tokens: { value: tokens.tokens, missing: tokens.missing }, merge_minutes_median: med === null ? missing(NO_RECORD) : { value: med },
+        tokens: done.length && tokens.missing === done.length ? missing(NO_TOKENS) : { value: tokens.tokens, missing: tokens.missing }, merge_minutes_median: med === null ? missing(NO_RECORD) : { value: med },
         coordinator_cost: coordinator.cost, coordinator_tokens: coordinator.tokens },
     }
   })

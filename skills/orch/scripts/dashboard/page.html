@@ -32,7 +32,7 @@
   h2 { font-size: 15px; margin: 22px 0 8px; } h2 .s { color: var(--mute); font-weight: 400; font-size: 12px; margin-left: 8px; }
   .note { color: var(--mute); font-size: 12px; margin: 6px 0 14px; }
   .tok { font-size: 12px; color: var(--mute); white-space: nowrap; }
-  .pill { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; background: #eef2f7; }
+  .pill { display: inline-block; white-space: nowrap; padding: 1px 8px; border-radius: 10px; font-size: 12px; background: #eef2f7; }
   .pill.live { background: #e5f4ea; color: #1d6b39; }
 </style>
 </head>
@@ -70,6 +70,7 @@ function show(v, fmt) {
   if (isMissing(v)) return why(v)
   if (typeof v === 'object' && 'value' in v) {
     const s = fmt(v.value)
+    if (v.missing_turns) return el('span', {}, s, el('span', { class: 'tok' }, ` (단가 없는 턴 ${v.missing_turns}개)`))
     return v.missing ? el('span', {}, s, el('span', { class: 'tok' }, ` (빠진 ${v.missing}건)`)) : s
   }
   return fmt(v)
@@ -166,7 +167,7 @@ async function tasks() {
       el('td', {}, '-'), el('td', {}, tokens(c.tokens)), el('td', { class: 'n' }, show(c.cost, usd)), el('td', {}, '-')))
     rows.push(el('tr', { class: 'total' }, el('td', {}, `합계 PR ${g.total.prs}건`), el('td', {}, ''), el('td', {}, ''), el('td', {}, ''),
       el('td', { class: 'n' }, show(g.total.merge_minutes_median, mins)), el('td', {}, el('div', {}, 'PR 작업 ', tokens(g.total.tokens)), el('div', {}, '코디네이터 ', tokens(g.total.coordinator_tokens))),
-      el('td', { class: 'n' }, el('div', {}, 'PR ', show(g.total.cost, usd)), el('div', {}, '코디 ', show(g.total.coordinator_cost, usd))), el('td', {}, '')))
+      el('td', { class: 'n' }, el('div', {}, 'PR ', show(g.total.cost, usd)), el('div', {}, '코디네이터 ', show(g.total.coordinator_cost, usd))), el('td', {}, '')))
     return [el('h2', {}, g.name, el('span', { class: 's' }, g.status ? g.status : `진행 중 ${g.active.length}건, 끝난 작업 ${g.done.length}건${g.corrupt ? `, 손상 줄 ${g.corrupt}개` : ''}`)), table(head, rows)]
   })
 }
