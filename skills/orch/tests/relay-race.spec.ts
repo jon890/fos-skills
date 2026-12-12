@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import { ok, rawBox, syncA, syncB } from './handoff-world.ts'
-import { ask, cards, DECISION, idOf, relay, relays, relayWorld, sent, subjects } from './relay-world.ts'
+import { ask, cards, DECISION, idOf, relay, relays, relayTick, relayWorld, sent, subjects } from './relay-world.ts'
 
 describe('질문 전달의 엇갈림', () => {
   test('원격 세션이 먼저 닫으면 맥의 늦은 답은 적용하지 않고 맥에 RELAY-LATE 를 낸다', () => {
@@ -110,5 +110,24 @@ describe('질문 전달의 엇갈림', () => {
     ok(syncB(w))
     assert.equal(relays(w.b)[0].state, 'answered')
     assert.equal(relays(w.b)[0].answer, '1주')
+  })
+
+  test('되물음의 받음을 최종 답을 보낸 뒤 늦게 읽어도 최종 답을 받은 것으로 적지 않고, 잃은 최종 답을 다시 보낸다', () => {
+    const w = relayWorld()
+    const id = idOf(ask(w).stdout)
+    ok(syncA(w))
+    ok(relay(w.a, 'answer', id, '--answer', '값이 얼마나 자주 바뀌나', '--followup'))
+    ok(syncB(w))
+    ok(relay(w.a, 'answer', id, '--answer', '1시간'))
+    // 최종 답 메시지를 잃는다. 맥은 되물음의 받음(result: open)만 읽는다
+    const box = rawBox(w)
+    const answers = box.messages.filter((m) => m.subject.startsWith('[orch 답] '))
+    writeFileSync(w.box, JSON.stringify({ ...box, messages: box.messages.filter((m) => m !== answers[answers.length - 1]) }))
+    ok(syncA(w))
+    assert.equal(relays(w.a)[0].answerAckedAt, undefined)
+    assert.ok(relayTick(w.a, 'run_a', 31).log.includes(`RELAY-RESENT ${id} 답`))
+    ok(syncB(w))
+    assert.equal(relays(w.b)[0].state, 'answered')
+    assert.equal(relays(w.b)[0].answer, '1시간')
   })
 })

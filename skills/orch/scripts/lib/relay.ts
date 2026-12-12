@@ -436,6 +436,8 @@ function receiveAck(env: Env, m: AckMessage, peer: Peer, messageId: string): Out
     }
   } else if (m.of === 'answer' && rec.role === 'relay') {
     if (m.rev < rec.rev) return { outcome: 'done', lines: [] }
+    // 받음 open 은 되물음에만 온다. 되물음 뒤 보낸 최종 답을 늦게 읽은 되물음의 받음으로 확인 처리하면 최종 답을 다시 보내지 않는다
+    if ((m.result === 'open') !== (rec.answerType === 'followup')) return { outcome: 'done', lines: [] }
     // 원격이 먼저 닫혀 맥의 답을 적용하지 않았다. 닫힘 알림이 먼저 왔어도 늦은 답이라는 사실은 한 번 알린다
     if (m.result === 'already-closed' && !rec.answerAckedAt) {
       rec.state = 'closed'
