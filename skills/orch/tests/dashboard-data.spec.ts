@@ -4,10 +4,11 @@ import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { candidatesJson, diagnosisJson, overviewJson, periodRange, reposJson, snapshot, taskLogJson, tasksJson, weekStart, type Context } from '../scripts/lib/dashboard-data.ts'
+import { candidatesJson, diagnosisJson, overviewJson, periodRange, reasonOf, reposJson, snapshot, taskLogJson, tasksJson, weekStart, type Context } from '../scripts/lib/dashboard-data.ts'
 import { createCoordinatorReader } from '../scripts/lib/coordinator-tokens.ts'
 import { claudeProjectName } from '../scripts/lib/tokens-claude.ts'
 import { createSessionFileReader } from '../scripts/lib/session-files.ts'
+import type { RoutingRecord } from '../scripts/lib/routing-log.ts'
 import type { Prices } from '../scripts/core/task-cost.ts'
 
 const KEYS = ['HOME', 'ORCH_DIR', 'ORCH_DASHBOARD_REPOS', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'ORCA_CLAUDE_PROFILES', 'ORCA_CODEX_ACCOUNTS', 'GROK_HOME', 'GIT_CEILING_DIRECTORIES']
@@ -272,4 +273,23 @@ test('모든 토큰과 비용 기록이 빠져도 작업 합계와 개요 평균
   assert.deepEqual(tasksJson(data, context, a, 'all')[0].total.tokens, missing)
   assert.deepEqual(overviewJson(data, context, a, 'all').cost_per_pr, missing)
   assert.deepEqual(overviewJson(data, context, a, 'all').cache_read_ratio, missing)
+})
+
+test('같은 계열의 다른 세대를 고른 이유는 작업 목록에 남고 같은 정식 모델의 별칭은 생략한다', () => {
+  const dispatches = [
+    { dispatch: 'older', at: new Date(NOW).toISOString(), agent: 'codex', model: 'gpt-6.1-sol', effort: 'low',
+      recommended: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'low' }, reason: '표에서 고른 세대' },
+    { dispatch: 'alias', at: new Date(NOW).toISOString(), agent: 'claude', model: 'opus', effort: '기본',
+      recommended: { agent: 'claude', model: 'claude-opus-5-5', effort: null }, reason: '별칭' },
+  ] as RoutingRecord['dispatches']
+  assert.equal(reasonOf(dispatches), '표에서 고른 세대 (띄울 때 1등: codex gpt-6.2-sol low)')
+})
+
+test('요청의 토큰 판독 예산을 다 쓰면 작업은 먼저 남기고 진행 중 작업과 코디네이터 토큰은 읽는 중으로 표시한다', () => {
+  const context = ctx()
+  const s = snapshot(context)
+  const groups = tasksJson(s, context, 'all', 'this-week', Date.now() - 1)
+  assert.ok(groups.find(x => x.repo === a)!.done.length)
+  assert.deepEqual(groups.find(x => x.repo === b)!.active[0].tokens, { value: null, reason: '읽는 중' })
+  assert.equal(groups.find(x => x.repo === a)!.coordinator.status, '읽는 중')
 })

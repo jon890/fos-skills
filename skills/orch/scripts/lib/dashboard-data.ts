@@ -195,9 +195,8 @@ export function snapshot(ctx: Context) {
   const data = repos.map(loadRepo)
   const cycles = Object.values(combineCycles(data.map(d => d.cycles)))
   const factor = data.find(d => d.factor !== null)?.factor ?? null
-  const readActive = () => {
+  const readActive = (budget: number) => {
     // 진행 중 작업의 세션은 필요한 탭에서만 읽는다. 한도를 넘긴 작업은 다음 스냅샷 때 이어 읽는다.
-    const budget = Date.now() + LIVE_TOKEN_BUDGET_MS
     return data.flatMap(d => d.active.map(a => activeRecord(d, a, ctx, budget, cycles as Cycle[])))
   }
   let activeRecords: ReturnType<typeof readActive> | undefined
@@ -206,7 +205,10 @@ export function snapshot(ctx: Context) {
   let recommendationShares: ReturnType<typeof limitShareBreakdown>['dispatches'] | undefined
   return {
     repos, data, cycles, factor,
-    get activeRecords() { return activeRecords ??= readActive() },
+    readActiveRecords(deadline = Date.now() + LIVE_TOKEN_BUDGET_MS) {
+      return activeRecords ??= readActive(deadline)
+    },
+    get activeRecords() { return this.readActiveRecords() },
     get shares() {
       return taskShares ??= limitShareBreakdown([...completed, ...this.activeRecords.map(a => a.record)], cycles, ctx.prices, factor).tasks
     },
@@ -233,7 +235,7 @@ function activeRecord(d: RepoData, a: Active, ctx: Context, budget: number, cycl
     const cuts = [...(agent ? resetCuts(cycles, agent, window.from, window.until) : []), ...accounts.map(x => Date.parse(x.at))]
     let tokens: Tokens | null = null
     let segments: ReturnType<typeof segmentsOf> | null = null
-    if (Date.now() > budget) reading = true
+    if (Date.now() >= budget) reading = true
     else {
       try { tokens = agent ? sessionTokens(agent, window, ctx.readSessionFile) : null } catch { tokens = null }
       try { segments = agent && tokens && cuts.length ? segmentsOf(agent, window, cuts, ctx.readSessionFile) : null } catch { segments = null }
@@ -386,6 +388,7 @@ function coordinatorPart(ctx: Context, d: RepoData, range: Range, deadline: numb
   if (!d.repo.exists) return { status: NO_RECORD, turns: 0, tokens: missing(NO_RECORD), cost: missing(NO_RECORD) }
   let got = ctx.coordinatorTurns?.get(d.repo.path)
   if (!got) {
+    if (Date.now() >= deadline) return { status: READING, turns: 0, tokens: missing(READING), cost: missing(READING) }
     got = ctx.coordinator.turns(d.repo.path, 0, ctx.now, deadline)
     if (!('reason' in got) || got.reason !== READING) ctx.coordinatorTurns?.set(d.repo.path, got)
   }
@@ -408,10 +411,9 @@ function specTitle(a: Active): string | null {
   return null
 }
 
-export function tasksJson(s: Snapshot, ctx: Context, repo: string, period: Period) {
+export function tasksJson(s: Snapshot, ctx: Context, repo: string, period: Period, deadline = Date.now() + LIVE_TOKEN_BUDGET_MS) {
   const { current } = periodRange(period, ctx.now)
-  const activeRecords = s.activeRecords
-  const deadline = Date.now() + LIVE_TOKEN_BUDGET_MS
+  const activeRecords = s.readActiveRecords(deadline)
   return pick(s, repo).map(d => {
     const active = activeRecords.filter(a => a.repo === d.repo.path).map(a => ({
       ...taskRow(s, ctx, d, a.record, '진행 중', { value: Math.max(0, (ctx.now - Date.parse(a.record.dispatches[0]?.at ?? '')) / 60_000) }),
