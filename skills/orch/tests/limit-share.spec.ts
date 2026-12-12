@@ -8,7 +8,7 @@ import { isRatioCycle, LIMIT_UNKNOWN, limitShares, resetCuts, type Cycle, type S
 import { NO_PRICE } from '../scripts/core/task-cost.ts'
 import { parseModelPrices } from '../scripts/lib/model-prices.ts'
 import { combineCycles, cycleKey, mergeReadings, readLimitCycles, recordLimitCycles } from '../scripts/lib/limit-cycles.ts'
-import { limitCyclesDue } from '../scripts/loop/steps/limit-cycles.ts'
+import { limitCyclesDue, markLimitCyclesAttempt } from '../scripts/loop/steps/limit-cycles.ts'
 
 const prices = parseModelPrices('## 단가\n| 모델 id | 입력 | 출력 | 캐시 읽기 | 캐시 쓰기 |\n| --- | --- | --- | --- | --- |\n| `claude-opus-5-5` | 1 | 0 | 0 | 0 |\n| `gpt-6.2-sol` | 1 | 0 | 0 | - |\n')
 const M = 1_000_000
@@ -112,4 +112,29 @@ test('상주 루프는 띄우기가 만든 기록이 있는 저장소에서만 �
   recordLimitCycles(dir, [{ provider: 'claude', account: 'acct-a', at, windows: [{ label: '주간', used: 1, resetsAt: at + 86400_000 }] }])
   assert.equal(limitCyclesDue(dir, at + 29 * 60_000), false)
   assert.equal(limitCyclesDue(dir, at + 30 * 60_000), true)
+})
+
+test('한도 판독이 모두 실패해 기록이 그대로여도 마지막 시도 30분 뒤에야 다시 읽는다', () => {
+  const at = Date.parse('2026-12-10T00:00:00Z')
+  recordLimitCycles(dir, [{ provider: 'claude', account: 'acct-a', at, windows: [{ label: '주간', used: 1, resetsAt: at + 86400_000 }] }])
+  markLimitCyclesAttempt(dir, at + 40 * 60_000)
+  assert.equal(limitCyclesDue(dir, at + 60 * 60_000), false)
+  assert.equal(limitCyclesDue(dir, at + 70 * 60_000), true)
+})
+
+test('월간 주기는 앞 주기 초기화 뒤부터 세어 31일 결제 기간의 첫날도 그 주기에 넣는다', () => {
+  const grok = (resets_at: string, max_used: number) => cycle({ provider: 'grok', limit: '월간', label: '월간', resets_at, max_used })
+  const cycles = [grok('2026-12-01T00:00:00.000Z', 10), grok('2027-01-01T00:00:00.000Z', 40)]
+  const first = task(1, { agent: 'grok', effective: { agent: 'grok', model: 'claude-opus-5-5' }, at: '2026-12-01T01:00:00Z' }, { merged_at: '2026-12-01T02:00:00Z' })
+  assert.deepEqual(limitShares([first], cycles, prices).get('test/a#1'), { value: 40 })
+  const short = [grok('2027-02-01T00:00:00.000Z', 20), grok('2027-03-01T00:00:00.000Z', 30)]
+  const late = task(2, { agent: 'grok', effective: { agent: 'grok', model: 'claude-opus-5-5' }, at: '2027-01-30T00:00:00Z' }, { merged_at: '2027-01-30T01:00:00Z' })
+  assert.deepEqual(limitShares([late], short, prices).get('test/a#2'), { value: 20 })
+})
+
+test('초기화 뒤 토큰을 쓰지 않은 조각은 새 주기 기록이 없어도 알려진 한도 비율을 지우지 않는다', () => {
+  const idle = task(1, { at: '2026-12-14T06:00:00Z', segments: [
+    { from: '2026-12-14T05:55:00Z', until: '2026-12-14T08:00:00.000Z', tokens: tokens(M) },
+    { from: '2026-12-14T08:00:00.000Z', until: '2026-12-14T09:00:00Z', tokens: tokens(0) }] }, { merged_at: '2026-12-14T09:00:00Z' })
+  assert.deepEqual(limitShares([idle], [cycle()], prices).get('test/a#1'), { value: 30 })
 })

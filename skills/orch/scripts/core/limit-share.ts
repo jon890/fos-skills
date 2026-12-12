@@ -3,12 +3,13 @@
 // 주기: 한도 주기 기록(lib/limit-cycles.ts)의 항목 하나. 비율에 쓰는 창은 Claude 의 `주간`, Codex 기본 한도의 `codex 주간`,
 //     Grok 이 준 주기(`주간`, `월간`)다. 모델 전용 창은 기록만 하고 쓰지 않는다(isRatioCycle).
 //     주기마다 늘어난 % 는 그 주기의 max_used 다. 주기는 초기화 직후 0 에서 시작하기 때문이다.
-// 조각: 작업의 비용을 주기에 넣는 단위. 시각 at 이 든 주기(초기화 시각 앞 한 주기 길이 안)에 넣는다.
+// 조각: 작업의 비용을 주기에 넣는 단위. 시각 at 이 든 주기(앞 주기의 초기화 뒤부터 이 주기의 초기화까지. 앞 주기 기록이 없으면 한 주기 길이)에 넣는다.
 //     dispatch 의 segments 가 있으면 조각마다, 없으면 dispatch 가 끝난 때 dispatch 토큰 전체, dispatch 토큰도 없는 옛 기록은 PR 을 연 dispatch 에 PR 토큰 전체다.
 //     계정은 dispatch 의 account 에서 시작해 accounts(이어 띄우기로 바뀐 시각) 를 따른다.
 //     계정 id 가 없는 옛 조각은 그 주기에 기록된 같은 제공자 계정이 하나일 때만 그 계정으로 본다. 둘 이상이거나 주기 기록이 없으면 "한도 모름" 이다.
 // 나누기: 주기 안 모든 작업 조각의 비용 합으로 주기의 max_used 를 나눠 조각마다 몫을 정한다. 작업의 비율은 조각 몫의 합이다.
 //     조각 하나라도 비용을 모르면(단가 없음, 토큰 기록 없음) 작업 비율은 그 이유로 비고, 그 조각은 주기 합에서 빠진다.
+//     비용이 0 인 조각은 주기를 찾지 못해도 "한도 모름" 으로 만들지 않는다.
 //     코디네이터 세션이 쓴 몫도 주기 증가 % 에 들어 있어 작업들에 나뉘어 얹힌다. 그래서 값이 조금 크게 나온다(COORDINATOR_NOTE).
 import { canonicalModel } from './model-names.ts'
 import { NO_PRICE, NO_TOKENS, recordTokens, tokenCost, type Prices, type Tokens } from './task-cost.ts'
@@ -19,7 +20,8 @@ export type Cycle = { provider: string; account: string; limit: string; label: s
 export type Share = { value: number } | { value: null; reason: typeof LIMIT_UNKNOWN | typeof NO_PRICE | typeof NO_TOKENS }
 
 const DAY = 86400_000
-const PERIOD: Record<string, number> = { 주간: 7 * DAY, 월간: 30 * DAY, 일간: DAY }
+// 앞 주기 기록이 없을 때 쓰는 주기 길이. 월간은 결제 기간이 28~31일이라 가장 긴 31일로 잡는다
+const PERIOD: Record<string, number> = { 주간: 7 * DAY, 월간: 31 * DAY, 일간: DAY }
 
 export function isRatioCycle(c: { provider: string; limit: string; label: string }): boolean {
   if (c.provider === 'claude') return c.limit === '주간'
@@ -76,11 +78,20 @@ function piecesOf(record: ShareRecord, prices: Prices, factor: number | null): P
   return opener ? [piece(opener, endOf(sorted.indexOf(opener)), recordTokens(record, factor))] : []
 }
 
-// 조각이 든 주기. 같은 제공자 비율 주기 가운데 (초기화 - 주기 길이, 초기화] 안이고 계정이 맞는 것
+// 주기의 시작. 같은 제공자, 계정, 한도의 바로 앞 주기 초기화 시각이 있으면 그 시각이고, 없으면 초기화 - 주기 길이다.
+// 월간 결제 기간이 30일이 아닐 때 첫날이 빠지거나 앞 주기와 겹치지 않게 하려는 것이다
+function cycleStart(cycles: Cycle[], c: Cycle): number {
+  const reset = Date.parse(c.resets_at)
+  const before = cycles.filter(o => o.provider === c.provider && o.account === c.account && o.limit === c.limit)
+    .map(o => Date.parse(o.resets_at)).filter(t => t < reset)
+  return before.length ? Math.max(...before) : reset - (PERIOD[c.label] ?? 7 * DAY)
+}
+
+// 조각이 든 주기. 같은 제공자 비율 주기 가운데 (주기 시작, 초기화] 안이고 계정이 맞는 것
 function cycleOf(cycles: Cycle[], p: Piece): Cycle | null {
   if (!p.provider || !Number.isFinite(p.at)) return null
   const covering = cycles.filter(c => c.provider === p.provider && isRatioCycle(c) &&
-    p.at <= Date.parse(c.resets_at) && p.at > Date.parse(c.resets_at) - (PERIOD[c.label] ?? 7 * DAY))
+    p.at <= Date.parse(c.resets_at) && p.at > cycleStart(cycles, c))
   if (p.account) return covering.find(c => c.account === p.account) ?? null
   const accounts = new Set(covering.map(c => c.account))
   return accounts.size === 1 ? covering[0] : null
@@ -98,6 +109,8 @@ export function limitShares(records: ShareRecord[], cycles: Cycle[], prices: Pri
     const prev = out.get(p.task)!
     if (prev.value === null) continue
     if (p.missing) { out.set(p.task, p.missing); continue }
+    // 토큰을 쓰지 않은 조각(초기화 뒤 머지만 기다린 구간)은 주기를 몰라도 몫이 0 이다
+    if (p.cost === 0) continue
     if (!cycle) { out.set(p.task, { value: null, reason: LIMIT_UNKNOWN }); continue }
     const total = totals.get(cycle) ?? 0
     out.set(p.task, { value: prev.value + (total > 0 ? cycle.max_used * p.cost! / total : 0) })
