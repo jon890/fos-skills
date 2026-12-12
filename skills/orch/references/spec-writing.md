@@ -249,3 +249,5 @@ worker 가 스킬을 쓰다 막힌 곳을 모으게 하려면 공통 지시서 �
 쌓인 후보를 다시 보는 주기와 판정 기준은 [`feedback-review.md`](feedback-review.md) 가 소유한다.
 
 worker 가 판단을 정한 일반 기술 개념을 공부 후보로 적게 하려면 「공부 후보 보고」 절을 남긴다. 표지가 빠지면 같은 `공통` 경고가 난다. 후보 기준과 글 쓰기로 넘기는 법은 [`study-candidates.md`](study-candidates.md) 가 소유한다.
+
+worker 가 팀이나 환경에서만 맞는 절차와 사실을 지식 후보로 적게 하려면 「지식 후보 보고」 절을 남긴다. 표지가 빠지면 같은 `공통` 경고가 난다. 적는 기준과 세 후보의 경계는 [`knowledge-candidates.md`](knowledge-candidates.md) 가 소유한다.

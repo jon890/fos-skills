@@ -13,7 +13,7 @@
 //        (resume 한 화면은 앞 대화의 한도 오류 줄이 다시 그려져 error 로 보일 수 있다)
 //     7. worker-start --task <T> --terminal <새> --worktree path:<W> --run <Run> 으로 같은 Task 에 잇는다.
 //        Task 가 failed, blocked 면 --retry-of <옛 dispatch> 를 붙인다
-//     8. launched-workers 기록(실행 설정 agent, model, effort 포함)을 쓰고, 보드의 옛 dispatch 줄을 새 dispatch 로 바꾼 뒤(lib/board-relink.ts) RESUMED 를 낸다. 요청 폴더를 지운다. 실패하면 진단을 위해 남긴다
+//     8. launched-workers 기록(실행 설정 agent, model, effort, 계정 포함)을 쓰고(계정이 바뀌었으면 state/account-switches.jsonl 에도 남긴다), 보드의 옛 dispatch 줄을 새 dispatch 로 바꾼 뒤(lib/board-relink.ts) RESUMED 를 낸다. 요청 폴더를 지운다. 실패하면 진단을 위해 남긴다
 // Run 은 옛 dispatch 의 runId 다. --run 을 주면 그 값과 같은지만 본다. 다른 Run 의 worker 를 지금 Run 으로 잇지 않는다.
 //
 // 실행 설정은 그 dispatch 의 launched-workers 기록(앞 resume 이 적은 것)을 먼저, 없으면 worker-show 의 launch.effective, requested 를 본다.
@@ -59,6 +59,8 @@ import { orchWord } from '../lib/commands.ts'
 import { real } from '../lib/fs.ts'
 import { mainCheckout } from '../lib/git.ts'
 import { readLaunch, recordLaunch } from '../lib/launched.ts'
+import { launchLimits } from '../lib/launch-limits.ts'
+import { recordAccountSwitch } from '../lib/account-switches.ts'
 import { admitLaunch } from '../lib/launch-queue.ts'
 import type { WorkerLease } from '../lib/machine-capacity.ts'
 import { relinkBoard } from '../lib/board-relink.ts'
@@ -423,9 +425,21 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     branch = [...worktreePaths(repo)].find(([, path]) => real(path) === target.worktree)?.[0] ?? null
     const spec = readLaunch(repo, dispatchId)?.spec ?? null
     if (!spec) emit('RESUME-WARN spec 기록 없음')
+    // 새 터미널은 지금 Orca 가 고른 계정으로 돈다. 앞 기록과 다르면 바뀐 때를 남긴다(smart-routing 설계 「계정 기록」)
+    const before = readLaunch(repo, dispatchId)?.account ?? null
+    let account = before
+    try {
+      const now = launchLimits(false, Date.now()).account(target.agent)
+      if (now && now !== before) {
+        recordAccountSwitch(repo, { at: new Date().toISOString(), dispatch: newDispatch, from: dispatchId, worktree: target.worktree, account: now })
+        account = now
+      }
+    } catch (error) {
+      emit(`RESUME-WARN 계정 바뀜을 기록하지 못했다: ${(error as Error).message}`)
+    }
     // 실행 설정을 옮겨 적어 이 dispatch 가 다시 멈췄을 때도 resume 할 수 있게 한다
     recordLaunch(repo, { ...readLaunch(repo, dispatchId), ...(readLaunch(repo, dispatchId)?.completion === 'none' ? { completion: 'none' as const } : {}), dispatch: newDispatch, task: target.task, terminal: fresh, worktree: target.worktree, branch, run: target.run, spec,
-      agent: target.agent, model: target.model, effort: target.effort })
+      agent: target.agent, model: target.model, effort: target.effort, ...(account ? { account } : {}) })
   } catch (error) {
     emit(`RESUME-WARN launched-workers 기록을 쓰지 못했다: ${(error as Error).message}`)
   }

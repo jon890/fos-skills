@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { tempDir } from '../../../modules/testkit/temp.ts'
-import { autoMergeConfig, type TrustedReviewBot } from '../scripts/core/auto-merge.ts'
+import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS, type TrustedReviewBot } from '../scripts/core/auto-merge.ts'
 import { ConfigError } from '../scripts/lib/config.ts'
 import type { BotReviewData } from '../scripts/lib/review-bot.ts'
 import { checkReadiness } from '../scripts/lib/merge-readiness.ts'
@@ -80,6 +80,11 @@ function finding(commit: string | undefined, id: string, resolved = true) {
   }
 }
 
+// 회차는 앞 영수증에 P1 지적이 있던 재리뷰만 센다. 앞 회차마다 고친 P1 스레드를 둔다
+function fixedP1(...commits: string[]) {
+  return commits.map((commit) => finding(commit, `F${commit[0]}`))
+}
+
 function data(parts: Partial<BotReviewData> = {}): BotReviewData {
   return { comments: [], reviews: [], reviewThreads: [], commits: COMMITS, ...parts }
 }
@@ -111,7 +116,8 @@ function ownPr(head: string): OwnPr {
   }
 }
 
-function harness(t: TestContext, maxRounds?: number, request = true) {
+// 이 파일의 회차 장면은 상한 4 로 짰다. 기본값(2)은 따로 본다
+function harness(t: TestContext, maxRounds: number | undefined = 4, request = true) {
   const repo = tempDir('review-round-', t)
   const fake = fakeBin(repo, 'gh', [{ code: 1, stderr: 'unexpected call' }])
   const previous = { GH: process.env.GH, ORCH_DIR: process.env.ORCH_DIR }
@@ -198,11 +204,24 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
         { author: BOT, createdAt: at(3), body: `리뷰했습니다\n\n**Reviewed commit:** \`${C3.slice(0, 10)}\`` },
       ],
       reviews: [review(C2, 2, 'CHANGES_REQUESTED'), review(C3, 4, 'PENDING')],
+      reviewThreads: fixedP1(C1),
     })
     const counted = reviewRounds(rows, bots())
     assert.equal(counted.rounds, 2)
     assert.equal(counted.commits.some((commit) => C1.startsWith(commit)), true)
     assert.equal(counted.commits.some((commit) => commit === C2), true)
+  })
+
+  test('P2 만 고친 push 나 지적 없는 push 뒤에 봇이 스스로 다시 돈 리뷰는 상한 회차에 세지 않고, P1 을 고친 뒤의 리뷰만 센다', () => {
+    const p2 = (commit: string) => ({ ...finding(commit, `P${commit[0]}`), comments: { nodes: [{ ...finding(commit, 'x').comments.nodes[0], body: '![P2 Badge] 다듬을 것' }] } })
+    const trusted = bots()
+    // C1 에 P2 만 있었고 C2, C3 은 봇이 push 마다 스스로 다시 돌았다
+    const autoRuns = data({ comments: [comment(C1, 1), comment(C2, 2), comment(C3, 3)], reviewThreads: [p2(C1)] })
+    assert.deepEqual([reviewRounds(autoRuns, trusted).rounds, reviewRounds(autoRuns, trusted).capped], [1, false])
+    assert.equal(judgeTrustedBotReviews(C4, autoRuns, trusted).ok, true)
+    // C1 의 P1 을 고친 C2 의 재리뷰는 센다. 기본 상한 2 에 닿는다
+    const fixedRun = data({ comments: [comment(C1, 1), comment(C2, 2)], reviewThreads: fixedP1(C1) })
+    assert.deepEqual([reviewRounds(fixedRun, trusted).rounds, reviewRounds(fixedRun, trusted).capped], [2, true])
   })
 
   test('마지막 커밋의 해결한 지적을 반영하지 않기로 하면 마지막 회차의 새 지적이 아니다', () => {
@@ -251,18 +270,18 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     const { arm, posts, ask, tick, trusted } = harness(t)
     const rows = data({
       comments: [comment(C1, 1), comment(C2, 2), comment(C3, 3), comment(C4, 4)],
-      reviewThreads: [finding(C4, 'T4')],
+      reviewThreads: [...fixedP1(C1, C2, C3), finding(C4, 'T4')],
     })
     arm(C5, rows)
     assert.deepEqual(ask(C5, 'loop'), { kind: 'capped', rounds: 4, limit: 4, judgment: true })
     assert.deepEqual(ask(C5, 'gate'), { kind: 'capped', rounds: 4, limit: 4, judgment: true })
-    const judged = judgeTrustedBotReviews(C5, rows, trusted)
+    const judged = judgeTrustedBotReviews(C5, rows, trusted, undefined, 4)
     assert.equal(judged.ok, false)
     if (!judged.ok) {
       assert.equal(judged.wait, '사람 판단 필요: 리뷰 4/4회차의 마지막 영수증에 새 지적이 있다')
       assert.equal(judged.pending, undefined)
     }
-    assert.equal(botRereviewAwaited(C5, rows, trusted), false)
+    assert.equal(botRereviewAwaited(C5, rows, trusted, undefined, 4), false)
     const wider = bots(5)
     assert.equal(botRereviewAwaited(C5, rows, wider, undefined, 5), true)
     const again = judgeTrustedBotReviews(C5, rows, wider, undefined, 5)
@@ -281,7 +300,7 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     const { arm, posts, ask } = harness(t, 5)
     const rows = data({
       comments: [comment(C1, 1), comment(C2, 2), comment(C3, 3), comment(C4, 4)],
-      reviewThreads: [finding(C4, 'T4')],
+      reviewThreads: [...fixedP1(C1, C2, C3), finding(C4, 'T4')],
       reactions: [{ content: 'EYES', reactor: BOT }],
     })
     arm(C5, rows)
@@ -293,9 +312,9 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
   test('상한 회차의 마지막 영수증에 새 지적이 있으면 사람 판단 필요로 자동 머지를 멈춘다', () => {
     const rows = data({
       comments: [comment(C1, 1), comment(C2, 2), comment(C3, 3), comment(C4, 4)],
-      reviewThreads: [finding(C4, 'T4')],
+      reviewThreads: [...fixedP1(C1, C2, C3), finding(C4, 'T4')],
     })
-    const judged = judgeTrustedBotReviews(C5, rows, bots())
+    const judged = judgeTrustedBotReviews(C5, rows, bots(), undefined, 4)
     assert.equal(judged.ok, false)
     if (!judged.ok) {
       assert.match(judged.wait, /^사람 판단 필요:/)
@@ -305,30 +324,32 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
 
   test('마지막 영수증이 깨끗하면 앞 영수증을 인정하고, 리뷰받지 않은 HEAD 의 지적만 있으면 사람 판단 필요로 막지 않는다', (t) => {
     const { arm, posts, ask, trusted } = harness(t)
-    const clean = data({ comments: [comment(C1, 1), comment(C2, 2), comment(C3, 3), comment(C4, 4)] })
+    const clean = data({ comments: [comment(C1, 1), comment(C2, 2), comment(C3, 3), comment(C4, 4)], reviewThreads: fixedP1(C1, C2, C3) })
     arm(C5, clean)
     assert.equal(ask(C5, 'loop').kind, 'skip')
-    const accepted = judgeTrustedBotReviews(C5, clean, trusted)
+    const accepted = judgeTrustedBotReviews(C5, clean, trusted, undefined, 4)
     assert.equal(accepted.ok, true)
-    const dirtyHead = data({ ...clean, reviewThreads: [finding(C5, 'T5')] })
+    const dirtyHead = data({ ...clean, reviewThreads: [...fixedP1(C1, C2, C3), finding(C5, 'T5')] })
     arm(C5, dirtyHead)
     assert.deepEqual(ask(C5, 'loop'), { kind: 'capped', rounds: 4, limit: 4, judgment: false })
     assert.deepEqual(ask(C5, 'gate'), { kind: 'capped', rounds: 4, limit: 4, judgment: false })
-    const judged = judgeTrustedBotReviews(C5, dirtyHead, trusted)
+    const judged = judgeTrustedBotReviews(C5, dirtyHead, trusted, undefined, 4)
     assert.equal(judged.ok, false)
     if (!judged.ok) assert.doesNotMatch(judged.wait, /사람 판단 필요/)
     assert.equal(posts().length, 0)
   })
 
-  test('max_rounds 를 바꾸면 상한이 바뀌고, 잘못된 값과 상한만 있는 설정은 거절하거나 리뷰 없음이다', () => {
-    const rows = data({ comments: [comment(C1, 1), comment(C2, 2)] })
+  test('max_rounds 를 바꾸면 상한이 바뀌고, 적지 않으면 기본 상한은 첫 리뷰 포함 2회이며, 잘못된 값과 상한만 있는 설정은 거절하거나 리뷰 없음이다', () => {
+    const rows = data({ comments: [comment(C1, 1), comment(C2, 2)], reviewThreads: fixedP1(C1) })
     assert.equal(reviewRounds(rows, bots(2), 2).capped, true)
     assert.equal(reviewRounds(rows, bots(), 4).capped, false)
     for (const value of [0, 1.5, -1, '4']) {
       assert.throws(() => autoMergeConfig({ queue: { auto_review: { max_rounds: value } } }), ConfigError)
     }
     assert.equal(autoMergeConfig({ queue: { auto_review: { max_rounds: 4 } } }).review, null)
-    assert.equal(autoMergeConfig({ queue: { auto_review: { review_checks: ['claude-review'] } } }).review?.maxRounds, 4)
+    assert.equal(autoMergeConfig({ queue: { auto_review: { review_checks: ['claude-review'] } } }).review?.maxRounds, 2)
+    assert.equal(DEFAULT_REVIEW_MAX_ROUNDS, 2)
+    assert.equal(reviewRounds(rows, bots()).capped, true)
   })
 
   test('짧은 출력은 REVIEW-CAP, REVIEW-CAP-EXCEEDED, REVIEW-CAP-ACK 를 남기고 시각 붙은 진행 줄은 버린다', () => {
@@ -344,8 +365,8 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
   })
 
   test('회차가 상한을 넘은 PR은 지적이 없어도 검사에 실패하고 이유가 있으면 통과한다', async (t) => {
-    const rows = data({ comments: [comment(C1, 1), comment(C2, 2), comment(C3, 3), comment(C4, 4), comment(C5, 5)] })
-    const blocked = judgeTrustedBotReviews(C5, rows, bots())
+    const rows = data({ comments: [comment(C1, 1), comment(C2, 2), comment(C3, 3), comment(C4, 4), comment(C5, 5)], reviewThreads: fixedP1(C1, C2, C3, C4) })
+    const blocked = judgeTrustedBotReviews(C5, rows, bots(), undefined, 4)
     assert.equal(blocked.ok, false)
     if (!blocked.ok) assert.equal(blocked.wait, '사람 판단 필요: 리뷰 5/4회차가 상한을 넘었다')
     const allowed = judgeTrustedBotReviews(C5, rows, bots(), undefined, 4, true)
@@ -380,7 +401,7 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     // 4/4회차에 지적이 나와 C5 에서 고치고 스레드를 닫았다. 재리뷰는 받지 않아 C5 에 영수증이 없다.
     const rows = data({
       comments: [comment(C1, 1), comment(C2, 2), comment(C3, 3), comment(C4, 4)],
-      reviewThreads: [finding(C4, 'T4')],
+      reviewThreads: [...fixedP1(C1, C2, C3), finding(C4, 'T4')],
     })
     const blocked = judgeTrustedBotReviews(C5, rows, bots(), undefined, 4)
     assert.equal(blocked.ok, false)
@@ -407,7 +428,7 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
   test('이유가 있어도 봇의 미해결 스레드는 막는다', () => {
     const rows = data({
       comments: [comment(C1, 1), comment(C2, 2), comment(C3, 3), comment(C4, 4), comment(C5, 5)],
-      reviewThreads: [finding(C5, 'T5', false)],
+      reviewThreads: [...fixedP1(C1, C2, C3, C4), finding(C5, 'T5', false)],
     })
     const judged = judgeTrustedBotReviews(C5, rows, bots(), undefined, 4, true)
     assert.equal(judged.ok, false)
@@ -458,7 +479,7 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     writeReviewConfig(repo, { trusted_bots: [{ ...BOT_SETTING, request_comment: '@codex review' }], max_rounds: 4 })
     const rows = data({
       comments: [comment(C1, 1), comment(C2, 2), comment(C3, 3), comment(C4, 4)],
-      reviewThreads: [finding(C4, 'T4')],
+      reviewThreads: [...fixedP1(C1, C2, C3), finding(C4, 'T4')],
     })
     fake.setRules([
       { args: ['pr', 'view'], stdout: JSON.stringify({ headRefOid: C5, url: 'https://github.test/o/r/pull/12' }) },

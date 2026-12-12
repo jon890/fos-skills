@@ -480,6 +480,11 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     enabled: zodCheck(bool, doc('true 면 이 맥에서 오래 기다린 기능을 다른 인스턴스로 넘긴다', value(false))),
     instances: zodCheck(z.array(z.string().min(1)).refine((ids) => new Set(ids).size === ids.length, 'distribute.instances 에 같은 id 가 두 번 있다'), doc('넘길 인스턴스 id 와 순서. 머신 설정 distribute.instances 의 id 다', none('머신 설정의 인스턴스를 그 순서대로 쓴다'))),
   },
+  // 읽는 쪽은 lib/knowledge.ts 다(docs/features/knowledge-candidates/design.md 의 「설정」)
+  knowledge: {
+    repo: zodCheck(z.string().trim().min(1, 'knowledge.repo 는 비지 않은 문자열이다'), doc('맥락 문서 저장소의 경로나 이름. orch request send --to 와 같은 값이다', none('지식 후보는 모으기만 하고 넘기지 않는다'))),
+    layers: zodCheck(z.array(z.string().trim().min(1)).min(1).refine((names) => new Set(names).size === names.length, 'knowledge.layers 에 같은 층이 두 번 있다'), doc('지식 후보에 적을 수 있는 층 이름 목록', none('층 값을 검사하지 않는다'))),
+  },
   // 키마다 짝 키(host, commands)에 통과하는 값을 채워 core/remote.ts 의 remoteSettings 로 판정한다. 둘이 함께 있는지는 짝 규칙이 본다
   remote: Object.fromEntries(
     REMOTE_KEYS.map((key) => [

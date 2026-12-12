@@ -204,7 +204,7 @@ import { homeOf, profilesRoot, selectedReadiness } from '../lib/claude-profile.t
 import { checkInstallPaths } from '../lib/install-record.ts'
 import { checkLaunchSettings } from '../lib/model-check.ts'
 import { claudeGeneration, codexGeneration, parseModel, pinnedCheck, readCodexModels, sameFamily, type Generation, type WorkerHome } from '../lib/model-generation.ts'
-import { claudeModelOf } from '../lib/session-tokens.ts'
+import { claudeModelOf } from '../lib/tokens-claude.ts'
 import { defaultBase, git, mainCheckout } from '../lib/git.ts'
 import { launchesAt, latestTaskLaunch, readLaunch, recordLaunch, type CandidateOverride, type Effective } from '../lib/launched.ts'
 import { closeTerminal, orca, orcaBin, repoRegistered, repoVisibility, repoVisibilityActions, withFull } from '../lib/orca.ts'
@@ -226,7 +226,8 @@ import { reviewPrOfSpec, verifyTargetOfSpec } from '../lib/review.ts'
 import { latestTerminal, launchHistory, recordHistory, specCounts } from '../lib/launch-history.ts'
 import { candidateOverrideOf, modelPolicies, pinnedSelection, riskyWord, selectionVerdict } from '../lib/selection.ts'
 import { limitRowOf, readSelectionTable } from '../lib/limit-table.ts'
-import { launchLimits } from '../lib/launch-limits.ts'
+import { launchLimits, type LimitReading } from '../lib/launch-limits.ts'
+import { recordLimitCycles } from '../lib/limit-cycles.ts'
 import { admitLaunch, deferLaunch, type LaunchRequest } from '../lib/launch-queue.ts'
 import type { WorkerLease } from '../lib/machine-capacity.ts'
 import { releaseRelaunch } from '../lib/relaunch-hold.ts'
@@ -739,6 +740,8 @@ export function selectionReject(specPath: string, passthru: string[], repo: stri
   return `지시서 ${selection.no}번 줄의 \`worker 선택:\` 과 띄우는 값이 다르다: ${mismatched.join('; ')}. 지시서를 고치거나 그 값으로 띄운다`
 }
 
+const accountField = (account: string | null): { account?: string } => account ? { account } : {}
+
 export type Decided = {
   reject: { text: string; code: number } | null
   warnings: string[]
@@ -746,6 +749,9 @@ export type Decided = {
   limitOverride: CandidateOverride | null
   generation: Generation | null
   accountsChanged: () => boolean
+  // 판정에서 읽은 한도(한도 주기 기록이 받는다)와 제공자의 선택 계정 id(smart-routing 설계 「계정 기록」)
+  limitReadings: () => LimitReading[]
+  accountOf: (agent: string | null) => string | null
 }
 
 function candidateOf(args: string[]): Candidate {
@@ -757,7 +763,7 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
   const warnings: string[] = []
   const notices: string[] = []
   const remote = remoteSelectorOf(passthru) !== null
-  const result: Decided = { reject: null, warnings, notices, limitOverride: null, generation: null, accountsChanged: () => false }
+  const result: Decided = { reject: null, warnings, notices, limitOverride: null, generation: null, accountsChanged: () => false, limitReadings: () => [], accountOf: () => null }
   if (passthru.includes('--terminal')) return result
   function reject(text: string, code: number): Decided {
     return { ...result, reject: { text, code } }
@@ -780,6 +786,8 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
   const now = Date.now()
   const usage = launchLimits(remote, now)
   result.accountsChanged = usage.changed
+  result.limitReadings = usage.readings
+  result.accountOf = (agent) => agent === 'claude' || agent === 'codex' || agent === 'grok' ? usage.account(agent) : null
   const codexHome = (agent: string | null) => !remote && agent === 'codex' ? usage.codexHome() : undefined
   type Prepared = Candidate & { generation: Generation | null }
   const prepare = (candidate: Candidate): Prepared => {
@@ -1399,6 +1407,9 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     out('PREFLIGHT-OK')
     return 0
   }
+  // 띄우기 판정에서 읽은 한도를 주기 기록에 더한다(lib/limit-cycles.ts). 실패해도 띄우기를 계속한다
+  try { recordLimitCycles(retryRepo, decided.limitReadings()) }
+  catch (e) { err(`LIMIT-CYCLES-FAIL ${(e as Error).message}`) }
 
   // 기능 이슈를 worker 시작 전에 만들거나 지시서의 이슈 줄로 붙이고 맡는다(lib/issues.ts, docs/features/issue-tracking/design.md 의 "띄우기의 순서").
   // 자동 만들기의 실패와 건너뜀은 알리고 지금처럼 띄운다. 맡음 거절과 지시서가 고른 이슈의 붙이기 실패만 멈춘다
@@ -1758,6 +1769,8 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       effort: reused ? inherited?.effort ?? null : common.effort,
       effective,
       experiment: experimentOf(text)?.name ?? null,
+      // 띄울 때 고른 계정 id. 시스템 기본 계정은 system-default 다. 모르면 칸을 두지 않는다. 같은 터미널을 다시 쓰면 앞 기록의 값이다
+      ...accountField(reused ? inherited?.account ?? null : decided.accountOf(common.agent)),
       ...(gate.acked ? { lint_ack: gate.acked } : {}),
     }
     try {

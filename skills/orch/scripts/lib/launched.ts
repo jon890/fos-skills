@@ -45,6 +45,8 @@ export type Launch = {
   branch?: string | null; dispatch: string; task?: string | null; terminal: string | null; worktree: string; run: string | null; spec?: string | null; lint_ack?: string | null
   agent?: string | null; model?: string | null; effort?: string | null
   effective?: Effective | null; experiment?: string | null
+  // 띄울 때 고른 계정 id(smart-routing 설계 「계정 기록」). 시스템 기본은 system-default, null 은 모름. 옛 기록에 없다
+  account?: string | null
 }
 
 const DIR = 'launched-workers'

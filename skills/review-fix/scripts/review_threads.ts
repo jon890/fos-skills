@@ -31,7 +31,7 @@
 //      내 pending 리뷰에 이번 답글이 아닌 초안 댓글이 있다(확인 뒤 --with-pending)
 //
 // `rounds` 는 한 리뷰어가 서로 다른 커밋에 남긴 리뷰를 라운드 하나로 센다. 첫 리뷰를 뺀 수가 재리뷰 횟수다.
-// 재리뷰가 --limit(기본 3)을 넘었는데 마지막 라운드에 미해결 P1, P2 가 있으면 `"ask":true` 를 낸다.
+// 재리뷰가 --limit(기본 1. 첫 리뷰 포함 2회)을 넘었는데 마지막 라운드에 미해결 P1, P2 가 있으면 `"ask":true` 를 낸다.
 // PR #833 에서 재리뷰마다 타당한 새 지적이 나와 여섯 번을 돌았다. 지적이 타당하면 worker 가 스스로 멈출 근거가 없어 횟수로 묻게 한다.
 // 등급은 스레드 첫 댓글의 첫 줄에서 `P1`, `P2` 낱말(봇 배지와 사람 표기 모두)을 찾아 정한다.
 //
@@ -104,7 +104,7 @@ const CARRIED_QUERY = `
 const DEFAULT_MARKER = '다음 PR'
 
 // 이 횟수까지의 재리뷰는 묻지 않는다. 사용자 결정(2026-12-10)
-export const DEFAULT_ROUND_LIMIT = 3
+export const DEFAULT_ROUND_LIMIT = 1
 
 const ROUNDS_QUERY = `
     query($owner:String!, $repo:String!, $num:Int!) {

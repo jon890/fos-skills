@@ -50,8 +50,11 @@
   - 리뷰와 검증 요청은 `orch worker report --body` 로 보낸다. status 는 코디네이터에게 가지 않는다.
   - 결과는 `review-fix` 로 반영한다.
 - PR 리뷰는 `review-fix` 로 반영하고, 그 스킬의 `skills/review-fix/references/finish.md` 에 있는 재리뷰 절에 따라 요청과 결과 확인을 마친다. <!-- orch-rule: review-once -->
+  - P1 을 고쳐 push 했을 때만 새 커밋에서 다시 리뷰받는다. P2 이하는 고치고 회신한 뒤 스레드를 해결만 한다. 머지 전 검사가 앞 리뷰로 통과시킨다.
+  - 문서만 바꾼 PR(바뀐 파일이 모두 Markdown)과 loop none 작은 고침은 첫 리뷰 한 번으로 끝내고 재리뷰를 요청하지 않는다(사용자 결정 2026-12-12).
+  - PR 범위 밖이거나 실제로 일어나기 어려운 가정의 P2 이하 지적은 고치지 않고 근거를 회신에 적어 스레드를 닫는다. P1 은 반영하지 않기로 한 결정 절차를 따른다. 필요하면 후속 후보로 보고한다. 범위 안 동작이 틀렸는지 판단하기 어려울 때만 ask 로 묻는다. 기준은 `skills/review-fix/references/severity.md` 가 정한다.
   - 재리뷰의 기본 범위는 앞 지적의 반영 여부와 그 뒤 바뀐 줄이다. 재리뷰를 요청하는 댓글에도 이 범위를 적는다. 전체를 다시 보는 재리뷰는 코디네이터가 지시서에 고를 때만 한다.
-  - 재리뷰 회차는 믿는 봇 영수증이 가리키는 서로 다른 커밋 수이고 상한은 `queue.auto_review.max_rounds`(기본 4, 첫 리뷰 포함)다. 상한에 닿으면 `orch queue review-request` 가 `REVIEW-CAP` 으로 요청을 막고, 마지막 회차에 새 지적이 있으면 고치지 않고 코디네이터에게 넘긴다. 상한 뒤 판단은 worker가 스스로 정하지 않는다. 코디네이터 답이 없으면 기다린다. 단, `orch config get queue.auto_review.on_cap` 이 `coordinator` 면 그 지적을 고치고 스레드를 해결한다. 재리뷰는 요청하지 않고, `orch queue gate` 가 `코디네이터 확인 필요` 로 멈추면 그 줄을 `orch worker report --body` 로 보낸다. 확인 댓글은 코디네이터가 단다.
+  - 재리뷰 회차는 믿는 봇 영수증이 가리키는 서로 다른 커밋 수이고 상한은 `queue.auto_review.max_rounds`(기본 2, 첫 리뷰 포함)다. 상한에 닿으면 `orch queue review-request` 가 `REVIEW-CAP` 으로 요청을 막고, 마지막 회차에 새 지적이 있으면 고치지 않고 코디네이터에게 넘긴다. 상한 뒤 판단은 worker가 스스로 정하지 않는다. 코디네이터 답이 없으면 기다린다. 단, `orch config get queue.auto_review.on_cap` 이 `coordinator` 면 그 지적을 고치고 스레드를 해결한다. 재리뷰는 요청하지 않고, `orch queue gate` 가 `코디네이터 확인 필요` 로 멈추면 그 줄을 `orch worker report --body` 로 보낸다. 확인 댓글은 코디네이터가 단다.
   - 새 비차단 제안은 ask 없이 다음에 다룬다고 회신하고 resolve 한다.
   - 회신 기준은 `skills/orch/references/replying.md` 를 따른다.
 - 지시서에서 사람에게 머지를 맡긴 경우를 빼고, 코디네이터가 PR 을 머지할 때까지 이 worker 가 맡는다.
@@ -233,3 +236,12 @@
 
 <!-- 이 절은 지우지 않는다. 빠지면 spec-lint 가 공통 경고를 낸다. 기준과 글 쓰기로 넘기는 법은 skills/orch/references/study-candidates.md 가 소유한다. -->
 - 판단을 바꾼 일반 기술 개념은 `orch study add` 로 기록하고, `worker_done` 에 후보 수와 slug 또는 「공부 후보 없음」을 적는다. <!-- orch-rule: study-candidates -->
+
+## 지식 후보 보고
+
+<!-- 이 절은 지우지 않는다. 빠지면 spec-lint 가 공통 경고를 낸다. 적는 기준과 세 후보의 경계는 skills/orch/references/knowledge-candidates.md 가 소유한다. -->
+- 특정 조직, 팀, 환경에서만 맞는 절차와 사실을 알게 되면 `orch knowledge add` 로 적고, `worker_done` 에 "지식 후보 N건" 또는 "지식 후보 없음"을 적는다. <!-- orch-rule: knowledge-candidates -->
+  - 일반 기술 개념은 공부 후보, 스킬과 orch 의 동작 문제는 스킬 개선 후보로 적는다. 한 발견이 둘에 걸리면 각 기준에 맞는 부분을 따로 적는다.
+  - 출처(링크, 메일 제목, 날짜가 적힌 담당자 확인)를 `--source` 로 함께 적는다. 출처가 없으면 보류로 남고 넘기지 않는다.
+  - 비밀값과 이메일 주소는 적지 않고, 사람 이름 대신 역할을 쓴다.
+  - 이 저장소 문서가 원본인 사실은 `--repo-doc <문서 경로>` 를 붙여 적는다.

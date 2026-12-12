@@ -177,6 +177,8 @@
 
 ### 비교 근거
 
+지금 쓰는 단가는 [`model-prices.md`](../../../skills/orch/references/model-prices.md) 의 단가표가 소유한다. 아래 값은 당시 조사 값으로 남긴다.
+
 비교 근거다(2026-10-01 공식 자료 조사, Claude 행은 2026-10-30 claude-api 스킬로 재확인, `gpt-6.1-sol` 과 `gpt-6-astra` 행은 2026-10-30 공식 문서와 `codex debug models`(codex-cli 0.166.0)로 확인, `gpt-6.1-terra` 행은 2026-10-28 확인. 값이 바뀌면 아래 출처에서 다시 확인한다).
 
 | 모델 | 모델 id | 공식 권장 용도 | 공식 effort 시작점 | 입력 / 출력 ($/1M 토큰) | 상대 속도 |

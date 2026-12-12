@@ -73,6 +73,7 @@ test('routing 절이 없으면 리뷰와 크기는 null이다', async () => {
   await recordRouting(f.dir, 7, 'merged')
   assert.equal(f.rows()[0].first_review, null)
   assert.equal(f.rows()[0].size_grade, null)
+  assert.equal(f.rows()[0].review_rounds, null)
 })
 
 test('브랜치 재사용과 종료 뒤 dispatch는 제외하고 PR 뒤 재시도는 포함한다', () => {
@@ -273,6 +274,36 @@ test('Claude 세션 기록의 usage 를 기간 안에서 message.id 별로 한 �
   assert.equal(row.tokens_source, 'session')
 })
 
+test('dispatch 마다 읽은 토큰과 판독 버전을 남기고 하나라도 못 읽으면 PR 합만 비운다', async () => {
+  writeFileSync(join(f.dir, '.orch/state/launch-history.jsonl'), '')
+  f.history(launch({ agent: 'claude', effective: { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' } }),
+    launch({ dispatch: 'ctx_b', at: '2026-11-06T01:30:00Z', agent: 'codex', effective: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' } }))
+  const u = { input_tokens: 2, output_tokens: 10, cache_read_input_tokens: 100, cache_creation_input_tokens: 5 }
+  f.claudeSession('/temp/worktree', [assistant('m1', '2026-11-06T01:05:00Z', u)])
+  await recordRouting(f.dir, 7, 'merged')
+  const row = f.rows()[0]
+  assert.equal(row.tokens_reader, 2)
+  assert.deepEqual(row.dispatches.map(d => [d.dispatch, d.tokens, d.tokens_source]), [
+    ['ctx_a', { input: 2, output: 10, cache_read: 100, cache_write: 5 }, 'session'], ['ctx_b', null, null]])
+  assert.equal(row.tokens, null)
+  assert.equal(row.tokens_source, 'unavailable')
+})
+
+test('dispatch 기간을 한도 초기화와 계정 바뀐 시각에서 나눠 조각마다 토큰을 남기고 계정을 옮긴다', async () => {
+  writeFileSync(join(f.dir, '.orch/state/launch-history.jsonl'), '')
+  f.history(launch({ agent: 'claude', account: 'acct-a', effective: { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' } }))
+  writeFileSync(join(f.dir, '.orch/state/limit-cycles.json'), JSON.stringify({ k: { provider: 'claude', account: 'acct-a', limit: '주간', label: '주간',
+    max_used: 10, first_at: '2026-11-06T00:00:00.000Z', last_at: '2026-11-06T00:00:00.000Z', resets_at: '2026-11-06T01:15:00.000Z' } }))
+  writeFileSync(join(f.dir, '.orch/state/account-switches.jsonl'), JSON.stringify({ at: '2026-11-06T01:30:00.000Z', dispatch: 'ctx_new', from: 'ctx_a', worktree: '/temp/worktree', account: 'acct-b' }) + '\n')
+  const u = { input_tokens: 1, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
+  f.claudeSession('/temp/worktree', [assistant('m1', '2026-11-06T01:05:00Z', u), assistant('m2', '2026-11-06T01:20:00Z', u), assistant('m3', '2026-11-06T01:40:00Z', u)])
+  await recordRouting(f.dir, 7, 'merged')
+  const d = f.rows()[0].dispatches[0]
+  assert.equal(d.account, 'acct-a')
+  assert.deepEqual(d.accounts, [{ at: '2026-11-06T01:30:00.000Z', account: 'acct-b' }])
+  assert.deepEqual(d.segments?.map(x => [x.until, x.tokens?.input]), [['2026-11-06T01:15:00.000Z', 1], ['2026-11-06T01:30:00.000Z', 1], [d.segments!.at(-1)!.until, 1]])
+})
+
 test('Codex 세션 기록의 마지막 누적값을 읽고 입력에서 캐시 읽기를 뺀다', async () => {
   f.codexSession('2026/11/06', codexRows('/temp/worktree', '2026-11-06T01:01:00Z', { input_tokens: 1000, cached_input_tokens: 900, output_tokens: 50 }))
   await recordRouting(f.dir, 7, 'merged')
@@ -352,6 +383,31 @@ test('리뷰 출처가 여럿이면 출처마다 남기고 가장 이른 것을 
   assert.equal(row.size_grade, 'B')
   assert.throws(() => reviewSources({ review_sources: [{ kind: 'badges' }] }))
   assert.throws(() => reviewSources({ review_sources: {} }))
+})
+
+test('같은 커밋에 두 번 받은 리뷰도 각각 한 회차로 세고 모든 출처를 합친다', async () => {
+  writeFileSync(join(f.dir, '.orch/config.json'), JSON.stringify({ routing: { review_author: 'review-bot', size_pattern: 'PR 크기 등급: \\**([A-D])',
+    review_sources: [{ author: 'codex[bot]', kind: 'badges' }] } }))
+  f.state.reviews = [{ id: 11, user: { login: 'codex[bot]' }, body: 'review', submitted_at: '2026-11-06T01:15:00Z', commit_id: 'head1' },
+    { id: 12, user: { login: 'codex[bot]' }, body: 'again', submitted_at: '2026-11-06T01:16:00Z', commit_id: 'head1' }]
+  f.state.comments.push({ user: { login: 'review-bot' }, body: '| P1 | P2 | P3 | P4 | P5 |\n| --- | --- | --- | --- | --- |\n| 0 | 0 | 0 | 0 | 0 |', created_at: '2026-11-06T01:45:00Z' },
+    { user: { login: 'review-bot' }, body: '표 없는 답글', created_at: '2026-11-06T01:46:00Z' })
+  f.save()
+  await recordRouting(f.dir, 7, 'merged')
+  const row = f.rows()[0]
+  assert.equal(row.review_rounds, 4)
+  assert.deepEqual(row.reviews, [
+    { source: 'codex[bot]', at: '2026-11-06T01:15:00Z', commit: 'head1' }, { source: 'codex[bot]', at: '2026-11-06T01:16:00Z', commit: 'head1' },
+    { source: 'review-bot', at: '2026-11-06T01:20:00Z', commit: null }, { source: 'review-bot', at: '2026-11-06T01:45:00Z', commit: null }])
+  assert.deepEqual(row.first_review, { P0: 0, P1: 0, P2: 0, P3: 0 })
+})
+
+test('리뷰 조회에 실패하거나 출처 설정이 없으면 리뷰 회차는 0 이 아니라 null 이다', async () => {
+  f.state.fail = '/reviews'
+  f.save()
+  await recordRouting(f.dir, 7, 'merged')
+  assert.equal(f.rows()[0].review_rounds, null)
+  assert.equal(f.rows()[0].reviews, null)
 })
 
 test('리뷰 봇과 무관하게 바뀐 줄, 파일, 모듈 수와 크기 구간을 남긴다', async () => {

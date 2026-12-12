@@ -37,7 +37,7 @@
 | REQ4 | 띄운 worker 기록에 에이전트, 모델, effort 가 남는다 | `launch-worker` 로 띄운 뒤 `state/launched-workers/<dispatch>.json` 에 요청한 `agent`, `model`, `effort` 와 `launch.effective` 값, 실험 이름(있으면)이 있다. 옛 기록은 그대로 읽힌다 |
 | REQ5 | 머지된 PR 과 머지 없이 닫힌 PR 마다 `<orch 루트>/state/routing-log.jsonl` 에 한 줄이 남는다 | 머지된 PR 은 마무리가 `outcome: merged` 로, 닫힌 PR 은 정리가 `outcome: closed` 로 PR 하나에 한 줄을 쓴다. 아래 「기록 항목」 의 키가 모두 있고 얻지 못한 값은 `null` 이다. 같은 PR 을 두 번 마무리하거나 정리해도 줄이 늘지 않는다 |
 | REQ6 | 지시서에 비교 실험 줄을 둘 수 있다 | DECISION7 꼴의 `experiment:` 줄이 있으면 `launch-worker` 가 같은 실험 이름으로 띄운 기록 수가 가장 적은 후보와 `worker 선택:` 을 대조해 다르면 거부하고 그 후보를 알린다(수가 같으면 줄에 적힌 순서가 앞인 후보). `worker 선택:` 이 후보 밖이거나 꼴이 틀리면 `spec-lint` 가 막는다. 실험 이름이 띄운 worker 기록과 `routing-log.jsonl` 에 남는다 |
-| REQ7 | 기록을 모아 지침 표를 다시 볼 수 있다 | 집계 명령이 저장소 여럿의 `routing-log.jsonl` 을 모델·effort·지침 행별로 모아(DECISION19) 다시 띄운 PR 비율, 표본 수, 준비 시간 중앙, 첫 리뷰 P1·P2, CI 실패, 질문 수, 토큰과 그때 가격표로 계산한 비용 추정을 낸다. `agent-selection.md` 의 「실측 기록」 절이 그 명령과 다시 보는 조건(지침 행마다 10건 또는 한 달)을 적는다 |
+| REQ7 | 기록을 모아 지침 표를 다시 볼 수 있다 | 집계 명령이 저장소 여럿의 `routing-log.jsonl` 을 모델, effort, 지침 행별로 모아(DECISION19) 다시 띄운 PR 비율, 표본 수, 준비 시간 중앙, 첫 리뷰 P1, P2, CI 실패, 질문 수, 토큰과 단가표(`skills/orch/references/model-prices.md`)로 계산한 비용 추정을 낸다. 단가표에 없는 모델의 비용은 "단가 없음" 이다. `agent-selection.md` 의 "실측 기록" 절이 그 명령과 다시 보는 조건(지침 행마다 10건 또는 한 달)을 적는다 |
 | REQ8 | 지시서가 고른 모델 표 행이 기계로 읽힌다 | `agent-selection.md` 모델 표의 행마다 id 가 있고, 새로 띄우는 지시서의 `worker 선택:` 줄에 「행: <id>」 가 없거나 표에 없는 id 면 `spec-lint` 가 `선택` 발견으로 막는다. 이미 떠 있는 worker 의 지시서(`--active`)는 보지 않는다 |
 
 ### 기록 항목
@@ -61,6 +61,11 @@
 | `outcome` | `merged` 또는 `closed` |
 | `tokens` | 입력, 출력, 캐시 읽기, 캐시 쓰기 토큰. 금액은 남기지 않는다(DECISION4) |
 | `tokens_source` | `tokens` 를 읽은 곳(`session`, `orca-usage`). `tokens` 가 `null` 이면 이유(`stale`, `unavailable`)라 보고서가 「모름」 과 「0」 을 가른다. 옛 기록에는 없다 |
+| `tokens_reader` | 토큰 판독 버전. 이 칸이 있으면 2 다. 없는 옛 기록의 Codex 세션 판독 토큰은 홈 중복 수로 나눠 읽는다([smart-routing 스펙](../smart-routing/spec.md) DECISION39) |
+| `dispatches[].tokens`, `dispatches[].tokens_source` | 그 dispatch 의 토큰과 읽은 곳. 세션 판독이 아니면 `null` 이다. 옛 기록에는 없다 |
+| `dispatches[].account`, `dispatches[].accounts` | 띄울 때 고른 계정 id(모르면 `null`)와, 이어 띄우기로 계정이 바뀐 시각 목록 `[{at, account}]` |
+| `dispatches[].segments` | 한도 초기화 시각과 계정이 바뀐 시각에서 dispatch 기간을 나눈 조각마다 `{from, until, tokens}` |
+| `review_rounds`, `reviews` | 설정한 리뷰 출처의 리뷰 수와 리뷰마다 `{source, at, commit}`. 같은 커밋에 두 번 받아도 둘이다. 읽지 못하면 `null` |
 
 메시지 본문, 질문 글, 지시서 본문은 남기지 않는다. 수와 시각만 남긴다.
 

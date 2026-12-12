@@ -1,7 +1,7 @@
 // 사용법: orch queue review-request <PR> [--repo DIR]
 //
 // 믿는 봇 리뷰의 재요청을 한 번 부른다. 회차는 영수증이 가리키는 서로 다른 커밋 수다(lib/review-bot.ts 의 reviewRounds).
-// 상한은 queue.auto_review.max_rounds 이고 기본 4 이며 첫 리뷰를 포함한다.
+// 상한은 queue.auto_review.max_rounds 이고 기본 2 이며 첫 리뷰를 포함한다.
 // 상한에 닿으면 요청하지 않고 REVIEW-CAP #<PR> <회차>/<상한> 을 낸다.
 // 회차가 상한을 넘으면 지적 여부와 관계없이 사람 판단 필요 줄을 내고 종료 코드 1 이다.
 // 상한과 같고 마지막 회차에 새 지적이 있으면 종료 코드 1 이다. 없으면 종료 코드 0 이다.
