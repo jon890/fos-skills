@@ -76,7 +76,21 @@ function command(bin: string, args: string[], cwd: string): string {
 // 셸의 GH_HOST 가 다른 호스트를 가리켜도 저장소 origin 의 호스트로 조회한다. GH_REPO 도 따르지 않는다.
 // origin 호스트를 읽지 못하면 gh 가 정하게 둔다.
 function originHost(repo: string): string | undefined {
-  try { return remoteHost(command('git', ['remote', 'get-url', 'origin'], repo)) } catch { return undefined }
+  let host: string | undefined
+  try { host = remoteHost(command('git', ['remote', 'get-url', 'origin'], repo)) } catch { return undefined }
+  return host && sshHostname(host, repo)
+}
+
+// origin 의 호스트가 ssh 별칭이면 gh 가 remote 를 풀 때처럼 `ssh -G` 의 hostname 으로 바꾼다.
+// 별칭을 그대로 GH_HOST 로 주면 gh 가 어느 remote 와도 맞추지 못해 조회가 실패한다.
+// *.github.com 은 gh 가 github.com 으로 보므로 그대로 둔다. ssh 를 부르지 못하면 받은 이름을 쓴다.
+export function sshHostname(host: string, cwd: string): string {
+  if (host === 'github.com' || host.endsWith('.github.com') || !/^[a-z\d][a-z\d._-]*$/i.test(host)) return host
+  try {
+    const resolved = command('ssh', ['-G', host], cwd).match(/^hostname (\S+)$/m)?.[1]
+    if (!resolved) return host
+    return resolved === 'github.com' || resolved.endsWith('.github.com') ? 'github.com' : resolved
+  } catch { return host }
 }
 
 export function prResult(repo: string, number: number): { state: 'merged' | 'closed' | 'open' | 'unknown'; sha?: string; error?: string } {
