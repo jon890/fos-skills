@@ -15,7 +15,8 @@
 //                      「보드」 발견(붙일 보드 항목을 정하지 못함)은 넘기지 못한다(1-1)
 //     --task           같은 Task 다시 띄우기. failed/blocked 는 --retry-of 를 함께 주고 ready 는 생략한다.
 //                      워크트리는 이전 이력에서 읽는다. 이력 도입 전 기록은 launched-workers 에서 읽는다
-//     --repo, --name   새 워크트리를 make-worktree 로 만든다. --base, --resume-remote 는 make-worktree 에 넘긴다
+//     --repo, --name   새 워크트리를 make-worktree 로 만든다. --base, --resume-remote 는 make-worktree 에 넘긴다.
+//                      지시서 브랜치가 origin 에 있는지와 --resume-remote 가 어긋나면 대기열에 넣기 전에 고칠 명령과 함께 거부한다
 //     --worktree       기존 워크트리(`path:` 접두를 받는다). 그 경로에 터미널이 남아 있으면 목록을 보이고 거부한다.
 //                      같은 워크트리에 이어 띄우면 앞 세션이 닫히지 않고 쌓인다. --terminal 로 이어 쓰는 터미널은 세지 않는다.
 //                      커밋 안 된 변경(`git status --porcelain --untracked-files=all`)이 있어도 목록을 보이고 거부한다.
@@ -237,7 +238,7 @@ import type { Candidate } from '../lib/spec.ts'
 import { reservedLine, reserveRequestsOf, withReservedBlock } from '../lib/spec-reserve.ts'
 import type { Reserved } from '../lib/spec-reserve.ts'
 import { noPrInstruction } from '../lib/completion.ts'
-import { artifactInstruction, autoStepNumberOf, boardIdOf, branchesOf, coordinatorCommandWarning, experimentOf, featureStagesOf, liveSpecPaths, SELECTION_FORMAT, selectionsOf, skipsPrReady } from '../lib/spec.ts'
+import { artifactInstruction, autoStepNumberOf, boardIdOf, branchesOf, coordinatorCommandWarning, experimentOf, featureStagesOf, launchBranch, liveSpecPaths, SELECTION_FORMAT, selectionsOf, skipsPrReady } from '../lib/spec.ts'
 import { recordStepLaunch } from '../lib/auto-advance.ts'
 import { workerSpecLine as copiedWorkerSpecLine } from '../lib/worker-spec-copy.ts'
 import { readSpecFrontmatter, specDiagnostics, specOutputPaths } from '../lib/spec-frontmatter.ts'
@@ -1265,6 +1266,36 @@ function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: stri
   }
 }
 
+// 원격 확인에 쓰는 시간. ssh 나 인증이 물으면 멈추지 않고 확인하지 못한 것으로 본다
+const REMOTE_CHECK_MS = 20_000
+
+// 새 워크트리를 만들 때 지시서 브랜치가 원격에 있는지와 --resume-remote 가 맞는지를 대기열에 넣기 전에 본다.
+// make-worktree 도 같은 거부를 하지만, 대기열에 들어간 뒤 루프가 띄울 때 나면 원인이 늦게 알림 끝에 묻힌다.
+// 원격을 읽지 못하거나 지시서 브랜치를 읽지 못하면 null 이다. 그때는 make-worktree 가 판정한다
+export function remoteBranchRefusal(repo: string, specText: string, resumeRemote: boolean, argv: string[]): string[] | null {
+  const found = launchBranch(specText)
+  if (!('branch' in found)) return null
+  const { branch } = found
+  const listed = git(repo, ['ls-remote', '--exit-code', '--heads', 'origin', `refs/heads/${branch}`], {
+    env: { GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || 'ssh -o BatchMode=yes' },
+    input: '',
+    timeoutMs: REMOTE_CHECK_MS,
+  })
+  // --exit-code 는 찾은 ref 가 없으면 2 다. 그 밖의 실패는 원격을 읽지 못한 것이다
+  if (listed.code !== 0 && listed.code !== 2) return null
+  const remoteExists = listed.code === 0
+  if (remoteExists === resumeRemote) return null
+  const split = argv.includes('--') ? argv.indexOf('--') : argv.length
+  const fixed = remoteExists
+    ? [...argv.slice(0, split), '--resume-remote', ...argv.slice(split)]
+    // 고유 접두(--resume-rem 처럼 lib/args.ts 가 받는 줄임)도 같은 옵션이라 함께 뺀다. -- 뒤 전달 인자는 그대로 둔다
+    : argv.filter((word, at) => at >= split || !(word.length > 2 && word.startsWith('--') && '--resume-remote'.startsWith(word)))
+  const reason = remoteExists
+    ? `원격 브랜치 origin/${branch} 가 이미 있는데 --resume-remote 가 없다. 그 브랜치를 이어 받으려면 --resume-remote 를 더한다`
+    : `이어 받을 원격 브랜치 origin/${branch} 가 없다. 새 브랜치로 시작하려면 --resume-remote 를 뺀다`
+  return [`거부: ${reason}. 대기열에 넣지 않았고 아무것도 만들지 않았다. 아래로 다시 띄운다`, `${orchWord()} worker launch ${fixed.map(shQuote).join(' ')}`]
+}
+
 async function executeMain(argv: string[], execute: typeof runAsync, admission: { lease?: WorkerLease }): Promise<number> {
   const a = parse(argv)
   if (a === 'help') {
@@ -1313,6 +1344,13 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   retryRepo = a.repo || mainCheckout(a.worktree.replace(/^path:/, '') || process.cwd())
   const mainGuard = guardWrite(retryRepo, 'worker launch', a.notMain, a.worktree ? { worktree: a.worktree.replace(/^path:/, '') } : {})
   if (mainGuard.code !== 0) return mainGuard.code
+  if (!a.worktree) {
+    const refusal = remoteBranchRefusal(retryRepo, readFileSync(a.spec, 'utf8'), a.resumeRemote, argv)
+    if (refusal) {
+      for (const line of refusal) err(line)
+      return 1
+    }
+  }
   // 이어하기 판단(sameSettings)과 선택 대조 전에 채워, 채운 값을 직접 준 값과 똑같이 다룬다
   const filledNotice = fillSelectionDefaults(a.spec, passthru)
   if (filledNotice) err(filledNotice)

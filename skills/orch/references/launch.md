@@ -76,6 +76,8 @@ orch worker launch --spec "$SPEC_FILE" --name "$NAME" --base "$BASE"
 지시서의 `브랜치:` 가 이미 origin 에 있으면 `--resume-remote` 를 더한다.
 새 워크트리를 그 원격 브랜치의 최신 커밋에서 만들고 upstream 을 연결한다.
 이 옵션을 빼면 기존처럼 원격 브랜치가 있는 작업을 거부한다.
+원격 브랜치가 있는지와 이 옵션이 어긋나면 `launch-worker` 가 대기열에 넣기 전에 바로 거부하고, 옵션을 고친 다시 띄우기 명령을 stderr 에 낸다.
+대기열에 들어간 뒤 실패한 띄우기는 루프가 `LAUNCH-WAIT-FAILED` 로 알리며, 거부 이유 줄을 알림 맨 앞에 둔다.
 로컬 브랜치나 경로가 있으면 덮어쓰지 않으며 기존 워크트리는 `--worktree` 로 이어 쓴다.
 
 ```bash

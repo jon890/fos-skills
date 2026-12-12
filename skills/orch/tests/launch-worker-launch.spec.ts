@@ -356,6 +356,56 @@ describe('띄우기', () => {
     assert.ok(lines('make')[0].includes('--resume-remote'))
   })
 
+  describe('원격 브랜치와 --resume-remote 의 어긋남', () => {
+    // origin 에 feat/a 를 둔 저장소를 만들고 지시서 브랜치를 branch 로 둔다
+    function projWithRemote(branch: string): string {
+      const origin = join(tmp, 'origin.git')
+      const proj = join(tmp, 'proj')
+      spawnSync('git', ['init', '-q', '--bare', origin], { env })
+      spawnSync('git', ['init', '-q', '-b', 'main', proj], { env })
+      spawnSync('git', ['-C', proj, 'commit', '-q', '--allow-empty', '-m', 'i'], { env })
+      spawnSync('git', ['-C', proj, 'remote', 'add', 'origin', origin], { env })
+      spawnSync('git', ['-C', proj, 'push', '-q', 'origin', 'HEAD:refs/heads/main', 'HEAD:refs/heads/feat/a'], { env })
+      writeFileSync(spec, `${readFileSync(spec, 'utf8')}브랜치: \`${branch}\`\n`)
+      return proj
+    }
+
+    test('원격에 이미 있는 브랜치를 --resume-remote 없이 띄우면 대기열에 넣기 전에 거부하고 고칠 명령을 보인다', () => {
+      const proj = projWithRemote('feat/a')
+      state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+      const r = launch(['--repo', proj, '--name', 'feat', '--', ...CODEX])
+      assert.equal(r.code, 1, both(r))
+      assert.match(r.stderr, /^거부: 원격 브랜치 origin\/feat\/a 가 이미 있는데 --resume-remote 가 없다/m)
+      assert.match(r.stderr, /worker launch --spec \S+ --repo \S+ --name feat --resume-remote -- /)
+      assert.doesNotMatch(r.stdout, /LAUNCH-QUEUED/)
+      assert.deepEqual(lines('make'), [])
+      assert.deepEqual(lines('orca orchestration worker-start'), [])
+    })
+
+    test('원격에 없는 브랜치를 --resume-remote 로 띄우면 바로 거부하고 옵션을 뺀 명령을 보인다', () => {
+      const proj = projWithRemote('feat/b')
+      state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+      const r = launch(['--repo', proj, '--name', 'feat', '--resume-remote', '--', ...CODEX])
+      assert.equal(r.code, 1, both(r))
+      assert.match(r.stderr, /^거부: 이어 받을 원격 브랜치 origin\/feat\/b 가 없다/m)
+      assert.match(r.stderr, /worker launch --spec \S+ --repo \S+ --name feat -- /)
+      assert.deepEqual(lines('make'), [])
+      // 줄여 쓴 옵션(--resume-rem)도 고친 명령에서 빠진다
+      const short = launch(['--repo', proj, '--name', 'feat', '--resume-rem', '--', ...CODEX])
+      assert.equal(short.code, 1, both(short))
+      assert.match(short.stderr, /worker launch --spec \S+ --repo \S+ --name feat -- /)
+      assert.doesNotMatch(short.stderr.split('\n')[1], /--resume-rem/)
+    })
+
+    test('원격 브랜치가 있고 --resume-remote 를 주면 그대로 워크트리 만들기로 간다', () => {
+      const proj = projWithRemote('feat/a')
+      state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+      const r = launch(['--repo', proj, '--name', 'feat', '--resume-remote', '--', ...CODEX])
+      assert.equal(r.code, 0, both(r))
+      assert.ok(lines('make')[0].includes('--resume-remote'))
+    })
+  })
+
   test('bash 와 zsh 에서 선택 옵션이 따로인 낱말로 간다', () => {
     // zsh 는 ${run:+--run "$run"} 를 나누지 않아 worker-start 가 Unknown flag --run run_x 로 실패한 일이 있다
     for (const shell of ['bash', 'zsh']) {

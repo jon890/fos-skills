@@ -7,6 +7,8 @@
 // 시도 기록        맥이 닫혀 시도하지 못해도 맨 앞 항목의 lastTry 를 고쳐 맥 공용 차례 등록부(lib/launch-turn.ts)에 이 저장소가 차례를 기다림을 알린다.
 // 인계 중인 기능    그 기능에 끝나지 않은 맥 사이 인계 기록(준비 표시 포함)이 있으면 띄우지 않고 LAUNCH-WAIT-HANDOFF 로 끝낸다(lib/handoff-hold.ts).
 // 30분 알림        LAUNCH-WAIT-LONG 둘째 줄에 막는 것(이 저장소의 앞 요청이나 마지막으로 뜨지 못한 이유)을 적는다.
+// 실패 알림        LAUNCH-WAIT-FAILED 는 거부 이유 줄(`거부: `, `REFUSED `, `...-REFUSED `)을 맨 앞에 두고 출력 끝을 그 뒤에 붙인다.
+//                  경고 줄로 끝나는 출력의 끝만 보이면 원인이 묻힌다.
 // 알림 방식        LAUNCH-WAIT-LONG 과 LAUNCH-WAIT-STARTED 는 DIGEST 로 모으고(lib/notice-digest.ts), 실패와 결과 모름은 바로 보낸다.
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -32,6 +34,19 @@ const RETRY_TIMEOUT_MS = 60 * 60_000
 const BATCH_MS = 5 * 60_000
 // 띄운 실행이 자리를 받았는지(선점했는지) 대기 목록을 다시 읽는 간격
 const CLAIM_POLL_MS = 500
+// 실패 알림 본문의 한도. 거부 이유 줄을 먼저 넣고 남은 자리에 출력 끝을 넣는다
+const FAILURE_TEXT_MAX = 4000
+const REASON_LINE = /^(?:거부: |REFUSED |[A-Z]+(?:-[A-Z]+)*-REFUSED )/
+
+// 띄우기 실패 알림 본문. 거부 이유 줄을 맨 앞에 둔다
+export function failureText(result: RunResult): string {
+  const output = [result.stdout.trim(), result.stderr.trim()].filter(Boolean).join('\n')
+  if (!output) return `종료 코드 ${result.code}`
+  const reasons = output.split('\n').filter((line) => REASON_LINE.test(line)).join('\n').slice(0, FAILURE_TEXT_MAX)
+  if (!reasons) return output.slice(-FAILURE_TEXT_MAX)
+  const room = FAILURE_TEXT_MAX - reasons.length - 2
+  return room > 0 ? `${reasons}\n\n${output.slice(-room)}` : reasons
+}
 const unknownOutcome = {
   kind: 'LAUNCH-WAIT-UNKNOWN',
   text: '앞 실행의 결과를 받지 못했다. worker 목록에서 시작 여부를 확인한다.',
@@ -111,7 +126,7 @@ export async function retryLaunchWaits(
     const verdict = result.stdout.split('\n').find((line) => /^(?:LAUNCHED|RESUMED|LAUNCH-WAITING-PERSON|STALLED-START) /.test(line))
     let outcome = {
       kind: verdict ? 'LAUNCH-WAIT-STARTED' : 'LAUNCH-WAIT-FAILED',
-      text: verdict ?? ([result.stdout.trim(), result.stderr.trim()].filter(Boolean).join('\n').slice(-4000) || `종료 코드 ${result.code}`),
+      text: verdict ?? failureText(result),
     }
     if (!verdict && result.timedOut && current.claimedAt !== undefined) outcome = unknownOutcome
     await settle(row, outcome)

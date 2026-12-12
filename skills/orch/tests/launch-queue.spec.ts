@@ -10,7 +10,7 @@ import { admitLaunch, deferLaunch, dropLaunchWait, dropLaunchWaitsOfItem, editLa
 import { reserveWorker } from '../scripts/lib/machine-capacity.ts'
 import { runAsync, scriptCommand } from '../scripts/lib/proc.ts'
 import { acquireQueueLock, releaseQueueLock } from '../scripts/lib/queue-lock.ts'
-import { retryLaunchWaits } from '../scripts/loop/steps/launch-queue.ts'
+import { failureText, retryLaunchWaits } from '../scripts/loop/steps/launch-queue.ts'
 
 let root: string
 let repo: string
@@ -331,4 +331,18 @@ test('다시 시도는 새 줄을 만들지 않고 이유를 갱신하고, 다�
   await assert.rejects(() => deferLaunch(repo, { ...request('replay'), args: ['다른 인자'] }), /띄울 수 없다/)
   assert.equal(process.env[REPLAY_ID], undefined)
   assert.equal(launchWaits(repo).length, 1)
+})
+
+test('대기 중 띄우기 실패 알림은 경고 줄 뒤에 묻힌 거부 이유 줄을 맨 앞에 둔다', () => {
+  const warnings = Array.from({ length: 200 }, (_, at) => `경고: 지시서 ${at}번 줄의 담당 경로가 없다`).join('\n')
+  const text = failureText({ code: 1, stdout: '', stderr: `거부: 원격 브랜치 origin/feat/a 가 이미 있다\n${warnings}`, timedOut: false })
+  assert.equal(text.split('\n')[0], '거부: 원격 브랜치 origin/feat/a 가 이미 있다')
+  assert.ok(text.length <= 4000, String(text.length))
+  // 출력 끝도 이어 붙여 앞뒤 사정을 함께 본다
+  assert.ok(text.endsWith('경고: 지시서 199번 줄의 담당 경로가 없다'), text.slice(-80))
+  // 짧은 출력의 판정 줄도 거부 이유로 본다
+  assert.match(failureText({ code: 1, stdout: 'CLAIM-REFUSED 다른 맥이 맡았다', stderr: warnings, timedOut: false }), /^CLAIM-REFUSED 다른 맥이 맡았다\n\n/)
+  // 거부 이유 줄이 없으면 예전처럼 출력 끝을 보이고, 출력이 없으면 종료 코드를 보인다
+  assert.equal(failureText({ code: 1, stdout: 'a', stderr: 'b', timedOut: false }), 'a\nb')
+  assert.equal(failureText({ code: 7, stdout: '', stderr: '', timedOut: false }), '종료 코드 7')
 })
