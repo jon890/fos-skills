@@ -30,7 +30,9 @@ beforeEach(t => {
   specs = join(repo, 'specs'); mkdirSync(specs)
   spawnSync('git', ['init', '-q', repo])
   gh = fakeBin(repo, 'gh', [{ args: ['view'], stdout: JSON.stringify(VIEW) }])
-  env = { ...process.env, ORCH_DIR: join(repo, '.orch'), GIT_CEILING_DIRECTORIES: repo, GH: gh.path, ORCH_GH_CACHE: '0' }
+  env = { ...process.env, ORCH_DIR: join(repo, '.orch'), GIT_CEILING_DIRECTORIES: repo, GH: gh.path, ORCH_GH_CACHE: '0',
+    // 추천 경고(1등 계산)가 이 기계의 등록 저장소 기록을 읽지 않게 빈 목록으로 둔다
+    ORCH_DASHBOARD_REPOS: '' }
 })
 afterEach(() => {})
 

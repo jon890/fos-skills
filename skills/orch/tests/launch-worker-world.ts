@@ -170,6 +170,8 @@ export function useLaunchWorld(): void {
       // 실제 Grok 명령과 결제 API 를 부르지 않도록 실행 파일과 인증 경로를 격리한다
       GROK_BIN: join(tmp, 'no-grok'),
       GROK_HOME: join(tmp, 'no-grok-home'),
+      // 1등 계산(lib/dashboard-data.ts 의 topFor)이 이 기계의 등록 저장소 기록을 읽지 않게 빈 목록으로 둔다
+      ORCH_DASHBOARD_REPOS: '',
       // 이 기계의 셸 설정에 기대지 않게 worker 셸의 PATH 를 고정한다. 판정은 「worker 셸의 orch 판정」 에서 본다
       ORCH_WORKER_PATH: workerPathWithOrch(tmp),
       LAUNCH_POLL: '0',

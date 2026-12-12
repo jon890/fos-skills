@@ -13,7 +13,8 @@ const script = fileURLToPath(new URL('../scripts/spec/spec-lint.ts', import.meta
 function lint(t: TestContext, stageLine: string) {
   const folder = mkdtempSync(join(tmpdir(), 'fb-stage-line-error-'))
   t.after(() => rmSync(folder, { recursive: true, force: true }))
-  const env = { ...process.env, ...GIT_ISOLATION }
+  // 추천 경고(1등 계산)가 이 기계의 등록 저장소 기록을 읽지 않게 빈 목록으로 둔다
+  const env = { ...process.env, ...GIT_ISOLATION, ORCH_DASHBOARD_REPOS: '' }
   const init = spawnSync('git', ['init', '-q', folder], { env, encoding: 'utf8' })
   assert.equal(init.status, 0, init.stderr)
   const file = join(folder, 'stage.md')
