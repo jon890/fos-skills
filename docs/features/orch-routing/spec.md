@@ -66,6 +66,8 @@
 | `dispatches[].account`, `dispatches[].accounts` | 띄울 때 고른 계정 id(모르면 `null`)와, 이어 띄우기로 계정이 바뀐 시각 목록 `[{at, account}]` |
 | `dispatches[].segments` | 한도 초기화 시각과 계정이 바뀐 시각에서 dispatch 기간을 나눈 조각마다 `{from, until, tokens}` |
 | `review_rounds`, `reviews` | 설정한 리뷰 출처의 리뷰 수와 리뷰마다 `{source, at, commit}`. 같은 커밋에 두 번 받아도 둘이다. 읽지 못하면 `null` |
+| `events` | 처리 로그 시각 `{ready_at, questions: [{at, answered_at}], ci: [{at, conclusion}]}`. 읽지 못한 묶음은 `null` 이다. 옛 기록에는 없다 |
+| `minutes_waiting_user_to_end` | 첫 dispatch 부터 머지나 닫힘까지 질문이 답을 기다린 시간. 겹친 구간은 한 번 센다. 답 없는 질문이 있으면 `null` 이다. 옛 기록에는 없다 |
 
 메시지 본문, 질문 글, 지시서 본문은 남기지 않는다. 수와 시각만 남긴다.
 

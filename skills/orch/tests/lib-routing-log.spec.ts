@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { utimesSync } from 'node:fs'
 import { afterEach, beforeEach, test } from 'node:test'
-import { MAX_MESSAGE_LIMIT, MESSAGE_LIMIT, continuedFrom, dispatchesFor, moduleOf, recordRouting, routingRecords, reviewCounts, reviewSources, sizeBucket, writeRoutingRecord } from '../scripts/lib/routing-log.ts'
+import { MAX_MESSAGE_LIMIT, MESSAGE_LIMIT, continuedFrom, liveEvents, dispatchesFor, moduleOf, recordRouting, routingRecords, reviewCounts, reviewSources, sizeBucket, writeRoutingRecord } from '../scripts/lib/routing-log.ts'
 import { specCounts } from '../scripts/lib/launch-history.ts'
 import { fixture, launch, msg, PR } from './fixtures/routing-fakes.ts'
 
@@ -74,6 +74,44 @@ test('routing 절이 없으면 리뷰와 크기는 null이다', async () => {
   assert.equal(f.rows()[0].first_review, null)
   assert.equal(f.rows()[0].size_grade, null)
   assert.equal(f.rows()[0].review_rounds, null)
+})
+
+test('처리 로그 시각으로 질문과 답, 준비, CI 실행을 남기고 준비 뒤 질문까지 머지까지 대기에 넣는다', async () => {
+  const question = msg('q1', { type: 'question', created_at: '2026-11-06T01:05:00Z' })
+  const late = msg('q2', { type: 'question', created_at: '2026-11-06T01:40:00Z' })
+  f.state.inbox['run:run_a'] = [question, msg('ready', { body: `준비됨 #7, head ${'a'.repeat(40)}` }), late]
+  f.state.inbox['dispatch:ctx_a'] = [
+    msg('r1', { from_handle: 'term_coordinator', to_handle: 'dispatch:ctx_a', thread_id: 'q1', created_at: '2026-11-06T01:15:00Z' }),
+    msg('r2', { from_handle: 'term_coordinator', to_handle: 'dispatch:ctx_a', thread_id: 'q2', created_at: '2026-11-06T01:45:00Z' })]
+  f.state.runs = { head1: [{ id: 1, conclusion: 'failure', created_at: '2026-11-06T01:11:00Z' }], head2: [{ id: 2, conclusion: 'success', created_at: '2026-11-06T01:41:00Z' }] }
+  f.save()
+  await recordRouting(f.dir, 7, 'merged')
+  const row = f.rows()[0]
+  assert.equal(row.minutes_waiting_user, 10)
+  assert.equal(row.minutes_waiting_user_to_end, 15)
+  assert.equal(row.events?.ready_at, '2026-11-06T01:30:00Z')
+  assert.deepEqual(row.events?.questions, [{ at: '2026-11-06T01:05:00Z', answered_at: '2026-11-06T01:15:00Z' }, { at: '2026-11-06T01:40:00Z', answered_at: '2026-11-06T01:45:00Z' }])
+  assert.ok(row.events?.ci?.length)
+  assert.ok(row.events!.ci!.every((run, i, all) => i === 0 || Date.parse(all[i - 1].at) <= Date.parse(run.at)))
+})
+
+test('답이 없는 질문이 있으면 머지까지 대기는 null 이고 메일함을 못 읽으면 처리 로그 질문 묶음도 null 이다', async () => {
+  f.state.inbox['run:run_a'] = [msg('ready', { body: `준비됨 #7, head ${'a'.repeat(40)}` }), msg('q2', { type: 'question', created_at: '2026-11-06T01:40:00Z' })]
+  f.save()
+  await recordRouting(f.dir, 7, 'merged')
+  assert.equal(f.rows()[0].minutes_waiting_user, 0)
+  assert.equal(f.rows()[0].minutes_waiting_user_to_end, null)
+  assert.deepEqual(f.rows()[0].events?.questions, [{ at: '2026-11-06T01:40:00Z', answered_at: null }])
+})
+
+test('진행 중인 작업은 메일함에서 같은 꼴의 처리 로그를 읽고 실패하면 null 이다', () => {
+  f.state.inbox['run:run_a'] = [msg('q1', { type: 'question', created_at: '2026-11-06T01:05:00Z' }), msg('ready', { body: `준비됨 #9, head ${'a'.repeat(40)}` })]
+  f.save()
+  const events = liveEvents([launch()], Date.parse('2026-11-06T02:00:00Z'))
+  assert.equal(events?.ready_at, '2026-11-06T01:30:00Z')
+  assert.deepEqual(events?.questions, [{ at: '2026-11-06T01:05:00Z', answered_at: null }])
+  f.state.fail = 'inbox'; f.save()
+  assert.equal(liveEvents([launch()], Date.parse('2026-11-06T02:00:00Z')), null)
 })
 
 test('브랜치 재사용과 종료 뒤 dispatch는 제외하고 PR 뒤 재시도는 포함한다', () => {

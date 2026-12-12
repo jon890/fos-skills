@@ -6,7 +6,7 @@
 //     저장소에 worker-stalled 핸들러가 있으면 그것이 다시 시도시킬지와 횟수를 정한다(references/hooks.md, ADR-013). 핸들러가 없으면 코어 기본이 돈다:
 //     state=error 멈춤마다 pipeline.stall_error_retries(기본 3, 0 이면 끈다)번까지 `orch worker send` 로 「계속 진행해」 를 보낸다(lib/stall-retry.ts).
 //     상한에 닿았거나 error 가 아닌 멈춤이면 코디네이터에게 알린다.
-//     사용 한도 화면은 stall_ticks 와 무관하게 dispatch 마다 WORKER-LIMITED 알림을 한 번 쓴다. 터미널 worker 는 사용자에게 계정 전환을 요청한 뒤
+//     사용 한도 화면은 stall_ticks 와 무관하게 dispatch 마다 WORKER-LIMITED 알림을 한 번 쓰고 state/limit-stops.jsonl 에 한 줄 남긴다. 터미널 worker 는 사용자에게 계정 전환을 요청한 뒤
 //     `orch worker resume --dispatch <id>` 를 부르고, 바꿀 계정이 없거나 resume 이 실패하면 agent-selection.md 의 한도 복구로 가라고 안내한다.
 //     구조화 worker 는 resume 대상이 아니라 agent-selection.md 의 한도 복구만 안내한다. 루프는 입력하지 않는다.
 //     멈춤은 error(모델 오류로 멈춘 화면)와 idle(입력란이 빈 화면)이다. pipeline.stall_ticks 가 상태마다 기준 틱 수를 정하고, 0 이면 보지 않는다.
@@ -36,12 +36,15 @@
 //     같은 틱에 그 Run 의 질문 확인도 실패했으면 stalls@<Run> 은 로그에만 쓰고 비워 둔다. Orca 가 꺼진 틱에 같은 원인으로 두 번 깨우지 않는다.
 //     멈춤 확인 전체가 예외로 끝나면 주 Run 의 stalls 키에 이유를 둔다.
 
+import { appendFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isObject } from '../../core/json.ts'
 import { orchWord } from '../../lib/commands.ts'
 import { fire } from '../../lib/events.ts'
 import { defaultBase } from '../../lib/git.ts'
 import { orcaJson } from '../../lib/orca.ts'
+import { ensure } from '../../lib/paths.ts'
 import { run as runCommand } from '../../lib/proc.ts'
 import { shQuote } from '../../lib/py.ts'
 import { sendNotice } from '../../lib/run-notice.ts'
@@ -56,6 +59,16 @@ import { iso, log, oneLine, rowsOf, stallEntries } from './shared.ts'
 import type { Lookup, Stall, StallState, Waiting } from './shared.ts'
 
 const ORCH_BIN = fileURLToPath(new URL('../../../bin/orch.ts', import.meta.url))
+
+// 한도로 멈춘 dispatch 하나를 state/limit-stops.jsonl 에 남긴다(smart-routing 설계 「새 상태 파일」). 토큰 절약 진단의 「한도 멈춤 뒤 이어 받음」 이 읽는다.
+// 쓰기 실패는 LIMIT-STOPS-FAIL 한 줄만 남기고 알림을 막지 않는다
+export function recordLimitStop(repo: string, dispatch: string, provider: string | null, now = Date.now()): void {
+  try {
+    appendFileSync(join(ensure('state', repo), 'limit-stops.jsonl'), `${JSON.stringify({ at: new Date(now).toISOString(), dispatch, provider })}\n`)
+  } catch (e) {
+    log(`LIMIT-STOPS-FAIL ${oneLine(e)}`)
+  }
+}
 
 // 머리 주석의 「멈춤 확인」. stalls 는 결과 줄에 담을 값, errors 는 Run 마다 errors 의 stalls@<Run> 에 둘 이유다
 async function watchStalls(
@@ -123,6 +136,7 @@ async function watchStalls(
         try {
           sendNotice('WORKER-LIMITED', null, text, run)
           limitedNotified = true
+          recordLimitStop(ctx.repo, dispatch, provider || null)
           if (provider) {
             try { recordWorkerLimited(Date.now(), { run, provider, dispatch }) }
             catch (error) { log(`orch-loop: 사용 한도 확인 기록을 쓰지 못했다: ${oneLine(error)}`) }

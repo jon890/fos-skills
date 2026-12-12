@@ -1,0 +1,80 @@
+{
+  "name": "smart-routing-dashboard",
+  "description": "실측 기록과 세션 기록을 읽는 127.0.0.1 읽기 전용 로컬 대시보드(개요, 모델 추천, 작업 목록, 토큰 절약 진단)",
+  "pr_scope": "orch dashboard 명령으로 네 탭 화면을 띄우고, 화면이 읽을 처리 로그 시각, 로컬 테스트 시간, 한도 멈춤 기록을 남긴다.",
+  "deferred": [
+    {
+      "what": "추천 점수와 지시서 검사 연동(REQ16~REQ20)",
+      "why": "스펙 DECISION11 이 PR 3 으로 나눴다",
+      "after": "이 PR 의 core/routing-candidates.ts 가 머지된 뒤"
+    }
+  ],
+  "status": "pending",
+  "created_at": "2026-12-12",
+  "spec": "docs/features/smart-routing/spec.md",
+  "design": "docs/features/smart-routing/design.md",
+  "verification_plan": "verification-plan.md",
+  "requirements": [
+    "REQ6",
+    "REQ7",
+    "REQ8",
+    "REQ9",
+    "REQ10",
+    "REQ11",
+    "REQ12",
+    "REQ13",
+    "REQ14",
+    "REQ15",
+    "REQ21"
+  ],
+  "total_phases": 4,
+  "current_phase": 2,
+  "phases": [
+    {
+      "number": 1,
+      "file": "phase-01.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ13",
+        "REQ14"
+      ]
+    },
+    {
+      "number": 2,
+      "file": "phase-02.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ11",
+        "REQ13",
+        "REQ14",
+        "REQ15"
+      ]
+    },
+    {
+      "number": 3,
+      "file": "phase-03.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ21"
+      ]
+    },
+    {
+      "number": 4,
+      "file": "phase-04.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ6",
+        "REQ7",
+        "REQ8",
+        "REQ9",
+        "REQ10",
+        "REQ11",
+        "REQ12",
+        "REQ13",
+        "REQ14",
+        "REQ15",
+        "REQ21"
+      ]
+    }
+  ]
+}

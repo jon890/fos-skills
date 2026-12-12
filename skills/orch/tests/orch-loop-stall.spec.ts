@@ -499,6 +499,11 @@ describe('구조화 worker', () => {
     assert.doesNotMatch(String(limited[0].text), /worker resume/)
     assert.match(String(limited[0].text), /agent-selection\.md/)
     assert.deepEqual(stalledEvents('A'), [])
+    // 토큰 절약 진단의 「한도 멈춤 뒤 이어 받음」 이 읽는 기록도 알림과 같이 한 번만 남는다
+    const stops = readFileSync(join(repo, '.orch', 'state', 'limit-stops.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+    assert.equal(stops.length, 1)
+    assert.equal(stops[0].dispatch, 'd1')
+    assert.ok(Number.isFinite(Date.parse(stops[0].at)))
   })
 
   test('worker-show 를 읽지 못하면 항목을 그대로 두고 stalls@<Run> 으로 알린다', () => {

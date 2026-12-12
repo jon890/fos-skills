@@ -8,6 +8,8 @@
 //     출처마다 척도가 달라 first_reviews 에 출처와 시각을 함께 남긴다. first_review 와 리뷰 뒤 커밋은 가장 이른 출처의 것이다.
 // 리뷰 회차: 같은 출처들의 리뷰를 모두 세어 review_rounds 와 reviews([{source, at, commit}])에 남긴다. 표 출처는 표나 크기 꼴이 든 리뷰와 댓글,
 //     배지 출처는 그 계정의 PR 리뷰와 「문제 없음」 댓글이 한 회차다. 같은 커밋에 두 번 받아도 둘이다. 출처 설정이 없거나 조회에 실패하면 null 이다.
+// 처리 로그(smart-routing PR 2): events 에 준비 시각(ready_at), 질문과 첫 답 시각(questions), CI 실행 시각과 판정(ci)을 남긴다.
+//     minutes_waiting_user_to_end 는 첫 dispatch 부터 머지나 닫힘까지 질문이 답을 기다린 시간이다. 겹친 구간은 한 번 세고, 답 없는 질문이 있으면 null 이다.
 // 일의 크기: 리뷰 봇과 무관하게 PR 의 바뀐 줄(additions+deletions), 파일 수, 건드린 최상위 모듈 수와 그 셋으로 정한 구간을 size 에 남긴다.
 //     구간 경계(sizeBucket)는 2026-11-20~27 12개 저장소 PR 261건의 세 분위수에서 정한 고정값이다.
 //     줄 120·350, 파일 6·15, 모듈 3·6 미만이면 그 지표가 0·1, 이상이면 2 점이다. 합이 1 이하 small, 4 이하 medium, 그 위 large 다.
@@ -70,7 +72,11 @@ export type RoutingRecord = {
   tokens_source?: TokensSource
   // 판독 버전(lib/session-tokens.ts 의 TOKENS_READER). 없는 옛 기록의 Codex 토큰은 읽을 때 보정한다(core/task-cost.ts)
   tokens_reader?: number
+  // 처리 로그 시각과 머지까지 사용자 대기(smart-routing PR 2). 옛 기록에 없다. 읽지 못한 묶음은 null 이다
+  events?: RoutingEvents | null; minutes_waiting_user_to_end?: number | null
 }
+export type QuestionEvent = { at: string; answered_at: string | null }
+export type RoutingEvents = { ready_at: string | null; questions: QuestionEvent[] | null; ci: Array<{ at: string; conclusion: string | null }> | null }
 
 const CI_FAILURES = new Set(['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE'])
 const FIELDS = 'number,url,headRefName,headRefOid,createdAt,closedAt,mergedAt,state'
@@ -273,8 +279,16 @@ function inbox(handle: string, since: number): Json[] {
   throw new Error('메시지 조회 한도에서 필요한 시각 범위를 확인하지 못했다')
 }
 
-type MessageMetrics = Pick<RoutingRecord, 'questions' | 'escalations' | 'coordinator_messages' | 'minutes_to_ready' | 'minutes_waiting_user' | 'stopped'> & { opener: string | null }
-function messages(pr: number, rows: LaunchHistory[], ended: number): MessageMetrics {
+type MessageMetrics = Pick<RoutingRecord, 'questions' | 'escalations' | 'coordinator_messages' | 'minutes_to_ready' | 'minutes_waiting_user' | 'stopped'> &
+  { opener: string | null; minutes_waiting_user_to_end: number | null; ready_at: string | null; asked: QuestionEvent[] }
+// 겹친 대기 구간은 한 번만 센다
+function waited(intervals: Array<[number, number]>): number {
+  intervals.sort((a, b) => a[0] - b[0])
+  let total = 0, end = -Infinity
+  for (const [start, stop] of intervals) { total += Math.max(0, stop - Math.max(start, end)); end = Math.max(end, stop) }
+  return total
+}
+function messages(pr: number | null, rows: LaunchHistory[], ended: number): MessageMetrics {
   const all = new Map<string, Json>()
   const runs = new Map<string, Json[]>()
   for (const row of rows) {
@@ -291,28 +305,32 @@ function messages(pr: number, rows: LaunchHistory[], ended: number): MessageMetr
   const questions = sent.filter(m => m.type === 'question' && !readyOf(m))
   const escalation = sent.filter(m => m.type === 'escalation' && !isQuietStop(m))
   const stops = list.filter(m => isQuietStop(m) && (from(m) || rows.some(row => row.dispatch === stopDispatch(m))))
-  const ready = sent.filter(m => isReport(m) && readyOf(m)?.pr === pr).sort((a, b) => ms(a.created_at) - ms(b.created_at))[0]
+  const ready = sent.filter(m => isReport(m) && (pr === null ? !!readyOf(m) : readyOf(m)?.pr === pr)).sort((a, b) => ms(a.created_at) - ms(b.created_at))[0]
   const commands = list.filter(m => rows.some(row => recipientOf(m) === `dispatch:${row.dispatch}` || recipientOf(m) === row.terminal)
     && !from(m) && !['heartbeat', 'worker_done'].includes(m.type) && !payload(m).broadcast &&
     !(Array.isArray(payload(m).recipients) && (payload(m).recipients as unknown[]).length > 1))
-  // 겹친 대기 구간은 한 번만 센다. 준비 뒤의 질문은 준비까지의 대기에 넣지 않는다.
+  // 준비까지 대기(minutes_waiting_user)는 준비 앞의 질문만, 끝까지 대기(minutes_waiting_user_to_end)는 머지나 닫힘까지 모든 질문을 센다.
   const until = ready ? ms(ready.created_at) : NaN
-  const intervals: Array<[number, number]> = []
+  const toReady: Array<[number, number]> = []
+  const toEnd: Array<[number, number]> = []
+  const asked: QuestionEvent[] = []
   let waitingKnown = !!ready
-  for (const question of [...questions, ...escalation].filter(m => ms(m.created_at) < until)) {
+  let endKnown = true
+  for (const question of [...questions, ...escalation].sort((a, b) => ms(a.created_at) - ms(b.created_at))) {
     const row = from(question)!
     const reply = list.filter(m => threadOf(m) === question.id && m.id !== question.id &&
       (recipientOf(m) === `dispatch:${row.dispatch}` || recipientOf(m) === row.terminal) && ms(m.created_at) >= ms(question.created_at))
       .sort((a, b) => ms(a.created_at) - ms(b.created_at))[0]
-    if (!reply) { waitingKnown = false; continue }
-    intervals.push([ms(question.created_at), Math.min(ms(reply.created_at), until)])
+    asked.push({ at: question.created_at, answered_at: reply ? reply.created_at : null })
+    const beforeReady = ms(question.created_at) < until
+    if (!reply) { endKnown = false; if (beforeReady) waitingKnown = false; continue }
+    toEnd.push([ms(question.created_at), Math.min(ms(reply.created_at), ended)])
+    if (beforeReady) toReady.push([ms(question.created_at), Math.min(ms(reply.created_at), until)])
   }
-  intervals.sort((a, b) => a[0] - b[0])
-  let total = 0, end = -Infinity
-  for (const [start, stop] of intervals) { total += Math.max(0, stop - Math.max(start, end)); end = Math.max(end, stop) }
   return { questions: questions.length, escalations: escalation.length, coordinator_messages: commands.length,
     minutes_to_ready: ready ? (until - ms(rows[0].at)) / 60_000 : null,
-    minutes_waiting_user: waitingKnown ? total / 60_000 : null, stopped: stops.length, opener: ready ? from(ready)!.dispatch : null }
+    minutes_waiting_user: waitingKnown ? waited(toReady) / 60_000 : null, stopped: stops.length, opener: ready ? from(ready)!.dispatch : null,
+    minutes_waiting_user_to_end: endKnown ? waited(toEnd) / 60_000 : null, ready_at: ready ? ready.created_at : null, asked }
 }
 
 // 항목마다 더한다. 모든 dispatch 가 주지 않은 항목(null)만 null 이다
@@ -449,6 +467,7 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
     const created = `${rows[0].at}..${info.mergedAt ?? info.closedAt}`
     const runs = pages(repo, target.host, `repos/${target.slug}/actions/runs?branch=${encodeURIComponent(info.headRefName)}&created=${encodeURIComponent(created)}&per_page=100`, 'workflow_runs')
     let failures = 0
+    const runsAt: Array<{ at: string; conclusion: string | null }> = []
     const seen = new Set<string>()
     for (const run of runs) {
       if (!Number.isInteger(run.id)) throw new Error('CI 실행 id 누락')
@@ -461,9 +480,11 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
         const result = n === attempts ? run : github<Json>(repo, ['api', '--hostname', target.host, `repos/${target.slug}/actions/runs/${run.id}/attempts/${n}`])
         if (!Object.hasOwn(result, 'conclusion') || result.conclusion !== null && typeof result.conclusion !== 'string') throw new Error('CI 판정 누락')
         if (CI_FAILURES.has(String(result.conclusion).toUpperCase())) failures++
+        const at = result.run_started_at ?? result.created_at ?? run.created_at
+        if (Number.isFinite(ms(at))) runsAt.push({ at, conclusion: result.conclusion ?? null })
       }
     }
-    return failures
+    return { failures, runs: runsAt.sort((a, b) => ms(a.at) - ms(b.at)) }
   })
   const ended = ms(info.mergedAt ?? info.closedAt)
   const message = attempt(() => messages(pr, rows, ended))
@@ -493,10 +514,21 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
     review_rounds: review?.rounds ? review.rounds.length : null, reviews: review?.rounds ?? null,
     fix_commits_after_review: first && commits ? commits.filter(c => ms(c.commit?.committer?.date) > ms(first.at)).length : null,
     returned: rows.filter(row => row.origin === 'returned').length, stopped: message?.stopped ?? null,
-    ci_failures: ci, questions: message?.questions ?? null, escalations: message?.escalations ?? null,
+    ci_failures: ci?.failures ?? null, questions: message?.questions ?? null, escalations: message?.escalations ?? null,
     coordinator_messages: message?.coordinator_messages ?? null, minutes_to_ready: message?.minutes_to_ready ?? null,
     minutes_waiting_user: message?.minutes_waiting_user ?? null, tokens: tokens.tokens, tokens_source: tokens.tokens_source, tokens_reader: TOKENS_READER,
+    events: message || ci ? { ready_at: message?.ready_at ?? null, questions: message?.asked ?? null, ci: ci?.runs ?? null } : null,
+    minutes_waiting_user_to_end: message?.minutes_waiting_user_to_end ?? null,
   })
+}
+
+// 진행 중인 작업의 처리 로그(smart-routing 설계 「실측 기록 칸」). 기록과 같은 꼴로 dispatch 들의 메일함에서 질문과 준비 시각을 읽는다.
+// PR 번호를 아직 모를 수 있어 어느 PR 의 준비든 받는다. 메일함을 읽지 못하면 null 이다
+export function liveEvents(rows: LaunchHistory[], now = Date.now()): RoutingEvents | null {
+  if (!rows.length) return null
+  const sorted = [...rows].sort((a, b) => ms(a.at) - ms(b.at))
+  const got = attempt(() => messages(null, sorted, now))
+  return got ? { ready_at: got.ready_at, questions: got.asked, ci: null } : null
 }
 
 export async function recordRouting(repo: string, pr: number, outcome: Outcome): Promise<void> {

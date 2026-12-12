@@ -942,6 +942,24 @@ describe('맥 상태 방식의 실행', () => {
     assert.equal(r2.code, 0, r2.stderr)
   })
 
+  test('맥에서 돈 실행 한 번은 그 저장소의 local-checks.jsonl 에 실행 시간과 종료 코드 한 줄을 남기고 중첩 실행은 남기지 않는다', async () => {
+    machineConfig({ slot_max: 1 })
+    const repo = gitRepo('checks')
+    const env = baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: 'open', HEAVY_POLL: '0.1', HEAVY_RAISE_SEC: '0' })
+    const done = await launch(['--', 'sh', '-c', 'exit 3'], { env, cwd: repo }).done
+    assert.equal(done.code, 3, done.stderr)
+    const file = join(repo, '.orch', 'state', 'local-checks.jsonl')
+    const rows = readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0].code, 3)
+    assert.equal(rows[0].branch, 'main')
+    assert.equal(rows[0].worktree, realpathSync(repo))
+    assert.ok(rows[0].ran_sec >= 0 && rows[0].waited_sec >= 0)
+    const nested = await launch(['--', 'sh', '-c', 'exit 0'], { env: baseEnv({ MEM_GATE: gate, HEAVY_SLOT_HELD: 'parent' }), cwd: repo }).done
+    assert.equal(nested.code, 0, nested.stderr)
+    assert.equal(readFileSync(file, 'utf8').trim().split('\n').length, 1)
+  })
+
   test('CPU 로 닫혀 차례를 기다리는 동안 1분마다 앞 개수와 이유를 다시 알린다', async () => {
     const run = launch(['--', 'true'], {
       env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: 'cpu', HEAVY_POLL: '0.05', HEAVY_PROGRESS_SEC: '0.4', HEAVY_STATE_WAIT: '30' }),
