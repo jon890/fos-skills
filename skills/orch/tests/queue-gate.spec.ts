@@ -379,6 +379,46 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
       })
     }
 
+    test('색상으로 나뉜 주간 한도 문구가 있는 리뷰 로그를 읽어 통과한다', async (t) => {
+      const c = setup(t)
+      configure(c)
+      const log = "You've hit your \x1b[33mweekly\x1b[0m limit · resets \x1b[36m6am\x1b[0m"
+      const r = await gate(c, { '1': quotaPr(), _job_logs: { [JOB]: log } }, 0)
+      assert.equal(r.code, 0, both(r))
+      assert.match(r.stdout, /GATE-OK 1/)
+      assert.ok(r.stdout.includes(NOTE))
+    })
+
+    test('gh 가 색상 제어 문자 옵션을 지원하지 않아도 색상 없는 한도 로그를 읽는다', async (t) => {
+      const c = setup(t)
+      configure(c)
+      const r = await gate(c, { '1': quotaPr(), _reject_escape_flag: true, _job_logs: { [JOB]: QUOTA_LOG } }, 0)
+      assert.equal(r.code, 0, both(r))
+      assert.ok(r.stdout.includes(NOTE))
+      const calls = readFileSync(c.env.FAKE_LOG!, 'utf8').split('\n').filter((line) => line.endsWith(`/jobs/${JOB}/logs`))
+      assert.equal(calls.length, 2)
+      assert.match(calls[0], /--allow-escape-sequences/)
+      assert.doesNotMatch(calls[1], /--allow-escape-sequences/)
+    })
+
+    for (const [scenario, run, log, expected] of [
+      ['같은 실행의 리뷰 job 이 한도로 실패하면 커밋 상태 오류도 한도로 본다', 11, QUOTA_LOG, 0],
+      ['같은 실행의 리뷰 job 이 검토 지적으로 실패하면 커밋 상태 오류가 남는다', 11, 'Error: review found blocking issues', 1],
+      ['같은 실행의 리뷰 job 로그를 읽지 못하면 커밋 상태 오류가 남는다', 11, undefined, 1],
+      ['다른 실행의 리뷰 job 이 한도로 실패해도 커밋 상태 오류가 남는다', 12, QUOTA_LOG, 1],
+    ] as const) {
+      test(scenario, async (t) => {
+        const c = setup(t)
+        configure(c)
+        const status = { context: 'claude-review', state: 'ERROR', targetUrl: `https://git.example.com/owner/repo/actions/runs/${run}` }
+        const rollup = [status, reviewRow()]
+        const r = await gate(c, { '1': pr({ statusCheckRollup: rollup }), _job_logs: { [JOB]: log } }, 0)
+        assert.equal(r.code, expected, both(r))
+        if (expected === 0) assert.ok(r.stdout.includes(NOTE))
+        else assert.match(both(r), /claude-review/)
+      })
+    }
+
     test('한도 문구가 체크 실행 요약에 있으면 로그를 읽지 않고 통과로 본다', async (t) => {
       const c = setup(t)
       configure(c)
