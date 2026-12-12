@@ -6,6 +6,10 @@ import { readGrokLimits } from './grok-limits.ts'
 import { selectedClaudeAccount, selectedCodexAccount, type ClaudeAccount, type CodexAccount, type Provider } from './worker-account.ts'
 
 type Accounts = { claude?: ClaudeAccount | null; codex?: CodexAccount }
+// 시스템 기본 계정의 id. null 은 계정을 모르는 것만 뜻한다(smart-routing 설계 「계정 기록」)
+export const SYSTEM_ACCOUNT = 'system-default'
+// 이번 판정에서 읽은 한도. 한도 주기 기록(lib/limit-cycles.ts)이 받는다. launchLimits 는 파일을 쓰지 않는다
+export type LimitReading = { provider: LimitProvider; account: string | null; at: number; windows: LimitEvidence['windows'] }
 // 한도를 읽는 제공자. Grok 은 Orca 계정 목록이 없어 공식 명령의 요금제 한도를 읽는다(lib/grok-limits.ts)
 export type LimitProvider = Provider | 'grok'
 
@@ -36,7 +40,22 @@ export function launchLimits(remote: boolean, now: number) {
     return home && creatorId ? readCodexLimits(home, creatorId, now) : unknown('Orca 의 선택 계정과 기록의 귀속을 확인하지 못했다')
   }
 
+  const readings: LimitReading[] = []
+  function account(provider: LimitProvider): string | null {
+    if (remote) return null
+    if (provider === 'grok') return SYSTEM_ACCOUNT
+    if (provider === 'claude') {
+      const got = claudeAccount()
+      return got ? got.id ?? SYSTEM_ACCOUNT : null
+    }
+    const got = codexAccount()
+    return got.home ? got.id ?? SYSTEM_ACCOUNT : null
+  }
+
   return {
+    account,
+    // 읽은 한도 창을 제공자와 계정마다 낸다. 같은 창은 한 번만 낸다
+    readings(): LimitReading[] { return readings },
     codexHome() {
       const fixed = process.env.ORCH_WORKER_CODEX_HOME
       return fixed === undefined ? codexAccount() : { home: fixed || null, failure: null }
@@ -47,7 +66,9 @@ export function launchLimits(remote: boolean, now: number) {
         resolve = reader(provider)
         readers.set(provider, resolve)
       }
-      return resolve(model)
+      const evidence = resolve(model)
+      if (!remote && evidence.windows.length) readings.push({ provider, account: account(provider), at: now, windows: evidence.windows })
+      return evidence
     },
     changed(): boolean {
       if (remote) return false

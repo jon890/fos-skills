@@ -154,6 +154,8 @@ beforeEach(() => {
     FAKE_LOG: log,
     SPEC_LINT: join(binDir, 'spec-lint-ok.sh'),
     ORCA_CLAUDE_PROFILES: join(tmp, 'no-profiles'),
+    // Grok 요금제 한도도 이 기계의 계정으로 읽지 않는다. 이 기계의 Grok 이 소진되면 Grok 으로 넘기는 테스트가 깨진다
+    GROK_HOME: join(tmp, 'no-grok-home'),
     ORCH_WORKER_PATH: workerPathWithOrch(tmp),
     LAUNCH_POLL: '0',
     // 실제 Claude 세션 기록을 기다리지 않는다. 계열 이름으로 띄운 뒤의 모델 ID 읽기는 「모델 세대」 에서 본다

@@ -6,6 +6,8 @@
 //     badges  그 계정의 첫 PR 리뷰에 달린 인라인 댓글의 `![P0 Badge]` 꼴 배지 수(P0~P3). 리뷰보다 먼저 「문제 없음」 댓글(clean_pattern,
 //             기본 Codex 봇의 「Didn't find any major issues」)이 있으면 모두 0 이다
 //     출처마다 척도가 달라 first_reviews 에 출처와 시각을 함께 남긴다. first_review 와 리뷰 뒤 커밋은 가장 이른 출처의 것이다.
+// 리뷰 회차: 같은 출처들의 리뷰를 모두 세어 review_rounds 와 reviews([{source, at, commit}])에 남긴다. 표 출처는 표나 크기 꼴이 든 리뷰와 댓글,
+//     배지 출처는 그 계정의 PR 리뷰와 「문제 없음」 댓글이 한 회차다. 같은 커밋에 두 번 받아도 둘이다. 출처 설정이 없거나 조회에 실패하면 null 이다.
 // 일의 크기: 리뷰 봇과 무관하게 PR 의 바뀐 줄(additions+deletions), 파일 수, 건드린 최상위 모듈 수와 그 셋으로 정한 구간을 size 에 남긴다.
 //     구간 경계(sizeBucket)는 2026-11-20~27 12개 저장소 PR 261건의 세 분위수에서 정한 고정값이다.
 //     줄 120·350, 파일 6·15, 모듈 3·6 미만이면 그 지표가 0·1, 이상이면 2 점이다. 합이 1 이하 small, 4 이하 medium, 그 위 large 다.
@@ -27,33 +29,47 @@ import { readTtl } from './gh-budget.ts'
 import { launchHistory, type LaunchHistory } from './launch-history.ts'
 import { orcaJson } from './orca.ts'
 import { ensure, pathOf } from './paths.ts'
-import { SLACK_MS, sessionTokens } from './session-tokens.ts'
+import { SLACK_MS, sessionTokens, TOKENS_READER } from './session-tokens.ts'
+import type { Tokens } from '../core/task-cost.ts'
+import { resetCuts } from '../core/limit-share.ts'
+import { accountSwitches, type AccountSwitch } from './account-switches.ts'
+import { readLimitCycles } from './limit-cycles.ts'
 import { isQuietStop, stopDispatch } from './stop-reports.ts'
 import { recipientOf, senderOf, threadOf } from '../core/message-fields.ts'
 
 type Json = Record<string, any>
 type Outcome = 'merged' | 'closed'
 export type TokensSource = 'session' | 'orca-usage' | 'stale' | 'unavailable'
-type Tokens = { input: number; output: number; cache_read: number; cache_write: number }
 export type SizeBucket = 'small' | 'medium' | 'large'
+export type Segment = { from: string; until: string; tokens: Tokens | null }
 export type PrSize = { lines: number; files: number; modules: number; bucket: SizeBucket }
 export type FirstReview = { source: string; at: string; counts: Record<string, number> }
+// 리뷰 한 번. commit 은 PR 리뷰의 commit_id, 댓글이면 null 이다
+export type ReviewRound = { source: string; at: string; commit: string | null }
 export type RoutingRecord = {
   version: 1; recorded_at: string; pr: number; repo: string; branch: string
   merged_at: string | null; closed_at: string | null; outcome: Outcome
   // origin, alternation, spec_todos, spec_files 는 옛 기록에 없다
   dispatches: Array<{ dispatch: string; at: string; agent: string | null; model: string | null; effort: string | null;
     effective: { agent: string | null; model: string | null; effort: string | null } | null; experiment: string | null; row: string | null; retry_of: string | null; opened_pr: boolean
-    origin?: 'returned' | 'stopped' | null; alternation?: boolean; spec_todos?: number | null; spec_files?: number | null }>
+    origin?: 'returned' | 'stopped' | null; alternation?: boolean; spec_todos?: number | null; spec_files?: number | null
+    // 아래는 smart-routing PR 1 이 더한 칸이라 옛 기록에 없다. tokens 는 세션 판독일 때만 있고 아니면 null 이다
+    tokens?: Tokens | null; tokens_source?: TokensSource | null
+    // 띄울 때 고른 계정, 이어 띄우기로 바뀐 계정과 시각, 한도 초기화와 계정 바뀜에서 나눈 토큰 조각
+    account?: string | null; accounts?: Array<{ at: string; account: string }>; segments?: Segment[] | null }>
   task_row: string | null; size_grade: string | null; first_review: Record<string, number> | null
   // 아래 넷은 옛 기록에 없다. first_review_source 가 없는 옛 first_review 는 출처를 모른다
   first_review_source?: string | null; first_review_at?: string | null; first_reviews?: FirstReview[] | null
   size?: PrSize | null; returned?: number | null; stopped?: number | null
+  // 리뷰 회차(smart-routing REQ3). 옛 기록에 없다. 리뷰 조회에 실패하면 null 이다
+  review_rounds?: number | null; reviews?: ReviewRound[] | null
   fix_commits_after_review: number | null; ci_failures: number | null
   questions: number | null; escalations: number | null; coordinator_messages: number | null
   minutes_to_ready: number | null; minutes_waiting_user: number | null; tokens: Tokens | null
   // tokens 를 어디서 읽었는지. null 이면 이유: stale 은 Orca 사용량 파일이 dispatch 시작보다 오래됨, unavailable 은 못 찾음
   tokens_source?: TokensSource
+  // 판독 버전(lib/session-tokens.ts 의 TOKENS_READER). 없는 옛 기록의 Codex 토큰은 읽을 때 보정한다(core/task-cost.ts)
+  tokens_reader?: number
 }
 
 const CI_FAILURES = new Set(['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE'])
@@ -171,10 +187,10 @@ export function reviewSources(settings: Json): ReviewSource[] {
   return sources
 }
 
-type Reviews = { first_reviews: FirstReview[]; size_grade: string | null }
+type Reviews = { first_reviews: FirstReview[]; size_grade: string | null; rounds: ReviewRound[] | null }
 function reviews(repo: string, target: { host: string; slug: string }, pr: number): Reviews {
   const sources = reviewSources(section<Json>(loadConfig(repo), 'routing', ROUTING_KEYS))
-  if (!sources.length) return { first_reviews: [], size_grade: null }
+  if (!sources.length) return { first_reviews: [], size_grade: null, rounds: null }
   const endpoint = `repos/${target.slug}`
   const issue = pages(repo, target.host, `${endpoint}/issues/${pr}/comments?per_page=100`)
   const prReviews = pages(repo, target.host, `${endpoint}/pulls/${pr}/reviews?per_page=100`)
@@ -183,23 +199,32 @@ function reviews(repo: string, target: { host: string; slug: string }, pr: numbe
   const at = (row: Json) => String(row.submitted_at ?? row.created_at)
   const sorted = (rows: Json[]) => rows.filter(row => Number.isFinite(ms(at(row)))).sort((a, b) => ms(at(a)) - ms(at(b)))
   const found: FirstReview[] = []
+  const rounds: ReviewRound[] = []
+  const round = (source: ReviewSource, row: Json) => rounds.push({ source: source.author, at: at(row), commit: typeof row.commit_id === 'string' ? row.commit_id : null })
   let size: string | null = null
   for (const source of sources) {
     if (source.kind === 'table') {
+      let first = true
       for (const row of sorted([...issue, ...prReviews].filter(by(source.author)))) {
         const body = String(row.body ?? '')
         const counts = attempt(() => reviewCounts(body, source.pattern))
         const grade = source.size_pattern ? attempt(() => new RegExp(source.size_pattern!, 'm').exec(body)?.[1] ?? null) : null
         if (!counts && !grade) continue
+        // 표나 크기 꼴이 든 리뷰와 댓글은 모두 한 회차다. 첫 리뷰 판정은 그 가운데 첫 것만 쓴다
+        round(source, row)
+        if (!first) continue
+        first = false
         if (counts) found.push({ source: source.author, at: at(row), counts })
         size ??= grade
-        break
       }
       continue
     }
     const clean = new RegExp(source.clean_pattern ?? CLEAN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'm')
-    const first = sorted([...prReviews.filter(by(source.author)).map(row => ({ ...row, review: true })),
-      ...issue.filter(by(source.author)).filter(row => clean.test(String(row.body ?? '')))])[0]
+    const all = sorted([...prReviews.filter(by(source.author)).map(row => ({ ...row, review: true })),
+      ...issue.filter(by(source.author)).filter(row => clean.test(String(row.body ?? '')))])
+    // 배지 출처는 PR 리뷰와 「문제 없음」 댓글이 모두 한 회차다
+    for (const row of all) round(source, row)
+    const first = all[0]
     if (!first) continue
     const counts: Record<string, number> = { P0: 0, P1: 0, P2: 0, P3: 0 }
     if (first.review) for (const c of inline) {
@@ -208,7 +233,7 @@ function reviews(repo: string, target: { host: string; slug: string }, pr: numbe
     }
     found.push({ source: source.author, at: at(first), counts })
   }
-  return { first_reviews: found.sort((a, b) => ms(a.at) - ms(b.at)), size_grade: size }
+  return { first_reviews: found.sort((a, b) => ms(a.at) - ms(b.at)), size_grade: size, rounds: rounds.sort((a, b) => ms(a.at) - ms(b.at)) }
 }
 
 // 최상위 모듈. 앞 두 조각이고 skills/<스킬>/ 아래는 한 조각, skills/<스킬>/scripts/ 아래는 두 조각 더 본다. 루트 파일은 `.` 이다
@@ -290,26 +315,57 @@ function messages(pr: number, rows: LaunchHistory[], ended: number): MessageMetr
     minutes_waiting_user: waitingKnown ? total / 60_000 : null, stopped: stops.length, opener: ready ? from(ready)!.dispatch : null }
 }
 
-const sum = (list: Tokens[]): Tokens => list.reduce((a, t) => ({ input: a.input + t.input, output: a.output + t.output,
-  cache_read: a.cache_read + t.cache_read, cache_write: a.cache_write + t.cache_write }), { input: 0, output: 0, cache_read: 0, cache_write: 0 })
+// 항목마다 더한다. 모든 dispatch 가 주지 않은 항목(null)만 null 이다
+const sum = (list: Tokens[]): Tokens => {
+  const total: Tokens = { input: null, output: null, cache_read: null, cache_write: null }
+  for (const t of list) for (const key of Object.keys(total) as Array<keyof Tokens>) if (t[key] != null) total[key] = (total[key] ?? 0) + t[key]!
+  return total
+}
 
-// dispatch 마다 세션 기록을 센다. 하나라도 못 읽으면 일부만 더한 값이 되므로 쓰지 않는다.
-function fromSessions(rows: LaunchHistory[], history: LaunchHistory[], ended: number): Tokens | null {
-  const found: Tokens[] = []
+// dispatch 하나의 세션 판독 기간. 같은 워크트리의 다음 dispatch 가 시작하기 전까지다
+export function dispatchWindow(row: LaunchHistory, history: LaunchHistory[], ended: number): { worktree: string; from: number; until: number } {
+  const until = Math.min(ended, ...history.filter(next => next.worktree === row.worktree && ms(next.at) > ms(row.at)).map(next => ms(next.at) - SLACK_MS))
+  return { worktree: row.worktree, from: ms(row.at) - SLACK_MS, until }
+}
+
+// 이어 띄우기로 계정이 바뀐 시각. 같은 워크트리에서 그 dispatch 의 판독 기간 안에 있는 것이다(lib/account-switches.ts)
+export function accountsOf(row: LaunchHistory, switches: AccountSwitch[], window: { from: number; until: number }): Array<{ at: string; account: string }> {
+  return switches.filter(sw => sw.worktree === row.worktree && ms(sw.at) >= window.from && ms(sw.at) < window.until)
+    .sort((a, b) => ms(a.at) - ms(b.at)).map(sw => ({ at: sw.at, account: sw.account }))
+}
+
+// dispatch 기간을 한도 초기화 시각과 계정 바뀐 시각에서 나눈 조각(smart-routing 설계 「한도 비율 계산」).
+// 조각 값은 기간 처음부터 그 끝까지 누적 판독의 차이다. Codex 판독이 시작한 세션의 누적값이라 기간을 잘라 다시 읽으면 걸친 세션 뒤쪽이 빠지기 때문이다.
+// 조각 판독이 null 이면 그 사이 쓴 토큰이 없는 것이다. 차이가 음수인 항목은 0 으로 둔다
+export function segmentsOf(agent: string, window: { worktree: string; from: number; until: number }, cuts: number[]): Segment[] {
+  const edges = [window.from, ...cuts.filter(t => t > window.from && t < window.until).sort((a, b) => a - b), window.until]
+  const zero: Tokens = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
+  const cum = edges.map((t, i) => i === 0 ? zero : sessionTokens(agent, { ...window, until: t }) ?? zero)
+  return edges.slice(1).map((t, i) => {
+    const tokens = {} as Tokens
+    for (const key of Object.keys(zero) as Array<keyof Tokens>) {
+      const a = cum[i][key], b = cum[i + 1][key]
+      tokens[key] = b == null ? null : Math.max(0, b - (a ?? 0))
+    }
+    return { from: new Date(edges[i]).toISOString(), until: new Date(t).toISOString(), tokens }
+  })
+}
+
+// dispatch 마다 세션 기록을 센다. 하나라도 못 읽으면 PR 합은 일부만 더한 값이 되므로 null 이고, 읽은 dispatch 값은 그대로 남긴다.
+function fromSessions(rows: LaunchHistory[], history: LaunchHistory[], ended: number): { total: Tokens | null; each: Map<string, Tokens | null> } {
+  const each = new Map<string, Tokens | null>()
   for (const row of rows) {
     const agent = row.effective?.agent ?? row.agent
-    const until = Math.min(ended, ...history.filter(next => next.worktree === row.worktree && ms(next.at) > ms(row.at)).map(next => ms(next.at) - SLACK_MS))
-    const got = agent ? sessionTokens(agent, { worktree: row.worktree, from: ms(row.at) - SLACK_MS, until }) : null
-    if (!got) return null
-    found.push(got)
+    each.set(row.dispatch, agent ? attempt(() => sessionTokens(agent, dispatchWindow(row, history, ended))) : null)
   }
-  return sum(found)
+  const found = [...each.values()]
+  return { total: found.every(t => t) ? sum(found as Tokens[]) : null, each }
 }
 
 // 두 세션 기록 모두 못 읽을 때만 쓴다. 파일이 dispatch 시작보다 오래됐으면 null 이고 이유를 stale 로 남긴다.
 function fromOrcaUsage(rows: LaunchHistory[], history: LaunchHistory[], ended: number): { tokens: Tokens | null; stale: boolean } {
   const dir = process.env.ORCA_USAGE_DIR ?? join(homedir(), 'Library', 'Application Support', 'Orca')
-  const total: Tokens = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
+  const total = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
   let found = false
   const worktrees = attempt(() => {
     const got = orcaJson<Json>(['worktree', 'list'], { timeoutMs: 10_000 })
@@ -343,13 +399,14 @@ function fromOrcaUsage(rows: LaunchHistory[], history: LaunchHistory[], ended: n
   return { tokens: found ? total : null, stale: false }
 }
 
-// 세션 기록 → 갱신된 Orca 사용량 파일 순으로 읽는다. 못 읽으면 null 과 이유를 낸다.
-export function collectTokens(rows: LaunchHistory[], history: LaunchHistory[], ended: number): { tokens: Tokens | null; tokens_source: TokensSource } {
-  const session = attempt(() => fromSessions(rows, history, ended))
-  if (session) return { tokens: session, tokens_source: 'session' }
+export type Collected = { tokens: Tokens | null; tokens_source: TokensSource; each: Map<string, Tokens | null> }
+// 세션 기록 → 갱신된 Orca 사용량 파일 순으로 읽는다. 못 읽으면 null 과 이유를 낸다. each 는 dispatch 마다 세션 판독 값이다
+export function collectTokens(rows: LaunchHistory[], history: LaunchHistory[], ended: number): Collected {
+  const session = attempt(() => fromSessions(rows, history, ended)) ?? { total: null, each: new Map<string, Tokens | null>() }
+  if (session.total) return { tokens: session.total, tokens_source: 'session', each: session.each }
   const usage = attempt(() => fromOrcaUsage(rows, history, ended))
-  if (usage?.tokens) return { tokens: usage.tokens, tokens_source: 'orca-usage' }
-  return { tokens: null, tokens_source: usage?.stale ? 'stale' : 'unavailable' }
+  if (usage?.tokens) return { tokens: usage.tokens, tokens_source: 'orca-usage', each: session.each }
+  return { tokens: null, tokens_source: usage?.stale ? 'stale' : 'unavailable', each: session.each }
 }
 
 // 이어 맡은 dispatch 면 retry_of 를 거슬러 이어 맡기 전 dispatch 를 낸다(머리 주석의 「이어 맡기기」)
@@ -411,20 +468,34 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
   const ended = ms(info.mergedAt ?? info.closedAt)
   const message = attempt(() => messages(pr, rows, ended))
   const opener = continuedFrom(rows, rows.find(row => row.dispatch === message?.opener) ?? rows.filter(row => ms(row.at) <= ms(info.createdAt)).at(-1)!)
+  const tokens = collectTokens(rows, history, ended)
+  const switches = attempt(() => accountSwitches(repo)) ?? []
+  const cycles = Object.values(attempt(() => readLimitCycles(repo)) ?? {})
+  const extra = new Map(rows.map(row => {
+    const window = dispatchWindow(row, history, ended)
+    const accounts = accountsOf(row, switches, window)
+    const agent = row.effective?.agent ?? row.agent
+    const cuts = [...(agent ? resetCuts(cycles, agent, window.from, window.until) : []), ...accounts.map(a => ms(a.at))]
+    const segments = agent && tokens.each.get(row.dispatch) ? attempt(() => segmentsOf(agent, window, cuts)) : null
+    return [row.dispatch, { account: row.account ?? null, accounts, segments }]
+  }))
   await writeRoutingRecord(repo, {
     version: 1, recorded_at: new Date().toISOString(), pr, repo: target.slug, branch: info.headRefName,
     merged_at: outcome === 'merged' ? info.mergedAt : null, closed_at: outcome === 'closed' ? info.closedAt : null, outcome,
     dispatches: rows.map(row => ({ dispatch: row.dispatch, at: row.at, agent: row.agent ?? null, model: row.model ?? null,
       effort: row.effort ?? null, effective: row.effective ? { agent: row.effective.agent ?? null, model: row.effective.modelId ?? row.effective.model ?? null, effort: row.effective.effort ?? null } : null, experiment: row.experiment ?? null, row: row.row ?? null,
       retry_of: row.retry_of ?? null, opened_pr: row.dispatch === opener.dispatch, origin: row.origin ?? null, alternation: !!row.effective?.alternation,
-      spec_todos: row.spec_todos ?? null, spec_files: row.spec_files ?? null })),
+      spec_todos: row.spec_todos ?? null, spec_files: row.spec_files ?? null,
+      tokens: tokens.each.get(row.dispatch) ?? null, tokens_source: tokens.each.get(row.dispatch) ? 'session' as const : null,
+      ...extra.get(row.dispatch)! })),
     task_row: opener.row ?? null, first_review: first?.counts ?? null, first_review_source: first?.source ?? null, first_review_at: first?.at ?? null,
     first_reviews: review?.first_reviews ?? null, size_grade: review?.size_grade ?? null, size,
+    review_rounds: review?.rounds ? review.rounds.length : null, reviews: review?.rounds ?? null,
     fix_commits_after_review: first && commits ? commits.filter(c => ms(c.commit?.committer?.date) > ms(first.at)).length : null,
     returned: rows.filter(row => row.origin === 'returned').length, stopped: message?.stopped ?? null,
     ci_failures: ci, questions: message?.questions ?? null, escalations: message?.escalations ?? null,
     coordinator_messages: message?.coordinator_messages ?? null, minutes_to_ready: message?.minutes_to_ready ?? null,
-    minutes_waiting_user: message?.minutes_waiting_user ?? null, ...collectTokens(rows, history, ended),
+    minutes_waiting_user: message?.minutes_waiting_user ?? null, tokens: tokens.tokens, tokens_source: tokens.tokens_source, tokens_reader: TOKENS_READER,
   })
 }
 

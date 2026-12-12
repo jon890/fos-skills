@@ -5,7 +5,7 @@ import { selectionsOf, type Candidate } from './spec.ts'
 import type { CandidateOverride } from './launched.ts'
 import { outsideFences } from './common-rules.ts'
 import { readSpecFrontmatter } from './spec-frontmatter.ts'
-import { sameFamily } from './model-generation.ts'
+import { sameFamily, sameWorker } from '../core/model-names.ts'
 import { readSelectionTable } from './limit-table.ts'
 import { LINE_BREAK } from '../core/text.ts'
 
@@ -42,11 +42,6 @@ function readModelPolicies(file?: string): Map<string, ModelPolicy> {
   return modelPolicies(readSelectionTable(file))
 }
 
-// 모델은 같은 계열이면 세대가 달라도 같은 worker 로 본다. 띄울 때 launch-worker 가 그 계열의 최신 세대로 바꾼다(lib/model-generation.ts).
-// 계열을 모르는 모델(grok 같은 것)은 모델 ID 가 같아야 한다
-function sameWorker(a: Candidate, b: Candidate): boolean {
-  return a.agent === b.agent && sameFamily(a.model, b.model) && a.effort === b.effort
-}
 
 // Grok 을 고른 지시서의 결제와 잠금 낱말(스펙 DECISION17). 코드 블록 밖 본문에서 첫 낱말의 파일 줄 번호와 낱말이다. Grok 이 아니거나 없으면 null 이다.
 // 한국어는 조사나 합성어가 붙어도 찾는다. `락` 은 허락, 연락, 맥락, 누락 같은 다른 낱말의 끝 글자일 때 뺀다.

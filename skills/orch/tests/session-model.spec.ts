@@ -4,7 +4,7 @@ import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { tempDir } from '../../../modules/testkit/temp.ts'
-import { claudeModelOf, claudeProjectName } from '../scripts/lib/session-tokens.ts'
+import { claudeModelOf, claudeProjectName } from '../scripts/lib/tokens-claude.ts'
 
 let tmp: string
 let saved: NodeJS.ProcessEnv

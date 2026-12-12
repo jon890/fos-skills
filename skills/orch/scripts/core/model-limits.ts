@@ -1,5 +1,6 @@
 // 계정과 파일을 읽는 쪽에서 모델에 적용할 창만 넘긴다.
-export type LimitWindow = { label: string; used: number | null; resetsAt: number; reached?: boolean }
+// limit 은 제공자의 한도 id 다(Codex 의 limit_id, 기본 한도는 `codex`). 모르는 제공자는 비운다. 한도 주기 기록(lib/limit-cycles.ts)이 창을 가르는 데 쓴다
+export type LimitWindow = { label: string; used: number | null; resetsAt: number; reached?: boolean; limit?: string }
 export type LimitEvidence = { windows: LimitWindow[]; unknown?: string }
 
 export function exhaustedWindows(windows: readonly LimitWindow[], now: number): LimitWindow[] {

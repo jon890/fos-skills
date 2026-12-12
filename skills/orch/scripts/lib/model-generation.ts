@@ -17,39 +17,12 @@ import { machineDir } from './machine.ts'
 import { selectedCodexAccount } from './worker-account.ts'
 import { run } from './proc.ts'
 
-export const CLAUDE_FAMILIES: readonly string[] = ['opus', 'sonnet', 'haiku', 'fable']
+// 이름 맞추기와 계열, 세대 비교는 core/model-names.ts 가 소유한다. 이 파일은 그대로 다시 내보낸다
+export { CLAUDE_FAMILIES, compareGeneration, parseModel, sameFamily, type ModelName } from '../core/model-names.ts'
+import { compareGeneration, parseModel } from '../core/model-names.ts'
 
-export type ModelName = { provider: 'codex' | 'claude'; family: string; generation: number[] | null }
 export type CodexModel = { slug: string; visibility: string | null; description: string; efforts: string[] }
 export type CodexList = { models: CodexModel[]; failure: null } | { models: null; failure: string }
-
-export function parseModel(slug: string | null | undefined): ModelName | null {
-  if (!slug) return null
-  const codex = /^gpt-(\d+(?:\.\d+)*)-([a-z]+)$/.exec(slug)
-  if (codex) return { provider: 'codex', family: codex[2], generation: codex[1].split('.').map(Number) }
-  const claude = /^claude-([a-z]+)-(\d+(?:-\d+)*)$/.exec(slug)
-  if (claude && CLAUDE_FAMILIES.includes(claude[1])) return { provider: 'claude', family: claude[1], generation: claude[2].split('-').map(Number) }
-  if (CLAUDE_FAMILIES.includes(slug)) return { provider: 'claude', family: slug, generation: null }
-  return null
-}
-
-// 앞이 높으면 양수, 같으면 0, 낮으면 음수다. 세대가 없는 쪽(계열 이름만)은 늘 최신이라 가장 높다
-export function compareGeneration(a: number[] | null, b: number[] | null): number {
-  if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    const diff = (a[i] ?? 0) - (b[i] ?? 0)
-    if (diff !== 0) return diff
-  }
-  return 0
-}
-
-// 같은 제공자의 같은 계열이면 세대가 달라도 같은 행의 모델로 본다(스펙 REQ2: 옛 세대가 적힌 지시서를 거절하지 않는다)
-export function sameFamily(a: string | null | undefined, b: string | null | undefined): boolean {
-  if (a === b) return true
-  const left = parseModel(a)
-  const right = parseModel(b)
-  return !!left && !!right && left.provider === right.provider && left.family === right.family
-}
 
 export function isCurrent(model: CodexModel): boolean {
   return model.visibility === 'list' && !/^(legacy|previous generation)\b/i.test(model.description.trim())

@@ -1,6 +1,6 @@
 // 읽기 전용 routing 집계. --since는 PR 종료일(UTC)부터 포함한다.
-// 비용은 PR 전체 토큰에 PR을 연 모델의 현재 단가를 적용한 추정이다. dispatch별 비용은 기록에 없다.
-// 요청 단위 정보가 없어 Haiku 의 10만 토큰 초과 요청 단가와 Fast mode 단가는 반영하지 않는다.
+// 비용은 PR 전체 토큰에 PR을 연 모델의 단가표(references/model-prices.md) 단가를 적용한 추정이다. 표에 없는 모델은 빈 값이다.
+// 옛 Codex 기록의 토큰은 첫 --repo 의 홈 중복 수(lib/codex-token-factor.ts)로 나눠 읽는다.
 // --by-size 는 크기 구간(작음, 중간, 큼, 옛 기록은 미기록)도 묶음에 넣는다.
 // --compare 는 지침 행과 크기 구간마다 모델들을 한 줄에 나란히 둔다. 칸마다 값은 「모델」 칸의 순서대로 ` / ` 로 잇는다.
 // 첫 리뷰는 출처마다 칸이 따로다(`첫 리뷰 <출처>`). 칸 값은 지적 등급별 평균과 표본 수다.
@@ -9,7 +9,9 @@ import { parseArgs } from 'node:util'
 import { statSync } from 'node:fs'
 import { expandArgs } from '../lib/args.ts'
 import { routingRecords, type RoutingRecord } from '../lib/routing-log.ts'
-import { readPrices, reportable, reportRows, type ReportRow } from '../lib/routing-report.ts'
+import { reportable, reportRows, type ReportRow } from '../lib/routing-report.ts'
+import { readModelPrices } from '../lib/model-prices.ts'
+import { codexTokenFactor } from '../lib/codex-token-factor.ts'
 import { fullAsked } from '../lib/output.ts'
 import { pathOf } from '../lib/paths.ts'
 import { mainCheckout } from '../lib/git.ts'
@@ -82,7 +84,7 @@ function main(): number {
       if (!previous || previous.outcome !== 'merged' && record.outcome === 'merged') records.set(key, record)
     }
   }
-  const rows = reportRows([...records.values()], readPrices(), { bySize: args['by-size'] || args.compare })
+  const rows = reportRows([...records.values()], readModelPrices(), { bySize: args['by-size'] || args.compare, codexFactor: codexTokenFactor([...repos][0]) })
   const full = args.full || fullAsked()
   if (args.compare) {
     const groups = compare(rows)
