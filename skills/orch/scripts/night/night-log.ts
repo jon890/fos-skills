@@ -18,6 +18,8 @@
 //      그 뒤 남은 새 기록은 별도 묶음이다. 이 실행 전에 이미 보낸 기록은 NIGHT-REPORTED 만 낸다
 //   3. 물을 것은 항목마다 미리보기와 카드 night-ask-<날짜>-<해시>(keepOpen)를 올리고 진행 표시에 적은 뒤 NIGHT-ASK 를 낸다. 이미 올린 항목은 NIGHT-ASKED
 //   4. 요약과 물을 것이 모두 올라간 기록을 <휴지통>/night-log/ 로 옮기고 진행 표시에서 그 날짜를 지운 뒤 NIGHT-DONE 을 낸다
+//   5. 진행 표시 잠금을 놓은 뒤 지식 묶음 단계(lib/knowledge.ts 의 bundleStep)를 부르고 KNOWLEDGE-* 줄을 낸다.
+//      묶음 단계가 실패해도 밤사이 기록 처리의 종료 코드는 바꾸지 않고 KNOWLEDGE-FAIL <이유> 를 낸다(references/knowledge-candidates.md)
 //   미리보기는 <orch>/previews/night-log-<오늘 nightDate>/ 에 둔다. 이미 있는 미리보기 파일은 다시 쓰지 않는다.
 //
 // 짧은 출력:
@@ -31,12 +33,14 @@
 //   NIGHT-DONE <날짜> <옮긴 경로>
 //   NIGHT-NONE                              처리할 기록이 없다
 //   NIGHT-UNATTENDED <안내>
+//   KNOWLEDGE-*                             지식 묶음 단계의 줄. 뜻은 knowledge/knowledge-candidates.ts 와 references/knowledge-candidates.md
 // 종료 코드: 0 성공, 1 거절(깨진 기록에 add, check 가 깨진 기록을 찾음, 사람 없는 인스턴스의 add, Run 없음, 메인 아님), 2 사용법 오류.
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { applyAdd, type AddInput } from '../core/approvals.ts'
+import { type BundleDeps, bundleStep } from '../lib/knowledge.ts'
 import { previewSha, updateApprovals } from '../lib/approvals.ts'
 import { unattended } from '../lib/machine-config.ts'
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
@@ -96,6 +100,8 @@ export type MorningOptions = {
   out?: (line: string) => void
   // 테스트가 카드 추가 직후 끊김을 넣는 자리
   afterCard?: (id: string) => void
+  // 지식 묶음 단계의 대역. false 면 부르지 않는다
+  knowledge?: BundleDeps | false
 }
 
 function summaryBody(records: NightRecord[]): string {
@@ -140,6 +146,18 @@ export function morning(repo: string, opts: MorningOptions): number {
   const out = opts.out ?? ((line: string) => console.log(line))
   const trash = opts.trash ?? join(cleanupTrashDir(), 'night-log')
   const previews = join(pathOf('previews', repo), `night-log-${nightDate(now)}`)
+  const code = nightStep(repo, opts, now, out, trash, previews)
+  if (opts.knowledge !== false) {
+    try {
+      bundleStep(repo, { now, out, deps: opts.knowledge ?? {} })
+    } catch (e) {
+      out(`KNOWLEDGE-FAIL ${(e as Error).message.replace(/\s+/g, ' ')}`)
+    }
+  }
+  return code
+}
+
+function nightStep(repo: string, opts: MorningOptions, now: Date, out: (line: string) => void, trash: string, previews: string): number {
   return withProgress(repo, (io) => {
     const progress = io.read()
     const due = dueRecords(repo, now)

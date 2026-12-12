@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { nightDate, readProgress, recordPath, renderRecord } from '../scripts/lib/night-log.ts'
 import { nightLogLines } from '../scripts/doctor/orch-doctor.ts'
 import { nightLogTick } from '../scripts/loop/steps/night-log.ts'
+import { addCandidate } from '../scripts/lib/knowledge.ts'
 
 const HOOK = fileURLToPath(new URL('../hooks/night-log-morning.ts', import.meta.url))
 const DAY = 86_400_000
@@ -188,6 +189,41 @@ describe('doctor 줄', () => {
     assert.ok(lines.some((l) => l.startsWith(`NIGHT-BROKEN ${broken} `)), lines.join('\n'))
     writeFileSync(join(home, 'machine.json'), JSON.stringify({ machine: { unattended: true } }))
     assert.deepEqual(nightLogLines(repo), [])
+  })
+})
+
+describe('지식 묶음 할 일', () => {
+  function addKnowledge() {
+    addCandidate(repo, { layer: 'team', topic: '배포 절차', fact: '사실', source: '실측 2026-12-12, 가짜 명령', kind: '새 사실', from: '코디네이터' })
+  }
+
+  test('밤사이 기록이 없어도 묶을 지식 후보가 있으면 훅이 세션 시작에 orch night morning 을 안내한다', () => {
+    assert.equal(hook({ hook_event_name: 'SessionStart', cwd: repo, session_id: 's1' }), '')
+    addKnowledge()
+    const text = hook({ hook_event_name: 'SessionStart', cwd: repo, session_id: 's1' })
+    assert.match(text, /아침 지식 묶음 할 일이 있다\. orch night morning/)
+    assert.doesNotMatch(text, /밤사이 기록이 있다/)
+  })
+
+  test('보류 후보만 있으면 훅도 루프도 doctor 도 알리지 않는다', () => {
+    process.env.ORCH_DIR = join(repo, '.orch')
+    addCandidate(repo, { layer: 'team', topic: '출처 없음', fact: '사실', source: '', kind: '새 사실', from: '코디네이터' })
+    assert.equal(hook({ hook_event_name: 'SessionStart', cwd: repo, session_id: 's1' }), '')
+    assert.deepEqual(nightLogTick(repo, 'R', new Date(), () => assert.fail('보내면 안 된다')), { sent: false })
+    assert.deepEqual(nightLogLines(repo), [])
+  })
+
+  test('상주 루프는 지식 묶음 할 일만 있어도 날짜마다 한 번 알리고, doctor 는 NIGHT-LOG 지식묶음 줄을 낸다', () => {
+    process.env.ORCH_DIR = join(repo, '.orch')
+    addKnowledge()
+    const sent: string[] = []
+    const send = (_run: string, text: string) => { sent.push(text); return { ok: true as const } }
+    assert.deepEqual(nightLogTick(repo, 'R', new Date(), send), { sent: true })
+    assert.deepEqual(nightLogTick(repo, 'R', new Date(), send), { sent: false })
+    assert.match(sent[0], /^아침 지식 묶음 할 일이 있다/)
+    const lines = nightLogLines(repo)
+    assert.equal(lines[0], 'NIGHT-LOG 지식묶음')
+    assert.match(lines[1], /night morning$/)
   })
 })
 

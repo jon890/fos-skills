@@ -219,7 +219,7 @@
 //     SKIP-WORKERS <이유>                         worker 판정을 하지 못했다
 //     KEPT-LOST <경로> <dispatch> <끊긴 시각>      끊긴 worker 로 남긴 워크트리가 하루 넘게 있다(위 「남긴 끊긴 worker 판정」). 다음 줄에 직접 정리 명령이 온다
 //     DISTRIBUTE-CONFIG <이유>                   분배를 켠 저장소인데 분배 설정이나 경계 설정이 틀려 넘기지 못한다. 종료 코드에는 영향이 없다
-//     NIGHT-LOG <날짜,...>                       처리하지 않은 밤사이 기록이 있다. 다음 줄에 orch night morning 이 온다. 사람 없는 원격 인스턴스는 내지 않는다. 종료 코드에는 영향이 없다
+//     NIGHT-LOG <날짜,...> [지식묶음]           처리하지 않은 밤사이 기록이나 아침 지식 묶음 할 일(lib/knowledge-due.ts)이 있다. 다음 줄에 orch night morning 이 온다. 사람 없는 원격 인스턴스는 내지 않는다. 종료 코드에는 영향이 없다
 //     NIGHT-BROKEN <경로> <이유>                 꼴이 깨졌거나 읽지 못한 처리할 밤사이 기록. 고친 뒤 orch night morning 을 돌린다. 종료 코드에는 영향이 없다
 //     UNATTENDED                                 머신 설정 machine.unattended 가 참이다. 이 세션의 코디네이터는 references/unattended.md 를 따른다. 종료 코드에는 영향이 없다
 //     UNATTENDED-NO-WORDS <경로>                 사람 없는 인스턴스인데 비공개 낱말 목록이 없다. 되돌림(--return)의 push 와 인계 요약, 이슈 만들기를 하지 않는다. 종료 코드에는 영향이 없다
@@ -270,6 +270,7 @@ import { isFeedbackReviewer, RETIRED_DRAFT_CI_EVENTS } from '../core/config.ts'
 import { isObject } from '../core/json.ts'
 import { machineProblems } from '../core/machine-config.ts'
 import { machineConfigPath, unattended } from '../lib/machine-config.ts'
+import { bundleDue } from '../lib/knowledge-due.ts'
 import { dueRecords, nightDir } from '../lib/night-log.ts'
 import { LEGACY_REVIEW_KEYS } from '../core/auto-merge.ts'
 import { remoteSettings } from '../core/remote.ts'
@@ -905,12 +906,14 @@ export function checkQueueStuck(
   })
 }
 
-// 처리하지 않은 밤사이 기록(lib/night-log.ts). 훅이 없는 에이전트도 시작 점검에서 아침 처리를 하게 한다(설계 DECISION6)
+// 처리하지 않은 밤사이 기록(lib/night-log.ts)과 지식 묶음 할 일(lib/knowledge-due.ts). 훅이 없는 에이전트도 시작 점검에서 아침 처리를 하게 한다(설계 DECISION6)
 export function nightLogLines(repo: string, now = new Date()): string[] {
-  if (unattended() || !existsSync(nightDir(repo))) return []
-  const due = dueRecords(repo, now)
+  if (unattended()) return []
+  const due = existsSync(nightDir(repo)) ? dueRecords(repo, now) : { ok: [], broken: [] }
+  const knowledge = bundleDue(repo, now)
+  const what = [...(due.ok.length ? [due.ok.map((r) => r.date).join(',')] : []), ...(knowledge ? ['지식묶음'] : [])].join(' ')
   return [
-    ...(due.ok.length ? [`NIGHT-LOG ${due.ok.map((r) => r.date).join(',')}`, `  ${orchWord()} night morning`] : []),
+    ...(what ? [`NIGHT-LOG ${what}`, `  ${orchWord()} night morning`] : []),
     ...due.broken.map((b) => `NIGHT-BROKEN ${b.path} ${b.reason}`),
   ]
 }
