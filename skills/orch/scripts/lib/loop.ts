@@ -44,8 +44,8 @@ import { judgeLoop } from '../core/loop.ts'
 
 export const DEFAULT_ALIVE_SEC = 30
 
-export function loopFile(repo: string): string {
-  return join(pathOf('state', repo), 'loop.json')
+export function loopFile(repo: string, rootOverride?: string): string {
+  return join(pathOf('state', repo, rootOverride), 'loop.json')
 }
 
 function runFile(repo: string, run: string, rootOverride?: string): string {
@@ -133,10 +133,10 @@ function replace(file: string, content: string, repo: string): void {
   renameSync(temporary, file)
 }
 
-export function readLoop(repo: string): LoopState | null {
+export function readLoop(repo: string, rootOverride?: string): LoopState | null {
   let parsed: unknown
   try {
-    const raw = readText(loopFile(repo))
+    const raw = readText(loopFile(repo, rootOverride))
     if (raw === null) return null
     parsed = JSON.parse(raw)
   } catch {
@@ -164,8 +164,8 @@ export function recheckMs(): number {
   return envMs('ORCH_LOOP_ALIVE_SEC', DEFAULT_ALIVE_SEC) + envMs('ORCH_LOOP_RECHECK_MARGIN_SEC', 5)
 }
 // 외부 상태는 여기서 읽고, 결과는 값만으로 정한다.
-export function loopStatus(repo: string, now: number): LoopStatus {
-  const state = readLoop(repo)
+export function loopStatus(repo: string, now: number, rootOverride?: string): LoopStatus {
+  const state = readLoop(repo, rootOverride)
   const pid = Number(state?.pid)
   const live = state !== null && alive(pid)
   const result = judgeLoop(state, now, live)
