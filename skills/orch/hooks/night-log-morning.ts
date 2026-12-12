@@ -1,0 +1,92 @@
+// SessionStart(startup, resume)와 UserPromptSubmit: 처리하지 않은 밤사이 기록이 있으면 orch night morning 을 먼저 돌리라는 한 줄을 세션 문맥에 넣는다.
+// 설계: docs/features/orch-folder-roles/design.md 「훅」. 카드를 올리거나 파일을 옮기지 않고 Orca 를 부르지 않는다. 파일만 읽는다(lib/night-log.ts).
+//
+// 알리는 단위(설계 DECISION9):
+//   SessionStart        처리할 기록이 있으면 늘 알린다. claude --resume 은 세션 id 를 그대로 쓰므로 이어 연 세션도 여기서 다시 안내받는다
+//   UserPromptSubmit    세션 id 와 nightDate(now)마다 한 번. 밤새 켜진 세션의 06시 뒤 첫 입력이 여기 해당한다.
+//                       알린 표시는 <orch>/state/night-log-hook/<세션 id> 빈 파일의 수정 시각이다. 정기 정리가 state_days 로 옮긴다
+//   깨진 기록만 남았을 때  진행 표시의 notifiedOn 이 오늘(nightDate)이 아닐 때만 알리고 notifiedOn 을 오늘로 바꾼다
+// 아무것도 하지 않는 때: cwd 가 주 checkout 이 아니다(worker 는 워크트리에서 돈다), 사람 없는 원격 인스턴스다(machine.unattended),
+//   기록 폴더가 없다, 처리할 기록이 없다. 어떤 실패도 세션 시작과 입력을 막지 않는다.
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, utimesSync } from 'node:fs'
+import { join } from 'node:path'
+import { git, mainCheckout } from '../scripts/lib/git.ts'
+import { real } from '../scripts/lib/fs.ts'
+import { unattended } from '../scripts/lib/machine-config.ts'
+import { dueRecords, nightDate, nightDir, withProgress } from '../scripts/lib/night-log.ts'
+import { pathOf } from '../scripts/lib/paths.ts'
+
+type Input = { hook_event_name?: unknown; cwd?: unknown; session_id?: unknown }
+
+export const MORNING_NOTICE = '처리하지 않은 밤사이 기록이 있다. orch night morning 을 먼저 돌리고 skills/orch/references/night-log.md 대로 보고한다'
+
+// 주 checkout 이면 그 경로, 워크트리나 git 밖이면 null
+function mainRepo(cwd: string): string | null {
+  const top = git(cwd, ['rev-parse', '--show-toplevel'])
+  if (top.code !== 0) return null
+  const main = mainCheckout(cwd)
+  return real(top.stdout.trim()) === real(main) ? main : null
+}
+
+function sessionMarker(repo: string, session: string): string | null {
+  if (!/^[A-Za-z0-9._-]+$/.test(session)) return null
+  return join(pathOf('state', repo), 'night-log-hook', session)
+}
+
+// 이 세션이 오늘(nightDate) 이미 입력 안내를 받았는지 보고, 아니면 표시를 남긴다
+function firstPromptToday(repo: string, session: string, now: Date): boolean {
+  const marker = sessionMarker(repo, session)
+  if (!marker) return true
+  try {
+    if (nightDate(statSync(marker).mtime) === nightDate(now)) return false
+  } catch { /* 없으면 처음이다 */ }
+  mkdirSync(join(marker, '..'), { recursive: true })
+  closeSync(openSync(marker, 'a'))
+  utimesSync(marker, now, now)
+  return true
+}
+
+export function nightNotice(input: Input, now = new Date()): string | null {
+  const event = input.hook_event_name
+  if (event !== 'SessionStart' && event !== 'UserPromptSubmit') return null
+  const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd()
+  const repo = mainRepo(cwd)
+  if (!repo || unattended()) return null
+  if (!existsSync(nightDir(repo))) return null
+  const due = dueRecords(repo, now)
+  if (!due.ok.length && !due.broken.length) return null
+  const today = nightDate(now)
+  if (!due.ok.length) {
+    // 깨진 기록만 남았다. 하루 한 번 알린다
+    const told = withProgress(repo, (io) => {
+      const progress = io.read()
+      if (progress.notifiedOn === today) return true
+      io.write({ ...progress, notifiedOn: today })
+      return false
+    }, 3_000)
+    if (told) return null
+    return brokenNotice(due.broken)
+  }
+  if (event === 'UserPromptSubmit') {
+    const session = typeof input.session_id === 'string' ? input.session_id : ''
+    if (session && !firstPromptToday(repo, session, now)) return null
+  }
+  const dates = due.ok.map((r) => r.date).join(', ')
+  return [`${MORNING_NOTICE}. 처리할 기록 날짜: ${dates}`, ...(due.broken.length ? [brokenNotice(due.broken)] : [])].join('\n')
+}
+
+function brokenNotice(broken: Array<{ path: string; reason: string }>): string {
+  return ['읽지 못한 밤사이 기록이 있다. 고친 뒤 orch night morning 을 돌린다', ...broken.map((b) => `  ${b.path} ${b.reason}`)].join('\n')
+}
+
+if (import.meta.main) {
+  try {
+    const input = JSON.parse(readFileSync(0, 'utf8')) as Input
+    const line = nightNotice(input)
+    if (line) {
+      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: line } }) + '\n')
+    }
+  } catch {
+    // 세션 시작과 입력을 막지 않는다
+  }
+}

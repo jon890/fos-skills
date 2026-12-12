@@ -263,6 +263,8 @@ async function sweepRetention(ctx: StepContext, state: StepState): Promise<void>
   for (const file of await launchCandidates(ctx, state, join(stateDir, 'launched-workers'), cutoff)) trash(file, 'state/launched-workers')
   for (const file of finishCandidates(repo, args.base, state, join(stateDir, 'finish-started'), cutoff)) trash(file, 'state/finish-started')
   for (const file of relayCandidates(repo, cutoff)) trash(file, 'state/relay')
+  // 아침 안내 훅이 세션마다 남긴 입력 안내 표시(hooks/night-log-morning.ts). state_days 가 지난 것만 옮긴다
+  for (const { file } of oldFiles(join(stateDir, 'night-log-hook'), /^[A-Za-z0-9._-]+$/, cutoff)) trash(file, 'state/night-log-hook')
   const ghDir = join(stateDir, 'gh')
   if (directory(ghDir)) {
     for (const { file, name } of oldFiles(join(ghDir, 'logs'), /^\d{4}-\d\d-\d\d\.jsonl$/, now - ghDays * RETENTION_DAY_MS)) {
