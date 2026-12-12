@@ -183,7 +183,8 @@ describe('doctor 줄', () => {
     const broken = writeBroken(nightDate(new Date(Date.now() - 2 * DAY)))
     const lines = nightLogLines(repo)
     assert.equal(lines[0], `NIGHT-LOG ${yesterday()}`)
-    assert.match(lines[1], /orch night morning/)
+    // orch 실행기가 PATH 에 없으면(CI) 진입점 경로로 쓴다
+    assert.match(lines[1], /^  \S.* night morning$/)
     assert.ok(lines.some((l) => l.startsWith(`NIGHT-BROKEN ${broken} `)), lines.join('\n'))
     writeFileSync(join(home, 'machine.json'), JSON.stringify({ machine: { unattended: true } }))
     assert.deepEqual(nightLogLines(repo), [])
