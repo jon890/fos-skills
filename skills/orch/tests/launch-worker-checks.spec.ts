@@ -324,7 +324,7 @@ describe('spec-lint 검사', () => {
     assert.equal(r.code, 0, both(r))
     const call = lines('lint ')[0]
     // 활성 지시서는 --active 로 넘겨 선택 검사를 하지 않게 한다
-    assert.ok(call.endsWith(`--active ${other} ${spec}`), call)
+    assert.ok(call.endsWith(`--active ${other} --recommended none ${spec}`), call)
     assert.ok(!call.includes('spec-common.md') && !call.includes('spec-far.md') && !call.includes('spec-done.md'), call)
   })
 
@@ -370,7 +370,7 @@ describe('spec-lint 검사', () => {
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     let r = launch(['--repo', tmp, '--name', 'x', '--base', 'origin/release', '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
-    assert.match(lines('lint ')[0], /^lint --repo \S+ --base release \S*spec\.md$/)
+    assert.match(lines('lint ')[0], /^lint --repo \S+ --base release --recommended none \S*spec\.md$/)
     // --base 가 없으면 origin/HEAD 의 브랜치다
     const proj = join(tmp, 'proj')
     spawnSync('git', ['init', '-q', '-b', 'main', proj], { env })
@@ -381,14 +381,14 @@ describe('spec-lint 검사', () => {
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     r = launch(['--repo', proj, '--name', 'x', '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
-    assert.match(lines('lint ')[0], /^lint --repo \S+ --base develop \S*spec\.md$/)
+    assert.match(lines('lint ')[0], /^lint --repo \S+ --base develop --recommended none \S*spec\.md$/)
     // --resume-remote 면 지시서 브랜치의 원격 ref 에서 읽는다
     writeFileSync(spec, `${readFileSync(spec, 'utf8')}브랜치: \`feat/a\`\n`)
     resetLog()
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     r = launch(['--repo', proj, '--name', 'x', '--base', 'main', '--resume-remote', '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
-    assert.match(lines('lint ')[0], /--base main --spec-ref origin\/feat\/a \S*spec\.md$/)
+    assert.match(lines('lint ')[0], /--base main --spec-ref origin\/feat\/a --recommended none \S*spec\.md$/)
     // --worktree 면 그 워크트리 아래 디스크에서 읽는다
     resetLog()
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
