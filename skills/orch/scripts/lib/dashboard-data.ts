@@ -34,7 +34,7 @@ import { createCoordinatorReader, type CoordinatorTurns, type Turn } from './coo
 import type { SessionFileReader } from './session-files.ts'
 import { canonicalModel, sameCandidate, sameWorker } from '../core/model-names.ts'
 import { NO_PRICE, NO_TOKENS, recordCost, recordTokens, tokenCost, type Prices, type Tokens } from '../core/task-cost.ts'
-import { COORDINATOR_NOTE, isRatioCycle, LIMIT_UNKNOWN, limitShareBreakdown, resetCuts, type Cycle, type ShareRecord } from '../core/limit-share.ts'
+import { COORDINATOR_NOTE, isRatioCycle, LIMIT_UNKNOWN, limitShareBreakdown, limitTaskShares, resetCuts, type Cycle, type PendingShareWindow, type ShareRecord } from '../core/limit-share.ts'
 import { candidateValues, median, mergeMinutes, workerOf, type CandidateRecord, type Value } from '../core/routing-candidates.ts'
 import { timeline, type Step } from '../core/task-timeline.ts'
 import { rankCandidates, workerName, type LimitState, type Ranked } from '../core/routing-score.ts'
@@ -195,22 +195,27 @@ export function snapshot(ctx: Context) {
   const data = repos.map(loadRepo)
   const cycles = Object.values(combineCycles(data.map(d => d.cycles)))
   const factor = data.find(d => d.factor !== null)?.factor ?? null
-  const readActive = (budget: number) => {
-    // 진행 중 작업의 세션은 필요한 탭에서만 읽는다. 한도를 넘긴 작업은 다음 스냅샷 때 이어 읽는다.
-    return data.flatMap(d => d.active.map(a => activeRecord(d, a, ctx, budget, cycles as Cycle[])))
-  }
+  const readDispatches = new Map<LaunchHistory, RoutingRecord['dispatches'][number]>()
+  const readActive = (deadline: number) => data.flatMap(d => d.active.map(a => activeRecord(d, a, ctx, deadline, cycles, readDispatches)))
   let activeRecords: ReturnType<typeof readActive> | undefined
   const completed: ShareRecord[] = data.flatMap(d => d.records)
-  let taskShares: ReturnType<typeof limitShareBreakdown>['tasks'] | undefined
+  let taskShares: ReturnType<typeof limitTaskShares> | undefined
   let recommendationShares: ReturnType<typeof limitShareBreakdown>['dispatches'] | undefined
   return {
     repos, data, cycles, factor,
     readActiveRecords(deadline = Date.now() + LIVE_TOKEN_BUDGET_MS) {
-      return activeRecords ??= readActive(deadline)
+      // 읽은 실행 기록은 재사용하고, 건너뛴 기록은 이 스냅샷의 다음 요청에서 이어 읽는다.
+      if (!activeRecords || (Date.now() < deadline && activeRecords.some(a => a.pending.length))) {
+        activeRecords = readActive(deadline)
+        taskShares = undefined
+      }
+      return activeRecords
     },
-    get activeRecords() { return this.readActiveRecords() },
-    get shares() {
-      return taskShares ??= limitShareBreakdown([...completed, ...this.activeRecords.map(a => a.record)], cycles, ctx.prices, factor).tasks
+    readTasks(deadline: number) {
+      const active = this.readActiveRecords(deadline)
+      const shares = taskShares ??= limitTaskShares([...completed, ...active.map(a => a.record)], cycles, ctx.prices, factor,
+        active.flatMap(a => a.pending))
+      return { active, shares }
     },
     get recommendationShares() {
       // CLI 와 화면이 함께 쓰는 추천은 세션 판독 시점에 달라지는 진행 중 토큰을 제외한다.
@@ -223,28 +228,37 @@ type Snapshot = ReturnType<typeof snapshot>
 // 진행 중인 작업을 기록 꼴로 만든다. 지금 닫혔다고 보고 지금까지 토큰을 dispatch 마다 읽는다.
 // 끝난 기록을 쓸 때(lib/routing-log.ts)처럼 한도 초기화 시각과 계정 전환 시각에서 기간을 나눠 segments 와 accounts 를 남긴다.
 // 그래야 초기화 전 사용량이 지금 주기에, 전환 뒤 사용량이 이전 계정에 붙지 않는다
-function activeRecord(d: RepoData, a: Active, ctx: Context, budget: number, cycles: Cycle[]): { repo: string; active: Active; reading: boolean; record: RoutingRecord & { closed_at: string } } {
+function activeRecord(d: RepoData, a: Active, ctx: Context, deadline: number, cycles: Cycle[],
+  readDispatches: Map<LaunchHistory, RoutingRecord['dispatches'][number]>) {
   const now = ctx.now
   const rows = [...a.rows].sort((x, y) => Date.parse(x.at) - Date.parse(y.at))
-  let reading = false
+  const pending: PendingShareWindow[] = []
   const dispatches = rows.map((row, i) => {
+    const read = readDispatches.get(row)
+    if (read) return read
     const agent = row.effective?.agent ?? row.agent ?? null
-    const until = i + 1 < rows.length ? Date.parse(rows[i + 1].at) - SLACK_MS : now
+    const dispatchEnd = i + 1 < rows.length ? Date.parse(rows[i + 1].at) : now
+    const until = i + 1 < rows.length ? dispatchEnd - SLACK_MS : dispatchEnd
     const window = { worktree: row.worktree, from: Date.parse(row.at) - SLACK_MS, until }
     const accounts = accountsOf(row, d.switches, window)
-    const cuts = [...(agent ? resetCuts(cycles, agent, window.from, window.until) : []), ...accounts.map(x => Date.parse(x.at))]
     let tokens: Tokens | null = null
     let segments: ReturnType<typeof segmentsOf> | null = null
-    if (Date.now() >= budget) reading = true
+    const skipped = agent && Date.now() >= deadline
+    if (skipped) pending.push({ from: window.from, until, dispatchEnd, provider: agent, account: row.account ?? null, accounts })
     else {
       try { tokens = agent ? sessionTokens(agent, window, ctx.readSessionFile) : null } catch { tokens = null }
-      try { segments = agent && tokens && cuts.length ? segmentsOf(agent, window, cuts, ctx.readSessionFile) : null } catch { segments = null }
+      if (agent && tokens) {
+        const cuts = [...resetCuts(cycles, agent, window.from, until), ...accounts.map(x => Date.parse(x.at))]
+        try { if (cuts.length) segments = segmentsOf(agent, window, cuts, ctx.readSessionFile) } catch { segments = null }
+      }
     }
-    return { dispatch: row.dispatch, at: row.at, agent: row.agent ?? null, model: row.model ?? null, effort: row.effort ?? null,
+    const dispatch = { dispatch: row.dispatch, at: row.at, agent: row.agent ?? null, model: row.model ?? null, effort: row.effort ?? null,
       effective: row.effective ? { agent: row.effective.agent ?? null, model: row.effective.modelId ?? row.effective.model ?? null, effort: row.effective.effort ?? null } : null,
       experiment: null, row: row.row ?? null, retry_of: row.retry_of ?? null, opened_pr: i === 0, tokens, account: row.account ?? null, accounts, segments, ...launchNote(row) }
+    if (!skipped) readDispatches.set(row, dispatch)
+    return dispatch
   })
-  const all = dispatches.every(x => x.tokens) ? addTokens(dispatches.map(x => x.tokens)).tokens : null
+  const all = dispatches.every(x => x.tokens) ? addTokens(dispatches.map(x => x.tokens ?? null)).tokens : null
   const record = { version: 1, recorded_at: new Date(now).toISOString(), pr: 0, repo: d.repo.name, branch: a.launch.branch ?? '', merged_at: null,
     closed_at: new Date(now).toISOString(), outcome: 'closed', dispatches, task_row: rows[0]?.row ?? null, size_grade: null, first_review: null,
     fix_commits_after_review: null, ci_failures: null, questions: null, escalations: null, coordinator_messages: null, minutes_to_ready: null,
@@ -252,7 +266,7 @@ function activeRecord(d: RepoData, a: Active, ctx: Context, budget: number, cycl
   // 한도 비율 계산이 끝난 작업과 섞지 않도록 작업 열쇠를 dispatch 로 둔다
   ;(record as { repo: string }).repo = `${d.repo.path}`
   ;(record as { pr: number | string }).pr = a.launch.dispatch as unknown as number
-  return { repo: d.repo.path, active: a, reading, record }
+  return { repo: d.repo.path, active: a, pending, record }
 }
 
 function pick(s: Snapshot, repo: string): RepoData[] {
@@ -375,13 +389,14 @@ function modelsOf(dispatches: RoutingRecord['dispatches']): string[] {
 
 const titleText = (title: unknown) => typeof title === 'string' ? title.trim() || null : null
 
-function taskRow(s: Snapshot, ctx: Context, d: RepoData, r: RoutingRecord, status: string, minutes: Value) {
+function taskRow(s: Snapshot, ctx: Context, d: RepoData, r: RoutingRecord, status: string, minutes: Value,
+  shares: ReturnType<typeof limitTaskShares>) {
   const tokens = recordTokens(r, s.factor)
   const prTitle = titleText(r.pr_title)
   return { key: String(r.pr), repo: d.repo.path, repo_name: d.repo.name, title: prTitle ?? (r.branch || `PR ${r.pr}`), pr_title: prTitle, branch: r.branch,
     pr: typeof r.pr === 'number' && r.pr > 0 ? r.pr : null,
     models: modelsOf(r.dispatches), status, minutes, tokens: tokens ?? missing(NO_TOKENS), cost: recordCost(r, s.factor, ctx.prices),
-    limit_share: s.shares.get(taskKey(r)) ?? missing(LIMIT_UNKNOWN), reason: reasonOf(r.dispatches) }
+    limit_share: shares.pendingTasks.has(taskKey(r)) ? missing(READING) : shares.tasks.get(taskKey(r)) ?? missing(LIMIT_UNKNOWN), reason: reasonOf(r.dispatches) }
 }
 
 function coordinatorPart(ctx: Context, d: RepoData, range: Range, deadline: number) {
@@ -413,14 +428,14 @@ function specTitle(a: Active): string | null {
 
 export function tasksJson(s: Snapshot, ctx: Context, repo: string, period: Period, deadline = Date.now() + LIVE_TOKEN_BUDGET_MS) {
   const { current } = periodRange(period, ctx.now)
-  const activeRecords = s.readActiveRecords(deadline)
+  const { active: activeRecords, shares } = s.readTasks(deadline)
   return pick(s, repo).map(d => {
     const active = activeRecords.filter(a => a.repo === d.repo.path).map(a => ({
-      ...taskRow(s, ctx, d, a.record, '진행 중', { value: Math.max(0, (ctx.now - Date.parse(a.record.dispatches[0]?.at ?? '')) / 60_000) }),
-      ...(a.reading ? { tokens: missing(READING), cost: missing(READING), limit_share: missing(READING) } : {}),
+      ...taskRow(s, ctx, d, a.record, '진행 중', { value: Math.max(0, (ctx.now - Date.parse(a.record.dispatches[0]?.at ?? '')) / 60_000) }, shares),
+      ...(a.pending.length ? { tokens: missing(READING), cost: missing(READING), limit_share: missing(READING) } : {}),
       key: a.active.launch.dispatch, title: specTitle(a.active) ?? (a.active.launch.branch || a.active.launch.task || a.active.launch.dispatch), pr: null as number | null }))
     const done = d.records.filter(r => within(endOf(r), current)).sort((a, b) => endOf(b) - endOf(a))
-      .map(r => taskRow(s, ctx, d, r, r.outcome === 'merged' ? '머지' : '닫힘', minutesOf(r)))
+      .map(r => taskRow(s, ctx, d, r, r.outcome === 'merged' ? '머지' : '닫힘', minutesOf(r), shares))
     const cost = sumValues(done.map(t => t.cost))
     const tokens = addTokens(done.map(t => 'value' in t.tokens ? null : t.tokens as Tokens))
     const med = median(done.filter(t => t.status === '머지').flatMap(t => t.minutes.value === null ? [] : [t.minutes.value]))
@@ -439,7 +454,7 @@ export function taskLogJson(s: Snapshot, repo: string, key: string): { steps: St
   if (!d) return null
   const record = d.records.find(r => String(r.pr) === key)
   if (record) return { steps: timeline(record) }
-  const active = s.activeRecords.find(a => a.repo === repo && a.active.launch.dispatch === key)
+  const active = s.readActiveRecords().find(a => a.repo === repo && a.active.launch.dispatch === key)
   if (!active) return null
   const events = inRepo(d.repo, () => liveEvents(active.active.rows))
   return { steps: timeline({ ...active.record, closed_at: null, merged_at: null, events }) }

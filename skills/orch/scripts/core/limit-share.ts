@@ -50,7 +50,7 @@ type Piece = { task: string; dispatch: string; provider: string | null; account:
 
 const taskKey = (r: ShareRecord) => `${r.repo}#${r.pr}`
 
-function accountAt(d: Dispatch, at: number): string | null {
+function accountAt(d: Pick<Dispatch, 'account' | 'accounts'>, at: number): string | null {
   let account = d.account ?? null
   for (const sw of [...(d.accounts ?? [])].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) if (Date.parse(sw.at) <= at) account = sw.account
   return account
@@ -88,7 +88,7 @@ function cycleStart(cycles: Cycle[], c: Cycle): number {
 }
 
 // 조각이 든 주기. 같은 제공자 비율 주기 가운데 (주기 시작, 초기화] 안이고 계정이 맞는 것
-function cycleOf(cycles: Cycle[], p: Piece): Cycle | null {
+function cycleOf(cycles: Cycle[], p: Pick<Piece, 'provider' | 'account' | 'at'>): Cycle | null {
   if (!p.provider || !Number.isFinite(p.at)) return null
   const covering = cycles.filter(c => c.provider === p.provider && isRatioCycle(c) &&
     p.at <= Date.parse(c.resets_at) && p.at > cycleStart(cycles, c))
@@ -97,7 +97,11 @@ function cycleOf(cycles: Cycle[], p: Piece): Cycle | null {
   return accounts.size === 1 ? covering[0] : null
 }
 
-export function limitShareBreakdown(records: ShareRecord[], cycles: Cycle[], prices: Prices, factor: number | null = null) {
+export type PendingShareWindow = { provider: string; from: number; until: number; dispatchEnd: number
+  account: string | null; accounts: Dispatch['accounts'] }
+
+function shareBreakdown(records: ShareRecord[], cycles: Cycle[], prices: Prices, factor: number | null,
+  pendingCycles?: ReadonlySet<Cycle>) {
   const byRecord = records.map(r => ({ r, pieces: piecesOf(r, prices, factor) }))
   const pieces = byRecord.flatMap(x => x.pieces)
   const placed = pieces.map(p => ({ p, cycle: p.cost === null ? null : cycleOf(cycles, p) }))
@@ -106,7 +110,9 @@ export function limitShareBreakdown(records: ShareRecord[], cycles: Cycle[], pri
   const out = new Map<string, Share>()
   for (const { r, pieces: own } of byRecord) out.set(taskKey(r), own.length ? { value: 0 } : { value: null, reason: NO_TOKENS })
   const dispatches = new Map<string, Map<string, Share>>()
+  const pendingTasks = new Set<string>()
   for (const { p, cycle } of placed) {
+    if (cycle && p.cost !== null && p.cost > 0 && pendingCycles?.has(cycle)) pendingTasks.add(p.task)
     const total = cycle ? totals.get(cycle) ?? 0 : 0
     const share: Share = p.missing ?? (p.cost === 0 ? { value: 0 }
       : cycle ? { value: total > 0 ? cycle.max_used * p.cost! / total : 0 }
@@ -116,7 +122,34 @@ export function limitShareBreakdown(records: ShareRecord[], cycles: Cycle[], pri
     if (!own) dispatches.set(p.task, own = new Map())
     own.set(p.dispatch, addShare(own.get(p.dispatch) ?? { value: 0 }, share))
   }
-  return { tasks: out, dispatches }
+  return { tasks: out, dispatches, pendingTasks }
+}
+
+export function limitShareBreakdown(records: ShareRecord[], cycles: Cycle[], prices: Prices, factor: number | null = null) {
+  const { tasks, dispatches } = shareBreakdown(records, cycles, prices, factor)
+  return { tasks, dispatches }
+}
+
+export function limitTaskShares(records: ShareRecord[], cycles: Cycle[], prices: Prices, factor: number | null,
+  pending: PendingShareWindow[]) {
+  const pendingCycles = new Set<Cycle>()
+  for (const { provider, from, until, dispatchEnd, account, accounts } of pending) {
+    // 판독 전에는 각 조각에 토큰이 들어 있을 수 있으므로 배분에 쓰는 주기를 모두 표시한다.
+    const cuts = [...resetCuts(cycles, provider, from, until), ...(accounts ?? []).map(sw => Date.parse(sw.at))]
+    if (!cuts.length) {
+      // 조각을 나누지 않은 실행 기록은 판독 기간 대신 실행 종료 시각으로 배분한다.
+      const cycle = cycleOf(cycles, { provider, account: accountAt({ account, accounts }, dispatchEnd), at: dispatchEnd })
+      if (cycle) pendingCycles.add(cycle)
+      continue
+    }
+    const edges = [from, ...[...new Set(cuts)].filter(t => t > from && t < until).sort((a, b) => a - b), until]
+    for (let i = 1; i < edges.length; i++) {
+      const cycle = cycleOf(cycles, { provider, account: accountAt({ account, accounts }, edges[i - 1]), at: edges[i] })
+      if (cycle) pendingCycles.add(cycle)
+    }
+  }
+  const { tasks, pendingTasks } = shareBreakdown(records, cycles, prices, factor, pendingCycles)
+  return { tasks, pendingTasks }
 }
 
 export function addShare(a: Share, b: Share): Share {
