@@ -206,6 +206,36 @@ describe('orch status', () => {
     assert.deepEqual(r.lines, [`LOOP-DEAD ${repo} 없음`, 'MAIN-NONE stale=-', 'BOARD doing=0 decide=0'])
   })
 
+  test('계정 전환으로 메인 터미널이 바뀌어 MAIN-NONE 이면 이 터미널을 그 Run 에 다시 묶고 루프를 띄우는 명령을 낸다', () => {
+    scene()
+    // 두 Run 의 코디네이터 터미널이 모두 사라졌다(옛 식별값)
+    const file = join(tmp, 'orca.json')
+    const state = JSON.parse(readFileSync(file, 'utf8'))
+    state.terminals = []
+    writeFileSync(file, JSON.stringify(state))
+    const run = (terminal: string) => {
+      const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo],
+        { env: { ...env, ORCA_TERMINAL_HANDLE: terminal }, cwd: tmp, encoding: 'utf8' })
+      return done.stdout.split('\n').filter(Boolean)
+    }
+    const lines = run('term_new')
+    const at = lines.indexOf('MAIN-NONE stale=r1,r2')
+    assert.ok(at >= 0, lines.join('\n'))
+    assert.match(lines[at + 1], /^MAIN-REBIND r1 orca orchestration run-use --id r1 --from term_new && \S+ loop start$/)
+    // 터미널 식별값을 모르면 --from 없이 낸다
+    const bare = { ...env }
+    delete bare.ORCA_TERMINAL_HANDLE
+    const unknown = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo], { env: bare, cwd: tmp, encoding: 'utf8' })
+    assert.match(unknown.stdout, /^MAIN-REBIND r1 orca orchestration run-use --id r1 && \S+ loop start$/m)
+  })
+
+  test('등록된 Run 이 없는 MAIN-NONE 에는 다시 묶을 Run 이 없어 MAIN-REBIND 를 내지 않는다', () => {
+    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo],
+      { env: { ...env, ORCA_TERMINAL_HANDLE: 'term_new' }, cwd: tmp, encoding: 'utf8' })
+    assert.match(done.stdout, /^MAIN-NONE stale=-$/m)
+    assert.doesNotMatch(done.stdout, /MAIN-REBIND/)
+  })
+
   test('worker 목록을 읽지 못한 Run 은 SKIP-WORKERS 이고 1 이다', () => {
     scene()
     const r = status(['--run', 'gone'])
