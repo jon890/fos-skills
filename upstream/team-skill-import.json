@@ -1,5 +1,5 @@
 {
-  "teamCommit": "26f53f24737711e24a0b11d9e94165eeaba5f9e9",
+  "teamCommit": "62c2751402b7ef8fbc81790af0088b2dbffb4fcb",
   "reviewed": [
     {
       "skill": "content-preview",
@@ -44,7 +44,7 @@
     {
       "skill": "review-fix",
       "disposition": "imported",
-      "reason": "묶음 답글과 초안 보호는 이미 반영돼 있다. 감지기를 쓰는 저장소의 대기 방법을 추가했다. 개인 스킬 이름을 뺀 경계 문장과 대기 안내도 원본에 반영했다. README 와 스크립트 주석, 테스트 입력의 개인 도구 이름도 같은 문구로 맞췄다."
+      "reason": "재리뷰를 요청할 때 기존 지적의 반영 여부와 직전 리뷰 이후 바뀐 줄을 확인해 달라고 적는 안내를 원본에 반영했다. 묶음 답글, 초안 보호, 감지기 대기 방법과 중립 문구는 이미 반영돼 있다."
     },
     {
       "skill": "korean-check",
