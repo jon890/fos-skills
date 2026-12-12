@@ -193,7 +193,7 @@ export function workerSnapshot(file?: string): {
   all: () => Promise<WorkerRow[]>
   runIds: () => Promise<string[] | null>
   seedRun: (run: string, rows: WorkerRow[]) => void
-  forWorktree: (path: string) => Promise<WorkerRow[]>
+  forWorktree: (path: string, related?: (row: WorkerRow) => boolean) => Promise<WorkerRow[]>
 } {
   let runs: RunInfo[] = []
   let listed = false
@@ -236,7 +236,7 @@ export function workerSnapshot(file?: string): {
     // all() 을 부르기 전에 이미 읽은 자기 Run 을 넣는다. 이 행은 뒤에 읽는 Run 갱신 시각보다 오래될 수 있다.
     // forWorktree 는 갱신 시각이 같아도 경로·handle 로 관련 Run 을 골라 다시 읽으므로 삭제 전 확인은 생략되지 않는다.
     seedRun: (run, rows) => { known.set(run, rows.map((row) => ({ ...row, runId: run }))) },
-    async forWorktree(path) {
+    async forWorktree(path, related) {
       const rows = await all()
       const target = realPath(path)
       const terminals = (await query(['terminal', 'list'])).terminals
@@ -244,6 +244,7 @@ export function workerSnapshot(file?: string): {
       const handles = new Set(terminals.filter((t) => isObject(t) && typeof t.worktreePath === 'string' &&
         inside(realPath(t.worktreePath), target)).map((t) => t.handle))
       const relevant = new Set(rows.filter((row) => {
+        if (related?.(row)) return true
         if ([...rowHandles(row)].some((handle) => handles.has(handle))) return true
         const worktree = workerWorktree(row)
         return worktree !== null && inside(worktree, target)

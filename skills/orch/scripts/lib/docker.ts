@@ -32,6 +32,8 @@ import { dockerRules, DOCKER_KEYS, DEFAULT_KEEP } from '../core/docker.ts'
 import type { ContainerRule, DockerRules, ImageRule } from '../core/docker.ts'
 import { run } from './proc.ts'
 import type { RunResult } from './proc.ts'
+import { existsSync } from 'node:fs'
+import { realPath } from './fs.ts'
 
 const WORKING_DIR = 'com.docker.compose.project.working_dir'
 const PROJECT = 'com.docker.compose.project'
@@ -151,13 +153,32 @@ function call(runner: Runner, args: string[]): RunResult {
   return result
 }
 
-function readContainers(runner: Runner): Container[] {
-  const ids = call(runner, ['ps', '-aq', '--no-trunc'])
+function daemonStopped(message: string): boolean {
+  if (/\bdial unix\b.*\bconnect: (?:no such file or directory|connection refused)\b/i.test(message)) return true
+  if (/\bdial tcp\b.*\bconnect: connection refused\b/i.test(message)) return true
+  const socket = /Cannot connect to the Docker daemon at unix:\/\/(\/\S+?)\. Is the docker daemon running\?/i.exec(message)?.[1]
+  return socket !== undefined && !existsSync(socket)
+}
+
+function readContainers(runner: Runner, log: Log): (Container & { mounts: string[] })[] | null {
+  const ids = runner(['ps', '-aq', '--no-trunc'])
+  if (ids.code === 127 && /\b(?:ENOENT|command not found)\b/.test(firstLine(ids))) {
+    log(`Docker 정리 건너뜀: 실행 파일이 없어 컨테이너 0개로 본다 (${firstLine(ids)})`)
+    return null
+  }
+  if (ids.code !== 0 && !ids.timedOut && daemonStopped(ids.stderr || ids.stdout)) {
+    log(`Docker 정리 건너뜀: 데몬에 연결할 수 없어 컨테이너 0개로 본다 (${firstLine(ids)})`)
+    return null
+  }
   if (ids.code !== 0) throw new DockerUnavailable(`컨테이너 목록을 읽지 못했다 (${firstLine(ids)})`)
   const list = ids.stdout.split('\n').map((line) => line.trim()).filter(Boolean)
   if (!list.length) return []
   const inspected = call(runner, ['container', 'inspect', ...list])
   // 목록과 inspect 사이에 사라진 컨테이너가 있으면 종료 코드가 1 이어도 나머지는 JSON 으로 나온다
+  if (inspected.code !== 0 && (inspected.timedOut || !inspected.stderr.trim() ||
+    !inspected.stderr.trim().split('\n').every((line) => /^(?:Error: |Error response from daemon: )No such (?:object|container): /i.test(line)))) {
+    throw new DockerUnavailable(`컨테이너 정보를 읽지 못했다 (${firstLine(inspected)})`)
+  }
   let rows: unknown
   try {
     rows = JSON.parse(inspected.stdout || '[]')
@@ -175,8 +196,22 @@ function readContainers(runner: Runner): Container[] {
       running: state.Running === true,
       image: String(row.Image ?? ''),
       labels,
+      mounts: Array.isArray(row.Mounts) ? row.Mounts.filter(isObject).flatMap((mount) =>
+        mount.Type === 'bind' && typeof mount.Source === 'string' ? [mount.Source] : []) : [],
     }
   })
+}
+
+export function dockerWorktreeBlocker(worktree: string, log: Log): string | null {
+  try {
+    const containers = readContainers(defaultRunner, log) ?? []
+    const holder = containers.find((container) => container.running &&
+      [container.labels[WORKING_DIR], ...container.mounts].some((dir) => dir && under(realPath(dir), worktree)))
+    return holder ? `Docker 컨테이너 ${holder.name} 가 경로를 쓴다` : null
+  } catch (e) {
+    if (!(e instanceof DockerUnavailable)) throw e
+    return `Docker ${e.message}`
+  }
 }
 
 function readImages(runner: Runner): Image[] {
@@ -240,7 +275,8 @@ export function dockerCleanup(opts: CleanupOptions): void {
   if (!worktrees.length && !rules.containers.length && !rules.images.length) return
   const verb = opts.apply ? '삭제' : '지울 것'
   try {
-    const containers = readContainers(runner)
+    const containers = readContainers(runner, opts.log)
+    if (containers === null) return
     const verdicts = [...worktreeContainers(containers, worktrees)]
     const seen = new Set(verdicts.map((v) => v.container.id))
     for (const v of ruleContainers(containers, rules.containers, opts.alive)) if (!seen.has(v.container.id)) verdicts.push(v)

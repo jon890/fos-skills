@@ -40,7 +40,7 @@ export type Args = {
   // 다른 Run 의 worker 가 쥔 살아 있는 터미널 handle. --run 이 없거나 모든 Run 을 읽지 못하면 null 이다
   foreign: Set<unknown> | null
   allWorkers: () => Promise<WorkerRow[]>
-  worktreeWorkers: (path: string) => Promise<WorkerRow[]>
+  worktreeWorkers: (path: string, related?: (row: WorkerRow) => boolean) => Promise<WorkerRow[]>
   liveSpecs: Set<string> | null
   // 실제 삭제 후보의 전체 Run 지시서 확인. 틱의 다른 Run 정리와도 결과를 함께 쓴다.
   allLiveSpecs?: () => Promise<Set<string> | null>
