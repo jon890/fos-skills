@@ -32,7 +32,7 @@ const CONNECTIONS = ['comments', 'reviews', 'reviewThreads', 'timelineItems'] as
 const REVIEW_LOOKUP_FAILURE = '믿는 리뷰 봇의 댓글, 리뷰 또는 줄 댓글 스레드를 읽지 못했다'
 const QUERY = `
 query($owner:String!, $repo:String!, $number:Int!,
-    $readComments:Boolean!, $readReviews:Boolean!, $readThreads:Boolean!, $readDeclined:Boolean!,
+    $readComments:Boolean!, $readReviews:Boolean!, $readThreads:Boolean!,
     $readTimeline:Boolean!, $commentsAfter:String, $reviewsAfter:String, $threadsAfter:String, $timelineBefore:String) {
   repository(owner:$owner, name:$repo) {
     pullRequest(number:$number) {
@@ -50,7 +50,7 @@ query($owner:String!, $repo:String!, $number:Int!,
       }
       reviews(first:50, after:$reviewsAfter) @include(if:$readReviews) {
         pageInfo { hasNextPage endCursor }
-        nodes { id author { __typename login } body submittedAt state commit { oid } comments(first:1) @include(if:$readDeclined) { totalCount } }
+        nodes { id author { __typename login } body submittedAt state commit { oid } comments(first:1) { totalCount } }
       }
       timelineItems(last:50, before:$timelineBefore, itemTypes:[ISSUE_COMMENT,PULL_REQUEST_REVIEW,PULL_REQUEST_COMMIT,HEAD_REF_FORCE_PUSHED_EVENT,REVIEW_REQUESTED_EVENT,REVIEW_REQUEST_REMOVED_EVENT]) @include(if:$readTimeline) {
         pageInfo { hasPreviousPage startCursor }
@@ -68,7 +68,7 @@ query($owner:String!, $repo:String!, $number:Int!,
         pageInfo { hasNextPage endCursor }
         nodes {
           id isResolved
-          comments(first:1) { nodes { id author { __typename login } createdAt body originalCommit { oid } pullRequestReview @include(if:$readDeclined) { id } } }
+          comments(first:1) { nodes { id author { __typename login } createdAt body originalCommit { oid } pullRequestReview { id } } }
           replies: comments(last:20) { nodes { author { __typename login } pullRequestReview { commit { oid } } } }
         }
       }
@@ -83,10 +83,11 @@ export function loadTrustedBotReviews(repo: string, target: ReviewTarget, head: 
   return snapshot.ok ? judgeTrustedBotReviews(head, snapshot.data, bots) : snapshot
 }
 
-export function loadBotReviewSnapshot(repo: string, target: ReviewTarget, head: string, readDeclined = false, timeoutMs?: number): BotReviewSnapshot {
+// 셋째 인자(반영하지 않기로 한 지적을 읽을지)는 옛 호출을 위해 남긴다. 줄 댓글의 부모 리뷰는 해결한 P2 판정에도 쓰여 늘 읽는다
+export function loadBotReviewSnapshot(repo: string, target: ReviewTarget, head: string, _readDeclined = false, timeoutMs?: number): BotReviewSnapshot {
   const [owner, name] = target.slug.split('/')
   const args = ['api', 'graphql', '--hostname', target.host, '-f', `query=${QUERY}`,
-    '-f', `owner=${owner}`, '-f', `repo=${name}`, '-F', `number=${target.number}`, '-F', `readDeclined=${readDeclined}`]
+    '-f', `owner=${owner}`, '-f', `repo=${name}`, '-F', `number=${target.number}`]
   const rows: Record<Connection, unknown[]> = { comments: [], reviews: [], reviewThreads: [], timelineItems: [] }
   const cursors = new Map<Connection, string | null>(CONNECTIONS.map((key) => [key, null]))
   let ready = true
@@ -383,7 +384,13 @@ function minorThread(body: string | undefined): boolean {
 // 봇의 막는 지적 목록(아래 judgeTrustedBotReviews 의 표)
 function blockingFindings(data: BotReviewData, bot: TrustedReviewBot, declined?: ReadonlySet<string>): Blocking[] {
   const blocking: Blocking[] = []
-  const clearCommentsByReview = new Map<string, { count: number; declined: boolean }>()
+  // 부모 리뷰마다 이미 판정한 줄 댓글 수와, 그 가운데 처리를 마친 지적(반영하지 않기로 한 것, 해결한 minor 지적)이 있는지
+  const clearCommentsByReview = new Map<string, { count: number; settled: boolean }>()
+  const markClear = (reviewId: string | undefined, settled: boolean) => {
+    if (!reviewId) return
+    const previous = clearCommentsByReview.get(reviewId)
+    clearCommentsByReview.set(reviewId, { count: (previous?.count ?? 0) + 1, settled: settled || previous?.settled === true })
+  }
   for (const thread of data.reviewThreads) {
     const first = thread.comments.nodes[0]
     if (!first || !fromBot(first.author, bot)) continue
@@ -392,12 +399,11 @@ function blockingFindings(data: BotReviewData, bot: TrustedReviewBot, declined?:
       const fixed = fixedCommit(data, thread)
       const minor = data.firstReviewOnly !== undefined || minorThread(first.body)
       blocking.push({ at: first.originalCommit?.oid.toLowerCase(), ...(fixed === undefined ? {} : { fixed }), ...(minor ? { minor: true as const } : {}) })
+      // 해결한 minor 지적의 빈 부모 리뷰는 그 지적과 같은 것이라 따로 재리뷰 대상으로 세지 않는다
+      if (minor && thread.isResolved) markClear(first.pullRequestReview?.id, true)
       continue
     }
-    const reviewId = first.pullRequestReview?.id
-    if (!declined?.size || !reviewId) continue
-    const previous = clearCommentsByReview.get(reviewId)
-    clearCommentsByReview.set(reviewId, { count: (previous?.count ?? 0) + 1, declined: waived || previous?.declined === true })
+    markClear(first.pullRequestReview?.id, waived)
   }
   for (const review of data.reviews) {
     if (!fromBot(review.author, bot) || review.state === 'PENDING' || review.state === 'DISMISSED') continue
@@ -406,7 +412,7 @@ function blockingFindings(data: BotReviewData, bot: TrustedReviewBot, declined?:
     const matchesReview = commit && reviewOid?.startsWith(commit)
     // 본문이 비었고 모든 댓글을 확인했으면 이미 판정한 줄 지적과 부모 리뷰를 두 번 세지 않는다.
     const clear = review.id ? clearCommentsByReview.get(review.id) : undefined
-    const duplicate = review.body.trim() === '' && clear?.declined && clear.count === review.comments?.totalCount
+    const duplicate = review.body.trim() === '' && clear?.settled && clear.count === review.comments?.totalCount
     if (review.state === 'CHANGES_REQUESTED' || (review.state === 'COMMENTED' && !matchesReview && !duplicate) || blockingBadge(review.body)) blocking.push({ at: reviewOid })
   }
   for (const comment of data.comments) {
@@ -422,12 +428,12 @@ function rereviewFindings(data: BotReviewData, bot: TrustedReviewBot, declined?:
   return blockingFindings(data, bot, declined).filter((finding) => !finding.minor)
 }
 
-// 지금 PR 커밋 목록에 있는 영수증이 하나라도 있는 PR 에서 재리뷰를 요청할 까닭이 없는가. 첫 리뷰 한 번으로 끝내는 PR 이거나,
-// 재리뷰가 필요한 지적(P0·P1 이나 등급을 모르는 지적)이 하나도 없으면 참이다. 첫 리뷰 요청과,
+// 지금 PR 커밋 목록에 있는 영수증이 하나라도 있는 PR 에서 재리뷰를 요청할 까닭이 없는가. 재리뷰가 필요한 지적(P0·P1 이나
+// 등급을 모르는 지적)이 하나도 없으면 참이다. 첫 리뷰 한 번으로 끝내는 PR 은 줄 댓글이 모두 minor 라 리뷰 본문 지적과
+// 변경 요청만 남는다. 그 지적은 판정이 새 영수증을 요구하므로 요청도 막지 않는다. 첫 리뷰 요청과,
 // force-push 로 리뷰한 커밋이 PR 에서 사라진 뒤의 요청은 막지 않는다
 export function rereviewNotNeeded(data: BotReviewData, bots: readonly TrustedReviewBot[], declined?: ReadonlySet<string>): boolean {
   if (!receiptPoints(data, bots).some((point) => commitOrder(data, point.commit) >= 0)) return false
-  if (data.firstReviewOnly !== undefined) return true
   return bots.every((bot) => rereviewFindings(data, bot, declined).length === 0)
 }
 

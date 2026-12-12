@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { autoMergeConfig } from '../scripts/core/auto-merge.ts'
-import { botRereviewAwaited, declinedFindingIds, judgeTrustedBotReviews } from '../scripts/lib/review-bot.ts'
+import { botRereviewAwaited, declinedFindingIds, judgeTrustedBotReviews, rereviewNotNeeded } from '../scripts/lib/review-bot.ts'
 import type { BotReviewData } from '../scripts/lib/review-bot.ts'
 import { BOT, BOT_SETTING, REVIEWED_AT, receipt } from './fixtures/codex-review.ts'
 
@@ -31,7 +31,7 @@ test('해결된 지적과 내용 없는 부모 리뷰를 두 번 세지 않는�
   const parent = { id: 'PRR_parent', author: BOT, body: '', submittedAt: REVIEWED_AT,
     state: 'COMMENTED', commit: { oid: HEAD }, comments: { totalCount: 1 } }
   const finding = (id: string) => ({ id, isResolved: true, comments: { nodes: [{
-    author: BOT, createdAt: FOUND_AT, body: '![P2 Badge]', originalCommit: { oid: HEAD }, pullRequestReview: { id: parent.id },
+    author: BOT, createdAt: FOUND_AT, body: '![P1 Badge]', originalCommit: { oid: HEAD }, pullRequestReview: { id: parent.id },
   }] } })
   const data: BotReviewData = { comments: [receipt(HEAD)], reviews: [parent], reviewThreads: [finding('PRRT_first')], commits: [HEAD] }
   const { allowed } = declinedFindingIds(data, trustedBots!, ['PRRT_first'])
@@ -44,6 +44,29 @@ test('해결된 지적과 내용 없는 부모 리뷰를 두 번 세지 않는�
   }
   assert.equal(pass({ ...data, reviews: [{ ...parent, comments: { totalCount: 2 } }],
     reviewThreads: [...data.reviewThreads, finding('PRRT_other')] }), false)
+})
+
+test('해결한 P2 줄 댓글의 빈 부모 리뷰는 따로 세지 않아, 영수증이 이슈 댓글에 있어도 고친 뒤 앞 리뷰로 통과한다', () => {
+  const parent = { id: 'PRR_p2', author: BOT, body: '', submittedAt: REVIEWED_AT, state: 'COMMENTED', commit: { oid: OLD }, comments: { totalCount: 1 } }
+  const thread = (isResolved: boolean, badge = 'P2') => ({ id: 'PRRT_p2', isResolved, comments: { nodes: [{
+    author: BOT, createdAt: FOUND_AT, body: `![${badge} Badge] 다듬을 것`, originalCommit: { oid: OLD }, pullRequestReview: { id: parent.id },
+  }] } })
+  const rows = (threads: BotReviewData['reviewThreads'], reviews = [parent]) => ({ comments: [receipt(OLD)], reviews, reviewThreads: threads })
+  assert.ok(judge(rows([thread(true)])).ok)
+  assert.equal(rereviewNotNeeded({ ...rows([thread(true)]), commits: [OLD, HEAD] }, trustedBots!), true)
+  // 미해결이거나 P1 이거나, 부모 리뷰에 본문 지적이 있으면 지금처럼 막는다
+  assert.equal(judge(rows([thread(false)])).ok, false)
+  assert.equal(judge(rows([thread(true, 'P1')])).ok, false)
+  assert.equal(judge(rows([thread(true)], [{ ...parent, body: '본문 지적' }])).ok, false)
+})
+
+test('첫 리뷰 한 번으로 끝내는 PR 이라도 리뷰 본문 지적이나 변경 요청이 남으면 재리뷰 요청을 막지 않는다', () => {
+  const base: BotReviewData = { comments: [receipt(OLD)], reviews: [], reviewThreads: [], commits: [OLD, HEAD], firstReviewOnly: 'docs' }
+  const p1Thread = { isResolved: true, comments: { nodes: [{ author: BOT, createdAt: FOUND_AT, body: '![P1 Badge] 제목', originalCommit: { oid: OLD } }] } }
+  assert.equal(rereviewNotNeeded({ ...base, reviewThreads: [p1Thread] }, trustedBots!), true)
+  const changes = { author: BOT, state: 'CHANGES_REQUESTED', submittedAt: REVIEWED_AT, body: '고칠 것', commit: { oid: OLD } }
+  assert.equal(rereviewNotNeeded({ ...base, reviews: [changes] }, trustedBots!), false)
+  assert.equal(judgeTrustedBotReviews(HEAD, { ...base, reviews: [changes] }, trustedBots!).ok, false)
 })
 
 test('믿는 봇 설정에서 잘못된 항목을 거절한다', () => {
