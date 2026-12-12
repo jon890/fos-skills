@@ -115,9 +115,9 @@ test('보류는 merge 단계다. blocksReady 는 false, blocksMerge 는 true 다
 })
 
 test('지시서, 본문, 보드 보류를 모두 내고 조회 실패도 보류 단계로 알린다', () => {
-  const board = [{ id: 'x', branch: 'feat/x', status: 'doing', next: ['머지 보류 사용자 확인'] }]
+  const board = [{ id: 'x', branch: 'feat/x', status: 'doing', next: ['머지 보류: 사용자 확인'] }]
   const s = snap({ specHold: { ok: true, value: '지시서' }, holdBody: { ok: true, value: '본문' }, boardItems: { ok: true, value: board } })
-  assert.deepEqual(texts(s), ['지시서', '본문', '보드 보류: 머지 보류 사용자 확인'])
+  assert.deepEqual(texts(s), ['지시서', '본문', '보드 보류: 머지 보류: 사용자 확인'])
   const lookup = snap({
     holdBody: { ok: false, error: '본문 조회 실패' },
     boardItems: { ok: false, error: '보드 조회 실패' },
@@ -257,7 +257,7 @@ test('체크가 하나도 없으면 allowNoChecks 가 거짓일 때만 ci-none �
 
 test('stopAtFirst 로 물으면 첫 이유가 루프의 지금 판단 순서를 따른다', () => {
   const failed = [{ name: 'Lint', status: 'COMPLETED', conclusion: 'FAILURE' }]
-  const board = [{ id: 'x', branch: 'feat/x', status: 'doing', next: ['머지 보류 보드 이유'] }]
+  const board = [{ id: 'x', branch: 'feat/x', status: 'doing', next: ['머지 보류: 보드 이유'] }]
   const all = snap({
     checks: { ok: true, value: failed, head: HEAD },
     specHold: { ok: true, value: '지시서 이유' },
@@ -270,7 +270,7 @@ test('stopAtFirst 로 물으면 첫 이유가 루프의 지금 판단 순서를 
   const ok = { checks: clean.checks }
   assert.equal(firstWait(snap({ ...all.facts, ...ok }), { ...loop, auto: { attempted: true } }), '이미 건 HEAD')
   assert.equal(firstWait(snap({ ...all.facts, ...ok })), '지시서 보류: 지시서 이유')
-  assert.equal(firstWait(snap({ ...all.facts, ...ok, specHold: clean.specHold })), '보드 보류: 머지 보류 보드 이유')
+  assert.equal(firstWait(snap({ ...all.facts, ...ok, specHold: clean.specHold })), '보드 보류: 머지 보류: 보드 이유')
   // 리뷰 설정이 없으면 보드 보류 바로 뒤에서 멈춘다(설계 DECISION11). 있으면 스레드, 본문 보류 순서다
   const cleared = { ...all.facts, ...ok, specHold: clean.specHold, boardItems: clean.boardItems }
   assert.equal(firstWait(snap(cleared)), '자동 머지는 queue.auto_review 의 trusted_bots 나 review_checks 가 필요하다')
@@ -294,13 +294,13 @@ test('조건 표의 대기 문구는 고정 목록과 같고 work-board 의 WAIT
     [snap({ checks: { ok: true, value: [], head: HEAD } })],
     [snap(), { ...loop, auto: { attempted: true } }],
     [snap({ specHold: { ok: true, value: '이유' } })],
-    [snap({ boardItems: { ok: true, value: [{ id: 'x', branch: 'feat/x', status: 'doing', next: ['머지 보류 이유'] }] } })],
+    [snap({ boardItems: { ok: true, value: [{ id: 'x', branch: 'feat/x', status: 'doing', next: ['머지 보류: 이유'] }] } })],
     [snap({ threads: { ok: true, value: '2' } }), loop, { ...loopPolicy, review }],
     [snap()],
     [snap({ reviewRollup: { ok: true, value: [] } }), loop, { ...loopPolicy, review }],
   ])
   assert.deepEqual(translated, [
-    'draft', 'CI failed', 'CI pending', 'CI pending', '이미 건 HEAD', '지시서 보류: 이유', '보드 보류: 머지 보류 이유', '미해결 스레드 2',
+    'draft', 'CI failed', 'CI pending', 'CI pending', '이미 건 HEAD', '지시서 보류: 이유', '보드 보류: 머지 보류: 이유', '미해결 스레드 2',
     '자동 머지는 queue.auto_review 의 trusted_bots 나 review_checks 가 필요하다', `HEAD ${HEAD.slice(0, 8)} 에 리뷰 체크(Review) 성공이 없다`,
   ])
   for (const wait of translated) assert.notEqual(waitText(wait), wait, wait ?? '')

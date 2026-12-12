@@ -122,11 +122,25 @@ describe('boardHold', () => {
   })
 
   test('옛 문자열 next 는 줄마다 끝나지 않은 줄이고 번호가 앞에 붙어도 된다', () => {
-    assert.equal(boardHold({ id: 'a', next: '1. 구현\n2. 머지 보류 까지 대기' }), '2. 머지 보류 까지 대기')
+    assert.equal(boardHold({ id: 'a', next: '1. 구현\n2. 머지 보류: 배포 까지 대기' }), '2. 머지 보류: 배포 까지 대기')
   })
 
   test('목록 안의 옛 문자열 줄도 끝나지 않은 줄이다', () => {
-    assert.equal(boardHold({ id: 'a', next: ['머지 보류 해제 대기'] }), '머지 보류 해제 대기')
+    assert.equal(boardHold({ id: 'a', next: ['머지 보류: 해제 대기'] }), '머지 보류: 해제 대기')
+  })
+
+  test('번호 다음 머지 보류를 주제로 쓴 단계는 콜론이 없으면 보류가 아니다(fos-assistant PR #1791 오판)', () => {
+    assert.equal(boardHold({ id: 'a', next: ['1. 머지 보류 검사가 취소된 앞 실행 때문에 실패로 남지 않게'] }), null)
+    assert.equal(boardHold({ id: 'a', details: [{ text: '머지 보류 해제 대기', done: false }] }), null)
+  })
+
+  test('번호, 굵은 글씨, 수정 요청 줄 같은 기존 보류 꼴은 콜론이 있으면 그대로 보류다', () => {
+    assert.equal(boardHold({ id: 'a', next: ['2) 머지 보류: 배포 창 대기'] }), '2) 머지 보류: 배포 창 대기')
+    assert.equal(boardHold({ id: 'a', next: ['**머지 보류:** 사용자 확인'] }), '**머지 보류:** 사용자 확인')
+    assert.equal(boardHold({ id: 'a', next: ['**머지 보류**: 사용자 확인'] }), '**머지 보류**: 사용자 확인')
+    const fix = `머지 보류: 수정 요청 #42 ${'a'.repeat(40)} ctx_1 github.com/o/r 0a1b2c3d`
+    assert.equal(boardHold({ id: 'a', details: [{ text: fix, done: false }] }, 42, 'github.com/o/r'), '머지 보류: 수정 요청 #42')
+    assert.equal(boardHold({ id: 'a', details: [{ text: fix, done: false }] }, 43, 'github.com/o/r'), null)
   })
 
   test('next 와 details 가 없으면 null 이다', () => {

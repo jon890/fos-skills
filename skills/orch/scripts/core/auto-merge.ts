@@ -11,7 +11,8 @@
 //   - specHold         지시서의 첫 `머지 보류:` 줄의 이유. 줄 꼴은 lib/spec.ts 의 BRANCH_LINE 과 같다(목록 기호, 굵은 글씨)
 //   - prHold           PR 본문의 첫 `머지 보류:` 줄의 이유. 줄 꼴과 이유 규칙은 specHold 와 같고 본문 어디에 있어도 줄 머리면 읽는다.
 //                      worker 가 PR 을 연 뒤 본문에만 적은 보류도 자동 머지·gate·merge 가 지시서 보류와 같게 지키게 하려는 것이다
-//   - boardHold        보드 항목의 next 와 details 가운데 끝나지 않은 줄이 `머지 보류` 로 시작하면 그 줄. 옛 문자열 줄은 끝나지 않은 줄이다
+//   - boardHold        보드 항목의 next 와 details 가운데 끝나지 않은 줄이 `머지 보류:` 로 시작하면 그 줄. 콜론 없이 머지 보류를 주제로 쓴 단계는 보류가 아니다.
+//                      옛 문자열 줄은 끝나지 않은 줄이다
 //   - judgeReview      지금 HEAD 의 독립 리뷰가 있는지 본다. 리뷰 댓글의 문구로는 정하지 않는다(사용자 결정 2026-11-24. 누가 쓴 댓글이든
 //                      문구만 있으면 통과하는 가짜 통과를 막으려는 것이다). 아래 가운데 하나가 있으면 통과다
 //                        봇 영수증   queue.auto_review.trusted_bots 의 봇이 지금 HEAD 를 확인한 영수증. 봇의 마지막 리뷰에 P1·P2 지적이 없으면
@@ -255,8 +256,9 @@ export function autoMergeConfig(config: Config): AutoMergeConfig {
 // g 플래그를 두지 않는다. lastIndex 가 남으면 같은 줄을 두 번 검사할 때 결과가 달라진다
 export const HOLD_LINE: RegExp = /^\s*(?:[-*]\s+)?(?:\*\*)?머지 보류(?:\*\*)?:(?:\*\*)?\s*(.*)$/
 
-// 보드 단계 줄의 머리. 번호(`2.`, `2)`, `2`)가 앞에 붙어도 된다
-const BOARD_HOLD = /^\s*(?:\d+[.)]?\s+)?머지 보류/
+// 보드 단계 줄의 머리 `머지 보류:`. 번호(`2.`, `2)`, `2`)와 굵은 글씨가 앞뒤에 붙어도 된다.
+// 콜론까지 본다. 「1. 머지 보류 검사가 … 실패로 남지 않게」 처럼 머지 보류를 주제로 쓴 단계가 그 항목의 PR 을 막았다(fos-assistant PR #1791)
+const BOARD_HOLD = /^\s*(?:\d+[.)]?\s+)?(?:\*\*)?머지 보류(?:\*\*)?:/
 export const FIX_HOLD = /^머지 보류: 수정 요청 #(?<pr>\d+) (?<head>[a-f0-9]{40}) (?<dispatch>\S+) (?<repository>\S+) [a-f0-9]{8}$/
 
 export function specHold(text: string): string | null {

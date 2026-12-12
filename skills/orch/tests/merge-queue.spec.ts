@@ -1487,11 +1487,11 @@ describe('merge_queue 이벤트', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요�
     const c = setup(t)
     const board = join(c.tmp, 'board.json')
     config(c, { finish: { board } })
-    const items = [{ id: 'job', status: 'doing', pr: '#1', next: ['머지 보류 최종 확인'] }]
+    const items = [{ id: 'job', status: 'doing', pr: '#1', next: ['머지 보류: 최종 확인'] }]
     hook(c, 'before-merge', `import { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(board)}, ${JSON.stringify(JSON.stringify({ items }))})\n`)
     const r = await c.runQueue({ '1': pr() }, ['1'])
     assert.equal(r.code, 1, both(r))
-    has(r.stdout, 'GATE-HOLD 보드 보류: 머지 보류 최종 확인')
+    has(r.stdout, 'GATE-HOLD 보드 보류: 머지 보류: 최종 확인')
     lacks(c.log(), 'pr merge')
   })
 
