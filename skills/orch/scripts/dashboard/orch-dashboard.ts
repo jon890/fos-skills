@@ -19,7 +19,7 @@ import { mainCheckout } from '../lib/git.ts'
 import { createCoordinatorReader } from '../lib/coordinator-tokens.ts'
 import { launchLimits } from '../lib/launch-limits.ts'
 import { createSessionFileReader } from '../lib/session-files.ts'
-import { createPrTitleReader } from './pr-titles.ts'
+import { createPrTitleReader } from '../lib/dashboard-pr-titles.ts'
 import { candidatesJson, diagnosisJson, limitStateReader, overviewJson, PERIODS, reposJson, snapshot, taskLogJson, tasksJson, type Context, type Period } from '../lib/dashboard-data.ts'
 
 const USAGE = 'orch dashboard [--port N]'

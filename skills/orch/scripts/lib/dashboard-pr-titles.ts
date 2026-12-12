@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
-import { ghBin } from '../lib/gh.ts'
-import type { tasksJson } from '../lib/dashboard-data.ts'
+import { ghBin } from './gh.ts'
+import type { tasksJson } from './dashboard-data.ts'
 
 type Pull = { number: number; title: string }
 type Lookup = number | string
