@@ -6,9 +6,9 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { claimBody } from '../scripts/lib/claims.ts'
-import { featureKey, launchIssueInput, linkPreparedIssue, prepareIssue, syncIssues } from '../scripts/lib/issues.ts'
+import { ensureIssueForDistribution, featureKey, launchIssueInput, linkPreparedIssue, prepareIssue, syncIssues } from '../scripts/lib/issues.ts'
 import { ME, PEER } from './claims-fake-gh.ts'
-import { boardIssue, boardItems, creates, emptyBaseline, FOLDER, ghState, issueFixture, issueRecords, orch, patchGh, SLUG, type IssueFixture } from './issues-fixture.ts'
+import { boardIssue, boardItems, creates, emptyBaseline, FOLDER, ghState, issueFixture, issueRecords, orch, patchGh, SLUG, SPEC_TEXT, type IssueFixture } from './issues-fixture.ts'
 
 const URL1 = `https://github.com/${SLUG}/issues/1`
 
@@ -515,4 +515,74 @@ test('인계에서 받은 업무 연결은 설정이 꺼진 받는 보드에서�
   assert.match((await tick(f)).join('\n'), /ISSUE-CLOSE-HOLD.*link_from_task/)
   assert.equal(issueRecords(f).items.inbound.source, 'task')
   assert.deepEqual(writes(f), [])
+})
+
+const allIssues = { issues: { enabled: true, scope: 'all' } }
+
+test('전체 범위는 이미 있던 항목을 건너뛰고 직접 올린 새 일반 항목에 이슈를 붙인다', async () => {
+  const f = issueFixture({ config: allIssues, items: [{ id: 'old', title: '기존 작업', status: 'wait' }] })
+  const added = orch(f, 'board/board-edit.ts', ['set', 'bug', 'wait', '--title', '새 오류', '--repo', f.repo])
+  assert.equal(added.code, 0, added.stderr)
+  assert.equal(boardItems(f).find((row) => row.id === 'bug')?.issue, URL1)
+  await tick(f)
+  assert.equal(boardItems(f).find((row) => row.id === 'old')?.issue, undefined)
+  assert.equal(creates(f).length, 1)
+})
+
+test('스펙 인터뷰는 먼저 이슈를 만들고 스펙 머지 뒤 같은 본문에 링크를 한 번만 더한다', async () => {
+  const f = issueFixture({ config: allIssues, items: [], spec: null })
+  const directive = join(f.root, 'directive.md')
+  const prepared = await inFixture(f, () => prepareIssue(f.repo, launchIssueInput(f.repo,
+    '# 새 기능을 정한다\n\n## 배경\n첫 화면에서 선택이 어렵다.\n\n## 할 일\n\n루프를 쓴다(스펙: 새로 쓴다)\n', directive)))
+  assert.equal(prepared.issue, URL1)
+  assert.doesNotMatch(issue1(f).body!, /스펙:/)
+  setBoard(f, [{ id: 'interview', title: '새 기능을 정한다', status: 'doing', details: ['1. 기능 spec'] }])
+  const linked = await inFixture(f, () => linkPreparedIssue(f.repo, 'interview', prepared.key))
+  assert.equal(boardItems(f)[0].issue, URL1, linked.join('\n'))
+
+  setBoard(f, [item(f, { feature: FOLDER, 'merged-pr': '12' })])
+  await tick(f)
+  assert.doesNotMatch(issue1(f).body!, /스펙:/)
+  patchGh(f, { files: { [`${SLUG}:main:${FOLDER}/spec.md`]: SPEC_TEXT }, fail: ['-X PATCH'] })
+  assert.match((await tick(f)).join('\n'), /ISSUE-ERROR interview/)
+  patchGh(f, { fail: [] })
+  await tick(f)
+  const body = issue1(f).body!
+  assert.match(body, /^첫 화면에서 선택이 어렵다\./)
+  assert.ok(body.includes(`스펙: https://github.com/${SLUG}/blob/main/${FOLDER}/spec.md`))
+  assert.match(body, /<!-- orch-issue [\w-]+ -->$/)
+  await tick(f)
+  assert.equal(issue1(f).body, body)
+  assert.equal(creates(f).length, 1)
+})
+
+test('일반 작업의 이슈는 원격 인스턴스로 넘길 때에도 재사용하고 배포 뒤 확인을 마치면 한 번 닫는다', async () => {
+  const f = issueFixture({ config: allIssues, items: [] })
+  const added = orch(f, 'board/board-edit.ts', ['set', 'bug', 'wait', '--title', '배포 오류', '--repo', f.repo])
+  assert.equal(added.code, 0, added.stderr)
+  const handed = await inFixture(f, () => ensureIssueForDistribution(f.repo, 'bug'))
+  assert.equal(handed.issue, URL1)
+  assert.equal(creates(f).length, 1)
+  const check = { step: 1, run: 'gh pr view 15', expect: 'MERGED', pr: '15', attachedAt: '2026-12-12T00:00:00Z' }
+  setBoard(f, [item(f, { status: 'done', 'merged-pr': '15, 12', details: ['1. 배포 확인'], checks: [check] })])
+  await tick(f)
+  assert.equal(issue1(f).state, 'open')
+  setBoard(f, [item(f, { details: [{ text: '1. 배포 확인', done: true }] })])
+  assert.match((await tick(f)).join('\n'), /ISSUE-CLOSED bug .* completed/)
+  assert.equal(issue1(f).state, 'closed')
+  await tick(f)
+  const completion = issue1(f).comments.filter((comment) => comment.body.includes('orch-issue-close'))
+  assert.equal(completion.length, 1)
+  assert.match(completion[0].body, /^머지된 PR: #12, #15/)
+})
+
+test('일반 항목의 이슈 생성 응답을 잃어도 인계가 기록의 생성 표지로 같은 이슈를 찾는다', async () => {
+  const f = issueFixture({ config: allIssues, items: [], gh: { loseCreate: true } })
+  const added = orch(f, 'board/board-edit.ts', ['set', 'bug', 'wait', '--title', '저장 오류', '--repo', f.repo])
+  assert.equal(added.code, 0, added.stderr)
+  assert.equal(boardItems(f)[0].issue, undefined)
+  const outcome = await inFixture(f, () => ensureIssueForDistribution(f.repo, 'bug'))
+  assert.equal(outcome.issue, URL1, outcome.lines.join('\n'))
+  assert.equal(boardItems(f)[0].issue, URL1)
+  assert.equal(creates(f).length, 1)
 })

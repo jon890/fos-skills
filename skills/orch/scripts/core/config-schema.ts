@@ -472,7 +472,8 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     key === 'min_samples' ? { samples: Number.MAX_SAFE_INTEGER } : key === 'samples' ? { min_samples: 1 } : {})])),
   // 읽는 쪽은 lib/issues.ts 다(docs/features/issue-tracking/design.md 의 "저장소 설정")
   issues: {
-    enabled: zodCheck(bool, doc('true 면 이 저장소의 새 기능 항목에 GitHub 이슈를 만든다. 켜는 순간의 기능 항목은 빼고 만든다', value(false))),
+    enabled: zodCheck(bool, doc('true 면 이 저장소의 새 보드 항목 중 scope 가 정한 항목에 GitHub 이슈를 만든다', value(false))),
+    scope: zodCheck(z.enum(['feature', 'all']), doc('이슈를 자동으로 만드는 범위. feature 는 기능 항목, all 은 모든 새 작업 항목', value('feature'))),
     link_from_task: zodCheck(bool, doc('true 면 업무에 적힌 같은 저장소의 이슈를 연결하고 완료 시 닫는다', value(false))),
     project: zodCheck(z.string().regex(/^[\w.-]+\/[1-9]\d*$/, 'issues.project 는 <owner>/<번호> 꼴이다'), doc('새 이슈를 넣을 GitHub Project. <owner>/<번호>', none('Project 에 넣지 않는다'))),
   },

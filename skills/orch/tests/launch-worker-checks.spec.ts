@@ -1009,6 +1009,17 @@ describe('기능 이슈(docs/features/issue-tracking)', () => {
     assert.equal(boardItems(f).find((row) => row.id === 'feat-a')?.issue, 'https://github.com/jon890/fos-skills/issues/1')
   })
 
+  test('전체 범위로 루프 없는 새 항목을 띄우면 worker 지시서에 이슈 주소가 먼저 들어간다', () => {
+    writeFileSync(f.config, JSON.stringify({ issues: { enabled: true, scope: 'all' } }))
+    writeFileSync(spec, '# 저장 오류를 고친다\n\n보드 항목 id: bug\n허락: push 와 draft PR 생성은 사용자가 허락했다.\n\n## 배경\n저장이 끊긴다.\n\n## 할 일\n루프를 쓰지 않는다(기존 동작을 고친다).\n')
+    const r = launchIssue()
+    assert.equal(r.code, 0, both(r))
+    const url = 'https://github.com/jon890/fos-skills/issues/1'
+    assert.ok(r.stdout.includes(`ISSUE-CREATED bug ${url}`), both(r))
+    assert.ok(startSpec().includes(`이슈: ${url}`))
+    assert.equal(boardItems(f).find((row) => row.id === 'bug')?.issue, url)
+  })
+
   test('지시서의 이슈 줄이 가리키는 이슈를 다른 쪽이 맡았으면 worker 를 시작하지 않는다', () => {
     patchGh(f, { issues: { 'jon890/fos-skills#7': { title: '있던 이슈', comments: [{ id: 1, ...claimMarker('jon890', PEER) }], assignees: [], state: 'open' } } })
     issueSpec('이슈: 7\n')

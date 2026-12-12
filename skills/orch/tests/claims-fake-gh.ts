@@ -153,6 +153,10 @@ function main(argv: string[]): number {
   if (!m) return fail(`모르는 경로: ${path}`)
   const issue = state.issues[`${m[1].toLowerCase()}#${m[2]}`]
   if (!issue) return fail('이슈 없음')
+  if (!m[3] && method === 'PATCH') {
+    issue.body = fields.body
+    save()
+  }
   if (!m[3]) return jq === '.title' ? out(issue.title) : out(JSON.stringify({ number: Number(m[2]), title: issue.title, state: issue.state ?? 'open', body: issue.body ?? '', pull_request: issue.pull_request }))
   if (m[3] === '/assignees') {
     const who = fields['assignees[]']

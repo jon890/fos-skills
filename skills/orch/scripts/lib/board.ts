@@ -62,21 +62,27 @@ function newestWorktreeItem(items: BoardItem[], worktree: string): BoardItem | u
   return latest(items.filter((item) => item.worktree === worktree && !['done', 'decide'].includes(String(item.status)) && typeof item.id === 'string'))
 }
 
+// 새 항목 지시서를 시작하기 전에 registerBoard 에서 쓸 id 를 구한다.
+export function newBoardItemId(repo: string, worktree: string, name = ''): string | null {
+  const fallback = (name || basename(worktree)) || null
+  try { return newestWorktreeItem(readBoard(boardPath(repo)), basename(worktree))?.id ?? fallback }
+  catch { return fallback }
+}
+
 export function artifactBoardId(repo: string, text: string, worktree: string, name = ''): string | null {
   const document = readSpecFrontmatter(text)
   if (document.format !== 'frontmatter' || document.meta.board.none) return null
   const { id, new: fresh } = document.meta.board
   if (id) return id
-  const fallback = fresh ? name || basename(worktree) : null
+  if (fresh) return newBoardItemId(repo, worktree, name)
   try {
     const items = readBoard(boardPath(repo))
-    if (fresh) return newestWorktreeItem(items, basename(worktree))?.id ?? fallback
     if (document.meta.pr === undefined) return null
     const pr = String(document.meta.pr)
     return latest(items.filter(item => item.status !== 'decide' && prNumbers(item.pr).has(pr)))?.id
       ?? latest(items.filter(item => item.status !== 'decide' && prNumbers(item['merged-pr']).has(pr)))?.id ?? null
   }
-  catch { return fallback }
+  catch { return null }
 }
 
 // 띄우기 이력으로 공유 보드의 항목 주인을 찾는다. 워크트리 이름이 겹치거나 이력을 읽지 못하면 끊김 판정에서 남의 워크트리라고 단정하지 않는다.

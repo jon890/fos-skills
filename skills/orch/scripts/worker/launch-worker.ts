@@ -185,7 +185,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { artifactBoardId, boardQuery, readBoard, registerBoard } from '../lib/board.ts'
+import { artifactBoardId, boardQuery, newBoardItemId, readBoard, registerBoard } from '../lib/board.ts'
 import { findBoardItem, isNextStageMismatch } from '../core/board-find.ts'
 import { prNumbers } from '../core/board-pr-stages.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
@@ -193,7 +193,7 @@ import { boardPath, staleBoardSetting } from '../lib/board-file.ts'
 import { startCheck, syncClaim } from '../lib/claims.ts'
 import { featureStageText } from '../core/feature-stages.ts'
 import { issueLine } from '../core/issue-text.ts'
-import { launchIssueInput, linkPreparedIssue, prepareIssue, type Prepared } from '../lib/issues.ts'
+import { issuesConfig, launchIssueInput, linkPreparedIssue, prepareIssue, type Prepared } from '../lib/issues.ts'
 import { locked } from '../lib/flock.ts'
 import { activeHandoff, lockFile } from '../lib/handoff-records.ts'
 import { expandArgs } from '../lib/args.ts'
@@ -238,7 +238,7 @@ import type { Candidate } from '../lib/spec.ts'
 import { reservedLine, reserveRequestsOf, withReservedBlock } from '../lib/spec-reserve.ts'
 import type { Reserved } from '../lib/spec-reserve.ts'
 import { noPrInstruction } from '../lib/completion.ts'
-import { artifactInstruction, autoStepNumberOf, boardIdOf, branchesOf, coordinatorCommandWarning, experimentOf, featureStagesOf, launchBranch, liveSpecPaths, SELECTION_FORMAT, selectionsOf, skipsPrReady } from '../lib/spec.ts'
+import { artifactInstruction, autoStepNumberOf, boardIdOf, boardNewOf, branchesOf, coordinatorCommandWarning, experimentOf, featureStagesOf, launchBranch, liveSpecPaths, SELECTION_FORMAT, selectionsOf, skipsPrReady } from '../lib/spec.ts'
 import { recordStepLaunch } from '../lib/auto-advance.ts'
 import { workerSpecLine as copiedWorkerSpecLine } from '../lib/worker-spec-copy.ts'
 import { readSpecFrontmatter, specDiagnostics, specOutputPaths } from '../lib/spec-frontmatter.ts'
@@ -1449,17 +1449,29 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   try { recordLimitCycles(retryRepo, decided.limitReadings()) }
   catch (e) { err(`LIMIT-CYCLES-FAIL ${(e as Error).message}`) }
 
-  // 기능 이슈를 worker 시작 전에 만들거나 지시서의 이슈 줄로 붙이고 맡는다(lib/issues.ts, docs/features/issue-tracking/design.md 의 "띄우기의 순서").
+  // 보드 항목의 이슈를 worker 시작 전에 만들거나 지시서의 이슈 줄로 붙이고 맡는다(lib/issues.ts, docs/features/issue-tracking/design.md 의 "띄우기의 순서").
   // 자동 만들기의 실패와 건너뜀은 알리고 지금처럼 띄운다. 맡음 거절과 지시서가 고른 이슈의 붙이기 실패만 멈춘다
   const issueRepo = a.repo || mainCheckout(realPath(a.worktree.replace(/^path:/, '')))
   let preparedIssue: Prepared = { ok: true, lines: [], issue: null, key: null }
-  const issueInput = launchIssueInput(issueRepo, readFileSync(a.spec, 'utf8'), a.spec)
+  const issueSpec = readFileSync(a.spec, 'utf8')
+  const issueInput = launchIssueInput(issueRepo, issueSpec, a.spec)
+  const issueConfig = issuesConfig(issueInput.featureRepo)
+  if (issueConfig.enabled && issueConfig.scope === 'all') {
+    if (!local) issueInput.noBoard = true
+    if (!issueInput.noBoard && !issueInput.item) {
+      const place = a.worktree.replace(/^path:/, '') || a.name
+      const artifact = artifactBoardId(issueRepo, issueSpec, place, a.name)
+      issueInput.item = artifact ?? (boardNewOf(issueSpec)
+        ? newBoardItemId(issueRepo, place, a.name)
+        : waitFields(issueRepo, a.spec, place).item ?? null)
+    }
+  }
   try {
     preparedIssue = await prepareIssue(issueRepo, issueInput)
   } catch (e) {
     // 지시서가 고른 이슈는 붙이지 못하면 멈춘다. 자동 만들기의 실패는 알리고 띄운다
     if (issueInput.ref) preparedIssue = { ok: false, lines: [`ISSUE-ATTACH-REFUSED ${issueInput.item ?? issueInput.ref}: ${(e as Error).message}`], issue: null, key: null }
-    else err(`경고: 기능 이슈를 준비하지 못했다: ${(e as Error).message}`)
+    else err(`경고: 이슈를 준비하지 못했다: ${(e as Error).message}`)
   }
   for (const line of preparedIssue.lines) out(line)
   if (!preparedIssue.ok) {
@@ -1845,7 +1857,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
         try {
           for (const line of await linkPreparedIssue(repo, attached.item, preparedIssue.key)) out(line)
         } catch (e) {
-          err(`launch-worker: 기능 이슈를 보드에 연결하지 못했다: ${(e as Error).message}. 다음 루프 틱이 다시 한다`)
+          err(`launch-worker: 이슈를 보드에 연결하지 못했다: ${(e as Error).message}. 다음 루프 틱이 다시 한다`)
         }
       }
     } catch (e) {
