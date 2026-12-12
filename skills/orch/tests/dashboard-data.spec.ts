@@ -156,21 +156,39 @@ test('진행 중 작업이 한도 초기화를 걸치면 초기화 앞 사용량
   assert.deepEqual(live.cost, { value: 10 })
 })
 
-test('진행 중 토큰은 작업 목록의 한도에 반영하고 추천 한도는 완료 기록만으로 계산한다', () => {
+test('진행 중 토큰의 읽기 시간이 끝나면 같은 주기의 한도 비율을 읽는 중으로 표시하고 다음 요청에서 복구한다', () => {
   const start = new Date(NOW - 3600_000).toISOString()
   const end = new Date(NOW - 1800_000).toISOString()
-  write(a, 'routing-log.jsonl', [record('test/alpha', 1, end, {}, [
-    { dispatch: 'done', at: start, effective: opus, account: 'acct', opened_pr: true, tokens: M(1_000_000) },
-  ])])
+  const earlier = new Date(NOW - 2000_000).toISOString()
+  write(a, 'routing-log.jsonl', [
+    record('test/alpha', 1, end, {}, [
+      { dispatch: 'done', at: start, effective: opus, account: 'acct', opened_pr: true, tokens: M(1_000_000) },
+    ]),
+    record('test/alpha', 2, earlier, { outcome: 'closed', merged_at: null, closed_at: earlier }, [
+      { dispatch: 'other', at: start, effective: opus, account: 'other', opened_pr: true, tokens: M(1_000_000) },
+    ]),
+  ])
+  writeFileSync(join(state(a), 'limit-cycles.json'), JSON.stringify(Object.fromEntries(['acct', 'other'].map((account, i) => [
+    account, { provider: 'claude', account, limit: '주간', label: '주간', max_used: i === 0 ? 40 : 30,
+      first_at: end, last_at: end, resets_at: '2026-12-14T08:00:00.000Z' },
+  ]))))
+  const worktree = join(dir, 'wt-beta')
   write(b, 'routing-log.jsonl', [])
-  const project = join(dir, 'home', '.claude', 'projects', claudeProjectName(join(dir, 'wt-beta')))
+  write(b, 'launch-history.jsonl', [{ dispatch: 'live1', at: start, worktree, terminal: 't', run: null, branch: 'feat/live',
+    agent: 'claude', effective: opus, account: 'acct', row: 'impl-planned', title: null, retry_of: null }])
+  const project = join(dir, 'home', '.claude', 'projects', claudeProjectName(worktree))
   mkdirSync(project, { recursive: true })
   writeFileSync(join(project, 'live.jsonl'), JSON.stringify({ type: 'assistant', timestamp: end, message: { id: 'live',
     usage: { input_tokens: 1_000_000, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } }) + '\n')
   const context = ctx()
   const data = snapshot(context)
-  const completed = tasksJson(data, context, a, 'all')[0].done[0]
-  assert.deepEqual(completed.limit_share, { value: 20 })
+  const shares = (deadline: number) => {
+    const groups = tasksJson(data, context, 'all', 'all', deadline)
+    return [...groups.find(g => g.repo === a)!.done, ...groups.find(g => g.repo === b)!.active].map(row => row.limit_share)
+  }
+  const reading = { value: null, reason: '읽는 중' }
+  assert.deepEqual(shares(Date.now() - 1), [reading, { value: 30 }, reading])
+  assert.deepEqual(shares(Date.now() + 5000), [{ value: 20 }, { value: 30 }, { value: 20 }])
   assert.deepEqual(candidatesJson(data, context, 'impl-planned').candidates[0].limit_share_per_pr, { value: 40 })
 })
 
