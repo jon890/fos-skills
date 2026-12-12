@@ -124,6 +124,28 @@ function planRepo(keep: boolean): { dir: string; sha: string } {
 }
 
 describe('worker-report', () => {
+  test('본문 파일이나 본문 안의 경로가 옛 handoff/ 면 보내지 않고 옮긴 곳 안내와 함께 2 로 끝난다', () => {
+    const old = join(tmp, 'handoff', 'pr-12', 'body.md')
+    mkdirSync(join(tmp, 'handoff', 'pr-12'), { recursive: true })
+    writeFileSync(old, '본문')
+    const byFile = report(['--body-file', old])
+    assert.equal(byFile.status, 2, byFile.stderr)
+    assert.match(byFile.stderr, /worker-report: 옛 handoff\/ 는 더 읽지 않는다/)
+    // 정리가 이미 옮겨 옛 파일이 없어도 읽기 오류 대신 옮긴 곳을 알린다
+    const moved = join(tmp, 'from-workers', 'pr-12', 'body.md')
+    mkdirSync(join(tmp, 'from-workers', 'pr-12'), { recursive: true })
+    writeFileSync(moved, '본문')
+    mkdirSync(join(tmp, 'state'), { recursive: true })
+    writeFileSync(join(tmp, 'state', 'from-workers-moves.json'), JSON.stringify({ migratedAt: 'x', moves: [{ from: old, to: moved, at: 'x' }] }))
+    rmSync(old)
+    const gone = report(['--body-file', old])
+    assert.equal(gone.status, 2, gone.stderr)
+    assert.equal(gone.stderr.trim(), `worker-report: 옛 handoff/ 경로다: ${old}. 옮긴 곳: ${moved}`)
+    const inBody = report(['--body', `대신 게시할 본문: ${old}`])
+    assert.equal(inBody.status, 2, inBody.stderr)
+    assert.equal(inBody.log, '', '메일을 보내지 않는다')
+  })
+
   test('--ready 는 준비됨 줄을 merge_ready 로 보내고 메시지 ID 를 낸다', () => {
     const r = report(['--ready', '42', '--head', SHA])
     assert.equal(r.status, 0, r.stderr)

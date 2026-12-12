@@ -453,6 +453,8 @@ test('옛 틀 그대로인 PR 생성 허락과 PR 본문 위치 항목은 새 �
   assert.match(result.text, /^ {2}- 제목과 본문은 저장소 PR 양식 을 따른다\.$/m)
   assert.match(result.text, /^3\. PR 본문은 시작 메시지가 안내한 위치에 쓴다\..*<!-- orch-rule: pr-body-path -->\n {3}- PR 생성이 허락됐으면 그 파일로 PR을 연다\.$/m, '틀에 새로 생긴 하위 줄을 틀 순서대로 더한다')
   assert.doesNotMatch(result.text, /허락 줄이 PR 을 허락했으면/)
+  assert.match(result.text, /`from-workers\/pending\/<워크트리 이름>\/`/, '틀이 바꾼 반환 자리 줄은 새 틀 줄로 바꾼다')
+  assert.doesNotMatch(result.text, /handoff\/pending/, '옛 반환 자리 줄을 남기지 않는다')
   assert.deepEqual(frontmatterPending(result.text, template), [], '바꾼 뒤에는 전환을 마친 사본이다')
   assert.equal(syncCommon(result.text, template, repo).text, result.text, '다시 돌려도 바뀌지 않는다')
 })

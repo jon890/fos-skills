@@ -301,9 +301,9 @@ function inputs(file: string): Json[] {
 const DEPLOY = ['--deploy-workflow', 'deploy.yml', '--deploy-branch', 'main']
 
 describe('finish-pr 흐름', { concurrency: 4 }, () => {
-  test('MERGED 확인 뒤 해당 PR의 handoff 폴더만 휴지통으로 옮긴다', async (t) => {
+  test('MERGED 확인 뒤 해당 PR의 from-workers 폴더만 휴지통으로 옮긴다', async (t) => {
     const c = setup(t)
-    const handoff = join(c.repo, '.orch', 'handoff')
+    const handoff = join(c.repo, '.orch', 'from-workers')
     mkdirSync(join(handoff, 'pr-77'), { recursive: true })
     mkdirSync(join(handoff, 'pr-78'))
     mkdirSync(join(handoff, 'pr-777'))
@@ -315,15 +315,15 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
     assert.equal(existsSync(join(handoff, 'pr-78')), true)
     assert.equal(existsSync(join(handoff, 'pr-777')), true)
     assert.equal(existsSync(join(handoff, 'old-reply.md')), true)
-    assert.match(r.stdout, /규칙 밖의 옛 handoff 파일 1개는 남김/)
+    assert.match(r.stdout, /규칙 밖의 옛 from-workers 파일 1개는 남김/)
     const trash = join(c.tmp, '.Trash')
     assert.equal(existsSync(trash), true)
   })
 
-  test('머지되지 않은 PR의 handoff 폴더는 남긴다', async (t) => {
+  test('머지되지 않은 PR의 from-workers 폴더는 남긴다', async (t) => {
     const c = setup(t)
     c.state.pr.state = 'CLOSED'
-    const handoff = join(c.repo, '.orch', 'handoff', 'pr-77')
+    const handoff = join(c.repo, '.orch', 'from-workers', 'pr-77')
     mkdirSync(handoff, { recursive: true })
     writeFileSync(join(handoff, 'body.md'), '본문')
     const r = await c.finish([], { HOME: c.tmp })
@@ -331,15 +331,15 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
     assert.equal(existsSync(join(handoff, 'body.md')), true)
   })
 
-  test('handoff 를 휴지통으로 옮기지 못해도 마무리를 계속하고 원본을 남긴다', async (t) => {
+  test('from-workers 를 휴지통으로 옮기지 못해도 마무리를 계속하고 원본을 남긴다', async (t) => {
     const c = setup(t)
-    const handoff = join(c.repo, '.orch', 'handoff', 'pr-77')
+    const handoff = join(c.repo, '.orch', 'from-workers', 'pr-77')
     mkdirSync(handoff, { recursive: true })
     writeFileSync(join(handoff, 'body.md'), '본문')
     writeFileSync(join(c.tmp, '.Trash'), '폴더 대신 파일')
     const r = await c.finish([], { HOME: c.tmp })
     assert.equal(r.code, 0, both(r))
-    assert.match(r.stdout, /handoff 산출물 정리 실패/)
+    assert.match(r.stdout, /from-workers 산출물 정리 실패/)
     assert.match(r.stdout, /FINISH-DONE/)
     assert.equal(existsSync(join(handoff, 'body.md')), true)
   })
@@ -393,14 +393,14 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
     assert.equal(c.calls().some((line) => line.startsWith('task-cli ')), true)
   })
 
-  test('끊긴 worker 로 남긴 워크트리의 handoff 가 있으면 지금처럼 FINISH-FAIL 이다', async (t) => {
+  test('끊긴 worker 로 남긴 워크트리의 from-workers 가 있으면 지금처럼 FINISH-FAIL 이다', async (t) => {
     const c = setup(t)
-    const handoff = join(c.repo, '.orch', 'handoff', 'pr-77')
+    const handoff = join(c.repo, '.orch', 'from-workers', 'pr-77')
     mkdirSync(handoff, { recursive: true })
     writeFileSync(join(handoff, 'body.md'), '본문')
     const r = await c.finish(DEPLOY, { FAKE_SWEEP_REMOVES: '0', FAKE_SWEEP_SAY: '남김 <WT>: 끊긴 worker ctx_a, 다시 띄우거나 직접 정리한다' })
     assert.equal(r.code, 1, both(r))
-    has(r.stdout, 'handoff 산출물 정리를 기다린다')
+    has(r.stdout, 'from-workers 산출물 정리를 기다린다')
     assert.equal(existsSync(join(handoff, 'body.md')), true)
   })
 
@@ -767,14 +767,14 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
     assert.equal(existsSync(c.wt), false)
   })
 
-  test('worker 정리가 끝나지 않으면 handoff 원본을 남기고 재시도를 요구한다', async (t) => {
+  test('worker 정리가 끝나지 않으면 from-workers 원본을 남기고 재시도를 요구한다', async (t) => {
     const c = setup(t)
-    const handoff = join(c.repo, '.orch', 'handoff', 'pr-77')
+    const handoff = join(c.repo, '.orch', 'from-workers', 'pr-77')
     mkdirSync(handoff, { recursive: true })
     writeFileSync(join(handoff, 'body.md'), '본문')
     const r = await c.finish([], { FAKE_SWEEP_REMOVES: '0', HOME: c.tmp })
     assert.equal(r.code, 1, both(r))
-    assert.match(r.stdout, /handoff 산출물 정리를 기다린다/)
+    assert.match(r.stdout, /from-workers 산출물 정리를 기다린다/)
     assert.equal(existsSync(join(handoff, 'body.md')), true)
   })
 

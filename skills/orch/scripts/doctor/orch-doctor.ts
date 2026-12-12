@@ -52,7 +52,8 @@
 //     같은 두 파일에서 틀이 은퇴시킨 다른 문구는 RETIRED-TEXT <파일>:<줄> <종류> 로 알린다. 종류는 옛 orch() 셸 함수 정의(orch-function),
 //     같은 줄에 `orch paths tmp` 없이 PR 본문을 같은 문장의 $TMPDIR 이나 /tmp/ 에 두라는 줄(tmpdir-pr-body),
 //     준비됨을 status 로 보내라는 줄(ready-via-status)이다. `orch worker report` 로 준비됨을 보내라는 줄과 `보내지 않` 은 보지 않는다.
-//     두 판정 모두 다음 줄에 고칠 것이 오고 종료 코드를 바꾸지 않는다.
+//     같은 두 파일에 worker 반환 자리로 옛 handoff/ 를 적은 줄은 HANDOFF-RETIRED <파일>:<줄> 이다(옛 폴더는 아무도 읽지 않는다).
+//     세 판정 모두 다음 줄에 고칠 것이 오고 종료 코드를 바꾸지 않는다.
 //     사본의 표지 없는 줄은 spec-lint 와 sync-common 이 은퇴 문구로 알리지 않아 worker 가 그대로 따르기 때문이다.
 //     검사표는 zod 에 기대므로 불러오지 못하면(의존 설치 실패) CLI-DEPS-MISSING <이유> 한 줄을 내고 설정 검사만 건너뛴다. 종료 코드는 바꾸지 않는다.
 //     ORCH_CONFIG_SCHEMA 는 테스트 전용이다. 검사표 모듈 대신 그 경로의 파일을 불러와 불러오기 실패를 흉내 낸다.
@@ -206,6 +207,7 @@
 //     LEGACY-REVIEW-KEY queue.auto_review.<키> ...  읽지 않는 옛 리뷰 문구 판정 키다. 지우는 명령을 붙인다. 종료 코드에는 영향이 없다
 //     DRAFT-CI-RETIRED <자리>                    읽지 않는 옛 draft CI 설정이다. 파일 줄이면 다음 줄에 고칠 것이 온다. 종료 코드에는 영향이 없다
 //     RETIRED-TEXT <파일>:<줄> <종류>             오버레이나 공통 지시서 사본에 틀이 은퇴시킨 문구가 남았다(위 「저장소 판정」). 다음 줄에 고칠 것이 온다
+//     HANDOFF-RETIRED <파일>:<줄>                 오버레이나 공통 지시서 사본이 worker 반환 자리로 옛 handoff/ 를 적었다. 다음 줄에 고칠 것이 온다
 //     끝난 dispatch 의 질문은 lib/questions.ts 와 같은 PR 종료 근거로 제외한다.
 //     UNANSWERED <id> <설명>                     10분 이상 답이 없는 질문이 있다
 //     SKIP-QUESTIONS <이유>                      질문 상태를 조회하지 못했다. orca 가 조회마다 30초(ORCH_QUESTIONS_TIMEOUT_SEC) 안에 답하지 않은 경우도 여기다
@@ -244,7 +246,7 @@
 // 짧은 출력(진입점의 orch doctor, lib/output.ts): 판정 줄과 그 뒤 들여 쓴 고칠 줄(고칠 명령, 새 꼴, 명령)만 낸다. `  안내:` 줄은 --full 이다.
 //
 // 종료 코드:
-//     0  STALE, MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, LEGACY-REVIEW-KEY, DRAFT-CI-RETIRED, RETIRED-TEXT, PRIVATE-WORDS-MISSING, DISTRIBUTE-CONFIG, DISTRIBUTE-INSTANCE-SKIPPED, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, QUEUE-STUCK, BOARD-FEATURE-MISSING, STUDY-OPEN, ORCA-SHAPE, CODEX-OUTDATED, CODEX-HOOK-TRUST-ARG-MISSING, HOOK-*(HOOK-FAIL 포함), CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER 줄은 있을 수 있다)
+//     0  STALE, MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, LEGACY-REVIEW-KEY, DRAFT-CI-RETIRED, RETIRED-TEXT, HANDOFF-RETIRED, PRIVATE-WORDS-MISSING, DISTRIBUTE-CONFIG, DISTRIBUTE-INSTANCE-SKIPPED, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, QUEUE-STUCK, BOARD-FEATURE-MISSING, STUDY-OPEN, ORCA-SHAPE, CODEX-OUTDATED, CODEX-HOOK-TRUST-ARG-MISSING, HOOK-*(HOOK-FAIL 포함), CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER 줄은 있을 수 있다)
 //     1  STALE, MISSING, UNANSWERED 나 INVALID-CONFIG 가 있다
 //     2  사용법 오류
 //
@@ -1134,6 +1136,10 @@ const WAIT_READER_FIX = '  고칠 것: orch wait 은 없어졌다. Orca 깨움�
 // 사본의 표지 없는 줄은 spec-lint 와 sync-common 이 은퇴 문구로 알리지 않으므로 doctor 가 본다
 const DRAFT_CI_TEXT = /\b(?:orch\s+queue\s+ready|gh\s+pr\s+create\s+--draft)(?![\w-])/
 const DRAFT_CI_FIX = '  고칠 것: 이 줄을 지운다. PR 은 처음부터 Ready 로 열고 준비됨은 orch worker report --ready 로 알린다'
+// worker 반환 자리가 옛 handoff/ 인 줄(docs/features/orch-folder-roles/spec.md 의 REQ5). 옛 폴더는 아무도 읽지 않아
+// 그 줄대로 쓴 파일은 다음 정리가 옮길 때까지 코디네이터에게 닿지 않는다. 지시서 검사도 이 줄이 든 공통 지시서로 띄우기를 막는다
+const HANDOFF_RETIRED_TEXT = /(?<![\w-])handoff\//
+const HANDOFF_RETIRED_FIX = '  고칠 것: worker 가 돌려주는 파일 자리는 from-workers/ 다. 공통 지시서는 orch spec sync-common --apply 로 새 틀을 받고, 오버레이의 옛 줄은 from-workers/ 로 고친다'
 const RETIRED_TEXTS: { kind: string; test: (text: string) => boolean; fix: string }[] = [
   {
     // 옛 틀의 `command -v orch >/dev/null || orch() { ... }` 함수 정의. 셸 함수 정의 꼴(`orch() {`)만 본다
@@ -1185,6 +1191,7 @@ function checkCalls(repo: string): string[] {
       const where = `${relative(root, file)}:${i + 1}`
       if (file === overlay || file === common) {
         if (DRAFT_CI_TEXT.test(text)) lines.push(`DRAFT-CI-RETIRED ${where}`, DRAFT_CI_FIX)
+        if (HANDOFF_RETIRED_TEXT.test(text)) lines.push(`HANDOFF-RETIRED ${where}`, HANDOFF_RETIRED_FIX)
         for (const retired of RETIRED_TEXTS) {
           if (retired.test(text)) lines.push(`RETIRED-TEXT ${where} ${retired.kind}`, retired.fix)
         }

@@ -97,13 +97,20 @@
 //     본문        PR 본문 파일 이름이 `pr-body.md`, `body.md` 처럼 작업 이름 없는 고정 공용 이름이다. 세션 임시 폴더를 나눠 쓰면 다른 PR 의 본문이
 //                 덮이거나 올라간다(ai-analysis #1338). 이름에 작업(워크트리) 이름을 넣는다. `예외:`, `담당:` 줄은 보지 않는다.
 //                 경고이고 종료 코드에 넣지 않는다
-//     인계        handoff/ 아래 경로가 `pr-<번호>/` 나 `pending/<워크트리 이름>/` 두 꼴 밖이거나, 두 꼴 안이라도 미리보기
+//     인계        옛 handoff/ 아래 경로는 접두와 꼴에 상관없이 오류다. 아무도 읽지 않으므로 from-workers/ 의 같은 꼴을 안내하고,
+//                 옛 경로 대응 기록(state/from-workers-moves.json)에 있으면 옮긴 곳도 적는다. 그 파일이 남아 있고 자기 반환 자리 밖이면
+//                 코디네이터 입력이라 specs/<지시서 이름>/ 를 안내한다.
+//                 from-workers/ 아래 경로가 `pr-<번호>/` 나 `pending/<워크트리 이름>/` 두 꼴 밖이거나, 두 꼴 안이라도 미리보기
 //                 (`preview` 가 든 이름이나 `.html`)처럼 한 번 쓰고 끝나는 파일이다. 앞에 경로가 있으면 `.orch/`,
 //                 `$(orch paths root)/`, 또는 orchDir() 이 내는 절대 경로여야 한다. ORCH_DIR 로 폴더 이름을 바꿔도
 //                 그 절대 경로는 공백이 있어도 통과한다. 따옴표로 감싼 `$(orch paths root)` 도 통과한다.
 //                 Markdown 링크와 문장 괄호는 접두가 아니다. 그 밖 절대 경로와 상대 경로는 orch 루트 밖이라 오류이고, 메시지에 그 절대 경로의
-//                 handoff/ 를 적는다. 접두 없는 `handoff/...` 는 꼴만 본다.
+//                 from-workers/ 를 적는다. 접두 없는 `from-workers/...` 는 꼴만 본다.
+//                 꼴 안의 경로라도 이미 있는 파일이고, 지시서 자신의 반환 자리(`pending/<자기 워크트리 이름>/`, `pr-<머리의 pr>/`) 밖이고,
+//                 `재개` 절 밖이면 코디네이터가 준 입력으로 보고 오류를 내며 specs/<지시서 이름>/ 를 안내한다. worker 가 돌려줄 파일은 띄우기 전에 없다.
 //                 꼴과 지우는 때는 references/overlay.md 「orch 작업 폴더」 표가 소유한다. 꼴 밖 파일이 정리되지 않고 쌓였다(2026-11-24). 오류다
+//     첨부        `$(orch paths root)/specs/...` 로 적은 지시서 첨부. worker 사본 복사기가 셸 치환을 풀지 못한다. `.orch/specs/<지시서 이름>/` 나
+//                 절대경로로 적는다. 오류다
 //     자료        `.orch/data/<x>` 나 `$(orch paths root)/data/<x>` 의 x 가 지시서의 `보드 항목 id` 가 아니다. data 는 보드 항목을
 //                 지우면 함께 정리하므로 이름이 보드 id 여야 한다. 보드 항목 id 가 없는 지시서는 보지 않는다. 오류다
 //     제목        `# ` 제목 줄도 `보드 항목 id:` 줄도 없다. 보드 항목 제목이 업무 연결 줄, `## 목표` 첫 문장, 워크트리 이름으로 밀려나
@@ -176,6 +183,7 @@ import { allLaunches } from '../lib/launched.ts'
 import { launchHistory } from '../lib/launch-history.ts'
 import { defaultBase, git } from '../lib/git.ts'
 import { orchDir, pathOf, requireMigrated } from '../lib/paths.ts'
+import { readMoves } from '../lib/legacy-handoff.ts'
 import { reviewPrOfSpec } from '../lib/review.ts'
 import { prDecisionOf } from '../lib/completion.ts'
 import { boardPath } from '../lib/board-file.ts'
@@ -183,7 +191,7 @@ import { boardQuery, readBoard } from '../lib/board.ts'
 import { findBoardItem, similarItems, startStageProblem } from '../core/board-find.ts'
 import { adoptsAskStage, stepSource } from '../../../../modules/work-board/item.ts'
 import { hiddenStageLine, prRowsOf, rowMerged } from '../../../../modules/work-board/pr-rows.ts'
-import { autoStepNumberOf, boardIdOf, boardNewOf, boardNoneOf, boardIdOfLine, featureStagesOf, interimOf, launchBranch, remoteWithCodex, SELECTION_FORMAT, selectionsOf } from '../lib/spec.ts'
+import { autoStepNumberOf, boardIdOf, branchesOf, boardNewOf, boardNoneOf, boardIdOfLine, featureStagesOf, interimOf, launchBranch, remoteWithCodex, SELECTION_FORMAT, selectionsOf } from '../lib/spec.ts'
 import { bundleRoot } from '../lib/bundle.ts'
 import { riskyGrokChoice, selectionVerdict } from '../lib/selection.ts'
 import { short } from '../lib/output.ts'
@@ -212,8 +220,12 @@ const COMMON_REF = /(?:^|[\s`'"(<[:])([^\s`'"()<>[\]]*spec-common\.md)(?![\w.-])
 // PR 본문 파일 이름이 작업 이름 없이 고정된 공용 이름. 세션 임시 폴더를 여럿이 나눠 쓰면 다른 PR 의 본문이 덮이거나 올라간다
 const BODY_NAME = /(?:^|[\s`'"(/=])((?:pr[-_]?body|pr[-_]?description|body)\.md)(?![\w-])/g
 const BODY_HINT = '고정된 공용 이름이라 다른 작업의 PR 본문과 섞인다. 파일 이름에 작업(워크트리) 이름을 넣는다(예: pr-body-<워크트리 이름>.md)'
-// handoff/ 아래 경로. 두 꼴(`pr-<번호>/`, `pending/`)은 이름 자리표시(`<PR 번호>`, `<번호>`, `<N>`)도 받는다
+// 옛 handoff/ 아래 경로. 접두와 꼴에 상관없이 오류다(아무도 읽지 않는다)
 const HANDOFF_PATH = /(?<![\w-])handoff\/((?:<[^>\n]*>|[^\s`'"()<])+)/g
+// worker 반환 자리 from-workers/ 아래 경로. 두 꼴(`pr-<번호>/`, `pending/`)은 이름 자리표시(`<PR 번호>`, `<번호>`, `<N>`)도 받는다
+const FROM_WORKERS_PATH = /(?<![\w-])from-workers\/((?:<[^>\n]*>|[^\s`'"()<])+)/g
+// 지시서 첨부를 셸 치환으로 적은 경로. worker 사본 복사기(lib/worker-spec-copy.ts)가 풀지 못한다
+const SHELL_SPECS_PATH = /\$\(\s*orch paths root\s*\)["']?\/specs\/[^\s`'"()<]*/g
 // orch scripts 바로 아래에 둘 수 있는 묶음 밖 폴더. 묶음은 tests/script-folders.spec.ts 와 같이 명령 표의 GROUPS 에서 읽는다
 export const SCRIPT_BASE_DIRS = ['core', 'handlers', 'lib']
 const ORCH_SCRIPTS = 'skills/orch/scripts/'
@@ -230,6 +242,23 @@ export function scriptFolderOutsideRule(glob: string): string | null {
 }
 
 const HANDOFF_FORM = /^(?:pr-(?:[1-9]\d*|<[^>]+>)|pending)\//
+
+// from-workers/ 아래 상대 경로가 그 지시서 자신의 반환 자리인가. 워크트리 이름은 lib/spec.ts 의 specCandidates 와 같은 규칙
+// (지시서 이름, 브랜치의 / 를 - 로 바꾼 것, 브랜치의 첫 / 뒤), PR 번호는 머리의 pr 이다. 다시 띄울 때 앞 worker 의 결과를 가리키는 정상 사례다
+function ownReturn(spec: Spec, rest: string): boolean {
+  const pending = /^pending\/([^/]+)/.exec(rest)?.[1]
+  const pr = /^pr-([1-9]\d*)(?:\/|$)/.exec(rest)?.[1]
+  const meta = spec.document.format === 'frontmatter' ? spec.document.meta : null
+  if (pr !== undefined) return meta?.pr !== undefined && String(meta.pr) === pr
+  if (pending === undefined) return false
+  const names = new Set([removePrefix(spec.stem, 'spec-')])
+  for (const branch of branchesOf(spec.text)) {
+    const slash = branch.indexOf('/')
+    names.add(branch.replaceAll('/', '-'))
+    names.add(slash < 0 ? branch : branch.slice(slash + 1))
+  }
+  return names.has(pending)
+}
 const ONE_TIME_FILE = /(?:preview[^/]*|\.html)$/i
 // `$(orch paths root)/` 는 명령 치환 안 공백을 접두에 남긴다.
 // 깊이 0의 `(` 는 Markdown 링크나 문장 괄호라 접두에 넣지 않는다. 깊이 0의 공백, 백틱, 따옴표에서 멈춘다.
@@ -1021,6 +1050,10 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
     }
     let inResume = false
     const boardId = boardIdOf(text)?.id ?? ''
+    const fromWorkers = join(orchDir(repo.root), 'from-workers')
+    const attachName = removePrefix(spec.stem, 'spec-')
+    const attachDir = join(orchDir(repo.root), 'specs', attachName)
+    const movedTo = new Map((readMoves(repo.root)?.moves ?? []).map((move) => [move.from, move.to]))
     spec.lines.forEach((line, index) => {
       const no = index + 1
       if (/^#{1,6}\s/.test(line)) inResume = /^#{1,6}\s*재개/.test(line)
@@ -1034,15 +1067,29 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
       }
       for (const m of line.matchAll(HANDOFF_PATH)) {
         const rest = m[1].replace(/[.,;:]+$/, '')
+        const moved = movedTo.get(join(orchDir(repo.root), 'handoff', rest))
+        const hint = moved && existsSync(moved) && !ownReturn(spec, rest) ? `. 옮긴 곳 \`${moved}\` 은 코디네이터 입력이라 \`${attachDir}/\` 에 둔다`
+          : moved ? `. 옮긴 곳: \`${moved}\`` : ''
+        errors.push(`${spec.name}:${no}: 인계: \`handoff/${rest}\` 는 옛 자리라 아무도 읽지 않는다. worker 가 돌려줄 파일은 \`${fromWorkers}/${rest}\` 에 둔다${hint}`)
+      }
+      for (const m of line.matchAll(FROM_WORKERS_PATH)) {
+        const rest = m[1].replace(/[.,;:]+$/, '')
         const at = m.index ?? 0
         const prefix = pathBefore(line, at)
         if (!lineHasOrchRoot(line, at, repo.root) && !quotedOrchHandoff(line, at) && !orchHandoffPrefix(prefix, repo.root)) {
-          const shown = `${prefix}handoff/${rest}`
-          errors.push(`${spec.name}:${no}: 인계: \`${shown}\` 는 orch 루트 밖에 있다. \`${join(orchDir(repo.root), 'handoff')}/\` 아래에 둔다`)
+          const shown = `${prefix}from-workers/${rest}`
+          errors.push(`${spec.name}:${no}: 인계: \`${shown}\` 는 orch 루트 밖에 있다. \`${fromWorkers}/\` 아래에 둔다`)
           continue
         }
-        if (!HANDOFF_FORM.test(rest)) errors.push(`${spec.name}:${no}: 인계: \`handoff/${rest}\` 는 \`pr-<번호>/\` 나 \`pending/<워크트리 이름>/\` 아래에만 둔다`)
-        else if (ONE_TIME_FILE.test(rest)) errors.push(`${spec.name}:${no}: 인계: \`handoff/${rest}\` 는 한 번 쓰는 파일이라 세션 임시 폴더에 둔다`)
+        if (!HANDOFF_FORM.test(rest)) errors.push(`${spec.name}:${no}: 인계: \`from-workers/${rest}\` 는 \`pr-<번호>/\` 나 \`pending/<워크트리 이름>/\` 아래에만 둔다`)
+        else if (ONE_TIME_FILE.test(rest)) errors.push(`${spec.name}:${no}: 인계: \`from-workers/${rest}\` 는 한 번 쓰는 파일이라 세션 임시 폴더에 둔다`)
+        // 이미 있는 파일이고 자기 반환 자리 밖이며 재개 절 밖이면 코디네이터가 준 입력이다(설계 DECISION3). worker 가 돌려줄 파일은 띄우기 전에 없다
+        else if (!inResume && !rest.includes('<') && existsSync(join(fromWorkers, rest)) && !ownReturn(spec, rest)) {
+          errors.push(`${spec.name}:${no}: 인계: \`from-workers/${rest}\` 는 이미 있는 파일이라 코디네이터 입력으로 본다. worker 에게 줄 입력은 \`${attachDir}/\` 에 두고 \`.orch/specs/${attachName}/\` 나 절대경로로 적는다`)
+        }
+      }
+      for (const m of line.matchAll(SHELL_SPECS_PATH)) {
+        errors.push(`${spec.name}:${no}: 첨부: \`${m[0]}\` 는 worker 사본 복사기가 풀지 못한다. \`.orch/specs/${attachName}/\` 나 절대경로로 적는다`)
       }
       if (boardId && document.format === 'legacy') {
         for (const m of line.matchAll(DATA_PATH)) {

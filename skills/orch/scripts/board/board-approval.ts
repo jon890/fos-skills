@@ -3,11 +3,13 @@
 // command 종류의 --command 가 한글 문장이면 사람 단계(--kind step)로 안내하고 사용법 오류로 끝낸다(core/approvals.ts 의 commandStepRefusal).
 // 열린 대기의 종류와 --kind 가 다르면 stdout 없이 종료 코드 1 이다. 그때만 --replace-kind 로 바꾼다.
 // post 종류는 content-preview 생성기가 head 에 넣는 표지(CONTENT_PREVIEW_MARK)가 없는 미리보기를 종료 코드 1 로 거절하고 만드는 명령을 stderr 한 줄로 안내한다.
+// add 는 옛 <orch>/handoff/ 안의 미리보기를 옮긴 곳을 알리며 2 로 거절한다(lib/legacy-handoff.ts).
 // add 는 .orch/previews 밖의 미리보기를 본문과 함께 복사해 복사본을 기록하고 stderr 에 알린다(lib/approvals.ts 의 keepPreview).
 // 종료 코드: 0 반영·통과, 1 거절·조회/저장 실패, 2 사용법 오류. 승인·고쳐 달라를 쓰는 명령은 없다.
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { legacyHandoffRefusal } from '../lib/legacy-handoff.ts'
 import { parseArgs } from 'node:util'
 import { applyAdd, applyCancel, applyUsed, checkVerdict, formatLine, latest, stateReason, validateAdd } from '../core/approvals.ts'
 import type { AddInput, ApprovalKind, CheckFacts, CheckReason } from '../core/approvals.ts'
@@ -55,6 +57,9 @@ async function main(): Promise<number> {
   }
   if (action === 'add') {
     const preview = v.preview ? resolve(v.preview) : null
+    // 옛 handoff/ 는 더 읽지 않는다. 옮긴 곳을 알리고 2 로 끝난다(lib/legacy-handoff.ts)
+    const legacy = preview ? legacyHandoffRefusal(preview, repo) : null
+    if (legacy) { err(legacy); return 2 }
     const input: AddInput = { id, title: v.title ?? '', kind: (v.kind ?? '') as ApprovalKind, run: v.run ?? '', terminal: process.env.ORCA_TERMINAL_HANDLE || null,
       preview: preview ? { path: preview, sha256: '' } : null, item: v.item ?? null, step: v.step ? Number(v.step) : null, then: v.then ?? null,
       real: v.kind === 'real' ? { target: v.target ?? '', change: v.change ?? '', rollback: v.rollback ?? '' } : null, command: v.command ?? null, links: v.link ?? [], keepOpen: v['keep-open'], replaceKind: v['replace-kind'] }

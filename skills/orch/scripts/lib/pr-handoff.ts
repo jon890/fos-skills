@@ -1,9 +1,9 @@
-// PR 산출물은 <orch 루트>/handoff/pr-<번호>/ 에 둔다. MERGED 확인 뒤 이 폴더만 휴지통으로 옮긴다.
+// PR 산출물은 <orch 루트>/from-workers/pr-<번호>/ 에 둔다. MERGED 확인 뒤 이 폴더만 휴지통으로 옮긴다.
 // 규칙 밖의 옛 파일과 다른 PR 폴더는 건드리지 않는다. 다시 실행해도 이미 옮긴 폴더를 덮어쓰지 않는다.
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { orchDir } from './paths.ts'
+import { pathOf } from './paths.ts'
 
 export type PrHandoffResult = { moved: boolean; legacy: number; trash: string | null }
 
@@ -17,7 +17,7 @@ function taken(target: string): boolean {
 
 export function cleanupPrHandoff(repo: string, pr: string, trashRoot?: string): PrHandoffResult {
   if (!/^[1-9]\d*$/.test(pr)) throw new Error(`PR 번호가 아니다: ${pr}`)
-  const handoff = join(orchDir(repo), 'handoff')
+  const handoff = pathOf('from-workers', repo)
   if (!existsSync(handoff)) return { moved: false, legacy: 0, trash: null }
   const entries = readdirSync(handoff)
   const legacy = entries.filter((name) => {
@@ -29,7 +29,7 @@ export function cleanupPrHandoff(repo: string, pr: string, trashRoot?: string): 
   const day = new Date()
   const stamp = `${day.getFullYear()}${String(day.getMonth() + 1).padStart(2, '0')}${String(day.getDate()).padStart(2, '0')}`
   const root = trashRoot ?? join(homedir(), '.Trash', `orch-cleanup-${stamp}`)
-  const base = join(root, 'handoff', `pr-${pr}`)
+  const base = join(root, 'from-workers', `pr-${pr}`)
   let target = base
   for (let suffix = 2; taken(target); suffix += 1) target = `${base}.${suffix}`
   mkdirSync(dirname(target), { recursive: true })

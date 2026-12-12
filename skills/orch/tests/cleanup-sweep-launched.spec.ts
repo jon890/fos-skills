@@ -551,20 +551,20 @@ describe('상태 파일 보존 기한', () => {
     assert.ok(!existsSync(trash))
   })
 
-  test('handoff 의 끝난 산출물을 정기 정리가 옮기고 열린 PR 과 기한 안의 것은 남긴다', () => {
+  test('from-workers 의 끝난 산출물을 정기 정리가 옮기고 열린 PR 과 기한 안의 것은 남긴다', () => {
     const trash = join(fx.tmp, 'trash')
-    const merged = file('handoff/pr-565-review-3n09s8zy/out.md', '리뷰', 0)
-    const openPr = file('handoff/pr-570/body.md', '본문')
-    const stray = file('handoff/plan-old-preview.html', '<p>')
-    const owned = file('handoff/pr-571-preview.html', '<p>')
-    const fresh = file('handoff/note.md', '메모', 1)
-    const pending = file('handoff/pending/gone-worker/body.md', '대기')
+    const merged = file('from-workers/pr-565-review-3n09s8zy/out.md', '리뷰', 0)
+    const openPr = file('from-workers/pr-570/body.md', '본문')
+    const stray = file('from-workers/plan-old-preview.html', '<p>')
+    const owned = file('from-workers/pr-571-preview.html', '<p>')
+    const fresh = file('from-workers/note.md', '메모', 1)
+    const pending = file('from-workers/pending/gone-worker/body.md', '대기')
     utimesSync(dirname(pending), new Date(Date.now() - 4 * 86_400_000), new Date(Date.now() - 4 * 86_400_000))
     fx.prViews['565'] = { state: 'MERGED' }
     fx.prViews['570'] = { state: 'OPEN' }
     fx.prViews['571'] = { state: 'OPEN' }
     const preview = runSweep(['--trash', trash])
-    for (const target of [dirname(merged), stray, dirname(pending)]) has(preview, `handoff 산출물을 휴지통으로 옮길 것 ${target}`)
+    for (const target of [dirname(merged), stray, dirname(pending)]) has(preview, `from-workers 산출물을 휴지통으로 옮길 것 ${target}`)
     fx.env.ORCH_OUTPUT = 'short'
     const short = runSweepFull(['--trash', trash]).stdout
     delete fx.env.ORCH_OUTPUT
@@ -577,7 +577,27 @@ describe('상태 파일 보존 기한', () => {
     gone(pending, out)
     gone(owned, out)
     for (const target of [openPr, fresh]) exists(target, out)
-    assert.ok(existsSync(join(trash, 'handoff/pr-565-review-3n09s8zy/out.md')))
+    assert.ok(existsSync(join(trash, 'from-workers/pr-565-review-3n09s8zy/out.md')))
+  })
+
+  test('정기 정리는 옛 handoff/ 를 미리 보기에서 목록만 내고 --apply 에서 옮긴 뒤 짧은 출력에 MOVED 를 낸다', () => {
+    const trash = join(fx.tmp, 'trash')
+    const merged = file('handoff/pr-565/out.md', '리뷰', 0)
+    const body = file('handoff/pending/gone-worker/body.md', '대기', 0)
+    fx.prViews['565'] = { state: 'MERGED' }
+    const moved = join(fx.repo, '.orch', 'from-workers/pending/gone-worker/body.md')
+    const preview = runSweep(['--trash', trash])
+    has(preview, `옛 handoff 를 옮길 것 ${body} -> ${moved}`)
+    has(preview, `옛 handoff 를 휴지통으로 옮길 것 ${dirname(merged)}`)
+    exists(body, preview)
+    fx.env.ORCH_OUTPUT = 'short'
+    const short = runSweepFull(['--apply', '--trash', trash]).stdout
+    delete fx.env.ORCH_OUTPUT
+    has(short, `MOVED ${body} ${moved}\n`)
+    has(short, `REMOVED ${dirname(merged)}\n`)
+    assert.ok(existsSync(moved))
+    assert.ok(existsSync(join(trash, 'handoff/pr-565/out.md')))
+    assert.ok(!existsSync(join(fx.repo, '.orch', 'handoff')))
   })
 
   test('data/ 의 보드에 없는 폴더는 보관 기한이 지나야 옮긴다', () => {
@@ -807,9 +827,9 @@ describe('상태 파일 보존 기한', () => {
     has(out, '미리보기는 남긴다: 승인 파일을 읽지 못했다')
   })
 
-  test('cleanup.handoff_days 로 handoff 기한을 바꾼다', () => {
+  test('cleanup.handoff_days 로 from-workers 기한을 바꾼다', () => {
     file('config.json', JSON.stringify({ cleanup: { handoff_days: 10 } }))
-    const stray = file('handoff/plan-old-preview.html', '<p>', 5)
+    const stray = file('from-workers/plan-old-preview.html', '<p>', 5)
     const out = runSweep(['--apply', '--trash', join(fx.tmp, 'trash')])
     exists(stray, out)
   })

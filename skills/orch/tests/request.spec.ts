@@ -990,3 +990,13 @@ test('연동 전송과 조회도 --to 이름으로 받는 저장소를 찾는다
   assert.match(String(value.reason), /후보가 2개다/)
   assert.match(String(value.reason), /fos-skills/)
 })
+
+test('보내는 요청의 본문 파일이 옛 handoff/ 면 새 폴더를 알리며 2 로 끝난다', () => {
+  const old = join(sender, '.orch', 'handoff', 'pending', 'wt', 'req.md')
+  mkdirSync(dirname(old), { recursive: true })
+  writeFileSync(old, '본문')
+  const result = cli(['send', '--to', receiver, '--repo', sender, '--run', 'rA', '--title', '고침', '--body-file', old])
+  assert.equal(result.status, 2, result.stderr)
+  assert.match(result.stderr, /옛 handoff\/ 는 더 읽지 않는다/)
+  assert.deepEqual(sends(), [], '요청을 보내지 않는다')
+})

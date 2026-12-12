@@ -14,6 +14,7 @@ import { boardPath } from '../../lib/board-file.ts'
 import { readLaunch } from '../../lib/launched.ts'
 import { readBoard } from '../../lib/board.ts'
 import { openRows, readLedger } from '../../lib/handoff-ledger.ts'
+import { migrateLegacyHandoff, pruneMoves } from '../../lib/legacy-handoff.ts'
 import { readRecords } from '../../lib/handoff-records.ts'
 import { relayCleanupCandidates } from '../../lib/relay-records.ts'
 import { LookupError } from '../../lib/ownership.ts'
@@ -124,20 +125,41 @@ function trashRetained(ctx: StepContext, candidates: RetentionCandidate[], label
   return failed
 }
 
-// handoff 의 끝난 산출물(references/overlay.md 「orch 작업 폴더」). 판정은 lib/folder-retention.ts 가 소유한다
+// 옛 handoff/ 를 from-workers/ 나 휴지통으로 옮긴다(lib/legacy-handoff.ts). 정리할 것은 from-workers 와 같은 규칙으로 고르고,
+// PR 상태를 읽지 못하면 모두 새 자리로 옮긴다
+function sweepLegacyHandoff(ctx: StepContext, state: StepState, now: number, handoffDays: number): void {
+  const { repo, args, log } = ctx
+  const lookup = lookupOf(repo)
+  const worktrees = new Set(state.listed.map(([worktree]) => basename(worktree)))
+  migrateLegacyHandoff(repo, {
+    apply: args.apply, trash: args.trash, log,
+    judge: (dir) => {
+      try {
+        return handoffCandidates(dir, { now, days: handoffDays, worktrees, prStates: (numbers) => lookup.states(numbers) })
+      } catch (e) {
+        if (!(e instanceof LookupError)) throw e
+        log(`옛 handoff 는 휴지통 판정 없이 새 자리로 옮긴다: ${e.message}`)
+        return null
+      }
+    },
+    why: (candidate) => reasonText(candidate, handoffDays),
+  })
+}
+
+// from-workers 의 끝난 산출물(references/overlay.md 「orch 작업 폴더」). 판정은 lib/folder-retention.ts 가 소유한다
 function sweepHandoff(ctx: StepContext, state: StepState, now: number, handoffDays: number): void {
   const { repo, log } = ctx
-  const dir = join(orchDir(repo), 'handoff')
-  // handoff 가 없으면 GitHub 를 부르지 않는다
+  const dir = pathOf('from-workers', repo)
+  // from-workers 가 없으면 GitHub 를 부르지 않는다
   if (!directory(dir)) return
   const lookup = lookupOf(repo)
   const worktrees = new Set(state.listed.map(([worktree]) => basename(worktree)))
   try {
     const candidates = handoffCandidates(dir, { now, days: handoffDays, worktrees, prStates: (numbers) => lookup.states(numbers) })
-    trashRetained(ctx, candidates, 'handoff 산출물', 'handoff 산출물을', 'handoff', handoffDays)
+    trashRetained(ctx, candidates, 'from-workers 산출물', 'from-workers 산출물을', 'from-workers', handoffDays)
   } catch (e) {
     if (!(e instanceof LookupError)) throw e
-    log(`handoff 산출물은 남긴다: ${e.message}`)
+    log(`from-workers 산출물은 남긴다: ${e.message}`)
   }
 }
 
@@ -223,7 +245,9 @@ async function sweepRetention(ctx: StepContext, state: StepState): Promise<void>
 
   for (const file of queueLogCandidates({ dir: pathOf('queue', repo), host, days: queueDays })) trash(file, 'queue')
   const handoffDays = days(config, 'handoff_days', SWEEP_RETENTION_DAYS.handoff_days)
+  sweepLegacyHandoff(ctx, state, now, handoffDays)
   sweepHandoff(ctx, state, now, handoffDays)
+  if (args.apply) pruneMoves(repo)
   sweepData(ctx, now, handoffDays)
   sweepPreviews(ctx, now, days(config, 'folder_days', FOLDER_DAYS))
   if (!directory(stateDir)) return

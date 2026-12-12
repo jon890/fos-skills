@@ -20,6 +20,8 @@
 //   study        study/             일하다 생긴 공부 후보(references/study-candidates.md)
 //   knowledge    knowledge/         맥락 문서 저장소로 넘길 지식 후보(references/knowledge-candidates.md)
 //   previews     previews/          사용자가 볼 미리보기(승인 카드, content-preview 본문, /report 보고서). 승인 카드는 previews/<보드 항목 id>/
+//   from-workers from-workers/      worker 가 코디네이터에게 돌려주는 파일. pr-<번호>/ 와 pending/<워크트리 이름>/ 두 꼴이다.
+//                                   옛 handoff/ 는 첫 --apply 정리가 이리로 옮긴다(lib/legacy-handoff.ts)
 //
 // 보드 기본 위치는 work-board 가 정한다. lib/board-file.ts 가 finish.board 와 함께 해석한다.
 //
@@ -56,6 +58,7 @@ export const NAMES: Readonly<Record<string, string>> = Object.freeze({
   study: 'study',
   knowledge: 'knowledge',
   previews: 'previews',
+  'from-workers': 'from-workers',
 })
 
 // 폴더가 아니라 파일인 이름. ensure 가 그 부모 폴더만 만든다.

@@ -696,17 +696,18 @@ describe('세션 임시 폴더 경로가 든 질문', () => {
     assert.doesNotMatch(r.stderr, /세션 임시 폴더 경로/)
   })
 
-  test('거절 안내는 handoff 자리와 --temp-ok 를 함께 알린다', () => {
+  test('거절 안내는 from-workers 자리와 --temp-ok 를 함께 알린다', () => {
     fake(OK, 0)
     const r = ask('--from', 'term_w', '--question', '파일: /tmp/claude-501/x.md')
     assert.equal(r.code, 2, r.stderr)
     assert.match(r.stderr, /--temp-ok/)
+    assert.match(r.stderr, /from-workers\//)
   })
 
   test('공유 자리 경로와 경로 없는 본문은 그대로 보낸다', () => {
     fake(OK, 0)
     env.TMPDIR = join(tmp, 'session-tmp')
-    for (const question of ['요청 본문: /Users/nhn/personal/repo/.orch/handoff/req.json', '경로 없는 질문']) {
+    for (const question of ['요청 본문: /Users/nhn/personal/repo/.orch/from-workers/pending/wt/req.json', '경로 없는 질문']) {
       const r = ask('--from', 'term_w', '--question', question)
       assert.equal(r.code, 0, r.stderr)
       assert.equal(firstLine(r.stdout), 'answer: 받았다')
@@ -773,5 +774,17 @@ describe('시간 제한이 있는 값(--expires-at)', () => {
     assert.equal(r.code, 0)
     assert.match(r.stdout, /준비 신호/)
     assert.match(r.stdout, /--expires-at/)
+  })
+
+  test('질문에 옛 handoff/ 의 절대경로가 있으면 보내지 않고 새 폴더를 알리며 2 로 끝난다', () => {
+    fake(OK, 0)
+    env.ORCH_DIR = join(tmp, 'orch')
+    const old = join(tmp, 'orch', 'handoff', 'pending', 'wt', 'body.md')
+    // 테스트 폴더가 세션 임시 폴더 아래라 그 검사는 끈다
+    const r = ask('--from', 'term_w', '--temp-ok', '--question', `본문 확인: ${old}`)
+    assert.equal(r.code, 2, r.stderr)
+    assert.match(r.stderr, /옛 handoff\/ 는 더 읽지 않는다/)
+    assert.match(r.stderr, /from-workers\/ 아래를 쓴다/)
+    assert.equal(calls().length, 0, '질문을 보내지 않는다')
   })
 })

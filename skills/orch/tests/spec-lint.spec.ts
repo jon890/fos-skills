@@ -365,120 +365,160 @@ describe('지시서 검사', () => {
     assert.doesNotMatch(active.stdout, /경로: 담당/, active.stdout)
   })
 
-  test('handoff 의 두 꼴 밖 경로와 한 번 쓰는 파일은 오류다', () => {
+  test('from-workers 의 두 꼴 밖 경로와 한 번 쓰는 파일은 오류다', () => {
     const a = spec('spec-handoff', [
-      'PR 답변을 `handoff/review-reply.md` 에 둔다',
-      '측정은 `handoff/measure.tsv` 에 둔다',
-      '미리보기는 `handoff/pr-77/preview.html` 에 둔다',
-      'PR 파일은 `handoff/pr-77/review-reply.md` 에 둔다',
-      '대신 게시할 본문은 `handoff/pending/<워크트리 이름>/body.md` 와 `handoff/pr-<PR 번호>/body.md` 에 둔다',
+      'PR 답변을 `from-workers/review-reply.md` 에 둔다',
+      '측정은 `from-workers/measure.tsv` 에 둔다',
+      '미리보기는 `from-workers/pr-77/preview.html` 에 둔다',
+      'PR 파일은 `from-workers/pr-77/review-reply.md` 에 둔다',
+      '대신 게시할 본문은 `from-workers/pending/<워크트리 이름>/body.md` 와 `from-workers/pr-<PR 번호>/body.md` 에 둔다',
       '옛 자리 `.omc/handoffs/specs/` 는 옮긴다',
     ].join('\n') + '\n')
     const r = lint([a])
     assert.equal(r.code, 1, r.stdout)
-    assert.match(r.stdout, /인계: `handoff\/review-reply\.md` 는 `pr-<번호>\/` 나/)
-    assert.match(r.stdout, /인계: `handoff\/measure\.tsv`/)
-    assert.match(r.stdout, /인계: `handoff\/pr-77\/preview\.html` 는 한 번 쓰는 파일/)
+    assert.match(r.stdout, /인계: `from-workers\/review-reply\.md` 는 `pr-<번호>\/` 나/)
+    assert.match(r.stdout, /인계: `from-workers\/measure\.tsv`/)
+    assert.match(r.stdout, /인계: `from-workers\/pr-77\/preview\.html` 는 한 번 쓰는 파일/)
     assert.equal(count(r.stdout, '인계:'), 3, r.stdout)
   })
 
-  test('orch 루트 밖 handoff 경로는 인계 오류이고 orch 루트 안은 꼴만 본다', () => {
+  test('orch 루트 밖 from-workers 경로는 인계 오류이고 orch 루트 안은 꼴만 본다', () => {
     const bad = spec('spec-root', [
-      '보고는 `/Users/nhn/personal/fos-skills/handoff/pending/review/report.md` 에 둔다',
-      '워크트리는 `worktrees/foo/handoff/pending/review/report.md` 에 둔다',
-      '상대는 `../handoff/pending/review/report.md` 와 `./handoff/pending/review/report.md` 에 둔다',
-      '홈은 `~/repo/handoff/pending/review/report.md` 에 둔다',
+      '보고는 `/Users/nhn/personal/fos-skills/from-workers/pending/review/report.md` 에 둔다',
+      '워크트리는 `worktrees/foo/from-workers/pending/review/report.md` 에 둔다',
+      '상대는 `../from-workers/pending/review/report.md` 와 `./from-workers/pending/review/report.md` 에 둔다',
+      '홈은 `~/repo/from-workers/pending/review/report.md` 에 둔다',
     ].join('\n') + '\n')
     const badRun = lint([bad])
     assert.equal(badRun.code, 1, badRun.stdout)
     for (const shown of [
-      '/Users/nhn/personal/fos-skills/handoff/pending/review/report.md',
-      'worktrees/foo/handoff/pending/review/report.md',
-      '../handoff/pending/review/report.md',
-      './handoff/pending/review/report.md',
-      '~/repo/handoff/pending/review/report.md',
+      '/Users/nhn/personal/fos-skills/from-workers/pending/review/report.md',
+      'worktrees/foo/from-workers/pending/review/report.md',
+      '../from-workers/pending/review/report.md',
+      './from-workers/pending/review/report.md',
+      '~/repo/from-workers/pending/review/report.md',
     ]) {
       assert.ok(badRun.stdout.includes(`인계: \`${shown}\` 는 orch 루트 밖에 있다`), badRun.stdout)
     }
-    assert.ok(badRun.stdout.includes(`${join(orchDir(repo), 'handoff')}/`), badRun.stdout)
+    assert.ok(badRun.stdout.includes(`${join(orchDir(repo), 'from-workers')}/`), badRun.stdout)
     assert.equal(count(badRun.stdout, '인계:'), 5, badRun.stdout)
 
     const good = spec('spec-ok', [
-      '짧은 경로는 `handoff/pending/<워크트리 이름>/body.md` 다',
-      'orch 안은 `.orch/handoff/pending/review/report.md` 다',
-      '절대 orch 는 `/Users/nhn/personal/fos-skills/.orch/handoff/pr-7/review-reply.md` 다',
-      '명령 치환은 `$(orch paths root)/handoff/pending/review/report.md` 와 `$( orch paths root )/handoff/pending/review/report.md` 다',
-      '한 번 쓰는 파일은 `.orch/handoff/pr-7/preview.html` 이다',
-      '다른 명령은 `$(not orch)/handoff/pending/review/report.md` 다',
+      '짧은 경로는 `from-workers/pending/<워크트리 이름>/body.md` 다',
+      'orch 안은 `.orch/from-workers/pending/review/report.md` 다',
+      '절대 orch 는 `/Users/nhn/personal/fos-skills/.orch/from-workers/pr-7/review-reply.md` 다',
+      '명령 치환은 `$(orch paths root)/from-workers/pending/review/report.md` 와 `$( orch paths root )/from-workers/pending/review/report.md` 다',
+      '한 번 쓰는 파일은 `.orch/from-workers/pr-7/preview.html` 이다',
+      '다른 명령은 `$(not orch)/from-workers/pending/review/report.md` 다',
     ].join('\n') + '\n')
     const goodRun = lint([good])
     assert.equal(goodRun.code, 1, goodRun.stdout)
-    assert.match(goodRun.stdout, /인계: `handoff\/pr-7\/preview\.html` 는 한 번 쓰는 파일/)
-    assert.ok(goodRun.stdout.includes('인계: `$(not orch)/handoff/pending/review/report.md` 는 orch 루트 밖에 있다'), goodRun.stdout)
+    assert.match(goodRun.stdout, /인계: `from-workers\/pr-7\/preview\.html` 는 한 번 쓰는 파일/)
+    assert.ok(goodRun.stdout.includes('인계: `$(not orch)/from-workers/pending/review/report.md` 는 orch 루트 밖에 있다'), goodRun.stdout)
     assert.equal(count(goodRun.stdout, '인계:'), 2, goodRun.stdout)
     assert.equal(count(goodRun.stdout, '루트 밖에'), 1, goodRun.stdout)
   })
 
   test('ORCH_DIR 로 옮긴 orch 루트의 절대 경로는 통과하고 그 밖은 인계 오류다', () => {
     const control = join(repo, 'control')
-    const inside = `${control}/handoff/pending/worker/body.md`
-    const outside = `${repo}/handoff/pending/worker/body.md`
-    const preview = `${control}/handoff/pr-7/preview.html`
+    const inside = `${control}/from-workers/pending/worker/body.md`
+    const outside = `${repo}/from-workers/pending/worker/body.md`
+    const preview = `${control}/from-workers/pr-7/preview.html`
     const env = { ORCH_DIR: control }
     const ok = lint([spec('spec-moved-ok', `보고는 \`${inside}\` 에 둔다`)], undefined, env)
     assert.equal(ok.code, 0, ok.stdout)
     const bad = lint([spec('spec-moved-bad', `보고는 \`${outside}\` 에 둔다`)], undefined, env)
     assert.equal(bad.code, 1, bad.stdout)
     assert.ok(bad.stdout.includes(`인계: \`${outside}\` 는 orch 루트 밖에 있다`), bad.stdout)
-    assert.ok(bad.stdout.includes(`${control}/handoff/`), bad.stdout)
+    assert.ok(bad.stdout.includes(`${control}/from-workers/`), bad.stdout)
     assert.equal(count(bad.stdout, '루트 밖에'), 1, bad.stdout)
     const once = lint([spec('spec-moved-preview', `미리보기는 \`${preview}\` 이다`)], undefined, env)
     assert.equal(once.code, 1, once.stdout)
-    assert.match(once.stdout, /인계: `handoff\/pr-7\/preview\.html` 는 한 번 쓰는 파일/)
+    assert.match(once.stdout, /인계: `from-workers\/pr-7\/preview\.html` 는 한 번 쓰는 파일/)
     assert.equal(count(once.stdout, '루트 밖에'), 0, once.stdout)
   })
 
-  test('Markdown 링크와 문장 괄호는 handoff 접두가 아니다', () => {
+  test('Markdown 링크와 문장 괄호는 from-workers 접두가 아니다', () => {
     const file = spec('spec-md', [
-      '링크는 [본문](.orch/handoff/pending/worker/body.md) 다',
-      '명령 링크는 [본문]($(orch paths root)/handoff/pending/worker/body.md) 다',
-      '괄호는 본문(handoff/pending/worker/body.md) 다',
-      '나쁜 링크는 [본문](/Users/nhn/personal/fos-skills/handoff/pending/worker/body.md) 다',
+      '링크는 [본문](.orch/from-workers/pending/worker/body.md) 다',
+      '명령 링크는 [본문]($(orch paths root)/from-workers/pending/worker/body.md) 다',
+      '괄호는 본문(from-workers/pending/worker/body.md) 다',
+      '나쁜 링크는 [본문](/Users/nhn/personal/fos-skills/from-workers/pending/worker/body.md) 다',
     ].join('\n'))
     const r = lint([file])
     assert.equal(r.code, 1, r.stdout)
-    assert.ok(r.stdout.includes('인계: `/Users/nhn/personal/fos-skills/handoff/pending/worker/body.md` 는 orch 루트 밖에 있다'), r.stdout)
+    assert.ok(r.stdout.includes('인계: `/Users/nhn/personal/fos-skills/from-workers/pending/worker/body.md` 는 orch 루트 밖에 있다'), r.stdout)
     assert.equal(count(r.stdout, '루트 밖에'), 1, r.stdout)
     assert.equal(count(r.stdout, '인계:'), 1, r.stdout)
   })
 
   test('공백이 있는 orch 루트 절대 경로는 통과하고 다른 공백 경로는 인계 오류다', () => {
     const control = join(repo, 'control files')
-    const inside = `${control}/handoff/pending/worker/body.md`
-    const outside = `${join(repo, 'other files')}/handoff/pending/worker/body.md`
+    const inside = `${control}/from-workers/pending/worker/body.md`
+    const outside = `${join(repo, 'other files')}/from-workers/pending/worker/body.md`
     const env = { ORCH_DIR: control }
     const ok = lint([spec('spec-space-ok', `보고는 \`${inside}\` 에 둔다`)], undefined, env)
     assert.equal(ok.code, 0, ok.stdout)
     const bad = lint([spec('spec-space-bad', `보고는 \`${outside}\` 에 둔다`)], undefined, env)
     assert.equal(bad.code, 1, bad.stdout)
-    assert.ok(bad.stdout.includes('인계: `files/handoff/pending/worker/body.md` 는 orch 루트 밖에 있다'), bad.stdout)
+    assert.ok(bad.stdout.includes('인계: `files/from-workers/pending/worker/body.md` 는 orch 루트 밖에 있다'), bad.stdout)
     assert.equal(count(bad.stdout, '루트 밖에'), 1, bad.stdout)
   })
 
   test('따옴표로 감싼 orch paths root 는 통과하고 다른 명령은 인계 오류다', () => {
     const ok = lint([spec('spec-quote-ok', [
-      '큰따옴표는 `"$(orch paths root)"/handoff/pending/worker/report.md` 다',
-      '공백은 `"$( orch paths root )"/handoff/pending/worker/report.md` 다',
-      '작은따옴표는 `\'$(orch paths root)\'/handoff/pending/worker/report.md` 다',
+      '큰따옴표는 `"$(orch paths root)"/from-workers/pending/worker/report.md` 다',
+      '공백은 `"$( orch paths root )"/from-workers/pending/worker/report.md` 다',
+      '작은따옴표는 `\'$(orch paths root)\'/from-workers/pending/worker/report.md` 다',
     ].join('\n'))])
     assert.equal(ok.code, 0, ok.stdout)
-    const bad = lint([spec('spec-quote-bad', '다른 명령은 `"$(not orch)"/handoff/pending/worker/report.md` 다')])
+    const bad = lint([spec('spec-quote-bad', '다른 명령은 `"$(not orch)"/from-workers/pending/worker/report.md` 다')])
     assert.equal(bad.code, 1, bad.stdout)
     assert.equal(count(bad.stdout, '루트 밖에'), 1, bad.stdout)
-    const once = lint([spec('spec-quote-once', '미리보기는 `"$(orch paths root)"/handoff/pr-7/preview.html` 이다')])
+    const once = lint([spec('spec-quote-once', '미리보기는 `"$(orch paths root)"/from-workers/pr-7/preview.html` 이다')])
     assert.equal(once.code, 1, once.stdout)
-    assert.match(once.stdout, /인계: `handoff\/pr-7\/preview\.html` 는 한 번 쓰는 파일/)
+    assert.match(once.stdout, /인계: `from-workers\/pr-7\/preview\.html` 는 한 번 쓰는 파일/)
     assert.equal(count(once.stdout, '루트 밖에'), 0, once.stdout)
+  })
+
+  test('옛 handoff/ 경로는 접두와 꼴에 상관없이 오류이고 from-workers/ 의 같은 꼴을 안내한다', () => {
+    const r = lint([spec('spec-old', '본문은 `$(orch paths root)/handoff/pending/old/body.md` 에 두고 짧게는 `handoff/pr-3/x.md` 다')])
+    assert.equal(r.code, 1, r.stdout)
+    const fromWorkers = join(orchDir(repo), 'from-workers')
+    assert.ok(r.stdout.includes(`인계: \`handoff/pending/old/body.md\` 는 옛 자리라 아무도 읽지 않는다. worker 가 돌려줄 파일은 \`${fromWorkers}/pending/old/body.md\` 에 둔다`), r.stdout)
+    assert.equal(count(r.stdout, '옛 자리라'), 2, r.stdout)
+  })
+
+  test('옛 경로를 옮긴 대응이 있고 그 파일이 남아 있으면 코디네이터 입력으로 보고 지시서 첨부 자리를 안내한다', () => {
+    const orch = orchDir(repo)
+    const moved = write(join(orch, 'from-workers', 'pending', 'other', 'audit.md'), '감사 표')
+    write(join(orch, 'state', 'from-workers-moves.json'), JSON.stringify({ migratedAt: 'x', moves: [{ from: join(orch, 'handoff', 'pending', 'other', 'audit.md'), to: moved, at: 'x' }] }))
+    const r = lint([spec('spec-audit', '감사 표는 `.orch/handoff/pending/other/audit.md` 를 읽는다')])
+    assert.equal(r.code, 1, r.stdout)
+    assert.ok(r.stdout.includes(`옮긴 곳 \`${moved}\` 은 코디네이터 입력이라 \`${join(orch, 'specs', 'audit')}/\` 에 둔다`), r.stdout)
+  })
+
+  test('이미 있는 from-workers/ 파일을 자기 반환 자리 밖에서 가리키면 코디네이터 입력이라 오류이고 자기 자리와 재개 절은 통과한다', () => {
+    const orch = orchDir(repo)
+    write(join(orch, 'from-workers', 'pending', 'other', 'audit.md'), '감사 표')
+    write(join(orch, 'from-workers', 'pending', 'fake', 'result.md'), '앞 worker 결과')
+    const input = lint([spec('spec-input', '감사 표는 `.orch/from-workers/pending/other/audit.md` 를 읽는다')])
+    assert.equal(input.code, 1, input.stdout)
+    assert.ok(input.stdout.includes(`인계: \`from-workers/pending/other/audit.md\` 는 이미 있는 파일이라 코디네이터 입력으로 본다. worker 에게 줄 입력은 \`${join(orch, 'specs', 'input')}/\` 에 두고`), input.stdout)
+    // 브랜치 feat/fake 의 워크트리 이름(fake)이 자기 반환 자리다
+    const own = lint([spec('spec-own', '앞 결과는 `.orch/from-workers/pending/fake/result.md` 다')])
+    assert.equal(own.code, 0, own.stdout)
+    const resume = lint([spec('spec-resume', '## 재개\n앞 worker 의 감사 결과 `.orch/from-workers/pending/other/audit.md` 를 읽고 이어 간다')])
+    assert.equal(resume.code, 0, resume.stdout)
+    const unborn = lint([spec('spec-unborn', '결과는 `.orch/from-workers/pending/other/new.md` 에 둔다')])
+    assert.equal(unborn.code, 0, '아직 없는 반환 파일은 꼴만 본다')
+  })
+
+  test('지시서 첨부를 orch paths root 셸 치환으로 적으면 오류이고 .orch/specs/ 는 통과한다', () => {
+    const bad = lint([spec('spec-attach', '입력은 `$(orch paths root)/specs/attach/table.md` 다')])
+    assert.equal(bad.code, 1, bad.stdout)
+    assert.match(bad.stdout, /첨부: `\$\(orch paths root\)\/specs\/attach\/table\.md` 는 worker 사본 복사기가 풀지 못한다\. `\.orch\/specs\/attach\/` 나 절대경로로 적는다/)
+    assert.equal(lint([spec('spec-attach', '입력은 `.orch/specs/attach/table.md` 다')]).code, 0)
   })
 
   test('data 경로는 지시서의 보드 항목 id 폴더여야 한다', () => {

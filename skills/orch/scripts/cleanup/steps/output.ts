@@ -3,6 +3,7 @@
 //     대상은 워크트리 경로, branch:<브랜치>, remote:<브랜치>, terminal:<터미널>, dispatch:<id>, verify-record:<검증 워크트리 기록 이름>, 지시서 경로 같은 것이다.
 //     기록 없는 옛 검증 워크트리는 KEPT <경로> 옛 검증 워크트리: <이유> 로 알린다(docs/features/verify-worktree/spec.md 의 DECISION5).
 //     워크트리 자리에 남은 폴더(cleanup/steps/worktrees.ts)는 휴지통으로 옮기면 REMOVED <경로>, 남기면 KEPT <경로> 워크트리 자리에 남은 폴더다. <이유> 다.
+//     옛 handoff/ 를 새 자리로 옮긴 파일은 MOVED <옛 경로> <새 경로>(dry-run 은 WOULD-MOVE), 다시 생긴 옛 폴더 경고는 LEGACY-HANDOFF-REAPPEARED 다.
 //     기준 브랜치 fast-forward 는 UPDATED base:<브랜치>(dry-run 은 WOULD-UPDATE) 다. FINISH-MISSING 같은 판정 줄은 그대로다.
 //     끝 줄은 SWEEP <지운 수> <남긴 수>, dry-run 은 SWEEP-DRY <지울 수> <남길 수> 다. 줄 규칙은 sweepLine 이 소유한다
 
@@ -26,6 +27,7 @@ const SWEEP_RULES: [RegExp, (m: RegExpExecArray, ctx: SweepContext) => string | 
   [/^리뷰 흔적 남김 (#\d+): (.*)/, (m) => `KEPT review:${m[1]} ${m[2]}`],
   [/^(?:지시서를|PR 본문을) 남긴다 (\S+): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
   [/^지시서 남김: (.*)/, (m) => `KEPT specs ${m[1]}`],
+  [/^지시서 첨부를 남긴다 (\S+): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
   [/^건너뜀 detached (\S+): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
   [/^건너뜀: (.*?)\. 다음 실행에서/, (m, ctx) => `KEPT ${ctx.path ?? '-'} ${m[1]}`],
   // remove-worktree 의 거부 줄은 대개 경로로 시작한다. 경로를 두 번 내지 않는다
@@ -38,13 +40,20 @@ const SWEEP_RULES: [RegExp, (m: RegExpExecArray, ctx: SweepContext) => string | 
   [/^원격 브랜치 정리 건너뜀: (.*)/, (m) => `KEPT remote ${m[1]}`],
   [/^기준 브랜치를 맞추지 않는다: (.*)/, (m) => `KEPT base ${m[1]}`],
   [/^(?:보존 기한이 지난 파일을|머지 큐 로그를) 남긴다 (.*): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
-  [/^(?:handoff 산출물을|data 자료를|미리보기를) 남긴다 (.*?): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
+  [/^(?:from-workers 산출물을|data 자료를|미리보기를) 남긴다 (.*?): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
+  // 옛 handoff 옮기기(lib/legacy-handoff.ts 머리 주석의 줄)
+  [/^경고: 옛 handoff\/ 가 다시 생겼다/, () => 'LEGACY-HANDOFF-REAPPEARED'],
+  [/^옛 handoff 를 남긴다 (.*?): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
+  [/^옛 handoff 옮김 (.*) -> (.*)$/, (m) => `MOVED ${m[1]} ${m[2]}`],
+  [/^옛 handoff 휴지통으로 옮김 (.*?) -> /, (m) => `REMOVED ${m[1]}`],
+  [/^옛 handoff 를 옮길 것 (.*) -> (.*)$/, (m) => `WOULD-MOVE ${m[1]} ${m[2]}`],
+  [/^옛 handoff 를 휴지통으로 옮길 것 (.*): [^:]*$/, (m) => `WOULD-REMOVE ${m[1]}`],
   [/닫기 실패:? (\S+)(?: (.*))?$/, (m) => `FAILED terminal:${m[1]}${m[2] ? ` ${m[2]}` : ''}`],
   [/^dispatch release 실패 (\S+)/, (m) => `FAILED dispatch:${m[1]}`],
   [/^.*? 실패 ([^\s:]+)(?::? (.*))?$/, (m) => `FAILED ${m[1]}${m[2] ? ` ${m[2]}` : ''}`],
   // 지운 것
   [/^(?:보존 기한이 지난 파일|머지 큐 로그) 옮김 (.*) -> /, (m) => `REMOVED ${m[1]}`],
-  [/^(?:handoff 산출물|data 자료|미리보기) 옮김 (.*?) -> /, (m) => `REMOVED ${m[1]}`],
+  [/^(?:from-workers 산출물|data 자료|미리보기) 옮김 (.*?) -> /, (m) => `REMOVED ${m[1]}`],
   [/^남은 폴더 옮김 (\S+) -> /, (m) => `REMOVED ${m[1]}`],
   [/^(?:removed|리뷰 워크트리 삭제|검증 워크트리 삭제|detached 워크트리 삭제) (\S+)/, (m) => `REMOVED ${m[1]}`],
   [/^(?:deleted branch|브랜치 삭제|리뷰 브랜치 삭제|검증 브랜치 삭제) (\S+)/, (m) => `REMOVED branch:${m[1]}`],
@@ -54,11 +63,12 @@ const SWEEP_RULES: [RegExp, (m: RegExpExecArray, ctx: SweepContext) => string | 
   [/^빈 셸을 닫았다: (\S+)/, (m) => `REMOVED terminal:${m[1]}`],
   [/^dispatch release (\S+)/, (m) => `REMOVED dispatch:${m[1]}`],
   [/^(?:지시서|PR 본문) (?:삭제|옮김) (\S+)/, (m) => `REMOVED ${m[1]}`],
+  [/^지시서 첨부 옮김 (\S+)/, (m) => `REMOVED ${m[1]}`],
   [/^기준 브랜치 fast-forward (\S+)/, (m) => `UPDATED base:${m[1]}`],
   // 지울 것(dry-run)
   [/^(?:보존 기한이 지난 파일을|머지 큐 로그를) 휴지통으로 옮길 것 (.*)/, (m) => `WOULD-REMOVE ${m[1]}`],
-  // handoff·data·미리보기 줄 끝에는 `: <이유>` 가 붙는다. 이유에는 `:` 가 없다(lib/folder-retention.ts 의 reasonText)
-  [/^(?:handoff 산출물을|data 자료를|미리보기를) 휴지통으로 옮길 것 (.*): [^:]*$/, (m) => `WOULD-REMOVE ${m[1]}`],
+  // from-workers·data·미리보기 줄 끝에는 `: <이유>` 가 붙는다. 이유에는 `:` 가 없다(lib/folder-retention.ts 의 reasonText)
+  [/^(?:from-workers 산출물을|data 자료를|미리보기를) 휴지통으로 옮길 것 (.*): [^:]*$/, (m) => `WOULD-REMOVE ${m[1]}`],
   [/^남은 폴더를 휴지통으로 옮길 것 (\S+)/, (m) => `WOULD-REMOVE ${m[1]}`],
   [/^worktree 와 로컬 브랜치를 지울 것 (\S+)/, (m, ctx) => `WOULD-REMOVE ${ctx.path ?? `branch:${m[1]}`}`],
   [/^(?:리뷰 워크트리|검증 워크트리|detached 워크트리)를 지울 것 (\S+)/, (m) => `WOULD-REMOVE ${m[1]}`],
@@ -68,6 +78,7 @@ const SWEEP_RULES: [RegExp, (m: RegExpExecArray, ctx: SweepContext) => string | 
   [/닫을 것:? (\S+)/, (m) => `WOULD-REMOVE terminal:${m[1]}`],
   [/^dispatch 를 release 할 것 (\S+)/, (m) => `WOULD-REMOVE dispatch:${m[1]}`],
   [/^(?:지시서를|PR 본문을) (?:지울 것|휴지통으로 옮길 것) (\S+)/, (m) => `WOULD-REMOVE ${m[1]}`],
+  [/^지시서 첨부를 휴지통으로 옮길 것 (\S+)/, (m) => `WOULD-REMOVE ${m[1]}`],
   [/^기준 브랜치를 fast-forward 할 것 (\S+)/, (m) => `WOULD-UPDATE base:${m[1]}`],
 ]
 
