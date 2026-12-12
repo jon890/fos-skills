@@ -1,1 +1,1 @@
-- 질문을 보낸 터미널이 사라져 답할 수 없는 질문에도 질문 알림과 UNANSWERED 본문이 `orch question close` 명령을 안내한다.
+- 질문을 보낸 터미널이 사라져 답할 수 없는 질문에도 질문 알림과 UNANSWERED 본문이 `orch question close <질문 id> --reason <이유>` 명령을 안내한다.
