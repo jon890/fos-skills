@@ -153,6 +153,25 @@ describe('보내기', () => {
     assert.doesNotMatch(readFileSync(join(repo, '.orch/knowledge', `${a}.md`), 'utf8'), /승인 뒤 알게 된 사실/)
   })
 
+  test('요청을 보내는 동안 같은 주제에 더해진 사실은 보냄이 되지 않고 새 후보 파일로 남는다', () => {
+    const a = add('배포 절차')
+    bundle()
+    const d = deps({
+      deliver: () => {
+        add('배포 절차', { fact: '보내는 동안 알게 된 사실' })
+        return { number: 12, error: null }
+      },
+    }).deps
+    assert.equal(send(d).code, 0)
+    assert.match(status(a), /^보냄: R12 /)
+    assert.doesNotMatch(readFileSync(join(repo, '.orch/knowledge', `${a}.md`), 'utf8'), /보내는 동안 알게 된 사실/)
+    const others = readdirSync(join(repo, '.orch/knowledge')).filter((n) => n.endsWith('.md') && n !== `${a}.md`)
+    assert.equal(others.length, 1)
+    const split = readFileSync(join(repo, '.orch/knowledge', others[0]), 'utf8')
+    assert.match(split, /^상태: 후보$/m)
+    assert.match(split, /보내는 동안 알게 된 사실/)
+  })
+
   test('요청 번호 없이 실패하면 후보를 그대로 두고, 다시 부르면 카드를 다시 확인하지 않고 처음 Run 과 같은 전송 ID 로 보낸다', () => {
     const a = add('배포 절차')
     bundle()

@@ -651,6 +651,19 @@ function sendBody(date: string, list: Candidate[]): string {
   return lines.join('\n')
 }
 
+// 후보의 사실 묶음이 count 개보다 많으면 넘는 묶음을 이전 칸을 단 새 파일로 떼어 내고, 남긴 후보를 돌려준다. 잠금 안에서 부른다
+function splitExtra(dir: string, c: Candidate, count: number): Candidate {
+  const extra = factBlocks(c).slice(count)
+  if (!extra.length) return c
+  const taken = new Set(readdirSafe(dir))
+  const newId = freeId(idBase(localDate(), c.values['층'] ?? '', c.values['주제'] ?? ''), (x) => taken.has(`${x}.md`))
+  const head = FIELDS.map((f) => `${f}: ${f === '상태' ? (extra.some((b) => b.sourced) ? '후보' : '보류') : f === '적은 날' ? localDate() : f === '이전' ? c.id : f === '겹침' ? '' : (c.values[f] ?? '')}`.trimEnd())
+  save(join(dir, `${newId}.md`), ['---', ...head, '---', ...extra.flatMap((b) => b.lines), ''].join('\n'))
+  const kept = keepFacts(c, count)
+  save(join(dir, `${c.id}.md`), kept)
+  return parse(kept, c.id) ?? c
+}
+
 // 승인된 묶음을 맥락 문서 저장소로 보낸다(설계 「보내기」). 종료 코드를 돌려준다
 export function sendBundle(repo: string, opts: SendOptions): number {
   const out = opts.out ?? ((line: string) => console.log(line))
@@ -734,17 +747,7 @@ export function sendBundle(repo: string, opts: SendOptions): number {
     for (const [id, count] of Object.entries(day.candidates)) {
       const c = all.find((x) => x.id === id)
       if (!c || c.status !== '후보' || kindOf(c) === '저장소 문서' || kindOf(c) === null) continue
-      const blocks = factBlocks(c)
-      if (blocks.length > count) {
-        const extra = blocks.slice(count)
-        const taken = new Set(readdirSafe(dir))
-        const newId = freeId(idBase(localDate(), c.values['층'] ?? '', c.values['주제'] ?? ''), (x) => taken.has(`${x}.md`))
-        const head = FIELDS.map((f) => `${f}: ${f === '상태' ? (extra.some((b) => b.sourced) ? '후보' : '보류') : f === '적은 날' ? localDate() : f === '이전' ? c.id : f === '겹침' ? '' : (c.values[f] ?? '')}`.trimEnd())
-        save(join(dir, `${newId}.md`), ['---', ...head, '---', ...extra.flatMap((b) => b.lines), ''].join('\n'))
-        save(join(dir, `${c.id}.md`), keepFacts(c, count))
-        const again = parse(keepFacts(c, count), c.id)
-        if (again) list.push(again)
-      } else list.push(c)
+      list.push(splitExtra(dir, c, count))
     }
     const file = join(previewDir(repo, date), 'send.md')
     if (!list.length) return { file, list, deliveryId, run: day.run }
@@ -781,8 +784,11 @@ export function sendBundle(repo: string, opts: SendOptions): number {
     writeState(repo, state)
     const byId = new Map(scan(dir).candidates.map((c) => [c.id, c]))
     for (const p of prepared.list) {
-      const c = byId.get(p.id)
-      if (c?.status === '후보') save(join(dir, `${c.id}.md`), withField(c.lines, c, '상태', `보냄: R${number} ${today}`).join('\n'))
+      const found = byId.get(p.id)
+      if (found?.status !== '후보') continue
+      // 보내는 동안 잠금 밖에서 더해진 사실은 보내지 않았으므로 새 후보로 떼어 낸다
+      const c = splitExtra(dir, found, factBlocks(p).length)
+      save(join(dir, `${c.id}.md`), withField(c.lines, c, '상태', `보냄: R${number} ${today}`).join('\n'))
     }
   })
   if (sent.error) warn(`요청 R${number} 은 기록됐지만 알림이 확인되지 않았다(${sent.error}). 받는 쪽 루프가 다시 전한다`)
