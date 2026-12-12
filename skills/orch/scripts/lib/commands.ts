@@ -260,6 +260,10 @@ const ROWS: Row[] = [
       legacy: { name: 'study-candidates', flags: [verb] }, usage: `orch study ${verb}`,
     }),
   ),
+  // knowledge. 맥락 문서 저장소로 넘길 지식 후보(lib/knowledge.ts). 옛 이름이 없는 새 명령이다
+  { group: 'knowledge', verb: 'add', script: 'knowledge/knowledge-candidates.ts', prepend: ['add'], context: ['repo'], legacy: null, usage: 'orch knowledge add --layer <층> --topic <주제> --fact <사실> [--source <출처>] [--repo-doc <경로>]' },
+  { group: 'knowledge', verb: 'list', script: 'knowledge/knowledge-candidates.ts', prepend: ['list'], context: ['repo'], legacy: null, usage: 'orch knowledge list [--open]' },
+  { group: 'knowledge', verb: 'set', script: 'knowledge/knowledge-candidates.ts', prepend: ['set'], context: ['repo'], legacy: null, usage: 'orch knowledge set --id <id> --status 뺌|넘김 --note <글>' },
   // test-times. 테스트 시간 기록(lib/test-times.ts). record 는 로컬 전체 실행기(scripts/run-tests.ts)가 부른다
   { group: 'test-times', verb: 'record', script: 'test-times/orch-test-times.ts', prepend: ['record'], context: ['repo'], usage: 'orch test-times record (--probe | --source local --summary <파일> [--machine <JSON>] | --source ci --run-id <ID> --summary <파일>… [--format run-tests|junit])' },
   { group: 'test-times', verb: 'top', script: 'test-times/orch-test-times.ts', prepend: ['top'], context: ['repo'], usage: 'orch test-times top [--limit N]' },
