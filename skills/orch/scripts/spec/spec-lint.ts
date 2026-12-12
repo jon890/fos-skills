@@ -54,10 +54,14 @@
 //                 `리뷰 PR:` 줄(lib/review.ts 의 reviewPrOfSpec)이나 머리의 `중간 과정:` 줄(lib/spec.ts 의 interimOf)이 있는 지시서와
 //                 --active 지시서는 보지 않는다. 기능 구현이 아니거나 이미 떠 있다.
 //                 확인받은 스펙 없이 기능 구현 worker 를 띄우는 일을 막는다. 지침만으로는 바쁠 때 건너뛰었다
-//     경로        백틱 안의 파일 경로(확장자가 있는 것)가 저장소에 없다. 파일 이름만 적었으면 어느 폴더에든 있으면 된다.
+//     경로        본문(코드 블록 밖) 백틱 안의 경로가 없다. 확장자가 있는 상대 경로는 저장소에서 본다. 파일 이름만 적었으면 어느 폴더에든 있으면 된다.
+//                 절대경로와 홈 경로(`~/…`)는 아래 공통 지시서 몫과 같은 낱말 규칙으로 디스크에서 본다. worker 반환 자리(from-workers/, handoff/)는 「인계」 몫이라 뺀다.
+//                 `/` 로 끝나는 상대 폴더는 첫 마디가 저장소 최상위 항목일 때만 저장소에서 본다(`feature/` 같은 접두와 `.orch/` 같은 로컬 폴더 제외).
+//                 같은 줄에 「새로 만든다」(새로 만들, 새로 생성)가 있으면 보지 않는다.
+//                 지시서가 저장소와 이력 어디에도 없는 측정 도구 폴더를 재사용하라고 적어 worker 가 찾다가 새로 만들었다(후보 spec-path-exists-lint).
 //                 새로 만들 파일일 수 있어 경고이고 종료 코드에 넣지 않는다.
 //                 담당 경로(`담당:` 줄, 프론트매터 `paths`)는 glob 을 저장소 파일 목록으로 풀어 맞는 파일이 없으면 같은 경고를 낸다.
-//                 절대경로와 홈 경로는 디스크에서 보고, 변경 조각 폴더와 --active 지시서는 보지 않는다.
+//                 담당의 절대경로와 홈 경로는 디스크에서 보고, 변경 조각 폴더와 --active 지시서는 보지 않는다.
 //                 설계 문서의 예상 경로를 담당에 옮겨 worker 가 실제 위치를 다시 찾아야 했다(후보 spec-owned-path-missing)
 //                 지시서 폴더의 spec-common.md 는 코드 블록 밖 백틱 안의 절대경로(`/…`)와 홈 경로(`~/…`)가 디스크에 있는지 본다.
 //                 명령이면 낱말마다 본다. `<...>`, `{{...}}`, `$`, glob 이 든 낱말과 임시 폴더 경로는 보지 않는다.
@@ -222,6 +226,10 @@ const W = '\\p{L}\\p{N}_'
 const CALL = new RegExp(`^(?:[A-Za-z_][${W}]*\\.)*([A-Za-z_][${W}]*)\\(\\)$`, 'u')
 // 마지막 마디에 확장자가 있는 것만 경로로 본다. `mac/battle-join` 같은 브랜치 이름과 `feature/` 같은 접두를 빼려는 것이다
 const PATHLIKE = new RegExp(`^(?:[${W}.\\-]+/)*[${W}\\-]+(?:\\.[${W}\\-]+)*\\.[A-Za-z]{1,5}$`, 'u')
+// `/` 로 끝나는 상대 폴더 경로. 첫 마디가 저장소 최상위 항목일 때만 본다(`feature/` 같은 접두와 `.orch/` 같은 로컬 폴더를 빼려는 것이다)
+const FOLDER_LIKE = new RegExp(`^(?:[${W}.\\-]+/)+$`, 'u')
+// 같은 줄에 이 말이 있으면 새로 만들 경로라 「경로」 경고를 내지 않는다
+const NEW_PATH_MARK = /새로\s*(?:만들|만든|만드|생성)/
 
 // 저장소 공통 지시서가 따라야 할 틀. SPEC_TEMPLATE 은 테스트가 바꾼다
 const TEMPLATE = process.env.SPEC_TEMPLATE || join(bundleRoot(), 'templates', 'spec-common.md')
@@ -433,6 +441,11 @@ class Repo {
     if (absolute !== null) return /[*?[]/.test(absolute) || existsSync(absolute)
     if (/[*?[]/.test(p)) return this.files.some((f) => fnmatch(f, p))
     return this.exists(p)
+  }
+
+  // 저장소 최상위 항목(추적 파일의 첫 마디)인가
+  topLevel(name: string): boolean {
+    return this.files.some((f) => f === name || f.startsWith(`${name}/`))
   }
 
   hasName(name: string): boolean {
@@ -750,6 +763,23 @@ function staleCommon(specs: string[], repoRoot: string): string[] {
   return found
 }
 
+// 백틱 한 덩이에서 디스크에 없는 절대경로와 홈 경로. 명령이면 낱말마다 본다.
+// 출력 파일(`>`, `--out` 뒤), 자리표시, 변수, glob, 임시 폴더 아래 경로는 보지 않고 줄 번호와 앵커는 뗀다
+function missingDiskWords(tok: string): string[] {
+  const found: string[] = []
+  const words = tok.split(/\s+/)
+  words.forEach((raw, at) => {
+    if (at > 0 && OUTPUT_FLAGS.has(words[at - 1])) return
+    if (/^(?:\d?>>?|&>)\S/.test(raw)) return
+    // 줄 번호(`:12`, `:12-20`, `:12:3`)와 앵커(`#L3`)를 뗀다
+    const word = stripChars(raw, `"'(),;:`).replace(/[.。]+$/, '').replace(/#.*$/, '').replace(/(?::\d+(?:[-:]\d+)?)+$/, '')
+    if (!ABS_WORD.test(word) || new RegExp(TEMP_PATH.source).test(word)) return
+    const abs = word.startsWith('~/') ? join(homedir(), word.slice(2)) : word
+    if (!existsSync(abs)) found.push(word)
+  })
+  return found
+}
+
 // 머리 주석의 「경로」 가운데 공통 지시서 몫. 백틱 안의 절대경로와 홈 경로가 디스크에 없으면 한 줄씩 낸다
 function commonPaths(common: string, text: string): string[] {
   const found: string[] = []
@@ -757,17 +787,33 @@ function commonPaths(common: string, text: string): string[] {
     // 4칸 이상 들여쓴 줄은 들여쓴 코드 블록이다. 예시라 보지 않는다
     if (/^(?: {4}|\t)/.test(line)) continue
     for (const tok of ticks(line)) {
-      const words = tok.split(/\s+/)
-      words.forEach((raw, at) => {
-        if (at > 0 && OUTPUT_FLAGS.has(words[at - 1])) return
-        if (/^(?:\d?>>?|&>)\S/.test(raw)) return
-        // 줄 번호(`:12`, `:12-20`, `:12:3`)와 앵커(`#L3`)를 뗀다
-        const word = stripChars(raw, `"'(),;:`).replace(/[.。]+$/, '').replace(/#.*$/, '').replace(/(?::\d+(?:[-:]\d+)?)+$/, '')
-        if (!ABS_WORD.test(word) || new RegExp(TEMP_PATH.source).test(word)) return
-        const abs = word.startsWith('~/') ? join(homedir(), word.slice(2)) : word
-        if (!existsSync(abs)) found.push(`${common}:${index + 1}: 경로: \`${word}\` 가 없다. 공통 지시서의 명령이 없는 파일을 가리키면 worker 마다 같은 실패를 되풀이한다`)
-      })
+      for (const word of missingDiskWords(tok)) {
+        found.push(`${common}:${index + 1}: 경로: \`${word}\` 가 없다. 공통 지시서의 명령이 없는 파일을 가리키면 worker 마다 같은 실패를 되풀이한다`)
+      }
     }
+  }
+  return found
+}
+
+// 개별 지시서 본문 줄의 「경로」 경고. 확장자 있는 상대 경로는 저장소에서, 절대경로와 홈 경로는 디스크에서,
+// `/` 로 끝나는 상대 폴더는 첫 마디가 저장소 최상위 항목일 때 저장소에서 본다. 같은 줄에 「새로 만든다」 가 있으면 보지 않는다
+function bodyPathWarnings(repo: Repo, line: string): string[] {
+  if (NEW_PATH_MARK.test(line)) return []
+  const found: string[] = []
+  for (const raw of ticks(line)) {
+    const tok = raw.trim()
+    if (CALL.test(tok)) continue
+    if (PATHLIKE.test(tok)) {
+      if (!/[*<{]/.test(tok) && !repo.exists(tok)) found.push(`\`${tok}\` 가 저장소에 없다(새 파일이면 무시)`)
+      continue
+    }
+    if (FOLDER_LIKE.test(tok) && repo.topLevel(tok.slice(0, tok.indexOf('/'))) && !repo.exists(tok)) {
+      found.push(`폴더 \`${tok}\` 가 저장소에 없다(새로 만들 폴더면 같은 줄에 새로 만든다고 적는다)`)
+      continue
+    }
+    // worker 반환 자리와 옛 인계 자리는 「인계」 가 본다. 띄우기 전에는 없는 것이 정상이다
+    if (/(?<![\w-])(?:from-workers|handoff)\//.test(tok)) continue
+    for (const word of missingDiskWords(tok)) found.push(`\`${word}\` 가 디스크에 없다(새로 만들 경로면 같은 줄에 새로 만든다고 적는다)`)
   }
   return found
 }
@@ -1094,6 +1140,7 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
     const attachDir = join(orchDir(repo.root), 'specs', attachName)
     const movedTo = new Map((readMoves(repo.root)?.moves ?? []).map((move) => [move.from, move.to]))
     const lineFindings = targets.has(spec.path) ? errors : warnings
+    const visible = outsideFences(spec.lines)
     spec.lines.forEach((line, index) => {
       const no = index + 1
       if (/^#{1,6}\s/.test(line)) inResume = /^#{1,6}\s*재개/.test(line)
@@ -1142,13 +1189,12 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
         }
       }
       for (const raw of ticks(line)) {
-        const tok = raw.trim()
-        const call = CALL.exec(tok)
-        if (call) {
-          if (!repo.hasName(call[1])) lineFindings.push(`${spec.name}:${no}: 없음: \`${tok}\` 를 저장소에서 찾지 못했다`)
-        } else if (PATHLIKE.test(tok) && !/[*<{]/.test(tok) && !repo.exists(tok)) {
-          warnings.push(`${spec.name}:${no}: 경로: \`${tok}\` 가 저장소에 없다(새 파일이면 무시)`)
-        }
+        const call = CALL.exec(raw.trim())
+        if (call && !repo.hasName(call[1])) lineFindings.push(`${spec.name}:${no}: 없음: \`${raw.trim()}\` 를 저장소에서 찾지 못했다`)
+      }
+      // 코드 블록 안 줄은 예시라 경로를 보지 않는다
+      if (visible[index] !== '') {
+        for (const found of bodyPathWarnings(repo, line)) warnings.push(`${spec.name}:${no}: 경로: ${found}`)
       }
     })
   }

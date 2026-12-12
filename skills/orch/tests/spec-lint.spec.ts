@@ -316,6 +316,36 @@ describe('지시서 검사', () => {
     assert.equal(count(r.stdout, '경로:'), 1, r.stdout)
   })
 
+  test('본문 백틱의 없는 절대경로, 홈 경로, 저장소 폴더는 경로 경고를 내고, 있는 경로와 새로 만든다는 줄, 코드 블록과 인계 자리는 조용하다', () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'spec-lint-home-')))
+    try {
+      write(join(home, 'tools', 'check.ts'), '')
+      const a = spec('spec-a', [
+        '측정 도구는 `src/net/experiments/` 의 것을 다시 쓴다.',
+        '점검은 `node ~/tools/check.ts <파일>` 과 `node ~/tools/gone.ts` 로 한다.',
+        '근거는 `/Users/nonexistent-orch-lint/gone/` 에 있다.',
+        // 있는 폴더와 파일, 저장소 밖 첫 마디(접두, 로컬 폴더), 자리표시는 조용하다
+        '`src/net/` 와 `docs/adr/` 를 본다. 브랜치 접두는 `feature/`, 화면은 `.orch/scratch/` 에 둔다. `docs/<기능>/` 도 있다.',
+        `실행기는 \`${process.execPath}\` 이다.`,
+        '`src/net/bench/` 를 새로 만든다.',
+        '반환은 `/Users/nonexistent-orch-lint/.orch/from-workers/pending/a/` 에 둔다.',
+        '```bash',
+        'node ~/tools/fenced-gone.ts src/net/fenced/',
+        '`node ~/tools/fenced-tick.ts`',
+        '```',
+      ].join('\n'))
+      const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, a], { env: { ...ENV, HOME: home }, encoding: 'utf8' })
+      const found = r.stdout.split('\n').filter((line) => line.includes(': 경로: '))
+      assert.deepEqual(found.map((line) => /경로: (?:폴더 )?`([^`]+)`/.exec(line)?.[1]), ['src/net/experiments/', '~/tools/gone.ts', '/Users/nonexistent-orch-lint/gone/'], r.stdout)
+      assert.match(found[0], /spec-a\.md:1: 경로: 폴더 `src\/net\/experiments\/` 가 저장소에 없다/)
+      assert.match(found[1], /spec-a\.md:2: 경로: `~\/tools\/gone\.ts` 가 디스크에 없다/)
+      // 경고라 띄우기를 막지 않는다. 반환 자리는 「인계」 가 따로 본다
+      assert.doesNotMatch(r.stdout, /from-workers\/pending\/a\/` 가 디스크/, r.stdout)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
   test('담당 경로에 맞는 파일이 없으면 경로 경고를 내고, 있는 파일과 glob, 조각 폴더, 자리표시는 조용하다', () => {
     const missingAbs = join(tmp, 'nowhere', 'gone.md')
     const a = spec(
