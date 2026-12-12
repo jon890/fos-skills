@@ -607,8 +607,9 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
   const items = readBoard(env.board) as Array<Record<string, unknown>>
   const existing = items.find((row) => row.issue === m.issue)
   if (existing) {
-    // 원본 항목에 남은 표시가 이 맥이 보낸 인계면 되돌림이다. 회신을 처리하기 전에 되돌아와도 받는다
-    const ownSend = sentBefore.some((r) => r.id === existing.handoff)
+    // 원본 항목에 남은 표시가 이 맥이 보낸 인계면 되돌림이다. 회신을 처리하기 전에 되돌아와도 받는다.
+    // 이슈에 이 요청 번호로 이 맥에 넘기는 댓글이 있을 때만이다. 확인되지 않은 요청이 원본 항목의 표시를 덮어쓰지 않게 한다
+    const ownSend = sentBefore.some((r) => r.id === existing.handoff) && returnVerified(env, m)
     if (existing.handoff && existing.handoff !== m.id && !ownSend) {
       say(`HANDOFF-WAIT ${existing.id} 같은 이슈의 다른 인계(${existing.handoff})가 진행 중이라 받지 않았다. 코디네이터가 확인한다`)
       return 'retry'
@@ -639,6 +640,16 @@ function closeReturnedSends(env: Env, record: HandoffRecord): void {
     sent.state = 'done'
     sent.note = `인계 ${record.id} 로 되돌아왔다`
     writeRecord(env.repo, sent)
+  }
+}
+
+// 되돌림 요청을 이슈 댓글로 확인한다. 읽기만 하고, 읽지 못하면 확인되지 않은 것으로 본다
+function returnVerified(env: Env, m: HandoffMessage): boolean {
+  try {
+    const { pending } = readClaims(claimContext(env.repo, m.issue)).state
+    return pending?.to === env.selfId && pending.handoff === m.id
+  } catch {
+    return false
   }
 }
 

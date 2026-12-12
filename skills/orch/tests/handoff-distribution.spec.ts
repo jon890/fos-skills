@@ -143,6 +143,8 @@ describe('분배에 쓰는 인계 확장', () => {
     assert.match(String(waited.stdout), /^HANDOFF-WAIT /m)
     assert.equal(readRecords(w.a.repo).find((r) => r.id === sentId)?.state, 'sent', '맡음을 확인하기 전에는 보낸 인계를 닫지 않는다')
     assert.equal(ledger(w)[0].endedAt, undefined, '넘김 장부의 줄도 끝내지 않는다')
+    assert.equal(items(w.a)[0].handoff, sentId, '원본 항목의 인계 표시를 덮어쓰지 않는다')
+    assert.equal(readRecords(w.a.repo).some((r) => r.role === 'receive'), false, '확인되지 않은 요청의 받은 기록을 남기지 않는다')
   })
 
   test('받는 맥은 맡은 이슈를 이슈 기록에 연결 상태로 적어 항목이 끝나면 닫을 수 있게 한다', () => {
