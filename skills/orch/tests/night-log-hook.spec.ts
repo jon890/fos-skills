@@ -88,6 +88,12 @@ describe('아침 안내 훅', () => {
     assert.ok(existsSync(join(repo, '.orch', 'state', 'night-log-hook', 's1')))
   })
 
+  test('세션 시작에서 안내받은 세션은 같은 날 첫 입력에서 다시 안내받지 않는다', () => {
+    writeRecord(yesterday())
+    assert.match(hook({ hook_event_name: 'SessionStart', source: 'startup', cwd: repo, session_id: 's1' }), /orch night morning/)
+    assert.equal(hook({ hook_event_name: 'UserPromptSubmit', cwd: repo, session_id: 's1' }), '')
+  })
+
   test('저녁에 입력을 받은 세션도 06시가 지난 뒤 첫 입력에서 다시 안내받는다', () => {
     writeRecord(yesterday())
     const marker = join(repo, '.orch', 'state', 'night-log-hook', 's1')

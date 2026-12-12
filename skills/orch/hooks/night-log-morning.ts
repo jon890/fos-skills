@@ -3,7 +3,7 @@
 //
 // 알리는 단위(설계 DECISION9):
 //   SessionStart        처리할 기록이 있으면 늘 알린다. claude --resume 은 세션 id 를 그대로 쓰므로 이어 연 세션도 여기서 다시 안내받는다
-//   UserPromptSubmit    세션 id 와 nightDate(now)마다 한 번. 밤새 켜진 세션의 06시 뒤 첫 입력이 여기 해당한다.
+//   UserPromptSubmit    세션 id 와 nightDate(now)마다 한 번. 그날 세션 시작에서 이미 알린 세션은 입력에서 다시 알리지 않는다. 밤새 켜진 세션의 06시 뒤 첫 입력이 여기 해당한다.
 //                       알린 표시는 <orch>/state/night-log-hook/<세션 id> 빈 파일의 수정 시각이다. 정기 정리가 state_days 로 옮긴다
 //   깨진 기록만 남았을 때  진행 표시의 notifiedOn 이 오늘(nightDate)이 아닐 때만 알리고 notifiedOn 을 오늘로 바꾼다
 // 아무것도 하지 않는 때: cwd 가 주 checkout 이 아니다(worker 는 워크트리에서 돈다), 사람 없는 원격 인스턴스다(machine.unattended),
@@ -67,10 +67,10 @@ export function nightNotice(input: Input, now = new Date()): string | null {
     if (told) return null
     return brokenNotice(due.broken)
   }
-  if (event === 'UserPromptSubmit') {
-    const session = typeof input.session_id === 'string' ? input.session_id : ''
-    if (session && !firstPromptToday(repo, session, now)) return null
-  }
+  // 세션 시작은 늘 알리고 그 세션의 표시도 남겨, 같은 날 그 세션의 첫 입력에 안내가 겹치지 않게 한다
+  const session = typeof input.session_id === 'string' ? input.session_id : ''
+  const first = session ? firstPromptToday(repo, session, now) : true
+  if (event === 'UserPromptSubmit' && !first) return null
   const dates = due.ok.map((r) => r.date).join(', ')
   return [`${MORNING_NOTICE}. 처리할 기록 날짜: ${dates}`, ...(due.broken.length ? [brokenNotice(due.broken)] : [])].join('\n')
 }
