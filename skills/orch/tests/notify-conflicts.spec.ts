@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { copyRepo, gitEnv, templateRepo, type Repo } from '../../../modules/testkit/git.ts'
 import { notifiedKey } from '../scripts/lib/conflicts.ts'
 import { readSpecFrontmatter } from '../scripts/lib/spec-frontmatter.ts'
+import { selectionVerdict } from '../scripts/lib/selection.ts'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/queue/notify-conflicts.ts', import.meta.url))
@@ -374,9 +375,15 @@ describe('살아 있는 dispatch', () => {
 })
 
 describe('끝난 dispatch', () => {
-  function setupEnded(): string {
+  // 끝난 dispatch 와 그 띄우기 기록(에이전트, 모델, effort). launch 가 null 이면 기록을 쓰지 않는다
+  function setupEnded(launch: Record<string, unknown> | null = { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }): string {
     const path = setupConflict()
     workers({ id: 'ctx_old', status: 'completed', path })
+    if (launch) {
+      const records = join(repo, '.orch/state/launched-workers')
+      mkdirSync(records, { recursive: true })
+      writeFileSync(join(records, 'ctx_old.json'), JSON.stringify({ dispatch: 'ctx_old', worktree: path, ...launch }))
+    }
     return path
   }
 
@@ -450,6 +457,48 @@ describe('끝난 dispatch', () => {
     assert.deepEqual(input.worker, { task: 'task_ctx_old', dispatch: 'ctx_old', terminal: 'term_ctx_old', worktree: path, spec })
     assert.equal((input.pr as Record<string, unknown>).number, 7)
     assert.equal(JSON.parse(readFileSync(stateFile(), 'utf8'))[featKey()], 'ctx_old')
+  })
+
+  test('원래 지시서가 없으면 띄우기 기록의 에이전트, 모델, effort 로 worker 선택 줄을 채워 send-to-worker 검사를 통과한다', () => {
+    setupEnded()
+    notify('--run', 'run_x')
+    const text = readFileSync(join(repo, '.orch/specs', 'spec-conflict-7.md'), 'utf8')
+    assert.match(text, /^worker 선택: `claude` `claude-opus-5-5` effort `medium`\. 이유: 원래 dispatch ctx_old 의 설정을 이어 쓴다\.$/m)
+    assert.deepEqual(selectionVerdict(text, repo, { launch: true, retry: true, continuation: true }), [])
+  })
+
+  test('옛 형식 지시서에서 띄웠으면 실제 실행 값을 먼저 쓰고 행은 옛 지시서의 worker 선택 줄에서 가져온다', () => {
+    const path = setupEnded({ agent: 'codex', model: 'gpt-6.2-sol', effort: 'low', effective: { model: 'gpt-6.3-sol' } })
+    const spec = join(repo, '.orch/specs/spec-old.md')
+    mkdirSync(dirname(spec), { recursive: true })
+    writeFileSync(spec, '# 옛 구현\n\n브랜치: `feat`\n허락: push\nworker 선택: `codex` `gpt-6.2-sol` effort `low`. 행: impl-planned. 이유: 테스트.\n')
+    const record = join(repo, '.orch/state/launched-workers/ctx_old.json')
+    writeFileSync(record, JSON.stringify({ ...JSON.parse(readFileSync(record, 'utf8')), worktree: path, spec }))
+    notify('--run', 'run_x')
+    const text = readFileSync(join(repo, '.orch/specs', 'spec-conflict-7.md'), 'utf8')
+    assert.match(text, /^worker 선택: `codex` `gpt-6\.3-sol` effort `low`\. 행: impl-planned\. 이유: /m)
+  })
+
+  test('에이전트, 모델, effort 를 찾지 못하면 지시서를 쓰지 않고 CONFLICT-ORPHAN 을 한 번만 낸다', () => {
+    setupEnded(null)
+    const first = notify('--run', 'run_x')
+    assert.match(first.both, /CONFLICT-ORPHAN 7 원래 dispatch ctx_old 의 에이전트, 모델, effort 를 찾지 못해/)
+    assert.deepEqual(sent(), [])
+    assert.deepEqual(specFiles(), [])
+    const second = notify('--run', 'run_x')
+    assert.doesNotMatch(second.both, /CONFLICT-ORPHAN/)
+    assert.deepEqual(sent(), [])
+  })
+
+  test('YAML로 시작한 작업의 실제 실행 모델이 지시서와 다르면 충돌 지시서 worker 에 실제 값을 쓴다', () => {
+    const path = setupEnded()
+    saveLaunchSpec(path)
+    const record = join(repo, '.orch/state/launched-workers/ctx_old.json')
+    writeFileSync(record, JSON.stringify({ ...JSON.parse(readFileSync(record, 'utf8')), agent: 'codex', model: 'gpt-6.3-sol', effort: 'low' }))
+    notify('--run', 'run_x')
+    const spec = readSpecFrontmatter(readFileSync(join(repo, '.orch/specs/spec-conflict-7.md'), 'utf8'))
+    assert.equal(spec.format, 'frontmatter')
+    if (spec.format === 'frontmatter') assert.deepEqual(spec.meta.worker, { agent: 'codex', model: 'gpt-6.3-sol', effort: 'low', row: 'impl-planned', reason: '테스트' })
   })
 
   test('충돌 파일이 늘어 다시 보내도 후속 지시서는 PR 마다 하나이고 새 base 로 덮어쓴다', () => {
@@ -576,6 +625,8 @@ describe('그 밖', () => {
     assert.equal(r.code, 1, r.both)
     assert.match(r.stdout, /ctx_live 에 알릴 것: PR #7/)
     workers({ id: 'ctx_old', status: 'completed', path })
+    mkdirSync(join(repo, '.orch/state/launched-workers'), { recursive: true })
+    writeFileSync(join(repo, '.orch/state/launched-workers/ctx_old.json'), JSON.stringify({ dispatch: 'ctx_old', worktree: path, agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }))
     r = notify('--dry-run')
     assert.match(r.stdout, /ctx_old 에 이어 쓸 것: .*spec-conflict-7\.md/)
     assert.deepEqual(sent(), [])

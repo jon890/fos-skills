@@ -82,8 +82,19 @@ export function isRemoteQuestion(message: Message): boolean {
   return / on \S/.test(senderOf(message))
 }
 
-export function closeHint(message: Message): string {
-  return isRemoteQuestion(message) ? ` (다른 맥 질문: 답한 뒤 orch question close ${String(message.id)} --reason <이유>)` : ''
+// 이 맥의 터미널(term_*)이 보낸 질문인데 그 터미널이 Orca 터미널 목록에 없거나 끝났다. 계정 전환이나 한도로 worker 가 새 터미널에서
+// 다시 뜨면 생긴다. 답(reply)이 terminal_not_found 로 실패해 답할 길이 없는데 미답변으로 계속 알렸다(2026-12-11 실측).
+// live 는 살아 있는 터미널 핸들이다. null 이면 목록을 읽지 못한 것이라 판단하지 않는다
+export function senderGone(message: Message, live: ReadonlySet<string> | null): boolean {
+  const sender = senderOf(message)
+  return live !== null && sender.startsWith('term_') && !isRemoteQuestion(message) && !live.has(sender)
+}
+
+export function closeHint(message: Message, live: ReadonlySet<string> | null = null): string {
+  const id = String(message.id)
+  if (isRemoteQuestion(message)) return ` (다른 맥 질문: 답한 뒤 orch question close ${id} --reason <이유>)`
+  if (senderGone(message, live)) return ` (질문 터미널이 사라졌다: 답할 곳이 없으면 orch question close ${id} --reason <이유>)`
+  return ''
 }
 
 // 질문이 만들어진 뒤 지난 초. now 는 epoch 초다. 시각을 읽지 못하면 0.

@@ -290,6 +290,7 @@ orch worker send --dispatch "$DISPATCH_ID" --spec "$SPEC_FILE"
 
 - 스크립트가 같은 워크트리에서 터미널을 바꿔 다시 띄우는 것(`agent_unconfigured`)도 이어 받기로 본다. 워크트리와 터미널 수가 늘지 않는다
 - 후속 지시서를 보내도 종료 코드 3 이면 안내를 읽고 코디네이터에게 알린다
+- 루프가 만든 충돌 지시서는 원래 dispatch 의 에이전트, 모델, effort 로 worker 선택을 채운다. 찾지 못하면 지시서를 만들지 않고 `CONFLICT-ORPHAN` 을 한 번 보낸다. 받으면 worker 선택을 정해 후속 지시서를 직접 보낸다. 규칙은 `scripts/lib/conflicts.ts` 머리 주석이 소유한다
 - **PR 이 열려 있는데 worker 가 `worker_done` 을 보내 닫힌 경우**에는 `orch worker continue --dispatch "$DISPATCH_ID"` 로 같은 지시서에 「PR #N 이 아직 열려 있다. 머지될 때까지 맡는다」 를 붙여 이어 맡긴다. 상주 루프가 먼저 같은 일을 하므로(DONE-RETURNED) 직접 부르는 것은 루프가 못 했을 때다. 출력은 `CONTINUED`(이어 맡김), `CONTINUE-SKIP`(대상이 아님: 머지됐다, 리뷰 worker 다, 작업 중이다, 상한에 닿았다), `CONTINUE-FAIL`(조회나 전송 실패, 같은 명령을 다시)이다. 원본은 `scripts/worker/continue-worker.ts` 머리 주석이다
 - **worker 가 보고 없이 턴을 끝낸 경우**(Orca 의 「Worker stopped without reporting」)에도 PR 이 열리기 전이든 뒤든 같은 `orch worker continue --dispatch "$DISPATCH_ID"` 를 먼저 부른다. 「이어 가겠다」 한 줄로 턴을 끝내는 worker 는 답장 문구를 바꿔도 다시 멈췄다(2026-11-27). 그래서 답장을 다시 쓰지 않고 이 명령으로 「남은 할 일을 이 턴에서 이어 한다」 를 보낸다
   - Orca 가 턴이 끝났다고 보는 살아 있는 dispatch(작업 중도 백그라운드 대기도 아니다)에는 본문만 보내고, 끝난 dispatch 에는 지시서로 후속 Task 를 연다
@@ -301,6 +302,6 @@ orch worker send --dispatch "$DISPATCH_ID" --spec "$SPEC_FILE"
 
 ## 사용 한도 확인 알림
 
-`LIMIT-CHECK <제공자>`는 한도 알림 뒤 한 시간이 지나 아직 한도인지 확인할 때 보낸다. 해제가 확인되면 새로 띄우는 일부터 모델 표의 후보로 돌아오고, `orch worker limit-clear claude`처럼 해당 제공자를 지정해 이 Run의 확인 알림을 끝낸다. Grok 은 `limit-clear grok` 이다. 루프는 모델 변경이나 정상 화면만 보고 계정의 한도 해제를 단정하지 않는다.
+`LIMIT-CHECK <제공자>`는 한도 알림 뒤 한 시간이 지나 아직 한도인지 확인할 때 DIGEST 로 모은다. 해제가 확인되면 새로 띄우는 일부터 모델 표의 후보로 돌아오고, `orch worker limit-clear claude`처럼 해당 제공자를 지정해 이 Run의 확인 알림을 끝낸다. Grok 은 `limit-clear grok` 이다. 루프는 모델 변경이나 정상 화면만 보고 계정의 한도 해제를 단정하지 않는다.
 
 확인하지 못해도 한도 발생 후 24시간이 지나면 기록을 정리하고 알림을 끝낸다. 새 한도가 기록되면 그 시각부터 주기를 다시 시작한다. 같은 주기는 루프 재시작·동시 실행에도 한 번만 보내며, 전송 실패는 다음 틱에서 재시도한다.

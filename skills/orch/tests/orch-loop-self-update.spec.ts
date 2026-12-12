@@ -113,6 +113,12 @@ async function scene(t: TestContext) {
     return child
   }
   const notices = (kind: string) => orca.calls().filter(c => c.argv.includes('send') && c.argv[c.argv.indexOf('--subject') + 1]?.startsWith(`${kind} `))
+  // DIGEST 로 모은 알림(lib/notice-digest.ts). 주기 전이라 아직 보내지 않은 것이다
+  const digested = (run: string, kind: string): { kind: string; text: string }[] => {
+    const file = join(orch, 'state/notice-digest', `${run}.json`)
+    if (!existsSync(file)) return []
+    return (JSON.parse(readFileSync(file, 'utf8')).items as { kind: string; text: string }[]).filter(item => item.kind === kind)
+  }
   const cli = (args: string[]) => spawnSync(process.execPath, [entry(bundles[0]), '--repo', repo, ...args], { env, encoding: 'utf8' })
   // stop 을 동기로 기다리면 이 테스트가 띄운 옛 자식의 종료 회수가 막혀 zombie 를 살아 있다고 읽는다.
   const cliAsync = (args: string[]) => new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
@@ -124,7 +130,7 @@ async function scene(t: TestContext) {
     child.on('error', reject)
     child.on('close', status => resolve({ status, stdout, stderr }))
   })
-  return { root, repo, orch, bundles, env, install, start, finish, wait, state, log, lock, foregrounds, notices, cli, cliAsync, withOrch }
+  return { root, repo, orch, bundles, env, install, start, finish, wait, state, log, lock, foregrounds, notices, digested, cli, cliAsync, withOrch }
 }
 
 describe('루프 넘기기', { concurrency: 2 }, () => {
@@ -159,9 +165,12 @@ describe('루프 넘기기', { concurrency: 2 }, () => {
     assert.match(status.stdout, / bundle=2\.0\.0$/m)
     assert.equal(s.log().split('\n').filter(line => line.startsWith('LOOP-STALE ')).length, 1)
     assert.equal(s.log().split('\n').filter(line => line.startsWith('LOOP-HANDOVER ')).length, 1)
-    const calls = s.notices('LOOP-UPDATED')
-    assert.deepEqual(calls.map(c => c.argv[c.argv.indexOf('--to') + 1]).sort(), ['run:r1', 'run:r2'])
-    for (const call of calls) assert.match(call.argv[call.argv.indexOf('--body') + 1], /repo 루프: 1\.0\.0 → 2\.0\.0/)
+    assert.equal(s.notices('LOOP-UPDATED').length, 0, 'LOOP-UPDATED 는 코디네이터를 깨우지 않고 DIGEST 로 모은다')
+    for (const run of ['r1', 'r2']) {
+      const items = s.digested(run, 'LOOP-UPDATED')
+      assert.equal(items.length, 1, `${run} 에 LOOP-UPDATED 를 한 번 모은다`)
+      assert.match(items[0].text, /repo 루프: 1\.0\.0 → 2\.0\.0/)
+    }
     await s.wait(() => s.state()?.ticks >= 1)
     assert.ok(!s.log().includes('STALE-BUNDLE '))
     assert.equal(existsSync(join(s.orch, 'state/handover.err')), false)
