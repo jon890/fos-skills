@@ -1,2 +1,0 @@
-- `orch worker worktree` 의 사용법 줄에 필수 인자 `--spec <지시서>` 를 적는다.
-- worker 워크트리에서 준 상대 저장소 경로(`../<옆 저장소>`)를 주 checkout 기준으로 풀어 주 checkout 옆의 저장소에 워크트리를 만든다.
