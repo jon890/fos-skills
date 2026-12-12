@@ -2,7 +2,7 @@
 // 짧은 출력: APPROVAL-ADD <id> <kind> <version> [replaced|kept], APPROVAL(링크가 있으면 줄 끝에 공백으로 이어 적는다), APPROVAL-CANCEL, APPROVAL-OK, APPROVAL-REJECT.
 // command 종류의 --command 가 한글 문장이면 사람 단계(--kind step)로 안내하고 사용법 오류로 끝낸다(core/approvals.ts 의 commandStepRefusal).
 // 열린 대기의 종류와 --kind 가 다르면 stdout 없이 종료 코드 1 이다. 그때만 --replace-kind 로 바꾼다.
-// post 종류는 content-preview 생성기가 head 에 넣는 표지(CONTENT_PREVIEW_MARK)가 없는 미리보기를 종료 코드 1 로 거절하고 만드는 명령을 stderr 한 줄로 안내한다.
+// post 종류는 content-preview 생성기가 head 에 넣는 표지(CONTENT_PREVIEW_MARK)가 없는 미리보기를 종료 코드 1 로 거절하고 같은 설치본의 생성기 절대 경로로 만드는 명령을 stderr 한 줄로 안내한다(lib/preview-generators.ts).
 // add 는 옛 <orch>/handoff/ 안의 미리보기를 옮긴 곳을 알리며 2 로 거절한다(lib/legacy-handoff.ts).
 // add 는 .orch/previews 밖의 미리보기를 본문과 함께 복사해 복사본을 기록하고 stderr 에 알린다(lib/approvals.ts 의 keepPreview).
 // 종료 코드: 0 반영·통과, 1 거절·조회/저장 실패, 2 사용법 오류. 승인·고쳐 달라를 쓰는 명령은 없다.
@@ -16,6 +16,7 @@ import type { AddInput, ApprovalKind, CheckFacts, CheckReason } from '../core/ap
 import { expandArgs } from '../lib/args.ts'
 import { checkSelfWorkerRetrying, keepPreview, previewSha, readApprovals, readSignal, signalWorkers, updateApprovals } from '../lib/approvals.ts'
 import { fullAsked } from '../lib/output.ts'
+import { postPreviewHint } from '../lib/preview-generators.ts'
 const OPTIONS = { ...MAIN_GUARD_OPTIONS,
   repo: { type: 'string' }, run: { type: 'string' }, title: { type: 'string' }, kind: { type: 'string' }, preview: { type: 'string' },
   item: { type: 'string' }, step: { type: 'string' }, then: { type: 'string' }, target: { type: 'string' }, change: { type: 'string' }, rollback: { type: 'string' },
@@ -23,7 +24,6 @@ const OPTIONS = { ...MAIN_GUARD_OPTIONS,
 } as const
 // content-preview 의 github-preview, dooray-preview 템플릿이 head 에 넣는 표지다. 본문은 head 밖에 들어가므로 head 안에서만 찾는다
 const CONTENT_PREVIEW_MARK = '<meta name="generator" content="content-preview">'
-const POST_PREVIEW_HINT = 'post 미리보기는 content-preview 생성기가 만든 HTML 만 받는다. content-preview 스킬 5단계의 scripts/github-preview/generate.ts 나 scripts/dooray-preview/generate.ts 로 --out 에 만든 파일을 --preview 로 준다'
 function madeByContentPreview(path: string): boolean {
   const html = readFileSync(path, 'utf8')
   const end = html.indexOf('</head>')
@@ -70,7 +70,7 @@ async function main(): Promise<number> {
     if (input.kind === 'command' && !input.terminal) { err('command 종류는 Orca 터미널에서 올린다'); return 1 }
     if (input.kind === 'command') input.preview = null
     if (input.preview && !previewSha(input.preview.path)) { err(`미리보기 파일을 읽지 못했다: ${input.preview.path}`); return 1 }
-    if (input.kind === 'post' && input.preview && !madeByContentPreview(input.preview.path)) { err(POST_PREVIEW_HINT); return 1 }
+    if (input.kind === 'post' && input.preview && !madeByContentPreview(input.preview.path)) { err(postPreviewHint()); return 1 }
     if (!await coordinatorAllowed()) return 1
     // 복사 전에 거절한다. 잠금 안의 applyAdd 가 같은 규칙을 다시 본다.
     if (!input.keepOpen && !input.replaceKind) {

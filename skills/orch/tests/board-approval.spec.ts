@@ -78,7 +78,7 @@ test('옛 handoff/ 의 미리보기는 기록하지 않고 옮긴 곳 안내와 
   } finally { f.clean() }
 })
 
-test('표지 없는 post 미리보기는 저장하지 않고 content-preview 로 만드는 명령을 안내한다', () => {
+test('표지 없는 post 미리보기는 저장하지 않고 orch 와 같은 설치본의 content-preview 생성기 절대 경로로 만드는 명령을 안내한다', () => {
   const f = fixture()
   try {
     const plain = join(f.root, '.orch/previews/demo/plain.html'); writeFileSync(plain, '<html><head></head><body><p>직접 쓴 본문</p></body></html>')
@@ -90,6 +90,7 @@ test('표지 없는 post 미리보기는 저장하지 않고 content-preview 로
       assert.equal(result.code, 1, file); assert.equal(result.out, '')
       assert.equal(result.err.split('\n').length, 1)
       assert.match(result.err, /content-preview/); assert.match(result.err, /github-preview\/generate\.ts/)
+      assert.ok(result.err.includes(`'${generator}'`), result.err); assert.match(result.err, /다른 플러그인 설치본/)
     }
     assert.ok(!existsSync(f.file))
   } finally { f.clean() }
