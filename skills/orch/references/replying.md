@@ -27,6 +27,8 @@ orch board approval add "decision-$MSG_ID" --title "$TITLE" --kind spec --previe
 - 사용자 답은 같은 `$MSG_ID` 에 다시 `--reply-to` 로 보낸다. 답한 뒤에도 같은 질문에 다시 답할 수 있고, 답마다 worker 가 깨어난다.
 - 답을 보낸 뒤 채팅 답이면 `orch board approval cancel "decision-$MSG_ID" --reason chat` 으로, 보드에서 누른 답이면 `--reason done` 으로 대기를 닫는다.
 
+**사용자 대신 정했거나 답을 받을 수 없어 묻기를 미뤘으면 그 자리에서 밤사이 기록에 남긴다.** 대신 정한 것은 `orch night add --section decided`, 미룬 질문은 `--section ask` 로 적는다. 다음 날 아침 처리가 요약 보고와 질문 카드로 바꾼다([`night-log.md`](night-log.md)).
+
 **시간 제한이 있는 질문은 받은 즉시 사용자에게 전한다.** worker 는 기기 코드처럼 시간 안에 써야 하는 값을 보내기 전에 「준비되면 답해 달라」 는 준비 신호를 먼저 묻는다. 사용자가 준비됐다고 하면 곧바로 답하고, 이어 오는 값 질문도 기다리지 않고 사용자에게 보인다.
 값 질문 끝의 `만료:` 줄이 만료 시각이다. 상주 루프의 알림 줄에 `[만료됨]` 이 붙었거나 시각이 지났으면 사용자에게 옮기지 않고 「만료됐다. 준비 신호부터 다시 묻는다」 로 답한다.
 

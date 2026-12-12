@@ -45,4 +45,6 @@
 | `FEEDBACK-OPEN <개수> <폴더>` | 다시 보지 않은 스킬 개선 후보가 있다. 그날 안에 [`feedback-review.md`](feedback-review.md) 대로 판정한다 |
 | `FEEDBACK-OPEN-DELEGATED <개수> reviewer=<담당>` | 지정한 담당이 판정한다. 코디네이터는 [`feedback-review.md`](feedback-review.md#주기) 에 따라 `orch request send` 로 들어온 반영 요청을 PR 로 처리하고, core 스킬에 반영한 뒤 `orch feedback notify` 로 알린다 |
 | `FEEDBACK-NOTICE` | 이 저장소에 온 반영, 기각 결과다. doctor 가 이 줄을 보인 뒤 후보 파일을 휴지통으로 옮긴다 |
+| `NIGHT-LOG <날짜,...>` | 처리하지 않은 밤사이 기록이 있다. 다른 일보다 먼저 다음 줄의 `orch night morning` 을 돌리고 [`night-log.md`](night-log.md) 대로 보고한다 |
+| `NIGHT-BROKEN <경로> <이유>` | 꼴이 깨졌거나 읽지 못한 밤사이 기록이다. 옮기지 않고 남는다. 경로와 이유를 사용자에게 알린다 |
 | `STUDY-OPEN <개수> <폴더>` | 글로 쓰지도 빼지도 않은 공부 후보가 있다. "고를 공부 후보 N개가 그 폴더에 있다" 로 알리기만 하고 고르라고 재촉하지 않는다 |

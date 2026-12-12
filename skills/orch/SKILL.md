@@ -84,6 +84,7 @@ orch doctor
 - 압축 뒤에는 [훅이 넣은 목록](references/waiting.md#압축-뒤에-이어서-진행하기)부터 보고, 항목마다 현재 상태를 확인해 다음 단계를 진행하거나 사용자가 정할 것을 묻는다.
 - 새 세션, 압축, 계정 전환 뒤에는 `orch status` 로 상주 루프가 살아 있는지 보고 꺼진 것만 다시 시작한다([`references/waiting.md`](references/waiting.md) 의 「상태 확인과 옛 명령」).
 - 같은 때 `orch worker adopt` 로 이전 세션에서 떨어진 터미널을 확인하고, 목록을 검토한 뒤 이어받을 때만 `--apply` 를 쓴다([`references/launch.md`](references/launch.md) 의 「이전 세션 이어받기」).
+- 세션 시작이나 06시 뒤 첫 입력에 처리하지 않은 밤사이 기록 안내가 오거나 doctor 가 `NIGHT-LOG` 줄을 내면, 다른 일보다 먼저 `orch night morning` 을 돌리고 [`references/night-log.md`](references/night-log.md) 대로 보고하고 묻는다.
 - doctor 가 `UNATTENDED` 줄을 내면 [사람 없는 인스턴스의 코디네이터](references/unattended.md)를 먼저 읽는다. 사용자 결정 질문이 생기면 기다리지 않고 넘긴 맥으로 되돌린다.
 
 ## 1. 사실 확인과 결정
@@ -178,6 +179,7 @@ CI 를 직접 기다릴 때는 `orch queue gate "$PR" --wait` 로 필수 체크�
   외부 게시(`post`), 스펙 확인(`spec`), `[ask]` 단계(`step`), real 쓰기(`real`), 사용자가 칠 명령(`command`)은 `orch board approval add` 로 올린다.
   선택지가 여럿인 결정은 채팅으로 묻고, 보드에는 추적용 `decision-<질문 id>` 를 함께 올린다.
   종류별 값, 신호 처리, 대기를 닫는 절차는 [`references/replying.md`](references/replying.md) 의 「보드 승인」 과 결정 질문 절이 소유한다
+- **사용자 대신 정하거나 묻기를 미룰 때마다 그 자리에서 밤사이 기록에 적는다.** 시각과 상관없이 `orch night add` 로 남기고, 다음 날 아침 처리가 보고와 질문으로 바꾼다([`references/night-log.md`](references/night-log.md)). 사람 없는 원격 인스턴스는 적지 않는다
 - **worker 보고서의 사용자 안내(누를 단추, 순서, 화면 문구)는 코드나 화면으로 확인한 뒤 사용자에게 전한다.** 계획한 화면과 실제 화면이 다를 수 있다
 - **auto mode 분류기가 코디네이터의 머지나 배포를 막으면 우회 스크립트를 새로 쓰지 않는다.** 돌릴 명령을 보여 주고 사용자가 직접 실행하게 한다. 우회 스크립트는 다시 거부되기 쉽다
 - **「따로 맡기겠다」 고 말한 일은 그 자리에서 맡기거나 할 일로 남긴다.** 말로만 미룬 일은 다음 요청에 묻혀 빠진다
