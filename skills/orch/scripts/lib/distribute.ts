@@ -365,7 +365,7 @@ function launchSpecs(rows: Array<{ spec?: string | null }>): LaunchRead {
   return unreadable ? { failure: 'unreadable' } : { texts }
 }
 
-// 지시서가 가리키는 경로가 이 맥에만 있는 파일인지. 있는 파일만 본다.
+// 지시서가 가리키는 경로가 이 맥에만 있는 파일인지. 있는 파일만 본다. 상대 경로는 주 checkout 기준이다.
 // 저장소 안이면 orch 폴더 안이거나 git 이 무시하는 파일이고, 저장소 밖이면 홈 폴더나 임시 폴더 아래 파일이다(시스템 경로는 받는 쪽에도 있다)
 function localPathCheck(repo: string): (path: string) => boolean {
   const real = (path: string) => {
@@ -383,7 +383,7 @@ function localPathCheck(repo: string): (path: string) => boolean {
     return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
   }
   return (token) => {
-    const path = real(token.startsWith('~/') ? join(homedir(), token.slice(2)) : token)
+    const path = real(token.startsWith('~/') ? join(homedir(), token.slice(2)) : isAbsolute(token) ? token : join(top, token))
     if (!path) return false
     if (under(top, path)) return (orch !== null && under(orch, path)) || git(top, ['check-ignore', '-q', '--no-index', relative(top, path).split(sep).join('/')]).code === 0
     return roots.some((dir) => under(dir, path))

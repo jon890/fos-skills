@@ -194,9 +194,10 @@ export function pickInstance(list: Instance[], counts: Record<string, number>, i
   return { reason: 'full', text: `후보 인스턴스(${list.map((row) => `${row.id} ${counts[row.id] ?? 0}/${row.max}`).join(', ')})가 모두 상한에 찼다` }
 }
 
-// 지시서 본문(프론트매터 뒤)의 절대 경로와 홈 경로 가운데 isLocal 이 이 맥에만 있다고 본 것을 처음 나온 순서로 낸다.
+// 지시서 본문(프론트매터 뒤)의 절대 경로, 홈 경로, 저장소 상대 경로 가운데 isLocal 이 이 맥에만 있다고 본 것을 처음 나온 순서로 낸다.
+// 상대 경로는 `/` 가 든 낱말이다(.orch/data/... 같은 경로). 해석은 isLocal 이 저장소 기준으로 한다.
 // 프론트매터의 common, loop.spec, paths 는 받는 쪽이 고쳐 쓰므로 보지 않는다. URL 안의 경로는 경로로 보지 않는다
-const PATH_TOKEN = /(?<![\w.:/~-])(?:~\/|\/)[^\s`'"()<>[\]{},;|*]+/g
+const PATH_TOKEN = /(?<![\w.:/~-])(?:~\/|\/|[\w.-]+\/)[^\s`'"()<>[\]{},;|*]+/g
 export function specLocalRefs(text: string, isLocal: (path: string) => boolean): string[] {
   const body = /^---\r?\n/.test(text) ? text.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '') : text
   const found: string[] = []

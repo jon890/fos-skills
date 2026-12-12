@@ -170,8 +170,19 @@ describe('지시서가 가리키는 로컬 파일', () => {
     assert.equal(asked.some((path) => path.includes('example.com')), false, 'URL 안의 경로는 묻지 않는다')
   })
 
+  test('저장소 상대 경로도 경로로 보고 판정에 넘긴다', () => {
+    const text = '계획은 .orch/data/feat-a/plan/plan.md 에, 설명은 skills/orch/SKILL.md 에 있다. 링크 https://example.com/a/b 는 아니다.'
+    const asked: string[] = []
+    const found = specLocalRefs(text, (path) => {
+      asked.push(path)
+      return path.startsWith('.orch/')
+    })
+    assert.deepEqual(found, ['.orch/data/feat-a/plan/plan.md'])
+    assert.deepEqual(asked, ['.orch/data/feat-a/plan/plan.md', 'skills/orch/SKILL.md'], 'URL 은 묻지 않는다')
+  })
+
   test('가리키는 로컬 파일이 없으면 빈 목록이다', () => {
-    assert.deepEqual(specLocalRefs('저장소 안의 skills/orch/SKILL.md 만 가리킨다.', () => true), [])
+    assert.deepEqual(specLocalRefs('저장소 안의 skills/orch/SKILL.md 만 가리킨다.', () => false), [])
   })
 })
 

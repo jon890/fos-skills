@@ -367,16 +367,18 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     }
   })
 
-  test('지시서 본문이 저장소 밖 파일이나 orch 폴더의 파일을 가리키면 넘기지 않고 한 번만 알린다', () => {
+  test('지시서 본문이 저장소 밖 파일이나 orch 폴더의 파일(상대 경로 포함)을 가리키면 넘기지 않고 한 번만 알린다', () => {
     const cases = (w: World) => {
       const outside = join(w.root, 'notes.md')
       writeFileSync(outside, '저장소 밖 근거\n')
       mkdirSync(join(w.a.repo, '.orch', 'handoff'), { recursive: true })
       const orch = join(w.a.repo, '.orch', 'handoff', 'evidence.md')
       writeFileSync(orch, 'orch 폴더 근거\n')
-      return [outside, orch]
+      mkdirSync(join(w.a.repo, '.orch', 'data', 'feat-a'), { recursive: true })
+      writeFileSync(join(w.a.repo, '.orch', 'data', 'feat-a', 'plan.md'), '계획\n')
+      return [outside, orch, '.orch/data/feat-a/plan.md']
     }
-    for (const index of [0, 1]) {
+    for (const index of [0, 1, 2]) {
       const w = world()
       const target = cases(w)[index]
       writeFileSync(join(w.a.repo, 'w1.md'), specText('loop: {none: 테스트}', `근거는 ${target} 에 있다.`))
@@ -395,7 +397,7 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     const w = world()
     writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
     writeFileSync(join(w.a.repo, 'tracked.md'), '저장소 안 근거\n')
-    writeFileSync(join(w.a.repo, 'w1.md'), specText('loop: {none: 테스트}', `근거는 ${join(w.a.repo, 'tracked.md')} 에 있다.`))
+    writeFileSync(join(w.a.repo, 'w1.md'), specText('loop: {none: 테스트}', `근거는 ${join(w.a.repo, 'tracked.md')} 와 tracked.md, ./tracked.md 에 있다.`))
     enqueue(w.a, 'w1', 'feat-a')
     assert.deepEqual(kinds(tick(w.a, 10)), ['DISTRIBUTED'])
   })
