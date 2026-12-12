@@ -71,7 +71,7 @@ export function specUrl(slug: string, branch: string, folder: string): string {
 const TOKEN_MARK = /<!-- orch-issue ([\w-]+) -->/
 
 export function issueBody(goal: string, link: string, token: string): string {
-  return `${goal}\n\n스펙: ${link}\n\n<!-- orch-issue ${token} -->`
+  return [goal, link ? `스펙: ${link}` : '', `<!-- orch-issue ${token} -->`].filter(Boolean).join('\n\n')
 }
 
 export function issueToken(body: unknown): string | null {

@@ -60,6 +60,7 @@ test('참고 파일이 없으면 활성 키의 기본값으로 만들고 Git 변
       assert.ok(text.includes(`// ${JSON.stringify(key)}: 기본값 `), `${section}.${key} 의 주석 줄이 없다`)
     }
   }
+  assert.equal(parsed.issues.scope, 'feature')
   assert.ok(!text.includes('"skipped_is_missing"'), '옛 설정은 넣지 않는다')
   assert.equal(status(repo), '', 'git status 에 참고 파일이나 .orch 가 나타나면 안 된다')
 })

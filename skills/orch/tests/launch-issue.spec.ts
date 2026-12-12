@@ -147,3 +147,36 @@ test('기능 폴더 없이 후속 worker 를 띄워도 항목에 이미 있는 �
   assert.equal(prepared.issue, URL7)
   assert.equal(creates(f).length, 0)
 })
+
+test('전체 범위의 루프 없는 새 작업은 시작 전에 지시서 제목과 배경 첫 줄로 이슈를 만든다', async () => {
+  const f = issueFixture({ config: { issues: { enabled: true, scope: 'all' } }, items: [] })
+  const text = '# 저장 오류를 고친다\n\n보드 항목 id: bug\n\n## 배경\n\n- 저장이 멈춘다.\n- 두 번째 줄이다.\n\n## 할 일\n\n루프를 쓰지 않는다.\n'
+  const prepared = await inEnv(f, () => prepareIssue(f.repo, launchIssueInput(f.repo, text)))
+  assert.equal(prepared.issue, URL1)
+  assert.equal(boardItems(f).length, 0)
+  const issue = ghState(f).issues[`${SLUG}#1`]
+  assert.equal(issue.title, '저장 오류를 고친다')
+  assert.match(issue.body!, /^저장이 멈춘다\.\n\n<!-- orch-issue /)
+  assert.ok(!issue.body!.includes('두 번째'))
+  writeFileSync(f.board, JSON.stringify({ items: [{ id: 'bug', title: issue.title, status: 'doing', details: ['1. 작업'] }] }))
+  const linked = await inEnv(f, () => linkPreparedIssue(f.repo, 'bug', prepared.key))
+  assert.equal(boardItems(f)[0].issue, URL1, linked.join('\n'))
+})
+
+test('기본 범위와 명시한 기능 범위는 루프 없는 작업의 이슈를 만들지 않는다', async () => {
+  for (const issues of [{ enabled: true }, { enabled: true, scope: 'feature' }, { enabled: false, scope: 'all' }]) {
+    const f = issueFixture({ config: { issues }, items: [] })
+    const prepared = await inEnv(f, () => prepareIssue(f.repo, launchIssueInput(f.repo, '# 일반 작업\n보드 항목 id: bug\n')))
+    assert.equal(prepared.issue, null)
+    assert.equal(creates(f).length, 0)
+  }
+})
+
+test('전체 범위도 지시서의 비공개 배경을 공개 이슈에 쓰지 않는다', async () => {
+  const f = issueFixture({ config: { issues: { enabled: true, scope: 'all' } }, items: [] })
+  const text = '# 작업\n보드 항목 id: bug\n\n## 배경\nsecret-word 환경에서 오류가 난다.\n'
+  const prepared = await inEnv(f, () => prepareIssue(f.repo, launchIssueInput(f.repo, text)))
+  assert.match(prepared.lines.join('\n'), /ISSUE-LEAK bug/)
+  assert.ok(!prepared.lines.join('\n').includes('secret-word'))
+  assert.equal(creates(f).length, 0)
+})

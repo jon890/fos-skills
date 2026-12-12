@@ -32,7 +32,7 @@ import { normalizeRef } from '../core/task-adapters.ts'
 import { FEATURE_STAGE_FORM, unreadFeatureStageLine } from '../core/feature-stages.ts'
 import { expandArgs } from '../lib/args.ts'
 import { BOARD_BIN, GET_FIELDS, itemTitle, readBoard } from '../lib/board.ts'
-import { featureRepoOf, noteDeleting } from '../lib/issues.ts'
+import { createBoardIssue, featureRepoOf, noteBeforeBoardCreate, noteDeleting } from '../lib/issues.ts'
 import { boardPath } from '../lib/board-file.ts'
 import { mainCheckout } from '../lib/git.ts'
 import { fullAsked } from '../lib/output.ts'
@@ -316,7 +316,17 @@ async function main(argv: string[]): Promise<number> {
       process.stderr.write(`경고: 이슈 기록에 지우는 항목의 상태를 남기지 못했다: ${(e as Error).message}\n`)
     }
   }
+  let newItem = false
+  if (verb === 'set' && values.title !== undefined && !values.board) {
+    try { newItem = await noteBeforeBoardCreate(repo, id) }
+    catch (e) { process.stderr.write(`ISSUE-ERROR ${id}: ${(e as Error).message}\n`) }
+  }
   const result = run(scriptCommand(process.env.BOARD_BIN || BOARD_BIN, command), { timeoutMs: NO_LIMIT_MS })
+  if (newItem && result.code === 0) {
+    try {
+      for (const line of await createBoardIssue(repo, id)) process.stderr.write(line + '\n')
+    } catch (e) { process.stderr.write(`ISSUE-ERROR ${id}: ${(e as Error).message}\n`) }
+  }
   if (verb === 'check') {
     process.stderr.write(result.stderr)
     if (result.code !== 0) return result.code
