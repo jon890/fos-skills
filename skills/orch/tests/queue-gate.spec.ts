@@ -443,6 +443,21 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
       assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), /check-runs|\/logs/)
     })
 
+    test('리뷰 체크 설정이 없어도 이름에 review 가 든 체크가 실제 한도 문구로 실패하면 통과로 보고 대신한다는 줄을 낸다', async (t) => {
+      const c = setup(t)
+      const r = await gate(c, { '1': quotaPr(), _job_logs: { [JOB]: "2026-12-11T00:00:00Z You've hit your weekly limit · resets 6am\nError: process exited with code 1" } }, 0)
+      assert.equal(r.code, 0, both(r))
+      assert.match(r.stdout, new RegExp(`^${NOTE}$`, 'm'))
+    })
+
+    test('리뷰 체크 설정이 없으면 이름에 review 가 없는 체크는 한도 문구가 있어도 실패 그대로이고 로그를 읽지 않는다', async (t) => {
+      const c = setup(t)
+      const r = await gate(c, { '1': pr({ statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }, reviewRow('Lint')] }), _job_logs: { [JOB]: QUOTA_LOG } }, 0)
+      assert.equal(r.code, 1, both(r))
+      assert.match(gateReason(r), /실패한 체크 1 개: Lint\(FAILURE\)/)
+      assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), /check-runs|\/logs/)
+    })
+
     test('머지 큐는 한도로 실패한 리뷰 체크의 PR 을 머지하고 대신한다는 줄을 머지 기록에 남긴다', async (t) => {
       const c = setup(t)
       configure(c)

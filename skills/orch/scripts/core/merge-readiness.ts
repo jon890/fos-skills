@@ -189,16 +189,22 @@ export function reviewQuotaNote(check: string): string {
   return `자동 리뷰 한도, 코디네이터 리뷰로 대신: ${check}`
 }
 
-// 한도인지 볼 체크 행. 실패했고 허용 목록에 없는 리뷰 체크다. 체크 롤업(checks)을 먼저 보고, 없으면 리뷰 롤업(reviewRollup)을 본다.
-// 리뷰 설정에 없는 체크는 넣지 않는다. lib 는 이 행의 링크로 실행의 요약과 로그를 읽는다
+// 한도인지 볼 리뷰 체크인가. queue.auto_review.review_checks 가 있으면 그 이름만이다.
+// 없으면 이름에 review 가 든 체크로 본다(orch init 이 리뷰 워크플로를 알아보는 기준과 같다, lib/init-evidence.ts).
+// 설정 없이도 리뷰 체크의 한도 실패를 고칠 실패로 알리지 않으려는 것이다. 한도 문구가 없는 실패는 그대로 실패다
+export function reviewCheckName(name: string, configured: readonly string[]): boolean {
+  return configured.length > 0 ? configured.includes(name) : /review/iu.test(name)
+}
+
+// 한도인지 볼 체크 행. 실패했고 허용 목록에 없는 리뷰 체크(reviewCheckName)다. 체크 롤업(checks)을 먼저 보고, 없으면 리뷰 롤업(reviewRollup)을 본다.
+// lib 는 이 행의 링크로 실행의 요약과 로그를 읽는다
 export function reviewQuotaCandidates(facts: FactValues, policy: ReadinessPolicy): Record<string, unknown>[] {
   const names = policy.review?.checks ?? []
-  if (names.length === 0) return []
   const source = facts.checks?.ok ? facts.checks.value : facts.reviewRollup?.ok ? currentChecks(facts.reviewRollup.value) : []
   const failed = new Set(judgeChecks(source, { required: [], allowFail: policy.allowFail, allowNoChecks: true }).failed)
   return source.filter((row) => {
     const name = (row.name ?? row.context) as unknown
-    return typeof name === 'string' && names.includes(name) && failed.has(name)
+    return typeof name === 'string' && reviewCheckName(name, names) && failed.has(name)
   })
 }
 

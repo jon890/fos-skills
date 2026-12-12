@@ -400,7 +400,8 @@ orch config set board.wait_events --json '{"dev-eval":{"command":"node scripts/d
 리뷰 체크가 리뷰 계정의 사용 한도로 실패하면 머지 전 검사와 머지 큐는 그 실패를 막는 실패로 세지 않는다.
 대신 `자동 리뷰 한도, 코디네이터 리뷰로 대신: <체크>` 한 줄을 내고 머지 큐는 이 줄을 경고로 머지 기록에 남긴다. 코디네이터는 이 줄을 보면 diff 를 직접 읽는다.
 한도인지는 그 체크 실행의 요약이나 job 로그에 한도 문구가 있는지로 본다. 문구 목록은 `scripts/core/merge-readiness.ts` 의 `REVIEW_QUOTA_PHRASES` 하나다.
-요약과 로그를 읽지 못하면 실패 그대로다. `review_checks` 에 없는 체크는 보지 않고, 사람 지시 없이 머지를 거는 루프는 이 PR 을 걸지 않는다.
+요약과 로그를 읽지 못하면 실패 그대로다. `review_checks` 가 있으면 그 밖의 체크는 보지 않고, 사람 지시 없이 머지를 거는 루프는 이 PR 을 걸지 않는다.
+`review_checks` 가 없으면 이름에 `review` 가 든 체크를 리뷰 체크로 보고 같은 판정을 한다. `orch init` 이 리뷰 워크플로를 알아보는 기준과 같다.
 
 리뷰를 댓글(`/review`)로 다시 돌리는 저장소는 `review_workflows` 에 리뷰 체크를 쓰는 워크플로 파일 이름을 짝지어 둔다.
 `orch queue gate --wait` 는 그 워크플로의 이 PR 실행(지금 HEAD 의 실행이나 PR 제목이 같은 댓글 실행)이 끝날 때까지 기다린 뒤 판정한다.

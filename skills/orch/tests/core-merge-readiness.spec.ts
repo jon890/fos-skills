@@ -413,6 +413,27 @@ test('설정에 없는 체크는 한도 판정 값을 달라고 하지 않는다
   assert.deepEqual(judged.reasons.map((r) => r.code), ['ci-failed'])
 })
 
+test('리뷰 체크 설정이 없으면 이름에 review 가 든 실패 체크의 한도를 보고 대신한다는 줄을 낸다', () => {
+  const failed = { name: 'claude-review', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'https://github.com/o/r/actions/runs/1/job/2' }
+  const lint = { name: 'Lint', status: 'COMPLETED', conclusion: 'FAILURE' }
+  const rows = [pass, failed, lint]
+  const base = { checks: { ok: true, value: rows, head: HEAD } } as const
+  const asked = judgeReadiness(snap(base), { ...policy, review: null }, full)
+  assert.ok(asked.need.includes('reviewQuota'))
+  const quota = judgeReadiness(snap({ ...base, reviewQuota: { ok: true, value: ['claude-review'] } }), { ...policy, review: null }, full)
+  // 한도인 리뷰 체크는 막지 않고, 이름에 review 가 없는 실패는 그대로 막는다
+  assert.deepEqual(quota.reasons.map((r) => r.code), ['ci-failed'])
+  assert.match(quota.reasons[0].text, /Lint/)
+  assert.doesNotMatch(quota.reasons[0].text, /claude-review/)
+  assert.deepEqual(quota.notes, ['자동 리뷰 한도, 코디네이터 리뷰로 대신: claude-review'])
+})
+
+test('리뷰 체크 설정이 없고 이름에 review 가 든 실패도 없으면 한도 판정 값을 달라고 하지 않는다', () => {
+  const rows = [pass, { name: 'Lint', status: 'COMPLETED', conclusion: 'FAILURE' }]
+  const judged = judgeReadiness(snap({ checks: { ok: true, value: rows, head: HEAD } }), { ...policy, review: null }, full)
+  assert.ok(!judged.need.includes('reviewQuota'))
+})
+
 test('한도 문구는 대소문자를 가리지 않고 찾는다', () => {
   assert.ok(reviewQuotaHit('Claude AI usage limit reached|1765400000'))
   assert.ok(reviewQuotaHit('WEEKLY LIMIT REACHED ∙ resets Mon'))
