@@ -23,7 +23,7 @@ import { boardPath } from './board-file.ts'
 import { loadConfig } from './config.ts'
 import { readIssues } from './issues.ts'
 import { acceptsVerifiedCommit } from './feature-evidence.ts'
-import { checkSnapshot, gh, ghJson, ghRepoVisibility, throwOnGhRateLimit } from './gh.ts'
+import { apiTarget, checkSnapshot, gh, ghJson, ghRepoVisibility, throwOnGhRateLimit } from './gh.ts'
 import { git as repoGit, mainCheckout } from './git.ts'
 import { orcaJson } from './orca.ts'
 import { oneLine } from './output.ts'
@@ -177,21 +177,40 @@ export function reviewQuotaRow(cwd: string, host: string, slug: string, row: Rec
   return reviewQuotaOf(cwd, host, slug, row).hit
 }
 
+// 저장소와 실행 번호가 같은 리뷰 job 만 커밋 상태의 한도 근거로 쓴다.
+function reviewActionsIds(host: string, slug: string, row: Record<string, unknown>) {
+  const url = typeof row.detailsUrl === 'string' ? row.detailsUrl : typeof row.targetUrl === 'string' ? row.targetUrl : ''
+  const target = apiTarget(url)
+  if (target?.host.toLowerCase() !== host.toLowerCase() || target.slug.toLowerCase() !== slug.toLowerCase()) return null
+  return actionsIds(url)
+}
+
 // 행 가운데 한도로 실패한 체크의 이름(중복 없이)과 읽은 초기화 시각(중복 없이). 허용은 이름으로 하므로, 다른 워크플로가 같은 이름의 체크를 내 함께 실패했으면
 // 그 이름의 실패 행이 모두 한도일 때만 넣는다. 하나라도 한도가 아니거나 읽지 못하면 그 이름의 실제 실패를 숨기지 않는다.
 // 같은 이름의 성공 행이나 진행 중 행은 보지 않는다(PR 1020 리뷰)
 export function readReviewQuotaDetail(cwd: string, host: string, slug: string, rows: readonly Record<string, unknown>[]): { names: string[]; resets: string[] } {
-  const failed = (row: Record<string, unknown>) =>
-    FAILED_CONCLUSIONS.includes(String(row.conclusion ?? '')) || FAILED_STATES.includes(String(row.state ?? ''))
+  const failed = rows.filter((row) =>
+    FAILED_CONCLUSIONS.includes(String(row.conclusion ?? '')) || FAILED_STATES.includes(String(row.state ?? row.status ?? '')))
   const byName = new Map<string, Record<string, unknown>[]>()
-  for (const row of rows.filter(failed)) {
+  const jobsByRun = new Map<number, Record<string, unknown>[]>()
+  for (const row of failed) {
     const name = checkName(row)
     if (name) byName.set(name, [...(byName.get(name) ?? []), row])
+    const ids = reviewActionsIds(host, slug, row)
+    if (ids && ids.job !== null) jobsByRun.set(ids.run, [...(jobsByRun.get(ids.run) ?? []), row])
+  }
+  function readsFor(row: Record<string, unknown>): QuotaRead[] {
+    const ids = reviewActionsIds(host, slug, row)
+    if (ids?.job === null && FAILED_STATES.includes(String(row.state ?? row.status ?? ''))) {
+      const jobs = jobsByRun.get(ids.run)
+      if (jobs?.length) return jobs.map((job) => reviewQuotaOf(cwd, host, slug, job))
+    }
+    return [reviewQuotaOf(cwd, host, slug, row)]
   }
   const names: string[] = []
   const resets = new Set<string>()
   for (const [name, same] of byName) {
-    const reads = same.map((row) => reviewQuotaOf(cwd, host, slug, row))
+    const reads = same.flatMap(readsFor)
     if (!reads.every((got) => got.hit)) continue
     names.push(name)
     for (const got of reads) if (got.reset) resets.add(got.reset)
