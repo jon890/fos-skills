@@ -29,11 +29,14 @@
 // 파일의 바이트 꼴은 옛 명령의 json.dumps(ensure_ascii=False) 와 같다(lib/py.ts 의 pyJson).
 // 조회가 실패하면 그 파일을 지우거나 바꾸지 않는다. 최상위나 Run 의 값이 객체가 아니거나 알린 시각이 수가 아니면 형식 오류다.
 //
+// 질문 터미널이 사라진 질문: 보낸 터미널이 Orca 터미널 목록에 없거나 끝났으면 알림 줄 끝에 닫는 명령을 안내한다(core/questions.ts 의 senderGone).
+// 목록은 이 맥의 터미널이 보낸 질문을 알릴 때만 한 번 읽는다(liveTerminalHandles). 읽지 못하면 안내를 붙이지 않는다.
+//
 // 오류는 모두 Error 로 던진다. 부르는 쪽이 조회 실패로 다룬다.
 
 import { objectOr } from '../core/json.ts'
 import { isDecisionAck, isUserDecision } from '../core/decisions.ts'
-import { approvalOf, closeHint, isQuestionCandidate, settledApprovals, unanswered, ageSeconds, brief, dispatchOf, EXPIRED_MARK, isExpired } from '../core/questions.ts'
+import { approvalOf, closeHint, isQuestionCandidate, isRemoteQuestion, settledApprovals, unanswered, ageSeconds, brief, dispatchOf, EXPIRED_MARK, isExpired } from '../core/questions.ts'
 import { limitResetsAt, stopDispatch, stopReason } from '../core/stop-reports.ts'
 import { limitedDispatches } from './worker-limited.ts'
 import type { Message, Notice } from '../core/questions.ts'
@@ -232,6 +235,18 @@ function exists(file: string): boolean {
   }
 }
 
+// 살아 있는(끝나지 않은) Orca 터미널 핸들. 목록을 읽지 못하거나 잘렸으면 null 이다
+export function liveTerminalHandles(): Set<string> | null {
+  const got = orcaJson<{ terminals?: Record<string, unknown>[]; truncated?: boolean }>(['terminal', 'list', '--limit', '10000'])
+  if (!got.ok || !Array.isArray(got.data?.terminals) || got.data.truncated) return null
+  return new Set(got.data.terminals.filter((row) => typeof row?.handle === 'string' && row.connected !== false && row.status !== 'exited').map((row) => String(row.handle)))
+}
+
+// 이 맥의 터미널이 보낸 질문이 있을 때만 터미널 목록을 읽는다
+export function liveSendersFor(messages: Message[]): Set<string> | null {
+  return messages.some((m) => senderOf(m).startsWith('term_') && !isRemoteQuestion(m)) ? liveTerminalHandles() : null
+}
+
 // now 는 epoch 초다. 알릴 줄을 정하고 알린 시각을 state 에 적는다.
 // 처음 보는 미답변 질문은 QUESTION, 알린 뒤 remindAfter 초가 지나도 답이 없는 질문은 REMINDER 줄이다.
 // 본문의 `만료:` 줄(worker-ask --expires-at) 시각이 지난 질문은 줄의 질문 앞에 「[만료됨]」 을 붙인다. 답해도 그 값은 쓸 수 없다.
@@ -249,6 +264,7 @@ export function poll(run: string | null, state: string, now: number, remindAfter
     return x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : 0
   })
   const notices: Notice[] = []
+  let live: Set<string> | null | undefined
   for (const message of ordered) {
     const id = String(message.id)
     const previous: unknown = notified[id]
@@ -256,8 +272,9 @@ export function poll(run: string | null, state: string, now: number, remindAfter
     if (previous !== undefined && previous !== null && (typeof previous !== 'number' || !Number.isFinite(previous))) throw malformed()
     if (typeof previous === 'number' && now - previous < remindAfter) continue
     const reminder = previous !== undefined && previous !== null
+    if (live === undefined && senderOf(message).startsWith('term_') && !isRemoteQuestion(message)) live = liveTerminalHandles()
     notices.push({
-      line: `${reminder ? 'REMINDER' : 'QUESTION'} ${id} ${text(message.type)} from=${text(senderOf(message))}: ${isExpired(message, now) ? `${EXPIRED_MARK} ` : ''}${brief(message.body)}${closeHint(message)}`,
+      line: `${reminder ? 'REMINDER' : 'QUESTION'} ${id} ${text(message.type)} from=${text(senderOf(message))}: ${isExpired(message, now) ? `${EXPIRED_MARK} ` : ''}${brief(message.body)}${closeHint(message, live ?? null)}`,
       message,
       reminder,
     })

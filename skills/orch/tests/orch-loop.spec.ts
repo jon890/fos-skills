@@ -210,6 +210,17 @@ describe('질문 확인', () => {
     assert.equal(existsSync(join(tmp, 'sweep-cache.txt')), false, '빠른 틱은 정리를 돌지 않는다')
   })
 
+  test('질문을 보낸 터미널이 사라진 질문은 UNANSWERED 본문에 닫는 명령을 안내하고 살아 있는 터미널의 질문에는 붙이지 않는다', () => {
+    const from = (id: string, handle: string) => ({ ...question(id), from_handle: handle, thread_id: id, body: '기술 질문: 연결을 확인한다' })
+    orca({ messages: [from('q_gone', 'term_old'), from('q_live', 'term_new')], terminals: [{ handle: 'term_new', connected: true }] })
+    once()
+    const notices = events().filter((event) => event.kind === 'UNANSWERED')
+    assert.equal(notices.length, 1, JSON.stringify(events()))
+    const [ids, hint] = String(notices[0].text).split('\n')
+    assert.equal(ids, 'q_gone, q_live')
+    assert.equal(hint, '질문 터미널이 사라진 질문은 답할 곳이 없으면 닫는다: orch question close q_gone --reason <이유>')
+  })
+
   test('알린 지 700초 지난 기술 질문은 REMINDER 를 알림 파일에 쓰고 worker-question 이 reminder 를 받는다', () => {
     hook('worker-question')
     orca({ messages: [{ ...question(), body: '기술 질문: 연결을 확인한다' }] })
