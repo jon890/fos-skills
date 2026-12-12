@@ -344,10 +344,10 @@ export function artifactInstruction(text: string, repo: string, worktree: string
   return result.join(' ')
 }
 
-// 허락 줄이 원격 접속(ssh, 홈서버 조회, 원격 조회)을 허락하는데 worker 선택이 codex 인 곳. 없으면 null 이다.
+// 허락 줄이 원격 접속(ssh, 원격 조회, 머신 이름을 쓴 조회)을 허락하는데 worker 선택이 codex 인 곳. 없으면 null 이다.
 // Codex worker 는 실행 환경의 네트워크와 키 제한으로 ssh 가 권한 거부로 끝나 코디네이터가 대신 조회해야 했다(2026-11-18).
 // spec-lint 가 「원격」 발견을 내고 launch-worker 가 띄우기를 막는다.
-// 「홈서버 저장소 문서 수정」, 「git push(SSH remote)」, 「ssh 는 쓰지 않는다」 는 원격 조회 허락이 아니다.
+// 「원격 인스턴스 저장소 문서 수정」, 「git push(SSH remote)」, 「ssh 는 쓰지 않는다」 는 원격 조회 허락이 아니다.
 const REMOTE = /\bssh\b|홈\s*서버|원격/i
 const ACCESS = /조회|접속|명령|읽기|읽어|실행|들어가|확인/
 const DENY = /않|말고|금지|없이|못/

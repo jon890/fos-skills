@@ -88,7 +88,7 @@ orch config set heavy.local_only '["test:visual"]' --json
 - `heavy.local_only` 에 맞는 macOS 전용 검사(화면 비교처럼 macOS 에서만 같은 결과가 나오는 검사)는 원격 대상이어도 맥에서 돈다.
 
 시도마다 `<orch 루트>/state/remote-runs.jsonl` 에 저장소, 별칭, 실제 호스트, 명령, 결과가 남는다.
-`orch doctor` 는 별칭이 ssh 설정에 없으면 `REMOTE-ALIAS-MISSING` 을, 원격 인스턴스에 필요한 준비(접속, node, 의존성, 비밀값 이름, JDK, 브라우저, Gradle 캐시)를 `REMOTE-READY` 목록으로 낸다. 그 목록으로 인스턴스를 맡은 저장소(홈서버는 fos-home-infra)의 메인 세션에 준비를 요청한다.
+`orch doctor` 는 별칭이 ssh 설정에 없으면 `REMOTE-ALIAS-MISSING` 을, 원격 인스턴스에 필요한 준비(접속, node, 의존성, 비밀값 이름, JDK, 브라우저, Gradle 캐시)를 `REMOTE-READY` 목록으로 낸다. 그 목록으로 인스턴스를 맡은 저장소의 메인 세션에 준비를 요청한다.
 
 ## 자리를 오래 쥔 검사
 

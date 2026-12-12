@@ -26,7 +26,7 @@
 //   4. 브랜치 워크트리에 변경이 있으면 `wip: <항목> 원래 맥으로 되돌림` 커밋을 만든다. 커밋 메시지, 파일 이름, 더한 줄을 비공개 낱말 검사에 넣고
 //      걸리면 커밋하지 않는다. 검사는 여기서 했고 진행 중 변경은 저장소 훅을 통과하지 못할 수 있어 `--no-verify` 로 커밋한다.
 //   5. 브랜치를 push 하고 받은 인계 기록의 상대(원래 맥)로 송신한다. 요약은 `사용자 결정이 필요해 되돌린다.` 뒤에 --question 의 질문 요지를 붙이고,
-//      요지가 요약 검사에 걸리면 `질문은 홈서버 세션에서 본다.` 로 바꾼다.
+//      요지가 요약 검사에 걸리면 `질문은 원격 인스턴스 세션에서 본다.` 로 바꾼다.
 //      항목의 worker 줄에 대표 브랜치와 다른 브랜치가 있으면 그 브랜치도 4 처럼 커밋해 push 하고 요약 끝에 `함께 push 한 브랜치: …` 를 붙인다.
 //      push 하기 전에 origin 에 없는 커밋 전부(worker 가 이미 만든 커밋 포함)의 메시지, 파일 이름, 더한 줄을 비공개 낱말 검사에 넣는다.
 //   4, 5 의 커밋, 검사, push 가 실패하면 워크트리와 준비 표시를 그대로 두고 원래 맥에 `[orch 되돌림 실패]` 메시지로 실패 이유 낱말만 보낸다.
@@ -309,7 +309,7 @@ function prepareHandoff(env: Env, itemId: string, on: string | undefined, cancel
 // ---- 되돌림 ----
 
 const RETURN_HEAD = '사용자 결정이 필요해 되돌린다.'
-const RETURN_FALLBACK = '질문은 홈서버 세션에서 본다.'
+const RETURN_FALLBACK = '질문은 원격 인스턴스 세션에서 본다.'
 
 function worktreeOf(repo: string, branch: string): string | null {
   const listed = git(repo, ['worktree', 'list', '--porcelain'])

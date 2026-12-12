@@ -127,7 +127,7 @@ describe('환경으로 알아보는 상대와 주소 변경', () => {
     byEnvironment(w)
     ok(send(w))
     ok(syncB(w))
-    // 받은 쪽(홈서버 자리)이 다시 떴다. 받은 기능의 이슈가 열려 있어 넘긴 맥에 알린다
+    // 받은 쪽(사람 없는 원격 인스턴스)이 다시 떴다. 받은 기능의 이슈가 열려 있어 넘긴 맥에 알린다
     const fromB = notifyAddress(w.b, 'term_b_new', { FAKE_ORCA_SELF: 'term_b_new' })
     ok(fromB)
     assert.equal(String(fromB.stdout).trim(), 'ADDRESS-NOTICE env-a term_b_new')
