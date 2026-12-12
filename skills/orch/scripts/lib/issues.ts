@@ -724,9 +724,11 @@ function attachLocked(repo: string, input: AttachInput): Outcome {
   const overridesPendingTask = !input.source && old?.source === 'task' && !old.linkedAt
   if (old?.issue && issueKey(old.issue) !== issueKey(target.url) && old.state !== 'skipped' && !overridesPendingTask) return refuse(`이미 다른 이슈(${old.issue})를 기록한 항목이다`)
   const rec = old ?? freshRecord(input.item, input.folder ? { repo: repoKey(input.featureRepo), folder: input.folder } : null)
+  if (!rec.pendingSpecLink || issueKey(rec.issue) !== issueKey(target.url)) {
+    delete rec.pendingSpecLink
+    rec.token = null
+  }
   rec.issue = target.url
-  if (issueKey(old?.issue) !== issueKey(target.url)) delete rec.pendingSpecLink
-  rec.token = null
   rec.repo = repoKey(input.featureRepo)
   rec.source = rec.linkedAt ? rec.source ?? 'explicit' : input.source ?? 'explicit'
   if (rec.source === 'explicit') delete rec.taskRef

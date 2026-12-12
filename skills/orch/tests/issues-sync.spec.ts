@@ -539,6 +539,8 @@ test('스펙 인터뷰는 먼저 이슈를 만들고 스펙 머지 뒤 같은 �
   setBoard(f, [{ id: 'interview', title: '새 기능을 정한다', status: 'doing', details: ['1. 기능 spec'] }])
   const linked = await inFixture(f, () => linkPreparedIssue(f.repo, 'interview', prepared.key))
   assert.equal(boardItems(f)[0].issue, URL1, linked.join('\n'))
+  const reattached = boardIssue(f, 'interview', '--attach', URL1)
+  assert.equal(reattached.code, 0, reattached.stderr)
 
   setBoard(f, [item(f, { feature: FOLDER, 'merged-pr': '12' })])
   await tick(f)
