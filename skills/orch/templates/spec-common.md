@@ -52,7 +52,7 @@
 - PR 리뷰는 `review-fix` 로 반영하고, 그 스킬의 `skills/review-fix/references/finish.md` 에 있는 재리뷰 절에 따라 요청과 결과 확인을 마친다. <!-- orch-rule: review-once -->
   - P1 을 고쳐 push 했을 때만 새 커밋에서 다시 리뷰받는다. P2 이하는 고치고 회신한 뒤 스레드를 해결만 한다. 머지 전 검사가 앞 리뷰로 통과시킨다.
   - 문서만 바꾼 PR(바뀐 파일이 모두 Markdown)과 loop none 작은 고침은 첫 리뷰 한 번으로 끝내고 재리뷰를 요청하지 않는다(사용자 결정 2026-12-12).
-  - PR 범위 밖이거나 실제로 일어나기 어려운 가정의 지적은 고치지 않고 근거를 회신에 적어 스레드를 닫는다. 필요하면 후속 후보로 보고한다. 범위 안 동작이 틀렸는지 판단하기 어려울 때만 ask 로 묻는다. 기준은 `review-fix` 의 `references/severity.md` 가 정한다.
+  - PR 범위 밖이거나 실제로 일어나기 어려운 가정의 지적은 고치지 않고 근거를 회신에 적어 스레드를 닫는다. 필요하면 후속 후보로 보고한다. 범위 안 동작이 틀렸는지 판단하기 어려울 때만 ask 로 묻는다. 기준은 `skills/review-fix/references/severity.md` 가 정한다.
   - 재리뷰의 기본 범위는 앞 지적의 반영 여부와 그 뒤 바뀐 줄이다. 재리뷰를 요청하는 댓글에도 이 범위를 적는다. 전체를 다시 보는 재리뷰는 코디네이터가 지시서에 고를 때만 한다.
   - 재리뷰 회차는 믿는 봇 영수증이 가리키는 서로 다른 커밋 수이고 상한은 `queue.auto_review.max_rounds`(기본 2, 첫 리뷰 포함)다. 상한에 닿으면 `orch queue review-request` 가 `REVIEW-CAP` 으로 요청을 막고, 마지막 회차에 새 지적이 있으면 고치지 않고 코디네이터에게 넘긴다. 상한 뒤 판단은 worker가 스스로 정하지 않는다. 코디네이터 답이 없으면 기다린다. 단, `orch config get queue.auto_review.on_cap` 이 `coordinator` 면 그 지적을 고치고 스레드를 해결한다. 재리뷰는 요청하지 않고, `orch queue gate` 가 `코디네이터 확인 필요` 로 멈추면 그 줄을 `orch worker report --body` 로 보낸다. 확인 댓글은 코디네이터가 단다.
   - 새 비차단 제안은 ask 없이 다음에 다룬다고 회신하고 resolve 한다.
