@@ -104,6 +104,52 @@ test('셸의 GH_HOST 가 다른 호스트여도 PR 은 저장소 origin 호스�
   assert.equal(collectFeedback(repos).rows[0].group, '보낼 알림')
 })
 
+test('origin 이 ssh 별칭이면 별칭을 풀어 실제 GitHub 호스트로 조회한다', () => {
+  const gh = join(root, 'gh-alias')
+  writeFileSync(gh, '#!/usr/bin/env node\nif(process.env.GH_HOST!=="github.com"||process.env.GH_REPO){process.stderr.write("wrong host "+process.env.GH_HOST);process.exit(1)}\nprocess.stdout.write(JSON.stringify({state:"MERGED",mergeCommit:{oid:process.env.FEEDBACK_MERGED_SHA}}))\n')
+  chmodSync(gh, 0o755)
+  const bin = join(root, 'bin')
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'ssh'), '#!/bin/sh\n[ "$1" = "-G" ] && [ "$2" = "gh-alias-example" ] && { echo "user git"; echo "hostname github.com"; exit 0; }\nexit 255\n')
+  chmodSync(join(bin, 'ssh'), 0o755)
+  const path = process.env.PATH
+  process.env.PATH = `${bin}:${path}`
+  process.env.GH = gh
+  process.env.GH_HOST = 'git.internal.example'
+  git(core, 'remote', 'add', 'origin', 'git@gh-alias-example:example/fos-skills.git')
+  try { assert.deepEqual(prResult(core, 2), { state: 'merged', sha: merged }) } finally { process.env.PATH = path }
+})
+
+test('ssh 가 별칭을 풀지 못하면 origin 의 호스트 이름을 그대로 쓴다', () => {
+  const gh = join(root, 'gh-raw')
+  writeFileSync(gh, '#!/usr/bin/env node\nif(process.env.GH_HOST!=="unknown-alias-example"){process.stderr.write("wrong host "+process.env.GH_HOST);process.exit(1)}\nprocess.stdout.write(JSON.stringify({state:"OPEN"}))\n')
+  chmodSync(gh, 0o755)
+  const bin = join(root, 'bin')
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'ssh'), '#!/bin/sh\nexit 255\n')
+  chmodSync(join(bin, 'ssh'), 0o755)
+  const path = process.env.PATH
+  process.env.PATH = `${bin}:${path}`
+  process.env.GH = gh
+  git(core, 'remote', 'add', 'origin', 'git@unknown-alias-example:example/fos-skills.git')
+  try { assert.deepEqual(prResult(core, 2), { state: 'open' }) } finally { process.env.PATH = path }
+})
+
+test('https origin 은 ssh 설정이 호스트를 바꿔도 origin 의 호스트로 조회한다', () => {
+  const gh = join(root, 'gh-https')
+  writeFileSync(gh, '#!/usr/bin/env node\nif(process.env.GH_HOST!=="code.example.test"){process.stderr.write("wrong host "+process.env.GH_HOST);process.exit(1)}\nprocess.stdout.write(JSON.stringify({state:"OPEN"}))\n')
+  chmodSync(gh, 0o755)
+  const bin = join(root, 'bin')
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'ssh'), '#!/bin/sh\necho "hostname ssh.example.test"\n')
+  chmodSync(join(bin, 'ssh'), 0o755)
+  const path = process.env.PATH
+  process.env.PATH = `${bin}:${path}`
+  process.env.GH = gh
+  git(core, 'remote', 'add', 'origin', 'https://code.example.test/team/fos-skills.git')
+  try { assert.deepEqual(prResult(core, 2), { state: 'open' }) } finally { process.env.PATH = path }
+})
+
 test('반영 PR보다 먼저 오른 version은 알림 조건을 채우지 않는다', () => {
   const later = git(core, 'rev-parse', 'HEAD')
   assert.equal(releasedVersion(core, later), null)
