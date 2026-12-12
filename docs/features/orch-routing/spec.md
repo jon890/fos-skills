@@ -68,8 +68,10 @@
 | `review_rounds`, `reviews` | 설정한 리뷰 출처의 리뷰 수와 리뷰마다 `{source, at, commit}`. 같은 커밋에 두 번 받아도 둘이다. 읽지 못하면 `null` |
 | `events` | 처리 로그 시각 `{ready_at, questions: [{at, answered_at}], ci: [{at, conclusion}]}`. 읽지 못한 묶음은 `null` 이다. 옛 기록에는 없다 |
 | `minutes_waiting_user_to_end` | 첫 dispatch 부터 머지나 닫힘까지 질문이 답을 기다린 시간. 겹친 구간은 한 번 센다. 답 없는 질문이 있으면 `null` 이다. 옛 기록에는 없다 |
+| `dispatches[].reason`, `dispatches[].recommended` | 지시서의 `worker.reason` 과 띄울 때 한도가 남은 1등 후보 `{agent, model, effort}`. 1등이 없거나 원격으로 띄웠으면 `recommended` 는 `null` 이다. 줄 형식 옛 지시서는 이유를 읽지 않아 `reason` 이 `null` 이다. 옛 기록에는 없다([smart-routing 스펙](../smart-routing/spec.md) REQ20) |
 
 메시지 본문, 질문 글, 지시서 본문은 남기지 않는다. 수와 시각만 남긴다.
+예외로 지시서의 `worker.reason` 한 칸은 남긴다. 1등이 아닌 후보를 고른 이유를 나중에 읽으려는 것이다([smart-routing 스펙](../smart-routing/spec.md) DECISION24).
 
 ## 결정
 
