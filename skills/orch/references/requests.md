@@ -29,6 +29,8 @@
 | `TAKEOVER-BUSY` | 다른 세션이 넘겨받는 중이다. 끝난 뒤 다시 부른다 |
 | `TAKEOVER-FAIL stop`, `TAKEOVER-FAIL start` | 안내 줄을 따른다. `start` 면 이 Run 이 이미 메인이라 같은 명령을 다시 부른다 |
 | `LOOP-START-UNBOUND <Run>` | 메인이 없는데 이 터미널이 어떤 Run 에도 묶이지 않았다. 안내 줄의 `orca orchestration run-use --id <Run>` 으로 묶고 다시 부른다. 새 세션이 앞 세션의 Run 을 이어받을 때 난다 |
+| `LOOP-START-OTHER-COORDINATOR <Run> …` | Run 이 다른 코디네이터 터미널에 묶여 있어요. 이 세션이 맡을 Run 이면 안내에 나온 `orca orchestration run-use` 로 묶고 다시 시작해요 |
+| `LOOP-START-OTHER-REPO <Run> …` | Orca 에 등록된 다른 저장소의 루프가 이미 이 Run 을 맡고 있어요. 이 저장소에서 쓸 Run 을 `orca orchestration run-create` 로 만들고 다시 시작해요 |
 
 메인이 없으면 Run 에 묶인 터미널의 `loop start` 가 스스로 넘겨받는다. 앞 Run 이 남았으면 `MAIN-TAKEN <Run> from=<앞 Run>` 을 내고, 그 Run 에 묶인 터미널이면 그대로 메인이 된다. 따로 할 일은 없다.
 `WORKER-NOT-MOVED` 줄의 worker 는 앞 Run 에 남았다. `orch status` 와 루프 알림의 `OLD-RUN-WORKER` 줄에서 옛 Run, dispatch, 워크트리, 마지막 보고를 확인한다. 보고 전문은 `orca orchestration inbox --terminal run:<옛 Run> --full` 로 읽는다.

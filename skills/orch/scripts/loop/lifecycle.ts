@@ -62,6 +62,8 @@
 //     메인이 다른 Run 이면 등록하지 않고 MAIN-EXISTS 와 6, --take-over 만 있으면 TAKEOVER-CONFIRM 과 6 이다.
 //     메인이 없거나(등록이 있었는데 살아 있는 Run 이 없다) --take-over --confirmed 면 takeover.ts 가 넘겨받는다. 판정하지 못하면 MAIN-UNKNOWN 과 1.
 //     이미 등록된 Run 과 등록이 없던 루프는 지금 흐름이다.
+//     Run 이 다른 저장소 루프에 등록됐거나 부른 터미널이 Run 의 코디네이터와 다르면 등록 전에 멈추고,
+//     각각 LOOP-START-OTHER-REPO 와 새 Run 명령 또는 LOOP-START-OTHER-COORDINATOR 와 run-use 명령을 내고 5 로 끝난다.
 //     그 전에 --run 이 있든 없든, 등록된 Run 이 있고 메인이 없는데 부른 터미널이 어떤 Run 에도 묶이지 않았으면(run-current 가 비었다)
 //     LOOP-START-UNBOUND <--run 또는 주 Run> 과 run-use 안내, 5 다. 묶이지 않은 터미널은 어떤 Run 의 코디네이터도 아니라
 //     루프에 합류해도 메인이 계속 빈다. 진입점은 run-current 가 비면 --run 을 finish.run(옛 Run 일 수 있다)으로 채운다.
@@ -107,7 +109,7 @@ import { alive } from '../lib/process.ts'
 import { sendNotice } from '../lib/run-notice.ts'
 import { waiterPids } from '../lib/waiters.ts'
 import { orchWord } from '../lib/commands.ts'
-import { findMain } from '../lib/main-coordinator.ts'
+import { findMain, otherLoopRepo } from '../lib/main-coordinator.ts'
 import { callerRun } from '../lib/main-guard.ts'
 import { shQuote } from '../lib/py.ts'
 import { createSteps, ownerNotice } from '../lib/run-guidance.ts'
@@ -472,7 +474,7 @@ async function judgeAndTake(ctx: Context, entrypoint: string, options: StartOpti
 }
 
 // Run 등록의 터미널은 다시 쓸 수 있다. 도는 프로세스의 명의는 시작 때 loop.json 에 적은 값으로 확인한다.
-// 이 터미널이 그 Run 에 묶였으면(run-current) 핸들이 다를 때 언제나 다시 띄운다. Orca 의 Run 목록은 보지 않는다.
+// 시작 전 명의 확인을 지난 터미널이 그 Run 에 묶였으면(run-current) 핸들이 다를 때 다시 띄운다.
 // 계정 전환 뒤 Run 목록이 아직 옛 터미널을 코디네이터로 적고 있어도, 옛 핸들의 루프는 run-current 와 질문 조회에서 실패하기 때문이다.
 async function restartForHandle(ctx: Context, entrypoint: string, registered: string[]): Promise<number | null> {
   const run = ctx.run
@@ -548,7 +550,30 @@ function keptRuns(): Set<string> {
   }
 }
 
+function startBindingMismatch(repo: string, run: string): string | null {
+  const other = otherLoopRepo(repo, run)
+  if (other !== null) {
+    return `LOOP-START-OTHER-REPO ${run} ${shQuote(other)} 에 이미 등록됐다. 이 저장소에서 맡을 새 Run 을 만든다: orca orchestration run-create --objective "<목표>"`
+  }
+  const terminal = process.env.ORCA_TERMINAL_HANDLE
+  if (!terminal) return null
+  const got = orcaJson<{ run?: { id?: unknown; coordinator_handle?: unknown } }>(
+    ['orchestration', 'run-show', '--id', run, '--full'], { timeoutMs: PROBE_MS },
+  )
+  if (!got.ok || got.data?.run?.id !== run) return null
+  const coordinator = got.data.run.coordinator_handle
+  if (typeof coordinator !== 'string' || !coordinator || coordinator === terminal) return null
+  return `LOOP-START-OTHER-COORDINATOR ${run} terminal=${coordinator} 에 묶여 있다. 이 터미널이 맡을 Run 이면 먼저 묶고 다시 시작한다: orca orchestration run-use --id ${shQuote(run)}`
+}
+
 export async function start(ctx: Context, entrypoint: string, options: StartOptions = { takeOver: false, confirmed: null }): Promise<number> {
+  if (ctx.run) {
+    const mismatch = startBindingMismatch(ctx.repo, ctx.run)
+    if (mismatch !== null) {
+      log(mismatch)
+      return 5
+    }
+  }
   // 살아 있는 루프가 없으면 이미 있던 등록을 느린 조회보다 먼저 새로 쓴다. 함께 --start 한 세션의 새 루프가 지우지 않게 한다(머리 주석의 「Run」)
   // 시각만 바꾸고 코디네이터 터미널과 지시서 폴더는 그대로 둔다. 명의 확인을 지나기 전에는 이 터미널을 그 Run 의 것으로 적지 않는다
   const before = ctx.run && running(ctx.repo) === null ? registeredRuns(ctx.repo).find((entry) => entry.run === ctx.run) : undefined

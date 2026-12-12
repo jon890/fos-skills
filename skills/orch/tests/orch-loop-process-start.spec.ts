@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
+import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { tmp, repo, pidAlive, orca, alive, legacyRun, orchFile, write, config, loop, jsonl, loopState, fakeLoop, useLoopHarness } from './fixtures/orch-loop-harness.ts'
 
@@ -64,7 +65,7 @@ describe('--start, --status, --stop', () => {
     assert.equal(loop(['--stop']).stdout.trim(), 'LOOP-NOT-RUNNING')
   })
 
-  test('같은 Run 에 묶인 터미널이 바뀌면 Run 목록이 옛 터미널을 가리켜도 루프만 다시 띄운다', () => {
+  test('같은 Run 의 코디네이터가 바뀌면 Run 목록이 옛 터미널을 가리켜도 루프를 다시 띄운다', () => {
     config({ pipeline: { tick_sec: 3600 } })
     const run = 'r1'
     const start = (terminal: string) => loop(['--run', run, '--start'], {
@@ -83,7 +84,7 @@ describe('--start, --status, --stop', () => {
     assert.equal(same.stdout.trim(), `LOOP-RUNNING ${pid} run=r1`)
 
     // 걸리지 않는 표본: 이 터미널이 묶인 Run 을 읽지 못하면 명의를 확인하지 못해 다시 띄우지 않는다
-    orca({ ...alive(run), bound: run, fail_run_current: true })
+    orca({ ...alive(run), bound: run, run_details: [], fail_run_current: true })
     const unknown = start('t_other')
     assert.equal(unknown.code, 4, unknown.stdout + unknown.stderr)
     assert.equal(unknown.stdout.trim(), `LOOP-RUNNING ${pid} run=r1`)
@@ -100,6 +101,7 @@ describe('--start, --status, --stop', () => {
     orca({
       bound: run,
       runs: [{ id: run, coordinator_handle: 't_r1' }],
+      run_details: [{ id: run, coordinator_handle: 't_new' }],
       terminals: [{ handle: 't_r1', agentIdentity: 'claude', connected: false }],
     })
 
@@ -123,6 +125,7 @@ describe('--start, --status, --stop', () => {
     orca({
       bound: run,
       runs: [{ id: run, coordinator_handle: 't_new' }, { id: 'r2', coordinator_handle: 't_r2' }],
+      run_details: [{ id: run, coordinator_handle: 't_third' }],
       terminals: [{ handle: 't_new', agentIdentity: 'claude', connected: false }, { handle: 't_r2', agentIdentity: 'claude', connected: true }],
     })
     const again = start('t_third')
@@ -133,6 +136,39 @@ describe('--start, --status, --stop', () => {
     assert.match(again.stdout, /^LOOP-RESTARTED-HANDLE t_new → t_third$/m)
     assert.equal(readFileSync(otherRegistration, 'utf8'), otherEntry)
     assert.equal(pidAlive(thirdPid), true)
+  })
+
+  test('같은 Run 에 묶였어도 코디네이터가 다른 터미널이면 등록 시각을 그대로 두고 다시 묶는 법을 안내한다', () => {
+    legacyRun('r1', '2026-01-01T00:00:00.000Z')
+    const registration = orchFile('state', 'loop-runs', 'r1.json')
+    const before = readFileSync(registration, 'utf8')
+    orca({ ...alive('r1'), bound: 'r1' })
+
+    const out = loop(['--run', 'r1', '--start'], { ORCA_TERMINAL_HANDLE: 't_other', ORCH_OUTPUT: 'short' })
+
+    assert.equal(out.code, 5, out.stdout + out.stderr)
+    assert.match(out.stdout, /^LOOP-START-OTHER-COORDINATOR r1 terminal=t_r1 /)
+    assert.match(out.stdout, /orca orchestration run-use --id r1$/m)
+    assert.equal(readFileSync(registration, 'utf8'), before)
+    assert.equal(loopState(), null)
+  })
+
+  test('다른 저장소 루프에 등록된 Run 으로 시작하면 새 Run 을 만들도록 안내한다', () => {
+    const other = join(tmp, 'other-repo')
+    const registration = join(other, '.orch', 'state', 'loop-runs', 'r1.json')
+    const before = JSON.stringify({ run: 'r1', coordinator_terminal: 't_other' })
+    write(registration, before)
+    execFileSync('git', ['init', '-q', other])
+    orca({ ...alive('r1'), bound: 'r1', repos: [{ kind: 'git', path: repo }, { kind: 'git', path: other }] })
+
+    const out = loop(['--run', 'r1', '--start'], { ORCA_TERMINAL_HANDLE: 't_r1', ORCH_DIR: '.orch-local', ORCH_OUTPUT: 'short' })
+
+    assert.equal(out.code, 5, out.stdout + out.stderr)
+    assert.match(out.stdout, /^LOOP-START-OTHER-REPO r1 /)
+    assert.match(out.stdout, /orca orchestration run-create --objective/)
+    assert.equal(existsSync(join(repo, '.orch-local', 'state', 'loop-runs', 'r1.json')), false)
+    assert.equal(readFileSync(registration, 'utf8'), before)
+    assert.equal(loopState(), null)
   })
 
   test('부른 터미널이 다른 Run 에 묶였으면 띄우지도 등록하지도 않고 LOOP-START-FENCED 와 5 다', () => {

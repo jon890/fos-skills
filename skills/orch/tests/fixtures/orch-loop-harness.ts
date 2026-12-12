@@ -75,6 +75,11 @@ else if (sub === 'reply') reply({ message: { id: 'replied' } })
 else if (sub === 'check') reply({ messages: [] })
 else if (sub === 'inbox') reply({ messages: (st.inbox || {})[argv[argv.indexOf('--terminal') + 1]] || [] })
 else if (sub === 'run-list') reply({ runs: st.runs || [] })
+else if (sub === 'run-show') {
+  const id = argv[argv.indexOf('--id') + 1]
+  reply({ run: (st.run_details || st.runs || []).find(row => row.id === id) })
+}
+else if (argv[0] === 'repo' && sub === 'list') reply({ repos: st.repos || [] })
 else if (argv[0] === 'terminal' && sub === 'list') reply({ terminals: st.terminals || [] })
 else reply({})
 `
@@ -174,6 +179,7 @@ export function useLoopHarness(): void {
       ORCH_PLUGIN_UPDATE_STATE_DIR: join(tmp, 'plugin-update-state'),
     }
     delete env.ORCA_PANE_KEY
+    delete env.ORCA_TERMINAL_HANDLE
     delete env.ORCH_DIR
     delete env.ORCH_LOOP_ALIVE_SEC
     delete env.NODE_OPTIONS

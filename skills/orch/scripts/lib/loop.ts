@@ -48,8 +48,8 @@ export function loopFile(repo: string): string {
   return join(pathOf('state', repo), 'loop.json')
 }
 
-function runFile(repo: string, run: string): string {
-  return join(pathOf('state', repo), 'loop-runs', `${runKey(run)}.json`)
+function runFile(repo: string, run: string, rootOverride?: string): string {
+  return join(pathOf('state', repo, rootOverride), 'loop-runs', `${runKey(run)}.json`)
 }
 
 function readRunFile(file: string): RunEntry | null {
@@ -95,8 +95,8 @@ export function unregisterRun(repo: string, run: string): boolean {
 }
 
 // 파일 이름이 같아도(runKey 가 겹친다) 안의 Run 이 다르면 등록되지 않은 것이다
-export function isRegistered(repo: string, run: string): boolean {
-  return readRunFile(runFile(repo, run))?.run === run
+export function isRegistered(repo: string, run: string, rootOverride?: string): boolean {
+  return readRunFile(runFile(repo, run, rootOverride))?.run === run
 }
 
 export function registeredRuns(repo: string): RunEntry[] {
