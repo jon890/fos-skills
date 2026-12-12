@@ -582,7 +582,7 @@ worker 반환 자리를 `handoff/` 에서 `from-workers/` 로 바꾼 뒤로 어�
 - 지금 규칙으로 정리할 것(머지되거나 닫힌 PR 의 폴더, 기한이 지난 것)은 휴지통으로, 나머지는 `from-workers/` 의 같은 상대 경로로 옮긴다. PR 상태를 읽지 못하면 휴지통으로 보내지 않고 모두 새 자리로 옮긴다.
 - 새 자리에 같은 이름이 있으면 확장자 앞에 번호를 넣는다(`body.2.md`).
 - 파일마다 `옛 handoff 옮김 <옛 경로> -> <새 경로>`(짧은 출력 `MOVED <옛> <새>`)를 내고 대응을 `state/from-workers-moves.json` 에 남긴다. 새 자리 파일이 없어지면 그 대응도 정리 끝에 지운다.
-- 옮긴 뒤 옛 폴더가 다시 생기면 같은 방법으로 옮기고 `LEGACY-HANDOFF-REAPPEARED` 경고 한 줄을 낸다. 옛 공통 지시서로 띄운 worker 가 옛 자리에 쓴 경우다.
+- 옮긴 뒤 옛 폴더가 다시 생기면 같은 방법으로 옮기고 `LEGACY-HANDOFF-REAPPEARED` 경고 한 줄을 낸다. 옛 공통 지시서로 띄운 worker 가 옛 자리에 쓴 경우다. 옮기지 못한 파일이 남은 경우는 경고 없이 다음 정리가 다시 옮긴다.
 - 이미 보낸 질문이나 PR 이 가리키는 옛 경로를 `board approval add --preview`, `worker report`, `worker ask`, `request send --body-file` 에 주면, 남긴 대응으로 새 경로를 알리며 2 로 끝난다.
 - 저장소의 공통 지시서 사본과 오버레이에 옛 `handoff/` 줄이 남으면 `orch doctor` 가 `HANDOFF-RETIRED` 로 알린다. `orch spec sync-common --apply` 로 새 틀을 받는다.
 `tick` 이나 `after-cleanup` 핸들러에서 부르면 입력의 `run` 을 넘긴다. 큐 로그, 폴더, csv 는 Run 에 묶을 수 없어 `--run` 없이 사용자가 직접 돌릴 때만 옮긴다.

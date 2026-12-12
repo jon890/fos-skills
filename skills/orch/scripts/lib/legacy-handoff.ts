@@ -7,7 +7,7 @@
 //     - judge 가 null 이면(PR 상태를 읽지 못했다) 휴지통으로 보내지 않고 모두 새 자리로 옮긴다. 아무것도 잃지 않고, 새 자리의 정리가 다음에 판정한다.
 //     - 새 자리에 같은 이름이 있으면 확장자 앞에 번호를 넣는다(body.md -> body.2.md). keepPreview 가 옆의 *.md 본문을 그대로 알아보게 하려는 것이다.
 //     - 미리 보기(apply 거짓)는 줄만 낸다. 옮긴 뒤 빈 폴더를 지우고, 옛 폴더가 비면 그 폴더도 지운다. 옮기지 못한 파일이 있으면 옛 폴더는 남는다.
-//     - 처음 옮긴 뒤 state/from-workers-moved 빈 표지를 만든다. 표지가 있는데 옛 폴더가 다시 생겼으면 경고 줄을 먼저 낸다.
+//     - 옛 폴더를 모두 옮겨 지운 뒤 state/from-workers-moved 빈 표지를 만든다. 표지가 있는데 옛 폴더가 다시 생겼으면 경고 줄을 먼저 낸다.
 // 줄(긴 꼴. 짧은 줄은 cleanup/steps/output.ts 와 handoff-cleanup.ts 의 규칙이 바꾼다):
 //     옛 handoff 를 옮길 것 <옛 경로> -> <새 경로>                       짧은 줄 WOULD-MOVE <옛> <새>
 //     옛 handoff 옮김 <옛 경로> -> <새 경로>                             짧은 줄 MOVED <옛> <새>
@@ -190,7 +190,8 @@ export function migrateLegacyHandoff(repo: string, opts: MigrateOptions): number
     }
     if (apply) {
       removeEmpty(legacy)
-      writeFileSync(markerFile(repo), '')
+      // 옮기지 못한 파일이 남았으면 표지를 쓰지 않는다. 남은 폴더를 다음 정리가 다시 생긴 것으로 잘못 알리지 않게 한다
+      if (kind(legacy) === null) writeFileSync(markerFile(repo), '')
     }
     return count
   }
