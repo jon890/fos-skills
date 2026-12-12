@@ -1,3 +1,0 @@
-- 외부 PR 감시 설정 `pipeline.watch_authors` 를 더한다. `"*"` 는 내 PR 이 아닌 모든 사람이고 봇은 늘 뺀다.
-- 감시하는 PR 에 새 head 커밋이 오르면 `EXTERNAL-PR-PUSHED`, 작성자 답글이 달리면 `EXTERNAL-PR-REPLY` 를 루프가 주 Run 에 보낸다.
-- 설정이 없으면 감시하지 않는다. 처음 본 PR 은 기준만 적는다. 머지와 정리의 대상은 그대로 `pipeline.authors` 다.
