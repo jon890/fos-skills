@@ -7,7 +7,7 @@ description: |
   다른 저장소의 일은 worker 를 직접 띄우지 않고 그 저장소 메인 세션에 `orch request send` 로 요청한다.
   orca 명령 문법과 lifecycle 은 Orca 의 `orchestration` 스킬이 소유한다.
 metadata:
-  version: "0.105.1"
+  version: "0.105.3"
 ---
 
 # orch
