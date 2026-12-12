@@ -6,12 +6,16 @@
 // 최신 버전: GitHub 의 openai/codex 최신 릴리스(LATEST_URL)의 tag_name(`rust-v0.166.0`)에서 읽는다. ORCH_CODEX_LATEST_URL 로 주소를 바꾸고 file: 주소도 받는다(테스트).
 //     FETCH_MS(5초) 안에 읽지 못하거나 꼴이 다르면 줄을 내지 않는다. doctor 는 오프라인에서도 돌아야 한다.
 //     읽은 값은 <머신 폴더>/codex-latest.json 에 { version, at } 로 CACHE_MS(12시간) 둔다. 스킬을 열 때마다 네트워크를 부르지 않는다.
+// 갱신 명령: 보통은 `codex update` 다. Orca 계정 폴더처럼 CODEX_HOME 의 packages 가 다른 폴더를 가리키는 링크면
+//     그 CODEX_HOME 에서는 codex update 가 설치 방식을 찾지 못해 실패한다. 이때는 링크 대상의 부모를 CODEX_HOME 으로 준
+//     `CODEX_HOME=<실제 설치 폴더> codex update` 를 낸다(updateCommand). 링크를 읽지 못하면 보통 명령을 낸다.
 // 종료 코드에 영향이 없는 경고다. 갱신은 하지 않는다(스펙 범위 밖).
-import { accessSync, constants, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { accessSync, constants, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { machineDir } from '../lib/machine.ts'
 import { run } from '../lib/proc.ts'
+import { shQuote } from '../lib/py.ts'
 
 export const LATEST_URL = 'https://api.github.com/repos/openai/codex/releases/latest'
 const FETCH_MS = 5_000
@@ -85,6 +89,19 @@ function readCache(file: string, now: number): string | null {
   }
 }
 
+// CODEX_HOME/packages 가 링크면 실제 설치 폴더(링크 대상의 부모)를 CODEX_HOME 으로 준 갱신 명령이다
+export function updateCommand(env: NodeJS.ProcessEnv = process.env): string {
+  const home = env.CODEX_HOME?.trim()
+  if (!home) return 'codex update'
+  try {
+    const packages = join(home, 'packages')
+    if (!lstatSync(packages).isSymbolicLink()) return 'codex update'
+    return `CODEX_HOME=${shQuote(dirname(realpathSync(packages)))} codex update`
+  } catch {
+    return 'codex update'
+  }
+}
+
 export async function codexOutdatedLines(now = Date.now()): Promise<string[]> {
   const bin = findCodex()
   if (!bin) return []
@@ -93,5 +110,5 @@ export async function codexOutdatedLines(now = Date.now()): Promise<string[]> {
   if (!installed) return []
   const latest = await latestVersion(now)
   if (!latest || compareVersion(installed, latest) >= 0) return []
-  return [`CODEX-OUTDATED ${installed} ${latest}`, '  codex update']
+  return [`CODEX-OUTDATED ${installed} ${latest}`, `  ${updateCommand()}`]
 }
