@@ -8,6 +8,7 @@
 
 import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS, prHold, watchedDirs } from '../core/auto-merge.ts'
 import { actionsIds, checkName, currentChecks, FAILED_CONCLUSIONS, FAILED_STATES, hasCancelled, headRuns, rollupMissesCompletedRun, supersedeCancelled } from '../core/checks.ts'
+import { cleanLog } from '../core/ci-log.ts'
 import { isUserDecision } from '../core/decisions.ts'
 import { withoutFollowUpTurn } from '../core/follow-up-turn.ts'
 import { integrationRules } from '../core/integration-evidence.ts'
@@ -16,6 +17,7 @@ import { acceptedCandidates, judgeReadiness, prIssueOf, reviewQuotaCandidates, r
 import type { DeclinedBotDecision, Fact, FactName, Facts, Reason, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from '../core/merge-readiness.ts'
 import { payloadOf, recipientOf, senderOf, threadOf } from '../core/message-fields.ts'
 import { dispatchOf } from '../core/questions.ts'
+import { readJobLog } from './action-job-log.ts'
 import { readBoard } from './board.ts'
 import { boardPath } from './board-file.ts'
 import { loadConfig } from './config.ts'
@@ -164,9 +166,9 @@ function reviewQuotaOf(cwd: string, host: string, slug: string, row: Record<stri
     quotaJobs.set(key, found)
     return found
   }
-  const log = read(`repos/${slug}/actions/jobs/${job}/logs`)
+  const log = readJobLog(cwd, host, slug, job)
   if (log.code !== 0) return miss
-  found = quotaRead(log.stdout)
+  found = quotaRead(cleanLog(log.stdout))
   quotaJobs.set(key, found)
   return found
 }

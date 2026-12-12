@@ -42,6 +42,7 @@ import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
+import { readJobLog } from '../lib/action-job-log.ts'
 import { expandArgs } from '../lib/args.ts'
 import { apiTarget, gh, ghJson, requiredNames } from '../lib/gh.ts'
 import { git, mainCheckout } from '../lib/git.ts'
@@ -214,7 +215,7 @@ function main(argv: string[]): number {
   for (const job of jobs) {
     const optional = required && !required.includes(job.name) ? ' (필수 아님)' : ''
     out(`JOB ${job.name} ${job.conclusion} ${job.url}${optional}`)
-    const got = gh(['api', '--allow-escape-sequences', '--hostname', where.host, `repos/${where.slug}/actions/jobs/${job.job}/logs`], { cwd: top, cache: false })
+    const got = readJobLog(top, where.host, where.slug, job.job)
     if (got.code !== 0) { fail('로그 받기', got.stderr || got.stdout); continue }
     const clean = cleanLog(got.stdout)
     const picked = pickLines(clean)

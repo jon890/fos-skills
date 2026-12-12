@@ -175,7 +175,7 @@ if (args[0] === 'api') {
   const jobLog = new RegExp('/actions/jobs/([0-9]+)/logs$').exec(path)
   if (jobLog) {
     const text = (state._job_logs ?? {})[jobLog[1]]
-    if (typeof text !== 'string') process.exit(1)
+    if (typeof text !== 'string' || (text.includes(String.fromCharCode(27)) && !args.includes('--allow-escape-sequences'))) process.exit(1)
     say(text)
     process.exit(0)
   }

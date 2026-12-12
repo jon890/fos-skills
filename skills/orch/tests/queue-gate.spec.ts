@@ -379,6 +379,16 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
       })
     }
 
+    test('색상으로 나뉜 주간 한도 문구가 있는 리뷰 로그를 읽어 통과한다', async (t) => {
+      const c = setup(t)
+      configure(c)
+      const log = "You've hit your \x1b[33mweekly\x1b[0m limit · resets \x1b[36m6am\x1b[0m"
+      const r = await gate(c, { '1': quotaPr(), _job_logs: { [JOB]: log } }, 0)
+      assert.equal(r.code, 0, both(r))
+      assert.match(r.stdout, /GATE-OK 1/)
+      assert.ok(r.stdout.includes(NOTE))
+    })
+
     test('한도 문구가 체크 실행 요약에 있으면 로그를 읽지 않고 통과로 본다', async (t) => {
       const c = setup(t)
       configure(c)
