@@ -620,21 +620,26 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
     }
   }
   const itemId = existing ? String(existing.id) : freeItemId(env, `issue-${issue.number}`)
-  // 끝나지 않은 보낸 인계는 되돌아와 끝난 것으로 닫는다. 늦게 온 회신은 끝난 기록이라 원본 항목을 내리지 않는다.
-  // 받은 기록보다 먼저 닫아도 다시 부르면 같은 보낸 기록으로 되돌림을 알아본다
-  for (const sent of sentBefore) {
-    if (sent.state === 'done') continue
-    sent.state = 'done'
-    sent.note = `인계 ${m.id} 로 되돌아왔다`
-    writeRecord(env.repo, sent)
-  }
   record = { version: 1, id: m.id, role: 'receive', state: 'registered', issue: m.issue, issueSource: m.issueSource, item: itemId, peer: env.peer, branch: m.branch, commit: m.commit, summary: m.summary, messages: [messageId], ...(sentBefore.length > 0 ? { returned: true } : {}), updatedAt: '' }
   // 보드 항목을 먼저 올린 뒤 기록을 남긴다. 항목 없이 기록만 남아 맡음까지 가는 일을 막는다
   ensureItem(env, record)
   writeRecord(env.repo, record)
   adoptReceivedSpecs(env, record, m)
-  for (const sent of sentBefore) endByHandoff(sent.id, 'returned')
   return continueReceive(env, record)
+}
+
+// 되돌아온 인계를 이 맥이 맡은 뒤 보낸 인계를 닫는다. 넘김 장부의 줄을 끝내고, 끝나지 않은 보낸 기록은 끝난 것으로 적는다.
+// 늦게 온 회신은 끝난 기록이라 원본 항목을 내리지 않는다. 맡음 확인 전에 닫으면 위조한 요청 하나로 정상 송신이 끝난다
+function closeReturnedSends(env: Env, record: HandoffRecord): void {
+  if (!record.returned) return
+  for (const sent of readRecords(env.repo)) {
+    if (sent.role !== 'send' || sent.state === 'preparing' || issueKey(sent.issue) !== issueKey(record.issue)) continue
+    endByHandoff(sent.id, 'returned')
+    if (sent.state === 'done') continue
+    sent.state = 'done'
+    sent.note = `인계 ${record.id} 로 되돌아왔다`
+    writeRecord(env.repo, sent)
+  }
 }
 
 // 받은 지시서를 저장한 뒤 기능 단계 줄과 PR 줄을 받는 항목에 맞춘다. 어느 쪽이 실패해도 수신은 이어 간다
@@ -680,6 +685,7 @@ function continueReceive(env: Env, record: HandoffRecord): Outcome {
     record.state = 'claimed'
     writeRecord(env.repo, record)
   }
+  closeReturnedSends(env, record)
   // 받은 이슈를 이슈 기록에 연결 상태로 적는다. 이 맥의 항목이 끝날 때 이슈 추적의 닫기 규칙이 닫는다. 실패는 다음 루프 틱의 이슈 동기화가 다시 한다
   try {
     const item = findItem(env, record.item)

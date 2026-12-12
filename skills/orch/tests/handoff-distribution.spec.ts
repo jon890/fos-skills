@@ -125,6 +125,26 @@ describe('분배에 쓰는 인계 확장', () => {
     assert.equal(items(w.a)[0].id, 'feat-a')
   })
 
+  test('넘김 댓글이 없는 되돌림 요청은 맡지 못하므로 보낸 인계를 닫지 않는다', () => {
+    const w = world()
+    ok(send(w))
+    ok(syncB(w))
+    const raw = JSON.parse(readFileSync(w.box, 'utf8')) as { messages: Array<{ subject: string }> }
+    writeFileSync(w.box, JSON.stringify({ ...raw, messages: raw.messages.filter((m) => !m.subject.startsWith('[orch 인계 회신]')) }))
+    const sentId = readRecords(w.a.repo)[0].id
+    const before = issue(w).comments.length
+    ok(handoff(w.b, 'issue-7', '--on', A.environment, '--summary', '질문이 생겨 되돌린다.'))
+    // 되돌림의 넘김 댓글을 지워 GitHub 에서 확인되지 않는 요청으로 만든다
+    const state = JSON.parse(readFileSync(w.gh, 'utf8'))
+    const key = Object.keys(state.issues)[0]
+    state.issues[key].comments = state.issues[key].comments.slice(0, before)
+    writeFileSync(w.gh, JSON.stringify(state))
+    const waited = syncA(w)
+    assert.match(String(waited.stdout), /^HANDOFF-WAIT /m)
+    assert.equal(readRecords(w.a.repo).find((r) => r.id === sentId)?.state, 'sent', '맡음을 확인하기 전에는 보낸 인계를 닫지 않는다')
+    assert.equal(ledger(w)[0].endedAt, undefined, '넘김 장부의 줄도 끝내지 않는다')
+  })
+
   test('받는 맥은 맡은 이슈를 이슈 기록에 연결 상태로 적어 항목이 끝나면 닫을 수 있게 한다', () => {
     const w = world()
     // 이슈 기록은 공개 저장소이거나 소유자 저장소일 때만 닫기 대상으로 삼는다
