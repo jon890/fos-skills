@@ -1,0 +1,215 @@
+// 지식 후보(<orch 루트>/knowledge/<id>.md)를 적고, 고르고, 상태를 바꾼다.
+//
+// 파일 꼴과 판정은 core/knowledge.ts, 폴더와 잠금은 lib/knowledge.ts, 적는 기준과 상태의 뜻은 references/knowledge-candidates.md 가 소유한다.
+// 근거는 docs/features/knowledge-candidates/design.md 의 「명령」 이다. 묶음(bundle)과 보내기(send)는 다음 PR 이 더한다.
+//
+// 사용법:
+//     knowledge-candidates.ts add --layer 층 --topic 주제 --fact 사실 [--source 출처] [--repo-doc 경로] [--repo DIR]
+//     knowledge-candidates.ts list [--open] [--repo DIR]
+//     knowledge-candidates.ts set --id ID --status 뺌|넘김 --note 글 [--repo DIR]
+//
+//     add    같은 후보(층, 주제, 종류, 원본 문서가 같은 것)가 보류나 후보면 사실 줄을 더하고, 뺌이면 적지 않고,
+//            없거나 보냄, 넘김뿐이면 새 파일을 만든다. 출처가 비면 보류로 둔다. --repo-doc 은 이 저장소 문서가 원본인 사실이다
+//     list   한 줄에 후보 하나를 `<id>\t<종류>\t<층>\t<상태 칸>\t<주제>` 로 id 순서대로 낸다. --open 이면 보류, 후보, 보냄만 낸다
+//     set    상태를 바꾼다. 보류와 후보와 보냄은 뺌으로, 보냄과 저장소 문서 후보는 넘김으로 바꿀 수 있다. --note 는 이유나 PR 주소다
+//     --repo orch 루트를 찾을 저장소. 기본은 작업 디렉터리다. 워크트리에서 불러도 주 checkout 의 orch 루트에 쌓인다
+//
+// 출력:
+//     KNOWLEDGE-ADDED <id> <상태>              새 파일을 만들었다
+//     KNOWLEDGE-MERGED <id> <상태>             같은 후보에 사실 줄을 더했다
+//     KNOWLEDGE-DROPPED <id> <이유>            이미 뺀 후보와 같다. 적지 않았다
+//     KNOWLEDGE-SECRET <칸> <꼴>               비밀값이나 이메일 꼴이 있다. 적지 않았다. 값은 내지 않는다
+//     KNOWLEDGE-LAYER <값> <허용 목록>          설정 knowledge.layers 밖의 층이다. 적지 않았다
+//     KNOWLEDGE-MISSING <칸>                   층, 주제, 사실 가운데 빈 칸이 있다
+//     KNOWLEDGE-SET <id> <상태 칸>             set 이 바꿨다
+//
+// 종료 코드:
+//     0  했다
+//     1  하지 않았다. 뺀 후보, 비밀값, 층 밖의 값, 후보가 없다, 바꿀 수 없는 상태다
+//     2  사용법 오류. 빠진 칸, 줄바꿈이나 사실 줄 구분자 " | " 가 든 입력
+//
+// 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
+
+import { parseArgs } from 'node:util'
+import { findSecret } from '../core/knowledge-secrets.ts'
+import { textProblem } from '../core/knowledge.ts'
+import { expandArgs } from '../lib/args.ts'
+import { addCandidate, configuredLayers, isOpen, knowledgeDir, scan, setStatus, writerOf } from '../lib/knowledge.ts'
+
+const USAGE = [
+  '사용법: orch knowledge add --layer 층 --topic 주제 --fact 사실 [--source 출처] [--repo-doc 경로] [--repo DIR]',
+  '        orch knowledge list [--open] [--repo DIR]',
+  '        orch knowledge set --id ID --status 뺌|넘김 --note 글 [--repo DIR]',
+  '--fact 에는 특정 조직, 팀, 환경에서만 맞는 절차나 사실 하나를 적고, --source 에는 링크, 메일 제목, 날짜가 적힌 담당자 확인을 적는다.',
+  '출처가 비면 보류로 남고 넘기지 않는다. 비밀값과 이메일 주소는 적지 않는다. 사람 이름 대신 역할을 쓴다.',
+  '이 저장소 문서가 원본인 사실은 --repo-doc 에 그 문서 경로를 준다. 후보는 주 checkout 의 orch 루트에 쌓인다.',
+].join('\n')
+
+const OPTIONS = {
+  layer: { type: 'string' },
+  topic: { type: 'string' },
+  fact: { type: 'string' },
+  source: { type: 'string' },
+  'repo-doc': { type: 'string' },
+  open: { type: 'boolean' },
+  id: { type: 'string' },
+  status: { type: 'string' },
+  note: { type: 'string' },
+  repo: { type: 'string' },
+  help: { type: 'boolean', short: 'h' },
+} as const
+
+type Values = {
+  layer?: string
+  topic?: string
+  fact?: string
+  source?: string
+  'repo-doc'?: string
+  open?: boolean
+  id?: string
+  status?: string
+  note?: string
+  repo?: string
+  help?: boolean
+}
+
+class Usage extends Error {}
+
+function out(line: string): void {
+  process.stdout.write(`${line}\n`)
+}
+
+function warn(line: string): void {
+  process.stderr.write(`knowledge: ${line}\n`)
+}
+
+// 칸 이름과 입력 값. 줄바꿈과 구분자는 사용법 오류다
+function checked(fields: ReadonlyArray<[string, string | undefined]>): void {
+  for (const [name, value] of fields) {
+    if (value === undefined) continue
+    const problem = textProblem(value)
+    if (problem) throw new Usage(`${name} 칸에 ${problem}. 한 줄로 고쳐 적는다`)
+  }
+}
+
+// 비밀값이 든 첫 칸. 값은 내지 않는다
+function secretIn(fields: ReadonlyArray<[string, string | undefined]>): [string, string] | null {
+  for (const [name, value] of fields) {
+    if (value === undefined) continue
+    const found = findSecret(value)
+    if (found) return [name, found]
+  }
+  return null
+}
+
+function add(repo: string, values: Values): number {
+  const required: Array<[string, string | undefined]> = [['층', values.layer], ['주제', values.topic], ['사실', values.fact]]
+  for (const [name, value] of required) {
+    if (value === undefined || value.trim() === '') {
+      out(`KNOWLEDGE-MISSING ${name}`)
+      throw new Usage(`${name} 칸이 비었다`)
+    }
+  }
+  const layer = (values.layer as string).trim()
+  const topic = (values.topic as string).trim()
+  const fact = (values.fact as string).trim()
+  const source = (values.source ?? '').trim()
+  const repoDoc = values['repo-doc']?.trim()
+  if (repoDoc !== undefined && repoDoc === '') throw new Usage('--repo-doc 에는 원본 문서 경로를 준다')
+  const fields: Array<[string, string | undefined]> = [['층', layer], ['주제', topic], ['사실', fact], ['출처', source], ['원본 문서', repoDoc]]
+  checked(fields)
+  const secret = secretIn(fields)
+  if (secret) {
+    out(`KNOWLEDGE-SECRET ${secret[0]} ${secret[1]}`)
+    warn(`${secret[0]} 칸에 비밀값이나 이메일 꼴이 있어 적지 않았다. 그 값을 빼거나 역할로 바꿔 다시 적는다`)
+    return 1
+  }
+  const layers = configuredLayers(repo, warn)
+  if (layers !== null && !layers.includes(layer)) {
+    out(`KNOWLEDGE-LAYER ${layer} ${layers.join(',')}`)
+    warn(`층은 설정 knowledge.layers 가운데 하나다`)
+    return 1
+  }
+  const result = addCandidate(repo, {
+    layer,
+    topic,
+    fact,
+    source,
+    kind: repoDoc === undefined ? '새 사실' : '저장소 문서',
+    repoDoc,
+    from: writerOf(repo),
+  })
+  if (result.action === 'dropped') {
+    out(`KNOWLEDGE-DROPPED ${result.id} ${result.reason}`)
+    return 1
+  }
+  out(`KNOWLEDGE-${result.action === 'added' ? 'ADDED' : 'MERGED'} ${result.id} ${result.status}`)
+  if (result.status === '보류') warn('출처가 없어 보류로 남겼다. 출처를 찾으면 같은 층과 주제로 --source 를 주어 다시 적는다')
+  return 0
+}
+
+function list(repo: string, values: Values): number {
+  const found = scan(knowledgeDir(repo))
+  for (const file of found.broken) warn(`머리를 읽지 못한 파일을 건너뛴다: ${file}`)
+  for (const c of found.candidates) {
+    if (values.open && !isOpen(c)) continue
+    out([c.id, c.values['종류'] ?? '', c.values['층'] ?? '', c.values['상태'] ?? '', c.values['주제'] ?? ''].join('\t'))
+  }
+  return 0
+}
+
+function set(repo: string, values: Values): number {
+  const id = values.id?.trim()
+  if (!id) throw new Usage('--id 를 준다')
+  const status = values.status?.trim()
+  if (status !== '뺌' && status !== '넘김') throw new Usage(`--status 는 뺌이나 넘김이다: ${status ?? ''}`)
+  const note = values.note?.trim()
+  if (!note) throw new Usage('--note 에 이유나 PR 주소를 준다')
+  checked([['메모', note]])
+  const secret = secretIn([['메모', note]])
+  if (secret) {
+    out(`KNOWLEDGE-SECRET ${secret[0]} ${secret[1]}`)
+    return 1
+  }
+  const result = setStatus(repo, id, status, note)
+  if (!result.ok) {
+    warn(result.reason)
+    return 1
+  }
+  out(`KNOWLEDGE-SET ${result.id} ${result.value}`)
+  return 0
+}
+
+function main(argv: string[]): number {
+  let parsed
+  try {
+    parsed = parseArgs({ args: expandArgs(argv, OPTIONS, ['layer', 'topic', 'fact', 'source', 'repo-doc', 'note']), options: OPTIONS, allowPositionals: true })
+  } catch (e) {
+    process.stderr.write(`${USAGE}\nknowledge: ${(e as Error).message}\n`)
+    return 2
+  }
+  const values = parsed.values as Values
+  if (values.help) {
+    out(USAGE)
+    return 0
+  }
+  const [command, ...rest] = parsed.positionals
+  if (!['add', 'list', 'set'].includes(command ?? '') || rest.length > 0) {
+    process.stderr.write(`${USAGE}\nknowledge: 명령은 add, list, set 가운데 하나다\n`)
+    return 2
+  }
+  const repo = values.repo ?? process.cwd()
+  try {
+    if (command === 'add') return add(repo, values)
+    if (command === 'list') return list(repo, values)
+    return set(repo, values)
+  } catch (e) {
+    if (e instanceof Usage) {
+      process.stderr.write(`${USAGE}\nknowledge: ${e.message}\n`)
+      return 2
+    }
+    throw e
+  }
+}
+
+process.exitCode = main(process.argv.slice(2))
