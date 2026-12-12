@@ -602,10 +602,14 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
     say(`HANDOFF-WAIT ${m.id} GitHub ${m.branch} 의 끝(${remote?.slice(0, 7) ?? '없음'})이 인계한 커밋(${m.commit.slice(0, 7)})과 다르다. 보낸 맥에 확인한다`)
     return 'retry'
   }
+  // 이 맥이 넘겼던 이슈가 돌아왔다. 받은 기록에 적고 넘김 장부의 그 줄을 끝낸다(되돌아온 기능은 상한에서 뺀다)
+  const sentBefore = readRecords(env.repo).filter((r) => r.role === 'send' && r.state !== 'preparing' && issueKey(r.issue) === issueKey(m.issue))
   const items = readBoard(env.board) as Array<Record<string, unknown>>
   const existing = items.find((row) => row.issue === m.issue)
   if (existing) {
-    if (existing.handoff && existing.handoff !== m.id) {
+    // 원본 항목에 남은 표시가 이 맥이 보낸 인계면 되돌림이다. 회신을 처리하기 전에 되돌아와도 받는다
+    const ownSend = sentBefore.some((r) => r.id === existing.handoff)
+    if (existing.handoff && existing.handoff !== m.id && !ownSend) {
       say(`HANDOFF-WAIT ${existing.id} 같은 이슈의 다른 인계(${existing.handoff})가 진행 중이라 받지 않았다. 코디네이터가 확인한다`)
       return 'retry'
     }
@@ -616,8 +620,14 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
     }
   }
   const itemId = existing ? String(existing.id) : freeItemId(env, `issue-${issue.number}`)
-  // 이 맥이 넘겼던 이슈가 돌아왔다. 받은 기록에 적고 넘김 장부의 그 줄을 끝낸다(되돌아온 기능은 상한에서 뺀다)
-  const sentBefore = readRecords(env.repo).filter((r) => r.role === 'send' && r.state !== 'preparing' && issueKey(r.issue) === issueKey(m.issue))
+  // 끝나지 않은 보낸 인계는 되돌아와 끝난 것으로 닫는다. 늦게 온 회신은 끝난 기록이라 원본 항목을 내리지 않는다.
+  // 받은 기록보다 먼저 닫아도 다시 부르면 같은 보낸 기록으로 되돌림을 알아본다
+  for (const sent of sentBefore) {
+    if (sent.state === 'done') continue
+    sent.state = 'done'
+    sent.note = `인계 ${m.id} 로 되돌아왔다`
+    writeRecord(env.repo, sent)
+  }
   record = { version: 1, id: m.id, role: 'receive', state: 'registered', issue: m.issue, issueSource: m.issueSource, item: itemId, peer: env.peer, branch: m.branch, commit: m.commit, summary: m.summary, messages: [messageId], ...(sentBefore.length > 0 ? { returned: true } : {}), updatedAt: '' }
   // 보드 항목을 먼저 올린 뒤 기록을 남긴다. 항목 없이 기록만 남아 맡음까지 가는 일을 막는다
   ensureItem(env, record)
