@@ -124,6 +124,8 @@
 - 날짜는 `nightDate(now)` 다. `Asia/Seoul` 시각이 06시 전이면 전날이다. 머신의 시간대와 상관없다.
 - 처리할 기록은 날짜가 `nightDate(now)` 보다 이른 기록이다. 오늘 날짜의 기록은 다음 날 06시 뒤에 처리한다.
 - `orch night add --section decided|handled|ask --text <한 줄>` 이 시각을 붙여 추가한다. 줄바꿈이 든 글은 거절한다.
+- 사람 없는 원격 인스턴스(`machine.unattended`)에서는 `night add` 가 `NIGHT-UNATTENDED` 를 내며 1 로 끝나고, `night check` 와 `night morning` 은 같은 줄만 내고 0 으로 끝난다. 훅, 루프 단계, doctor 줄도 아무것도 하지 않는다(스펙 DECISION23, [원격 인스턴스 분배 설계](../instance-distribution/design.md) DECISION29).
+- `orch night check` 는 기록 폴더의 모든 기록을 읽어 `NIGHT-OK <날짜>` 나 `NIGHT-BROKEN <경로> <이유>` 를 내고, 깨진 기록이 있으면 1 로 끝난다.
 
 ### 아침 처리와 진행 표시
 
@@ -194,7 +196,7 @@
 ## 다른 기능과 겹치는 곳
 
 - 지식 후보(`knowledge-candidates`, 결정 대기)는 하루 한 번 알림을 아침 처리와 같은 때와 같은 06시 경계로 두려 한다. `lib/night-log.ts` 의 `nightDate` 와 처리할 날짜 판정을 공유 함수로 내보낸다. 그 기능이 아침 보고에 묶음을 더하려면 `night morning` 출력에 줄을 더하는 쪽으로 합치고, 같은 훅을 하나 더 만들지 않는다. 코디네이터에게 알린다.
-- 원격 인스턴스 분배(`instance-distribution`, 사람 없는 원격 인스턴스 PR)는 원격 인스턴스의 결정 질문을 맥 코디네이터로 보내고 맥 보드에 카드를 올린다. 사람 없는 원격 인스턴스의 코디네이터가 밤사이 기록을 남기면 그 인스턴스의 `night morning` 이 자기 보드에 카드를 올리게 되어 그 스펙의 질문 길과 어긋난다. 이 설계는 원격 인스턴스 쪽 동작을 정하지 않고, 그 기능의 기술 설계가 `night morning` 의 물을 것을 질문 전달로 보낼지 정한다. 코디네이터에게 알린다.
+- 원격 인스턴스 분배(`instance-distribution`, 사람 없는 원격 인스턴스 PR)는 원격 인스턴스의 결정 질문을 맥 코디네이터로 보내고 맥 보드에 카드를 올린다. 그 기능의 설계 DECISION29 대로 사람 없는 원격 인스턴스는 밤사이 기록을 쓰지 않고, 이 기능의 명령, 훅, 루프 단계, doctor 줄이 `machine.unattended` 를 보고 멈춘다. 물을 것은 `orch relay ask` 로 맥에 바로 보낸다.
 
 ## 결정
 

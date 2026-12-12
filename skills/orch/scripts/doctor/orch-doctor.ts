@@ -219,6 +219,8 @@
 //     SKIP-WORKERS <이유>                         worker 판정을 하지 못했다
 //     KEPT-LOST <경로> <dispatch> <끊긴 시각>      끊긴 worker 로 남긴 워크트리가 하루 넘게 있다(위 「남긴 끊긴 worker 판정」). 다음 줄에 직접 정리 명령이 온다
 //     DISTRIBUTE-CONFIG <이유>                   분배를 켠 저장소인데 분배 설정이나 경계 설정이 틀려 넘기지 못한다. 종료 코드에는 영향이 없다
+//     NIGHT-LOG <날짜,...>                       처리하지 않은 밤사이 기록이 있다. 다음 줄에 orch night morning 이 온다. 사람 없는 원격 인스턴스는 내지 않는다. 종료 코드에는 영향이 없다
+//     NIGHT-BROKEN <경로> <이유>                 꼴이 깨졌거나 읽지 못한 처리할 밤사이 기록. 고친 뒤 orch night morning 을 돌린다. 종료 코드에는 영향이 없다
 //     UNATTENDED                                 머신 설정 machine.unattended 가 참이다. 이 세션의 코디네이터는 references/unattended.md 를 따른다. 종료 코드에는 영향이 없다
 //     UNATTENDED-NO-WORDS <경로>                 사람 없는 인스턴스인데 비공개 낱말 목록이 없다. 되돌림(--return)의 push 와 인계 요약, 이슈 만들기를 하지 않는다. 종료 코드에는 영향이 없다
 //     PEER-DEVICE-UNKNOWN <장치 이름>            이 저장소에 환경으로 알아보는 상대(머신 정책 match: "environment")가 있는데, --run 의 받은편지함에 머신 정책의 어느 상대
@@ -246,7 +248,7 @@
 // 짧은 출력(진입점의 orch doctor, lib/output.ts): 판정 줄과 그 뒤 들여 쓴 고칠 줄(고칠 명령, 새 꼴, 명령)만 낸다. `  안내:` 줄은 --full 이다.
 //
 // 종료 코드:
-//     0  STALE, MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, LEGACY-REVIEW-KEY, DRAFT-CI-RETIRED, RETIRED-TEXT, HANDOFF-RETIRED, PRIVATE-WORDS-MISSING, DISTRIBUTE-CONFIG, DISTRIBUTE-INSTANCE-SKIPPED, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, QUEUE-STUCK, BOARD-FEATURE-MISSING, STUDY-OPEN, ORCA-SHAPE, CODEX-OUTDATED, CODEX-HOOK-TRUST-ARG-MISSING, HOOK-*(HOOK-FAIL 포함), CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER 줄은 있을 수 있다)
+//     0  STALE, MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, LEGACY-REVIEW-KEY, DRAFT-CI-RETIRED, RETIRED-TEXT, HANDOFF-RETIRED, PRIVATE-WORDS-MISSING, DISTRIBUTE-CONFIG, DISTRIBUTE-INSTANCE-SKIPPED, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, QUEUE-STUCK, BOARD-FEATURE-MISSING, STUDY-OPEN, NIGHT-LOG, NIGHT-BROKEN, ORCA-SHAPE, CODEX-OUTDATED, CODEX-HOOK-TRUST-ARG-MISSING, HOOK-*(HOOK-FAIL 포함), CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER 줄은 있을 수 있다)
 //     1  STALE, MISSING, UNANSWERED 나 INVALID-CONFIG 가 있다
 //     2  사용법 오류
 //
@@ -268,6 +270,7 @@ import { isFeedbackReviewer, RETIRED_DRAFT_CI_EVENTS } from '../core/config.ts'
 import { isObject } from '../core/json.ts'
 import { machineProblems } from '../core/machine-config.ts'
 import { machineConfigPath, unattended } from '../lib/machine-config.ts'
+import { dueRecords, nightDir } from '../lib/night-log.ts'
 import { LEGACY_REVIEW_KEYS } from '../core/auto-merge.ts'
 import { remoteSettings } from '../core/remote.ts'
 import { sshHostname } from '../slot/remote-run.ts'
@@ -902,6 +905,16 @@ export function checkQueueStuck(
   })
 }
 
+// 처리하지 않은 밤사이 기록(lib/night-log.ts). 훅이 없는 에이전트도 시작 점검에서 아침 처리를 하게 한다(설계 DECISION6)
+export function nightLogLines(repo: string, now = new Date()): string[] {
+  if (unattended() || !existsSync(nightDir(repo))) return []
+  const due = dueRecords(repo, now)
+  return [
+    ...(due.ok.length ? [`NIGHT-LOG ${due.ok.map((r) => r.date).join(',')}`, `  ${orchWord()} night morning`] : []),
+    ...due.broken.map((b) => `NIGHT-BROKEN ${b.path} ${b.reason}`),
+  ]
+}
+
 function checkStudy(repo: string): string[] {
   const dir = pathOf('study', repo)
   const found = scanStudy(dir)
@@ -1302,7 +1315,7 @@ async function executeMain(argv: string[]): Promise<number> {
   const { lines: installLines } = checkInstallPaths(configDir)
   const { schema, problem: schemaProblem } = await loadSchema()
   const config = readConfigFile(repo)
-  const repoLines = [...(schemaProblem ? [`CLI-DEPS-MISSING ${schemaProblem}`] : []), ...checkRepo(repo, schema, config), ...shellSshAgentLines(), ...mainDoctorLines(repo), ...privateWordsLines(repo), ...machineConfigLines(), ...distributeLines(repo), ...unattendedLines(), ...peerDeviceLines(repo, runId), ...checkFeedback(repo, config.value), ...checkQueueStuck(repo), ...checkStudy(repo), ...checkCalls(repo), ...fragmentDoctorLines(fragmentDir)]
+  const repoLines = [...(schemaProblem ? [`CLI-DEPS-MISSING ${schemaProblem}`] : []), ...checkRepo(repo, schema, config), ...shellSshAgentLines(), ...mainDoctorLines(repo), ...privateWordsLines(repo), ...machineConfigLines(), ...distributeLines(repo), ...unattendedLines(), ...peerDeviceLines(repo, runId), ...checkFeedback(repo, config.value), ...checkQueueStuck(repo), ...checkStudy(repo), ...nightLogLines(repo), ...checkCalls(repo), ...fragmentDoctorLines(fragmentDir)]
   const hookDir = join(pathOf('hooks', repo))
   if (existsSync(hookDir)) {
     for (const name of readdirSync(hookDir)) {

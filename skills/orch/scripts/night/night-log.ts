@@ -1,0 +1,297 @@
+// 밤사이 기록을 쓰고(add), 검사하고(check), 아침에 처리한다(morning).
+// 설계: docs/features/orch-folder-roles/design.md 「밤사이 기록 꼴」, 「아침 처리와 진행 표시」. 날짜 경계, 꼴, 진행 표시는 lib/night-log.ts 가 소유한다.
+// 절차: references/night-log.md.
+//
+// 사용법:
+//   orch night add --section decided|handled|ask --text <한 줄>   오늘 기록(nightDate)에 한국 시각을 붙여 덧붙인다
+//   orch night check                                             모든 기록의 꼴을 검사한다
+//   orch night morning                                           처리할 기록을 날짜 순으로 처리한다. 메인 코디네이터만 부른다(guardWrite)
+//   공통 [--repo DIR] [--run <Run>]. morning 의 카드는 --run 에 올린다(orch 실행기가 지금 Run 을 붙인다).
+//
+// 사람 없는 원격 인스턴스(machine.unattended)는 밤사이 기록을 쓰지 않는다(instance-distribution 설계 DECISION29).
+//   add 는 NIGHT-UNATTENDED 를 내며 1 로 끝나고, check 와 morning 은 NIGHT-UNATTENDED 만 내고 0 으로 끝난다.
+//
+// morning 차례(설계 「아침 처리와 진행 표시」). 진행 표시 잠금 안에서 한다:
+//   1. 처리할 기록을 날짜 순으로 읽는다. 깨진 기록은 NIGHT-BROKEN 을 내고 옮기지 않는다
+//   2. 요약을 보내지 않은 기록을 묶어 미리보기 하나와 카드 night-summary-<해시>(keepOpen)를 올린다. 묶음은 카드보다 먼저 pendingSummary 에 적고,
+//      다시 실행했을 때 pendingSummary 가 있으면 새 기록을 섞지 않고 그 묶음부터 끝낸다. 기록마다 카드 id 를 적은 뒤 NIGHT-REPORT 와 본문을 낸다.
+//      그 뒤 남은 새 기록은 별도 묶음이다. 이 실행 전에 이미 보낸 기록은 NIGHT-REPORTED 만 낸다
+//   3. 물을 것은 항목마다 미리보기와 카드 night-ask-<날짜>-<해시>(keepOpen)를 올리고 진행 표시에 적은 뒤 NIGHT-ASK 를 낸다. 이미 올린 항목은 NIGHT-ASKED
+//   4. 요약과 물을 것이 모두 올라간 기록을 <휴지통>/night-log/ 로 옮기고 진행 표시에서 그 날짜를 지운 뒤 NIGHT-DONE 을 낸다
+//   미리보기는 <orch>/previews/night-log-<오늘 nightDate>/ 에 둔다. 이미 있는 미리보기 파일은 다시 쓰지 않는다.
+//
+// 짧은 출력:
+//   NIGHT-ADDED <날짜> <절> <경로>
+//   NIGHT-OK <날짜>                         check 가 읽은 기록
+//   NIGHT-BROKEN <경로> <이유>              꼴이 깨졌거나 읽지 못한 기록. 옮기지 않는다
+//   NIGHT-REPORT <미리보기 경로>            다음 줄부터 두 칸 들여 쓴 요약 본문. 코디네이터가 채팅에서 요약해 보고한다
+//   NIGHT-REPORTED <날짜>                   요약을 이미 보낸 기록
+//   NIGHT-ASK <카드 id> <글>                새로 올린 질문 카드. 코디네이터가 결정 블록으로 묻는다
+//   NIGHT-ASKED <카드 id>                   이미 올린 질문 카드
+//   NIGHT-DONE <날짜> <옮긴 경로>
+//   NIGHT-NONE                              처리할 기록이 없다
+//   NIGHT-UNATTENDED <안내>
+// 종료 코드: 0 성공, 1 거절(깨진 기록에 add, check 가 깨진 기록을 찾음, 사람 없는 인스턴스의 add, Run 없음, 메인 아님), 2 사용법 오류.
+
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { applyAdd, type AddInput } from '../core/approvals.ts'
+import { previewSha, updateApprovals } from '../lib/approvals.ts'
+import { unattended } from '../lib/machine-config.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import {
+  askCardId, askKey, dueRecords, emptyRecord, itemLine, listRecords, nightDate, nightTime, parseRecord, readRecordFile, recordPath, renderRecord,
+  SECTION_ORDER, SECTIONS, summaryCardId, withProgress, type NightRecord, type Section,
+} from '../lib/night-log.ts'
+import { pathOf } from '../lib/paths.ts'
+import { cleanupTrashDir, moveToTrash } from '../lib/spec.ts'
+
+const USAGE = [
+  '사용법: orch night add --section decided|handled|ask --text <한 줄>',
+  '        orch night check',
+  '        orch night morning',
+].join('\n')
+
+export const UNATTENDED_NOTICE = 'NIGHT-UNATTENDED 사람 없는 인스턴스는 밤사이 기록을 쓰지 않는다. 물을 것은 orch relay ask 로 맥에 전한다'
+const SUMMARY_THEN = '읽음 표시만 한다'
+const ASK_THEN = '고른 답으로 미뤄 둔 일을 이어 간다'
+
+const OPTIONS = {
+  ...MAIN_GUARD_OPTIONS,
+  section: { type: 'string' }, text: { type: 'string' },
+  repo: { type: 'string' }, run: { type: 'string' }, help: { type: 'boolean', short: 'h' },
+} as const
+
+class Usage extends Error {}
+
+function writeAtomic(file: string, body: string): void {
+  mkdirSync(dirname(file), { recursive: true })
+  const tmp = `${file}.${process.pid}.tmp`
+  writeFileSync(tmp, body)
+  renameSync(tmp, file)
+}
+
+export function addEntry(repo: string, section: Section, text: string, now = new Date()): { code: number; line: string } {
+  return withProgress(repo, () => {
+    const date = nightDate(now)
+    const file = recordPath(repo, date)
+    let record: NightRecord = emptyRecord(date)
+    if (existsSync(file)) {
+      const parsed = parseRecord(readFileSync(file, 'utf8'), date)
+      if (!parsed.ok) return { code: 1, line: `NIGHT-BROKEN ${file} ${parsed.reason}` }
+      record = parsed.record
+    }
+    record[section].push({ time: nightTime(now), text })
+    writeAtomic(file, renderRecord(record))
+    return { code: 0, line: `NIGHT-ADDED ${date} ${section} ${file}` }
+  })
+}
+
+export type MorningOptions = {
+  run: string
+  now?: Date
+  // 휴지통 폴더. 없으면 cleanupTrashDir()/night-log 다
+  trash?: string
+  out?: (line: string) => void
+  // 테스트가 카드 추가 직후 끊김을 넣는 자리
+  afterCard?: (id: string) => void
+}
+
+function summaryBody(records: NightRecord[]): string {
+  const out = ['# 밤사이 기록 요약', '', '이 카드는 읽음 표시만 한다. 아침에 물을 것은 항목마다 따로 카드로 올렸다.', '']
+  for (const record of records) {
+    out.push(`## ${record.date}`, '')
+    for (const section of SECTION_ORDER) {
+      out.push(`### ${SECTIONS[section]}`, '')
+      if (!record[section].length) out.push('- 없음')
+      for (const item of record[section]) out.push(`- ${itemLine(item)}`)
+      out.push('')
+    }
+  }
+  return out.join('\n')
+}
+
+function askBody(date: string, line: string): string {
+  return [`# 아침에 물을 것 (${date} ${line.slice(0, 5)})`, '', line.slice(6), '', `밤사이 기록 ${date} 의 항목이다. 고른 답으로 미뤄 둔 일을 이어 간다.`, ''].join('\n')
+}
+
+function short(text: string, max = 40): string {
+  return text.length > max ? `${text.slice(0, max)}…` : text
+}
+
+function writePreview(file: string, body: string): void {
+  if (!existsSync(file)) writeAtomic(file, body)
+}
+
+function addCard(repo: string, id: string, title: string, preview: string, run: string, then: string): void {
+  const sha = previewSha(preview)
+  if (!sha) throw new Error(`미리보기 파일을 읽지 못했다: ${preview}`)
+  const input: AddInput = {
+    id, title, kind: 'spec', run, terminal: process.env.ORCA_TERMINAL_HANDLE || null, preview: { path: preview, sha256: sha },
+    item: null, step: null, then, real: null, command: null, links: [], keepOpen: true,
+  }
+  const added = updateApprovals(repo, (file, now) => { const result = applyAdd(file, input, now); return { file: result.file, result } }, { recoverBroken: true })
+  if ('error' in added) throw new Error(`카드를 올리지 못했다: ${id}`)
+}
+
+export function morning(repo: string, opts: MorningOptions): number {
+  const now = opts.now ?? new Date()
+  const out = opts.out ?? ((line: string) => console.log(line))
+  const trash = opts.trash ?? join(cleanupTrashDir(), 'night-log')
+  const previews = join(pathOf('previews', repo), `night-log-${nightDate(now)}`)
+  return withProgress(repo, (io) => {
+    const progress = io.read()
+    const due = dueRecords(repo, now)
+    for (const broken of due.broken) out(`NIGHT-BROKEN ${broken.path} ${broken.reason}`)
+    if (!due.ok.length) {
+      if (!due.broken.length) out('NIGHT-NONE')
+      return 0
+    }
+    // 파일이 없어진 날짜의 진행 표시는 지운다
+    const present = new Set(listRecords(repo).map((f) => f.date))
+    for (const date of Object.keys(progress.records)) if (!present.has(date)) delete progress.records[date]
+    const byDate = new Map(due.ok.map((r) => [r.date, r]))
+    const reportedBefore = due.ok.filter((r) => progress.records[r.date]?.summary).map((r) => r.date)
+
+    // 2. 요약 묶음
+    for (;;) {
+      let batch: { dates: string[]; card: string }
+      if (progress.pendingSummary) {
+        batch = { dates: progress.pendingSummary.dates.filter((d) => byDate.has(d)), card: progress.pendingSummary.card }
+        if (!batch.dates.length) {
+          progress.pendingSummary = null
+          io.write(progress)
+          continue
+        }
+      } else {
+        const dates = due.ok.filter((r) => !progress.records[r.date]?.summary).map((r) => r.date)
+        if (!dates.length) break
+        batch = { dates, card: summaryCardId(dates) }
+        progress.pendingSummary = batch
+        io.write(progress)
+      }
+      const records = batch.dates.map((d) => byDate.get(d)!)
+      const body = summaryBody(records)
+      const preview = join(previews, `summary-${batch.card.slice('night-summary-'.length)}.md`)
+      writePreview(preview, body)
+      addCard(repo, batch.card, `밤사이 기록 요약 ${batch.dates.join(', ')}`, preview, opts.run, SUMMARY_THEN)
+      opts.afterCard?.(batch.card)
+      for (const date of batch.dates) progress.records[date] = { summary: batch.card, asks: progress.records[date]?.asks ?? {} }
+      progress.pendingSummary = null
+      io.write(progress)
+      out(`NIGHT-REPORT ${preview}`)
+      for (const line of body.split('\n')) out(line ? `  ${line}` : '')
+    }
+    for (const date of reportedBefore) out(`NIGHT-REPORTED ${date}`)
+
+    // 3. 물을 것
+    for (const record of due.ok) {
+      const state = (progress.records[record.date] ??= { summary: null, asks: {} })
+      for (const item of record.ask) {
+        const key = askKey(item)
+        const card = askCardId(record.date, item)
+        if (state.asks[key]) {
+          out(`NIGHT-ASKED ${state.asks[key]}`)
+          continue
+        }
+        const preview = join(previews, `ask-${record.date}-${key}.md`)
+        writePreview(preview, askBody(record.date, itemLine(item)))
+        addCard(repo, card, `아침에 물을 것: ${short(item.text)}`, preview, opts.run, ASK_THEN)
+        opts.afterCard?.(card)
+        state.asks[key] = card
+        io.write(progress)
+        out(`NIGHT-ASK ${card} ${item.text}`)
+      }
+    }
+
+    // 4. 다 올린 기록 옮기기
+    for (const record of due.ok) {
+      const state = progress.records[record.date]
+      if (!state?.summary || !record.ask.every((item) => state.asks[askKey(item)])) continue
+      const moved = moveToTrash(record.path, trash)
+      delete progress.records[record.date]
+      io.write(progress)
+      out(`NIGHT-DONE ${record.date} ${moved}`)
+    }
+    return 0
+  })
+}
+
+export function check(repo: string, out: (line: string) => void = (line) => console.log(line)): number {
+  let broken = 0
+  for (const file of listRecords(repo)) {
+    const read = readRecordFile(file)
+    if ('reason' in read) {
+      broken += 1
+      out(`NIGHT-BROKEN ${read.path} ${read.reason}`)
+    } else out(`NIGHT-OK ${read.date}`)
+  }
+  return broken ? 1 : 0
+}
+
+export function main(argv: string[]): number {
+  let parsed
+  try {
+    parsed = parseArgs({ args: argv, allowPositionals: true, options: OPTIONS })
+  } catch (e) {
+    console.error(`${(e as Error).message}\n${USAGE}`)
+    return 2
+  }
+  const { values, positionals } = parsed
+  if (values.help) {
+    console.log(USAGE)
+    return 0
+  }
+  const [verb, ...rest] = positionals
+  const repo = resolve(values.repo ?? '.')
+  try {
+    if (rest.length) throw new Usage(`인자가 너무 많다: ${rest.join(' ')}`)
+    if (verb === 'add') {
+      const section = values.section as Section | undefined
+      if (!section || !Object.hasOwn(SECTIONS, section)) throw new Usage('--section 은 decided, handled, ask 가운데 하나다')
+      const text = values.text?.trim() ?? ''
+      if (!text) throw new Usage('--text 가 비었다')
+      if (/[\r\n]/.test(text)) throw new Usage('--text 는 한 줄이다. 줄바꿈 없이 쓴다')
+      if (unattended()) {
+        console.log(UNATTENDED_NOTICE)
+        return 1
+      }
+      const result = addEntry(repo, section, text)
+      console.log(result.line)
+      return result.code
+    }
+    if (verb === 'check' || verb === 'morning') {
+      if (values.section !== undefined || values.text !== undefined) throw new Usage(`${verb} 은 --section, --text 를 받지 않는다`)
+      if (unattended()) {
+        console.log(UNATTENDED_NOTICE)
+        return 0
+      }
+      if (verb === 'check') return check(repo)
+      const run = values.run?.trim()
+      if (!run) {
+        console.error('지금 Run 을 찾지 못했다. --run 을 준다')
+        return 1
+      }
+      const guard = guardWrite(repo, 'night morning', values['not-main'])
+      if (guard.code !== 0) return guard.code
+      return morning(repo, { run })
+    }
+    throw new Usage(`모르는 동사다: ${verb ?? '(없음)'}`)
+  } catch (e) {
+    if (e instanceof Usage) {
+      console.error(`${e.message}\n${USAGE}`)
+      return 2
+    }
+    throw e
+  }
+}
+
+if (import.meta.main) {
+  try {
+    process.exitCode = main(process.argv.slice(2))
+  } catch (e) {
+    console.error((e as Error).message)
+    process.exitCode = 1
+  }
+}

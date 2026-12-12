@@ -251,6 +251,7 @@ orch 의 파일은 주 checkout 의 `.orch/` 아래에 둔다. 워크트리에�
 | `study/` | 일하다 생긴 공부 후보. 후보마다 `<slug>.md` 하나다. 모으고 글 쓰기로 넘기는 법은 [`study-candidates.md`](study-candidates.md) |
 | `knowledge/` | 맥락 문서 저장소로 넘길 지식 후보. 후보마다 `<적은 날>-<해시>.md` 하나다. 명령이 지우지 않는다. 적는 법은 [`knowledge-candidates.md`](knowledge-candidates.md) |
 | `previews/` | 사용자가 볼 미리보기(승인 카드, content-preview 본문, `/report` 보고서). 지우는 때는 아래 「작업 산출물의 자리와 지우는 때」 |
+| `night-log/` | 밤사이 기록. 날짜마다 `<YYYY-MM-DD>.md` 하나다. 쓰는 법과 아침 처리는 [`night-log.md`](night-log.md) |
 
 ### 작업 산출물의 자리와 지우는 때
 
@@ -265,6 +266,7 @@ orch 의 파일은 주 checkout 의 `.orch/` 아래에 둔다. 워크트리에�
 | `previews/` | 사용자가 볼 미리보기(승인 카드와 결정 질문 사본, content-preview 본문, `/report` 보고서) | 승인 카드는 `previews/<보드 항목 id>/`, 그 밖에는 자유 | 정기 정리와 `orch cleanup handoff` 가 같은 판정(`scripts/lib/folder-retention.ts` 의 `previewCandidates`)으로 Run 과 상관없이 옮긴다. 카드가 그 폴더 안을 가리키면, 그 카드가 모두 쓰였거나(확인 통과) 거둬졌거나 다른 카드로 바뀌고 30분이 지난 뒤 옮긴다. 승인 버튼이나 고쳐 달라 버튼이 눌린 뒤 확인 단계를 거치지 않은 카드는 눌린 지 `cleanup.folder_days`(기본 3)일이 지나면 닫힌 카드로 보아 30분 대기 없이 옮기고, 카드도 닫는다(`cancelled`, 이유 `expired`). 지키는 카드가 없는 미리보기는 마지막으로 바뀐 뒤 `cleanup.folder_days`(기본 3)일이 지나면 옮긴다. 열린 카드와 기한 안의 카드가 가리키는 이름, `previews/.keep` 의 이름, 끝나지 않은 보드 항목(done 이 아닌 항목)의 id 와 같거나 `<id>-`, `<id>.`, `<id>_` 로 시작하는 이름은 남긴다. 보드 파일 본문에 이름이 적힌 것만으로는 지키지 않는다. 승인 파일을 읽지 못하면 남긴다. 보드 파일을 읽지 못하면 폴더는 남기고 기한이 지난 눌린 카드는 닫는다. 카드 기한은 `folder_days` 가 1보다 작아도 1일이다 |
 | `data/` | 여러 날 다시 돌리는 검증 도구와 그 기준값(모델 비교 자료 포함) | `data/<보드 항목 id>/` | 보드에 그 이름의 항목이 없고(`orch board del`, `del --done` 포함) `cleanup.handoff_days` 일 넘게 바뀌지 않았을 때. 보드 항목 id 가 아닌 이름의 폴더도 같다. 폴더가 아닌 파일은 `cleanup.handoff_days` 일 뒤 |
 | `knowledge/` | 맥락 문서 저장소로 넘길 지식 후보. `orch knowledge add` 만 쓴다([`knowledge-candidates.md`](knowledge-candidates.md)) | `<적은 날>-<해시 8자>.md` | 명령도 정기 정리도 지우지 않는다. 넘김이나 뺌으로 닫혀도 같은 주제 판정에 쓰여 남긴다 |
+| `night-log/` | 밤사이 기록. `orch night add` 만 쓴다([`night-log.md`](night-log.md)) | `<YYYY-MM-DD>.md`. 날짜는 한국 시간 06시로 나눈다 | `orch night morning` 이 요약과 물을 것을 모두 카드로 올린 뒤 휴지통으로 옮긴다. 처리 전 기록과 읽지 못한 기록은 정기 정리도 `orch cleanup handoff` 도 옮기지 않는다. 아침 처리 카드의 미리보기는 `previews/night-log-<처리한 날짜>/` 에 두고 위 `previews/` 규칙으로 옮긴다 |
 | `queue/` | 머지 큐와 마무리 출력(`finish-<PR>.out`, `.pid`) | 지금 이름 규칙 | 든 PR 이 모두 머지되거나 닫히고 그 큐나 마무리가 끝났으면 `cleanup.queue_days`(기본 1)일 뒤. 열린 PR 과 실행 중인 것은 남긴다 |
 | `state/` | 상주 루프와 정리가 기억하는 것 | 지금 이름 규칙 | 띄우기 기록, 마무리 표시, GitHub 조회 로그만 기한 뒤. 대상과 기한은 [정리](cleanup.md#정리)의 보존 기한 표 |
 | `specs/` | 지시서와 `spec-common.md`, 지시서에 딸린 코디네이터 입력 | 지금 이름 규칙. 입력은 `specs/<지시서 이름>/`(파일 이름에서 `.md` 와 앞의 `spec-` 를 뗀 이름) | 워크트리 정리 때. 입력 폴더는 그 지시서를 옮길 때 함께 옮긴다. 워크트리 없이 남은 지시서는 PR 이 모두 머지됐으면 바로, 열린 PR, 살아 있는 worker, 대기 중인 배포 뒤 확인 어디에도 속하지 않으면 `cleanup.specs_days`(기본 3)일 뒤. `spec-common.md` 는 남긴다 |
