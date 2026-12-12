@@ -66,13 +66,18 @@ console.log('로컬 정리 완료')`)
   assert.deepEqual(views().slice(-2), ['1', '2'])
 })
 
-test('같은 GitHub 호스트의 전송 실패가 번갈아도 장애와 회복을 한 번씩 알린다', () => {
+test('같은 GitHub 호스트의 전송 실패가 번갈아도 장애와 회복을 한 번씩 DIGEST 로 모은다', () => {
   config({ pipeline: { authors: ['me'] } })
-  const calls = () => jsonl(join(tmp, 'orca-calls.jsonl')).flatMap((args) => {
+  const sent = () => jsonl(join(tmp, 'orca-calls.jsonl')).flatMap((args) => {
     if (!Array.isArray(args) || !args.includes('send')) return []
     const title = String(args[args.indexOf('--subject') + 1])
-    return /^(NETWORK-|WATCH-ERROR|DIGEST)/.test(title) ? [title.split(' ')[0]] : []
+    return /^(NETWORK-|WATCH-ERROR)/.test(title) ? [title.split(' ')[0]] : []
   })
+  const file = orchFile('state', 'notice-digest', 'r.json')
+  const calls = () => {
+    assert.deepEqual(sent(), [], '연결 장애와 회복은 코디네이터를 깨우지 않는다')
+    return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')).items as { kind: string }[]).map(item => item.kind).filter(kind => kind.startsWith('NETWORK-')) : []
+  }
   const tick = (n: number) => {
     const result = loop(['--run', 'r', '--tick', '--tick-number', String(n)])
     assert.equal(result.code, 0, result.stdout + result.stderr)

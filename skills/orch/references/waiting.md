@@ -55,12 +55,12 @@ UNANSWERED 는 600초 넘게 남은 기술 질문 id 묶음이다. 같은 묶음
 
 | 방식 | kind |
 |---|---|
-| 바로 | STEP-READY, WAIT-EVENT(사건 대기 줄이 풀렸다. 그 항목의 다음 단계를 본다), WAIT-EVENT-ERROR(사건 확인이 실패했다. 같은 줄의 같은 실패는 한 번만), CI-FAILED, QUEUE-CONFLICT, CONFLICT-*, WORKER-LOST, UNANSWERED, WORKER-STALLED, WORKER-IDLE(idle 은 다음 단계를 이어서 하라는 말을 한 번 보낸 뒤에도 그대로일 때. exited 는 바로. 답하지 않은 질문이 있으면 그 말을 보내지 않는다), DONE-SUSPECT, DONE-RETURNED(머지 전 완료 보고를 worker 에게 되돌렸다는 알림. 코디네이터는 그 worker 를 완료로 보지 않는다), LOOP-DEAD 류, LOOP-UPDATED, LOOP-UPDATE-FAIL, DECISION-PENDING, HEAVY-SLOT-HELD, FINISH-MISSING, BOARD-UNMATCHED, QUEUE-DROPPED(머지 큐가 뺀 PR 번호와 이유. 같은 PR 의 같은 이유는 한 번만), TEST-TIMES-SLOW(느린 테스트 보드 항목 `test-speed-slow` 를 만들거나 다시 열었다. 항목의 다음 단계를 정한다). 표에 없는 kind 도 바로 보낸다 |
-| 모음 | WATCH-ERROR, LEGACY-NOTICE, STAGE-STALLED, LOOP-RESTARTED, TEST-TIMES-WEEKLY(주 1회 느린 테스트 상위 10개와 마지막 로컬 전체 실행. 사용자에게 보드와 함께 보인다) |
+| 바로 | STEP-READY, WAIT-EVENT(사건 대기 줄이 풀렸다. 그 항목의 다음 단계를 본다), WAIT-EVENT-ERROR(사건 확인이 실패했다. 같은 줄의 같은 실패는 한 번만), CI-FAILED, QUEUE-CONFLICT, CONFLICT-*, WORKER-LOST, UNANSWERED, WORKER-STALLED, WORKER-IDLE(idle 은 다음 단계를 이어서 하라는 말을 한 번 보낸 뒤에도 그대로일 때. exited 는 바로. 답하지 않은 질문이 있으면 그 말을 보내지 않는다), DONE-SUSPECT, DONE-RETURNED(머지 전 완료 보고를 worker 에게 되돌렸다는 알림. 코디네이터는 그 worker 를 완료로 보지 않는다), LOOP-DEAD 류, LOOP-UPDATE-FAIL, DECISION-PENDING, HEAVY-SLOT-HELD, FINISH-MISSING, BOARD-UNMATCHED, QUEUE-DROPPED(머지 큐가 뺀 PR 번호와 이유. 같은 PR 의 같은 이유는 한 번만), TEST-TIMES-SLOW(느린 테스트 보드 항목 `test-speed-slow` 를 만들거나 다시 열었다. 항목의 다음 단계를 정한다). 표에 없는 kind 도 바로 보낸다 |
+| 모음 | WATCH-ERROR, LEGACY-NOTICE, STAGE-STALLED, LOOP-RESTARTED, TEST-TIMES-WEEKLY(주 1회 느린 테스트 상위 10개와 마지막 로컬 전체 실행. 사용자에게 보드와 함께 보인다), LOOP-UPDATED, BOARD-AUTO, LAUNCH-WAIT-STARTED, LAUNCH-WAIT-LONG, LIMIT-CHECK, NETWORK-DOWN, NETWORK-UP |
 
 테스트 시간 알림은 설정 `test_times.workflow` 가 있는 저장소에서만 온다. 지금 기록과 판단은 `orch test-times top`, `orch test-times check` 로 미리 본다. 규칙은 `scripts/lib/test-times.ts` 머리 주석이 소유한다.
-모은 알림은 `state/notice-digest/<Run>.json` 에 쌓고 `pipeline.digest_sec`(기본 1800초)마다 DIGEST 하나로 보낸다. 모을 것이 없으면 보내지 않는다. 같은 이유의 WATCH-ERROR 가 연속 세 번째 틱이면 바로 한 번 보낸다. 부모의 틱 실패(`tick`)도 같고, 본문 앞에 저장소 루트 폴더 이름을 쓰며 원인 줄을 담는다.
-GitHub 연결 장애는 주 Run 에 호스트별로 `NETWORK-DOWN <호스트>` 를 바로 한 번 보낸다. 장애가 이어지는 동안 같은 호스트의 연결 오류는 루프 로그에 남긴다. 장애를 겪은 틱 종류에서 그 호스트의 응답을 다시 받으면 `NETWORK-UP <호스트>` 를 한 번 보낸다.
+모은 알림은 `state/notice-digest/<Run>.json` 에 쌓고 `pipeline.digest_sec`(기본 1800초)마다 DIGEST 하나로 보낸다. 모을 것이 없으면 보내지 않는다. 묶음에 LOOP-UPDATED 가 있으면 DIGEST 본문 맨 위 줄이 사람이 칠 `/reload-plugins` 안내다. 같은 이유의 WATCH-ERROR 가 연속 세 번째 틱이면 바로 한 번 보낸다. 부모의 틱 실패(`tick`)도 같고, 본문 앞에 저장소 루트 폴더 이름을 쓰며 원인 줄을 담는다.
+GitHub 연결 장애는 주 Run 에 호스트별로 `NETWORK-DOWN <호스트>` 를 한 번 모은다. 장애가 이어지는 동안 같은 호스트의 연결 오류는 루프 로그에 남긴다. 장애를 겪은 틱 종류에서 그 호스트의 응답을 다시 받으면 `NETWORK-UP <호스트>` 를 한 번 모은다.
 정리(cleanup) 실패 가운데 그동안 Mac 이 잠든 것(벽시계가 단조 시계보다 1분 넘게 더 갔다)은 WATCH-ERROR 대신 loop.log 의 `WATCH-SLEPT` 줄로만 남긴다. 다음 회차가 성공하면 알리지 않고, 다음 회차도 실패하면 WATCH-ERROR 로 알린다. 잠자기가 아닌 시간 초과는 그때 돌던 정리 단계 이름을 이유에 붙인다.
 
 한 Run 에 저장소마다 루프가 등록돼 있으면 같은 알림이 루프 수만큼 오지 않게, 보내기 전에 머신 폴더의 `run-notices/<Run>/<해시>` 를 본다. 다른 저장소의 루프가 10분 안에 같은 Run, kind, 본문을 보냈으면 보내지 않는다(`lib/notice-transport.ts`). 완료 보고 확인은 이 저장소가 띄우지 않은 dispatch 의 PR 조회가 실패하면 건너뛴다. 띄운 저장소의 루프가 맡는다.
@@ -85,7 +85,7 @@ WAITER-LEFT 는 옛 대기 프로세스가 남았다는 뜻이다. 출력의 pid
 
 ## 플러그인을 갱신한 뒤
 
-상주 루프는 틱 사이에 옛 번들을 알아채면 이 저장소의 머지 큐·마무리가 끝날 때까지 최대 60분 기다린 뒤 새 설치본으로 다시 뜬다. 틱이 설정 오류로 실패하면 바로 다시 뜬다. 성공하면 등록된 Run 마다 `LOOP-UPDATED` 를 보내고, 실패하면 `LOOP-UPDATE-FAIL` 을 보내며 옛 루프가 계속 돈다. 두 알림은 모아 보내지 않으며, 전송 실패는 로그에만 남기고 다시 보내지 않는다.
+상주 루프는 틱 사이에 옛 번들을 알아채면 이 저장소의 머지 큐와 마무리가 끝날 때까지 최대 60분 기다린 뒤 새 설치본으로 다시 뜬다. 틱이 설정 오류로 실패하면 바로 다시 뜬다. 성공하면 등록된 Run 마다 `LOOP-UPDATED` 를 DIGEST 로 모으고, 실패하면 `LOOP-UPDATE-FAIL` 을 바로 보내며 옛 루프가 계속 돈다. 전송 실패는 로그에만 남기고 다시 보내지 않는다.
 실패 이유 뒤에 새 루프 stderr 의 마지막 줄이 있으면 붙고, 없으면 종료 코드만 남는다.
 `LOOP-UPDATE-FAIL` 을 받았을 때와 이 기능 전 번들로 뜬 루프는 그 Run 의 코디네이터 세션에서 `orch loop stop` 뒤 `orch loop start` 로 다시 띄운다. `orch loop status` 의 `bundle=` 로 버전을 확인한다. start 만 부르면 옛 루프에 합류할 수 있다.
 다른 Run 의 루프는 멈추지 않는다. `orch loop stop` 은 부른 세션의 Run 이 그 루프의 Run 과 다르면 `LOOP-STOP-FOREIGN` 으로 거부하고 `LOOP-STOP-NOTIFY` 줄에 그 Run 의 코디네이터에게 알리는 명령(등록이 없는 옛 루프나 Run 없는 세션이면 `orca orchestration send`)을 보여 준다. doctor 의 `LOOP-STALE` 도 다른 Run 의 세션에는 그 알리는 명령만 보여 준다. `--force` 는 사용자가 직접 멈추라고 했을 때만 쓴다.
