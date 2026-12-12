@@ -2,7 +2,7 @@
 // 「요청 기록」, 「보드 항목」, 「메시지」, 「명령 표」 이고 기록과 보드는 lib/requests.ts, 판정은 core/main-coordinator.ts 가 소유한다.
 //
 // 사용법:
-//     orch-request.ts send --to <받는 저장소 경로 또는 이름> --title <제목> (--body <글> | --body-file <파일>) --repo <보낸 저장소> --run <보낸 Run>
+//     orch-request.ts send --to <받는 저장소 경로 또는 이름> --title <제목> (--body <글> | --body-file <파일>) --repo <보낸 저장소> --run <보낸 Run> [--notice]
 //     orch-request.ts (accept | hold | reject | done | fail) --id <번호> [--reason <이유>] --repo <받는 저장소> [--run <답한 Run>]
 //     orch-request.ts list [--open] --repo <받는 저장소>
 //
@@ -25,6 +25,12 @@
 //             시간 초과나 영수증 id 가 없으면 기록을 delivery_state pending 으로 남기고 REQUEST-SEND-UNCONFIRMED 와 1. 받는 저장소 루프가 다시 확인한다.
 //             성공하면 양쪽 보드 항목을 쓰고 REQUEST-SENT <번호> repo=<받는 저장소> main=<메인 Run> [via=<저장소>] <요청 이름> 과 0.
 //             <요청 이름> 은 사람이 읽는 「요청 <n> 「<제목>」」 이다(lib/requests.ts 의 requestName). 답과 list 줄도 끝에 같은 이름을 붙인다.
+//     send --notice
+//             답을 기다리지 않는 알림이다. 받는 메인을 찾는 단계와 그 실패 줄은 send 와 같다. 번호, 기록, 보드 항목을 만들지 않고
+//             메인 Run 에 REQUEST-NOTICE 메시지만 보낸다(lib/requests.ts 의 sendNotice). 기록이 없어 답 없음 알림과 재전송도 없다.
+//             성공하면 REQUEST-NOTICE-SENT repo=<받는 저장소> main=<메인 Run> [via=<저장소>] 「<제목>」 과 0.
+//             Orca 가 거절하면 REQUEST-SEND-FAIL, 시간 초과나 영수증 id 가 없으면 REQUEST-SEND-UNCONFIRMED 와 1. 다시 보낼지는 보낸 쪽이 정한다.
+//             연동 send(--json)와 send 밖의 명령에는 쓰지 않는다(2).
 //     accept, hold, reject, done, fail
 //             받은 저장소의 기록을 바꾸고 답 대상(lib/requests.ts 의 replyRunOf)에 답을 보낸다. hold, reject, fail 은 --reason 이 없으면 2.
 //             REQUEST-<상태> <번호> to=<답을 받은 Run> <요청 이름> 과 0. 없는 번호는 REQUEST-UNKNOWN, 끝난 요청은 REQUEST-CLOSED <번호> <상태>,
@@ -53,11 +59,11 @@ import { findReceivingMain, resolveReceiver, runAlive } from '../lib/main-coordi
 import { shQuote } from '../lib/py.ts'
 import {
   allocateNumber, answerRequest, boardLines, listRequests, newRecord, openRequest, parseRequestId, readDelivery, readRequestStrict,
-  changeRequestScope, registerDelivery, repoName, requestId, requestName, requestNotice, requestResponse, requestText, retryDelivery, validResult,
+  changeRequestScope, registerDelivery, repoName, requestId, requestName, requestNotice, requestResponse, requestText, retryDelivery, sendNotice, validResult,
 } from '../lib/requests.ts'
 
 const USAGE = [
-  '사용법: orch-request.ts send --to <받는 저장소 경로 또는 이름> --title <제목> (--body <글> | --body-file <파일>) --repo <보낸 저장소> --run <보낸 Run>',
+  '사용법: orch-request.ts send --to <받는 저장소 경로 또는 이름> --title <제목> (--body <글> | --body-file <파일>) --repo <보낸 저장소> --run <보낸 Run> [--notice]',
   '        orch-request.ts (accept | hold | reject | done | fail) --id <번호> [--reason <이유>] --repo <받는 저장소> [--run <답한 Run>]',
   '        orch-request.ts list [--open] --repo <받는 저장소>',
 ].join('\n')
@@ -89,7 +95,7 @@ class RequestFailure extends Error {
 
 const OPTIONS = { ...MAIN_GUARD_OPTIONS,
   to: { type: 'string' }, title: { type: 'string' }, body: { type: 'string' }, 'body-file': { type: 'string' },
-  repo: { type: 'string' }, run: { type: 'string' }, id: { type: 'string' }, reason: { type: 'string' }, open: { type: 'boolean' },
+  repo: { type: 'string' }, run: { type: 'string' }, id: { type: 'string' }, reason: { type: 'string' }, open: { type: 'boolean' }, notice: { type: 'boolean' },
   'delivery-id': { type: 'string' }, 'after-version': { type: 'string' }, json: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 } as const
@@ -303,6 +309,15 @@ function send(values: Values): number {
     out(`REQUEST-SELF ${main.run} ${toRepo}`)
     return 3
   }
+  if (values.notice) {
+    const sent = sendNotice(main.run, { repo: toRepo, fromRepo, title: oneLine(title), body })
+    if (!sent.ok) {
+      out(`${sent.unconfirmed ? 'REQUEST-SEND-UNCONFIRMED' : 'REQUEST-SEND-FAIL'} ${oneLine(sent.error).slice(0, 200)}`)
+      return 1
+    }
+    out(`REQUEST-NOTICE-SENT repo=${toRepo} main=${main.run}${via ? ` via=${via}` : ''} 「${oneLine(title)}」`)
+    return 0
+  }
   const now = new Date().toISOString()
   const number = allocateNumber(toRepo)
   const record = newRecord({ repo: toRepo, number, title: oneLine(title), body, from: { repo: fromRepo, run: fromRun, terminal: process.env.ORCA_TERMINAL_HANDLE || null }, toRun: main.run, now })
@@ -398,6 +413,7 @@ function main(argv: string[]): number {
   try {
     const [verb, ...rest] = positionals
     if (rest.length > 0) throw new Usage(`알 수 없는 인자: ${rest.join(' ')}`)
+    if (values.notice && (verb !== 'send' || machine)) throw new Usage('--notice 는 연동(--json)이 아닌 send 에만 준다')
     if (verb === 'send') return machine ? sendDelivery(values) : send(values)
     if (verb === 'get') return get(values)
     if (scopeCommand) return scope(verb, values)

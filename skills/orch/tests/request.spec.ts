@@ -415,6 +415,40 @@ test('다른 저장소의 메인에게 요청 번호를 붙여 보내고 양쪽 
   assert.deepEqual(send().lines, [`REQUEST-SENT R2 repo=${receiver} main=rB 요청 2 「로그인 고침」`])
 })
 
+test('알림 전용 요청(--notice)은 받는 메인에게 메시지만 보내고 번호, 기록, 양쪽 보드 항목을 만들지 않는다', () => {
+  const r = send(['--notice'])
+  assert.equal(r.code, 0, r.lines.join('\n') + r.stderr)
+  assert.deepEqual(r.lines, [`REQUEST-NOTICE-SENT repo=${receiver} main=rB 「로그인 고침」`])
+  const sent = sends()
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0][sent[0].indexOf('--to') + 1], 'run:rB')
+  assert.equal(sent[0][sent[0].indexOf('--subject') + 1], '알림 · sender 가 보냄 · 「로그인 고침」')
+  assert.match(sent[0][sent[0].indexOf('--body') + 1], /로그인 오류를 고쳐 달라\n\n답하지 않아도 되는 알림이다/)
+  const payload = JSON.parse(sent[0][sent[0].indexOf('--payload') + 1])
+  assert.equal(payload.kind, 'REQUEST-NOTICE')
+  assert.equal(payload.request, undefined)
+  assert.equal(existsSync(join(receiver, '.orch/state/requests')), false)
+  assert.deepEqual(board(receiver), [])
+  assert.deepEqual(board(sender), [])
+  // 알림은 번호를 쓰지 않으므로 다음 요청이 R1 을 받는다
+  assert.deepEqual(send().lines, [`REQUEST-SENT R1 repo=${receiver} main=rB 요청 1 「로그인 고침」`])
+})
+
+test('알림 전용 요청이 거절되면 기록 없이 REQUEST-SEND-FAIL 과 1 로 끝나고, 답 명령과 연동 전송에는 --notice 를 받지 않는다', () => {
+  orca({ runs: [{ id: 'rA', coordinator_handle: 'tA' }, { id: 'rB', coordinator_handle: 'tB' }], terminals: [{ handle: 'tB', agentIdentity: 'claude' }], send_fails: true })
+  const failed = send(['--notice'])
+  assert.equal(failed.code, 1)
+  assert.match(failed.lines[0], /^REQUEST-SEND-FAIL /)
+  assert.equal(existsSync(join(receiver, '.orch/state/requests')), false)
+  assert.deepEqual(board(sender), [])
+  const answer = request(['accept', '--id', '1', '--repo', receiver, '--notice'])
+  assert.equal(answer.code, 2)
+  assert.match(answer.stderr, /--notice 는 연동\(--json\)이 아닌 send 에만 준다/)
+  const linked = machine([...sendArgs(), '--notice'])
+  assert.equal(linked.code, 2)
+  assert.equal(linked.value.code, 'REQUEST-USAGE')
+})
+
 test('메인이 곧바로 거절해도 보낸 쪽의 첫 보드 쓰기가 그 답을 덮지 않는다', async () => {
   orca({ runs: [{ id: 'rA', coordinator_handle: 'tA' }, { id: 'rB', coordinator_handle: 'tB' }], terminals: [{ handle: 'tA', agentIdentity: 'claude' }, { handle: 'tB', agentIdentity: 'claude' }], reject_on_request: receiver })
   const r = send()
