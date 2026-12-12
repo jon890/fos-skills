@@ -28,6 +28,10 @@
 // 후속 지시서 이름: <지시서 폴더>/spec-conflict-<PR>.md(conflictSpecPath). PR 마다 하나이고 다시 알릴 때 덮어쓴다(ADR-042).
 //   앞 base 의 지시서는 다음 base 에서 쓸모가 없다. `중간 과정: PR #<PR>` 줄을 담아 launch-worker 가 보드에 새 항목을 만들지 않는다.
 //   그 PR 의 마무리(finish-pr.ts)가 머지 뒤 conflictSpecFiles 로 찾아 지운다. 옛 이름 spec-conflict-<PR>-<base SHA 앞 8자리>.md 도 그 목록에 든다.
+//   worker 값은 늘 채운다. send-to-worker 가 worker 선택이 없는 지시서를 사용법 오류(2)로 거절해 매 틱 멈추기 때문이다.
+//   에이전트, 모델, effort 는 원래 dispatch 의 띄우기 기록(실제 실행 값 effective 먼저)에서, 없는 칸은 원래 지시서의 worker 값에서 가져온다.
+//   원래 지시서가 새 형식이면 프론트매터 worker 의 세 칸을 바꾸고, 옛 형식이거나 없으면 본문에 `worker 선택:` 줄을 쓴다(행은 알 때만).
+//   셋 중 하나라도 채우지 못하면 지시서를 쓰지 않고 orphan 으로 기록해 CONFLICT-ORPHAN 을 한 번만 알린다.
 
 import { notifiedKey } from '../core/conflicts.ts'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -43,7 +47,8 @@ import { makeParent, pathOf } from './paths.ts'
 import { runAsync, scriptCommand } from './proc.ts'
 import { LIVE_DISPATCH } from './workers.ts'
 import { scriptPath } from './commands.ts'
-import { readLaunch } from './launched.ts'
+import { readLaunch, type Launch } from './launched.ts'
+import { selectionsOf } from './spec.ts'
 import { allows, readSpecFrontmatter, specDiagnostics, writeSpecFrontmatter, type SpecFrontmatter } from './spec-frontmatter.ts'
 
 export type OpenPr = {
@@ -184,7 +189,18 @@ function message(number: number, base: string, baseSha: string, files: string[])
   )
 }
 
-function followUp(repo: string, pr: OpenPr, base: string, baseSha: string, files: string[], file: string, previous?: SpecFrontmatter): void {
+type WorkerChoice = { agent: string; model: string; effort: string; row: string | null }
+
+// 충돌 지시서에 쓸 worker 값(머리 주석의 「후속 지시서 이름」). 셋 중 하나라도 모르면 null 이다
+function workerChoice(launch: Launch | null, sourceText: string | null): WorkerChoice | null {
+  const chosen = sourceText ? selectionsOf(sourceText)[0] : undefined
+  const pick = (key: 'agent' | 'model' | 'effort') => launch?.effective?.[key] || launch?.[key] || chosen?.[key] || null
+  const [agent, model, effort] = [pick('agent'), pick('model'), pick('effort')]
+  if (!agent || !model || !effort) return null
+  return { agent, model, effort, row: chosen?.row ?? launch?.effective?.candidateOverride?.row ?? null }
+}
+
+function followUp(repo: string, pr: OpenPr, base: string, baseSha: string, files: string[], file: string, choice: WorkerChoice, dispatch: string, previous?: SpecFrontmatter): void {
   const common = join(pathOf('specs', repo), 'spec-common.md')
   const lines: string[] = []
   if (!previous) {
@@ -196,6 +212,7 @@ function followUp(repo: string, pr: OpenPr, base: string, baseSha: string, files
     `브랜치: \`${pr.headRefName}\``,
     `${INTERIM}PR #${pr.number}`,
     '허락: push 는 허락됐다. PR 은 이미 있으므로 새로 열지 않는다',
+    `worker 선택: \`${choice.agent}\` \`${choice.model}\` effort \`${choice.effort}\`.${choice.row ? ` 행: ${choice.row}.` : ''} 이유: 원래 dispatch ${dispatch} 의 설정을 이어 쓴다.`,
     '',
   )
   lines.push(
@@ -220,7 +237,7 @@ function followUp(repo: string, pr: OpenPr, base: string, baseSha: string, files
     pr: pr.number,
     common: previous.common,
     paths: files,
-    worker: previous.worker,
+    worker: { ...previous.worker, agent: choice.agent, model: choice.model, effort: choice.effort },
     board: previous.board.none ? { none: previous.board.none } : {},
     loop: { none: '이미 열린 PR 의 충돌을 해결한다' },
     permissions: ['push'],
@@ -283,10 +300,13 @@ export async function resolveConflict(args: {
   const dispatch = String(row.dispatchId)
   const live = LIVE_DISPATCH.has(String(row.dispatchStatus))
   const worker: Worker = { task: row.taskId ?? null, dispatch, terminal: row.agentTerminalHandle ?? null, worktree: path, spec: null }
-  const source = readLaunch(repo, dispatch)?.spec
+  const launch = readLaunch(repo, dispatch)
+  const source = launch?.spec
   let previous: SpecFrontmatter | undefined
+  let sourceText: string | null = null
   if (source && existsSync(source)) {
-    const spec = readSpecFrontmatter(readFileSync(source, 'utf8'))
+    sourceText = readFileSync(source, 'utf8')
+    const spec = readSpecFrontmatter(sourceText)
     if (spec.format === 'invalid') return orphaned(out, number, specDiagnostics(spec, source).join('; '), worker, dryRun)
     if (spec.format === 'frontmatter') {
       if (!allows(spec.meta, 'push') || spec.meta.branch !== pr.headRefName || (spec.meta.pr !== undefined && spec.meta.pr !== number)) {
@@ -304,12 +324,14 @@ export async function resolveConflict(args: {
     }
     sendArgs.push('--body', body, '--no-reply')
   } else {
+    const choice = workerChoice(launch, sourceText)
+    if (!choice) return orphaned(out, number, `원래 dispatch ${dispatch} 의 에이전트, 모델, effort 를 찾지 못해 충돌 지시서를 만들지 않았다`, worker, dryRun)
     worker.spec = conflictSpecPath(repo, number)
     if (dryRun) {
       out(`  ${dispatch} 에 이어 쓸 것: ${worker.spec}`)
       return { kind: 'skip' }
     }
-    followUp(repo, pr, base, baseSha, files, worker.spec, previous)
+    followUp(repo, pr, base, baseSha, files, worker.spec, choice, dispatch, previous)
     sendArgs.push('--spec', worker.spec)
   }
   if (run) sendArgs.push('--run', run)
