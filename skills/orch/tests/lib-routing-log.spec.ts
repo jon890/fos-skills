@@ -73,6 +73,7 @@ test('routing 절이 없으면 리뷰와 크기는 null이다', async () => {
   await recordRouting(f.dir, 7, 'merged')
   assert.equal(f.rows()[0].first_review, null)
   assert.equal(f.rows()[0].size_grade, null)
+  assert.equal(f.rows()[0].review_rounds, null)
 })
 
 test('브랜치 재사용과 종료 뒤 dispatch는 제외하고 PR 뒤 재시도는 포함한다', () => {
@@ -367,6 +368,31 @@ test('리뷰 출처가 여럿이면 출처마다 남기고 가장 이른 것을 
   assert.equal(row.size_grade, 'B')
   assert.throws(() => reviewSources({ review_sources: [{ kind: 'badges' }] }))
   assert.throws(() => reviewSources({ review_sources: {} }))
+})
+
+test('같은 커밋에 두 번 받은 리뷰도 각각 한 회차로 세고 모든 출처를 합친다', async () => {
+  writeFileSync(join(f.dir, '.orch/config.json'), JSON.stringify({ routing: { review_author: 'review-bot', size_pattern: 'PR 크기 등급: \\**([A-D])',
+    review_sources: [{ author: 'codex[bot]', kind: 'badges' }] } }))
+  f.state.reviews = [{ id: 11, user: { login: 'codex[bot]' }, body: 'review', submitted_at: '2026-11-06T01:15:00Z', commit_id: 'head1' },
+    { id: 12, user: { login: 'codex[bot]' }, body: 'again', submitted_at: '2026-11-06T01:16:00Z', commit_id: 'head1' }]
+  f.state.comments.push({ user: { login: 'review-bot' }, body: '| P1 | P2 | P3 | P4 | P5 |\n| --- | --- | --- | --- | --- |\n| 0 | 0 | 0 | 0 | 0 |', created_at: '2026-11-06T01:45:00Z' },
+    { user: { login: 'review-bot' }, body: '표 없는 답글', created_at: '2026-11-06T01:46:00Z' })
+  f.save()
+  await recordRouting(f.dir, 7, 'merged')
+  const row = f.rows()[0]
+  assert.equal(row.review_rounds, 4)
+  assert.deepEqual(row.reviews, [
+    { source: 'codex[bot]', at: '2026-11-06T01:15:00Z', commit: 'head1' }, { source: 'codex[bot]', at: '2026-11-06T01:16:00Z', commit: 'head1' },
+    { source: 'review-bot', at: '2026-11-06T01:20:00Z', commit: null }, { source: 'review-bot', at: '2026-11-06T01:45:00Z', commit: null }])
+  assert.deepEqual(row.first_review, { P0: 0, P1: 0, P2: 0, P3: 0 })
+})
+
+test('리뷰 조회에 실패하거나 출처 설정이 없으면 리뷰 회차는 0 이 아니라 null 이다', async () => {
+  f.state.fail = '/reviews'
+  f.save()
+  await recordRouting(f.dir, 7, 'merged')
+  assert.equal(f.rows()[0].review_rounds, null)
+  assert.equal(f.rows()[0].reviews, null)
 })
 
 test('리뷰 봇과 무관하게 바뀐 줄, 파일, 모듈 수와 크기 구간을 남긴다', async () => {
