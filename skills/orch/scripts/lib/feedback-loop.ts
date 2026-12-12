@@ -76,9 +76,12 @@ function command(bin: string, args: string[], cwd: string): string {
 // 셸의 GH_HOST 가 다른 호스트를 가리켜도 저장소 origin 의 호스트로 조회한다. GH_REPO 도 따르지 않는다.
 // origin 호스트를 읽지 못하면 gh 가 정하게 둔다.
 function originHost(repo: string): string | undefined {
-  let host: string | undefined
-  try { host = remoteHost(command('git', ['remote', 'get-url', 'origin'], repo)) } catch { return undefined }
-  return host && sshHostname(host, repo)
+  let url: string
+  try { url = command('git', ['remote', 'get-url', 'origin'], repo) } catch { return undefined }
+  const host = remoteHost(url)
+  // gh 는 ssh 형식의 remote 만 ssh 설정으로 푼다. https 등 다른 형식의 호스트는 그대로 쓴다.
+  const ssh = /^ssh:\/\//i.test(url) || !/^\w+:\/\//.test(url)
+  return host && ssh ? sshHostname(host, repo) : host
 }
 
 // origin 의 호스트가 ssh 별칭이면 gh 가 remote 를 풀 때처럼 `ssh -G` 의 hostname 으로 바꾼다.
