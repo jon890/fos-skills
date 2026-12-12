@@ -5,7 +5,8 @@
 //     state/finish-missing.json 에 적어 한 번만 쓴다. 워크트리를 치우지 못해 다음 틱이 같은 줄을 내도 다시 깨우지 않는다
 //     `APPROVAL-EXPIRED <카드 id> <Run> <제목>` 줄(lib/folder-retention.ts 의 expireApprovals)은 그 카드의 Run 에 APPROVAL-EXPIRED 알림으로 옮긴다.
 //     모아 보내는 종류다(lib/notice-digest.ts). 같은 카드 id 는 state/approval-expired.json 에 적어 한 번만 보내고,
-//     적은 지 승인 파일의 KEEP_DAYS 가 지난 항목은 같은 단계에서 지운다
+//     적은 지 EXPIRED_KEEP_DAYS(승인 파일의 기록 보관 기간과 같은 7일)가 지난 항목은 같은 단계에서 지운다.
+//     루프는 승인 모듈을 가져오지 않는다(tests/board-approval-docs.spec.ts)
 //
 // 잠자기: 정리가 0 이 아니게 끝났는데 그동안 벽시계가 단조 시계(hrtime)보다 SLEEP_GAP_MS 넘게 더 갔으면 Mac 이 잠든 것으로 본다(sweepVerdict).
 //     잠자는 동안 네트워크와 ssh 가 끊겨 시간 초과(124)나 publickey 거절로 끝나지만 다음 회차에는 대개 성공한다.
@@ -17,7 +18,6 @@
 import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { KEEP_DAYS } from '../../core/approvals.ts'
 import { isObject } from '../../core/json.ts'
 import { orchWord, scriptPath } from '../../lib/commands.ts'
 import { makeParent, pathOf } from '../../lib/paths.ts'
@@ -30,6 +30,8 @@ import { iso, lines, log, oneLine, relay, rowsOf, SWEEP_TIMEOUT_MS } from './sha
 
 // 벽시계가 단조 시계보다 이만큼 더 가면 그동안 잠든 것으로 본다. 틱 하나의 지연이나 시계 보정(수 초)보다 넉넉히 크다
 export const SLEEP_GAP_MS = 60_000
+// 만료 알림 기록을 남기는 기간. 승인 파일이 닫힌 기록을 남기는 기간(core/approvals.ts 의 KEEP_DAYS)과 같다
+const EXPIRED_KEEP_DAYS = 7
 
 export type SweepVerdict = { kind: 'ok' } | { kind: 'slept'; reason: string } | { kind: 'error'; reason: string }
 
@@ -100,7 +102,7 @@ export function relayApprovalExpired(repo: string, stdout: string, nowMs = Date.
   let changed = false
   for (const [id, at] of Object.entries(seen)) {
     const time = typeof at === 'string' ? Date.parse(at) : Number.NaN
-    if (Number.isFinite(time) && nowMs - time <= KEEP_DAYS * 86_400_000) continue
+    if (Number.isFinite(time) && nowMs - time <= EXPIRED_KEEP_DAYS * 86_400_000) continue
     delete seen[id]
     changed = true
   }

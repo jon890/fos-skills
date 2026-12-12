@@ -86,7 +86,7 @@ import { CLEANUP_KEYS, ConfigError, loadConfig, section } from '../lib/config.ts
 import { isFile, realPath } from '../lib/fs.ts'
 import { mainCheckout } from '../lib/git.ts'
 import { ghJson } from '../lib/gh.ts'
-import { expireApprovals, FOLDER_DAYS, handoffCandidates, keepNames, liveItemOf, PREVIEW_GRACE_MS, previewCandidates } from '../lib/folder-retention.ts'
+import { expireApprovals, handoffCandidates, keepNames, liveItemOf, PREVIEW_GRACE_MS, previewCandidates } from '../lib/folder-retention.ts'
 import type { ExpiredCard } from '../lib/folder-retention.ts'
 import type { Approval } from '../core/approvals.ts'
 import { readApprovals } from '../lib/approvals.ts'
@@ -537,7 +537,7 @@ function parse(argv: string[]): Args | null {
     board: text('board'),
     trash: text('trash'),
     queueDays: num('queue-days', QUEUE_DAYS),
-    folderDays: num('folder-days', FOLDER_DAYS),
+    folderDays: num('folder-days', 3),
     handoffDays: number(config.handoff_days, 'cleanup.handoff_days', 3),
     dataDays: num('data-days', 1),
     dataExt: new Set((text('data-ext') ?? 'csv,tsv').split(',').map((e) => e.trim().toLowerCase().replace(/^\.+/, '')).filter((e) => e)),
