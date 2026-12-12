@@ -35,6 +35,7 @@ for (const [name, command, helpText] of [
   ['wait-in-turn', 'queue gate', /GATE-FAIL.*다시 검사/],
   ['feedback-add', 'feedback add', /--structural/],
   ['study-candidates', 'study add', /--memo.*실제 선택/],
+  ['knowledge-candidates', 'knowledge add', /--source.*담당자 확인/],
 ] as const) {
   test(`${command} 의 도움말과 사용법 오류에 실행 안내가 나온다`, () => {
     assert.ok(ruleBodies(template).get(name)?.body.includes(`orch ${command}`))

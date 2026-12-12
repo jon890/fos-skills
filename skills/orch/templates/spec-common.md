@@ -233,3 +233,12 @@
 
 <!-- 이 절은 지우지 않는다. 빠지면 spec-lint 가 공통 경고를 낸다. 기준과 글 쓰기로 넘기는 법은 skills/orch/references/study-candidates.md 가 소유한다. -->
 - 판단을 바꾼 일반 기술 개념은 `orch study add` 로 기록하고, `worker_done` 에 후보 수와 slug 또는 「공부 후보 없음」을 적는다. <!-- orch-rule: study-candidates -->
+
+## 지식 후보 보고
+
+<!-- 이 절은 지우지 않는다. 빠지면 spec-lint 가 공통 경고를 낸다. 적는 기준과 세 후보의 경계는 skills/orch/references/knowledge-candidates.md 가 소유한다. -->
+- 특정 조직, 팀, 환경에서만 맞는 절차와 사실을 알게 되면 `orch knowledge add` 로 적고, `worker_done` 에 "지식 후보 N건" 또는 "지식 후보 없음"을 적는다. <!-- orch-rule: knowledge-candidates -->
+  - 일반 기술 개념은 공부 후보, 스킬과 orch 의 동작 문제는 스킬 개선 후보로 적는다. 한 발견이 둘에 걸리면 각 기준에 맞는 부분을 따로 적는다.
+  - 출처(링크, 메일 제목, 날짜가 적힌 담당자 확인)를 `--source` 로 함께 적는다. 출처가 없으면 보류로 남고 넘기지 않는다.
+  - 비밀값과 이메일 주소는 적지 않고, 사람 이름 대신 역할을 쓴다.
+  - 이 저장소 문서가 원본인 사실은 `--repo-doc <문서 경로>` 를 붙여 적는다.

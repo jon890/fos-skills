@@ -113,6 +113,7 @@ worker 가 `worker-ask` 로, 코디네이터가 사용자에게 묻는 결정 �
 | `routing` | `usage_boost` | 값이 남아 있으면 시작할 때 삭제를 안내한다 | [모델 사용 한도 회피](features/exhausted-model-avoid/spec.md)가 시작 전에 고른 모델의 한도를 확인한다. 옛 설정은 제거할 때까지 읽을 수 있다 |
 | `issues` | `enabled`, `link_from_task`, `project` | `enabled`, `link_from_task` 는 bool(기본 false), `project` 는 `<owner>/<번호>` 문자열 | `enabled` 는 새 기능 항목의 이슈 생성을, `link_from_task` 는 업무에 적힌 이슈의 연결과 그 연결에 따른 닫기를 허용한다. `project` 가 있으면 연결한 이슈를 그 Project 에 넣는다. [기능 이슈 추적](features/issue-tracking/design.md#저장소-설정) |
 | `distribute` | `enabled`, `instances` | `enabled` 는 bool(기본 false), `instances` 는 겹치지 않는 인스턴스 id 문자열 배열 | [여러 인스턴스에 일 나누기](features/instance-distribution/design.md#분배-설정pr2). 켜면 상주 루프가 이 맥 대기 목록에서 오래 기다린 기능을 다른 인스턴스의 코디네이터에게 넘긴다. `instances` 는 넘길 인스턴스와 순서이고, 없으면 머신 설정 `distribute.instances` 의 순서다. 인스턴스별 상한과 대기 시간은 머신 설정이 둔다 |
+| `knowledge` | `repo`, `layers` | `repo` 는 비지 않은 문자열, `layers` 는 겹치지 않는 비지 않은 문자열 배열 | [지식 후보](features/knowledge-candidates/design.md#설정). `repo` 는 맥락 문서 저장소의 경로나 이름(`orch request send --to` 와 같은 값)이고, 없으면 후보를 모으기만 한다. `layers` 가 있으면 `orch knowledge add` 의 층 값이 그 가운데 하나여야 하고, 없으면 층 값을 보지 않는다 |
 | `hooks` | `timeouts` | 이벤트 이름에서 양수이며 타이머 상한 이하의 초로 가는 객체. 모르는 이벤트 이름은 받지 않는다 | 핸들러 시간 제한. 폐기된 `before-ready`, `pr-ready` 값은 무시하고 doctor 가 알린다 |
 | `pipeline` | `enabled` | bool | 읽는 코드가 없다. 설정 검사만 통과시킨다. 상주 루프가 하는 일은 모두 이 값과 무관하게 돈다 |
 | `pipeline` | `tick_sec` | 양수, 타이머 상한 이하 | 틱 간격 |
@@ -269,6 +270,7 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 | `feedback/<slug>.md` | 스킬 개선 후보 하나. `orch feedback add` 가 만들고 `orch feedback set` 이 상태를 고친다. 칸과 순서는 [후보 파일](../skills/orch/references/feedback-review.md#후보-파일)이 소유한다 | `orch feedback notify` 가 반영, 기각 결과를 원래 저장소에 알린 뒤 휴지통(`~/.Trash/orch-feedback/`)으로 옮긴다 |
 | `state/feedback-board-cache.json` | 보드의 `f` 개수가 읽는 마지막 `orch feedback collect` 결과. `at`(ms)과 보낼 알림 항목(`repo`, `slug`, `status`) 목록이다. 형식은 `lib/feedback-loop.ts` 가 소유한다 | collect 와 notify 가 덮어쓴다. 30분이 지난 값은 보드가 세지 않는다 |
 | `peer-boundary.json` | 두 맥 협업과 분배에서 이 저장소가 등록한 상대 목록. 옛 이름 `multi-mac.json` 은 새 이름이 없을 때만 읽는다. `{"version": 1, "peers": [{"id", "environment", "coordinator"}]}`. 상대 하나만 적은 옛 꼴 `"peer": {...}` 는 한 개짜리 목록으로 읽는다. 같은 `id` 를 두 번 적지 않는다. `id` 는 상대 맥의 안정 환경 id, `environment` 는 지금 Orca 환경 이름, `coordinator` 는 상대 코디네이터 주소다. 세 값은 아래 머신 정책 `peer-boundary.json` 의 허용 값에서 고른다. 머신 정책이 `match: "environment"` 로 둔 상대의 `coordinator` 는 그 상대가 보낸 `[orch 주소 변경]` 메시지를 받은 `orch board handoff --sync` 가 새 값으로 바꾼다. 두 맥 경계 훅과 orca 래퍼가 읽는다. 검사는 `skills/orch/scripts/lib/multi-mac-policy.ts` 가 소유한다 | 코디네이터가 상대를 바꿀 때 고친다. 주소 변경을 받은 `--sync` 는 `coordinator` 만 바꾼다. 명령이 지우지 않는다 |
+| `knowledge/<적은 날>-<해시>.md` | 지식 후보 하나. `orch knowledge add` 가 만들거나 같은 후보에 사실 줄을 더하고 `orch knowledge set` 이 상태를 고친다. 형식과 상태 전이는 `core/knowledge.ts` 머리 주석과 [지식 후보 모으기](../skills/orch/references/knowledge-candidates.md)가 소유한다. 고치는 길은 모두 `knowledge/.lock` 잠금 안에서 쓴다 | 명령이 지우지 않는다 |
 | `study/<slug>.md` | 공부 후보 하나. `orch study add` 가 만들고 `orch study set` 이 상태를 고친다. 형식과 상태 전이는 `lib/study.ts` 머리 주석이 소유한다 | 명령이 지우지 않는다 |
 
 ## 머신 폴더에 두는 파일
