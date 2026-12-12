@@ -57,8 +57,8 @@ function gitCode(...args: string[]): number | null {
   return spawnSync('git', args, { env, encoding: 'utf8' }).status
 }
 
-function node(script: string, args: string[]) {
-  return spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', script, ...args], { env, encoding: 'utf8' })
+function node(script: string, args: string[], cwd?: string) {
+  return spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', script, ...args], { env, encoding: 'utf8', cwd })
 }
 
 function runScript(args: string[], code = 0): string {
@@ -179,6 +179,25 @@ describe('워크트리 만들기', () => {
   test('이미 있는 경로는 거부한다', () => {
     mkdirSync(wt(), { recursive: true })
     assert.match(make([], 1), /경로가 이미 있다/)
+  })
+
+  test('worker 워크트리에서 준 상대 저장소 경로는 주 checkout 옆의 저장소를 가리킨다', () => {
+    const sibling = join(tmp, 'sibling')
+    git('clone', '-q', origin, sibling)
+    const worker = join(repo, 'worktrees', 'repo', 'w1')
+    git('-C', repo, 'worktree', 'add', '-q', '-b', 'w1', worker, 'origin/main')
+    const done = node(SCRIPT, ['--repo', '../sibling', '--spec', spec, '--name', 'x'], worker)
+    assert.equal(done.status, 0, done.stdout + done.stderr)
+    const made = join(sibling, 'worktrees', 'sibling', 'x')
+    assert.equal(done.stdout.trim(), made)
+    assert.equal(git('-C', made, 'branch', '--show-current'), 'feature/x')
+    assert.ok(!existsSync(join(repo, 'worktrees', 'repo', 'sibling')))
+  })
+
+  test('주 checkout 에서 준 상대 저장소 경로는 작업 폴더 기준 그대로다', () => {
+    const done = node(SCRIPT, ['--repo', '.', '--spec', spec, '--name', 'x'], repo)
+    assert.equal(done.status, 0, done.stdout + done.stderr)
+    assert.equal(done.stdout.trim(), wt())
   })
 })
 

@@ -5,6 +5,7 @@
 //     make-worktree.ts --check DIR --spec FILE
 //
 //     지시서의 줄 머리 `브랜치:` 줄은 하나여야 한다. 판정은 lib/spec.ts 의 launchBranch 가 소유한다.
+//     상대 --repo 는 주 checkout 기준으로 푼다. worker 워크트리에서 부른 `../<옆 저장소>` 가 워크트리 옆이 아니라 주 checkout 옆을 가리킨다.
 //     만들기: <저장소 최상위>/worktrees/<저장소 이름>/<NAME> 에 만들고 그 경로 한 줄을 낸다.
 //       기본 동작은 기존 로컬, 원격 브랜치를 거부하고 origin/<기준 브랜치> 위에 upstream 없는 브랜치를 만든다.
 //       push 전에 upstream 이 있으면 원격 브랜치가 gone 으로 보여 정리가 머지된 것으로 읽는다.
@@ -23,11 +24,11 @@
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
-import { basename, join, relative } from 'node:path'
+import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { isFile, real } from '../lib/fs.ts'
-import { defaultBase, git } from '../lib/git.ts'
+import { defaultBase, git, mainCheckout } from '../lib/git.ts'
 import { repoVisibility, repoVisibilityActions } from '../lib/orca.ts'
 import { run, scriptCommand } from '../lib/proc.ts'
 import { launchBranch } from '../lib/spec.ts'
@@ -50,6 +51,15 @@ function out(line: string): void {
 
 function err(line: string): void {
   process.stderr.write(`${line}\n`)
+}
+
+// 작업 폴더가 연결된 워크트리 안이면 주 checkout 의 같은 자리에서 푼다. 주 checkout 과 git 밖에서는 작업 폴더 기준 그대로다
+function repoFrom(value: string, cwd: string): string {
+  if (isAbsolute(value)) return value
+  const top = git(cwd, ['rev-parse', '--show-toplevel'])
+  if (top.code !== 0) return resolve(cwd, value)
+  const topDir = real(top.stdout.trim())
+  return resolve(mainCheckout(topDir), relative(topDir, real(cwd)), value)
 }
 
 function check(worktree: string, branch: string): number {
@@ -175,9 +185,10 @@ function main(argv: string[]): number {
     if (run(['git', 'check-ref-format', '--branch', branch]).code !== 0) throw new UsageError(`브랜치 이름이 올바르지 않다: ${branch}`)
     if (values.check) return check(values.check, branch)
     if (!values.repo || !values.name) throw new UsageError('--repo 와 --name 이 필요하다')
-    const mainGuard = guardWrite(values.repo, 'worker worktree', values['not-main'])
+    const repo = repoFrom(values.repo, process.cwd())
+    const mainGuard = guardWrite(repo, 'worker worktree', values['not-main'])
     if (mainGuard.code !== 0) return mainGuard.code
-  return create({ repo: values.repo, name: values.name, base: values.base as string, resumeRemote: values['resume-remote'] as boolean, branch })
+    return create({ repo, name: values.name, base: values.base as string, resumeRemote: values['resume-remote'] as boolean, branch })
   } catch (e) {
     if (!(e instanceof UsageError)) throw e
     err(`${USAGE}\nmake-worktree: ${e.message}`)

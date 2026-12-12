@@ -149,7 +149,7 @@ const ROWS: Row[] = [
   { group: 'worker', verb: 'continue', script: 'worker/continue-worker.ts', context: ['repo'], usage: 'orch worker continue --dispatch <id>' },
   {
     group: 'worker', verb: 'worktree', script: 'worker/make-worktree.ts', positional: { flag: '--repo', repeat: false, context: 'repo' }, context: ['repo'], forbid: ['--check'],
-    legacy: { name: 'make-worktree', flags: [] }, usage: 'orch worker worktree [<저장소>] --name <이름>',
+    legacy: { name: 'make-worktree', flags: [] }, usage: 'orch worker worktree [<저장소>] --spec <지시서> --name <이름>',
   },
   {
     group: 'worker', verb: 'check', script: 'worker/make-worktree.ts', positional: { flag: '--check', repeat: false, required: true, what: '워크트리' }, forbid: ['--check'],
