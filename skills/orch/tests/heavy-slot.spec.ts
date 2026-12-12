@@ -945,6 +945,8 @@ describe('맥 상태 방식의 실행', () => {
   test('맥에서 돈 실행 한 번은 그 저장소의 local-checks.jsonl 에 실행 시간과 종료 코드 한 줄을 남기고 중첩 실행은 남기지 않는다', async () => {
     machineConfig({ slot_max: 1 })
     const repo = gitRepo('checks')
+    // orch 를 쓰는 저장소만 기록한다. state 폴더가 없으면 만들지 않는다(기본 대기열 폴더 테스트)
+    mkdirSync(join(repo, '.orch', 'state'), { recursive: true })
     const env = baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: 'open', HEAVY_POLL: '0.1', HEAVY_RAISE_SEC: '0' })
     const done = await launch(['--', 'sh', '-c', 'exit 3'], { env, cwd: repo }).done
     assert.equal(done.code, 3, done.stderr)
