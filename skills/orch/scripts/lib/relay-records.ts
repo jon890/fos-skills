@@ -3,7 +3,8 @@
 //
 // 기록: <orch 루트>/state/relay/<질문 번호>.json. 원격 인스턴스(role ask)와 맥(role relay)이 같은 꼴을 쓴다.
 //   잠금은 인계 기록과 같은 저장소 인계 잠금(lib/handoff-records.ts 의 lockFile)이다. 바꾸는 쪽은 잠금 안에서 다시 읽고 고친다.
-//   state 는 open 에서 answered(맥의 답) 나 closed(원격 세션, worker, 가져오기의 닫힘) 로 한 번만 바뀐다.
+//   state 는 open 에서 answered(맥의 답) 나 closed(원격 세션, worker, 가져오기의 닫힘) 로 바뀐다. 원격 쪽은 한 번만 바뀐다.
+//   맥 쪽은 답한 뒤에도 늦은 답(RELAY-LATE), 닫힘 알림, 되돌아온 인계로 closed 가 되고, 원격이 더 높은 버전을 보내면 open 으로 다시 열린다.
 //   기록은 그 기능이 끝날 때까지 지우지 않는다. 정리(cleanup/steps/state.ts)는 relayCleanupCandidates 가 고른 기록만 옮긴다.
 // 칸
 //   id, role, handoff, issue, item(원격만), peer(상대 id), kind, rev, body, hash, title(맥만. 이슈 제목)

@@ -382,9 +382,9 @@ function receiveQuestion(env: Env, m: QuestionMessage, input: Incoming): Outcome
     }
   }
   const next: RelayRecord = rec
-    ? { ...rec, kind: m.kind, rev: m.rev, body: m.body, hash: m.hash }
+    ? { ...rec, kind: m.kind, rev: m.rev, body: m.body, hash: m.hash, state: 'open' }
     : { version: 1, id: m.id, role: 'relay', handoff: m.handoff, issue: m.issue, peer: input.peer.id, kind: m.kind, rev: m.rev, body: m.body, hash: m.hash, title, state: 'open', updatedAt: '' }
-  for (const key of ['answer', 'answerHash', 'answerType', 'answerSentAt', 'answerRetriedAt', 'answerAckedAt', 'answerNoticedAt', 'blocked', 'resendDue'] as const) delete next[key]
+  for (const key of ['answer', 'answerHash', 'answerType', 'answeredBy', 'answerSentAt', 'answerRetriedAt', 'answerAckedAt', 'answerNoticedAt', 'blocked', 'resendDue'] as const) delete next[key]
   try {
     cardAdd(env.repo, next, environment, input.runId, verdict === 'revise')
   } catch (e) {
@@ -571,7 +571,8 @@ export function relayTick(env: Env, now: number): Lines {
           // 주소가 바뀌어 새 주소로 보낸다. 무응답 시각은 지금부터 다시 센다
           rec.sentAt = stamp
           delete rec.retriedAt
-          if (sent.ok) delete rec.resendDue
+          // 보내지 못해도 바로 다시 보내기는 한 번뿐이다. 그 뒤는 30분 다시 보내기와 무응답 알림 규칙을 따른다
+          delete rec.resendDue
         } else rec.retriedAt = stamp
         lines.push(sent.ok ? `RELAY-RESENT ${rec.id} 질문` : `RELAY-WAIT ${rec.id} 질문을 다시 보내지 못했다: ${sent.error}`)
       }
@@ -587,7 +588,8 @@ export function relayTick(env: Env, now: number): Lines {
         if (action === 'now') {
           rec.closedSentAt = stamp
           delete rec.closedRetriedAt
-          if (sent.ok) delete rec.resendDue
+          // 보내지 못해도 바로 다시 보내기는 한 번뿐이다. 그 뒤는 30분 다시 보내기와 무응답 알림 규칙을 따른다
+          delete rec.resendDue
         } else rec.closedRetriedAt = stamp
         lines.push(sent.ok ? `RELAY-RESENT ${rec.id} 닫힘 알림` : `RELAY-WAIT ${rec.id} 닫힘 알림을 다시 보내지 못했다: ${sent.error}`)
       }
@@ -603,7 +605,8 @@ export function relayTick(env: Env, now: number): Lines {
         if (action === 'now') {
           rec.answerSentAt = stamp
           delete rec.answerRetriedAt
-          if (sent.ok) delete rec.resendDue
+          // 보내지 못해도 바로 다시 보내기는 한 번뿐이다. 그 뒤는 30분 다시 보내기와 무응답 알림 규칙을 따른다
+          delete rec.resendDue
         } else rec.answerRetriedAt = stamp
         lines.push(sent.ok ? `RELAY-RESENT ${rec.id} 답` : `RELAY-WAIT ${rec.id} 답을 다시 보내지 못했다: ${sent.error}`)
       }
@@ -628,7 +631,7 @@ export function relayTick(env: Env, now: number): Lines {
   return lines
 }
 
-// 주 Run 이 바뀌었거나 루프가 새로 떴으면 답하지 않은 질문의 카드를 지금 주 Run 으로 옮겨 다시 알리고, 전하지 않은 답도 다시 알린다. told 는 이번 틱에 이미 알린 질문 번호다
+// 지난번에 알린 주 Run 과 지금 주 Run 이 다르면 답하지 않은 질문의 카드를 지금 주 Run 으로 옮겨 다시 알리고, 전하지 않은 답도 다시 알린다. told 는 이번 틱에 이미 알린 질문 번호다
 export function renotice(env: Env, runId: string, told: Set<string> = new Set()): Lines {
   const lines: Lines = []
   for (const rec of readRelays(env.repo)) {

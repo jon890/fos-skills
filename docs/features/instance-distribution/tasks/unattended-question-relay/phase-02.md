@@ -38,7 +38,7 @@
 - 맥 `answerRelay`: notice 종류 거절, `MISSING` 대조, 비공개 낱말 검사(두 번째 걸림은 `RELAY-ANSWER-BLOCKED`, 카드는 열어 둠), 송신 뒤 카드 닫기(`--via chat` 이유 `chat`, `card` 는 `done`), `RELAY-ANSWERED`.
 - 받기(`handleRelayMessage`): 맥은 질문을 받으면 기록과 카드 `relay-<번호>`(종류 `spec`, 제목 `[원격 <환경>] <이슈 제목> 질문`, 미리보기 `previews/relay-<번호>/r<버전>.md`, `--keep-open`, `then` 은 `orch relay answer <번호>`, notice 면 원격 세션 안내)를 올리고 `RELAY-QUESTION` 과 받음 `open`. 카드를 못 올리면 받음을 보내지 않고 처리하지 않은 채 둔다. 새 버전이면 같은 카드의 미리보기를 바꾼다. 원격은 답을 `open` 일 때만 적용하고(`applied`, 같은 답 다시 오면 `applied`, 그 밖은 `already-closed`), 되물음은 `RELAY-FOLLOWUP`. 닫힘을 받은 맥은 카드를 닫고 `by` 에 맞춘 `RELAY-CLOSED`. 받음 `already-closed` 는 `RELAY-LATE`.
 - worker 전달은 잠금을 푼 뒤 `orch worker send --dispatch <d> --reply-to <질문 id>` 로 하고 `REPLIED`/`SENT` 일 때만 `deliveredAt`. `no-wake`, `ENDED`, 실패면 `RELAY-ANSWER`. `showRelay --delivered` 로 표시.
-- `relayTick`: 질문, 닫힘 알림, 맥 답, 가져오기의 30분 다시 보내기와 그 뒤 알림. 원격 질문 무응답은 보드 단계를 `wait "맥이 응답하지 않는다. 답을 기다린다"` 로, 늦게 온 받음은 단계 표시를 되돌린다. `resendDue` 는 지금 경계 설정 주소로 보낸다.
+- `relayTick`: 질문, 닫힘 알림, 맥 답, 가져오기의 30분 다시 보내기와 그 뒤 알림. 원격 질문 무응답은 보드 단계를 `wait "맥이 응답하지 않아 답을 기다린다"` 로, 늦게 온 받음은 단계 표시를 되돌린다. `resendDue` 는 지금 경계 설정 주소로 보낸다.
 - `relaySyncTick`: 열린 질문 기록, 이 저장소의 끝나지 않은 장부 줄, 이슈가 열린 받은 기록 중 하나가 있거나 분배를 켠 저장소에서 `--sync`, `relayTick`, 주소 변경 알림, 장부 다시 만들기를 한다. 루프가 처음 돌 때와 주 Run 이 바뀐 것을 볼 때 답하지 않은 `relay` 기록의 카드 `run` 을 옮기고 `RELAY-QUESTION` 을, 전하지 않은 답이 있으면 `RELAY-ANSWER` 를 한 번 다시 낸다(기억은 `state/relay/.notice.json` 의 마지막 Run).
 
 ### 3. `skills/orch/scripts/relay/relay.ts` 와 `lib/commands.ts`

@@ -74,7 +74,7 @@ orch relay close <번호> --answer "<받은 답>"
 ## 다시 떴을 때
 
 세션이 다시 뜨면 `orch loop start` 를 부른다. 루프를 띄운 명령이 넘겨받아 끝나지 않은 기능이 있는 맥에 새 코디네이터 터미널을 알린다(`ADDRESS-NOTICE`).
-받은 기록, 질문 기록, 보드, 넘김 장부는 디스크에 남아 있어 루프가 이어 간다. 맥이 답했지만 worker 에게 전하지 못한 답은 다시 뜰 때 `RELAY-ANSWER` 로 한 번 더 알린다. 끊긴 worker 는 [끊긴 worker 규칙](launch.md)을 따른다.
+받은 기록, 질문 기록, 보드, 넘김 장부는 디스크에 남아 있어 루프가 이어 간다. 맥이 답했지만 worker 에게 전하지 못한 답은 주 Run 이 바뀌면 `RELAY-ANSWER` 로 한 번 더 알린다. 끊긴 worker 는 [끊긴 worker 규칙](launch.md)을 따른다.
 
 ## 하지 않는 일
 

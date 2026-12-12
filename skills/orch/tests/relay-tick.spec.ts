@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { byEnvironment, notifyAddress, ok, syncA, syncB } from './handoff-world.ts'
-import { ask, board, idOf, relay, relays, relayTick, relayWorld, subjects } from './relay-world.ts'
+import { ask, board, DECISION, idOf, relay, relays, relayTick, relayWorld, subjects } from './relay-world.ts'
 
 // 주 Run 에 알린 줄(notices)과 loop.log 에만 남는 줄(RELAY-RESENT 같은)을 함께 본다. 알림 줄은 log 에도 있다
 const kinds = (tick: { log: string[] }) => tick.log
@@ -39,6 +39,26 @@ describe('질문 전달의 다시 보내기', () => {
     assert.ok(kinds(relayTick(w.a, 'run_a', 62)).includes(`RELAY-UNACKED ${id} 답`))
   })
 
+  test('원격 세션이 닫은 질문의 닫힘 알림에 받음이 없으면 30분 뒤 다시 보내고 그 뒤 한 번 알린다', () => {
+    const w = relayWorld()
+    const id = idOf(ask(w).stdout)
+    ok(relay(w.b, 'close', id, '--answer', '1일'))
+    assert.ok(kinds(relayTick(w.b, 'run_b', 31)).includes(`RELAY-RESENT ${id} 닫힘 알림`))
+    assert.equal(subjects(w, '[orch 질문 닫힘] ').length, 2)
+    assert.ok(told(relayTick(w.b, 'run_b', 62)).includes(`RELAY-UNACKED ${id} 닫힘 알림`))
+  })
+
+  test('질문 둘이 엇갈린 순서로 닫혀도 마지막 질문이 닫힐 때 보드 단계를 원래 표시로 되돌린다', () => {
+    const w = relayWorld()
+    ok(board(w.b, 'step-add', 'issue-7', '구현'))
+    const first = idOf(ask(w).stdout)
+    const second = idOf(ask(w, DECISION.replace('캐시 만료 시간', '캐시 크기')).stdout)
+    ok(relay(w.b, 'close', first, '--answer', '1일'))
+    assert.match((JSON.parse(board(w.b, 'steps', 'issue-7').stdout) as Array<{ text: string }>)[0].text, /\[wait: 맥에 질문을 전하고 답을 기다린다\]/, '열린 질문이 남아 기다린다')
+    ok(relay(w.b, 'close', second, '--answer', '작게'))
+    assert.doesNotMatch((JSON.parse(board(w.b, 'steps', 'issue-7').stdout) as Array<{ text: string }>)[0].text, /wait:/)
+  })
+
   test('보내지 못한 질문은 다음 틱에 바로 다시 보낸다', () => {
     const w = relayWorld()
     const failed = relay({ ...w.b, env: { ...w.b.env, FAKE_ORCA_FAIL: '1' } }, 'ask', 'issue-7', '--kind', 'confirm', '--question', '스펙을 확인해 달라: https://github.com/jon890/fos-skills/blob/feat/x/docs/spec.md')
@@ -49,6 +69,18 @@ describe('질문 전달의 다시 보내기', () => {
     assert.ok(kinds(relayTick(w.b, 'run_b', 1)).includes(`RELAY-RESENT ${id} 질문`))
     assert.equal(subjects(w, '[orch 질문] ').length, 1)
     assert.equal(relays(w.b)[0].resendDue, undefined)
+  })
+
+  test('바로 다시 보내기도 실패하면 틱마다 되풀이하지 않고 30분 다시 보내기와 무응답 알림 규칙으로 넘어간다', () => {
+    const w = relayWorld()
+    const fail = { FAKE_ORCA_FAIL: '1' }
+    const failed = relay({ ...w.b, env: { ...w.b.env, ...fail } }, 'ask', 'issue-7', '--question', DECISION)
+    const id = /^RELAY-WAIT (\S+) /m.exec(failed.stdout)![1]
+    assert.equal(told(relayTick(w.b, 'run_b', 1, { env: fail })).filter((k) => k.startsWith(`RELAY-WAIT ${id} `)).length, 1)
+    assert.equal(relays(w.b)[0].resendDue, undefined)
+    assert.deepEqual(told(relayTick(w.b, 'run_b', 2, { env: fail })).filter((k) => k.startsWith('RELAY-')), [], '다음 틱은 조용하다')
+    assert.equal(told(relayTick(w.b, 'run_b', 32, { env: fail })).filter((k) => k.startsWith(`RELAY-WAIT ${id} `)).length, 1, '30분 뒤 한 번 다시 보낸다')
+    assert.ok(told(relayTick(w.b, 'run_b', 63, { env: fail })).some((k) => k.startsWith(`RELAY-UNREACHABLE ${id} `)))
   })
 
   test('맥의 주소가 바뀌면 받음을 받지 못한 질문을 새 주소로 바로 다시 보낸다', () => {
@@ -81,6 +113,17 @@ describe('루프에서 도는 자리', () => {
     const moved = told(relayTick(w.a, 'run_a2', 3))
     assert.equal(moved.filter((k) => k.startsWith(`RELAY-QUESTION ${id} `)).length, 1)
     assert.equal(relays(w.a)[0].run, 'run_a2', '카드를 지금 주 Run 으로 옮긴다')
+  })
+
+  test('worker 에게 전하지 못한 답은 주 Run 이 바뀌면 RELAY-ANSWER 로 다시 알린다', () => {
+    const w = relayWorld()
+    const id = idOf(ask(w).stdout)
+    ok(syncA(w))
+    ok(relay(w.a, 'answer', id, '--answer', '1시간'))
+    const first = relayTick(w.b, 'run_b', 1, { env: { FAKE_SEND_OUT: 'ENDED ctx_1' } })
+    assert.equal(told(first).filter((k) => k.startsWith(`RELAY-ANSWER ${id} `)).length, 1)
+    assert.deepEqual(told(relayTick(w.b, 'run_b', 2)).filter((k) => k.startsWith('RELAY-ANSWER')), [])
+    assert.equal(told(relayTick(w.b, 'run_b2', 3)).filter((k) => k.startsWith(`RELAY-ANSWER ${id} issue-7`)).length, 1)
   })
 
   test('질문 기록도 인계도 없는 저장소는 받은편지함을 읽지 않는다', () => {

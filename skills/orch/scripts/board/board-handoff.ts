@@ -402,7 +402,9 @@ export function returnHandoff(env: Env, itemId: string, runId: string | undefine
       received.pullFailedReason = reason
       writeRecord(env.repo, received)
     }
-    say(`HANDOFF-RETURN-FAILED ${itemId} ${received.id} ${RETURN_REASONS[reason]}${detail ? `: ${detail}` : ''}${sent.ok ? '' : `. 원래 맥에 알리지도 못했다: ${sent.error}`}`)
+    // 같은 이유로 다시 실패했으면 알림 줄(HANDOFF-RETURN-FAILED) 대신 기록 줄로 낸다. 상주 루프가 틱마다 같은 실패로 코디네이터를 깨우지 않게 한다
+    if (again) say(`HANDOFF-WAIT ${itemId} 되돌림을 다시 해 봤지만 같은 이유로 실패했다: ${RETURN_REASONS[reason]}${detail ? `: ${detail}` : ''}`)
+    else say(`HANDOFF-RETURN-FAILED ${itemId} ${received.id} ${RETURN_REASONS[reason]}${detail ? `: ${detail}` : ''}${sent.ok ? '' : `. 원래 맥에 알리지도 못했다: ${sent.error}`}`)
     return 1
   }
   const done = (code: number): number => {
@@ -943,6 +945,9 @@ export async function runRelayFollowups(env: Env, runId: string, opts: { relayOn
     if (record.role !== 'receive' || !record.pullRequestedAt || record.pullDoneAt) continue
     if (record.pullFailedReason && record.pullFailedReason !== 'commit' && record.pullFailedReason !== 'push') continue
     const done = await locked(lockFile(env.repo), () => captured(() => {
+      // 잠금 밖에서 읽은 목록이라, 겹친 다른 --sync 가 이미 마쳤는지 잠금 안에서 다시 본다
+      const fresh = readRecord(env.repo, record.id)
+      if (!fresh?.pullRequestedAt || fresh.pullDoneAt) return
       try {
         returnHandoff(env, record.item, runId)
       } catch (e) {

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
-import { ok, syncA, syncB } from './handoff-world.ts'
+import { ok, rawBox, syncA, syncB } from './handoff-world.ts'
 import { ask, board, cards, DECISION, idOf, relay, relays, relayWorld, sent, subjects } from './relay-world.ts'
 
 describe('원격 인스턴스의 질문을 맥에서 답한다', () => {
@@ -127,6 +127,11 @@ describe('보내기 전 검사', () => {
       assert.equal(refused.status, 1, body)
       assert.match(refused.stdout, /^RELAY-REFUSED issue-7 /m)
     }
+    const five = Array.from({ length: 5 }, (_, i) => DECISION.replace('캐시 만료 시간', `결정 ${i + 1}`)).join('\n')
+    assert.match(ask(w, five).stdout, /^RELAY-REFUSED issue-7 결정 블록이 5개다/m)
+    const noLink = relay(w.b, 'ask', 'issue-7', '--kind', 'confirm', '--question', '스펙을 확인해 달라')
+    assert.equal(noLink.status, 1)
+    assert.match(noLink.stdout, /https:\/\/github\.com\/ 주소가 없다/)
     assert.equal(subjects(w, '[orch 질문] ').length, 0)
     assert.equal(relays(w.b).length, 0)
   })
@@ -162,5 +167,27 @@ describe('보내기 전 검사', () => {
     assert.match(relay(w.a, 'answer', id, '--answer', 'D1=secretword\nD2=작게').stdout, new RegExp(`^RELAY-ANSWER-BLOCKED ${id} 원격 인스턴스 세션에서 답한다$`, 'm'))
     assert.equal(cards(w.a)[0].state, 'open', '걸린 답은 카드를 닫지 않는다')
     assert.equal(subjects(w, '[orch 답] ').length, 0)
+  })
+})
+
+describe('받은 질문 전달 메시지를 건너뛴다', () => {
+  test('등록하지 않은 장치에서 왔거나, 이 맥이 그 상대로 보내지 않은 인계의 질문이면 HANDOFF-SKIP 으로 건너뛴다', () => {
+    const w = relayWorld()
+    ok(ask(w))
+    const box = rawBox(w)
+    const [question] = box.messages.filter((m) => m.subject.startsWith('[orch 질문] '))
+    const forged = (n: number, change: Record<string, string>) => ({ ...question, id: `msg_${box.next + n}`, sequence: box.next + n, ...change })
+    const otherHandoff = question.body.replace(/^handoff: (\S+)$/m, 'handoff: ho-20260101000000-zz').replace(/^id: \S+$/m, 'id: ho-20260101000000-zz-q1')
+    writeFileSync(w.box, JSON.stringify({ ...box, next: box.next + 2, messages: [
+      ...box.messages.filter((m) => m !== question),
+      forged(0, { from_handle: 'term_x on DEVICE-X' }),
+      forged(1, { subject: '[orch 질문] ho-20260101000000-zz-q1', body: otherHandoff }),
+    ] }))
+    const got = syncA(w)
+    ok(got)
+    assert.match(got.stdout, /^HANDOFF-SKIP msg_\d+ 보낸 쪽\(term_x on DEVICE-X\)이 이 저장소에 등록한 상대 코디네이터가 아니다$/m)
+    assert.match(got.stdout, /^HANDOFF-SKIP msg_\d+ (이 맥이 그 상대로 보낸 인계 ho-20260101000000-zz 의 기록이 없다|질문 전달 메시지의 꼴이 틀렸다)$/m)
+    assert.equal(cards(w.a).length, 0)
+    assert.equal(relays(w.a).length, 0)
   })
 })
