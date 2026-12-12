@@ -747,6 +747,7 @@ export function sendBundle(repo: string, opts: SendOptions): number {
       } else list.push(c)
     }
     const file = join(previewDir(repo, date), 'send.md')
+    if (!list.length) return { file, list, deliveryId, run: day.run }
     mkdirSync(dirname(file), { recursive: true })
     save(file, sendBody(date, list))
     if (opts.direct) {
@@ -758,13 +759,13 @@ export function sendBundle(repo: string, opts: SendOptions): number {
     warn(`${date} 묶음이 없다`)
     return 1
   }
+  if (!prepared.list.length) {
+    out('KNOWLEDGE-SEND-FAIL 보낼 후보가 없다. 묶은 후보가 모두 닫혔거나 보냈거나 저장소 문서 후보뿐이다')
+    return 1
+  }
   if (opts.direct) {
     out(`KNOWLEDGE-DIRECT ${prepared.file}`)
     return 0
-  }
-  if (!prepared.list.length) {
-    out('KNOWLEDGE-SEND-FAIL 보낼 후보가 없다. 묶은 후보가 모두 닫혔거나 저장소 문서 후보뿐이다')
-    return 1
   }
   // 7. 보낸다(잠금 밖)
   const sent = (deps.deliver ?? deliverDefault)({ to: settings.repo, repo: mainCheckout(repo), run: prepared.run, title: `지식 묶음 ${date}`, bodyFile: prepared.file, deliveryId: prepared.deliveryId })

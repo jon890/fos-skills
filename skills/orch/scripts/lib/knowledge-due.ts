@@ -14,7 +14,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { latest, parseFile } from '../core/approvals.ts'
 import { isObject } from '../core/json.ts'
-import { parse } from '../core/knowledge.ts'
+import { kindOf, parse } from '../core/knowledge.ts'
 import { nightDate } from './night-log.ts'
 import { pathOf } from './paths.ts'
 
@@ -74,7 +74,8 @@ function statuses(repo: string): string[] {
     if (!name.endsWith('.md') || name === 'README.md' || name.startsWith('.')) continue
     try {
       const c = parse(readFileSync(join(dir, name), 'utf8'), name.slice(0, -3))
-      if (c) out.push(c.values['상태'] ?? '')
+      // 종류를 모르는 후보는 묶음 단계가 건너뛰므로 할 일로 세지 않는다
+      if (c && kindOf(c) !== null) out.push(c.values['상태'] ?? '')
     } catch {
       /* 읽지 못한 파일은 건너뛴다 */
     }

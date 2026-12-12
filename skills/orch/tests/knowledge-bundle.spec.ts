@@ -163,6 +163,13 @@ describe('하루 한 번', () => {
     assert.equal(bundleDue(repo, NOW), false)
   })
 
+  test('종류 칸을 모르는 후보 파일은 묶지 않고 할 일로도 세지 않는다', () => {
+    mkdirSync(join(repo, '.orch/knowledge'), { recursive: true })
+    writeFileSync(join(repo, '.orch/knowledge/2026-12-11-deadbeef.md'), '---\n종류: 모르는 종류\n층: team\n주제: 깨진 후보\n상태: 후보\n---\n- 2026-12-11 사실 | 출처: x | 적은 곳: 코디네이터\n')
+    assert.equal(bundleDue(repo, NOW), false)
+    assert.deepEqual(bundle(), { code: 0, lines: [] })
+  })
+
   test('카드를 올리기 전 두 번째 실행은 본문과 알림을 다시 내고, 카드를 올린 뒤에는 KNOWLEDGE-BUNDLED 만 낸다', () => {
     add('team', '배포 절차')
     assert.equal(bundleDue(repo, NOW), true)

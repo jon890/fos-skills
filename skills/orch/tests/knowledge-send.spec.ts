@@ -175,7 +175,7 @@ describe('보내기', () => {
     assert.match(status(a), /^보냄: R5 /)
   })
 
-  test('--direct 는 받는 메인 없이 보낼 본문만 만들고 보냄: 직접 으로 바꾼다. 그 뒤 set 으로 넘김을 적는다', () => {
+  test('--direct 는 받는 메인 없이 보낼 본문만 만들고 보냄: 직접 으로 바꾼다. 다시 부르면 보낼 후보가 없어 실패하고, 그 뒤 set 으로 넘김을 적는다', () => {
     const a = add('배포 절차')
     bundle()
     const { deps: d, calls } = deps({ findMain: () => assert.fail('메인을 찾으면 안 된다') })
@@ -184,6 +184,8 @@ describe('보내기', () => {
     assert.match(lines[0], /^KNOWLEDGE-DIRECT .*send\.md$/)
     assert.equal(calls.delivers.length, 0)
     assert.match(status(a), /^보냄: 직접 /)
+    const again = send(deps().deps, { direct: true })
+    assert.deepEqual([again.code, again.lines[0]?.split(' ')[0]], [1, 'KNOWLEDGE-SEND-FAIL'])
     assert.equal(setStatus(repo, a, '넘김', 'https://example.invalid/pr/2').ok, true)
   })
 })
