@@ -74,3 +74,5 @@ node --test skills/orch/tests/dashboard-data.spec.ts skills/orch/tests/orch-dash
 | `skills/orch/changes/smart-routing-dashboard.minor.md` | 신규 |
 | `skills/orch/tests/dashboard-data.spec.ts` | 신규 |
 | `skills/orch/tests/orch-dashboard.spec.ts` | 신규 |
+| `skills/orch/scripts/lib/coordinator-tokens.ts` | 수정 (실제 기록 크기에 맞춘 조각 읽기와 경로 기억) |
+| `skills/orch/tests/coordinator-tokens.spec.ts` | 수정 |

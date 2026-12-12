@@ -1,0 +1,362 @@
+// 로컬 대시보드(orch dashboard)의 탭마다 JSON 을 만든다(smart-routing 스펙 REQ8~REQ15, REQ21). 계약은 docs/features/smart-routing/design.md 의 「화면 API」 다.
+// 읽기만 한다. 요청마다 기록 파일을 다시 읽고, GitHub 를 부르지 않고, orch 루트에 파일을 만들지 않는다(REQ7, DECISION25).
+//
+// 저장소: ORCH_DASHBOARD_REPOS(줄로 나눈 경로)가 있으면 그것, 없으면 `orca repo list` 의 경로(DECISION2). 경로가 없으면 그 저장소는 "기록 없음" 이다.
+//     orch 루트는 저장소마다 <주 checkout>/.orch 다. 서버를 띄운 저장소(home)만 그 셸의 ORCH_DIR 을 따른다.
+// 기간(DECISION27): this-week(로컬 월요일 0시부터), last-week, 4-weeks, all. 끝난 작업은 머지나 닫힌 시각으로 넣고 진행 중인 작업은 늘 넣는다(DECISION33).
+//     바로 앞 기간은 같은 길이의 앞 구간이고, all 이면 "앞 기간 없음" 이다.
+// 진행 중인 작업: state/launched-workers 가운데 completion 이 none 이 아닌 dispatch. 같은 dispatch 가 실측 기록에 있으면(정리 전 머지) 빼서 두 번 나오지 않는다.
+//     토큰은 띄운 때부터 지금까지 세션 판독(lib/session-tokens.ts), 한도 비율은 지금 닫힌 작업으로 보고 같은 계산(core/limit-share.ts)에 넣는다.
+// 빈 값은 {value: null, reason} 이다(REQ15). 합계와 평균은 값이 있는 작업만으로 내고 빠진 수(missing)를 함께 낸다.
+// 손상 줄: 실측 기록의 형식 오류 줄은 건너뛰고 저장소마다 corrupt 수로 낸다.
+// 로컬 테스트 기록은 작업 브랜치가 같고 시각이 첫 dispatch 와 끝 사이인 줄을 그 작업 몫으로 더한다.
+// 한도 멈춤 뒤 이어 받음: limit-stops 의 dispatch 가 작업에 있고 그 뒤 다른 후보 dispatch 가 있으면, 그 앞 dispatch 들의 비용이 더 든 비용이다.
+import { existsSync, readFileSync } from 'node:fs'
+import { basename, join, resolve } from 'node:path'
+import { mainCheckout } from './git.ts'
+import { orcaJson } from './orca.ts'
+import { pathOf } from './paths.ts'
+import { real } from './fs.ts'
+import { routingRecords, liveEvents, type RoutingRecord } from './routing-log.ts'
+import { launchHistory, type LaunchHistory } from './launch-history.ts'
+import { allLaunches, type Launch } from './launched.ts'
+import { combineCycles, readLimitCycles, type LimitCycle } from './limit-cycles.ts'
+import { readCodexFactor } from './codex-token-factor.ts'
+import { readModelPrices } from './model-prices.ts'
+import { readSelectionTable } from './limit-table.ts'
+import { modelPolicies } from './selection.ts'
+import { SLACK_MS, sessionTokens } from './session-tokens.ts'
+import { createCoordinatorReader, type Turn } from './coordinator-tokens.ts'
+import { canonicalModel, sameWorker } from '../core/model-names.ts'
+import { NO_PRICE, NO_TOKENS, recordCost, recordTokens, tokenCost, type Prices, type Tokens } from '../core/task-cost.ts'
+import { COORDINATOR_NOTE, isRatioCycle, LIMIT_UNKNOWN, limitShares, type ShareRecord } from '../core/limit-share.ts'
+import { candidateValues, median, mergeMinutes, workerOf, type CandidateRecord, type Value } from '../core/routing-candidates.ts'
+import { timeline, type Step } from '../core/task-timeline.ts'
+import { diagnose, type DiagTask } from '../core/token-diagnosis.ts'
+
+export const NO_RECORD = '기록 없음'
+export const PERIODS = ['this-week', 'last-week', '4-weeks', 'all'] as const
+export type Period = typeof PERIODS[number]
+type Range = { from: number; until: number }
+type Repo = { path: string; name: string; home: boolean; exists: boolean }
+type Missing = { value: null; reason: string }
+const DAY = 86400_000
+const KEYS = ['input', 'output', 'cache_read', 'cache_write'] as const
+
+// 로컬 시간 월요일 0시
+export function weekStart(now: number): number {
+  const d = new Date(now)
+  d.setHours(0, 0, 0, 0)
+  d.setDate(d.getDate() - (d.getDay() + 6) % 7)
+  return d.getTime()
+}
+export function periodRange(period: Period, now: number): { current: Range; previous: Range | null } {
+  const week = weekStart(now)
+  const back = (t: number, days: number) => { const d = new Date(t); d.setDate(d.getDate() - days); return d.getTime() }
+  if (period === 'this-week') return { current: { from: week, until: now }, previous: { from: back(week, 7), until: back(now, 7) } }
+  if (period === 'last-week') return { current: { from: back(week, 7), until: week }, previous: { from: back(week, 14), until: back(week, 7) } }
+  if (period === '4-weeks') return { current: { from: now - 28 * DAY, until: now }, previous: { from: now - 56 * DAY, until: now - 28 * DAY } }
+  return { current: { from: -Infinity, until: now }, previous: null }
+}
+
+// 저장소마다 orch 루트를 고른다. home 만 그 셸의 ORCH_DIR 을 쓴다(머리 주석)
+function inRepo<T>(repo: Repo, fn: () => T): T {
+  const saved = process.env.ORCH_DIR
+  if (!repo.home) delete process.env.ORCH_DIR
+  try { return fn() } finally { if (saved === undefined) delete process.env.ORCH_DIR; else process.env.ORCH_DIR = saved }
+}
+
+export function listRepos(home: string | null): Repo[] {
+  const fixed = process.env.ORCH_DASHBOARD_REPOS
+  let rows: Array<{ path: string; name: string }>
+  if (fixed !== undefined) rows = fixed.split('\n').map(s => s.trim()).filter(Boolean).map(p => ({ path: p, name: basename(p) }))
+  else {
+    const got = orcaJson<{ repos?: Array<{ path?: unknown; displayName?: unknown }> }>(['repo', 'list'], { timeoutMs: 5_000 })
+    rows = got.ok && Array.isArray(got.data.repos) ? got.data.repos.filter(r => typeof r.path === 'string')
+      .map(r => ({ path: r.path as string, name: typeof r.displayName === 'string' ? r.displayName : basename(r.path as string) })) : []
+  }
+  const homeReal = home ? real(home) : null
+  const seen = new Set<string>()
+  return rows.flatMap(r => {
+    const exists = existsSync(r.path)
+    const path = exists ? real(mainCheckout(r.path)) : resolve(r.path)
+    if (seen.has(path)) return []
+    seen.add(path)
+    return [{ path, name: r.name, home: path === homeReal, exists }]
+  })
+}
+
+function jsonLines<T>(file: string): T[] {
+  let text: string
+  try { text = readFileSync(file, 'utf8') } catch { return [] }
+  return text.split('\n').flatMap(line => { try { return line.trim() ? [JSON.parse(line) as T] : [] } catch { return [] } })
+}
+
+type LocalCheck = { at: string; branch: string | null; ran_sec: number }
+type Active = { launch: Launch; rows: LaunchHistory[]; at: string }
+type RepoData = {
+  repo: Repo; records: RoutingRecord[]; corrupt: number; active: Active[]; checks: LocalCheck[]; stops: Set<string>
+  cycles: Record<string, LimitCycle>; factor: number | null; hasRecords: boolean
+}
+
+function loadRepo(repo: Repo): RepoData {
+  const empty: RepoData = { repo, records: [], corrupt: 0, active: [], checks: [], stops: new Set(), cycles: {}, factor: null, hasRecords: false }
+  if (!repo.exists) return empty
+  return inRepo(repo, () => {
+    let corrupt = 0
+    const byPr = new Map<string, RoutingRecord>()
+    let raw: RoutingRecord[] = []
+    try { raw = routingRecords(repo.path, () => { corrupt++ }) } catch { return empty }
+    for (const r of raw) {
+      if (!Array.isArray(r.dispatches) || !r.dispatches.length) { corrupt++; continue }
+      const key = `${r.repo}#${r.pr}`
+      const prev = byPr.get(key)
+      if (!prev || prev.outcome !== 'merged' && r.outcome === 'merged') byPr.set(key, r)
+    }
+    const records = [...byPr.values()]
+    const recorded = new Set(records.flatMap(r => r.dispatches.map(d => d.dispatch)))
+    let history: LaunchHistory[] = []
+    try { history = launchHistory(repo.path) } catch { /* 이력이 없으면 진행 중 작업도 띄운 기록만 본다 */ }
+    let launches: Launch[] = []
+    try { launches = allLaunches(repo.path) } catch { /* 폴더를 못 읽으면 진행 중 작업이 없다 */ }
+    const active = launches.filter(l => l.completion !== 'none' && !recorded.has(l.dispatch)).flatMap(l => {
+      const row = history.find(h => h.dispatch === l.dispatch)
+      if (!row) return []
+      const rows = history.filter(h => h.worktree === l.worktree && Date.parse(h.at) <= Date.parse(row.at) && !recorded.has(h.dispatch)
+        && (!l.branch || !h.branch || h.branch === l.branch))
+      return [{ launch: l, rows: rows.length ? rows : [row], at: row.at }]
+    })
+    // 같은 워크트리의 이어 띄우기는 가장 최근 dispatch 하나로 묶는다
+    const latest = new Map<string, Active>()
+    for (const a of active) { const prev = latest.get(a.launch.worktree); if (!prev || Date.parse(prev.at) < Date.parse(a.at)) latest.set(a.launch.worktree, a) }
+    const state = pathOf('state', repo.path)
+    const factor = readCodexFactor(repo.path)?.factor ?? null
+    return { repo, records, corrupt, active: [...latest.values()], checks: jsonLines<LocalCheck>(join(state, 'local-checks.jsonl')),
+      stops: new Set(jsonLines<{ dispatch: string }>(join(state, 'limit-stops.jsonl')).map(s => s.dispatch)),
+      cycles: readLimitCycles(repo.path), factor, hasRecords: records.length > 0 || active.length > 0 }
+  })
+}
+
+const endOf = (r: RoutingRecord) => Date.parse(r.merged_at ?? r.closed_at ?? '')
+const within = (t: number, range: Range) => t >= range.from && t < range.until
+const missing = (reason: string): Missing => ({ value: null, reason })
+
+function addTokens(list: Array<Tokens | null>): { tokens: Tokens; missing: number } {
+  const total: Tokens = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
+  let miss = 0
+  for (const t of list) {
+    if (!t) { miss++; continue }
+    for (const k of KEYS) total[k]! += t[k] ?? 0
+  }
+  return { tokens: total, missing: miss }
+}
+function sumValues(list: Value[]): { value: number | null; missing: number; reason?: string } {
+  const known = list.flatMap(v => v.value === null ? [] : [v.value])
+  const miss = list.length - known.length
+  if (!known.length) return { value: null, missing: miss, reason: list.length ? (list.find(v => v.value === null) as Missing).reason : NO_RECORD }
+  return { value: known.reduce((a, b) => a + b, 0), missing: miss }
+}
+
+export type Context = { now: number; prices: Prices; home: string | null; coordinator: ReturnType<typeof createCoordinatorReader>; table?: string
+  // 서버 수명 동안의 기억. 저장소 목록과 진행 중 작업의 세션 판독은 잠깐 기억해 새로고침마다 세션 파일 전체를 다시 훑지 않는다
+  memo?: Map<string, { at: number; value: unknown }>; liveBudgetMs?: number }
+export const READING = '읽는 중'
+const REPOS_TTL_MS = 60_000
+const LIVE_TTL_MS = 120_000
+function remember<T>(ctx: Context, key: string, ttl: number, fn: () => T): T {
+  const got = ctx.memo?.get(key)
+  if (got && Date.now() - got.at < ttl) return got.value as T
+  const value = fn()
+  ctx.memo?.set(key, { at: Date.now(), value })
+  return value
+}
+
+// 모든 등록 저장소를 한 번에 읽는다. 한도 비율은 모든 저장소 기록으로 나눈다
+export function snapshot(ctx: Context) {
+  const repos = remember(ctx, 'repos', REPOS_TTL_MS, () => listRepos(ctx.home))
+  const data = repos.map(loadRepo)
+  const cycles = Object.values(combineCycles(data.map(d => d.cycles)))
+  const factor = data.find(d => d.factor !== null)?.factor ?? null
+  // 진행 중 작업의 세션 판독은 시간 상한(liveBudgetMs) 안에서만 새로 읽고, 넘으면 그 작업은 "읽는 중" 이다. 다음 새로고침이 이어 읽는다
+  const budget = Date.now() + (ctx.liveBudgetMs ?? Infinity)
+  const activeRecords = data.flatMap(d => d.active.map(a => activeRecord(d, a, ctx, budget)))
+  const shareInput: ShareRecord[] = [...data.flatMap(d => d.records), ...activeRecords.map(a => a.record)]
+  const shares = limitShares(shareInput, cycles as never, ctx.prices, factor)
+  return { repos, data, cycles, factor, shares, activeRecords }
+}
+type Snapshot = ReturnType<typeof snapshot>
+
+// 진행 중인 작업을 기록 꼴로 만든다. 지금 닫혔다고 보고 지금까지 토큰을 dispatch 마다 읽는다
+function activeRecord(d: RepoData, a: Active, ctx: Context, budget: number): { repo: string; active: Active; reading: boolean; record: RoutingRecord & { closed_at: string } } {
+  const now = ctx.now
+  const rows = [...a.rows].sort((x, y) => Date.parse(x.at) - Date.parse(y.at))
+  let reading = false
+  const dispatches = rows.map((row, i) => {
+    const agent = row.effective?.agent ?? row.agent ?? null
+    const until = i + 1 < rows.length ? Date.parse(rows[i + 1].at) - SLACK_MS : now
+    const key = `live\t${row.dispatch}`
+    const cached = ctx.memo?.get(key)
+    let tokens: Tokens | null = null
+    if (cached && Date.now() - cached.at < LIVE_TTL_MS) tokens = cached.value as Tokens | null
+    else if (Date.now() > budget) reading = true
+    else {
+      try { tokens = agent ? sessionTokens(agent, { worktree: row.worktree, from: Date.parse(row.at) - SLACK_MS, until }) : null } catch { tokens = null }
+      ctx.memo?.set(key, { at: Date.now(), value: tokens })
+    }
+    return { dispatch: row.dispatch, at: row.at, agent: row.agent ?? null, model: row.model ?? null, effort: row.effort ?? null,
+      effective: row.effective ? { agent: row.effective.agent ?? null, model: row.effective.modelId ?? row.effective.model ?? null, effort: row.effective.effort ?? null } : null,
+      experiment: null, row: row.row ?? null, retry_of: row.retry_of ?? null, opened_pr: i === 0, tokens, account: row.account ?? null }
+  })
+  const all = dispatches.every(x => x.tokens) ? addTokens(dispatches.map(x => x.tokens)).tokens : null
+  const record = { version: 1, recorded_at: new Date(now).toISOString(), pr: 0, repo: d.repo.name, branch: a.launch.branch ?? '', merged_at: null,
+    closed_at: new Date(now).toISOString(), outcome: 'closed', dispatches, task_row: rows[0]?.row ?? null, size_grade: null, first_review: null,
+    fix_commits_after_review: null, ci_failures: null, questions: null, escalations: null, coordinator_messages: null, minutes_to_ready: null,
+    minutes_waiting_user: null, tokens: all, tokens_reader: 2, tokens_source: all ? 'session' : 'unavailable' } as unknown as RoutingRecord & { closed_at: string }
+  // 한도 비율 계산이 끝난 작업과 섞지 않도록 작업 열쇠를 dispatch 로 둔다
+  ;(record as { repo: string }).repo = `${d.repo.path}`
+  ;(record as { pr: number | string }).pr = a.launch.dispatch as unknown as number
+  return { repo: d.repo.path, active: a, reading, record }
+}
+
+function pick(s: Snapshot, repo: string): RepoData[] {
+  return repo === 'all' ? s.data : s.data.filter(d => d.repo.path === repo)
+}
+const taskKey = (r: { repo: string; pr: number | string }) => `${r.repo}#${r.pr}`
+
+export function reposJson(s: Snapshot) {
+  return s.data.map(d => ({ path: d.repo.path, name: d.repo.name, has_records: d.hasRecords, status: d.hasRecords ? null : NO_RECORD, corrupt: d.corrupt }))
+}
+
+function minutesOf(r: RoutingRecord): Value { return mergeMinutes(r as unknown as CandidateRecord) }
+
+export function overviewJson(s: Snapshot, ctx: Context, repo: string, period: Period) {
+  const { current, previous } = periodRange(period, ctx.now)
+  const pickRecords = (range: Range) => pick(s, repo).flatMap(d => d.records.filter(r => within(endOf(r), range)))
+  const records = pickRecords(current)
+  const merged = records.filter(r => r.outcome === 'merged')
+  const costs = records.map(r => recordCost(r, s.factor, ctx.prices))
+  const cost = sumValues(costs)
+  const mergedCosts = merged.map(r => recordCost(r, s.factor, ctx.prices)).flatMap(c => c.value === null ? [] : [c.value])
+  const med = (list: RoutingRecord[]) => median(list.filter(r => r.outcome === 'merged').map(minutesOf).flatMap(v => v.value === null ? [] : [v.value]))
+  const now = med(records)
+  const before = previous ? med(pickRecords(previous)) : null
+  const tokens = addTokens(records.map(r => recordTokens(r, s.factor)))
+  const totalTokens = KEYS.reduce((a, k) => a + (tokens.tokens[k] ?? 0), 0)
+  const limits = s.cycles.filter(c => isRatioCycle(c) && Date.parse(c.resets_at) > ctx.now)
+    .map(c => ({ provider: c.provider, account: c.account, label: c.label, used_pct: c.max_used, resets_at: c.resets_at }))
+    .sort((a, b) => a.provider.localeCompare(b.provider) || a.account.localeCompare(b.account))
+  return {
+    merged_prs: merged.length,
+    cost_total: cost.value === null ? { ...missing(cost.reason!), missing: cost.missing } : { value: cost.value, missing: cost.missing },
+    cost_per_pr: mergedCosts.length ? { value: mergedCosts.reduce((a, b) => a + b, 0) / mergedCosts.length, missing: merged.length - mergedCosts.length } : missing(merged.length ? NO_TOKENS : '머지 없음'),
+    merge_minutes_median: now === null ? missing(NO_RECORD) : { value: now },
+    merge_minutes_previous: previous === null ? missing('앞 기간 없음') : before === null ? missing(NO_RECORD) : { value: before },
+    limits: limits.length ? limits : missing(LIMIT_UNKNOWN),
+    limits_note: '주간 한도는 계정 전체 값이라 저장소 고르기와 상관없이 같다. ' + COORDINATOR_NOTE,
+    cache_read_ratio: totalTokens ? { value: (tokens.tokens.cache_read ?? 0) / totalTokens, missing: tokens.missing } : missing(NO_TOKENS),
+  }
+}
+
+export function candidatesJson(s: Snapshot, ctx: Context, row: string | null) {
+  const policies = modelPolicies(ctx.table ?? readSelectionTable())
+  const rows = [...policies.keys()]
+  const chosen = row && policies.has(row) ? row : rows[0] ?? null
+  const records = s.data.flatMap(d => d.records) as unknown as CandidateRecord[]
+  const candidates = chosen ? candidateValues(records, policies.get(chosen)!.workers.map(w => ({ agent: w.agent ?? null, model: w.model ?? null, effort: w.effort ?? null })),
+    chosen, { now: ctx.now, prices: ctx.prices, factor: s.factor, shares: s.shares }) : []
+  return { rows, row: chosen, candidates, ranking: null, note: '순위와 판정은 추천 점수(PR 3)가 머지되면 함께 보인다. 지금은 최근 4주 모든 저장소의 후보별 실측 값이다' }
+}
+
+function modelsOf(dispatches: RoutingRecord['dispatches']): string[] {
+  const out: string[] = []
+  for (const d of [...dispatches].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
+    const w = workerOf(d)
+    const name = [w.agent, w.model, w.effort].filter(Boolean).join(' ')
+    if (out.at(-1) !== name) out.push(name)
+  }
+  return out
+}
+
+function taskRow(s: Snapshot, ctx: Context, d: RepoData, r: RoutingRecord, status: string, minutes: Value) {
+  const tokens = recordTokens(r, s.factor)
+  return { key: String(r.pr), repo: d.repo.path, repo_name: d.repo.name, title: r.branch || `PR ${r.pr}`, pr: typeof r.pr === 'number' && r.pr > 0 ? r.pr : null,
+    models: modelsOf(r.dispatches), status, minutes, tokens: tokens ?? missing(NO_TOKENS), cost: recordCost(r, s.factor, ctx.prices),
+    limit_share: s.shares.get(taskKey(r)) ?? missing(LIMIT_UNKNOWN), reason: null }
+}
+
+function coordinatorPart(ctx: Context, d: RepoData, range: Range, deadline: number) {
+  if (!d.repo.exists) return { status: NO_RECORD, turns: 0, tokens: missing(NO_RECORD), cost: missing(NO_RECORD) }
+  const got = ctx.coordinator.turns(d.repo.path, range.from, range.until, deadline)
+  if ('reason' in got) return { status: got.reason, turns: 0, tokens: missing(got.reason), cost: missing(got.reason) }
+  const tokens = addTokens(got.turns.map((t: Turn) => t.tokens)).tokens
+  let cost = 0, noPrice = 0
+  for (const t of got.turns) { const c = tokenCost(t.tokens, canonicalModel(t.model), ctx.prices); if (c.value === null) { if (c.reason === NO_PRICE) noPrice++ } else cost += c.value }
+  return { status: null, turns: got.turns.length, tokens, cost: { value: cost, missing: noPrice } }
+}
+
+export function tasksJson(s: Snapshot, ctx: Context, repo: string, period: Period, deadline = Date.now() + 10_000) {
+  const { current } = periodRange(period, ctx.now)
+  return pick(s, repo).map(d => {
+    const active = s.activeRecords.filter(a => a.repo === d.repo.path).map(a => ({
+      ...taskRow(s, ctx, d, a.record, '진행 중', { value: Math.max(0, (ctx.now - Date.parse(a.record.dispatches[0]?.at ?? '')) / 60_000) }),
+      ...(a.reading ? { tokens: missing(READING), cost: missing(READING), limit_share: missing(READING) } : {}),
+      key: a.active.launch.dispatch, title: a.active.launch.branch || a.active.launch.task || a.active.launch.dispatch, pr: null }))
+    const done = d.records.filter(r => within(endOf(r), current)).sort((a, b) => endOf(b) - endOf(a))
+      .map(r => taskRow(s, ctx, d, r, r.outcome === 'merged' ? '머지' : '닫힘', minutesOf(r)))
+    const cost = sumValues(done.map(t => t.cost))
+    const tokens = addTokens(done.map(t => 'value' in t.tokens ? null : t.tokens as Tokens))
+    const med = median(done.filter(t => t.status === '머지').flatMap(t => t.minutes.value === null ? [] : [t.minutes.value]))
+    const coordinator = coordinatorPart(ctx, d, { from: Math.max(current.from, 0), until: current.until }, deadline)
+    return {
+      repo: d.repo.path, name: d.repo.name, status: d.hasRecords ? null : NO_RECORD, corrupt: d.corrupt, active, done, coordinator,
+      total: { prs: done.length, cost: cost.value === null ? { ...missing(cost.reason!), missing: cost.missing } : { value: cost.value, missing: cost.missing },
+        tokens: { value: tokens.tokens, missing: tokens.missing }, merge_minutes_median: med === null ? missing(NO_RECORD) : { value: med },
+        coordinator_cost: coordinator.cost, coordinator_tokens: coordinator.tokens },
+    }
+  })
+}
+
+export function taskLogJson(s: Snapshot, repo: string, key: string): { steps: Step[] } | null {
+  const d = s.data.find(x => x.repo.path === repo)
+  if (!d) return null
+  const record = d.records.find(r => String(r.pr) === key)
+  if (record) return { steps: timeline(record) }
+  const active = s.activeRecords.find(a => a.repo === repo && a.active.launch.dispatch === key)
+  if (!active) return null
+  const events = inRepo(d.repo, () => liveEvents(active.active.rows))
+  return { steps: timeline({ ...active.record, closed_at: null, merged_at: null, events }) }
+}
+
+export function diagnosisJson(s: Snapshot, ctx: Context, repo: string, period: Period, deadline = Date.now() + 10_000) {
+  const { current } = periodRange(period, ctx.now)
+  const tasks: DiagTask[] = []
+  const shares: Array<{ repo: string; name: string; share: Value; coordinator_tokens: number | null; task_tokens: number }> = []
+  for (const d of pick(s, repo)) {
+    let taskTokens = 0
+    for (const r of d.records.filter(x => within(endOf(x), current))) {
+      const tokens = recordTokens(r, s.factor)
+      if (tokens) taskTokens += KEYS.reduce((a, k) => a + (tokens[k] ?? 0), 0)
+      const cost = recordCost(r, s.factor, ctx.prices)
+      const sorted = [...r.dispatches].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+      const opener = sorted.find(x => x.opened_pr) ?? sorted[0]
+      const start = Date.parse(sorted[0]?.at ?? ''), end = endOf(r)
+      const checks = d.checks.filter(c => c.branch === r.branch && Date.parse(c.at) >= start && Date.parse(c.at) <= end)
+      const stopped = sorted.findIndex(x => d.stops.has(x.dispatch))
+      let handoff: number | null | undefined
+      if (stopped >= 0 && sorted.slice(stopped + 1).some(x => !sameWorker(workerOf(x), workerOf(sorted[stopped])))) {
+        const before = sorted.slice(0, stopped + 1).map(x => tokenCost(x.tokens, workerOf(x).model, ctx.prices))
+        handoff = before.every(c => c.value !== null) ? before.reduce((a, c) => a + c.value!, 0) : null
+      }
+      const rate = ctx.prices.get(canonicalModel(workerOf(opener ?? sorted[0]).model) ?? '')?.cache_read
+      tasks.push({ key: `${d.repo.path}#${r.pr}`, cache_read: tokens?.cache_read ?? null, cache_read_rate: typeof rate === 'number' ? rate : null,
+        cost: cost.value, local_test_sec: checks.length ? checks.reduce((a, c) => a + (c.ran_sec ?? 0), 0) : null,
+        review_rounds: r.review_rounds ?? null, handoff_cost: handoff })
+    }
+    const c = coordinatorPart(ctx, d, { from: Math.max(current.from, 0), until: current.until }, deadline)
+    const coordinatorTokens = 'value' in c.tokens ? null : KEYS.reduce((a, k) => a + ((c.tokens as Tokens)[k] ?? 0), 0)
+    shares.push({ repo: d.repo.path, name: d.repo.name, coordinator_tokens: coordinatorTokens, task_tokens: taskTokens,
+      share: coordinatorTokens === null ? missing(c.status ?? NO_RECORD) : coordinatorTokens + taskTokens ? { value: coordinatorTokens / (coordinatorTokens + taskTokens) } : missing(NO_TOKENS) })
+  }
+  const titles = new Map<string, { repo: string; title: string; pr: number }>(s.data.flatMap(d => d.records.map(r => [`${d.repo.path}#${r.pr}`, { repo: d.repo.name, title: r.branch, pr: r.pr }] as [string, { repo: string; title: string; pr: number }])))
+  return { patterns: diagnose(tasks).map(p => ({ ...p, tasks: p.tasks.map(t => ({ ...t, ...titles.get(t.key) })) })), coordinator: shares }
+}

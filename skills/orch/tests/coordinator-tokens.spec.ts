@@ -78,7 +78,11 @@ test('Codex 는 주 checkout 에서 orca orchestration 을 부른 rollout 의 �
     JSON.stringify({ type: 'response_item', payload: { type: 'function_call', arguments: '{"cmd":"orca orchestration check"}' } }),
     count(1, 100, 40, 10), count(2, 100, 40, 10), count(3, 300, 140, 30)].join('\n') + '\n')
   writeFileSync(join(day, 'rollout-b.jsonl'), [JSON.stringify({ type: 'session_meta', payload: { cwd: join(dir, 'elsewhere') } }), count(1, 999, 0, 0)].join('\n') + '\n')
-  const got = createCoordinatorReader().turns(checkout, T0, T0 + 3600_000)
+  // 같은 판독기로 다른 저장소를 먼저 물어도 이 저장소의 rollout 을 놓치지 않는다
+  const reader = createCoordinatorReader()
+  mkdirSync(join(dir, 'elsewhere'), { recursive: true })
+  assert.deepEqual(reader.turns(join(dir, 'elsewhere'), T0, T0 + 3600_000), { reason: '기록 없음' })
+  const got = reader.turns(checkout, T0, T0 + 3600_000)
   assert.ok('turns' in got)
   assert.equal(got.turns.length, 2)
   assert.deepEqual(got.turns[1].tokens, { input: 100, output: 20, cache_read: 100, cache_write: 0 })
