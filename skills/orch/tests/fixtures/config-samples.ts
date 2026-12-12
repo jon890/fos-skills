@@ -170,6 +170,10 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
     enabled: { good: [true, false], bad: ['true', 1, null] },
     instances: { good: [[], ['env-a'], ['env-a', 'env-b']], bad: ['env-a', [''], ['env-a', 'env-a'], [1], null] },
   },
+  knowledge: {
+    repo: { good: ['../context-docs', 'context-docs'], bad: ['', '  ', 1, null] },
+    layers: { good: [['team'], ['org', 'team']], bad: [[], ['team', 'team'], [''], 'team', [1], null] },
+  },
   remote: {
     host: { good: ['homeserver', 'fos-ci.internal', 'h_1'], bad: ['', '-oProxyCommand=x', 'a b', 'user@host', 1, null] },
     commands: { good: [['run-tests\\.ts'], ['a', 'b']], bad: [[], 'run-tests', [''], ['('], [1]] },
