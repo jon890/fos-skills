@@ -1,5 +1,17 @@
 # CHANGELOG: orch
 
+## 0.90.1 (2026-12-12)
+
+- `orch status` 가 `MAIN-NONE` 인데 등록된 Run 이 남아 있으면 바로 뒤에 `MAIN-REBIND` 줄로 이 터미널을 그 Run 에 다시 묶고 루프를 띄우는 명령을 낸다. 계정 전환으로 터미널 식별값이 바뀌어 메인이 사라졌을 때 바로 되찾는다.
+
+## 0.90.0 (2026-12-12)
+
+- `orch request send --notice` 로 답을 기다리지 않는 알림을 보낸다. 번호, 요청 기록, 양쪽 보드 항목을 만들지 않고 답 없음 알림도 오지 않는다. 성공하면 `REQUEST-NOTICE-SENT` 줄을 낸다.
+
+## 0.89.3 (2026-12-12)
+
+- `orch doctor` 의 `CODEX-OUTDATED` 갱신 명령이 `CODEX_HOME` 의 `packages` 가 링크일 때 실제 설치 폴더를 준 `CODEX_HOME=<폴더> codex update` 를 낸다. Orca 계정 폴더에서 안내한 명령이 실패하던 문제를 고친다.
+
 ## 0.89.2 (2026-12-12)
 
 - 다른 저장소를 띄울 때 그 저장소의 설정 `finish.board` 가 없는 옛 `.omc` 위치를 가리켜도, 같은 루트에 `.orch/board.json` 이 있으면 그 보드를 읽고 설정을 고치라고 경고한다.

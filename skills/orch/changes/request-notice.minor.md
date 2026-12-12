@@ -1,1 +1,0 @@
-- `orch request send --notice` 로 답을 기다리지 않는 알림을 보낸다. 번호, 요청 기록, 양쪽 보드 항목을 만들지 않고 답 없음 알림도 오지 않는다. 성공하면 `REQUEST-NOTICE-SENT` 줄을 낸다.

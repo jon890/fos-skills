@@ -1,1 +1,0 @@
-- `orch doctor` 의 `CODEX-OUTDATED` 갱신 명령이 `CODEX_HOME` 의 `packages` 가 링크일 때 실제 설치 폴더를 준 `CODEX_HOME=<폴더> codex update` 를 낸다. Orca 계정 폴더에서 안내한 명령이 실패하던 문제를 고친다.
