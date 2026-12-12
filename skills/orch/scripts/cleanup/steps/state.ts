@@ -175,7 +175,14 @@ function sweepPreviews(ctx: StepContext, now: number, folderDays: number): void 
   const board = boardStatuses(repo)
   const statuses = board.error !== null && !existsSync(boardPath(repo)) ? new Map<string, unknown>() : board.statuses
   // previews 폴더 자체가 링크여도 본다. 옮길 후보는 그 안의 진짜 폴더와 파일뿐이다
-  const found = previewCandidates(dir, entries, statuses, keepNames(dir), { now, graceMs: PREVIEW_GRACE_MS, folderDays })
+  let keep: Set<string>
+  try {
+    keep = keepNames(dir)
+  } catch (e) {
+    log(`미리보기는 남긴다: .keep 을 읽지 못했다 (${(e as Error).message})`)
+    return
+  }
+  const found = previewCandidates(dir, entries, statuses, keep, { now, graceMs: PREVIEW_GRACE_MS, folderDays })
   if (!statuses && directory(realPath(dir))) log(`미리보기는 남긴다: 보드를 읽지 못했다 (${board.error})`)
   for (const { path, id, status } of found.live) log(`미리보기를 남긴다 ${path}: 보드 항목 ${id} 가 아직 끝나지 않았다(${String(status ?? '상태 없음')})`)
   const failed = new Set(trashRetained(ctx, found.candidates, '미리보기', '미리보기를', 'previews', folderDays).map(({ rel }) => rel))

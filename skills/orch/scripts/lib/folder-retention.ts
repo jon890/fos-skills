@@ -183,10 +183,14 @@ function holdOf(entry: Approval, host: PreviewHost): Hold {
   return !Number.isFinite(closedAt) || host.now - closedAt < host.graceMs ? 'hold' : 'closed'
 }
 
-// <폴더>/.keep 에 한 줄에 하나씩 적은 남길 이름. 파일이 없으면 빈 집합이다
+// <폴더>/.keep 에 한 줄에 하나씩 적은 남길 이름. 파일이 없으면 빈 집합이다.
+// 있는데 읽지 못하면 던진다. 빈 집합으로 보면 남기라고 적은 이름까지 옮긴다
 export function keepNames(dir: string): Set<string> {
   let text: string
-  try { text = readFileSync(join(dir, '.keep'), 'utf8') } catch { return new Set() }
+  try { text = readFileSync(join(dir, '.keep'), 'utf8') } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return new Set()
+    throw e
+  }
   return new Set(text.split(/\r\n|[\n\r\u2028\u2029]/).map((line) => line.trim()).filter((line) => line))
 }
 

@@ -127,3 +127,9 @@ test('정확히 72시간째에는 카드도 카드 없는 미리보기도 아직
   const over = previewCandidates(dir, entries, new Map(), new Set(), { ...host, now: NOW + 1 })
   assert.deepEqual([rels(over), over.expired.length], [['item-edge:approval-closed', 'stale-edge:preview-stale'], 1])
 })
+
+test('.keep 이 없으면 빈 목록이고 있는데 읽지 못하면 던져 남길 이름을 잃지 않는다', () => {
+  assert.deepEqual(keepNames(dir), new Set())
+  mkdirSync(join(dir, '.keep'))
+  assert.throws(() => keepNames(dir))
+})
