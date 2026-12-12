@@ -11,7 +11,7 @@ import { linkBin } from '../../../modules/testkit/fake-bin.ts'
 import { launchHistory, recordHistory } from '../scripts/lib/launch-history.ts'
 import { recordLaunch } from '../scripts/lib/launched.ts'
 import { prReadyCases } from './fixtures/pr-ready-cases.ts'
-import { CLAUDE, CODEX, both, env, hasShell, launch, lines, resetLog, shown, spec, state, tmp, worktree, useLaunchWorld } from './launch-worker-world.ts'
+import { CLAUDE, CODEX, both, env, gitRepo, hasShell, launch, lines, resetLog, shown, spec, state, tmp, worktree, useLaunchWorld } from './launch-worker-world.ts'
 import type { Launch } from './launch-worker-world.ts'
 
 // 함수 진입점 서버가 아니라 명령 전체를 띄워 진입점 계약(셸, 인자 오류, 종료 코드)을 보는 테스트가 쓴다
@@ -605,6 +605,8 @@ describe('띄우기', () => {
       resetLog()
       // 사용자가 포기를 결정해 기존 dispatch 를 정리한 뒤 ready Task 를 다시 띄우는 상황이다.
       state({ next_ids: ['ctx_2'], dispatches: { ctx_2: shown('input_accepted') } })
+      // 첫 띄우기는 git 저장소가 아닌 워크트리로 기록을 남기므로, 다시 띄우기 직전에 --repo 로 줄 수 있게 만든다
+      gitRepo(worktree)
       const resumed = launch(['--repo', worktree, '--task', 'task_1', '--', ...CLAUDE])
       assert.equal(resumed.code, 0, both(resumed))
       assert.match(lines('orca orchestration worker-start')[0], /--task task_1 --worktree path:/)
@@ -670,6 +672,7 @@ describe('띄우기', () => {
 
 describe('Orca 의 워크트리 인식', () => {
   test('Orca 에 등록되지 않은 저장소면 번호 예약과 워크트리를 만들기 전에 등록 명령을 안내하고 멈춘다', () => {
+    gitRepo(worktree)
     writeFileSync(spec, '# 일\n\n브랜치: `feat/x`\n허락: push 는 허락했다.\n번호 예약: sql analysis-api x\n')
     const reserve = join(tmp, 'reserve.sh')
     writeFileSync(reserve, 'echo "reserve $*" >> "$FAKE_LOG"\n')
@@ -686,6 +689,7 @@ describe('Orca 의 워크트리 인식', () => {
   })
 
   test('등록 여부를 읽지 못하면 경고하고 띄운다', () => {
+    gitRepo(worktree)
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') }, repo_show_fails: true })
     const r = launch(['--repo', worktree, '--name', 'x', '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))

@@ -12,7 +12,7 @@ import { readLaunch } from '../scripts/lib/launched.ts'
 import { claudeProjectName } from '../scripts/lib/tokens-claude.ts'
 import { claudeProfile, codexUsage, CREATOR } from './fixtures/usage-limits.ts'
 import { FAKE_CODEX_HOOKS_BODY } from './fixtures/fake-codex-hooks.ts'
-import { CLAUDE, CODEX, both, env, launch, lines, log, resetLog, server, shown, spec, state, tmp, worktree, useLaunchWorld } from './launch-worker-world.ts'
+import { CLAUDE, CODEX, both, env, gitRepo, launch, lines, log, resetLog, server, shown, spec, state, tmp, worktree, useLaunchWorld } from './launch-worker-world.ts'
 import type { Launch } from './launch-worker-world.ts'
 
 useLaunchWorld()
@@ -419,6 +419,7 @@ describe('시작 전 모델 한도', () => {
   })
 
   test('REQ1: 지시서 모델이 소진되면 한도 표의 같은 등급으로 시작하고 사전 검사에 교대 기록이 없다', () => {
+    gitRepo(worktree)
     const { account } = codex(100)
     state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0) } })
     writeFileSync(spec, PLANNED)
@@ -663,6 +664,7 @@ describe('시작 전 모델 한도', () => {
   }
 
   test('같은 등급이 모두 소진되고 행에 Grok 후보가 없으면 Task 와 워크트리를 만들기 전에 멈춘다', () => {
+    gitRepo(worktree)
     const { account } = codex(100)
     state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100) } })
     env.ORCH_OUTPUT = 'short'
@@ -727,8 +729,7 @@ describe('시작 전 모델 한도', () => {
   test('--task 재시도는 한도를 읽고 터미널 이어 쓰기는 읽지 않는다', () => {
     const { account } = codex(100)
     writeFileSync(spec, PLANNED)
-    // --repo 는 작업 트리 루트여야 한다(lib/main-coordinator.ts 의 resolveRepoArg)
-    spawnSync('git', ['init', '-q', '-b', 'main', worktree], { env })
+    gitRepo(worktree)
     recordHistory(worktree, {
       dispatch: 'ctx_old', task: 'task_1', run: null, terminal: 'term_old', at: '2026-11-20T00:00:00.000Z',
       branch: null, worktree, spec, title: '일', agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium',
