@@ -184,7 +184,8 @@ export class StepState {
   pr: Pr | null = null
   requiredChecks: string[] = []
   allowNoChecks = false
-  // 설정의 리뷰 체크(queue.auto_review.review_checks). 한도로 실패했는지 볼 체크다. 처음 쓸 때 읽는다(steps/checks.ts 의 queueChecks)
+  // 설정의 리뷰 체크(queue.auto_review.review_checks). 한도로 실패했는지 볼 체크다. 비었으면 이름에 review 가 든 체크를 본다.
+  // 처음 쓸 때 읽는다(steps/checks.ts 의 queueChecks)
   reviewChecks: string[] | null = null
   // 차례 기록(lib/queue-turn.ts)의 prs. 차례 PR 부터 큐 끝까지다
   remaining: number[] = []

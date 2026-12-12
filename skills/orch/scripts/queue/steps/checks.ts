@@ -2,6 +2,7 @@
 
 import { actionsIds, checkName, failedCheck, failedChecksText, failedNames, hasCancelled, headRuns, judgeChecks, rollupMissesCompletedRun, supersedeCancelled } from '../../core/checks.ts'
 import { autoMergeConfig } from '../../core/auto-merge.ts'
+import { reviewCheckName } from '../../core/merge-readiness.ts'
 import { loadConfig } from '../../lib/config.ts'
 import { queuePollSeconds } from '../../lib/gh-budget.ts'
 import { gh, ghJson, ruleChecks } from '../../lib/gh.ts'
@@ -39,15 +40,15 @@ export function requiredChecks(state: StepState): string[] {
 }
 
 // 실패한 리뷰 체크 가운데 리뷰 계정의 사용 한도로 실패한 것. 판정은 머지 전 조건 표의 ci 조건과 같은 함수다
-// (core/merge-readiness.ts 의 REVIEW_QUOTA_PHRASES, lib/merge-readiness.ts 의 readReviewQuota). 설정에 없는 체크는 보지 않는다
+// (core/merge-readiness.ts 의 REVIEW_QUOTA_PHRASES 와 reviewCheckName, lib/merge-readiness.ts 의 readReviewQuota).
+// 리뷰 체크 설정이 없으면 이름에 review 가 든 체크를 본다
 function reviewQuota(state: StepState, rows: Record<string, unknown>[]): string[] {
   state.reviewChecks ??= autoMergeConfig(loadConfig(state.repoDir || state.o.repo)).review?.checks ?? []
   const names = state.reviewChecks
-  if (names.length === 0) return []
   const failed = new Set(judgeChecks(rows, { required: [], allowFail: state.o.allowFail, allowNoChecks: true }).failed)
   const candidates = rows.filter((row) => {
     const name = checkName(row)
-    return name !== null && names.includes(name) && failed.has(name)
+    return name !== null && reviewCheckName(name, names) && failed.has(name)
   })
   if (candidates.length === 0) return []
   const p = state.p

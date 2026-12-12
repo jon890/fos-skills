@@ -152,19 +152,36 @@ function migrationsOf(paths: string[], dirs: Record<string, string[]>): Migratio
 }
 
 // 자동 리뷰 체크가 리뷰 계정의 사용 한도로 실패했다고 보는 문구. 이 목록 하나로만 판정한다.
-// 체크 실행의 요약이나 로그에 대소문자를 가리지 않고 들었는지 본다(reviewQuotaHit). 읽는 일은 lib/merge-readiness.ts 의 readReviewQuota 가 한다
-export const REVIEW_QUOTA_PHRASES: readonly string[] = [
+// 체크 실행의 요약이나 로그에 대소문자를 가리지 않고 들었는지 본다(reviewQuotaHit). 읽는 일은 lib/merge-readiness.ts 의 readReviewQuota 가 한다.
+// 「hit your ... limit」 은 한도 이름(weekly, 5-hour 같은 낱말 하나)이 사이에 끼는 꼴까지 정규식으로 잡는다.
+// 실제 로그 「You've hit your weekly limit · resets 6am」 이 앞의 고정 문구와 맞지 않았다
+export const REVIEW_QUOTA_PHRASES: readonly (string | RegExp)[] = [
   'usage limit reached',
   'weekly limit reached',
   '5-hour limit reached',
-  "you've hit your limit",
-  'you have hit your limit',
+  /you(?:'ve| have) hit your (?:[a-z0-9-]+ )?limit/,
   'credit balance is too low',
 ]
 
+// 굽은 따옴표(’)를 곧은 따옴표로 바꾸고 소문자로 맞춘다
+function quotaText(text: string): string {
+  return text.toLowerCase().replace(/[\u2018\u2019]/gu, "'")
+}
+
 export function reviewQuotaHit(text: string): boolean {
-  const lower = text.toLowerCase()
-  return REVIEW_QUOTA_PHRASES.some((phrase) => lower.includes(phrase))
+  const lower = quotaText(text)
+  return REVIEW_QUOTA_PHRASES.some((phrase) => (typeof phrase === 'string' ? lower.includes(phrase) : phrase.test(lower)))
+}
+
+// 한도 문구 뒤의 초기화 시각(「resets 6am」 의 6am). 한도 문구가 없거나 시각이 없으면 null 이다.
+// 한도 문구가 든 첫 줄에서만 찾아 로그의 다른 줄(git reset 같은 것)을 집지 않는다.
+// 구분 기호(·, ∙, |)나 줄 끝에서 끊고, 긴 줄이 알림에 들지 않게 40자로 자른다
+export function reviewQuotaReset(text: string): string | null {
+  const line = text.split(/\r?\n/u).find(reviewQuotaHit)
+  if (line === undefined) return null
+  const match = /\bresets?\s+(?:at\s+)?([^·∙|]+)/iu.exec(line)
+  const reset = match?.[1].trim().slice(0, 40).trim()
+  return reset ? reset : null
 }
 
 // 한도로 판정한 리뷰 체크의 알림 줄. 머지 전 검사의 출력과 머지 큐의 경고 줄(머지 기록)에 남아 코디네이터가 diff 를 직접 읽게 한다
@@ -172,16 +189,22 @@ export function reviewQuotaNote(check: string): string {
   return `자동 리뷰 한도, 코디네이터 리뷰로 대신: ${check}`
 }
 
-// 한도인지 볼 체크 행. 실패했고 허용 목록에 없는 리뷰 체크다. 체크 롤업(checks)을 먼저 보고, 없으면 리뷰 롤업(reviewRollup)을 본다.
-// 리뷰 설정에 없는 체크는 넣지 않는다. lib 는 이 행의 링크로 실행의 요약과 로그를 읽는다
+// 한도인지 볼 리뷰 체크인가. queue.auto_review.review_checks 가 있으면 그 이름만이다.
+// 없으면 이름에 review 가 든 체크로 본다(orch init 이 리뷰 워크플로를 알아보는 기준과 같다, lib/init-evidence.ts).
+// 설정 없이도 리뷰 체크의 한도 실패를 고칠 실패로 알리지 않으려는 것이다. 한도 문구가 없는 실패는 그대로 실패다
+export function reviewCheckName(name: string, configured: readonly string[]): boolean {
+  return configured.length > 0 ? configured.includes(name) : /review/iu.test(name)
+}
+
+// 한도인지 볼 체크 행. 실패했고 허용 목록에 없는 리뷰 체크(reviewCheckName)다. 체크 롤업(checks)을 먼저 보고, 없으면 리뷰 롤업(reviewRollup)을 본다.
+// lib 는 이 행의 링크로 실행의 요약과 로그를 읽는다
 export function reviewQuotaCandidates(facts: FactValues, policy: ReadinessPolicy): Record<string, unknown>[] {
   const names = policy.review?.checks ?? []
-  if (names.length === 0) return []
   const source = facts.checks?.ok ? facts.checks.value : facts.reviewRollup?.ok ? currentChecks(facts.reviewRollup.value) : []
   const failed = new Set(judgeChecks(source, { required: [], allowFail: policy.allowFail, allowNoChecks: true }).failed)
   return source.filter((row) => {
     const name = (row.name ?? row.context) as unknown
-    return typeof name === 'string' && names.includes(name) && failed.has(name)
+    return typeof name === 'string' && reviewCheckName(name, names) && failed.has(name)
   })
 }
 

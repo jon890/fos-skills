@@ -9,7 +9,8 @@
 //   3. base 와 충돌하지 않는다(mergeable 이 MERGEABLE)
 //   4. queue.auto_review 에 trusted_bots 나 review_checks 가 있으면 지금 HEAD 의 봇 영수증이나 리뷰 체크 success 가 있다(core/auto-merge.ts 의 judgeReview)
 //      둘 다 없으면 리뷰 영수증 검사를 건너뛴다고 stderr 로 알린다. 통과 여부에는 영향이 없다.
-//      review_checks 의 체크가 리뷰 계정의 사용 한도로 실패했으면(그 실행의 요약이나 job 로그에 core/merge-readiness.ts 의 REVIEW_QUOTA_PHRASES 문구가 있다)
+//      리뷰 체크(review_checks 의 체크, 설정이 없으면 이름에 review 가 든 체크)가 리뷰 계정의 사용 한도로 실패했으면
+//      (그 실행의 요약이나 job 로그에 core/merge-readiness.ts 의 REVIEW_QUOTA_PHRASES 문구가 있다)
 //      1 과 4 에서 막는 실패로 세지 않고 `자동 리뷰 한도, 코디네이터 리뷰로 대신: <체크>` 알림 줄을 낸다. 요약과 로그를 읽지 못하면 실패 그대로다
 //   5. 설정에 queue.integration_tests 가 있으면 바뀐 모듈마다 통합 테스트 통과 기록이 지금 HEAD 에 있거나 생략 이유가 있다(core/integration-evidence.ts)
 //   6. 공개 저장소면 PR 본문과 댓글·리뷰에 비공개 낱말이 없다(steps/private-words.ts). 걸리면 위치만 낸다
