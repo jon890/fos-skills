@@ -6,19 +6,22 @@
 //   UserPromptSubmit    세션 id 와 nightDate(now)마다 한 번. 그날 세션 시작에서 이미 알린 세션은 입력에서 다시 알리지 않는다. 밤새 켜진 세션의 06시 뒤 첫 입력이 여기 해당한다.
 //                       알린 표시는 <orch>/state/night-log-hook/<세션 id> 빈 파일의 수정 시각이다. 정기 정리가 state_days 로 옮긴다
 //   깨진 기록만 남았을 때  진행 표시의 notifiedOn 이 오늘(nightDate)이 아닐 때만 알리고 notifiedOn 을 오늘로 바꾼다
+// 지식 묶음: 처리할 기록이 없어도 지식 묶음 단계가 할 일이 있으면(lib/knowledge-due.ts 의 bundleDue) 같은 단위로 orch night morning 을 안내한다.
 // 아무것도 하지 않는 때: cwd 가 주 checkout 이 아니다(worker 는 워크트리에서 돈다), 사람 없는 원격 인스턴스다(machine.unattended),
-//   기록 폴더가 없다, 처리할 기록이 없다. 어떤 실패도 세션 시작과 입력을 막지 않는다.
+//   처리할 기록도 지식 묶음 할 일도 없다. 어떤 실패도 세션 시작과 입력을 막지 않는다.
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
 import { git, mainCheckout } from '../scripts/lib/git.ts'
 import { real } from '../scripts/lib/fs.ts'
 import { unattended } from '../scripts/lib/machine-config.ts'
+import { bundleDue } from '../scripts/lib/knowledge-due.ts'
 import { dueRecords, nightDate, nightDir, withProgress } from '../scripts/lib/night-log.ts'
 import { pathOf } from '../scripts/lib/paths.ts'
 
 type Input = { hook_event_name?: unknown; cwd?: unknown; session_id?: unknown }
 
 export const MORNING_NOTICE = '처리하지 않은 밤사이 기록이 있다. orch night morning 을 먼저 돌리고 skills/orch/references/night-log.md 대로 보고한다'
+export const KNOWLEDGE_NOTICE = '아침 지식 묶음 할 일이 있다. orch night morning 을 먼저 돌리고 skills/orch/references/knowledge-candidates.md 대로 보고한다'
 
 // 주 checkout 이면 그 경로, 워크트리나 git 밖이면 null
 function mainRepo(cwd: string): string | null {
@@ -52,11 +55,11 @@ export function nightNotice(input: Input, now = new Date()): string | null {
   const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd()
   const repo = mainRepo(cwd)
   if (!repo || unattended()) return null
-  if (!existsSync(nightDir(repo))) return null
-  const due = dueRecords(repo, now)
-  if (!due.ok.length && !due.broken.length) return null
+  const due = existsSync(nightDir(repo)) ? dueRecords(repo, now) : { ok: [], broken: [] }
+  const knowledge = bundleDue(repo, now)
+  if (!due.ok.length && !due.broken.length && !knowledge) return null
   const today = nightDate(now)
-  if (!due.ok.length) {
+  if (!due.ok.length && !knowledge) {
     // 깨진 기록만 남았다. 하루 한 번 알린다
     const told = withProgress(repo, (io) => {
       const progress = io.read()
@@ -72,7 +75,11 @@ export function nightNotice(input: Input, now = new Date()): string | null {
   const first = session ? firstPromptToday(repo, session, now) : true
   if (event === 'UserPromptSubmit' && !first) return null
   const dates = due.ok.map((r) => r.date).join(', ')
-  return [`${MORNING_NOTICE}. 처리할 기록 날짜: ${dates}`, ...(due.broken.length ? [brokenNotice(due.broken)] : [])].join('\n')
+  return [
+    ...(due.ok.length ? [`${MORNING_NOTICE}. 처리할 기록 날짜: ${dates}`] : []),
+    ...(knowledge ? [KNOWLEDGE_NOTICE] : []),
+    ...(due.broken.length ? [brokenNotice(due.broken)] : []),
+  ].join('\n')
 }
 
 function brokenNotice(broken: Array<{ path: string; reason: string }>): string {

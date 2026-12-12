@@ -1,0 +1,232 @@
+// 지식 후보의 아침 묶음 단계(lib/knowledge.ts 의 bundleStep)와 할 일 판정(lib/knowledge-due.ts 의 bundleDue)을 본다(스펙 REQ6~REQ8).
+// 임시 git 저장소의 .orch 를 쓰고, 겹침 검색은 가짜 맥락 폴더와 TSV 를 내는 가짜 검색 스크립트나 가짜 검색 함수로 돈다. 실제 맥락 저장소는 읽지 않는다.
+
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, test } from 'node:test'
+import { applyAdd, latest } from '../scripts/core/approvals.ts'
+import { readApprovals, updateApprovals } from '../scripts/lib/approvals.ts'
+import { addCandidate, bundleStep, type BundleDeps, setStatus } from '../scripts/lib/knowledge.ts'
+import { bundleDue, readKnowledgeState } from '../scripts/lib/knowledge-due.ts'
+
+const NOW = new Date('2026-12-12T01:00:00Z') // 한국 시간 10:00, 묶음 날짜 2026-12-12
+let sandbox: string
+let repo: string
+let context: string
+const savedOrchDir = process.env.ORCH_DIR
+
+function git(cwd: string, ...args: string[]) {
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', ...args], { cwd, stdio: 'pipe' })
+}
+
+beforeEach(() => {
+  sandbox = realpathSync(mkdtempSync(join(tmpdir(), 'knowledge-bundle-')))
+  repo = join(sandbox, 'repo')
+  context = join(sandbox, 'context-docs')
+  for (const dir of [repo, context]) {
+    mkdirSync(dir)
+    git(dir, 'init', '-q')
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'init')
+  }
+  delete process.env.ORCH_DIR
+})
+afterEach(() => {
+  if (savedOrchDir === undefined) delete process.env.ORCH_DIR
+  else process.env.ORCH_DIR = savedOrchDir
+  rmSync(sandbox, { recursive: true, force: true })
+})
+
+function config(knowledge: Record<string, unknown>) {
+  mkdirSync(join(repo, '.orch'), { recursive: true })
+  writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({ knowledge }))
+}
+
+function add(layer: string, topic: string, source = '실측 2026-12-12, 가짜 명령', more: { repoDoc?: string; date?: string } = {}) {
+  const r = addCandidate(repo, { layer, topic, fact: `${topic} 사실`, source, kind: more.repoDoc ? '저장소 문서' : '새 사실', repoDoc: more.repoDoc, from: '코디네이터', date: more.date ?? '2026-12-11' })
+  assert.notEqual(r.action, 'dropped')
+  return r.id
+}
+
+function bundle(deps: BundleDeps = {}, more: { rebuild?: boolean; now?: Date } = {}) {
+  const lines: string[] = []
+  const code = bundleStep(repo, { now: more.now ?? NOW, rebuild: more.rebuild, out: (l) => lines.push(l), warn: () => {}, deps })
+  return { code, lines }
+}
+
+function addCard(id: string) {
+  updateApprovals(repo, (file, now) => ({
+    file: applyAdd(file, { id, title: id, kind: 'post', run: 'r1', terminal: null, preview: null, item: null, step: null, then: '보낸다', real: null, command: null, links: [] }, now).file as never,
+    result: null,
+  }))
+}
+
+const fakeSearch = (hits: Record<string, string>): BundleDeps => ({
+  contextDir: () => context,
+  search: (argv) => {
+    const topic = argv[argv.length - 1]
+    const out = hits[topic]
+    if (out === 'FAIL') return { code: 3, stdout: '', timedOut: false }
+    if (out === 'SLOW') return { code: null, stdout: '', timedOut: true }
+    return { code: 0, stdout: out ?? '', timedOut: false }
+  },
+})
+
+describe('묶음 본문과 겹침 검색', () => {
+  test('후보마다 TSV 검색 결과의 층 경로가 겹침에, 빈 출력은 새 쪽, 실패와 시간 초과는 겹침 확인 못 함과 이유로 보이고 묶음은 만들어진다', () => {
+    config({ repo: context, search: ['find'], layers: ['team', 'company'] })
+    const hit = add('team', '배포 절차')
+    const fresh = add('company', '휴가 신청')
+    const fail = add('team', '빌드 서버')
+    const slow = add('team', '로그 보관')
+    const { code, lines } = bundle(fakeSearch({ '배포 절차': 'team/deploy.md\t2026-01-02\nteam/deploy.md\t-\n', '휴가 신청': '', '빌드 서버': 'FAIL', '로그 보관': 'SLOW' }))
+    assert.equal(code, 0)
+    const line = lines.find((l) => l.startsWith('KNOWLEDGE-BUNDLE '))
+    assert.ok(line, lines.join('\n'))
+    assert.match(line, /층별 company=1,team=3 새 쪽 1 겹침 1 확인 못 함 2 고침 0 보류 0 저장소 문서 0 회신 기다림 0 회신 꼴 다름 0/)
+    const body = readFileSync(join(repo, '.orch/previews/knowledge-2026-12-12/bundle.md'), 'utf8')
+    assert.match(body, new RegExp(`#### ${hit} 배포 절차\\n\\n- 겹침: team/deploy.md\\n`))
+    assert.match(body, new RegExp(`#### ${fresh} 휴가 신청\\n\\n- 겹침: 새 쪽`))
+    assert.match(body, new RegExp(`#### ${fail} 빌드 서버\\n\\n- 겹침: 겹침 확인 못 함: 종료 코드 3`))
+    assert.match(body, new RegExp(`#### ${slow} 로그 보관\\n\\n- 겹침: 겹침 확인 못 함: 시간 한도를 넘겼다`))
+    assert.match(readFileSync(join(repo, '.orch/knowledge', `${hit}.md`), 'utf8'), /^겹침: team\/deploy.md$/m)
+  })
+
+  test('비지 않았는데 층 경로 꼴이 아닌 검색 출력은 겹침 확인 못 함이다', () => {
+    config({ repo: context, search: ['find'] })
+    add('team', '배포 절차')
+    bundle(fakeSearch({ '배포 절차': '{"results": []}\n' }))
+    assert.match(readFileSync(join(repo, '.orch/previews/knowledge-2026-12-12/bundle.md'), 'utf8'), /겹침 확인 못 함: 출력 꼴이 다르다/)
+  })
+
+  test('묶음 전체 검색 시간 한도를 넘기면 남은 후보는 겹침 확인 못 함: 검색 시간 한도다', () => {
+    config({ repo: context, search: ['find'] })
+    add('team', '가')
+    add('team', '나')
+    const deps = { ...fakeSearch({}), searchBudgetMs: 0 }
+    bundle(deps)
+    const body = readFileSync(join(repo, '.orch/previews/knowledge-2026-12-12/bundle.md'), 'utf8')
+    assert.equal(body.match(/겹침 확인 못 함: 검색 시간 한도/g)?.length, 2)
+  })
+
+  test('가짜 맥락 폴더에서 설정한 검색 명령을 주제를 맨 뒤 인자로 붙여 실제로 부르고 TSV 를 읽는다', () => {
+    const find = join(sandbox, 'find.mjs')
+    writeFileSync(find, "import { writeFileSync } from 'node:fs'\nwriteFileSync('called.txt', process.argv.slice(2).join('|'))\nconsole.log('team/a.md\\t2026-01-01')\n")
+    config({ repo: context, search: [process.execPath, find, '--tsv'] })
+    const id = add('team', '배포 절차')
+    bundle({})
+    assert.equal(readFileSync(join(context, 'called.txt'), 'utf8'), '--tsv|배포 절차')
+    assert.match(readFileSync(join(repo, '.orch/knowledge', `${id}.md`), 'utf8'), /^겹침: team\/a.md$/m)
+  })
+
+  test('설정이 없으면 검색하지 않고 본문 첫 안내와 알림 줄에 설정 없음을 붙인다', () => {
+    add('team', '배포 절차')
+    const { code, lines } = bundle({ search: () => assert.fail('검색하면 안 된다') })
+    assert.equal(code, 0)
+    assert.match(lines.find((l) => l.startsWith('KNOWLEDGE-BUNDLE')) ?? '', /맥락 문서 저장소 설정이 없다/)
+    assert.match(readFileSync(join(repo, '.orch/previews/knowledge-2026-12-12/bundle.md'), 'utf8'), /^# 지식 묶음 2026-12-12\n\n맥락 문서 저장소 설정이 없다/)
+  })
+
+  test('저장소 문서 후보는 검색하지 않고 이 저장소 문서 고침 절에만 보인다', () => {
+    config({ repo: context, search: ['find'] })
+    const doc = add('team', '문서 규칙', '실측', { repoDoc: 'docs/x.md' })
+    const searched: string[] = []
+    const { lines } = bundle({ contextDir: () => context, search: (argv) => (searched.push(argv[argv.length - 1]), { code: 0, stdout: '', timedOut: false }) })
+    assert.deepEqual(searched, [])
+    const body = readFileSync(join(repo, '.orch/previews/knowledge-2026-12-12/bundle.md'), 'utf8')
+    assert.match(body, new RegExp(`## 이 저장소 문서 고침\\n\\n#### ${doc} 문서 규칙\\n\\n- 원본 문서: docs/x.md`))
+    assert.match(body, /## 새 사실\n\n- 없음/)
+    assert.match(lines.join('\n'), /저장소 문서 1/)
+  })
+
+  test('넘긴 주제의 새 후보는 겹침 앞에 이전 후보와 그 상태가 보인다', () => {
+    config({ repo: context, search: ['find'] })
+    const first = add('team', '배포 절차')
+    setStatus(repo, first, '뺌', 'x')
+    // 뺀 후보는 다시 적지 않으므로 보냄 상태를 직접 만든다
+    const file = join(repo, '.orch/knowledge', `${first}.md`)
+    writeFileSync(file, readFileSync(file, 'utf8').replace(/^상태: .*$/m, '상태: 넘김: https://example.invalid/pr/1'))
+    const second = add('team', '배포 절차', '실측', { date: '2026-12-12' })
+    bundle(fakeSearch({}))
+    assert.match(readFileSync(join(repo, '.orch/previews/knowledge-2026-12-12/bundle.md'), 'utf8'), new RegExp(`#### ${second} 배포 절차\\n\\n- 겹침: 이전 후보 ${first} 넘김: https://example.invalid/pr/1; 새 쪽`))
+  })
+})
+
+describe('하루 한 번', () => {
+  test('넘길 후보가 없거나 보류만 있으면 아무것도 쓰거나 내지 않는다', () => {
+    assert.deepEqual(bundle(), { code: 0, lines: [] })
+    add('team', '출처 없는 사실', '')
+    assert.deepEqual(bundle(), { code: 0, lines: [] })
+    assert.equal(existsSync(join(repo, '.orch/state/knowledge.json')), false)
+    assert.equal(bundleDue(repo, NOW), false)
+  })
+
+  test('종류 칸을 모르는 후보 파일은 묶지 않고 할 일로도 세지 않는다', () => {
+    mkdirSync(join(repo, '.orch/knowledge'), { recursive: true })
+    writeFileSync(join(repo, '.orch/knowledge/2026-12-11-deadbeef.md'), '---\n종류: 모르는 종류\n층: team\n주제: 깨진 후보\n상태: 후보\n---\n- 2026-12-11 사실 | 출처: x | 적은 곳: 코디네이터\n')
+    assert.equal(bundleDue(repo, NOW), false)
+    assert.deepEqual(bundle(), { code: 0, lines: [] })
+  })
+
+  test('카드를 올리기 전 두 번째 실행은 본문과 알림을 다시 내고, 카드를 올린 뒤에는 KNOWLEDGE-BUNDLED 만 낸다', () => {
+    add('team', '배포 절차')
+    assert.equal(bundleDue(repo, NOW), true)
+    assert.equal(bundle().lines.filter((l) => l.startsWith('KNOWLEDGE-BUNDLE ')).length, 1)
+    assert.equal(bundleDue(repo, NOW), true)
+    assert.equal(bundle().lines.filter((l) => l.startsWith('KNOWLEDGE-BUNDLE ')).length, 1)
+    addCard('knowledge-2026-12-12')
+    assert.equal(bundleDue(repo, NOW), false)
+    assert.deepEqual(bundle().lines, ['KNOWLEDGE-BUNDLED 2026-12-12'])
+  })
+
+  test('후보가 모두 닫힌 날 다시 돌아도 두 번째 묶음을 만들지 않는다', () => {
+    const id = add('team', '배포 절차')
+    bundle()
+    addCard('knowledge-2026-12-12')
+    setStatus(repo, id, '뺌', '사용자가 뺐다')
+    assert.deepEqual(bundle().lines, ['KNOWLEDGE-BUNDLED 2026-12-12'])
+  })
+
+  test('지난 날 묶음에서 정하지 않은 후보는 다음 날 묶음에 다시 들어가고 지난 날의 열린 카드는 replaced 로 닫힌다', () => {
+    const id = add('team', '배포 절차')
+    bundle()
+    addCard('knowledge-2026-12-12')
+    const next = new Date('2026-12-13T01:00:00Z')
+    assert.equal(bundleDue(repo, next), true)
+    const { lines } = bundle({}, { now: next })
+    assert.ok(lines.some((l) => l.startsWith('KNOWLEDGE-BUNDLE 2026-12-13 ')), lines.join('\n'))
+    assert.deepEqual(Object.keys(readKnowledgeState(repo).days['2026-12-13'].candidates), [id])
+    const card = latest(readApprovals(repo), 'knowledge-2026-12-12')
+    assert.equal(card?.state, 'cancelled')
+    assert.equal(card?.reason, 'replaced')
+  })
+
+  test('한국 시간 06시 전 실행은 전날 묶음, 06시 뒤 실행은 그날 묶음이다', () => {
+    add('team', '배포 절차')
+    const early = bundle({}, { now: new Date('2026-12-11T20:59:00Z') })
+    assert.ok(early.lines[0].startsWith('KNOWLEDGE-BUNDLE 2026-12-11 '), early.lines.join('\n'))
+    const late = bundle({}, { now: new Date('2026-12-11T21:00:00Z') })
+    assert.ok(late.lines[0].startsWith('KNOWLEDGE-BUNDLE 2026-12-12 '), late.lines.join('\n'))
+  })
+
+  test('--rebuild 는 카드가 있어도 지금 후보로 다시 만들지만 승인을 받은 뒤에는 거절하고 전송 기록을 그대로 둔다', () => {
+    add('team', '배포 절차')
+    bundle()
+    addCard('knowledge-2026-12-12')
+    add('team', '새 주제', '실측', { date: '2026-12-12' })
+    const again = bundle({}, { rebuild: true })
+    assert.ok(again.lines.some((l) => l.startsWith('KNOWLEDGE-BUNDLE ')))
+    assert.equal(Object.keys(readKnowledgeState(repo).days['2026-12-12'].candidates).length, 2)
+    const file = join(repo, '.orch/state/knowledge.json')
+    const state = JSON.parse(readFileSync(file, 'utf8'))
+    state.days['2026-12-12'].approved = { card: 'knowledge-2026-12-12', version: 1 }
+    state.days['2026-12-12'].delivery = { id: 'knowledge-2026-12-12-1', number: 7 }
+    writeFileSync(file, JSON.stringify(state))
+    const refused = bundle({}, { rebuild: true })
+    assert.equal(refused.code, 1)
+    assert.deepEqual(refused.lines, ['KNOWLEDGE-REBUILD-REFUSED 2026-12-12'])
+    assert.deepEqual(readKnowledgeState(repo).days['2026-12-12'].delivery, { id: 'knowledge-2026-12-12-1', number: 7 })
+  })
+})

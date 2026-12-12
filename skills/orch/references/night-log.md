@@ -26,6 +26,7 @@
 - 세션 시작이나 06시 뒤 첫 입력에 훅이 넣은 "처리하지 않은 밤사이 기록이 있다" 안내
 - 상주 루프의 `NIGHT-LOG` 알림. 사용자 없이 이어진 세션을 깨운다
 - `orch doctor` 의 `NIGHT-LOG` 줄
+- 처리할 기록이 없어도 지식 묶음 할 일이 있으면 훅과 루프, doctor 가 같은 명령을 안내한다
 
 ```bash
 orch night morning
@@ -42,6 +43,7 @@ orch night morning
 | `NIGHT-DONE <날짜> <경로>` | 그 기록을 휴지통으로 옮겼다. 할 일 없음 |
 | `NIGHT-BROKEN <경로> <이유>` | 그 기록은 옮기지 않았다. 경로와 이유를 사용자에게 알리고, 고칠지 물은 뒤 고쳤으면 `orch night morning` 을 다시 돌린다 |
 | `NIGHT-NONE` | 처리할 기록이 없다 |
+| `KNOWLEDGE-*` | 지식 묶음 단계의 줄이다. [`knowledge-candidates.md`](knowledge-candidates.md) 의 아침 묶음 절대로 처리한다 |
 
 - 처리 도중 끊겨도 다시 돌리면 올리지 않은 항목부터 이어 간다. 이미 보낸 요약과 질문 카드는 두 번 올라가지 않는다.
 - 요약 카드는 읽음 표시만 받는다. 사용자가 누르면 카드를 닫는 것 말고 할 일은 없다.

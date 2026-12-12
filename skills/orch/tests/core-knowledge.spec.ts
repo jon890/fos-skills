@@ -1,7 +1,7 @@
 // 지식 후보 파일의 꼴과 같은 후보 판정, 상태 전이(core/knowledge.ts)를 본다(스펙 REQ2, REQ5).
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { canSet, compareIds, decideAdd, factLine, freeId, idBase, keyOf, parse, render, statusAfterMerge, statusOf, textProblem, withFact } from '../scripts/core/knowledge.ts'
+import { canSet, compareIds, decideAdd, factBlocks, factLine, freeId, idBase, keepFacts, keyOf, parse, parseReplySummary, parseSearchTsv, render, replyOutcome, statusAfterMerge, statusOf, textProblem, withFact, withMemo } from '../scripts/core/knowledge.ts'
 
 function candidate(id: string, head: Record<string, string>) {
   const c = parse(render(head, [{ date: '2026-12-12', fact: '사실', source: 's', from: '코디네이터' }]), id)
@@ -104,5 +104,44 @@ describe('set 전이', () => {
     assert.ok(canSet(candidate('a', { ...team, 종류: '저장소 문서', 상태: '후보' }), '넘김'))
     assert.equal(canSet(candidate('a', { ...team, 상태: '넘김: pr' }), '뺌'), false)
     assert.equal(canSet(candidate('a', { ...team, 상태: '뺌: x' }), '뺌'), false)
+  })
+})
+
+describe('묶음과 회신 꼴', () => {
+  test('겹침 검색 TSV 는 층 경로와 확인 날짜를 읽고 같은 경로를 한 번만 낸다. 빈 출력은 겹침 없음, 꼴이 다른 출력은 null 이다', () => {
+    assert.deepEqual(parseSearchTsv('team/a.md\t2026-01-02\nteam/a.md\t-\ncompany/b/c.md\t-\n'), [
+      { path: 'team/a.md', layer: 'team', verified: '2026-01-02' },
+      { path: 'company/b/c.md', layer: 'company', verified: null },
+    ])
+    assert.deepEqual(parseSearchTsv('\n'), [])
+    assert.equal(parseSearchTsv('{"results":[]}'), null)
+  })
+
+  test('회신 요약은 탭으로 나눈 넘김과 뺌 줄만 읽는다', () => {
+    const got = parseReplySummary('a\t넘김\thttps://x/pr/1\nb\t뺌\t이미 있음\nc\t모름\tx\n그냥 글')
+    assert.deepEqual([...got], [['a', { status: '넘김', note: 'https://x/pr/1' }], ['b', { status: '뺌', note: '이미 있음' }]])
+    assert.equal(parseReplySummary(null).size, 0)
+  })
+
+  test('요청 상태와 회신 줄로 후보의 다음 상태를 정한다', () => {
+    const line = { status: '넘김' as const, note: 'https://x/pr/1' }
+    assert.deepEqual(replyOutcome('done', null, line), { action: 'set', value: '넘김: https://x/pr/1' })
+    assert.deepEqual(replyOutcome('done', null, undefined), { action: 'mismatch' })
+    assert.deepEqual(replyOutcome('failed', '검사 실패', undefined), { action: 'set', value: '후보', memo: '보낸 요청이 실패했다: 검사 실패' })
+    assert.deepEqual(replyOutcome('rejected', '범위 밖', undefined), { action: 'set', value: '뺌: 범위 밖' })
+    for (const state of ['sent', 'accepted', 'held']) assert.deepEqual(replyOutcome(state, null, undefined), { action: 'wait' })
+  })
+
+  test('사실 줄 묶음은 메모 줄을 앞 사실에 붙이고, 앞 몇 묶음만 남길 수 있다', () => {
+    const c = parse(withMemo(render(team, [{ date: '2026-12-12', fact: '하나', source: 's', from: 'x' }, { date: '2026-12-12', fact: '둘', source: '', from: 'x' }]), '메모'), 'a')
+    assert.ok(c)
+    const blocks = factBlocks(c)
+    assert.equal(blocks.length, 2)
+    assert.equal(blocks[0].sourced, true)
+    assert.equal(blocks[1].sourced, false)
+    assert.equal(blocks[1].lines.length, 2)
+    const kept = keepFacts(c, 1)
+    assert.match(kept, /하나/)
+    assert.doesNotMatch(kept, /둘|메모/)
   })
 })

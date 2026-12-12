@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 import type { ApprovalFile } from '../scripts/core/approvals.ts'
 import { dueRecords, nightDate, parseRecord, readProgress, recordPath, renderRecord, summaryCardId } from '../scripts/lib/night-log.ts'
 import { addEntry, morning } from '../scripts/night/night-log.ts'
+import { addCandidate } from '../scripts/lib/knowledge.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/night/night-log.ts', import.meta.url))
 const LIB = fileURLToPath(new URL('../scripts/lib/night-log.ts', import.meta.url))
@@ -247,6 +248,13 @@ describe('아침 처리', () => {
     assert.equal(existsSync(file), true)
     assert.deepEqual(runMorning(MORNING), [`NIGHT-BROKEN ${file} 1번 줄: 첫 줄이 "# 밤사이 기록 2026-12-10" 가 아니다`])
     assert.equal(existsSync(file), true)
+  })
+
+  test('밤사이 기록 처리 뒤 지식 묶음 단계가 돌아 묶을 후보가 있으면 KNOWLEDGE-BUNDLE 을 낸다. 기록이 없어도 돈다', () => {
+    addCandidate(repo, { layer: 'team', topic: '배포 절차', fact: '사실', source: '실측 2026-12-12, 가짜 명령', kind: '새 사실', from: '코디네이터' })
+    const lines = runMorning(MORNING)
+    assert.equal(lines[0], 'NIGHT-NONE')
+    assert.match(lines[1] ?? '', /^KNOWLEDGE-BUNDLE 2026-12-12 \S+bundle\.md 층별 team=1 /)
   })
 
   test('오늘 날짜의 기록만 있으면 처리할 것이 없다', () => {

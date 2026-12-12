@@ -174,6 +174,8 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
   knowledge: {
     repo: { good: ['../context-docs', 'context-docs'], bad: ['', '  ', 1, null] },
     layers: { good: [['team'], ['org', 'team']], bad: [[], ['team', 'team'], [''], 'team', [1], null] },
+    search: { good: [['python3', 'find.py', '--tsv'], ['find']], bad: [[], [''], 'find', [1], null] },
+    search_timeout_sec: { good: [1, 20], bad: [0, -1, 1.5, '20', null] },
   },
   remote: {
     host: { good: ['homeserver', 'fos-ci.internal', 'h_1'], bad: ['', '-oProxyCommand=x', 'a b', 'user@host', 1, null] },
