@@ -21,8 +21,8 @@
 //           브랜치가 모두 머지됐다는 이유로 아직 일하는 worker 의 지시서를 옮긴 일이 있었다
 //         · 띄우기 대기열에 없고, 최근 dispatch 가 성공으로 끝나지 않아 정리 단계에서 남긴 지시서도 아니다.
 //     - <orch>/<폴더>: --folder-days 일 넘게 바뀌지 않았고, 보드 파일에 이름이 없고 <orch>/.keep 에도 없는 폴더
-//       (lib/paths.ts 에 정의한 orch 폴더는 건드리지 않는다. handoff 는 아래 줄이 따로 본다)
-//     - <orch>/handoff/ 의 끝난 산출물: 머지되거나 닫힌 PR 의 것, 이름 꼴 밖이거나 워크트리가 없어진 pending 으로
+//       (lib/paths.ts 에 정의한 orch 폴더는 건드리지 않는다. from-workers 는 아래 줄이 따로 본다. 옛 handoff 도 빼고 옮기기 단계만 다룬다)
+//     - <orch>/from-workers/ 의 끝난 산출물: 머지되거나 닫힌 PR 의 것, 이름 꼴 밖이거나 워크트리가 없어진 pending 으로
 //       cleanup.handoff_days(기본 3)일이 지난 것. 판정은 lib/folder-retention.ts 의 handoffCandidates 다. --run 이면 보지 않는다.
 //       <orch>/data/ 는 여기서 보지 않는다(정기 정리가 본다)
 //     - <previews>/<폴더나 파일>: 미리보기 폴더. 기본은 <orch>/previews 이고 설정의 cleanup.previews 가 null 이면 보지 않는다.
@@ -30,7 +30,7 @@
 //       닫힌 지 30분 안, 누른 지 --folder-days 일 안)와 <previews>/.keep 의 이름, 끝나지 않은 보드 항목의 이름은 남긴다. 보드 파일 본문
 //       검색은 쓰지 않는다. 승인 파일이나 보드 파일을 읽지 못하면 미리보기를 옮기지 않는다(보드 파일이 없으면 지킬 항목이 없다).
 //       누른 지 --folder-days 일이 지난 승인 카드는 옮긴 뒤 닫고 `APPROVAL-EXPIRED <카드 id> <Run> <제목>` 줄을 낸다(미리 보기는 줄만)
-//     - <orch> 아래 --data-ext 확장자 파일(기본 csv, tsv) 중 --data-days 일 넘게 지난 것. orch 관리 폴더와 handoff 안은 뺀다
+//     - <orch> 아래 --data-ext 확장자 파일(기본 csv, tsv) 중 --data-days 일 넘게 지난 것. orch 관리 폴더와 from-workers, 옛 handoff 안은 뺀다
 //       (DB 에서 뽑은 원본은 쓰고 나서 지운다)
 //     - 위 폴더와 파일은 이름이 끝나지 않은 보드 항목(status 가 done 이 아닌 항목)의 id 와 같거나 `<id>-`, `<id>.`, `<id>_` 로 시작하면
 //       기한이 지나도 남긴다(`남긴다 <상대경로>: 보드 항목 <id> 가 아직 끝나지 않았다`, stderr). 그 항목의 발표 자료와 조사 보고서를 지키려는 것이다
@@ -105,7 +105,8 @@ import type { Rule } from '../lib/output.ts'
 
 const USAGE = '사용법: handoff-cleanup.ts [--repo DIR] [--config FILE] [--apply] [--gh-host HOST] [--run RUN] [--orch-dir DIR] [--previews DIR] [--board FILE] [--trash DIR] [--queue-days N] [--folder-days N] [--data-days N] [--data-ext LIST]'
 const BOARD_ID_LINE = /^\s*(?:[-*]\s+)?(?:\*\*)?보드 항목 id(?:\*\*)?:(?:\*\*)?\s*`([^`]+)`/m
-// handoff 와 data 는 폴더 기한 규칙과 csv 규칙에서 뺀다. handoff 는 lib/folder-retention.ts 의 판정으로 따로 옮기고,
+// from-workers(NAMES 에 있다), 옛 handoff, data 는 폴더 기한 규칙과 csv 규칙에서 뺀다. from-workers 는 lib/folder-retention.ts 의 판정으로 따로 옮기고,
+// 옛 handoff 는 lib/legacy-handoff.ts 의 옮기기 단계만 다룬다.
 // data 는 정기 정리가 보드 항목으로 판정한다(references/overlay.md 「orch 작업 폴더」).
 const RESERVED = new Set([...Object.entries(NAMES).filter(([name]) => !FILES.has(name)).map(([, dir]) => dir.split('/')[0]), 'handoff', 'data'])
 const DAY = 86400
@@ -476,12 +477,12 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
     }
   }
 
-  // handoff 의 끝난 산출물. 판정은 lib/folder-retention.ts 가 소유한다(정기 정리와 같은 규칙).
+  // from-workers 의 끝난 산출물. 판정은 lib/folder-retention.ts 가 소유한다(정기 정리와 같은 규칙).
   // 워크트리 목록을 읽지 못하면 pending 은 남긴다
   if (args.run === null) {
     const listed = runOut([gitBin(), 'worktree', 'list', '--porcelain'], repo)
     const paths = listed.code === 0 ? listed.out.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice('worktree '.length).trim()) : null
-    const candidates = handoffCandidates(join(orch, 'handoff'), {
+    const candidates = handoffCandidates(join(orch, NAMES['from-workers']), {
       now: now * 1000,
       days: args.handoffDays,
       worktrees: paths ? new Set(paths.map((p) => basename(p))) : null,

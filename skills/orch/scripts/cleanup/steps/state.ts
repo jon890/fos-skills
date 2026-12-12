@@ -124,20 +124,20 @@ function trashRetained(ctx: StepContext, candidates: RetentionCandidate[], label
   return failed
 }
 
-// handoff 의 끝난 산출물(references/overlay.md 「orch 작업 폴더」). 판정은 lib/folder-retention.ts 가 소유한다
+// from-workers 의 끝난 산출물(references/overlay.md 「orch 작업 폴더」). 판정은 lib/folder-retention.ts 가 소유한다
 function sweepHandoff(ctx: StepContext, state: StepState, now: number, handoffDays: number): void {
   const { repo, log } = ctx
-  const dir = join(orchDir(repo), 'handoff')
-  // handoff 가 없으면 GitHub 를 부르지 않는다
+  const dir = pathOf('from-workers', repo)
+  // from-workers 가 없으면 GitHub 를 부르지 않는다
   if (!directory(dir)) return
   const lookup = lookupOf(repo)
   const worktrees = new Set(state.listed.map(([worktree]) => basename(worktree)))
   try {
     const candidates = handoffCandidates(dir, { now, days: handoffDays, worktrees, prStates: (numbers) => lookup.states(numbers) })
-    trashRetained(ctx, candidates, 'handoff 산출물', 'handoff 산출물을', 'handoff', handoffDays)
+    trashRetained(ctx, candidates, 'from-workers 산출물', 'from-workers 산출물을', 'from-workers', handoffDays)
   } catch (e) {
     if (!(e instanceof LookupError)) throw e
-    log(`handoff 산출물은 남긴다: ${e.message}`)
+    log(`from-workers 산출물은 남긴다: ${e.message}`)
   }
 }
 

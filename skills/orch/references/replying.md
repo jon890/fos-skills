@@ -23,7 +23,7 @@ orch board approval add "decision-$MSG_ID" --title "$TITLE" --kind spec --previe
 ```
 
 - 코디네이터는 사용자에게 질문을 올릴 때 승인 대기 `decision-<질문 id>` 를 등록한다. 루프도 같은 스레드에 실제 답이 올 때까지 결정을 추적한다.
-- `$PREVIEW` 는 결정 블록을 그대로 옮긴 `handoff/` 파일이다. 승인(`APPROVED`)은 권장안을 고른 것으로, 고쳐 달라(`REVISE`)는 본문의 답을 고른 것으로 본다.
+- `$PREVIEW` 는 결정 블록을 그대로 옮긴 사본이고 `previews/<보드 항목 id>/` 에 만든다. worker 쪽 폴더(`from-workers/`)에 사본을 만들지 않는다. 승인(`APPROVED`)은 권장안을 고른 것으로, 고쳐 달라(`REVISE`)는 본문의 답을 고른 것으로 본다.
 - 사용자 답은 같은 `$MSG_ID` 에 다시 `--reply-to` 로 보낸다. 답한 뒤에도 같은 질문에 다시 답할 수 있고, 답마다 worker 가 깨어난다.
 - 답을 보낸 뒤 채팅 답이면 `orch board approval cancel "decision-$MSG_ID" --reason chat` 으로, 보드에서 누른 답이면 `--reason done` 으로 대기를 닫는다.
 
@@ -200,7 +200,7 @@ critic 이 `REVISE` 로 판정했는데 worker 가 계획서를 고치지 않고
 
 worker 의 `gh pr create` 와 GitHub 회신은 권한 분류기에 자주 막힌다.
 반복해서 막히는 저장소는 worker 프로필의 사용자 `settings.json` 에 저장소를 한정한 `autoMode.allow` 를 두면 풀린다([`launch.md`](launch.md) 의 `.claude/settings.local.json` 복사 설명).
-지시서대로 worker 가 push 한 뒤 본문 파일의 절대경로(`handoff/pending/<워크트리 이름>/` 의 파일)를 `orch worker report --body` 로 보내면 코디네이터가 처리한다.
+지시서대로 worker 가 push 한 뒤 본문 파일의 절대경로(`from-workers/pending/<워크트리 이름>/` 의 파일)를 `orch worker report --body` 로 보내면 코디네이터가 처리한다.
 
 - PR 은 그 본문 파일로 연다. 본문 파일이 없으면 브랜치 diff 를 읽고 직접 쓴 뒤 `gh pr edit --body-file` 로 넣는다
 - 리뷰 회신은 스레드 id 와 회신 파일을 받아 `review-fix` 스킬이 소유한 절차로 달고, 반영한 스레드만 `resolve` 한다
@@ -209,15 +209,17 @@ worker 의 `gh pr create` 와 GitHub 회신은 권한 분류기에 자주 막힌
 
 한 번 쓰고 끝나는 파일(PR 본문, 미리보기 HTML, 리뷰 답변 초안)은 worker 의 세션 임시 폴더에 둔다. PR 등록이 허락된 일이면 worker 가 바로 등록하고, 등록한 뒤에는 아무도 그 파일을 읽지 않는다.
 코디네이터가 직접 쓰는 PR 본문도 `orch paths tmp` 로 만든 폴더에 둔다.
-`handoff/` 에는 코디네이터가 읽어야 하는 파일만 둔다.
+`from-workers/` 에는 worker 가 코디네이터에게 돌려주는 파일만 둔다. 코디네이터가 worker 에게 주는 입력은 지시서 옆 `specs/<지시서 이름>/` 에, 사용자에게 보일 사본은 `previews/<보드 항목 id>/` 에 둔다.
 
 | 경우 | 자리 |
 | --- | --- |
-| 게시가 막혀 코디네이터가 대신 게시한다 | `handoff/pending/<워크트리 이름>/`, PR 번호가 나오면 `handoff/pr-<PR 번호>/` |
-| ask 로 코디네이터에게 본문 확인을 받는다 | `handoff/pr-<PR 번호>/`, PR 전이면 `handoff/pending/<워크트리 이름>/` |
-| 코디네이터가 화면 결정 질문과 함께 시안을 보여 준다 | `handoff/pending/<워크트리 이름>/` |
+| 게시가 막혀 코디네이터가 대신 게시한다 | `from-workers/pending/<워크트리 이름>/`, PR 번호가 나오면 `from-workers/pr-<PR 번호>/` |
+| ask 로 코디네이터에게 본문 확인을 받는다 | `from-workers/pr-<PR 번호>/`, PR 전이면 `from-workers/pending/<워크트리 이름>/` |
+| worker 가 화면 결정 질문의 시안을 돌려준다 | `from-workers/pending/<워크트리 이름>/` |
+| 코디네이터가 worker 에게 입력(감사 결과 표 같은 것)을 준다 | `specs/<지시서 이름>/`. 지시서에는 `.orch/specs/<지시서 이름>/` 나 절대경로로 적는다 |
+| 코디네이터가 결정 질문이나 확인 본문을 승인 카드로 보인다 | `previews/<보드 항목 id>/` |
 
-`handoff/` 는 `orch paths root` 가 가리키는 폴더 아래에 있고, 질문과 보고에는 절대경로를 적는다.
+`from-workers/` 는 `orch paths root` 가 가리키는 폴더 아래에 있고, 질문과 보고에는 절대경로를 적는다.
 ask 질문에 세션 임시 폴더 경로가 있으면 worker ask 가 종료 코드 2 로 거절한다. 코디네이터가 열 필요 없는 기록용 경로면 `--temp-ok` 를 붙여 보낸다.
 `orch queue finish` 는 머지 뒤 해당 PR 폴더를 휴지통으로 옮기고, 정기 정리가 남은 산출물을 옮긴다. 이름 꼴과 지우는 때는 [`overlay.md`](overlay.md) 의 「작업 산출물의 자리와 지우는 때」 가 소유한다. 측정 결과처럼 여러 날 다시 쓸 파일은 `data/<보드 항목 id>/` 에 둔다.
 

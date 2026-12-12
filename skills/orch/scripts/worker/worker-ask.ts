@@ -21,7 +21,7 @@
 // 안내 한 줄만 내고 무시한다. 옛 규칙대로 도는 worker 가 어떤 값을 넘겨도 멈추지 않게 하려는 것이다.
 // 세션 임시 폴더 경로(`$TMPDIR` 값 아래, `/var/folders/`, `/private/tmp/claude-`, `/tmp/claude-`, 글자 그대로의 `$TMPDIR/`)가 질문 본문에 있으면
 // 보내지 않고 2 로 끝난다. 코디네이터는 세션 임시 폴더가 달라 그 파일을 열지 못한다. 판정은 lib/temp-path.ts 의 sessionTempPaths 다.
-// 안내는 stderr 에 낸다. 코디네이터가 읽을 파일은 `$(orch paths root)/handoff/` 에 두고 절대경로로 적는다(공통 지시서 `handoff-path`).
+// 안내는 stderr 에 낸다. 코디네이터가 읽을 파일은 `$(orch paths root)/from-workers/` 에 두고 절대경로로 적는다(공통 지시서 `handoff-path`).
 // --temp-ok: 질문의 임시 경로가 코디네이터가 열 필요 없는 기록용이라는 뜻이다. 이 검사를 건너뛴다. 한 번 쓰고 끝나는 파일은
 // 세션 임시 폴더에 두므로, 그 경로를 알리기만 하는 질문까지 막지 않으려는 것이다(R17, 2026-11-24).
 // --expires-at: 질문에 담은 값(기기 코드처럼 사용자가 시간 안에 써야 하는 것)이 쓸 수 없게 되는 시각이다. ISO 8601 로 받는다.
@@ -95,7 +95,7 @@ const USAGE = [
   '                        [--options CSV] [--run ID] [--force] [--decision] [--temp-ok] [--expires-at ISO]',
   '        orch worker ask --check-answer TEXT (--question TEXT | --question-file FILE)',
   'HANDLE 은 dispatch 머리말의 --from 값이고, 없으면 ORCA_TERMINAL_HANDLE 을 쓴다. 질문을 전경에서 보내고 긴 본문은 --question-file 로 준다.',
-  '질문에 세션 임시 폴더 경로가 있으면 거절한다. 코디네이터가 읽을 파일은 "$(orch paths root)/handoff/" 에 두고, 기록용 경로면 --temp-ok 를 붙인다.',
+  '질문에 세션 임시 폴더 경로가 있으면 거절한다. 코디네이터가 읽을 파일은 "$(orch paths root)/from-workers/" 에 두고, 기록용 경로면 --temp-ok 를 붙인다.',
   '사용자가 정할 결정에만 --decision 을 붙인다. 한 질문에 결정 블록을 최대 4개 담는다.',
   '  결정: 무엇을 정하는지 한 줄',
   '  배경: 왜 지금 정해야 하는지',
@@ -309,7 +309,7 @@ async function main(argv: string[]): Promise<number> {
   const temps = values['temp-ok'] ? [] : sessionTempPaths(question)
   if (temps.length) {
     for (const path of temps) err(`worker-ask: 질문에 세션 임시 폴더 경로가 있어 보내지 않았다: ${path}`)
-    err('worker-ask: 코디네이터는 세션 임시 폴더가 달라 그 파일을 열지 못한다. 코디네이터가 읽을 파일이면 "$(orch paths root)/handoff/" 로 옮기고 그 절대경로로 다시 보낸다. 읽을 필요 없는 기록용 경로면 --temp-ok 를 붙인다')
+    err('worker-ask: 코디네이터는 세션 임시 폴더가 달라 그 파일을 열지 못한다. 코디네이터가 읽을 파일이면 "$(orch paths root)/from-workers/" 로 옮기고 그 절대경로로 다시 보낸다. 읽을 필요 없는 기록용 경로면 --temp-ok 를 붙인다')
     return 2
   }
   if (values.decision) {

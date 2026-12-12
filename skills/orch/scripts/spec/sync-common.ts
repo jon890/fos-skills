@@ -58,7 +58,7 @@ export function frontmatterPending(copy: string, template: string): string[] {
 
 // 옛 틀과 같은 사본 항목을 새 틀 항목으로 바꾼다. 하위 줄은 틀 순서대로 두되 사본에 같은 줄(자리표시자는 채운 값)이 있으면 사본 줄을 쓴다.
 // 자리표시자가 든 틀 줄이 사본에 없으면 null 이다(값을 추측하지 않는다)
-function aliasReplacement(want: RuleBody, mineLines: string[]): string[] | null {
+function aliasReplacement(want: RuleBody, mineLines: string[], legacyRows: readonly string[] = []): string[] | null {
   const [wantHead, ...wantRest] = want.raw.replace(/\n+$/, '').split('\n')
   const prefix = mineLines[0].match(/^(?:[-*]|\d+\.)\s+/)?.[0]
   const head = prefix ? wantHead.replace(/^(?:[-*]|\d+\.)\s+/, prefix) : wantHead
@@ -73,7 +73,10 @@ function aliasReplacement(want: RuleBody, mineLines: string[]): string[] | null 
     } else if (/\{\{[^}]*\}\}/.test(line)) return null
     else subs.push(line)
   }
-  return used.size === rest.length ? [head, ...subs] : null
+  // 쓰지 않은 사본 줄이 자리표시자 없는 옛 틀 줄이면 새 틀이 그 문장을 바꾼 것이다(옛 handoff/ 자리를 from-workers/ 로 바꾼 줄).
+  // 채운 값이 없으니 새 틀 줄로 바꿔도 잃는 것이 없다. 자리표시자가 든 옛 줄을 버리면 채운 값을 잃으므로 null 이다
+  const dropped = rest.map((_, index) => index).filter((index) => !used.has(index))
+  return dropped.every((index) => legacyRows[index + 1] !== undefined && !/\{\{[^}]*\}\}/.test(legacyRows[index + 1])) ? [head, ...subs] : null
 }
 
 // 목록 기호와 표지를 제외한 첫 줄로 옛 항목과 중복을 찾는다. 코드 예시는 제외한다.
@@ -273,7 +276,7 @@ function syncUniqueCommon(copy: string, template: string, repo: string, blockedH
         const old = legacyItem(lines, head, name)
         const mineLines = lines.slice(old.head, old.end)
         const trailing = mineLines.toReversed().findIndex((line) => line.trim() !== '')
-        const replacement = sameLegacyItem(legacyRows, mineLines) ? aliasReplacement(want, mineLines) : null
+        const replacement = sameLegacyItem(legacyRows, mineLines) ? aliasReplacement(want, mineLines, legacyRows) : null
         if (!replacement) {
           output.push(`SYNC-MANUAL ${name}: 옛 항목(${head + 1}줄)을 저장소가 바꿨다. 틀 항목으로 직접 바꾸고, 저장소 문장을 지키려면 <!-- orch-rule: ${name} keep --> 을 붙인다`)
           manual = true

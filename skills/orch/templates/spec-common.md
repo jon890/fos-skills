@@ -100,8 +100,9 @@
 - 도구의 긴 출력은 필요한 줄만 골라 받는다. <!-- orch-rule: tool-output -->
   - 하네스가 출력을 워크트리 밖 파일에 저장하면 같은 명령의 출력 범위를 줄여 다시 실행한다. 그 파일을 직접 읽지 않는다.
   - 화면이나 출력을 파일로 남길 때는 워크트리 안에서 Git 이 무시하는 폴더(예: `.orch/scratch/`)에 둔다.
-- 코디네이터가 읽을 파일만 `orch paths root` 아래 `handoff/` 에 두고 절대경로를 전한다. <!-- orch-rule: handoff-path -->
+- 코디네이터가 읽을 파일만 `orch paths root` 아래 `from-workers/pending/<워크트리 이름>/` 에 두고 절대경로를 전한다. PR 번호가 나오면 `from-workers/pr-<PR 번호>/` 에 둔다. <!-- orch-rule: handoff-path -->
   - 대신 게시할 본문, ask 로 확인받을 본문이 여기 해당한다.
+  - 코디네이터가 준 입력은 지시서 옆 `specs/<지시서 이름>/` 에서 읽고, 그 자리에 쓰지 않는다.
   - PR 본문과 커밋 메시지 초안은 `orch paths tmp` 로 만든 고유 임시 폴더에 쓰고, 출력된 경로를 작업 중에 재사용한다.
   - 자리와 정리는 `skills/orch/references/replying.md` 를 따른다.
 
@@ -134,7 +135,7 @@
 3. PR 본문은 시작 메시지가 안내한 위치에 쓴다. 기존 지시서는 `orch paths tmp`로 만든 폴더의 `pr-body-<워크트리 이름>.md`에 쓴다. <!-- orch-rule: pr-body-path -->
    - PR 생성이 허락됐으면 그 파일로 PR을 연다.
    - 본문 파일은 PR 이 열릴 때까지 지우지 않는다.
-   - PR 을 못 열거나 열지 않을 때만 본문을 `handoff/pending/<워크트리 이름>/` 에 두고 그 절대경로를 보고한다. 코디네이터는 worker 의 세션 임시 폴더를 열 수 없다.
+   - PR 을 못 열거나 열지 않을 때만 본문을 `from-workers/pending/<워크트리 이름>/` 에 두고 그 절대경로를 보고한다. 코디네이터는 worker 의 세션 임시 폴더를 열 수 없다.
    - PR 등록이 허락된 일이면 본문 미리보기는 만들지 않아도 된다.
 4. **게시가 막히면 묻지 않고, push 까지 한 뒤 본문 파일 경로를 `orch worker report --body` 로 보낸다.**
    - `gh pr create` 나 리뷰 회신이 거부되거나, 지금 실행의 지시가 GitHub 게시를 막는다고 판단될 때다.

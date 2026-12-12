@@ -23,7 +23,7 @@
 //     4. 그 PR 브랜치의 worker 를 정리한다. `cleanup-sweep.ts --apply` 가 dispatch 해제, 터미널 닫기,
 //        워크트리와 브랜치 삭제를 맡고, 이 명령은 그 브랜치의 워크트리가 사라졌는지 확인하며 다시 시도한다.
 //        배포 확인보다 먼저 한다. 기능 PR 도 같다
-//        이어서 <orch>/handoff/pr-<PR 번호>/ 만 휴지통으로 옮긴다. 규칙 밖의 옛 파일은 개수만 알리고 남긴다.
+//        이어서 <orch>/from-workers/pr-<PR 번호>/ 만 휴지통으로 옮긴다. 규칙 밖의 옛 파일은 개수만 알리고 남긴다.
 //        worker 정리가 끝나지 않으면 FINISH-FAIL 로 끝내고 원본을 남긴다. 휴지통 이동만 실패하면 경고하고 계속한다.
 //     5. --deploy-workflow 와 --deploy-branch 를 주면, 머지 커밋을 조상으로 가진 커밋의 배포 실행이
 //        성공할 때까지 기다린다(--deploy-timeout). 뒤 커밋의 배포에 합쳐져 머지 커밋의 실행이 skipped 나
@@ -48,7 +48,7 @@
 //
 // 기능 PR 도 PR 본문의 완료 근거 글을 읽어 마무리를 막거나 배포 뒤 할 일을 만들지 않는다(사용자 결정 2026-11-24).
 //     배포 뒤 할 일 목록(lib/followups.ts)에 그 PR 의 끝나지 않은 항목이 이미 있으면 단계 6 의 판정 뒤 지시서, 업무 완료(after-deploy),
-//     보드를 남기고 FINISH-DONE 이다(배포가 실패했거나 handoff 정리가 남았으면 FINISH-FAIL). 목록을 읽지 못하면 FINISH-FAIL 이다.
+//     보드를 남기고 FINISH-DONE 이다(배포가 실패했거나 from-workers 정리가 남았으면 FINISH-FAIL). 목록을 읽지 못하면 FINISH-FAIL 이다.
 //     `orch followup done <PR>` 이 항목을 끝내고 이 마무리를 다시 띄우면 나머지를 이어 간다
 //
 // 마무리 표시: 시작할 때 lib/finish-marks.ts 로 그 PR 에 마무리가 돈 것을 남긴다. cleanup-sweep 이 머지된 워크트리를 치울 때
@@ -172,7 +172,7 @@ import { mainCheckout, repoArgProblem } from '../lib/git.ts'
 import { pollSeconds } from '../lib/gh-budget.ts'
 import { featureBranch } from '../lib/feature-evidence.ts'
 import { boardPath } from '../lib/board-file.ts'
-import { orchDir, pathOf, requireMigrated } from '../lib/paths.ts'
+import { pathOf, requireMigrated } from '../lib/paths.ts'
 import { loadFollowups } from '../lib/followups.ts'
 import { cleanupPrHandoff } from '../lib/pr-handoff.ts'
 import { run, runAsync, scriptCommand, withRun } from '../lib/proc.ts'
@@ -832,17 +832,17 @@ async function finish(args: Args, repo: string): Promise<number> {
   if (!workerClean) {
     log(`정리 남음: ${branch} 의 워크트리나 로컬 브랜치가 남았다. cleanup-sweep.ts 출력을 본다`)
   }
-  if (!workerClean && existsSync(join(orchDir(repo), 'handoff', `pr-${args.pr}`))) {
-    log(`PR ${args.pr} handoff 산출물 유지: worker 정리가 끝나지 않았다`)
-    problems.push(`PR ${args.pr} handoff 산출물 정리를 기다린다`)
+  if (!workerClean && existsSync(join(pathOf('from-workers', repo), `pr-${args.pr}`))) {
+    log(`PR ${args.pr} from-workers 산출물 유지: worker 정리가 끝나지 않았다`)
+    problems.push(`PR ${args.pr} from-workers 산출물 정리를 기다린다`)
     handoffProblem = true
   } else {
     try {
       const handoff = cleanupPrHandoff(repo, args.pr)
-      if (handoff.moved) log(`PR ${args.pr} handoff 산출물을 휴지통으로 옮김: ${handoff.trash}`)
-      if (handoff.legacy > 0) log(`규칙 밖의 옛 handoff 파일 ${handoff.legacy}개는 남김`)
+      if (handoff.moved) log(`PR ${args.pr} from-workers 산출물을 휴지통으로 옮김: ${handoff.trash}`)
+      if (handoff.legacy > 0) log(`규칙 밖의 옛 from-workers 파일 ${handoff.legacy}개는 남김`)
     } catch (e) {
-      log(`PR ${args.pr} handoff 산출물 정리 실패: ${(e as Error).message}`)
+      log(`PR ${args.pr} from-workers 산출물 정리 실패: ${(e as Error).message}`)
     }
   }
 

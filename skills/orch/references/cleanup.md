@@ -391,7 +391,7 @@ orch queue merge 101 '102:./bin/backup-db.sh orders "before-pr-$PR"' 103
 orch followup done "$PR" --note "$NOTE"
 ```
 
-`PR` 은 PR 번호, `NOTE` 는 확인 결과 한 줄이다. 끝내면 처음 마무리와 같은 옵션(보드, 마지막 PR 표시 같은 것)으로 그 PR 의 마무리를 다시 띄워(`FINISH-STARTED`) 남겼던 워크트리와 브랜치, handoff 를 지우고 지시서 정리, 업무 완료, 보드 done 까지 간다. 정리 도구는 항목이 끝나면 남겼던 지시서를 지운다. 확인이 실패하면 끝내지 않고 고칠 일을 새 worker 로 맡긴다.
+`PR` 은 PR 번호, `NOTE` 는 확인 결과 한 줄이다. 끝내면 처음 마무리와 같은 옵션(보드, 마지막 PR 표시 같은 것)으로 그 PR 의 마무리를 다시 띄워(`FINISH-STARTED`) 남겼던 워크트리와 브랜치, worker 반환 파일(`from-workers/pr-<PR 번호>/`)을 지우고 지시서 정리, 업무 완료, 보드 done 까지 간다. 정리 도구는 항목이 끝나면 남겼던 지시서를 지운다. 확인이 실패하면 끝내지 않고 고칠 일을 새 worker 로 맡긴다.
 
 ## 정리
 
@@ -442,7 +442,7 @@ orch queue merge --sweep-arg --kill-holders 101 102
 스크립트가 하지 않아 직접 하는 일은 그 작업만의 문서 정리다. 진행 보드 항목은 마무리(`finish-pr`)와 `board-sync` 가 done 으로 바꾸므로 직접 바꾸지 않는다([`board.md`](board.md)).
 
 - 그 작업만의 문서(지시서 사본, 설계 메모, PR 본문, 리뷰 회신 사본)를 정리한다.
-   `.orch/` 에 둔 지시서, 조사 보고, 큐 로그, 임시 계획도 작업이 끝나면 휴지통 폴더로 옮긴다(`orch cleanup handoff`, 아래 「handoff 산출물 정리」).
+   `.orch/` 에 둔 지시서, 조사 보고, 큐 로그, 임시 계획도 작업이 끝나면 휴지통 폴더로 옮긴다(`orch cleanup handoff`, 아래 「작업 산출물 정리」).
    공통 지시서, 결정 기록, 인수인계 문서, 진행 중 작업의 문서는 남긴다.
    사용자 미리보기 폴더(`.orch/previews/`)는 정기 정리와 `orch cleanup handoff` 가 같은 기한 규칙으로 옮긴다. 눌린 뒤 기한이 지난 승인 카드는 이때 닫히고 `APPROVAL-EXPIRED <카드 id> <Run> <제목>` 줄이 나온다. 상주 루프는 이 줄을 그 카드의 Run 에 모아 보내는 알림으로 옮긴다. 이름이 끝나지 않은 보드 항목(done 이 아닌 항목)의 id 로 시작하는 `.orch` 바로 아래 파일과 미리보기 폴더는 두 정리 모두 옮기지 않는다. 규칙은 [`overlay.md`](overlay.md) 의 「작업 산출물의 자리와 지우는 때」 가 소유한다
 
@@ -565,10 +565,10 @@ Docker 가 없거나 데몬이 꺼져 있으면 `Docker 정리 건너뜀: <이�
 orch cleanup sweep --repo "$REPO" --run "$RUN_ID" --remove-kept "$WORKTREE" --apply
 ```
 
-### handoff 산출물 정리
+### 작업 산출물 정리
 
 끝난 작업의 큐 로그, 지시서, 오래된 orch 폴더와 미리보기, 지난 csv·tsv 는 `handoff-cleanup.ts` 가 휴지통 폴더로 옮긴다. 옮긴 파일은 되살릴 수 있다. 큐의 `.out` 로그와 짝인 pid 에는 위 보존 기한과 상태 확인 규칙을 적용한다. 이 명령의 `--queue-days` 는 `cleanup.queue_days` 보다 우선한다.
-handoff 에는 코디네이터가 읽을 파일만 둔다(자리는 [`replying.md`](replying.md) 의 「인계 파일을 둔다」). PR별 산출물은 `handoff/pr-<PR 번호>/` 에 둔다. `orch queue finish` 가 MERGED 를 확인하면 그 폴더를 바로 휴지통으로 옮긴다. 휴지통 이동만 실패하면 원본을 남기고 경고한 뒤 다른 마무리는 계속한다.
+`from-workers/` 에는 worker 가 돌려주는 파일만 둔다(자리는 [`replying.md`](replying.md) 의 「인계 파일을 둔다」). 명령 이름 `orch cleanup handoff` 와 설정 키 `cleanup.handoff_days` 는 바꾸지 않았고 이 폴더를 본다. PR별 산출물은 `from-workers/pr-<PR 번호>/` 에 둔다. `orch queue finish` 가 MERGED 를 확인하면 그 폴더를 바로 휴지통으로 옮긴다. 휴지통 이동만 실패하면 원본을 남기고 경고한 뒤 다른 마무리는 계속한다.
 `orch cleanup handoff --apply` 는 정기 정리와 같은 규칙으로 handoff 를 옮긴다. 규칙은 [`overlay.md`](overlay.md) 의 「작업 산출물의 자리와 지우는 때」 가 소유한다. `data/` 는 이 명령이 보지 않고 정기 정리가 보드 항목으로 판정한다.
 **사용자에게 묻지 않고 `--apply` 로 옮긴다.** 휴지통 폴더라 되살릴 수 있다. 판정 조건과 옵션은 스크립트 머리 주석이 소유한다.
 **코디네이터와 핸들러는 `--run` 을 준다.** 그 Run 의 Task 가 쓴 지시서와 PR 본문만 옮겨 다른 세션의 산출물을 건드리지 않는다.

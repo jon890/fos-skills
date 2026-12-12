@@ -57,12 +57,12 @@ test('복사에 실패하면 원본 지시 줄로 계속 띄우고 경고한다'
   }
 })
 
-test('다른 내용의 추적 파일은 원본 내용을 복사하고 handoff 출력 경로는 유지한다', () => {
+test('다른 내용의 추적 파일은 원본 내용을 복사하고 from-workers 출력 경로는 유지한다', () => {
   const root = mkdtempSync(join(tmpdir(), 'worker-spec-paths-'))
   try {
     const worktree = join(root, 'worktree')
     const specs = join(root, '.orch', 'specs')
-    const handoff = join(root, '.orch', 'handoff', 'result.md')
+    const handoff = join(root, '.orch', 'from-workers', 'result.md')
     const input = join(root, 'input.md')
     const longer = join(root, 'input.md-extra.md')
     const spec = join(specs, 'spec-task.md')
@@ -114,7 +114,7 @@ test('계획과 인계 파일을 .orch/ 상대 경로로 적어도 worker 가 �
     const specs = join(root, '.orch', 'specs')
     const worktree = join(root, 'worktrees', 'task')
     const planDir = join(root, '.orch', 'data', 'item', 'plan', 'p')
-    const handoff = join(root, '.orch', 'handoff', 'pending', 'task', 'verify-result.md')
+    const handoff = join(root, '.orch', 'from-workers', 'pending', 'task', 'verify-result.md')
     mkdirSync(specs, { recursive: true })
     mkdirSync(worktree, { recursive: true })
     mkdirSync(planDir, { recursive: true })
@@ -125,8 +125,8 @@ test('계획과 인계 파일을 .orch/ 상대 경로로 적어도 worker 가 �
     writeFileSync(spec, [
       '계획 phase: `.orch/data/item/plan/p/phase-1.md`',
       '계획 폴더: .orch/data/item/plan/p/',
-      '검증 결과: ./.orch/handoff/pending/task/verify-result.md 를 읽는다.',
-      '새로 쓸 곳: .orch/handoff/pending/<워크트리 이름>/next.md',
+      '검증 결과: ./.orch/from-workers/pending/task/verify-result.md 를 읽는다.',
+      '새로 쓸 곳: .orch/from-workers/pending/<워크트리 이름>/next.md',
       '화면은 워크트리의 `.orch/scratch/` 에 둔다.',
       '',
     ].join('\n'))
@@ -136,7 +136,7 @@ test('계획과 인계 파일을 .orch/ 상대 경로로 적어도 worker 가 �
     assert.equal(readFileSync(phase!, 'utf8'), '# phase 1')
     assert.ok(body.includes(`계획 폴더: ${planDir}/\n`), body)
     assert.ok(body.includes(`검증 결과: ${handoff} 를 읽는다.`), body)
-    assert.ok(body.includes(`새로 쓸 곳: ${join(root, '.orch', 'handoff', 'pending')}/<워크트리 이름>/next.md`), body)
+    assert.ok(body.includes(`새로 쓸 곳: ${join(root, '.orch', 'from-workers', 'pending')}/<워크트리 이름>/next.md`), body)
     assert.ok(body.includes('워크트리의 `.orch/scratch/` 에 둔다.'), body)
   } finally {
     rmSync(root, { recursive: true, force: true })
@@ -151,13 +151,13 @@ test('ORCH_DIR 로 옮긴 orch 폴더의 인계 파일도 사본으로 바꾸지
     process.env.ORCH_DIR = 'control'
     const specs = join(root, 'control', 'specs')
     const worktree = join(root, 'worktrees', 'task')
-    const handoff = join(root, 'control', 'handoff', 'pending', 'task', 'verify-result.md')
+    const handoff = join(root, 'control', 'from-workers', 'pending', 'task', 'verify-result.md')
     mkdirSync(specs, { recursive: true })
     mkdirSync(worktree, { recursive: true })
     mkdirSync(dirname(handoff), { recursive: true })
     writeFileSync(handoff, '검증 결과')
     const spec = join(specs, 'spec-task.md')
-    writeFileSync(spec, `상대: .orch/handoff/pending/task/verify-result.md 를 고친다.\n절대: ${handoff} 를 고친다.\n`)
+    writeFileSync(spec, `상대: .orch/from-workers/pending/task/verify-result.md 를 고친다.\n절대: ${handoff} 를 고친다.\n`)
     const body = readFileSync(copyWorkerSpec(spec, root, worktree), 'utf8')
     assert.ok(body.includes(`상대: ${handoff} 를 고친다.`), body)
     assert.ok(body.includes(`절대: ${handoff} 를 고친다.`), body)
