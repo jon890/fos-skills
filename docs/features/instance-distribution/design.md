@@ -305,7 +305,7 @@ Linux 에서는 `lib/memory.ts` 가 `/proc/meminfo` 의 `MemAvailable / MemTotal
 3. 맥 코디네이터는 맥 worker 의 결정 질문과 같은 절차(`references/replying.md`)로 `AskUserQuestion` 에 블록을 옮겨 묻는다. 확인 요청이면 링크와 요약을 보이고 확인을 묻는다.
 4. 답은 `orch relay answer <번호> (--answer <줄> | --answer-file <파일>) [--followup] [--via chat|card]` 로 보낸다. 결정 질문이면 답 줄 수를 `core/decision-blocks.ts` 로 대조해 빠진 번호를 `MISSING` 으로 낸다. 비공개 낱말 검사 뒤 보내고, 카드를 닫는다(`--via chat` 이면 이유 `chat`, `card` 면 `done`, 기본 `chat`). `RELAY-ANSWERED <번호>` 를 낸다.
 5. 같은 번호의 다음 버전이 오면 카드 미리보기를 새 버전으로 바꾸고 다시 알린다. 카드 id 는 그대로라 카드가 둘이 되지 않는다.
-6. `[orch 질문 닫힘]` 을 받으면 기록을 `closed` 로 바꾸고 카드를 닫은 뒤 `by` 에 맞춰 알린다. `session` 과 `worker` 는 `RELAY-CLOSED <번호> 원격 세션에서 답했다`, `pull` 은 `RELAY-CLOSED <번호> 맥으로 가져왔다` 다. 코디네이터는 그 질문을 사용자에게 다시 묻지 않는다.
+6. `[orch 질문 닫힘]` 을 받으면 기록을 `closed` 로 바꾸고 카드를 닫은 뒤 `by` 에 맞춰 알린다. `session` 과 `worker` 는 `RELAY-CLOSED <번호> 원격 세션에서 답했다`, `pull` 은 `RELAY-CLOSED <번호> 맥으로 가져왔다` 다. 코디네이터는 그 질문을 사용자에게 다시 묻지 않는다. 질문 기록이 아직 없으면(카드를 올리지 못해 질문을 미룬 경우) 그 상대로 보낸 인계의 질문일 때 버전 0 의 닫힌 기록을 먼저 남긴다. 나중에 처리하는 질문은 이 기록을 보고 `already-closed` 로 회신하고 카드를 열지 않는다.
 7. 답의 받음 회신이 `already-closed` 면 `RELAY-LATE <번호>` 를 알린다. 코디네이터는 사용자에게 그 답이 적용되지 않았고 바꾸려면 새로 지시하라고 전한다(스펙 DECISION41). `applied` 가 다시 오면 아무것도 하지 않는다.
 8. 루프가 지난번에 알린 주 Run(`state/relay/notice.json`)과 지금 주 Run 이 다른 것을 볼 때(처음 도는 루프 포함), 답하지 않은 `relay` 기록마다 카드의 `run` 을 지금 주 Run 으로 옮기고 `RELAY-QUESTION` 을 한 번 다시 알린다. 새 세션이 열린 질문을 모르는 일을 막는다.
 

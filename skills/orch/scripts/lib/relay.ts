@@ -34,7 +34,7 @@ import { parseStepMark } from '../../../../extensions/work-board/hooks/step-mark
 import { applyAdd, applyCancel } from '../core/approvals.ts'
 import { missingAnswers } from '../core/decision-blocks.ts'
 import {
-  answerVerdict, askProblems, bodyHash, FALLBACK_TEXT, formatRelay, nextSeq, questionVerdict, relayId, resendAction, WAIT_ASKED, WAIT_UNREACHABLE,
+  answerVerdict, askProblems, bodyHash, FALLBACK_TEXT, formatRelay, nextSeq, questionVerdict, relayId, resendAction, splitRelayId, WAIT_ASKED, WAIT_UNREACHABLE,
   type AckMessage, type AckResult, type AnswerMessage, type ClosedBy, type ClosedMessage, type PullMessage, type QuestionMessage, type RelayKind, type RelayMessage,
 } from '../core/relay.ts'
 import { previewSha, updateApprovals } from './approvals.ts'
@@ -455,8 +455,10 @@ function receiveAck(env: Env, m: AckMessage, peer: Peer, messageId: string): Out
 const CLOSED_TEXT: Record<ClosedBy, string> = { session: '원격 세션에서 답했다', worker: '원격 세션에서 답했다', pull: '맥으로 가져왔다' }
 
 function receiveClosed(env: Env, m: ClosedMessage, peer: Peer, messageId: string): Outcome {
-  const rec = readRelay(env.repo, m.id)
-  if (!rec || rec.role !== 'relay' || rec.peer !== peer.id) return skip(messageId, `이 맥이 그 상대에게서 받은 질문 ${m.id} 의 기록이 없다`)
+  const found = readRelay(env.repo, m.id)
+  if (found && (found.role !== 'relay' || found.peer !== peer.id)) return skip(messageId, `질문 ${m.id} 의 기록이 그 상대의 것이 아니다`)
+  const rec = found ?? closedBeforeQuestion(env, m, peer)
+  if (!rec) return skip(messageId, `이 맥이 그 상대로 보낸 인계의 질문 ${m.id} 이 아니다`)
   const lines: Lines = []
   if (rec.state !== 'closed') {
     rec.state = 'closed'
@@ -467,6 +469,15 @@ function receiveClosed(env: Env, m: ClosedMessage, peer: Peer, messageId: string
   }
   ack(env, rec, 'closed', 'applied')
   return { outcome: 'done', lines }
+}
+
+// 질문보다 닫힘 알림을 먼저 처리했다(승인 카드를 올리지 못해 질문이 다음 --sync 로 미뤄진 경우). 그 상대로 보낸 인계의 질문이면
+// 닫힌 기록을 먼저 남긴다. 늦게 처리되는 질문은 버전 0 의 닫힌 기록을 보고 already-closed 로 회신하고 카드를 열지 않는다
+function closedBeforeQuestion(env: Env, m: ClosedMessage, peer: Peer): RelayRecord | null {
+  const handoff = splitRelayId(m.id)?.handoff
+  const sent = handoff ? readRecord(env.repo, handoff) : null
+  if (!handoff || !sent || sent.role !== 'send' || sent.peer.id !== peer.id) return null
+  return { version: 1, id: m.id, role: 'relay', handoff, issue: sent.issue, peer: peer.id, kind: 'decision', rev: 0, body: '', hash: '', state: 'open', updatedAt: '' }
 }
 
 // 원격 쪽이 가져오기 요청을 받았다. 열린 질문을 닫아 알리고 되돌림은 잠금 밖에서 한다. 되돌림을 마친 뒤 온 요청은 무시한다

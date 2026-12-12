@@ -1,7 +1,8 @@
 // 원격 세션의 직접 답과 맥의 답이 엇갈릴 때, 같은 메시지가 두 번 올 때, 낮은 버전이 늦게 올 때 먼저 기록을 바꾼 쪽만 적용하는지 본다.
 // 스펙: docs/features/instance-distribution/spec.md 의 REQ20(중복과 순서), REQ21(먼저 닫은 쪽).
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { ok, rawBox, syncA, syncB } from './handoff-world.ts'
 import { ask, cards, DECISION, idOf, relay, relays, relayTick, relayWorld, sent, subjects } from './relay-world.ts'
@@ -129,5 +130,25 @@ describe('질문 전달의 엇갈림', () => {
     ok(syncB(w))
     assert.equal(relays(w.b)[0].state, 'answered')
     assert.equal(relays(w.b)[0].answer, '1시간')
+  })
+
+  test('승인 카드를 올리지 못해 미룬 질문보다 닫힘 알림을 먼저 처리해도, 나중에 처리하는 질문의 카드를 열지 않는다', () => {
+    const w = relayWorld()
+    const id = idOf(ask(w).stdout)
+    ok(relay(w.b, 'close', id, '--by', 'session', '--answer', '1일'))
+    // 미리보기 폴더 자리에 파일을 두어 승인 카드를 올리지 못하게 한다
+    const previews = join(w.a.repo, '.orch', 'previews')
+    mkdirSync(dirname(previews), { recursive: true })
+    writeFileSync(previews, '')
+    const first = syncA(w)
+    assert.match(first.stdout, new RegExp(`^RELAY-WAIT ${id} 승인 카드를 올리지 못해`, 'm'))
+    assert.doesNotMatch(first.stdout, /HANDOFF-SKIP/)
+    assert.equal(relays(w.a)[0].state, 'closed')
+    rmSync(previews)
+    ok(syncA(w))
+    assert.equal(cards(w.a).filter((c) => c.state === 'open').length, 0, '이미 닫힌 질문의 카드를 열지 않는다')
+    assert.equal(relays(w.a)[0].state, 'closed')
+    const acks = subjects(w, '[orch 받음] ').map((m) => /^result: (\S+)$/m.exec(m.body)?.[1])
+    assert.ok(acks.includes('already-closed'))
   })
 })
