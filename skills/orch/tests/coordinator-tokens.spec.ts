@@ -65,6 +65,15 @@ test('링크로 겹친 Claude 홈은 한 번만 세고 덧붙인 줄만 다시 �
   const second = reader.turns(checkout, T0, T0 + 3600_000)
   assert.ok('turns' in second)
   assert.equal(sum(second.turns), 300)
+  // 읽은 뒤에 덧붙인 미완성 줄도 위치를 두고, 줄이 끝난 다음 읽기에서 센다
+  appendFileSync(file, assistant('m3', 3, 400).slice(0, 30))
+  const third = reader.turns(checkout, T0, T0 + 3600_000)
+  assert.ok('turns' in third)
+  assert.equal(sum(third.turns), 300)
+  appendFileSync(file, assistant('m3', 3, 400).slice(30) + '\n')
+  const fourth = reader.turns(checkout, T0, T0 + 3600_000)
+  assert.ok('turns' in fourth)
+  assert.equal(sum(fourth.turns), 700)
 })
 
 test('Codex 는 주 checkout 에서 orca orchestration 을 부른 rollout 의 누적값 증가분을 턴으로 세고 같은 누적값은 다시 세지 않는다', () => {

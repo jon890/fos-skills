@@ -45,8 +45,8 @@ function readTail(file: string, tail: Tail, reset: () => void, each: (line: stri
       if (got <= 0) break
       const end = buf.subarray(0, got).lastIndexOf(10)
       if (end < 0) {
-        // 줄바꿈이 없는 꼬리는 쓰는 중이다. 조각을 가득 채운 긴 줄은 건너뛴다
-        if (got < buf.length) break
+        // 줄바꿈이 없는 꼬리는 쓰는 중이라 위치를 두고 다음에 읽는다. 한 조각(CHUNK)을 넘는 긴 줄만 건너뛴다
+        if (got < CHUNK) break
         tail.offset += got
         continue
       }
