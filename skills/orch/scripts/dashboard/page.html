@@ -32,6 +32,8 @@
   h2 { font-size: 15px; margin: 22px 0 8px; } h2 .s { color: var(--mute); font-weight: 400; font-size: 12px; margin-left: 8px; }
   .note { color: var(--mute); font-size: 12px; margin: 6px 0 14px; }
   .tok { font-size: 12px; color: var(--mute); white-space: nowrap; }
+  .task-title { min-width: min(15rem, 45vw); font-size: 15px; font-weight: 600; word-break: keep-all; overflow-wrap: anywhere; }
+  .task-meta { font-size: 12px; color: var(--mute); overflow-wrap: anywhere; }
   .pill { display: inline-block; white-space: nowrap; padding: 1px 8px; border-radius: 10px; font-size: 12px; background: #eef2f7; }
   .pill.live { background: #e5f4ea; color: #1d6b39; }
   .reason { max-width: 240px; margin-top: 2px; }
@@ -56,8 +58,6 @@
 <script>
 'use strict'
 const $ = (s) => document.querySelector(s)
-let tab = 'overview'
-let row = null
 function el(tag, attrs, ...kids) {
   const e = document.createElement(tag)
   for (const [k, v] of Object.entries(attrs || {})) { if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v) }
@@ -88,19 +88,17 @@ function tokens(t) {
   const part = (k, label) => v[k] == null ? `${label} -` : `${label} ${num(v[k])}`
   return el('span', { class: 'tok' }, [part('input', '입력'), part('output', '출력'), part('cache_read', '캐시 읽기'), part('cache_write', '캐시 쓰기')].join(', '))
 }
-const query = () => `repo=${encodeURIComponent($('#repo').value || 'all')}&period=${$('#period').value}`
-async function get(path) {
-  const res = await fetch(path)
+async function get(path, signal) {
+  const res = await fetch(path, { signal })
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText)
-  return res.json()
+  return { data: await res.json(), readAt: res.headers.get('x-orch-read-at') }
 }
 function card(k, v, s) { return el('div', { class: 'card' }, el('div', { class: 'k' }, k), el('div', { class: 'v' }, v), s ? el('div', { class: 's' }, s) : null) }
 function table(head, rows) {
   return el('table', {}, el('thead', {}, el('tr', {}, head.map(h => el('th', {}, h)))), el('tbody', {}, rows))
 }
 
-async function overview() {
-  const o = await get(`/api/overview?${query()}`)
+function overview(o) {
   const limits = isMissing(o.limits) ? [card('주간 한도 사용', why(o.limits), o.limits_note)]
     : o.limits.map(l => card(`${l.provider} 한도 (${l.label}), ${l.account}`, pctRaw(l.used_pct), `초기화 ${new Date(l.resets_at).toLocaleString('ko-KR')}`))
   return [
@@ -117,10 +115,9 @@ async function overview() {
   ]
 }
 
-async function candidates() {
-  const c = await get(`/api/candidates?row=${encodeURIComponent(row || '')}`)
-  row = c.row
-  const pick = el('select', { onchange: (e) => { row = e.target.value; render() } }, c.rows.map(r => { const o = el('option', { value: r }, r); if (r === c.row) o.selected = true; return o }))
+function candidates(c) {
+  const pick = el('select', { 'aria-label': '모델 표 행', onchange: (e) => navigate({ row: e.target.value }) },
+    c.rows.map(r => { const o = el('option', { value: r }, r); if (r === c.row) o.selected = true; return o }))
   const name = (x) => `${x.agent} ${x.model}${x.effort ? ' ' + x.effort : ''}${x.in_table ? '' : ' (표 밖)'}`
   const rank = (x) => x.verdict ? el('span', { class: 'why' }, x.verdict)
     : el('span', {}, `${x.rank}등`, x.top ? el('span', { class: 'pill live' }, '추천') : null, ` 점수 ${x.score.toFixed(2)}`,
@@ -140,8 +137,9 @@ async function candidates() {
 }
 
 function taskLine(t, cols) {
+  const meta = [t.branch, t.pr ? `#${t.pr}` : null].filter(Boolean).join(' · ')
   const tr = el('tr', { class: 'click' },
-    el('td', {}, t.title, t.pr ? el('span', { class: 'tok' }, ` #${t.pr}`) : null),
+    el('td', {}, el('div', { class: 'task-title' }, t.title), meta ? el('div', { class: 'task-meta' }, meta) : null),
     el('td', {}, t.repo_name),
     el('td', {}, t.models.join(' → '), t.reason ? el('div', { class: 'tok reason' }, `1등이 아닌 이유: ${t.reason}`) : null),
     el('td', {}, el('span', { class: t.status === '진행 중' ? 'pill live' : 'pill' }, t.status)),
@@ -154,15 +152,14 @@ function taskLine(t, cols) {
     const cell = el('td', { colspan: String(cols) }, '읽는 중')
     tr.after(el('tr', { class: 'log' }, cell))
     try {
-      const log = await get(`/api/tasks/log?repo=${encodeURIComponent(t.repo)}&key=${encodeURIComponent(t.key)}`)
+      const { data: log } = await get(`/api/tasks/log?repo=${encodeURIComponent(t.repo)}&key=${encodeURIComponent(t.key)}`)
       cell.replaceChildren(log.steps.length ? el('ol', {}, log.steps.map(s => el('li', {}, `${new Date(s.at).toLocaleString('ko-KR')} `, s.text))) : el('span', { class: 'why' }, '기록 없음'))
     } catch (e) { cell.replaceChildren(el('span', { class: 'why' }, e.message)) }
   })
   return tr
 }
 
-async function tasks() {
-  const groups = await get(`/api/tasks?${query()}`)
+function tasks(groups) {
   const head = ['작업', '저장소', '모델', '상태', '걸린 시간', '토큰 구성', 'API 환산 비용', '한도 비율']
   return groups.map(g => {
     const rows = [...g.active, ...g.done].map(t => taskLine(t, head.length))
@@ -176,8 +173,7 @@ async function tasks() {
   })
 }
 
-async function diagnosis() {
-  const d = await get(`/api/diagnosis?${query()}`)
+function diagnosis(d) {
   const rows = d.patterns.flatMap(p => {
     const tr = el('tr', { class: 'click' }, el('td', {}, p.title, el('div', { class: 'tok' }, p.threshold)), el('td', { class: 'n' }, p.tasks.length),
       el('td', { class: 'n' }, usd(p.extra_total), p.unknown ? el('span', { class: 'tok' }, ` (비용 모름 ${p.unknown}건)`) : null), el('td', {}, p.method), el('td', {}, p.fix))
@@ -193,25 +189,55 @@ async function diagnosis() {
 }
 
 const TABS = { overview, candidates, tasks, diagnosis }
+let request
+function locationState() {
+  const params = new URLSearchParams(location.search)
+  const tab = params.get('tab')
+  const selection = (id, fallback) => Array.from($(id).options).some(o => o.value === params.get(id.slice(1))) ? params.get(id.slice(1)) : fallback
+  return { tab: Object.hasOwn(TABS, tab) ? tab : 'overview', repo: selection('#repo', 'all'), period: selection('#period', 'this-week'), row: params.get('row') || '' }
+}
+function navigate(change) {
+  const current = locationState()
+  if (Object.keys(change).every(key => current[key] === change[key])) return
+  const next = { ...current, ...change }
+  const search = new URLSearchParams(next)
+  if (!next.row) search.delete('row')
+  history.pushState(null, '', `/?${search}`)
+  render()
+}
 async function render() {
+  const { tab, repo, period, row } = locationState()
+  $('#repo').value = repo
+  $('#period').value = period
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab))
   const main = $('#main')
+  const stamp = $('#stamp')
   main.replaceChildren(el('p', { class: 'note' }, '읽는 중'))
-  try { main.replaceChildren(...(await TABS[tab]()).flat()) } catch (e) { main.replaceChildren(el('p', { class: 'why' }, e.message)) }
-  $('#stamp').textContent = `읽은 시각 ${new Date().toLocaleTimeString('ko-KR')}`
+  stamp.textContent = ''
+  request?.abort()
+  const controller = new AbortController()
+  request = controller
+  try {
+    const { data, readAt } = await get(`/api/${tab}?${new URLSearchParams({ repo, period, row })}`, controller.signal)
+    if (controller.signal.aborted) return
+    main.replaceChildren(...TABS[tab](data).flat())
+    if (readAt) stamp.textContent = `읽은 시각 ${new Date(readAt).toLocaleTimeString('ko-KR')}`
+  } catch (e) {
+    if (!controller.signal.aborted) main.replaceChildren(el('p', { class: 'why' }, e.message))
+  }
 }
 async function init() {
-  const repos = await get('/api/repos')
+  const { data: repos } = await get('/api/repos')
   const sel = $('#repo')
   sel.append(el('option', { value: 'all' }, '전체'))
   for (const r of repos) sel.append(el('option', { value: r.path }, r.has_records ? r.name : `${r.name} (기록 없음)`))
-  sel.addEventListener('change', render)
-  $('#period').addEventListener('change', render)
-  for (const b of document.querySelectorAll('nav button')) b.addEventListener('click', () => {
-    document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b)); tab = b.dataset.tab; render()
-  })
+  sel.addEventListener('change', () => navigate({ repo: sel.value }))
+  $('#period').addEventListener('change', (e) => navigate({ period: e.target.value }))
+  for (const b of document.querySelectorAll('nav button')) b.addEventListener('click', () => navigate({ tab: b.dataset.tab }))
+  addEventListener('popstate', render)
   render()
 }
-init()
+init().catch(e => $('#main').replaceChildren(el('p', { class: 'why' }, e.message)))
 </script>
 </body>
 </html>

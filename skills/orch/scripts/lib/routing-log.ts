@@ -34,6 +34,7 @@ import { launchHistory, type LaunchHistory } from './launch-history.ts'
 import { orcaJson } from './orca.ts'
 import { ensure, pathOf } from './paths.ts'
 import { SLACK_MS, sessionTokens, TOKENS_READER } from './session-tokens.ts'
+import type { SessionFileReader } from './session-files.ts'
 import type { Tokens } from '../core/task-cost.ts'
 import { resetCuts } from '../core/limit-share.ts'
 import { accountSwitches, type AccountSwitch } from './account-switches.ts'
@@ -52,6 +53,7 @@ export type FirstReview = { source: string; at: string; counts: Record<string, n
 export type ReviewRound = { source: string; at: string; commit: string | null }
 export type RoutingRecord = {
   version: 1; recorded_at: string; pr: number; repo: string; branch: string
+  pr_title?: string | null
   merged_at: string | null; closed_at: string | null; outcome: Outcome
   // origin, alternation, spec_todos, spec_files 는 옛 기록에 없다
   dispatches: Array<{ dispatch: string; at: string; agent: string | null; model: string | null; effort: string | null;
@@ -84,7 +86,7 @@ export type RoutingEvents = { ready_at: string | null; questions: QuestionEvent[
 
 const CI_FAILURES = new Set(['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE'])
 const FIELDS = 'number,url,headRefName,headRefOid,createdAt,closedAt,mergedAt,state'
-const VIEW_FIELDS = `${FIELDS},additions,deletions,changedFiles`
+const VIEW_FIELDS = `${FIELDS},title,additions,deletions,changedFiles`
 export const MESSAGE_LIMIT = 200
 export const MAX_MESSAGE_LIMIT = MESSAGE_LIMIT * 32
 const ms = (value: unknown): number => typeof value === 'string' ? Date.parse(value) : NaN
@@ -359,10 +361,10 @@ export function accountsOf(row: LaunchHistory, switches: AccountSwitch[], window
 // dispatch 기간을 한도 초기화 시각과 계정 바뀐 시각에서 나눈 조각(smart-routing 설계 「한도 비율 계산」).
 // 조각 값은 기간 처음부터 그 끝까지 누적 판독의 차이다. Codex 판독이 시작한 세션의 누적값이라 기간을 잘라 다시 읽으면 걸친 세션 뒤쪽이 빠지기 때문이다.
 // 조각 판독이 null 이면 그 사이 쓴 토큰이 없는 것이다. 차이가 음수인 항목은 0 으로 둔다
-export function segmentsOf(agent: string, window: { worktree: string; from: number; until: number }, cuts: number[]): Segment[] {
+export function segmentsOf(agent: string, window: { worktree: string; from: number; until: number }, cuts: number[], readFile?: SessionFileReader): Segment[] {
   const edges = [window.from, ...cuts.filter(t => t > window.from && t < window.until).sort((a, b) => a - b), window.until]
   const zero: Tokens = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
-  const cum = edges.map((t, i) => i === 0 ? zero : sessionTokens(agent, { ...window, until: t }) ?? zero)
+  const cum = edges.map((t, i) => i === 0 ? zero : sessionTokens(agent, { ...window, until: t }, readFile) ?? zero)
   return edges.slice(1).map((t, i) => {
     const tokens = {} as Tokens
     for (const key of Object.keys(zero) as Array<keyof Tokens>) {
@@ -516,6 +518,7 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
   }))
   await writeRoutingRecord(repo, {
     version: 1, recorded_at: new Date().toISOString(), pr, repo: target.slug, branch: info.headRefName,
+    pr_title: typeof info.title === 'string' ? info.title : null,
     merged_at: outcome === 'merged' ? info.mergedAt : null, closed_at: outcome === 'closed' ? info.closedAt : null, outcome,
     dispatches: rows.map(row => ({ dispatch: row.dispatch, at: row.at, agent: row.agent ?? null, model: row.model ?? null,
       effort: row.effort ?? null, effective: row.effective ? { agent: row.effective.agent ?? null, model: row.effective.modelId ?? row.effective.model ?? null, effort: row.effective.effort ?? null } : null, experiment: row.experiment ?? null, row: row.row ?? null,

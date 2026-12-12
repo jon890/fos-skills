@@ -6,7 +6,7 @@
 //     Codex   각 Codex 홈의 sessions/ 아래 rollout 가운데 session_meta.cwd 가 주 checkout 인 것. token_count 누적값이 앞 사건보다 늘어난 만큼이 그 시각의 턴이다.
 //     Grok    sessions/<주 checkout 인코딩>/<세션>/usage.json 의 turns[]. 판정은 같은 폴더의 chat_history.jsonl 에서 찾는다.
 // 중복: 파일은 실제 경로로 한 번만 읽고, 턴은 Claude message.id, Codex rollout 실제 경로와 사건 순번, Grok 세션 폴더 실제 경로와 턴 번호로 한 번 센다.
-// 서버가 오래 돌므로 파일마다 크기와 읽은 위치를 기억해 늘어난 끝만 읽는다. 크기가 줄면 처음부터 다시 읽는다. 쓰는 중인 마지막 줄(줄바꿈 없음)은 다음에 읽는다.
+// 파일마다 크기, 수정 시각, 읽은 위치를 기억해 늘어난 끝만 읽는다. 같은 크기로 다시 쓰거나 줄이면 처음부터 읽는다.
 // 읽기 시간 상한(deadline)을 넘기면 그때까지 읽은 위치를 남기고 "읽는 중" 을 낸다. 다음 부름이 이어 읽는다.
 // worker 판독기(lib/tokens-*.ts)는 바꾸지 않고 내보낸 홈과 경로 함수만 쓴다. 설계 표의 판독기별 coordinatorTurns 를 여기 모은 이유는 파일별 읽기 상태가 필요해서다.
 import { closeSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs'
@@ -15,6 +15,7 @@ import type { Tokens } from '../core/task-cost.ts'
 import { claudeHomes, claudeProjectName, claudeSessionFiles } from './tokens-claude.ts'
 import { codexHomes } from './tokens-codex.ts'
 import { grokSessionDirs, grokTurns } from './tokens-grok.ts'
+import { createSessionFileReader } from './session-files.ts'
 
 export const NO_RECORD = '기록 없음'
 export const READING = '읽는 중'
@@ -26,16 +27,21 @@ const num = (v: unknown): number => typeof v === 'number' && Number.isFinite(v) 
 const names = (dir: string): string[] => { try { return readdirSync(dir) } catch { return [] } }
 const realOr = (p: string): string => { try { return realpathSync(p) } catch { return resolve(p) } }
 
-type Tail = { size: number; offset: number }
+type Tail = { size: number; offset: number; mtime?: number; inode?: number; exhausted?: boolean }
 const CHUNK = 16 * 1024 * 1024
 // 파일의 늘어난 끝에서 완성된 줄마다 each 를 부른다. 크기가 줄었으면 reset 을 부르고 처음부터 읽는다.
 // 세션 파일은 수백 MB 일 수 있어 조각(CHUNK)으로 나눠 읽는다. 조각보다 긴 한 줄은 건너뛴다. 기록이 없으면 false.
 // each 가 false 를 내면 그 줄 바로 뒤에서 멈춘다. 다음 부름이 거기서 이어 읽는다
 function readTail(file: string, tail: Tail, reset: () => void, each: (line: string) => boolean | void): boolean {
-  let size: number
-  try { size = statSync(file).size } catch { return false }
-  if (size < tail.size) { tail.size = 0; tail.offset = 0; reset() }
-  tail.size = size
+  let stat
+  try { stat = statSync(file) } catch { return false }
+  const { size, mtimeMs, ino } = stat
+  if (tail.inode === ino && size === tail.size && mtimeMs === tail.mtime && tail.exhausted) return true
+  if (tail.inode !== undefined && (tail.inode !== ino || size < tail.size || size === tail.size && mtimeMs !== tail.mtime)) {
+    tail.offset = 0
+    reset()
+  }
+  Object.assign(tail, { size, mtime: mtimeMs, inode: ino, exhausted: false })
   if (size <= tail.offset) return true
   const fd = openSync(file, 'r')
   try {
@@ -58,6 +64,7 @@ function readTail(file: string, tail: Tail, reset: () => void, each: (line: stri
       }
       tail.offset = base + end + 1
     }
+    tail.exhausted = true
     return true
   } finally { closeSync(fd) }
 }
@@ -68,7 +75,7 @@ const callsMark = (v: unknown): boolean => JSON.stringify(v ?? '').includes(MARK
 type ClaudeFile = Tail & { coordinator: boolean; turns: Map<string, Turn> }
 // cwd 는 session_meta 의 실제 경로(아직 못 읽었으면 undefined). 다른 저장소의 rollout 은 첫 줄 뒤에서 멈추고, 그 저장소를 물을 때 이어 읽는다
 type CodexFile = Tail & { cwd: string | null | undefined; coordinator: boolean; last: Tokens; model: string | null; turns: Turn[] }
-type GrokDir = { coordinator: boolean; history: Tail; usageMtime: number; turns: Turn[] }
+type GrokDir = { coordinator: boolean; history: Tail }
 
 // 홈 아래 rollout 목록을 다시 훑는 간격. 이 사이에 새로 생긴 Codex 세션은 다음 훑기에서 보인다
 const LIST_TTL_MS = 30_000
@@ -81,6 +88,7 @@ export function createCoordinatorReader() {
   const claude = new Map<string, ClaudeFile>()
   const codex = new Map<string, CodexFile>()
   const grok = new Map<string, GrokDir>()
+  const readUsage = createSessionFileReader()
 
   function claudeFile(real: string): ClaudeFile {
     let f = claude.get(real)
@@ -193,18 +201,13 @@ export function createCoordinatorReader() {
       if (seen.has(real)) continue
       seen.add(real)
       let g = grok.get(real)
-      if (!g) { g = { coordinator: false, history: { size: 0, offset: 0 }, usageMtime: -1, turns: [] }; grok.set(real, g) }
-      if (!g.coordinator) {
-        const gd = g
-        readTail(join(real, 'chat_history.jsonl'), g.history, () => { gd.coordinator = false }, line => { if (line.includes(MARK)) { gd.coordinator = true; return false } })
-      }
-      try {
-        const mtime = statSync(join(real, 'usage.json')).mtimeMs
-        if (mtime !== g.usageMtime) { g.usageMtime = mtime; g.turns = grokTurns(real) }
-      } catch { g.turns = [] }
-      if (!g.coordinator) continue
+      if (!g) { g = { coordinator: false, history: { size: 0, offset: 0 } }; grok.set(real, g) }
+      const gd = g
+      const exists = readTail(join(real, 'chat_history.jsonl'), g.history, () => { gd.coordinator = false },
+        line => { if (!gd.coordinator && line.includes(MARK)) gd.coordinator = true })
+      if (!exists || !g.coordinator) continue
       sessions++
-      turns.push(...g.turns)
+      turns.push(...grokTurns(real, readUsage))
     }
     return { turns, sessions }
   }
