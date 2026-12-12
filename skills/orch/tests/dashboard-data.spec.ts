@@ -174,12 +174,35 @@ test('토큰 절약 진단은 패턴마다 해당 작업과 더 든 비용을 �
   assert.ok(alpha.share.value! > 0 && alpha.share.value! < 1)
 })
 
-test('모델 추천 탭은 저장소 고르기와 상관없이 4주 모든 저장소 기록으로 후보 값을 내고 순위는 비운다', () => {
+test('모델 추천 탭은 저장소 고르기와 상관없이 4주 모든 저장소 기록으로 후보 값을 내고 표본이 적으면 측정 부족으로 순위를 비운다', () => {
   const c = candidatesJson(snapshot(ctx()), ctx(), null)
   assert.equal(c.row, 'impl-planned')
-  assert.equal(c.ranking, null)
   assert.equal(c.candidates[0].prs, 4)
+  assert.equal(c.candidates[0].verdict, '측정 부족')
   assert.equal(c.candidates[1].model, 'gpt-6.2-sol')
+  assert.equal(c.top, null)
+})
+
+test('표본이 모이면 추천 탭이 순위와 1등을 내고, 한도가 바닥난 후보는 순위를 두되 1등이 되지 않는다', () => {
+  const at = (h: number) => new Date(weekStart(NOW) + h * 3600_000).toISOString()
+  appendFileSync(join(state(b), 'routing-log.jsonl'), [11, 12, 13].map(pr => JSON.stringify(record('test/beta', pr, at(pr)))).join('\n') + '\n')
+  const ranked = candidatesJson(snapshot(ctx()), { ...ctx(), limits: () => 'ok' }, 'impl-planned')
+  const opusRow = ranked.candidates.find(x => x.model === 'claude-opus-5-5')!
+  assert.deepEqual([opusRow.rank, opusRow.score, opusRow.top, opusRow.limit], [1, 1, true, 'ok'])
+  assert.equal(ranked.top?.model, 'claude-opus-5-5')
+  const exhausted = candidatesJson(snapshot(ctx()), { ...ctx(), limits: () => 'exhausted' }, 'impl-planned')
+  assert.equal(exhausted.candidates[0].rank, 1)
+  assert.equal(exhausted.top, null)
+})
+
+test('띄울 때 1등과 다른 후보로 뜬 작업 줄은 지시서의 이유와 그때의 1등을 보이고, 1등으로 뜬 줄은 비운다', () => {
+  const at = new Date(weekStart(NOW) + 3600_000).toISOString()
+  const codex = { agent: 'codex', model: 'gpt-6.2-sol', effort: null }
+  const d = (id: string, recommended: unknown) => [{ dispatch: id, at, agent: 'claude', effective: opus, opened_pr: true, tokens: M(1), reason: 'CI 리뷰가 Claude 다', recommended }]
+  appendFileSync(join(state(b), 'routing-log.jsonl'), [record('test/beta', 21, at, {}, d('r1', codex)), record('test/beta', 22, at, {}, d('r2', opus))].map(r => JSON.stringify(r)).join('\n') + '\n')
+  const rows = tasksJson(snapshot(ctx()), ctx(), b, 'this-week')[0].done
+  assert.equal(rows.find(r => r.pr === 21)!.reason, 'CI 리뷰가 Claude 다 (띄울 때 1등: codex gpt-6.2-sol 기본)')
+  assert.equal(rows.find(r => r.pr === 22)!.reason, null)
 })
 
 test('화면을 읽어도 orch 루트에 파일이 생기거나 바뀌지 않고 기록을 더하면 다시 읽는다', () => {

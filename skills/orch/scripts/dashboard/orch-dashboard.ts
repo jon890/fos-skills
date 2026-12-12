@@ -3,6 +3,7 @@
 //
 // 접속 제한(설계 결정 「로컬 화면 서버의 접속 제한」): 127.0.0.1 에만 묶어 다른 머신에서 열리지 않는다.
 //     Host 머리가 127.0.0.1:<포트> 나 localhost:<포트> 가 아니면 403 이다. 다른 사이트가 이름을 이 맥 주소로 바꿔 붙여(DNS rebinding) 기록을 읽지 못하게 한다.
+//     한도 판독(추천 탭의 한도 소진)은 띄우기와 같은 lib/launch-limits.ts 로 읽고 5분 기억한다.
 //     GET 과 HEAD 밖의 메서드는 405 다. 서버는 파일을 쓰지 않고 GitHub 를 부르지 않는다. 요청마다 기록을 다시 읽는다.
 // 사용법: orch dashboard [--port N]
 //     명령을 친 터미널에서 전경으로 돌고 Ctrl+C(SIGINT, SIGTERM)로 끈다. 기본 포트는 7788 이다.
@@ -16,10 +17,13 @@ import { parseArgs } from 'node:util'
 import { readModelPrices } from '../lib/model-prices.ts'
 import { mainCheckout } from '../lib/git.ts'
 import { createCoordinatorReader } from '../lib/coordinator-tokens.ts'
-import { candidatesJson, diagnosisJson, overviewJson, PERIODS, reposJson, snapshot, taskLogJson, tasksJson, type Context, type Period } from '../lib/dashboard-data.ts'
+import { launchLimits } from '../lib/launch-limits.ts'
+import { candidatesJson, diagnosisJson, limitStateReader, overviewJson, PERIODS, reposJson, snapshot, taskLogJson, tasksJson, type Context, type Period } from '../lib/dashboard-data.ts'
 
 const USAGE = 'orch dashboard [--port N]'
 const PAGE = fileURLToPath(new URL('./page.html', import.meta.url))
+// 한도 판독을 기억하는 시간(design 「실패와 일관성」)
+const LIMIT_TTL_MS = 5 * 60_000
 // 첫 화면 요청에서 코디네이터 세션을 처음 훑을 때 요청 하나가 넘기지 않을 시간(design 「실패와 일관성」)
 const READ_BUDGET_MS = 10_000
 
@@ -46,6 +50,7 @@ function main(): Promise<number> | number {
   const coordinator = createCoordinatorReader()
   const memo = new Map<string, { at: number; value: unknown }>()
   const page = readFileSync(PAGE, 'utf8')
+  let limits: { at: number; read: NonNullable<Context['limits']> } | null = null
 
   const handle = (req: IncomingMessage, res: ServerResponse) => {
     if (!allowedHost(req.headers.host, port)) return send(res, 403, JSON.stringify({ error: 'Host 머리가 이 맥 주소가 아니다' }))
@@ -56,7 +61,9 @@ function main(): Promise<number> | number {
     const periodArg = url.searchParams.get('period') || 'this-week'
     if (!PERIODS.includes(periodArg as Period)) return send(res, 400, JSON.stringify({ error: `period 는 ${PERIODS.join(', ')} 중 하나다` }))
     const period = periodArg as Period
-    const ctx: Context = { now: Date.now(), prices: readModelPrices(), home, coordinator, memo, liveBudgetMs: READ_BUDGET_MS / 2 }
+    const now = Date.now()
+    if (!limits || now - limits.at >= LIMIT_TTL_MS) limits = { at: now, read: limitStateReader(launchLimits(false, now), now) }
+    const ctx: Context = { now, prices: readModelPrices(), home, coordinator, memo, liveBudgetMs: READ_BUDGET_MS / 2, limits: limits.read }
     try {
       const s = snapshot(ctx)
       const deadline = Date.now() + READ_BUDGET_MS / 2

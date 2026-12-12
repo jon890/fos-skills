@@ -1,0 +1,52 @@
+// orch routing recommend: 모델 표 행의 후보를 점수순으로 한 줄씩(smart-routing 스펙 REQ16, REQ18).
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { afterEach, beforeEach, test } from 'node:test'
+
+let dir: string
+beforeEach(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), 'routing-recommend-'))) })
+afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+const opus = { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }
+const ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString()
+function record(pr: number, worker = opus) {
+  const tokens = { input: 1_000_000, output: 0, cache_read: 0, cache_write: 0 }
+  return { version: 1, recorded_at: ago(pr), repo: 'test/a', pr, branch: `feat/${pr}`, outcome: 'merged', merged_at: ago(pr), closed_at: null, task_row: 'impl-planned',
+    tokens_reader: 2, tokens_source: 'session', tokens, minutes_waiting_user_to_end: 0, ci_failures: 0, first_review: { P1: 0, P2: 0, P3: 0, P4: 0, P5: 0 },
+    dispatches: [{ dispatch: `d${pr}`, at: ago(pr + 1), agent: worker.agent, model: null, effort: null, effective: worker, row: 'impl-planned', opened_pr: true, tokens }] }
+}
+function cli(args: string[], rows: unknown[]) {
+  const root = join(dir, 'a')
+  mkdirSync(join(root, '.orch/state'), { recursive: true })
+  writeFileSync(join(root, '.orch/state/routing-log.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n')
+  // 한도 판독이 실제 계정을 읽지 않게 Orca 와 Grok 실행 파일을 없는 경로로 둔다. 그러면 모든 후보가 한도 모름이다
+  const env = { ...process.env, ORCH_DIR: '.orch', GIT_CEILING_DIRECTORIES: dir, ORCH_SCRIPTS_DIR: resolve('skills/orch/scripts'), HOME: dir,
+    ORCH_DASHBOARD_REPOS: root, ORCA: join(dir, 'no-orca'), GROK_BIN: join(dir, 'no-grok'), ORCA_CLAUDE_PROFILES: join(dir, 'profiles'), ORCA_CODEX_ACCOUNTS: join(dir, 'codex') }
+  delete env.ORCH_OUTPUT
+  return spawnSync(process.execPath, ['skills/orch/bin/orch.ts', 'routing', 'recommend', ...args], { encoding: 'utf8', env, cwd: resolve('.') })
+}
+
+test('후보마다 PR 수, 비용, 시간, 한도 비율, 품질 값, 판정을 한 줄씩 점수순으로 내고 1등 줄을 붙인다', () => {
+  const result = cli(['--row', 'impl-planned'], [1, 2, 3, 4, 5, 6].map(pr => record(pr)))
+  assert.equal(result.status, 0, result.stderr)
+  const lines = result.stdout.trim().split('\n')
+  assert.match(lines[0], /^ROUTING-RECOMMEND row=impl-planned rank=1 candidate="claude claude-opus-5-5 medium" verdict=- score=1 prs=6 merged=6 cost_per_pr_usd=\d+(?:\.\d+)? merge_minutes_median=60 limit_share_pct=.+ ci_failures_per_pr=0 severe_per_pr=0 redispatch_ratio=0 limit=unknown top=yes$/)
+  assert.match(lines[1], /candidate="codex gpt-6.2-sol low" verdict="측정 부족" .* top=no$/)
+  assert.equal(lines.at(-1), 'ROUTING-RECOMMEND-TOP row=impl-planned candidate="claude claude-opus-5-5 medium"')
+})
+
+test('순위를 받은 후보가 없으면 1등 줄이 none 이다', () => {
+  const result = cli(['--row', 'impl-planned'], [record(1)])
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout.trim().split('\n').at(-1), 'ROUTING-RECOMMEND-TOP row=impl-planned none')
+})
+
+test('--row 가 없거나 모델 표에 없는 행이면 사용법 오류 2 로 끝난다', () => {
+  assert.equal(cli([], []).status, 2)
+  const result = cli(['--row', 'no-such-row'], [])
+  assert.equal(result.status, 2)
+  assert.match(result.stderr, /모델 표에 없는 행이다: no-such-row/)
+})
