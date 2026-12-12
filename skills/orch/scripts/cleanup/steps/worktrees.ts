@@ -23,9 +23,10 @@
 // 사용자가 말하지 않아도 깨어날 때마다 돈다. 코디네이터가 끝난 항목을 직접 지우지 않는다.
 //
 // 일하는 중 (--run 을 줬을 때, 워크트리마다 맨 처음):
-//     이 Run 의 worker 행이 없는 경로는 삭제하지 않는다. 다만 머지 PR 에 마무리 표시가 없으면 FINISH-MISSING 을 내므로
-//     코디네이터가 실제 담당 Run 으로 마무리를 재개할 수 있다. 남은 미등록 경로는 코디네이터가 --run 없는
-//     orch cleanup sweep --repo <repo> 로 확인한다. 그 명령도 전체 소유 확인과 사용자 터미널 보호를 통과해야 지운다.
+//     이 Run 의 worker 행이 없는 경로는 띄우기 기록이 있는 브랜치 워크트리만 다시 본다. 모든 Run 에서 경로나 기록의
+//     dispatch 를 쓰는 worker 를 확인하고, PR 이 MERGED 이거나 origin/<기준> 에 들어간 브랜치만 대상으로 삼는다.
+//     변경, 터미널, 프로세스, 실행 중인 Docker 컨테이너가 있거나 조회에 실패하면 남긴다. 프로세스를 끄지 않는다.
+//     띄우기 기록이 없어 남긴 경로도 머지 PR 에 마무리 표시가 없으면 FINISH-MISSING 을 낸다.
 //     worker 상태는 lib/worker-state.ts 의 판정이 정한다. 그 경로의 이 Run worker 행 가운데 살아 있는 dispatch 가 있으면
 //     터미널 소유 확인과 PR 조회(gh) 앞에서 건너뛴다. 워크트리가 많을 때 그 조회가 루프의 제한 시간을 다 썼다.
 //     판정이 working 이면 `건너뜀 <경로>: 살아 있는 worker <dispatch>. 근거: <이유>`, taken_over 면
@@ -263,8 +264,10 @@ import { heldDispatch, isFinished, isLive, judge, readScreens, screenHandles } f
 import type { Held } from '../../lib/worker-state.ts'
 import { isObject } from '../../core/json.ts'
 import { liveReviewPrs, liveVerify, originBranch, reviewPrOf, reviewPrOfBranch, verifyOriginKept, verifySpecOf } from '../../lib/review.ts'
-import { blocker as ownershipBlocker, rowHandles } from '../../lib/ownership.ts'
+import { blocker as ownershipBlocker, rowHandles, workerWorktree } from '../../lib/ownership.ts'
 import { realPath } from '../../lib/fs.ts'
+import { dockerWorktreeBlocker } from '../../lib/docker.ts'
+import { cwdHolders } from '../../lib/process.ts'
 import { launchWaits } from '../../lib/launch-queue.ts'
 import { relaunchHoldAt } from '../../lib/relaunch-hold.ts'
 import { scriptCommand } from '../../lib/proc.ts'
@@ -635,8 +638,10 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
       return keep(reason, `옛 검증 워크트리 ${path}: ${reason}`)
     }
   }
-  // --run 으로 맡긴 정리는 그 Run 의 워크트리만 본다. 남의 경로를 판정하려고 전체 Run 을 읽지 않는다.
-  if (args.run && mine.length === 0) {
+  const outsideRun = Boolean(args.run) && mine.length === 0
+  const launches = outsideRun && branch && !args.guardWorktrees?.has(repo) ? launchesAt(repo, path) : []
+  const orphan = launches.some((launch) => !launch.branch || launch.branch === branch)
+  if (outsideRun && !orphan) {
     if (branch && !protectedReason(repo, branch, args.base)) {
       const previous = merged(repo, branch, args.base)
       if (previous.pr?.state === 'MERGED' && !finishStarted(repo, String(previous.pr.number))) {
@@ -682,10 +687,10 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   }
   const prot = protectedReason(repo, branch, args.base)
   if (prot) return keep(`${prot} (${branch})`, `건너뜀 ${path}: ${prot} (${branch})`)
-  let m = merged(repo, branch, args.base)
+  let m = merged(repo, branch, args.base, orphan)
   // PR 을 만들지 않는 일은 dispatch 가 끝나고 남긴 것이 없으면 치운다. 아니면 이유를 덧붙여 남긴다
   let byNoPr = false
-  if (!m.ok && m.noPr) {
+  if (!orphan && !m.ok && m.noPr) {
     const why = noPrBlocker(s, branch, path, mine, terminals, taken)
     if (why === null) {
       m = { ...m, ok: true, why: BY_NO_PR }
@@ -696,7 +701,43 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   }
   // 머지 없이 CLOSED 가 된 내 PR 의 끝난 dispatch 터미널. 워크트리를 남기더라도 터미널은 닫고 dispatch 를 반납한다
   const forced = args.removeKept.has(realPath(path))
-  if (m.ok || m.pr?.state === 'CLOSED') {
+  const target = realPath(path)
+  const dispatches = new Set(launches.map((launch) => launch.dispatch))
+  const handles = new Set<unknown>(launches.flatMap((launch) => launch.terminal ? [launch.terminal] : []))
+  const related = (row: WorkerRow): boolean => {
+    const worktree = workerWorktree(row)
+    return dispatches.has(String(row.dispatchId)) || (worktree !== null && under(worktree, target)) ||
+      [...rowHandles(row)].some((handle) => handles.has(handle))
+  }
+  const checkOrphanUse = async (): Promise<boolean> => {
+    let rows: WorkerRow[]
+    try { rows = (await args.worktreeWorkers(path, related)).filter(related) }
+    catch (e) { keepDispatchLookupError(e); return false }
+    if (keepLiveDispatch(rows)) return false
+    const held = forced ? null : heldDispatch(rows, { merged: m.pr?.state === 'MERGED' })
+    if (held) {
+      keep(heldReason(held), `남김 ${path}: ${heldReason(held)}`)
+      return false
+    }
+    if (rows.some((row) => !isFinished(row))) {
+      const reason = '끝나지 않은 dispatch 상태를 확인하지 못했다'
+      keep(reason, `남김 ${path}: ${reason}`)
+      return false
+    }
+    const current = liveTerminals()
+    if (current === null) {
+      keep('터미널 목록 조회 실패', `남김 ${path}: 터미널 목록 조회 실패`)
+      return false
+    }
+    if (current.some((terminal) => typeof terminal.worktreePath === 'string' && under(realPath(terminal.worktreePath), target))) {
+      keep('살아 있는 터미널이 있다', `건너뜀 ${path}: 살아 있는 터미널이 있다`)
+      return false
+    }
+    terminals = current
+    return true
+  }
+  if (orphan && m.ok && !(await checkOrphanUse())) return
+  if (!orphan && (m.ok || m.pr?.state === 'CLOSED')) {
     let fresh: WorkerRow[]
     try { fresh = await args.worktreeWorkers(path) }
     catch (e) { return keepDispatchLookupError(e) }
@@ -730,13 +771,24 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     const reason = `원격에 없는 커밋 ${lost > 0 ? lost : '확인 실패'}`
     return keep(reason, `건너뜀 ${path}: ${reason}`)
   }
+  if (orphan) {
+    const holders = cwdHolders(path)
+    if (!holders.ok) return keep(holders.error, `남김 ${path}: ${holders.error}`)
+    const pids = holders.holders.map(({ pid }) => String(pid))
+    if (pids.length) {
+      const reason = `그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})`
+      return keep(reason, `건너뜀 ${path}: ${reason}`)
+    }
+    const reason = dockerWorktreeBlocker(target, log)
+    if (reason) return keep(reason, `남김 ${path}: ${reason}`)
+  }
   const alive = new Set(terminals.map((t) => t.handle ?? null))
   // PR 이 MERGED 면 끝난 worker 의 세션 터미널이 남아 있어도 살아 있다고 보지 않는다. 아래에서 그 터미널을 닫는다.
   // 머지 없이 CLOSED 가 된 내 PR(closing)도 그 dispatch 의 터미널을 아래에서 닫으므로 같게 다룬다.
   // PR 없이 끝난 워크트리는 lib/worker-state.ts 의 판정이 그 터미널 화면까지 보고 done 으로 정했다
   const byPr = m.why === BY_PR
   // 터미널을 모두 닫고 치우는 판정. 남은 프로세스를 끄는 것도 이때뿐이다
-  const byDone = byPr || byNoPr
+  const byDone = !orphan && (byPr || byNoPr)
   const live = mine.filter((w) => !byDone && closing === null && alive.has(w.agentTerminalHandle ?? null))
   if (live.length) {
     const reason = `살아 있는 worker ${live.map((w) => String(w.dispatchId ?? '?')).join(', ')}`
@@ -829,7 +881,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
       log(`  유휴 셸 터미널을 닫지 않는다: ${verdict.keep}`)
     }
   }
-  if (pids.length && args.killHolders) {
+  if (pids.length && args.killHolders && !orphan) {
     const blocker = killBlocker(finished, path)
     if (blocker) {
       log(`  남은 프로세스를 끄지 않는다: ${blocker}`)
@@ -852,6 +904,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     return
   }
   if (keepQueuedWorktree()) return
+  if (orphan && !(await checkOrphanUse())) return
   const removeArgs = [path, '--delete-branch', ...(m.mergedHead ? ['--merged-head', m.mergedHead] : [])]
   if (args.notMain !== undefined) removeArgs.push('--not-main', args.notMain)
   // remove-worktree.ts 는 OMC session-end hook 이 끝나기를 ORCH_HOOK_WAIT 초(기본 180)까지 기다린다

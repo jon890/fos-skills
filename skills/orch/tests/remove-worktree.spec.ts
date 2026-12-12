@@ -124,7 +124,7 @@ else process.exit(1)
 fs.writeFileSync(file, JSON.stringify(st))
 const rows = (st.docker || { containers: [] }).containers
 if (st.dockerDown) {
-  console.error('Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?')
+  console.error('dial unix /var/run/docker.sock: connect: no such file or directory')
   process.exit(1)
 }
 if (argv[0] === 'ps') console.log(rows.map((c) => c.Id).join('\\n'))
@@ -609,7 +609,7 @@ describe('Docker 자원', () => {
   test('Docker 데몬이 꺼져 있으면 경고 한 줄을 내고 0 이다', () => {
     const r = removeWorktree({ dockerDown: true })
     assert.equal(r.code, 0, r.out)
-    has(r.out, 'Docker 정리 건너뜀: 컨테이너 목록을 읽지 못했다 (Cannot connect to the Docker daemon')
+    has(r.out, 'Docker 정리 건너뜀: 데몬에 연결할 수 없어 컨테이너 0개로 본다')
     assert.equal(existsSync(wt), false)
   })
 

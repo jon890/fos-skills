@@ -178,12 +178,19 @@ export function prefetchPrs(repo: string, branches: Iterable<string>): void {
 // noPr: PR 이 없어서 정리하지 않은 것(조회 실패는 아니다). 「PR 없이 끝난 워크트리」 판정의 대상이다
 type Merged = { ok: boolean; mergedHead: string | null; why: string; pr: Pr | null; noPr?: boolean }
 
-export function merged(repo: string, branch: string, base: string): Merged {
+export function merged(repo: string, branch: string, base: string, orphan = false): Merged {
   const { pr, failed, foreign } = findPr(repo, branch, base)
   if (pr && pr.state === 'MERGED') {
     return { ok: true, mergedHead: truthy(pr.headRefOid) ? String(pr.headRefOid) : null, why: BY_PR, pr }
   }
   const state = pr ? pr.state : failed ? '조회 실패' : foreign ? '이름만 같은 PR(이 브랜치의 커밋이 아니다)' : '없음'
+  if (orphan) {
+    if (pr?.state !== 'OPEN' && (pr || !failed) &&
+      git(repo, 'merge-base', '--is-ancestor', `refs/heads/${branch}`, `refs/remotes/origin/${base}`).code === 0) {
+      return { ok: true, mergedHead: null, why: `origin/${base} 에 머지됨`, pr }
+    }
+    return { ok: false, mergedHead: null, why: `PR ${state}, origin/${base} 에 머지됐는지 확인하지 못했다`, pr }
+  }
   const track = git(repo, 'for-each-ref', '--format=%(upstream:track)', `refs/heads/${branch}`).out
   if (track !== '[gone]') return { ok: false, mergedHead: null, why: `PR ${state}, upstream 이 남아 있다`, pr, noPr: !pr && !failed }
   const cherry = git(repo, 'cherry', `origin/${base}`, branch)
