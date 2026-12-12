@@ -534,6 +534,16 @@ describe('마무리 빠짐과 대기 확인', () => {
     assert.match(String(missing[0].text), /^feat-x: 머지 뒤 마무리\(finish-pr\)가 돈 적이 없다\. 마무리를 뒤늦게 돌리려면 \S+ queue finish 7 --repo .* --run r$/)
   })
 
+  test('다른 Run 의 워크트리에 마무리가 빠지면 담당 Run 을 모른다고 원래 수신자에게 알린다', () => {
+    fake('sweep', { stdout: 'FINISH-MISSING #8 feat-y: /worktree 는 이 Run 의 worker 행이 없고 머지 뒤 마무리 표시가 없다. 코디네이터가 실제 담당 Run 으로 마무리하고 남은 경로를 Run 범위 없는 정리로 확인한다' })
+    once()
+    const missing = events().filter((line) => line.kind === 'FINISH-MISSING')
+    assert.equal(missing.length, 1, JSON.stringify(events()))
+    assert.equal(missing[0].pr, 8)
+    assert.match(String(missing[0].text), /담당 Run 을 모른다.*queue finish 8 --repo /)
+    assert.doesNotMatch(String(missing[0].text), /--run/)
+  })
+
   test('정리의 APPROVAL-EXPIRED 줄을 카드의 Run 에 모아 보낼 알림으로 카드마다 한 번 옮기고 7일 지난 기록은 지운다', () => {
     write(orchFile('state', 'approval-expired.json'), JSON.stringify({ 'old-card': '2026-01-01T00:00:00Z' }))
     fake('sweep', { stdout: 'APPROVAL-EXPIRED card-1 r 배포 승인 카드' })

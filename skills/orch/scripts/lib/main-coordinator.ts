@@ -29,7 +29,7 @@ import type { MainVerdict, TerminalFact } from '../core/main-coordinator.ts'
 import { loadConfig } from './config.ts'
 import { real } from './fs.ts'
 import { git, mainCheckout } from './git.ts'
-import { registeredRuns } from './loop.ts'
+import { isRegistered, registeredRuns } from './loop.ts'
 import { orcaJson } from './orca.ts'
 
 type Json = Record<string, unknown>
@@ -123,6 +123,19 @@ function listedRepos(): { ok: true; repos: ListedRepo[] } | { ok: false; error: 
   if (!got.ok) return got
   if (!Array.isArray(got.data?.repos)) return { ok: false, error: 'orca repo list 의 repos 가 배열이 아니다' }
   return { ok: true, repos: got.data.repos as ListedRepo[] }
+}
+
+// ORCH_DIR 은 호출한 저장소 설정이다. 다른 저장소의 등록은 그 주 checkout 의 기본 루트에서 읽는다.
+export function otherLoopRepo(repo: string, run: string): string | null {
+  const listed = listedRepos()
+  if (!listed.ok) return null
+  const own = real(mainCheckout(repo))
+  for (const row of listed.repos) {
+    if (typeof row?.path !== 'string' || !row.path || (row.kind !== undefined && row.kind !== 'git')) continue
+    const checkout = repoRootCheckout(row.path)
+    if (checkout && real(checkout) !== own && isRegistered(checkout, run, '')) return checkout
+  }
+  return null
 }
 
 function sameRepoName(repo: ListedRepo, name: string): boolean {

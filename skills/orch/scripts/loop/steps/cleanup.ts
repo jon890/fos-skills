@@ -1,7 +1,8 @@
 // 정리(틱 4): Run 마다 cleanup-sweep --repo <repo> --kill-holders [--remote-branches] --apply [--run <run>] [--specs-dir <그 Run 의 dir>].
 //     --remote-branches 는 저장소 공유 일이라 주 Run 의 차례에서만 준다.
 //     정리 출력의 `FINISH-MISSING #<PR> <글>` 줄(cleanup/steps/worktrees.ts 의 「마무리 빠짐」)은 그 Run 에 Orca 메시지로 FINISH-MISSING(pr 그 PR,
-//     text `<글>. 마무리를 뒤늦게 돌리려면 orch queue finish <PR> --repo <repo> [--run <Run>]`)으로 옮긴다. 같은 PR 은
+//     text `<글>. 마무리를 뒤늦게 돌리려면 orch queue finish <PR> --repo <repo> [--run <Run>]`)으로 옮긴다.
+//     다른 Run 의 워크트리면 담당 Run 을 모른다고 알리고 명령에서 --run 을 뺀다. 같은 PR 은
 //     state/finish-missing.json 에 적어 한 번만 쓴다. 워크트리를 치우지 못해 다음 틱이 같은 줄을 내도 다시 깨우지 않는다
 //     `APPROVAL-EXPIRED <카드 id> <Run> <제목>` 줄(lib/folder-retention.ts 의 expireApprovals)은 그 카드의 Run 에 APPROVAL-EXPIRED 알림으로 옮긴다.
 //     모아 보내는 종류다(lib/notice-digest.ts). 같은 카드 id 는 state/approval-expired.json 에 적어 한 번만 보내고,
@@ -69,7 +70,11 @@ function relayFinishMissing(repo: string, stdout: string, run: string | null): v
   let changed = false
   for (const m of found) {
     if (Object.hasOwn(seen, m[1])) continue
-    const hint = `마무리를 뒤늦게 돌리려면 ${orchWord()} queue finish ${m[1]} --repo ${shQuote(repo)}${run ? ` --run ${run}` : ''}`
+    const unknownRun = m[2].includes('이 Run 의 worker 행이 없고 머지 뒤 마무리 표시가 없다')
+    const command = `${orchWord()} queue finish ${m[1]} --repo ${shQuote(repo)}`
+    const hint = unknownRun
+      ? `담당 Run 을 모른다. 마무리를 뒤늦게 돌리려면 담당 Run 의 세션에서 실행한다: ${command}`
+      : `마무리를 뒤늦게 돌리려면 ${command}${run ? ` --run ${run}` : ''}`
     try {
       sendNotice('FINISH-MISSING', Number(m[1]), `${m[2]}. ${hint}`, run)
       seen[m[1]] = iso()
