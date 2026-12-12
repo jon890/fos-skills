@@ -8,7 +8,7 @@
 //   capacity.grow_interval_sec  맥 전체 worker 수를 늘린 뒤 다음 증원까지 기다리는 초(양의 안전한 정수, 기본 DEFAULT_GROW_INTERVAL_SEC)
 //   distribute.instances, distribute.wait_min  기다리는 기능을 넘길 인스턴스와 대기 시간. 검사와 기본값은 core/distribute.ts 가 소유한다
 //   machine.unattended   사람 없는 원격 인스턴스인지(참, 거짓, 기본 거짓). 참이면 capacity.worker_max 의 기본값이 DEFAULT_UNATTENDED_WORKER_MAX 이고,
-//                        코디네이터는 references/unattended.md 를 따른다. 설계: docs/features/instance-distribution/design.md 「홈서버 코디네이터」
+//                        코디네이터는 references/unattended.md 를 따른다. 설계: docs/features/instance-distribution/design.md 의 "원격 인스턴스 코디네이터(PR3)"
 //
 // machineProblems 는 파일 전체의 문제를 `<경로>: <이유>` 글로 모은다. 던지지 않는다.
 // 읽는 쪽은 절마다 따로 본다(machineSectionProblems). 한 절의 문제가 다른 절을 읽지 못하게 만들지 않는다.

@@ -30,7 +30,7 @@
 
 ### 4. 머리 주석과 변경 조각
 
-`board/board-handoff.ts`, `lib/address-notice.ts`, `core/machine-config.ts` 머리 주석의 절 이름을 고치고 `skills/orch/changes/unattended-question-relay.minor.md` 를 더한다.
+`lib/address-notice.ts`, `core/machine-config.ts` 머리 주석의 절 이름을 고치고(`board/board-handoff.ts` 머리 주석은 phase 02 에서 고쳤다) `skills/orch/changes/unattended-question-relay.minor.md` 를 더한다.
 
 ## 검증
 
@@ -52,6 +52,5 @@ node scripts/run-tests.ts --changed
 | `docs/features/multi-mac/design.md` | 수정 |
 | `docs/data-schema.md` | 수정 |
 | `skills/orch/scripts/lib/address-notice.ts` | 수정 |
-| `skills/orch/scripts/board/board-handoff.ts` | 수정 |
 | `skills/orch/scripts/core/machine-config.ts` | 수정 |
 | `skills/orch/changes/unattended-question-relay.minor.md` | 신규 |
