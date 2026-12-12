@@ -1,5 +1,10 @@
 # CHANGELOG: orch
 
+## 0.102.0 (2026-12-12)
+
+- 맥락 문서의 틀린 쪽을 `orch knowledge add --fix <쪽 경로>` 로 고침 후보로 적는다.
+- 아침 묶음이 겹침 검색에 걸린 쪽 가운데 마지막 확인이 오래된 쪽(설정 `knowledge.stale_days`, 기본 365일)을 고침 후보로 만든다. 날짜를 모르는 쪽은 개수만 센다. 사용자가 뺀 고침은 다시 만들지 않는다.
+
 ## 0.101.0 (2026-12-12)
 
 - 지식 후보를 하루 한 번 묶는다. `orch night morning` 이 밤사이 기록 뒤에 묶음 본문을 쓰고 `KNOWLEDGE-BUNDLE` 줄을 낸다. `orch knowledge bundle` 로 혼자 돌릴 수 있다.
