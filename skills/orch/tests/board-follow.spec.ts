@@ -7,7 +7,10 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { fakeBin, type FakeBin } from '../../../modules/testkit/fake-bin.ts'
-import { followTick } from '../scripts/board/board-follow.ts'
+import { followTick, linkPlan, redesignPlan } from '../scripts/board/board-follow.ts'
+import { boardOp } from '../scripts/lib/board-file.ts'
+import { linesRev } from '../../../modules/work-board/item.ts'
+import { transact, type Board } from '../../../modules/work-board/store.ts'
 import { peekFollowState } from '../scripts/lib/board-follow-state.ts'
 
 const FEATURE = 'docs/features/demo'
@@ -78,7 +81,7 @@ function setup(t: { after(fn: () => void): void }, items: Record<string, unknown
   }
   const sent: string[] = []
   const lines: string[] = []
-  const tick = (extra: { dryRun?: boolean; since?: string } = {}) => {
+  const tick = (extra: { dryRun?: boolean; since?: string; lockWaitMs?: number } = {}) => {
     lines.length = 0
     const code = followTick({ repo, board, run: 'run-1', send: (_kind, _pr, text) => { sent.push(text) }, out: (line) => lines.push(line), ...extra })
     assert.equal(code, 0, lines.join('\n'))
@@ -385,4 +388,53 @@ test('설계 PR 의 PR 나눔 표가 깨졌으면 줄을 만들지 않고 보류
   assert.match(s.sent[0], /BOARD-LINK-HOLD feat PR #11: .*PR 나눔 표를 읽지 못했다/)
   s.tick()
   assert.equal(s.sent.length, 1)
+})
+
+test('연결 계획 함수는 판정 뒤 줄이 바뀐 보드면 다음 틱으로 미루고, 같은 보드면 연결 동작 하나를 돌려준다', () => {
+  const item = { id: 'feat', status: 'doing', details: [{ text: '1. 기능 spec', done: false }] }
+  const rev = linesRev(item)
+  const op = boardOp(['feature-advance', 'feat', '--pr', '11', '--done', '1', '--status', 'doing', '--if-rev', rev, '--auto', 'link:11'])
+  const same: Board = { items: [structuredClone(item)] }
+  assert.deepEqual(linkPlan('feat', op, rev)(same), [op])
+  const changed: Board = { items: [{ ...structuredClone(item), details: [{ text: '1. 사람이 고친 spec', done: false }] }] }
+  const refused = linkPlan('feat', op, rev)(changed)
+  assert.equal(Array.isArray(refused) ? null : refused.refuse.kind, 'retry-later')
+})
+
+test('재설계 계획 함수는 판정 뒤 적용 설계 커밋이 바뀌면 다음 틱으로 미룬다', () => {
+  const op = boardOp(['pr-rows-apply', 'feat', '--pr-rows', '[]', '--design', 'c2', '--pr', '11', '--if-design', 'c1', '--auto', 'link:11'])
+  assert.deepEqual(redesignPlan('feat', op, 'c1')({ items: [{ id: 'feat', 'pr-rows-design': 'c1' }] }), [op])
+  const refused = redesignPlan('feat', op, 'c1')({ items: [{ id: 'feat', 'pr-rows-design': 'c9' }] })
+  assert.equal(Array.isArray(refused) ? null : refused.refuse.kind, 'retry-later')
+})
+
+test('연결할 항목이 저장 직전에 없어졌으면 저장소가 「항목이 없다」 로 거절해 보류 사유로 남길 글이 된다', (t) => {
+  const s = setup(t, [{ id: 'other', status: 'doing' }])
+  const op = boardOp(['feature-advance', 'feat', '--pr', '11', '--done', '1', '--status', 'doing', '--if-rev', 'x', '--auto', 'link:11'])
+  const result = transact(s.board, linkPlan('feat', op, 'x'))
+  assert.equal(result.ok, false)
+  if (!result.ok) assert.deepEqual([result.refusal.kind, result.refusal.message], ['no-item', '항목이 없다: feat'])
+})
+
+test('보드 잠금을 기다리다 시간이 지나면 연결을 보류로 두고, 사유는 「보드 잠금을」 으로 시작한다', (t) => {
+  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  s.tick()
+  s.merge(11, designOps)
+  writeFileSync(`${s.board}.lock`, 'someone-else')
+  assert.deepEqual(s.tick({ lockWaitMs: 100 }), ['BOARD-FOLLOW feat PR #11 link technical-design -> implementation 1/1', 'BOARD-FOLLOW feat PR #11 held refused technical-design/technical-design', 'BOARD-FOLLOW-DONE 0'])
+  const record = peekFollowState(s.repo).prs.feat['11']
+  assert.equal(record.state, 'held')
+  assert.match(String(record.detail), /^보드 잠금을/)
+  assert.deepEqual(s.steps('feat'), ['✓ 1. 기능 spec', '· 2. [ask] 기능 technical-design'])
+})
+
+test('연결은 board.ts 를 띄우지 않아 BOARD_BIN 이 없는 경로여도 끝난다', (t) => {
+  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  const saved = process.env.BOARD_BIN
+  t.after(() => { if (saved === undefined) delete process.env.BOARD_BIN; else process.env.BOARD_BIN = saved })
+  process.env.BOARD_BIN = join(s.root, 'no-board.ts')
+  s.tick()
+  s.merge(11, designOps)
+  assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #11 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
+  assert.equal(String(s.item('feat')['merged-pr']), '11')
 })

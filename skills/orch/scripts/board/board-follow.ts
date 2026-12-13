@@ -12,8 +12,9 @@
 //   4. PR 마다 바꾼 파일(최종, 커밋마다, spec.md 의 바뀐 줄)을 git 으로 읽어 core/feature-link.ts 로 폴더와 단계를 정하고 기록한다.
 //      board-sync 와 마무리(finish-pr)가 맡는 PR(merged-pr, auto-undone, worker 줄의 PR 이나 브랜치, 살아 있는 finish-<PR>.pid, 요청 항목)과
 //      항목이 생기기 전에 머지된 PR 은 기록하지 않는다. 판정할 파일이 없으면 skipped, 같은 폴더 항목이 둘 이상이면 각 항목에 held 다.
-//   5. 항목마다 머지 시각이 가장 이른 pending 을 판정해 하나만 연결한다(feature-advance --auto link:<PR> --if-rev).
-//      판정이 갈리거나 첫 미완료 기능 단계와 다르거나 보드 명령이 줄 지문 밖의 이유로 거절하면 held 로 두고 BOARD-LINK-HOLD 를 한 번 보낸다.
+//   5. 항목마다 머지 시각이 가장 이른 pending 을 판정해 하나만 연결한다. 쓰기는 보드 저장소 트랜잭션의 계획 함수(linkPlan, redesignPlan)가
+//      잠금 안의 항목이 판정 때와 같은지(줄 지문, 적용 설계 커밋) 보고 저장한다. 다르면 다음 틱에 다시 판정한다.
+//      판정이 갈리거나 첫 미완료 기능 단계와 다르거나 보드 저장소가 그 밖의 이유로 거절하면 held 로 두고 BOARD-LINK-HOLD 를 한 번 보낸다.
 //      held 나 pending 의 PR 이 merged-pr 에 생기면(코디네이터가 직접 붙였다) linked, auto-undone 에 생기면 ignored 로 바꾼다.
 //      held 는 그 항목의 첫 미완료 기능 단계가 바뀌거나(many-items 는 후보가 하나로 줄면) pending 으로 돌린다. 알림은 PR 마다 한 번이다.
 //   연결 알림(BOARD-AUTO)은 루프 보드 단계가 보드의 되돌리기 기록에서 만든다(lib/board-auto-notice.ts). 여기서 보내지 않는다.
@@ -32,15 +33,16 @@ import { featureFolders, featureLinkArgs, firstOpenFeatureStep, holdText, linkSt
   type FileChange, type HoldReason, type LinkInput, type SpecChange, type StageName } from '../core/feature-link.ts'
 import { prNumbers, type BoardItem, type BoardStep } from '../core/board.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
-import { BOARD_BIN, boardSteps, readBoard } from '../lib/board.ts'
-import { boardPath } from '../lib/board-file.ts'
+import { itemSteps, readBoard } from '../lib/board.ts'
+import { boardOp, boardPath } from '../lib/board-file.ts'
+import { transact, type BoardOp, type PurePlan, type TxResult } from '../../../../modules/work-board/store.ts'
+import { find } from '../../../../modules/work-board/ops.ts'
 import { peekFollowState, setRecord, updateFollowState, type FollowState, type LinkRecord } from '../lib/board-follow-state.ts'
 import { hasFeaturePr, rowChangeLines } from '../lib/feature-advance.ts'
 import { ghJson } from '../lib/gh.ts'
 import { defaultBase, git, mainCheckout } from '../lib/git.ts'
 import { pathOf } from '../lib/paths.ts'
 import { pidFileAlive } from '../lib/process.ts'
-import { run, scriptCommand } from '../lib/proc.ts'
 import { deliveryRequestItems } from '../lib/requests.ts'
 import { sendNotice } from '../lib/run-notice.ts'
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
@@ -58,7 +60,7 @@ const VIEW_FIELDS = 'number,state,mergedAt,mergeCommit,headRefName,body'
 
 type MergedPr = { number: string; mergedAt: string; commit: string; head: string; body: string; headlines: string[] }
 type Send = (kind: string, pr: number | null, text: string, run: string | null) => void
-export type FollowOptions = { repo: string; board?: string; run?: string | null; dryRun?: boolean; since?: string; send?: Send; out?: (line: string) => void; now?: () => Date }
+export type FollowOptions = { repo: string; board?: string; run?: string | null; dryRun?: boolean; since?: string; send?: Send; out?: (line: string) => void; now?: () => Date; lockWaitMs?: number }
 
 export const holdLine = (id: string, pr: string, reason: string, current: string | null | undefined) =>
   `BOARD-LINK-HOLD ${id} PR #${pr}: ${reason}${current ? ` (첫 미완료 기능 단계 ${current})` : ''}, 무시: orch board ignore ${id} ${pr}`
@@ -151,8 +153,34 @@ function handled(root: string, item: BoardItem, pr: MergedPr, requests: Set<stri
   return handedOff(root, item, pr.number, requests)
 }
 
-function stepsOf(board: string, id: string): BoardStep[] | null {
-  return boardSteps(process.env.BOARD_BIN || BOARD_BIN, id, board)
+// 연결 쓰기의 계획 함수. 잠금 안에서 받은 항목의 줄 지문이 판정 때(rev)와 다르면 다음 틱에 다시 판정한다.
+// 항목이 없으면 동작을 그대로 넘겨 저장소가 「항목이 없다」 로 거절하게 한다
+export function linkPlan(id: string, op: BoardOp, rev: string): PurePlan {
+  return (fresh) => {
+    const item = find(fresh, id)
+    if (item && linesRev(item) !== rev) return { refuse: { kind: 'retry-later', message: `줄이 바뀌어 저장하지 않았다: ${id}` } }
+    return [op]
+  }
+}
+
+// 재설계 쓰기의 계획 함수. 잠금 안에서 받은 항목의 적용 설계 커밋이 판정 때(applied)와 다르면 다음 틱에 다시 판정한다
+export function redesignPlan(id: string, op: BoardOp, applied: string): PurePlan {
+  return (fresh) => {
+    const item = find(fresh, id)
+    if (item && String(item['pr-rows-design'] ?? '') !== applied) return { refuse: { kind: 'retry-later', message: `PR 나눔 설계가 바뀌어 저장하지 않았다: ${id}` } }
+    return [op]
+  }
+}
+
+// PR 나눔 표를 적용했으면 생긴 줄과 남긴 줄을 로그 줄로 만든다
+function changeLines(id: string, result: Extract<TxResult, { ok: true }>): string[] {
+  return result.outcomes.flatMap((outcome) => outcome.value ? rowChangeLines(id, JSON.stringify(outcome.value)) : [])
+}
+
+// 거절이면 held refused 에 남길 글이다. 경고가 있으면 첫 경고, 없으면 거절 글의 첫 줄이다
+function refusedDetail(result: Extract<TxResult, { ok: false }>): string {
+  const message = result.warnings[0]?.message ?? result.refusal.message
+  return (result.refusal.kind === 'busy' ? message.replace('파일 잠금을', '보드 잠금을') : message).trim().split('\n')[0]
 }
 
 function parentIds(root: string, sha: string): string[] | null {
@@ -230,6 +258,7 @@ export function followTick(options: FollowOptions): number {
   const send = options.send ?? ((kind: string, pr: number | null, text: string, runId: string | null) => sendNotice(kind, pr, text, runId))
   const now = options.now ?? (() => new Date())
   const dryRun = Boolean(options.dryRun)
+  const lockWaitMs = options.lockWaitMs ?? 5000
   const root = mainCheckout(options.repo)
   const board = options.board ? resolve(options.board) : boardPath(root)
   if (!existsSync(board)) { out('BOARD-FOLLOW-DONE 0'); return 0 }
@@ -332,8 +361,7 @@ export function followTick(options: FollowOptions): number {
       }
       // 대기나 보류가 없는 항목은 단계 목록을 읽지 않는다. 이 일은 연결 기록 잠금 안에서 돈다
       if (!Object.values(records).some((record) => record.state === 'pending' || record.state === 'held')) continue
-      let steps = stepsOf(board, item.id)
-      if (steps === null) { process.stderr.write(`board-follow: 단계 목록을 읽지 못했다: ${item.id}\n`); continue }
+      let steps: BoardStep[] = itemSteps(item)
       const owners = features.filter((one) => normalizeFolder(String(one.feature)) === normalizeFolder(String(item.feature))).length
       const currentStage = stageLabel(firstOpenFeatureStep(steps)?.stage)
       for (const [, record] of Object.entries(records)) {
@@ -370,11 +398,11 @@ export function followTick(options: FollowOptions): number {
           if (!table) { record.state = 'skipped'; out(`BOARD-FOLLOW ${item.id} PR #${pr} skip`); continue }
           out(`BOARD-FOLLOW ${item.id} PR #${pr} link pr-rows`)
           if (dryRun) { linked++; continue }
-          const wrote = run(scriptCommand(process.env.BOARD_BIN || BOARD_BIN, [...redesignArgs(item.id, pr, table, String(item['pr-rows-design'] ?? '')), '--file', board]), { killSignal: 'SIGKILL' })
-          const why = (wrote.stderr || wrote.stdout).trim().split('\n')[0]
-          if (wrote.code === 0) { record.state = 'linked'; linked++; for (const line of rowChangeLines(item.id, wrote.stdout)) out(line); break }
-          if (/바뀌어 저장하지 않았다/.test(why)) { process.stderr.write(`board-follow: ${item.id} 의 PR 줄이 바뀌어 PR #${pr} 를 다음 틱에 다시 판정한다\n`); break }
-          Object.assign(record, { state: 'held', reason: 'refused', detail: why, stage: currentStage })
+          const applied = String(item['pr-rows-design'] ?? '')
+          const wrote = transact(board, redesignPlan(item.id, boardOp(redesignArgs(item.id, pr, table, applied)), applied), { waitMs: lockWaitMs })
+          if (wrote.ok) { record.state = 'linked'; linked++; for (const line of changeLines(item.id, wrote)) out(line); break }
+          if (wrote.refusal.kind === 'retry-later' || wrote.refusal.kind === 'conflict') { process.stderr.write(`board-follow: ${item.id} 의 PR 줄이 바뀌어 PR #${pr} 를 다음 틱에 다시 판정한다\n`); break }
+          Object.assign(record, { state: 'held', reason: 'refused', detail: refusedDetail(wrote), stage: currentStage })
           out(`BOARD-FOLLOW ${item.id} PR #${pr} held refused ${record.stages.join('+') || '-'}/${currentStage ?? '-'}`)
           break
         }
@@ -387,12 +415,11 @@ export function followTick(options: FollowOptions): number {
           if (verdict.plan.add) steps = [...steps, { number: Math.max(0, ...steps.map((step) => step.number)) + 1, done: false, text: `${Math.max(0, ...steps.map((step) => step.number)) + 1}. ${verdict.plan.add}` }]
           continue
         }
-        const wrote = run(scriptCommand(process.env.BOARD_BIN || BOARD_BIN, [...featureLinkArgs(item.id, pr, verdict.plan, rev, table), '--file', board]), { killSignal: 'SIGKILL' })
-        const why = (wrote.stderr || wrote.stdout).trim().split('\n')[0]
-        if (wrote.code === 0) { record.state = 'linked'; linked++; for (const line of rowChangeLines(item.id, wrote.stdout)) out(line); break }
+        const wrote = transact(board, linkPlan(item.id, boardOp(featureLinkArgs(item.id, pr, verdict.plan, rev, table)), rev), { waitMs: lockWaitMs })
+        if (wrote.ok) { record.state = 'linked'; linked++; for (const line of changeLines(item.id, wrote)) out(line); break }
         // 줄 지문이 바뀌었으면 다음 틱에 다시 판정한다. 그 밖의 거절은 같은 PR 이 뒤 머지를 막지 않게 보류로 두고 한 번 알린다
-        if (/줄이 바뀌어/.test(why)) { process.stderr.write(`board-follow: ${item.id} 의 줄이 바뀌어 PR #${pr} 를 다음 틱에 다시 판정한다\n`); break }
-        Object.assign(record, { state: 'held', reason: 'refused', detail: why, stage: currentStage })
+        if (wrote.refusal.kind === 'retry-later' || wrote.refusal.kind === 'conflict') { process.stderr.write(`board-follow: ${item.id} 의 줄이 바뀌어 PR #${pr} 를 다음 틱에 다시 판정한다\n`); break }
+        Object.assign(record, { state: 'held', reason: 'refused', detail: refusedDetail(wrote), stage: currentStage })
         out(`BOARD-FOLLOW ${item.id} PR #${pr} held refused ${record.stages.join('+') || '-'}/${currentStage ?? '-'}`)
         break
       }
