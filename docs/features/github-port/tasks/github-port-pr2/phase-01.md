@@ -37,14 +37,14 @@ phase 3 이 호출을 옮긴 뒤 같은 기록이 그대로 통과하면 출력�
 | `queue-port/retarget-fails` | 같음(`--keep-branch` 없이) | 머지 성공, `pr list --base` 가 내 PR 하나, `api user`, `pr edit --base` 실패 | "base 를 옮기지 못해 남긴다" 줄 |
 | `queue-port/behind` | 같음(`--require-up-to-date`) | `api .../compare/main...<HEAD> --jq .behind_by` 가 0 | `QUEUE-DONE`, 0 |
 | `gate/rereview-comment` | `queue/gate.ts` | 믿는 봇 설정, 재리뷰 요청 댓글 POST(`lib/review-request.ts`) | 판정 줄, 댓글 POST 가 `ghCalls` 에 든다 |
-| `finish/merged` | `queue/finish-pr.ts` | `pr view --json <PR_FIELDS>`(MERGED), 보드 행에 다른 PR 번호를 둬 `pr view --json state --jq .state`(`finish-pr.ts` 의 `prState`) | 마무리 줄 |
+| `finish/merged` | `queue/finish-pr.ts` | `pr view --json <PR_FIELDS>`(MERGED). 보드 행이 필요한 `prState` 의 조회는 기존 `finish-pr.spec.ts` 와 계약 시나리오가 본다 | 마무리 줄 |
 | `review-request/view-fails` | `queue/review-request.ts` | `pr view --json headRefOid,url` 이 종료 코드 1 과 stderr | `ghJson` 실패 글, 1 |
 | `review-request/view-timeout` | 같음 | 같은 조회가 시간 초과(`{ code: 124, timedOut: true }`) | 실패 글, 1 |
 | `review-spec/view-fails` | `spec/review-spec.ts` | `pr view --json number,title,url,headRefName,state` 실패 | "PR #N 를 읽지 못했다" 글, 0 아닌 코드 |
 
 - `golden-inproc.ts` 는 `main(args, runner)` 를 `withRun(runner, ...)` 안에서 부른다. `queue/review-request.ts`, `spec/review-spec.ts` 의 `main` 은 runner 를 받지 않아, 감싸지 않으면 gh() 가 실행 파일을 찾는다. 머지 전 검사 사례의 기록은 그대로여야 한다.
 - 머지 큐 사례는 orca 규칙(알림 보내기에 빈 응답)을 함께 준다(`golden-run.ts` 의 queue 갈래와 같은 값).
-- 규칙이 상태를 바꾸지 않으므로 머지 전에 `--json state` 한 칸 조회가 있는지 먼저 돌려 본다(`queue/steps/gate.ts` 의 스냅샷 없는 갈래). 있으면 그 사례의 MERGED 규칙을 다른 방법으로 준다.
+- 규칙의 `times` 칸(그만큼 맞은 뒤 건너뜀)을 `golden-inproc.ts` 에 더해 머지 전 OPEN, 뒤 MERGED 를 꾸민다. 규칙이 상태를 바꾸지 않으므로 머지 전에 `--json state` 한 칸 조회가 있는지 먼저 돌려 본다(`queue/steps/gate.ts` 의 스냅샷 없는 갈래). 있으면 그 사례의 MERGED 규칙을 다른 방법으로 준다.
 - gh 응답 규칙은 `golden-gate-cases.ts` 의 `ghRules` 를 내보내 다시 쓰거나 같은 꼴로 둔다. git 규칙은 머지 큐가 부르는 `ls-remote`, `push --delete`, `fetch` 를 0 으로 끝낸다.
 - 실제로 돌려 보고 지나는 호출과 기대를 맞춘다. 사례가 기대한 호출을 지나지 않으면 규칙을 고친다(기대 열은 지나야 할 경로다).
 
