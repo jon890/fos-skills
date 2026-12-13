@@ -9,7 +9,7 @@
 | [ADR-004](004-no-plugin-bin.md) | 루트 bin/ 에는 orch 실행기 하나만 둔다 | accepted | - |
 | [ADR-005](005-plugin-hooks-under-skill.md) | 플러그인 훅 정의는 그 훅을 소유한 스킬 아래에 두고 매니페스트로 가리킨다 | accepted | - |
 | [ADR-006](006-work-board-in-plugin.md) | 작업 현황 창(work-board)을 이 플러그인의 구성 요소로 넣는다 | accepted | - |
-| [ADR-007](007-codex-manifest-without-hooks.md) | Codex 용 매니페스트를 따로 두고 hook 을 넣지 않는다 | accepted | - |
+| [ADR-007](007-codex-manifest-without-hooks.md) | Codex 매니페스트에 완료 보고 검사 훅만 등록한다 | accepted | - |
 | [ADR-008](008-orch-own-dir.md) | orch 는 자기 작업 폴더 `.orch/` 를 갖고 `.omc` 에 기대지 않는다 | accepted | - |
 | [ADR-009](009-orch-event-handlers.md) | orch 는 저장소 고유 일을 단계 이벤트의 저장소 핸들러에 맡긴다 | accepted | - |
 | [ADR-011](011-node-24-minimum.md) | orch 와 work-board 의 최소 Node 를 24 로 올린다 | accepted | - |

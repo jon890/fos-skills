@@ -246,7 +246,7 @@ orch doctor trust-hooks --dry-run
 맞춘 뒤에도 신뢰를 기다리는 hook 이 남으면 `launch-worker` 는 같은 등급의 claude 로 바꿔 띄우며 경고 한 줄로 알린다.
 `HOOK-KEPT` 줄과 그 경고를 사용자에게 전해, 사용자가 그 홈으로 codex 를 한 번 열어(`CODEX_HOME="<홈>" codex`) hook 을 검토하게 한다. 모르는 출처의 hook 은 에이전트가 대신 신뢰하지 않는다.
 Orca 설정 화면의 Codex 기본 인자에 `--dangerously-bypass-hook-trust` 가 있으면 이 확인 없이 띄운다. 없으면 `orch doctor` 가 `CODEX-HOOK-TRUST-ARG-MISSING` 으로 알리고, 그 줄을 사용자에게 전해 설정 화면에서 더하게 한다.
-fos-skills 의 Codex 매니페스트가 hook 을 넣지 않는 이유는 저장소의 `docs/adr/007-codex-manifest-without-hooks.md` 가 소유한다.
+fos-skills 의 Codex 매니페스트가 완료 보고 검사 훅만 등록하는 이유는 저장소의 `docs/adr/007-codex-manifest-without-hooks.md` 가 소유한다.
 
 터미널과 워크트리는 이미 만들어져 있으므로 새로 띄우지 않고 이어 붙인다.
 
