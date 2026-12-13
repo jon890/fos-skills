@@ -85,7 +85,8 @@ import { basename, dirname, join, normalize, relative, resolve, sep } from 'node
 import { parseArgs } from 'node:util'
 import { SWEEP_RETENTION_KEYS } from '../core/config.ts'
 import { expandArgs } from '../lib/args.ts'
-import { CLEANUP_KEYS, ConfigError, loadConfig, section } from '../lib/config.ts'
+import { CLEANUP_KEYS, ConfigError, loadConfig } from '../lib/config.ts'
+import { cleanupSettings } from '../lib/cleanup-settings.ts'
 import { isFile, realPath } from '../lib/fs.ts'
 import { mainCheckout } from '../lib/git.ts'
 import { ghJson } from '../lib/gh.ts'
@@ -97,7 +98,7 @@ import type { Approval } from '../core/approvals.ts'
 import { readApprovals } from '../lib/approvals.ts'
 import { lookupOf } from './steps/prs.ts'
 import { queuedSpecPaths, unsuccessfulSpecPaths } from './steps/specs.ts'
-import { lsofOpenedBy, QUEUE_DAYS, queueLogCandidates } from '../lib/queue-logs.ts'
+import { lsofOpenedBy, queueLogCandidates } from '../lib/queue-logs.ts'
 import { boardPath } from '../lib/board-file.ts'
 import { FILES, NAMES, orchDir, requireMigrated } from '../lib/paths.ts'
 import { run } from '../lib/proc.ts'
@@ -134,11 +135,12 @@ const OPTIONS = { ...MAIN_GUARD_OPTIONS,
   help: { type: 'boolean', short: 'h' },
 } as const
 
-// 설정 절의 키(core/config.ts 의 CLEANUP_KEYS)는 옵션 이름의 하이픈을 밑줄로 바꾼 것이고 config 와 help 는 뺀다. 두 벌이 어긋나면 시작할 때 던진다
+// 설정 절의 키(키 정의 표에서 만든 core/config.ts 의 CLEANUP_KEYS)는 옵션 이름의 하이픈을 밑줄로 바꾸고 config, help, not-main 을 뺀 것에
+// sweep 전용 키를 더한 것이다. 옵션 표는 키 정의 표에서 만들지 않는다. 두 벌의 키가 어긋나면 시작할 때 던진다(순서는 보지 않는다)
 const OPTION_KEYS: readonly string[] = Object.keys(OPTIONS)
   .filter((name) => name !== 'config' && name !== 'help' && name !== 'not-main')
   .map((name) => name.replaceAll('-', '_'))
-if ([...OPTION_KEYS, ...SWEEP_RETENTION_KEYS].join() !== CLEANUP_KEYS.join()) throw new Error('CLEANUP_KEYS 가 OPTIONS 와 다르다')
+if ([...OPTION_KEYS, ...SWEEP_RETENTION_KEYS].sort().join() !== [...CLEANUP_KEYS].sort().join()) throw new Error('CLEANUP_KEYS 가 OPTIONS 와 다르다')
 
 class Usage extends Error {}
 
@@ -525,10 +527,9 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
 
 // ---- 진입점 --------------------------------------------------------------------------------------------
 
-function number(value: unknown, name: string, fallback: number): number {
-  if (value === undefined || value === null) return fallback
-  const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : Number.NaN
-  if (!Number.isFinite(n)) throw new Usage(`${name} 은 수다: ${String(value)}`)
+function number(value: string, name: string): number {
+  const n = value.trim() ? Number(value) : Number.NaN
+  if (!Number.isFinite(n)) throw new Usage(`${name} 은 수다: ${value}`)
   return n
 }
 
@@ -542,33 +543,30 @@ function parse(argv: string[]): Args | null {
   if (values.help) return null
   const cli = (name: string) => values[name] as string | undefined
   const configFile = cli('config') ?? null
-  const config = section<Record<string, unknown>>(loadConfig(cli('repo') ?? '.', configFile ? { file: configFile } : {}), 'cleanup', CLEANUP_KEYS)
-  const text = (name: string): string | null => {
-    const value = cli(name) ?? config[name.replaceAll('-', '_')]
-    if (value === undefined || value === null) return null
-    if (typeof value !== 'string') throw new ConfigError(`설정 파일의 cleanup.${name.replaceAll('-', '_')} 는 문자열이어야 한다`)
-    return value
+  const given = new Set(Object.keys(values).filter((name) => values[name] !== undefined).map((name) => name.replaceAll('-', '_')))
+  const config = cleanupSettings(loadConfig(cli('repo') ?? '.', configFile ? { file: configFile } : {}), given)
+  const text = (name: string, configured: string | undefined): string | null => cli(name) ?? configured ?? null
+  const num = (name: string, configured: number): number => {
+    const value = cli(name)
+    return value === undefined ? configured : number(value, `--${name}`)
   }
-  const num = (name: string, fallback: number) => number(cli(name) ?? config[name.replaceAll('-', '_')], `--${name}`, fallback)
-  const configApply = config.apply
-  if (configApply !== undefined && typeof configApply !== 'boolean') throw new ConfigError('설정 파일의 cleanup.apply 는 true 나 false 여야 한다')
   return {
     notMain: cli('not-main'),
-    repo: text('repo') ?? '.',
+    repo: text('repo', config.repo) ?? '.',
     config: configFile,
-    ghHost: text('gh-host'),
-    run: text('run'),
-    orchDir: text('orch-dir'),
+    ghHost: text('gh-host', config.gh_host),
+    run: text('run', config.run),
+    orchDir: text('orch-dir', config.orch_dir),
     // 설정에 null 로 적으면 미리보기 폴더를 보지 않는다. 키가 없으면 기본 폴더다
-    previews: cli('previews') ?? (Object.hasOwn(config, 'previews') && config.previews === null ? OFF : text('previews')),
-    board: text('board'),
-    trash: text('trash'),
-    queueDays: num('queue-days', QUEUE_DAYS),
-    folderDays: num('folder-days', 3),
-    handoffDays: number(config.handoff_days, 'cleanup.handoff_days', 3),
-    dataDays: num('data-days', 1),
-    dataExt: new Set((text('data-ext') ?? 'csv,tsv').split(',').map((e) => e.trim().toLowerCase().replace(/^\.+/, '')).filter((e) => e)),
-    apply: values.apply === true || configApply === true,
+    previews: cli('previews') ?? (config.previews === null ? OFF : config.previews ?? null),
+    board: text('board', config.board),
+    trash: text('trash', config.trash),
+    queueDays: num('queue-days', config.queue_days),
+    folderDays: num('folder-days', config.folder_days),
+    handoffDays: config.handoff_days,
+    dataDays: num('data-days', config.data_days),
+    dataExt: new Set((cli('data-ext') ?? config.data_ext).split(',').map((e) => e.trim().toLowerCase().replace(/^\.+/, '')).filter((e) => e)),
+    apply: values.apply === true || config.apply,
   }
 }
 

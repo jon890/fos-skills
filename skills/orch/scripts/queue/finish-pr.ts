@@ -175,9 +175,11 @@ import { deployVerdict, parseRuns } from '../lib/deploy.ts'
 import { boardSettings, eventKinds, prStages, stagesOf } from '../lib/milestones.ts'
 import type { StageKind, Stages } from '../lib/milestones.ts'
 import { closeUnjudged, dispatchFinished, hasActiveWorker, judgeLastPr, numberPattern, specFiles } from '../lib/last-pr.ts'
-import { ConfigError, loadConfig, section } from '../lib/config.ts'
+import { ConfigError, loadConfig } from '../lib/config.ts'
 import { eventTimeoutSec, fire, handlerFile } from '../lib/events.ts'
-import { FINISH_KEYS, FINISH_OPTIONS } from '../lib/finish-options.ts'
+import { FINISH_OPTIONS } from '../lib/finish-options.ts'
+import { readKeys } from '../core/config-zone.ts'
+import type { Config } from '../core/config.ts'
 import { real, realPath } from '../lib/fs.ts'
 import { gh } from '../lib/gh.ts'
 import { mainCheckout, repoArgProblem } from '../lib/git.ts'
@@ -306,17 +308,22 @@ function worktreeForBranch(porcelain: string, branch: string): string | null {
 
 // ---- 옵션 ---------------------------------------------------------------------------------------------
 
-function optional(value: unknown, key: string): string | null {
-  if (value === undefined || value === null) return null
-  if (typeof value !== 'string') throw new ConfigError(`설정 파일의 finish.${key} 는 문자열이어야 한다`)
-  return value
-}
-
-function minutes(value: unknown, name: string, fallback: number): number {
-  if (value === undefined || value === null) return fallback
-  const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : Number.NaN
+function minutes(value: string, name: string): number {
+  const n = value.trim() ? Number(value) : Number.NaN
   if (!Number.isFinite(n)) throw new Usage(`${name} 은 수다: ${pyStr(value)}`)
   return n
+}
+
+// 명령줄 값이 있으면 설정 값을 보지 않는 finish 키. 지금처럼 명령줄 값이 이긴다
+const OVERRIDDEN_KEYS = [
+  'repo', 'gh_host', 'run', 'base_branch', 'specs_dir', 'deploy_workflow', 'deploy_branch', 'task_pattern', 'spec_task_pattern',
+  'board', 'board_id', 'merge_timeout', 'deploy_timeout', 'poll_interval', 'worker_done_timeout', 'pid_file',
+] as const
+
+// 설정 파일의 finish 절에서 명령이 쓸 값. given 은 명령줄로 받은 키(설정 이름 꼴)이고 그 키의 설정 값은 읽지 않는다.
+// sweep_arg, complete, intermediate 는 명령줄 값과 합치므로 늘 읽는다. 값 꼴과 기본값은 키 정의 표(core/config-keys.ts 의 FINISH)가 정한다
+export function finishSettings(config: Config, given: ReadonlySet<string> = new Set()) {
+  return readKeys(config, 'finish', [...OVERRIDDEN_KEYS.filter((key) => !given.has(key)), 'sweep_arg', 'complete', 'intermediate'])
 }
 
 // 명령줄을 읽고 설정 파일의 finish 절을 기본값으로 깐다. help 면 null 이다.
@@ -337,19 +344,18 @@ function parse(argv: string[]): Args | null {
   const cliRepo = cli('repo') ?? '.'
   const repoProblem = repoArgProblem(cliRepo)
   if (repoProblem) throw new Usage(repoProblem)
-  const config = section<Record<string, unknown>>(loadConfig(cliRepo, configFile ? { file: configFile } : {}), 'finish', FINISH_KEYS)
-  const pick = (name: string): string | null => cli(name) ?? optional(config[name.replaceAll('-', '_')], name.replaceAll('-', '_'))
-  const configSweep = config.sweep_arg
-  if (configSweep !== undefined && (!Array.isArray(configSweep) || !configSweep.every((v) => typeof v === 'string'))) {
-    throw new ConfigError('sweep_arg 는 문자열 목록이다')
+  const given = new Set(Object.keys(values).filter((name) => values[name] !== undefined).map((name) => name.replaceAll('-', '_')))
+  const config = finishSettings(loadConfig(cliRepo, configFile ? { file: configFile } : {}), given)
+  const pick = (name: string, configured: string | undefined): string | null => cli(name) ?? configured ?? null
+  const num = (name: string, configured: number): number => {
+    const value = cli(name)
+    return value === undefined ? configured : minutes(value, `--${name}`)
   }
-  const configComplete = config.complete
-  if (configComplete !== undefined && typeof configComplete !== 'boolean') throw new ConfigError('설정 파일의 finish.complete 는 true 나 false 여야 한다')
-  const num = (name: string, fallback: number) => minutes(cli(name) ?? config[name.replaceAll('-', '_')], `--${name}`, fallback)
 
-  // 업무 번호를 뽑는 정규식. 첫 번째 그룹이 번호다
-  const pattern = (name: string): RegExp | null => {
-    const source = pick(name)
+  // 업무 번호를 뽑는 정규식. 첫 번째 그룹이 번호다. 설정 값은 표의 값 꼴이 이미 컴파일했다
+  const pattern = (name: string, configured: RegExp | undefined): RegExp | null => {
+    const source = cli(name)
+    if (source === undefined) return configured ?? null
     if (!source) return null
     try {
       return numberPattern(source, `--${name}`)
@@ -357,34 +363,30 @@ function parse(argv: string[]): Args | null {
       throw new Usage((e as Error).message)
     }
   }
-  const configIntermediate = config.intermediate
-  if (configIntermediate !== undefined && typeof configIntermediate !== 'boolean') {
-    throw new ConfigError('설정 파일의 finish.intermediate 는 true 나 false 여야 한다')
-  }
   const args: Args = {
     notMain: cli('not-main'),
     pr: positionals[0],
-    repo: pick('repo') ?? '.',
+    repo: pick('repo', config.repo) ?? '.',
     config: configFile,
-    ghHost: pick('gh-host'),
-    run: pick('run'),
-    baseBranch: pick('base-branch'),
-    sweepArg: [...((configSweep as string[] | undefined) ?? []), ...((values['sweep-arg'] as string[] | undefined) ?? [])],
-    specsDir: pick('specs-dir'),
-    deployWorkflow: pick('deploy-workflow'),
-    deployBranch: pick('deploy-branch'),
-    taskPattern: pattern('task-pattern'),
-    specTaskPattern: pattern('spec-task-pattern'),
+    ghHost: pick('gh-host', config.gh_host),
+    run: pick('run', config.run),
+    baseBranch: pick('base-branch', config.base_branch),
+    sweepArg: [...config.sweep_arg, ...((values['sweep-arg'] as string[] | undefined) ?? [])],
+    specsDir: pick('specs-dir', config.specs_dir),
+    deployWorkflow: pick('deploy-workflow', config.deploy_workflow),
+    deployBranch: pick('deploy-branch', config.deploy_branch),
+    taskPattern: pattern('task-pattern', config.task_pattern),
+    specTaskPattern: pattern('spec-task-pattern', config.spec_task_pattern),
     // 명령줄의 표시(merge-with-finish 의 PR!, PR~)가 설정의 기본값보다 우선한다
-    complete: values.complete === true || (values.intermediate !== true && configComplete === true),
-    intermediate: values.intermediate === true || (values.complete !== true && configIntermediate === true),
-    board: pick('board'),
-    boardId: pick('board-id'),
-    mergeTimeout: num('merge-timeout', 180),
-    deployTimeout: num('deploy-timeout', 120),
-    pollInterval: num('poll-interval', 60),
-    workerDoneTimeout: num('worker-done-timeout', 10),
-    pidFile: pick('pid-file'),
+    complete: values.complete === true || (values.intermediate !== true && config.complete),
+    intermediate: values.intermediate === true || (values.complete !== true && config.intermediate),
+    board: pick('board', config.board),
+    boardId: pick('board-id', config.board_id),
+    mergeTimeout: num('merge-timeout', config.merge_timeout),
+    deployTimeout: num('deploy-timeout', config.deploy_timeout),
+    pollInterval: num('poll-interval', config.poll_interval),
+    workerDoneTimeout: num('worker-done-timeout', config.worker_done_timeout),
+    pidFile: pick('pid-file', config.pid_file),
   }
   if (Boolean(args.deployWorkflow) !== Boolean(args.deployBranch)) throw new Usage('--deploy-workflow 와 --deploy-branch 는 함께 준다')
   if (args.complete && args.intermediate) throw new Usage('--complete 와 --intermediate 는 함께 쓸 수 없다')

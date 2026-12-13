@@ -26,3 +26,8 @@ export function pyRegExp(source: string): RegExp {
     throw new Error(`정규식 ${JSON.stringify(source)} 를 읽지 못했다: ${(e as Error).message}`)
   }
 }
+
+// 정규식의 잡는 그룹 수. 빈 문자열에 늘 맞는 대안을 붙여 exec 결과의 길이로 센다
+export function groupCount(re: RegExp): number {
+  return (new RegExp(`(?:${re.source})|`).exec('') as RegExpExecArray).length - 1
+}

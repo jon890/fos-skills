@@ -741,7 +741,7 @@ describe('merge-with-finish --run', { skip: !HAS_BASH && 'bash 가 필요하다'
     c.writeConfig({ finish: { run: 3 } })
     const r = await c.wrap(['--repo', c.tmp, '449'])
     assert.equal(r.code, 2, both(r))
-    has(r.stderr, 'finish.run 은 문자열이어야 한다')
+    has(r.stderr, '설정 파일의 finish.run 는 문자열이어야 한다')
     assert.equal(existsSync(c.logFile), false)
   })
 

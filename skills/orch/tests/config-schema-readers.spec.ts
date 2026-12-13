@@ -190,11 +190,11 @@ describe('finish-pr 의 시간 키', () => {
     assert.match(done.out + done.err, /머지 없이 닫혔다/)
   })
 
-  test('대조군: 수가 아닌 글자는 사용법 오류(종료 코드 2)다', () => {
+  test('대조군: 수가 아닌 글자는 설정 오류(종료 코드 2)다', () => {
     const repo = repoWith({ finish: { merge_timeout: 'abc' } } as Config, true)
     const done = runScript(FINISH_PR, ['77', '--repo', repo])
     assert.equal(done.code, 2, done.both)
-    assert.match(done.err, /--merge-timeout 은 수다/)
+    assert.match(done.err, /설정 파일의 finish\.merge_timeout 는 수나 수로 읽히는 문자열이어야 한다: "abc"/)
   })
 })
 
