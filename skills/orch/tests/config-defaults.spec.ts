@@ -96,8 +96,7 @@ test('명령 스크립트가 인라인으로 읽는 기본값은 검사표와 �
   assert.ok(cleanup.includes(`num('folder-days', ${valueOf('cleanup', 'folder_days')})`))
   assert.ok(cleanup.includes(`num('data-days', ${valueOf('cleanup', 'data_days')})`))
   assert.ok(cleanup.includes(`?? '${valueOf('cleanup', 'data_ext')}'`))
-  const lifecycle = source('../scripts/loop/lifecycle.ts')
-  assert.match(lifecycle, /plugin\.auto_update === false\) return/)
+  // plugin.auto_update 는 키 정의 표로 옮겨 config-zone-small-readers.spec.ts 가 실제 함수로 대조한다
   assert.equal(valueOf('plugin', 'auto_update'), true)
 })
 

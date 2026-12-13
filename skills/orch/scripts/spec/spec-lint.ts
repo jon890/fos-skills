@@ -202,7 +202,8 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { isFile, realPath } from '../lib/fs.ts'
-import { loadConfig, section, WORKER_KEYS } from '../lib/config.ts'
+import { readKeys } from '../core/config-zone.ts'
+import { loadConfig } from '../lib/config.ts'
 import { allLaunches } from '../lib/launched.ts'
 import { launchHistory } from '../lib/launch-history.ts'
 import { defaultBase, git } from '../lib/git.ts'
@@ -1094,7 +1095,7 @@ function boardErrors(spec: Spec, repoRoot: string, source: LoopSource, worktree:
 // 머리 주석의 「전환」. 설정 worker.require_frontmatter 가 켜졌는지. 설정을 읽지 못하면 막지 않고 경고로 남긴다
 function requiresFrontmatter(root: string, warnings: Draft[]): boolean {
   try {
-    return section<{ require_frontmatter?: unknown }>(loadConfig(root), 'worker', WORKER_KEYS).require_frontmatter === true
+    return readKeys(loadConfig(root), 'worker', ['require_frontmatter']).require_frontmatter
   } catch (e) {
     warnings.push({ kind: '설정', file: null, line: null, text: `worker.require_frontmatter 를 읽지 못해 줄 형식 지시서를 막지 않는다: ${(e as Error).message}` })
     return false

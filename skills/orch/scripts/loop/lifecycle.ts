@@ -117,7 +117,8 @@ import { announce, coordinatorActivity, moveWorkers, notifyMoved, pendingRuns, s
 import { busyReason, decide, HANDOVER_ENV, handOver, heirEntry, newSelfUpdate, observe, pendingHeir, releaseHandoverStderr } from './self-update.ts'
 import { watchModels } from './model-watch.ts'
 import { readUpdateReport, updatePlugins, updateStateDir, updateSummary, type UpdateReport } from './plugin-auto-update.ts'
-import { loadConfig, PLUGIN_KEYS, section } from '../lib/config.ts'
+import { readKeys } from '../core/config-zone.ts'
+import { loadConfig } from '../lib/config.ts'
 import type { Context, TickResult } from './steps/context.ts'
 import { dropStaleErrors } from './steps/errors.ts'
 import { ciEntries, iso, lines, log, oneLine, setLogFile, stallEntries } from './steps/shared.ts'
@@ -132,9 +133,8 @@ const POLL_MS = 100
 const PROBE_MS = 30_000
 
 export async function checkPluginUpdates(repo: string, notify: (report: UpdateReport) => void, update = updatePlugins): Promise<void> {
-  const plugin = section<{ auto_update?: unknown }>(loadConfig(repo), 'plugin', PLUGIN_KEYS)
-  if (plugin.auto_update !== undefined && typeof plugin.auto_update !== 'boolean') throw new Error('plugin.auto_update 는 true 나 false 여야 한다')
-  if (plugin.auto_update === false) return
+  const { auto_update } = readKeys(loadConfig(repo), 'plugin', ['auto_update'])
+  if (!auto_update) return
   const report = await update()
   if (report?.notifyFailure) notify(report)
 }

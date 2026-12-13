@@ -47,7 +47,7 @@ import {
   TEST_TIMES_KEYS,
 } from './config.ts'
 import type { Config, Section } from './config.ts'
-import { keyDocOf, PIPELINE } from './config-keys.ts'
+import { DISTRIBUTE, FEEDBACK, HOOKS, ISSUES, keyDocOf, KNOWLEDGE, PIPELINE, PLUGIN, REVIEW, ROUTING, WORKER } from './config-keys.ts'
 import type { DefaultInfo, FieldDoc, Form, KeyDef, KeyDoc, SectionKeys } from './config-keys.ts'
 import { contractSettings } from './contracts.ts'
 import { DEFAULT_KEEP, dockerRules } from './docker.ts'
@@ -333,9 +333,7 @@ const DOCKER_DOCS: Readonly<Record<string, KeyDoc>> = {
 }
 
 export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = {
-  hooks: {
-    timeouts: zodCheck(eventTimeouts, doc('이벤트 이름에서 핸들러 시간 제한(초)으로 가는 객체', computed('이벤트마다 120초. before-merge, verify-merged, after-queue, after-deploy 는 1800초'))),
-  },
+  hooks: fromKeys('hooks', HOOKS, { timeouts: eventTimeouts }),
   queue: {
     required: zodCheck(requiredChecks, doc('머지 전에 통과해야 하는 필수 CI 체크 이름', computed('GitHub 브랜치 보호와 규칙의 필수 체크'))),
     verify_merged_when: zodCheck(z.enum(['overlap', 'code', 'always']), doc('합친 사본 검사를 언제 할지. overlap, code, always', value('overlap'))),
@@ -382,7 +380,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     refresh_slots: null,
     refresh_worker_paths: null,
   }),
-  plugin: { auto_update: zodCheck(bool, doc('상주 루프가 fos-skills 새 버전을 확인하고 이 머신의 설치본을 갱신할지', value(true))) },
+  plugin: fromKeys('plugin', PLUGIN, { auto_update: bool }),
   heavy: Object.fromEntries(
     HEAVY_KEYS.map((key) => [
       key,
@@ -423,21 +421,20 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     auto_advance: viaConfig('board', 'auto_advance', autoAdvanceOf, doc('false 면 STEP-READY 를 끄고 orch board auto-check 가 거절한다', value(true))),
     wait_events: viaConfig('board', 'wait_events', waitEventsOf, doc(`사건 이름에서 {command, timeout_sec} 로 가는 객체. timeout_sec 기본은 ${DEFAULT_WAIT_EVENT_TIMEOUT_SEC}`, none('사건 대기 줄을 확인하지 않는다')), 'free'),
   },
-  review: { prepare: zodCheck(text, doc('리뷰 worker 의 워크트리에서 한 번 돌릴 생성물 준비 명령', none('준비하지 않는다'))) },
-  feedback: { reviewer: zodCheck(leaf(isFeedbackReviewer, 'feedback.reviewer 는 영문이나 숫자로 시작하고 영문, 숫자, 밑줄, 점, 콜론, 하이픈만 쓰는 문자열이어야 한다'), doc('스킬 개선 후보의 판정을 맡는 이름', none('판정자를 정하지 않는다'))) },
-  routing: {
-    review_author: zodCheck(nonEmptyText, doc('첫 자동 리뷰를 남기는 GitHub 계정', none('첫 리뷰와 크기 등급을 기록하지 않는다'))),
-    review_pattern: zodCheck(capturePattern('routing.review_pattern', 5, 'js'), doc('첫 자동 리뷰 본문에서 P1~P5 지적 수를 읽는 JS 정규식', computed('P1~P5 머리의 Markdown 표를 읽는 내장 정규식'))),
-    size_pattern: zodCheck(capturePattern('routing.size_pattern', 1, 'js'), doc('리뷰 본문에서 크기 등급을 읽는 JS 정규식', none('등급을 읽지 않는다'))),
-    // 리뷰 출처 목록. 읽는 쪽은 lib/routing-log.ts 의 reviewSources 다
-    review_sources: zodCheck(z.array(z.strictObject({
+  review: fromKeys('review', REVIEW, { prepare: text }),
+  feedback: fromKeys('feedback', FEEDBACK, { reviewer: leaf(isFeedbackReviewer, 'feedback.reviewer 는 영문이나 숫자로 시작하고 영문, 숫자, 밑줄, 점, 콜론, 하이픈만 쓰는 문자열이어야 한다') }),
+  routing: fromKeys('routing', ROUTING, {
+    review_author: nonEmptyText,
+    review_pattern: capturePattern('routing.review_pattern', 5, 'js'),
+    size_pattern: capturePattern('routing.size_pattern', 1, 'js'),
+    review_sources: z.array(z.strictObject({
       author: nonEmptyText, kind: z.enum(['table', 'badges']).optional(),
       pattern: capturePattern('routing.review_sources[].pattern', 5, 'js').optional(),
       size_pattern: capturePattern('routing.review_sources[].size_pattern', 1, 'js').optional(),
       clean_pattern: leaf((value) => typeof value === 'string' && validRegExp(value) === null, 'routing.review_sources[].clean_pattern 는 정규식이어야 한다').optional(),
-    })), doc('첫 리뷰를 읽을 출처 목록({author, kind, pattern, size_pattern, clean_pattern})', none('review_author 만 읽는다'))),
-    usage_boost: zodCheck(z.unknown(), legacy('읽지 않는 옛 키다. 지운다')), // 옛 설정 파일을 열어 키를 지울 수 있게 받는다.
-  },
+    })),
+    usage_boost: null,
+  }),
   docker: Object.fromEntries(DOCKER_KEYS.map((key) => [key, viaConfig('docker', key, dockerRules, DOCKER_DOCS[key])])),
   finish: {
     repo: zodCheck(textOrNull, orNull(doc('마무리할 저장소 경로', computed('명령의 --repo 나 작업 폴더')))),
@@ -479,37 +476,33 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     data_days: zodCheck(numberLike('cleanup.data_days', 'nonnegative'), orNull(doc('데이터 파일의 기준 일수', value(1)))),
     apply: zodCheck(bool, doc('true 면 미리보기 없이 정리를 적용한다', value(false))),
   },
-  worker: {
-    commit_check: zodCheck(bool, doc('worker 워크트리에 커밋 검사 훅(한국어, 비공개 낱말)을 걸지', value(true))),
-    readonly_tools: zodCheck(z.array(z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/)), doc('worker 가 읽기 전용 호출만 직접 할 수 있는 도구 이름 목록', value([]))),
-    // 교대를 없애며 읽지 않는 옛 키다. 값이 남아 있으면 launch-worker 의 decideSettings 가 지우라고 한 줄 알린다(worker-model-choice 스펙 REQ6)
-    prefer_provider: zodCheck(z.unknown(), legacy('교대가 없어져 읽지 않는 옛 키다. 지운다')), // 옛 설정 파일을 열어 키를 지울 수 있게 받는다.
-    // 읽는 쪽은 spec/spec-lint.ts 다. 켜면 띄운 기록이 없는 줄 형식 지시서의 시작을 막는다(docs/features/spec-frontmatter/spec.md 의 REQ5)
-    require_frontmatter: zodCheck(bool, doc('true 면 처음 띄우는 지시서에 YAML 프론트매터를 요구한다. 이미 띄운 기록이 있는 줄 형식 지시서는 경고만 낸다', value(false))),
-  },
+  worker: fromKeys('worker', WORKER, {
+    commit_check: bool,
+    readonly_tools: z.array(z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/)),
+    prefer_provider: null,
+    // 켜면 띄운 기록이 없는 줄 형식 지시서의 시작을 막는다(docs/features/spec-frontmatter/spec.md 의 REQ5)
+    require_frontmatter: bool,
+  }),
   // samples 와 min_samples 의 크기 비교는 짝 규칙이 본다. 키별 검사는 짝 키에 통과하는 값을 채워 부른다
   test_times: Object.fromEntries(TEST_TIMES_KEYS.map((key) => [key, viaConfig('test_times', key, testTimesSettings, TEST_TIMES_DOCS[key], undefined,
     key === 'min_samples' ? { samples: Number.MAX_SAFE_INTEGER } : key === 'samples' ? { min_samples: 1 } : {})])),
-  // 읽는 쪽은 lib/issues.ts 다(docs/features/issue-tracking/design.md 의 "저장소 설정")
-  issues: {
-    enabled: zodCheck(bool, doc('true 면 이 저장소의 새 보드 항목 중 scope 가 정한 항목에 GitHub 이슈를 만든다', value(false))),
-    scope: zodCheck(z.enum(['feature', 'all']), doc('이슈를 자동으로 만드는 범위. feature 는 기능 항목, all 은 모든 새 작업 항목', value('feature'))),
-    link_from_task: zodCheck(bool, doc('true 면 업무에 적힌 같은 저장소의 이슈를 연결하고 완료 시 닫는다', value(false))),
-    project: zodCheck(z.string().regex(/^[\w.-]+\/[1-9]\d*$/, 'issues.project 는 <owner>/<번호> 꼴이다'), doc('새 이슈를 넣을 GitHub Project. <owner>/<번호>', none('Project 에 넣지 않는다'))),
-  },
-  // 읽는 쪽은 lib/distribute.ts 다(docs/features/instance-distribution/design.md 의 「분배 설정」). 인스턴스의 상한과 대기 시간은 머신 설정이 둔다
-  distribute: {
-    enabled: zodCheck(bool, doc('true 면 이 맥에서 오래 기다린 기능을 다른 인스턴스로 넘긴다', value(false))),
-    instances: zodCheck(z.array(z.string().min(1)).refine((ids) => new Set(ids).size === ids.length, 'distribute.instances 에 같은 id 가 두 번 있다'), doc('넘길 인스턴스 id 와 순서. 머신 설정 distribute.instances 의 id 다', none('머신 설정의 인스턴스를 그 순서대로 쓴다'))),
-  },
-  // 읽는 쪽은 lib/knowledge.ts 다(docs/features/knowledge-candidates/design.md 의 「설정」)
-  knowledge: {
-    repo: zodCheck(z.string().trim().min(1, 'knowledge.repo 는 비지 않은 문자열이다'), doc('맥락 문서 저장소의 경로나 이름. orch request send --to 와 같은 값이다', none('지식 후보는 모으기만 하고 넘기지 않는다'))),
-    layers: zodCheck(z.array(z.string().trim().min(1)).min(1).refine((names) => new Set(names).size === names.length, 'knowledge.layers 에 같은 층이 두 번 있다'), doc('지식 후보에 적을 수 있는 층 이름 목록', none('층 값을 검사하지 않는다'))),
-    search: zodCheck(z.array(z.string().min(1)).min(1), doc('겹침 검색 argv. 맨 뒤에 주제를 붙여 맥락 문서 저장소 주 checkout 에서 부른다. 출력 한 줄은 `<층>/<파일>\\t<마지막 확인 날짜 또는 ->` 다', none('모든 후보가 겹침 확인 못 함이다'))),
-    search_timeout_sec: zodCheck(wholeSec, doc('겹침 검색 한 번의 시간 한도(초)', value(20))),
-    stale_days: zodCheck(z.number().int().min(1), doc('겹침 검색에 걸린 쪽의 마지막 확인이 이 날수보다 오래면 묶음 단계가 고침 후보를 만든다', value(365))),
-  },
+  issues: fromKeys('issues', ISSUES, {
+    enabled: bool,
+    scope: z.enum(['feature', 'all']),
+    link_from_task: bool,
+    project: z.string().regex(/^[\w.-]+\/[1-9]\d*$/, 'issues.project 는 <owner>/<번호> 꼴이다'),
+  }),
+  distribute: fromKeys('distribute', DISTRIBUTE, {
+    enabled: bool,
+    instances: z.array(z.string().min(1)).refine((ids) => new Set(ids).size === ids.length, 'distribute.instances 에 같은 id 가 두 번 있다'),
+  }),
+  knowledge: fromKeys('knowledge', KNOWLEDGE, {
+    repo: z.string().trim().min(1, 'knowledge.repo 는 비지 않은 문자열이다'),
+    layers: z.array(z.string().trim().min(1)).min(1).refine((names) => new Set(names).size === names.length, 'knowledge.layers 에 같은 층이 두 번 있다'),
+    search: z.array(z.string().min(1)).min(1),
+    search_timeout_sec: wholeSec,
+    stale_days: z.number().int().min(1),
+  }),
   // 키마다 짝 키(host, commands)에 통과하는 값을 채워 core/remote.ts 의 remoteSettings 로 판정한다. 둘이 함께 있는지는 짝 규칙이 본다
   remote: Object.fromEntries(
     REMOTE_KEYS.map((key) => [

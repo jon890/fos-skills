@@ -132,8 +132,10 @@ import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { ConfigError, HOOKS_KEYS, loadConfig, section } from './config.ts'
+import { loadConfig } from './config.ts'
 import { RETIRED_DRAFT_CI_EVENTS } from '../core/config.ts'
+import { positiveNumber } from '../core/config-keys.ts'
+import { configError, readKeys } from '../core/config-zone.ts'
 import { inside, isFile, real } from './fs.ts'
 import { mainCheckout } from './git.ts'
 import { ghBin } from './gh.ts'
@@ -252,23 +254,18 @@ function handlerEnv(event: string, repo: string, root: string, checkout: string)
 }
 
 function timeoutSec(event: string, repo: string, root: string): number {
-  const hooks = section<{ timeouts?: unknown }>(loadConfig(repo, { file: join(root, NAMES.config) }), 'hooks', HOOKS_KEYS)
-  const timeouts = hooks.timeouts
+  // 표(core/config-keys.ts 의 HOOKS)는 객체인지만 본다. 모르는 이벤트와 이 이벤트의 값은 여기서 판정한다(표 밖 판정)
+  const { timeouts } = readKeys(loadConfig(repo, { file: join(root, NAMES.config) }), 'hooks', ['timeouts'])
   if (timeouts === undefined) return EVENTS[event].timeoutSec
-  if (typeof timeouts !== 'object' || timeouts === null || Array.isArray(timeouts)) {
-    throw new ConfigError('설정 파일의 hooks.timeouts 는 이벤트 이름에서 초로 가는 객체여야 한다')
-  }
-  const table = timeouts as Record<string, unknown>
-  const unknown = Object.keys(table)
+  const unknown = Object.keys(timeouts)
     .filter((key) => !Object.hasOwn(EVENTS, key) && !RETIRED_DRAFT_CI_EVENTS.includes(key))
     .sort()
-  if (unknown.length > 0) throw new ConfigError(`설정 파일의 hooks.timeouts 에 모르는 이벤트가 있다: ${unknown.join(', ')}`)
-  const value = table[event]
+  if (unknown.length > 0) throw configError(`hooks.timeouts.${unknown[0]}`, '모르는 이벤트다', timeouts[unknown[0]])
+  const value = timeouts[event]
   if (value === undefined) return EVENTS[event].timeoutSec
-  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
-    throw new ConfigError(`설정 파일의 hooks.timeouts.${event} 는 양수(초)여야 한다`)
-  }
-  return value
+  const judged = positiveNumber(value)
+  if (!judged.ok) throw configError(`hooks.timeouts.${event}`, '양수(초)여야 한다', value)
+  return judged.value
 }
 
 // 이벤트의 시간 제한(초). fire 가 쓰는 값과 같고, config.json 의 hooks.timeouts 가 틀리면 같은 ConfigError 다

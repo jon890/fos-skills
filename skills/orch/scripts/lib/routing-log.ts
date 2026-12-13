@@ -24,7 +24,9 @@ import { readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'n
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { loadConfig, ROUTING_KEYS, section } from './config.ts'
+import { loadConfig } from './config.ts'
+import { readKeys } from '../core/config-zone.ts'
+import type { Config } from '../core/config.ts'
 import { context, isReport, payload, readyOf } from './completion.ts'
 import { finishStarted } from './finish-marks.ts'
 import { acquireLock, releaseLock } from './events.ts'
@@ -184,24 +186,20 @@ export type ReviewSource = { author: string; kind: 'table' | 'badges'; pattern?:
 const BADGE = /!\[(P[0-3]) Badge\]/
 const CLEAN = "Didn't find any major issues"
 
-// 설정의 출처 목록. 옛 키는 맨 앞의 표 출처다. 꼴이 틀리면 던져 첫 리뷰만 null 이 된다
-export function reviewSources(settings: Json): ReviewSource[] {
+// 설정의 출처 목록. 옛 키는 맨 앞의 표 출처다. 꼴이 틀리면 ConfigError 를 던져 첫 리뷰만 null 이 된다.
+// review_sources 의 꼴은 키 정의 표(core/config-keys.ts 의 ROUTING)가 판정한다
+export function reviewSources(settings: Config['routing']): ReviewSource[] {
+  const read = readKeys({ routing: settings }, 'routing', ['review_author', 'review_pattern', 'size_pattern', 'review_sources'])
   const sources: ReviewSource[] = []
-  if (settings.review_author) sources.push({ author: String(settings.review_author), kind: 'table',
-    ...(settings.review_pattern ? { pattern: String(settings.review_pattern) } : {}), ...(settings.size_pattern ? { size_pattern: String(settings.size_pattern) } : {}) })
-  const listed = settings.review_sources ?? []
-  if (!Array.isArray(listed)) throw new Error('routing.review_sources 는 목록이다')
-  for (const item of listed) {
-    if (!object(item) || typeof item.author !== 'string' || !item.author || !['table', 'badges', undefined].includes(item.kind) ||
-      ['pattern', 'size_pattern', 'clean_pattern'].some(key => item[key] !== undefined && typeof item[key] !== 'string')) throw new Error('routing.review_sources 항목 형식 오류')
-    sources.push({ ...item, kind: item.kind ?? 'table' } as ReviewSource)
-  }
+  if (read.review_author) sources.push({ author: String(read.review_author), kind: 'table',
+    ...(read.review_pattern ? { pattern: String(read.review_pattern) } : {}), ...(read.size_pattern ? { size_pattern: String(read.size_pattern) } : {}) })
+  for (const item of read.review_sources ?? []) sources.push({ ...item, kind: item.kind ?? 'table' })
   return sources
 }
 
 type Reviews = { first_reviews: FirstReview[]; size_grade: string | null; rounds: ReviewRound[] | null }
 function reviews(repo: string, target: { host: string; slug: string }, pr: number): Reviews {
-  const sources = reviewSources(section<Json>(loadConfig(repo), 'routing', ROUTING_KEYS))
+  const sources = reviewSources(loadConfig(repo).routing)
   if (!sources.length) return { first_reviews: [], size_grade: null, rounds: null }
   const endpoint = `repos/${target.slug}`
   const issue = pages(repo, target.host, `${endpoint}/issues/${pr}/comments?per_page=100`)

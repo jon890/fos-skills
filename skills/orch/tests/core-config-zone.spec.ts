@@ -10,16 +10,25 @@ import {
   listOfNonEmptyStrings,
   listOfTrimmedStrings,
   nonNegativeInt,
+  nonEmptyStringList,
   nonNegativeNumber,
+  objectOf,
   optional,
+  orAbsent,
+  positiveInt,
+  reviewSourceList,
   PIPELINE,
   positiveNumber,
   regexpSourceList,
   stallTicksForm,
+  stringItems,
+  text,
+  trimmedText,
+  trueOnly,
   valued,
 } from '../scripts/core/config-keys.ts'
 import type { Form } from '../scripts/core/config-keys.ts'
-import { ConfigError, PIPELINE_KEYS } from '../scripts/core/config.ts'
+import { ConfigError, DISTRIBUTE_KEYS, FEEDBACK_KEYS, HOOKS_KEYS, ISSUES_KEYS, KNOWLEDGE_KEYS, PIPELINE_KEYS, PLUGIN_KEYS, REVIEW_KEYS, ROUTING_KEYS, WORKER_KEYS } from '../scripts/core/config.ts'
 import { configError, readFrom, readKeys } from '../scripts/core/config-zone.ts'
 
 const accepted = <T>(form: Form<T>, raw: unknown) => form(raw).ok
@@ -101,9 +110,31 @@ test('메시지 꼴은 경로, 이유, 적힌 값의 JSON 순이다', () => {
   assert.equal(configError('pipeline.tick_sec', '양수여야 한다', -1).message, '설정 파일의 pipeline.tick_sec 는 양수여야 한다: -1')
 })
 
-test('pipeline 의 아는 키 목록은 표의 키와 그 순서다', () => {
+test('옮긴 절의 아는 키 목록은 표의 키와 그 순서다', () => {
+  const lists: Record<string, readonly string[]> = { hooks: HOOKS_KEYS, pipeline: PIPELINE_KEYS, plugin: PLUGIN_KEYS, review: REVIEW_KEYS, feedback: FEEDBACK_KEYS, routing: ROUTING_KEYS, worker: WORKER_KEYS, issues: ISSUES_KEYS, distribute: DISTRIBUTE_KEYS, knowledge: KNOWLEDGE_KEYS }
+  assert.deepEqual(Object.keys(CONFIG_KEYS), Object.keys(lists))
+  for (const [section, table] of Object.entries(CONFIG_KEYS)) assert.deepEqual(lists[section], Object.keys(table), section)
   assert.deepEqual(PIPELINE_KEYS, Object.keys(PIPELINE))
-  assert.deepEqual(Object.keys(CONFIG_KEYS), ['pipeline'])
+})
+
+test('작은 절의 값 꼴은 읽는 쪽이 지금 받는 값과 거절하는 값을 따른다', () => {
+  // 너그러운 읽기: 틀린 값은 설정 오류가 아니라 없음(undefined)이고 fill 이 기본값을 채운다
+  assert.deepEqual(orAbsent(positiveInt)(0), { ok: true, value: undefined })
+  assert.deepEqual(orAbsent(positiveInt)(5), { ok: true, value: 5 })
+  for (const raw of [1.5, '20', -1, null]) assert.ok(!accepted(positiveInt, raw), `positiveInt ${String(raw)}`)
+  assert.deepEqual(trimmedText(' repo '), { ok: true, value: 'repo' })
+  assert.ok(!accepted(trimmedText, '  '))
+  assert.ok(accepted(nonEmptyStringList, ['rg']))
+  for (const raw of [[], [''], 'rg']) assert.ok(!accepted(nonEmptyStringList, raw))
+  assert.deepEqual(stringItems(['a', 1, 'b']), { ok: true, value: ['a', 'b'] })
+  assert.deepEqual(stringItems('a'), { ok: true, value: [] })
+  assert.deepEqual(trueOnly('true'), { ok: true, value: false })
+  assert.deepEqual(trueOnly(true), { ok: true, value: true })
+  assert.ok(accepted(text('x'), ''))
+  assert.deepEqual(text('bash 명령 문자열이어야 한다')(3), { ok: false, reason: 'bash 명령 문자열이어야 한다' })
+  for (const raw of [null, [], 'x']) assert.ok(!accepted(objectOf('객체'), raw))
+  assert.ok(accepted(reviewSourceList, [{ author: 'bot', kind: 'badges' }]))
+  for (const raw of [{}, [{ kind: 'badges' }], [{ author: 'a', kind: 'x' }], [{ author: 'a', pattern: 1 }]]) assert.ok(!accepted(reviewSourceList, raw), JSON.stringify(raw))
 })
 
 test('표와 타입 구역은 zod 와 검사표를 불러오지 않는다', () => {
