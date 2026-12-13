@@ -14,13 +14,15 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { Worker } from 'node:worker_threads'
 import { readModelPrices } from '../lib/model-prices.ts'
 import { mainCheckout } from '../lib/git.ts'
 import { createCoordinatorReader } from '../lib/coordinator-tokens.ts'
 import { launchLimits } from '../lib/launch-limits.ts'
 import { createSessionFileReader } from '../lib/session-files.ts'
 import { createPrTitleReader } from '../lib/dashboard-pr-titles.ts'
-import { candidatesJson, diagnosisJson, limitStateReader, overviewJson, PERIODS, reposJson, snapshot, taskLogJson, tasksJson, type Context, type Period } from '../lib/dashboard-data.ts'
+import { candidatesJson, diagnosisJson, limitStateReader, overviewJson, PERIODS, reposJson, snapshot, taskLogJson, tasksJson, tasksReading, type Context, type Period } from '../lib/dashboard-data.ts'
+import type { TaskTokenRequest, TaskTokenResult } from './task-tokens.ts'
 
 const USAGE = 'orch dashboard [--port N]'
 const PAGE = fileURLToPath(new URL('./page.html', import.meta.url))
@@ -28,8 +30,16 @@ const PAGE = fileURLToPath(new URL('./page.html', import.meta.url))
 const LIMIT_TTL_MS = 5 * 60_000
 const SNAPSHOT_TTL_MS = 30_000
 const API_PATHS = new Set(['/api/repos', '/api/overview', '/api/candidates', '/api/tasks', '/api/tasks/log', '/api/diagnosis'])
-// 첫 화면 요청에서 코디네이터 세션을 처음 훑을 때 요청 하나가 넘기지 않을 시간(design 「실패와 일관성」)
-const READ_BUDGET_MS = 10_000
+const DIAGNOSIS_READ_BUDGET_MS = 5_000
+
+type DashboardSnapshot = {
+  id: number
+  readAt: number
+  ctx: Context
+  data: ReturnType<typeof snapshot>
+  tokensStarted: boolean
+  tokenError?: Error
+}
 
 function send(res: ServerResponse, status: number, body: string, type = 'application/json; charset=utf-8'): void {
   res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
@@ -57,9 +67,31 @@ function main(): Promise<number> | number {
   const memo = new Map<string, { at: number; value: unknown }>()
   const page = readFileSync(PAGE, 'utf8')
   let limits: { at: number; read: NonNullable<Context['limits']> } | null = null
-  let cached: { readAt: number; ctx: Context; data: ReturnType<typeof snapshot> } | null = null
+  let cached: DashboardSnapshot | null = null
+  let snapshotId = 0
+  let tokenWorker: Worker | undefined
 
-  const handle = async (req: IncomingMessage, res: ServerResponse) => {
+  function startTaskTokens(current: DashboardSnapshot): void {
+    if (current.tokensStarted) return
+    current.tokensStarted = true
+    if (!tokenWorker) {
+      const worker = new Worker(new URL('./task-tokens.ts', import.meta.url))
+      tokenWorker = worker
+      worker.on('message', ({ id, active, coordinatorTurns }: TaskTokenResult) => {
+        if (cached?.id !== id) return
+        cached.data.setActiveRecords(active)
+        for (const [repo, turns] of coordinatorTurns) cached.ctx.coordinatorTurns!.set(repo, turns)
+      })
+      worker.on('error', error => {
+        if (cached?.tokensStarted) cached.tokenError = error
+        tokenWorker = undefined
+      })
+    }
+    const { now, home, prices, coordinatorTurns } = current.ctx
+    tokenWorker.postMessage({ id: current.id, data: current.data.data, now, home, prices, coordinatorTurns: coordinatorTurns! } satisfies TaskTokenRequest)
+  }
+
+  const handle = (req: IncomingMessage, res: ServerResponse) => {
     if (!allowedHost(req.headers.host, port)) return send(res, 403, JSON.stringify({ error: 'Host 머리가 이 맥 주소가 아니다' }))
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, JSON.stringify({ error: 'GET 과 HEAD 만 받는다' }))
     const url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`)
@@ -76,21 +108,26 @@ function main(): Promise<number> | number {
         const ctx: Context = { now, prices: readModelPrices(), home, coordinator, memo, readSessionFile,
           coordinatorTurns: new Map(), limits: limits.read }
         const data = snapshot(ctx)
-        cached = { readAt: Date.now(), ctx, data }
+        cached = { id: ++snapshotId, readAt: Date.now(), ctx, data, tokensStarted: false }
       }
       const { readAt, ctx, data: s } = cached
-      const deadline = Date.now() + READ_BUDGET_MS / 2
       let body: unknown
       if (url.pathname === '/api/repos') body = reposJson(s)
       else if (url.pathname === '/api/overview') body = overviewJson(s, ctx, repo, period)
       else if (url.pathname === '/api/candidates') body = candidatesJson(s, ctx, url.searchParams.get('row'))
       else if (url.pathname === '/api/tasks') {
-        const groups = tasksJson(s, ctx, repo, period, now + READ_BUDGET_MS / 2)
-        if (req.method === 'GET') await readPrTitles(groups, now + READ_BUDGET_MS)
+        if (cached.tokenError) throw cached.tokenError
+        const groups = tasksJson(s, ctx, repo, period, 0)
+        if (req.method === 'GET') {
+          const reading = tasksReading(groups)
+          if (reading) startTaskTokens(cached)
+          const readingTitles = readPrTitles(groups)
+          if (reading || readingTitles) res.setHeader('x-orch-tasks-reading', '1')
+        }
         body = groups
       }
       else if (url.pathname === '/api/tasks/log') body = taskLogJson(s, url.searchParams.get('repo') ?? '', url.searchParams.get('key') ?? '')
-      else if (url.pathname === '/api/diagnosis') body = diagnosisJson(s, ctx, repo, period, deadline)
+      else if (url.pathname === '/api/diagnosis') body = diagnosisJson(s, ctx, repo, period, Date.now() + DIAGNOSIS_READ_BUDGET_MS)
       else return send(res, 404, JSON.stringify({ error: '없는 경로' }))
       if (body === null) return send(res, 404, JSON.stringify({ error: '기록 없음' }))
       res.setHeader('x-orch-read-at', new Date(readAt).toISOString())
