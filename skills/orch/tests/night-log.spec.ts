@@ -166,10 +166,10 @@ describe('기록 꼴과 add', () => {
 describe('아침 처리', () => {
   beforeEach(() => { process.env.ORCH_DIR = join(repo, '.orch') })
 
-  test('기록 셋을 요약 카드 하나에 날짜 순 절로 묶고, 물을 것마다 카드를 올린 뒤 기록 셋을 모두 휴지통으로 옮긴다', () => {
+  test('요약 카드에서 건수와 날짜별 기록을 담은 HTML을 열고, 질문 카드와 기록 정리도 마친다', () => {
     const files = [
       writeRecord('2026-12-11', { decided: ['23:40 셋째 날 결정'], ask: ['02:30 셋째 날 질문'] }),
-      writeRecord('2026-12-09', { handled: ['01:12 첫날 알림'], ask: ['03:00 첫날 질문 하나', '04:00 첫날 질문 둘'] }),
+      writeRecord('2026-12-09', { handled: ['01:12 PR 머지 완료', '01:13 승인 대기 막힘', '01:14 <script>alert(1)</script> & 기록'], ask: ['03:00 첫날 질문 하나', '04:00 첫날 질문 둘'] }),
       writeRecord('2026-12-10', { decided: ['22:00 둘째 날 결정'] }),
     ]
     const lines = runMorning(MORNING)
@@ -180,12 +180,17 @@ describe('아침 처리', () => {
     assert.equal(summaries[0].kind, 'spec')
     assert.equal(summaries[0].then, '읽음 표시만 한다')
     const body = readFileSync(summaries[0].preview!.path, 'utf8')
-    const order = ['## 2026-12-09', '## 2026-12-10', '## 2026-12-11'].map((h) => body.indexOf(h))
+    const order = ['2026-12-09', '2026-12-10', '2026-12-11'].map((date) => body.indexOf(`<summary>${date}</summary>`))
     assert.ok(order.every((i, n) => i >= 0 && (n === 0 || i > order[n - 1])), body)
-    assert.match(summaries[0].preview!.path, /\.orch\/previews\/night-log-2026-12-12\/summary-[0-9a-f]{12}\.md$/)
+    assert.match(summaries[0].preview!.path, /\.orch\/previews\/night-log-2026-12-12\/summary-[0-9a-f]{12}\.html$/)
+    assert.match(body, /<p class="lead">머지 완료 기록 1건, 막힘 기록 1건, 아침에 물을 것 3건<\/p>/)
+    assert.ok(body.indexOf('class="lead"') < order[0])
+    assert.ok(body.includes('&lt;script&gt;alert(1)&lt;/script&gt; &amp; 기록'))
+    assert.ok(!body.includes('<script>alert(1)</script>'))
     const asks = cards.filter((c) => c.id.startsWith('night-ask-'))
     assert.equal(asks.length, 3)
     assert.ok(asks.every((c) => c.then === '고른 답으로 미뤄 둔 일을 이어 간다' && c.run === 'R'))
+    assert.ok(asks.every((c) => c.preview?.path.endsWith('.md')))
     assert.equal(lines.filter((l) => l.startsWith('NIGHT-REPORT ')).length, 1)
     assert.equal(lines.filter((l) => l.startsWith('NIGHT-ASK ')).length, 3)
     assert.deepEqual(lines.filter((l) => l.startsWith('NIGHT-DONE ')).map((l) => l.split(' ')[1]), ['2026-12-09', '2026-12-10', '2026-12-11'])
@@ -193,6 +198,23 @@ describe('아침 처리', () => {
     assert.deepEqual(readdirSync(trash).sort(), ['2026-12-09.md', '2026-12-10.md', '2026-12-11.md'])
     assert.deepEqual(readProgress(repo).records, {})
     assert.deepEqual(runMorning(MORNING), ['NIGHT-NONE'])
+  })
+
+  test('HTML 미리보기를 쓸 수 없으면 카드에 이유를 남기고 마크다운 요약과 질문 처리를 마친다', () => {
+    const date = '2026-12-11'
+    writeRecord(date, { handled: ['01:00 머지 완료'], ask: ['02:00 아침 질문'] })
+    const card = summaryCardId([date])
+    const html = join(repo, '.orch', 'previews', 'night-log-2026-12-12', `summary-${card.slice('night-summary-'.length)}.html`)
+    mkdirSync(html, { recursive: true })
+
+    const lines = runMorning(MORNING)
+    const summary = approvals().entries.find((entry) => entry.id === card)!
+    assert.match(summary.then, /HTML 보고서를 만들지 못했다.*HTML 미리보기를 읽지 못했다/)
+    assert.match(summary.preview!.path, /\.md$/)
+    assert.match(readFileSync(summary.preview!.path, 'utf8'), /HTML 보고서를 만들지 못했다/)
+    assert.ok(lines.includes(`NIGHT-REPORT ${summary.preview!.path}`))
+    assert.ok(lines.some((line) => line.startsWith('NIGHT-ASK ')))
+    assert.ok(lines.some((line) => line.startsWith(`NIGHT-DONE ${date} `)))
   })
 
   test('카드를 올린 뒤 진행 표시를 쓰기 전에 끊겨도 다시 돌리면 같은 카드와 요약 보고가 두 번 생기지 않고 남은 항목부터 이어 간다', () => {

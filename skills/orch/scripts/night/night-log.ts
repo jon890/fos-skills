@@ -26,7 +26,7 @@
 //   NIGHT-ADDED <날짜> <절> <경로>
 //   NIGHT-OK <날짜>                         check 가 읽은 기록
 //   NIGHT-BROKEN <경로> <이유>              꼴이 깨졌거나 읽지 못한 기록. 옮기지 않는다
-//   NIGHT-REPORT <미리보기 경로>            다음 줄부터 두 칸 들여 쓴 요약 본문. 코디네이터가 채팅에서 요약해 보고한다
+//   NIGHT-REPORT <미리보기 경로>            코디네이터가 보고서를 연다. 다음 줄부터 두 칸 들여 쓴 요약 본문도 낸다
 //   NIGHT-REPORTED <날짜>                   요약을 이미 보낸 기록
 //   NIGHT-ASK <카드 id> <글>                새로 올린 질문 카드. 코디네이터가 결정 블록으로 묻는다
 //   NIGHT-ASKED <카드 id>                   이미 올린 질문 카드
@@ -50,6 +50,7 @@ import {
 } from '../lib/night-log.ts'
 import { pathOf } from '../lib/paths.ts'
 import { cleanupTrashDir, moveToTrash } from '../lib/spec.ts'
+import { writeSummaryReport } from './summary-report.ts'
 
 const USAGE = [
   '사용법: orch night add --section decided|handled|ask --text <한 줄>',
@@ -130,7 +131,7 @@ function writePreview(file: string, body: string): void {
   if (!existsSync(file)) writeAtomic(file, body)
 }
 
-function addCard(repo: string, id: string, title: string, preview: string, run: string, then: string): void {
+function addCard(repo: string, id: string, title: string, preview: string, run: string, then: string): string {
   const sha = previewSha(preview)
   if (!sha) throw new Error(`미리보기 파일을 읽지 못했다: ${preview}`)
   const input: AddInput = {
@@ -139,6 +140,21 @@ function addCard(repo: string, id: string, title: string, preview: string, run: 
   }
   const added = updateApprovals(repo, (file, now) => { const result = applyAdd(file, input, now); return { file: result.file, result } }, { recoverBroken: true })
   if ('error' in added) throw new Error(`카드를 올리지 못했다: ${id}`)
+  return added.entry.preview?.path ?? preview
+}
+
+function summaryPreview(base: string, records: NightRecord[], body: string): { path: string; then: string } {
+  const html = `${base}.html`
+  try {
+    if (!existsSync(html)) writeSummaryReport(html, records)
+    if (!previewSha(html)) throw new Error('HTML 미리보기를 읽지 못했다')
+    return { path: html, then: SUMMARY_THEN }
+  } catch (error) {
+    const reason = `HTML 보고서를 만들지 못했다 (${String((error as Error).message).replace(/\s+/g, ' ')}).`
+    const path = `${base}.md`
+    writePreview(path, body.replace('\n\n', `\n\n${reason}\n\n`))
+    return { path, then: `${SUMMARY_THEN}. ${reason}` }
+  }
 }
 
 export function morning(repo: string, opts: MorningOptions): number {
@@ -191,14 +207,14 @@ function nightStep(repo: string, opts: MorningOptions, now: Date, out: (line: st
       }
       const records = batch.dates.map((d) => byDate.get(d)!)
       const body = summaryBody(records)
-      const preview = join(previews, `summary-${batch.card.slice('night-summary-'.length)}.md`)
-      writePreview(preview, body)
-      addCard(repo, batch.card, `밤사이 기록 요약 ${batch.dates.join(', ')}`, preview, opts.run, SUMMARY_THEN)
+      const base = join(previews, `summary-${batch.card.slice('night-summary-'.length)}`)
+      const preview = summaryPreview(base, records, body)
+      const cardPreview = addCard(repo, batch.card, `밤사이 기록 요약 ${batch.dates.join(', ')}`, preview.path, opts.run, preview.then)
       opts.afterCard?.(batch.card)
       for (const date of batch.dates) progress.records[date] = { summary: batch.card, asks: progress.records[date]?.asks ?? {} }
       progress.pendingSummary = null
       io.write(progress)
-      out(`NIGHT-REPORT ${preview}`)
+      out(`NIGHT-REPORT ${cardPreview}`)
       for (const line of body.split('\n')) out(line ? `  ${line}` : '')
     }
     for (const date of reportedBefore) out(`NIGHT-REPORTED ${date}`)
