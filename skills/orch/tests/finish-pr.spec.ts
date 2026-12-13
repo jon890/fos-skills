@@ -65,12 +65,22 @@ say(1, 'done ' + args.join(' '))
 process.exit(Number(process.env.FAKE_EXIT_TASK_CLI || '0'))
 `
 // orca orchestration worker-list, task-list, worker-show. 상태의 orca 칸(workers, tasks, dispatches, fails)으로 답한다.
-// worker-show 는 dispatches 에 {dispatch id: 상태} 로 적은 것만 안다. 없는 dispatch 는 조회 실패다
+// worker-show 는 dispatches 에 {dispatch id: 상태} 로 적은 것만 안다. 없는 dispatch 는 조회 실패다. projections 에 적은 dispatch 는 projection 도 낸다.
+// worker-list --run 은 runId 가 적힌 행이면 그 Run 의 행만 낸다. worker-stop 은 그 dispatch 를 멈춘 상태(failed, stopped)로 바꾼다
 const FAKE_ORCA = `${LOG}fs.appendFileSync(process.env.FAKE_LOG, 'orca ' + args.join(' ') + '\\n')
-const orca = JSON.parse(fs.readFileSync(process.env.FAKE_STATE, 'utf8')).orca || {}
+const whole = JSON.parse(fs.readFileSync(process.env.FAKE_STATE, 'utf8'))
+const orca = whole.orca || {}
 if (orca.fails) process.exit(1)
-if (args.includes('worker-list')) {
-  const workers = orca.workers || []
+if (args.includes('worker-stop')) {
+  const id = args[args.indexOf('--dispatch') + 1]
+  for (const row of orca.workers || []) if (row.dispatchId === id) Object.assign(row, { dispatchStatus: 'failed', workerState: 'stopped' })
+  if (orca.dispatches && id in orca.dispatches) orca.dispatches[id] = 'failed'
+  fs.writeFileSync(process.env.FAKE_STATE, JSON.stringify(whole))
+  say(1, JSON.stringify({ ok: true, result: { dispatch: { id, status: 'failed' } } }))
+}
+else if (args.includes('worker-list')) {
+  const run = args.includes('--run') ? args[args.indexOf('--run') + 1] : null
+  const workers = (orca.workers || []).filter(row => run === null || row.runId === undefined || row.runId === run)
   const calls = fs.readFileSync(process.env.FAKE_LOG, 'utf8').split('\\n').filter(line => line.startsWith('orca orchestration worker-list')).length
   if (orca.finishesOnSecondList && calls >= 2) workers[0].dispatchStatus = 'completed'
   say(1, JSON.stringify({ ok: true, result: { workers, scope: { source: 'all' } } }))
@@ -86,7 +96,8 @@ else if (args.includes('worker-show')) {
   const id = args[args.indexOf('--dispatch') + 1]
   const status = (orca.dispatches || {})[id]
   if (status === undefined) { say(1, JSON.stringify({ ok: false, error: { code: 'dispatch_not_found', message: 'Dispatch ' + id + ' was not found.' } })); process.exit(1) }
-  say(1, JSON.stringify({ ok: true, result: { dispatch: { id, status } } }))
+  const projection = (orca.projections || {})[id]
+  say(1, JSON.stringify({ ok: true, result: { dispatch: { id, status }, ...(projection ? { projection } : {}) } }))
 }
 else process.exit(3)
 `
@@ -444,7 +455,8 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
     assert.equal(existsSync(join(c.specs, 'spec-x.md')), true)
     assert.equal(existsSync(join(c.specs, 'spec-y.md')), true)
     has(r.stdout, '지시서 유지')
-    assert.deepEqual(starting(c.calls(), 'orca '), [])
+    // 지울 지시서가 없으면 살아 있는 지시서 목록을 읽지 않는다. 머지 알림이 그 워크트리의 worker 를 찾으려고 읽는 Run 목록만 있다
+    assert.deepEqual(starting(c.calls(), 'orca ').filter((line) => !line.startsWith('orca orchestration run-list ')), [])
   })
 
   test('중간 PR 이어도 orch 루트의 그 PR 충돌 후속 지시서는 옛 이름까지 지우고 다른 PR 의 것은 남긴다', async (t) => {
@@ -1611,6 +1623,39 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
     has(again.stdout, '보드 task-x 는 마지막 PR 인지 판정하지 못했거나 끝나지 않은 단계가 남아 done 으로 바꾸지 않고 PR 77 를 merged-pr 에 적었다')
   })
 
+  test('업무 번호 규칙이 없는 저장소에서 PR 번호를 적지 않은 단계 하나짜리 항목은 그 단계를 끝내고 done 으로 바꾼다', async (t) => {
+    const c = setup(t)
+    const bin = board(c, [{ id: 'task-x', status: 'doing', pr: 77, branch: 'feat/x', details: [{ text: '1. 로그인 고침 PR', done: false }] }])
+    const r = await c.finish([...bin], { FAKE_STEPS: JSON.stringify([{ number: 1, done: false, text: '1. 로그인 고침 PR' }]) })
+    assert.equal(r.code, 0, both(r))
+    const calls = c.calls()
+    const step = calls.findIndex((line) => line.startsWith('board step task-x 1 '))
+    assert.ok(step >= 0, calls.join('\n'))
+    assert.ok(step < calls.findIndex((line) => line.startsWith('board set task-x done')), calls.join('\n'))
+    has(r.stdout, '보드 task-x done')
+    lacks(r.stdout, 'BOARD-UNMATCHED')
+  })
+
+  test('PR 번호를 적지 않은 단계가 둘 이상 남으면 어느 단계인지 알 수 없어 단계도 항목도 그대로 둔다', async (t) => {
+    const c = setup(t)
+    const steps = [{ number: 1, done: false, text: '1. 로그인 고침 PR' }, { number: 2, done: false, text: '2. 배포 확인' }]
+    const bin = board(c, [{ id: 'task-x', status: 'doing', pr: 77, branch: 'feat/x', details: steps.map(({ text, done }) => ({ text, done })) }])
+    const r = await c.finish([...bin], { FAKE_STEPS: JSON.stringify(steps) })
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(starting(c.calls(), 'board step task-x'), [])
+    assert.equal(starting(c.calls(), 'board set task-x done').length, 0, c.calls().join('\n'))
+  })
+
+  test('PR 번호를 적은 단계가 이미 끝났으면 번호 없는 남은 수동 단계를 이 PR 의 단계로 보지 않고 그대로 둔다', async (t) => {
+    const c = setup(t)
+    const steps = [{ number: 1, done: true, text: '1. PR #77' }, { number: 2, done: false, text: '2. 배포 후 수동 확인' }]
+    const bin = board(c, [{ id: 'task-x', status: 'doing', pr: 77, branch: 'feat/x', details: steps.map(({ text, done }) => ({ text, done })) }])
+    const r = await c.finish([...bin], { FAKE_STEPS: JSON.stringify(steps) })
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(starting(c.calls(), 'board step task-x'), [])
+    assert.equal(starting(c.calls(), 'board set task-x done').length, 0, c.calls().join('\n'))
+  })
+
   test('단계가 없는 옛 항목은 판정하지 못한 PR 하나로 done 이 되지 않는다', async (t) => {
     const c = setup(t)
     const bin = board(c, [{ id: 'task-x', status: 'doing', branch: 'feat/x', details: [] }])
@@ -1879,6 +1924,44 @@ describe('finish-pr 머지 알림', { concurrency: 4 }, () => {
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(starting(c.calls(), 'send-to-worker '), [])
     lacks(r.stdout, 'notify:')
+  })
+
+  // 코디네이터가 없는 옛 Run 에서 띄운 worker 다. 완료 보고가 닿지 않아 dispatch 가 살아 있는 채 입력을 기다린다(PR #1094)
+  const stuck = (c: Ctx, activity: string) => {
+    const row = (id: string, path: string) => ({ dispatchId: id, runId: 'run_old', dispatchStatus: 'dispatched', workerState: 'ready', resource: { worktreeId: `repo::${path}` } })
+    c.state.orca = {
+      runs: [{ id: 'run_1' }, { id: 'run_old' }],
+      workers: [row('ctx_w', c.wt), row('ctx_other', join(c.tmp, 'other-wt'))],
+      dispatches: { ctx_w: 'dispatched', ctx_other: 'dispatched' },
+      projections: { ctx_w: { stage: { activity } }, ctx_other: { stage: { activity: 'done' } } },
+    }
+  }
+
+  test('다른 Run 에서 입력 대기로 남은 이 PR 의 worker 는 머지를 알리고, 시간 안에 끝나지 않으면 멈춘 뒤 정리한다', async (t) => {
+    const c = setup(t)
+    stuck(c, 'done')
+    const r = await c.finish(['--run', 'run_1', '--complete', '--worker-done-timeout', '0.001'])
+    assert.equal(r.code, 0, both(r))
+    const calls = c.calls()
+    has(starting(calls, 'send-to-worker ').join('\n'), '--dispatch ctx_w', calls.join('\n'))
+    has(starting(calls, 'send-to-worker ').join('\n'), '--run run_old', calls.join('\n'))
+    const stop = calls.findIndex((line) => line.startsWith('orca orchestration worker-stop --dispatch ctx_w'))
+    assert.ok(stop >= 0, calls.join('\n'))
+    // 멈춤이 정리보다 먼저다. 다른 워크트리의 worker 는 건드리지 않는다
+    assert.ok(stop < calls.findIndex((line) => line.startsWith('sweep ')), calls.join('\n'))
+    lacks(calls.join('\n'), 'ctx_other')
+    has(r.stdout, 'notify: worker 멈춤: ctx_w')
+    has(r.stdout, 'notify: worker 끝남: ctx_w (failed)')
+  })
+
+  test('머지를 알린 뒤 시간이 지나도 작업 중인 worker 는 멈추지 않고 남았다고 알린다', async (t) => {
+    const c = setup(t)
+    stuck(c, 'working')
+    const r = await c.finish(['--run', 'run_1', '--complete', '--worker-done-timeout', '0.001'])
+    assert.equal(r.code, 0, both(r))
+    has(starting(c.calls(), 'send-to-worker ').join('\n'), '--dispatch ctx_w', c.calls().join('\n'))
+    assert.deepEqual(starting(c.calls(), 'orca orchestration worker-stop'), [])
+    has(r.stdout, 'notify: worker 남음: ctx_w 가 아직 살아 있다')
   })
 })
 
