@@ -79,6 +79,7 @@ export class MemoryGitHub implements GitHub {
   private readonly failures = new Map<MemoryMethod, MemoryFailure[]>()
   private readonly changes = new Map<string, (state: MemoryState) => void>()
   private readonly counts = new Map<MemoryMethod, number>()
+  private readonly everyCall: ((method: MemoryMethod, args: unknown[]) => void)[] = []
 
   constructor(state: Partial<MemoryState> = {}) {
     this.state = { ...emptyMemoryState(), ...state }
@@ -96,13 +97,33 @@ export class MemoryGitHub implements GitHub {
     return this
   }
 
-  // 호출을 기록하고 꾸민 실패가 있으면 gh() 와 같게 뒤처리한 실패 값을 돌려준다
-  private enter(method: MemoryMethod, args: unknown[], call: Invocation, host: string): GhFailure | null {
+  // 모든 호출 직전에 부른다. 조회할 때마다 줄어드는 대기처럼 호출 수에 따라 바뀌는 상태를 꾸민다(onCall 의 일반형)
+  onEveryCall(change: (method: MemoryMethod, args: unknown[]) => void): this {
+    this.everyCall.push(change)
+    return this
+  }
+
+  // 봇 리뷰 GraphQL 한 쪽. 저장한 노드를 쪽 크기로 잘라 준다. 테스트 도우미가 다른 쪽 나누기를 흉내 낼 때 덮어쓴다
+  protected reviewPage(n: number | string, request: ReviewPageRequest): Record<string, unknown> | undefined {
+    const stored = this.state.reviews[String(n)]
+    return stored ? reviewPage(stored, request) : undefined
+  }
+
+  // 호출을 기록하고 꾸민 실패가 있으면 gh() 와 같게 뒤처리한 실패 값을 돌려준다.
+  // viaGh 가 false 면 gh() 를 거치지 않는 호출(스레드 명령)이라 틱 오프라인, 연결 기록, 재시도 예외를 건너뛴다
+  private enter(method: MemoryMethod, args: unknown[], call: Invocation, host: string, viaGh = true): GhFailure | null {
     this.calls.push({ method, args })
     const count = (this.counts.get(method) ?? 0) + 1
     this.counts.set(method, count)
     this.changes.get(`${method}#${count}`)?.(this.state)
+    for (const change of this.everyCall) change(method, args)
     const command = `gh ${call.args.join(' ')}`
+    if (!viaGh) {
+      const failure = this.failures.get(method)?.shift()
+      if (!failure) return null
+      const { code, stdout, stderr, timedOut } = failedResult(failure)
+      return { kind: timedOut ? 'timeout' : 'exit', code, stdout, stderr, command }
+    }
     if (ghTickOffline()) return { kind: 'skipped', code: 1, stdout: '', stderr: GH_TICK_SKIPPED, command }
     const failure = this.failures.get(method)?.shift()
     const result = failure ? failedResult(failure) : { code: 0, stdout: '', stderr: '', timedOut: false }
@@ -165,12 +186,20 @@ export class MemoryGitHub implements GitHub {
     reviews: (ref, n, head, read) => readReviewPages((request) => {
       const failure = this.enter('pulls.reviews', [ref, n, head, request], ghArgv.reviewPage(ref, n, request, read), ref.host)
       if (failure) return undefined
-      const stored = this.state.reviews[String(n)]
-      return stored ? reviewPage(stored, request) : undefined
+      return this.reviewPage(n, request)
     }, head),
     unresolvedThreads: async (ref, pr, command) => {
-      const call = { args: ['bash', '-c', command], opts: {} }
-      return this.answer('pulls.unresolvedThreads', [ref, pr, command], call, ref.host, () => this.state.threads[String(pr.number)])
+      // gh 구현처럼 스레드 명령의 한도 오류는 늘 GhRateLimit 으로 던지고 stderr 는 그대로 흘린다
+      const args = [ref, pr, command]
+      const failure = this.enter('pulls.unresolvedThreads', args, { args: ['bash', '-c', command], opts: {} }, ref.host, false)
+      if (failure) {
+        throwOnGhRateLimit({ code: failure.code, stdout: failure.stdout, stderr: failure.stderr, timedOut: failure.kind === 'timeout' }, ref.host, 'graphql')
+        if (failure.stderr) process.stderr.write(failure.stderr)
+        return { ok: false, failure: { ...failure, command: `bash -c ${command}` } }
+      }
+      const value = this.state.threads[String(pr.number)]
+      if (value !== undefined) return { ok: true, value }
+      return { ok: false, failure: { kind: 'exit', code: 1, stdout: '', stderr: '', command: `bash -c ${command}` } }
     },
     updateBranch: (ref, n, expectedHead) => this.answer('pulls.updateBranch', [ref, n, expectedHead], ghArgv.updateBranch(ref, n, expectedHead), ref.host ?? 'github.com', () => {
       const pr = this.pr(n)

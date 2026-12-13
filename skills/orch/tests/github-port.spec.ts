@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { GhRateLimit, withGhRetryableErrors } from '../scripts/lib/github/gh-call.ts'
 import { ghPort } from '../scripts/lib/github/gh-port.ts'
 import { MemoryGitHub } from '../scripts/lib/github/memory.ts'
 import { failureText, github, renderShape, withGitHub } from '../scripts/lib/github/port.ts'
@@ -49,5 +50,27 @@ describe('옛 글', () => {
       '{"title":"t","author":"octo","isDraft":true}')
     assert.equal(renderShape('.', { state: 'OPEN' }), '{"state":"OPEN"}')
     assert.throws(() => renderShape('.a.b', {}), /알 수 없는 PR 필드 꼴/)
+  })
+})
+
+describe('미해결 스레드 명령의 실패', () => {
+  const ref = { host: 'github.com', slug: 'o/r' }
+  const pr = { number: '7', branch: 'feat' }
+  const limited = 'gh: API rate limit already exceeded'
+
+  test('재시도 모드에서 한도 오류면 gh 구현과 메모리 모델 모두 GhRateLimit 을 던진다', async () => {
+    await assert.rejects(withGhRetryableErrors(() => ghPort.pulls.unresolvedThreads(ref, pr, `echo "${limited}" >&2; exit 1`)), GhRateLimit)
+    const memory = new MemoryGitHub().failNext('pulls.unresolvedThreads', { kind: 'exit', stderr: `${limited}\n` })
+    await assert.rejects(withGhRetryableErrors(() => memory.pulls.unresolvedThreads(ref, pr, 'echo 0')), GhRateLimit)
+  })
+
+  test('한도가 아닌 실패는 두 구현 모두 bash -c 명령 이름의 exit 실패다', async () => {
+    const command = 'echo "gh: Resource not accessible (HTTP 403)" >&2; exit 1'
+    const memory = new MemoryGitHub().failNext('pulls.unresolvedThreads', { kind: 'exit', stderr: 'gh: Resource not accessible (HTTP 403)\n' })
+    for (const got of [await ghPort.pulls.unresolvedThreads(ref, pr, command), await memory.pulls.unresolvedThreads(ref, pr, command)]) {
+      assert.equal(got.ok, false)
+      assert.equal(!got.ok && got.failure.kind, 'exit')
+      assert.equal(!got.ok && got.failure.command, `bash -c ${command}`)
+    }
   })
 })

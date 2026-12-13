@@ -2,7 +2,7 @@
 // 가짜 gh 가 PR 본문과 바뀐 파일(REST pulls/<n>/files)을 흉내 낸다(tests/fixtures/merge-queue-fakes.ts).
 
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from './fixtures/merge-queue-fakes.ts'
 import type { Done } from './fixtures/merge-queue-fakes.ts'
 
-const GATE_RUNNER = fileURLToPath(new URL('./fixtures/queue-gate-run.ts', import.meta.url))
+const GATE_RUNNER = fileURLToPath(new URL('./fixtures/gate-memory-run.ts', import.meta.url))
 const QUEUE_RUNNER = fileURLToPath(new URL('./fixtures/merge-queue-run.ts', import.meta.url))
 const HEAD = 'a'.repeat(40)
 const OLD = 'b'.repeat(40)
@@ -42,6 +42,8 @@ function setup(t: TestContext, config: Json | null = RULES): Ctx {
     NOTICE_LOG: join(tmp, 'notices.jsonl'),
     FAKE_STATE: stateFile,
     FAKE_LOG: join(tmp, 'log.txt'),
+    FAKE_GH_CALLS: join(tmp, 'gh-calls.txt'),
+    FAKE_PORT_CALLS: join(tmp, 'port-calls.txt'),
     FAKE_REMOTE_HEAD: HEAD,
     MERGE_QUEUE_FAKE_GIT: '1',
     MERGE_QUEUE_SLEEP_SCALE: '0',
@@ -74,9 +76,21 @@ function pr(over: Json = {}): Json {
   }
 }
 
-function gate(c: Ctx, state: Json): Promise<Done> {
+// 머지 전 검사를 메모리 모델로 돌린다. 가짜 gh 실행 파일은 한 번도 불리지 않아야 한다
+async function gate(c: Ctx, state: Json): Promise<Done> {
   c.writeState(state)
-  return spawnDone([process.execPath, GATE_RUNNER, '--repo', c.tmp, '--threads-cmd', 'echo 0', '1'], { env: c.env })
+  const r = await spawnDone([process.execPath, GATE_RUNNER, '--repo', c.tmp, '--threads-cmd', 'echo 0', '1'], { env: c.env })
+  assert.equal(readIf(c.env.FAKE_GH_CALLS!), '', `머지 전 검사가 gh 실행 파일을 띄웠다:\n${both(r)}`)
+  return r
+}
+
+function readIf(file: string): string {
+  return existsSync(file) ? readFileSync(file, 'utf8') : ''
+}
+
+// 메모리 모델이 받은 호출의 메서드 이름 차례
+function methods(c: Ctx): string[] {
+  return readIf(c.env.FAKE_PORT_CALLS!).split('\n').filter(Boolean).map((line) => line.split('\t')[0])
 }
 
 function queue(c: Ctx, state: Json): Promise<Done> {
@@ -103,7 +117,7 @@ describe('통합 테스트 기록 머지 전 검사', { skip: !HAS_TOOLS && 'jq 
     const r = await gate(c, { '1': pr({ body: '' }) })
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(verdict(r), ['GATE-OK 1'])
-    assert.match(readFileSync(c.env.FAKE_LOG!, 'utf8'), /\/files\?/)
+    assert.ok(methods(c).includes('pulls.files'), `바뀐 파일 목록을 읽지 않았다: ${methods(c)}`)
   })
 
   test('바뀐 모듈마다 head 기록이 있으면 gate 가 통과하고 머지 큐가 머지한다', async (t) => {

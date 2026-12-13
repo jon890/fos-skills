@@ -13,7 +13,8 @@ import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from './fixture
 
 const runner = fileURLToPath(new URL('./fixtures/merge-queue-run.ts', import.meta.url))
 const cli = fileURLToPath(new URL('../scripts/queue/merge_queue.ts', import.meta.url))
-const gate = fileURLToPath(new URL('../scripts/queue/gate.ts', import.meta.url))
+// 머지 전 검사는 메모리 모델로 돈다. 머지 큐는 PR2 까지 가짜 gh 를 쓴다
+const gate = fileURLToPath(new URL('./fixtures/gate-memory-run.ts', import.meta.url))
 const wrapper = fileURLToPath(new URL('../scripts/queue/merge-with-finish.ts', import.meta.url))
 const migration = (version: number, module = 'app') => ({ module, version: [version], label: `V${version}`, path: `${module}/V${version}__x.sql` })
 const item = (pr: number, version: number) => ({ pr, readyAt: new Date(pr).toISOString(), migrations: [migration(version)] })
@@ -124,8 +125,10 @@ test('base 최고 이하인 번호는 머지하지 않고 gate 에도 새 번호
     assert.match(result.stdout, /worker 에게 알리지 않는다\(Run 모름\)/)
     assert.doesNotMatch(c.log(), /^pr merge /m)
   }
-  const result = await spawnDone([process.execPath, gate, ...c.args.filter((arg) => !['--no-sweep', '--keep-branch'].includes(arg)), '1'], { env: c.env })
+  const ghCalls = join(c.dir, 'gh-calls.txt')
+  const result = await spawnDone([process.execPath, gate, ...c.args.filter((arg) => !['--no-sweep', '--keep-branch'].includes(arg)), '1'], { env: { ...c.env, FAKE_GH_CALLS: ghCalls } })
   assert.equal(result.code, 1, result.stdout + result.stderr)
+  assert.equal(existsSync(ghCalls) ? readFileSync(ghCalls, 'utf8') : '', '', '머지 전 검사가 gh 실행 파일을 띄웠다')
   assert.match(result.stdout, /--again/)
 })
 

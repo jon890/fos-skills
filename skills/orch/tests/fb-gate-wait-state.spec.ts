@@ -6,63 +6,55 @@ import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { copyRepo, git, gitEnv } from '../../../modules/testkit/git.ts'
 import { tempDir } from '../../../modules/testkit/temp.ts'
-import { FAKE_GH, HAS_TOOLS, spawnDone, writeNodeBin } from './fixtures/merge-queue-fakes.ts'
+import { HAS_TOOLS, spawnDone } from './fixtures/merge-queue-fakes.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/queue/gate.ts', import.meta.url))
+// 머지 전 검사를 메모리 모델로 돌린다. git 은 임시 저장소의 실제 git 이다
+const RUNNER = fileURLToPath(new URL('./fixtures/gate-memory-run.ts', import.meta.url))
 const MERGE = 'b'.repeat(40)
 const PASSED = [{ name: 'Tests', status: 'COMPLETED', conclusion: 'SUCCESS', completedAt: '2020-01-01T00:00:00Z' }]
 const RUNNING = [{ name: 'Tests', status: 'IN_PROGRESS' }]
 const PR_STATE = 'state,headRefOid,headRefName,baseRefName,mergeable,mergeCommit'
-const GH = FAKE_GH.replace('const jq =', `
-const fields = args[args.indexOf('--json') + 1]
-const checks = fields === 'statusCheckRollup,headRefOid'
-if (checks && state.transition) {
-  if (--state.transition.after === 0) {
-    Object.assign(state['1'], state.transition.pr)
-    delete state.transition
-  }
-  save()
-}
-if (state.error && (state.error.at === fields || args.includes(state.error.at))) {
-  const error = state.error
-  if (error.once) { delete state.error; save() }
-  fs.writeSync(2, error.stderr + '\\n')
-  process.exit(1)
-}
-if (args.includes('rate_limit')) {
-  say(JSON.stringify({resources: state.resources}))
-  process.exit(0)
-}
-const jq =`)
+
+type Call = { method: string; args: unknown[] }
 
 function setup(t: TestContext) {
   const tmp = tempDir('gate-wait-state-', t)
   const { dir } = copyRepo(join(tmp, 'work'))
   const head = git(dir, ['rev-parse', 'HEAD'])
-  const log = join(tmp, 'gh.log')
+  const portLog = join(tmp, 'port-calls.txt')
+  const ghLog = join(tmp, 'gh-calls.txt')
   const state = join(tmp, 'state.json')
-  const env = gitEnv({ ...process.env, PATH: `${tmp}:${process.env.PATH}`, ORCH_DIR: undefined,
-    GH: writeNodeBin(tmp, 'gh', GH), FAKE_STATE: state, FAKE_LOG: log, MERGE_QUEUE_SLEEP_SCALE: '0' })
+  const env = gitEnv({ ...process.env, ORCH_DIR: undefined, FAKE_STATE: state, FAKE_PORT_CALLS: portLog, FAKE_GH_CALLS: ghLog,
+    GATE_REAL_GIT: '1', MERGE_QUEUE_SLEEP_SCALE: '0' })
   async function gate(fixture: Record<string, unknown>, flags: string[] = ['--wait'], threadsCmd = 'echo 0') {
-    writeFileSync(log, '')
+    writeFileSync(portLog, '')
+    writeFileSync(ghLog, '')
     writeFileSync(state, JSON.stringify({ ...fixture, '1': {
       state: 'OPEN', headRefOid: head, headRefName: 'feat', baseRefName: 'main', mergeable: 'MERGEABLE',
       isCrossRepository: false, url: 'https://github.com/test/repo/pull/1',
       statusCheckRollup: RUNNING, ...fixture['1'] as object,
     } }))
-    const result = await spawnDone([process.execPath, SCRIPT, '1', '--repo', dir, '--required', 'Tests', '--threads-cmd', threadsCmd, ...flags], { env })
-    return { ...result, calls: readFileSync(log, 'utf8') }
+    const result = await spawnDone([process.execPath, RUNNER, '1', '--repo', dir, '--required', 'Tests', '--threads-cmd', threadsCmd, ...flags], { env })
+    assert.equal(readFileSync(ghLog, 'utf8'), '', `머지 전 검사가 gh 실행 파일을 띄웠다:\n${result.stdout}${result.stderr}`)
+    const calls: Call[] = readFileSync(portLog, 'utf8').split('\n').filter(Boolean).map((line) => {
+      const [method, args] = line.split('\t')
+      return { method, args: JSON.parse(args) as unknown[] }
+    })
+    return { ...result, calls }
   }
   return { dir, gate }
 }
+
+const called = (calls: Call[], method: string) => calls.some((call) => call.method === method)
+const views = (calls: Call[], fields: string) => calls.filter((call) => call.method === 'pulls.view' && call.args[1] === fields).length
 
 test('CI 를 기다리는 중 머지되면 남은 머지 전 조건을 읽지 않는다', { skip: !HAS_TOOLS }, async (t) => {
   const { gate } = setup(t)
   const result = await gate({ transition: { after: 4, pr: { state: 'MERGED', mergeable: 'UNKNOWN', mergeCommit: { oid: MERGE }, statusCheckRollup: PASSED } } })
   assert.equal(result.code, 0, result.stderr)
   assert.equal(result.stdout, `GATE-MERGED ${MERGE}\n`)
-  assert.match(result.calls, /--json statusCheckRollup,headRefOid/)
-  assert.doesNotMatch(result.calls, /--json mergeable --jq|--json body --jq/)
+  assert.ok(called(result.calls, 'checks.rollup'), 'CI 상태를 읽지 않았다')
+  assert.equal(views(result.calls, 'mergeable') + views(result.calls, 'body'), 0, '머지된 뒤 남은 조건(충돌 여부, 본문)을 읽었다')
 })
 
 test('기다릴 때 기준 브랜치 합치기만 따라가고 새 작업 커밋은 실패로 알린다', { skip: !HAS_TOOLS }, async (t) => {
@@ -103,7 +95,7 @@ test('충돌이면 CI 조회 전에 충돌 파일을 알린다', { skip: !HAS_TO
   const result = await gate({ '1': { mergeable: 'CONFLICTING', headRefOid: head } })
   assert.equal(result.code, 1, result.stderr)
   assert.match(result.stdout, /^GATE-FAIL 1\n  .*충돌 파일: conflicting\.txt$/m)
-  assert.doesNotMatch(result.calls, /statusCheckRollup/)
+  assert.ok(!called(result.calls, 'checks.rollup'), '충돌인데 CI 상태를 읽었다')
 })
 
 test('PR 상태를 읽는 중 연결이 끊기면 재실행 안내와 종료 코드 3을 낸다', { skip: !HAS_TOOLS }, async (t) => {
@@ -131,7 +123,7 @@ test('대기 중 연결이 돌아오면 검사를 끝내고 장애가 계속되�
   const offline = await gate({ error }, ['--wait', '--max-wait', '15', '--poll-min-sec', '10', '--poll-max-sec', '10'])
   assert.equal(offline.code, 3, offline.stdout + offline.stderr)
   assert.match(offline.stdout, /^GATE-PENDING 1\n  GitHub 에 연결하지 못했다/m)
-  assert.equal(offline.calls.split('\n').filter((line) => line.includes(PR_STATE)).length, 2)
+  assert.equal(views(offline.calls, PR_STATE), 2)
 })
 
 for (const [label, stderr] of [
@@ -180,7 +172,7 @@ test('리뷰 스레드와 REST 의 한도 오류를 일반 조회 실패와 구�
     stderr: 'gh: secondary rate limit (HTTP 403)\nRetry-After: 120' } }, [])
   assert.equal(rest.code, 3, rest.stdout + rest.stderr)
   assert.match(rest.stdout, /^GATE-PENDING 1\n  .*초기화 시각/m)
-  assert.doesNotMatch(rest.calls, /rate_limit$/m)
+  assert.ok(!called(rest.calls, 'checks.rateLimitReset'), '초기화 시각이 오류에 있는데 한도 조회를 했다')
 
   const denied = await gate(passed, [], 'echo "gh: Resource not accessible (HTTP 403)" >&2; exit 1')
   assert.equal(denied.code, 1, denied.stdout + denied.stderr)
