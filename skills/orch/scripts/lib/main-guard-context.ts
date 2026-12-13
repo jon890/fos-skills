@@ -56,7 +56,7 @@ export async function withLoopCaller<T>(repo: string, run: string | null, action
 }
 
 // 성공한 우회의 자식 프로세스만 같은 저장소의 기록과 알림을 재사용한다.
-const RECEIPT_ENV = 'ORCH_MAIN_GUARD_RECEIPT'
+export const RECEIPT_ENV = 'ORCH_MAIN_GUARD_RECEIPT'
 const TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
   'queue merge': ['queue run', 'queue finish'],
   'queue run': ['cleanup sweep'],
