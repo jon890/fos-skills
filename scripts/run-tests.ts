@@ -32,6 +32,10 @@
 //   끝난 뒤에 재면 방금 끝난 테스트 부하가 섞여 시작할 때 잰다. 이 실행기는 orch 를 import 하지 않는다.
 //   RUN_TESTS_NO_RECORD=1 이면 기록하지 않는다. orch 가 없거나 실패해도 테스트 결과와 종료 코드는 그대로다
 //
+// Node 컴파일 캐시:
+//   NODE_COMPILE_CACHE 가 없으면 node 단계에 `<실행 폴더>/node_modules/.cache/node-compile-cache` 를 준다(ADR-011).
+//   checkout 마다 따로 두어 워크트리와 함께 지워지게 한다. 시작할 때 항목 수가 COMPILE_CACHE_MAX_ENTRIES 를 넘으면 폴더를 비운다.
+//
 // tsc:
 //   node 는 타입을 지우기만 해서 잘못된 속성 접근이 실행 때까지 드러나지 않는다. 저장소에 package.json 과
 //   node_modules 를 두지 않으므로(docs/code-architecture.md 「저장소 실행 규칙」 의 「의존」) TypeScript 는 저장소 밖
@@ -118,6 +122,9 @@ const SUMMARY = "summary.txt";
 export const REMOTE_LOG_LINES = 400;
 const PID_FILE = "runner.pid";
 const REPORTER = fileURLToPath(new URL("./run-tests-reporter.ts", import.meta.url));
+// Node 컴파일 캐시 항목 수의 상한. 항목은 하나에 평균 10KB 쯤이라 상한까지 차도 200MB 안이다.
+// 같은 checkout 에서 테스트 30개를 다시 돌릴 때마다 임시 폴더 스크립트의 항목이 554개 늘었다(2026-12-13 실측).
+export const COMPILE_CACHE_MAX_ENTRIES = 20000;
 
 // 띄운 단계들. 신호나 예외로 끝날 때 그룹을 모두 정리한다.
 const running = new Set<ChildProcess>();
@@ -262,6 +269,50 @@ function cacheHome() {
   return process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
 }
 
+// Node 컴파일 캐시는 checkout 마다 그 안의 node_modules/.cache 에 둔다.
+// Node 는 항목 이름을 "파일의 절대 경로" 로 만들고(src/compile_cache.cc 의 GetCacheKey) 항목을 지우지 않는다.
+// 머신에 한 폴더를 두면 워크트리 경로마다, 테스트가 임시 폴더에 만든 스크립트마다 항목이 끝없이 쌓인다.
+// checkout 안에 두면 워크트리를 지울 때 함께 지워진다. NODE_COMPILE_CACHE 를 받았으면 그 값을 그대로 쓴다.
+export function compileCacheDir(cwd: string) {
+  return join(cwd, "node_modules", ".cache", "node-compile-cache");
+}
+
+export function compileCacheEnv(cwd: string, env: Record<string, string | undefined>): Record<string, string> {
+  return env.NODE_COMPILE_CACHE ? {} : { NODE_COMPILE_CACHE: compileCacheDir(cwd) };
+}
+
+// 오래 사는 checkout(주 checkout)에서는 테스트가 임시 폴더에 만든 스크립트의 항목이 실행마다 는다.
+// 항목 수가 상한을 넘으면 캐시 폴더를 통째로 비운다. 다음 실행 한 번이 캐시를 다시 만든다.
+// Node 는 읽기만 한 항목의 수정 시각을 바꾸지 않아 오래된 항목만 골라 지우는 기준을 만들 수 없다.
+export function countCompileCacheEntries(dir: string): number {
+  let count = 0;
+  let tags: string[];
+  try {
+    tags = readdirSync(dir);
+  } catch {
+    return 0;
+  }
+  for (const tag of tags) {
+    try {
+      count += readdirSync(join(dir, tag)).length;
+    } catch {
+      // 폴더가 아닌 것은 세지 않는다.
+    }
+  }
+  return count;
+}
+
+export function shouldResetCompileCache(entries: number, max = COMPILE_CACHE_MAX_ENTRIES) {
+  return entries > max;
+}
+
+export function trimCompileCache(dir: string, max = COMPILE_CACHE_MAX_ENTRIES): { entries: number; reset: boolean } {
+  const entries = countCompileCacheEntries(dir);
+  const reset = shouldResetCompileCache(entries, max);
+  if (reset) rmSync(dir, { recursive: true, force: true });
+  return { entries, reset };
+}
+
 function boardSnapshot(file: string): string | undefined {
   try {
     const { mtimeNs } = statSync(file, { bigint: true });
@@ -358,12 +409,9 @@ async function nodePhase(r: Runner, files: string[], concurrency: number, testHo
     "--test-reporter-destination=stderr",
     ...files,
   ];
-  const env = testEnv(childEnv({
-    HOME: testHome,
-    USERPROFILE: testHome,
-    RUN_TESTS_FILES: JSON.stringify(files),
-    ...(process.env.NODE_COMPILE_CACHE ? {} : { NODE_COMPILE_CACHE: join(cacheHome(), "fos-skills", "node-compile-cache") }),
-  }));
+  const cacheEnv = compileCacheEnv(r.cwd, process.env);
+  if (cacheEnv.NODE_COMPILE_CACHE) trimCompileCache(cacheEnv.NODE_COMPILE_CACHE);
+  const env = testEnv(childEnv({ HOME: testHome, USERPROFILE: testHome, RUN_TESTS_FILES: JSON.stringify(files), ...cacheEnv }));
   const child = spawn(process.execPath, args, { cwd: r.cwd, detached: true, stdio: ["ignore", "pipe", fd], env });
   r.running.add(child);
   const reported = new Set<string>();
