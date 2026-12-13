@@ -28,9 +28,16 @@ import { parseVisibility } from './private-words.ts'
 export { FAILED_CONCLUSIONS, FAILED_STATES, cancelledOnly, ciState, currentChecks, failedCheck, requiredCiState } from '../core/checks.ts'
 export type { CiCheck, CiState } from '../core/checks.ts'
 
-type GhOptions = { host?: string; cwd?: string; timeoutMs?: number; killSignal?: NodeJS.Signals; cache?: boolean; repoFromCwd?: boolean } & Pick<BudgetOptions, 'cacheKey' | 'ttlSeconds' | 'refresh' | 'prHistory'>
+export type GhOptions = { host?: string; cwd?: string; timeoutMs?: number; killSignal?: NodeJS.Signals; cache?: boolean; repoFromCwd?: boolean } & Pick<BudgetOptions, 'cacheKey' | 'ttlSeconds' | 'refresh' | 'prHistory'>
 const contexts = new Map<string, { root: string; origin: string; expires: number }>()
 const retryableErrors = new AsyncLocalStorage<boolean>()
+// gh() 에 넘긴 인자와 옵션을 차례로 받는 함수. 고정 입력 기록이 옮기기 전과 뒤의 호출 차례를 비교하려고 쓴다. 운영 경로에는 없다
+export type GhCallRecord = { args: string[]; opts: GhOptions }
+const traces = new AsyncLocalStorage<(call: GhCallRecord) => void>()
+
+export function withGhTrace<T>(record: (call: GhCallRecord) => void, action: () => T): T {
+  return traces.run(record, action)
+}
 
 export class GhOffline extends Error {}
 
@@ -97,6 +104,7 @@ export function remoteHost(origin: string): string | undefined {
 }
 
 export function gh(args: string[], opts: GhOptions = {}): RunResult {
+  traces.getStore()?.({ args: [...args], opts: { ...opts } })
   if (opts.cache !== false && !opts.refresh && !opts.cacheKey && !opts.ttlSeconds) {
     const selection = openPrSelection(args)
     if (selection && readTtl(args) > 0) {

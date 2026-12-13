@@ -78,7 +78,8 @@ node skills/orch/tests/fixtures/golden-run.ts skills/orch/tests/golden/gate
 |---|---|
 | `skills/orch/scripts/lib/gh.ts` | 수정 (withGhTrace) |
 | `skills/orch/tests/fixtures/golden-inproc.ts` | 신규 |
-| `skills/orch/tests/fixtures/golden-run.ts` | 수정 (같은 프로세스 갈래, 머지 전 검사 사례) |
+| `skills/orch/tests/fixtures/golden-run.ts` | 수정 (같은 프로세스 갈래) |
+| `skills/orch/tests/fixtures/golden-gate-cases.ts` | 신규 |
 | `skills/orch/tests/golden/gate/*/input.json` | 신규/수정 |
 | `skills/orch/tests/golden/gate/*/result.json` | 신규/수정 |
 | `skills/orch/tests/golden.spec.ts` | 수정 (설명 줄) |

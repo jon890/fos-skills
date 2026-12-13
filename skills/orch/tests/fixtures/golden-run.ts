@@ -3,13 +3,17 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { delimiter, dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { fakeBin, type FakeRule } from './fake-bin.ts'
+import { fakeBin } from './fake-bin.ts'
 import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
 import { FAKE_GH, FAKE_GIT } from './merge-queue-fakes.ts'
+import type { GoldenRule } from './golden-inproc.ts'
+import { gateCases } from './golden-gate-cases.ts'
 
-export type Input = { script: string; args: string[]; files: Record<string, string>; rules: Record<string, FakeRule[]>; queue?: Record<string, unknown> }
+// inproc 이면 명령을 golden-inproc.ts 로 같은 프로세스에서 부르고 rules 를 함수 응답으로 준다. 결과에 gh() 호출 차례(ghCalls)가 붙는다.
+// env 는 실행 환경에 더할 값이다
+export type Input = { script: string; args: string[]; files: Record<string, string>; rules: Record<string, GoldenRule[]>; queue?: Record<string, unknown>; inproc?: true; env?: Record<string, string> }
 // 기록 묶음. dir 아래 <사례>/input.json 과 result.json 을 둔다. calls 에 적은 가짜 명령은 받은 인자를 호출 순서대로 결과에 담는다
 export type GoldenSet = { dir: string; cases: () => Record<string, Input>; calls?: string[] }
 const here = dirname(fileURLToPath(import.meta.url))
@@ -76,7 +80,7 @@ function cases(): Record<string, Input> {
   const applied = structuredClone(found['cleanup/merged-worktree'])
   applied.args.push('--apply')
   found['cleanup/merged-worktree-apply'] = applied
-  return found
+  return { ...found, ...gateCases() }
 }
 
 function filesAt(root: string): Record<string, string> {
@@ -101,11 +105,13 @@ function callsOf(file: string): string[][] {
   return readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => (JSON.parse(line) as { argv: string[] }).argv)
 }
 
+// selected 는 사례 이름이나 기록 폴더 경로(그 아래 사례만 돈다)다
 export function runGolden(record = false, selected?: string, set: GoldenSet = { dir: golden, cases }): void {
   const inputs = record ? set.cases() : Object.fromEntries(Object.keys(set.cases()).map((name) => [name, JSON.parse(readFileSync(join(set.dir, name, 'input.json'), 'utf8')) as Input]))
-  if (selected) assert.ok(Object.hasOwn(inputs, selected), `알 수 없는 고정 입력: ${selected}`)
+  const prefix = selected && existsSync(selected) ? `${relative(set.dir, realpathSync(selected))}/` : null
+  if (selected && !prefix) assert.ok(Object.hasOwn(inputs, selected), `알 수 없는 고정 입력: ${selected}`)
   for (const [name, input] of Object.entries(inputs)) {
-    if (selected && name !== selected) continue
+    if (prefix ? !name.startsWith(prefix) : selected && name !== selected) continue
     const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'orch-golden-')))
     const expand = (text: string) => text.replaceAll('<TMP>', tmp)
     const normalize = (text: string) => text.replaceAll(tmp, '<TMP>')
@@ -118,7 +124,7 @@ export function runGolden(record = false, selected?: string, set: GoldenSet = { 
         mkdirSync(dirname(join(tmp, file)), { recursive: true })
         writeFileSync(join(tmp, file), expand(text))
       }
-      for (const [command, rules] of Object.entries(input.rules)) fakeBin(bin, command, JSON.parse(expand(JSON.stringify(rules))))
+      if (!input.inproc) for (const [command, rules] of Object.entries(input.rules)) fakeBin(bin, command, JSON.parse(expand(JSON.stringify(rules))))
       const noop = join(tmp, 'noop.ts')
       writeFileSync(noop, '')
       // 머신 정책은 HOME 이 아니라 OS 사용자 홈에서 읽는다. 경로를 임시 홈으로 고정하지 않으면 정책 파일이 있는 맥에서만 gh 호출이 늘어난다
@@ -130,12 +136,20 @@ export function runGolden(record = false, selected?: string, set: GoldenSet = { 
         writeFileSync(join(tmp, 'queue.json'), json(input.queue))
         Object.assign(env, { FAKE_STATE: join(tmp, 'queue.json'), FAKE_LOG: join(tmp, 'calls.log'), FAKE_REMOTE_HEAD: 'abc', MERGE_QUEUE_SLEEP_SCALE: '0' })
       }
-      const done = spawnSync(process.execPath, [join(scripts, input.script), ...input.args.map(expand)], { env, cwd: tmp, encoding: 'utf8', timeout: 30_000 })
+      Object.assign(env, JSON.parse(expand(JSON.stringify(input.env ?? {}))))
+      const trace = join(tmp, 'gh-trace.json')
+      if (input.inproc) {
+        writeFileSync(join(tmp, 'rules.json'), expand(JSON.stringify(input.rules)))
+        Object.assign(env, { GOLDEN_RULES: join(tmp, 'rules.json'), GOLDEN_GH_TRACE: trace })
+      }
+      const argv = input.inproc ? [join(here, 'golden-inproc.ts'), join(scripts, input.script)] : [join(scripts, input.script)]
+      const done = spawnSync(process.execPath, [...argv, ...input.args.map(expand)], { env, cwd: tmp, encoding: 'utf8', timeout: 30_000 })
       assert.ifError(done.error)
       const states = filesAt(join(tmp, 'repo', '.orch'))
       if (input.queue) states['queue.json'] = readFileSync(join(tmp, 'queue.json'), 'utf8')
       const calls = set.calls ? { calls: Object.fromEntries(set.calls.map((command) => [command, callsOf(join(bin, `${command}.calls.jsonl`))])) } : {}
-      const normalized = normalize(JSON.stringify({ stdout: done.stdout, stderr: done.stderr, code: done.status, states, ...calls }))
+      const ghCalls = input.inproc ? { ghCalls: existsSync(trace) ? JSON.parse(readFileSync(trace, 'utf8')) : null } : {}
+      const normalized = normalize(JSON.stringify({ stdout: done.stdout, stderr: done.stderr, code: done.status, states, ...calls, ...ghCalls }))
         .replace(new RegExp(`(?<![0-9])${done.pid}(?![0-9])`, 'g'), '<PID>')
       const result = JSON.parse(normalized)
       const dest = join(set.dir, name)
@@ -148,4 +162,8 @@ export function runGolden(record = false, selected?: string, set: GoldenSet = { 
     } finally { rmSync(tmp, { recursive: true, force: true }) }
   }
 }
-if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) runGolden(process.argv.includes('--record'), process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : undefined)
+if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
+  const at = process.argv.indexOf('--case')
+  const positional = process.argv.slice(2).find((arg, i, all) => !arg.startsWith('--') && all[i - 1] !== '--case')
+  runGolden(process.argv.includes('--record'), at >= 0 ? process.argv[at + 1] : positional)
+}

@@ -1,0 +1,156 @@
+{
+  "script": "queue/gate.ts",
+  "args": [
+    "1",
+    "--repo",
+    "<TMP>/repo",
+    "--threads-cmd",
+    "echo 0"
+  ],
+  "files": {
+    "repo/.git/HEAD": "ref: refs/heads/main\n"
+  },
+  "rules": {
+    "gh": [
+      {
+        "args": [
+          "--json",
+          "state,headRefOid,headRefName,baseRefName,mergeable,mergeCommit"
+        ],
+        "code": 1,
+        "stderr": "HTTP 502: Bad Gateway\n"
+      },
+      {
+        "args": [
+          "--json",
+          "state,headRefOid,headRefName,baseRefName,mergeable,mergeCommit"
+        ],
+        "stdout": "{\"state\":\"OPEN\",\"headRefOid\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"headRefName\":\"feat\",\"baseRefName\":\"main\",\"mergeable\":\"MERGEABLE\",\"mergeCommit\":null}\n"
+      },
+      {
+        "args": [
+          "--json",
+          "isCrossRepository"
+        ],
+        "stdout": "false\n"
+      },
+      {
+        "args": [
+          "--json",
+          "url"
+        ],
+        "stdout": "https://github.example/o/r/pull/1\n"
+      },
+      {
+        "args": [
+          "--json",
+          "title,author,isDraft"
+        ],
+        "stdout": "{\"title\":\"example\",\"author\":\"me\",\"isDraft\":false}\n"
+      },
+      {
+        "args": [
+          "--json",
+          "statusCheckRollup,headRefOid"
+        ],
+        "stdout": "{\"statusCheckRollup\":[{\"__typename\":\"CheckRun\",\"name\":\"Tests\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\",\"completedAt\":\"2026-01-01T00:00:00Z\",\"detailsUrl\":\"https://github.example/o/r/actions/runs/10/job/20\"}],\"headRefOid\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}\n"
+      },
+      {
+        "args": [
+          "--json",
+          "mergeable"
+        ],
+        "stdout": "MERGEABLE\n"
+      },
+      {
+        "args": [
+          "--json",
+          "body,headRefOid"
+        ],
+        "stdout": "{\"body\":\"## 검증\\n- 통과\\n\",\"headRefOid\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}\n"
+      },
+      {
+        "args": [
+          "--json",
+          "body"
+        ],
+        "stdout": "## 검증\n- 통과\n\n"
+      },
+      {
+        "args": [
+          "--json",
+          "createdAt"
+        ],
+        "stdout": "2026-01-01T00:00:00Z\n"
+      },
+      {
+        "args": [
+          "--json",
+          "files,headRefOid"
+        ],
+        "stdout": "{\"files\":[{\"path\":\"src/a.ts\",\"additions\":1,\"deletions\":0}],\"headRefOid\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}\n"
+      },
+      {
+        "args": [
+          "repos/o/r/pulls/1/files?per_page=100"
+        ],
+        "stdout": "{\"filename\":\"src/a.ts\",\"previous_filename\":null,\"status\":\"modified\"}\n"
+      },
+      {
+        "args": [
+          "repos/o/r/rules/branches/main"
+        ],
+        "stdout": "[\"Tests\"]\n"
+      },
+      {
+        "code": 1,
+        "stderr": "golden: 규칙에 없는 gh 호출\n"
+      }
+    ],
+    "git": [
+      {
+        "args": [
+          "--is-inside-work-tree"
+        ],
+        "stdout": "true\n"
+      },
+      {
+        "args": [
+          "--git-common-dir"
+        ],
+        "code": 128
+      },
+      {
+        "args": [
+          "remote",
+          "get-url",
+          "origin"
+        ],
+        "stdout": "https://github.example/o/r.git\n"
+      },
+      {
+        "args": [
+          "worktree",
+          "list"
+        ],
+        "stdout": "worktree <TMP>/repo\nHEAD abc\nbranch refs/heads/main\n\n"
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--verify"
+        ],
+        "stdout": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+      },
+      {
+        "code": 0
+      }
+    ]
+  },
+  "inproc": true,
+  "env": {
+    "MERGE_QUEUE_SLEEP_SCALE": "0",
+    "MERGE_QUEUE_GH_RETRIES": "2",
+    "MERGE_QUEUE_GH_RETRY_SECONDS": "0"
+  }
+}
