@@ -20,6 +20,7 @@
 // 그래서 이 파일 하나만 복사해 쓸 수 없다. 저장소에 복사해 둘 것은 플러그인 루트의 실행기 `bin/orch` 다.
 //
 // 자식 프로세스는 이 진입점의 작업 폴더를 그대로 물려받고, 표준 입출력과 종료 신호를 그대로 잇는다.
+// 읽는 쪽이 stdout 파이프를 닫아 EPIPE가 나면 출력을 멈추고 0으로 끝낸다.
 // 신호(SIGINT, SIGTERM, SIGHUP)를 받으면 자식에게 전하고 자식이 끝나기를 기다린다. 스크립트 자식의 환경에서는 ORCH_ENTRY_HOP 을 지운다.
 // 새 꼴은 ../scripts/lib/context.ts 가 빠진 문맥 인자(--repo, --run, --specs-dir, --loop-repo)를 채우고, 채운 출처를
 // 자식 환경 ORCH_CONTEXT(`run=run-current loop-repo=registered` 꼴)로 알린다. 스크립트는 lib/bundle.ts 의 orchContext() 로 읽는다.
@@ -44,6 +45,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const SELF = fileURLToPath(import.meta.url)
 const SKILL = resolve(dirname(SELF), '..')
 const OWN_SCRIPTS = join(SKILL, 'scripts')
+const STDOUT_PIPE = new URL('../scripts/lib/stdout-pipe.ts', import.meta.url).href
 // skills/orch 의 두 단계 위가 번들(플러그인 루트, 체크아웃 루트)이다
 const OWN_BUNDLE = resolve(SKILL, '..', '..')
 const USAGE = ['사용법: orch <묶음> <동작> [인자...]', '        orch.ts NAME [인자...]', '        orch.ts --path [NAME]', '        orch --help'].join('\n')
@@ -87,8 +89,8 @@ function workDir(): string {
   }
 }
 
-function run(file: string, args: string[], env: NodeJS.ProcessEnv): Promise<number> {
-  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', file, ...args], { stdio: 'inherit', env })
+function run(file: string, args: string[], env: NodeJS.ProcessEnv, nodeArgs = ['--import', STDOUT_PIPE]): Promise<number> {
+  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', ...nodeArgs, file, ...args], { stdio: 'inherit', env })
   const forward = (signal: NodeJS.Signals) => () => child.kill(signal)
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal, forward(signal))
   return new Promise((done) => {
@@ -102,7 +104,7 @@ function run(file: string, args: string[], env: NodeJS.ProcessEnv): Promise<numb
 
 // 다른 진입점에 인자를 그대로 넘긴다. 그 진입점은 다시 넘기지 않는다
 function hop(entry: string, argv: string[]): Promise<number> {
-  return run(entry, argv, { ...process.env, ORCH_ENTRY_HOP: '1' })
+  return run(entry, argv, { ...process.env, ORCH_ENTRY_HOP: '1' }, [])
 }
 
 // 설치본의 버전. 플러그인 매니페스트에서 읽고, 읽지 못하면 번들 폴더 이름을 쓴다
@@ -213,6 +215,7 @@ async function main(argv: string[]): Promise<number> {
   }
   const located = await locate(argv)
   if ('code' in located) return located.code
+  await import(STDOUT_PIPE)
   const dir = located.dir
   const commands = (await import(pathToFileURL(join(OWN_SCRIPTS, 'lib', 'commands.ts')).href)) as Commands
   const childEnv = { ...process.env }
