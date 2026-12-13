@@ -13,6 +13,8 @@ import { LAUNCHER_MARK } from '../scripts/lib/commands.ts'
 import { workerPathWithOrch } from './fixtures/worker-orch.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/worker/resume-worker.ts', import.meta.url))
+// 가짜 orca 를 새 프로세스 없이 평가하는 진입점. 가짜를 실제로 띄우는 경계는 runAsync 로 두 실행을 동시에 띄우는 잠금 테스트가 본다
+const INPROC = fileURLToPath(new URL('./fake-inproc-launch.ts', import.meta.url))
 
 // 확장자 없는 실행 파일은 타입 제거 대상이 아니라 타입 문법을 쓰지 않는다
 const FAKE_ORCA = `#!/usr/bin/env node
@@ -125,8 +127,8 @@ afterEach(() => rmSync(root, { recursive: true, force: true }))
 
 function run(args: string[] = ['--dispatch', 'ctx_old'], extra: Record<string, string> = {}) {
   rmSync(join(root, 'machine', 'worker-launch'), { recursive: true, force: true })
-  return spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, ...args], {
-    encoding: 'utf8', env: { ...process.env, ORCH_WORKER_CODEX_HOME: '', ORCA: join(bin, 'orca'), FAKE_STATE: stateFile, FAKE_LOG: logFile, FAKE_VIEW: view,
+  return spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', INPROC, SCRIPT, '--repo', repo, ...args], {
+    encoding: 'utf8', env: { ...process.env, ORCH_WORKER_CODEX_HOME: '', ORCA: join(bin, 'orca'), FAKE_INPROC_BINS: join(bin, 'orca'), FAKE_STATE: stateFile, FAKE_LOG: logFile, FAKE_VIEW: view,
       ORCH_MACHINE_DIR: join(root, 'machine'), ORCH_MACHINE_CONFIG: join(root, 'machine.json'), ORCH_CAPACITY_FORCE: 'open',
       CLAUDE_CONFIG_DIR: join(root, 'config'), ORCH_OUTPUT: '', ORCH_WORKER_PATH: workerPathWithOrch(root), PATH: `${bin}${delimiter}${dirname(process.execPath)}${delimiter}${process.env.PATH}`, ...extra },
   })

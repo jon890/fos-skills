@@ -4,8 +4,26 @@
 //   relay <저장소> <Run> <지금 시각 ms> [offline]   relaySyncTick 만 돌린다. offline 이면 GitHub 에 닿지 않는 틱처럼 질문 전달 제목만 본다
 //   issue <저장소> <항목>               lib/issues.ts 의 ensureIssueForDistribution 결과를 낸다
 //   reserve <저장소 열쇠> <항목> <상한>  인스턴스 env-b 하나를 후보로 예약을 시도하고 고른 인스턴스 id 나 거절 이유 낱말을 낸다
+// ORCA 가 가리키는 가짜 orca(handoff-fake-orca.ts 를 띄우는 감싸개)는 새 프로세스 없이 fakeOrca 로 평가한다. 가짜 gh, git 은 실제로 띄운다.
+// 가짜 orca 를 실제로 띄우는 경계는 board-handoff.ts 를 띄우는 테스트(syncB, 되돌리기)가 본다.
+import { resolve } from 'node:path'
 import { distributeTick, relaySyncTick, reserveInstance } from '../scripts/lib/distribute.ts'
 import { ensureIssueForDistribution } from '../scripts/lib/issues.ts'
+import { runAsync, runProcess, withRun, withRunAsync } from '../scripts/lib/proc.ts'
+import type { RunOptions, RunResult } from '../scripts/lib/proc.ts'
+import { fakeOrca } from './handoff-fake-orca.ts'
+
+const ORCA = process.env.ORCA ? resolve(process.env.ORCA) : ''
+
+function evalOrca(argv: string[], opts: RunOptions = {}): RunResult | null {
+  if (!ORCA || resolve(argv[0]) !== ORCA) return null
+  const env: NodeJS.ProcessEnv = { ...process.env }
+  for (const [key, value] of Object.entries(opts.env ?? {})) {
+    if (value === undefined) delete env[key]
+    else env[key] = value
+  }
+  return { ...fakeOrca(argv.slice(1), env), timedOut: false }
+}
 
 async function main(argv: string[]): Promise<number> {
   const [mode, repo, a, b] = argv
@@ -35,4 +53,8 @@ async function main(argv: string[]): Promise<number> {
   return 2
 }
 
-if (import.meta.main) process.exitCode = await main(process.argv.slice(2))
+if (import.meta.main) {
+  const argv = process.argv.slice(2)
+  process.exitCode = await withRun((cmd, opts) => evalOrca(cmd, opts) ?? runProcess(cmd, opts),
+    () => withRunAsync(async (cmd, opts) => evalOrca(cmd, opts) ?? runAsync(cmd, opts), () => main(argv)))
+}
