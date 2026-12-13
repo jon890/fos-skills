@@ -344,6 +344,17 @@ test('release', async () => { while (!existsSync(${JSON.stringify(release)})) aw
     ]);
   });
 
+  test("테스트 도중 부모가 등록한 대시보드 저장소를 읽지 않는다", async () => {
+    const root = tempDir();
+    write(root, "t/a.spec.mjs", `
+      import test from "node:test";
+      import assert from "node:assert/strict";
+      test("저장소 목록이 비어 있다", () => assert.equal(process.env.ORCH_DASHBOARD_REPOS, ""));
+    `);
+    const done = await runner(root, ["t/a.spec.mjs"], { ORCH_DASHBOARD_REPOS: "/registered-repo" });
+    assert.equal(done.code, 0, done.out + done.err);
+  });
+
   test("부모 환경에 NODE_TEST_CONTEXT 가 있어도 요약 줄이 나온다", async () => {
     const root = tempDir();
     write(root, "t/a.spec.mjs", PASS);

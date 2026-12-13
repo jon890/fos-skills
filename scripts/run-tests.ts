@@ -342,6 +342,8 @@ async function nodePhase(r: Runner, files: string[], concurrency: number) {
     ...files,
   ];
   const env = childEnv({
+    // 테스트마다 가짜 목록을 줄 수 있게, 실제 등록 저장소는 처음부터 물려주지 않는다.
+    ORCH_DASHBOARD_REPOS: "",
     RUN_TESTS_FILES: JSON.stringify(files),
     ...(process.env.NODE_COMPILE_CACHE ? {} : { NODE_COMPILE_CACHE: join(cacheHome(), "fos-skills", "node-compile-cache") }),
   });
