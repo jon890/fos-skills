@@ -299,7 +299,7 @@ test('조건 표의 대기 문구는 고정 목록과 같고 work-board 의 WAIT
     [snap({ boardItems: { ok: true, value: [{ id: 'x', branch: 'feat/x', status: 'doing', next: ['머지 보류: 이유'] }] } })],
     [snap({ threads: { ok: true, value: '2' } }), loop, { ...loopPolicy, review }],
     [snap()],
-    [snap({ reviewRollup: { ok: true, value: [] } }), loop, { ...loopPolicy, review }],
+    [snap({ reviewRollup: { ok: true, value: [] }, inheritedReviewQuota: { ok: true, value: [] } }), loop, { ...loopPolicy, review }],
   ])
   assert.deepEqual(translated, [
     'draft', 'CI failed', 'CI pending', 'CI pending', '이미 건 HEAD', '지시서 보류: 이유', '보드 보류: 머지 보류: 이유', '미해결 스레드 2',
