@@ -167,7 +167,9 @@ test('리뷰는 리뷰 체크가 success 면 영수증을 달라지 않고, 아�
   const waiting = snap({ reviewRollup: { ok: true, value: [], head: HEAD } })
   assert.deepEqual(judgeReadiness(waiting, p, full).need, ['receipts'])
   const none = { ...waiting, facts: { ...waiting.facts, receipts: { ok: true as const, value: { receipts: [] } } } }
-  assert.deepEqual(texts(none, full, p), [`HEAD ${HEAD.slice(0, 8)} 에 현재 HEAD 를 확인한 봇 영수증이나 리뷰 체크(Review) 성공이 없다`])
+  assert.deepEqual(judgeReadiness(none, p, full).need, ['inheritedReviewQuota'])
+  const noQuota = { ...none, facts: { ...none.facts, inheritedReviewQuota: { ok: true as const, value: [] } } }
+  assert.deepEqual(texts(noQuota, full, p), [`HEAD ${HEAD.slice(0, 8)} 에 현재 HEAD 를 확인한 봇 영수증이나 리뷰 체크(Review) 성공이 없다`])
   const rejected = { ...waiting, facts: { ...waiting.facts, receipts: { ok: true as const, value: { rejected: '봇 지적' } } } }
   assert.deepEqual(texts(rejected, full, p), ['봇 지적'])
 })
@@ -297,7 +299,7 @@ test('조건 표의 대기 문구는 고정 목록과 같고 work-board 의 WAIT
     [snap({ boardItems: { ok: true, value: [{ id: 'x', branch: 'feat/x', status: 'doing', next: ['머지 보류: 이유'] }] } })],
     [snap({ threads: { ok: true, value: '2' } }), loop, { ...loopPolicy, review }],
     [snap()],
-    [snap({ reviewRollup: { ok: true, value: [] } }), loop, { ...loopPolicy, review }],
+    [snap({ reviewRollup: { ok: true, value: [] }, inheritedReviewQuota: { ok: true, value: [] } }), loop, { ...loopPolicy, review }],
   ])
   assert.deepEqual(translated, [
     'draft', 'CI failed', 'CI pending', 'CI pending', '이미 건 HEAD', '지시서 보류: 이유', '보드 보류: 머지 보류: 이유', '미해결 스레드 2',
