@@ -68,7 +68,7 @@ export function world(): World {
       ORCH_MACHINE_CONFIG: join(root, `${name}-machine-config.json`),
       GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com',
     }
-    for (const key of ['ORCA_TERMINAL_HANDLE', 'BOARD_BIN', 'ORCH_DIR', 'FAKE_GH_LOGIN', 'FAKE_ORCA_FAIL', 'GIT_DIR']) delete env[key]
+    for (const key of ['ORCA_TERMINAL_HANDLE', 'ORCH_DIR', 'FAKE_GH_LOGIN', 'FAKE_ORCA_FAIL', 'GIT_DIR']) delete env[key]
     return { repo, board, env }
   }
   writeFileSync(join(root, 'words.txt'), 'secretword\n')

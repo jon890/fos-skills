@@ -8,15 +8,15 @@ import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { hasPrRows } from '../../../../../modules/work-board/pr-rows.ts'
 import { openState, type OpenFact } from '../../core/pr-row-facts.ts'
-import { BOARD_BIN, readBoard } from '../../lib/board.ts'
-import { boardPath } from '../../lib/board-file.ts'
+import { readBoard } from '../../lib/board.ts'
+import { boardPath, writeBoard } from '../../lib/board-file.ts'
 import { context as questionContext } from '../../lib/completion.ts'
 import { isUserDecision } from '../../lib/decisions.ts'
 import { currentChecks, gh } from '../../lib/gh.ts'
 import { mainCheckout } from '../../lib/git.ts'
 import { checkReadiness, defaultThreadsCmd, type PrTarget } from '../../lib/merge-readiness.ts'
 import { rowFacts } from '../../lib/pr-row-sync.ts'
-import { run, scriptCommand } from '../../lib/proc.ts'
+import { run } from '../../lib/proc.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
 import { ghTickOffline } from '../../lib/gh-tick.ts'
@@ -75,7 +75,7 @@ export async function syncPrRows(ctx: StepContext, state: StepState): Promise<St
       try {
         const facts = await rowFacts(item, root, { open, closed, decisions })
         if (Object.keys(facts).length === 0) continue
-        const done = run(scriptCommand(process.env.BOARD_BIN || BOARD_BIN, ['pr-row-sync', item.id, '--facts', JSON.stringify(facts), '--file', file]), { killSignal: 'SIGKILL' })
+        const done = writeBoard(file, [{ kind: 'pr-row-sync', id: item.id, facts: JSON.stringify(facts) }])
         if (done.code !== 0) failed.push(`${item.id}: ${oneLine(done.stderr || `종료 코드 ${done.code}`)}`)
         else log(`BOARD-PR-ROW-SYNC ${item.id} ${Object.keys(facts).join(',')}`)
       } catch (e) { failed.push(`${item.id}: ${oneLine(e)}`) }

@@ -34,13 +34,14 @@ import {
   topFiles, weeklyText,
 } from '../core/test-times.ts'
 import type { Judgement, Machine, Shard, TestTimesSettings, TimesRecord } from '../core/test-times.ts'
-import { BOARD_BIN, boardPath } from './board-file.ts'
+import { boardPath, writeBoard } from './board-file.ts'
+import type { BoardOp } from '../../../../modules/work-board/ops.ts'
 import { readBoard } from './board.ts'
 import { loadConfig } from './config.ts'
 import { gh, ghJson } from './gh.ts'
 import { git } from './git.ts'
 import { makeParent, pathOf } from './paths.ts'
-import { run, scriptCommand } from './proc.ts'
+import { run } from './proc.ts'
 
 export const POLL_MS = 30 * 60 * 1000
 export const WEEK_MS = 7 * DAY_MS
@@ -266,11 +267,9 @@ export function applyBoard(repo: string, j: Judgement, records: TimesRecord[], s
     return { action: 'none', count: 0, error: `보드 경로를 정하지 못했다: ${(e as Error).message}` }
   }
   if (!existsSync(file)) return { action: 'no-board', count: 0, error: null }
-  const bin = process.env.BOARD_BIN || BOARD_BIN
-  const call = (argv: string[]) => run(scriptCommand(bin, [...argv, '--file', file]), { cwd: repo, timeoutMs: 60_000 })
-  const details = (lines: string[]) => lines.flatMap((line) => ['--detail', line])
-  const write = (argv: string[], action: BoardAction, count: number): BoardResult => {
-    const done = call(argv)
+  const set = (lines: string[], extra: { status?: string; title?: string } = {}): BoardOp => ({ kind: 'set', id: BOARD_ITEM_ID, ...(extra.status ? { status: extra.status } : {}), fields: extra.title ? { title: extra.title } : {}, detail: lines.length ? lines : undefined })
+  const write = (op: BoardOp, action: BoardAction, count: number): BoardResult => {
+    const done = writeBoard(file, [op])
     return done.code === 0 ? { action, count, error: null } : { action: 'none', count: 0, error: `보드 ${BOARD_ITEM_ID}: ${done.stderr.replace(/\s+/g, ' ').trim()}` }
   }
   const item = readBoard(file).find((entry) => entry.id === BOARD_ITEM_ID)
@@ -278,12 +277,12 @@ export function applyBoard(repo: string, j: Judgement, records: TimesRecord[], s
     // 닫은 항목을 보드에서 지웠으면 기억한 닫은 시각 뒤 기록으로만 판단한다. 닫기 전 기록으로 바로 다시 만들지 않는다
     const fresh = lastClosed === null ? j : judge(records, s, now, lastClosed)
     if (isEmpty(fresh)) return { action: 'kept', count: 0, error: null }
-    return { ...write(['set', BOARD_ITEM_ID, 'wait', '--title', BOARD_TITLE, ...details(boardLines(fresh, s))], 'created', fresh.files.length), closedAt: null }
+    return { ...write(set(boardLines(fresh, s), { status: 'wait', title: BOARD_TITLE }), 'created', fresh.files.length), closedAt: null }
   }
   if (item.status === 'wait') {
     const lines = boardLines(j, s)
     if (JSON.stringify(detailTexts(item)) === JSON.stringify(lines)) return { action: 'kept', count: j.files.length, error: null }
-    return write(['set', BOARD_ITEM_ID, ...details(lines)], 'updated', j.files.length)
+    return write(set(lines), 'updated', j.files.length)
   }
   if (item.status !== 'done') return { action: 'kept', count: j.files.length, error: null }
   const closedText = String(item.stepAt ?? item.updatedAt ?? '')
@@ -291,7 +290,7 @@ export function applyBoard(repo: string, j: Judgement, records: TimesRecord[], s
   const closedAt = Number.isNaN(closed) ? null : new Date(closed).toISOString()
   const again = judge(records, s, now, Number.isNaN(closed) ? null : closed)
   if (isEmpty(again)) return { action: 'kept', count: 0, error: null, closedAt }
-  return { ...write(['set', BOARD_ITEM_ID, 'wait', ...details(boardLines(again, s))], 'reopened', again.files.length), closedAt: null }
+  return { ...write(set(boardLines(again, s), { status: 'wait' }), 'reopened', again.files.length), closedAt: null }
 }
 
 export type Notify = (kind: 'TEST-TIMES-SLOW' | 'TEST-TIMES-WEEKLY', text: string) => void

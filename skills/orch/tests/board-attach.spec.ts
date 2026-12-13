@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { beforeEach, afterEach, test } from 'node:test'
 import { registerBoard } from '../scripts/lib/board.ts'
+import { boardWriteSeam } from '../scripts/lib/board-file.ts'
+import type { BoardOp } from '../../../modules/work-board/ops.ts'
 import { writeNodeBin } from './fixtures/merge-queue-fakes.ts'
 import { recordHistory } from '../scripts/lib/launch-history.ts'
 import { fakeBin } from './fixtures/fake-bin.ts'
@@ -18,7 +19,6 @@ beforeEach(() => {
   process.env.ORCH_DIR = join(repo, '.orch')
   process.env.HOME = repo
   process.env.GIT_CEILING_DIRECTORIES = repo
-  delete process.env.BOARD_BIN
   file = join(repo, '.omc/board.json')
   spec = join(repo, 'spec.md')
   writeNodeBin(repo, 'gh', 'process.stdout.write(JSON.stringify({headRefName:"feat/a"}))')
@@ -27,8 +27,13 @@ beforeEach(() => {
 afterEach(() => {
   for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
   Object.assign(process.env, saved)
+  delete boardWriteSeam.before
   rmSync(repo, { recursive: true, force: true })
 })
+// 그 종류의 동작이 든 쓰기를 거절된 것으로 돌려준다. 다른 쓰기는 그대로 저장소로 간다
+function refusedKind(plan: BoardOp[] | unknown, kind: BoardOp['kind']) {
+  return Array.isArray(plan) && plan.some((op: BoardOp) => op.kind === kind) ? { ok: false as const, refusal: { kind: 'invalid' as const, message: '거절' }, warnings: [] } : undefined
+}
 const row = (role = 'impl', worktree = 'old') => ({ role, worktree, branch: 'feat/a', dispatch: 'd0', pr: null, status: 'working', at: '2026-01-01', endedAt: null })
 const orcaShape = { taskId: 'task', agentTerminalHandle: 'term', resource: { worktreeId: 'repo::old', ownershipState: 'agent_owned' } }
 const base = (extra = {}) => ({ id: 'a', status: 'doing', pr: 7, worktree: 'old', branch: 'feat/a', details: [{ text: '1. 구현', done: false }], workers: [row()], ...extra })
@@ -159,9 +164,7 @@ test('Orca 조회 실패와 형식 오류는 옛 대표를 작업 중으로 남�
 
 test('worker-add 실패면 기존 대표 칸 쓰기로 돌아간다', () => {
   board(base())
-  const real = new URL('../../../extensions/work-board/bin/board.ts', import.meta.url).pathname
-  writeNodeBin(repo, 'board-wrapper.ts', `import { spawnSync } from 'node:child_process'; if(process.argv[2]==='worker-add') {process.stderr.write('줄 쓰기 실패');process.exit(1)}; const r=spawnSync(process.execPath,[${JSON.stringify(real)},...process.argv.slice(2)],{stdio:'inherit'});process.exit(r.status)`)
-  process.env.BOARD_BIN = join(repo, 'board-wrapper.ts')
+  boardWriteSeam.before = (_file, plan) => refusedKind(plan, 'worker-add')
   assert.equal(launch('보드 항목 id: a')?.attached, false)
   assert.equal(items()[0].worktree, 'new')
 })
@@ -189,10 +192,13 @@ test('이미 있는 항목에 띄우면 제목을 지시서 머리줄로 덮지 
 
 test('새 항목을 만드는 사이 같은 id 가 생기면 덮지 않고 기존 항목으로 붙인다', () => {
   board()
-  const real = new URL('../../../extensions/work-board/bin/board.ts', import.meta.url).pathname
-  // 첫 create-only 직전에 같은 id 의 항목을 만들어 둔다(다른 쓰기와 경쟁한 상황)
-  writeNodeBin(repo, 'board-race.ts', `import { spawnSync } from 'node:child_process'; import { existsSync, writeFileSync } from 'node:fs'; const flag=${JSON.stringify(join(repo, 'raced'))}; const file=process.argv[process.argv.indexOf('--file')+1]; if(process.argv.includes('--create-only') && !existsSync(flag)){writeFileSync(flag,'1'); spawnSync(process.execPath,[${JSON.stringify(real)},'set','a','wait','--title','먼저 생긴 제목','--file',file])}; const r=spawnSync(process.execPath,[${JSON.stringify(real)},...process.argv.slice(2)],{stdio:'inherit'});process.exit(r.status)`)
-  process.env.BOARD_BIN = join(repo, 'board-race.ts')
+  // 첫 create-only 직전에 다른 프로세스가 같은 id 의 항목을 만들어 둔다(다른 쓰기와 경쟁한 상황)
+  let raced = false
+  boardWriteSeam.before = (target, plan) => {
+    if (raced || !Array.isArray(plan) || !plan.some((op) => op.kind === 'set' && op.createOnly)) return
+    raced = true
+    writeFileSync(target, JSON.stringify({ items: [{ id: 'a', status: 'wait', title: '먼저 생긴 제목' }] }))
+  }
   launch('보드 항목 id: a')
   assert.equal(items().length, 1)
   assert.equal(items()[0].title, '먼저 생긴 제목')
@@ -276,10 +282,7 @@ test('보드 단계 설정의 pr·merge 글을 쓰고 지시서 절이 있으면
 })
 
 test('단계를 더하지 못하면 줄은 stages 없이 붙고 항목 단계는 그대로다', () => {
-  const real = fileURLToPath(new URL('../../../extensions/work-board/bin/board.ts', import.meta.url))
-  const wrapper = join(repo, 'board-wrapper.ts')
-  writeFileSync(wrapper, `import {spawnSync} from 'node:child_process'; const args=process.argv.slice(2); if(args[0]==='step-add'){process.stderr.write('거절\\n');process.exit(1)} const r=spawnSync(process.execPath,[${JSON.stringify(real)},...args],{stdio:'inherit'}); process.exitCode=r.status`)
-  process.env.BOARD_BIN = wrapper
+  boardWriteSeam.before = (_file, plan) => refusedKind(plan, 'step-add')
   board(milestone({ 'task-ref': 'P/123' }))
   assert.deepEqual(launch('두레이 업무: P/123 「테스트」', 'wb', 'feat/b'), { item: 'a', role: 'follow', attached: true })
   assert.equal(items()[0].details.length, 2)

@@ -86,7 +86,7 @@ beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'orch-request-')))
   writeFileSync(join(tmp, 'orca'), FAKE_ORCA, { mode: 0o755 })
   env = { ...process.env, REQUEST_SCRIPT: SCRIPT, PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`, ORCA: join(tmp, 'orca'), FAKE_DIR: tmp, GIT_CEILING_DIRECTORIES: tmp }
-  for (const key of ['ORCH_DIR', 'NODE_OPTIONS', 'ORCH_OUTPUT', 'BOARD_BIN', 'ORCA_TERMINAL_HANDLE']) delete env[key]
+  for (const key of ['ORCH_DIR', 'NODE_OPTIONS', 'ORCH_OUTPUT', 'ORCA_TERMINAL_HANDLE']) delete env[key]
   env.ORCH_SCRIPTS_DIR = SCRIPTS
   sender = join(tmp, 'sender')
   receiver = join(tmp, 'receiver')

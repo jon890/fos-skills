@@ -76,11 +76,11 @@
 //     없으면 보드 파일(lib/board.ts 의 findBoardItems)에서 pr 칸에 이 PR 이 든 항목을 찾고, 없으면 pr 칸이 빈 항목 가운데
 //     branch 가 PR 브랜치이거나 worktree 가 그 브랜치의 워크트리 이름(정리 전에 읽는다)인 항목을 찾는다.
 //     브랜치로 찾을 때 done 항목과 merged-pr 에 이미 이 PR 이 든 항목은 뺀다.
-//     마지막 PR 이어도 그 PR 번호의 단계만 끝내고 남은 단계가 없을 때 done 으로 바꾼다. 중간 PR 이면 lib/board.ts 의 intermediateCommands 로 그 PR 번호의 단계를 끝내고,
+//     마지막 PR 이어도 그 PR 번호의 단계만 끝내고 남은 단계가 없을 때 done 으로 바꾼다. 중간 PR 이면 lib/board-ops.ts 의 intermediateOps 로 그 PR 번호의 단계를 끝내고,
 //     하위 항목에 `남은 일: PR #31, 지시서 spec-b.md` 한 줄을 두고, pr 칸을 비우고 merged-pr 에 적는다.
 //     merged-pr 에 적은 PR 은 board-sync.ts 가 다시 판정하지 않으므로 --intermediate 가 덮이지 않는다.
 //     찾은 항목이 둘 이상이면 어느 것인지 알 수 없어 건너뛴다
-//     마일스톤 항목(stages 칸이 있다, lib/milestones.ts)은 위 대신 mergedCommands 로 [pr], [merge] 단계와 배포가 성공했으면 [deploy] 단계를 끝낸다.
+//     마일스톤 항목(stages 칸이 있다, lib/milestones.ts)은 위 대신 lib/board-ops.ts 의 mergedOps 로 [pr], [merge] 단계와 배포가 성공했으면 [deploy] 단계를 끝낸다.
 //     판정하지 못한 PR 은 중간 PR 로 본다. 마지막 PR 이 done 지점(board.done_after, 기본 merge)에 닿았고 그 뒤에 끝나지 않은 수동 단계가 없을 때만
 //     done 으로 바꾸고, 아니면 doing 으로 두고 PR 을 merged-pr 에 적는다.
 //     마지막 PR 은 pr 칸에 남겨 board-release.ts 가 찾게 한다. 중간 PR 은 pr 칸을 비우고 merged-pr 에 쌓는다
@@ -128,7 +128,6 @@
 //     --intermediate        이 PR 이 업무의 중간 PR 이다. 판정하지 않는다. --complete 와 함께 쓸 수 없다
 //     --board FILE          보드 파일. 기본은 work-board 의 board.ts 가 정한 위치. 상대경로면 주 checkout 기준
 //     --board-id ID         판정과 상관없이 done 으로 바꿀 보드 항목. 없으면 보드 파일에서 찾는다(위 「보드 항목」)
-//     --board-bin PATH      보드 명령. 기본은 BOARD_BIN 환경 변수, 없으면 이 저장소의 extensions/work-board/bin/board.ts
 //     --merge-timeout MIN   머지 대기 한도(분). 기본 180
 //     --deploy-timeout MIN  배포 대기 한도(분). 기본 120
 //     --poll-interval SEC   확인 간격(초). 기본 60
@@ -138,7 +137,7 @@
 //                           끝날 때 다시 돌기 표시(state/finish-rerun/<PR>, 도는 중에 `orch followup done` 이 남긴다)가 있으면 지우고 한 번 더 돈다
 //     옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts)
 //
-// CLEANUP_SWEEP 환경 변수로 정리 스크립트 경로를, SEND_TO_WORKER 로 worker 에게 보내는 명령을, BOARD_BIN 으로 보드 명령을, GH 와 GIT 로 실행 파일을, ORCA 로 orca 를 바꾼다.
+// CLEANUP_SWEEP 환경 변수로 정리 스크립트 경로를, SEND_TO_WORKER 로 worker 에게 보내는 명령을, GH 와 GIT 로 실행 파일을, ORCA 로 orca 를 바꾼다.
 // ORCA_USAGE_DIR은 토큰을 읽을 사용량 폴더다. 없으면 macOS Orca 앱 데이터 폴더를 쓴다(lib/routing-log.ts).
 // 정리 스크립트와 보드 명령은 확장자로 인터프리터를 고른다(lib/proc.ts 의 scriptCommand).
 //
@@ -165,11 +164,15 @@ import { prNumbers, prSteps, NOTE, detailText, reflectedPrs } from '../core/boar
 import { withoutEvidence } from '../core/evidence.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
 import { hasPrRows } from '../../../../modules/work-board/pr-rows.ts'
-import { hasEventTags, findBoardItems, intermediateCommands, noteLine, readBoard, BOARD_BIN, guardedCommands, linesRev, staleBoardWrite } from '../lib/board.ts'
+import { hasEventTags, findBoardItems, noteLine, readBoard, boardSteps } from '../lib/board.ts'
+import { linesRev, prRowsRev } from '../../../../modules/work-board/item.ts'
+import type { BoardOp } from '../../../../modules/work-board/ops.ts'
+import { intermediateOps, mergedOps, rewriteFirst, sameLinesPlan, withAutoOps } from '../lib/board-ops.ts'
+import { writeBoard, boardPath } from '../lib/board-file.ts'
 import type { BoardDetail, BoardStep } from '../lib/board.ts'
 import { conflictSpecFiles } from '../lib/conflicts.ts'
 import { deployVerdict, parseRuns } from '../lib/deploy.ts'
-import { boardSettings, eventKinds, mergedCommands, prStages, stagesOf } from '../lib/milestones.ts'
+import { boardSettings, eventKinds, prStages, stagesOf } from '../lib/milestones.ts'
 import type { StageKind, Stages } from '../lib/milestones.ts'
 import { closeUnjudged, dispatchFinished, hasActiveWorker, judgeLastPr, numberPattern, specFiles } from '../lib/last-pr.ts'
 import { ConfigError, loadConfig, section } from '../lib/config.ts'
@@ -180,7 +183,6 @@ import { gh } from '../lib/gh.ts'
 import { mainCheckout, repoArgProblem } from '../lib/git.ts'
 import { pollSeconds } from '../lib/gh-budget.ts'
 import { featureBranch } from '../lib/feature-evidence.ts'
-import { boardPath } from '../lib/board-file.ts'
 import { pathOf, requireMigrated } from '../lib/paths.ts'
 import { loadFollowups } from '../lib/followups.ts'
 import { cleanupPrHandoff } from '../lib/pr-handoff.ts'
@@ -232,7 +234,6 @@ type Args = {
   intermediate: boolean
   board: string | null
   boardId: string | null
-  boardBin: string
   mergeTimeout: number
   deployTimeout: number
   pollInterval: number
@@ -379,7 +380,6 @@ function parse(argv: string[]): Args | null {
     intermediate: values.intermediate === true || (values.complete !== true && configIntermediate === true),
     board: pick('board'),
     boardId: pick('board-id'),
-    boardBin: pick('board-bin') ?? (process.env.BOARD_BIN || BOARD_BIN),
     mergeTimeout: num('merge-timeout', 180),
     deployTimeout: num('deploy-timeout', 120),
     pollInterval: num('poll-interval', 60),
@@ -705,37 +705,31 @@ function pickBoardItem(args: Args, repo: string, branch: string, worktree: strin
   return { id: found.ids[0], by: found.by, ...(row === undefined ? {} : { row }) }
 }
 
-// 머지 반영 명령에 붙이는 되돌리기 표시(board.ts 의 「자동 반영 기록」)
-const autoFlag = (args: Args): string[] => ['--auto', `merge:${args.pr}`]
-
-// auto 면 머지 반영으로 기록한다. PR 잇기(worker-link)처럼 반영 전의 준비 쓰기는 붙이지 않는다
-function board(args: Args, repo: string, argv: string[], auto = false): boolean {
-  const cmd = scriptCommand(args.boardBin, [...argv, ...(auto ? autoFlag(args) : []), '--file', boardPath(repo, args.board)])
-  const done = run(cmd, { cwd: repo, timeoutMs: RUN_TIMEOUT_MS })
-  if (done.code !== 0) log(`보드 명령이 실패했다: ${done.stderr.trim()}`)
+// 동작 묶음을 보드 저장소에 한 번에 쓴다. auto 면 머지 반영으로 기록한다(되돌리기 표시 merge:<PR>).
+// PR 잇기(worker-link)처럼 반영 전의 준비 쓰기는 기록하지 않는다. plan 을 주면 그 계획 함수로 잠금 안의 보드를 확인한다
+function board(args: Args, repo: string, ops: BoardOp[], auto = false, plan?: (ops: BoardOp[]) => Parameters<typeof writeBoard>[1]): boolean | 'stale' {
+  const marked = auto ? withAutoOps(ops, `merge:${args.pr}`) : ops
+  const done = writeBoard(boardPath(repo, args.board), plan ? plan(marked) : marked)
+  if (!done.result.ok) {
+    log(`보드 명령이 실패했다: ${done.stderr.trim()}`)
+    return done.result.refusal.kind === 'retry-later' ? 'stale' : false
+  }
   // PR 나눔 표를 적용했으면 생긴 줄과 남긴 줄을 알린다
-  else for (const line of rowChangeLines(argv[1] ?? '', done.stdout)) out(line)
-  return done.code === 0
+  for (const outcome of done.result.outcomes) if (outcome.value) for (const line of rowChangeLines(String(outcome.op.id ?? ''), JSON.stringify(outcome.value))) out(line)
+  return true
 }
 
-// 통째 저장의 지문 거절만 다시 읽어 한 번 재시도한다. 나머지 명령은 거절 뒤 실행하지 않는다.
-function updateBoardRows<T>(args: Args, repo: string, item: string, make: (row: Record<string, unknown>, steps: BoardStep[]) => { cmds: string[][]; value: T }, preview = false): T | false {
+// 읽은 항목으로 만든 묶음을 그 항목의 줄이 그대로일 때만 쓴다. 그 사이 줄이 바뀌었으면 다시 읽어 한 번 재시도한다.
+// 외부 조회(make 안의 gh)는 잠금 밖에서 하고, 잠금 안에서는 줄 지문만 비교한다
+function updateBoardRows<T>(args: Args, repo: string, item: string, make: (row: Record<string, unknown>, steps: BoardStep[]) => { cmds: BoardOp[]; value: T }, preview = false): T | false {
   for (let attempt = 0; attempt < 2; attempt++) {
     const got = boardRow(args, repo, item)
     if (!got) return false
     const made = make(got.row, got.steps)
     if (preview) return made.value
-    let stale = false
-    for (const argv of guardedCommands(made.cmds, linesRev(got.row))) {
-      const done = run(scriptCommand(args.boardBin, [...argv, ...autoFlag(args), '--file', boardPath(repo, args.board)]), { cwd: repo, timeoutMs: RUN_TIMEOUT_MS })
-      if (done.code !== 0) {
-        log(`보드 명령이 실패했다: ${done.stderr.trim()}`)
-        if (!staleBoardWrite(argv, done)) return false
-        stale = true
-        break
-      }
-    }
-    if (!stale) {
+    const done = board(args, repo, rewriteFirst(made.cmds), true, (ops) => sameLinesPlan(item, linesRev(got.row), ops))
+    if (done === false) return false
+    if (done === true) {
       const line = recordUnmatched(repo, { ...got.row, ...(made.value === 'done' ? { status: 'done' } : {}) }, got.steps, args.pr)
       if (line) log(line)
       return made.value
@@ -747,11 +741,11 @@ function updateBoardRows<T>(args: Args, repo: string, item: string, make: (row: 
 // worker 줄의 pr 을 채우고 항목 pr 칸에 이 PR 을 더한다
 function linkRowPr(args: Args, repo: string, item: string, worktree: string): boolean {
   // 줄의 pr 과 항목 pr 칸을 보드 명령 하나(한 잠금, 한 번 저장)로 쓴다. 둘로 나누면 한쪽만 저장돼 다시 돌릴 때 항목을 못 찾는다
-  return board(args, repo, ['worker-link', item, '--worktree', worktree, '--pr', args.pr])
+  return board(args, repo, [{ kind: 'worker-link', id: item, worktree, pr: args.pr }]) === true
 }
 
 function setBoardDone(args: Args, repo: string, item: string): boolean {
-  return board(args, repo, ['set', item, 'done', '--worktree', '', '--pr', '', '--next', ''], true)
+  return board(args, repo, [{ kind: 'set', id: item, status: 'done', fields: { worktree: '', pr: '' }, next: [''] }], true) === true
 }
 
 // 보드 항목과 그 단계 목록. 읽지 못하면 알리고 null 이다
@@ -763,18 +757,12 @@ function boardRow(args: Args, repo: string, item: string): { row: Record<string,
   } catch {
     row = undefined
   }
-  const steps = run(scriptCommand(args.boardBin, ['steps', item, '--file', file]), { cwd: repo, timeoutMs: RUN_TIMEOUT_MS })
-  let parsed: unknown = null
-  try {
-    parsed = JSON.parse(steps.stdout)
-  } catch {
-    parsed = null
-  }
-  if (!row || steps.code !== 0 || !Array.isArray(parsed)) {
-    log(`보드 ${item} 의 단계 목록을 읽지 못했다: ${steps.stderr.trim()}`)
+  const steps = row ? boardSteps(item, file) : null
+  if (!row || !steps) {
+    log(`보드 ${item} 의 단계 목록을 읽지 못했다`)
     return null
   }
-  return { row, steps: parsed as BoardStep[] }
+  return { row, steps }
 }
 
 // 이 PR 밖에 남은 PR(pr 칸에 있고, merged-pr 에 없고, CLOSED 가 아니다)
@@ -835,17 +823,19 @@ function setBoardLegacy(args: Args, repo: string, item: string, verdict: Verdict
     const closing = unjudged && steps.length > 0 && closeUnjudgedItem(args, verdict, row, own, remaining, true, stepsDone)
     const last = mode.allowClose && (verdict.last || closing) && (!managed || remaining.length === 0)
     const done = last && stepsDone
-    const cmds = intermediateCommands(item, (Array.isArray(row.details) ? row.details : []) as BoardDetail[], steps, args.pr, last ? null : noteLine(verdict.prs, verdict.specs), row['merged-pr'])
+    const cmds = intermediateOps(item, (Array.isArray(row.details) ? row.details : []) as BoardDetail[], steps, args.pr, last ? null : noteLine(verdict.prs, verdict.specs), row['merged-pr'])
     // 번호 없는 단계는 항목을 닫을 때만 끝낸다. 닫지 않으면 지금처럼 둔다
-    if (sole !== null && done) cmds.splice(cmds.length - 1, 0, ['step', item, String(sole)])
-    if (managed && remaining.length > 0) cmds.at(-1)![3] = remaining.join(', ')
-    if (done) cmds.push(['set', item, 'done', '--worktree', ''])
-    else cmds.push(['set', item, 'doing'])
+    if (sole !== null && done) cmds.splice(cmds.length - 1, 0, { kind: 'step', id: item, number: String(sole) })
+    // 마지막 동작이 pr 칸을 비우는 set 이다. 다른 PR 이 남았으면 그 PR 들을 둔다
+    const keep = cmds.at(-1)!
+    if (managed && remaining.length > 0 && keep.kind === 'set') cmds[cmds.length - 1] = { ...keep, fields: { ...keep.fields, pr: remaining.join(', ') } }
+    if (done) cmds.push({ kind: 'set', id: item, status: 'done', fields: { worktree: '' } })
+    else cmds.push({ kind: 'set', id: item, status: 'doing' })
     return { cmds, value: done ? 'done' as const : 'doing' as const }
   }, mode.preview)
 }
 
-// 마일스톤 항목(stages 칸이 있다)에 머지와 배포를 반영한다(lib/milestones.ts 의 mergedCommands). 배포가 성공했으면 [deploy] 단계까지 끝낸다.
+// 마일스톤 항목(stages 칸이 있다)에 머지와 배포를 반영한다(lib/board-ops.ts 의 mergedOps). 배포가 성공했으면 [deploy] 단계까지 끝낸다.
 // 마지막 PR 이 done 지점에 닿았으면 done 이다. 결과는 done, doing, 실패(false) 셋이다.
 // 항목 pr 칸에 이 PR 밖의 PR 이 남았으면(열려 있거나, 머지됐지만 아직 반영하지 않았거나, 상태를 읽지 못했다) 마지막 PR 이 아니다.
 // 그 PR 을 pr 칸에 남기고 이 PR 의 묶음(prStages)만 끝내며 배포 성공은 보지 않는다(core/milestones.ts 의 「PR 묶음」)
@@ -863,15 +853,15 @@ function setBoardMilestone(args: Args, repo: string, item: string, stages: Stage
     const final = mode.allowClose && last && remaining.length === 0
     if (!mode.preview && last && remaining.length > 0) log(`pr 칸에 다른 PR ${remaining.join(', ')} 가 남아 마지막 PR 로 보지 않고 PR ${args.pr} 의 묶음만 끝낸다`)
     const ownStages = prStages(row, args.pr) ?? stages
-    const commands = (isLast: boolean) => mergedCommands({ ...row, id: item }, steps, ownStages, args.pr, isLast && deploy === 'success' ? 'deploy' : 'merge', { last: isLast, doneAfter, note: isLast || last ? null : noteLine(verdict.prs, verdict.specs), remaining, kinds: eventKinds(row) })
+    const commands = (isLast: boolean) => mergedOps({ ...row, id: item }, steps, ownStages, args.pr, isLast && deploy === 'success' ? 'deploy' : 'merge', { last: isLast, doneAfter, note: isLast || last ? null : noteLine(verdict.prs, verdict.specs), remaining, kinds: eventKinds(row) })
     let made = commands(final)
     if (mode.allowClose && !verdict.known && !verdict.retry) {
       // 판정하지 못했다. 마지막 PR 로 봤을 때 모든 단계가 끝나고 닫아도 되는 상태면 닫는다
       const closing = commands(true)
-      const willBeDone = (step: BoardStep) => step.done || closing.cmds.some((cmd) => cmd[0] === 'step' && cmd[1] === item && Number(cmd[2]) === step.number)
+      const willBeDone = (step: BoardStep) => step.done || closing.ops.some((op) => op.kind === 'step' && op.id === item && Number(op.number) === step.number)
       if (steps.length > 0 && closeUnjudgedItem(args, verdict, row, own, remaining, closing.done, steps.every(willBeDone))) made = closing
     }
-    return { cmds: made.cmds, value: made.done ? 'done' as const : 'doing' as const }
+    return { cmds: made.ops, value: made.done ? 'done' as const : 'doing' as const }
   }, mode.preview)
 }
 
@@ -963,6 +953,8 @@ async function finish(args: Args, repo: string): Promise<number> {
 
   let alreadyReflected = false
   let advance: FeatureAdvance | null = null
+  // 기능 반영을 계산할 때 읽은 줄 지문. 잠금 안의 보드가 같을 때만 쓴다
+  let advanceRev: { rev: string; prRev: string } | null = null
   const candidate = (() => {
     try {
       const root = mainCheckout(repo)
@@ -1002,6 +994,7 @@ async function finish(args: Args, repo: string): Promise<number> {
         // 설계 표가 깨졌거나 머지 커밋을 읽지 못했다. 고치거나 다시 실행하면 문서를 다시 읽는다
         if (advanceProblem(planned)) return fail(`보드 ${candidate.id} 에 PR ${args.pr} 의 PR 나눔 표를 반영하지 못했다. ${planned.problem}`)
         advance = planned
+        advanceRev = { rev: linesRev(row), prRev: prRowsRev(row) }
         last &&= advance.lastStage
       }
     }
@@ -1032,7 +1025,8 @@ async function finish(args: Args, repo: string): Promise<number> {
     if (advance && item) {
       if (advance.status === 'done' && managed && (!mode.allowClose || candidate && otherPrs(repo, candidate, args.pr).length > 0)) return false
       if (mode.preview) return advance.status === 'done'
-      if (!board(args, repo, advance.args, true)) {
+      const rev = advanceRev!
+      if (board(args, repo, [advance.op], true, (ops) => sameLinesPlan(item.id, rev.rev, ops, rev.prRev)) !== true) {
         problems.push(`보드 ${item.id} 에 PR ${args.pr} 를 반영하지 못했다. 다시 실행해 현재 단계를 읽는다`)
         return false
       }
@@ -1052,7 +1046,7 @@ async function finish(args: Args, repo: string): Promise<number> {
         const line = recordUnmatched(repo, got.row, got.steps, args.pr)
         if (line) log(line)
         if (ready) {
-          closed = board(args, repo, ['set', item.id, 'done', '--worktree', ''], true)
+          closed = board(args, repo, [{ kind: 'set', id: item.id, status: 'done', fields: { worktree: '' } }], true) === true
           if (!closed) problems.push(`보드 ${item.id} 를 done 으로 바꾸지 못했다`)
           return closed
         }

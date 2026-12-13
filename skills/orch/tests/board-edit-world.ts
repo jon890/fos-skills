@@ -37,6 +37,6 @@ export function config(board: unknown) {
 // orch 진입점을 띄울 환경이다. 실제 Orca 와 Claude 설정, 사용자의 orch 환경 변수가 테스트에 섞이지 않게 한다
 export function orchEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, ORCH_SCRIPTS_DIR: SCRIPTS, ORCA: join(repo, 'no-orca'), CLAUDE_CONFIG_DIR: join(repo, 'no-profile') }
-  for (const key of ['ORCH_DIR', 'ORCH_CONTEXT', 'ORCH_OUTPUT', 'ORCH_ENTRY_HOP', 'BOARD_BIN']) delete env[key]
+  for (const key of ['ORCH_DIR', 'ORCH_CONTEXT', 'ORCH_OUTPUT', 'ORCH_ENTRY_HOP']) delete env[key]
   return env
 }

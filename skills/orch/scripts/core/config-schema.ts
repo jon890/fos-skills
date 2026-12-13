@@ -441,7 +441,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     gh_host: zodCheck(textOrNull, orNull(doc('gh 에 줄 호스트. github.com 이 아닌 저장소에서만', computed('gh 의 기본 호스트')))),
     base_branch: zodCheck(textOrNull, orNull(doc('머지 뒤 정리의 기준 브랜치', computed('origin/HEAD')))),
     board_id: zodCheck(textOrNull, orNull(doc('마무리할 보드 항목 id', computed('PR 번호나 브랜치로 찾는다')))),
-    board_bin: zodCheck(textOrNull, orNull(doc('보드 명령', computed('플러그인의 work-board 명령')))),
+    board_bin: zodCheck(textOrNull, orNull(doc('쓰지 않는다. 예전 설정을 읽을 수 있게 남긴 키다', computed('없음')))),
     pid_file: zodCheck(textOrNull, orNull(doc('마무리 프로세스의 PID 파일', none('PID 파일을 쓰지 않는다')))),
     run: zodCheck(textOrNull, orNull(doc('worker 를 찾을 Orca Run id', computed('지금 등록된 Run')))),
     deploy_workflow: zodCheck(textOrNull, orNull(doc('배포 워크플로 파일 이름. deploy_branch 와 함께 둔다', none('배포를 기다리지 않는다')))),

@@ -5,8 +5,6 @@
 // 가짜 gh, orca, 업무 명령은 이 테스트를 도는 node 를 shebang 에 박은 실행 파일이다(tests/fixtures/merge-queue-fakes.ts 의 writeNodeBin).
 // 가짜 정리 스크립트와 보드 명령은 `.py` 라 확장자대로 python3 로 돈다.
 
-import { linesRev } from '../scripts/lib/board.ts'
-import { racingBoard } from './fixtures/board-race.ts'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -132,12 +130,9 @@ if (process.env.FAKE_SEND_ENDS) {
 console.log('replied: m_1 에 답했다 (msg_new)')
 process.exit(Number(process.env.FAKE_SEND_EXIT || '0'))
 `
-// steps 는 FAKE_STEPS(JSON, 없으면 빈 목록)를 낸다
-const FAKE_BOARD = `import os, sys
-open(os.environ["FAKE_LOG"], "a").write("board " + " ".join(sys.argv[1:]) + "\\n")
-if sys.argv[1:2] == ["steps"]:
-    print(os.environ.get("FAKE_STEPS", "[]"))
-`
+// 보드 쓰기는 실제 보드 저장소가 하고, 쓰기마다 FAKE_LOG 에 `board <동작> --file <파일>` 줄을 남긴다(fixtures/board-write-log-preload.ts)
+const LOG_PRELOAD = new URL('./fixtures/board-write-log-preload.ts', import.meta.url).href
+const RACE_PRELOAD = new URL('./fixtures/board-write-race-preload.ts', import.meta.url).href
 
 const PATTERN = '^\\[?(PROJ-[0-9]+)'
 const COMPLETE = ['--complete', '--task-pattern', PATTERN]
@@ -169,7 +164,6 @@ before(() => {
   writeNodeBin(bindir, 'orca', FAKE_ORCA)
   writeFileSync(join(bindir, 'sweep.py'), FAKE_SWEEP)
   writeFileSync(join(bindir, 'send.ts'), FAKE_SEND)
-  writeFileSync(join(bindir, 'board.py'), FAKE_BOARD)
   // 같은 이력을 한 번 만들고 각 테스트에 독립된 origin과 clone을 복사한다.
   prepared = copyRepo(join(bindir, 'template'), templateRepo())
   const git = (...args: string[]) => templateGit(prepared.dir, args, gitEnv())
@@ -208,11 +202,12 @@ function setup(t: TestContext, cli = false): Ctx {
     SEND_TO_WORKER: join(bindir, 'send.ts'),
     FAKE_STATE: join(tmp, 'state.json'),
     FAKE_LOG: join(tmp, 'log.txt'),
+    NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import ${LOG_PRELOAD}`.trim(),
     PATH: `${bindir}:${process.env.PATH}`,
     FAKE_SWEEP_REMOVES: '1',
     ORCH_TRASH_ROOT: join(tmp, 'trash'),
   }
-  for (const key of ['ORCH_DIR', 'BOARD_BIN', 'GH_HOST', 'GIT', 'FAKE_ARGV', 'FAKE_SEND_ENDS', 'FAKE_SEND_EXIT']) delete env[key]
+  for (const key of ['ORCH_DIR', 'GH_HOST', 'GIT', 'FAKE_ARGV', 'FAKE_SEND_ENDS', 'FAKE_SEND_EXIT']) delete env[key]
   const sh = (cmd: string[]): string => {
     const done = spawnSync(cmd[0], cmd.slice(1), { env, encoding: 'utf8' })
     assert.equal(done.status, 0, `${cmd.join(' ')}: ${done.stderr}`)
@@ -429,8 +424,6 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
       join(c.tmp, 'board.json'),
       '--board-id',
       'item-1',
-      '--board-bin',
-      join(c.bin, 'board.py'),
     ])
     assert.equal(r.code, 0, both(r))
     assert.equal(lastLine(r), 'FINISH-DONE', both(r))
@@ -564,14 +557,14 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
 
   test('상대경로 보드는 작업 디렉터리가 아니라 저장소 기준이다', async (t) => {
     const c = setup(t)
-    const r = await c.finish(['--board', 'boards/main.json', '--board-id', 'item-1', '--board-bin', join(c.bin, 'board.py')])
+    const r = await c.finish(['--board', 'boards/main.json', '--board-id', 'item-1'])
     assert.equal(r.code, 0, both(r))
     const board = starting(c.calls(), 'board ')
     assert.equal(board.length, 1, board.join('\n'))
     assert.ok(board[0].endsWith(`--file ${c.repo}/boards/main.json`), board[0])
   })
 
-  test('BOARD_BIN 이 없으면 저장소의 extensions/work-board/bin/board.ts 가 보드 항목을 done 으로 바꾼다', async (t) => {
+  test('보드 저장소가 고른 보드 항목만 done 으로 바꾼다', async (t) => {
     const c = setup(t)
     const file = join(c.tmp, 'board.json')
     writeFileSync(file, JSON.stringify({ items: [{ id: 'item-1', status: 'wait', title: '로그인', pr: '#77' }, { id: 'item-2', status: 'wait', title: '다른 일' }] }))
@@ -1058,7 +1051,7 @@ describe('finish-pr after-deploy', { concurrency: 4 }, () => {
     c.state.runs = runs([c.merge, 'completed', 'failure'])
     const file = join(c.tmp, 'in.jsonl')
     hook(c, recorder(file))
-    const r = await c.finish(['--complete', ...DEPLOY, '--board-id', 'item-1', '--board-bin', join(c.bin, 'board.py')])
+    const r = await c.finish(['--complete', ...DEPLOY, '--board-id', 'item-1'])
     assert.equal(r.code, 1, both(r))
     assert.equal(lastLine(r), 'FINISH-FAIL', both(r))
     const [input] = inputs(file)
@@ -1072,7 +1065,7 @@ describe('finish-pr after-deploy', { concurrency: 4 }, () => {
     c.state.runs = runs([c.merge, 'completed', 'skipped'])
     const file = join(c.tmp, 'in.jsonl')
     hook(c, recorder(file))
-    const r = await c.finish([...DEPLOY, '--board-id', 'item-1', '--board-bin', join(c.bin, 'board.py')])
+    const r = await c.finish([...DEPLOY, '--board-id', 'item-1'])
     assert.equal(r.code, 1, both(r))
     assert.equal(lastLine(r), 'FINISH-FAIL', both(r))
     assert.equal(inputs(file)[0]?.deploy, 'timeout')
@@ -1082,7 +1075,7 @@ describe('finish-pr after-deploy', { concurrency: 4 }, () => {
   test('배포가 실패하면 업무 완료 명령을 돌리지 않는다', async (t) => {
     const c = setup(t)
     c.state.runs = runs([c.merge, 'completed', 'failure'])
-    const r = await c.finish([...DEPLOY, '--complete', '--board-id', 'item-1', '--board-bin', join(c.bin, 'board.py')])
+    const r = await c.finish([...DEPLOY, '--complete', '--board-id', 'item-1'])
     assert.equal(r.code, 1, both(r))
     assert.equal(lastLine(r), 'FINISH-FAIL', both(r))
     has(r.stdout, `배포 실패 ${c.merge.slice(0, 9)}`)
@@ -1093,7 +1086,7 @@ describe('finish-pr after-deploy', { concurrency: 4 }, () => {
   test('핸들러가 1 로 끝나면 HOOK-FAIL 줄을 내고 보드는 done 으로 바꾸고 FINISH-FAIL 이다', async (t) => {
     const c = setup(t)
     hook(c, recorder(join(c.tmp, 'in.jsonl'), 1))
-    const r = await c.finish(['--board-id', 'item-1', '--board-bin', join(c.bin, 'board.py')])
+    const r = await c.finish(['--board-id', 'item-1'])
     assert.equal(r.code, 1, both(r))
     has(r.stdout, 'HOOK-FAIL after-deploy 1')
     has(r.stdout, 'after-deploy 핸들러가 실패했다')
@@ -1264,16 +1257,16 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
           ...(milestone ? { stages: 'pr=1,merge=2' } : {}),
           details: ['1. PR #77', '2. 머지', '남은 일: 옛 줄'],
         }] }))
-        const bin = racingBoard(c.tmp, mode)
-        const r = await c.finish(['--intermediate', '--board-bin', bin])
+        const log = join(c.tmp, 'race.log')
+        const r = await c.finish(['--intermediate'], { NODE_OPTIONS: `--import ${RACE_PRELOAD}`, BOARD_RACE: mode, BOARD_RACE_LOG: log })
         assert.equal(r.code, mode === 'once' ? 0 : 1, both(r))
         const row = JSON.parse(readFileSync(file, 'utf8')).items[0]
         const first = row.details[0]
         if (mode !== 'error') assert.match(typeof first === 'string' ? first : first.text, /사용자가 고친 글/)
         if (mode === 'once') assert.equal(row['merged-pr'], 77)
         else assert.equal(row['merged-pr'], undefined)
-        const calls: string[][] = readFileSync(bin + '.log', 'utf8').trim().split('\n').map((line) => JSON.parse(line))
-        assert.equal(calls.filter((args) => args.includes('--detail')).length, mode === 'error' ? 1 : 2)
+        const calls: string[][][] = readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+        assert.equal(calls.filter((ops) => ops.some((args) => args.includes('--detail'))).length, mode === 'error' ? 1 : 2)
       })
     }
   }
@@ -1281,7 +1274,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
   function board(c: Ctx, items: Json[]): string[] {
     mkdirSync(join(c.repo, '.omc'), { recursive: true })
     writeFileSync(join(c.repo, '.omc', 'board.json'), JSON.stringify({ items }))
-    return ['--board-bin', join(c.bin, 'board.py')]
+    return []
   }
 
   for (const mode of ['--complete', '--intermediate']) {
@@ -1292,7 +1285,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
       const before = readFileSync(file, 'utf8')
       const r = await c.finish([mode, ...bin])
       assert.equal(r.code, 0, both(r))
-      assert.deepEqual(starting(c.calls(), 'board '), [`board steps tagged --file ${file}`])
+      assert.deepEqual(starting(c.calls(), 'board '), [])
       assert.equal(readFileSync(file, 'utf8'), before)
       has(r.stdout, '사건 꼬리표가 있어 board-sync 에 맡긴다')
     })
@@ -1373,7 +1366,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
 
   test('pr 칸이 빈 항목을 브랜치로 찾아 마지막 PR 이면 done 으로 바꾼다', async (t) => {
     const c = setup(t)
-    const bin = board(c, [{ id: 'other', branch: 'feat/y' }, { id: 'task-x', status: 'doing', branch: 'feat/x' }])
+    const bin = board(c, [{ id: 'other', branch: 'feat/y' }, { id: 'task-x', status: 'doing', branch: 'feat/x', progress: '1/1' }])
     const r = await c.finish(['--task-pattern', PATTERN, ...bin])
     assert.equal(r.code, 0, both(r))
     assert.equal(starting(c.calls(), 'board set task-x done').length, 1, c.calls().join('\n'))
@@ -1383,7 +1376,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
   test('PR 제목에 업무 번호가 없으면 보드 항목의 task-ref 로 마지막 PR 을 판정하고 after-deploy 에 번호를 넘긴다', async (t) => {
     const c = setup(t)
     c.state.pr.title = '(SHIP) 문구 정리'
-    const bin = board(c, [{ id: 'task-x', status: 'doing', branch: 'feat/x', 'task-ref': 'PROJ-123' }])
+    const bin = board(c, [{ id: 'task-x', status: 'doing', branch: 'feat/x', 'task-ref': 'PROJ-123', progress: '1/1' }])
     const r = await c.finish(['--task-pattern', PATTERN, ...bin])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, '마지막 PR 판정: 마지막(업무 PROJ-123(보드 업무 번호에서 찾음)')
@@ -1392,7 +1385,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
 
   test('워크트리 이름으로도 찾는다. 정리가 워크트리를 지우기 전에 이름을 읽는다', async (t) => {
     const c = setup(t)
-    const bin = board(c, [{ id: 'task-wt', status: 'doing', worktree: 'wt' }])
+    const bin = board(c, [{ id: 'task-wt', status: 'doing', worktree: 'wt', progress: '1/1' }])
     const r = await c.finish(['--task-pattern', PATTERN, ...bin])
     assert.equal(r.code, 0, both(r))
     assert.equal(starting(c.calls(), 'board set task-wt done').length, 1, c.calls().join('\n'))
@@ -1403,12 +1396,10 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
     c.state.open = [{ number: 78, title: '[PROJ-123] 뒷부분' }]
     const file = join(c.repo, '.omc', 'board.json')
     const bin = board(c, [{ id: 'task-x', status: 'doing', branch: 'feat/x', details: [{ text: '1. PR #77', done: false }, '남은 일: 옛 줄'] }])
-    const steps = JSON.stringify([{ number: 1, done: false, text: '1. PR #77' }, { number: 2, done: false, text: '2. PR #78' }])
-    const r = await c.finish(['--task-pattern', PATTERN, ...bin], { FAKE_STEPS: steps })
+    const r = await c.finish(['--task-pattern', PATTERN, ...bin])
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(starting(c.calls(), 'board '), [
-      `board steps task-x --file ${file}`,
-      `board set task-x --detail 1. PR #77 --detail 남은 일: PR #78 --if-rev ${linesRev({ details: [{ text: '1. PR #77', done: false }, '남은 일: 옛 줄'] })} --auto merge:77 --file ${file}`,
+      `board set task-x --detail 1. PR #77 --detail 남은 일: PR #78 --auto merge:77 --file ${file}`,
       `board step task-x 1 --auto merge:77 --file ${file}`,
       `board set task-x --pr  --merged-pr 77 --auto merge:77 --file ${file}`,
       `board set task-x doing --auto merge:77 --file ${file}`,
@@ -1419,7 +1410,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
   test('--intermediate 면 pr 칸으로 찾은 항목도 done 으로 바꾸지 않고 merged-pr 로 옮긴다', async (t) => {
     const c = setup(t)
     const file = join(c.repo, '.omc', 'board.json')
-    const bin = board(c, [{ id: 'by-pr', status: 'doing', pr: 77 }])
+    const bin = board(c, [{ id: 'by-pr', status: 'doing', pr: 77, progress: '0/1' }])
     const r = await c.finish(['--intermediate', '--task-pattern', PATTERN, ...bin])
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(starting(c.calls(), 'board set'), [`board set by-pr --pr  --merged-pr 77 --auto merge:77 --file ${file}`, `board set by-pr doing --auto merge:77 --file ${file}`])
@@ -1437,7 +1428,6 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
   })
 
   // task_pattern 이 없어 마지막 PR 을 판정하지 못하는 저장소(업무 번호 규칙이 없는 저장소)의 마일스톤 항목
-  const UNJUDGED_STEPS = JSON.stringify([{ number: 1, done: false, text: '1. PR' }, { number: 2, done: false, text: '2. 머지' }])
   const unjudged = (extra: Json = {}): Json => ({ id: 'm', status: 'doing', branch: 'feat/x', stages: 'pr=1,merge=2', details: [{ text: '1. PR', done: false }, { text: '2. 머지', done: false }], ...extra })
   const workerRow = (role: string, extra: Json = {}): Json => ({ role, dispatch: 'd1', worktree: 'other', branch: 'feat/other', pr: null, at: '2026-01-01', status: 'working', endedAt: null, ...extra })
 
@@ -1451,7 +1441,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
     for (const status of ['completed', 'failed', 'canceled']) {
       const c = setup(t)
       const bin = staleReview(c, { ctx_review: status })
-      const r = await c.finish([...bin], { FAKE_STEPS: UNJUDGED_STEPS })
+      const r = await c.finish([...bin])
       assert.equal(r.code, 0, `${status}: ${both(r)}`)
       assert.equal(starting(c.calls(), 'board set m done').length, 1, `${status}: ${c.calls().join('\n')}`)
       has(starting(c.calls(), 'orca ').join('\n'), 'worker-show --dispatch ctx_review')
@@ -1469,7 +1459,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
     for (const [name, dispatches] of cases) {
       const c = setup(t)
       const bin = staleReview(c, dispatches)
-      const r = await c.finish([...bin], { FAKE_STEPS: UNJUDGED_STEPS })
+      const r = await c.finish([...bin])
       assert.equal(r.code, 0, `${name}: ${both(r)}`)
       assert.equal(starting(c.calls(), 'board set m done').length, 0, `${name}: ${c.calls().join('\n')}`)
     }
@@ -1480,10 +1470,9 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
     const file = join(c.repo, '.omc', 'board.json')
     const bin = board(c, [unjudged()])
     // --task-pattern 이 없어 판정하지 못한다
-    const r = await c.finish([...bin], { FAKE_STEPS: UNJUDGED_STEPS })
+    const r = await c.finish([...bin])
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(starting(c.calls(), 'board '), [
-      `board steps m --file ${file}`,
       `board step m 1 --auto merge:77 --file ${file}`,
       `board step m 2 --auto merge:77 --file ${file}`,
       `board set m done --worktree  --auto merge:77 --file ${file}`,
@@ -1497,11 +1486,9 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
     const c = setup(t)
     const file = join(c.repo, '.omc', 'board.json')
     const bin = board(c, [unjudged({ details: [{ text: '1. PR', done: false }, { text: '2. 머지', done: false }, { text: '3. 추가 확인', done: false }] })])
-    const steps = JSON.stringify([{ number: 1, done: false, text: '1. PR' }, { number: 2, done: false, text: '2. 머지' }, { number: 3, done: false, text: '3. 추가 확인' }])
-    const r = await c.finish([...bin], { FAKE_STEPS: steps })
+    const r = await c.finish([...bin])
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(starting(c.calls(), 'board '), [
-      `board steps m --file ${file}`,
       `board step m 1 --auto merge:77 --file ${file}`,
       `board step m 2 --auto merge:77 --file ${file}`,
       `board set m --pr  --merged-pr 77 --auto merge:77 --file ${file}`,
@@ -1519,7 +1506,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
     for (const [name, item] of cases) {
       const c = setup(t)
       const bin = board(c, [item])
-      const r = await c.finish([...bin], { FAKE_STEPS: UNJUDGED_STEPS })
+      const r = await c.finish([...bin])
       assert.equal(r.code, 0, `${name}: ${both(r)}`)
       assert.equal(starting(c.calls(), 'board set m done').length, 0, `${name}: ${c.calls().join('\n')}`)
       has(r.stdout, '보드 m 는 마지막 PR 인지 판정하지 못해 단계만 끝내고')
@@ -1534,7 +1521,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
     const c = setup(t)
     liveWorker(c)
     const bin = board(c, [unjudged({ workers: [own()] })])
-    const r = await c.finish(['--run', 'run_1', ...bin], { FAKE_STEPS: UNJUDGED_STEPS, FAKE_SEND_ENDS: '1' })
+    const r = await c.finish(['--run', 'run_1', ...bin], { FAKE_SEND_ENDS: '1' })
     assert.equal(r.code, 0, both(r))
     has(r.stdout, 'notify: worker 끝남: ctx_w (completed)')
     assert.equal(starting(c.calls(), 'board set m done').length, 1, c.calls().join('\n'))
@@ -1545,28 +1532,28 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
     const timeout = setup(t)
     liveWorker(timeout)
     const timeoutBin = board(timeout, [unjudged({ workers: [own()] })])
-    const waited = await timeout.finish(['--run', 'run_1', '--worker-done-timeout', '0.001', ...timeoutBin], { FAKE_STEPS: UNJUDGED_STEPS })
+    const waited = await timeout.finish(['--run', 'run_1', '--worker-done-timeout', '0.001', ...timeoutBin])
     assert.equal(waited.code, 0, both(waited))
     has(waited.stdout, 'notify: worker 남음: ctx_w')
     assert.equal(starting(timeout.calls(), 'board set m done').length, 0, timeout.calls().join('\n'))
     // --run 이 없어 알리지도 확인하지도 않았다
     const noRun = setup(t)
     const noRunBin = board(noRun, [unjudged({ workers: [own()] })])
-    const skipped = await noRun.finish([...noRunBin], { FAKE_STEPS: UNJUDGED_STEPS })
+    const skipped = await noRun.finish([...noRunBin])
     assert.equal(skipped.code, 0, both(skipped))
     assert.equal(starting(noRun.calls(), 'board set m done').length, 0, noRun.calls().join('\n'))
     // 같은 dispatch 의 줄이어도 pr 이 다른 PR 이다
     const other = setup(t)
     liveWorker(other)
     const otherBin = board(other, [unjudged({ workers: [own({ pr: 78 })] })])
-    const differs = await other.finish(['--run', 'run_1', ...otherBin], { FAKE_STEPS: UNJUDGED_STEPS, FAKE_SEND_ENDS: '1' })
+    const differs = await other.finish(['--run', 'run_1', ...otherBin], { FAKE_SEND_ENDS: '1' })
     assert.equal(differs.code, 0, both(differs))
     assert.equal(starting(other.calls(), 'board set m done').length, 0, other.calls().join('\n'))
     // 브랜치나 워크트리 이름만 같고 dispatch 가 다르다
     const sameName = setup(t)
     liveWorker(sameName)
     const sameBin = board(sameName, [unjudged({ workers: [own({ dispatch: 'ctx_other' })] })])
-    const named = await sameName.finish(['--run', 'run_1', ...sameBin], { FAKE_STEPS: UNJUDGED_STEPS, FAKE_SEND_ENDS: '1' })
+    const named = await sameName.finish(['--run', 'run_1', ...sameBin], { FAKE_SEND_ENDS: '1' })
     assert.equal(named.code, 0, both(named))
     assert.equal(starting(sameName.calls(), 'board set m done').length, 0, sameName.calls().join('\n'))
   })
@@ -1579,7 +1566,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
       const c = setup(t)
       stoppedWorker(c, status)
       const bin = board(c, [unjudged({ workers: [own()] })])
-      const r = await c.finish(['--run', 'run_1', ...bin], { FAKE_STEPS: UNJUDGED_STEPS })
+      const r = await c.finish(['--run', 'run_1', ...bin])
       assert.equal(r.code, 0, `${status}: ${both(r)}`)
       assert.equal(starting(c.calls(), 'board set m done').length, 1, `${status}: ${c.calls().join('\n')}`)
     }
@@ -1590,7 +1577,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
       const c = setup(t)
       stoppedWorker(c, status)
       const bin = board(c, [unjudged({ workers: [own()] })])
-      const r = await c.finish(['--run', 'run_1', ...bin], { FAKE_STEPS: UNJUDGED_STEPS })
+      const r = await c.finish(['--run', 'run_1', ...bin])
       assert.equal(r.code, 0, `${status}: ${both(r)}`)
       has(r.stdout, '종료를 확인하지 못했다')
       assert.equal(starting(c.calls(), 'board set m done').length, 0, `${status}: ${c.calls().join('\n')}`)
@@ -1601,7 +1588,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
     const c = setup(t)
     liveWorker(c)
     const bin = board(c, [unjudged({ workers: [own()] })])
-    const r = await c.finish(['--run', 'run_1', ...bin], { FAKE_STEPS: UNJUDGED_STEPS, FAKE_SEND_ENDS: 'abandoned' })
+    const r = await c.finish(['--run', 'run_1', ...bin], { FAKE_SEND_ENDS: 'abandoned' })
     assert.equal(r.code, 0, both(r))
     has(r.stdout, 'notify: ctx_w 의 상태(abandoned)가 끝남이 아니라 종료를 확인하지 못했다')
     assert.equal(starting(c.calls(), 'board set m done').length, 0, c.calls().join('\n'))
@@ -1610,14 +1597,14 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
   test('판정하지 못한 레거시 항목도 모든 단계가 끝나면 done 으로 바꾸고 단계가 남으면 doing 으로 둔다', async (t) => {
     const done = setup(t)
     const doneBin = board(done, [{ id: 'task-x', status: 'doing', branch: 'feat/x', details: [{ text: '1. PR #77', done: false }] }])
-    const r = await done.finish([...doneBin], { FAKE_STEPS: JSON.stringify([{ number: 1, done: false, text: '1. PR #77' }]) })
+    const r = await done.finish([...doneBin])
     assert.equal(r.code, 0, both(r))
     assert.equal(starting(done.calls(), 'board set task-x done').length, 1, done.calls().join('\n'))
     has(r.stdout, '보드 task-x done(브랜치로 찾았다)(마지막 PR 을 판정하지 못했지만')
 
     const left = setup(t)
     const leftBin = board(left, [{ id: 'task-x', status: 'doing', branch: 'feat/x', details: [{ text: '1. PR #77', done: false }, { text: '2. 확인', done: false }] }])
-    const again = await left.finish([...leftBin], { FAKE_STEPS: JSON.stringify([{ number: 1, done: false, text: '1. PR #77' }, { number: 2, done: false, text: '2. 확인' }]) })
+    const again = await left.finish([...leftBin])
     assert.equal(again.code, 0, both(again))
     assert.equal(starting(left.calls(), 'board set task-x done').length, 0, left.calls().join('\n'))
     has(again.stdout, '보드 task-x 는 마지막 PR 인지 판정하지 못했거나 끝나지 않은 단계가 남아 done 으로 바꾸지 않고 PR 77 를 merged-pr 에 적었다')
@@ -1658,8 +1645,8 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
 
   test('단계가 없는 옛 항목은 판정하지 못한 PR 하나로 done 이 되지 않는다', async (t) => {
     const c = setup(t)
-    const bin = board(c, [{ id: 'task-x', status: 'doing', branch: 'feat/x', details: [] }])
-    const r = await c.finish([...bin], { FAKE_STEPS: '[]' })
+    const bin = board(c, [{ id: 'task-x', status: 'doing', branch: 'feat/x', details: [], progress: '0/1' }])
+    const r = await c.finish([...bin])
     assert.equal(r.code, 0, both(r))
     assert.equal(starting(c.calls(), 'board set task-x done').length, 0, c.calls().join('\n'))
     has(r.stdout, '보드 task-x 는 마지막 PR 인지 판정하지 못했거나 끝나지 않은 단계가 남아 done 으로 바꾸지 않고')
@@ -1669,7 +1656,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
     const c = setup(t)
     c.state.listFails = true
     const bin = board(c, [unjudged()])
-    const r = await c.finish(['--task-pattern', PATTERN, ...bin], { FAKE_STEPS: UNJUDGED_STEPS })
+    const r = await c.finish(['--task-pattern', PATTERN, ...bin])
     assert.equal(r.code, 0, both(r))
     assert.equal(starting(c.calls(), 'board set m done').length, 0, c.calls().join('\n'))
   })
@@ -1677,16 +1664,11 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
   test('마일스톤 항목은 마지막 PR 이어도 done 지점 뒤에 끝나지 않은 수동 단계가 남으면 done 으로 바꾸지 않는다', async (t) => {
     const c = setup(t)
     const file = join(c.repo, '.omc', 'board.json')
-    const bin = board(c, [{ id: 'm', status: 'doing', branch: 'feat/x', stages: 'pr=1,merge=2' }])
-    const steps = JSON.stringify([
-      { number: 1, done: true, text: '1. PR1' },
-      { number: 2, done: false, text: '2. PR1 머지' },
-      { number: 3, done: false, text: '3. PR2' },
-    ])
-    const r = await c.finish(['--complete', ...bin], { FAKE_STEPS: steps })
+    const details = [{ text: '1. PR1', done: true }, { text: '2. PR1 머지', done: false }, { text: '3. PR2', done: false }]
+    const bin = board(c, [{ id: 'm', status: 'doing', branch: 'feat/x', stages: 'pr=1,merge=2', details }])
+    const r = await c.finish(['--complete', ...bin])
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(starting(c.calls(), 'board '), [
-      `board steps m --file ${file}`,
       `board step m 2 --auto merge:77 --file ${file}`,
       `board set m --merged-pr 77 --auto merge:77 --file ${file}`,
     ])
@@ -1698,12 +1680,11 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
     mkdirSync(join(c.repo, '.orch'), { recursive: true })
     writeFileSync(join(c.repo, '.orch', 'config.json'), JSON.stringify({ board: { done_after: 'release' } }))
     const file = join(c.repo, '.omc', 'board.json')
-    const bin = board(c, [{ id: 'm', status: 'doing', pr: 77, stages: 'pr=1,merge=2,deploy=3,release=4' }])
-    const steps = JSON.stringify([1, 2, 3, 4].map((number) => ({ number, done: number === 1, text: `${number}. 단계` })))
-    const r = await c.finish([...DEPLOY, '--complete', ...bin], { FAKE_STEPS: steps })
+    const details = [1, 2, 3, 4].map((number) => ({ text: `${number}. 단계`, done: number === 1 }))
+    const bin = board(c, [{ id: 'm', status: 'doing', pr: 77, stages: 'pr=1,merge=2,deploy=3,release=4', details }])
+    const r = await c.finish([...DEPLOY, '--complete', ...bin])
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(starting(c.calls(), 'board '), [
-      `board steps m --file ${file}`,
       `board step m 2 --auto merge:77 --file ${file}`,
       `board step m 3 --auto merge:77 --file ${file}`,
       `board set m --merged-pr 77 --auto merge:77 --file ${file}`,
@@ -1714,24 +1695,22 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
   test('마일스톤 항목의 중간 PR 은 pr 칸을 비우고 merged-pr 에 쌓는다', async (t) => {
     const c = setup(t)
     const file = join(c.repo, '.omc', 'board.json')
-    const bin = board(c, [{ id: 'm', status: 'doing', pr: 77, 'merged-pr': 70, stages: 'pr=1,merge=2' }])
-    const steps = JSON.stringify([{ number: 1, done: true, text: '1. PR' }, { number: 2, done: true, text: '2. 머지' }])
-    const r = await c.finish(['--intermediate', ...bin], { FAKE_STEPS: steps })
+    const bin = board(c, [{ id: 'm', status: 'doing', pr: 77, 'merged-pr': 70, stages: 'pr=1,merge=2', details: [{ text: '1. PR', done: true }, { text: '2. 머지', done: true }] }])
+    const r = await c.finish(['--intermediate', ...bin])
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(starting(c.calls(), 'board set'), [`board set m --pr  --merged-pr 70, 77 --auto merge:77 --file ${file}`])
   })
 
   const follow = (extra: Json = {}): Json => ({ role: 'follow', worktree: 'wb', branch: 'feat/b', dispatch: 'd2', pr: 77, stages: 'pr=3,merge=4', status: 'working', at: '2026-01-03', endedAt: null, ...extra })
-  const four = JSON.stringify([1, 2, 3, 4].map((number) => ({ number, done: false, text: `${number}. 단계` })))
+  const four = [1, 2, 3, 4].map((number) => ({ text: `${number}. 단계`, done: false }))
 
   test('마일스톤 항목에 다른 열린 PR 이 pr 칸에 있으면 자기 묶음만 끝내고 done 으로 바꾸지 않는다', async (t) => {
     const c = setup(t)
     const file = join(c.repo, '.omc', 'board.json')
-    const bin = board(c, [{ id: 'm', status: 'doing', pr: '77, 78', stages: 'pr=1,merge=2', workers: [follow()] }])
-    const r = await c.finish(['--complete', ...bin], { FAKE_STEPS: four })
+    const bin = board(c, [{ id: 'm', status: 'doing', pr: '77, 78', stages: 'pr=1,merge=2', workers: [follow()], details: four }])
+    const r = await c.finish(['--complete', ...bin])
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(starting(c.calls(), 'board '), [
-      `board steps m --file ${file}`,
       `board step m 3 --auto merge:77 --file ${file}`,
       `board step m 4 --auto merge:77 --file ${file}`,
       `board set m --pr 78 --merged-pr 77 --auto merge:77 --file ${file}`,

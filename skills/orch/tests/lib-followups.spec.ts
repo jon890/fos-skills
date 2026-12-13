@@ -1,7 +1,7 @@
 // lib/followups.ts 의 목록 파일, 루프 확인(followupTick), 보드 반영을 임시 git 저장소로 본다. gh 와 Orca 에는 닿지 않는다.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -10,10 +10,10 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { markDone, upsertFollowup } from '../scripts/core/followups.ts'
 import type { Followup } from '../scripts/core/followups.ts'
+import { boardWriteSeam } from '../scripts/lib/board-file.ts'
 import { followupDone, followupsFile, followupTick, loadFollowups, updateFollowups, updateWithBoard } from '../scripts/lib/followups.ts'
 
 delete process.env.ORCH_DIR
-delete process.env.BOARD_BIN
 
 const AT = '2026-11-20T01:00:00.000Z'
 
@@ -127,19 +127,21 @@ test('보드 파일이 있으면 followup-<PR> 항목을 wait 로 만들고 끝�
   assert.equal(updateWithBoard(dir, 1, same).board, '항목 없음')
 })
 
-// 대기를 쓰는 쪽의 보드 명령이 오래 멈추고 잠금의 수정 시각이 30초를 넘어도, 끝냄은 그 쓰기가 끝난 뒤에 보드를 쓴다(PR 558 리뷰의 재현 순서)
-const SLOW_BOARD = `import { appendFileSync, writeFileSync } from 'node:fs'
-// 인자는 set <항목> <상태> ...
-const status = process.argv[4]
-if (status === 'wait') {
-  writeFileSync(process.env.SLOW_STARTED, '')
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500)
-}
-appendFileSync(process.env.SLOW_LOG, status + '\\n')
-`
-const WAITER = (lib: string) => `
+// 대기를 쓰는 쪽의 보드 쓰기가 오래 멈추고 잠금의 수정 시각이 30초를 넘어도, 끝냄은 그 쓰기가 끝난 뒤에 보드를 쓴다(PR 558 리뷰의 재현 순서).
+// 보드 쓰기 직전 자리(boardWriteSeam)에서 쓰는 상태를 기록하고, 대기 쓰기는 거기서 멈춘다
+const WAITER = (lib: string, seam: string) => `
+import { appendFileSync, writeFileSync } from 'node:fs'
 import { updateWithBoard } from ${JSON.stringify(lib)}
-updateWithBoard(process.argv[1], 787, (items) => ({ items, value: null }), { file: process.argv[2], bin: process.argv[3] })
+import { boardWriteSeam } from ${JSON.stringify(seam)}
+boardWriteSeam.before = (_file, plan) => {
+  const status = Array.isArray(plan) ? plan[0]?.status : null
+  if (status === 'wait') {
+    writeFileSync(process.env.SLOW_STARTED, '')
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500)
+  }
+  appendFileSync(process.env.SLOW_LOG, status + '\\n')
+}
+updateWithBoard(process.argv[1], 787, (items) => ({ items, value: null }), { file: process.argv[2] })
 `
 
 test('늦게 끝난 대기 쓰기가 끝냄을 덮지 않는다', async (t) => {
@@ -148,13 +150,12 @@ test('늦게 끝난 대기 쓰기가 끝냄을 덮지 않는다', async (t) => {
   const board = join(dir, '.omc', 'board.json')
   mkdirSync(join(dir, '.omc'), { recursive: true })
   writeFileSync(board, JSON.stringify({ items: [] }))
-  const bin = join(dir, 'slow-board.ts')
-  writeFileSync(bin, SLOW_BOARD)
   const log = join(dir, 'board.log')
   const started = join(dir, 'started')
   const env = { ...process.env, SLOW_LOG: log, SLOW_STARTED: started }
   const lib = fileURLToPath(new URL('../scripts/lib/followups.ts', import.meta.url))
-  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', WAITER(lib), dir, board, bin], { env, stdio: ['ignore', 'ignore', 'pipe'] })
+  const seam = fileURLToPath(new URL('../scripts/lib/board-file.ts', import.meta.url))
+  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', WAITER(lib, seam), dir, board], { env, stdio: ['ignore', 'ignore', 'pipe'] })
   t.after(() => child.kill('SIGKILL'))
   let errors = ''
   child.stderr.on('data', (chunk) => { errors += chunk })
@@ -167,12 +168,13 @@ test('늦게 끝난 대기 쓰기가 끝냄을 덮지 않는다', async (t) => {
   const lock = `${followupsFile(dir)}.lock`
   const old = new Date(Date.now() - 31_000)
   utimesSync(lock, old, old)
-  process.env.SLOW_LOG = log
-  const done = updateWithBoard(dir, 787, (items) => ({ items: markDone(items, 787, AT, null).items, value: null }), { file: board, bin })
+  boardWriteSeam.before = (_file, plan) => { appendFileSync(log, `${Array.isArray(plan) ? plan[0]?.status : null}\n`) }
+  t.after(() => { delete boardWriteSeam.before })
+  const done = updateWithBoard(dir, 787, (items) => ({ items: markDone(items, 787, AT, null).items, value: null }), { file: board })
   await ended
-  delete process.env.SLOW_LOG
   assert.equal(done.board, '보드 followup-787 done')
   assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), ['wait', 'done'])
+  assert.equal(JSON.parse(readFileSync(board, 'utf8')).items[0].status, 'done')
 })
 
 test('목록 파일이 JSON 이 아니면 옮겨 두고 빈 목록으로 다시 시작한다', (t) => {

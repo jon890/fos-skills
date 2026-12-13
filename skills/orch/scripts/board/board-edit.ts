@@ -31,17 +31,19 @@ import { taskAdapter } from '../lib/task-adapters.ts'
 import { normalizeRef } from '../core/task-adapters.ts'
 import { FEATURE_STAGE_FORM, unreadFeatureStageLine } from '../core/feature-stages.ts'
 import { expandArgs } from '../lib/args.ts'
-import { BOARD_BIN, GET_FIELDS, itemTitle, readBoard } from '../lib/board.ts'
+import { GET_FIELDS, itemTitle, readBoard } from '../lib/board.ts'
+import { STATUSES, type BoardOp, type Fields, type GetField } from '../../../../modules/work-board/ops.ts'
+import { fieldOf, itemObject, itemView, readBoardOrEmpty } from '../../../../modules/work-board/store.ts'
 import { createBoardIssue, featureRepoOf, noteBeforeBoardCreate, noteDeleting } from '../lib/issues.ts'
-import { boardPath } from '../lib/board-file.ts'
+import { boardPath, writeBoard } from '../lib/board-file.ts'
 import { mainCheckout } from '../lib/git.ts'
 import { fullAsked } from '../lib/output.ts'
-import { NO_LIMIT_MS, run, scriptCommand } from '../lib/proc.ts'
 import { readApprovals } from '../lib/approvals.ts'
 import { appendStepLaunch, stepLaunches } from '../lib/step-launches.ts'
 import { hideEventTag } from '../../../../extensions/work-board/hooks/event-tags.js'
 import { checkCommand } from '../core/step-check.ts'
-import { endCountsAsReport, boardWorkerRows, foldLostCommands } from '../core/board-workers.ts'
+import { endCountsAsReport, boardWorkerRows } from '../core/board-workers.ts'
+import { foldLostOps } from '../lib/board-ops.ts'
 import { readonlyTools } from '../lib/step-checks.ts'
 
 const USAGE = `사용법:
@@ -114,8 +116,8 @@ function priorityText(priority: number | undefined): string {
   return priority === undefined ? '' : ` 우선순위 ${priority}`
 }
 
-function featureFields(repo: string, board: string, id: string, folder: string): string[] {
-  if (folder === '') return ['--feature=']
+function featureFields(repo: string, board: string, id: string, folder: string): Fields {
+  if (folder === '') return { feature: '' }
   let item: Record<string, unknown> = {}
   try { item = readBoard(board).find((row) => row.id === id) ?? {} }
   catch (e) {
@@ -127,7 +129,7 @@ function featureFields(repo: string, board: string, id: string, folder: string):
     const target = realpathSync(resolve(root, folder))
     const path = relative(root, target)
     if (path && path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path) && statSync(target).isDirectory()) {
-      return [`--feature=${path}`, `--feature-repo=${root}`]
+      return { feature: path, 'feature-repo': root }
     }
   } catch (e) {
     if (!['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e
@@ -151,7 +153,32 @@ function ignoreLink(repo: string, id: string, pr: string): number {
   return 0
 }
 
-// 끊김 줄 하나를 끝남으로 접는다. 보드 명령 순서는 board-sync.ts 의 끊김 줄 정리와 같은 foldLostCommands 다
+// 보드에 보낼 것. 쓰기는 보드 동작 하나, 읽기는 board.ts 의 읽기 명령(items, get, item, view)과 같은 글을 만든다
+type BoardCall = { op: BoardOp } | { read: 'items'; statuses?: string } | { read: 'get'; id: string; field: GetField; number?: number } | { read: 'item' | 'view'; id: string }
+
+// board.ts 의 읽기 명령과 같은 stdout, stderr, 종료 코드다. 보드 파일이 없으면 빈 보드로 읽는다. 비어 있는 조회(get 의 null)는 4, 거절은 1 이다
+function readCall(file: string, call: Exclude<BoardCall, { op: BoardOp }>): { code: number; stdout: string; stderr: string } {
+  const refuse = (message: string) => ({ code: 1, stdout: '', stderr: `${message}\n` })
+  let board
+  try { board = readBoardOrEmpty(file) }
+  catch (e) { return refuse(`board.ts: ${(e as Error).message}`) }
+  if (call.read === 'items') {
+    const statuses = call.statuses === undefined ? null : call.statuses.split(',').map((value) => value.trim())
+    const invalid = statuses?.find((value) => !STATUSES.includes(value))
+    if (invalid !== undefined) return refuse(`status 는 ${STATUSES.join('|')} 중 하나다: ${invalid}`)
+    return { code: 0, stdout: `${JSON.stringify(board.items.filter((item) => statuses === null || statuses.includes(String(item.status))).map(itemObject))}\n`, stderr: '' }
+  }
+  const item = board.items.find((row) => row.id === call.id)
+  if (!item) return refuse(`항목이 없다: ${call.id}`)
+  if (call.read === 'item') return { code: 0, stdout: `${JSON.stringify(itemObject(item))}\n`, stderr: '' }
+  if (call.read === 'view') return { code: 0, stdout: `${JSON.stringify(itemView(item, item.status))}\n`, stderr: '' }
+  const get = call as Extract<BoardCall, { read: 'get' }>
+  const got = fieldOf(item, get.field, get.field === 'step' ? get.number : undefined)
+  if (!got.ok) return refuse(got.refusal.message)
+  return { code: got.value === null ? 4 : 0, stdout: `${JSON.stringify({ id: item.id, field: get.field, ...(got.number === undefined ? {} : { number: got.number }), value: got.value })}\n`, stderr: '' }
+}
+
+// 끊김 줄 하나를 끝남으로 접는다. 동작 순서는 board-sync.ts 의 끊김 줄 정리와 같은 foldLostOps 다
 function dismissLost(file: string, id: string, target: string): number {
   const refuse = (reason: string): number => { console.log(`BOARD-DISMISS-REFUSED ${id}: ${reason}`); return 1 }
   let items: Record<string, unknown>[]
@@ -167,13 +194,11 @@ function dismissLost(file: string, id: string, target: string): number {
   // 보드 명령 worker-add 는 dispatch 없이 부르면 새 배정으로 보고 줄의 at 을 덮는다. 접힌 옛 줄이 최신 담당 줄로 보여 다른 worker 의 완료 보고를 가리므로 거절한다
   if (!row.dispatch) return refuse(`${row.worktree} 줄에 dispatch 가 없어 배정 시각을 지키며 접을 수 없다`)
   if (endCountsAsReport(item, row)) return refuse('접으면 보고나 리뷰 완료로 세어지는 줄이다(보고 받기 단계, 기능 단계 보고, 리뷰나 검증 줄). 단계나 항목을 먼저 고친다')
-  const bin = process.env.BOARD_BIN || BOARD_BIN
-  for (const command of foldLostCommands(id, item, { ...row, dispatch: row.dispatch })) {
-    const result = run(scriptCommand(bin, [...command, '--file', file]), { timeoutMs: NO_LIMIT_MS })
-    if (result.code !== 0) {
-      process.stderr.write(result.stderr)
-      return result.code || 1
-    }
+  // 세 동작은 따로 저장해 왔다. 둘째가 거절되면 첫째만 남던 것을 한 트랜잭션으로 묶어 전부 반영하거나 하나도 반영하지 않는다
+  const result = writeBoard(file, foldLostOps(id, item, { ...row, dispatch: row.dispatch }))
+  if (result.code !== 0) {
+    process.stderr.write(result.stderr)
+    return result.code
   }
   console.log(`BOARD-DISMISS ${id} ${row.worktree} ${row.dispatch}`)
   return 0
@@ -191,8 +216,7 @@ async function main(argv: string[]): Promise<number> {
   const { positionals: args, values } = parsed
   if (values.help) { console.log(USAGE); return 0 }
   const [verb, id, third, action, text] = args
-  let command: string[]
-  let trailing: string[] = []
+  let call: BoardCall
   const usage = (fix = '인자가 이 동작의 사용법과 맞지 않는다') => rejectArgs(verb, fix)
   const hasFieldEdit = [values.task, values['task-ref'], values.priority, values.title, values.feature].some((value) => value !== undefined)
   if (hasFieldEdit && verb !== 'set') return usage()
@@ -221,34 +245,38 @@ async function main(argv: string[]): Promise<number> {
     if (mainGuard.code !== 0) return mainGuard.code
     return dismissLost(file, id, third.trim())
   }
-  if (verb === 'del' && args.length === 2 && !values.done) command = values.force ? ['del', id, '--exact'] : ['del-done', id]
-  else if (verb === 'del' && args.length === 1 && values.done && !values.force) command = ['del-done', '--all']
-  else if (verb === 'get' && GET_FIELDS.includes(third as typeof GET_FIELDS[number]) && ((third === 'step' && args.length === 4 && /^\d+$/.test(action)) || (third !== 'step' && args.length === 3))) command = ['get', id, third, ...(third === 'step' ? [action] : [])]
-  else if (verb === 'list' && args.length === 1) { command = ['items']; if (values.status !== undefined) trailing = ['--', values.status] }
+  if (verb === 'del' && args.length === 2 && !values.done) call = { op: values.force ? { kind: 'del', id, exact: true } : { kind: 'del-done', id } }
+  else if (verb === 'del' && args.length === 1 && values.done && !values.force) call = { op: { kind: 'del-done', all: true } }
+  else if (verb === 'get' && GET_FIELDS.includes(third as typeof GET_FIELDS[number]) && ((third === 'step' && args.length === 4 && /^\d+$/.test(action)) || (third !== 'step' && args.length === 3))) call = { read: 'get', id, field: third as GetField, number: third === 'step' ? Number(action) : undefined }
+  else if (verb === 'list' && args.length === 1) call = { read: 'items', statuses: values.status }
   else if (verb === 'set' && [2, 3].includes(args.length) && values.on === undefined && (third !== undefined || hasFieldEdit)) {
-    command = ['set', id, ...(third === undefined ? [] : [third]), '--exact']
+    const fields: Fields = {}
     if (values.title !== undefined) {
       if (!values.title.trim()) { process.stderr.write('--title 에는 비지 않은 제목을 준다\n'); return 2 }
-      command.push('--title', values.title)
+      fields.title = values.title
     }
-    if (values.task !== undefined) command.push('--task', values.task)
-    if (values.priority !== undefined) command.push('--priority', values.priority)
+    if (values.task !== undefined) fields.task = values.task
     if (values['task-ref'] !== undefined) {
-      try { command.push('--task-ref', values['task-ref'] ? normalizeRef(taskAdapter(values.repo ?? process.cwd()), values['task-ref']) : '') }
+      try { fields['task-ref'] = values['task-ref'] ? normalizeRef(taskAdapter(values.repo ?? process.cwd()), values['task-ref']) : '' }
       catch (e) { process.stderr.write(`${(e as Error).message}\n`); return 2 }
     }
+    call = { op: { kind: 'set', id, ...(third === undefined ? {} : { status: third }), exact: true, fields, ...(values.priority !== undefined ? { priority: values.priority } : {}) } }
   }
-  else if (verb === 'show' && args.length === 2 && values.on === undefined) command = [values.json ? 'item' : 'view', id]
-  else if (verb === 'add-step' && args.length === 3) command = ['step-add', id, third]
-  else if (verb === 'clear-done' && args.length === 2 && !values.all) command = ['clear-done', id]
-  else if (verb === 'clear-done' && args.length === 1 && values.all) command = ['clear-done', '--all']
+  else if (verb === 'show' && args.length === 2 && values.on === undefined) call = { read: values.json ? 'item' : 'view', id }
+  else if (verb === 'add-step' && args.length === 3) call = { op: { kind: 'step-add', id, text: third } }
+  else if (verb === 'clear-done' && args.length === 2 && !values.all) call = { op: { kind: 'clear-done', id } }
+  else if (verb === 'clear-done' && args.length === 1 && values.all) call = { op: { kind: 'clear-done', all: true } }
   else if (verb === 'check' && args.length === 3 && /^\d+$/.test(third) && !values.json && values.status === undefined && values.on === undefined) {
+    // 보드 동작이 받는 꼴(단계 번호 1 이상, 비지 않은 명령과 기대 출력, PR 번호 하나)을 여기서 본다. board.ts 의 인자 검사와 같은 조건이다
+    const CHECK_FIX = 'check 에는 1 이상의 단계 번호와 --command, --expect, --pr(PR 번호 하나)가 필요하다. 떼려면 --clear 만 준다'
+    if (!/^[1-9]\d*$/.test(third)) return usage(CHECK_FIX)
     if (values.clear) {
       if ([values.command, values.expect, values.pr].some((value) => value !== undefined)) return usage()
-      command = ['step-check', id, third, '--clear']
+      call = { op: { kind: 'step-check', id, number: third, clear: true } }
     } else {
       if (values.command === undefined || values.expect === undefined || values.pr === undefined) return usage()
-      command = ['step-check', id, third, '--run', values.command, '--expect', values.expect, '--pr', values.pr]
+      if (!values.command.trim() || !values.expect || !/^#?[1-9]\d*$/.test(values.pr)) return usage(CHECK_FIX)
+      call = { op: { kind: 'step-check', id, number: third, run: values.command, expect: values.expect, pr: values.pr } }
       let tools: string[]
       try { tools = readonlyTools(values.repo ?? process.cwd()) }
       catch (e) { process.stderr.write(`${(e as Error).message}\n`); return 2 }
@@ -260,38 +288,38 @@ async function main(argv: string[]): Promise<number> {
     // 줄은 번호나 --row-id 가운데 하나로 고른다
     const byId = values['row-id'] !== undefined
     if (args.length !== (byId ? 2 : 3) || (!byId && !/^[1-9]\d*$/.test(third)) || rowEdit.every((value) => value === undefined)) return usage()
-    command = ['pr-row', id, ...(byId ? ['--row-id', values['row-id']!] : [third])]
-    // 값이 - 로 시작해도 글로 읽히게 = 로 붙인다
-    if (values.progress !== undefined) command.push(`--progress=${values.progress}`)
-    if (values.wait !== undefined) command.push(`--wait=${values.wait}`)
-    // 배정하는 worker 의 PR 을 줄에 걸 때 저장소 열쇠가 머지 반영과 같아야 한다
-    if (values.assign !== undefined) command.push(`--assign=${values.assign}`, '--repo', mainCheckout(values.repo ?? process.cwd()))
-    if (values.drop) command.push('--drop')
-    // 잘못 붙은 PR 을 떼거나 옮긴다. 줄의 저장소 열쇠와 맞추려고 주 checkout 경로를 함께 준다
-    if (values.detach !== undefined) command.push(`--detach=${values.detach}`, '--repo', mainCheckout(values.repo ?? process.cwd()))
-    if (values.move !== undefined) command.push(`--move=${values.move}`, '--repo', mainCheckout(values.repo ?? process.cwd()))
+    // 보드 동작이 받는 조합만 넘긴다. board.ts 의 인자 검사와 같은 조건이다
+    const fixing = values.detach ?? values.move
+    if (fixing !== undefined && ((values.detach !== undefined && values.move !== undefined) || !/^#?[1-9]\d*$/.test(fixing) || [values.progress, values.wait, values.assign, values.drop].some((value) => value !== undefined))) {
+      return usage('--detach, --move 는 PR 번호 하나를 주고 다른 고침 옵션과 함께 쓰지 않는다')
+    }
+    if (values.drop && (!byId || [values.progress, values.wait, values.assign].some((value) => value !== undefined))) return usage('--drop 은 --row-id 와만 쓴다')
+    // 배정하거나 떼고 옮기는 PR 을 줄에 걸 때 저장소 열쇠가 머지 반영과 같아야 해 주 checkout 경로를 함께 준다
+    const repoKey = [values.assign, values.detach, values.move].some((value) => value !== undefined) ? { repo: mainCheckout(values.repo ?? process.cwd()) } : {}
+    call = { op: { kind: 'pr-row', id, ...(byId ? { rowId: values['row-id']! } : { number: third }), ...(values.progress !== undefined ? { progress: values.progress } : {}),
+      ...(values.wait !== undefined ? { wait: values.wait } : {}), ...(values.assign !== undefined ? { assign: values.assign } : {}), ...(values.drop ? { drop: true } : {}),
+      ...(values.detach !== undefined ? { detach: values.detach.replace('#', '') } : {}), ...(values.move !== undefined ? { move: values.move.replace('#', '') } : {}), ...repoKey } }
   }
-  else if (verb === 'undo' && args.length === 2 && !values.json && values.status === undefined && values.on === undefined) command = ['undo', id]
+  else if (verb === 'undo' && args.length === 2 && !values.json && values.status === undefined && values.on === undefined) call = { op: { kind: 'undo', id } }
   else if (verb === 'step' && /^\d+$/.test(third ?? '')) {
-    if (action === 'text' && args.length === 5) command = ['step-edit', id, third, text]
+    if (action === 'text' && args.length === 5) call = { op: { kind: 'step-edit', id, number: third, text } }
     else if (['done', 'undo'].includes(action) && args.length === 4 && values.on === undefined) {
-      command = ['step', id, third, '--exact', ...(action === 'undo' ? ['--undo'] : [])]
-    } else if (['auto', 'ask', 'plain'].includes(action) && args.length === 4 && values.on === undefined) command = ['step-mark', id, third, action]
-    else if (action === 'wait' && (args.length === 4 || args.length === 5) && values.on === undefined) command = ['step-mark', id, third, action, ...(text === undefined ? [] : [text])]
+      call = { op: { kind: 'step', id, number: third, exact: true, ...(action === 'undo' ? { undo: true } : {}) } }
+    } else if (['auto', 'ask', 'plain'].includes(action) && args.length === 4 && values.on === undefined) call = { op: { kind: 'step-mark', id, number: third, mark: action as 'auto' | 'ask' | 'plain' } }
+    else if (action === 'wait' && (args.length === 4 || args.length === 5) && values.on === undefined) call = { op: { kind: 'step-mark', id, number: third, mark: 'wait', ...(text === undefined ? {} : { condition: text }) } }
     else return usage()
   } else return usage()
-  if (values.on !== undefined) command.push('--event', values.on)
+  if (values.on !== undefined && 'op' in call && (call.op.kind === 'step-edit' || call.op.kind === 'step-add')) call.op.event = values.on
   const repo = values.repo ?? process.cwd()
   let file: string
   try { file = boardPath(repo, values.board) }
   catch (e) { process.stderr.write(`${(e as Error).message}\n`); return 2 }
-  command.push('--file', file)
   if (!['show', 'get', 'list'].includes(verb)) {
     const mainGuard = guardWrite(boardRepo(repo, file), 'board ' + verb, values['not-main'])
     if (mainGuard.code !== 0) return mainGuard.code
   }
   if (values.feature !== undefined) {
-    try { command.push(...featureFields(repo, file, id, values.feature)) }
+    try { if ('op' in call && call.op.kind === 'set') Object.assign(call.op.fields!, featureFields(repo, file, id, values.feature)) }
     catch (e) { process.stderr.write(`${(e as Error).message}\n`); return 1 }
   }
   if (verb === 'clear-done') {
@@ -303,9 +331,8 @@ async function main(argv: string[]): Promise<number> {
       process.stderr.write(`${id} 에 열린 단계 승인이 있어 끝난 단계를 지우지 않았다. 번호를 다시 매기면 승인이 다른 단계를 가리킨다. orch board approval list 로 보고 처리하거나 거둔 뒤 다시 부른다\n`)
       return 1
     }
-    if (values.all && held.size) command.push('--except', [...held].join(','))
+    if (values.all && held.size && 'op' in call && call.op.kind === 'clear-done') call.op.except = [...held]
   }
-  command.push(...trailing)
   // 이슈를 연결한 항목은 지우기 전에 상태와 머지된 PR 을 이슈 기록에 남긴다. 틱 사이에 done 이 되고 바로 지운 항목도 루프가 완료로 닫는다(lib/issues.ts)
   if (verb === 'del') {
     try {
@@ -321,7 +348,7 @@ async function main(argv: string[]): Promise<number> {
     try { newItem = await noteBeforeBoardCreate(repo, id) }
     catch (e) { process.stderr.write(`ISSUE-ERROR ${id}: ${(e as Error).message}\n`) }
   }
-  const result = run(scriptCommand(process.env.BOARD_BIN || BOARD_BIN, command), { timeoutMs: NO_LIMIT_MS })
+  const result = 'op' in call ? writeBoard(file, [call.op]) : readCall(file, call)
   if (newItem && result.code === 0) {
     try {
       for (const line of await createBoardIssue(repo, id)) process.stderr.write(line + '\n')

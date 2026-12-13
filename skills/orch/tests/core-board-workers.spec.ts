@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { endCountsAsReport, foldLostCommands, awaitsWorkerReport, boardWorkerRows, exitedAfterMerge, hasOpenPr, hasWorkRows, lostDispatches, newerDispatches, rowsReviewPr, supersededLost, supersededOnWorktree, workingDispatches, workerEnds, workerRevivals, type WorkerRow } from '../scripts/core/board-workers.ts'
+import { endCountsAsReport, awaitsWorkerReport, boardWorkerRows, exitedAfterMerge, hasOpenPr, hasWorkRows, lostDispatches, newerDispatches, rowsReviewPr, supersededLost, supersededOnWorktree, workingDispatches, workerEnds, workerRevivals, type WorkerRow } from '../scripts/core/board-workers.ts'
+import { foldLostOps, opArgs } from '../scripts/lib/board-ops.ts'
 
 test('worker 줄의 구조, 작업 역할과 최근 리뷰 PR 을 읽는다', () => {
   assert.deepEqual(boardWorkerRows({ workers: [null, 1, {}, { worktree: 'w' }] }), [{ worktree: 'w' }])
@@ -161,8 +162,9 @@ test('보고 받기 단계 대기 항목, 기능 단계 보고 대기 줄, 리�
   assert.equal(endCountsAsReport({ status: 'doing', details: ['1. 후속'] }, row({ role: 'follow' })), false)
 })
 
-test('끊김 줄을 접는 명령은 대표 칸이 다른 워크트리면 원래 대표 칸으로 되돌리고, 비었거나 이 줄이면 비운다', () => {
+test('끊김 줄을 접는 동작은 대표 칸이 다른 워크트리면 원래 대표 칸으로 되돌리고, 비었거나 이 줄이면 비운다', () => {
   const row = { role: 'impl', dispatch: 'd-old', worktree: 'old', branch: 'feat/old', pr: null, status: 'lost', at: '', endedAt: null } as WorkerRow & { dispatch: string }
+  const foldLostCommands = (id: string, item: Record<string, unknown>, one: typeof row) => foldLostOps(id, item, one).map(opArgs)
   assert.deepEqual(foldLostCommands('x', { worktree: 'current', branch: 'feat/current' }, row), [
     ['worker-add', 'x', 'impl', '--worktree', 'old', '--dispatch', 'd-old'],
     ['worker-end', 'x', 'done', '--dispatch', 'd-old'],

@@ -29,12 +29,13 @@ import { parseArgs } from 'node:util'
 import { linesRev } from '../../../../modules/work-board/item.ts'
 import { designNewer, designTable } from '../lib/design-table.ts'
 import { hasPrRows } from '../../../../modules/work-board/pr-rows.ts'
-import { featureFolders, featureLinkArgs, firstOpenFeatureStep, holdText, linkStages, linkVerdict, normalizeFolder, redesignArgs, stageLabel,
+import { featureFolders, firstOpenFeatureStep, holdText, linkStages, linkVerdict, normalizeFolder, stageLabel,
   type FileChange, type HoldReason, type LinkInput, type SpecChange, type StageName } from '../core/feature-link.ts'
 import { prNumbers, type BoardItem, type BoardStep } from '../core/board.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
 import { itemSteps, readBoard } from '../lib/board.ts'
-import { boardOp, boardPath } from '../lib/board-file.ts'
+import { boardPath } from '../lib/board-file.ts'
+import { featureLinkOp, redesignOp } from '../lib/board-ops.ts'
 import { find, undonePrs } from '../../../../modules/work-board/ops.ts'
 import { transact, type BoardOp, type PurePlan, type TxResult } from '../../../../modules/work-board/store.ts'
 import { peekFollowState, setRecord, updateFollowState, type FollowState, type LinkRecord } from '../lib/board-follow-state.ts'
@@ -414,7 +415,7 @@ export function followTick(options: FollowOptions): number {
           out(`BOARD-FOLLOW ${item.id} PR #${pr} link pr-rows`)
           if (dryRun) { linked++; continue }
           const applied = String(item['pr-rows-design'] ?? '')
-          const wrote = transact(board, redesignPlan(item.id, boardOp(redesignArgs(item.id, pr, table, applied)), applied), { waitMs: lockWaitMs })
+          const wrote = transact(board, redesignPlan(item.id, redesignOp(item.id, pr, table), applied), { waitMs: lockWaitMs })
           if (wrote.ok) { record.state = 'linked'; linked++; for (const line of changeLines(item.id, wrote)) out(line); break }
           if (retryLater(wrote)) { process.stderr.write(`board-follow: ${item.id} 의 PR 줄이 바뀌어 PR #${pr} 를 다음 틱에 다시 판정한다\n`); break }
           Object.assign(record, { state: 'held', reason: 'refused', detail: refusedDetail(wrote), stage: currentStage })
@@ -430,7 +431,7 @@ export function followTick(options: FollowOptions): number {
           if (verdict.plan.add) steps = [...steps, { number: Math.max(0, ...steps.map((step) => step.number)) + 1, done: false, text: `${Math.max(0, ...steps.map((step) => step.number)) + 1}. ${verdict.plan.add}` }]
           continue
         }
-        const wrote = transact(board, linkPlan(item.id, boardOp(featureLinkArgs(item.id, pr, verdict.plan, rev, table)), rev), { waitMs: lockWaitMs })
+        const wrote = transact(board, linkPlan(item.id, featureLinkOp(item.id, pr, verdict.plan, table), rev), { waitMs: lockWaitMs })
         if (wrote.ok) { record.state = 'linked'; linked++; for (const line of changeLines(item.id, wrote)) out(line); break }
         // 줄 지문이 바뀌었으면 다음 틱에 다시 판정한다. 그 밖의 거절은 같은 PR 이 뒤 머지를 막지 않게 보류로 두고 한 번 알린다
         if (retryLater(wrote)) { process.stderr.write(`board-follow: ${item.id} 의 줄이 바뀌어 PR #${pr} 를 다음 틱에 다시 판정한다\n`); break }

@@ -165,12 +165,12 @@ describe('보드와 여러 저장소', () => {
     const file = join(repo, '.omc', 'board.json')
     mkdirSync(join(repo, '.omc'))
     writeFileSync(file, JSON.stringify({ updatedAt: new Date(0).toISOString(), items: [] }))
-    assert.equal(boardWriter(repo, exec)('model-new-gpt-6-3-sol', '새 모델 gpt-6.3-sol'), null)
+    assert.equal(boardWriter(repo)('model-new-gpt-6-3-sol', '새 모델 gpt-6.3-sol'), null)
     const item = JSON.parse(readFileSync(file, 'utf8')).items.find((i: { id: string }) => i.id === 'model-new-gpt-6-3-sol')
     assert.deepEqual([item?.status, item?.title], ['decide', '새 모델 gpt-6.3-sol'])
     const bare = join(tmp, 'bare')
     mkdirSync(bare)
-    assert.equal(boardWriter(bare, exec)('x', 'y'), BOARD_SKIPPED)
+    assert.equal(boardWriter(bare)('x', 'y'), BOARD_SKIPPED)
   })
 
 })
@@ -214,7 +214,7 @@ describe('결정 기록', () => {
       { id: 'model-new-gpt-6-3-sol', title: '새 모델 gpt-6.3-sol', status: 'decide' },
     ] }))
     assert.deepEqual([...boardDecisions(repo).ids], ['model-new-gpt-6-2-astra'])
-    assert.equal(boardWriter(repo, exec)('model-new-gpt-6-2-astra', '새 모델 gpt-6.2-astra'), null)
+    assert.equal(boardWriter(repo)('model-new-gpt-6-2-astra', '새 모델 gpt-6.2-astra'), null)
     const item = JSON.parse(readFileSync(file, 'utf8')).items.find((i: { id: string }) => i.id === 'model-new-gpt-6-2-astra')
     assert.equal(item.status, 'done')
     assert.deepEqual([...boardDecisions(join(tmp, 'none')).ids], [])

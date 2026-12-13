@@ -13,10 +13,10 @@ export function detailText(detail: BoardDetail): string {
   return typeof detail === 'string' ? detail : detail.text
 }
 
-// board.ts set 의 --detail 인자. 완료 값은 옛 입력 표시(✓)로 넘긴다. 빈 목록은 하위 항목을 지운다
-export function detailArgs(details: BoardDetail[]): string[] {
-  if (details.length === 0) return ['--detail', '']
-  return details.flatMap((d) => ['--detail', typeof d === 'string' ? d : (d.done === true ? '✓ ' : '') + d.text])
+// 보드 동작 set 의 detail 값(줄마다 글 하나). 완료 값은 옛 입력 표시(✓)로 넘긴다. 빈 목록은 하위 항목을 지우는 [''] 다
+export function detailLines(details: BoardDetail[]): string[] {
+  if (details.length === 0) return ['']
+  return details.map((d) => typeof d === 'string' ? d : (d.done === true ? '✓ ' : '') + d.text)
 }
 
 // 남은 일 줄. 남은 PR 도 지시서도 없으면 null

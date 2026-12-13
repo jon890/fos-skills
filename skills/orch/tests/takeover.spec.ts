@@ -36,7 +36,7 @@ const WORKING = ['⏺ 고치는 중이다.', '✻ Cooking… (12s · esc to inte
 type Json = Record<string, any>
 let tmp: string
 let repo: string
-const saved = { ORCA: process.env.ORCA, FAKE_DIR: process.env.FAKE_DIR, ORCH_DIR: process.env.ORCH_DIR, GIT_CEILING_DIRECTORIES: process.env.GIT_CEILING_DIRECTORIES, BOARD_BIN: process.env.BOARD_BIN }
+const saved = { ORCA: process.env.ORCA, FAKE_DIR: process.env.FAKE_DIR, ORCH_DIR: process.env.ORCH_DIR, GIT_CEILING_DIRECTORIES: process.env.GIT_CEILING_DIRECTORIES }
 
 function git(...args: string[]): void {
   const done = spawnSync('git', ['-C', repo, ...args], { env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@e', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@e' } })
@@ -55,7 +55,6 @@ beforeEach(() => {
   process.env.ORCA = join(tmp, 'orca')
   process.env.FAKE_DIR = tmp
   delete process.env.ORCH_DIR
-  delete process.env.BOARD_BIN
 })
 afterEach(() => {
   rmSync(tmp, { recursive: true, force: true })

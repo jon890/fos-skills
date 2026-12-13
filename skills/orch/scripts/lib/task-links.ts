@@ -2,13 +2,12 @@
 // reason 은 첫 실패 이유를 보존하고 at 만 마지막 시도 시각으로 갱신한다. 로그와 기록 모두 최초 원인을 남긴다.
 // state/task-links.json: { items: { [id]: { ref, at(ISO), reason } }, config?: string }. 깨진 기록은 비운다.
 // 성공 TASK-LINK <id> <번호>, 첫 실패 TASK-LINK-FAIL <id> <번호> <이유>, 설정 오류 TASK-LINK-CONFIG <이유>.
+import { boardPath, writeBoard } from './board-file.ts'
 import { existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { taskAdapter, resolveTaskUrl } from './task-adapters.ts'
-import { boardPath } from './board-file.ts'
-import { BOARD_BIN, readBoard } from './board.ts'
+import { readBoard } from './board.ts'
 import { makeParent, pathOf } from './paths.ts'
-import { run, scriptCommand } from './proc.ts'
 
 type Failure = { ref: string; at: string; reason: string }
 type RecordFile = { items: Record<string, Failure>; config?: string }
@@ -52,8 +51,9 @@ export async function fillTaskUrls(repo: string, opts: { now?: () => number; bud
     if (now() - start >= (opts.budgetMs ?? 60000)) break
     try {
       const url = await (opts.resolve ?? resolveTaskUrl)(adapter, ref)
-      const done = run(scriptCommand(process.env.BOARD_BIN || BOARD_BIN, ['set', id, '--exact', '--fill', '--if-task-ref', ref, '--task', url, '--file', board]))
-      if (done.code === 1 && /^(?:board.ts: )?(?:업무 번호가 바뀌어 저장하지 않았다|항목이 없다)/.test(done.stderr.trim())) continue
+      const done = writeBoard(board, [{ kind: 'set', id, exact: true, fill: true, ifTaskRef: ref, fields: { task: url } }])
+      // 읽은 뒤 업무 번호가 바뀌었거나 항목이 지워졌으면 다음 틱에 다시 본다
+      if (!done.result.ok && ['condition', 'no-item'].includes(done.result.refusal.kind)) continue
       if (done.code !== 0) throw new Error(done.stderr.trim() || `보드 명령 종료 코드 ${done.code}`)
       delete record.items[id]; result.filled.push(id); opts.log(`TASK-LINK ${id} ${ref}`)
     } catch (e) {

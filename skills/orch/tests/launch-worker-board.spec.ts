@@ -7,7 +7,6 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { before, beforeEach, describe, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { readLaunch } from '../scripts/lib/launched.ts'
 import { CODEX, both, env, launch, lines, shown, spec, state, tmp, worktree, useLaunchWorld } from './launch-worker-world.ts'
 import type { Launch } from './launch-worker-world.ts'
@@ -300,10 +299,9 @@ for (const mode of ['auto', 'ask', 'none', 'no-id', 'no-board', 'board-fails', '
     const record = join(worktree, '.orch/state/step-launches.jsonl')
     if (mode === 'record-fails') mkdirSync(record, { recursive: true })
     if (mode === 'board-fails') {
-      const bin = join(tmp, 'board-fails.ts')
-      const real = fileURLToPath(new URL('../../../extensions/work-board/bin/board.ts', import.meta.url))
-      writeFileSync(bin, `import {spawnSync} from 'node:child_process'; if(process.argv[2]!=='steps') process.exit(1); const r=spawnSync(process.execPath,[${JSON.stringify(real)},...process.argv.slice(2)],{stdio:'inherit'}); process.exit(r.status);`)
-      env.BOARD_BIN = bin
+      // 다른 프로세스가 보드 잠금을 쥔 채라 쓰기는 모두 잠금 대기로 거절되고 읽기는 된다
+      writeFileSync(`${file}.lock`, 'other-holder')
+      env.BOARD_LOCK_WAIT_MS = '0'
     }
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown(mode === 'stalled' ? 'worktree_creating' : 'input_accepted') } })
     const r = launch(['--worktree', worktree, '--watch', mode === 'stalled' ? '1' : '0', '--', ...CODEX])

@@ -10,7 +10,7 @@ import { collectStages, movementSettings } from '../scripts/lib/movement.ts'
 import { context, initialState } from '../scripts/loop/steps/context.ts'
 import type { StepContext } from '../scripts/loop/steps/context.ts'
 import { syncBoard } from '../scripts/loop/steps/board.ts'
-import { racingBoard } from './fixtures/board-race.ts'
+import { raceWrites } from './fixtures/board-write-race.ts'
 import { writeNodeBin } from './fixtures/merge-queue-fakes.ts'
 
 let repo: string
@@ -25,7 +25,6 @@ beforeEach(() => {
   mkdirSync(join(repo, '.orch'))
   process.env.HOME = repo
   delete process.env.ORCH_DIR
-  delete process.env.BOARD_BIN
   process.env.GIT_CEILING_DIRECTORIES = repo
   writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ finish: { board: 'chosen.json' } }))
   writeFileSync(fallback, JSON.stringify({ items: [{ id: 'fallback', status: 'doing', details: ['1. 기본 보드'] }] }))
@@ -151,8 +150,8 @@ test('done 항목 다시 열기도 거절 뒤 새 글과 완료 값을 읽어 �
   board([{ id: 'a', status: 'done', details: [{ text: '1. 구현', done: true }] }])
   const spec = join(repo, 'spec.md')
   writeFileSync(spec, '# 다음 PR\n보드 항목 id: a\n')
-  process.env.BOARD_BIN = racingBoard(repo)
-  registerBoard(repo, spec, join(repo, 'wt'), 'a', 'feat/x')
+  const race = raceWrites()
+  try { registerBoard(repo, spec, join(repo, 'wt'), 'a', 'feat/x') } finally { race.restore() }
   assert.match(items()[0].details[0].text, /사용자가 고친 글/)
   assert.equal(items()[0].details[0].done, true)
   assert.equal(items()[0].details[1].text.startsWith('2.'), true)
@@ -204,28 +203,30 @@ for (const mode of ['once', 'always', 'error'] as const) {
     board([{ id: 'a', status: 'doing', pr: '#7', details: ['1. 구현'] }])
     const spec = join(repo, 'spec.md')
     writeFileSync(spec, '# CI 고침\n중간 과정: PR #7\n')
-    const bin = racingBoard(repo, mode)
-    process.env.BOARD_BIN = bin
+    const race = raceWrites(mode)
     const run = () => registerBoard(repo, spec, join(repo, 'wt'), 'a', 'feat/x')
-    if (mode === 'once') {
-      run()
-      assert.match(items()[0].details[0].text, /사용자가 고친 글/)
-      assert.equal(items()[0].details[1].text, '중간 과정: CI 고침')
-    } else assert.throws(run, mode === 'always' ? /줄이 바뀌어/ : /일반 쓰기 실패/)
-    const calls = readFileSync(bin + '.log', 'utf8').trim().split('\n').map((line) => JSON.parse(line))
-    assert.equal(calls.filter((args) => args[0] === 'set').length, mode === 'error' ? 1 : 2)
-    assert.ok(calls.some((args) => args[0] === 'worker-add'))
+    try {
+      if (mode === 'once') {
+        run()
+        assert.match(items()[0].details[0].text, /사용자가 고친 글/)
+        assert.equal(items()[0].details[1].text, '중간 과정: CI 고침')
+      } else assert.throws(run, mode === 'always' ? /줄이 바뀌어/ : /일반 쓰기 실패/)
+    } finally { race.restore() }
+    const kinds = race.calls.map((ops) => ops.map((op) => op.kind))
+    assert.equal(kinds.filter((one) => one.includes('set')).length, mode === 'error' ? 1 : 2)
+    assert.ok(kinds.some((one) => one.includes('worker-add')))
   })
 }
 
-// sync 는 보드 저장소의 트랜잭션으로 옮겨 이 경쟁을 board-sync-pr.spec.ts 의 사람 수정 사례가 본다
+// sync 는 보드 저장소의 트랜잭션으로 옮겨 이 경쟁을 board-sync-pr.spec.ts 의 사람 수정 사례가 본다.
+// 자식 프로세스의 쓰기 앞에서 글을 고치려고 NODE_OPTIONS 로 board-write-race-preload.ts 를 넣는다
 for (const command of ['release']) {
   test(`${command} 는 오래된 목록을 거절한 항목을 건너뛰고 다음 항목을 처리한다`, () => {
     const row = (id: string) => ({ id, status: 'doing', pr: '#7', ...(command === 'release' ? { stages: 'release=1' } : {}), details: ['1. 구현 #7', '남은 일: 옛 줄'] })
     board([row('a'), row('b')])
     process.env.ORCH_OUTPUT = 'short'
-    const bin = racingBoard(repo)
-    const done = cli(`board/board-${command}`, ['--repo', repo, '--board-bin', bin, ...(command === 'release' ? ['--pr', '7'] : [])])
+    process.env.NODE_OPTIONS = `--import ${new URL('./fixtures/board-write-race-preload.ts', import.meta.url).href}`
+    const done = cli(`board/board-${command}`, ['--repo', repo, ...(command === 'release' ? ['--pr', '7'] : [])])
     assert.equal(done.status, 1, done.stderr)
     assert.match(done.stdout, /BOARD a stale/)
     assert.equal(items()[0].status, 'doing')
@@ -235,12 +236,12 @@ for (const command of ['release']) {
   })
 }
 
-test('공유 보드 읽기는 목록과 객체의 옛 목표 상태를 진행 중으로 읽고 파일은 보존한다', () => {
+test('공유 보드 읽기는 목록과 객체의 옛 목표 상태를 진행 중으로 읽고, 줄은 보드 저장소처럼 글과 완료 값으로 읽고, 파일은 보존한다', () => {
   const old = { id: 'old', status: 'goal', progress: '1/2', details: ['1. 구현', '2. 리뷰'] }
   for (const rows of [[old], { old }]) {
     const source = JSON.stringify({ items: rows })
     writeFileSync(chosen, source)
-    assert.deepEqual(readBoard(chosen), [{ ...old, status: 'doing' }])
+    assert.deepEqual(readBoard(chosen), [{ ...old, status: 'doing', details: [{ text: '1. 구현', done: false }, { text: '2. 리뷰', done: false }] }])
     assert.equal(readFileSync(chosen, 'utf8'), source)
   }
 })

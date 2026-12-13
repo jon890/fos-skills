@@ -25,7 +25,6 @@ function setup(t: TestContext) {
   process.env.ORCH_DIR = join(repo, '.orch')
   process.env.HOME = repo
   process.env.GIT_CEILING_DIRECTORIES = repo
-  delete process.env.BOARD_BIN
   const file = join(repo, '.omc/board.json')
   write(file, { id: 'a', status: 'doing', feature: 'docs/features/a', 'feature-repo': '/repo', pr: 77,
     workers: [{ worktree: 'd', role: 'impl', pr: 77, 'feature-steps': '2', status: 'done' }],

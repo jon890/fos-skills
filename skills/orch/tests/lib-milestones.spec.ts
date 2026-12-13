@@ -1,4 +1,4 @@
-// lib/milestones.ts 의 단계 정의 읽기, 기본 단계, 설정 판정, 사건마다 끝낼 보드 명령을 본다. 설정 파일은 임시 폴더에 쓴다.
+// lib/milestones.ts 의 단계 정의 읽기, 기본 단계, 설정 판정, 사건마다 끝낼 보드 동작(lib/board-ops.ts)을 명령 꼴(opArgs)로 본다. 설정 파일은 임시 폴더에 쓴다.
 
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -7,14 +7,11 @@ import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { ConfigError } from '../scripts/lib/config.ts'
 import {
-  advanceCommands,
   boardSettings,
   DEFAULT_STEPS,
-  prMergeEdits,
   doneStep,
   eventKinds,
   eventNumbers,
-  mergedCommands,
   milestoneLines,
   parseSteps,
   prStages,
@@ -23,6 +20,12 @@ import {
   stagesText,
 } from '../scripts/lib/milestones.ts'
 import type { Stages } from '../scripts/lib/milestones.ts'
+import { advanceOps, mergedOps, opArgs, prMergeOps } from '../scripts/lib/board-ops.ts'
+
+// 동작을 명령 꼴 글로 바꿔 기대값을 읽기 쉽게 둔다
+const advanceCommands = (...given: Parameters<typeof advanceOps>) => { const got = advanceOps(...given); return { cmds: got.ops.map(opArgs), done: got.done } }
+const mergedCommands = (...given: Parameters<typeof mergedOps>) => { const got = mergedOps(...given); return { cmds: got.ops.map(opArgs), done: got.done } }
+const prMergeEdits = (...given: Parameters<typeof prMergeOps>) => prMergeOps(...given).map(opArgs)
 
 const saved = { ORCH_DIR: process.env.ORCH_DIR, GIT_CEILING_DIRECTORIES: process.env.GIT_CEILING_DIRECTORIES }
 let tmp = ''
@@ -260,7 +263,7 @@ describe('PR 묶음', () => {
     assert.deepEqual(deployed, { cmds: [['step', 'a', '3'], ['set', 'a', 'done', '--worktree', '']], done: true })
   })
 
-  test('mergedCommands 의 remaining 은 중간 PR 의 pr 칸에 남은 열린 PR 을 둔다', () => {
+  test('mergedOps 의 remaining 은 중간 PR 의 pr 칸에 남은 열린 PR 을 둔다', () => {
     const base = { id: 'a', details: [{ text: '1. PR', done: false }, { text: '2. 머지', done: false }] }
     const mid = mergedCommands(base, steps([1, false], [2, false]), { pr: 1, merge: 2 }, '9', 'merge', { last: false, doneAfter: null, note: null, remaining: ['7'] })
     assert.deepEqual(mid.cmds.at(-1), ['set', 'a', '--pr', '7', '--merged-pr', '9'])

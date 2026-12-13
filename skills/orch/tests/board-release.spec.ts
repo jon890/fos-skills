@@ -59,7 +59,6 @@ function release(items: Json[], args: string[]): { code: number | null; board: R
   writeFileSync(join(tmp, 'state.json'), JSON.stringify(states))
   writeFileSync(board, JSON.stringify({ items }))
   const env: NodeJS.ProcessEnv = { ...process.env, PATH: [dirname(process.execPath), process.env.PATH ?? ''].join(delimiter), GH: join(bindir, 'gh'), GIT_CEILING_DIRECTORIES: dirname(tmp) }
-  delete env.BOARD_BIN
   delete env.ORCH_DIR
   const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--board', board, '--repo', tmp, ...args], { env, cwd: tmp, encoding: 'utf8' })
   const result = { code: done.status, stdout: done.stdout, stderr: done.stderr }

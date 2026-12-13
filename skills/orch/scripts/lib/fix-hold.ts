@@ -2,14 +2,14 @@ import { randomBytes } from 'node:crypto'
 import { basename } from 'node:path'
 import { linesRev, normalizeLines, type Line } from '../../../../modules/work-board/item.ts'
 import { FIX_HOLD } from '../core/auto-merge.ts'
-import { detailArgs, type BoardItem } from '../core/board-details.ts'
+import { detailLines, type BoardItem } from '../core/board-details.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
 import { matchBoardItems } from '../core/merge-readiness.ts'
 import { readBoard } from './board.ts'
-import { BOARD_BIN, boardPath, staleBoardWrite } from './board-file.ts'
+import { boardPath, writeBoard } from './board-file.ts'
+import { sameLinesPlan } from './board-ops.ts'
 import { apiTarget, ghJson } from './gh.ts'
 import { git, mainCheckout } from './git.ts'
-import { run, scriptCommand } from './proc.ts'
 
 const SHA = /^[a-f0-9]{40}$/i
 
@@ -37,10 +37,9 @@ function edit(file: string, change: (items: BoardItem[]) => { item: BoardItem; l
   for (let attempt = 0; attempt < 2; attempt++) {
     const next = change(readBoard(file))
     if (!next) return
-    const command = ['set', next.item.id, '--exact', ...detailArgs(next.lines), '--if-rev', linesRev(next.item), '--file', file]
-    const done = run(scriptCommand(BOARD_BIN, command))
-    if (done.code === 0) return
-    if (attempt === 0 && staleBoardWrite(command, done)) continue
+    const done = writeBoard(file, sameLinesPlan(next.item.id, linesRev(next.item), [{ kind: 'set', id: next.item.id, exact: true, detail: detailLines(next.lines) }]))
+    if (done.result.ok) return
+    if (attempt === 0 && done.result.refusal.kind === 'retry-later') continue
     throw new Error(done.stderr.trim() || `보드 명령 종료 코드 ${done.code}`)
   }
 }
