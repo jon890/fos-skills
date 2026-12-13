@@ -11,6 +11,12 @@ const R8 = '청중 앞에서 넘기며 말하는 발표는 `presentation`, 외�
 const squash = (text: string) => text.split(/\s+/).filter(Boolean).join(' ')
 
 describe('공통 틀', () => {
+  test('결론 카드에 문단이 셋 이상이어도 모든 본문이 둘째 열에 놓인다', () => {
+    const body = readFileSync(join(SKILL, 'assets', 'template.html'), 'utf8')
+    assert.match(body, /\.concl\s*>\s*:not\(\.num\)\s*\{[^}]*\bgrid-column\s*:\s*2\s*(?:;|\})/)
+    assert.match(body, /\.concl\s*>\s*\.num\s*\{[^}]*\bgrid-column\s*:\s*1\s*\/\s*2\s*(?:;|\})/)
+  })
+
   test('스펙 R4 의 컴포넌트가 모두 있다', () => {
     const body = readFileSync(join(SKILL, 'assets', 'template.html'), 'utf8')
     for (const marker of [
