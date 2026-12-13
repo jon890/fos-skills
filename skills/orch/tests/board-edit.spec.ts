@@ -161,3 +161,19 @@ test('항목이 가리키는 저장소에 있는 폴더만 기록하고 틀린 �
   }
   refused(['show', 'x', '--feature', folder], /사용법/, 2)
 })
+
+test('보드 저장소로 바로 쓰는 고침은 board.ts 가 거절하던 잘못된 입력을 사용법 오류 2 로 막고 보드를 고치지 않는다', () => {
+  save([item()])
+  const bad = [
+    // 확인 붙이기: 0 번 단계, 빈 명령, 비어 있는 기대값, PR 번호가 아닌 값
+    ['check', 'x', '0', '--command', 'gh pr view 1', '--expect', 'MERGED', '--pr', '1'],
+    ['check', 'x', '1', '--command', ' ', '--expect', 'MERGED', '--pr', '1'],
+    ['check', 'x', '1', '--command', 'gh pr view 1', '--expect', '', '--pr', '1'],
+    ['check', 'x', '1', '--command', 'gh pr view 1', '--expect', 'MERGED', '--pr', 'abc'],
+    // PR 줄: --detach 와 --move 는 PR 번호 하나이고 다른 고침과 함께 쓰지 않는다. --drop 은 --row-id 와만 쓴다
+    ['pr-row', 'x', '1', '--detach', 'abc'],
+    ['pr-row', 'x', '1', '--detach', '12', '--progress', '1/2'],
+    ['pr-row', 'x', '1', '--drop'],
+  ]
+  for (const args of bad) refused(args, /사용법|check 에는|--detach, --move|--drop 은/, 2)
+})

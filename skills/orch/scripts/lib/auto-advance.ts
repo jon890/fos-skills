@@ -7,7 +7,7 @@ import { parseStepMark } from '../../../../extensions/work-board/hooks/step-mark
 import { ADVANCE_REASONS as R, autoAdvanceOf, eventDone, itemBusy, judgeAdvance } from '../core/auto-advance.ts'
 import type { AdvanceInput, AdvanceVerdict, BoardView } from '../core/auto-advance.ts'
 import { parseEvidence } from '../core/evidence.ts'
-import { BOARD_BIN, boardSteps, prNumbers, readBoard } from './board.ts'
+import { boardSteps, prNumbers, readBoard } from './board.ts'
 import { boardPath } from './board-file.ts'
 import { loadConfig } from './config.ts'
 import { ghJson } from './gh.ts'
@@ -30,7 +30,7 @@ export function mayHaveStepMark(item: Record<string, unknown>): boolean {
 }
 
 export function firstPendingStep(file: string, item: Record<string, unknown>): PendingStep | null {
-  const steps = boardSteps(process.env.BOARD_BIN || BOARD_BIN, String(item.id), file)
+  const steps = boardSteps(String(item.id), file)
   if (!steps) throw new Error(`단계 목록을 읽지 못했다: ${item.id}`)
   const step = steps.find(row => !row.done)
   if (!step) return null
@@ -51,7 +51,7 @@ function boardViews(file: string, items: Record<string, unknown>[], pr: string):
       return stages ? [{ pr: number, stages }] : []
     }),
     steps: (stagesOf(item) || JSON.stringify([item.details, item.next]).includes('(#') ?
-      boardSteps(process.env.BOARD_BIN || BOARD_BIN, String(item.id), file) ?? [] : [])
+      boardSteps(String(item.id), file) ?? [] : [])
       .map(step => ({ ...step, tag: parseEventTag(step.text) })),
   }))
 }

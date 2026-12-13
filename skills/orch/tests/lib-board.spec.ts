@@ -1,25 +1,25 @@
-// lib/board.ts 의 보드 항목 찾기(prNumbers, findBoardItems), 중간 PR 명령(intermediateCommands), 지시서의 중간 과정 줄(interimOf)을 본다. 보드는 임시 파일이다.
+// lib/board.ts 의 보드 항목 찾기(prNumbers, findBoardItems), 중간 PR 동작(lib/board-ops.ts 의 intermediateOps), 지시서의 중간 과정 줄(interimOf)을 본다. 보드는 임시 파일이다.
 
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
-import { linkBoardPr, prTaskRef, findBoardItems, interimOf, intermediateCommands, noteLine, prNumbers, guardedCommands, staleBoardWrite } from '../scripts/lib/board.ts'
+import { linkBoardPr, prTaskRef, findBoardItems, interimOf, noteLine, prNumbers } from '../scripts/lib/board.ts'
+import { intermediateOps, opArgs, rewriteFirst } from '../scripts/lib/board-ops.ts'
+import type { BoardOp } from '../../../modules/work-board/ops.ts'
+
+const intermediateCommands = (...given: Parameters<typeof intermediateOps>) => intermediateOps(...given).map(opArgs)
 
 let tmp = ''
 let n = 0
-test('통째 저장은 마지막 목록 하나가 맨 앞이고 나머지 명령의 순서는 같다', () => {
-  const commands = [['set', 'a', '--worktree', ''], ['set', 'a', '--detail', '옛 목록'], ['set', 'a', '--detail', '새 목록'], ['step', 'a', '1']]
-  assert.deepEqual(guardedCommands(commands, 'rev'), [['set', 'a', '--detail', '새 목록', '--if-rev', 'rev'], commands[0], commands[3]])
-  assert.deepEqual(guardedCommands([commands[0]], 'rev'), [commands[0]])
-})
-test('지문을 보낸 명령의 정확한 거절만 오래된 목록으로 본다', () => {
-  const stderr = 'board.ts: 읽은 뒤 a 의 줄이 바뀌어 저장하지 않았다. 다시 읽어 판정한다\n'
-  assert.equal(staleBoardWrite(['set', 'a', '--if-rev', 'rev'], { code: 1, stderr }), true)
-  assert.equal(staleBoardWrite(['set', 'a'], { code: 1, stderr }), false)
-  assert.equal(staleBoardWrite(['set', 'a', '--if-rev', 'rev'], { code: 1, stderr: '잠금 실패' }), false)
-  assert.equal(staleBoardWrite(['set', 'a', '--if-rev', 'rev'], { code: 2, stderr }), false)
+test('통째 저장은 마지막 목록 하나가 맨 앞이고 나머지 동작의 순서는 같다', () => {
+  const ops: BoardOp[] = [
+    { kind: 'set', id: 'a', fields: { worktree: '' } }, { kind: 'set', id: 'a', detail: ['옛 목록'] },
+    { kind: 'set', id: 'a', detail: ['새 목록'] }, { kind: 'step', id: 'a', number: '1' },
+  ]
+  assert.deepEqual(rewriteFirst(ops), [ops[2], ops[0], ops[3]])
+  assert.deepEqual(rewriteFirst([ops[0]]), [ops[0]])
 })
 before(() => {
   tmp = mkdtempSync(join(tmpdir(), 'lib-board-'))
@@ -145,7 +145,7 @@ describe('findBoardItems', () => {
   })
 })
 
-describe('intermediateCommands', () => {
+describe('intermediateOps', () => {
   test('남은 일 줄을 바꾸고 그 PR 의 끝나지 않은 단계를 끝내고 PR 을 merged-pr 로 옮긴다', () => {
     const steps = [
       { number: 1, done: false, text: '1. PR #77' },

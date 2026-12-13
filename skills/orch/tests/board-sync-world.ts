@@ -96,7 +96,6 @@ afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 export function run(args: string[], opts: { env?: Record<string, string>; spawn?: boolean } = {}): Result {
   // shim 은 PATH 의 node 를 부른다. 이 테스트를 도는 node 를 앞에 둔다
   const env: NodeJS.ProcessEnv = { ...process.env, PATH: [dirname(process.execPath), process.env.PATH ?? ''].join(delimiter), GH: join(bindir, 'gh'), ORCA: join(bindir, 'orca'), ...opts.env }
-  if (!opts.env?.BOARD_BIN) delete env.BOARD_BIN
   if (!opts.spawn) return server.call(args, { env, cwd: tmp })
   const argv = [process.execPath, '--disable-warning=ExperimentalWarning', SCRIPT]
   const done = spawnSync(argv[0], [...argv.slice(1), ...args], { env, cwd: tmp, encoding: 'utf8' })

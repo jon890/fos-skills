@@ -5,10 +5,9 @@
 
 import { isObject, objectOr } from '../core/json.ts'
 import { LIVE_DISPATCH } from '../core/workers.ts'
-import { BOARD_BIN } from './board-file.ts'
+import { writeBoard } from './board-file.ts'
 import { git } from './git.ts'
 import { closeTerminal, orcaJson } from './orca.ts'
-import { run as runCommand, scriptCommand } from './proc.ts'
 import type { RunOptions } from './proc.ts'
 
 type Json = Record<string, unknown>
@@ -95,8 +94,8 @@ export function stopWorker(input: { board: string; item: string; row: { dispatch
       return { ok: false, error: `dispatch ${input.row.dispatch} 가 살아 있는데(${String(found.dispatchStatus)}) 닫을 터미널이 없다` }
     }
   }
-  const target = input.row.dispatch ? ['--dispatch', input.row.dispatch] : ['--worktree', input.row.worktree]
-  const marked = runCommand(scriptCommand(process.env.BOARD_BIN || BOARD_BIN, ['worker-end', input.item, 'done', ...target, '--file', input.board]))
+  const target = input.row.dispatch ? { dispatch: input.row.dispatch } : { worktree: input.row.worktree }
+  const marked = writeBoard(input.board, [{ kind: 'worker-end', id: input.item, result: 'done', ...target }])
   if (marked.code !== 0) return { ok: false, error: `보드 worker 줄을 끝내지 못했다: ${(marked.stderr || marked.stdout).trim()}` }
   return { ok: true, closed }
 }

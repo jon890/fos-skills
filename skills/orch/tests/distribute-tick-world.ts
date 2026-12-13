@@ -77,7 +77,7 @@ export function world(): World {
       ORCH_MACHINE_DIR: machine, ORCH_MACHINE_CONFIG: machineConfig, CLAUDECODE: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
       GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com',
     }
-    for (const key of ['ORCA_TERMINAL_HANDLE', 'BOARD_BIN', 'ORCH_DIR', 'FAKE_GH_LOGIN', 'FAKE_ORCA_FAIL', 'GIT_DIR', 'ORCH_SESSION_CWD']) delete env[key]
+    for (const key of ['ORCA_TERMINAL_HANDLE', 'ORCH_DIR', 'FAKE_GH_LOGIN', 'FAKE_ORCA_FAIL', 'GIT_DIR', 'ORCH_SESSION_CWD']) delete env[key]
     return { repo, board, env, machine, machineConfig }
   }
   const a = mac(A, B, 'mac-a')

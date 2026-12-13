@@ -98,7 +98,6 @@ function seed(repo: string, records: TimesRecord[]) {
 }
 
 beforeEach(() => {
-  delete process.env.BOARD_BIN
   process.env.ORCH_GH_CACHE = '0'
 })
 

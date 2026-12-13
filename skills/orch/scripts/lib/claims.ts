@@ -10,9 +10,8 @@
 //   넘기는 중에는 받는 맥의 맡음(인계 번호가 있으면 같아야 한다)만 유효하다. 그 밖의 맡음은 진 맡음(lost)이다.
 // GitHub 호출은 lib/gh.ts 의 gh 를 캐시 없이 쓴다. GH 환경 변수로 대역 실행 파일을 준다.
 
-import { BOARD_BIN } from './board-file.ts'
+import { writeBoard } from './board-file.ts'
 import { gh } from './gh.ts'
-import { run, scriptCommand } from './proc.ts'
 import { loadMachinePolicy, type SelfMac } from './multi-mac-policy.ts'
 
 export type ClaimKind = 'claim' | 'release' | 'handoff'
@@ -247,7 +246,7 @@ export function syncClaim(board: string, id: string, item: Record<string, unknow
   const text = claimText(state)
   const old = typeof item.claim === 'string' ? item.claim : ''
   if (old === text) return []
-  const done = run(scriptCommand(process.env.BOARD_BIN || BOARD_BIN, ['set', id, '--claim', text, '--file', board]))
+  const done = writeBoard(board, [{ kind: 'set', id, fields: { claim: text } }])
   if (done.code !== 0) throw new ClaimError(`보드 표시를 고치지 못했다: ${done.stderr.trim()}`)
   return old ? [`CLAIM-DIFF ${id} 보드 "${old}" → 이슈 "${text}"`] : []
 }

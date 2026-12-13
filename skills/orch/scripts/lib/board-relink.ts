@@ -5,10 +5,9 @@
 import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
 import { boardWorkerRows } from '../core/board-workers.ts'
-import { BOARD_BIN, readBoard } from './board.ts'
-import { boardPath } from './board-file.ts'
+import { readBoard } from './board.ts'
+import { boardPath, writeBoard } from './board-file.ts'
 import { oneLine } from './output.ts'
-import { NO_LIMIT_MS, run, scriptCommand } from './proc.ts'
 
 export function relinkBoard(repo: string, worktree: string, branch: string | null, before: string, after: string): string | null {
   const file = boardPath(repo)
@@ -18,8 +17,7 @@ export function relinkBoard(repo: string, worktree: string, branch: string | nul
   for (const item of items) {
     const row = boardWorkerRows(item).find((r) => r.dispatch === before)
     if (!row) continue
-    const bin = process.env.BOARD_BIN || BOARD_BIN
-    const done = run(scriptCommand(bin, ['worker-add', String(item.id), row.role, '--worktree', basename(worktree), ...(branch ? ['--branch', branch] : []), '--dispatch', after, '--file', file]), { timeoutMs: NO_LIMIT_MS })
+    const done = writeBoard(file, [{ kind: 'worker-add', id: String(item.id), role: row.role, fields: { worktree: basename(worktree), ...(branch ? { branch } : {}) }, dispatch: after }])
     return done.code === 0 ? null : `보드 ${String(item.id)} 의 worker 줄을 새 dispatch ${after} 로 바꾸지 못했다: ${oneLine(done.stderr || done.stdout)}`
   }
   return null

@@ -28,7 +28,7 @@
 //     - done 으로 닫을 때 끝내는 것은 끝나지 않은 수동 단계 가운데 done 지점 번호 이하인 것과, 모든 묶음의 사건 단계 가운데 종류가 done 지점의 종류 이하인 것이다.
 //       done 지점보다 늦은 종류(배포, 릴리스)의 사건 단계는 번호가 앞서도 남긴다. 남은 수동 단계가 있으면 done 으로 가지 않는다
 
-import { detailArgs, detailText, prNumbers, withNote } from './board-details.ts'
+import { detailText, prNumbers } from './board-details.ts'
 import type { BoardDetail, BoardItem, BoardStep } from './board-details.ts'
 import { ConfigError, section, BOARD_KEYS } from './config.ts'
 import type { Config } from './config.ts'
@@ -62,7 +62,7 @@ export const DEFAULT_DONE_AFTER: StageKind = 'merge'
 const DONE_KINDS: readonly StageKind[] = ['merge', 'deploy', 'release']
 const TAG = /^\s*\[([A-Za-z]+)\]\s*/
 
-function order(kind: StageKind): number {
+export function stageOrder(kind: StageKind): number {
   return STAGE_KINDS.indexOf(kind)
 }
 
@@ -205,18 +205,17 @@ export function doneStep(stages: Stages, doneAfter: StageKind | null): number | 
   return kinds.length > 0 ? (stages[kinds[kinds.length - 1]] as number) : null
 }
 
-// 사건 하나로 끝낼 보드 명령. reached 와 그 앞 사건의 끝나지 않은 단계를 끝낸다.
+// 사건 하나로 끝낼 단계. reached 와 그 앞 사건의 끝나지 않은 단계를 끝낸다.
 // 중간 PR(last 가 false)은 deploy 까지만 끝내고 done 으로 가지 않는다. 마지막 PR 이 done 지점에 닿았고 그 뒤에 남은 수동 단계가 없으면
-// 그 번호까지의 남은 단계를 끝내고 done 으로 바꾸고 worktree 칸을 비운다. done 은 done 으로 바꿨는지다
-export function advanceCommands(
-  id: string,
+// 그 번호까지의 남은 단계를 끝내고 done 으로 바꾸고 worktree 칸을 비운다. done 은 done 으로 바꾸는지다
+export function advanceSteps(
   steps: BoardStep[],
   stages: Stages,
   reached: StageKind,
   opts: { last: boolean; doneAfter: StageKind | null; kinds?: Map<number, StageKind> },
-): { cmds: string[][]; done: boolean } {
-  const top = opts.last ? order(reached) : Math.min(order(reached), order('deploy'))
-  const numbers = new Set(STAGE_KINDS.filter((kind) => order(kind) <= top && stages[kind] !== undefined).map((kind) => stages[kind] as number))
+): { steps: number[]; done: boolean } {
+  const top = opts.last ? stageOrder(reached) : Math.min(stageOrder(reached), stageOrder('deploy'))
+  const numbers = new Set(STAGE_KINDS.filter((kind) => stageOrder(kind) <= top && stages[kind] !== undefined).map((kind) => stages[kind] as number))
   const point = doneStep(stages, opts.doneAfter)
   const reaches = opts.last && point !== null && numbers.has(point)
   // kinds 를 주면 모든 묶음의 사건 단계를 종류로 본다. done 지점의 종류 이하인 사건 단계만 닫고, 그 뒤 종류(배포, 릴리스)는 번호가 앞서도 남긴다
@@ -224,7 +223,7 @@ export function advanceCommands(
   const kinds = opts.kinds
   const within = (number: number): boolean => {
     const kind = kinds?.get(number)
-    return kind !== undefined && pointKind !== null ? order(kind) <= order(pointKind) : number <= (point as number)
+    return kind !== undefined && pointKind !== null ? stageOrder(kind) <= stageOrder(pointKind) : number <= (point as number)
   }
   const closing = steps.filter((step) => !step.done && (numbers.has(step.number) || (reaches && within(step.number))))
   // done 지점 뒤의 사건 단계(release 처럼 나중 사건이 끝낸다)만 남길 수 있다. 수동 단계가 남으면 아직 할 일이 있어 done 으로 가지 않는다
@@ -232,9 +231,8 @@ export function advanceCommands(
   const left = steps.filter((step) => !step.done && !closing.includes(step) && !events.has(step.number))
   const done = reaches && left.length === 0
   const finish = done ? closing : steps.filter((step) => !step.done && numbers.has(step.number))
-  const cmds = finish.map((step) => ['step', id, String(step.number)])
-  if (done) cmds.push(['set', id, 'done', '--worktree', ''])
-  return { cmds, done }
+  // done 이면 부르는 쪽(lib/board-ops.ts 의 advanceOps)이 단계를 끝낸 뒤 항목을 done 으로 바꾸고 worktree 칸을 비운다
+  return { steps: finish.map((step) => step.number), done }
 }
 
 // merged-pr 칸에 pr 을 더한 값. 이미 든 번호는 다시 넣지 않는다
@@ -242,41 +240,11 @@ export function mergedList(field: unknown, pr: string): string {
   return [...new Set([...prNumbers(field), pr])].join(', ')
 }
 
-// 머지된 PR 을 stages 가 있는 항목에 반영하는 보드 명령. board-sync.ts 와 finish-pr.ts 가 함께 쓴다.
-//   - 하위 항목의 남은 일 줄을 note 로 바꾼다(마지막 PR 이면 지운다)
-//   - reached(merge 나 deploy)까지의 단계를 끝낸다(advanceCommands)
-//   - 마지막 PR 이면 pr 칸을 두고 merged-pr 에도 적는다. pr 칸에 남겨 릴리스 확인(board-release.ts)과 배포 확인이 찾게 하고,
-//     merged-pr 에 적어 다음 틱에 다시 판정하지 않게 한다
-//   - 중간 PR 이면 pr 칸을 비우고 merged-pr 에 쌓는다. remaining 이 있으면(pr 칸에 다른 열린 PR 이 남았다) 비우지 않고 그 PR 들을 남긴다
-export function mergedCommands(
-  item: BoardItem | Record<string, unknown>,
-  steps: BoardStep[],
-  stages: Stages,
-  pr: string,
-  reached: StageKind,
-  opts: { last: boolean; doneAfter: StageKind | null; note: string | null; remaining?: string[]; kinds?: Map<number, StageKind> },
-): { cmds: string[][]; done: boolean } {
-  const id = String(item.id)
+// [pr] 단계가 없는 묶음(기본 단계 「PR 머지」 한 줄)의 머지 줄에 그 PR 번호를 적을 단계 번호와 새 글. 줄에 PR 번호가 보이게 한다.
+// 글의 첫 `PR` 낱말 뒤에 `#N` 을 넣고, 낱말이 없으면 끝에 붙인다. 이미 `#N` 이 있거나 줄을 찾지 못하면 내지 않는다
+export function prMergeEditLines(item: BoardItem | Record<string, unknown>, prs: string[]): { number: number; text: string }[] {
   const details = (Array.isArray(item.details) ? item.details : []) as BoardDetail[]
-  const next = withNote(details, opts.last ? null : opts.note)
-  const same = next.length === details.length && next.every((d, i) => detailText(d) === detailText(details[i]))
-  const advanced = advanceCommands(id, steps, stages, reached, { last: opts.last, doneAfter: opts.doneAfter, kinds: opts.kinds })
-  const merged = mergedList(item['merged-pr'], pr)
-  return {
-    cmds: [
-      ...(same ? [] : [['set', id, ...detailArgs(next)]]),
-      ...advanced.cmds,
-      opts.last ? ['set', id, '--merged-pr', merged] : ['set', id, '--pr', (opts.remaining ?? []).join(', '), '--merged-pr', merged],
-    ],
-    done: advanced.done,
-  }
-}
-
-// [pr] 단계가 없는 묶음(기본 단계 「PR 머지」 한 줄)의 머지 줄에 그 PR 번호를 적는 step-edit 명령. 줄에 PR 번호가 보이게 한다.
-// 글의 첫 `PR` 낱말 뒤에 `#N` 을 넣고, 낱말이 없으면 끝에 붙인다. 이미 `#N` 이 있거나 줄을 찾지 못하면 명령을 내지 않는다
-export function prMergeEdits(item: BoardItem | Record<string, unknown>, prs: string[]): string[][] {
-  const details = (Array.isArray(item.details) ? item.details : []) as BoardDetail[]
-  const cmds: string[][] = []
+  const edits: { number: number; text: string }[] = []
   for (const pr of prs) {
     const stages = prStages(item, pr)
     if (!stages || stages.pr !== undefined || stages.merge === undefined) continue
@@ -284,7 +252,7 @@ export function prMergeEdits(item: BoardItem | Record<string, unknown>, prs: str
     const line = details.map((d) => detailText(d).replace(/^\s*(?:✓|\[[xX ]\]|▶|◇)\s*/, '')).find((text) => new RegExp(`^${number}[.)]?\\s`).test(text))
     if (!line || new RegExp(`#${pr}(?!\\d)`).test(line) || /#\d/.test(line.replace(/^\d+[.)]?\s+/, ''))) continue
     const next = /(?<![A-Za-z])PR(?![A-Za-z])/.test(line) ? line.replace(/(?<![A-Za-z])PR(?![A-Za-z])/, `PR #${pr}`) : `${line} #${pr}`
-    cmds.push(['step-edit', String(item.id), String(number), next])
+    edits.push({ number, text: next })
   }
-  return cmds
+  return edits
 }

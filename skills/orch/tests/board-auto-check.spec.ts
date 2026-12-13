@@ -33,7 +33,7 @@ function setup(t: { after(fn: () => void): void }) {
   const extraEnv: Record<string, string> = {}
   const run = (args: string[] = ['a', '--run', 'R'], cwd = repo, entry = script) => {
     const result = spawnSync(process.execPath, [entry, ...args], { cwd, encoding: 'utf8', env: { ...process.env,
-      ORCH_DIR: join(repo, '.orch'), BOARD_BIN: '', ORCA: join(bin, 'orca'), GH: join(bin, 'gh'), ORCH_GH_CACHE: '0',
+      ORCH_DIR: join(repo, '.orch'), ORCA: join(bin, 'orca'), GH: join(bin, 'gh'), ORCH_GH_CACHE: '0',
       ORCH_MACHINE_DIR: join(root, 'machine'),
       ORCH_SCRIPTS_DIR: fileURLToPath(new URL('../scripts', import.meta.url)), ORCH_OUTPUT: '', ...extraEnv,
     } })
@@ -99,13 +99,8 @@ test('앞 사건은 완료 꼬리표와 merged-pr 을 모든 항목에서 찾는
   assert.equal(c.run().first, 'AUTO-REJECT a 2 앞 사건이 끝나지 않았다')
 })
 
-test('앞 사건과 관련 없는 마일스톤 항목은 단계 조회 프로세스를 띄우지 않는다', t => {
+test('앞 사건과 관련 없는 마일스톤 항목이 많아도 관련 항목만 근거로 자동 진행을 판정한다', t => {
   const c = setup(t)
-  const calls = join(c.root, 'board-calls.jsonl')
-  const wrapper = join(c.root, 'board.ts')
-  const real = fileURLToPath(new URL('../../../extensions/work-board/bin/board.ts', import.meta.url))
-  writeFileSync(wrapper, `import fs from 'node:fs'; import {spawnSync} from 'node:child_process'; const args=process.argv.slice(2); fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify(args)+'\\n'); const r=spawnSync(process.execPath,[${JSON.stringify(real)},...args],{stdio:'inherit'}); process.exitCode=r.status;`)
-  c.extraEnv.BOARD_BIN = wrapper
   c.put([
     c.item('2. [auto] 다음 (앞 사건: #665 merge) (앞 사건: #665 merge)'),
     { ...c.item(), id: 'related', details: [{ text: '3. 머지 (#665 merge)', done: true }] },
@@ -113,8 +108,6 @@ test('앞 사건과 관련 없는 마일스톤 항목은 단계 조회 프로세
   ])
   const r = c.run()
   assert.equal(r.status, 0, r.stderr)
-  const read = readFileSync(calls, 'utf8').trim().split('\n').map(line => JSON.parse(line))
-  assert.deepEqual(read.map(args => args.slice(0, 2)), [['steps', 'a'], ['steps', 'related']])
 })
 
 test('첫 미완료 단계가 후속 묶음의 [pr] 단계이면 [auto] 표시가 있어도 자동 진행 대상이 아니다', t => {

@@ -129,19 +129,3 @@ export const holdText: Record<HoldReason, string> = {
   'many-items': '같은 기능 폴더를 가리키는 항목이 둘 이상이다',
   refused: '보드 명령이 연결을 거절했다',
 }
-
-// 연결 쓰기 인자. 기존 보드 명령 feature-advance 한 번이고, 되돌리기 기록을 남기도록 --auto link:<PR> 를 붙인다
-// table 은 설계 머지의 PR 나눔 표다. 주면 다음 단계 줄을 더하지 않고 같은 명령으로 PR 줄을 만든다
-export function featureLinkArgs(id: string, pr: string, plan: LinkPlan, rev: string, table?: { rows: unknown[]; commit: string }): string[] {
-  if (table) {
-    return ['feature-advance', id, '--pr', pr, '--done', plan.done.join(','), '--status', 'doing', '--if-rev', rev,
-      '--pr-rows', JSON.stringify(table.rows), '--design', table.commit, '--auto', `link:${pr}`]
-  }
-  return ['feature-advance', id, '--pr', pr, '--done', plan.done.join(','), '--status', plan.status,
-    ...(plan.add ? ['--add', plan.add] : []), ...(plan.lastStage ? ['--final'] : []), '--if-rev', rev, '--auto', `link:${pr}`]
-}
-
-// 재설계 머지의 쓰기 인자. applied 는 읽을 때 항목에 적용돼 있던 설계 커밋이다(없으면 빈 글)
-export function redesignArgs(id: string, pr: string, table: { rows: unknown[]; commit: string }, applied: string): string[] {
-  return ['pr-rows-apply', id, '--pr-rows', JSON.stringify(table.rows), '--design', table.commit, '--pr', pr, '--if-design', applied, '--auto', `link:${pr}`]
-}

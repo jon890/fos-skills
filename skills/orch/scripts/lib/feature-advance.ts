@@ -5,7 +5,7 @@
 //   - PR 줄에 걸린 PR 은 줄 머지로 반영한다(pr-row-merge)
 // 계약은 docs/features/board-feature-pr-rows/design.md 의 「머지 반영」 이 소유한다
 
-import { linesRev, prRowsRev } from '../../../../modules/work-board/item.ts'
+import type { BoardOp } from '../../../../modules/work-board/ops.ts'
 import { applyTable, hasPrRows, hiddenStageLine, mergeRowPr, rowsItemDone, rowsOfPr } from '../../../../modules/work-board/pr-rows.ts'
 import { featureMergePlan, featureStageOfLine, isFeatureItem } from '../core/feature-stages.ts'
 import { prNumbers, type BoardItem, type BoardStep } from '../core/board.ts'
@@ -15,7 +15,8 @@ import { ghJson } from './gh.ts'
 import { mainCheckout } from './git.ts'
 
 export type FeatureAdvance = {
-  args: string[]
+  // 보드에 쓸 동작. 잠금 안의 계획 함수가 지금 줄로 다시 계산하므로 지문(guard)을 두지 않는다
+  op: BoardOp
   done: number[]
   add: string | null
   status: 'doing' | 'done'
@@ -46,8 +47,8 @@ export function featureAdvance(repo: string, item: BoardItem, steps: BoardStep[]
   ) : null
   const resolved = files?.ok && Array.isArray(files.data.files)
     ? featureMergePlan(item, steps, source, files.data.files.filter((file) => file.additions !== 0).map((file) => file.path))! : plan
-  const head = ['feature-advance', item.id, ...(typeof source === 'string' ? ['--pr', source] : ['--report', source.report]), '--done', resolved.done.join(',')]
-  const tail = [...(resolved.feature ? ['--feature', resolved.feature, '--feature-repo', mainCheckout(repo)] : []), '--if-rev', linesRev(item)]
+  const head = { kind: 'feature-advance', id: item.id, ...(typeof source === 'string' ? { pr: source } : { report: source.report }), done: resolved.done.join(','), guard: {} } as const
+  const tail = resolved.feature ? { feature: resolved.feature, featureRepo: mainCheckout(repo) } : {}
   const feature = typeof item.feature === 'string' && item.feature ? item.feature : resolved.feature
   if (pr && resolved.design && feature) {
     const table = designTable(repo, pr, feature)
@@ -64,17 +65,17 @@ export function featureAdvance(repo: string, item: BoardItem, steps: BoardStep[]
       applyTable(next, table.rows, table.commit, mergedPr)
       const status = rowsStatus(next, steps, resolved.done)
       return { ...resolved, add: null, status, lastStage: status === 'done', rows: 'apply',
-        args: [...head, '--status', status, ...tail, '--pr-rows', JSON.stringify(table.rows), '--design', table.commit, '--if-pr-rev', prRowsRev(item),
-          ...(mergedPr ? ['--pr-row', String(mergedPr.row), '--repo', mergedPr.repo, ...(status === 'done' ? ['--final'] : [])] : [])] }
+        op: { ...head, status, ...tail, prRows: table.rows, design: table.commit,
+          ...(mergedPr ? { prRow: String(mergedPr.row), repo: mergedPr.repo, ...(status === 'done' ? { final: true } : {}) } : {}) } }
     }
   }
   if (hasPrRows(item)) {
     // PR 줄이 있는 항목은 구현 이후 단계 줄을 더하지 않고, 끝낼지는 줄로 정한다
     const status = rowsStatus(item, steps, resolved.done)
-    return { ...resolved, add: null, status, lastStage: status === 'done', args: [...head, '--status', status, ...tail, '--if-pr-rev', prRowsRev(item)] }
+    return { ...resolved, add: null, status, lastStage: status === 'done', op: { ...head, status, ...tail } }
   }
-  const args = [...head, '--status', resolved.status, ...(resolved.add ? ['--add', resolved.add] : []), ...(resolved.lastStage ? ['--final'] : []), ...tail]
-  return { ...resolved, args }
+  const op: BoardOp = { ...head, status: resolved.status, ...(resolved.add ? { add: resolved.add } : {}), ...(resolved.lastStage ? { final: true } : {}), ...tail }
+  return { ...resolved, op }
 }
 
 // PR 줄에 걸린 PR 의 머지
@@ -85,7 +86,7 @@ function rowMerge(repo: string, item: BoardItem, steps: BoardStep[], pr: string)
   mergeRowPr(next, root, Number(pr))
   const status = rowsStatus(next, steps, [])
   return { done: [], add: null, status, lastStage: status === 'done', feature: null, featureUnknown: false, rows: 'merge',
-    args: ['pr-row-merge', item.id, '--pr', pr, '--repo', root, '--if-pr-rev', prRowsRev(item)] }
+    op: { kind: 'pr-row-merge', id: item.id, pr, repo: root } }
 }
 
 // 표를 적용한 보드 명령의 결과(stdout 의 JSON)에서 코디네이터가 볼 줄을 만든다. 표 적용이 아닌 명령의 결과에는 빈 목록이다.

@@ -75,8 +75,9 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { boardPath } from '../lib/board-file.ts'
-import { BOARD_BIN, readBoard } from '../lib/board.ts'
+import { boardPath, writeBoard } from '../lib/board-file.ts'
+import { readBoard } from '../lib/board.ts'
+import type { BoardOp, Fields, RefusalKind } from '../../../../modules/work-board/ops.ts'
 import { assignee, claimContext, claimIssue, claimText, ClaimError, handOverIssue, issueTitle, parseIssueUrl, readClaims, sameSide, selfMac, type ClaimContext } from '../lib/claims.ts'
 import { senderOf } from '../core/message-fields.ts'
 import { featureStageOfLine, featureStageText, parseFeatureStages } from '../core/feature-stages.ts'
@@ -102,7 +103,7 @@ import { ensure } from '../lib/paths.ts'
 import { tableOfDocs } from '../lib/design-table.ts'
 import { deleteSpecFrontmatter, readSpecFrontmatter, retargetReceivedSpec } from '../lib/spec-frontmatter.ts'
 import { diffFindings, findingsText, messageFindings, nameFindings, readListedWords, readPrivateWords, stagedDiff, stagedNames } from '../lib/private-words.ts'
-import { run, scriptCommand } from '../lib/proc.ts'
+import { run } from '../lib/proc.ts'
 import { stopWorker } from '../lib/workers.ts'
 
 const USAGE = '사용법: board-handoff.ts <항목> --on <환경> (--summary <글> | --prepare [--cancel]) | <항목> --return [--run <Run>] | --pull <인계 번호> | --sync [--relay-only] --run <Run>  [--repo DIR] [--board PATH]'
@@ -151,13 +152,13 @@ function peerOn(env: Env, on: string): Peer {
   return peer
 }
 
-function boardCall(env: Env, args: string[]): { ok: boolean; error: string } {
-  const done = run(scriptCommand(process.env.BOARD_BIN || BOARD_BIN, [...args, '--file', env.board]))
-  return { ok: done.code === 0, error: (done.stderr || done.stdout).trim() }
+function boardCall(env: Env, op: BoardOp): { ok: boolean; error: string; refusal?: RefusalKind } {
+  const done = writeBoard(env.board, [op])
+  return { ok: done.code === 0, error: (done.stderr || done.stdout).trim(), ...(done.result.ok ? {} : { refusal: done.result.refusal.kind }) }
 }
 
-function boardSet(env: Env, args: string[]): void {
-  const done = boardCall(env, ['set', ...args])
+function boardSet(env: Env, id: string, fields: Fields, extra: { status?: string; detail?: string[] } = {}): void {
+  const done = boardCall(env, { kind: 'set', id, fields, ...extra })
   if (!done.ok) throw new ClaimError(`보드를 고치지 못했다: ${done.error}`)
 }
 
@@ -274,7 +275,7 @@ function deliver(env: Env, record: HandoffRecord, itemId: string, ctx: ClaimCont
   const taken = !now.pending && now.holder?.mac === env.peer.id
   const over = taken ? { ok: true as const, state: now } : handOverIssue(ctx, { id: env.peer.id, name: env.peer.environment }, record.id)
   if (!over.ok) throw new Refused(`넘김 댓글을 달지 못했다: ${over.reason}. 인계 기록 ${record.id} 는 남았다`)
-  boardSet(env, [itemId, '--handoff', record.id, '--claim', claimText(over.state)])
+  boardSet(env, itemId, { handoff: record.id, claim: claimText(over.state) })
   // 재전송도 지금 보드의 PR 줄을 읽는다. 기록에 남기지 않아 앞 전송 뒤의 머지가 다음 메시지에 들어간다
   const rows = handoffPrLinks(findItem(env, itemId))
   const sent = sendMessage(env, { kind: 'request', id: record.id, issue: record.issue, issueSource: record.issueSource, branch: record.branch, commit: record.commit, from: env.selfId, to: env.peer.id, summary: record.summary, ...(record.specs && record.specs.length > 0 ? { specs: record.specs } : {}), ...(rows.length > 0 ? { rows } : {}) })
@@ -301,20 +302,20 @@ function prepareHandoff(env: Env, itemId: string, on: string | undefined, cancel
   if (cancel) {
     if (!preparing) throw new Refused(`${itemId} 에 지울 인계 준비 표시가 없다${active.length > 0 ? `. 진행 중인 인계 ${active[0].id} 는 전송한 뒤라 자동으로 풀지 않는다` : ''}`)
     removeRecord(env.repo, preparing.id)
-    if (item.handoff === preparing.id) boardSet({ ...env, peer }, [itemId, '--handoff', ''])
+    if (item.handoff === preparing.id) boardSet({ ...env, peer }, itemId, { handoff: '' })
     say(`HANDOFF-PREPARE-CANCELLED ${itemId} ${preparing.id}`)
     return 0
   }
   if (preparing) {
     if (preparing.peer.id !== peer.id) throw new Refused(`${itemId} 의 인계 준비 표시 ${preparing.id} 가 다른 상대(${preparing.peer.environment})로 있다. --prepare --cancel 로 지운 뒤 다시 단다`)
-    if (item.handoff !== preparing.id) boardSet({ ...env, peer }, [itemId, '--handoff', preparing.id])
+    if (item.handoff !== preparing.id) boardSet({ ...env, peer }, itemId, { handoff: preparing.id })
     say(`HANDOFF-PREPARED ${itemId} ${preparing.id} ${peer.environment}`)
     return 0
   }
   if (active.length > 0) throw new Refused(`${itemId} 에 끝나지 않은 인계 ${active[0].id} 가 있다`)
   const record: HandoffRecord = { version: 1, id: newHandoffId(), role: 'send', state: 'preparing', issue, item: itemId, peer, branch: typeof item.branch === 'string' ? item.branch : '', commit: '', summary: '', messages: [], updatedAt: '' }
   writeRecord(env.repo, record)
-  boardSet({ ...env, peer }, [itemId, '--handoff', record.id])
+  boardSet({ ...env, peer }, itemId, { handoff: record.id })
   say(`HANDOFF-PREPARED ${itemId} ${record.id} ${peer.environment}`)
   return 0
 }
@@ -533,7 +534,7 @@ function receivedStageLabel(text: string): string | null {
 
 function addReceivedStage(env: Env, itemId: string, label: string): void {
   if (itemHasFeatureStage(findItem(env, itemId))) return
-  const added = boardCall(env, ['step-add', itemId, `기능 ${label}`])
+  const added = boardCall(env, { kind: 'step-add', id: itemId, text: `기능 ${label}` })
   say(added.ok ? `HANDOFF-STAGE ${itemId} 기능 단계 ${label} 줄을 만들었다` : `HANDOFF-STAGE ${itemId} 기능 단계 ${label} 줄을 만들지 못했다: ${added.error}`)
 }
 
@@ -576,7 +577,7 @@ function restoreReceivedPrRows(env: Env, record: HandoffRecord, files: string[],
   for (const plan of plans) {
     const { target, located, docs, table } = plan
     if (sha && table?.kind === 'valid') {
-      const applied = boardCall(env, ['pr-rows-apply', record.item, '--pr-rows', JSON.stringify(table.rows), '--design', sha, ...(links && links.length > 0 ? ['--links', JSON.stringify(links)] : [])])
+      const applied = boardCall(env, { kind: 'pr-rows-apply', id: record.item, prRows: JSON.stringify(table.rows), design: sha, ...(links && links.length > 0 ? { links: JSON.stringify(links) } : {}) })
       if (!applied.ok) say(`HANDOFF-PR-ROWS ${record.item} PR 줄을 만들지 못했다: ${applied.error}`)
     }
     const item = findItem(env, record.item)
@@ -691,9 +692,9 @@ function adoptReceivedSpecs(env: Env, record: HandoffRecord, m: HandoffMessage):
 // 수신 항목을 올리거나 이어 쓴다. 이슈 제목을 읽지 못하면 이슈 번호로 제목을 대신한다
 function ensureItem(env: Env, record: HandoffRecord): void {
   const existing = findItem(env, record.item)
-  const branchArgs = record.branch ? ['--branch', record.branch] : []
+  const branchFields: Fields = record.branch ? { branch: record.branch } : {}
   if (existing) {
-    boardSet(env, [record.item, '--issue', record.issue, ...branchArgs, '--handoff', record.id])
+    boardSet(env, record.item, { issue: record.issue, ...branchFields, handoff: record.id })
     return
   }
   const issue = parseIssueUrl(record.issue)!
@@ -703,7 +704,7 @@ function ensureItem(env: Env, record: HandoffRecord): void {
   } catch {
     // 제목은 나중에 고칠 수 있다. 인계를 멈추지 않는다
   }
-  boardSet(env, [record.item, 'wait', '--title', title, '--issue', record.issue, ...branchArgs, '--handoff', record.id, '--detail', `인계 받음(${record.peer.environment}): ${record.summary}`])
+  boardSet(env, record.item, { title, issue: record.issue, ...branchFields, handoff: record.id }, { status: 'wait', detail: [`인계 받음(${record.peer.environment}): ${record.summary}`] })
 }
 
 function continueReceive(env: Env, record: HandoffRecord): Outcome {
@@ -716,7 +717,7 @@ function continueReceive(env: Env, record: HandoffRecord): Outcome {
       say(`HANDOFF-WAIT ${record.item} 맡음을 확인하지 못해 작업 대기로 둔다: ${(e as Error).message}`)
       return 'retry'
     }
-    boardSet(env, [record.item, '--claim', claimText(claimed.state)])
+    boardSet(env, record.item, { claim: claimText(claimed.state) })
     if (!claimed.ok) {
       say(`HANDOFF-WAIT ${record.item} 맡음 댓글을 달지 못해 작업 대기로 둔다: ${claimed.reason}`)
       return 'retry'
@@ -744,7 +745,7 @@ function reply(env: Env, record: HandoffRecord): Outcome {
   if (record.state !== 'replied') {
     record.state = 'replied'
     writeRecord(env.repo, record)
-    boardSet(env, [record.item, '--handoff', ''])
+    boardSet(env, record.item, { handoff: '' })
   }
   say(`HANDOFF-RECEIVED ${record.item} ${record.id}`)
   return 'done'
@@ -767,11 +768,11 @@ function finishSend(env: Env, m: HandoffMessage, messageId: string): Outcome {
   }
   // 두 맥이 다른 계정이면 넘긴 쪽 계정을 담당자에서 뺀다(담당자는 맡은 사람이다)
   if (state.holder.login.toLowerCase() !== ctx.login.toLowerCase()) assignee(ctx, false)
-  const deleted = boardCall(env, ['del', record.item, '--if-handoff', record.id])
+  const deleted = boardCall(env, { kind: 'del', id: record.item, ifHandoff: record.id })
   let note: string
   if (deleted.ok) note = '원본 항목을 내렸다'
-  else if (/항목이 없다/.test(deleted.error)) note = '원본 항목이 이미 없다'
-  else if (/인계 번호가/.test(deleted.error)) note = '원본 항목이 바뀌어 남겼다'
+  else if (deleted.refusal === 'no-item') note = '원본 항목이 이미 없다'
+  else if (deleted.refusal === 'condition') note = '원본 항목이 바뀌어 남겼다'
   else {
     say(`HANDOFF-WAIT ${record.item} 원본 항목을 내리지 못했다: ${deleted.error}`)
     return 'retry'

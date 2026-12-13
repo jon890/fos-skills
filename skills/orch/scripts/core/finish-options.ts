@@ -20,7 +20,6 @@ export const FINISH_OPTIONS = {
   intermediate: { type: 'boolean' },
   board: { type: 'string' },
   'board-id': { type: 'string' },
-  'board-bin': { type: 'string' },
   'merge-timeout': { type: 'string' },
   'deploy-timeout': { type: 'string' },
   'poll-interval': { type: 'string' },
@@ -30,6 +29,7 @@ export const FINISH_OPTIONS = {
 } as const
 
 // 설정 절의 키. 옵션 이름의 하이픈을 밑줄로 바꾼 것이고 config 와 help 는 뺀다
-export const FINISH_KEYS: readonly string[] = Object.keys(FINISH_OPTIONS)
+// board_bin 은 옵션(--board-bin)이 없어졌지만 예전 설정이 모르는 키로 멈추지 않게 읽고 쓰지 않는다(보드 저장소 PR3)
+export const FINISH_KEYS: readonly string[] = [...Object.keys(FINISH_OPTIONS)
   .filter((name) => name !== 'config' && name !== 'help')
-  .map((name) => name.replaceAll('-', '_'))
+  .map((name) => name.replaceAll('-', '_')), 'board_bin']

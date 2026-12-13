@@ -3,7 +3,7 @@
 // 코어는 릴리스가 무엇인지 정하지 않는다. 언제 이 명령을 부를지는 저장소가 정한다(오버레이의 절차나 after-deploy 같은 이벤트 핸들러).
 //
 // 사용법:
-//     board-release.ts (--release PR | --pr N [--pr N ...]) [--repo DIR] [--board PATH] [--board-bin PATH] [--dry-run]
+//     board-release.ts (--release PR | --pr N [--pr N ...]) [--repo DIR] [--board PATH] [--dry-run]
 //
 //     --release     릴리스 PR 번호. 그 PR 의 머지 커밋(머지 전이면 head 커밋)이 기준 커밋이다.
 //                   항목의 pr 칸의 PR 이 MERGED 이고 그 머지 커밋이 기준 커밋의 조상이면 그 항목은 릴리스에 들었다.
@@ -11,8 +11,7 @@
 //     --pr          릴리스에 든 PR 번호를 직접 준다. 여러 번 준다. pr 칸이나 merged-pr 칸에 그 번호가 든 항목이 대상이다
 //     --repo        gh 와 git 을 돌릴 저장소. 기본은 현재 디렉터리
 //     --board       board.json. 기본은 work-board 의 board.ts 가 정한 위치
-//     --board-bin   항목을 고치는 명령. 기본은 BOARD_BIN 환경 변수, 없으면 이 저장소의 extensions/work-board/bin/board.ts
-//     --dry-run     보드를 고치지 않고 바뀔 항목과 부를 보드 명령만 낸다
+//     --dry-run     보드를 고치지 않고 바뀔 항목과 보드 동작(board.ts 명령 꼴 글)만 낸다
 //     옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts)
 //
 // 줄 끝 사건 꼬리표가 있는 항목은 릴리스에 든 PR 의 release 줄만 끝낸다.
@@ -20,7 +19,7 @@
 // 대상 항목: done 이 아니고, stages 칸에 release 가 있고, 그 단계가 끝나지 않은 항목이다.
 //     --release 로 찾을 때는 pr 칸의 PR 만 본다. 마일스톤 항목은 업무의 마지막 PR 을 pr 칸에 남긴다(board-sync.ts).
 //     pr 칸이 비었거나 그 PR 이 머지되지 않았으면 건너뛴다. 업무의 뒤 PR 이 아직 남은 항목이다
-// 끝내기: lib/milestones.ts 의 mergedCommands 를 마지막 PR 로 부른다. [release] 와 그 앞 사건 단계를 끝내고 남은 일 줄을 지우고,
+// 끝내기: lib/board-ops.ts 의 mergedOps 를 마지막 PR 로 부른다. [release] 와 그 앞 사건 단계를 끝내고 남은 일 줄을 지우고,
 //     done 지점(board.done_after, 기본 merge)에 닿았으면 그 번호까지의 남은 단계를 끝내고 done 으로 바꾼다
 // GH 환경 변수로 gh 실행 파일을 바꾼다.
 //
@@ -33,17 +32,18 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
-import { taggedBoardSteps, boardSteps, prNumbers, BOARD_BIN, guardedCommands, linesRev, staleBoardWrite } from '../lib/board.ts'
+import { taggedBoardSteps, boardSteps, prNumbers, linesRev } from '../lib/board.ts'
+import { mergedOps, opArgs, rewriteFirst, sameLinesPlan } from '../lib/board-ops.ts'
+import type { BoardOp } from '../../../../modules/work-board/ops.ts'
 import { ConfigError } from '../lib/config.ts'
 import { git } from '../lib/git.ts'
 import { ghJson } from '../lib/gh.ts'
-import { boardSettings, eventKinds, mergedCommands, stagesOf } from '../lib/milestones.ts'
-import { boardPath } from '../lib/board-file.ts'
-import { run, scriptCommand } from '../lib/proc.ts'
+import { boardSettings, eventKinds, stagesOf } from '../lib/milestones.ts'
+import { boardPath, writeBoard } from '../lib/board-file.ts'
 import { parseEventTag } from '../../../../extensions/work-board/hooks/event-tags.js'
 import { emit, short } from '../lib/output.ts'
 
-const USAGE = '사용법: board-release.ts (--release PR | --pr N [--pr N ...]) [--repo DIR] [--board PATH] [--board-bin PATH] [--dry-run]'
+const USAGE = '사용법: board-release.ts (--release PR | --pr N [--pr N ...]) [--repo DIR] [--board PATH] [--dry-run]'
 const SKIP_STATUS = new Set(['done'])
 
 const OPTIONS = { ...MAIN_GUARD_OPTIONS,
@@ -51,7 +51,6 @@ const OPTIONS = { ...MAIN_GUARD_OPTIONS,
   pr: { type: 'string', multiple: true },
   repo: { type: 'string' },
   board: { type: 'string' },
-  'board-bin': { type: 'string' },
   'dry-run': { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 } as const
@@ -124,7 +123,6 @@ function main(argv: string[]): number {
   }
   const repo = resolve(values.repo ?? '.')
   let board: string
-  const boardBin = values['board-bin'] || process.env.BOARD_BIN || BOARD_BIN
   const dryRun = values['dry-run'] === true
   let doneAfter
   try {
@@ -182,11 +180,10 @@ function main(argv: string[]): number {
     if (!ancestors.has(merge)) ancestors.set(merge, git(repo, ['merge-base', '--is-ancestor', merge, target], { killSignal: 'SIGKILL' }).code === 0)
     return ancestors.get(merge)!
   }
-  itemsLoop:
   for (const item of items) {
     if (item.status === 'done') continue
     err(`board-release: ${item.id} 확인 중`)
-    const tagged = taggedBoardSteps(boardBin, String(item.id), board, item)
+    const tagged = taggedBoardSteps(String(item.id), board, item)
     if (tagged === null) {
       err(`board-release: 단계 목록을 읽지 못했다: ${item.id}`)
       return 1
@@ -203,12 +200,12 @@ function main(argv: string[]): number {
           }
           if (!found) continue
         } else if (!prs.includes(tag.pr)) continue
-        const cmd = ['step', String(item.id), String(step.number)]
+        const op: BoardOp = { kind: 'step', id: String(item.id), number: String(step.number) }
         if (dryRun) {
           if (short()) brief(`BOARD ${item.id} would-release PR ${tag.pr}`)
-          else out(`${item.id} (PR #${tag.pr})\n  ${cmd.join(' ')}`)
+          else out(`${item.id} (PR #${tag.pr})\n  ${opArgs(op).join(' ')}`)
         } else {
-          const done = run(scriptCommand(boardBin, [...cmd, '--file', board]), { killSignal: 'SIGKILL' })
+          const done = writeBoard(board, [op])
           if (done.code !== 0) {
             err(`board-release: 보드 명령이 실패했다: ${item.id}: ${done.stderr}`)
             return 1
@@ -251,34 +248,33 @@ function main(argv: string[]): number {
       if (!found) waiting = true
     }
     if (waiting) continue
-    const steps = boardSteps(boardBin, id, board)
+    const steps = boardSteps(id, board)
     if (steps === null) {
       err(`board-release: 단계 목록을 읽지 못했다: ${id}`)
       return 1
     }
     if (steps.some((step) => step.number === stages.release && step.done)) continue
     // 릴리스 단계는 항목에 하나라 묶음은 항목 stages 그대로다. kinds 로 후속 묶음의 사건 단계를 수동 단계로 세지 않는다
-    const made = mergedCommands(item, steps, stages, pr, 'release', { last: true, doneAfter, note: null, kinds: eventKinds(item) })
-    made.cmds = guardedCommands(made.cmds, linesRev(item))
+    const made = mergedOps(item, steps, stages, pr, 'release', { last: true, doneAfter, note: null, kinds: eventKinds(item) })
+    const ops = rewriteFirst(made.ops)
     if (dryRun) {
       changed.push(id)
       if (short()) brief(`BOARD ${id} would-release PR ${pr}${made.done ? ' done' : ''}`)
-      else out([`${id}${made.done ? ' -> done' : ''} (PR #${pr})`, ...made.cmds.map((c) => c.join(' '))].join('\n  '))
+      else out([`${id}${made.done ? ' -> done' : ''} (PR #${pr})`, ...ops.map((op) => opArgs(op).join(' '))].join('\n  '))
       continue
     }
-    for (const cmd of made.cmds) {
-      const done = run(scriptCommand(boardBin, [...cmd, '--file', board]), { killSignal: 'SIGKILL' })
-      if (done.code !== 0) {
-        if (staleBoardWrite(cmd, done)) {
-          stale = true
-          err(`board-release: ${id} 의 줄이 바뀌어 다시 실행해야 한다`)
-          brief(`BOARD ${id} stale`)
-          continue itemsLoop
-        }
-        if (done.stderr) process.stderr.write(done.stderr)
-        err(`board-release: 보드 명령이 실패했다: ${id}`)
-        return 1
-      }
+    // 항목의 동작을 한 트랜잭션으로 쓴다. 읽은 뒤 줄이 바뀌었으면 아무것도 쓰지 않고 다시 실행을 알린다
+    const done = writeBoard(board, sameLinesPlan(id, linesRev(item), ops))
+    if (!done.result.ok && done.result.refusal.kind === 'retry-later') {
+      stale = true
+      err(`board-release: ${id} 의 줄이 바뀌어 다시 실행해야 한다`)
+      brief(`BOARD ${id} stale`)
+      continue
+    }
+    if (done.code !== 0) {
+      if (done.stderr) process.stderr.write(done.stderr)
+      err(`board-release: 보드 명령이 실패했다: ${id}`)
+      return 1
     }
     changed.push(id)
     out(`board-release: ${id} 의 [release] 단계를 끝냈다 (PR #${pr})${made.done ? ', done' : ''}`)

@@ -28,13 +28,14 @@ import { isObject } from '../core/json.ts'
 import { waitEventOf } from '../core/step-ready.ts'
 import { waitEventLimitMs, waitEventsOf, waitVerdict } from '../core/wait-events.ts'
 import type { WaitEvent, WaitFailure, WaitVerdict } from '../core/wait-events.ts'
-import { BOARD_BIN, boardOwnership, boardSteps, readBoard } from './board.ts'
-import { boardPath } from './board-file.ts'
+import { boardOwnership, boardSteps, readBoard } from './board.ts'
+import { writeBoard, boardPath } from './board-file.ts'
+import { find, stepsOf } from '../../../../modules/work-board/ops.ts'
 import { loadConfig } from './config.ts'
 import { mainCheckout } from './git.ts'
 import { machineDir } from './machine.ts'
 import { boardRepo } from './main-guard.ts'
-import { run, runGroup, scriptCommand } from './proc.ts'
+import { run, runGroup } from './proc.ts'
 import { boardKey } from './step-ready.ts'
 
 export type WaitLine = { id: string; number: number; text: string; name: string; owner: ItemOwner }
@@ -50,7 +51,6 @@ export type WaitEventsResult = { done: string[]; failed: string[] }
 
 // 사건 명령의 출력 한도(바이트, stdout 과 stderr 각각). 확인 명령은 종료 코드로 답하므로 출력이 많으면 잘못 돈 것으로 본다
 export const WAIT_EVENT_MAX_OUTPUT = 1024 * 1024
-const bin = () => process.env.BOARD_BIN || BOARD_BIN
 export const waitEventsFile = (): string => join(machineDir(), 'wait-events.json')
 const recordKey = (line: { id: string; text: string }) => `${line.id}#${line.text}`
 const oneLine = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ').trim()
@@ -81,7 +81,7 @@ export function waitLines(repo: string, board: string): WaitLine[] {
   const lines: WaitLine[] = []
   for (const item of items) {
     const id = String(item.id)
-    const steps = boardSteps(bin(), id, board)
+    const steps = boardSteps(id, board)
     if (steps === null) throw new Error(`단계 목록을 읽지 못했다: ${id}`)
     const owner = ownerOf(item as Record<string, unknown>)
     for (const step of steps) {
@@ -151,11 +151,12 @@ export async function checkWaitEvents(repo: string, opts: WaitEventsOptions): Pr
     const before = boards[key] ?? {}
     // 열린 사건 줄이 아닌 기록은 지운다(줄이 끝났거나 글이 바뀌었다)
     const records: Record<string, WaitFailure> = Object.fromEntries(Object.entries(before).filter(([one]) => lines.some((line) => recordKey(line) === one)))
-    // 명령을 도는 동안이나 앞 줄을 끝내고 알리는 동안 줄이 바뀌었을 수 있다. 줄마다 끝내기 직전에 그 항목의 단계를 다시 읽는다
-    const stillOpen = (line: WaitLine) => {
-      const steps = boardSteps(bin(), line.id, board)
-      return steps !== null && steps.some((step) => step.number === line.number && !step.done && step.text === line.text)
-    }
+    // 명령을 도는 동안이나 앞 줄을 끝내고 알리는 동안 줄이 바뀌었을 수 있다. 줄마다 잠금 안의 보드로 그 줄이 그대로 열려 있을 때만 끝낸다
+    const closeIfOpen = (line: WaitLine) => writeBoard(board, (fresh) => {
+      const item = find(fresh, line.id)
+      const open = item !== undefined && stepsOf(item).steps.some((step) => step.number === line.number && !step.done && step.text === line.text)
+      return open ? [{ kind: 'step', id: line.id, number: String(line.number) }] : { refuse: { kind: 'retry-later', message: `${line.id} ${line.number} 줄이 바뀌었다` } }
+    })
     for (const line of lines) {
       const verdict: WaitVerdict | undefined = line.owner === 'none'
         ? { kind: 'failed', failure: 'no-owner', reason: '확인할 저장소가 없다. 보드 파일이 저장소 밖에 있고 항목을 띄운 저장소도 없다' }
@@ -172,8 +173,8 @@ export async function checkWaitEvents(repo: string, opts: WaitEventsOptions): Pr
         } catch (e) { result.failed.push(`WAIT-EVENT-ERROR ${label}: ${oneLine(e)}`) }
         continue
       }
-      if (!stillOpen(line)) continue
-      const step = run(scriptCommand(bin(), ['step', line.id, String(line.number), '--file', board]))
+      const step = closeIfOpen(line)
+      if (!step.result.ok && step.result.refusal.kind === 'retry-later') continue
       if (step.code !== 0) { result.failed.push(`${label} 줄을 끝내지 못했다: ${step.stderr.trim() || `종료 코드 ${step.code}`}`); continue }
       delete records[recordKey(line)]
       result.done.push(label)

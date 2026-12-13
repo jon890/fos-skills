@@ -96,7 +96,7 @@ export function checkWindow(at: { deployedAt: number; attachedAt: number; lastRu
   }
 }
 
-// 보드 항목의 checks 칸(extensions/work-board/bin/board.ts 의 「배포 뒤 확인」) 정의. body 는 붙일 때의 단계 글에서 번호를 뺀 것이다
+// 보드 항목의 checks 칸(보드 저장소 modules/work-board 의 「배포 뒤 확인」) 정의. body 는 붙일 때의 단계 글에서 번호를 뺀 것이다
 export type StepCheckDef = { step: number; run: string; expect: string; pr: string; attachedAt: string; body?: string }
 
 export function stepChecksOf(item: Record<string, unknown>): StepCheckDef[] {

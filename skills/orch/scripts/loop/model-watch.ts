@@ -37,9 +37,9 @@ import { withFileLock } from '../../../../modules/file-lock.ts'
 import { defaultBase } from '../lib/git.ts'
 import { machineDir } from '../lib/machine.ts'
 import { codexBin, compareGeneration, isCurrent, parseCodexModels, parseModel, staleRows, type CodexModel } from '../lib/model-generation.ts'
-import { boardPath } from '../lib/board-file.ts'
-import { BOARD_BIN, readBoard } from '../lib/board.ts'
-import { run, scriptCommand } from '../lib/proc.ts'
+import { boardPath, writeBoard } from '../lib/board-file.ts'
+import { readBoard } from '../lib/board.ts'
+import { run } from '../lib/proc.ts'
 import type { RunOptions, RunResult } from '../lib/proc.ts'
 import { readSelectionTable } from '../lib/limit-table.ts'
 
@@ -134,13 +134,13 @@ export function olderList(state: WatchState, models: CodexModel[]): string | nul
 }
 
 // 보드에 새 모델 항목을 더한다. 보드 파일이 없는 저장소는 건너뛴다
-export function boardWriter(repo: string, exec: Exec): (id: string, title: string) => BoardResult {
+export function boardWriter(repo: string): (id: string, title: string) => BoardResult {
   return (id, title) => {
     let file: string
     try { file = boardPath(repo) } catch (e) { return (e as Error).message }
     if (!existsSync(file)) return BOARD_SKIPPED
     try { if (readBoard(file).some((item) => item?.id === id)) return null } catch { /* 읽지 못하면 보드 명령이 판단한다 */ }
-    const done = exec(scriptCommand(process.env.BOARD_BIN || BOARD_BIN, ['set', id, 'decide', '--title', title, '--file', file]), { timeoutMs: 30_000 })
+    const done = writeBoard(file, [{ kind: 'set', id, status: 'decide', fields: { title } }])
     return done.code === 0 ? null : (done.stderr || done.stdout).trim().split('\n').pop() || `종료 코드 ${done.code}`
   }
 }
@@ -178,7 +178,7 @@ export function watchModels(repo: string, opts: WatchOptions): void {
   const file = opts.stateFile ?? watchFile()
   const now = opts.now ?? Date.now()
   const exec = opts.exec ?? run
-  const board = opts.board ?? boardWriter(repo, exec)
+  const board = opts.board ?? boardWriter(repo)
   mkdirSync(dirname(file), { recursive: true })
   withFileLock(file, () => {
     let state = readWatch(file)

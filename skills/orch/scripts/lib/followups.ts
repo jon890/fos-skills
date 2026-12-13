@@ -36,7 +36,8 @@ import {
   boardItemId, boardTitle, checkedFollowups, dueFollowups, markDeployed, markDone, markNotified, noticeText, parseFollowups, pruneFollowups, undeployedFollowups,
 } from '../core/followups.ts'
 import type { Followup } from '../core/followups.ts'
-import { BOARD_BIN, boardPath, staleBoardWrite } from './board-file.ts'
+import { boardPath, writeBoard } from './board-file.ts'
+import { find, itemView, type BoardOp } from '../../../../modules/work-board/ops.ts'
 import { parseStepMark } from '../../../../extensions/work-board/hooks/step-marks.js'
 import { deployVerdict, parseRuns } from './deploy.ts'
 import type { RunRow } from './deploy.ts'
@@ -104,7 +105,7 @@ export function updateFollowups<T>(repo: string, change: Change<T>): T {
 
 // 목록을 고치고, 같은 잠금 안에서 그 PR 의 보드 항목을 방금 쓴 목록의 값으로 쓴다(머리 주석의 「보드 반영」).
 // board 는 반영한 줄이나 건너뛴 이유다. 실패는 `실패:` 로 시작한다. 목록에 그 PR 이 없으면 `항목 없음` 이다.
-// options 를 주지 않으면 그 항목의 finish_args(처음 마무리의 옵션)에 든 --board 와 --board-bin 을 쓴다
+// options 를 주지 않으면 그 항목의 finish_args(처음 마무리의 옵션)에 든 --board 를 쓴다
 export function updateWithBoard<T>(repo: string, pr: number, change: Change<T>, options?: BoardOptions): { value: T; board: string } {
   return locked(repo, change, (items, value) => {
     const item = items.find((one) => one.pr === pr)
@@ -112,7 +113,7 @@ export function updateWithBoard<T>(repo: string, pr: number, change: Change<T>, 
   })
 }
 
-// 옵션 목록의 --board, --board-bin 값. `--board x` 와 `--board=x` 를 받는다
+// 옵션 목록의 --board 값. `--board x` 와 `--board=x` 를 받는다
 export function boardOptionsOf(args: string[]): BoardOptions {
   const value = (name: string): string | null => {
     for (let i = args.length - 1; i >= 0; i--) {
@@ -121,7 +122,7 @@ export function boardOptionsOf(args: string[]): BoardOptions {
     }
     return null
   }
-  return { file: value('--board'), bin: value('--board-bin') }
+  return { file: value('--board') }
 }
 
 // 후속 검증을 코디네이터가 끝낸 PR 인가. 목록을 읽지 못하면 끝나지 않은 것으로 본다
@@ -133,7 +134,7 @@ export function followupDone(repo: string, pr: number | string): boolean {
   }
 }
 
-export type BoardOptions = { file?: string | null; bin?: string | null }
+export type BoardOptions = { file?: string | null }
 
 // 머리 주석의 「보드 반영」. 목록의 잠금 안에서만 부른다(updateWithBoard)
 function mirrorBoard(repo: string, item: Followup, options: BoardOptions): string {
@@ -144,55 +145,46 @@ function mirrorBoard(repo: string, item: Followup, options: BoardOptions): strin
     return `실패: 보드 경로를 정하지 못했다: ${(e as Error).message}`
   }
   if (!existsSync(file)) return '보드 없음'
-  const bin = options.bin || process.env.BOARD_BIN || BOARD_BIN
-  const call = (argv: string[]) => run(scriptCommand(bin, [...argv, '--file', file]), { cwd: repo, timeoutMs: 60_000 })
-  if (item.board_item) return mirrorStep(call, item, item.board_item)
+  if (item.board_item) return mirrorStep(file, item, item.board_item)
 
   const id = boardItemId(item.pr)
-  const argv = item.done_at
-    ? ['set', id, 'done']
-    : ['set', id, 'wait', '--title', boardTitle(item), '--detail', item.text.replace(/\s+/g, ' ').trim()]
-  const done = call(argv)
-  if (done.code !== 0) return `실패: 보드 ${id}: ${done.stderr.replace(/\s+/g, ' ').trim()}`
+  const op: BoardOp = item.done_at
+    ? { kind: 'set', id, status: 'done' }
+    : { kind: 'set', id, status: 'wait', fields: { title: boardTitle(item) }, detail: [item.text.replace(/\s+/g, ' ').trim()] }
+  const done = writeBoard(file, [op])
+  if (!done.result.ok) return `실패: 보드 ${id}: ${done.stderr.replace(/\s+/g, ' ').trim()}`
   return `보드 ${id} ${item.done_at ? 'done' : 'wait'}`
 }
 
-type BoardView = {
-  status: string
-  rev: string
-  lines: { number: number | null; done: boolean; text: string; in: 'details' | 'next' }[]
-}
-
-function mirrorStep(call: (argv: string[]) => ReturnType<typeof run>, item: Followup, id: string): string {
+// 배포 뒤 확인 단계를 그 항목에 두거나 끝낸다. 잠금 안의 보드로 지금 단계를 읽고 정하므로 다른 쓰기와 엇갈려도 다시 읽지 않는다
+function mirrorStep(file: string, item: Followup, id: string): string {
   // 번호 앞에 #을 쓰면 기존 PR 머지 단계로 인식해 배포 뒤 확인까지 자동으로 끝낸다.
   const label = `배포 뒤 확인 (PR ${item.pr})`
   const body = `${label} · ${item.text.replace(/(?:PR\s+)?#(?=\d)/gi, 'PR ').replace(/\s+/g, ' ').trim()}`
   const done = item.done_at !== null
   const status = `보드 ${id} 배포 뒤 확인 ${done ? 'done' : 'wait'}`
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const got = call(['view', id])
-    if (got.code !== 0) return `실패: 보드 ${id}: ${got.stderr.trim()}`
-    let view: BoardView
-    try { view = JSON.parse(got.stdout) } catch { return `실패: 보드 ${id} 의 단계 목록을 읽지 못했다` }
-    if (!Array.isArray(view?.lines) || typeof view.rev !== 'string') return `실패: 보드 ${id} 의 단계 목록을 읽지 못했다`
+  let answer = status
+  const written = writeBoard(file, (board) => {
+    const found = find(board, id)
+    if (!found) return { refuse: { kind: 'no-item', message: `항목이 없다: ${id}` } }
+    const view = itemView(found, found.status)
     const steps = view.lines.filter((line) => line.number !== null)
     const current = steps.find((line) => parseStepMark(line.text)?.body.startsWith(`${label} · `))
-    if (done && !current) return '단계 없음'
+    answer = status
+    if (done && !current) { answer = '단계 없음'; return [] }
     const number = current?.number ?? Math.max(0, ...steps.map((line) => line.number ?? 0)) + 1
     const text = done && current ? current.text : `${number}. [wait] ${body}`
-    if (current?.text === text && current.done === done && (done || view.status !== 'done')) return status
+    if (current?.text === text && current.done === done && (done || view.status !== 'done')) return []
 
     const source = current?.in ?? steps[0]?.in ?? 'details'
     const lines = view.lines.filter((line) => line.in === source)
     const fresh = { text, done }
-    const next = current ? lines.map((line) => line === current ? fresh : line) : [...lines, fresh]
-    const argv = ['set', id, ...(!done && view.status === 'done' ? ['wait'] : []), '--if-rev', view.rev]
-    for (const line of next) argv.push(source === 'details' ? '--detail' : '--next', `${line.done ? '✓ ' : '[ ] '}${line.text}`)
-    const written = call(argv)
-    if (written.code === 0) return status
-    if (!staleBoardWrite(argv, written)) return `실패: 보드 ${id}: ${written.stderr.trim()}`
-  }
-  return `실패: 보드 ${id} 의 단계가 계속 바뀌었다`
+    const next = (current ? lines.map((line) => line === current ? fresh : line) : [...lines, fresh])
+      .map((line) => `${line.done ? '✓ ' : '[ ] '}${line.text}`)
+    return [{ kind: 'set', id, ...(!done && view.status === 'done' ? { status: 'wait' } : {}), ...(source === 'details' ? { detail: next } : { next }) }]
+  })
+  if (!written.result.ok) return `실패: 보드 ${id}: ${written.stderr.trim()}`
+  return answer
 }
 
 export type DeploySettings = { workflow: string; branch: string }

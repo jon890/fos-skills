@@ -24,7 +24,7 @@ function setup(t: TestContext) {
   spawnSync('git', ['init', '-q', repo])
   const board = join(repo, 'board.json')
   const saved = { ...process.env }
-  Object.assign(process.env, { ORCH_DIR: join(repo, '.orch'), ORCH_MACHINE_DIR: join(root, 'machine'), BOARD_BIN: '' })
+  Object.assign(process.env, { ORCH_DIR: join(repo, '.orch'), ORCH_MACHINE_DIR: join(root, 'machine') })
   t.after(() => { for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]; Object.assign(process.env, saved) })
   writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ finish: { board } }))
   const check = (extra: Json = {}) => ({ step: 2, run: 'gh pr view 12 --json state', expect: 'MERGED', pr: '12', attachedAt: new Date(T0).toISOString(), body: STEP.slice(3), ...extra })

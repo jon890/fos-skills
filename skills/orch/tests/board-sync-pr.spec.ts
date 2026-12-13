@@ -53,9 +53,9 @@ describe('board-sync', () => {
     assert.equal(result.board['review-pr-12abc'].status, 'doing')
   })
 
-  test('board.ts 를 띄우지 않고 보드 저장소로 항목을 done 으로 바꾼다(BOARD_BIN 이 없는 경로여도 된다)', () => {
+  test('board.ts 를 띄우지 않고 보드 저장소로 항목을 done 으로 바꾼다', () => {
     states['7'] = 'MERGED'
-    const r = sync([{ id: 'a', status: 'doing', pr: '#7', details: ['1. 구현 #7'] }], [], { env: { BOARD_BIN: join(tmp, 'no-board.ts') } })
+    const r = sync([{ id: 'a', status: 'doing', pr: '#7', details: ['1. 구현 #7'] }], [])
     assert.equal(r.code, 0, r.result.stderr)
     assert.equal(r.board.a.status, 'done')
   })
@@ -167,7 +167,7 @@ describe('board-sync', () => {
 
   test('--board-bin 은 더 받지 않아 사용법 오류 2 로 끝나고 보드를 고치지 않는다', () => {
     states['7'] = 'MERGED'
-    const r = sync([{ id: 'a', status: 'doing', pr: '7', details: ['1. 구현 #7'] }], ['--board-bin', join(tmp, 'board.py')])
+    const r = sync([{ id: 'a', status: 'doing', pr: '7', details: ['1. 구현 #7'] }], ['--board-bin', join(tmp, 'board.ts')])
     assert.equal(r.code, 2)
     assert.equal(r.board.a.status, 'doing')
     assert.match(r.result.stderr, /사용법: board-sync\.ts/)

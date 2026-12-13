@@ -38,7 +38,9 @@ import {
   type AckMessage, type AckResult, type AnswerMessage, type ClosedBy, type ClosedMessage, type PullMessage, type QuestionMessage, type RelayKind, type RelayMessage,
 } from '../core/relay.ts'
 import { previewSha, updateApprovals } from './approvals.ts'
-import { BOARD_BIN, readBoard } from './board.ts'
+import { boardSteps, readBoard } from './board.ts'
+import { writeBoard } from './board-file.ts'
+import type { BoardOp } from '../../../../modules/work-board/ops.ts'
 import { issueTitle, parseIssueUrl } from './claims.ts'
 import { lockFile, readRecord, readRecords, recordedAtOf, writeRecord, type Env, type HandoffRecord, type Peer } from './handoff-records.ts'
 import { unattended } from './machine-config.ts'
@@ -105,20 +107,13 @@ function privateFindings(text: string, label: string): string | null {
 
 // ---- 보드 단계 표시(원격 쪽) ----
 
-function boardCall(env: Env, args: string[]): { ok: boolean; stdout: string; error: string } {
-  const done = run(scriptCommand(process.env.BOARD_BIN || BOARD_BIN, [...args, '--file', env.board]))
-  return { ok: done.code === 0, stdout: done.stdout, error: (done.stderr || done.stdout).trim() }
+function boardCall(env: Env, op: BoardOp): { ok: boolean; error: string } {
+  const done = writeBoard(env.board, [op])
+  return { ok: done.code === 0, error: (done.stderr || done.stdout).trim() }
 }
 
 function firstOpenStep(env: Env, item: string): { number: number; text: string } | null {
-  const done = boardCall(env, ['steps', item])
-  if (!done.ok) return null
-  try {
-    const rows = JSON.parse(done.stdout) as Array<{ number: number; done: boolean; text: string }>
-    return rows.find((row) => !row.done) ?? null
-  } catch {
-    return null
-  }
+  return boardSteps(item, env.board)?.find((row) => !row.done) ?? null
 }
 
 function markStep(env: Env, rec: RelayRecord, condition: string): Lines {
@@ -131,7 +126,7 @@ function markStep(env: Env, rec: RelayRecord, condition: string): Lines {
     const parsed = parseStepMark(step.text) as { mark: 'auto' | 'ask' | 'wait' | null; condition: string | null } | null
     rec.stepMark = { number: step.number, mark: parsed?.mark ?? null, condition: parsed?.condition ?? null }
   }
-  const done = boardCall(env, ['step-mark', rec.item, String(step.number), 'wait', condition])
+  const done = boardCall(env, { kind: 'step-mark', id: rec.item, number: String(step.number), mark: 'wait', condition })
   return done.ok ? [] : [`RELAY-WAIT ${rec.id} 보드 단계 표시를 바꾸지 못했다: ${oneLine(done.error)}`]
 }
 
@@ -152,7 +147,7 @@ function settleStep(env: Env, item: string | undefined): Lines {
     return []
   }
   const { number, mark, condition } = holder.stepMark
-  const done = boardCall(env, ['step-mark', item, String(number), mark ?? 'plain', ...(mark === 'wait' && condition ? [condition] : [])])
+  const done = boardCall(env, { kind: 'step-mark', id: item, number: String(number), mark: mark ?? 'plain', ...(mark === 'wait' && condition ? { condition } : {}) })
   delete holder.stepMark
   writeRelay(env.repo, holder)
   return done.ok ? [] : [`RELAY-WAIT ${holder.id} 보드 단계 표시를 되돌리지 못했다: ${oneLine(done.error)}`]

@@ -65,7 +65,7 @@ export function claimFixture(comments: Array<{ id?: number; login: string; body:
   writeFileSync(ghBin, `#!/bin/sh\nexec "${process.execPath}" --disable-warning=ExperimentalWarning "${SELF_FILE}" "$@"\n`)
   chmodSync(ghBin, 0o755)
   const env: NodeJS.ProcessEnv = { ...process.env, GH: ghBin, FAKE_GH_STATE: state, ORCH_MULTI_MAC_POLICY: policy, ORCH_OUTPUT: 'short', ORCH_PRIVATE_WORDS: join(root, 'no-words.txt') }
-  for (const key of ['ORCA_TERMINAL_HANDLE', 'BOARD_BIN', 'ORCH_DIR', 'FAKE_GH_LOGIN']) delete env[key]
+  for (const key of ['ORCA_TERMINAL_HANDLE', 'ORCH_DIR', 'FAKE_GH_LOGIN']) delete env[key]
   return { root, repo, board, state, env }
 }
 

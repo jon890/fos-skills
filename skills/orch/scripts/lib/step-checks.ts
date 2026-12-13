@@ -27,8 +27,9 @@ import type { StepCheckDef } from '../core/step-check.ts'
 import { followupStepPr } from '../core/followups.ts'
 import { isObject } from '../core/json.ts'
 import type { GroupOutcome } from '../core/wait-events.ts'
-import { BOARD_BIN, boardSteps, readBoard } from './board.ts'
-import { boardPath } from './board-file.ts'
+import { boardSteps, readBoard } from './board.ts'
+import { writeBoard, boardPath } from './board-file.ts'
+import { find, stepsOf, type Item } from '../../../../modules/work-board/ops.ts'
 import { readKeys } from '../core/config-zone.ts'
 import { loadConfig } from './config.ts'
 import { deployedNow, finishFollowup, loadFollowups } from './followups.ts'
@@ -38,7 +39,7 @@ import { ghJson } from './gh.ts'
 import { mainCheckout } from './git.ts'
 import { boardSettings } from './milestones.ts'
 import { pathOf } from './paths.ts'
-import { run, runGroup, scriptCommand } from './proc.ts'
+import { runGroup } from './proc.ts'
 import { boardKey } from './step-ready.ts'
 import { itemOwners, WAIT_EVENT_MAX_OUTPUT } from './wait-events.ts'
 
@@ -82,7 +83,6 @@ export type StepChecksDeps = {
 export type StepChecksResult = { passed: string[]; failed: string[]; refused: string[]; errors: string[] }
 
 const OUTPUT_KEEP = 2000
-const bin = () => process.env.BOARD_BIN || BOARD_BIN
 export const stepChecksFile = (repo: string): string => join(pathOf('state', repo), 'board-checks.json')
 const oneLine = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ').trim()
 const emptyRecord = (): CheckRecord => ({ deployedAt: null, lastRunAt: null, lastCode: null, lastOutput: '', refused: null, notified: null, stopped: false, passed: false, followup: null })
@@ -139,7 +139,7 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
     for (const def of stepChecksOf(item as Record<string, unknown>)) live.add(`${prefix}${id}#${def.attachedAt}`)
     const owner = ownerOf(item as Record<string, unknown>)
     if (owner === 'other') continue
-    const steps = boardSteps(bin(), id, board)
+    const steps = boardSteps(id, board)
     if (steps === null) { result.errors.push(`단계 목록을 읽지 못했다: ${id}`); continue }
     for (const def of stepChecksOf(item as Record<string, unknown>)) {
       const key = `${prefix}${id}#${def.attachedAt}`
@@ -240,8 +240,10 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
     rec.lastCode = code
     rec.lastOutput = output.slice(-OUTPUT_KEEP)
     if (checkPassed(code, done.stdout, target.def.expect)) {
-      if (!stillOpen(board, target)) continue
-      const step = run(scriptCommand(bin(), ['step', target.id, String(target.number), '--exact', '--auto', `check:${target.def.pr}`, '--file', board]))
+      const step = writeBoard(board, (fresh) => stillOpen(find(fresh, target.id), target)
+        ? [{ kind: 'step', id: target.id, number: String(target.number), exact: true, auto: { kind: 'check', pr: target.def.pr, extend: false } }]
+        : { refuse: { kind: 'retry-later', message: `${label} 단계가 바뀌었다` } })
+      if (!step.result.ok && step.result.refusal.kind === 'retry-later') continue
       if (step.code !== 0) { result.errors.push(`${label} 단계를 끝내지 못했다: ${step.stderr.trim() || `종료 코드 ${step.code}`}`); continue }
       rec.passed = true
       result.passed.push(label)
@@ -300,10 +302,8 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
   return result
 }
 
-// 끝내기 직전에 그 단계가 아직 열렸고 정의가 같은지 다시 읽는다. 명령을 도는 동안 바뀐 단계를 옛 결과로 끝내지 않는다
-function stillOpen(board: string, target: Target): boolean {
-  const item = readBoard(board).find((one) => String(one.id) === target.id)
+// 끝내기 직전에 잠금 안의 보드에서 그 단계가 아직 열렸고 정의가 같은지 본다. 명령을 도는 동안 바뀐 단계를 옛 결과로 끝내지 않는다
+function stillOpen(item: Item | undefined, target: Target): boolean {
   if (!item || !stepChecksOf(item as Record<string, unknown>).some((one) => one.step === target.number && one.attachedAt === target.def.attachedAt)) return false
-  const steps = boardSteps(bin(), target.id, board)
-  return steps !== null && steps.some((step) => step.number === target.number && !step.done && step.text === target.text)
+  return stepsOf(item).steps.some((step) => step.number === target.number && !step.done && step.text === target.text)
 }

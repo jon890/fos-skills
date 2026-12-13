@@ -28,7 +28,7 @@ import { join } from 'node:path'
 import { isFeatureItem } from '../core/feature-stages.ts'
 import { stepChecksOf } from '../core/step-check.ts'
 import { closeDecision, issueBody, issueKey, issueRef, issueToken, leakText, mergedComment, mergedPrNumbers, repoAllowed, sharedCloseDecision, specGoal, specIssueLine, specTaskRefs, specTitle, specUrl, taskIssueRef, taskRepoAllowed, type Skip } from '../core/issue-text.ts'
-import { BOARD_BIN, boardPath } from './board-file.ts'
+import { boardPath, writeBoard } from './board-file.ts'
 import { boardSteps, readBoard } from './board.ts'
 import { claimIssue, claimText, currentLogin, parseIssueUrl, permissionReader, readClaims, sameSide, syncClaim, type ClaimContext } from './claims.ts'
 import { ConfigError, loadConfig } from './config.ts'
@@ -40,7 +40,7 @@ import { lockFile, readRecords, recordedAtOf, type HandoffRecord } from './hando
 import { loadMachinePolicy, repoIdentity, type SelfMac } from './multi-mac-policy.ts'
 import { pathOf } from './paths.ts'
 import { readPrivateWords, textFindings } from './private-words.ts'
-import { NO_LIMIT_MS, run, scriptCommand } from './proc.ts'
+import { NO_LIMIT_MS } from './proc.ts'
 import { linkRequestIssue, requestOfItem } from './requests.ts'
 import { boardIdOf, boardNoneOf, featureFolderOf } from './spec.ts'
 import { readSpecFrontmatter } from './spec-frontmatter.ts'
@@ -186,8 +186,7 @@ function boardItem(repo: string, id: string): Record<string, unknown> | undefine
 }
 
 function boardSetIssue(repo: string, id: string, url: string): void {
-  const bin = process.env.BOARD_BIN || BOARD_BIN
-  const done = run(scriptCommand(bin, ['set', id, '--issue', url, '--file', boardPath(repo)]), { timeoutMs: NO_LIMIT_MS })
+  const done = writeBoard(boardPath(repo), [{ kind: 'set', id, fields: { issue: url } }])
   if (done.code !== 0) throw new Error(`보드 ${id} 에 이슈를 적지 못했다: ${firstLine(done.stderr || done.stdout)}`)
 }
 
@@ -1212,7 +1211,7 @@ function closeSharedIssue(repo: string, key: string): string[] {
     if (item?.status === 'done' && rec.item) {
       const checks = stepChecksOf(item)
       if (checks.length) {
-        const steps = boardSteps(process.env.BOARD_BIN || BOARD_BIN, rec.item, boardPath(repo))
+        const steps = boardSteps(rec.item, boardPath(repo))
         if (!steps || checks.some((check) => steps.some((step) => step.number === check.step && !step.done))) return { action: 'none' }
       }
     }

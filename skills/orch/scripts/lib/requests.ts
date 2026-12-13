@@ -17,14 +17,15 @@ import { boardWorkerRows } from '../core/board-workers.ts'
 import { boardIds, canFinishScope, isClosed, nextRequestState, replyKind, replyTarget, REQUEST_STATES } from '../core/main-coordinator.ts'
 import type { RequestAction, RequestState } from '../core/main-coordinator.ts'
 import { orchWord } from './commands.ts'
-import { BOARD_BIN } from './board.ts'
-import { boardPath } from './board-file.ts'
+import { boardItemObject, boardSteps } from './board.ts'
+import { boardPath, writeBoard } from './board-file.ts'
+import type { Fields } from '../../../../modules/work-board/ops.ts'
 import { realPath } from './fs.ts'
 import { loadFollowups } from './followups.ts'
 import { findMain, runAlive } from './main-coordinator.ts'
 import { makeParent, pathOf } from './paths.ts'
 import { releaseClaim, takeClaim } from './pr-claim.ts'
-import { NO_LIMIT_MS, run, scriptCommand } from './proc.ts'
+import { run } from './proc.ts'
 import { shQuote } from './py.ts'
 import { notifyRun } from './run-notice.ts'
 
@@ -304,16 +305,9 @@ export function requestText(record: RequestRecord): string {
 
 export type BoardOutcome = { repo: string; item: string; result: 'written' | 'skipped' | 'failed'; error?: string }
 
-function boardRun(file: string, args: string[]): { code: number; stdout: string; stderr: string } {
-  const bin = process.env.BOARD_BIN || BOARD_BIN
-  return run(scriptCommand(bin, [...args, '--file', file]), { timeoutMs: NO_LIMIT_MS })
-}
 
 type RequestBoardItem = { workers?: unknown; status?: string; lines?: { text: string; in: string }[] }
 
-function readItem(stdout: string): RequestBoardItem {
-  try { return JSON.parse(stdout) ?? {} } catch { return {} }
-}
 
 function receiverBoardHead(record: RequestRecord): string {
   if (record.delivery_id === undefined) return `보낸 곳: ${repoName(record.from.repo)} ${runLabel(record)}`
@@ -337,15 +331,15 @@ function failure(repo: string, item: string, done: { code: number; stdout: strin
 // lib/board.ts 의 기존 항목 분기가 doing 으로 바꾸고, finish-pr 이 마일스톤 항목으로 머지와 배포를 반영한다.
 // 있는 항목은 이력 한 줄만 detail-add 로 더한다. 단계 줄을 지우지 않으려는 것이다. 끝 상태면 done 으로 바꾸되
 // worker 가 붙은 받는 쪽 항목(workers 칸이 있다)은 상태를 마무리(finish-pr)에 맡긴다
-function writeItem(repo: string, file: string, item: string, title: string, tag: string[], head: string, line: string, closed: boolean, created: boolean, recover = false): BoardOutcome {
+function writeItem(repo: string, file: string, item: string, title: string, tag: Fields, head: string, line: string, closed: boolean, created: boolean, recover = false): BoardOutcome {
   if (!existsSync(file)) return { repo, item, result: 'skipped' }
   let shownItem: RequestBoardItem = {}
   // send 때 보드가 없어 건너뛴 항목은 지금 만든다
   if (!created || recover) {
-    const shown = boardRun(file, ['item', item])
-    if (shown.code !== 0) created = true
+    const shown = boardItemObject(file, item)
+    if (shown === null) created = true
     else {
-      shownItem = readItem(shown.stdout)
+      shownItem = shown as RequestBoardItem
       if (recover) {
         if (!hasDetail(shownItem, head)) return { repo, item, result: 'failed', error: '같은 번호의 다른 보드 항목이 있다' }
         created = false
@@ -353,18 +347,18 @@ function writeItem(repo: string, file: string, item: string, title: string, tag:
     }
   }
   if (created) {
-    const done = boardRun(file, ['set', item, closed ? 'done' : 'wait', '--create-only', '--title', title, ...tag, '--detail', head, '--detail', line])
+    const done = writeBoard(file, [{ kind: 'set', id: item, status: closed ? 'done' : 'wait', createOnly: true, fields: { title, ...tag }, detail: [head, line] }])
     return done.code === 0 ? { repo, item, result: 'written' } : failure(repo, item, done)
   }
   // 보드 쓰기 직후 요청 파일을 갱신하기 전에 끊겨도 같은 줄을 또 붙이지 않는다
   if (!recover || latestHistoryLine(shownItem) !== line) {
-    const added = boardRun(file, ['detail-add', item, line])
+    const added = writeBoard(file, [{ kind: 'detail-add', id: item, text: line }])
     if (added.code !== 0) return failure(repo, item, added)
   }
   if (closed) {
     const attached = Array.isArray(shownItem.workers) && shownItem.workers.length > 0
     if ((!attached || recover) && (!recover || shownItem.status !== 'done')) {
-      const done = boardRun(file, ['set', item, 'done', '--exact'])
+      const done = writeBoard(file, [{ kind: 'set', id: item, status: 'done', exact: true }])
       if (done.code !== 0) return failure(repo, item, done)
     }
   }
@@ -383,11 +377,11 @@ function syncBoards(record: RequestRecord): { record: RequestRecord; outcomes: B
   const recover = record.delivery_id !== undefined
   // 제목은 요청 제목 그대로다. 보낸 곳과 번호는 칸과 항목 id 로 남기고 보드 창(work-board 의 hooks/request-tag.js)이 「[보낸 곳 요청] 제목 · 요청 46」 으로 그린다
   const to = !recover || pending.includes('to')
-    ? writeItem(record.repo, toFile, record.board.to, record.title, record.repo !== record.from.repo ? ['--request-from', fromName] : [],
+    ? writeItem(record.repo, toFile, record.board.to, record.title, record.repo !== record.from.repo ? { 'request-from': fromName } : {},
       receiverBoardHead(record), line, closed, pending.includes('to'), recover)
     : null
   const from = record.board.from && fromFile && fromFile !== toFile && (!recover || pending.includes('from'))
-    ? writeItem(record.from.repo, fromFile, record.board.from, record.title, ['--request-to', toName], `받는 곳: ${record.repo}`, line, closed, pending.includes('from'), recover)
+    ? writeItem(record.from.repo, fromFile, record.board.from, record.title, { 'request-to': toName }, `받는 곳: ${record.repo}`, line, closed, pending.includes('from'), recover)
     : null
   const left = pending.filter(side => !(side === 'from' && recover && fromFile === toFile) && (side === 'to' ? to : from)?.result !== 'written')
   const updated = left.length !== pending.length ? updateResponse(record, { board: { ...record.board, pending: left } }) : record
@@ -571,8 +565,8 @@ export function requestOfItem(repo: string, item: string): RequestRecord | null 
     if (!record.board.pending?.includes('to')) return true
     if (record.delivery_id === undefined) return false
     // 알림보다 먼저 만든 항목의 최신 이력 반영이 남아 있어도 이미 붙은 PR 의 마무리는 진행한다.
-    const shown = boardRun(realPath(boardPath(repo)), ['item', item])
-    return shown.code === 0 && hasDetail(readItem(shown.stdout), receiverBoardHead(record))
+    const shown = boardItemObject(realPath(boardPath(repo)), item)
+    return shown !== null && hasDetail(shown as RequestBoardItem, receiverBoardHead(record))
   }) ?? null
 }
 
@@ -872,13 +866,12 @@ function directWorkFinished(record: RequestRecord): boolean {
   if (loadFollowups(record.repo).some(item => prs.has(item.pr) && item.done_at === null)) return false
   const file = realPath(boardPath(record.repo))
   if (!existsSync(file)) return true
-  const shown = boardRun(file, ['item', record.board.to])
+  const item = boardItemObject(file, record.board.to)
   // 첫 보드 반영이 남아 있으면 알려진 계획이 없다. 이미 만든 항목을 읽지 못하면 완료를 미룬다.
-  if (shown.code !== 0) return record.board.pending?.includes('to') ?? false
-  const item = JSON.parse(shown.stdout) as Record<string, unknown>
+  if (item === null) return record.board.pending?.includes('to') ?? false
   if ([...prNumbers(item.pr)].some(pr => !prs.has(Number(pr))) || boardWorkerRows(item).some(row => row.status === 'working')) return false
-  const steps = boardRun(file, ['steps', record.board.to])
-  return steps.code === 0 && (JSON.parse(steps.stdout) as { done: boolean }[]).every(step => step.done)
+  const steps = boardSteps(record.board.to, file)
+  return steps !== null && steps.every(step => step.done)
 }
 
 // 보드 최종 갱신과 완료를 같은 요청 잠금 안에서 수행한다. 둘 사이에 새 범위를 수락할 수 없다.

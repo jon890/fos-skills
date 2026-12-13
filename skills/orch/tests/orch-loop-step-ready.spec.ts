@@ -44,7 +44,7 @@ else reply({messages:[]});`)
     const args = ['--repo', target, '--run', 'R', '--tick', '--tick-number', String(++tickNumber)]
     const tickEnv = { ...process.env, ORCH_DIR: join(target, '.orch'), ORCH_MACHINE_DIR: join(root, 'machine'),
       ORCH_SCRIPTS_DIR: fileURLToPath(new URL('../scripts', import.meta.url)), ORCA: join(bin, 'orca'), GH: join(bin, 'gh'),
-      ORCH_GH_CACHE: '0', BOARD_BIN: '', BOARD_SYNC: '', CLEANUP_SWEEP: join(bin, 'sweep.ts'), ORCH_OUTPUT: '', TEST_NOW: String(now) }
+      ORCH_GH_CACHE: '0', BOARD_SYNC: '', CLEANUP_SWEEP: join(bin, 'sweep.ts'), ORCH_OUTPUT: '', TEST_NOW: String(now) }
     // 파일의 첫 틱만 실제 진입점과 시계 preload 로 띄워 진입점 계약을 본다. 나머지는 서버에서 같은 시계로 돈다
     const done = !spawnedOnce && (spawnedOnce = true)
       ? (({ status, stdout, stderr }) => ({ code: status, stdout, stderr }))(spawnSync(process.execPath, [script, ...args], {
