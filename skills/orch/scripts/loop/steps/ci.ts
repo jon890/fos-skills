@@ -44,8 +44,8 @@ import { reviewCheckName } from '../../core/merge-readiness.ts'
 import { scriptPath } from '../../lib/commands.ts'
 import { SEND_MS } from '../../lib/conflicts.ts'
 import { fire } from '../../lib/events.ts'
-import { currentChecks, hasCancelled, headRuns } from '../../core/checks.ts'
-import { baseWorkflowFailed, cancelledOnly, ciState, failedCheck, ghJson, requiredCiState, requiredNames } from '../../lib/gh.ts'
+import { currentChecks, hasCancelled } from '../../core/checks.ts'
+import { baseWorkflowFailed, cancelledOnly, ciState, failedCheck, ghJson, readHeadRuns, requiredCiState, requiredNames } from '../../lib/gh.ts'
 import type { CiCheck, Names } from '../../lib/gh.ts'
 import { readReviewQuotaDetail } from '../../lib/merge-readiness.ts'
 import { knownReviewOutage, recordReviewOutage } from '../../lib/review-outage.ts'
@@ -185,7 +185,7 @@ async function watchCi(
       continue
     }
     judgedNames.set(pr.number, names.names)
-    const runs = hasCancelled(currentChecks(pr.rollup, pr.head)) ? headRuns(ghJson, ctx.repo, pr.host, pr.slug, pr.head) ?? [] : []
+    const runs = hasCancelled(currentChecks(pr.rollup, pr.head)) ? readHeadRuns(ctx.repo, pr.host, pr.slug, pr.head) ?? [] : []
     const judged = ciState(pr.rollup, names.names, pr.head, ctx.allowNoChecks, runs)
     // 최신화는 필수 체크만 본다(refresh.ts 머리 주석의 「최신화」). 알림은 지금처럼 state 로 판정한다
     const required = requiredCiState(pr.rollup, names.names, pr.head, ctx.allowNoChecks, runs)

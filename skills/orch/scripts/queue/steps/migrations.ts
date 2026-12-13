@@ -4,7 +4,7 @@
 import { autoMergeConfig, migrationOf, queueOrder, watchedDirs } from '../../lib/auto-merge.ts'
 import type { Migration, QueueItem } from '../../lib/auto-merge.ts'
 import { loadConfig } from '../../lib/config.ts'
-import { ghJson } from '../../lib/gh.ts'
+import { github } from '../../lib/github/port.ts'
 import { completePullFiles } from '../../lib/pr-files.ts'
 import { addedPaths } from '../../lib/reservations.ts'
 import { Usage } from './model.ts'
@@ -59,10 +59,11 @@ export function orderQueueMigrations(state: StepState): void {
   const slug = { current: null as { slug: string; host: string } | null }
   const items = state.o.items.map((item, i) => {
     const pr = Number(item.split(':')[0])
-    const read = ghJson<{ files: unknown; state: string }>(['pr', 'view', String(pr), '--json', 'files,state', '--jq', '.'], { cwd: state.repoDir, cache: false })
+    const read = github().pulls.view(pr, 'files,state', { cwd: state.repoDir })
     if (!read.ok) throw new Usage(`#${pr} 마이그레이션 파일을 읽지 못했다`)
-    if (read.data.state === 'MERGED') return { pr, readyAt: new Date(i).toISOString(), migrations: [] }
-    const completed = completePullFiles(state.repoDir, { number: pr, files: read.data.files }, slug)
+    const data = read.value as { files: unknown; state: string }
+    if (data.state === 'MERGED') return { pr, readyAt: new Date(i).toISOString(), migrations: [] }
+    const completed = completePullFiles(state.repoDir, { number: pr, files: data.files }, slug)
     if (!completed.ok) throw new Usage(`#${pr} 마이그레이션 파일을 읽지 못했다: ${completed.error}`)
     return { pr, readyAt: new Date(i).toISOString(), migrations: migrations(completed.files, dirs) }
   })

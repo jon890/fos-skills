@@ -10,13 +10,15 @@
 //
 // 머지 큐와 상주 루프는 이 모듈에서 필수 체크 규칙을 조회하고 core/checks.ts 에서 롤업을 판단한다.
 
-import { currentChecks, judgeChecks } from '../core/checks.ts'
 import type { CiCheck } from '../core/checks.ts'
 import { ConfigError, loadConfig, QUEUE_KEYS, section } from './config.ts'
 import { readKeys } from '../core/config-zone.ts'
-import { NO_LIMIT_MS, run } from './proc.ts'
+import { run } from './proc.ts'
 import type { RunResult } from './proc.ts'
-import { gh, GhRateLimit, ghJson, parseNames, RULES_JQ, rulesPlanLimited } from './github/gh-call.ts'
+import { GhRateLimit, ghJson } from './github/gh-call.ts'
+import { failureText, github } from './github/port.ts'
+import type { HeadRun } from '../core/checks.ts'
+import { parseHeadRuns } from '../core/checks.ts'
 import type { Visibility } from './private-words.ts'
 import { parseVisibility } from './private-words.ts'
 
@@ -31,26 +33,25 @@ export function rateLimitReset(limit: GhRateLimit, cwd: string, now = Date.now()
   // pr view 는 origin 의 SSH 별칭을 해석하지만 api --hostname 은 실제 호스트를 받는다.
   const alias = !limit.host.includes('.') && /^[a-z\d][a-z\d-]*$/i.test(limit.host)
     ? run(['ssh', '-G', limit.host], { cwd }).stdout.match(/^hostname (\S+)$/m)?.[1] : undefined
-  const got = ghJson<{ resources?: Record<string, { remaining?: number; reset?: number }> }>(
-    ['api', '--hostname', alias ?? limit.host, 'rate_limit'], { cwd, cache: false })
-  const resource = got.ok ? got.data?.resources?.[limit.resource] : undefined
+  const got = github().checks.rateLimitReset(alias ?? limit.host, { cwd })
+  const resource = got.ok ? got.value?.[limit.resource] : undefined
   const resetAt = Number(resource?.reset) * 1000
   return resource?.remaining === 0 && Number.isFinite(new Date(resetAt).getTime()) && resetAt > now ? resetAt : undefined
 }
 
 // 저장소의 공개 여부(lib/private-words.ts 의 Visibility). 읽지 못하면 unknown 이다. repo view 라 공유 캐시를 쓴다
 export function ghRepoVisibility(cwd: string): Visibility {
-  const got = ghJson<{ visibility?: unknown }>(['repo', 'view', '--json', 'visibility'], { cwd })
-  return got.ok ? parseVisibility(got.data?.visibility) : 'unknown'
+  const got = github().repos.info(null, 'visibility', { cwd })
+  return got.ok ? parseVisibility((got.value as { visibility?: unknown } | null)?.visibility) : 'unknown'
 }
 
 // 저장소의 공개 여부, 소유자, 기본 브랜치를 `gh api repos/<slug>` 한 번으로 읽는다. 공유 캐시를 쓴다. 읽지 못하면 visibility 가 unknown 이다.
 // 기능 이슈를 만들 수 있는 저장소인지 정할 때 쓴다(lib/issues.ts)
 export type RepoFacts = { visibility: Visibility; owner: string | null; ownerType: string | null; defaultBranch: string | null }
 export function ghRepoFacts(cwd: string, slug: string): RepoFacts {
-  const got = ghJson<{ visibility?: unknown; private?: unknown; owner?: { login?: unknown; type?: unknown }; default_branch?: unknown }>(['api', `repos/${slug}`], { cwd })
-  if (!got.ok || !got.data || typeof got.data !== 'object') return { visibility: 'unknown', owner: null, ownerType: null, defaultBranch: null }
-  const data = got.data
+  const got = github().repos.info({ host: '', slug }, 'api', { cwd })
+  if (!got.ok || !got.value || typeof got.value !== 'object') return { visibility: 'unknown', owner: null, ownerType: null, defaultBranch: null }
+  const data = got.value as { visibility?: unknown; private?: unknown; owner?: { login?: unknown; type?: unknown }; default_branch?: unknown }
   const word = typeof data.visibility === 'string' ? data.visibility.toUpperCase() : null
   const visibility: Visibility = word ? parseVisibility(word) : typeof data.private === 'boolean' ? (data.private ? 'private' : 'public') : 'unknown'
   return {
@@ -62,9 +63,8 @@ export function ghRepoFacts(cwd: string, slug: string): RepoFacts {
 }
 
 export function currentUser(host?: string, cwd?: string): string | null {
-  const done = gh(['api', 'user', '--jq', '.login'], { host, cwd })
-  const login = done.stdout.trim()
-  return done.code === 0 && login ? login : null
+  const got = github().repos.currentUser(host, { cwd })
+  return got.ok && got.value ? got.value : null
 }
 
 // PR URL(https://<호스트>/<owner>/<repo>/pull/<번호>)의 호스트와 owner/repo. 앞 세 조각 중 빈 것이 있으면 null 이다.
@@ -124,9 +124,9 @@ export function updateBranch(
     return { code: 2, stdout: '', stderr: `거부: ${repo}#${pr.number} 는 draft 라 refresh 로 base 를 합치지 않는다\n`, timedOut: false }
   }
   process.stderr.write(`update-branch ${repo}#${pr.number} 이유: ${reason}\n`)
-  const args = ['api', ...(opts.host ? ['--hostname', opts.host] : []), '-X', 'PUT', `repos/${repo}/pulls/${pr.number}/update-branch`]
-  if (opts.expectedHead) args.push('-f', `expected_head_sha=${opts.expectedHead}`)
-  return gh(args, { timeoutMs: NO_LIMIT_MS })
+  const got = github().pulls.updateBranch({ slug: repo, ...(opts.host ? { host: opts.host } : {}) }, pr.number, opts.expectedHead)
+  if (got.ok) return { code: 0, stdout: got.value, stderr: '', timedOut: false }
+  return { code: got.failure.code, stdout: got.failure.stdout, stderr: got.failure.stderr, timedOut: got.failure.kind === 'timeout' }
 }
 
 // 필수 체크 판정 -----------------------------------------------------------------
@@ -138,20 +138,17 @@ type RuleChecks = { ok: true; names: string[]; planLimited?: true } | { ok: fals
 // 큐는 플랜 제한을 로그에 남기고, 해석 오류는 원래 예외로 전파하므로 둘을 구분해 받는다.
 export function ruleChecks(host: string, slug: string, base: string, { reportDetails = false } = {}): RuleChecks {
   const path = `repos/${slug}/rules/branches/${base}`
-  const done = gh(['api', '--hostname', host, path, '--jq', RULES_JQ], { cache: false })
-  if (done.code === 0) {
-    try {
-      const output = reportDetails ? done.stdout.replace(/\n+$/, '') : done.stdout.trim()
-      return { ok: true, names: parseNames(output) }
-    } catch (e) {
-      const error = `gh api ${path} 의 출력을 읽지 못했다: ${(e as Error).message}`
-      return reportDetails ? { ok: false, error, parseError: e } : { ok: false, error }
-    }
+  const got = github().repos.requiredChecks({ host, slug }, base, { detail: reportDetails })
+  if (got.ok) {
+    if (got.value.planLimited) return reportDetails ? { ok: true, names: [], planLimited: true } : { ok: true, names: [] }
+    return { ok: true, names: got.value.names }
   }
-  if (rulesPlanLimited(done.stderr)) {
-    return reportDetails ? { ok: true, names: [], planLimited: true } : { ok: true, names: [] }
+  const failure = got.failure
+  if (failure.kind === 'parse') {
+    const error = `gh api ${path} 의 출력을 읽지 못했다: ${(failure.error as Error).message}`
+    return reportDetails ? { ok: false, error, parseError: failure.error } : { ok: false, error }
   }
-  return { ok: false, error: `gh api ${path} 가 종료 코드 ${done.code} 로 끝났다: ${(done.stderr || done.stdout).trim()}` }
+  return { ok: false, error: `gh api ${path} 가 종료 코드 ${failure.code} 로 끝났다: ${(failure.stderr || failure.stdout).trim()}` }
 }
 
 // 필수 체크 이름. config.json 의 queue.required 가 있으면 그것(목록이면 그대로이고 이름에 쉼표가 있어도 나누지 않는다, 문자열이면 쉼표로 나눈다)이고 규칙 API 를 부르지 않는다.
@@ -174,19 +171,15 @@ export type CheckSnapshot = { headRefOid: string; statusCheckRollup: unknown }
 // HEAD 별 공유 스냅샷. 멈추거나 머지하기 직전에는 refresh 로 재실행도 확인한다.
 export function checkSnapshot(repo: string, number: string, head: string, refresh = false,
   required: readonly string[] = [],
-): ReturnType<typeof ghJson<CheckSnapshot>> {
-  return ghJson<CheckSnapshot>(['pr', 'view', number, '--json', 'statusCheckRollup,headRefOid', '--jq', '.'], {
-    cwd: repo, cacheKey: JSON.stringify(['checks', number, head, required]), refresh,
-    ttlSeconds: (result) => {
-      try {
-        const pr = JSON.parse(result.stdout) as CheckSnapshot
-        if (pr.headRefOid !== head) return 0
-        const rows = currentChecks(pr.statusCheckRollup, head)
-        const checks = judgeChecks(rows, { required, allowNoChecks: false })
-        return checks.none || checks.pending > 0 || checks.missing.length > 0 ? 60 : 300
-      } catch { return 0 }
-    },
-  })
+): { ok: true; data: CheckSnapshot } | { ok: false; error: string } {
+  const got = github().checks.rollup(number, head, { cwd: repo, refresh, required })
+  return got.ok ? { ok: true, data: got.value } : { ok: false, error: failureText(got.failure) }
+}
+
+// 같은 HEAD 의 워크플로 실행 목록. 실행 목록은 30초 공유한다. 읽지 못하면 null 이고 부르는 쪽은 취소를 그대로 실패로 센다
+export function readHeadRuns(cwd: string, host: string, slug: string, head: string, refresh = false): HeadRun[] | null {
+  const got = github().checks.headRuns({ host, slug }, head, { cwd, refresh })
+  return got.ok ? parseHeadRuns(got.value) : null
 }
 
 // 체크 이름이 같아도 다른 workflow 일 수 있다. Actions URL 의 run 으로 workflow ID 를 읽고,

@@ -1,65 +1,18 @@
 import { createHash } from 'node:crypto'
 import { DEFAULT_REVIEW_MAX_ROUNDS } from '../core/auto-merge.ts'
 import type { ReviewCapHandling, ReviewNote, TrustedReviewBot } from '../core/auto-merge.ts'
-import { isObject } from '../core/json.ts'
-import { ghJson } from './gh.ts'
-import { firstReviewOnly, type PrFiles } from './review-once.ts'
-import type { Actor, BotReviewData, Comment, Review, ReviewTimelineItem, Thread } from './github/review-pages.ts'
+import { github } from './github/port.ts'
+import { firstReviewOnly, type FirstReviewOnly } from './review-once.ts'
+import { timelineCommit } from './github/review-pages.ts'
+import type { Actor, Comment, Review, ReviewNodes, ReviewTimelineItem, Thread } from './github/review-pages.ts'
 
-export type { Actor, BotReviewData, ReviewTimelineItem }
+export type { Actor, ReviewTimelineItem }
+export type BotReviewData = ReviewNodes & { firstReviewOnly?: FirstReviewOnly }
 
 export type ReviewTarget = { host: string; slug: string; number: string | number }
-type Connection = 'comments' | 'reviews' | 'reviewThreads' | 'timelineItems'
 type TrustedReview = { ok: true; receipts: ReviewNote[] } | { ok: false; wait: string; pending?: true }
 type BotReviewSnapshot = { ok: true; data: BotReviewData; ready: boolean } | { ok: false; wait: string }
 
-const CONNECTIONS = ['comments', 'reviews', 'reviewThreads', 'timelineItems'] as const
-const REVIEW_LOOKUP_FAILURE = '믿는 리뷰 봇의 댓글, 리뷰 또는 줄 댓글 스레드를 읽지 못했다'
-const QUERY = `
-query($owner:String!, $repo:String!, $number:Int!,
-    $readComments:Boolean!, $readReviews:Boolean!, $readThreads:Boolean!,
-    $readTimeline:Boolean!, $commentsAfter:String, $reviewsAfter:String, $threadsAfter:String, $timelineBefore:String) {
-  repository(owner:$owner, name:$repo) {
-    pullRequest(number:$number) {
-      headRefOid
-      headRefName
-      files(first:100) { totalCount nodes { path } }
-      author { __typename login }
-      commits(last:100) { nodes { commit { oid } } }
-      reactionGroups { content reactors(first:20) { nodes { __typename ... on Bot { login } ... on User { login } } } }
-      state
-      isDraft
-      comments(first:50, after:$commentsAfter) @include(if:$readComments) {
-        pageInfo { hasNextPage endCursor }
-        nodes { id author { __typename login } body createdAt updatedAt }
-      }
-      reviews(first:50, after:$reviewsAfter) @include(if:$readReviews) {
-        pageInfo { hasNextPage endCursor }
-        nodes { id author { __typename login } body submittedAt state commit { oid } comments(first:1) { totalCount } }
-      }
-      timelineItems(last:50, before:$timelineBefore, itemTypes:[ISSUE_COMMENT,PULL_REQUEST_REVIEW,PULL_REQUEST_COMMIT,HEAD_REF_FORCE_PUSHED_EVENT,REVIEW_REQUESTED_EVENT,REVIEW_REQUEST_REMOVED_EVENT]) @include(if:$readTimeline) {
-        pageInfo { hasPreviousPage startCursor }
-        nodes {
-          __typename
-          ... on IssueComment { id }
-          ... on PullRequestReview { id }
-          ... on PullRequestCommit { commit { oid } }
-          ... on HeadRefForcePushedEvent { afterCommit { oid } }
-          ... on ReviewRequestedEvent { requestedReviewer { __typename ... on Bot { login } } }
-          ... on ReviewRequestRemovedEvent { requestedReviewer { __typename ... on Bot { login } } }
-        }
-      }
-      reviewThreads(first:50, after:$threadsAfter) @include(if:$readThreads) {
-        pageInfo { hasNextPage endCursor }
-        nodes {
-          id isResolved
-          comments(first:1) { nodes { id author { __typename login } createdAt body originalCommit { oid } pullRequestReview { id } } }
-          replies: comments(last:20) { nodes { author { __typename login } pullRequestReview { commit { oid } } } }
-        }
-      }
-    }
-  }
-}`
 
 // gh pr view 는 봇 login 에서 [bot] 을 빼고 계정 종류도 내보내지 않는다.
 // GraphQL 에서 계정 종류와 줄 댓글의 해결 여부를 읽고, 모든 페이지를 다 읽어야 판정한다.
@@ -70,71 +23,10 @@ export function loadTrustedBotReviews(repo: string, target: ReviewTarget, head: 
 
 // 셋째 인자(반영하지 않기로 한 지적을 읽을지)는 옛 호출을 위해 남긴다. 줄 댓글의 부모 리뷰는 해결한 P2 판정에도 쓰여 늘 읽는다
 export function loadBotReviewSnapshot(repo: string, target: ReviewTarget, head: string, _readDeclined = false, timeoutMs?: number): BotReviewSnapshot {
-  const [owner, name] = target.slug.split('/')
-  const args = ['api', 'graphql', '--hostname', target.host, '-f', `query=${QUERY}`,
-    '-f', `owner=${owner}`, '-f', `repo=${name}`, '-F', `number=${target.number}`]
-  const rows: Record<Connection, unknown[]> = { comments: [], reviews: [], reviewThreads: [], timelineItems: [] }
-  const cursors = new Map<Connection, string | null>(CONNECTIONS.map((key) => [key, null]))
-  let ready = true
-  let commits: string[] | undefined
-  let reactions: BotReviewData['reactions']
-  let author: Actor | undefined
-  let branch: string | undefined
-  let files: PrFiles | undefined
-  while (cursors.size > 0) {
-    const pageArgs = [...args,
-      '-F', `readComments=${cursors.has('comments')}`, '-F', `readReviews=${cursors.has('reviews')}`,
-      '-F', `readThreads=${cursors.has('reviewThreads')}`, '-F', `readTimeline=${cursors.has('timelineItems')}`]
-    for (const [key, field] of [['comments', 'commentsAfter'], ['reviews', 'reviewsAfter'], ['reviewThreads', 'threadsAfter'], ['timelineItems', 'timelineBefore']] as const) {
-      const cursor = cursors.get(key)
-      if (cursor) pageArgs.push('-f', `${field}=${cursor}`)
-    }
-    const got = ghJson<{ data?: { repository?: { pullRequest?: Record<string, unknown> } } }>(pageArgs, { cwd: repo, cache: false, ...(timeoutMs === undefined ? {} : { timeoutMs }) })
-    const pr = got.ok ? got.data?.data?.repository?.pullRequest : undefined
-    if (!pr) return { ok: false, wait: REVIEW_LOOKUP_FAILURE }
-    if (pr.headRefOid !== head) return { ok: false, wait: '믿는 리뷰 봇의 결과를 조회하는 동안 PR HEAD 가 바뀌었다' }
-    if (commits === undefined && isObject(pr.commits) && Array.isArray(pr.commits.nodes)) {
-      commits = pr.commits.nodes.flatMap((node) => (isObject(node) && isObject(node.commit) && typeof node.commit.oid === 'string' ? [node.commit.oid.toLowerCase()] : []))
-    }
-    if (reactions === undefined && Array.isArray(pr.reactionGroups)) {
-      reactions = pr.reactionGroups.flatMap((group) => {
-        if (!isObject(group) || typeof group.content !== 'string' || !isObject(group.reactors) || !Array.isArray(group.reactors.nodes)) return []
-        const content = group.content
-        return group.reactors.nodes.flatMap((node) => isObject(node) && typeof node.__typename === 'string' && typeof node.login === 'string'
-          ? [{ content, reactor: { __typename: node.__typename, login: node.login } }] : [])
-      })
-    }
-    if (branch === undefined && typeof pr.headRefName === 'string') branch = pr.headRefName
-    if (files === undefined && isObject(pr.files) && typeof pr.files.totalCount === 'number' && Array.isArray(pr.files.nodes)) {
-      files = { total: pr.files.totalCount, paths: pr.files.nodes.flatMap((node) => (isObject(node) && typeof node.path === 'string' ? [node.path] : [])) }
-    }
-    if (author === undefined && isObject(pr.author) && typeof pr.author.__typename === 'string' && typeof pr.author.login === 'string') {
-      author = { __typename: pr.author.__typename, login: pr.author.login }
-    }
-    ready &&= pr.state === 'OPEN' && pr.isDraft === false
-    for (const [key, previous] of cursors) {
-      const page = pr[key]
-      if (!isObject(page) || !Array.isArray(page.nodes) || !page.nodes.every(isObject) || !isObject(page.pageInfo)) {
-        return { ok: false, wait: REVIEW_LOOKUP_FAILURE }
-      }
-      if (key === 'timelineItems') {
-        // 현재 HEAD 가 들어온 뒤의 요청만 필요하다. 타임라인은 최신 페이지부터 읽는다.
-        rows[key].unshift(...page.nodes)
-        const { hasPreviousPage, startCursor } = page.pageInfo
-        if (page.nodes.some((item) => timelineCommit(item as ReviewTimelineItem) === head) || hasPreviousPage === false) cursors.delete(key)
-        else if (hasPreviousPage === true && typeof startCursor === 'string' && startCursor && startCursor !== previous) cursors.set(key, startCursor)
-        else return { ok: false, wait: REVIEW_LOOKUP_FAILURE }
-        continue
-      }
-      const { hasNextPage, endCursor } = page.pageInfo
-      if (hasNextPage === true && typeof endCursor === 'string' && endCursor && endCursor !== previous) cursors.set(key, endCursor)
-      else if (hasNextPage === false) cursors.delete(key)
-      else return { ok: false, wait: REVIEW_LOOKUP_FAILURE }
-      rows[key].push(...page.nodes)
-    }
-  }
-  const once = firstReviewOnly(repo, branch, files)
-  return { ok: true, data: { ...(rows as Omit<BotReviewData, 'commits' | 'reactions'>), ...(author ? { author } : {}), ...(commits ? { commits } : {}), ...(reactions ? { reactions } : {}), ...(once ? { firstReviewOnly: once } : {}) }, ready }
+  const read = github().pulls.reviews({ host: target.host, slug: target.slug }, target.number, head, { cwd: repo, ...(timeoutMs === undefined ? {} : { timeoutMs }) })
+  if (!read.ok) return read
+  const once = firstReviewOnly(repo, read.branch, read.files)
+  return { ok: true, data: { ...read.data, ...(once ? { firstReviewOnly: once } : {}) }, ready: read.ready }
 }
 
 // 버전 봇처럼 사람이 아닌 계정이 연 PR 인가. 이런 PR 에는 작성자가 리뷰 요청을 달지 않는다
@@ -224,12 +116,6 @@ export function botReviewStarted(head: string, data: BotReviewData, bot: Trusted
     // PR 본문의 👀 만으로는 지적을 고친 새 HEAD 에서 리뷰를 시작했는지 알 수 없다.
     // 재리뷰 대기는 설정한 상한으로 본다. 기본값 4를 쓰면 상한을 늘린 뒤에도 남은 👀 가 요청을 건너뛴다.
     (botReviewInProgress(head, data, bot) && !botRereviewAwaited(head, data, [bot], undefined, maxRounds))
-}
-
-function timelineCommit(item: ReviewTimelineItem): string | undefined {
-  if (item.__typename === 'PullRequestCommit') return item.commit?.oid
-  if (item.__typename === 'HeadRefForcePushedEvent') return item.afterCommit?.oid
-  return undefined
 }
 
 // orch 요청 댓글은 HEAD 를 직접 적는다. 일반 댓글과 GitHub 리뷰 요청은 PR 타임라인에서 그 HEAD 가 들어온 뒤에 있어야 한다.
@@ -574,8 +460,8 @@ export function repoWriter(repo: string, target: Pick<ReviewTarget, 'host' | 'sl
   return (login) => {
     const cached = known.get(login)
     if (cached !== undefined) return cached
-    const got = ghJson<{ permission?: unknown }>(['api', '--hostname', target.host, `repos/${target.slug}/collaborators/${login}/permission`], { cwd: repo, cache: false })
-    const allowed = got.ok && typeof got.data.permission === 'string' && CONFIRM_PERMISSIONS.has(got.data.permission)
+    const got = github().repos.permission({ host: target.host, slug: target.slug }, login, { cwd: repo })
+    const allowed = got.ok && got.value !== null && CONFIRM_PERMISSIONS.has(got.value)
     known.set(login, allowed)
     return allowed
   }

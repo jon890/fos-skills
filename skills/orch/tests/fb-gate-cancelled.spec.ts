@@ -1,7 +1,9 @@
 // 새 실행에 밀려 취소된 체크의 판정. 표본은 fos-assistant PR 의 실제 체크 목록(gh pr view --json statusCheckRollup)에서 줄였다.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { actionsIds, ciState, failedNames, hasCancelled, headRuns, requiredCiState, rollupMissesCompletedRun, supersedeCancelled } from '../scripts/core/checks.ts'
+import { actionsIds, ciState, failedNames, hasCancelled, parseHeadRuns, requiredCiState, rollupMissesCompletedRun, supersedeCancelled } from '../scripts/core/checks.ts'
+import type { GhOptions, GhResult } from '../scripts/lib/gh.ts'
+import { ghPort, withGhCall } from '../scripts/lib/github/gh-port.ts'
 import type { HeadRun } from '../scripts/core/checks.ts'
 
 const HEAD = '4e9f4c91'
@@ -164,18 +166,28 @@ test('롤업에 Actions 취소나 실패가 있을 때만 실행 목록을 읽�
 })
 
 test('실행 목록을 읽어 run, workflow, status, conclusion 만 남기고 읽지 못하면 null 이다', () => {
-  const calls: string[][] = []
-  const read = (args: string[]) => {
-    calls.push(args)
-    return { ok: true as const, data: { workflow_runs: [{ id: 2, workflow_id: 9, status: 'queued', name: 'CI' }, { id: 3, workflow_id: 9, status: 'completed', conclusion: 'cancelled' }, { id: 'x' }] } }
-  }
-  assert.deepEqual(headRuns(read, '/repo', 'github.com', 'o/r', HEAD), [
+  const data = { workflow_runs: [{ id: 2, workflow_id: 9, status: 'queued', name: 'CI' }, { id: 3, workflow_id: 9, status: 'completed', conclusion: 'cancelled' }, { id: 'x' }] }
+  assert.deepEqual(parseHeadRuns(data), [
     { id: 2, workflowId: 9, status: 'queued', conclusion: null },
     { id: 3, workflowId: 9, status: 'completed', conclusion: 'cancelled' },
   ])
-  assert.deepEqual(calls[0], ['api', '--hostname', 'github.com', `repos/o/r/actions/runs?head_sha=${HEAD}&per_page=100`])
-  assert.equal(headRuns(() => ({ ok: false, error: 'boom' }), '/repo', 'github.com', 'o/r', HEAD), null)
-  assert.equal(headRuns(() => ({ ok: true, data: {} }), '/repo', 'github.com', 'o/r', HEAD), null)
+  assert.equal(parseHeadRuns({}), null)
+  assert.equal(parseHeadRuns(null), null)
+})
+
+test('gh 구현의 실행 목록 읽기는 HEAD 별 캐시 열쇠와 30초 공유로 actions/runs?head_sha= 를 부르고 읽지 못하면 실패 값이다', () => {
+  const calls: { args: string[]; opts: GhOptions }[] = []
+  const reply = (result: GhResult) => (args: string[], opts: GhOptions) => { calls.push({ args, opts }); return result }
+  const ok = withGhCall(reply({ code: 0, stdout: '{"workflow_runs":[]}', stderr: '', timedOut: false }),
+    () => ghPort.checks.headRuns({ host: 'github.com', slug: 'o/r' }, HEAD, { cwd: '/repo', refresh: true }))
+  assert.deepEqual(ok, { ok: true, value: { workflow_runs: [] } })
+  assert.deepEqual(calls[0].args, ['api', '--hostname', 'github.com', `repos/o/r/actions/runs?head_sha=${HEAD}&per_page=100`])
+  assert.equal(calls[0].opts.cacheKey, JSON.stringify(['head-runs', 'github.com', 'o/r', HEAD]))
+  assert.equal(calls[0].opts.refresh, true)
+  assert.equal(typeof calls[0].opts.ttlSeconds === 'function' && calls[0].opts.ttlSeconds({ code: 0, stdout: '', stderr: '', timedOut: false }), 30)
+  const failed = withGhCall(reply({ code: 1, stdout: '', stderr: 'boom', timedOut: false }),
+    () => ghPort.checks.headRuns({ host: 'github.com', slug: 'o/r' }, HEAD, { cwd: '/repo' }))
+  assert.equal(failed.ok, false)
 })
 
 test('실패 줄은 허용하지 않은 실패 체크의 이름과 결론을 붙인다', () => {

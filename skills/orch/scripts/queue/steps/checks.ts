@@ -1,11 +1,12 @@
 // 필수 CI 체크 조회와 대기.
 
-import { actionsIds, checkName, failedCheck, failedChecksText, failedNames, hasCancelled, headRuns, judgeChecks, rollupMissesCompletedRun, supersedeCancelled } from '../../core/checks.ts'
+import { actionsIds, checkName, failedCheck, failedChecksText, failedNames, hasCancelled, judgeChecks, rollupMissesCompletedRun, supersedeCancelled } from '../../core/checks.ts'
 import { autoMergeConfig } from '../../core/auto-merge.ts'
 import { reviewCheckName } from '../../core/merge-readiness.ts'
 import { loadConfig } from '../../lib/config.ts'
 import { queuePollSeconds } from '../../lib/gh-budget.ts'
-import { gh, ghJson, ruleChecks } from '../../lib/gh.ts'
+import { readHeadRuns, ruleChecks } from '../../lib/gh.ts'
+import { github } from '../../lib/github/port.ts'
 import { readReviewQuota } from '../../lib/merge-readiness.ts'
 import { run } from '../../lib/proc.ts'
 import type { StepContext } from './model.ts'
@@ -69,13 +70,13 @@ export async function queueChecks(stepContext: StepContext, state: StepState, fr
   if (hasCancelled(rows)) {
     const p = state.p
     const slug = `${p.owner}/${p.repo}`
-    let runs = headRuns(ghJson, state.o.repo, p.apiHost, slug, p.ph, fresh)
+    let runs = readHeadRuns(state.o.repo, p.apiHost, slug, p.ph, fresh)
     // 체크 롤업 캐시(최대 300초)가 실행 목록(30초)보다 앞서, 끝난 새 실행의 체크가 아직 없으면 롤업을 한 번 다시 읽는다
     if (runs && !fresh && rollupMissesCompletedRun(rows, runs)) {
       const again = await checkRows(stepContext, state, true)
       if (again) {
         rows = again
-        runs = headRuns(ghJson, state.o.repo, p.apiHost, slug, p.ph, true) ?? runs
+        runs = readHeadRuns(state.o.repo, p.apiHost, slug, p.ph, true) ?? runs
       }
     }
     if (runs) rows = supersedeCancelled(await checkRows(stepContext, state, false, runs) ?? rows, runs)
@@ -160,24 +161,27 @@ function rerunCancelled(state: StepState, checks: Judged | null): boolean {
   const required = state.requiredChecks
   const p = state.p
   const slug = `${p.owner}/${p.repo}`
-  const read = <T>(path: string) => ghJson<T>(['api', '--hostname', p.apiHost, path], { cwd: state.o.repo, cache: false })
+  const ref = { host: p.apiHost, slug }
+  const read = { cwd: state.o.repo, cache: false as const }
   const runs = new Set<number>()
   for (const check of failed) {
     if (check.conclusion !== 'CANCELLED' || (required.length > 0 && !required.includes(check.name))) return false
     const ids = actionsIds(check.url)
     if (!ids || ids.job === null) return false
-    const run = read<RunInfo>(`repos/${slug}/actions/runs/${ids.run}`)
+    const run = github().checks.run(ref, ids.run, read)
     if (!run.ok) return false
-    if (run.data?.status !== 'completed') continue
-    if (run.data.run_attempt !== 1) return false
-    const job = read<JobInfo>(`repos/${slug}/actions/jobs/${ids.job}`)
-    if (!job.ok || !Array.isArray(job.data?.steps) || job.data.steps.length > 0) return false
+    const info = run.value as RunInfo | null
+    if (info?.status !== 'completed') continue
+    if (info.run_attempt !== 1) return false
+    const job = github().checks.job(ref, ids.job, read)
+    const steps = job.ok ? (job.value as JobInfo | null)?.steps : undefined
+    if (!Array.isArray(steps) || steps.length > 0) return false
     runs.add(ids.run)
   }
   for (const id of runs) {
-    const posted = gh(['api', '--hostname', p.apiHost, '-X', 'POST', `repos/${slug}/actions/runs/${id}/rerun-failed-jobs`], { cwd: state.o.repo, cache: false })
-    if (posted.code !== 0) {
-      log(`${p.n} 취소된 실행 ${id} 를 다시 돌리지 못했다: ${chomp(posted.stderr || posted.stdout)}`)
+    const posted = github().checks.rerunFailed(ref, id, { cwd: state.o.repo })
+    if (!posted.ok) {
+      log(`${p.n} 취소된 실행 ${id} 를 다시 돌리지 못했다: ${chomp(posted.failure.stderr || posted.failure.stdout)}`)
       return false
     }
   }
@@ -200,7 +204,7 @@ const STUCK_QUEUE_MINUTES = 5
 function missingCheckStop(state: StepState, none: boolean, reason: string, fallback = ''): CheckStop {
   const p = state.p
   if (!none) return new CheckStop(p.n, reason + fallback)
-  const runs = headRuns(ghJson, state.o.repo, p.apiHost, `${p.owner}/${p.repo}`, p.ph)
+  const runs = readHeadRuns(state.o.repo, p.apiHost, `${p.owner}/${p.repo}`, p.ph)
   const now = Date.now()
   const causes = (runs ?? []).flatMap((run) => {
     if (run.conclusion === 'startup_failure') return [`Actions 실행 ${run.id} 시작 실패(startup_failure)`]

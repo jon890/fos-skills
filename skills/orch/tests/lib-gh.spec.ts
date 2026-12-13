@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { ConfigError } from '../scripts/lib/config.ts'
-import { apiTarget, cancelledOnly, checkSnapshot, ciState, currentUser, gh, ghBin, ghJson, isOwnPr, ownAuthors, requiredNames, ruleChecks, updateBranch } from '../scripts/lib/gh.ts'
+import { apiTarget, cancelledOnly, checkSnapshot, ciState, gh, ghBin, ghJson, isOwnPr, ownAuthors, requiredNames, updateBranch } from '../scripts/lib/gh.ts'
 import { fakeBin } from './fixtures/fake-bin.ts'
 import type { FakeBin } from './fixtures/fake-bin.ts'
 
@@ -56,22 +56,6 @@ describe('gh', () => {
   test('ghJson 은 stdout 을 JSON 으로 읽고 깨진 JSON 은 ok: false 다', () => {
     assert.deepEqual(ghJson(['pr', 'list']), { ok: true, data: [{ number: 7 }] })
     assert.equal(ghJson(['broken']).ok, false)
-  })
-})
-
-describe('currentUser', () => {
-  test('gh api user 의 login 을 낸다', () => {
-    const calls = newCalls(() => assert.equal(currentUser('github.example.com'), 'octo'))
-    assert.deepEqual(calls.map((c) => c.env.GH_HOST), ['github.example.com'])
-  })
-
-  test('gh 가 실패하면 null 이다', () => {
-    fake.setRules([{ code: 1, stderr: 'auth' }])
-    try {
-      assert.equal(currentUser(), null)
-    } finally {
-      fake.setRules(RULES)
-    }
   })
 })
 
@@ -139,26 +123,8 @@ describe('isOwnPr', () => {
   })
 })
 
+// 인자와 응답 해석 사례는 gh-port.spec.ts 에 있다. 여기는 이유 검사만 본다
 describe('updateBranch', () => {
-  test('gh api -X PUT repos/<repo>/pulls/<번호>/update-branch 를 부른다', () => {
-    const calls = newCalls(() => assert.equal(updateBranch('o/r', { number: 7, isDraft: false }, 'merge-turn').code, 0))
-    assert.deepEqual(calls.map((c) => c.argv), [['api', '-X', 'PUT', 'repos/o/r/pulls/7/update-branch']])
-  })
-
-  test('host 와 expectedHead 를 주면 --hostname 을 앞에, expected_head_sha 를 끝에 붙인다', () => {
-    const calls = newCalls(() => updateBranch('o/r', { number: 7, isDraft: false }, 'merge-turn', { host: 'ghe.example.com', expectedHead: 'abc123' }))
-    assert.deepEqual(calls.map((c) => c.argv), [
-      ['api', '--hostname', 'ghe.example.com', '-X', 'PUT', 'repos/o/r/pulls/7/update-branch', '-f', 'expected_head_sha=abc123'],
-    ])
-  })
-
-  test('host 만 주면 expected_head_sha 가 없고, expectedHead 만 주면 --hostname 이 없다', () => {
-    const hostOnly = newCalls(() => updateBranch('o/r', { number: 7, isDraft: false }, 'merge-turn', { host: 'ghe.example.com' }))
-    assert.deepEqual(hostOnly.map((c) => c.argv), [['api', '--hostname', 'ghe.example.com', '-X', 'PUT', 'repos/o/r/pulls/7/update-branch']])
-    const headOnly = newCalls(() => updateBranch('o/r', { number: 7, isDraft: false }, 'merge-turn', { expectedHead: 'abc123' }))
-    assert.deepEqual(headOnly.map((c) => c.argv), [['api', '-X', 'PUT', 'repos/o/r/pulls/7/update-branch', '-f', 'expected_head_sha=abc123']])
-  })
-
   test('draft 인 PR 은 behind-draft 로 부를 수 있다', () => {
     const calls = newCalls(() => updateBranch('o/r', { number: 8, isDraft: true }, 'behind-draft'))
     assert.deepEqual(calls.map((c) => c.argv), [['api', '-X', 'PUT', 'repos/o/r/pulls/8/update-branch']])
@@ -408,21 +374,6 @@ describe('requiredNames', () => {
         calls.map((c) => c.argv.slice(0, 4)),
         [['api', '--hostname', 'ghe.example.com', 'repos/o/r/rules/branches/main']],
       )
-    } finally {
-      fake.setRules(RULES)
-    }
-  })
-})
-
-describe('ruleChecks', () => {
-  test('플랜 제한(HTTP 403 과 Upgrade to GitHub Pro)은 빈 목록이고 그 밖의 실패는 ok: false 다', () => {
-    fake.setRules([{ args: ['repos/o/r/rules/branches/main'], code: 1, stderr: 'Upgrade to GitHub Pro or make this repository public (HTTP 403)\n' }])
-    try {
-      assert.deepEqual(ruleChecks('github.com', 'o/r', 'main'), { ok: true, names: [] })
-      fake.setRules([{ args: ['repos/o/r/rules/branches/main'], code: 1, stderr: 'HTTP 404: Not Found\n' }])
-      const got = ruleChecks('github.com', 'o/r', 'main')
-      assert.equal(got.ok, false)
-      assert.match(got.ok ? '' : got.error, /HTTP 404/)
     } finally {
       fake.setRules(RULES)
     }

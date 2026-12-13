@@ -1,0 +1,2 @@
+- 머지 전 검사가 GitHub 에서 읽는 사실을 GitHub 포트(lib/github/port.ts) 한 곳으로 모은다. gh 인자, 캐시, 출력과 종료 코드는 옮기기 전과 같다.
+- 테스트가 gh 명령줄 대신 GitHub 상태를 꾸밀 수 있게 메모리 모델(lib/github/memory.ts)과 공개 저장소 녹화로 맞춘 계약 테스트를 더한다.

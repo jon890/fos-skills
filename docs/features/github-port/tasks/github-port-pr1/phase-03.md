@@ -33,7 +33,7 @@
 | `queue/steps/pr.ts` `field`, `checkRows` | `pr view N --json F --jq Q`, `checkSnapshot` | `pulls.view` + `renderShape`, `checks.rollup` |
 | `queue/steps/checks.ts` | `ruleChecks`, `headRuns`, runs, jobs, rerun POST | `repos.requiredChecks`, `checks.*` |
 | `queue/steps/migrations.ts` | `pr view N --json files,state --jq .` | `pulls.view` |
-| `queue/gate.ts` | `rateLimitReset` | `checks.rateLimitReset` |
+| `queue/gate.ts` | `rateLimitReset` | `checks.rateLimitReset`(lib/gh.ts 의 `rateLimitReset` 이 부르므로 gate.ts 는 그대로) |
 
 - 호출마다 옵션(cwd 유무, `cache: false`, 공유 캐시, `cacheKey`, `refresh`, `ttlSeconds`, `timeoutMs`)이 다르다. 옮기기 전 값은 phase 1 고정 입력 기록의 `ghCalls` 가 원본이고, 옮긴 뒤 기록이 바뀌지 않아야 한다. 기록이 지나지 않는 호출은 `gh-port.spec.ts` 가 `withGhCall` 로 옛 호출부의 `(args, opts)` 를 그대로 단언한다.
 - `queue/steps/pr.ts` 의 `api()` 는 `queue/steps/update.ts`(PR2)만 쓴다. 그 파일로 옮겨 `pr.ts` 에서 gh import 를 없앤다.
@@ -86,10 +86,7 @@ node scripts/run-tests.ts --tsc-only
 | `skills/orch/scripts/lib/review-bot.ts` | 수정 |
 | `skills/orch/scripts/lib/review-runs.ts` | 수정 |
 | `skills/orch/scripts/lib/pr-files.ts` | 수정 |
-| `skills/orch/scripts/lib/github/port.ts` | 수정 |
-| `skills/orch/scripts/lib/github/gh-port.ts` | 수정 |
-| `skills/orch/scripts/lib/github/memory.ts` | 수정 |
-| `skills/orch/scripts/queue/gate.ts` | 수정 |
+| `skills/orch/scripts/lib/github/review-pages.ts` | 수정 (BotReviewData 를 ReviewNodes 로 나눠 review-once.ts 와의 순환을 끊음) |
 | `skills/orch/scripts/queue/steps/pr.ts` | 수정 |
 | `skills/orch/scripts/queue/steps/checks.ts` | 수정 |
 | `skills/orch/scripts/queue/steps/migrations.ts` | 수정 |
