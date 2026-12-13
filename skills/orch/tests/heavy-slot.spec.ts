@@ -342,7 +342,7 @@ describe('설정', () => {
     config(tmp, { light: ['('] })
     const r = await slot(['--', 'true'], { env: slotEnv() })
     assert.equal(r.code, 2, r.stderr)
-    assert.match(r.stderr, /^heavy-slot: heavy\.light 의 정규식이 틀렸다: \(: /m)
+    assert.match(r.stderr, /^heavy-slot: 설정 파일의 heavy\.light\[0\] 는 정규식으로 읽혀야 한다\(.+\): "\("$/m)
     assert.deepEqual(entries(), [])
   })
 

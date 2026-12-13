@@ -52,8 +52,7 @@ import type { ChildProcess } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve } from 'node:path'
-import { loadConfig, section } from '../lib/config.ts'
-import { HEAVY_KEYS, REMOTE_KEYS } from '../core/config.ts'
+import { loadConfig } from '../lib/config.ts'
 import { compileHeavy } from '../core/heavy.ts'
 import { remoteSettings } from '../core/remote.ts'
 import type { Remote } from '../core/remote.ts'
@@ -87,10 +86,10 @@ export const shq = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`
 // 저장소 설정의 remote 절. ORCH_DIR 를 보지 않는 기본 orch 루트의 config.json 에서 읽는다(스펙 REQ16).
 // 없으면 null, 틀리면 ConfigError 다
 // localOnly 는 같은 파일의 heavy.local_only 다. 보내기 직전 확인도 같은 파일에서 함께 다시 읽는다
-export function loadRemote(repo: string, badRegex?: (message: string) => Error): { remote: Remote | null; localOnly: RegExp[] } {
+export function loadRemote(repo: string): { remote: Remote | null; localOnly: RegExp[] } {
   const config = loadConfig(repo, { file: pathOf('config', repo, '') })
-  const remote = remoteSettings(section(config, 'remote', REMOTE_KEYS), badRegex)
-  const localOnly = compileHeavy(section(config, 'heavy', HEAVY_KEYS), badRegex).local_only
+  const remote = remoteSettings(config.remote)
+  const localOnly = compileHeavy(config.heavy).local_only
   return { remote, localOnly }
 }
 

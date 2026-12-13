@@ -47,7 +47,9 @@
 //   - sweepArgs        queue.sweep_args 의 --run 을 큐의 Run 으로 맞춘다. merge-with-finish 는 설정의 --run 과 --run 옵션이 다르면 사용법 오류다
 
 import { isObject } from './json.ts'
-import { ConfigError, MIGRATIONS_KEYS, QUEUE_KEYS, section } from './config.ts'
+import { ConfigError, QUEUE_KEYS, section } from './config.ts'
+import { DEFAULT_BLOCKED_AFTER_SEC } from './config-keys.ts'
+import { readKeys } from './config-zone.ts'
 import { detailText } from './board.ts'
 import { LINE_BREAK } from './text.ts'
 import type { Config } from './config.ts'
@@ -73,7 +75,8 @@ export type AutoMergeConfig = {
 }
 
 // migrations.blocked_after_sec, queue.auto_merge 가 없을 때의 값. 설정 검사표(core/config-schema.ts)가 같은 상수로 기본값을 보여 준다
-export const DEFAULT_BLOCKED_AFTER_SEC = 3600
+// 키 정의 표(config-keys.ts 의 MIGRATIONS)의 기본값을 다시 내보낸다
+export { DEFAULT_BLOCKED_AFTER_SEC }
 export const DEFAULT_AUTO_MERGE = false
 export const REVIEW_CONFIG_KEYS: readonly string[] = ['trusted_bots', 'request_after_sec', 'gate_request_after_sec', 'review_checks', 'review_workflows', 'max_rounds', 'on_cap']
 export const REVIEW_CAP_HANDLINGS: readonly ReviewCapHandling[] = ['human', 'coordinator']
@@ -84,33 +87,6 @@ export const DEFAULT_REVIEW_REQUEST_AFTER_SEC = 180
 export const DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC = 600
 // 믿는 봇 영수증이 가리키는 서로 다른 커밋 수의 상한. 첫 리뷰를 포함한다
 export const DEFAULT_REVIEW_MAX_ROUNDS = 2
-
-// 값이 모두 비지 않은 문자열인 객체. 아니면 ConfigError
-function stringMap(value: unknown, name: string): Record<string, string> {
-  if (!isObject(value)) throw new ConfigError(`설정 파일의 ${name} 는 객체여야 한다`)
-  for (const [key, item] of Object.entries(value)) {
-    if (typeof item !== 'string' || !item) throw new ConfigError(`설정 파일의 ${name}.${key} 는 비지 않은 문자열이어야 한다`)
-  }
-  return { ...(value as Record<string, string>) }
-}
-
-function trimmedDir(value: string, name: string): string {
-  const trimmed = value.replace(/\/+$/, '')
-  if (!trimmed) throw new ConfigError(`설정 파일의 ${name} 는 저장소 루트 기준 폴더여야 한다: ${JSON.stringify(value)}`)
-  return trimmed
-}
-
-function watchMap(value: unknown): Record<string, string[]> {
-  if (!isObject(value)) throw new ConfigError('설정 파일의 migrations.watch 는 객체여야 한다')
-  const watch: Record<string, string[]> = {}
-  for (const [module, dirs] of Object.entries(value)) {
-    if (!Array.isArray(dirs) || dirs.some((dir) => typeof dir !== 'string' || !dir)) {
-      throw new ConfigError(`설정 파일의 migrations.watch.${module} 는 비지 않은 문자열 목록이어야 한다`)
-    }
-    watch[module] = dirs.map((dir) => trimmedDir(dir, `migrations.watch.${module}`))
-  }
-  return watch
-}
 
 function trustedReviewBots(value: unknown): TrustedReviewBot[] {
   const key = 'queue.auto_review.trusted_bots'
@@ -227,29 +203,17 @@ function reviewRule(value: unknown): { review: ReviewConfig | null; ignored: str
 
 export function autoMergeConfig(config: Config): AutoMergeConfig {
   const queue = section<Record<string, unknown>>(config, 'queue', QUEUE_KEYS)
-  const migrations = section<Record<string, unknown>>(config, 'migrations', MIGRATIONS_KEYS)
+  // migrations 절의 모르는 키를 queue 값보다 먼저 본다. 값의 꼴은 키 정의 표(config-keys.ts 의 MIGRATIONS)가 판정한다
+  readKeys(config, 'migrations', [])
 
   const enabled = queue.auto_merge ?? DEFAULT_AUTO_MERGE
   if (typeof enabled !== 'boolean') throw new ConfigError('설정 파일의 queue.auto_merge 는 true 나 false 여야 한다')
 
   const { review, ignored: ignoredReviewKeys } = queue.auto_review === undefined ? { review: null, ignored: [] } : reviewRule(queue.auto_review)
 
-  const dirs: Record<string, string> = {}
-  if (migrations.dirs !== undefined) {
-    for (const [module, dir] of Object.entries(stringMap(migrations.dirs, 'migrations.dirs'))) {
-      dirs[module] = trimmedDir(dir, `migrations.dirs.${module}`)
-    }
-  }
-  const watch = migrations.watch === undefined ? {} : watchMap(migrations.watch)
+  const { dirs, watch, before, blocked_after_sec: blockedAfterSec } = readKeys(config, 'migrations', ['dirs', 'watch', 'before', 'blocked_after_sec'])
 
-  const before = migrations.before === undefined ? null : stringMap(migrations.before, 'migrations.before')
-
-  const blockedAfterSec = migrations.blocked_after_sec ?? DEFAULT_BLOCKED_AFTER_SEC
-  if (typeof blockedAfterSec !== 'number' || !Number.isFinite(blockedAfterSec) || blockedAfterSec <= 0) {
-    throw new ConfigError('설정 파일의 migrations.blocked_after_sec 는 양수여야 한다')
-  }
-
-  return { enabled, review, ignoredReviewKeys, dirs, watch, before, blockedAfterSec }
+  return { enabled, review, ignoredReviewKeys, dirs: dirs ?? {}, watch, before: before ?? null, blockedAfterSec }
 }
 
 // 줄 머리의 `머지 보류: 이유`. 목록 기호(-, *)와 굵은 글씨(**머지 보류:**, **머지 보류**:)를 모두 받는다.

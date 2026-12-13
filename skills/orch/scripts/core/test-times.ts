@@ -18,7 +18,10 @@
 //
 // core 경계: core 안의 상대 모듈만 import 한다(skills/orch/tests/core-boundary.spec.ts).
 
-import { ConfigError, section, TEST_TIMES_KEYS } from './config.ts'
+import { DEFAULT_TEST_TIMES as TABLE_DEFAULT } from './config-keys.ts'
+import type { TimesFormat } from './config-keys.ts'
+import { TEST_TIMES_KEYS } from './config.ts'
+import { configError, readKeys } from './config-zone.ts'
 import type { Config } from './config.ts'
 import { isObject } from './json.ts'
 
@@ -30,7 +33,7 @@ export const TOP_LIMIT = 10
 
 export { TEST_TIMES_KEYS }
 
-export type TimesFormat = 'run-tests' | 'junit'
+export type { TimesFormat }
 
 export type TestTimesSettings = {
   workflow: string | null
@@ -44,17 +47,8 @@ export type TestTimesSettings = {
   minSamples: number
 }
 
-export const DEFAULT_TEST_TIMES: TestTimesSettings = {
-  workflow: null,
-  branch: null,
-  artifact: 'test-times-*',
-  format: 'run-tests',
-  fileSec: 120,
-  totalSec: 900,
-  slowdownPct: 30,
-  samples: 5,
-  minSamples: 3,
-}
+// 키 정의 표(config-keys.ts 의 TEST_TIMES)의 기본값을 다시 내보낸다
+export const DEFAULT_TEST_TIMES: TestTimesSettings = TABLE_DEFAULT
 
 export type Machine = { open: boolean; reason: string | null; cpuIdlePct: number; memFreePct: number } | null
 
@@ -285,37 +279,20 @@ export function weeklyText(top: TopFile[], records: TimesRecord[]): string {
   return lines.join('\n')
 }
 
-// 설정의 test_times 절. 키가 없으면 기본값이고 절이 없으면 workflow 가 null 이라 기록 단계가 꺼진다
+// 설정의 test_times 절. 키가 없으면 기본값이고 절이 없으면 workflow 가 null 이라 기록 단계가 꺼진다.
+// 키마다의 꼴은 키 정의 표(config-keys.ts 의 TEST_TIMES)가 판정한다. 빈 문자열과 null 인 글자 키는 생략과 같다
 export function testTimesSettings(config: Config): TestTimesSettings {
-  const body = section<Record<string, unknown>>(config, 'test_times', TEST_TIMES_KEYS)
-  const text = (key: string): string | null => {
-    const value = body[key]
-    if (value === undefined || value === null || value === '') return null
-    if (typeof value !== 'string') throw new ConfigError(`설정 파일의 test_times.${key} 는 문자열이어야 한다`)
-    return value
-  }
-  const num = (key: string, fallback: number, int: boolean): number => {
-    const value = body[key]
-    if (value === undefined) return fallback
-    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0 || (int && !Number.isInteger(value))) {
-      throw new ConfigError(`설정 파일의 test_times.${key} 는 ${int ? '양의 정수' : '양수'}여야 한다`)
-    }
-    return value
-  }
-  const format = body.format ?? DEFAULT_TEST_TIMES.format
-  if (format !== 'run-tests' && format !== 'junit') throw new ConfigError('설정 파일의 test_times.format 은 run-tests 나 junit 이어야 한다')
-  const samples = num('samples', DEFAULT_TEST_TIMES.samples, true)
-  const minSamples = num('min_samples', DEFAULT_TEST_TIMES.minSamples, true)
-  if (minSamples > samples) throw new ConfigError(`설정 파일의 test_times.min_samples(${minSamples}) 가 samples(${samples}) 보다 클 수 없다`)
+  const read = readKeys(config, 'test_times', ['format', 'samples', 'min_samples', 'workflow', 'branch', 'artifact', 'file_sec', 'total_sec', 'slowdown_pct'])
+  if (read.min_samples > read.samples) throw configError('test_times.min_samples', `samples(${read.samples}) 보다 클 수 없다`, read.min_samples)
   return {
-    workflow: text('workflow'),
-    branch: text('branch'),
-    artifact: text('artifact') ?? DEFAULT_TEST_TIMES.artifact,
-    format,
-    fileSec: num('file_sec', DEFAULT_TEST_TIMES.fileSec, false),
-    totalSec: num('total_sec', DEFAULT_TEST_TIMES.totalSec, false),
-    slowdownPct: num('slowdown_pct', DEFAULT_TEST_TIMES.slowdownPct, false),
-    samples,
-    minSamples,
+    workflow: read.workflow ?? null,
+    branch: read.branch ?? null,
+    artifact: read.artifact,
+    format: read.format,
+    fileSec: read.file_sec,
+    totalSec: read.total_sec,
+    slowdownPct: read.slowdown_pct,
+    samples: read.samples,
+    minSamples: read.min_samples,
   }
 }

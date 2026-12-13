@@ -8,7 +8,7 @@
 // 파일을 읽지 않고 값을 캐시하지 않는다. 다시 읽는 때는 loadConfig 를 부르는 명령이 정한다(스펙 REQ7, DECISION10).
 // 표(config-keys.ts)와 이 파일은 zod 와 검사표(config-schema.ts)를 불러오지 않는다(스펙 REQ3).
 
-import { CONFIG_KEYS } from './config-keys.ts'
+import { atPath, CONFIG_KEYS, valueAt } from './config-keys.ts'
 import type { Form, KeyDef, SectionKeys } from './config-keys.ts'
 import { ConfigError } from './config.ts'
 import type { Config } from './config.ts'
@@ -43,10 +43,7 @@ export function readFrom(table: SectionKeys, name: string, config: Config, keys:
       continue
     }
     const result = formOf(def, reader)(raw)
-    if (!result.ok) {
-      const at = result.at
-      throw configError(at === undefined ? `${name}.${key}` : `${name}.${key}.${at}`, result.reason, at !== undefined && isObject(raw) ? raw[at] : raw)
-    }
+    if (!result.ok) throw configError(atPath(`${name}.${key}`, result.at), result.reason, valueAt(raw, result.at))
     out[key] = def.fill(result.value)
   }
   return out

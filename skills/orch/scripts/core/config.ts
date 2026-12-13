@@ -1,4 +1,4 @@
-import { DISTRIBUTE, FEEDBACK, HOOKS, ISSUES, KNOWLEDGE, PIPELINE, PLUGIN, REVIEW, ROUTING, WORKER } from './config-keys.ts'
+import { ADR, CONTRACTS, DISTRIBUTE, DOCKER, FEEDBACK, HEAVY, HOOKS, ISSUES, KNOWLEDGE, MIGRATIONS, PIPELINE, PLUGIN, REMOTE, REVIEW, ROUTING, TEST_TIMES, WORKER } from './config-keys.ts'
 import { isObject } from './json.ts'
 
 export type Section = 'finish' | 'cleanup' | 'queue' | 'hooks' | 'pipeline' | 'plugin' | 'heavy' | 'migrations' | 'adr' | 'contracts' | 'board' | 'review' | 'docker' | 'routing' | 'worker' | 'feedback' | 'test_times' | 'remote' | 'issues' | 'distribute' | 'knowledge'
@@ -58,20 +58,25 @@ export const PIPELINE_KEYS: readonly string[] = Object.keys(PIPELINE)
 export const PLUGIN_KEYS: readonly string[] = Object.keys(PLUGIN)
 
 // heavy 절의 아는 키. docs/data-schema.md 「config.json 에 더하는 절」 표의 heavy 행이다.
-export const HEAVY_KEYS: readonly string[] = ['exclusive', 'normal', 'light', 'wait_idle', 'slots', 'weights', 'local_only']
+// 키 정의 표(core/config-keys.ts)에서 만든다. 키를 더할 때는 그 표를 고친다
+export const HEAVY_KEYS: readonly string[] = Object.keys(HEAVY)
 
 // remote 절의 아는 키. docs/data-schema.md 「config.json 에 더하는 절」 표의 remote 행이다. 값의 판정은 core/remote.ts 의 remoteSettings 가 소유한다.
 // 무거운 검사를 저장소의 원격 호스트로 보낸다(slot/heavy-slot.ts, slot/remote-run.ts, docs/features/machine-load/spec.md REQ11)
-export const REMOTE_KEYS: readonly string[] = ['host', 'commands', 'when', 'slots', 'node', 'secrets', 'jdk', 'browsers']
+// 키 정의 표(core/config-keys.ts)에서 만든다. 키를 더할 때는 그 표를 고친다
+export const REMOTE_KEYS: readonly string[] = Object.keys(REMOTE)
 
 // migrations 절의 아는 키. docs/data-schema.md 「config.json 에 더하는 절」 표의 migrations 행이다. 상주 루프의 자동 머지(lib/auto-merge.ts)가 읽는다.
-export const MIGRATIONS_KEYS: readonly string[] = ['dirs', 'watch', 'before', 'blocked_after_sec']
+// 키 정의 표(core/config-keys.ts)에서 만든다. 키를 더할 때는 그 표를 고친다
+export const MIGRATIONS_KEYS: readonly string[] = Object.keys(MIGRATIONS)
 
 // adr 절의 아는 키. docs/data-schema.md 「config.json 에 더하는 절」 표의 adr 행이다. reserve-migration.ts --kind adr 와 spec-lint 가 읽고, 자동 머지는 읽지 않는다.
-export const ADR_KEYS: readonly string[] = ['dirs']
+// 키 정의 표(core/config-keys.ts)에서 만든다. 키를 더할 때는 그 표를 고친다
+export const ADR_KEYS: readonly string[] = Object.keys(ADR)
 
 // contracts 절의 아는 키. docs/data-schema.md 「config.json 에 더하는 절」 표의 contracts 행이다. lib/contract-merge.ts 가 읽는다.
-export const CONTRACTS_KEYS: readonly string[] = ['merge_command', 'paths']
+// 키 정의 표(core/config-keys.ts)에서 만든다. 키를 더할 때는 그 표를 고친다
+export const CONTRACTS_KEYS: readonly string[] = Object.keys(CONTRACTS)
 
 // task 는 core/task-adapters.ts 의 taskAdapterOf 가 판정한다.
 // board 절의 아는 키. docs/data-schema.md 「config.json 에 더하는 절」 표의 board 행이다. 값의 판정은 lib/milestones.ts 의 boardSettings 가 소유한다.
@@ -90,7 +95,8 @@ export const ROUTING_KEYS: readonly string[] = Object.keys(ROUTING)
 export const FEEDBACK_KEYS: readonly string[] = Object.keys(FEEDBACK)
 
 // test_times 절의 아는 키. docs/data-schema.md 「config.json 에 더하는 절」 표의 test_times 행이다. 값의 판정은 core/test-times.ts 의 testTimesSettings 가 소유한다
-export const TEST_TIMES_KEYS: readonly string[] = ['workflow', 'branch', 'artifact', 'format', 'file_sec', 'total_sec', 'slowdown_pct', 'samples', 'min_samples']
+// 키 정의 표(core/config-keys.ts)에서 만든다. 키를 더할 때는 그 표를 고친다
+export const TEST_TIMES_KEYS: readonly string[] = Object.keys(TEST_TIMES)
 
 export function isFeedbackReviewer(value: unknown): value is string {
   return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(value)
@@ -118,7 +124,8 @@ export const KNOWLEDGE_KEYS: readonly string[] = Object.keys(KNOWLEDGE)
 export const WORKER_KEYS: readonly string[] = Object.keys(WORKER)
 
 // docker 절의 아는 키. 값의 판정은 core/docker.ts 의 dockerRules 가 소유한다.
-export const DOCKER_KEYS: readonly string[] = ['containers', 'images']
+// 키 정의 표(core/config-keys.ts)에서 만든다. 키를 더할 때는 그 표를 고친다
+export const DOCKER_KEYS: readonly string[] = Object.keys(DOCKER)
 
 // 폐기된 이벤트의 시간 제한은 설정 파일에서 읽지 않고 doctor 에서 알린다.
 export const RETIRED_DRAFT_CI_EVENTS: readonly string[] = ['before-ready', 'pr-ready']

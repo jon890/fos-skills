@@ -31,12 +31,10 @@ test('adrDirs: 끝의 슬래시를 떼고 빈 값은 ConfigError', () => {
   assert.throws(() => adrDirs({ adr: { dirs: { core: '' } } }), ConfigError)
 })
 
-test('compileHeavy: 정규식 목록을 만들고 badRegex 를 넘기면 그 오류를 던진다', () => {
+test('compileHeavy: 정규식 목록을 만들고 틀린 꼴과 틀린 정규식은 ConfigError', () => {
   assert.ok(compileHeavy({ light: ['^ls'] }).light[0].test('ls -la'))
   assert.throws(() => compileHeavy({ light: 'x' }), ConfigError)
-  assert.throws(() => compileHeavy({ normal: ['('] }), ConfigError)
-  class Mine extends Error {}
-  assert.throws(() => compileHeavy({ normal: ['('] }, (message) => new Mine(message)), Mine)
+  assert.throws(() => compileHeavy({ normal: ['('] }), /^Error: 설정 파일의 heavy\.normal\[0\] 는 정규식으로 읽혀야 한다\(.+\): "\("$/)
 })
 
 test('stallTicks: 기본값, 부분 값, 틀린 값', () => {
