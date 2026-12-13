@@ -26,7 +26,7 @@
 //   NIGHT-ADDED <날짜> <절> <경로>
 //   NIGHT-OK <날짜>                         check 가 읽은 기록
 //   NIGHT-BROKEN <경로> <이유>              꼴이 깨졌거나 읽지 못한 기록. 옮기지 않는다
-//   NIGHT-REPORT <미리보기 경로>            다음 줄부터 두 칸 들여 쓴 요약 본문. 코디네이터가 채팅에서 요약해 보고한다
+//   NIGHT-REPORT <미리보기 경로>            코디네이터가 보고서를 연다. 다음 줄부터 두 칸 들여 쓴 요약 본문도 낸다
 //   NIGHT-REPORTED <날짜>                   요약을 이미 보낸 기록
 //   NIGHT-ASK <카드 id> <글>                새로 올린 질문 카드. 코디네이터가 결정 블록으로 묻는다
 //   NIGHT-ASKED <카드 id>                   이미 올린 질문 카드
@@ -36,8 +36,10 @@
 //   KNOWLEDGE-*                             지식 묶음 단계의 줄. 뜻은 knowledge/knowledge-candidates.ts 와 references/knowledge-candidates.md
 // 종료 코드: 0 성공, 1 거절(깨진 기록에 add, check 가 깨진 기록을 찾음, 사람 없는 인스턴스의 add, Run 없음, 메인 아님), 2 사용법 오류.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { applyAdd, type AddInput } from '../core/approvals.ts'
 import { type BundleDeps, bundleStep } from '../lib/knowledge.ts'
@@ -60,6 +62,9 @@ const USAGE = [
 export const UNATTENDED_NOTICE = 'NIGHT-UNATTENDED 사람 없는 인스턴스는 밤사이 기록을 쓰지 않는다. 물을 것은 orch relay ask 로 맥에 전한다'
 const SUMMARY_THEN = '읽음 표시만 한다'
 const ASK_THEN = '고른 답으로 미뤄 둔 일을 이어 간다'
+
+const REPORT_DIR = new URL('../../../report/', import.meta.url)
+const TITLE = '밤사이 기록 요약'
 
 const OPTIONS = {
   ...MAIN_GUARD_OPTIONS,
@@ -130,7 +135,7 @@ function writePreview(file: string, body: string): void {
   if (!existsSync(file)) writeAtomic(file, body)
 }
 
-function addCard(repo: string, id: string, title: string, preview: string, run: string, then: string): void {
+function addCard(repo: string, id: string, title: string, preview: string, run: string, then: string): string {
   const sha = previewSha(preview)
   if (!sha) throw new Error(`미리보기 파일을 읽지 못했다: ${preview}`)
   const input: AddInput = {
@@ -139,6 +144,82 @@ function addCard(repo: string, id: string, title: string, preview: string, run: 
   }
   const added = updateApprovals(repo, (file, now) => { const result = applyAdd(file, input, now); return { file: result.file, result } }, { recoverBroken: true })
   if ('error' in added) throw new Error(`카드를 올리지 못했다: ${id}`)
+  return added.entry.preview?.path ?? preview
+}
+
+function escapeText(text: string): string {
+  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+}
+
+function renderSummaryReport(records: NightRecord[]): string {
+  const template = readFileSync(new URL('assets/template.html', REPORT_DIR), 'utf8')
+  const head = template.match(/^[\s\S]*?<\/head>/)?.[0]
+  const script = template.replace(/<!--[\s\S]*?-->/g, '').match(/<script>[\s\S]*?<\/script>/)?.[0]
+  if (!head?.includes('<title>') || !script) throw new Error('보고서 틀의 머리나 스크립트를 찾지 못했다')
+
+  const handled = records.flatMap((record) => record.handled)
+  const merges = handled.filter(({ text }) => /머지\s*(?:완료|했다|됐다|됨)/u.test(text)).length
+  const blockers = handled.filter(({ text }) => /막힘/u.test(text)).length
+  const asks = records.reduce((count, record) => count + record.ask.length, 0)
+  const details = records.map((record) => {
+    const sections = SECTION_ORDER.map((section) => {
+      const items = record[section].map((item) => `<li>${escapeText(itemLine(item))}</li>`).join('\n')
+      return `<h4>${SECTIONS[section]}</h4>\n${items ? `<ul>\n${items}\n</ul>` : '<p>없음</p>'}`
+    })
+    return `<details><summary>${record.date}</summary><div class="body">\n${sections.join('\n')}\n</div></details>`
+  })
+  return `${head.replace(/<title>[^<]*<\/title>/, `<title>${TITLE}</title>`)}
+<body>
+<main>
+<header class="top">
+  <h1>${TITLE}</h1>
+  <p class="lead">머지 완료 기록 ${merges}건, 막힘 기록 ${blockers}건, 아침에 물을 것 ${asks}건</p>
+  <p class="note">머지와 막힘은 처리 기록의 글을 기준으로 센다. 질문은 보드에서 각각 확인할 수 있다.</p>
+</header>
+<section id="detail">
+  <h2>날짜별 기록</h2>
+  ${details.join('\n')}
+</section>
+<footer>원본은 밤사이 기록이다.</footer>
+</main>
+${script}
+</body>
+</html>
+`
+}
+
+function writeSummaryReport(file: string, records: NightRecord[]): void {
+  const body = renderSummaryReport(records)
+  mkdirSync(dirname(file), { recursive: true })
+  const temp = mkdtempSync(join(dirname(file), '.report-'))
+  try {
+    const draft = join(temp, basename(file))
+    writeFileSync(draft, body)
+    const checker = fileURLToPath(new URL('scripts/check-report.ts', REPORT_DIR))
+    const result = spawnSync(process.execPath, [checker, draft], { encoding: 'utf8', timeout: 5000 })
+    if (result.error) throw result.error
+    if (result.status !== 0) {
+      const finding = result.stdout.trim().split('\n')[0]?.replace(`${draft}:`, '').trim()
+      throw new Error(finding || '보고서 구조 검사기를 실행하지 못했다')
+    }
+    renameSync(draft, file)
+  } finally {
+    rmSync(temp, { recursive: true, force: true })
+  }
+}
+
+function summaryPreview(base: string, records: NightRecord[], body: string): { path: string; then: string } {
+  const html = `${base}.html`
+  try {
+    if (!existsSync(html)) writeSummaryReport(html, records)
+    if (!previewSha(html)) throw new Error('HTML 미리보기를 읽지 못했다')
+    return { path: html, then: SUMMARY_THEN }
+  } catch (error) {
+    const reason = `HTML 보고서를 만들지 못했다 (${String((error as Error).message).replace(/\s+/g, ' ')}).`
+    const path = `${base}.md`
+    writePreview(path, body.replace('\n\n', `\n\n${reason}\n\n`))
+    return { path, then: `${SUMMARY_THEN}. ${reason}` }
+  }
 }
 
 export function morning(repo: string, opts: MorningOptions): number {
@@ -191,14 +272,14 @@ function nightStep(repo: string, opts: MorningOptions, now: Date, out: (line: st
       }
       const records = batch.dates.map((d) => byDate.get(d)!)
       const body = summaryBody(records)
-      const preview = join(previews, `summary-${batch.card.slice('night-summary-'.length)}.md`)
-      writePreview(preview, body)
-      addCard(repo, batch.card, `밤사이 기록 요약 ${batch.dates.join(', ')}`, preview, opts.run, SUMMARY_THEN)
+      const base = join(previews, `summary-${batch.card.slice('night-summary-'.length)}`)
+      const preview = summaryPreview(base, records, body)
+      const cardPreview = addCard(repo, batch.card, `밤사이 기록 요약 ${batch.dates.join(', ')}`, preview.path, opts.run, preview.then)
       opts.afterCard?.(batch.card)
       for (const date of batch.dates) progress.records[date] = { summary: batch.card, asks: progress.records[date]?.asks ?? {} }
       progress.pendingSummary = null
       io.write(progress)
-      out(`NIGHT-REPORT ${preview}`)
+      out(`NIGHT-REPORT ${cardPreview}`)
       for (const line of body.split('\n')) out(line ? `  ${line}` : '')
     }
     for (const date of reportedBefore) out(`NIGHT-REPORTED ${date}`)
