@@ -474,7 +474,7 @@ describe('원격으로 보내는 명령줄', () => {
 })
 
 describe('run-tests.ts 가 스스로 대기열을 거쳐 원격으로 갈 때', () => {
-  // 실제 run-tests.ts 를 임시 저장소에 두고 --changed 를 부른다. orch 는 heavy-slot.ts 를 부르는 가짜다
+  // 실제 run-tests.ts 를 임시 저장소에 두고 --changed-all 로 부하와 관계없이 대기열 경로를 검사한다. orch 는 heavy-slot.ts 를 부르는 가짜다
   function setupRunTests(spec: string): Record<string, string> {
     for (const file of RUN_TESTS_FILES) {
       mkdirSync(join(repo, 'scripts'), { recursive: true })
@@ -498,7 +498,7 @@ describe('run-tests.ts 가 스스로 대기열을 거쳐 원격으로 갈 때', 
   }
 
   function runTests(extra: Record<string, string>): Promise<Result> {
-    const child = spawn(NODE, [join(repo, 'scripts', 'run-tests.ts'), '--changed', '--base', 'HEAD'], { env: env(extra), cwd: repo })
+    const child = spawn(NODE, [join(repo, 'scripts', 'run-tests.ts'), '--changed', '--changed-all', '--base', 'HEAD'], { env: env(extra), cwd: repo })
     started.push(child)
     let stdout = ''
     let stderr = ''

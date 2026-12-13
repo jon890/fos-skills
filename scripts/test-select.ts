@@ -47,6 +47,10 @@ const RUNTIME_PATTERN = /^tsconfig[^/]*\.json$/;
 const STRUCTURAL_CHECKS = [
   { path: /^skills\/[^/]+\/scripts\/.+\.ts$/, tests: ["scripts/tests/runtime-policy.spec.ts"] },
   { path: /^skills\/orch\/scripts\/core\/.+\.ts$/, tests: ["skills/orch/tests/core-boundary.spec.ts"] },
+  { path: /^skills\/machine-cleanup\/.+\.md$/, tests: ["skills/machine-cleanup/tests/rm-guard.spec.ts"] },
+  { path: /^(?:README\.md|(?:skills|export-only-skills|docs|extensions)\/.+\.md)$/, tests: ["scripts/tests/doc-script-refs.spec.ts"] },
+  { path: /^skills\/report\/.+\.md$/, tests: ["skills/report/tests/skill-doc.spec.ts"] },
+  { path: /^skills\/orch\/references\/.+\.md$|^docs\/.+\.md$/, tests: ["skills/orch/tests/script-folders.spec.ts"] },
   { path: /^skills\/orch\/scripts\/loop\//, tests: ["skills/orch/tests/loop-steps.spec.ts", "skills/orch/tests/script-folders.spec.ts"] },
   // 내보내는 스킬 목록에 맞는지는 검사 자체가 판단한다.
   { path: /^(?:skills|export-only-skills)\/[^/]+\/.+\.md$/, tests: ["scripts/tests/exported-neutral-wording.spec.ts"] },
@@ -69,6 +73,7 @@ export type Selection = {
   reason?: string;
   changed: number;
   tests: string[];
+  directTests?: string[];
   tsc: boolean;
   plugin: boolean;
 };
@@ -337,22 +342,32 @@ export function select(input: SelectInput): Selection {
   const tsc = all.some((file) => file.endsWith(".ts"));
   const plugin = all.some(isPluginFile);
   const runtime = all.filter(isRuntime);
-  if (runtime.length) return { full: true, reason: `실행 설정이 바뀌었다(${runtime.join(", ")})`, changed: all.length, tests, tsc: true, plugin };
-  let picked: string[];
+  const available = new Set(tests);
+  const direct = new Set(all.filter((file) => available.has(file)));
+  for (const check of STRUCTURAL_CHECKS) {
+    if (!all.some((file) => check.path.test(file))) continue;
+    for (const test of check.tests) if (available.has(test)) direct.add(test);
+  }
+  const fallback = (reason: string): Selection => ({
+    full: true, reason, changed: all.length, tests, directTests: [...direct].sort(), tsc: true, plugin,
+  });
   try {
     const code = known.filter((file) => CODE_FILE.test(file));
     const graph = buildGraph(code, read, [...known, ...changes.deleted]);
-    const available = new Set(tests);
-    const selected = new Set(reach(graph, all, available));
-    for (const check of STRUCTURAL_CHECKS) {
-      if (!all.some((file) => check.path.test(file))) continue;
-      for (const test of check.tests) if (available.has(test)) selected.add(test);
+    const dirs = [...graph.dirUsers];
+    for (const file of all) {
+      for (const user of graph.users.get(file) ?? []) if (available.has(user)) direct.add(user);
+      for (const [dir, users] of dirs) {
+        if (!file.startsWith(dir)) continue;
+        for (const user of users) if (available.has(user)) direct.add(user);
+      }
     }
-    picked = [...selected].sort();
+    if (runtime.length) return fallback(`실행 설정이 바뀌었다(${runtime.join(", ")})`);
+    const picked = new Set([...reach(graph, all, available), ...direct]);
+    return { full: false, changed: all.length, tests: [...picked].sort(), directTests: [...direct].sort(), tsc, plugin };
   } catch (error) {
-    return { full: true, reason: `영향 계산이 실패했다(${(error as Error).message})`, changed: all.length, tests, tsc: true, plugin };
+    return fallback(`영향 계산이 실패했다(${(error as Error).message})`);
   }
-  return { full: false, changed: all.length, tests: picked, tsc, plugin };
 }
 
 // 바뀐 파일에서 역방향으로 닿는 테스트. 바뀐 파일 자체가 테스트면 넣는다.

@@ -27,8 +27,6 @@ const ENV: NodeJS.ProcessEnv = {
   GIT_AUTHOR_EMAIL: 't@t',
   GIT_COMMITTER_NAME: 't',
   GIT_COMMITTER_EMAIL: 't@t',
-  // 추천 경고(1등 계산)가 이 기계의 등록 저장소 기록을 읽지 않게 빈 목록으로 둔다. 추천 경고는 「추천」 테스트가 따로 본다
-  ORCH_DASHBOARD_REPOS: '',
 }
 
 let tmp: string
