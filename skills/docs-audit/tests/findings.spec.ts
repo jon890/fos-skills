@@ -83,6 +83,16 @@ describe('findings record', () => {
     assert.equal(rows[4].textHash, null)
   })
 
+  test('korean-check 금지어 검사의 경고 줄은 경고로 기록한다', () => {
+    const r = repo({ 'docs/a.md': '# 제목\n\n설정 + 실행을 본다.\n' })
+    // korean-style-check.ts 가 이 파일에 실제로 낸 줄이다
+    r.run(RECORD, 'docs/a.md:3: 경고: 인라인 + 연결 — 쉼표나 와/과, 또는 목록으로\n')
+    assert.deepEqual(
+      r.rows('f.jsonl').map((row) => [row.line, row.rule, row.severity]),
+      [[3, '인라인 + 연결', 'warn']],
+    )
+  })
+
   test('같은 원문 줄은 같은 해시, 다른 줄은 다른 해시를 받는다', () => {
     const r = repo({ 'docs/a.md': '같은 줄·\n같은 줄·\n다른 줄·\n' })
     r.run(RECORD, 'docs/a.md:1  실패 [DOT] x\ndocs/a.md:2  실패 [DOT] x\ndocs/a.md:3  실패 [DOT] x\n')

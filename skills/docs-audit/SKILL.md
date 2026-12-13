@@ -167,7 +167,8 @@ node "$SKILL_DIR/scripts/static_check.ts" "" "$SCOPE" | node "$SKILL_DIR/scripts
 리포트는 `Critical`, `Warning`, `안전` 으로 나누고
 검사 범위, 정적 검사 결과, 검증 공백을 함께 적는다.
 
-**지적 합계와 규칙별, 파일별 건수는 직접 세지 않고 `findings.ts summary "$FINDINGS" [--by file]` 출력을 옮긴다.**
+**줄 단위 검사기 지적의 합계와 규칙별, 파일별 건수는 직접 세지 않고 `findings.ts summary "$FINDINGS" [--by file]` 출력을 옮긴다.**
+이 합계는 데이터에 기록한 검사기의 소계다. 의미 검사와 `adr-docs.ts` 의 발견은 데이터에 없으니 위 발견 형식으로 따로 적고 이 합계에 섞지 않는다.
 리포트에 데이터 파일 경로를 적는다. 사용자가 지적 묶음(예: 기존 표기 지적 전부)을 승인하면 그 파일이 승인한 범위다.
 
 ### 5. 수정과 재검증

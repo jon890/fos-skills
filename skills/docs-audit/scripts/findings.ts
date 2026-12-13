@@ -11,7 +11,7 @@
 //
 // record 는 표준 입력의 검사기 출력에서 지적 줄을 읽는다. 읽는 꼴은 아래 셋이다.
 //     <파일>:<줄>  실패|경고 [<규칙>] <설명>    korean-check 의 가독성 검사. `제안` 줄은 지적이 아니라 뺀다
-//     <파일>:<줄>: [WARN ]<설명>               static_check, korean-check 의 금지어 검사
+//     <파일>:<줄>: [WARN |경고: ]<설명>        static_check, korean-check 의 금지어 검사. 접두사가 있으면 경고다
 //     <파일.md>: <설명>                         줄 번호 없는 파일 단위 지적
 //   규칙은 설명 첫 낱말이 대문자 코드면 그 코드, 아니면 설명에서 ` (`, ` →`, ` —` 앞까지다.
 //   해석하지 못한 줄은 표준 오류에 개수와 함께 낸다. 버리면 합계가 조용히 줄어든다.
@@ -57,6 +57,8 @@ const READABILITY = /^(.+?):(\d+) {2}(실패|경고|제안) \[([A-Z][A-Z0-9_]*)\
 const LINE = /^(.+?):(\d+): (.*)$/
 const FILE_ONLY = /^(.+?\.md): (.*)$/
 const CODE = /^([A-Z][A-Z0-9_]{2,})(?:\s|$)/
+// static_check 의 `WARN `, korean-style-check 의 `경고: ` 는 경고 줄이다
+const WARN = /^(?:WARN |경고: )/
 
 // 설명에서 규칙 이름을 뽑는다. 대문자 코드가 앞에 있으면 그 코드다.
 export function ruleOf(message: string): string {
@@ -80,9 +82,10 @@ export function parseLine(raw: string): Parsed | null | undefined {
   const hasLine = m.length === 4
   let message = hasLine ? m[3] : m[2]
   let severity: Finding['severity'] = 'fail'
-  if (message.startsWith('WARN ')) {
+  const warn = WARN.exec(message)
+  if (warn) {
     severity = 'warn'
-    message = message.slice(5)
+    message = message.slice(warn[0].length)
   }
   return { file: m[1], line: hasLine ? Number(m[2]) : null, rule: ruleOf(message), severity, message }
 }
