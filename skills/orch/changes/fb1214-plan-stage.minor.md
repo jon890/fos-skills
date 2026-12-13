@@ -1,0 +1,4 @@
+- 기능 단계에 고를 수 있는 plan 을 더한다. 지시서 검사가 `loop.stages: plan` 을 받고, plan 만 맡는 지시서가 PR 을 열면 막는다.
+- 설계 머지 뒤 `[ask] 기능 implementation 1/1` 줄 앞에 plan worker 를 띄울 수 있고, 완료 보고를 받으면 plan 줄만 끝낸다.
+- worker 를 띄울 때 같은 기능 단계의 열린 줄이 있으면 진행 표시나 구현 전체 수가 달라도 그 줄을 쓰고, 기다리던 `[ask]` 줄은 지운다.
+- `feature-loop.md` 와 작업 지시서 틀에 plan 단계 지시서의 프론트매터 예시를 둔다.
