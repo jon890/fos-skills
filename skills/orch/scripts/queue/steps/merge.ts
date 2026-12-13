@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { ConfigError } from '../../lib/config.ts'
 import { fire } from '../../lib/events.ts'
 import { clearHookUpdateLimit } from '../../lib/hook-update-limit.ts'
-import { apiTarget, gh, ghJson, isOwnPr, ownAuthors } from '../../lib/gh.ts'
+import { apiTarget, isOwnPr, ownAuthors } from '../../lib/gh.ts'
+import { github } from '../../lib/github/port.ts'
 import { reviewCapAckLine } from '../../lib/review-bot.ts'
 import type { Reason } from '../../core/merge-readiness.ts'
 import type { ConditionKind } from '../../lib/merge-readiness.ts'
@@ -56,9 +57,10 @@ export async function processPr(stepContext: StepContext, state: StepState, item
   if (state.queueLock && !ownsQueueLock(state.queueLock, state.queueLockToken)) stop(`${n} 머지 큐 잠금을 잃었다`)
   await refuseMergeHold(stepContext, state)
   turn(stepContext, state, TURN_PHASES.merge)
-  const merge = gh(['pr', 'merge', n, `--${o.method}`, '--match-head-commit', p.ph], { timeoutMs: NO_LIMIT_MS })
+  const merge = github().pulls.merge(n, { method: o.method, matchHead: p.ph })
+  const output = merge.ok ? merge.value : merge.failure
   // 옛 명령은 stderr 를 stdout 에 합쳐 마지막 줄만 찍었다
-  const last = chomp(merge.stdout + merge.stderr).split('\n').pop() ?? ''
+  const last = chomp(output.stdout + output.stderr).split('\n').pop() ?? ''
   // 짧은 출력은 gh 의 줄을 따로 내지 않는다. 머지하지 못하면 아래 STOP 의 이유로 붙인다(설계 DECISION21)
   if (last && !short()) out(last)
   let merged = false
@@ -296,8 +298,8 @@ export async function afterMerge(stepContext: StepContext, state: StepState, bra
 
 // 머지한 브랜치를 base 로 둔 열린 PR. 조회하지 못하면 null
 export function basedOn(stepContext: StepContext, state: StepState): GhPr[] | null {
-  const found = ghJson<GhPr[]>(['pr', 'list', '--state', 'open', '--base', state.p.branch, '--json', 'number,author,url'], { cache: false })
-  return found.ok && Array.isArray(found.data) ? found.data : null
+  const found = github().pulls.list({ state: 'open', base: state.p.branch, fields: 'number,author,url' }, { cache: false })
+  return found.ok && Array.isArray(found.value) ? found.value as GhPr[] : null
 }
 
 // 「내 PR」 인지. 작성자 목록은 PR URL 의 호스트마다 한 번 읽는다. 정하지 못하면 null
@@ -332,7 +334,7 @@ export function deleteBranch(stepContext: StepContext, state: StepState): { reta
     if (others.length > 0) return kept(`다른 사람의 열린 PR(${others.join(' ')}) 의 base 라 남긴다`)
     for (const pr of based) {
       if (stopping()) return kept(`${stopping()} 를 받아 끝내는 중이라 남긴다`)
-      if (gh(['pr', 'edit', String(pr.number), '--base', p.base], { timeoutMs: NO_LIMIT_MS }).code !== 0) {
+      if (!github().pulls.editBase(pr.number, p.base).ok) {
         return kept(`쌓인 PR ${pr.number} 의 base 를 옮기지 못해 남긴다`)
       }
       retargeted.push(pr.number)

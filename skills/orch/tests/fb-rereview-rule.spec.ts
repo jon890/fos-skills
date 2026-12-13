@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { BOT, BOT_SETTING, REVIEWED_AT, receipt } from './fixtures/codex-review.ts'
 import { HAS_TOOLS, spawnDone } from './fixtures/merge-queue-fakes.ts'
 
-const RUNNER = fileURLToPath(new URL('./fixtures/queue-gate-run.ts', import.meta.url))
+const RUNNER = fileURLToPath(new URL('./fixtures/gate-memory-run.ts', import.meta.url))
 const BEFORE = 'b'.repeat(40)
 const HEAD = 'a'.repeat(40)
 

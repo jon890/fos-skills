@@ -181,7 +181,8 @@ import { FINISH_OPTIONS } from '../lib/finish-options.ts'
 import { readKeys } from '../core/config-zone.ts'
 import type { Config } from '../core/config.ts'
 import { real, realPath } from '../lib/fs.ts'
-import { gh } from '../lib/gh.ts'
+import { github } from '../lib/github/port.ts'
+import { outside } from '../lib/github/outside.ts'
 import { mainCheckout, repoArgProblem } from '../lib/git.ts'
 import { pollSeconds } from '../lib/gh-budget.ts'
 import { featureBranch } from '../lib/feature-evidence.ts'
@@ -400,15 +401,11 @@ function parse(argv: string[]): Args | null {
 async function waitMerged(args: Args, repo: string): Promise<Merged | null> {
   const deadline = Date.now() + args.mergeTimeout * 60_000
   for (;;) {
-    const done = gh(['pr', 'view', args.pr, '--json', PR_FIELDS], { cwd: repo, timeoutMs: RUN_TIMEOUT_MS })
+    const done = github().pulls.viewJson(args.pr, PR_FIELDS, { cwd: repo, timeoutMs: RUN_TIMEOUT_MS })
     let data: Record<string, unknown> | null = null
-    if (done.code === 0) {
-      try {
-        const parsed: unknown = JSON.parse(done.stdout)
-        if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) data = parsed as Record<string, unknown>
-      } catch {
-        data = null
-      }
+    if (done.ok) {
+      const parsed: unknown = done.value
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) data = parsed as Record<string, unknown>
     }
     const state = typeof data?.state === 'string' ? data.state : ''
     if (data && state === 'MERGED') {
@@ -662,10 +659,7 @@ async function waitDeployed(args: Args, repo: string, merge: string): Promise<{ 
     git(repo, ['fetch', '-q', 'origin', branch])
     const tipped = git(repo, ['rev-parse', '--verify', '-q', `refs/remotes/origin/${branch}^{commit}`])
     const tip = tipped.code === 0 ? tipped.stdout.trim() : ''
-    const done = gh(['run', 'list', '--branch', branch, '--workflow', args.deployWorkflow as string, '--limit', '15', '--json', 'headSha,status,conclusion'], {
-      cwd: repo,
-      timeoutMs: RUN_TIMEOUT_MS,
-    })
+    const done = outside().deployRuns({ branch, workflow: args.deployWorkflow as string }, { cwd: repo, timeoutMs: RUN_TIMEOUT_MS })
     const { verdict, sha, note } = deployVerdict(done.code === 0 ? parseRuns(done.stdout) : [], merge, isAncestor, tip)
     if (verdict !== 'wait') return { deploy: verdict, sha, note }
     if (note && note !== said) log(`배포 판정: ${note}`)
@@ -869,8 +863,8 @@ function setBoardMilestone(args: Args, repo: string, item: string, stages: Stage
 
 // PR 의 상태(OPEN, MERGED, CLOSED). 읽지 못하면 null 이다
 function prState(repo: string, pr: string): string | null {
-  const done = gh(['pr', 'view', pr, '--json', 'state', '--jq', '.state'], { cwd: repo, timeoutMs: RUN_TIMEOUT_MS })
-  return done.code === 0 ? done.stdout.trim() : null
+  const done = github().pulls.viewJson(pr, 'state', { cwd: repo, timeoutMs: RUN_TIMEOUT_MS, shape: '.state' })
+  return done.ok ? String(done.value.state ?? '').trim() : null
 }
 
 async function finish(args: Args, repo: string): Promise<number> {

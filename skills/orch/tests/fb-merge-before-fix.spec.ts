@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { boardHold } from '../scripts/core/auto-merge.ts'
 import { readBoard } from '../scripts/lib/board.ts'
 
+// 작업 보고와 수정 요청 보내기를 GitHub 포트의 메모리 모델로 돌리는 같은 프로세스 실행기
+const RUNNER = join(import.meta.dirname, 'fixtures/github-memory-main.ts')
 const BEFORE = 'a'.repeat(40)
 const AFTER = 'b'.repeat(40)
 const MANUAL = { text: '머지 보류: 배포 창 대기', done: false }
@@ -22,10 +24,9 @@ function setup(t: TestContext) {
     writeFileSync(board, JSON.stringify({ items: [{ id: 'job', status: 'doing', branch: 'feat/work', pr: '#42, #43', next: ['1. 머지'], details }] }))
   }
   seed()
-  const fakeGh = join(repo, 'gh')
-  writeFileSync(fakeGh, `#!${process.execPath}
-process.stdout.write(JSON.stringify({ headRefName: process.env.FAKE_BRANCH, headRefOid: process.env.FAKE_HEAD, state: 'OPEN', url: 'https://github.com/o/r/pull/42' }))
-`, { mode: 0o755 })
+  // GitHub 은 메모리 모델이다(fixtures/github-memory-main.ts). PR 42 의 HEAD 와 브랜치는 실행마다 FAKE_HEAD, FAKE_BRANCH 로 정한다
+  const memoryFile = join(repo, 'memory.json')
+  const ghArgv = join(repo, 'gh-argv')
   const fakeOrca = join(repo, 'orca')
   writeFileSync(fakeOrca, `#!${process.execPath}
 const fs = require('node:fs')
@@ -48,11 +49,15 @@ if (command === 'send') {
 process.stdout.write(JSON.stringify({ ok: true, result }))
 `, { mode: 0o755 })
   function cli(script: string, args: string[], options: NodeJS.ProcessEnv = {}) {
-    return spawnSync(process.execPath, [join(import.meta.dirname, '../scripts/worker', script), ...args], {
-      cwd: repo, encoding: 'utf8',
-      env: { ...process.env, ORCA: fakeOrca, GH: fakeGh, ORCH_DIR: join(repo, '.orch'), ORCH_MACHINE_DIR: repo,
-        FAKE_BOARD: board, FAKE_HEAD: BEFORE, FAKE_BRANCH: 'feat/work', ...options },
-    })
+    const env = { ...process.env, ORCA: fakeOrca, ORCH_DIR: join(repo, '.orch'), ORCH_MACHINE_DIR: repo,
+      FAKE_BOARD: board, FAKE_HEAD: BEFORE, FAKE_BRANCH: 'feat/work', ...options,
+      GITHUB_MEMORY: memoryFile, FAKE_GH_CALLS: ghArgv }
+    const pr = { headRefName: env.FAKE_BRANCH, headRefOid: env.FAKE_HEAD, state: 'OPEN', url: 'https://github.com/o/r/pull/42' }
+    writeFileSync(memoryFile, JSON.stringify({ state: { prs: { 42: pr } } }))
+    const done = spawnSync(process.execPath, [RUNNER, join(import.meta.dirname, '../scripts/worker', script), ...args], { cwd: repo, encoding: 'utf8', env })
+    // 포트를 거치지 않은 gh 호출은 없어야 한다
+    assert.equal(existsSync(ghArgv) ? readFileSync(ghArgv, 'utf8') : '', '')
+    return done
   }
   function send(args: string[] = [], options: NodeJS.ProcessEnv = {}) {
     return cli('send-to-worker.ts', ['--dispatch', 'ctx_1', '--no-reply', '--body', '고쳐 주세요', ...args], options)

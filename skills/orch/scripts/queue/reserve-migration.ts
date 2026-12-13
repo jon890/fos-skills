@@ -124,13 +124,14 @@ import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { isObject } from '../core/json.ts'
 import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { autoMergeConfig, compareVersion, migrationOf, watchedDirs } from '../lib/auto-merge.ts'
 import type { Migration } from '../lib/auto-merge.ts'
 import { ConfigError, loadConfig } from '../lib/config.ts'
 import { acquireLock, ownsLock, releaseLock } from '../lib/events.ts'
-import { ghJson } from '../lib/gh.ts'
+import { failureText, github } from '../lib/github/port.ts'
 import { defaultBase, git, mainCheckout, repoArgProblem } from '../lib/git.ts'
 import { makeParent } from '../lib/paths.ts'
 import { completePullFiles } from '../lib/pr-files.ts'
@@ -248,8 +249,8 @@ function pruneJudge(repo: string): (r: Reservation) => Verdict {
   const grace = goneGraceMs()
   return (r) => {
     if (!prs.has(r.branch)) {
-      const got = ghJson<unknown>(['pr', 'list', '--state', 'all', '--head', r.branch, '--limit', '20', '--json', 'state,mergedAt,closedAt'], { cwd: repo })
-      prs.set(r.branch, got.ok && Array.isArray(got.data) ? got.data.filter(isObject) : null)
+      const got = github().pulls.list({ state: 'all', head: r.branch, limit: 20, fields: 'state,mergedAt,closedAt' }, { cwd: repo })
+      prs.set(r.branch, got.ok && Array.isArray(got.value) ? got.value.filter(isObject) : null)
     }
     const rows = prs.get(r.branch) ?? null
     if (rows === null) return null
@@ -288,8 +289,9 @@ function lookupNumbers(
       if (!baseMax || compareVersion(found.version, baseMax.version) > 0) baseMax = found
     }
   }
-  const got = ghJson<unknown>(['pr', 'list', '--state', 'open', '--limit', String(OPEN_LIMIT), '--json', OPEN_FIELDS], { cwd: repo })
-  if (!got.ok) return { ok: false, error: got.error }
+  const listed = github().pulls.list({ state: 'open', limit: OPEN_LIMIT, fields: OPEN_FIELDS }, { cwd: repo })
+  if (!listed.ok) return { ok: false, error: failureText(listed.failure) }
+  const got = { data: listed.value }
   if (!Array.isArray(got.data)) return { ok: false, error: '열린 PR 의 파일 목록이 목록이 아니다' }
   if (got.data.length >= OPEN_LIMIT) return { ok: false, error: `열린 PR 이 ${OPEN_LIMIT} 개 이상이라 목록이 잘렸을 수 있다` }
   const open: { branch: string; migrations: Migration[] }[] = []
@@ -479,7 +481,7 @@ function targetDirs(repo: string, kind: ReserveKind, module: string, picked: str
   return { dir, listed: [...new Set(Object.values(watched).flat())], numberOf: (path) => migrationOf(path, watched) }
 }
 
-async function main(argv: string[]): Promise<number> {
+async function lookup(argv: string[]): Promise<number> {
   let parsed
   try {
     parsed = parse(argv)
@@ -646,12 +648,16 @@ function againSuffix(previous: Reservation | null, reservation: Reservation): st
   return previous.label === reservation.label ? ' same' : ` new ${previous.label}`
 }
 
-main(process.argv.slice(2)).then(
-  (code) => {
-    process.exitCode = code
-  },
-  (e: unknown) => {
+// 예상하지 못한 예외는 LOOKUP-FAIL 한 줄과 종료 코드 1 이다. 테스트는 같은 프로세스 실행기(tests/fixtures/github-memory-main.ts)로 부른다
+export async function main(argv: string[]): Promise<number> {
+  try {
+    return await lookup(argv)
+  } catch (e) {
     say(`LOOKUP-FAIL ${oneLine(e instanceof Error ? e.message : String(e))}`)
-    process.exitCode = 1
-  },
-)
+    return 1
+  }
+}
+
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  main(process.argv.slice(2)).then((code) => { process.exitCode = code })
+}

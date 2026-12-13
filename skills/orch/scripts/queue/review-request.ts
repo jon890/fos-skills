@@ -14,7 +14,8 @@ import { parseArgs } from 'node:util'
 import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS } from '../core/auto-merge.ts'
 import { expandArgs } from '../lib/args.ts'
 import { ConfigError, loadConfig } from '../lib/config.ts'
-import { apiTarget, ghJson } from '../lib/gh.ts'
+import { apiTarget } from '../lib/gh.ts'
+import { failureText, github } from '../lib/github/port.ts'
 import { mainCheckout, repoArgProblem } from '../lib/git.ts'
 import { oneLine } from '../lib/output.ts'
 import { coordinatorCapState, loadBotReviewSnapshot, repoWriter, reviewCapLine, reviewJudgment, reviewRounds } from '../lib/review-bot.ts'
@@ -36,13 +37,14 @@ function request(repo: string, pr: string): number {
     console.error('믿는 리뷰 봇이 없다')
     return 2
   }
-  const viewed = ghJson<{ headRefOid?: unknown; url?: unknown }>(['pr', 'view', pr, '--json', 'headRefOid,url'], { cwd: repo })
+  const viewed = github().pulls.viewJson(pr, 'headRefOid,url', { cwd: repo })
   if (!viewed.ok) {
-    console.error(viewed.error)
+    console.error(failureText(viewed.failure))
     return 1
   }
-  const head = typeof viewed.data.headRefOid === 'string' ? viewed.data.headRefOid.toLowerCase() : ''
-  const url = typeof viewed.data.url === 'string' ? viewed.data.url : ''
+  const data = viewed.value as { headRefOid?: unknown; url?: unknown }
+  const head = typeof data.headRefOid === 'string' ? data.headRefOid.toLowerCase() : ''
+  const url = typeof data.url === 'string' ? data.url : ''
   if (!/^[0-9a-f]{40}$/.test(head)) {
     console.error('PR HEAD 를 읽지 못했다')
     return 1

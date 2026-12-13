@@ -5,7 +5,7 @@ description: |
   "기술 설계", "아키텍처 설계", "모듈 경계", "스펙을 어떻게 구현할지 설계" 요청이나 spec 다음 단계에 쓴다.
   사용자 동작은 spec, PR 작업 분해는 plan, 구현은 implementation 이 맡는다.
 metadata:
-  version: "0.3.1"
+  version: "0.3.2"
 ---
 
 # technical-design
@@ -57,7 +57,7 @@ metadata:
 ```bash
 # cwd: 대상 저장소 루트. PLAN_SKILL_DIR 은 형제 plan 번들이다.
 PLAN_SKILL_DIR="$SKILL_DIR/../plan"
-node "$PLAN_SKILL_DIR/scripts/check_feature.ts" "$SPEC" --design "$DESIGN"
+node "$PLAN_SKILL_DIR/scripts/check_feature.ts" "$SPEC" --design "$DESIGN" --base "$BASE"
 node "$PLAN_SKILL_DIR/scripts/run_doc_checks.ts" --skill technical-design "$SPEC" "$DESIGN"
 node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" write-index     # ADR 을 만들거나 대체했고 색인 생성을 켠 저장소만
 node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE"

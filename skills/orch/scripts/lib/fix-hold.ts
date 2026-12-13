@@ -8,18 +8,16 @@ import { matchBoardItems } from '../core/merge-readiness.ts'
 import { readBoard } from './board.ts'
 import { boardPath, writeBoard } from './board-file.ts'
 import { sameLinesPlan } from './board-ops.ts'
-import { apiTarget, ghJson } from './gh.ts'
+import { apiTarget } from './gh.ts'
+import { failureText, github } from './github/port.ts'
 import { git, mainCheckout } from './git.ts'
 
 const SHA = /^[a-f0-9]{40}$/i
 
 function openPr(repo: string, pr: string): { branch: string; head: string; repository: string } {
-  const got = ghJson<{ headRefName?: unknown; headRefOid?: unknown; state?: unknown; url?: unknown }>(
-    ['pr', 'view', pr, '--json', 'headRefName,headRefOid,state,url'],
-    { cwd: repo, cache: false, repoFromCwd: true },
-  )
-  if (!got.ok) throw new Error(got.error)
-  const { headRefName, headRefOid, state, url } = got.data
+  const got = github().pulls.viewJson(pr, 'headRefName,headRefOid,state,url', { cwd: repo, cache: false, repoFromCwd: true })
+  if (!got.ok) throw new Error(failureText(got.failure))
+  const { headRefName, headRefOid, state, url } = got.value as { headRefName?: unknown; headRefOid?: unknown; state?: unknown; url?: unknown }
   const target = typeof url === 'string' ? apiTarget(url) : null
   if (state !== 'OPEN' || typeof headRefName !== 'string' || !headRefName ||
       typeof headRefOid !== 'string' || !SHA.test(headRefOid) || !target) {

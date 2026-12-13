@@ -107,7 +107,7 @@ function setup(t: TestContext): Ctx {
     env,
     git,
     log: logText,
-    merged: () => logText().includes('pr merge 1'),
+    merged: () => logText().includes('pulls.merge 1 '),
     worktreeCount: () =>
       git(['worktree', 'list', '--porcelain'])
         .split('\n')
@@ -490,8 +490,8 @@ describe('merge_queue 문서 PR 갱신', { skip: !HAS_TOOLS && 'jq 와 bash 가 
     const r = await c.runQueue(['--update-docs-on-overlap', '--docs-glob', '*.txt', '--required', 'CI', '--stop-on-overlap'])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, 'update-branch 후 체크를 다시 기다린다')
-    has(c.log(), `api --hostname git.example.com -X PUT repos/owner/repo/pulls/1/update-branch -f expected_head_sha=${old}\n`)
-    assert.equal(count(c.log(), '-X PUT'), 1, c.log())
+    has(c.log(), `pulls.updateBranch {"slug":"owner/repo","host":"git.example.com"} 1 ${old}\n`)
+    assert.equal(count(c.log(), 'pulls.updateBranch '), 1, c.log())
     assert.equal(c.merged(), true)
   })
 
@@ -501,7 +501,7 @@ describe('merge_queue 문서 PR 갱신', { skip: !HAS_TOOLS && 'jq 와 bash 가 
     const r = await c.runQueue(['--update-docs-on-overlap', '--docs-glob', '*.txt', '--required', 'CI'])
     assert.equal(r.code, 1, both(r))
     has(r.stdout, 'STOP 1 문서 PR 을 갱신하려면 GitHub CLEAN 이 필요하다(현재 BLOCKED)')
-    lacks(c.log(), '-X PUT')
+    lacks(c.log(), 'pulls.updateBranch')
     assert.equal(c.merged(), false)
   })
 
@@ -546,7 +546,7 @@ describe('merge_queue 와 진짜 판정 명령', { skip: !HAS_TOOLS && 'jq 와 b
     const r = await judgeQueue(c)
     assert.equal(r.code, 0, both(r))
     has(r.stdout, '1 판정: 바로 머지')
-    lacks(c.log(), 'update-branch')
+    lacks(c.log(), 'pulls.updateBranch')
     assert.equal(c.merged(), true)
   })
 
@@ -562,7 +562,7 @@ describe('merge_queue 와 진짜 판정 명령', { skip: !HAS_TOOLS && 'jq 와 b
     assert.equal(r.code, 0, both(r))
     has(r.stdout, '1 판정한 뒤 base(main) 가 움직였다. 새로 들어온 변경으로 다시 판정한다')
     assert.equal(count(r.stdout, '1 판정: 바로 머지'), 2, r.stdout)
-    lacks(c.log(), 'update-branch')
+    lacks(c.log(), 'pulls.updateBranch')
     assert.equal(c.merged(), true)
   })
 
@@ -578,8 +578,8 @@ describe('merge_queue 와 진짜 판정 명령', { skip: !HAS_TOOLS && 'jq 와 b
     const r = await judgeQueue(c)
     assert.equal(r.code, 0, both(r))
     has(r.stdout, '1 판정: 갱신 필요(단위 겹침: api)')
-    assert.equal(count(c.log(), 'update-branch'), 1, c.log())
-    has(c.log(), `pr merge 1 --merge --match-head-commit ${next}`)
+    assert.equal(count(c.log(), 'pulls.updateBranch'), 1, c.log())
+    has(c.log(), `pulls.merge 1 {"method":"merge","matchHead":"${next}"}`)
   })
 })
 
@@ -604,13 +604,13 @@ describe('merge_queue 계약 머리 자동 합치기', { skip: !HAS_TOOLS && 'jq
     const r = await run(c)
     assert.equal(r.code, 0, both(r))
     has(r.stdout, 'CONTRACT-MERGED')
-    lacks(c.log(), 'update-branch')
+    lacks(c.log(), 'pulls.updateBranch')
     // 머지 뒤 큐가 원격 브랜치를 지우므로 가짜 gh 가 읽어 둔 HEAD 를 본다
     const head = (c.state()['1'] as Json).headRefOid as string
     assert.notEqual(head, before)
     assert.equal(c.git(['--git-dir', origin, 'rev-list', '--parents', '-n', '1', head]).split(' ').length, 3)
     assert.equal(c.git(['--git-dir', origin, 'show', `${head}:contracts/a.yaml`]), 'version: 3')
-    has(c.log(), `pr merge 1 --merge --match-head-commit ${head}`)
+    has(c.log(), `pulls.merge 1 {"method":"merge","matchHead":"${head}"}`)
     assert.equal(c.worktreeCount(), 1)
   })
 
@@ -625,7 +625,7 @@ describe('merge_queue 계약 머리 자동 합치기', { skip: !HAS_TOOLS && 'jq
     const r = await run(c)
     assert.equal(r.code, 1, both(r))
     lacks(r.stdout, 'CONTRACT-MERGED')
-    has(c.log(), 'update-branch')
+    has(c.log(), 'pulls.updateBranch')
     has(r.stdout, 'CONFLICT 1 update-branch 가 충돌로 실패했다')
   })
 
@@ -681,7 +681,7 @@ describe('merge_queue 검사 중 들어온 기준 브랜치 합치기', { skip: 
     assert.equal(r.code, 0, both(r))
     has(r.stdout, `1 GitHub 가 기준 브랜치를 합친 HEAD ${merged.slice(0, 8)} 에서 검사를 이어 간다(검사하던 HEAD ${old.slice(0, 8)})`)
     lacks(r.stdout, '검사 중 HEAD 가 바뀌었다')
-    has(c.log(), `pr merge 1 --merge --match-head-commit ${merged}`)
+    has(c.log(), `pulls.merge 1 {"method":"merge","matchHead":"${merged}"}`)
   })
 
   test('worker 가 기준 브랜치를 로컬에서 합쳐 push 하면 지금처럼 검사 중 HEAD 변경으로 떨어뜨린다', async (t) => {

@@ -1,7 +1,7 @@
-// reserve-migration.ts 를 임시 git 저장소와 bare origin, 가짜 gh 로 본다. GitHub 에는 닿지 않는다.
+// reserve-migration.ts 를 임시 git 저장소와 bare origin, GitHub 포트의 메모리 모델로 본다. GitHub 에는 닿지 않는다.
 // 저장소의 main 에는 db/api/V2__a.sql 이 있고 설정의 migrations.dirs 는 {"api": "db/api"} 다.
-// 가짜 gh 는 열린 PR 조회(number,headRefName,baseRefName,files)에 open 행을, 브랜치의 PR 조회(--head <브랜치>)에 heads 의 답을 낸다.
-// 그 밖의 gh 호출은 빈 목록이다.
+// 스크립트는 같은 프로세스 실행기(fixtures/github-memory-main.ts)로 돈다. 메모리 모델은 열린 PR 조회에 open 행을,
+// 브랜치의 PR 조회(head 조건)에 heads 의 답을 낸다. 그 밖의 목록 조회는 빈 목록이다.
 
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
@@ -13,11 +13,10 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { localDateDigits } from '../scripts/lib/reservations.ts'
 import { GITHUB_PR_FILES_MAX } from '../scripts/lib/pr-files.ts'
-import { fakeBin } from './fixtures/fake-bin.ts'
-import type { FakeBin, FakeRule } from './fixtures/fake-bin.ts'
+import type { ListAnswer, MemorySpec } from './fixtures/github-memory-main.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/queue/reserve-migration.ts', import.meta.url))
-const OPEN_ARGS = ['pr', 'list', 'number,headRefName,baseRefName,files']
+const RUNNER = fileURLToPath(new URL('./fixtures/github-memory-main.ts', import.meta.url))
 const OLD = '2020-01-01T00:00:00Z'
 const LATER = '2099-01-01T00:00:00Z'
 
@@ -27,7 +26,9 @@ type Result = { status: number | null; stdout: string; stderr: string }
 let tmp: string
 let repo: string
 let env: NodeJS.ProcessEnv
-let gh: FakeBin
+// 메모리 모델의 꾸밈(github 도우미가 쓴다)과 받은 호출(`<메서드> <인자>` 줄)
+let memory: MemorySpec
+const gh = { calls: () => existsSync(join(tmp, 'memory-calls')) ? readFileSync(join(tmp, 'memory-calls'), 'utf8').split('\n').filter(Boolean) : [] }
 
 function git(args: string[], cwd = repo): void {
   const done = spawnSync('git', args, { cwd, encoding: 'utf8', env })
@@ -65,18 +66,34 @@ function openPr(number: number, branch: string, ...paths: string[]): Json {
   return { number, headRefName: branch, baseRefName: 'main', files: paths.map((path) => ({ path, changeType: 'ADDED' })) }
 }
 
-// open 은 열린 PR 조회의 답, heads 는 브랜치마다 --head 조회의 규칙(stdout 이나 code)이다. extra 는 그 앞의 추가 규칙이다
-function github(opts: { open?: Json[]; openRule?: FakeRule; heads?: Record<string, FakeRule>; extra?: FakeRule[] } = {}): void {
-  gh.setRules([
-    { stdout: `${JSON.stringify(opts.open ?? [])}\n`, ...opts.openRule, args: OPEN_ARGS },
-    ...Object.entries(opts.heads ?? {}).map(([branch, rule]) => ({ ...rule, args: ['pr', 'list', '--head', branch] })),
-    ...(opts.extra ?? []),
-    { stdout: '[]\n' },
-  ])
+type Answer = Omit<ListAnswer, 'query'>
+// 바뀐 파일을 다시 읽는 사례의 꾸밈. url 은 저장소 주소, files 는 PR 7 의 REST 파일 목록(실패면 failure), view 는 PR 7 의 브랜치 사실이다
+type Extra = { url?: string; files?: Json[]; filesFailure?: MemorySpec['failures']; view?: Json }
+
+// open 은 열린 PR 조회의 답(openRule 은 그 실패), heads 는 브랜치마다 head 조회의 답이다. extra 는 바뀐 파일을 다시 읽는 사례의 꾸밈이다
+function github(opts: { open?: Json[]; openRule?: Answer; heads?: Record<string, Answer>; extra?: Extra } = {}): void {
+  const extra = opts.extra ?? {}
+  memory = {
+    state: {
+      repo: extra.url ? { url: extra.url } : {},
+      prs: extra.view ? { 7: extra.view } : {},
+      files: extra.files ? { 7: extra.files } : {},
+    },
+    lists: [
+      { query: { state: 'open', fields: 'number,headRefName,baseRefName,files' }, rows: opts.open ?? [], ...opts.openRule },
+      ...Object.entries(opts.heads ?? {}).map(([head, answer]) => ({ query: { head }, ...answer })),
+      { query: {}, rows: [] },
+    ],
+    failures: extra.filesFailure ?? {},
+  }
 }
 
-function prs(...rows: Json[]): FakeRule {
-  return { stdout: `${JSON.stringify(rows)}\n` }
+function prs(...rows: Json[]): Answer {
+  return { rows }
+}
+
+function fails(stderr: string): Answer {
+  return { failure: { kind: 'exit', code: 1, stderr } }
 }
 
 // 3000개 fixture. cat-file -e 는 성공하고, diff --name-status -M 만 가짜 출력을 낸다. 나머지 git 은 진짜다.
@@ -112,22 +129,36 @@ function cappedDiff(count: number, extra: string): string {
   return [...Array.from({ length: count }, (_, i) => `M\tnotes/${i}.md`), extra].join('\n') + '\n'
 }
 
-const REF_VIEW = ['pr', 'view', '7', '--json', 'baseRefName,headRefOid,headRefName,isCrossRepository'] as const
-const REF_JSON = '{"baseRefName":"main","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","headRefName":"feat-b","isCrossRepository":false}\n'
+const REF_VIEW = { baseRefName: 'main', headRefOid: 'a'.repeat(40), headRefName: 'feat-b', isCrossRepository: false }
+const ACME = 'https://github.example/acme/repo'
+
+// 지금의 메모리 모델 꾸밈을 파일로 쓴다. 실행마다 받은 호출 기록을 새로 쓴다
+function writeMemory(): void {
+  writeFileSync(join(tmp, 'memory.json'), JSON.stringify(memory))
+  rmSync(join(tmp, 'memory-calls'), { force: true })
+}
+
+// 포트를 거치지 않은 gh 호출은 없어야 한다
+function noDirectGh(): void {
+  assert.equal(existsSync(join(tmp, 'gh-argv')) ? readFileSync(join(tmp, 'gh-argv'), 'utf8') : '', '')
+}
 
 function reserve(args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}): Result {
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, ...args], {
+  writeMemory()
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', RUNNER, SCRIPT, '--repo', repo, ...args], {
     env: { ...env, ...opts.env },
     cwd: opts.cwd ?? tmp,
     encoding: 'utf8',
     timeout: 60_000,
   })
+  noDirectGh()
   return { status: done.status, stdout: done.stdout, stderr: done.stderr }
 }
 
 function reserveAsync(args: string[], extra: NodeJS.ProcessEnv = {}): Promise<Result> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, ...args], { env: { ...env, ...extra }, cwd: tmp })
+    writeMemory()
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', RUNNER, SCRIPT, '--repo', repo, ...args], { env: { ...env, ...extra }, cwd: tmp })
     let stdout = ''
     let stderr = ''
     child.stdout.on('data', (chunk) => (stdout += chunk))
@@ -146,10 +177,12 @@ beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'reserve-migration-')))
   repo = join(tmp, 'repo')
   mkdirSync(repo)
-  gh = fakeBin(tmp, 'gh', [])
+  memory = { state: {}, lists: [{ query: {}, rows: [] }] }
   env = {
     ...process.env,
-    GH: gh.path,
+    GITHUB_MEMORY: join(tmp, 'memory.json'),
+    GITHUB_MEMORY_CALLS: join(tmp, 'memory-calls'),
+    FAKE_GH_CALLS: join(tmp, 'gh-argv'),
     // 임시 폴더 위의 git 저장소를 올라가 찾지 않게 막는다
     GIT_CEILING_DIRECTORIES: tmp,
     GIT_AUTHOR_NAME: 't',
@@ -412,7 +445,7 @@ process.exitCode = done.status ?? 1
 
   test('그 브랜치의 PR 조회가 실패하면 브랜치가 없어도 남긴다', () => {
     seed([entry('feat-old', 'V4', '2026-10-27T00:00:00Z')])
-    github({ open: [openPr(7, 'feat-b', 'db/api/V3__b.sql')], heads: { 'feat-old': { code: 1, stderr: 'HTTP 502\n' } } })
+    github({ open: [openPr(7, 'feat-b', 'db/api/V3__b.sql')], heads: { 'feat-old': fails('HTTP 502\n') } })
     assert.equal(ok(reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a'])), 'RESERVED api V5 db/api/V5__add_index.sql\n')
     assert.deepEqual(
       reservations().map((r) => r.branch),
@@ -541,7 +574,7 @@ describe('실패', () => {
   test('열린 PR 조회가 실패하면 LOOKUP-FAIL 과 1 이고 예약 파일이 바뀌지 않는다', () => {
     ok(reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a']))
     const before = readFileSync(stateFile('migration-reservations.json'), 'utf8')
-    github({ openRule: { code: 1, stderr: 'HTTP 502\n' } })
+    github({ openRule: fails('HTTP 502\n') })
     const done = reserve(['--module', 'api', '--name', 'other', '--branch', 'feat-c'])
     assert.equal(done.status, 1, done.stdout + done.stderr)
     assert.match(done.stdout, /^LOOKUP-FAIL /)
@@ -581,26 +614,19 @@ describe('실패', () => {
     ]
     github({
       open: [openPr(7, 'feat-b', ...filler)],
-      extra: [
-        { args: ['repo', 'view', '--json', 'url'], stdout: '{"url":"https://github.example/acme/repo"}\n' },
-        { args: ['api', '--hostname', 'github.example', '--paginate', 'repos/acme/repo/pulls/7/files'], stdout: `${JSON.stringify(rest)}\n` },
-      ],
+      extra: { url: ACME, files: rest },
     })
     assert.equal(ok(reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a'])), 'RESERVED api V10 db/api/V10__add_index.sql\n')
-    const apiCall = gh.calls().find((call) => call.argv.includes('--paginate'))
+    const apiCall = gh.calls().find((call) => call.startsWith('pulls.files '))
     assert.ok(apiCall)
-    assert.ok(apiCall.argv.includes('--hostname'))
-    assert.ok(apiCall.argv.includes('github.example'))
+    assert.match(apiCall, /"host":"github\.example"/)
   })
 
   test('잘린 파일 목록을 다시 읽지 못하면 LOOKUP-FAIL 과 1 이다', () => {
     const filler = Array.from({ length: 100 }, (_, i) => `notes/${i}.md`)
     github({
       open: [openPr(7, 'feat-b', ...filler)],
-      extra: [
-        { args: ['repo', 'view', '--json', 'url'], stdout: '{"url":"https://github.example/acme/repo"}\n' },
-        { args: ['api', '--hostname', 'github.example', '--paginate', 'repos/acme/repo/pulls/7/files'], code: 1, stderr: 'HTTP 502\n' },
-      ],
+      extra: { url: ACME, filesFailure: { 'pulls.files': [{ kind: 'exit', code: 1, stderr: 'HTTP 502\n' }] } },
     })
     const done = reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a'])
     assert.equal(done.status, 1, done.stdout + done.stderr)
@@ -613,13 +639,13 @@ describe('실패', () => {
     const filler = Array.from({ length: 100 }, (_, i) => `notes/${i}.md`)
     github({
       open: [openPr(7, 'feat-b', ...filler)],
-      extra: [{ args: ['repo', 'view', '--json', 'url'], stdout: '{"url":"not-a-url"}\n' }],
+      extra: { url: 'not-a-url' },
     })
     const done = reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a'])
     assert.equal(done.status, 1, done.stdout + done.stderr)
     assert.match(done.stdout, /^LOOKUP-FAIL /)
     assert.match(done.stdout, /저장소 주소/)
-    assert.equal(gh.calls().some((call) => call.argv.includes('--paginate')), false)
+    assert.equal(gh.calls().some((call) => call.startsWith('pulls.files ')), false)
     assert.equal(existsSync(stateFile('migration-reservations.json')), false)
   })
 
@@ -627,7 +653,7 @@ describe('실패', () => {
     const filler = Array.from({ length: 99 }, (_, i) => `notes/${i}.md`)
     github({ open: [openPr(7, 'feat-b', ...filler)] })
     assert.equal(ok(reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a'])), 'RESERVED api V3 db/api/V3__add_index.sql\n')
-    assert.equal(gh.calls().some((call) => call.argv.includes('api')), false)
+    assert.equal(gh.calls().some((call) => call.startsWith('pulls.files ') || call.startsWith('repos.info ')), false)
   })
 
   test('열린 PR 파일이 3000개에서 잘리면 git diff 의 마이그레이션 번호를 피한다', () => {
@@ -635,11 +661,7 @@ describe('실패', () => {
     useDiffGit({ stdout: cappedDiff(GITHUB_PR_FILES_MAX, 'A\tdb/api/V9__hidden.sql') })
     github({
       open: [openPr(7, 'feat-b', ...filler)],
-      extra: [
-        { args: ['repo', 'view', '--json', 'url'], stdout: '{"url":"https://github.example/acme/repo"}\n' },
-        { args: ['api', '--hostname', 'github.example', '--paginate', 'repos/acme/repo/pulls/7/files'], stdout: `${JSON.stringify(cappedRest(GITHUB_PR_FILES_MAX))}\n` },
-        { args: [...REF_VIEW], stdout: REF_JSON },
-      ],
+      extra: { url: ACME, files: cappedRest(GITHUB_PR_FILES_MAX), view: REF_VIEW },
     })
     assert.equal(ok(reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a'])), 'RESERVED api V10 db/api/V10__add_index.sql\n')
   })
@@ -649,11 +671,7 @@ describe('실패', () => {
     useDiffGit({ code: 1 })
     github({
       open: [openPr(7, 'feat-b', ...filler)],
-      extra: [
-        { args: ['repo', 'view', '--json', 'url'], stdout: '{"url":"https://github.example/acme/repo"}\n' },
-        { args: ['api', '--hostname', 'github.example', '--paginate', 'repos/acme/repo/pulls/7/files'], stdout: `${JSON.stringify(cappedRest(GITHUB_PR_FILES_MAX))}\n` },
-        { args: [...REF_VIEW], stdout: REF_JSON },
-      ],
+      extra: { url: ACME, files: cappedRest(GITHUB_PR_FILES_MAX), view: REF_VIEW },
     })
     const done = reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a'])
     assert.equal(done.status, 1, done.stdout + done.stderr)

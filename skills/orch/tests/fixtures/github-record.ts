@@ -264,6 +264,39 @@ function synthetic(): Scenario[] {
   add('rerun-failed', 'checks.rerunFailed', [SYN_REF, 10, { cwd }], [
     { args: ['api', '--hostname', 'github.com', '-X', 'POST', 'repos/octo-owner/fos-skills/actions/runs/10/rerun-failed-jobs'], opts: { cwd, cache: false }, result: ok('') },
   ], {})
+  // 머지 큐 동작(PR2). calls 는 옛 호출부의 리터럴(queue/steps/merge.ts, update.ts, lib/review-request.ts, queue/finish-pr.ts, hooks/*)에서 옮겼다
+  const head = 'a'.repeat(40)
+  const slug = 'octo-owner/fos-skills'
+  const pr5 = { headRefOid: head, url: `https://github.com/${slug}/pull/5`, state: 'OPEN', headRefName: 'feat', baseRefName: 'main', isCrossRepository: false }
+  add('behind-by', 'repos.behindBy', [SYN_REF, 'main', head], [
+    { args: ['api', '--hostname', 'github.com', `repos/${slug}/compare/main...${head}`, '--jq', '.behind_by'], opts: { cache: false }, result: ok('2\n') },
+  ], { behind: { [`main...${head}`]: '2' } })
+  add('view-json', 'pulls.viewJson', [5, 'headRefOid,url', { cwd }], [
+    { args: ['pr', 'view', '5', '--json', 'headRefOid,url'], opts: { cwd }, result: ok(JSON.stringify({ headRefOid: head, url: pr5.url }) + '\n') },
+  ], { prs: { 5: pr5 } })
+  add('view-json-shape', 'pulls.viewJson', [5, 'state', { cwd, timeoutMs: 300_000, shape: '.state' }], [
+    { args: ['pr', 'view', '5', '--json', 'state', '--jq', '.state'], opts: { cwd, timeoutMs: 300_000 }, result: ok('MERGED\n') },
+  ], { prs: { 5: { ...pr5, state: 'MERGED' } } })
+  add('view-json-current', 'pulls.viewJson', [null, 'headRefOid,url,number', { repo: slug, cwd, cache: false, timeoutMs: 1000 }], [
+    { args: ['pr', 'view', '--json', 'headRefOid,url,number', '--repo', slug], opts: { cwd, cache: false, timeoutMs: 1000 }, result: ok(JSON.stringify({ headRefOid: head, url: pr5.url, number: 5 }) + '\n') },
+  ], { prs: { 5: pr5 }, currentPr: '5' })
+  add('list-head-first', 'pulls.list', [{ state: 'open', head: 'feat', fields: 'number,headRefName,isCrossRepository', order: 'head-first' }, { cwd, timeoutMs: 1000, killSignal: 'SIGKILL', cache: false, repoFromCwd: true }], [
+    { args: ['pr', 'list', '--head', 'feat', '--state', 'open', '--json', 'number,headRefName,isCrossRepository'], opts: { cwd, timeoutMs: 1000, killSignal: 'SIGKILL', cache: false, repoFromCwd: true }, result: ok(JSON.stringify([{ number: 5, headRefName: 'feat', isCrossRepository: false }]) + '\n') },
+  ], { prs: { 5: pr5 } })
+  add('list-state-first', 'pulls.list', [{ state: 'open', base: 'feat', fields: 'number,author,url' }, { cache: false }], [
+    { args: ['pr', 'list', '--state', 'open', '--base', 'feat', '--json', 'number,author,url'], opts: { cache: false }, result: ok(JSON.stringify([{ number: 6, author: { login: 'octo-owner' }, url: `https://github.com/${slug}/pull/6` }]) + '\n') },
+  ], { prs: { 6: { state: 'OPEN', baseRefName: 'feat', author: { login: 'octo-owner' }, url: `https://github.com/${slug}/pull/6` } } })
+  const mergeCall = (result: GhResult): RecordedCall => ({ args: ['pr', 'merge', '5', '--merge', '--match-head-commit', head], opts: { timeoutMs: 2 ** 31 - 1 }, result })
+  add('merge', 'pulls.merge', [5, { method: 'merge', matchHead: head }], [mergeCall(ok('✓ Merged pull request #5\n'))], { prs: { 5: pr5 }, mergeStdout: '✓ Merged pull request #5\n' })
+  add('merge-head-mismatch', 'pulls.merge', [5, { method: 'merge', matchHead: head }],
+    [mergeCall({ code: 1, stdout: '', stderr: 'GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)\n', timedOut: false })],
+    { prs: { 5: { ...pr5, headRefOid: 'b'.repeat(40) } } })
+  add('edit-base', 'pulls.editBase', [5, 'main'], [
+    { args: ['pr', 'edit', '5', '--base', 'main'], opts: { timeoutMs: 2 ** 31 - 1 }, result: ok('') },
+  ], { prs: { 5: { ...pr5, baseRefName: 'feat' } } })
+  add('comment', 'pulls.comment', [SYN_REF, 5, '@codex review', { cwd }], [
+    { args: ['api', '--hostname', 'github.com', '-X', 'POST', `repos/${slug}/issues/5/comments`, '-f', 'body=@codex review'], opts: { cwd, cache: false }, result: ok('{}\n') },
+  ], { prs: { 5: pr5 } })
   // 실패 다섯 가지. 같은 PR 필드 읽기에 꾸민다
   const viewCall = (result: GhResult): RecordedCall => ({ args: ['pr', 'view', '5', '--json', 'mergeable', '--jq', '.mergeable'], opts: { cache: false }, result })
   const viewParams = [5, 'mergeable', { shape: '.mergeable' }]
