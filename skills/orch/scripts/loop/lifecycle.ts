@@ -64,8 +64,8 @@
 //     이미 등록된 Run 과 등록이 없던 루프는 지금 흐름이다.
 //     Run 이 다른 저장소의 살아 있는 루프에 등록됐거나 부른 터미널이 Run 의 코디네이터와 다르면 시작 전에 멈추고,
 //     각각 LOOP-START-OTHER-REPO 와 상태 확인·새 Run 명령 또는 LOOP-START-OTHER-COORDINATOR 와 run-use 명령을 내고 5 로 끝난다.
-//     그 전에 --run 이 있든 없든, 등록된 Run 이 있고 메인이 없는데 부른 터미널이 어떤 Run 에도 묶이지 않았으면(run-current 가 비었다)
-//     LOOP-START-UNBOUND <--run 또는 주 Run> 과 run-use 안내, 5 다. 묶이지 않은 터미널은 어떤 Run 의 코디네이터도 아니라
+//     그 전에 --run 이 있든 없든, 루프가 맡은 Run 이 있고 메인이 없는데 부른 터미널이 어떤 Run 에도 묶이지 않았으면(run-current 가 비었다)
+//     LOOP-START-UNBOUND <--run 또는 주 Run> 과 LOOP-REBIND 복구 명령, 5 다. 묶이지 않은 터미널은 어떤 Run 의 코디네이터도 아니라
 //     루프에 합류해도 메인이 계속 빈다. 진입점은 run-current 가 비면 --run 을 finish.run(옛 Run 일 수 있다)으로 채운다.
 //
 // 스스로 다시 뜨기: 틱 출력 전에 설치본을 보고 처음 바뀌었을 때 LOOP-STALE 을 쓴다.
@@ -110,7 +110,7 @@ import { sendNotice } from '../lib/run-notice.ts'
 import { waiterPids } from '../lib/waiters.ts'
 import { orchWord } from '../lib/commands.ts'
 import { findMain, otherLoopRepo } from '../lib/main-coordinator.ts'
-import { callerRun } from '../lib/main-guard.ts'
+import { callerRun, readRebindRun, RUN_LOOKUP_NOTICE, runRebindCommand, runRebindTarget } from '../lib/main-guard.ts'
 import { shQuote } from '../lib/py.ts'
 import { createSteps, ownerNotice } from '../lib/run-guidance.ts'
 import { announce, moveWorkers, pendingRuns, settlePending, writePending } from './takeover.ts'
@@ -557,13 +557,16 @@ function startBindingMismatch(repo: string, run: string): string | null {
   }
   const terminal = process.env.ORCA_TERMINAL_HANDLE
   if (!terminal) return null
-  const got = orcaJson<{ run?: { id?: unknown; coordinator_handle?: unknown } }>(
-    ['orchestration', 'run-show', '--id', run, '--full'], { timeoutMs: PROBE_MS },
-  )
-  if (!got.ok || got.data?.run?.id !== run) return null
-  const coordinator = got.data.run.coordinator_handle
-  if (typeof coordinator !== 'string' || !coordinator || coordinator === terminal) return null
-  return `LOOP-START-OTHER-COORDINATOR ${run} terminal=${coordinator} 에 묶여 있다. 이 터미널이 맡을 Run 이면 먼저 묶고 다시 시작한다: orca orchestration run-use --id ${shQuote(run)}`
+  const shown = readRebindRun(run, PROBE_MS)
+  if (shown.kind !== 'exists' || !shown.coordinator || shown.coordinator === terminal) return null
+  return `LOOP-START-OTHER-COORDINATOR ${run} terminal=${shown.coordinator} 에 묶여 있다. 이 터미널이 맡을 Run 이면 먼저 묶고 다시 시작한다: ${runRebindCommand(repo, run, shown)}`
+}
+
+function logUnbound(repo: string, run: string): void {
+  const shown = readRebindRun(run, PROBE_MS)
+  log(`LOOP-START-UNBOUND ${run}`)
+  log(`LOOP-REBIND ${runRebindCommand(repo, run, shown)}`)
+  if (shown.kind === 'unknown') log(RUN_LOOKUP_NOTICE)
 }
 
 export async function start(ctx: Context, entrypoint: string, options: StartOptions = { takeOver: false, confirmed: null }): Promise<number> {
@@ -581,8 +584,7 @@ export async function start(ctx: Context, entrypoint: string, options: StartOpti
     const bound = callerFenced(ctx.run)
     if (bound !== null) restore()
     if (bound === UNBOUND) {
-      log(`LOOP-START-UNBOUND ${ctx.run}`)
-      log(`안내: 이 터미널은 어떤 Run 에도 묶이지 않아 Run ${ctx.run} 의 질문을 읽지 못한다. 먼저 묶고 다시 --start 한다: orca orchestration run-use --id ${ctx.run}`)
+      logUnbound(ctx.repo, ctx.run)
       return 5
     }
     if (bound !== null) {
@@ -601,8 +603,7 @@ export async function start(ctx: Context, entrypoint: string, options: StartOpti
   const unbound = unboundTarget(ctx)
   if (unbound !== null) {
     restore()
-    log(`LOOP-START-UNBOUND ${unbound}`)
-    log(`안내: 이 저장소에는 메인이 없는데 이 터미널은 어떤 Run 에도 묶이지 않아 메인을 맡지 못한다. 먼저 묶고 다시 --start 한다: orca orchestration run-use --id ${unbound}`)
+    logUnbound(ctx.repo, unbound)
     return 5
   }
   const gate = await mainGate(ctx, entrypoint, options)
@@ -610,15 +611,15 @@ export async function start(ctx: Context, entrypoint: string, options: StartOpti
   return launch(ctx, entrypoint, true, rejoin)
 }
 
-// 등록된 Run 이 있고 메인이 없는데 이 터미널이 어떤 Run 에도 묶이지 않았으면 묶을 Run(--run, 없으면 주 Run)을 낸다. 아니면 null 이다.
+// 루프가 맡은 Run 이 있고 메인이 없는데 이 터미널이 묶이지 않았으면 묶을 Run(--run, 없으면 주 Run)을 낸다.
 // 묶이지 않은 터미널은 어떤 Run 의 코디네이터도 아니라, 여기서 루프를 띄우거나 합류해도 메인은 계속 비어 있다.
 // 명의나 메인을 읽지 못하면 막지 않는다. 메인 판정의 MAIN-UNKNOWN 과 루프의 WATCH-ERROR 가 알린다
 function unboundTarget(ctx: Context): string | null {
-  const registered = registeredRuns(ctx.repo).map((entry) => entry.run)
-  if (registered.length === 0) return null
+  const target = runRebindTarget(ctx.repo, null)
+  if (!target) return null
   if (boundRun() !== null) return null
   if (findMain(ctx.repo).kind !== 'none') return null
-  return ctx.run ?? registered[0]
+  return ctx.run ?? target.run
 }
 
 // 명의와 메인 판정을 지난 뒤의 지금 흐름. 도는 루프가 있으면 합류하고, 없으면 띄운다

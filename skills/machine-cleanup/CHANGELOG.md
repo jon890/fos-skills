@@ -2,6 +2,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.6.2 (2026-12-13)
+
+- 설치된 앱의 소유자와 이동 권한을 조사하고, 직접 지워야 하는 앱은 자동 정리 승인에서 제외한다.
+
 ## 0.6.1 (2026-12-10)
 
 - Colima가 default가 아닌 프로필이면 VM 안 trim 경로를 `/mnt/lima-colima-<프로필>`로 잡는다

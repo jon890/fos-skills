@@ -10,20 +10,21 @@
 //   NOT-MAIN-RECORD-FAIL, NOT-MAIN-NOTICE-FAIL 은 기록/전송 실패, MAIN-UNKNOWN 은 메인 조회 실패,
 //   MAIN-CALLER-UNKNOWN 은 실제 호출 Run 을 읽지 못한 경우다. 모두 코드 1 이다.
 // mainDoctorLines(repo): NON-MAIN-RUN, FOREIGN-WORKER 로 남은 소유를 알린다. SKIP-MAIN/WORKERS 는 조회 실패다.
-//   이 터미널의 run-current 가 등록 Run 인데 코디네이터 터미널이 비었거나 다른 죽은 터미널이면 RUN-UNBOUND 한 줄을 더한다. 자동으로 묶지 않는다.
+//   코디네이터가 비었거나 죽은 Run 의 복구 명령을 더한다. SessionStart 는 별도로 worker 와 터미널 명의를 확인해 자동으로 묶을 수 있다.
 //   doctor 의 기존 종료 코드는 바꾸지 않는다. 정확한 기록 필드는 lib/launched.ts 와 docs/data-schema.md 가 소유한다.
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import { envMs } from './env.ts'
 import { mainCheckout } from './git.ts'
 import { ghJson } from './gh.ts'
 import { allLaunches, readLaunch } from './launched.ts'
 import type { Launch, MainGuardStamp } from './launched.ts'
-import { unboundRun, runTerminals } from '../core/main-coordinator.ts'
-import { findMain, runCoordinators, terminalFacts } from './main-coordinator.ts'
-import { registeredRuns } from './loop.ts'
-import { orcaJson } from './orca.ts'
+import { vacantCoordinator } from '../core/main-coordinator.ts'
+import { findMain, terminalFacts } from './main-coordinator.ts'
+import { readLoop, registeredRuns } from './loop.ts'
+import { orca, orcaJson } from './orca.ts'
+import { orchWord } from './commands.ts'
 import { ensure } from './paths.ts'
 import { realPath } from './fs.ts'
 import { shQuote } from './py.ts'
@@ -180,29 +181,55 @@ export function mainDoctorLines(repo: string): string[] {
   return lines
 }
 
-// doctor 와 SessionStart 훅이 함께 쓴다. 조회가 실패하면 null 이다. 세션을 막거나 Run 을 묶지 않는다.
-// timeoutMs 를 주면 그 한도로 orca 를 본다. 훅은 세션 시작 제한 안에 끝나게 짧게 준다
-export function runUnboundNotice(repo: string, timeoutMs?: number): string | null {
+type RebindRun = { kind: 'exists'; coordinator: string | null } | { kind: 'missing' } | { kind: 'unknown' }
+
+export function readRebindRun(run: string, timeoutMs?: number): RebindRun {
+  const got = orca(['orchestration', 'run-show', '--id', run, '--json'], { timeoutMs })
   try {
-    const opts = timeoutMs === undefined ? undefined : { timeoutMs }
-    const current = orcaJson<{ run?: { id?: unknown } | null; runId?: unknown }>(['orchestration', 'run-current'], opts)
-    if (!current.ok) return null
-    const run = current.data?.run?.id ?? current.data?.runId
-    if (typeof run !== 'string' || !run) return null
-    const entry = registeredRuns(mainCheckout(repo)).find((row) => row.run === run)
-    if (!entry) return null
-    const coordinators = runCoordinators(timeoutMs)
-    if (typeof coordinators === 'string') return null
-    const terminals = terminalFacts(timeoutMs)
-    if (typeof terminals === 'string') return null
-    return unboundRun({
-      run,
-      registered: true,
-      thisHandle: process.env.ORCA_TERMINAL_HANDLE || null,
-      handles: runTerminals(entry, coordinators),
-      terminals,
-    })
-  } catch {
-    return null
+    const body = JSON.parse(got.stdout)
+    if (!got.timedOut && body?.ok === false && body.error?.code === 'run_not_found') return { kind: 'missing' }
+    if (got.code === 0 && body?.ok === true && body.result?.run?.id === run) {
+      const coordinator = body.result.run.coordinator_handle
+      if (typeof coordinator === 'string' || coordinator === null || coordinator === undefined) {
+        return { kind: 'exists', coordinator: coordinator || null }
+      }
+    }
+  } catch { /* 응답이 깨졌으면 Run 이 없다고 판단하지 않는다 */ }
+  return { kind: 'unknown' }
+}
+
+export const RUN_LOOKUP_NOTICE = 'RUN-LOOKUP-UNKNOWN Orca 에서 Run 이 있는지 확인하지 못했다.'
+
+export function runRebindCommand(repo: string, run: string, shown: RebindRun, terminal?: string | null, start = false): string {
+  const loopStart = `${orchWord()} loop start --repo ${shQuote(repo)}`
+  if (shown.kind === 'missing') {
+    return `orca orchestration run-create --objective ${shQuote(`${basename(repo)} 메인`)} && ${loopStart}`
   }
+  const from = terminal ? ` --from ${shQuote(terminal)}` : ''
+  return `orca orchestration run-use --id ${shQuote(run)}${from}${start ? ` && ${loopStart}` : ''}`
+}
+
+export function runRebindTarget(repo: string, current: string | null) {
+  const entries = registeredRuns(repo)
+  const bound = readLoop(repo)?.bound_run
+  const loopRun = typeof bound === 'string' && bound ? bound : null
+  const run = current && (current === loopRun || entries.some(row => row.run === current))
+    ? current : loopRun ?? entries[0]?.run
+  return run ? { run, registeredTerminal: entries.find(row => row.run === run)?.coordinator_terminal ?? null } : null
+}
+
+export function runUnboundNotice(repo: string): string | null {
+  if (!runRebindTarget(repo, null)) return null
+  const current = callerRun()
+  const target = runRebindTarget(repo, current.kind === 'caller' ? current.run : null)
+  if (!target) return null
+  const shown = readRebindRun(target.run)
+  if (shown.kind === 'exists') {
+    const terminals = terminalFacts()
+    if (typeof terminals === 'string') return null
+    const handles = [shown.coordinator, target.registeredTerminal].filter((value): value is string => !!value)
+    if (!vacantCoordinator(handles, process.env.ORCA_TERMINAL_HANDLE || null, terminals)) return null
+  }
+  const line = `RUN-UNBOUND ${target.run} 다시 묶기: ${runRebindCommand(repo, target.run, shown)}`
+  return shown.kind === 'unknown' ? `${line}\n${RUN_LOOKUP_NOTICE}` : line
 }
