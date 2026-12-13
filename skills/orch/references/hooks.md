@@ -147,3 +147,9 @@ worker 에게 보내는 코어 명령은 `orch worker send` 다. 터미널 직�
 `-m` 값 하나가 `"$(cat <<'EOF' ... EOF)"` 처럼 구분자를 따옴표로 감싼 cat heredoc 이면 본문을 메시지로 읽는다. 따옴표 없는 heredoc 구분자, 그 밖의 변수·명령 치환, stdin 으로 넘기는 메시지와 호출 중 생성하는 파일은 실행 전에 알 수 없어 commit 검사에서 건너뛴다. 큰따옴표 메시지에 변수나 역따옴표가 있어도 제목 첫 줄의 글자 `\n\n` 은 검사한다. push 검사는 실제 커밋을 확인한다. 이 훅은 Claude 플러그인에만 등록되며 Codex worker 에는 적용되지 않는다.
 
 명시한 push 원본 ref 나 `src:dst` 의 src 를 검사한다. 원본을 생략하면 HEAD 를 검사한다. 삭제와 태그·브랜치 일괄 전송, 동적인 ref, 알 수 없는 옵션처럼 대상을 확정할 수 없으면 통과시킨다.
+
+## worker 의 완료 보고 검사
+
+Claude Code 와 Codex 에서 셸로 `worker_done` 을 보낼 때, 맡은 PR 이 열려 있으면 훅이 막고 준비 보고 방법을 안내한다. worker 나 PR 상태를 확인할 수 없으면 명령을 통과시킨다.
+
+Codex 매니페스트에는 이 검사만 등록한다. Codex 설치본을 갱신한 뒤 `orch doctor trust-hooks` 로 각 홈에 신뢰를 기록한다. 배경과 실측 결과는 [ADR-007](../../../docs/adr/007-codex-manifest-without-hooks.md)에 있다.

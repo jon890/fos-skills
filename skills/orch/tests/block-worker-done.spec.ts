@@ -33,10 +33,22 @@ function fixture(t: TestContext, options: { instruction?: string; state?: string
     stdout: JSON.stringify(!options.state || options.state === 'OPEN'
       ? [{ number: 42, headRefName: branch, isCrossRepository: false }] : []),
   }])
-  function invoke(shell = command) {
+  function invoke(shell = command, agent: 'claude' | 'codex' = 'claude') {
+    const input = { cwd, tool_name: 'Bash', tool_input: { command: shell } }
+    // Codex CLI 0.177.3 의 exec_command 호출에서 받은 PreToolUse 필드다.
+    const payload = agent === 'codex' ? {
+      ...input,
+      hook_event_name: 'PreToolUse',
+      session_id: 'session_test',
+      turn_id: 'turn_test',
+      tool_use_id: 'call_test',
+      transcript_path: join(cwd, 'rollout.jsonl'),
+      model: 'test',
+      permission_mode: 'default',
+    } : input
     const result = spawnSync(process.execPath, [hook], {
       cwd,
-      input: JSON.stringify({ cwd, tool_name: 'Bash', tool_input: { command: shell } }),
+      input: JSON.stringify(payload),
       encoding: 'utf8',
       timeout: 10_000,
       env: {
@@ -90,4 +102,23 @@ test('본문에 완료 명령을 인용하거나 준비 보고를 보내면 조�
   assert.equal(invoke(`echo '${command}'`), null)
   assert.equal(invoke('orch worker report --ready 42'), null)
   assert.deepEqual(orca.calls(), [])
+})
+
+test('Codex 에서 맡은 PR 이 열려 있으면 준비 보고 방법을 안내하고 완료 보고를 거부한다', (t) => {
+  const result = fixture(t).invoke(command, 'codex')
+  assert.equal(result.hookEventName, 'PreToolUse')
+  assert.equal(result.permissionDecision, 'deny')
+  assert.match(result.permissionDecisionReason, /PR #42.*orch worker report --ready 42/)
+})
+
+test('Codex 에서 맡은 PR 이 머지되면 완료 보고를 통과시킨다', (t) => {
+  const { invoke, gh } = fixture(t, { state: 'MERGED' })
+  assert.equal(invoke(command, 'codex'), null)
+  assert.equal(gh.calls().length, 1)
+})
+
+test('Codex 에서 GitHub 조회가 실패하면 완료 보고를 통과시킨다', (t) => {
+  const { invoke, gh } = fixture(t, { ghFailure: true })
+  assert.equal(invoke(command, 'codex'), null)
+  assert.equal(gh.calls().length, 1)
 })

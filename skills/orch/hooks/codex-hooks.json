@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --disable-warning=ExperimentalWarning \"${PLUGIN_ROOT}/skills/orch/hooks/block-worker-done.ts\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

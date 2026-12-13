@@ -1,4 +1,5 @@
-// PreToolUse(Bash): worker 가 열린 PR 을 맡은 동안 worker_done 을 보내면 거부한다.
+// Claude Code 와 Codex 모두 PreToolUse 에 tool_name: Bash 와 tool_input.command 를 보내고 같은 거부 응답을 읽는다.
+// worker 가 열린 PR 을 맡은 동안 worker_done 을 보내면 거부한다.
 // 터미널, 지시서, PR 을 확인하지 못하면 통과시킨다(fail-open). 완료 보고를 영영 막으면 worker 가 멈춘다.
 import { readFileSync } from 'node:fs'
 import { launchSkipsPr } from '../scripts/lib/completion.ts'
