@@ -37,6 +37,9 @@
 //               파일 안의 옛 이름도 새 이름으로 고친다
 //               (Java 는 클래스 이름 `V<버전>__<이름>`. 번호가 그대로여도 설명이 바뀌면 클래스 이름을 고친다.
 //               ADR 은 `ADR-<번호>` 라 번호가 그대로면 본문을 바꾸지 않는다. SQL 은 파일 안에 버전이 없어 이름만 바꾼다)
+//               SQL 과 Java 에서 8자리 이상의 번호가 바뀌면 옛 번호를 이름에 가진 다른 추적 경로(리소스 폴더나 파일)도 새 번호로
+//               git mv 하고 RENAMED 줄을 더 낸다. 다른 마이그레이션 파일(`V<번호>__…`)은 그 예약의 것이라 옮기지 않는다. 기준 브랜치에 있거나 새 이름이 이미 있는 경로는 옮기지 않고 stderr 에 경고한다.
+//               추적 파일 안에 남은 옛 번호(예: Java 의 SUFFIX 상수)는 고치지 않고 stderr 에 경로와 줄을 보인다
 //     --prune   번호를 받지 않고 정리만 한다. 형식이 틀린 예약도 파일에서 뺀다. --repo 밖의 옵션과 함께 주면 사용법 오류다
 //     옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts)
 //
@@ -92,7 +95,8 @@
 //     유예가 지난 뒤에도 브랜치가 없으면 지운다. at 을 읽지 못하면 유예 없이 판정한다
 //
 // 출력(stdout):
-//     RENAMED <옛 경로> <새 경로>           --rename 이 파일 이름을 바꿨다. RESERVED 줄 바로 뒤에 낸다. 경로는 저장소 루트 기준이다
+//     RENAMED <옛 경로> <새 경로>           --rename 이 파일 이름을 바꿨다. RESERVED 줄 바로 뒤에 낸다. 경로는 저장소 루트 기준이다.
+//                                           옛 번호를 이름에 가진 경로를 함께 옮겼으면 그 경로마다 한 줄씩 더 낸다
 //     RENAME-NONE <사유>                    --rename 이 바꿀 파일을 정하지 못했거나 바꾸면 안 된다(옛 예약이나 파일이 없음, 다른 저장소나 브랜치, 기준 브랜치에 이미 있음, 새 이름이 이미 있음, git mv 실패). 아무것도 바꾸지 않았다. 종료 코드는 0 이다
 //     PRUNED <module> <label> <branch>      정리로 지운 항목마다. 아래 끝 줄보다 앞에 낸다
 //     RESERVED <module> <label> <path>      예약했다. path 는 저장소 루트 기준이다. 다시 준 예약이면 끝에 ` reused`,
@@ -368,7 +372,70 @@ function renameForReservation(repo: string, target: Target, reservation: Reserva
       process.stderr.write(`경고: 이름 바꾸기는 인덱스에 있는데 본문 수정은 올리지 못했다: ${reason}\n`)
     }
   }
-  return [`RENAMED ${oldPath} ${reservation.path}`]
+  return [`RENAMED ${oldPath} ${reservation.path}`, ...moveRelatedPaths(root, target, previous.label, reservation.label, reservation.path)]
+}
+
+// 옛 번호를 다른 경로와 문자열에서 찾을 만큼 긴 번호만 본다. V13 같은 짧은 번호는 상관없는 경로와 겹친다
+const RELATED_MIN_DIGITS = 8
+// 남은 참조 경고는 이 줄 수까지만 보인다
+const RELATED_REF_MAX = 20
+// Flyway 마이그레이션 파일 이름 꼴. 함께 옮기는 대상에서 뺀다
+const MIGRATION_NAME = /^V\d[\d._]*__/
+
+// --rename 이 번호를 바꾼 SQL 과 Java 마이그레이션에서, 옛 번호를 이름에 가진 추적 경로(리소스 폴더나 파일)를 새 번호로 함께 git mv 한다.
+// 번호가 경로 조각 안에 숫자로 끊겨 있을 때만 같은 번호로 본다(앞뒤가 숫자가 아님). 가장 위의 조각을 통째로 옮긴다.
+// 기준 브랜치에 이미 있거나 새 이름이 이미 있는 경로는 옮기지 않고 경고한다.
+// 옮긴 뒤 추적 파일 안에 남은 옛 번호는 자동으로 고치지 않고 경로와 줄을 경고로 보인다(예: Java 의 SUFFIX 상수)
+function moveRelatedPaths(root: string, target: Target, oldLabel: string, newLabel: string, movedPath: string): string[] {
+  if (target.kind === 'adr') return []
+  const oldVersion = oldLabel.replace(/^V/, '')
+  const newVersion = newLabel.replace(/^V/, '')
+  if (oldVersion === newVersion || !new RegExp(`^\\d{${RELATED_MIN_DIGITS},}$`).test(oldVersion)) return []
+  const token = () => new RegExp(`(?<!\\d)${oldVersion}(?!\\d)`, 'g')
+  const warn = (text: string) => process.stderr.write(`경고: ${text}\n`)
+  const listed = git(root, ['ls-files', '-z'])
+  if (listed.code !== 0) {
+    warn(`옛 번호 ${oldVersion} 를 이름에 가진 경로를 찾지 못했다(git ls-files 실패)`)
+    return []
+  }
+  const moves = new Map<string, string>()
+  for (const file of listed.stdout.split('\0')) {
+    if (!file || file === movedPath) continue
+    const parts = file.split('/')
+    const at = parts.findIndex((part) => token().test(part))
+    // 다른 모듈의 마이그레이션(`V<번호>__…`)은 그 모듈의 예약이 가진 파일이라 옮기지 않는다. 옮기면 그 예약과 충돌 검사가 어긋난다
+    if (at < 0 || MIGRATION_NAME.test(parts[at])) continue
+    const from = parts.slice(0, at + 1).join('/')
+    if (!moves.has(from)) moves.set(from, [...parts.slice(0, at), parts[at].replace(token(), newVersion)].join('/'))
+  }
+  const out: string[] = []
+  for (const [from, to] of moves) {
+    if (git(root, ['cat-file', '-e', `origin/${target.base}:${from}`]).code === 0) {
+      warn(`${from} 는 origin/${target.base} 에 이미 있어 옮기지 않는다`)
+      continue
+    }
+    if (existsSync(join(root, to))) {
+      warn(`${from} 를 옮기지 않는다. 새 이름이 이미 있다: ${to}`)
+      continue
+    }
+    const moved = git(root, ['mv', '--', from, to])
+    if (moved.code !== 0) {
+      warn(`${from} 의 git mv 가 실패했다: ${(moved.stderr || moved.stdout).trim().split('\n')[0] || '알 수 없는 오류'}`)
+      continue
+    }
+    out.push(`RENAMED ${from} ${to}`)
+  }
+  // 파일 안 문자열은 뜻을 모르고 바꾸면 다른 번호를 깨뜨릴 수 있어 위치만 알린다. git grep 은 찾은 것이 없으면 1 이다
+  const found = git(root, ['grep', '-n', '-I', '-F', '-e', oldVersion])
+  const refs = found.code === 0
+    ? found.stdout.split('\n').filter((line) => token().test(line.replace(/^[^:]*:\d+:/, '')))
+    : []
+  if (refs.length > 0) {
+    warn(`옛 번호 ${oldVersion} 가 파일 안에 남았다. 새 번호 ${newVersion} 로 고칠지 확인한다`)
+    for (const line of refs.slice(0, RELATED_REF_MAX)) process.stderr.write(`  ${line.replace(/^([^:]*:\d+):.*$/, '$1')}\n`)
+    if (refs.length > RELATED_REF_MAX) process.stderr.write(`  외 ${refs.length - RELATED_REF_MAX}줄\n`)
+  }
+  return out
 }
 
 // `--again <옛 번호>` 와 `--again=<옛 번호>` 의 번호를 떼어 낸다. --again 은 값 없이도 쓰므로 parseArgs 의 boolean 으로 남긴다.
