@@ -201,7 +201,8 @@ import { issuesConfig, launchIssueInput, linkPreparedIssue, prepareIssue, type P
 import { locked } from '../lib/flock.ts'
 import { activeHandoff, lockFile } from '../lib/handoff-records.ts'
 import { expandArgs } from '../lib/args.ts'
-import { ConfigError, loadConfig, REVIEW_KEYS, section, WORKER_KEYS } from '../lib/config.ts'
+import { readKeys } from '../core/config-zone.ts'
+import { ConfigError, loadConfig } from '../lib/config.ts'
 import { fire } from '../lib/events.ts'
 import type { FireContext } from '../lib/events.ts'
 import { atomicWrite, isFile, realPath } from '../lib/fs.ts'
@@ -1119,10 +1120,7 @@ function parse(argv: string[]): Args | 'help' {
 
 // 저장소가 한국어 커밋 검사를 켜 두었는가. config.json 의 worker.commit_check 가 false 일 때만 끈다. 없으면 켜짐이다
 function commitCheckEnabled(repo: string): boolean {
-  const value = section<{ commit_check?: unknown }>(loadConfig(repo), 'worker', WORKER_KEYS).commit_check
-  if (value === undefined) return true
-  if (typeof value !== 'boolean') throw new ConfigError('설정 파일의 worker.commit_check 는 true 나 false 여야 한다')
-  return value
+  return readKeys(loadConfig(repo), 'worker', ['commit_check']).commit_check
 }
 
 // 차례 2-1(머리 주석). 리뷰 PR head 를 받아 워크트리를 그 커밋에 두고 저장소의 생성물 준비 명령을 한 번 돌린다. 멈춰야 하면 종료 코드, 아니면 null 이다
@@ -1177,9 +1175,8 @@ async function placeAt(worktree: string, repo: string, sha: string, what: { tag:
     return 1
   }
   out(`${what.tag} ${sha}`)
-  const command = section<{ prepare?: unknown }>(loadConfig(repo), 'review', REVIEW_KEYS).prepare
+  const command = readKeys(loadConfig(repo), 'review', ['prepare']).prepare
   if (command === undefined) return null
-  if (typeof command !== 'string') throw new ConfigError('설정 파일의 review.prepare 는 bash 명령 문자열이어야 한다')
   const done = await execute(['bash', '-c', command], {
     cwd: worktree,
     timeoutMs: PREPARE_MS,

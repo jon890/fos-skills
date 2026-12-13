@@ -29,7 +29,8 @@ import { isObject } from '../core/json.ts'
 import type { GroupOutcome } from '../core/wait-events.ts'
 import { BOARD_BIN, boardSteps, readBoard } from './board.ts'
 import { boardPath } from './board-file.ts'
-import { WORKER_KEYS, loadConfig, section } from './config.ts'
+import { readKeys } from '../core/config-zone.ts'
+import { loadConfig } from './config.ts'
 import { deployedNow, finishFollowup, loadFollowups } from './followups.ts'
 import type { DeploySettings } from './followups.ts'
 import type { RunRow } from './deploy.ts'
@@ -43,8 +44,7 @@ import { itemOwners, WAIT_EVENT_MAX_OUTPUT } from './wait-events.ts'
 
 // 설정 worker.readonly_tools. 확인 명령의 첫 낱말로 받는 등록 도구다(설계 DECISION32)
 export function readonlyTools(repo: string): string[] {
-  const value = section<{ readonly_tools?: unknown }>(loadConfig(repo), 'worker', WORKER_KEYS).readonly_tools
-  return Array.isArray(value) ? value.filter((tool): tool is string => typeof tool === 'string') : []
+  return readKeys(loadConfig(repo), 'worker', ['readonly_tools']).readonly_tools
 }
 
 export type CheckRecord = {

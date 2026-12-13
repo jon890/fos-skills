@@ -1,0 +1,1 @@
+- 작은 설정 절 아홉 개(plugin, review, worker, hooks, knowledge, routing 등)의 키와 기본값을 키 정의 표에서 읽는다. 동작은 같고 틀린 값의 오류 문구만 한 꼴로 맞춘다

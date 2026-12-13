@@ -12,7 +12,9 @@ import { basename, dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { withFileLock } from '../../../../modules/file-lock.ts'
 import { applyCancel, latest } from '../core/approvals.ts'
-import { ConfigError, KNOWLEDGE_KEYS, section } from '../core/config.ts'
+import { ConfigError } from '../core/config.ts'
+import { DEFAULT_KNOWLEDGE_SEARCH_TIMEOUT_SEC, DEFAULT_KNOWLEDGE_STALE_DAYS } from '../core/config-keys.ts'
+import { readKeys } from '../core/config-zone.ts'
 import {
   type Candidate,
   canSet,
@@ -89,9 +91,9 @@ export function isOpen(candidate: Candidate): boolean {
 
 // 설정의 층 목록. 설정이 없으면 null 이다. 설정 파일을 읽지 못하면 warn 으로 알리고 null 이다(후보를 잃지 않는다)
 export function configuredLayers(repo: string, warn: (line: string) => void): string[] | null {
-  let body: { layers?: unknown }
+  let body: { layers: unknown }
   try {
-    body = section<{ layers?: unknown }>(loadConfig(repo), 'knowledge', KNOWLEDGE_KEYS)
+    body = readKeys(loadConfig(repo), 'knowledge', ['layers'])
   } catch (e) {
     if (!(e instanceof ConfigError)) throw e
     warn(`설정을 읽지 못해 층 값을 보지 않는다: ${e.message}`)
@@ -213,23 +215,19 @@ export const DAY_KEEP = 30
 export const NO_CONFIG_LINE = '맥락 문서 저장소 설정이 없다. orch config set knowledge.repo <맥락 문서 저장소 경로나 이름> 으로 설정하면 넘길 수 있다'
 
 export type Settings = { repo: string | null; search: string[] | null; timeoutSec: number; staleDays: number }
-export const STALE_DAYS = 365
+export const STALE_DAYS = DEFAULT_KNOWLEDGE_STALE_DAYS
 
 // 설정을 읽지 못하면 warn 으로 알리고 설정이 없는 것으로 본다(스펙 REQ12)
 export function knowledgeSettings(repo: string, warn: (line: string) => void): Settings {
-  let body: { repo?: unknown; search?: unknown; search_timeout_sec?: unknown; stale_days?: unknown }
+  // 키 정의 표의 꼴이 틀린 값을 없음으로 바꾸고 기본값을 채운다(core/config-keys.ts 의 KNOWLEDGE)
   try {
-    body = section<typeof body>(loadConfig(repo), 'knowledge', KNOWLEDGE_KEYS)
+    const body = readKeys(loadConfig(repo), 'knowledge', ['repo', 'search', 'search_timeout_sec', 'stale_days'])
+    return { repo: body.repo ?? null, search: body.search ?? null, timeoutSec: body.search_timeout_sec, staleDays: body.stale_days }
   } catch (e) {
     if (!(e instanceof ConfigError)) throw e
     warn(`설정을 읽지 못해 맥락 문서 저장소 설정이 없는 것으로 본다: ${e.message}`)
-    return { repo: null, search: null, timeoutSec: 20, staleDays: STALE_DAYS }
+    return { repo: null, search: null, timeoutSec: DEFAULT_KNOWLEDGE_SEARCH_TIMEOUT_SEC, staleDays: STALE_DAYS }
   }
-  const to = typeof body.repo === 'string' && body.repo.trim() ? body.repo.trim() : null
-  const search = Array.isArray(body.search) && body.search.length > 0 && body.search.every((x) => typeof x === 'string' && x) ? (body.search as string[]) : null
-  const sec = typeof body.search_timeout_sec === 'number' && Number.isInteger(body.search_timeout_sec) && body.search_timeout_sec > 0 ? body.search_timeout_sec : 20
-  const stale = typeof body.stale_days === 'number' && Number.isInteger(body.stale_days) && body.stale_days > 0 ? body.stale_days : STALE_DAYS
-  return { repo: to, search, timeoutSec: sec, staleDays: stale }
 }
 
 export function stateFile(repo: string): string {
