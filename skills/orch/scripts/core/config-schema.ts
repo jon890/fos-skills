@@ -1,12 +1,14 @@
 // 설정 파일(<orch 루트>/config.json)의 키 검사표. 아는 키마다 값 검사를 두고, 파일 전체의 문제를 모은다.
 //
-// 부르는 곳은 둘이다. orch doctor 의 설정 검사(doctor/orch-doctor.ts)와 `orch config`(config/orch-config.ts, 다음 PR)다.
+// 부르는 곳은 orch doctor 의 설정 검사(doctor/orch-doctor.ts), `orch config`(config/orch-config.ts), 설정 초기화(core/init.ts, lib/init-apply.ts)와 참고 파일(lib/config-reference.ts)이다.
 // zod 는 이 파일만 import 한다(docs/features/orch-config-cli/design.md 「zod 와 의존 설치」). 그래서 의존 설치가 실패한 머신에서도
 // 다른 명령은 돈다. 이 파일은 파일을 읽지 않고 오류를 던지지 않는다. 틀린 곳은 모두 Problem 으로 돌려준다.
 //
 // 기준: 「그 키를 읽는 모든 곳이 오류 없이 뜻대로 쓰는 값」. 키별 기준과 근거는 design.md 「키별 검사 기준」 이 소유한다.
 //   읽는 쪽이 조용히 무시하거나 뜻과 다르게 도는 값(0 이하의 대기 시간, Node 타이머 상한 초과)도 받지 않는다.
 //   읽는 쪽과 어긋나지 않는지는 skills/orch/tests/config-schema-readers.spec.ts 가 본다.
+//   옮긴 절(core/config-keys.ts 의 CONFIG_KEYS)은 fromKeys 로 키 정의 표의 값 꼴을 먼저 돌리고 엄격한 검사만 더한다.
+//   그 절의 키, 설명, 기본값은 표가 갖는다(docs/features/config-zone/design.md 「검사표와의 관계」).
 //
 // 내보내는 것
 //   Problem          { path, reason, kind }. kind 는 structure(최상위·절의 꼴), unknown(모르는 절·키·이름), removed(옛 설정 칸),
@@ -45,14 +47,14 @@ import {
   TEST_TIMES_KEYS,
 } from './config.ts'
 import type { Config, Section } from './config.ts'
+import { keyDocOf, PIPELINE } from './config-keys.ts'
+import type { DefaultInfo, FieldDoc, Form, KeyDef, KeyDoc, SectionKeys } from './config-keys.ts'
 import { contractSettings } from './contracts.ts'
 import { DEFAULT_KEEP, dockerRules } from './docker.ts'
 import { compileHeavy } from './heavy.ts'
 import { integrationRules } from './integration-evidence.ts'
 import { isObject } from './json.ts'
-import { DEFAULT_STALL_TICKS, DEFAULT_TICK_SEC, stallTicks } from './loop.ts'
 import { boardSettingsFromConfig, DEFAULT_DONE_AFTER, DEFAULT_STEP_LINES } from './milestones.ts'
-import { DEFAULT_IDLE_MIN } from './movement.ts'
 import { groupMap } from './overlap.ts'
 import { joined, sharedGroupsOf } from './refresh.ts'
 import { pyRegExp } from './regexp.ts'
@@ -63,9 +65,13 @@ import { DEFAULT_TEST_TIMES, testTimesSettings } from './test-times.ts'
 export type ProblemKind = 'structure' | 'unknown' | 'removed' | 'value' | 'pair'
 export type Problem = { path: string; reason: string; kind: ProblemKind }
 
+// forms 는 키 정의 표(config-keys.ts)에서 온 꼴이다. 있으면 zod 보다 먼저 돌린다(fromKeys)
 export type Check =
-  | { kind: 'zod'; schema: z.ZodType; doc: KeyDoc }
+  | { kind: 'zod'; schema: z.ZodType; doc: KeyDoc; forms?: TableForms }
   | { kind: 'core'; check: (value: unknown) => Problem[]; names?: readonly string[] | 'free'; doc: KeyDoc }
+
+// 표의 공통 꼴과 명령별 꼴. passNull 이면 null 을 꼴과 zod 없이 통과시킨다
+type TableForms = { path: string; list: readonly Form<unknown>[]; passNull: boolean }
 
 export type Pair = { keys: readonly string[]; check: (body: Record<string, unknown>) => string | null }
 
@@ -156,9 +162,8 @@ function capturePattern(name: string, minGroups: number, mode: 'py-or-none' | 'j
 // nullNote 는 null 을 받는 키에서 명시한 null 의 뜻이다(대부분 생략과 같다)
 // status 가 legacy 인 키는 호환 안내를 위해서만 받는다. 참고 파일에 넣지 않고, 값이 남아 있으면 show --all 이 note 의 조치를 보여 준다.
 
-export type DefaultInfo = { kind: 'value'; value: unknown } | { kind: 'none'; note: string } | { kind: 'computed'; note: string }
-export type FieldDoc = { text: string; default: DefaultInfo }
-export type KeyDoc = { text: string; default: DefaultInfo; status?: 'legacy'; fields?: Readonly<Record<string, FieldDoc>>; nullNote?: string }
+// 타입은 키 정의 표(config-keys.ts)가 갖고 지금 이름으로 다시 내보낸다(lib/config-reference.ts 가 여기서 불러온다)
+export type { DefaultInfo, FieldDoc, KeyDoc } from './config-keys.ts'
 
 const value = (v: unknown): DefaultInfo => ({ kind: 'value', value: v })
 const none = (note: string): DefaultInfo => ({ kind: 'none', note })
@@ -168,7 +173,6 @@ const doc = (text: string, def: DefaultInfo, fields?: Record<string, FieldDoc>):
 const SAME = '생략과 같다'
 const orNull = (info: KeyDoc, note = SAME): KeyDoc => ({ ...info, nullNote: note })
 const legacy = (text: string): KeyDoc => ({ text, default: none('읽지 않는다'), status: 'legacy' })
-const UNREAD = '읽는 코드가 없다. 지워도 동작이 같다'
 
 // ---- 기존 core 판정을 키 하나에 거는 꼴 -----------------------------------------------------------------------
 
@@ -219,6 +223,36 @@ const REVIEW_ENTRY: Check = {
 
 function zodCheck(schema: z.ZodType, info: KeyDoc): Check {
   return { kind: 'zod', schema, doc: info }
+}
+
+// 표의 꼴을 모두 돌려 틀린 곳을 모은다. 같은 경로와 이유는 한 번만 낸다
+function formProblems(forms: TableForms, value: unknown): Problem[] {
+  if (value === null && forms.passNull) return []
+  const found = new Map<string, Problem>()
+  for (const form of forms.list) {
+    const result = form(value)
+    if (result.ok) continue
+    const path = result.at === undefined ? forms.path : `${forms.path}.${result.at}`
+    found.set(`${path}\n${result.reason}`, { path, reason: result.reason, kind: 'value' })
+  }
+  return [...found.values()]
+}
+
+// 옮긴 절의 항목을 키 정의 표에서 만든다(docs/features/config-zone/design.md 「검사표와의 관계」).
+// strict 는 표의 꼴을 통과한 값에만 더 거는 zod 검사이고, 없으면 null 이다. 표와 strict 의 키 집합이 다르면 타입 검사가 실패한다.
+// null 은 nullIsAbsent 이면서 nullNote 가 있는 키만 통과시킨다. 그래야 지금 검사표가 null 을 받던 키만 받는다
+function fromKeys<T extends SectionKeys>(name: Section, table: T, strict: { readonly [K in keyof T]: z.ZodType | null }): Record<string, Check> {
+  return Object.fromEntries(
+    Object.entries(table).map(([key, def]: [string, KeyDef<any, any>]) => {
+      const forms: TableForms = { path: `${name}.${key}`, list: [def.form, ...Object.values(def.readers ?? {})], passNull: def.nullIsAbsent && def.nullNote !== undefined }
+      const schema = strict[key as keyof T]
+      const info = keyDocOf(def)
+      const check: Check = schema
+        ? { kind: 'zod', schema, doc: info, forms }
+        : { kind: 'core', doc: info, ...(def.fields ? { names: Object.keys(def.fields) } : {}), check: (value) => formProblems(forms, value) }
+      return [key, check]
+    }),
+  )
 }
 
 // ---- 키별 검사 --------------------------------------------------------------------------------------------
@@ -326,42 +360,28 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     bot_prs: viaConfig('queue', 'bot_prs', botPrRules, doc('상주 루프가 머지 큐에 넣을 봇 PR 규칙 목록({author, head, after_min})', none('봇 PR 을 머지 큐에 넣지 않는다'))),
     integration_tests: viaConfig('queue', 'integration_tests', integrationRules, doc('바뀐 모듈의 통합 테스트 기록을 확인하는 규칙 목록({paths, command, modules})', none('통합 테스트 기록을 보지 않는다'))),
   },
-  pipeline: {
-    enabled: zodCheck(bool, legacy(UNREAD)),
-    tick_sec: zodCheck(timer, doc('상주 루프의 틱 간격(초)', value(DEFAULT_TICK_SEC))),
-    slow_sec: zodCheck(timer, doc('느린 단계(보드 동기화, 정리)를 따로 도는 주기(초)', none('느린 단계도 틱마다 함께 돈다'))),
-    digest_sec: zodCheck(timer, doc('안내성 루프 알림을 DIGEST 하나로 모아 보내는 주기(초)', value(1800))),
-    request_ack_sec: zodCheck(timer, doc('받은 요청에 답이 없을 때 보낸 쪽에 알리기까지의 시간(초)', value(1800))),
-    main_repos: zodCheck(stringList, doc('이 저장소의 메인이 함께 맡는 다른 저장소 경로 목록. 그 저장소에 메인이 없으면 이 메인이 요청을 받는다', value([]))),
-    ready_slots: zodCheck(z.unknown(), legacy('폐기된 draft CI 슬롯 키다. 지운다')),
-    docs_merge: zodCheck(bool, legacy(UNREAD)),
-    after_queue_interval_sec: zodCheck(z.number().min(0), legacy(UNREAD)),
-    ci_missing_after_sec: zodCheck(z.number().min(0), legacy(UNREAD)),
-    update_behind_drafts: zodCheck(bool, legacy(UNREAD)),
-    authors: zodCheck(stringList, doc('"내 PR" 로 볼 작성자 목록', computed('gh 의 현재 사용자'))),
-    watch_authors: zodCheck(stringList, doc('상주 루프가 새 커밋과 작성자 답글을 알릴 외부 PR 작성자 목록. "*" 는 내 PR 이 아닌 모든 사람이다', none('외부 PR 을 감시하지 않는다'))),
-    stall_ticks: {
-      kind: 'core',
-      names: ['error', 'idle'],
-      doc: doc('같은 멈춤 화면을 몇 틱 보면 worker-stalled 를 낼지. 0 이면 그 상태를 보지 않는다', value({ ...DEFAULT_STALL_TICKS }), {
-        error: { text: '모델 오류로 멈춘 화면', default: value(DEFAULT_STALL_TICKS.error) },
-        idle: { text: '입력을 기다리는 화면', default: value(DEFAULT_STALL_TICKS.idle) },
-      }),
-      check: (value) => {
-        try {
-          stallTicks(value)
-          return []
-        } catch (e) {
-          return asProblem('pipeline.stall_ticks', e)
-        }
-      },
-    },
-    stall_error_retries: zodCheck(z.number().int().min(0), doc('worker-stalled 핸들러가 없을 때 오류로 멈춘 worker 에게 "계속 진행해" 를 보내는 최대 횟수', value(3))),
-    idle_min: zodCheck(z.number().min(0), doc('워크트리와 화면이 이 분 넘게 그대로면 멈춘 worker 로 본다. 0 이면 보지 않는다', value(DEFAULT_IDLE_MIN))),
-    idle_exited: zodCheck(bool, doc('프로세스가 끝난 열린 dispatch 를 멈춘 worker 로 볼지', value(true))),
-    refresh_slots: zodCheck(z.number().int().min(0), doc('머지 차례 전에 뒤처진 PR 에 base 를 미리 합치는 최신화의 동시 상한. 0 이면 끈다', value(0))),
-    refresh_worker_paths: zodCheck(regexpSource('pipeline.refresh_worker_paths', '|'), doc('최신화 때 이 정규식에 맞는 파일은 update-branch 대신 worker 에게 합치기를 보낸다', none('모두 update-branch 로 합친다'))),
-  },
+  // 키와 설명, 기본값은 키 정의 표(config-keys.ts 의 PIPELINE)가 갖는다. 여기는 표의 꼴 위에 더하는 엄격한 검사만 둔다
+  pipeline: fromKeys('pipeline', PIPELINE, {
+    enabled: bool,
+    tick_sec: timer,
+    slow_sec: timer,
+    digest_sec: timer,
+    request_ack_sec: timer,
+    main_repos: stringList,
+    ready_slots: null,
+    docs_merge: bool,
+    after_queue_interval_sec: z.number().min(0),
+    ci_missing_after_sec: z.number().min(0),
+    update_behind_drafts: bool,
+    authors: null,
+    watch_authors: stringList,
+    stall_ticks: null,
+    stall_error_retries: null,
+    idle_min: null,
+    idle_exited: null,
+    refresh_slots: null,
+    refresh_worker_paths: null,
+  }),
   plugin: { auto_update: zodCheck(bool, doc('상주 루프가 fos-skills 새 버전을 확인하고 이 머신의 설치본을 갱신할지', value(true))) },
   heavy: Object.fromEntries(
     HEAVY_KEYS.map((key) => [
@@ -611,7 +631,14 @@ function zodProblems(prefix: string, schema: z.ZodType, value: unknown): Problem
 
 function checkKey(name: Section, key: string, value: unknown): Problem[] {
   const entry = KEYS[name][key]
-  if (entry.kind === 'zod') return zodProblems(`${name}.${key}`, entry.schema, value)
+  if (entry.kind === 'zod') {
+    if (entry.forms) {
+      if (value === null && entry.forms.passNull) return []
+      const own = formProblems(entry.forms, value)
+      if (own.length > 0) return own
+    }
+    return zodProblems(`${name}.${key}`, entry.schema, value)
+  }
   return entry.check(value)
 }
 

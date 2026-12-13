@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { activeKeys, docOf, KEYS } from '../scripts/core/config-schema.ts'
+import { activeKeys, docOf, KEYS, problems } from '../scripts/core/config-schema.ts'
+import { CONFIG_KEYS } from '../scripts/core/config-keys.ts'
 import type { DefaultInfo } from '../scripts/core/config-schema.ts'
 import { allowNoChecksOf, SECTIONS } from '../scripts/core/config.ts'
 import { autoAdvanceOf } from '../scripts/core/auto-advance.ts'
@@ -103,8 +104,9 @@ test('명령 스크립트가 인라인으로 읽는 기본값은 검사표와 �
 test('null 을 받는 활성 키는 명시한 null 의 뜻을 적는다', () => {
   for (const { section, key } of activeKeys()) {
     const check = KEYS[section][key]
-    if (check.kind !== 'zod') continue
-    const accepts = check.schema.safeParse(null).success
+    // 키 정의 표에서 만든 항목은 core 종류도 표의 꼴로 null 을 판정한다. 나머지 core 판정은 짝 키가 필요해 따로 보지 않는다
+    if (check.kind !== 'zod' && !Object.hasOwn(CONFIG_KEYS, section)) continue
+    const accepts = !problems({ [section]: { [key]: null } }).some((problem) => problem.path.startsWith(`${section}.${key}`) && problem.kind !== 'pair')
     assert.equal(Boolean(check.doc.nullNote), accepts, `${section}.${key}: null 을 ${accepts ? '받는데 뜻이 없다' : '받지 않는데 뜻이 있다'}`)
   }
 })
@@ -112,4 +114,10 @@ test('null 을 받는 활성 키는 명시한 null 의 뜻을 적는다', () => 
 test('core 판정이 읽는 참거짓 키의 기본값은 빈 설정에서 판정이 내는 값과 같다', () => {
   assert.equal(valueOf('queue', 'allow_no_checks'), allowNoChecksOf({}))
   assert.equal(valueOf('board', 'auto_advance'), autoAdvanceOf({}))
+})
+
+test('옮긴 절의 검사표 키는 키 정의 표의 키와 같은 집합, 같은 순서다', () => {
+  for (const [section, table] of Object.entries(CONFIG_KEYS)) {
+    assert.deepEqual(Object.keys(KEYS[section as (typeof SECTIONS)[number]]), Object.keys(table), section)
+  }
 })

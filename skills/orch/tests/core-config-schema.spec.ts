@@ -108,10 +108,12 @@ describe('키별 표본', () => {
   })
 
   test('zod 가 낸 이유는 한국어이고 영어 기본 문구가 없다', () => {
-    const found = problems({ pipeline: { tick_sec: -1, enabled: 'x' }, hooks: { timeouts: { tick: 'x' } }, queue: { poll_min_sec: 1.5 } })
-    assert.ok(found.length >= 4)
-    for (const problem of found) assert.doesNotMatch(problem.reason, /Invalid|Too small|expected/i, problem.reason)
-    assert.ok(found.some((problem) => /너무 작습니다/.test(problem.reason)))
+    // pipeline.tick_sec 의 -1 은 키 정의 표의 꼴이 먼저 막고, 꼴을 통과한 상한 초과는 zod 가 막는다
+    const found = problems({ pipeline: { tick_sec: -1, digest_sec: TIMER_MAX_SEC + 1, enabled: 'x' }, hooks: { timeouts: { tick: 'x' } }, queue: { poll_min_sec: 1.5 } })
+    assert.ok(found.length >= 5)
+    for (const problem of found) assert.doesNotMatch(problem.reason, /Invalid|Too small|Too big|expected/i, problem.reason)
+    assert.ok(found.some((problem) => problem.path === 'pipeline.tick_sec' && problem.reason === '양수여야 한다'))
+    assert.ok(found.some((problem) => problem.path === 'pipeline.digest_sec' && /너무 큽니다/.test(problem.reason)))
   })
 
   test('hooks.timeouts 의 모르는 이벤트 이름은 키마다 unknown 문제 하나다', () => {
