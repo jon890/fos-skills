@@ -7,6 +7,13 @@
 //     마켓플레이스가 로컬 폴더(known_marketplaces.json 의 source 가 directory)면 claude 는 그 폴더의 version 을 설치한다.
 //     로컬 버전이 뒤처졌고 checkout 이 깨끗한 main 이면 fast-forward 로 받은 뒤 갱신한다.
 //     그래도 설치 기록이 main 보다 낮으면 이유에 로컬 폴더와 그 폴더의 version 을 붙인다.
+// 정리: 이번에 갱신에 성공한 설정 폴더마다 fos-skills 옛 버전 폴더 가운데 설치 기록에 없고 실행 중 프로세스가 쓰지 않는 것을 지운다.
+//     판정과 삭제는 machine-cleanup 의 delete_plugin_cache.ts(pruneOldVersions)가 소유한다. 같은 플러그인 안의 스킬이라 그대로 가져다 쓴다.
+//     정리할 때만 동적 import 한다. 그 폴더가 없는 번들(일부만 복사한 테스트 번들 등)에서도 루프와 갱신은 그대로 돌고 정리만 실패로 남는다.
+//     갱신 전에 뜬 Claude 세션이 읽고 있을 수 있는 버전은 남긴다. 버전마다 설치 기록에서 처음 빠진 것을 본 시각을 상태 폴더의
+//     plugin-cache-retired.json 에 남기고, 그 시각이 가장 오래된 세션의 시작보다 앞선 버전만 지운다.
+//     갱신 직전 설치 기록이 가리키던 폴더는 넘겨서 옛 시각을 버린다. 빠졌다가 다시 설치된 버전도 이번 갱신으로 빠진 것으로 다시 센다.
+//     결과는 report.prune 에 남겨 updateSummary 가 갱신 결과 줄 옆에 한 줄로 보인다. 판정이나 삭제가 실패해도 results 는 바꾸지 않는다.
 import { randomUUID } from 'node:crypto'
 import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -19,15 +26,33 @@ import { run, runAsync, stopping } from '../lib/proc.ts'
 import type { RunOptions, RunResult } from '../lib/proc.ts'
 import { profilesRoot } from '../lib/claude-profile.ts'
 import { PLUGIN } from '../lib/install-record.ts'
+import type { PruneSummary } from '../../../machine-cleanup/scripts/delete_plugin_cache.ts'
 
 export const UPDATE_MS = 30 * 60 * 1000
 const COMMAND_MS = 180_000
 const MARKETPLACE = PLUGIN.split('@')[1]
 type Entry = { scope?: unknown; projectPath?: unknown; installPath?: unknown; version?: unknown }
 export type UpdateResult = { configDir: string; scope: string; projectPath?: string; oldVersion: string; result: 'success' | 'failed' | 'skipped'; reason?: string }
-export type UpdateReport = { version: string; checkedAt: number; results: UpdateResult[]; failureNotified?: string; notifyFailure?: boolean }
+export type PruneReport = PruneSummary | { error: string }
+export type UpdateReport = { version: string; checkedAt: number; results: UpdateResult[]; failureNotified?: string; notifyFailure?: boolean; prune?: PruneReport }
 type Exec = (argv: string[], options?: RunOptions) => Promise<RunResult>
-type Options = { home?: string; profiles?: string; stateDir?: string; repository?: string; now?: number; exec?: Exec }
+// 갱신한 설정 폴더들의 plugins 폴더를 받아 옛 버전 폴더를 지운다. retiredFile 은 버전이 설치 기록에서 빠진 시각을 남기는 파일이고,
+// installedBefore 는 갱신 직전 설치 기록이 가리키던 폴더다. 쓰는 버전을 확인하지 못하면 던진다
+export type Prune = (pluginsDirs: string[], retiredFile: string, installedBefore: string[]) => PruneSummary | Promise<PruneSummary>
+type Options = { home?: string; profiles?: string; stateDir?: string; repository?: string; now?: number; exec?: Exec; prune?: Prune }
+
+const [PLUGIN_NAME] = PLUGIN.split('@')
+const defaultPrune: Prune = async (dirs, retiredFile, installedBefore) => {
+  const { pruneOldVersions } = await import('../../../machine-cleanup/scripts/delete_plugin_cache.ts')
+  return pruneOldVersions(dirs, { marketplace: MARKETPLACE, plugin: PLUGIN_NAME, retiredFile, installedBefore })
+}
+
+// 머리 주석의 「정리」. 실패는 이유만 남긴다
+export async function pruneAfterUpdate(configDirs: string[], stateDir: string, installedBefore: string[], prune: Prune = defaultPrune): Promise<PruneReport | undefined> {
+  if (configDirs.length === 0) return undefined
+  try { return await prune(configDirs.map(dir => join(dir, 'plugins')), join(stateDir, 'plugin-cache-retired.json'), installedBefore) }
+  catch (e) { return { error: (e instanceof Error ? e.message : String(e)).split('\n')[0] } }
+}
 
 export { comparePluginVersion }
 
@@ -206,6 +231,8 @@ export async function updatePlugins(options: Options = {}): Promise<UpdateReport
     const results: UpdateResult[] = []
     // 마켓플레이스 사본이 낡으면 update 가 낡은 버전을 최신으로 본다. 프로필마다 update 전에 한 번 갱신한다.
     const marketplace = new Map<string, string | undefined>()
+    const updated = new Set<string>()
+    const installedBefore = targets.map(({ entry }) => String(entry.installPath))
     for (const { configDir, entry } of targets) {
       const projectPath = typeof entry.projectPath === 'string' ? entry.projectPath : undefined
       const oldVersion = installedVersion(entry)
@@ -235,19 +262,23 @@ export async function updatePlugins(options: Options = {}): Promise<UpdateReport
       const command = await exec(['claude', 'plugin', 'update', PLUGIN, '--scope', entry.scope, '--yes'], {
         cwd, env: { CLAUDE_CONFIG_DIR: configDir }, timeoutMs: COMMAND_MS, group: true,
       })
-      const updated = records(configDir).find(row => row.scope === entry.scope && row.projectPath === entry.projectPath)
-      const recorded = typeof updated?.version === 'string' ? updated.version : undefined
+      const row = records(configDir).find(found => found.scope === entry.scope && found.projectPath === entry.projectPath)
+      const recorded = typeof row?.version === 'string' ? row.version : undefined
       const reached = recorded !== undefined && (comparePluginVersion(recorded, version) ?? -1) >= 0
-      if (command.code === 0 && reached) results.push({ configDir, scope: entry.scope, projectPath, oldVersion, result: 'success', ...(marketplaceFailure ? { reason: marketplaceFailure } : {}) })
-      else {
+      if (command.code === 0 && reached) {
+        updated.add(configDir)
+        results.push({ configDir, scope: entry.scope, projectPath, oldVersion, result: 'success', ...(marketplaceFailure ? { reason: marketplaceFailure } : {}) })
+      } else {
         const reason = command.code !== 0 ? lastLine(command) : behindReason(configDir, recorded, version)
         results.push({ configDir, scope: entry.scope, projectPath, oldVersion, result: 'failed', reason: marketplaceFailure ? `${reason} (${marketplaceFailure})` : reason })
       }
     }
     const notifyFailure = results.some(row => row.result === 'failed') && previous?.failureNotified !== version
+    const prune = stopping() ? undefined : await pruneAfterUpdate([...updated], stateDir, installedBefore, options.prune)
     const report: UpdateReport = { version, checkedAt: now, results,
       failureNotified: notifyFailure ? version : previous?.failureNotified,
       ...(notifyFailure ? { notifyFailure: true } : {}),
+      ...(prune ? { prune } : {}),
     }
     saveReport(stateDir, report)
     return report
@@ -259,5 +290,24 @@ export function updateSummary(report: UpdateReport): string {
   const headline = report.results.some(row => row.result === 'success')
     ? `fos-skills ${report.version} 설치됨, 세션은 쉴 때 다시 읽는다`
     : report.results.some(row => row.result === 'failed') ? `fos-skills ${report.version} 설치 실패` : `fos-skills ${report.version} 변경 없음`
-  return [headline, ...lines].join('\n')
+  const prune = pruneLine(report.prune)
+  return [headline, ...lines, ...(prune ? [prune] : [])].join('\n')
+}
+
+// 옛 버전 폴더 정리 결과 한 줄. 지운 것도 실패도 없으면 줄을 내지 않는다
+export function pruneLine(prune: PruneReport | undefined): string | null {
+  if (!prune) return null
+  if ('error' in prune) return `옛 버전 폴더 정리 안 함: ${prune.error}`
+  if (prune.removed === 0 && prune.failed === 0) return null
+  return `옛 버전 폴더 ${prune.removed}개 ${sizeText(prune.bytes)} 지움${prune.failed ? `, 실패 ${prune.failed}개` : ''}`
+}
+
+// machine-cleanup 의 human 과 같은 꼴(1024 단위, 소수 한 자리). 이 파일을 불러올 때 그 스킬을 읽지 않으려고 따로 둔다
+function sizeText(bytes: number): string {
+  let num = bytes
+  for (const unit of ['B', 'KB', 'MB']) {
+    if (num < 1024) return `${num.toFixed(1)}${unit}`
+    num /= 1024
+  }
+  return `${num.toFixed(1)}GB`
 }

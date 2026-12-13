@@ -121,6 +121,55 @@ export function readPs(): string {
   return done.stdout
 }
 
+// `ps -o etime=` 의 경과 시간(`[[일-]시:]분:초`)을 초로. 꼴이 아니면 null
+export function parseEtime(text: string): number | null {
+  const m = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(text.trim())
+  if (!m) return null
+  return ((Number(m[1] ?? 0) * 24 + Number(m[2] ?? 0)) * 60 + Number(m[3])) * 60 + Number(m[4])
+}
+
+// `ps -axww -o pid=,etime=,comm=` 출력에서 실행 파일 이름이 claude 인 프로세스(Claude Code 세션)의 시작 시각(초).
+// 세션은 명령줄에 플러그인 캐시 경로가 없어 runningKeys 로 보이지 않는다. 경과 시간을 읽지 못한 세션이 있으면 던진다
+export function sessionStarts(psOutput: string, now: number): number[] {
+  const out: number[] = []
+  for (const line of pySplitLines(psOutput)) {
+    const [pidText, etime, comm] = splitWhitespace(line, 2)
+    if (!comm || !Number.isInteger(Number(pidText))) continue
+    if (comm.trim().split('/').at(-1) !== 'claude') continue
+    const elapsed = parseEtime(etime)
+    if (elapsed === null) throw new Error(`Claude 세션 ${pidText} 의 경과 시간을 읽지 못했다: ${etime}`)
+    out.push(now - elapsed)
+  }
+  return out
+}
+
+// 실행 중인 Claude 세션의 시작 시각을 읽는다. 실패하면 던진다
+export function readSessionStarts(now: number = pyTime()): number[] {
+  const done = runText(['ps', '-axww', '-o', 'pid=,etime=,comm='], { timeoutSec: 30 })
+  if (done.failure || done.code !== 0) throw new Error(`ps 로 Claude 세션을 읽지 못했다: ${done.failure ?? `종료 코드 ${done.code}`} ${done.stderr.trim()}`.trim())
+  return sessionStarts(done.stdout, now)
+}
+
+// 버전 폴더 경로마다 설치 기록에서 처음 빠진 것을 본 시각(초). 자동 정리가 상태 파일에 남긴다
+export type RetiredSeen = Record<string, number>
+
+// 이번에 본 버전 폴더로 기록을 고친다. 설치 기록에 있는 폴더는 빼고, 처음 빠진 폴더는 now 를 넣는다.
+// 기록에 없던 기존 폴더도 now 다(실제로 빠진 시각보다 늦게 잡아 덜 지우는 쪽). 이번에 보지 않은 폴더는 아직 있으면 그대로 둔다
+export function updateRetired(previous: RetiredSeen, seen: string[], recorded: Set<string>, now: number, exists: (path: string) => boolean): RetiredSeen {
+  const out: RetiredSeen = {}
+  for (const [path, at] of Object.entries(previous)) if (!seen.includes(path) && exists(path)) out[path] = at
+  for (const path of seen) if (!recorded.has(path)) out[path] = previous[path] ?? now
+  return out
+}
+
+// 세션이 그 버전을 읽고 있을 수 있는가. 가장 오래된 세션이 시작하기 전에 설치 기록에서 빠진 것을 본 버전만 아무 세션도 읽지 않는다고 본다.
+// 사용자 범위와 프로젝트 범위가 다른 버전을 가리켜도 기록에서 빠진 시각은 버전마다 따로 본다
+export function maybeLoaded(path: string, retired: RetiredSeen, starts: number[]): boolean {
+  if (starts.length === 0) return false
+  const at = retired[path]
+  return at === undefined || at > Math.min(...starts)
+}
+
 // 키가 가리키는 폴더의 실제 경로 집합. 링크 버전이면 그 링크가 가리키는 폴더가 들어간다
 export function protectedPaths(caches: string[], keys: Iterable<string>): Set<string> {
   const out = new Set<string>()
