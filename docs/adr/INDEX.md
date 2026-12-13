@@ -44,6 +44,7 @@
 | [ADR-041](041-merge-queue-conflict-skip.md) | 충돌한 PR 은 머지 큐에서 빼고 뒤 PR 을 이어 머지한다 | accepted | - |
 | [ADR-042](042-board-intermediate-workers.md) | 같은 일을 이어 가는 worker 는 새 보드 항목을 만들지 않고 기존 항목에 붙는다 | accepted | - |
 | [ADR-043](043-adr-technical-decisions-only.md) | 새 ADR 은 기술 결정만 담는다 | accepted | - |
+| [ADR-044](044-board-store-transaction.md) | 보드 쓰기는 잠금 안에서 계획 함수를 부르는 트랜잭션으로 하고 지문은 CLI 에만 둔다 | accepted | - |
 
 ## 대체됨
 
