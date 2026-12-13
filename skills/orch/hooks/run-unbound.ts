@@ -10,7 +10,8 @@ import { orcaJson } from '../scripts/lib/orca.ts'
 import { withOwnerLock } from '../scripts/lib/owner-lock.ts'
 import { pathOf } from '../scripts/lib/paths.ts'
 
-const LIMIT_MS = 8_000
+// Orca 가 터미널 핸들을 추가 확인할 수 있어 SessionStart 의 10초 제한에 여유를 둔다.
+const LIMIT_MS = 6_000
 const deadline = Date.now() + LIMIT_MS
 const timeout = () => Math.max(1, deadline - Date.now())
 
