@@ -89,6 +89,11 @@
           },
           {
             "type": "command",
+            "command": "node --disable-warning=ExperimentalWarning \"${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/block-worker-done.ts\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
             "command": "node --disable-warning=ExperimentalWarning \"${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/block-approval-press.ts\"",
             "timeout": 10
           },
