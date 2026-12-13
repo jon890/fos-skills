@@ -75,7 +75,8 @@
 //        「원격」 발견도 --lint-ack 으로 넘기지 못하고 5 로 멈춘다.
 //        spec-lint 에 앞서 그 행의 1등(한도가 남은 가장 높은 후보)을 계산해 --recommended 로 넘긴다(smart-routing REQ19). 0 의 판정에서 읽은 한도를 다시 쓰고,
 //        1등이 없거나 원격 띄우기면 none 이다. 같은 1등과 지시서의 worker.reason 을 띄우기 이력의 recommended, reason 에 남긴다(REQ20)
-//        SPEC_LINT 로 spec-lint 를 바꾼다
+//        spec-lint 는 같은 프로세스에서 모듈로 부르고(spec/spec-lint.ts 의 lintSpecs) 발견 목록의 종류로 거부를 정한다. 출력 글을 다시 읽지 않는다.
+//        SPEC_LINT 를 주면 그 프로그램을 같은 인자와 --json 으로 띄워 표준 출력의 발견 목록 JSON(`{"findings": [...]}`, 비면 발견 없음)을 읽는다. 테스트가 가짜를 넣을 때 쓴다
 //     1-1-1. 저장소(주 checkout)가 Orca 에 등록됐는지 `orca repo show` 로 본다(lib/orca.ts 의 repoRegistered). repo_not_found 면 번호 예약과
 //        워크트리를 만들기 전에 `orca repo add --path <저장소>` 를 안내하고 1 로 멈춘다. 등록되지 않은 저장소의 워크트리는 Orca 가 알아보지 못해
 //        worker-start 전에 실패하고, 다시 부르면 남은 경로 때문에 make-worktree 가 거부했다(2026-11-20 OCR.Metering).
@@ -189,6 +190,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { artifactBoardId, boardQuery, newBoardItemId, readBoard, registerBoard } from '../lib/board.ts'
 import { findBoardItem, isNextStageMismatch } from '../core/board-find.ts'
+import { fixedRecommend, lintSpecs, renderFinding, UsageError as LintUsageError, type Finding, type LintOptions } from '../spec/spec-lint.ts'
 import { prNumbers } from '../core/board-pr-stages.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
 import { boardPath, staleBoardSetting } from '../lib/board-file.ts'
@@ -524,16 +526,16 @@ function listed(worktree: string): boolean {
 }
 
 // 루프 검사가 상대경로 스펙을 읽을 곳. --worktree 면 그 워크트리, --resume-remote 면 origin/<지시서 브랜치>, 아니면 spec-lint 의 기본(origin/<base>)이다
-function loopSource(a: Args, specPath: string): string[] {
-  if (a.worktree) return ['--spec-root', realPath(a.worktree.replace(/^path:/, ''))]
-  if (!a.resumeRemote) return []
+function loopSource(a: Args, specPath: string): Pick<LintOptions, 'specRoot' | 'specRef'> {
+  if (a.worktree) return { specRoot: realPath(a.worktree.replace(/^path:/, '')) }
+  if (!a.resumeRemote) return {}
   let branch: string | undefined
   try {
     branch = branchesOf(readFileSync(specPath, 'utf8'))[0]
   } catch {
     branch = undefined
   }
-  return branch ? ['--spec-ref', `origin/${branch}`] : []
+  return branch ? { specRef: `origin/${branch}` } : {}
 }
 
 // 지시서의 보드 항목이 이슈를 연결했으면 맡음을 판정하고 보드의 맡은 쪽 표시를 이슈에 맞춘다. 시작을 막을 이유가 있으면 그 글, 없으면 null.
@@ -580,54 +582,66 @@ export async function claimStartRefusal(repo: string, id: string | undefined): P
   })
 }
 
-// spec-lint 의 막을 발견 가운데 「보드」 줄. 막을 발견을 먼저 내고 경고를 뒤에 내므로, stderr 요약의 막을 발견 수만큼 앞줄만 본다.
-// 요약이 없으면(가짜 spec-lint) 모든 줄을 본다. 「보드」 경고(id 뒤 설명)는 막을 발견 뒤에 나와 세지 않는다
-
-export function boardFindings(stdout: string, stderr: string): string[] {
-  return blockingFindings(stdout, stderr, ': 보드: ')
-}
-
-// 막을 발견 가운데 「전환」 줄. 저장소 설정 worker.require_frontmatter 를 켠 뒤 처음 띄우는 줄 형식 지시서다. 「전환」 경고는 막을 발견 뒤에 나와 세지 않는다
-export function transitionFindings(stdout: string, stderr: string): string[] {
-  return blockingFindings(stdout, stderr, ': 전환: ')
-}
-
-function blockingLines(stdout: string, stderr: string): string[] {
-  const rows = stdout.split('\n').filter((line) => line.trim())
-  const count = stderr.match(/spec-lint: 막을 발견 (\d+)건/)?.[1]
-  return count === undefined ? rows : rows.slice(0, Number(count))
-}
-
 // launch 가 stderr 에 보이는 spec-lint 줄. 막을 발견과 띄우는 지시서 자신의 발견은 줄마다 남긴다.
 // 공통 지시서 표지처럼 그 밖 경고는 개수 한 줄로 줄이고, 전부 보려면 `orch spec lint` 를 안내한다.
-// 같은 줄은 한 번만 낸다. stdout 이 비면 빈 문자열이다. 게이트 판정은 이 함수가 아니라 blockingLines 를 그대로 본다
-export function lintLaunchLines(stdout: string, stderr: string, specPath: string): string {
-  const seen = new Set<string>()
-  const rows: string[] = []
-  for (const line of stdout.split('\n')) {
-    if (!line.trim() || seen.has(line)) continue
-    seen.add(line)
-    rows.push(line)
-  }
-  if (rows.length === 0) return ''
-  const blocking = new Set(blockingLines(stdout, stderr))
+// 같은 줄은 한 번만 낸다. 발견이 없으면 빈 문자열이다. 짧은 출력이면 orch spec lint 처럼 줄마다 판정 낱말을 붙인다
+export function lintLaunchLines(findings: Finding[], specPath: string): string {
   const name = basename(specPath)
-  const own = (line: string) => {
-    const file = line.slice(0, line.indexOf(':'))
-    return file === name || file.endsWith(`/${name}`)
-  }
+  const own = (finding: Finding) => finding.file !== null && (finding.file === name || finding.file.endsWith(`/${name}`))
+  const brief = short()
+  const seen = new Set<string>()
   const kept: string[] = []
   let rest = 0
-  for (const line of rows) {
-    if (blocking.has(line) || own(line)) kept.push(line)
+  for (const finding of findings) {
+    const line = `${brief ? (finding.blocking ? 'SPEC-ERROR ' : 'SPEC-WARN ') : ''}${renderFinding(finding)}`
+    if (seen.has(line)) continue
+    seen.add(line)
+    if (finding.blocking || own(finding)) kept.push(line)
     else rest += 1
   }
   if (rest > 0) kept.push(`spec-lint: 그 밖 경고 ${rest}건(orch spec lint ${specPath} 로 전부 본다)`)
   return kept.join('\n')
 }
 
-function blockingFindings(stdout: string, stderr: string, kind: string): string[] {
-  return blockingLines(stdout, stderr).filter((line) => line.includes(kind))
+// --lint-ack 으로도 넘기지 못하는 막을 발견의 종류와 거부 글. 머리 주석의 「1-1」. 앞의 것부터 본다
+const UNACKABLE: [kind: string, refusal: (ack: string | null) => string][] = [
+  ['보드', (ack) => `거부: 보드 항목을 정하지 못한 지시서는 --lint-ack 으로도 넘기지 못한다. 넘기면 워크트리 이름으로 따로 항목이 생긴다. 지시서 머리에 \`보드 항목 id: <id>\`, \`보드 항목: 새로\`, \`보드 항목 없음: <이유>\` 가운데 하나를 적는다${ack === null ? '' : `(받은 --lint-ack: ${ack})`}`],
+  ['전환', (ack) => `거부: 저장소 설정 worker.require_frontmatter 가 켜져 처음 띄우는 줄 형식 지시서는 --lint-ack 으로도 넘기지 못한다. \`orch spec migrate <지시서>\` 로 YAML 프론트매터로 바꾼 뒤 띄운다${ack === null ? '' : `(받은 --lint-ack: ${ack})`}`],
+  ['원격', () => '거부: 원격 조회를 허락한 Codex 지시서는 --lint-ack 으로도 넘기지 못한다.'],
+]
+
+// 넘기지 못하는 막을 발견이 있으면 그 거부 글, 없으면 null
+export function unackableRefusal(findings: Finding[], ack: string | null): string | null {
+  for (const [kind, refusal] of UNACKABLE) {
+    if (findings.some((f) => f.blocking && f.kind === kind)) return refusal(ack)
+  }
+  return null
+}
+
+// spec-lint 를 돌린 결과. code 는 CLI 의 종료 코드와 같다(0 통과, 1 막을 발견, 2 검사하지 못함).
+// problem 은 2 일 때의 이유이거나, 검사가 예기치 않게 던진 오류다. 예기치 않은 오류는 CLI 가 1 로 죽던 것처럼 1 로 보고 --lint-ack 없이는 막는다
+type LintRun = { code: number; findings: Finding[]; problem: string }
+
+// 같은 프로세스에서 lintSpecs 를 부른다. SPEC_LINT 가 있으면 그 프로그램의 발견 목록 JSON 을 읽는다(머리 주석의 「1-1」)
+async function runSpecLint(options: LintOptions, args: string[], execute: typeof runAsync): Promise<LintRun> {
+  const fake = process.env.SPEC_LINT
+  if (fake) {
+    const done = await execute(scriptCommand(fake, [...args, '--json']))
+    if (done.code !== 0 && done.code !== 1) return { code: done.code, findings: [], problem: done.stderr.trim().split('\n').pop() ?? '' }
+    try {
+      const findings = done.stdout.trim() ? (JSON.parse(done.stdout) as { findings: Finding[] }).findings : []
+      return { code: done.code, findings, problem: '' }
+    } catch (e) {
+      return { code: 2, findings: [], problem: `발견 목록 JSON 을 읽지 못했다: ${(e as Error).message}` }
+    }
+  }
+  try {
+    const findings = lintSpecs(options)
+    return { code: findings.some((f) => f.blocking) ? 1 : 0, findings, problem: '' }
+  } catch (e) {
+    const message = `spec-lint: ${(e as Error).message}`
+    return e instanceof LintUsageError ? { code: 2, findings: [], problem: message } : { code: 1, findings: [], problem: (e as Error).stack ?? message }
+  }
 }
 
 // 같은 보드 항목의 정리(finish-pr)가 도는지. 머리 주석의 「1-1」.
@@ -674,34 +688,33 @@ async function lintGate(a: Args, continuation: boolean, execute: typeof runAsync
   const base = (a.base || defaultBase(repo) || '').replace(/^origin\//, '')
   const source = loopSource(a, specPath)
   // 이어 띄우면 보드 검사(spec-lint 의 `보드`)가 그 워크트리의 worker 줄로 항목을 찾는다
-  const own = a.worktree ? ['--worktree', realPath(a.worktree.replace(/^path:/, ''))] : []
-  const args = ['--repo', repo, ...(base ? ['--base', base] : []), ...source, ...own, ...others.flatMap((file) => ['--active', file]), ...(continuation ? ['--active', specPath] : []), '--recommended', recommended ? JSON.stringify(recommended) : 'none', specPath]
-  const done = await execute(scriptCommand(process.env.SPEC_LINT || scriptPath('spec-lint'), args))
+  const worktree = a.worktree ? realPath(a.worktree.replace(/^path:/, '')) : undefined
+  const active = [...others, ...(continuation ? [specPath] : [])]
+  const options: LintOptions = { repo, specs: [specPath], active, ...(base ? { base } : {}), ...source, worktree, recommend: fixedRecommend(recommended) }
+  // SPEC_LINT 로 바꾼 프로그램이 받는 인자. CLI 옵션과 같다
+  const args = ['--repo', repo, ...(base ? ['--base', base] : []),
+    ...(source.specRoot ? ['--spec-root', source.specRoot] : []), ...(source.specRef ? ['--spec-ref', source.specRef] : []),
+    ...(worktree ? ['--worktree', worktree] : []), ...active.flatMap((file) => ['--active', file]),
+    '--recommended', recommended ? JSON.stringify(recommended) : 'none', specPath]
+  const done = await runSpecLint(options, args, execute)
   if (done.code !== 1) {
     if (done.code === 0) {
-      const shown = lintLaunchLines(done.stdout, done.stderr, specPath)
+      const shown = lintLaunchLines(done.findings, specPath)
       if (shown) err(shown)
     }
-    if (done.code !== 0) err(`경고: spec-lint 가 종료 코드 ${done.code} 로 끝나 검사하지 못했다: ${done.stderr.trim().split('\n').pop() ?? ''}`)
+    if (done.code !== 0) err(`경고: spec-lint 가 종료 코드 ${done.code} 로 끝나 검사하지 못했다: ${done.problem}`)
     return { stop: null, acked: null, deferFinish: false }
   }
-  const lines = blockingLines(done.stdout, done.stderr)
-  if (allowFinishWait && lines.length > 0 && lines.every(isNextStageMismatch) && itemFinishRunning(repo, specPath, a.worktree)) {
+  const blocking = done.findings.filter((f) => f.blocking)
+  if (allowFinishWait && blocking.length > 0 && blocking.every((f) => isNextStageMismatch(f.text)) && itemFinishRunning(repo, specPath, a.worktree)) {
     return { stop: null, acked: null, deferFinish: true }
   }
-  const shown = lintLaunchLines(done.stdout, done.stderr, specPath)
+  const shown = lintLaunchLines(done.findings, specPath)
   if (shown) err(shown)
-  const board = boardFindings(done.stdout, done.stderr)
-  if (board.length > 0) {
-    err(`거부: 보드 항목을 정하지 못한 지시서는 --lint-ack 으로도 넘기지 못한다. 넘기면 워크트리 이름으로 따로 항목이 생긴다. 지시서 머리에 \`보드 항목 id: <id>\`, \`보드 항목: 새로\`, \`보드 항목 없음: <이유>\` 가운데 하나를 적는다${a.lintAck === null ? '' : `(받은 --lint-ack: ${a.lintAck})`}`)
-    return { stop: 5, acked: null, deferFinish: false }
-  }
-  if (transitionFindings(done.stdout, done.stderr).length > 0) {
-    err(`거부: 저장소 설정 worker.require_frontmatter 가 켜져 처음 띄우는 줄 형식 지시서는 --lint-ack 으로도 넘기지 못한다. \`orch spec migrate <지시서>\` 로 YAML 프론트매터로 바꾼 뒤 띄운다${a.lintAck === null ? '' : `(받은 --lint-ack: ${a.lintAck})`}`)
-    return { stop: 5, acked: null, deferFinish: false }
-  }
-  if (blockingFindings(done.stdout, done.stderr, ': 원격: ').length > 0) {
-    err('거부: 원격 조회를 허락한 Codex 지시서는 --lint-ack 으로도 넘기지 못한다.')
+  if (done.problem) err(done.problem)
+  const refusal = unackableRefusal(done.findings, a.lintAck)
+  if (refusal !== null) {
+    err(refusal)
     return { stop: 5, acked: null, deferFinish: false }
   }
   if (a.lintAck === null) {

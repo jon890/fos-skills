@@ -211,7 +211,7 @@ describe('선택 정책과 영구 이력', () => {
       spawnSync('git', ['-C', tmp, 'commit', '-qm', 'initial'], { env })
       spawnSync('git', ['-C', tmp, 'update-ref', 'refs/remotes/origin/main', 'HEAD'], { env })
       recordHistory(tmp, prior({ spec }))
-      env.SPEC_LINT = fileURLToPath(new URL('../scripts/spec/spec-lint.ts', import.meta.url))
+      delete env.SPEC_LINT
       const terminal = mode === 'resume-terminal' ? 'term_new' : 'term_old'
       state({ next_ids: ['ctx_1'], terminals: mode === 'task-retry' ? [] : [{ handle: terminal, worktreePath: worktree }], dispatches: { ctx_1: shown('input_accepted') } })
       const args = mode === 'terminal' ? ['--worktree', worktree, '--', '--terminal', terminal]
