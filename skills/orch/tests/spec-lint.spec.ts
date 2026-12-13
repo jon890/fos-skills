@@ -1111,8 +1111,8 @@ describe('지시서 검사', () => {
     }
   })
 
-  test('리뷰 PR 이나 PR 없이 끝나는 완료 기준은 지금처럼 PR 없는 일로 둔다', () => {
-    const done = [['- 리뷰 PR 이 머지됐는지 확인하고 리뷰를 단다.'], ['- PR 없이 조사 결과를 전달한다.'], ['- PR 이 없어 CI 통과를 보지 않는다.']]
+  test('리뷰 PR, PR 없이 끝나거나 뒤에서 부정한 완료 기준은 지금처럼 PR 없는 일로 둔다', () => {
+    const done = [['- 리뷰 PR 이 머지됐는지 확인하고 리뷰를 단다.'], ['- PR 없이 조사 결과를 전달한다.'], ['- PR 이 없어 CI 통과를 보지 않는다.'], ['- PR 이 머지되지 않았음을 확인하고 조사 결과만 전달한다.']]
     for (const lines of done) {
       const file = workSpec('pr-none', '[]', { done: lines })
       const result = lint([file])
