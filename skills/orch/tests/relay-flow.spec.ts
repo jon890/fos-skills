@@ -4,7 +4,8 @@ import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import { ok, rawBox, syncA, syncB } from './handoff-world.ts'
-import { ask, board, cards, DECISION, idOf, relay, relays, relayWorld, sent, subjects } from './relay-world.ts'
+import { ask, board, cards, DECISION, idOf, relay, relays, relayWorld, sent, subjects, workerState } from './relay-world.ts'
+import { bodyOf } from './send-orca-fake.ts'
 
 describe('원격 인스턴스의 질문을 맥에서 답한다', () => {
   test('질문을 보내면 맥에 승인 카드가 뜨고, 맥의 답이 원격의 worker 에게 전해진다', () => {
@@ -16,8 +17,8 @@ describe('원격 인스턴스의 질문을 맥에서 답한다', () => {
     assert.match(asked.stdout, new RegExp(`^RELAY-SENT ${id} mac-a$`, 'm'))
     assert.equal(subjects(w, '[orch 질문] ').length, 1)
     assert.equal(JSON.parse(readFileSync(`${w.b.env.ORCH_MACHINE_DIR}/questions-dismissed.json`, 'utf8')).q_1, `relayed ${id}`, 'worker 질문을 맥에 전했다고 닫는다')
-    assert.ok(sent(w)[0].includes('--no-reply'), '질문한 worker 에게 맥에 전했다는 안내를 보낸다')
-    assert.match(sent(w)[0][sent(w)[0].indexOf('--body') + 1], new RegExp(`orch relay close ${id} --by worker`))
+    assert.deepEqual([sent(w)[0].kind, sent(w)[0].to], ['send', 'dispatch:ctx_1'], '질문한 worker 에게 맥에 전했다는 안내를 질문에 답하지 않고 새 메시지로 보낸다')
+    assert.match(bodyOf(sent(w)[0]), new RegExp(`orch relay close ${id} --by worker`))
 
     const got = syncA(w)
     ok(got)
@@ -46,8 +47,8 @@ describe('원격 인스턴스의 질문을 맥에서 답한다', () => {
     assert.equal(rec.answer, '1시간으로 둔다')
     assert.ok(rec.ackedAt && rec.deliveredAt)
     const delivery = sent(w).at(-1)!
-    assert.deepEqual([delivery[delivery.indexOf('--reply-to') + 1], delivery[delivery.indexOf('--dispatch') + 1]], ['q_1', 'ctx_1'])
-    assert.match(delivery[delivery.indexOf('--body') + 1], /1시간으로 둔다/)
+    assert.deepEqual([delivery.kind, delivery.to, delivery.run], ['reply', 'q_1', 'run_b'])
+    assert.match(bodyOf(delivery), /1시간으로 둔다/)
 
     ok(syncA(w))
     assert.ok(relays(w.a)[0].answerAckedAt, '원격이 답을 적용했다는 받음을 맥이 적는다')
@@ -58,7 +59,9 @@ describe('원격 인스턴스의 질문을 맥에서 답한다', () => {
     const id = idOf(ask(w).stdout)
     ok(syncA(w))
     ok(relay(w.a, 'answer', id, '--answer', '1일'))
-    const applied = syncB({ ...w, b: { ...w.b, env: { ...w.b.env, FAKE_SEND_OUT: 'REPLIED ctx_1 q_1 no-wake' } } } as never)
+    // 끝난 dispatch 의 질문에는 답을 달지만 깨울 worker 가 없다
+    workerState(w, { ended: true })
+    const applied = syncB(w)
     ok(applied)
     assert.match(applied.stdout, new RegExp(`^RELAY-ANSWER ${id} issue-7 worker 에게 전하지 못했다`, 'm'))
     assert.equal(relays(w.b)[0].deliveredAt, undefined)

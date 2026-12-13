@@ -10,14 +10,13 @@ import { DECISION_ACK, DECISION_HOLD, isUserDecision, decisionEntries, sameKeys 
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readBoard } from './board.ts'
-import { scriptPath } from './commands.ts'
 import { fire } from './events.ts'
 import { registeredRuns, runKey } from './loop.ts'
 import { boardPath } from './board-file.ts'
 import { makeParent, pathOf } from './paths.ts'
-import { runAsync, scriptCommand } from './proc.ts'
 import type { Message } from './questions.ts'
 import { LIVE_DISPATCH, workerRows } from './workers.ts'
+import { sendToWorker } from '../worker/send-to-worker.ts'
 
 type Retry = { keys: string[]; failures: number; at: number; reason: string }
 type Seen = { announced: string[]; notified: string[]; acknowledged?: string[]; coordinator?: string | null; retry?: Retry | null }
@@ -59,9 +58,8 @@ export async function notifyDecisions(repo: string, run: string, pending: Messag
   for (const { question } of entries) {
     if (!question?.id || accepted.includes(String(question.id))) continue
     const id = String(question.id)
-    const send = process.env.SEND_TO_WORKER || scriptPath('send-to-worker')
-    const result = await runAsync(scriptCommand(send, ['--dispatch', question.dispatch, '--run', run,
-      '--reply-to', id, '--body', DECISION_ACK, '--hold', DECISION_HOLD]), { cwd: repo, timeoutMs: 45_000 })
+    const result = await sendToWorker(['--dispatch', question.dispatch, '--run', run,
+      '--reply-to', id, '--body', DECISION_ACK, '--hold', DECISION_HOLD], { cwd: repo, timeoutMs: 45_000 })
     if (result.code === 0) {
       accepted.push(id)
       save()

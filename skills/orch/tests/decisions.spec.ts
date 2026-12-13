@@ -7,6 +7,7 @@ import { decisionEntries, notifyDecisions } from '../scripts/lib/decisions.ts'
 import { questionLocations } from '../scripts/lib/questions.ts'
 import { fire, handlerFile } from '../scripts/lib/events.ts'
 import { registerRun } from '../scripts/lib/loop.ts'
+import { sendOrca } from './send-orca-fake.ts'
 
 const active = [{ dispatchId: 'd', agentTerminalHandle: 'term_w', dispatchStatus: 'dispatched' }]
 const question = (id = 'q', text = '결정: 저장 형식\n권장: JSON') => ({ id, run_id: 'r', type: 'question', from_handle: 'term_w',
@@ -29,11 +30,13 @@ const result = args.includes('worker-list') ? { workers: ${JSON.stringify(active
 console.log(JSON.stringify({ ok: true, result }))
 `)
   chmodSync(orca, 0o755)
-  process.env.ORCA = orca
-  process.env.ORCH_REAL_ORCA = orca
+  // 결정 수락 답은 진짜 sendToWorker 가 보낸다. 그 Orca 호출(worker-show, reply)은 덧씌우기가 받는다
+  const send = sendOrca(repo, orca, { dispatches: { d: { status: 'dispatched', run: 'r', handle: 'term_w' } }, replyTo: ['*'] })
+  process.env.ORCA = send.orca
+  process.env.ORCH_REAL_ORCA = send.orca
   process.env.RECEIVED = join(repo, 'received.jsonl')
-  process.env.SEND_TO_WORKER = join(repo, 'send-to-worker.ts')
-  writeFileSync(process.env.SEND_TO_WORKER, 'process.exitCode = 0\n')
+  // 메인 가드가 이 터미널의 Run 을 찾지 않게 한다
+  delete process.env.ORCA_TERMINAL_HANDLE
   // 사용자 입력 기록(lib/user-active.ts)을 이 머신의 폴더에서 읽지 않는다
   process.env.ORCH_MACHINE_DIR = join(repo, 'machine')
 })

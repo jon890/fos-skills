@@ -10,7 +10,8 @@ import { afterEach, before, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { copyRepo, gitEnv, templateRepo, type Repo } from '../../../modules/testkit/git.ts'
-import { notifiedKey } from '../scripts/lib/conflicts.ts'
+import { notifiedKey, sentVerdict } from '../scripts/lib/conflicts.ts'
+import { withoutFollowUpTurn } from '../scripts/core/follow-up-turn.ts'
 import { readSpecFrontmatter } from '../scripts/lib/spec-frontmatter.ts'
 import { selectionVerdict } from '../scripts/lib/selection.ts'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
@@ -20,6 +21,11 @@ const SCRIPT = fileURLToPath(new URL('../scripts/queue/notify-conflicts.ts', imp
 const FUNCTION_SCRIPT = fileURLToPath(new URL('./fixtures/notify-conflicts-run.ts', import.meta.url))
 
 // 상태 파일의 workers 를 worker-list 로 내는 가짜 orca. 확장자가 없어 타입 문법 없이 쓴다.
+// worker 에게 보내는 일은 진짜 send-to-worker 함수가 한다. 그 함수가 부르는 명령은 send.json(SEND_STATE)으로 움직인다.
+//   worker-show       workers 의 행으로 답한다. show 가 있으면 상태를 그 값으로 낸다(worker-list 를 읽은 뒤 dispatch 가 끝난 경우)
+//   send(dispatch)    받는 곳, 제목, 본문, Run 을 SEND_LOG 에 적는다. fail 이면 실패를, reject 면 후속 지시 거절을 낸다(send-to-worker 가 launch-worker 로 다시 띄운다).
+//                     아니면 receipt 를 낸다. 없으면 끝난 dispatch 는 후속 Task 영수증, 살아 있는 dispatch 는 메시지 id 다
+//   terminal list     열린 터미널이 없다
 const FAKE_ORCA = `const fs = require('node:fs')
 const state = JSON.parse(fs.readFileSync(process.env.FAKE_STATE, 'utf8'))
 const args = process.argv.slice(2)
@@ -32,6 +38,24 @@ if (args[0] === 'orchestration' && args[1] === 'worker-list') {
   fs.writeSync(1, JSON.stringify({ ok: true, result: { workers: state.workers || [] } }) + '\\n')
   process.exit(0)
 }
+const opt = (name) => args.includes(name) ? args[args.indexOf(name) + 1] : null
+const send = fs.existsSync(process.env.SEND_STATE) ? JSON.parse(fs.readFileSync(process.env.SEND_STATE, 'utf8')) : {}
+const answer = (ok, body) => { fs.writeSync(1, JSON.stringify(ok ? { ok, result: body } : { ok, error: body }) + '\\n'); process.exit(ok ? 0 : 1) }
+if (args[0] === 'orchestration' && args[1] === 'worker-show') {
+  const row = (state.workers || []).find((w) => w.dispatchId === opt('--dispatch'))
+  if (!row) answer(false, { code: 'dispatch_not_found', message: opt('--dispatch') })
+  answer(true, { dispatch: { id: row.dispatchId, status: send.show || row.dispatchStatus }, worker: { worktreeId: row.resource.worktreeId, agentTerminalHandle: row.agentTerminalHandle } })
+}
+if (args[0] === 'orchestration' && args[1] === 'send' && (opt('--to') || '').startsWith('dispatch:')) {
+  fs.appendFileSync(process.env.SEND_LOG, JSON.stringify({ to: opt('--to'), subject: opt('--subject'), body: opt('--body'), run: opt('--run') }) + '\\n')
+  if (send.fail) answer(false, { code: 'runtime_unavailable', message: 'offline' })
+  if (send.reject) answer(false, { code: 'dispatch_inactive', message: 'fake refuses follow-up' })
+  // 끝난 dispatch 에 보낸 후속 지시는 Orca 가 새 Task 로 받는다
+  const row = (state.workers || []).find((w) => 'dispatch:' + w.dispatchId === opt('--to'))
+  const ended = !['dispatched', 'running'].includes(send.show || (row && row.dispatchStatus))
+  answer(true, send.receipt || (ended ? { delivery: 'follow_up', dispatchId: 'ctx_new', taskId: 'task_new' } : { message: { id: 'msg_sent' } }))
+}
+if (args[0] === 'terminal' && args[1] === 'list') answer(true, { terminals: [] })
 process.exit(3)
 `
 
@@ -44,12 +68,10 @@ else if (args[0] === 'pr' && args[1] === 'list') fs.writeSync(1, fs.readFileSync
 else process.exit(3)
 `
 
-// send-to-worker 대역. 받은 인자를 SEND_LOG 에 JSON 한 줄로 적고 FAKE_OUT 을 내고 FAKE_EXIT 로 끝난다.
-const FAKE_SEND = [
-  "import { appendFileSync } from 'node:fs'",
-  "appendFileSync(process.env.SEND_LOG, JSON.stringify(process.argv.slice(2)) + '\\n')",
+// launch-worker 대역. 후속 지시가 거절된 끝난 dispatch 를 다시 띄우는 자리다. FAKE_OUT 을 내고 FAKE_EXIT(없으면 1)로 끝난다.
+const FAKE_LAUNCH = [
   "if (process.env.FAKE_OUT) console.log(process.env.FAKE_OUT)",
-  "process.exitCode = Number(process.env.FAKE_EXIT || '0')",
+  "process.exitCode = Number(process.env.FAKE_EXIT || '1')",
 ].join('\n')
 
 // stdin 의 입력을 HOOK_LOG 에 한 줄로 적고 code 로 끝나는 핸들러.
@@ -131,13 +153,30 @@ function notify(...args: string[]) {
   return notifyWith(FUNCTION_SCRIPT, args)
 }
 
-function sent(): string[][] {
+// dispatch 에 보낸 것. 거절된 시도도 든다. 본문 끝에 send-to-worker 가 붙인 후속 턴 줄은 뗀다
+type Sent = { to: string; subject: string; body: string; run: string | null }
+function sent(): Sent[] {
   return existsSync(sendLog)
     ? readFileSync(sendLog, 'utf8')
         .split('\n')
         .filter((line) => line)
-        .map((line) => JSON.parse(line) as string[])
+        .map((line) => JSON.parse(line) as Sent)
+        .map((row) => ({ ...row, body: withoutFollowUpTurn(row.body) }))
     : []
+}
+
+// 끝난 ctx_old 에 그 후속 지시서를 run_x 로 한 번 보냈다. 본문은 지시서를 가리키는 한 줄이다
+function assertFollowUp(spec: string): void {
+  const calls = sent()
+  assert.equal(calls.length, 1, JSON.stringify(calls))
+  assert.equal(calls[0].to, 'dispatch:ctx_old')
+  assert.equal(calls[0].run, 'run_x')
+  assert.ok(calls[0].body.includes(spec.split('/').pop() ?? spec), calls[0].body)
+}
+
+// 가짜 orca 가 send-to-worker 에 답하는 방식(FAKE_ORCA 머리 주석)
+function send(state: { fail?: boolean; reject?: boolean; show?: string; receipt?: unknown }): void {
+  writeFileSync(join(tmp, 'send.json'), JSON.stringify(state))
 }
 
 function hookInputs(): Record<string, unknown>[] {
@@ -212,7 +251,7 @@ beforeEach(() => {
   ]) {
     linkBin(tmp, name, body)
   }
-  writeFileSync(join(tmp, 'send.ts'), FAKE_SEND)
+  writeFileSync(join(tmp, 'launch.ts'), FAKE_LAUNCH)
   writeFileSync(join(tmp, 'state.json'), '{}')
   env = {
     ...gitEnv(),
@@ -221,7 +260,10 @@ beforeEach(() => {
     GIT_CEILING_DIRECTORIES: tmp,
     ORCA: join(tmp, 'orca'),
     GH: join(tmp, 'gh'),
-    SEND_TO_WORKER: join(tmp, 'send.ts'),
+    LAUNCH_WORKER: join(tmp, 'launch.ts'),
+    SEND_STATE: join(tmp, 'send.json'),
+    // 메인 가드가 쓰는 결정 대기 기록과 보내기 대기 기록을 이 머신의 폴더에 쓰지 않는다
+    ORCH_MACHINE_DIR: join(tmp, 'machine'),
     FAKE_STATE: join(tmp, 'state.json'),
     FAKE_LOG: join(tmp, 'orca.log'),
     FAKE_PRS: join(tmp, 'prs.json'),
@@ -230,6 +272,8 @@ beforeEach(() => {
   }
   delete env.ORCH_DIR
   delete env.GH_HOST
+  // 메인 가드가 이 터미널의 Run 을 찾지 않게 한다
+  delete env.ORCA_TERMINAL_HANDLE
   repo = copyRepo(join(tmp, 'repo'), template).dir
 })
 
@@ -245,11 +289,11 @@ describe('살아 있는 dispatch', () => {
     assert.match(r.stdout, /^ {2}ctx_live 에 알렸다$/m)
     const calls = sent()
     assert.equal(calls.length, 1, JSON.stringify(calls))
-    const [args] = calls
-    assert.deepEqual(args.slice(0, 3), ['--dispatch', 'ctx_live', '--body'])
-    assert.ok(args[3].startsWith('PR #7 이 base main('), args[3])
-    assert.match(args[3], /충돌 파일: a\.txt\./)
-    assert.deepEqual(args.slice(4), ['--no-reply', '--run', 'run_x'])
+    const [call] = calls
+    assert.equal(call.to, 'dispatch:ctx_live')
+    assert.ok(call.body.startsWith('PR #7 이 base main('), call.body)
+    assert.match(call.body, /충돌 파일: a\.txt\./)
+    assert.equal(call.run, 'run_x')
     const r2 = notify('--run', 'run_x')
     assert.equal(r2.code, 1, r2.both)
     assert.match(r2.stdout, /이미 알렸다\(ctx_live\)/)
@@ -285,7 +329,7 @@ describe('살아 있는 dispatch', () => {
     const r = notify()
     assert.match(r.stdout, /^#7 CONFLICTING feat: a\.txt c\.txt$/m)
     assert.equal(sent().length, 2)
-    assert.match(sent()[1][3], /충돌 파일: a\.txt, c\.txt\./)
+    assert.match(sent()[1].body, /충돌 파일: a\.txt, c\.txt\./)
   })
 
   test('worker 가 push 해 HEAD 가 바뀌었는데 아직 충돌하면 다시 알린다', () => {
@@ -304,47 +348,34 @@ describe('살아 있는 dispatch', () => {
   test('알림 본문은 합친 뒤 마이그레이션 번호를 다시 받으라고 안내한다', () => {
     setupConflict()
     notify()
-    assert.match(sent()[0][3], /`orch queue reserve --again --rename` 을 다시 부른다/)
+    assert.match(sent()[0].body, /`orch queue reserve --again --rename` 을 다시 부른다/)
   })
 
   test('알림 본문은 다시 받은 번호가 바뀌었는지를 실제 출력의 new 와 same 으로 가린다', () => {
     setupConflict()
     notify()
-    assert.match(sent()[0][3], /줄 끝이 `new <옛 번호>` 면 번호가 바뀐 것이니/)
-    assert.match(sent()[0][3], /`same` 이면 번호는 그대로다/)
-    assert.doesNotMatch(sent()[0][3], /renewed/)
+    assert.match(sent()[0].body, /줄 끝이 `new <옛 번호>` 면 번호가 바뀐 것이니/)
+    assert.match(sent()[0].body, /`same` 이면 번호는 그대로다/)
+    assert.doesNotMatch(sent()[0].body, /renewed/)
   })
 
-  test('send-to-worker 가 1 이면 reply 는 남았으니 기록하고 두 번째 실행은 보내지 않는다', () => {
-    setupConflict()
-    env.FAKE_EXIT = '1'
-    const r = notify()
-    assert.match(r.stdout, /ctx_live 에 알렸다\(깨우지 못했다, 종료 코드 1\)/)
-    env.FAKE_EXIT = '0'
-    notify()
-    assert.equal(sent().length, 1)
-    assert.equal(JSON.parse(readFileSync(stateFile(), 'utf8'))[featKey()], 'ctx_live')
-  })
-
-  test('send-to-worker 가 4 면 깨우지 못했다고 붙이고 기록한다', () => {
-    setupConflict()
-    env.FAKE_EXIT = '4'
-    const r = notify()
-    assert.match(r.stdout, /ctx_live 에 알렸다\(깨우지 못했다, 종료 코드 4\)/)
-    notify()
-    assert.equal(sent().length, 1)
+  // 살아 있는 dispatch 에 보내는 send-to-worker 는 1 과 4 를 내지 않는다. 그 종료 코드를 받았을 때의 분류는 함수로 확인한다
+  test('살아 있는 dispatch 가 1 이나 4 를 내면 reply 는 남았으니 깨우지 못했다고 붙여 알린 것으로 친다', () => {
+    assert.deepEqual(sentVerdict({ code: 1, stdout: '' }, true), { kind: 'delivered', note: '(깨우지 못했다, 종료 코드 1)' })
+    assert.deepEqual(sentVerdict({ code: 4, stdout: '' }, true), { kind: 'delivered', note: '(깨우지 못했다, 종료 코드 4)' })
+    assert.deepEqual(sentVerdict({ code: 0, stdout: '' }, true), { kind: 'delivered', note: '' })
   })
 
   test('send-to-worker 가 5 면 기록하지 않아 두 번째 실행이 다시 보낸다', () => {
     setupConflict()
     hook(0)
-    env.FAKE_EXIT = '5'
+    send({ fail: true })
     const r = notify()
     assert.equal(r.code, 1, r.both)
     assert.match(r.stdout, /ctx_live 에 보내지 못했다\(send-to-worker 종료 코드 5\)/)
     assert.match(r.stderr, /기록하지 않는다/)
     assert.deepEqual(hookInputs(), [])
-    env.FAKE_EXIT = '0'
+    send({})
     notify()
     assert.equal(sent().length, 2)
   })
@@ -352,26 +383,21 @@ describe('살아 있는 dispatch', () => {
   test('send-to-worker 가 3 이면 CONFLICT-ORPHAN 을 내고 기록해 두 번째 실행이 보내지 않는다', () => {
     setupConflict()
     hook(0)
-    env.FAKE_EXIT = '3'
+    // worker-list 를 읽은 뒤 dispatch 가 끝났고 터미널도 없다
+    send({ show: 'completed' })
     const r = notify()
     assert.equal(r.code, 1, r.both)
     assert.match(r.stdout, /^CONFLICT-ORPHAN 7 /m)
     const [input] = hookInputs()
     assert.equal(input.action, 'orphan')
     assert.equal((input.worker as Record<string, unknown>).dispatch, 'ctx_live')
-    env.FAKE_EXIT = '0'
+    send({})
     const r2 = notify()
     assert.match(r2.stdout, /이미 알렸다\(orphan\)/)
-    assert.equal(sent().length, 1)
+    // 끝난 dispatch 에는 본문을 보내지 않으므로 두 실행 모두 Orca 에 보낸 것이 없다
+    assert.deepEqual(sent(), [])
   })
 
-  test('send-to-worker 가 2 면 그 자리에서 멈추고 2 다', () => {
-    setupConflict()
-    env.FAKE_EXIT = '2'
-    const r = notify()
-    assert.equal(r.code, 2, r.both)
-    assert.equal(existsSync(stateFile()), false)
-  })
 })
 
 describe('끝난 dispatch', () => {
@@ -415,7 +441,7 @@ describe('끝난 dispatch', () => {
       assert.deepEqual(spec.meta.permissions, ['push'])
       assert.equal(spec.meta.merge?.hold, '배포 대기')
     }
-    assert.deepEqual(sent(), [['--dispatch', 'ctx_old', '--spec', file, '--run', 'run_x']])
+    assertFollowUp(file)
   })
 
   for (const [label, options] of [
@@ -448,7 +474,7 @@ describe('끝난 dispatch', () => {
     assert.match(text, /origin\/main/)
     assert.match(text, /^- a\.txt$/m)
     assert.match(text, /^2\. 마이그레이션을 더한 PR 이면 합친 뒤 같은 모듈과 이름으로 `orch queue reserve --again --rename` 을 다시 부른다\. 줄 끝이 `new <옛 번호>` 면/m)
-    assert.deepEqual(sent(), [['--dispatch', 'ctx_old', '--spec', spec, '--run', 'run_x']])
+    assertFollowUp(spec)
     const [input] = hookInputs()
     assert.equal(input.action, 'resumed')
     assert.equal(input.base_head, sha)
@@ -524,10 +550,18 @@ describe('끝난 dispatch', () => {
     assert.match(text.split('\n')[0], /^# PR #7/)
   })
 
+  test('send-to-worker 가 2 면 그 자리에서 멈추고 2 다', () => {
+    // 띄우기 기록이 없는 행을 골랐다고 적혀 있어 send-to-worker 가 후속 지시서를 사용법 오류로 거절한다
+    setupEnded({ agent: 'claude', model: 'claude-opus-5-5', effort: 'medium', effective: { candidateOverride: { row: 'no-such-row', reason: '테스트용으로 없는 행' } } })
+    const r = notify()
+    assert.equal(r.code, 2, r.both)
+    assert.equal(existsSync(stateFile()), false)
+  })
+
   test('send-to-worker 가 1 이고 다시 띄운 흔적이 없으면 기록하지 않아 두 번째 실행이 다시 보낸다', () => {
     setupEnded()
-    env.FAKE_EXIT = '1'
-    env.FAKE_OUT = 'relaunch: 끝난 ctx_old 의 터미널 term_ctx_old 에 새 Task 로 띄운다'
+    // 후속 지시가 거절되면 send-to-worker 가 relaunch: 를 내고 launch-worker 로 다시 띄운다. launch-worker 는 1 로 끝난다
+    send({ reject: true })
     const r = notify()
     assert.match(r.stdout, /ctx_old 에 보내지 못했다\(send-to-worker 종료 코드 1\)/)
     notify()
@@ -537,7 +571,7 @@ describe('끝난 dispatch', () => {
   test('send-to-worker 가 1 이어도 stdout 에 LAUNCHED 가 있으면 resumed 로 기록한다', () => {
     setupEnded()
     hook(0)
-    env.FAKE_EXIT = '1'
+    send({ reject: true })
     env.FAKE_OUT = `LAUNCHED ctx_new ${tmp}/feat`
     const r = notify()
     assert.match(r.stdout, /ctx_old 에 알렸다\(다시 띄운 뒤 종료 코드 1 로 끝났다\)/)
@@ -549,7 +583,7 @@ describe('끝난 dispatch', () => {
   test('시작 확인 시간 초과는 사용자 판단을 알리고 다음 실행에 다시 보내지 않는다', () => {
     setupEnded()
     hook(0)
-    env.FAKE_EXIT = '1'
+    send({ reject: true })
     env.FAKE_OUT = 'STALLED-START ctx_new worktree_creating watch=90s,no-signs-of-life'
     const r = notify()
     assert.match(r.stdout, /^CONFLICT-STALLED 7 ctx_new worktree_creating .*사용자 판단 필요$/m)
@@ -558,14 +592,9 @@ describe('끝난 dispatch', () => {
     assert.equal(sent().length, 1)
   })
 
-  test('send-to-worker 가 1 이고 stdout 에 restart: 만 있으면 기록하지 않아 두 번째 실행이 다시 보낸다', () => {
-    setupEnded()
-    env.FAKE_EXIT = '1'
-    env.FAKE_OUT = 'restart: term_ctx_old 을 닫고 같은 워크트리에 새 worker 를 띄운다'
-    const r = notify()
-    assert.match(r.stdout, /ctx_old 에 보내지 못했다\(send-to-worker 종료 코드 1\)/)
-    notify()
-    assert.equal(sent().length, 2)
+  // restart: 는 launch-worker 가 터미널 재사용을 거절한 뒤 터미널을 닫고 새로 띄우는 길이다. 그 결과 분류는 함수로 확인한다
+  test('send-to-worker 가 1 이고 stdout 에 restart: 만 있으면 보내지 못한 것으로 친다', () => {
+    assert.deepEqual(sentVerdict({ code: 1, stdout: 'restart: term_ctx_old 을 닫고 같은 워크트리에 새 worker 를 띄운다' }, false), { kind: 'failed' })
   })
 })
 
