@@ -13,7 +13,7 @@ import { isUserDecision } from '../core/decisions.ts'
 import { withoutFollowUpTurn } from '../core/follow-up-turn.ts'
 import { integrationRules } from '../core/integration-evidence.ts'
 import { isObject } from '../core/json.ts'
-import { acceptedCandidates, judgeReadiness, prIssueOf, reviewQuotaCandidates, reviewQuotaHit, reviewQuotaReset } from '../core/merge-readiness.ts'
+import { acceptedCandidates, judgeReadiness, missingReviewChecks, prIssueOf, reviewQuotaCandidates, reviewQuotaHit, reviewQuotaReset } from '../core/merge-readiness.ts'
 import type { DeclinedBotDecision, Fact, FactName, Facts, Reason, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from '../core/merge-readiness.ts'
 import { payloadOf, recipientOf, senderOf, threadOf } from '../core/message-fields.ts'
 import { dispatchOf } from '../core/questions.ts'
@@ -32,7 +32,7 @@ import { NO_LIMIT_MS, run, runAsync } from './proc.ts'
 import type { RunResult } from './proc.ts'
 import { completePullFiles, GITHUB_PR_FILES_MAX, readDiffNameStatus } from './pr-files.ts'
 import { addedPaths, pullRequestFiles } from './reservations.ts'
-import { declinedFindingIds, judgeTrustedBotReviews, loadBotReviewSnapshot, repoWriter, reviewCapAckLine, reviewCapExceededLine, reviewRounds } from './review-bot.ts'
+import { declinedFindingIds, judgeTrustedBotReviews, loadBotReviewSnapshot, repoWriter, reviewCapAckLine, reviewCapConfirmMarker, reviewCapExceededLine, reviewRounds } from './review-bot.ts'
 import { specReadError, specTargets } from './spec-targets.ts'
 import { APPROVAL_STATES, lookupWorkerTerminals } from './worker-terminal.ts'
 
@@ -70,7 +70,7 @@ export type Readiness = { reasons: Reason[]; notes: string[]; summary: string; b
 
 // 값을 읽는 순서. core 가 여럿을 달라고 하면 이 순서로 앞의 것부터 하나씩 읽는다
 export const READ_ORDER: readonly FactName[] = [
-  'checks', 'threads', 'mergeable', 'reviewRollup', 'reviewQuota', 'receipts', 'body', 'integrationFiles', 'acceptedCommits', 'newPlanDirs',
+  'checks', 'threads', 'mergeable', 'reviewRollup', 'reviewQuota', 'inheritedReviewQuota', 'reviewQuotaConfirmed', 'receipts', 'body', 'integrationFiles', 'acceptedCommits', 'newPlanDirs',
   'files', 'baseMigrations', 'privateWords', 'holdBody', 'specHold', 'boardItems', 'issueLink',
 ]
 
@@ -185,9 +185,7 @@ function reviewActionsIds(host: string, slug: string, row: Record<string, unknow
   return actionsIds(url)
 }
 
-// 행 가운데 한도로 실패한 체크의 이름(중복 없이)과 읽은 초기화 시각(중복 없이). 허용은 이름으로 하므로, 다른 워크플로가 같은 이름의 체크를 내 함께 실패했으면
-// 그 이름의 실패 행이 모두 한도일 때만 넣는다. 하나라도 한도가 아니거나 읽지 못하면 그 이름의 실제 실패를 숨기지 않는다.
-// 같은 이름의 성공 행이나 진행 중 행은 보지 않는다(PR 1020 리뷰)
+// 행 가운데 한도로 실패한 체크의 이름과 초기화 시각. 같은 이름의 실패 행 모두에 근거가 필요하다.
 export function readReviewQuotaDetail(cwd: string, host: string, slug: string, rows: readonly Record<string, unknown>[]): { names: string[]; resets: string[] } {
   const failed = rows.filter((row) =>
     FAILED_CONCLUSIONS.includes(String(row.conclusion ?? '')) || FAILED_STATES.includes(String(row.state ?? row.status ?? '')))
@@ -199,13 +197,34 @@ export function readReviewQuotaDetail(cwd: string, host: string, slug: string, r
     const ids = reviewActionsIds(host, slug, row)
     if (ids && ids.job !== null) jobsByRun.set(ids.run, [...(jobsByRun.get(ids.run) ?? []), row])
   }
-  function readsFor(row: Record<string, unknown>): QuotaRead[] {
+  const statuses = new Map<Record<string, unknown>, { run: number; reads: QuotaRead[] }>()
+  for (const row of failed) {
+    const name = checkName(row)
     const ids = reviewActionsIds(host, slug, row)
-    if (ids?.job === null && FAILED_STATES.includes(String(row.state ?? row.status ?? ''))) {
-      const jobs = jobsByRun.get(ids.run)
-      if (jobs?.length) return jobs.map((job) => reviewQuotaOf(cwd, host, slug, job))
+    if (!name || ids?.job !== null || !FAILED_STATES.includes(String(row.state ?? row.status ?? ''))) continue
+    const jobs = jobsByRun.get(ids.run)?.filter((job) => [name, `${name}-run`].includes(checkName(job) ?? '')) ?? []
+    const statusRows = jobs.length > 0 ? jobs : failedReviewRunJobs(cwd, host, slug, ids.run, name)
+    const reads = statusRows.map((job) => reviewQuotaOf(cwd, host, slug, job))
+    statuses.set(row, { run: ids.run, reads: reads.length > 0 ? reads : [{ hit: false, reset: null }] })
+  }
+  function readsFor(row: Record<string, unknown>): QuotaRead[] {
+    const status = statuses.get(row)
+    if (status) return status.reads
+    const own = reviewQuotaOf(cwd, host, slug, row)
+    if (own.hit) return [own]
+    // /review 는 별도 실행이라 PR 롤업에 job 이 없다. 상태가 가리키는 새 실행이 이전 job 을 대체했는지 확인한다.
+    const ids = reviewActionsIds(host, slug, row)
+    const name = checkName(row)
+    if (!ids || ids.job === null || !name) return [own]
+    const replacement = [...statuses].find(([candidate, status]) => name === `${checkName(candidate)}-run` &&
+      status.run > ids.run && status.reads.every((got) => got.hit))?.[1]
+    if (!replacement) return [own]
+    const readWorkflowId = (run: number): number | undefined => {
+      const got = ghJson<{ workflow_id?: number }>(['api', '--hostname', host, `repos/${slug}/actions/runs/${run}`], { cwd })
+      return got.ok && Number.isSafeInteger(got.data?.workflow_id) ? got.data.workflow_id : undefined
     }
-    return [reviewQuotaOf(cwd, host, slug, row)]
+    const workflow = readWorkflowId(ids.run)
+    return workflow !== undefined && workflow === readWorkflowId(replacement.run) ? replacement.reads : [own]
   }
   const names: string[] = []
   const resets = new Set<string>()
@@ -218,8 +237,69 @@ export function readReviewQuotaDetail(cwd: string, host: string, slug: string, r
   return { names, resets: [...resets] }
 }
 
+function failedReviewRunJobs(cwd: string, host: string, slug: string, run: number, check: string): Record<string, unknown>[] {
+  const got = ghJson<{ jobs?: unknown; total_count?: number }>(['api', '--hostname', host, `repos/${slug}/actions/runs/${run}/jobs?per_page=100`], { cwd })
+  if (!got.ok || !Array.isArray(got.data?.jobs) || (got.data.total_count ?? 0) > got.data.jobs.length) return []
+  return got.data.jobs.filter((row) => isObject(row) && [check, `${check}-run`].includes(String(row.name)) &&
+    row.conclusion === 'failure' && typeof row.html_url === 'string' &&
+    reviewActionsIds(host, slug, { detailsUrl: row.html_url })?.run === run)
+    .map((row) => ({ detailsUrl: row.html_url }))
+}
+
 export function readReviewQuota(cwd: string, host: string, slug: string, rows: readonly Record<string, unknown>[]): string[] {
   return readReviewQuotaDetail(cwd, host, slug, rows).names
+}
+
+// 로그의 월·일과 시각은 로그에 나온 시간대로 비교한다. 연말을 건너는 초기화 시각의 연도는 상태가 기록된 시각에서 구한다.
+function quotaStillActive(reset: string, recorded: string, now: number): boolean {
+  const stamp = Date.parse(recorded)
+  const match = /^([a-z]{3}) (\d{1,2}),? (\d{1,2})(?::(\d{2}))?\s*([ap]m) \(([A-Za-z_+/-]+)\)$/iu.exec(reset)
+  if (!match || !Number.isFinite(stamp) || stamp > now) return false
+  const [, monthName, dayText, hourText, minuteText, meridiem, timeZone] = match
+  const month = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(monthName.toLowerCase())
+  const day = Number(dayText), hour = Number(hourText), minute = Number(minuteText ?? 0)
+  if (month < 0 || day < 1 || day > 31 || hour < 1 || hour > 12 || minute > 59) return false
+  try {
+    const time = new Intl.DateTimeFormat('sv-SE', { timeZone, dateStyle: 'short', timeStyle: 'medium' })
+    const local = (ms: number) => Date.parse(`${time.format(ms).replace(' ', 'T')}Z`)
+    const from = local(stamp)
+    const year = new Date(from).getUTCFullYear()
+    const resetHour = hour % 12 + (meridiem.toLowerCase() === 'pm' ? 12 : 0)
+    let until = Date.UTC(year, month, day, resetHour, minute)
+    if (until < from && month === 0 && new Date(from).getUTCMonth() === 11) until = Date.UTC(year + 1, month, day, resetHour, minute)
+    return new Date(until).getUTCDate() === day && until > from && until - from <= 7 * 24 * 60 * 60 * 1000 && local(now) < until
+  } catch {
+    return false
+  }
+}
+
+// 현재 HEAD 에 리뷰 상태가 없을 때만 같은 PR 의 최근 커밋을 거슬러 본다. 체크마다 가장 가까운 상태만 근거로 쓴다.
+function inheritedReviewQuota(c: ReadContext): Fact<Facts['inheritedReviewQuota']> {
+  const { target } = c
+  const cwd = c.read.ghRepo ?? target.repo
+  const remaining = new Set(missingReviewChecks(c.snapshot.facts, c.policy))
+  const got = ghJson<{ commits?: unknown; headRefOid?: string }>(['pr', 'view', String(target.number), '--json', 'commits,headRefOid', '--jq', '.'], { cwd, cache: false })
+  if (!got.ok || typeof got.data?.headRefOid !== 'string' || !Array.isArray(got.data.commits)) return fail('이전 커밋의 리뷰 상태 조회 실패')
+  const head = got.data.headRefOid
+  if (head !== target.head) return { ok: true, value: [], head }
+  const commits = got.data.commits.slice(-11).reverse()
+  if (commits[0]?.oid !== head) return fail('최근 PR 커밋에서 현재 HEAD 를 확인하지 못했다')
+  const names: string[] = []
+  for (const commit of commits.slice(1)) {
+    if (remaining.size === 0) break
+    if (!isObject(commit) || typeof commit.oid !== 'string' || !/^[a-f0-9]{40}$/iu.test(commit.oid)) break
+    const read = ghJson<{ statuses?: unknown }>(['api', '--hostname', target.host, `repos/${target.slug}/commits/${commit.oid}/status`], { cwd, cache: false })
+    if (!read.ok || !Array.isArray(read.data?.statuses)) break
+    for (const status of read.data.statuses) {
+      if (!isObject(status) || typeof status.context !== 'string' || !remaining.delete(status.context)) continue
+      const recorded = status.created_at
+      if (typeof recorded !== 'string' || !FAILED_STATES.includes(String(status.state).toUpperCase())) continue
+      const row = { context: status.context, state: String(status.state).toUpperCase(), targetUrl: status.target_url }
+      const quota = readReviewQuotaDetail(cwd, target.host, target.slug, [row])
+      if (quota.resets.some((reset) => quotaStillActive(reset, recorded, Date.now()))) names.push(status.context)
+    }
+  }
+  return { ok: true, value: names, head }
 }
 
 // 보드가 없으면 빈 목록이다. 그 밖의 읽기 실패는 보류가 없는 것으로 판단하지 않는다
@@ -367,6 +447,17 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
   reviewQuota(c) {
     const rows = reviewQuotaCandidates(c.snapshot.facts, c.policy)
     return { ok: true, value: readReviewQuota(c.read.ghRepo ?? c.target.repo, c.target.host, c.target.slug, rows) }
+  },
+  inheritedReviewQuota,
+  reviewQuotaConfirmed(c) {
+    const { target } = c
+    const reviewTarget = { host: target.host, slug: target.slug, number: String(target.number) }
+    const snapshot = loadBotReviewSnapshot(target.repo, reviewTarget, target.head)
+    if (!snapshot.ok) return fail(snapshot.wait)
+    const marker = reviewCapConfirmMarker(target.head)
+    const canConfirm = repoWriter(target.repo, reviewTarget)
+    return { ok: true, value: snapshot.data.comments.some((comment) => comment.author?.__typename === 'User' &&
+      comment.body.includes(marker) && canConfirm(comment.author.login)), head: target.head }
   },
   // 조회 실패는 ok: false, 봇이 남긴 거절은 rejected 값이다
   async receipts(c) {

@@ -13,7 +13,7 @@ import type { Migration, ReviewConfig, ReviewNote } from './auto-merge.ts'
 import type { BoardItem } from './board-details.ts'
 import { prNumbers } from './board-details.ts'
 import { boardWorkerRows } from './board-workers.ts'
-import { currentChecks, failedChecksText, judgeChecks } from './checks.ts'
+import { checkName, currentChecks, failedChecksText, judgeChecks } from './checks.ts'
 import { integrationCandidates, integrationNeeds, integrationProblems } from './integration-evidence.ts'
 import type { IntegrationRule } from './integration-evidence.ts'
 import { reviewCheckPassed } from './review-checks.ts'
@@ -42,6 +42,10 @@ export type Facts = {
   // 실패한 리뷰 체크(queue.auto_review.review_checks) 가운데 그 실행의 요약이나 로그에 한도 문구(REVIEW_QUOTA_PHRASES)가 있는 체크 이름.
   // 로그를 읽지 못한 체크는 넣지 않는다(실패 그대로다)
   reviewQuota: string[]
+  // 현재 HEAD 에 리뷰 상태가 없을 때, 같은 PR 의 이전 상태에서 확인한 아직 유효한 한도
+  inheritedReviewQuota: string[]
+  // 지금 HEAD 를 검토한 쓰기 권한 계정의 확인 댓글이 있는가
+  reviewQuotaConfirmed: boolean
   // 믿는 봇의 영수증 목록이나 봇이 거절한 이유
   receipts: ({ receipts: ReviewNote[] } | { rejected: string }) & { notes?: string[] }
   // PR 본문(통합 테스트 기록과 비공개 낱말 검사)
@@ -89,6 +93,7 @@ export type DeclinedBotDecision = { finding: string; run: string; question: stri
 
 export type ReadinessAsk = {
   scope: 'light' | 'full'
+  requireQuotaConfirmation?: boolean
   // 루프가 사람 지시 없이 머지를 걸 때만 준다. attempted 는 이 HEAD 로 이미 걸었는지다.
   // updateLimited 는 머지 큐가 before-merge 의 base 합치기 요청 한도로 이 HEAD 를 보류했는지다(lib/hook-update-limit.ts)
   auto?: { attempted: boolean; updateLimited?: boolean }
@@ -189,11 +194,11 @@ export function reviewQuotaNote(check: string): string {
   return `자동 리뷰 한도, 코디네이터 리뷰로 대신: ${check}`
 }
 
-// 한도인지 볼 리뷰 체크인가. queue.auto_review.review_checks 가 있으면 그 이름만이다.
+// 한도인지 볼 리뷰 체크인가. 설정한 커밋 상태 이름과 그 상태를 쓰는 <이름>-run job 을 본다.
 // 없으면 이름에 review 가 든 체크로 본다(orch init 이 리뷰 워크플로를 알아보는 기준과 같다, lib/init-evidence.ts).
 // 설정 없이도 리뷰 체크의 한도 실패를 고칠 실패로 알리지 않으려는 것이다. 한도 문구가 없는 실패는 그대로 실패다
 export function reviewCheckName(name: string, configured: readonly string[]): boolean {
-  return configured.length > 0 ? configured.includes(name) : /review/iu.test(name)
+  return configured.length > 0 ? configured.some((check) => name === check || name === `${check}-run`) : /review/iu.test(name)
 }
 
 // 한도인지 볼 체크 행. 실패했고 허용 목록에 없는 리뷰 체크(reviewCheckName)다. 체크 롤업(checks)을 먼저 보고, 없으면 리뷰 롤업(reviewRollup)을 본다.
@@ -210,6 +215,21 @@ export function reviewQuotaCandidates(facts: FactValues, policy: ReadinessPolicy
 
 function quotaChecks(ctx: Ctx): string[] {
   return value(ctx, 'reviewQuota') ?? []
+}
+
+function quotaNotes(checks: string[]): string[] {
+  return checks.filter((name) => !checks.some((check) => name === `${check}-run`)).map(reviewQuotaNote)
+}
+
+export function missingReviewChecks(facts: FactValues, policy: ReadinessPolicy): string[] {
+  const rollup = facts.reviewRollup?.ok ? currentChecks(facts.reviewRollup.value) : []
+  return (policy.review?.checks ?? []).filter((name) => !rollup.some((row) => checkName(row) === name ||
+    (checkName(row) === `${name}-run` && row.conclusion !== 'SKIPPED')))
+}
+
+function quotaReviewChecks(ctx: Ctx): string[] {
+  const inherited = value(ctx, 'inheritedReviewQuota') ?? []
+  return [...new Set([...quotaChecks(ctx), ...inherited])].filter((name) => ctx.policy.review?.checks.includes(name))
 }
 
 function reviewPassed(ctx: Ctx): string[] {
@@ -252,7 +272,7 @@ export const CONDITIONS: readonly Condition[] = [
       } else if (checks?.state === 'pending') {
         reasons.push(reason(this, 'ci-none', 'PR 에 CI 체크가 하나도 없다', 'ci', 'CI pending'))
       }
-      return { reasons, notes: quota.map(reviewQuotaNote), summary: [`fails=${failed ?? ''}`] }
+      return { reasons, notes: quotaNotes(quota), summary: [`fails=${failed ?? ''}`] }
     },
   },
   {
@@ -320,13 +340,18 @@ export const CONDITIONS: readonly Condition[] = [
     id: 'review', kind: 'review', stage: 'ready', scope: 'light', evaluate: 9, output: 5,
     active: (ctx) => ctx.policy.review !== null || Boolean(ctx.ask.declinedBot?.length),
     // 리뷰 체크가 실패했으면 한도인지도 본다(ci 조건과 같은 값이다)
-    needs: (ctx) => ctx.ask.declinedBot?.length ? ['reviewRollup', 'receipts']
-      : chain(ctx, ['reviewRollup'], () => {
-        if (reviewPassed(ctx).length > 0) return []
-        return [...(ctx.policy.review?.trustedBots ? ['receipts' as const] : []),
-          ...(reviewQuotaCandidates(ctx.facts, ctx.policy).length > 0 ? ['reviewQuota' as const] : [])]
-      }),
-    tolerates: ['reviewQuota'],
+    needs: (ctx) => chain(ctx, ['reviewRollup'], () => {
+      if (reviewPassed(ctx).length > 0 && !ctx.ask.declinedBot?.length) return []
+      const names: FactName[] = ctx.policy.review?.trustedBots || ctx.ask.declinedBot?.length ? ['receipts'] : []
+      if (reviewQuotaCandidates(ctx.facts, ctx.policy).length > 0) names.push('reviewQuota')
+      if (names.some((name) => ctx.facts[name] === undefined)) return names
+      const got = value(ctx, 'receipts')
+      if (got && ('rejected' in got || got.receipts.length > 0)) return names
+      if (quotaReviewChecks(ctx).length === 0 && missingReviewChecks(ctx.facts, ctx.policy).length > 0) names.push('inheritedReviewQuota')
+      if (ctx.ask.requireQuotaConfirmation && quotaReviewChecks(ctx).length > 0) names.push('reviewQuotaConfirmed')
+      return names
+    }),
+    tolerates: ['reviewQuota', 'inheritedReviewQuota', 'reviewQuotaConfirmed'],
     judge(ctx) {
       const review = ctx.policy.review as ReviewConfig
       const got = value(ctx, 'receipts')
@@ -337,9 +362,16 @@ export const CONDITIONS: readonly Condition[] = [
       if (judged.ok) return { basis: judged.basis.join('; '), notes }
       // 리뷰 체크가 리뷰 계정의 사용 한도로 실패했으면 코디네이터가 diff 를 읽는 것으로 대신한다.
       // 사람 지시 없이 머지를 거는 루프(ask.auto)는 리뷰 없이 머지하지 않도록 막는다
-      const quota = quotaChecks(ctx).filter((name) => review.checks.includes(name))
+      const quota = quotaReviewChecks(ctx)
       if (quota.length > 0) {
-        if (ctx.ask.auto === undefined) return { basis: `review-quota ${quota.join(', ')}`, notes: [...(notes ?? []), ...quota.map(reviewQuotaNote)] }
+        const quotaNotes = [...(notes ?? []), ...quota.map(reviewQuotaNote)]
+        if (ctx.ask.auto === undefined) {
+          if (ctx.ask.requireQuotaConfirmation && value(ctx, 'reviewQuotaConfirmed') !== true) {
+            const text = `코디네이터 확인 필요: 리뷰 계정의 사용 한도. diff 를 읽고 HEAD ${ctx.pr.head} 의 확인 댓글을 남긴다`
+            return { reasons: [reason(this, 'review-quota-unconfirmed', text, 'review', text)], notes: quotaNotes }
+          }
+          return { basis: `review-quota ${quota.join(', ')}`, notes: quotaNotes }
+        }
         const text = `리뷰 체크(${quota.join(', ')})가 리뷰 계정의 사용 한도로 실패했다. 코디네이터가 diff 를 읽고 머지한다`
         return { reasons: [reason(this, 'review-quota', text, 'review', text)], notes }
       }
