@@ -609,6 +609,14 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     assert.match(r.stdout, /^GATE-OK 1$/m)
   })
 
+  test('믿는 리뷰 봇 설정 없이 반영하지 않은 지적을 넘기면 설정 오류를 안내한다', async (t) => {
+    const c = setup(t)
+    const flags = ['--declined-bot', '1:PRRT_finding:run_decision:msg_question']
+    const r = await gate(c, { '1': pr() }, 0, flags)
+    assert.equal(r.code, 1, both(r))
+    assert.match(gateReason(r), /반영하지 않은 봇 지적을 확인하려면 믿는 리뷰 봇 설정이 필요하다/, both(r))
+  })
+
   test('믿는 봇을 설정하면 봇 지적이나 조회 실패, 영수증 없음은 머지를 막는다', async (t) => {
     const c = setup(t)
     writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: { trusted_bots: [BOT_SETTING] } } }))

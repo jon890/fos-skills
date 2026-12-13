@@ -340,9 +340,9 @@ export const CONDITIONS: readonly Condition[] = [
     id: 'review', kind: 'review', stage: 'ready', scope: 'light', evaluate: 9, output: 5,
     active: (ctx) => ctx.policy.review !== null || Boolean(ctx.ask.declinedBot?.length),
     // 리뷰 체크가 실패했으면 한도인지도 본다(ci 조건과 같은 값이다)
-    needs: (ctx) => chain(ctx, ['reviewRollup'], () => {
-      if (reviewPassed(ctx).length > 0 && !ctx.ask.declinedBot?.length) return []
-      const names: FactName[] = ctx.policy.review?.trustedBots || ctx.ask.declinedBot?.length ? ['receipts'] : []
+    needs: (ctx) => ctx.ask.declinedBot?.length ? ['reviewRollup', 'receipts'] : chain(ctx, ['reviewRollup'], () => {
+      if (reviewPassed(ctx).length > 0) return []
+      const names: FactName[] = ctx.policy.review?.trustedBots ? ['receipts'] : []
       if (reviewQuotaCandidates(ctx.facts, ctx.policy).length > 0) names.push('reviewQuota')
       if (names.some((name) => ctx.facts[name] === undefined)) return names
       const got = value(ctx, 'receipts')
