@@ -57,7 +57,7 @@
 //        원격 환경 옵션(--on, --environment, --pairing-code)이 있으면 이 머신의 PATH 를 보지 않는다. 워크트리가 정해진 뒤 before-launch 이전에 같은 워크트리의 원격 터미널을
 //        `orca terminal create --environment … --command` 로 열어 `command -v orch`, `command -v node` 를 찍고 `terminal read` 로 읽은 뒤 닫는다.
 //        둘 중 없는 것이 있으면 원격에서 install-cli 를 하라고 안내하며 1 로 멈추고(워크트리는 남는다), 확인하지 못하면(터미널을 못 열었거나 LAUNCH_PROBE_WAIT 초=20 안에 못 읽음) 경고만 내고 띄운다
-//     1. spec-line --require-permission 으로 첫 지시 줄을 만든다
+//     1. spec-line 의 specLine(--require-permission 과 같다)으로 첫 지시 줄을 만든다
 //     1-1. spec-lint 로 이 지시서를 검사한다. 함께 넘기는 활성 지시서는 살아 있는 dispatch(pending, dispatched, running)가 쓰는 지시서
 //        가운데 이 지시서와 같은 폴더에 있는 것이다(lib/spec.ts 의 liveSpecPaths. 이 지시서 자신과 spec-common.md 는 뺀다).
 //        활성 지시서는 --active 로 넘겨 선택 검사를 하지 않는다. 활성 지시서끼리의 겹침은 경고만 낸다.
@@ -175,7 +175,7 @@
 //            4 --agent 에 없는 --model, 그 모델이 지원하지 않는 --effort, `후보 밖:` 으로 고른 낡은 세대(MODEL-OUTDATED)(worktree 를 만들기 전에 멈춘다),
 //            5 spec-lint 가 막을 발견을 냈고 --lint-ack 이 없거나, 넘길 수 없는 발견을 냈다. 단계 불일치만 있고 같은 항목의 정리가 돌면 LAUNCH-QUEUED 다(worktree 를 만들기 전에 멈춘다)
 //
-// 환경 변수: ORCA, SPEC_LINE, MAKE_WORKTREE 로 실행 도구를 바꾼다. ORCA_CLAUDE_PROFILES 로 0-2 의 프로필 폴더를 바꾼다. ORCH_WORKER_PATH 는 0-3 이 보는 worker 셸의 PATH 를 정하고, ORCH_WORKER_SHELL 은 그 셸을 정한다. 도구는 확장자로 인터프리터를 고른다(lib/proc.ts 의 scriptCommand).
+// 환경 변수: ORCA, MAKE_WORKTREE 로 실행 도구를 바꾼다. 첫 지시 줄은 spec-line.ts 의 specLine 을 같은 프로세스에서 부른다. ORCA_CLAUDE_PROFILES 로 0-2 의 프로필 폴더를 바꾼다. ORCH_WORKER_PATH 는 0-3 이 보는 worker 셸의 PATH 를 정하고, ORCH_WORKER_SHELL 은 그 셸을 정한다. 도구는 확장자로 인터프리터를 고른다(lib/proc.ts 의 scriptCommand).
 //            확인 간격(초)은 LAUNCH_POLL=5, LAUNCH_WT_WAIT=30, LAUNCH_WT_POLL=2, LAUNCH_MODEL_WAIT=60 이 기본값이다. 소수도 받는다.
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts). WORKER_ARGS 는 펼치지 않는다.
@@ -190,6 +190,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { artifactBoardId, boardQuery, newBoardItemId, readBoard, registerBoard } from '../lib/board.ts'
 import { findBoardItem, isNextStageMismatch } from '../core/board-find.ts'
+import { specLine } from '../spec/spec-line.ts'
 import { fixedRecommend, lintSpecs, renderFinding, UsageError as LintUsageError, type Finding, type LintOptions } from '../spec/spec-lint.ts'
 import { prNumbers } from '../core/board-pr-stages.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
@@ -1460,9 +1461,9 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   const wtPoll = seconds('LAUNCH_WT_POLL', '2')
   const call = (args: string[], timeoutMs?: number): Promise<RunResult> => execute([orcaBin(), ...withFull(args)], { timeoutMs })
 
-  const specLine = await execute(scriptCommand(process.env.SPEC_LINE || scriptPath('spec-line'), [a.spec, '--require-permission']))
-  if (specLine.code !== 0) {
-    err(`거부: 첫 지시 줄을 만들지 못했다. ${specLine.stderr.trim() || '지시서의 허락 값을 확인한다'}`)
+  const firstLine = specLine(a.spec, true)
+  if (!firstLine.ok) {
+    err(`거부: 첫 지시 줄을 만들지 못했다. ${firstLine.message}`)
     return 1
   }
 
@@ -1661,7 +1662,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       return stopped
     }
   }
-  let workerSpecLine = specLine.stdout.trim()
+  let workerSpecLine = firstLine.line.trim()
   if (sshInstruction) workerSpecLine += ` ${sshInstruction}`
   if (preparedIssue.issue) workerSpecLine += ` ${issueLine(preparedIssue.issue)}`
   if (passValue(passthru, '--agent') === 'claude' || (reusedTerminal && priorSelection?.agent === 'claude')) {

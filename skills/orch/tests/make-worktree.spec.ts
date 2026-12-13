@@ -8,6 +8,7 @@ import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+import { addDenyRules } from '../scripts/worker/worktree-deny.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/worker/make-worktree.ts', import.meta.url))
 const DENY_SCRIPT = fileURLToPath(new URL('../scripts/worker/worktree-deny.ts', import.meta.url))
@@ -22,7 +23,6 @@ let env: NodeJS.ProcessEnv
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'make-worktree-')))
   // 사용자의 전역 ignore(~/.config/git/ignore)가 설정 파일을 무시하면 결과가 머신마다 달라진다.
-  // make-worktree 가 worktree-deny 를 PATH 의 node 로 부르므로 이 테스트의 node 폴더를 앞에 둔다.
   env = {
     ...process.env,
     PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
@@ -268,6 +268,98 @@ describe('deny 규칙', () => {
     }
     assert.equal(node(DENY_SCRIPT, []).status, 2)
     assert.equal(node(DENY_SCRIPT, ['a', 'b']).status, 2)
+  })
+})
+
+describe('deny 규칙을 함수로 부를 때', () => {
+  // 같은 처음 상태의 저장소 두 벌을 만들어 하나는 CLI, 하나는 함수로 돌린다
+  function twin(name: string, prepare: (dir: string) => void): [string, string] {
+    return (['cli', 'fn'] as const).map((side) => {
+      const dir = join(tmp, `${name}-${side}`)
+      git('init', '-q', '-b', 'main', dir)
+      prepare(dir)
+      return dir
+    }) as [string, string]
+  }
+
+  function snapshot(dir: string): { settings: string | null; exclude: string } {
+    const file = join(dir, '.claude/settings.local.json')
+    const exclude = join(dir, '.git/info/exclude')
+    return { settings: existsSync(file) ? readFileSync(file, 'utf8') : null, exclude: existsSync(exclude) ? readFileSync(exclude, 'utf8') : '' }
+  }
+
+  function inProcess(dir: string): { code: number; stderr: string } {
+    // 함수는 이 테스트 프로세스의 환경으로 git 을 부른다. CLI 와 같은 격리 환경을 잠시 씌운다
+    const saved = { ...process.env }
+    Object.assign(process.env, env)
+    try {
+      let stderr = ''
+      const code = addDenyRules(dir, (line) => { stderr += `${line}\n` })
+      return { code, stderr }
+    } finally {
+      for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
+      Object.assign(process.env, saved)
+    }
+  }
+
+  const settingsFile = (dir: string) => join(dir, '.claude/settings.local.json')
+  const cases: Record<string, (dir: string) => void> = {
+    '설정 파일 없음': () => {},
+    '낡은 규칙이 남은 설정': (dir) => {
+      mkdirSync(join(dir, '.claude'))
+      writeFileSync(settingsFile(dir), JSON.stringify({ permissions: { deny: ['Bash(browser-driver reset:*)', 'Bash(rm:*)'] } }))
+    },
+    '깨진 JSON': (dir) => {
+      mkdirSync(join(dir, '.claude'))
+      writeFileSync(settingsFile(dir), '{broken')
+    },
+    'git 이 추적하는 설정 파일': (dir) => {
+      mkdirSync(join(dir, '.claude'))
+      writeFileSync(settingsFile(dir), '{}\n')
+      git('-C', dir, 'add', '.claude/settings.local.json')
+    },
+  }
+
+  for (const [name, prepare] of Object.entries(cases)) {
+    test(`${name}: addDenyRules 의 종료 코드, 이유 줄, 고친 파일이 worktree-deny CLI 와 같다`, () => {
+      const [cli, fn] = twin(name.replace(/\W+/g, '-'), prepare)
+      const viaCli = node(DENY_SCRIPT, [cli])
+      const viaFn = inProcess(fn)
+      assert.deepEqual(
+        { code: viaFn.code, stderr: viaFn.stderr.replaceAll(fn, '<dir>') },
+        { code: viaCli.status, stderr: viaCli.stderr.replaceAll(cli, '<dir>') },
+      )
+      assert.equal(viaCli.stdout, '')
+      assert.deepEqual(snapshot(fn), snapshot(cli))
+    })
+  }
+
+  test('make-worktree 는 deny 규칙을 쓰다 파일 오류가 나도 경고 한 줄만 내고 워크트리를 낸다', () => {
+    // /worktrees/ 는 이미 무시하고 info/exclude 는 읽기 전용이라, deny 단계에서 처음으로 쓰기 오류가 난다
+    const exclude = join(repo, '.git/info/exclude')
+    writeFileSync(exclude, '/worktrees/\n')
+    chmodSync(exclude, 0o444)
+    try {
+      const done = node(SCRIPT, ['--repo', repo, '--spec', spec, '--name', 'x'])
+      assert.equal(done.status, 0, done.stderr)
+      assert.equal(done.stdout.trim(), wt())
+      assert.match(done.stderr, /경고: deny 규칙을 더하지 못했다: /)
+    } finally {
+      chmodSync(exclude, 0o644)
+    }
+  })
+
+  test('make-worktree 는 deny 규칙을 더하지 못하면 경고 한 줄만 내고 워크트리를 낸다', () => {
+    mkdirSync(join(repo, '.claude'))
+    writeFileSync(join(repo, '.claude/settings.local.json'), '{}\n')
+    git('-C', repo, 'add', '.claude/settings.local.json')
+    git('-C', repo, 'commit', '-q', '-m', 'track settings')
+    git('-C', repo, 'push', '-q', 'origin', 'main')
+    const done = node(SCRIPT, ['--repo', repo, '--spec', spec, '--name', 'x'])
+    assert.equal(done.status, 0, done.stderr)
+    assert.equal(done.stdout.trim(), wt())
+    assert.match(done.stderr, /경고: deny 규칙을 더하지 못했다: /)
+    assert.doesNotMatch(done.stderr, /worktree-deny:/)
   })
 })
 

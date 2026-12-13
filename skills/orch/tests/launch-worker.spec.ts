@@ -23,7 +23,7 @@ describe('거부와 사용법', () => {
     state({ next_ids: ['ctx_1'] })
     const r = launch(['--worktree', worktree, '--', ...CLAUDE])
     assert.equal(r.code, 1, both(r))
-    assert.match(r.stderr, /허락:/)
+    assert.match(r.stderr, /거부: 첫 지시 줄을 만들지 못했다\. spec-line: .*허락:/)
     assert.deepEqual(lines('orca orchestration worker-start'), [])
   })
 
