@@ -12,10 +12,9 @@
 //     --specs-dir    그 Run 의 정리에 넘길 지시서 폴더. 없으면 finish.specs_dir 이고, 둘 다 없으면 넘기지 않는다. 등록 파일에 적는다
 //     --start        Run 이 있으면 먼저 이 프로세스가 그 Run 을 조회할 수 있는지 본다(lifecycle.ts 머리 주석의 「명의」). consumer_fenced 면 띄우지도
 //                    합류하지도 않고 LOOP-START-FENCED <Run> <묶인 Run> 과 `안내: …` 한 줄, 5 다.
-//                    터미널이 어떤 Run 에도 묶이지 않았으면(run-current 가 비었다) LOOP-START-UNBOUND <Run> 과 `orca orchestration run-use --id <Run>` 을
-//                    담은 `안내: …` 한 줄, 5 다.
-//                    --run 이 없어도, 등록된 Run 이 있고 메인이 없는데 터미널이 어떤 Run 에도 묶이지 않았으면 LOOP-START-UNBOUND <--run 또는 주 Run> 과
-//                    run-use 안내 한 줄, 5 다. 메인이 있으면 이 검사를 지나 아래 흐름이다(lifecycle.ts 머리 주석의 「메인」).
+//                    터미널이 어떤 Run 에도 묶이지 않았으면(run-current 가 비었다) LOOP-START-UNBOUND <Run> 과 LOOP-REBIND 복구 명령, 5 다.
+//                    --run 이 없어도 루프가 맡은 Run 이 있고 메인이 없는데 터미널이 묶이지 않았으면 같다. Orca 에 Run 이 없으면 새 Run 을 안내한다.
+//                    메인이 있으면 이 검사를 지나 아래 흐름이다(lifecycle.ts 머리 주석의 「메인」).
 //                    그다음 --run 이 아직 등록되지 않았으면 메인을 판정한다(lifecycle.ts 머리 주석의 「메인」, takeover.ts 머리 주석).
 //                    메인이 다른 Run 이면 MAIN-EXISTS <Run> terminal=<터미널> 과 요청 명령을 담은 `안내: …` 한 줄, 6 이다.
 //                    --take-over 만 주면 TAKEOVER-CONFIRM <Run> terminal=<터미널> 과 `안내: …` 한 줄, 6 이다. --confirmed 를 함께 주면 넘겨받는다.
