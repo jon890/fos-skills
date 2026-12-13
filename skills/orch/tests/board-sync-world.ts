@@ -63,6 +63,7 @@ export const FAKE_ORCA = `const fs = require('node:fs')
 const state = JSON.parse(fs.readFileSync('state.json', 'utf8'))
 const args = process.argv.slice(2)
 const say = (value) => fs.writeSync(1, JSON.stringify(value) + '\\n')
+fs.appendFileSync('orca-calls.log', args.join(' ') + '\\n')
 if (args.includes('worker-show')) {
   const id = args[args.indexOf('--dispatch') + 1]
   const status = (state.dispatches || {})[id]

@@ -475,6 +475,8 @@ describe('board-sync 마일스톤 항목', () => {
     assert.equal(r.code, 0, r.result.stderr)
     assert.equal(r.board.a.status, 'done')
     assert.deepEqual(r.board.a.details, [step('1. PR', true), step('2. 머지', true)])
+     // worker 생존은 잠금 밖에서 한 번만 묻고, 잠금 안의 다시 계산은 그 결과를 쓴다
+    assert.equal(readFileSync(join(tmp, 'orca-calls.log'), 'utf8').split('\n').filter((line) => line.includes('worker-show')).length, 1)
   })
 
   test('판정하지 못한 PR 은 살아 있거나 조회하지 못한 worker 줄이 있으면 done 으로 바꾸지 않는다', () => {

@@ -588,6 +588,11 @@ export function main(argv: string[]): number {
       rules,
       judge: (num: string, taskRef: unknown): LastPrVerdict | null => look.ask(`judge:${num}:${String(taskRef ?? '')}`, () => judge(repo, num, rules(), taskRef)),
       reviewItems: (): Map<string, number | null> => look.ask('review-prs', () => reviewPrsByItem(repo)),
+      // worker 생존은 orca 로 확인한다. 작업 중 줄의 dispatch 목록이 같으면 결과가 같으므로 그 목록을 키로 둔다
+      activeWorker: (rows: WorkerRow[]): boolean => {
+        const working = rows.filter((row) => row.status === 'working').map((row) => typeof row.dispatch === 'string' ? row.dispatch.trim() : '')
+        return look.ask(`active-worker:${JSON.stringify(working)}`, () => hasActiveWorker(rows))
+      },
       finishing: (pr: string): boolean => look.ask(`finishing:${pr}`, () => pidFileAlive(join(pathOf('queue', repo), `finish-${pr}.pid`))),
       taskRef: (title: string): string | null => look.ask(`task-ref:${title}`, () => prTaskRef(repo, title)),
       // 기능 단계 반영은 안에서 gh 와 git 으로 설계 표를 읽는다. 입력이 같으면 결과가 같으므로 입력 전체를 키로 둔다
@@ -967,7 +972,7 @@ export function main(argv: string[]): number {
               const note = verdict?.last === false ? noteLine(verdict.prs, verdict.specs) : null
               const got = mergedCommands({ ...item, details }, steps, own, num, reached, { last, doneAfter, note, kinds })
               if (verdict?.last === null) {
-                const activeWorker = hasActiveWorker(rows)
+                const activeWorker = q.activeWorker(rows)
                 const hasRemainingWork = details.some((detail) => textOf(detail).startsWith(NOTE))
                 const allStepsWillBeDone = steps.length > 0 && steps.every((step) => step.done || got.cmds.some((cmd) => cmd[0] === 'step' && cmd[1] === id && Number(cmd[2]) === step.number))
                 if (closeUnjudged(verdict, { rulesUnreadable, openPrs: openNumbers.length, activeWorker, remainingNote: hasRemainingWork, reachedDone: got.done, allStepsDone: allStepsWillBeDone })) {
@@ -1128,12 +1133,16 @@ export function main(argv: string[]): number {
     // 잠금 안에서 읽은 보드로 같은 판정을 조회표의 값만으로 다시 돌고, 그 항목의 명령 묶음을 한 번에 저장한다(설계 DECISION4).
     // 조회표에 없는 질문이 나오거나 항목이 사라졌으면 이 항목은 다음 틱에 다시 판정한다
     let final = null as Decision | null
+    // 못 맞춘 머지 기록은 저장한 판정이 본 항목으로 남긴다
+    let seen = null as Item | null
     const result = transact(board, (fresh) => {
       final = null
+      seen = null
       const it = find(fresh, id)
       if (!it) return { refuse: { kind: 'retry-later', message: `항목이 사라졌다: ${id}` } }
       try {
         final = decide(it, look.replay(), supersededOnWorktree(fresh.items))
+        seen = it
       } catch (e) {
         if (e instanceof RetryLater) return { refuse: { kind: 'retry-later', message: e.message } }
         throw e
@@ -1158,7 +1167,7 @@ export function main(argv: string[]): number {
     // PR 나눔 표를 적용했으면 생긴 줄과 남긴 줄을 로그에 남긴다
     for (const outcome of result.outcomes) if (outcome.value) for (const line of rowChangeLines(id, JSON.stringify(outcome.value))) out(line)
     if (used.reflected && !used.finish) {
-      const line = recordUnmatched(repo, item, used.reflected.steps, used.reflected.pr)
+      const line = recordUnmatched(repo, (seen ?? item) as typeof item, used.reflected.steps, used.reflected.pr)
       if (line) out(line)
     }
     changed.push(id)
