@@ -6,7 +6,7 @@
 ## 메인 확인
 
 `orch status` 의 `MAIN <Run> terminal=<터미널>` 이 그 저장소의 메인이다. `MAIN-NONE` 이면 메인이 없다.
-계정 전환처럼 터미널 식별값이 바뀌면 등록된 Run 이 옛 터미널을 가리켜 메인이 사라진다. 이때 `MAIN-NONE stale=<Run>` 바로 뒤에 `MAIN-REBIND <Run> orca orchestration run-use --id <Run> --from <이 터미널> && orch loop start --repo <저장소>` 가 나온다. 이 세션이 메인을 맡을 것이면 그 명령을 실행한다.
+계정 전환처럼 터미널 식별값이 바뀌면 등록된 Run 이 옛 터미널을 가리켜 메인이 사라진다. 이때 `MAIN-NONE stale=<Run>` 뒤의 `MAIN-REBIND` 에 복구 명령이 나온다. 이 세션이 메인을 맡을 것이면 명령을 실행한다. Orca 에 Run 이 남아 있으면 다시 묶고, 사라졌으면 새 Run 을 만든 뒤 루프를 시작한다.
 메인은 루프에 등록된 Run 가운데 코디네이터 터미널에서 에이전트가 실행 중인 첫 Run 이다. 셸만 남은 터미널은 메인이 아니다.
 
 ## 쓰기 명령이 막힐 때
@@ -28,7 +28,7 @@
 | `MAIN-UNKNOWN <이유>` | Orca 조회가 실패했다. 넘겨받지 않았다. Orca 가 응답하면 다시 부른다 |
 | `TAKEOVER-BUSY` | 다른 세션이 넘겨받는 중이다. 끝난 뒤 다시 부른다 |
 | `TAKEOVER-FAIL stop`, `TAKEOVER-FAIL start` | 안내 줄을 따른다. `start` 면 이 Run 이 이미 메인이라 같은 명령을 다시 부른다 |
-| `LOOP-START-UNBOUND <Run>` | 메인이 없는데 이 터미널이 어떤 Run 에도 묶이지 않았다. 안내 줄의 `orca orchestration run-use --id <Run>` 으로 묶고 다시 부른다. 새 세션이 앞 세션의 Run 을 이어받을 때 난다 |
+| `LOOP-START-UNBOUND <Run>` | 이 터미널이 Run 에 묶이지 않았다. 다음 `LOOP-REBIND` 줄의 명령을 따른다. Orca 에 Run 이 남아 있으면 `run-use` 로 묶고 다시 시작한다. Run 이 사라졌으면 `run-create` 뒤 `orch loop start` 를 실행한다. 조회 실패는 `RUN-LOOKUP-UNKNOWN` 으로 알린다 |
 | `LOOP-START-OTHER-COORDINATOR <Run> …` | Run 이 다른 코디네이터 터미널에 묶여 있어요. 이 세션이 맡을 Run 이면 안내에 나온 `orca orchestration run-use` 로 묶고 다시 시작해요 |
 | `LOOP-START-OTHER-REPO <Run> …` | Orca 에 등록된 다른 저장소의 루프가 이미 이 Run 을 맡고 있어요. 이 저장소에서 쓸 Run 을 `orca orchestration run-create` 로 만들고 다시 시작해요 |
 

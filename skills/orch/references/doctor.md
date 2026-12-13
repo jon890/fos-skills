@@ -37,6 +37,8 @@
 | `LOOP-UPDATE-FAIL`(받은 알림) | 안내된 stop, start 명령으로 다시 시작한다 |
 | 다른 Run 의 `LOOP-STALE` | 명령 대신 안내된 `request send` 로 그 Run 에 알린다([플러그인을 갱신한 뒤](waiting.md#플러그인을-갱신한-뒤)) |
 | `WAITER-LEFT` | 옛 대기 프로세스가 남았다. [`waiting.md`](waiting.md) 의 「상태 확인과 옛 명령」 대로 끝낸다 |
+| `RUN-UNBOUND <Run>` | 앞 Run 을 이어받을 세션이면 안내된 명령으로 묶는다. Run 이 사라졌으면 `run-create` 뒤 루프를 시작한다. 조회 실패는 `RUN-LOOKUP-UNKNOWN` 으로 알린다 |
+| `RUN-REBOUND <Run>`(세션 시작 알림) | 코디네이터가 비었거나 죽었고 같은 Run 에 살아 있는 다른 에이전트가 없어 자동으로 다시 묶였다. 루프가 꺼졌으면 `orch loop start` 로 시작한다 |
 
 ## 후보 알림
 
