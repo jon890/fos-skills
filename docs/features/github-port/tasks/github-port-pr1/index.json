@@ -1,0 +1,74 @@
+{
+  "name": "github-port-pr1",
+  "description": "GitHub 포트와 gh 구현, 메모리 모델을 만들고 머지 전 검사의 읽기를 포트로 옮긴다",
+  "pr_scope": "포트와 gh 구현, 메모리 모델, 포트 밖 직접 호출 틀을 만들고 머지 전 검사의 읽기(설계 \"옮길 파일\" 1번 줄, 변경 파일이 40개를 넘는 것은 설계가 PR1 에 묶은 호출부 수 때문이다)를 포트로 옮긴 뒤 머지 전 검사 테스트를 메모리 모델로 바꾼다.",
+  "deferred": [
+    {
+      "what": "github-port-pr2: 머지 큐의 동작(머지, base 옮기기, 브랜치 갱신, 리뷰 요청 댓글)과 작업 보고, 스펙 리뷰를 포트로 옮긴다",
+      "why": "설계의 PR 나눔(스펙 DECISION2)",
+      "after": "이 PR 머지"
+    },
+    {
+      "what": "github-port-pr3: 상주 루프와 정리, 보드 동기화, 진단, 대시보드 제목을 포트로 옮긴다",
+      "why": "설계의 PR 나눔(스펙 DECISION2)",
+      "after": "PR2 머지"
+    },
+    {
+      "what": "github-port-pr4: 이슈와 분배를 옮기고 가짜 gh 실행 파일을 지운다",
+      "why": "설계의 PR 나눔(스펙 DECISION2, DECISION3)",
+      "after": "PR3 머지"
+    }
+  ],
+  "status": "pending",
+  "created_at": "2026-12-13",
+  "spec": "docs/features/github-port/spec.md",
+  "design": "docs/features/github-port/design.md",
+  "verification_plan": "verification-plan.md",
+  "requirements": [
+    "REQ1",
+    "REQ2",
+    "REQ3",
+    "REQ4",
+    "REQ5"
+  ],
+  "total_phases": 4,
+  "current_phase": 1,
+  "phases": [
+    {
+      "number": 1,
+      "file": "phase-01.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ3",
+        "REQ4"
+      ]
+    },
+    {
+      "number": 2,
+      "file": "phase-02.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ2",
+        "REQ4"
+      ]
+    },
+    {
+      "number": 3,
+      "file": "phase-03.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ1",
+        "REQ3",
+        "REQ4"
+      ]
+    },
+    {
+      "number": 4,
+      "file": "phase-04.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ5"
+      ]
+    }
+  ]
+}

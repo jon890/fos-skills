@@ -75,7 +75,7 @@ flowchart LR
 
 ### 포트 (PR1)
 
-이름은 plan 이 바꿀 수 있지만, 아래 꼴과 뜻은 이 설계가 정한다. 메서드는 지금처럼 동기다. 지금 비동기로 부르는 두 곳(리뷰 스레드 수, 대시보드 제목)만 Promise 를 돌려준다.
+이름은 plan 이 바꿀 수 있지만, 아래 꼴과 뜻은 이 설계가 정한다. 메서드는 그 메서드를 쓰는 호출부를 옮기는 PR 이 더한다. PR1 은 머지 전 검사가 쓰는 메서드만 두고, 나머지는 PR2~4 가 같은 규칙(옛 호출과 같은 인자, 고정 입력 기록으로 대조)으로 더한다. 메서드는 지금처럼 동기다. 지금 비동기로 부르는 두 곳(리뷰 스레드 수, 대시보드 제목)만 Promise 를 돌려준다.
 
 ```ts
 type RepoRef = { cwd?: string; host: string; slug: string }  // cwd 는 gh 를 부를 폴더. 없으면 지금처럼 process.cwd() 다. host 와 slug 는 PR 주소에서 읽은 대상(apiTarget)
@@ -263,12 +263,13 @@ orch 밖 두 곳은 이 표에 없다. review-fix 스킬의 `review_threads.ts` 
 
 - 새로: `lib/github/port.ts`, `lib/github/gh-port.ts`, `lib/github/memory.ts`, `lib/github/outside.ts`(빈 틀과 `withOutside`), 계약 테스트와 녹화, `gh-tick.spec.ts`, 고정 입력 기록의 같은 프로세스 갈래와 머지 전 검사 사례.
 - 옮김: 위 "옮길 파일" 의 1번 줄. 머지 큐와 함께 쓰는 단계(`queue/steps/pr.ts`, `checks.ts`)의 읽기도 여기서 옮긴다. 체크 다시 돌리기는 머지 전 검사가 체크를 판단하는 갈래라 이 PR 이다(스펙 DECISION5).
-- 테스트: 머지 전 검사 테스트(`queue-gate.spec.ts`, `queue-gate-integration.spec.ts`, `fb-gate-wait-state.spec.ts` 의 대기 판단 사례, `fb-gate-cancelled.spec.ts`, `mem-gate.spec.ts`, `queue-migrations.spec.ts`, `fb-rereview-rule.spec.ts`, `lib-merge-readiness.spec.ts`)를 메모리 모델로 바꾸고 `fixtures/queue-gate-run.ts` 를 지운다. `lib-gh.spec.ts` 의 옮긴 함수 사례를 gh 구현 테스트로 옮긴다. 리뷰 요청 댓글을 다는 사례는 그 동작이 PR2 에서 옮겨지므로 PR2 에서 바꾼다.
+- 테스트: 머지 전 검사 테스트(`queue-gate.spec.ts`, `queue-gate-integration.spec.ts`, `fb-gate-wait-state.spec.ts` 의 대기 판단 사례, `queue-migrations.spec.ts`, `fb-rereview-rule.spec.ts`, `lib-merge-readiness.spec.ts`)를 메모리 모델로 바꾼다. 리뷰 요청 댓글을 다는 사례만 `fixtures/queue-gate-run.ts` 로 남기고 그 실행기는 PR2 에서 지운다. `lib-gh.spec.ts` 의 옮긴 함수 사례를 gh 구현 테스트로 옮긴다. `fb-gate-cancelled.spec.ts` 는 가짜 gh 를 쓰지 않는 단위 테스트라 core `headRuns` 의 꼴이 바뀌는 만큼만 고치고, `mem-gate.spec.ts` 는 메모리 압박 대기 테스트라 대상이 아니다.
 - 확인: 계약 테스트, 머지 전 검사의 고정 입력 기록, 호출 수 비교, 영역 정적 테스트.
 
 ### PR2 머지 큐의 동작
 
 - 옮김: "옮길 파일" 의 2번 줄. 머지, base 옮기기, 브랜치 갱신, 리뷰 요청 댓글이 포트 동작이 된다. `queue/merge-with-finish.ts` 의 `runInherit` 와 `launch` 에 `withLaunch` 자리를 둔다(DECISION8).
+- 지움: PR1 이 리뷰 요청 댓글 사례 전용으로 남긴 `tests/fixtures/queue-gate-run.ts`.
 - 테스트: `merge-queue.spec.ts`, `merge-queue-overlap.spec.ts`(진짜 git 과 메모리 모델), `merge-queue-runner.spec.ts`, `merge-with-finish.spec.ts`, `finish-pr.spec.ts`, `notify-conflicts.spec.ts`, `reserve-migration.spec.ts`, `review-request.spec.ts`, `review-round-cap.spec.ts`, `review-cap-coordinator.spec.ts`, `worker-report.spec.ts`, `review-spec.spec.ts`, `block-worker-done.spec.ts`, `block-review-cap-comment.spec.ts`, `fb-merge-before-fix.spec.ts`, `launch-queue.spec.ts`, `launch-worker-checks.spec.ts`, `review-item.spec.ts`, PR1 에서 남긴 머지 전 검사 사례.
 - 확인: 머지 큐의 고정 입력 기록(머지 성공, HEAD 불일치 거절, 쌓인 PR 의 base 옮기기 실패), 호출 수 비교, 영역 정적 테스트. 쓰기 뒤 판단은 메모리 모델 테스트가 "머지 뒤 다시 읽은 상태로 다음 PR 을 고르는지" 로 본다.
 
