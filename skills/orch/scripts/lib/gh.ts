@@ -10,69 +10,21 @@
 //
 // 머지 큐와 상주 루프는 이 모듈에서 필수 체크 규칙을 조회하고 core/checks.ts 에서 롤업을 판단한다.
 
-import { AsyncLocalStorage } from 'node:async_hooks'
 import { currentChecks, judgeChecks } from '../core/checks.ts'
 import type { CiCheck } from '../core/checks.ts'
 import { ConfigError, loadConfig, QUEUE_KEYS, section } from './config.ts'
 import { readKeys } from '../core/config-zone.ts'
 import { NO_LIMIT_MS, run } from './proc.ts'
 import type { RunResult } from './proc.ts'
-import { budgetGh, readTtl } from './gh-budget.ts'
-import type { BudgetOptions } from './gh-budget.ts'
-import { openPrSelection, openPrSnapshotArgs, selectOpenPrs, validOpenPrSnapshot } from './gh-open-prs.ts'
-import { ghTickOffline, ghTransportFailed, recordGhNetworkResult } from './gh-tick.ts'
-import { git, mainCheckout } from './git.ts'
+import { gh, GhRateLimit, ghJson, parseNames, RULES_JQ, rulesPlanLimited } from './github/gh-call.ts'
 import type { Visibility } from './private-words.ts'
 import { parseVisibility } from './private-words.ts'
 
+// gh() 한 벌의 몸통은 lib/github/gh-call.ts 에 있다. 호출부는 지금처럼 이 파일에서 import 한다
+export { gh, ghBin, ghJson, GhOffline, GhRateLimit, parseNames, remoteHost, RULES_JQ, rulesPlanLimited, throwOnGhRateLimit, withGhRetryableErrors, withGhTrace } from './github/gh-call.ts'
+export type { GhCallRecord, GhOptions } from './github/gh-call.ts'
 export { FAILED_CONCLUSIONS, FAILED_STATES, cancelledOnly, ciState, currentChecks, failedCheck, requiredCiState } from '../core/checks.ts'
 export type { CiCheck, CiState } from '../core/checks.ts'
-
-export type GhOptions = { host?: string; cwd?: string; timeoutMs?: number; killSignal?: NodeJS.Signals; cache?: boolean; repoFromCwd?: boolean } & Pick<BudgetOptions, 'cacheKey' | 'ttlSeconds' | 'refresh' | 'prHistory'>
-const contexts = new Map<string, { root: string; origin: string; expires: number }>()
-const retryableErrors = new AsyncLocalStorage<boolean>()
-// gh() 에 넘긴 인자와 옵션을 차례로 받는 함수. 고정 입력 기록이 옮기기 전과 뒤의 호출 차례를 비교하려고 쓴다. 운영 경로에는 없다
-export type GhCallRecord = { args: string[]; opts: GhOptions }
-const traces = new AsyncLocalStorage<(call: GhCallRecord) => void>()
-
-export function withGhTrace<T>(record: (call: GhCallRecord) => void, action: () => T): T {
-  return traces.run(record, action)
-}
-
-export class GhOffline extends Error {}
-
-export class GhRateLimit extends Error {
-  readonly host: string
-  readonly resource: string
-  readonly resetAt: number | undefined
-  readonly secondary: boolean
-
-  constructor(host: string, resource: string, resetAt: number | undefined, secondary: boolean) {
-    super('GitHub API 한도 초과')
-    this.host = host
-    this.resource = resource
-    this.resetAt = resetAt
-    this.secondary = secondary
-  }
-}
-
-// 머지 전 검사만 GitHub 연결 실패와 API 한도에 걸렸을 때 기다린다.
-export function withGhRetryableErrors<T>(action: () => T): T {
-  return retryableErrors.run(true, action)
-}
-
-export function throwOnGhRateLimit(result: RunResult, host: string, resource: string, now = Date.now()): void {
-  if (!retryableErrors.getStore() || result.code === 0) return
-  const output = `${result.stderr}\n${result.stdout}`
-  const secondary = /\bsecondary rate limit\b/i.test(output)
-  if (!secondary && !/\b(?:API rate limit (?:already )?exceeded|RATE_LIMITED|HTTP 429)\b/i.test(output)) return
-  const header = (name: string) => output.match(new RegExp(`^${name}: *([^\\r\\n]+)`, 'im'))?.[1].trim()
-  const retry = header('retry-after')
-  const retryAt = retry && /^\d+$/.test(retry) ? now + Number(retry) * 1000 : Date.parse(retry ?? '')
-  const resetAt = header('x-ratelimit-remaining') === '0' ? Number(header('x-ratelimit-reset')) * 1000 : NaN
-  const deadlines = [retryAt, resetAt].filter((value) => Number.isFinite(new Date(value).getTime()) && value > now)
-  throw new GhRateLimit(host, header('x-ratelimit-resource') || resource, deadlines.length > 0 ? Math.max(...deadlines) : undefined, secondary)
-}
 
 export function rateLimitReset(limit: GhRateLimit, cwd: string, now = Date.now()): number | undefined {
   if (limit.resetAt || limit.secondary) return limit.resetAt
@@ -84,79 +36,6 @@ export function rateLimitReset(limit: GhRateLimit, cwd: string, now = Date.now()
   const resource = got.ok ? got.data?.resources?.[limit.resource] : undefined
   const resetAt = Number(resource?.reset) * 1000
   return resource?.remaining === 0 && Number.isFinite(new Date(resetAt).getTime()) && resetAt > now ? resetAt : undefined
-}
-
-export function ghBin(): string {
-  return process.env.GH || 'gh'
-}
-
-function networkHost(args: string[], opts: GhOptions, origin: string): string {
-  const option = (name: string) => args.find((arg) => arg.startsWith(name + '='))?.slice(name.length + 1)
-    ?? (args.includes(name) ? args[args.indexOf(name) + 1] : undefined)
-  if (args[0] === 'api') return option('--hostname') || opts.host || process.env.GH_HOST || 'github.com'
-  const selectedRepo = option('--repo') ?? option('-R') ?? (opts.repoFromCwd ? undefined : process.env.GH_REPO)
-  return selectedRepo?.match(/^([^/]+)\/[^/]+\/[^/]+$/)?.[1] || opts.host || process.env.GH_HOST || remoteHost(origin) || 'github.com'
-}
-
-// 원격 URL(https://<호스트>/... 또는 git@<호스트>:...)의 호스트. 읽지 못하면 undefined 다.
-export function remoteHost(origin: string): string | undefined {
-  return origin.match(/^\w+:\/\/(?:[^@/]+@)?([^/:]+)/)?.[1] ?? origin.match(/^(?:[^@/:]+@)?([^/:]+):[^/]/)?.[1]
-}
-
-export function gh(args: string[], opts: GhOptions = {}): RunResult {
-  traces.getStore()?.({ args: [...args], opts: { ...opts } })
-  if (opts.cache !== false && !opts.refresh && !opts.cacheKey && !opts.ttlSeconds) {
-    const selection = openPrSelection(args)
-    if (selection && readTtl(args) > 0) {
-      const snapshot = ghDirect(openPrSnapshotArgs, {
-        ...opts, cacheKey: 'open-pr-snapshot',
-        ttlSeconds: (result) => validOpenPrSnapshot(result) ? readTtl(openPrSnapshotArgs) : 0,
-      })
-      if (snapshot.code !== 0) return snapshot
-      const selected = selectOpenPrs(snapshot, selection)
-      if (selected) return selected
-    }
-  }
-  return ghDirect(args, opts)
-}
-
-function ghDirect(args: string[], opts: GhOptions): RunResult {
-  if (ghTickOffline()) return { code: 1, stdout: '', stderr: '이번 틱에 GitHub 에 연결하지 못해 gh 호출을 건너뛰었다', timedOut: false }
-  const repo = opts.cwd ?? process.cwd()
-  let context = contexts.get(repo)
-  if (!context || context.expires <= Date.now()) {
-    context = { root: mainCheckout(repo), origin: git(repo, ['remote', 'get-url', 'origin']).stdout.trim(), expires: Date.now() + 60_000 }
-    contexts.set(repo, context)
-  }
-  const identity = [ghBin(), context.root, context.origin, opts.host ?? process.env.GH_HOST, opts.repoFromCwd ? undefined : process.env.GH_REPO, process.env.GH_CONFIG_DIR,
-    process.env.GH_TOKEN, process.env.GITHUB_TOKEN, process.env.GH_ENTERPRISE_TOKEN, process.env.GITHUB_ENTERPRISE_TOKEN,
-    // 브랜치에서 PR 을 추론하는 호출은 다른 워크트리와 섞지 않는다.
-    args[0] === 'pr' && ['view', 'checks'].includes(args[1]) && (!args[2] || args[2].startsWith('-')) ? repo : null]
-  const env = { ...(opts.host ? { GH_HOST: opts.host } : {}), ...(opts.repoFromCwd ? { GH_REPO: undefined } : {}), ORCH_GH_BUDGET_PARENT: String(process.pid) }
-  const host = networkHost(args, opts, context.origin)
-  const result = budgetGh(args, repo, identity, () => {
-    const result = run([ghBin(), ...args], { cwd: opts.cwd, env, timeoutMs: opts.timeoutMs, killSignal: opts.killSignal })
-    recordGhNetworkResult(result, host)
-    return result
-  }, { passthrough: opts.cache === false, cacheKey: opts.cacheKey, ttlSeconds: opts.ttlSeconds, refresh: opts.refresh, prHistory: opts.prHistory })
-  if (retryableErrors.getStore() && result.code !== 0) {
-    if (ghTransportFailed(result)) throw new GhOffline()
-    const rest = args[0] === 'api' && !args.includes('graphql')
-    const resource = rest ? (args.some((arg) => arg.startsWith('search/')) ? 'search' : 'core') : 'graphql'
-    throwOnGhRateLimit(result, host, resource)
-  }
-  return result
-}
-
-export function ghJson<T>(args: string[], opts?: GhOptions): { ok: true; data: T } | { ok: false; error: string } {
-  const command = `gh ${args.join(' ')}`
-  const done = gh(args, opts)
-  if (done.code !== 0) return { ok: false, error: `${command} 가 종료 코드 ${done.code} 로 끝났다: ${(done.stderr || done.stdout).trim()}` }
-  try {
-    return { ok: true, data: JSON.parse(done.stdout) as T }
-  } catch {
-    return { ok: false, error: `${command} 의 출력이 JSON 이 아니다` }
-  }
 }
 
 // 저장소의 공개 여부(lib/private-words.ts 의 Visibility). 읽지 못하면 unknown 이다. repo view 라 공유 캐시를 쓴다
@@ -251,25 +130,9 @@ export function updateBranch(
 }
 
 // 필수 체크 판정 -----------------------------------------------------------------
-
-// 저장소 규칙(repos/<owner>/<repo>/rules/branches/<base>)에서 필수 상태 체크 이름을 JSON 배열 문자열로 낸다.
-// 체크 이름에는 쉼표가 들 수 있어 쉼표로 이어 내지 않는다
-export const RULES_JQ =
-  '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] ' + '| unique | tojson'
-
-// RULES_JQ 의 출력을 이름 목록으로 읽는다. 배열이 아니면 Error 다
-export function parseNames(text: string): string[] {
-  const parsed: unknown = JSON.parse(text)
-  if (!Array.isArray(parsed) || !parsed.every((name) => typeof name === 'string')) throw new Error(`필수 체크 이름 목록이 아니다: ${text}`)
-  return parsed.filter((name) => name)
-}
 export type Names = { ok: true; names: string[] } | { ok: false; error: string }
 type RuleChecks = { ok: true; names: string[]; planLimited?: true } | { ok: false; error: string; parseError?: unknown }
 
-// 무료 플랜의 비공개 저장소는 규칙 API 를 읽을 수 없다(HTTP 403 과 Upgrade to GitHub Pro). 필수 체크 목록이 없는 것으로 다룬다
-export function rulesPlanLimited(stderr: string): boolean {
-  return stderr.includes('HTTP 403') && stderr.includes('Upgrade to GitHub Pro')
-}
 
 // base 의 저장소 규칙이 정한 필수 체크 이름. 플랜 제한은 빈 목록이다. slug 는 owner/repo 다.
 // 큐는 플랜 제한을 로그에 남기고, 해석 오류는 원래 예외로 전파하므로 둘을 구분해 받는다.
