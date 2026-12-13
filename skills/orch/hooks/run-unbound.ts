@@ -1,8 +1,9 @@
-// SessionStart: 저장소의 Run 이 Orca 에 있고 다른 에이전트가 살아 있지 않을 때 빈 코디네이터 자리를 이어받는다.
-// worker 이거나 다른 Run 에 묶여 있거나 확인에 실패하면 수동 명령을 알린다. 세션 시작은 계속한다.
+// SessionStart: 저장소의 Run 이 Orca 에 있고 그 Run 의 코디네이터 터미널이 살아 있지 않을 때 빈 코디네이터 자리를 이어받는다.
+// 살아 있는 worker 는 묶기를 막지 않는다. worker 는 Run 으로 보고하므로 새 코디네이터가 그 보고를 받는다.
+// 이 터미널이 worker 이거나 다른 Run 에 묶여 있거나 확인에 실패하면 수동 명령을 알린다. 세션 시작은 계속한다.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { vacantCoordinator, liveTerminal, type TerminalFact } from '../scripts/core/main-coordinator.ts'
+import { vacantCoordinator } from '../scripts/core/main-coordinator.ts'
 import { mainCheckout } from '../scripts/lib/git.ts'
 import { terminalFacts } from '../scripts/lib/main-coordinator.ts'
 import { readRebindRun, runRebindCommand, runRebindTarget, RUN_LOOKUP_NOTICE } from '../scripts/lib/main-guard.ts'
@@ -36,26 +37,22 @@ function canCoordinate(terminal: string, run: string): boolean {
 type WorkerRow = {
   agentTerminalHandle?: string | null
   resource?: { terminalHandle?: string | null }
-  terminalState?: string
-  projection?: { host?: { kind?: string }; liveness?: { verdict?: string } }
 }
 
-function noOtherAgents(run: string, terminal: string, terminals: ReadonlyMap<string, TerminalFact>): boolean {
+// 이 터미널이 그 Run 의 worker 행으로 나오면 false. 다른 worker 의 생존은 보지 않는다. 목록을 다 읽지 못해도 false 다.
+function notWorkerOfRun(run: string, terminal: string): boolean {
   const seen = new Set<string>()
   let cursor: string | null = null
   do {
     if (Date.now() >= deadline) return false
     const page = orcaJson<{ workers?: WorkerRow[]; page?: { nextCursor?: string | null; hasMore?: boolean }; warnings?: unknown[] }>(
-      ['orchestration', 'worker-list', '--run', run, '--include-remote', '--limit', '100', ...(cursor ? ['--cursor', cursor] : [])],
+      ['orchestration', 'worker-list', '--run', run, '--limit', '100', ...(cursor ? ['--cursor', cursor] : [])],
       { timeoutMs: timeout() },
     )
     if (!page.ok || !Array.isArray(page.data?.workers) || page.data.warnings?.length) return false
     for (const row of page.data.workers) {
-      if (!row || !Object.hasOwn(row, 'agentTerminalHandle') || !row.projection?.host?.kind) return false
-      const handles = [row.agentTerminalHandle, row.resource?.terminalHandle].filter((value): value is string => !!value)
-      if (handles.includes(terminal) || liveTerminal(handles, terminals) || row.projection.liveness?.verdict === 'live') return false
-      if (row.projection.host.kind !== 'local' && row.terminalState !== 'released' &&
-          row.projection.liveness?.verdict !== 'dead') return false
+      if (!row || !Object.hasOwn(row, 'agentTerminalHandle')) return false
+      if (row.agentTerminalHandle === terminal || row.resource?.terminalHandle === terminal) return false
     }
     cursor = page.data.page?.nextCursor ?? null
     if (cursor === null) return page.data.page?.hasMore !== true
@@ -98,7 +95,7 @@ function notice(repo: string): string | null {
       if (fresh.coordinator && terminals.get(fresh.coordinator)?.connected) return manual
       const handles = [fresh.coordinator, still.registeredTerminal === terminal ? null : still.registeredTerminal]
         .filter((value): value is string => !!value)
-      if (!vacantCoordinator(handles, terminal, terminals) || !noOtherAgents(run, terminal, terminals) || Date.now() >= deadline) return manual
+      if (!vacantCoordinator(handles, terminal, terminals) || !notWorkerOfRun(run, terminal) || Date.now() >= deadline) return manual
       if (!canCoordinate(terminal, run) || Date.now() >= deadline) return manual
       const result = orcaJson<unknown>(['orchestration', 'run-use', '--id', run, '--from', terminal], { timeoutMs: timeout() })
       return result.ok ? `RUN-REBOUND ${run} 이 터미널에 다시 묶었다.` : manual
