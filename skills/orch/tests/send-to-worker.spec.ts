@@ -11,6 +11,8 @@ import { unanswered } from '../scripts/lib/questions.ts'
 import { parseQuestions } from '../../../extensions/work-board/hooks/register.js'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/worker/send-to-worker.ts', import.meta.url))
+// 가짜 orca 를 새 프로세스 없이 평가하는 진입점. 가짜를 실제로 띄우는 경계는 sendSpawned 를 쓰는 테스트가 본다
+const INPROC = fileURLToPath(new URL('./fake-inproc-launch.ts', import.meta.url))
 // 다시 띄우라는 안내 줄이 가리키는 명령. 실행 규칙의 꼴이다
 const LAUNCH_HINT = `node --disable-warning=ExperimentalWarning ${fileURLToPath(new URL('../scripts/worker/launch-worker.ts', import.meta.url))}`
 
@@ -118,6 +120,7 @@ beforeEach(() => {
     // 가짜 orca 의 #! 줄이 이 테스트의 node 를 쓰게 한다
     PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
     ORCA: join(binDir, 'orca'),
+    FAKE_INPROC_BINS: join(binDir, 'orca'),
     FAKE_STATE: stateFile,
     FAKE_LOG: log,
     ORCH_DIR: join(tmp, 'orch'),
@@ -181,6 +184,16 @@ function message(id: string, sender: string, type = 'status', sequence = 1): Jso
 type Result = { code: number | null; stdout: string; stderr: string }
 
 function send(...args: string[]): Result {
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', INPROC, SCRIPT, '--dispatch', 'ctx_1', ...args], {
+    env,
+    encoding: 'utf8',
+    timeout: 60_000,
+  })
+  return { code: done.status, stdout: done.stdout, stderr: done.stderr }
+}
+
+// 가짜 orca 까지 실제 프로세스로 띄운다. 인자 전달, 종료 코드, stdout 꼴의 경계를 보는 테스트만 쓴다
+function sendSpawned(...args: string[]): Result {
   const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--dispatch', 'ctx_1', ...args], {
     env,
     encoding: 'utf8',
@@ -194,21 +207,22 @@ function both(r: Result): string {
 }
 
 describe('살아 있는 dispatch', () => {
+  // 가짜 orca 를 실제 프로세스로 띄워 성공, 거절(종료 코드 5), 답장 경로의 인자와 출력 경계를 함께 본다
   test('대기 메시지가 전달되면 조건을 남기고 다음 지시가 전달되면 대기를 푼다', () => {
     const directory = join(tmp, 'machine', 'worker-holds')
     state({ dispatches: worker('running') })
-    const hold = send('--no-reply', '--body', 'CI를 기다린다', '--hold', ' CI 통과 ')
+    const hold = sendSpawned('--no-reply', '--body', 'CI를 기다린다', '--hold', ' CI 통과 ')
     assert.equal(hold.code, 0, both(hold))
     const [file] = readdirSync(directory)
     const record = join(directory, file)
     assert.deepEqual(JSON.parse(readFileSync(record, 'utf8')), { condition: 'CI 통과' })
 
     state({ dispatches: worker('running'), send_error: true })
-    assert.equal(send('--no-reply', '--body', '계속한다').code, 5)
+    assert.equal(sendSpawned('--no-reply', '--body', '계속한다').code, 5)
     assert.ok(existsSync(record))
 
     state({ dispatches: worker('running'), inbox: [message('q_only', 'term_w', 'question')] })
-    const resume = send('--reply-to', 'q_only', '--body', '계속한다')
+    const resume = sendSpawned('--reply-to', 'q_only', '--body', '계속한다')
     assert.equal(resume.code, 0, both(resume))
     assert.equal(existsSync(record), false)
   })

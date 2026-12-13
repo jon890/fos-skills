@@ -15,6 +15,8 @@ import { workerPathWithOrch } from './fixtures/worker-orch.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/worker/relaunch-worker.ts', import.meta.url))
+// 가짜 orca 를 새 프로세스 없이 평가하는 진입점. 가짜를 실제로 띄우는 경계는 relaunchSpawned 를 쓰는 테스트가 본다
+const INPROC = fileURLToPath(new URL('./fake-inproc-launch.ts', import.meta.url))
 
 // 상태 파일로 움직이는 가짜 orca. 받은 인자를 한 줄씩 기록한다. 확장자가 없어 타입 문법 없이 쓴다.
 // worker-abandon 은 dispatch 를 abandoned 로, Task 를 after_abandon 상태로 바꾼다. terminal close 는 목록에서 뺀다.
@@ -143,6 +145,7 @@ beforeEach(() => {
     PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
     GIT_CEILING_DIRECTORIES: tmp,
     ORCA: join(binDir, 'orca'),
+    FAKE_INPROC_BINS: join(binDir, 'orca'),
     CODEX_BIN: join(tmp, 'no-codex'),
     // Orca 계정 조회(orca account list)를 부르지 않고 셸의 codex 환경을 쓴다. 계정 홈 판정은 lib-model-generation.spec.ts 가 본다
     ORCH_WORKER_CODEX_HOME: '',
@@ -194,7 +197,14 @@ function state(values: Record<string, unknown>): void {
 
 function relaunch(extra: string[] = [], worker = ['--agent', 'claude', '--model', 'claude-opus-5-5', '--effort', 'medium']) {
   rmSync(join(env.ORCH_MACHINE_DIR!, 'worker-launch'), { recursive: true, force: true })
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--dispatch', 'ctx_old', '--run', 'run_1', ...extra, '--', ...worker], { env, encoding: 'utf8', timeout: 60_000 })
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', INPROC, SCRIPT, '--dispatch', 'ctx_old', '--run', 'run_1', ...extra, '--', ...worker], { env, encoding: 'utf8', timeout: 60_000 })
+  return { code: done.status, out: done.stdout + done.stderr, stdout: done.stdout }
+}
+
+// 가짜 orca 까지 실제 프로세스로 띄운다. 인자 전달, 종료 코드, stdout 꼴의 경계를 보는 테스트만 쓴다
+function relaunchSpawned(extra: string[] = [], worker = ['--agent', 'claude', '--model', 'claude-opus-5-5', '--effort', 'medium']) {
+  rmSync(join(env.ORCH_MACHINE_DIR!, 'worker-launch'), { recursive: true, force: true })
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--dispatch', 'ctx_old', '--run', 'run_1', ...extra, '--', ...worker], { env: { ...env, FAKE_INPROC_BINS: '' }, encoding: 'utf8', timeout: 60_000 })
   return { code: done.status, out: done.stdout + done.stderr, stdout: done.stdout }
 }
 
@@ -264,15 +274,16 @@ describe('띄우기 전 확인', () => {
     assert.deepEqual(touched(orcaCalls()), [])
   })
 
+  // 가짜 orca 와 자식 launch-worker 까지 실제 프로세스로 띄워 거절(종료 코드 3)과 띄우기 성공의 인자, 출력 경계를 본다
   test('커밋 안 된 변경은 --dirty-ack 없이 거부하고, 주면 이유를 넘겨 띄운다', () => {
     writeSpec('claude', 'claude-opus-5-5', 'medium')
     writeFileSync(join(wt, 'draft.md'), '초안\n')
-    const refused = relaunch()
+    const refused = relaunchSpawned()
     assert.equal(refused.code, 3, refused.out)
     assert.match(refused.stdout, /커밋 안 된 변경이 1개/)
     assert.match(refused.stdout, /^ {2}\?\? draft\.md$/m)
     assert.deepEqual(touched(orcaCalls()), [])
-    const r = relaunch(['--dirty-ack', '앞 worker 의 스펙 초안을 이어받는다'])
+    const r = relaunchSpawned(['--dirty-ack', '앞 worker 의 스펙 초안을 이어받는다'])
     assert.equal(r.code, 0, r.out)
     assert.match(r.stdout, /dirty-ack: 앞 worker 의 스펙 초안을 이어받는다/)
   })
