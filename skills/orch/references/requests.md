@@ -7,6 +7,8 @@
 
 `orch status` 의 `MAIN <Run> terminal=<터미널>` 이 그 저장소의 메인이다. `MAIN-NONE` 이면 메인이 없다.
 계정 전환처럼 터미널 식별값이 바뀌면 등록된 Run 이 옛 터미널을 가리켜 메인이 사라진다. 이때 `MAIN-NONE stale=<Run>` 뒤의 `MAIN-REBIND` 에 복구 명령이 나온다. 이 세션이 메인을 맡을 것이면 명령을 실행한다. Orca 에 Run 이 남아 있으면 다시 묶고, 사라졌으면 새 Run 을 만든 뒤 루프를 시작한다.
+
+`TERMINAL-HANDLE-MISMATCH` 가 나오면 이 세션의 pane 으로 확인한 핸들로만 `ORCA_TERMINAL_HANDLE` 을 고친다. 핸들을 확인할 수 없거나 그 터미널이 다른 Run 을 맡고 있으면 `run-use` 전에 사람에게 확인한다.
 메인은 루프에 등록된 Run 가운데 코디네이터 터미널에서 에이전트가 실행 중인 첫 Run 이다. 셸만 남은 터미널은 메인이 아니다.
 
 ## 쓰기 명령이 막힐 때

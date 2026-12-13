@@ -21,9 +21,9 @@ import { ghJson } from './gh.ts'
 import { allLaunches, readLaunch } from './launched.ts'
 import type { Launch, MainGuardStamp } from './launched.ts'
 import { vacantCoordinator } from '../core/main-coordinator.ts'
-import { findMain, terminalFacts } from './main-coordinator.ts'
+import { findMain, runCoordinators, terminalFacts } from './main-coordinator.ts'
 import { readLoop, registeredRuns } from './loop.ts'
-import { orca, orcaJson } from './orca.ts'
+import { agentPaneTerminal, orca, orcaJson } from './orca.ts'
 import { orchWord } from './commands.ts'
 import { ensure } from './paths.ts'
 import { realPath } from './fs.ts'
@@ -33,6 +33,21 @@ import { inheritOverride, loopCaller, newOverrideToken, overrideHash, shareOverr
 
 export const MAIN_GUARD_OPTIONS = { 'not-main': { type: 'string' } } as const
 type Caller = { kind: 'caller'; run: string | null } | { kind: 'unknown'; error: string }
+
+const HANDLE_MISMATCH = 'TERMINAL-HANDLE-MISMATCH'
+const ASK_BEFORE_REBIND = '다른 터미널로 run-use 하지 말고 사람에게 확인한다.'
+
+function handleMismatchGuide(): string {
+  const terminal = agentPaneTerminal()
+  if (!terminal) return `${HANDLE_MISMATCH} 이 세션의 터미널 핸들을 확인하지 못했다. ${ASK_BEFORE_REBIND}`
+  const guide = `${HANDLE_MISMATCH} 이 세션의 pane 핸들은 ${shQuote(terminal.handle)} 이다. 이 핸들로 ORCA_TERMINAL_HANDLE 을 고친 뒤 명령을 다시 실행한다.`
+  const runs = runCoordinators(3_000)
+  if (typeof runs === 'string') return `${guide} 이 터미널이 맡은 Run 을 확인하지 못했다. ${ASK_BEFORE_REBIND}`
+  const owned = [...runs].filter(([, handle]) => handle === terminal.handle).map(([run]) => run)
+  if (!owned.length) return guide
+  const repo = terminal.worktreePath && isAbsolute(terminal.worktreePath) ? mainCheckout(terminal.worktreePath) : '확인할 수 없음'
+  return `${guide} 이 터미널은 Run ${owned.join(', ')} 의 코디네이터다(터미널 저장소: ${repo}). Run 을 바꾸기 전에 사람에게 확인한다.`
+}
 
 export function boardRepo(repo: string, board?: string | null): string {
   if (!board) return mainCheckout(repo)
@@ -63,6 +78,7 @@ export function callerRun(): Caller {
   const options = { timeoutMs: envMs('ORCH_RUN_CURRENT_TIMEOUT_SEC', 15) }
   let got = orcaJson<{ run?: { id?: unknown } | null; runId?: unknown }>(args, options)
   if (!got.ok && got.timedOut) got = orcaJson<{ run?: { id?: unknown } | null; runId?: unknown }>(args, options)
+  if (!got.ok && got.error.includes(HANDLE_MISMATCH)) return { kind: 'unknown', error: handleMismatchGuide() }
   if (!got.ok) return process.env.ORCA_TERMINAL_HANDLE ? { kind: 'unknown', error: got.error } : { kind: 'caller', run: null }
   const value = got.data?.run?.id ?? got.data?.runId
   if (typeof value === 'string' && value) return { kind: 'caller', run: value }
@@ -76,6 +92,9 @@ export function callerIsMain(repo: string, readUnboundMain = true) {
   if (internalRun) return { main: { kind: 'main' as const, run: internalRun, terminal: 'loop', alive: [internalRun] }, caller: { kind: 'caller' as const, run: internalRun }, allowed: true }
   if (!registeredRuns(target).length) return { main: { kind: 'none' as const, stale: [] as string[] }, caller: { kind: 'caller', run: null } as Caller, allowed: true }
   const caller = callerRun()
+  if (caller.kind === 'unknown' && caller.error.startsWith(HANDLE_MISMATCH)) {
+    return { main: { kind: 'unknown' as const, error: caller.error }, caller, allowed: false }
+  }
   // Run 없는 셸의 단순 쓰기에는 메인을 조회할 필요가 없다. 띄우기 표지와 우회 알림은 실제 메인을 읽는다.
   if (!readUnboundMain && caller.kind === 'caller' && caller.run === null) return { main: { kind: 'none' as const, stale: [] as string[] }, caller, allowed: true }
   const main = findMain(target)
@@ -221,6 +240,7 @@ export function runRebindTarget(repo: string, current: string | null) {
 export function runUnboundNotice(repo: string): string | null {
   if (!runRebindTarget(repo, null)) return null
   const current = callerRun()
+  if (current.kind === 'unknown' && current.error.startsWith(HANDLE_MISMATCH)) return `MAIN-CALLER-UNKNOWN ${current.error}`
   const target = runRebindTarget(repo, current.kind === 'caller' ? current.run : null)
   if (!target) return null
   const shown = readRebindRun(target.run)
