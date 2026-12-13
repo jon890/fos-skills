@@ -13,6 +13,7 @@
 //   누가 칸의 미확정 괄호 설명. 문서 전체 구조이거나, 예전 행이어도 다음 단계를 막아야 하는 열린 내용이다.
 // - 기준 커밋에 없던 문서(새 파일, 옮긴 파일)는 모든 줄을 바뀐 줄로 본다. 다른 저장소 참조 문서는 줄을 나누지 않는다.
 // - 줄은 앞뒤 공백을 뺀 글자로 비교한다. 바뀐 줄과 글자가 같은 예전 줄은 바뀐 줄로 보아 실패 쪽에 둔다.
+// - 표 모양 위반은 줄이 그대로여도 기준 문서에 같은 위반(줄 번호 뺌)이 있었을 때만 낮춘다. 머리 행이나 구분 줄만 고쳐 생긴 위반은 실패다.
 // --base 를 주지 않으면 모든 줄을 이번 변경으로 본다.
 //
 // 스펙과 기술 설계 경로는 저장소 루트 기준 상대경로다. 다른 저장소의 문서는 `<저장소>:<경로>@<커밋 SHA>` 로 적고,
@@ -131,12 +132,16 @@ function* tableRowLines(body: string): Generator<{ line: string; cells: string[]
   }
 }
 
-// --base 를 주면 문서마다 만든다. changed 는 이번 변경이 더하거나 고친 줄(앞뒤 공백 뺌), demoted 는 경고로 낮춘 위반이다
-export type LineScope = { changed: Set<string>; demoted: string[] }
+// --base 를 주면 문서마다 만든다. changed 는 이번 변경이 더하거나 고친 줄(앞뒤 공백 뺌), demoted 는 경고로 낮춘 위반,
+// baseText 는 기준 커밋의 문서다. before 는 표 모양 검사에서만 주며, 기준 문서에서 난 같은 위반(줄 번호 뺌)의 모음이다
+export type LineScope = { changed: Set<string>; demoted: string[]; baseText: string; before?: Set<string> }
 
-// 행 하나의 형식 위반을 낸다. 기준 커밋에 이미 있던 줄이면 경고로 낮춘다
+const withoutLineNo = (text: string) => text.replace(/^[0-9]+행: /, '')
+
+// 행 하나의 형식 위반을 낸다. 기준 커밋에 이미 있던 줄이고, before 가 있으면 기준 문서에도 같은 위반이 있었을 때만 경고로 낮춘다
 function rowProblem(problems: string[], scope: LineScope | undefined, line: string, text: string): void {
-  if (scope && !scope.changed.has(pyStrip(line))) scope.demoted.push(text)
+  const legacy = scope && !scope.changed.has(pyStrip(line)) && (!scope.before || scope.before.has(withoutLineNo(text)))
+  if (legacy) scope.demoted.push(text)
   else problems.push(text)
 }
 
@@ -200,7 +205,9 @@ function problemsInGroup(
 }
 
 // 스펙의 요구사항 표와 결정 표, 기술 설계의 요구사항 연결 표와 결정 표를 본다. kind 가 inline 이면 스펙 안의 기술 설계 절만 본다.
-function tableShapeProblems(text: string, kind: 'spec' | 'design' | 'inline', scope?: LineScope): string[] {
+function tableShapeProblems(text: string, kind: 'spec' | 'design' | 'inline', rawScope?: LineScope): string[] {
+  // 머리 행이나 구분 줄만 바꿔도 그대로인 행에 위반이 새로 생긴다. 기준 문서에 같은 위반이 있었는지도 본다
+  const scope = rawScope && { ...rawScope, before: new Set(tableShapeProblems(rawScope.baseText, kind).map(withoutLineNo)) }
   const problems: string[] = []
   let fence: string | null = null
   let h2 = ''
@@ -527,13 +534,14 @@ function lineScope(root: string, base: string, doc: Doc, demoted: string[]): Lin
   if (gitOut(dirname(doc.path), ['cat-file', '-e', `${base}:./${basename(doc.path)}`]).code !== 0) return undefined
   const diff = gitOut(root, ['diff', '-U0', '--no-color', '--no-ext-diff', base, '--', doc.path])
   if (diff.code !== 0) throw new ValueError(`git diff ${base} 를 읽지 못했다: ${diff.stderr.trim()}`)
+  const baseText = gitOut(dirname(doc.path), ['show', `${base}:./${basename(doc.path)}`]).stdout
   const changed = new Set<string>()
   let hunk = false
   for (const line of diff.stdout.split('\n')) {
     if (line.startsWith('@@')) hunk = true
     else if (hunk && line.startsWith('+')) changed.add(pyStrip(line.slice(1)))
   }
-  return { changed, demoted }
+  return { changed, demoted, baseText }
 }
 
 // worker 가 할 수 없는 실행 환경을 가리키는 낱말이다. 실행 환경 칸에 있으면 담당은 코디네이터여야 한다.

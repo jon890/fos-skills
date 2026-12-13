@@ -59,6 +59,22 @@ test('--base 를 줘도 예전 줄의 열린 답과 기준 커밋에 없던 새 
   assert.match(freshResult.stdout, /DECISION3: 누가 칸/)
 })
 
+test('--base 를 줘도 구분 줄을 지워 새로 생긴 표 모양 위반은 실패로 내고, 기준 문서에 있던 표 모양 위반만 경고로 낮춘다', () => {
+  const separator = '| ID | 결정 | 답 | 누가 | 근거 |\n| --- | --- | --- | --- | --- |\n'
+  const broken = committed(VALID_REQ)
+  broken.file(SPEC, VALID_REQ.replace(separator, '| ID | 결정 | 답 | 누가 | 근거 |\n'))
+  const brokenResult = check(broken, '--base', 'HEAD')
+  assert.equal(brokenResult.code, 1, brokenResult.stdout)
+  assert.match(brokenResult.stdout, /표 행이 머리 행과 구분 줄에서 떨어졌다/)
+
+  const wide = '| DECISION3 | 재시도 | 하지 않는다 | 작성자 | 예전 근거 | 남은 칸 |\n'
+  const legacy = committed(VALID_REQ + wide)
+  legacy.file(SPEC, VALID_REQ + wide + GOOD_NEW)
+  const legacyResult = check(legacy, '--base', 'HEAD')
+  assert.equal(legacyResult.code, 0, legacyResult.stdout)
+  assert.match(legacyResult.stderr, /이미 있던 줄\): [0-9]+행: 표 칸 수가 머리 행과 다르다/)
+})
+
 test('--base 커밋을 찾지 못하면 사용 오류 2 로 끝낸다', () => {
   const result = check(committed(), '--base', 'no-such-branch')
   assert.equal(result.code, 2)
