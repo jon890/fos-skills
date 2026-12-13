@@ -213,3 +213,37 @@ test('PR 없는 기능 단계는 담당자의 성공 보고로만 다음 차례�
   assert.equal(replay.code, 0, replay.stderr)
   assert.deepEqual(load().a.details, expected)
 })
+
+test('사람이 이미 끝낸 기능 단계의 머지 사건은 다음 단계를 더하지 않고 머지 기록만 남긴다', () => {
+  states['77'] = 'MERGED'
+  const item = { id: 'a', status: 'doing', feature: 'docs/features/a', pr: 77,
+    workers: [{ worktree: 'old', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
+    details: [step('1. 기능 spec', true)] }
+  const got = sync([item])
+  assert.equal(got.code, 0, got.result.stderr)
+  assert.deepEqual(got.board.a.details, item.details, '사람이 끝낸 단계의 머지로 다음 단계를 더했다')
+  assert.equal(got.board.a['merged-pr'], 77)
+  assert.equal(got.board.a['auto-undo'], undefined)
+  assert.match(got.result.stdout, /^BOARD a merge-not-advanced PR #77 /m)
+  const again = run(['--board', board, '--repo', tmp])
+  assert.equal(again.code, 0, again.stderr)
+  assert.deepEqual(load().a.details, item.details)
+})
+
+test('스펙을 새로 만든 PR 의 머지는 worker 줄이 다음 설계 단계를 가리켜도 그 단계를 끝내지 않는다', () => {
+  states['77'] = 'MERGED'
+  states['files:77'] = { files: [
+    { path: 'docs/features/browser/x/spec.md', changeType: 'ADDED', additions: 50 },
+    { path: 'docs/features/browser/y/spec.md', changeType: 'MODIFIED', additions: 2 },
+  ] }
+  // 사람이 스펙 단계를 끝내고 설계 단계를 기다림으로 적었는데, 스펙 worker 줄의 단계 번호가 설계 줄을 가리킨다
+  const item = { id: 'a', status: 'wait', pr: 77,
+    workers: [{ worktree: 'old', role: 'follow', pr: 77, 'feature-steps': '2', status: 'done' }],
+    details: [step('1. 기능 spec: 스펙', true), step('2. [wait: 선행 머지] 기능 technical-design: 설계', false)] }
+  const got = sync([item])
+  assert.equal(got.code, 0, got.result.stderr)
+  assert.deepEqual(got.board.a.details, item.details, '스펙 PR 의 머지로 설계 단계를 끝냈다')
+  assert.equal(got.board.a['auto-undo'], undefined)
+  assert.equal(got.board.a['merged-pr'], 77)
+  assert.match(got.result.stdout, /^BOARD-SYNC-SKIP a stage-mismatch: PR #77 /m)
+})
