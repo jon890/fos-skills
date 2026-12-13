@@ -1368,8 +1368,8 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
       if (explicit !== number && (explicit !== undefined || /^\d+[.)]/.test(fresh.text))) {
         throw new Refused(`새 글은 ${number} 번으로 시작해야 한다: ${fresh.text}`)
       }
-      refuseLine(a.text)
       if (explicit === undefined) fresh.text = `${number}. ${fresh.text}`
+      refuseLine(explicit === undefined ? fresh.text : a.text)
       if (event) fresh.text = withEventTag(fresh.text, event[1], event[2])
       const old = lines[index]
       if ((stageTag(old.text) && !stageTag(fresh.text)) || (parseEventTag(old.text) && !parseEventTag(fresh.text))) {
