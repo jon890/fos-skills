@@ -1646,6 +1646,16 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
     assert.equal(starting(c.calls(), 'board set task-x done').length, 0, c.calls().join('\n'))
   })
 
+  test('PR 번호를 적은 단계가 이미 끝났으면 번호 없는 남은 수동 단계를 이 PR 의 단계로 보지 않고 그대로 둔다', async (t) => {
+    const c = setup(t)
+    const steps = [{ number: 1, done: true, text: '1. PR #77' }, { number: 2, done: false, text: '2. 배포 후 수동 확인' }]
+    const bin = board(c, [{ id: 'task-x', status: 'doing', pr: 77, branch: 'feat/x', details: steps.map(({ text, done }) => ({ text, done })) }])
+    const r = await c.finish([...bin], { FAKE_STEPS: JSON.stringify(steps) })
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(starting(c.calls(), 'board step task-x'), [])
+    assert.equal(starting(c.calls(), 'board set task-x done').length, 0, c.calls().join('\n'))
+  })
+
   test('단계가 없는 옛 항목은 판정하지 못한 PR 하나로 done 이 되지 않는다', async (t) => {
     const c = setup(t)
     const bin = board(c, [{ id: 'task-x', status: 'doing', branch: 'feat/x', details: [] }])
