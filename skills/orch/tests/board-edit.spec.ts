@@ -102,6 +102,14 @@ test('set --title 은 없는 항목을 만들고, 만들지 못한 거절과 없
   assert.deepEqual(items.map((one: { id: string; title: string; status: string }) => [one.id, one.title, one.status]), [['x', '바꾼 제목', 'doing'], ['new', '새 일', 'doing']])
 })
 
+test('제목 없이 단계 없는 항목을 doing 으로 올리면 set 이 받지 않는 --next, --progress 대신 add-step 뒤 set 을 안내한다', () => {
+  save([item(), item({ id: 'empty', status: 'wait', details: [] })])
+  refused(['set', 'empty', 'doing'], /진행률이 필요하다[\s\S]*orch board add-step empty "<글>" 로 단계를 더한 뒤 orch board set empty doing/)
+  assert.doesNotMatch(orch(['set', 'empty', 'doing']).err, /--next|--progress/)
+  ok(['add-step', 'empty', '1. 구현'], 'BOARD-STEP-ADD empty 1')
+  ok(['set', 'empty', 'doing'], 'BOARD-SET empty doing')
+})
+
 test('set 으로 우선순위를 정하거나 지우고 show 와 list 에서 읽는다', () => {
   save([item()])
   ok(['set', 'x', '--priority', '2'], 'BOARD-SET x doing')
