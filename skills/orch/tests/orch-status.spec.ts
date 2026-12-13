@@ -22,6 +22,14 @@ const rows = (st.workers_by_run || {})[run]
 if (argv[1] === 'worker-list' && rows) process.stdout.write(JSON.stringify({ ok: true, result: { workers: rows, page: {} } }) + '\\n')
 else if (argv[1] === 'inbox' && st.inboxes) process.stdout.write(JSON.stringify({ ok: true, result: { messages: st.inboxes[argv[argv.indexOf('--terminal') + 1]] || [] } }) + '\\n')
 else if (argv[1] === 'run-list' && st.runs) process.stdout.write(JSON.stringify({ ok: true, result: { runs: st.runs } }) + '\\n')
+else if (argv[1] === 'run-show' && st.runs && !st.lookup_error) {
+  const shown = st.runs.find(row => row.id === argv[argv.indexOf('--id') + 1])
+  if (shown) process.stdout.write(JSON.stringify({ ok: true, result: { run: shown } }))
+  else {
+    process.stdout.write(JSON.stringify({ ok: false, error: { code: 'run_not_found' } }))
+    process.exitCode = 1
+  }
+}
 else if (argv[0] === 'terminal' && argv[1] === 'list' && st.terminals) process.stdout.write(JSON.stringify({ ok: true, result: { terminals: st.terminals } }) + '\\n')
 else { process.stdout.write(JSON.stringify({ ok: false, error: { code: 'runtime_unavailable', message: 'offline' } }) + '\\n'); process.exitCode = 1 }
 `
@@ -248,6 +256,23 @@ describe('orch status', () => {
       { env: { ...env, ORCA_TERMINAL_HANDLE: 'term_new' }, cwd: tmp, encoding: 'utf8' })
     assert.match(done.stdout, /^MAIN-NONE stale=-$/m)
     assert.doesNotMatch(done.stdout, /MAIN-REBIND/)
+  })
+
+  test('메인 Run 이 사라지면 새 Run 안내를 내고 Orca 조회가 실패하면 기존 안내에 확인 실패를 덧붙인다', () => {
+    scene()
+    const file = join(tmp, 'orca.json')
+    const state = JSON.parse(readFileSync(file, 'utf8'))
+    state.terminals = []
+    state.runs = []
+    writeFileSync(file, JSON.stringify(state))
+    const missing = status([])
+    assert.match(missing.lines.join('\n'), /^MAIN-REBIND r1 orca orchestration run-create --objective .* 메인.* && .* loop start --repo /m)
+    assert.doesNotMatch(missing.lines.join('\n'), /run-use/)
+    state.lookup_error = true
+    writeFileSync(file, JSON.stringify(state))
+    const offline = status([])
+    assert.match(offline.lines.join('\n'), /^MAIN-REBIND r1 orca orchestration run-use --id r1 .*loop start --repo /m)
+    assert.ok(offline.lines.includes('RUN-LOOKUP-UNKNOWN Orca 에서 Run 이 있는지 확인하지 못했다.'))
   })
 
   test('worker 목록을 읽지 못한 Run 은 SKIP-WORKERS 이고 1 이다', () => {

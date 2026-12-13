@@ -77,6 +77,10 @@ else if (sub === 'inbox') reply({ messages: (st.inbox || {})[argv[argv.indexOf('
 else if (sub === 'run-list') reply({ runs: st.runs || [] })
 else if (sub === 'run-show') {
   const id = argv[argv.indexOf('--id') + 1]
+  if ((st.missing_runs || []).includes(id)) {
+    process.stdout.write(JSON.stringify({ ok: false, error: { code: 'run_not_found', message: 'not found' } }))
+    process.exit(1)
+  }
   reply({ run: (st.run_details || st.runs || []).find(row => row.id === id) })
 }
 else if (argv[0] === 'repo' && sub === 'list') reply({ repos: st.repos || [] })

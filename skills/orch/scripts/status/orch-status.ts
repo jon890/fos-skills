@@ -14,10 +14,8 @@
 //     LOOP-DEAD <repo> <이유>                         루프가 없거나 죽었다(lib/loop.ts 의 loopStatus. 재확인을 기다리지 않는다)
 //     LOOP-TERMINAL-MISMATCH <Run> registered=<터미널> MAIN=<터미널> ...   메인과 등록 터미널이 달라 루프 시작 명령을 안내한다
 //     MAIN <Run> terminal=<터미널>                   저장소의 메인 코디네이터(lib/main-coordinator.ts 의 findMain, ADR-035)
-//     MAIN-NONE stale=<등록됐지만 살아 있지 않은 Run 을 쉼표로 또는 ->   메인이 없다. Run 에 묶인 터미널의 orch loop start 가 넘겨받는다. 묶이지 않은 터미널은 LOOP-START-UNBOUND 로 run-use 를 안내받는다
-//     MAIN-REBIND <Run> orca orchestration run-use --id <Run> [--from <터미널>] && orch loop start --repo <저장소>
-//                                                    stale 이 있을 때 MAIN-NONE 바로 뒤에 낸다. 계정 전환처럼 터미널 식별값이 바뀌어 메인이 사라졌을 때
-//                                                    이 터미널을 첫 stale Run 에 다시 묶고 메인을 맡는 명령이다. --from 은 ORCA_TERMINAL_HANDLE 이 있을 때만 붙는다
+//     MAIN-NONE stale=<등록됐지만 살아 있지 않은 Run 을 쉼표로 또는 ->   메인이 없다. Run 에 묶인 터미널의 orch loop start 가 넘겨받는다
+//     MAIN-REBIND <Run> <Run 복구 명령>               stale 이 있을 때 MAIN-NONE 뒤에 낸다. 첫 stale Run 에 다시 묶거나 새 Run 을 만들고 루프를 시작한다
 //     MAIN-UNKNOWN <이유>                             메인을 판정하지 못했다(Orca 조회 실패)
 //     OLD-RUN-WORKER …, OLD-RUN-READ-FAIL …          옛 Run 에 남은 worker 의 마지막 보고 또는 조회 실패
 //     REQUESTS open=<끝나지 않은 받은 요청 수>         받은 요청이 하나라도 있을 때만 낸다. 목록은 orch request list --open
@@ -52,6 +50,7 @@ import { mainCheckout } from '../lib/git.ts'
 import { staleLoopBundles } from '../lib/loop-bundle.ts'
 import { loopStatus, registeredRuns } from '../lib/loop.ts'
 import { findMain } from '../lib/main-coordinator.ts'
+import { readRebindRun, RUN_LOOKUP_NOTICE, runRebindCommand } from '../lib/main-guard.ts'
 import { listRequests, openRequests } from '../lib/requests.ts'
 import { collectStages, collectWorkers, movementSettings, screenMarks, stageLine, workerLine, worktreeOf } from '../lib/movement.ts'
 import { boardPath } from '../lib/board-file.ts'
@@ -74,12 +73,6 @@ function ownWorktree(repo: string, row: Record<string, unknown>): boolean {
   const full = resolve(path)
   if (existsSync(full)) return mainCheckout(full) === repo
   return full === repo || full.startsWith(repo + sep)
-}
-
-// 메인이 사라진 Run 에 이 터미널을 다시 묶고 메인을 맡는 명령 줄(MAIN-REBIND)
-function rebindLine(repo: string, run: string, terminal: string | undefined): string {
-  const from = terminal?.trim() ? ` --from ${shQuote(terminal.trim())}` : ''
-  return `MAIN-REBIND ${run} orca orchestration run-use --id ${shQuote(run)}${from} && ${orchWord()} loop start --repo ${shQuote(repo)}`
 }
 
 function runsOf(repo: string, given: string[]): string[] {
@@ -138,7 +131,12 @@ function main(argv: string[]): number {
     }
   } else if (main.kind === 'none') {
     out(`MAIN-NONE stale=${main.stale.join(',') || '-'}`)
-    if (main.stale.length > 0) out(rebindLine(repo, main.stale[0], process.env.ORCA_TERMINAL_HANDLE))
+    const run = main.stale[0]
+    if (run) {
+      const shown = readRebindRun(run)
+      out(`MAIN-REBIND ${run} ${runRebindCommand(repo, run, shown, process.env.ORCA_TERMINAL_HANDLE?.trim(), true)}`)
+      if (shown.kind === 'unknown') out(RUN_LOOKUP_NOTICE)
+    }
   }
   else {
     out(`MAIN-UNKNOWN ${main.error.replace(/\s+/g, ' ').slice(0, 200)}`)
