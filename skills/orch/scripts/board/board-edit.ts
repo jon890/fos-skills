@@ -50,6 +50,7 @@ const USAGE = `사용법:
     (--feature '' 는 기능 폴더 칸을 지운다)
   orch board step <항목> <번호> done|undo
   orch board step <항목> <번호> text "<글>" [--on "<PR> <pr|merge|deploy|release>"]
+    (예: orch board step 작업 2 text "변경 내용 확인". 글에 번호를 생략하면 2. 를 붙인다)
   orch board step <항목> <번호> auto|ask|plain
   orch board step <항목> <번호> wait ["<조건>"]
   orch board add-step <항목> "<글>" [--on "<PR> <pr|merge|deploy|release>"]
