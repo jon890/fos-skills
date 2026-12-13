@@ -21,8 +21,8 @@ import type { Visibility } from './private-words.ts'
 import { parseVisibility } from './private-words.ts'
 
 // gh() 한 벌의 몸통은 lib/github/gh-call.ts 에 있다. 호출부는 지금처럼 이 파일에서 import 한다
-export { gh, ghBin, ghJson, GhOffline, GhRateLimit, parseNames, remoteHost, RULES_JQ, rulesPlanLimited, throwOnGhRateLimit, withGhRetryableErrors, withGhTrace } from './github/gh-call.ts'
-export type { GhCallRecord, GhOptions } from './github/gh-call.ts'
+export { gh, GH_TICK_SKIPPED, ghBin, ghJson, GhOffline, GhRateLimit, ghResource, ghRetryable, parseNames, remoteHost, RULES_JQ, rulesPlanLimited, throwOnGhRateLimit, withGhRetryableErrors, withGhTrace } from './github/gh-call.ts'
+export type { GhCallRecord, GhOptions, GhResult } from './github/gh-call.ts'
 export { FAILED_CONCLUSIONS, FAILED_STATES, cancelledOnly, ciState, currentChecks, failedCheck, requiredCiState } from '../core/checks.ts'
 export type { CiCheck, CiState } from '../core/checks.ts'
 

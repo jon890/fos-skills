@@ -1,0 +1,59 @@
+{
+  "name": "view-all",
+  "source": "recorded",
+  "method": "pulls.view",
+  "params": [
+    1107,
+    "state,headRefOid,headRefName,baseRefName,mergeable,mergeCommit",
+    {}
+  ],
+  "calls": [
+    {
+      "args": [
+        "pr",
+        "view",
+        "1107",
+        "--json",
+        "state,headRefOid,headRefName,baseRefName,mergeable,mergeCommit",
+        "--jq",
+        "."
+      ],
+      "opts": {
+        "cache": false
+      },
+      "result": {
+        "code": 0,
+        "stdout": "{\"baseRefName\":\"main\",\"headRefName\":\"docs/arch-github-port-design\",\"headRefOid\":\"911d4b05d433c5aed32b3d68d27f36ade224fb29\",\"mergeCommit\":{\"oid\":\"96626e5f325e0ed73c7f9554c00993a9654ce00f\"},\"mergeable\":\"UNKNOWN\",\"state\":\"MERGED\"}\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "1107": {
+        "baseRefName": "main",
+        "headRefName": "docs/arch-github-port-design",
+        "headRefOid": "911d4b05d433c5aed32b3d68d27f36ade224fb29",
+        "mergeCommit": {
+          "oid": "96626e5f325e0ed73c7f9554c00993a9654ce00f"
+        },
+        "mergeable": "UNKNOWN",
+        "state": "MERGED"
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": {
+      "baseRefName": "main",
+      "headRefName": "docs/arch-github-port-design",
+      "headRefOid": "911d4b05d433c5aed32b3d68d27f36ade224fb29",
+      "mergeCommit": {
+        "oid": "96626e5f325e0ed73c7f9554c00993a9654ce00f"
+      },
+      "mergeable": "UNKNOWN",
+      "state": "MERGED"
+    }
+  }
+}

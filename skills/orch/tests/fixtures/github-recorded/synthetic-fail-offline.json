@@ -1,0 +1,54 @@
+{
+  "name": "fail-offline",
+  "source": "synthetic",
+  "method": "pulls.view",
+  "params": [
+    5,
+    "mergeable",
+    {
+      "shape": ".mergeable"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "pr",
+        "view",
+        "5",
+        "--json",
+        "mergeable",
+        "--jq",
+        ".mergeable"
+      ],
+      "opts": {
+        "cache": false
+      },
+      "result": {
+        "code": 1,
+        "stdout": "",
+        "stderr": "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "5": {
+        "mergeable": "MERGEABLE"
+      }
+    }
+  },
+  "failure": {
+    "kind": "offline"
+  },
+  "expected": {
+    "ok": false,
+    "failure": {
+      "kind": "exit",
+      "code": 1,
+      "stdout": "",
+      "stderr": "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n",
+      "command": "gh pr view 5 --json mergeable --jq .mergeable"
+    }
+  }
+}

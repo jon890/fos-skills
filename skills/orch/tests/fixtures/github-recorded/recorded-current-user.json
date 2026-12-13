@@ -1,0 +1,38 @@
+{
+  "name": "current-user",
+  "source": "recorded",
+  "method": "repos.currentUser",
+  "params": [
+    "github.com",
+    {
+      "cwd": "<REPO>"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "user",
+        "--jq",
+        ".login"
+      ],
+      "opts": {
+        "host": "github.com",
+        "cwd": "<REPO>"
+      },
+      "result": {
+        "code": 0,
+        "stdout": "octo-owner\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "user": "octo-owner"
+  },
+  "expected": {
+    "ok": true,
+    "value": "octo-owner"
+  }
+}

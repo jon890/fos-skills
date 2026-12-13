@@ -1,0 +1,96 @@
+{
+  "name": "files-lines",
+  "source": "recorded",
+  "method": "pulls.files",
+  "params": [
+    {
+      "host": "github.com",
+      "slug": "octo-owner/fos-skills"
+    },
+    1107,
+    "lines"
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.com",
+        "repos/octo-owner/fos-skills/pulls/1107/files?per_page=100",
+        "--paginate",
+        "--jq",
+        ".[] | {filename, previous_filename, status} | @json"
+      ],
+      "opts": {
+        "cache": false
+      },
+      "result": {
+        "code": 0,
+        "stdout": "{\"filename\":\"GLOSSARY.md\",\"previous_filename\":null,\"status\":\"modified\"}\n{\"filename\":\"docs/adr/046-github-port-boundary.md\",\"previous_filename\":null,\"status\":\"added\"}\n{\"filename\":\"docs/adr/INDEX.md\",\"previous_filename\":null,\"status\":\"modified\"}\n{\"filename\":\"docs/features/github-port/design.md\",\"previous_filename\":null,\"status\":\"added\"}\n{\"filename\":\"docs/features/github-port/spec.md\",\"previous_filename\":null,\"status\":\"modified\"}\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "files": {
+      "1107": [
+        {
+          "filename": "GLOSSARY.md",
+          "previous_filename": null,
+          "status": "modified"
+        },
+        {
+          "filename": "docs/adr/046-github-port-boundary.md",
+          "previous_filename": null,
+          "status": "added"
+        },
+        {
+          "filename": "docs/adr/INDEX.md",
+          "previous_filename": null,
+          "status": "modified"
+        },
+        {
+          "filename": "docs/features/github-port/design.md",
+          "previous_filename": null,
+          "status": "added"
+        },
+        {
+          "filename": "docs/features/github-port/spec.md",
+          "previous_filename": null,
+          "status": "modified"
+        }
+      ]
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": [
+      {
+        "filename": "GLOSSARY.md",
+        "previous_filename": null,
+        "status": "modified"
+      },
+      {
+        "filename": "docs/adr/046-github-port-boundary.md",
+        "previous_filename": null,
+        "status": "added"
+      },
+      {
+        "filename": "docs/adr/INDEX.md",
+        "previous_filename": null,
+        "status": "modified"
+      },
+      {
+        "filename": "docs/features/github-port/design.md",
+        "previous_filename": null,
+        "status": "added"
+      },
+      {
+        "filename": "docs/features/github-port/spec.md",
+        "previous_filename": null,
+        "status": "modified"
+      }
+    ]
+  }
+}

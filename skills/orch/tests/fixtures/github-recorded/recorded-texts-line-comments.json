@@ -1,0 +1,46 @@
+{
+  "name": "texts-line-comments",
+  "source": "recorded",
+  "method": "pulls.texts",
+  "params": [
+    {
+      "host": "github.com",
+      "slug": "octo-owner/fos-skills"
+    },
+    1107,
+    "lineComments"
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.com",
+        "repos/octo-owner/fos-skills/pulls/1107/comments?per_page=100",
+        "--paginate",
+        "--jq",
+        ".[] | [.id, (.body // \"\")] | @json"
+      ],
+      "opts": {
+        "cache": false
+      },
+      "result": {
+        "code": 0,
+        "stdout": "",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "texts": {
+      "1107": {
+        "lineComments": []
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": []
+  }
+}

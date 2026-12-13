@@ -23,12 +23,12 @@ GitHub 포트(`lib/github/port.ts`), 실제 gh 구현(`gh-port.ts`), 메모리 �
 
 - 포트 메서드는 이 PR 의 호출부가 쓰는 것만 둔다. 나머지는 그 호출부를 옮기는 PR 이 같은 규칙(옛 호출과 같은 인자, 고정 입력 기록으로 대조)으로 더한다(코디네이터 확인 2026-12-13). 설계의 "포트 (PR1)" 절에 이 차례를 적는다.
 - 봇 리뷰는 설계대로 `pulls.reviews(ref, n, head, read)` 하나가 모든 쪽을 읽어 `BotReviewSnapshot` 을 돌려준다. 쪽을 넘기는 판단과 GraphQL 노드 해석은 순수 함수 `readReviewPages(fetchPage, head)`(`lib/github/review-pages.ts`)에 두고, gh 구현은 gh 로, 메모리 모델은 저장한 노드로 `fetchPage` 를 준다. `firstReviewOnly` 처럼 파일을 읽는 부분은 `lib/review-bot.ts` 에 남는다.
-- 기본 포트는 `port.ts` 가 `gh-port.ts` 를 정적으로 import 해 정한다. `gh-port.ts` 는 `port.ts` 에서 타입만 import 해 순환이 생기지 않는다.
+- 기본 포트는 `port.ts` 가 `gh-port.ts` 를 정적으로 import 해 정한다. 순환 검사는 `import type` 도 세므로 포트 타입은 `types.ts` 에 두고, gh 구현은 `lib/gh.ts` 대신 `lib/github/gh-call.ts`(옮긴 gh() 한 벌)를 import 한다(코디네이터 확인 2026-12-13).
 - `GhFailure` 에 해석 실패의 원래 예외를 담는 `error?: unknown` 을 더한다. 옛 호출부가 그 예외를 그대로 던지는 곳(`requiredChecks` 의 해석 오류)이 있어서다.
 
 ## 작업 항목
 
-### 1. `skills/orch/scripts/lib/gh.ts` 의 판별 자리
+### 1. `skills/orch/scripts/lib/github/gh-call.ts`(옮긴 gh() 한 벌)의 판별 자리
 
 - `ghDirect` 가 틱 건너뛰기로 끝낸 결과에 `skipped: true` 를 더한다(`RunResult & { skipped?: true }`). stderr 글은 그대로다.
 - `export function ghRetryable(): boolean` 으로 `withGhRetryableErrors` 안인지 알려 준다.
@@ -81,7 +81,10 @@ node scripts/run-tests.ts --tsc-only
 
 | 파일 | 변경 |
 |---|---|
-| `skills/orch/scripts/lib/gh.ts` | 수정 (skipped 표시, ghRetryable, ghResource) |
+| `skills/orch/scripts/lib/gh.ts` | 수정 (gh-call.ts 의 새 이름을 다시 내보냄) |
+| `skills/orch/scripts/lib/github/gh-call.ts` | 수정 (skipped 표시, ghRetryable, ghResource) |
+| `skills/orch/scripts/lib/github/types.ts` | 신규 |
+| `skills/orch/scripts/lib/review-bot.ts` | 수정 (GraphQL 노드 타입을 review-pages.ts 로 옮김) |
 | `skills/orch/scripts/lib/github/port.ts` | 신규 |
 | `skills/orch/scripts/lib/github/gh-port.ts` | 신규 |
 | `skills/orch/scripts/lib/github/memory.ts` | 신규 |

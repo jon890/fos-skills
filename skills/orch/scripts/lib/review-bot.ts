@@ -3,27 +3,12 @@ import { DEFAULT_REVIEW_MAX_ROUNDS } from '../core/auto-merge.ts'
 import type { ReviewCapHandling, ReviewNote, TrustedReviewBot } from '../core/auto-merge.ts'
 import { isObject } from '../core/json.ts'
 import { ghJson } from './gh.ts'
-import { firstReviewOnly, type FirstReviewOnly, type PrFiles } from './review-once.ts'
+import { firstReviewOnly, type PrFiles } from './review-once.ts'
+import type { Actor, BotReviewData, Comment, Review, ReviewTimelineItem, Thread } from './github/review-pages.ts'
+
+export type { Actor, BotReviewData, ReviewTimelineItem }
 
 export type ReviewTarget = { host: string; slug: string; number: string | number }
-type Actor = { __typename: string; login: string } | null
-type Comment = { id?: string; author: Actor; body: string; createdAt: string; updatedAt?: string }
-type Review = { id?: string; author: Actor; body: string; submittedAt: string | null; state: string; commit: { oid: string } | null; comments?: { totalCount: number } }
-// originalCommit 은 줄 댓글을 단 커밋이다. 지적이 인정하려는 리뷰의 커밋과 같거나 뒤인지 보는 데 쓴다
-type ThreadComment = Pick<Comment, 'id' | 'author' | 'createdAt'> & {
-  body?: string
-  originalCommit?: { oid: string } | null
-  pullRequestReview?: { id: string } | null
-}
-// replies 는 스레드의 마지막 댓글들이다. 사람이 단 답글의 리뷰 커밋은 답글을 단 때의 PR HEAD 라서, 지적을 고친 커밋과 같거나 뒤다
-type ThreadReply = { author: Actor; pullRequestReview?: { commit: { oid: string } | null } | null }
-type Thread = { id?: string; isResolved: boolean; comments: { nodes: ThreadComment[] }; replies?: { nodes: ThreadReply[] } }
-// commits 는 PR 커밋의 oid 를 오래된 순으로 둔 것이다(마지막 100개). 없으면 커밋 순서를 모르는 것이다
-// reactions 는 PR 본문에 단 리액션의 종류(EYES 같은 것)와 단 계정이다. 없으면 읽지 않은 것이다
-// author 는 PR 을 연 계정이다. 없으면 읽지 않았거나 지워진 계정이다
-// firstReviewOnly 는 첫 리뷰 한 번으로 끝내는 PR 의 까닭이다(문서만 바꾼 PR, loop none 지시서). 없으면 보통 PR 이다(lib/review-once.ts)
-export type BotReviewData = { author?: Actor; comments: Comment[]; reviews: Review[]; reviewThreads: Thread[]; commits?: string[]; reactions?: { content: string; reactor: Actor }[]; timelineItems?: ReviewTimelineItem[]; firstReviewOnly?: FirstReviewOnly }
-type ReviewTimelineItem = { __typename: string; id?: string; commit?: { oid: string }; afterCommit?: { oid: string } | null; requestedReviewer?: Actor }
 type Connection = 'comments' | 'reviews' | 'reviewThreads' | 'timelineItems'
 type TrustedReview = { ok: true; receipts: ReviewNote[] } | { ok: false; wait: string; pending?: true }
 type BotReviewSnapshot = { ok: true; data: BotReviewData; ready: boolean } | { ok: false; wait: string }

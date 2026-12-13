@@ -1,0 +1,114 @@
+{
+  "name": "rollup",
+  "source": "recorded",
+  "method": "checks.rollup",
+  "params": [
+    "1107",
+    "911d4b05d433c5aed32b3d68d27f36ade224fb29",
+    {
+      "cwd": "<REPO>"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "pr",
+        "view",
+        "1107",
+        "--json",
+        "statusCheckRollup,headRefOid",
+        "--jq",
+        "."
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "cacheKey": "[\"checks\",\"1107\",\"911d4b05d433c5aed32b3d68d27f36ade224fb29\",[]]",
+        "refresh": false,
+        "ttlSeconds": "<fn>"
+      },
+      "result": {
+        "code": 0,
+        "stdout": "{\"headRefOid\":\"911d4b05d433c5aed32b3d68d27f36ade224fb29\",\"statusCheckRollup\":[{\"__typename\":\"CheckRun\",\"completedAt\":\"2026-12-13T12:34:46Z\",\"conclusion\":\"SUCCESS\",\"detailsUrl\":\"https://github.com/octo-owner/fos-skills/actions/runs/49109332089/job/151065231528\",\"name\":\"Tests shard 1\",\"startedAt\":\"2026-12-13T12:26:13Z\",\"status\":\"COMPLETED\",\"workflowName\":\"CI\"},{\"__typename\":\"CheckRun\",\"completedAt\":\"2026-12-13T12:32:09Z\",\"conclusion\":\"SUCCESS\",\"detailsUrl\":\"https://github.com/octo-owner/fos-skills/actions/runs/49109332089/job/151065231303\",\"name\":\"Tests shard 2\",\"startedAt\":\"2026-12-13T12:26:13Z\",\"status\":\"COMPLETED\",\"workflowName\":\"CI\"},{\"__typename\":\"CheckRun\",\"completedAt\":\"2026-12-13T12:34:50Z\",\"conclusion\":\"SUCCESS\",\"detailsUrl\":\"https://github.com/octo-owner/fos-skills/actions/runs/49109332089/job/151067835020\",\"name\":\"Tests\",\"startedAt\":\"2026-12-13T12:34:48Z\",\"status\":\"COMPLETED\",\"workflowName\":\"CI\"}]}\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "1107": {
+        "headRefOid": "911d4b05d433c5aed32b3d68d27f36ade224fb29",
+        "statusCheckRollup": [
+          {
+            "__typename": "CheckRun",
+            "completedAt": "2026-12-13T12:34:46Z",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/octo-owner/fos-skills/actions/runs/49109332089/job/151065231528",
+            "name": "Tests shard 1",
+            "startedAt": "2026-12-13T12:26:13Z",
+            "status": "COMPLETED",
+            "workflowName": "CI"
+          },
+          {
+            "__typename": "CheckRun",
+            "completedAt": "2026-12-13T12:32:09Z",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/octo-owner/fos-skills/actions/runs/49109332089/job/151065231303",
+            "name": "Tests shard 2",
+            "startedAt": "2026-12-13T12:26:13Z",
+            "status": "COMPLETED",
+            "workflowName": "CI"
+          },
+          {
+            "__typename": "CheckRun",
+            "completedAt": "2026-12-13T12:34:50Z",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/octo-owner/fos-skills/actions/runs/49109332089/job/151067835020",
+            "name": "Tests",
+            "startedAt": "2026-12-13T12:34:48Z",
+            "status": "COMPLETED",
+            "workflowName": "CI"
+          }
+        ]
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": {
+      "headRefOid": "911d4b05d433c5aed32b3d68d27f36ade224fb29",
+      "statusCheckRollup": [
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-13T12:34:46Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/octo-owner/fos-skills/actions/runs/49109332089/job/151065231528",
+          "name": "Tests shard 1",
+          "startedAt": "2026-12-13T12:26:13Z",
+          "status": "COMPLETED",
+          "workflowName": "CI"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-13T12:32:09Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/octo-owner/fos-skills/actions/runs/49109332089/job/151065231303",
+          "name": "Tests shard 2",
+          "startedAt": "2026-12-13T12:26:13Z",
+          "status": "COMPLETED",
+          "workflowName": "CI"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-13T12:34:50Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/octo-owner/fos-skills/actions/runs/49109332089/job/151067835020",
+          "name": "Tests",
+          "startedAt": "2026-12-13T12:34:48Z",
+          "status": "COMPLETED",
+          "workflowName": "CI"
+        }
+      ]
+    }
+  }
+}

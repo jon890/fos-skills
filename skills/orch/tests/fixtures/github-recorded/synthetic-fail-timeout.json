@@ -1,0 +1,54 @@
+{
+  "name": "fail-timeout",
+  "source": "synthetic",
+  "method": "pulls.view",
+  "params": [
+    5,
+    "mergeable",
+    {
+      "shape": ".mergeable"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "pr",
+        "view",
+        "5",
+        "--json",
+        "mergeable",
+        "--jq",
+        ".mergeable"
+      ],
+      "opts": {
+        "cache": false
+      },
+      "result": {
+        "code": 124,
+        "stdout": "",
+        "stderr": "",
+        "timedOut": true
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "5": {
+        "mergeable": "MERGEABLE"
+      }
+    }
+  },
+  "failure": {
+    "kind": "timeout"
+  },
+  "expected": {
+    "ok": false,
+    "failure": {
+      "kind": "timeout",
+      "code": 124,
+      "stdout": "",
+      "stderr": "",
+      "command": "gh pr view 5 --json mergeable --jq .mergeable"
+    }
+  }
+}

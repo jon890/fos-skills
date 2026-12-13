@@ -1,0 +1,291 @@
+{
+  "name": "job",
+  "source": "recorded",
+  "method": "checks.job",
+  "params": [
+    {
+      "host": "github.com",
+      "slug": "octo-owner/fos-skills"
+    },
+    151065231303,
+    {
+      "cwd": "<REPO>",
+      "cache": false
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.com",
+        "repos/octo-owner/fos-skills/actions/jobs/151065231303"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "cache": false
+      },
+      "result": {
+        "code": 0,
+        "stdout": "{\"id\":151065231303,\"run_id\":49109332089,\"workflow_name\":\"CI\",\"head_branch\":\"docs/arch-github-port-design\",\"run_url\":\"https://api.github.com/repos/octo-owner/fos-skills/actions/runs/49109332089\",\"run_attempt\":1,\"node_id\":\"CR_kwDOTX4WGM8AAAAjLDB_xw\",\"head_sha\":\"911d4b05d433c5aed32b3d68d27f36ade224fb29\",\"url\":\"https://api.github.com/repos/octo-owner/fos-skills/actions/jobs/151065231303\",\"html_url\":\"https://github.com/octo-owner/fos-skills/actions/runs/49109332089/job/151065231303\",\"status\":\"completed\",\"conclusion\":\"success\",\"created_at\":\"2026-12-13T12:26:10Z\",\"started_at\":\"2026-12-13T12:26:13Z\",\"completed_at\":\"2026-12-13T12:32:09Z\",\"name\":\"Tests shard 2\",\"steps\":[{\"name\":\"Set up job\",\"status\":\"completed\",\"conclusion\":\"success\",\"number\":1,\"started_at\":\"2026-12-13T12:26:13Z\",\"completed_at\":\"2026-12-13T12:26:14Z\"},{\"name\":\"Run actions/checkout@v4\",\"status\":\"completed\",\"conclusion\":\"success\",\"number\":2,\"started_at\":\"2026-12-13T12:26:14Z\",\"completed_at\":\"2026-12-13T12:26:16Z\"},{\"name\":\"Run actions/setup-node@v4\",\"status\":\"completed\",\"conclusion\":\"success\",\"number\":3,\"started_at\":\"2026-12-13T12:26:16Z\",\"completed_at\":\"2026-12-13T12:26:22Z\"},{\"name\":\"Install Claude Code CLI\",\"status\":\"completed\",\"conclusion\":\"skipped\",\"number\":4,\"started_at\":\"2026-12-13T12:26:22Z\",\"completed_at\":\"2026-12-13T12:26:22Z\"},{\"name\":\"Install npm dependencies\",\"status\":\"completed\",\"conclusion\":\"success\",\"number\":5,\"started_at\":\"2026-12-13T12:26:22Z\",\"completed_at\":\"2026-12-13T12:26:23Z\"},{\"name\":\"Run plugin tests from repository root\",\"status\":\"completed\",\"conclusion\":\"skipped\",\"number\":6,\"started_at\":\"2026-12-13T12:26:23Z\",\"completed_at\":\"2026-12-13T12:26:23Z\"},{\"name\":\"Run repository test runner\",\"status\":\"completed\",\"conclusion\":\"success\",\"number\":7,\"started_at\":\"2026-12-13T12:26:23Z\",\"completed_at\":\"2026-12-13T12:32:05Z\"},{\"name\":\"Upload test times\",\"status\":\"completed\",\"conclusion\":\"success\",\"number\":8,\"started_at\":\"2026-12-13T12:32:05Z\",\"completed_at\":\"2026-12-13T12:32:06Z\"},{\"name\":\"Upload test logs\",\"status\":\"completed\",\"conclusion\":\"skipped\",\"number\":9,\"started_at\":\"2026-12-13T12:32:06Z\",\"completed_at\":\"2026-12-13T12:32:06Z\"},{\"name\":\"Post Run actions/setup-node@v4\",\"status\":\"completed\",\"conclusion\":\"success\",\"number\":17,\"started_at\":\"2026-12-13T12:32:06Z\",\"completed_at\":\"2026-12-13T12:32:06Z\"},{\"name\":\"Post Run actions/checkout@v4\",\"status\":\"completed\",\"conclusion\":\"success\",\"number\":18,\"started_at\":\"2026-12-13T12:32:06Z\",\"completed_at\":\"2026-12-13T12:32:06Z\"},{\"name\":\"Complete job\",\"status\":\"completed\",\"conclusion\":\"success\",\"number\":19,\"started_at\":\"2026-12-13T12:32:06Z\",\"completed_at\":\"2026-12-13T12:32:06Z\"}],\"check_run_url\":\"https://api.github.com/repos/octo-owner/fos-skills/check-runs/151065231303\",\"labels\":[\"ubuntu-latest\"],\"runner_id\":1000139998,\"runner_name\":\"GitHub Actions 1000139998\",\"runner_group_id\":0,\"runner_group_name\":\"GitHub Actions\"}",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "jobs": {
+      "151065231303": {
+        "id": 151065231303,
+        "run_id": 49109332089,
+        "workflow_name": "CI",
+        "head_branch": "docs/arch-github-port-design",
+        "run_url": "https://api.github.com/repos/octo-owner/fos-skills/actions/runs/49109332089",
+        "run_attempt": 1,
+        "node_id": "CR_kwDOTX4WGM8AAAAjLDB_xw",
+        "head_sha": "911d4b05d433c5aed32b3d68d27f36ade224fb29",
+        "url": "https://api.github.com/repos/octo-owner/fos-skills/actions/jobs/151065231303",
+        "html_url": "https://github.com/octo-owner/fos-skills/actions/runs/49109332089/job/151065231303",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-13T12:26:10Z",
+        "started_at": "2026-12-13T12:26:13Z",
+        "completed_at": "2026-12-13T12:32:09Z",
+        "name": "Tests shard 2",
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 1,
+            "started_at": "2026-12-13T12:26:13Z",
+            "completed_at": "2026-12-13T12:26:14Z"
+          },
+          {
+            "name": "Run actions/checkout@v4",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 2,
+            "started_at": "2026-12-13T12:26:14Z",
+            "completed_at": "2026-12-13T12:26:16Z"
+          },
+          {
+            "name": "Run actions/setup-node@v4",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 3,
+            "started_at": "2026-12-13T12:26:16Z",
+            "completed_at": "2026-12-13T12:26:22Z"
+          },
+          {
+            "name": "Install Claude Code CLI",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 4,
+            "started_at": "2026-12-13T12:26:22Z",
+            "completed_at": "2026-12-13T12:26:22Z"
+          },
+          {
+            "name": "Install npm dependencies",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 5,
+            "started_at": "2026-12-13T12:26:22Z",
+            "completed_at": "2026-12-13T12:26:23Z"
+          },
+          {
+            "name": "Run plugin tests from repository root",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 6,
+            "started_at": "2026-12-13T12:26:23Z",
+            "completed_at": "2026-12-13T12:26:23Z"
+          },
+          {
+            "name": "Run repository test runner",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 7,
+            "started_at": "2026-12-13T12:26:23Z",
+            "completed_at": "2026-12-13T12:32:05Z"
+          },
+          {
+            "name": "Upload test times",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 8,
+            "started_at": "2026-12-13T12:32:05Z",
+            "completed_at": "2026-12-13T12:32:06Z"
+          },
+          {
+            "name": "Upload test logs",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 9,
+            "started_at": "2026-12-13T12:32:06Z",
+            "completed_at": "2026-12-13T12:32:06Z"
+          },
+          {
+            "name": "Post Run actions/setup-node@v4",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 17,
+            "started_at": "2026-12-13T12:32:06Z",
+            "completed_at": "2026-12-13T12:32:06Z"
+          },
+          {
+            "name": "Post Run actions/checkout@v4",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 18,
+            "started_at": "2026-12-13T12:32:06Z",
+            "completed_at": "2026-12-13T12:32:06Z"
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 19,
+            "started_at": "2026-12-13T12:32:06Z",
+            "completed_at": "2026-12-13T12:32:06Z"
+          }
+        ],
+        "check_run_url": "https://api.github.com/repos/octo-owner/fos-skills/check-runs/151065231303",
+        "labels": [
+          "ubuntu-latest"
+        ],
+        "runner_id": 1000139998,
+        "runner_name": "GitHub Actions 1000139998",
+        "runner_group_id": 0,
+        "runner_group_name": "GitHub Actions"
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": {
+      "id": 151065231303,
+      "run_id": 49109332089,
+      "workflow_name": "CI",
+      "head_branch": "docs/arch-github-port-design",
+      "run_url": "https://api.github.com/repos/octo-owner/fos-skills/actions/runs/49109332089",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOTX4WGM8AAAAjLDB_xw",
+      "head_sha": "911d4b05d433c5aed32b3d68d27f36ade224fb29",
+      "url": "https://api.github.com/repos/octo-owner/fos-skills/actions/jobs/151065231303",
+      "html_url": "https://github.com/octo-owner/fos-skills/actions/runs/49109332089/job/151065231303",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-13T12:26:10Z",
+      "started_at": "2026-12-13T12:26:13Z",
+      "completed_at": "2026-12-13T12:32:09Z",
+      "name": "Tests shard 2",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-13T12:26:13Z",
+          "completed_at": "2026-12-13T12:26:14Z"
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-13T12:26:14Z",
+          "completed_at": "2026-12-13T12:26:16Z"
+        },
+        {
+          "name": "Run actions/setup-node@v4",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-13T12:26:16Z",
+          "completed_at": "2026-12-13T12:26:22Z"
+        },
+        {
+          "name": "Install Claude Code CLI",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 4,
+          "started_at": "2026-12-13T12:26:22Z",
+          "completed_at": "2026-12-13T12:26:22Z"
+        },
+        {
+          "name": "Install npm dependencies",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-13T12:26:22Z",
+          "completed_at": "2026-12-13T12:26:23Z"
+        },
+        {
+          "name": "Run plugin tests from repository root",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 6,
+          "started_at": "2026-12-13T12:26:23Z",
+          "completed_at": "2026-12-13T12:26:23Z"
+        },
+        {
+          "name": "Run repository test runner",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-13T12:26:23Z",
+          "completed_at": "2026-12-13T12:32:05Z"
+        },
+        {
+          "name": "Upload test times",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-12-13T12:32:05Z",
+          "completed_at": "2026-12-13T12:32:06Z"
+        },
+        {
+          "name": "Upload test logs",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 9,
+          "started_at": "2026-12-13T12:32:06Z",
+          "completed_at": "2026-12-13T12:32:06Z"
+        },
+        {
+          "name": "Post Run actions/setup-node@v4",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 17,
+          "started_at": "2026-12-13T12:32:06Z",
+          "completed_at": "2026-12-13T12:32:06Z"
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 18,
+          "started_at": "2026-12-13T12:32:06Z",
+          "completed_at": "2026-12-13T12:32:06Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 19,
+          "started_at": "2026-12-13T12:32:06Z",
+          "completed_at": "2026-12-13T12:32:06Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/octo-owner/fos-skills/check-runs/151065231303",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1000139998,
+      "runner_name": "GitHub Actions 1000139998",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    }
+  }
+}

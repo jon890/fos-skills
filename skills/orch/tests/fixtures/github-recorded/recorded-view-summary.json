@@ -1,0 +1,55 @@
+{
+  "name": "view-summary",
+  "source": "recorded",
+  "method": "pulls.view",
+  "params": [
+    1107,
+    "title,author,isDraft",
+    {
+      "shape": "{title, author: .author.login, isDraft} | tojson"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "pr",
+        "view",
+        "1107",
+        "--json",
+        "title,author,isDraft",
+        "--jq",
+        "{title, author: .author.login, isDraft} | tojson"
+      ],
+      "opts": {
+        "cache": false
+      },
+      "result": {
+        "code": 0,
+        "stdout": "{\"author\":\"octo-owner\",\"isDraft\":false,\"title\":\"docs(github-port): GitHub 포트의 기술 설계를 정한다\"}\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "1107": {
+        "title": "docs(github-port): GitHub 포트의 기술 설계를 정한다",
+        "author": {
+          "login": "octo-owner"
+        },
+        "isDraft": false
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": {
+      "title": "docs(github-port): GitHub 포트의 기술 설계를 정한다",
+      "author": {
+        "login": "octo-owner"
+      },
+      "isDraft": false
+    }
+  }
+}

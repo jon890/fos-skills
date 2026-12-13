@@ -1,0 +1,47 @@
+{
+  "name": "update-branch",
+  "source": "synthetic",
+  "method": "pulls.updateBranch",
+  "params": [
+    {
+      "slug": "octo-owner/fos-skills",
+      "host": "github.com"
+    },
+    5,
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.com",
+        "-X",
+        "PUT",
+        "repos/octo-owner/fos-skills/pulls/5/update-branch",
+        "-f",
+        "expected_head_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "opts": {
+        "timeoutMs": 2147483647
+      },
+      "result": {
+        "code": 0,
+        "stdout": "{\"message\":\"Updating pull request branch.\",\"url\":\"\"}\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "5": {
+        "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": "{\"message\":\"Updating pull request branch.\",\"url\":\"\"}\n"
+  }
+}

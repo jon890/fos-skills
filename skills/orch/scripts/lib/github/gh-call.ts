@@ -45,6 +45,21 @@ export function withGhRetryableErrors<T>(action: () => T): T {
   return retryableErrors.run(true, action)
 }
 
+// withGhRetryableErrors 안인가. 메모리 모델(lib/github/memory.ts)이 연결 실패와 한도를 gh() 와 같게 던질지 정한다
+export function ghRetryable(): boolean {
+  return retryableErrors.getStore() === true
+}
+
+// 한도에 걸린 호출의 자원 이름(REST 는 core, 검색은 search, 나머지는 graphql)
+export function ghResource(args: readonly string[]): string {
+  const rest = args[0] === 'api' && !args.includes('graphql')
+  return rest ? (args.some((arg) => arg.startsWith('search/')) ? 'search' : 'core') : 'graphql'
+}
+
+// 이번 틱에 연결 실패가 있어 실행 없이 끝낸 결과다. lib/github/gh-port.ts 가 실패 종류(skipped)로 읽는다
+export type GhResult = RunResult & { skipped?: true }
+export const GH_TICK_SKIPPED = '이번 틱에 GitHub 에 연결하지 못해 gh 호출을 건너뛰었다'
+
 export function throwOnGhRateLimit(result: RunResult, host: string, resource: string, now = Date.now()): void {
   if (!retryableErrors.getStore() || result.code === 0) return
   const output = `${result.stderr}\n${result.stdout}`
@@ -76,7 +91,7 @@ export function remoteHost(origin: string): string | undefined {
   return origin.match(/^\w+:\/\/(?:[^@/]+@)?([^/:]+)/)?.[1] ?? origin.match(/^(?:[^@/:]+@)?([^/:]+):[^/]/)?.[1]
 }
 
-export function gh(args: string[], opts: GhOptions = {}): RunResult {
+export function gh(args: string[], opts: GhOptions = {}): GhResult {
   traces.getStore()?.({ args: [...args], opts: { ...opts } })
   if (opts.cache !== false && !opts.refresh && !opts.cacheKey && !opts.ttlSeconds) {
     const selection = openPrSelection(args)
@@ -93,8 +108,8 @@ export function gh(args: string[], opts: GhOptions = {}): RunResult {
   return ghDirect(args, opts)
 }
 
-function ghDirect(args: string[], opts: GhOptions): RunResult {
-  if (ghTickOffline()) return { code: 1, stdout: '', stderr: '이번 틱에 GitHub 에 연결하지 못해 gh 호출을 건너뛰었다', timedOut: false }
+function ghDirect(args: string[], opts: GhOptions): GhResult {
+  if (ghTickOffline()) return { code: 1, stdout: '', stderr: GH_TICK_SKIPPED, timedOut: false, skipped: true }
   const repo = opts.cwd ?? process.cwd()
   let context = contexts.get(repo)
   if (!context || context.expires <= Date.now()) {
@@ -114,9 +129,7 @@ function ghDirect(args: string[], opts: GhOptions): RunResult {
   }, { passthrough: opts.cache === false, cacheKey: opts.cacheKey, ttlSeconds: opts.ttlSeconds, refresh: opts.refresh, prHistory: opts.prHistory })
   if (retryableErrors.getStore() && result.code !== 0) {
     if (ghTransportFailed(result)) throw new GhOffline()
-    const rest = args[0] === 'api' && !args.includes('graphql')
-    const resource = rest ? (args.some((arg) => arg.startsWith('search/')) ? 'search' : 'core') : 'graphql'
-    throwOnGhRateLimit(result, host, resource)
+    throwOnGhRateLimit(result, host, ghResource(args))
   }
   return result
 }

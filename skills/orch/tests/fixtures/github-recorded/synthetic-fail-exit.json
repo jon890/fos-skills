@@ -1,0 +1,56 @@
+{
+  "name": "fail-exit",
+  "source": "synthetic",
+  "method": "pulls.view",
+  "params": [
+    5,
+    "mergeable",
+    {
+      "shape": ".mergeable"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "pr",
+        "view",
+        "5",
+        "--json",
+        "mergeable",
+        "--jq",
+        ".mergeable"
+      ],
+      "opts": {
+        "cache": false
+      },
+      "result": {
+        "code": 1,
+        "stdout": "",
+        "stderr": "GraphQL: Could not resolve to a PullRequest\n",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "5": {
+        "mergeable": "MERGEABLE"
+      }
+    }
+  },
+  "failure": {
+    "kind": "exit",
+    "code": 1,
+    "stderr": "GraphQL: Could not resolve to a PullRequest\n"
+  },
+  "expected": {
+    "ok": false,
+    "failure": {
+      "kind": "exit",
+      "code": 1,
+      "stdout": "",
+      "stderr": "GraphQL: Could not resolve to a PullRequest\n",
+      "command": "gh pr view 5 --json mergeable --jq .mergeable"
+    }
+  }
+}

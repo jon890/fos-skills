@@ -1,0 +1,46 @@
+{
+  "name": "fail-offline-retryable",
+  "source": "synthetic",
+  "method": "pulls.view",
+  "params": [
+    5,
+    "mergeable",
+    {
+      "shape": ".mergeable"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "pr",
+        "view",
+        "5",
+        "--json",
+        "mergeable",
+        "--jq",
+        ".mergeable"
+      ],
+      "opts": {
+        "cache": false
+      },
+      "result": {
+        "code": 1,
+        "stdout": "",
+        "stderr": "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "5": {
+        "mergeable": "MERGEABLE"
+      }
+    }
+  },
+  "failure": {
+    "kind": "offline"
+  },
+  "retryable": true,
+  "throws": "GhOffline"
+}
