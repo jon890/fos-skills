@@ -1,0 +1,77 @@
+{
+  "name": "github-port-pr2",
+  "description": "머지 큐의 동작과 작업 보고, 스펙 리뷰가 GitHub 를 부르는 호출을 포트로 옮긴다",
+  "pr_scope": "머지 큐의 동작(머지, base 옮기기, base 비교, 리뷰 요청 댓글)과 마무리, 작업 보고, 스펙 리뷰, 훅과 worker 띄우기의 PR 조회(설계 \"옮길 파일\" 2번 줄, 변경 파일이 40개를 넘는 것은 설계가 PR2 에 묶은 호출부와 테스트 수 때문이다)를 포트로 옮기고 그 영역 테스트를 메모리 모델로 바꾼 뒤 queue-gate-run.ts 를 지운다.",
+  "deferred": [
+    {
+      "what": "PR3 영역 직접 호출을 함께 지나는 테스트(finish-pr.spec 의 보드와 직전 PR 경로, notify-conflicts.spec, launch-queue.spec, launch-worker-checks.spec, review-item.spec)를 메모리 모델로 바꾼다",
+      "why": "그 테스트의 gh 호출 대부분이 상주 루프, 보드, 띄우기 영역의 직접 호출이라 그 호출을 옮기는 PR 에서 함께 바꾼다",
+      "after": "이 PR 머지(PR3 에서)"
+    },
+    {
+      "what": "FAKE_GH 를 실행 파일로 띄우는 프로세스 경계 사례(merge-queue.spec 의 신호 경계, merge-queue-overlap.spec 의 실행 파일 사례, merge-with-finish.spec 의 진짜 머지 큐 사례)를 GitHub 에 닿지 않는 사례로 바꾼다",
+      "why": "설계 DECISION8 의 프로세스 경계 테스트 정리는 가짜 gh 를 지우는 PR 이 함께 한다",
+      "after": "PR3 머지(PR4 에서)"
+    },
+    {
+      "what": "github-port-pr3: 상주 루프와 정리, 보드 동기화, 진단, 대시보드 제목을 포트로 옮긴다",
+      "why": "설계의 PR 나눔(스펙 DECISION2)",
+      "after": "이 PR 머지"
+    },
+    {
+      "what": "github-port-pr4: 이슈와 분배를 옮기고 가짜 gh 실행 파일(FAKE_GH, claims-fake-gh.ts)을 지운다",
+      "why": "설계의 PR 나눔(스펙 DECISION2, DECISION3)",
+      "after": "PR3 머지"
+    }
+  ],
+  "status": "pending",
+  "created_at": "2026-12-14",
+  "spec": "docs/features/github-port/spec.md",
+  "design": "docs/features/github-port/design.md",
+  "verification_plan": "verification-plan.md",
+  "requirements": [
+    "REQ1",
+    "REQ3",
+    "REQ4",
+    "REQ5"
+  ],
+  "total_phases": 4,
+  "current_phase": 1,
+  "phases": [
+    {
+      "number": 1,
+      "file": "phase-01.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ3",
+        "REQ4"
+      ]
+    },
+    {
+      "number": 2,
+      "file": "phase-02.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ4"
+      ]
+    },
+    {
+      "number": 3,
+      "file": "phase-03.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ1",
+        "REQ3",
+        "REQ4"
+      ]
+    },
+    {
+      "number": 4,
+      "file": "phase-04.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ5"
+      ]
+    }
+  ]
+}
