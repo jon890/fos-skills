@@ -8,6 +8,7 @@
 //
 // 묶음 (인자가 없을 때)
 //   git 이 추적하거나 무시하지 않는 파일 가운데 tests/ 아래 *.spec.ts 를 `node --test` 한 번으로 돌고, tsc 도 함께 돈다.
+//   node 테스트와 그 자식 프로세스는 실행별 임시 홈을 쓴다. 실행 전후 원래 홈 보드의 내용이나 수정 시각이 달라지면 실패로 센다.
 //   인자를 주면 그 파일이나 glob, 폴더만 돈다(tsc 는 돌지 않는다). 폴더는 그 아래 *.spec.ts, 나머지는 node 파일이다.
 //   --tsc-only 는 반대로 tsc 만 돌고 테스트는 돌지 않는다. 타입만 확인할 때 쓴다. tsc 줄과 종료 코드는 전체 실행의 tsc 단계와 같다.
 //   --shard I/N 은 정렬한 node 파일을 N 개로 번갈아 나눠 I 번째(1부터)만 돈다. tsc 는 1번 shard 만 돈다.
@@ -251,6 +252,16 @@ function cacheHome() {
   return process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
 }
 
+function boardSnapshot(file: string): string | undefined {
+  try {
+    const { mtimeNs } = statSync(file, { bigint: true });
+    return `${mtimeNs}:${createHash("sha256").update(readFileSync(file)).digest("hex")}`;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
 function killGroup(child: ChildProcess) {
   try {
     if (child.pid) process.kill(-child.pid, "SIGKILL");
@@ -323,7 +334,7 @@ export function reconcile(
   return lines;
 }
 
-async function nodePhase(r: Runner, files: string[], concurrency: number) {
+async function nodePhase(r: Runner, files: string[], concurrency: number, testHome: string) {
   const log = join(r.out, "node.log");
   writeFileSync(log, "");
   const fd = openSync(log, "a");
@@ -338,6 +349,8 @@ async function nodePhase(r: Runner, files: string[], concurrency: number) {
     ...files,
   ];
   const env = childEnv({
+    HOME: testHome,
+    USERPROFILE: testHome,
     RUN_TESTS_FILES: JSON.stringify(files),
     ...(process.env.NODE_COMPILE_CACHE ? {} : { NODE_COMPILE_CACHE: join(cacheHome(), "fos-skills", "node-compile-cache") }),
   });
@@ -529,11 +542,22 @@ async function run(opts: Options, cwd: string, preset?: Targets): Promise<number
   };
   const machine = opts.record ? probeMachine(cwd) : null;
   const r: Runner = { cwd, out, timeout: opts.timeout, running, record };
-  await Promise.all([
-    targets.tsc ? tscPhase(r) : undefined,
-    targets.node.length ? nodePhase(r, targets.node, opts.concurrency) : undefined,
-    targets.plugin ? pluginPhase(r) : undefined,
-  ]);
+  const homeBoard = join(homedir(), ".orch", "board.json");
+  const before = boardSnapshot(homeBoard);
+  // 테스트의 자식 프로세스도 같은 임시 홈을 상속한다.
+  const testHome = targets.node.length ? mkdtempSync(join(tmpdir(), "run-tests-home-")) : undefined;
+  try {
+    await Promise.all([
+      targets.tsc ? tscPhase(r) : undefined,
+      testHome ? nodePhase(r, targets.node, opts.concurrency, testHome) : undefined,
+      targets.plugin ? pluginPhase(r) : undefined,
+    ]);
+  } finally {
+    if (testHome) rmSync(testHome, { recursive: true, force: true });
+  }
+  if (boardSnapshot(homeBoard) !== before) {
+    record(false, "홈 보드 검사", 0, `${homeBoard}의 내용이나 수정 시각이 바뀌었다`);
+  }
   if (process.env.HEAVY_SLOT_HELD === "remote") for (const log of failedLogs) console.log(remoteLog(log).join("\n"));
   // shard 로 돌았으면 끝 줄에 몫을 붙인다. 상주 루프가 모든 shard 의 요약을 받았는지 센다(skills/orch/scripts/lib/test-times.ts)
   const end = `${END_PREFIX}통과 ${passed}, 실패 ${failed}, 전체 ${passed + failed}, 걸린 시간 ${seconds(started).toFixed(1)}s${opts.shard ? `, shard ${opts.shard.index}/${opts.shard.count}` : ""}`;
