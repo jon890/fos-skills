@@ -40,12 +40,10 @@ export function cancelledOnly(failed: readonly CiCheck[]): boolean {
 // gh 는 commits(last:1) 의 롤업을 낸다. HEAD 와 같은 응답에서 읽고 도중의 push 는 호출자가 막는다.
 // 같은 워크플로와 이름의 더 새 실행이 확인되면 이전 실행을 뺀다. 시각을 모르면 실패를 숨기지 않는다.
 // runs(headRuns 의 실행 목록)를 주면 새 실행에 밀려 취소된 실행의 체크는 다른 행을 빼지 못한다. 그 실행의 always() 후속 job 은
-// 새 실행의 job 보다 늦게 시작해, 시작 시각만 보면 새 실행의 결과를 빼고 앞 실행의 실패를 남긴다. 그 행은 supersedeCancelled 가 다시 판정한다.
+// 새 실행의 job 보다 늦게 시작할 수 있다. 취소 판정은 같은 이름을 줄이기 전 롤업에서 후속 실행의 결과가 들어왔는지 확인한다.
 // 앞 run 을 재실행하면 실행 결론이 새 attempt 의 것이라 cancelled 가 아니고, 시작 시각으로 고른다.
 export function currentChecks(rollup: unknown, head?: string, runs: readonly HeadRun[] = []): Record<string, unknown>[] {
-  const rows = (Array.isArray(rollup) ? rollup : []).filter(
-    (row): row is Record<string, unknown> => typeof row === 'object' && row !== null && !Array.isArray(row),
-  ).filter((row) => !head || !field(row, 'headSha') || field(row, 'headSha') === head)
+  const rows = headCheckRows(rollup, head)
   const workflow = (row: Record<string, unknown>): string | null => {
     const flat = field(row, 'workflowName')
     if (flat) return flat
@@ -62,10 +60,17 @@ export function currentChecks(rollup: unknown, head?: string, runs: readonly Hea
     return value.startsWith('0001-') ? Number.NaN : Date.parse(value)
   }
   const superseded = (row: Record<string, unknown>): boolean => cancelledRow(row, runs) && newerRuns(row, runs).length > 0
-  return rows.filter((row) => !rows.some((newer) =>
+  const latest = rows.filter((row) => !rows.some((newer) =>
     sameSource(row, newer) && !!checkName(row) && checkName(newer) === checkName(row) &&
     started(newer) > started(row) && !superseded(newer),
   ))
+  return runs.length > 0 ? supersedeCancelled(latest, runs, rows) : latest
+}
+
+export function headCheckRows(rollup: unknown, head?: string): Record<string, unknown>[] {
+  return (Array.isArray(rollup) ? rollup : []).filter(
+    (row): row is Record<string, unknown> => typeof row === 'object' && row !== null && !Array.isArray(row),
+  ).filter((row) => !head || !field(row, 'headSha') || field(row, 'headSha') === head)
 }
 
 // 같은 HEAD 의 Actions 워크플로 실행이다. GET repos/<slug>/actions/runs?head_sha=<HEAD> 의 workflow_runs 에서 읽는다.
@@ -145,9 +150,9 @@ export function rollupMissesCompletedRun(rows: readonly Record<string, unknown>[
 // 새 실행은 동시 실행 제한으로 대기하는 동안 체크 행이 아직 없고, `matrix` 체크는 취소되면 이름이 펼쳐지지 않아 이름으로는 짝을 찾지 못한다.
 // 새 실행이 아직 끝나지 않았거나, 끝났는데도 그 체크가 롤업에 없으면 진행 중으로 바꿔 기다린다.
 // 끝났고 그 체크가 롤업에 있을 때만 뺀다. 끝난 상태만 보고 빼면 롤업이 앞선 동안 실패를 놓친다.
-export function supersedeCancelled(rows: readonly Record<string, unknown>[], runs: readonly HeadRun[]): Record<string, unknown>[] {
+export function supersedeCancelled(rows: readonly Record<string, unknown>[], runs: readonly HeadRun[], rollup = rows): Record<string, unknown>[] {
   if (runs.length === 0) return [...rows]
-  const seen = seenRunIds(rows)
+  const seen = seenRunIds(rollup)
   return rows.flatMap((row) => {
     if (!cancelledRow(row, runs)) return [row]
     const newer = newerRuns(row, runs)
@@ -208,7 +213,7 @@ export function judgeChecks(rows: readonly Record<string, unknown>[], options: C
 // runs 는 headRuns 의 실행 목록이다. 주면 새 실행에 밀려 취소된 체크를 supersedeCancelled 로 다시 판정한다
 export function ciState(rollup: unknown, required: readonly string[], head?: string, allowNoChecks = false,
   runs: readonly HeadRun[] = []): CiState {
-  const rows = supersedeCancelled(currentChecks(rollup, head, runs), runs)
+  const rows = currentChecks(rollup, head, runs)
   const { state, checks } = judgeChecks(rows, { required, allowNoChecks })
   return { state, checks }
 }
@@ -216,7 +221,7 @@ export function ciState(rollup: unknown, required: readonly string[], head?: str
 // 루프의 최신화는 필수 체크만 본다. 필수 체크 이름이 비면 나타난 체크를 모두 본다.
 export function requiredCiState(rollup: unknown, required: readonly string[], head?: string, allowNoChecks = false,
   runs: readonly HeadRun[] = []): CiState['state'] {
-  const rows = supersedeCancelled(currentChecks(rollup, head, runs), runs)
+  const rows = currentChecks(rollup, head, runs)
   const wanted = new Set(required)
   const selected = wanted.size === 0 ? rows : rows.filter((row) => wanted.has(checkName(row) ?? ''))
   return judgeChecks(selected, { required, allowNoChecks }).state

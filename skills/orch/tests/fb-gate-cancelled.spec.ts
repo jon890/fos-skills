@@ -47,6 +47,19 @@ test('새 실행이 끝났으면 이름이 다른 `matrix` 취소도 뺀다', ()
   assert.deepEqual(judged.checks.map((check) => check.name), ['backend-unit'])
 })
 
+test('이름이 정해지기 전에 취소된 뒤 같은 이름으로 두 번 성공하면 두 실행을 모두 확인한다', () => {
+  const rollup = [
+    row('merge-hold-${{ matrix.name }}', '머지 보류', 'CANCELLED', 10, 1, '2026-12-04T07:38:00Z'),
+    row('merge-hold', '머지 보류', 'SUCCESS', 11, 2, '2026-12-04T07:39:00Z'),
+    row('merge-hold', '머지 보류', 'SUCCESS', 12, 3, '2026-12-04T07:40:00Z'),
+  ]
+  const runs: HeadRun[] = [10, 11, 12].map((id) => ({ id, workflowId: SIZE, status: 'completed' }))
+  assert.deepEqual(ciState(rollup, ['merge-hold'], HEAD, false, runs), {
+    state: 'passed', checks: [{ name: 'merge-hold', status: 'COMPLETED', conclusion: 'SUCCESS', url: url(12, 3) }],
+  })
+  assert.equal(ciState([rollup[0], rollup[2]], ['merge-hold'], HEAD, false, runs).state, 'pending')
+})
+
 // 롤업을 읽은 뒤 새 실행이 끝났지만, 그 체크는 아직 롤업에 없다. 끝났다는 이유만으로 빼면 실패를 놓친다
 test('끝난 새 실행의 체크가 롤업에 없으면 취소를 빼지 않고 기다린다', () => {
   const rollup = [row('pr-size', 'PR 크기', 'CANCELLED', 100, 1), row('unit', 'CI', 'SUCCESS', 50, 2)]
