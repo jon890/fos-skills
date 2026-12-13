@@ -368,6 +368,94 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     const NOTE = '자동 리뷰 한도, 코디네이터 리뷰로 대신: claude-review'
     const configure = (c: Ctx) => writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: { review_checks: ['claude-review'] } } }))
 
+    const previous = 'b'.repeat(40)
+    const intervening = 'c'.repeat(40)
+    const reviewStatus = { context: 'claude-review', state: 'ERROR', targetUrl: 'https://git.example.com/owner/repo/actions/runs/1701700' }
+    const firstRollup = [reviewStatus, { ...reviewRow('claude-review-run'), detailsUrl: 'https://git.example.com/owner/repo/actions/runs/1701690/job/4888423' }]
+    const nextRollup = [{ name: 'claude-review-run', status: 'COMPLETED', conclusion: 'SKIPPED' },
+      { name: 'claude-review-carry-over', status: 'COMPLETED', conclusion: 'SUCCESS' }]
+    const quotaFixture = (rollup: Json[], comments: Json[] = []): Json => ({
+      '1': pr({ statusCheckRollup: rollup, commits: [{ oid: previous }, { oid: intervening }, { oid: HEAD }], bot_review: { comments } }),
+      _quota_api: {
+        [`commits/${intervening}/status`]: { statuses: [] },
+        [`commits/${previous}/status`]: { statuses: [{ context: 'claude-review', state: 'error', target_url: reviewStatus.targetUrl, created_at: '2026-12-13T08:23:56Z' }] },
+        'actions/runs/1701700/jobs?per_page=100': { jobs: [{ id: 4888498, name: 'claude-review-run', conclusion: 'failure', html_url: 'https://git.example.com/owner/repo/actions/runs/1701700/job/4888498' }] },
+        'actions/runs/1701690': { workflow_id: 91 },
+        'actions/runs/1701700': { workflow_id: 91 },
+        'collaborators/coordinator/permission': { permission: 'write' },
+      },
+      _job_logs: { '4888423': 'Claude CLI 응답 OK\nProcess completed with exit code 1.',
+        '4888498': "2026-12-13T08:23:56.7248202Z You've hit your weekly limit · resets Dec 17, 5pm (Asia/Seoul)" },
+    })
+
+    function runQuotaFixture(c: Ctx, state: Json, mode: 'gate' | 'queue' = 'gate', flags: string[] = [], now = '2026-12-13T09:30:00Z'): Promise<Done> {
+      c.writeState(state)
+      const entry = new URL(`../scripts/queue/${mode === 'gate' ? 'gate' : 'merge_queue'}.ts`, import.meta.url).href
+      const fake = new URL('./fixtures/merge-queue-run.ts', import.meta.url).href
+      const run = `
+        import { readFileSync } from 'node:fs';
+        import { main } from ${JSON.stringify(entry)};
+        import { statefulRun } from ${JSON.stringify(fake)};
+        Date.now = () => Date.parse(${JSON.stringify(now)});
+        const api = JSON.parse(readFileSync(process.env.FAKE_STATE, 'utf8'))._quota_api;
+        const fallback = statefulRun(true);
+        process.exitCode = await main(process.argv.slice(1), (argv, opts) => {
+          const key = argv.find((arg) => arg.startsWith('repos/owner/repo/'))?.slice('repos/owner/repo/'.length);
+          if (key && Object.hasOwn(api, key)) return { code: 0, stdout: JSON.stringify(api[key]), stderr: '', timedOut: false };
+          return fallback(argv, opts);
+        });`
+      return spawnDone([process.execPath, '--input-type=module', '--eval', run, '--', '--repo', c.tmp, '--threads-cmd', 'echo 0',
+        ...(mode === 'queue' ? ['--no-sweep', '--stop-on-hold', '--review-timeout', '0'] : []), ...flags, '1'], { env: c.env })
+    }
+
+    test('첫 커밋의 리뷰 상태가 가리키는 재실행 로그에서 주간 한도를 확인한다', async (t) => {
+      const c = setup(t)
+      configure(c)
+      for (const flags of [[], ['--wait']]) {
+        const r = await runQuotaFixture(c, quotaFixture(firstRollup), 'gate', flags)
+        assert.equal(r.code, 0, both(r))
+        assert.ok(r.stdout.includes(NOTE), both(r))
+      }
+    })
+
+    test('다른 워크플로에서 같은 이름의 job 이 실패하면 리뷰 재실행의 한도로 덮지 않는다', async (t) => {
+      const c = setup(t)
+      configure(c)
+      const fixture = quotaFixture(firstRollup)
+      const api = fixture._quota_api as Json
+      api['actions/runs/1701690'] = { workflow_id: 92 }
+      const r = await runQuotaFixture(c, fixture)
+      assert.equal(r.code, 1, both(r))
+      assert.match(gateReason(r), /claude-review-run\(FAILURE\)/)
+    })
+
+    test('새 커밋에 리뷰 상태가 없어도 같은 PR 의 이전 주간 한도가 유효하면 코디네이터 리뷰를 안내한다', async (t) => {
+      const c = setup(t)
+      configure(c)
+      const r = await runQuotaFixture(c, quotaFixture(nextRollup))
+      assert.equal(r.code, 0, both(r))
+      assert.ok(r.stdout.includes(NOTE), both(r))
+      const expired = await runQuotaFixture(c, quotaFixture(nextRollup), 'gate', [], '2026-12-17T08:00:00Z')
+      assert.equal(expired.code, 1, both(expired))
+      assert.match(gateReason(expired), /리뷰 체크\(claude-review\) 성공이 없다/)
+    })
+
+    test('머지 큐는 지금 커밋에 쓰기 권한을 가진 사람이 남긴 리뷰 확인이 있어야 주간 한도를 넘긴다', async (t) => {
+      const c = setup(t)
+      configure(c)
+      const confirmation = (head: string, login = 'coordinator') => ({ author: { login, __typename: 'User' }, body: `<!-- orch-review-cap-confirm:${head} -->` })
+      for (const comment of [confirmation(previous), confirmation(HEAD, 'reader')]) {
+        const stopped = await runQuotaFixture(c, quotaFixture(nextRollup, [comment]), 'queue')
+        assert.equal(stopped.code, 1, both(stopped))
+        assert.match(queueReason(stopped), /코디네이터 확인 필요/)
+      }
+      for (const rollup of [firstRollup, nextRollup]) {
+        const merged = await runQuotaFixture(c, quotaFixture(rollup, [confirmation(HEAD)]), 'queue')
+        assert.equal(merged.code, 0, both(merged))
+        assert.match(merged.stdout, /MERGED/)
+      }
+    })
+
     for (const wait of [false, true]) {
       test(`한도 문구가 로그에 있는 리뷰 체크 실패는 통과로 보이고 대신한다는 줄을 낸다${wait ? '(--wait)' : ''}`, async (t) => {
         const c = setup(t)
@@ -501,7 +589,9 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     test('머지 큐는 한도로 실패한 리뷰 체크의 PR 을 머지하고 대신한다는 줄을 머지 기록에 남긴다', async (t) => {
       const c = setup(t)
       configure(c)
-      const q = await queue(c, { '1': quotaPr(), _job_logs: { [JOB]: QUOTA_LOG } }, 0)
+      const comment = { author: { login: 'coordinator', __typename: 'User' }, body: `<!-- orch-review-cap-confirm:${HEAD} -->` }
+      const q = await runQuotaFixture(c, { '1': { ...quotaPr(), bot_review: { comments: [comment] } },
+        _quota_api: { 'collaborators/coordinator/permission': { permission: 'write' } }, _job_logs: { [JOB]: QUOTA_LOG } }, 'queue')
       assert.equal(q.code, 0, both(q))
       assert.match(q.stdout, new RegExp(`경고: 1 ${NOTE}`))
       assert.doesNotMatch(q.stdout, /실패를 허용한 체크 claude-review/)
@@ -517,6 +607,14 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     }) }, 0)
     assert.equal(r.code, 0, both(r))
     assert.match(r.stdout, /^GATE-OK 1$/m)
+  })
+
+  test('믿는 리뷰 봇 설정 없이 반영하지 않은 지적을 넘기면 설정 오류를 안내한다', async (t) => {
+    const c = setup(t)
+    const flags = ['--declined-bot', '1:PRRT_finding:run_decision:msg_question']
+    const r = await gate(c, { '1': pr() }, 0, flags)
+    assert.equal(r.code, 1, both(r))
+    assert.match(gateReason(r), /반영하지 않은 봇 지적을 확인하려면 믿는 리뷰 봇 설정이 필요하다/, both(r))
   })
 
   test('믿는 봇을 설정하면 봇 지적이나 조회 실패, 영수증 없음은 머지를 막는다', async (t) => {
