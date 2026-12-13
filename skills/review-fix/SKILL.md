@@ -181,7 +181,7 @@ GitHub formal review, 인라인 댓글, 일반 코멘트를 모두 본다.
 
 **지적 하나를 고치면 그 자리에서 커밋하고 다음 지적으로 간다.**
 
-이번 커밋에서 `docs/features/*/{spec,design}.md` 를 고쳤으면 커밋 전에 기능별로 `node "$PLAN_SKILL_DIR/scripts/check_feature.ts" "$SPEC" --design "$DESIGN"` 을 실행한다.
+이번 커밋에서 `docs/features/*/{spec,design}.md` 를 고쳤으면 커밋 전에 기능별로 `node "$PLAN_SKILL_DIR/scripts/check_feature.ts" "$SPEC" --design "$DESIGN" --base "$BASE"` 을 실행한다. `$BASE` 는 아래 ADR 문서 검사와 같은 값(`origin/<PR 의 base>`)이다. 기준 브랜치에 이미 있던 행의 형식 위반은 경고로 낮춘다.
 설계가 없으면 `--design` 을 빼고, 설계가 스펙 안에 있으면 두 인자에 같은 경로를 준다. 실패하면 해당 문서를 고친다.
 
 반영한 지적이 여섯이면 fix 커밋도 여섯이다.

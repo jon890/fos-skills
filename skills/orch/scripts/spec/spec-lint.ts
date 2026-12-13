@@ -55,6 +55,9 @@
 //                 `리뷰 PR:` 줄(lib/review.ts 의 reviewPrOfSpec)이나 머리의 `중간 과정:` 줄(lib/spec.ts 의 interimOf)이 있는 지시서와
 //                 --active 지시서는 보지 않는다. 기능 구현이 아니거나 이미 떠 있다.
 //                 확인받은 스펙 없이 기능 구현 worker 를 띄우는 일을 막는다. 지침만으로는 바쁠 때 건너뛰었다
+//     단계        루프를 쓰는 지시서의 기능 단계(프론트매터 loop.stages, 줄 형식 `기능 단계:`)가 core/feature-stages.ts 의 순서로 읽히지 않는다.
+//                 plan 처럼 PR 없이 끝나는 단계(PRLESS_STAGES)만 맡는 지시서가 PR 을 연다고 정해도(lib/completion.ts 의 prDecisionOf 가 'pr') 막는다.
+//                 보드는 그 worker 의 PR 머지를 기다려 단계를 끝내는데 머지할 PR 이 없어 단계가 남는다. 루프 발견과 같은 지시서만 본다
 //     경로        본문(코드 블록 밖) 백틱 안의 경로가 없다. 확장자가 있는 상대 경로는 저장소에서 본다. 파일 이름만 적었으면 어느 폴더에든 있으면 된다.
 //                 절대경로와 홈 경로(`~/…`)는 아래 공통 지시서 몫과 같은 낱말 규칙으로 디스크에서 본다. worker 반환 자리(from-workers/, handoff/)는 「인계」 몫이라 뺀다.
 //                 `/` 로 끝나는 상대 폴더는 첫 마디가 저장소 최상위 항목일 때만 저장소에서 본다(`feature/` 같은 접두와 `.orch/` 같은 로컬 폴더 제외).
@@ -192,7 +195,7 @@ import { confirmProblem, splitLines } from '../lib/spec-confirm.ts'
 import { duplicateRuleHeads } from './sync-common.ts'
 import { CONDITIONAL_RULES, outsideFences, retiredRuleHint, ruleBodies, ruleIssues, sameBody, type RuleBody } from '../lib/common-rules.ts'
 import { specHold } from '../lib/auto-merge.ts'
-import { featureStageLineHead, ORDER, parseFeatureStagesWithError } from '../core/feature-stages.ts'
+import { featureStageLineHead, featureStageText, ORDER, parseFeatureStagesWithError, prlessStages } from '../core/feature-stages.ts'
 import { featureSpecOf, featureSpecTarget, featureStageLine, prRowLine, taskFirstLine } from '../lib/spec.ts'
 import { readSpecFrontmatter, specOutputPaths, type FrontmatterRead } from '../lib/spec-frontmatter.ts'
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
@@ -1014,11 +1017,16 @@ function featureStageErrors(spec: Spec): Draft[] {
   if (featureSpecOf(text) === null) return []
   const stage = featureStageLine(text)
   const parsed = parseFeatureStagesWithError(stage?.text ?? '')
-  if ('stages' in parsed) return []
+  if ('stages' in parsed) {
+    if (!prlessStages(parsed.stages) || prDecisionOf(text).decision !== 'pr') return []
+    const line = stage?.line ?? 1
+    const fix = document.format === 'frontmatter' ? '`permissions` 에서 `pr-create` 를 빼고' : '허락 줄에 `PR 은 열지 않는다` 를 적고'
+    return [draft(spec.name, line, '단계', `${parsed.stages.map(featureStageText).join(' ')} 단계는 PR 없이 끝나는데 지시서가 PR 을 연다. ${fix} 완료 기준에 \`worker_done\` 첫 줄 \`완료:\` 보고와 계획 경로를 적는다`)]
+  }
   const invalid = parsed.invalidToken ? ` \`${parsed.invalidToken}\`에서 막혔다.` : ''
   const line = stage?.line ?? (document.format === 'frontmatter' ? document.line(['loop']) : taskFirstLine(text)?.line ?? 1)
   const where = document.format === 'frontmatter' ? '프론트매터의 loop.stages' : '지시서 머리의 기능 단계 줄'
-  return [draft(spec.name, line, '단계', `${invalid ? `${invalid.trim()} ` : ''}허용하는 단계 이름은 ${ORDER.join(', ')}이다. ${where}에 PR이 맡는 단계를 순서대로 적고 공백으로 구분한다. 예) \`implementation 1/1 verify\``)]
+  return [draft(spec.name, line, '단계', `${invalid ? `${invalid.trim()} ` : ''}허용하는 단계 이름은 ${ORDER.join(', ')}이다. ${where}에 PR이 맡는 단계를 순서대로 적고 공백으로 구분한다. 예) \`implementation 1/1 verify\`, 계획만 맡으면 \`plan\``)]
 }
 
 // 머리 주석의 「보드」 가운데 붙일 항목 찾기와 시작 단계 대조. 보드 파일을 읽지 못하면 보지 않는다

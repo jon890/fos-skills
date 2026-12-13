@@ -122,7 +122,7 @@ test('기능 단계 줄이 없는 항목은 새 스펙이면 spec, 확인된 스
   assert.equal(startStageProblem(steps(plain), { name: 'technical-design' }, { id: 'p', newSpec: false, hasDesign: false, adopts }), null)
   assert.match(startStageProblem(steps(plain), { name: 'implementation', part: 1, total: 2 }, { id: 'p', newSpec: false, hasDesign: false, adopts })!, /다음 단계는 technical-design 인데/)
   assert.equal(startStageProblem(steps(plain), { name: 'implementation', part: 1, total: 2 }, { id: 'p', newSpec: false, hasDesign: true, adopts }), null)
-  assert.match(startStageProblem(steps(plain), { name: 'implementation', part: 2, total: 2 }, { id: 'p', newSpec: false, hasDesign: true, adopts })!, /technical-design, implementation 1\/n/)
+  assert.match(startStageProblem(steps(plain), { name: 'implementation', part: 2, total: 2 }, { id: 'p', newSpec: false, hasDesign: true, adopts })!, /technical-design, plan, implementation 1\/n/)
 })
 
 test('비슷한 열린 항목은 제목, 브랜치의 낱말 겹침이 많은 순으로 최대 세 개다', () => {

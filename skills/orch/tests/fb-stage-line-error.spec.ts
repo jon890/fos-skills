@@ -33,7 +33,7 @@ function lint(t: TestContext, stageLine: string) {
 
 test('잘못된 단계 줄은 실패한 낱말과 허용 이름, 공백 구분을 안내한다', (t) => {
   for (const [input, invalidToken] of [
-    ['plan implementation', 'plan'],
+    ['plan technical-design', 'technical-design'],
     ['implementation, verify', 'implementation,'],
     ['implementation 4/3 verify', '4/3'],
     ['verify implementation', 'implementation'],
