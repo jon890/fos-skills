@@ -1040,7 +1040,8 @@ function checkIndex(path: string, planName: string, phaseFiles: string[], out: s
     out.push(`${path} — index 객체와 phases 배열이 필요하다`)
     return
   }
-  if (data.name !== planName) out.push(`${path} — name 이 디렉터리명과 다르다: ${pyRepr(data.name)} != ${pyRepr(planName)}`)
+  // 다른 이름 폴더로 복사한 계획이 옛 name 을 남긴 경우가 많아 고칠 명령을 함께 낸다(scripts/plan_copy.ts)
+  if (data.name !== planName) out.push(`${path} — name 이 디렉터리명과 다르다: ${pyRepr(data.name)} != ${pyRepr(planName)}. 계획을 옮겼다면 \`node <plan 스킬>/scripts/plan_copy.ts --rename ${posix.dirname(path)}\` 로 맞춘다`)
   const phases = data.phases as unknown[]
   if (data.total_phases !== phases.length) out.push(`${path} — total_phases(${pyStrAny(data.total_phases)}) 가 phases 길이(${phases.length})와 다르다`)
   for (const key of FORBIDDEN_KEYS) if (key in data) out.push(`${path} — 스키마에 없는 키: ${key}`)

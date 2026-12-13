@@ -1,9 +1,10 @@
 // Claude Code 와 Codex 모두 PreToolUse 에 tool_name: Bash 와 tool_input.command 를 보내고 같은 거부 응답을 읽는다.
 // worker 가 열린 PR 을 맡은 동안 worker_done 을 보내면 거부한다.
 // 터미널, 지시서, PR 을 확인하지 못하면 통과시킨다(fail-open). 완료 보고를 영영 막으면 worker 가 멈춘다.
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { launchSkipsPr } from '../scripts/lib/completion.ts'
-import { ghJson } from '../scripts/lib/gh.ts'
+import { github } from '../scripts/lib/github/port.ts'
 import { readLaunch } from '../scripts/lib/launched.ts'
 import { assignsMergeToHuman, branchesOf } from '../scripts/lib/spec.ts'
 import { activeWorkers } from '../scripts/lib/worker-terminal.ts'
@@ -41,23 +42,31 @@ async function blockReason(command: string, cwd: string): Promise<string | null>
     const timeoutMs = deadline - Date.now()
     if (!branch || timeoutMs <= 0) continue
     // 직전 조회 뒤 머지되었을 수 있어 캐시를 쓰지 않는다.
-    const result = ghJson<{ number: number; headRefName: string; isCrossRepository: boolean }[]>(
-      ['pr', 'list', '--head', branch, '--state', 'open', '--json', 'number,headRefName,isCrossRepository'],
+    const listed = github().pulls.list(
+      { state: 'open', head: branch, fields: 'number,headRefName,isCrossRepository', order: 'head-first' },
       { cwd: launch.worktree, timeoutMs, killSignal: 'SIGKILL', cache: false, repoFromCwd: true },
     )
-    if (!result.ok || !Array.isArray(result.data)) continue
-    const pr = result.data.find((row) => row?.headRefName === branch &&
+    if (!listed.ok || !Array.isArray(listed.value)) continue
+    const rows = listed.value as { number: number; headRefName: string; isCrossRepository: boolean }[]
+    const pr = rows.find((row) => row?.headRefName === branch &&
       row.isCrossRepository === false && Number.isSafeInteger(row.number) && row.number > 0)
     if (pr) return `PR #${pr.number} 이 열려 있다. CI 와 리뷰를 기다려 \`orch worker report --ready ${pr.number}\` 로 준비됨을 보내고, 머지를 확인한 뒤에 worker_done 을 보낸다.`
   }
   return null
 }
 
-const invocation = hookInvocation()
-const reason = invocation ? await blockReason(invocation.command, invocation.cwd).catch(() => null) : null
-if (reason) {
-  const decision = { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason }
-  process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + '\n', () => process.exit(0))
-} else {
+// 훅 입력을 읽어 막을 이유가 있으면 거절 JSON 을 낸다. 늘 0 이다. 테스트는 같은 프로세스 실행기(tests/fixtures/github-memory-main.ts)로 부른다
+export async function main(): Promise<number> {
+  const invocation = hookInvocation()
+  const reason = invocation ? await blockReason(invocation.command, invocation.cwd).catch(() => null) : null
+  if (reason) {
+    const decision = { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason }
+    await new Promise<void>((resolve) => process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + '\n', () => resolve()))
+  }
+  return 0
+}
+
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  await main()
   process.exit(0)
 }

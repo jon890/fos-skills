@@ -12,7 +12,8 @@ import { context, initialState, stepContext } from '../scripts/loop/steps/contex
 import { requestMissingBotReviews } from '../scripts/loop/steps/review-request.ts'
 import type { OwnPr } from '../scripts/loop/steps/shared.ts'
 import { BOT, BOT_SETTING, receipt } from './fixtures/codex-review.ts'
-import { fakeBin, type FakeRule } from './fixtures/fake-bin.ts'
+import { fakeBin } from './fixtures/fake-bin.ts'
+import { ReviewGitHub } from './fixtures/review-memory.ts'
 
 const HEAD = 'a'.repeat(40)
 const NEXT = 'b'.repeat(40)
@@ -40,31 +41,30 @@ function botState(status: string, { head = HEAD, updatedAt = '2026-01-01T00:03:0
 
 function setup(t: TestContext, config: Config = { queue: { auto_review: REVIEW } }) {
   const repo = tempDir('review-request-', t)
+  // 포트를 거치지 않은 gh 호출은 이 가짜가 실패로 답한다. GitHub 은 메모리 모델(github)이 답한다
   const fake = fakeBin(repo, 'gh', [{ code: 1, stderr: 'unexpected call' }])
+  const github = new ReviewGitHub()
   const previous = { GH: process.env.GH, ORCH_DIR: process.env.ORCH_DIR }
   Object.assign(process.env, { GH: fake.path, ORCH_DIR: join(repo, '.orch') })
   t.after(() => {
+    assert.deepEqual(fake.calls(), [], '포트를 거치지 않은 gh 호출이 있다')
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[key]
       else process.env[key] = value
     }
   })
   const ctx = stepContext({ ...context(repo, undefined, undefined), autoMerge: autoMergeConfig(config) }, 1)
-  const snapshot = (head = HEAD, comments: unknown[] = [], overrides = {}, postRule: FakeRule = { code: 0 }) => {
+  const snapshot = (head = HEAD, comments: unknown[] = [], overrides = {}, postRule: { code: number; stderr?: string } = { code: 0 }) => {
     const page = (nodes: unknown[] = []) => ({ nodes, pageInfo: { hasNextPage: false } })
     const pullRequest = { headRefOid: head, state: 'OPEN', isDraft: false, commits: { nodes: [HEAD, NEXT].map((oid) => ({ commit: { oid } })) }, comments: page(comments), reviews: page(), reviewThreads: page(), timelineItems: { nodes: [], pageInfo: { hasPreviousPage: false } }, ...overrides }
-    fake.setRules([
-      { args: ['api', 'graphql'], stdout: JSON.stringify({ data: { repository: { pullRequest } } }) },
-      { args: ['api', 'POST', 'repos/o/r/issues/12/comments'], ...postRule },
-      { code: 1, stderr: 'unexpected call' },
-    ])
+    github.showReviews(12, pullRequest).failPosts(postRule.code === 0 ? null : { kind: 'exit', code: postRule.code, stderr: postRule.stderr ?? '' })
   }
-  const tick = (now: number, pr = PR) => requestMissingBotReviews(ctx, { ...initialState(), prs: { ok: true, mine: [pr] } }, now)
-  const posts = () => fake.calls().filter(({ argv }) => argv.includes('POST'))
+  const tick = (now: number, pr = PR) => github.run(() => requestMissingBotReviews(ctx, { ...initialState(), prs: { ok: true, mine: [pr] } }, now))
+  const posts = () => github.posts()
   const bots = ctx.autoMerge.review?.trustedBots ?? []
-  const gateRequest = () => requestBotReview(repo, PR, HEAD, bots, 'gate')
+  const gateRequest = () => github.run(() => requestBotReview(repo, PR, HEAD, bots, 'gate'))
   const clearRequests = () => rmSync(join(pathOf('state', repo), 'bot-review-requests'), { recursive: true })
-  return { fake, tick, snapshot, posts, gateRequest, clearRequests, bots, repo }
+  return { fake, github, tick, snapshot, posts, gateRequest, clearRequests, bots, repo }
 }
 
 test('루프가 요청한 리뷰 실행이 실패하면 머지 전 검사와 루프가 같은 커밋에 한 번만 더 요청한다', (t) => {
@@ -124,11 +124,11 @@ test('결과를 기다리거나 다른 커밋이 실패했거나 현재 커밋�
 })
 
 test('기본 3분이 지나면 현재 HEAD 에 한 번 요청하고 push 뒤 새 HEAD 를 다시 기다린다', (t) => {
-  const { fake, tick, snapshot, posts } = setup(t)
+  const { github, tick, snapshot, posts } = setup(t)
   snapshot()
   tick(0)
   tick(179_999)
-  assert.deepEqual(fake.calls(), [])
+  assert.deepEqual(github.calls, [])
   tick(180_000)
   tick(360_000)
   assert.deepEqual(posts().map(({ argv }) => argv), [
@@ -244,21 +244,21 @@ test('믿는 봇이 남긴 현재 HEAD 의 영수증이나 진행 중 표시가 
 })
 
 test('대기 시간을 바꿀 수 있고 이미 GitHub 에 달린 요청은 다시 달지 않는다', (t) => {
-  const { tick, snapshot, fake, posts } = setup(t, { queue: { auto_review: { ...REVIEW, request_after_sec: 10 } } })
+  const { tick, snapshot, github, posts } = setup(t, { queue: { auto_review: { ...REVIEW, request_after_sec: 10 } } })
   snapshot(HEAD, [{ author: null, body: `${COMMAND}\n\n<!-- orch-bot-review-request:${HEAD} -->` }])
   tick(0)
   tick(9_999)
-  assert.deepEqual(fake.calls(), [])
+  assert.deepEqual(github.calls, [])
   tick(10_000)
-  assert.equal(fake.calls().length, 1)
+  assert.equal(github.calls.length, 1)
   assert.equal(posts().length, 0)
 })
 
 test('믿는 봇을 설정하지 않으면 GitHub 를 조회하거나 요청하지 않는다', (t) => {
-  const { tick, fake } = setup(t, { queue: { auto_review: { pass: 'PASS', block: 'BLOCK' } } })
+  const { tick, github } = setup(t, { queue: { auto_review: { pass: 'PASS', block: 'BLOCK' } } })
   tick(0)
   tick(180_000)
-  assert.deepEqual(fake.calls(), [])
+  assert.deepEqual(github.calls, [])
 })
 
 test('조회 중 HEAD 가 달라지거나 PR 이 draft 가 되면 댓글을 달지 않는다', (t) => {
@@ -306,8 +306,8 @@ test('리뷰한 커밋이 지금 PR 커밋 목록에 없으면 다시 요청한�
 })
 
 test('요청하지 않거나 이미 요청했으면 까닭을 결과에 담는다: 봇 리뷰 중, 영수증 있음, P2 만 고친 push, 이미 요청함', (t) => {
-  const { snapshot, bots, repo } = setup(t)
-  const request = (head = HEAD) => requestBotReview(repo, { ...PR, head }, head, bots, 'loop')
+  const { snapshot, bots, repo, github } = setup(t)
+  const request = (head = HEAD) => github.run(() => requestBotReview(repo, { ...PR, head }, head, bots, 'loop'))
   const running = {
     author: BOT, createdAt: '2026-01-01T00:02:00Z',
     body: `<!-- codex-review-state:v1 ${JSON.stringify({ code_review: { commit_sha: HEAD, status: 'in_progress' } })} -->`,
@@ -322,9 +322,9 @@ test('요청하지 않거나 이미 요청했으면 까닭을 결과에 담는�
   assert.deepEqual(request(), { kind: 'already', reason: '지금 HEAD aaaaaaaa 에 이미 요청했다' })
 })
 
-test('요청 댓글을 설정한 봇이 없으면 조회 없이 그 까닭으로 건너뛴다', (t) => {
-  const { fake, repo } = setup(t)
-  const result = requestBotReview(repo, PR, HEAD, [{ ...autoMergeConfig({ queue: { auto_review: { trusted_bots: [BOT_SETTING] } } }).review!.trustedBots![0] }], 'loop')
+test('요청 댓글을 설정한 봇이 없으면 그 까닭으로 건너뛰고 댓글을 달지 않는다', (t) => {
+  const { github, repo } = setup(t)
+  const result = github.run(() => requestBotReview(repo, PR, HEAD, [{ ...autoMergeConfig({ queue: { auto_review: { trusted_bots: [BOT_SETTING] } } }).review!.trustedBots![0] }], 'loop'))
   assert.deepEqual(result, { kind: 'skip', reason: '요청 댓글(request_comment)을 설정한 믿는 봇이 없다' })
-  assert.deepEqual(fake.calls(), [])
+  assert.equal(github.posts().length, 0)
 })

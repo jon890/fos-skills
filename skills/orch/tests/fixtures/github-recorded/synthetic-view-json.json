@@ -1,0 +1,51 @@
+{
+  "name": "view-json",
+  "source": "synthetic",
+  "method": "pulls.viewJson",
+  "params": [
+    5,
+    "headRefOid,url",
+    {
+      "cwd": "<REPO>"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "pr",
+        "view",
+        "5",
+        "--json",
+        "headRefOid,url"
+      ],
+      "opts": {
+        "cwd": "<REPO>"
+      },
+      "result": {
+        "code": 0,
+        "stdout": "{\"headRefOid\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"url\":\"https://github.com/octo-owner/fos-skills/pull/5\"}\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "5": {
+        "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "url": "https://github.com/octo-owner/fos-skills/pull/5",
+        "state": "OPEN",
+        "headRefName": "feat",
+        "baseRefName": "main",
+        "isCrossRepository": false
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": {
+      "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "url": "https://github.com/octo-owner/fos-skills/pull/5"
+    }
+  }
+}

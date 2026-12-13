@@ -1,0 +1,55 @@
+{
+  "name": "merge-head-mismatch",
+  "source": "synthetic",
+  "method": "pulls.merge",
+  "params": [
+    5,
+    {
+      "method": "merge",
+      "matchHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "pr",
+        "merge",
+        "5",
+        "--merge",
+        "--match-head-commit",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "opts": {
+        "timeoutMs": 2147483647
+      },
+      "result": {
+        "code": 1,
+        "stdout": "",
+        "stderr": "GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)\n",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "5": {
+        "headRefOid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "url": "https://github.com/octo-owner/fos-skills/pull/5",
+        "state": "OPEN",
+        "headRefName": "feat",
+        "baseRefName": "main",
+        "isCrossRepository": false
+      }
+    }
+  },
+  "expected": {
+    "ok": false,
+    "failure": {
+      "kind": "exit",
+      "code": 1,
+      "stdout": "",
+      "stderr": "GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)\n",
+      "command": "gh pr merge 5 --merge --match-head-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "name": "comment",
+  "source": "synthetic",
+  "method": "pulls.comment",
+  "params": [
+    {
+      "host": "github.com",
+      "slug": "octo-owner/fos-skills"
+    },
+    5,
+    "@codex review",
+    {
+      "cwd": "<REPO>"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.com",
+        "-X",
+        "POST",
+        "repos/octo-owner/fos-skills/issues/5/comments",
+        "-f",
+        "body=@codex review"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "cache": false
+      },
+      "result": {
+        "code": 0,
+        "stdout": "{}\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "5": {
+        "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "url": "https://github.com/octo-owner/fos-skills/pull/5",
+        "state": "OPEN",
+        "headRefName": "feat",
+        "baseRefName": "main",
+        "isCrossRepository": false
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": "{}\n"
+  }
+}

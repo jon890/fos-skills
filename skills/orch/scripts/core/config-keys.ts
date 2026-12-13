@@ -10,11 +10,14 @@
 // nullIsAbsent 가 true 면 null 을 생략과 같게 보고 기본값을 채운다. false 면 null 도 꼴이 판정한다(지금 거절한다).
 // 설명과 기본값 설명은 show --all 출력이라 글자를 바꾸면 출력이 달라진다.
 //
-// core 경계: 아무것도 불러오지 않는 core 모듈(json.ts, regexp.ts)만 import 한다. config.ts 를 불러오면 순환이라 절 이름을 글자로 쓴다.
+// core 경계: 아무것도 불러오지 않는 core 모듈(json.ts, regexp.ts, board-pr-stages.ts, step-ready.ts)만 import 한다. config.ts 를 불러오면 순환이라 절 이름을 글자로 쓴다.
 // zod 는 불러오지 않는다. 의존 설치가 실패한 머신에서도 설정을 읽는 명령이 돈다(스펙 REQ3).
 
+import { DEFAULT_STEP_LINES, parseSteps } from './board-pr-stages.ts'
+import type { MilestoneStep, StageKind } from './board-pr-stages.ts'
 import { isObject } from './json.ts'
-import { pyRegExp } from './regexp.ts'
+import { groupCount, pyRegExp } from './regexp.ts'
+import { WAIT_EVENT_NAME } from './step-ready.ts'
 
 export type DefaultInfo = { kind: 'value'; value: unknown } | { kind: 'none'; note: string } | { kind: 'computed'; note: string }
 export type FieldDoc = { text: string; default: DefaultInfo }
@@ -529,6 +532,235 @@ export const TEST_TIMES = {
   min_samples: valued(positiveInt, DEFAULT_TEST_TIMES.minSamples, '절대 기준 판단을 시작하는 기록 수. samples 이하'),
 } as const satisfies SectionKeys
 
+// ---- board 절 -------------------------------------------------------------------------------------------------
+// 읽는 곳: core/milestones.ts 의 boardSettingsFromConfig(steps, done_after, task_line), core/auto-advance.ts 의 autoAdvanceOf,
+// core/task-adapters.ts 의 taskAdapterOf, core/wait-events.ts 의 waitEventsOf. 판정 함수는 이름과 반환 꼴을 지키고 이 표의 값을 조립한다.
+// 모두 null 을 거절한다
+
+// board.done_after 가 없을 때의 done 지점
+export const DEFAULT_DONE_AFTER: StageKind = 'merge'
+// done_after 로 고를 수 있는 사건. pr 은 머지 전이라 업무를 끝낸 것으로 볼 수 없다
+export const DONE_KINDS: readonly StageKind[] = ['merge', 'deploy', 'release']
+
+export const DEFAULT_WAIT_EVENT_TIMEOUT_SEC = 60
+export const MAX_WAIT_EVENT_TIMEOUT_SEC = 600
+export type WaitEvent = { command: string; timeoutSec: number }
+
+export type TaskAdapter = { kind: 'dooray'; name: '두레이'; host: string; webUrl: string; project: string }
+  | { kind: 'url-template'; name: string; host: string; url: string }
+export const TASK_ADAPTER_KEYS = { dooray: ['adapter', 'web_url', 'project'], 'url-template': ['adapter', 'url', 'name'] } as const
+
+// 생략하면 판정 함수가 기본값을 따로 채우는 키. show --all 에는 그 기본값을 보여 준다
+function shown<T, R>(def: KeyDef<T, R>, value: unknown): KeyDef<T, R> {
+  return { ...def, default: { kind: 'value', value: copy(value) } }
+}
+
+const boardSteps: Form<MilestoneStep[]> = (raw) => {
+  if (!Array.isArray(raw) || raw.length === 0 || !raw.every((line) => typeof line === 'string')) return fail('비지 않은 문자열 목록이어야 한다')
+  try {
+    return ok(parseSteps(raw))
+  } catch (e) {
+    return fail(`보드 단계로 읽혀야 한다(${(e as Error).message})`)
+  }
+}
+
+const taskLine: Form<RegExp> = (raw) => {
+  if (!isNonEmpty(raw)) return fail('비지 않은 정규식 문자열이어야 한다')
+  let re: RegExp
+  try {
+    re = new RegExp(raw, 'mu')
+  } catch (e) {
+    return fail(`정규식으로 읽혀야 한다(${(e as Error).message})`)
+  }
+  return /\(\?<number>/.test(raw) ? ok(re) : fail('이름 붙은 묶음 (?<number>...) 이 있어야 한다')
+}
+
+const adapterText = (value: unknown, key: string): FormResult<string> => (typeof value === 'string' && value.trim() ? ok(value) : fail('비지 않은 문자열이어야 한다', key))
+
+function adapterHost(value: string, key: string): FormResult<string> {
+  try {
+    const url = new URL(value)
+    if (['http:', 'https:'].includes(url.protocol) && url.host) return ok(url.host)
+  } catch {}
+  return fail('http 나 https 주소여야 한다', key)
+}
+
+// 어댑터마다 하위 키를 판정해 TaskAdapter 를 만든다. 하위 키를 판정하는 순서는 옮기기 전 코드와 같다
+const taskAdapter: Form<TaskAdapter> = (raw) => {
+  if (!isObject(raw)) return fail('객체여야 한다')
+  const kind = raw.adapter
+  if (typeof kind !== 'string' || !Object.hasOwn(TASK_ADAPTER_KEYS, kind)) return fail(`${Object.keys(TASK_ADAPTER_KEYS).join(' 나 ')} 여야 한다`, 'adapter')
+  const keys: readonly string[] = TASK_ADAPTER_KEYS[kind as keyof typeof TASK_ADAPTER_KEYS]
+  const extra = Object.keys(raw).filter((key) => !keys.includes(key)).sort()
+  if (extra.length > 0) return fail('모르는 키다', extra[0])
+  if (kind === 'dooray') {
+    const web = adapterText(raw.web_url, 'web_url')
+    if (!web.ok) return web
+    const webUrl = web.value.replace(/\/+$/, '')
+    const host = adapterHost(webUrl, 'web_url')
+    if (!host.ok) return host
+    const project = adapterText(raw.project, 'project')
+    if (!project.ok) return project
+    return ok({ kind: 'dooray', name: '두레이', host: host.value, webUrl, project: project.value })
+  }
+  const url = adapterText(raw.url, 'url')
+  if (!url.ok) return url
+  if (!url.value.includes('{number}')) return fail('{number} 가 있어야 한다', 'url')
+  const name = raw.name === undefined ? ok('업무') : adapterText(raw.name, 'name')
+  if (!name.ok) return name
+  const host = adapterHost(url.value, 'url')
+  if (!host.ok) return host
+  return ok({ kind: 'url-template', name: name.value, host: host.value, url: url.value })
+}
+
+// 사건 이름에서 { command, timeout_sec } 로 가는 객체. 이름 규칙은 core/step-ready.ts 의 WAIT_EVENT_NAME 이다
+const waitEvents: Form<Record<string, WaitEvent>> = (raw) => {
+  if (!isObject(raw)) return fail('사건 이름에서 { command, timeout_sec } 로 가는 객체여야 한다')
+  const events: Record<string, WaitEvent> = {}
+  for (const [name, entry] of Object.entries(raw)) {
+    if (!WAIT_EVENT_NAME.test(name)) return fail('사건 이름은 영문 소문자나 숫자로 시작하고 영문 소문자, 숫자, 하이픈만 쓰는 32자 이하여야 한다', name)
+    if (!isObject(entry)) return fail('객체여야 한다', name)
+    const extra = Object.keys(entry).filter((key) => key !== 'command' && key !== 'timeout_sec').sort()
+    if (extra.length > 0) return fail('모르는 키다', `${name}.${extra[0]}`)
+    if (typeof entry.command !== 'string' || !entry.command.trim()) return fail('비지 않은 문자열이어야 한다', `${name}.command`)
+    const timeout = entry.timeout_sec ?? DEFAULT_WAIT_EVENT_TIMEOUT_SEC
+    if (typeof timeout !== 'number' || !Number.isInteger(timeout) || timeout < 1 || timeout > MAX_WAIT_EVENT_TIMEOUT_SEC) {
+      return fail(`1 이상 ${MAX_WAIT_EVENT_TIMEOUT_SEC} 이하의 정수여야 한다`, `${name}.timeout_sec`)
+    }
+    events[name] = { command: entry.command, timeoutSec: timeout }
+  }
+  return ok(events)
+}
+
+export const BOARD = {
+  task: optional(taskAdapter, '업무 주소를 만들지 않는다', '보드 항목의 업무 번호를 맞추고 주소를 만드는 어댑터', {
+    fields: {
+      adapter: { text: 'dooray 나 url-template', default: { kind: 'none', note: '필수' } },
+      web_url: { text: 'dooray 의 웹 주소', default: { kind: 'none', note: 'dooray 에서 필수' } },
+      project: { text: 'dooray 의 기본 프로젝트', default: { kind: 'none', note: '번호만 쓴다' } },
+      url: { text: 'url-template 의 주소 틀({number} 포함)', default: { kind: 'none', note: 'url-template 에서 필수' } },
+      name: { text: '칩에 보일 도구 이름', default: { kind: 'computed', note: '어댑터 이름' } },
+    },
+  }),
+  // 생략하면 판정 함수가 null 을 돌려주고 부르는 쪽이 DEFAULT_STEPS 를 쓴다
+  steps: shown(optional(boardSteps, '', '띄울 때 만드는 보드 마일스톤 단계. 지시서의 ## 보드 단계 절이 앞선다'), DEFAULT_STEP_LINES),
+  // 생략하면 판정 함수가 null 을 돌려주고 부르는 쪽이 DEFAULT_DONE_AFTER 를 쓴다
+  done_after: shown(optional(oneOf(DONE_KINDS, `${DONE_KINDS.join(', ')} 중 하나여야 한다`), '', '마지막 PR 이 이 사건 단계에 닿으면 보드 항목을 done 으로 바꾼다. merge, deploy, release'), DEFAULT_DONE_AFTER),
+  task_line: computedBy(taskLine, '"두레이 업무: <프로젝트>/<번호>" 줄을 읽는 내장 정규식', '지시서에서 업무 번호(?<number>)와 제목(?<title>)을 읽는 정규식'),
+  auto_advance: valued(bool, true, 'false 면 STEP-READY 를 끄고 orch board auto-check 가 거절한다'),
+  wait_events: optional(waitEvents, '사건 대기 줄을 확인하지 않는다', `사건 이름에서 {command, timeout_sec} 로 가는 객체. timeout_sec 기본은 ${DEFAULT_WAIT_EVENT_TIMEOUT_SEC}`),
+} as const satisfies SectionKeys
+
+// ---- finish 절 ------------------------------------------------------------------------------------------------
+// 값을 판정하며 읽는 곳: queue/finish-pr.ts 의 parse(모든 키), loop/steps/context.ts 의 context(run, specs_dir),
+// queue/merge-with-finish.ts 의 configRun(run). 명령줄 값이 있는 키는 지금처럼 설정 값을 보지 않는다.
+// 모르는 키만 막고 값은 문자열일 때만 쓰는 곳(readKeys(config, 'finish', []) 뒤 원본 값을 읽는다): status/orch-status.ts, loop/stalled-workers.ts,
+// loop/steps/followups.ts, lib/context.ts, lib/board.ts 의 prTaskRef, board/board-sync.ts 의 lastPrRules, request/orch-request.ts, core/milestones.ts.
+// 표 밖 읽기(모르는 키를 보지 않고 원본 값을 바로 읽는다): lib/board-file.ts, lib/spec-targets.ts, lib/feature-evidence.ts, doctor/, core/init.ts, lib/init-evidence.ts.
+// 시간 키는 수나 Number() 로 읽히는 글자를 받고 음수도 받는다. 양수 같은 범위는 검사표의 zod 만 본다
+
+const SAME_AS_ABSENT = { nullIsAbsent: true, nullNote: '생략과 같다' }
+
+// 문자열 목록. 빈 문자열도 받는다
+const stringList: Form<string[]> = (raw) => (Array.isArray(raw) && raw.every((item) => typeof item === 'string') ? ok([...raw]) : fail('문자열 목록이어야 한다'))
+
+// 수나 Number() 가 유한한 수로 읽는 비지 않은 글자. 범위는 보지 않는다
+export const finiteNumberLike: Form<number> = (raw) => {
+  const n = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() ? Number(raw) : Number.NaN
+  return Number.isFinite(n) ? ok(n) : fail('수나 수로 읽히는 문자열이어야 한다')
+}
+
+// 업무 번호를 뽑는 Python 정규식. 빈 문자열은 생략과 같다. 잡는 그룹이 하나 이상이어야 한다
+const taskNumberPattern: Form<RegExp> = (raw) => {
+  if (typeof raw !== 'string') return fail('문자열이어야 한다')
+  if (raw === '') return ok(undefined as unknown as RegExp)
+  let re: RegExp
+  try {
+    re = pyRegExp(raw)
+  } catch (e) {
+    return fail(`정규식으로 읽혀야 한다(${(e as Error).message})`)
+  }
+  return groupCount(re) >= 1 ? ok(re) : fail('업무 번호를 담을 그룹이 있어야 한다')
+}
+
+const finishText = text('문자열이어야 한다')
+
+export const FINISH = {
+  repo: computedBy(finishText, '명령의 --repo 나 작업 폴더', '마무리할 저장소 경로', SAME_AS_ABSENT),
+  gh_host: computedBy(finishText, 'gh 의 기본 호스트', 'gh 에 줄 호스트. github.com 이 아닌 저장소에서만', SAME_AS_ABSENT),
+  base_branch: computedBy(finishText, 'origin/HEAD', '머지 뒤 정리의 기준 브랜치', SAME_AS_ABSENT),
+  board_id: computedBy(finishText, 'PR 번호나 브랜치로 찾는다', '마무리할 보드 항목 id', SAME_AS_ABSENT),
+  // 옵션(--board-bin)이 없어져 읽지 않지만, 예전 설정이 모르는 키로 멈추지 않게 받는다(보드 저장소 PR3). 지금 설명을 지키려고 legacy 로 두지 않는다
+  board_bin: computedBy(anything, '없음', '쓰지 않는다. 예전 설정을 읽을 수 있게 남긴 키다', SAME_AS_ABSENT),
+  pid_file: optional(finishText, 'PID 파일을 쓰지 않는다', '마무리 프로세스의 PID 파일', SAME_AS_ABSENT),
+  run: computedBy(finishText, '지금 등록된 Run', 'worker 를 찾을 Orca Run id', SAME_AS_ABSENT),
+  deploy_workflow: optional(finishText, '배포를 기다리지 않는다', '배포 워크플로 파일 이름. deploy_branch 와 함께 둔다', SAME_AS_ABSENT),
+  deploy_branch: optional(finishText, '배포를 기다리지 않는다', '배포 워크플로가 도는 브랜치. deploy_workflow 와 함께 둔다', SAME_AS_ABSENT),
+  task_pattern: optional(taskNumberPattern, '업무 번호를 뽑지 않는다', 'PR 제목에서 업무 번호를 뽑는 Python 정규식', SAME_AS_ABSENT),
+  spec_task_pattern: optional(taskNumberPattern, '남은 지시서를 찾지 않는다', '지시서의 줄에서 업무 번호를 뽑는 Python 정규식', SAME_AS_ABSENT),
+  // 읽는 쪽은 null 을 생략으로 보지만 검사표는 null 을 거절한다. nullNote 가 없어 검사표만 꼴로 거절한다
+  specs_dir: computedBy(finishText, 'orch 루트의 specs/', '지시서 폴더', { nullIsAbsent: true }),
+  board: computedBy(finishText, 'Git 루트나 홈의 .orch/board.json', '보드 파일 경로', { nullIsAbsent: true }),
+  sweep_arg: valued(stringList, [] as string[], '정리 명령에 넘길 인자 목록'),
+  complete: valued(bool, false, 'true 면 모든 PR 을 판정 없이 업무의 마지막 PR 로 본다'),
+  intermediate: valued(bool, false, 'true 면 모든 PR 을 판정 없이 업무의 중간 PR 로 본다'),
+  merge_timeout: valued(finiteNumberLike, 180, '머지 대기 한도(분)', SAME_AS_ABSENT),
+  deploy_timeout: valued(finiteNumberLike, 120, '배포 대기 한도(분)', SAME_AS_ABSENT),
+  poll_interval: valued(finiteNumberLike, 60, '확인 간격(초)', SAME_AS_ABSENT),
+  worker_done_timeout: valued(finiteNumberLike, 10, '머지 뒤 worker 의 dispatch 가 끝나기를 기다리는 한도(분). 0 이면 알리기만 한다', SAME_AS_ABSENT),
+} as const satisfies SectionKeys
+
+// ---- cleanup 절 -----------------------------------------------------------------------------------------------
+// 읽는 곳: cleanup/handoff-cleanup.ts 의 cleanupSettings(명령줄 값이 있는 키는 지금처럼 설정 값을 보지 않는다),
+// cleanup/steps/state.ts 의 sweepRetention(queue_days, state_days, gh_log_days, handoff_days, folder_days), cleanup/steps/specs.ts 의 cleanupSpecs(specs_days).
+// 일수 키는 정기 정리(state.ts)가 0 이상만 받고, handoff-cleanup 은 음수도 받는다(읽는 명령 꼴 handoff-cleanup).
+// 표 밖 읽기(모르는 키를 보지 않고 원본 값을 바로 읽는다): lib/board.ts 의 보드 절 안내, doctor/orch-doctor.ts, doctor/migrate-orch-dir.ts
+
+// 정기 정리가 읽는 일수 키의 기본값. core/config.ts 가 지금 이름으로 다시 내보낸다
+export const SWEEP_RETENTION_DAYS = { state_days: 3, gh_log_days: 1, handoff_days: 3, specs_days: 3 } as const
+// lib/queue-logs.ts 의 QUEUE_DAYS, lib/folder-retention.ts 의 FOLDER_DAYS 가 다시 내보낸다
+export const DEFAULT_QUEUE_DAYS = 1
+export const DEFAULT_FOLDER_DAYS = 3
+
+// 수나 Number() 가 읽는 비지 않은 글자이고 0 이상인 유한한 수
+const nonNegativeNumberLike: Form<number> = (raw) => {
+  const result = finiteNumberLike(raw)
+  return result.ok && result.value >= 0 ? result : fail('0 이상의 수나 그렇게 읽히는 문자열이어야 한다')
+}
+
+// Number() 가 0 이상의 유한한 수로 읽는 값. 참거짓, 빈 글자, 빈 목록도 받는다(cleanup/steps/specs.ts 의 지금 기준)
+const nonNegativeNumberOf: Form<number> = (raw) => {
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 0 ? ok(n) : fail('Number() 로 0 이상의 수로 읽혀야 한다')
+}
+
+// 문자열이나 null. null 은 생략과 달리 그 폴더를 보지 않는다는 뜻이라 값으로 돌려준다
+const textOrNullValue: Form<string | null> = (raw) => (raw === null || typeof raw === 'string' ? ok(raw) : fail('문자열이나 null 이어야 한다'))
+
+const cleanupText = text('문자열이어야 한다')
+const HANDOFF_CLEANUP = { 'handoff-cleanup': finiteNumberLike }
+
+export const CLEANUP = {
+  repo: computedBy(cleanupText, '명령의 --repo 나 작업 폴더', '정리할 저장소', SAME_AS_ABSENT),
+  gh_host: computedBy(cleanupText, 'gh 의 기본 호스트', 'GitHub 호스트', SAME_AS_ABSENT),
+  run: computedBy(cleanupText, '지금 등록된 Run', 'Orca Run id', SAME_AS_ABSENT),
+  orch_dir: computedBy(cleanupText, 'orch 루트', 'orch 작업 폴더', SAME_AS_ABSENT),
+  previews: computedBy(textOrNullValue, 'orch 루트의 previews/', '함께 정리할 미리보기 폴더. null 이면 보지 않는다', { nullNote: '미리보기 폴더를 보지 않는다' }),
+  trash: computedBy(cleanupText, '~/.Trash/orch-cleanup-<날짜>', '휴지통 폴더', SAME_AS_ABSENT),
+  board: computedBy(cleanupText, 'Git 루트나 홈의 .orch/board.json', '보드 파일', SAME_AS_ABSENT),
+  // 빈 문자열은 지금처럼 확장자 없음이다. 생략으로 보지 않는다
+  data_ext: valued(cleanupText, 'csv,tsv', '정리할 데이터 파일 확장자(쉼표로 잇는다)', SAME_AS_ABSENT),
+  state_days: valued(nonNegativeNumberLike, SWEEP_RETENTION_DAYS.state_days, '상태 파일의 기준 일수', SAME_AS_ABSENT),
+  gh_log_days: valued(nonNegativeNumberLike, SWEEP_RETENTION_DAYS.gh_log_days, 'GitHub 조회 로그의 기준 일수', SAME_AS_ABSENT),
+  handoff_days: { ...valued(nonNegativeNumberLike, SWEEP_RETENTION_DAYS.handoff_days, 'handoff 파일의 기준 일수', SAME_AS_ABSENT), readers: HANDOFF_CLEANUP },
+  specs_days: valued(nonNegativeNumberOf, SWEEP_RETENTION_DAYS.specs_days, '지시서의 기준 일수', SAME_AS_ABSENT),
+  queue_days: { ...valued(nonNegativeNumberLike, DEFAULT_QUEUE_DAYS, '큐 로그의 기준 일수', SAME_AS_ABSENT), readers: HANDOFF_CLEANUP },
+  folder_days: { ...valued(nonNegativeNumberLike, DEFAULT_FOLDER_DAYS, 'orch 루트 아래 폴더의 기준 일수', SAME_AS_ABSENT), readers: HANDOFF_CLEANUP },
+  // 읽는 곳이 handoff-cleanup 하나라 그 기준(음수도 받는다)이 공통 꼴이다
+  data_days: valued(finiteNumberLike, 1, '데이터 파일의 기준 일수', SAME_AS_ABSENT),
+  apply: valued(bool, false, 'true 면 미리보기 없이 정리를 적용한다'),
+} as const satisfies SectionKeys
+
 // 꼴이 알린 하위 경로를 키 경로에 붙인다. [번호] 로 시작하면 점 없이 붙인다
 export function atPath(path: string, at: string | undefined): string {
   if (at === undefined) return path
@@ -539,6 +771,9 @@ export function atPath(path: string, at: string | undefined): string {
 export function valueAt(raw: unknown, at: string | undefined): unknown {
   if (at === undefined) return raw
   if (isObject(raw) && Object.hasOwn(raw, at)) return raw[at]
+  // 객체 안의 객체(wait_events 의 <이름>.command 같은 것)
+  const dot = at.indexOf('.')
+  if (isObject(raw) && dot > 0 && !at.startsWith('[') && Object.hasOwn(raw, at.slice(0, dot))) return valueAt(raw[at.slice(0, dot)], at.slice(dot + 1))
   const match = /^\[(\d+)\](?:\.(.+))?$/.exec(at)
   if (!match || !Array.isArray(raw)) return raw
   const item = raw[Number(match[1])]
@@ -547,6 +782,9 @@ export function valueAt(raw: unknown, at: string | undefined): unknown {
 
 // 옮긴 절만 더한다. 옮기지 않은 절은 core/config.ts 의 section 과 <절>_KEYS 로 읽는다
 export const CONFIG_KEYS = {
+  board: BOARD,
+  finish: FINISH,
+  cleanup: CLEANUP,
   heavy: HEAVY,
   remote: REMOTE,
   adr: ADR,

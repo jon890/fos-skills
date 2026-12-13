@@ -35,7 +35,8 @@
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { orcaJson, orcaJsonOrThrow, closeTerminal } from '../lib/orca.ts'
 import { objectOr } from '../core/json.ts'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { real } from '../lib/fs.ts'
 import { parseArgs } from 'node:util'
@@ -523,7 +524,8 @@ function parse(argv: string[]): Args | 'help' | null {
   }
 }
 
-async function main(argv: string[]): Promise<number> {
+// 테스트는 같은 프로세스 실행기(tests/fixtures/github-memory-main.ts)로 부른다. 예상하지 못한 예외는 위로 던진다
+export async function main(argv: string[]): Promise<number> {
   const a = parse(argv)
   if (a === null) return 2
   if (a === 'help') {
@@ -751,12 +753,14 @@ async function main(argv: string[]): Promise<number> {
   return (await passThrough(scriptCommand(LAUNCH_WORKER, fresh), LAUNCH_MS)) === 0 ? 0 : 1
 }
 
-main(process.argv.slice(2)).then(
-  (code) => {
-    process.exitCode = code
-  },
-  (e: unknown) => {
-    err(`send-to-worker: ${(e as Error)?.stack ?? String(e)}`)
-    process.exitCode = 1
-  },
-)
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  main(process.argv.slice(2)).then(
+    (code) => {
+      process.exitCode = code
+    },
+    (e: unknown) => {
+      err(`send-to-worker: ${(e as Error)?.stack ?? String(e)}`)
+      process.exitCode = 1
+    },
+  )
+}

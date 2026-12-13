@@ -33,7 +33,7 @@ import { expandArgs } from '../lib/args.ts'
 import { bundleRoot } from '../lib/bundle.ts'
 import { autoMergeConfig } from '../lib/auto-merge.ts'
 import { loadConfig } from '../lib/config.ts'
-import { ghJson } from '../lib/gh.ts'
+import { failureText, github } from '../lib/github/port.ts'
 import { git, mainCheckout } from '../lib/git.ts'
 import { launchHistory } from '../lib/launch-history.ts'
 import { oneLine } from '../lib/output.ts'
@@ -100,9 +100,9 @@ export function main(argv: string[]): number {
       return fail((e as Error).message)
     }
   }
-  const viewed = ghJson<View>(['pr', 'view', number, '--json', 'number,title,url,headRefName,state'], { cwd: repo })
-  if (!viewed.ok) return fail(`PR #${number} 를 읽지 못했다: ${viewed.error}`)
-  const pr = viewed.data
+  const viewed = github().pulls.viewJson(number, 'number,title,url,headRefName,state', { cwd: repo })
+  if (!viewed.ok) return fail(`PR #${number} 를 읽지 못했다: ${failureText(viewed.failure)}`)
+  const pr = viewed.value as View
   if (typeof pr?.number !== 'number' || !pr.headRefName) return fail(`PR #${number} 의 응답에 번호나 브랜치가 없다`)
 
   const history = implementerOf(launchHistory(repo), pr.headRefName)

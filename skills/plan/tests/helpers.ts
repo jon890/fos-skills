@@ -18,6 +18,7 @@ export const DOC_CHECKS = [process.execPath, join(SCRIPTS_DIR, 'run_doc_checks.t
 export const OVERLAY = [process.execPath, join(SCRIPTS_DIR, 'overlay_paths.ts')]
 export const PLAN_NUMBER = [process.execPath, join(SCRIPTS_DIR, 'plan_number.ts')]
 export const PLAN_FOLDERS = [process.execPath, join(SCRIPTS_DIR, 'plan_folders.ts')]
+export const PLAN_COPY = [process.execPath, join(SCRIPTS_DIR, 'plan_copy.ts')]
 
 export type Result = { code: number | null; stdout: string; stderr: string }
 

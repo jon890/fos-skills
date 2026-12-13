@@ -9,7 +9,7 @@
 //     queue.auto_merge, queue.auto_review, queue.bot_prs(core/bot-prs.ts 의 botPrRules. bot-prs.ts 머리 주석의 「봇 PR」), pipeline.watch_authors(lib/gh.ts 의 watchAuthors. external-prs.ts 머리 주석), migrations.dirs, migrations.before, migrations.blocked_after_sec(lib/auto-merge.ts 의 autoMergeConfig 가 읽는다.
 //     auto-merge.ts 머리 주석의 「자동 머지」), queue.sweep_args(자동 머지가 큐에 --sweep-arg 로 넘긴다),
 //     pipeline.refresh_slots, pipeline.refresh_worker_paths 와 머지 큐의 최신화 키(lib/refresh.ts 의 refreshSettings 가 읽는다. refresh.ts 머리 주석의 「최신화」).
-//     finish 절은 lib/finish-options.ts 의 FINISH_KEYS 로, queue 절은 lib/config.ts 의 QUEUE_KEYS 로 읽는다.
+//     finish 절은 타입 구역(core/config-zone.ts 의 readKeys)으로, queue 절은 lib/config.ts 의 QUEUE_KEYS 로 읽는다.
 //     pipeline.enabled 는 읽지 않는다. 이 루프가 하는 일은 모두 그 값과 무관하게 돈다.
 
 import { autoAdvanceOf } from '../../core/auto-advance.ts'
@@ -20,10 +20,9 @@ import { watchAuthors } from '../../lib/gh.ts'
 import type { BotPrRule } from '../../core/bot-prs.ts'
 import type { AutoMergeConfig } from '../../lib/auto-merge.ts'
 import { allowNoChecksOf, holdCheckOf } from '../../core/config.ts'
-import { ConfigError, loadConfig, QUEUE_KEYS, section } from '../../lib/config.ts'
+import { loadConfig, QUEUE_KEYS, section } from '../../lib/config.ts'
 import { readKeys } from '../../core/config-zone.ts'
 import type { Found } from '../../lib/conflicts.ts'
-import { FINISH_KEYS } from '../../lib/finish-options.ts'
 import { readLoop, registeredRuns } from '../../lib/loop.ts'
 import type { LoopState } from '../../lib/loop.ts'
 import { movementSettings } from '../../lib/movement.ts'
@@ -75,24 +74,22 @@ export type TickResult = {
   stalls?: Record<string, Stall>
 }
 
-function optionalString(value: unknown, key: string): string | null {
-  if (value === undefined || value === null || value === '') return null
-  if (typeof value !== 'string') throw new ConfigError(`설정 파일의 ${key} 는 문자열이어야 한다`)
-  return value
-}
-
 export function context(repo: string, run: string | undefined, specsDir: string | undefined): Context {
   const config = loadConfig(repo)
   // 값 꼴과 기본값은 키 정의 표가 정한다. 틀리면 타입 구역이 한 꼴의 ConfigError 를 던진다
   const pipeline = readKeys(config, 'pipeline', ['tick_sec', 'slow_sec', 'stall_ticks', 'stall_error_retries', 'digest_sec', 'request_ack_sec'])
-  const finish = section<{ run?: unknown; specs_dir?: unknown }>(config, 'finish', FINISH_KEYS)
+  // 인자로 받은 값이 있으면 지금처럼 그 키의 설정 값을 보지 않는다. 빈 문자열은 없는 것이다
+  const finishKeys: ('run' | 'specs_dir')[] = []
+  if (!run) finishKeys.push('run')
+  if (!specsDir) finishKeys.push('specs_dir')
+  const finish = readKeys(config, 'finish', finishKeys)
   const queue = section<{ sweep_args?: unknown }>(config, 'queue', QUEUE_KEYS)
   return {
     repo,
     digestSec: pipeline.digest_sec,
     requestAckSec: pipeline.request_ack_sec,
-    run: run || optionalString(finish.run, 'finish.run'),
-    specsDir: specsDir || optionalString(finish.specs_dir, 'finish.specs_dir'),
+    run: run || finish.run || null,
+    specsDir: specsDir || finish.specs_dir || null,
     tickSec: pipeline.tick_sec,
     slowSec: pipeline.slow_sec ?? null,
     stallTicks: pipeline.stall_ticks,

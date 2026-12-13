@@ -20,7 +20,8 @@ import { main } from '../scripts/queue/review-request.ts'
 import { Usage } from '../scripts/queue/steps/model.ts'
 import { parseArgs } from '../scripts/queue/steps/options.ts'
 import { BOT, BOT_SETTING, MARKER } from './fixtures/codex-review.ts'
-import { fakeBin, type FakeBin } from './fixtures/fake-bin.ts'
+import { fakeBin } from './fixtures/fake-bin.ts'
+import { ReviewGitHub } from './fixtures/review-memory.ts'
 
 const C1 = 'a'.repeat(40)
 const C2 = 'b'.repeat(40)
@@ -119,15 +120,7 @@ function ownPr(head: string): OwnPr {
 // 이 파일의 회차 장면은 상한 4 로 짰다. 기본값(2)은 따로 본다
 function harness(t: TestContext, maxRounds: number | undefined = 4, request = true) {
   const repo = tempDir('review-round-', t)
-  const fake = fakeBin(repo, 'gh', [{ code: 1, stderr: 'unexpected call' }])
-  const previous = { GH: process.env.GH, ORCH_DIR: process.env.ORCH_DIR }
-  Object.assign(process.env, { GH: fake.path, ORCH_DIR: join(repo, '.orch') })
-  t.after(() => {
-    for (const [key, value] of Object.entries(previous)) {
-      if (value === undefined) delete process.env[key]
-      else process.env[key] = value
-    }
-  })
+  const fake = withFake(t, repo)
   const trusted = bots(maxRounds, request)
   const autoMerge = autoMergeConfig({
     queue: {
@@ -139,16 +132,11 @@ function harness(t: TestContext, maxRounds: number | undefined = 4, request = tr
   })
   const ctx = stepContext({ ...context(repo, undefined, undefined), autoMerge }, 1)
   const arm = (head: string, rows: BotReviewData) => {
-    fake.setRules([
-      { args: ['pr', 'view'], stdout: JSON.stringify({ headRefOid: head, url: 'https://github.test/o/r/pull/12' }) },
-      { args: ['api', 'graphql'], stdout: JSON.stringify({ data: { repository: { pullRequest: pullRequest(head, rows) } } }) },
-      { args: ['api', 'POST', 'repos/o/r/issues/12/comments'], code: 0 },
-      { code: 1, stderr: 'unexpected call' },
-    ])
+    fake.showPr(12, { headRefOid: head, url: 'https://github.test/o/r/pull/12' }).showReviews(12, pullRequest(head, rows))
   }
-  const posts = () => fake.calls().filter(({ argv }) => argv.includes('POST'))
-  const ask = (head: string, source: 'loop' | 'gate') => requestBotReview(repo, ownPr(head), head, trusted, source, autoMerge.review?.maxRounds)
-  const tick = (head: string, now: number) => requestMissingBotReviews(ctx, { ...initialState(), prs: { ok: true, mine: [ownPr(head)] } }, now)
+  const posts = () => fake.posts()
+  const ask = (head: string, source: 'loop' | 'gate') => fake.run(() => requestBotReview(repo, ownPr(head), head, trusted, source, autoMerge.review?.maxRounds))
+  const tick = (head: string, now: number) => fake.run(() => requestMissingBotReviews(ctx, { ...initialState(), prs: { ok: true, mine: [ownPr(head)] } }, now))
   return { repo, fake, arm, posts, ask, tick, trusted, autoMerge }
 }
 
@@ -172,17 +160,19 @@ function writeReviewConfig(repo: string, autoReview: unknown) {
   writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: autoReview } }))
 }
 
-function withFake(t: TestContext, repo: string): FakeBin {
-  const fake = fakeBin(repo, 'gh', [{ code: 1, stderr: 'unexpected call' }])
+// GitHub 은 메모리 모델이 답한다. 포트를 거치지 않은 gh 호출은 가짜 실행 파일이 실패로 답하고, 테스트 끝에 없었는지 본다
+function withFake(t: TestContext, repo: string): ReviewGitHub {
+  const direct = fakeBin(repo, 'gh', [{ code: 1, stderr: 'unexpected call' }])
   const previous = { GH: process.env.GH, ORCH_DIR: process.env.ORCH_DIR }
-  Object.assign(process.env, { GH: fake.path, ORCH_DIR: join(repo, '.orch') })
+  Object.assign(process.env, { GH: direct.path, ORCH_DIR: join(repo, '.orch') })
   t.after(() => {
+    assert.deepEqual(direct.calls(), [], '포트를 거치지 않은 gh 호출이 있다')
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[key]
       else process.env[key] = value
     }
   })
-  return fake
+  return new ReviewGitHub()
 }
 
 describe('리뷰 회차 상한', { concurrency: 1 }, () => {
@@ -375,15 +365,12 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
       const repo = gitRepo(t)
       const fake = withFake(t, repo)
       writeReviewConfig(repo, { trusted_bots: [BOT_SETTING], max_rounds: 4 })
-      fake.setRules([
-        { args: ['api', 'graphql'], stdout: JSON.stringify({ data: { repository: { pullRequest: pullRequest(C5, rows) } } }) },
-        { code: 1, stderr: 'unexpected call' },
-      ])
-      return checkReadiness(
+      fake.showReviews(12, pullRequest(C5, rows))
+      return fake.run(() => checkReadiness(
         { repo, number: 12, head: C5, base: 'main', branch: 'fix/example', host: 'github.test', slug: 'o/r', draft: false },
         { scope: 'light', only: ['review'], ...(ack === undefined ? {} : { reviewCapAck: ack }) },
         { known: { reviewRollup: { ok: true, value: [], head: C5 } } },
-      )
+      ))
     }
     const failed = await judged()
     assert.ok(failed.reasons.some((reason) => reason.text === '사람 판단 필요: 리뷰 5/4회차가 상한을 넘었다'))
@@ -412,15 +399,12 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     const repo = gitRepo(t)
     const fake = withFake(t, repo)
     writeReviewConfig(repo, { trusted_bots: [BOT_SETTING], max_rounds: 4 })
-    fake.setRules([
-      { args: ['api', 'graphql'], stdout: JSON.stringify({ data: { repository: { pullRequest: pullRequest(C5, rows) } } }) },
-      { code: 1, stderr: 'unexpected call' },
-    ])
-    const readiness = await checkReadiness(
+    fake.showReviews(12, pullRequest(C5, rows))
+    const readiness = await fake.run(() => checkReadiness(
       { repo, number: 12, head: C5, base: 'main', branch: 'fix/example', host: 'github.test', slug: 'o/r', draft: false },
       { scope: 'light', only: ['review'], reviewCapAck: '사람이 diff 를 보고 넘겼다' },
       { known: { reviewRollup: { ok: true, value: [], head: C5 } } },
-    )
+    ))
     assert.equal(readiness.reasons.length, 0, JSON.stringify(readiness.reasons))
     assert.ok(readiness.notes.includes('REVIEW-CAP-ACK #12 사람이 diff 를 보고 넘겼다'))
   })
@@ -443,15 +427,12 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     const repo = gitRepo(t)
     const fake = withFake(t, repo)
     writeReviewConfig(repo, { trusted_bots: [BOT_SETTING], max_rounds: 4 })
-    fake.setRules([
-      { args: ['api', 'graphql'], stdout: JSON.stringify({ data: { repository: { pullRequest: pullRequest(C3, rows) } } }) },
-      { code: 1, stderr: 'unexpected call' },
-    ])
-    const readiness = await checkReadiness(
+    fake.showReviews(12, pullRequest(C3, rows))
+    const readiness = await fake.run(() => checkReadiness(
       { repo, number: 12, head: C3, base: 'main', branch: 'fix/example', host: 'github.test', slug: 'o/r', draft: false },
       { scope: 'light', only: ['review'], reviewCapAck: '상한 전이다' },
       { known: { reviewRollup: { ok: true, value: [], head: C3 } } },
-    )
+    ))
     assert.ok(readiness.reasons.length > 0)
     assert.equal(readiness.notes.some((note) => note.startsWith('REVIEW-CAP-ACK ')), false)
   })
@@ -481,19 +462,14 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
       comments: [comment(C1, 1), comment(C2, 2), comment(C3, 3), comment(C4, 4)],
       reviewThreads: [...fixedP1(C1, C2, C3), finding(C4, 'T4')],
     })
-    fake.setRules([
-      { args: ['pr', 'view'], stdout: JSON.stringify({ headRefOid: C5, url: 'https://github.test/o/r/pull/12' }) },
-      { args: ['api', 'graphql'], stdout: JSON.stringify({ data: { repository: { pullRequest: pullRequest(C5, rows) } } }) },
-      { args: ['api', 'POST', 'repos/o/r/issues/12/comments'], code: 0 },
-      { code: 1, stderr: 'unexpected call' },
-    ])
+    fake.showPr(12, { headRefOid: C5, url: 'https://github.test/o/r/pull/12' }).showReviews(12, pullRequest(C5, rows))
     const { out } = speak(t)
-    assert.equal(main(['12', '--repo', repo]), 1)
+    assert.equal(fake.run(() => main(['12', '--repo', repo])), 1)
     assert.deepEqual(out, [
       'REVIEW-CAP #12 4/4',
       '사람 판단 필요: 리뷰 4/4회차의 마지막 영수증에 새 지적이 있다',
     ])
-    assert.equal(fake.calls().filter(({ argv }) => argv.includes('POST')).length, 0)
+    assert.equal(fake.posts().length, 0)
   })
 
   test('상한 전인데 request_comment 가 없으면 요청할 수 있다는 줄만 낸다', (t) => {
@@ -501,13 +477,9 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     const fake = withFake(t, repo)
     writeReviewConfig(repo, { trusted_bots: [BOT_SETTING], max_rounds: 4 })
     const rows = data({ comments: [comment(C1, 1)] })
-    fake.setRules([
-      { args: ['pr', 'view'], stdout: JSON.stringify({ headRefOid: C2, url: 'https://github.test/o/r/pull/12' }) },
-      { args: ['api', 'graphql'], stdout: JSON.stringify({ data: { repository: { pullRequest: pullRequest(C2, rows) } } }) },
-      { code: 1, stderr: 'unexpected call' },
-    ])
+    fake.showPr(12, { headRefOid: C2, url: 'https://github.test/o/r/pull/12' }).showReviews(12, pullRequest(C2, rows))
     const { out } = speak(t)
-    assert.equal(main(['12', '--repo', repo]), 0)
+    assert.equal(fake.run(() => main(['12', '--repo', repo])), 0)
     assert.deepEqual(out, ['리뷰 1/4회차라 요청할 수 있지만 request_comment 가 없다'])
   })
 
@@ -517,30 +489,23 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     writeReviewConfig(repo, { max_rounds: 4 })
     const other = { __typename: 'Bot', login: 'other-reviewer' }
     const rows = data({ comments: [comment(C1, 1), comment(C1, 2, other, OTHER_MARKER)] })
-    fake.setRules([
-      { args: ['pr', 'view'], stdout: JSON.stringify({ headRefOid: C2, url: 'https://github.test/o/r/pull/12' }) },
-      { args: ['api', 'graphql'], stdout: JSON.stringify({ data: { repository: { pullRequest: pullRequest(C2, rows) } } }) },
-      { code: 1, stderr: 'unexpected call' },
-    ])
+    fake.showPr(12, { headRefOid: C2, url: 'https://github.test/o/r/pull/12' }).showReviews(12, pullRequest(C2, rows))
     const { err } = speak(t)
-    assert.equal(main(['12', '--repo', repo]), 2)
+    assert.equal(fake.run(() => main(['12', '--repo', repo])), 2)
     assert.equal(err[0], '믿는 리뷰 봇이 없다: queue.auto_review.trusted_bots 가 비어 있어 요청할 봇을 모른다')
     assert.equal(err[1], '이 PR 에 리뷰나 댓글을 남긴 봇: chatgpt-codex-connector[bot], other-reviewer[bot]')
     assert.match(err[2], /^코디네이터가 넣을 설정: orch config set queue\.auto_review '\{"trusted_bots":\[\{"login":"chatgpt-codex-connector\[bot\]"/)
     assert.match(err[3], /^other-reviewer\[bot\] 는 넣을 값을 모른다/)
-    assert.equal(fake.calls().filter(({ argv }) => argv.includes('POST')).length, 0)
+    assert.equal(fake.posts().length, 0)
   })
 
   test('믿는 리뷰 봇이 없고 리뷰 기록도 읽지 못하면 읽지 못했다는 줄을 내고 2 로 끝난다', (t) => {
     const repo = gitRepo(t)
     const fake = withFake(t, repo)
     writeReviewConfig(repo, { max_rounds: 4 })
-    fake.setRules([
-      { args: ['pr', 'view'], stdout: JSON.stringify({ headRefOid: C2, url: 'https://github.test/o/r/pull/12' }) },
-      { code: 1, stderr: 'unexpected call' },
-    ])
+    fake.showPr(12, { headRefOid: C2, url: 'https://github.test/o/r/pull/12' })
     const { err } = speak(t)
-    assert.equal(main(['12', '--repo', repo]), 2)
+    assert.equal(fake.run(() => main(['12', '--repo', repo])), 2)
     assert.match(err.join('\n'), /이 PR 에 리뷰한 봇을 읽지 못했다/)
   })
 
@@ -549,13 +514,9 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     const fake = withFake(t, repo)
     writeReviewConfig(repo, { trusted_bots: [{ ...BOT_SETTING, request_comment: '@codex review' }], max_rounds: 4 })
     const rows = data({ comments: [comment(C2, 1)] })
-    fake.setRules([
-      { args: ['pr', 'view'], stdout: JSON.stringify({ headRefOid: C2, url: 'https://github.test/o/r/pull/12' }) },
-      { args: ['api', 'graphql'], stdout: JSON.stringify({ data: { repository: { pullRequest: pullRequest(C2, rows) } } }) },
-      { code: 1, stderr: 'unexpected call' },
-    ])
+    fake.showPr(12, { headRefOid: C2, url: 'https://github.test/o/r/pull/12' }).showReviews(12, pullRequest(C2, rows))
     const { out } = speak(t)
-    assert.equal(main(['12', '--repo', repo]), 0)
+    assert.equal(fake.run(() => main(['12', '--repo', repo])), 0)
     assert.deepEqual(out, ['요청하지 않는다: 지금 HEAD bbbbbbbb 의 봇 영수증이 이미 있다'])
   })
 })

@@ -10,7 +10,8 @@ import { isAbsolute, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS } from '../scripts/core/auto-merge.ts'
 import { loadConfig } from '../scripts/lib/config.ts'
-import { apiTarget, ghJson } from '../scripts/lib/gh.ts'
+import { apiTarget } from '../scripts/lib/gh.ts'
+import { github } from '../scripts/lib/github/port.ts'
 import { loadBotReviewSnapshot, REVIEW_CAP_CONFIRM_PREFIX, reviewRounds } from '../scripts/lib/review-bot.ts'
 import type { ReviewTarget } from '../scripts/lib/review-bot.ts'
 import { activeWorkers } from '../scripts/lib/worker-terminal.ts'
@@ -345,11 +346,9 @@ async function blockReason(command: string, cwd: string): Promise<string | null>
     const timeoutMs = Math.min(LOOKUP_MS, left())
     if (timeoutMs < 200) continue
     try {
-      const viewed = ghJson<{ headRefOid?: unknown; url?: unknown; number?: unknown }>(
-        ['pr', 'view', ...(post.pr ? [post.pr] : []), '--json', 'headRefOid,url,number', ...(post.repo ? ['--repo', post.repo] : [])],
-        { cwd: post.cwd, cache: false, timeoutMs },
-      )
-      if (!viewed.ok) continue
+      const got = github().pulls.viewJson(post.pr || null, 'headRefOid,url,number', { ...(post.repo ? { repo: post.repo } : {}), cwd: post.cwd, cache: false, timeoutMs })
+      if (!got.ok) continue
+      const viewed = { data: got.value as { headRefOid?: unknown; url?: unknown; number?: unknown } }
       const head = typeof viewed.data.headRefOid === 'string' ? viewed.data.headRefOid : ''
       const url = typeof viewed.data.url === 'string' ? viewed.data.url : ''
       const located = apiTarget(url)
@@ -379,23 +378,27 @@ function isDirectRun(): boolean {
   }
 }
 
-function finish(reason: string | null): void {
+function finish(reason: string | null): Promise<void> {
   const decision = {
     hookEventName: 'PreToolUse',
     permissionDecision: 'deny',
     permissionDecisionReason: reason,
   }
   const text = reason === null ? '' : `${JSON.stringify({ hookSpecificOutput: decision })}\n`
-  process.stdout.write(text, () => process.exit(0))
+  return new Promise((resolve) => process.stdout.write(text, () => resolve()))
 }
 
-async function main(): Promise<void> {
+// 훅 입력을 읽어 막을 이유가 있으면 거절 JSON 을 낸다. 늘 0 이다. 테스트는 같은 프로세스 실행기(tests/fixtures/github-memory-main.ts)로 부른다
+export async function main(): Promise<number> {
+  let reason: string | null = null
   try {
     const invocation = hookInvocation()
-    finish(invocation ? await blockReason(invocation.command, invocation.cwd) : null)
+    reason = invocation ? await blockReason(invocation.command, invocation.cwd) : null
   } catch {
-    finish(null)
+    reason = null
   }
+  await finish(reason)
+  return 0
 }
 
-if (isDirectRun()) void main()
+if (isDirectRun()) void main().then(() => process.exit(0))

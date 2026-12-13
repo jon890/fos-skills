@@ -1,8 +1,9 @@
-// worker-report.ts 를 가짜 Orca 로 본다. 보고 종류와 메일 전달 확인을 다룬다.
+// worker-report.ts 를 가짜 Orca 와 GitHub 포트의 메모리 모델로 본다. 보고 종류와 메일 전달 확인을 다룬다.
+// 스크립트는 같은 프로세스 실행기(fixtures/github-memory-main.ts)로 돈다. PR 사실은 PR_FACTS(JSON), PR 조회 실패는 VIEW_FAILS 로 꾸민다.
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
@@ -15,11 +16,7 @@ const FAKE_ORCA = `#!/usr/bin/env bash
 for a in "$@"; do printf '[%s]' "$a" >> "$FAKE_LOG"; done; echo >> "$FAKE_LOG"
 echo "$FAKE_SEND_OUT"; printf '%s\\n' "\${FAKE_SEND_STDERR:-}" >&2; exit "\${FAKE_SEND_RC:-0}"
 `
-const FAKE_GH = `#!/usr/bin/env bash
-printf '%s\\n' "$*" >> "$FAKE_GH_LOG"
-if [ "\${FAKE_GH_RC:-0}" != 0 ]; then echo "\${FAKE_GH_ERR:-gh failed}" >&2; exit "$FAKE_GH_RC"; fi
-printf '%s\\n' "\${FAKE_GH_OUT:-}"
-`
+const RUNNER = fileURLToPath(new URL('./fixtures/github-memory-main.ts', import.meta.url))
 const SENT = '{"ok":true,"result":{"message":{"id":"msg_r"}}}'
 const PASSIVE = '{"ok":true,"result":{"recordedOnTask":"task_1","dispatchId":"ctx_1","next":"Recorded as passive progress note on task task_1; NOT delivered as mail and did not wake your coordinator."}}'
 
@@ -27,13 +24,19 @@ let tmp: string
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'worker-report-')))
   writeFileSync(join(tmp, 'orca'), FAKE_ORCA)
-  writeFileSync(join(tmp, 'gh'), FAKE_GH)
   chmodSync(join(tmp, 'orca'), 0o755)
-  chmodSync(join(tmp, 'gh'), 0o755)
 })
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
-function invoke(args: string[], out = SENT, rc = 0, cwd?: string, extra: NodeJS.ProcessEnv = {}) {
+// PR_FACTS 는 --ready 로 준 PR 의 사실(JSON), VIEW_FAILS 는 PR 조회를 실패로 끝낼 종료 코드다. 둘은 환경이 아니라 메모리 모델로 간다
+function invoke(args: string[], out = SENT, rc = 0, cwd?: string, given: NodeJS.ProcessEnv = {}) {
+  const { PR_FACTS: facts, VIEW_FAILS: fails, ...extra } = given
+  const pr = args.includes('--ready') ? args[args.indexOf('--ready') + 1] : undefined
+  const failure = { kind: 'exit', code: Number(fails), stderr: 'gh failed\n' }
+  writeFileSync(join(tmp, 'memory.json'), JSON.stringify({
+    state: { prs: facts && pr ? { [pr]: JSON.parse(facts) } : {} },
+    failures: fails ? { 'pulls.viewJson': [failure, failure, failure] } : {},
+  }))
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
@@ -42,8 +45,9 @@ function invoke(args: string[], out = SENT, rc = 0, cwd?: string, extra: NodeJS.
     FAKE_SEND_OUT: out,
     FAKE_SEND_RC: String(rc),
     ORCH_OUTPUT: 'short',
-    GH: join(tmp, 'gh'),
-    FAKE_GH_LOG: join(tmp, 'gh-log'),
+    GITHUB_MEMORY: join(tmp, 'memory.json'),
+    GITHUB_MEMORY_CALLS: join(tmp, 'gh-log'),
+    FAKE_GH_CALLS: join(tmp, 'gh-argv'),
     ORCH_GH_CACHE: '0',
     ORCH_DIR: tmp,
     ...extra,
@@ -52,11 +56,13 @@ function invoke(args: string[], out = SENT, rc = 0, cwd?: string, extra: NodeJS.
   delete env.GIT_WORK_TREE
   // 빠진 --from 을 이 값으로 채운다. 테스트를 띄운 터미널의 값이 섞이지 않게 extra 로 줄 때만 둔다
   if (!('ORCA_TERMINAL_HANDLE' in extra)) delete env.ORCA_TERMINAL_HANDLE
-  const result = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8', env, cwd })
+  const result = spawnSync(process.execPath, [RUNNER, SCRIPT, ...args], { encoding: 'utf8', env, cwd })
   let log = ''
   let ghLog = ''
   try { log = readFileSync(join(tmp, 'log'), 'utf8') } catch { /* 부르지 않았다 */ }
-  try { ghLog = readFileSync(join(tmp, 'gh-log'), 'utf8') } catch { /* gh 를 부르지 않았다 */ }
+  try { ghLog = readFileSync(join(tmp, 'gh-log'), 'utf8') } catch { /* 실행기가 끝까지 돌지 않았다 */ }
+  // 포트를 거치지 않은 gh 호출은 없어야 한다
+  assert.equal(existsSync(join(tmp, 'gh-argv')) ? readFileSync(join(tmp, 'gh-argv'), 'utf8') : '', '')
   return { ...result, log, ghLog }
 }
 
@@ -154,21 +160,21 @@ describe('worker-report', () => {
     assert.match(r.log, new RegExp(`\\[--body\\]\\[준비됨 #42, head ${SHA}\\]`))
     assert.match(r.log, /\[--task-id\]\[task_1\]\[--dispatch-id\]\[ctx_1\]/)
     // --head 를 주면 head 는 묻지 않고 계획 폴더 검사에 쓸 기준 브랜치만 읽는다
-    assert.equal(r.ghLog, 'pr view 42 --json baseRefName\n')
+    assert.equal(r.ghLog, 'pulls.viewJson 42 baseRefName {"cache":false}\n')
   })
 
   test('--head 가 없으면 PR head 가 로컬 HEAD 와 같을 때 그 SHA 로 보낸다', () => {
     const repo = commitRepo()
-    const r = report(['--ready', '42'], SENT, 0, repo.dir, { FAKE_GH_OUT: JSON.stringify({ headRefOid: repo.sha.toUpperCase() }) })
+    const r = report(['--ready', '42'], SENT, 0, repo.dir, { PR_FACTS: JSON.stringify({ headRefOid: repo.sha.toUpperCase() }) })
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.ghLog, /pr view 42 --json headRefOid,headRefName/)
+    assert.match(r.ghLog, /^pulls\.viewJson 42 headRefOid,headRefName,baseRefName /m)
     assert.match(r.log, new RegExp(`\\[--body\\]\\[준비됨 #42, head ${repo.sha}\\]`))
   })
 
   test('PR head 와 로컬 HEAD 가 다르고 PR 브랜치 이름도 없으면 보내지 않고 두 SHA 와 --head 안내와 함께 2 다', () => {
     const repo = commitRepo()
     const remote = 'a'.repeat(40)
-    const r = report(['--ready', '42'], SENT, 0, repo.dir, { FAKE_GH_OUT: JSON.stringify({ headRefOid: remote }) })
+    const r = report(['--ready', '42'], SENT, 0, repo.dir, { PR_FACTS: JSON.stringify({ headRefOid: remote }) })
     assert.equal(r.status, 2, r.stderr)
     assert.equal(r.log, '')
     assert.match(r.stderr, new RegExp(`PR #42 의 head ${remote} 와 로컬 HEAD ${repo.sha} 가 다르고 PR 의 브랜치 이름을 읽지 못했다`))
@@ -181,7 +187,7 @@ describe('worker-report', () => {
     const other = join(tmp, 'feature-tree')
     worktreeAdd(repo.dir, other, 'feat/x')
     const head = commitIn(other)
-    const r = report(['--ready', '42'], SENT, 0, repo.dir, { FAKE_GH_OUT: JSON.stringify({ headRefOid: head, headRefName: 'feat/x' }) })
+    const r = report(['--ready', '42'], SENT, 0, repo.dir, { PR_FACTS: JSON.stringify({ headRefOid: head, headRefName: 'feat/x' }) })
     assert.equal(r.status, 0, r.stderr)
     assert.match(r.log, new RegExp(`\\[--body\\]\\[준비됨 #42, head ${head}\\]`))
   })
@@ -191,7 +197,7 @@ describe('worker-report', () => {
     const other = join(tmp, 'feature-tree')
     worktreeAdd(repo.dir, other, 'feat/x')
     const remote = 'a'.repeat(40)
-    const r = report(['--ready', '42'], SENT, 0, repo.dir, { FAKE_GH_OUT: JSON.stringify({ headRefOid: remote, headRefName: 'feat/x' }) })
+    const r = report(['--ready', '42'], SENT, 0, repo.dir, { PR_FACTS: JSON.stringify({ headRefOid: remote, headRefName: 'feat/x' }) })
     assert.equal(r.status, 2, r.stderr)
     assert.equal(r.log, '')
     assert.match(r.stderr, new RegExp(`feat/x 워크트리\\(.*feature-tree\\)의 HEAD ${repo.sha} 가 다르다`))
@@ -201,7 +207,7 @@ describe('worker-report', () => {
   test('PR 브랜치를 체크아웃한 워크트리가 없으면 보내지 않고 --head 로 직접 넘기는 길을 안내한다', () => {
     const repo = commitRepo()
     const remote = 'a'.repeat(40)
-    const r = report(['--ready', '42'], SENT, 0, repo.dir, { FAKE_GH_OUT: JSON.stringify({ headRefOid: remote, headRefName: 'feat/elsewhere' }) })
+    const r = report(['--ready', '42'], SENT, 0, repo.dir, { PR_FACTS: JSON.stringify({ headRefOid: remote, headRefName: 'feat/elsewhere' }) })
     assert.equal(r.status, 2, r.stderr)
     assert.equal(r.log, '')
     assert.match(r.stderr, /feat\/elsewhere 를 체크아웃한 워크트리가 없다/)
@@ -210,14 +216,14 @@ describe('worker-report', () => {
 
   test('PR head 조회가 실패하면 로컬 HEAD 로 보내고 경고 한 줄을 낸다', () => {
     const repo = commitRepo()
-    const failed = report(['--ready', '42'], SENT, 0, repo.dir, { FAKE_GH_RC: '1' })
+    const failed = report(['--ready', '42'], SENT, 0, repo.dir, { VIEW_FAILS: '1' })
     assert.equal(failed.status, 0, failed.stderr)
     assert.match(failed.stderr, /worker-report: PR head 를 읽지 못해 로컬 HEAD 를 쓴다/)
     assert.match(failed.stderr, /기준 브랜치를 읽지 못해 계획 폴더를 확인하지 않고 보낸다/)
     assert.equal(failed.stderr.trim().split('\n').length, 2)
     assert.match(failed.log, new RegExp(`\\[--body\\]\\[준비됨 #42, head ${repo.sha}\\]`))
 
-    const bad = report(['--ready', '7'], SENT, 0, repo.dir, { FAKE_GH_OUT: '{"headRefOid":"abc"}' })
+    const bad = report(['--ready', '7'], SENT, 0, repo.dir, { PR_FACTS: '{"headRefOid":"abc"}' })
     assert.equal(bad.status, 0, bad.stderr)
     assert.match(bad.stderr, /PR head 를 읽지 못해 로컬 HEAD 를 쓴다/)
     assert.match(bad.log, new RegExp(`준비됨 #7, head ${repo.sha}`))
@@ -235,7 +241,7 @@ describe('worker-report', () => {
 
   test('준비됨 보고는 기준 브랜치에 없는 계획 폴더가 남았으면 보내지 않고 지울 경로를 알린다', () => {
     const { dir, sha } = planRepo(true)
-    const r = report(['--ready', '42'], SENT, 0, dir, { FAKE_GH_OUT: JSON.stringify({ headRefOid: sha, headRefName: 'feat/x', baseRefName: 'main' }) })
+    const r = report(['--ready', '42'], SENT, 0, dir, { PR_FACTS: JSON.stringify({ headRefOid: sha, headRefName: 'feat/x', baseRefName: 'main' }) })
     assert.equal(r.status, 2, r.stderr)
     assert.equal(r.log, '')
     assert.match(r.stderr, /PR #42 에 기준 브랜치\(main\)에 없는 계획 폴더가 남아 준비됨을 보내지 않는다/)
@@ -245,7 +251,7 @@ describe('worker-report', () => {
 
   test('준비됨 보고는 계획 폴더를 지운 뒤면 그대로 보낸다', () => {
     const { dir, sha } = planRepo(false)
-    const r = report(['--ready', '42', '--head', sha], SENT, 0, dir, { FAKE_GH_OUT: JSON.stringify({ baseRefName: 'main' }) })
+    const r = report(['--ready', '42', '--head', sha], SENT, 0, dir, { PR_FACTS: JSON.stringify({ baseRefName: 'main' }) })
     assert.equal(r.status, 0, r.stderr)
     assert.match(r.log, new RegExp(`\\[--body\\]\\[준비됨 #42, head ${sha}\\]`))
     assert.doesNotMatch(r.stderr, /계획 폴더/)
@@ -257,7 +263,7 @@ describe('worker-report', () => {
     const clean = join(tmp, 'clean')
     gitIn(dir, ['worktree', 'add', '-q', '-b', 'feat/clean', clean, 'main'])
     const cleanSha = commitIn(clean)
-    const gh = { FAKE_GH_OUT: JSON.stringify({ baseRefName: 'main' }) }
+    const gh = { PR_FACTS: JSON.stringify({ baseRefName: 'main' }) }
     // 지금 폴더에는 계획 폴더가 있어도, 보고할 커밋이 깨끗하면 보낸다
     const pass = report(['--ready', '42', '--head', cleanSha], SENT, 0, dir, gh)
     assert.equal(pass.status, 0, pass.stderr)
@@ -275,7 +281,7 @@ describe('worker-report', () => {
 
   test('준비됨 보고는 계획 폴더 검사가 돌지 못하면 경고하고 보낸다', () => {
     const repo = commitRepo()
-    const r = report(['--ready', '42', '--head', repo.sha], SENT, 0, repo.dir, { FAKE_GH_OUT: JSON.stringify({ baseRefName: 'main' }) })
+    const r = report(['--ready', '42', '--head', repo.sha], SENT, 0, repo.dir, { PR_FACTS: JSON.stringify({ baseRefName: 'main' }) })
     assert.equal(r.status, 0, r.stderr)
     assert.match(r.stderr, /계획 폴더를 확인하지 못하고 보낸다\(plan_folders: origin\/main 를 받지 못했다\)/)
     assert.match(r.log, /준비됨 #42/)

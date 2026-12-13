@@ -4,8 +4,8 @@
 //     로그: 배포를 새로 확인한 PR 은 `FOLLOWUP-DEPLOYED #a #b`, 알린 PR 은 `FOLLOWUP-READY #a #b`, 보내지 못하면 `NOTICE-FAIL FOLLOWUP-READY <이유>`.
 //     읽기·쓰기나 보내기에 실패하면 errors 의 followups 에 이유를 둔다. 다음 틱이 다시 한다
 
-import { loadConfig, section } from '../../lib/config.ts'
-import { FINISH_KEYS } from '../../lib/finish-options.ts'
+import { loadConfig } from '../../lib/config.ts'
+import { rawSection } from '../../core/config-zone.ts'
 import { followupTick } from '../../lib/followups.ts'
 import type { DeploySettings } from '../../lib/followups.ts'
 import { notifyRun } from '../../lib/run-notice.ts'
@@ -13,7 +13,7 @@ import type { StepContext, StepResult, StepState } from './context.ts'
 import { log, oneLine } from './shared.ts'
 
 function deploySettings(repo: string): DeploySettings | null {
-  const finish = section<{ deploy_workflow?: unknown; deploy_branch?: unknown }>(loadConfig(repo), 'finish', FINISH_KEYS)
+  const finish = rawSection(loadConfig(repo), 'finish')
   const workflow = typeof finish.deploy_workflow === 'string' ? finish.deploy_workflow : ''
   const branch = typeof finish.deploy_branch === 'string' ? finish.deploy_branch : ''
   return workflow && branch ? { workflow, branch } : null

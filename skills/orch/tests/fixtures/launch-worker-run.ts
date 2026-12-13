@@ -7,6 +7,9 @@ import { fileURLToPath } from 'node:url'
 import { main, reportError } from '../../scripts/worker/launch-worker.ts'
 import { runAsync, withRunAsync } from '../../scripts/lib/proc.ts'
 import { createStatefulAsyncRun, createStatefulRun } from './stateful-run.ts'
+import { withGitHub } from '../../scripts/lib/github/port.ts'
+import { memoryOf } from './github-memory-main.ts'
+import type { MemorySpec } from './github-memory-main.ts'
 import { resetEntry } from './entry-reset.ts'
 
 const fakeOrca = { resolveCommand: (argv: string[], env: NodeJS.ProcessEnv) => argv[0] === env.ORCA ? argv[0] : undefined }
@@ -20,13 +23,20 @@ export const asyncRun: typeof runAsync = async (argv, opts = {}) => {
   return runAsync(argv, opts)
 }
 
+// GITHUB_MEMORY 가 있으면 GitHub 포트를 그 파일로 만든 메모리 모델로 바꾼다(github-memory-main.ts 의 MemorySpec). 리뷰 PR 조회 사례가 쓴다
+function withMemory<T>(action: () => Promise<T>): Promise<T> {
+  const file = process.env.GITHUB_MEMORY
+  if (!file) return action()
+  return withGitHub(memoryOf(JSON.parse(fs.readFileSync(file, 'utf8')) as MemorySpec), action)
+}
+
 // script-server.ts 가 같은 프로세스에서 부르는 진입점이다
 export async function serve(argv: string[]): Promise<number> {
   resetEntry()
   // 실제 진입점처럼 main 이 던진 오류는 reportError 가 출력과 종료 코드로 바꾼다
   try {
     // lib 이 runAsync 를 직접 부르는 Orca 조회(ownership.ts 등)도 가짜 orca 를 같은 프로세스에서 평가한다
-    return await withRunAsync(asyncRun, () => main(argv, statefulRun, asyncRun))
+    return await withMemory(() => withRunAsync(asyncRun, () => main(argv, statefulRun, asyncRun)))
   } catch (error) {
     process.exitCode = undefined
     reportError(error)
@@ -35,7 +45,7 @@ export async function serve(argv: string[]): Promise<number> {
 }
 
 if (import.meta.main || (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
-  withRunAsync(asyncRun, () => main(process.argv.slice(2), statefulRun, asyncRun)).then(
+  withMemory(() => withRunAsync(asyncRun, () => main(process.argv.slice(2), statefulRun, asyncRun))).then(
     (code) => { process.exitCode = code },
     reportError,
   )

@@ -9,7 +9,7 @@ import { gh, parseNames, RULES_JQ, rulesPlanLimited, throwOnGhRateLimit } from '
 import type { GhOptions, GhResult } from './gh-call.ts'
 import { commentRows } from '../private-words.ts'
 import { NO_LIMIT_MS, runAsync } from '../proc.ts'
-import type { CheckSnapshot, GhFailure, GitHub, Got, PrFacts, PrFilesShape, PrTextKind, Read, RepoInfoShape, RepoRef } from './types.ts'
+import type { CallRead, CheckSnapshot, GhFailure, GitHub, Got, PrFacts, PrFilesShape, PrListQuery, PrTextKind, PrViewRead, Read, RepoInfoShape, RepoRef } from './types.ts'
 import { readReviewPages } from './review-pages.ts'
 import type { ReviewPageRequest } from './review-pages.ts'
 
@@ -80,6 +80,17 @@ const BOOLEAN_FIELDS = new Set(['isCrossRepository', 'isDraft'])
 
 const api = (ref: RepoRef, ...rest: string[]) => ['api', '--hostname', ref.host, ...rest]
 const readOpts = (read: Read = {}): GhOptions => ({ ...read })
+// 준 칸만 호출부가 적은 차례 그대로 옮긴다. shape 와 repo 는 gh 인자라 옵션이 아니다
+const CALL_KEYS = new Set(['cwd', 'cache', 'timeoutMs', 'killSignal', 'repoFromCwd', 'prHistory'])
+const callOpts = (read: CallRead = {}): GhOptions =>
+  Object.fromEntries(Object.entries(read).filter(([key, value]) => CALL_KEYS.has(key) && value !== undefined)) as GhOptions
+
+function listArgs(q: PrListQuery): string[] {
+  const head = q.head === undefined ? [] : ['--head', q.head]
+  const limit = q.limit === undefined ? [] : ['--limit', String(q.limit)]
+  if (q.order === 'head-first') return ['pr', 'list', ...head, '--state', q.state, '--json', q.fields, ...limit]
+  return ['pr', 'list', '--state', q.state, ...head, ...(q.base === undefined ? [] : ['--base', q.base]), ...limit, '--json', q.fields]
+}
 
 // 메서드마다 옛 호출부의 인자와 옵션
 export const ghArgv = {
@@ -112,6 +123,18 @@ export const ghArgv = {
     }
     return { args, opts: { cwd: read.cwd, cache: false, ...(read.timeoutMs === undefined ? {} : { timeoutMs: read.timeoutMs }) } }
   },
+  behindBy: (ref: RepoRef, base: string, head: string): Invocation =>
+    ({ args: api(ref, `repos/${ref.slug}/compare/${base}...${head}`, '--jq', '.behind_by'), opts: { cache: false } }),
+  viewJson: (n: number | string | null, fields: string, read: PrViewRead = {}): Invocation => ({
+    args: ['pr', 'view', ...(n === null ? [] : [String(n)]), '--json', fields, ...(read.shape === undefined ? [] : ['--jq', read.shape]), ...(read.repo === undefined ? [] : ['--repo', read.repo])],
+    opts: callOpts(read),
+  }),
+  list: (q: PrListQuery, read: CallRead = {}): Invocation => ({ args: listArgs(q), opts: callOpts(read) }),
+  merge: (n: number | string, how: { method: string; matchHead: string }): Invocation =>
+    ({ args: ['pr', 'merge', String(n), `--${how.method}`, '--match-head-commit', how.matchHead], opts: { timeoutMs: NO_LIMIT_MS } }),
+  editBase: (n: number | string, base: string): Invocation => ({ args: ['pr', 'edit', String(n), '--base', base], opts: { timeoutMs: NO_LIMIT_MS } }),
+  comment: (ref: RepoRef, n: number | string, body: string, read: { cwd: string }): Invocation =>
+    ({ args: api(ref, '-X', 'POST', `repos/${ref.slug}/issues/${n}/comments`, '-f', `body=${body}`), opts: { cwd: read.cwd, cache: false } }),
   updateBranch: (ref: { slug: string; host?: string }, n: number, expectedHead?: string): Invocation => {
     const args = ['api', ...(ref.host ? ['--hostname', ref.host] : []), '-X', 'PUT', `repos/${ref.slug}/pulls/${n}/update-branch`]
     if (expectedHead) args.push('-f', `expected_head_sha=${expectedHead}`)
@@ -219,6 +242,9 @@ export const ghPort: GitHub = {
     info(ref, shape, readOpt) {
       return got(read(ghArgv.info(ref, shape, readOpt), json))
     },
+    behindBy(ref, base, head) {
+      return got(read(ghArgv.behindBy(ref, base, head), raw))
+    },
   },
   pulls: {
     view(n, fields, opts = {}) {
@@ -258,6 +284,23 @@ export const ghPort: GitHub = {
     },
     updateBranch(ref, n, expectedHead) {
       return got(read(ghArgv.updateBranch(ref, n, expectedHead), raw))
+    },
+    viewJson(n, fields, readOpt = {}) {
+      const shape = readOpt.shape
+      return got(read(ghArgv.viewJson(n, fields, readOpt), (stdout) => shape === undefined ? JSON.parse(stdout) as PrFacts : parseShape(shape, stdout)))
+    },
+    list(query, readOpt) {
+      return got(read(ghArgv.list(query, readOpt), json))
+    },
+    merge(n, how) {
+      const done = read(ghArgv.merge(n, how), raw)
+      return done.ok ? { ok: true, value: { stdout: done.result.stdout, stderr: done.result.stderr } } : { ok: false, failure: done.failure }
+    },
+    editBase(n, base) {
+      return got(read(ghArgv.editBase(n, base), raw))
+    },
+    comment(ref, n, body, readOpt) {
+      return got(read(ghArgv.comment(ref, n, body, readOpt), raw))
     },
   },
   checks: {
