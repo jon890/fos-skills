@@ -363,6 +363,14 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     assert.match(result.stderr, /리뷰 영수증 검사가 꺼져 있다.*trusted_bots.*review_checks/)
   })
 
+  test('리뷰 설정이 없으면 이 PR 에 리뷰한 봇과 코디네이터가 넣을 설정 명령을 함께 알린다', async (t) => {
+    const c = setup(t)
+    const result = await gate(c, { '1': pr({ bot_review: { comments: [receipt(HEAD)] } }) }, 0)
+    assert.equal(result.code, 0, both(result))
+    assert.match(result.stderr, /^이 PR 에 리뷰나 댓글을 남긴 봇: chatgpt-codex-connector\[bot\]$/m)
+    assert.match(result.stderr, /^코디네이터가 넣을 설정: orch config set queue\.auto_review '\{"trusted_bots":\[\{"login":"chatgpt-codex-connector\[bot\]",.*"request_comment":"@codex review"\}\]\}' --json$/m)
+  })
+
   // 사용자 결정 2026-11-24: 리뷰 댓글 문구로 판정하지 않는다. 봇 영수증이나 리뷰 체크만 본다
   test('리뷰 댓글의 문구만으로는 통과하지 않는다. 옛 문구 판정 키만 있으면 리뷰 설정이 없는 것과 같다', async (t) => {
     const c = setup(t)
@@ -960,7 +968,7 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
         assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), / -X POST /)
       })
 
-      test('앞 리뷰의 눈 표시가 남아 있어도 고친 HEAD 에 대기 전에 한 번만 재리뷰를 요청한다', async (t) => {
+      test('앞 리뷰의 눈 표시가 남아 있어도 고친 HEAD 에 대기 전에 한 번만 재리뷰를 요청하고, 다시 요청하지 않은 까닭을 한 번 알린다', async (t) => {
         const c = setup(t)
         trusted(c, true)
         c.env.ORCH_OUTPUT = 'short'
@@ -975,6 +983,9 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
         const second = await rereviewGate(c, saved, 0, flags)
         assert.equal(second.code, 3, both(second))
         assert.doesNotMatch(second.stdout, /BOT-REVIEW-REQUEST/)
+        // 다시 요청하지 않은 까닭을 한 줄 낸다
+        assert.match(second.stdout, /^REVIEW-REQUEST-SKIP #1 지금 HEAD aaaaaaaa 에 이미 요청했다$/m)
+        assert.equal(second.stdout.match(/REVIEW-REQUEST-SKIP/g)?.length, 1)
         assert.equal(readFileSync(c.env.FAKE_LOG!, 'utf8').split('\n').filter((line) => line.includes(' -X POST ')).length, 1)
       })
 

@@ -1,0 +1,3 @@
+- worker 가 자기 PR 의 리뷰 스레드에 회신하고 해결하는 `orch pr reply` 를 더하고, 워크트리 권한 설정이 이 명령을 허용한다.
+- `orch queue review-request` 와 `orch queue gate` 가 리뷰 요청을 건너뛴 까닭을 한 줄로 낸다.
+- 믿는 리뷰 봇 설정이 없으면 이 PR 에 리뷰한 봇과 코디네이터가 넣을 `orch config set` 명령을 알린다.

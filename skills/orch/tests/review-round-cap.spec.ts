@@ -511,13 +511,51 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     assert.deepEqual(out, ['리뷰 1/4회차라 요청할 수 있지만 request_comment 가 없다'])
   })
 
-  test('믿는 리뷰 봇이 없으면 조회하지 않고 사용법 오류다', (t) => {
+  test('믿는 리뷰 봇이 없으면 요청하지 않고, 이 PR 에 리뷰한 봇과 코디네이터가 넣을 설정 명령을 알리며 2 로 끝난다', (t) => {
     const repo = gitRepo(t)
     const fake = withFake(t, repo)
     writeReviewConfig(repo, { max_rounds: 4 })
+    const other = { __typename: 'Bot', login: 'other-reviewer' }
+    const rows = data({ comments: [comment(C1, 1), comment(C1, 2, other, OTHER_MARKER)] })
+    fake.setRules([
+      { args: ['pr', 'view'], stdout: JSON.stringify({ headRefOid: C2, url: 'https://github.test/o/r/pull/12' }) },
+      { args: ['api', 'graphql'], stdout: JSON.stringify({ data: { repository: { pullRequest: pullRequest(C2, rows) } } }) },
+      { code: 1, stderr: 'unexpected call' },
+    ])
     const { err } = speak(t)
     assert.equal(main(['12', '--repo', repo]), 2)
-    assert.match(err.join('\n'), /믿는 리뷰 봇이 없다/)
-    assert.deepEqual(fake.calls(), [])
+    assert.equal(err[0], '믿는 리뷰 봇이 없다: queue.auto_review.trusted_bots 가 비어 있어 요청할 봇을 모른다')
+    assert.equal(err[1], '이 PR 에 리뷰나 댓글을 남긴 봇: chatgpt-codex-connector[bot], other-reviewer[bot]')
+    assert.match(err[2], /^코디네이터가 넣을 설정: orch config set queue\.auto_review '\{"trusted_bots":\[\{"login":"chatgpt-codex-connector\[bot\]"/)
+    assert.match(err[3], /^other-reviewer\[bot\] 는 넣을 값을 모른다/)
+    assert.equal(fake.calls().filter(({ argv }) => argv.includes('POST')).length, 0)
+  })
+
+  test('믿는 리뷰 봇이 없고 리뷰 기록도 읽지 못하면 읽지 못했다는 줄을 내고 2 로 끝난다', (t) => {
+    const repo = gitRepo(t)
+    const fake = withFake(t, repo)
+    writeReviewConfig(repo, { max_rounds: 4 })
+    fake.setRules([
+      { args: ['pr', 'view'], stdout: JSON.stringify({ headRefOid: C2, url: 'https://github.test/o/r/pull/12' }) },
+      { code: 1, stderr: 'unexpected call' },
+    ])
+    const { err } = speak(t)
+    assert.equal(main(['12', '--repo', repo]), 2)
+    assert.match(err.join('\n'), /이 PR 에 리뷰한 봇을 읽지 못했다/)
+  })
+
+  test('요청하지 않으면 까닭을 한 줄로 낸다: 지금 HEAD 의 영수증이 이미 있다', (t) => {
+    const repo = gitRepo(t)
+    const fake = withFake(t, repo)
+    writeReviewConfig(repo, { trusted_bots: [{ ...BOT_SETTING, request_comment: '@codex review' }], max_rounds: 4 })
+    const rows = data({ comments: [comment(C2, 1)] })
+    fake.setRules([
+      { args: ['pr', 'view'], stdout: JSON.stringify({ headRefOid: C2, url: 'https://github.test/o/r/pull/12' }) },
+      { args: ['api', 'graphql'], stdout: JSON.stringify({ data: { repository: { pullRequest: pullRequest(C2, rows) } } }) },
+      { code: 1, stderr: 'unexpected call' },
+    ])
+    const { out } = speak(t)
+    assert.equal(main(['12', '--repo', repo]), 0)
+    assert.deepEqual(out, ['요청하지 않는다: 지금 HEAD bbbbbbbb 의 봇 영수증이 이미 있다'])
   })
 })
