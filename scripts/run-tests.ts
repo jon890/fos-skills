@@ -248,6 +248,16 @@ function childEnv(extra: Record<string, string> = {}) {
   return env;
 }
 
+// node --test 에 넘기는 환경. 실행한 터미널의 Orca 창 신원(셸 핸들과 pane)을 뺀다.
+// 이 둘이 있으면 orch 의 run-current 조회가 매번 `orca terminal list` 로 핸들을 먼저 확인해, 테스트의 가짜 orca 를 한 번씩 더 띄운다.
+// Orca 터미널에서 돈 실행(상주 루프)과 CI 의 테스트 환경도 같아진다. 이 값이 필요한 테스트는 스스로 넣는다.
+export const TERMINAL_IDENTITY_ENV = ["ORCA_TERMINAL_HANDLE", "ORCA_PANE_KEY"];
+export function testEnv(base: Record<string, string | undefined>): Record<string, string | undefined> {
+  const env = { ...base };
+  for (const key of TERMINAL_IDENTITY_ENV) delete env[key];
+  return env;
+}
+
 function cacheHome() {
   return process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
 }
@@ -348,12 +358,12 @@ async function nodePhase(r: Runner, files: string[], concurrency: number, testHo
     "--test-reporter-destination=stderr",
     ...files,
   ];
-  const env = childEnv({
+  const env = testEnv(childEnv({
     HOME: testHome,
     USERPROFILE: testHome,
     RUN_TESTS_FILES: JSON.stringify(files),
     ...(process.env.NODE_COMPILE_CACHE ? {} : { NODE_COMPILE_CACHE: join(cacheHome(), "fos-skills", "node-compile-cache") }),
-  });
+  }));
   const child = spawn(process.execPath, args, { cwd: r.cwd, detached: true, stdio: ["ignore", "pipe", fd], env });
   r.running.add(child);
   const reported = new Set<string>();
