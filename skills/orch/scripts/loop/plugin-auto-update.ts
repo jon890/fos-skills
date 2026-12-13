@@ -12,6 +12,7 @@
 //     정리할 때만 동적 import 한다. 그 폴더가 없는 번들(일부만 복사한 테스트 번들 등)에서도 루프와 갱신은 그대로 돌고 정리만 실패로 남는다.
 //     갱신 전에 뜬 Claude 세션이 읽고 있을 수 있는 버전은 남긴다. 버전마다 설치 기록에서 처음 빠진 것을 본 시각을 상태 폴더의
 //     plugin-cache-retired.json 에 남기고, 그 시각이 가장 오래된 세션의 시작보다 앞선 버전만 지운다.
+//     갱신 직전 설치 기록이 가리키던 폴더는 넘겨서 옛 시각을 버린다. 빠졌다가 다시 설치된 버전도 이번 갱신으로 빠진 것으로 다시 센다.
 //     결과는 report.prune 에 남겨 updateSummary 가 갱신 결과 줄 옆에 한 줄로 보인다. 판정이나 삭제가 실패해도 results 는 바꾸지 않는다.
 import { randomUUID } from 'node:crypto'
 import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs'
@@ -35,21 +36,21 @@ export type UpdateResult = { configDir: string; scope: string; projectPath?: str
 export type PruneReport = PruneSummary | { error: string }
 export type UpdateReport = { version: string; checkedAt: number; results: UpdateResult[]; failureNotified?: string; notifyFailure?: boolean; prune?: PruneReport }
 type Exec = (argv: string[], options?: RunOptions) => Promise<RunResult>
-// 갱신한 설정 폴더들의 plugins 폴더를 받아 옛 버전 폴더를 지운다. retiredFile 은 버전이 설치 기록에서 빠진 시각을 남기는 파일이다.
-// 쓰는 버전을 확인하지 못하면 던진다
-export type Prune = (pluginsDirs: string[], retiredFile: string) => PruneSummary | Promise<PruneSummary>
+// 갱신한 설정 폴더들의 plugins 폴더를 받아 옛 버전 폴더를 지운다. retiredFile 은 버전이 설치 기록에서 빠진 시각을 남기는 파일이고,
+// installedBefore 는 갱신 직전 설치 기록이 가리키던 폴더다. 쓰는 버전을 확인하지 못하면 던진다
+export type Prune = (pluginsDirs: string[], retiredFile: string, installedBefore: string[]) => PruneSummary | Promise<PruneSummary>
 type Options = { home?: string; profiles?: string; stateDir?: string; repository?: string; now?: number; exec?: Exec; prune?: Prune }
 
 const [PLUGIN_NAME] = PLUGIN.split('@')
-const defaultPrune: Prune = async (dirs, retiredFile) => {
+const defaultPrune: Prune = async (dirs, retiredFile, installedBefore) => {
   const { pruneOldVersions } = await import('../../../machine-cleanup/scripts/delete_plugin_cache.ts')
-  return pruneOldVersions(dirs, { marketplace: MARKETPLACE, plugin: PLUGIN_NAME, retiredFile })
+  return pruneOldVersions(dirs, { marketplace: MARKETPLACE, plugin: PLUGIN_NAME, retiredFile, installedBefore })
 }
 
 // 머리 주석의 「정리」. 실패는 이유만 남긴다
-export async function pruneAfterUpdate(configDirs: string[], stateDir: string, prune: Prune = defaultPrune): Promise<PruneReport | undefined> {
+export async function pruneAfterUpdate(configDirs: string[], stateDir: string, installedBefore: string[], prune: Prune = defaultPrune): Promise<PruneReport | undefined> {
   if (configDirs.length === 0) return undefined
-  try { return await prune(configDirs.map(dir => join(dir, 'plugins')), join(stateDir, 'plugin-cache-retired.json')) }
+  try { return await prune(configDirs.map(dir => join(dir, 'plugins')), join(stateDir, 'plugin-cache-retired.json'), installedBefore) }
   catch (e) { return { error: (e instanceof Error ? e.message : String(e)).split('\n')[0] } }
 }
 
@@ -231,6 +232,7 @@ export async function updatePlugins(options: Options = {}): Promise<UpdateReport
     // 마켓플레이스 사본이 낡으면 update 가 낡은 버전을 최신으로 본다. 프로필마다 update 전에 한 번 갱신한다.
     const marketplace = new Map<string, string | undefined>()
     const updated = new Set<string>()
+    const installedBefore = targets.map(({ entry }) => String(entry.installPath))
     for (const { configDir, entry } of targets) {
       const projectPath = typeof entry.projectPath === 'string' ? entry.projectPath : undefined
       const oldVersion = installedVersion(entry)
@@ -272,7 +274,7 @@ export async function updatePlugins(options: Options = {}): Promise<UpdateReport
       }
     }
     const notifyFailure = results.some(row => row.result === 'failed') && previous?.failureNotified !== version
-    const prune = stopping() ? undefined : await pruneAfterUpdate([...updated], stateDir, options.prune)
+    const prune = stopping() ? undefined : await pruneAfterUpdate([...updated], stateDir, installedBefore, options.prune)
     const report: UpdateReport = { version, checkedAt: now, results,
       failureNotified: notifyFailure ? version : previous?.failureNotified,
       ...(notifyFailure ? { notifyFailure: true } : {}),

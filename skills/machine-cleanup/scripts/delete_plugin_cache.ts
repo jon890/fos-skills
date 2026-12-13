@@ -98,6 +98,8 @@ export type PruneOptions = {
   sessions?: () => number[]
   // 버전마다 설치 기록에서 처음 빠진 것을 본 시각을 남기는 파일. 없으면 이번 실행 안에서만 기억한다(빠진 버전은 모두 지금 빠진 것으로 본다)
   retiredFile?: string
+  // 갱신 직전 설치 기록이 가리키던 폴더. 남은 옛 시각을 버리고, 지금 기록에 없으면 지금 빠진 것으로 다시 센다
+  installedBefore?: string[]
   read?: (path: string) => string
   remove?: Remover
   now?: number
@@ -117,6 +119,11 @@ function readRetired(file: string | undefined): RetiredSeen {
   try { value = JSON.parse(readFileSync(file, 'utf8')) } catch { return {} }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
   return Object.fromEntries(Object.entries(value).filter(([, at]) => typeof at === 'number' && Number.isFinite(at)))
+}
+
+function forget(retired: RetiredSeen, paths: string[]): RetiredSeen {
+  const drop = new Set(paths.filter((p) => existsSync(p)).map((p) => pyResolve(p)))
+  return Object.fromEntries(Object.entries(retired).filter(([p]) => !drop.has(p)))
 }
 
 function writeRetired(file: string, retired: RetiredSeen): void {
@@ -140,7 +147,7 @@ export function pruneOldVersions(roots: string[], options: PruneOptions): PruneS
   const versions = targets.flatMap(scanCache).filter((e) => e.marketplace === options.marketplace && e.plugin === options.plugin && e.kind === 'version')
   const known = versions.map(toItem).filter((i) => i !== null)
   const recorded = protectedPaths(cacheDirs, installed)
-  const retired = updateRetired(readRetired(options.retiredFile), versions.map((e) => pyResolve(e.path)), recorded, now, existsSync)
+  const retired = updateRetired(forget(readRetired(options.retiredFile), options.installedBefore ?? []), versions.map((e) => pyResolve(e.path)), recorded, now, existsSync)
   // 지우기 전에 남긴다. 남기지 못하면 다음 실행이 빠진 시각을 잃으므로 아무것도 지우지 않는다
   if (options.retiredFile) writeRetired(options.retiredFile, retired)
   const items = versions
