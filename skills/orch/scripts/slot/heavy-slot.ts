@@ -57,7 +57,7 @@
 //     HEAVY_SLOT_HELD   자리를 쥔 heavy-slot 이 명령에 물려준다. 있으면 대기열을 건너뛰고 바로 명령을 실행한다(중첩 호출).
 //                       수동으로 설정하지 않는다
 //
-// 분류: 현재 디렉터리 저장소의 .orch/config.json 의 heavy 절(lib/config.ts 의 HEAVY_KEYS)을 읽는다.
+// 분류: 현재 디렉터리 저장소의 .orch/config.json 의 heavy 절(core/config-keys.ts 의 HEAVY)을 읽는다.
 // 분류 값은 JS 정규식 문자열 목록이다(플래그 없음). 설정이 없으면 모든 명령이 normal 이다.
 //     1. 명령줄이 `bash -c` 나 `sh -c` 면 그 본문을, 아니면 인자를 공백으로 이은 글자를 본다
 //     2. `&&`, `||`, `;`, `|` 로 조각을 나누고, 조각마다 앞의 `time`, `/usr/bin/time`, `/usr/bin/time -l` 과 앞뒤 괄호를 뗀다.
@@ -102,8 +102,8 @@ import { accessSync, appendFileSync, constants as fsConstants, existsSync, mkdir
 import { constants } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ConfigError, HEAVY_KEYS, loadConfig, section } from '../lib/config.ts'
-import { compileHeavy as compileHeavyWith } from '../core/heavy.ts'
+import { ConfigError, loadConfig } from '../lib/config.ts'
+import { compileHeavy } from '../core/heavy.ts'
 import type { Heavy } from '../core/heavy.ts'
 import { killGraceMs } from '../lib/env.ts'
 import { real, realPath } from '../lib/fs.ts'
@@ -148,10 +148,8 @@ class PsFailed extends Error {
   }
 }
 
-// heavy 절을 정규식으로 바꾼다. 판정은 core/heavy.ts 가 소유한다. 정규식이 틀리면 종료 코드 2 로 가려 잡는 Usage 를 던진다.
-export function compileHeavy(body: Record<string, unknown>): Heavy {
-  return compileHeavyWith(body, (message) => new Usage(message))
-}
+// heavy 절을 정규식으로 바꾼다. 판정은 core/heavy.ts 가 소유하고, 틀리면 종료 코드 2 로 가려 잡는 ConfigError 를 던진다
+export { compileHeavy }
 
 // 대기열 순서. 옛 heavy-slot.py 의 time.time_ns() 와 같은 단위(ns)다. 같은 폴더의 옛 등록과 순서를 비교한다.
 // 값이 2^53 을 넘어 double 로는 수백 ns 단위로만 갈린다. 같은 값이 되면 rows 가 pid 로 순서를 다시 정한다
@@ -990,7 +988,7 @@ async function main(argv: string[]): Promise<number> {
   if (process.env.HEAVY_SLOT_HELD) return execCommand(args.command, 'heavy-slot')
   let heavy: Heavy
   try {
-    heavy = compileHeavy(section(loadConfig(process.cwd()), 'heavy', HEAVY_KEYS))
+    heavy = compileHeavy(loadConfig(process.cwd()).heavy)
   } catch (e) {
     if (!(e instanceof ConfigError || e instanceof Usage)) throw e
     process.stderr.write(`heavy-slot: ${e.message}\n`)
@@ -1031,7 +1029,7 @@ async function main(argv: string[]): Promise<number> {
   let remote: Remote | null = null
   let localOnly: RegExp[] = []
   try {
-    ;({ remote, localOnly } = loadRemote(cwd, (message) => new Usage(message)))
+    ;({ remote, localOnly } = loadRemote(cwd))
   } catch (e) {
     if (!(e instanceof ConfigError || e instanceof Usage)) throw e
     process.stderr.write(`heavy-slot: ${e.message}\n`)

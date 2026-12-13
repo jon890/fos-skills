@@ -27,40 +27,30 @@
 
 import * as z from 'zod'
 import { taskAdapterOf } from './task-adapters.ts'
-import { autoMergeConfig, DEFAULT_AUTO_MERGE, DEFAULT_BLOCKED_AFTER_SEC, DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC, DEFAULT_REVIEW_MAX_ROUNDS, DEFAULT_REVIEW_ON_CAP, DEFAULT_REVIEW_REQUEST_AFTER_SEC, LEGACY_REVIEW_KEYS, REVIEW_CONFIG_KEYS } from './auto-merge.ts'
+import { autoMergeConfig, DEFAULT_AUTO_MERGE, DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC, DEFAULT_REVIEW_MAX_ROUNDS, DEFAULT_REVIEW_ON_CAP, DEFAULT_REVIEW_REQUEST_AFTER_SEC, LEGACY_REVIEW_KEYS, REVIEW_CONFIG_KEYS } from './auto-merge.ts'
 import { autoAdvanceOf } from './auto-advance.ts'
 import { botPrRules } from './bot-prs.ts'
 import { DEFAULT_WAIT_EVENT_TIMEOUT_SEC, waitEventsOf } from './wait-events.ts'
 import {
-  DOCKER_KEYS,
-  HEAVY_KEYS,
   HOOK_EVENT_NAMES,
   holdCheckOf,
   isFeedbackReviewer,
-  MIGRATIONS_KEYS,
   REMOVED_CONFIG_KEYS,
   REMOVED_SECTIONS,
   REMOTE_KEYS,
   RETIRED_DRAFT_CI_EVENTS,
   SECTIONS,
   SWEEP_RETENTION_DAYS,
-  TEST_TIMES_KEYS,
 } from './config.ts'
 import type { Config, Section } from './config.ts'
-import { DISTRIBUTE, FEEDBACK, HOOKS, ISSUES, keyDocOf, KNOWLEDGE, PIPELINE, PLUGIN, REVIEW, ROUTING, WORKER } from './config-keys.ts'
+import { ADR, atPath, CONTRACTS, DISTRIBUTE, DOCKER, FEEDBACK, HEAVY, HOOKS, ISSUES, keyDocOf, KNOWLEDGE, MIGRATIONS, PIPELINE, PLUGIN, REMOTE, REVIEW, ROUTING, TEST_TIMES, WORKER } from './config-keys.ts'
 import type { DefaultInfo, FieldDoc, Form, KeyDef, KeyDoc, SectionKeys } from './config-keys.ts'
-import { contractSettings } from './contracts.ts'
-import { DEFAULT_KEEP, dockerRules } from './docker.ts'
-import { compileHeavy } from './heavy.ts'
 import { integrationRules } from './integration-evidence.ts'
 import { isObject } from './json.ts'
 import { boardSettingsFromConfig, DEFAULT_DONE_AFTER, DEFAULT_STEP_LINES } from './milestones.ts'
 import { groupMap } from './overlap.ts'
 import { joined, sharedGroupsOf } from './refresh.ts'
 import { pyRegExp } from './regexp.ts'
-import { adrDirs } from './reservations.ts'
-import { REMOTE_SLOTS_DEFAULT, remoteSettings } from './remote.ts'
-import { DEFAULT_TEST_TIMES, testTimesSettings } from './test-times.ts'
 
 export type ProblemKind = 'structure' | 'unknown' | 'removed' | 'value' | 'pair'
 export type Problem = { path: string; reason: string; kind: ProblemKind }
@@ -181,7 +171,7 @@ function asProblem(path: string, e: unknown): Problem[] {
 }
 
 // config 를 받는 core 판정을 그 키 하나만 담은 설정으로 부른다. 판정이 절의 모르는 키를 먼저 막거나 첫 오류만 던져도 다른 키에 가리지 않는다
-function viaConfig(name: Section, key: string, judge: (config: Config) => unknown, info: KeyDoc, names?: readonly string[] | 'free', fill: Record<string, unknown> = {}): Check {
+function viaConfig(name: Section, key: string, judge: (config: Config) => unknown, info: KeyDoc, names?: readonly string[] | 'free'): Check {
   const path = `${name}.${key}`
   return {
     kind: 'core',
@@ -189,7 +179,7 @@ function viaConfig(name: Section, key: string, judge: (config: Config) => unknow
     doc: info,
     check: (value) => {
       try {
-        judge({ [name]: { ...fill, [key]: value } } as Config)
+        judge({ [name]: { [key]: value } } as Config)
         return []
       } catch (e) {
         return asProblem(path, e)
@@ -232,7 +222,7 @@ function formProblems(forms: TableForms, value: unknown): Problem[] {
   for (const form of forms.list) {
     const result = form(value)
     if (result.ok) continue
-    const path = result.at === undefined ? forms.path : `${forms.path}.${result.at}`
+    const path = atPath(forms.path, result.at)
     found.set(`${path}\n${result.reason}`, { path, reason: result.reason, kind: 'value' })
   }
   return [...found.values()]
@@ -241,15 +231,19 @@ function formProblems(forms: TableForms, value: unknown): Problem[] {
 // 옮긴 절의 항목을 키 정의 표에서 만든다(docs/features/config-zone/design.md 「검사표와의 관계」).
 // strict 는 표의 꼴을 통과한 값에만 더 거는 zod 검사이고, 없으면 null 이다. 표와 strict 의 키 집합이 다르면 타입 검사가 실패한다.
 // null 은 nullIsAbsent 이면서 nullNote 가 있는 키만 통과시킨다. 그래야 지금 검사표가 null 을 받던 키만 받는다
-function fromKeys<T extends SectionKeys>(name: Section, table: T, strict: { readonly [K in keyof T]: z.ZodType | null }): Record<string, Check> {
+// FREE 는 엄격한 검사 없이 하위 경로를 모두 아는 이름으로 보는 키다(이름에서 값으로 가는 객체). orch config set 이 하위 경로를 고칠 수 있다
+const FREE = 'free'
+
+function fromKeys<T extends SectionKeys>(name: Section, table: T, strict: { readonly [K in keyof T]: z.ZodType | null | typeof FREE }): Record<string, Check> {
   return Object.fromEntries(
     Object.entries(table).map(([key, def]: [string, KeyDef<any, any>]) => {
       const forms: TableForms = { path: `${name}.${key}`, list: [def.form, ...Object.values(def.readers ?? {})], passNull: def.nullIsAbsent && def.nullNote !== undefined }
       const schema = strict[key as keyof T]
       const info = keyDocOf(def)
-      const check: Check = schema
+      const names = schema === FREE ? FREE : def.fields ? Object.keys(def.fields) : undefined
+      const check: Check = schema && schema !== FREE
         ? { kind: 'zod', schema, doc: info, forms }
-        : { kind: 'core', doc: info, ...(def.fields ? { names: Object.keys(def.fields) } : {}), check: (value) => formProblems(forms, value) }
+        : { kind: 'core', doc: info, ...(names === undefined ? {} : { names }), check: (value) => formProblems(forms, value) }
       return [key, check]
     }),
   )
@@ -286,51 +280,6 @@ const requiredChecks = leaf((value) => {
   if (typeof value === 'string') return value.split(',').some((piece) => piece) && !/["\\]/.test(value)
   return isNonEmptyList(value) && !value.some((name) => /["\\]/.test(name))
 }, 'queue.required 는 쉼표로 이은 체크 이름이나 체크 이름 목록이어야 한다. 이름에 따옴표와 역슬래시를 넣을 수 없다')
-
-const HEAVY_DOCS: Readonly<Record<string, KeyDoc>> = {
-  exclusive: doc('혼자 돌아야 하는 검사 명령을 가리키는 JS 정규식 목록', value([])),
-  normal: doc('일반 검사 명령을 가리키는 JS 정규식 목록. 어디에도 맞지 않는 명령도 일반이다', value([])),
-  light: doc('대기열을 거치지 않아도 되는 가벼운 명령의 JS 정규식 목록', value([])),
-  wait_idle: doc('자리를 잡기 전에 명령줄이 이 정규식에 맞는 프로세스가 끝나기를 기다린다', value([])),
-  slots: legacy('맥 공용 대기열은 자리 수를 맥 상태와 머신 설정으로 정해 이 값을 읽지 않는다. 지운다'),
-  weights: doc('정규식에서 그 명령이 쓰는 자리 수로 가는 객체. 맞지 않는 명령은 1 이다', value({})),
-  local_only: doc('macOS 전용 검사 명령의 JS 정규식 목록. 맞으면 remote.commands 에 맞아도 원격으로 보내지 않는다', value([])),
-}
-
-const REMOTE_DOCS: Readonly<Record<string, KeyDoc>> = {
-  host: doc('무거운 검사를 보낼 원격 호스트의 ssh 별칭. commands 와 함께 둔다', none('원격 실행이 꺼진다')),
-  commands: doc('원격으로 보낼 검사 명령의 JS 정규식 목록. host 와 함께 둔다', none('원격 실행이 꺼진다')),
-  when: doc('always 면 맥이 한가해도, busy 면 맥 상태가 닫혔을 때만 원격에서 돈다', value('always')),
-  slots: doc('그 호스트의 동시 실행 상한', value(REMOTE_SLOTS_DEFAULT)),
-  node: doc('원격에 필요한 node 버전. 앞자리부터 맞지 않으면 맥에서 돈다', none('버전을 보지 않는다')),
-  secrets: doc('원격 검사에 필요한 비밀값의 환경 변수 이름 목록. 값은 보내지 않고 orch doctor 준비 목록에만 쓴다', value([])),
-  jdk: doc('원격에 필요한 JDK 주 버전(21 처럼). 원격 java 의 주 버전이 다르거나 java 가 없으면 맥에서 돈다', none('JDK 버전을 보지 않는다')),
-  browsers: doc('원격에 필요한 Playwright 브라우저 이름 목록. 의존성의 playwright-core 가 정한 리비전이 원격에 없으면 맥에서 돈다', value([])),
-}
-
-const MIGRATIONS_DOCS: Readonly<Record<string, KeyDoc>> = {
-  dirs: doc('모듈 이름에서 SQL 마이그레이션 폴더로 가는 객체. 번호 예약과 자동 머지가 쓴다', none('마이그레이션을 보지 않는다')),
-  watch: doc('모듈 이름에서 추가로 감시할 폴더 목록으로 가는 객체(Java 마이그레이션)', value({})),
-  before: doc('모듈 이름에서 마이그레이션 PR 을 머지하기 전에 돌릴 명령으로 가는 객체', none('머지 전 명령을 붙이지 않는다')),
-  blocked_after_sec: doc('낮은 번호 마이그레이션에 막혀 기다린 시간이 이 초를 넘으면 MIGRATION-BLOCKED 를 낸다', value(DEFAULT_BLOCKED_AFTER_SEC)),
-}
-
-const TEST_TIMES_DOCS: Readonly<Record<string, KeyDoc>> = {
-  workflow: doc('테스트 시간 기록을 모을 .github/workflows 파일 이름', none('기록 단계가 꺼진다')),
-  branch: doc('기록을 모을 기준 브랜치', computed('저장소 기본 브랜치')),
-  artifact: doc('받을 결과 파일 artifact 이름의 glob', value(DEFAULT_TEST_TIMES.artifact)),
-  format: doc('결과 파일 형식. run-tests 나 junit', value(DEFAULT_TEST_TIMES.format)),
-  file_sec: doc('묶음 하나의 중앙값이 이 초를 넘으면 느림으로 알린다', value(DEFAULT_TEST_TIMES.fileSec)),
-  total_sec: doc('전체 중앙값이 이 초를 넘으면 느림으로 알린다', value(DEFAULT_TEST_TIMES.totalSec)),
-  slowdown_pct: doc('4주 전 중앙값보다 이 퍼센트 넘게 느려지면 알린다', value(DEFAULT_TEST_TIMES.slowdownPct)),
-  samples: doc('중앙값에 쓰는 최근 기록 수', value(DEFAULT_TEST_TIMES.samples)),
-  min_samples: doc('절대 기준 판단을 시작하는 기록 수. samples 이하', value(DEFAULT_TEST_TIMES.minSamples)),
-}
-
-const DOCKER_DOCS: Readonly<Record<string, KeyDoc>> = {
-  containers: doc('정리가 지울 임시 컨테이너 규칙 목록({label, name})', value([])),
-  images: doc(`정리가 지울 쌓인 이미지 규칙 목록({repository, keep}). keep 기본은 ${DEFAULT_KEEP}`, value([])),
-}
 
 export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = {
   hooks: fromKeys('hooks', HOOKS, { timeouts: eventTimeouts }),
@@ -381,32 +330,11 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     refresh_worker_paths: null,
   }),
   plugin: fromKeys('plugin', PLUGIN, { auto_update: bool }),
-  heavy: Object.fromEntries(
-    HEAVY_KEYS.map((key) => [
-      key,
-      {
-        kind: 'core',
-        doc: HEAVY_DOCS[key],
-        check: (value: unknown) => {
-          try {
-            compileHeavy({ [key]: value })
-            return []
-          } catch (e) {
-            return asProblem(`heavy.${key}`, e)
-          }
-        },
-      } satisfies Check,
-    ]),
-  ),
-  migrations: Object.fromEntries(
-    MIGRATIONS_KEYS.map((key) => [key, viaConfig('migrations', key, autoMergeConfig, MIGRATIONS_DOCS[key], key === 'blocked_after_sec' ? undefined : 'free')]),
-  ),
-  adr: { dirs: viaConfig('adr', 'dirs', adrDirs, doc('이름에서 ADR 폴더로 가는 객체. orch queue reserve --kind adr 가 번호를 예약한다', none('ADR 번호를 예약하지 않는다')), 'free') },
-  contracts: {
-    // 두 키는 함께 있어야 판정한다. 키별 검사는 짝 키에 통과하는 값을 채워 부르고, 짝은 짝 규칙이 본다
-    merge_command: viaConfig('contracts', 'merge_command', contractSettings, doc('계약 머리만 충돌한 PR 을 합치다 멈춘 워크트리에서 돌릴 명령. paths 와 함께 둔다', none('자동으로 합치지 않는다')), undefined, { paths: 'x' }),
-    paths: viaConfig('contracts', 'paths', contractSettings, doc('계약 파일의 Python 정규식. merge_command 와 함께 둔다', none('계약 파일이 없다')), undefined, { merge_command: 'x' }),
-  },
+  heavy: fromKeys('heavy', HEAVY, { exclusive: null, normal: null, light: null, wait_idle: null, slots: null, weights: null, local_only: null }),
+  migrations: fromKeys('migrations', MIGRATIONS, { dirs: FREE, watch: FREE, before: FREE, blocked_after_sec: null }),
+  adr: fromKeys('adr', ADR, { dirs: FREE }),
+  // 두 키가 함께 있는지는 짝 규칙이 본다
+  contracts: fromKeys('contracts', CONTRACTS, { merge_command: null, paths: null }),
   board: {
     task: viaConfig('board', 'task', taskAdapterOf, doc('보드 항목의 업무 번호를 맞추고 주소를 만드는 어댑터', none('업무 주소를 만들지 않는다'), {
       adapter: { text: 'dooray 나 url-template', default: none('필수') },
@@ -435,7 +363,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     })),
     usage_boost: null,
   }),
-  docker: Object.fromEntries(DOCKER_KEYS.map((key) => [key, viaConfig('docker', key, dockerRules, DOCKER_DOCS[key])])),
+  docker: fromKeys('docker', DOCKER, { containers: null, images: null }),
   finish: {
     repo: zodCheck(textOrNull, orNull(doc('마무리할 저장소 경로', computed('명령의 --repo 나 작업 폴더')))),
     gh_host: zodCheck(textOrNull, orNull(doc('gh 에 줄 호스트. github.com 이 아닌 저장소에서만', computed('gh 의 기본 호스트')))),
@@ -483,9 +411,8 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     // 켜면 띄운 기록이 없는 줄 형식 지시서의 시작을 막는다(docs/features/spec-frontmatter/spec.md 의 REQ5)
     require_frontmatter: bool,
   }),
-  // samples 와 min_samples 의 크기 비교는 짝 규칙이 본다. 키별 검사는 짝 키에 통과하는 값을 채워 부른다
-  test_times: Object.fromEntries(TEST_TIMES_KEYS.map((key) => [key, viaConfig('test_times', key, testTimesSettings, TEST_TIMES_DOCS[key], undefined,
-    key === 'min_samples' ? { samples: Number.MAX_SAFE_INTEGER } : key === 'samples' ? { min_samples: 1 } : {})])),
+  // samples 와 min_samples 의 크기 비교는 짝 규칙이 본다
+  test_times: fromKeys('test_times', TEST_TIMES, { workflow: null, branch: null, artifact: null, format: null, file_sec: null, total_sec: null, slowdown_pct: null, samples: null, min_samples: null }),
   issues: fromKeys('issues', ISSUES, {
     enabled: bool,
     scope: z.enum(['feature', 'all']),
@@ -503,24 +430,8 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     search_timeout_sec: wholeSec,
     stale_days: z.number().int().min(1),
   }),
-  // 키마다 짝 키(host, commands)에 통과하는 값을 채워 core/remote.ts 의 remoteSettings 로 판정한다. 둘이 함께 있는지는 짝 규칙이 본다
-  remote: Object.fromEntries(
-    REMOTE_KEYS.map((key) => [
-      key,
-      {
-        kind: 'core',
-        doc: REMOTE_DOCS[key],
-        check: (value: unknown) => {
-          try {
-            remoteSettings({ host: 'h', commands: ['x'], [key]: value })
-            return []
-          } catch (e) {
-            return asProblem(`remote.${key}`, e)
-          }
-        },
-      } satisfies Check,
-    ]),
-  ),
+  // host 와 commands 가 함께 있는지는 짝 규칙이 본다
+  remote: fromKeys('remote', REMOTE, { host: null, commands: null, when: null, slots: null, node: null, secrets: null, jdk: null, browsers: null }),
 }
 
 // 키의 설명과 기본값. 모르는 키면 undefined

@@ -28,7 +28,7 @@ import {
   valued,
 } from '../scripts/core/config-keys.ts'
 import type { Form } from '../scripts/core/config-keys.ts'
-import { ConfigError, DISTRIBUTE_KEYS, FEEDBACK_KEYS, HOOKS_KEYS, ISSUES_KEYS, KNOWLEDGE_KEYS, PIPELINE_KEYS, PLUGIN_KEYS, REVIEW_KEYS, ROUTING_KEYS, WORKER_KEYS } from '../scripts/core/config.ts'
+import { ADR_KEYS, ConfigError, CONTRACTS_KEYS, DISTRIBUTE_KEYS, DOCKER_KEYS, FEEDBACK_KEYS, HEAVY_KEYS, HOOKS_KEYS, ISSUES_KEYS, KNOWLEDGE_KEYS, MIGRATIONS_KEYS, PIPELINE_KEYS, PLUGIN_KEYS, REMOTE_KEYS, REVIEW_KEYS, ROUTING_KEYS, TEST_TIMES_KEYS, WORKER_KEYS } from '../scripts/core/config.ts'
 import { configError, readFrom, readKeys } from '../scripts/core/config-zone.ts'
 
 const accepted = <T>(form: Form<T>, raw: unknown) => form(raw).ok
@@ -111,7 +111,7 @@ test('메시지 꼴은 경로, 이유, 적힌 값의 JSON 순이다', () => {
 })
 
 test('옮긴 절의 아는 키 목록은 표의 키와 그 순서다', () => {
-  const lists: Record<string, readonly string[]> = { hooks: HOOKS_KEYS, pipeline: PIPELINE_KEYS, plugin: PLUGIN_KEYS, review: REVIEW_KEYS, feedback: FEEDBACK_KEYS, routing: ROUTING_KEYS, worker: WORKER_KEYS, issues: ISSUES_KEYS, distribute: DISTRIBUTE_KEYS, knowledge: KNOWLEDGE_KEYS }
+  const lists: Record<string, readonly string[]> = { heavy: HEAVY_KEYS, remote: REMOTE_KEYS, adr: ADR_KEYS, contracts: CONTRACTS_KEYS, migrations: MIGRATIONS_KEYS, docker: DOCKER_KEYS, test_times: TEST_TIMES_KEYS, hooks: HOOKS_KEYS, pipeline: PIPELINE_KEYS, plugin: PLUGIN_KEYS, review: REVIEW_KEYS, feedback: FEEDBACK_KEYS, routing: ROUTING_KEYS, worker: WORKER_KEYS, issues: ISSUES_KEYS, distribute: DISTRIBUTE_KEYS, knowledge: KNOWLEDGE_KEYS }
   assert.deepEqual(Object.keys(CONFIG_KEYS), Object.keys(lists))
   for (const [section, table] of Object.entries(CONFIG_KEYS)) assert.deepEqual(lists[section], Object.keys(table), section)
   assert.deepEqual(PIPELINE_KEYS, Object.keys(PIPELINE))

@@ -306,8 +306,254 @@ export const DISTRIBUTE = {
   instances: optional(anything, '머신 설정의 인스턴스를 그 순서대로 쓴다', '넘길 인스턴스 id 와 순서. 머신 설정 distribute.instances 의 id 다'),
 } as const satisfies SectionKeys
 
+// ---- 판정 함수가 읽는 절 ------------------------------------------------------------------------------------
+// 지금 판정 함수(compileHeavy, remoteSettings, adrDirs, contractSettings, autoMergeConfig, dockerRules, testTimesSettings)가 하던 거절을 꼴로 옮겼다.
+// 판정 함수는 이름과 반환 꼴을 지키고 readKeys 로 받은 값을 조립만 한다. 짝 규칙(remote 의 host 와 commands 같은 것)은 판정 함수가 맡는다
+
+// null 을 받는 키의 뜻. 지금 판정 함수가 null 을 생략으로 봐서 검사표도 받는다.
+// "생략과 같다" 는 orch init 이 정리 후보로 내는 문구라, 옮기기 전에 그 후보가 없던 이 키들은 뜻을 풀어 쓴다
+const nullMeans = (note: string) => ({ nullIsAbsent: true, nullNote: note })
+
+const isSafePositive = (raw: unknown): raw is number => typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0
+
+export const positiveSafeInt: Form<number> = (raw) => (isSafePositive(raw) ? ok(raw) : fail('양의 안전한 정수여야 한다'))
+
+// 값 목록 가운데 하나
+export function oneOf<T extends string>(values: readonly T[], reason: string): Form<T> {
+  return (raw) => (values.includes(raw as T) ? ok(raw as T) : fail(reason))
+}
+
+// 정규식에 맞는 문자열
+export function matching(pattern: RegExp, reason: string): Form<string> {
+  return (raw) => (typeof raw === 'string' && pattern.test(raw) ? ok(raw) : fail(reason))
+}
+
+// 정규식에 맞는 문자열의 목록. 빈 목록은 받는다
+export function listMatching(pattern: RegExp, reason: string): Form<string[]> {
+  return (raw) => (Array.isArray(raw) && raw.every((item) => typeof item === 'string' && pattern.test(item)) ? ok([...raw]) : fail(reason))
+}
+
+// 문자열. 빈 문자열은 생략과 같게 본다(fill 이 기본값을 채운다)
+export const textOrBlank: Form<string> = (raw) => {
+  if (typeof raw !== 'string') return fail('문자열이어야 한다')
+  return ok((raw === '' ? undefined : raw) as string)
+}
+
+function jsRegExp(source: string): RegExp | string {
+  try {
+    return new RegExp(source)
+  } catch (e) {
+    return (e as Error).message
+  }
+}
+
+// JS 정규식 문자열의 목록. 값은 컴파일한 정규식 목록이다. nonEmpty 면 빈 목록과 빈 문자열을 거절한다
+function jsRegExpList(reason: string, nonEmpty: boolean): Form<RegExp[]> {
+  return (raw) => {
+    if (!Array.isArray(raw) || (nonEmpty && raw.length === 0) || !raw.every((item) => typeof item === 'string' && (!nonEmpty || item !== ''))) return fail(reason)
+    const compiled: RegExp[] = []
+    for (const [i, source] of (raw as string[]).entries()) {
+      const re = jsRegExp(source)
+      if (typeof re === 'string') return fail(`정규식으로 읽혀야 한다(${re})`, `[${i}]`)
+      compiled.push(re)
+    }
+    return ok(compiled)
+  }
+}
+
+// 객체의 값마다 꼴을 돌린다. 틀린 값은 그 키를 at 으로 알린다
+function mapOf<T>(reason: string, item: (value: unknown, key: string) => FormResult<T>): Form<Record<string, T>> {
+  return (raw) => {
+    if (!isObject(raw)) return fail(reason)
+    const out: Record<string, T> = {}
+    for (const [key, value] of Object.entries(raw)) {
+      const result = item(value, key)
+      if (!result.ok) return fail(result.reason, key)
+      out[key] = result.value
+    }
+    return ok(out)
+  }
+}
+
+// 끝 슬래시를 뗀 저장소 루트 기준 폴더
+const repoDir = (value: unknown): FormResult<string> => {
+  const dir = typeof value === 'string' ? value.replace(/\/+$/, '') : ''
+  return dir ? ok(dir) : fail('저장소 루트 기준 폴더여야 한다')
+}
+
+// 읽는 곳: core/heavy.ts 의 compileHeavy(slot/heavy-slot.ts, slot/remote-run.ts). 정규식은 JS 정규식이다
+const HEAVY_LIST = '정규식 문자열 목록이어야 한다'
+
+export const HEAVY = {
+  exclusive: valued(jsRegExpList(HEAVY_LIST, false), [] as RegExp[], '혼자 돌아야 하는 검사 명령을 가리키는 JS 정규식 목록'),
+  normal: valued(jsRegExpList(HEAVY_LIST, false), [] as RegExp[], '일반 검사 명령을 가리키는 JS 정규식 목록. 어디에도 맞지 않는 명령도 일반이다'),
+  light: valued(jsRegExpList(HEAVY_LIST, false), [] as RegExp[], '대기열을 거치지 않아도 되는 가벼운 명령의 JS 정규식 목록'),
+  wait_idle: valued(jsRegExpList(HEAVY_LIST, false), [] as RegExp[], '자리를 잡기 전에 명령줄이 이 정규식에 맞는 프로세스가 끝나기를 기다린다'),
+  // 맥 공용 대기열은 쓰지 않지만 heavy-slot 이 고정 자리 수 방식에서 경고에 읽고 틀린 값을 거절한다
+  slots: { ...optional(positiveSafeInt, '읽지 않는다', '맥 공용 대기열은 자리 수를 맥 상태와 머신 설정으로 정해 이 값을 읽지 않는다. 지운다'), status: 'legacy' as const },
+  // 값은 원본 객체다. 정규식은 꼴이 컴파일해 보고 compileHeavy 가 다시 만든다
+  weights: valued(mapOf('정규식에서 양의 정수로 가는 객체여야 한다', (value, source) => {
+    if (!isSafePositive(value)) return fail('양의 안전한 정수여야 한다')
+    const re = jsRegExp(source)
+    return typeof re === 'string' ? fail(`정규식으로 읽혀야 한다(${re})`) : ok(value)
+  }), {} as Record<string, number>, '정규식에서 그 명령이 쓰는 자리 수로 가는 객체. 맞지 않는 명령은 1 이다'),
+  local_only: valued(jsRegExpList(HEAVY_LIST, false), [] as RegExp[], 'macOS 전용 검사 명령의 JS 정규식 목록. 맞으면 remote.commands 에 맞아도 원격으로 보내지 않는다'),
+} as const satisfies SectionKeys
+
+// 읽는 곳: core/remote.ts 의 remoteSettings(slot/remote-run.ts, doctor/orch-doctor.ts). 키 설명은 core/remote.ts 머리 주석이 소유한다
+export const REMOTE_SLOTS_DEFAULT = 2
+export const ALIAS_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/
+export type RemoteWhen = 'always' | 'busy'
+
+export const REMOTE = {
+  host: optional(matching(ALIAS_RE, 'ssh 별칭 하나여야 한다(영문이나 숫자로 시작하고 영문, 숫자, 밑줄, 점, 하이픈만 쓴다)'), '원격 실행이 꺼진다', '무거운 검사를 보낼 원격 호스트의 ssh 별칭. commands 와 함께 둔다'),
+  commands: optional(jsRegExpList('비지 않은 정규식 문자열의 비지 않은 목록이어야 한다', true), '원격 실행이 꺼진다', '원격으로 보낼 검사 명령의 JS 정규식 목록. host 와 함께 둔다'),
+  when: valued(oneOf<RemoteWhen>(['always', 'busy'], 'always 나 busy 여야 한다'), 'always' as RemoteWhen, 'always 면 맥이 한가해도, busy 면 맥 상태가 닫혔을 때만 원격에서 돈다'),
+  slots: valued(positiveSafeInt, REMOTE_SLOTS_DEFAULT, '그 호스트의 동시 실행 상한'),
+  node: optional(matching(/^\d+(\.\d+){0,2}$/, '22 나 22.12 같은 node 버전 문자열이어야 한다'), '버전을 보지 않는다', '원격에 필요한 node 버전. 앞자리부터 맞지 않으면 맥에서 돈다'),
+  secrets: valued(listMatching(/^[A-Za-z_][A-Za-z0-9_]*$/, '환경 변수 이름 문자열의 목록이어야 한다'), [] as string[], '원격 검사에 필요한 비밀값의 환경 변수 이름 목록. 값은 보내지 않고 orch doctor 준비 목록에만 쓴다'),
+  jdk: optional(matching(/^[1-9]\d*$/, '21 같은 JDK 주 버전 문자열이어야 한다'), 'JDK 버전을 보지 않는다', '원격에 필요한 JDK 주 버전(21 처럼). 원격 java 의 주 버전이 다르거나 java 가 없으면 맥에서 돈다'),
+  browsers: valued(listMatching(/^[a-z][a-z0-9-]*$/, 'chromium 같은 Playwright 브라우저 이름 문자열의 목록이어야 한다'), [] as string[], '원격에 필요한 Playwright 브라우저 이름 목록. 의존성의 playwright-core 가 정한 리비전이 원격에 없으면 맥에서 돈다'),
+} as const satisfies SectionKeys
+
+// 읽는 곳: core/reservations.ts 의 adrDirs(orch queue reserve --kind adr, spec-lint)
+export const ADR = {
+  dirs: optional(mapOf('객체여야 한다', repoDir), 'ADR 번호를 예약하지 않는다', '이름에서 ADR 폴더로 가는 객체. orch queue reserve --kind adr 가 번호를 예약한다'),
+} as const satisfies SectionKeys
+
+// 읽는 곳: core/contracts.ts 의 contractSettings(lib/contract-merge.ts). 두 키가 함께 있는지는 그 함수가 본다
+export const CONTRACTS = {
+  merge_command: optional<string>((raw) => (typeof raw === 'string' && raw.trim() !== '' ? ok(raw) : fail('비지 않은 문자열이어야 한다')), '자동으로 합치지 않는다', '계약 머리만 충돌한 PR 을 합치다 멈춘 워크트리에서 돌릴 명령. paths 와 함께 둔다'),
+  paths: optional(regexpSourceList('|'), '계약 파일이 없다', '계약 파일의 Python 정규식. merge_command 와 함께 둔다'),
+} as const satisfies SectionKeys
+
+// 읽는 곳: core/auto-merge.ts 의 autoMergeConfig(상주 루프의 자동 머지, 번호 예약, 머지 큐)
+export const DEFAULT_BLOCKED_AFTER_SEC = 3600
+
+const nonEmptyText = (value: unknown): FormResult<string> => (isNonEmpty(value) ? ok(value) : fail('비지 않은 문자열이어야 한다'))
+
+export const MIGRATIONS = {
+  dirs: optional(mapOf('객체여야 한다', repoDir), '마이그레이션을 보지 않는다', '모듈 이름에서 SQL 마이그레이션 폴더로 가는 객체. 번호 예약과 자동 머지가 쓴다'),
+  watch: valued(mapOf('객체여야 한다', (value) => {
+    if (!Array.isArray(value) || !value.every(isNonEmpty)) return fail('비지 않은 문자열 목록이어야 한다')
+    const dirs: string[] = []
+    for (const dir of value) {
+      const result = repoDir(dir)
+      if (!result.ok) return result
+      dirs.push(result.value)
+    }
+    return ok(dirs)
+  }), {} as Record<string, string[]>, '모듈 이름에서 추가로 감시할 폴더 목록으로 가는 객체(Java 마이그레이션)'),
+  before: optional(mapOf('객체여야 한다', nonEmptyText), '머지 전 명령을 붙이지 않는다', '모듈 이름에서 마이그레이션 PR 을 머지하기 전에 돌릴 명령으로 가는 객체'),
+  blocked_after_sec: valued(positiveNumber, DEFAULT_BLOCKED_AFTER_SEC, '낮은 번호 마이그레이션에 막혀 기다린 시간이 이 초를 넘으면 MIGRATION-BLOCKED 를 낸다', nullMeans('기본값을 쓴다')),
+} as const satisfies SectionKeys
+
+// 읽는 곳: core/docker.ts 의 dockerRules(lib/docker.ts, cleanup/steps/docker.ts). 정규식은 전체 일치(^(?:…)$)로 컴파일한다
+export const DEFAULT_KEEP = 1
+
+export type ContainerRule = { label: string | null; name: RegExp | null; pattern: string | null }
+export type ImageRule = { repository: RegExp; keep: number; source: string }
+
+function wholeRegExp(pattern: unknown): FormResult<RegExp> {
+  if (!isNonEmpty(pattern)) return fail('비지 않은 정규식 문자열이어야 한다')
+  const re = jsRegExp(`^(?:${pattern})$`)
+  return typeof re === 'string' ? fail(`정규식으로 읽혀야 한다(${re})`) : ok(re)
+}
+
+// 객체 항목의 목록. 항목마다 모르는 하위 키를 막고 item 으로 판정한다. at 은 [번호] 나 [번호].<하위 키> 다
+function rulesOf<T>(known: readonly string[], item: (raw: Record<string, unknown>) => FormResult<T>): Form<T[]> {
+  return (raw) => {
+    if (!Array.isArray(raw)) return fail('객체 목록이어야 한다')
+    const out: T[] = []
+    for (const [i, entry] of raw.entries()) {
+      if (!isObject(entry)) return fail('객체여야 한다', `[${i}]`)
+      const extra = Object.keys(entry).filter((key) => !known.includes(key)).sort()
+      if (extra.length > 0) return fail('모르는 키다', `[${i}].${extra[0]}`)
+      const result = item(entry)
+      if (!result.ok) return fail(result.reason, result.at === undefined ? `[${i}]` : `[${i}].${result.at}`)
+      out.push(result.value)
+    }
+    return ok(out)
+  }
+}
+
+const containerRules = rulesOf<ContainerRule>(['label', 'name'], (raw) => {
+  if (raw.label === undefined && raw.name === undefined) return fail('label 이나 name 이 있어야 한다')
+  if (raw.label !== undefined && (!isNonEmpty(raw.label) || raw.label.startsWith('='))) return fail('`키` 나 `키=값` 꼴의 문자열이어야 한다', 'label')
+  let name: RegExp | null = null
+  if (raw.name !== undefined) {
+    const result = wholeRegExp(raw.name)
+    if (!result.ok) return fail(result.reason, 'name')
+    name = result.value
+  }
+  return ok({ label: (raw.label as string | undefined) ?? null, name, pattern: (raw.name as string | undefined) ?? null })
+})
+
+const imageRules = rulesOf<ImageRule>(['repository', 'keep'], (raw) => {
+  const keep = raw.keep ?? DEFAULT_KEEP
+  if (typeof keep !== 'number' || !Number.isInteger(keep) || keep < 0) return fail('0 이상의 정수여야 한다', 'keep')
+  const repository = wholeRegExp(raw.repository)
+  if (!repository.ok) return fail(repository.reason, 'repository')
+  return ok({ repository: repository.value, keep, source: String(raw.repository) })
+})
+
+export const DOCKER = {
+  containers: valued(containerRules, [] as ContainerRule[], '정리가 지울 임시 컨테이너 규칙 목록({label, name})', nullMeans('빈 목록과 같다')),
+  images: valued(imageRules, [] as ImageRule[], `정리가 지울 쌓인 이미지 규칙 목록({repository, keep}). keep 기본은 ${DEFAULT_KEEP}`, nullMeans('빈 목록과 같다')),
+} as const satisfies SectionKeys
+
+// 읽는 곳: core/test-times.ts 의 testTimesSettings(orch test-times, 상주 루프의 기록 단계). min_samples 와 samples 의 비교는 그 함수가 본다
+export type TimesFormat = 'run-tests' | 'junit'
+
+export const DEFAULT_TEST_TIMES = Object.freeze({
+  workflow: null as string | null,
+  branch: null as string | null,
+  artifact: 'test-times-*',
+  format: 'run-tests' as TimesFormat,
+  fileSec: 120,
+  totalSec: 900,
+  slowdownPct: 30,
+  samples: 5,
+  minSamples: 3,
+})
+
+export const TEST_TIMES = {
+  workflow: optional(textOrBlank, '기록 단계가 꺼진다', '테스트 시간 기록을 모을 .github/workflows 파일 이름', nullMeans('기록 단계가 꺼진다')),
+  branch: computedBy(textOrBlank, '저장소 기본 브랜치', '기록을 모을 기준 브랜치', nullMeans('저장소 기본 브랜치를 쓴다')),
+  artifact: valued(textOrBlank, DEFAULT_TEST_TIMES.artifact, '받을 결과 파일 artifact 이름의 glob', nullMeans('기본값을 쓴다')),
+  format: valued(oneOf<TimesFormat>(['run-tests', 'junit'], 'run-tests 나 junit 이어야 한다'), DEFAULT_TEST_TIMES.format, '결과 파일 형식. run-tests 나 junit', nullMeans('기본값을 쓴다')),
+  file_sec: valued(positiveNumber, DEFAULT_TEST_TIMES.fileSec, '묶음 하나의 중앙값이 이 초를 넘으면 느림으로 알린다'),
+  total_sec: valued(positiveNumber, DEFAULT_TEST_TIMES.totalSec, '전체 중앙값이 이 초를 넘으면 느림으로 알린다'),
+  slowdown_pct: valued(positiveNumber, DEFAULT_TEST_TIMES.slowdownPct, '4주 전 중앙값보다 이 퍼센트 넘게 느려지면 알린다'),
+  samples: valued(positiveInt, DEFAULT_TEST_TIMES.samples, '중앙값에 쓰는 최근 기록 수'),
+  min_samples: valued(positiveInt, DEFAULT_TEST_TIMES.minSamples, '절대 기준 판단을 시작하는 기록 수. samples 이하'),
+} as const satisfies SectionKeys
+
+// 꼴이 알린 하위 경로를 키 경로에 붙인다. [번호] 로 시작하면 점 없이 붙인다
+export function atPath(path: string, at: string | undefined): string {
+  if (at === undefined) return path
+  return /^\[\d+\]/.test(at) ? `${path}${at}` : `${path}.${at}`
+}
+
+// 꼴이 알린 하위 경로의 값. 찾지 못하면 키의 값 전체다
+export function valueAt(raw: unknown, at: string | undefined): unknown {
+  if (at === undefined) return raw
+  if (isObject(raw) && Object.hasOwn(raw, at)) return raw[at]
+  const match = /^\[(\d+)\](?:\.(.+))?$/.exec(at)
+  if (!match || !Array.isArray(raw)) return raw
+  const item = raw[Number(match[1])]
+  return match[2] !== undefined && isObject(item) && Object.hasOwn(item, match[2]) ? item[match[2]] : item
+}
+
 // 옮긴 절만 더한다. 옮기지 않은 절은 core/config.ts 의 section 과 <절>_KEYS 로 읽는다
 export const CONFIG_KEYS = {
+  heavy: HEAVY,
+  remote: REMOTE,
+  adr: ADR,
+  contracts: CONTRACTS,
+  migrations: MIGRATIONS,
+  docker: DOCKER,
+  test_times: TEST_TIMES,
   hooks: HOOKS,
   pipeline: PIPELINE,
   plugin: PLUGIN,
