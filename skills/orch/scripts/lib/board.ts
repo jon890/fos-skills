@@ -12,6 +12,7 @@ import { taskAdapter } from './task-adapters.ts'
 import { INTERIM, prNumbers, NOTE, detailText, detailArgs, WORKER_REPORT_STEP } from '../core/board.ts'
 import { linesRev } from '../../../../modules/work-board/item.ts'
 import { hasPrRows } from '../../../../modules/work-board/pr-rows.ts'
+import { normalizeItem, stepsOf, type Item } from '../../../../modules/work-board/ops.ts'
 import type { BoardItem, BoardDetail, BoardStep } from '../core/board.ts'
 import { parseEventTag } from '../../../../extensions/work-board/hooks/event-tags.js'
 import { existsSync, readFileSync } from 'node:fs'
@@ -537,6 +538,19 @@ export function linkBoardPr(file: string, number: string, branch: string, ref?: 
     if (fill.code !== 0) throw new Error(fill.stderr.trim() || `보드 명령 종료 코드 ${fill.code}`)
   }
   return id
+}
+
+// 항목의 단계 목록. board.ts steps 와 같은 판정(저장소의 stepsOf)을 프로세스 없이 부른다.
+// orch 의 readBoard 는 줄을 정규화하지 않으므로 사본을 정규화해 넘긴다. 항목은 바꾸지 않는다
+export function itemSteps(item: Record<string, unknown>): BoardStep[] {
+  const copy = structuredClone(item) as Item
+  normalizeItem(copy)
+  return stepsOf(copy).steps
+}
+
+// 사건 꼬리표가 붙은 단계. 꼬리표 후보가 없는 항목은 단계를 세지 않는다
+export function taggedItemSteps(item: Record<string, unknown>): BoardStep[] {
+  return hasEventTags(item) ? itemSteps(item).filter((step) => parseEventTag(step.text)) : []
 }
 
 // 진행률을 세는 쪽은 board.ts steps 가 정한다. 꼬리표 후보가 없는 항목은 CLI 를 부르지 않는다.

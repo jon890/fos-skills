@@ -193,9 +193,10 @@ test('sync 는 옛 자동 줄 삭제와 남은 일 줄 변경을 통째 저장 �
   board([{ id: 'a', status: 'doing', pr: '#7', stages: 'pr=1,merge=2', details: ['1. PR', '2. 머지', '자동: 옛 줄', '남은 일: 옛 줄'] }])
   const done = cli('board/board-sync', ['--repo', repo, '--dry-run'])
   assert.equal(done.status, 0, done.stderr)
-  assert.equal(done.stdout.split('--if-rev').length - 1, 1)
+  // 잠금 안에서 읽은 줄로 다시 계산하므로 줄 지문(--if-rev)을 붙이지 않는다
+  assert.equal(done.stdout.split('--if-rev').length - 1, 0)
   assert.doesNotMatch(done.stdout, /--detail 자동:|--detail 남은 일:/)
-  assert.match(done.stdout, /a -> done\n  set a --detail 1. PR --detail 2. 머지 --if-rev/)
+  assert.match(done.stdout, /a -> done\n  set a --detail 1. PR --detail 2. 머지 --auto merge:7\n/)
 })
 
 for (const mode of ['once', 'always', 'error'] as const) {
@@ -217,14 +218,15 @@ for (const mode of ['once', 'always', 'error'] as const) {
   })
 }
 
-for (const command of ['sync', 'release']) {
+// sync 는 보드 저장소의 트랜잭션으로 옮겨 이 경쟁을 board-sync-pr.spec.ts 의 사람 수정 사례가 본다
+for (const command of ['release']) {
   test(`${command} 는 오래된 목록을 거절한 항목을 건너뛰고 다음 항목을 처리한다`, () => {
     const row = (id: string) => ({ id, status: 'doing', pr: '#7', ...(command === 'release' ? { stages: 'release=1' } : {}), details: ['1. 구현 #7', '남은 일: 옛 줄'] })
     board([row('a'), row('b')])
     process.env.ORCH_OUTPUT = 'short'
     const bin = racingBoard(repo)
     const done = cli(`board/board-${command}`, ['--repo', repo, '--board-bin', bin, ...(command === 'release' ? ['--pr', '7'] : [])])
-    assert.equal(done.status, command === 'sync' ? 0 : 1, done.stderr)
+    assert.equal(done.status, 1, done.stderr)
     assert.match(done.stdout, /BOARD a stale/)
     assert.equal(items()[0].status, 'doing')
     assert.equal(typeof items()[0].details[0] === 'string' ? items()[0].details[0] : items()[0].details[0].text, '1. 사용자가 고친 글 0')
