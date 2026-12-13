@@ -30,14 +30,20 @@
 
 import { detailText, prNumbers } from './board-details.ts'
 import type { BoardDetail, BoardItem, BoardStep } from './board-details.ts'
-import { ConfigError, section, BOARD_KEYS } from './config.ts'
+import { section } from './config.ts'
+import { readKeys } from './config-zone.ts'
 import type { Config } from './config.ts'
 import { FINISH_KEYS } from './finish-options.ts'
 import { boardWorkerRows } from './board-workers.ts'
 import { stagesOf, STAGE_KINDS, type StageKind, type Stages } from './board-pr-stages.ts'
 
 export { stagesOf, STAGE_KINDS, type StageKind, type Stages }
-export type MilestoneStep = { kind: StageKind | null; text: string }
+// 단계 줄의 해석과 기본 단계는 키 정의 표(config-keys.ts)가 값 꼴로 쓰므로 import 가 없는 board-pr-stages.ts 에 둔다
+export { DEFAULT_STEP_LINES, DEFAULT_STEPS, parseStep, parseSteps, type MilestoneStep } from './board-pr-stages.ts'
+import { parseSteps, type MilestoneStep } from './board-pr-stages.ts'
+// board.done_after 의 기본값은 키 정의 표가 갖는다
+import { DEFAULT_DONE_AFTER } from './config-keys.ts'
+export { DEFAULT_DONE_AFTER }
 export type BoardSettings = {
   steps: MilestoneStep[] | null
   doneAfter: StageKind | null
@@ -45,49 +51,14 @@ export type BoardSettings = {
   taskLine: RegExp | null
 }
 
-// board.steps 가 없을 때의 단계. PR 이 열려도 끝나지 않고 머지 때 끝난다
-export const DEFAULT_STEPS: readonly MilestoneStep[] = [
-  { kind: 'merge', text: 'PR 머지' },
-]
-// DEFAULT_STEPS 를 board.steps 의 꼴(`[merge] PR 머지`)로 쓴 것. 설정 검사표가 기본값으로 보여 준다
-export const DEFAULT_STEP_LINES: readonly string[] = DEFAULT_STEPS.map((step) => (step.kind ? `[${step.kind}] ${step.text}` : step.text))
 // board.task_line 이 없을 때의 업무 연결 줄. `두레이 업무: <프로젝트>/<번호>` 뒤 같은 줄의 「」 안이 제목이다.
 // 번호 뒤에 붙은 `(중간 PR)` 같은 괄호 글은 제목으로 읽지 않는다. lib/board.ts 의 taskOf 가 읽는다
 export const DEFAULT_TASK_LINE = /^\s*(?:[-*]\s*)?두레이 업무\s*:\s*`?(?<number>[^\s`「(.,]+\/\d+)`?[^「\n]*(?:「(?<title>[^」\n]+)」)?/mu
 
-// board.done_after 가 없을 때의 done 지점
-export const DEFAULT_DONE_AFTER: StageKind = 'merge'
 
-// done_after 로 고를 수 있는 사건. pr 은 머지 전이라 업무를 끝낸 것으로 볼 수 없다
-const DONE_KINDS: readonly StageKind[] = ['merge', 'deploy', 'release']
-const TAG = /^\s*\[([A-Za-z]+)\]\s*/
 
 export function stageOrder(kind: StageKind): number {
   return STAGE_KINDS.indexOf(kind)
-}
-
-function isKind(value: string): value is StageKind {
-  return (STAGE_KINDS as readonly string[]).includes(value)
-}
-
-// 단계 정의 한 줄. 모르는 꼬리표나 빈 본문은 Error 다
-export function parseStep(line: string): MilestoneStep {
-  const tag = TAG.exec(line)
-  const text = line.replace(TAG, '').trim()
-  if (!text) throw new Error(`보드 단계의 본문이 비었다: ${line}`)
-  if (!tag) return { kind: null, text }
-  const kind = tag[1].toLowerCase()
-  if (!isKind(kind)) throw new Error(`보드 단계의 꼬리표는 ${STAGE_KINDS.map((k) => `[${k}]`).join(', ')} 중 하나다: ${line}`)
-  return { kind, text }
-}
-
-// 단계 정의 목록. 같은 꼬리표가 둘이면 Error 다
-export function parseSteps(lines: string[]): MilestoneStep[] {
-  const steps = lines.map(parseStep)
-  const kinds = steps.flatMap((step) => (step.kind ? [step.kind] : []))
-  const twice = kinds.find((kind, i) => kinds.indexOf(kind) !== i)
-  if (twice) throw new Error(`보드 단계의 꼬리표 [${twice}] 가 둘이다`)
-  return steps
 }
 
 // 지시서의 `## 보드 단계` 절의 번호 줄. 절이 없거나 번호 줄이 없으면 null 이다
@@ -103,40 +74,12 @@ export function specSteps(text: string): MilestoneStep[] | null {
 
 // config.json 의 board 절과 finish 절의 배포 설정. 배포 설정은 [deploy] 단계를 끝낼 때만 쓴다. 값이 틀리면 ConfigError 다
 export function boardSettingsFromConfig(config: Config): BoardSettings {
-  const board = section<Record<string, unknown>>(config, 'board', BOARD_KEYS)
+  // 값 꼴과 거절은 키 정의 표(config-keys.ts 의 BOARD)가 정한다. 틀리면 타입 구역이 한 꼴의 ConfigError 를 던진다
+  const board = readKeys(config, 'board', ['steps', 'done_after', 'task_line'])
   const finish = section<Record<string, unknown>>(config, 'finish', FINISH_KEYS)
-  let steps: MilestoneStep[] | null = null
-  if (board.steps !== undefined) {
-    if (!Array.isArray(board.steps) || board.steps.length === 0 || !board.steps.every((line) => typeof line === 'string')) {
-      throw new ConfigError('설정 파일의 board.steps 는 비지 않은 문자열 목록이어야 한다')
-    }
-    try {
-      steps = parseSteps(board.steps as string[])
-    } catch (e) {
-      throw new ConfigError(`설정 파일의 board.steps: ${(e as Error).message}`)
-    }
-  }
-  let doneAfter: StageKind | null = null
-  if (board.done_after !== undefined) {
-    const value = board.done_after
-    if (typeof value !== 'string' || !(DONE_KINDS as readonly string[]).includes(value)) {
-      throw new ConfigError(`설정 파일의 board.done_after 는 ${DONE_KINDS.join(', ')} 중 하나다`)
-    }
-    doneAfter = value as StageKind
-  }
-  let taskLine: RegExp | null = null
-  if (board.task_line !== undefined) {
-    if (typeof board.task_line !== 'string' || !board.task_line) throw new ConfigError('설정 파일의 board.task_line 은 비지 않은 정규식 문자열이어야 한다')
-    try {
-      taskLine = new RegExp(board.task_line, 'mu')
-    } catch (e) {
-      throw new ConfigError(`설정 파일의 board.task_line 을 정규식으로 읽지 못했다: ${(e as Error).message}`)
-    }
-    if (!/\(\?<number>/.test(board.task_line)) throw new ConfigError('설정 파일의 board.task_line 에는 이름 붙은 묶음 (?<number>...) 이 있어야 한다')
-  }
   const workflow = typeof finish.deploy_workflow === 'string' ? finish.deploy_workflow : ''
   const branch = typeof finish.deploy_branch === 'string' ? finish.deploy_branch : ''
-  return { steps, doneAfter, deploy: workflow && branch ? { workflow, branch } : null, taskLine }
+  return { steps: board.steps ?? null, doneAfter: board.done_after ?? null, deploy: workflow && branch ? { workflow, branch } : null, taskLine: board.task_line ?? null }
 }
 
 // 단계 정의를 보드 줄과 stages 로 바꾼다. 번호는 start 부터다

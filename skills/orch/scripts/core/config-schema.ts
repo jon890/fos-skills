@@ -26,11 +26,8 @@
 // core 경계: core 안의 상대 모듈, node:path, node:crypto 와 이 파일의 zod 만 import 한다(skills/orch/tests/core-boundary.spec.ts).
 
 import * as z from 'zod'
-import { taskAdapterOf } from './task-adapters.ts'
 import { autoMergeConfig, DEFAULT_AUTO_MERGE, DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC, DEFAULT_REVIEW_MAX_ROUNDS, DEFAULT_REVIEW_ON_CAP, DEFAULT_REVIEW_REQUEST_AFTER_SEC, LEGACY_REVIEW_KEYS, REVIEW_CONFIG_KEYS } from './auto-merge.ts'
-import { autoAdvanceOf } from './auto-advance.ts'
 import { botPrRules } from './bot-prs.ts'
-import { DEFAULT_WAIT_EVENT_TIMEOUT_SEC, waitEventsOf } from './wait-events.ts'
 import {
   HOOK_EVENT_NAMES,
   holdCheckOf,
@@ -43,11 +40,10 @@ import {
   SWEEP_RETENTION_DAYS,
 } from './config.ts'
 import type { Config, Section } from './config.ts'
-import { ADR, atPath, CONTRACTS, DISTRIBUTE, DOCKER, FEEDBACK, HEAVY, HOOKS, ISSUES, keyDocOf, KNOWLEDGE, MIGRATIONS, PIPELINE, PLUGIN, REMOTE, REVIEW, ROUTING, TEST_TIMES, WORKER } from './config-keys.ts'
+import { ADR, atPath, BOARD, CONTRACTS, DISTRIBUTE, DOCKER, FEEDBACK, HEAVY, HOOKS, ISSUES, keyDocOf, KNOWLEDGE, MIGRATIONS, PIPELINE, PLUGIN, REMOTE, REVIEW, ROUTING, TEST_TIMES, WORKER } from './config-keys.ts'
 import type { DefaultInfo, FieldDoc, Form, KeyDef, KeyDoc, SectionKeys } from './config-keys.ts'
 import { integrationRules } from './integration-evidence.ts'
 import { isObject } from './json.ts'
-import { boardSettingsFromConfig, DEFAULT_DONE_AFTER, DEFAULT_STEP_LINES } from './milestones.ts'
 import { groupMap } from './overlap.ts'
 import { joined, sharedGroupsOf } from './refresh.ts'
 import { pyRegExp } from './regexp.ts'
@@ -335,20 +331,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
   adr: fromKeys('adr', ADR, { dirs: FREE }),
   // 두 키가 함께 있는지는 짝 규칙이 본다
   contracts: fromKeys('contracts', CONTRACTS, { merge_command: null, paths: null }),
-  board: {
-    task: viaConfig('board', 'task', taskAdapterOf, doc('보드 항목의 업무 번호를 맞추고 주소를 만드는 어댑터', none('업무 주소를 만들지 않는다'), {
-      adapter: { text: 'dooray 나 url-template', default: none('필수') },
-      web_url: { text: 'dooray 의 웹 주소', default: none('dooray 에서 필수') },
-      project: { text: 'dooray 의 기본 프로젝트', default: none('번호만 쓴다') },
-      url: { text: 'url-template 의 주소 틀({number} 포함)', default: none('url-template 에서 필수') },
-      name: { text: '칩에 보일 도구 이름', default: computed('어댑터 이름') },
-    }), ['adapter', 'web_url', 'project', 'url', 'name']),
-    steps: viaConfig('board', 'steps', boardSettingsFromConfig, doc('띄울 때 만드는 보드 마일스톤 단계. 지시서의 ## 보드 단계 절이 앞선다', value([...DEFAULT_STEP_LINES]))),
-    done_after: viaConfig('board', 'done_after', boardSettingsFromConfig, doc('마지막 PR 이 이 사건 단계에 닿으면 보드 항목을 done 으로 바꾼다. merge, deploy, release', value(DEFAULT_DONE_AFTER))),
-    task_line: viaConfig('board', 'task_line', boardSettingsFromConfig, doc('지시서에서 업무 번호(?<number>)와 제목(?<title>)을 읽는 정규식', computed('"두레이 업무: <프로젝트>/<번호>" 줄을 읽는 내장 정규식'))),
-    auto_advance: viaConfig('board', 'auto_advance', autoAdvanceOf, doc('false 면 STEP-READY 를 끄고 orch board auto-check 가 거절한다', value(true))),
-    wait_events: viaConfig('board', 'wait_events', waitEventsOf, doc(`사건 이름에서 {command, timeout_sec} 로 가는 객체. timeout_sec 기본은 ${DEFAULT_WAIT_EVENT_TIMEOUT_SEC}`, none('사건 대기 줄을 확인하지 않는다')), 'free'),
-  },
+  board: fromKeys('board', BOARD, { task: null, steps: null, done_after: null, task_line: null, auto_advance: null, wait_events: FREE }),
   review: fromKeys('review', REVIEW, { prepare: text }),
   feedback: fromKeys('feedback', FEEDBACK, { reviewer: leaf(isFeedbackReviewer, 'feedback.reviewer 는 영문이나 숫자로 시작하고 영문, 숫자, 밑줄, 점, 콜론, 하이픈만 쓰는 문자열이어야 한다') }),
   routing: fromKeys('routing', ROUTING, {

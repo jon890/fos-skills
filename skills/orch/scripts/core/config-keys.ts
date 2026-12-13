@@ -10,11 +10,14 @@
 // nullIsAbsent 가 true 면 null 을 생략과 같게 보고 기본값을 채운다. false 면 null 도 꼴이 판정한다(지금 거절한다).
 // 설명과 기본값 설명은 show --all 출력이라 글자를 바꾸면 출력이 달라진다.
 //
-// core 경계: 아무것도 불러오지 않는 core 모듈(json.ts, regexp.ts)만 import 한다. config.ts 를 불러오면 순환이라 절 이름을 글자로 쓴다.
+// core 경계: 아무것도 불러오지 않는 core 모듈(json.ts, regexp.ts, board-pr-stages.ts, step-ready.ts)만 import 한다. config.ts 를 불러오면 순환이라 절 이름을 글자로 쓴다.
 // zod 는 불러오지 않는다. 의존 설치가 실패한 머신에서도 설정을 읽는 명령이 돈다(스펙 REQ3).
 
+import { DEFAULT_STEP_LINES, parseSteps } from './board-pr-stages.ts'
+import type { MilestoneStep, StageKind } from './board-pr-stages.ts'
 import { isObject } from './json.ts'
 import { pyRegExp } from './regexp.ts'
+import { WAIT_EVENT_NAME } from './step-ready.ts'
 
 export type DefaultInfo = { kind: 'value'; value: unknown } | { kind: 'none'; note: string } | { kind: 'computed'; note: string }
 export type FieldDoc = { text: string; default: DefaultInfo }
@@ -529,6 +532,125 @@ export const TEST_TIMES = {
   min_samples: valued(positiveInt, DEFAULT_TEST_TIMES.minSamples, '절대 기준 판단을 시작하는 기록 수. samples 이하'),
 } as const satisfies SectionKeys
 
+// ---- board 절 -------------------------------------------------------------------------------------------------
+// 읽는 곳: core/milestones.ts 의 boardSettingsFromConfig(steps, done_after, task_line), core/auto-advance.ts 의 autoAdvanceOf,
+// core/task-adapters.ts 의 taskAdapterOf, core/wait-events.ts 의 waitEventsOf. 판정 함수는 이름과 반환 꼴을 지키고 이 표의 값을 조립한다.
+// 모두 null 을 거절한다
+
+// board.done_after 가 없을 때의 done 지점
+export const DEFAULT_DONE_AFTER: StageKind = 'merge'
+// done_after 로 고를 수 있는 사건. pr 은 머지 전이라 업무를 끝낸 것으로 볼 수 없다
+export const DONE_KINDS: readonly StageKind[] = ['merge', 'deploy', 'release']
+
+export const DEFAULT_WAIT_EVENT_TIMEOUT_SEC = 60
+export const MAX_WAIT_EVENT_TIMEOUT_SEC = 600
+export type WaitEvent = { command: string; timeoutSec: number }
+
+export type TaskAdapter = { kind: 'dooray'; name: '두레이'; host: string; webUrl: string; project: string }
+  | { kind: 'url-template'; name: string; host: string; url: string }
+export const TASK_ADAPTER_KEYS = { dooray: ['adapter', 'web_url', 'project'], 'url-template': ['adapter', 'url', 'name'] } as const
+
+// 생략하면 판정 함수가 기본값을 따로 채우는 키. show --all 에는 그 기본값을 보여 준다
+function shown<T, R>(def: KeyDef<T, R>, value: unknown): KeyDef<T, R> {
+  return { ...def, default: { kind: 'value', value: copy(value) } }
+}
+
+const boardSteps: Form<MilestoneStep[]> = (raw) => {
+  if (!Array.isArray(raw) || raw.length === 0 || !raw.every((line) => typeof line === 'string')) return fail('비지 않은 문자열 목록이어야 한다')
+  try {
+    return ok(parseSteps(raw))
+  } catch (e) {
+    return fail(`보드 단계로 읽혀야 한다(${(e as Error).message})`)
+  }
+}
+
+const taskLine: Form<RegExp> = (raw) => {
+  if (!isNonEmpty(raw)) return fail('비지 않은 정규식 문자열이어야 한다')
+  let re: RegExp
+  try {
+    re = new RegExp(raw, 'mu')
+  } catch (e) {
+    return fail(`정규식으로 읽혀야 한다(${(e as Error).message})`)
+  }
+  return /\(\?<number>/.test(raw) ? ok(re) : fail('이름 붙은 묶음 (?<number>...) 이 있어야 한다')
+}
+
+const adapterText = (value: unknown, key: string): FormResult<string> => (typeof value === 'string' && value.trim() ? ok(value) : fail('비지 않은 문자열이어야 한다', key))
+
+function adapterHost(value: string, key: string): FormResult<string> {
+  try {
+    const url = new URL(value)
+    if (['http:', 'https:'].includes(url.protocol) && url.host) return ok(url.host)
+  } catch {}
+  return fail('http 나 https 주소여야 한다', key)
+}
+
+// 어댑터마다 하위 키를 판정해 TaskAdapter 를 만든다. 하위 키를 판정하는 순서는 옮기기 전 코드와 같다
+const taskAdapter: Form<TaskAdapter> = (raw) => {
+  if (!isObject(raw)) return fail('객체여야 한다')
+  const kind = raw.adapter
+  if (typeof kind !== 'string' || !Object.hasOwn(TASK_ADAPTER_KEYS, kind)) return fail(`${Object.keys(TASK_ADAPTER_KEYS).join(' 나 ')} 여야 한다`, 'adapter')
+  const keys: readonly string[] = TASK_ADAPTER_KEYS[kind as keyof typeof TASK_ADAPTER_KEYS]
+  const extra = Object.keys(raw).filter((key) => !keys.includes(key)).sort()
+  if (extra.length > 0) return fail('모르는 키다', extra[0])
+  if (kind === 'dooray') {
+    const web = adapterText(raw.web_url, 'web_url')
+    if (!web.ok) return web
+    const webUrl = web.value.replace(/\/+$/, '')
+    const host = adapterHost(webUrl, 'web_url')
+    if (!host.ok) return host
+    const project = adapterText(raw.project, 'project')
+    if (!project.ok) return project
+    return ok({ kind: 'dooray', name: '두레이', host: host.value, webUrl, project: project.value })
+  }
+  const url = adapterText(raw.url, 'url')
+  if (!url.ok) return url
+  if (!url.value.includes('{number}')) return fail('{number} 가 있어야 한다', 'url')
+  const name = raw.name === undefined ? ok('업무') : adapterText(raw.name, 'name')
+  if (!name.ok) return name
+  const host = adapterHost(url.value, 'url')
+  if (!host.ok) return host
+  return ok({ kind: 'url-template', name: name.value, host: host.value, url: url.value })
+}
+
+// 사건 이름에서 { command, timeout_sec } 로 가는 객체. 이름 규칙은 core/step-ready.ts 의 WAIT_EVENT_NAME 이다
+const waitEvents: Form<Record<string, WaitEvent>> = (raw) => {
+  if (!isObject(raw)) return fail('사건 이름에서 { command, timeout_sec } 로 가는 객체여야 한다')
+  const events: Record<string, WaitEvent> = {}
+  for (const [name, entry] of Object.entries(raw)) {
+    if (!WAIT_EVENT_NAME.test(name)) return fail('사건 이름은 영문 소문자나 숫자로 시작하고 영문 소문자, 숫자, 하이픈만 쓰는 32자 이하여야 한다', name)
+    if (!isObject(entry)) return fail('객체여야 한다', name)
+    const extra = Object.keys(entry).filter((key) => key !== 'command' && key !== 'timeout_sec').sort()
+    if (extra.length > 0) return fail('모르는 키다', `${name}.${extra[0]}`)
+    if (typeof entry.command !== 'string' || !entry.command.trim()) return fail('비지 않은 문자열이어야 한다', `${name}.command`)
+    const timeout = entry.timeout_sec ?? DEFAULT_WAIT_EVENT_TIMEOUT_SEC
+    if (typeof timeout !== 'number' || !Number.isInteger(timeout) || timeout < 1 || timeout > MAX_WAIT_EVENT_TIMEOUT_SEC) {
+      return fail(`1 이상 ${MAX_WAIT_EVENT_TIMEOUT_SEC} 이하의 정수여야 한다`, `${name}.timeout_sec`)
+    }
+    events[name] = { command: entry.command, timeoutSec: timeout }
+  }
+  return ok(events)
+}
+
+export const BOARD = {
+  task: optional(taskAdapter, '업무 주소를 만들지 않는다', '보드 항목의 업무 번호를 맞추고 주소를 만드는 어댑터', {
+    fields: {
+      adapter: { text: 'dooray 나 url-template', default: { kind: 'none', note: '필수' } },
+      web_url: { text: 'dooray 의 웹 주소', default: { kind: 'none', note: 'dooray 에서 필수' } },
+      project: { text: 'dooray 의 기본 프로젝트', default: { kind: 'none', note: '번호만 쓴다' } },
+      url: { text: 'url-template 의 주소 틀({number} 포함)', default: { kind: 'none', note: 'url-template 에서 필수' } },
+      name: { text: '칩에 보일 도구 이름', default: { kind: 'computed', note: '어댑터 이름' } },
+    },
+  }),
+  // 생략하면 판정 함수가 null 을 돌려주고 부르는 쪽이 DEFAULT_STEPS 를 쓴다
+  steps: shown(optional(boardSteps, '', '띄울 때 만드는 보드 마일스톤 단계. 지시서의 ## 보드 단계 절이 앞선다'), DEFAULT_STEP_LINES),
+  // 생략하면 판정 함수가 null 을 돌려주고 부르는 쪽이 DEFAULT_DONE_AFTER 를 쓴다
+  done_after: shown(optional(oneOf(DONE_KINDS, `${DONE_KINDS.join(', ')} 중 하나여야 한다`), '', '마지막 PR 이 이 사건 단계에 닿으면 보드 항목을 done 으로 바꾼다. merge, deploy, release'), DEFAULT_DONE_AFTER),
+  task_line: computedBy(taskLine, '"두레이 업무: <프로젝트>/<번호>" 줄을 읽는 내장 정규식', '지시서에서 업무 번호(?<number>)와 제목(?<title>)을 읽는 정규식'),
+  auto_advance: valued(bool, true, 'false 면 STEP-READY 를 끄고 orch board auto-check 가 거절한다'),
+  wait_events: optional(waitEvents, '사건 대기 줄을 확인하지 않는다', `사건 이름에서 {command, timeout_sec} 로 가는 객체. timeout_sec 기본은 ${DEFAULT_WAIT_EVENT_TIMEOUT_SEC}`),
+} as const satisfies SectionKeys
+
 // 꼴이 알린 하위 경로를 키 경로에 붙인다. [번호] 로 시작하면 점 없이 붙인다
 export function atPath(path: string, at: string | undefined): string {
   if (at === undefined) return path
@@ -539,6 +661,9 @@ export function atPath(path: string, at: string | undefined): string {
 export function valueAt(raw: unknown, at: string | undefined): unknown {
   if (at === undefined) return raw
   if (isObject(raw) && Object.hasOwn(raw, at)) return raw[at]
+  // 객체 안의 객체(wait_events 의 <이름>.command 같은 것)
+  const dot = at.indexOf('.')
+  if (isObject(raw) && dot > 0 && !at.startsWith('[') && Object.hasOwn(raw, at.slice(0, dot))) return valueAt(raw[at.slice(0, dot)], at.slice(dot + 1))
   const match = /^\[(\d+)\](?:\.(.+))?$/.exec(at)
   if (!match || !Array.isArray(raw)) return raw
   const item = raw[Number(match[1])]
@@ -547,6 +672,7 @@ export function valueAt(raw: unknown, at: string | undefined): unknown {
 
 // 옮긴 절만 더한다. 옮기지 않은 절은 core/config.ts 의 section 과 <절>_KEYS 로 읽는다
 export const CONFIG_KEYS = {
+  board: BOARD,
   heavy: HEAVY,
   remote: REMOTE,
   adr: ADR,
