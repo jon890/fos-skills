@@ -7,7 +7,6 @@ type Lookup = number | string
 type CacheEntry = { until: number; pull: Pull | null }
 type Target = NonNullable<ReturnType<typeof apiTarget>>
 const BATCH_SIZE = 40
-const TITLE_BUDGET_MS = 2_000
 const ACTIVE_TTL_MS = 30_000
 const FAILED_TTL_MS = 5 * 60_000
 
@@ -53,19 +52,19 @@ async function fetchBatch(repo: string, target: Target | null, keys: Lookup[]): 
 }
 
 export function createPrTitleReader() {
-  const repos = new Map<string, { cache: Map<Lookup, CacheEntry>; pending: Map<Lookup, Promise<void>>;
+  const repos = new Map<string, { cache: Map<Lookup, CacheEntry>; pending: Set<Lookup>;
     target?: { until: number; value: Promise<Target | null> } }>()
   const workers = Array.from({ length: 4 }, () => Promise.resolve())
   let nextWorker = 0
-  return async (groups: ReturnType<typeof tasksJson>, deadline = Infinity): Promise<void> => {
-    const pendingJobs = new Set<Promise<void>>()
-    const applyTitles = groups.map(group => {
+  return (groups: ReturnType<typeof tasksJson>): boolean => {
+    let reading = false
+    for (const group of groups) {
       const done = group.done.filter(task => task.pr && !task.pr_title)
       const active = group.active.filter(task => task.branch)
       const keys = new Set<Lookup>([...done.map(task => task.pr!), ...active.map(task => task.branch)])
-      if (!keys.size) return
+      if (!keys.size) continue
       let state = repos.get(group.repo)
-      if (!state) { state = { cache: new Map(), pending: new Map() }; repos.set(group.repo, state) }
+      if (!state) { state = { cache: new Map(), pending: new Set() }; repos.set(group.repo, state) }
       const { cache, pending } = state
       const now = Date.now()
       const missing = [...keys].filter(key => (cache.get(key)?.until ?? 0) <= now && !pending.has(key))
@@ -91,31 +90,17 @@ export function createPrTitleReader() {
           })
         })
         workers[worker] = job
-        for (const key of batch) pending.set(key, job)
+        for (const key of batch) pending.add(key)
       }
-      for (const key of keys) {
-        const job = pending.get(key)
-        if (job) pendingJobs.add(job)
-      }
-      return () => {
-        for (const task of [...done, ...active]) {
-          const hit = cache.get(task.pr ?? task.branch)
-          if (hit?.pull && hit.until > Date.now()) {
-            task.title = task.pr_title = hit.pull.title
-            task.pr = hit.pull.number
-          }
+      if ([...keys].some(key => pending.has(key))) reading = true
+      for (const task of [...done, ...active]) {
+        const hit = cache.get(task.pr ?? task.branch)
+        if (hit?.pull && hit.until > now) {
+          task.title = task.pr_title = hit.pull.title
+          task.pr = hit.pull.number
         }
       }
-    })
-    // 늦게 도착한 제목은 캐시에 남겨 다음 요청에서 쓴다.
-    const waitMs = Math.min(TITLE_BUDGET_MS, deadline - Date.now())
-    if (pendingJobs.size && waitMs > 0) {
-      let timer: ReturnType<typeof setTimeout> | undefined
-      try {
-        const timeout = new Promise<void>(resolve => { timer = setTimeout(resolve, waitMs) })
-        await Promise.race([Promise.all(pendingJobs), timeout])
-      } finally { clearTimeout(timer) }
     }
-    for (const apply of applyTitles) apply?.()
+    return reading
   }
 }

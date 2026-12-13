@@ -226,20 +226,18 @@ test('포트가 이미 쓰이면 다른 포트를 고르지 않고 DASHBOARD-POR
   } finally { busy.close() }
 })
 
-test('제목 조회가 늦으면 작업 목록은 브랜치로 먼저 응답하고 다음 요청에 조회한 제목을 붙인다', async () => {
+test('제목 조회가 2초를 넘겨도 작업 목록의 재조회가 이어지고 조회가 끝나면 멈춘다', async () => {
   writeFileSync(join(dir, 'repo', '.orch', 'state', 'routing-log.jsonl'), JSON.stringify(record(2)))
   const release = join(dir, 'release')
   const gh = join(dir, 'bin', 'gh')
   writeFileSync(gh, `#!${process.execPath}
-if (process.argv[2] === 'repo') {
-  console.log(JSON.stringify({ url: 'https://git.example.test/example/repo' }))
-  process.exit(0)
-}
 const { existsSync } = require('node:fs')
 const timer = setInterval(() => {
   if (!existsSync(${JSON.stringify(release)})) return
   clearInterval(timer)
-  console.log(JSON.stringify({ data: { repository: { p0: { number: 2, title: '늦게 도착한 제목' } } } }))
+  console.log(JSON.stringify(process.argv[2] === 'repo'
+    ? { url: 'https://git.example.test/example/repo' }
+    : { data: { repository: { p0: { number: 2, title: '늦게 도착한 제목' } } } }))
 }, 10)
 `)
   const port = await freePort()
@@ -248,6 +246,11 @@ const timer = setInterval(() => {
   const url = '/api/tasks?period=all'
   const first = await call(port, url)
   assert.equal(JSON.parse(first.body)[0].done[0].title, 'topic/2')
+  await delay(2100)
+  const pending = await call(port, url)
+  assert.notEqual(JSON.parse(pending.body)[0].coordinator.status, '읽는 중')
+  assert.equal(pending.reading, true)
+  assert.equal(JSON.parse(pending.body)[0].done[0].title, 'topic/2')
   writeFileSync(release, '')
   const second = await waitForTasks(port, url)
   assert.equal(JSON.parse(second.body)[0].done[0].title, '늦게 도착한 제목')

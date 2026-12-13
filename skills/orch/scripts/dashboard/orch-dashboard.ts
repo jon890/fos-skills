@@ -39,7 +39,6 @@ type DashboardSnapshot = {
   data: ReturnType<typeof snapshot>
   tokensStarted: boolean
   tokenError?: Error
-  titles: Map<string, { waiting: boolean }>
 }
 
 function send(res: ServerResponse, status: number, body: string, type = 'application/json; charset=utf-8'): void {
@@ -92,7 +91,7 @@ function main(): Promise<number> | number {
     tokenWorker.postMessage({ id: current.id, data: current.data.data, now, home, prices, coordinatorTurns: coordinatorTurns! } satisfies TaskTokenRequest)
   }
 
-  const handle = async (req: IncomingMessage, res: ServerResponse) => {
+  const handle = (req: IncomingMessage, res: ServerResponse) => {
     if (!allowedHost(req.headers.host, port)) return send(res, 403, JSON.stringify({ error: 'Host 머리가 이 맥 주소가 아니다' }))
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, JSON.stringify({ error: 'GET 과 HEAD 만 받는다' }))
     const url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`)
@@ -109,7 +108,7 @@ function main(): Promise<number> | number {
         const ctx: Context = { now, prices: readModelPrices(), home, coordinator, memo, readSessionFile,
           coordinatorTurns: new Map(), limits: limits.read }
         const data = snapshot(ctx)
-        cached = { id: ++snapshotId, readAt: Date.now(), ctx, data, tokensStarted: false, titles: new Map() }
+        cached = { id: ++snapshotId, readAt: Date.now(), ctx, data, tokensStarted: false }
       }
       const { readAt, ctx, data: s } = cached
       let body: unknown
@@ -122,17 +121,8 @@ function main(): Promise<number> | number {
         if (req.method === 'GET') {
           const reading = tasksReading(groups)
           if (reading) startTaskTokens(cached)
-          const key = JSON.stringify([repo, period])
-          let titles = cached.titles.get(key)
-          if (!titles && groups.some(g => g.done.some(t => t.pr && !t.pr_title) || g.active.some(t => t.branch))) {
-            titles = { waiting: true }
-            cached.titles.set(key, titles)
-            const lookup = titles
-            void readPrTitles(groups).finally(() => { lookup.waiting = false }).catch(() => {})
-          }
-          // 이미 알아낸 제목을 즉시 적용하고, 남은 조회는 기존 조회와 공유한다.
-          await readPrTitles(groups, 0)
-          if (reading || titles?.waiting) res.setHeader('x-orch-tasks-reading', '1')
+          const readingTitles = readPrTitles(groups)
+          if (reading || readingTitles) res.setHeader('x-orch-tasks-reading', '1')
         }
         body = groups
       }
