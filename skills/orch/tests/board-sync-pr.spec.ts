@@ -53,9 +53,9 @@ describe('board-sync', () => {
     assert.equal(result.board['review-pr-12abc'].status, 'doing')
   })
 
-  test('BOARD_BIN 이 없으면 저장소의 extensions/work-board/bin/board.ts 가 보드 항목을 done 으로 바꾼다', () => {
+  test('board.ts 를 띄우지 않고 보드 저장소로 항목을 done 으로 바꾼다(BOARD_BIN 이 없는 경로여도 된다)', () => {
     states['7'] = 'MERGED'
-    const r = sync([{ id: 'a', status: 'doing', pr: '#7', details: ['1. 구현 #7'] }])
+    const r = sync([{ id: 'a', status: 'doing', pr: '#7', details: ['1. 구현 #7'] }], [], { env: { BOARD_BIN: join(tmp, 'no-board.ts') } })
     assert.equal(r.code, 0, r.result.stderr)
     assert.equal(r.board.a.status, 'done')
   })
@@ -165,14 +165,40 @@ describe('board-sync', () => {
     assert.equal(r.result.stdout, 'a -> done\n  step a 1 --auto merge:7\n  set a done --worktree  --auto merge:7\nboard-sync: a\n')
   })
 
-  test('단계 목록을 모르는 보드 명령이면 고치지 않고 1 로 멈춘다', () => {
-    const oldBin = join(tmp, 'old-board.py')
-    writeFileSync(oldBin, 'import sys\nsys.exit(2)\n')
+  test('--board-bin 은 더 받지 않아 사용법 오류 2 로 끝나고 보드를 고치지 않는다', () => {
     states['7'] = 'MERGED'
-    const r = sync([{ id: 'a', status: 'doing', pr: '7', details: ['1. 구현'] }], [], { boardBin: oldBin })
-    assert.equal(r.code, 1)
+    const r = sync([{ id: 'a', status: 'doing', pr: '7', details: ['1. 구현 #7'] }], ['--board-bin', join(tmp, 'board.py')])
+    assert.equal(r.code, 2)
     assert.equal(r.board.a.status, 'doing')
-    assert.match(r.result.stderr, /단계 목록을 읽지 못했다: a/)
+    assert.match(r.result.stderr, /사용법: board-sync\.ts/)
+  })
+
+  test('조회 중 사람이 제목과 단계 글을 고쳐도 통째 저장이 그 글을 덮지 않고 머지 반영과 함께 남긴다(REQ2)', () => {
+    states['7'] = 'MERGED'
+    states.editOnce = { board, id: 'a', fields: { title: '사람이 고친 제목' }, firstLine: '1. 구현 #7 사람이 고침' }
+    const r = sync([{ id: 'a', status: 'doing', title: '원래 제목', pr: '#7', details: ['1. 구현 #7', '남은 일: PR 9'] }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.status, 'done')
+    assert.equal(r.board.a.title, '사람이 고친 제목')
+    assert.deepEqual(r.board.a.details, [step('1. 구현 #7 사람이 고침', true)])
+  })
+
+  test('조회 중 사람이 pr 칸에 새 PR 을 더하면 그 항목은 다음 틱으로 미루고 사람 값을 남기며, 다음 항목은 반영한다(REQ2)', () => {
+    states['7'] = 'MERGED'
+    states['8'] = 'MERGED'
+    states.editOnce = { board, id: 'a', fields: { pr: '#5, #7' } }
+    const r = sync([
+      { id: 'a', status: 'doing', pr: '#7', stages: 'pr=1,merge=2', details: ['1. PR', '2. 머지'] },
+      { id: 'b', status: 'doing', pr: '#8', details: ['1. 구현 #8'] },
+    ], [], { env: { ORCH_OUTPUT: 'short' } })
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.match(r.result.stdout, /BOARD a stale/)
+    assert.match(r.result.stderr, /board-sync: a 의 줄이 바뀌어 다음 틱에 다시 읽는다/)
+    assert.equal(r.board.a.pr, '#5, #7')
+    assert.deepEqual(r.board.a.details, [step('1. PR', false), step('2. 머지', false)])
+    assert.equal(r.board.a.status, 'doing')
+    assert.equal(r.board.b.status, 'done')
+    assert.match(r.result.stdout, /BOARD-SYNC 1/)
   })
 
   test('보드를 읽지 못하면 1 이다', () => {

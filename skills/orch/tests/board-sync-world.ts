@@ -2,7 +2,8 @@
 //
 // 가짜 gh 는 --repo 로 준 폴더의 state.json 에서 PR 번호의 상태를 읽는다. 없는 번호는 조회 실패다.
 // 값이 문자열이면 그 상태이고 draft 는 아니다. `{state, isDraft}` 객체면 그 JSON 을 그대로 낸다.
-// BOARD_BIN 을 주지 않으므로 기본 보드 명령(extensions/work-board/bin/board.ts)이 항목을 고친다.
+// board-sync 는 보드 저장소(modules/work-board/store.ts)를 프로세스 안에서 불러 항목을 고친다.
+// state.editOnce({ board, id, fields, firstLine })가 있으면 가짜 gh 가 첫 조회 때 한 번 보드를 고친다. 조회 중 사람이 고친 경우를 재현한다.
 // 테스트가 늘어 한 파일이 1분을 넘자, 실행기가 묶음을 동시에 돌리도록 파일을 나누며 이 파일로 뺐다.
 
 import assert from 'node:assert/strict'
@@ -26,6 +27,16 @@ export const FAKE_GH = `const fs = require('node:fs')
 const state = JSON.parse(fs.readFileSync('state.json', 'utf8'))
 const args = process.argv.slice(2)
 const say = (value) => fs.writeSync(1, (typeof value === 'string' ? value : JSON.stringify(value)) + '\\n')
+// 잠금을 모르는 사람의 수정: 첫 조회 때 한 번 보드 항목의 칸을 바꾸고, 첫 줄 글을 바꾼다
+const edit = state.editOnce
+if (edit && !fs.existsSync('edited.flag')) {
+  fs.writeFileSync('edited.flag', '')
+  const board = JSON.parse(fs.readFileSync(edit.board, 'utf8'))
+  const item = board.items.find((one) => one.id === edit.id)
+  Object.assign(item, edit.fields || {})
+  if (edit.firstLine) item.details[0] = typeof item.details[0] === 'string' ? edit.firstLine : { ...item.details[0], text: edit.firstLine }
+  fs.writeFileSync(edit.board, JSON.stringify(board))
+}
 const head = args.includes('--head') ? args[args.indexOf('--head') + 1] : null
 if (args[0] === 'run' && args[1] === 'list') say(state.runs || [])
 else if (args[1] === 'view' && args.includes('body,headRefOid,headRefName')) {
@@ -112,10 +123,10 @@ export function mergeCommit(pr: string, files: Record<string, string> = {}): str
 }
 
 // 보드를 쓰고 동기화한 뒤 종료 코드와 id 별 항목을 낸다
-export function sync(items: Json[], extra: string[] = [], opts: { boardBin?: string; env?: Record<string, string>; spawn?: boolean } = {}): { code: number | null; board: Record<string, Json>; result: Result } {
+export function sync(items: Json[], extra: string[] = [], opts: { env?: Record<string, string>; spawn?: boolean } = {}): { code: number | null; board: Record<string, Json>; result: Result } {
   writeFileSync(join(tmp, 'state.json'), JSON.stringify(states))
   writeFileSync(board, JSON.stringify({ items }))
-  const result = run(['--board', board, '--repo', tmp, ...extra, ...(opts.boardBin ? ['--board-bin', opts.boardBin] : [])], { env: opts.env, spawn: opts.spawn })
+  const result = run(['--board', board, '--repo', tmp, ...extra], { env: opts.env, spawn: opts.spawn })
   return { code: result.code, board: load(), result }
 }
 
