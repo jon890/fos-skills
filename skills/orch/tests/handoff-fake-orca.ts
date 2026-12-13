@@ -15,33 +15,48 @@ function option(argv: string[], name: string): string | undefined {
   return at >= 0 ? argv[at + 1] : undefined
 }
 
-function main(argv: string[]): number {
-  const file = process.env.FAKE_ORCA_BOX!
+export type FakeOrcaResult = { code: number; stdout: string; stderr: string }
+
+// 실행 파일로 띄울 때와 분배 테스트의 진입점(distribute-driver.ts)이 같은 프로세스에서 부를 때 함께 쓴다
+export function fakeOrca(argv: string[], env: NodeJS.ProcessEnv = process.env): FakeOrcaResult {
+  let stdout = ''
+  let stderr = ''
+  const code = answer(argv, env, (text) => { stdout += text }, (text) => { stderr += text })
+  return { code, stdout, stderr }
+}
+
+function answer(argv: string[], env: NodeJS.ProcessEnv, out: (text: string) => void, err: (text: string) => void): number {
+  const file = env.FAKE_ORCA_BOX!
   const box = JSON.parse(readFileSync(file, 'utf8')) as { next: number; messages: Message[]; workers?: unknown[]; closed?: string[] }
-  const reply = (result: unknown) => { process.stdout.write(JSON.stringify({ ok: true, result }) + '\n'); return 0 }
+  const reply = (result: unknown) => { out(JSON.stringify({ ok: true, result }) + '\n'); return 0 }
   if (argv[0] === 'orchestration' && argv[1] === 'send') {
-    if (process.env.FAKE_ORCA_FAIL) {
-      process.stdout.write(JSON.stringify({ ok: false, error: { code: 'unreachable', message: '상대 서버에 닿지 못했다' } }) + '\n')
+    if (env.FAKE_ORCA_FAIL) {
+      out(JSON.stringify({ ok: false, error: { code: 'unreachable', message: '상대 서버에 닿지 못했다' } }) + '\n')
       return 1
     }
     const id = `msg_${box.next}`
-    box.messages.push({ id, to: option(argv, '--on')!, target: option(argv, '--to'), from_handle: `${process.env.FAKE_ORCA_SELF!} on ${process.env.FAKE_ORCA_DEVICE!}`, subject: option(argv, '--subject')!, body: option(argv, '--body')!, sequence: box.next++ })
+    box.messages.push({ id, to: option(argv, '--on')!, target: option(argv, '--to'), from_handle: `${env.FAKE_ORCA_SELF!} on ${env.FAKE_ORCA_DEVICE!}`, subject: option(argv, '--subject')!, body: option(argv, '--body')!, sequence: box.next++ })
     writeFileSync(file, JSON.stringify(box))
     return reply({ message: { id } })
   }
-  if (argv[0] === 'orchestration' && argv[1] === 'inbox') return reply({ messages: box.messages.filter((m) => m.to === process.env.FAKE_ORCA_ENV) })
+  if (argv[0] === 'orchestration' && argv[1] === 'inbox') return reply({ messages: box.messages.filter((m) => m.to === env.FAKE_ORCA_ENV) })
   if (argv[0] === 'orchestration' && argv[1] === 'worker-list') return reply({ workers: (box.workers ?? []).filter((row) => { const run = (row as { run?: string }).run; const at = argv.indexOf('--run'); return run === undefined || (at >= 0 && argv[at + 1] === run) }) })
   if (argv[0] === 'terminal' && argv[1] === 'close') {
-    if (process.env.FAKE_ORCA_CLOSE_FAIL) {
-      process.stdout.write(JSON.stringify({ ok: false, error: { code: 'busy', message: '터미널을 닫지 못했다' } }) + '\n')
+    if (env.FAKE_ORCA_CLOSE_FAIL) {
+      out(JSON.stringify({ ok: false, error: { code: 'busy', message: '터미널을 닫지 못했다' } }) + '\n')
       return 1
     }
     box.closed = [...(box.closed ?? []), option(argv, '--terminal')!]
     writeFileSync(file, JSON.stringify(box))
     return reply({ closed: true })
   }
-  process.stderr.write(`가짜 orca 가 모르는 명령: ${argv.join(' ')}\n`)
+  err(`가짜 orca 가 모르는 명령: ${argv.join(' ')}\n`)
   return 1
 }
 
-if (import.meta.main) process.exitCode = main(process.argv.slice(2))
+if (import.meta.main) {
+  const done = fakeOrca(process.argv.slice(2))
+  process.stdout.write(done.stdout)
+  process.stderr.write(done.stderr)
+  process.exitCode = done.code
+}
