@@ -30,7 +30,8 @@
 // ORCA 환경 변수로 orca 실행 파일을 바꾼다.
 
 import { objectOr } from '../core/json.ts'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { legacyHandoffRefusal, legacyHandoffRefusals } from '../lib/legacy-handoff.ts'
 import { parseArgs } from 'node:util'
@@ -268,7 +269,8 @@ function fillIds(given: { from?: string; task?: string; dispatch?: string }): { 
   return { ids: { from, task, dispatch: given.dispatch || pick.dispatch }, filled }
 }
 
-function main(argv: string[]): number {
+// 테스트는 같은 프로세스 실행기(tests/fixtures/github-memory-main.ts)로 부른다
+export function main(argv: string[]): number {
   let values
   try {
     const spec = {
@@ -388,4 +390,6 @@ function main(argv: string[]): number {
   return 0
 }
 
-process.exitCode = main(process.argv.slice(2))
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  process.exitCode = main(process.argv.slice(2))
+}

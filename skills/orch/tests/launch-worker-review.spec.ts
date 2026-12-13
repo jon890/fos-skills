@@ -8,7 +8,6 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, w
 import { dirname, join } from 'node:path'
 import { after, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { linkBin } from '../../../modules/testkit/fake-bin.ts'
 import { recordHistory } from '../scripts/lib/launch-history.ts'
 import { codexUsage, CREATOR } from './fixtures/usage-limits.ts'
 import { CLAUDE, CODEX, both, env, launch, lines, shown, spec, state, tmp, worktree, useLaunchWorld } from './launch-worker-world.ts'
@@ -77,7 +76,9 @@ describe('리뷰 worker 준비', () => {
     reviewSpec(5)
     const args = ['--agent', 'codex', '--model', 'gpt-6.2-sol', '--effort', 'medium']
     writeFileSync(spec, readFileSync(spec, 'utf8') + 'worker 선택: `codex` `gpt-6.2-sol` effort `medium`. 행: review. 이유: 다른 제공자.\n')
-    env.GH = linkBin(tmp, 'gh', 'console.log(JSON.stringify({ headRefName: "feat/impl", url: "https://github.com/o/r/pull/5" }))')
+    // 리뷰 PR 조회는 GitHub 포트의 메모리 모델이 답한다(fixtures/launch-worker-run.ts 의 GITHUB_MEMORY)
+    env.GITHUB_MEMORY = join(tmp, 'memory.json')
+    writeFileSync(env.GITHUB_MEMORY, JSON.stringify({ state: { prs: { 5: { headRefName: 'feat/impl', url: 'https://github.com/o/r/pull/5' } } } }))
     env.ORCH_SYSTEM_CODEX_HOME = join(tmp, 'codex-home')
     const accounts = { codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } } }
     codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 100)

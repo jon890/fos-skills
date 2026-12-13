@@ -378,23 +378,27 @@ function isDirectRun(): boolean {
   }
 }
 
-function finish(reason: string | null): void {
+function finish(reason: string | null): Promise<void> {
   const decision = {
     hookEventName: 'PreToolUse',
     permissionDecision: 'deny',
     permissionDecisionReason: reason,
   }
   const text = reason === null ? '' : `${JSON.stringify({ hookSpecificOutput: decision })}\n`
-  process.stdout.write(text, () => process.exit(0))
+  return new Promise((resolve) => process.stdout.write(text, () => resolve()))
 }
 
-async function main(): Promise<void> {
+// 훅 입력을 읽어 막을 이유가 있으면 거절 JSON 을 낸다. 늘 0 이다. 테스트는 같은 프로세스 실행기(tests/fixtures/github-memory-main.ts)로 부른다
+export async function main(): Promise<number> {
+  let reason: string | null = null
   try {
     const invocation = hookInvocation()
-    finish(invocation ? await blockReason(invocation.command, invocation.cwd) : null)
+    reason = invocation ? await blockReason(invocation.command, invocation.cwd) : null
   } catch {
-    finish(null)
+    reason = null
   }
+  await finish(reason)
+  return 0
 }
 
-if (isDirectRun()) void main()
+if (isDirectRun()) void main().then(() => process.exit(0))

@@ -1,7 +1,8 @@
 // Claude Code 와 Codex 모두 PreToolUse 에 tool_name: Bash 와 tool_input.command 를 보내고 같은 거부 응답을 읽는다.
 // worker 가 열린 PR 을 맡은 동안 worker_done 을 보내면 거부한다.
 // 터미널, 지시서, PR 을 확인하지 못하면 통과시킨다(fail-open). 완료 보고를 영영 막으면 worker 가 멈춘다.
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { launchSkipsPr } from '../scripts/lib/completion.ts'
 import { github } from '../scripts/lib/github/port.ts'
 import { readLaunch } from '../scripts/lib/launched.ts'
@@ -54,11 +55,18 @@ async function blockReason(command: string, cwd: string): Promise<string | null>
   return null
 }
 
-const invocation = hookInvocation()
-const reason = invocation ? await blockReason(invocation.command, invocation.cwd).catch(() => null) : null
-if (reason) {
-  const decision = { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason }
-  process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + '\n', () => process.exit(0))
-} else {
+// 훅 입력을 읽어 막을 이유가 있으면 거절 JSON 을 낸다. 늘 0 이다. 테스트는 같은 프로세스 실행기(tests/fixtures/github-memory-main.ts)로 부른다
+export async function main(): Promise<number> {
+  const invocation = hookInvocation()
+  const reason = invocation ? await blockReason(invocation.command, invocation.cwd).catch(() => null) : null
+  if (reason) {
+    const decision = { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason }
+    await new Promise<void>((resolve) => process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + '\n', () => resolve()))
+  }
+  return 0
+}
+
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  await main()
   process.exit(0)
 }

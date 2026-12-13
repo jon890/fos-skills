@@ -98,7 +98,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -435,7 +435,8 @@ async function joinQueue(wrapper: Wrapper, pr: PrArg): Promise<number> {
   }
 }
 
-async function main(argv: string[]): Promise<number> {
+// 테스트는 withLaunch 로 머지 큐 실행과 마무리 띄우기를 바꿔 같은 프로세스에서 부른다
+export async function main(argv: string[]): Promise<number> {
   let parsed: ReturnType<typeof splitArgs>
   try {
     parsed = splitArgs(argv)
@@ -531,16 +532,18 @@ function onSignal(signal: NodeJS.Signals): void {
   signalled ??= signal
   void stopChildren(signal, QUEUE_STOP_GRACE_MS)
 }
-process.on('SIGTERM', onSignal)
-process.on('SIGINT', onSignal)
-process.on('SIGHUP', onSignal)
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === SCRIPT)) {
+  process.on('SIGTERM', onSignal)
+  process.on('SIGINT', onSignal)
+  process.on('SIGHUP', onSignal)
 
-main(process.argv.slice(2)).then(
-  (code) => {
-    process.exitCode = code
-  },
-  (e) => {
-    process.stderr.write(`${(e as Error)?.stack ?? String(e)}\n`)
-    process.exitCode = 1
-  },
-)
+  main(process.argv.slice(2)).then(
+    (code) => {
+      process.exitCode = code
+    },
+    (e) => {
+      process.stderr.write(`${(e as Error)?.stack ?? String(e)}\n`)
+      process.exitCode = 1
+    },
+  )
+}

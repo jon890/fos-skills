@@ -124,6 +124,7 @@ import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { isObject } from '../core/json.ts'
 import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { autoMergeConfig, compareVersion, migrationOf, watchedDirs } from '../lib/auto-merge.ts'
@@ -480,7 +481,7 @@ function targetDirs(repo: string, kind: ReserveKind, module: string, picked: str
   return { dir, listed: [...new Set(Object.values(watched).flat())], numberOf: (path) => migrationOf(path, watched) }
 }
 
-async function main(argv: string[]): Promise<number> {
+async function lookup(argv: string[]): Promise<number> {
   let parsed
   try {
     parsed = parse(argv)
@@ -647,12 +648,16 @@ function againSuffix(previous: Reservation | null, reservation: Reservation): st
   return previous.label === reservation.label ? ' same' : ` new ${previous.label}`
 }
 
-main(process.argv.slice(2)).then(
-  (code) => {
-    process.exitCode = code
-  },
-  (e: unknown) => {
+// 예상하지 못한 예외는 LOOKUP-FAIL 한 줄과 종료 코드 1 이다. 테스트는 같은 프로세스 실행기(tests/fixtures/github-memory-main.ts)로 부른다
+export async function main(argv: string[]): Promise<number> {
+  try {
+    return await lookup(argv)
+  } catch (e) {
     say(`LOOKUP-FAIL ${oneLine(e instanceof Error ? e.message : String(e))}`)
-    process.exitCode = 1
-  },
-)
+    return 1
+  }
+}
+
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  main(process.argv.slice(2)).then((code) => { process.exitCode = code })
+}

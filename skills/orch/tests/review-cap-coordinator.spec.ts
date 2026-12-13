@@ -13,6 +13,7 @@ import { checkReadiness } from '../scripts/lib/merge-readiness.ts'
 import { judgeTrustedBotReviews, reviewCapConfirmMarker, type BotReviewData } from '../scripts/lib/review-bot.ts'
 import { BOT, BOT_SETTING, MARKER } from './fixtures/codex-review.ts'
 import { fakeBin } from './fixtures/fake-bin.ts'
+import { ReviewGitHub } from './fixtures/review-memory.ts'
 import { main as reviewRequest } from '../scripts/queue/review-request.ts'
 
 const [C1, C2, C3, C4, C5, C6] = ['a', 'b', 'c', 'd', 'e', 'f'].map((ch) => ch.repeat(40))
@@ -68,16 +69,14 @@ function prRepo(t: TestContext, head: string, rows: BotReviewData, onCap?: strin
   assert.equal(spawnSync('git', ['init', '-b', 'main'], { cwd: repo }).status, 0)
   mkdirSync(join(repo, '.orch'), { recursive: true })
   writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: { trusted_bots: [BOT_SETTING], max_rounds: 4, ...(onCap ? { on_cap: onCap } : {}) } } }))
-  const fake = fakeBin(repo, 'gh', [
-    { args: ['api', 'repos/o/r/collaborators/coordinator/permission'], stdout: JSON.stringify({ permission: 'admin' }) },
-    { args: ['api', 'repos/o/r/collaborators/reader/permission'], stdout: JSON.stringify({ permission: 'read' }) },
-    { args: ['pr', 'view'], stdout: JSON.stringify({ headRefOid: head, url: 'https://github.test/o/r/pull/12' }) },
-    { args: ['api', 'graphql'], stdout: JSON.stringify({ data: { repository: { pullRequest: pullRequest(head, rows) } } }) },
-    { code: 1, stderr: 'unexpected call' },
-  ])
+  // GitHub 은 메모리 모델이 답한다. 포트를 거치지 않은 gh 호출은 가짜 실행 파일이 실패로 답하고, 테스트 끝에 없었는지 본다
+  const fake = new ReviewGitHub().allow('coordinator', 'admin').allow('reader', 'read')
+    .showPr(12, { headRefOid: head, url: 'https://github.test/o/r/pull/12' }).showReviews(12, pullRequest(head, rows))
+  const direct = fakeBin(repo, 'gh', [{ code: 1, stderr: 'unexpected call' }])
   const previous = { GH: process.env.GH, ORCH_DIR: process.env.ORCH_DIR }
-  Object.assign(process.env, { GH: fake.path, ORCH_DIR: join(repo, '.orch') })
+  Object.assign(process.env, { GH: direct.path, ORCH_DIR: join(repo, '.orch') })
   t.after(() => {
+    assert.deepEqual(direct.calls(), [], '포트를 거치지 않은 gh 호출이 있다')
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[key]
       else process.env[key] = value
@@ -87,12 +86,12 @@ function prRepo(t: TestContext, head: string, rows: BotReviewData, onCap?: strin
 }
 
 async function readiness(t: TestContext, head: string, rows: BotReviewData, onCap?: string) {
-  const { repo } = prRepo(t, head, rows, onCap)
-  return checkReadiness(
+  const { repo, fake } = prRepo(t, head, rows, onCap)
+  return fake.run(() => checkReadiness(
     { repo, number: 12, head, base: 'main', branch: 'fix/example', host: 'github.test', slug: 'o/r', draft: false },
     { scope: 'light', only: ['review'] },
     { known: { reviewRollup: { ok: true, value: [], head } } },
-  )
+  ))
 }
 
 describe('재리뷰 상한 도달 처리(on_cap)', { concurrency: 1 }, () => {
@@ -186,14 +185,14 @@ describe('재리뷰 상한 도달 처리(on_cap)', { concurrency: 1 }, () => {
     const out: string[] = []
     t.mock.method(console, 'log', (...args: unknown[]) => { out.push(args.map(String).join(' ')) })
     const missing = prRepo(t, C5, capped(), 'coordinator')
-    assert.equal(reviewRequest(['12', '--repo', missing.repo]), 1)
+    assert.equal(missing.fake.run(() => reviewRequest(['12', '--repo', missing.repo])), 1)
     assert.equal(out[0], 'REVIEW-CAP #12 4/4')
     assert.match(out[1], /^코디네이터 확인 필요:.*gh pr comment 12/)
     out.length = 0
     const confirmed = prRepo(t, C5, capped({ comments: [confirm(C5)] }), 'coordinator')
-    assert.equal(reviewRequest(['12', '--repo', confirmed.repo]), 0)
+    assert.equal(confirmed.fake.run(() => reviewRequest(['12', '--repo', confirmed.repo])), 0)
     assert.deepEqual(out, ['REVIEW-CAP #12 4/4'])
-    assert.equal(confirmed.fake.calls().some(({ argv }) => argv.includes('POST')), false)
+    assert.equal(confirmed.fake.posts().length, 0)
   })
 
   test('on_cap 은 human 이나 coordinator 만 받고 human 은 기본값과 같다', () => {

@@ -83,15 +83,19 @@ test ! -e skills/orch/tests/fixtures/queue-gate-run.ts
 | `skills/orch/tests/fixtures/gate-memory-run.ts` | 수정 (호출 줄 도우미) |
 | `skills/orch/tests/fixtures/queue-gate-run.ts` | 삭제 |
 | `skills/orch/tests/fixtures/github-memory-main.ts` | 신규 |
+| `skills/orch/tests/fixtures/review-memory.ts` | 신규 (리뷰 요청과 리뷰 상한 테스트의 메모리 모델) |
+| `skills/orch/tests/fixtures/launch-worker-run.ts` | 수정 (메모리 모델로 감싸기) |
 | `skills/orch/scripts/worker/worker-report.ts` | 수정 (main 내보내기) |
 | `skills/orch/scripts/queue/reserve-migration.ts` | 수정 (main 내보내기) |
 | `skills/orch/hooks/block-worker-done.ts` | 수정 (main 내보내기) |
 | `skills/orch/hooks/block-review-cap-comment.ts` | 수정 (main 내보내기) |
+| `skills/orch/scripts/worker/send-to-worker.ts` | 수정 (main 내보내기, fb-merge-before-fix 가 메모리 실행기로 부른다) |
+| `skills/orch/scripts/queue/merge-with-finish.ts` | 수정 (main 내보내기, 직접 실행일 때만 신호 처리기를 둔다) |
 | `skills/orch/tests/queue-gate.spec.ts` | 수정 |
 | `skills/orch/tests/fb-rereview-rule.spec.ts` | 수정 |
 | `skills/orch/tests/merge-queue.spec.ts` | 수정 |
 | `skills/orch/tests/merge-queue-overlap.spec.ts` | 수정 |
-| `skills/orch/tests/merge-queue-runner.spec.ts` | 수정 |
+| `skills/orch/tests/queue-migrations.spec.ts` | 수정 |
 | `skills/orch/tests/merge-with-finish.spec.ts` | 수정 (withLaunch 사례) |
 | `skills/orch/tests/reserve-migration.spec.ts` | 수정 |
 | `skills/orch/tests/review-request.spec.ts` | 수정 |

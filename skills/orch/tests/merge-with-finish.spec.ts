@@ -16,6 +16,7 @@ import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { QUEUE_VALUE_OPTIONS } from '../scripts/lib/queue-options.ts'
+import { main as mergeWithFinish, withLaunch } from '../scripts/queue/merge-with-finish.ts'
 import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from './fixtures/merge-queue-fakes.ts'
 import type { Done } from './fixtures/merge-queue-fakes.ts'
 
@@ -373,6 +374,34 @@ describe('merge-with-finish 마무리', { skip: !HAS_BASH && 'bash 가 필요하
     lacks(r.stdout, '마무리 시작')
     await sleep(300)
     assert.equal(existsSync(c.logFile), false, '머지 큐도 마무리도 돌면 안 된다')
+  })
+})
+
+describe('merge-with-finish 바꿔 넣는 자리(withLaunch)', () => {
+  test('withLaunch 로 바꾼 마무리 띄우기와 머지 큐 실행을 거쳐 PR 을 넘기고 머지 큐의 종료 코드로 끝난다', async (t) => {
+    const c = setup(t)
+    const previous = { ORCH_DIR: process.env.ORCH_DIR, FINISH_PR: process.env.FINISH_PR }
+    delete process.env.ORCH_DIR
+    process.env.FINISH_PR = join(c.tmp, 'finish.py')
+    t.after(() => {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    })
+    const launched: string[][] = []
+    const queued: string[][] = []
+    const code = await withLaunch({
+      // 자식을 띄우지 않고 시작한 것으로 답한다. 머지 큐가 0 이라 마무리는 남기고 끄지 않는다
+      launch: async (cmd) => { launched.push(cmd); return {} as ChildProcess },
+      runInherit: async (argv) => { queued.push(argv); return { code: 3, timedOut: false } },
+    }, () => mergeWithFinish(['--finish-log-dir', c.logs, '--repo', c.tmp, '449!']))
+    assert.equal(code, 3)
+    assert.equal(launched.length, 1)
+    has(launched[0].join(' '), `449 --repo ${c.tmp} --pid-file ${c.logs}/finish-449.pid --complete`)
+    assert.equal(queued.length, 1)
+    has(queued[0].join(' '), `--last-of-task 449 --repo ${c.tmp}`)
+    assert.equal(queued[0].at(-1), '449')
   })
 })
 
