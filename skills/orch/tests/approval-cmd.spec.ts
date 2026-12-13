@@ -1,7 +1,7 @@
 // content-preview 외부 승인 계약의 감싸기(scripts/lib/approval-cmd/approval)와 그 경로를 세션 환경에 적는 SessionStart 훅을 본다.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -70,5 +70,40 @@ test('SessionStart 훅은 승인 도구 변수가 비었거나 orch 감싸기일
     assert.equal(after(''), APPROVAL_CMD)
     assert.equal(after('/old/plugins/cache/fos-skills/0.1.0/skills/orch/scripts/lib/approval-cmd/approval'), APPROVAL_CMD)
     assert.equal(after('/Users/me/bin/approval'), '/Users/me/bin/approval')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('플러그인을 다시 읽은 뒤 옛 감싸기를 호출하면 현재 번들의 승인 명령이 인자와 종료 코드를 이어받는다', () => {
+  const root = mkdtempSync(join(tmpdir(), 'approval-reload-'))
+  try {
+    const plugins = join(root, 'plugins')
+    const old = join(plugins, 'cache/fos-skills/fos-skills/old')
+    const current = join(plugins, 'cache/fos-skills/fos-skills/current')
+    const approvalDir = 'skills/orch/scripts/lib/approval-cmd'
+    mkdirSync(join(old, approvalDir), { recursive: true })
+    mkdirSync(join(current, approvalDir), { recursive: true })
+    copyFileSync(wrapper, join(old, approvalDir, 'approval'))
+    copyFileSync(join(scripts, 'lib/approval-cmd/approval-cmd.ts'), join(old, approvalDir, 'approval-cmd.ts'))
+    mkdirSync(join(old, 'skills/orch/scripts/core'))
+    for (const file of ['lib/install-record.ts', 'lib/py.ts', 'core/regexp.ts']) {
+      copyFileSync(join(scripts, file), join(old, 'skills/orch/scripts', file))
+    }
+    mkdirSync(join(old, 'skills/orch/bin'))
+    writeFileSync(join(old, 'skills/orch/bin/orch.ts'), 'process.exitCode = 8')
+    writeFileSync(join(current, approvalDir, 'approval-cmd.ts'), `
+      export function main(args) {
+        console.log(JSON.stringify(args))
+        return 7
+      }
+    `)
+    writeFileSync(join(plugins, 'installed_plugins.json'), JSON.stringify({
+      plugins: { 'fos-skills@fos-skills': [{ scope: 'user', installPath: current }] },
+    }))
+    const args = ['check', '카드 이름', '--version', '3']
+    const result = spawnSync(process.execPath, [join(old, approvalDir, 'approval'), ...args], {
+      encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: root }, timeout: 15000,
+    })
+    assert.equal(result.status, 7, result.stderr)
+    assert.deepEqual(JSON.parse(result.stdout), args)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
