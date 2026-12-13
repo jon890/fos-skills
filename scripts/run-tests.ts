@@ -13,6 +13,7 @@
 //   --shard I/N 은 정렬한 node 파일을 N 개로 번갈아 나눠 I 번째(1부터)만 돈다. tsc 는 1번 shard 만 돈다.
 //   CI 가 job 여러 개로 나눠 돌 때 쓴다. 번갈아 나누면 무거운 파일이 한쪽에 몰리지 않는다(2개로 나눠 각 shard 의 파일별 시간 합 차이 8%, 2026-11-20 CI 기록).
 //   --changed 는 기준(--base, 기본 origin/main)과 갈라진 곳부터 바뀐 파일이 영향을 주는 테스트만 고른다. 고르는 규칙은 test-select.ts 가 소유한다.
+//   많이 골랐거나 부하가 높으면 직접 관련 테스트와 타입 검사부터 돈다. --changed-all 은 고른 검사를 모두 돈다.
 //   첫 줄에 `골라 돌리기: ...` 를 쓴다. 실행 설정이 바뀌었으면 전체를 돌고, `.claude-plugin/` 이나 SKILL.md 가 바뀌었으면
 //   `claude plugin test .` 도 같은 결과 폴더에서 `plugin test` 줄로 돈다. 고른 것이 없으면 「CI 에 맡긴다」 를 쓰고 0 이다.
 //   전체, 플러그인 테스트, 고른 파일이 많을 때는 HEAVY_SLOT_HELD 가 없으면 `orch slot heavy -- node run-tests.ts --with-tsc ... <고른 파일>` 로
@@ -61,6 +62,7 @@
 //   --changed         바뀐 파일이 영향을 주는 테스트만 돈다. 파일 인자, --tsc-only, --shard 와 함께 쓰지 않는다(2)
 //   --base REF        --changed 의 기준 (기본 origin/main). 찾지 못하면 2
 //   --list            --changed 와 함께 고른 목록만 낸다
+//   --changed-all     부하와 목록 크기에 관계없이 --changed 로 고른 검사를 모두 돈다
 //   --with-tsc        파일 인자 실행에 tsc 를 더한다. --changed, --tsc-only, --shard 와 함께 쓰지 않는다(2). 준 파일이 없으면 2
 //   --with-plugin     파일 인자 실행에 `claude plugin test .` 를 더한다. --with-tsc 와 같은 제약이다
 //   --out DIR         결과 폴더 (기본: 임시 폴더 아래 새 폴더)
@@ -102,7 +104,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { availableParallelism, homedir, tmpdir } from "node:os";
+import { availableParallelism, homedir, loadavg, tmpdir } from "node:os";
 import { basename, dirname, join, normalize, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -132,6 +134,7 @@ type Options = {
   shard?: Shard;
   wait?: string;
   changed: boolean;
+  changedAll: boolean;
   base: string;
   list: boolean;
   withTsc: boolean;
@@ -144,7 +147,7 @@ export type Targets = { node: string[]; tsc: boolean; plugin?: boolean };
 const DEFAULT_BASE = "origin/main";
 
 export function parseArgs(argv: string[], parallelism = availableParallelism()): Options {
-  const opts: Options = { concurrency: Math.min(8, parallelism), timeout: 600, maxWait: 540, background: false, tscOnly: false, changed: false, base: DEFAULT_BASE, list: false, withTsc: false, withPlugin: false, patterns: [] };
+  const opts: Options = { concurrency: Math.min(8, parallelism), timeout: 600, maxWait: 540, background: false, tscOnly: false, changed: false, changedAll: false, base: DEFAULT_BASE, list: false, withTsc: false, withPlugin: false, patterns: [] };
   let baseGiven = false;
   const value = (i: number, name: string) => {
     if (i >= argv.length) throw new Error(`${name} 에 값이 없다`);
@@ -166,6 +169,7 @@ export function parseArgs(argv: string[], parallelism = availableParallelism()):
     else if (arg === "--tsc-only") opts.tscOnly = true;
     else if (arg === "--shard") opts.shard = parseShard(value(++i, arg));
     else if (arg === "--changed") opts.changed = true;
+    else if (arg === "--changed-all") opts.changedAll = true;
     else if (arg === "--list") opts.list = true;
     else if (arg === "--with-tsc") opts.withTsc = true;
     else if (arg === "--with-plugin") opts.withPlugin = true;
@@ -178,7 +182,7 @@ export function parseArgs(argv: string[], parallelism = availableParallelism()):
   }
   if (opts.tscOnly && opts.patterns.length) throw new Error(`--tsc-only 는 파일 인자와 함께 쓰지 않는다: ${opts.patterns.join(" ")}`);
   if (opts.tscOnly && opts.shard) throw new Error("--tsc-only 는 --shard 와 함께 쓰지 않는다");
-  if (!opts.changed && (baseGiven || opts.list)) throw new Error("--base 와 --list 는 --changed 와 함께 쓴다");
+  if (!opts.changed && (baseGiven || opts.list || opts.changedAll)) throw new Error("--base, --list, --changed-all 은 --changed 와 함께 쓴다");
   if (opts.list && opts.background) throw new Error("--list 는 --background 와 함께 쓰지 않는다");
   if (opts.changed && (opts.patterns.length || opts.tscOnly || opts.shard)) throw new Error("--changed 는 파일 인자, --tsc-only, --shard 와 함께 쓰지 않는다");
   if ((opts.withTsc || opts.withPlugin) && (opts.changed || opts.tscOnly || opts.shard)) throw new Error("--with-tsc 와 --with-plugin 은 --changed, --tsc-only, --shard 와 함께 쓰지 않는다");
@@ -704,8 +708,11 @@ export async function startChecks(cwd: string, env: Record<string, string | unde
 
 export type ChangedAction = { kind: "list" | "none" | "wrap" | "run"; lines: string[]; targets: Targets };
 
+export const CHANGED_TEST_LIMIT = 60;
+export const CHANGED_LOAD_PER_CPU = 1;
+
 // --changed 의 다음 할 일. 결과 폴더를 만들기 전에 정한다. --list 는 대기열을 거치지 않는다.
-export function changedAction(selection: Selection, opts: { list: boolean }, env: Record<string, string | undefined>): ChangedAction {
+export function changedAction(selection: Selection, opts: { list: boolean; changedAll?: boolean }, env: Record<string, string | undefined>, loadPerCpu = 0): ChangedAction {
   const targets: Targets = { node: selection.tests, tsc: selection.tsc, plugin: selection.plugin };
   const lines = [headline(selection)];
   if (opts.list) {
@@ -715,7 +722,20 @@ export function changedAction(selection: Selection, opts: { list: boolean }, env
     return { kind: "list", lines, targets };
   }
   if (!selection.full && !selection.tests.length && !selection.tsc && !selection.plugin) return { kind: "none", lines, targets };
-  if (needsHeavy(selection) && !env.HEAVY_SLOT_HELD) {
+  const direct = selection.directTests ?? [];
+  const staged = !opts.changedAll && (selection.tests.length > CHANGED_TEST_LIMIT || loadPerCpu >= CHANGED_LOAD_PER_CPU)
+    && (selection.tests.length > 0 || selection.plugin);
+  if (staged) {
+    const deferred = selection.tests.length - direct.length;
+    targets.node = direct;
+    targets.tsc = true;
+    targets.plugin = false;
+    lines[0] = `골라 돌리기: 직접 관련 테스트 ${direct.length}개와 타입 검사를 돌린다`;
+    if (deferred || selection.plugin) {
+      lines[0] += `. 나머지 테스트 ${deferred}개${selection.plugin ? "와 플러그인 검사" : ""}는 CI 에 맡긴다`;
+    }
+  }
+  if (needsHeavy({ ...selection, full: selection.full && !staged, tests: targets.node, plugin: !!targets.plugin }) && !env.HEAVY_SLOT_HELD) {
     lines.push("골라 돌리기: 무거운 검사 대기열(orch slot heavy)을 거친다");
     return { kind: "wrap", lines, targets };
   }
@@ -726,7 +746,7 @@ export function changedAction(selection: Selection, opts: { list: boolean }, env
 export function wrappedArgs(argv: string[], targets: Targets): string[] {
   const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === "--changed") continue;
+    if (argv[i] === "--changed" || argv[i] === "--changed-all") continue;
     if (argv[i] === "--base") {
       i++;
       continue;
@@ -777,7 +797,7 @@ async function runChanged(argv: string[], opts: Options, cwd: string): Promise<n
     console.error(`골라 돌리기: 바뀐 파일을 구하지 못했다(${(error as Error).message}). git fetch origin 으로 기준을 받거나 --base 로 기준을 준다`);
     return 2;
   }
-  const action = changedAction(selection, opts, process.env);
+  const action = changedAction(selection, opts, process.env, loadavg()[0] / availableParallelism());
   for (const line of action.lines) console.log(line);
   if (action.kind === "list") return 0;
   if (action.kind === "none") {

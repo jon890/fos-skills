@@ -127,6 +127,7 @@ describe("select", { concurrency: true }, () => {
     const s = pick(root, base);
     assert.equal(s.full, false);
     assert.deepEqual(s.tests, ["skills/a/tests/tool.spec.ts"]);
+    assert.deepEqual(s.directTests, []);
     assert.equal(s.tsc, true);
     assert.equal(s.plugin, false);
   });
@@ -259,15 +260,19 @@ describe("폴더를 훑는 검사 선택", () => {
   const folders = "skills/orch/tests/script-folders.spec.ts";
   const wording = "scripts/tests/exported-neutral-wording.spec.ts";
   const dependency = "skills/orch/tests/sample.spec.ts";
-  const tests = [wording, folders, steps, core, runtime, dependency];
+  const guard = "skills/machine-cleanup/tests/rm-guard.spec.ts";
+  const docs = "scripts/tests/doc-script-refs.spec.ts";
+  const tests = [wording, folders, steps, core, runtime, dependency, guard, docs];
   const cases = [
     { name: "스킬 진입 스크립트를 고치면 실행 정책을 검사한다", changed: ["skills/plan/scripts/plan.ts"], expected: [runtime] },
     { name: "스킬에 중첩 스크립트를 추가하면 실행 정책을 검사한다", changed: ["skills/plan/scripts/lib/nested/new.ts"], expected: [runtime] },
     { name: "orch 코어 스크립트를 지우면 실행 정책과 코어 경계를 검사한다", deleted: ["skills/orch/scripts/core/old.ts"], expected: [runtime, core] },
     { name: "루프 단계를 옮기면 실행 정책과 단계 순서와 파일 배치를 검사한다", changed: ["skills/orch/scripts/loop/steps/new.ts"], deleted: ["skills/orch/scripts/loop/steps/old.ts"], expected: [runtime, steps, folders] },
-    { name: "내보내는 스킬의 문서를 고치면 중립 문구를 검사한다", changed: ["skills/plan/references/guide.md"], expected: [wording] },
-    { name: "내보내기 전용 스킬의 문서를 지워도 중립 문구를 검사한다", deleted: ["export-only-skills/korean-check/README.md"], expected: [wording] },
-    { name: "이름이 비슷해도 검사 경로 밖의 파일이면 구조 검사를 고르지 않는다", changed: ["docs/guide.md", "skills/orch/scripts/loop-backup/README.txt", "skills/orch/scripts/core-backup/README.txt", "skills/plan/references/example.ts"], expected: [] },
+    { name: "내보내는 스킬의 문서를 고치면 중립 문구를 검사한다", changed: ["skills/plan/references/guide.md"], expected: [docs, wording] },
+    { name: "내보내기 전용 스킬의 문서를 지워도 중립 문구를 검사한다", deleted: ["export-only-skills/korean-check/README.md"], expected: [docs, wording] },
+    { name: "정리 스킬에서 중첩 문서를 지우면 삭제 명령 검사도 고른다", deleted: ["skills/machine-cleanup/references/nested/guide.md"], expected: [docs, wording, guard] },
+    { name: "기여 문서를 바꾸면 참조 경로와 스크립트 설명을 검사한다", changed: ["docs/contributing.md"], expected: [docs, folders] },
+    { name: "이름이 비슷해도 검사 경로 밖의 파일이면 구조 검사를 고르지 않는다", changed: ["misc/guide.md", "skills/orch/scripts/loop-backup/README.txt", "skills/orch/scripts/core-backup/README.txt", "skills/plan/references/example.ts"], expected: [] },
   ];
   for (const { name, changed = [], deleted = [], expected } of cases) {
     test(name, () => {
@@ -287,6 +292,7 @@ describe("폴더를 훑는 검사 선택", () => {
       read: (file) => available.includes(file) ? 'import "../scripts/core/sample.ts";' : "",
     });
     assert.deepEqual(s.tests, [core, dependency]);
+    assert.deepEqual(s.directTests, [core, dependency]);
   });
 });
 

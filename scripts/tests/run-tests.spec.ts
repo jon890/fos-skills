@@ -8,7 +8,7 @@ import { availableParallelism, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { changedAction, installMismatch, startChecks, parseArgs, pickShard, reconcile, remoteLog, shouldRecord, wait, wrappedArgs, writeNothingRun } from "../run-tests.ts";
+import { CHANGED_LOAD_PER_CPU, CHANGED_TEST_LIMIT, changedAction, installMismatch, startChecks, parseArgs, pickShard, reconcile, remoteLog, shouldRecord, wait, wrappedArgs, writeNothingRun } from "../run-tests.ts";
 import type { Selection } from "../test-select.ts";
 
 const RUNNER = fileURLToPath(new URL("../run-tests.ts", import.meta.url));
@@ -376,6 +376,28 @@ describe("changedAction", () => {
       assert.match(wrapped.lines.at(-1)!, /orch slot heavy/);
       assert.equal(changedAction(s, { list: false }, { HEAVY_SLOT_HELD: "123" }).kind, "run");
     }
+  });
+
+  test("선택 수가 기준을 넘으면 직접 관련 테스트와 타입 검사를 먼저 돌린다", () => {
+    const tests = Array.from({ length: CHANGED_TEST_LIMIT + 1 }, (_, i) => `t/${i}.spec.ts`);
+    const selection = sel({ tests, directTests: tests.slice(0, 1), full: true, plugin: true });
+    const staged = changedAction(selection, { list: false }, {});
+    assert.equal(staged.kind, "run");
+    assert.deepEqual(staged.targets, { node: tests.slice(0, 1), tsc: true, plugin: false });
+    assert.match(staged.lines[0], /CI 에 맡긴다/);
+    const atLimit = changedAction(sel({ ...selection, tests: tests.slice(1), full: false, plugin: false }), { list: false }, {});
+    assert.equal(atLimit.targets.node.length, CHANGED_TEST_LIMIT);
+  });
+
+  test("CPU 부하가 높으면 작은 목록도 줄이고 전체 선택 옵션을 주면 모두 돌린다", () => {
+    const opts = parseArgs(["--changed"]);
+    const selection = sel({ tests: ["t/a.spec.ts"], directTests: [] });
+    const staged = changedAction(selection, opts, {}, CHANGED_LOAD_PER_CPU);
+    assert.deepEqual(staged.targets, { node: [], tsc: true, plugin: false });
+    const all = parseArgs(["--changed", "--changed-all"]);
+    assert.deepEqual(changedAction(selection, all, {}, CHANGED_LOAD_PER_CPU).targets.node, selection.tests);
+    assert.deepEqual(wrappedArgs(["--changed", "--changed-all"], { node: selection.tests, tsc: false }), selection.tests);
+    assert.throws(() => parseArgs(["--changed-all"]), /--changed 와 함께/);
   });
 
   test("대기열로 다시 띄울 때 --changed 와 --base 를 빼고 고른 목록과 tsc, 플러그인 테스트를 명시해 git 없이도 같은 것을 돈다", () => {
