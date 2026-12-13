@@ -77,6 +77,7 @@ node "$SKILL_DIR/scripts/survey_plugin_cache.ts" --json-out "$PLUGINS"
 
 - `survey_git.ts` 는 기본으로 `git fetch --prune` 과 머지된 PR 조회를 한다. 묻지 않고 켠 채로 돈다. 승인 뒤에 옵션을 바꿔 다시 돌리면 후보가 새로 나와 승인을 다시 받아야 하기 때문이다. 옵션은 스크립트 머리 주석이 소유한다.
 - `survey_system.ts` 는 기본 절 말고 설치 대기 업데이트가 든 updater 캐시, `~/.cache` 의 큰 하위 디렉터리, Codex 이전 버전, Cursor snapshots, `mise prune --dry-run` 후보(버전별 크기와 실행중 표시)를 절로 보인다. 등급과 지우는 조건은 `targets.md` 가 소유한다. 휴지통 절은 `--trash-json-out` 으로 맨 위 항목 목록을 남기고, 4단계는 그 목록의 항목만 지운다.
+- `survey_system.ts` 의 "설치된 앱" 절은 `/Applications` 에서 앱 번들의 크기, 소유자, 이동 가능 여부를 보인다.
 - `container_runtimes.ts` 는 설치된 컨테이너 런타임을 모두 감지해 런타임마다 이름, 켜짐 여부, docker context, VM 디스크 파일 경로와 점유 크기를 보인다. 어떤 런타임을 직접 지원하고 런타임마다 무엇이 다른지는 `references/runtimes.md` 의 표 한곳이 소유한다. 이 스킬의 문서와 절차는 런타임 이름을 쓰지 않고 그 표를 가리킨다.
   표에 없는 이 맥의 엔진은 「알 수 없는 런타임」 이고, ssh·tcp 엔드포인트는 크기만 보이는 「이 맥 밖의 엔진」 이다. 맥 밖의 엔진은 승인 묶음과 삭제에 넣지 않는다.
 - `survey_docker.ts` 는 켜진 런타임마다 context 를 지정해 이미지(`docker_images.ts`)와 volume(`docker_volumes.ts --peek all --json-out`)을 따로 조사한다. 같은 소켓을 가리키는 context 는 런타임 하나로 합쳐 한 번만 본다. 사용자의 현재 docker context 는 바꾸지 않는다.
@@ -98,6 +99,7 @@ node "$SKILL_DIR/scripts/survey_plugin_cache.ts" --json-out "$PLUGINS"
 처음 보는 판단은 배경과 권장 이유를 먼저 설명한 뒤 묻는다.
 구조화 질문 도구가 있으면 여러 개를 고르는 방식으로 묶음 단위로 묻고, 권장 묶음을 첫째에 둔다.
 각 선택지에 확보 예상량과 되돌릴 수 있는지를 적는다.
+설치된 앱은 "이동 가능"으로 표시된 후보만 승인 묶음에 넣는다. "직접 지워야 함"으로 표시된 후보는 [설치된 앱](references/targets.md#설치된-앱) 절에 따라 질문 아래에 안내한다.
 
 묶음 예: 안전한 도구 캐시, Docker 정리(켜진 런타임마다 따로 한 묶음, 이름에 런타임 id 를 붙인다), 「켜서 조사하기」(꺼진 런타임마다 따로 한 묶음, 런타임 id 와 VM 디스크 크기를 적는다), Gradle 미사용 버전, 머지된 워크트리와 브랜치, 오래된 대화 기록, 사용자가 직접 닫을 세션.
 워크트리 묶음의 질문에는 「워크트리를 지운 뒤 그 브랜치가 기준 브랜치에 포함되고 원격에 없는 커밋이 0 이면 같은 승인으로 브랜치도 지운다」 를 적는다(`references/git-and-sessions.md`).
@@ -110,6 +112,7 @@ node "$SKILL_DIR/scripts/survey_plugin_cache.ts" --json-out "$PLUGINS"
 ## 4. 실행
 
 승인한 묶음의 명령만 돌리고, 명령마다 종료 코드와 확보량을 기록한다.
+설치된 앱 가운데 "직접 지워야 함" 표시가 붙은 앱은 건너뛴다. 승인한 앱을 옮기는 조건은 [설치된 앱](references/targets.md#설치된-앱) 절을 따른다.
 세션, 브랜치, 워크트리 정리는 `references/git-and-sessions.md` 의 절차를 따른다.
 브랜치 삭제와 `PR 확인 필요(-D)` 판정은 `references/git-and-sessions.md`, 익명 volume, 워크트리가 사라진 대화 기록, 플러그인 캐시 삭제는 `references/targets.md` 가 절차를 소유한다. 둘 다 1단계의 `--json-out` 파일을 입력으로 받아 dry-run 으로 먼저 보인 뒤, 승인한 묶음만 `--apply` 로 돈다.
 reference 가 처리 절차를 정한 거절(`branch -d` 의 `not fully merged`)을 빼고는, 명령이 실패하면 멈추고 원인을 보고한다.
@@ -149,3 +152,4 @@ node "$SKILL_DIR/scripts/runtime_reclaim.ts" "$RUNTIMES" --runtime "$RUNTIME"
 - 스왑이 큰 채 오래 켜 둔 머신이면 재부팅. 재부팅하면 스왑 파일과 `/private/var/folders` 임시 파일이 정리된다
 - 알 수 없는 런타임의 VM 디스크 회수
 - 권한이 없어 건너뛴 시스템 영역 정리
+- "직접 지워야 함"으로 표시된 앱의 경로, 크기, 소유자와 Finder 또는 관리자 권한을 통한 삭제 방법
