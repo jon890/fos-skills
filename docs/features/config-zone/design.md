@@ -132,7 +132,7 @@ pipeline: fromKeys(PIPELINE, {
 
 - zod 검사가 있는 키는 지금처럼 `kind: 'zod'` 와 그 스키마를 두고, 항목에 표의 꼴 목록(`forms`)을 더한다. `problems` 는 표의 공통 꼴과 `readers` 의 꼴을 모두 먼저 돌리고, 모두 통과하면 지금처럼 `zodProblems` 를 돈다. 스키마를 감싸지 않으므로 `knownPath` 의 하위 경로 판정과 모르는 하위 키 처리가 지금과 같다.
 - zod 검사가 없는(`null`) 키는 `kind: 'core'` 로 표의 꼴을 돌린다. `names` 는 표의 `fields` 에서 만든다.
-- `nullIsAbsent` 인 키에 null 이 오면 값 꼴과 zod 를 돌리지 않고 통과시킨다. 지금 검사표가 null 을 받던 키만 그렇게 되는지 null 대조 테스트(`config-defaults.spec.ts`)로 본다. 이 테스트는 `core` 종류 항목도 보게 고친다.
+- `nullIsAbsent` 이면서 `nullNote` 가 있는 키에 null 이 오면 값 꼴과 zod 를 돌리지 않고 통과시킨다. 나머지 키의 null 은 값 꼴이 판정한다. pipeline 처럼 읽는 쪽은 null 을 생략으로 보지만 지금 검사표가 null 을 거절하는 키가 있어, `nullIsAbsent` 만으로 통과시키면 doctor 와 `orch config set` 이 null 을 새로 받게 되기 때문이다. 지금 검사표가 null 을 받던 키만 그렇게 되는지 null 대조 테스트(`config-defaults.spec.ts`)로 본다. 이 테스트는 `core` 종류 항목도 `problems` 로 판정하게 고친다.
 
 두 번째 인자의 타입은 `Record<keyof typeof PIPELINE, z.ZodType | null>` 이라 표에 키를 더하고 검사를 빠뜨리면 타입 검사가 실패한다. 검사에만 있는 키도 타입 검사가 막는다. 같은 대조를 테스트로도 한 번 더 본다.
 엄격한 검사가 없는 키도 `null` 한 줄은 적는다. 스펙 REQ1 의 "정의 한 곳과 읽는 코드만 고친다" 에서 이 한 줄은 스펙 DECISION2 가 요구한 대조라 예외로 본다.

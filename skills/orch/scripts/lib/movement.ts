@@ -53,7 +53,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { boardOwnership, readBoard } from './board.ts'
-import { ConfigError, loadConfig, PIPELINE_KEYS, section } from './config.ts'
+import { loadConfig } from './config.ts'
+import { readKeys } from '../core/config-zone.ts'
 import { inside } from './fs.ts'
 import { git, gitMayFind, mainCheckout } from './git.ts'
 import { machineDir } from './machine.ts'
@@ -70,12 +71,8 @@ export const MTIME_BUDGET = 4000
 // config.json 의 pipeline.idle_min(0 이상의 수, 기본 30. 0 이면 idle 을 보지 않는다)과 pipeline.idle_exited(참거짓, 기본 true).
 // 값이 틀리면 ConfigError 다
 export function movementSettings(repo: string): MovementSettings {
-  const body = section<Json>(loadConfig(repo), 'pipeline', PIPELINE_KEYS)
-  const idle = body.idle_min ?? DEFAULT_IDLE_MIN
-  if (typeof idle !== 'number' || !Number.isFinite(idle) || idle < 0) throw new ConfigError('설정 파일의 pipeline.idle_min 은 0 이상의 수다')
-  const exited = body.idle_exited ?? true
-  if (typeof exited !== 'boolean') throw new ConfigError('설정 파일의 pipeline.idle_exited 는 true 나 false 다')
-  return { idleMin: idle, exited }
+  const { idle_min, idle_exited } = readKeys(loadConfig(repo), 'pipeline', ['idle_min', 'idle_exited'])
+  return { idleMin: idle_min, exited: idle_exited }
 }
 
 // 워크트리 파일의 가장 늦은 수정 시각(ms). 폴더가 없거나 읽지 못하면 null

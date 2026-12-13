@@ -742,8 +742,25 @@ describe('사용법과 설정', () => {
     config({ pipeline: { tick_sec: 0 } })
     const r = loop(['--run', 'r', '--foreground', '--once'])
     assert.equal(r.code, 2, r.stdout + r.stderr)
-    assert.match(r.stderr, /pipeline\.tick_sec/)
+    assert.match(r.stderr, /설정 파일의 pipeline\.tick_sec 는 양수여야 한다: 0/)
     assert.equal(loopState(), null)
+  })
+
+  test('null 을 생략으로 읽던 키, 옛 키, 끈 최신화의 틀린 정규식이 있어도 루프는 지금처럼 돈다', () => {
+    config({ pipeline: { tick_sec: null, digest_sec: null, idle_min: null, refresh_slots: 0, refresh_worker_paths: '(', enabled: true, ready_slots: 3 } })
+    const r = loop(['--run', 'r', '--foreground', '--once'])
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+  })
+
+  test('null 을 거절하던 stall_ticks 와 모르는 키는 한 꼴의 설정 오류로 2 다', () => {
+    config({ pipeline: { stall_ticks: null } })
+    const nulled = loop(['--run', 'r', '--foreground', '--once'])
+    assert.equal(nulled.code, 2, nulled.stdout + nulled.stderr)
+    assert.match(nulled.stderr, /설정 파일의 pipeline\.stall_ticks 는 .+: null/)
+    config({ pipeline: { zz: 1, tick_sek: 60 } })
+    const unknown = loop(['--run', 'r', '--foreground', '--once'])
+    assert.equal(unknown.code, 2, unknown.stdout + unknown.stderr)
+    assert.match(unknown.stderr, /설정 파일의 pipeline\.tick_sek 는 모르는 키다: 60/)
   })
 
   test('모드가 없거나 둘이면 2 다', () => {
