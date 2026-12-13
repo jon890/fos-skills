@@ -13,7 +13,8 @@
 //       --resume-remote 는 기존 origin 브랜치의 최신 커밋에서 만들고 upstream 을 연결한다.
 //       Orca 의 externalWorktreeVisibility 가 hide 면 만들지 않는다. 그 워크트리를 Orca 가 숨겨 worker-start 가 찾지 못한다.
 //       만든 뒤 /worktrees/ 를 info/exclude 에 더하고, 저장소의 .claude/settings.local.json 을 복사하고,
-//       worktree-deny.ts 로 deny 규칙을 더한다. deny 규칙을 더하지 못해도 워크트리는 낸다(경고 한 줄).
+//       worktree-deny.ts 의 addDenyRules 를 같은 프로세스에서 불러 deny 규칙을 더한다. 이유 줄은 내지 않는다(자식 프로세스로 부를 때 stderr 를 버린 것과 같다).
+//       deny 규칙을 더하지 못해도 워크트리는 낸다(경고 한 줄).
 //     검사(--check): 워크트리의 브랜치, upstream, 원격 끝이 지시서 브랜치와 HEAD 에 맞는지 본다.
 //       맞으면 `일치: <브랜치> (HEAD <sha>)`, 아니면 어긋난 것마다 `불일치: <항목> <실제>, 지시서 <기대>` 를 stdout 에 낸다.
 //       짧은 출력(진입점의 orch worker check, lib/output.ts)은 `MATCH <브랜치> <sha>` 와 `MISMATCH <항목> <실제 또는 -> <기대>` 다
@@ -30,16 +31,15 @@ import { expandArgs } from '../lib/args.ts'
 import { isFile, real } from '../lib/fs.ts'
 import { defaultBase, git, mainCheckout } from '../lib/git.ts'
 import { repoVisibility, repoVisibilityActions } from '../lib/orca.ts'
-import { run, scriptCommand } from '../lib/proc.ts'
+import { run } from '../lib/proc.ts'
 import { launchBranch } from '../lib/spec.ts'
 import { short } from '../lib/output.ts'
-import { scriptPath } from '../lib/commands.ts'
+import { addDenyRules } from './worktree-deny.ts'
 
 const USAGE = [
   '사용법: make-worktree.ts --repo DIR --spec FILE --name NAME [--base BRANCH] [--resume-remote]',
   '        make-worktree.ts --check DIR --spec FILE',
 ].join('\n')
-const DENY_SCRIPT = scriptPath('worktree-deny')
 // fetch 와 worktree add 는 큰 저장소에서 기본 60초를 넘길 수 있다
 const GIT_LONG_MS = 600_000
 
@@ -145,7 +145,7 @@ function create(opts: { repo: string; name: string; base: string; resumeRemote: 
     mkdirSync(join(wt, '.claude'), { recursive: true })
     copyFileSync(settings, join(wt, '.claude/settings.local.json'))
   }
-  if (run(scriptCommand(DENY_SCRIPT, [wt])).code !== 0) err(`경고: deny 규칙을 더하지 못했다: ${wt}/.claude/settings.local.json`)
+  if (addDenyRules(wt, () => {}) !== 0) err(`경고: deny 규칙을 더하지 못했다: ${wt}/.claude/settings.local.json`)
   out(wt)
   return 0
 }

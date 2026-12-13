@@ -23,7 +23,8 @@
 // `--help` 는 고유 접두(`--he`)로 줄여 쓸 수 있다(lib/args.ts).
 
 import { isObject } from '../core/json.ts'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { expandArgs } from '../lib/args.ts'
 import { isFile } from '../lib/fs.ts'
@@ -35,7 +36,7 @@ const DENY = ['Bash(pkill:*)', 'Bash(killall:*)', 'Bash(gh pr merge:*)']
 const STALE = ['Bash(browser-driver reset:*)']
 const REL = '.claude/settings.local.json'
 
-function main(raw: string[]): number {
+export function main(raw: string[]): number {
   // 옵션이 --help 하나라 접두가 겹칠 일이 없다
   const argv = expandArgs(raw, { help: { type: 'boolean' } })
   if (argv.length === 1 && (argv[0] === '--help' || argv[0] === '-h')) {
@@ -46,9 +47,13 @@ function main(raw: string[]): number {
     process.stderr.write(`${USAGE}\n`)
     return 2
   }
-  const wt = argv[0]
+  return addDenyRules(argv[0], (line) => process.stderr.write(`${line}\n`))
+}
+
+// 워크트리 wt 에 deny 규칙을 더한다. 종료 코드는 CLI 와 같고, 이유 한 줄은 err 로 낸다. make-worktree 가 같은 프로세스에서 부른다
+export function addDenyRules(wt: string, err: (line: string) => void): number {
   if (git(wt, ['ls-files', '--error-unmatch', REL]).code === 0) {
-    process.stderr.write(`worktree-deny: ${REL} 를 git 이 추적해 쓰지 않는다. deny 규칙은 저장소 설정에 둔다\n`)
+    err(`worktree-deny: ${REL} 를 git 이 추적해 쓰지 않는다. deny 규칙은 저장소 설정에 둔다`)
     return 1
   }
   const file = join(wt, REL)
@@ -57,22 +62,22 @@ function main(raw: string[]): number {
     try {
       settings = JSON.parse(readFileSync(file, 'utf8'))
     } catch (e) {
-      process.stderr.write(`worktree-deny: ${file} 를 JSON 으로 읽지 못했다: ${(e as Error).message}\n`)
+      err(`worktree-deny: ${file} 를 JSON 으로 읽지 못했다: ${(e as Error).message}`)
       return 2
     }
   }
   if (!isObject(settings)) {
-    process.stderr.write(`worktree-deny: ${file} 의 최상위가 객체가 아니다\n`)
+    err(`worktree-deny: ${file} 의 최상위가 객체가 아니다`)
     return 2
   }
   const permissions = settings.permissions ?? (settings.permissions = {})
   if (!isObject(permissions)) {
-    process.stderr.write(`worktree-deny: ${file} 의 permissions 가 객체가 아니다\n`)
+    err(`worktree-deny: ${file} 의 permissions 가 객체가 아니다`)
     return 2
   }
   const deny = permissions.deny ?? (permissions.deny = [])
   if (!Array.isArray(deny)) {
-    process.stderr.write(`worktree-deny: ${file} 의 permissions.deny 가 목록이 아니다\n`)
+    err(`worktree-deny: ${file} 의 permissions.deny 가 목록이 아니다`)
     return 2
   }
   const added = DENY.filter((rule) => !deny.includes(rule))
@@ -94,4 +99,6 @@ function main(raw: string[]): number {
   return 0
 }
 
-process.exitCode = main(process.argv.slice(2))
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  process.exitCode = main(process.argv.slice(2))
+}
