@@ -22,6 +22,8 @@
 //   잠금 표지를 확인한 뒤 이름을 바꾼다. 창은 잠금 없이 읽으므로 반쯤 쓴 파일을 보지 않는다.
 //   숫자는 JS number 로 다시 쓴다. 1.0 은 1 이 되고 2^53 을 넘는 정수는 바뀐다.
 //
+// CLI(extensions/work-board/bin/board.ts)는 recompute 를 끄고 부른다. 출력과 종료 코드를 그대로 두라는 스펙 REQ3 때문이다.
+//
 // 읽기 정규화: items 가 객체면 값 목록으로, status 'goal' 은 'doing' 으로, details 와 next 의 줄은 {text, done} 으로 바꾼다.
 
 import { createHash } from 'node:crypto'

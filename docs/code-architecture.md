@@ -30,7 +30,7 @@
 | `types/` | 확장 기능이 타입 검사에 쓰는 선언 |
 | `modules/` | 여러 영역의 테스트와 코드가 함께 쓰는 공용 모듈. 스킬이 아니다. 팀 저장소로 내보내지 않는다 |
 | `modules/kit/` | 옛 Python 명령과 같은 글자를 내는 실행용 helper(argparse 꼴 옵션 펼치기, `str.splitlines` 같은 Python 꼴). `scripts/` 와 `githooks/` 는 import 하고, 스킬과 도구는 복사본을 둔다(설계 [`features/node-runtime/design.md`](features/node-runtime/design.md) "공통 꼴 모듈 kit") |
-| `modules/work-board/` | orch 와 work-board 가 사용하는 보드 항목의 형식, 줄 지문, 기본 파일 위치 |
+| `modules/work-board/` | orch 와 work-board 가 사용하는 보드 항목의 형식, 줄 지문, 기본 파일 위치, 보드 저장소(`store.ts`)와 보드 동작(`ops.ts`) |
 | `modules/file-lock.ts` | 보드와 orch 상태 파일에서 함께 쓰는 파일 잠금 |
 | `modules/testkit/` | 테스트용 helper. 이 저장소의 테스트만 쓴다 |
 | `scripts/` | 이 저장소의 설치, 검사, 내보내기, 버전 관리 |
@@ -212,6 +212,7 @@ skills/orch/tests/                테스트와 테스트 데이터
 
 `skills/orch/scripts/` 의 명령은 외부 조회, 기록에 `lib/`, 값 판정에 `core/` 를 import 한다. core 는 실행 모듈을 import 하지 않는다. 명령끼리는 import 하지 않고 자식 프로세스로 부른다.
 `modules/work-board/` 의 `path.ts` 와 `item.ts` 는 보드 파일의 기본 위치와 항목 형식, 줄 지문을 정의한다. orch 와 보드 편집 명령이 두 파일을 참조한다.
+`store.ts` 는 보드 파일을 읽고 잠금 안에서 동작 목록을 한 번에 저장하는 보드 저장소이고, `ops.ts` 는 메모리 보드에 동작을 적용한다. 보드 파일을 쓰는 코드는 `store.ts` 하나다. 경계는 [`features/board-store/design.md`](features/board-store/design.md) 에 있다.
 `modules/file-lock.ts` 는 대상 파일 옆의 잠금 파일을 관리한다. 보드 편집 명령과 orch 상태 파일 쓰기에서 같은 잠금 규칙을 쓴다.
 orch 는 하위 프로세스로 보드 편집 명령을 실행한다. work-board 의 조회 명령은 worker, 머지 큐, 승인 대기 등의 상태를 읽을 때 orch 모듈을 참조한다.
 옛 코드는 하이픈이 든 파일을 `importlib` 로 읽어 함수를 빌려 썼다. 그 함수는 `lib/` 로 옮긴다.

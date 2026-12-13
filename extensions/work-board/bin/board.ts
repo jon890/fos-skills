@@ -76,9 +76,6 @@
 // 항목의 status, details, next 가 바뀐 쓰기는 그 항목의 stepAt 에 그 시각(updatedAt 과 같은 꼴)을 남긴다. 새 항목도 남긴다.
 // 창이 worker 없이 남은 단계의 경과 시간을 이 값으로 잰다. 제목만 바꾸거나 같은 줄을 다시 쓰면 그대로다.
 //
-// 파일은 json.dump(indent=1, ensure_ascii=False) 의 꼴로 쓴다. 한 칸 들여쓰기, 한글 그대로, 끝 줄바꿈 없음이다.
-// 숫자는 JS number 로 다시 쓴다. 1.0 은 1 이 되고 2^53 을 넘는 정수는 바뀐다.
-//
 // 자동 반영 기록: 쓰기 명령에 --auto <merge|link|check>:<PR> 를 주면 같은 저장 안에서 항목의 auto-undo 칸에 바꾸기 전 값(before)과 바꾼 값(after)을 남긴다.
 //   줄은 단계 번호(lines 의 "3", 원래 칸 in 과 함께), 단계가 아닌 줄은 칸마다 한 덩어리(lines 의 "rest:details", "rest:next", 자리와 함께), 칸은 AUTO_FIELDS 와 worker 줄의 feature-report(fields 의 "feature-report@<워크트리>")다.
 //   같은 종류와 PR 의 기록이 있으면 같은 반영의 다음 명령이라 처음 바꾼 줄과 칸만 before 에 더하고 after 를 지금 값으로 쓴다. at 은 처음 기록 때만 쓴다.
@@ -126,9 +123,12 @@
 //   일반 줄을 쓰는 명령은 PR 줄의 PRn, 이름, 걸린 #번호 를 진행 낱말과 함께 쓴 글이면 stderr 로 pr-row 예시를 알리고 그대로 저장한다.
 //   지문(--if-pr-rev)은 줄의 고정 값, 적용한 설계 커밋, 워커 배정을 본다(modules/work-board/item.ts 의 prRowsRev). view 와 item 의 pr-rev 다.
 //
-// 쓰기는 <보드 파일>.lock 을 읽기부터 저장까지 잡는다. 기본 5초 대기, 30초 넘은 잠금은 넘겨받는다.
+// 이 파일은 CLI adapter 다. 인자 해석, 동작 하나로 옮기기, 결과를 글로 바꾸기, 종료 코드만 맡는다.
+// 동작 적용은 modules/work-board/ops.ts, 잠금과 저장과 파일 꼴은 modules/work-board/store.ts 가 맡는다(docs/features/board-store/design.md).
+// CLI 는 저장 직전 다시 계산을 끄고 부른다. 잠금을 넘겨받혀 저장하지 못하면 지금처럼 거절한다.
 // list, steps, view, get, item, items 는 잠그지 않는다. BOARD_LOCK_WAIT_MS 는 테스트용 기다리는 한도다.
-// 종료 코드: 0 반영했다, 1 거절했다(이유는 stderr), 2 사용법 오류
+// 테스트는 main(argv, io) 를 프로세스 안에서 부른다. orch 는 이 파일을 import 하지 않는다.
+// 종료 코드: 0 반영했다, 1 거절했다(이유는 stderr), 2 사용법 오류, 4 비어 있는 조회(get)
 
 import { parseArgs } from 'node:util'
 import { FIELDS, GET_FIELDS } from '../../../modules/work-board/item.ts'
@@ -517,19 +517,19 @@ function toOp(a: Args): BoardOp {
 type BoardOpFields = Extract<BoardOp, { kind: 'worker-add' }>['fields']
 
 // 읽기 명령의 글. 반환은 종료 코드다. 비어 있는 조회는 4, 거절은 1 이다
-function read(a: Args, board: Board): number {
+function read(a: Args, board: Board, io: BoardIo): number {
   if (a.cmd === 'items') {
     const statuses = a.id === undefined ? null : a.id.split(',').map((value) => value.trim())
     const invalid = statuses?.find((value) => !STATUSES.includes(value))
-    if (invalid !== undefined) return refuse(`status 는 ${STATUSES.join('|')} 중 하나다: ${invalid}`)
-    process.stdout.write(`${JSON.stringify(board.items.filter((item) => statuses === null || statuses.includes(String(item.status))).map(itemObject))}\n`)
+    if (invalid !== undefined) return refuse(io, `status 는 ${STATUSES.join('|')} 중 하나다: ${invalid}`)
+    io.stdout(`${JSON.stringify(board.items.filter((item) => statuses === null || statuses.includes(String(item.status))).map(itemObject))}\n`)
     return 0
   }
   if (a.cmd === 'list') {
     for (const item of board.items) {
       const status = typeof item.status === 'string' ? item.status : String(item.status ?? '?')
       const priority = isBoardPriority(item.priority) ? `   우선순위 ${item.priority}` : ''
-      process.stdout.write(`${ljust(status, 7)} ${ljust(String(item.id), 16)} ${String(item.title ?? '')}   ${progressText(item)}${priority}\n`)
+      io.stdout(`${ljust(status, 7)} ${ljust(String(item.id), 16)} ${String(item.title ?? '')}   ${progressText(item)}${priority}\n`)
       const [source] = stepSource(item)
       const checks = checksOf(item)
       let index = 0
@@ -539,76 +539,81 @@ function read(a: Args, board: Board): number {
           index += 1
           const number = key === source ? parseStep(line)?.[0] : undefined
           const check = number === undefined ? undefined : checks.find((one) => one.step === number)
-          process.stdout.write(check ? lineText(index, line).replace(/\n$/, `${checkMark(check)}\n`) : lineText(index, line))
+          io.stdout(check ? lineText(index, line).replace(/\n$/, `${checkMark(check)}\n`) : lineText(index, line))
         }
       }
       // PR 줄은 mark 번호 없이 화면과 같은 글로 낸다. 머지된 줄이 둘 이상이면 한 줄로 묶는다
-      for (const view of rowViews(item)) process.stdout.write(`      - ${view.text}\n`)
+      for (const view of rowViews(item)) io.stdout(`      - ${view.text}\n`)
     }
     return 0
   }
-  if (!a.id) return refuse('id 가 필요하다')
+  if (!a.id) return refuse(io, 'id 가 필요하다')
   const item: Item | undefined = find(board, a.id)
-  if (!item) return refuse(`항목이 없다: ${a.id}`)
+  if (!item) return refuse(io, `항목이 없다: ${a.id}`)
   if (a.cmd === 'item') {
-    process.stdout.write(`${JSON.stringify(itemObject(item))}\n`)
+    io.stdout(`${JSON.stringify(itemObject(item))}\n`)
     return 0
   }
   if (a.cmd === 'get') {
     const field = a.status as GetField
     const number = Number(a.text)
     const got = fieldOf(item, field, field === 'step' ? number : undefined)
-    if (!got.ok) return refuse(got.refusal.message)
-    process.stdout.write(`${JSON.stringify({ id: item.id, field, ...(got.number === undefined ? {} : { number: got.number }), value: got.value })}\n`)
+    if (!got.ok) return refuse(io, got.refusal.message)
+    io.stdout(`${JSON.stringify({ id: item.id, field, ...(got.number === undefined ? {} : { number: got.number }), value: got.value })}\n`)
     return got.value === null ? 4 : 0
   }
   if (a.cmd === 'view') {
-    process.stdout.write(`${JSON.stringify(itemView(item, item.status))}\n`)
+    io.stdout(`${JSON.stringify(itemView(item, item.status))}\n`)
     return 0
   }
   const { steps, outside } = stepsOf(item)
-  process.stdout.write(`${pyJson(steps)}\n`)
-  if (outside.length > 0) process.stderr.write(`단계 밖의 줄(mark 번호):\n${outside.map((one) => lineText(one.mark, one.line)).join('')}`)
+  io.stdout(`${pyJson(steps)}\n`)
+  if (outside.length > 0) io.stderr(`단계 밖의 줄(mark 번호):\n${outside.map((one) => lineText(one.mark, one.line)).join('')}`)
   return 0
 }
 
-function refuse(message: string): number {
-  process.stderr.write(`${message}\n`)
+function refuse(io: BoardIo, message: string): number {
+  io.stderr(`${message}\n`)
   return 1
 }
 
-function main(argv: string[]): number {
+// 테스트가 같은 프로세스에서 여러 번 불러도 process.env 와 cwd 를 바꾸지 않게 출력과 환경을 받는다
+export type BoardIo = { stdout(text: string): void; stderr(text: string): void; env: Record<string, string | undefined>; cwd: string }
+const processIo = (): BoardIo => ({ stdout: (text) => { process.stdout.write(text) }, stderr: (text) => { process.stderr.write(text) }, env: process.env, cwd: process.cwd() })
+
+// 반환은 종료 코드다. 예상하지 못한 예외는 던진다(import.meta.main 블록이 글로 바꾼다)
+export function main(argv: string[], io: BoardIo = processIo()): number {
   let parsed: Args | 'help'
   try {
     parsed = parse(argv)
   } catch (e) {
-    process.stderr.write(`${USAGE}\nboard.ts: error: ${(e as Error).message}\n`)
+    io.stderr(`${USAGE}\nboard.ts: error: ${(e as Error).message}\n`)
     return 2
   }
   if (parsed === 'help') {
-    process.stdout.write(`${HELP}\n`)
+    io.stdout(`${HELP}\n`)
     return 0
   }
   const a = parsed
   const progress = a.fields.progress
   if (a.cmd !== 'pr-row' && progress !== undefined && progress !== '' && progress !== 'auto' && !PROGRESS.test(progress)) {
-    process.stderr.write(`--progress 는 끝낸단계/전체단계 (예: 2/5) 나 auto 다: ${progress}\n`)
+    io.stderr(`--progress 는 끝낸단계/전체단계 (예: 2/5) 나 auto 다: ${progress}\n`)
     return 1
   }
   const stages = a.fields.stages
   if (stages !== undefined && stages !== '' && !STAGES.test(stages)) {
-    process.stderr.write(`--stages 는 사건=단계번호를 쉼표로 이은 값이다(예: pr=1,merge=2). 사건은 pr, merge, deploy, release 다: ${stages}\n`)
+    io.stderr(`--stages 는 사건=단계번호를 쉼표로 이은 값이다(예: pr=1,merge=2). 사건은 pr, merge, deploy, release 다: ${stages}\n`)
     return 1
   }
-  const path = a.file || defaultBoardPath(process.cwd())
-  if (['list', 'steps', 'view', 'get', 'item', 'items'].includes(a.cmd)) return read(a, readBoardOrEmpty(path))
-  const given = process.env.BOARD_LOCK_WAIT_MS
+  const path = a.file || defaultBoardPath(io.cwd)
+  if (['list', 'steps', 'view', 'get', 'item', 'items'].includes(a.cmd)) return read(a, readBoardOrEmpty(path), io)
+  const given = io.env.BOARD_LOCK_WAIT_MS
   const waitMs = given !== undefined && /^\d+$/.test(given) && Number.isSafeInteger(Number(given)) ? Number(given) : 5000
   const result = transact(path, () => a.id || a.cmd === 'del-done' || a.cmd === 'clear-done' ? [toOp(a)] : { refuse: { kind: 'invalid', message: 'id 가 필요하다' } }, { recompute: false, waitMs })
-  for (const warning of result.warnings) process.stderr.write(`${warning.message}\n`)
-  if (!result.ok) return refuse(result.refusal.kind === 'busy' ? result.refusal.message.replace('파일 잠금을', '보드 잠금을') : result.refusal.message)
+  for (const warning of result.warnings) io.stderr(`${warning.message}\n`)
+  if (!result.ok) return refuse(io, result.refusal.kind === 'busy' ? result.refusal.message.replace('파일 잠금을', '보드 잠금을') : result.refusal.message)
   const value = result.outcomes[0]?.value
-  if (value) process.stdout.write(`${JSON.stringify(value)}\n`)
+  if (value) io.stdout(`${JSON.stringify(value)}\n`)
   return 0
 }
 
