@@ -1,10 +1,12 @@
-// 줄 규칙(hooks/line-rules.js)과 보드 명령의 거절을 본다.
+// 줄 규칙(hooks/line-rules.js)과 보드 동작의 거절을 저장소 interface(tx)로 본다.
 // 실행: node --test extensions/work-board/tests/board-line-rules.spec.ts
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { lineProblem } from '../hooks/line-rules.js'
-import { run, tempBoard, write } from './board-run.ts'
+import { tempBoard } from './board-run.ts'
+import { runIn } from './board-main-run.ts'
+import { kindOf, seed, tx, type BoardOp } from './board-tx.ts'
 
 const LONG = '가'.repeat(81)
 
@@ -42,41 +44,43 @@ test('스크립트가 쓰는 남은 일·중간 과정 줄은 검사하지 않�
 test('step-add, step-edit, detail-add, detail-edit, step-mark wait 가 어긴 줄을 종료 코드 1 로 거절하고 저장하지 않는다', () => {
   const t = tempBoard()
   try {
-    write(t.file, { id: 'a', status: 'decide', details: ['1. 구현', '참고'] })
+    seed(t.file, { id: 'a', status: 'decide', details: ['1. 구현', '참고'] })
     const before = readFileSync(t.file, 'utf8')
-    for (const args of [
-      ['step-add', 'a', `2. ${LONG}`],
-      ['step-add', 'a', '2. 확인(CI 통과)'],
-      ['step-edit', 'a', '1', `1. ${LONG}`],
-      ['detail-add', 'a', '끝난 것: 구현'],
-      ['detail-edit', 'a', '2', `${LONG}`],
-      ['step-mark', 'a', '1', 'wait', '기획 답이 와야 해서, 오면 진행'],
-    ]) {
-      const result = run(t.file, args)
-      assert.equal(result.code, 1, args.join(' '))
-      assert.notEqual(result.stderr.trim(), '')
+    // CLI 의 종료 코드 1 은 거절(refusal)이다. 줄 규칙 거절은 line-rule 종류로 본다
+    for (const op of [
+      { kind: 'step-add', id: 'a', text: `2. ${LONG}` },
+      { kind: 'step-add', id: 'a', text: '2. 확인(CI 통과)' },
+      { kind: 'step-edit', id: 'a', number: 1, text: `1. ${LONG}` },
+      { kind: 'detail-add', id: 'a', text: '끝난 것: 구현' },
+      { kind: 'detail-edit', id: 'a', number: 2, text: `${LONG}` },
+      { kind: 'step-mark', id: 'a', number: 1, mark: 'wait', condition: '기획 답이 와야 해서, 오면 진행' },
+    ] as BoardOp[]) {
+      assert.equal(kindOf(tx(t.file, op)), 'line-rule', JSON.stringify(op))
       assert.equal(readFileSync(t.file, 'utf8'), before)
     }
-    assert.equal(run(t.file, ['step-add', 'a', '2. 머지']).code, 0)
-    assert.equal(run(t.file, ['step-mark', 'a', '1', 'wait', '기획 답']).code, 0)
+    // CLI 는 거절을 종료 코드 1 과 stderr 의 거절 글로 낸다
+    const refused = runIn(t.file, ['step-add', 'a', '2. 확인(CI 통과)'])
+    assert.equal(refused.code, 1); assert.notEqual(refused.stderr.trim(), ''); assert.equal(readFileSync(t.file, 'utf8'), before)
+    assert.equal(kindOf(tx(t.file, { kind: 'step-add', id: 'a', text: '2. 머지' })), 'ok')
+    assert.equal(kindOf(tx(t.file, { kind: 'step-mark', id: 'a', number: 1, mark: 'wait', condition: '기획 답' })), 'ok')
   } finally { t.cleanup() }
 })
 
 test('set --detail 의 통째 저장과 옛 긴 줄은 거절하지 않는다', () => {
   const t = tempBoard()
   try {
-    write(t.file, { id: 'a', status: 'decide', details: [`1. ${LONG}`] })
-    assert.equal(run(t.file, ['set', 'a', '--detail', `1. ${LONG}`, '--detail', '남은 일: 다음 PR']).code, 0)
-    assert.equal(run(t.file, ['step', 'a', '1']).code, 0)
+    seed(t.file, { id: 'a', status: 'decide', details: [`1. ${LONG}`] })
+    assert.equal(kindOf(tx(t.file, { kind: 'set', id: 'a', detail: [`1. ${LONG}`, '남은 일: 다음 PR'] })), 'ok')
+    assert.equal(kindOf(tx(t.file, { kind: 'step', id: 'a', number: 1 })), 'ok')
   } finally { t.cleanup() }
 })
 
 test('step-add 의 긴 워크트리 괄호와 step-edit --event 는 통과하고 긴 괄호 글은 거절한다', () => {
   const t = tempBoard()
   try {
-    write(t.file, { id: 'a', status: 'decide', details: ['1. 구현'] })
-    assert.equal(run(t.file, ['step-add', 'a', `PR (${'w'.repeat(50)})`]).code, 0)
-    assert.equal(run(t.file, ['step-edit', 'a', '1', '1. 구현 확인', '--event', '12 merge']).code, 0)
-    assert.equal(run(t.file, ['step-add', 'a', `4. 머지 (${'가'.repeat(78)} 글)`]).code, 1)
+    seed(t.file, { id: 'a', status: 'decide', details: ['1. 구현'] })
+    assert.equal(kindOf(tx(t.file, { kind: 'step-add', id: 'a', text: `PR (${'w'.repeat(50)})` })), 'ok')
+    assert.equal(kindOf(tx(t.file, { kind: 'step-edit', id: 'a', number: 1, text: '1. 구현 확인', event: '12 merge' })), 'ok')
+    assert.equal(kindOf(tx(t.file, { kind: 'step-add', id: 'a', text: `4. 머지 (${'가'.repeat(78)} 글)` })), 'line-rule')
   } finally { t.cleanup() }
 })

@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync, unlinkSync, utimesSync, writeFil
 import { join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { test } from 'node:test'
-import { saveBoard } from '../bin/board.ts'
+import { saveBoard } from '../../../modules/work-board/store.ts'
 import { item, run, runAsync, tempBoard, write } from './board-run.ts'
 
 test('기다림 뒤 읽고 쓰므로 잠금 중 생긴 항목도 보존한다', async () => {
