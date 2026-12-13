@@ -3,9 +3,9 @@
 import { readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { allowNoChecksOf } from '../../core/config.ts'
-import { ConfigError, HOOKS_KEYS, loadConfig, PIPELINE_KEYS, section } from '../../lib/config.ts'
+import { ConfigError, HOOKS_KEYS, loadConfig, section } from '../../lib/config.ts'
+import { readKeys } from '../../core/config-zone.ts'
 import { eventTimeoutSec, handlerFile } from '../../lib/events.ts'
-import { ownAuthors } from '../../lib/gh.ts'
 import { alive } from '../../lib/process.ts'
 import { defaultThreadsCmd, threadsScript } from '../../lib/merge-readiness.ts'
 import { makeParent, pathOf } from '../../lib/paths.ts'
@@ -89,9 +89,8 @@ export function preflight(stepContext: StepContext, state: StepState): void {
   const config = loadConfig(repo)
   state.allowNoChecks = allowNoChecksOf(config)
   section(config, 'hooks', HOOKS_KEYS)
-  const authors = section<{ authors?: unknown }>(config, 'pipeline', PIPELINE_KEYS).authors
-  // 비지 않은 값이면 ownAuthors 는 gh 를 부르지 않고 타입만 본다. 틀리면 ConfigError 다
-  if (authors !== undefined && !(Array.isArray(authors) && authors.length === 0)) ownAuthors(repo, '')
+  // 작성자 목록의 꼴만 먼저 본다. 틀리면 ConfigError 다. gh 는 부르지 않는다
+  readKeys(config, 'pipeline', ['authors'])
   for (const event of QUEUE_EVENTS) {
     if (handlerFile(event, repo)) state.hooks.add(event)
   }

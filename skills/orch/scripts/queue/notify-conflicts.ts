@@ -70,7 +70,8 @@ import type { Runner } from '../lib/proc.ts'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
-import { ConfigError, loadConfig, PIPELINE_KEYS, section } from '../lib/config.ts'
+import { ConfigError, loadConfig } from '../lib/config.ts'
+import { readKeys } from '../core/config-zone.ts'
 import { concludeConflict, findConflicts, loadNotified, notifiedFile, notifiedKey, resolveConflict } from '../lib/conflicts.ts'
 import type { OpenPr, WorkerFound } from '../lib/conflicts.ts'
 import type { FireContext } from '../lib/events.ts'
@@ -131,7 +132,7 @@ async function executeMain(argv: string[]): Promise<number> {
   }
   if (!a.state) warnLegacy(repo, 'notify-conflicts')
   // 작성자 목록을 읽기 전에 설정 파일의 오류를 먼저 사용법 오류로 알린다
-  section(loadConfig(repo), 'pipeline', PIPELINE_KEYS)
+  readKeys(loadConfig(repo), 'pipeline', [])
   const base = (a.base || defaultBase(repo) || 'main').replace(/^origin\//, '')
   const statePath = a.state ? resolve(a.state) : notifiedFile(repo)
 

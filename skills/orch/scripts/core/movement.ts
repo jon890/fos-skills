@@ -8,7 +8,8 @@ import { objectOr as obj } from './json.ts'
 
 export type Json = Record<string, unknown>
 
-export const DEFAULT_IDLE_MIN = 30
+// 기본값은 키 정의 표(config-keys.ts)가 갖는다
+export { DEFAULT_IDLE_MIN } from './config-keys.ts'
 
 export type MovementSettings = { idleMin: number; exited: boolean }
 

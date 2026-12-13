@@ -20,26 +20,22 @@ import { watchAuthors } from '../../lib/gh.ts'
 import type { BotPrRule } from '../../core/bot-prs.ts'
 import type { AutoMergeConfig } from '../../lib/auto-merge.ts'
 import { allowNoChecksOf, holdCheckOf } from '../../core/config.ts'
-import { ConfigError, loadConfig, PIPELINE_KEYS, QUEUE_KEYS, section } from '../../lib/config.ts'
+import { ConfigError, loadConfig, QUEUE_KEYS, section } from '../../lib/config.ts'
+import { readKeys } from '../../core/config-zone.ts'
 import type { Found } from '../../lib/conflicts.ts'
 import { FINISH_KEYS } from '../../lib/finish-options.ts'
 import { readLoop, registeredRuns } from '../../lib/loop.ts'
 import type { LoopState } from '../../lib/loop.ts'
 import { movementSettings } from '../../lib/movement.ts'
 import type { MovementSettings } from '../../lib/movement.ts'
-import { DEFAULT_DIGEST_SEC } from '../../lib/notice-digest.ts'
 import { peerPrFilter } from '../pr-ownership.ts'
 import { poll } from '../../lib/questions.ts'
-import { DEFAULT_STALL_ERROR_RETRIES } from '../../lib/stall-retry.ts'
 import { refreshSettings } from '../../lib/refresh.ts'
 import type { RefreshSettings } from '../../lib/refresh.ts'
 import type { CiEntry, Lookup, Prs, Stall, StallState, TickRun, Waiting } from './shared.ts'
-import { stallTicks } from '../../core/loop.ts'
 
-const DEFAULT_TICK_SEC = 300
-
-// 스펙 DECISION10 의 30분
-export const DEFAULT_REQUEST_ACK_SEC = 1800
+// 기본값은 키 정의 표(core/config-keys.ts)가 갖는다
+export { DEFAULT_REQUEST_ACK_SEC } from '../../core/config-keys.ts'
 
 export type Context = {
   repo: string
@@ -87,39 +83,20 @@ function optionalString(value: unknown, key: string): string | null {
 
 export function context(repo: string, run: string | undefined, specsDir: string | undefined): Context {
   const config = loadConfig(repo)
-  const pipeline = section<{ tick_sec?: unknown; slow_sec?: unknown; stall_ticks?: unknown; stall_error_retries?: unknown; digest_sec?: unknown; request_ack_sec?: unknown }>(config, 'pipeline', PIPELINE_KEYS)
+  // 값 꼴과 기본값은 키 정의 표가 정한다. 틀리면 타입 구역이 한 꼴의 ConfigError 를 던진다
+  const pipeline = readKeys(config, 'pipeline', ['tick_sec', 'slow_sec', 'stall_ticks', 'stall_error_retries', 'digest_sec', 'request_ack_sec'])
   const finish = section<{ run?: unknown; specs_dir?: unknown }>(config, 'finish', FINISH_KEYS)
   const queue = section<{ sweep_args?: unknown }>(config, 'queue', QUEUE_KEYS)
-  const tickSec = pipeline.tick_sec ?? DEFAULT_TICK_SEC
-  if (typeof tickSec !== 'number' || !Number.isFinite(tickSec) || tickSec <= 0) {
-    throw new ConfigError(`설정 파일의 pipeline.tick_sec 은 양수여야 한다: ${JSON.stringify(tickSec)}`)
-  }
-  const slowSec = pipeline.slow_sec ?? null
-  if (slowSec !== null && (typeof slowSec !== 'number' || !Number.isFinite(slowSec) || slowSec <= 0)) {
-    throw new ConfigError(`설정 파일의 pipeline.slow_sec 은 양수여야 한다: ${JSON.stringify(slowSec)}`)
-  }
-  const digestSec = pipeline.digest_sec ?? DEFAULT_DIGEST_SEC
-  if (typeof digestSec !== 'number' || !Number.isFinite(digestSec) || digestSec <= 0) {
-    throw new ConfigError(`설정 파일의 pipeline.digest_sec 은 양수여야 한다: ${JSON.stringify(digestSec)}`)
-  }
-  const requestAckSec = pipeline.request_ack_sec ?? DEFAULT_REQUEST_ACK_SEC
-  if (typeof requestAckSec !== 'number' || !Number.isFinite(requestAckSec) || requestAckSec <= 0) {
-    throw new ConfigError(`설정 파일의 pipeline.request_ack_sec 은 양수여야 한다: ${JSON.stringify(requestAckSec)}`)
-  }
-  const stallErrorRetries = pipeline.stall_error_retries ?? DEFAULT_STALL_ERROR_RETRIES
-  if (typeof stallErrorRetries !== 'number' || !Number.isInteger(stallErrorRetries) || stallErrorRetries < 0) {
-    throw new ConfigError(`설정 파일의 pipeline.stall_error_retries 는 0 이상의 정수여야 한다: ${JSON.stringify(stallErrorRetries)}`)
-  }
   return {
     repo,
-    digestSec,
-    requestAckSec,
+    digestSec: pipeline.digest_sec,
+    requestAckSec: pipeline.request_ack_sec,
     run: run || optionalString(finish.run, 'finish.run'),
     specsDir: specsDir || optionalString(finish.specs_dir, 'finish.specs_dir'),
-    tickSec,
-    slowSec: slowSec as number | null,
-    stallTicks: stallTicks(pipeline.stall_ticks),
-    stallErrorRetries,
+    tickSec: pipeline.tick_sec,
+    slowSec: pipeline.slow_sec ?? null,
+    stallTicks: pipeline.stall_ticks,
+    stallErrorRetries: pipeline.stall_error_retries,
     autoAdvance: autoAdvanceOf(config),
     movement: movementSettings(repo),
     autoMerge: autoMergeConfig(config),

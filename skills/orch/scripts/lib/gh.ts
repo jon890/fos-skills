@@ -13,7 +13,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { currentChecks, judgeChecks } from '../core/checks.ts'
 import type { CiCheck } from '../core/checks.ts'
-import { ConfigError, loadConfig, PIPELINE_KEYS, QUEUE_KEYS, section } from './config.ts'
+import { ConfigError, loadConfig, QUEUE_KEYS, section } from './config.ts'
+import { readKeys } from '../core/config-zone.ts'
 import { NO_LIMIT_MS, run } from './proc.ts'
 import type { RunResult } from './proc.ts'
 import { budgetGh, readTtl } from './gh-budget.ts'
@@ -192,14 +193,8 @@ export function apiTarget(url: string): { host: string; slug: string } | null {
 // 부르는 쪽은 null 을 조회 실패로 다룬다. 누가 내 PR 인지 모른 채 다른 사람 PR 에 알리거나 ready 로 바꾸지 않는다.
 // authors 의 타입이 틀리면 ConfigError 다.
 export function ownAuthors(repo: string, host: string, config = loadConfig(repo)): string[] | null {
-  const pipeline = section<{ authors?: unknown }>(config, 'pipeline', PIPELINE_KEYS)
-  const authors = pipeline.authors
-  if (authors !== undefined) {
-    if (!Array.isArray(authors) || !authors.every((author) => typeof author === 'string' && author)) {
-      throw new ConfigError('설정 파일의 pipeline.authors 는 빈 값이 없는 문자열 목록이어야 한다')
-    }
-    if (authors.length > 0) return authors as string[]
-  }
+  const { authors } = readKeys(config, 'pipeline', ['authors'])
+  if (authors !== undefined && authors.length > 0) return authors
   const login = currentUser(host, repo)
   return login ? [login] : null
 }
@@ -209,12 +204,7 @@ export function ownAuthors(repo: string, host: string, config = loadConfig(repo)
 // 정리, 머지, 충돌 알림의 대상(ownAuthors)은 넓히지 않는다. 쓰는 곳은 상주 루프의 외부 PR 감시(loop/steps/external-prs.ts)뿐이다.
 // 타입이 틀리면 ConfigError 다.
 export function watchAuthors(config: ReturnType<typeof loadConfig>): string[] {
-  const { watch_authors } = section<{ watch_authors?: unknown }>(config, 'pipeline', PIPELINE_KEYS)
-  if (watch_authors === undefined) return []
-  if (!Array.isArray(watch_authors) || !watch_authors.every((author) => typeof author === 'string' && author.trim())) {
-    throw new ConfigError('설정 파일의 pipeline.watch_authors 는 빈 값이 없는 문자열 목록이어야 한다')
-  }
-  return watch_authors as string[]
+  return readKeys(config, 'pipeline', ['watch_authors']).watch_authors ?? []
 }
 
 // gh pr list 는 GitHub App 작성자를 `app/<이름>` 으로, REST 는 `<이름>[bot]` 으로 낸다

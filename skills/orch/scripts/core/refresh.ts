@@ -1,4 +1,5 @@
-import { ConfigError, PIPELINE_KEYS, QUEUE_KEYS, section } from './config.ts'
+import { ConfigError, QUEUE_KEYS, section } from './config.ts'
+import { readKeys } from './config-zone.ts'
 import type { Config } from './config.ts'
 import { judge, parseSharedGroup } from './overlap.ts'
 import type { JudgeOptions, SharedGroup } from './overlap.ts'
@@ -41,9 +42,7 @@ export function sharedGroupsOf(value: unknown, key = 'queue.shared_groups'): Sha
 }
 
 export function refreshSettings(config: Config): RefreshSettings {
-  const pipeline = section<Record<string, unknown>>(config, 'pipeline', PIPELINE_KEYS)
-  const slots = pipeline.refresh_slots ?? 0
-  if (typeof slots !== 'number' || !Number.isInteger(slots) || slots < 0) throw new ConfigError('설정 파일의 pipeline.refresh_slots 는 0 이상의 정수여야 한다')
+  const slots = readKeys(config, 'pipeline', ['refresh_slots']).refresh_slots
   const off: RefreshSettings = {
     slots: 0,
     workerPaths: null,
@@ -54,15 +53,8 @@ export function refreshSettings(config: Config): RefreshSettings {
   // 끈 저장소에서는 나머지 키를 읽지 않는다. 다른 명령이 검사하는 키의 오류로 루프가 멈추지 않게 한다
   if (slots === 0) return off
   const queue = section<Record<string, unknown>>(config, 'queue', QUEUE_KEYS)
-  const workerSource = joined(pipeline.refresh_worker_paths, 'pipeline.refresh_worker_paths', '|')
-  let workerPaths: RegExp | null = null
-  if (workerSource) {
-    try {
-      workerPaths = pyRegExp(workerSource)
-    } catch (e) {
-      throw new ConfigError(`설정 파일의 pipeline.refresh_worker_paths 를 정규식으로 읽지 못했다: ${(e as Error).message}`)
-    }
-  }
+  // slots 가 0 이 아닐 때만 읽는다(design.md 「명령마다 다른 너그러운 읽기」 의 1)
+  const workerPaths = readKeys(config, 'pipeline', ['refresh_worker_paths']).refresh_worker_paths ?? null
   const upToDate = queue.require_up_to_date ?? false
   if (typeof upToDate !== 'boolean') throw new ConfigError('설정 파일의 queue.require_up_to_date 는 true 나 false 여야 한다')
   const when = queue.up_to_date_when ?? 'always'
