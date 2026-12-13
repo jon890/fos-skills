@@ -66,7 +66,9 @@
 //     판정하지 못하면 중간 PR 로 본다. 업무를 일찍 완료하는 것이 늦게 완료하는 것보다 되돌리기 어렵다.
 //     단 보드 항목은 판정하지 못했어도(gh 조회 실패는 제외) lib/last-pr.ts 의 closeUnjudged 조건을 모두 만족하면 마지막 PR 로 닫는다.
 //     board-sync.ts 와 같은 조건이다. 업무 번호 규칙이 없는 저장소의 PR 하나짜리 일이 머지 뒤에도 doing 으로 남지 않게 한다.
-//     tellMerged 가 종료를 확인한 dispatch 의 구현·후속 줄만 작업 중으로 세지 않는다(그 줄의 pr 이 비었거나 이 PR 이다)
+//     tellMerged 가 종료를 확인한 dispatch 의 구현·후속 줄만 작업 중으로 세지 않는다(그 줄의 pr 이 비었거나 이 PR 이다).
+//     옛 단계 항목에 이 PR 번호를 적은 단계가 없으면, 남은 단계가 하나뿐이고 그 단계가 PR 번호를 적지 않았을 때 그 단계를 이 PR 의 단계로 본다.
+//     항목을 닫을 때만 그 단계를 끝낸다. 남은 단계가 둘 이상이면 고르지 않고 지금처럼 둔다
 //     근거 줄의 예: `마지막 PR 판정: 중간(업무 PROJ-12, 남은 PR #31 #33, 남은 지시서 spec-b.md)`
 //
 // 보드 항목:
@@ -160,6 +162,7 @@ import { recordUnmatched } from '../lib/board-unmatched.ts'
 import { featureMergePlan, isFeatureItem } from '../core/feature-stages.ts'
 import { advanceProblem, featureAdvance, hasFeaturePr, rowChangeLines, type FeatureAdvance } from '../lib/feature-advance.ts'
 import { prNumbers, prSteps, NOTE, detailText, reflectedPrs } from '../core/board.ts'
+import { withoutEvidence } from '../core/evidence.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
 import { hasPrRows } from '../../../../modules/work-board/pr-rows.ts'
 import { hasEventTags, findBoardItems, intermediateCommands, noteLine, readBoard, BOARD_BIN, guardedCommands, linesRev, staleBoardWrite } from '../lib/board.ts'
@@ -811,17 +814,30 @@ const WRITE_BOARD: BoardFinish = { preview: false, allowClose: true }
 
 // 마지막 PR 이어도 그 PR 줄만 끝내고, 남은 수동 단계는 보존한다.
 // 판정하지 못했어도 closeUnjudgedItem 이 닫아도 된다고 하면 마지막 PR 로 본다
+// 판정하지 못한 PR 의 옛 단계 항목에서 글에 PR 번호가 없는 이 PR 의 단계. 이 PR 번호를 적은 단계가 없고, 남은 단계가 하나뿐이며,
+// 그 단계가 어떤 PR 번호도 적지 않았을 때만 그 단계다. 업무 번호 규칙이 없는 저장소의 PR 하나짜리 항목은 단계 글에 PR 번호를 적지 않아
+// 머지 뒤에도 단계가 남고 항목이 doing 으로 남았다(PR #1094). 남은 단계가 둘 이상이면 어느 것인지 알 수 없어 고르지 않는다
+function soleOpenStep(steps: BoardStep[], matched: number[]): number | null {
+  if (matched.length > 0) return null
+  const open = steps.filter((step) => !step.done)
+  return open.length === 1 && !/#\d/.test(withoutEvidence(open[0].text)) ? open[0].number : null
+}
+
 function setBoardLegacy(args: Args, repo: string, item: string, verdict: Verdict, own: Own, managed: boolean, mode: BoardFinish): 'done' | 'doing' | false {
   return updateBoardRows(args, repo, item, (row, steps) => {
-    const matched = prSteps(steps, args.pr)
-    const stepsDone = steps.every((step) => step.done || matched.includes(step.number))
     const unjudged = !verdict.known && !verdict.retry
+    const numbered = prSteps(steps, args.pr)
+    const sole = unjudged ? soleOpenStep(steps, numbered) : null
+    const matched = sole === null ? numbered : [sole]
+    const stepsDone = steps.every((step) => step.done || matched.includes(step.number))
     // 단계가 없는 항목은 끝났다는 근거가 없다. board-sync 의 미판정 경로처럼 단계가 하나 이상일 때만 닫는다
     const remaining = managed || unjudged ? otherPrs(repo, row, args.pr) : []
     const closing = unjudged && steps.length > 0 && closeUnjudgedItem(args, verdict, row, own, remaining, true, stepsDone)
     const last = mode.allowClose && (verdict.last || closing) && (!managed || remaining.length === 0)
     const done = last && stepsDone
     const cmds = intermediateCommands(item, (Array.isArray(row.details) ? row.details : []) as BoardDetail[], steps, args.pr, last ? null : noteLine(verdict.prs, verdict.specs), row['merged-pr'])
+    // 번호 없는 단계는 항목을 닫을 때만 끝낸다. 닫지 않으면 지금처럼 둔다
+    if (sole !== null && done) cmds.splice(cmds.length - 1, 0, ['step', item, String(sole)])
     if (managed && remaining.length > 0) cmds.at(-1)![3] = remaining.join(', ')
     if (done) cmds.push(['set', item, 'done', '--worktree', ''])
     else cmds.push(['set', item, 'doing'])

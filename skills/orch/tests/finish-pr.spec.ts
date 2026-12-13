@@ -1623,6 +1623,29 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
     has(again.stdout, '보드 task-x 는 마지막 PR 인지 판정하지 못했거나 끝나지 않은 단계가 남아 done 으로 바꾸지 않고 PR 77 를 merged-pr 에 적었다')
   })
 
+  test('업무 번호 규칙이 없는 저장소에서 PR 번호를 적지 않은 단계 하나짜리 항목은 그 단계를 끝내고 done 으로 바꾼다', async (t) => {
+    const c = setup(t)
+    const bin = board(c, [{ id: 'task-x', status: 'doing', pr: 77, branch: 'feat/x', details: [{ text: '1. 로그인 고침 PR', done: false }] }])
+    const r = await c.finish([...bin], { FAKE_STEPS: JSON.stringify([{ number: 1, done: false, text: '1. 로그인 고침 PR' }]) })
+    assert.equal(r.code, 0, both(r))
+    const calls = c.calls()
+    const step = calls.findIndex((line) => line.startsWith('board step task-x 1 '))
+    assert.ok(step >= 0, calls.join('\n'))
+    assert.ok(step < calls.findIndex((line) => line.startsWith('board set task-x done')), calls.join('\n'))
+    has(r.stdout, '보드 task-x done')
+    lacks(r.stdout, 'BOARD-UNMATCHED')
+  })
+
+  test('PR 번호를 적지 않은 단계가 둘 이상 남으면 어느 단계인지 알 수 없어 단계도 항목도 그대로 둔다', async (t) => {
+    const c = setup(t)
+    const steps = [{ number: 1, done: false, text: '1. 로그인 고침 PR' }, { number: 2, done: false, text: '2. 배포 확인' }]
+    const bin = board(c, [{ id: 'task-x', status: 'doing', pr: 77, branch: 'feat/x', details: steps.map(({ text, done }) => ({ text, done })) }])
+    const r = await c.finish([...bin], { FAKE_STEPS: JSON.stringify(steps) })
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(starting(c.calls(), 'board step task-x'), [])
+    assert.equal(starting(c.calls(), 'board set task-x done').length, 0, c.calls().join('\n'))
+  })
+
   test('단계가 없는 옛 항목은 판정하지 못한 PR 하나로 done 이 되지 않는다', async (t) => {
     const c = setup(t)
     const bin = board(c, [{ id: 'task-x', status: 'doing', branch: 'feat/x', details: [] }])
