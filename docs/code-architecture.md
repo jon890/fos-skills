@@ -14,7 +14,7 @@
 | 플러그인과 함께 복사되지만 스킬이 아니다 | `modules/`, `types/`, `scripts/`, `githooks/`, `docs/` |
 | 플러그인이 싣는 훅 | `skills/orch/hooks/hooks.json` 의 PreToolUse 훅과 `export-only-skills/korean-check/hooks/hooks.json` 의 PostToolUse 편집 훅(`korean-style-check.ts --hook`). `plugin.json` 의 `hooks` 배열이 가리킨다([ADR-005](adr/005-plugin-hooks-under-skill.md)) |
 | 플러그인이 싣는 mod | `extensions/work-board/hooks/hooks.json` 의 hooks 모듈. 작업 현황 창 `/board` 를 그린다. `hooks` 배열이 가리킨다([ADR-006](adr/006-work-board-in-plugin.md)) |
-| Codex 가 싣는 것 | `.codex-plugin/plugin.json` 의 `skills` 배열뿐이다. 훅과 mod 는 Claude Code 전용이라 싣지 않는다([ADR-007](adr/007-codex-manifest-without-hooks.md)) |
+| Codex 가 싣는 것 | `.codex-plugin/plugin.json` 에 스킬과 완료 보고 검사 훅을 등록한다. mod 는 Claude Code 에서 읽는다([ADR-007](adr/007-codex-manifest-without-hooks.md)) |
 | 플러그인이 설치하지 않는다 | `~/.claude/rules/` 의 규칙 파일, `~/.claude/scripts/` 의 링크 |
 
 플러그인은 통째로 설치된다. 스킬을 골라 설치하는 방법은 두지 않는다.

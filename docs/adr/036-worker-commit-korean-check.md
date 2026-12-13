@@ -4,15 +4,15 @@
 - **decision-type**: `architecture`
 - **areas**: `orch, korean-check`
 - **현재 규칙의 원본**: `skills/orch/scripts/lib/commit-check.ts`, `skills/orch/githooks/dispatch.mjs`, `export-only-skills/korean-check/scripts/check-diff.ts` 의 머리 주석. 요구사항은 [orch 단일 worker 스펙](../features/orch-single-worker/spec.md)의 REQ1 이다.
-- **결정**: worker 가 커밋하는 한국어 문서의 금지어 검사는 에이전트의 hook 이 아니라 git 의 `pre-commit` 훅으로 한다. `launch-worker` 가 worker 를 띄울 때 그 워크트리에만 걸리는 `core.hooksPath` 를 두고, 훅은 korean-check 의 `check.ts --staged` 로 스테이징한 `.md` 의 더한 줄을 본다. 저장소는 orch 설정 `worker.commit_check` 로 이 검사를 끌 수 있다. Codex 매니페스트에는 계속 hook 을 넣지 않는다. [ADR-007](007-codex-manifest-without-hooks.md) 은 그대로 유효하다.
+- **결정**: worker 가 커밋하는 한국어 문서의 금지어 검사는 에이전트의 hook 이 아니라 git 의 `pre-commit` 훅으로 한다. `launch-worker` 가 worker 를 띄울 때 그 워크트리에만 걸리는 `core.hooksPath` 를 두고, 훅은 korean-check 의 `check.ts --staged` 로 스테이징한 `.md` 의 더한 줄을 본다. 저장소는 orch 설정 `worker.commit_check` 로 이 검사를 끌 수 있다. Codex 매니페스트의 훅은 [ADR-007](007-codex-manifest-without-hooks.md) 에 따라 완료 보고만 검사한다.
 - **맥락**: 문서가 주 산출물인 일도 Codex worker 에게 맡기려면 Codex 가 쓴 한국어 문서도 금지어 검사를 받아야 한다(스펙 DECISION5).
-  Claude worker 는 편집 직후 도는 hook 으로 검사받지만, Codex 는 [ADR-007](007-codex-manifest-without-hooks.md) 에서 hook 을 뺐다.
+  Claude worker 는 편집 직후 도는 hook 으로 검사받지만, Codex 에는 편집 직후 도는 한국어 검사 훅이 없다.
   2026-11-17 Codex 문서 기준으로 관리 정책이 아닌 hook 은 실행 전에 신뢰 확인을 받아야 하고, 플러그인 hook 은 정의가 같아도 번들의 스크립트가 바뀌면 다시 확인받는다.
   이 플러그인은 main 에 머지될 때마다 버전이 오르고 스크립트가 바뀐다. 확인을 건너뛰는 실행 인자는 Orca 의 `worker-start` 로 넘길 수 없다.
   검사는 이 저장소뿐 아니라 orch 로 worker 를 띄우는 다른 저장소에도 걸려야 한다.
 - **대안 기각**:
-  - Codex 매니페스트에 `PreToolUse` hook 을 넣어 `git commit` 을 막는다. 갱신할 때마다 신뢰 확인 화면에서 worker 가 멈춘다([ADR-007](007-codex-manifest-without-hooks.md) 의 2026-10-22 장애와 같다). 셸 명령 글자에서 커밋을 알아봐야 해서 스크립트 안의 커밋이나 `cd` 뒤의 커밋을 놓친다.
-  - Codex 계정 설정에 hook 을 미리 신뢰로 적는다. [ADR-007](007-codex-manifest-without-hooks.md) 이 기각했다. 신뢰 확인을 에이전트가 대신 하지 않는다는 원칙과 부딪친다.
+  - Codex 매니페스트에 `PreToolUse` hook 을 넣어 `git commit` 을 막는다. 결정 당시에는 갱신할 때마다 신뢰 확인 화면에서 worker 가 멈췄다([ADR-007](007-codex-manifest-without-hooks.md)). 셸 명령 글자에서 커밋을 알아봐야 해서 스크립트 안의 커밋이나 `cd` 뒤의 커밋을 놓친다.
+  - 결정 당시에는 Codex 계정에 훅을 미리 신뢰로 적는 방안도 기각했다. 이후 설치된 플러그인의 훅을 자동으로 신뢰하는 절차를 도입했다([ADR-007](007-codex-manifest-without-hooks.md)).
   - worker 의 환경 변수(`GIT_CONFIG_*`)로 훅 폴더를 넘긴다. Codex 의 `shell_environment_policy` 가 환경 변수를 빼면 조용히 꺼진다. 같은 이유로 `core.sshCommand` 도 설정 파일에 뒀다.
   - 공유 `.git/hooks` 나 공유 설정의 `core.hooksPath` 에 건다. 주 checkout 에서 사용자가 하는 커밋까지 바뀌고, 저장소가 이미 쓰는 훅 폴더(husky)와 부딪친다.
   - 커밋이 아니라 PR 준비 단계(`orch queue gate`)에서 검사한다. 스펙 REQ1 이 커밋 거절을 정했고, 늦게 걸릴수록 이력을 고쳐 써야 한다.

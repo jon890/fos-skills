@@ -70,14 +70,29 @@ describe('플러그인 매니페스트', () => {
     for (const path of paths) accessSync(join(ROOT, path.slice(1)))
   })
 
-  // Codex 는 .codex-plugin 이 있으면 .claude-plugin 을 읽지 않는다. hook 은 Claude 전용이라 싣지 않는다.
-  // .claude-plugin 의 hook 을 Codex 가 읽으면 hook 이 바뀔 때마다 Codex worker 가 신뢰 확인 화면에서 멈춘다
-  test('Codex 매니페스트는 같은 스킬을 hook 과 version 없이 싣는다', () => {
+  test('Codex 매니페스트는 같은 스킬을 싣고 버전은 따로 두지 않는다', () => {
     const codex = load(CODEX_PLUGIN)
     assert.equal(codex.name, load(PLUGIN).name)
     assert.deepEqual(codex.skills, load(PLUGIN).skills)
-    assert.ok(!('hooks' in codex))
     assert.ok(!('version' in codex))
+  })
+
+  test('Codex 매니페스트에는 셸의 완료 보고를 검사하는 훅만 등록한다', () => {
+    const codex = load(CODEX_PLUGIN)
+    assert.equal(codex.hooks, './skills/orch/hooks/codex-hooks.json')
+    assert.deepEqual(load(join(ROOT, codex.hooks)), {
+      hooks: {
+        PreToolUse: [{
+          matcher: 'Bash',
+          hooks: [{
+            type: 'command',
+            command: 'node --disable-warning=ExperimentalWarning "${PLUGIN_ROOT}/skills/orch/hooks/block-worker-done.ts"',
+            timeout: 10,
+          }],
+        }],
+      },
+    })
+    accessSync(join(ROOT, 'skills/orch/hooks/block-worker-done.ts'))
   })
 
   test('Codex 가 기본으로 읽는 루트 hooks/hooks.json 이 없다', () => {
