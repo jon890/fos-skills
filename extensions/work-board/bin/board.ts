@@ -130,15 +130,13 @@
 // list, steps, view, get, item, items 는 잠그지 않는다. BOARD_LOCK_WAIT_MS 는 테스트용 기다리는 한도다.
 // 종료 코드: 0 반영했다, 1 거절했다(이유는 stderr), 2 사용법 오류
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
 import { parseArgs } from 'node:util'
-import { LockTimeout, withFileLock, type Lock } from '../../../modules/file-lock.ts'
 import { FIELDS, GET_FIELDS } from '../../../modules/work-board/item.ts'
 import { rowViews } from '../../../modules/work-board/pr-rows.ts'
 import { defaultBoardPath } from '../../../modules/work-board/path.ts'
 import { isBoardPriority } from '../../../modules/work-board/priority.ts'
-import { PR_LIST, PROGRESS, ROW_STAGES, STAGES, STATUSES, applyOp, autoRefusal, backsUp, checkMark, checksOf, fieldOf, find, itemObject, itemView, lineText, localIso, normalizeItem, parseStep, progressText, recordAuto, snapshot, stepKey, stepSource, stepsOf, type Board, type BoardOp, type GetField, type Item, type Line } from '../../../modules/work-board/ops.ts'
+import { PR_LIST, PROGRESS, ROW_STAGES, STAGES, STATUSES, checkMark, checksOf, find, lineText, parseStep, progressText, stepSource, type BoardOp, type GetField, type Line } from '../../../modules/work-board/ops.ts'
+import { fieldOf, itemObject, itemView, readBoardOrEmpty, stepsOf, transact, type Board, type Item } from '../../../modules/work-board/store.ts'
 
 export { parseEventTag } from '../hooks/event-tags.js'
 
@@ -603,79 +601,18 @@ function main(argv: string[]): number {
     return 1
   }
   const path = a.file || defaultBoardPath(process.cwd())
-  const readBoard = (): Board => {
-    const board: Board = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : { items: [] }
-    for (const item of board.items) normalizeItem(item)
-    return board
-  }
-  if (['list', 'steps', 'view', 'get', 'item', 'items'].includes(a.cmd)) return read(a, readBoard())
-  if (a.cmd !== 'del-done' && a.cmd !== 'clear-done' && !a.id) return refuse('id 가 필요하다')
-  const op = toOp(a)
-  const dir = dirname(path)
-  const made = mkdirSync(dir, { recursive: true })
-  let saved = false
-  try {
-    const given = process.env.BOARD_LOCK_WAIT_MS
-    const waitMs = given !== undefined && /^\d+$/.test(given) && Number.isSafeInteger(Number(given)) ? Number(given) : 5000
-    return withFileLock(path, (lock: Lock) => {
-      const board = readBoard()
-      const before = new Map(board.items.map((item) => [item, stepKey(item)]))
-      const refused = autoRefusal(op, board)
-      if (refused) return refuse(refused.message)
-      const target = op.id === undefined ? undefined : find(board, op.id)
-      const pre = op.auto && target ? snapshot(target) : null
-      const result = applyOp(op, board)
-      for (const warning of result.warnings) process.stderr.write(`${warning.message}\n`)
-      if (!result.ok) return refuse(result.refusal.message)
-      if (!result.changed) {
-        if (result.value) process.stdout.write(`${JSON.stringify(result.value)}\n`)
-        return 0
-      }
-      if (op.auto && pre && target && board.items.includes(target)) recordAuto(target, pre, op.auto, new Date())
-      const stamp = localIso(new Date())
-      board.updatedAt = stamp
-      for (const item of board.items) if (before.get(item) !== stepKey(item)) item.stepAt = stamp
-      saved = saveBoard(path, board, lock, backsUp(op, result.value))
-      if (!saved) return refuse(`보드 잠금을 다른 프로세스가 넘겨받아 쓰지 않았다: ${lock.file}`)
-      if (result.value) process.stdout.write(`${JSON.stringify(result.value)}\n`)
-      return 0
-    }, { waitMs })
-  } catch (error) {
-    if (!(error instanceof LockTimeout)) throw error
-    return refuse(error.message.replace('파일 잠금을', '보드 잠금을'))
-  } finally {
-    if (!saved && made) {
-      let current = dir
-      for (;;) {
-        try { rmdirSync(current) } catch { break }
-        if (current === made) break
-        current = dirname(current)
-      }
-    }
-  }
+  if (['list', 'steps', 'view', 'get', 'item', 'items'].includes(a.cmd)) return read(a, readBoardOrEmpty(path))
+  const given = process.env.BOARD_LOCK_WAIT_MS
+  const waitMs = given !== undefined && /^\d+$/.test(given) && Number.isSafeInteger(Number(given)) ? Number(given) : 5000
+  const result = transact(path, () => a.id || a.cmd === 'del-done' || a.cmd === 'clear-done' ? [toOp(a)] : { refuse: { kind: 'invalid', message: 'id 가 필요하다' } }, { recompute: false, waitMs })
+  for (const warning of result.warnings) process.stderr.write(`${warning.message}\n`)
+  if (!result.ok) return refuse(result.refusal.kind === 'busy' ? result.refusal.message.replace('파일 잠금을', '보드 잠금을') : result.refusal.message)
+  const value = result.outcomes[0]?.value
+  if (value) process.stdout.write(`${JSON.stringify(value)}\n`)
+  return 0
 }
 
-// 임시 파일에 쓰고 이름을 바꾼다. 쓰기 직전에 잠금의 표지를 확인한다.
-export function saveBoard(path: string, board: unknown, lock: { held(): boolean }, backup = false): boolean {
-  const tmp = `${path}.${process.pid}.tmp`
-  const backupTmp = `${path}.bak.${process.pid}.tmp`
-  try {
-    writeFileSync(tmp, JSON.stringify(board, null, 1))
-    if (!lock.held()) return false
-    const hasBackup = backup && existsSync(path)
-    if (hasBackup) copyFileSync(path, backupTmp)
-    renameSync(tmp, path)
-    if (hasBackup) {
-      try { renameSync(backupTmp, `${path}.bak`) }
-      catch (error) { process.stderr.write(`보드는 저장했지만 사본을 옮기지 못했다: ${(error as Error).message}\n`) }
-    }
-    return true
-  } finally {
-    for (const file of [tmp, backupTmp]) {
-      try { unlinkSync(file) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
-    }
-  }
-}
+export { saveBoard } from '../../../modules/work-board/store.ts'
 
 if (import.meta.main) {
   try {
