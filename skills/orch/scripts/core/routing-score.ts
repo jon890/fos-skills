@@ -2,6 +2,7 @@
 // 후보 값은 core/routing-candidates.ts 의 candidateValues 가 낸다. 한도 판독은 부르는 쪽이 limitOf 로 준다(파일과 명령을 읽지 않는다).
 //
 // 판정 순서(먼저 맞는 하나를 붙이고 순위에서 뺀다):
+//     후보 밖        모델 표의 현재 행에 없는 조합. 이전 세대의 실측값도 해당 모델에 남긴다
 //     측정 부족      그 후보가 연 PR(닫힌 PR 포함)이 MIN_PRS 건 미만(DECISION13, DECISION31)
 //     품질 하한 미달  PR 하나당 CI 실패 > 0.5, 첫 리뷰 심각 지적 > 1.0, 다시 띄운 PR 비율 > 30% 가운데 하나(DECISION12, DECISION30).
 //                    값이 "기록 없음" 인 항목은 하한을 지킨 것으로 본다. 표본 수는 측정 부족이 먼저 본다
@@ -29,6 +30,7 @@ export type LimitState = 'ok' | 'exhausted' | 'unknown'
 export type Ranked = Candidate & { verdict: string | null; score: number | null; rank: number | null; limit: LimitState; top: boolean }
 
 function verdictOf(c: Candidate): string | null {
+  if (!c.in_table) return '후보 밖'
   if (c.prs < MIN_PRS) return LOW_SAMPLE
   for (const key of Object.keys(QUALITY) as Array<keyof typeof QUALITY>) {
     const v = c[key]

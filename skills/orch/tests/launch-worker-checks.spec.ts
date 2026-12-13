@@ -156,16 +156,19 @@ describe('spec-lint 검사', () => {
     return lintWith(code === 1 ? [blocking('겹침', '담당 경로가 겹친다', 3)] : [], code)
   }
 
-  test('띄우기 전에 그 행의 1등을 계산해 spec-lint 에 --recommended 로 넘기고 띄우기 이력에 1등을 남긴다', () => {
+  test('띄우기는 기록이 더 빠른 이전 세대가 있어도 행에 있는 1등을 지시서 검사와 띄우기 이력에 넘긴다', () => {
     fakeLint(0)
     const records = join(tmp, 'records')
     const ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString()
     const codex = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'low' }
+    const previous = { ...codex, model: 'gpt-6.1-sol' }
     const tokens = { input: 1_000_000, output: 0, cache_read: 0, cache_write: 0 }
     mkdirSync(join(records, '.orch', 'state'), { recursive: true })
-    writeFileSync(join(records, '.orch', 'state', 'routing-log.jsonl'), [1, 2, 3, 4, 5, 6].map(pr => JSON.stringify({ version: 1, recorded_at: ago(pr), repo: 'test/a', pr,
+    const record = (pr: number, worker: typeof codex, hours: number) => ({ version: 1, recorded_at: ago(pr), repo: 'test/a', pr,
       branch: `f/${pr}`, outcome: 'merged', merged_at: ago(pr), closed_at: null, task_row: 'impl-planned', tokens_reader: 2, tokens_source: 'session', tokens,
-      minutes_waiting_user_to_end: 0, dispatches: [{ dispatch: `d${pr}`, at: ago(pr + 1), agent: 'codex', effective: codex, opened_pr: true, tokens }] })).join('\n') + '\n')
+      minutes_waiting_user_to_end: 0, dispatches: [{ dispatch: `d${pr}`, at: ago(pr + hours), agent: 'codex', effective: worker, opened_pr: true, tokens }] })
+    const rows = [1, 2, 3, 4, 5, 6].flatMap(pr => [record(pr, codex, 2), record(pr + 6, previous, 1)])
+    writeFileSync(join(records, '.orch', 'state', 'routing-log.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n')
     env.ORCH_DASHBOARD_REPOS = records
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     const r = launch(['--repo', tmp, '--name', 'x', '--', ...CLAUDE])
