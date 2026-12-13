@@ -43,7 +43,7 @@
 //         마지막 출력이 ACTIVE_SEC(기본 30분, ORCH_COORDINATOR_ACTIVE_SEC 로 바꾼다) 안이면 active 다. 쉬는 Claude 세션은 출력이 멈춘다(실측 2026-12-13).
 //         마지막 출력 시각이 없으면 active 다. 코디네이터가 둘이 되는 쪽이 옮기지 못하는 쪽보다 나쁘다.
 //         그 밖에는 idle 이고, 옮기기 전에 앞 터미널에 LOOP-HANDLE-MOVED 를 보낸다(notifyMoved).
-//     목록을 읽지 못하면 unknown 이고 부르는 쪽은 옮기지 않는다.
+//     목록이나 (출력이 오래 멈춘 터미널의) 화면을 읽지 못하면 unknown 이고 부르는 쪽은 옮기지 않는다.
 
 import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
@@ -338,7 +338,9 @@ export function coordinatorActivity(handle: string, now = Date.now()): Activity 
   if (first.kind !== 'idle') return first
   // 출력이 오래 멈췄어도 권한 확인을 기다리거나 긴 명령을 돌리는 중일 수 있어 화면을 한 번 본다
   const read = orcaJson<Record<string, unknown>>(['terminal', 'read', '--terminal', handle, '--screen', '--limit', '40'], { timeoutMs: 30_000 })
-  return judgeActivity(row, read.ok ? classify(screenTail(screenLines(read.data), 20)) : null, now, activeMs())
+  // 화면을 읽지 못하면 일하는지 모른다. 옮기지 않는다
+  if (!read.ok) return { kind: 'unknown', error: `화면 조회 실패: ${oneLine(read.error).slice(0, 140)}` }
+  return judgeActivity(row, classify(screenTail(screenLines(read.data), 20)), now, activeMs())
 }
 
 // 옮기기 전에 앞 코디네이터 터미널에 알린다. 실패하면 이유를, 성공하면 null 을 돌려준다
