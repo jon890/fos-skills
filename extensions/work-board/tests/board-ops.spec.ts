@@ -86,3 +86,11 @@ test('stepsOf 는 단계 줄과 단계 밖 줄의 mark 번호를 나눠 준다',
   assert.deepEqual(steps, [{ number: 1, done: false, text: '1. 구현' }, { number: 2, done: true, text: '2. 머지' }])
   assert.deepEqual(outside.map((one) => [one.mark, one.line.text]), [[1, '참고'], [4, '다음 할 일']])
 })
+
+test('PR 번호나 명령 없이 넘긴 step-check 동작은 예외 대신 invalid 로 거절한다', () => {
+  const b = board({ id: 'a', status: 'doing', next: ['1. 배포 뒤 확인'] })
+  for (const op of [{ run: 'curl x', expect: 'ok' }, { run: ' ', expect: 'ok', pr: '3' }, { run: 'curl x', expect: '', pr: '3' }, { run: 'curl x', expect: 'ok', pr: '1, 2' }]) {
+    const result = applyOp({ kind: 'step-check', id: 'a', number: 1, ...op }, b)
+    assert.equal(!result.ok && result.refusal.kind, 'invalid', JSON.stringify(op))
+  }
+})

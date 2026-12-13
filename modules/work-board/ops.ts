@@ -936,6 +936,8 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
       setChecks(item, rest)
       return { check: { id, step: number, cleared: true } }
     }
+    // CLI 는 인자 해석이 먼저 막는다. 동작 값을 바로 넘기는 호출부도 예외 대신 거절을 받게 같은 조건을 본다
+    if (!a.run?.trim() || !a.expect || !/^#?[1-9]\d*$/.test(a.fields.pr ?? '')) throw new Refused('step-check 에는 id, 단계 번호와 --run, --expect, --pr(PR 번호 하나)가 필요하다. 떼려면 --clear 만 준다')
     const { lines, index } = findStep(item, id, number)
     if (lines[index].done) throw new Refused(`${number} 번 단계는 이미 끝났다. 끝난 단계에는 확인을 붙이지 않는다: ${id}`)
     // 사건 단계는 보드 맞추기가 사건(머지, 배포, 릴리스)으로 끝내므로 확인이 돌기 전에 닫힌다. 일반 단계에만 붙인다
