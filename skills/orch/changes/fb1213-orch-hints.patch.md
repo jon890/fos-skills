@@ -1,0 +1,2 @@
+- `orch board set <id> doing` 이 진행률 없이 거절되면 제목이 없어도 add-step 뒤 다시 set 하라고 안내하고, set 이 받지 않는 `--next`, `--progress` 안내는 뺀다.
+- spec-lint 가 완료 기준의 "PR 하나에 고침이 있다", "PR 이 머지됐다" 같은 꼴도 PR 을 여는 일로 보고 빈 permissions 를 막는다.

@@ -1098,6 +1098,30 @@ describe('지시서 검사', () => {
     assert.doesNotMatch(result.stdout, /완료 보고:/, 'PR 을 연다고 적은 지시서를 PR 없는 일로 경고하면 안 된다')
   })
 
+  test('완료 기준이 PR 을 결과물로 적은 work 지시서도 PR 을 여는 일로 보고 빈 permissions 를 막는다', () => {
+    // fos-blog 지시서 spec-reject-bad-server-action 의 완료 기준 문장 그대로다
+    const done = [['- PR 하나에 고침과 테스트가 있고 CI 가 통과했다.'], ['- PR 이 머지됐다.'], ['- PR 이 열리고 CI 가 통과했다.'], ['- PR 이 MERGED 다.']]
+    // 같은 paths 를 쓰므로 겹침 검사를 피해 하나씩 검사한다
+    for (const lines of done) {
+      const file = workSpec('pr-result', '[]', { done: lines })
+      const result = lint([file])
+      assert.equal(result.code, 1, `${lines[0]}\n${result.stdout}`)
+      assert.match(result.stdout, /^pr-result\.md:10: 허락: 완료 기준이 PR 을 연다고 적었는데 `push`, `pr-create`, `review-comment` 가 없다/m, lines[0])
+      assert.doesNotMatch(result.stdout, /완료 보고:/, `PR 을 결과물로 적은 지시서를 PR 없는 일로 경고하면 안 된다: ${lines[0]}`)
+    }
+  })
+
+  test('리뷰 PR 이나 PR 없이 끝나는 완료 기준은 지금처럼 PR 없는 일로 둔다', () => {
+    const done = [['- 리뷰 PR 이 머지됐는지 확인하고 리뷰를 단다.'], ['- PR 없이 조사 결과를 전달한다.'], ['- PR 이 없어 CI 통과를 보지 않는다.']]
+    for (const lines of done) {
+      const file = workSpec('pr-none', '[]', { done: lines })
+      const result = lint([file])
+      assert.equal(result.code, 0, `${lines[0]}\n${result.stdout}`)
+      assert.match(result.stdout, /^pr-none\.md:10: 완료 보고:/m, lines[0])
+      assert.doesNotMatch(result.stdout, /: 허락:/, lines[0])
+    }
+  })
+
   test('구현 단계인데 PR 흐름 허락이 빠지면 빠진 값만 permissions 줄에서 막는다', () => {
     const partial = workSpec('impl-partial', '[push]', { stages: 'implementation', done: ['- 화면이 기대와 같다.'] })
     const one = workSpec('impl-one', '[push, pr-create]', { stages: 'implementation', done: ['- 화면이 기대와 같다.'] })
