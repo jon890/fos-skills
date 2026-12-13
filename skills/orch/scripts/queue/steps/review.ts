@@ -17,7 +17,8 @@ export type ReviewWaitResult = { reasons: GateReason[]; notes: string[]; pending
 
 // 머리 주석의 「봇 리뷰 대기」. 더 기다리면 풀릴 수 있는 리뷰 이유만 남았는가
 // 머지 큐에서 봇이 연 PR 에 요청도 영수증도 없으면 request 다. 버전 봇 PR 처럼 작성자가 리뷰 요청을 달 주체가 없다
-type ReviewWaitStatus = { status: 'wait' | 'rereview' | 'refresh' | 'request' | 'stop' | 'cap'; rounds?: number; limit?: number }
+type ReviewWaitStatus = { status: 'wait' | 'rereview' | 'refresh' | 'request' | 'stop' }
+  | { status: 'cap'; rounds: number; limit: number; needsCoordinator?: true }
 
 function reviewWaitState(state: StepState, reasons: readonly Reason[], bots: readonly TrustedReviewBot[], gate: boolean, maxRounds: number): ReviewWaitStatus {
   const ready = reasons.filter((r) => r.stage === 'ready')
@@ -31,7 +32,10 @@ function reviewWaitState(state: StepState, reasons: readonly Reason[], bots: rea
   const { allowed } = declinedFindingIds(snapshot.data, bots, ids)
   const counted = reviewRounds(snapshot.data, bots, maxRounds, allowed)
   if (counted.capped && counted.lastHasFindings) return { status: 'cap', rounds: counted.rounds, limit: counted.limit }
-  if (botRereviewAwaited(p.ph, snapshot.data, bots, allowed, maxRounds)) return { status: 'rereview' }
+  if (botRereviewAwaited(p.ph, snapshot.data, bots, allowed, maxRounds)) {
+    if (gate && counted.capped) return { status: 'cap', rounds: counted.rounds, limit: counted.limit, needsCoordinator: true }
+    return { status: 'rereview' }
+  }
   const judged = judgeTrustedBotReviews(p.ph, snapshot.data, bots, allowed, maxRounds)
   if (!judged.ok) return { status: judged.pending ? 'wait' : 'stop' }
   if (bots.some((bot) => botReviewInProgress(p.ph, snapshot.data, bot))) return { status: 'wait' }
@@ -41,11 +45,11 @@ function reviewWaitState(state: StepState, reasons: readonly Reason[], bots: rea
 
 // 머리 주석의 「봇 리뷰 대기」. 한도 안에 풀리지 않으면 pending 이유를 붙여 돌려준다
 export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[] }>(stepContext: StepContext, state: StepState, first: T,
-  read: () => Promise<T>, gate?: { remember: (progress: ReviewWaitResult) => void; waitLimit: string }): Promise<T & ReviewWaitResult> {
+  read: () => Promise<T>, gate?: { remember: (progress: ReviewWaitResult) => void; waitLimit: string; requestReview: boolean }): Promise<T & ReviewWaitResult> {
   const review = autoMergeConfig(loadConfig(state.repoDir)).review
   const bots = review?.trustedBots ?? []
   const maxRounds = review?.maxRounds ?? DEFAULT_REVIEW_MAX_ROUNDS
-  const canRequest = Boolean(gate) && bots.some((bot) => bot.requestComment)
+  const canRequest = gate?.requestReview && bots.some((bot) => bot.requestComment)
   const initialRequestAt = review?.gateRequestAfterSec ?? DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC
   const limit = Math.min(Number(state.o.reviewTimeout) * 60, gate ? Infinity : DEFAULT_MAX_WAIT)
   let readiness = first
@@ -67,8 +71,11 @@ export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[
     // 진행 표시를 따로 읽는 사이 리뷰가 끝났으면 최신 영수증으로 한 번 더 판정한다.
     if (status === 'refresh') return await read()
     if (status === 'cap') {
-      log(reviewCapLine(state.p.n, decided.rounds ?? 0, decided.limit ?? maxRounds))
-      return await read()
+      if (!capHeld) log(reviewCapLine(state.p.n, decided.rounds, decided.limit))
+      if (!decided.needsCoordinator) return await read()
+      const text = `코디네이터 판단 필요: 리뷰 ${decided.rounds}/${decided.limit}회차로 상한에 닿았다. 고친 커밋의 현재 HEAD 를 확인한 영수증이 필요하다`
+      const reason: Reason = { code: 'review-cap', kind: 'review', stage: 'ready', text }
+      return { ...readiness, reasons: [reason, ...readiness.reasons] }
     }
     if (status === 'stop') return await stop()
     if (status === 'request') {
@@ -101,6 +108,11 @@ export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[
         log(reviewCapLine(p.n, result.rounds, result.limit))
         capHeld = true
         if (result.judgment) return await read()
+        if (status === 'rereview') {
+          // 요청 여부를 다시 읽는 사이 상한에 닿았다. 최신 판정으로 대기를 계속할지 확인한다.
+          readiness = await read()
+          continue
+        }
       } else {
         if (result.kind === 'posted') log(`BOT-REVIEW-REQUEST #${p.n} ${p.ph.slice(0, 8)}`)
         if (result.kind === 'exhausted') {

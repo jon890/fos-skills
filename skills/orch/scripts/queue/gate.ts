@@ -26,6 +26,7 @@
 // --wait 는 머지 큐와 같은 --check-timeout, --missing-timeout, --poll-min-sec, --poll-max-sec 를 쓴다.
 //   체크가 끝난 뒤 queue.auto_review.trusted_bots 가 있고 남은 이유가 봇 리뷰뿐이면 봇 리뷰도 기다린다(아래 「봇 리뷰 대기」).
 // --max-wait SEC       한 실행의 전체 대기 한도(초). 기본 540.
+// --no-review-request  --wait 가 리뷰 요청 댓글을 게시하지 않고 결과를 기다린다. 기본은 설정에 따라 댓글을 게시한다.
 // --review-timeout MIN  --wait 가 봇 리뷰를 기다리는 한도(분). 기본 20, 0 이면 기다리지 않는다.
 //                       Codex 리뷰가 보통 10분 안에 끝나고, 길어도 상한 안에 끝나지 않으면 GATE-PENDING 으로 넘긴다
 // 기다리기 전에 이미 충돌한 PR 을 만나면 충돌 파일을 내고 멈춘다. 기다리는 동안 PR 이 머지되면 GATE-MERGED 다.
@@ -49,6 +50,7 @@
 //   영수증이 가리키는 서로 다른 커밋이 max_rounds(기본 2, 첫 리뷰 포함)에 닿으면 재요청하지 않고 REVIEW-CAP 을 남긴다.
 //   회차가 상한을 넘으면 지적 여부와 관계없이 사람 판단 필요로 GATE-FAIL 이고 REVIEW-CAP-EXCEEDED 를 남긴다.
 //   상한과 같고 마지막 회차에 새 지적이 있으면 사람 판단 필요로 GATE-FAIL 이다. 새 지적이 없으면 앞 영수증 인정을 그대로 둔다.
+//   상한에 닿았고 고친 커밋의 새 영수증이 필요하면 대기 없이 코디네이터 판단 필요로 GATE-FAIL 이다.
 //   --review-cap-ack 의 이유는 상한에 닿았거나 넘었을 때만 쓰인다. 상한 전 회차에서는 아무것도 건너뛰지 않는다. 이유는 비울 수 없다.
 //   기다리는 동안 1분마다 `REVIEW-WAIT <PR> <분>분째 봇 리뷰를 기다린다(<이유>)` 를 낸다
 // 리뷰 워크플로 대기(--wait):
@@ -96,6 +98,7 @@ import type { run } from '../lib/proc.ts'
 import { RunDeadline, withRun, withRunDeadline } from '../lib/proc.ts'
 import { queuePollSeconds } from '../lib/gh-budget.ts'
 import { queueDefaults } from '../lib/queue-defaults.ts'
+import { QUEUE_VALUE_OPTIONS } from '../lib/queue-options.ts'
 import { activeReviewRuns } from '../lib/review-runs.ts'
 import { recordGateWait } from '../lib/gate-activity.ts'
 import type { ReviewWaitResult } from './steps/review.ts'
@@ -104,12 +107,30 @@ import { WAIT_NOTE_SEC, waitChecks } from './steps/checks.ts'
 import { gateConflict, gateReasons, loadPr } from './steps/gate.ts'
 import type { GateReason, GateWait, StepContext } from './steps/model.ts'
 import { CheckPending, CheckStop, HeadChanged, Stop, StepState, Usage } from './steps/model.ts'
-import { parseArgs, usageText } from './steps/options.ts'
+import { DECLINED_BOT_OPTION, parseArgs, usageText } from './steps/options.ts'
 import { followedBaseMerge, gatePr } from './steps/pr.ts'
 import { log, nap, stop } from './steps/runtime.ts'
 import { readQueueEnv } from './steps/setup.ts'
 
 const SCRIPT = fileURLToPath(import.meta.url)
+const NO_REVIEW_REQUEST = '--no-review-request'
+
+// gate 전용 플래그만 뺀다. --review-cap-ack 등 다른 옵션의 값은 그대로 공통 파서에 넘긴다.
+function gateArgs(argv: string[]): { args: string[]; requestReview: boolean } {
+  const args: string[] = []
+  let requestReview = true
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]
+    if (arg === NO_REVIEW_REQUEST) {
+      requestReview = false
+      continue
+    }
+    args.push(arg)
+    if (i + 1 < argv.length && (QUEUE_VALUE_OPTIONS.includes(arg) ||
+      arg === DECLINED_BOT_OPTION || arg === '--not-main' || arg === '--max-wait')) args.push(argv[++i])
+  }
+  return { args, requestReview }
+}
 
 function print(lines: string[]): void {
   process.stdout.write(`${lines.join('\n')}\n`)
@@ -206,7 +227,7 @@ async function waitReviewRuns(stepContext: StepContext, state: StepState, rememb
   }
 }
 
-async function gate(stepContext: StepContext, state: StepState, n: string): Promise<GateResult> {
+async function gate(stepContext: StepContext, state: StepState, n: string, requestReview: boolean): Promise<GateResult> {
   let file: string | undefined
   let prior: Checkpoint | null = null
   let last: GateResult | undefined
@@ -225,7 +246,7 @@ async function gate(stepContext: StepContext, state: StepState, n: string): Prom
       try {
         stepContext.recordWait = () => recordGateWait(state.repoDir, n, process.env.ORCA_TERMINAL_HANDLE || '')
         try {
-          return await waitGate(stepContext, state, remember)
+          return await waitGate(stepContext, state, remember, requestReview)
         } finally {
           delete stepContext.recordWait
         }
@@ -312,7 +333,7 @@ async function waitingPr(stepContext: StepContext, state: StepState) {
   return pr
 }
 
-async function waitGate(stepContext: StepContext, state: StepState, remember: (progress: GateResult) => void): Promise<GateResult> {
+async function waitGate(stepContext: StepContext, state: StepState, remember: (progress: GateResult) => void, requestReview: boolean): Promise<GateResult> {
   if ((await waitingPr(stepContext, state)).mergeable === 'CONFLICTING') return { reasons: [gateConflict(state)], notes: [] }
   const running = await waitReviewRuns(stepContext, state, remember)
   if (running) return running
@@ -336,7 +357,7 @@ async function waitGate(stepContext: StepContext, state: StepState, remember: (p
   }
   const readiness = await read()
   if (!ci) {
-    const result = await waitReview(stepContext, state, readiness, read, { remember, waitLimit: waitLimit(state) })
+    const result = await waitReview(stepContext, state, readiness, read, { remember, waitLimit: waitLimit(state), requestReview })
     await waitingPr(stepContext, state)
     return result
   }
@@ -356,6 +377,7 @@ async function mainImpl(argv: string[]): Promise<number> {
     print([usageText(stepContext)])
     return 0
   }
+  const { args, requestReview } = gateArgs(argv)
   let state: StepState
   let n: string
   try {
@@ -363,12 +385,12 @@ async function mainImpl(argv: string[]): Promise<number> {
     stepContext.sleepScale = Number(scale)
     if (!scale.trim() || !Number.isFinite(stepContext.sleepScale) || stepContext.sleepScale < 0) throw new Usage(`MERGE_QUEUE_SLEEP_SCALE 는 0 이상의 수다: ${scale}`)
     // 명령줄에 없는 옵션은 머지 큐와 같은 길로 설정 파일의 queue 절에서 채운다(lib/queue-defaults.ts). 명령줄이 우선한다
-    const repoAt = argv.indexOf('--repo')
-    const repoArg = repoAt >= 0 && repoAt + 1 < argv.length ? argv[repoAt + 1] : '.'
+    const repoAt = args.indexOf('--repo')
+    const repoArg = repoAt >= 0 && repoAt + 1 < args.length ? args[repoAt + 1] : '.'
     const repoPre = repoArgProblem(repoArg)
     if (repoPre) throw new Usage(repoPre)
     const config = loadConfig(repoArg)
-    const opts = parseArgs([...queueDefaults(pathOf('config', repoArg), argv, config), ...argv], 'gate')
+    const opts = parseArgs([...queueDefaults(pathOf('config', repoArg), args, config), ...args], 'gate')
     if (opts.items.length !== 1 || opts.items[0].includes(':')) throw new Usage('PR 번호를 하나만 준다(PR:명령 꼴은 받지 않는다)')
     n = opts.items[0]
     const repoProblem = repoArgProblem(opts.repo)
@@ -402,7 +424,7 @@ async function mainImpl(argv: string[]): Promise<number> {
       stepContext.waitLeft = () => Math.max(0, limit - (stepContext.sleepScale === 1 ? (performance.now() - start) / 1000 : slept))
       stepContext.slept = (seconds) => { slept += seconds }
     }
-    const { reasons, notes, pending, merged } = await gate(stepContext, state, n)
+    const { reasons, notes, pending, merged } = await gate(stepContext, state, n, requestReview)
     if (merged) {
       print([`GATE-MERGED ${merged}`])
       return 0
