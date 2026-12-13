@@ -57,7 +57,7 @@ flowchart LR
 
 - **`modules/work-board/store.ts`(새 파일, PR1)**: 보드 저장소. 보드 파일 읽기와 정규화, 트랜잭션, 저장, 읽기 전용 조회를 맡는다. 보드 파일을 쓰는 코드는 이 파일 하나다([ADR-029](../../adr/029-board-write-lock.md) 의 "board.ts 하나" 를 이 파일로 옮긴다).
 - **`modules/work-board/ops.ts`(새 파일, PR1)**: 보드 동작의 타입과 적용. 지금 `board.ts` 의 `apply` 와 그 도우미(줄 규칙, 단계, PR 줄, worker 줄, 자동 반영 기록, clear-done)를 옮긴다. 파일과 잠금을 모르고, 출력하지 않는다. 메모리의 보드를 바꾸고 결과 값이나 거절 값을 돌려준다. 이미 `modules/work-board/` 에 있는 `item.ts`, `pr-rows.ts` 는 그대로 이 파일이 쓴다.
-- **`extensions/work-board/bin/board.ts`(PR1 에서 줄어든다)**: CLI adapter. 인자 해석과 사용법, 인자를 보드 동작 하나로 옮기기, `--if-rev`, `--if-pr-rev`, `--if-design` 지문 확인(계획 함수 안), 결과를 stdout JSON 이나 표 글로, 경고와 거절을 stderr 로, 종료 코드. 테스트용으로 `main(argv, io)` 하나만 내보낸다. orch 는 board.ts 를 import 하지 않는다(PR3 의 정적 테스트).
+- **`extensions/work-board/bin/board.ts`(PR1 에서 줄어든다)**: CLI adapter. 인자 해석과 사용법, 인자를 보드 동작 하나로 옮기기, 결과를 stdout JSON 이나 표 글로, 경고와 거절을 stderr 로, 종료 코드. 테스트용으로 `main(argv, io)` 를 내보낸다. PR1 의 첫 커밋 묶음은 테스트가 board.ts 에서 가져오는 `saveBoard`, `parseEventTag` 의 다시 내보내기를 남기고, 그 테스트(`board-lock.spec.ts`, `board-del.spec.ts`, `event-tags.spec.ts`)를 옮긴 뒤 지운다. orch 는 board.ts 를 import 하지 않는다(PR3 의 정적 테스트).
 - **`modules/file-lock.ts`**: 바뀌지 않는다. 저장소가 `withFileLock` 을 부른다.
 - **orch 호출부**: 잠금 밖에서 외부 사실(gh, git, 설정)을 읽고, 저장소에 계획 함수를 넘긴다. 결과 값의 종류(`kind`)로만 갈래를 나누고 문구를 해석하지 않는다.
 - **의존 방향**: `skills/orch` → `modules/work-board/store.ts` → `ops.ts` → `item.ts`, `pr-rows.ts`, `hooks/*.js` 의 순수 규칙. `ops.ts` 가 `skills/orch/scripts/core/feature-stages.ts` 를 읽는 역방향은 지금 board.ts 에 있던 것을 그대로 옮긴다. 기능 단계 규칙을 `modules/` 로 옮기는 일은 이 기능의 범위 밖이다.
@@ -70,14 +70,16 @@ flowchart LR
 이름은 plan 이 바꿀 수 있지만, 아래 꼴과 뜻은 이 설계가 정한다.
 
 ```ts
-// 읽기. 잠그지 않는다. 파일이 없으면 빈 보드다
+// 읽기. 잠그지 않는다. 파일이 없으면 예외다(지금 orch 의 readBoard 와 같다)
 readBoard(file: string): Board
+// 파일이 없으면 빈 보드다(지금 board.ts 의 읽기 명령과 같다). CLI 의 읽기 명령만 쓴다
+readBoardOrEmpty(file: string): Board
 // 정규화: items 가 객체면 목록으로, status 'goal' 은 'doing' 으로, details 와 next 의 줄은 {text, done} 으로
 
 // 트랜잭션
-transact(file: string, plan: (board: Readonly<Board>) => Plan, opts?: TxOptions): TxResult
+transact(file: string, plan: (board: Board) => Plan, opts?: TxOptions): TxResult
 type Plan = BoardOp[] | { refuse: Refusal }        // 계획 함수가 스스로 그만둘 수도 있다
-type TxOptions = { waitMs?: number; auto?: AutoFlag; now?: () => Date }
+type TxOptions = { waitMs?: number; recompute?: boolean; now?: () => Date }   // recompute 기본값 true, CLI 는 false
 
 type TxResult =
   | { ok: true; saved: boolean; outcomes: OpOutcome[]; warnings: Warning[] }
@@ -90,23 +92,26 @@ type Warning = { kind: WarningKind; message: string; at?: number }
 // 읽기 전용 조회(지금의 steps, view, item, get, items, list 의 자료)
 stepsOf(item: Item): { steps: Step[]; outside: number[] }
 itemView(item: Item): ItemView
+itemObject(item: Item): ItemObject          // item, items 의 자료
+fieldOf(item: Item, field: GetField): unknown   // get 의 자료
 ```
 
-- **보드 동작(`BoardOp`)**: 지금 쓰기 명령 하나가 동작 하나다(`set`, `step`, `mark`, `detail-edit`, `step-add`, `worker-add`, `pr-row-sync` 따위). `{ kind: 'set', id, status?, fields, detail?, next?, ... }` 처럼 명령 이름을 `kind` 로 둔 판별 합집합이다. 문자열 인자가 아니라 타입이 있는 값이라 orch 가 argv 를 조립하지 않는다. `--if-task-ref`, `--if-handoff`, `--create-only`, `--fill` 처럼 "조건이 맞을 때만 쓴다" 는 뜻의 옵션은 동작의 필드로 남는다. 지문 옵션(`--if-rev`, `--if-pr-rev`, `--if-design`)만 동작에 없다(스펙 DECISION4).
-- **거절과 경고의 종류**: `RefusalKind` 는 호출부가 갈래를 나누는 데 쓰는 닫힌 목록이다. 처음 목록은 `no-item`, `exists`(`--create-only`), `condition`(`--if-task-ref`, `--if-handoff` 불일치), `line-rule`, `invalid`(그 밖의 규칙 위반), `stale`(CLI 의 지문 불일치), `busy`(잠금 5초 초과), `lost`(잠금을 넘겨받혀 저장하지 못함), `conflict`(다시 계산 한도 초과)다. `message` 는 지금 stderr 에 나가는 한국어 글 그대로이고 사람에게 보이는 글일 뿐 계약이 아니다(스펙 DECISION6). 호출부와 테스트는 `kind` 로 판정한다. 글을 바꿔도 호출부가 깨지지 않는다.
+- **보드 동작(`BoardOp`)**: 지금 쓰기 명령 하나가 동작 하나다(`set`, `step`, `mark`, `detail-edit`, `step-add`, `worker-add`, `pr-row-sync` 따위). `{ kind: 'set', id, status?, fields, detail?, next?, ... }` 처럼 명령 이름을 `kind` 로 둔 판별 합집합이다. 문자열 인자가 아니라 타입이 있는 값이라 orch 가 argv 를 조립하지 않는다. `--if-task-ref`, `--if-handoff`, `--create-only`, `--fill` 처럼 "조건이 맞을 때만 쓴다" 는 뜻의 옵션은 동작의 필드로 남는다. 자동 반영 표시(`--auto`, `--auto-extend`)도 동작의 필드다. 지금처럼 동작마다 직전 모습을 남기고 기록하므로, 여러 항목을 묶은 트랜잭션에서도 동작별 뜻이 그대로다.
+- **지문 필드**: 지문 옵션(`--if-rev`, `--if-pr-rev`, `--if-design`)은 동작의 선택 필드(`guard`)로 둔다. 지금 `apply` 는 지문을 명령마다 다른 자리에서 본다. 이미 머지된 PR 이면 지문을 보기 전에 0 으로 끝나고(`feature-advance`), 항목이 없으면 지문 불일치가 아니라 "항목이 없다" 를 낸다. 계획 함수가 먼저 지문을 보면 이 순서가 바뀌어 CLI 결과가 달라진다. 그래서 검사 자리는 옮기지 않고, 스펙 DECISION4 의 "지문은 CLI 에만" 은 orch 가 `guard` 를 쓰지 않는다는 PR3 의 정적 테스트로 지킨다.
+- **거절과 경고의 종류**: `RefusalKind` 는 호출부가 갈래를 나누는 데 쓰는 닫힌 목록이다. 처음 목록은 `no-item`, `exists`(`--create-only`), `condition`(`--if-task-ref`, `--if-handoff` 불일치), `line-rule`, `needs-status`, `needs-progress`(`orch board` 가 항목 만들기 안내를 고르는 두 경우), `invalid`(그 밖의 규칙 위반), `stale`(지문 불일치), `retry-later`(계획 함수가 잠금 밖에서 읽은 사실과 지금 보드가 맞지 않아 다음 실행으로 넘긴다), `busy`(잠금 5초 초과), `lost`(잠금을 넘겨받혀 저장하지 못함), `conflict`(다시 계산 한도 초과)다. 지금 stderr 정규식으로 거절을 나누는 호출부(`staleBoardWrite`, `board-edit.ts` 의 `createHint`, board-follow 의 다시 판정과 보류)가 각자 종류 하나로 옮겨 갈 수 있게 나눴다. `message` 는 지금 stderr 에 나가는 한국어 글 그대로이고 사람에게 보이는 글일 뿐 계약이 아니다(스펙 DECISION6). 호출부와 테스트는 `kind` 로 판정한다. 글을 바꿔도 호출부가 깨지지 않는다.
 - **경고 순서**: 지금 일부 명령은 경고를 stderr 에 쓴 뒤 거절한다. 거절 결과에도 그때까지의 `warnings` 를 담아 CLI 가 같은 순서로 내보낸다.
 - **트랜잭션 안의 순서**: 동작 목록을 앞에서부터 같은 메모리 보드에 적용한다. 뒤 동작은 앞 동작의 결과를 본다. 지금 board-sync 가 명령을 차례로 띄우던 것과 같은 결과다.
 - **`changed`**: 지금 `apply` 가 `false` 를 돌려주던 동작(바뀐 것 없음)은 `changed: false` 다. 모든 동작이 `changed: false` 면 저장하지 않고 `saved: false` 다. `del --done` 이나 `clear-done` 처럼 바뀐 것이 없어도 결과 JSON 을 내던 명령은 `value` 를 함께 돌려준다.
 
 ### 잠금 안의 차례 (PR1)
 
-`transact` 한 번은 아래 차례로 돈다. 1~7이 `withFileLock` 안이다.
+`transact` 한 번은 아래 차례로 돈다. 1에서 7까지가 `withFileLock` 안이다.
 
 1. 잠금을 잡는다. 5초 안에 못 잡으면 `{ ok: false, refusal: { kind: 'busy' } }` 다. 기다리는 한도는 `opts.waitMs`, CLI 는 지금처럼 `BOARD_LOCK_WAIT_MS` 를 넘긴다.
 2. 파일 바이트를 읽어 해시를 남기고 정규화한다.
-3. `plan(board)` 를 부른다. 계획 함수에는 얼린 사본이 아니라 읽기 전용 타입의 보드를 준다. 계획 함수가 `{ refuse }` 를 돌려주면 쓰지 않고 그 거절을 돌려준다.
-4. `opts.auto` 가 있으면 대상 항목의 자동 반영 전 모습을 남긴다(지금 `main` 의 `snapshot`). 되돌린 PR 이면 거절한다.
-5. 동작을 차례로 적용한다. 거절이 나오면 메모리 보드를 버리고 거절을 돌려준다. 파일은 그대로다.
+3. `plan(structuredClone(board))` 를 부른다. 계획 함수가 받은 보드를 고쳐도 저장소의 보드와 다음 시도에 남지 않는다. 계획 함수가 `{ refuse }` 를 돌려주면 쓰지 않고 그 거절을 돌려준다.
+4. 동작을 차례로 적용한다. 자동 반영 표시가 있는 동작은 적용 직전에 대상 항목의 모습을 남기고(지금 `main` 의 `snapshot`), 되돌린 PR 이면 거절한다. 거절이 나오면 메모리 보드를 버리고 거절을 돌려준다. 파일은 그대로다.
+5. 자동 반영 표시가 있는 동작마다 그 동작 뒤 기록을 남긴다(지금 `recordAuto`).
 6. 바뀐 것이 있으면 자동 반영 기록, `updatedAt`, 바뀐 항목의 `stepAt` 을 찍고, 동작 가운데 사본을 남기는 것(`set` 의 `detail`, `next`, `del`, `clear-done`)이 있으면 사본을 남기기로 한다.
 7. 저장 직전에 파일 바이트를 다시 읽어 2의 해시와 비교한다. 같으면 지금 `saveBoard` 와 같게 임시 파일, 표지 확인, 이름 바꾸기로 저장한다. 다르면 아래 "다시 계산" 이다. 표지가 사라졌으면(잠금을 넘겨받혔다) 같은 "다시 계산" 으로 간다.
 
@@ -116,9 +121,9 @@ itemView(item: Item): ItemView
 
 잠금을 지키는 쓰기끼리는 잠금이 순서를 정하므로 3에서 읽은 보드가 언제나 최신이다. 잠금 안에서도 보드가 바뀌는 경우는 둘이다. 하나는 이 프로세스가 30초 넘게 멈춰 다른 프로세스가 잠금을 넘겨받은 경우이고, 다른 하나는 잠금을 모르는 쓰기(갱신 전에 띄운 루프의 옛 board.ts, 사람이 직접 고친 파일)다.
 
-- 7에서 바이트가 다르거나 표지가 사라졌으면, 잠금을 풀고(표지가 남아 있을 때만) 처음부터 다시 한다. 다시 잡은 잠금 안에서 새로 읽은 보드로 계획 함수를 다시 부른다. 그래서 그 사이의 변경 위에 다시 계산한 결과를 저장한다(스펙 REQ2).
+- 7에서 바이트가 다르거나 표지가 사라졌으면, 잠금을 풀고(표지가 남아 있을 때만) 처음부터 다시 한다. 앞 시도의 경고는 버린다. 다시 잡은 잠금 안에서 새로 읽은 보드로 계획 함수를 다시 부른다. 그래서 그 사이의 변경 위에 다시 계산한 결과를 저장한다(스펙 REQ2).
 - 다시 하기는 두 번까지다. 세 번째에도 다르면 `conflict` 로 거절하고 쓰지 않는다. 사람이 파일을 계속 고치는 중이라는 뜻이라 기다리지 않는다.
-- 지금 board.ts 는 표지가 사라지면 "보드 잠금을 다른 프로세스가 넘겨받아 쓰지 않았다" 로 종료 코드 1 이다. 다시 계산이 성공하면 CLI 는 이 경우에도 0 으로 끝난다. 이 차이는 거절되던 쓰기가 반영되는 쪽이라 CLI 출력 계약(REQ3)의 성공 경로와 거절 경로를 바꾸지 않는다. 다시 계산까지 실패한 `lost`, `conflict` 는 지금 문구와 종료 코드 1 을 그대로 쓴다.
+- CLI 는 `recompute: false` 로 부른다. 바이트 비교를 하지 않고, 표지가 사라지면 지금처럼 `lost` 로 "보드 잠금을 다른 프로세스가 넘겨받아 쓰지 않았다" 와 종료 코드 1 이다. 스펙 REQ3 이 CLI 의 출력과 종료 코드를 그대로 두라고 정해서다. 다시 계산은 orch 호출부가 받는다.
 
 ### CLI adapter 가 지키는 것 (PR1)
 
@@ -132,13 +137,26 @@ itemView(item: Item): ItemView
 | 쓰기 성공 중 경고 | `warnings` 를 차례로 stderr 에 낸다 |
 | 저장하지 않은 쓰기가 만든 빈 폴더를 지운다 | 저장소가 한다. orch 호출부에도 같은 뜻이 필요하다 |
 | 저장 뒤 사본 옮기기 실패는 stderr 경고, 종료 코드 0 | 저장소가 `Warning { kind: 'backup' }` 로 돌려주고 adapter 가 같은 글을 낸다 |
-| `--if-rev`, `--if-pr-rev`, `--if-design` 불일치는 정해진 글로 종료 코드 1 | adapter 의 계획 함수가 지문을 비교해 `{ refuse: { kind: 'stale', message } }` 를 돌려준다. 글은 지금과 같다 |
+| `--if-rev`, `--if-pr-rev`, `--if-design` 불일치는 정해진 글로 종료 코드 1 | adapter 가 지문을 동작의 `guard` 로 넘기고, 동작 적용이 지금과 같은 자리에서 `stale` 로 거절한다. 글과 검사 순서가 지금과 같다 |
+| 표지가 사라져 저장하지 못하면 종료 코드 1 | `recompute: false` 라 그대로다 |
 
 ### orch 호출부가 바뀌는 꼴 (PR2, PR3)
 
 - 지금: 항목을 읽고, 외부 사실을 읽고, argv 를 만들고, `--if-rev` 를 붙이고, board.ts 를 띄우고, 거절 글을 `staleBoardWrite` 로 알아본다.
 - 뒤: 외부 사실을 잠금 밖에서 읽어 값으로 모은다. `transact(file, (board) => decide(board, facts))` 를 부른다. `decide` 는 지금 argv 를 만들던 함수를 `BoardOp[]` 를 만드는 함수로 바꾼 것이다. 결과의 `refusal.kind` 로 갈래를 나눈다.
-- 계획 함수 안에서 사실이 모자라면(예: 잠금 밖에서 읽은 뒤 항목에 새 PR 이 붙었다) 외부를 부르지 않고 `{ refuse: { kind: 'condition' } }` 로 그 항목을 다음 실행에 넘긴다. 지금 `staleBoardWrite` 뒤 "다음 틱에 다시 읽는다" 와 같은 결과를 글 대신 값으로 받는다.
+- 계획 함수 안에서 사실이 모자라면(예: 잠금 밖에서 읽은 뒤 항목에 새 PR 이 붙었다) 외부를 부르지 않고 `{ refuse: { kind: 'retry-later' } }` 로 그 항목을 다음 실행에 넘긴다. 지금 `staleBoardWrite` 뒤 "다음 틱에 다시 읽는다" 와 같은 결과를 글 대신 값으로 받는다.
+
+### board-sync 와 board-follow 의 계획 함수 (PR2)
+
+board-sync 의 항목 루프는 판정 중에 외부를 그때그때 부르고(열린 PR 목록, 브랜치의 머지 PR, 마지막 PR 판정, 배포 조회, worker 생존 확인, 기능 단계 진행 안의 gh 와 설계 표 읽기), 로그와 알림 기록과 항목 직접 수정을 같은 자리에서 한다. 그래서 지금 함수를 그대로 계획 함수로 넘길 수 없다. 아래 셋으로 나눈다.
+
+1. **조회표**: 외부 조회를 하는 함수들을 "조회표" 객체 하나 뒤로 모은다. 잠금 밖의 첫 판정은 조회표를 채우면서 돈다(값이 없으면 실제로 부르고 기록한다). 잠금 안의 계획 함수는 같은 판정 코드를 "기록된 값만 돌려주는" 조회표로 다시 돈다. 기록에 없는 질문이 나오면 `retry-later` 로 그 항목을 다음 틱에 넘긴다. 판정 코드는 한 벌이고, 조회 방식만 바뀐다.
+2. **부수 효과는 결과 뒤로**: 로그 줄(`out`, `brief`), 알림 기록(`notified`), 못 맞춘 머지 기록(`recordUnmatched`)은 계획 함수가 돌려줄 값에 담고, 저장 결과(`ok`, `refusal.kind`)를 받은 뒤 호출부가 쓴다. 계획 함수는 두 번 불릴 수 있으므로 그 안에서 쓰지 않는다.
+3. **항목 직접 수정 금지**: 판정 중 항목을 직접 고치던 곳은 받은 사본 위에서만 고치거나 동작으로 바꾼다. 저장소가 매번 깊은 사본을 주므로 남지는 않지만, 저장하려던 변경이면 동작으로 바꿔야 반영된다.
+
+그 결과 통째 저장(`set --detail`)도 잠금 안에서 읽은 줄로 다시 계산되므로 `--if-rev` 없이 오래된 쓰기가 생기지 않는다. board-follow 는 판정이 짧아 같은 방식으로 `--if-design`, `--if-rev` 를 붙이던 두 쓰기(설계 반영과 기능 연결)를 계획 함수로 옮기고, 지문 거절이던 다시 판정은 `retry-later`, 그 밖의 거절은 지금처럼 보류다.
+
+동작을 만드는 함수는 `skills/orch/scripts/lib/` 에 둔다. `core/` 는 core 밖을 type 으로도 import 하지 않는다는 경계 테스트(`core-boundary.spec.ts`)가 있어 보드 동작 타입을 읽을 수 없다. core 의 argv 함수(`detailArgs`, `intermediateCommands`, `guardedCommands`)와 `lib/feature-advance.ts`, `core/feature-link.ts`, `core/milestones.ts` 의 명령 조립은 PR2 동안 argv 를 만드는 함수와 동작을 만드는 함수를 함께 두고(PR3 의 호출부가 아직 argv 를 쓴다), PR3 이 argv 쪽을 지운다.
 - board.ts 를 띄워 진행률을 읽던 `boardSteps`, `taggedBoardSteps` 는 저장소의 `stepsOf` 를 부른다. 프로세스를 띄우지 않으므로 board-sync 한 번에 수십 번 띄우던 비용이 사라진다.
 
 ## 실패와 일관성
@@ -184,11 +202,13 @@ orch 쪽(PR2, PR3)은 가짜 board 명령(`--board-bin`, `BOARD_BIN`, `board-rac
 | --- | --- | --- | --- | --- |
 | DECISION1 | 동작 적용과 저장소의 파일 나누기 | 동작 적용은 `ops.ts`, 파일과 잠금과 트랜잭션은 `store.ts` | 작성자 | 동작 적용은 파일 없이 메모리 보드만으로 테스트할 수 있다. 저장소 interface 테스트와 규칙 테스트를 나눠 둘 수 있다 |
 | DECISION2 | 거절과 경고의 꼴 | 닫힌 종류 목록(`kind`)과 사람에게 보이는 글(`message`)을 함께 돌려준다 | 작성자 | 스펙 DECISION6 은 문구가 interface 가 되는 것을 막는다. 호출부는 종류로만 갈래를 나누고, 글은 CLI 와 `orch board` 가 지금과 같은 stderr 를 내는 데만 쓴다. 63곳의 글을 종류마다 다시 만드는 비용 없이 같은 효과를 얻는다 |
-| DECISION3 | 잠금 안에서 보드가 바뀐 경우 | 저장 직전에 바이트를 비교하고, 다르거나 표지가 사라졌으면 처음부터 다시 한다. 두 번까지 | 작성자 | 스펙 REQ2 의 "바뀐 보드로 다시 계산" 을 잠금을 모르는 쓰기와 넘겨받힘 둘 다에 적용한다. 계속 바뀌는 파일에서 끝없이 돌지 않게 한도를 둔다 |
+| DECISION3 | 잠금 안에서 보드가 바뀐 경우 | 저장 직전에 바이트를 비교하고, 다르거나 표지가 사라졌으면 처음부터 다시 한다. 두 번까지. CLI 는 끈다 | 작성자 | 스펙 REQ2 의 "바뀐 보드로 다시 계산" 을 잠금을 모르는 쓰기와 넘겨받힘 둘 다에 적용한다. 계속 바뀌는 파일에서 끝없이 돌지 않게 한도를 둔다. CLI 는 REQ3 이 종료 코드를 그대로 두라고 해 지금 동작을 지킨다 |
 | DECISION4 | board-sync 의 트랜잭션 묶음 | 항목 하나의 동작을 한 트랜잭션으로 | 작성자 | 항목 안의 부분 반영(스펙 "조사한 사실")을 없애면서, 한 항목의 거절이 다른 항목을 막지 않는 지금 동작을 지킨다. 스펙 DECISION3 은 저장소가 여러 항목을 받을 수 있어야 한다는 뜻이고 호출부의 묶음을 정하지 않는다 |
-| DECISION5 | adapter 테스트의 입구 | board.ts 가 `main(argv, io)` 하나를 테스트용으로 내보낸다. orch 는 board.ts 를 import 하지 않는다 | 작성자 | 출력 꼴 테스트를 프로세스 없이 돌린다. 스펙 DECISION2 의 걱정(CLI 파일이 라이브러리를 겸한다)은 orch 의 import 를 정적 테스트로 막아 지킨다 |
-| DECISION6 | 읽기 정규화의 범위 | 저장소의 `readBoard` 가 옛 `items` 객체 꼴, `goal` 상태, 문자열 줄을 모두 받는다 | 작성자 | orch 와 board.ts 의 정규화를 합친 것이다. 지금 board.ts 는 객체 꼴에서 예외로 끝나므로 받게 되는 쪽만 달라진다 |
-| DECISION7 | 테스트용 가짜 board 명령 | `--board-bin` 옵션과 `BOARD_BIN` 덮어쓰기를 지운다 | 작성자 | 사람이 쓰는 옵션이 아니라 테스트 seam 이었다. 스펙 REQ4 가 board.ts 를 띄우는 코드를 없애므로 seam 도 함께 없어진다 |
+| DECISION5 | adapter 테스트의 입구 | board.ts 가 `main(argv, io)` 를 테스트용으로 내보낸다. orch 는 board.ts 를 import 하지 않는다 | 작성자 | 출력 꼴 테스트를 프로세스 없이 돌린다. 스펙 DECISION2 의 걱정(CLI 파일이 라이브러리를 겸한다)은 orch 의 import 를 정적 테스트로 막아 지킨다 |
+| DECISION6 | 읽기 정규화의 범위 | 저장소의 읽기가 옛 `items` 객체 꼴, `goal` 상태, 문자열 줄을 모두 받는다. 파일이 없을 때는 예외를 내는 읽기와 빈 보드를 주는 읽기를 따로 둔다 | 작성자 | orch 와 board.ts 의 정규화를 합친 것이다. 지금 board.ts 는 객체 꼴에서 예외로 끝나므로 받게 되는 쪽만 달라진다. 파일이 없을 때 예외에 기대 종료 코드를 정하는 호출부(board-follow, `orch board`, board-relink)가 있어 그 갈래는 그대로 둔다 |
+| DECISION7 | 지문의 자리 | 지문은 동작의 선택 필드로 두고 지금과 같은 자리에서 검사한다. orch 는 쓰지 않는다 | 작성자 | 지문 검사를 계획 함수로 앞당기면 `feature-advance` 의 머지된 PR 과 없는 항목에서 CLI 결과가 바뀐다(REQ3). 스펙 DECISION4 의 "지문은 CLI 에만" 은 orch 쪽 정적 테스트로 지킨다 |
+| DECISION8 | 자동 반영 표시의 자리 | 트랜잭션 옵션이 아니라 동작의 필드 | 작성자 | 지금 `--auto` 와 `--auto-extend` 는 명령마다 붙고 직전 모습도 명령마다 남긴다. 여러 항목을 묶은 트랜잭션에서도 같은 뜻을 지킨다 |
+| DECISION9 | 테스트용 가짜 board 명령 | `--board-bin` 옵션과 `BOARD_BIN` 덮어쓰기를 지운다 | 작성자 | 사람이 쓰는 옵션이 아니라 테스트 seam 이었다. 스펙 REQ4 가 board.ts 를 띄우는 코드를 없애므로 seam 도 함께 없어진다 |
 
 ## PR 나눔
 
@@ -207,11 +227,11 @@ orch 쪽(PR2, PR3)은 가짜 board 명령(`--board-bin`, `BOARD_BIN`, `board-rac
 
 ### PR2 board-sync 와 board-follow 옮기기
 
-- 바뀜: `skills/orch/scripts/board/board-sync.ts`(항목마다 명령 묶음을 `BoardOp[]` 로 만들고 한 트랜잭션으로, `--board-bin` 제거, `boardSteps` 대신 `stepsOf`), `skills/orch/scripts/board/board-follow.ts`(`--if-design`, `--if-rev` 를 붙인 명령을 계획 함수로), `skills/orch/scripts/core/board.ts` 의 argv 를 만들던 함수들(`detailArgs`, `intermediateCommands`, `guardedCommands`)을 동작을 만드는 함수로 바꾸거나 PR3 까지 남기고 board-sync 쪽 사용만 옮긴다.
+- 바뀜: `skills/orch/scripts/board/board-sync.ts`(위 "board-sync 와 board-follow 의 계획 함수" 의 조회표, 부수 효과 옮기기, 항목마다 한 트랜잭션, `--board-bin` 제거, `boardSteps` 대신 `stepsOf`), `skills/orch/scripts/board/board-follow.ts`(`--if-design`, `--if-rev` 를 붙인 명령을 계획 함수로). 동작을 만드는 함수를 `lib/` 에 새로 두고, `core/board.ts`, `core/feature-link.ts`, `core/milestones.ts`, `lib/feature-advance.ts` 의 argv 를 만드는 함수는 PR3 의 호출부를 위해 남긴다.
 - 테스트: `board-sync-world.ts` 와 그것을 쓰는 `board-sync*.spec.ts`, board-follow 테스트, `board-path-callers.spec.ts` 의 sync 사례, `board-pr-rows-flow.spec.ts`. `--board-bin` 을 주던 사례와 `board-race.ts` 의 sync 사용을 위 REQ2 방식으로 바꾼다.
 
 ### PR3 나머지 호출부와 읽기 통일
 
-- 바뀜: `BOARD_BIN` 을 쓰는 나머지 파일 전부(`board-edit.ts`, `board-handoff.ts`, `board-release.ts`, `lib/auto-advance.ts`, `lib/board-relink.ts`, `lib/board.ts`, `lib/claims.ts`, `lib/fix-hold.ts`, `lib/followups.ts`, `lib/issues.ts`, `lib/relay.ts`, `lib/requests.ts`, `lib/step-checks.ts`, `lib/task-links.ts`, `lib/test-times.ts`, `lib/wait-events.ts`, `lib/workers.ts`, `loop/model-watch.ts`, `loop/steps/pr-rows.ts`, `queue/finish-pr.ts`). `lib/board-file.ts` 에서 `BOARD_BIN` 과 `staleBoardWrite` 를 지운다. orch 의 `readBoard` 는 저장소의 `readBoard` 를 부르고, 줄을 문자열로 다루던 호출부를 `{text, done}` 에 맞춘다(`detailText` 가 이미 두 꼴을 받는 곳은 그대로).
-- 문서: `docs/features/orch-board-cli/design.md` 의 "실패와 일관성" 에서 "명령 묶음의 부분 반영" 줄을 이 기능 설계로 가리키게 고친다. `extensions/work-board/README.md` 와 `references/behavior.md` 의 사람용 `$BOARD_BIN` 안내는 CLI 경로 안내라 그대로 둔다.
+- 바뀜: `BOARD_BIN` 을 쓰는 나머지 파일 전부(`board-edit.ts`, `board-handoff.ts`, `board-release.ts`, `lib/auto-advance.ts`, `lib/board-relink.ts`, `lib/board.ts`, `lib/claims.ts`, `lib/fix-hold.ts`, `lib/followups.ts`, `lib/issues.ts`, `lib/relay.ts`, `lib/requests.ts`, `lib/step-checks.ts`, `lib/task-links.ts`, `lib/test-times.ts`, `lib/wait-events.ts`, `lib/workers.ts`, `loop/model-watch.ts`, `loop/steps/pr-rows.ts`, `queue/finish-pr.ts`). PR2 가 남긴 argv 를 만드는 함수(`core/board.ts`, `core/feature-link.ts`, `core/milestones.ts`, `lib/feature-advance.ts`)을 지운다. `lib/board-file.ts` 에서 `BOARD_BIN` 과 `staleBoardWrite` 를 지운다. orch 의 `readBoard` 는 저장소의 `readBoard` 를 부르고, 줄을 문자열로 다루던 호출부를 `{text, done}` 에 맞춘다(`detailText` 가 이미 두 꼴을 받는 곳은 그대로).
+- 문서: `docs/features/orch-board-cli/design.md` 의 "실패와 일관성" 에서 "명령 묶음의 부분 반영" 줄을 이 기능 설계로 가리키게 고친다. `skills/orch/references/board.md` 의 `--if-rev` 로 다시 읽는 동작 설명을 새 동작으로 고친다. [ADR-029](../../adr/029-board-write-lock.md) 의 "확인 방법" 에 적힌 테스트 가운데 옮기거나 지운 것은 [ADR-044](../../adr/044-board-store-transaction.md) 의 확인 방법을 가리키는 줄을 그 아래에 더한다. `extensions/work-board/README.md` 와 `references/behavior.md` 의 사람용 `$BOARD_BIN` 안내는 CLI 경로 안내라 그대로 둔다.
 - 테스트: `BOARD_BIN`, `--board-bin`, `board-race.ts`, `board.py` 를 쓰는 orch 테스트(위 "설계 단계 실측" 의 표와 `git grep -l "BOARD_BIN\|board-bin"` 이 원본)를 실제 저장소로 바꾸고 `fixtures/board-race.ts` 를 지운다. REQ4, REQ5 의 정적 테스트를 더한다.
