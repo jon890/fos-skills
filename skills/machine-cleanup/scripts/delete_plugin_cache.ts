@@ -22,7 +22,7 @@ import { readArgs, type Entry } from './cli.ts'
 import { isMain, readInput, rjust, write } from './io.ts'
 import { pyStrCompare } from './kit/py.ts'
 import { isSymlink, loadJson, osErrorMessage, osJoin, pyResolve, pyTime } from './pylike.ts'
-import { installedKeys, isCandidate, plainName, recentTmp, sizeAndLatest, pluginCaches, pluginRoots, protectedPaths, readPs, recordFiles, runningKeys, scanCache, toItem } from './lib/plugin_cache.ts'
+import { installedKeys, isCandidate, maybeLoaded, readSessionStarts, type Item, plainName, recentTmp, sizeAndLatest, pluginCaches, pluginRoots, protectedPaths, readPs, recordFiles, runningKeys, scanCache, toItem } from './lib/plugin_cache.ts'
 import { human } from './lib/session_survey.ts'
 import { entryId } from './survey_system.ts'
 
@@ -93,6 +93,8 @@ export type PruneOptions = {
   // 쓰는 버전을 찾을 `<plugins>` 폴더. 기본은 이 맥의 모든 `<plugins>`(pluginRoots)다
   allRoots?: string[]
   readPs?: () => string
+  // 실행 중인 Claude 세션의 시작 시각(초). 기본은 readSessionStarts
+  sessions?: () => number[]
   read?: (path: string) => string
   remove?: Remover
   now?: number
@@ -102,6 +104,8 @@ export type PruneSummary = { removed: number; bytes: number; failed: number }
 // orch 루프의 플러그인 자동 갱신이 갱신 뒤에 부른다. roots(갱신한 설정 폴더의 `<plugins>`) 캐시에서
 // 한 플러그인의 버전 폴더 가운데 정리 후보(isCandidate)를 바로 지운다. 판정과 재확인은 조사와 --apply 와 같다.
 // 쓰는 버전은 이 맥의 모든 `<plugins>` 설치 기록과 ps 로 찾는다(덜 지우는 쪽). 읽지 못하면 던지고 아무것도 지우지 않는다.
+// 승인 없이 지우므로 하나를 더 본다. 갱신 전에 뜬 Claude 세션은 명령줄에 캐시 경로가 없어도 옛 버전을 읽고 있다(훅이 그 폴더를 실행한다).
+// 그래서 가장 오래된 세션이 시작하기 전에 더 새 버전이 설치된 폴더만 지운다(maybeLoaded). 세션 시작 시각을 읽지 못하면 던진다.
 // 임시 폴더와 링크 버전은 건드리지 않는다.
 export function pruneOldVersions(roots: string[], options: PruneOptions): PruneSummary {
   const all = [...new Set([...(options.allRoots ?? pluginRoots()), ...roots])]
@@ -112,12 +116,14 @@ export function pruneOldVersions(roots: string[], options: PruneOptions): PruneS
   const running = runningKeys((options.readPs ?? readPs)(), prefixes)
   const guarded = protectedPaths(cacheDirs, [...installed, ...running.keys()])
   const now = options.now ?? pyTime()
+  const starts = (options.sessions ?? (() => readSessionStarts(now)))()
   const targets = pluginCaches(roots).map((c) => c.dir)
-  const items = targets
-    .flatMap(scanCache)
-    .filter((e) => e.marketplace === options.marketplace && e.plugin === options.plugin && e.kind === 'version' && isCandidate(e, guarded, now))
-    .map(toItem)
-    .filter((i) => i !== null)
+  const versions = targets.flatMap(scanCache).filter((e) => e.marketplace === options.marketplace && e.plugin === options.plugin && e.kind === 'version')
+  const known = versions.map(toItem).filter((i) => i !== null)
+  const items = versions
+    .filter((e) => isCandidate(e, guarded, now))
+    .map((e) => known.find((i) => i.path === e.path))
+    .filter((i): i is Item => i !== undefined && !maybeLoaded(i, known, starts))
   const summary: PruneSummary = { removed: 0, bytes: 0, failed: 0 }
   const caches = new Set(cacheDirs)
   for (const item of items) {
