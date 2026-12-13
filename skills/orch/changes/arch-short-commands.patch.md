@@ -1,1 +1,0 @@
-- worker 를 띄울 때 첫 지시 줄을 만드는 spec-line 과 워크트리에 deny 규칙을 더하는 worktree-deny 를 node 프로세스 대신 같은 프로세스의 함수로 부른다. 출력과 종료 코드는 그대로다.
