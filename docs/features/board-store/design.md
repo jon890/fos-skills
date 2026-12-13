@@ -90,10 +90,10 @@ type Refusal = { kind: RefusalKind; message: string; at?: number }    // at 은 
 type Warning = { kind: WarningKind; message: string; at?: number }
 
 // 읽기 전용 조회(지금의 steps, view, item, get, items, list 의 자료)
-stepsOf(item: Item): { steps: Step[]; outside: number[] }
-itemView(item: Item): ItemView
+stepsOf(item: Item): { steps: Step[]; outside: { mark: number; line: Line }[] }   // outside 는 단계 밖 줄과 그 mark 번호
+itemView(item: Item, was?: unknown): ItemView
 itemObject(item: Item): ItemObject          // item, items 의 자료
-fieldOf(item: Item, field: GetField): unknown   // get 의 자료
+fieldOf(item: Item, field: GetField, step?: number): { ok: true; value: unknown; number?: number } | { ok: false; refusal: Refusal }   // get 의 자료
 ```
 
 - **보드 동작(`BoardOp`)**: 지금 쓰기 명령 하나가 동작 하나다(`set`, `step`, `mark`, `detail-edit`, `step-add`, `worker-add`, `pr-row-sync` 따위). `{ kind: 'set', id, status?, fields, detail?, next?, ... }` 처럼 명령 이름을 `kind` 로 둔 판별 합집합이다. 문자열 인자가 아니라 타입이 있는 값이라 orch 가 argv 를 조립하지 않는다. `--if-task-ref`, `--if-handoff`, `--create-only`, `--fill` 처럼 "조건이 맞을 때만 쓴다" 는 뜻의 옵션은 동작의 필드로 남는다. 자동 반영 표시(`--auto`, `--auto-extend`)도 동작의 필드다. 지금처럼 동작마다 직전 모습을 남기고 기록하므로, 여러 항목을 묶은 트랜잭션에서도 동작별 뜻이 그대로다.

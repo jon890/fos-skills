@@ -73,7 +73,7 @@ flowchart TD
 
 | 층 | 파일 | 맡는 것 |
 | --- | --- | --- |
-| work-board | `extensions/work-board/bin/board.ts` | 항목 검사, 단계 번호 풀이, 글 바꾸기와 더하기 규칙, 꼬리표 붙이기, 저장 꼴, 잠금 잡기, 낡은 목록 판정. 보드 파일을 쓰는 유일한 코드다 |
+| work-board | `extensions/work-board/bin/board.ts` | 항목 검사, 단계 번호 풀이, 글 바꾸기와 더하기 규칙, 꼬리표 붙이기, 저장 꼴, 잠금 잡기, 낡은 목록 판정. 동작 적용은 `modules/work-board/ops.ts`, 잠금과 저장은 `modules/work-board/store.ts` 로 옮겼다([보드 저장소 설계](../board-store/design.md)) |
 | 보드 파일 규칙 | `modules/work-board/item.ts`, `modules/work-board/path.ts` | 항목을 읽는 규칙과 줄 지문, 기본 파일 위치. 보드 명령과 orch 가 함께 쓴다 |
 | 공용 파일 잠금 | `modules/file-lock.ts` | 파일 잠금 한 벌. 대상 파일 옆에 잠금 파일을 만들고 기다림과 낡은 잠금 넘겨받기를 맡는다. 보드 형식을 모른다 |
 | work-board | `extensions/work-board/hooks/event-tags.js` | 줄에서 사건 꼬리표를 읽고 붙이는 규칙의 원본. 줄 끝 꼬리표를 바꾸는 함수와 줄 앞 꼬리표(`[merge]` 따위)를 읽는 함수를 더한다 |
