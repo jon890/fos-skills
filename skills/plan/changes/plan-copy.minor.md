@@ -1,0 +1,2 @@
+- 계획 폴더를 다른 이름으로 복사하면서 `index.json` 의 name 을 새 폴더 이름으로 맞추는 `scripts/plan_copy.ts` 를 더한다.
+- 이미 옮긴 계획은 `plan_copy.ts --rename` 으로 name 만 고친다. `verify_task.ts` 의 name 불일치 위반이 이 명령을 안내한다.

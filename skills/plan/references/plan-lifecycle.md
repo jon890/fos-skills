@@ -29,6 +29,14 @@ node "$PLAN_SKILL_DIR/scripts/plan_folders.ts" --base "$BASE_BRANCH"
 | 기본: 계획과 구현이 같은 PR 이다 | 그 브랜치의 `docs/features/<기능>/tasks/<계획>/`. 구현과 검증을 마친 뒤, 머지 전에 지운다 |
 | 계획을 구현과 다른 PR 로 먼저 끝내고 다음 PR 의 worker 에게 넘긴다 | 코디네이터가 정한 저장소 밖 데이터 폴더. 다음 worker 의 지시서가 그 경로를 가리킨다 |
 
+넘겨받은 계획을 기능 폴더의 `tasks/` 아래로 가져올 때는 직접 복사하지 않고 `plan_copy.ts` 를 쓴다.
+`index.json` 의 `name` 은 폴더 이름과 같아야 `verify_task.ts` 를 통과하는데, 다른 이름 폴더로 복사하면 옛 이름이 남는다.
+
+```bash
+# 복사하고 name 을 새 폴더 이름으로 맞춘다. 이미 옮긴 계획은 --rename <폴더> 로 name 만 고친다
+node "$PLAN_SKILL_DIR/scripts/plan_copy.ts" "$HANDOFF_PLAN" "docs/features/<기능>/tasks/<계획>"
+```
+
 문서 감사의 제거 후보는 머지된 PR 또는 completed 계획부터 본다. 보존 정책이면 후보로 올리지 않는다.
 후보는 결정·검증 증거가 다른 책임 위치에서 복원되는지 확인한 뒤 제안한다. docs-audit 의 기존 승인 절차는 유지한다.
 문서·코드는 제거될 계획에 계약의 내용을 맡기지 않는다. 결정은 ADR, 변경 이력은 PR 을 참조한다.
