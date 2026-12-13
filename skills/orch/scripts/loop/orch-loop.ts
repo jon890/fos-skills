@@ -40,6 +40,9 @@
 //                    이미 등록됐거나 Run 이 없으면 LOOP-RUNNING <pid> run=<Run id> 와 4.
 //                    같은 Run 의 현재 코디네이터 터미널이 루프를 띄운 터미널과 다르면 등록을 유지한 채 다시 띄우고 0.
 //                    짧은 출력에도 LOOP-STARTED 뒤에 LOOP-RESTARTED-HANDLE <옛 핸들> → <새 핸들> 을 낸다.
+//                    옛 핸들의 코디네이터가 일하는 중이면(loop/takeover.ts 의 coordinatorActivity) 다시 띄우지 않고 LOOP-REPLACE-HELD <옛 핸들> <이유>,
+//                    LOOP-REBIND <앞 터미널로 되돌리는 run-use>, TAKEOVER-WITH 와 6 이다. --take-over --confirmed 를 주면 그래도 옮긴다.
+//                    옮길 때 옛 터미널이 살아 있으면 먼저 LOOP-HANDLE-MOVED 를 보낸다. 실패하면 NOTICE-FAIL LOOP-HANDLE-MOVED 줄을 내고 옮긴다.
 //                    Run 등록을 모르는 옛 루프(loop.json 에 runs 가 없다)면 등록하지 않고 LOOP-RUNNING 과 4 이고, Run 이 다르면
 //                    `안내: …` 한 줄을 더 낸다. 그 루프를 띄운 세션이 --stop 뒤 새 orch 로 다시 띄워야 한다.
 //                    짧은 출력(진입점의 orch loop …, lib/output.ts)은 `안내:` 줄을 내지 않고, 옛 루프 안내만 `LOOP-LEGACY <pid> run=<그 루프의 Run>` 으로 낸다

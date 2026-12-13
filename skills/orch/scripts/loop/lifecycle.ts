@@ -113,7 +113,7 @@ import { findMain, otherLoopRepo } from '../lib/main-coordinator.ts'
 import { callerRun, readRebindRun, RUN_LOOKUP_NOTICE, runRebindCommand, runRebindTarget } from '../lib/main-guard.ts'
 import { shQuote } from '../lib/py.ts'
 import { createSteps, ownerNotice } from '../lib/run-guidance.ts'
-import { announce, moveWorkers, pendingRuns, settlePending, writePending } from './takeover.ts'
+import { announce, coordinatorActivity, moveWorkers, notifyMoved, pendingRuns, settlePending, writePending } from './takeover.ts'
 import { busyReason, decide, HANDOVER_ENV, handOver, heirEntry, newSelfUpdate, observe, pendingHeir, releaseHandoverStderr } from './self-update.ts'
 import { watchModels } from './model-watch.ts'
 import { readUpdateReport, updatePlugins, updateStateDir, updateSummary, type UpdateReport } from './plugin-auto-update.ts'
@@ -437,7 +437,7 @@ async function judgeAndTake(ctx: Context, entrypoint: string, options: StartOpti
   const misbound = loopStatus(ctx.repo, Date.now()).alive && typeof bound === 'string' && bound !== '' && bound !== run
   // 메인이 누구든 이 Run 이 주 Run 인 루프가 옛 터미널로 돌면 다시 띄운다. 계정 전환 뒤에는 Run 목록이 옛 터미널을 가리켜 메인이 비거나 다른 Run 일 수 있다
   if (!misbound && registered.includes(run)) {
-    const restarted = await restartForHandle(ctx, entrypoint, registered)
+    const restarted = await restartForHandle(ctx, entrypoint, registered, options)
     if (restarted !== null) return restarted
   }
   if (main.kind === 'none') {
@@ -476,7 +476,9 @@ async function judgeAndTake(ctx: Context, entrypoint: string, options: StartOpti
 // Run 등록의 터미널은 다시 쓸 수 있다. 도는 프로세스의 명의는 시작 때 loop.json 에 적은 값으로 확인한다.
 // 시작 전 명의 확인을 지난 터미널이 그 Run 에 묶였으면(run-current) 핸들이 다를 때 다시 띄운다.
 // 계정 전환 뒤 Run 목록이 아직 옛 터미널을 코디네이터로 적고 있어도, 옛 핸들의 루프는 run-current 와 질문 조회에서 실패하기 때문이다.
-async function restartForHandle(ctx: Context, entrypoint: string, registered: string[]): Promise<number | null> {
+// 옛 터미널의 코디네이터가 일하는 중이면(takeover.ts 의 coordinatorActivity) 옮기지 않고 LOOP-REPLACE-HELD 와 6 이다. 같은 Run 에 코디네이터가 둘이 된다.
+// 사용자가 확인한 넘겨받기(--take-over --confirmed)는 그래도 옮긴다. 옮길 때 옛 터미널이 살아 있으면 먼저 LOOP-HANDLE-MOVED 를 보낸다.
+async function restartForHandle(ctx: Context, entrypoint: string, registered: string[], options: StartOptions): Promise<number | null> {
   const run = ctx.run
   const terminal = process.env.ORCA_TERMINAL_HANDLE
   if (!run || !terminal) return null
@@ -489,6 +491,20 @@ async function restartForHandle(ctx: Context, entrypoint: string, registered: st
   if (boundRun() !== run) return null
   // 플러그인 갱신 등으로 잠금 주인이 바뀌었으면 다음 --start 에서 다시 판정한다.
   if (isLoopProcess(found.pid) !== true || lockPid(lockFile(ctx.repo)) !== found.pid) return null
+  const activity = coordinatorActivity(previous)
+  const confirmed = options.takeOver && options.confirmed !== null
+  if (!confirmed && (activity.kind === 'active' || activity.kind === 'unknown')) {
+    const why = activity.kind === 'active' ? `일하는 중(${activity.reason})` : `상태 확인 실패(${activity.error})`
+    log(`LOOP-REPLACE-HELD ${previous} ${why}`)
+    log(`LOOP-REBIND orca orchestration run-use --id ${shQuote(run)} --from ${shQuote(previous)}`)
+    log(`TAKEOVER-WITH ${orchWord()} loop start --take-over --confirmed "<사용자 답>"`)
+    log(`안내: 같은 Run 의 코디네이터 ${previous} 가 일하고 있어 루프를 이 터미널로 옮기지 않았다. 이 세션은 코디네이터를 맡지 않는다. LOOP-REBIND 줄로 Run 을 앞 터미널에 되돌리고, 사용자가 넘겨받기를 확인했을 때만 TAKEOVER-WITH 줄을 쓴다`)
+    return 6
+  }
+  if (activity.kind !== 'gone') {
+    const failed = notifyMoved(previous, terminal, run, ctx.repo)
+    if (failed !== null) log(`NOTICE-FAIL LOOP-HANDLE-MOVED ${failed}`)
+  }
   const stopped = await terminateLoop(found.pid)
   if (stopped !== 0) return stopped
 

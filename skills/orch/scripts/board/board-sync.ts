@@ -104,6 +104,9 @@ import { endCountsAsReport, boardWorkerRows, foldLostCommands, hasOpenPr, rowsRe
 // 짧은 출력(진입점의 orch board sync, lib/output.ts): 바꾼 항목마다 `BOARD <id> done|updated`(dry-run 은 would-done, would-update), 끝 줄 `BOARD-SYNC <바뀐 항목 수>` 다.
 // 기능 단계(feature-advance)를 확인하지 못한 항목은 그 항목만 건너뛰고 `BOARD-SYNC-SKIP <id> <꼬리표>: <설명>` 을 낸다.
 //     꼬리표는 core/feature-stages.ts 의 featurePlanProblem 이 정한다(worker-row-missing, stage-count 따위). 다른 항목은 계속 반영한다
+// 걸린 단계만 반영: 기능 단계 worker 줄의 머지는 그 줄이 걸린 단계에만 반영한다(core/merge-stage.ts). 걸린 단계가 이미 끝났으면
+//     `BOARD <id> merge-not-advanced PR #<N> …`, 스펙을 새로 만든 PR 이 다른 단계에 걸렸으면 `BOARD-SYNC-SKIP <id> stage-mismatch: …` 를 내고
+//     단계는 그대로 둔 채 머지만 merged-pr 로 옮긴다. 되돌리기 기록과 BOARD-AUTO 알림은 만들지 않는다
 // 되돌리기 표시(board.ts 의 「자동 반영 기록」): worker PR 머지를 반영하는 틱(기능 단계, 마일스톤과 일반 항목의 머지, 사건 꼬리표의 머지)에는
 //     그 항목의 명령 묶음 전체에 --auto merge:<PR> 를 붙인다. 반영하지 않는 틱에 기록이 있는 항목의 상태나 worktree 칸만 바꾸는 set 에는 --auto-extend 를 붙인다.
 //     PR 없는 보고, 배포, 시각 대기, 끊김 줄 반영은 기록하지 않는다. merged-pr 와 auto-undone 의 PR 을 함께 이미 반영한 PR 로 본다
@@ -139,6 +142,8 @@ import type { WorkerRow } from '../core/board-workers.ts'
 import { advanceProblem, featureAdvance, hasFeaturePr, rowChangeLines } from '../lib/feature-advance.ts'
 import { featurePlanProblem, finalFeatureStageFinished, isFeatureItem } from '../core/feature-stages.ts'
 import { gh, ghJson } from '../lib/gh.ts'
+import { mergeStageHold, type ChangedFile, type MergeStageHold } from '../core/merge-stage.ts'
+import { isObject } from '../core/json.ts'
 import { boardOps, boardPath } from '../lib/board-file.ts'
 import { transact } from '../../../../modules/work-board/store.ts'
 import { find, normalizeItem, type Item } from '../../../../modules/work-board/ops.ts'
@@ -596,6 +601,11 @@ export function main(argv: string[]): number {
       finishing: (pr: string): boolean => look.ask(`finishing:${pr}`, () => pidFileAlive(join(pathOf('queue', repo), `finish-${pr}.pid`))),
       taskRef: (title: string): string | null => look.ask(`task-ref:${title}`, () => prTaskRef(repo, title)),
       // 기능 단계 반영은 안에서 gh 와 git 으로 설계 표를 읽는다. 입력이 같으면 결과가 같으므로 입력 전체를 키로 둔다
+      // 머지 PR 의 바뀐 파일(core/merge-stage.ts). 읽지 못하면 null 이고 막지 않는다
+      prFiles: (pr: string): ChangedFile[] | null => look.ask(`pr-files:${pr}`, () => {
+        const got = ghJson<{ files?: unknown }>(['pr', 'view', pr, '--json', 'files'], { cwd: repo })
+        return got.ok && Array.isArray(got.data?.files) ? got.data.files.filter((file): file is ChangedFile => isObject(file) && typeof file.path === 'string') : null
+      }),
       featureAdvance: (it: BoardItem, steps: BoardStep[], source: string | { report: string }) => {
         const key = createHash('sha256').update(JSON.stringify([it, steps, source])).digest('hex')
         return look.ask(`feature-advance:${key}`, () => featureAdvance(repo, it, steps, source))
@@ -624,6 +634,7 @@ export function main(argv: string[]): number {
     let finish = false
     // 이번 틱에 머지 반영을 미룬 항목(기능 검증, 마무리 진행, 다시 판정)은 끝나지 않은 단계를 갱신 필요로 알리지 않는다
     let hold = false
+    let stageHold: MergeStageHold | null = null
     let reflected: { pr: string; steps: BoardStep[] } | null = null
     // 이번 틱에 반영하는 worker PR 머지. 있으면 명령 묶음 전체에 되돌리기 표시를 붙인다
     let autoPr: string | null = null
@@ -911,6 +922,14 @@ export function main(argv: string[]): number {
         // PR 줄이 있는 항목은 줄의 머지로만 끝난다. 어느 줄에도 걸리지 않은 PR(표에서 줄이 빠져 배정이 풀린 worker 의 PR)의 머지로는 항목을 닫지 않는다
         hold = true
         unlinkedNotice(num)
+      } else if (merged && !hold && hasFeaturePr(item, num) && (stageHold = mergeStageHold({ ...item, id }, itemSteps(item), num, () => q.prFiles(num))) !== null) {
+        // 머리 주석의 「걸린 단계만 반영」. 단계는 그대로 두고 머지만 기록해 다음 틱에 다시 판정하지 않는다
+        const where = stageHold.steps.join(',')
+        if (stageHold.kind === 'closed') out(`BOARD ${id} merge-not-advanced PR #${num} 걸린 단계 ${where} 가 이미 끝나 다음 단계로 넘기지 않는다`)
+        else out(`BOARD-SYNC-SKIP ${id} stage-mismatch: PR #${num} 은 기능 spec 을 새로 만든 PR 인데 worker 줄이 단계 ${where}(${stageHold.owned.join(',') || '-'})를 가리킨다. 그 단계를 끝내지 않고 머지만 기록한다. 이 PR 로 끝난 단계면 orch board step ${id} <번호> done 으로 끝낸다`)
+        const remaining = [...prNumbers(item.pr)].filter((one) => one !== num).join(', ')
+        cmds.push(['set', id, '--pr', remaining, '--merged-pr', [...new Set([...prNumbers(item['merged-pr']), num])].join(', ')])
+        hold = true
       } else if (merged && !hold && hasFeaturePr(item, num)) {
         const steps = itemSteps(item)
         const plan = q.featureAdvance({ ...item, id }, steps, num)
