@@ -4,7 +4,7 @@ import type { Input } from './golden-run.ts'
 import type { GoldenRule } from './golden-inproc.ts'
 
 const json = (value: unknown) => JSON.stringify(value) + '\n'
-const HEAD = 'a'.repeat(40)
+export const HEAD = 'a'.repeat(40)
 const URL = 'https://github.example/o/r/pull/1'
 const SUCCESS = [{ __typename: 'CheckRun', name: 'Tests', status: 'COMPLETED', conclusion: 'SUCCESS', completedAt: '2026-01-01T00:00:00Z', detailsUrl: 'https://github.example/o/r/actions/runs/10/job/20' }]
 const BODY = '## 검증\n- 통과\n'
@@ -12,7 +12,7 @@ const BODY = '## 검증\n- 통과\n'
 type Over = { rollup?: unknown[]; body?: string; files?: string[]; extra?: GoldenRule[]; before?: GoldenRule[] }
 
 // 기본 PR 하나의 gh 응답. 규칙은 위에서부터 고르므로 사례별 규칙(before)을 앞에 둔다
-function ghRules(over: Over = {}): GoldenRule[] {
+export function ghRules(over: Over = {}): GoldenRule[] {
   const rollup = over.rollup ?? SUCCESS
   const files = over.files ?? ['src/a.ts']
   return [
@@ -34,7 +34,7 @@ function ghRules(over: Over = {}): GoldenRule[] {
   ]
 }
 
-const gitRules: GoldenRule[] = [
+export const gitRules: GoldenRule[] = [
   { args: ['--is-inside-work-tree'], stdout: 'true\n' },
   { args: ['--git-common-dir'], code: 128 },
   { args: ['remote', 'get-url', 'origin'], stdout: 'https://github.example/o/r.git\n' },
@@ -43,7 +43,7 @@ const gitRules: GoldenRule[] = [
   { code: 0 },
 ]
 
-const ENV = { MERGE_QUEUE_SLEEP_SCALE: '0', MERGE_QUEUE_GH_RETRIES: '2', MERGE_QUEUE_GH_RETRY_SECONDS: '0' }
+export const ENV = { MERGE_QUEUE_SLEEP_SCALE: '0', MERGE_QUEUE_GH_RETRIES: '2', MERGE_QUEUE_GH_RETRY_SECONDS: '0' }
 
 function gate(over: Over = {}, extraArgs: string[] = [], files: Record<string, string> = {}): Input {
   return {
@@ -107,6 +107,17 @@ export function gateCases(): Record<string, Input> {
         ...['in_progress', 'waiting', 'requested', 'pending'].map((status) => ({ args: [`repos/o/r/actions/workflows/review.yml/runs?status=${status}&per_page=100&page=1`], stdout: json({ workflow_runs: [] }) })),
       ],
     }, ['--wait', '--max-wait', '30'], reviewConfig({ trusted_bots: [BOT_SETTING], review_checks: ['claude-review'], review_workflows: { 'claude-review': 'review.yml' } })),
+    // P1 지적을 고친 HEAD 에 영수증이 없어 재리뷰 요청 댓글을 단다(lib/review-request.ts 의 댓글 POST)
+    'gate/rereview-comment': gate({
+      before: [
+        { args: ['graphql'], stdout: page({
+          commits: { nodes: [{ commit: { oid: OLD } }, { commit: { oid: HEAD } }] },
+          comments: { nodes: [{ ...receipt, body: receipt.body.replace(HEAD.slice(0, 10), OLD.slice(0, 10)) }], pageInfo: { hasNextPage: false, endCursor: null } },
+          reviewThreads: { nodes: [{ id: 't1', isResolved: true, comments: { nodes: [{ id: 'c1', author: { __typename: 'Bot', login: 'chatgpt-codex-connector' }, createdAt: '2026-01-01T00:03:00Z', body: '![P1 Badge] 지적', originalCommit: { oid: OLD } }] }, replies: { nodes: [] } }], pageInfo: { hasNextPage: false, endCursor: null } },
+        }) },
+        { args: ['-X', 'POST', 'repos/o/r/issues/1/comments'], stdout: json({ id: 9 }) },
+      ],
+    }, ['--wait', '--review-timeout', '1', '--max-wait', '180'], reviewConfig({ trusted_bots: [{ ...BOT_SETTING, request_comment: '@codex review' }] })),
     // 실패한 리뷰 체크가 사용 한도로 실패했는지 체크 실행 요약, job 로그, 실행의 job 목록으로 본다
     'gate/quota': gate({
       rollup: [...SUCCESS, REVIEW_FAILED, REVIEW_STATUS],

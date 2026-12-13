@@ -1,0 +1,45 @@
+{
+  "name": "edit-base",
+  "source": "synthetic",
+  "method": "pulls.editBase",
+  "params": [
+    5,
+    "main"
+  ],
+  "calls": [
+    {
+      "args": [
+        "pr",
+        "edit",
+        "5",
+        "--base",
+        "main"
+      ],
+      "opts": {
+        "timeoutMs": 2147483647
+      },
+      "result": {
+        "code": 0,
+        "stdout": "",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "5": {
+        "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "url": "https://github.com/octo-owner/fos-skills/pull/5",
+        "state": "OPEN",
+        "headRefName": "feat",
+        "baseRefName": "feat",
+        "isCrossRepository": false
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": ""
+  }
+}

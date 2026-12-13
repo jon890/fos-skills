@@ -34,6 +34,14 @@ export type PrFilesShape = 'lines' | 'all'
 export type PrTextKind = 'comments' | 'reviews' | 'lineComments'
 export type PrText = { id: string; body: string }
 export type RateLimits = Record<string, { remaining?: number; reset?: number }>
+// 옛 호출부가 gh() 에 그대로 넘기던 옵션. 준 칸만 넘긴다
+export type CallRead = { cwd?: string; cache?: false; timeoutMs?: number; killSignal?: NodeJS.Signals; repoFromCwd?: true; prHistory?: false }
+// pr view 를 옛 옵션 그대로 부른다. shape 가 있으면 --jq 꼴, repo 가 있으면 --repo 를 붙인다
+export type PrViewRead = CallRead & { shape?: PrShape; repo?: string }
+// pr list 의 조건. order 는 옛 호출부의 인자 차례다.
+//   state-first: --state, --head, --base, --limit, --json   head-first: --head, --state, --json, --limit
+export type PrListQuery = { state: string; head?: string; base?: string; limit?: number; fields: string; order?: 'state-first' | 'head-first' }
+export type GhText = { stdout: string; stderr: string }
 
 export interface GitHub {
   repos: {
@@ -45,6 +53,8 @@ export interface GitHub {
     permission(ref: RepoRef, login: string, read: { cwd: string }): Got<string | null>
     // 저장소 정보. visibility 와 url 은 repo view, api 는 api repos/<slug> 다
     info(ref: RepoRef | null, shape: RepoInfoShape, read: Read): Got<unknown>
+    // base 에서 head 까지 base 가 앞선 커밋 수(compare 의 behind_by). 출력 글 그대로다
+    behindBy(ref: RepoRef, base: string, head: string): Got<string>
   }
   pulls: {
     view(n: number | string, fields: string, opts?: { shape?: PrShape; cwd?: string }): Got<PrFacts>
@@ -55,6 +65,15 @@ export interface GitHub {
     // 풀리지 않은 줄 댓글 스레드 수를 세는 명령(--threads-cmd)의 출력. 명령의 stderr 는 그대로 흘린다
     unresolvedThreads(ref: RepoRef, pr: { number: number; branch: string }, command: string): Promise<Got<string>>
     updateBranch(ref: { slug: string; host?: string }, n: number, expectedHead?: string): Got<string>
+    // --jq 없이 읽은 JSON(read.shape 가 있으면 그 꼴로 읽은 사실). 번호가 null 이면 gh 가 지금 브랜치의 PR 을 고른다. 꼴은 검사하지 않는다(ghJson 과 같다)
+    viewJson(n: number | string | null, fields: string, read?: PrViewRead): Got<PrFacts>
+    // pr list 의 JSON. 꼴은 검사하지 않는다
+    list(query: PrListQuery, read?: CallRead): Got<unknown>
+    // HEAD 가 matchHead 일 때만 머지한다. 성공해도 gh 출력을 돌려준다
+    merge(n: number | string, how: { method: string; matchHead: string }): Got<GhText>
+    editBase(n: number | string, base: string): Got<string>
+    // PR 의 일반 댓글(issues/<n>/comments)을 단다
+    comment(ref: RepoRef, n: number | string, body: string, read: { cwd: string }): Got<string>
   }
   checks: {
     // HEAD 별 공유 스냅샷. ttl 은 체크가 끝났는지에 따라 정한다(lib/gh.ts 의 checkSnapshot)

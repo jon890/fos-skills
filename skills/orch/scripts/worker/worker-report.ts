@@ -30,13 +30,14 @@
 // ORCA 환경 변수로 orca 실행 파일을 바꾼다.
 
 import { objectOr } from '../core/json.ts'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { legacyHandoffRefusal, legacyHandoffRefusals } from '../lib/legacy-handoff.ts'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { realPath } from '../lib/fs.ts'
-import { ghJson } from '../lib/gh.ts'
+import { github } from '../lib/github/port.ts'
 import { allLaunches, readLaunch, type Launch } from '../lib/launched.ts'
 import { orcaBin, orcaJson, withFull } from '../lib/orca.ts'
 import { run } from '../lib/proc.ts'
@@ -101,7 +102,8 @@ function resolveReadyHead(pr: string): ReadyHead | { error: string } {
   const rev = run(['git', 'rev-parse', 'HEAD'])
   const local = rev.stdout.trim().toLowerCase()
   if (rev.code !== 0 || !SHA.test(local)) return { error: 'worker-report: HEAD 를 읽지 못했다. --head 로 준다' }
-  const got = ghJson<PrRefs>(['pr', 'view', pr, '--json', 'headRefOid,headRefName,baseRefName'], { cache: false })
+  const viewed = github().pulls.viewJson(pr, 'headRefOid,headRefName,baseRefName', { cache: false })
+  const got = viewed.ok ? { ok: true as const, data: viewed.value as PrRefs } : { ok: false as const }
   const remote = got.ok && typeof got.data.headRefOid === 'string' ? got.data.headRefOid.trim().toLowerCase() : ''
   const base = got.ok ? baseOf(got.data) : null
   if (!got.ok || !SHA.test(remote)) {
@@ -125,8 +127,8 @@ function resolveReadyHead(pr: string): ReadyHead | { error: string } {
 
 // --head 를 직접 줬을 때 계획 폴더 검사에 쓸 PR 의 기준 브랜치. 못 읽으면 null
 function readyBase(pr: string): string | null {
-  const got = ghJson<PrRefs>(['pr', 'view', pr, '--json', 'baseRefName'], { cache: false })
-  return got.ok ? baseOf(got.data) : null
+  const got = github().pulls.viewJson(pr, 'baseRefName', { cache: false })
+  return got.ok ? baseOf(got.value as PrRefs) : null
 }
 
 const PLAN_FOLDERS = join(import.meta.dirname, '..', '..', '..', 'plan', 'scripts', 'plan_folders.ts')
@@ -267,7 +269,8 @@ function fillIds(given: { from?: string; task?: string; dispatch?: string }): { 
   return { ids: { from, task, dispatch: given.dispatch || pick.dispatch }, filled }
 }
 
-function main(argv: string[]): number {
+// 테스트는 같은 프로세스 실행기(tests/fixtures/github-memory-main.ts)로 부른다
+export function main(argv: string[]): number {
   let values
   try {
     const spec = {
@@ -387,4 +390,6 @@ function main(argv: string[]): number {
   return 0
 }
 
-process.exitCode = main(process.argv.slice(2))
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  process.exitCode = main(process.argv.slice(2))
+}

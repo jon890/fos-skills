@@ -1,7 +1,8 @@
 // `orch queue gate`(queue/gate.ts)를 GitHub 포트의 메모리 모델로 돌린다. gh 실행 파일을 띄우지 않는다.
 // FAKE_STATE 의 가짜 상태 JSON 을 memoryFromFakeState 로 옮기고 withGitHub(memory, () => main(argv, runner)) 를 부른다.
 // runner 는 git 만 가짜(statefulRun)로 넘긴다. gh argv 를 받으면 FAKE_GH_CALLS 에 적고 종료 코드 97 로 끝낸다.
-// 테스트는 FAKE_GH_CALLS 가 비었는지(가짜 gh 호출 0번) 단언한다. 메모리 모델의 호출은 한 줄에 하나씩 `메서드 이름<탭>인자 JSON` 으로 FAKE_PORT_CALLS 에 적는다.
+// 테스트는 FAKE_GH_CALLS 가 비었는지(가짜 gh 호출 0번) 단언한다. 메모리 모델의 호출은 한 줄에 하나씩 `메서드 이름<탭>인자 JSON` 으로 FAKE_PORT_CALLS 에 적고,
+// 머지 큐 실행기와 같은 `<메서드> <인자>` 줄(merge-queue-run.ts 의 logPortCalls)로 FAKE_LOG 에도 적는다.
 // --threads-cmd 'echo N' 의 N 을 PR 의 미해결 스레드 수로 쓴다. 다른 명령은 시작할 때 한 번 bash 로 돌려 그 출력이나 실패를 스레드 조회의 답으로 쓴다.
 // GATE_REAL_GIT=1 이면 git 은 함수 가짜 대신 실제 git 이다(임시 저장소를 쓰는 테스트).
 // FAKE_NOW 가 있으면 Date.now 를 그 시각으로 고정한다. 끝나면 바뀐 가짜 상태를 FAKE_STATE 에 되돌려 쓴다.
@@ -13,7 +14,7 @@ import { runProcess } from '../../scripts/lib/proc.ts'
 import type { RunOptions, RunResult } from '../../scripts/lib/proc.ts'
 import { main } from '../../scripts/queue/gate.ts'
 import { fakeStateFromMemory, memoryFromFakeState } from './github-memory.ts'
-import { statefulRun } from './merge-queue-run.ts'
+import { logPortCalls, statefulRun } from './merge-queue-run.ts'
 
 export async function runGate(argv: string[]): Promise<number> {
   if (process.env.FAKE_NOW) {
@@ -31,6 +32,7 @@ export async function runGate(argv: string[]): Promise<number> {
     else threadsFailed = done
   }
   const memory = memoryFromFakeState(JSON.parse(fs.readFileSync(stateFile, 'utf8')), threads)
+  logPortCalls(memory)
   if (threadsFailed) {
     const { code, stdout, stderr } = threadsFailed
     memory.onEveryCall((method) => { if (method === 'pulls.unresolvedThreads') memory.failNext(method, { kind: 'exit', code, stdout, stderr }) })

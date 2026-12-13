@@ -1,0 +1,43 @@
+{
+  "name": "behind-by",
+  "source": "synthetic",
+  "method": "repos.behindBy",
+  "params": [
+    {
+      "host": "github.com",
+      "slug": "octo-owner/fos-skills"
+    },
+    "main",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.com",
+        "repos/octo-owner/fos-skills/compare/main...aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "--jq",
+        ".behind_by"
+      ],
+      "opts": {
+        "cache": false
+      },
+      "result": {
+        "code": 0,
+        "stdout": "2\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "behind": {
+      "main...aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": "2"
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": "2\n"
+  }
+}
