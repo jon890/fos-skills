@@ -3,10 +3,24 @@
 // SessionStart 훅(hooks/approval-env.ts)이 AI_SDT_APPROVAL_CMD 를 이 파일로 정한다. 하는 일은 approval-cmd.ts 머리 주석이 소유한다.
 // 확장자가 없어 node 는 타입 문법을 지우지 않는다. 그래서 타입 문법 없이 import() 로 approval-cmd.ts 를 부른다.
 const { realpathSync } = process.getBuiltinModule('node:fs')
-const { dirname, join } = process.getBuiltinModule('node:path')
+const { homedir } = process.getBuiltinModule('node:os')
+const { dirname, join, resolve } = process.getBuiltinModule('node:path')
 const { pathToFileURL } = process.getBuiltinModule('node:url')
 
-import(pathToFileURL(join(dirname(realpathSync(process.argv[1])), 'approval-cmd.ts')).href).then(
+async function loadWrapper() {
+  const directory = dirname(realpathSync(process.argv[1]))
+  const own = resolve(directory, '../../../../..')
+  if (/[\\/]plugins[\\/]cache[\\/]/.test(own)) {
+    const { selectBundle, scriptsDirOf } = await import(pathToFileURL(join(directory, '../install-record.ts')).href)
+    const selected = selectBundle(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), own)
+    if (!('error' in selected)) {
+      return import(pathToFileURL(join(scriptsDirOf(selected.bundle), 'lib/approval-cmd/approval-cmd.ts')).href)
+    }
+  }
+  return import(pathToFileURL(join(directory, 'approval-cmd.ts')).href)
+}
+
+loadWrapper().then(
   async (wrapper) => {
     process.exitCode = await wrapper.main(process.argv.slice(2))
   },
