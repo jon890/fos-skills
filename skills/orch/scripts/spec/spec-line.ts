@@ -50,22 +50,28 @@ export function main(argv: string[]): number {
     process.stderr.write(`${USAGE}\nspec-line: 지시서 하나를 준다\n`)
     return 2
   }
-  const path = parsed.positionals[0]
+  const made = specLine(parsed.positionals[0], parsed.values['require-permission'] ?? false)
+  if (!made.ok) {
+    process.stderr.write(`${made.message}\n`)
+    return made.code
+  }
+  process.stdout.write(`${made.line}\n`)
+  return 0
+}
+
+// 첫 지시 줄을 만든다. CLI 와 launch-worker 가 함께 부른다. 실패의 code 와 message 는 CLI 의 종료 코드, stderr 한 줄과 같다
+export function specLine(path: string, requirePermission: boolean): { ok: true; line: string } | { ok: false; code: 1 | 2; message: string } {
   let text: string
   try {
     text = readFileSync(path, 'utf8')
   } catch (e) {
-    process.stderr.write(`spec-line: 지시서를 읽지 못했다: ${(e as Error).message}\n`)
-    return 2
+    return { ok: false, code: 2, message: `spec-line: 지시서를 읽지 못했다: ${(e as Error).message}` }
   }
   try {
-    const line = specInstruction(real(path), text, parsed.values['require-permission'])
-    process.stdout.write(`${line}\n`)
+    return { ok: true, line: specInstruction(real(path), text, requirePermission) }
   } catch (error) {
-    process.stderr.write(`spec-line: ${(error as Error).message}\n`)
-    return 1
+    return { ok: false, code: 1, message: `spec-line: ${(error as Error).message}` }
   }
-  return 0
 }
 
 if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
