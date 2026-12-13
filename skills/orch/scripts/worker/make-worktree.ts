@@ -145,7 +145,10 @@ function create(opts: { repo: string; name: string; base: string; resumeRemote: 
     mkdirSync(join(wt, '.claude'), { recursive: true })
     copyFileSync(settings, join(wt, '.claude/settings.local.json'))
   }
-  if (addDenyRules(wt, () => {}) !== 0) err(`경고: deny 규칙을 더하지 못했다: ${wt}/.claude/settings.local.json`)
+  // 자식 프로세스로 부를 때는 파일 쓰기 오류(EACCES 같은 것)도 종료 코드였다. 예외도 같은 경고로 바꾼다
+  let denied: number
+  try { denied = addDenyRules(wt, () => {}) } catch { denied = 1 }
+  if (denied !== 0) err(`경고: deny 규칙을 더하지 못했다: ${wt}/.claude/settings.local.json`)
   out(wt)
   return 0
 }

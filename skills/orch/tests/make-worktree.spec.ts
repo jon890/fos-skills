@@ -334,6 +334,21 @@ describe('deny 규칙을 함수로 부를 때', () => {
     })
   }
 
+  test('make-worktree 는 deny 규칙을 쓰다 파일 오류가 나도 경고 한 줄만 내고 워크트리를 낸다', () => {
+    // /worktrees/ 는 이미 무시하고 info/exclude 는 읽기 전용이라, deny 단계에서 처음으로 쓰기 오류가 난다
+    const exclude = join(repo, '.git/info/exclude')
+    writeFileSync(exclude, '/worktrees/\n')
+    chmodSync(exclude, 0o444)
+    try {
+      const done = node(SCRIPT, ['--repo', repo, '--spec', spec, '--name', 'x'])
+      assert.equal(done.status, 0, done.stderr)
+      assert.equal(done.stdout.trim(), wt())
+      assert.match(done.stderr, /경고: deny 규칙을 더하지 못했다: /)
+    } finally {
+      chmodSync(exclude, 0o644)
+    }
+  })
+
   test('make-worktree 는 deny 규칙을 더하지 못하면 경고 한 줄만 내고 워크트리를 낸다', () => {
     mkdirSync(join(repo, '.claude'))
     writeFileSync(join(repo, '.claude/settings.local.json'), '{}\n')
