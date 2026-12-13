@@ -395,9 +395,9 @@ test('연결 계획 함수는 판정 뒤 줄이 바뀐 보드면 다음 틱으�
   const rev = linesRev(item)
   const op = boardOp(['feature-advance', 'feat', '--pr', '11', '--done', '1', '--status', 'doing', '--auto', 'link:11'])
   const s = setup(t, [structuredClone(item)])
-  const write = (row: Record<string, unknown>) => { s.setBoard([row]); return transact(s.board, linkPlan(op, rev)) }
+  const write = (row: Record<string, unknown>) => { s.setBoard([row]); return transact(s.board, linkPlan('feat', op, rev)) }
   const changed = write({ ...structuredClone(item), details: [{ text: '1. [ask] 기능 spec 사람이 고침', done: false }, item.details[1]] })
-  assert.deepEqual(changed.ok ? null : changed.refusal.kind, 'stale')
+  assert.deepEqual(changed.ok ? null : changed.refusal.kind, 'retry-later')
   assert.equal(s.item('feat').details && (s.item('feat').details as { text: string }[])[0].text, '1. [ask] 기능 spec 사람이 고침')
   const linked = write(structuredClone(item))
   assert.equal(linked.ok, true, linked.ok ? '' : linked.refusal.message)
@@ -409,17 +409,17 @@ test('연결 계획 함수는 판정 뒤 줄이 바뀐 보드면 다음 틱으�
 test('재설계 계획 함수는 판정 뒤 적용 설계 커밋이 바뀌면 다음 틱으로 미루고, 같은 설계 커밋이면 그대로 끝난다', (t) => {
   const op = boardOp(['pr-rows-apply', 'feat', '--pr-rows', '[]', '--design', 'c2', '--pr', '11', '--auto', 'link:11'])
   const s = setup(t, [{ id: 'feat', status: 'doing', 'pr-rows-design': 'c9' }])
-  const moved = transact(s.board, redesignPlan(op, 'c1'))
-  assert.deepEqual(moved.ok ? null : moved.refusal.kind, 'stale')
+  const moved = transact(s.board, redesignPlan('feat', op, 'c1'))
+  assert.deepEqual(moved.ok ? null : moved.refusal.kind, 'retry-later')
   s.setBoard([{ id: 'feat', status: 'doing', 'pr-rows-design': 'c2' }])
-  const same = transact(s.board, redesignPlan(op, 'c1'))
+  const same = transact(s.board, redesignPlan('feat', op, 'c1'))
   assert.deepEqual(same.ok ? same.saved : same.refusal.kind, false)
 })
 
 test('연결할 항목이 저장 직전에 없어졌으면 저장소가 「항목이 없다」 로 거절해 보류 사유로 남길 글이 된다', (t) => {
   const s = setup(t, [{ id: 'other', status: 'doing' }])
   const op = boardOp(['feature-advance', 'feat', '--pr', '11', '--done', '1', '--status', 'doing', '--auto', 'link:11'])
-  const result = transact(s.board, linkPlan(op, 'x'))
+  const result = transact(s.board, linkPlan('feat', op, 'x'))
   assert.equal(result.ok, false)
   if (!result.ok) assert.deepEqual([result.refusal.kind, result.refusal.message], ['no-item', '항목이 없다: feat'])
 })
