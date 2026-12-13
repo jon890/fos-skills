@@ -104,6 +104,54 @@ export const listOfNonEmptyStrings: Form<string[]> = (raw) =>
 export const listOfTrimmedStrings: Form<string[]> = (raw) =>
   Array.isArray(raw) && raw.every((item) => typeof item === 'string' && item.trim() !== '') ? ok([...raw]) : fail('빈 값이 없는 문자열 목록이어야 한다')
 
+export const positiveInt: Form<number> = (raw) => (typeof raw === 'number' && Number.isInteger(raw) && raw > 0 ? ok(raw) : fail('양의 정수여야 한다'))
+
+// 문자열. 이유 글은 읽는 쪽의 뜻을 담는다(bash 명령 같은 것)
+export function text(reason: string): Form<string> {
+  return (raw) => (typeof raw === 'string' ? ok(raw) : fail(reason))
+}
+
+// 객체(배열과 null 제외). 하위 키는 읽는 쪽이 판정한다
+export function objectOf(reason: string): Form<Record<string, unknown>> {
+  return (raw) => (isObject(raw) ? ok({ ...raw }) : fail(reason))
+}
+
+// 앞뒤 공백을 지운 비지 않은 문자열
+export const trimmedText: Form<string> = (raw) => (typeof raw === 'string' && raw.trim() !== '' ? ok(raw.trim()) : fail('비지 않은 문자열이어야 한다'))
+
+// 빈 글자가 없는 비지 않은 문자열 목록
+export const nonEmptyStringList: Form<string[]> = (raw) =>
+  Array.isArray(raw) && raw.length > 0 && raw.every(isNonEmpty) ? ok([...raw]) : fail('빈 값이 없는 비지 않은 문자열 목록이어야 한다')
+
+// 늘 통과한다. 목록이 아니면 빈 목록이고 문자열이 아닌 항목은 뺀다
+export const stringItems: Form<string[]> = (raw) => ok(Array.isArray(raw) ? raw.filter((item): item is string => typeof item === 'string') : [])
+
+// 늘 통과한다. true 일 때만 켠다
+export const trueOnly: Form<boolean> = (raw) => ok(raw === true)
+
+// 틀린 값을 설정 오류로 막지 않고 생략과 같게 보는 너그러운 읽기. 꼴이 실패하면 undefined 를 돌려 fill 이 기본값을 채운다.
+// 검사표에서는 늘 통과하므로 엄격한 판정은 zod 가 맡는다
+export function orAbsent<T>(form: Form<T>): Form<T> {
+  return (raw) => {
+    const result = form(raw)
+    return result.ok ? result : ({ ok: true, value: undefined } as unknown as FormResult<T>)
+  }
+}
+
+// routing.review_sources 의 항목. 읽는 쪽은 lib/routing-log.ts 의 reviewSources 다
+export type ReviewSourceConfig = { author: string; kind?: 'table' | 'badges'; pattern?: string; size_pattern?: string; clean_pattern?: string }
+
+export const reviewSourceList: Form<ReviewSourceConfig[]> = (raw) => {
+  if (!Array.isArray(raw)) return fail('목록이어야 한다')
+  for (const item of raw) {
+    if (!isObject(item) || typeof item.author !== 'string' || !item.author || !['table', 'badges', undefined].includes(item.kind as string | undefined) ||
+      ['pattern', 'size_pattern', 'clean_pattern'].some((key) => item[key] !== undefined && typeof item[key] !== 'string')) {
+      return fail('{author, kind, pattern, size_pattern, clean_pattern} 항목의 목록이어야 한다')
+    }
+  }
+  return ok(raw.map((item) => ({ ...item }) as ReviewSourceConfig))
+}
+
 // 비지 않은 문자열이나 그 목록을 glue 로 이어 파이썬 정규식으로 컴파일한다. 값은 컴파일한 정규식이다
 export function regexpSourceList(glue: string): Form<RegExp> {
   return (raw) => {
@@ -186,8 +234,91 @@ export const PIPELINE = {
   refresh_worker_paths: optional(regexpSourceList('|'), '모두 update-branch 로 합친다', '최신화 때 이 정규식에 맞는 파일은 update-branch 대신 worker 에게 합치기를 보낸다'),
 } as const satisfies SectionKeys
 
+// ---- 읽는 곳이 하나인 작은 절 --------------------------------------------------------------------------------
+// 키마다 읽는 곳과 지금 거절하는 값을 꼴에 옮겼다. 「표 밖 읽기」 는 설정 오류를 내지 않는 읽기라 readKeys 로 읽지 않는다.
+// 그 키의 꼴은 무엇이든 받고, 엄격한 판정은 검사표의 zod 만 한다(design.md 「명령마다 다른 너그러운 읽기」)
+
+export const DEFAULT_KNOWLEDGE_SEARCH_TIMEOUT_SEC = 20
+export const DEFAULT_KNOWLEDGE_STALE_DAYS = 365
+
+// 읽는 곳: loop/lifecycle.ts 의 checkPluginUpdates
+export const PLUGIN = {
+  auto_update: valued(bool, true, '상주 루프가 fos-skills 새 버전을 확인하고 이 머신의 설치본을 갱신할지'),
+} as const satisfies SectionKeys
+
+// 읽는 곳: worker/launch-worker.ts 의 prepareReview
+export const REVIEW = {
+  prepare: optional(text('bash 명령 문자열이어야 한다'), '준비하지 않는다', '리뷰 worker 의 워크트리에서 한 번 돌릴 생성물 준비 명령'),
+} as const satisfies SectionKeys
+
+// 표 밖 읽기: doctor/orch-doctor.ts 가 원본 값을 isFeedbackReviewer 로만 보고, 틀리면 맡기지 않은 것으로 센다
+export const FEEDBACK = {
+  reviewer: optional(anything, '판정자를 정하지 않는다', '스킬 개선 후보의 판정을 맡는 이름'),
+} as const satisfies SectionKeys
+
+// 읽는 곳: commit_check 는 worker/launch-worker.ts, readonly_tools 는 lib/step-checks.ts, require_frontmatter 는 spec/spec-lint.ts.
+// readonly_tools 와 require_frontmatter 는 틀린 값을 설정 오류로 막지 않는다
+export const WORKER = {
+  commit_check: valued(bool, true, 'worker 워크트리에 커밋 검사 훅(한국어, 비공개 낱말)을 걸지'),
+  readonly_tools: valued(stringItems, [] as string[], 'worker 가 읽기 전용 호출만 직접 할 수 있는 도구 이름 목록'),
+  // 교대를 없애며 읽지 않는 옛 키다. 값이 남아 있으면 launch-worker 의 decideSettings 가 지우라고 한 줄 알린다(worker-model-choice 스펙 REQ6)
+  prefer_provider: legacy('교대가 없어져 읽지 않는 옛 키다. 지운다'),
+  require_frontmatter: valued(trueOnly, false, 'true 면 처음 띄우는 지시서에 YAML 프론트매터를 요구한다. 이미 띄운 기록이 있는 줄 형식 지시서는 경고만 낸다'),
+} as const satisfies SectionKeys
+
+// 읽는 곳: lib/events.ts 의 timeoutSec. 표는 객체인지만 보고, 모르는 이벤트와 그 이벤트의 값은 읽는 쪽이 configError 로 판정한다.
+// 표에서 모르는 이벤트를 막으면 검사표가 zod 의 unknown 문제 대신 value 문제를 내기 때문이다
+export const HOOKS = {
+  timeouts: computedBy(objectOf('이벤트 이름에서 초로 가는 객체여야 한다'), '이벤트마다 120초. before-merge, verify-merged, after-queue, after-deploy 는 1800초', '이벤트 이름에서 핸들러 시간 제한(초)으로 가는 객체'),
+} as const satisfies SectionKeys
+
+// 읽는 곳: lib/knowledge.ts 의 configuredLayers, knowledgeSettings. 모두 틀린 값을 설정 오류로 막지 않는다.
+// layers 는 틀리면 읽는 쪽이 경고 한 줄을 내므로 원본 값을 넘긴다
+export const KNOWLEDGE = {
+  repo: optional(orAbsent(trimmedText), '지식 후보는 모으기만 하고 넘기지 않는다', '맥락 문서 저장소의 경로나 이름. orch request send --to 와 같은 값이다'),
+  layers: optional(anything, '층 값을 검사하지 않는다', '지식 후보에 적을 수 있는 층 이름 목록'),
+  search: optional(orAbsent(nonEmptyStringList), '모든 후보가 겹침 확인 못 함이다', '겹침 검색 argv. 맨 뒤에 주제를 붙여 맥락 문서 저장소 주 checkout 에서 부른다. 출력 한 줄은 `<층>/<파일>\\t<마지막 확인 날짜 또는 ->` 다'),
+  search_timeout_sec: valued(orAbsent(positiveInt), DEFAULT_KNOWLEDGE_SEARCH_TIMEOUT_SEC, '겹침 검색 한 번의 시간 한도(초)'),
+  stale_days: valued(orAbsent(positiveInt), DEFAULT_KNOWLEDGE_STALE_DAYS, '겹침 검색에 걸린 쪽의 마지막 확인이 이 날수보다 오래면 묶음 단계가 고침 후보를 만든다'),
+} as const satisfies SectionKeys
+
+// 읽는 곳: lib/routing-log.ts 의 reviewSources. 옛 키 셋은 참인 값만 String() 으로 읽고, review_sources 는 null 이면 빈 목록이다
+export const ROUTING = {
+  review_author: optional(anything, '첫 리뷰와 크기 등급을 기록하지 않는다', '첫 자동 리뷰를 남기는 GitHub 계정'),
+  review_pattern: computedBy(anything, 'P1~P5 머리의 Markdown 표를 읽는 내장 정규식', '첫 자동 리뷰 본문에서 P1~P5 지적 수를 읽는 JS 정규식'),
+  size_pattern: optional(anything, '등급을 읽지 않는다', '리뷰 본문에서 크기 등급을 읽는 JS 정규식'),
+  review_sources: optional(reviewSourceList, 'review_author 만 읽는다', '첫 리뷰를 읽을 출처 목록({author, kind, pattern, size_pattern, clean_pattern})', ABSENT),
+  usage_boost: legacy('읽지 않는 옛 키다. 지운다'),
+} as const satisfies SectionKeys
+
+// 표 밖 읽기: lib/issues.ts 의 issuesConfig 는 설정 오류면 꺼짐으로 보고 절의 모르는 키를 보지 않는다(docs/features/issue-tracking/design.md 의 "저장소 설정")
+export const ISSUES = {
+  enabled: valued(anything, false as unknown, 'true 면 이 저장소의 새 보드 항목 중 scope 가 정한 항목에 GitHub 이슈를 만든다'),
+  scope: valued(anything, 'feature' as unknown, '이슈를 자동으로 만드는 범위. feature 는 기능 항목, all 은 모든 새 작업 항목'),
+  link_from_task: valued(anything, false as unknown, 'true 면 업무에 적힌 같은 저장소의 이슈를 연결하고 완료 시 닫는다'),
+  project: optional(anything, 'Project 에 넣지 않는다', '새 이슈를 넣을 GitHub Project. <owner>/<번호>'),
+} as const satisfies SectionKeys
+
+// 표 밖 읽기: core/distribute.ts 의 repoDistribute 는 던지지 않고 문제 목록을 돌려준다(docs/features/instance-distribution/design.md 의 「분배 설정」).
+// 인스턴스의 상한과 대기 시간은 머신 설정이 둔다
+export const DISTRIBUTE = {
+  enabled: valued(anything, false as unknown, 'true 면 이 맥에서 오래 기다린 기능을 다른 인스턴스로 넘긴다'),
+  instances: optional(anything, '머신 설정의 인스턴스를 그 순서대로 쓴다', '넘길 인스턴스 id 와 순서. 머신 설정 distribute.instances 의 id 다'),
+} as const satisfies SectionKeys
+
 // 옮긴 절만 더한다. 옮기지 않은 절은 core/config.ts 의 section 과 <절>_KEYS 로 읽는다
-export const CONFIG_KEYS = { pipeline: PIPELINE } as const satisfies Readonly<Record<string, SectionKeys>>
+export const CONFIG_KEYS = {
+  hooks: HOOKS,
+  pipeline: PIPELINE,
+  plugin: PLUGIN,
+  review: REVIEW,
+  feedback: FEEDBACK,
+  routing: ROUTING,
+  worker: WORKER,
+  issues: ISSUES,
+  distribute: DISTRIBUTE,
+  knowledge: KNOWLEDGE,
+} as const satisfies Readonly<Record<string, SectionKeys>>
 
 // 키의 설명과 기본값. 검사표의 docOf 와 show --all 이 쓰는 꼴이다
 export function keyDocOf(def: KeyDef<any, any>): KeyDoc {

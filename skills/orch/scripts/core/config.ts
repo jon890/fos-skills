@@ -1,4 +1,4 @@
-import { PIPELINE } from './config-keys.ts'
+import { DISTRIBUTE, FEEDBACK, HOOKS, ISSUES, KNOWLEDGE, PIPELINE, PLUGIN, REVIEW, ROUTING, WORKER } from './config-keys.ts'
 import { isObject } from './json.ts'
 
 export type Section = 'finish' | 'cleanup' | 'queue' | 'hooks' | 'pipeline' | 'plugin' | 'heavy' | 'migrations' | 'adr' | 'contracts' | 'board' | 'review' | 'docker' | 'routing' | 'worker' | 'feedback' | 'test_times' | 'remote' | 'issues' | 'distribute' | 'knowledge'
@@ -12,7 +12,8 @@ export class ConfigError extends Error {}
 export class RemovedConfigError extends ConfigError {}
 
 // hooks 절의 아는 키. timeouts 는 이벤트 이름에서 초로 가는 객체이고 이벤트 실행기가 읽는다.
-export const HOOKS_KEYS: readonly string[] = ['timeouts']
+// 키 정의 표(core/config-keys.ts)에서 만든다. 키를 더할 때는 그 표를 고친다
+export const HOOKS_KEYS: readonly string[] = Object.keys(HOOKS)
 
 // queue 절에서 상주 루프만 읽는 키. merge-with-finish 의 옵션 표(lib/queue-options.ts)에는 없다
 export const QUEUE_LOOP_KEYS: readonly string[] = ['auto_merge', 'auto_review', 'hold_check', 'bot_prs']
@@ -53,7 +54,8 @@ export const QUEUE_KEYS: readonly string[] = [
 // docs-refresh 의 check-drift.ts 가 이 이름을 읽으므로 모든 절을 옮길 때까지 남긴다(docs/features/config-zone/design.md 「실패와 일관성」).
 export const PIPELINE_KEYS: readonly string[] = Object.keys(PIPELINE)
 
-export const PLUGIN_KEYS: readonly string[] = ['auto_update']
+// plugin 절의 아는 키. 키 정의 표(core/config-keys.ts)에서 만든다
+export const PLUGIN_KEYS: readonly string[] = Object.keys(PLUGIN)
 
 // heavy 절의 아는 키. docs/data-schema.md 「config.json 에 더하는 절」 표의 heavy 행이다.
 export const HEAVY_KEYS: readonly string[] = ['exclusive', 'normal', 'light', 'wait_idle', 'slots', 'weights', 'local_only']
@@ -77,12 +79,15 @@ export const CONTRACTS_KEYS: readonly string[] = ['merge_command', 'paths']
 export const BOARD_KEYS: readonly string[] = ['steps', 'done_after', 'task_line', 'auto_advance', 'task', 'wait_events']
 
 // review 절의 아는 키. docs/data-schema.md 「config.json 에 더하는 절」 표의 review 행이다. launch-worker 가 리뷰 worker 를 띄울 때 읽는다.
-export const REVIEW_KEYS: readonly string[] = ['prepare']
+// 키 정의 표(core/config-keys.ts)에서 만든다. 키를 더할 때는 그 표를 고친다
+export const REVIEW_KEYS: readonly string[] = Object.keys(REVIEW)
 
 // PR 종료 관측값의 저장소별 읽기 규칙.
-export const ROUTING_KEYS: readonly string[] = ['review_author', 'review_pattern', 'size_pattern', 'review_sources', 'usage_boost']
+// 키 정의 표(core/config-keys.ts)에서 만든다. 키를 더할 때는 그 표를 고친다
+export const ROUTING_KEYS: readonly string[] = Object.keys(ROUTING)
 
-export const FEEDBACK_KEYS: readonly string[] = ['reviewer']
+// 키 정의 표(core/config-keys.ts)에서 만든다. 키를 더할 때는 그 표를 고친다
+export const FEEDBACK_KEYS: readonly string[] = Object.keys(FEEDBACK)
 
 // test_times 절의 아는 키. docs/data-schema.md 「config.json 에 더하는 절」 표의 test_times 행이다. 값의 판정은 core/test-times.ts 의 testTimesSettings 가 소유한다
 export const TEST_TIMES_KEYS: readonly string[] = ['workflow', 'branch', 'artifact', 'format', 'file_sec', 'total_sec', 'slowdown_pct', 'samples', 'min_samples']
@@ -92,21 +97,25 @@ export function isFeedbackReviewer(value: unknown): value is string {
 }
 
 // issues 절의 아는 키. 기능 이슈 추적(lib/issues.ts)이 읽는다. docs/data-schema.md 「config.json 에 더하는 절」 표의 issues 행이다
-export const ISSUES_KEYS: readonly string[] = ['enabled', 'scope', 'link_from_task', 'project']
+// 키 정의 표(core/config-keys.ts)에서 만든다. 키를 더할 때는 그 표를 고친다
+export const ISSUES_KEYS: readonly string[] = Object.keys(ISSUES)
 
 // distribute 절의 아는 키. 기다리는 기능을 다른 인스턴스로 넘긴다(lib/distribute.ts). docs/data-schema.md 「config.json 에 더하는 절」 표의 distribute 행이다.
 // 값의 판정은 core/distribute.ts 의 repoDistribute 가 소유한다
-export const DISTRIBUTE_KEYS: readonly string[] = ['enabled', 'instances']
+// 키 정의 표(core/config-keys.ts)에서 만든다. 키를 더할 때는 그 표를 고친다
+export const DISTRIBUTE_KEYS: readonly string[] = Object.keys(DISTRIBUTE)
 
 // knowledge 절의 아는 키. 지식 후보(lib/knowledge.ts)가 읽는다. docs/data-schema.md 「config.json 에 더하는 절」 표의 knowledge 행이다.
 // repo 는 맥락 문서 저장소, layers 는 적을 수 있는 층 이름, search 는 겹침 검색 argv, search_timeout_sec 는 검색 한 번의 시간 한도, stale_days 는 오래된 쪽으로 보는 날수다
 // (docs/features/knowledge-candidates/design.md 「설정」)
-export const KNOWLEDGE_KEYS: readonly string[] = ['repo', 'layers', 'search', 'search_timeout_sec', 'stale_days']
+// 키 정의 표(core/config-keys.ts)에서 만든다. 키를 더할 때는 그 표를 고친다
+export const KNOWLEDGE_KEYS: readonly string[] = Object.keys(KNOWLEDGE)
 
 // worker 절의 아는 키. docs/data-schema.md 「config.json 에 더하는 절」 표의 worker 행이다. launch-worker 가 worker 를 띄울 때 읽는다.
 // commit_check 가 false 면 그 저장소의 worker 워크트리에 한국어 커밋 검사를 걸지 않는다(lib/commit-check.ts)
 // require_frontmatter 가 true 면 spec-lint 가 처음 띄우는 줄 형식 지시서를 막는다
-export const WORKER_KEYS: readonly string[] = ['commit_check', 'readonly_tools', 'prefer_provider', 'require_frontmatter']
+// 키 정의 표(core/config-keys.ts)에서 만든다. 키를 더할 때는 그 표를 고친다
+export const WORKER_KEYS: readonly string[] = Object.keys(WORKER)
 
 // docker 절의 아는 키. 값의 판정은 core/docker.ts 의 dockerRules 가 소유한다.
 export const DOCKER_KEYS: readonly string[] = ['containers', 'images']
