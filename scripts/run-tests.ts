@@ -18,6 +18,7 @@
 //   `claude plugin test .` 도 같은 결과 폴더에서 `plugin test` 줄로 돈다. 고른 것이 없으면 「CI 에 맡긴다」 를 쓰고 0 이다.
 //   전체, 플러그인 테스트, 고른 파일이 많을 때는 HEAVY_SLOT_HELD 가 없으면 `orch slot heavy -- node run-tests.ts --with-tsc ... <고른 파일>` 로
 //   스스로 다시 띄운다. 다시 띄운 실행은 고른 목록을 인자로 받아 기준 브랜치 없이 돈다. 대기열이 원격 임시 폴더(커밋 없는 새 git 저장소)로 보내도 같은 것을 돈다.
+//   먼저 돌리는 테스트는 한 파일씩 실행한다.
 //   --with-tsc, --with-plugin 은 파일 인자 실행에 tsc 와 플러그인 테스트를 더한다. 이 다시 띄우기가 쓴다.
 //   --list 는 돌지 않고 고른 목록만 낸다(대기열도 거치지 않는다).
 //
@@ -708,7 +709,7 @@ export async function startChecks(cwd: string, env: Record<string, string | unde
   return { problems, warning };
 }
 
-export type ChangedAction = { kind: "list" | "none" | "wrap" | "run"; lines: string[]; targets: Targets };
+export type ChangedAction = { kind: "list" | "none" | "wrap" | "run" | "staged"; lines: string[]; targets: Targets };
 
 export const CHANGED_TEST_LIMIT = 60;
 export const CHANGED_LOAD_PER_CPU = 1;
@@ -736,8 +737,9 @@ export function changedAction(selection: Selection, opts: { list: boolean; chang
     if (deferred || selection.plugin) {
       lines[0] += `. 나머지 테스트 ${deferred}개${selection.plugin ? "와 플러그인 검사" : ""}는 CI 에 맡긴다`;
     }
+    return { kind: "staged", lines, targets };
   }
-  if (needsHeavy({ ...selection, full: selection.full && !staged, tests: targets.node, plugin: !!targets.plugin }) && !env.HEAVY_SLOT_HELD) {
+  if (needsHeavy(selection) && !env.HEAVY_SLOT_HELD) {
     lines.push("골라 돌리기: 무거운 검사 대기열(orch slot heavy)을 거친다");
     return { kind: "wrap", lines, targets };
   }
@@ -808,7 +810,7 @@ async function runChanged(argv: string[], opts: Options, cwd: string): Promise<n
     return 0;
   }
   if (action.kind === "wrap") return wrapHeavy(argv, action.targets);
-  return run(opts, cwd, action.targets);
+  return run(action.kind === "staged" ? { ...opts, concurrency: 1 } : opts, cwd, action.targets);
 }
 
 async function main(argv: string[]): Promise<number> {

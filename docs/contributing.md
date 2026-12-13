@@ -39,7 +39,7 @@ node scripts/run-tests.ts --changed --changed-all  # 고른 검사를 모두 돌
   스킬의 TypeScript 스크립트, orch 코어와 루프, 스킬 Markdown 에 걸리는 검사는 `scripts/test-select.ts` 의 `STRUCTURAL_CHECKS` 표에서 확인해요.
 - 실행 설정(`package.json`, `package-lock.json`, `tsconfig*.json`, 실행기와 고르기 모듈)을 바꿨으면 전체를 돌아요. 목록은 `scripts/test-select.ts` 의 `RUNTIME_FILES` 가 가져요.
 - `.claude-plugin/` 아래나 `SKILL.md` 를 바꿨으면 `claude plugin test .` 도 같은 결과 폴더에서 돌아요.
-- 고른 테스트가 60개를 넘거나 1분 평균 부하가 사용 가능한 CPU 수 이상이면 직접 관련 테스트와 타입 검사를 먼저 돌려요. 나머지 검사는 CI 에 맡겨요.
+- 고른 테스트가 60개를 넘거나 1분 평균 부하가 사용 가능한 CPU 수 이상이면 대기열을 건너뛰고 직접 관련 테스트를 한 파일씩 돌리면서 타입 검사도 해요. 나머지 검사는 CI 에 맡겨요.
 - 전체를 돌거나, 플러그인 테스트를 돌거나, 실행할 파일이 20개 이상이면 스스로 `orch slot heavy` 대기열을 거쳐요. 밖에서 감싸지 않아도 돼요.
 - 고른 테스트가 0개면 `CI 에 맡긴다` 를 쓰고 종료 코드 0 으로 끝나요. 테스트가 통과했다는 뜻이 아니라 돌린 테스트가 없다는 뜻이에요.
 - 표에 없고 파일 이름으로 연결할 수 없는 검사는 CI 의 전체 테스트에서 확인해요.

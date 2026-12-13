@@ -393,7 +393,7 @@ describe("changedAction", () => {
     const tests = Array.from({ length: CHANGED_TEST_LIMIT + 1 }, (_, i) => `t/${i}.spec.ts`);
     const selection = sel({ tests, directTests: tests.slice(0, 1), full: true, plugin: true });
     const staged = changedAction(selection, { list: false }, {});
-    assert.equal(staged.kind, "run");
+    assert.equal(staged.kind, "staged");
     assert.deepEqual(staged.targets, { node: tests.slice(0, 1), tsc: true, plugin: false });
     assert.match(staged.lines[0], /CI 에 맡긴다/);
     const atLimit = changedAction(sel({ ...selection, tests: tests.slice(1), full: false, plugin: false }), { list: false }, {});
