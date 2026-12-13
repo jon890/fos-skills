@@ -13,7 +13,9 @@ import { ConfigError, QUEUE_KEYS } from '../scripts/core/config.ts'
 import type { Config } from '../scripts/core/config.ts'
 import { integrationRules } from '../scripts/core/integration-evidence.ts'
 import { allowNoChecksOf, holdCheckOf } from '../scripts/core/queue-settings.ts'
+import { refreshSettings } from '../scripts/core/refresh.ts'
 import { requiredNames } from '../scripts/lib/gh.ts'
+import { queueDefaults } from '../scripts/lib/queue-defaults.ts'
 
 // 설정 오류의 한 꼴(설정 파일의 <경로> 는 <이유>: <값>)
 function throwsAt(fn: () => unknown, path: string, value: string): void {
@@ -90,4 +92,55 @@ test('queue 키 목록은 표에서 오고 show --all 의 설명과 하위 경�
   assert.deepEqual(Object.keys(CONFIG_KEYS.queue), Object.keys(before.queue))
   for (const key of Object.keys(before.queue)) assert.deepEqual(docOf('queue', key), before.queue[key], key)
   for (const [path, expected] of Object.entries(before.knownPath)) assert.equal(knownPath(path.split('.')), expected, path)
+})
+
+test('머지 큐 옵션(queueDefaults)은 설정에 있는 키만 옮기기 전과 같은 인자로 바꾼다', () => {
+  assert.deepEqual(queueDefaults([], {}), [])
+  const body = {
+    required: ['a,b', 'c'], method: 'squash', docs_glob: ['docs/**', '', '*.md'], shared_paths: ['^a/', '^b/'], poll_min_sec: 5,
+    require_up_to_date: true, update_docs_on_overlap: false, sweep_args: [], unit_groups: [['x', 'y']], shared_groups: { g: ['^p/', '^q/'] },
+  }
+  assert.deepEqual(queueDefaults([], queue(body)), [
+    '--required-check', 'a,b', '--required-check', 'c', '--docs-glob', 'docs/**,,*.md', '--method', 'squash', '--shared-paths', '^a/|^b/', '--poll-min-sec', '5',
+    '--require-up-to-date', '--unit-group', 'x,y', '--shared-group', 'g=^p/|^q/',
+  ])
+  assert.deepEqual(queueDefaults([], queue({ required: 'a,b' })), ['--required', 'a,b'])
+})
+
+test('머지 큐 옵션은 명령줄에 준 옵션의 키 값을 보지 않고, sweep_args 와 unit_groups 는 늘 본다', () => {
+  // 옵션을 준 키의 틀린 값은 통과한다
+  assert.deepEqual(queueDefaults(['--method', 'merge', '--shared-group', 'a=b', '--require-up-to-date'], queue({ method: 3, shared_groups: 1, require_up_to_date: 'x' })), [])
+  // required 목록과 --required-check 를 함께 주면 설정의 이름을 넘기지 않지만, 목록이 틀리면 거절한다
+  assert.deepEqual(queueDefaults(['--required-check', 'z'], queue({ required: ['a'] })), [])
+  throwsAt(() => queueDefaults(['--required-check', 'z'], queue({ required: ['a', ''] })), 'queue.required', '["a",""]')
+  throwsAt(() => queueDefaults(['--sweep-arg', 'x'], queue({ sweep_args: [''] })), 'queue.sweep_args', '[""]')
+  throwsAt(() => queueDefaults(['--unit-group', 'a,b'], queue({ unit_groups: [] })), 'queue.unit_groups', '[]')
+})
+
+test('머지 큐 옵션의 틀린 값과 null 은 한 꼴 문구로 거절한다', () => {
+  throwsAt(() => queueDefaults([], queue({ method: '' })), 'queue.method', '""')
+  throwsAt(() => queueDefaults([], queue({ docs_glob: [] })), 'queue.docs_glob', '[]')
+  throwsAt(() => queueDefaults([], queue({ poll_max_sec: 1.5 })), 'queue.poll_max_sec', '1.5')
+  throwsAt(() => queueDefaults([], queue({ up_to_date_when: null })), 'queue.up_to_date_when', 'null')
+  throwsAt(() => queueDefaults([], queue({ shared_groups: { 'a b': 'x' } })), 'queue.shared_groups.a b', '"x"')
+  // 두 키가 함께 틀리면 옵션 표 순서의 앞 키(VALUES 의 method)를 먼저 알린다
+  throwsAt(() => queueDefaults([], queue({ require_up_to_date: 1, method: 2 })), 'queue.method', '2')
+})
+
+test('최신화 판정(refreshSettings)은 queue 절이 비면 옮기기 전 기본값이고 null 을 기본값으로 보는 키를 지킨다', () => {
+  const on = (body: Record<string, unknown>): Config => ({ pipeline: { refresh_slots: 1 }, queue: body })
+  const empty = refreshSettings(on({}))
+  assert.deepEqual([empty.upToDate, empty.when, empty.judge], [false, 'always', { sharedPaths: '', sharedGroups: [], unitPrefix: 'modules/', docsGlobs: [], groups: [] }])
+  const nulls = refreshSettings(on({ require_up_to_date: null, up_to_date_when: null, unit_prefix: null, unit_groups: null }))
+  assert.deepEqual([nulls.upToDate, nulls.when, nulls.judge.unitPrefix, nulls.judge.groups], [false, 'always', 'modules/', []])
+  const set = refreshSettings(on({ up_to_date_when: 'overlap', require_up_to_date: true, docs_glob: ['docs/**', '*.md'], shared_paths: '^c/', unit_groups: [] }))
+  assert.deepEqual([set.when, set.judge.docsGlobs, set.judge.sharedPaths, set.judge.groups], ['overlap', ['docs/**', '*.md'], '^c/', []])
+  throwsAt(() => refreshSettings(on({ up_to_date_when: 'code' })), 'queue.up_to_date_when', '"code"')
+  throwsAt(() => refreshSettings(on({ docs_glob: ['a', ''] })), 'queue.docs_glob', '["a",""]')
+  throwsAt(() => refreshSettings(on({ shared_paths: '(' })), 'queue.shared_paths', '"("')
+  throwsAt(() => refreshSettings(on({ shared_groups: null })), 'queue.shared_groups', 'null')
+  // 끈 저장소는 queue 절을 읽지 않는다
+  assert.equal(refreshSettings({ queue: { up_to_date_when: 'code' } }).slots, 0)
+  // 검사표는 지금처럼 null 을 거절한다
+  for (const key of ['require_up_to_date', 'up_to_date_when', 'unit_prefix', 'unit_groups']) assert.ok(problems(queue({ [key]: null })).some((p) => p.path === `queue.${key}`), key)
 })

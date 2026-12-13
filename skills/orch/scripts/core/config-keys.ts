@@ -792,7 +792,6 @@ function nullAsAbsent<T>(form: Form<T>): Form<T> {
   return (raw) => (raw === null ? ({ ok: true, value: undefined } as unknown as FormResult<T>) : form(raw))
 }
 
-const queueText = text('비지 않은 문자열이어야 한다')
 const nonEmptyQueueText: Form<string> = (raw) => (isNonEmpty(raw) ? ok(raw) : fail('비지 않은 문자열이어야 한다'))
 
 // 비지 않은 문자열이나 비지 않은 문자열만 든 비지 않은 목록. 목록은 구분을 지켜 돌려준다(목록은 이름마다 --required-check 로 넘긴다)
@@ -951,9 +950,9 @@ const REFRESH = 'refresh'
 
 export const QUEUE = {
   required: { ...computedBy(requiredChecks, 'GitHub 브랜치 보호와 규칙의 필수 체크', '머지 전에 통과해야 하는 필수 CI 체크 이름'), readers: { 'required-names': requiredNames } },
-  verify_merged_when: valued(queueText, 'overlap', '합친 사본 검사를 언제 할지. overlap, code, always'),
+  verify_merged_when: valued(nonEmptyQueueText, 'overlap', '합친 사본 검사를 언제 할지. overlap, code, always'),
   docs_glob: { ...optional(joinedText(','), '문서 PR 도 다른 PR 과 같게 검사한다', '검사 없이 머지할 문서 파일 glob'), readers: { [REFRESH]: strictJoined(',', false) } },
-  method: valued(queueText, 'merge', '머지 방식. merge, squash, rebase'),
+  method: valued(nonEmptyQueueText, 'merge', '머지 방식. merge, squash, rebase'),
   up_to_date_when: { ...valued<string>(nonEmptyQueueText, 'always', 'base 최신화를 요구할 때. always 나 overlap(require_up_to_date 가 true 일 때)'), readers: { [REFRESH]: nullAsAbsent(oneOf<UpToDateWhen>(['always', 'overlap'], 'always, overlap 중 하나여야 한다')) } },
   shared_paths: { ...optional(joinedText('|'), '공용 파일이 없다', 'overlap 판정에서 모든 단위가 함께 쓰는 파일의 Python 정규식'), readers: { [REFRESH]: strictJoined('|', true) } },
   shared_groups: optional(sharedGroups, '묶음이 없다', '이름에서 정규식으로 가는 객체. PR 과 base 가 같은 묶음을 바꿨을 때만 겹침이다'),

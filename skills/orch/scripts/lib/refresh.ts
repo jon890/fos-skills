@@ -69,5 +69,5 @@ export function writeRefresh(file: string, repo: string, records: Record<string,
   renameSync(temporary, file)
 }
 
-export { joined, sharedGroupsOf, refreshSettings, verdict, aheadInQueue, isRecord, LANDING_MS, IN_FLIGHT_MS, inFlight } from '../core/refresh.ts'
+export { refreshSettings, verdict, aheadInQueue, isRecord, LANDING_MS, IN_FLIGHT_MS, inFlight } from '../core/refresh.ts'
 export type { RefreshSettings, ForkFiles, Verdict, RefreshRecord } from '../core/refresh.ts'

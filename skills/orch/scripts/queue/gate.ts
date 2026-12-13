@@ -390,7 +390,7 @@ async function mainImpl(argv: string[]): Promise<number> {
     const repoPre = repoArgProblem(repoArg)
     if (repoPre) throw new Usage(repoPre)
     const config = loadConfig(repoArg)
-    const opts = parseArgs([...queueDefaults(pathOf('config', repoArg), args, config), ...args], 'gate')
+    const opts = parseArgs([...queueDefaults(args, config), ...args], 'gate')
     if (opts.items.length !== 1 || opts.items[0].includes(':')) throw new Usage('PR 번호를 하나만 준다(PR:명령 꼴은 받지 않는다)')
     n = opts.items[0]
     const repoProblem = repoArgProblem(opts.repo)

@@ -99,7 +99,7 @@ import type { ChildProcess } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, extname, join, resolve } from 'node:path'
+import { dirname, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
@@ -290,10 +290,6 @@ function splitArgs(argv: string[]): { wrapper: Wrapper; queue: string[]; prs: Pr
   return { wrapper, queue, prs }
 }
 
-function configPath(wrapper: Wrapper): string {
-  return wrapper.finishConfig ? resolve(wrapper.finishConfig) : pathOf('config', wrapper.repo)
-}
-
 // 마무리 인자가 잘못됐으면 머지나 마무리를 시작하기 전에 멈춘다.
 function validateFinishArgs(wrapper: Wrapper): void {
   try {
@@ -443,7 +439,6 @@ async function main(argv: string[]): Promise<number> {
   let config: Config
   let queue: string[]
   try {
-    const path = configPath(wrapper)
     config = loadConfig(wrapper.repo, wrapper.finishConfig ? { file: wrapper.finishConfig } : {})
     if (!wrapper.noFinish) {
       validateFinishArgs(wrapper)
@@ -451,7 +446,7 @@ async function main(argv: string[]): Promise<number> {
       if (handlerFile('after-deploy', wrapper.repo)) eventTimeoutSec('after-deploy', wrapper.repo)
     }
     const lastOfTask = prs.filter((pr) => pr.mark === '!').flatMap((pr) => ['--last-of-task', pr.number])
-    queue = [...lastOfTask, ...scopeSweep(wrapper, [...queueDefaults(path, parsed.queue, config), ...parsed.queue], configRun(config))]
+    queue = [...lastOfTask, ...scopeSweep(wrapper, [...queueDefaults(parsed.queue, config), ...parsed.queue], configRun(config))]
     if (wrapper.run && pairValue(wrapper.finishArg, '--run') === null) wrapper.finishArg.push('--run', wrapper.run)
   } catch (e) {
     if (!(e instanceof Usage) && !(e instanceof ConfigError)) throw e
