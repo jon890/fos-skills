@@ -13,7 +13,7 @@
 // 큰 디렉터리는 `du -xkd1` 한 번으로 하위 항목을 모두 읽는다. 셸 glob 을 쓰지 않으므로
 // 점으로 시작하는 디렉터리가 없어도 다른 항목이 빠지지 않는다.
 
-import { lstatSync, readdirSync, writeFileSync } from 'node:fs'
+import { accessSync, constants, lstatSync, readdirSync, writeFileSync } from 'node:fs'
 import { readArgs, type Entry } from './cli.ts'
 import { isMain, rjust, runText, which, write } from './io.ts'
 import { PY_SPACE, pySplitLines, pyStrCompare, pyStrip } from './kit/py.ts'
@@ -289,6 +289,45 @@ function surveyBigDirs(): void {
   duTop(osJoin(HOME, 'Library/Application Support'), 10)
 }
 
+export function canMoveApp(ownerUid: number, currentUid: number | undefined, parentWritable: boolean): boolean {
+  return ownerUid !== 0 && ownerUid === currentUid && parentWritable
+}
+
+function surveyApplications(): void {
+  section('설치된 앱 (/Applications)')
+  const root = '/Applications'
+  let names: string[]
+  try {
+    names = readdirSync(root).filter((name) => name.endsWith('.app')).sort(pyStrCompare)
+  } catch {
+    write(1, '/Applications 목록을 읽지 못했다\n')
+    return
+  }
+  let parentWritable = false
+  try {
+    accessSync(root, constants.W_OK | constants.X_OK)
+    parentWritable = true
+  } catch {
+    // 상위 폴더에 쓰거나 진입할 수 없으면 휴지통으로 옮길 수 없다.
+  }
+  const sizes = new Map(duKb(['-d1', root]).map(([kb, path]) => [path, kb]))
+  const currentUid = process.getuid?.()
+  for (const name of names) {
+    const path = osJoin(root, name)
+    try {
+      const app = lstatSync(path)
+      if (!app.isDirectory()) continue
+      const kb = sizes.get(path)
+      const size = kb === undefined ? '크기 확인 못함' : humanKb(kb)
+      const owner = app.uid === 0 ? 'root (UID 0)' : `UID ${app.uid}`
+      const status = canMoveApp(app.uid, currentUid, parentWritable) ? '이동 가능' : '직접 지워야 함'
+      write(1, `${size}  소유자 ${owner}  ${status}  ${path}\n`)
+    } catch {
+      write(1, `소유자 확인 못함  직접 지워야 함  ${path}\n`)
+    }
+  }
+}
+
 function surveyToolCaches(): void {
   section('도구 캐시')
   sizeOf(osJoin(HOME, '.npm'))
@@ -497,7 +536,7 @@ function surveySnapshots(trashJsonOut?: string): void {
 export function main(argv: string[]): number {
   const args = readArgs(argv, ENTRY)
   if (typeof args === 'number') return args
-  for (const step of [surveyDisk, surveyMemory, surveyRss, surveyBigDirs, surveyToolCaches, surveyUpdaters, surveyDotCache, surveyCodexReleases, surveyCursorSnapshots, surveyMisePrune]) step()
+  for (const step of [surveyDisk, surveyMemory, surveyRss, surveyBigDirs, surveyApplications, surveyToolCaches, surveyUpdaters, surveyDotCache, surveyCodexReleases, surveyCursorSnapshots, surveyMisePrune]) step()
   surveySnapshots(args.options['trash-json-out'] as string | undefined)
   return 0
 }

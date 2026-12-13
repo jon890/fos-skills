@@ -6,6 +6,7 @@ import { chmodSync, lstatSync, mkdirSync, readFileSync, symlinkSync, utimesSync 
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import type { FakeRule } from '../../../modules/testkit/fake-bin.ts'
+import { canMoveApp } from '../scripts/survey_system.ts'
 import { Sandbox, write } from './helpers.ts'
 
 // du 가짜의 규칙. 인자로 고르므로 호출 순서와 무관하다
@@ -43,6 +44,7 @@ const TITLES = [
   '메모리와 스왑',
   '앱별 RSS 합계 상위 15',
   '큰 디렉터리',
+  '설치된 앱 (/Applications)',
   '도구 캐시',
   '업데이트 캐시 (*-updater, *.ShipIt)',
   '~/.cache 하위 (큰 것)',
@@ -51,6 +53,24 @@ const TITLES = [
   'mise prune --dry-run',
   '로컬 스냅샷과 휴지통',
 ]
+
+describe('설치된 앱의 이동 권한', () => {
+  test('현재 사용자 소유이고 상위 폴더에 쓸 수 있으면 옮길 수 있다', () => {
+    assert.equal(canMoveApp(501, 501, true), true)
+  })
+
+  test('root 소유 앱은 상위 폴더에 쓸 수 있어도 직접 지워야 한다', () => {
+    assert.equal(canMoveApp(0, 501, true), false)
+  })
+
+  test('현재 사용자 소유라도 상위 폴더에 쓸 수 없으면 직접 지워야 한다', () => {
+    assert.equal(canMoveApp(501, 501, false), false)
+  })
+
+  test('다른 사용자 소유 앱은 직접 지워야 한다', () => {
+    assert.equal(canMoveApp(502, 501, true), false)
+  })
+})
 
 describe('절 순서와 앞 절', () => {
   test('절을 정해진 순서로 낸다', () => {
