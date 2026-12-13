@@ -1,1 +1,0 @@
-- Node 컴파일 캐시의 옛 자리(~/.cache/fos-skills/node-compile-cache)는 테스트 실행기가 더 쓰지 않아 통째로 지워도 되는 대상으로 바꾼다
