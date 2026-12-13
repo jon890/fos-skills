@@ -202,7 +202,7 @@ describe('--start, --status, --stop', () => {
 
   test('터미널이 어떤 Run 에도 묶이지 않았으면 LOOP-START-UNBOUND 와 run-use 안내, 5 다', () => {
     config({ pipeline: { tick_sec: 3600 } })
-    orca({ unbound_fenced: true })
+    orca({ unbound_fenced: true, run_details: [{ id: 'r1' }] })
     const out = loop(['--run', 'r1', '--start'])
     assert.equal(out.code, 5, out.stdout + out.stderr)
     assert.match(out.stdout, /^LOOP-START-UNBOUND r1$/m)
@@ -212,8 +212,22 @@ describe('--start, --status, --stop', () => {
     assert.equal(existsSync(orchFile('state', 'loop-runs', 'r1.json')), false)
   })
 
+  test('루프 기록의 Run 이 Orca 에서 사라졌으면 새 Run 을 만들고 루프를 시작하는 명령을 낸다', () => {
+    config({ pipeline: { tick_sec: 3600 } })
+    orca({ missing_runs: ['r1'] })
+    const state = { pid: 0, bound_run: 'r1' }
+    write(orchFile('state', 'loop.json'), JSON.stringify(state))
+    const out = loop(['--start'], { ORCH_OUTPUT: 'short' })
+    assert.equal(out.code, 5, out.stdout + out.stderr)
+    assert.match(out.stdout, /^LOOP-START-UNBOUND r1$/m)
+    assert.match(out.stdout, /^LOOP-REBIND orca orchestration run-create --objective .* 메인.* && .* loop start --repo /m)
+    assert.doesNotMatch(out.stdout, /run-use/)
+    assert.deepEqual(loopState(), state)
+  })
+
   test('--run 없이도 등록된 Run 이 있고 메인이 없는데 터미널이 묶이지 않았으면 LOOP-START-UNBOUND 와 주 Run 의 run-use 안내, 5 다', () => {
     config({ pipeline: { tick_sec: 3600 } })
+    orca({ run_details: [{ id: 'r1' }] })
     const at = new Date(Date.now() - 60_000).toISOString()
     legacyRun('r1', at)
     for (const args of [['--start'], ['--run', 'r1', '--start']]) {
