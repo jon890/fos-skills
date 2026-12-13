@@ -53,3 +53,10 @@ export function readFrom(table: SectionKeys, name: string, config: Config, keys:
 export function readKeys<S extends ZoneSection, K extends keyof Table<S> & string>(config: Config, section: S, keys: readonly K[], opts: { reader?: string } = {}): { [P in K]: Filled<S, P> } {
   return readFrom(CONFIG_KEYS[section], section, config, keys, opts.reader) as { [P in K]: Filled<S, P> }
 }
+
+// 절이 객체인지와 모르는 키만 보고 원본 본문을 돌려준다. 값은 판정하지 않는다.
+// 값이 틀려도 설정 오류를 내지 않고 문자열일 때만 쓰는 너그러운 읽기가 쓴다(readKeys(config, 절, []) 와 같은 검사다)
+export function rawSection(config: Config, section: ZoneSection): Record<string, unknown> {
+  readKeys(config, section, [])
+  return (config as Record<string, Record<string, unknown> | undefined>)[section] ?? {}
+}

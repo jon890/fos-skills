@@ -37,10 +37,9 @@ export type LastPrRules = { taskPattern: RegExp | null; specTaskPattern: RegExp 
 export type LastPrVerdict = { last: boolean | null; retry: boolean; number: string | null; prs: string[]; specs: string[]; reason: string }
 export type MergedPr = { number: string; title: string; branch: string; head?: string; taskRef?: string | null }
 
-// 정규식의 잡는 그룹 수. 빈 문자열에 늘 맞는 대안을 붙여 exec 결과의 길이로 센다
-export function groupCount(re: RegExp): number {
-  return (new RegExp(`(?:${re.source})|`).exec('') as RegExpExecArray).length - 1
-}
+// 잡는 그룹 수는 core/regexp.ts 가 갖는다(키 정의 표와 검사표도 쓴다)
+import { groupCount } from '../core/regexp.ts'
+export { groupCount }
 
 // 업무 번호를 뽑는 정규식. 정규식이 아니거나 그룹이 없으면 Error 이고 메시지는 name 으로 시작한다
 export function numberPattern(source: string, name: string): RegExp {

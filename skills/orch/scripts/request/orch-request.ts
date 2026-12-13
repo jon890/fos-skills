@@ -53,8 +53,8 @@ import { isClosed, needsReason, REQUEST_ACTIONS } from '../core/main-coordinator
 import type { RequestAction } from '../core/main-coordinator.ts'
 import { expandArgs } from '../lib/args.ts'
 import { hasRequestJsonArgs, orchWord } from '../lib/commands.ts'
-import { loadConfig, section } from '../lib/config.ts'
-import { FINISH_KEYS } from '../lib/finish-options.ts'
+import { loadConfig } from '../lib/config.ts'
+import { rawSection } from '../core/config-zone.ts'
 import { mainCheckout, repoArgProblem } from '../lib/git.ts'
 import { findReceivingMain, resolveReceiver, runAlive } from '../lib/main-coordinator.ts'
 import { shQuote } from '../lib/py.ts'
@@ -360,7 +360,7 @@ function answer(action: RequestAction, values: Values, machine: boolean): number
     try { resultFile = JSON.parse(raw) as unknown } catch { throw new Usage('--result-file 의 JSON 을 읽을 수 없다') }
     if (!validResult(resultFile)) throw new Usage('--result-file 에 merged_prs, deployment, summary 를 준다')
   }
-  const config = action === 'done' && resultFile ? section<Record<string, unknown>>(loadConfig(repo), 'finish', FINISH_KEYS) : {}
+  const config = action === 'done' && resultFile ? rawSection(loadConfig(repo), 'finish') : {}
   const result = answerRequest(repo, number, action, reason, values.run ?? null, new Date().toISOString(), {
     scopeVersion: version, result: resultFile, deploymentRequired: Boolean(config.deploy_workflow || config.deploy_branch),
   })

@@ -1,4 +1,5 @@
-import { ADR, BOARD, CONTRACTS, DISTRIBUTE, DOCKER, FEEDBACK, HEAVY, HOOKS, ISSUES, KNOWLEDGE, MIGRATIONS, PIPELINE, PLUGIN, REMOTE, REVIEW, ROUTING, TEST_TIMES, WORKER } from './config-keys.ts'
+import { ADR, BOARD, CLEANUP, CONTRACTS, DISTRIBUTE, DOCKER, FEEDBACK, HEAVY, HOOKS, ISSUES, KNOWLEDGE, MIGRATIONS, PIPELINE, PLUGIN, REMOTE, REVIEW, ROUTING, TEST_TIMES, WORKER } from './config-keys.ts'
+import { SWEEP_RETENTION_DAYS } from './config-keys.ts'
 import { isObject } from './json.ts'
 
 export type Section = 'finish' | 'cleanup' | 'queue' | 'hooks' | 'pipeline' | 'plugin' | 'heavy' | 'migrations' | 'adr' | 'contracts' | 'board' | 'review' | 'docker' | 'routing' | 'worker' | 'feedback' | 'test_times' | 'remote' | 'issues' | 'distribute' | 'knowledge'
@@ -154,11 +155,11 @@ export const HOOK_EVENT_NAMES: readonly string[] = [
   'session-resume',
 ]
 
-// cleanup 절의 아는 키. cleanup/handoff-cleanup.ts 의 OPTIONS 에서 옵션 이름의 하이픈을 밑줄로 바꾼 것이다(config 와 help 는 뺀다).
-// sweep 전용 키는 SWEEP_RETENTION_KEYS 에 둔다
-export const SWEEP_RETENTION_DAYS = { state_days: 3, gh_log_days: 1, handoff_days: 3, specs_days: 3 } as const
+// cleanup 절의 아는 키. 키 정의 표(core/config-keys.ts)에서 만든다. 키를 더할 때는 그 표를 고친다.
+// handoff-cleanup.ts 의 OPTIONS 에서 옵션 이름의 하이픈을 밑줄로 바꾸고 config, help, not-main 을 뺀 것에 sweep 전용 키(SWEEP_RETENTION_KEYS)를 더한 것과 같다
+export { SWEEP_RETENTION_DAYS }
 export const SWEEP_RETENTION_KEYS = Object.keys(SWEEP_RETENTION_DAYS)
-export const CLEANUP_KEYS: readonly string[] = ['repo', 'gh_host', 'run', 'orch_dir', 'previews', 'board', 'trash', 'queue_days', 'folder_days', 'data_days', 'data_ext', 'apply', ...SWEEP_RETENTION_KEYS]
+export const CLEANUP_KEYS: readonly string[] = Object.keys(CLEANUP)
 
 // 지운 절. 다른 맥의 설정에 남아 있으면 모르는 절이 아니라 지우는 명령을 알린다. 옮길 곳이 없어 unset 은 막지 않는다
 export const REMOVED_SECTIONS: ReadonlyArray<{ section: string; reason: string }> = [

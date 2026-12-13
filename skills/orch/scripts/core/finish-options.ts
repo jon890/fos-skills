@@ -1,3 +1,5 @@
+import { FINISH } from './config-keys.ts'
+
 // finish-pr.ts 가 받는 옵션 목록이다. parseArgs 의 options 꼴이다.
 // finish-pr.ts 와 merge-with-finish.ts 가 함께 import 한다. merge-with-finish 는 --finish-arg 로 넘길 인자를 이 목록으로
 // 펼쳐(lib/args.ts 의 expandArgs) 미리 검사한다. 바꾸면 두 명령의 옵션 판정이 함께 바뀐다.
@@ -28,8 +30,6 @@ export const FINISH_OPTIONS = {
   help: { type: 'boolean', short: 'h' },
 } as const
 
-// 설정 절의 키. 옵션 이름의 하이픈을 밑줄로 바꾼 것이고 config 와 help 는 뺀다
-// board_bin 은 옵션(--board-bin)이 없어졌지만 예전 설정이 모르는 키로 멈추지 않게 읽고 쓰지 않는다(보드 저장소 PR3)
-export const FINISH_KEYS: readonly string[] = [...Object.keys(FINISH_OPTIONS)
-  .filter((name) => name !== 'config' && name !== 'help')
-  .map((name) => name.replaceAll('-', '_')), 'board_bin']
+// 설정 절의 키. 키 정의 표(config-keys.ts 의 FINISH)에서 만든다. 옵션 이름의 하이픈을 밑줄로 바꾸고 config 와 help 를 뺀 것에
+// 옛 키 board_bin 을 더한 것과 같아야 하고, config-zone-finish-readers.spec.ts 가 두 벌을 대조한다
+export const FINISH_KEYS: readonly string[] = Object.keys(FINISH)

@@ -1,0 +1,1 @@
+- 진행 보드(board), 마무리(finish), 정리(cleanup) 설정을 키 정의 표에서 읽는다. 동작은 같고 틀린 값의 오류 문구만 한 꼴로 맞추며, 틀린 항목의 위치(board.wait_events.deploy.timeout_sec 같은 것)를 알린다

@@ -106,7 +106,8 @@ import { expandArgs } from '../lib/args.ts'
 import { ConfigError, loadConfig, QUEUE_KEYS, section } from '../lib/config.ts'
 import type { Config } from '../lib/config.ts'
 import { eventTimeoutSec, handlerFile } from '../lib/events.ts'
-import { FINISH_KEYS, FINISH_OPTIONS } from '../lib/finish-options.ts'
+import { FINISH_OPTIONS } from '../lib/finish-options.ts'
+import { readKeys } from '../core/config-zone.ts'
 import { isFile, real } from '../lib/fs.ts'
 import { repoArgProblem } from '../lib/git.ts'
 import { makeParent, pathOf, requireMigrated } from '../lib/paths.ts'
@@ -210,12 +211,9 @@ function scopeSweep(wrapper: Wrapper, queue: string[], configRun: string | null)
   return queue
 }
 
-// 설정 파일의 finish.run. 없거나 빈 문자열이면 null 이고, 문자열이 아니면 ConfigError 다
-function configRun(path: string, config: Config): string | null {
-  const value = section<Record<string, unknown>>(config, 'finish', FINISH_KEYS).run
-  if (value === undefined || value === null || value === '') return null
-  if (typeof value !== 'string') throw new ConfigError(`${path} 의 finish.run 은 문자열이어야 한다`)
-  return value
+// 설정 파일의 finish.run. 없거나 빈 문자열이면 null 이고, 문자열이 아니면 ConfigError 다(키 정의 표의 값 꼴)
+function configRun(config: Config): string | null {
+  return readKeys(config, 'finish', ['run']).run || null
 }
 
 // (래퍼 옵션, 머지 큐 인자 목록, PR 목록). 모르는 래퍼 옵션 값이면 Usage
@@ -453,7 +451,7 @@ async function main(argv: string[]): Promise<number> {
       if (handlerFile('after-deploy', wrapper.repo)) eventTimeoutSec('after-deploy', wrapper.repo)
     }
     const lastOfTask = prs.filter((pr) => pr.mark === '!').flatMap((pr) => ['--last-of-task', pr.number])
-    queue = [...lastOfTask, ...scopeSweep(wrapper, [...queueDefaults(path, parsed.queue, config), ...parsed.queue], configRun(path, config))]
+    queue = [...lastOfTask, ...scopeSweep(wrapper, [...queueDefaults(path, parsed.queue, config), ...parsed.queue], configRun(config))]
     if (wrapper.run && pairValue(wrapper.finishArg, '--run') === null) wrapper.finishArg.push('--run', wrapper.run)
   } catch (e) {
     if (!(e instanceof Usage) && !(e instanceof ConfigError)) throw e

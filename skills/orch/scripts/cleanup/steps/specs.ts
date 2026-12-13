@@ -22,8 +22,8 @@ import { launchesAt, allLaunches } from '../../lib/launched.ts'
 import { launchWaits } from '../../lib/launch-queue.ts'
 import { readText, truthy } from './shared.ts'
 import { readdirSync, statSync } from 'node:fs'
-import { SWEEP_RETENTION_DAYS } from '../../core/config.ts'
-import { CLEANUP_KEYS, ConfigError, loadConfig, section } from '../../lib/config.ts'
+import { loadConfig } from '../../lib/config.ts'
+import { readKeys } from '../../core/config-zone.ts'
 import { loadFollowups } from '../../lib/followups.ts'
 import { inside, realPath } from '../../lib/fs.ts'
 import { mainCheckout } from '../../lib/git.ts'
@@ -204,10 +204,8 @@ async function sweepStaleSpecs(repo: string, args: Args, checkedOut: Set<string>
 }
 
 export async function cleanupSpecs(ctx: StepContext, state: StepState): Promise<StepResult> {
-  const config = section<Record<string, unknown>>(loadConfig(ctx.repo), 'cleanup', CLEANUP_KEYS)
-  const raw = config.specs_days
-  const days = raw === undefined || raw === null ? SWEEP_RETENTION_DAYS.specs_days : Number(raw)
-  if (!Number.isFinite(days) || days < 0) throw new ConfigError('cleanup.specs_days 는 0 이상의 유한한 수여야 한다')
+  // 값 꼴(Number() 로 0 이상)과 기본값은 키 정의 표(core/config-keys.ts 의 CLEANUP)가 정한다
+  const days = readKeys(loadConfig(ctx.repo), 'cleanup', ['specs_days']).specs_days
   await sweepStaleSpecs(ctx.repo, ctx.args, state.remaining, state.specsDir, ctx.log, days, Date.now())
   return {}
 }

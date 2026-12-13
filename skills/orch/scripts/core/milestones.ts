@@ -30,10 +30,8 @@
 
 import { detailText, prNumbers } from './board-details.ts'
 import type { BoardDetail, BoardItem, BoardStep } from './board-details.ts'
-import { section } from './config.ts'
-import { readKeys } from './config-zone.ts'
+import { rawSection, readKeys } from './config-zone.ts'
 import type { Config } from './config.ts'
-import { FINISH_KEYS } from './finish-options.ts'
 import { boardWorkerRows } from './board-workers.ts'
 import { stagesOf, STAGE_KINDS, type StageKind, type Stages } from './board-pr-stages.ts'
 
@@ -76,7 +74,8 @@ export function specSteps(text: string): MilestoneStep[] | null {
 export function boardSettingsFromConfig(config: Config): BoardSettings {
   // 값 꼴과 거절은 키 정의 표(config-keys.ts 의 BOARD)가 정한다. 틀리면 타입 구역이 한 꼴의 ConfigError 를 던진다
   const board = readKeys(config, 'board', ['steps', 'done_after', 'task_line'])
-  const finish = section<Record<string, unknown>>(config, 'finish', FINISH_KEYS)
+  // finish 절은 모르는 키만 보고 배포 키는 문자열일 때만 쓴다
+  const finish = rawSection(config, 'finish')
   const workflow = typeof finish.deploy_workflow === 'string' ? finish.deploy_workflow : ''
   const branch = typeof finish.deploy_branch === 'string' ? finish.deploy_branch : ''
   return { steps: board.steps ?? null, doneAfter: board.done_after ?? null, deploy: workflow && branch ? { workflow, branch } : null, taskLine: board.task_line ?? null }

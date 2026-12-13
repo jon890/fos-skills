@@ -43,8 +43,8 @@ import { followupLine, openFollowups } from '../core/followups.ts'
 import { loadFollowups } from '../lib/followups.ts'
 import { readBoard } from '../lib/board.ts'
 import { distributeSummary } from '../lib/distribute.ts'
-import { ConfigError, loadConfig, section } from '../lib/config.ts'
-import { FINISH_KEYS } from '../lib/finish-options.ts'
+import { ConfigError, loadConfig } from '../lib/config.ts'
+import { rawSection } from '../core/config-zone.ts'
 import { real } from '../lib/fs.ts'
 import { mainCheckout } from '../lib/git.ts'
 import { staleLoopBundles } from '../lib/loop-bundle.ts'
@@ -79,7 +79,7 @@ function runsOf(repo: string, given: string[]): string[] {
   if (given.length > 0) return [...new Set(given)]
   const registered = registeredRuns(repo).map((entry) => entry.run)
   if (registered.length > 0) return registered
-  const run = section<Record<string, unknown>>(loadConfig(repo), 'finish', FINISH_KEYS).run
+  const run = rawSection(loadConfig(repo), 'finish').run
   return typeof run === 'string' && run ? [run] : []
 }
 

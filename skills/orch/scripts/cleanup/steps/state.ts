@@ -3,11 +3,11 @@
 
 import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
-import { SWEEP_RETENTION_DAYS } from '../../core/config.ts'
 import { isObject } from '../../core/json.ts'
-import { CLEANUP_KEYS, ConfigError, loadConfig, section } from '../../lib/config.ts'
+import { loadConfig } from '../../lib/config.ts'
+import { readKeys } from '../../core/config-zone.ts'
 import { realPath } from '../../lib/fs.ts'
-import { dataCandidates, expireApprovals, FOLDER_DAYS, handoffCandidates, keepNames, moveRetained, PREVIEW_GRACE_MS, previewCandidates, reasonText } from '../../lib/folder-retention.ts'
+import { dataCandidates, expireApprovals, handoffCandidates, keepNames, moveRetained, PREVIEW_GRACE_MS, previewCandidates, reasonText } from '../../lib/folder-retention.ts'
 import type { RetentionCandidate } from '../../lib/folder-retention.ts'
 import { readApprovals } from '../../lib/approvals.ts'
 import { boardPath } from '../../lib/board-file.ts'
@@ -22,20 +22,13 @@ import { orchDir, pathOf } from '../../lib/paths.ts'
 import { claimFile } from '../../lib/pr-claim.ts'
 import { pruneMerged } from '../../lib/pr-lookup.ts'
 import { pidFileAlive } from '../../lib/process.ts'
-import { closedPr, RETENTION_DAY_MS, lsofOpenedBy, oldFiles, QUEUE_DAYS, queueLogCandidates, trashRetainedFile } from '../../lib/queue-logs.ts'
+import { closedPr, RETENTION_DAY_MS, lsofOpenedBy, oldFiles, queueLogCandidates, trashRetainedFile } from '../../lib/queue-logs.ts'
 import { isFinished } from '../../lib/worker-state.ts'
 import { migrateLegacyNotices } from '../legacy-notices.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { lookupOf, prCandidates } from './prs.ts'
 import { git, lines } from './shared.ts'
 
-function days(config: Record<string, unknown>, key: string, fallback: number): number {
-  const value = config[key]
-  if (value === undefined || value === null) return fallback
-  const parsed = typeof value === 'number' || (typeof value === 'string' && value.trim()) ? Number(value) : NaN
-  if (!Number.isFinite(parsed) || parsed < 0) throw new ConfigError(`cleanup.${key} 는 0 이상의 유한한 수여야 한다`)
-  return parsed
-}
 
 // 현재 큐의 종료 알림이 아직 로그를 읽을 수 있다. 기록을 읽지 못한 경우에는 로그 폴더 전체를 남긴다.
 function activeAutoLog(stateDir: string): string | null | undefined {
@@ -234,22 +227,22 @@ function relayCandidates(repo: string, cutoff: number): string[] {
 
 async function sweepRetention(ctx: StepContext, state: StepState): Promise<void> {
   const { repo, args, log } = ctx
-  const config = section<Record<string, unknown>>(loadConfig(repo), 'cleanup', CLEANUP_KEYS)
-  const queueDays = days(config, 'queue_days', QUEUE_DAYS)
-  const stateDays = days(config, 'state_days', SWEEP_RETENTION_DAYS.state_days)
-  const ghDays = days(config, 'gh_log_days', SWEEP_RETENTION_DAYS.gh_log_days)
+  // 일수의 값 꼴(0 이상)과 기본값은 키 정의 표(core/config-keys.ts 의 CLEANUP)가 정한다. 지금처럼 쓰기 직전에 키마다 읽어,
+  // 뒤에 읽는 키(handoff_days, folder_days)가 틀려도 앞 단계는 돈다
+  const config = loadConfig(repo)
+  const { queue_days: queueDays, state_days: stateDays, gh_log_days: ghDays } = readKeys(config, 'cleanup', ['queue_days', 'state_days', 'gh_log_days'])
   const now = Date.now()
   const stateDir = pathOf('state', repo)
   const host = { now: () => now, openedBy: lsofOpenedBy, prStates: (numbers: number[]) => lookupOf(repo).states(numbers) }
   const trash = (file: string, subdir: string) => trashRetainedFile(file, subdir, args.trash, args.apply, log)
 
   for (const file of queueLogCandidates({ dir: pathOf('queue', repo), host, days: queueDays })) trash(file, 'queue')
-  const handoffDays = days(config, 'handoff_days', SWEEP_RETENTION_DAYS.handoff_days)
+  const handoffDays = readKeys(config, 'cleanup', ['handoff_days']).handoff_days
   sweepLegacyHandoff(ctx, state, now, handoffDays)
   sweepHandoff(ctx, state, now, handoffDays)
   if (args.apply) pruneMoves(repo)
   sweepData(ctx, now, handoffDays)
-  sweepPreviews(ctx, now, days(config, 'folder_days', FOLDER_DAYS))
+  sweepPreviews(ctx, now, readKeys(config, 'cleanup', ['folder_days']).folder_days)
   if (!directory(stateDir)) return
   const cutoff = now - stateDays * RETENTION_DAY_MS
   const active = activeAutoLog(stateDir)

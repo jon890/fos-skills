@@ -37,16 +37,15 @@ import {
   REMOTE_KEYS,
   RETIRED_DRAFT_CI_EVENTS,
   SECTIONS,
-  SWEEP_RETENTION_DAYS,
 } from './config.ts'
 import type { Config, Section } from './config.ts'
-import { ADR, atPath, BOARD, CONTRACTS, DISTRIBUTE, DOCKER, FEEDBACK, HEAVY, HOOKS, ISSUES, keyDocOf, KNOWLEDGE, MIGRATIONS, PIPELINE, PLUGIN, REMOTE, REVIEW, ROUTING, TEST_TIMES, WORKER } from './config-keys.ts'
+import { ADR, atPath, BOARD, CLEANUP, CONTRACTS, FINISH, DISTRIBUTE, DOCKER, FEEDBACK, HEAVY, HOOKS, ISSUES, keyDocOf, KNOWLEDGE, MIGRATIONS, PIPELINE, PLUGIN, REMOTE, REVIEW, ROUTING, TEST_TIMES, WORKER } from './config-keys.ts'
 import type { DefaultInfo, FieldDoc, Form, KeyDef, KeyDoc, SectionKeys } from './config-keys.ts'
 import { integrationRules } from './integration-evidence.ts'
 import { isObject } from './json.ts'
 import { groupMap } from './overlap.ts'
 import { joined, sharedGroupsOf } from './refresh.ts'
-import { pyRegExp } from './regexp.ts'
+import { groupCount, pyRegExp } from './regexp.ts'
 
 export type ProblemKind = 'structure' | 'unknown' | 'removed' | 'value' | 'pair'
 export type Problem = { path: string; reason: string; kind: ProblemKind }
@@ -89,10 +88,6 @@ function validRegExp(source: string): string | null {
   }
 }
 
-function groupCountOf(source: RegExp): number {
-  return (new RegExp(`(?:${source.source})|`).exec('') as RegExpExecArray).length - 1
-}
-
 // 비지 않은 문자열이나 비지 않은 문자열만 든 비지 않은 목록. 목록은 glue 로 이어 정규식으로 읽는 키가 있다
 const stringOrList = (name: string) => leaf((value) => isNonEmpty(value) || isNonEmptyList(value), `${name} 는 비지 않은 문자열이나 그 목록이어야 한다`)
 
@@ -130,7 +125,7 @@ function capturePattern(name: string, minGroups: number, mode: 'py-or-none' | 'j
     if (mode === 'py-or-none' && (value === null || value === '')) return true
     if (typeof value !== 'string' || value === '') return false
     try {
-      return groupCountOf(mode === 'js' ? new RegExp(value, 'm') : pyRegExp(value)) >= minGroups
+      return groupCount(mode === 'js' ? new RegExp(value, 'm') : pyRegExp(value)) >= minGroups
     } catch {
       return false
     }
@@ -347,46 +342,21 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     usage_boost: null,
   }),
   docker: fromKeys('docker', DOCKER, { containers: null, images: null }),
-  finish: {
-    repo: zodCheck(textOrNull, orNull(doc('마무리할 저장소 경로', computed('명령의 --repo 나 작업 폴더')))),
-    gh_host: zodCheck(textOrNull, orNull(doc('gh 에 줄 호스트. github.com 이 아닌 저장소에서만', computed('gh 의 기본 호스트')))),
-    base_branch: zodCheck(textOrNull, orNull(doc('머지 뒤 정리의 기준 브랜치', computed('origin/HEAD')))),
-    board_id: zodCheck(textOrNull, orNull(doc('마무리할 보드 항목 id', computed('PR 번호나 브랜치로 찾는다')))),
-    board_bin: zodCheck(textOrNull, orNull(doc('쓰지 않는다. 예전 설정을 읽을 수 있게 남긴 키다', computed('없음')))),
-    pid_file: zodCheck(textOrNull, orNull(doc('마무리 프로세스의 PID 파일', none('PID 파일을 쓰지 않는다')))),
-    run: zodCheck(textOrNull, orNull(doc('worker 를 찾을 Orca Run id', computed('지금 등록된 Run')))),
-    deploy_workflow: zodCheck(textOrNull, orNull(doc('배포 워크플로 파일 이름. deploy_branch 와 함께 둔다', none('배포를 기다리지 않는다')))),
-    deploy_branch: zodCheck(textOrNull, orNull(doc('배포 워크플로가 도는 브랜치. deploy_workflow 와 함께 둔다', none('배포를 기다리지 않는다')))),
-    task_pattern: zodCheck(capturePattern('finish.task_pattern', 1, 'py-or-none'), orNull(doc('PR 제목에서 업무 번호를 뽑는 Python 정규식', none('업무 번호를 뽑지 않는다')))),
-    spec_task_pattern: zodCheck(capturePattern('finish.spec_task_pattern', 1, 'py-or-none'), orNull(doc('지시서의 줄에서 업무 번호를 뽑는 Python 정규식', none('남은 지시서를 찾지 않는다')))),
-    specs_dir: zodCheck(text, doc('지시서 폴더', computed('orch 루트의 specs/'))),
-    board: zodCheck(text, doc('보드 파일 경로', computed('Git 루트나 홈의 .orch/board.json'))),
-    sweep_arg: zodCheck(z.array(z.string()), doc('정리 명령에 넘길 인자 목록', value([]))),
-    complete: zodCheck(bool, doc('true 면 모든 PR 을 판정 없이 업무의 마지막 PR 로 본다', value(false))),
-    intermediate: zodCheck(bool, doc('true 면 모든 PR 을 판정 없이 업무의 중간 PR 로 본다', value(false))),
-    merge_timeout: zodCheck(numberLike('finish.merge_timeout', 'positive'), orNull(doc('머지 대기 한도(분)', value(180)))),
-    deploy_timeout: zodCheck(numberLike('finish.deploy_timeout', 'positive'), orNull(doc('배포 대기 한도(분)', value(120)))),
-    poll_interval: zodCheck(numberLike('finish.poll_interval', 'positive', TIMER_MAX_SEC), orNull(doc('확인 간격(초)', value(60)))),
-    worker_done_timeout: zodCheck(numberLike('finish.worker_done_timeout', 'nonnegative'), orNull(doc('머지 뒤 worker 의 dispatch 가 끝나기를 기다리는 한도(분). 0 이면 알리기만 한다', value(10)))),
-  },
-  cleanup: {
-    repo: zodCheck(textOrNull, orNull(doc('정리할 저장소', computed('명령의 --repo 나 작업 폴더')))),
-    gh_host: zodCheck(textOrNull, orNull(doc('GitHub 호스트', computed('gh 의 기본 호스트')))),
-    run: zodCheck(textOrNull, orNull(doc('Orca Run id', computed('지금 등록된 Run')))),
-    orch_dir: zodCheck(textOrNull, orNull(doc('orch 작업 폴더', computed('orch 루트')))),
-    previews: zodCheck(textOrNull, orNull(doc('함께 정리할 미리보기 폴더. null 이면 보지 않는다', computed('orch 루트의 previews/')), '미리보기 폴더를 보지 않는다')),
-    trash: zodCheck(textOrNull, orNull(doc('휴지통 폴더', computed('~/.Trash/orch-cleanup-<날짜>')))),
-    board: zodCheck(textOrNull, orNull(doc('보드 파일', computed('Git 루트나 홈의 .orch/board.json')))),
-    data_ext: zodCheck(textOrNull, orNull(doc('정리할 데이터 파일 확장자(쉼표로 잇는다)', value('csv,tsv')))),
-    state_days: zodCheck(numberLike('cleanup.state_days', 'nonnegative'), orNull(doc('상태 파일의 기준 일수', value(SWEEP_RETENTION_DAYS.state_days)))),
-    gh_log_days: zodCheck(numberLike('cleanup.gh_log_days', 'nonnegative'), orNull(doc('GitHub 조회 로그의 기준 일수', value(SWEEP_RETENTION_DAYS.gh_log_days)))),
-    handoff_days: zodCheck(numberLike('cleanup.handoff_days', 'nonnegative'), orNull(doc('handoff 파일의 기준 일수', value(SWEEP_RETENTION_DAYS.handoff_days)))),
-    specs_days: zodCheck(numberLike('cleanup.specs_days', 'nonnegative'), orNull(doc('지시서의 기준 일수', value(SWEEP_RETENTION_DAYS.specs_days)))),
-    queue_days: zodCheck(numberLike('cleanup.queue_days', 'nonnegative'), orNull(doc('큐 로그의 기준 일수', value(1)))),
-    folder_days: zodCheck(numberLike('cleanup.folder_days', 'nonnegative'), orNull(doc('orch 루트 아래 폴더의 기준 일수', value(3)))),
-    data_days: zodCheck(numberLike('cleanup.data_days', 'nonnegative'), orNull(doc('데이터 파일의 기준 일수', value(1)))),
-    apply: zodCheck(bool, doc('true 면 미리보기 없이 정리를 적용한다', value(false))),
-  },
+  finish: fromKeys('finish', FINISH, {
+    repo: textOrNull, gh_host: textOrNull, base_branch: textOrNull, board_id: textOrNull, board_bin: textOrNull, pid_file: textOrNull, run: textOrNull,
+    deploy_workflow: textOrNull, deploy_branch: textOrNull,
+    task_pattern: capturePattern('finish.task_pattern', 1, 'py-or-none'), spec_task_pattern: capturePattern('finish.spec_task_pattern', 1, 'py-or-none'),
+    specs_dir: text, board: text, sweep_arg: null, complete: null, intermediate: null,
+    merge_timeout: numberLike('finish.merge_timeout', 'positive'), deploy_timeout: numberLike('finish.deploy_timeout', 'positive'),
+    poll_interval: numberLike('finish.poll_interval', 'positive', TIMER_MAX_SEC), worker_done_timeout: numberLike('finish.worker_done_timeout', 'nonnegative'),
+  }),
+  cleanup: fromKeys('cleanup', CLEANUP, {
+    repo: textOrNull, gh_host: textOrNull, run: textOrNull, orch_dir: textOrNull, previews: textOrNull, trash: textOrNull, board: textOrNull, data_ext: textOrNull,
+    state_days: numberLike('cleanup.state_days', 'nonnegative'), gh_log_days: numberLike('cleanup.gh_log_days', 'nonnegative'),
+    handoff_days: numberLike('cleanup.handoff_days', 'nonnegative'), specs_days: numberLike('cleanup.specs_days', 'nonnegative'),
+    queue_days: numberLike('cleanup.queue_days', 'nonnegative'), folder_days: numberLike('cleanup.folder_days', 'nonnegative'),
+    data_days: numberLike('cleanup.data_days', 'nonnegative'), apply: null,
+  }),
   worker: fromKeys('worker', WORKER, {
     commit_check: bool,
     readonly_tools: z.array(z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/)),
