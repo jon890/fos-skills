@@ -351,7 +351,7 @@ async function main(argv: string[]): Promise<number> {
     console.log(`BOARD-UNDO ${undone.id} ${undone.kind} PR #${undone.pr}`)
     return 0
   }
-  process.stderr.write(result.stderr)
+  process.stderr.write(verb === 'set' ? dropFlagAdvice(result.stderr) : result.stderr)
   if (result.code !== 0) {
     const hint = createHint(verb, id, values.title, result.stderr)
     if (hint) process.stderr.write(`${hint}\n`)
@@ -403,13 +403,23 @@ async function main(argv: string[]): Promise<number> {
   return 0
 }
 
-// 항목 만들기가 막힌 거절 뒤에 붙이는 안내. 없는 항목에 add-step 했거나, --title 로 만들려는데 상태가 없거나 doing 이라 진행률이 없을 때다
+// board.ts 의 doing 거절은 board.ts 를 직접 부를 때 쓰는 --next, --progress 를 권한다. orch board set 은 두 인자를 받지 않으므로
+// 그 안내 줄을 빼고 createHint 의 add-step 안내로 대신한다
+function dropFlagAdvice(stderr: string): string {
+  if (!/doing 항목에는 진행률이 필요하다/.test(stderr)) return stderr
+  return stderr.split('\n').filter((line) => !/^\s+.*--(?:next|progress)\b/.test(line)).join('\n')
+}
+
+// 거절 뒤에 붙이는 안내. 없는 항목에 add-step 했거나, --title 로 만들려는데 상태가 없을 때, doing 으로 올리는데 진행률이 없을 때다
 function createHint(verb: string, id: string, title: string | undefined, stderr: string): string | null {
   const create = `orch board set ${id} wait --title "${title ?? '<제목>'}"`
   if (verb === 'add-step' && /항목이 없다/.test(stderr)) return `항목을 먼저 만든다: ${create} 뒤 add-step 으로 단계를 더한다`
   if (verb === 'set' && title === undefined && /항목이 없다/.test(stderr)) return `없는 항목은 --title 을 주면 만든다: ${create}`
   if (verb === 'set' && title !== undefined && /새 항목에는 status 가 필요하다|doing 항목에는 진행률이 필요하다/.test(stderr)) {
     return `새 항목은 ${create} 로 만들고 orch board add-step ${id} "<글>" 로 단계를 더한 뒤 orch board set ${id} doing 으로 바꾼다`
+  }
+  if (verb === 'set' && /doing 항목에는 진행률이 필요하다/.test(stderr)) {
+    return `orch board add-step ${id} "<글>" 로 단계를 더한 뒤 orch board set ${id} doing 으로 바꾼다`
   }
   return null
 }

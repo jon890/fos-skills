@@ -591,6 +591,16 @@ const NO_PR_DONE_HINT = 'PR 을 열지 않는 지시서는 완료 기준에 `wor
 const PR_FLOW_PERMISSIONS = ['push', 'pr-create', 'review-comment'] as const
 // 「PR 을 연다」, 「PR 을 하나 열고」, 「PR 을 연 뒤」, 「PR 을 Ready 로 열고」. 「PR 을 열지 않는다」, 「열 필요가 없다」, 「열 수 없다」 는 빠진다
 const OPENS_PR = /(?<![A-Za-z])PR(?:\s*(?:을|를))?(?:\s*하나(?:를|을)?)?(?:\s*[\w가-힣]+(?:\s+[\w가-힣]+)?\s*(?:으로|로)(?=\s))?\s*(?:열(?!지|\s*(?:필요|일|수\s*없))|엽니다|연(?:다|다고|\s*뒤))/
+// 완료 기준이 PR 을 결과물로 적은 꼴. 「PR 하나에 고침과 테스트가 있다」, 「PR 이 머지됐다」, 「PR 이 MERGED 다」, 「PR 이 열리고 CI 가 통과했다」.
+// 「리뷰 PR」 은 남의 PR 이라 빼고, 맞은 곳부터 그 문장 끝까지에 「없」, 「않」, 「아니」 가 있으면 PR 을 열지 않는 꼴로 본다(「PR 이 머지되지 않았음을 확인한다」)
+const PR_RESULT = /(?<![A-Za-z])(?<!리뷰\s*)PR\s*(?:하나\s*(?:에|가|로|만)|(?:이|가)\s+(?:MERGED|머지|병합|[^.\n]*?CI\s*(?:가|를|이)?\s*통과))/
+function opensPrText(text: string): boolean {
+  if (OPENS_PR.test(text)) return true
+  const found = PR_RESULT.exec(text)
+  if (found === null) return false
+  const sentence = text.slice(found.index).split(/[.\n]/)[0]
+  return !/없|않|아니/.test(sentence)
+}
 const PR_DECISION_HINT = '허락 줄에서 PR 을 여는지 읽지 못했다. `PR 생성(base main)은 사용자가 허락했다` 나 `PR 은 열지 않는다` 를 적는다. ' +
   '둘 다 없으면 완료 판정이 준비됨 status 를 기다려 PR 없는 worker_done 을 DONE-SUSPECT 로 알린다'
 
@@ -614,7 +624,7 @@ function completionLines(lines: string[]): { no: number; text: string }[] {
 
 // 완료 기준(코드 블록 밖)이 이 지시서가 PR 을 연다고 적었는지. `완료 기준:` 한 줄도 본다
 function completionOpensPr(lines: string[]): boolean {
-  return completionLines(lines).some(({ text }) => OPENS_PR.test(text))
+  return completionLines(lines).some(({ text }) => opensPrText(text))
 }
 
 // 머리 주석의 「완료 시점」. 완료 기준이 PR 을 여는 데서 끝나고 머지 확인도, 사람이 머지한다는 표시도 없으면 PR 을 연다고 적은 줄 번호
@@ -624,7 +634,7 @@ const OPEN_PR_DONE_HINT = '완료 기준이 PR 을 여는 데서 끝나고 머�
   '사람이 머지하면 `merge.by: human`(줄 형식은 `머지는 사람이 한다`)을 적고, 아니면 완료 기준에 MERGED 확인을 적는다'
 function openPrDoneProblem(spec: Spec): number | null {
   const rows = completionLines(spec.lines)
-  const opens = rows.find(({ text }) => OPENS_PR.test(text))
+  const opens = rows.find(({ text }) => opensPrText(text))
   if (!opens || rows.some(({ text }) => MERGED_DONE.test(text))) return null
   try {
     if (assignsMergeToHuman(spec.text)) return null
