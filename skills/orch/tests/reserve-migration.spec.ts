@@ -1015,10 +1015,12 @@ describe('ADR 예약', () => {
     const oldDir = 'src/main/resources/playbooks/payment-20261206142823'
     const newDir = 'src/main/resources/playbooks/payment-20261206142824'
     const unrelated = 'src/main/resources/playbooks/payment-202612061428239/PLAYBOOK.md'
+    const otherModule = 'db/billing/V20261206142823__billing.sql'
     assert.equal(ok(reserve(args, { cwd: repo })), `RESERVED api V20261206142823 ${oldPath}\n`)
     write(join(repo, oldPath), 'public class V20261206142823__PaymentPlaybook {\n  static final String SUFFIX = "-20261206142823";\n}\n')
     write(join(repo, oldDir, 'PLAYBOOK.md'), '# playbook\n')
     write(join(repo, unrelated), '# other\n')
+    write(join(repo, otherModule), 'select 1;\n')
     git(['add', '.'])
     git(['commit', '-q', '-m', 'java migration with resources'])
     // 다른 브랜치의 열린 PR 이 같은 번호를 써서 --again 이 새 번호를 받는다
@@ -1032,6 +1034,7 @@ describe('ADR 예약', () => {
     assert.equal(existsSync(join(repo, newDir, 'PLAYBOOK.md')), true)
     assert.equal(existsSync(join(repo, oldDir)), false)
     assert.equal(existsSync(join(repo, unrelated)), true, '번호 뒤에 숫자가 더 붙은 경로는 같은 번호가 아니라 옮기지 않는다')
+    assert.equal(existsSync(join(repo, otherModule)), true, '같은 번호를 쓰는 다른 모듈의 마이그레이션은 그 모듈의 예약이라 옮기지 않는다')
     assert.equal(porcelain([`${oldDir}/PLAYBOOK.md`, `${newDir}/PLAYBOOK.md`], repo), `R  ${oldDir}/PLAYBOOK.md -> ${newDir}/PLAYBOOK.md\n`)
     assert.equal(
       readFileSync(join(repo, newPath), 'utf8'),

@@ -38,7 +38,7 @@
 //               (Java 는 클래스 이름 `V<버전>__<이름>`. 번호가 그대로여도 설명이 바뀌면 클래스 이름을 고친다.
 //               ADR 은 `ADR-<번호>` 라 번호가 그대로면 본문을 바꾸지 않는다. SQL 은 파일 안에 버전이 없어 이름만 바꾼다)
 //               SQL 과 Java 에서 8자리 이상의 번호가 바뀌면 옛 번호를 이름에 가진 다른 추적 경로(리소스 폴더나 파일)도 새 번호로
-//               git mv 하고 RENAMED 줄을 더 낸다. 기준 브랜치에 있거나 새 이름이 이미 있는 경로는 옮기지 않고 stderr 에 경고한다.
+//               git mv 하고 RENAMED 줄을 더 낸다. 다른 마이그레이션 파일(`V<번호>__…`)은 그 예약의 것이라 옮기지 않는다. 기준 브랜치에 있거나 새 이름이 이미 있는 경로는 옮기지 않고 stderr 에 경고한다.
 //               추적 파일 안에 남은 옛 번호(예: Java 의 SUFFIX 상수)는 고치지 않고 stderr 에 경로와 줄을 보인다
 //     --prune   번호를 받지 않고 정리만 한다. 형식이 틀린 예약도 파일에서 뺀다. --repo 밖의 옵션과 함께 주면 사용법 오류다
 //     옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts)
@@ -377,6 +377,8 @@ function renameForReservation(repo: string, target: Target, reservation: Reserva
 const RELATED_MIN_DIGITS = 8
 // 남은 참조 경고는 이 줄 수까지만 보인다
 const RELATED_REF_MAX = 20
+// Flyway 마이그레이션 파일 이름 꼴. 함께 옮기는 대상에서 뺀다
+const MIGRATION_NAME = /^V\d[\d._]*__/
 
 // --rename 이 번호를 바꾼 SQL 과 Java 마이그레이션에서, 옛 번호를 이름에 가진 추적 경로(리소스 폴더나 파일)를 새 번호로 함께 git mv 한다.
 // 번호가 경로 조각 안에 숫자로 끊겨 있을 때만 같은 번호로 본다(앞뒤가 숫자가 아님). 가장 위의 조각을 통째로 옮긴다.
@@ -399,7 +401,8 @@ function moveRelatedPaths(root: string, target: Target, oldLabel: string, newLab
     if (!file || file === movedPath) continue
     const parts = file.split('/')
     const at = parts.findIndex((part) => token().test(part))
-    if (at < 0) continue
+    // 다른 모듈의 마이그레이션(`V<번호>__…`)은 그 모듈의 예약이 가진 파일이라 옮기지 않는다. 옮기면 그 예약과 충돌 검사가 어긋난다
+    if (at < 0 || MIGRATION_NAME.test(parts[at])) continue
     const from = parts.slice(0, at + 1).join('/')
     if (!moves.has(from)) moves.set(from, [...parts.slice(0, at), parts[at].replace(token(), newVersion)].join('/'))
   }
