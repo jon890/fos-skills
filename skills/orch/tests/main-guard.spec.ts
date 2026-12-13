@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { after, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { inheritOverride, overrideHash } from '../scripts/lib/main-guard-context.ts'
-import { guardWrite, mainDoctorLines } from '../scripts/lib/main-guard.ts'
+import { callerRun, guardWrite, mainDoctorLines } from '../scripts/lib/main-guard.ts'
 import { allLaunches, forgetLaunch, readLaunch, recordLaunch } from '../scripts/lib/launched.ts'
 import { recordHistory } from '../scripts/lib/launch-history.ts'
 import { registerRun } from '../scripts/lib/loop.ts'
@@ -28,8 +28,9 @@ const s = JSON.parse(fs.readFileSync(process.env.GUARD_STATE, 'utf8'))
 fs.appendFileSync(process.env.GUARD_LOG, JSON.stringify(a) + '\\n')
 if (a[1] === 'worker-show' && s.showFailOnce) { s.showFailOnce = false; fs.writeFileSync(process.env.GUARD_STATE, JSON.stringify(s)); fs.writeSync(1, JSON.stringify({ ok: false, error: 'transient' })); process.exit(1) }
 let result = {}
-if (a[1] === 'run-list') result = { runs: [{ id: 'main', coordinator_handle: 'tm' }, { id: 'other', coordinator_handle: 'to' }] }
-else if (a[0] === 'terminal' && a[1] === 'list') result = { terminals: [{ handle: 'tm', agentIdentity: 'codex' }, { handle: 'to', agentIdentity: 'codex' }] }
+if (a[1] === 'run-list') result = { runs: s.runs ?? [{ id: 'main', coordinator_handle: 'tm' }, { id: 'other', coordinator_handle: 'to' }] }
+else if (a[0] === 'terminal' && a[1] === 'list') result = { terminals: s.terminals ?? [{ handle: 'tm', agentIdentity: 'codex' }, { handle: 'to', agentIdentity: 'codex' }] }
+else if (a[1] === 'run-current' && s.mismatch) { console.error('TERMINAL-HANDLE-MISMATCH 현재 창: focused. export ORCA_TERMINAL_HANDLE=focused'); process.exit(1) }
 else if (a[1] === 'run-current' && s.slowOnce) { s.slowOnce = false; fs.writeFileSync(process.env.GUARD_STATE, JSON.stringify(s)); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000); result = {} }
 else if (a[1] === 'run-current') result = { run: s.caller === null ? null : { id: s.caller } }
 else if (a[1] === 'send') result = { message: { id: 'notice' } }
@@ -54,6 +55,8 @@ beforeEach(() => {
   writeFileSync(log, '')
   delete process.env.ORCH_MAIN_GUARD_RECEIPT
   delete process.env.ORCH_LOOP_CALLER
+  delete process.env.ORCA_AGENT_PANE
+  delete process.env.ORCA_PANE_KEY
   process.env.ORCA_TERMINAL_HANDLE = 'bound-coordinator'
   process.env.ORCA = orca
   process.env.GUARD_STATE = state
@@ -94,6 +97,58 @@ test('Run 이 묶인 세션의 메인 조회 실패와 호출자 조회 실패�
   settings({ fail: 'run-list' })
   assert.equal(guardWrite(repo, 'board set', undefined).code, 1)
   settings({ fail: 'run-current' })
+  assert.equal(guardWrite(repo, 'board set', undefined).code, 1)
+})
+
+const paneRow = (handle: string, tabId: string, leafId: string, worktreePath: string) =>
+  ({ handle, tabId, leafId, worktreePath, connected: true, agentIdentity: 'codex' })
+
+test('핸들이 어긋나면 화면의 창 대신 이 세션의 탭과 pane 에 맞는 핸들을 안내한다', () => {
+  process.env.ORCA_AGENT_PANE = 'agent-tab:agent-leaf'
+  process.env.ORCA_PANE_KEY = 'screen-tab:agent-leaf'
+  settings({ terminals: [paneRow('focused', 'screen-tab', 'agent-leaf', repo), paneRow('own', 'agent-tab', 'agent-leaf', repo)] })
+  const caller = callerRun()
+  assert.equal(caller.kind, 'unknown')
+  if (caller.kind !== 'unknown') return
+  assert.match(caller.error, /TERMINAL-HANDLE-MISMATCH.*pane 핸들은 own/)
+  assert.doesNotMatch(caller.error, /focused|export|run-use/)
+  assert.equal(calls().some(a => a[1] === 'run-current'), false)
+})
+
+test('이 세션의 pane 을 확인할 수 없으면 다른 터미널로 Run 을 옮기기 전에 사람에게 확인하도록 안내한다', () => {
+  process.env.ORCA_AGENT_PANE = 'agent-tab:agent-leaf'
+  process.env.ORCA_PANE_KEY = 'screen-tab:agent-leaf'
+  settings({ terminals: [paneRow('focused', 'screen-tab', 'agent-leaf', repo)] })
+  const caller = callerRun()
+  assert.equal(caller.kind, 'unknown')
+  if (caller.kind !== 'unknown') return
+  assert.match(caller.error, /다른 터미널로 run-use 하지 말고 사람에게 확인/)
+  assert.doesNotMatch(caller.error, /focused|export/)
+  assert.equal(calls().some(a => a[1] === 'run-list'), false)
+})
+
+test('Orca 가 핸들 어긋남을 직접 반환해도 화면의 핸들을 복구 안내에 옮기지 않는다', () => {
+  settings({ mismatch: true })
+  const caller = callerRun()
+  assert.equal(caller.kind, 'unknown')
+  if (caller.kind !== 'unknown') return
+  assert.match(caller.error, /사람에게 확인/)
+  assert.doesNotMatch(caller.error, /focused|export/)
+})
+
+test('이 세션의 핸들이 다른 Run 의 메인이면 그 Run 과 저장소를 알리고 쓰기를 멈춘다', () => {
+  const foreignRepo = join(root, 'foreign-repo')
+  assert.equal(spawnSync('git', ['init', '-q', foreignRepo]).status, 0)
+  process.env.ORCA_AGENT_PANE = 'agent-tab:agent-leaf'
+  settings({
+    terminals: [paneRow('own', 'agent-tab', 'agent-leaf', foreignRepo)],
+    runs: [{ id: 'foreign-run', coordinator_handle: 'own' }],
+  })
+  const caller = callerRun()
+  assert.equal(caller.kind, 'unknown')
+  if (caller.kind !== 'unknown') return
+  assert.match(caller.error, /Run foreign-run 의 코디네이터/)
+  assert.ok(caller.error.includes(foreignRepo))
   assert.equal(guardWrite(repo, 'board set', undefined).code, 1)
 })
 

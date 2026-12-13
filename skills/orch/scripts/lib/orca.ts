@@ -44,19 +44,39 @@ export function orca(args: string[], opts?: RunOptions): RunResult {
   return done
 }
 
-// 셸 핸들을 자동으로 바꾸거나 실패한 쓰기를 다시 보내지 않는다. pane 이 일치할 때만 다른 창임을 확정한다.
+function connectedTerminals(opts?: RunOptions): Record<string, unknown>[] | null {
+  const listed = run([orcaBin(), 'terminal', 'list', '--limit', '10000', '--json'], { ...opts, timeoutMs: 3_000 })
+  if (listed.code !== 0) return null
+  let body: Record<string, unknown>
+  try { body = objectOr(JSON.parse(listed.stdout)) } catch { return null }
+  const result = objectOr(body.result)
+  if (body.ok !== true || !Array.isArray(result.terminals) || result.truncated) return null
+  return result.terminals.filter(isObject).filter(r => typeof r.handle === 'string' && !!r.handle && r.connected === true && r.orphaned !== true)
+}
+
+function paneTerminals(rows: Record<string, unknown>[], pane?: string): Record<string, unknown>[] {
+  if (!pane) return []
+  return rows.filter(r => typeof r.tabId === 'string' && typeof r.leafId === 'string' && `${r.tabId}:${r.leafId}` === pane)
+}
+
+export function agentPaneTerminal(): { handle: string; worktreePath: string | null } | null {
+  const pane = process.env.ORCA_AGENT_PANE
+  if (!pane) return null
+  const rows = paneTerminals(connectedTerminals() ?? [], pane)
+  if (rows.length !== 1) return null
+  const row = rows[0]
+  return { handle: String(row.handle), worktreePath: typeof row.worktreePath === 'string' ? row.worktreePath : null }
+}
+
+// 셸 핸들을 자동으로 바꾸거나 실패한 쓰기를 다시 보내지 않는다.
 function terminalHandleHint(opts: RunOptions | undefined, exactOnly: boolean): string {
   const env = { ...process.env, ...opts?.env }
   const handle = env.ORCA_TERMINAL_HANDLE
-  if (!handle || (exactOnly && !env.ORCA_PANE_KEY)) return ''
-  const listed = run([orcaBin(), 'terminal', 'list', '--limit', '10000', '--json'], { ...opts, timeoutMs: 3_000 })
-  if (listed.code !== 0) return ''
-  let body: Record<string, unknown>
-  try { body = objectOr(JSON.parse(listed.stdout)) } catch { return '' }
-  const result = objectOr(body.result)
-  if (body.ok !== true || !Array.isArray(result.terminals) || result.truncated) return ''
-  const rows = result.terminals.filter(isObject).filter(r => typeof r.handle === 'string' && r.connected === true && r.orphaned !== true)
-  const exact = env.ORCA_PANE_KEY ? rows.filter(r => `${r.tabId}:${r.leafId}` === env.ORCA_PANE_KEY) : []
+  if (!handle || (exactOnly && !env.ORCA_AGENT_PANE && !env.ORCA_PANE_KEY)) return ''
+  const rows = connectedTerminals(opts)
+  if (!rows) return ''
+  const agent = paneTerminals(rows, env.ORCA_AGENT_PANE)
+  const exact = agent.length ? agent : paneTerminals(rows, env.ORCA_PANE_KEY)
   if (exact.length === 1) {
     if (exact[0].handle === handle) return ''
     return `TERMINAL-HANDLE-MISMATCH 셸 핸들 ${handle} 은 현재 창의 핸들이 아니다. 현재 창: ${exact[0].handle}. export ORCA_TERMINAL_HANDLE=${shQuote(String(exact[0].handle))} 로 고친 뒤 다시 실행한다`
