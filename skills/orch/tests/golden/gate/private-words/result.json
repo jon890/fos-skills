@@ -1,0 +1,206 @@
+{
+  "stdout": "GATE-FAIL 1\n  비공개 낱말 목록의 낱말이 있다(값은 보이지 않는다): PR 본문 1번째 줄(목록 1번째 줄), 일반 댓글 7 1번째 줄(목록 1번째 줄). 그 글을 고친 뒤 다시 건다\n  비공개 낱말 검사: 코드 줄 댓글 조회 실패\n",
+  "stderr": "경고: 리뷰 영수증 검사가 꺼져 있다. 검사하려면 queue.auto_review 에 trusted_bots 또는 review_checks 를 설정한다.\n",
+  "code": 1,
+  "states": {
+    "state/gh/logs/2026-11-10.jsonl": "{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"repo view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n"
+  },
+  "ghCalls": [
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "state,headRefOid,headRefName,baseRefName,mergeable,mergeCommit",
+        "--jq",
+        "."
+      ],
+      "opts": {
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "isCrossRepository",
+        "--jq",
+        ".isCrossRepository"
+      ],
+      "opts": {
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "url",
+        "--jq",
+        ".url"
+      ],
+      "opts": {
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "title,author,isDraft",
+        "--jq",
+        "{title, author: .author.login, isDraft} | tojson"
+      ],
+      "opts": {
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/rules/branches/main",
+        "--jq",
+        "[.[] | select(.type == \"required_status_checks\") | .parameters.required_status_checks[].context] | unique | tojson"
+      ],
+      "opts": {
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "statusCheckRollup,headRefOid",
+        "--jq",
+        "."
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cacheKey": "[\"checks\",\"1\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",[\"Tests\"]]",
+        "refresh": false,
+        "ttlSeconds": "<fn>"
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "mergeable",
+        "--jq",
+        ".mergeable"
+      ],
+      "opts": {
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "body,headRefOid",
+        "--jq",
+        "."
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/pulls/1/files?per_page=100",
+        "--paginate",
+        "--jq",
+        ".[] | {filename, previous_filename, status} | @json"
+      ],
+      "opts": {
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "repo",
+        "view",
+        "--json",
+        "visibility"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo"
+      }
+    },
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/issues/1/comments?per_page=100",
+        "--paginate",
+        "--jq",
+        ".[] | [.id, (.body // \"\")] | @json"
+      ],
+      "opts": {
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/pulls/1/reviews?per_page=100",
+        "--paginate",
+        "--jq",
+        ".[] | [.id, (.body // \"\")] | @json"
+      ],
+      "opts": {
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/pulls/1/comments?per_page=100",
+        "--paginate",
+        "--jq",
+        ".[] | [.id, (.body // \"\")] | @json"
+      ],
+      "opts": {
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "body",
+        "--jq",
+        ".body"
+      ],
+      "opts": {
+        "cache": false
+      }
+    }
+  ]
+}

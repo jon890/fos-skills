@@ -1,0 +1,268 @@
+// GitHub 포트의 메모리 모델. 테스트가 저장소와 PR 사실을 꾸며 놓으면 포트 메서드가 그 상태에서 답한다.
+// 실패는 failNext 로 꾸민다. 꾸민 실패의 뒤처리는 gh() 의 ghDirect 와 같다.
+//   - 틱에 연결 실패가 표시돼 있으면 실행 없이 건너뛴다(skipped).
+//   - 결과를 틱에 알린다(recordGhNetworkResult). 연결 실패면 다음 호출부터 건너뛴다.
+//   - 머지 전 검사(withGhRetryableErrors) 안이면 연결 실패는 GhOffline, 한도는 GhRateLimit 으로 던진다.
+// 응답 캐시는 흉내 내지 않는다. 실패 값의 command 는 gh 구현이 부를 명령줄(ghArgv)이다.
+// 테스트만 이 파일을 import 한다(tests/github-port-static.spec.ts 가 본다).
+
+import { GH_TICK_SKIPPED, ghResource, ghRetryable, GhOffline, throwOnGhRateLimit } from './gh-call.ts'
+import { ghTickOffline, ghTransportFailed, recordGhNetworkResult } from '../gh-tick.ts'
+import type { RunResult } from '../proc.ts'
+import { ghArgv } from './gh-port.ts'
+import type { Invocation } from './gh-port.ts'
+import type { CheckSnapshot, GhFailure, GitHub, Got, PrFacts, PrText, PrTextKind, RateLimits, RepoRef } from './types.ts'
+import { CONNECTIONS, readReviewPages } from './review-pages.ts'
+import type { Connection, ReviewPageRequest } from './review-pages.ts'
+
+export type MemoryMethod =
+  | 'repos.requiredChecks' | 'repos.currentUser' | 'repos.permission' | 'repos.info'
+  | 'pulls.view' | 'pulls.files' | 'pulls.texts' | 'pulls.reviews' | 'pulls.unresolvedThreads' | 'pulls.updateBranch'
+  | 'checks.rollup' | 'checks.headRuns' | 'checks.run' | 'checks.job' | 'checks.runJobs' | 'checks.commitStatuses'
+  | 'checks.checkRun' | 'checks.jobLog' | 'checks.reviewRuns' | 'checks.rerunFailed' | 'checks.rateLimitReset'
+
+// 꾸밀 실패. offline 은 연결 실패, rateLimit 은 API 한도다. resetAt 은 초기화 시각(밀리초)이다
+export type MemoryFailure =
+  | { kind: 'exit'; code?: number; stderr?: string; stdout?: string }
+  | { kind: 'timeout' }
+  | { kind: 'offline' }
+  | { kind: 'rateLimit'; resource?: string; resetAt?: number; secondary?: boolean }
+
+// 봇 리뷰 GraphQL 의 PR 노드. 연결마다 노드를 모두 두고 쪽 크기(기본 50)로 잘라 준다
+export type MemoryReviews = {
+  pr: Record<string, unknown>
+  comments?: Record<string, unknown>[]
+  reviews?: Record<string, unknown>[]
+  reviewThreads?: Record<string, unknown>[]
+  timelineItems?: Record<string, unknown>[]
+  pageSize?: number
+}
+
+export type MemoryState = {
+  // base 별 필수 체크. plan-limited 는 무료 플랜이라 규칙을 읽지 못하는 저장소다
+  requiredChecks: Record<string, string[] | 'plan-limited'>
+  user: string | null
+  permissions: Record<string, string>
+  repo: { visibility?: string; url?: string; api?: unknown }
+  prs: Record<string, PrFacts>
+  threads: Record<string, string>
+  files: Record<string, unknown[]>
+  texts: Record<string, Partial<Record<PrTextKind, PrText[]>>>
+  reviews: Record<string, MemoryReviews>
+  headRuns: Record<string, unknown>
+  runs: Record<string, unknown>
+  jobs: Record<string, unknown>
+  runJobs: Record<string, unknown>
+  commitStatuses: Record<string, unknown>
+  checkRuns: Record<string, unknown>
+  jobLogs: Record<string, string>
+  reviewRuns: Record<string, unknown>
+  rateLimits: RateLimits | null
+  updated: { n: number; expectedHead?: string }[]
+  reruns: string[]
+}
+
+export function emptyMemoryState(): MemoryState {
+  return {
+    requiredChecks: {}, user: null, permissions: {}, repo: {}, prs: {}, threads: {}, files: {}, texts: {}, reviews: {},
+    headRuns: {}, runs: {}, jobs: {}, runJobs: {}, commitStatuses: {}, checkRuns: {}, jobLogs: {}, reviewRuns: {},
+    rateLimits: null, updated: [], reruns: [],
+  }
+}
+
+// 메모리에 없는 사실을 물으면 gh 가 404 로 끝난 것처럼 답한다
+const NOT_FOUND: MemoryFailure = { kind: 'exit', code: 1, stderr: 'HTTP 404: Not Found' }
+
+export class MemoryGitHub implements GitHub {
+  state: MemoryState
+  readonly calls: { method: MemoryMethod; args: unknown[] }[] = []
+  private readonly failures = new Map<MemoryMethod, MemoryFailure[]>()
+  private readonly changes = new Map<string, (state: MemoryState) => void>()
+  private readonly counts = new Map<MemoryMethod, number>()
+  private readonly everyCall: ((method: MemoryMethod, args: unknown[]) => void)[] = []
+
+  constructor(state: Partial<MemoryState> = {}) {
+    this.state = { ...emptyMemoryState(), ...state }
+  }
+
+  // 다음 호출 하나를 이 실패로 끝낸다. 여러 번 부르면 차례로 쓴다
+  failNext(method: MemoryMethod, failure: MemoryFailure): this {
+    this.failures.set(method, [...(this.failures.get(method) ?? []), failure])
+    return this
+  }
+
+  // n 번째(1부터) 호출 직전에 상태를 바꾼다. 기다리는 동안 체크가 끝나는 것 같은 시간에 따른 변화를 꾸민다
+  onCall(method: MemoryMethod, n: number, change: (state: MemoryState) => void): this {
+    this.changes.set(`${method}#${n}`, change)
+    return this
+  }
+
+  // 모든 호출 직전에 부른다. 조회할 때마다 줄어드는 대기처럼 호출 수에 따라 바뀌는 상태를 꾸민다(onCall 의 일반형)
+  onEveryCall(change: (method: MemoryMethod, args: unknown[]) => void): this {
+    this.everyCall.push(change)
+    return this
+  }
+
+  // 봇 리뷰 GraphQL 한 쪽. 저장한 노드를 쪽 크기로 잘라 준다. 테스트 도우미가 다른 쪽 나누기를 흉내 낼 때 덮어쓴다
+  protected reviewPage(n: number | string, request: ReviewPageRequest): Record<string, unknown> | undefined {
+    const stored = this.state.reviews[String(n)]
+    return stored ? reviewPage(stored, request) : undefined
+  }
+
+  // 호출을 기록하고 꾸민 실패가 있으면 gh() 와 같게 뒤처리한 실패 값을 돌려준다.
+  // viaGh 가 false 면 gh() 를 거치지 않는 호출(스레드 명령)이라 틱 오프라인, 연결 기록, 재시도 예외를 건너뛴다
+  private enter(method: MemoryMethod, args: unknown[], call: Invocation, host: string, viaGh = true): GhFailure | null {
+    this.calls.push({ method, args })
+    const count = (this.counts.get(method) ?? 0) + 1
+    this.counts.set(method, count)
+    this.changes.get(`${method}#${count}`)?.(this.state)
+    for (const change of this.everyCall) change(method, args)
+    const command = `gh ${call.args.join(' ')}`
+    if (!viaGh) {
+      const failure = this.failures.get(method)?.shift()
+      if (!failure) return null
+      const { code, stdout, stderr, timedOut } = failedResult(failure)
+      return { kind: timedOut ? 'timeout' : 'exit', code, stdout, stderr, command }
+    }
+    if (ghTickOffline()) return { kind: 'skipped', code: 1, stdout: '', stderr: GH_TICK_SKIPPED, command }
+    const failure = this.failures.get(method)?.shift()
+    const result = failure ? failedResult(failure) : { code: 0, stdout: '', stderr: '', timedOut: false }
+    recordGhNetworkResult(result, host)
+    if (!failure) return null
+    if (ghRetryable()) {
+      if (ghTransportFailed(result)) throw new GhOffline()
+      throwOnGhRateLimit(result, host, failure.kind === 'rateLimit' && failure.resource ? failure.resource : ghResource(call.args))
+    }
+    return { kind: result.timedOut ? 'timeout' : 'exit', code: result.code, stdout: result.stdout, stderr: result.stderr, command }
+  }
+
+  // 사실이 있으면 값, 없으면 404 실패다
+  private answer<T>(method: MemoryMethod, args: unknown[], call: Invocation, host: string, value: () => T | undefined): Got<T> {
+    const failure = this.enter(method, args, call, host)
+    if (failure) return { ok: false, failure }
+    const found = value()
+    if (found !== undefined) return { ok: true, value: found }
+    const result = failedResult(NOT_FOUND)
+    return { ok: false, failure: { kind: 'exit', code: result.code, stdout: '', stderr: result.stderr, command: `gh ${call.args.join(' ')}` } }
+  }
+
+  private pr(n: number | string): PrFacts | undefined {
+    return this.state.prs[String(n)]
+  }
+
+  repos: GitHub['repos'] = {
+    requiredChecks: (ref, base, opts = {}) => this.answer('repos.requiredChecks', [ref, base, opts], ghArgv.requiredChecks(ref, base), ref.host, () => {
+      const names = this.state.requiredChecks[base]
+      if (names === 'plan-limited') return { names: [], planLimited: true as const }
+      return names === undefined ? undefined : { names: names.filter((name) => name) }
+    }),
+    currentUser: (host, read) => this.answer('repos.currentUser', [host, read], ghArgv.currentUser(host, read), host ?? 'github.com', () => this.state.user ?? undefined),
+    permission: (ref, login, read) => this.answer('repos.permission', [ref, login, read], ghArgv.permission(ref, login, read), ref.host,
+      () => this.state.permissions[login] ?? null),
+    info: (ref, shape, read) => this.answer('repos.info', [ref, shape, read], ghArgv.info(ref, shape, read), ref?.host ?? 'github.com', () => {
+      if (shape === 'api') return this.state.repo.api
+      const value = this.state.repo[shape]
+      return value === undefined ? undefined : { [shape]: value }
+    }),
+  }
+
+  pulls: GitHub['pulls'] = {
+    view: (n, fields, opts = {}) => this.answer('pulls.view', [n, fields, opts], ghArgv.view(n, fields, opts.shape, opts.cwd), 'github.com', () => {
+      const pr = this.pr(n)
+      if (!pr) return undefined
+      return Object.fromEntries(fields.split(',').map((field) => [field, pr[field] ?? null]))
+    }),
+    files: (ref, n, shape, read) => this.answer('pulls.files', [ref, n, shape, read], ghArgv.files(ref, n, shape, read), ref.host, () => {
+      const files = this.state.files[String(n)]
+      if (!files) return undefined
+      return shape === 'lines'
+        ? files.map((file) => {
+          const row = file as Record<string, unknown>
+          return { filename: row.filename, previous_filename: row.previous_filename ?? null, status: row.status ?? null }
+        })
+        : files
+    }),
+    texts: (ref, n, kind) => this.answer('pulls.texts', [ref, n, kind], ghArgv.texts(ref, n, kind), ref.host, () => this.state.texts[String(n)]?.[kind] ?? []),
+    reviews: (ref, n, head, read) => readReviewPages((request) => {
+      const failure = this.enter('pulls.reviews', [ref, n, head, request], ghArgv.reviewPage(ref, n, request, read), ref.host)
+      if (failure) return undefined
+      return this.reviewPage(n, request)
+    }, head),
+    unresolvedThreads: async (ref, pr, command) => {
+      // gh 구현처럼 스레드 명령의 한도 오류는 늘 GhRateLimit 으로 던지고 stderr 는 그대로 흘린다
+      const args = [ref, pr, command]
+      const failure = this.enter('pulls.unresolvedThreads', args, { args: ['bash', '-c', command], opts: {} }, ref.host, false)
+      if (failure) {
+        throwOnGhRateLimit({ code: failure.code, stdout: failure.stdout, stderr: failure.stderr, timedOut: failure.kind === 'timeout' }, ref.host, 'graphql')
+        if (failure.stderr) process.stderr.write(failure.stderr)
+        return { ok: false, failure: { ...failure, command: `bash -c ${command}` } }
+      }
+      const value = this.state.threads[String(pr.number)]
+      if (value !== undefined) return { ok: true, value }
+      return { ok: false, failure: { kind: 'exit', code: 1, stdout: '', stderr: '', command: `bash -c ${command}` } }
+    },
+    updateBranch: (ref, n, expectedHead) => this.answer('pulls.updateBranch', [ref, n, expectedHead], ghArgv.updateBranch(ref, n, expectedHead), ref.host ?? 'github.com', () => {
+      const pr = this.pr(n)
+      if (!pr) return undefined
+      if (expectedHead && pr.headRefOid !== expectedHead) return undefined
+      this.state.updated.push({ n, ...(expectedHead ? { expectedHead } : {}) })
+      return '{"message":"Updating pull request branch.","url":""}\n'
+    }),
+  }
+
+  checks: GitHub['checks'] = {
+    rollup: (n, head, opts) => this.answer('checks.rollup', [n, head, opts], ghArgv.rollup(n, head, opts), 'github.com', () => {
+      const pr = this.pr(n)
+      return pr ? { headRefOid: String(pr.headRefOid ?? ''), statusCheckRollup: pr.statusCheckRollup ?? [] } as CheckSnapshot : undefined
+    }),
+    headRuns: (ref, head, opts) => this.answer('checks.headRuns', [ref, head, opts], ghArgv.headRuns(ref, head, opts), ref.host, () => this.state.headRuns[head]),
+    run: (ref, id, read) => this.answer('checks.run', [ref, id, read], ghArgv.run(ref, id, read), ref.host, () => this.state.runs[String(id)]),
+    job: (ref, id, read) => this.answer('checks.job', [ref, id, read], ghArgv.job(ref, id, read), ref.host, () => this.state.jobs[String(id)]),
+    runJobs: (ref, run, read) => this.answer('checks.runJobs', [ref, run, read], ghArgv.runJobs(ref, run, read), ref.host, () => this.state.runJobs[String(run)]),
+    commitStatuses: (ref, sha, read) => this.answer('checks.commitStatuses', [ref, sha, read], ghArgv.commitStatuses(ref, sha, read), ref.host, () => this.state.commitStatuses[sha]),
+    checkRun: (ref, id, read) => this.answer('checks.checkRun', [ref, id, read], ghArgv.checkRun(ref, id, read), ref.host, () => this.state.checkRuns[String(id)]),
+    jobLog: (ref, job, read) => this.answer('checks.jobLog', [ref, job, read], ghArgv.jobLog(ref, job, read, true), ref.host, () => this.state.jobLogs[String(job)]),
+    reviewRuns: (ref, q, read) => this.answer('checks.reviewRuns', [ref, q, read], ghArgv.reviewRuns(ref, q, read), ref.host,
+      () => this.state.reviewRuns[`${q.workflow}:${q.status}:${q.page}`] ?? { total_count: 0, workflow_runs: [] }),
+    rerunFailed: (ref, run, read) => this.answer('checks.rerunFailed', [ref, run, read], ghArgv.rerunFailed(ref, run, read), ref.host, () => {
+      this.state.reruns.push(String(run))
+      return ''
+    }),
+    rateLimitReset: (host, read) => this.answer('checks.rateLimitReset', [host, read], ghArgv.rateLimit(host, read), host, () => this.state.rateLimits),
+  }
+}
+
+// 꾸민 실패를 gh 가 냈을 결과로 바꾼다. 연결 실패와 한도의 stderr 는 gh 가 내는 글과 같은 꼴이라 lib/gh-tick.ts 와 lib/gh.ts 의 판별을 그대로 지난다
+function failedResult(failure: MemoryFailure): RunResult {
+  switch (failure.kind) {
+    case 'exit': return { code: failure.code ?? 1, stdout: failure.stdout ?? '', stderr: failure.stderr ?? '', timedOut: false }
+    case 'timeout': return { code: 124, stdout: '', stderr: '', timedOut: true }
+    case 'offline': return { code: 1, stdout: '', stderr: 'error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n', timedOut: false }
+    case 'rateLimit': {
+      const headers = failure.resetAt === undefined ? [] : ['x-ratelimit-remaining: 0', `x-ratelimit-reset: ${Math.floor(failure.resetAt / 1000)}`]
+      const text = failure.secondary ? 'You have exceeded a secondary rate limit' : 'API rate limit exceeded'
+      return { code: 1, stdout: '', stderr: [`HTTP 403: ${text}`, ...headers, ...(failure.resource ? [`x-ratelimit-resource: ${failure.resource}`] : [])].join('\n') + '\n', timedOut: false }
+    }
+  }
+}
+
+// 저장한 노드에서 GraphQL 한 쪽을 만든다. 커서는 노드 위치(숫자 글)다. timelineItems 는 끝에서부터 앞으로 읽는다
+function reviewPage(stored: MemoryReviews, request: ReviewPageRequest): Record<string, unknown> {
+  const size = stored.pageSize ?? 50
+  const page: Record<string, unknown> = { ...stored.pr }
+  for (const key of CONNECTIONS) {
+    if (!request.read.includes(key)) continue
+    const nodes = stored[key as Connection] ?? []
+    const cursor = request.cursors[key]
+    if (key === 'timelineItems') {
+      const end = cursor === undefined ? nodes.length : Number(cursor)
+      const start = Math.max(0, end - size)
+      page[key] = { pageInfo: { hasPreviousPage: start > 0, startCursor: String(start) }, nodes: nodes.slice(start, end) }
+      continue
+    }
+    const start = cursor === undefined ? 0 : Number(cursor)
+    const end = Math.min(nodes.length, start + size)
+    page[key] = { pageInfo: { hasNextPage: end < nodes.length, endCursor: String(end) }, nodes: nodes.slice(start, end) }
+  }
+  return page
+}

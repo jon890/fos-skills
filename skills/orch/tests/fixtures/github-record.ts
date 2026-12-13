@@ -1,0 +1,294 @@
+// GitHub 포트 계약 테스트(tests/github-contract.spec.ts)의 시나리오를 github-recorded/<이름>.json 으로 쓴다.
+//   node skills/orch/tests/fixtures/github-record.ts            합성 시나리오만 다시 쓴다(네트워크 없음)
+//   node skills/orch/tests/fixtures/github-record.ts --record   공개 저장소에서 읽기 응답을 녹화하고 합성 시나리오도 쓴다
+// 녹화는 공개 저장소 jon890/fos-skills 의 머지된 PR 과 그 HEAD 의 Actions 실행을 읽기만 한다.
+// 실패(종료 코드, 시간 초과, 건너뜀, 연결 실패, 한도)와 쓰기는 실제 GitHub 를 바꾸거나 일으킬 수 없어 합성한다.
+// 저장 전에 계정 이름과 메일을 정해진 값으로 바꾸고, 비공개 낱말 검사(lib/private-words.ts 의 textFindings)를 지나야 쓴다.
+//
+// 시나리오의 memory 는 메모리 모델이 시작할 상태다. gh 구현이 녹화를 읽은 결과(expected)에서 만든다.
+
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { gh } from '../../scripts/lib/gh.ts'
+import type { GhOptions, GhResult } from '../../scripts/lib/gh.ts'
+import { ghPort, withGhCall } from '../../scripts/lib/github/gh-port.ts'
+import type { MemoryFailure, MemoryMethod, MemoryReviews, MemoryState } from '../../scripts/lib/github/memory.ts'
+import type { GitHub, Got, RepoRef } from '../../scripts/lib/github/port.ts'
+import { readPrivateWords, textFindings } from '../../scripts/lib/private-words.ts'
+
+export type RecordedCall = { args: string[]; opts: Record<string, unknown>; result: GhResult }
+export type Scenario = {
+  name: string
+  source: 'recorded' | 'synthetic'
+  method: MemoryMethod
+  params: unknown[]
+  calls: RecordedCall[]
+  memory: Partial<MemoryState>
+  // 메모리 모델에 꾸밀 실패. 합성 실패 시나리오에만 있다
+  failure?: MemoryFailure
+  // 머지 전 검사(withGhRetryableErrors) 안에서 부른다. 연결 실패와 한도는 값 대신 이 이름의 예외로 끝난다
+  retryable?: true
+  throws?: 'GhOffline' | 'GhRateLimit'
+  expected?: unknown
+}
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+export const RECORDED_DIR = join(HERE, 'github-recorded')
+const OWNER = 'jon890'
+const ANON_OWNER = 'octo-owner'
+const PR = 1107
+const REF: RepoRef = { host: 'github.com', slug: `${OWNER}/fos-skills` }
+const ANON_REF: RepoRef = { host: 'github.com', slug: `${ANON_OWNER}/fos-skills` }
+const CWD = '<REPO>'
+
+// 함수 옵션(ttlSeconds)은 '<fn>' 으로 적는다
+export function plainOpts(opts: GhOptions): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(opts).filter(([, value]) => value !== undefined)
+    .map(([key, value]) => [key, typeof value === 'function' ? '<fn>' : value]))
+}
+
+// 메서드 이름으로 포트 메서드를 부른다
+export function callPort(port: GitHub, method: MemoryMethod, params: unknown[]): unknown {
+  const [area, name] = method.split('.') as [keyof GitHub, string]
+  const fn = (port[area] as unknown as Record<string, (...args: unknown[]) => unknown>)[name]
+  return fn(...params)
+}
+
+// 실패 값의 원래 예외는 비교하지 않는다
+export function comparable(value: unknown): unknown {
+  if (value && typeof value === 'object' && 'failure' in value) {
+    const { error: _error, ...failure } = (value as { failure: Record<string, unknown> }).failure
+    return { ...value, failure }
+  }
+  return value
+}
+
+// 계정 이름과 메일을 정해진 값으로 바꾼다. 메일이 있는 객체는 이름도 바꾼다
+function anonymize(text: string): string {
+  const swapped = text.split(OWNER).join(ANON_OWNER)
+  const scrub = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(scrub)
+    if (!value || typeof value !== 'object') return value
+    const row = Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scrub(item)]))
+    if (typeof row.email === 'string') {
+      row.email = 'owner@example.com'
+      if (typeof row.name === 'string') row.name = 'Octo Owner'
+    }
+    return row
+  }
+  const lines = swapped.split('\n')
+  try {
+    return JSON.stringify(scrub(JSON.parse(swapped))) + (swapped.endsWith('\n') ? '\n' : '')
+  } catch {
+    if (lines.length > 1 && lines.filter(Boolean).every((line) => { try { JSON.parse(line); return true } catch { return false } })) {
+      return lines.map((line) => line ? JSON.stringify(scrub(JSON.parse(line))) : line).join('\n')
+    }
+    return swapped
+  }
+}
+
+function anonymizeCall(call: RecordedCall, cwd: string): RecordedCall {
+  const opts = Object.fromEntries(Object.entries(call.opts).map(([key, value]) => [key, key === 'cwd' && value === cwd ? CWD : value]))
+  const args = call.args.map((arg) => arg.split(OWNER).join(ANON_OWNER))
+  if (typeof opts.cacheKey === 'string') opts.cacheKey = opts.cacheKey.split(OWNER).join(ANON_OWNER)
+  return { args, opts, result: { ...call.result, stdout: anonymize(call.result.stdout), stderr: call.result.stderr.split(OWNER).join(ANON_OWNER) } }
+}
+
+// 녹화한 호출을 차례로 돌려준다. 인자나 옵션이 녹화와 다르면 던진다
+export function replay(calls: readonly RecordedCall[]): { call: (args: string[], opts: GhOptions) => GhResult; left: () => number } {
+  let at = 0
+  return {
+    call(args, opts) {
+      const want = calls[at++]
+      if (!want) throw new Error(`녹화에 없는 gh 호출: ${JSON.stringify(args)}`)
+      const got = JSON.stringify({ args, opts: plainOpts(opts) })
+      const recorded = JSON.stringify({ args: want.args, opts: want.opts })
+      if (got !== recorded) throw new Error(`gh 호출이 녹화와 다르다\n받음: ${got}\n녹화: ${recorded}`)
+      return want.result
+    },
+    left: () => calls.length - at,
+  }
+}
+
+// gh 구현에 녹화를 돌려 결과를 얻는다. params 의 '<REPO>' 는 녹화 때의 cwd 자리다
+function expectedOf(method: MemoryMethod, params: unknown[], calls: RecordedCall[]): unknown {
+  const played = replay(calls)
+  return comparable(withGhCall(played.call, () => callPort(ghPort, method, params)))
+}
+
+function value<T>(got: unknown): T {
+  const done = got as Got<T>
+  if (!done.ok) throw new Error(`녹화한 호출이 실패했다: ${JSON.stringify(done.failure)}`)
+  return done.value
+}
+
+// 녹화 결과에서 메모리 모델의 시작 상태를 만든다
+function memoryFor(method: MemoryMethod, params: unknown[], expected: unknown, calls: RecordedCall[]): Partial<MemoryState> {
+  const n = String(PR)
+  switch (method) {
+    case 'repos.requiredChecks': {
+      const got = value<{ names: string[]; planLimited?: true }>(expected)
+      return { requiredChecks: { [String(params[1])]: got.planLimited ? 'plan-limited' : got.names } }
+    }
+    case 'repos.currentUser': return { user: value<string>(expected) }
+    case 'repos.permission': return { permissions: { [String(params[1])]: value<string>(expected) } }
+    case 'repos.info': return { repo: params[1] === 'api' ? { api: value(expected) } : { [String(params[1])]: (value<Record<string, unknown>>(expected))[String(params[1])] } }
+    case 'pulls.view': {
+      const facts = value<Record<string, unknown>>(expected)
+      return { prs: { [n]: facts } }
+    }
+    case 'pulls.files': return { files: { [n]: value<unknown[]>(expected) } }
+    case 'pulls.texts': return { texts: { [n]: { [String(params[2])]: value(expected) } } }
+    case 'pulls.reviews': {
+      const pages = expected as { ok: true; data: Record<string, unknown[]> }
+      const first = (JSON.parse(calls[0].result.stdout) as { data: { repository: { pullRequest: Record<string, unknown> } } }).data.repository.pullRequest
+      const pr = Object.fromEntries(Object.entries(first).filter(([key]) => !['comments', 'reviews', 'reviewThreads', 'timelineItems'].includes(key)))
+      const stored: MemoryReviews = { pr, comments: pages.data.comments as Record<string, unknown>[], reviews: pages.data.reviews as Record<string, unknown>[], reviewThreads: pages.data.reviewThreads as Record<string, unknown>[], timelineItems: pages.data.timelineItems as Record<string, unknown>[] }
+      return { reviews: { [n]: stored } }
+    }
+    case 'checks.rollup': return { prs: { [n]: value<Record<string, unknown>>(expected) } }
+    case 'checks.headRuns': return { headRuns: { [String(params[1])]: value(expected) } }
+    case 'checks.run': return { runs: { [String(params[1])]: value(expected) } }
+    case 'checks.job': return { jobs: { [String(params[1])]: value(expected) } }
+    case 'checks.runJobs': return { runJobs: { [String(params[1])]: value(expected) } }
+    case 'checks.commitStatuses': return { commitStatuses: { [String(params[1])]: value(expected) } }
+    case 'checks.checkRun': return { checkRuns: { [String(params[1])]: value(expected) } }
+    case 'checks.reviewRuns': {
+      const q = params[1] as { workflow: string; status: string; page: number }
+      return { reviewRuns: { [`${q.workflow}:${q.status}:${q.page}`]: value(expected) } }
+    }
+    case 'checks.rateLimitReset': return { rateLimits: value(expected) }
+    default: throw new Error(`녹화하지 않는 메서드: ${method}`)
+  }
+}
+
+// params 안의 '<REPO>' 를 실제 cwd 로 바꾼다
+export function withCwd(params: unknown[], cwd: string): unknown[] {
+  return JSON.parse(JSON.stringify(params).split(JSON.stringify(CWD).slice(1, -1)).join(cwd)) as unknown[]
+}
+
+type Plan = { name: string; method: MemoryMethod; params: unknown[] }
+
+function recordedPlans(head: string, runId: number, jobId: number): Plan[] {
+  const cwd = CWD
+  return [
+    { name: 'required-checks', method: 'repos.requiredChecks', params: [REF, 'main', {}] },
+    { name: 'current-user', method: 'repos.currentUser', params: ['github.com', { cwd }] },
+    { name: 'permission', method: 'repos.permission', params: [REF, OWNER, { cwd }] },
+    { name: 'info-visibility', method: 'repos.info', params: [null, 'visibility', { cwd }] },
+    { name: 'info-url', method: 'repos.info', params: [null, 'url', { cwd, cache: false }] },
+    { name: 'view-all', method: 'pulls.view', params: [PR, 'state,headRefOid,headRefName,baseRefName,mergeable,mergeCommit', {}] },
+    { name: 'view-field', method: 'pulls.view', params: [PR, 'mergeable', { shape: '.mergeable' }] },
+    { name: 'view-cross', method: 'pulls.view', params: [PR, 'isCrossRepository', { shape: '.isCrossRepository' }] },
+    { name: 'view-merge-commit', method: 'pulls.view', params: [PR, 'mergeCommit', { shape: '.mergeCommit.oid // ""' }] },
+    { name: 'view-summary', method: 'pulls.view', params: [PR, 'title,author,isDraft', { shape: '{title, author: .author.login, isDraft} | tojson' }] },
+    { name: 'view-body', method: 'pulls.view', params: [PR, 'body', { shape: '.body' }] },
+    { name: 'files-lines', method: 'pulls.files', params: [REF, PR, 'lines'] },
+    { name: 'texts-comments', method: 'pulls.texts', params: [REF, PR, 'comments'] },
+    { name: 'texts-reviews', method: 'pulls.texts', params: [REF, PR, 'reviews'] },
+    { name: 'texts-line-comments', method: 'pulls.texts', params: [REF, PR, 'lineComments'] },
+    { name: 'reviews', method: 'pulls.reviews', params: [REF, PR, head, { cwd }] },
+    { name: 'rollup', method: 'checks.rollup', params: [String(PR), head, { cwd }] },
+    { name: 'head-runs', method: 'checks.headRuns', params: [REF, head, { cwd }] },
+    { name: 'run', method: 'checks.run', params: [REF, runId, { cwd }] },
+    { name: 'run-jobs', method: 'checks.runJobs', params: [REF, runId, { cwd }] },
+    { name: 'job', method: 'checks.job', params: [REF, jobId, { cwd, cache: false }] },
+    { name: 'check-run', method: 'checks.checkRun', params: [REF, jobId, { cwd, cache: false }] },
+    { name: 'commit-statuses', method: 'checks.commitStatuses', params: [REF, head, { cwd, cache: false }] },
+    { name: 'review-runs', method: 'checks.reviewRuns', params: [REF, { workflow: 'ci.yml', status: 'completed', perPage: 1, page: 1 }, { cwd }] },
+  ]
+}
+
+function anonParams(params: unknown[]): unknown[] {
+  return JSON.parse(JSON.stringify(params, (_key, item) => item === undefined ? '<undefined>' : item).split(OWNER).join(ANON_OWNER),
+    (_key, item) => item === '<undefined>' ? undefined : item) as unknown[]
+}
+
+function record(cwd: string): Scenario[] {
+  process.env.ORCH_GH_CACHE = '0'
+  const viewed = JSON.parse(gh(['pr', 'view', String(PR), '--json', 'headRefOid'], { cwd, cache: false }).stdout) as { headRefOid: string }
+  const head = viewed.headRefOid
+  const runs = JSON.parse(gh(['api', `repos/${REF.slug}/actions/runs?head_sha=${head}&per_page=100`], { cwd, cache: false }).stdout) as { workflow_runs: { id: number }[] }
+  const runId = runs.workflow_runs[0].id
+  const jobs = JSON.parse(gh(['api', `repos/${REF.slug}/actions/runs/${runId}/jobs?per_page=100`], { cwd, cache: false }).stdout) as { jobs: { id: number }[] }
+  const jobId = jobs.jobs[0].id
+  const words = readPrivateWords()
+  return recordedPlans(head, runId, jobId).map((plan) => {
+    const calls: RecordedCall[] = []
+    const live = withCwd(plan.params, cwd)
+    withGhCall((args, opts) => {
+      const result = gh(args, opts)
+      calls.push({ args, opts: plainOpts(opts), result })
+      return result
+    }, () => callPort(ghPort, plan.method, live))
+    const anon = calls.map((call) => anonymizeCall(call, cwd))
+    const text = JSON.stringify(anon)
+    if (/[\w.+-]+@[\w-]+\.[\w.]+/.test(text.replaceAll('owner@example.com', '').replaceAll('noreply@github.com', ''))) throw new Error(`${plan.name}: 녹화에 메일 주소가 남았다`)
+    const found = textFindings(text, words, plan.name)
+    if (found.length > 0) throw new Error(`${plan.name}: 녹화에 비공개 낱말이 있다`)
+    const params = anonParams(plan.params).map((item) => item && typeof item === 'object' && 'slug' in item ? ANON_REF : item)
+    const expected = expectedOf(plan.method, withCwd(params, CWD), anon)
+    return { name: plan.name, source: 'recorded', method: plan.method, params, calls: anon, memory: memoryFor(plan.method, params, expected, anon), expected }
+  })
+}
+
+const SYN_REF: RepoRef = { host: 'github.com', slug: 'octo-owner/fos-skills' }
+const ok = (stdout: string): GhResult => ({ code: 0, stdout, stderr: '', timedOut: false })
+
+// 합성 시나리오. calls 의 args 와 opts 는 gh 구현이 만들 값을 그대로 적는다(계약 테스트가 대조한다)
+function synthetic(): Scenario[] {
+  const cwd = CWD
+  const scenarios: Scenario[] = []
+  const add = (name: string, method: MemoryMethod, params: unknown[], calls: RecordedCall[], memory: Partial<MemoryState>, extra: Partial<Scenario> = {}) =>
+    scenarios.push({ name, source: 'synthetic', method, params, calls, memory, ...extra })
+  const rulesCall = (result: GhResult): RecordedCall => ({
+    args: ['api', '--hostname', 'github.com', 'repos/octo-owner/fos-skills/rules/branches/main', '--jq',
+      '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] | unique | tojson'],
+    opts: { cache: false }, result,
+  })
+  add('plan-limited', 'repos.requiredChecks', [SYN_REF, 'main', {}],
+    [rulesCall({ code: 1, stdout: '', stderr: 'gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)\n', timedOut: false })],
+    { requiredChecks: { main: 'plan-limited' } })
+  add('info-api', 'repos.info', [SYN_REF, 'api', { cwd }],
+    [{ args: ['api', 'repos/octo-owner/fos-skills'], opts: { cwd }, result: ok('{"visibility":"public","private":false,"owner":{"login":"octo-owner","type":"User"},"default_branch":"main"}\n') }],
+    { repo: { api: { visibility: 'public', private: false, owner: { login: 'octo-owner', type: 'User' }, default_branch: 'main' } } })
+  const logArgs = (escapes: boolean) => ['api', ...(escapes ? ['--allow-escape-sequences'] : []), '--hostname', 'github.com', 'repos/octo-owner/fos-skills/actions/jobs/7/logs']
+  add('job-log-old-gh', 'checks.jobLog', [SYN_REF, 7, { cwd }], [
+    { args: logArgs(true), opts: { cwd, cache: false }, result: { code: 1, stdout: '', stderr: 'unknown flag: --allow-escape-sequences\n', timedOut: false } },
+    { args: logArgs(false), opts: { cwd, cache: false }, result: ok('2026-12-13T00:00:00Z step 1\n') },
+  ], { jobLogs: { 7: '2026-12-13T00:00:00Z step 1\n' } })
+  add('update-branch', 'pulls.updateBranch', [{ slug: 'octo-owner/fos-skills', host: 'github.com' }, 5, 'a'.repeat(40)], [
+    { args: ['api', '--hostname', 'github.com', '-X', 'PUT', 'repos/octo-owner/fos-skills/pulls/5/update-branch', '-f', `expected_head_sha=${'a'.repeat(40)}`], opts: { timeoutMs: 2 ** 31 - 1 }, result: ok('{"message":"Updating pull request branch.","url":""}\n') },
+  ], { prs: { 5: { headRefOid: 'a'.repeat(40) } } })
+  add('rerun-failed', 'checks.rerunFailed', [SYN_REF, 10, { cwd }], [
+    { args: ['api', '--hostname', 'github.com', '-X', 'POST', 'repos/octo-owner/fos-skills/actions/runs/10/rerun-failed-jobs'], opts: { cwd, cache: false }, result: ok('') },
+  ], {})
+  // 실패 다섯 가지. 같은 PR 필드 읽기에 꾸민다
+  const viewCall = (result: GhResult): RecordedCall => ({ args: ['pr', 'view', '5', '--json', 'mergeable', '--jq', '.mergeable'], opts: { cache: false }, result })
+  const viewParams = [5, 'mergeable', { shape: '.mergeable' }]
+  const pr = { prs: { 5: { mergeable: 'MERGEABLE' } } }
+  add('fail-exit', 'pulls.view', viewParams, [viewCall({ code: 1, stdout: '', stderr: 'GraphQL: Could not resolve to a PullRequest\n', timedOut: false })], pr,
+    { failure: { kind: 'exit', code: 1, stderr: 'GraphQL: Could not resolve to a PullRequest\n' } })
+  add('fail-timeout', 'pulls.view', viewParams, [viewCall({ code: 124, stdout: '', stderr: '', timedOut: true })], pr, { failure: { kind: 'timeout' } })
+  const offline: GhResult = { code: 1, stdout: '', stderr: 'error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n', timedOut: false }
+  add('fail-offline', 'pulls.view', viewParams, [viewCall(offline)], pr, { failure: { kind: 'offline' } })
+  add('fail-offline-retryable', 'pulls.view', viewParams, [viewCall(offline)], pr, { failure: { kind: 'offline' }, retryable: true, throws: 'GhOffline' })
+  const reset = Date.UTC(2030, 0, 1)
+  const limited: GhResult = { code: 1, stdout: '', stderr: `HTTP 403: API rate limit exceeded\nx-ratelimit-remaining: 0\nx-ratelimit-reset: ${reset / 1000}\nx-ratelimit-resource: graphql\n`, timedOut: false }
+  add('fail-rate-limit', 'pulls.view', viewParams, [viewCall(limited)], pr, { failure: { kind: 'rateLimit', resource: 'graphql', resetAt: reset } })
+  add('fail-rate-limit-retryable', 'pulls.view', viewParams, [viewCall(limited)], pr,
+    { failure: { kind: 'rateLimit', resource: 'graphql', resetAt: reset }, retryable: true, throws: 'GhRateLimit' })
+  return scenarios.map((scenario) => scenario.throws ? scenario : { ...scenario, expected: expectedOf(scenario.method, scenario.params, scenario.calls) })
+}
+
+function write(scenarios: Scenario[], source: Scenario['source']): void {
+  mkdirSync(RECORDED_DIR, { recursive: true })
+  for (const file of readdirSync(RECORDED_DIR)) if (file.startsWith(`${source}-`)) rmSync(join(RECORDED_DIR, file))
+  for (const scenario of scenarios) writeFileSync(join(RECORDED_DIR, `${source}-${scenario.name}.json`), JSON.stringify(scenario, null, 2) + '\n')
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  write(synthetic(), 'synthetic')
+  if (process.argv.includes('--record')) write(record(process.cwd()), 'recorded')
+}

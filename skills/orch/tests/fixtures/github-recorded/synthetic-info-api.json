@@ -1,0 +1,57 @@
+{
+  "name": "info-api",
+  "source": "synthetic",
+  "method": "repos.info",
+  "params": [
+    {
+      "host": "github.com",
+      "slug": "octo-owner/fos-skills"
+    },
+    "api",
+    {
+      "cwd": "<REPO>"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "repos/octo-owner/fos-skills"
+      ],
+      "opts": {
+        "cwd": "<REPO>"
+      },
+      "result": {
+        "code": 0,
+        "stdout": "{\"visibility\":\"public\",\"private\":false,\"owner\":{\"login\":\"octo-owner\",\"type\":\"User\"},\"default_branch\":\"main\"}\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "repo": {
+      "api": {
+        "visibility": "public",
+        "private": false,
+        "owner": {
+          "login": "octo-owner",
+          "type": "User"
+        },
+        "default_branch": "main"
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": {
+      "visibility": "public",
+      "private": false,
+      "owner": {
+        "login": "octo-owner",
+        "type": "User"
+      },
+      "default_branch": "main"
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "name": "info-url",
+  "source": "recorded",
+  "method": "repos.info",
+  "params": [
+    null,
+    "url",
+    {
+      "cwd": "<REPO>",
+      "cache": false
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "repo",
+        "view",
+        "--json",
+        "url"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "cache": false
+      },
+      "result": {
+        "code": 0,
+        "stdout": "{\"url\":\"https://github.com/octo-owner/fos-skills\"}\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "repo": {
+      "url": "https://github.com/octo-owner/fos-skills"
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": {
+      "url": "https://github.com/octo-owner/fos-skills"
+    }
+  }
+}

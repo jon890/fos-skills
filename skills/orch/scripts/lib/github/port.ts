@@ -1,0 +1,51 @@
+// GitHub 포트. 머지 전 검사(PR1)가 GitHub 에서 읽는 사실을 메서드 하나로 받는다(설계 docs/features/github-port/design.md, ADR 046).
+// 구현은 둘이다. gh-port.ts 는 옛 호출과 같은 인자로 gh() 를 부르고, memory.ts 는 테스트가 꾸민 상태에서 답한다.
+// 캐시, 틱 건너뛰기, 연결 실패와 한도 처리, 호스트 고르기는 모두 gh() 안에 남는다. 포트는 그 위에서 명령줄과 응답 해석만 맡는다.
+//
+// 메서드는 그 메서드를 쓰는 호출부를 옮기는 PR 이 더한다. PR1 은 머지 전 검사가 쓰는 메서드만 둔다.
+// 고르는 자리는 withRun(lib/proc.ts)처럼 AsyncLocalStorage 다. withGitHub 밖이면 gh 구현이다.
+
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { ghPort } from './gh-port.ts'
+import type { GhFailure, GitHub, PrFacts, PrShape } from './types.ts'
+
+export type * from './types.ts'
+
+const ports = new AsyncLocalStorage<GitHub>()
+
+export function withGitHub<T>(port: GitHub, action: () => T): T {
+  return ports.run(port, action)
+}
+
+export function github(): GitHub {
+  return ports.getStore() ?? ghPort
+}
+
+// lib/gh.ts 의 ghJson 이 내던 실패 글과 같다
+export function failureText(f: GhFailure): string {
+  if (f.kind === 'parse') return `${f.command} 의 출력이 JSON 이 아니다`
+  return `${f.command} 가 종료 코드 ${f.code} 로 끝났다: ${(f.stderr || f.stdout).trim()}`
+}
+
+// pr view --jq 의 옛 꼴 글. 머지 큐의 field() 가 끝 줄바꿈을 뗀 뒤 돌려주던 값과 같다
+export function renderShape(shape: PrShape, facts: PrFacts): string {
+  if (shape === '.') return JSON.stringify(facts)
+  if (shape === '.mergeCommit.oid // ""') {
+    const commit = facts.mergeCommit as { oid?: unknown } | null | undefined
+    return typeof commit?.oid === 'string' ? commit.oid : ''
+  }
+  if (shape === '{title, author: .author.login, isDraft} | tojson') {
+    const author = facts.author as { login?: unknown } | null | undefined
+    return JSON.stringify({ title: facts.title ?? null, author: author?.login ?? null, isDraft: facts.isDraft ?? null })
+  }
+  const name = simpleField(shape)
+  if (name === null) throw new Error(`알 수 없는 PR 필드 꼴: ${shape}`)
+  const value = facts[name]
+  if (typeof value === 'string') return value
+  return value === undefined ? 'null' : JSON.stringify(value)
+}
+
+// '.<필드>' 꼴이면 필드 이름이다
+export function simpleField(shape: PrShape): string | null {
+  return /^\.([A-Za-z]\w*)$/.exec(shape)?.[1] ?? null
+}

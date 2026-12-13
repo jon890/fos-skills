@@ -67,15 +67,15 @@ flowchart LR
 - **`lib/github/gh-port.ts`(새 파일, PR1)**: 실제 gh 구현이다. 메서드마다 gh 인자를 만드는 순수 함수(`ghArgv`)와 그 인자로 `gh()` 를 부르는 몸통을 둔다. 인자와 옵션(`cwd`, `cache`, `refresh`, `cacheKey`, `ttlSeconds`, `prHistory`, `repoFromCwd`, `timeoutMs`, `killSignal`)은 옮기기 전 호출부와 같다. `gh()` 는 모듈 안의 바꿔 넣을 자리(`ghCall`)를 거쳐 부른다. 테스트가 이 자리에서 `(args, opts)` 를 함께 받아 녹화와 대조한다(아래 "녹화"). 응답을 타입이 있는 값으로 읽는 일도 여기서 한다. 캐시와 재시도를 따로 두지 않는다. 지금 `core/checks.ts` 의 `headRuns` 가 만드는 gh 인자와 `cacheKey` 도 여기로 옮기고, core 에는 응답을 `HeadRun[]` 으로 읽는 순수 함수만 남긴다.
 - **`lib/github/memory.ts`(새 파일, PR1)**: 메모리 모델이다. 저장소, PR, 체크, Actions 실행과 job, 댓글과 리뷰, 이슈를 객체로 갖고, 동작은 그 상태를 바꾼다. 테스트만 import 한다. `skills/orch/tests` 는 타입 검사 밖이라, 포트가 바뀔 때 메모리 모델이 따라오지 못한 것을 CI 가 잡도록 `scripts` 아래에 둔다. 타입 검사 안의 `modules/testkit` 은 orch 의 포트 타입과 `lib/gh.ts` 의 예외를 import 해야 해 `modules` 가 `skills` 에 기대는 거꾸로 된 의존이 생긴다. 운영 코드가 import 하지 않는지는 정적 테스트가 본다.
 - **`lib/github/outside.ts`(새 파일, PR1에서 시작)**: 포트 밖으로 남는 직접 호출을 옮긴 영역 파일에서 떼어 모은다. 배포 workflow 의 실행 목록, 상주 루프 체크 알림의 base workflow 실패 조회(`baseWorkflowFailed`), 프로젝트 보드 추가가 여기 든다. 이 모듈은 지금처럼 `gh()` 를 부른다(스펙 범위 밖 줄). 영역 파일은 이 모듈만 부르므로 영역 정적 테스트가 파일 단위로 단순해지고, 영역 테스트는 `withOutside(stub, action)` 으로 이 함수들을 값을 돌려주는 함수로 바꿔 넣는다. gh 명령줄을 아는 가짜가 아니다.
-- **`lib/gh.ts`**: `gh()`, `ghJson()` 과 운영 처리는 그대로 남는다. 판단에 쓰던 조회 함수(`checkSnapshot`, `ruleChecks`, `currentUser`, `ghRepoVisibility`, `ghRepoFacts`, `rateLimitReset`, `updateBranch` 의 호출 부분)는 gh 구현으로 옮긴다. 설정만 읽는 부분(`requiredNames` 의 `queue.required`, `ownAuthors` 의 `pipeline.authors`, `isOwnPr`, `apiTarget`, `RULES_JQ` 해석)은 `lib/gh.ts` 에 남기고 포트를 부르게 바꾼다. `updateBranch` 의 이유 검사와 stderr 기록도 그대로 남는다.
+- **`lib/gh.ts`**: `gh()`, `ghJson()` 과 운영 처리는 코드를 바꾸지 않고 `lib/github/gh-call.ts` 로 옮기며, `lib/gh.ts` 가 같은 이름을 다시 내보내 호출부의 import 는 그대로다. 옮기는 까닭은 정적 import 순환 검사(`core-boundary.spec.ts`)다. `lib/gh.ts` 의 얇은 함수가 포트를 부르고 gh 구현이 `lib/gh.ts` 를 import 하면 순환이 된다(코디네이터 확인 2026-12-13). 판단에 쓰던 조회 함수(`checkSnapshot`, `ruleChecks`, `currentUser`, `ghRepoVisibility`, `ghRepoFacts`, `rateLimitReset`, `updateBranch` 의 호출 부분)는 gh 구현으로 옮긴다. 설정만 읽는 부분(`requiredNames` 의 `queue.required`, `ownAuthors` 의 `pipeline.authors`, `isOwnPr`, `apiTarget`, `RULES_JQ` 해석)은 `lib/gh.ts` 에 남기고 포트를 부르게 바꾼다. `updateBranch` 의 이유 검사와 stderr 기록도 그대로 남는다.
 - **호출부**: `github()` 의 메서드만 부르고 결과 값의 `ok` 와 실패 종류로 갈래를 나눈다. gh 명령줄과 `--jq` 식을 만들지 않는다.
-- **의존 방향**: 호출부 → `port.ts` ← `gh-port.ts` → `lib/gh.ts`. `memory.ts` 는 `port.ts` 와 `lib/gh.ts` 의 예외 클래스, `lib/gh-tick.ts` 만 import 한다. `core/` 는 포트를 import 하지 않는다(`core-boundary.spec.ts`). core 는 응답을 해석하는 순수 함수만 갖고 gh 인자를 만들지 않는다.
+- **의존 방향**: 호출부와 `lib/gh.ts` → `port.ts` → `gh-port.ts` → `gh-call.ts`. 포트 타입은 `lib/github/types.ts` 에 두고 `port.ts` 가 다시 내보낸다. 구현은 타입을 `types.ts` 에서 가져와 `port.ts` 와 순환하지 않는다. `memory.ts` 는 `types.ts` 와 `gh-call.ts` 의 예외 클래스, `lib/gh-tick.ts` 만 import 한다. `core/` 는 포트를 import 하지 않는다(`core-boundary.spec.ts`). core 는 응답을 해석하는 순수 함수만 갖고 gh 인자를 만들지 않는다.
 
 ## 인터페이스와 데이터
 
 ### 포트 (PR1)
 
-이름은 plan 이 바꿀 수 있지만, 아래 꼴과 뜻은 이 설계가 정한다. 메서드는 지금처럼 동기다. 지금 비동기로 부르는 두 곳(리뷰 스레드 수, 대시보드 제목)만 Promise 를 돌려준다.
+이름은 plan 이 바꿀 수 있지만, 아래 꼴과 뜻은 이 설계가 정한다. 메서드는 그 메서드를 쓰는 호출부를 옮기는 PR 이 더한다. PR1 은 머지 전 검사가 쓰는 메서드만 두고, 나머지는 PR2~4 가 같은 규칙(옛 호출과 같은 인자, 고정 입력 기록으로 대조)으로 더한다. 메서드는 지금처럼 동기다. 지금 비동기로 부르는 두 곳(리뷰 스레드 수, 대시보드 제목)만 Promise 를 돌려준다.
 
 ```ts
 type RepoRef = { cwd?: string; host: string; slug: string }  // cwd 는 gh 를 부를 폴더. 없으면 지금처럼 process.cwd() 다. host 와 slug 는 PR 주소에서 읽은 대상(apiTarget)
@@ -263,12 +263,13 @@ orch 밖 두 곳은 이 표에 없다. review-fix 스킬의 `review_threads.ts` 
 
 - 새로: `lib/github/port.ts`, `lib/github/gh-port.ts`, `lib/github/memory.ts`, `lib/github/outside.ts`(빈 틀과 `withOutside`), 계약 테스트와 녹화, `gh-tick.spec.ts`, 고정 입력 기록의 같은 프로세스 갈래와 머지 전 검사 사례.
 - 옮김: 위 "옮길 파일" 의 1번 줄. 머지 큐와 함께 쓰는 단계(`queue/steps/pr.ts`, `checks.ts`)의 읽기도 여기서 옮긴다. 체크 다시 돌리기는 머지 전 검사가 체크를 판단하는 갈래라 이 PR 이다(스펙 DECISION5).
-- 테스트: 머지 전 검사 테스트(`queue-gate.spec.ts`, `queue-gate-integration.spec.ts`, `fb-gate-wait-state.spec.ts` 의 대기 판단 사례, `fb-gate-cancelled.spec.ts`, `mem-gate.spec.ts`, `queue-migrations.spec.ts`, `fb-rereview-rule.spec.ts`, `lib-merge-readiness.spec.ts`)를 메모리 모델로 바꾸고 `fixtures/queue-gate-run.ts` 를 지운다. `lib-gh.spec.ts` 의 옮긴 함수 사례를 gh 구현 테스트로 옮긴다. 리뷰 요청 댓글을 다는 사례는 그 동작이 PR2 에서 옮겨지므로 PR2 에서 바꾼다.
+- 테스트: 머지 전 검사 테스트(`queue-gate.spec.ts`, `queue-gate-integration.spec.ts`, `fb-gate-wait-state.spec.ts` 의 대기 판단 사례, `queue-migrations.spec.ts`, `fb-rereview-rule.spec.ts`, `lib-merge-readiness.spec.ts`)를 메모리 모델로 바꾼다. 리뷰 요청 댓글을 다는 사례만 `fixtures/queue-gate-run.ts` 로 남기고 그 실행기는 PR2 에서 지운다. `lib-gh.spec.ts` 의 옮긴 함수 사례를 gh 구현 테스트로 옮긴다. `fb-gate-cancelled.spec.ts` 는 가짜 gh 를 쓰지 않는 단위 테스트라 core `headRuns` 의 꼴이 바뀌는 만큼만 고치고, `mem-gate.spec.ts` 는 메모리 압박 대기 테스트라 대상이 아니다.
 - 확인: 계약 테스트, 머지 전 검사의 고정 입력 기록, 호출 수 비교, 영역 정적 테스트.
 
 ### PR2 머지 큐의 동작
 
 - 옮김: "옮길 파일" 의 2번 줄. 머지, base 옮기기, 브랜치 갱신, 리뷰 요청 댓글이 포트 동작이 된다. `queue/merge-with-finish.ts` 의 `runInherit` 와 `launch` 에 `withLaunch` 자리를 둔다(DECISION8).
+- 지움: PR1 이 리뷰 요청 댓글 사례 전용으로 남긴 `tests/fixtures/queue-gate-run.ts`.
 - 테스트: `merge-queue.spec.ts`, `merge-queue-overlap.spec.ts`(진짜 git 과 메모리 모델), `merge-queue-runner.spec.ts`, `merge-with-finish.spec.ts`, `finish-pr.spec.ts`, `notify-conflicts.spec.ts`, `reserve-migration.spec.ts`, `review-request.spec.ts`, `review-round-cap.spec.ts`, `review-cap-coordinator.spec.ts`, `worker-report.spec.ts`, `review-spec.spec.ts`, `block-worker-done.spec.ts`, `block-review-cap-comment.spec.ts`, `fb-merge-before-fix.spec.ts`, `launch-queue.spec.ts`, `launch-worker-checks.spec.ts`, `review-item.spec.ts`, PR1 에서 남긴 머지 전 검사 사례.
 - 확인: 머지 큐의 고정 입력 기록(머지 성공, HEAD 불일치 거절, 쌓인 PR 의 base 옮기기 실패), 호출 수 비교, 영역 정적 테스트. 쓰기 뒤 판단은 메모리 모델 테스트가 "머지 뒤 다시 읽은 상태로 다음 PR 을 고르는지" 로 본다.
 

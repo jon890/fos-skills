@@ -6,7 +6,8 @@
 
 import { loadConfig } from '../../lib/config.ts'
 import { contractSettings, mergeContracts, onlyContracts } from '../../lib/contract-merge.ts'
-import { updateBranch } from '../../lib/gh.ts'
+import { gh, updateBranch } from '../../lib/gh.ts'
+import type { RunResult } from '../../lib/proc.ts'
 import { recordHookUpdateLimit } from '../../lib/hook-update-limit.ts'
 import { conflicts, git as gitIn } from '../../lib/git.ts'
 import { TURN_PHASES } from '../../lib/queue-turn.ts'
@@ -15,8 +16,13 @@ import type { StepContext } from './model.ts'
 import { Conflict, Deferred, HOOK_UPDATE_LIMIT, NotReady, REJUDGE_LIMIT } from './model.ts'
 import type { StepState } from './model.ts'
 import { docsOnly, fetchPrRefs, needsUpdate, overlapFiles, prFiles } from './overlap.ts'
-import { api, field, turn } from './pr.ts'
+import { field, turn } from './pr.ts'
 import { chomp, git, isDigits, log, nap, out, refuseWhenStopping, stop } from './runtime.ts'
+
+// base 와 HEAD 비교 같은 REST 조회. 머지 큐의 쓰기 구역(PR2)이 포트로 옮긴다
+function api(stepContext: StepContext, state: StepState, ...args: string[]): RunResult {
+  return gh(['api', '--hostname', state.p.apiHost, ...args], { cache: false })
+}
 
 // 원격 base 의 지금 SHA. 조회하지 못하면 base 가 움직인 것으로 읽지 않고 멈춘다
 export function remoteBase(stepContext: StepContext, state: StepState): string {

@@ -1,0 +1,56 @@
+{
+  "name": "fail-rate-limit",
+  "source": "synthetic",
+  "method": "pulls.view",
+  "params": [
+    5,
+    "mergeable",
+    {
+      "shape": ".mergeable"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "pr",
+        "view",
+        "5",
+        "--json",
+        "mergeable",
+        "--jq",
+        ".mergeable"
+      ],
+      "opts": {
+        "cache": false
+      },
+      "result": {
+        "code": 1,
+        "stdout": "",
+        "stderr": "HTTP 403: API rate limit exceeded\nx-ratelimit-remaining: 0\nx-ratelimit-reset: 1893456000\nx-ratelimit-resource: graphql\n",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "5": {
+        "mergeable": "MERGEABLE"
+      }
+    }
+  },
+  "failure": {
+    "kind": "rateLimit",
+    "resource": "graphql",
+    "resetAt": 1893456000000
+  },
+  "expected": {
+    "ok": false,
+    "failure": {
+      "kind": "exit",
+      "code": 1,
+      "stdout": "",
+      "stderr": "HTTP 403: API rate limit exceeded\nx-ratelimit-remaining: 0\nx-ratelimit-reset: 1893456000\nx-ratelimit-resource: graphql\n",
+      "command": "gh pr view 5 --json mergeable --jq .mergeable"
+    }
+  }
+}

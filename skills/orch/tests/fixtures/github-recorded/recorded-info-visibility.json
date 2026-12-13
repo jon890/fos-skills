@@ -1,0 +1,42 @@
+{
+  "name": "info-visibility",
+  "source": "recorded",
+  "method": "repos.info",
+  "params": [
+    null,
+    "visibility",
+    {
+      "cwd": "<REPO>"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "repo",
+        "view",
+        "--json",
+        "visibility"
+      ],
+      "opts": {
+        "cwd": "<REPO>"
+      },
+      "result": {
+        "code": 0,
+        "stdout": "{\"visibility\":\"PUBLIC\"}\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "repo": {
+      "visibility": "PUBLIC"
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": {
+      "visibility": "PUBLIC"
+    }
+  }
+}

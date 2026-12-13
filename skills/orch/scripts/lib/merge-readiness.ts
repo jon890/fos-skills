@@ -7,7 +7,7 @@
 // 보류 이유는 읽을 때 비공개 낱말을 위치로 바꾸고(redactLine), 나머지 이유와 알림 줄은 돌려주기 직전에 가린다(mask).
 
 import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS, prHold, watchedDirs } from '../core/auto-merge.ts'
-import { actionsIds, checkName, currentChecks, FAILED_CONCLUSIONS, FAILED_STATES, hasCancelled, headCheckRows, headRuns, rollupMissesCompletedRun } from '../core/checks.ts'
+import { actionsIds, checkName, currentChecks, FAILED_CONCLUSIONS, FAILED_STATES, hasCancelled, headCheckRows, rollupMissesCompletedRun } from '../core/checks.ts'
 import { cleanLog } from '../core/ci-log.ts'
 import { isUserDecision } from '../core/decisions.ts'
 import { withoutFollowUpTurn } from '../core/follow-up-turn.ts'
@@ -23,12 +23,14 @@ import { boardPath } from './board-file.ts'
 import { loadConfig } from './config.ts'
 import { readIssues } from './issues.ts'
 import { acceptsVerifiedCommit } from './feature-evidence.ts'
-import { apiTarget, checkSnapshot, gh, ghJson, ghRepoVisibility, throwOnGhRateLimit } from './gh.ts'
+import { apiTarget, checkSnapshot, ghRepoVisibility, readHeadRuns } from './gh.ts'
+import { github, renderShape } from './github/port.ts'
+import type { PrTextKind } from './github/port.ts'
 import { git as repoGit, mainCheckout } from './git.ts'
 import { orcaJson } from './orca.ts'
 import { oneLine } from './output.ts'
-import { commentRows, findingsText, mask, readPrivateWords, redactLine, repoVisibility, textFindings } from './private-words.ts'
-import { NO_LIMIT_MS, run, runAsync } from './proc.ts'
+import { findingsText, mask, readPrivateWords, redactLine, repoVisibility, textFindings } from './private-words.ts'
+import { NO_LIMIT_MS, run } from './proc.ts'
 import type { RunResult } from './proc.ts'
 import { completePullFiles, GITHUB_PR_FILES_MAX, readDiffNameStatus } from './pr-files.ts'
 import { addedPaths, pullRequestFiles } from './reservations.ts'
@@ -151,12 +153,11 @@ function reviewQuotaOf(cwd: string, host: string, slug: string, row: Record<stri
   const key = `${host}/${slug}/${job}`
   const known = quotaJobs.get(key)
   if (known !== undefined) return known
-  const read = (path: string) => gh(['api', '--hostname', host, path], { cwd, cache: false })
-  const summary = read(`repos/${slug}/check-runs/${job}`)
+  const summary = github().checks.checkRun({ host, slug }, job, { cwd, cache: false })
   let found = miss
-  if (summary.code === 0) {
+  if (summary.ok) {
     try {
-      const output = (JSON.parse(summary.stdout) as { output?: Record<string, unknown> | null }).output ?? {}
+      const output = (summary.value as { output?: Record<string, unknown> | null }).output ?? {}
       found = quotaRead(['title', 'summary', 'text'].map((k) => (typeof output[k] === 'string' ? output[k] : '')).join('\n'))
     } catch {
       found = miss
@@ -220,8 +221,9 @@ export function readReviewQuotaDetail(cwd: string, host: string, slug: string, r
       status.run > ids.run && status.reads.every((got) => got.hit))?.[1]
     if (!replacement) return [own]
     const readWorkflowId = (run: number): number | undefined => {
-      const got = ghJson<{ workflow_id?: number }>(['api', '--hostname', host, `repos/${slug}/actions/runs/${run}`], { cwd })
-      return got.ok && Number.isSafeInteger(got.data?.workflow_id) ? got.data.workflow_id : undefined
+      const got = github().checks.run({ host, slug }, run, { cwd })
+      const workflow = got.ok ? (got.value as { workflow_id?: number } | null)?.workflow_id : undefined
+      return Number.isSafeInteger(workflow) ? workflow : undefined
     }
     const workflow = readWorkflowId(ids.run)
     return workflow !== undefined && workflow === readWorkflowId(replacement.run) ? replacement.reads : [own]
@@ -238,9 +240,10 @@ export function readReviewQuotaDetail(cwd: string, host: string, slug: string, r
 }
 
 function failedReviewRunJobs(cwd: string, host: string, slug: string, run: number, check: string): Record<string, unknown>[] {
-  const got = ghJson<{ jobs?: unknown; total_count?: number }>(['api', '--hostname', host, `repos/${slug}/actions/runs/${run}/jobs?per_page=100`], { cwd })
-  if (!got.ok || !Array.isArray(got.data?.jobs) || (got.data.total_count ?? 0) > got.data.jobs.length) return []
-  return got.data.jobs.filter((row) => isObject(row) && [check, `${check}-run`].includes(String(row.name)) &&
+  const got = github().checks.runJobs({ host, slug }, run, { cwd })
+  const data = got.ok ? got.value as { jobs?: unknown; total_count?: number } | null : null
+  if (!data || !Array.isArray(data.jobs) || (data.total_count ?? 0) > data.jobs.length) return []
+  return data.jobs.filter((row) => isObject(row) && [check, `${check}-run`].includes(String(row.name)) &&
     row.conclusion === 'failure' && typeof row.html_url === 'string' &&
     reviewActionsIds(host, slug, { detailsUrl: row.html_url })?.run === run)
     .map((row) => ({ detailsUrl: row.html_url }))
@@ -278,19 +281,21 @@ function inheritedReviewQuota(c: ReadContext): Fact<Facts['inheritedReviewQuota'
   const { target } = c
   const cwd = c.read.ghRepo ?? target.repo
   const remaining = new Set(missingReviewChecks(c.snapshot.facts, c.policy))
-  const got = ghJson<{ commits?: unknown; headRefOid?: string }>(['pr', 'view', String(target.number), '--json', 'commits,headRefOid', '--jq', '.'], { cwd, cache: false })
-  if (!got.ok || typeof got.data?.headRefOid !== 'string' || !Array.isArray(got.data.commits)) return fail('이전 커밋의 리뷰 상태 조회 실패')
-  const head = got.data.headRefOid
+  const got = github().pulls.view(target.number, 'commits,headRefOid', { cwd })
+  const pr = got.ok ? got.value as { commits?: unknown; headRefOid?: unknown } | null : null
+  if (typeof pr?.headRefOid !== 'string' || !Array.isArray(pr.commits)) return fail('이전 커밋의 리뷰 상태 조회 실패')
+  const head = pr.headRefOid
   if (head !== target.head) return { ok: true, value: [], head }
-  const commits = got.data.commits.slice(-11).reverse()
+  const commits = pr.commits.slice(-11).reverse()
   if (commits[0]?.oid !== head) return fail('최근 PR 커밋에서 현재 HEAD 를 확인하지 못했다')
   const names: string[] = []
   for (const commit of commits.slice(1)) {
     if (remaining.size === 0) break
     if (!isObject(commit) || typeof commit.oid !== 'string' || !/^[a-f0-9]{40}$/iu.test(commit.oid)) break
-    const read = ghJson<{ statuses?: unknown }>(['api', '--hostname', target.host, `repos/${target.slug}/commits/${commit.oid}/status`], { cwd, cache: false })
-    if (!read.ok || !Array.isArray(read.data?.statuses)) break
-    for (const status of read.data.statuses) {
+    const read = github().checks.commitStatuses({ host: target.host, slug: target.slug }, commit.oid, { cwd, cache: false })
+    const statuses = read.ok ? (read.value as { statuses?: unknown } | null)?.statuses : undefined
+    if (!Array.isArray(statuses)) break
+    for (const status of statuses) {
       if (!isObject(status) || typeof status.context !== 'string' || !remaining.delete(status.context)) continue
       const recorded = status.created_at
       if (typeof recorded !== 'string' || !FAILED_STATES.includes(String(status.state).toUpperCase())) continue
@@ -314,23 +319,22 @@ export function readReadinessBoard(repo: string): Fact<Facts['boardItems']> {
   }
 }
 
-function owner(target: PrTarget): [string, string] {
+// 포트에 넘기는 저장소. slug 가 owner/repo 꼴이 아니어도 옛 명령처럼 빈 조각으로 둔다
+function repoRef(target: PrTarget): { host: string; slug: string } {
   const [o, r] = target.slug.split('/')
-  return [o ?? '', r ?? '']
+  return { host: target.host, slug: `${o ?? ''}/${r ?? ''}` }
 }
 
 // PR 하나의 필드. 호출이 실패하면 retries 번까지 다시 부르고, 그래도 실패하면 빈 문자열이다
 async function field(c: ReadContext, jsonField: string, jq: string): Promise<string> {
   for (let attempt = 1; ; attempt++) {
-    const done = gh(['pr', 'view', String(c.target.number), '--json', jsonField, '--jq', jq], { cache: false })
-    if (done.code === 0) return chomp(done.stdout)
+    const got = github().pulls.view(c.target.number, jsonField, { shape: jq })
+    if (got.ok) return chomp(renderShape(jq, got.value))
+    // 종료 코드 0 인데 꼴을 읽지 못한 출력은 옛 명령처럼 그대로 돌려준다
+    if (got.failure.kind === 'parse') return chomp(got.failure.stdout)
     if (attempt >= (c.read.retries ?? 3)) return ''
     await nap(c.read, c.read.retrySeconds ?? 10)
   }
-}
-
-function api(c: ReadContext, ...args: string[]): RunResult {
-  return gh(['api', '--hostname', c.target.host, ...args], { cache: false })
 }
 
 function changedFiles(c: ReadContext): PrFile[] | null {
@@ -348,18 +352,14 @@ function changedFiles(c: ReadContext): PrFile[] | null {
 }
 
 function apiChangedFiles(c: ReadContext): PrFile[] | null {
-  const [o, r] = owner(c.target)
-  const done = api(c, `repos/${o}/${r}/pulls/${c.target.number}/files?per_page=100`, '--paginate', '--jq',
-    '.[] | {filename, previous_filename, status} | @json')
-  if (done.code !== 0) return null
-  try {
-    const files: unknown[] = done.stdout.split('\n').filter(Boolean).map((line) => JSON.parse(line))
+  const done = github().pulls.files(repoRef(c.target), c.target.number, 'lines')
+  if (!done.ok) return null
+  {
+    const files = done.value as unknown[]
     if (!files.every((file) => isObject(file) && typeof file.filename === 'string' &&
       (file.previous_filename === null || typeof file.previous_filename === 'string') &&
       (file.status === null || typeof file.status === 'string'))) return null
     return files as PrFile[]
-  } catch {
-    return null
   }
 }
 
@@ -401,13 +401,13 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
         const head = pr.headRefOid || ''
         // 취소된 체크는 같은 HEAD 의 실행 목록으로 새 실행에 밀렸는지 다시 판정한다(core/checks.ts 의 supersedeCancelled). 머지 큐, 상주 루프와 같은 판정이다
         const rows = headCheckRows(pr.statusCheckRollup, head)
-        let runs = hasCancelled(rows) && head ? headRuns(ghJson, read.ghRepo ?? target.repo, target.host, target.slug, head, c.ask.fresh === true) : null
+        let runs = hasCancelled(rows) && head ? readHeadRuns(read.ghRepo ?? target.repo, target.host, target.slug, head, c.ask.fresh === true) : null
         // 체크 롤업이 실행 목록보다 앞서 끝난 새 실행의 체크가 없으면 한 번 다시 읽는다. 그래도 없으면 supersedeCancelled 가 진행 중으로 둔다
         if (runs && head && c.ask.fresh !== true && rollupMissesCompletedRun(rows, runs)) {
           const again = checkSnapshot(read.ghRepo ?? target.repo, String(target.number), target.head, true, c.policy.required)
           if (again.ok && again.data) {
             const freshHead = again.data.headRefOid || head
-            runs = headRuns(ghJson, read.ghRepo ?? target.repo, target.host, target.slug, freshHead, true) ?? (freshHead === head ? runs : [])
+            runs = readHeadRuns(read.ghRepo ?? target.repo, target.host, target.slug, freshHead, true) ?? (freshHead === head ? runs : [])
             return { ok: true, value: currentChecks(again.data.statusCheckRollup, freshHead, runs), head: freshHead }
           }
         }
@@ -418,14 +418,9 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     }
   },
   async threads(c) {
-    const [o, r] = owner(c.target)
-    const env = { PR: String(c.target.number), BRANCH: c.target.branch, OWNER: o, REPO: r, GH_HOST: c.target.host, ORCH_GH_CACHE: '0' }
-    const threads = await runAsync(['bash', '-c', c.read.threadsCmd ?? ''], { env, timeoutMs: NO_LIMIT_MS })
-    throwOnGhRateLimit(threads, c.target.host, 'graphql')
-    // 옛 명령은 스레드 명령의 stderr 를 받지 않고 그대로 흘렸다
-    if (threads.stderr) process.stderr.write(threads.stderr)
-    const count = threads.stdout.trim()
-    if (threads.code !== 0 || !/^\d+$/.test(count)) return fail('스레드 조회 실패')
+    const threads = await github().pulls.unresolvedThreads(repoRef(c.target), { number: c.target.number, branch: c.target.branch }, c.read.threadsCmd ?? '')
+    const count = threads.ok ? threads.value : ''
+    if (!/^\d+$/.test(count)) return fail('스레드 조회 실패')
     return { ok: true, value: count.replace(/^0+(?=\d)/, '') }
   },
   // UNKNOWN 이면 20초 간격으로 네 번까지 다시 읽는다
@@ -439,9 +434,9 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     return { ok: true, value: m }
   },
   reviewRollup(c) {
-    const got = ghJson<{ statusCheckRollup: unknown; headRefOid: unknown }>(['pr', 'view', String(c.target.number), '--json', 'statusCheckRollup,headRefOid', '--jq', '.'], { cwd: c.read.ghRepo ?? c.target.repo, cache: false })
-    if (!got.ok || !got.data) return fail('리뷰 판정 조회 실패')
-    return { ok: true, value: got.data.statusCheckRollup, head: typeof got.data.headRefOid === 'string' ? got.data.headRefOid : '' }
+    const got = github().pulls.view(c.target.number, 'statusCheckRollup,headRefOid', { cwd: c.read.ghRepo ?? c.target.repo })
+    if (!got.ok || !got.value) return fail('리뷰 판정 조회 실패')
+    return { ok: true, value: got.value.statusCheckRollup, head: typeof got.value.headRefOid === 'string' ? got.value.headRefOid : '' }
   },
   // 실패한 리뷰 체크 가운데 한도로 실패한 것. 읽지 못한 체크는 한도로 보지 않으므로 이 값은 실패하지 않는다
   reviewQuota(c) {
@@ -493,9 +488,9 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     return { ok: true, value: notes.length > 0 ? { ...value, notes } : value }
   },
   body(c) {
-    const got = ghJson<{ body: unknown; headRefOid: unknown }>(['pr', 'view', String(c.target.number), '--json', 'body,headRefOid', '--jq', '.'], { cwd: c.read.ghRepo ?? c.target.repo, cache: false })
+    const got = github().pulls.view(c.target.number, 'body,headRefOid', { cwd: c.read.ghRepo ?? c.target.repo })
     if (!got.ok) return fail('PR 본문 또는 HEAD 조회 실패')
-    return { ok: true, value: typeof got.data?.body === 'string' ? got.data.body : '', head: String(got.data?.headRefOid ?? '') }
+    return { ok: true, value: typeof got.value?.body === 'string' ? got.value.body : '', head: String(got.value?.headRefOid ?? '') }
   },
   // 바뀐 파일은 REST 로 끝까지 읽는다(gh pr view 의 files 는 100개까지다). 3000개에 닿으면 git diff 로 전체를 구한다.
   // 이름을 바꾼 파일은 옛 경로도 본다. 잘린 목록은 쓰지 않는다.
@@ -532,12 +527,12 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
   files(c) {
     if (c.files && c.files.length >= GITHUB_PR_FILES_MAX) return { ok: true, value: addedPaths(pullRequestFiles(c.files)), head: c.target.head }
     if (c.filesCapped) return fail(MIGRATION_FILES_ERROR)
-    const read = ghJson<{ files: unknown; headRefOid: unknown }>(['pr', 'view', String(c.target.number), '--json', 'files,headRefOid', '--jq', '.'], { cwd: c.target.repo, cache: false })
+    const read = github().pulls.view(c.target.number, 'files,headRefOid', { cwd: c.target.repo })
     if (!read.ok) return fail('마이그레이션 파일 조회 실패')
-    const head = String(read.data?.headRefOid ?? '')
+    const head = String(read.value?.headRefOid ?? '')
     const row: Record<string, unknown> = {
       number: c.target.number,
-      files: read.data?.files,
+      files: read.value?.files,
       baseRefName: c.target.base,
       headRefOid: c.target.head,
       headRefName: c.target.branch,
@@ -565,18 +560,17 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
   privateWords(c) {
     const words = readPrivateWords()
     if (words.length === 0 || repoVisibility(c.target.repo || c.read.ghRepo || '', ghRepoVisibility) === 'private') return { ok: true, value: { findings: null, failed: [] } }
-    const [o, r] = owner(c.target)
-    const n = String(c.target.number)
     const body = c.snapshot.facts.body
     const found = body?.ok ? textFindings(body.value, words, 'PR 본문') : []
     const failed: string[] = []
-    for (const source of [
-      { label: '일반 댓글', path: `repos/${o}/${r}/issues/${n}/comments?per_page=100` },
-      { label: '리뷰', path: `repos/${o}/${r}/pulls/${n}/reviews?per_page=100` },
-      { label: '코드 줄 댓글', path: `repos/${o}/${r}/pulls/${n}/comments?per_page=100` },
-    ]) {
-      const got = api(c, source.path, '--paginate', '--jq', '.[] | [.id, (.body // "")] | @json')
-      const rows = got.code === 0 ? commentRows(got.stdout) : null
+    const sources: { label: string; kind: PrTextKind }[] = [
+      { label: '일반 댓글', kind: 'comments' },
+      { label: '리뷰', kind: 'reviews' },
+      { label: '코드 줄 댓글', kind: 'lineComments' },
+    ]
+    for (const source of sources) {
+      const got = github().pulls.texts(repoRef(c.target), c.target.number, source.kind)
+      const rows = got.ok ? got.value : null
       if (rows === null) {
         failed.push(source.label)
         continue
@@ -587,11 +581,13 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
   },
   // 본문을 지금 읽는다. 열린 뒤에 본문만 고쳐 보류를 적을 수 있어서 캐시를 쓰지 않는다
   holdBody(c) {
-    const got = gh(['pr', 'view', String(c.target.number), '--json', 'body', '--jq', '.body'], { cache: false })
-    if (got.code !== 0) return fail('PR 본문을 읽지 못해 머지 보류 줄을 확인할 수 없다')
-    const hold = prHold(got.stdout)
+    const got = github().pulls.view(c.target.number, 'body', { shape: '.body' })
+    if (!got.ok) return fail('PR 본문을 읽지 못해 머지 보류 줄을 확인할 수 없다')
+    // 옛 명령이 받던 --jq .body 출력과 같게 끝 줄바꿈을 붙인다
+    const text = renderShape('.body', got.value) + '\n'
+    const hold = prHold(text)
     const words = readPrivateWords()
-    return { ok: true, value: hold === null || words.length === 0 ? hold : redactLine(hold, words, 'PR 본문', got.stdout) }
+    return { ok: true, value: hold === null || words.length === 0 ? hold : redactLine(hold, words, 'PR 본문', text) }
   },
   specHold(c) {
     if (!c.target.branch) return { ok: true, value: null }
@@ -618,9 +614,9 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     } catch (error) {
       return fail(`이슈 기록을 읽지 못했다: ${oneLine((error as Error).message)}`)
     }
-    const got = gh(['pr', 'view', String(c.target.number), '--json', 'createdAt', '--jq', '.createdAt'], { cwd: c.read.ghRepo ?? c.target.repo, cache: false })
-    const created = got.stdout.trim()
-    if (got.code !== 0 || !Number.isFinite(Date.parse(created))) return fail('PR 을 만든 시각을 읽지 못했다')
+    const got = github().pulls.view(c.target.number, 'createdAt', { shape: '.createdAt', cwd: c.read.ghRepo ?? c.target.repo })
+    const created = got.ok ? renderShape('.createdAt', got.value).trim() : ''
+    if (!got.ok || !Number.isFinite(Date.parse(created))) return fail('PR 을 만든 시각을 읽지 못했다')
     return { ok: true, value: { issue, linkedAt, prCreatedAt: created } }
   },
 }

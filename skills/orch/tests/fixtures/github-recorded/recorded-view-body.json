@@ -1,0 +1,47 @@
+{
+  "name": "view-body",
+  "source": "recorded",
+  "method": "pulls.view",
+  "params": [
+    1107,
+    "body",
+    {
+      "shape": ".body"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "pr",
+        "view",
+        "1107",
+        "--json",
+        "body",
+        "--jq",
+        ".body"
+      ],
+      "opts": {
+        "cache": false
+      },
+      "result": {
+        "code": 0,
+        "stdout": "## 배경\n\norch 의 머지 전 검사, 머지 큐, 상주 루프, 분배는 60여 개 파일에서 gh 명령줄을 직접 만들고, 테스트는 인자로 응답을 고르는 가짜 gh 로 GitHub 를 흉내 낸다.\n사용자가 확인한 스펙(`docs/features/github-port/spec.md`, #1097)대로 PR 과 이슈를 한 포트로 다루도록 옮기기 전에, 포트의 꼴과 옮기는 순서를 정한다.\n\n이슈: https://github.com/octo-owner/fos-skills/issues/1098\n\n## 변경\n\n- `docs/features/github-port/design.md`: GitHub 포트 기술 설계를 새로 쓴다.\n  - 포트는 지금의 `gh()` 위에 얹는다. 실제 gh 구현은 옮기기 전과 같은 인자와 옵션으로 `gh()` 를 불러, 응답 캐시, 호출 예산, 틱 건너뛰기, 한도 대기, 호스트 고르기가 구조상 그대로다.\n  - 테스트는 메모리 모델로 GitHub 상태를 꾸미고 명령을 같은 프로세스에서 부른다. 계약 테스트가 녹화한 gh 응답으로 두 구현을 맞춘다.\n  - 범위 밖 직접 호출(배포 조회, base workflow 조회, 프로젝트 보드 추가)은 영역 파일에서 떼어 한 모듈에 모은다.\n  - gh 를 부르는 파일을 영역별 PR 넷에 배정했다.\n- `docs/adr/046-github-port-boundary.md`: 포트를 `gh()` 위에 두고 운영 처리를 그 아래 한 곳에 두는 결정을 남긴다.\n- `docs/features/github-port/spec.md`: 네 영역이 판단에 쓰는 저장소 정보(필수 체크 이름, 지금 gh 사용자, 협업자 권한, 공개 여부와 URL 과 기본 브랜치)를 포트에 넣는다는 사용자 결정(DECISION11)을 더하고, 범위 밖 줄을 \"판단에 쓰지 않는 저장소 정보 조회\" 로 좁힌다.\n- `GLOSSARY.md`: GitHub 포트, 저장소 사실, 메모리 모델, 녹화한 gh 응답을 더한다.\n\n## 동작\n\n문서만 바꾼다. 코드와 사용자에게 보이는 동작은 바뀌지 않는다.\n\n## 확인\n\n- `check_feature.ts docs/features/github-port/spec.md --design docs/features/github-port/design.md`: 종료 코드 0\n- `adr-docs.ts write-index`, `adr-docs.ts check --changed-since origin/main`: 종료 코드 0. 함께 나온 위반은 모두 이 PR 밖의 기존 문서다\n- 한국어 표기 검사: 바꾼 네 문서 통과\n- `node scripts/run-tests.ts --changed`: 통과 37, 실패 0\n- 독립 검토: 대화를 모르는 검토자 하나가 스펙, 설계, 코드를 대조했다. P1 두 건(범위 밖 직접 호출이 영역 파일 안에 섞인 것, 호출 수 비교가 캐시를 끈 채라 캐시 회귀를 보지 못하는 것)과 P2 여러 건(비동기인 리뷰 스레드 수, 자식 프로세스 경계, 빠진 테스트 배정과 호출부, core 의 gh 인자 만들기, 고정 입력 기록의 실행 방식)을 모두 설계에 반영했다(9259e1b5).\n\n## 남은 범위\n\n- 다음 단계는 plan 이다. 설계의 PR 나눔대로 네 PR 을 차례로 구현한다.\n- 보드 창의 `extensions/work-board/bin/github.ts` 는 orch 밖이라 이 기능에서 옮기지 않고 후속 후보로 남긴다.\n\n## 결정\n\n- 저장소 정보 조회의 범위는 사용자가 정했다(2026-12-13, 스펙 DECISION11). 판단에 쓰는 것만 포트에 넣는다.\n- 나머지는 작성자 결정이고 설계의 결정 표(DECISION1 ~ DECISION12)에 근거를 적었다. 주요한 것은 포트를 `AsyncLocalStorage` 로 고르는 것, 메서드 하나를 옛 호출 한 곳과 같게 하는 것, 메모리 모델을 타입 검사 안의 `scripts` 아래에 두는 것, 포트 밖 직접 호출을 한 모듈에 모으는 것이다.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "1107": {
+        "body": "## 배경\n\norch 의 머지 전 검사, 머지 큐, 상주 루프, 분배는 60여 개 파일에서 gh 명령줄을 직접 만들고, 테스트는 인자로 응답을 고르는 가짜 gh 로 GitHub 를 흉내 낸다.\n사용자가 확인한 스펙(`docs/features/github-port/spec.md`, #1097)대로 PR 과 이슈를 한 포트로 다루도록 옮기기 전에, 포트의 꼴과 옮기는 순서를 정한다.\n\n이슈: https://github.com/octo-owner/fos-skills/issues/1098\n\n## 변경\n\n- `docs/features/github-port/design.md`: GitHub 포트 기술 설계를 새로 쓴다.\n  - 포트는 지금의 `gh()` 위에 얹는다. 실제 gh 구현은 옮기기 전과 같은 인자와 옵션으로 `gh()` 를 불러, 응답 캐시, 호출 예산, 틱 건너뛰기, 한도 대기, 호스트 고르기가 구조상 그대로다.\n  - 테스트는 메모리 모델로 GitHub 상태를 꾸미고 명령을 같은 프로세스에서 부른다. 계약 테스트가 녹화한 gh 응답으로 두 구현을 맞춘다.\n  - 범위 밖 직접 호출(배포 조회, base workflow 조회, 프로젝트 보드 추가)은 영역 파일에서 떼어 한 모듈에 모은다.\n  - gh 를 부르는 파일을 영역별 PR 넷에 배정했다.\n- `docs/adr/046-github-port-boundary.md`: 포트를 `gh()` 위에 두고 운영 처리를 그 아래 한 곳에 두는 결정을 남긴다.\n- `docs/features/github-port/spec.md`: 네 영역이 판단에 쓰는 저장소 정보(필수 체크 이름, 지금 gh 사용자, 협업자 권한, 공개 여부와 URL 과 기본 브랜치)를 포트에 넣는다는 사용자 결정(DECISION11)을 더하고, 범위 밖 줄을 \"판단에 쓰지 않는 저장소 정보 조회\" 로 좁힌다.\n- `GLOSSARY.md`: GitHub 포트, 저장소 사실, 메모리 모델, 녹화한 gh 응답을 더한다.\n\n## 동작\n\n문서만 바꾼다. 코드와 사용자에게 보이는 동작은 바뀌지 않는다.\n\n## 확인\n\n- `check_feature.ts docs/features/github-port/spec.md --design docs/features/github-port/design.md`: 종료 코드 0\n- `adr-docs.ts write-index`, `adr-docs.ts check --changed-since origin/main`: 종료 코드 0. 함께 나온 위반은 모두 이 PR 밖의 기존 문서다\n- 한국어 표기 검사: 바꾼 네 문서 통과\n- `node scripts/run-tests.ts --changed`: 통과 37, 실패 0\n- 독립 검토: 대화를 모르는 검토자 하나가 스펙, 설계, 코드를 대조했다. P1 두 건(범위 밖 직접 호출이 영역 파일 안에 섞인 것, 호출 수 비교가 캐시를 끈 채라 캐시 회귀를 보지 못하는 것)과 P2 여러 건(비동기인 리뷰 스레드 수, 자식 프로세스 경계, 빠진 테스트 배정과 호출부, core 의 gh 인자 만들기, 고정 입력 기록의 실행 방식)을 모두 설계에 반영했다(9259e1b5).\n\n## 남은 범위\n\n- 다음 단계는 plan 이다. 설계의 PR 나눔대로 네 PR 을 차례로 구현한다.\n- 보드 창의 `extensions/work-board/bin/github.ts` 는 orch 밖이라 이 기능에서 옮기지 않고 후속 후보로 남긴다.\n\n## 결정\n\n- 저장소 정보 조회의 범위는 사용자가 정했다(2026-12-13, 스펙 DECISION11). 판단에 쓰는 것만 포트에 넣는다.\n- 나머지는 작성자 결정이고 설계의 결정 표(DECISION1 ~ DECISION12)에 근거를 적었다. 주요한 것은 포트를 `AsyncLocalStorage` 로 고르는 것, 메서드 하나를 옛 호출 한 곳과 같게 하는 것, 메모리 모델을 타입 검사 안의 `scripts` 아래에 두는 것, 포트 밖 직접 호출을 한 모듈에 모으는 것이다.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n"
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": {
+      "body": "## 배경\n\norch 의 머지 전 검사, 머지 큐, 상주 루프, 분배는 60여 개 파일에서 gh 명령줄을 직접 만들고, 테스트는 인자로 응답을 고르는 가짜 gh 로 GitHub 를 흉내 낸다.\n사용자가 확인한 스펙(`docs/features/github-port/spec.md`, #1097)대로 PR 과 이슈를 한 포트로 다루도록 옮기기 전에, 포트의 꼴과 옮기는 순서를 정한다.\n\n이슈: https://github.com/octo-owner/fos-skills/issues/1098\n\n## 변경\n\n- `docs/features/github-port/design.md`: GitHub 포트 기술 설계를 새로 쓴다.\n  - 포트는 지금의 `gh()` 위에 얹는다. 실제 gh 구현은 옮기기 전과 같은 인자와 옵션으로 `gh()` 를 불러, 응답 캐시, 호출 예산, 틱 건너뛰기, 한도 대기, 호스트 고르기가 구조상 그대로다.\n  - 테스트는 메모리 모델로 GitHub 상태를 꾸미고 명령을 같은 프로세스에서 부른다. 계약 테스트가 녹화한 gh 응답으로 두 구현을 맞춘다.\n  - 범위 밖 직접 호출(배포 조회, base workflow 조회, 프로젝트 보드 추가)은 영역 파일에서 떼어 한 모듈에 모은다.\n  - gh 를 부르는 파일을 영역별 PR 넷에 배정했다.\n- `docs/adr/046-github-port-boundary.md`: 포트를 `gh()` 위에 두고 운영 처리를 그 아래 한 곳에 두는 결정을 남긴다.\n- `docs/features/github-port/spec.md`: 네 영역이 판단에 쓰는 저장소 정보(필수 체크 이름, 지금 gh 사용자, 협업자 권한, 공개 여부와 URL 과 기본 브랜치)를 포트에 넣는다는 사용자 결정(DECISION11)을 더하고, 범위 밖 줄을 \"판단에 쓰지 않는 저장소 정보 조회\" 로 좁힌다.\n- `GLOSSARY.md`: GitHub 포트, 저장소 사실, 메모리 모델, 녹화한 gh 응답을 더한다.\n\n## 동작\n\n문서만 바꾼다. 코드와 사용자에게 보이는 동작은 바뀌지 않는다.\n\n## 확인\n\n- `check_feature.ts docs/features/github-port/spec.md --design docs/features/github-port/design.md`: 종료 코드 0\n- `adr-docs.ts write-index`, `adr-docs.ts check --changed-since origin/main`: 종료 코드 0. 함께 나온 위반은 모두 이 PR 밖의 기존 문서다\n- 한국어 표기 검사: 바꾼 네 문서 통과\n- `node scripts/run-tests.ts --changed`: 통과 37, 실패 0\n- 독립 검토: 대화를 모르는 검토자 하나가 스펙, 설계, 코드를 대조했다. P1 두 건(범위 밖 직접 호출이 영역 파일 안에 섞인 것, 호출 수 비교가 캐시를 끈 채라 캐시 회귀를 보지 못하는 것)과 P2 여러 건(비동기인 리뷰 스레드 수, 자식 프로세스 경계, 빠진 테스트 배정과 호출부, core 의 gh 인자 만들기, 고정 입력 기록의 실행 방식)을 모두 설계에 반영했다(9259e1b5).\n\n## 남은 범위\n\n- 다음 단계는 plan 이다. 설계의 PR 나눔대로 네 PR 을 차례로 구현한다.\n- 보드 창의 `extensions/work-board/bin/github.ts` 는 orch 밖이라 이 기능에서 옮기지 않고 후속 후보로 남긴다.\n\n## 결정\n\n- 저장소 정보 조회의 범위는 사용자가 정했다(2026-12-13, 스펙 DECISION11). 판단에 쓰는 것만 포트에 넣는다.\n- 나머지는 작성자 결정이고 설계의 결정 표(DECISION1 ~ DECISION12)에 근거를 적었다. 주요한 것은 포트를 `AsyncLocalStorage` 로 고르는 것, 메서드 하나를 옛 호출 한 곳과 같게 하는 것, 메모리 모델을 타입 검사 안의 `scripts` 아래에 두는 것, 포트 밖 직접 호출을 한 모듈에 모으는 것이다.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n"
+    }
+  }
+}

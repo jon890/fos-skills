@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
@@ -17,7 +17,9 @@ import { BOT, BOT_SETTING, REVIEWED_AT, receipt } from './fixtures/codex-review.
 
 import { copyRepo, git as templateGit } from '../../../modules/testkit/git.ts'
 
-const GATE_RUNNER = fileURLToPath(new URL('./fixtures/queue-gate-run.ts', import.meta.url))
+const GATE_RUNNER = fileURLToPath(new URL('./fixtures/gate-memory-run.ts', import.meta.url))
+// 리뷰 요청 댓글을 다는 사례만 가짜 gh 로 돈다. 댓글 쓰기가 포트로 옮겨지는 PR2 에서 지운다
+const REREVIEW_GATE_RUNNER = fileURLToPath(new URL('./fixtures/queue-gate-run.ts', import.meta.url))
 const QUEUE_RUNNER = fileURLToPath(new URL('./fixtures/merge-queue-run.ts', import.meta.url))
 const HEAD = 'a'.repeat(40)
 
@@ -56,6 +58,8 @@ function setup(t: TestContext): Ctx {
     NOTICE_LOG: join(tmp, 'notices.jsonl'),
     FAKE_STATE: stateFile,
     FAKE_LOG: join(tmp, 'log.txt'),
+    FAKE_GH_CALLS: join(tmp, 'gh-calls.txt'),
+    FAKE_PORT_CALLS: join(tmp, 'port-calls.txt'),
     FAKE_REMOTE_HEAD: HEAD,
     MERGE_QUEUE_FAKE_GIT: '1',
     MERGE_QUEUE_SLEEP_SCALE: '0',
@@ -97,9 +101,34 @@ function pr(over: Json = {}): Json {
 
 const FAILED = [{ status: 'COMPLETED', conclusion: 'FAILURE' }]
 
-function gate(c: Ctx, state: Json, threads: number | string, extra: string[] = []): Promise<Done> {
+// 머지 전 검사를 메모리 모델로 돌린다. 가짜 gh 실행 파일은 한 번도 불리지 않아야 한다
+async function gate(c: Ctx, state: Json, threads: number | string, extra: string[] = []): Promise<Done> {
   c.writeState(state)
-  return spawnDone([process.execPath, GATE_RUNNER, '--repo', c.tmp, '--threads-cmd', `echo ${threads}`, ...extra, '1'], { env: c.env })
+  const r = await spawnDone([process.execPath, GATE_RUNNER, '--repo', c.tmp, '--threads-cmd', `echo ${threads}`, ...extra, '1'], { env: c.env })
+  assert.equal(readIf(c.env.FAKE_GH_CALLS!), '', `머지 전 검사가 gh 실행 파일을 띄웠다:\n${both(r)}`)
+  return r
+}
+
+// 리뷰 요청 댓글을 다는 사례. 가짜 gh 로 돈다
+function rereviewGate(c: Ctx, state: Json, threads: number | string, extra: string[] = []): Promise<Done> {
+  c.writeState(state)
+  return spawnDone([process.execPath, REREVIEW_GATE_RUNNER, '--repo', c.tmp, '--threads-cmd', `echo ${threads}`, ...extra, '1'], { env: c.env })
+}
+
+function readIf(file: string): string {
+  return existsSync(file) ? readFileSync(file, 'utf8') : ''
+}
+
+function methods(c: Ctx): string[] {
+  return portCalls(c).map((call) => call.method)
+}
+
+// 메모리 모델이 받은 호출. 메서드 이름과 인자를 차례대로 준다
+function portCalls(c: Ctx): { method: string; args: unknown[] }[] {
+  return readIf(c.env.FAKE_PORT_CALLS!).split('\n').filter(Boolean).map((line) => {
+    const [method, args] = line.split('\t')
+    return { method, args: JSON.parse(args) as unknown[] }
+  })
 }
 
 function queue(c: Ctx, state: Json, threads: number | string, extra: string[] = []): Promise<Done> {
@@ -388,7 +417,16 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
         '4888498': "2026-12-13T08:23:56.7248202Z You've hit your weekly limit · resets Dec 17, 5pm (Asia/Seoul)" },
     })
 
-    function runQuotaFixture(c: Ctx, state: Json, mode: 'gate' | 'queue' = 'gate', flags: string[] = [], now = '2026-12-13T09:30:00Z'): Promise<Done> {
+    // 머지 전 검사는 메모리 모델로, 머지 큐는 가짜 gh 대신 _quota_api 를 돌려주는 함수 가짜로 돈다(머지 큐 쪽은 PR2 에서 바뀐다)
+    async function runQuotaFixture(c: Ctx, state: Json, mode: 'gate' | 'queue' = 'gate', flags: string[] = [], now = '2026-12-13T09:30:00Z'): Promise<Done> {
+      if (mode === 'gate') {
+        c.env.FAKE_NOW = now
+        try {
+          return await gate(c, state, 0, flags)
+        } finally {
+          delete c.env.FAKE_NOW
+        }
+      }
       c.writeState(state)
       const entry = new URL(`../scripts/queue/${mode === 'gate' ? 'gate' : 'merge_queue'}.ts`, import.meta.url).href
       const fake = new URL('./fixtures/merge-queue-run.ts', import.meta.url).href
@@ -477,17 +515,7 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
       assert.ok(r.stdout.includes(NOTE))
     })
 
-    test('gh 가 색상 제어 문자 옵션을 지원하지 않아도 색상 없는 한도 로그를 읽는다', async (t) => {
-      const c = setup(t)
-      configure(c)
-      const r = await gate(c, { '1': quotaPr(), _reject_escape_flag: true, _job_logs: { [JOB]: QUOTA_LOG } }, 0)
-      assert.equal(r.code, 0, both(r))
-      assert.ok(r.stdout.includes(NOTE))
-      const calls = readFileSync(c.env.FAKE_LOG!, 'utf8').split('\n').filter((line) => line.endsWith(`/jobs/${JOB}/logs`))
-      assert.equal(calls.length, 2)
-      assert.match(calls[0], /--allow-escape-sequences/)
-      assert.doesNotMatch(calls[1], /--allow-escape-sequences/)
-    })
+    // gh 가 색상 제어 문자 옵션을 거절할 때 옵션 없이 다시 읽는 것은 gh CLI 의 동작이라 gh-port.spec.ts 가 본다
 
     for (const [scenario, run, log, expected] of [
       ['같은 실행의 리뷰 job 이 한도로 실패하면 커밋 상태 오류도 한도로 본다', 11, QUOTA_LOG, 0],
@@ -513,7 +541,7 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
       const r = await gate(c, { '1': quotaPr(), _check_runs: { [JOB]: { output: { title: 'Review failed', summary: "You've hit your limit · resets 3pm" } } } }, 0)
       assert.equal(r.code, 0, both(r))
       assert.match(r.stdout, new RegExp(`^${NOTE}$`, 'm'))
-      assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), /\/logs/)
+      assert.ok(!methods(c).includes('checks.jobLog'), `job 로그를 읽었다: ${methods(c)}`)
     })
 
     test('한도가 아닌 리뷰 체크 실패는 그대로 실패다', async (t) => {
@@ -568,7 +596,7 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
       const r = await gate(c, { '1': pr({ statusCheckRollup: [{ name: 'claude-review', status: 'COMPLETED', conclusion: 'SUCCESS' }, reviewRow('Lint')] }), _job_logs: { [JOB]: QUOTA_LOG } }, 0)
       assert.equal(r.code, 1, both(r))
       assert.equal(gateReason(r), '실패한 체크 1 개: Lint(FAILURE). 실패 로그는 orch ci log 1 로 본다')
-      assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), /check-runs|\/logs/)
+      assert.ok(!methods(c).some((m) => m === 'checks.checkRun' || m === 'checks.jobLog'), `체크 요약이나 로그를 읽었다: ${methods(c)}`)
     })
 
     test('리뷰 체크 설정이 없어도 이름에 review 가 든 체크가 실제 한도 문구로 실패하면 통과로 보고 대신한다는 줄을 낸다', async (t) => {
@@ -583,7 +611,7 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
       const r = await gate(c, { '1': pr({ statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }, reviewRow('Lint')] }), _job_logs: { [JOB]: QUOTA_LOG } }, 0)
       assert.equal(r.code, 1, both(r))
       assert.match(gateReason(r), /실패한 체크 1 개: Lint\(FAILURE\)/)
-      assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), /check-runs|\/logs/)
+      assert.ok(!methods(c).some((m) => m === 'checks.checkRun' || m === 'checks.jobLog'), `체크 요약이나 로그를 읽었다: ${methods(c)}`)
     })
 
     test('머지 큐는 한도로 실패한 리뷰 체크의 PR 을 머지하고 대신한다는 줄을 머지 기록에 남긴다', async (t) => {
@@ -747,7 +775,7 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     const rollup = (conclusion: string) => [{ status: 'COMPLETED', conclusion: 'SUCCESS' }, { name: 'claude-review', status: 'COMPLETED', conclusion }]
     const passed = await gate(c, { '1': pr({ statusCheckRollup: rollup('SUCCESS'), bot_review: undefined }) }, 0)
     assert.equal(passed.code, 0, both(passed))
-    assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), /readThreads=/)
+    assert.ok(!methods(c).includes('pulls.reviews'), `봇 리뷰를 읽었다: ${methods(c)}`)
     const failed = await gate(c, { '1': pr({ statusCheckRollup: rollup('FAILURE'), bot_review: undefined }) }, 0)
     assert.equal(failed.code, 1, both(failed))
     assert.match(gateReason(failed), /스레드를 읽지 못했다/)
@@ -773,10 +801,11 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
       assert.equal(r.code, 0, both(r))
       assert.match(r.stdout, /^REVIEW-WAIT 1 1분째 리뷰 워크플로를 기다린다\(claude-review\.yml 실행 5 queued\)$/m)
       assert.match(r.stdout, /^GATE-OK 1$/m)
-      const log = readFileSync(c.env.FAKE_LOG as string, 'utf8')
       // 끝나지 않은 상태마다 따로 조회해 뒤에 생긴 실행이 많아도 놓치지 않는다
+      const queries = portCalls(c).filter((call) => call.method === 'checks.reviewRuns').map((call) => call.args[1])
       for (const status of ['queued', 'in_progress', 'waiting', 'requested', 'pending']) {
-        assert.match(log, new RegExp(`repos/owner/repo/actions/workflows/claude-review\\.yml/runs\\?status=${status}&per_page=100&page=1`))
+        assert.ok(queries.some((q) => JSON.stringify(q) === JSON.stringify({ workflow: 'claude-review.yml', status, perPage: 100, page: 1 })),
+          `${status} 상태의 리뷰 실행을 조회하지 않았다: ${JSON.stringify(queries)}`)
       }
     })
 
@@ -835,17 +864,17 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
       trusted(c, true)
       const flags = ['--wait', '--max-wait', '420']
       const stateFile = join(c.tmp, 'state.json')
-      const first = await gate(c, { '1': pr({ bot_review: { comments: [] } }) }, 0, flags)
+      const first = await rereviewGate(c, { '1': pr({ bot_review: { comments: [] } }) }, 0, flags)
       assert.equal(first.code, 3, both(first))
       assert.match(first.stdout, /전체 대기 한도\(420초\)/)
       assert.match(first.stdout, /현재 HEAD 를 확인한 봇 영수증이 없다/)
       assert.doesNotMatch(first.stdout, /BOT-REVIEW-REQUEST/)
-      const second = await gate(c, JSON.parse(readFileSync(stateFile, 'utf8')), 0, flags)
+      const second = await rereviewGate(c, JSON.parse(readFileSync(stateFile, 'utf8')), 0, flags)
       assert.equal(second.code, 3, both(second))
       assert.match(second.stdout, /BOT-REVIEW-REQUEST/)
       const saved = JSON.parse(readFileSync(stateFile, 'utf8'))
       assert.equal(saved['1'].bot_review.comments[0].body, `@example review\n\n<!-- orch-bot-review-request:${HEAD} -->`)
-      const third = await gate(c, saved, 0, flags)
+      const third = await rereviewGate(c, saved, 0, flags)
       assert.equal(third.code, 3, both(third))
       assert.equal(readFileSync(join(c.tmp, 'log.txt'), 'utf8').split('\n').filter((line) => line.includes(' -X POST ')).length, 1)
     })
@@ -937,13 +966,13 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
         c.env.ORCH_OUTPUT = 'short'
         const flags = ['--wait', '--max-wait', '180']
         const state = { '1': pr({ reviews: [], comments: [], bot_review: { ...fixed, reactionGroups: eyes } }) }
-        const first = await gate(c, state, 0, flags)
+        const first = await rereviewGate(c, state, 0, flags)
         assert.equal(first.code, 3, both(first))
         assert.match(first.stdout, /^BOT-REVIEW-REQUEST #1 aaaaaaaa\nREVIEW-WAIT 1 /m)
 
         const saved = JSON.parse(readFileSync(join(c.tmp, 'state.json'), 'utf8'))
         assert.equal(saved['1'].bot_review.comments.at(-1).body, `@example review\n\n<!-- orch-bot-review-request:${HEAD} -->`)
-        const second = await gate(c, saved, 0, flags)
+        const second = await rereviewGate(c, saved, 0, flags)
         assert.equal(second.code, 3, both(second))
         assert.doesNotMatch(second.stdout, /BOT-REVIEW-REQUEST/)
         assert.equal(readFileSync(c.env.FAKE_LOG!, 'utf8').split('\n').filter((line) => line.includes(' -X POST ')).length, 1)
@@ -979,8 +1008,7 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
         const r = await gate(c, { '1': pr({ reviews: [], comments: [], bot_review: { comments: [], reviewThreads: [finding(1, HEAD)], commits: [before, HEAD] } }) }, 0, ['--wait'])
         assert.equal(r.code, 1, both(r))
         assert.match(gateReason(r), /지적을 남겼다/)
-        assert.doesNotMatch(r.stdout, /REVIEW-WAIT|GATE-PENDING/)
-        assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), / -X POST /)
+        assert.doesNotMatch(r.stdout, /REVIEW-WAIT|GATE-PENDING|BOT-REVIEW-REQUEST/)
       })
     })
 
@@ -1172,8 +1200,8 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     assert.match(gateReason(r), /Actions 실행 11 이 \d+분째 대기 중\(queued\)/)
     assert.match(gateReason(r), /다시 실행하거나 새 커밋으로 CI 를 시작한다/)
     assert.doesNotMatch(gateReason(r), /Actions 실행 1[23]|필수 체크 이름이 틀렸을 수 있다/)
-    const calls = readFileSync(c.env.FAKE_LOG!, 'utf8').split('\n').filter((line) => line.includes('/actions/runs?head_sha='))
-    assert.deepEqual(calls, [`api --hostname git.example.com repos/owner/repo/actions/runs?head_sha=${HEAD}&per_page=100`])
+    const calls = portCalls(c).filter((call) => call.method === 'checks.headRuns').map((call) => call.args[1])
+    assert.deepEqual(calls, [HEAD])
   })
 
   test('다른 체크가 이미 붙었으면 필수 체크 대기 한도를 넘겨도 실행 목록을 읽지 않는다', async (t) => {
@@ -1181,7 +1209,7 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     const r = await gate(c, { '1': pr() }, 0, ['--wait', '--missing-timeout', '1', '--required-check', 'Tests'])
     assert.equal(r.code, 1, both(r))
     assert.match(gateReason(r), /필수 체크 이름이 틀렸을 수 있다/)
-    assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), /\/actions\/runs\?head_sha=/)
+    assert.ok(!methods(c).includes('checks.headRuns'), `HEAD 의 Actions 실행 목록을 읽었다: ${methods(c)}`)
   })
 
   test('체크와 리뷰의 전체 한도에 도달하면 진행 상태를 내고 다음 실행에서 체크 한도까지 이어 간다', async (t) => {
@@ -1400,7 +1428,8 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
       c.env.ORCH_MACHINE_DIR = join(c.tmp, 'machine')
       const none = await gate(c, { '1': pr({ body: `${BODY}\n${WORD}\n` }) }, 0)
       assert.equal(none.code, 0, both(none))
-      assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), /repo view|issues\/1\/comments/)
+      const read = portCalls(c).filter((call) => call.method === 'repos.info' || (call.method === 'pulls.texts' && call.args[2] === 'comments'))
+      assert.deepEqual(read, [], '낱말 목록이 없는데 공개 여부나 PR 댓글을 읽었다')
     })
 
     test('공개 여부를 읽지 못하면 공개로 보고, 댓글을 읽지 못하면 조회 실패다', async (t) => {

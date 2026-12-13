@@ -8,7 +8,8 @@
 
 import { isObject } from '../core/json.ts'
 import { git } from './git.ts'
-import { apiTarget, ghJson } from './gh.ts'
+import { apiTarget } from './gh.ts'
+import { failureText, github } from './github/port.ts'
 import { NO_LIMIT_MS } from './proc.ts'
 import { pullRequestFiles } from './reservations.ts'
 
@@ -93,9 +94,10 @@ export function readDiffNameStatus(ref: DiffRef): NameStatusFile[] | null {
 export type RepoSlug = { slug: string; host: string }
 
 function repositoryTarget(repo: string): { ok: true; slug: string; host: string } | { ok: false; error: string } {
-  const viewed = ghJson<{ url?: unknown }>(['repo', 'view', '--json', 'url'], { cwd: repo, cache: false })
-  if (!viewed.ok) return viewed
-  const target = typeof viewed.data.url === 'string' ? apiTarget(viewed.data.url) : null
+  const viewed = github().repos.info(null, 'url', { cwd: repo, cache: false })
+  if (!viewed.ok) return { ok: false, error: failureText(viewed.failure) }
+  const url = (viewed.value as { url?: unknown }).url
+  const target = typeof url === 'string' ? apiTarget(url) : null
   if (!target) return { ok: false, error: '저장소 주소를 읽지 못해 잘린 PR 파일 목록을 다시 읽지 못한다' }
   return { ok: true, slug: target.slug, host: target.host }
 }
@@ -112,16 +114,13 @@ function diffRef(repo: string, row: Record<string, unknown>, number: number): Di
   const branch = textField(row, 'headRefName')
   const cross = typeof row.isCrossRepository === 'boolean' ? row.isCrossRepository : undefined
   if (base && head && branch) return { repo, base, head, branch, number, ...(cross === undefined ? {} : { cross }) }
-  const viewed = ghJson<unknown>(
-    ['pr', 'view', String(number), '--json', 'baseRefName,headRefOid,headRefName,isCrossRepository', '--jq', '.'],
-    { cwd: repo, cache: false },
-  )
-  if (!viewed.ok || !isObject(viewed.data)) return null
-  const gotBase = textField(viewed.data, 'baseRefName')
-  const gotHead = textField(viewed.data, 'headRefOid')
-  const gotBranch = textField(viewed.data, 'headRefName')
+  const viewed = github().pulls.view(number, 'baseRefName,headRefOid,headRefName,isCrossRepository', { cwd: repo })
+  if (!viewed.ok || !isObject(viewed.value)) return null
+  const gotBase = textField(viewed.value, 'baseRefName')
+  const gotHead = textField(viewed.value, 'headRefOid')
+  const gotBranch = textField(viewed.value, 'headRefName')
   if (!gotBase || !gotHead || !gotBranch) return null
-  const gotCross = typeof viewed.data.isCrossRepository === 'boolean' ? viewed.data.isCrossRepository : undefined
+  const gotCross = typeof viewed.value.isCrossRepository === 'boolean' ? viewed.value.isCrossRepository : undefined
   return { repo, base: gotBase, head: gotHead, branch: gotBranch, number, ...(gotCross === undefined ? {} : { cross: gotCross }) }
 }
 
@@ -147,11 +146,9 @@ export function completePullFiles(
     if (!got.ok) return got
     slug.current = { slug: got.slug, host: got.host }
   }
-  const listed = ghJson<unknown>(
-    ['api', '--hostname', slug.current.host, '--paginate', `repos/${slug.current.slug}/pulls/${number}/files`],
-    { cwd: repo, cache: false },
-  )
-  if (!listed.ok) return { ok: false, error: `PR ${number} 의 잘린 파일 목록을 다시 읽지 못했다: ${listed.error}` }
+  const got = github().pulls.files(slug.current, number, 'all', { cwd: repo })
+  if (!got.ok) return { ok: false, error: `PR ${number} 의 잘린 파일 목록을 다시 읽지 못했다: ${failureText(got.failure)}` }
+  const listed = { data: got.value }
   if (!Array.isArray(listed.data) || listed.data.length === 0) {
     return { ok: false, error: `PR ${number} 의 파일 목록을 다시 읽었지만 비었다` }
   }

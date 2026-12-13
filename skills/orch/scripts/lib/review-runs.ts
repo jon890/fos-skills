@@ -9,7 +9,7 @@
 // 끝나지 않은 실행: status 가 queued, in_progress, waiting, requested, pending 이다.
 // 조회 실패는 실행이 없는 것으로 보고 이유를 돌려준다. 기다리지 않고 원래 판정으로 넘긴다.
 
-import { ghJson } from './gh.ts'
+import { failureText, github } from './github/port.ts'
 
 export type WorkflowRun = { id?: number; status?: string; event?: string; head_sha?: string; display_title?: string }
 export type ActiveRun = { workflow: string; id: number | null; status: string }
@@ -35,13 +35,13 @@ export function activeReviewRuns(repo: string, target: { host: string; slug: str
   for (const workflow of new Set(workflows)) {
     for (const status of ACTIVE_STATUSES) {
       for (let page = 1; page <= MAX_PAGES; page++) {
-        const got = ghJson<{ workflow_runs?: WorkflowRun[] }>(['api', '--hostname', target.host,
-          `repos/${target.slug}/actions/workflows/${encodeURIComponent(workflow)}/runs?status=${status}&per_page=${PER_PAGE}&page=${page}`], { cwd: repo, cache: false })
+        const got = github().checks.reviewRuns(target, { workflow, status, perPage: PER_PAGE, page }, { cwd: repo })
         if (!got.ok) {
-          errors.push(got.error)
+          errors.push(failureText(got.failure))
           break
         }
-        const rows = Array.isArray(got.data?.workflow_runs) ? got.data.workflow_runs : []
+        const data = got.value as { workflow_runs?: WorkflowRun[] } | null
+        const rows = Array.isArray(data?.workflow_runs) ? data.workflow_runs : []
         runs.push(...activeRunsOf(workflow, rows, head, title))
         if (rows.length < PER_PAGE) break
       }

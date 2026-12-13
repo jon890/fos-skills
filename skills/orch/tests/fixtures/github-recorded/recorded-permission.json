@@ -1,0 +1,44 @@
+{
+  "name": "permission",
+  "source": "recorded",
+  "method": "repos.permission",
+  "params": [
+    {
+      "host": "github.com",
+      "slug": "octo-owner/fos-skills"
+    },
+    "octo-owner",
+    {
+      "cwd": "<REPO>"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.com",
+        "repos/octo-owner/fos-skills/collaborators/octo-owner/permission"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "cache": false
+      },
+      "result": {
+        "code": 0,
+        "stdout": "{\"permission\":\"admin\",\"user\":{\"login\":\"octo-owner\",\"id\":36876250,\"node_id\":\"MDQ6VXNlcjM2ODc2MjUw\",\"avatar_url\":\"https://avatars.githubusercontent.com/u/36876250?v=4\",\"gravatar_id\":\"\",\"url\":\"https://api.github.com/users/octo-owner\",\"html_url\":\"https://github.com/octo-owner\",\"followers_url\":\"https://api.github.com/users/octo-owner/followers\",\"following_url\":\"https://api.github.com/users/octo-owner/following{/other_user}\",\"gists_url\":\"https://api.github.com/users/octo-owner/gists{/gist_id}\",\"starred_url\":\"https://api.github.com/users/octo-owner/starred{/owner}{/repo}\",\"subscriptions_url\":\"https://api.github.com/users/octo-owner/subscriptions\",\"organizations_url\":\"https://api.github.com/users/octo-owner/orgs\",\"repos_url\":\"https://api.github.com/users/octo-owner/repos\",\"events_url\":\"https://api.github.com/users/octo-owner/events{/privacy}\",\"received_events_url\":\"https://api.github.com/users/octo-owner/received_events\",\"type\":\"User\",\"user_view_type\":\"public\",\"site_admin\":false,\"permissions\":{\"admin\":true,\"maintain\":true,\"push\":true,\"triage\":true,\"pull\":true},\"role_name\":\"admin\"},\"role_name\":\"admin\"}",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "permissions": {
+      "octo-owner": "admin"
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": "admin"
+  }
+}

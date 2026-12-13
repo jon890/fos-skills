@@ -1,0 +1,73 @@
+// GitHub 포트로 옮긴 영역(PR1: 머지 전 검사의 읽기)의 파일이 gh 를 직접 부르지 않는지 본다(스펙 REQ1).
+// 영역 파일은 lib/gh.ts 의 gh, ghJson, ghBin 을 import 하지 않고 gh 실행 파일 이름도 쓰지 않는다.
+// 메모리 모델(lib/github/memory.ts)은 테스트만 쓴다. 운영 코드가 import 하지 않는다.
+
+import assert from 'node:assert/strict'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
+import { describe, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '../scripts')
+
+// PR1 영역. 다음 영역 PR 이 이 목록을 넓힌다
+const AREA = [
+  'lib/merge-readiness.ts', 'lib/action-job-log.ts', 'lib/review-bot.ts', 'lib/review-runs.ts', 'lib/pr-files.ts',
+  'queue/gate.ts', 'queue/steps/pr.ts', 'queue/steps/checks.ts', 'queue/steps/migrations.ts', 'queue/steps/gate.ts',
+  'queue/steps/review.ts', 'core/checks.ts',
+]
+const FORBIDDEN = new Set(['gh', 'ghJson', 'ghBin'])
+
+// 소스 하나에서 직접 호출의 흔적을 찾는다. 줄 번호와 까닭을 돌려준다
+export function directGhUses(source: string): string[] {
+  const found: string[] = []
+  const lines = source.split('\n')
+  const lineOf = (index: number) => source.slice(0, index).split('\n').length
+  for (const match of source.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"]([^'"]+)['"]/g)) {
+    if (!/(?:^|\/)gh\.ts$/.test(match[2])) continue
+    const names = match[1].split(',').map((name) => name.trim().replace(/^type\s+/, '').split(/\s+as\s+/)[0]).filter(Boolean)
+    for (const name of names) if (FORBIDDEN.has(name)) found.push(`${lineOf(match.index)}: lib/gh.ts 의 ${name} 을 import 한다`)
+  }
+  lines.forEach((line, i) => {
+    if (/^\s*\/\//.test(line)) return
+    if (/(['"`])gh\1/.test(line)) found.push(`${i + 1}: gh 실행 파일 이름을 쓴다`)
+  })
+  return found
+}
+
+function tsFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const file = join(dir, name)
+    if (statSync(file).isDirectory()) return name === 'node_modules' ? [] : tsFiles(file)
+    return file.endsWith('.ts') ? [file] : []
+  })
+}
+
+describe('GitHub 포트 영역의 정적 검사', () => {
+  test('영역 파일은 gh, ghJson, ghBin 을 import 하지 않고 gh 실행 파일 이름을 쓰지 않는다', () => {
+    const problems = AREA.flatMap((file) => directGhUses(readFileSync(join(SCRIPTS, file), 'utf8')).map((found) => `${file}:${found}`))
+    assert.deepEqual(problems, [])
+  })
+
+  test('검사는 영역 파일에 넣은 직접 호출(gh import, ghJson 별칭, 실행 파일 이름)을 줄 번호와 함께 잡는다', () => {
+    const source = [
+      "import { apiTarget, gh } from './gh.ts'",
+      "import { ghJson as read } from '../../lib/gh.ts'",
+      '// 주석의 \'gh\' 는 보지 않는다',
+      "const done = run(['gh', 'pr', 'view'])",
+      "import { checkSnapshot } from './gh.ts'",
+    ].join('\n')
+    assert.deepEqual(directGhUses(source), [
+      '1: lib/gh.ts 의 gh 을 import 한다',
+      '2: lib/gh.ts 의 ghJson 을 import 한다',
+      '4: gh 실행 파일 이름을 쓴다',
+    ])
+  })
+
+  test('메모리 모델은 scripts 의 다른 파일이 import 하지 않는다', () => {
+    const memory = join(SCRIPTS, 'lib/github/memory.ts')
+    const importers = tsFiles(SCRIPTS).filter((file) => [...readFileSync(file, 'utf8').matchAll(/(?:import|export)[^'"]*from\s*['"](\.[^'"]+)['"]/g)]
+      .some((match) => resolve(dirname(file), match[1]) === memory))
+    assert.deepEqual(importers.map((file) => relative(SCRIPTS, file)), [])
+  })
+})

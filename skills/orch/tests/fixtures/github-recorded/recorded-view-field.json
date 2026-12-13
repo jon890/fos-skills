@@ -1,0 +1,47 @@
+{
+  "name": "view-field",
+  "source": "recorded",
+  "method": "pulls.view",
+  "params": [
+    1107,
+    "mergeable",
+    {
+      "shape": ".mergeable"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "pr",
+        "view",
+        "1107",
+        "--json",
+        "mergeable",
+        "--jq",
+        ".mergeable"
+      ],
+      "opts": {
+        "cache": false
+      },
+      "result": {
+        "code": 0,
+        "stdout": "UNKNOWN\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "1107": {
+        "mergeable": "UNKNOWN"
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": {
+      "mergeable": "UNKNOWN"
+    }
+  }
+}

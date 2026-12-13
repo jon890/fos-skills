@@ -1,0 +1,46 @@
+{
+  "name": "plan-limited",
+  "source": "synthetic",
+  "method": "repos.requiredChecks",
+  "params": [
+    {
+      "host": "github.com",
+      "slug": "octo-owner/fos-skills"
+    },
+    "main",
+    {}
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.com",
+        "repos/octo-owner/fos-skills/rules/branches/main",
+        "--jq",
+        "[.[] | select(.type == \"required_status_checks\") | .parameters.required_status_checks[].context] | unique | tojson"
+      ],
+      "opts": {
+        "cache": false
+      },
+      "result": {
+        "code": 1,
+        "stdout": "",
+        "stderr": "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)\n",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "requiredChecks": {
+      "main": "plan-limited"
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": {
+      "names": [],
+      "planLimited": true
+    }
+  }
+}

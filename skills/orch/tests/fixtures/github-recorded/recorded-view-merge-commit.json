@@ -1,0 +1,51 @@
+{
+  "name": "view-merge-commit",
+  "source": "recorded",
+  "method": "pulls.view",
+  "params": [
+    1107,
+    "mergeCommit",
+    {
+      "shape": ".mergeCommit.oid // \"\""
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "pr",
+        "view",
+        "1107",
+        "--json",
+        "mergeCommit",
+        "--jq",
+        ".mergeCommit.oid // \"\""
+      ],
+      "opts": {
+        "cache": false
+      },
+      "result": {
+        "code": 0,
+        "stdout": "96626e5f325e0ed73c7f9554c00993a9654ce00f\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "1107": {
+        "mergeCommit": {
+          "oid": "96626e5f325e0ed73c7f9554c00993a9654ce00f"
+        }
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": {
+      "mergeCommit": {
+        "oid": "96626e5f325e0ed73c7f9554c00993a9654ce00f"
+      }
+    }
+  }
+}

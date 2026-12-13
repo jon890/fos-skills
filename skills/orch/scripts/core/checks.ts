@@ -76,8 +76,6 @@ export function headCheckRows(rollup: unknown, head?: string): Record<string, un
 // 같은 HEAD 의 Actions 워크플로 실행이다. GET repos/<slug>/actions/runs?head_sha=<HEAD> 의 workflow_runs 에서 읽는다.
 // conclusion 은 실행의 결론(cancelled 같은 소문자 값)이다. 아직 끝나지 않았으면 null 이고 읽지 않았으면 없다
 export type HeadRun = { id: number; workflowId: number; status: string; conclusion?: string | null; updatedAt?: string }
-type JsonRead = (args: string[], opts?: { cwd?: string; cacheKey?: string; ttlSeconds?: () => number; refresh?: boolean }) =>
-  { ok: true; data: unknown } | { ok: false; error: string }
 
 // 체크의 Actions run id 와 job id. URL 이 Actions 실행이 아니면 null 이다
 export function actionsIds(url: string | null): { run: number; job: number | null } | null {
@@ -93,12 +91,10 @@ export function hasCancelled(rows: unknown): boolean {
     actionsIds(field(row as Record<string, unknown>, 'detailsUrl')) !== null)
 }
 
-// 같은 HEAD 의 워크플로 실행 목록. 읽지 못하면 null 이고 부르는 쪽은 취소를 그대로 실패로 센다
-export function headRuns(read: JsonRead, cwd: string, host: string, slug: string, head: string, refresh = false): HeadRun[] | null {
-  const got = read(['api', '--hostname', host, `repos/${slug}/actions/runs?head_sha=${head}&per_page=100`],
-    { cwd, cacheKey: JSON.stringify(['head-runs', host, slug, head]), ttlSeconds: () => 30, refresh })
-  if (!got.ok) return null
-  const list = (got.data as { workflow_runs?: unknown } | null)?.workflow_runs
+// 같은 HEAD 의 워크플로 실행 목록 응답(actions/runs?head_sha=)을 읽는다. 꼴이 다르면 null 이고 부르는 쪽은 취소를 그대로 실패로 센다.
+// gh 인자와 캐시 열쇠는 lib/github/gh-port.ts 의 checks.headRuns 가 만든다
+export function parseHeadRuns(data: unknown): HeadRun[] | null {
+  const list = (data as { workflow_runs?: unknown } | null)?.workflow_runs
   if (!Array.isArray(list)) return null
   return list.flatMap((run: Record<string, unknown>) =>
     Number.isSafeInteger(run.id) && Number.isSafeInteger(run.workflow_id)
