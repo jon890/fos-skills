@@ -1,2 +1,0 @@
-- 보드 동작 적용을 `modules/work-board/ops.ts`, 잠금과 저장을 `modules/work-board/store.ts` 로 옮겼다. `board.ts` 의 인자, 출력, 종료 코드는 그대로다.
-- 저장소의 `transact` 는 동작 여럿을 한 잠금 안에서 전부 저장하거나 하나도 저장하지 않고, 저장 직전에 파일이 바뀌었으면 다시 읽어 계산한다.

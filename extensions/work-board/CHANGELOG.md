@@ -3,6 +3,11 @@
 work-board 는 스킬이 아닌 mod 이므로 이 파일에서 변경 이력을 시작한다.
 버전 등급과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 「버전과 변경 이력」 을 따른다.
 
+## 0.16.0 (2026-12-13)
+
+- 보드 동작 적용을 `modules/work-board/ops.ts`, 잠금과 저장을 `modules/work-board/store.ts` 로 옮겼다. `board.ts` 의 인자, 출력, 종료 코드는 그대로다.
+- 저장소의 `transact` 는 동작 여럿을 한 잠금 안에서 전부 저장하거나 하나도 저장하지 않고, 저장 직전에 파일이 바뀌었으면 다시 읽어 계산한다.
+
 ## 0.15.1 (2026-12-11)
 
 - PR 줄이 모두 머지된 뒤 끝나지 않은 기능 verify, docs-consolidate 줄을 창, `steps`, 진행률에 다시 보여, 마지막 PR 머지가 항목을 done 으로 만들지 않는다.
