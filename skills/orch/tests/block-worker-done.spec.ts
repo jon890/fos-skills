@@ -79,6 +79,12 @@ test('Orca 또는 GitHub 조회에 실패하면 완료 보고를 통과시킨다
   assert.equal(gh.calls().length, 1)
 })
 
+test('맡은 PR 이 열려 있어도 실패 종료 보고는 조회 없이 통과시킨다', (t) => {
+  const { invoke, orca } = fixture(t)
+  assert.equal(invoke(`${command} --outcome failed`), null)
+  assert.deepEqual(orca.calls(), [])
+})
+
 test('본문에 완료 명령을 인용하거나 준비 보고를 보내면 조회 없이 통과시킨다', (t) => {
   const { invoke, orca } = fixture(t)
   assert.equal(invoke(`echo '${command}'`), null)

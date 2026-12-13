@@ -9,7 +9,7 @@ import { activeWorkers } from '../scripts/lib/worker-terminal.ts'
 import { hookInvocation, mask, pieces, stripHeredocs } from './shell-text.ts'
 
 const SEND = /^\s*(?:(?:\w+=\S+|command|env)\s+)*(?:[^\s]+\/)?orca\s+orchestration\s+send(?=\s|$)/
-const OPTIONS = /(?:^|\s)--(type|from|task-id|dispatch-id)(?:=|\s+)(\S+)/g
+const OPTIONS = /(?:^|\s)--(type|outcome|from|task-id|dispatch-id)(?:=|\s+)(\S+)/g
 
 async function blockReason(command: string, cwd: string): Promise<string | null> {
   const text = stripHeredocs(command)
@@ -24,7 +24,7 @@ async function blockReason(command: string, cwd: string): Promise<string | null>
       const value = text.slice(valueStart, valueStart + match[2].length).replace(/^(['"])(.*)\1$/, '$2')
       return [match[1], value]
     }))
-    if (flags.get('type') !== 'worker_done') continue
+    if (flags.get('type') !== 'worker_done' || flags.get('outcome') === 'failed') continue
     const handle = process.env.ORCA_TERMINAL_HANDLE || flags.get('from')
     if (!handle || !/^term_[\w-]+$/.test(handle)) continue
     const workers = await activeWorkers([handle], { deadline })
