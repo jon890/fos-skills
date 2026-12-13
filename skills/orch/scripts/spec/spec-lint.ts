@@ -217,7 +217,8 @@ import { adoptsAskStage, stepSource } from '../../../../modules/work-board/item.
 import { hiddenStageLine, prRowsOf, rowMerged } from '../../../../modules/work-board/pr-rows.ts'
 import { assignsMergeToHuman, autoStepNumberOf, boardIdOf, branchesOf, boardNewOf, boardNoneOf, boardIdOfLine, featureStagesOf, interimOf, launchBranch, remoteWithCodex, SELECTION_FORMAT, selectionsOf } from '../lib/spec.ts'
 import { bundleRoot } from '../lib/bundle.ts'
-import { riskyGrokChoice, selectionVerdict } from '../lib/selection.ts'
+import { modelPolicies, riskyGrokChoice, selectionVerdict } from '../lib/selection.ts'
+import { readSelectionTable } from '../lib/limit-table.ts'
 import { spawnSync } from 'node:child_process'
 import { canonicalEffort, canonicalModel, sameCandidate } from '../core/model-names.ts'
 import { workerName } from '../core/routing-score.ts'
@@ -938,8 +939,10 @@ function recommendWarnings(spec: Spec, repo: string, recommend: Recommend): Draf
   const [selection] = selectionsOf(spec.text)
   if (!selection?.row || !selection.agent || !selection.model) return []
   const top = recommend(repo, selection.row)
-  if (!top) return []
-  if (sameCandidate(selection, top)) return []
+  if (!top || sameCandidate(selection, top)) return []
+  let table: string
+  try { table = readSelectionTable() } catch { return [] }
+  if (!modelPolicies(table).get(selection.row)?.workers.some(worker => sameCandidate(worker, top))) return []
   const chosen = { ...selection, model: canonicalModel(selection.model), effort: canonicalEffort(selection.effort) }
   return [draft(spec.name, selection.no, '추천', `행 ${selection.row} 의 1등은 \`${workerName(top)}\` 다(orch routing recommend --row ${selection.row}). 고른 \`${workerName(chosen)}\` 로 띄우려면 worker 선택의 이유 칸에 1등이 아닌 이유를 적는다`)]
 }

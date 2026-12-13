@@ -1692,8 +1692,22 @@ test('추천: 고른 후보가 그 행의 1등이 아니면 이유 칸을 채우
 
 test('추천: 고른 후보가 1등이거나 1등이 없으면 경고하지 않는다', () => {
   const file = spec('recommend-same', '보드 항목 없음: 테스트')
-  for (const given of [JSON.stringify({ agent: 'codex', model: 'gpt-6.1-sol', effort: 'low' }), 'none']) {
+  write(file, readFileSync(file, 'utf8').replace('gpt-6.1-sol', 'gpt-6.2-sol'))
+  for (const given of [JSON.stringify({ agent: 'codex', model: 'gpt-6.2-sol', effort: 'low' }), 'none']) {
     const r = run(['--repo', repo, '--recommended', given, file])
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.doesNotMatch(r.stdout, /추천:/)
+  }
+})
+
+test('추천: 전달받은 1등이 행 후보 밖이거나 이전 세대이면 경고하지 않는다', () => {
+  const file = spec('recommend-outside', '보드 항목 없음: 테스트')
+  write(file, readFileSync(file, 'utf8').replace('gpt-6.1-sol', 'gpt-6.2-sol'))
+  for (const worker of [
+    { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' },
+    { agent: 'codex', model: 'gpt-6.1-sol', effort: 'low' },
+  ]) {
+    const r = run(['--repo', repo, '--recommended', JSON.stringify(worker), file])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.doesNotMatch(r.stdout, /추천:/)
   }
@@ -1707,14 +1721,16 @@ test('추천: 같은 계열에서 한 세대 이전 모델을 고르면 이유�
   assert.match(r.stdout, /1등은 `codex gpt-6\.2-sol low`.*고른 `codex gpt-6\.1-sol low`/)
 })
 
-test('추천: --recommended 가 없으면 등록 저장소의 최근 4주 기록과 한도로 1등을 계산한다(실제 프로세스와 실제 추천 조회)', () => {
+test('추천: 최근 4주 기록에서 더 빠른 행 후보 밖 모델이 있어도 행 안의 1등을 권한다(실제 프로세스)', () => {
   const root = join(tmp, 'records')
   const ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString()
   const opus = { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }
   const tokens = { input: 1_000_000, output: 0, cache_read: 0, cache_write: 0 }
-  const rows = [1, 2, 3, 4, 5, 6].map(pr => ({ version: 1, recorded_at: ago(pr), repo: 'test/a', pr, branch: `f/${pr}`, outcome: 'merged', merged_at: ago(pr), closed_at: null,
+  const sonnet = { ...opus, model: 'claude-sonnet-5-5' }
+  const record = (pr: number, worker: typeof opus, hours: number) => ({ version: 1, recorded_at: ago(pr), repo: 'test/a', pr, branch: `f/${pr}`, outcome: 'merged', merged_at: ago(pr), closed_at: null,
     task_row: 'impl-planned', tokens_reader: 2, tokens_source: 'session', tokens, minutes_waiting_user_to_end: 0,
-    dispatches: [{ dispatch: `d${pr}`, at: ago(pr + 1), agent: 'claude', effective: opus, opened_pr: true, tokens }] }))
+    dispatches: [{ dispatch: `d${pr}`, at: ago(pr + hours), agent: 'claude', effective: worker, opened_pr: true, tokens }] })
+  const rows = [1, 2, 3, 4, 5, 6].flatMap(pr => [record(pr, opus, 2), record(pr + 6, sonnet, 1)])
   write(join(root, '.orch', 'state', 'routing-log.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n')
   const file = spec('recommend-live', '보드 항목 없음: 테스트')
   // 한도 판독이 실제 계정을 읽지 않게 Orca 와 Grok 실행 파일을 없는 경로로 둔다(한도 모름은 쓸 수 있는 후보다)

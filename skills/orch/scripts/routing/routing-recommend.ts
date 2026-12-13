@@ -9,7 +9,7 @@
 //         severe_per_pr=<값|이유> redispatch_ratio=<값|이유> limit=<ok|exhausted|unknown> top=<yes|no>   (실제로는 한 줄)
 //     누락은 토큰 없는 PR 수(cost_token_missing_prs)와 단가 없는 조각 수(cost_missing)로 센다.
 //     ROUTING-RECOMMEND-TOP row=<행> candidate="<1등>"   또는   ROUTING-RECOMMEND-TOP row=<행> none
-//     판정은 "측정 부족", "품질 하한 미달", "단가 없음", "비용 모름", "머지 없음" 이다. 한도 소진 후보는 순위를 받지만 top 이 아니다.
+//     판정은 core/routing-score.ts 가 정한다. 행 밖 기록은 "후보 밖"으로 보인다. 한도 소진 후보는 순위를 받지만 top 이 아니다.
 // 종료 코드: 0 성공, 1 읽기 실패, 2 사용법 오류(--row 가 없거나 모델 표에 없는 행).
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'

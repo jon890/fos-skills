@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
+import { selectionReject } from '../scripts/worker/launch-worker.ts'
 
 let dir: string
 beforeEach(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), 'routing-recommend-'))) })
@@ -12,11 +13,11 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 const opus = { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }
 const ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString()
-function record(pr: number, worker = opus) {
+function record(pr: number, worker = opus, row = 'impl-planned', hours = 1) {
   const tokens = { input: 1_000_000, output: 0, cache_read: 0, cache_write: 0 }
-  return { version: 1, recorded_at: ago(pr), repo: 'test/a', pr, branch: `feat/${pr}`, outcome: 'merged', merged_at: ago(pr), closed_at: null, task_row: 'impl-planned',
+  return { version: 1, recorded_at: ago(pr), repo: 'test/a', pr, branch: `feat/${pr}`, outcome: 'merged', merged_at: ago(pr), closed_at: null, task_row: row,
     tokens_reader: 2, tokens_source: 'session', tokens, minutes_waiting_user_to_end: 0, ci_failures: 0, first_review: { P1: 0, P2: 0, P3: 0, P4: 0, P5: 0 },
-    dispatches: [{ dispatch: `d${pr}`, at: ago(pr + 1), agent: worker.agent, model: null, effort: null, effective: worker, row: 'impl-planned', opened_pr: true, tokens }] }
+    dispatches: [{ dispatch: `d${pr}`, at: ago(pr + hours), agent: worker.agent, model: null, effort: null, effective: worker, row, opened_pr: true, tokens }] }
 }
 function cli(args: string[], rows: unknown[]) {
   const root = join(dir, 'a')
@@ -44,6 +45,38 @@ test('순위를 받은 후보가 없으면 1등 줄이 none 이다', () => {
   assert.equal(result.stdout.trim().split('\n').at(-1), 'ROUTING-RECOMMEND-TOP row=impl-planned none')
 })
 
+test('기록이 더 좋은 후보 밖 모델과 이전 세대는 순위 없이 보이고 띄우기가 읽는 행 후보가 추천된다', () => {
+  const row = 'small-fix'
+  const current = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'low' }
+  const outside = { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' }
+  const previous = { ...current, model: 'gpt-6.1-sol' }
+  const records = [1, 2, 3, 4, 5, 6].flatMap(pr => [record(pr, current, row, 2), record(pr + 6, outside, row), record(pr + 12, previous, row)])
+  const result = cli(['--row', row, '--json'], records)
+  assert.equal(result.status, 0, result.stderr)
+  const { candidates, top } = JSON.parse(result.stdout)
+  assert.equal(top.model, current.model)
+  assert.equal(top.score, 1)
+  assert.equal(top.prs, 6)
+  for (const worker of [outside, previous]) {
+    const found = candidates.find((c: typeof top) => c.model === worker.model)
+    assert.equal(found.verdict, '후보 밖')
+    assert.equal(found.prs, 6)
+    assert.equal(found.rank, null)
+    assert.equal(found.score, null)
+    assert.equal(found.top, false)
+  }
+
+  const specFile = join(dir, 'spec.md')
+  const launchReject = ({ agent, model, effort }: typeof current) => {
+    writeFileSync(specFile, `worker 선택: \`${agent}\` \`${model}\` effort \`${effort}\`. 행: ${row}. 이유: 작은 수정이다.\n`)
+    return selectionReject(specFile, ['--agent', agent, '--model', model, '--effort', effort], dir, false, false)
+  }
+  for (const worker of candidates.filter((c: { in_table: boolean }) => c.in_table)) {
+    assert.equal(launchReject(worker), null)
+  }
+  assert.match(launchReject(outside) ?? '', /후보 밖/)
+})
+
 test('--row 가 없거나 모델 표에 없는 행이면 사용법 오류 2 로 끝난다', () => {
   assert.equal(cli([], []).status, 2)
   const result = cli(['--row', 'no-such-row'], [])
@@ -57,7 +90,7 @@ test('단가를 모르는 모델은 빠진 건수를 표시하고 같은 계열�
   missing.dispatches[0].effective = { ...missing.dispatches[0].effective, model: 'gpt-6-sol' }
   const result = cli(['--row', 'impl-planned'], [known, missing])
   assert.equal(result.status, 0, result.stderr)
-  assert.match(result.stdout, /candidate="codex gpt-6-sol low".*cost_per_pr_usd="단가 없음".*cost_missing=1/)
+  assert.match(result.stdout, /candidate="codex gpt-6-sol low" verdict="후보 밖".*cost_per_pr_usd="단가 없음".*cost_missing=1/)
   assert.match(result.stdout, /candidate="codex gpt-6\.2-sol low".*cost_per_pr_usd=[\d.]+ .*top=no$/m)
 })
 
