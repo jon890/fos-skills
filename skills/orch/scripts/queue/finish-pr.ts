@@ -9,14 +9,20 @@
 //     1. PR 이 MERGED 가 될 때까지 기다린다(--merge-timeout). 머지 없이 닫히면 FINISH-FAIL 이다
 //        머지된 것을 gh 로 직접 확인한 뒤에야 정리한다. 머지 직후 `cleanup-sweep.ts` 는 GitHub 상태가 아직
 //        반영되지 않아 「살아 있는 터미널」 로 건너뛰고 워크트리를 남긴 적이 있다
-//     2. --run 을 줬고 그 Run 에서 그 PR 브랜치의 워크트리에 살아 있는 dispatch(lib/workers.ts 의 workerFor, LIVE_DISPATCH)가 있으면
+//     2. 그 PR 브랜치의 워크트리에 살아 있는 dispatch(lib/workers.ts 의 workerFor, LIVE_DISPATCH)가 있으면
 //        먼저 worker 가 직접 머지를 확인하고 끝낼 시간을 준다. 최대 90초, 확인 주기 두 번과 전체 대기의 절반을 넘기지 않는다.
+//        worker 는 --run 의 Run 에서 먼저 찾고, 없거나 --run 이 없으면 다른 Run 에서 그 워크트리의 살아 있는 행(lib/worker-state.ts 의 isLive)을 찾는다.
+//        코디네이터가 없는 옛 Run 의 worker 는 완료 보고가 닿지 않아 dispatch 가 살아 있는 채 남고, 정리가 그 워크트리를 건너뛴다(PR #1094).
+//        다른 워크트리의 worker 는 찾지도 알리지도 않는다.
 //        그래도 살아 있으면 `send-to-worker --dispatch <id> --body "PR #<N> 이 MERGED 됐다(머지 커밋 <SHA>). ..." [--run <run>]` 으로 알린다.
 //        머지된 줄 모르고 기다리는 worker 의 dispatch 가 살아 있으면 정리가 그 워크트리를 「살아 있는 worker」 로 건너뛴다.
 //        알리기 전후를 합쳐 --worker-done-timeout 동안 --poll-interval 마다 worker-list 로 그 dispatch 가 끝났는지 본다.
 //        끝났다는 판정은 lib/last-pr.ts 의 dispatchFinished(completed, failed, canceled)뿐이다. 살아 있지 않아도 abandoned 나 모르는 상태이면
 //        `<dispatch> 의 상태(...)가 끝남이 아니라 종료를 확인하지 못했다` 를 남기고 기다리지 않는다(항목을 닫는 근거로 쓰지 않는다).
-//        끝나면 `worker 끝남: <dispatch> (<상태>)`, 시간이 지나면 `worker 남음: <dispatch> 가 아직 살아 있다 ...` 를 남기고 정리로 넘어간다.
+//        끝나면 `worker 끝남: <dispatch> (<상태>)` 를 남긴다. 알린 뒤 시간이 지났는데 worker 가 턴을 끝내고 입력을 기다리면
+//        (worker-show 의 projection.stage.activity 가 done 이고 backgroundWait 가 없다) `worker-stop` 으로 멈추고
+//        `worker 멈춤: <dispatch> ...` 과 멈춘 상태의 `worker 끝남` 을 남긴다. 작업 중이거나 확인하지 못하면 멈추지 않고
+//        `worker 남음: <dispatch> 가 아직 살아 있다 ...` 를 남긴다. 어느 쪽이든 정리로 넘어간다.
 //        보내지 못했으면(send-to-worker 의 3, 5 같은 것) 기다리지 않는다. worker 목록을 읽지 못하면 알리지 않고 그 사실을 남긴다.
 //        출력 줄은 `notify: ` 로 시작한다
 //     3. worker 종료 대기 뒤 lib/routing-log.ts로 PR 관측값을 기록한다. 기록 실패는 정리를 막지 않는다.
@@ -104,7 +110,7 @@
 //     --config FILE         옵션 값을 담은 JSON. 「finish」 절을 읽는다. 없으면 <orch 작업 폴더>/config.json 이 있을 때 쓴다. 명령줄이 우선한다.
 //                           sweep_arg 는 설정의 목록 뒤에 명령줄의 값을 잇는다
 //     --gh-host HOST        gh 와 git 에 줄 GH_HOST (예: github.example.com). 없으면 gh 가 정한다
-//     --run RUN_ID          worker 를 찾을 Orca Run. 없으면 dispatch 해제는 건너뛰고 터미널만 경로로 찾는다
+//     --run RUN_ID          worker 를 먼저 찾을 Orca Run. 정리 스크립트에도 넘긴다. 없으면 dispatch 해제는 건너뛰고 터미널만 경로로 찾는다
 //     --base-branch NAME    cleanup-sweep.ts 의 --base
 //     --sweep-arg ARG       cleanup-sweep.ts 에 더 넘길 인자. 하나씩 준다. 값이 `-` 로 시작하면 `--sweep-arg=--x` 로 쓴다
 //     --specs-dir DIR       지시서 폴더. 상대경로는 --repo 기준이다. 마지막 PR 일 때만 `브랜치:` 줄이 이 PR 의 브랜치인
@@ -124,7 +130,7 @@
 //     --merge-timeout MIN   머지 대기 한도(분). 기본 180
 //     --deploy-timeout MIN  배포 대기 한도(분). 기본 120
 //     --poll-interval SEC   확인 간격(초). 기본 60
-//     --worker-done-timeout MIN  머지 확인 뒤 worker 의 dispatch 가 끝나기를 기다리는 한도(분). 기본 10. 0 이면 알리기만 한다
+//     --worker-done-timeout MIN  머지 확인 뒤 worker 의 dispatch 가 끝나기를 기다리는 한도(분). 기본 10. 0 이면 알리기만 하고 멈추지 않는다
 //     --pid-file FILE       같은 PR 의 마무리가 둘 도는 것을 막는다. 이 PR 의 마무리 실행권(lib/finish-claim.ts)을 잡은 뒤 pid 를 쓰고 끝나면 지운다.
 //                           다른 마무리가 쥐고 있으면 `FINISH-RUNNING <PR> pid <pid>` 를 내고 0 으로, 쥔 쪽을 확인하지 못하면 1 로 끝난다
 //                           끝날 때 다시 돌기 표시(state/finish-rerun/<PR>, 도는 중에 `orch followup done` 이 남긴다)가 있으면 지우고 한 번 더 돈다
@@ -184,6 +190,10 @@ import { pyStr, shQuote } from '../lib/py.ts'
 import { answerRequest, boardLines, finishDeliveryRequest, markPendingDone, recordRequestPr, requestOfItem, requestOfPr, startRequestFinish } from '../lib/requests.ts'
 import { branchesOf, cleanupTrashDir, deleteSpecs, liveSpecPaths } from '../lib/spec.ts'
 import { LIVE_DISPATCH, workerFor, workerRows } from '../lib/workers.ts'
+import { isLive } from '../lib/worker-state.ts'
+import { workerRuns } from '../lib/ownership.ts'
+import { orcaJson } from '../lib/orca.ts'
+import { objectOr } from '../core/json.ts'
 import { emit, oneLine, short } from '../lib/output.ts'
 import type { Rule } from '../lib/output.ts'
 import { orchWord, scriptPath } from '../lib/commands.ts'
@@ -472,16 +482,61 @@ async function cleanupWorker(args: Args, repo: string, branch: string): Promise<
   return { clean: false, kept: null }
 }
 
-// 머리 주석의 단계 2. 그 워크트리의 살아 있는 worker 에게 머지를 알리고, dispatch 가 끝나기를 기다린다.
-// 끝난 것을 실제로 확인한 dispatch id 를 낸다(이미 끝나 있었던 것 포함). 알리지 못했거나 시간 안에 끝나지 않았거나 worker 를 찾지 못하면 null 이다
-async function tellMerged(args: Args, runId: string, worktree: string, merge: string): Promise<string | null> {
-  const found = workerRows(runId)
-  if (!found.ok) {
-    log(`notify: worker 목록을 읽지 못해 머지를 알리지 않았다: ${found.error}`)
+// 머리 주석의 단계 2 에서 알릴 worker 행과 그 Run. --run 의 Run 에서 먼저 찾고, 없으면 다른 Run 에서 그 워크트리의 살아 있는 행(lib/worker-state.ts 의 isLive,
+// 정리가 「살아 있는 dispatch」 로 건너뛰는 기준과 같다)을 찾는다. 경로가 이 PR 의 워크트리인 행만 고른다. 읽지 못하면 알리고 null 이다
+async function prWorker(args: Args, worktree: string): Promise<{ runId: string; row: Record<string, unknown> } | null> {
+  if (args.run) {
+    const found = workerRows(args.run)
+    if (!found.ok) {
+      log(`notify: worker 목록을 읽지 못해 머지를 알리지 않았다: ${found.error}`)
+      return null
+    }
+    const row = workerFor(found.rows, worktree)
+    if (row) return { runId: args.run, row }
+  }
+  let runs: string[]
+  try {
+    runs = (await workerRuns()).map((run) => run.id).filter((id) => id !== args.run)
+  } catch (e) {
+    log(`notify: 다른 Run 의 목록을 읽지 못해 그 워크트리의 worker 를 찾지 않았다: ${(e as Error).message}`)
     return null
   }
-  const row = workerFor(found.rows, worktree)
-  if (!row) return null
+  for (const runId of runs) {
+    const found = workerRows(runId)
+    if (!found.ok) {
+      log(`notify: ${runId} 의 worker 목록을 읽지 못했다: ${found.error}`)
+      continue
+    }
+    const row = workerFor(found.rows.filter((r) => isLive(r)), worktree)
+    if (row) return { runId, row }
+  }
+  return null
+}
+
+// 머리 주석의 단계 2 의 멈춤. worker-show 의 projection.stage 가 턴을 끝냈고(activity done) 백그라운드 작업을 기다리지 않을 때만
+// worker-stop 으로 멈춘다(lib/continue-worker.ts 의 turnEnded 와 같은 기준). 멈췄으면 true 다
+function stopIdle(dispatch: string): boolean {
+  const shown = orcaJson<Record<string, unknown>>(['orchestration', 'worker-show', '--dispatch', dispatch])
+  if (!shown.ok) {
+    log(`notify: ${dispatch} 가 입력을 기다리는지 확인하지 못해 멈추지 않았다: ${shown.error}`)
+    return false
+  }
+  const stage = objectOr(objectOr(shown.data.projection).stage)
+  if (stage.activity !== 'done' || stage.backgroundWait) return false
+  const stopped = orcaJson(['orchestration', 'worker-stop', '--dispatch', dispatch])
+  if (!stopped.ok) {
+    log(`notify: ${dispatch} 를 멈추지 못했다: ${stopped.error}`)
+    return false
+  }
+  return true
+}
+
+// 머리 주석의 단계 2. 그 워크트리의 살아 있는 worker 에게 머지를 알리고, dispatch 가 끝나기를 기다린다.
+// 끝난 것을 실제로 확인한 dispatch id 를 낸다(이미 끝나 있었던 것과 멈춘 것 포함). 알리지 못했거나 시간 안에 끝나지 않았거나 worker 를 찾지 못하면 null 이다
+async function tellMerged(args: Args, worktree: string, merge: string): Promise<string | null> {
+  const found = await prWorker(args, worktree)
+  if (!found) return null
+  const { runId, row } = found
   if (!LIVE_DISPATCH.has(String(row.dispatchStatus))) {
     // 살아 있지 않아도 끝난 상태(FINISHED_DISPATCH)가 아니면 종료를 확인한 것이 아니다. abandoned 나 모르는 상태는 id 를 내지 않는다
     if (dispatchFinished(row.dispatchStatus)) return String(row.dispatchId)
@@ -534,6 +589,13 @@ async function tellMerged(args: Args, runId: string, worktree: string, merge: st
   log(`notify: ${dispatch} 에 PR #${args.pr} 머지를 알렸다. ${args.workerDoneTimeout}분까지 끝나기를 기다린다`)
   const afterNotice = await waitForExit(deadline)
   if (afterNotice !== null) return exited(afterNotice)
+  // 머지된 PR 의 worker 가 알림 뒤에도 worker_done 없이 입력을 기다린다. 완료 보고가 코디네이터에 닿지 않은 것이라(PR #1094) 멈춰야 정리가 워크트리를 지운다
+  if (args.workerDoneTimeout > 0 && stopIdle(dispatch)) {
+    log(`notify: worker 멈춤: ${dispatch} 가 머지 알림 뒤 ${args.workerDoneTimeout}분 동안 worker_done 없이 입력을 기다려 멈췄다`)
+    const rows = workerRows(runId)
+    const status = rows.ok ? String(rows.rows.find(r => r.dispatchId === dispatch)?.dispatchStatus ?? '') : ''
+    return exited(status)
+  }
   log(`notify: worker 남음: ${dispatch} 가 아직 살아 있다. 정리가 그 워크트리를 살아 있는 worker 로 건너뛸 수 있다`)
   return null
 }
@@ -820,7 +882,7 @@ async function finish(args: Args, repo: string): Promise<number> {
   if (managed && (!url || !merge)) return fail('요청에 기록할 PR 주소나 머지 커밋을 읽지 못했다')
   const evidence = request && url && merge ? { url, merge_commit: merge } : null
   if (request && evidence) recordRequestPr(request, { ...evidence, deployment: args.deployWorkflow ? 'unknown' : 'not_required', deploy_commit: null })
-  const ended = worktree && args.run ? await tellMerged(args, args.run, worktree, merge) : null
+  const ended = worktree ? await tellMerged(args, worktree, merge) : null
   await recordRouting(repo, Number(args.pr), 'merged')
   const feature = featureBranch(repo, branch, args.specsDir ?? undefined)
   const problems: string[] = []
