@@ -14,7 +14,10 @@ import { makeBaseCopy, order, parseArgs, nodeLogPassCount, passCount, render, ty
 const SCRIPT = join(import.meta.dirname, '..', 'scripts', 'bench.ts')
 // ──
 
-const ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' }
+// 부모 실행기가 대기열(orch slot heavy) 안에서 이 파일을 돌리면 HEAVY_SLOT_HELD 가, bench 가 자신을 다시 띄운 자리면
+// TEST_SPEED_BENCH_ARGV 가 넘어와 bench.ts 의 분기가 바뀐다. 기본 환경에서 지우고, 필요한 시나리오만 직접 넣는다.
+const { HEAVY_SLOT_HELD: _held, TEST_SPEED_BENCH_ARGV: _argv, ...PARENT_ENV } = process.env
+const ENV = { ...PARENT_ENV, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' }
 const roots: string[] = []
 after(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })))
 
