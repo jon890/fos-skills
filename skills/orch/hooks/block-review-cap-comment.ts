@@ -10,7 +10,8 @@ import { isAbsolute, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS } from '../scripts/core/auto-merge.ts'
 import { loadConfig } from '../scripts/lib/config.ts'
-import { apiTarget, ghJson } from '../scripts/lib/gh.ts'
+import { apiTarget } from '../scripts/lib/gh.ts'
+import { github } from '../scripts/lib/github/port.ts'
 import { loadBotReviewSnapshot, REVIEW_CAP_CONFIRM_PREFIX, reviewRounds } from '../scripts/lib/review-bot.ts'
 import type { ReviewTarget } from '../scripts/lib/review-bot.ts'
 import { activeWorkers } from '../scripts/lib/worker-terminal.ts'
@@ -345,11 +346,9 @@ async function blockReason(command: string, cwd: string): Promise<string | null>
     const timeoutMs = Math.min(LOOKUP_MS, left())
     if (timeoutMs < 200) continue
     try {
-      const viewed = ghJson<{ headRefOid?: unknown; url?: unknown; number?: unknown }>(
-        ['pr', 'view', ...(post.pr ? [post.pr] : []), '--json', 'headRefOid,url,number', ...(post.repo ? ['--repo', post.repo] : [])],
-        { cwd: post.cwd, cache: false, timeoutMs },
-      )
-      if (!viewed.ok) continue
+      const got = github().pulls.viewJson(post.pr || null, 'headRefOid,url,number', { ...(post.repo ? { repo: post.repo } : {}), cwd: post.cwd, cache: false, timeoutMs })
+      if (!got.ok) continue
+      const viewed = { data: got.value as { headRefOid?: unknown; url?: unknown; number?: unknown } }
       const head = typeof viewed.data.headRefOid === 'string' ? viewed.data.headRefOid : ''
       const url = typeof viewed.data.url === 'string' ? viewed.data.url : ''
       const located = apiTarget(url)

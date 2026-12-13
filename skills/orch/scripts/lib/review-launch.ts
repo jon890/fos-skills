@@ -1,6 +1,7 @@
 import { renameSync, rmSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { apiTarget, ghJson } from './gh.ts'
+import { apiTarget } from './gh.ts'
+import { github } from './github/port.ts'
 import { git } from './git.ts'
 import { launchHistory } from './launch-history.ts'
 import { implementerOf } from './review-spec.ts'
@@ -13,7 +14,8 @@ export function writeReviewLaunch(worktree: string, repo: string, pr: number, re
   let slug = /[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(remote.stdout.trim())?.[1] ?? ''
   let sameProviderDueToLimit = false
   if (replacementAgent) {
-    const prInfo = ghJson<{ headRefName: string; url: string }>(['pr', 'view', String(pr), '--json', 'headRefName,url'], { cwd: repo, repoFromCwd: true, timeoutMs: 10_000 })
+    const viewed = github().pulls.viewJson(pr, 'headRefName,url', { cwd: repo, repoFromCwd: true, timeoutMs: 10_000 })
+    const prInfo = viewed.ok ? { ok: true as const, data: viewed.value as { headRefName: string; url: string } } : { ok: false as const }
     if (!prInfo.ok || typeof prInfo.data?.headRefName !== 'string') throw new Error('리뷰 PR 의 구현 브랜치를 읽지 못했다')
     const target = apiTarget(prInfo.data.url)
     if (target) slug = target.slug

@@ -94,6 +94,7 @@
 //           4 는 같은 PR 을 다른 머지 큐가 이미 맡았다(QUEUE-DUP)
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -305,6 +306,19 @@ function validateFinishArgs(wrapper: Wrapper): void {
   }
 }
 
+// 머지 큐 실행과 마무리 띄우기를 바꿔 넣는 자리다. 운영 경로는 아래 기본 함수를 쓰고, 테스트가 withLaunch 로 바꾼다
+export type Launcher = { runInherit: typeof runInherit; launch: typeof launch }
+const launchers = new AsyncLocalStorage<Partial<Launcher>>()
+
+export function withLaunch<T>(swap: Partial<Launcher>, action: () => T): T {
+  return launchers.run(swap, action)
+}
+
+export function launcher(): Launcher {
+  const swap = launchers.getStore() ?? {}
+  return { runInherit: swap.runInherit ?? runInherit, launch: swap.launch ?? launch }
+}
+
 // 새 세션으로 띄워 이 명령이 끝나도 마무리가 이어 돌게 한다. 프로세스가 시작되면 null, 띄우지 못하면 이유다
 function launch(cmd: string[], fd: number): Promise<ChildProcess | string> {
   return new Promise((resolve) => {
@@ -344,7 +358,7 @@ async function startFinish(wrapper: Wrapper, pr: PrArg, started: StartedFinish[]
   const fd = openSync(outFile, 'w')
   let launched: ChildProcess | string
   try {
-    launched = await launch(scriptCommand(script, args), fd)
+    launched = await launcher().launch(scriptCommand(script, args), fd)
   } finally {
     closeSync(fd)
   }
@@ -493,7 +507,7 @@ async function main(argv: string[]): Promise<number> {
     }
     if (joins) makeParent(join(joins, 'x'), wrapper.repo)
     // 코드 2 여도 큐가 이미 시작됐으면 머지된 PR 의 마무리를 남긴다.
-    const done = await runInherit(queueCommand(process.env.MERGE_QUEUE || scriptPath('merge_queue'), queue), { timeoutMs: NO_LIMIT_MS, env: { ...shortEnv(), MERGE_QUEUE_ACCEPTED_FILE: accepted, ORCH_QUEUE_CLAIM_TOKEN: token, ...(joins ? { [JOIN_DIR_ENV]: joins } : {}) } })
+    const done = await launcher().runInherit(queueCommand(process.env.MERGE_QUEUE || scriptPath('merge_queue'), queue), { timeoutMs: NO_LIMIT_MS, env: { ...shortEnv(), MERGE_QUEUE_ACCEPTED_FILE: accepted, ORCH_QUEUE_CLAIM_TOKEN: token, ...(joins ? { [JOIN_DIR_ENV]: joins } : {}) } })
     keepFinishes = done.code !== 2 || existsSync(accepted)
     return done.code
   } finally {

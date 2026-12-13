@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DEFAULT_REVIEW_MAX_ROUNDS, type TrustedReviewBot } from '../core/auto-merge.ts'
-import { gh } from './gh.ts'
+import { github } from './github/port.ts'
 import { oneLine } from './output.ts'
 import { withOwnerLock } from './owner-lock.ts'
 import { makeParent, pathOf } from './paths.ts'
@@ -68,9 +68,8 @@ export function requestBotReview(repo: string, target: ReviewTarget, head: strin
       if (rereviewNotNeeded(data, bots)) return { kind: 'skip' }
       const detail = requested ? retryLine : failure ? baselineLine : undefined
       const body = [bot.requestComment, '', marker, ...(detail ? [detail] : [])].join('\n')
-      const done = gh(['api', '--hostname', target.host, '-X', 'POST', `repos/${target.slug}/issues/${target.number}/comments`,
-        '-f', `body=${body}`], { cwd: repo, cache: false })
-      if (done.code !== 0) return { kind: 'failed', reason: `리뷰 요청 댓글 등록 실패: ${oneLine(done.stderr || done.stdout)}` }
+      const done = github().pulls.comment(target, target.number, body, { cwd: repo })
+      if (!done.ok) return { kind: 'failed', reason: `리뷰 요청 댓글 등록 실패: ${oneLine(done.failure.stderr || done.failure.stdout)}` }
       writeFileSync(`${file}.tmp`, detail ? `${head}\n${detail}` : head)
       renameSync(`${file}.tmp`, file)
       return { kind: 'posted' }

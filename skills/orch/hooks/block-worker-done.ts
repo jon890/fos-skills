@@ -3,7 +3,7 @@
 // 터미널, 지시서, PR 을 확인하지 못하면 통과시킨다(fail-open). 완료 보고를 영영 막으면 worker 가 멈춘다.
 import { readFileSync } from 'node:fs'
 import { launchSkipsPr } from '../scripts/lib/completion.ts'
-import { ghJson } from '../scripts/lib/gh.ts'
+import { github } from '../scripts/lib/github/port.ts'
 import { readLaunch } from '../scripts/lib/launched.ts'
 import { assignsMergeToHuman, branchesOf } from '../scripts/lib/spec.ts'
 import { activeWorkers } from '../scripts/lib/worker-terminal.ts'
@@ -41,12 +41,13 @@ async function blockReason(command: string, cwd: string): Promise<string | null>
     const timeoutMs = deadline - Date.now()
     if (!branch || timeoutMs <= 0) continue
     // 직전 조회 뒤 머지되었을 수 있어 캐시를 쓰지 않는다.
-    const result = ghJson<{ number: number; headRefName: string; isCrossRepository: boolean }[]>(
-      ['pr', 'list', '--head', branch, '--state', 'open', '--json', 'number,headRefName,isCrossRepository'],
+    const listed = github().pulls.list(
+      { state: 'open', head: branch, fields: 'number,headRefName,isCrossRepository', order: 'head-first' },
       { cwd: launch.worktree, timeoutMs, killSignal: 'SIGKILL', cache: false, repoFromCwd: true },
     )
-    if (!result.ok || !Array.isArray(result.data)) continue
-    const pr = result.data.find((row) => row?.headRefName === branch &&
+    if (!listed.ok || !Array.isArray(listed.value)) continue
+    const rows = listed.value as { number: number; headRefName: string; isCrossRepository: boolean }[]
+    const pr = rows.find((row) => row?.headRefName === branch &&
       row.isCrossRepository === false && Number.isSafeInteger(row.number) && row.number > 0)
     if (pr) return `PR #${pr.number} 이 열려 있다. CI 와 리뷰를 기다려 \`orch worker report --ready ${pr.number}\` 로 준비됨을 보내고, 머지를 확인한 뒤에 worker_done 을 보낸다.`
   }

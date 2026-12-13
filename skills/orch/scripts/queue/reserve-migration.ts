@@ -130,7 +130,7 @@ import { autoMergeConfig, compareVersion, migrationOf, watchedDirs } from '../li
 import type { Migration } from '../lib/auto-merge.ts'
 import { ConfigError, loadConfig } from '../lib/config.ts'
 import { acquireLock, ownsLock, releaseLock } from '../lib/events.ts'
-import { ghJson } from '../lib/gh.ts'
+import { failureText, github } from '../lib/github/port.ts'
 import { defaultBase, git, mainCheckout, repoArgProblem } from '../lib/git.ts'
 import { makeParent } from '../lib/paths.ts'
 import { completePullFiles } from '../lib/pr-files.ts'
@@ -248,8 +248,8 @@ function pruneJudge(repo: string): (r: Reservation) => Verdict {
   const grace = goneGraceMs()
   return (r) => {
     if (!prs.has(r.branch)) {
-      const got = ghJson<unknown>(['pr', 'list', '--state', 'all', '--head', r.branch, '--limit', '20', '--json', 'state,mergedAt,closedAt'], { cwd: repo })
-      prs.set(r.branch, got.ok && Array.isArray(got.data) ? got.data.filter(isObject) : null)
+      const got = github().pulls.list({ state: 'all', head: r.branch, limit: 20, fields: 'state,mergedAt,closedAt' }, { cwd: repo })
+      prs.set(r.branch, got.ok && Array.isArray(got.value) ? got.value.filter(isObject) : null)
     }
     const rows = prs.get(r.branch) ?? null
     if (rows === null) return null
@@ -288,8 +288,9 @@ function lookupNumbers(
       if (!baseMax || compareVersion(found.version, baseMax.version) > 0) baseMax = found
     }
   }
-  const got = ghJson<unknown>(['pr', 'list', '--state', 'open', '--limit', String(OPEN_LIMIT), '--json', OPEN_FIELDS], { cwd: repo })
-  if (!got.ok) return { ok: false, error: got.error }
+  const listed = github().pulls.list({ state: 'open', limit: OPEN_LIMIT, fields: OPEN_FIELDS }, { cwd: repo })
+  if (!listed.ok) return { ok: false, error: failureText(listed.failure) }
+  const got = { data: listed.value }
   if (!Array.isArray(got.data)) return { ok: false, error: '열린 PR 의 파일 목록이 목록이 아니다' }
   if (got.data.length >= OPEN_LIMIT) return { ok: false, error: `열린 PR 이 ${OPEN_LIMIT} 개 이상이라 목록이 잘렸을 수 있다` }
   const open: { branch: string; migrations: Migration[] }[] = []
