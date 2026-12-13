@@ -39,7 +39,7 @@ PR2 호출부가 쓸 포트 메서드를 옛 호출과 같은 인자와 옵션�
 
 ## 의도 메모
 
-- PR1 의 `pulls.view` 는 늘 `--jq` 와 `cache: false` 를 붙인다. 옛 호출의 옵션이 제각각이라 `pulls.viewJson(n, fields, read)` 를 따로 둔다. `--jq` 는 `read.shape` 가 있을 때만, `--repo` 는 `read.repo` 가 있을 때만 붙이고, 번호가 null 이면 번호 낱말을 뺀다. 옵션은 `cwd`, `cache`, `timeoutMs`, `killSignal`, `repoFromCwd`, `prHistory` 를 준 것만 그대로 넘긴다.
+- PR1 의 `pulls.view` 는 늘 `--jq` 와 `cache: false` 를 붙인다. 옛 호출의 옵션이 제각각이라 `pulls.viewJson(n, fields, read)` 를 따로 둔다. `--jq` 는 `read.shape` 가 있을 때만, `--repo` 는 `read.repo` 가 있을 때만 붙이고, 번호가 null 이면 번호 낱말을 뺀다. 옵션은 `cwd`, `cache`, `timeoutMs`, `killSignal`, `repoFromCwd`, `prHistory` 를 준 것만 호출부가 적은 차례 그대로 넘긴다(계약 테스트가 옵션을 JSON 글로 대조한다).
 - `pr list` 는 인자 차례가 둘이다. `state-first`(`--state`, `--head`, `--base`, `--limit`, `--json`)와 `head-first`(`--head`, `--state`, `--json`, `--limit`). 열린 PR 묶기(`lib/gh-open-prs.ts`)와 캐시 열쇠가 인자 꼴에 기대므로 차례를 query 의 `order` 로 고른다(설계 DECISION3).
 - `pulls.list` 와 `pulls.viewJson` 은 JSON 을 해석만 하고 꼴을 검사하지 않는다(`ghJson` 과 같다). 배열이 아닐 때의 고유 문구("목록이 아니다")는 호출부가 지금처럼 만든다.
 - 번호 없는 `viewJson(null)` 은 gh 가 지금 브랜치의 PR 을 고르는 조회다. 메모리 모델은 상태의 `currentPr`(PR 번호)로 답하고, 없으면 404 실패다.
@@ -73,7 +73,7 @@ PR2 호출부가 쓸 포트 메서드를 옛 호출과 같은 인자와 옵션�
 
 ### 4. `skills/orch/scripts/lib/github/outside.ts`
 
-- `Outside` 를 이름 있는 꼴로 바꾸고 `deployRuns(read: { cwd: string; timeoutMs: number }, q: { branch: string; workflow: string }): RunResult` 를 둔다. 몸통은 옛 `gh(['run', 'list', ...])` 그대로다.
+- `Outside` 를 이름 있는 꼴로 바꾸고 `deployRuns(q: { branch: string; workflow: string }, read: { cwd: string; timeoutMs: number }): RunResult` 를 둔다. 몸통은 옛 `gh(['run', 'list', ...])` 그대로다.
 
 ### 5. 계약 시나리오 `skills/orch/tests/fixtures/github-record.ts`
 
@@ -86,7 +86,7 @@ PR2 호출부가 쓸 포트 메서드를 옛 호출과 같은 인자와 옵션�
 ```bash
 node skills/orch/tests/fixtures/github-record.ts
 node scripts/run-tests.ts skills/orch/tests/github-contract.spec.ts skills/orch/tests/gh-port.spec.ts skills/orch/tests/github-port-static.spec.ts
-npx tsc --noEmit -p .
+node scripts/run-tests.ts --tsc-only
 ```
 
 ## 변경 파일

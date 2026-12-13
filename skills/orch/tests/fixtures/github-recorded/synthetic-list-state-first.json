@@ -1,0 +1,62 @@
+{
+  "name": "list-state-first",
+  "source": "synthetic",
+  "method": "pulls.list",
+  "params": [
+    {
+      "state": "open",
+      "base": "feat",
+      "fields": "number,author,url"
+    },
+    {
+      "cache": false
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "pr",
+        "list",
+        "--state",
+        "open",
+        "--base",
+        "feat",
+        "--json",
+        "number,author,url"
+      ],
+      "opts": {
+        "cache": false
+      },
+      "result": {
+        "code": 0,
+        "stdout": "[{\"number\":6,\"author\":{\"login\":\"octo-owner\"},\"url\":\"https://github.com/octo-owner/fos-skills/pull/6\"}]\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "6": {
+        "state": "OPEN",
+        "baseRefName": "feat",
+        "author": {
+          "login": "octo-owner"
+        },
+        "url": "https://github.com/octo-owner/fos-skills/pull/6"
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": [
+      {
+        "number": 6,
+        "author": {
+          "login": "octo-owner"
+        },
+        "url": "https://github.com/octo-owner/fos-skills/pull/6"
+      }
+    ]
+  }
+}

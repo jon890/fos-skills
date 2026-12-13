@@ -1,0 +1,55 @@
+{
+  "name": "view-json-shape",
+  "source": "synthetic",
+  "method": "pulls.viewJson",
+  "params": [
+    5,
+    "state",
+    {
+      "cwd": "<REPO>",
+      "timeoutMs": 300000,
+      "shape": ".state"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "pr",
+        "view",
+        "5",
+        "--json",
+        "state",
+        "--jq",
+        ".state"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "timeoutMs": 300000
+      },
+      "result": {
+        "code": 0,
+        "stdout": "MERGED\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "5": {
+        "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "url": "https://github.com/octo-owner/fos-skills/pull/5",
+        "state": "MERGED",
+        "headRefName": "feat",
+        "baseRefName": "main",
+        "isCrossRepository": false
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": {
+      "state": "MERGED"
+    }
+  }
+}

@@ -60,7 +60,7 @@ phase 1 의 고정 입력 기록이 그대로 통과해 출력과 gh 호출 차�
 node skills/orch/tests/fixtures/golden-run.ts
 node scripts/run-tests.ts skills/orch/tests/merge-queue.spec.ts skills/orch/tests/merge-queue-overlap.spec.ts skills/orch/tests/merge-with-finish.spec.ts skills/orch/tests/finish-pr.spec.ts skills/orch/tests/reserve-migration.spec.ts skills/orch/tests/worker-report.spec.ts skills/orch/tests/review-spec.spec.ts skills/orch/tests/block-worker-done.spec.ts skills/orch/tests/block-review-cap-comment.spec.ts skills/orch/tests/review-request.spec.ts skills/orch/tests/fb-rereview-rule.spec.ts skills/orch/tests/fb-merge-before-fix.spec.ts skills/orch/tests/launch-worker-review.spec.ts skills/orch/tests/continue-worker.spec.ts
 node scripts/run-tests.ts skills/orch/tests/github-port-static.spec.ts skills/orch/tests/golden.spec.ts skills/orch/tests/github-contract.spec.ts
-npx tsc --noEmit -p .
+node scripts/run-tests.ts --tsc-only
 ```
 
 ## 변경 파일
