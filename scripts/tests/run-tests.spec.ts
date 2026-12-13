@@ -8,7 +8,28 @@ import { availableParallelism, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { CHANGED_LOAD_PER_CPU, CHANGED_TEST_LIMIT, changedAction, installMismatch, startChecks, parseArgs, pickShard, reconcile, remoteLog, shouldRecord, testEnv, wait, wrappedArgs, writeNothingRun } from "../run-tests.ts";
+import {
+  CHANGED_LOAD_PER_CPU,
+  CHANGED_TEST_LIMIT,
+  changedAction,
+  COMPILE_CACHE_MAX_ENTRIES,
+  compileCacheDir,
+  compileCacheEnv,
+  countCompileCacheEntries,
+  installMismatch,
+  parseArgs,
+  pickShard,
+  reconcile,
+  remoteLog,
+  shouldRecord,
+  shouldResetCompileCache,
+  startChecks,
+  testEnv,
+  trimCompileCache,
+  wait,
+  wrappedArgs,
+  writeNothingRun,
+} from "../run-tests.ts";
 import type { Selection } from "../test-select.ts";
 
 const RUNNER = fileURLToPath(new URL("../run-tests.ts", import.meta.url));
@@ -658,5 +679,54 @@ describe("reconcile", () => {
     const lines = readFileSync(calls, "utf8").trim().split("\n");
     assert.equal(lines[0], "test-times record --probe");
     assert.equal(lines[1], `test-times record --source local --summary ${join(out, "summary.txt")} --machine {"open":true,"reason":null,"cpuIdlePct":50,"memFreePct":50}`);
+  });
+});
+
+describe("Node 컴파일 캐시", { concurrency: true }, () => {
+  function cacheWith(counts: Record<string, number>) {
+    const dir = join(tempDir("run-tests-cache-"), "node-compile-cache");
+    for (const [tag, count] of Object.entries(counts)) {
+      mkdirSync(join(dir, tag), { recursive: true });
+      for (let i = 0; i < count; i++) writeFileSync(join(dir, tag, i.toString(16).padStart(8, "0")), "x");
+    }
+    return dir;
+  }
+
+  test("캐시 폴더는 checkout 안의 node_modules/.cache 이고 NODE_COMPILE_CACHE 를 받았으면 바꾸지 않는다", () => {
+    assert.equal(compileCacheDir("/repo/wt"), "/repo/wt/node_modules/.cache/node-compile-cache");
+    assert.deepEqual(compileCacheEnv("/repo/wt", {}), { NODE_COMPILE_CACHE: "/repo/wt/node_modules/.cache/node-compile-cache" });
+    assert.deepEqual(compileCacheEnv("/repo/wt", { NODE_COMPILE_CACHE: "/elsewhere" }), {});
+  });
+
+  test("항목 수가 상한과 같으면 남기고 하나라도 넘으면 비운다", () => {
+    assert.equal(shouldResetCompileCache(COMPILE_CACHE_MAX_ENTRIES), false);
+    assert.equal(shouldResetCompileCache(COMPILE_CACHE_MAX_ENTRIES + 1), true);
+    assert.equal(shouldResetCompileCache(0, 0), false);
+    assert.equal(shouldResetCompileCache(3, 2), true);
+  });
+
+  test("항목 수는 node 버전 폴더마다 센 것을 더하고, 캐시 폴더가 없으면 0 이다", () => {
+    const dir = cacheWith({ "v24.22.1-arm64-aaaa-501": 3, "v24.21.0-arm64-bbbb-501": 2 });
+    writeFileSync(join(dir, "stray-file"), "x");
+    assert.equal(countCompileCacheEntries(dir), 5);
+    assert.equal(countCompileCacheEntries(join(dir, "missing")), 0);
+  });
+
+  test("상한을 넘은 캐시 폴더는 통째로 지우고, 상한 안이면 항목을 하나도 지우지 않는다", () => {
+    const over = cacheWith({ "v24.22.1-arm64-aaaa-501": 4 });
+    assert.deepEqual(trimCompileCache(over, 3), { entries: 4, reset: true });
+    assert.equal(existsSync(over), false);
+    const under = cacheWith({ "v24.22.1-arm64-aaaa-501": 3 });
+    assert.deepEqual(trimCompileCache(under, 3), { entries: 3, reset: false });
+    assert.equal(countCompileCacheEntries(under), 3);
+    assert.deepEqual(trimCompileCache(join(under, "missing"), 3), { entries: 0, reset: false });
+  });
+
+  test("NODE_COMPILE_CACHE 없이 돌면 테스트 프로세스가 실행 폴더의 node_modules/.cache 에 캐시를 쓴다", async () => {
+    const root = tempDir();
+    write(root, "t/a.spec.mjs", "import test from 'node:test';\nimport assert from 'node:assert';\ntest('cache', () => { assert.ok(process.env.NODE_COMPILE_CACHE.endsWith('/node_modules/.cache/node-compile-cache')); });\n");
+    const done = await runner(root, ["t/a.spec.mjs"], { NODE_COMPILE_CACHE: undefined });
+    assert.equal(done.code, 0, done.out + done.err);
+    assert.ok(countCompileCacheEntries(compileCacheDir(root)) > 0, "실행 폴더 안에 캐시 항목이 생겨야 한다");
   });
 });

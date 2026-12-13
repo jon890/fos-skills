@@ -89,35 +89,25 @@ node "$SKILL_DIR/scripts/delete_trash.ts" "$TRASH" --apply
 
 ## Node 컴파일 캐시
 
-Node 가 `NODE_COMPILE_CACHE` 로 `~/.cache/fos-skills/node-compile-cache` 에 남기는 컴파일 캐시다. 버전마다 폴더가 생기고, 옛 버전 폴더는 그 node 를 더 쓰지 않아도 남는다. `survey_system.ts` 의 도구 캐시 절이 이 디렉터리 크기를 보인다.
+fos-skills 의 테스트 실행기(`scripts/run-tests.ts`)가 `NODE_COMPILE_CACHE` 로 켜는 Node 컴파일 캐시다.
+Node 는 항목 이름을 파일의 절대 경로로 만들고 항목을 지우지 않는다. 그래서 머신에 한 폴더를 두면 워크트리 경로와 테스트 임시 폴더마다 항목이 쌓였다(2026-12-13 실측: 한 폴더에 5.7GB, 파일 73만 개).
+지금 실행기는 checkout 마다 `<checkout>/node_modules/.cache/node-compile-cache` 에 두고, 항목 수가 상한을 넘으면 실행을 시작할 때 비운다.
+`survey_system.ts` 의 도구 캐시 절은 옛 자리의 크기를 보인다.
 
 | 대상 | 등급 | 이유 |
 | --- | --- | --- |
-| 실행 중인 node 가 쓰는 폴더 | 유지 | `module.getCompileCacheDir()` 가 가리키는 폴더다. 지금 도는 node 가 읽고, 프로세스가 끝날 때 다시 쓴다 |
-| 그 디렉터리 바로 아래의 다른 폴더 | 안전 | 다른 node 버전이 남긴 캐시다. 지우면 그 버전을 다시 쓸 때 캐시를 다시 만든다 |
+| 옛 자리 `~/.cache/fos-skills/node-compile-cache` 전체 | 안전 | 지금 실행기는 이 자리에 쓰지 않는다. 옛 main 위의 워크트리가 테스트를 돌리는 중이어도 지우면 그 실행이 캐시 없이 컴파일할 뿐이다 |
+| 워크트리의 `node_modules/.cache/node-compile-cache` | 정리하지 않음 | 워크트리를 지울 때 함께 지워진다 |
+| 주 checkout 의 `node_modules/.cache/node-compile-cache` | 정리하지 않음 | 실행기가 상한(`COMPILE_CACHE_MAX_ENTRIES`)을 넘으면 비운다 |
 
-`$CACHE` 는 캐시 디렉터리고, `$KEEP` 은 이 명령을 돌리는 `node` 가 쓰는 폴더다. 디스크에 쌓이는 꼴은 node 구현 세부라 폴더 이름을 맞추지 않고, 실행 중인 node 에게 경로를 물어 그 폴더만 남긴다. `KEEP` 이 비어 있거나 `$CACHE` 바로 아래가 아니면 아무것도 지우지 않는다. 다른 버전의 node 가 실행 중이면 그 바이너리로 `KEEP` 을 구해 같은 방식으로 제외한 뒤에 지운다.
-
-첫 명령은 지울 폴더만 보인다. 승인 뒤에 둘째 명령을 돌린다.
+옛 자리를 지우는 명령이다. 첫 명령으로 크기를 보이고, 승인 뒤에 둘째 명령을 돌린다.
 
 ```bash
-CACHE="${HOME:?}/.cache/fos-skills/node-compile-cache"
-KEEP="$(NODE_COMPILE_CACHE="$CACHE" node -p "require('node:module').getCompileCacheDir()")"
-[ -n "$KEEP" ] && [ "$(dirname "$KEEP")" = "$CACHE" ] || { printf '%s\n' "실행 중인 node 의 컴파일 캐시 폴더를 정하지 못했다. 아무것도 지우지 않았다." >&2; exit 1; }
-find "$CACHE" -mindepth 1 -maxdepth 1 -type d -print | while IFS= read -r dir; do
-  [ "$dir" = "$KEEP" ] && continue
-  printf '%s\n' "$dir"
-done
+du -sh "${HOME:?}/.cache/fos-skills/node-compile-cache"
 ```
 
 ```bash
-CACHE="${HOME:?}/.cache/fos-skills/node-compile-cache"
-KEEP="$(NODE_COMPILE_CACHE="$CACHE" node -p "require('node:module').getCompileCacheDir()")"
-[ -n "$KEEP" ] && [ "$(dirname "$KEEP")" = "$CACHE" ] || { printf '%s\n' "실행 중인 node 의 컴파일 캐시 폴더를 정하지 못했다. 아무것도 지우지 않았다." >&2; exit 1; }
-find "$CACHE" -mindepth 1 -maxdepth 1 -type d -print | while IFS= read -r dir; do
-  [ "$dir" = "$KEEP" ] && continue
-  rm -rf "${dir:?}"
-done
+rm -rf "${HOME:?}/.cache/fos-skills/node-compile-cache"
 ```
 
 ## npx 캐시

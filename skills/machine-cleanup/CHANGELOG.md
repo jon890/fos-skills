@@ -2,6 +2,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.6.3 (2026-12-13)
+
+- Node 컴파일 캐시의 옛 자리(~/.cache/fos-skills/node-compile-cache)는 테스트 실행기가 더 쓰지 않아 통째로 지워도 되는 대상으로 바꾼다
+
 ## 0.6.2 (2026-12-13)
 
 - 설치된 앱의 소유자와 이동 권한을 조사하고, 직접 지워야 하는 앱은 자동 정리 승인에서 제외한다.
