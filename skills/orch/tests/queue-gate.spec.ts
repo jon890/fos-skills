@@ -858,6 +858,20 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
       assert.doesNotMatch(readFileSync(join(c.tmp, 'log.txt'), 'utf8'), / -X POST /)
     })
 
+    test('리뷰 요청을 끄면 시작 표시가 없어도 댓글을 달지 않고 영수증을 기다린다', async (t) => {
+      const c = setup(t)
+      writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({
+        queue: { auto_review: { trusted_bots: [{ ...BOT_SETTING, request_comment: '@example review' }], gate_request_after_sec: 1 } },
+      }))
+      c.env.ORCH_OUTPUT = 'short'
+      const r = await gate(c, { '1': pr({ bot_review: { comments: [],
+        appear: { left: 6, set: { comments: [receipt(HEAD)] } } } }) }, 0, ['--wait', '--no-review-request', '--poll-max-sec', '60'])
+      assert.equal(r.code, 0, both(r))
+      assert.match(r.stdout, /^REVIEW-WAIT 1 /m)
+      assert.match(r.stdout, /^GATE-OK 1$/m)
+      assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), / -X POST /)
+    })
+
     test('앞 리뷰를 인정할 수 있어도 지금 HEAD 를 리뷰하는 중이면 끝날 때까지 기다린다', async (t) => {
       const c = setup(t)
       trusted(c)
@@ -890,6 +904,32 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     describe('막는 지적을 고친 새 커밋의 재리뷰', () => {
       const before = 'b'.repeat(40)
       const fixed = { comments: [receipt(before)], reviewThreads: [finding(1, before)], commits: [before, HEAD] }
+
+      test('고치기 전 영수증으로 상한에 닿으면 코디네이터 판단을 바로 요청한다', async (t) => {
+        const c = setup(t)
+        trusted(c, true)
+        c.env.ORCH_OUTPUT = 'short'
+        const intermediate = 'c'.repeat(40)
+        const thread = { ...finding(1, before), replies: { nodes: [{ author: { __typename: 'User', login: 'me' },
+          pullRequestReview: { commit: { oid: HEAD } } }] } }
+        const r = await gate(c, { '1': pr({ bot_review: { comments: [receipt(before), receipt(intermediate)],
+          reviewThreads: [thread], commits: [before, intermediate, HEAD] } }) }, 0, ['--wait', '--max-wait', '180'])
+        assert.equal(r.code, 1, both(r))
+        assert.match(r.stdout, /^REVIEW-CAP #1 2\/2$/m)
+        assert.match(r.stdout, /^GATE-FAIL 1\n  코디네이터 판단 필요:.*현재 HEAD.*영수증/m)
+        assert.doesNotMatch(r.stdout, /REVIEW-WAIT|GATE-PENDING/)
+        assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), / -X POST /)
+      })
+
+      test('리뷰 요청을 끄면 고친 커밋의 재리뷰도 댓글 없이 기다린다', async (t) => {
+        const c = setup(t)
+        trusted(c, true)
+        const r = await gate(c, { '1': pr({ bot_review: { ...fixed,
+          appear: { left: 6, set: { comments: [receipt(before), receipt(HEAD)] } } } }) }, 0, ['--wait', '--no-review-request'])
+        assert.equal(r.code, 0, both(r))
+        assert.match(r.stdout, /REVIEW-WAIT/)
+        assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), / -X POST /)
+      })
 
       test('앞 리뷰의 눈 표시가 남아 있어도 고친 HEAD 에 대기 전에 한 번만 재리뷰를 요청한다', async (t) => {
         const c = setup(t)
