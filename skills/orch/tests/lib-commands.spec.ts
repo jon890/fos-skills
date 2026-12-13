@@ -74,6 +74,7 @@ describe('표의 행', () => {
       'orch request answer-scope run': '호출자 신원은 실제 Run 을 읽는다',
       'orch request mark-scope-applied repo': '범위를 반영한 대상 저장소를 명시한다',
       'orch request mark-scope-applied run': '호출자 신원은 실제 Run 을 읽는다',
+      'orch pr reply repo': '--repo 는 저장소 폴더가 아니라 <owner>/<repo> 다. 주지 않으면 작업 폴더의 origin 을 쓴다',
     }
     const missing: string[] = []
     for (const c of COMMANDS) {
