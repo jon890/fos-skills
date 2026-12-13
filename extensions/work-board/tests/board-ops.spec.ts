@@ -32,6 +32,39 @@ test('이미 끝낸 단계의 step 도 지금처럼 바뀜으로 알려 저장�
   assert.equal(result.ok && result.changed, true)
 })
 
+test('번호 없이 단계 글을 고치면 선택한 단계 번호를 붙이고 완료 상태를 유지한다', () => {
+  const b = board({ id: 'a', status: 'doing', next: ['1. 구현', { text: '2. 머지', done: true }] })
+  const result = applyOp({ kind: 'step-edit', id: 'a', number: 2, text: '변경 내용 확인' }, b)
+  assert.equal(result.ok && result.changed, true)
+  assert.deepEqual(b.items[0].next, [{ text: '1. 구현', done: false }, { text: '2. 변경 내용 확인', done: true }])
+})
+
+test('단계 번호를 생략해도 쉼표가 든 기다림 조건을 거절한다', () => {
+  for (const prefix of ['', '2. ']) {
+    const b = board({ id: 'a', status: 'doing', next: ['2. 구현'] })
+    const before = snap(b)
+    const result = applyOp({ kind: 'step-edit', id: 'a', number: 2, text: prefix + '[wait: 기획 답변, 다음 작업] 구현' }, b)
+    assert.equal(!result.ok && result.refusal.kind, 'line-rule')
+    assert.equal(snap(b), before)
+  }
+})
+
+test('단계 번호를 생략해도 자동 진행 표시는 본문 길이에서 뺀다', () => {
+  const b = board({ id: 'a', status: 'doing', next: ['2. 구현'] })
+  const body = '가'.repeat(80)
+  const result = applyOp({ kind: 'step-edit', id: 'a', number: 2, text: `[auto] ${body}` }, b)
+  assert.equal(result.ok && result.changed, true)
+  assert.deepEqual(b.items[0].next, [{ text: `2. [auto] ${body}`, done: false }])
+})
+
+test('선택한 단계와 다른 번호로 시작하는 글은 거절하고 보드를 유지한다', () => {
+  const b = board({ id: 'a', status: 'doing', next: ['1. 구현', '2. 머지'] })
+  const before = snap(b)
+  const result = applyOp({ kind: 'step-edit', id: 'a', number: 2, text: '1. 변경 내용 확인' }, b)
+  assert.match(!result.ok ? result.refusal.message : '', /새 글은 2 번으로 시작해야 한다/)
+  assert.equal(snap(b), before)
+})
+
 test('없는 항목의 step 은 no-item 으로 거절하고 보드가 그대로다', () => {
   const b = board({ id: 'a', status: 'doing', next: ['1. 구현'] })
   const before = snap(b)
