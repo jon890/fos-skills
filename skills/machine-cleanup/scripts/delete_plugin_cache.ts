@@ -17,12 +17,13 @@
 //
 // 종료 코드: 0 실패 없음, 1 실패가 하나라도 있거나 쓰는 버전을 확인하지 못함, 2 입력 오류.
 
-import { readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { readArgs, type Entry } from './cli.ts'
 import { isMain, readInput, rjust, write } from './io.ts'
 import { pyStrCompare } from './kit/py.ts'
 import { isSymlink, loadJson, osErrorMessage, osJoin, pyResolve, pyTime } from './pylike.ts'
-import { installedKeys, isCandidate, maybeLoaded, readSessionStarts, type Item, plainName, recentTmp, sizeAndLatest, pluginCaches, pluginRoots, protectedPaths, readPs, recordFiles, runningKeys, scanCache, toItem } from './lib/plugin_cache.ts'
+import { installedKeys, isCandidate, maybeLoaded, readSessionStarts, type Item, type RetiredSeen, updateRetired, plainName, recentTmp, sizeAndLatest, pluginCaches, pluginRoots, protectedPaths, readPs, recordFiles, runningKeys, scanCache, toItem } from './lib/plugin_cache.ts'
 import { human } from './lib/session_survey.ts'
 import { entryId } from './survey_system.ts'
 
@@ -95,6 +96,8 @@ export type PruneOptions = {
   readPs?: () => string
   // 실행 중인 Claude 세션의 시작 시각(초). 기본은 readSessionStarts
   sessions?: () => number[]
+  // 버전마다 설치 기록에서 처음 빠진 것을 본 시각을 남기는 파일. 없으면 이번 실행 안에서만 기억한다(빠진 버전은 모두 지금 빠진 것으로 본다)
+  retiredFile?: string
   read?: (path: string) => string
   remove?: Remover
   now?: number
@@ -105,8 +108,24 @@ export type PruneSummary = { removed: number; bytes: number; failed: number }
 // 한 플러그인의 버전 폴더 가운데 정리 후보(isCandidate)를 바로 지운다. 판정과 재확인은 조사와 --apply 와 같다.
 // 쓰는 버전은 이 맥의 모든 `<plugins>` 설치 기록과 ps 로 찾는다(덜 지우는 쪽). 읽지 못하면 던지고 아무것도 지우지 않는다.
 // 승인 없이 지우므로 하나를 더 본다. 갱신 전에 뜬 Claude 세션은 명령줄에 캐시 경로가 없어도 옛 버전을 읽고 있다(훅이 그 폴더를 실행한다).
-// 그래서 가장 오래된 세션이 시작하기 전에 더 새 버전이 설치된 폴더만 지운다(maybeLoaded). 세션 시작 시각을 읽지 못하면 던진다.
+// 그래서 버전마다 설치 기록에서 처음 빠진 것을 본 시각을 retiredFile 에 남기고, 그 시각이 가장 오래된 세션의 시작보다 앞선 폴더만 지운다(maybeLoaded).
+// 세션 시작 시각을 읽지 못하거나 retiredFile 을 쓰지 못하면 던진다. 파일이 없거나 깨졌으면 빈 기록으로 본다(덜 지우는 쪽).
 // 임시 폴더와 링크 버전은 건드리지 않는다.
+function readRetired(file: string | undefined): RetiredSeen {
+  if (!file) return {}
+  let value: unknown
+  try { value = JSON.parse(readFileSync(file, 'utf8')) } catch { return {} }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  return Object.fromEntries(Object.entries(value).filter(([, at]) => typeof at === 'number' && Number.isFinite(at)))
+}
+
+function writeRetired(file: string, retired: RetiredSeen): void {
+  mkdirSync(dirname(file), { recursive: true })
+  const temporary = `${file}.${process.pid}.tmp`
+  writeFileSync(temporary, JSON.stringify(retired) + '\n')
+  renameSync(temporary, file)
+}
+
 export function pruneOldVersions(roots: string[], options: PruneOptions): PruneSummary {
   const all = [...new Set([...(options.allRoots ?? pluginRoots()), ...roots])]
   const found = pluginCaches(all)
@@ -120,10 +139,14 @@ export function pruneOldVersions(roots: string[], options: PruneOptions): PruneS
   const targets = pluginCaches(roots).map((c) => c.dir)
   const versions = targets.flatMap(scanCache).filter((e) => e.marketplace === options.marketplace && e.plugin === options.plugin && e.kind === 'version')
   const known = versions.map(toItem).filter((i) => i !== null)
+  const recorded = protectedPaths(cacheDirs, installed)
+  const retired = updateRetired(readRetired(options.retiredFile), versions.map((e) => pyResolve(e.path)), recorded, now, existsSync)
+  // 지우기 전에 남긴다. 남기지 못하면 다음 실행이 빠진 시각을 잃으므로 아무것도 지우지 않는다
+  if (options.retiredFile) writeRetired(options.retiredFile, retired)
   const items = versions
-    .filter((e) => isCandidate(e, guarded, now))
+    .filter((e) => isCandidate(e, guarded, now) && !maybeLoaded(pyResolve(e.path), retired, starts))
     .map((e) => known.find((i) => i.path === e.path))
-    .filter((i): i is Item => i !== undefined && !maybeLoaded(i, known, starts))
+    .filter((i): i is Item => i !== undefined)
   const summary: PruneSummary = { removed: 0, bytes: 0, failed: 0 }
   const caches = new Set(cacheDirs)
   for (const item of items) {

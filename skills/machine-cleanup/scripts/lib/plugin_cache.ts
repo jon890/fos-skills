@@ -150,15 +150,24 @@ export function readSessionStarts(now: number = pyTime()): number[] {
   return sessionStarts(done.stdout, now)
 }
 
-// 세션이 그 버전을 읽고 있을 수 있는가. 같은 캐시, 같은 플러그인에서 더 늦게 설치된 버전이 가장 오래된 세션보다 먼저 설치됐을 때만
-// 모든 세션이 그 버전이 밀려난 뒤에 시작했다고 본다. 설치 시각(birthtime_ns)을 모르면 읽고 있을 수 있다고 본다
-export function maybeLoaded(item: Item, all: Item[], starts: number[]): boolean {
+// 버전 폴더 경로마다 설치 기록에서 처음 빠진 것을 본 시각(초). 자동 정리가 상태 파일에 남긴다
+export type RetiredSeen = Record<string, number>
+
+// 이번에 본 버전 폴더로 기록을 고친다. 설치 기록에 있는 폴더는 빼고, 처음 빠진 폴더는 now 를 넣는다.
+// 기록에 없던 기존 폴더도 now 다(실제로 빠진 시각보다 늦게 잡아 덜 지우는 쪽). 이번에 보지 않은 폴더는 아직 있으면 그대로 둔다
+export function updateRetired(previous: RetiredSeen, seen: string[], recorded: Set<string>, now: number, exists: (path: string) => boolean): RetiredSeen {
+  const out: RetiredSeen = {}
+  for (const [path, at] of Object.entries(previous)) if (!seen.includes(path) && exists(path)) out[path] = at
+  for (const path of seen) if (!recorded.has(path)) out[path] = previous[path] ?? now
+  return out
+}
+
+// 세션이 그 버전을 읽고 있을 수 있는가. 가장 오래된 세션이 시작하기 전에 설치 기록에서 빠진 것을 본 버전만 아무 세션도 읽지 않는다고 본다.
+// 사용자 범위와 프로젝트 범위가 다른 버전을 가리켜도 기록에서 빠진 시각은 버전마다 따로 본다
+export function maybeLoaded(path: string, retired: RetiredSeen, starts: number[]): boolean {
   if (starts.length === 0) return false
-  const oldest = Math.min(...starts)
-  const born = (i: Item) => Number(BigInt(i.birthtime_ns) / 1_000_000n) / 1000
-  const mine = born(item)
-  if (!(mine > 0)) return true
-  return !all.some((other) => other !== item && other.cache === item.cache && other.marketplace === item.marketplace && other.plugin === item.plugin && born(other) > mine && born(other) <= oldest)
+  const at = retired[path]
+  return at === undefined || at > Math.min(...starts)
 }
 
 // 키가 가리키는 폴더의 실제 경로 집합. 링크 버전이면 그 링크가 가리키는 폴더가 들어간다
