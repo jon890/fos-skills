@@ -3,6 +3,10 @@
 버전은 `plugin.json`의 `version`과 같다. main에 머지될 때 GitHub Actions가 버전을 올리고 한 줄을 더한다.
 자동 올림 등급과 직접 번호를 정하는 경우는 [버전과 변경 이력](../docs/contributing.md#버전과-변경-이력)을 따른다.
 
+## 0.371.1 (2026-12-13)
+
+- 바뀐 곳: GLOSSARY.md, docs (#1088)
+
 ## 0.371.0 (2026-12-13)
 
 - machine-cleanup 0.6.4, orch 0.105.23 (#1083)
