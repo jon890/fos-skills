@@ -9,7 +9,7 @@
 //     queue.auto_merge, queue.auto_review, queue.bot_prs(core/bot-prs.ts 의 botPrRules. bot-prs.ts 머리 주석의 「봇 PR」), pipeline.watch_authors(lib/gh.ts 의 watchAuthors. external-prs.ts 머리 주석), migrations.dirs, migrations.before, migrations.blocked_after_sec(lib/auto-merge.ts 의 autoMergeConfig 가 읽는다.
 //     auto-merge.ts 머리 주석의 「자동 머지」), queue.sweep_args(자동 머지가 큐에 --sweep-arg 로 넘긴다),
 //     pipeline.refresh_slots, pipeline.refresh_worker_paths 와 머지 큐의 최신화 키(lib/refresh.ts 의 refreshSettings 가 읽는다. refresh.ts 머리 주석의 「최신화」).
-//     finish 절은 타입 구역(core/config-zone.ts 의 readKeys)으로, queue 절은 lib/config.ts 의 QUEUE_KEYS 로 읽는다.
+//     finish 절과 queue 절은 타입 구역(core/config-zone.ts 의 readKeys, rawSection)으로 읽는다.
 //     pipeline.enabled 는 읽지 않는다. 이 루프가 하는 일은 모두 그 값과 무관하게 돈다.
 
 import { autoAdvanceOf } from '../../core/auto-advance.ts'
@@ -19,9 +19,9 @@ import { botPrRules } from '../../core/bot-prs.ts'
 import { watchAuthors } from '../../lib/gh.ts'
 import type { BotPrRule } from '../../core/bot-prs.ts'
 import type { AutoMergeConfig } from '../../lib/auto-merge.ts'
-import { allowNoChecksOf, holdCheckOf } from '../../core/config.ts'
-import { loadConfig, QUEUE_KEYS, section } from '../../lib/config.ts'
-import { readKeys } from '../../core/config-zone.ts'
+import { allowNoChecksOf, holdCheckOf } from '../../core/queue-settings.ts'
+import { loadConfig } from '../../lib/config.ts'
+import { rawSection, readKeys } from '../../core/config-zone.ts'
 import type { Found } from '../../lib/conflicts.ts'
 import { readLoop, registeredRuns } from '../../lib/loop.ts'
 import type { LoopState } from '../../lib/loop.ts'
@@ -83,7 +83,8 @@ export function context(repo: string, run: string | undefined, specsDir: string 
   if (!run) finishKeys.push('run')
   if (!specsDir) finishKeys.push('specs_dir')
   const finish = readKeys(config, 'finish', finishKeys)
-  const queue = section<{ sweep_args?: unknown }>(config, 'queue', QUEUE_KEYS)
+  // sweep_args 는 원본 그대로 넘긴다. lib/auto-merge.ts 의 sweepArgs 가 틀린 값을 null 로 보므로 설정 오류로 막지 않는다
+  const queue = rawSection(config, 'queue')
   return {
     repo,
     digestSec: pipeline.digest_sec,

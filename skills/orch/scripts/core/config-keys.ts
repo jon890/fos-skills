@@ -10,12 +10,14 @@
 // nullIsAbsent 가 true 면 null 을 생략과 같게 보고 기본값을 채운다. false 면 null 도 꼴이 판정한다(지금 거절한다).
 // 설명과 기본값 설명은 show --all 출력이라 글자를 바꾸면 출력이 달라진다.
 //
-// core 경계: 아무것도 불러오지 않는 core 모듈(json.ts, regexp.ts, board-pr-stages.ts, step-ready.ts)만 import 한다. config.ts 를 불러오면 순환이라 절 이름을 글자로 쓴다.
+// core 경계: 아무것도 불러오지 않는 core 모듈(json.ts, regexp.ts, board-pr-stages.ts, step-ready.ts)과 regexp.ts 만 부르는 overlap.ts 만 import 한다. config.ts 를 불러오면 순환이라 절 이름을 글자로 쓴다.
 // zod 는 불러오지 않는다. 의존 설치가 실패한 머신에서도 설정을 읽는 명령이 돈다(스펙 REQ3).
 
 import { DEFAULT_STEP_LINES, parseSteps } from './board-pr-stages.ts'
 import type { MilestoneStep, StageKind } from './board-pr-stages.ts'
 import { isObject } from './json.ts'
+import { parseSharedGroup } from './overlap.ts'
+import type { SharedGroup } from './overlap.ts'
 import { groupCount, pyRegExp } from './regexp.ts'
 import { WAIT_EVENT_NAME } from './step-ready.ts'
 
@@ -761,6 +763,228 @@ export const CLEANUP = {
   apply: valued(bool, false, 'true 면 미리보기 없이 정리를 적용한다'),
 } as const satisfies SectionKeys
 
+// ---- queue 절 -------------------------------------------------------------------------------------------------
+// 공통 꼴은 머지 큐 옵션을 만드는 lib/queue-defaults.ts 의 queueDefaults 기준이다(merge-with-finish, orch queue gate).
+// 명령별 꼴: refresh 는 core/refresh.ts 의 refreshSettings, required-names 는 lib/gh.ts 의 requiredNames 다.
+// 나머지 읽는 곳: core/queue-settings.ts(allow_no_checks, hold_check), core/auto-merge.ts 의 autoMergeConfig(auto_merge, auto_review),
+// core/bot-prs.ts 의 botPrRules, core/integration-evidence.ts 의 integrationRules.
+// auto_review 의 하위 키는 표 밖에서 판정한다. 표는 객체인지만 보고 core/auto-merge.ts 의 reviewRule 이 configError 로 판정한다.
+// 옛 문구 판정 키를 하위 경로로 받는 knownPath 결과를 지키려고 검사표도 autoMergeConfig 를 그대로 부른다.
+// 표 밖 읽기(모르는 키를 보지 않고 원본 값을 바로 읽는다): doctor/orch-doctor.ts, doctor/migrate-orch-dir.ts, core/init.ts,
+// lib/board-queries/board-merge-queue.ts. loop/steps/context.ts 는 sweep_args 를 rawSection 으로 원본 그대로 넘긴다.
+// queue/steps/options.ts 가 머지 큐 옵션과 설정을 합쳐 다시 판정하므로(method 의 이름 같은 것) 공통 꼴은 그 판정을 옮기지 않는다.
+
+// queue.auto_merge 가 없을 때의 값. core/auto-merge.ts 가 다시 내보낸다
+export const DEFAULT_AUTO_MERGE = false
+// queue.auto_review 하위 키의 기본값. core/auto-merge.ts 가 다시 내보낸다
+export type ReviewCapHandling = 'human' | 'coordinator'
+export const DEFAULT_REVIEW_ON_CAP: ReviewCapHandling = 'human'
+export const DEFAULT_REVIEW_REQUEST_AFTER_SEC = 180
+export const DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC = 600
+// 믿는 봇 영수증이 가리키는 서로 다른 커밋 수의 상한. 첫 리뷰를 포함한다
+export const DEFAULT_REVIEW_MAX_ROUNDS = 2
+
+// 머지 큐 옵션 --up-to-date-when 과 최신화 판정의 값
+export type UpToDateWhen = 'always' | 'overlap'
+
+// 명령별 꼴에서 null 을 생략으로 본다. 공통 꼴은 null 을 거절해 검사표도 지금처럼 거절한다
+function nullAsAbsent<T>(form: Form<T>): Form<T> {
+  return (raw) => (raw === null ? ({ ok: true, value: undefined } as unknown as FormResult<T>) : form(raw))
+}
+
+const queueText = text('비지 않은 문자열이어야 한다')
+const nonEmptyQueueText: Form<string> = (raw) => (isNonEmpty(raw) ? ok(raw) : fail('비지 않은 문자열이어야 한다'))
+
+// 비지 않은 문자열이나 비지 않은 문자열만 든 비지 않은 목록. 목록은 구분을 지켜 돌려준다(목록은 이름마다 --required-check 로 넘긴다)
+const requiredChecks: Form<string | string[]> = (raw) => {
+  if (Array.isArray(raw) && raw.length > 0 && raw.every(isNonEmpty)) return ok([...raw])
+  return isNonEmpty(raw) ? ok(raw) : fail('비지 않은 문자열이나 비지 않은 문자열만 든 비지 않은 목록이어야 한다')
+}
+
+// requiredNames 의 꼴. 문자열 목록은 빈 이름을 빼고 이름이 하나는 있어야 한다. 문자열은 비지 않으면 받는다
+const requiredNames: Form<string | string[]> = (raw) => {
+  if (Array.isArray(raw) && raw.every((name) => typeof name === 'string')) {
+    const names = (raw as string[]).filter((name) => name)
+    return names.length > 0 ? ok(names) : fail('이름이 하나 이상 든 문자열 목록이어야 한다')
+  }
+  return isNonEmpty(raw) ? ok(raw) : fail('비지 않은 문자열이나 문자열 목록이어야 한다')
+}
+
+// 문자열 목록이면 glue 로 잇는다. 이은 값이 비지 않은 문자열이어야 한다(머지 큐 옵션 하나로 넘긴다)
+function joinedText(glue: string): Form<string> {
+  return (raw) => {
+    const value = Array.isArray(raw) && raw.every((item) => typeof item === 'string') ? raw.join(glue) : raw
+    return isNonEmpty(value) ? ok(value) : fail('비지 않은 문자열이나 문자열 목록이어야 한다')
+  }
+}
+
+// 비지 않은 문자열이나 비지 않은 문자열만 든 비지 않은 목록을 glue 로 잇는다. compile 이면 파이썬 정규식으로 읽혀야 한다
+function strictJoined(glue: string, compile: boolean): Form<string> {
+  return (raw) => {
+    let source: string
+    if (isNonEmpty(raw)) source = raw
+    else if (Array.isArray(raw) && raw.length > 0 && raw.every(isNonEmpty)) source = raw.join(glue)
+    else return fail('비지 않은 문자열이나 그 목록이어야 한다')
+    if (compile) {
+      try {
+        pyRegExp(source)
+      } catch (e) {
+        return fail(`정규식으로 읽혀야 한다(${(e as Error).message})`)
+      }
+    }
+    return ok(source)
+  }
+}
+
+// 이름에서 비지 않은 정규식 문자열이나 그 목록으로 가는 비지 않은 객체. 목록은 | 로 잇는다
+const sharedGroups: Form<SharedGroup[]> = (raw) => {
+  const shape = '이름(영문, 숫자, _, -)에서 비지 않은 정규식 문자열이나 그 목록으로 가는 비지 않은 객체여야 한다'
+  if (!isObject(raw) || Object.keys(raw).length === 0) return fail(shape)
+  const groups: SharedGroup[] = []
+  for (const [name, pattern] of Object.entries(raw)) {
+    const source = isNonEmpty(pattern) ? pattern : Array.isArray(pattern) && pattern.length > 0 && pattern.every(isNonEmpty) ? pattern.join('|') : null
+    if (source === null) return fail(shape)
+    try {
+      groups.push(parseSharedGroup(`${name}=${source}`))
+    } catch (e) {
+      return fail(`읽히지 않는다(${(e as Error).message})`, name)
+    }
+  }
+  return ok(groups)
+}
+
+// 단위 이름이 둘 이상인 문자열 목록의 목록. 이름은 비지 않고 쉼표가 없다. nonEmpty 면 빈 목록을 거절한다
+function unitGroups(nonEmpty: boolean): Form<string[][]> {
+  return (raw) => {
+    const ok_ = Array.isArray(raw) && (!nonEmpty || raw.length > 0) &&
+      raw.every((group) => Array.isArray(group) && group.length >= 2 && group.every((member) => isNonEmpty(member) && !member.includes(',')))
+    return ok_ ? ok((raw as string[][]).map((group) => [...group])) : fail('단위 이름이 둘 이상인 문자열 목록의 목록이어야 한다')
+  }
+}
+
+// 비지 않은 한 줄의 체크 이름. 값은 적힌 그대로다
+const holdCheck: Form<string> = (raw) =>
+  typeof raw === 'string' && raw.trim() && !/[\r\n]/.test(raw) ? ok(raw) : fail('비지 않은 한 줄의 체크 이름이어야 한다')
+
+// queue.bot_prs 의 규칙. 작성자는 core/bot-prs.ts 의 matchesRule 이 비교할 수 있게 다듬는다
+export type BotPrRule = { author: string; head: RegExp; headText: string; afterMin: number }
+const BOT_PR_KEYS = ['author', 'head', 'after_min']
+
+// 앞의 `app/` 와 뒤의 `[bot]` 을 뗀다. gh pr list 는 GitHub App 작성자를 `app/<이름>` 으로, REST 는 `<이름>[bot]` 으로 낸다
+export function botLogin(login: string): string {
+  return login.trim().replace(/^app\//, '').replace(/\[bot\]$/, '')
+}
+
+// `*` 만 아무 글자로 읽고 나머지 글자는 그대로 비교한다
+function globRegExp(glob: string): RegExp {
+  return new RegExp(`^${glob.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`)
+}
+
+const botPrRules: Form<BotPrRule[]> = (raw) => {
+  if (!Array.isArray(raw) || raw.length === 0) return fail('비지 않은 목록이어야 한다')
+  const rules: BotPrRule[] = []
+  for (const [i, entry] of raw.entries()) {
+    if (!isObject(entry)) return fail('객체여야 한다', `[${i}]`)
+    const extra = Object.keys(entry).filter((key) => !BOT_PR_KEYS.includes(key)).sort()
+    if (extra.length > 0) return fail('모르는 키다', `[${i}].${extra[0]}`)
+    const { author, head, after_min } = entry
+    if (typeof author !== 'string' || !author.trim()) return fail('비지 않은 문자열이어야 한다', `[${i}].author`)
+    if (typeof head !== 'string' || !head.trim()) return fail('비지 않은 문자열이어야 한다', `[${i}].head`)
+    const afterMin = after_min ?? 60
+    if (typeof afterMin !== 'number' || !Number.isInteger(afterMin) || afterMin < 0) return fail('0 이상의 정수여야 한다', `[${i}].after_min`)
+    rules.push({ author: botLogin(author), head: globRegExp(head), headText: head, afterMin })
+  }
+  return ok(rules)
+}
+
+// queue.integration_tests 의 규칙. 꼴의 뜻은 core/integration-evidence.ts 머리 주석이 소유한다
+export const MODULE_MARK = '<모듈>'
+export type IntegrationRule = { paths: RegExp[]; command: string; modules?: ReadonlySet<string> }
+const INTEGRATION_KEYS = ['paths', 'command', 'modules']
+
+// `<모듈>` 이 꼭 하나 든 glob 을 정규식 원문으로 바꾼다. 모듈 이름이 첫 캡처 그룹이다
+function globSource(glob: string): string | null {
+  const pieces = glob.split(MODULE_MARK)
+  if (pieces.length !== 2) return null
+  const part = (value: string): string => value.replace(/\*\*\/|\*\*|[*?]|[.+^${}()|[\]\\]/g, (match) => {
+    if (match === '**/') return '(?:.*/)?'
+    if (match === '**') return '.*'
+    if (match === '*') return '[^/]*'
+    if (match === '?') return '[^/]'
+    return `\\${match}`
+  })
+  return `^${part(pieces[0])}([^/]+)${part(pieces[1])}$`
+}
+
+const integrationRules: Form<IntegrationRule[]> = (raw) => {
+  if (!Array.isArray(raw)) return fail('{ paths, command, modules? } 규칙의 목록이어야 한다')
+  const rules: IntegrationRule[] = []
+  for (const [i, rule] of raw.entries()) {
+    if (!isObject(rule)) return fail('{ paths, command, modules? } 객체여야 한다', `[${i}]`)
+    const extra = Object.keys(rule).filter((name) => !INTEGRATION_KEYS.includes(name)).sort()
+    if (extra.length > 0) return fail('모르는 키다', `[${i}].${extra[0]}`)
+    const paths = typeof rule.paths === 'string' ? [rule.paths] : rule.paths
+    if (!Array.isArray(paths) || paths.length === 0 || !paths.every(isNonEmpty)) return fail('비지 않은 glob 문자열이나 그 목록이어야 한다', `[${i}].paths`)
+    const command = rule.command
+    if (typeof command !== 'string' || !command.trim()) return fail('비지 않은 문자열이어야 한다', `[${i}].command`)
+    const sources: string[] = []
+    for (const path of paths) {
+      const source = globSource(path)
+      if (source === null) return fail(`${MODULE_MARK} 가 꼭 하나 있어야 한다`, `[${i}].paths`)
+      sources.push(source)
+    }
+    const parsed: IntegrationRule = { paths: sources.map((source) => new RegExp(source)), command: command.trim() }
+    const modules = rule.modules
+    if (modules === undefined) {
+      rules.push(parsed)
+      continue
+    }
+    if (!Array.isArray(modules) || modules.length === 0 || !modules.every((name) => isNonEmpty(name) && !/[/\s]/.test(name))) {
+      return fail('슬래시와 공백이 없는 모듈 이름의 비지 않은 목록이어야 한다', `[${i}].modules`)
+    }
+    rules.push({ ...parsed, modules: new Set(modules) })
+  }
+  return ok(rules)
+}
+
+const REFRESH = 'refresh'
+
+export const QUEUE = {
+  required: { ...computedBy(requiredChecks, 'GitHub 브랜치 보호와 규칙의 필수 체크', '머지 전에 통과해야 하는 필수 CI 체크 이름'), readers: { 'required-names': requiredNames } },
+  verify_merged_when: valued(queueText, 'overlap', '합친 사본 검사를 언제 할지. overlap, code, always'),
+  docs_glob: { ...optional(joinedText(','), '문서 PR 도 다른 PR 과 같게 검사한다', '검사 없이 머지할 문서 파일 glob'), readers: { [REFRESH]: strictJoined(',', false) } },
+  method: valued(queueText, 'merge', '머지 방식. merge, squash, rebase'),
+  up_to_date_when: { ...valued<string>(nonEmptyQueueText, 'always', 'base 최신화를 요구할 때. always 나 overlap(require_up_to_date 가 true 일 때)'), readers: { [REFRESH]: nullAsAbsent(oneOf<UpToDateWhen>(['always', 'overlap'], 'always, overlap 중 하나여야 한다')) } },
+  shared_paths: { ...optional(joinedText('|'), '공용 파일이 없다', 'overlap 판정에서 모든 단위가 함께 쓰는 파일의 Python 정규식'), readers: { [REFRESH]: strictJoined('|', true) } },
+  shared_groups: optional(sharedGroups, '묶음이 없다', '이름에서 정규식으로 가는 객체. PR 과 base 가 같은 묶음을 바꿨을 때만 겹침이다'),
+  unit_prefix: { ...valued(nonEmptyQueueText, 'modules/', 'overlap 판정에서 폴더 하나를 단위로 보는 경로 접두'), readers: { [REFRESH]: nullAsAbsent(nonEmptyQueueText) } },
+  skipped_is_missing: legacy('읽지 않는 옛 키다. 지운다'),
+  update_docs_on_overlap: valued(bool, false, 'true 면 겹친 문서 PR 에 base 를 합친 뒤 필수 CI 로 확인한다'),
+  require_up_to_date: { ...valued(bool, false, 'true 면 머지 전에 PR 이 base 최신을 품어야 한다'), readers: { [REFRESH]: nullAsAbsent(bool) } },
+  sweep_args: valued(listOfNonEmptyStrings, [] as string[], '머지 뒤 정리(cleanup-sweep)에 넘길 인자 목록'),
+  unit_groups: { ...optional(unitGroups(true), '묶지 않는다', '한 단위로 셀 단위 이름의 목록의 목록'), readers: { [REFRESH]: nullAsAbsent(unitGroups(false)) } },
+  poll_min_sec: valued(positiveInt, 60, '진행 중인 체크를 다시 보는 첫 간격(초). 두 배씩 늘린다'),
+  poll_max_sec: valued(positiveInt, 300, '체크를 다시 보는 간격의 상한(초)'),
+  ci_expected_sec: optional(positiveInt, 'CI 시간을 가정하지 않는다', '이 저장소의 보통 PR CI 시간(초). 그 시각을 넘겨 자지 않는다'),
+  allow_no_checks: valued(bool, false, 'true 면 CI 체크가 없는 HEAD 도 체크를 통과로 본다. CI 없는 저장소용'),
+  // 읽는 쪽은 null 을 생략으로 보지만 검사표는 null 을 거절한다. nullNote 가 없어 검사표만 꼴로 거절한다
+  auto_merge: valued(bool, DEFAULT_AUTO_MERGE, 'true 면 상주 루프가 머지할 수 있는 PR 을 스스로 머지 큐에 건다', { nullIsAbsent: true }),
+  auto_review: optional(objectOf('{"trusted_bots": [...]} 나 {"review_checks": [...]} 객체여야 한다'), '리뷰 조건을 보지 않는다', '상주 루프의 자동 머지와 머지 전 검사가 확인할 독립 리뷰 조건', {
+    fields: {
+      review_checks: { text: '지금 HEAD 에서 success 여야 하는 리뷰 CI 체크 이름 목록', default: { kind: 'none', note: '리뷰 체크를 보지 않는다' } },
+      review_workflows: { text: '리뷰 체크 이름에서 그 체크를 내는 .github/workflows 파일 이름으로 가는 객체. 판정에는 쓰지 않는다', default: { kind: 'none', note: '워크플로를 연결하지 않는다' } },
+      trusted_bots: { text: '영수증으로 리뷰를 인정할 봇 목록({login, receipt_marker, reviewed_commit, request_comment})', default: { kind: 'none', note: '봇 영수증을 보지 않는다' } },
+      request_after_sec: { text: '믿는 봇에게 리뷰를 다시 요청하기까지 기다리는 초', default: { kind: 'value', value: DEFAULT_REVIEW_REQUEST_AFTER_SEC } },
+      gate_request_after_sec: { text: '머지 전 검사가 믿는 봇에게 리뷰를 다시 요청하기까지 기다리는 초', default: { kind: 'value', value: DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC } },
+      max_rounds: { text: '믿는 봇 영수증으로 세는 리뷰 회차 상한. 첫 리뷰를 포함한다', default: { kind: 'value', value: DEFAULT_REVIEW_MAX_ROUNDS } },
+      on_cap: { text: '상한과 같은 회차에 새 지적이 있을 때 넘기는 쪽. human 은 사람 판단(--review-cap-ack)을 기다리고, coordinator 는 지적을 고치고 스레드를 해결한 뒤 지금 HEAD 를 가리키는 코디네이터 확인 댓글이 있으면 넘긴다', default: { kind: 'value', value: DEFAULT_REVIEW_ON_CAP } },
+    },
+  }),
+  hold_check: optional(holdCheck, '보류 검사를 따로 보지 않는다', 'PR 본문의 머지 보류 줄과 대조할 검사 이름'),
+  bot_prs: optional(botPrRules, '봇 PR 을 머지 큐에 넣지 않는다', '상주 루프가 머지 큐에 넣을 봇 PR 규칙 목록({author, head, after_min})'),
+  integration_tests: optional(integrationRules, '통합 테스트 기록을 보지 않는다', '바뀐 모듈의 통합 테스트 기록을 확인하는 규칙 목록({paths, command, modules})'),
+} as const satisfies SectionKeys
+
 // 꼴이 알린 하위 경로를 키 경로에 붙인다. [번호] 로 시작하면 점 없이 붙인다
 export function atPath(path: string, at: string | undefined): string {
   if (at === undefined) return path
@@ -782,6 +1006,7 @@ export function valueAt(raw: unknown, at: string | undefined): unknown {
 
 // 옮긴 절만 더한다. 옮기지 않은 절은 core/config.ts 의 section 과 <절>_KEYS 로 읽는다
 export const CONFIG_KEYS = {
+  queue: QUEUE,
   board: BOARD,
   finish: FINISH,
   cleanup: CLEANUP,

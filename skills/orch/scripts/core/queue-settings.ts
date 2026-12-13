@@ -1,0 +1,15 @@
+// queue 절에서 머지 전 검사, 머지 큐, 상주 루프가 함께 읽는 작은 키의 판정. 값 꼴과 기본값은 키 정의 표(config-keys.ts 의 QUEUE)가 갖는다.
+// core/config.ts 에 있다가 타입 구역(config-zone.ts)이 config.ts 를 불러 순환이 되므로 여기로 옮겼다.
+
+import { readKeys } from './config-zone.ts'
+import type { Config } from './config.ts'
+
+// queue.allow_no_checks. 없으면 false 이고 참거짓이 아니면 ConfigError 다
+export function allowNoChecksOf(config: Config): boolean {
+  return readKeys(config, 'queue', ['allow_no_checks']).allow_no_checks
+}
+
+// queue.hold_check. 없으면 null 이고 비지 않은 한 줄이 아니면 ConfigError 다
+export function holdCheckOf(config: Config): string | null {
+  return readKeys(config, 'queue', ['hold_check']).hold_check ?? null
+}

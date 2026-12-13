@@ -8,44 +8,20 @@
 //   - dueBotPrs    규칙에 맞고 draft 가 아니며 after_min 분 넘게 열린 PR. 열린 시각(createdAt)을 읽지 못한 PR 은 넣지 않는다
 //   - heldReason   끝난 큐 로그에서 그 PR 이 머지되지 않은 이유. 머지했으면 null 이다
 
-import { isObject } from './json.ts'
-import { ConfigError, QUEUE_KEYS, section } from './config.ts'
+import { readKeys } from './config-zone.ts'
 import type { Config } from './config.ts'
+import { botLogin } from './config-keys.ts'
+import type { BotPrRule } from './config-keys.ts'
 
-export type BotPrRule = { author: string; head: RegExp; headText: string; afterMin: number }
+// 규칙의 꼴과 판정, 작성자 다듬기는 키 정의 표(config-keys.ts 의 QUEUE.bot_prs)가 갖는다
+export { botLogin }
+export type { BotPrRule }
 
 // 규칙과 맞춰 볼 PR 행. createdAt 이 비었으면 열린 시각을 모른다
 export type BotPrRow = { number: number; author: string; branch: string; draft: boolean; createdAt: string }
 
-const RULE_KEYS = ['author', 'head', 'after_min']
-
-// `*` 만 아무 글자로 읽고 나머지 글자는 그대로 비교한다
-function globRegExp(glob: string): RegExp {
-  return new RegExp(`^${glob.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`)
-}
-
 export function botPrRules(config: Config): BotPrRule[] {
-  const { bot_prs } = section<{ bot_prs?: unknown }>(config, 'queue', QUEUE_KEYS)
-  if (bot_prs === undefined) return []
-  if (!Array.isArray(bot_prs) || bot_prs.length === 0) throw new ConfigError('설정 파일의 queue.bot_prs 는 비지 않은 목록이어야 한다')
-  return bot_prs.map((entry, i) => {
-    const at = `queue.bot_prs[${i}]`
-    if (!isObject(entry)) throw new ConfigError(`설정 파일의 ${at} 는 객체여야 한다`)
-    const unknown = Object.keys(entry).filter((key) => !RULE_KEYS.includes(key))
-    if (unknown.length > 0) throw new ConfigError(`설정 파일의 ${at} 에 모르는 키가 있다: ${unknown.join(', ')}`)
-    const { author, head, after_min } = entry
-    if (typeof author !== 'string' || !author.trim()) throw new ConfigError(`설정 파일의 ${at}.author 는 비지 않은 문자열이어야 한다`)
-    if (typeof head !== 'string' || !head.trim()) throw new ConfigError(`설정 파일의 ${at}.head 는 비지 않은 문자열이어야 한다`)
-    const afterMin = after_min ?? 60
-    if (typeof afterMin !== 'number' || !Number.isInteger(afterMin) || afterMin < 0) {
-      throw new ConfigError(`설정 파일의 ${at}.after_min 은 0 이상의 정수여야 한다`)
-    }
-    return { author: botLogin(author), head: globRegExp(head), headText: head, afterMin }
-  })
-}
-
-export function botLogin(login: string): string {
-  return login.trim().replace(/^app\//, '').replace(/\[bot\]$/, '')
+  return readKeys(config, 'queue', ['bot_prs']).bot_prs ?? []
 }
 
 export function matchesRule(row: Pick<BotPrRow, 'author' | 'branch'>, rule: BotPrRule): boolean {

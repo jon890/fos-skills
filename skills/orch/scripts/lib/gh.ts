@@ -11,7 +11,7 @@
 // 머지 큐와 상주 루프는 이 모듈에서 필수 체크 규칙을 조회하고 core/checks.ts 에서 롤업을 판단한다.
 
 import type { CiCheck } from '../core/checks.ts'
-import { ConfigError, loadConfig, QUEUE_KEYS, section } from './config.ts'
+import { loadConfig } from './config.ts'
 import { readKeys } from '../core/config-zone.ts'
 import { run } from './proc.ts'
 import type { RunResult } from './proc.ts'
@@ -152,18 +152,12 @@ export function ruleChecks(host: string, slug: string, base: string, { reportDet
 }
 
 // 필수 체크 이름. config.json 의 queue.required 가 있으면 그것(목록이면 그대로이고 이름에 쉼표가 있어도 나누지 않는다, 문자열이면 쉼표로 나눈다)이고 규칙 API 를 부르지 않는다.
-// 없으면 ruleChecks 다. required 를 받는 꼴은 merge-with-finish 가 머지 큐에 넘길 때와 같고, 틀리면 ConfigError 다.
+// 없으면 ruleChecks 다. 받는 꼴은 키 정의 표(core/config-keys.ts 의 QUEUE.required)의 required-names 꼴이고, 틀리면 ConfigError 다.
 export function requiredNames(repo: string, host: string, slug: string, base: string, config = loadConfig(repo)): Names {
-  const queue = section<{ required?: unknown }>(config, 'queue', QUEUE_KEYS)
-  const value = queue.required
+  // 꼴은 키 정의 표의 required-names 꼴이다. 목록은 빈 이름을 뺀 이름이다
+  const value = readKeys(config, 'queue', ['required'], { reader: 'required-names' }).required
   if (value === undefined) return ruleChecks(host, slug, base)
-  if (Array.isArray(value) && value.every((name) => typeof name === 'string')) {
-    const names = value.filter((name) => name)
-    if (names.length === 0) throw new ConfigError('설정 파일의 queue.required 는 비지 않은 문자열이어야 한다')
-    return { ok: true, names }
-  }
-  if (typeof value !== 'string' || !value) throw new ConfigError('설정 파일의 queue.required 는 비지 않은 문자열이어야 한다')
-  return { ok: true, names: value.split(',').filter((name) => name) }
+  return { ok: true, names: Array.isArray(value) ? value : value.split(',').filter((name) => name) }
 }
 
 export type CheckSnapshot = { headRefOid: string; statusCheckRollup: unknown }

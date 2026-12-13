@@ -26,11 +26,9 @@
 // core 경계: core 안의 상대 모듈, node:path, node:crypto 와 이 파일의 zod 만 import 한다(skills/orch/tests/core-boundary.spec.ts).
 
 import * as z from 'zod'
-import { autoMergeConfig, DEFAULT_AUTO_MERGE, DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC, DEFAULT_REVIEW_MAX_ROUNDS, DEFAULT_REVIEW_ON_CAP, DEFAULT_REVIEW_REQUEST_AFTER_SEC, LEGACY_REVIEW_KEYS, REVIEW_CONFIG_KEYS } from './auto-merge.ts'
-import { botPrRules } from './bot-prs.ts'
+import { autoMergeConfig, LEGACY_REVIEW_KEYS, REVIEW_CONFIG_KEYS } from './auto-merge.ts'
 import {
   HOOK_EVENT_NAMES,
-  holdCheckOf,
   isFeedbackReviewer,
   REMOVED_CONFIG_KEYS,
   REMOVED_SECTIONS,
@@ -39,12 +37,10 @@ import {
   SECTIONS,
 } from './config.ts'
 import type { Config, Section } from './config.ts'
-import { ADR, atPath, BOARD, CLEANUP, CONTRACTS, FINISH, DISTRIBUTE, DOCKER, FEEDBACK, HEAVY, HOOKS, ISSUES, keyDocOf, KNOWLEDGE, MIGRATIONS, PIPELINE, PLUGIN, REMOTE, REVIEW, ROUTING, TEST_TIMES, WORKER } from './config-keys.ts'
+import { ADR, atPath, BOARD, CLEANUP, CONTRACTS, FINISH, DISTRIBUTE, DOCKER, FEEDBACK, HEAVY, HOOKS, ISSUES, keyDocOf, KNOWLEDGE, MIGRATIONS, PIPELINE, PLUGIN, QUEUE, REMOTE, REVIEW, ROUTING, TEST_TIMES, WORKER } from './config-keys.ts'
 import type { DefaultInfo, FieldDoc, Form, KeyDef, KeyDoc, SectionKeys } from './config-keys.ts'
-import { integrationRules } from './integration-evidence.ts'
 import { isObject } from './json.ts'
 import { groupMap } from './overlap.ts'
-import { joined, sharedGroupsOf } from './refresh.ts'
 import { groupCount, pyRegExp } from './regexp.ts'
 
 export type ProblemKind = 'structure' | 'unknown' | 'removed' | 'value' | 'pair'
@@ -70,7 +66,6 @@ const KO = { error: z.locales.ko().localeError }
 
 // ---- 값 조각 ---------------------------------------------------------------------------------------------
 
-const isString = (value: unknown): value is string => typeof value === 'string'
 const isNonEmpty = (value: unknown): value is string => typeof value === 'string' && value !== ''
 const isNonEmptyList = (value: unknown): value is string[] => Array.isArray(value) && value.length > 0 && value.every(isNonEmpty)
 
@@ -86,17 +81,6 @@ function validRegExp(source: string): string | null {
   } catch (e) {
     return (e as Error).message
   }
-}
-
-// 비지 않은 문자열이나 비지 않은 문자열만 든 비지 않은 목록. 목록은 glue 로 이어 정규식으로 읽는 키가 있다
-const stringOrList = (name: string) => leaf((value) => isNonEmpty(value) || isNonEmptyList(value), `${name} 는 비지 않은 문자열이나 그 목록이어야 한다`)
-
-// 문자열이나 목록을 glue 로 이어 파이썬 정규식으로 읽을 수 있는 값
-function regexpSource(name: string, glue: string) {
-  return leaf((value) => {
-    if (!(isNonEmpty(value) || isNonEmptyList(value))) return false
-    return validRegExp(joined(value, name, glue)) === null
-  }, `${name} 는 비지 않은 문자열이나 그 목록이고 정규식으로 읽혀야 한다`)
 }
 
 const timer = z.number().positive().max(TIMER_MAX_SEC)
@@ -146,14 +130,6 @@ function capturePattern(name: string, minGroups: number, mode: 'py-or-none' | 'j
 // 타입은 키 정의 표(config-keys.ts)가 갖고 지금 이름으로 다시 내보낸다(lib/config-reference.ts 가 여기서 불러온다)
 export type { DefaultInfo, FieldDoc, KeyDoc } from './config-keys.ts'
 
-const value = (v: unknown): DefaultInfo => ({ kind: 'value', value: v })
-const none = (note: string): DefaultInfo => ({ kind: 'none', note })
-const computed = (note: string): DefaultInfo => ({ kind: 'computed', note })
-const doc = (text: string, def: DefaultInfo, fields?: Record<string, FieldDoc>): KeyDoc => (fields ? { text, default: def, fields } : { text, default: def })
-// null 을 받는 키. note 는 명시한 null 의 뜻이고, show --all 이 현재 값 뒤에 붙인다
-const SAME = '생략과 같다'
-const orNull = (info: KeyDoc, note = SAME): KeyDoc => ({ ...info, nullNote: note })
-const legacy = (text: string): KeyDoc => ({ text, default: none('읽지 않는다'), status: 'legacy' })
 
 // ---- 기존 core 판정을 키 하나에 거는 꼴 -----------------------------------------------------------------------
 
@@ -161,38 +137,11 @@ function asProblem(path: string, e: unknown): Problem[] {
   return [{ path, reason: e instanceof Error ? e.message : String(e), kind: 'value' }]
 }
 
-// config 를 받는 core 판정을 그 키 하나만 담은 설정으로 부른다. 판정이 절의 모르는 키를 먼저 막거나 첫 오류만 던져도 다른 키에 가리지 않는다
-function viaConfig(name: Section, key: string, judge: (config: Config) => unknown, info: KeyDoc, names?: readonly string[] | 'free'): Check {
-  const path = `${name}.${key}`
-  return {
-    kind: 'core',
-    names,
-    doc: info,
-    check: (value) => {
-      try {
-        judge({ [name]: { [key]: value } } as Config)
-        return []
-      } catch (e) {
-        return asProblem(path, e)
-      }
-    },
-  }
-}
-
-const REVIEW_ENTRY: Check = {
-  kind: 'core',
-  // 옛 문구 판정 키는 읽지 않지만 설정 오류로 막지 않는다. orch-doctor 가 LEGACY-REVIEW-KEY 로 지우라고 알린다
+// queue.auto_review 의 하위 키는 표 밖에서 core/auto-merge.ts 의 reviewRule 이 판정한다. 같은 판정을 autoMergeConfig 로 부른다.
+// 옛 문구 판정 키는 읽지 않지만 설정 오류로 막지 않는다. orch-doctor 가 LEGACY-REVIEW-KEY 로 지우라고 알린다
+const REVIEW_JUDGE: Judge = {
   names: [...REVIEW_CONFIG_KEYS, ...LEGACY_REVIEW_KEYS],
-  doc: doc('상주 루프의 자동 머지와 머지 전 검사가 확인할 독립 리뷰 조건', none('리뷰 조건을 보지 않는다'), {
-    review_checks: { text: '지금 HEAD 에서 success 여야 하는 리뷰 CI 체크 이름 목록', default: none('리뷰 체크를 보지 않는다') },
-    review_workflows: { text: '리뷰 체크 이름에서 그 체크를 내는 .github/workflows 파일 이름으로 가는 객체. 판정에는 쓰지 않는다', default: none('워크플로를 연결하지 않는다') },
-    trusted_bots: { text: '영수증으로 리뷰를 인정할 봇 목록({login, receipt_marker, reviewed_commit, request_comment})', default: none('봇 영수증을 보지 않는다') },
-    request_after_sec: { text: '믿는 봇에게 리뷰를 다시 요청하기까지 기다리는 초', default: value(DEFAULT_REVIEW_REQUEST_AFTER_SEC) },
-    gate_request_after_sec: { text: '머지 전 검사가 믿는 봇에게 리뷰를 다시 요청하기까지 기다리는 초', default: value(DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC) },
-    max_rounds: { text: '믿는 봇 영수증으로 세는 리뷰 회차 상한. 첫 리뷰를 포함한다', default: value(DEFAULT_REVIEW_MAX_ROUNDS) },
-    on_cap: { text: '상한과 같은 회차에 새 지적이 있을 때 넘기는 쪽. human 은 사람 판단(--review-cap-ack)을 기다리고, coordinator 는 지적을 고치고 스레드를 해결한 뒤 지금 HEAD 를 가리키는 코디네이터 확인 댓글이 있으면 넘긴다', default: value(DEFAULT_REVIEW_ON_CAP) },
-  }),
-  check: (value) => {
+  judge: (value) => {
     try {
       autoMergeConfig({ queue: { auto_review: value } })
       return []
@@ -200,10 +149,6 @@ const REVIEW_ENTRY: Check = {
       return asProblem('queue.auto_review', e)
     }
   },
-}
-
-function zodCheck(schema: z.ZodType, info: KeyDoc): Check {
-  return { kind: 'zod', schema, doc: info }
 }
 
 // 표의 꼴을 모두 돌려 틀린 곳을 모은다. 같은 경로와 이유는 한 번만 낸다
@@ -223,14 +168,24 @@ function formProblems(forms: TableForms, value: unknown): Problem[] {
 // strict 는 표의 꼴을 통과한 값에만 더 거는 zod 검사이고, 없으면 null 이다. 표와 strict 의 키 집합이 다르면 타입 검사가 실패한다.
 // null 은 nullIsAbsent 이면서 nullNote 가 있는 키만 통과시킨다. 그래야 지금 검사표가 null 을 받던 키만 받는다
 // FREE 는 엄격한 검사 없이 하위 경로를 모두 아는 이름으로 보는 키다(이름에서 값으로 가는 객체). orch config set 이 하위 경로를 고칠 수 있다
+// Judge 는 표 밖에서 하위 키를 판정하는 읽는 쪽의 판정을 표의 꼴 뒤에 거는 키다. names 는 아는 하위 키다
 const FREE = 'free'
+type Judge = { judge: (value: unknown) => Problem[]; names?: readonly string[] }
+const isJudge = (value: unknown): value is Judge => isObject(value) && typeof value.judge === 'function'
 
-function fromKeys<T extends SectionKeys>(name: Section, table: T, strict: { readonly [K in keyof T]: z.ZodType | null | typeof FREE }): Record<string, Check> {
+function fromKeys<T extends SectionKeys>(name: Section, table: T, strict: { readonly [K in keyof T]: z.ZodType | null | typeof FREE | Judge }): Record<string, Check> {
   return Object.fromEntries(
     Object.entries(table).map(([key, def]: [string, KeyDef<any, any>]) => {
       const forms: TableForms = { path: `${name}.${key}`, list: [def.form, ...Object.values(def.readers ?? {})], passNull: def.nullIsAbsent && def.nullNote !== undefined }
       const schema = strict[key as keyof T]
       const info = keyDocOf(def)
+      if (isJudge(schema)) {
+        const check: Check = { kind: 'core', doc: info, ...(schema.names === undefined ? {} : { names: schema.names }), check: (value) => {
+          const own = formProblems(forms, value)
+          return own.length > 0 ? own : schema.judge(value)
+        } }
+        return [key, check]
+      }
       const names = schema === FREE ? FREE : def.fields ? Object.keys(def.fields) : undefined
       const check: Check = schema && schema !== FREE
         ? { kind: 'zod', schema, doc: info, forms }
@@ -258,15 +213,6 @@ const unitGroups = leaf((value) => {
   }
 }, 'queue.unit_groups 는 단위 이름이 둘 이상인 문자열 목록의 목록이어야 하고 한 단위가 두 묶음에 들 수 없다')
 
-const sharedGroups = leaf((value) => {
-  try {
-    sharedGroupsOf(value)
-    return value !== undefined
-  } catch {
-    return false
-  }
-}, 'queue.shared_groups 는 이름(영문, 숫자, _, -)에서 비지 않은 정규식 문자열이나 그 목록으로 가는 비지 않은 객체여야 하고 정규식으로 읽혀야 한다')
-
 const requiredChecks = leaf((value) => {
   if (typeof value === 'string') return value.split(',').some((piece) => piece) && !/["\\]/.test(value)
   return isNonEmptyList(value) && !value.some((name) => /["\\]/.test(name))
@@ -274,30 +220,31 @@ const requiredChecks = leaf((value) => {
 
 export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = {
   hooks: fromKeys('hooks', HOOKS, { timeouts: eventTimeouts }),
-  queue: {
-    required: zodCheck(requiredChecks, doc('머지 전에 통과해야 하는 필수 CI 체크 이름', computed('GitHub 브랜치 보호와 규칙의 필수 체크'))),
-    verify_merged_when: zodCheck(z.enum(['overlap', 'code', 'always']), doc('합친 사본 검사를 언제 할지. overlap, code, always', value('overlap'))),
-    docs_glob: zodCheck(stringOrList('queue.docs_glob'), doc('검사 없이 머지할 문서 파일 glob', none('문서 PR 도 다른 PR 과 같게 검사한다'))),
-    method: zodCheck(z.enum(['merge', 'squash', 'rebase']), doc('머지 방식. merge, squash, rebase', value('merge'))),
-    up_to_date_when: zodCheck(z.enum(['always', 'overlap']), doc('base 최신화를 요구할 때. always 나 overlap(require_up_to_date 가 true 일 때)', value('always'))),
-    shared_paths: zodCheck(regexpSource('queue.shared_paths', '|'), doc('overlap 판정에서 모든 단위가 함께 쓰는 파일의 Python 정규식', none('공용 파일이 없다'))),
-    shared_groups: zodCheck(sharedGroups, doc('이름에서 정규식으로 가는 객체. PR 과 base 가 같은 묶음을 바꿨을 때만 겹침이다', none('묶음이 없다'))),
-    unit_prefix: zodCheck(nonEmptyText, doc('overlap 판정에서 폴더 하나를 단위로 보는 경로 접두', value('modules/'))),
-    skipped_is_missing: zodCheck(z.unknown(), legacy('읽지 않는 옛 키다. 지운다')),
-    update_docs_on_overlap: zodCheck(bool, doc('true 면 겹친 문서 PR 에 base 를 합친 뒤 필수 CI 로 확인한다', value(false))),
-    require_up_to_date: zodCheck(bool, doc('true 면 머지 전에 PR 이 base 최신을 품어야 한다', value(false))),
-    sweep_args: zodCheck(stringList, doc('머지 뒤 정리(cleanup-sweep)에 넘길 인자 목록', value([]))),
-    unit_groups: zodCheck(unitGroups, doc('한 단위로 셀 단위 이름의 목록의 목록', none('묶지 않는다'))),
-    poll_min_sec: zodCheck(wholeSec, doc('진행 중인 체크를 다시 보는 첫 간격(초). 두 배씩 늘린다', value(60))),
-    poll_max_sec: zodCheck(wholeSec, doc('체크를 다시 보는 간격의 상한(초)', value(300))),
-    ci_expected_sec: zodCheck(wholeSec, doc('이 저장소의 보통 PR CI 시간(초). 그 시각을 넘겨 자지 않는다', none('CI 시간을 가정하지 않는다'))),
-    allow_no_checks: zodCheck(bool, doc('true 면 CI 체크가 없는 HEAD 도 체크를 통과로 본다. CI 없는 저장소용', value(false))),
-    auto_merge: zodCheck(bool, doc('true 면 상주 루프가 머지할 수 있는 PR 을 스스로 머지 큐에 건다', value(DEFAULT_AUTO_MERGE))),
-    auto_review: REVIEW_ENTRY,
-    hold_check: viaConfig('queue', 'hold_check', holdCheckOf, doc('PR 본문의 머지 보류 줄과 대조할 검사 이름', none('보류 검사를 따로 보지 않는다'))),
-    bot_prs: viaConfig('queue', 'bot_prs', botPrRules, doc('상주 루프가 머지 큐에 넣을 봇 PR 규칙 목록({author, head, after_min})', none('봇 PR 을 머지 큐에 넣지 않는다'))),
-    integration_tests: viaConfig('queue', 'integration_tests', integrationRules, doc('바뀐 모듈의 통합 테스트 기록을 확인하는 규칙 목록({paths, command, modules})', none('통합 테스트 기록을 보지 않는다'))),
-  },
+  // 키와 설명, 기본값은 키 정의 표(config-keys.ts 의 QUEUE)가 갖는다. 여기는 표의 꼴 위에 더하는 엄격한 검사만 둔다
+  queue: fromKeys('queue', QUEUE, {
+    required: requiredChecks,
+    verify_merged_when: z.enum(['overlap', 'code', 'always']),
+    docs_glob: null,
+    method: z.enum(['merge', 'squash', 'rebase']),
+    up_to_date_when: z.enum(['always', 'overlap']),
+    shared_paths: null,
+    shared_groups: null,
+    unit_prefix: null,
+    skipped_is_missing: null,
+    update_docs_on_overlap: null,
+    require_up_to_date: null,
+    sweep_args: null,
+    unit_groups: unitGroups,
+    poll_min_sec: wholeSec,
+    poll_max_sec: wholeSec,
+    ci_expected_sec: wholeSec,
+    allow_no_checks: null,
+    auto_merge: null,
+    auto_review: REVIEW_JUDGE,
+    hold_check: null,
+    bot_prs: null,
+    integration_tests: null,
+  }),
   // 키와 설명, 기본값은 키 정의 표(config-keys.ts 의 PIPELINE)가 갖는다. 여기는 표의 꼴 위에 더하는 엄격한 검사만 둔다
   pipeline: fromKeys('pipeline', PIPELINE, {
     enabled: bool,

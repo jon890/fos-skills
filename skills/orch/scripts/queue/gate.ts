@@ -88,7 +88,7 @@ import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSy
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { autoMergeConfig } from '../core/auto-merge.ts'
-import { allowNoChecksOf } from '../core/config.ts'
+import { allowNoChecksOf } from '../core/queue-settings.ts'
 import { ConfigError, loadConfig } from '../lib/config.ts'
 import { GhOffline, GhRateLimit, rateLimitReset, withGhRetryableErrors } from '../lib/gh.ts'
 import { repoArgProblem } from '../lib/git.ts'

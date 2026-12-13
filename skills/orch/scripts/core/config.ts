@@ -1,4 +1,4 @@
-import { ADR, BOARD, CLEANUP, CONTRACTS, DISTRIBUTE, DOCKER, FEEDBACK, HEAVY, HOOKS, ISSUES, KNOWLEDGE, MIGRATIONS, PIPELINE, PLUGIN, REMOTE, REVIEW, ROUTING, TEST_TIMES, WORKER } from './config-keys.ts'
+import { ADR, BOARD, CLEANUP, CONTRACTS, DISTRIBUTE, DOCKER, FEEDBACK, HEAVY, HOOKS, ISSUES, KNOWLEDGE, MIGRATIONS, PIPELINE, PLUGIN, QUEUE, REMOTE, REVIEW, ROUTING, TEST_TIMES, WORKER } from './config-keys.ts'
 import { SWEEP_RETENTION_DAYS } from './config-keys.ts'
 import { isObject } from './json.ts'
 
@@ -29,27 +29,9 @@ export const QUEUE_READINESS_KEYS: readonly string[] = ['allow_no_checks']
 // 나머지 queue 키는 overlay.md 「마무리 설정 파일」 표가 갖는다. 새 목록을 만들면 여기에 더한다(docs-refresh 의 check-drift.ts 가 읽는다)
 export const QUEUE_SCHEMA_KEYS: readonly string[] = [...QUEUE_LOOP_KEYS, ...QUEUE_GATE_KEYS, ...QUEUE_READINESS_KEYS]
 
-// queue 절의 아는 키 전부. skills/orch/references/overlay.md 「마무리 설정 파일」 표의 queue 행이다.
-// merge-with-finish 가 머지 큐 옵션으로 바꾸고, orch-loop 는 필수 체크 판정에 required 를 읽는다
-export const QUEUE_KEYS: readonly string[] = [
-  'required',
-  'verify_merged_when',
-  'docs_glob',
-  'method',
-  'up_to_date_when',
-  'shared_paths',
-  'shared_groups',
-  'unit_prefix',
-  'skipped_is_missing', // 읽지 않는 옛 키. doctor 가 알린다.
-  'update_docs_on_overlap',
-  'require_up_to_date',
-  'sweep_args',
-  'unit_groups',
-  'poll_min_sec',
-  'poll_max_sec',
-  'ci_expected_sec',
-  ...QUEUE_SCHEMA_KEYS,
-]
+// queue 절의 아는 키 전부. 키 정의 표(core/config-keys.ts 의 QUEUE)에서 만든다. 키를 더할 때는 그 표를 고친다.
+// 위 묶음 목록은 문서 대조(docs-refresh 의 check-drift.ts, config-docs.spec.ts)가 읽는다
+export const QUEUE_KEYS: readonly string[] = Object.keys(QUEUE)
 
 // pipeline 절의 아는 키 전부. 키 정의 표(core/config-keys.ts 의 PIPELINE)에서 만든다. 키를 더할 때는 그 표를 고친다.
 // docs-refresh 의 check-drift.ts 가 이 이름을 읽으므로 모든 절을 옮길 때까지 남긴다(docs/features/config-zone/design.md 「실패와 일관성」).
@@ -173,22 +155,6 @@ export const REMOVED_CONFIG_KEYS: ReadonlyArray<{ section: Section; key: string;
   { section: 'queue', key: 'after_merged', event: 'after-queue' },
   { section: 'finish', key: 'complete_cmd', event: 'after-deploy' },
 ]
-
-export function allowNoChecksOf(config: Config): boolean {
-  const { allow_no_checks } = section<{ allow_no_checks?: unknown }>(config, 'queue', QUEUE_KEYS)
-  if (allow_no_checks === undefined) return false
-  if (typeof allow_no_checks !== 'boolean') throw new ConfigError('설정 파일의 queue.allow_no_checks 는 true 나 false 여야 한다')
-  return allow_no_checks
-}
-
-export function holdCheckOf(config: Config): string | null {
-  const { hold_check } = section<{ hold_check?: unknown }>(config, 'queue', QUEUE_KEYS)
-  if (hold_check === undefined) return null
-  if (typeof hold_check !== 'string' || !hold_check.trim() || /[\r\n]/.test(hold_check)) {
-    throw new ConfigError('설정 파일의 queue.hold_check 는 비지 않은 한 줄의 체크 이름이어야 한다')
-  }
-  return hold_check
-}
 
 // 절 하나를 꺼낸다. 절이 없으면 빈 객체다. 값의 타입은 부르는 쪽이 검사한다.
 export function section<T>(config: Config, name: Section, known: readonly string[]): T {

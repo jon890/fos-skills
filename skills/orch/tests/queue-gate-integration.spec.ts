@@ -198,7 +198,7 @@ describe('통합 테스트 기록 머지 전 검사', { skip: !HAS_TOOLS && 'jq 
     const c = setup(t, { queue: { integration_tests: [{ paths: 'modules/**', command: 'x' }] } })
     const g = await gate(c, { '1': pr() })
     assert.equal(g.code, 2, both(g))
-    assert.match(g.stderr, /queue\.integration_tests\[0\]\.paths 에는 <모듈> 가 꼭 하나/)
+    assert.match(g.stderr, /설정 파일의 queue\.integration_tests\[0\]\.paths 는 <모듈> 가 꼭 하나 있어야 한다: "modules\/\*\*"/)
   })
 
   test('바뀐 파일을 읽지 못하면 통과로 보지 않는다', async (t) => {
