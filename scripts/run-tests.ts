@@ -121,9 +121,9 @@ const SUMMARY = "summary.txt";
 export const REMOTE_LOG_LINES = 400;
 const PID_FILE = "runner.pid";
 const REPORTER = fileURLToPath(new URL("./run-tests-reporter.ts", import.meta.url));
-// Node 컴파일 캐시 항목 수의 상한. 항목은 하나에 평균 7KB 쯤이라 상한까지 차도 수백 MB 안이다.
-// 전체 테스트 한 번이 새 checkout 에서 만드는 항목 수보다 넉넉히 크게 잡는다.
-export const COMPILE_CACHE_MAX_ENTRIES = 40000;
+// Node 컴파일 캐시 항목 수의 상한. 항목은 하나에 평균 10KB 쯤이라 상한까지 차도 200MB 안이다.
+// 같은 checkout 에서 테스트 30개를 다시 돌릴 때마다 임시 폴더 스크립트의 항목이 554개 늘었다(2026-12-13 실측).
+export const COMPILE_CACHE_MAX_ENTRIES = 20000;
 
 // 띄운 단계들. 신호나 예외로 끝날 때 그룹을 모두 정리한다.
 const running = new Set<ChildProcess>();
