@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parseEventTag } from '../bin/board.ts'
-import { hideEventTag, stageTag, withEventTag } from '../hooks/event-tags.js'
+import { hideEventTag, parseEventTag, stageTag, withEventTag } from '../hooks/event-tags.js'
 import { stepRows } from '../hooks/register.js'
 
 test('번호 단계 끝의 PR 과 알려진 사건만 읽는다', () => {

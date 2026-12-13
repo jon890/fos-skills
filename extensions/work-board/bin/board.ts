@@ -138,7 +138,6 @@ import { isBoardPriority } from '../../../modules/work-board/priority.ts'
 import { PR_LIST, PROGRESS, ROW_STAGES, STAGES, STATUSES, checkMark, checksOf, find, lineText, parseStep, progressText, stepSource, type BoardOp, type GetField, type Line } from '../../../modules/work-board/ops.ts'
 import { fieldOf, itemObject, itemView, readBoardOrEmpty, stepsOf, transact, type Board, type Item } from '../../../modules/work-board/store.ts'
 
-export { parseEventTag } from '../hooks/event-tags.js'
 
 const COMMANDS = ['undo', 'step-check', 'set', 'detail-edit', 'detail-add', 'step', 'steps', 'mark', 'del', 'list', 'step-edit', 'step-add', 'step-mark', 'view', 'get', 'item', 'items', 'del-done', 'clear-done', 'worker-add', 'worker-end', 'worker-set', 'worker-link', 'feature-advance', 'pr-rows-apply', 'pr-row', 'pr-row-sync', 'pr-row-merge']
 const ROLES = ['impl', 'follow', 'review', 'verify']
@@ -617,7 +616,6 @@ export function main(argv: string[], io: BoardIo = processIo()): number {
   return 0
 }
 
-export { saveBoard } from '../../../modules/work-board/store.ts'
 
 if (import.meta.main) {
   try {
