@@ -72,6 +72,8 @@ function arm({ orca, envelope }: Scene, {
   dispatch = null,
   lookupError = null,
   useError = false,
+  workerError = false,
+  terminalError = false,
 }: {
   coordinator?: string | null
   current?: string | null
@@ -80,6 +82,8 @@ function arm({ orca, envelope }: Scene, {
   dispatch?: string | null
   lookupError?: string | null
   useError?: boolean
+  workerError?: boolean
+  terminalError?: boolean
 } = {}) {
   const failure = (code: string) => JSON.stringify({ ok: false, error: { code } })
   orca.setRules([
@@ -88,8 +92,12 @@ function arm({ orca, envelope }: Scene, {
     lookupError
       ? { args: ['run-show'], stdout: failure(lookupError), code: 1 }
       : { args: ['run-show'], stdout: envelope({ run: { id: 'run_a', coordinator_handle: coordinator } }) },
-    { args: ['terminal', 'list'], stdout: envelope({ terminals }) },
-    { args: ['worker-list', '--include-remote', 'run_a'], stdout: envelope({ workers, page: {} }) },
+    terminalError
+      ? { args: ['terminal', 'list'], stdout: failure('runtime_unavailable'), code: 1 }
+      : { args: ['terminal', 'list'], stdout: envelope({ terminals }) },
+    workerError
+      ? { args: ['worker-list', 'run_a'], stdout: failure('runtime_unavailable'), code: 1 }
+      : { args: ['worker-list', 'run_a'], stdout: envelope({ workers, page: {} }) },
     { args: ['check', '--terminal', 'term_now', '--peek'], stdout: envelope({ dispatchId: dispatch, runId: dispatch ? 'run_other' : current }) },
     useError
       ? { args: ['run-use'], stdout: failure('consumer_fenced'), code: 1 }
@@ -131,7 +139,7 @@ function useCalls({ orca }: Scene) {
   return orca.calls().map(call => call.argv).filter(args => args.includes('run-use'))
 }
 
-test('코디네이터가 죽었고 다른 에이전트와 기존 명의가 없으면 세션 시작 때 다시 묶는다', (t) => {
+test('코디네이터가 죽었고 기존 명의가 없으면 세션 시작 때 다시 묶는다', (t) => {
   const env = scene(t)
   registerRun(env.repo, 'run_a', null, false, 'term_old')
   arm(env, { coordinator: 'term_old', terminals: [liveTerminal('term_now'), { ...liveTerminal('term_old'), status: 'exited' }] })
@@ -139,10 +147,40 @@ test('코디네이터가 죽었고 다른 에이전트와 기존 명의가 없�
   assert.deepEqual(useCalls(env), [['orchestration', 'run-use', '--id', 'run_a', '--from', 'term_now', '--json', '--full']])
 })
 
-test('같은 Run 에 다른 에이전트 터미널이 살아 있으면 수동 명령만 알린다', (t) => {
+test('같은 Run 의 worker 가 살아 있어도 코디네이터가 없으면 다시 묶는다', (t) => {
+  const env = scene(t)
+  registerRun(env.repo, 'run_a', null, false, 'term_old')
+  arm(env, {
+    coordinator: 'term_old',
+    workers: [worker('term_worker', 'run_a')],
+    terminals: [liveTerminal('term_now'), liveTerminal('term_worker'), { ...liveTerminal('term_old'), status: 'exited' }],
+  })
+  assert.match(sessionStart(env.repo), /^RUN-REBOUND run_a /)
+  assert.equal(useCalls(env).length, 1)
+})
+
+test('그 Run 의 다른 코디네이터 터미널이 살아 있으면 worker 가 없어도 수동 명령만 알린다', (t) => {
+  const env = scene(t)
+  registerRun(env.repo, 'run_a', null, false, 'term_live')
+  arm(env, { coordinator: 'term_live', terminals: [liveTerminal('term_now'), liveTerminal('term_live')] })
+  assert.equal(sessionStart(env.repo), rebound('run_a'))
+  assert.deepEqual(useCalls(env), [])
+})
+
+test('worker 목록이나 터미널 목록을 확인하지 못하면 묶지 않고 수동 명령만 알린다', (t) => {
   const env = scene(t)
   registerRun(env.repo, 'run_a', null)
-  arm(env, { workers: [worker('term_other', 'run_a')], terminals: [liveTerminal('term_now'), liveTerminal('term_other')] })
+  arm(env, { workerError: true })
+  assert.equal(sessionStart(env.repo), rebound('run_a'))
+  arm(env, { terminalError: true })
+  assert.equal(sessionStart(env.repo), rebound('run_a'))
+  assert.deepEqual(useCalls(env), [])
+})
+
+test('이 터미널이 같은 Run 의 worker 행으로 나오면 자동으로 묶지 않는다', (t) => {
+  const env = scene(t)
+  registerRun(env.repo, 'run_a', null)
+  arm(env, { workers: [worker('term_now', 'run_a')] })
   assert.equal(sessionStart(env.repo), rebound('run_a'))
   assert.deepEqual(useCalls(env), [])
 })
