@@ -4,7 +4,7 @@
 // worker 가 ask 로 멈추거나 먼저 머지된 쪽 때문에 뒤 PR 이 충돌한다. 띄우기 전에 한 번 돌린다.
 //
 // 사용법:
-//     spec-lint.ts --repo DIR [--overlay FILE] [--base BRANCH] [--spec-ref REF | --spec-root DIR] [--worktree DIR] [--active FILE ...] SPEC [SPEC ...]
+//     spec-lint.ts --repo DIR [--overlay FILE] [--base BRANCH] [--spec-ref REF | --spec-root DIR] [--worktree DIR] [--active FILE ...] [--json] SPEC [SPEC ...]
 //     spec-lint.ts --repo DIR [--overlay FILE] --check-overlay [--base main] [SPEC ...]
 //
 //     --repo     대상 저장소. 존재 확인과 담당 경로 확장을 이 저장소의 git 으로 한다
@@ -19,6 +19,7 @@
 //     --spec-ref 루프 검사가 상대경로 스펙을 읽을 git ref. 기본 origin/<base>. launch-worker 가 --resume-remote 면 origin/<지시서 브랜치> 를 준다
 //     --spec-root 루프 검사가 상대경로 스펙을 이 폴더 아래 디스크에서 읽는다. --spec-ref 보다 앞선다. launch-worker 가 --worktree 면 그 워크트리를 준다
 //     --worktree 보드 검사가 같은 워크트리의 항목을 찾을 워크트리. 이름만 본다. launch-worker 가 --worktree 로 이어 띄울 때 준다
+//     --json     발견 줄 대신 표준 출력에 발견 목록 JSON 한 줄(`{"findings": [Finding, ...]}`)을 낸다. stderr 요약과 종료 코드는 같다
 //
 // 지시서에서 읽는 줄:
 //     담당: `src/a/**`, `docs/a.md`     그 worker 가 고치는 경로. glob 을 쓴다. 여러 줄이어도 된다
@@ -181,6 +182,11 @@
 //        --overlay 없이 orch 작업 폴더를 옮기기 전에 돌려도 2 다(lib/paths.ts 머리 주석의 「옛 구조」)
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
+//
+// 모듈로 부르기: lintSpecs 가 발견 목록(Finding: 종류, 막는지, 파일, 줄, 글)을 돌려준다. CLI 는 그 목록을 renderFinding 과
+// lintSummary 로 위 꼴대로 그리기만 한다. launch-worker 는 글을 다시 읽지 않고 이 목록의 종류로 거부를 정한다.
+// 「추천」 의 1등 조회는 recommend 인자로 받는다. liveRecommend 는 orch routing recommend 를 시간 제한 안에서 부르고,
+// fixedRecommend 는 정해 둔 값(--recommended, launch-worker 가 미리 계산한 1등, 테스트)을 돌려준다.
 
 import { confirmProblem, splitLines } from '../lib/spec-confirm.ts'
 import { duplicateRuleHeads } from './sync-common.ts'
@@ -188,7 +194,7 @@ import { CONDITIONAL_RULES, outsideFences, retiredRuleHint, ruleBodies, ruleIssu
 import { specHold } from '../lib/auto-merge.ts'
 import { featureStageLineHead, ORDER, parseFeatureStagesWithError } from '../core/feature-stages.ts'
 import { featureSpecOf, featureSpecTarget, featureStageLine, prRowLine, taskFirstLine } from '../lib/spec.ts'
-import { readSpecFrontmatter, specDiagnostics, specOutputPaths, type FrontmatterRead } from '../lib/spec-frontmatter.ts'
+import { readSpecFrontmatter, specOutputPaths, type FrontmatterRead } from '../lib/spec-frontmatter.ts'
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, normalize } from 'node:path'
@@ -221,7 +227,7 @@ import { TEMP_PATH } from '../lib/temp-path.ts'
 import { GROUPS } from '../lib/commands.ts'
 
 const USAGE = [
-  '사용법: spec-lint.ts --repo DIR [--overlay FILE] [--base BRANCH] [--spec-ref REF | --spec-root DIR] [--worktree DIR] [--active FILE ...] [--recommended JSON|none] SPEC [SPEC ...]',
+  '사용법: spec-lint.ts --repo DIR [--overlay FILE] [--base BRANCH] [--spec-ref REF | --spec-root DIR] [--worktree DIR] [--active FILE ...] [--recommended JSON|none] [--json] SPEC [SPEC ...]',
   '        spec-lint.ts --repo DIR [--overlay FILE] --check-overlay [--base main] [SPEC ...]',
 ].join('\n')
 
@@ -238,8 +244,10 @@ const FOLDER_LIKE = new RegExp(`^(?:[${W}.\\-]+/)+$`, 'u')
 // 같은 줄에 이 말이 있으면 새로 만들 경로라 「경로」 경고를 내지 않는다
 const NEW_PATH_MARK = /새로\s*(?:만들|만든|만드|생성)/
 
-// 저장소 공통 지시서가 따라야 할 틀. SPEC_TEMPLATE 은 테스트가 바꾼다
-const TEMPLATE = process.env.SPEC_TEMPLATE || join(bundleRoot(), 'templates', 'spec-common.md')
+// 저장소 공통 지시서가 따라야 할 틀. SPEC_TEMPLATE 은 테스트가 바꾼다. 같은 프로세스에서 여러 번 부를 수 있어 부를 때 읽는다
+function templatePath(): string {
+  return process.env.SPEC_TEMPLATE || join(bundleRoot(), 'templates', 'spec-common.md')
+}
 const COMMON = 'spec-common.md'
 // 개별 지시서 머리에서 공통 지시서를 가리키는 경로 낱말
 const COMMON_REF = /(?:^|[\s`'"(<[:])([^\s`'"()<>[\]]*spec-common\.md)(?![\w.-])/g
@@ -341,7 +349,23 @@ const ABS_WORD = new RegExp(`^(?:~/|/(?:${FS_ROOTS.join('|')})/)[^\\s<>{}$*?\\[\
 const OUTPUT_FLAGS = new Set(['>', '>>', '2>', '&>', '--out', '--output', '-o'])
 const RESUME_TEMP_HINT = '임시 폴더라 PC 를 다시 켜면 사라진다. 재개 절에는 회신과 측정 결과를 본문에 옮겨 적고 임시 경로를 가리키지 않는다'
 
-class UsageError extends Error {}
+// 저장소, 지시서, origin/<base>, config.json 을 읽지 못했다. CLI 는 종료 코드 2 로 바꾼다
+export class UsageError extends Error {}
+
+// 발견 하나. kind 는 머리 주석 「검사」 의 종류 이름(겹침, 보드, 전환 같은 것)이고 blocking 이면 종료 코드 1 이다.
+// 파일과 줄이 없는 발견(설정을 읽지 못한 경고)은 file 과 line 이 null 이다
+export type Finding = { kind: string; blocking: boolean; file: string | null; line: number | null; text: string }
+type Draft = Omit<Finding, 'blocking'>
+
+function draft(file: string, line: number, kind: string, text: string): Draft {
+  return { kind, file, line, text }
+}
+
+// 발견 한 줄. `<파일>:<줄>: <종류>: <글>` 이고, 파일이 없으면 `<종류>: <글>` 이다
+export function renderFinding(finding: Finding): string {
+  const head = finding.file === null ? '' : `${finding.file}:${finding.line}: `
+  return `${head}${finding.kind}: ${finding.text}`
+}
 
 function ticks(line: string): string[] {
   return [...line.matchAll(TICK)].map((m) => m[1])
@@ -511,20 +535,20 @@ function overlayRefs(repoRoot: string, overlay: string | null): Ref[] {
 }
 
 // origin/<base> 에 없는 오버레이 경로마다 한 줄.
-function checkOverlay(repoRoot: string, overlay: string | null, base: string): string[] {
+function checkOverlay(repoRoot: string, overlay: string | null, base: string): Draft[] {
   const ref = `origin/${base}`
   const done = git(repoRoot, ['ls-tree', '-r', '--name-only', ref])
   if (done.code !== 0) throw new UsageError(`${ref} 를 읽지 못했다`)
   const files = new Set(splitLines(done.stdout))
   const top = new Set([...files].map((f) => f.split('/', 1)[0]))
-  const errors: string[] = []
+  const errors: Draft[] = []
   for (const { file, no, word } of overlayRefs(repoRoot, overlay)) {
     // 다른 저장소나 스킬 쪽 경로일 수 있다. 이 저장소의 경로인지 알 수 없으면 막지 않는다
     if (!top.has(word.split('/', 1)[0])) continue
     const dir = `${word.replace(/\/+$/, '')}/`
     if (files.has(word) || [...files].some((f) => f.startsWith(dir))) continue
     if (git(repoRoot, ['check-ignore', '-q', '--no-index', word]).code === 0) continue
-    errors.push(`${basename(file)}:${no}: 오버레이: \`${word}\` 가 ${ref} 에 없다`)
+    errors.push(draft(basename(file), no, '오버레이', `\`${word}\` 가 ${ref} 에 없다`))
   }
   return errors
 }
@@ -747,7 +771,7 @@ function readSpec(path: string): Spec {
 }
 
 // 머리 주석의 「공통 참조」. 제목 아래 첫 `## ` 절 전까지만 본다. 배경 절에서 상대 경로를 예로 든 것은 지시가 아니다
-function commonRefWarnings(spec: Spec): string[] {
+function commonRefWarnings(spec: Spec): Draft[] {
   const head = outsideFences(spec.lines)
   const end = head.findIndex((line, index) => index > 0 && /^##\s/.test(line))
   const common = join(dirname(spec.path), COMMON)
@@ -755,66 +779,67 @@ function commonRefWarnings(spec: Spec): string[] {
   if (spec.document.format === 'frontmatter') {
     const { common } = spec.document.meta
     if (isAbsolute(common)) return []
-    return [`${spec.name}:${spec.document.line(['common'])}: 공통 참조: \`${common}\` 는 상대 경로라 워크트리에서 열지 못할 수 있다. 절대 경로를 적는다(예: ${example})`]
+    return [draft(spec.name, spec.document.line(['common']), '공통 참조', `\`${common}\` 는 상대 경로라 워크트리에서 열지 못할 수 있다. 절대 경로를 적는다(예: ${example})`)]
   }
-  const found: string[] = []
+  const found: Draft[] = []
   head.slice(0, end < 0 ? head.length : end).forEach((line, index) => {
     for (const m of line.matchAll(COMMON_REF)) {
       if (m[1].startsWith('/') || m[1].startsWith('~/')) continue
-      found.push(`${spec.name}:${index + 1}: 공통 참조: \`${m[1]}\` 는 상대 경로라 워크트리의 worker 가 열지 못한다(.orch/ 는 git 이 무시해 워크트리에 없다). 절대 경로로 적는다(예: ${example})`)
+      found.push(draft(spec.name, index + 1, '공통 참조', `\`${m[1]}\` 는 상대 경로라 워크트리의 worker 가 열지 못한다(.orch/ 는 git 이 무시해 워크트리에 없다). 절대 경로로 적는다(예: ${example})`))
     }
   })
   return found
 }
 
 // 머리 주석의 「인계」 가운데 공통 지시서 사본 몫. 코드 블록 밖에서 옛 handoff/ 자리를 적은 줄마다 하나씩 낸다
-function commonHandoff(common: string, text: string, fromWorkers: string): string[] {
-  const found: string[] = []
+function commonHandoff(common: string, text: string, fromWorkers: string): Draft[] {
+  const found: Draft[] = []
   for (const [index, line] of outsideFences(splitLines(text)).entries()) {
     if (!HANDOFF_RETIRED.test(line)) continue
-    found.push(`${common}:${index + 1}: 인계: 공통 지시서가 옛 \`handoff/\` 자리를 가리킨다. 아무도 읽지 않아 worker 가 그대로 둔 파일이 코디네이터에게 닿지 않는다. ` +
-      `\`orch spec sync-common --apply\` 로 새 틀을 받는다(worker 가 돌려줄 파일은 \`${fromWorkers}/\`)`)
+    found.push(draft(common, index + 1, '인계', `공통 지시서가 옛 \`handoff/\` 자리를 가리킨다. 아무도 읽지 않아 worker 가 그대로 둔 파일이 코디네이터에게 닿지 않는다. ` +
+      `\`orch spec sync-common --apply\` 로 새 틀을 받는다(worker 가 돌려줄 파일은 \`${fromWorkers}/\`)`))
   }
   return found
 }
 
 // 머리 주석의 「공통」. 지시서 폴더마다 한 번 본다. 옛 인계 자리는 막을 발견이라 errors 로 낸다
-function staleCommon(specs: string[], repoRoot: string): { errors: string[]; warnings: string[] } {
-  const errors: string[] = []
+function staleCommon(specs: string[], repoRoot: string): { errors: Draft[]; warnings: Draft[] } {
+  const errors: Draft[] = []
   for (const dir of new Set(specs.map((s) => dirname(normalize(s))))) {
     const common = join(dir, COMMON)
     if (isFile(common)) errors.push(...commonHandoff(common, readFileSync(common, 'utf8'), join(orchDir(repoRoot), 'from-workers')))
   }
+  const templateFile = templatePath()
   let template: Map<string, RuleBody>
   try {
-    template = ruleBodies(readFileSync(TEMPLATE, 'utf8'))
+    template = ruleBodies(readFileSync(templateFile, 'utf8'))
   } catch {
     return { errors, warnings: [] }
   }
   const required = [...template.keys()].filter((name) => !Object.hasOwn(CONDITIONAL_RULES, name) || CONDITIONAL_RULES[name](repoRoot))
-  const found: string[] = []
+  const found: Draft[] = []
   for (const dir of new Set(specs.map((s) => dirname(normalize(s))))) {
     const common = join(dir, COMMON)
     if (!isFile(common)) continue
     const text = readFileSync(common, 'utf8')
     found.push(...commonPaths(common, text))
-    for (const issue of [...ruleIssues(text), ...duplicateRuleHeads(text)]) found.push(`${common}:${issue.no}: 공통: ${issue.message}`)
+    for (const issue of [...ruleIssues(text), ...duplicateRuleHeads(text)]) found.push(draft(common, issue.no, '공통', issue.message))
     const has = ruleBodies(text)
     const missing = required.filter((name) => !has.has(name))
     if (missing.length > 0) {
       found.push(
-        `${common}:1: 공통: 틀의 규칙 표지 ${missing.map((m) => `\`${m}\``).join(', ')} 가 없다. ` +
-          `공통 지시서가 틀(${TEMPLATE})보다 낡았을 수 있다. 먼저 orch spec sync-common 으로 diff 를 본다`,
+        draft(common, 1, '공통', `틀의 규칙 표지 ${missing.map((m) => `\`${m}\``).join(', ')} 가 없다. ` +
+          `공통 지시서가 틀(${templateFile})보다 낡았을 수 있다. 먼저 orch spec sync-common 으로 diff 를 본다`),
       )
     }
     for (const [name, mine] of has) {
       const want = template.get(name)
       const retired = retiredRuleHint(name, template)
-      if (retired) found.push(`${common}:${mine.no}: 공통: ${retired}`)
+      if (retired) found.push(draft(common, mine.no, '공통', retired))
       if (want && !mine.keep && !sameBody(want.body, mine.body)) {
         found.push(
-          `${common}:${mine.no}: 공통: 표지 \`${name}\` 가 붙은 규칙이 틀과 다르다. ` +
-            `먼저 orch spec sync-common 으로 diff 를 본다. 일부러 바꾼 항목은 표지 이름 뒤에 keep 을 붙여 보존한다(틀: ${TEMPLATE}:${want.no})`,
+          draft(common, mine.no, '공통', `표지 \`${name}\` 가 붙은 규칙이 틀과 다르다. ` +
+            `먼저 orch spec sync-common 으로 diff 를 본다. 일부러 바꾼 항목은 표지 이름 뒤에 keep 을 붙여 보존한다(틀: ${templateFile}:${want.no})`),
         )
       }
     }
@@ -840,14 +865,14 @@ function missingDiskWords(tok: string): string[] {
 }
 
 // 머리 주석의 「경로」 가운데 공통 지시서 몫. 백틱 안의 절대경로와 홈 경로가 디스크에 없으면 한 줄씩 낸다
-function commonPaths(common: string, text: string): string[] {
-  const found: string[] = []
+function commonPaths(common: string, text: string): Draft[] {
+  const found: Draft[] = []
   for (const [index, line] of outsideFences(splitLines(text)).entries()) {
     // 4칸 이상 들여쓴 줄은 들여쓴 코드 블록이다. 예시라 보지 않는다
     if (/^(?: {4}|\t)/.test(line)) continue
     for (const tok of ticks(line)) {
       for (const word of missingDiskWords(tok)) {
-        found.push(`${common}:${index + 1}: 경로: \`${word}\` 가 없다. 공통 지시서의 명령이 없는 파일을 가리키면 worker 마다 같은 실패를 되풀이한다`)
+        found.push(draft(common, index + 1, '경로', `\`${word}\` 가 없다. 공통 지시서의 명령이 없는 파일을 가리키면 worker 마다 같은 실패를 되풀이한다`))
       }
     }
   }
@@ -877,12 +902,27 @@ function bodyPathWarnings(repo: Repo, line: string): string[] {
   return found
 }
 
-// 머리 주석의 「추천」. given 은 --recommended 의 값(undefined 면 계산한다)
-// 지시서 여러 개가 같은 행이면 1등을 한 번만 계산한다
-const TOPS = new Map<string, Worker | null>()
+// 머리 주석의 「추천」 이 쓰는 1등 조회. 저장소와 행을 받아 1등을 돌려주고, 1등이 없거나 조회하지 못하면 null 이다
+export type Recommend = (repo: string, row: string) => Worker | null
+
 const RECOMMEND = fileURLToPath(new URL('../routing/routing-recommend.ts', import.meta.url))
-// 머리 주석의 「추천」. 한도 판독이 동기로 오래 걸릴 수 있어 orch routing recommend 를 시간 제한(5초)이 있는 자식 프로세스로 돌린다.
-// 시간을 넘기거나 실패하면 null 이다
+
+// 실제 조회기. 한도 판독이 동기로 오래 걸릴 수 있어 orch routing recommend 를 시간 제한(5초)이 있는 자식 프로세스로 돌린다.
+// 시간을 넘기거나 실패하면 null 이다. 지시서 여러 개가 같은 행이면 1등을 한 번만 계산한다
+export function liveRecommend(): Recommend {
+  const tops = new Map<string, Worker | null>()
+  return (repo, row) => {
+    const key = `${repo}\t${row}`
+    if (!tops.has(key)) tops.set(key, computeTop(repo, row))
+    return tops.get(key)!
+  }
+}
+
+// 정해 둔 1등. --recommended 의 값, launch-worker 가 미리 계산한 1등, 테스트가 쓴다
+export function fixedRecommend(top: Worker | null): Recommend {
+  return () => top
+}
+
 function computeTop(repo: string, row: string): Worker | null {
   const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', RECOMMEND, '--row', row, '--json'],
     { cwd: repo, encoding: 'utf8', timeout: 5_000, env: process.env, stdio: ['ignore', 'pipe', 'ignore'] })
@@ -892,24 +932,24 @@ function computeTop(repo: string, row: string): Worker | null {
     return top && typeof top.agent === 'string' && typeof top.model === 'string' ? { agent: top.agent, model: top.model, effort: typeof top.effort === 'string' ? top.effort : null } : null
   } catch { return null }
 }
-function recommendWarnings(spec: Spec, repo: string, given: Worker | null | undefined): string[] {
+
+// 머리 주석의 「추천」
+function recommendWarnings(spec: Spec, repo: string, recommend: Recommend): Draft[] {
   const [selection] = selectionsOf(spec.text)
   if (!selection?.row || !selection.agent || !selection.model) return []
-  const key = `${repo}\t${selection.row}`
-  if (given === undefined && !TOPS.has(key)) TOPS.set(key, computeTop(repo, selection.row))
-  const top = given === undefined ? TOPS.get(key)! : given
+  const top = recommend(repo, selection.row)
   if (!top) return []
   if (sameCandidate(selection, top)) return []
   const chosen = { ...selection, model: canonicalModel(selection.model), effort: canonicalEffort(selection.effort) }
-  return [`${spec.name}:${selection.no}: 추천: 행 ${selection.row} 의 1등은 \`${workerName(top)}\` 다(orch routing recommend --row ${selection.row}). 고른 \`${workerName(chosen)}\` 로 띄우려면 worker 선택의 이유 칸에 1등이 아닌 이유를 적는다`]
+  return [draft(spec.name, selection.no, '추천', `행 ${selection.row} 의 1등은 \`${workerName(top)}\` 다(orch routing recommend --row ${selection.row}). 고른 \`${workerName(chosen)}\` 로 띄우려면 worker 선택의 이유 칸에 1등이 아닌 이유를 적는다`)]
 }
 
 // 머리 주석의 「선택」. 줄이 없으면 1번 줄에 낸다
-function selectionErrors(spec: Spec, repo: string): string[] {
+function selectionErrors(spec: Spec, repo: string): Draft[] {
   const { document } = spec
   const line = document.format === 'frontmatter' ? document.line(['worker']) : 1
   const format = document.format === 'frontmatter' ? '프론트매터의 worker' : SELECTION_FORMAT
-  return selectionVerdict(spec.text, repo).map(error => `${spec.name}:${line}: 선택: ${error}. 형식: ${format}`)
+  return selectionVerdict(spec.text, repo).map(error => draft(spec.name, line, '선택', `${error}. 형식: ${format}`))
 }
 
 // 머리 주석의 「루프」. 첫 줄 꼴과 스펙 확인 줄 규칙은 기능 루프(references/feature-loop.md)와 plan 의 check_feature.ts 를 따른다
@@ -937,7 +977,7 @@ function readLoopSpec(repoRoot: string, source: LoopSource, target: string): { t
   return { text: git(repoRoot, ['show', `${ref}:${rel}`]).stdout }
 }
 
-function loopErrors(spec: Spec, repoRoot: string, source: LoopSource): string[] {
+function loopErrors(spec: Spec, repoRoot: string, source: LoopSource): Draft[] {
   const { text, document } = spec
   if (reviewPrOfSpec(text) !== null || interimOf(text) !== null) return []
   if (document.format === 'frontmatter') {
@@ -945,26 +985,26 @@ function loopErrors(spec: Spec, repoRoot: string, source: LoopSource): string[] 
     if (!target) return []
     const got = readLoopSpec(repoRoot, source, target)
     const problem = 'why' in got ? got.why : confirmProblem(got.text)
-    return problem ? [`${spec.name}:${document.line(['loop', 'spec'])}: 루프: ${problem}`] : []
+    return problem ? [draft(spec.name, document.line(['loop', 'spec']), '루프', problem)] : []
   }
   const task = taskFirstLine(text)
-  if (!task) return [`${spec.name}:1: 루프: \`## 할 일\` 제목이 없다. 제목 아래 첫 줄에 ${LOOP_FORMAT} 가운데 하나를 적는다`]
+  if (!task) return [draft(spec.name, 1, '루프', `\`## 할 일\` 제목이 없다. 제목 아래 첫 줄에 ${LOOP_FORMAT} 가운데 하나를 적는다`)]
   const first = task.text
   const no = task.line
-  const where = `${spec.name}:${no}: 루프: `
+  const loop = (text: string) => draft(spec.name, no, '루프', text)
   const none = LOOP_NONE.exec(first)
-  if (none) return none[1].trim() ? [] : [`${where}\`루프 없이:\` 뒤에 이유가 없다. 루프 없이 가는 이유를 한 줄로 적는다`]
+  if (none) return none[1].trim() ? [] : [loop(`\`루프 없이:\` 뒤에 이유가 없다. 루프 없이 가는 이유를 한 줄로 적는다`)]
   const target = featureSpecTarget(first)
-  if (target === null) return [`${where}\`## 할 일\` 아래 첫 줄이 ${LOOP_FORMAT} 가운데 하나가 아니다${first ? `: ${first.slice(0, 60)}` : '(첫 줄이 없다)'}`]
+  if (target === null) return [loop(`\`## 할 일\` 아래 첫 줄이 ${LOOP_FORMAT} 가운데 하나가 아니다${first ? `: ${first.slice(0, 60)}` : '(첫 줄이 없다)'}`)]
   if (target === LOOP_NEW) return []
-  if (!target) return [`${where}\`스펙:\` 뒤에 경로가 없다. 스펙이 아직 없으면 \`루프를 쓴다(스펙: 새로 쓴다)\` 를 쓴다`]
+  if (!target) return [loop(`\`스펙:\` 뒤에 경로가 없다. 스펙이 아직 없으면 \`루프를 쓴다(스펙: 새로 쓴다)\` 를 쓴다`)]
   const got = readLoopSpec(repoRoot, source, target)
-  if ('why' in got) return [`${where}${got.why}`]
+  if ('why' in got) return [loop(got.why)]
   const problem = confirmProblem(got.text)
-  return problem ? [`${where}스펙 \`${target}\`: ${problem}`] : []
+  return problem ? [loop(`스펙 \`${target}\`: ${problem}`)] : []
 }
 
-function featureStageErrors(spec: Spec): string[] {
+function featureStageErrors(spec: Spec): Draft[] {
   const { text, document } = spec
   if (reviewPrOfSpec(text) !== null || interimOf(text) !== null) return []
   if (featureSpecOf(text) === null) return []
@@ -974,19 +1014,19 @@ function featureStageErrors(spec: Spec): string[] {
   const invalid = parsed.invalidToken ? ` \`${parsed.invalidToken}\`에서 막혔다.` : ''
   const line = stage?.line ?? (document.format === 'frontmatter' ? document.line(['loop']) : taskFirstLine(text)?.line ?? 1)
   const where = document.format === 'frontmatter' ? '프론트매터의 loop.stages' : '지시서 머리의 기능 단계 줄'
-  return [`${spec.name}:${line}: 단계:${invalid} 허용하는 단계 이름은 ${ORDER.join(', ')}이다. ${where}에 PR이 맡는 단계를 순서대로 적고 공백으로 구분한다. 예) \`implementation 1/1 verify\``]
+  return [draft(spec.name, line, '단계', `${invalid ? `${invalid.trim()} ` : ''}허용하는 단계 이름은 ${ORDER.join(', ')}이다. ${where}에 PR이 맡는 단계를 순서대로 적고 공백으로 구분한다. 예) \`implementation 1/1 verify\``)]
 }
 
 // 머리 주석의 「보드」 가운데 붙일 항목 찾기와 시작 단계 대조. 보드 파일을 읽지 못하면 보지 않는다
-function boardErrors(spec: Spec, repoRoot: string, source: LoopSource, worktree: string): string[] {
+function boardErrors(spec: Spec, repoRoot: string, source: LoopSource, worktree: string): Draft[] {
   const { text, document } = spec
   if (reviewPrOfSpec(text) !== null || interimOf(text) !== null) return []
-  const at = (no: number) => `${spec.name}:${no}: 보드: `
+  const board = (no: number, text: string) => draft(spec.name, no, '보드', text)
   const given = boardIdOf(text)
   const none = boardNoneOf(text)
   if (none) {
-    if (given) return [`${at(none.line)}\`보드 항목 없음:\` 과 \`보드 항목 id:\` 를 함께 쓰지 않는다. 하나만 남긴다`]
-    if (!none.reason) return [`${at(none.line)}\`보드 항목 없음:\` 뒤에 이유가 없다. 보드 항목 없이 띄우는 이유를 한 줄로 적는다`]
+    if (given) return [board(none.line, `\`보드 항목 없음:\` 과 \`보드 항목 id:\` 를 함께 쓰지 않는다. 하나만 남긴다`)]
+    if (!none.reason) return [board(none.line, `\`보드 항목 없음:\` 뒤에 이유가 없다. 보드 항목 없이 띄우는 이유를 한 줄로 적는다`)]
   }
   if (!none && boardNewOf(text)) return []
   let file: string
@@ -1002,21 +1042,21 @@ function boardErrors(spec: Spec, repoRoot: string, source: LoopSource, worktree:
     const ids = new Set(items.map((item) => item?.id))
     const words = none.reason.match(/[\p{L}\p{M}\p{N}_/-]+(?:\.[\p{L}\p{M}\p{N}_/-]+)*/gu) ?? []
     const id = words.find((word) => ids.has(word))
-    return id ? [`${at(none.line)}\`보드 항목 없음:\` 이유에 기존 항목 ${id} 가 있다. 지시서 머리에 \`보드 항목 id: ${id}\` 를 적는다`] : []
+    return id ? [board(none.line, `\`보드 항목 없음:\` 이유에 기존 항목 ${id} 가 있다. 지시서 머리에 \`보드 항목 id: ${id}\` 를 적는다`)] : []
   }
   const query = boardQuery(repoRoot, text, worktree ? basename(worktree) : '')
   const found = findBoardItem(items, { ...query, explicit: given?.id })
   const idLine = document.format === 'frontmatter' ? document.line(['board', 'id']) : spec.lines.findIndex((line) => boardIdOfLine(line)) + 1
   if ('conflict' in found) {
     const other = items.find((item) => item.id === found.conflict)?.feature
-    return [`${at(idLine)}항목 ${found.conflict} 는 다른 기능 폴더 ${other} 를 따라간다. 이 기능의 항목 id 를 적는다`]
+    return [board(idLine, `항목 ${found.conflict} 는 다른 기능 폴더 ${other} 를 따라간다. 이 기능의 항목 id 를 적는다`)]
   }
-  if ('many' in found) return [`${at(1)}붙일 보드 항목이 둘 이상이다(${found.many.join(', ')}). 지시서 머리에 \`보드 항목 id: <id>\` 를 적는다`]
+  if ('many' in found) return [board(1, `붙일 보드 항목이 둘 이상이다(${found.many.join(', ')}). 지시서 머리에 \`보드 항목 id: <id>\` 를 적는다`)]
   if ('none' in found && !given) {
     const where = `브랜치 ${query.branch || '없음'}, 업무 ${query.ref ?? '없음'}, 기능 폴더 ${query.feature?.path ?? '없음'}`
     const like = similarItems(items, { title: text.match(/^#\s+(.+)$/m)?.[1], branch: query.branch, worktree: query.worktree })
     const hint = like.length > 0 ? `. 비슷한 열린 항목: ${like.map((item) => `${item.id}(${typeof item.title === 'string' ? item.title : '제목 없음'})`).join(', ')}` : ''
-    return [`${at(1)}붙일 보드 항목을 찾지 못했다(${where}). 지시서 머리에 ${BOARD_HEADS} 가운데 하나를 적는다${hint}`]
+    return [board(1, `붙일 보드 항목을 찾지 못했다(${where}). 지시서 머리에 ${BOARD_HEADS} 가운데 하나를 적는다${hint}`)]
   }
   const stages = featureStagesOf(text)
   const target = featureSpecOf(text)
@@ -1034,26 +1074,26 @@ function boardErrors(spec: Spec, repoRoot: string, source: LoopSource, worktree:
     adopts: (stage, line) => adoptsAskStage(stage, featureStageLineHead(line)),
     rows: rows.length > 0 ? { open: rows.filter((row) => !rowMerged(row)).length, later: allLines.filter((line) => hiddenStageLine(item!, line.text)) } : null,
   })
-  const problems = problem ? [`${at(featureStageLine(text)?.line ?? 1)}${problem}`] : []
+  const problems = problem ? [board(featureStageLine(text)?.line ?? 1, problem)] : []
   // `PR 줄:` 은 있는 줄의 번호여야 한다. 띄운 뒤 보드 명령이 거절하면 worker 가 보드 줄 없이 뜬다
   const rowLine = prRowLine(text)
   if (rowLine) {
     const listed = rows.filter((row) => row.number !== null).map((row) => `${row.number} ${row.name}`).join(', ')
     const picked = rows.find((row) => String(row.number) === rowLine.text)
-    if (!/^[1-9]\d*$/.test(rowLine.text)) problems.push(`${at(rowLine.line)}\`PR 줄:\` 에는 PR 줄 번호 하나를 적는다: ${rowLine.text || '빈 값'}`)
-    else if (rows.length === 0) problems.push(`${at(rowLine.line)}항목 ${id} 에 PR 줄이 없다. PR 줄은 PR 나눔 표가 있는 설계 PR 이 머지될 때 생긴다`)
-    else if (!picked) problems.push(`${at(rowLine.line)}항목 ${id} 에 PR 줄 ${rowLine.text} 가 없다. 있는 줄: ${listed}`)
-    else if (rowMerged(picked)) problems.push(`${at(rowLine.line)}항목 ${id} 의 PR 줄 ${rowLine.text} ${picked.name} 은 이미 머지됐다`)
+    if (!/^[1-9]\d*$/.test(rowLine.text)) problems.push(board(rowLine.line, `\`PR 줄:\` 에는 PR 줄 번호 하나를 적는다: ${rowLine.text || '빈 값'}`))
+    else if (rows.length === 0) problems.push(board(rowLine.line, `항목 ${id} 에 PR 줄이 없다. PR 줄은 PR 나눔 표가 있는 설계 PR 이 머지될 때 생긴다`))
+    else if (!picked) problems.push(board(rowLine.line, `항목 ${id} 에 PR 줄 ${rowLine.text} 가 없다. 있는 줄: ${listed}`))
+    else if (rowMerged(picked)) problems.push(board(rowLine.line, `항목 ${id} 의 PR 줄 ${rowLine.text} ${picked.name} 은 이미 머지됐다`))
   }
   return problems
 }
 
 // 머리 주석의 「전환」. 설정 worker.require_frontmatter 가 켜졌는지. 설정을 읽지 못하면 막지 않고 경고로 남긴다
-function requiresFrontmatter(root: string, warnings: string[]): boolean {
+function requiresFrontmatter(root: string, warnings: Draft[]): boolean {
   try {
     return section<{ require_frontmatter?: unknown }>(loadConfig(root), 'worker', WORKER_KEYS).require_frontmatter === true
   } catch (e) {
-    warnings.push(`설정: worker.require_frontmatter 를 읽지 못해 줄 형식 지시서를 막지 않는다: ${(e as Error).message}`)
+    warnings.push({ kind: '설정', file: null, line: null, text: `worker.require_frontmatter 를 읽지 못해 줄 형식 지시서를 막지 않는다: ${(e as Error).message}` })
     return false
   }
 }
@@ -1061,7 +1101,7 @@ function requiresFrontmatter(root: string, warnings: string[]): boolean {
 // 이 지시서로 띄운 기록(launched-workers 와 영구 이력)이 있는가. 재시도와 재시작처럼 진행 중인 작업은 옛 형식으로 끝낼 수 있다.
 // 지시서 이름은 워크트리 이름에서 오므로 정리한 옛 작업과 같은 경로를 다시 쓸 수 있다. 영구 이력은 지금 파일이 생긴 뒤의 행만 인정한다.
 // 기록을 읽지 못하면 막지 않고 경고로 남긴다(설정을 읽지 못할 때와 같다)
-function launchedBefore(root: string, path: string, warnings: string[]): boolean {
+function launchedBefore(root: string, path: string, warnings: Draft[]): boolean {
   const target = realPath(path)
   const same = (spec: string | null | undefined) => !!spec && (spec === path || realPath(spec) === target)
   try {
@@ -1069,15 +1109,15 @@ function launchedBefore(root: string, path: string, warnings: string[]): boolean
     const born = statSync(path).birthtimeMs || 0
     return launchHistory(root).some((launch) => same(launch.spec) && Date.parse(launch.at) >= born - 1000)
   } catch (e) {
-    warnings.push(`설정: 띄운 기록을 읽지 못해 줄 형식 지시서를 막지 않는다: ${(e as Error).message}`)
+    warnings.push({ kind: '설정', file: null, line: null, text: `띄운 기록을 읽지 못해 줄 형식 지시서를 막지 않는다: ${(e as Error).message}` })
     return true
   }
 }
 
-function lint(repo: Repo, specs: string[], overlay: string | null, active: string[], source: LoopSource, worktree = '', recommended?: Worker | null): { errors: string[]; warnings: string[] } {
+function lint(repo: Repo, specs: string[], overlay: string | null, active: string[], source: LoopSource, worktree: string, recommend: Recommend): { errors: Draft[]; warnings: Draft[] } {
   const { coordinator, owners, forbidden } = readOverlay(overlay)
-  const errors: string[] = []
-  const warnings: string[] = []
+  const errors: Draft[] = []
+  const warnings: Draft[] = []
   // 같은 지시서를 두 번 넘기면 한 번만 본다. 자기 자신과 겹친다고 하지 않게 한다
   const launched = new Set(active.map((s) => normalize(s)))
   const targets = new Set(specs.map((s) => normalize(s)))
@@ -1096,7 +1136,7 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
             const blocking = targets.has(a.path) || targets.has(b.path)
             const kind = blocking ? '겹침' : '겹침 경고'
             const findings = blocking ? errors : warnings
-            findings.push(`${a.name}:${na}: ${kind}: \`${ga}\` 와 ${b.name} 의 \`${gb}\``)
+            findings.push(draft(a.name, na, kind, `\`${ga}\` 와 ${b.name} 의 \`${gb}\``))
           }
         }
       }
@@ -1106,7 +1146,7 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
   for (const spec of parsed) {
     const { text, document } = spec
     if (document.format === 'invalid') {
-      const diagnostics = specDiagnostics(document, spec.name)
+      const diagnostics = document.errors.map(({ line, message }) => draft(spec.name, line, '프론트매터', message))
       if (targets.has(spec.path)) errors.push(...diagnostics)
       else warnings.push(...diagnostics)
       continue
@@ -1114,34 +1154,34 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
     if (document.format === 'legacy' && targets.has(spec.path)) {
       required ??= requiresFrontmatter(repo.root, warnings)
       if (required && !launched.has(spec.path) && !launchedBefore(repo.root, spec.path, warnings)) {
-        errors.push(`${spec.name}:1: 전환: 저장소 설정 worker.require_frontmatter 가 켜져 처음 띄우는 지시서는 YAML 프론트매터를 쓴다. \`orch spec migrate ${spec.path}\` 로 미리 본 뒤 --write 로 바꾼다`)
-      } else warnings.push(`${spec.name}:1: 전환: 줄 형식 지시서는 계속 읽는다. 새 지시서는 YAML 프론트매터를 쓴다`)
+        errors.push(draft(spec.name, 1, '전환', `저장소 설정 worker.require_frontmatter 가 켜져 처음 띄우는 지시서는 YAML 프론트매터를 쓴다. \`orch spec migrate ${spec.path}\` 로 미리 본 뒤 --write 로 바꾼다`))
+      } else warnings.push(draft(spec.name, 1, '전환', `줄 형식 지시서는 계속 읽는다. 새 지시서는 YAML 프론트매터를 쓴다`))
     }
-    const pathFindings = specOutputPaths(document).map(({ line, message }) => `${spec.name}:${line}: 작업 경로: ${message}`)
+    const pathFindings = specOutputPaths(document).map(({ line, message }) => draft(spec.name, line, '작업 경로', message))
     if (document.format === 'frontmatter' && targets.has(spec.path)) errors.push(...pathFindings)
     else warnings.push(...pathFindings)
     if (targets.has(spec.path) && !launched.has(spec.path) && reviewPrOfSpec(text) === null && interimOf(text) === null) {
       const branch = launchBranch(text)
-      if ('error' in branch) errors.push(`${spec.name}:${branch.no}: 브랜치: ${branch.error}`)
+      if ('error' in branch) errors.push(draft(spec.name, branch.no, '브랜치', branch.error))
     }
     if (boardNewOf(text) && boardIdOf(text)) {
       const no = spec.lines.findIndex((line) => /^\s*(?:[-*]\s*)?보드 항목\s*:\s*새로\s*$/.test(line)) + 1
-      errors.push(`${spec.name}:${no}: 보드: \`보드 항목: 새로\` 와 \`보드 항목 id:\` 를 함께 쓰지 않는다. 하나만 남긴다`)
+      errors.push(draft(spec.name, no, '보드', `\`보드 항목: 새로\` 와 \`보드 항목 id:\` 를 함께 쓰지 않는다. 하나만 남긴다`))
     }
     try { autoStepNumberOf(text) }
-    catch (e) { errors.push(`${spec.name}:1: 보드 자동 단계: ${(e as Error).message}`) }
+    catch (e) { errors.push(draft(spec.name, 1, '보드 자동 단계', (e as Error).message)) }
     if (!launched.has(spec.path)) errors.push(...selectionErrors(spec, repo.root), ...loopErrors(spec, repo.root, source), ...featureStageErrors(spec), ...boardErrors(spec, repo.root, source, worktree))
-    if (targets.has(spec.path) && !launched.has(spec.path)) warnings.push(...commonRefWarnings(spec), ...recommendWarnings(spec, repo.root, recommended))
+    if (targets.has(spec.path) && !launched.has(spec.path)) warnings.push(...commonRefWarnings(spec), ...recommendWarnings(spec, repo.root, recommend))
     const remote = targets.has(spec.path) ? remoteWithCodex(text) : null
-    if (remote) errors.push(`${spec.name}:${remote.no}: 원격: 허락 줄의 \`${remote.phrase}\` 와 codex 선택이 함께 있다. ${REMOTE_HINT}`)
+    if (remote) errors.push(draft(spec.name, remote.no, '원격', `허락 줄의 \`${remote.phrase}\` 와 codex 선택이 함께 있다. ${REMOTE_HINT}`))
     const risky = targets.has(spec.path) ? riskyGrokChoice(text) : null
-    if (risky) warnings.push(`${spec.name}:${risky.no}: Grok: 본문의 \`${risky.word}\` 는 결제나 잠금 경로의 일로 보인다. ${GROK_HINT}`)
+    if (risky) warnings.push(draft(spec.name, risky.no, 'Grok', `본문의 \`${risky.word}\` 는 결제나 잠금 경로의 일로 보인다. ${GROK_HINT}`))
     if (!(document.format === 'frontmatter' ? document.title || document.meta.board.id : spec.lines.some((line) => /^#\s+\S/.test(line) || field(line, '보드 항목 id') !== null))) {
-      warnings.push(`${spec.name}:1: 제목: ${TITLE_HINT}`)
+      warnings.push(draft(spec.name, 1, '제목', TITLE_HINT))
     }
     spec.lines.forEach((line, index) => {
       const given = boardIdOfLine(line)
-      if (given?.note) warnings.push(`${spec.name}:${index + 1}: 보드: ${BOARD_HINT}(${given.id})`)
+      if (given?.note) warnings.push(draft(spec.name, index + 1, '보드', `${BOARD_HINT}(${given.id})`))
     })
     if (specHold(text) === null) {
       for (const [index, line] of outsideFences(spec.lines).entries()) {
@@ -1152,44 +1192,44 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
         const clauses = plain.split(/[,。.!?\n]|(?:하고|않고|말고)(?:\s|$)/)
         if (clauses.some((clause) => /머지는\s*.*(?:뒤에|이후에|후에|전에는|전까지|때까지)/.test(clause) ||
             /(?:전에는|전까지|때까지).*머지(?:하지|하지는|를\s*하지|\s*금지)/.test(clause))) {
-          warnings.push(`${spec.name}:${no}: 머지 보류: 머지 조건을 적었지만 머지 보류: 줄이 없다. 자동 머지를 막으려면 보류 이유를 별도 줄에 적는다`)
+          warnings.push(draft(spec.name, no, '머지 보류', `머지 조건을 적었지만 머지 보류: 줄이 없다. 자동 머지를 막으려면 보류 이유를 별도 줄에 적는다`))
         }
       }
     }
     const done = doneProblem(spec.lines)
-    if (done) warnings.push(`${spec.name}:${done.no}: 완료: ${DONE_HINT}(${done.found})`)
+    if (done) warnings.push(draft(spec.name, done.no, '완료', `${DONE_HINT}(${done.found})`))
     for (const [index, line] of outsideFences(spec.lines).entries()) {
-      if (/\{\{채울 것:/.test(line)) warnings.push(`${spec.name}:${index + 1}: 채움: 자리표시가 남았다. 채운 뒤에 띄운다`)
+      if (/\{\{채울 것:/.test(line)) warnings.push(draft(spec.name, index + 1, '채움', `자리표시가 남았다. 채운 뒤에 띄운다`))
     }
     if (targets.has(spec.path)) {
       const gap = missingPrPermissions(spec)
       if (gap) {
         const names = gap.missing.map((name) => `\`${name}\``).join(', ')
-        errors.push(`${spec.name}:${gap.line}: 허락: ${gap.why} ${names} 가 없다. ${gap.line}줄 permissions 에 넣는다`)
+        errors.push(draft(spec.name, gap.line, '허락', `${gap.why} ${names} 가 없다. ${gap.line}줄 permissions 에 넣는다`))
       }
     }
     const openPrDone = targets.has(spec.path) && !launched.has(spec.path) ? openPrDoneProblem(spec) : null
-    if (openPrDone !== null) warnings.push(`${spec.name}:${openPrDone}: 완료 시점: ${OPEN_PR_DONE_HINT}`)
+    if (openPrDone !== null) warnings.push(draft(spec.name, openPrDone, '완료 시점', OPEN_PR_DONE_HINT))
     const noPrDone = noPrDoneProblem(spec)
-    if (noPrDone !== null) warnings.push(`${spec.name}:${noPrDone}: 완료 보고: ${NO_PR_DONE_HINT}`)
+    if (noPrDone !== null) warnings.push(draft(spec.name, noPrDone, '완료 보고', NO_PR_DONE_HINT))
     const prDecision = prDecisionProblem(text)
-    if (prDecision !== null) warnings.push(`${spec.name}:${prDecision}: PR 여부: ${PR_DECISION_HINT}`)
+    if (prDecision !== null) warnings.push(draft(spec.name, prDecision, 'PR 여부', PR_DECISION_HINT))
     for (const [glob, no] of spec.owned) {
       // 조각 폴더는 릴리스 뒤 비어 있을 수 있어 보지 않는다
       if (targets.has(spec.path) && !changesDirClaim(glob) && !repo.owns(glob)) {
-        warnings.push(`${spec.name}:${no}: 경로: 담당 \`${glob}\` 에 맞는 파일이 저장소에 없다(새 파일이면 무시)`)
+        warnings.push(draft(spec.name, no, '경로', `담당 \`${glob}\` 에 맞는 파일이 저장소에 없다(새 파일이면 무시)`))
       }
       const folder = targets.has(spec.path) ? scriptFolderOutsideRule(glob) : null
       if (folder !== null) {
         const allowed = [...GROUPS, ...SCRIPT_BASE_DIRS].sort().join(', ')
-        warnings.push(`${spec.name}:${no}: 폴더: 담당 \`${glob}\` 의 \`${folder}\` 는 ${ORCH_SCRIPTS} 폴더 규칙 밖이라 전체 테스트(script-folders)가 실패한다. 허용 폴더 아래에 둔다(허용: ${allowed})`)
+        warnings.push(draft(spec.name, no, '폴더', `담당 \`${glob}\` 의 \`${folder}\` 는 ${ORCH_SCRIPTS} 폴더 규칙 밖이라 전체 테스트(script-folders)가 실패한다. 허용 폴더 아래에 둔다(허용: ${allowed})`))
       }
       for (const c of coordinator) {
-        if (overlap(repo, glob, c)) errors.push(`${spec.name}:${no}: 코디네이터: \`${glob}\` 가 코디네이터 소유 \`${c}\` 와 겹친다`)
+        if (overlap(repo, glob, c)) errors.push(draft(spec.name, no, '코디네이터', `\`${glob}\` 가 코디네이터 소유 \`${c}\` 와 겹친다`))
       }
       for (const [g, owner] of owners) {
         if (owner !== spec.stem && owner !== removePrefix(spec.stem, 'spec-') && overlap(repo, glob, g)) {
-          errors.push(`${spec.name}:${no}: 소유: \`${glob}\` 는 ${owner} 소유 \`${g}\` 와 겹친다`)
+          errors.push(draft(spec.name, no, '소유', `\`${glob}\` 는 ${owner} 소유 \`${g}\` 와 겹친다`))
         }
       }
     }
@@ -1207,17 +1247,17 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
       if (field(line, '예외') !== null || field(line, '담당') !== null) return
       for (const m of line.matchAll(TEMP_PATH)) {
         const path = m[1].replace(/[.,;:]+$/, '')
-        warnings.push(`${spec.name}:${no}: 임시: \`${path}\` 는 ${inResume ? RESUME_TEMP_HINT : TEMP_HINT}`)
+        warnings.push(draft(spec.name, no, '임시', `\`${path}\` 는 ${inResume ? RESUME_TEMP_HINT : TEMP_HINT}`))
       }
       if (document.format === 'legacy') {
-        for (const m of line.matchAll(BODY_NAME)) warnings.push(`${spec.name}:${no}: 본문: \`${m[1]}\` 는 ${BODY_HINT}`)
+        for (const m of line.matchAll(BODY_NAME)) warnings.push(draft(spec.name, no, '본문', `\`${m[1]}\` 는 ${BODY_HINT}`))
       }
       for (const m of line.matchAll(HANDOFF_PATH)) {
         const rest = m[1].replace(/[.,;:]+$/, '')
         const moved = movedTo.get(join(orchDir(repo.root), 'handoff', rest))
         const hint = moved && existsSync(moved) && !ownReturn(spec, rest) ? `. 옮긴 곳 \`${moved}\` 은 코디네이터 입력이라 \`${attachDir}/\` 에 둔다`
           : moved ? `. 옮긴 곳: \`${moved}\`` : ''
-        lineFindings.push(`${spec.name}:${no}: 인계: \`handoff/${rest}\` 는 옛 자리라 아무도 읽지 않는다. worker 가 돌려줄 파일은 \`${fromWorkers}/${rest}\` 에 둔다${hint}`)
+        lineFindings.push(draft(spec.name, no, '인계', `\`handoff/${rest}\` 는 옛 자리라 아무도 읽지 않는다. worker 가 돌려줄 파일은 \`${fromWorkers}/${rest}\` 에 둔다${hint}`))
       }
       for (const m of line.matchAll(FROM_WORKERS_PATH)) {
         const rest = m[1].replace(/[.,;:]+$/, '')
@@ -1225,36 +1265,36 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
         const prefix = pathBefore(line, at)
         if (!lineHasOrchRoot(line, at, repo.root) && !quotedOrchHandoff(line, at) && !orchHandoffPrefix(prefix, repo.root)) {
           const shown = `${prefix}from-workers/${rest}`
-          lineFindings.push(`${spec.name}:${no}: 인계: \`${shown}\` 는 orch 루트 밖에 있다. \`${fromWorkers}/\` 아래에 둔다`)
+          lineFindings.push(draft(spec.name, no, '인계', `\`${shown}\` 는 orch 루트 밖에 있다. \`${fromWorkers}/\` 아래에 둔다`))
           continue
         }
-        if (!HANDOFF_FORM.test(rest)) lineFindings.push(`${spec.name}:${no}: 인계: \`from-workers/${rest}\` 는 \`pr-<번호>/\` 나 \`pending/<워크트리 이름>/\` 아래에만 둔다`)
-        else if (ONE_TIME_FILE.test(rest)) lineFindings.push(`${spec.name}:${no}: 인계: \`from-workers/${rest}\` 는 한 번 쓰는 파일이라 세션 임시 폴더에 둔다`)
+        if (!HANDOFF_FORM.test(rest)) lineFindings.push(draft(spec.name, no, '인계', `\`from-workers/${rest}\` 는 \`pr-<번호>/\` 나 \`pending/<워크트리 이름>/\` 아래에만 둔다`))
+        else if (ONE_TIME_FILE.test(rest)) lineFindings.push(draft(spec.name, no, '인계', `\`from-workers/${rest}\` 는 한 번 쓰는 파일이라 세션 임시 폴더에 둔다`))
         // 이미 있는 파일이고 자기 반환 자리 밖이며 재개 절 밖이면 코디네이터가 준 입력이다(설계 DECISION3). worker 가 돌려줄 파일은 띄우기 전에 없다
         else if (!inResume && !rest.includes('<') && existsSync(join(fromWorkers, rest)) && !ownReturn(spec, rest)) {
-          lineFindings.push(`${spec.name}:${no}: 인계: \`from-workers/${rest}\` 는 이미 있는 파일이라 코디네이터 입력으로 본다. worker 에게 줄 입력은 \`${attachDir}/\` 에 두고 \`.orch/specs/${attachName}/\` 나 절대경로로 적는다`)
+          lineFindings.push(draft(spec.name, no, '인계', `\`from-workers/${rest}\` 는 이미 있는 파일이라 코디네이터 입력으로 본다. worker 에게 줄 입력은 \`${attachDir}/\` 에 두고 \`.orch/specs/${attachName}/\` 나 절대경로로 적는다`))
         }
       }
       for (const m of line.matchAll(SHELL_SPECS_PATH)) {
-        lineFindings.push(`${spec.name}:${no}: 첨부: \`${m[0]}\` 는 worker 사본 복사기가 풀지 못한다. \`.orch/specs/${attachName}/\` 나 절대경로로 적는다`)
+        lineFindings.push(draft(spec.name, no, '첨부', `\`${m[0]}\` 는 worker 사본 복사기가 풀지 못한다. \`.orch/specs/${attachName}/\` 나 절대경로로 적는다`))
       }
       if (boardId && document.format === 'legacy') {
         for (const m of line.matchAll(DATA_PATH)) {
-          if (m[1] !== boardId && !/^<[^>]+>$/.test(m[1])) lineFindings.push(`${spec.name}:${no}: 자료: \`data/${m[1]}\` 는 \`data/${boardId}/\` 로 둔다(보드 항목 id)`)
+          if (m[1] !== boardId && !/^<[^>]+>$/.test(m[1])) lineFindings.push(draft(spec.name, no, '자료', `\`data/${m[1]}\` 는 \`data/${boardId}/\` 로 둔다(보드 항목 id)`))
         }
       }
       for (const phrase of forbidden) {
         if (line.includes(phrase) && !NEGATION.some((n) => line.includes(n))) {
-          lineFindings.push(`${spec.name}:${no}: 금지: \`${phrase.trim()}\` 를 요구한다`)
+          lineFindings.push(draft(spec.name, no, '금지', `\`${phrase.trim()}\` 를 요구한다`))
         }
       }
       for (const raw of ticks(line)) {
         const call = CALL.exec(raw.trim())
-        if (call && !repo.hasName(call[1])) lineFindings.push(`${spec.name}:${no}: 없음: \`${raw.trim()}\` 를 저장소에서 찾지 못했다`)
+        if (call && !repo.hasName(call[1])) lineFindings.push(draft(spec.name, no, '없음', `\`${raw.trim()}\` 를 저장소에서 찾지 못했다`))
       }
       // 코드 블록 안 줄은 예시라 경로를 보지 않는다
       if (visible[index] !== '') {
-        for (const found of bodyPathWarnings(repo, line)) warnings.push(`${spec.name}:${no}: 경로: ${found}`)
+        for (const found of bodyPathWarnings(repo, line)) warnings.push(draft(spec.name, no, '경로', found))
       }
     })
   }
@@ -1264,7 +1304,51 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
   return { errors, warnings }
 }
 
-// --recommended 값. 없으면 undefined(계산한다), none 이나 읽지 못한 값이면 null, 아니면 {agent, model, effort} JSON
+// lintSpecs 의 입력. 이름은 CLI 옵션과 같다(머리 주석의 「사용법」). overlay 가 없으면 <orch 작업 폴더>/overlay.md 를 읽는다.
+// recommend 가 없으면 liveRecommend 로 조회한다
+export type LintOptions = {
+  repo: string
+  specs: string[]
+  overlay?: string
+  base?: string
+  specRoot?: string
+  specRef?: string
+  worktree?: string
+  active?: string[]
+  checkOverlay?: boolean
+  recommend?: Recommend
+}
+
+// 지시서를 검사해 발견 목록을 돌려준다. 막을 발견을 먼저, 경고를 뒤에 둔다(CLI 가 그 순서로 그린다).
+// 저장소, origin/<base>, config.json 을 읽지 못하면 UsageError 를 던진다. 지시서 파일이 있는지와 orch 폴더 이전은 부르는 쪽이 본다
+export function lintSpecs(options: LintOptions): Finding[] {
+  const repo = new Repo(options.repo)
+  const overlay = options.overlay ?? pathOf('overlay', options.repo)
+  // 루프 검사의 기준 브랜치는 --base, 없으면 origin/HEAD 의 브랜치, 그것도 없으면 main 이다. --check-overlay 의 기본은 지금처럼 main 이다
+  const loopBase = (options.base ?? defaultBase(options.repo) ?? 'main').replace(/^origin\//, '')
+  const source: LoopSource = options.specRoot ? { root: options.specRoot } : { ref: options.specRef ?? `origin/${loopBase}` }
+  const { errors, warnings } = options.specs.length > 0
+    ? lint(repo, options.specs, overlay, options.active ?? [], source, options.worktree ?? '', options.recommend ?? liveRecommend())
+    : { errors: [], warnings: [] }
+  if (options.checkOverlay) errors.push(...checkOverlay(options.repo, overlay, options.base ?? 'main'))
+  return [...errors.map((d) => ({ ...d, blocking: true })), ...warnings.map((d) => ({ ...d, blocking: false }))]
+}
+
+// stderr 요약에서 따로 세는 경고 종류와 순서. 여기 없고 아래 FORMAT_KINDS 도 아닌 경고는 「경로 경고」 로 센다
+const COUNTED_KINDS = ['겹침 경고', '제목', '공통', '보드', '완료', '임시', '본문', '공통 참조', 'Grok', '폴더', '추천', '머지 보류']
+// 요약에 세지 않는 형식 경고
+const FORMAT_KINDS = new Set(['전환', '프론트매터', '작업 경로'])
+
+// stderr 의 요약 한 줄(끝 줄바꿈 없이)
+export function lintSummary(findings: Finding[]): string {
+  const warnings = findings.filter((f) => !f.blocking)
+  const count = (kind: string) => warnings.filter((f) => f.kind === kind).length
+  const tail = COUNTED_KINDS.map((kind) => [kind, count(kind)] as const).filter(([, n]) => n > 0).map(([kind, n]) => `, ${kind === '겹침 경고' ? kind : `${kind} 경고`} ${n}건`).join('')
+  const paths = warnings.filter((f) => !COUNTED_KINDS.includes(f.kind) && !FORMAT_KINDS.has(f.kind)).length
+  return `spec-lint: 막을 발견 ${findings.length - warnings.length}건, 경로 경고 ${paths}건${tail}`
+}
+
+// --recommended 값. 없으면 undefined(조회한다), none 이나 읽지 못한 값이면 null, 아니면 {agent, model, effort} JSON
 function recommendedArg(value: string | undefined): Worker | null | undefined {
   if (value === undefined) return undefined
   if (value === 'none') return null
@@ -1275,7 +1359,7 @@ function recommendedArg(value: string | undefined): Worker | null | undefined {
   return { agent: got.agent, model: got.model, effort: typeof got.effort === 'string' ? got.effort : null }
 }
 
-export function main(argv: string[]): number {
+export function main(argv: string[], recommend?: Recommend): number {
   let parsed
   try {
     const options = {
@@ -1288,6 +1372,7 @@ export function main(argv: string[]): number {
       worktree: { type: 'string' },
       active: { type: 'string', multiple: true },
       recommended: { type: 'string' },
+      json: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     } as const
     parsed = parseArgs({ args: expandArgs(argv, options), options, allowPositionals: true })
@@ -1315,48 +1400,19 @@ export function main(argv: string[]): number {
     return 2
   }
   try {
-    const repo = new Repo(values.repo)
     if (!values.overlay && !requireMigrated(values.repo, 'spec-lint', '오버레이를 --overlay 로 직접 준다')) return 2
-    const overlay = values.overlay ?? pathOf('overlay', values.repo)
-    // 루프 검사의 기준 브랜치는 --base, 없으면 origin/HEAD 의 브랜치, 그것도 없으면 main 이다. --check-overlay 의 기본은 지금처럼 main 이다
-    const loopBase = (values.base ?? defaultBase(values.repo) ?? 'main').replace(/^origin\//, '')
-    const specRoot = values['spec-root']
-    const source: LoopSource = specRoot ? { root: specRoot } : { ref: values['spec-ref'] ?? `origin/${loopBase}` }
-    const { errors, warnings } = specs.length > 0 ? lint(repo, specs, overlay, active, source, values.worktree ?? '', recommendedArg(values.recommended)) : { errors: [], warnings: [] }
-    if (values['check-overlay']) errors.push(...checkOverlay(values.repo, overlay, values.base ?? 'main'))
+    // --recommended 가 있으면 그 값을 쓰고, 없으면 부르는 쪽이 준 조회기(테스트), 그것도 없으면 실제 조회기다
+    const given = recommendedArg(values.recommended)
+    const findings = lintSpecs({
+      repo: values.repo, specs, active, overlay: values.overlay, base: values.base, specRoot: values['spec-root'], specRef: values['spec-ref'],
+      worktree: values.worktree, checkOverlay: values['check-overlay'], recommend: given !== undefined ? fixedRecommend(given) : recommend,
+    })
     // 짧은 출력(진입점의 orch spec lint)은 발견마다 판정 낱말을 붙인다
     const brief = short()
-    for (const line of errors) process.stdout.write(`${brief ? 'SPEC-ERROR ' : ''}${line}\n`)
-    for (const line of warnings) process.stdout.write(`${brief ? 'SPEC-WARN ' : ''}${line}\n`)
-    const overlaps = warnings.filter((line) => line.includes(': 겹침 경고: ')).length
-    const titles = warnings.filter((line) => line.includes(': 제목: ')).length
-    const commons = warnings.filter((line) => line.includes(': 공통: ')).length
-    const boards = warnings.filter((line) => line.includes(': 보드: ')).length
-    const dones = warnings.filter((line) => line.includes(': 완료: ')).length
-    const temps = warnings.filter((line) => line.includes(': 임시: ')).length
-    const holds = warnings.filter((line) => line.includes(': 머지 보류: ')).length
-    const bodies = warnings.filter((line) => line.includes(': 본문: ')).length
-    const commonRefs = warnings.filter((line) => line.includes(': 공통 참조: ')).length
-    const groks = warnings.filter((line) => line.includes(': Grok: ')).length
-    const folders = warnings.filter((line) => line.includes(': 폴더: ')).length
-    const recommends = warnings.filter((line) => line.includes(': 추천: ')).length
-    const tail =
-      (overlaps > 0 ? `, 겹침 경고 ${overlaps}건` : '') +
-      (titles > 0 ? `, 제목 경고 ${titles}건` : '') +
-      (commons > 0 ? `, 공통 경고 ${commons}건` : '') +
-      (boards > 0 ? `, 보드 경고 ${boards}건` : '') +
-      (dones > 0 ? `, 완료 경고 ${dones}건` : '') +
-      (temps > 0 ? `, 임시 경고 ${temps}건` : '') +
-      (bodies > 0 ? `, 본문 경고 ${bodies}건` : '') +
-      (commonRefs > 0 ? `, 공통 참조 경고 ${commonRefs}건` : '') +
-      (groks > 0 ? `, Grok 경고 ${groks}건` : '') +
-      (folders > 0 ? `, 폴더 경고 ${folders}건` : '') +
-      (recommends > 0 ? `, 추천 경고 ${recommends}건` : '') +
-      (holds > 0 ? `, 머지 보류 경고 ${holds}건` : '')
-    const formatWarnings = warnings.filter((line) => /: (?:전환|프론트매터|작업 경로): /.test(line)).length
-    const paths = warnings.length - titles - commons - boards - dones - overlaps - temps - bodies - holds - commonRefs - groks - folders - recommends - formatWarnings
-    process.stderr.write(`spec-lint: 막을 발견 ${errors.length}건, 경로 경고 ${paths}건${tail}\n`)
-    return errors.length > 0 ? 1 : 0
+    if (values.json) process.stdout.write(`${JSON.stringify({ findings })}\n`)
+    else for (const finding of findings) process.stdout.write(`${brief ? (finding.blocking ? 'SPEC-ERROR ' : 'SPEC-WARN ') : ''}${renderFinding(finding)}\n`)
+    process.stderr.write(`${lintSummary(findings)}\n`)
+    return findings.some((f) => f.blocking) ? 1 : 0
   } catch (e) {
     if (!(e instanceof UsageError)) throw e
     process.stderr.write(`spec-lint: ${e.message}\n`)

@@ -11,7 +11,8 @@ import { fileURLToPath } from 'node:url'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
 import { recordHistory } from '../scripts/lib/launch-history.ts'
 import { launchWaits } from '../scripts/lib/launch-queue.ts'
-import { boardFindings, grokRules, itemFinishRunning, lintLaunchLines, transitionFindings } from '../scripts/worker/launch-worker.ts'
+import { grokRules, itemFinishRunning, lintLaunchLines, unackableRefusal } from '../scripts/worker/launch-worker.ts'
+import type { Finding } from '../scripts/spec/spec-lint.ts'
 import { claimMarker, ME, PEER } from './claims-fake-gh.ts'
 import { boardItems, creates, issueFixture, patchGh, type IssueFixture } from './issues-fixture.ts'
 import { CLAUDE, CODEX, both, env, launch, lines, log, resetLog, shown, spec, state, stateFile, tmp, worktree, useLaunchWorld } from './launch-worker-world.ts'
@@ -137,14 +138,22 @@ describe('claude 프로필 준비 판정', () => {
   })
 })
 
+// 막을 발견 하나
+const blocking = (kind: string, text: string, line = 1): Finding => ({ kind, blocking: true, file: 'spec.md', line, text })
+
+// 발견 목록 JSON 을 내고 code 로 끝나는 가짜 spec-lint(SPEC_LINT). 받은 인자는 FAKE_LOG 에 남긴다
+function lintWith(findings: Finding[], code = findings.some((f) => f.blocking) ? 1 : 0, name = 'spec-lint-fake.sh'): string {
+  const file = join(tmp, name)
+  writeFileSync(file, `#!/bin/sh\necho "lint $*" >> "$FAKE_LOG"\ncat <<'EOF'\n${JSON.stringify({ findings })}\nEOF\n[ ${code} = 2 ] && echo "spec-lint: 저장소를 읽지 못했다" >&2\nexit ${code}\n`)
+  chmodSync(file, 0o755)
+  env.SPEC_LINT = file
+  return file
+}
+
 describe('spec-lint 검사', () => {
-  // 받은 인자를 기록하고 FAKE_LINT_CODE 로 끝나는 가짜 spec-lint. 1 이면 발견 줄을 낸다
+  // 받은 인자를 기록하고 code 로 끝나는 가짜 spec-lint. 1 이면 겹침 발견을 낸다
   function fakeLint(code: number): string {
-    const file = join(tmp, 'spec-lint-fake.sh')
-    writeFileSync(file, `#!/bin/sh\necho "lint $*" >> "$FAKE_LOG"\n[ ${code} = 1 ] && echo "spec.md:3: 겹침: 담당 경로가 겹친다"\n[ ${code} = 2 ] && echo "spec-lint: 저장소를 읽지 못했다" >&2\nexit ${code}\n`)
-    chmodSync(file, 0o755)
-    env.SPEC_LINT = file
-    return file
+    return lintWith(code === 1 ? [blocking('겹침', '담당 경로가 겹친다', 3)] : [], code)
   }
 
   test('띄우기 전에 그 행의 1등을 계산해 spec-lint 에 --recommended 로 넘기고 띄우기 이력에 1등을 남긴다', () => {
@@ -202,10 +211,7 @@ describe('spec-lint 검사', () => {
   })
 
   test('「보드」 발견은 --lint-ack 으로도 넘기지 못하고 워크트리를 만들기 전에 5 로 멈춘다', () => {
-    const file = join(tmp, 'spec-lint-board.sh')
-    writeFileSync(file, `#!/bin/sh\necho "spec.md:1: 보드: 붙일 보드 항목을 찾지 못했다(브랜치 없음)"\necho "spec.md:3: 겹침: 담당 경로가 겹친다"\necho "spec-lint: 막을 발견 2건, 경로 경고 0건" >&2\nexit 1\n`)
-    chmodSync(file, 0o755)
-    env.SPEC_LINT = file
+    lintWith([blocking('보드', '붙일 보드 항목을 찾지 못했다(브랜치 없음)'), blocking('겹침', '담당 경로가 겹친다', 3)])
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     const r = launch(['--repo', tmp, '--name', 'x', '--lint-ack', '겹침은 의도했다', '--', ...CLAUDE])
     assert.equal(r.code, 5, both(r))
@@ -217,10 +223,7 @@ describe('spec-lint 검사', () => {
   })
 
   test('다른 발견을 넘길 이유가 있어도 원격 조회를 허락한 Codex 지시서는 띄우지 않는다', () => {
-    const file = join(tmp, 'spec-lint-remote.sh')
-    writeFileSync(file, `#!/bin/sh\necho "spec.md:3: 겹침: 담당 경로가 겹친다"\necho "spec.md:2: 원격: 허락 줄에 원격 조회가 있다"\necho "spec-lint: 막을 발견 2건, 경로 경고 0건" >&2\nexit 1\n`)
-    chmodSync(file, 0o755)
-    env.SPEC_LINT = file
+    lintWith([blocking('겹침', '담당 경로가 겹친다', 3), blocking('원격', '허락 줄에 원격 조회가 있다', 2)])
     const r = launch(['--repo', tmp, '--name', 'x', '--lint-ack', '겹침은 의도했다', '--', ...CODEX])
     assert.equal(r.code, 5, both(r))
     assert.match(r.stderr, /원격 조회를 허락한 Codex 지시서는 --lint-ack 으로도 넘기지 못한다/)
@@ -230,10 +233,7 @@ describe('spec-lint 검사', () => {
   })
 
   test('설정을 켠 저장소에서 처음 띄우는 줄 형식 지시서(「전환」 발견)는 --lint-ack 으로도 넘기지 못하고 전환 도구를 안내한다', () => {
-    const file = join(tmp, 'spec-lint-transition.sh')
-    writeFileSync(file, `#!/bin/sh\necho "spec.md:1: 전환: 저장소 설정 worker.require_frontmatter 가 켜져 처음 띄우는 지시서는 YAML 프론트매터를 쓴다"\necho "spec-lint: 막을 발견 1건, 경로 경고 0건" >&2\nexit 1\n`)
-    chmodSync(file, 0o755)
-    env.SPEC_LINT = file
+    lintWith([blocking('전환', '저장소 설정 worker.require_frontmatter 가 켜져 처음 띄우는 지시서는 YAML 프론트매터를 쓴다')])
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     const r = launch(['--repo', tmp, '--name', 'x', '--lint-ack', '옛 형식으로 띄운다', '--', ...CLAUDE])
     assert.equal(r.code, 5, both(r))
@@ -243,35 +243,38 @@ describe('spec-lint 검사', () => {
     assert.deepEqual(lines('orca orchestration worker-start'), [])
   })
 
-  test('막을 발견 뒤의 「전환」 경고는 거부 근거로 세지 않는다', () => {
-    assert.deepEqual(transitionFindings('a.md:3: 겹침: x\na.md:1: 전환: 줄 형식 지시서는 계속 읽는다\n', 'spec-lint: 막을 발견 1건\n'), [])
-    assert.deepEqual(transitionFindings('a.md:1: 전환: 처음 띄우는 지시서\n', 'spec-lint: 막을 발견 1건\n'), ['a.md:1: 전환: 처음 띄우는 지시서'])
+  test('「전환」 경고(막지 않는 발견)는 거부 근거로 세지 않고, 막는 「전환」 만 --lint-ack 을 막는다', () => {
+    const warning: Finding = { kind: '전환', blocking: false, file: 'a.md', line: 1, text: '줄 형식 지시서는 계속 읽는다' }
+    assert.equal(unackableRefusal([blocking('겹침', 'x', 3), warning], '이유'), null)
+    assert.match(unackableRefusal([blocking('전환', '처음 띄우는 지시서')], null) ?? '', /orch spec migrate/)
   })
 
   test('launch 가 보이는 spec-lint 줄은 막는 발견과 띄우는 지시서만 남기고 나머지는 한 줄로 묶는다', () => {
     const specPath = '/tmp/spec-mine.md'
-    const stdout = [
-      'spec-mine.md:1: 겹침: 담당이 겹친다',
-      'spec-mine.md:4: 제목: 제목이 없다',
-      'spec-other.md:2: 공통: 표지가 낡았다',
-      'spec-common.md:1: 공통: 표지가 없다',
-      'spec-other.md:2: 공통: 표지가 낡았다',
-    ].join('\n')
-    const shown = lintLaunchLines(stdout, 'spec-lint: 막을 발견 1건, 공통 경고 2건\n', specPath)
+    const warn = (file: string, line: number, kind: string, text: string): Finding => ({ kind, blocking: false, file, line, text })
+    const findings: Finding[] = [
+      { kind: '겹침', blocking: true, file: 'spec-mine.md', line: 1, text: '담당이 겹친다' },
+      warn('spec-mine.md', 4, '제목', '제목이 없다'),
+      warn('spec-other.md', 2, '공통', '표지가 낡았다'),
+      warn('spec-common.md', 1, '공통', '표지가 없다'),
+      warn('spec-other.md', 2, '공통', '표지가 낡았다'),
+    ]
+    const shown = lintLaunchLines(findings, specPath)
     assert.match(shown, /spec-mine\.md:1: 겹침/)
     assert.match(shown, /spec-mine\.md:4: 제목/)
     assert.doesNotMatch(shown, /spec-other|spec-common/)
     assert.match(shown, /spec-lint: 그 밖 경고 2건\(orch spec lint \/tmp\/spec-mine\.md 로 전부 본다\)/)
-    const blocked = lintLaunchLines('other.md:1: 보드: 없다\nmine.md:2: 제목: 짧다\ncommon.md:1: 공통: 낡음\n', 'spec-lint: 막을 발견 1건\n', '/repo/mine.md')
+    const blocked = lintLaunchLines([{ kind: '보드', blocking: true, file: 'other.md', line: 1, text: '없다' }, warn('mine.md', 2, '제목', '짧다'), warn('common.md', 1, '공통', '낡음')], '/repo/mine.md')
     assert.match(blocked, /^other\.md:1: 보드: 없다/m)
     assert.match(blocked, /mine\.md:2: 제목/)
     assert.match(blocked, /그 밖 경고 1건\(orch spec lint \/repo\/mine\.md 로 전부 본다\)/)
-    assert.equal(lintLaunchLines('', 'spec-lint: 막을 발견 0건\n', specPath), '')
+    assert.equal(lintLaunchLines([], specPath), '')
   })
 
-  test('막을 발견 뒤의 「보드」 경고는 --lint-ack 을 막지 않는다', () => {
-    assert.deepEqual(boardFindings('a.md:3: 겹침: x\na.md:2: 보드: id 뒤 설명\n', 'spec-lint: 막을 발견 1건, 경로 경고 0건, 보드 경고 1건\n'), [])
-    assert.deepEqual(boardFindings('a.md:1: 보드: 못 찾음\na.md:2: 보드: 경고\n', 'spec-lint: 막을 발견 1건\n'), ['a.md:1: 보드: 못 찾음'])
+  test('「보드」 경고(id 뒤 설명)는 --lint-ack 을 막지 않고, 막는 「보드」 발견만 막는다', () => {
+    const note: Finding = { kind: '보드', blocking: false, file: 'a.md', line: 2, text: 'id 뒤 설명' }
+    assert.equal(unackableRefusal([blocking('겹침', 'x', 3), note], '이유'), null)
+    assert.match(unackableRefusal([blocking('보드', '못 찾음'), note], '이유') ?? '', /보드 항목을 정하지 못한 지시서.*\(받은 --lint-ack: 이유\)/)
   })
 
   test('이유가 빈 --lint-ack 은 사용법 오류다', () => {
@@ -324,12 +327,12 @@ describe('spec-lint 검사', () => {
     assert.equal(r.code, 0, both(r))
     const call = lines('lint ')[0]
     // 활성 지시서는 --active 로 넘겨 선택 검사를 하지 않게 한다
-    assert.ok(call.endsWith(`--active ${other} --recommended none ${spec}`), call)
+    assert.ok(call.endsWith(`--active ${other} --recommended none ${spec} --json`), call)
     assert.ok(!call.includes('spec-common.md') && !call.includes('spec-far.md') && !call.includes('spec-done.md'), call)
   })
 
   test('다른 활성 지시서끼리만 겹치면 경고를 보이고 새 worker 를 띄운다', () => {
-    env.SPEC_LINT = join(dirname(SCRIPT), '..', 'spec', 'spec-lint.ts')
+    delete env.SPEC_LINT
     const proj = join(tmp, 'proj')
     spawnSync('git', ['init', '-q', '-b', 'main', proj], { env })
     const first = join(tmp, 'spec-first.md')
@@ -349,7 +352,7 @@ describe('spec-lint 검사', () => {
   })
 
   test('활성 지시서의 옛 인계 경로는 경고로 남기고 새 worker 를 띄운다', () => {
-    env.SPEC_LINT = join(dirname(SCRIPT), '..', 'spec', 'spec-lint.ts')
+    delete env.SPEC_LINT
     const proj = join(tmp, 'proj')
     spawnSync('git', ['init', '-q', '-b', 'main', proj], { env })
     const other = join(tmp, 'spec-other.md')
@@ -375,7 +378,7 @@ describe('spec-lint 검사', () => {
   })
 
   test('살아 있는 dispatch 의 지시서와 담당이 겹치면 진짜 spec-lint 가 막는다', () => {
-    env.SPEC_LINT = join(dirname(SCRIPT), '..', 'spec', 'spec-lint.ts')
+    delete env.SPEC_LINT
     const proj = join(tmp, 'proj')
     spawnSync('git', ['init', '-q', '-b', 'main', proj], { env })
     spawnSync('git', ['-C', proj, 'commit', '-q', '--allow-empty', '-m', 'i'], { env })
@@ -396,7 +399,7 @@ describe('spec-lint 검사', () => {
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     let r = launch(['--repo', tmp, '--name', 'x', '--base', 'origin/release', '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
-    assert.match(lines('lint ')[0], /^lint --repo \S+ --base release --recommended none \S*spec\.md$/)
+    assert.match(lines('lint ')[0], /^lint --repo \S+ --base release --recommended none \S*spec\.md --json$/)
     // --base 가 없으면 origin/HEAD 의 브랜치다
     const proj = join(tmp, 'proj')
     spawnSync('git', ['init', '-q', '-b', 'main', proj], { env })
@@ -407,14 +410,14 @@ describe('spec-lint 검사', () => {
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     r = launch(['--repo', proj, '--name', 'x', '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
-    assert.match(lines('lint ')[0], /^lint --repo \S+ --base develop --recommended none \S*spec\.md$/)
+    assert.match(lines('lint ')[0], /^lint --repo \S+ --base develop --recommended none \S*spec\.md --json$/)
     // --resume-remote 면 지시서 브랜치의 원격 ref 에서 읽는다
     writeFileSync(spec, `${readFileSync(spec, 'utf8')}브랜치: \`feat/a\`\n`)
     resetLog()
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     r = launch(['--repo', proj, '--name', 'x', '--base', 'main', '--resume-remote', '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
-    assert.match(lines('lint ')[0], /--base main --spec-ref origin\/feat\/a --recommended none \S*spec\.md$/)
+    assert.match(lines('lint ')[0], /--base main --spec-ref origin\/feat\/a --recommended none \S*spec\.md --json$/)
     // --worktree 면 그 워크트리 아래 디스크에서 읽는다
     resetLog()
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
@@ -427,7 +430,7 @@ describe('spec-lint 검사', () => {
     let proj: string
 
     beforeEach(() => {
-      env.SPEC_LINT = join(dirname(SCRIPT), '..', 'spec', 'spec-lint.ts')
+      delete env.SPEC_LINT
       proj = join(tmp, 'proj')
       spawnSync('git', ['init', '-q', '-b', 'main', proj], { env })
       mkdirSync(join(proj, 'docs/features/a'), { recursive: true })
@@ -515,7 +518,7 @@ describe('spec-lint 검사', () => {
 })
 
 describe('같은 항목의 정리가 도는 동안 단계가 맞지 않으면 기다린다', () => {
-  const STAGE = 'spec.md:5: 보드: 항목 feature-a 의 다음 단계는 technical-design 인데 지시서는 implementation 1/1 부터 시작한다. 같은 항목의 정리(finish)가 끝났는지 확인한다'
+  const STAGE: Finding = { kind: '보드', blocking: true, file: 'spec.md', line: 5, text: '항목 feature-a 의 다음 단계는 technical-design 인데 지시서는 implementation 1/1 부터 시작한다. 같은 항목의 정리(finish)가 끝났는지 확인한다' }
 
   function localEnv(): void {
     delete env.ORCA_ENVIRONMENT
@@ -537,11 +540,8 @@ describe('같은 항목의 정리가 도는 동안 단계가 맞지 않으면 �
     writeFileSync(join(dir, `finish-${number}.pid`), `${pid}\n`)
   }
 
-  function stageLint(rows: string[]): void {
-    const file = join(tmp, 'spec-lint-stage.sh')
-    writeFileSync(file, `#!/bin/bash\ncat <<'EOF'\n${rows.join('\n')}\nEOF\necho "spec-lint: 막을 발견 ${rows.length}건" >&2\nexit 1\n`)
-    chmodSync(file, 0o755)
-    env.SPEC_LINT = file
+  function stageLint(rows: Finding[]): void {
+    lintWith(rows, 1, 'spec-lint-stage.sh')
   }
 
   test('같은 항목의 정리가 도는 동안 단계가 맞지 않으면 대기열에 넣고 워크트리를 만들지 않는다', () => {
@@ -584,7 +584,7 @@ describe('같은 항목의 정리가 도는 동안 단계가 맞지 않으면 �
     localEnv()
     const proj = projWithBoard({ id: 'feature-a', status: 'doing', pr: '#289' })
     finishPid(proj, '289', String(process.pid))
-    stageLint([STAGE, 'spec.md:1: 보드: 붙일 보드 항목을 찾지 못했다'])
+    stageLint([STAGE, { kind: '보드', blocking: true, file: 'spec.md', line: 1, text: '붙일 보드 항목을 찾지 못했다' }])
     state({ next_ids: ['ctx_1'] })
     const r = launch(['--repo', proj, '--name', 'x', '--', ...CLAUDE])
     assert.equal(r.code, 5, both(r))
@@ -916,7 +916,7 @@ describe('실제 spec-lint의 CLI와 함수 판정 대응', () => {
     test(`${example.name}의 launch 출력·종료·상태·호출 기록이 같다`, () => {
       assert.equal(spawnSync('git', ['init', '-q', '-b', 'main', worktree], { env }).status, 0)
       assert.equal(spawnSync('git', ['-C', worktree, 'commit', '-q', '--allow-empty', '-m', 'init'], { env }).status, 0)
-      env.SPEC_LINT = fileURLToPath(new URL('../scripts/spec/spec-lint.ts', import.meta.url))
+      delete env.SPEC_LINT
       writeFileSync(spec, '# 일\n허락: push는 허락했다.\n브랜치: `feat/x`\n## 할 일\n' +
         (example.code === 5 ? '화면에 취소 단추를 더한다\n' : '루프 없이: 테스트 지시서다\n`src/not-found.ts`를 만든다\n'))
       const args = ['--worktree', worktree, '--watch', '0', '--', ...CLAUDE]

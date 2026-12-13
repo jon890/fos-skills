@@ -1,4 +1,5 @@
 // spec-lint.ts 를 실제 git 저장소와 지시서 파일로 본다.
+// 대부분은 같은 프로세스에서 main 을 부르고 추천 1등은 고정값(없음)으로 둔다. 실제 프로세스와 실제 추천 조회는 따로 표시한 몇 사례만 본다.
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -15,7 +16,7 @@ import { readSpecFrontmatter } from '../scripts/lib/spec-frontmatter.ts'
 import { prDecisionOf } from '../scripts/lib/completion.ts'
 import { FINISH_STAGE_HINT } from '../scripts/core/board-find.ts'
 import { GROUPS } from '../scripts/lib/commands.ts'
-import { SCRIPT_BASE_DIRS, scriptFolderOutsideRule } from '../scripts/spec/spec-lint.ts'
+import { fixedRecommend, lintSpecs, main, renderFinding, SCRIPT_BASE_DIRS, scriptFolderOutsideRule, type Recommend } from '../scripts/spec/spec-lint.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/spec/spec-lint.ts', import.meta.url))
 const TEMPLATE = fileURLToPath(new URL('../templates/spec-common.md', import.meta.url))
@@ -108,9 +109,43 @@ function overlay(text: string): string {
 // 줄 형식 지시서마다 나오는 전환 경고 줄. 그 경고를 보는 테스트만 raw 로 받고, 나머지는 이 줄을 빼고 비교한다
 const TRANSITION = /^\S+:1: 전환: 줄 형식 지시서는 계속 읽는다\. 새 지시서는 YAML 프론트매터를 쓴다\n/gm
 
-function run(args: string[], extra?: NodeJS.ProcessEnv, raw = false): { code: number | null; stdout: string; stderr: string } {
+// 실제 프로세스로 CLI 를 띄운다. 추천은 --recommended 가 없으면 실제로 조회한다
+function spawnLint(args: string[], extra?: NodeJS.ProcessEnv): { code: number | null; stdout: string; stderr: string } {
   const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, ...args], { env: { ...ENV, ...extra }, encoding: 'utf8' })
-  return { code: done.status, stdout: raw ? done.stdout : done.stdout.replace(TRANSITION, ''), stderr: done.stderr }
+  return { code: done.status, stdout: done.stdout, stderr: done.stderr }
+}
+
+// 환경 변수를 ENV 와 extra 로 바꾼 채 fn 을 부르고 되돌린다. 검사가 띄우는 git 도 이 환경을 받는다
+function withEnv<T>(extra: NodeJS.ProcessEnv | undefined, fn: () => T): T {
+  const saved = { ...process.env }
+  for (const key of Object.keys(process.env)) delete process.env[key]
+  Object.assign(process.env, ENV, extra)
+  try {
+    return fn()
+  } finally {
+    for (const key of Object.keys(process.env)) delete process.env[key]
+    Object.assign(process.env, saved)
+  }
+}
+
+// 같은 프로세스에서 CLI 의 main 을 부르고 표준 출력과 오류를 받는다. --recommended 가 없으면 추천 1등은 없음이다
+function runInProcess(args: string[], extra?: NodeJS.ProcessEnv, recommend: Recommend = fixedRecommend(null)): { code: number; stdout: string; stderr: string } {
+  const write = { out: process.stdout.write, err: process.stderr.write }
+  let stdout = ''
+  let stderr = ''
+  process.stdout.write = ((data: string | Uint8Array) => { stdout += String(data); return true }) as typeof process.stdout.write
+  process.stderr.write = ((data: string | Uint8Array) => { stderr += String(data); return true }) as typeof process.stderr.write
+  try {
+    return { code: withEnv(extra, () => main(args, recommend)), stdout, stderr }
+  } finally {
+    process.stdout.write = write.out
+    process.stderr.write = write.err
+  }
+}
+
+function run(args: string[], extra?: NodeJS.ProcessEnv, raw = false): { code: number | null; stdout: string; stderr: string } {
+  const done = runInProcess(args, extra)
+  return { code: done.code, stdout: raw ? done.stdout : done.stdout.replace(TRANSITION, ''), stderr: done.stderr }
 }
 
 function lint(files: string[], over?: string, extra?: NodeJS.ProcessEnv): { code: number | null; stdout: string } {
@@ -219,7 +254,7 @@ describe('지시서 검사', () => {
     assert.match(r.stdout, /spec-net\.md:1: 겹침: `src\/net\/\*\*` 와 spec-retry\.md 의 `src\/net\/retry\.ts`/)
   })
 
-  test('짧은 출력은 막을 발견에 SPEC-ERROR 를 붙인다', () => {
+  test('짧은 출력은 막을 발견에 SPEC-ERROR 를 붙인다(실제 프로세스)', () => {
     const a = spec('spec-net', '담당: `src/net/**`\n')
     const b = spec('spec-retry', '- 담당: `src/net/retry.ts`\n')
     const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, a, b], { env: { ...ENV, ORCH_OUTPUT: 'short' }, encoding: 'utf8' })
@@ -332,7 +367,7 @@ describe('지시서 검사', () => {
         '`node ~/tools/fenced-tick.ts`',
         '```',
       ].join('\n'))
-      const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, a], { env: { ...ENV, HOME: home }, encoding: 'utf8' })
+      const r = run(['--repo', repo, a], { HOME: home }, true)
       const found = r.stdout.split('\n').filter((line) => line.includes(': 경로: '))
       assert.deepEqual(found.map((line) => /경로: (?:폴더 )?`([^`]+)`/.exec(line)?.[1]), ['src/net/experiments/', '~/tools/gone.ts', '/Users/nonexistent-orch-lint/gone/'], r.stdout)
       assert.match(found[0], /spec-a\.md:1: 경로: 폴더 `src\/net\/experiments\/` 가 저장소에 없다/)
@@ -640,8 +675,8 @@ describe('지시서 검사', () => {
         '```',
         '',
       ].join('\n'))
-      const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, a], { env: { ...ENV, HOME: home }, encoding: 'utf8' })
-      assert.equal(r.status, 0, r.stdout)
+      const r = run(['--repo', repo, a], { HOME: home }, true)
+      assert.equal(r.code, 0, r.stdout)
       const found = r.stdout.split('\n').filter((line) => line.includes(': 경로: '))
       assert.deepEqual(found.map((line) => /경로: `([^`]+)`/.exec(line)?.[1]), ['~/tools/korean-style-check.py', '/Users/nonexistent-orch-lint/gone/old.ts'], r.stdout)
       assert.match(found[0], /spec-common\.md:3: 경로: /)
@@ -1383,10 +1418,8 @@ describe('--check-overlay', () => {
 test('keep 표지의 의도적 변경은 공통 본문 경고를 내지 않는다', () => {
   const template = write(join(tmp, 'keep-template.md'), '- 새 규칙 <!-- orch-rule: local -->\n')
   write(join(specs, 'spec-common.md'), '- 저장소 규칙 <!-- orch-rule: local keep -->\n')
-  const done = spawnSync(process.execPath, [SCRIPT, '--repo', repo, spec('keep', '')], {
-    encoding: 'utf8', env: { ...ENV, SPEC_TEMPLATE: template },
-  })
-  assert.equal(done.status, 0, done.stderr)
+  const done = run(['--repo', repo, spec('keep', '')], { SPEC_TEMPLATE: template })
+  assert.equal(done.code, 0, done.stderr)
   assert.doesNotMatch(done.stdout, /공통:/)
 })
 
@@ -1394,10 +1427,8 @@ test('keep 표지의 의도적 변경은 공통 본문 경고를 내지 않는�
 test('중복 표지를 공통 경고로 알리고 표지 이름과 모든 줄 번호를 보인다', () => {
   const template = write(join(tmp, 'duplicate-template.md'), '- 새 규칙 <!-- orch-rule: local -->\n')
   write(join(specs, 'spec-common.md'), '- 하나 <!-- orch-rule: local -->\n- 둘 <!-- orch-rule: local -->\n')
-  const done = spawnSync(process.execPath, [SCRIPT, '--repo', repo, spec('duplicate', '')], {
-    encoding: 'utf8', env: { ...ENV, SPEC_TEMPLATE: template },
-  })
-  assert.equal(done.status, 0, done.stderr)
+  const done = run(['--repo', repo, spec('duplicate', '')], { SPEC_TEMPLATE: template })
+  assert.equal(done.code, 0, done.stderr)
   assert.match(done.stdout, /공통: 같은 표지 local 가 둘 이상 있다: 1, 2줄/)
 })
 
@@ -1676,7 +1707,7 @@ test('추천: 같은 계열에서 한 세대 이전 모델을 고르면 이유�
   assert.match(r.stdout, /1등은 `codex gpt-6\.2-sol low`.*고른 `codex gpt-6\.1-sol low`/)
 })
 
-test('추천: --recommended 가 없으면 등록 저장소의 최근 4주 기록과 한도로 1등을 계산한다', () => {
+test('추천: --recommended 가 없으면 등록 저장소의 최근 4주 기록과 한도로 1등을 계산한다(실제 프로세스와 실제 추천 조회)', () => {
   const root = join(tmp, 'records')
   const ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString()
   const opus = { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }
@@ -1687,7 +1718,7 @@ test('추천: --recommended 가 없으면 등록 저장소의 최근 4주 기록
   write(join(root, '.orch', 'state', 'routing-log.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n')
   const file = spec('recommend-live', '보드 항목 없음: 테스트')
   // 한도 판독이 실제 계정을 읽지 않게 Orca 와 Grok 실행 파일을 없는 경로로 둔다(한도 모름은 쓸 수 있는 후보다)
-  const r = run(['--repo', repo, file], { ORCH_DASHBOARD_REPOS: root, ORCA: join(tmp, 'no-orca'), GROK_BIN: join(tmp, 'no-grok'), HOME: tmp,
+  const r = spawnLint(['--repo', repo, file], { ORCH_DASHBOARD_REPOS: root, ORCA: join(tmp, 'no-orca'), GROK_BIN: join(tmp, 'no-grok'), HOME: tmp,
     ORCA_CLAUDE_PROFILES: join(tmp, 'profiles'), ORCA_CODEX_ACCOUNTS: join(tmp, 'codex') })
   assert.equal(r.code, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /추천: 행 impl-planned 의 1등은 `claude claude-opus-5-5 medium` 다/)
@@ -1697,4 +1728,36 @@ test('추천: --recommended 를 읽지 못하면 사용법 오류로 끝내지 �
   const r = run(['--repo', repo, '--recommended', 'claude', spec('recommend-bad', '보드 항목 없음: 테스트')])
   assert.equal(r.code, 0, r.stdout + r.stderr)
   assert.doesNotMatch(r.stdout, /추천:/)
+})
+
+describe('발견 목록(lintSpecs)', () => {
+  test('겹침은 막는 발견, 추천은 경고로 종류와 파일, 줄을 담아 돌려주고 추천 1등은 받은 조회기에 행을 물어 얻는다', () => {
+    const a = spec('spec-net', '담당: `src/net/**`\n')
+    const b = spec('spec-retry', '- 담당: `src/net/retry.ts`\n')
+    const asked: string[] = []
+    const recommend: Recommend = (root, row) => {
+      asked.push(`${root} ${row}`)
+      return { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }
+    }
+    const findings = withEnv(undefined, () => lintSpecs({ repo, specs: [a, b], recommend }))
+    const overlap = findings.find((f) => f.kind === '겹침')
+    assert.deepEqual(overlap && { ...overlap, text: undefined }, { kind: '겹침', blocking: true, file: 'spec-net.md', line: 1, text: undefined }, JSON.stringify(findings))
+    const recommends = findings.filter((f) => f.kind === '추천')
+    assert.equal(recommends.length, 2, JSON.stringify(findings))
+    assert.ok(recommends.every((f) => !f.blocking), '추천은 경고다')
+    assert.deepEqual(asked, [`${repo} impl-planned`, `${repo} impl-planned`], '지시서마다 받은 조회기에 행을 묻는다')
+    assert.ok(findings.findIndex((f) => !f.blocking) > findings.findIndex((f) => f.blocking), '막을 발견이 경고보다 앞이다')
+  })
+
+  test('--json 은 발견 줄과 같은 발견을 목록으로 내고 요약과 종료 코드는 그대로다(실제 프로세스)', () => {
+    const a = spec('spec-net', '담당: `src/net/**`\n')
+    const b = spec('spec-retry', '- 담당: `src/net/retry.ts`\n')
+    const args = ['--repo', repo, '--recommended', 'none', a, b]
+    const lines = spawnLint(args)
+    const json = spawnLint([...args, '--json'])
+    assert.equal(json.code, lines.code)
+    assert.equal(json.stderr, lines.stderr)
+    const { findings } = JSON.parse(json.stdout) as { findings: Parameters<typeof renderFinding>[0][] }
+    assert.equal(findings.map(renderFinding).join('\n') + '\n', lines.stdout)
+  })
 })
