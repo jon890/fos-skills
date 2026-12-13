@@ -428,6 +428,34 @@ test('git 저장소 밖에서 부르면 진입점은 repo 를 채우지 않고 �
   assert.doesNotMatch(r.stderr, /문맥 repo=/)
 })
 
+test('상태 출력의 첫 줄만 읽고 파이프를 닫으면 오류 스택 없이 0으로 끝난다', { timeout: 10_000 }, async () => {
+  const root = bundle('status-pipe')
+  const scripts = join(root, 'skills', 'orch', 'scripts')
+  mkdirSync(join(scripts, 'status'))
+  // 읽는 쪽이 파이프를 닫은 뒤에 둘째 줄을 쓰도록 stdin EOF를 기다린다.
+  writeFileSync(join(scripts, 'status', 'orch-status.ts'), `
+process.stdout.write('LOOP-DEAD\\n')
+process.stdin.on('end', () => process.stdout.write('BOARD doing=0 decide=0\\n'))
+process.stdin.resume()
+`)
+  const launcher = join(PLUGIN_ROOT, 'bin', 'orch')
+  const child = spawn(process.execPath, [launcher, 'status', '--repo', tmp], {
+    env: env({ ORCH_SCRIPTS_DIR: scripts }), cwd: tmp,
+  })
+  let stderr = ''
+  child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk })
+  child.stdout.on('close', () => child.stdin.end())
+  let stdout = ''
+  child.stdout.setEncoding('utf8').on('data', (chunk) => {
+    stdout += chunk
+    if (stdout.includes('\n')) child.stdout.destroy()
+  })
+  const code = await new Promise<number | null>((done) => child.on('close', done))
+  assert.equal(stdout, 'LOOP-DEAD\n')
+  assert.equal(stderr, '')
+  assert.equal(code, 0)
+})
+
 describe('overlay.md 의 실행기 경로 한 줄', () => {
   const OVERLAY = fileURLToPath(new URL('../references/overlay.md', import.meta.url))
   const LAUNCHER = fileURLToPath(new URL('../../../bin/orch', import.meta.url))
