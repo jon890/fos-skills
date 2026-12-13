@@ -1,9 +1,30 @@
 import { prNumbers, type BoardItem, type BoardStep } from './board-details.ts'
 import { boardWorkerRows } from './board-workers.ts'
 
-export const ORDER = ['spec', 'technical-design', 'implementation', 'verify', 'docs-consolidate'] as const
+export const ORDER = ['spec', 'technical-design', 'plan', 'implementation', 'verify', 'docs-consolidate'] as const
 type StageName = typeof ORDER[number]
 export type FeatureStage = { name: StageName; part?: number; total?: number }
+
+// plan 은 고를 수 있는 단계다. 설계 다음에 plan 을 거치지 않고 implementation 으로 가도 된다.
+// 계획만 만드는 plan 단계는 머지할 변경이 없어 PR 없이 끝난다(references/feature-loop.md 「worker 와 PR」).
+// 지시서 검사(spec-lint 의 「단계」), 보드의 시작 단계 대조(core/board-find.ts), 띄우기의 보드 줄(worker-add)이 이 판정을 같이 쓴다
+export const PRLESS_STAGES: ReadonlySet<StageName> = new Set(['plan'])
+
+// stages 가 모두 PR 없이 끝나는 단계인가. 그 지시서는 PR 을 열지 않고 완료 보고로 끝낸다
+export function prlessStages(stages: FeatureStage[]): boolean {
+  return stages.length > 0 && stages.every((stage) => PRLESS_STAGES.has(stage.name))
+}
+
+// prev 다음에 name 이 올 수 있는가. 바로 다음 단계이거나, 설계 다음에 plan 을 건너뛴 implementation 이다
+function follows(prev: StageName, name: StageName): boolean {
+  return ORDER.indexOf(name) === ORDER.indexOf(prev) + 1 || (prev === 'technical-design' && name === 'implementation')
+}
+
+// 두 단계가 같은 단계인가. implementation 은 차수(part)까지 같아야 하고 전체 수(total)는 보지 않는다.
+// 코디네이터가 미리 적은 `기능 implementation 1/6` 줄과 지시서의 `implementation 1/1` 은 같은 첫 구현 PR 이다
+export function sameFeatureStage(a: FeatureStage, b: FeatureStage): boolean {
+  return a.name === b.name && (a.name !== 'implementation' || a.part === b.part)
+}
 
 export function parseFeatureStages(text: string): FeatureStage[] | null {
   const result = parseFeatureStagesWithError(text)
@@ -16,7 +37,7 @@ export function parseFeatureStagesWithError(text: string): { stages: FeatureStag
   for (let i = 0; i < tokens.length; i++) {
     const name = tokens[i] as StageName
     const index = ORDER.indexOf(name)
-    if (index < 0 || (stages.length && index !== ORDER.indexOf(stages.at(-1)!.name) + 1)) return { invalidToken: name }
+    if (index < 0 || (stages.length && !follows(stages.at(-1)!.name, name))) return { invalidToken: name }
     if (name !== 'implementation') {
       stages.push({ name })
       continue
@@ -41,7 +62,8 @@ export function nextFeatureStage(covered: FeatureStage[]): FeatureStage | null {
   const impl = covered.find((stage) => stage.name === 'implementation')
   if (impl && impl.part! < impl.total!) return { ...impl, part: impl.part! + 1 }
   const last = covered.at(-1)
-  const name = last && ORDER[ORDER.indexOf(last.name) + 1]
+  // 설계 다음은 implementation 이다. plan 은 코디네이터가 고를 때만 띄운다
+  const name = last && (last.name === 'technical-design' ? 'implementation' : ORDER[ORDER.indexOf(last.name) + 1])
   return name === 'implementation' ? { name, part: 1, total: 1 } : name ? { name } : null
 }
 
@@ -66,7 +88,7 @@ export function featureStageOfLine(text: string): FeatureStage | undefined {
 
 // 기능 단계를 적으려 한 것 같은데 featureStageOfLine 이 읽지 못하는 줄인가. `기능` 이나 한글 단계 이름으로 시작하거나 영문 단계 이름이 든 줄이다.
 // 단계 판정에는 쓰지 않고 오류와 경고에 그 줄을 보이는 데만 쓴다. 단계 아닌 일반 줄도 걸릴 수 있어 안내는 "기능 단계라면" 으로 쓴다
-const STAGE_WORDS = /^(?:기능|스펙|설계|구현|검증|문서 정리)|\b(?:spec|technical-design|implementation|verify|docs-consolidate)\b/i
+const STAGE_WORDS = /^(?:기능|스펙|설계|구현|검증|문서 정리)|\b(?:spec|technical-design|plan|implementation|verify|docs-consolidate)\b/i
 export function unreadFeatureStageLine(text: string): boolean {
   const prefix = STEP_PREFIX.exec(text)?.[0]
   return Boolean(prefix) && !featureStageOfLine(text) && STAGE_WORDS.test(text.slice(prefix!.length))
