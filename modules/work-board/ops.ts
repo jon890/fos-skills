@@ -158,6 +158,8 @@ function argsOf(op: BoardOp): A {
 // 메모리 보드에 동작 하나를 적용한다. 거절해도 보드를 되돌리지 않는다(머리 주석의 계약).
 // 예상하지 못한 예외는 그대로 던진다. now 는 만든 시각(createdAt), 확인을 붙인 시각, worker 줄의 시각에 쓴다
 export function applyOp(op: BoardOp, board: Board, now: Date = new Date()): OpResult {
+  const problem = fieldFormatProblem(op)
+  if (problem) return { ok: false, refusal: { kind: 'invalid', message: problem }, warnings: [] }
   const warnings: Warning[] = []
   const warn: Warn = (kind, message) => { warnings.push({ kind, message }) }
   try {
@@ -169,6 +171,17 @@ export function applyOp(op: BoardOp, board: Board, now: Date = new Date()): OpRe
     if (!(error instanceof Refused)) throw error
     return { ok: false, refusal: { kind: error.kind, message: error.message }, warnings }
   }
+}
+
+// set, worker-add 의 진행률(progress)과 사건 단계(stages) 칸 꼴. CLI 를 거치지 않는 호출자(orch)도 같은 글로 거절받는다.
+// board.ts 가 동작을 만들기 전에 같은 글로 먼저 본다. pr-row 의 progress 는 줄 진행이라 보지 않는다
+function fieldFormatProblem(op: BoardOp): string | null {
+  if (op.kind !== 'set' && op.kind !== 'worker-add') return null
+  const progress = op.fields?.progress
+  if (progress !== undefined && progress !== '' && progress !== 'auto' && !PROGRESS.test(progress)) return `--progress 는 끝낸단계/전체단계 (예: 2/5) 나 auto 다: ${progress}`
+  const stages = op.fields?.stages
+  if (stages !== undefined && stages !== '' && !STAGES.test(stages)) return `--stages 는 사건=단계번호를 쉼표로 이은 값이다(예: pr=1,merge=2). 사건은 pr, merge, deploy, release 다: ${stages}`
+  return null
 }
 
 // 저장 앞에 사본(<보드 파일>.bak)을 남기는 동작인가. 줄을 통째로 바꾸는 set 과 항목이나 단계를 지우는 동작이다
@@ -958,7 +971,8 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     if (a.report && (!reporter || reporter.status !== 'done')) throw new Refused(`완료 보고를 받은 worker 줄이 없다: ${id}`)
     const merged = new Set(String(item['merged-pr'] ?? '').match(/\d+/g) ?? [])
     if ((pr && (merged.has(pr) || undonePrs(item).includes(pr))) || reporter?.['feature-report'] === 'done') return false
-    if (linesRev(item) !== a.ifRev) throw new Refused(`읽은 뒤 ${id} 의 줄이 바뀌어 저장하지 않았다. 다시 읽어 판정한다`, 'stale')
+    // CLI 는 --if-rev 를 반드시 받는다. orch 는 잠금 안에서 다시 계산하므로 지문 없이 부른다(설계 DECISION7)
+    if (a.ifRev !== undefined && linesRev(item) !== a.ifRev) throw new Refused(`읽은 뒤 ${id} 의 줄이 바뀌어 저장하지 않았다. 다시 읽어 판정한다`, 'stale')
     if (a.ifPrRev !== undefined && prRowsRev(item) !== a.ifPrRev) throw new Refused(`읽은 뒤 ${id} 의 PR 줄이 바뀌어 저장하지 않았다. 다시 읽어 판정한다`, 'stale')
     const [source, lines] = stepSource(item)
     if (!source) throw new Refused(`기능 단계가 없다: ${id}`)
