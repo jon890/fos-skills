@@ -15,9 +15,19 @@ import {
   compileCacheEnv,
   countCompileCacheEntries,
   installMismatch,
+  parseArgs,
+  pickShard,
+  reconcile,
+  remoteLog,
+  shouldRecord,
   shouldResetCompileCache,
+  startChecks,
+  testEnv,
   trimCompileCache,
-  startChecks, parseArgs, pickShard, reconcile, remoteLog, shouldRecord, wait, wrappedArgs, writeNothingRun } from "../run-tests.ts";
+  wait,
+  wrappedArgs,
+  writeNothingRun,
+} from "../run-tests.ts";
 import type { Selection } from "../test-select.ts";
 
 const RUNNER = fileURLToPath(new URL("../run-tests.ts", import.meta.url));
@@ -30,6 +40,8 @@ const EXIT3 = "import test from 'node:test';\ntest('exit', () => { process.exit(
 // 자기 프로세스 그룹 전체에 신호를 보낸다. node --test 가 끊겨 남은 파일의 보고가 오지 않는다.
 const KILLER = "import test from 'node:test';\ntest('kill group', async () => { await new Promise((r) => setTimeout(r, 300)); process.kill(0, 'SIGTERM'); });\n";
 // stdio 를 쥔 손자를 남긴다. --test-timeout 으로도 node --test 가 끝나지 않는다.
+// 실행기가 넘긴 환경에서 Orca 창 신원은 빠지고 나머지는 남았는지 본다
+const ENV_CHECK = "import test from 'node:test';\nimport assert from 'node:assert';\ntest('env', () => { assert.equal(process.env.ORCA_TERMINAL_HANDLE, undefined); assert.equal(process.env.ORCA_PANE_KEY, undefined); assert.equal(process.env.KEEP_ME, 'yes'); });\n";
 const LEAK = "import test from 'node:test';\nimport { spawn } from 'node:child_process';\ntest('leak', () => { spawn('sleep', ['30'], { stdio: 'inherit' }).unref(); });\n";
 
 const roots: string[] = [];
@@ -359,6 +371,23 @@ test('release', async () => { while (!existsSync(${JSON.stringify(release)})) aw
     const done = await runner(root, ["t/a.spec.mjs"], { NODE_TEST_CONTEXT: "child-v8" });
     assert.equal(done.code, 0, done.out + done.err);
     assert.match(done.out, /^통과 t\/a\.spec\.mjs [\d.]+s$/m);
+  });
+});
+
+describe("테스트 환경", () => {
+  test("Orca 창 신원을 빼고 나머지 환경은 그대로 넘긴다", () => {
+    const base = { ORCA_TERMINAL_HANDLE: "term_a", ORCA_PANE_KEY: "tab:leaf", ORCA_WORKTREE_ID: "w", PATH: "/bin" };
+    assert.deepEqual(testEnv(base), { ORCA_WORKTREE_ID: "w", PATH: "/bin" });
+    assert.equal(base.ORCA_TERMINAL_HANDLE, "term_a");
+  });
+
+  test("Orca 터미널에서 띄워도 테스트 파일은 셸 핸들과 pane 을 받지 않는다", async () => {
+    const root = gitRepo({ "tests/env.spec.ts": ENV_CHECK });
+    const out = join(root, "..", `${root.split("/").pop()}-out`);
+    roots.push(out);
+    const done = await runner(root, ["--out", out, "tests/env.spec.ts"], { ORCA_TERMINAL_HANDLE: "term_a", ORCA_PANE_KEY: "tab:leaf", KEEP_ME: "yes" });
+    assert.equal(done.code, 0, done.out + done.err);
+    assert.match(summary(out), /^통과 tests\/env\.spec\.ts [\d.]+s$/m);
   });
 });
 
