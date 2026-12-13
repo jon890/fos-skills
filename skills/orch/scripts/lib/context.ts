@@ -86,12 +86,15 @@ export function fillContext(
   const source: Partial<Record<ContextName, string>> = {}
   const repos = valuesOf(args, 'repo')
   let repo: string | null = repos.length === 1 ? resolve(cwd, repos[0]) : null
-  if (wanted.includes('repo') && !explicit(command, args, 'repo') && insideGit(cwd)) {
+  // 작업 폴더가 git 안인지는 한 호출에서 한 번만 묻는다. 밖이면 아래 두 조건이 같은 질문을 되풀이했다
+  let inside: boolean | undefined
+  const cwdInGit = () => (inside ??= insideGit(cwd))
+  if (wanted.includes('repo') && !explicit(command, args, 'repo') && cwdInGit()) {
     repo = mainCheckout(cwd)
     filled.repo = repo
     source.repo = 'cwd'
   }
-  if (repo === null && repos.length === 0 && insideGit(cwd)) repo = mainCheckout(cwd)
+  if (repo === null && repos.length === 0 && cwdInGit()) repo = mainCheckout(cwd)
   const finish = repo ? finishOf(repo) : {}
 
   let runId: string | null = valuesOf(args, 'run')[0] ?? null
