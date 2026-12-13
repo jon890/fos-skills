@@ -24,7 +24,8 @@ export function lostNotice(lines: string[]): string {
   return lines.join('\n')
 }
 
-export const DEFAULT_DIGEST_SEC = 1800
+// 기본값은 키 정의 표(core/config-keys.ts)가 갖는다
+export { DEFAULT_DIGEST_SEC } from '../core/config-keys.ts'
 export const DIGEST_KINDS: ReadonlySet<string> = new Set(['WATCH-ERROR', 'LEGACY-NOTICE', 'STAGE-STALLED', 'LOOP-RESTARTED', 'TEST-TIMES-WEEKLY',
   'LOOP-UPDATED', 'BOARD-AUTO', 'LAUNCH-WAIT-STARTED', 'LAUNCH-WAIT-LONG', 'LIMIT-CHECK', 'NETWORK-DOWN', 'NETWORK-UP', 'APPROVAL-EXPIRED'])
 export const RELOAD_HINT = '루프가 새 설치본으로 다시 떴다. 코디네이터 세션에서 사람이 /reload-plugins 를 친다'

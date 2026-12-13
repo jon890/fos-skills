@@ -1,3 +1,4 @@
+import { PIPELINE } from './config-keys.ts'
 import { isObject } from './json.ts'
 
 export type Section = 'finish' | 'cleanup' | 'queue' | 'hooks' | 'pipeline' | 'plugin' | 'heavy' | 'migrations' | 'adr' | 'contracts' | 'board' | 'review' | 'docker' | 'routing' | 'worker' | 'feedback' | 'test_times' | 'remote' | 'issues' | 'distribute' | 'knowledge'
@@ -48,28 +49,9 @@ export const QUEUE_KEYS: readonly string[] = [
   ...QUEUE_SCHEMA_KEYS,
 ]
 
-// pipeline 절의 아는 키 전부. docs/data-schema.md 「config.json 에 더하는 절」 표의 pipeline 행이다.
-export const PIPELINE_KEYS: readonly string[] = [
-  'enabled',
-  'tick_sec',
-  'slow_sec',
-  'digest_sec',
-  'request_ack_sec',
-  'main_repos',
-  'ready_slots', // 읽지 않는 옛 키. doctor 가 알린다.
-  'docs_merge',
-  'after_queue_interval_sec',
-  'ci_missing_after_sec',
-  'update_behind_drafts',
-  'authors',
-  'watch_authors',
-  'stall_ticks',
-  'stall_error_retries',
-  'idle_min',
-  'idle_exited',
-  'refresh_slots',
-  'refresh_worker_paths',
-]
+// pipeline 절의 아는 키 전부. 키 정의 표(core/config-keys.ts 의 PIPELINE)에서 만든다. 키를 더할 때는 그 표를 고친다.
+// docs-refresh 의 check-drift.ts 가 이 이름을 읽으므로 모든 절을 옮길 때까지 남긴다(docs/features/config-zone/design.md 「실패와 일관성」).
+export const PIPELINE_KEYS: readonly string[] = Object.keys(PIPELINE)
 
 export const PLUGIN_KEYS: readonly string[] = ['auto_update']
 
