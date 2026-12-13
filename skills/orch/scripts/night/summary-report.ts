@@ -14,7 +14,7 @@ function escapeText(text: string): string {
 function render(records: NightRecord[]): string {
   const template = readFileSync(new URL('assets/template.html', REPORT_DIR), 'utf8')
   const head = template.match(/^[\s\S]*?<\/head>/)?.[0]
-  const script = template.match(/<script>[\s\S]*?<\/script>/)?.[0]
+  const script = template.replace(/<!--[\s\S]*?-->/g, '').match(/<script>[\s\S]*?<\/script>/)?.[0]
   if (!head?.includes('<title>') || !script) throw new Error('보고서 틀의 머리나 스크립트를 찾지 못했다')
 
   const handled = records.flatMap((record) => record.handled)

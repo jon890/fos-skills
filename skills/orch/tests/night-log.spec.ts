@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { Script } from 'node:vm'
 import type { ApprovalFile } from '../scripts/core/approvals.ts'
 import { dueRecords, nightDate, parseRecord, readProgress, recordPath, renderRecord, summaryCardId } from '../scripts/lib/night-log.ts'
 import { addEntry, morning } from '../scripts/night/night-log.ts'
@@ -187,6 +188,10 @@ describe('아침 처리', () => {
     assert.ok(body.indexOf('class="lead"') < order[0])
     assert.ok(body.includes('&lt;script&gt;alert(1)&lt;/script&gt; &amp; 기록'))
     assert.ok(!body.includes('<script>alert(1)</script>'))
+    const script = body.match(/^<script>([\s\S]*?)<\/script>$/m)?.[1]
+    assert.ok(script)
+    assert.doesNotThrow(() => new Script(script))
+    assert.ok(!body.includes('상품 조회 캐시'))
     const asks = cards.filter((c) => c.id.startsWith('night-ask-'))
     assert.equal(asks.length, 3)
     assert.ok(asks.every((c) => c.then === '고른 답으로 미뤄 둔 일을 이어 간다' && c.run === 'R'))
