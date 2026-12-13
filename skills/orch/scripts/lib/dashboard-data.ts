@@ -190,9 +190,8 @@ function remember<T>(memo: Context['memo'], key: string, ttl: number, fn: () => 
 }
 
 // 모든 등록 저장소를 한 번에 읽는다. 한도 비율은 모든 저장소 기록으로 나눈다
-export function snapshot(ctx: Context) {
-  const repos = listRepos(ctx.home, ctx)
-  const data = repos.map(loadRepo)
+export function snapshot(ctx: Context, data = listRepos(ctx.home, ctx).map(loadRepo)) {
+  const repos = data.map(d => d.repo)
   const cycles = Object.values(combineCycles(data.map(d => d.cycles)))
   const factor = data.find(d => d.factor !== null)?.factor ?? null
   const readDispatches = new Map<LaunchHistory, RoutingRecord['dispatches'][number]>()
@@ -210,6 +209,10 @@ export function snapshot(ctx: Context) {
         taskShares = undefined
       }
       return activeRecords
+    },
+    setActiveRecords(records: ReturnType<typeof readActive>) {
+      activeRecords = records
+      taskShares = undefined
     },
     readTasks(deadline: number) {
       const active = this.readActiveRecords(deadline)
@@ -399,14 +402,19 @@ function taskRow(s: Snapshot, ctx: Context, d: RepoData, r: RoutingRecord, statu
     limit_share: shares.pendingTasks.has(taskKey(r)) ? missing(READING) : shares.tasks.get(taskKey(r)) ?? missing(LIMIT_UNKNOWN), reason: reasonOf(r.dispatches) }
 }
 
-function coordinatorPart(ctx: Context, d: RepoData, range: Range, deadline: number) {
-  if (!d.repo.exists) return { status: NO_RECORD, turns: 0, tokens: missing(NO_RECORD), cost: missing(NO_RECORD) }
-  let got = ctx.coordinatorTurns?.get(d.repo.path)
+export function readCoordinatorTurns(ctx: Context, repo: Repo, deadline: number): CoordinatorTurns {
+  if (!repo.exists) return { reason: NO_RECORD }
+  let got = ctx.coordinatorTurns?.get(repo.path)
   if (!got) {
-    if (Date.now() >= deadline) return { status: READING, turns: 0, tokens: missing(READING), cost: missing(READING) }
-    got = ctx.coordinator.turns(d.repo.path, 0, ctx.now, deadline)
-    if (!('reason' in got) || got.reason !== READING) ctx.coordinatorTurns?.set(d.repo.path, got)
+    if (Date.now() >= deadline) return { reason: READING }
+    got = ctx.coordinator.turns(repo.path, 0, ctx.now, deadline)
+    if (!('reason' in got) || got.reason !== READING) ctx.coordinatorTurns?.set(repo.path, got)
   }
+  return got
+}
+
+function coordinatorPart(ctx: Context, d: RepoData, range: Range, deadline: number) {
+  const got = readCoordinatorTurns(ctx, d.repo, deadline)
   if ('reason' in got) return { status: got.reason, turns: 0, tokens: missing(got.reason), cost: missing(got.reason) }
   const turns = got.turns.filter(t => within(t.at, range))
   const tokens = addTokens(turns.map((t: Turn) => t.tokens)).tokens
@@ -447,6 +455,11 @@ export function tasksJson(s: Snapshot, ctx: Context, repo: string, period: Perio
         coordinator_cost: coordinator.cost, coordinator_tokens: coordinator.tokens },
     }
   })
+}
+
+export function tasksReading(groups: ReturnType<typeof tasksJson>): boolean {
+  return groups.some(g => g.coordinator.status === READING
+    || [...g.active, ...g.done].some(t => t.limit_share.value === null && t.limit_share.reason === READING))
 }
 
 export function taskLogJson(s: Snapshot, repo: string, key: string): { steps: Step[] } | null {

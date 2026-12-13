@@ -103,7 +103,7 @@ function tokens(t) {
 async function get(path, signal) {
   const res = await fetch(path, { signal })
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText)
-  return { data: await res.json(), readAt: res.headers.get('x-orch-read-at') }
+  return { data: await res.json(), readAt: res.headers.get('x-orch-read-at'), reading: res.headers.has('x-orch-tasks-reading') }
 }
 function card(k, v, s) { return el('div', { class: 'card' }, el('div', { class: 'k' }, k), el('div', { class: 'v' }, v), s ? el('div', { class: 's' }, s) : null) }
 function table(head, rows) {
@@ -150,7 +150,7 @@ function candidates(c) {
 
 function taskLine(t, cols) {
   const meta = [t.branch, t.pr ? `#${t.pr}` : null].filter(Boolean).join(' · ')
-  const tr = el('tr', { class: 'click' },
+  const tr = el('tr', { class: 'click', 'data-task': JSON.stringify([t.repo, t.key]) },
     el('td', {}, el('div', { class: 'task-title' }, t.title), meta ? el('div', { class: 'task-meta' }, meta) : null),
     el('td', {}, t.repo_name),
     el('td', {}, t.models.join(' → '), t.reason ? el('div', { class: 'tok reason' }, `1등이 아닌 이유: ${t.reason}`) : null),
@@ -202,6 +202,7 @@ function diagnosis(d) {
 
 const TABS = { overview, candidates, tasks, diagnosis }
 let request
+let refresh
 function locationState() {
   const params = new URLSearchParams(location.search)
   const tab = params.get('tab')
@@ -227,16 +228,30 @@ async function render() {
   main.replaceChildren(el('p', { class: 'note' }, '읽는 중'))
   stamp.textContent = ''
   request?.abort()
+  clearTimeout(refresh)
   const controller = new AbortController()
   request = controller
-  try {
-    const { data, readAt } = await get(`/api/${tab}?${new URLSearchParams({ repo, period, row })}`, controller.signal)
-    if (controller.signal.aborted) return
-    main.replaceChildren(...TABS[tab](data).flat())
-    if (readAt) stamp.textContent = `읽은 시각 ${new Date(readAt).toLocaleTimeString('ko-KR')}`
-  } catch (e) {
-    if (!controller.signal.aborted) main.replaceChildren(el('p', { class: 'why' }, e.message))
+  const url = `/api/${tab}?${new URLSearchParams({ repo, period, row })}`
+  async function load(retry = false) {
+    try {
+      const { data, readAt, reading } = await get(url, controller.signal)
+      if (controller.signal.aborted) return
+      const logs = new Map(Array.from(main.querySelectorAll('[data-task] + .log'), log => [log.previousElementSibling.dataset.task, log]))
+      main.replaceChildren(...TABS[tab](data).flat())
+      for (const task of main.querySelectorAll('[data-task]')) {
+        const log = logs.get(task.dataset.task)
+        if (log) task.after(log)
+      }
+      if (readAt) stamp.textContent = `읽은 시각 ${new Date(readAt).toLocaleTimeString('ko-KR')}`
+      if (reading) refresh = setTimeout(() => load(true), 1500)
+    } catch (e) {
+      if (controller.signal.aborted) return
+      const error = el('p', { class: 'why' }, e.message)
+      if (retry) main.prepend(error)
+      else main.replaceChildren(error)
+    }
   }
+  await load()
 }
 async function init() {
   const { data: repos } = await get('/api/repos')

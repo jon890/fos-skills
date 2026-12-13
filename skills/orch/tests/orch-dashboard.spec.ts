@@ -7,6 +7,8 @@ import { createServer, request } from 'node:http'
 import { networkInterfaces, tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { claudeProjectName } from '../scripts/lib/tokens-claude.ts'
 
 const SCRIPT = resolve('skills/orch/scripts/dashboard/orch-dashboard.ts')
 let dir: string
@@ -35,13 +37,24 @@ function start(port: number, clock?: string): { child: ChildProcess; line: Promi
   const exit = new Promise<{ code: number | null; stderr: string }>(res => child.on('exit', code => res({ code, stderr: err })))
   return { child, line, exit }
 }
-function call(port: number, path: string, opts: { method?: string; host?: string; address?: string } = {}): Promise<{ status: number; body: string; readAt?: string }> {
+function call(port: number, path: string, opts: { method?: string; host?: string; address?: string } = {}): Promise<{ status: number; body: string; readAt?: string; reading: boolean }> {
   return new Promise((res, rej) => {
     const req = request({ host: opts.address ?? '127.0.0.1', port, path, method: opts.method ?? 'GET', headers: { host: opts.host ?? `127.0.0.1:${port}` } }, r => {
-      let body = ''; r.on('data', d => { body += d }); r.on('end', () => res({ status: r.statusCode!, body, readAt: r.headers['x-orch-read-at'] as string | undefined }))
+      let body = ''; r.on('data', d => { body += d }); r.on('end', () => res({ status: r.statusCode!, body, readAt: r.headers['x-orch-read-at'] as string | undefined,
+        reading: r.headers['x-orch-tasks-reading'] === '1' }))
     })
     req.on('error', rej); req.end()
   })
+}
+
+async function waitForTasks(port: number, url: string) {
+  for (let i = 0; i < 100; i++) {
+    const response = await call(port, url)
+    assert.equal(response.status, 200, response.body)
+    if (!response.reading) return response
+    await delay(50)
+  }
+  assert.fail('작업 목록의 백그라운드 판독이 끝나지 않았다')
 }
 
 test('127.0.0.1 에 주소 한 줄을 내고 GET 과 HEAD 를 받으며 잘못된 Host 는 403, POST 는 405 이고 GitHub 를 부르지 않는다', async () => {
@@ -95,7 +108,7 @@ Date.now = () => now() + Number(readFileSync(${JSON.stringify(offset)}, 'utf8'))
   assert.equal(JSON.parse(refreshed.body).merged_prs, 1)
 })
 
-test('작업 제목은 로컬 기록과 저장소의 GitHub 호스트에서 한 번 조회한 제목을 쓰고, PR이 없으면 지시서나 브랜치가 보인다', async () => {
+test('기록과 지시서의 제목을 먼저 보이고 GitHub 제목은 한 번 조회해 다음 응답에 채운다', async () => {
   const state = join(dir, 'repo', '.orch', 'state')
   writeFileSync(join(state, 'routing-log.jsonl'), [record(1, '기록에 남은 제목'), record(2), record(3)].map(row => JSON.stringify(row)).join('\n'))
   mkdirSync(join(state, 'launched-workers'))
@@ -131,11 +144,13 @@ console.log(JSON.stringify({ data: { repository } }))
   const s = start(port)
   await s.line
   const url = '/api/tasks?period=all'
-  const [first, concurrent] = await Promise.all([call(port, url), call(port, url)])
+  const first = await call(port, url)
   assert.equal(first.status, 200)
-  assert.equal(first.body, concurrent.body)
-  assert.equal(first.body, (await call(port, url)).body)
-  const [group] = JSON.parse(first.body)
+  assert.equal(first.reading, true)
+  assert.equal(JSON.parse(first.body)[0].done.find((t: any) => t.pr === 2).title, 'topic/2')
+  const [final, concurrent] = await Promise.all([waitForTasks(port, url), waitForTasks(port, url)])
+  assert.equal(final.body, concurrent.body)
+  const [group] = JSON.parse(final.body)
   assert.deepEqual(Object.fromEntries(group.done.map((t: any) => [t.pr, t.title])), {
     1: '기록에 남은 제목', 2: '조회한 옛 PR', 3: 'topic/3',
   })
@@ -150,6 +165,42 @@ console.log(JSON.stringify({ data: { repository } }))
   assert.doesNotMatch(queries[0], /number:1\)/)
   const log = await call(port, `/api/tasks/log?repo=${encodeURIComponent(group.repo)}&key=active-0`)
   assert.equal(JSON.parse(log.body).steps[0].kind, 'launch')
+})
+
+test('완료 작업과 진행 중 작업을 먼저 돌려주고 다음 요청에서 작업과 코디네이터 토큰을 채운다', async () => {
+  const repo = join(dir, 'repo')
+  const state = join(repo, '.orch', 'state')
+  const at = new Date(Date.now() - 60_000).toISOString()
+  const launch = { dispatch: 'live', worktree: join(dir, 'work'), branch: 'topic/live', agent: 'claude', model: 'claude-opus-5-5', at }
+  mkdirSync(join(state, 'launched-workers'))
+  writeFileSync(join(state, 'launched-workers', 'live.json'), JSON.stringify(launch))
+  writeFileSync(join(state, 'launch-history.jsonl'), JSON.stringify(launch) + '\n')
+  writeFileSync(join(state, 'routing-log.jsonl'), JSON.stringify(record(1, '완료 작업')) + '\n')
+  for (const [checkout, input] of [[repo, 200], [launch.worktree, 300]] as const) {
+    const project = join(dir, 'home', '.claude', 'projects', claudeProjectName(checkout))
+    mkdirSync(project, { recursive: true })
+    writeFileSync(join(project, 'session.jsonl'), JSON.stringify({ type: 'assistant', timestamp: at,
+      message: { id: 'turn', model: launch.model, usage: { input_tokens: input },
+        content: [{ type: 'tool_use', input: { command: 'orca orchestration check' } }] } }) + '\n')
+  }
+  const port = await freePort()
+  const s = start(port)
+  await s.line
+  const url = '/api/tasks?period=all'
+  const first = await call(port, url)
+  const [initial] = JSON.parse(first.body)
+  assert.equal(first.reading, true)
+  assert.equal(initial.done[0].title, '완료 작업')
+  assert.equal(initial.active[0].status, '진행 중')
+  assert.equal(typeof initial.active[0].minutes.value, 'number')
+  for (const field of ['tokens', 'cost', 'limit_share']) assert.equal(initial.active[0][field].reason, '읽는 중')
+  assert.equal(initial.coordinator.tokens.reason, '읽는 중')
+  const final = await waitForTasks(port, url)
+  const [group] = JSON.parse(final.body)
+  assert.equal(final.readAt, first.readAt)
+  assert.equal(group.active[0].tokens.input, 300)
+  assert.equal(group.coordinator.tokens.input, 200)
+  assert.notEqual(group.active[0].limit_share.reason, '읽는 중')
 })
 
 test('이 맥의 다른 인터페이스 주소로는 접속되지 않는다', async (t) => {
@@ -198,6 +249,6 @@ const timer = setInterval(() => {
   const first = await call(port, url)
   assert.equal(JSON.parse(first.body)[0].done[0].title, 'topic/2')
   writeFileSync(release, '')
-  const second = await call(port, url)
+  const second = await waitForTasks(port, url)
   assert.equal(JSON.parse(second.body)[0].done[0].title, '늦게 도착한 제목')
 })
