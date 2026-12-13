@@ -33,6 +33,18 @@
 //     옮길 Run 의 worker 목록을 읽지 못하면 WORKER-LIST-FAIL <Run> <이유> 다.
 //     옮기지 못한 worker 와 조회에 실패한 Run 은 takeover.json 에 남긴다. 새 메인은 마지막 보고를 읽기 전용으로 확인한다.
 
+// 코디네이터 활동(coordinatorActivity): 루프를 같은 Run 의 다른 터미널로 옮기기 전에 앞 코디네이터가 일하는 중인지 본다(lifecycle.ts 의 restartForHandle).
+//     같은 Run 에 코디네이터가 둘이면 질문 소비가 갈려 consumer_fenced, 메시지 유실, 중복 답이 생긴다.
+//     신호: `orca terminal list` 의 connected, agentIdentity, lastOutputAt 과 `orca terminal read --screen` 의 화면 상태(core/screen.ts classify).
+//         최근 입력, 열린 백그라운드 작업, 플러그인을 다시 읽었는지는 Orca 가 내지 않아 쓰지 않는다. 입력과 답은 화면 출력으로 나타난다.
+//     판정(judgeActivity):
+//         목록에 없거나 끊겼거나 에이전트가 없으면 gone 이다(계정 전환, 닫은 세션). 옮긴다.
+//         화면이 working 이나 permission 이면 active 다.
+//         마지막 출력이 ACTIVE_SEC(기본 30분, ORCH_COORDINATOR_ACTIVE_SEC 로 바꾼다) 안이면 active 다. 쉬는 Claude 세션은 출력이 멈춘다(실측 2026-12-13).
+//         마지막 출력 시각이 없으면 active 다. 코디네이터가 둘이 되는 쪽이 옮기지 못하는 쪽보다 나쁘다.
+//         그 밖에는 idle 이고, 옮기기 전에 앞 터미널에 LOOP-HANDLE-MOVED 를 보낸다(notifyMoved).
+//     목록을 읽지 못하면 unknown 이고 부르는 쪽은 옮기지 않는다.
+
 import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -40,6 +52,7 @@ import { join, resolve } from 'node:path'
 import { isObject, objectOr } from '../core/json.ts'
 import { LIVE_DISPATCH } from '../core/workers.ts'
 import { classify, screenLines, screenTail } from '../core/screen.ts'
+import { envMs } from '../lib/env.ts'
 import { context } from '../core/completion.ts'
 import { senderOf, subjectOf } from '../core/message-fields.ts'
 import { isQuietStop } from '../core/stop-reports.ts'
@@ -295,4 +308,43 @@ export function announce(repo: string, run: string, from: string[], confirmed: s
   }
   for (const request of openRequests(repo)) lines.push(`REQUEST-OPEN ${request.id} ${request.state} ${request.title}`)
   return lines
+}
+
+export type Activity = { kind: 'gone' } | { kind: 'idle'; quietMin: number } | { kind: 'active'; reason: string } | { kind: 'unknown'; error: string }
+
+type Row = { agentIdentity?: unknown; connected?: unknown; status?: unknown; lastOutputAt?: unknown }
+
+export function activeMs(): number {
+  return envMs('ORCH_COORDINATOR_ACTIVE_SEC', 30 * 60)
+}
+
+export function judgeActivity(row: Row | undefined, screen: string | null, now: number, limitMs: number): Activity {
+  const agent = row?.agentIdentity !== undefined && row?.agentIdentity !== null && row?.agentIdentity !== ''
+  if (!row || !agent || row.connected === false || row.status === 'exited') return { kind: 'gone' }
+  if (screen === 'working' || screen === 'permission') return { kind: 'active', reason: `화면 ${screen}` }
+  const at = row.lastOutputAt
+  if (typeof at !== 'number' || !Number.isFinite(at) || at <= 0) return { kind: 'active', reason: '마지막 출력 시각 없음' }
+  const quiet = Math.max(0, now - at)
+  if (quiet < limitMs) return { kind: 'active', reason: `${Math.floor(quiet / 60_000)}분 전 출력` }
+  return { kind: 'idle', quietMin: Math.floor(quiet / 60_000) }
+}
+
+export function coordinatorActivity(handle: string, now = Date.now()): Activity {
+  const listed = orcaJson<{ terminals?: unknown }>(['terminal', 'list', '--limit', '10000'], { timeoutMs: 30_000 })
+  if (!listed.ok) return { kind: 'unknown', error: oneLine(listed.error).slice(0, 160) }
+  if (!Array.isArray(listed.data?.terminals)) return { kind: 'unknown', error: '터미널 목록 형식이 다르다' }
+  const row = listed.data.terminals.find((one): one is Row => isObject(one) && one.handle === handle)
+  const first = judgeActivity(row, null, now, activeMs())
+  if (first.kind !== 'idle') return first
+  // 출력이 오래 멈췄어도 권한 확인을 기다리거나 긴 명령을 돌리는 중일 수 있어 화면을 한 번 본다
+  const read = orcaJson<Record<string, unknown>>(['terminal', 'read', '--terminal', handle, '--screen', '--limit', '40'], { timeoutMs: 30_000 })
+  return judgeActivity(row, read.ok ? classify(screenTail(screenLines(read.data), 20)) : null, now, activeMs())
+}
+
+// 옮기기 전에 앞 코디네이터 터미널에 알린다. 실패하면 이유를, 성공하면 null 을 돌려준다
+export function notifyMoved(previous: string, next: string, run: string, repo: string): string | null {
+  const body = `${repo} 의 루프와 Run ${run} 의 코디네이터를 터미널 ${next} 이 넘겨받았다. 이 세션은 더 이상 이 Run 의 질문을 받지 않는다. ` +
+    `이 세션이 계속 맡아야 하면 이 세션에서 orca orchestration run-use --id ${run} 과 orch loop start 를 다시 부른다.`
+  const sent = orcaJson<unknown>(['orchestration', 'send', '--to', previous, '--type', 'status', '--subject', `LOOP-HANDLE-MOVED ${previous} → ${next}`, '--body', body, '--json'], { timeoutMs: 30_000 })
+  return sent.ok ? null : oneLine(sent.error).slice(0, 200)
 }

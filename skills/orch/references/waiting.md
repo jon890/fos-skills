@@ -83,7 +83,7 @@ Claude Code 가 대화 문맥을 압축하면 `SessionStart` 훅이 현재 Run �
 ## 상태 확인과 옛 명령
 
 압축·계정 전환 뒤 `orch status` 와 `orch doctor --run` 으로 루프가 살아 있는지 확인한다. LOOP-DEAD 는 루프를 다시 시작하라는 뜻이다. 다시 시작한 루프는 앞서 멈춘 시간을 LOOP-RESTARTED 로 알린다.
-같은 Run 을 `orca orchestration run-use` 로 새 코디네이터 터미널에 묶고 `orch loop start` 를 부르면, 옛 터미널에서 돌던 루프를 새 터미널로 다시 띄운다. 성공하면 `LOOP-RESTARTED-HANDLE <옛 핸들> → <새 핸들>` 이 나온다. 터미널 기록이 없는 옛 루프는 `orch loop stop` 뒤 `orch loop start` 로 다시 띄운다.
+같은 Run 을 `orca orchestration run-use` 로 새 코디네이터 터미널에 묶고 `orch loop start` 를 부르면, 옛 터미널에서 돌던 루프를 새 터미널로 다시 띄운다. 성공하면 `LOOP-RESTARTED-HANDLE <옛 핸들> → <새 핸들>` 이 나온다. 옛 터미널의 코디네이터가 일하는 중(화면이 작업 중이거나 30분 안에 출력했다)이면 옮기지 않고 `LOOP-REPLACE-HELD <옛 핸들> <이유>` 와 Run 을 앞 터미널에 되돌리는 `LOOP-REBIND` 명령을 낸다. 같은 Run 에 코디네이터가 둘이면 질문이 갈려 유실과 중복 답이 생긴다. 그 세션은 코디네이터를 맡지 않고 `LOOP-REBIND` 명령으로 되돌린다. 사용자가 넘겨받기를 확인했을 때만 `--take-over --confirmed "<사용자 답>"` 으로 옮긴다. 옮길 때는 옛 터미널에 `LOOP-HANDLE-MOVED` 를 먼저 보낸다. 터미널 기록이 없는 옛 루프는 `orch loop stop` 뒤 `orch loop start` 로 다시 띄운다.
 WAITER-LEFT 는 옛 대기 프로세스가 남았다는 뜻이다. 출력의 pid 를 확인하고 안내한 kill 명령으로 직접 끝낸다. 스크립트는 자동 종료하지 않는다.
 `orch wait` 와 하위 명령, 옛 NEXT_WAIT, `orch worker nudge` 는 RETIRED 한 줄과 종료 코드 2 로 끝난다. worker 메시지는 `orch worker send`, 화면 조회는 `orch worker screen <터미널>` 을 쓴다. 보고 없이 턴을 끝낸 worker(「Worker stopped without reporting」)는 PR 이 없어도 `orch worker continue --dispatch <id>` 로 이어 가게 한다(규칙은 [`replying.md`](replying.md) 의 후속 지시 절). PR 없는 작업은 띄울 때 `orch worker launch --no-pr` 로 기록한다.
 
