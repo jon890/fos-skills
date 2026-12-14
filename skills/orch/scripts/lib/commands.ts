@@ -249,6 +249,7 @@ const ROWS: Row[] = [
     skip: a => hasRequestJsonArgs(a) ? ['repo', 'run'] : [],
     usage: 'orch request send --to <경로 또는 이름> --title <제목> (--body <글> | --body-file <파일>) [--notice | --delivery-id <ID> --repo <원본> --run <Run> --json]',
   },
+  { group: 'request', verb: 'receiver', script: 'request/orch-request.ts', prepend: ['receiver'], usage: 'orch request receiver --to <경로 또는 이름> --repo <원본> [--json]' },
   { group: 'request', verb: 'get', script: 'request/orch-request.ts', prepend: ['get'], usage: 'orch request get --repo <저장소> --id <번호> --json | orch request get --to <대상> --repo <원본> --run <Run> (--id <번호> | --delivery-id <ID>) [--after-version <버전>] --json' },
   ...[
     ['propose-scope', '--to <대상> --repo <원본> --run <Run> --proposal-id <ID> --scope-version <버전> --body-file <파일> --json'],

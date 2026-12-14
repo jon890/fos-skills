@@ -186,6 +186,20 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 
 타이머 상한은 `skills/orch/scripts/core/config-schema.ts` 의 `TIMER_MAX_SEC` 가 정한다. `contracts.merge_command` 와 `contracts.paths` 는 함께 넣거나 함께 지운다. 큐, 마무리의 짝 조건은 [마무리 설정 파일](../skills/orch/references/overlay.md#마무리-설정-파일)을 따른다.
 
+## 받는 메인 조회 결과
+
+`orch request receiver --to <대상> --repo <송신 저장소> --json` 은 요청을 보내기 전에 받는 메인을 조회한다.
+조회 결과는 종료 코드 0과 JSON 한 줄로 돌려준다.
+
+| `state` | 뜻 | 추가 필드 |
+| --- | --- | --- |
+| `main` | 요청을 받을 메인이 있다 | `run` 은 받는 Run ID다. `via` 는 위임을 맡은 저장소의 절대 경로이며, 대상 저장소의 메인이 받으면 `null` 이다 |
+| `none` | 요청을 받을 메인이 없다 | 없음 |
+| `unknown` | Orca 조회에 실패해 메인을 판정할 수 없다 | `reason` 은 조회 실패 이유다 |
+
+잘못된 인자나 저장소 경로는 기존 요청 명령과 같은 오류 형식인 `{ "code": "...", "reason": "..." }` 과 0이 아닌 종료 코드로 돌려준다.
+`--json` 을 생략하면 `REQUEST-MAIN`, `REQUEST-NO-MAIN`, `REQUEST-MAIN-UNKNOWN` 중 하나로 시작하는 한 줄을 출력한다.
+
 ## 보드 파일
 
 보드의 기본 위치는 Git 작업 트리의 `.orch/board.json`이다. Git 밖에서 시작한 세션은 `~/.orch/board.json`을 사용한다. 새 파일이 없으면 기존 `.omc` 경로를 찾는다. `finish.board`로 명시한 위치가 기본값보다 앞선다. 경로 선택과 이전 방법은 [work-board README](../extensions/work-board/README.md#보드에-항목-적기)와 [orch 설정 문서](../skills/orch/references/overlay.md#옛-구조에서-옮기기)에 있다.
