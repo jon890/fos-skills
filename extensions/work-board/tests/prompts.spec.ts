@@ -16,7 +16,7 @@ test('피드백 요청문은 기존 판정 절차를 가리키고 알림까지 �
 
 test('피드백 버튼은 개수가 있을 때만 보이고 f가 요청문을 채운다', () => {
   const hook = read('extensions/work-board/hooks/register.js')
-  assert.match(hook, /feedbackCount > 0 \? \[Button\(\{/)
+  assert.match(hook, /feedbackCount\s*>\s*0\s*\?\s*\[\s*Button\(\{/)
   assert.match(hook, /label: '피드백 반영 \(' \+ feedbackCount \+ '\)'/)
   assert.match(hook, /key: 'feedback',[\s\S]*?hotkey: 'f',[\s\S]*?fillPrompt\(\$, FEEDBACK_PROMPT\)/)
   assert.match(hook, /every: FEEDBACK_MS, read: \(\) => loadFeedbackCount\(\$\)/)
