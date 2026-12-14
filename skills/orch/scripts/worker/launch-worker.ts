@@ -1939,6 +1939,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
         const left = leftTerminals(worktree)
         if (left) err(`실패한 띄우기가 남긴 터미널을 확인한다:\n${left}`)
       } catch (e) {
+        // oxlint-disable-next-line eslint/no-unsafe-finally -- 진단을 읽는 중 발생한 예상 밖 오류를 호출자에게 전한다.
         if (!(e instanceof Stop)) throw e
       }
     }

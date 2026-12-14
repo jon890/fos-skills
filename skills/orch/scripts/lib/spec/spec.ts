@@ -326,7 +326,7 @@ export function artifactInstruction(text: string, repo: string, worktree: string
   const name = basename(worktree)
   const result = ['파일 경로 안내. 일회성 파일은 작업 환경에서 `orch paths tmp`를 한 번 실행해 받은 고유 폴더에 둔다.']
   if (allows(spec.meta, 'pr-create')) {
-    result.push(`PR 본문은 그 폴더의 \`pr-body-${name.replace(/[^\p{L}\p{N}_.-]/gu, '-')}\.md\`에 쓰고 PR을 열 때까지 보관한다.`)
+    result.push(`PR 본문은 그 폴더의 \`pr-body-${name.replace(/[^\p{L}\p{N}_.-]/gu, '-')}.md\`에 쓰고 PR을 열 때까지 보관한다.`)
   }
   const data = boardId && boardId !== '.' && boardId !== '..' && !/[/\\`\x00-\x1f\x7f]/.test(boardId) ? `data/${boardId}/` : null
   if (data) {

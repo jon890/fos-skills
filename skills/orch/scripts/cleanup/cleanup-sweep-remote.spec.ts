@@ -19,7 +19,7 @@ function takenOver(name: string, opts: TakeOver = {}): string {
     releaseState: 'retained',
     ownershipState: 'user_owned',
     retainedReason: 'user_takeover',
-    ...((opts.row?.resource as Row | undefined) ?? {}),
+    ...(opts.row?.resource as Row | undefined),
   }
   const worker: Row = {
     runId: 'run_x',
@@ -27,10 +27,10 @@ function takenOver(name: string, opts: TakeOver = {}): string {
     dispatchStatus: 'completed',
     workerState: 'succeeded',
     agentTerminalHandle: 'term_t',
-    ...(opts.row ?? {}),
+    ...opts.row,
     resource,
   }
-  fx.terminals = [{ handle: 'term_t', worktreePath: path, ...(opts.entry ?? {}) }]
+  fx.terminals = [{ handle: 'term_t', worktreePath: path, ...opts.entry }]
   fx.processes = idleShell(path, 'term_t', opts.child).processes
   fx.allWorkers = [worker]
   fx.workers = opts.otherRun ? [] : [worker]

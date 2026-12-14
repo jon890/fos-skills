@@ -111,7 +111,7 @@ describe('check-skill-docs 명령', () => {
     assert.equal(done.code, 1, done.stderr)
     assert.equal(
       done.stdout,
-      ['demo/README.md: 7행 [QUOTE] 낫표: 따옴표(\"\")나 백틱으로 바꾸거나 강조 없이 쓴다', 'demo/README.md: 7행 [DOT] 가운뎃점: 쉼표나 \"와/과\"로 잇거나 목록으로 나눈다', ''].join('\n'),
+      ['demo/README.md: 7행 [QUOTE] 낫표: 따옴표("")나 백틱으로 바꾸거나 강조 없이 쓴다', 'demo/README.md: 7행 [DOT] 가운뎃점: 쉼표나 "와/과"로 잇거나 목록으로 나눈다', ''].join('\n'),
     )
   })
 

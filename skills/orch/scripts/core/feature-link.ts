@@ -67,7 +67,7 @@ function designSection(text: string): [number, number] | null {
   return [start + 1, rest < 0 ? lines.length : start + 1 + rest]
 }
 
-const confirmLines = (text: string): number[] => text.split('\n').flatMap((line, index) => /^확인:/.test(line) ? [index + 1] : [])
+const confirmLines = (text: string): number[] => text.split('\n').flatMap((line, index) => line.startsWith('확인:') ? [index + 1] : [])
 
 // 폴더 하나에 대해 PR 이 끝낸 기능 단계 목록(겹치지 않게, 순서대로)
 export function linkStages(input: LinkInput, folder: string, source: 'files' | 'body'): StageName[] {

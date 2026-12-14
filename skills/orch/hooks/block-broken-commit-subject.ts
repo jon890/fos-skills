@@ -75,7 +75,7 @@ function pushSources(args: (string | null)[]): string[] | null {
   if (!refspecs.length) return ['HEAD']
   const sources: string[] = []
   for (const refspec of refspecs) {
-    if (refspec === 'tag' || /[*?\[\]]/.test(refspec)) return null
+    if (refspec === 'tag' || /[*?[\]]/.test(refspec)) return null
     const [source, , extra] = refspec.replace(/^\+/, '').split(':')
     if (extra !== undefined || source.startsWith('-')) return null
     if (source) sources.push(source) // :branch 는 삭제라 커밋을 보내지 않는다.

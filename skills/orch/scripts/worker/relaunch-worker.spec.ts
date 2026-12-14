@@ -592,7 +592,7 @@ describe('다시 띄우기의 갈래', () => {
     const config = existsSync(configFile) ? JSON.parse(readFileSync(configFile, 'utf8')) : {}
     const board = join(tmp, 'board.json')
     mkdirSync(join(repo, '.orch'), { recursive: true })
-    writeFileSync(configFile, JSON.stringify({ ...config, finish: { ...(config.finish ?? {}), board } }))
+    writeFileSync(configFile, JSON.stringify({ ...config, finish: { ...config.finish, board } }))
     writeFileSync(board, JSON.stringify({ items: [{ id: 'feat-b', title: '기능 B', status: 'wait', branch: 'feat/a' }] }))
     env.ORCH_CAPACITY_FORCE = 'cpu'
     const waiting = relaunch()

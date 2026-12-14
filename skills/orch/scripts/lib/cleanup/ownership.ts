@@ -169,7 +169,7 @@ export async function allWorkers(
 }
 
 async function readRuns(ids: RunInfo[], read: (run: RunInfo) => Promise<WorkerRow[]>): Promise<WorkerRow[]> {
-  const results: WorkerRow[][] = new Array(ids.length)
+  const results: WorkerRow[][] = []
   let next = 0
   let failure: unknown = null
   const lane = async () => {

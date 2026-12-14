@@ -47,7 +47,7 @@ export function notifyRun(run: string, kind: string, text: string, pr: number | 
   if (mine?.peer) return { ok: true, id: 'peer' }
   const args = ['orchestration', 'send', '--to', `run:${run}`, '--type', 'status',
     '--subject', options.subject ?? `${kind} ${text.replace(/\s+/g, ' ').slice(0, 80)}`, '--body', text,
-    '--payload', JSON.stringify({ source: options.source ?? 'orch-loop', kind, pr, ...(options.repo ? { repo: options.repo } : {}), ...(options.extra ?? {}) })]
+    '--payload', JSON.stringify({ source: options.source ?? 'orch-loop', kind, pr, ...(options.repo ? { repo: options.repo } : {}), ...options.extra })]
   let sent = orcaJson<Json>([...args, '--from', `run:${run}`])
   if (!sent.ok && sent.error.includes('consumer_fenced')) sent = orcaJson<Json>(args)
   const outcome = noticeOutcome(sent)

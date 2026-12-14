@@ -386,7 +386,7 @@ describe('질문 확인', () => {
     assert.equal(logText().match(/^WATCH-ERROR questions: /gm)?.length, 2, logText())
     orca({})
     once()
-    assert.equal(loopState()?.errors && (loopState()?.errors as Json)['questions@r'], null)
+    assert.equal((loopState()?.errors as Json | undefined)?.['questions@r'], null)
     orca({ fail: true })
     once()
     assert.equal(notStalls().length, 2, JSON.stringify(events()))
@@ -538,7 +538,7 @@ describe('정리와 보드 동기화', () => {
       events().map((line) => line.text),
       ['cleanup: 종료 코드 2'],
     )
-    assert.equal((loopState()?.errors as Json)['cleanup@r'], '종료 코드 2')
+    assert.equal((loopState()?.errors as Json | undefined)?.['cleanup@r'], '종료 코드 2')
   })
 })
 

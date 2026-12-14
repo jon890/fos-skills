@@ -872,7 +872,7 @@ function checkFeedback(repo: string, config: unknown): string[] {
     const accepted = !isCore(candidate) ? acceptedPr(candidate) : null
     const merged = accepted ? prResult(repo, accepted).state === 'merged' : false
     if (!status.startsWith('반영됨 ') && !status.startsWith('기각(') && !merged) continue
-    if (isCore(candidate) && /^기각\(중복:/.test(status)) continue
+    if (isCore(candidate) && status.startsWith('기각(중복:')) continue
     const detail = merged ? `저장소 PR #${accepted} 머지됨` : status
     if (!sent) lines.push(`FEEDBACK-NOTICE ${candidate.title}: ${detail}`)
     try {

@@ -834,7 +834,7 @@ function dynamicDestination(program: string, argv: Word[]): boolean {
     }
     operands.push(argv[i])
   }
-  if (program === 'scp' || program === 'rsync' || program === 'sftp') return operands.some((w) => w.dynamic && (/^\$/.test(w.text) || /\$[^:]*:/.test(w.text)))
+  if (program === 'scp' || program === 'rsync' || program === 'sftp') return operands.some((w) => w.dynamic && (w.text.startsWith('$') || /\$[^:]*:/.test(w.text)))
   return operands.length > 0 && operands[0].dynamic
 }
 

@@ -461,7 +461,7 @@ export function urlsplitPath(raw: string): Split {
   }
   let netloc = ''
   if (url.startsWith('//')) {
-    const end = [...url.slice(2)].findIndex((ch) => '/?#'.includes(ch))
+    const end = Array.from(url.slice(2)).findIndex((ch) => '/?#'.includes(ch))
     const cut = end < 0 ? url.length : end + 2
     netloc = url.slice(2, cut)
     url = url.slice(cut)

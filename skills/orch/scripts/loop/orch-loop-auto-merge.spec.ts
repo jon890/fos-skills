@@ -648,7 +648,7 @@ describe('보류 표시', () => {
     github([pr(1)])
     once()
     assert.deepEqual(events('AUTO-MERGE'), [])
-    assert.ok(events('WATCH-ERROR').some((row) => /^auto-merge: 지시서를 읽지 못해 머지 보류를 확인할 수 없다/.test(String(row.text))))
+    assert.ok(events('WATCH-ERROR').some((row) => String(row.text).startsWith('auto-merge: 지시서를 읽지 못해 머지 보류를 확인할 수 없다')))
   })
 })
 

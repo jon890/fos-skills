@@ -82,7 +82,7 @@ const CODE_SPAN = /(?<!`)(?<!(?<!\\)\\(?:\\\\)*)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g
 // 글 안의 이스케이프하지 않은 `[` 는 받지 않는다. 앞의 본문까지 링크로 묶지 않고, 대괄호가 겹친 링크는 더 검사하는 쪽으로 틀린다.
 // 괄호 안은 주소와 선택한 제목(따옴표나 괄호)만 받는다. 공백으로 이어진 일반 문장이면 링크가 아니다.
 // 자리 표시 NUL(CODE_MARK)은 주소와 제목 어디에도 받지 않는다
-const MD_LINK = /(?<!(?<!\\)\\(?:\\\\)*)\[(?:\\.|[^\[\]\\])*\]\(\s*(?:<[^>\n\0]*>|(?:[^\s()<>\\\0]|\\.|\([^\s()\0]*\))+)?(?:\s+(?:"(?:\\.|[^"\\\0])*"|'(?:\\.|[^'\\\0])*'|\((?:\\.|[^)\\\0])*\)))?\s*\)/g
+const MD_LINK = /(?<!(?<!\\)\\(?:\\\\)*)\[(?:\\.|[^[\]\\])*\]\(\s*(?:<[^>\n\0]*>|(?:[^\s()<>\\\0]|\\.|\([^\s()\0]*\))+)?(?:\s+(?:"(?:\\.|[^"\\\0])*"|'(?:\\.|[^'\\\0])*'|\((?:\\.|[^)\\\0])*\)))?\s*\)/g
 
 // 기호 검사(QUOTE, DOT) 전에 더 지울 것. 주소와 경로는 본문 글자가 아니다. HTML 주석은 여러 줄에 걸치므로 checkLines 가 상태로 지운다
 const AUTOLINK = /<[a-z][a-z0-9+.-]*:[^>\s]*>/gi
@@ -115,7 +115,7 @@ function checkSymbols(path: string, n: number, line: string, found: Finding[], w
 // 검사가 이 자리의 기호를 보지 않으므로 고쳐 쓴 줄도 이 자리를 그대로 둔다
 const KEEP = [CODE_SPAN, /\]\([^)\n]*\)/g, AUTOLINK, BARE_URL, FILE_PATH, /<!--[^]*?-->/g]
 function keptMask(raw: string): boolean[] {
-  const mask = new Array<boolean>(raw.length).fill(false)
+  const mask = Array.from({ length: raw.length }, () => false)
   for (const pattern of KEEP) for (const m of raw.matchAll(pattern)) mask.fill(true, m.index, m.index + m[0].length)
   return mask
 }
@@ -184,7 +184,7 @@ const AUTOLINK_ONE = new RegExp(AUTOLINK.source, 'i')
 // 글 밖의 같은 줄에서 같은 길이로 닫히면 코드 스팬이 먼저 묶이므로 링크가 아니다
 function linkTextClosed(m: RegExpExecArray, text: string): boolean {
   // 글의 끝은 MD_LINK 의 글 부분과 같은 규칙으로 찾는다. 글 안의 이스케이프한 `\](` 는 경계가 아니다
-  const end = /^\[(?:\\.|[^\[\]\\])*\]/.exec(m[0])![0].length - 1
+  const end = /^\[(?:\\.|[^[\]\\])*\]/.exec(m[0])![0].length - 1
   return !spanCrosses(m[0].slice(0, end), text.slice(m.index + end))
 }
 
@@ -197,7 +197,7 @@ function spanCrosses(part: string, after: string): boolean {
 const BACKTICKS = /(?<!`)`+(?!`)/
 // 한 줄 안에서 닫힌 대괄호 묶음. 참조형 링크의 글과 식별자 안의 `<!--` 는 주석이 아니다.
 // 링크가 아닌 대괄호라도 주석으로 보지 않으면 그 글자를 더 검사하는 쪽으로 틀린다
-const BRACKET = /(?<!(?<!\\)\\(?:\\\\)*)\[(?:\\.|[^\[\]\\])*\]/
+const BRACKET = /(?<!(?<!\\)\\(?:\\\\)*)\[(?:\\.|[^[\]\\])*\]/
 // HTML 여는 태그. 따옴표로 감싼 속성 값 안의 `<!--` 는 주석이 아니다(CommonMark raw HTML). 이스케이프한 `\<` 는 태그가 아니다
 // 이스케이프하지 않은 태그 시작. 한 줄에서 끝나지 않은 태그를 찾는 데 쓴다. 이어 붙여 볼 줄 수는 MULTILINE_TAG_LINES 까지다
 const TAG_OPEN = /(?<!(?<!\\)\\(?:\\\\)*)<[A-Za-z]/
@@ -214,7 +214,7 @@ export type ScanState = { inComment: boolean; span: string; tagLeft: number }
 // 정의 줄은 이름, 주소, 선택한 제목만으로 끝나야 한다. 주소 뒤에 다른 글자가 이어지면 정의가 아니라 본문이다
 // 주소 문법은 MD_LINK 와 같다. 이스케이프하지 않은 괄호는 한 겹으로 짝이 맞아야 한다
 const REF_DEF = /^ {0,3}\[([^\]]+)\]:\s*(?:<[^>\n]*>|(?:[^\s()<>\\]|\\.|\([^\s()]*\))+)(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^)\\])*\)))?\s*$/
-const REF_LINK = /(?<!(?<!\\)\\(?:\\\\)*)\[((?:\\.|[^\[\]\\])*)\](?:\[((?:\\.|[^\[\]\\])*)\])?/g
+const REF_LINK = /(?<!(?<!\\)\\(?:\\\\)*)\[((?:\\.|[^[\]\\])*)\](?:\[((?:\\.|[^[\]\\])*)\])?/g
 const refLabel = (label: string) => label.trim().replace(/\s+/g, ' ').toLowerCase()
 
 // 본문의 정의 줄인지 본다. 주석이나 줄을 넘는 코드 스팬 안이면 정의가 아니다

@@ -296,10 +296,12 @@ function onSignal(signal: NodeJS.Signals): void {
   if (exiting) return
   exiting = true
   void stopChildren(signal).finally(() => {
-    active && closeJoins(active, `큐가 ${signal} 로 끝났다`)
-    active && dropCopy(stepContext, active)
-    active && endTurn(stepContext, active)
-    active && unlockQueue(active)
+    if (active) {
+      closeJoins(active, `큐가 ${signal} 로 끝났다`)
+      dropCopy(stepContext, active)
+      endTurn(stepContext, active)
+      unlockQueue(active)
+    }
     dropClaims()
     process.exit(signalCode(signal))
   })

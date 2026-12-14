@@ -162,7 +162,7 @@ test('금지 import 와 외부 상태 접근은 임시 파일의 줄 번호로 �
     assert.deepEqual(issues(schema, dir), [])
     writeFileSync(file, "import { fakeBin } from './fixtures/" + "fake-bin.ts'\n")
     assert.equal(testIssues(file).length, 1)
-    writeFileSync(file, 'const settings = {' + 'ORCA' + ': \"fake\"}\n')
+    writeFileSync(file, 'const settings = {' + 'ORCA' + ': "fake"}\n')
     assert.equal(testIssues(file).length, 1)
     for (const expression of ['pro' + 'cess.env.' + 'ORCA', 'env["' + 'GH' + '"]', 'pro' + 'cess.env["' + 'PATH' + '"]']) {
       writeFileSync(file, expression + ' = "fake"\n')

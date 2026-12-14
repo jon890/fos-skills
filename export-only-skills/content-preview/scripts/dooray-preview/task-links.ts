@@ -12,11 +12,11 @@ const WEB_ROUTE = /^\/(?:project\/tasks|task)(?:\/|$)/iu
 const ORG_ID = new RegExp(`^${ID}$`, 'i')
 const LINK_BASE = 'https://base.invalid/'
 const POST_REF = /^[^\s/]+\/\d+(?=\s|$)/u
-const BRACKET = /\\[^\r\n]|[\[\]]/gu
+const BRACKET = /\\[^\r\n]|[[\]]/gu
 const WORKFLOW = /^(registered|working|closed|backlog)$/
 // 짝을 이룬 백슬래시 뒤에서는 링크를 시작할 수 있다. 대괄호 검사를 위해 표시 글의 원문을 읽는다.
 const INLINE_LINK = /(?<!\\)(?:\\\\)*\[((?:\\[^\r\n]|(?!\]\()[^\\])*?)\]\([ \t\r\n]*(<[^\s<>]+>|[^\s<>()]+)(?:[ \t\r\n]+(?:"((?:\\[^\r\n]|[^"\\])*)"|'((?:\\[^\r\n]|[^'\\])*)'|\(((?:\\[^\r\n]|[^()\\])*)\)))?[ \t\r\n]*\)/gu
-const OTHER_LINK = /^(?:[ \t]*\[(?:\\[^\r\n]|[^\[\]\\])+\]:[ \t\r\n]*)(?<reference><[^\s<>]+>|[^\s<>`]+)|(?<anchor><a\b(?:[^>"']|"[^"]*"|'[^']*')*>)|<(?<auto>(?:(?:dooray|https?):)?\/\/[^\s<>]+)>|(?<address>(?:(?:dooray|https?):|(?<![\w:/]))\/\/[^\s<>()\[\]"`']+|(?<![\w/])\/(?:project\/tasks|task)\/[^\s<>()\[\]"`']+)/gimu
+const OTHER_LINK = /^(?:[ \t]*\[(?:\\[^\r\n]|[^[\]\\])+\]:[ \t\r\n]*)(?<reference><[^\s<>]+>|[^\s<>`]+)|(?<anchor><a\b(?:[^>"']|"[^"]*"|'[^']*')*>)|<(?<auto>(?:(?:dooray|https?):)?\/\/[^\s<>]+)>|(?<address>(?:(?:dooray|https?):|(?<![\w:/]))\/\/[^\s<>()[\]"`']+|(?<![\w/])\/(?:project\/tasks|task)\/[^\s<>()[\]"`']+)/gimu
 const HTML_ATTRIBUTE = /\s+([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?/gu
 const CHARACTER_REFERENCE = String.raw`&(#(?:[0-9]{1,7}|[xX][0-9a-fA-F]{1,6})|[A-Za-z][A-Za-z0-9]*);`
 const MARKDOWN_ADDRESS = new RegExp(String.raw`\\([\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e])|` + CHARACTER_REFERENCE, 'gu')
