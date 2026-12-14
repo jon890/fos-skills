@@ -253,6 +253,30 @@
    "cwd": "a",
    "git": [
     "rev-parse",
+    "--absolute-git-dir"
+   ],
+   "note": "절대경로 git 폴더",
+   "expect": {
+    "code": 0,
+    "stdout": "<root>/a/.git\n"
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "rev-parse",
+    "--absolute-git-dir"
+   ],
+   "note": "연결 워크트리의 절대경로 git 폴더",
+   "expect": {
+    "code": 0,
+    "stdout": "<root>/a/.git/worktrees/wt-x\n"
+   }
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "rev-parse",
     "--path-format=absolute",
     "--git-path",
     "info/exclude"
@@ -1795,6 +1819,144 @@
     "code": 128,
     "stdout": "",
     "stderr": "fatal: --worktree cannot be used with multiple working trees unless the config\nextension worktreeConfig is enabled. Please read \"CONFIGURATION FILE\"\nsection in \"git help worktree\" for details\n"
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "config",
+    "--local",
+    "extensions.worktreeConfig",
+    "true"
+   ],
+   "note": "워크트리 설정 확장을 켠다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c-feat",
+   "git": [
+    "config",
+    "--worktree",
+    "core.hooksPath",
+    "/hooks/feat"
+   ],
+   "note": "워크트리 설정을 쓴다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c-feat",
+   "git": [
+    "config",
+    "--worktree",
+    "--get",
+    "core.hooksPath"
+   ],
+   "note": "워크트리 설정을 읽는다",
+   "expect": {
+    "code": 0,
+    "stdout": "/hooks/feat\n"
+   }
+  },
+  {
+   "cwd": "c-feat",
+   "git": [
+    "config",
+    "--get",
+    "core.hooksPath"
+   ],
+   "note": "범위 없이 읽으면 워크트리 설정이 보인다",
+   "expect": {
+    "code": 0,
+    "stdout": "/hooks/feat\n"
+   }
+  },
+  {
+   "cwd": "c-feat",
+   "git": [
+    "config",
+    "--local",
+    "--get",
+    "core.hooksPath"
+   ],
+   "note": "공유 설정에는 없다",
+   "expect": {
+    "code": 1,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "config",
+    "--get",
+    "core.hooksPath"
+   ],
+   "note": "다른 워크트리에는 없다",
+   "expect": {
+    "code": 1,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "config",
+    "--worktree",
+    "--get",
+    "core.hooksPath"
+   ],
+   "note": "주 checkout 의 워크트리 설정",
+   "expect": {
+    "code": 1,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c-feat",
+   "git": [
+    "config",
+    "--worktree",
+    "--unset",
+    "core.hooksPath"
+   ],
+   "note": "워크트리 설정을 지운다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c-feat",
+   "git": [
+    "config",
+    "--worktree",
+    "--unset",
+    "core.hooksPath"
+   ],
+   "note": "없는 워크트리 설정을 지운다",
+   "expect": {
+    "code": 5,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c-feat",
+   "git": [
+    "config",
+    "--worktree",
+    "--get",
+    "core.hooksPath"
+   ],
+   "note": "지운 뒤 읽는다",
+   "expect": {
+    "code": 1,
+    "stdout": ""
    }
   },
   {

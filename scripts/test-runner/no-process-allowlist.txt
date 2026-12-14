@@ -108,7 +108,6 @@ skills/orch/scripts/lib/config-schema-readers.spec.ts
 skills/orch/scripts/lib/config-zone-readers.spec.ts
 skills/orch/scripts/lib/coordinator/captured-call.spec.ts
 skills/orch/scripts/lib/coordinator/context.spec.ts
-skills/orch/scripts/lib/coordinator/events.spec.ts
 skills/orch/scripts/lib/coordinator/loop.spec.ts
 skills/orch/scripts/lib/distribution/claims-start.spec.ts
 skills/orch/scripts/lib/distribution/claims.spec.ts
@@ -124,7 +123,6 @@ skills/orch/scripts/lib/github/gh-tick.spec.ts
 skills/orch/scripts/lib/github/github-contract.spec.ts
 skills/orch/scripts/lib/github/github-port.spec.ts
 skills/orch/scripts/lib/guard/guard.spec.ts
-skills/orch/scripts/lib/launch/commit-check.spec.ts
 skills/orch/scripts/lib/launch/fb-codex-ssh.spec.ts
 skills/orch/scripts/lib/launch/fb-commit-hook-message.spec.ts
 skills/orch/scripts/lib/launch/resume.spec.ts
@@ -137,9 +135,6 @@ skills/orch/scripts/lib/paths.spec.ts
 skills/orch/scripts/lib/pr/feature-evidence.spec.ts
 skills/orch/scripts/lib/pr/last-pr.spec.ts
 skills/orch/scripts/lib/pr/tell-worker.spec.ts
-skills/orch/scripts/lib/private-words-hook.spec.ts
-skills/orch/scripts/lib/private-words.spec.ts
-skills/orch/scripts/lib/proc.spec.ts
 skills/orch/scripts/lib/process.spec.ts
 skills/orch/scripts/lib/queue/finish-claim.spec.ts
 skills/orch/scripts/lib/queue/finish-marks.spec.ts
@@ -153,10 +148,8 @@ skills/orch/scripts/lib/records/knowledge-bundle.spec.ts
 skills/orch/scripts/lib/records/knowledge-send.spec.ts
 skills/orch/scripts/lib/retired.spec.ts
 skills/orch/scripts/lib/setup/init-apply.spec.ts
-skills/orch/scripts/lib/setup/shared-fragments.spec.ts
 skills/orch/scripts/lib/spec/fb-plan-stage.spec.ts
 skills/orch/scripts/lib/spec/template-script-path.spec.ts
-skills/orch/scripts/lib/usage/routing-report.spec.ts
 skills/orch/scripts/lib/worker/worker-limited.spec.ts
 skills/orch/scripts/loop/loop-coordinator-replace.spec.ts
 skills/orch/scripts/loop/orch-loop-auto-merge.spec.ts

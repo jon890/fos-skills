@@ -2,11 +2,12 @@
 // 가상 낱말과 가짜 장치 이름만 쓴다. 실제 목록(~/.config/orch/private-words.txt)과 실제 머신 정책은 읽지 않는다. 목록 경로, 머신 정책, 머신 폴더는 임시 폴더로 바꾼다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
+import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
+import { withGitExec } from '../../../../modules/kit/git-exec.ts'
 import { privateWordsLines } from '../doctor/orch-doctor.ts'
 import type { Visibility } from './private-words.ts'
 import {
@@ -23,7 +24,7 @@ import {
   readListedWords,
   readPrivateWords,
   redactLine,
-  repoVisibility,
+  repoVisibility as rememberedVisibility,
   textFindings,
   VISIBILITY_TTL_MS,
 } from './private-words.ts'
@@ -220,9 +221,12 @@ describe('찾기', () => {
 })
 
 describe('공개 여부 기억(REQ6)', () => {
+  // 기억의 열쇠(공통 git 폴더)는 git 메모리 가짜가 답한다
+  const mem = new MemoryGit()
+  const repoVisibility = (...args: Parameters<typeof rememberedVisibility>) => withGitExec(mem.exec, () => rememberedVisibility(...args))
   function repo(): string {
     const dir = mkdtempSync(join(tmp, 'repo-'))
-    assert.equal(spawnSync('git', ['init', '-q', dir]).status, 0)
+    assert.equal(mem.run(['init', '-q', dir]).code, 0)
     return dir
   }
 
