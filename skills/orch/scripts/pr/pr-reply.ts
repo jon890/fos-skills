@@ -1,4 +1,4 @@
-// 사용법: orch pr reply --pr <N> <회신 map> [--resolve --fix-commit <SHA>] [--dry-run] [--repo <owner>/<repo>]
+// 사용법: orch pr reply --pr <N> <회신 map> [--resolve (--fix-commit <SHA> | --no-fix)] [--dry-run] [--repo <owner>/<repo>]
 //
 // worker 가 자기 PR 의 리뷰 스레드에 회신하고 해결하는 명령이다. 안에서 review-fix 의 `review_threads.ts reply-batch` 를 부른다.
 // map 꼴, 회신을 리뷰 하나로 묶는 흐름, 실패 처리는 그 스크립트(skills/review-fix/scripts/review_threads.ts)가 소유한다.
@@ -6,6 +6,8 @@
 // 따로 둔 까닭: worker 가 `gh api` 로 답글과 resolveReviewThread 를 부르면 auto mode 분류기가 거부해 코디네이터가 대신 달았다(PR #1118).
 // 워크트리 권한 설정(worker/worktree-deny.ts)이 이 명령만 허용해, 허락 범위를 자기 PR 의 회신과 해결로 좁힌다.
 // 그래서 사용자 확인이 필요한 reply-batch 옵션(--with-pending, --allow-refs)은 받지 않는다.
+// 고친 스레드는 `--resolve --fix-commit <SHA>` 로, 범위 밖 지적처럼 고치지 않는 스레드는 근거를 회신 본문에 적고 `--resolve --no-fix` 로 닫는다.
+// 두 경우는 map 을 나눠 따로 부른다.
 // 그 확인이 필요하면 reply-batch 가 종료 코드 3 으로 아무것도 달지 않고 멈추고, worker 는 코디네이터에게 묻는다.
 //
 // GitHub API 한도(보조 한도 포함): reply-batch 가 1 로 끝나고 stderr 에 한도 문구가 있으면 `API-WAIT <PR> ...` 줄을 내고 기다렸다가 같은 인자로 다시 부른다.
@@ -24,7 +26,7 @@ import { parseArgs } from 'node:util'
 import { rateLimitOutput } from '../lib/github/gh-rate-limit.ts'
 import { oneLine } from '../lib/output.ts'
 
-export const USAGE = '사용법: orch pr reply --pr <N> <회신 map> [--resolve --fix-commit <SHA>] [--dry-run] [--repo <owner>/<repo>]'
+export const USAGE = '사용법: orch pr reply --pr <N> <회신 map> [--resolve (--fix-commit <SHA> | --no-fix)] [--dry-run] [--repo <owner>/<repo>]'
 const SHA = /^[0-9a-fA-F]{40}$/
 // 플러그인 번들에서 orch 와 review-fix 는 같은 skills 폴더 아래에 있다(lib/pr/merge-readiness.ts 의 threadsScript 와 같은 자리)
 export const THREADS_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'review-fix', 'scripts', 'review_threads.ts')
@@ -45,6 +47,7 @@ export function replyBatchArgs(argv: string[]): string[] {
         map: { type: 'string' },
         resolve: { type: 'boolean' },
         'fix-commit': { type: 'string' },
+        'no-fix': { type: 'boolean' },
         'dry-run': { type: 'boolean' },
         repo: { type: 'string' },
       },
@@ -59,8 +62,13 @@ export function replyBatchArgs(argv: string[]): string[] {
   const maps = [...(values.map === undefined ? [] : [values.map]), ...positionals]
   if (maps.length !== 1) throw new Usage('회신 map 파일을 하나 준다(위치 인자나 --map)')
   const fixCommit = values['fix-commit']
-  if (values.resolve && fixCommit === undefined) throw new Usage('--resolve 로 닫으려면 --fix-commit 에 push 한 수정 커밋의 40자리 SHA 를 준다')
+  const noFix = values['no-fix'] === true
+  if (noFix && fixCommit !== undefined) throw new Usage('--fix-commit 과 --no-fix 는 함께 주지 않는다. 고친 스레드와 고치지 않은 스레드는 map 을 나눠 따로 부른다')
+  if (values.resolve && fixCommit === undefined && !noFix) {
+    throw new Usage('--resolve 로 닫으려면 --fix-commit 에 push 한 수정 커밋의 40자리 SHA 를 준다. 고치지 않고 근거를 회신해 닫을 때는 --no-fix 를 준다')
+  }
   if (fixCommit !== undefined && !values.resolve) throw new Usage('--fix-commit 은 --resolve 와 함께 준다')
+  if (noFix && !values.resolve) throw new Usage('--no-fix 는 --resolve 와 함께 준다')
   if (fixCommit !== undefined && !SHA.test(fixCommit)) throw new Usage(`--fix-commit 은 40자리 커밋 SHA 다: ${fixCommit}`)
   if (values.repo !== undefined && !/^[^/\s]+\/[^/\s]+$/.test(values.repo)) throw new Usage(`--repo 는 <owner>/<repo> 꼴이다: ${values.repo}`)
   return [
@@ -68,6 +76,7 @@ export function replyBatchArgs(argv: string[]): string[] {
     '--pr',
     values.pr,
     ...(values.resolve && fixCommit ? ['--resolve', '--fix-commit', fixCommit] : []),
+    ...(values.resolve && noFix ? ['--resolve', '--no-fix'] : []),
     ...(values['dry-run'] ? ['--dry-run'] : []),
     ...(values.repo ? ['--repo', values.repo] : []),
     maps[0],

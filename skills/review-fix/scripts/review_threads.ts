@@ -5,8 +5,8 @@
 //   node review_threads.ts list     <owner> <repo> <PR번호>   미해결 스레드만
 //   node review_threads.ts list-all <owner> <repo> <PR번호>   resolve 된 것까지
 //   node review_threads.ts list --count <owner> <repo> <PR번호>   미해결 스레드 수만 정수로 낸다
-//   node review_threads.ts reply-batch [--pr N] [--resolve --fix-commit SHA] [--dry-run] [--with-pending] [--allow-refs] <map|->   답글을 리뷰 하나로 묶어 단다
-//   node review_threads.ts reply    [--pr N] [--resolve --fix-commit SHA] [--dry-run] <THREAD_ID> <본문파일>   한 건짜리 reply-batch
+//   node review_threads.ts reply-batch [--pr N] [--resolve (--fix-commit SHA | --no-fix)] [--dry-run] [--with-pending] [--allow-refs] <map|->   답글을 리뷰 하나로 묶어 단다
+//   node review_threads.ts reply    [--pr N] [--resolve (--fix-commit SHA | --no-fix)] [--dry-run] <THREAD_ID> <본문파일>   한 건짜리 reply-batch
 //   node review_threads.ts show     <THREAD_ID>   스레드의 전체 본문과 댓글. `list` 의 head 는 120자에서 잘린다
 //   node review_threads.ts carried  <owner> <repo> <PR번호> [--marker 문구]   회신에 문구가 든 스레드
 //   node review_threads.ts rounds   <owner> <repo> <PR번호> [--reviewer 로그인] [--limit N]   재리뷰 횟수와 계속할지 물을지
@@ -147,8 +147,8 @@ const USAGE = `사용법:
     review_threads.ts list     <owner> <repo> <PR번호>   미해결 스레드만
     review_threads.ts list-all <owner> <repo> <PR번호>   resolve 된 것까지
     review_threads.ts list --count <owner> <repo> <PR번호>   미해결 스레드 수만 정수로 낸다
-    review_threads.ts reply-batch [--pr N] [--resolve --fix-commit SHA] [--dry-run] [--with-pending] [--allow-refs] <map|->   답글을 리뷰 하나로 묶어 단다
-    review_threads.ts reply    [--pr N] [--resolve --fix-commit SHA] [--dry-run] <THREAD_ID> <본문파일>
+    review_threads.ts reply-batch [--pr N] [--resolve (--fix-commit SHA | --no-fix)] [--dry-run] [--with-pending] [--allow-refs] <map|->   답글을 리뷰 하나로 묶어 단다
+    review_threads.ts reply    [--pr N] [--resolve (--fix-commit SHA | --no-fix)] [--dry-run] <THREAD_ID> <본문파일>
     review_threads.ts show     <THREAD_ID>   스레드의 전체 본문과 댓글
     review_threads.ts carried  <owner> <repo> <PR번호> [--marker 문구]   회신에 문구가 든 스레드
     review_threads.ts rounds   <owner> <repo> <PR번호> [--reviewer 로그인] [--limit N]   재리뷰 횟수와 계속할지 물을지
@@ -170,14 +170,14 @@ function gh(args: string[], env: Record<string, string> = {}): [number, string, 
   return [done.code, done.stdout, done.stderr]
 }
 
-const KNOWN_FLAGS = new Set(['--count', '--resolve', '--dry-run', '--with-pending', '--allow-refs', '--repo', '--marker', '--pr', '--fix-commit', '--reviewer', '--limit'])
+const KNOWN_FLAGS = new Set(['--count', '--resolve', '--no-fix', '--dry-run', '--with-pending', '--allow-refs', '--repo', '--marker', '--pr', '--fix-commit', '--reviewer', '--limit'])
 const VALUE_FLAGS = new Set(['--repo', '--marker', '--pr', '--fix-commit', '--reviewer', '--limit'])
 
 const CALL_EXAMPLES: Record<string, string> = {
-  'reply-batch': `받는 꼴: reply-batch 의 map 은 JSON 객체 {"THREAD_ID": "본문"} 이거나 줄마다 THREAD_ID<탭>본문파일 인 TSV 다. --pr, --resolve --fix-commit SHA, --dry-run, --with-pending, --allow-refs, --repo 를 받는다.
+  'reply-batch': `받는 꼴: reply-batch 의 map 은 JSON 객체 {"THREAD_ID": "본문"} 이거나 줄마다 THREAD_ID<탭>본문파일 인 TSV 다. --pr, --resolve 와 함께 --fix-commit SHA 나 --no-fix, --dry-run, --with-pending, --allow-refs, --repo 를 받는다.
 예시: node review_threads.ts reply-batch --repo owner/repo --pr 1 map.json
 예시: node review_threads.ts reply-batch --repo owner/repo --pr 1 map.tsv`,
-  reply: `받는 꼴: reply 는 THREAD_ID 와 본문파일을 받는다. --pr, --resolve --fix-commit SHA, --dry-run, --repo 를 받는다.
+  reply: `받는 꼴: reply 는 THREAD_ID 와 본문파일을 받는다. --pr, --resolve 와 함께 --fix-commit SHA 나 --no-fix, --dry-run, --repo 를 받는다.
 예시: node review_threads.ts reply --repo owner/repo --pr 1 THREAD_ID body.md`,
   resolve: `받는 꼴: resolve 는 THREAD_ID 를 받는다. - 는 표준 입력에서 ID 를 읽는다.
 예시: node review_threads.ts resolve --repo owner/repo THREAD_ID`,
@@ -538,10 +538,11 @@ export function main(argv: string[]): number {
   if (unknown) return failUsage(`모르는 옵션: ${unknown}`, commandOf(argv))
   const countOnly = argv.includes('--count')
   const resolveAfter = argv.includes('--resolve')
+  const noFix = argv.includes('--no-fix')
   const dryRun = argv.includes('--dry-run')
   const withPending = argv.includes('--with-pending')
   const allowRefs = argv.includes('--allow-refs')
-  const flags = new Set(['--count', '--resolve', '--dry-run', '--with-pending', '--allow-refs'])
+  const flags = new Set(['--count', '--resolve', '--no-fix', '--dry-run', '--with-pending', '--allow-refs'])
   let args = argv.filter((a) => !flags.has(a))
   let givenOwner: string | undefined
   let givenRepo: string | undefined
@@ -596,11 +597,15 @@ export function main(argv: string[]): number {
     rest.splice(commitAt, 2)
   }
   // 답글 옵션을 다른 명령에서 조용히 버리면 `resolve --dry-run` 이 실제로 resolve 한다
-  const replyOnly = resolveAfter || dryRun || withPending || allowRefs || pr !== undefined
+  const replyOnly = resolveAfter || noFix || dryRun || withPending || allowRefs || pr !== undefined
   if (replyOnly && cmd !== 'reply' && cmd !== 'reply-batch') {
-    return failUsage(`--pr, --resolve, --dry-run, --with-pending, --allow-refs 는 reply 와 reply-batch 에만 쓴다: ${cmd}`, cmd)
+    return failUsage(`--pr, --resolve, --no-fix, --dry-run, --with-pending, --allow-refs 는 reply 와 reply-batch 에만 쓴다: ${cmd}`, cmd)
   }
-  if (resolveAfter && !fixCommit) return failUsage('--resolve 로 닫으려면 --fix-commit 에 push 한 수정 커밋 SHA 를 준다', cmd)
+  if (noFix && !resolveAfter) return failUsage('--no-fix 는 --resolve 와 함께 준다', cmd)
+  if (noFix && fixCommit) return failUsage('--fix-commit 과 --no-fix 는 함께 주지 않는다. 고친 스레드와 고치지 않은 스레드는 map 을 나눠 따로 단다', cmd)
+  if (resolveAfter && !fixCommit && !noFix) {
+    return failUsage('--resolve 로 닫으려면 --fix-commit 에 push 한 수정 커밋 SHA 를 주거나, 고치지 않고 근거를 회신해 닫을 때는 --no-fix 를 준다', cmd)
+  }
 
   // map 이 틀리면 호스트를 찾기 전에 멈춘다. 아무것도 달지 않는다
   let entries: Entry[] = []
@@ -641,7 +646,15 @@ export function main(argv: string[]): number {
   if (cmd === 'show') return rest.length === 1 ? cmdShow(host, rest[0]) : usage(cmd)
   if (cmd === 'reply' || cmd === 'reply-batch') {
     const repo = givenOwner && givenRepo ? `${givenOwner}/${givenRepo}` : undefined
-    const code = replyAsReview(([api, endpoint, ...callArgs]) => gh([api, endpoint, '--hostname', host, ...callArgs], { GH_HOST: host }), entries, { pr, host, repo, fixCommit, dryRun, withPending })
+    const code = replyAsReview(([api, endpoint, ...callArgs]) => gh([api, endpoint, '--hostname', host, ...callArgs], { GH_HOST: host }), entries, {
+      pr,
+      host,
+      repo,
+      fixCommit,
+      noFix,
+      dryRun,
+      withPending,
+    })
     // 이유는 review_reply 가 이미 냈다. 버전과 예시는 그 뒤에 붙인다.
     if (code === 2) write(2, `${scriptVersionLine()}\n${examplesFor(cmd)}\n`)
     return code

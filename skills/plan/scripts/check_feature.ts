@@ -4,6 +4,8 @@
 // cwd: 대상 저장소 루트.
 // 사용: node check_feature.ts docs/features/run-cancel/spec.md [--plan tasks/plan1-cancel/index.json] [--draft] [--list-proxy-decisions] [--base origin/main]
 // 종료 코드: 0 형식/연결 통과, 1 위반, 2 읽기/인자 오류.
+// 표준 출력의 마지막 줄은 늘 결과 요약(`check_feature: 통과(종료 코드 0)`, `위반 N건(종료 코드 1)`, `읽기 또는 인자 오류(종료 코드 2)`)이다.
+// 출력을 `| tail` 로 받으면 `$?` 가 tail 의 0 이 되어 실패를 통과로 읽기 쉬워, 종료 코드를 잃어도 결과를 알 수 있게 한다. --help 에는 붙이지 않는다.
 //
 // --base <ref> 는 `git diff <ref>` 로 이번 변경(작업 트리와 stage 포함)이 더하거나 고친 줄을 찾는다.
 // 그 밖의 줄에서 난 행 형식 위반은 stderr 경고로 낮추고 종료 코드에 넣지 않는다. 이미 머지된 예전 행 때문에 새 행 검사가 막히지 않게 하려는 것이다.
@@ -730,7 +732,7 @@ export function planIndexPath(path: string): string {
   return isDirectory ? posixJoin(path, 'index.json') : path
 }
 
-export type Run = { code: number; stdout: string; stderr: string }
+export type Run = { code: number; stdout: string; stderr: string; help?: true }
 
 // 인자를 읽고 검사한다. 출력은 쓰지 않고 돌려준다. verify_task 가 같은 폴더의 함수로 부른다
 export function run(argv: string[], cwd: string): Run {
@@ -741,7 +743,7 @@ export function run(argv: string[], cwd: string): Run {
     if (!(error instanceof UsageError)) throw error
     return { code: 2, stdout: '', stderr: `${USAGE.split('\n')[0]}\ncheck_feature.ts: error: ${error.message}\n` }
   }
-  if (parsed.help) return { code: 0, stdout: USAGE, stderr: '' }
+  if (parsed.help) return { code: 0, stdout: USAGE, stderr: '', help: true }
   const specArg = parsed.positionals.spec as string
   const planArg = parsed.options.plan as string | undefined
   const designArg = parsed.options.design as string | undefined
@@ -793,9 +795,21 @@ export function run(argv: string[], cwd: string): Run {
   return { code: problems.length ? 1 : 0, stdout: out, stderr }
 }
 
+// main 이 표준 출력 끝에 붙이는 결과 요약 줄. 위반 수는 run 이 낸 위반 줄 수다
+export function summaryLine(result: Run): string {
+  if (result.code === 0) return 'check_feature: 통과(종료 코드 0)'
+  if (result.code === 1) return `check_feature: 위반 ${result.stdout.split('\n').filter(Boolean).length}건(종료 코드 1)`
+  return `check_feature: 읽기 또는 인자 오류(종료 코드 ${result.code})`
+}
+
+// 표준 출력에 쓸 글. 검사 결과 줄 뒤에 결과 요약 줄을 붙인다
+export function mainStdout(result: Run): string {
+  return result.help ? result.stdout : `${result.stdout}${summaryLine(result)}\n`
+}
+
 export function main(argv: string[]): number {
   const result = run(argv, process.cwd())
-  if (result.stdout) write(1, result.stdout)
+  write(1, mainStdout(result))
   if (result.stderr) write(2, result.stderr)
   return result.code
 }
