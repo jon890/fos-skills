@@ -2,6 +2,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.7.1 (2026-12-15)
+
+- 명령이 자식 프로세스 실행, 출력, 표준 입력, 기다림, 시계를 io.ts 의 교체 자리 하나로 거치게 했다. 테스트가 main 을 같은 프로세스에서 부르게 하려는 것이며 동작과 출력은 그대로다
+
 ## 0.7.0 (2026-12-14)
 
 - 호환성: 옛 오버레이 자리 두 곳(`overlays/mac-cleanup.md`, `mac-cleanup-overlay.md`)을 더는 읽지 않는다. 파일을 `~/.claude/overlays/machine-cleanup.md` 로 옮긴다
