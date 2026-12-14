@@ -6,7 +6,6 @@
 //   reserve <저장소 열쇠> <항목> <상한>  인스턴스 env-b 하나를 후보로 예약을 시도하고 고른 인스턴스 id 나 거절 이유 낱말을 낸다
 // ORCA 가 가리키는 가짜 orca(handoff-fake-orca.ts 를 띄우는 감싸개)는 새 프로세스 없이 fakeOrca 로 평가한다. git 은 실제로 띄운다.
 // GITHUB_ISSUES_STATE 가 있으면 GitHub 는 그 상태 파일의 메모리 모델(tests/fixtures/issues-github.ts)이다.
-// 가짜 orca 를 실제로 띄우는 경계는 board-handoff.ts 를 띄우는 테스트(syncB, 되돌리기)가 본다.
 import { resolve } from 'node:path'
 import { distributeTick, relaySyncTick, reserveInstance } from '../../scripts/lib/distribution/distribute.ts'
 import { ensureIssueForDistribution } from '../../scripts/lib/board/issues.ts'

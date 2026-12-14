@@ -24,11 +24,22 @@
 //     node private-words.ts commit-msg <파일>   커밋 메시지를 본다. `git commit -v` 의 자르는 줄(>8) 아래는 보지 않는다
 // 종료 코드: 0 통과(목록 없음, 비공개 저장소 포함), 1 낱말이 있어 커밋을 거절한다, 2 검사하지 못했다
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+// git 실행. 테스트는 modules/kit/git-exec.ts 의 withGitExec 로 바꿔 끼운다. 이 파일은 훅이 사본으로 부르므로 그 모듈을 불러오지 않고 같은 열쇠의 자리를 읽는다
+type GitExec = (args: string[], opts: { cwd?: string; maxBuffer?: number }) => { code: number; stdout: string; stderr: string }
+const gitExecs = ((globalThis as unknown as Record<symbol, AsyncLocalStorage<GitExec> | undefined>)[Symbol.for('fos-skills.git-exec')] ??= new AsyncLocalStorage<GitExec>())
+function gitExec(args: string[], opts: { cwd?: string; maxBuffer?: number } = {}): { code: number; stdout: string; stderr: string } {
+  const injected = gitExecs.getStore()
+  if (injected) return injected(args, opts)
+  const done = spawnSync('git', args, { cwd: opts.cwd, maxBuffer: opts.maxBuffer, encoding: 'utf8' })
+  return { code: done.status ?? 1, stdout: done.stdout ?? '', stderr: done.stderr ?? '' }
+}
 
 export const VISIBILITY_TTL_MS = 60 * 60 * 1000
 export const FAILED_TTL_MS = 10 * 60 * 1000
@@ -214,19 +225,18 @@ export function nameFindings(names: string[], words: PrivateWord[]): Finding[] {
 }
 
 export function stagedNames(cwd: string = process.cwd()): string[] | null {
-  const done = spawnSync('git', ['diff', '--cached', '--name-only', '-z', '--no-renames', '--diff-filter=ACMT'], { cwd, encoding: 'utf8', maxBuffer: MAX_BUFFER })
-  return done.status === 0 ? done.stdout.split('\0').filter(Boolean) : null
+  const done = gitExec(['diff', '--cached', '--name-only', '-z', '--no-renames', '--diff-filter=ACMT'], { cwd, maxBuffer: MAX_BUFFER })
+  return done.code === 0 ? done.stdout.split('\0').filter(Boolean) : null
 }
 
 // --text 로 바이너리로 보이는 파일(NUL 이 든 텍스트, .gitattributes 의 -diff)도 줄로 본다. --no-textconv 로 변환 전 내용을 본다.
 // 아주 큰 파일로 MAX_BUFFER 를 넘으면 읽지 못한 것이라 커밋을 거절한다(종료 코드 2)
 export function stagedDiff(cwd: string = process.cwd()): string | null {
-  const done = spawnSync(
-    'git',
-    ['-c', 'core.quotePath=false', 'diff', '--cached', '-U0', '--text', '--no-textconv', '--no-color', '--no-ext-diff', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/'],
-    { cwd, encoding: 'utf8', maxBuffer: MAX_BUFFER },
-  )
-  return done.status === 0 ? done.stdout : null
+  const done = gitExec(['-c', 'core.quotePath=false', 'diff', '--cached', '-U0', '--text', '--no-textconv', '--no-color', '--no-ext-diff', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/'], {
+    cwd,
+    maxBuffer: MAX_BUFFER,
+  })
+  return done.code === 0 ? done.stdout : null
 }
 
 function machineDir(): string {
@@ -239,8 +249,8 @@ function visibilityFile(): string {
 
 // 기억의 열쇠. 같은 저장소의 워크트리는 공통 git 폴더가 같다
 export function repoKey(cwd: string): string | null {
-  const done = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd, encoding: 'utf8' })
-  if (done.status !== 0 || !done.stdout.trim()) return null
+  const done = gitExec(['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd })
+  if (done.code !== 0 || !done.stdout.trim()) return null
   try {
     return realpathSync(done.stdout.trim())
   } catch {

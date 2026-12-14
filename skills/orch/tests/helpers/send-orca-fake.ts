@@ -9,10 +9,10 @@
 //     orchestration inbox --terminal dispatch:<d>    그 dispatch 의 답 메일함. 비어 있다
 //     orchestration run-current                      currentRun 을 적었을 때만 받는다
 //     terminal list                                   terminals 를 적었을 때만 받는다
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { withoutFollowUpTurn } from '../../scripts/core/follow-up-turn.ts'
-import type { RunResult, Runner } from '../../scripts/lib/proc.ts'
+import type { Runner } from '../../scripts/lib/proc.ts'
 
 // show 가 false 면 worker-show 는 inner 가 받는다(테스트가 따로 정한 응답을 쓸 때). receipt 는 send 의 응답 result 다
 export type FakeDispatch = { status?: string; run?: string; worktree?: string; handle?: string; agent?: string; sendFail?: boolean; show?: boolean; receipt?: unknown }
@@ -73,6 +73,8 @@ if (/^#!.*\\bnode\\b/.test(source) && !/^import /m.test(source)) {
 export type SendOrca = {
   // ORCA 로 줄 실행 파일
   orca: string
+  // 같은 뜻을 이 프로세스에서 답한다. 덧씌우기가 받지 않는 명령이면 null 이다(inner 로 넘길 자리). 프로세스를 띄우지 않는 테스트가 쓴다
+  answer(argv: string[]): { code: number; stdout: string; stderr: string; timedOut: false } | null
   // 상태를 바꾼다. dispatches 는 통째로 바뀐다
   set(state: SendState): void
   // 받은 send 와 reply
@@ -90,6 +92,7 @@ export function sendOrca(dir: string, inner: string | null, state: SendState = {
   set(state)
   return {
     orca,
+    answer: (argv) => answer(JSON.parse(readFileSync(file, 'utf8')) as SendState, argv, (line) => appendFileSync(log, JSON.stringify(line) + '\n')),
     set,
     sent: () =>
       existsSync(log)
@@ -106,8 +109,48 @@ export function bodyOf(sent: Sent): string {
   return withoutFollowUpTurn(sent.body)
 }
 
-// sendOrca 와 같은 뜻의 덧씌우기를 프로세스 없이 run 가짜로 준다(lib/proc.ts 의 withRun 에 넣는다).
-// 상태에 적은 dispatch 의 명령만 받고 나머지는 inner 로 넘긴다. argv[0] 이 orca 가 아닌 명령도 inner 로 넘긴다
+// 위 script 와 같은 뜻의 함수. 둘을 함께 고친다
+function answer(state: SendState, raw: string[], record: (sent: Sent) => void): { code: number; stdout: string; stderr: string; timedOut: false } | null {
+  const args = raw.filter((a) => a !== '--json' && a !== '--full')
+  const opt = (name: string) => {
+    const at = args.indexOf(name)
+    return at >= 0 ? args[at + 1] : null
+  }
+  const is = (a: string, b: string) => args[0] === a && args[1] === b
+  const print = (body: unknown, code = 0) => ({ code, stdout: JSON.stringify(body) + '\n', stderr: '', timedOut: false as const })
+  const sent = (kind: Sent['kind'], to: string | null) => record({ kind, to: to ?? '', subject: opt('--subject'), body: opt('--body') ?? '', run: opt('--run'), from: opt('--from'), id: opt('--id') })
+  const dispatchOf = (to: string | null) => (to && to.startsWith('dispatch:') && state.dispatches[to.slice(9)] ? to.slice(9) : null)
+  const shown = opt('--dispatch')
+  if (is('orchestration', 'worker-show') && shown && state.dispatches[shown] && state.dispatches[shown].show !== false) {
+    const d = state.dispatches[shown]
+    return print({
+      ok: true,
+      result: {
+        dispatch: { id: shown, status: d.status, runId: d.run || '', assigneeHandle: d.handle || '' },
+        worker: { worktreeId: d.worktree ? 'repo::' + d.worktree : '', agentTerminalHandle: d.handle || '', startOptions: { agent: d.agent || 'claude' } },
+        terminalResource: {},
+      },
+    })
+  }
+  const target = dispatchOf(opt('--to'))
+  if (is('orchestration', 'send') && target) {
+    const d = state.dispatches[target]
+    if (d.sendFail) return print({ ok: false, error: { code: 'send_failed', message: 'fake send failed' } }, 1)
+    sent('send', opt('--to'))
+    return print({ ok: true, result: d.receipt || { message: { id: 'msg_sent' } } })
+  }
+  if (is('orchestration', 'reply') && (state.replyTo || []).some((id) => id === '*' || id === opt('--id'))) {
+    sent('reply', opt('--id'))
+    return print({ ok: true, result: { message: { id: 'msg_reply' } } })
+  }
+  if (is('orchestration', 'inbox') && dispatchOf(opt('--terminal'))) return print({ ok: true, result: { messages: [] } })
+  if (is('orchestration', 'run-current') && 'currentRun' in state) return print({ ok: true, result: { runId: state.currentRun } })
+  if (is('terminal', 'list') && Array.isArray(state.terminals)) return print({ ok: true, result: { terminals: state.terminals.map((handle) => ({ handle, connected: true })) } })
+  return null
+}
+
+// sendOrca 와 같은 뜻의 덧씌우기를 파일 없이 run 가짜로 준다(lib/proc.ts 의 withRun 에 넣는다). 판단은 위 answer 가 한다.
+// argv[0] 이 ORCA(없으면 orca)인 명령 가운데 덧씌우기가 받는 것만 답하고, 나머지는 inner 로 넘긴다
 export type SendOrcaRun = {
   runner(inner: Runner): Runner
   set(state: SendState): void
@@ -117,48 +160,11 @@ export type SendOrcaRun = {
 export function sendOrcaRun(state: SendState = { dispatches: {} }): SendOrcaRun {
   let current = state
   const log: Sent[] = []
-  const print = (body: unknown, code = 0): RunResult => ({ code, stdout: `${JSON.stringify(body)}\n`, stderr: '', timedOut: false })
   const runner =
     (inner: Runner): Runner =>
     (argv, opts) => {
       if (argv[0] !== (process.env.ORCA || 'orca')) return inner(argv, opts)
-      const args = argv.slice(1).filter((a) => a !== '--json' && a !== '--full')
-      const opt = (name: string) => {
-        const at = args.indexOf(name)
-        return at >= 0 ? args[at + 1] : null
-      }
-      const is = (a: string, b: string) => args[0] === a && args[1] === b
-      const record = (kind: Sent['kind'], to: string | null) =>
-        log.push({ kind, to: to ?? '', subject: opt('--subject'), body: opt('--body') ?? '', run: opt('--run'), from: opt('--from'), id: opt('--id') })
-      const dispatchOf = (to: string | null) => (to && to.startsWith('dispatch:') && current.dispatches[to.slice(9)] ? to.slice(9) : null)
-      const shown = current.dispatches[opt('--dispatch') ?? '']
-      if (is('orchestration', 'worker-show') && shown && shown.show !== false) {
-        return print({
-          ok: true,
-          result: {
-            dispatch: { id: opt('--dispatch'), status: shown.status, runId: shown.run || '', assigneeHandle: shown.handle || '' },
-            worker: { worktreeId: shown.worktree ? 'repo::' + shown.worktree : '', agentTerminalHandle: shown.handle || '', startOptions: { agent: shown.agent || 'claude' } },
-            terminalResource: {},
-          },
-        })
-      }
-      const target = dispatchOf(opt('--to'))
-      if (is('orchestration', 'send') && target) {
-        const d = current.dispatches[target]
-        if (d.sendFail) return print({ ok: false, error: { code: 'send_failed', message: 'fake send failed' } }, 1)
-        record('send', opt('--to'))
-        return print({ ok: true, result: d.receipt || { message: { id: 'msg_sent' } } })
-      }
-      if (is('orchestration', 'reply') && (current.replyTo || []).some((id) => id === '*' || id === opt('--id'))) {
-        record('reply', opt('--id'))
-        return print({ ok: true, result: { message: { id: 'msg_reply' } } })
-      }
-      if (is('orchestration', 'inbox') && dispatchOf(opt('--terminal'))) return print({ ok: true, result: { messages: [] } })
-      if (is('orchestration', 'run-current') && 'currentRun' in current) return print({ ok: true, result: { runId: current.currentRun } })
-      if (is('terminal', 'list') && Array.isArray(current.terminals)) {
-        return print({ ok: true, result: { terminals: current.terminals.map((handle) => ({ handle, connected: true })) } })
-      }
-      return inner(argv, opts)
+      return answer(current, argv.slice(1), (line) => log.push(line)) ?? inner(argv, opts)
     }
   return {
     runner,
