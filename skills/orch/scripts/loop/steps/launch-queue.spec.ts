@@ -13,6 +13,7 @@ import { acquireQueueLock, releaseQueueLock } from '../../lib/queue/queue-lock.t
 import { exitText, failureText, noPrArg, retryLaunchWaits, startCallWorktree } from './launch-queue.ts'
 import { launchHistory } from '../../lib/launch/launch-history.ts'
 import { readLaunch } from '../../lib/launch/launched.ts'
+import { launchInProcess } from '../../../tests/helpers/launch-worker-inproc.ts'
 
 let root: string
 let repo: string
@@ -198,7 +199,8 @@ test('맥 상태 강제 전환에서 CLI가 대기하고 루프가 시작 경계
     return file
   }
   const spec = join(root, 'start.md')
-  writeFileSync(spec, '# 확인\n\n허락: 파일 읽기를 사용자가 허락했다.\nworker 선택: `claude` `claude-opus-5-5` effort `medium`. 행: impl-explore. 이유: 테스트.\n')
+  // 루프가 다시 띄우는 launch-worker 는 자식 프로세스라 진짜 지시서 검사를 쓴다. 그 검사를 통과하는 지시서다
+  writeFileSync(spec, '# 확인\n\n브랜치: `main`\n허락: 파일 읽기를 사용자가 허락했다. PR 은 열지 않는다.\nworker 선택: `claude` `claude-opus-5-5` effort `medium`. 행: impl-explore. 이유: 테스트.\n## 할 일\n루프 없이: 테스트 지시서다\n')
   const reached = join(root, 'reached')
   const notified = join(root, 'notified')
   const fakeOrca = fixture('orca', `#!/usr/bin/env node
@@ -227,18 +229,16 @@ const result = group === 'repo' ? { repo: { externalWorktreeVisibility: 'hide' }
 console.log(JSON.stringify({ ok: true, result }))
 `)
   const fakeEnv = {
-    ORCA: fakeOrca, SPEC_LINT: fixture('spec-lint.sh', '#!/bin/sh\nexit 0\n'),
+    ORCA: fakeOrca,
     GH: fixture('gh', '#!/bin/sh\necho "[]"\n'), ORCH_GH_CACHE: '0',
     ORCH_WORKER_CODEX_HOME: '',
     ORCA_CLAUDE_PROFILES: join(root, 'no-profiles'),
     PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH}`,
   }
-  const script = fileURLToPath(new URL('../../worker/launch-worker.ts', import.meta.url))
   const args = ['--worktree', repo, '--spec', spec, '--run', 'run_a', '--',
     '--agent', 'claude', '--model', 'claude-opus-5-5', '--effort', 'medium']
-  const first = await runAsync(scriptCommand(script, args), {
-    cwd: repo, env: fakeEnv,
-  })
+  // 처음 띄우기는 이 프로세스에서 launch-worker 의 main 을 부른다. 진짜 지시서 검사를 써서 루프의 다시 띄우기와 같은 검사를 받는다
+  const first = await launchInProcess(args, { cwd: repo, env: { ...process.env, ...fakeEnv } })
   assert.equal(first.code, 0, first.stdout + first.stderr)
   assert.match(first.stdout, /^LAUNCH-QUEUED /m)
   assert.equal(existsSync(reached), false)
