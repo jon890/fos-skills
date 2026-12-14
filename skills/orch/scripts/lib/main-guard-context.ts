@@ -1,5 +1,6 @@
 // 루프 한 틱이 띄우는 자식에게 저장소와 등록 Run 을 넘긴다. 닫힌 터미널의 run-current 에 기대지 않는다.
 // 자식은 같은 저장소의 아직 등록된 Run 만 믿는다. 틱 밖에서는 이전 환경을 복구한다.
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -66,13 +67,18 @@ const TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
   'worker send': ['worker launch'],
   'worker launch': ['worker worktree'],
 }
+// 자식 프로세스로 띄우던 명령을 같은 프로세스의 함수로 부르는 경계(worker/send-to-worker.ts 의 sendToWorker)다.
+// 그 흐름에서는 같은 pid 가 남긴 영수증도 자식이 받던 것처럼 승계한다. 토큰, 전이, 기록 파일 확인은 그대로 한다
+const inProcess = new AsyncLocalStorage<true>()
+export const withInProcessChild = <T>(action: () => T): T => inProcess.run(true, action)
+
 export const newOverrideToken = (): string => randomBytes(32).toString('hex')
 export const overrideHash = (token: string): string => createHash('sha256').update(token).digest('hex')
 
 export function inheritOverride(repo: string, command: string, reason: unknown): { main: string; reason: string } | null {
   try {
     const marker = JSON.parse(process.env[RECEIPT_ENV] ?? '')
-    if (typeof marker.file !== 'string' || typeof marker.pid !== 'number' || marker.pid === process.pid ||
+    if (typeof marker.file !== 'string' || typeof marker.pid !== 'number' || (marker.pid === process.pid && !inProcess.getStore()) ||
         typeof marker.token !== 'string' || !/^[a-f0-9]{64}$/.test(marker.token) ||
         !TRANSITIONS[marker.command]?.includes(command)) return null
     if (dirname(realPath(marker.file)) !== realPath(join(pathOf('state', repo), 'launched-workers', 'not-main'))) return null

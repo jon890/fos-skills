@@ -48,7 +48,7 @@ import { emit, oneLine, shortEnv, short, shortLine } from '../lib/output.ts'
 import type { Rule } from '../lib/output.ts'
 import { RunDeadline, runAsync, runInherit, scriptCommand, withRunCwd, withRunDeadline } from '../lib/proc.ts'
 import type { RunResult } from '../lib/proc.ts'
-import { RECEIPT_ENV } from '../lib/main-guard-context.ts'
+import { RECEIPT_ENV, withInProcessChild } from '../lib/main-guard-context.ts'
 import { pyStr, shQuote } from '../lib/py.ts'
 import { dismissQuestion } from '../lib/questions.ts'
 import { scriptPath } from '../lib/commands.ts'
@@ -836,7 +836,7 @@ export async function sendToWorker(args: string[], options: SendOptions): Promis
   const receipt = process.env[RECEIPT_ENV]
   let code: number
   try {
-    code = await calls.run(call, () => withRunCwd(call.cwd, () => withRunDeadline(deadline, () => main(atCwd(args, call.cwd)))))
+    code = await calls.run(call, () => withInProcessChild(() => withRunCwd(call.cwd, () => withRunDeadline(deadline, () => main(atCwd(args, call.cwd))))))
   } catch (e) {
     if (e instanceof RunDeadline) code = 124
     else {
