@@ -46,9 +46,15 @@ export function closedQuery(owner: string, name: string, branches: readonly stri
   return `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${parts.join(' ')} } }`
 }
 
+// gh-budget.ts 의 budgetGh 처럼 ORCH_GH_CACHE=0 이나 ORCH_GH_CACHE_TTL_SECONDS=0 이면 읽기와 쓰기를 모두 끈다
+function cacheOff(): boolean {
+  const raw = process.env.ORCH_GH_CACHE_TTL_SECONDS
+  return process.env.ORCH_GH_CACHE === '0' || (raw !== undefined && Number(raw) === 0)
+}
+
 // 실행 뒤 열린 PR 이 끝났을 때만 오래 기억한다
 function ttl(prs: Json[], launch: Launch): number {
-  if (process.env.ORCH_GH_CACHE === '0') return 0
+  if (cacheOff()) return 0
   const raw = process.env.ORCH_GH_CACHE_TTL_SECONDS
   const override = Number(raw)
   if (raw !== undefined && Number.isFinite(override) && override >= 0) return override
@@ -111,7 +117,7 @@ export function closedPrs(repo: string, launches: Map<string, Launch>, now = Dat
   const todo: string[] = []
   for (const [branch, launch] of launches) {
     const entry = cache[keyOf(branch, launch)]
-    if (isObject(entry) && entry.expires > now && Array.isArray(entry.prs) && process.env.ORCH_GH_CACHE !== '0') result.found.set(branch, entry.prs)
+    if (isObject(entry) && entry.expires > now && Array.isArray(entry.prs) && !cacheOff()) result.found.set(branch, entry.prs)
     else todo.push(branch)
   }
   try {

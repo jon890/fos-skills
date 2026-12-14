@@ -72,6 +72,16 @@ test('닫힌 PR 이 없는 브랜치 셋을 한 번의 묶음 조회로 읽고 �
   assert.equal(sweepCalls(f.calls()).length, first.length, '닫힌 PR 이 없어도 캐시해 다시 부르지 않는다')
 })
 
+test('캐시 시간을 0 으로 주면 남아 있던 훑기 캐시를 읽지 않고 다시 조회한다', async (t) => {
+  cacheOn(t)
+  f.history(launch({ dispatch: 'ctx_x', branch: 'feat/x' }))
+  await sweepRouting(f.dir, NOW)
+  const calls = sweepCalls(f.calls()).length
+  process.env.ORCH_GH_CACHE_TTL_SECONDS = '0'
+  await sweepRouting(f.dir, NOW)
+  assert.ok(sweepCalls(f.calls()).length > calls, '캐시를 끈 설정에서는 다시 조회한다')
+})
+
 test('오래된 이력과 이미 기록한 이력은 다시 조회하지 않는다', async () => {
   f.history(launch({ at: '2026-09-01T00:00:00Z' }))
   await sweepRouting(f.dir, NOW)
