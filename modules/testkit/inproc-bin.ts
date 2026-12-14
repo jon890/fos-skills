@@ -2,19 +2,21 @@
 // 테스트가 띄운 명령이 가짜를 수백 번 부르면 node 시작 비용이 파일 시간의 큰 몫이 된다. 같은 원본을 평가하므로 가짜의 뜻은 그대로다.
 //
 // 평가할 수 있는 원본: 첫 줄이 node shebang 이고 require 를 쓰는 동기 스크립트(CommonJS)다.
-//   - process.argv, process.env, process.exit, process.exitCode, process.stdout/stderr.write, process.cwd() 를 가짜로 준다.
+//   - process.argv, process.env, process.exit, process.exitCode, process.stdout/stderr.write, process.cwd(), console 을 가짜로 준다.
 //   - require('node:fs') 의 writeSync(1|2) 는 출력으로 모으고, readFileSync(0) 은 input 을 준다. 그 밖의 fs 호출은 진짜다.
 //   - 타이머나 Promise 로 출력을 미루는 원본, 자식에게 stdio 를 물려주는 원본은 평가하지 않는다. 그런 가짜는 프로세스로 띄운다.
 // 프로세스 경계(인자 전달, 종료 코드, stdout 꼴)는 평가로 확인하지 못한다. 그 확인은 가짜를 실제로 띄우는 테스트가 맡는다.
 
 import fs from 'node:fs'
+import { Console } from 'node:console'
+import { Writable } from 'node:stream'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 
 export type InprocResult = { code: number; stdout: string; stderr: string; timedOut: false }
 export type InprocOptions = { cwd?: string; env?: Record<string, string | undefined>; input?: string }
 
-type Compiled = (require: NodeJS.Require, process: unknown, module: { exports: unknown }, exports: unknown) => void
+type Compiled = (require: NodeJS.Require, process: unknown, module: { exports: unknown }, exports: unknown, console: Console) => void
 
 class Exit {
   readonly code: number
@@ -41,7 +43,7 @@ function compile(file: string): Compiled {
   let fn = compiled.get(key)
   if (!fn) {
     // shebang 줄은 빈 줄로 바꿔 오류 줄 번호를 원본과 맞춘다
-    fn = new Function('require', 'process', 'module', 'exports', source.replace(NODE_SHEBANG, '\n')) as Compiled
+    fn = new Function('require', 'process', 'module', 'exports', 'console', source.replace(NODE_SHEBANG, '\n')) as Compiled
     compiled.set(key, fn)
   }
   return fn
@@ -86,7 +88,16 @@ export function evalNodeBin(argv: string[], opts: InprocOptions = {}): InprocRes
   const module = { exports: {} }
   let code: number
   try {
-    compile(file)(fakeRequire, fakeProcess, module, module.exports)
+    // console.log 도 가짜 출력으로 모은다. 진짜 console 은 이 프로세스의 stdout 에 쓴다
+    const stream = (fd: number) =>
+      new Writable({
+        write(chunk, _encoding, done) {
+          write(fd, chunk)
+          done()
+        },
+      })
+    const fakeConsole = new Console({ stdout: stream(1), stderr: stream(2), colorMode: false })
+    compile(file)(fakeRequire, fakeProcess, module, module.exports, fakeConsole)
     code = fakeProcess.exitCode ?? 0
   } catch (e) {
     if (!(e instanceof Exit)) {

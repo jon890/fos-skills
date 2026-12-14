@@ -55,6 +55,13 @@ describe('가짜 실행 파일 평가', () => {
     }
   })
 
+  test('console 출력도 이 프로세스가 아니라 평가 결과의 stdout, stderr 로 모은다', () => {
+    const talk = bin('talk', "console.log('value %d', 3); console.info({ ok: true }); console.warn('warn'); console.error('error')")
+    const real = spawnSync(process.execPath, [talk], { encoding: 'utf8' })
+    const got = evalNodeBin([talk])
+    assert.deepEqual({ code: got.code, stdout: got.stdout, stderr: got.stderr }, { code: real.status, stdout: real.stdout, stderr: real.stderr })
+  })
+
   test('원본이 예외를 던지면 종료 코드 1 과 stderr 의 스택으로 낸다', () => {
     const broken = bin('broken', "throw new Error('깨진 가짜')")
     const got = evalNodeBin([broken])
