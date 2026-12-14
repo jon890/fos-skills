@@ -98,7 +98,9 @@ function ensureCommit(repo: string, oid: string, pr: string): boolean {
   return has()
 }
 
-function main(argv: string[]): number {
+// 테스트는 main 을 함수로 부른다. 직접 실행할 때만 스스로 부른다.
+// 실행 파일 경로(process.argv[1])로는 고르지 않는다. 테스트 실행기(memory-main.ts)가 argv[1] 을 이 파일로 바꾼 뒤 main 을 따로 불러 두 번 돈다
+export function main(argv: string[]): number {
   let values
   try {
     values = parseArgs({ args: expandArgs(argv, OPTIONS), options: OPTIONS, allowPositionals: false }).values
@@ -285,4 +287,6 @@ function main(argv: string[]): number {
   return stale ? 1 : 0
 }
 
-process.exitCode = main(process.argv.slice(2))
+if (import.meta.main) {
+  process.exitCode = main(process.argv.slice(2))
+}
