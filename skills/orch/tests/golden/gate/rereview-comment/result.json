@@ -1,5 +1,5 @@
 {
-  "stdout": "00:00 1 체크가 60초 넘게 전에 끝나 있어 다시 보는 대기를 건너뛴다\n00:00 BOT-REVIEW-REQUEST #1 aaaaaaaa\n00:00 REVIEW-WAIT 1 1분째 봇 리뷰를 기다린다(chatgpt-codex-connector 봇이 재리뷰가 필요한 지적(P0·P1)을 남겼다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다)\nGATE-PENDING 1\n  고친 커밋의 봇 재리뷰를 1분 기다렸지만 끝나지 않았다\n  chatgpt-codex-connector 봇이 재리뷰가 필요한 지적(P0·P1)을 남겼다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다\n",
+  "stdout": "00:00 1 체크가 60초 넘게 전에 끝나 있어 다시 보는 대기를 건너뛴다\n00:00 BOT-REVIEW-REQUEST #1 aaaaaaaa\n00:00 REVIEW-WAIT 1 1분째 봇 리뷰를 기다린다(chatgpt-codex-connector 봇이 재리뷰가 필요한 지적(P0·P1)을 남겼다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다)\n00:00 REVIEW-REQUEST-SKIP #1 지금 HEAD aaaaaaaa 에 이미 요청했다\nGATE-PENDING 1\n  고친 커밋의 봇 재리뷰를 1분 기다렸지만 끝나지 않았다\n  chatgpt-codex-connector 봇이 재리뷰가 필요한 지적(P0·P1)을 남겼다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다\n",
   "stderr": "",
   "code": 3,
   "states": {
