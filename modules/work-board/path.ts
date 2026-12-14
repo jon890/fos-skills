@@ -12,16 +12,26 @@ export function gitTop(cwd: string): string {
   return done.status === 0 ? (done.stdout ?? '').trim() : ''
 }
 
-// 테스트가 git 을 띄우지 않고 작업 트리 최상위를 정해 넣는 자리다. 동기 호출 안에서만 바꾼다
+// 테스트가 git 을 띄우지 않고 작업 트리 최상위를 정해 넣는 자리다. action 이 돌려준 Promise 가 끝날 때까지 바꿔 둔다.
+// 비동기 action 동안에는 다른 호출도 같은 finder 를 본다. 테스트는 호출을 하나씩 돌린다(orch 의 tests/helpers/in-process.ts)
 let topOf: (cwd: string) => string = gitTop
 export function withGitTop<T>(finder: (cwd: string) => string, action: () => T): T {
   const before = topOf
   topOf = finder
+  let result: T
   try {
-    return action()
-  } finally {
+    result = action()
+  } catch (e) {
     topOf = before
+    throw e
   }
+  if (result instanceof Promise) {
+    return result.finally(() => {
+      topOf = before
+    }) as T
+  }
+  topOf = before
+  return result
 }
 
 // 호출한 git 작업 트리의 최상위. git 밖에서는 세션의 홈 보드를 쓴다.
