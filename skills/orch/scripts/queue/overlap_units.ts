@@ -26,12 +26,16 @@
 //
 // 출력(표준 출력 한 줄): `바로 머지` 또는 `갱신 필요(이유)`. 오류는 표준 오류에 `오류: ...` 를 쓴다.
 // 종료 코드: 0 바로 머지, 1 갱신 필요, 2 판정하지 못함(사용법 오류, git 실패, 잘못된 정규식). 호출하는 쪽은 2 를 갱신 필요로 다룬다
+//
+// 머지 큐는 이 명령을 프로세스로 띄우지 않고 overlapVerdict 를 부른다. 판정과 오류 문구는 명령과 같다.
 
+import { existsSync, realpathSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { git } from '../lib/git.ts'
 import { groupMap, judge, parseSharedGroup, splitGlobs, verdictText } from '../core/overlap.ts'
-import type { SharedGroup } from '../core/overlap.ts'
+import type { SharedGroup, Verdict } from '../core/overlap.ts'
 import { pyRegExp } from '../lib/py.ts'
 import { short } from '../lib/output.ts'
 
@@ -83,31 +87,65 @@ function main(argv: string[]): number {
     process.stderr.write(`${USAGE}\noverlap_units: --base 와 --head 가 필요하다\n`)
     return 2
   }
-  const sharedPaths = values['shared-paths']
-  let groups: string[][]
-  let sharedGroups: SharedGroup[]
-  let files: [string[], string[]]
-  try {
-    if (sharedPaths) pyRegExp(sharedPaths)
-    sharedGroups = values['shared-group'].map(parseSharedGroup)
-    groups = values['unit-group'].map(splitGlobs)
-    groupMap(groups)
-    files = changedFiles(values.repo, values.base, values.head)
-  } catch (e) {
-    process.stderr.write(`오류: ${(e as Error).message}\n`)
+  const result = overlapVerdict({
+    base: values.base,
+    head: values.head,
+    sharedPaths: values['shared-paths'],
+    sharedGroups: values['shared-group'],
+    unitPrefix: values['unit-prefix'],
+    unitGroups: values['unit-group'],
+    docsGlob: values['docs-glob'],
+    repo: values.repo,
+  })
+  if ('error' in result) {
+    process.stderr.write(`오류: ${result.error}\n`)
     return 2
   }
-  const verdict = judge(files[0], files[1], {
-    sharedPaths,
-    sharedGroups,
-    unitPrefix: values['unit-prefix'],
-    docsGlobs: splitGlobs(values['docs-glob']),
-    groups,
-  })
-  // 짧은 출력(진입점의 orch queue overlap)은 판정 낱말이다. merge_queue 는 경로로 불러 지금 줄을 읽는다
+  const verdict = result.verdict
+  // 짧은 출력(진입점의 orch queue overlap)은 판정 낱말이다. 사람이 읽는 출력은 머지 큐의 판정 줄과 같은 글이다
   const shown = short() ? (verdict.update ? `UPDATE-NEEDED ${verdict.reason}` : 'MERGE-NOW') : verdictText(verdict)
   process.stdout.write(`${shown}\n`)
   return verdict.update ? 1 : 0
 }
 
-process.exitCode = main(process.argv.slice(2))
+// 명령의 옵션과 같은 이름의 값이다. 묶음 값(sharedGroups, unitGroups)은 옵션을 여러 번 준 것과 같다
+export type OverlapInput = {
+  base: string
+  head: string
+  sharedPaths?: string
+  sharedGroups?: readonly string[]
+  unitPrefix?: string
+  unitGroups?: readonly string[]
+  docsGlob?: string
+  repo?: string
+}
+
+// 명령이 판정하는 일을 함수로 한다. 판정하지 못하면(git 실패, 잘못된 정규식, 잘못된 묶음) error 에 명령이 `오류: ` 뒤에 쓰는 글을 준다
+export function overlapVerdict(input: OverlapInput): { verdict: Verdict } | { error: string } {
+  const sharedPaths = input.sharedPaths ?? ''
+  let groups: string[][]
+  let sharedGroups: SharedGroup[]
+  let files: [string[], string[]]
+  try {
+    if (sharedPaths) pyRegExp(sharedPaths)
+    sharedGroups = (input.sharedGroups ?? []).map(parseSharedGroup)
+    groups = (input.unitGroups ?? []).map(splitGlobs)
+    groupMap(groups)
+    files = changedFiles(input.repo ?? '.', input.base, input.head)
+  } catch (e) {
+    return { error: (e as Error).message }
+  }
+  return {
+    verdict: judge(files[0], files[1], {
+      sharedPaths,
+      sharedGroups,
+      unitPrefix: input.unitPrefix ?? 'modules/',
+      docsGlobs: splitGlobs(input.docsGlob ?? ''),
+      groups,
+    }),
+  }
+}
+
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  process.exitCode = main(process.argv.slice(2))
+}

@@ -197,8 +197,8 @@
 //
 // 모든 PR 이 머지되면 cleanup-sweep.ts --apply 로 머지된 worktree, 브랜치, 터미널, 지시서를 정리한다.
 // 정리가 실패해도 머지 결과는 바뀌지 않으므로 경고만 찍고 종료 코드는 0 이다.
-// CLEANUP_SWEEP 환경 변수로 정리 스크립트 경로를, OVERLAP_UNITS 로 판정 명령 경로를, GH 로 gh 실행 파일을 바꾼다.
-// 두 스크립트는 확장자로 인터프리터를 고른다(lib/proc.ts 의 scriptCommand).
+// CLEANUP_SWEEP 환경 변수로 정리 스크립트 경로를, GH 로 gh 실행 파일을 바꾼다.
+// 정리 스크립트는 확장자로 인터프리터를 고른다(lib/proc.ts 의 scriptCommand). 겹침 판정은 overlap_units.ts 의 overlapVerdict 를 함수로 부른다.
 //
 // PR 조회(gh pr view)가 실패하면 MERGE_QUEUE_GH_RETRIES 번(기본 3)까지 MERGE_QUEUE_GH_RETRY_SECONDS 초(기본 10)
 // 간격으로 다시 부른다. 일시 실패로 CI 를 통과한 PR 이 「체크 조회 실패」 로 보류되지 않게 하기 위해서다.

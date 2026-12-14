@@ -21,6 +21,9 @@ process.env.ORCH_PRIVATE_WORDS ??= '/dev/null'
 //   리뷰 체크 한도 판정: _check_runs(체크 실행 id 별 응답), _job_logs(job id 별 로그 글).
 // 가짜 git 은 rev-parse --verify 와 ls-remote 만 상태로 답하고 나머지는 0 으로 끝난다.
 // diff --name-status 는 state._name_status 를 내고, _name_status_code 가 있으면 그 코드로 끝난다. -C 와 -c 는 명령 앞에서 건너뛴다.
+// diff --name-only 는 _diff_sequence 를 차례로 내거나, 마지막 인자(<ref>@<_base_head> 를 먼저, 다음에 <ref>)로 _diff_files 에서 찾아 낸다.
+//   _diff_fails 면 그 글을 stderr 에 쓰고 1 로 끝나고, _diff_moves_base 면 base 쪽 diff 마다 _base_head 를 base1, base2 ... 로 옮긴다.
+//   merge-base <a> <b> 는 mb 를 낸다.
 // 그 밖의 rev-parse 는 저장소 밖처럼
 // 128 로 끝난다. 이벤트 실행기가 주 checkout 을 찾을 때 --repo 를 그대로 쓰게 하기 위해서다. merge-queue.spec.ts 만 쓰고,
 // merge-queue-overlap.spec.ts 는 진짜 git 과 임시 저장소를 쓴다.
@@ -292,11 +295,26 @@ if ((args[0] === '-C' ? args[2] : args[0]) === 'log') {
   if (state._log_rows?.length) fs.writeSync(1, state._log_rows.join('\\n') + '\\n')
   process.exit(0)
 }
-if (args[0] === 'diff' && args[1] === '--name-only') {
+// 겹침 판정(overlap_units.ts 의 overlapVerdict)은 git -C <저장소> 로 부르므로 -C 를 건너뛰고 본다
+const gitArgs = (() => { let i = 0; while (args[i] === '-C') i += 2; return args.slice(i) })()
+if (gitArgs[0] === 'merge-base' && gitArgs.length === 3) {
+  fs.writeSync(1, 'mb\\n')
+  process.exit(0)
+}
+if (gitArgs[0] === 'diff' && gitArgs[1] === '--name-only') {
   const state = JSON.parse(fs.readFileSync(process.env.FAKE_STATE, 'utf8'))
+  if (state._diff_fails) {
+    fs.writeSync(2, state._diff_fails + '\\n')
+    process.exit(1)
+  }
+  const to = gitArgs.at(-1)
   const index = state._diff_index ?? 0
-  const files = state._diff_sequence ? state._diff_sequence[index] ?? [] : state._diff_files?.[args.at(-1)] ?? []
+  const files = state._diff_sequence ? state._diff_sequence[index] ?? [] : state._diff_files?.[to + '@' + state._base_head] ?? state._diff_files?.[to] ?? []
   if (state._diff_sequence) state._diff_index = index + 1
+  if (state._diff_moves_base && to.endsWith('origin/main')) {
+    state._base_moves = (state._base_moves ?? 0) + 1
+    state._base_head = 'base' + state._base_moves
+  }
   fs.writeFileSync(process.env.FAKE_STATE, JSON.stringify(state))
   if (files.length) fs.writeSync(1, files.join('\\n') + '\\n')
   process.exit(0)

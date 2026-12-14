@@ -1,10 +1,10 @@
 // PR 변경 파일과 base 변경의 겹침 확인.
 
-import { isDoc, judge, parseSharedGroup } from '../../core/overlap.ts'
-import { NO_LIMIT_MS, run, scriptCommand } from '../../lib/proc.ts'
+import { isDoc, judge, parseSharedGroup, verdictText } from '../../core/overlap.ts'
+import { overlapVerdict } from '../overlap_units.ts'
 import type { StepContext } from './model.ts'
 import type { StepState } from './model.ts'
-import { chomp, git, log } from './runtime.ts'
+import { git, log } from './runtime.ts'
 
 export function fetchPrRefs(stepContext: StepContext, state: StepState): boolean {
   const p = state.p
@@ -79,33 +79,22 @@ export function needsUpdate(stepContext: StepContext, state: StepState): boolean
     return true
   }
   const judgedBase = git('rev-parse', '-q', '--verify', `origin/${p.base}`).stdout.trim()
-  const done = run(
-    scriptCommand(state.overlapUnits, [
-      '--base',
-      `origin/${p.base}`,
-      '--head',
-      p.ph,
-      // 값이 `-` 로 시작해도 옵션으로 읽히지 않도록 `=` 로 붙여 넘긴다
-      `--shared-paths=${o.sharedPaths}`,
-      ...o.sharedGroups.map((group) => `--shared-group=${group}`),
-      `--unit-prefix=${o.unitPrefix}`,
-      `--docs-glob=${o.docsGlob}`,
-      ...o.unitGroups.map((group) => `--unit-group=${group}`),
-    ]),
-    { timeoutMs: NO_LIMIT_MS },
-  )
-  // 옛 명령은 stderr 를 stdout 에 합쳐 읽었다. 판정 줄은 stdout 에, 오류는 stderr 에 나온다
-  const verdict = chomp(done.stdout + done.stderr)
-  if (done.code === 0) {
-    log(`${p.n} 판정: ${verdict}`)
-    // 판정한 base 를 적어 둔다. 머지 직전에 base 가 움직였는지 다시 본다
-    p.judgedBase = judgedBase
-    return false
-  }
-  if (done.code === 1) {
-    log(`${p.n} 판정: ${verdict}`)
+  const done = overlapVerdict({
+    base: `origin/${p.base}`,
+    head: p.ph,
+    sharedPaths: o.sharedPaths,
+    sharedGroups: o.sharedGroups,
+    unitPrefix: o.unitPrefix,
+    docsGlob: o.docsGlob,
+    unitGroups: o.unitGroups,
+  })
+  if ('error' in done) {
+    log(`${p.n} 판정: 갱신 필요(판정 실패: 오류: ${done.error.replaceAll('\n', ' ')})`)
     return true
   }
-  log(`${p.n} 판정: 갱신 필요(판정 실패: ${verdict.replaceAll('\n', ' ')})`)
-  return true
+  log(`${p.n} 판정: ${verdictText(done.verdict)}`)
+  if (done.verdict.update) return true
+  // 판정한 base 를 적어 둔다. 머지 직전에 base 가 움직였는지 다시 본다
+  p.judgedBase = judgedBase
+  return false
 }
