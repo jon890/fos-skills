@@ -1,3 +1,0 @@
-- `orch loop stop --run` 이 마지막 Run 을 빼고 루프가 끝날 때까지 등록 잠금(`state/loop-runs.lock`)을 쥔다. 그사이 다른 세션의 `orch loop start` 는 꺼질 루프에 합류하지 않고 기다렸다가 새 루프를 띄운다.
-- 등록 잠금을 30초 안에 얻지 못하면 `orch loop stop` 은 `LOOP-STOP-BUSY`, `orch loop start` 는 `LOOP-RUNS-BUSY` 와 종료 코드 1 을 낸다. 그 밖의 출력은 그대로다.
-- Run 하나를 빼는 종료의 판정을 결과 값으로 돌려주는 `stopRun` 을 `loop/lifecycle.ts` 에 둔다. 다음에 들어올 세션 마무리 명령이 이 값을 쓴다.
