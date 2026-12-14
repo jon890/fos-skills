@@ -1,42 +1,15 @@
 // 팀 저장소로 내보내는 공용 스킬의 파일에 이 저장소의 개인 도구 이름이 들어오지 못하게 막는다.
-// 팀 사본은 그 이름을 뺀 문구로 고쳐 두었으므로, 원본에 이름이 남으면 다시 내보낼 때 되살아난다.
-// 대상은 내보내는 모든 파일이다(SKILL.md, references, README, scripts, tests). 내보내지 않는 파일은 excluded() 가 정한다.
+// 규칙은 neutral-wording.ts 가 소유하고, 커밋 전 검사(githooks/pre-commit.ts)도 같은 규칙을 쓴다.
 
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { tempDir } from '../../modules/testkit/temp.ts'
-import { sharedSkills } from './export-lists.ts'
 import { excluded } from './team-skill-content.ts'
-import { SKILL_ROOTS } from '../lib/skill_paths.ts'
+import { exportedList, forbiddenPatterns, textViolations } from './neutral-wording.ts'
 
 const REPO_ROOT = join(import.meta.dirname, '..', '..')
-
-// 이름이 하이픈을 갖거나 이 저장소에만 있는 낱말이면 어디서든 막는다. report, refactor 처럼 평범한 낱말은 백틱으로 감싼 스킬 이름만 막는다
-const ANYWHERE = new Set(['orch'])
-
-function forbiddenPatterns(root: string, shared: string[]): { name: string; pattern: RegExp }[] {
-  const names = new Set<string>(['fos-skills'])
-  for (const skillRoot of SKILL_ROOTS) {
-    const base = join(root, skillRoot)
-    if (!existsSync(base)) continue
-    for (const name of readdirSync(base)) {
-      if (!shared.includes(name) && statSync(join(base, name)).isDirectory()) names.add(name)
-    }
-  }
-  return [...names]
-    .map((name) => {
-      const anywhere = name.includes('-') || ANYWHERE.has(name)
-      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      const edge = name.includes('-') ? '[\\w-]' : '\\w'
-      return { name, pattern: new RegExp(anywhere ? `(?<!${edge})${escaped}(?!${edge})` : `\`${escaped}\``) }
-    })
-    .concat([
-      { name: '.orch', pattern: /\.orch\b/ },
-      { name: 'CLAUDE_PLUGIN_ROOT', pattern: /\bCLAUDE_PLUGIN_ROOT\b/ },
-    ])
-}
 
 function filesOf(dir: string, rel = ''): string[] {
   const found: string[] = []
@@ -52,31 +25,7 @@ function filesOf(dir: string, rel = ''): string[] {
 // `<저장소 상대 파일>:<줄>: <이름>` 을 모은다
 function neutralViolations(root: string, folders: string[], shared: string[]): string[] {
   const patterns = forbiddenPatterns(root, shared)
-  const found: string[] = []
-  for (const folder of folders) {
-    for (const rel of filesOf(join(root, folder))) {
-      const buffer = readFileSync(join(root, folder, rel))
-      if (buffer.includes(0)) continue
-      buffer
-        .toString('utf8')
-        .split('\n')
-        .forEach((line, index) => {
-          for (const { name, pattern } of patterns) if (pattern.test(line)) found.push(`${folder}/${rel}:${index + 1}: ${name}`)
-        })
-    }
-  }
-  return found
-}
-
-function exportedList(root: string): { shared: string[]; folders: string[] } {
-  const shared = sharedSkills(readFileSync(join(root, 'scripts/team-export/export-to-team.ts'), 'utf8'))
-  if (!shared) throw new Error('export-to-team.ts 에서 SHARED_SKILLS 를 찾지 못했다')
-  const folders = shared.map((name) => {
-    const found = SKILL_ROOTS.map((r) => `${r}/${name}`).find((p) => existsSync(join(root, p)))
-    if (!found) throw new Error(`내보내는 스킬 폴더가 없다: ${name}`)
-    return found
-  })
-  return { shared, folders }
+  return folders.flatMap((folder) => filesOf(join(root, folder)).flatMap((rel) => textViolations(`${folder}/${rel}`, readFileSync(join(root, folder, rel)), patterns)))
 }
 
 function write(root: string, file: string, text: string): void {
