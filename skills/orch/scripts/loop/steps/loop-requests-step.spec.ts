@@ -9,7 +9,7 @@ import { withGitTop } from '../../../../../modules/work-board/path.ts'
 import { withRun, withRunAsync } from '../../lib/proc.ts'
 import type { RunOptions, RunResult } from '../../lib/proc.ts'
 import { fakePs } from '../../../tests/helpers/fake-ps.ts'
-import { repoGit, top } from '../../../tests/helpers/repo-git.ts'
+import { repoGit, repoTop } from '../../../tests/helpers/repo-git.ts'
 import { notifyUnacked } from './requests.ts'
 import type { StepContext, StepState } from './context.ts'
 import { answerRequest, changeRequestScope, finishDeliveryRequest, readRequestStrict, recordRequestPr, startRequestFinish } from '../../lib/coordinator/requests.ts'
@@ -38,7 +38,7 @@ function world(body: () => Promise<void> | void): () => Promise<void> {
     await withRun(runner, () =>
       withRunAsync(
         async (argv, opts) => runner(argv, opts),
-        () => withGitTop((cwd) => top(cwd) ?? '', body),
+        () => withGitTop((cwd) => repoTop(cwd) ?? '', body),
       ),
     )
   }

@@ -1,12 +1,12 @@
 // 끊긴 worker 의 워크트리에 남은 부모 없는 프로세스 찾기(lib/cleanup/orphans.ts)를 본다. docs/features/machine-load/spec.md REQ9.
-// 대부분 ps, lsof 출력을 주입하고, 한 사례만 실제로 부모를 잃은 sleep 을 띄워 찾는다. 띄운 sleep 은 자기 PID 로만 끈다.
+// ps, lsof 출력을 주입한다. 기본 대역은 run 가짜로 어떤 명령을 부르는지만 본다. 부모를 잃은 프로세스가 launchd 로 가는 것은 운영체제의 동작이다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { mkdirSync, realpathSync } from 'node:fs'
-import { join } from 'node:path'
+import { realpathSync } from 'node:fs'
 import { test } from 'node:test'
 import { tempDir } from '../../../../../modules/testkit/temp.ts'
+import { withRun } from '../proc.ts'
+import type { RunOptions } from '../proc.ts'
 import { orphanNote, orphansAt } from './orphans.ts'
 import type { OrphanHost } from './orphans.ts'
 
@@ -67,27 +67,25 @@ test('알림 글은 PID, 명령줄, kill 명령을 적고 남은 프로세스가
   assert.match(note, /남은 프로세스 2 개\(부모 없음, 루프는 끄지 않는다\): 42 node server\.js \(끄기: kill 42\); 43 x+… \(끄기: kill 43\)/)
 })
 
-test('실제로 부모를 잃은 sleep 을 그 워크트리의 남은 프로세스로 찾고 끄지 않는다', (t) => {
-  const dir = join(realpathSync(tempDir('orphans-real-', t)), 'wt')
-  mkdirSync(dir)
-  // sh 가 sleep 을 백그라운드로 띄우고 바로 끝나 sleep 은 부모를 잃는다
-  const started = spawnSync('sh', ['-c', 'sleep 60 >/dev/null 2>&1 & echo $!'], { cwd: dir, encoding: 'utf8' })
-  const pid = Number(started.stdout.trim())
-  assert.ok(pid > 0, started.stderr)
-  t.after(() => {
-    try {
-      process.kill(pid, 'SIGKILL')
-    } catch {
-      /* 이미 끝났다 */
-    }
-  })
-  const ppid = spawnSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim()
-  const found = orphansAt(dir)
-  assert.ok(found.ok, found.ok ? '' : found.error)
-  const pids = found.orphans.map((o) => o.pid)
-  // macOS 는 launchd(1)가 받는다. 서브리퍼가 받는 환경이면 부모 없는 프로세스로 세지 않아야 한다
-  if (ppid === '1') assert.deepEqual(pids, [pid])
-  else assert.ok(!pids.includes(pid), `ppid ${ppid}`)
-  // 찾기만 하고 끄지 않는다
-  process.kill(pid, 0)
+test('기본 대역은 ps 로 부모를 읽고 부모가 1 인 pid 만 lsof 로 작업 폴더를 묻는다. 찾기만 하고 끄지 않는다', (t) => {
+  const dir = realpathSync(tempDir('orphans-real-', t))
+  const calls: [string[], RunOptions | undefined][] = []
+  const found = withRun(
+    (argv, opts) => {
+      calls.push([argv, opts])
+      if (argv[0] === 'ps') return { code: 0, stdout: `  77     1 sleep 60\n  78   500 node x\n`, stderr: '', timedOut: false }
+      if (argv[0] === 'lsof') return { code: 0, stdout: `p77\nfcwd\nn${dir}\n`, stderr: '', timedOut: false }
+      return { code: 127, stdout: '', stderr: 'unexpected', timedOut: false }
+    },
+    () => orphansAt(dir),
+  )
+  assert.deepEqual(found, { ok: true, orphans: [{ pid: 77, command: 'sleep 60', cwd: dir }] })
+  assert.deepEqual(
+    calls.map(([argv]) => argv),
+    [
+      ['ps', '-axo', 'pid=,ppid=,command='],
+      ['lsof', '-a', '-d', 'cwd', '-Fpn', '-p', '77'],
+    ],
+  )
+  assert.deepEqual(calls[0][1]?.env, { LC_ALL: 'C' })
 })

@@ -10,7 +10,7 @@ import type { RunResult, Runner } from '../lib/proc.ts'
 import { main as orch } from '../../bin/orch.ts'
 import { throughEntry } from '../../tests/helpers/entry-start.ts'
 import { inProcess } from '../../tests/helpers/in-process.ts'
-import { repoGit, top } from '../../tests/helpers/repo-git.ts'
+import { repoGit, repoTop } from '../../tests/helpers/repo-git.ts'
 import { withGitTop } from '../../../../modules/work-board/path.ts'
 import { main } from './stalled-workers.ts'
 
@@ -71,7 +71,7 @@ async function run(...args: string[]) {
   const done = await inProcess(
     () =>
       withGitTop(
-        (cwd) => top(cwd) ?? '',
+        (cwd) => repoTop(cwd) ?? '',
         () => main(['--repo', repo, ...args]),
       ),
     { env, cwd: tmp, runner: (argv, opts, refuse) => fakeOrca(refuse)(argv, opts) },

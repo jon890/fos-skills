@@ -12,8 +12,8 @@ export function gitTop(cwd: string): string {
   return done.code === 0 ? done.stdout.trim() : ''
 }
 
-// 테스트가 git 을 띄우지 않고 작업 트리 최상위를 정해 넣는 자리다. action 이 끝날 때까지 바꾼다.
-// action 이 Promise 를 돌려주면 그 Promise 가 끝날 때 되돌린다. 프로세스 전체 값이라 겹쳐 도는 호출은 같은 값을 본다
+// 테스트가 git 을 띄우지 않고 작업 트리 최상위를 정해 넣는 자리다. action 이 돌려준 Promise 가 끝날 때까지 바꿔 둔다.
+// 비동기 action 동안에는 다른 호출도 같은 finder 를 본다. 테스트는 호출을 하나씩 돌린다(orch 의 tests/helpers/in-process.ts)
 let topOf: (cwd: string) => string = gitTop
 export function withGitTop<T>(finder: (cwd: string) => string, action: () => T): T {
   const before = topOf
@@ -25,10 +25,11 @@ export function withGitTop<T>(finder: (cwd: string) => string, action: () => T):
     topOf = before
     throw e
   }
-  if (result instanceof Promise)
+  if (result instanceof Promise) {
     return result.finally(() => {
       topOf = before
     }) as T
+  }
   topOf = before
   return result
 }

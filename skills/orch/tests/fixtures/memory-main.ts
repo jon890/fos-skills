@@ -2,7 +2,7 @@
 //   node memory-main.ts <스크립트> [인자...]
 // process.argv 를 `node <스크립트> [인자...]` 로 바꾸고 메모리 모델 안에서 스크립트 모듈을 import 한다.
 //   main 을 내보내는 스크립트(import.meta.main 으로 지키는 스크립트)는 그 main(인자) 를 불러 종료 코드로 삼는다.
-//   main 을 내보내지 않고 import 되자마자 도는 스크립트(board-release.ts, handoff-cleanup.ts 같은 것)는 스크립트가 정한 process.exitCode 다.
+//   main 을 내보내지 않고 import 되자마자 도는 스크립트(handoff-cleanup.ts 같은 것)는 스크립트가 정한 process.exitCode 다.
 // 메모리 모델은 환경 변수로 고른다.
 //   GITHUB_ISSUES_STATE  이슈 상태 파일(issues-github.ts 의 FileIssuesGitHub). 자식 프로세스와 두 맥이 같은 파일을 함께 쓴다
 //   GITHUB_MEMORY        명세 파일(github-memory-main.ts 의 MemorySpec). handoff 칸이 있으면 handoff-cleanup 테스트의 모델(HandoffGitHub)이다

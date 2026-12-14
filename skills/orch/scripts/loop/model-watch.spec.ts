@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { tempDir } from '../../../../modules/testkit/temp.ts'
 import { withGitTop } from '../../../../modules/work-board/path.ts'
-import { repoGit, top } from '../../tests/helpers/repo-git.ts'
+import { repoGit, repoTop } from '../../tests/helpers/repo-git.ts'
 import { withRun } from '../lib/proc.ts'
 import type { RunOptions, RunResult } from '../lib/proc.ts'
 import { BOARD_SKIPPED, boardDecisions, boardWriter, FIRST_COMPARE, newModels, olderList, readWatch, TABLE_PATH, WATCH_MS, watchModels, type Notice } from './model-watch.ts'
@@ -67,7 +67,7 @@ const exec = (argv: string[], _opts: RunOptions = {}): RunResult => {
   return repoGit((args) => result(127, '', `모르는 명령: ${args.join(' ')}\n`))(argv)
 }
 // 보드 위치는 work-board 가 git 으로 찾는다. git 을 띄우지 않고 `.git` 폴더로 정한다
-const boarded = <T>(action: () => T): T => withGitTop((cwd) => top(cwd) ?? '', action)
+const boarded = <T>(action: () => T): T => withGitTop((cwd) => repoTop(cwd) ?? '', action)
 // 보드 파일을 둘 저장소. `.git` 폴더 하나로 git 저장소로 보이게 한다
 function boardRepo(): string {
   const dir = join(tmp, 'boarded')

@@ -9,7 +9,7 @@ import { withGitTop } from '../../../../modules/work-board/path.ts'
 import { readLaunch, recordLaunch } from '../lib/launch/launched.ts'
 import { withRun } from '../lib/proc.ts'
 import type { RunOptions, RunResult } from '../lib/proc.ts'
-import { repoGit, top } from '../../tests/helpers/repo-git.ts'
+import { repoGit, repoTop } from '../../tests/helpers/repo-git.ts'
 import { moveWorkers, notifyOldWorkers, oldWorkerReports, pendingRuns, settlePending, writePending } from './takeover.ts'
 
 const out = (value: unknown, code = 0): RunResult => ({ code, stdout: `${JSON.stringify(value)}\n`, stderr: '', timedOut: false })
@@ -50,7 +50,7 @@ function runner(argv: string[], opts: RunOptions = {}): RunResult {
 
 // 테스트 본문을 가짜 실행과 보드 위치(.git 폴더로 찾는다) 안에서 돌린다
 function world(body: () => void): () => void {
-  return () => withRun(runner, () => withGitTop((cwd) => top(cwd) ?? '', body))
+  return () => withRun(runner, () => withGitTop((cwd) => repoTop(cwd) ?? '', body))
 }
 
 const IDLE = ['⏺ 끝났다.', '───────────────', '❯', '───────────────', '  ⏵⏵ auto mode on']
