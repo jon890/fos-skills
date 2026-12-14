@@ -6,7 +6,7 @@ import { realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { claimMarker, PEER } from '../../../tests/helpers/claims-fake-gh.ts'
+import { claimMarker, PEER } from '../../../tests/helpers/claims-fixture.ts'
 import { boardItems, creates, FOLDER, ghState, issueFixture, issueRecords, patchGh, SLUG, type IssueFixture } from '../../../tests/helpers/issues-fixture.ts'
 
 const DRIVER = fileURLToPath(new URL('../../../tests/helpers/distribute-driver.ts', import.meta.url))

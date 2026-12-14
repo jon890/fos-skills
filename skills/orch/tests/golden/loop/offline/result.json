@@ -9,5 +9,23 @@
     "state/movement.json": "{\"screens\":{},\"workers\":{},\"stages\":{}}\n",
     "state/notice-digest/__streaks__.json": "{\"sent_at\":\"\",\"items\":[],\"streaks\":{\"questions@r\":{\"reason\":\"orca orchestration check --run r --all --types question,escalation 가 종료 코드 1 로 끝났다: offline\",\"count\":1,\"sent\":false},\"prs@r\":{\"reason\":\"gh pr list --state open --limit 200 --json number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt,updatedAt 가 종료 코드 1 로 끝났다: offline\",\"count\":1,\"sent\":false}}}",
     "state/notice-digest/r.json": "{\"sent_at\":\"2026-11-10T00:00:00.000Z\",\"items\":[{\"kind\":\"WATCH-ERROR\",\"text\":\"questions: orca orchestration check --run r --all --types question,escalation 가 종료 코드 1 로 끝났다: offline\",\"at\":\"2026-11-10T00:00:00.000Z\"},{\"kind\":\"WATCH-ERROR\",\"text\":\"prs: gh pr list --state open --limit 200 --json number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt,updatedAt 가 종료 코드 1 로 끝났다: offline\",\"at\":\"2026-11-10T00:00:00.000Z\"}],\"streaks\":{}}"
-  }
+  },
+  "ghCalls": [
+    {
+      "args": [
+        "pr",
+        "list",
+        "--state",
+        "open",
+        "--limit",
+        "200",
+        "--json",
+        "number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt,updatedAt"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "repoFromCwd": false
+      }
+    }
+  ]
 }

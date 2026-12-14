@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { tempDir } from '../../../../modules/testkit/temp.ts'
 import { runCommand } from '../../../../modules/testkit/command.ts'
-import { FAKE_GH, FAKE_GIT, HAS_TOOLS, writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
+import { FAKE_GIT, HAS_TOOLS, writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
 import { statefulRun } from '../../tests/fixtures/merge-queue-run.ts'
 
 test('주입은 비동기 호출 범위에만 남고 실제 실행으로 넘길 수 있다', async () => {
@@ -39,6 +39,7 @@ test('큐를 import 하면 CLI 와 신호 처리기를 실행하지 않는다', 
 
 
 const script = fileURLToPath(new URL('./merge_queue.ts', import.meta.url))
+const RUNNER = fileURLToPath(new URL('../../tests/fixtures/merge-queue-run.ts', import.meta.url))
 const open = {
   state: 'OPEN', headRefOid: 'abc', headRefName: 'feat', baseRefName: 'main',
   url: 'https://git.example.com/owner/repo/pull/1', isCrossRepository: false,
@@ -46,18 +47,13 @@ const open = {
 }
 
 for (const example of [
-  { command: 'gh', args: ['pr', 'view', '1', '--json', 'state', '--jq', '.state'], state: { '1': open } },
-  { command: 'gh', args: ['pr', 'merge', '1', '--match-head-commit', 'abc'], state: { '1': open } },
-  { command: 'gh', args: ['pr', 'merge', '1', '--match-head-commit', 'wrong'], state: { '1': open } },
-  { command: 'gh', args: ['api', 'repos/owner/repo/pulls/1/update-branch'], state: { '1': open } },
-  { command: 'gh', args: ['api', 'repos/owner/repo/rules/branches/main', '--jq', '.'], state: { _rules_error: 'denied' } },
   { command: 'git', args: ['diff', '--name-only', 'base'], state: { _diff_sequence: [['a.txt']] } },
   { command: 'git', args: ['rev-parse', '--git-dir'], state: {} },
   { command: 'git', args: ['ls-remote', 'origin', 'main'], state: { _ls_remote_fails: true } },
 ]) {
   test(`함수 가짜와 실행 파일의 응답·상태가 같다: ${example.command} ${example.args.join(' ')}`, { skip: !HAS_TOOLS }, (t) => {
     const dir = tempDir('queue-parity-', t)
-    const bin = writeNodeBin(dir, example.command, example.command === 'gh' ? FAKE_GH : FAKE_GIT)
+    const bin = writeNodeBin(dir, example.command, FAKE_GIT)
     const state = join(dir, 'state.json')
     const log = join(dir, 'calls.txt')
     const env = { ...process.env, FAKE_STATE: state, FAKE_LOG: log }
@@ -81,15 +77,15 @@ for (const [label, fields, args, code, output] of [
   ['후처리 실패', {}, ['--no-sweep', '1'], 3, /AFTER-MERGED-FAILED 1/],
   ['사용법 오류', {}, ['--unknown'], 2, /모르는 옵션: --unknown/],
 ] as const) {
+  // GitHub 에 닿는 사례는 머지 큐 실행기(tests/fixtures/merge-queue-run.ts)를 프로세스로 띄워 메모리 모델과 가짜 git 으로 돈다.
+  // 사용법 오류는 GitHub 에 닿지 않아 실제 CLI 를 띄운다
   test(`실제 CLI 의 ${label} 종료 코드와 출력`, { skip: !HAS_TOOLS }, (t) => {
     const dir = tempDir('queue-cli-', t)
-    writeNodeBin(dir, 'gh', FAKE_GH)
-    writeNodeBin(dir, 'git', FAKE_GIT)
     const state = join(dir, 'state.json')
     writeFileSync(state, JSON.stringify({ '1': { ...open, ...fields } }))
     const env = {
       ...process.env, PATH: `${dir}:${process.env.PATH}`, FAKE_STATE: state,
-      FAKE_LOG: join(dir, 'calls.txt'), FAKE_REMOTE_HEAD: 'abc', MERGE_QUEUE_SLEEP_SCALE: '0',
+      FAKE_LOG: join(dir, 'calls.txt'), FAKE_REMOTE_HEAD: 'abc', MERGE_QUEUE_SLEEP_SCALE: '0', MERGE_QUEUE_FAKE_GIT: '1',
     }
     if (code === 3) {
       mkdirSync(join(dir, '.orch', 'hooks'), { recursive: true })
@@ -97,7 +93,8 @@ for (const [label, fields, args, code, output] of [
     }
     delete env.GH
     delete env.ORCH_DIR
-    const result = runCommand([process.execPath, script, '--repo', dir, '--threads-cmd', 'echo 0', ...args], { env })
+    const entry = code === 2 ? script : RUNNER
+    const result = runCommand([process.execPath, entry, '--repo', dir, '--threads-cmd', 'echo 0', ...args], { env })
     assert.equal(result.code, code, result.stdout + result.stderr)
     assert.match(result.stdout + result.stderr, output)
     if (code === 0) assert.equal(JSON.parse(readFileSync(state, 'utf8'))['1'].state, 'MERGED')
@@ -120,17 +117,17 @@ test('링크 경로로 직접 실행해도 사용법 오류를 반환한다', (t
 
 test('가짜 본문의 예외도 실행 파일처럼 종료 코드와 stderr로 반환한다', { skip: !HAS_TOOLS }, (t) => {
   const dir = tempDir('queue-exception-', t)
-  const bin = writeNodeBin(dir, 'gh', FAKE_GH)
+  const bin = writeNodeBin(dir, 'git', FAKE_GIT)
   const state = join(dir, 'state.json')
-  writeFileSync(state, '{}')
+  writeFileSync(state, 'JSON 이 아니다')
   const env = { ...process.env, FAKE_STATE: state, FAKE_LOG: join(dir, 'calls.txt') }
-  const args = ['pr', 'view', '9', '--json', 'state', '--jq', '.state']
+  const args = ['ls-tree', 'HEAD']
   const command = runCommand([bin, ...args], { env })
-  const result = statefulRun(true)(['gh', ...args], { env })
+  const result = statefulRun(true)(['git', ...args], { env })
   assert.equal(command.code, 1)
   assert.equal(result.code, command.code)
   assert.equal(result.stdout, command.stdout)
-  const error = /TypeError:.*(?:\n|$)/
+  const error = /SyntaxError:.*(?:\n|$)/
   assert.match(command.stderr, error)
   assert.equal(result.stderr.match(error)?.[0], command.stderr.match(error)?.[0])
 })

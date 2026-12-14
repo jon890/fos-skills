@@ -17,7 +17,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { QUEUE_VALUE_OPTIONS } from '../core/queue-options.ts'
 import { main as mergeWithFinish, withLaunch } from './merge-with-finish.ts'
-import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
+import { FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
 import type { Done } from '../../tests/fixtures/merge-queue-fakes.ts'
 
 const SCRIPT = fileURLToPath(new URL('./merge-with-finish.ts', import.meta.url))
@@ -795,12 +795,11 @@ describe('merge-with-finish --run', { skip: !HAS_BASH && 'bash 가 필요하다'
   })
 })
 
-// 진짜 merge_queue.ts 를 가짜 gh, git 으로 돌린다. 옛 칸이 머지 큐의 이벤트로 이어지는지 본다
-describe('merge-with-finish 와 머지 큐 이벤트', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
+// 진짜 merge_queue.ts 를 가짜 git 으로 돌린다. 옛 칸이 머지 큐의 이벤트로 이어지는지 본다. 설정 오류로 GitHub 에 닿기 전에 끝나 gh 는 두지 않는다
+describe('merge-with-finish 와 머지 큐 이벤트', { skip: !HAS_TOOLS && 'bash 가 필요하다', concurrency: 4 }, () => {
   let bindir = ''
   before(() => {
     bindir = mkdtempSync(join(tmpdir(), 'merge-with-finish-bin-'))
-    writeNodeBin(bindir, 'gh', FAKE_GH)
     writeNodeBin(bindir, 'git', FAKE_GIT)
   })
   after(() => rmSync(bindir, { recursive: true, force: true }))

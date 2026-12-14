@@ -1,6 +1,6 @@
 // board-release.ts 를 임시 git 저장소, 임시 보드, GitHub 메모리 모델, 저장소의 실제 extensions/work-board/bin/board.ts 로 돌려 본다. GitHub 에는 닿지 않는다.
 //
-// 메모리 모델은 states[N] 을 PR N 의 사실로 둔다. 없는 번호는 조회 실패다. 스크립트는 board-script-memory-main.ts 로 띄운다.
+// 메모리 모델은 states[N] 을 PR N 의 사실로 둔다. 없는 번호는 조회 실패다. 스크립트는 memory-main.ts 로 띄운다.
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -13,7 +13,7 @@ import type { PrFacts } from '../lib/github/types.ts'
 import { memoryCalls, writeMemorySpec } from '../../tests/fixtures/github-spec.ts'
 
 const SCRIPT = fileURLToPath(new URL('./board-release.ts', import.meta.url))
-const RUNNER = fileURLToPath(new URL('../../tests/fixtures/board-script-memory-main.ts', import.meta.url))
+const RUNNER = fileURLToPath(new URL('../../tests/fixtures/memory-main.ts', import.meta.url))
 
 type Json = Record<string, unknown>
 type Result = { code: number | null; stdout: string; stderr: string }

@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { parseMarker } from '../lib/distribution/claims.ts'
 import { formatAddress, formatMessage, formatReturnFailed, parseAddress, parseMessage, parseReturnFailed, readRecords, remoteSender, summaryProblem } from '../lib/distribution/handoff-records.ts'
-import { claimMarker, ISSUE, KEY } from '../../tests/helpers/claims-fake-gh.ts'
+import { claimMarker, ISSUE, KEY } from '../../tests/helpers/claims-fixture.ts'
 import { A, B, SUMMARY, world, handoff, send, syncB, syncA, items, issue, box, ok, holder } from '../../tests/helpers/handoff-world.ts'
 
 describe('맥 사이 인계', () => {

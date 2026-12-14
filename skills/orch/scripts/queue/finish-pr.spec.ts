@@ -33,29 +33,8 @@ const LOG = `const fs = require('node:fs')
 const args = process.argv.slice(2)
 const say = (fd, text) => fs.writeSync(fd, text + '\\n')
 `
-const FAKE_GH = `${LOG}fs.appendFileSync(process.env.FAKE_LOG, 'gh ' + args.join(' ') + '\\n')
-const state = JSON.parse(fs.readFileSync(process.env.FAKE_STATE, 'utf8'))
-if (args[0] === 'pr' && args[1] === 'view') {
-  if (args[args.indexOf('--json') + 1].includes('createdAt') && state.routing) { say(1, JSON.stringify(state.routing)); process.exit(0) }
-  const pr = state.pr
-  say(1, JSON.stringify({ number: Number(args[2]), state: pr.state, mergeCommit: pr.merge ? { oid: pr.merge } : null, headRefName: pr.branch,
-    body: pr.body || '', title: pr.title, headRefOid: pr.head, author: { login: 'me' }, isDraft: false, url: 'https://git.example.com/owner/repo/pull/' + args[2], baseRefName: 'main' }))
-  process.exit(0)
-}
-// 마지막 PR 판정의 조회. 열린 PR 은 state.open, --head 의 MERGED PR 은 state.merged(브랜치 목록)에 있는지로 답한다
-if (args[0] === 'pr' && args[1] === 'list') {
-  if (state.listFails) process.exit(1)
-  if (args[args.indexOf('--json') + 1].includes('createdAt') && state.routing) { say(1, JSON.stringify([state.routing])); process.exit(0) }
-  const head = args.includes('--head') ? args[args.indexOf('--head') + 1] : null
-  say(1, JSON.stringify(head === null ? state.open || [] : (state.merged || []).includes(head) ? [{ number: 1 }] : []))
-  process.exit(0)
-}
-if (args[0] === 'run' && args[1] === 'list') {
-  say(1, JSON.stringify(state.runs))
-  process.exit(0)
-}
-process.exit(3)
-`
+// GitHub 는 실행기(tests/fixtures/finish-pr-run.ts)가 tests/fixtures/finish-github.ts 의 메모리 모델로 답한다. 상태 칸의 뜻은 그 파일 머리 주석에 있다.
+// 메모리 모델의 호출도 FAKE_LOG 에 `gh <인자>` 줄로 남는다
 // 업무 완료 명령. 받은 argv 를 FAKE_ARGV 에 JSON 한 줄로 더 적는다. 공백이 든 인자를 구별하려는 것이다
 const FAKE_TASK = `${LOG}fs.appendFileSync(process.env.FAKE_LOG, 'task-cli ' + args.join(' ') + '\\n')
 if (process.env.FAKE_ARGV) fs.appendFileSync(process.env.FAKE_ARGV, JSON.stringify(args) + '\\n')
@@ -162,7 +141,6 @@ let prepared: Repo
 let history: { init: string; merge: string; later: string }
 before(() => {
   bindir = mkdtempSync(join(tmpdir(), 'finish-pr-bin-'))
-  writeNodeBin(bindir, 'gh', FAKE_GH)
   writeNodeBin(bindir, 'task-cli', FAKE_TASK)
   writeNodeBin(bindir, 'orca', FAKE_ORCA)
   writeFileSync(join(bindir, 'sweep.py'), FAKE_SWEEP)
@@ -198,7 +176,7 @@ function setup(t: TestContext, cli = false): Ctx {
     GIT_AUTHOR_EMAIL: 't@example.com',
     GIT_COMMITTER_NAME: 't',
     GIT_COMMITTER_EMAIL: 't@example.com',
-    GH: join(bindir, 'gh'),
+    GH: join(bindir, 'no-gh'),
     ORCA: join(bindir, 'orca'),
     CLEANUP_SWEEP: join(bindir, 'sweep.py'),
     // 머지 알림의 대기 기록을 이 머신의 폴더에 쓰지 않는다
@@ -1979,9 +1957,8 @@ describe('짧은 출력', () => {
 
 describe('finish-pr 실제 CLI 대응', () => {
   for (const scenario of [
-    { name: '성공', args: ['--intermediate'], state: 'MERGED', code: 0 },
-    { name: '지시서 정리', args: ['--complete'], state: 'MERGED', code: 0 },
-    { name: '실패', args: [], state: 'CLOSED', code: 1 },
+    // 실제 CLI 는 GitHub 메모리 모델이 닿지 않는 프로세스라 GitHub 에 닿지 않는 사용법 오류만 비교한다.
+    // 성공, 지시서 정리, 실패의 출력은 실행기로 도는 위 사례들이 본다
     { name: '사용법 오류', args: ['--complete', '--intermediate'], state: 'MERGED', code: 2 },
   ]) {
     test(`${scenario.name}의 출력·종료·삭제·조회 기록이 같다`, async (t) => {

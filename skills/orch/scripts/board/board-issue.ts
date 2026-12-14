@@ -19,7 +19,7 @@ import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/ma
 
 const USAGE = '사용법: board-issue.ts <항목> [--attach <번호 또는 주소>] [--repo DIR]'
 
-async function main(argv: string[]): Promise<number> {
+export async function main(argv: string[]): Promise<number> {
   let parsed
   try {
     parsed = parseArgs({ args: argv, allowPositionals: true, options: { ...MAIN_GUARD_OPTIONS, repo: { type: 'string' }, attach: { type: 'string' }, help: { type: 'boolean', short: 'h' } } })

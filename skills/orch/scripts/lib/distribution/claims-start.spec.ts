@@ -7,7 +7,8 @@ import { after, describe, test } from 'node:test'
 import { claimBody } from './claims.ts'
 import { writeRecord } from './handoff-records.ts'
 import { claimStartRefusal } from '../../worker/launch-worker.ts'
-import { claimFixture, claimMarker, ISSUE, ME, PEER } from '../../../tests/helpers/claims-fake-gh.ts'
+import { claimFixture, claimMarker, ISSUE, ME, PEER } from '../../../tests/helpers/claims-fixture.ts'
+import { withIssuesGitHub } from '../../../tests/fixtures/issues-github.ts'
 
 const roots: string[] = []
 after(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }) })
@@ -20,7 +21,7 @@ async function refusal(...args: Parameters<typeof claimFixture>): Promise<{ reas
   Object.assign(process.env, e.env)
   for (const key of Object.keys(process.env)) if (!(key in e.env)) delete process.env[key]
   try {
-    return { reason: await claimStartRefusal(e.repo, 'feat-a'), repo: e.repo, board: e.board }
+    return { reason: await withIssuesGitHub(e.state, () => claimStartRefusal(e.repo, 'feat-a')), repo: e.repo, board: e.board }
   } finally {
     for (const key of Object.keys(process.env)) delete process.env[key]
     Object.assign(process.env, saved)
@@ -41,7 +42,7 @@ describe('worker 시작 전 맡음 확인', () => {
     for (const key of Object.keys(process.env)) if (!(key in e.env)) delete process.env[key]
     let reason: string | null
     try {
-      reason = await claimStartRefusal(e.repo, 'feat-a')
+      reason = await withIssuesGitHub(e.state, () => claimStartRefusal(e.repo, 'feat-a'))
     } finally {
       process.stderr.write = write
       for (const key of Object.keys(process.env)) delete process.env[key]
@@ -95,9 +96,9 @@ describe('worker 시작 전 맡음 확인', () => {
     Object.assign(process.env, e.env)
     delete process.env.ORCH_DIR
     try {
-      assert.equal(await claimStartRefusal(e.repo, 'feat-a'), null)
+      assert.equal(await withIssuesGitHub(e.state, () => claimStartRefusal(e.repo, 'feat-a')), null)
       writeRecord(e.repo, { version: 1, id: 'ho-20261207000000-abcd', role: 'send', state: 'preparing', issue: '', item: 'feat-a', peer: { id: PEER.id, environment: 'peer-mac', coordinator: 'term_peer' }, branch: '', commit: '', summary: '', messages: [], updatedAt: '' })
-      assert.match(await claimStartRefusal(e.repo, 'feat-a') ?? '', /인계\(ho-20261207000000-abcd\)를 준비하는 중이라 새 작업을 보류한다/)
+      assert.match(await withIssuesGitHub(e.state, () => claimStartRefusal(e.repo, 'feat-a')) ?? '', /인계\(ho-20261207000000-abcd\)를 준비하는 중이라 새 작업을 보류한다/)
     } finally {
       for (const key of Object.keys(process.env)) delete process.env[key]
       Object.assign(process.env, saved)
@@ -112,7 +113,7 @@ describe('worker 시작 전 맡음 확인', () => {
     Object.assign(process.env, e.env)
     delete process.env.ORCH_DIR
     try {
-      assert.match(await claimStartRefusal(e.repo, 'feat-a') ?? '', /인계\(ho-20261206000000-abcd\)가 끝나지 않아/)
+      assert.match(await withIssuesGitHub(e.state, () => claimStartRefusal(e.repo, 'feat-a')) ?? '', /인계\(ho-20261206000000-abcd\)가 끝나지 않아/)
     } finally {
       for (const key of Object.keys(process.env)) delete process.env[key]
       Object.assign(process.env, saved)

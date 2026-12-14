@@ -1,13 +1,13 @@
 // 이슈의 맡음 댓글 판정(lib/distribution/claims.ts)과 orch board claim, unclaim(board/board-claim.ts)을 대역 gh 로 본다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { claimBody, claimText, judgeClaims, parseIssueUrl, parseMarker, type IssueComment, type Marker } from './claims.ts'
 import { claimChip } from '../../../../../extensions/work-board/hooks/register.js'
-import { claimFixture, claimMarker, ISSUE, KEY, ME, PEER } from '../../../tests/helpers/claims-fake-gh.ts'
+import { claimFixture, claimMarker, ISSUE, KEY, ME, PEER } from '../../../tests/helpers/claims-fixture.ts'
+import { callMain } from '../../../tests/fixtures/in-process.ts'
 import { POLICY } from '../../../tests/fixtures/multi-mac.ts'
 
 const SCRIPT = fileURLToPath(new URL('../../board/board-claim.ts', import.meta.url))
@@ -90,14 +90,15 @@ const roots: string[] = []
 after(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }) })
 const setup = (...args: Parameters<typeof claimFixture>) => { const e = claimFixture(...args); roots.push(e.root); return e }
 
-const runClaim = (e: Env, ...args: string[]) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, ...args, '--repo', e.repo, '--board', e.board], { cwd: e.repo, env: e.env, encoding: 'utf8' })
+// 맡음 명령의 main 을 같은 프로세스에서 부른다. GitHub 는 상태 파일의 메모리 모델이다
+const runClaim = (e: Env, ...args: string[]) => callMain(SCRIPT, [...args, '--repo', e.repo, '--board', e.board], { cwd: e.repo, env: e.env })
 const ghState = (e: Env) => JSON.parse(readFileSync(e.state, 'utf8'))
 const boardItem = (e: Env) => JSON.parse(readFileSync(e.board, 'utf8')).items[0]
 
 describe('orch board claim, unclaim', () => {
-  test('맡은 쪽이 없으면 맡음 댓글과 담당자를 달고 보드에 맡은 쪽을 보인다', () => {
+  test('맡은 쪽이 없으면 맡음 댓글과 담당자를 달고 보드에 맡은 쪽을 보인다', async () => {
     const e = setup()
-    const done = runClaim(e, 'claim', 'feat-a')
+    const done = await runClaim(e, 'claim', 'feat-a')
     assert.equal(done.status, 0, done.stdout + done.stderr)
     assert.match(done.stdout, /^CLAIM feat-a 맡음: jon890 \/ 개인 맥$/m)
     const issue = ghState(e).issues[KEY]
@@ -107,28 +108,28 @@ describe('orch board claim, unclaim', () => {
     assert.equal(boardItem(e).claim, '맡음: jon890 / 개인 맥')
   })
 
-  test('이미 맡은 쪽이 다시 맡으면 댓글 없이 성공한다', () => {
+  test('이미 맡은 쪽이 다시 맡으면 댓글 없이 성공한다', async () => {
     const e = setup([claim('jon890', ME)])
-    const done = runClaim(e, 'claim', 'feat-a')
+    const done = await runClaim(e, 'claim', 'feat-a')
     assert.equal(done.status, 0, done.stdout + done.stderr)
     assert.match(done.stdout, /이미 맡았다/)
     assert.equal(ghState(e).issues[KEY].comments.length, 1)
   })
 
-  test('다른 쪽이 맡은 이슈면 실패하고 지금 맡은 쪽을 알린다', () => {
+  test('다른 쪽이 맡은 이슈면 실패하고 지금 맡은 쪽을 알린다', async () => {
     const e = setup([claim('jon890', PEER)])
-    const done = runClaim(e, 'claim', 'feat-a')
+    const done = await runClaim(e, 'claim', 'feat-a')
     assert.equal(done.status, 1)
     assert.match(done.stdout, /^CLAIM-REFUSED feat-a .*회사 맥/m)
     assert.equal(ghState(e).issues[KEY].comments.length, 1, '댓글을 달지 않는다')
     assert.equal(boardItem(e).claim, '맡음: jon890 / 회사 맥')
   })
 
-  test('거의 동시에 맡아 지면 자기 댓글에 양보를 적고 실패한다', () => {
+  test('거의 동시에 맡아 지면 자기 댓글에 양보를 적고 실패한다', async () => {
     // 내 댓글보다 먼저 상대의 맡음이 달린다
     const racer = claimBody({ kind: 'claim', mac: PEER.id, name: PEER.name }, 'jon890')
     const e = setup([], { inject: [{ login: 'jon890', body: racer }] })
-    const done = runClaim(e, 'claim', 'feat-a')
+    const done = await runClaim(e, 'claim', 'feat-a')
     assert.equal(done.status, 1, done.stdout)
     assert.match(done.stdout, /양보했다/)
     const comments = ghState(e).issues[KEY].comments
@@ -138,40 +139,40 @@ describe('orch board claim, unclaim', () => {
     assert.equal(judgeClaims(comments, () => true).holder?.mac, PEER.id, '양쪽이 같은 쪽을 맡은 쪽으로 본다')
   })
 
-  test('보드 표시가 이슈와 다르면 이슈 값으로 고치고 차이를 알린다', () => {
+  test('보드 표시가 이슈와 다르면 이슈 값으로 고치고 차이를 알린다', async () => {
     const e = setup([claim('jon890', PEER)], {}, { claim: '맡음: jon890 / 개인 맥' })
-    const done = runClaim(e, 'claim', 'feat-a', '--check')
+    const done = await runClaim(e, 'claim', 'feat-a', '--check')
     assert.equal(done.status, 0, done.stderr)
     assert.match(done.stdout, /^CLAIM-DIFF feat-a 보드 "맡음: jon890 \/ 개인 맥" → 이슈 "맡음: jon890 \/ 회사 맥"$/m)
     assert.equal(boardItem(e).claim, '맡음: jon890 / 회사 맥')
     assert.equal(ghState(e).issues[KEY].comments.length, 1, '--check 는 댓글을 달지 않는다')
   })
 
-  test('놓으면 놓음 댓글을 달고 담당자에서 빠지며 보드에 맡은 쪽 없음이 보인다', () => {
+  test('놓으면 놓음 댓글을 달고 담당자에서 빠지며 보드에 맡은 쪽 없음이 보인다', async () => {
     const e = setup([claim('jon890', ME)])
-    const done = runClaim(e, 'unclaim', 'feat-a')
+    const done = await runClaim(e, 'unclaim', 'feat-a')
     assert.equal(done.status, 0, done.stdout + done.stderr)
     assert.equal(boardItem(e).claim, '맡은 쪽 없음')
     const issue = ghState(e).issues[KEY]
     assert.equal(parseMarker(issue.comments.at(-1).body)?.kind, 'release')
   })
 
-  test('맡지 않은 이슈는 놓지 못한다', () => {
+  test('맡지 않은 이슈는 놓지 못한다', async () => {
     const e = setup([claim('jon890', PEER)])
-    assert.equal(runClaim(e, 'unclaim', 'feat-a').status, 1)
+    assert.equal((await runClaim(e, 'unclaim', 'feat-a')).status, 1)
   })
 
-  test('이슈 조회가 실패하면 판정하지 않고 실패한다', () => {
+  test('이슈 조회가 실패하면 판정하지 않고 실패한다', async () => {
     const e = setup([], { fail: ['/comments'] })
-    const done = runClaim(e, 'claim', 'feat-a')
+    const done = await runClaim(e, 'claim', 'feat-a')
     assert.equal(done.status, 1)
     assert.match(done.stdout, /CLAIM-REFUSED feat-a gh api/)
   })
 
-  test('머신 정책에 self 가 없으면 설정 안내를 낸다', () => {
+  test('머신 정책에 self 가 없으면 설정 안내를 낸다', async () => {
     const e = setup()
     writeFileSync(e.env.ORCH_MULTI_MAC_POLICY!, JSON.stringify(POLICY))
-    const done = runClaim(e, 'claim', 'feat-a')
+    const done = await runClaim(e, 'claim', 'feat-a')
     assert.equal(done.status, 1)
     assert.match(done.stdout, /self 칸/)
   })

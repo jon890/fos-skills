@@ -14,7 +14,7 @@ import { launchWaits } from '../lib/launch/launch-queue.ts'
 import { grokRules, itemFinishRunning, lintLaunchLines, unackableRefusal } from './launch-worker.ts'
 import type { Finding } from '../spec/spec-lint.ts'
 import { FAKE_LINT_ENV, fakeLintValue, type LoggedLint } from '../../tests/fixtures/fake-spec-lint.ts'
-import { claimMarker, ME, PEER } from '../../tests/helpers/claims-fake-gh.ts'
+import { claimMarker, ME, PEER } from '../../tests/helpers/claims-fixture.ts'
 import { boardItems, creates, issueFixture, patchGh, type IssueFixture } from '../../tests/helpers/issues-fixture.ts'
 import { CLAUDE, CODEX, both, env, launch, lines, log, resetLog, shown, spec, state, stateFile, tmp, worktree, useLaunchWorld } from '../../tests/helpers/launch-worker-world.ts'
 
@@ -1043,7 +1043,7 @@ describe('기능 이슈(docs/features/issue-tracking)', () => {
   let f: IssueFixture
   let wt: string
 
-  // 이슈 fixture 의 저장소에서 띄운다. 대역 gh, 머신 정책, 낱말 목록은 fixture 값을 쓰고 Orca 는 이 파일의 가짜다
+  // 이슈 fixture 의 저장소에서 띄운다. GitHub 상태 파일, 머신 정책, 낱말 목록은 fixture 값을 쓰고 Orca 는 이 파일의 가짜다
   beforeEach(() => {
     f = issueFixture()
     const git = (...args: string[]) => assert.equal(spawnSync('git', args, { env }).status, 0, args.join(' '))
@@ -1051,7 +1051,7 @@ describe('기능 이슈(docs/features/issue-tracking)', () => {
     wt = join(tmp, 'issuewt')
     const make = join(tmp, 'make-issue-worktree.sh')
     writeFileSync(make, `echo "make $*" >> "$FAKE_LOG"\ngit -C ${f.repo} worktree add -q -b feature/issue ${wt} >/dev/null 2>&1 || exit 1\necho ${wt}\n`)
-    for (const key of ['GH', 'FAKE_GH_STATE', 'ORCH_MULTI_MAC_POLICY', 'ORCH_PRIVATE_WORDS', 'ORCH_GH_CACHE']) env[key] = f.env[key]
+    for (const key of ['GH', 'GITHUB_ISSUES_STATE', 'ORCH_MULTI_MAC_POLICY', 'ORCH_PRIVATE_WORDS', 'ORCH_GH_CACHE']) env[key] = f.env[key]
     env.MAKE_WORKTREE = make
     env.FAKE_WT_DEFAULT = `${wt}`
     env.GIT_CEILING_DIRECTORIES = tmp + delimiter + f.root

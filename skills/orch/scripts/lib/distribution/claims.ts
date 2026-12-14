@@ -11,7 +11,8 @@
 // GitHub 호출은 lib/github/gh.ts 의 gh 를 캐시 없이 쓴다. GH 환경 변수로 대역 실행 파일을 준다.
 
 import { writeBoard } from '../board/board-file.ts'
-import { gh } from '../github/gh.ts'
+import { github } from '../github/port.ts'
+import type { GhFailure, Got } from '../github/port.ts'
 import { loadMachinePolicy, type SelfMac } from './multi-mac-policy.ts'
 
 export type ClaimKind = 'claim' | 'release' | 'handoff'
@@ -104,16 +105,27 @@ export function claimText(state: Pick<ClaimState, 'holder' | 'pending'>): string
 
 export class ClaimError extends Error {}
 
-function api(args: string[], cwd: string): string {
-  const done = gh(['api', ...args], { cwd, cache: false, timeoutMs: 30_000 })
-  if (done.code !== 0) throw new ClaimError(`gh api ${args.filter((a) => !a.startsWith('body=')).join(' ')} 가 실패했다: ${(done.stderr || done.stdout).trim().split('\n')[0]}`)
-  return done.stdout
+// 맡음의 GitHub 호출 옵션. 30초 안에 캐시 없이 읽는다
+const read = (cwd: string) => ({ cwd, cache: false, timeoutMs: 30_000 }) as const
+
+// 실패면 ClaimError 다. 글의 명령줄은 댓글 본문(body= 값)을 뺀 gh 인자다
+function need<T>(got: Got<T>): T {
+  if (got.ok) return got.value
+  throw new ClaimError(`${withoutBody(got.failure.command)} 가 실패했다: ${(got.failure.stderr || got.failure.stdout).trim().split('\n')[0]}`)
 }
+
+// 맡음의 gh 인자에서 body= 값을 뺀다. 본문은 늘 --jq 앞에 온다
+function withoutBody(command: string): string {
+  return command.replace(/ body=[\s\S]*?(?= --jq |$)/u, '')
+}
+
+// 옛 호출부의 실패 글과 같은 첫 줄
+const failLine = (f: GhFailure): string => (f.stderr || f.stdout).trim().split('\n')[0]
 
 export type ClaimContext = { cwd: string; issue: IssueRef; self: SelfMac; login: string }
 
 export function currentLogin(cwd: string): string {
-  const login = api(['user', '--jq', '.login'], cwd).trim()
+  const login = need(github().repos.currentUser(undefined, read(cwd))).trim()
   if (!login) throw new ClaimError('gh 로그인 계정을 읽지 못했다')
   return login
 }
@@ -132,8 +144,10 @@ export function claimContext(cwd: string, issueUrl: unknown): ClaimContext {
 }
 
 export function readComments(ctx: Pick<ClaimContext, 'cwd' | 'issue'>): IssueComment[] {
-  const out = api([`repos/${ctx.issue.repo}/issues/${ctx.issue.number}/comments`, '--paginate', '--jq', '.[] | {id, login: .user.login, body}'], ctx.cwd)
-  return out.split('\n').filter((line) => line.trim()).map((line) => JSON.parse(line) as IssueComment)
+  const got = github().issues.comments(ctx.issue.repo, ctx.issue.number, read(ctx.cwd))
+  // 옛 호출부는 꼴이 틀린 줄에서 JSON.parse 의 예외를 그대로 던졌다
+  if (!got.ok && got.failure.kind === 'parse') throw got.failure.error
+  return need(got)
 }
 
 // 작성자마다 한 번만 묻는다. 협업자가 아니라는 응답(404)과 읽기 권한은 세지 않는다.
@@ -142,11 +156,11 @@ export function permissionReader(ctx: Pick<ClaimContext, 'cwd' | 'issue'>): (log
   const known = new Map<string, boolean>()
   return (login) => {
     if (!known.has(login)) {
-      const done = gh(['api', `repos/${ctx.issue.repo}/collaborators/${login}/permission`, '--jq', '.permission'], { cwd: ctx.cwd, cache: false, timeoutMs: 30_000 })
-      if (done.code !== 0 && !/\b404\b|Not Found|is not a user/i.test(done.stderr + done.stdout)) {
-        throw new ClaimError(`${login} 의 저장소 권한을 확인하지 못했다: ${(done.stderr || done.stdout).trim().split('\n')[0]}`)
+      const done = github().repos.permissionText(ctx.issue.repo, login, read(ctx.cwd))
+      if (!done.ok && !/\b404\b|Not Found|is not a user/i.test(done.failure.stderr + done.failure.stdout)) {
+        throw new ClaimError(`${login} 의 저장소 권한을 확인하지 못했다: ${failLine(done.failure)}`)
       }
-      known.set(login, done.code === 0 && WRITE.includes(done.stdout.trim()))
+      known.set(login, done.ok && WRITE.includes(done.value.trim()))
     }
     return known.get(login)!
   }
@@ -158,13 +172,13 @@ export function readClaims(ctx: Pick<ClaimContext, 'cwd' | 'issue'>): { state: C
 }
 
 function post(ctx: ClaimContext, marker: Marker): number {
-  const id = Number(api([`repos/${ctx.issue.repo}/issues/${ctx.issue.number}/comments`, '-f', `body=${claimBody(marker, ctx.login)}`, '--jq', '.id'], ctx.cwd).trim())
+  const id = Number(need(github().issues.comment(ctx.issue.repo, ctx.issue.number, claimBody(marker, ctx.login), read(ctx.cwd))).trim())
   if (!Number.isSafeInteger(id)) throw new ClaimError('댓글을 달았지만 댓글 id 를 읽지 못했다')
   return id
 }
 
 export function assignee(ctx: ClaimContext, add: boolean): void {
-  api(['-X', add ? 'POST' : 'DELETE', `repos/${ctx.issue.repo}/issues/${ctx.issue.number}/assignees`, '-f', `assignees[]=${ctx.login}`, '--jq', '.number'], ctx.cwd)
+  need(github().issues.assign(ctx.issue.repo, ctx.issue.number, ctx.login, add, read(ctx.cwd)))
 }
 
 const me = (ctx: ClaimContext): Side => ({ login: ctx.login, mac: ctx.self.id, name: ctx.self.name })
@@ -190,7 +204,7 @@ export function claimIssue(ctx: ClaimContext, handoff?: string): ClaimResult {
     assignee(ctx, true)
     return { ok: true, state: after, posted: true }
   }
-  api(['-X', 'PATCH', `repos/${ctx.issue.repo}/issues/comments/${comment}`, '-f', `body=${claimBody({ ...marker, yield: true }, ctx.login)}`, '--jq', '.id'], ctx.cwd)
+  need(github().issues.editComment(ctx.issue.repo, comment, claimBody({ ...marker, yield: true }, ctx.login), read(ctx.cwd), true))
   return { ok: false, state: after, reason: `먼저 맡은 쪽이 있어 양보했다(${claimText(after)})` }
 }
 
@@ -216,7 +230,7 @@ export function handOverIssue(ctx: ClaimContext, to: { id: string; name: string 
 }
 
 export function issueTitle(cwd: string, issue: IssueRef): string {
-  return api([`repos/${issue.repo}/issues/${issue.number}`, '--jq', '.title'], cwd).trim()
+  return String(need(github().issues.view(issue.repo, issue.number, read(cwd), 'title'))).trim()
 }
 
 // ---- worker 시작 전 확인 ----

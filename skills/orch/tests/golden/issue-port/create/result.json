@@ -1,0 +1,169 @@
+{
+  "stdout": "ISSUE-CREATED feat-a https://github.com/jon890/fos-skills/issues/1\n",
+  "stderr": "",
+  "code": 0,
+  "states": {
+    "board.json": "{\n \"items\": [\n  {\n   \"id\": \"feat-a\",\n   \"title\": \"기능 A\",\n   \"status\": \"doing\",\n   \"feature\": \"docs/features/a\",\n   \"feature-repo\": \"<TMP>/repo\",\n   \"details\": [\n    {\n     \"text\": \"1. 기능 technical-design\",\n     \"done\": false\n    }\n   ],\n   \"issue\": \"https://github.com/jon890/fos-skills/issues/1\",\n   \"claim\": \"맡음: jon890 / 개인 맥\"\n  }\n ],\n \"updatedAt\": \"2026-11-10T00:00:00+00:00\"\n}",
+    "config.json": "{\"issues\":{\"enabled\":true,\"project\":\"jon890/3\"}}\n",
+    "state/.keep": "",
+    "state/gh/generation": "00000000-0000-4000-8000-000000000019",
+    "state/gh/logs/2026-11-10.jsonl": "{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"issue create\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"project item-add\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n",
+    "state/handoffs/.lock": "",
+    "state/issues.json": "{\n \"baseline\": {},\n \"items\": {\n  \"feat-a\": {\n   \"item\": \"feat-a\",\n   \"feature\": {\n    \"repo\": \"<TMP>/repo\",\n    \"folder\": \"docs/features/a\"\n   },\n   \"issue\": \"https://github.com/jon890/fos-skills/issues/1\",\n   \"token\": \"00000000-000\",\n   \"state\": \"linked\",\n   \"reason\": null,\n   \"specSha\": \"d8fb9230b9fcd795eaa2cf5c298525d93c030179\",\n   \"lastStatus\": \"doing\",\n   \"mergedPrs\": null,\n   \"finalPr\": null,\n   \"missing\": 0,\n   \"project\": \"added\",\n   \"request\": null,\n   \"linkedAt\": \"2026-11-10T00:00:00.000Z\",\n   \"createdAt\": \"2026-11-10T00:00:00.000Z\",\n   \"updatedAt\": \"2026-11-10T00:00:00.000Z\",\n   \"source\": \"explicit\"\n  }\n },\n \"closures\": {}\n}\n"
+  },
+  "ghCalls": [
+    {
+      "args": [
+        "api",
+        "repos/jon890/fos-skills"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo"
+      }
+    },
+    {
+      "args": [
+        "api",
+        "repos/jon890/fos-skills/contents/docs/features/a/spec.md?ref=main"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "api",
+        "user",
+        "--jq",
+        ".login"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false,
+        "timeoutMs": 30000
+      }
+    },
+    {
+      "args": [
+        "issue",
+        "create",
+        "--repo",
+        "jon890/fos-skills",
+        "--title",
+        "기능 A 를 만든다",
+        "--body",
+        "기능 A 의 목표 첫 문장이다. 둘째 문장이다.\n\n스펙: https://github.com/jon890/fos-skills/blob/main/docs/features/a/spec.md\n\n<!-- orch-issue 00000000-000 -->"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false,
+        "timeoutMs": 2147483647
+      }
+    },
+    {
+      "args": [
+        "api",
+        "user",
+        "--jq",
+        ".login"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false,
+        "timeoutMs": 30000
+      }
+    },
+    {
+      "args": [
+        "api",
+        "repos/jon890/fos-skills/issues/1/comments",
+        "--paginate",
+        "--jq",
+        ".[] | {id, login: .user.login, body}"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false,
+        "timeoutMs": 30000
+      }
+    },
+    {
+      "args": [
+        "api",
+        "repos/jon890/fos-skills/issues/1/comments",
+        "-f",
+        "body=<!-- orch-claim v1 {\"kind\":\"claim\",\"mac\":\"env-me-1\",\"name\":\"개인 맥\"} -->\n**맡음** jon890 / 개인 맥",
+        "--jq",
+        ".id"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false,
+        "timeoutMs": 30000
+      }
+    },
+    {
+      "args": [
+        "api",
+        "repos/jon890/fos-skills/issues/1/comments",
+        "--paginate",
+        "--jq",
+        ".[] | {id, login: .user.login, body}"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false,
+        "timeoutMs": 30000
+      }
+    },
+    {
+      "args": [
+        "api",
+        "repos/jon890/fos-skills/collaborators/jon890/permission",
+        "--jq",
+        ".permission"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false,
+        "timeoutMs": 30000
+      }
+    },
+    {
+      "args": [
+        "api",
+        "-X",
+        "POST",
+        "repos/jon890/fos-skills/issues/1/assignees",
+        "-f",
+        "assignees[]=jon890",
+        "--jq",
+        ".number"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false,
+        "timeoutMs": 30000
+      }
+    },
+    {
+      "args": [
+        "project",
+        "item-add",
+        "3",
+        "--owner",
+        "jon890",
+        "--url",
+        "https://github.com/jon890/fos-skills/issues/1",
+        "--format",
+        "json"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false,
+        "timeoutMs": 2147483647
+      }
+    }
+  ]
+}

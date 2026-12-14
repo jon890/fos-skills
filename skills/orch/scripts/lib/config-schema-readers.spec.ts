@@ -12,7 +12,7 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
@@ -23,18 +23,12 @@ import { queueDefaults } from './queue/queue-defaults.ts'
 import { parseArgs } from '../queue/steps/options.ts'
 import { SAMPLES } from '../../tests/fixtures/config-samples.ts'
 import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
+import { writeMemorySpec } from '../../tests/fixtures/github-spec.ts'
 
 const FINISH_PR = fileURLToPath(new URL('../queue/finish-pr.ts', import.meta.url))
 
-// PR 이 닫혔다고 답하는 가짜 gh. 설정을 읽고 나면 FINISH-FAIL(종료 코드 1)로 바로 끝난다. 다른 호출은 실패한다
-const FAKE_GH = `#!/usr/bin/env node
-const args = process.argv.slice(2)
-if (args[0] === 'pr' && args[1] === 'view') {
-  process.stdout.write(JSON.stringify({ state: 'CLOSED' }) + '\\n')
-  process.exit(0)
-}
-process.exit(1)
-`
+// GitHub 는 메모리 모델 실행기(tests/fixtures/memory-main.ts)가 답한다. PR 77 은 머지 없이 닫혔다. 설정을 읽고 나면 FINISH-FAIL(종료 코드 1)로 바로 끝난다
+const MEMORY_MAIN = fileURLToPath(new URL('../../tests/fixtures/memory-main.ts', import.meta.url))
 
 const saved = { ORCH_DIR: process.env.ORCH_DIR, GIT_CEILING_DIRECTORIES: process.env.GIT_CEILING_DIRECTORIES }
 let tmp: string
@@ -45,8 +39,7 @@ before(() => {
   // 임시 저장소는 git 밖 폴더라 주 checkout 이 그 폴더 자신이다. 임시 폴더 위의 git 저장소를 올라가 찾지 않게 막는다
   process.env.GIT_CEILING_DIRECTORIES = tmp
   delete process.env.ORCH_DIR
-  writeFileSync(join(tmp, 'gh'), FAKE_GH)
-  chmodSync(join(tmp, 'gh'), 0o755)
+  writeMemorySpec(join(tmp, 'github.json'), { state: { prs: { 77: { state: 'CLOSED' } } } })
 })
 
 after(() => {
@@ -108,14 +101,14 @@ describe('queue 키: 머지 큐 옵션과 사용법 검사', () => {
 })
 
 function childEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, GH: join(tmp, 'gh'), GIT_CEILING_DIRECTORIES: tmp, PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}` }
+  const env: NodeJS.ProcessEnv = { ...process.env, GH: join(tmp, 'no-gh'), GITHUB_MEMORY: join(tmp, 'github.json'), GIT_CEILING_DIRECTORIES: tmp, PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}` }
   delete env.ORCH_DIR
   delete env.GH_HOST
   return env
 }
 
 function runScript(script: string, args: string[]) {
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', script, ...args], { env: childEnv(), encoding: 'utf8', timeout: 60_000 })
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', MEMORY_MAIN, script, ...args], { env: childEnv(), encoding: 'utf8', timeout: 60_000 })
   return { code: done.status, out: done.stdout, err: done.stderr, both: `종료 코드 ${done.status}\n--- stdout\n${done.stdout}\n--- stderr\n${done.stderr}` }
 }
 

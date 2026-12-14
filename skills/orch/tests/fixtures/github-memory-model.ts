@@ -11,7 +11,8 @@ import { ghTickOffline, ghTransportFailed, recordGhNetworkResult } from '../../s
 import type { RunResult } from '../../scripts/lib/proc.ts'
 import { ghArgv } from '../../scripts/lib/github/gh-port.ts'
 import type { Invocation } from '../../scripts/lib/github/gh-port.ts'
-import type { CheckSnapshot, GhFailure, GitHub, Got, PrFacts, PrListQuery, PrRow, PrText, PrTextKind, RateLimits } from '../../scripts/lib/github/types.ts'
+import { createHash } from 'node:crypto'
+import type { CheckSnapshot, GhFailure, GitHub, Got, IssueComment, PrFacts, PrListQuery, PrRow, PrText, PrTextKind, RateLimits } from '../../scripts/lib/github/types.ts'
 import { CONNECTIONS, readReviewPages } from '../../scripts/lib/github/review-pages.ts'
 import { CLOSED_FIELDS, CLOSED_PAGE } from '../../scripts/lib/github/pr-queries.ts'
 import type { Connection, ReviewPageRequest } from '../../scripts/lib/github/review-pages.ts'
@@ -24,6 +25,21 @@ export type MemoryMethod =
   | 'pulls.viewJson' | 'pulls.list' | 'pulls.merge' | 'pulls.editBase' | 'pulls.comment'
   | 'checks.rollup' | 'checks.headRuns' | 'checks.run' | 'checks.job' | 'checks.runJobs' | 'checks.commitStatuses'
   | 'checks.checkRun' | 'checks.jobLog' | 'checks.reviewRuns' | 'checks.rerunFailed' | 'checks.rateLimitReset'
+  | 'repos.permissionText'
+  | 'issues.view' | 'issues.byCreator' | 'issues.create' | 'issues.editBody' | 'issues.comments' | 'issues.comment'
+  | 'issues.editComment' | 'issues.assign' | 'issues.close' | 'issues.file'
+
+// 이슈 하나. 열쇠는 "<owner/repo 소문자>#<번호>" 다. author 는 만든 계정, reason 은 닫은 이유다
+export type MemoryIssue = {
+  title: string
+  body?: string
+  state?: string
+  reason?: string
+  author?: string
+  comments: IssueComment[]
+  assignees: string[]
+  pull_request?: object
+}
 
 // 꾸밀 실패. offline 은 연결 실패, rateLimit 은 API 한도다. resetAt 은 초기화 시각(밀리초)이다
 export type MemoryFailure =
@@ -77,6 +93,13 @@ export type MemoryState = {
   replies: Record<string, [string, string, string][]>
   // REST 읽기의 답. 열쇠는 endpoint 그대로다. 쪽 읽기면 쪽 배열을 둔다
   rest: Record<string, unknown>
+  // 이슈와 다음 댓글 id
+  issues: Record<string, MemoryIssue>
+  nextId: number
+  // owner/repo(소문자)마다 api repos/<slug> 의 답. 없으면 repo.api 를 쓴다
+  repoFacts: Record<string, unknown>
+  // "<owner/repo>:<브랜치>:<경로>" 마다 파일 글
+  contents: Record<string, string>
 }
 
 export function emptyMemoryState(): MemoryState {
@@ -84,6 +107,7 @@ export function emptyMemoryState(): MemoryState {
     requiredChecks: {}, user: null, permissions: {}, repo: {}, prs: {}, threads: {}, files: {}, texts: {}, reviews: {},
     headRuns: {}, runs: {}, jobs: {}, runJobs: {}, commitStatuses: {}, checkRuns: {}, jobLogs: {}, reviewRuns: {},
     rateLimits: null, updated: [], reruns: [], behind: {}, mergeStdout: '', merges: [], edits: [], comments: [], replies: {}, rest: {},
+    issues: {}, nextId: 100, repoFacts: {}, contents: {},
   }
 }
 
@@ -228,8 +252,12 @@ export class MemoryGitHub implements GitHub {
       this.calls.push({ method: 'repos.urlAsync', args: [cwd] })
       return typeof this.state.repo.url === 'string' ? this.state.repo.url : null
     },
+    permissionText: (slug, login, read) => this.answer('repos.permissionText', [slug, login, read], ghArgv.permissionText(slug, login, read), 'github.com', () => {
+      const permission = this.state.permissions[login]
+      return permission === undefined ? undefined : `${permission}\n`
+    }),
     info: (ref, shape, read) => this.answer('repos.info', [ref, shape, read], ghArgv.info(ref, shape, read), ref?.host ?? 'github.com', () => {
-      if (shape === 'api') return this.state.repo.api
+      if (shape === 'api') return (ref ? this.state.repoFacts[ref.slug.toLowerCase()] : undefined) ?? this.state.repo.api
       const value = this.state.repo[shape]
       return value === undefined ? undefined : { [shape]: value }
     }),
@@ -346,6 +374,79 @@ export class MemoryGitHub implements GitHub {
       const texts = this.state.texts[String(n)] ?? (this.state.texts[String(n)] = {})
       texts.comments = [...(texts.comments ?? []), { id: String(9000 + this.state.comments.length), body }]
       return '{}\n'
+    }),
+  }
+
+  // 이슈 열쇠의 이슈. 없으면 404 로 답한다
+  protected issue(slug: string, n: number | string): MemoryIssue | undefined {
+    return this.state.issues[`${slug.toLowerCase()}#${n}`]
+  }
+
+  // 지금 계정. 테스트 도우미가 두 맥의 계정을 나눌 때 덮어쓴다
+  protected login(): string {
+    return this.state.user ?? 'me'
+  }
+
+  // 댓글을 달기 직전. 거의 동시의 다른 댓글을 꾸미는 테스트 도우미가 덮어쓴다
+  protected beforeComment(_issue: MemoryIssue): void {}
+
+  issues: GitHub['issues'] = {
+    view: (slug, n, read, shape) => this.answer('issues.view', [slug, n, read, shape], ghArgv.issueView(slug, n, read, shape), 'github.com', () => {
+      const issue = this.issue(slug, n)
+      if (!issue) return undefined
+      if (shape === 'title') return `${issue.title}\n`
+      return { number: n, title: issue.title, state: issue.state ?? 'open', body: issue.body ?? '', ...(issue.pull_request ? { pull_request: issue.pull_request } : {}) }
+    }),
+    byCreator: (slug, login, since, read) => this.answer('issues.byCreator', [slug, login, since, read], ghArgv.issuesByCreator(slug, login, since, read), 'github.com',
+      () => Object.entries(this.state.issues)
+        .filter(([key, issue]) => key.startsWith(`${slug.toLowerCase()}#`) && issue.author === login)
+        .map(([key, issue]) => ({ url: `https://github.com/${slug}/issues/${key.split('#')[1]}`, body: issue.body ?? '' }))),
+    create: (slug, title, body, read) => this.answer('issues.create', [slug, title, body, read], ghArgv.issueCreate(slug, title, body, read), 'github.com', () => {
+      const prefix = `${slug.toLowerCase()}#`
+      const n = Math.max(0, ...Object.keys(this.state.issues).filter((key) => key.startsWith(prefix)).map((key) => Number(key.slice(prefix.length)))) + 1
+      this.state.issues[`${prefix}${n}`] = { title, body, comments: [], assignees: [], state: 'open', author: this.login() }
+      return `https://github.com/${slug}/issues/${n}\n`
+    }),
+    editBody: (slug, n, body, read) => this.answer('issues.editBody', [slug, n, body, read], ghArgv.issueEditBody(slug, n, body, read), 'github.com', () => {
+      const issue = this.issue(slug, n)
+      if (!issue) return undefined
+      issue.body = body
+      return '{}\n'
+    }),
+    comments: (slug, n, read) => this.answer('issues.comments', [slug, n, read], ghArgv.issueComments(slug, n, read), 'github.com',
+      () => this.issue(slug, n)?.comments.map((comment) => ({ ...comment }))),
+    comment: (slug, n, body, read) => this.answer('issues.comment', [slug, n, body, read], ghArgv.issueComment(slug, n, body, read), 'github.com', () => {
+      const issue = this.issue(slug, n)
+      if (!issue) return undefined
+      this.beforeComment(issue)
+      const id = this.state.nextId++
+      issue.comments.push({ id, login: this.login(), body })
+      return `${id}\n`
+    }),
+    editComment: (slug, id, body, read, jqId) => this.answer('issues.editComment', [slug, id, body, read, jqId], ghArgv.issueEditComment(slug, id, body, read, jqId), 'github.com', () => {
+      const comment = Object.values(this.state.issues).flatMap((issue) => issue.comments).find((c) => c.id === id)
+      if (!comment) return undefined
+      comment.body = body
+      return jqId ? `${id}\n` : '{}\n'
+    }),
+    assign: (slug, n, login, add, read) => this.answer('issues.assign', [slug, n, login, add, read], ghArgv.issueAssign(slug, n, login, add, read), 'github.com', () => {
+      const issue = this.issue(slug, n)
+      if (!issue) return undefined
+      issue.assignees = add ? [...new Set([...issue.assignees, login])] : issue.assignees.filter((who) => who !== login)
+      return `${n}\n`
+    }),
+    close: (url, reason, read) => this.answer('issues.close', [url, reason, read], ghArgv.issueClose(url, reason, read), 'github.com', () => {
+      const m = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(url)
+      const issue = m ? this.issue(m[1], m[2]) : undefined
+      if (!issue) return undefined
+      issue.state = 'closed'
+      issue.reason = reason
+      return ''
+    }),
+    file: (slug, path, branch, read) => this.answer('issues.file', [slug, path, branch, read], ghArgv.repoFile(slug, path, branch, read), 'github.com', () => {
+      const text = this.state.contents[`${slug}:${branch}:${path}`]
+      if (text === undefined) return undefined
+      return { content: Buffer.from(text).toString('base64'), sha: createHash('sha1').update(text).digest('hex') }
     }),
   }
 

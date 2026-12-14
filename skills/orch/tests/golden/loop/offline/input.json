@@ -70,5 +70,6 @@
         "code": 1
       }
     ]
-  }
+  },
+  "inproc": true
 }

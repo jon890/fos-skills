@@ -27,7 +27,7 @@ function syncClaim(board: string, id: string, item: Record<string, unknown>, sta
   for (const line of syncClaimLines(board, id, item, state)) process.stdout.write(line + '\n')
 }
 
-function main(argv: string[]): number {
+export function main(argv: string[]): number {
   let parsed
   try {
     parsed = parseArgs({ args: argv, allowPositionals: true, options: { ...MAIN_GUARD_OPTIONS, repo: { type: 'string' }, board: { type: 'string' }, check: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } })

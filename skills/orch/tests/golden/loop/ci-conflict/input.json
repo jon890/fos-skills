@@ -30,6 +30,12 @@
       },
       {
         "args": [
+          "task-list"
+        ],
+        "stdout": "{\"ok\":true,\"result\":{\"tasks\":[]}}\n"
+      },
+      {
+        "args": [
           "check",
           "--all"
         ],
@@ -121,5 +127,6 @@
         "code": 1
       }
     ]
-  }
+  },
+  "inproc": true
 }

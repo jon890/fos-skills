@@ -9,13 +9,14 @@ import { fileURLToPath } from 'node:url'
 import { parseMessage, readRecords } from './handoff-records.ts'
 import { readSpecFiles } from '../pr/last-pr.ts'
 import { readSpecFrontmatter } from '../spec/spec-frontmatter.ts'
-import { A, B, MIN, T0, FOLDER, SLUG, world, gitA, tick, waitFile, enqueue, items, setItems, box, ghState, ledger, kinds, syncB } from '../../../tests/helpers/distribute-tick-world.ts'
+import { A, B, MIN, T0, FOLDER, SLUG, world, gitA, tick, waitFile, enqueue, items, setItems, box, ghState, ledger, kinds, syncB, DRIVER } from '../../../tests/helpers/distribute-tick-world.ts'
 import type { Mac, World } from '../../../tests/helpers/distribute-tick-world.ts'
+import { viaMemory } from '../../../tests/helpers/claims-fixture.ts'
 
-// 스크립트를 띄우는 도우미는 파일마다 둔다. scripts/test-runner/check-subcommand-tests.ts 가 같은 파일 안의 호출만 하위 명령 확인으로 센다
+// 스크립트를 띄우는 도우미는 파일마다 둔다. GitHub 는 메모리 모델 실행기(viaMemory)가 상태 파일로 답한다. scripts/test-runner/check-subcommand-tests.ts 가 같은 파일 안의 호출만 하위 명령 확인으로 센다
 const HANDOFF = fileURLToPath(new URL('../../board/board-handoff.ts', import.meta.url))
 const node = (mac: Mac, script: string, args: string[], extra: NodeJS.ProcessEnv = {}) =>
-  spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', script, ...args], { cwd: mac.repo, env: { ...mac.env, ...extra }, encoding: 'utf8' })
+  spawnSync(process.execPath, script === DRIVER ? ['--disable-warning=ExperimentalWarning', script, ...args] : viaMemory(script, ...args), { cwd: mac.repo, env: { ...mac.env, ...extra }, encoding: 'utf8' })
 
 describe('받은 기능과 사람 없는 인스턴스', () => {
   // 맥 B 도 분배를 켜고 맥 A 를 후보로 둔다

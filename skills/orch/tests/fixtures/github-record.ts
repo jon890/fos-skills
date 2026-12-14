@@ -7,6 +7,7 @@
 //
 // 시나리오의 memory 는 메모리 모델이 시작할 상태다. gh 구현이 녹화를 읽은 결과(expected)에서 만든다.
 
+import { createHash } from 'node:crypto'
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -347,6 +348,62 @@ function synthetic(): Scenario[] {
   add('rest-one', 'repos.rest', ['github.com', `repos/${slug}/actions/runs/9/attempts/1`, { cwd, timeoutMs: 10_000, cache: false }, false], [
     { args: ['api', '--hostname', 'github.com', `repos/${slug}/actions/runs/9/attempts/1`], opts: { cwd, timeoutMs: 10_000, cache: false }, result: ok(JSON.stringify({ id: 9, run_attempt: 1 }) + '\n') },
   ], { rest: { [`repos/${slug}/actions/runs/9/attempts/1`]: { id: 9, run_attempt: 1 } } })
+  // 이슈와 맡음, 분배(PR4). calls 는 옛 호출부의 리터럴(lib/board/issues.ts, lib/distribution/claims.ts, lib/distribution/distribute.ts)에서 옮겼다
+  const claimRead = { cwd, cache: false, timeoutMs: 30_000 } as const
+  const noLimit = { cwd, cache: false, timeoutMs: 2 ** 31 - 1 } as const
+  const issue7 = { title: '기능 A', body: 'body', state: 'open', author: 'octo-owner', comments: [{ id: 101, login: 'octo-owner', body: '맡음' }], assignees: [] }
+  const issues = { issues: { [`${slug}#7`]: issue7 }, nextId: 102, user: 'octo-owner' }
+  add('current-user-claims', 'repos.currentUser', [undefined, claimRead], [
+    { args: ['api', 'user', '--jq', '.login'], opts: claimRead, result: ok('octo-owner\n') },
+  ], { user: 'octo-owner' })
+  add('permission-text', 'repos.permissionText', [slug, 'octo-owner', claimRead], [
+    { args: ['api', `repos/${slug}/collaborators/octo-owner/permission`, '--jq', '.permission'], opts: claimRead, result: ok('admin\n') },
+  ], { permissions: { 'octo-owner': 'admin' } })
+  add('permission-text-missing', 'repos.permissionText', [slug, 'stranger', claimRead], [
+    { args: ['api', `repos/${slug}/collaborators/stranger/permission`, '--jq', '.permission'], opts: claimRead, result: { code: 1, stdout: '', stderr: 'HTTP 404: Not Found', timedOut: false } },
+  ], {})
+  add('issue-view', 'issues.view', [slug, 7, { cwd }], [
+    { args: ['api', `repos/${slug}/issues/7`], opts: { cwd }, result: ok(JSON.stringify({ number: 7, title: '기능 A', state: 'open', body: 'body' }) + '\n') },
+  ], issues)
+  add('issue-view-title', 'issues.view', [slug, 7, claimRead, 'title'], [
+    { args: ['api', `repos/${slug}/issues/7`, '--jq', '.title'], opts: claimRead, result: ok('기능 A\n') },
+  ], issues)
+  add('issues-by-creator', 'issues.byCreator', [slug, 'octo-owner', '2026-12-01T00:00:00Z', { cwd, cache: false }], [
+    { args: ['api', `repos/${slug}/issues?creator=octo-owner&since=2026-12-01T00%3A00%3A00Z&state=all&per_page=100`, '--paginate', '--jq', '.[] | {html_url, body}'], opts: { cwd, cache: false },
+      result: ok(JSON.stringify({ html_url: `https://github.com/${slug}/issues/7`, body: 'body' }) + '\n') },
+  ], issues)
+  add('issue-create', 'issues.create', [slug, '기능 B', '본문', noLimit], [
+    { args: ['issue', 'create', '--repo', slug, '--title', '기능 B', '--body', '본문'], opts: noLimit, result: ok(`https://github.com/${slug}/issues/8\n`) },
+  ], issues)
+  add('issue-edit-body', 'issues.editBody', [slug, 7, '새 본문', noLimit], [
+    { args: ['api', '-X', 'PATCH', `repos/${slug}/issues/7`, '-f', 'body=새 본문'], opts: noLimit, result: ok('{}\n') },
+  ], issues)
+  add('issue-comments', 'issues.comments', [slug, 7, claimRead], [
+    { args: ['api', `repos/${slug}/issues/7/comments`, '--paginate', '--jq', '.[] | {id, login: .user.login, body}'], opts: claimRead, result: ok(JSON.stringify({ id: 101, login: 'octo-owner', body: '맡음' }) + '\n') },
+  ], issues)
+  add('issue-comment', 'issues.comment', [slug, 7, '놓음', claimRead], [
+    { args: ['api', `repos/${slug}/issues/7/comments`, '-f', 'body=놓음', '--jq', '.id'], opts: claimRead, result: ok('102\n') },
+  ], issues)
+  add('issue-edit-comment', 'issues.editComment', [slug, 101, '양보', claimRead, true], [
+    { args: ['api', '-X', 'PATCH', `repos/${slug}/issues/comments/101`, '-f', 'body=양보', '--jq', '.id'], opts: claimRead, result: ok('101\n') },
+  ], issues)
+  add('issue-edit-comment-plain', 'issues.editComment', [slug, 101, '완료', noLimit], [
+    { args: ['api', '-X', 'PATCH', `repos/${slug}/issues/comments/101`, '-f', 'body=완료'], opts: noLimit, result: ok('{}\n') },
+  ], issues)
+  add('issue-assign', 'issues.assign', [slug, 7, 'octo-owner', false, claimRead], [
+    { args: ['api', '-X', 'DELETE', `repos/${slug}/issues/7/assignees`, '-f', 'assignees[]=octo-owner', '--jq', '.number'], opts: claimRead, result: ok('7\n') },
+  ], issues)
+  add('issue-close', 'issues.close', [`https://github.com/${slug}/issues/7`, 'not planned', noLimit], [
+    { args: ['issue', 'close', `https://github.com/${slug}/issues/7`, '--reason', 'not planned'], opts: noLimit, result: ok('') },
+  ], issues)
+  const specText = '# 기능 A\n'
+  add('repo-file', 'issues.file', [slug, 'docs/features/a/spec.md', 'main', { cwd, cache: false }], [
+    { args: ['api', `repos/${slug}/contents/docs/features/a/spec.md?ref=main`], opts: { cwd, cache: false },
+      result: ok(JSON.stringify({ content: Buffer.from(specText).toString('base64'), sha: createHash('sha1').update(specText).digest('hex') }) + '\n') },
+  ], { contents: { [`${slug}:main:docs/features/a/spec.md`]: specText } })
+  add('repo-file-missing', 'issues.file', [slug, 'docs/features/b/spec.md', 'main', { cwd, cache: false }], [
+    { args: ['api', `repos/${slug}/contents/docs/features/b/spec.md?ref=main`], opts: { cwd, cache: false }, result: { code: 1, stdout: '', stderr: 'HTTP 404: Not Found', timedOut: false } },
+  ], {})
   // 실패 다섯 가지. 같은 PR 필드 읽기에 꾸민다
   const viewCall = (result: GhResult): RecordedCall => ({ args: ['pr', 'view', '5', '--json', 'mergeable', '--jq', '.mergeable'], opts: { cache: false }, result })
   const viewParams = [5, 'mergeable', { shape: '.mergeable' }]

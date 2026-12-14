@@ -1,5 +1,5 @@
 // 보드 경로 설정(finish.board)을 읽는 호출부들. GitHub 는 작업 폴더 state.json 의 메모리 모델(fixtures/board-github.ts)이 답한다.
-// board-sync 는 fixtures/board-sync-run.ts, board-release 는 fixtures/board-script-memory-main.ts 로 띄우고, 루프가 띄우는 board-sync 와 board-follow 는 같은 프로세스에서 부른다.
+// board-sync 는 fixtures/board-sync-run.ts, board-release 는 fixtures/memory-main.ts 로 띄우고, 루프가 띄우는 board-sync 와 board-follow 는 같은 프로세스에서 부른다.
 // 그 밖의 자식과 같은 프로세스 호출이 gh 를 직접 띄우면 기록만 남기고 실패하는 가짜 gh 가 받아, 테스트가 끝날 때 기록이 없는지 본다.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -21,7 +21,7 @@ import { raceWrites } from '../../../tests/fixtures/board-write-race.ts'
 import { writeNodeBin } from '../../../tests/fixtures/merge-queue-fakes.ts'
 
 const SYNC_RUN = fileURLToPath(new URL('../../../tests/fixtures/board-sync-run.ts', import.meta.url))
-const MEMORY_MAIN = fileURLToPath(new URL('../../../tests/fixtures/board-script-memory-main.ts', import.meta.url))
+const MEMORY_MAIN = fileURLToPath(new URL('../../../tests/fixtures/memory-main.ts', import.meta.url))
 // PR 7 은 머지됐고 열린 PR 목록과 그 밖의 PR 목록은 비었다
 const GITHUB_STATE = { '7': 'MERGED', list: [], open: [] }
 // 포트를 거치지 않은 gh 호출을 링크 옆 gh-calls.log 에 적고 실패한다

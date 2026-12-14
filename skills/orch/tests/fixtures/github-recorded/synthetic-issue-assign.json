@@ -1,0 +1,65 @@
+{
+  "name": "issue-assign",
+  "source": "synthetic",
+  "method": "issues.assign",
+  "params": [
+    "octo-owner/fos-skills",
+    7,
+    "octo-owner",
+    false,
+    {
+      "cwd": "<REPO>",
+      "cache": false,
+      "timeoutMs": 30000
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "-X",
+        "DELETE",
+        "repos/octo-owner/fos-skills/issues/7/assignees",
+        "-f",
+        "assignees[]=octo-owner",
+        "--jq",
+        ".number"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "cache": false,
+        "timeoutMs": 30000
+      },
+      "result": {
+        "code": 0,
+        "stdout": "7\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "issues": {
+      "octo-owner/fos-skills#7": {
+        "title": "기능 A",
+        "body": "body",
+        "state": "open",
+        "author": "octo-owner",
+        "comments": [
+          {
+            "id": 101,
+            "login": "octo-owner",
+            "body": "맡음"
+          }
+        ],
+        "assignees": []
+      }
+    },
+    "nextId": 102,
+    "user": "octo-owner"
+  },
+  "expected": {
+    "ok": true,
+    "value": "7\n"
+  }
+}

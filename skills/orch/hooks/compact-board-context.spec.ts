@@ -1,5 +1,5 @@
 // 압축 뒤 복원 훅(hooks/compact-board-context.ts)을 가짜 orca 와 GitHub 메모리 모델로 띄운다.
-// 훅과 그 두 자식은 board-script-memory-main.ts 실행기로 돌아 GitHub 조회가 메모리 모델에서 답한다.
+// 훅과 그 두 자식은 memory-main.ts 실행기로 돌아 GitHub 조회가 메모리 모델에서 답한다.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -14,7 +14,7 @@ import type { MemorySpec } from '../tests/fixtures/github-memory-main.ts'
 import { memoryCalls, prsState, writeMemorySpec } from '../tests/fixtures/github-spec.ts'
 
 const hook = fileURLToPath(new URL('./compact-board-context.ts', import.meta.url))
-const runner = fileURLToPath(new URL('../tests/fixtures/board-script-memory-main.ts', import.meta.url))
+const runner = fileURLToPath(new URL('../tests/fixtures/memory-main.ts', import.meta.url))
 const run = 'run_test'
 const coordinator = 'term_coord'
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })

@@ -5,5 +5,6 @@
   "states": {
     "state/loop-events/r.jsonl": "{\"text\":\"옛 알림\"}\n",
     "state/wait/old.json": "{}"
-  }
+  },
+  "ghCalls": []
 }

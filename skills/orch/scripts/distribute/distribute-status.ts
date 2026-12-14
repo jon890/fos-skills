@@ -14,7 +14,7 @@ import { distributeStatus } from '../lib/distribution/distribute.ts'
 
 const USAGE = '사용법: distribute-status.ts [--json]'
 
-function main(argv: string[]): number {
+export function main(argv: string[]): number {
   let values
   try {
     values = parseArgs({ args: argv, options: { json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } }).values

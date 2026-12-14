@@ -9,10 +9,9 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { GITHUB_PR_FILES_MAX } from '../lib/pr/pr-files.ts'
 import { orderedMigrations } from './steps/migrations.ts'
-import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
+import { FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
 
 const runner = fileURLToPath(new URL('../../tests/fixtures/merge-queue-run.ts', import.meta.url))
-const cli = fileURLToPath(new URL('./merge_queue.ts', import.meta.url))
 // 머지 전 검사는 메모리 모델로 돈다. 머지 큐는 PR2 까지 가짜 gh 를 쓴다
 const gate = fileURLToPath(new URL('../../tests/fixtures/gate-memory-run.ts', import.meta.url))
 const wrapper = fileURLToPath(new URL('./merge-with-finish.ts', import.meta.url))
@@ -41,7 +40,6 @@ function setup(t: TestContext, configured = true) {
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const bin = join(dir, 'bin')
   mkdirSync(bin)
-  writeNodeBin(bin, 'gh', FAKE_GH)
   writeNodeBin(bin, 'git', FAKE_GIT)
   mkdirSync(join(dir, '.orch'))
   if (configured) writeFileSync(join(dir, '.orch', 'config.json'), JSON.stringify({ migrations: { dirs: { app: 'app' } } }))
@@ -225,13 +223,16 @@ test('PR 파일이 3000개에서 git diff 를 구하지 못하면 머지하지 �
   assert.doesNotMatch(c.log(), /^pulls\.merge /m)
 })
 
-for (const entry of [[cli], [wrapper, '--no-finish']]) test(`${entry.length === 1 ? '직접 건 큐' : '루프가 쓰는 래퍼'}와 두 번째 큐는 겹쳐 돌지 않는다`, { skip: !HAS_TOOLS }, async (t) => {
+// 직접 건 큐는 실행기(runner)를 프로세스로 띄운다. 진입점처럼 신호 처리기를 걸고 GitHub 는 메모리 모델이다.
+// 래퍼는 MERGE_QUEUE 로 같은 실행기를 머지 큐로 띄운다
+for (const entry of [[runner], [wrapper, '--no-finish']]) test(`${entry.length === 1 ? '직접 건 큐' : '루프가 쓰는 래퍼'}와 두 번째 큐는 겹쳐 돌지 않는다`, { skip: !HAS_TOOLS }, async (t) => {
   const c = setup(t, false)
   c.write({ 1: c.pr(7) })
   const hooks = join(c.dir, '.orch', 'hooks')
   mkdirSync(hooks)
   const started = join(c.dir, 'started')
   writeFileSync(join(hooks, 'before-merge.ts'), `import fs from 'node:fs'; if(process.env.FAKE_HOLD){fs.writeFileSync(${JSON.stringify(started)},''); setInterval(()=>{},1000)}`)
+  c.env.MERGE_QUEUE = runner
   const first = spawn(process.execPath, [...entry, ...c.args, '1'], { env: { ...c.env, FAKE_HOLD: '1' }, stdio: 'ignore' })
   const ended = new Promise((resolve) => first.on('exit', resolve))
   t.after(() => first.kill('SIGKILL'))
@@ -245,13 +246,13 @@ for (const entry of [[cli], [wrapper, '--no-finish']]) test(`${entry.length === 
   const secondEnded = new Promise<number | null>((resolve) => second.on('exit', (code) => resolve(code)))
   await sleep(100)
   assert.equal(second.exitCode, null, '두 번째 큐는 첫 큐가 끝날 때까지 대기해야 한다')
-  assert.doesNotMatch(c.log(), /^pr merge /m)
+  assert.doesNotMatch(c.log(), /^pulls\.merge /m)
   const queuePid = JSON.parse(readFileSync(join(c.dir, '.orch', 'state', 'merge-queue.lock'), 'utf8')).pid
   process.kill(queuePid, 'SIGTERM')
   await ended
   const secondCode = await secondEnded
   assert.equal(secondCode, 0, secondOutput)
-  assert.match(c.log(), /^pr merge 1 /m)
+  assert.match(c.log(), /^pulls\.merge 1 /m)
   assert.ok(!existsSync(join(c.dir, '.orch', 'state', 'merge-queue.lock')))
   rmSync(hooks, { recursive: true })
 })

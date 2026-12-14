@@ -1,0 +1,82 @@
+{
+  "name": "closed-by-heads",
+  "source": "synthetic",
+  "method": "pulls.closedByHeads",
+  "params": [
+    {
+      "host": "github.com",
+      "slug": "octo-owner/fos-skills"
+    },
+    [
+      "feat"
+    ],
+    {
+      "cwd": "<REPO>"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "graphql",
+        "--hostname",
+        "github.com",
+        "-f",
+        "query=query { repository(owner: \"octo-owner\", name: \"fos-skills\") { h0: pullRequests(headRefName: \"feat\", first: 100, states: [CLOSED, MERGED], orderBy: {field: CREATED_AT, direction: DESC}) { pageInfo { hasNextPage } nodes { number url headRefName headRefOid createdAt closedAt mergedAt state } } } }"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "timeoutMs": 30000,
+        "cache": false
+      },
+      "result": {
+        "code": 0,
+        "stdout": "{\"data\":{\"repository\":{\"h0\":{\"pageInfo\":{\"hasNextPage\":false},\"nodes\":[{\"number\":5,\"url\":\"https://github.com/octo-owner/fos-skills/pull/5\",\"headRefName\":\"feat\",\"headRefOid\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"createdAt\":\"2026-12-01T00:00:00Z\",\"closedAt\":\"2026-12-02T00:00:00Z\",\"mergedAt\":\"2026-12-02T00:00:00Z\",\"state\":\"MERGED\"}]}}}}\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "5": {
+        "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "url": "https://github.com/octo-owner/fos-skills/pull/5",
+        "state": "MERGED",
+        "headRefName": "feat",
+        "baseRefName": "main",
+        "isCrossRepository": false,
+        "number": 5,
+        "createdAt": "2026-12-01T00:00:00Z",
+        "closedAt": "2026-12-02T00:00:00Z",
+        "mergedAt": "2026-12-02T00:00:00Z"
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": {
+      "data": {
+        "repository": {
+          "h0": {
+            "pageInfo": {
+              "hasNextPage": false
+            },
+            "nodes": [
+              {
+                "number": 5,
+                "url": "https://github.com/octo-owner/fos-skills/pull/5",
+                "headRefName": "feat",
+                "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "createdAt": "2026-12-01T00:00:00Z",
+                "closedAt": "2026-12-02T00:00:00Z",
+                "mergedAt": "2026-12-02T00:00:00Z",
+                "state": "MERGED"
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

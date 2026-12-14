@@ -1,5 +1,5 @@
-// GitHub 포트로 옮긴 영역(PR1: 머지 전 검사의 읽기, PR2: 머지 큐의 동작과 작업 보고, 스펙 리뷰, 훅)의 파일이 gh 를 직접 부르지 않는지 본다(스펙 REQ1).
-// 영역 파일은 lib/github/gh.ts 의 gh, ghJson, ghBin 을 import 하지 않고 gh 실행 파일 이름도 쓰지 않는다.
+// skills/orch 의 scripts 와 hooks 운영 파일이 허용 목록(ALLOWED) 밖에서 gh 를 직접 부르지 않는지 본다(스펙 REQ1).
+// 운영 파일은 lib/github/gh.ts 와 gh-call.ts 의 gh, ghJson, ghBin 을 import 하지 않고 gh 실행 파일 이름도 쓰지 않는다.
 // 메모리 모델은 테스트 fixture 에 있으며, 운영 코드가 import 하지 않는다.
 
 import assert from 'node:assert/strict'
@@ -10,24 +10,23 @@ import { fileURLToPath } from 'node:url'
 
 const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '../../scripts')
 
-// PR1, PR2 영역. 다음 영역 PR 이 이 목록을 넓힌다. 훅은 scripts 기준 경로(../hooks/)로 적는다
-const AREA = [
-  'lib/pr/merge-readiness.ts', 'lib/github/action-job-log.ts', 'lib/review/review-bot.ts', 'lib/review/review-runs.ts', 'lib/pr/pr-files.ts',
-  'queue/gate.ts', 'queue/steps/pr.ts', 'queue/steps/checks.ts', 'queue/steps/migrations.ts', 'queue/steps/gate.ts',
-  'queue/steps/review.ts', 'core/checks.ts',
-  'queue/steps/merge.ts', 'queue/steps/update.ts', 'queue/steps/setup.ts', 'queue/notify-conflicts.ts',
-  'queue/merge-with-finish.ts', 'queue/finish-pr.ts', 'queue/reserve-migration.ts', 'queue/review-request.ts',
-  'lib/review/review-request.ts', 'worker/worker-report.ts', 'lib/board/fix-hold.ts', 'spec/review-spec.ts', 'lib/review/review-launch.ts',
-  'lib/worker/continue-worker.ts', '../hooks/block-worker-done.ts', '../hooks/block-review-cap-comment.ts',
-  // 상주 루프와 정리, 보드 동기화, 진단, 대시보드 제목(PR3)
-  'loop/completion-watch.ts', 'loop/steps/auto-merge.ts', 'loop/steps/ci.ts', 'loop/steps/merged.ts', 'loop/steps/prs.ts',
-  'loop/steps/queue-turns.ts', 'loop/steps/pr-rows.ts', 'loop/steps/external-prs.ts',
-  'cleanup/handoff-cleanup.ts', 'cleanup/steps/prs.ts', 'cleanup/steps/remote-branches.ts',
-  'board/board-sync.ts', 'board/board-follow.ts', 'board/board-release.ts', 'doctor/orch-doctor.ts',
-  'lib/pr/pr-lookup.ts', 'lib/pr/last-pr.ts', 'lib/coordinator/questions.ts', 'lib/usage/routing-log.ts', 'lib/usage/closed-prs.ts', 'lib/advance/followups.ts', 'lib/usage/dashboard-pr-titles.ts',
-  'lib/worker/sessions.ts', 'lib/pr/conflicts.ts', 'lib/coordinator/main-guard.ts', 'lib/board/board.ts', 'lib/board/board-events.ts', 'lib/advance/auto-advance.ts',
-  'lib/board/feature-advance.ts', 'lib/board/design-table.ts', 'lib/advance/step-checks.ts', 'lib/review/review.ts', 'lib/records/feedback-loop.ts',
-]
+// 포트 밖에서 gh 를 직접 부르도록 남긴 파일과 까닭. 설계 docs/features/github-port/design.md 의 "범위 밖으로 남는 직접 호출" 표가 원본이다.
+// 경로는 scripts 기준이고 훅은 ../hooks/ 로 적는다. 나머지 scripts 와 hooks 의 운영 파일은 모두 포트(github(), outside())로만 GitHub 를 부른다
+const ALLOWED: Record<string, string> = {
+  'lib/github/outside.ts': '포트 밖 직접 호출(배포 실행 목록, base workflow 실패 조회, Project 넣기)을 모은 곳',
+  'ci/ci-log.ts': 'CI 로그 보기 명령 전체가 범위 밖',
+  'lib/records/test-times.ts': '머지 전 검사 밖의 Actions 사용(테스트 시간 모으기)',
+  'lib/setup/init-evidence.ts': '판단에 쓰지 않는 저장소 규칙 조회(설정 근거)',
+  'lib/private-words.ts': '판정 맥락 없이 부르는 훅의 공개 여부',
+  'lib/distribution/multi-mac-policy.ts': '판정 맥락 없이 부르는 훅의 공개 여부(quickVisibility)',
+  'core/step-check.ts': '보드 작성자가 단계 검사로 적은 명령을 그대로 실행한다',
+  'lib/guard/guard.ts': '핸들러 PATH 의 gh 를 막는 가드',
+  'lib/coordinator/events.ts': '핸들러 PATH 의 gh 가드와 진짜 gh 경로',
+  'cleanup/steps/state.ts': '상태 폴더 state/gh 의 이름이다. 실행 파일이 아니다',
+  'lib/github/gh-call.ts': '포트 아래 gh() 한 벌',
+  'lib/github/gh-budget.ts': '포트 아래 gh() 한 벌',
+  'lib/github/gh-port.ts': '포트의 gh 구현',
+}
 const FORBIDDEN = new Set(['gh', 'ghJson', 'ghBin'])
 
 // 소스 하나에서 직접 호출의 흔적을 찾는다. 줄 번호와 까닭을 돌려준다
@@ -36,9 +35,9 @@ export function directGhUses(source: string): string[] {
   const lines = source.split('\n')
   const lineOf = (index: number) => source.slice(0, index).split('\n').length
   for (const match of source.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"]([^'"]+)['"]/g)) {
-    if (!/(?:^|\/)gh\.ts$/.test(match[2])) continue
+    if (!/(?:^|\/)gh(?:-call)?\.ts$/.test(match[2])) continue
     const names = match[1].split(',').map((name) => name.trim().replace(/^type\s+/, '').split(/\s+as\s+/)[0]).filter(Boolean)
-    for (const name of names) if (FORBIDDEN.has(name)) found.push(`${lineOf(match.index)}: lib/github/gh.ts 의 ${name} 을 import 한다`)
+    for (const name of names) if (FORBIDDEN.has(name)) found.push(`${lineOf(match.index)}: ${match[2].split('/').at(-1)} 의 ${name} 을 import 한다`)
   }
   lines.forEach((line, i) => {
     if (/^\s*\/\//.test(line)) return
@@ -56,9 +55,17 @@ function tsFiles(dir: string): string[] {
 }
 
 describe('GitHub 포트 영역의 정적 검사', () => {
-  test('영역 파일은 gh, ghJson, ghBin 을 import 하지 않고 gh 실행 파일 이름을 쓰지 않는다', () => {
-    const problems = AREA.flatMap((file) => directGhUses(readFileSync(join(SCRIPTS, file), 'utf8')).map((found) => `${file}:${found}`))
+  test('허용 목록 밖의 scripts 와 hooks 운영 파일은 gh, ghJson, ghBin 을 import 하지 않고 gh 실행 파일 이름을 쓰지 않는다', () => {
+    const files = [...tsFiles(SCRIPTS), ...tsFiles(join(SCRIPTS, '../hooks'))].map((file) => relative(SCRIPTS, file)).filter((file) => !Object.hasOwn(ALLOWED, file))
+    const problems = files.flatMap((file) => directGhUses(readFileSync(join(SCRIPTS, file), 'utf8')).map((found) => `${file}:${found}`))
     assert.deepEqual(problems, [])
+  })
+
+  test('허용 목록의 파일은 있고 지금도 직접 호출이 있다(옮긴 뒤 목록에서 빼지 않은 줄을 잡는다)', () => {
+    const stale = Object.keys(ALLOWED).filter((file) => {
+      try { return directGhUses(readFileSync(join(SCRIPTS, file), 'utf8')).length === 0 } catch { return true }
+    })
+    assert.deepEqual(stale, [])
   })
 
   test('검사는 영역 파일에 넣은 직접 호출(gh import, ghJson 별칭, 실행 파일 이름)을 줄 번호와 함께 잡는다', () => {
@@ -68,10 +75,12 @@ describe('GitHub 포트 영역의 정적 검사', () => {
       '// 주석의 \'gh\' 는 보지 않는다',
       "const done = run(['gh', 'pr', 'view'])",
       "import { checkSnapshot } from './gh.ts'",
+      "import { gh as call } from './gh-call.ts'",
     ].join('\n')
     assert.deepEqual(directGhUses(source), [
-      '1: lib/github/gh.ts 의 gh 을 import 한다',
-      '2: lib/github/gh.ts 의 ghJson 을 import 한다',
+      '1: gh.ts 의 gh 을 import 한다',
+      '2: gh.ts 의 ghJson 을 import 한다',
+      '6: gh-call.ts 의 gh 을 import 한다',
       '4: gh 실행 파일 이름을 쓴다',
     ])
   })

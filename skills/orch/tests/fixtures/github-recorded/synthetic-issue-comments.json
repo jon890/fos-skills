@@ -1,0 +1,66 @@
+{
+  "name": "issue-comments",
+  "source": "synthetic",
+  "method": "issues.comments",
+  "params": [
+    "octo-owner/fos-skills",
+    7,
+    {
+      "cwd": "<REPO>",
+      "cache": false,
+      "timeoutMs": 30000
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "repos/octo-owner/fos-skills/issues/7/comments",
+        "--paginate",
+        "--jq",
+        ".[] | {id, login: .user.login, body}"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "cache": false,
+        "timeoutMs": 30000
+      },
+      "result": {
+        "code": 0,
+        "stdout": "{\"id\":101,\"login\":\"octo-owner\",\"body\":\"맡음\"}\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "issues": {
+      "octo-owner/fos-skills#7": {
+        "title": "기능 A",
+        "body": "body",
+        "state": "open",
+        "author": "octo-owner",
+        "comments": [
+          {
+            "id": 101,
+            "login": "octo-owner",
+            "body": "맡음"
+          }
+        ],
+        "assignees": []
+      }
+    },
+    "nextId": 102,
+    "user": "octo-owner"
+  },
+  "expected": {
+    "ok": true,
+    "value": [
+      {
+        "id": 101,
+        "login": "octo-owner",
+        "body": "맡음"
+      }
+    ]
+  }
+}

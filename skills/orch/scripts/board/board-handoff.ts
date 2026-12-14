@@ -960,7 +960,7 @@ export async function runRelayFollowups(env: Env, runId: string, opts: { relayOn
   }
 }
 
-async function main(argv: string[]): Promise<number> {
+export async function main(argv: string[]): Promise<number> {
   let parsed
   try {
     parsed = parseArgs({ args: argv, allowPositionals: true, options: { ...MAIN_GUARD_OPTIONS, on: { type: 'string' }, summary: { type: 'string' }, return: { type: 'boolean' }, pull: { type: 'string' }, 'relay-only': { type: 'boolean' }, prepare: { type: 'boolean' }, cancel: { type: 'boolean' }, sync: { type: 'boolean' }, run: { type: 'string' }, repo: { type: 'string' }, board: { type: 'string' }, help: { type: 'boolean', short: 'h' } } })

@@ -12,6 +12,7 @@ import { withGitHub } from '../../scripts/lib/github/port.ts'
 import { memoryOf } from './github-memory-main.ts'
 import type { MemorySpec } from './github-memory-main.ts'
 import { resetEntry } from './entry-reset.ts'
+import { withIssuesGitHub } from './issues-github.ts'
 import { specLintFromEnv } from './fake-spec-lint.ts'
 
 const fakeOrca = { resolveCommand: (argv: string[], env: NodeJS.ProcessEnv) => argv[0] === env.ORCA ? argv[0] : undefined }
@@ -25,8 +26,11 @@ export const asyncRun: typeof runAsync = async (argv, opts = {}) => {
   return runAsync(argv, opts)
 }
 
-// GITHUB_MEMORY 가 있으면 GitHub 포트를 그 파일로 만든 메모리 모델로 바꾼다(github-memory-main.ts 의 MemorySpec). 리뷰 PR 조회 사례가 쓴다
+// GITHUB_MEMORY 가 있으면 GitHub 포트를 그 파일로 만든 메모리 모델로 바꾼다(github-memory-main.ts 의 MemorySpec). 리뷰 PR 조회 사례가 쓴다.
+// GITHUB_ISSUES_STATE 가 있으면 그 상태 파일의 이슈 메모리 모델이다(issues-github.ts). 기능 이슈 사례가 쓴다
 function withMemory<T>(action: () => Promise<T>): Promise<T> {
+  const issues = process.env.GITHUB_ISSUES_STATE
+  if (issues) return withIssuesGitHub(issues, action)
   const file = process.env.GITHUB_MEMORY
   if (!file) return action()
   return withGitHub(memoryOf(JSON.parse(fs.readFileSync(file, 'utf8')) as MemorySpec), action)

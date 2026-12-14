@@ -149,5 +149,23 @@
         "number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt,updatedAt"
       ]
     ]
-  }
+  },
+  "ghCalls": [
+    {
+      "args": [
+        "pr",
+        "list",
+        "--state",
+        "open",
+        "--limit",
+        "200",
+        "--json",
+        "number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt,updatedAt"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "repoFromCwd": false
+      }
+    }
+  ]
 }

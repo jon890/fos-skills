@@ -5,20 +5,18 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { fakeBin } from './fake-bin.ts'
-import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
-import { FAKE_GH, FAKE_GIT } from './merge-queue-fakes.ts'
 import type { GoldenRule } from './golden-inproc.ts'
 import { gateCases } from './golden-gate-cases.ts'
 import { queueCases } from './golden-queue-cases.ts'
 import { loopCases } from './golden-loop-cases.ts'
+import { issueCases } from './golden-issue-cases.ts'
 
 const ORCH_DIR = fileURLToPath(new URL('../../', import.meta.url))
 
-// inproc 이면 명령을 golden-inproc.ts 로 같은 프로세스에서 부르고 rules 를 함수 응답으로 준다. 결과에 gh() 호출 차례(ghCalls)가 붙는다.
-// env 는 실행 환경에 더할 값이다
-export type Input = { script: string; args: string[]; files: Record<string, string>; rules: Record<string, GoldenRule[]>; queue?: Record<string, unknown>; inproc?: true; env?: Record<string, string> }
-// 기록 묶음. dir 아래 <사례>/input.json 과 result.json 을 둔다. calls 에 적은 가짜 명령은 받은 인자를 호출 순서대로 결과에 담는다
+// 명령은 golden-inproc.ts 로 같은 프로세스에서 부르고 rules 를 함수 응답으로 준다. 가짜 실행 파일은 띄우지 않는다. 결과에 gh() 호출 차례(ghCalls)가 붙는다.
+// inproc 칸은 옛 기록과 맞추려고 남긴 표시다(모든 사례가 같은 프로세스 갈래다). env 는 실행 환경에 더할 값이다
+export type Input = { script: string; args: string[]; files: Record<string, string>; rules: Record<string, GoldenRule[]>; inproc: true; env?: Record<string, string> }
+// 기록 묶음. dir 아래 <사례>/input.json 과 result.json 을 둔다. calls 에 적은 명령은 받은 인자를 호출 순서대로 결과에 담는다(golden-inproc.ts 가 남긴다)
 export type GoldenSet = { dir: string; cases: () => Record<string, Input>; calls?: string[] }
 const here = dirname(fileURLToPath(import.meta.url))
 const golden = join(here, '..', 'golden')
@@ -52,11 +50,8 @@ function cases(): Record<string, Input> {
         ],
         git: [{ args: ['--git-common-dir'], code: 128 }, { args: ['worktree', 'list'], stdout: 'worktree <TMP>/repo\nHEAD abc\nbranch refs/heads/main\n\n' }, { args: ['fetch'], code: 0 }, { args: ['rev-parse', '--verify'], stdout: 'abc\n' }, { args: ['cat-file'], code: 0 }, { args: ['merge-tree'], code: 1, stdout: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nsrc/conflict.ts\n' }, { code: 1 }],
       },
+      inproc: true,
     }
-  }
-  for (const name of ['merge', 'ci-failure', 'conflict']) found[`queue/${name}`] = {
-    script: 'queue/merge_queue.ts', args: ['--repo', '<TMP>/repo', '--threads-cmd', 'echo 0', '--keep-branch', '1'], files: {}, rules: {},
-    queue: { '1': { ...pr, ...(name === 'ci-failure' ? { statusCheckRollup: [{ name: 'Tests', status: 'COMPLETED', conclusion: 'FAILURE' }] } : name === 'conflict' ? { mergeable: 'CONFLICTING' } : {}) } },
   }
   for (const name of ['merged-worktree', 'live-worker', 'legacy-state']) found[`cleanup/${name}`] = {
     script: 'cleanup/cleanup-sweep.ts', args: ['--repo', '<TMP>/repo', '--run', 'r', '--base', 'main', '--trash', '<TMP>/trash'],
@@ -80,11 +75,12 @@ function cases(): Record<string, Input> {
       ],
       lsof: [{ code: 1 }], ps: [{ stdout: '' }], docker: [{ code: 1 }],
     },
+    inproc: true,
   }
   const applied = structuredClone(found['cleanup/merged-worktree'])
   applied.args.push('--apply')
   found['cleanup/merged-worktree-apply'] = applied
-  return { ...found, ...gateCases(), ...queueCases(), ...loopCases() }
+  return { ...found, ...gateCases(), ...queueCases(), ...loopCases(), ...issueCases() }
 }
 
 function filesAt(root: string): Record<string, string> {
@@ -129,31 +125,23 @@ export function runGolden(record = false, selected?: string, set: GoldenSet = { 
         mkdirSync(dirname(join(tmp, file)), { recursive: true })
         writeFileSync(join(tmp, file), expand(text))
       }
-      if (!input.inproc) for (const [command, rules] of Object.entries(input.rules)) fakeBin(bin, command, JSON.parse(expand(JSON.stringify(rules))))
       const noop = join(tmp, 'noop.ts')
       writeFileSync(noop, '')
       // 머신 정책은 HOME 이 아니라 OS 사용자 홈에서 읽는다. 경로를 임시 홈으로 고정하지 않으면 정책 파일이 있는 맥에서만 gh 호출이 늘어난다
       const env: NodeJS.ProcessEnv = { PATH: `${bin}${delimiter}${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`, HOME: join(tmp, 'home'), ORCA: join(bin, 'orca'), GH: join(bin, 'gh'), GIT: join(bin, 'git'), DOCKER: join(bin, 'docker'), ORCH_MACHINE_DIR: join(tmp, 'machine'), ORCH_MULTI_MAC_POLICY: join(tmp, 'home', '.config', 'orch', 'peer-boundary.json'), ORCH_GH_CACHE: '0', ORCH_CACHE_DIR: join(tmp, 'cache'), CLEANUP_SWEEP: noop, BOARD_SYNC: noop, GIT_CEILING_DIRECTORIES: tmp, LANG: 'C', TZ: 'UTC', NODE_OPTIONS: `--disable-warning=ExperimentalWarning --import=${join(here, 'fixed-clock.ts')}` }
-      if (input.queue) {
-        linkBin(bin, 'gh', FAKE_GH)
-        linkBin(bin, 'git', FAKE_GIT)
-        fakeBin(bin, 'orca', [{ stdout: envelope({ message: { id: 'notice' } }) }])
-        writeFileSync(join(tmp, 'queue.json'), json(input.queue))
-        Object.assign(env, { FAKE_STATE: join(tmp, 'queue.json'), FAKE_LOG: join(tmp, 'calls.log'), FAKE_REMOTE_HEAD: 'abc', MERGE_QUEUE_SLEEP_SCALE: '0' })
-      }
       Object.assign(env, JSON.parse(expand(JSON.stringify(input.env ?? {}))))
       const trace = join(tmp, 'gh-trace.json')
-      if (input.inproc) {
-        writeFileSync(join(tmp, 'rules.json'), expand(JSON.stringify(input.rules)))
-        Object.assign(env, { GOLDEN_RULES: join(tmp, 'rules.json'), GOLDEN_GH_TRACE: trace })
-      }
-      const argv = input.inproc ? [join(here, 'golden-inproc.ts'), join(scripts, input.script)] : [join(scripts, input.script)]
+      writeFileSync(join(tmp, 'rules.json'), expand(JSON.stringify(input.rules)))
+      Object.assign(env, { GOLDEN_RULES: join(tmp, 'rules.json'), GOLDEN_GH_TRACE: trace, GOLDEN_CALLS_DIR: bin, GOLDEN_CALLS: (set.calls ?? []).join(',') })
+      const argv = [join(here, 'golden-inproc.ts'), join(scripts, input.script)]
       const done = spawnSync(process.execPath, [...argv, ...input.args.map(expand)], { env, cwd: tmp, encoding: 'utf8', timeout: 30_000 })
       assert.ifError(done.error)
       const states = filesAt(join(tmp, 'repo', '.orch'))
-      if (input.queue) states['queue.json'] = readFileSync(join(tmp, 'queue.json'), 'utf8')
+      // 머신 폴더의 넘김 장부(분배 사례). 있을 때만 남긴다
+      const ledger = join(tmp, 'machine', 'distribute', 'ledger.json')
+      if (existsSync(ledger)) states['machine/distribute/ledger.json'] = readFileSync(ledger, 'utf8')
       const calls = set.calls ? { calls: Object.fromEntries(set.calls.map((command) => [command, callsOf(join(bin, `${command}.calls.jsonl`))])) } : {}
-      const ghCalls = input.inproc ? { ghCalls: existsSync(trace) ? JSON.parse(readFileSync(trace, 'utf8')) : null } : {}
+      const ghCalls = { ghCalls: existsSync(trace) ? JSON.parse(readFileSync(trace, 'utf8')) : null }
       const normalized = normalize(JSON.stringify({ stdout: done.stdout, stderr: done.stderr, code: done.status, states, ...calls, ...ghCalls }))
         .replace(new RegExp(`(?<![0-9])${done.pid}(?![0-9])`, 'g'), '<PID>')
       const result = JSON.parse(normalized)

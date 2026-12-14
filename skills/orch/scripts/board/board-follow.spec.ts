@@ -17,7 +17,7 @@ import { peekFollowState } from '../lib/board/board-follow-state.ts'
 
 const FEATURE = 'docs/features/demo'
 const editCli = fileURLToPath(new URL('./board-edit.ts', import.meta.url))
-const memoryMain = fileURLToPath(new URL('../../tests/fixtures/board-script-memory-main.ts', import.meta.url))
+const memoryMain = fileURLToPath(new URL('../../tests/fixtures/memory-main.ts', import.meta.url))
 type Op = [path: string, text: string | null]
 type Pr = { number: number; mergedAt: string; mergeCommit: { oid: string }; headRefName: string; body: string; commits?: { messageHeadline: string }[] }
 

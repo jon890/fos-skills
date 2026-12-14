@@ -1,0 +1,44 @@
+{
+  "name": "permission-text",
+  "source": "synthetic",
+  "method": "repos.permissionText",
+  "params": [
+    "octo-owner/fos-skills",
+    "octo-owner",
+    {
+      "cwd": "<REPO>",
+      "cache": false,
+      "timeoutMs": 30000
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "repos/octo-owner/fos-skills/collaborators/octo-owner/permission",
+        "--jq",
+        ".permission"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "cache": false,
+        "timeoutMs": 30000
+      },
+      "result": {
+        "code": 0,
+        "stdout": "admin\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "permissions": {
+      "octo-owner": "admin"
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": "admin\n"
+  }
+}
